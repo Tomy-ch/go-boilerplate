@@ -43,3 +43,15 @@ prefix_rule(
     decision = "allow",
     justification = "過去に承認されたリポジトリの検証ターゲットを許可する",
 )
+
+prefix_rule(
+    pattern = ["make", ["ai-actions-lint", "ai-actions-shellcheck", "ai-md-lint", "ai-md-mermaid-lint", "ai-md-doc-ref-lint", "ai-pin-actions-check", "ai-pin-images-check", "ai-egress-check", "ai-scripts-test", "ai-scripts-test-cached", "ai-scripts-typecheck", "ai-required-check-lint", "ai-tool-runners-build", "ai-pnpm-cooldown-check", "ai-tool-cooldown-gate"]],
+    decision = "allow",
+    justification = "履歴で承認された読み取り中心の検証ターゲットを許可する",
+)
+
+prefix_rule(
+    pattern = ["gh", ["pr", "run"], ["checks", "diff", "list", "status", "view", "watch"]],
+    decision = "allow",
+    justification = "PR と Actions の状態確認を許可する",
+)
