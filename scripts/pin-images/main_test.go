@@ -1363,6 +1363,57 @@ func Test_resolve(t *testing.T) { //nolint:paralleltest // useDockerStub が t.S
 	})
 }
 
+func Test_resolveWithAllow(t *testing.T) { //nolint:paralleltest // useDockerStub が t.Setenv を使うため並列化不可
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "docker", "app", "Dockerfile"), "FROM alpine:3.24\n")
+	lockPath := filepath.Join(root, lockFile)
+	writeFile(t, lockPath, "\"alpine:3.24\" = \""+digestStale+"\"\n")
+	useDockerStub(t, dockerStubBody(digestFresh, time.Now().UTC()))
+
+	err := resolveWithAllow(root, testTargets(t, root), 14, "alpine:3.24="+digestStale)
+	require.ErrorIs(t, err, errAllowFresh)
+	lock, err := readLock(lockPath)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"alpine:3.24": digestStale}, lock)
+
+	require.NoError(t, resolveWithAllow(root, testTargets(t, root), 14, "alpine:3.24="+digestFresh))
+	lock, err = readLock(lockPath)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"alpine:3.24": digestFresh}, lock)
+
+	err = resolveWithAllow(root, testTargets(t, root), 14, "nginx:1.0="+digestFresh)
+	require.ErrorIs(t, err, errAllowFresh)
+	lock, err = readLock(lockPath)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"alpine:3.24": digestFresh}, lock)
+}
+
+func Test_resolveWithSelection(t *testing.T) { //nolint:paralleltest // useDockerStub が t.Setenv を使うため並列化不可
+	root := t.TempDir()
+	writeFile(t, filepath.Join(root, "docker", "app", "Dockerfile"), "FROM alpine:3.24 AS app\nFROM nginx:1.0\n")
+	lockPath := filepath.Join(root, lockFile)
+	writeFile(t, lockPath, "\"alpine:3.24\" = \""+digestStale+"\"\n\"nginx:1.0\" = \""+digestStale+"\"\n")
+	useDockerStub(t, dockerStubBody(digestFresh, time.Now().UTC()))
+
+	require.NoError(t, resolveWithSelection(root, testTargets(t, root), 14, "alpine:3.24="+digestFresh, "alpine:3.24"))
+	lock, err := readLock(lockPath)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"alpine:3.24": digestFresh, "nginx:1.0": digestStale}, lock)
+
+	err = resolveWithSelection(root, testTargets(t, root), 14, "", "missing:1")
+	require.ErrorIs(t, err, errOnly)
+	lock, err = readLock(lockPath)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"alpine:3.24": digestFresh, "nginx:1.0": digestStale}, lock)
+
+	freshRoot := t.TempDir()
+	writeFile(t, filepath.Join(freshRoot, "docker", "app", "Dockerfile"), "FROM alpine:3.24\n")
+	err = resolveWithSelection(freshRoot, testTargets(t, freshRoot), 14, "", "alpine:3.24")
+	require.ErrorIs(t, err, errNoStepBack)
+	_, err = os.Stat(filepath.Join(freshRoot, lockFile))
+	require.ErrorIs(t, err, os.ErrNotExist)
+}
+
 func Test_applyOrCheck(t *testing.T) {
 	t.Parallel()
 

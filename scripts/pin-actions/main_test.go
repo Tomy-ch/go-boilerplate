@@ -1721,6 +1721,59 @@ func Test_resolve(t *testing.T) {
 	})
 }
 
+func Test_resolveWithAllow(t *testing.T) { //nolint:paralleltest // useGitStub が t.Setenv を使うため並列化不可
+	root := t.TempDir()
+	writeLockAt(t, root, map[string]string{"actions/checkout@v7.0.0": shaSetupGo})
+	path := writeFile(t, root, ".github/workflows/a.yml", "      - uses: actions/checkout@v7.0.0\n")
+	useGitStub(t)
+	lockPath := filepath.Join(root, lockFile)
+
+	err := resolveWithAllow(root, "", []string{path}, 14, "actions/checkout@v7.0.0="+shaSetupGo)
+	require.ErrorIs(t, err, errAllowFresh)
+	lock, err := readLock(lockPath)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"actions/checkout@v7.0.0": shaSetupGo}, lock)
+
+	require.NoError(t, resolveWithAllow(root, "", []string{path}, 14, "actions/checkout@v7.0.0="+shaCheckout))
+	lock, err = readLock(lockPath)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"actions/checkout@v7.0.0": shaCheckout}, lock)
+
+	err = resolveWithAllow(root, githubTimesStub(t, 1, 1), []string{path}, 14, "actions/setup-go@v6="+shaSetupGo)
+	require.ErrorIs(t, err, errAllowFresh)
+	lock, err = readLock(lockPath)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"actions/checkout@v7.0.0": shaCheckout}, lock)
+}
+
+func Test_resolveWithSelection(t *testing.T) { //nolint:paralleltest // useGitStub が t.Setenv を使うため並列化不可
+	root := t.TempDir()
+	writeLockAt(t, root, map[string]string{"actions/checkout@v7.0.0": shaSetupGo, "actions/setup-go@v6": shaCodeQL})
+	path := writeFile(t, root, ".github/workflows/a.yml", "      - uses: actions/checkout@v7.0.0\n      - uses: actions/setup-go@v6\n")
+	useGitStub(t)
+	lockPath := filepath.Join(root, lockFile)
+
+	require.NoError(t, resolveWithSelection(root, "", []string{path}, 14, "actions/checkout@v7.0.0="+shaCheckout, "actions/checkout@v7.0.0"))
+	lock, err := readLock(lockPath)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"actions/checkout@v7.0.0": shaCheckout, "actions/setup-go@v6": shaCodeQL}, lock)
+
+	err = resolveWithSelection(root, "", []string{path}, 14, "", "missing/repo@v1")
+	require.ErrorIs(t, err, errOnly)
+	lock, err = readLock(lockPath)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"actions/checkout@v7.0.0": shaCheckout, "actions/setup-go@v6": shaCodeQL}, lock)
+
+	freshRoot := t.TempDir()
+	writeLockAt(t, freshRoot, map[string]string{})
+	freshPath := writeFile(t, freshRoot, ".github/workflows/a.yml", "      - uses: actions/checkout@v7.0.0\n")
+	err = resolveWithSelection(freshRoot, githubTimesStub(t, 1, 1), []string{freshPath}, 14, "", "actions/checkout@v7.0.0")
+	require.ErrorIs(t, err, errOnly)
+	lock, err = readLock(filepath.Join(freshRoot, lockFile))
+	require.NoError(t, err)
+	assert.Empty(t, lock)
+}
+
 func Test_globFiles(t *testing.T) {
 	t.Parallel()
 

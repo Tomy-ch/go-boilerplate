@@ -91,8 +91,9 @@ var (
 	// serviceImageRe の取りこぼしを拾う緩いパターン。${{ }} を含む行だけは固定対象でないので外す。
 	serviceImageLoose = regexp.MustCompile(`^[ 	]+image[ 	]*:[ 	]*(?:[^\s$]|\$[^{])`)
 	// lockfile 行: "image:tag" = "sha256:..."
-	lockRe   = regexp.MustCompile(`^"([^"]+)"\s*=\s*"(sha256:[0-9a-f]+)"`)
-	digestRe = regexp.MustCompile(`(?m)^Digest:[ \t]+(sha256:[0-9a-f]+)`)
+	lockRe        = regexp.MustCompile(`^"([^"]+)"\s*=\s*"(sha256:[0-9a-f]+)"`)
+	digestRe      = regexp.MustCompile(`(?m)^Digest:[ \t]+(sha256:[0-9a-f]+)`)
+	allowDigestRe = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 )
 
 var (
@@ -113,7 +114,9 @@ var (
 	// errNoStepBack は、退行先の無い出来立て digest しか無く採用を見送った場合のエラー。
 	errNoStepBack = xerrors.New("退行先の無い出来立て image は採用できません")
 	// errLooseRef は、固定対象として解釈できない image 参照を検出した場合のエラー。
-	errLooseRef = xerrors.New("固定対象として解釈できない image 参照があります")
+	errLooseRef   = xerrors.New("固定対象として解釈できない image 参照があります")
+	errAllowFresh = xerrors.New("早期採用の指定が対象または解決先と一致しません")
+	errOnly       = xerrors.New("解決対象の指定が現在の参照と一致しません")
 )
 
 // target は走査対象のファイルと、その参照行を捕捉する正規表現（prefix/ref/suffix の 3 グループ）。
@@ -169,6 +172,8 @@ func run(args []string, wd func() (string, error)) error {
 	case "resolve":
 		fs := flag.NewFlagSet("resolve", flag.ContinueOnError)
 		minAge := fs.Int("min-age-days", 0, "N 日未満の新しすぎる digest は quarantine（0 で無効）")
+		allowFresh := fs.String("allow-fresh", "", "早期採用を許可する image:tag=sha256:digest（カンマ区切り）")
+		only := fs.String("only", "", "解決対象の image:tag（カンマ区切り、空なら全件）")
 		if err := fs.Parse(args[1:]); err != nil {
 			// ヘルプ要求は失敗ではないので 0 で終える。usage は flag が既に出力している。
 			if xerrors.Is(err, flag.ErrHelp) {
@@ -178,7 +183,10 @@ func run(args []string, wd func() (string, error)) error {
 			return xerrors.Wrap(err, "failed to parse flags")
 		}
 
-		return resolve(root, targets, *minAge)
+		if *allowFresh == "" && *only == "" {
+			return resolve(root, targets, *minAge)
+		}
+		return resolveWithSelection(root, targets, *minAge, *allowFresh, *only)
 	case "apply":
 		return applyOrCheck(root, targets, false)
 	case "check":
@@ -348,6 +356,40 @@ func lastColonSplit(s string) (string, string, bool) {
 }
 
 func resolve(root string, targets []target, minAgeDays int) error {
+	return resolveApproved(root, targets, minAgeDays, nil, nil)
+}
+
+func resolveWithAllow(root string, targets []target, minAgeDays int, raw string) error {
+	return resolveWithSelection(root, targets, minAgeDays, raw, "")
+}
+
+func resolveWithSelection(root string, targets []target, minAgeDays int, rawAllow, rawOnly string) error {
+	approved := map[string]string{}
+	if rawAllow != "" {
+		for _, item := range strings.Split(rawAllow, ",") {
+			key, digest, ok := strings.Cut(item, "=")
+			if !ok || key == "" || !allowDigestRe.MatchString(digest) {
+				return xerrors.Wrap(errAllowFresh, item)
+			}
+			if _, duplicate := approved[key]; duplicate {
+				return xerrors.Wrap(errAllowFresh, "重複: "+key)
+			}
+			approved[key] = digest
+		}
+	}
+	only := map[string]bool{}
+	if rawOnly != "" {
+		for _, key := range strings.Split(rawOnly, ",") {
+			if key == "" || only[key] {
+				return xerrors.Wrap(errOnly, key)
+			}
+			only[key] = true
+		}
+	}
+	return resolveApproved(root, targets, minAgeDays, approved, only)
+}
+
+func resolveApproved(root string, targets []target, minAgeDays int, approved map[string]string, only map[string]bool) error {
 	if err := validateLoose(root, targets); err != nil {
 		return err
 	}
@@ -355,9 +397,19 @@ func resolve(root string, targets []target, minAgeDays int) error {
 	if err != nil {
 		return err
 	}
-	// lockfile 不在（初回）は空マップで続行するが、それ以外の読み込み失敗は握り潰さず fail-close する
-	// （既存ピンが lock から脱落して quarantine の退行先が消え、出来立ての未検証 digest を掴むか
-	// errNoStepBack で落ちるかの二択になるのを防ぐ。applyOrCheck と対称）。
+	for key := range approved {
+		if _, ok := keys[key]; !ok {
+			return xerrors.Wrap(errAllowFresh, "対象外: "+key)
+		}
+		if len(only) > 0 && !only[key] {
+			return xerrors.Wrap(errAllowFresh, "解決対象外: "+key)
+		}
+	}
+	for key := range only {
+		if _, ok := keys[key]; !ok {
+			return xerrors.Wrap(errOnly, "対象外: "+key)
+		}
+	}
 	existing, err := readLock(filepath.Join(root, lockFile))
 	if !isIgnorableLockErr(err) {
 		return xerrors.Wrap(err, "read lockfile")
@@ -367,11 +419,26 @@ func resolve(root string, targets []target, minAgeDays int) error {
 	lock := map[string]string{}
 	var notes, skipped []string
 	for k, r := range keys {
+		if len(only) > 0 && !only[k] {
+			prev, ok := existing[k]
+			if !ok {
+				return xerrors.Wrap(errOnly, "既存ピン無し: "+k)
+			}
+			lock[k] = prev
+			continue
+		}
 		digest, err := resolveDigest(ctx, r.key())
 		if err != nil {
 			return xerrors.Wrap(err, "resolve "+k)
 		}
-		use, note, err := quarantine(ctx, r, k, digest, minAgeDays, existing)
+		if expected, ok := approved[k]; ok && expected != digest {
+			return xerrors.Wrap(errAllowFresh, fmt.Sprintf("%s: 承認 %s、現在 %s", k, expected, digest))
+		}
+		ageDays := minAgeDays
+		if _, ok := approved[k]; ok {
+			ageDays = 0
+		}
+		use, note, err := quarantine(ctx, r, k, digest, ageDays, existing)
 		if err != nil {
 			return xerrors.Wrap(err, "age "+k)
 		}
@@ -388,6 +455,10 @@ func resolve(root string, targets []target, minAgeDays int) error {
 	sort.Strings(notes)
 	for _, n := range notes {
 		log.Printf("  ⚠️ %s", n)
+	}
+	if len(only) > 0 && len(skipped) > 0 {
+		sort.Strings(skipped)
+		return xerrors.Wrap(errNoStepBack, "選択対象が隔離中: "+strings.Join(skipped, ", "))
 	}
 
 	if err := writeLock(filepath.Join(root, lockFile), lock); err != nil {

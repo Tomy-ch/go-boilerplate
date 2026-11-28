@@ -51,8 +51,9 @@ var (
 	// クオートは値に含めない。含めるとクオート文字が repo / tag に混入したキーで lockfile を引き、
 	// resolve がそれを GitHub のリポジトリ名として扱って必ず失敗する。厳密パターンから外れた行は
 	// detectLooseUses が拾い、クオートを外して書き直せば通る形で fail-close する。
-	usesRe = regexp.MustCompile(`(?m)^([ \t]*(?:-[ \t]*)?uses:[ \t]*)([^@\s'"]+)@([^\s#'"]+)(?:[ \t]*#[ \t]*(\S+))?[ \t]*$`)
-	lockRe = regexp.MustCompile(`^"([^"]+)"\s*=\s*"([0-9a-f]{40})"`)
+	usesRe     = regexp.MustCompile(`(?m)^([ \t]*(?:-[ \t]*)?uses:[ \t]*)([^@\s'"]+)@([^\s#'"]+)(?:[ \t]*#[ \t]*(\S+))?[ \t]*$`)
+	lockRe     = regexp.MustCompile(`^"([^"]+)"\s*=\s*"([0-9a-f]{40})"`)
+	allowSHARe = regexp.MustCompile(`^[0-9a-f]{40}$`)
 	// usesRe の取りこぼしを拾う緩いパターン。行頭にアンカーせず、クオートされたキー（`"uses":`）も
 	// 拾い、値は行末までまとめて捉えて呼び出し元が解釈する。直前の文字を見るのは `disuses:` のような
 	// 語末一致を弾くため。
@@ -79,7 +80,9 @@ var (
 	// errLockMissingKey は、uses: の参照が lockfile に登録されていない場合のエラー。
 	errLockMissingKey = xerrors.New("lockfile に未登録の参照があります")
 	// errPinDrift は、check で未固定・古い参照を検出した場合のエラー。
-	errPinDrift = xerrors.New("未固定/古い参照があります")
+	errPinDrift   = xerrors.New("未固定/古い参照があります")
+	errAllowFresh = xerrors.New("早期採用の指定が対象または解決先と一致しません")
+	errOnly       = xerrors.New("解決対象の指定が現在の参照と一致しません")
 )
 
 // ref はアクション参照 1 件。repo は owner/repo、sub はサブパス（codeql-action/init 等）、tag は固定対象の版。
@@ -134,6 +137,8 @@ func run(args []string, wd func() (string, error), apiBase string) error {
 	case "resolve":
 		fs := flag.NewFlagSet("resolve", flag.ContinueOnError)
 		minAge := fs.Int("min-age-days", 0, "N 日未満のコミットは quarantine（0 で無効）")
+		allowFresh := fs.String("allow-fresh", "", "早期採用を許可する owner/repo@tag=SHA（カンマ区切り）")
+		only := fs.String("only", "", "解決対象の owner/repo@tag（カンマ区切り、空なら全件）")
 		if err := fs.Parse(args[1:]); err != nil {
 			// ヘルプ要求は失敗ではないので 0 で終える。usage は flag が既に出力している。
 			if xerrors.Is(err, flag.ErrHelp) {
@@ -143,7 +148,10 @@ func run(args []string, wd func() (string, error), apiBase string) error {
 			return xerrors.Wrap(err, "failed to parse flags")
 		}
 
-		return resolve(root, apiBase, files, *minAge)
+		if *allowFresh == "" && *only == "" {
+			return resolve(root, apiBase, files, *minAge)
+		}
+		return resolveWithSelection(root, apiBase, files, *minAge, *allowFresh, *only)
 	case "apply":
 		return applyOrCheck(root, files, false)
 	case "check":
@@ -264,9 +272,56 @@ func looseUsesValue(rest string) (string, bool) {
 // resolve は走査対象の参照を SHA へ解決して lockfile を書き直す。
 // apiBase は経過日数を問い合わせる GitHub API のルート URL（本番は githubAPIBase）。
 func resolve(root, apiBase string, files []string, minAgeDays int) error {
+	return resolveApproved(root, apiBase, files, minAgeDays, nil, nil)
+}
+
+func resolveWithAllow(root, apiBase string, files []string, minAgeDays int, raw string) error {
+	return resolveWithSelection(root, apiBase, files, minAgeDays, raw, "")
+}
+
+func resolveWithSelection(root, apiBase string, files []string, minAgeDays int, rawAllow, rawOnly string) error {
+	approved := map[string]string{}
+	if rawAllow != "" {
+		for _, item := range strings.Split(rawAllow, ",") {
+			key, sha, ok := strings.Cut(item, "=")
+			if !ok || key == "" || !allowSHARe.MatchString(sha) {
+				return xerrors.Wrap(errAllowFresh, item)
+			}
+			if _, duplicate := approved[key]; duplicate {
+				return xerrors.Wrap(errAllowFresh, "重複: "+key)
+			}
+			approved[key] = sha
+		}
+	}
+	only := map[string]bool{}
+	if rawOnly != "" {
+		for _, key := range strings.Split(rawOnly, ",") {
+			if key == "" || only[key] {
+				return xerrors.Wrap(errOnly, key)
+			}
+			only[key] = true
+		}
+	}
+	return resolveApproved(root, apiBase, files, minAgeDays, approved, only)
+}
+
+func resolveApproved(root, apiBase string, files []string, minAgeDays int, approved map[string]string, only map[string]bool) error {
 	keys, err := collectKeys(root, files)
 	if err != nil {
 		return err
+	}
+	for key := range approved {
+		if _, ok := keys[key]; !ok {
+			return xerrors.Wrap(errAllowFresh, "対象外: "+key)
+		}
+		if len(only) > 0 && !only[key] {
+			return xerrors.Wrap(errAllowFresh, "解決対象外: "+key)
+		}
+	}
+	for key := range only {
+		if _, ok := keys[key]; !ok {
+			return xerrors.Wrap(errOnly, "対象外: "+key)
+		}
 	}
 	// lockfile 不在（初回）は空マップで続行するが、それ以外の読み込み失敗は握り潰さず fail-close する
 	// （既存ピンが lock から脱落し供給網ガードの維持保証が破れるのを防ぐ。applyOrCheck と対称）。
@@ -277,14 +332,29 @@ func resolve(root, apiBase string, files []string, minAgeDays int) error {
 
 	ctx := context.Background()
 	lock := map[string]string{}
-	var notes []string
+	var notes, skipped []string
 	for k, r := range keys {
+		if len(only) > 0 && !only[k] {
+			prev, ok := existing[k]
+			if !ok {
+				return xerrors.Wrap(errOnly, "既存ピン無し: "+k)
+			}
+			lock[k] = prev
+			continue
+		}
 		sha, err := resolveSHA(ctx, r.repo, r.tag)
 		if err != nil {
 			return xerrors.Wrap(err, "resolve "+k)
 		}
+		if expected, ok := approved[k]; ok && expected != sha {
+			return xerrors.Wrap(errAllowFresh, fmt.Sprintf("%s: 承認 %s、現在 %s", k, expected, sha))
+		}
+		ageDays := minAgeDays
+		if _, ok := approved[k]; ok {
+			ageDays = 0
+		}
 		ageFn := func() (int, error) { return refAgeDays(ctx, apiBase, r.repo, r.tag, sha) }
-		use, note, err := quarantine(ageFn, k, sha, minAgeDays, existing)
+		use, note, err := quarantine(ageFn, k, sha, ageDays, existing)
 		if err != nil {
 			return xerrors.Wrap(err, "age "+k)
 		}
@@ -292,6 +362,7 @@ func resolve(root, apiBase string, files []string, minAgeDays int) error {
 			notes = append(notes, note)
 		}
 		if use == "" {
+			skipped = append(skipped, k)
 			continue
 		}
 		lock[k] = use
@@ -300,6 +371,10 @@ func resolve(root, apiBase string, files []string, minAgeDays int) error {
 	sort.Strings(notes)
 	for _, n := range notes {
 		log.Printf("  ⚠️ %s", n)
+	}
+	if len(only) > 0 && len(skipped) > 0 {
+		sort.Strings(skipped)
+		return xerrors.Wrap(errOnly, "選択対象が隔離中: "+strings.Join(skipped, ", "))
 	}
 
 	if err := writeLock(filepath.Join(root, lockFile), lock); err != nil {

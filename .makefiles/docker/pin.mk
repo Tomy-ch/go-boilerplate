@@ -5,9 +5,11 @@
 
 # supply-chain cooldown: N 日未満の新しすぎる digest は採用しない（0 で無効）
 PIN_IMAGES_MIN_AGE_DAYS ?= 14
+PIN_IMAGES_ALLOW_FRESH ?=
+PIN_IMAGES_ONLY ?=
 
 pin-images-resolve:
-	@go run ./scripts/pin-images resolve --min-age-days=$(PIN_IMAGES_MIN_AGE_DAYS)
+	@go run ./scripts/pin-images resolve --min-age-days=$(PIN_IMAGES_MIN_AGE_DAYS) --allow-fresh='$(PIN_IMAGES_ALLOW_FRESH)' --only='$(PIN_IMAGES_ONLY)'
 
 pin-images-apply:
 	@go run ./scripts/pin-images apply
