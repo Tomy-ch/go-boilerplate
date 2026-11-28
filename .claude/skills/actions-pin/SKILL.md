@@ -51,7 +51,7 @@ Parse the invocation arguments (order-independent); they drive behavior so the s
 
 Examples: `/actions-pin` (minor, 14d) · `/actions-pin major` (minor+major, 14d) · `/actions-pin major 30` (major, 30d) · `/actions-pin 21` (minor, 21d).
 
-The exclusion days must be a non-negative integer. `0` disables the quarantine (adopt even brand-new releases) — only honor it when the user explicitly passes `0`, and surface the supply-chain risk.
+The exclusion days must be a non-negative integer. `0` disables the quarantine (adopt even brand-new releases) — only honor it on a standalone invocation when the user explicitly passes `0`, and surface the supply-chain risk. To adopt individual fresh Actions while every other Action keeps the normal window, use the exact per-ref allowlist in step 7 instead; never use a global `0` for a mixed batch.
 
 ## AI Modification Scope
 
@@ -121,7 +121,7 @@ Triage is report-only. It never edits a comment tag, the lockfile, or a `uses:` 
 
 ### 5. Display Plan and Confirm
 
-Print a Japanese summary: bumps to apply (moving `# vM` / exact step-back `# vM.x.y`, each with the chosen version + its age), held items (with reason: still-fresh new major / breaking `with:` / no aged release), and unchanged. Then confirm the concrete set via `AskUserQuestion` (`multiSelect: true` when several independent bumps are offered) so the step-back and hold decisions are visible before any write.
+Print a Japanese summary: bumps to apply (moving `# vM` / exact step-back `# vM.x.y`, each with the chosen version + its age), held items (with reason: still-fresh new major / breaking `with:` / no aged release), and unchanged. Then, on a standalone invocation, confirm the concrete set via `AskUserQuestion` (`multiSelect: true` when several independent bumps are offered) so the step-back and hold decisions are visible before any write. In *Integrated-plan mode*, verify and use only the exact set already approved through `/all-version-upgrade` instead of asking. Do not write until one of these confirmations exists.
 
 ### 6. Edit Comment Tags
 
@@ -134,6 +134,15 @@ export GITHUB_TOKEN="$(gh auth token)"
 make pin-actions-resolve PIN_ACTIONS_MIN_AGE_DAYS=<N>   # the parsed exclusion days
 make pin-actions-apply
 ```
+
+In integrated-plan mode, pass exactly the approved target keys as `PIN_ACTIONS_ONLY` so every unselected live ref keeps its existing lockfile SHA. For an individually approved fresh Action, keep `<N>` at its normal value and also pass the exact ref and SHA as `PIN_ACTIONS_ALLOW_FRESH`, comma-separated for several:
+
+```sh
+make ai-pin-actions-resolve PIN_ACTIONS_MIN_AGE_DAYS=<N> PIN_ACTIONS_ONLY='owner/repo@tag,...' PIN_ACTIONS_ALLOW_FRESH='owner/repo@tag=<40-hex-sha>'
+make ai-pin-actions-apply
+```
+
+`resolve` fails before rewriting the lockfile when a `PIN_ACTIONS_ONLY` key matches no live `uses:`, when an unselected live ref has no prior lockfile pin, or when a `PIN_ACTIONS_ALLOW_FRESH` entry is outside the selected set. It accepts a fresh SHA only when the live tag resolves to exactly that SHA, and rejects a changed or unknown target. Every other Action stays under the normal window. Outside integrated-plan mode, early adoption is only an approved `days=0` standalone decision; never use a global `days=0` for a mixed batch.
 
 `resolve` re-resolves every referenced tag (current-major actions also get their latest aged within-major SHA) and prints `⚠️ ... 既存ピンを維持` for any whose within-major head is inside the window — expected, not a failure.
 
@@ -189,10 +198,26 @@ Confirm before reporting completion:
 - [ ] Rule 3 holds (and advisory-driven fresh heads) triaged via `/supply-chain-triage` with the lockfile SHA as baseline; step-backs left untriaged by design
 - [ ] Lockfile diff checked for an **exact** tag whose SHA moved (re-pointed tag → stop before `apply`, triage, report)
 - [ ] Any `resolve` quarantine note on a tag whose release looked aged recognized as the commit-date gate firing, not an error
-- [ ] Plan (bumps / step-backs / holds with reasons, with any triage band) presented and confirmed via `AskUserQuestion`
+- [ ] Plan (bumps / step-backs / holds with reasons, with any triage band) presented and confirmed via `AskUserQuestion` (or, in *Integrated-plan mode*, the exact approved set re-checked against live references)
 - [ ] Comment tags edited only for approved bumps; held / unchanged actions left untouched
-- [ ] `make pin-actions-resolve PIN_ACTIONS_MIN_AGE_DAYS=<N>` + `make pin-actions-apply` run
+- [ ] `make pin-actions-resolve PIN_ACTIONS_MIN_AGE_DAYS=<N>` + `make pin-actions-apply` run; any approved fresh Action passed only as an exact `PIN_ACTIONS_ALLOW_FRESH` entry, never as a global `days=0` for a mixed batch
 - [ ] `make pin-actions-check` + `make actions-lint` run and reported
 - [ ] Exact-version step-back pins introduced are listed for later revisit
 - [ ] After updating `SKILL.md`, also update `SKILL.ja.md` to keep the Japanese translation in sync
 - [ ] No commit / stage / push performed
+
+## Integrated-plan mode
+
+Accept a handoff from `/all-version-upgrade` only when the plan it passes (its `tmp/version-upgrade/plan-<timestamp>.md` path) carries all of the following, approved by the same user who is running this session through that skill's single `AskUserQuestion`:
+
+- the explicit approval of the **exact** set of Actions to update;
+- the base branch and HEAD the plan was built on;
+- for each selected Action, its current comment tag and lockfile SHA, and its exact target tag and SHA;
+- the release evidence (`published_at` and resolved commit date) for each target;
+- for any selected target still inside the window, the `/supply-chain-triage` result and the exact `owner/repo@tag=<sha>` early-adoption entry the plan approved. A triage score alone is never approval.
+
+If any of these is missing or the approval is not an explicit user answer, do not use this mode — run standalone and confirm the set via `AskUserQuestion` in step 5.
+
+Before writing anything, re-read the values: the live `uses:` references and `.github/actions-pin.toml`, the upstream identity of each target (tag, resolved SHA, release), the current branch's base and `git rev-parse HEAD`. If any value has drifted from the plan, stop and return to `/all-version-upgrade` for a new decision; never re-answer it here or on the user's behalf.
+
+This mode substitutes only the duplicate set confirmation in step 5. Run every other step of this skill unchanged — the `with:` review for major bumps, the re-pointed-exact-tag stop in step 7, the `PIN_ACTIONS_ONLY` selection of exactly the approved targets and the per-ref `PIN_ACTIONS_ALLOW_FRESH` for approved fresh targets in step 7, and verification. Do not update any Action outside the approved set. Standalone invocations keep step 5.

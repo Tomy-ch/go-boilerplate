@@ -4,7 +4,7 @@
 
 # Docker base image の pin 更新
 
-このスキルは `docker/*/Dockerfile` の `FROM` base image **および `docker-compose*.yaml` のサービス `image:`** の **digest 固定**を監査・更新する。**サプライチェーン cooldown ゲート**を備え、image-config の `created` が除外期間（`PIN_IMAGES_MIN_AGE_DAYS`、既定 14 日）より新しい digest は採用しない。公開直後の（侵害されている可能性のある）再ビルドを、upstream が検知・取り下げる前に取り込まないため。
+このスキルは Dockerfile、Compose、workflow の registry image の **digest 固定**を監査・更新する。**サプライチェーン cooldown ゲート**を備え、image-config の `created` が除外期間（`PIN_IMAGES_MIN_AGE_DAYS`、既定 14 日）より新しい digest は、明示的な早期採用判断がない限り採用しない。公開直後の（侵害されている可能性のある）再ビルドを、upstream が検知・取り下げる前に取り込まないため。
 
 `actions-pin` の姉妹スキル。あちらは GitHub Actions の `uses:` を commit SHA へ、こちらは Docker image を digest へ固定する。cooldown の思想は共通だが SSOT が異なる。
 
@@ -26,7 +26,7 @@
 
 1. **十分に古い → 採用。** 現在 digest の image-config `created` が cutoff より古ければ → lockfile に書き出し、`apply` が pin する。
 2. **新しすぎる・前回 lock あり → 前回を維持。** 現在 digest が窓の内側だが、lockfile に当該 `image:tag` の既存エントリがあれば → 既存（より古く検証済み）の pin を維持し、quarantine として報告する。
-3. **新しすぎる・前回 lock なし（初回）→ 拒否（非ゼロ終了）。** 現在 digest が窓の内側で前回 lock も無ければ、退行できる検証済みの古い digest が無い——新しいものを採るのも、tag のまま（未固定）残すのも、未検証の base image を出荷することになる。よって `resolve` は tag のまま残さず、当該 image と採用可能日（`created + N 日`）を報告して非ゼロ終了する。採用は、古くなってから意図的に行うか、`days=0` でブートストラップする（リスクを受容する）場合のみ。
+3. **新しすぎる・前回 lock なし（初回）→ 拒否（非ゼロ終了）。** 現在 digest が窓の内側で前回 lock も無ければ、退行できる検証済みの古い digest が無い——新しいものを採るのも、tag のまま（未固定）残すのも、未検証の base image を出荷することになる。よって `resolve` は tag のまま残さず、当該 image と採用可能日（`created + N 日`）を報告して非ゼロ終了する。採用は、古くなってからか、トリアージを経た正確な早期採用判断（単独起動の `days=0` または統合計画の `PIN_IMAGES_ALLOW_FRESH`）による場合のみ。
 
 `actions-pin` と異なる理由：git tag/release は列挙可能で不変な履歴を持つため、`actions-pin` は「1つ前の exact version」へ step-back できる。**mutable な image tag には問い合わせ可能な履歴が無い**——レジストリは「その tag が*今*指す先」しか答えない。よって step-back 先はツール自身の前回 lock（ルール 2）のみ。初回は step-back 先が無く、退行先の無い出来立て image こそが危険なケース（未検証・侵害されている可能性のある再ビルド）なので、ルール 3 は pin も tag 出荷もせず fail-closed で失敗させる。
 
@@ -51,6 +51,8 @@
 | トークン | 意味 | 既定 |
 | --- | --- | --- |
 | 裸の整数、または `days=N`（`--days N`） | 除外期間（日）= `PIN_IMAGES_MIN_AGE_DAYS`。 | `14` |
+| `allow-fresh=image:tag=sha256:<64-hex>` | 個別に承認された正確な早期採用。`PIN_IMAGES_ALLOW_FRESH` に複数指定する場合はカンマで区切る。 | なし |
+| `only=image:tag,...` | `PIN_IMAGES_ONLY` で正確な選択対象だけを解決し、その他の既存 pin を維持する。 | 全対象 |
 
 例: `/images-pin`（14日）・`/images-pin 30`（30日）・`/images-pin days=7`。
 
@@ -125,6 +127,8 @@ make docker-lint          # docker/*/Dockerfile に hadolint
 日本語で要約する：新規 pin / digest 更新した image（digest の経過日数つき）、前回の古い pin を維持した image（ルール 2、理由つき）、ルール 3 のハード失敗があればそれ（新しすぎる・前回 lock なし——採用可能日、手順 2.5 を実行した場合はトリアージのバンド、そしてユーザーが待機を選んだか `days=0` でブートストラップしたか）、検証結果。ルール 2 で維持した image を列挙し、古くなったら再実行すべきことを示す。commit / stage / push はしない——ユーザーが `/commit`（これらは `CI:` または `Build:` 接頭辞）を手動実行する。
 
 ## 補足
+
+- **統合計画モード。** `all-version-upgrade` からの引き継ぎは、同じユーザーの明示的な一括承認、base/HEAD、現行タグと digest、目標タグと digest、早期採用候補のトリアージ結果を含む場合だけ受け入れる。書き込み前に参照と registry の digest を再確認し、ずれがあれば統合スキルへ戻して再承認を求める。承認済みの正確なキーだけを `PIN_IMAGES_ONLY='image:tag,...'` で渡し、その他の生きた image の既存 pin を維持する。選択した image には通常の 14 日間を適用する。承認済みの新しい対象だけを `PIN_IMAGES_ALLOW_FRESH='image:tag=sha256:<64-hex>'` として `make ai-pin-images-resolve` に渡す。複数指定はカンマで区切る。`resolve` は変化した対象と対象外の指定を lockfile 書き換え前に拒否する。単独起動では従来の `days` の選択とタグ変更禁止を維持する。
 
 - **速く動く tag は停滞しうる。** tag が `N` 日より短い周期で再ビルドされると現在 digest が常に新しく、pin が最後の古い digest から進まない。これは cooldown の受容コスト。セキュリティパッチを早く採る必要があるときだけ意図的に `N` を下げる（リスクを明示）——その際は緊急性だけで override せず、先に digest をトリアージする（手順 2.5）。
 - **証拠が薄いのはエコシステムの性質であってトリアージの不足ではない。** 再ビルドには読むべき source 差分が存在しないため、ここでの `/supply-chain-triage` は SBOM のパッケージ差分と image config に頼り、しばしば INSUFFICIENT-EVIDENCE を返す。ルール 2・3 が存在するのはまさにこのエコシステムが直接答えられないからであり、cooldown が 7 日ではなく 14 日である理由もそれである。

@@ -29,7 +29,7 @@
 
 ## 最初に行うこと: `min_age_days` の確認
 
-このスキルでは、**スキル起動直後に必ず `AskUserQuestion` でしきい値を確認する**。
+単体で起動された場合、このスキルでは、**スキル起動直後に必ず `AskUserQuestion` でしきい値を確認する**。例外は後述の *Integrated-plan mode* だけである。
 
 手順:
 
@@ -79,6 +79,8 @@
 - **stable な最新バージョン**（`-rc` / `-beta` / `-alpha` / `-pre` / `-dev` 等の pre-release タグは除外）
 - **公開日時**（ISO 8601）
 
+`go` / `node` / `python` の言語ランタイムは [ADR-0095](../../../docs/adr/0095-malicious-package-detection-via-cooldown.ja.md) により**公開 cooldown の対象外**であり、経過日数を理由に `pending` へ分類しない。それでも公開日と互換性リスクは記録する（ランタイムは別途、LTS を待つ方針で管理される）。免除されるのはバージョン値だけであり、ランタイム bump が動かす Docker base image の digest は引き続き `images-pin` のゲートを受ける（ステップ 8）。
+
 GitHub Releases 系は `gh api` を優先する（`GITHUB_TOKEN` 経由で認証され rate limit が緩和される）。それ以外のエンドポイントは `curl -fsSL` で取得する。
 
 ### 2. 分類
@@ -89,7 +91,7 @@ GitHub Releases 系は `gh api` を優先する（`GITHUB_TOKEN` 経由で認証
 | --- | --- |
 | **up-to-date** | `pinned == latest`（先頭 `v` の有無を正規化したうえで一致） |
 | **eligible** | `pinned != latest` かつ `now - release_date >= MIN_AGE_DAYS` |
-| **pending** | `pinned != latest` かつ `now - release_date < MIN_AGE_DAYS` |
+| **pending** | `pinned != latest` かつ `now - release_date < MIN_AGE_DAYS`（`go` / `node` / `python` ランタイムには適用しない — ステップ 1 参照） |
 | **resolution_failed** | backend lookup が失敗（ネットワークエラー / 404 / parse 失敗） |
 
 セーフガード: semver で「downgrade」になる場合は `resolution_failed` 扱い（reason: "potential downgrade"）。
@@ -133,7 +135,7 @@ backend、ツールキー、候補バージョン、**`mise.toml` で現在ピ�
 
 **eligible** が空で、かつトリアージから判断へ進んだ pending も無ければ、ステップ 7 へスキップし書き換えは行わない。
 
-そうでなければ `AskUserQuestion` を `multiSelect: true` で呼ぶ。各 option は 1 つの eligible ツールに対応し、description にバージョン差分と公開日を載せる。既定状態: 全選択。
+そうでなければ、単体起動時は `AskUserQuestion` を `multiSelect: true` で呼ぶ。各 option は 1 つの eligible ツールに対応し、description にバージョン差分と公開日を載せる。既定状態: 全選択。*Integrated-plan mode* では質問せず、承認済みの厳密な集合だけを適用する。
 
 ユーザーは個別 deselect 可能（特定 bump が既知の壊れもの等）。
 
@@ -233,13 +235,13 @@ pin と lockfile が一致しているかを見る検査であり、いま宣言
 
 完了報告時に以下を確認すること。
 
-- [ ] `<MIN_AGE_DAYS>` を `AskUserQuestion` でユーザーに確認済み
+- [ ] `<MIN_AGE_DAYS>` を `AskUserQuestion` でユーザーに確認済み（*Integrated-plan mode* では承認済み計画のゲート窓を単一の値でなく backend ごとに採用し再確認済み）
 - [ ] 宣言の 2 か所（`mise.toml` の `[tools]` と全 `python/*.in`）を列挙済み
 - [ ] 全エントリの backend を resolve（不能なら理由付きで resolution_failed に分類）
-- [ ] 各ツールを up-to-date / eligible / pending / resolution_failed のいずれかに分類
+- [ ] 各ツールを up-to-date / eligible / pending / resolution_failed のいずれかに分類。`go` / `node` / `python` ランタイムは経過日数で pending にせず、公開日と互換性リスクは記録した
 - [ ] 分類結果テーブルをユーザーに提示
 - [ ] 勧告が run の契機なら pending リリースを `/supply-chain-triage` でトリアージ（baseline = `mise.toml` のピン済みバージョン）。そうでなければ実行せず提示にとどめる
-- [ ] eligible が非空なら、per-tool 適用候補を `AskUserQuestion` で確定。早期採用する pending は別枠・既定未選択・バンド付きで提示
+- [ ] eligible が非空なら、per-tool 適用候補を `AskUserQuestion` で確定（*Integrated-plan mode* では計画で承認済みの厳密な集合）。早期採用する pending は別枠・既定未選択・バンド付きで提示
 - [ ] `mise.toml` を承認分のみ atomic に書き換え、key 形式と `v` prefix 慣習を保持
 - [ ] 承認された `python/*.in` の pin を書き換え（パッケージ名と extras を保持）、`make py-lock` を実行し、両方のファイルを残す。`.txt` は手書きしない
 - [ ] `make py-lock` が書き換えたすべての `python/*.txt` を、報告の前に `/dep-vuln-upgrade` の lockfile モードで監査した
@@ -251,3 +253,19 @@ pin と lockfile が一致しているかを見る検査であり、いま宣言
 - [ ] 最終結果テーブルをユーザーに報告
 - [ ] `SKILL.md` 更新時は `SKILL.ja.md` も同期
 - [ ] コミット / stage / push は一切実行しない
+
+## Integrated-plan mode
+
+`/all-version-upgrade` からの引き渡しを受け付けるのは、渡された計画（その `tmp/version-upgrade/plan-<timestamp>.md` のパス）が以下をすべて備え、かつそれがこのセッションを動かしている同じユーザーによって、同スキルの単一の `AskUserQuestion` で承認されている場合だけである。
+
+- 更新するツールの**厳密な**集合に対する明示的な承認
+- 計画を作成した時点の base ブランチと HEAD
+- 選択された各ツールについて、厳密な現在の pin（`mise.toml` または `python/*.in`）と厳密な target バージョン
+- 実際のゲート（`make ai-tool-cooldown-gate`）が選択された各ツールの backend に設定する、**backend ごとの** cooldown 窓（単一のグローバルな `<MIN_AGE_DAYS>` ではない）
+- 窓の内側にある版を選択した場合は、その `/supply-chain-triage` の結果と、計画が承認した厳密なバージョン・期限付きの bypass エントリ（`.github/tool-cooldown-bypass.toml`）。トリアージのスコアだけでは承認にならない。
+
+いずれかが欠けている、または承認がユーザーの明示的な回答でない場合はこのモードを使わず、単体起動として両方の質問を `AskUserQuestion` で行う。
+
+書き込む前に値を読み直す: `mise.toml` / `python/*.in` の宣言、各 target の upstream 上の同一性（バージョンとリリース）、現在のブランチの base と `git rev-parse HEAD`。計画からずれている値があれば停止し、新しい判断のため `/all-version-upgrade` に戻す。ここで、あるいはユーザーに代わって答え直してはならない。
+
+このモードが置き換えるのは回答済みの 2 つの質問（*最初に行うこと* のしきい値と、ステップ 5 の per-tool 集合）だけである。手順が `<MIN_AGE_DAYS>` を参照する箇所（ステップ 2 の分類、ステップ 4 のトリアージ）では、計画に記録された当該ツール自身の backend 窓を使う。それ以外のステップ——宣言の更新、`make py-lock`、`make sync-versions`、ステップ 8 の image-pin との結合（これは引き続き独自の判断を提示する）、lockfile 監査、検証——はそのまま実行する。承認された集合の外のツールは更新しない。単体起動では両方の確認を維持する。

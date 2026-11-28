@@ -12,7 +12,7 @@
 
 ## 最初に行うこと: 対象バージョンの確認
 
-このスキルでは、**スキル起動直後に必ず `AskUserQuestion` で対象バージョンを確認する**。
+単独起動時、このスキルでは**スキル起動直後に必ず `AskUserQuestion` で対象バージョンを確認する**。例外は後述の *Integrated-plan mode* のみ。
 スキル引数や直近メッセージにバージョンらしき文字列があっても、それを採用して即実行に進んではならない（誤指定を防ぐため、明示的な確認を必須とする）。
 
 手順:
@@ -117,7 +117,7 @@ make tidy-lib
 
 Go ランタイムのアップグレードは依存ライブラリをまとめて更新する好機でもある。**更新するかをユーザーに確認**し、回答に従って実行する。
 
-このステップでは **必ず `AskUserQuestion` を呼び出して**更新レベルを確認する。選択肢:
+単独起動時、このステップでは **必ず `AskUserQuestion` を呼び出して**更新レベルを確認する。*Integrated-plan mode* では承認済みのモジュール更新の選択をそのまま使う。選択肢:
 
 - **マイナー含む最新（`go get -u ./...`）** — 全 direct/indirect 依存を同一メジャー内の最新マイナー/パッチへ更新。新機能を取り込むが、挙動変化の小さなリスクあり。
 - **パッチのみ（`go get -u=patch ./...`）** — 現行マイナー内に留める。最も安全。
@@ -215,14 +215,14 @@ make tool-runners-build-clean
 
 完了報告時に以下を確認すること。
 
-- [ ] 対象バージョン `<TARGET_VERSION>` を `AskUserQuestion` でユーザーに確認済み
+- [ ] 対象バージョン `<TARGET_VERSION>` を `AskUserQuestion` でユーザーに確認済み（*Integrated-plan mode* ではユーザー承認済みの計画から取り、ツリーと再照合済み）
 - [ ] リリースノート確認
 - [ ] `mise.toml` の `[tools] go` を `<TARGET_VERSION>` に更新
 - [ ] `make sync-versions` 実行（go.mod / Dockerfile / docker/**/README.md へ伝播）
 - [ ] base image digest を再固定（`make pin-images-resolve` + `pin-images-apply` + `pin-images-check`）。公開直後のイメージでは新 `golang:` tag に対するルール 3 の fail-closed が想定どおりの結果であり、結合（古くなるのを待つか、トリアージのうえ `days=0` でブートストラップするか）とともに提示する。無理に通さず、tag と digest の食い違いを残さない
 - [ ] ローカル Go の更新（`make go-update`、ユーザー作業）
 - [ ] `make tidy-lib` 実行
-- [ ] （任意）Go モジュール依存の更新を `AskUserQuestion` でユーザーに確認。実施する場合は `go get -u[=patch] ./...` + `make tidy-lib` を実行し、`go` directive は `<TARGET_VERSION>` のまま維持
+- [ ] （任意）Go モジュール依存の更新を `AskUserQuestion` でユーザーに確認（*Integrated-plan mode* では承認済み計画から取る）。実施する場合は `go get -u[=patch] ./...` + `make tidy-lib` を実行し、`go` directive は `<TARGET_VERSION>` のまま維持
 - [ ] `make install-tools` 実行
 - [ ] Docker コンテナの再ビルド
 - [ ] コード生成の再実行
@@ -234,3 +234,18 @@ make tool-runners-build-clean
 - `go.mod` / Dockerfile / `docker/**/README.md` を手動編集しないこと — これらは `make sync-versions` の管轄。`mise.toml` を編集してから sync を再実行する。
 - PR への push は明示的にユーザーから指示があった場合のみ実行すること
 - `SKILL.md` を更新したら、日本語訳を同期するため `SKILL.ja.md` も更新すること
+
+## Integrated-plan mode
+
+`/all-version-upgrade` からの引き渡しは、それが渡す計画（`tmp/version-upgrade/plan-<timestamp>.md` のパス）が以下をすべて含み、かつ同スキルの単一の `AskUserQuestion` を通じて、このセッションを動かしている同じユーザーが承認している場合に限り受け入れる。
+
+- **厳密な** Go 対象バージョン（`X.Y.Z`。範囲や "latest" ではない）への明示的な承認
+- 計画作成時点の `mise.toml` の `[tools] go` の値
+- 計画の元になった base ブランチと HEAD
+- それとは別の Go モジュール更新の選択（`latest minor` / `patch only` / `skip`）
+
+いずれかが欠けている、または承認がユーザーの明示的な回答でない場合はこのモードを使わず、単独起動として両方の質問を `AskUserQuestion` で行う。
+
+何かを書き込む前に値を読み直す: `mise.toml` の `[tools] go`、現在のブランチの base と `git rev-parse HEAD`、計画上の対象。いずれかが計画からずれていたら停止し、新たな判断を求めて `/all-version-upgrade` に戻す。ここで、あるいはユーザーに代わって回答し直してはならない。
+
+このモードが置き換えるのは、既に回答済みの 2 つの質問（*最初に行うこと* の対象バージョンと、ステップ 6 の更新レベル）だけである。新しいブランチは切らず、計画の base / HEAD が示すブランチで作業する。ユーザー作業である `make go-update` や、独自の判断を提示するステップ 10 の image pin との結合を含め、このスキルの他の準備・伝播・検証ステップはすべてそのまま実行する。承認された選択を超えてモジュール依存を上げてはならない。単独起動では両方の確認を維持する。

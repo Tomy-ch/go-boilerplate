@@ -31,7 +31,7 @@ Do NOT use this skill for:
 
 ## First Step: Confirm `min_age_days`
 
-This skill **MUST call `AskUserQuestion` immediately after invocation** to confirm the quarantine threshold.
+On a standalone invocation, this skill **MUST call `AskUserQuestion` immediately after invocation** to confirm the quarantine threshold. The *Integrated-plan mode* below is the only exception.
 
 Procedure:
 
@@ -82,6 +82,8 @@ For each tool, fetch:
 - **Latest stable version** (skip pre-release tags: `-rc`, `-beta`, `-alpha`, `-pre`, `-dev`, etc.)
 - **Release date** (ISO 8601 timestamp)
 
+The `go` / `node` / `python` language runtimes are **exempt from the publication cooldown** under [ADR-0095](../../../docs/adr/0095-malicious-package-detection-via-cooldown.md): a runtime is never classified `pending` on age. Still record its release date and its compatibility risk (runtimes are governed by the separate wait-for-LTS policy instead). The exemption covers the version literal only — the Docker base-image digest a runtime bump moves stays gated by `images-pin` (step 8).
+
 Prefer the `gh` CLI (it handles `GITHUB_TOKEN` automatically and raises the rate limit). For non-GitHub endpoints, use `curl -fsSL`.
 
 ### 2. Classify
@@ -92,7 +94,7 @@ For each tool:
 | --- | --- |
 | **up-to-date** | `pinned == latest` (after normalizing the optional leading `v` prefix) |
 | **eligible** | `pinned != latest` AND `now - release_date >= MIN_AGE_DAYS` |
-| **pending** | `pinned != latest` AND `now - release_date < MIN_AGE_DAYS` |
+| **pending** | `pinned != latest` AND `now - release_date < MIN_AGE_DAYS` (never for the `go` / `node` / `python` runtimes — see step 1) |
 | **resolution_failed** | Backend lookup failed (network error, 404, parsing failure) |
 
 Sanity rule: refuse to "upgrade" to a strictly lower version per semver — if the parsed latest is `<` the pinned version, classify as `resolution_failed` with reason "potential downgrade".
@@ -137,7 +139,7 @@ Pass the backend, tool key, candidate version, the **version currently pinned in
 
 If **eligible** is empty and nothing pending was triaged into a decision, skip to step 7 with no writes.
 
-Otherwise invoke `AskUserQuestion` with `multiSelect: true`. Each option corresponds to one eligible tool, with the version diff and release date as the description. Default state: all selected.
+Otherwise, on a standalone invocation, invoke `AskUserQuestion` with `multiSelect: true`. Each option corresponds to one eligible tool, with the version diff and release date as the description. Default state: all selected. In *Integrated-plan mode*, apply only the exact already approved set instead of asking.
 
 The user may deselect individual entries (e.g., if a specific bump is known-broken).
 
@@ -237,13 +239,13 @@ Do NOT commit, stage, or push. The user reviews the resulting working tree and r
 
 Confirm the following before reporting completion:
 
-- [ ] `<MIN_AGE_DAYS>` confirmed via `AskUserQuestion`
+- [ ] `<MIN_AGE_DAYS>` confirmed via `AskUserQuestion` (or, in *Integrated-plan mode*, taken per backend from the approved plan's gate windows, not a single global value, and re-checked)
 - [ ] Both declaration sites enumerated: `mise.toml` `[tools]` and every `python/*.in`
 - [ ] Every entry's backend was resolved (or surfaced as resolution_failed with a reason)
-- [ ] Each tool was classified (up-to-date / eligible / pending / resolution_failed)
+- [ ] Each tool was classified (up-to-date / eligible / pending / resolution_failed); `go` / `node` / `python` runtimes never held as pending on age, with release date and compatibility risk still recorded
 - [ ] Classification table presented to the user
 - [ ] Pending releases triaged via `/supply-chain-triage` when an advisory drove the run (baseline = the version pinned in `mise.toml`); otherwise offered, not spent
-- [ ] If eligible set non-empty: user confirmed per-tool update set via `AskUserQuestion`; any early-adopted pending tool listed separately and deselected by default with its band
+- [ ] If eligible set non-empty: user confirmed per-tool update set via `AskUserQuestion` (or the exact approved set from the plan in *Integrated-plan mode*); any early-adopted pending tool listed separately and deselected by default with its band
 - [ ] `mise.toml` rewritten atomically with only approved changes, preserving key formats and `v`-prefix convention
 - [ ] Approved `python/*.in` pins rewritten (package name and extras preserved), `make py-lock` run, and both files left in the tree; no `.txt` hand-edited
 - [ ] Every `python/*.txt` that `make py-lock` rewrote audited via `/dep-vuln-upgrade` lockfile mode before the report
@@ -255,3 +257,19 @@ Confirm the following before reporting completion:
 - [ ] Final result table reported to the user
 - [ ] After updating `SKILL.md`, also update `SKILL.ja.md` to keep the Japanese translation in sync
 - [ ] No commit / stage / push performed
+
+## Integrated-plan mode
+
+Accept a handoff from `/all-version-upgrade` only when the plan it passes (its `tmp/version-upgrade/plan-<timestamp>.md` path) carries all of the following, approved by the same user who is running this session through that skill's single `AskUserQuestion`:
+
+- the explicit approval of the **exact** set of tools to update;
+- the base branch and HEAD the plan was built on;
+- for each selected tool, its exact current pin (in `mise.toml` or `python/*.in`) and its exact target version;
+- the cooldown window applied **per backend**, as the actual gate (`make ai-tool-cooldown-gate`) sets it for each selected tool's backend — not a single global `<MIN_AGE_DAYS>`;
+- for any selected version still inside its window, the `/supply-chain-triage` result and the exact-version, dated bypass entry (`.github/tool-cooldown-bypass.toml`) the plan approved. A triage score alone is never approval.
+
+If any of these is missing or the approval is not an explicit user answer, do not use this mode — run standalone and ask both questions via `AskUserQuestion`.
+
+Before writing anything, re-read the values: the declarations in `mise.toml` / `python/*.in`, the upstream identity of each target (version and release), the current branch's base and `git rev-parse HEAD`. If any value has drifted from the plan, stop and return to `/all-version-upgrade` for a new decision; never re-answer it here or on the user's behalf.
+
+This mode substitutes only the two already answered questions (the threshold in *First Step* and the per-tool set in step 5). Wherever the procedure reads `<MIN_AGE_DAYS>` (classification in step 2, triage in step 4), use the selected tool's own backend window from the plan. Run every other step of this skill unchanged — declaration updates, `make py-lock`, `make sync-versions`, the step 8 image-pin coupling (which still surfaces its own decision), the lockfile audit, and verification. Do not update any tool outside the approved set. Standalone invocations keep both confirmations.

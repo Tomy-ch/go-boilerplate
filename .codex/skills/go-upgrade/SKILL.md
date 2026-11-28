@@ -16,7 +16,7 @@ A Japanese reference translation of this skill is available at `SKILL.ja.md` in 
 
 ## First Step: Confirm the Target Version
 
-This skill **MUST call `ask the user explicitly` immediately after invocation** to confirm the target version.
+On a standalone invocation, this skill **MUST call `ask the user explicitly` immediately after invocation** to confirm the target version. The integrated-plan mode below is the only exception.
 Even if a version-like string is present in the skill arguments or the most recent user message, do NOT adopt it silently and proceed (an explicit confirmation is required to prevent misconfiguration).
 
 Procedure:
@@ -121,7 +121,7 @@ make tidy-lib
 
 A Go runtime upgrade is a natural point to also refresh the module dependencies. **Ask the user whether to update**, then act on the answer.
 
-This step **MUST call `ask the user explicitly`** to confirm the update level. Offer:
+On a standalone invocation, this step **MUST call `ask the user explicitly`** to confirm the update level. In integrated-plan mode, use the already approved module-update choice. Offer:
 
 - **Latest minor (`go get -u ./...`)** — update all direct/indirect deps to the latest minor/patch within the same major. Picks up new features; small risk of behavior changes.
 - **Patch only (`go get -u=patch ./...`)** — stay within the current minor; safest.
@@ -240,3 +240,7 @@ Confirm the following before reporting completion:
 - Commit on the working branch. Direct commits to `production` / `develop` / `staging` / `release/*` are prohibited.
 - Push to a PR only when the user has explicitly instructed you to do so.
 - After updating `SKILL.md`, also update `SKILL.ja.md` to keep the Japanese translation in sync.
+
+## Integrated-plan mode
+
+Accept a handoff from `all-version-upgrade` only when it includes the user's explicit approval of an exact Go target, the current `mise.toml` Go version, base/HEAD, and the separate Go module-update choice (`latest minor`, `patch only`, or `skip`). Re-read those values before writing. If any value drifted, return to the integrator for a new decision. This mode substitutes those two already answered questions only; run every other preparation, propagation, and verification step here. Do not silently raise module dependencies beyond the approved choice. Standalone invocations retain both confirmations.
