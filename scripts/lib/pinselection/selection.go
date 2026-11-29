@@ -1,3 +1,4 @@
+// Package pinselection は pin 更新の対象と承認済み解決先を検証します。
 package pinselection
 
 import (
@@ -20,6 +21,15 @@ type Selection struct {
 	Approved map[string]string
 	Only     map[string]bool
 	Expected map[string]string
+}
+
+// New は承認値の有無を保ったまま選択条件を組み立てます。
+func New(approved map[string]string, only map[string]bool, expected ...map[string]string) Selection {
+	selection := Selection{Approved: approved, Only: only}
+	if len(expected) > 0 {
+		selection.Expected = expected[0]
+	}
+	return selection
 }
 
 // Parse はカンマ区切りの指定を解釈し、値を valid で検証します。
@@ -105,6 +115,15 @@ func (s Selection) Validate(keys map[string]bool) error {
 		}
 	}
 	return nil
+}
+
+// ValidateKeys は各 resolver が収集したキーを使って選択条件を検証します。
+func ValidateKeys[T any](selection Selection, keys map[string]T) error {
+	keySet := make(map[string]bool, len(keys))
+	for key := range keys {
+		keySet[key] = true
+	}
+	return selection.Validate(keySet)
 }
 
 // RetainUnselected は選択外のキーについて既存の pin を lock に引き継ぎます。

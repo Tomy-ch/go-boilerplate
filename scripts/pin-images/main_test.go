@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"go-boilerplate/pkg/xerrors"
+	"go-boilerplate/scripts/lib/pinselection"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -1502,14 +1503,39 @@ func Test_parseOnly(t *testing.T) {
 	})
 }
 
-func Test_resolveApproved(t *testing.T) { //nolint:paralleltest,tparallel // useDockerStub が t.Setenv を使うため並列化不可
+func Test_resolveImage(t *testing.T) { //nolint:paralleltest // useDockerStub が t.Setenv を使うため並列化不可
+	t.Run("承認された digest は冷却期間内でも採用する", func(t *testing.T) { //nolint:paralleltest // useDockerStub が t.Setenv を使うため並列化不可
+		useDockerStub(t, dockerStubBody(digestFresh, time.Now().UTC()))
+		selection := pinselection.New(
+			map[string]string{"alpine:3.24": digestFresh},
+			map[string]bool{"alpine:3.24": true},
+			map[string]string{"alpine:3.24": digestFresh},
+		)
+		use, note, skip, err := resolveImage(
+			context.Background(), imageRef{image: "alpine", tag: "3.24"},
+			"alpine:3.24", 14, map[string]string{"alpine:3.24": digestStale}, selection,
+		)
+		require.NoError(t, err)
+		assert.Equal(t, digestFresh, use)
+		assert.Empty(t, note)
+		assert.False(t, skip)
+	})
+}
+
+func Test_resolveApproved(t *testing.T) { //nolint:tparallel // useDockerStub が t.Setenv を使うため並列化不可
 	t.Run("正常系", func(t *testing.T) { //nolint:paralleltest // useDockerStub が t.Setenv を使うため並列化不可
 		t.Run("期待 digest と一致した対象を固定する", func(t *testing.T) { //nolint:paralleltest // useDockerStub が t.Setenv を使うため並列化不可
 			root := t.TempDir()
 			writeFile(t, filepath.Join(root, "docker", "app", "Dockerfile"), "FROM alpine:3.24\n")
 			writeFile(t, filepath.Join(root, lockFile), "\"alpine:3.24\" = \""+digestStale+"\"\n")
 			useDockerStub(t, dockerStubBody(digestFresh, time.Now().UTC()))
-			require.NoError(t, resolveApproved(root, testTargets(t, root), 14, map[string]string{"alpine:3.24": digestFresh}, map[string]bool{"alpine:3.24": true}, map[string]string{"alpine:3.24": digestFresh}))
+			err := resolveApproved(
+				root, testTargets(t, root), 14,
+				map[string]string{"alpine:3.24": digestFresh},
+				map[string]bool{"alpine:3.24": true},
+				map[string]string{"alpine:3.24": digestFresh},
+			)
+			require.NoError(t, err)
 			lock, err := readLock(filepath.Join(root, lockFile))
 			require.NoError(t, err)
 			assert.Equal(t, map[string]string{"alpine:3.24": digestFresh}, lock)
@@ -1529,6 +1555,19 @@ func Test_resolveApproved(t *testing.T) { //nolint:paralleltest,tparallel // use
 			assert.Equal(t, map[string]string{"alpine:3.24": digestStale}, lock)
 		})
 	})
+}
+
+func Test_planImageRewrites(t *testing.T) {
+	t.Parallel()
+	root := t.TempDir()
+	path := filepath.Join(root, "docker", "app", "Dockerfile")
+	writeFile(t, path, "FROM alpine:3.24\n")
+	plan, err := planImageRewrites(root, testTargets(t, root), map[string]string{"alpine:3.24": digestAlpine}, nil, false)
+	require.NoError(t, err)
+	assert.Equal(t, []string{path}, plan.pending)
+	assert.Equal(t, "FROM alpine:3.24@"+digestAlpine+"\n", plan.rewritten[path])
+	assert.True(t, plan.seen["alpine:3.24"])
+	assert.Empty(t, plan.missing)
 }
 
 func Test_applyOrCheck(t *testing.T) {

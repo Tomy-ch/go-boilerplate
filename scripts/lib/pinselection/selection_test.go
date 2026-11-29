@@ -39,6 +39,35 @@ func Test_Parse(t *testing.T) {
 	}
 }
 
+func Test_New(t *testing.T) {
+	t.Parallel()
+	approved := map[string]string{"a": "pin"}
+	only := map[string]bool{"a": true}
+	selection := New(approved, only)
+	assert.Nil(t, selection.Expected)
+	selection = New(approved, only, map[string]string{"a": "pin"})
+	assert.Equal(t, "pin", selection.Expected["a"])
+}
+
+func Test_parsePins(t *testing.T) {
+	t.Parallel()
+	valid := func(value string) bool { return value == "pin" }
+	pins, err := parsePins("a=pin,b=pin", valid, ErrOnly)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"a": "pin", "b": "pin"}, pins)
+	_, err = parsePins("a=bad", valid, ErrOnly)
+	require.ErrorIs(t, err, ErrOnly)
+}
+
+func Test_ParseOnly(t *testing.T) {
+	t.Parallel()
+	only, err := ParseOnly("a,b")
+	require.NoError(t, err)
+	assert.Equal(t, map[string]bool{"a": true, "b": true}, only)
+	_, err = ParseOnly("a,a")
+	require.ErrorIs(t, err, ErrOnly)
+}
+
 func Test_Selection_Validate(t *testing.T) {
 	t.Parallel()
 	keys := map[string]bool{"a": true, "b": true}
@@ -50,10 +79,20 @@ func Test_Selection_Validate(t *testing.T) {
 		{name: "承認済み対象", selection: Selection{Only: map[string]bool{"a": true}, Expected: map[string]string{"a": "pin"}}},
 		{name: "選択対象の承認値なし", selection: Selection{Only: map[string]bool{"a": true}}, want: ErrOnly},
 		{name: "早期採用の対象外", selection: Selection{Approved: map[string]string{"c": "pin"}}, want: ErrAllowFresh},
-		{name: "早期採用の選択外", selection: Selection{Approved: map[string]string{"b": "pin"}, Only: map[string]bool{"a": true}, Expected: map[string]string{"a": "pin"}}, want: ErrAllowFresh},
+		{
+			name: "早期採用の選択外",
+			selection: Selection{Approved: map[string]string{"b": "pin"},
+				Only: map[string]bool{"a": true}, Expected: map[string]string{"a": "pin"}},
+			want: ErrAllowFresh,
+		},
 		{name: "選択対象が存在しない", selection: Selection{Only: map[string]bool{"c": true}, Expected: map[string]string{"c": "pin"}}, want: ErrOnly},
 		{name: "承認値の対象外", selection: Selection{Expected: map[string]string{"b": "pin"}}, want: ErrOnly},
-		{name: "早期採用値と承認値の不一致", selection: Selection{Approved: map[string]string{"a": "old"}, Only: map[string]bool{"a": true}, Expected: map[string]string{"a": "pin"}}, want: ErrAllowFresh},
+		{
+			name: "早期採用値と承認値の不一致",
+			selection: Selection{Approved: map[string]string{"a": "old"},
+				Only: map[string]bool{"a": true}, Expected: map[string]string{"a": "pin"}},
+			want: ErrAllowFresh,
+		},
 		{name: "選択対象の承認値欠落", selection: Selection{Only: map[string]bool{"a": true}, Expected: map[string]string{}}, want: ErrOnly},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -66,6 +105,13 @@ func Test_Selection_Validate(t *testing.T) {
 			require.ErrorIs(t, err, tc.want)
 		})
 	}
+}
+
+func Test_ValidateKeys(t *testing.T) {
+	t.Parallel()
+	selection := New(nil, map[string]bool{"a": true}, map[string]string{"a": "pin"})
+	require.NoError(t, ValidateKeys(selection, map[string]int{"a": 1}))
+	require.ErrorIs(t, ValidateKeys(selection, map[string]int{"b": 1}), ErrOnly)
 }
 
 func Test_Selection_RetainUnselected(t *testing.T) {

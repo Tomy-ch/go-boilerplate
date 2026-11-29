@@ -141,6 +141,14 @@ type imageRef struct {
 	tag   string // 例: 1.26.5-alpine
 }
 
+type imageRewritePlan struct {
+	seen      map[string]bool
+	missing   []string
+	drifted   []string
+	pending   []string
+	rewritten map[string]string
+}
+
 func (r imageRef) key() string { return r.image + ":" + r.tag }
 
 // main は 1:1 テスト規約の対象外で分岐を検査できないため、判断は run に置きます。
@@ -389,7 +397,14 @@ func parseOnly(raw string) (map[string]bool, error) {
 	return pinselection.ParseOnly(raw)
 }
 
-func resolveApproved(root string, targets []target, minAgeDays int, approved map[string]string, only map[string]bool, expected ...map[string]string) error {
+func resolveApproved(
+	root string,
+	targets []target,
+	minAgeDays int,
+	approved map[string]string,
+	only map[string]bool,
+	expected ...map[string]string,
+) error {
 	if err := validateLoose(root, targets); err != nil {
 		return err
 	}
@@ -397,15 +412,8 @@ func resolveApproved(root string, targets []target, minAgeDays int, approved map
 	if err != nil {
 		return err
 	}
-	selection := pinselection.Selection{Approved: approved, Only: only}
-	if len(expected) > 0 {
-		selection.Expected = expected[0]
-	}
-	keySet := make(map[string]bool, len(keys))
-	for key := range keys {
-		keySet[key] = true
-	}
-	if err := selection.Validate(keySet); err != nil {
+	selection := pinselection.New(approved, only, expected...)
+	if err := pinselection.ValidateKeys(selection, keys); err != nil {
 		return err
 	}
 	existing, err := readLock(filepath.Join(root, lockFile))
@@ -466,7 +474,14 @@ func resolveApproved(root string, targets []target, minAgeDays int, approved map
 	return nil
 }
 
-func resolveImage(ctx context.Context, r imageRef, key string, minAgeDays int, existing map[string]string, selection pinselection.Selection) (string, string, bool, error) {
+func resolveImage(
+	ctx context.Context,
+	r imageRef,
+	key string,
+	minAgeDays int,
+	existing map[string]string,
+	selection pinselection.Selection,
+) (string, string, bool, error) {
 	digest, err := resolveDigest(ctx, r.key())
 	if err != nil {
 		return "", "", false, xerrors.Wrap(err, "resolve "+key)
@@ -662,14 +677,6 @@ func applyOrCheck(root string, targets []target, dryRun bool, rawOnly ...string)
 	}
 
 	return report(plan.drifted, dryRun, len(plan.pending))
-}
-
-type imageRewritePlan struct {
-	seen      map[string]bool
-	missing   []string
-	drifted   []string
-	pending   []string
-	rewritten map[string]string
 }
 
 func planImageRewrites(root string, targets []target, lock map[string]string, only map[string]bool, dryRun bool) (*imageRewritePlan, error) {

@@ -305,20 +305,20 @@ func parseOnly(raw string) (map[string]bool, error) {
 	return pinselection.ParseOnly(raw)
 }
 
-func resolveApproved(root, apiBase string, files []string, minAgeDays int, approved map[string]string, only map[string]bool, expected ...map[string]string) error {
+func resolveApproved(
+	root, apiBase string,
+	files []string,
+	minAgeDays int,
+	approved map[string]string,
+	only map[string]bool,
+	expected ...map[string]string,
+) error {
 	keys, err := collectKeys(root, files)
 	if err != nil {
 		return err
 	}
-	selection := pinselection.Selection{Approved: approved, Only: only}
-	if len(expected) > 0 {
-		selection.Expected = expected[0]
-	}
-	keySet := make(map[string]bool, len(keys))
-	for key := range keys {
-		keySet[key] = true
-	}
-	if err := selection.Validate(keySet); err != nil {
+	selection := pinselection.New(approved, only, expected...)
+	if err := pinselection.ValidateKeys(selection, keys); err != nil {
 		return err
 	}
 	// lockfile 不在（初回）は空マップで続行するが、それ以外の読み込み失敗は握り潰さず fail-close する
@@ -370,7 +370,15 @@ func resolveApproved(root, apiBase string, files []string, minAgeDays int, appro
 	return nil
 }
 
-func resolveAction(ctx context.Context, apiBase string, r ref, key string, minAgeDays int, existing map[string]string, selection pinselection.Selection) (string, string, bool, error) {
+func resolveAction(
+	ctx context.Context,
+	apiBase string,
+	r ref,
+	key string,
+	minAgeDays int,
+	existing map[string]string,
+	selection pinselection.Selection,
+) (string, string, bool, error) {
 	sha, err := resolveSHA(ctx, r.repo, r.tag)
 	if err != nil {
 		return "", "", false, xerrors.Wrap(err, "resolve "+key)

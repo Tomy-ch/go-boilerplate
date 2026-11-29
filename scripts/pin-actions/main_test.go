@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"go-boilerplate/pkg/xerrors"
+	"go-boilerplate/scripts/lib/pinselection"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -1808,7 +1809,10 @@ func Test_resolveWithSelection(t *testing.T) { //nolint:paralleltest // useGitSt
 			writeLockAt(t, root, map[string]string{"actions/checkout@v7.0.0": shaSetupGo})
 			path := writeFile(t, root, ".github/workflows/a.yml", "      - uses: actions/checkout@v7.0.0\n")
 			useGitStub(t)
-			err := resolveWithSelection(root, githubTimesStub(t, 1, 1), []string{path}, 14, "", "actions/checkout@v7.0.0", "actions/checkout@v7.0.0="+shaCheckout)
+			err := resolveWithSelection(
+				root, githubTimesStub(t, 1, 1), []string{path}, 14,
+				"", "actions/checkout@v7.0.0", "actions/checkout@v7.0.0="+shaCheckout,
+			)
 			require.ErrorIs(t, err, errOnly)
 			lock, err := readLock(filepath.Join(root, lockFile))
 			require.NoError(t, err)
@@ -1886,6 +1890,21 @@ func Test_parseOnly(t *testing.T) {
 	})
 }
 
+func Test_resolveAction(t *testing.T) { //nolint:paralleltest // useGitStub が t.Setenv を使うため並列化不可
+	t.Run("選択した隔離中の参照は更新を見送る", func(t *testing.T) { //nolint:paralleltest // useGitStub が t.Setenv を使うため並列化不可
+		useGitStub(t)
+		selection := pinselection.New(nil, map[string]bool{"actions/checkout@v7.0.0": true}, map[string]string{"actions/checkout@v7.0.0": shaCheckout})
+		use, note, skip, err := resolveAction(
+			context.Background(), githubTimesStub(t, 1, 1), ref{repo: "actions/checkout", tag: "v7.0.0"},
+			"actions/checkout@v7.0.0", 14, map[string]string{"actions/checkout@v7.0.0": shaSetupGo}, selection,
+		)
+		require.NoError(t, err)
+		assert.Equal(t, shaSetupGo, use)
+		assert.NotEmpty(t, note)
+		assert.True(t, skip)
+	})
+}
+
 func Test_resolveApproved(t *testing.T) { //nolint:paralleltest // useGitStub が t.Setenv を使うため並列化不可
 	t.Run("正常系", func(t *testing.T) { //nolint:paralleltest // useGitStub が t.Setenv を使うため並列化不可
 		t.Run("期待 SHA と一致した対象を固定する", func(t *testing.T) { //nolint:paralleltest // useGitStub が t.Setenv を使うため並列化不可
@@ -1893,7 +1912,13 @@ func Test_resolveApproved(t *testing.T) { //nolint:paralleltest // useGitStub �
 			writeLockAt(t, root, map[string]string{"actions/checkout@v7.0.0": shaSetupGo})
 			path := writeFile(t, root, ".github/workflows/a.yml", "      - uses: actions/checkout@v7.0.0\n")
 			useGitStub(t)
-			require.NoError(t, resolveApproved(root, "", []string{path}, 14, map[string]string{"actions/checkout@v7.0.0": shaCheckout}, map[string]bool{"actions/checkout@v7.0.0": true}, map[string]string{"actions/checkout@v7.0.0": shaCheckout}))
+			err := resolveApproved(
+				root, "", []string{path}, 14,
+				map[string]string{"actions/checkout@v7.0.0": shaCheckout},
+				map[string]bool{"actions/checkout@v7.0.0": true},
+				map[string]string{"actions/checkout@v7.0.0": shaCheckout},
+			)
+			require.NoError(t, err)
 			lock, err := readLock(filepath.Join(root, lockFile))
 			require.NoError(t, err)
 			assert.Equal(t, map[string]string{"actions/checkout@v7.0.0": shaCheckout}, lock)
