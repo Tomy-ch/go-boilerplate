@@ -88,6 +88,13 @@ func (s Selection) Validate(keys map[string]bool) error {
 	if len(s.Only) > 0 && s.Expected == nil {
 		return xerrors.Wrap(ErrOnly, "選択対象の承認値がありません")
 	}
+	if err := s.validateTargets(keys); err != nil {
+		return err
+	}
+	return s.validateExpected()
+}
+
+func (s Selection) validateTargets(keys map[string]bool) error {
 	for key := range s.Approved {
 		if !keys[key] {
 			return xerrors.Wrap(ErrAllowFresh, "対象外: "+key)
@@ -101,6 +108,10 @@ func (s Selection) Validate(keys map[string]bool) error {
 			return xerrors.Wrap(ErrOnly, "対象外: "+key)
 		}
 	}
+	return nil
+}
+
+func (s Selection) validateExpected() error {
 	for key, value := range s.Expected {
 		if !s.Only[key] {
 			return xerrors.Wrap(ErrOnly, "承認対象外: "+key)
@@ -117,7 +128,7 @@ func (s Selection) Validate(keys map[string]bool) error {
 	return nil
 }
 
-// ValidateKeys は各 resolver が収集したキーを使って選択条件を検証します。
+// ValidateKeys は keys に含まれるキーについて選択条件を検証します。
 func ValidateKeys[T any](selection Selection, keys map[string]T) error {
 	keySet := make(map[string]bool, len(keys))
 	for key := range keys {

@@ -1504,7 +1504,7 @@ func Test_parseOnly(t *testing.T) {
 }
 
 func Test_resolveImage(t *testing.T) { //nolint:paralleltest // useDockerStub が t.Setenv を使うため並列化不可
-	t.Run("承認された digest は冷却期間内でも採用する", func(t *testing.T) { //nolint:paralleltest // useDockerStub が t.Setenv を使うため並列化不可
+	t.Run("承認された digest は冷却期間内でも採用する", func(t *testing.T) {
 		useDockerStub(t, dockerStubBody(digestFresh, time.Now().UTC()))
 		selection := pinselection.New(
 			map[string]string{"alpine:3.24": digestFresh},

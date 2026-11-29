@@ -1891,9 +1891,13 @@ func Test_parseOnly(t *testing.T) {
 }
 
 func Test_resolveAction(t *testing.T) { //nolint:paralleltest // useGitStub が t.Setenv を使うため並列化不可
-	t.Run("選択した隔離中の参照は更新を見送る", func(t *testing.T) { //nolint:paralleltest // useGitStub が t.Setenv を使うため並列化不可
+	t.Run("選択した隔離中の参照は更新を見送る", func(t *testing.T) {
 		useGitStub(t)
-		selection := pinselection.New(nil, map[string]bool{"actions/checkout@v7.0.0": true}, map[string]string{"actions/checkout@v7.0.0": shaCheckout})
+		selection := pinselection.New(
+			nil,
+			map[string]bool{"actions/checkout@v7.0.0": true},
+			map[string]string{"actions/checkout@v7.0.0": shaCheckout},
+		)
 		use, note, skip, err := resolveAction(
 			context.Background(), githubTimesStub(t, 1, 1), ref{repo: "actions/checkout", tag: "v7.0.0"},
 			"actions/checkout@v7.0.0", 14, map[string]string{"actions/checkout@v7.0.0": shaSetupGo}, selection,

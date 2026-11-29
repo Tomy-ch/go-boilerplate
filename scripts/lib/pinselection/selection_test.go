@@ -81,16 +81,22 @@ func Test_Selection_Validate(t *testing.T) {
 		{name: "早期採用の対象外", selection: Selection{Approved: map[string]string{"c": "pin"}}, want: ErrAllowFresh},
 		{
 			name: "早期採用の選択外",
-			selection: Selection{Approved: map[string]string{"b": "pin"},
-				Only: map[string]bool{"a": true}, Expected: map[string]string{"a": "pin"}},
+			selection: Selection{
+				Approved: map[string]string{"b": "pin"},
+				Only:     map[string]bool{"a": true},
+				Expected: map[string]string{"a": "pin"},
+			},
 			want: ErrAllowFresh,
 		},
 		{name: "選択対象が存在しない", selection: Selection{Only: map[string]bool{"c": true}, Expected: map[string]string{"c": "pin"}}, want: ErrOnly},
 		{name: "承認値の対象外", selection: Selection{Expected: map[string]string{"b": "pin"}}, want: ErrOnly},
 		{
 			name: "早期採用値と承認値の不一致",
-			selection: Selection{Approved: map[string]string{"a": "old"},
-				Only: map[string]bool{"a": true}, Expected: map[string]string{"a": "pin"}},
+			selection: Selection{
+				Approved: map[string]string{"a": "old"},
+				Only:     map[string]bool{"a": true},
+				Expected: map[string]string{"a": "pin"},
+			},
 			want: ErrAllowFresh,
 		},
 		{name: "選択対象の承認値欠落", selection: Selection{Only: map[string]bool{"a": true}, Expected: map[string]string{}}, want: ErrOnly},
@@ -105,6 +111,21 @@ func Test_Selection_Validate(t *testing.T) {
 			require.ErrorIs(t, err, tc.want)
 		})
 	}
+}
+
+func Test_Selection_validateTargets(t *testing.T) {
+	t.Parallel()
+	selection := New(map[string]string{"a": "pin"}, map[string]bool{"a": true})
+	require.NoError(t, selection.validateTargets(map[string]bool{"a": true}))
+	require.ErrorIs(t, selection.validateTargets(map[string]bool{"b": true}), ErrAllowFresh)
+}
+
+func Test_Selection_validateExpected(t *testing.T) {
+	t.Parallel()
+	selection := New(map[string]string{"a": "pin"}, map[string]bool{"a": true}, map[string]string{"a": "pin"})
+	require.NoError(t, selection.validateExpected())
+	selection.Expected["a"] = "other"
+	require.ErrorIs(t, selection.validateExpected(), ErrAllowFresh)
 }
 
 func Test_ValidateKeys(t *testing.T) {
