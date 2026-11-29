@@ -138,6 +138,7 @@ func run(args []string, wd func() (string, error), apiBase string) error {
 		fs := flag.NewFlagSet("resolve", flag.ContinueOnError)
 		minAge := fs.Int("min-age-days", 0, "N 日未満のコミットは quarantine（0 で無効）")
 		allowFresh := fs.String("allow-fresh", "", "早期採用を許可する owner/repo@tag=SHA（カンマ区切り）")
+		expect := fs.String("expect", "", "選択対象の承認済み owner/repo@tag=SHA（カンマ区切り）")
 		only := fs.String("only", "", "解決対象の owner/repo@tag（カンマ区切り、空なら全件）")
 		if err := fs.Parse(args[1:]); err != nil {
 			// ヘルプ要求は失敗ではないので 0 で終える。usage は flag が既に出力している。
@@ -148,12 +149,20 @@ func run(args []string, wd func() (string, error), apiBase string) error {
 			return xerrors.Wrap(err, "failed to parse flags")
 		}
 
-		if *allowFresh == "" && *only == "" {
+		if *allowFresh == "" && *expect == "" && *only == "" {
 			return resolve(root, apiBase, files, *minAge)
 		}
-		return resolveWithSelection(root, apiBase, files, *minAge, *allowFresh, *only)
+		return resolveWithSelection(root, apiBase, files, *minAge, *allowFresh, *only, *expect)
 	case "apply":
-		return applyOrCheck(root, files, false)
+		fs := flag.NewFlagSet("apply", flag.ContinueOnError)
+		only := fs.String("only", "", "固定対象の owner/repo@tag（カンマ区切り、空なら全件）")
+		if err := fs.Parse(args[1:]); err != nil {
+			if xerrors.Is(err, flag.ErrHelp) {
+				return nil
+			}
+			return xerrors.Wrap(err, "failed to parse flags")
+		}
+		return applyOrCheck(root, files, false, *only)
 	case "check":
 		return applyOrCheck(root, files, true)
 	default:
@@ -279,7 +288,7 @@ func resolveWithAllow(root, apiBase string, files []string, minAgeDays int, raw 
 	return resolveWithSelection(root, apiBase, files, minAgeDays, raw, "")
 }
 
-func resolveWithSelection(root, apiBase string, files []string, minAgeDays int, rawAllow, rawOnly string) error {
+func resolveWithSelection(root, apiBase string, files []string, minAgeDays int, rawAllow, rawOnly string, rawExpect ...string) error {
 	approved := map[string]string{}
 	if rawAllow != "" {
 		for _, item := range strings.Split(rawAllow, ",") {
@@ -293,19 +302,44 @@ func resolveWithSelection(root, apiBase string, files []string, minAgeDays int, 
 			approved[key] = sha
 		}
 	}
-	only := map[string]bool{}
-	if rawOnly != "" {
-		for _, key := range strings.Split(rawOnly, ",") {
-			if key == "" || only[key] {
-				return xerrors.Wrap(errOnly, key)
+	only, err := parseOnly(rawOnly)
+	if err != nil {
+		return err
+	}
+	expected := map[string]string{}
+	if len(rawExpect) > 0 && rawExpect[0] != "" {
+		for _, item := range strings.Split(rawExpect[0], ",") {
+			key, sha, ok := strings.Cut(item, "=")
+			if !ok || key == "" || !allowSHARe.MatchString(sha) {
+				return xerrors.Wrap(errOnly, item)
 			}
-			only[key] = true
+			if _, duplicate := expected[key]; duplicate {
+				return xerrors.Wrap(errOnly, "重複: "+key)
+			}
+			expected[key] = sha
 		}
 	}
-	return resolveApproved(root, apiBase, files, minAgeDays, approved, only)
+	return resolveApproved(root, apiBase, files, minAgeDays, approved, only, expected)
 }
 
-func resolveApproved(root, apiBase string, files []string, minAgeDays int, approved map[string]string, only map[string]bool) error {
+func parseOnly(raw string) (map[string]bool, error) {
+	only := map[string]bool{}
+	if raw == "" {
+		return only, nil
+	}
+	for _, key := range strings.Split(raw, ",") {
+		if key == "" || only[key] {
+			return nil, xerrors.Wrap(errOnly, key)
+		}
+		only[key] = true
+	}
+	return only, nil
+}
+
+func resolveApproved(root, apiBase string, files []string, minAgeDays int, approved map[string]string, only map[string]bool, expected ...map[string]string) error {
+	if len(only) > 0 && len(expected) == 0 {
+		return xerrors.Wrap(errOnly, "選択対象の承認値がありません")
+	}
 	keys, err := collectKeys(root, files)
 	if err != nil {
 		return err
@@ -321,6 +355,21 @@ func resolveApproved(root, apiBase string, files []string, minAgeDays int, appro
 	for key := range only {
 		if _, ok := keys[key]; !ok {
 			return xerrors.Wrap(errOnly, "対象外: "+key)
+		}
+	}
+	if len(expected) > 0 {
+		for key, sha := range expected[0] {
+			if !only[key] {
+				return xerrors.Wrap(errOnly, "承認対象外: "+key)
+			}
+			if fresh, ok := approved[key]; ok && fresh != sha {
+				return xerrors.Wrap(errAllowFresh, "承認値不一致: "+key)
+			}
+		}
+		for key := range only {
+			if _, ok := expected[0][key]; !ok {
+				return xerrors.Wrap(errOnly, "承認値無し: "+key)
+			}
 		}
 	}
 	// lockfile 不在（初回）は空マップで続行するが、それ以外の読み込み失敗は握り潰さず fail-close する
@@ -346,6 +395,11 @@ func resolveApproved(root, apiBase string, files []string, minAgeDays int, appro
 		if err != nil {
 			return xerrors.Wrap(err, "resolve "+k)
 		}
+		if len(only) > 0 {
+			if want := expected[0][k]; want != sha {
+				return xerrors.Wrap(errOnly, fmt.Sprintf("%s: 承認 %s、現在 %s", k, want, sha))
+			}
+		}
 		if expected, ok := approved[k]; ok && expected != sha {
 			return xerrors.Wrap(errAllowFresh, fmt.Sprintf("%s: 承認 %s、現在 %s", k, expected, sha))
 		}
@@ -360,6 +414,10 @@ func resolveApproved(root, apiBase string, files []string, minAgeDays int, appro
 		}
 		if note != "" {
 			notes = append(notes, note)
+			if len(only) > 0 {
+				skipped = append(skipped, k)
+				continue
+			}
 		}
 		if use == "" {
 			skipped = append(skipped, k)
@@ -514,7 +572,7 @@ func daysSince(t time.Time) int {
 }
 
 // rewritePins は lock を元に uses: を固定した内容と、lock 未登録の参照キー一覧を返す。
-func rewritePins(data string, lock map[string]string) (string, []string) {
+func rewritePins(data string, lock map[string]string, only ...map[string]bool) (string, []string) {
 	var missing []string
 	out := usesRe.ReplaceAllStringFunc(data, func(line string) string {
 		m := usesRe.FindStringSubmatch(line)
@@ -525,6 +583,9 @@ func rewritePins(data string, lock map[string]string) (string, []string) {
 		sha, found := lock[r.key()]
 		if !found {
 			missing = append(missing, r.key())
+			return line
+		}
+		if len(only) > 0 && only[0] != nil && !only[0][r.key()] {
 			return line
 		}
 		path := r.repo
@@ -539,7 +600,7 @@ func rewritePins(data string, lock map[string]string) (string, []string) {
 // planRewrites は全ファイルを読み切り、固定後の内容と fail-close 条件を確定させる。
 // 1 ファイルずつ書きながら進むと、未登録参照で中断したときに「exit 1 なのに作業ツリーは書き換え済み」
 // という中途半端な状態が残るため、判定と書き込みを分ける。
-func planRewrites(root string, files []string, lock map[string]string) (*rewritePlan, error) {
+func planRewrites(root string, files []string, lock map[string]string, only ...map[string]bool) (*rewritePlan, error) {
 	plan := &rewritePlan{changes: map[string]string{}, used: map[string]bool{}}
 	for _, f := range files {
 		data, err := os.ReadFile(f) //nolint:gosec // path from cwd glob
@@ -552,7 +613,7 @@ func planRewrites(root string, files []string, lock map[string]string) (*rewrite
 		for _, r := range fileRefs(string(data)) {
 			plan.used[r.key()] = true
 		}
-		out, miss := rewritePins(string(data), lock)
+		out, miss := rewritePins(string(data), lock, only...)
 		plan.missing = append(plan.missing, miss...)
 		if out != string(data) {
 			plan.changes[f] = out
@@ -594,14 +655,26 @@ func orphanKeys(lock map[string]string, used map[string]bool) []string {
 }
 
 // applyOrCheck は lockfile を SSOT に uses: を固定する。dryRun=true は書き換えず drift を非ゼロ終了で報告する。
-func applyOrCheck(root string, files []string, dryRun bool) error {
+func applyOrCheck(root string, files []string, dryRun bool, rawOnly ...string) error {
 	lock, err := readLock(filepath.Join(root, lockFile))
 	if err != nil {
 		return xerrors.Wrap(err, "read lockfile（先に resolve を実行してください）")
 	}
-	plan, err := planRewrites(root, files, lock)
+	var only map[string]bool
+	if len(rawOnly) > 0 && rawOnly[0] != "" {
+		only, err = parseOnly(rawOnly[0])
+		if err != nil {
+			return err
+		}
+	}
+	plan, err := planRewrites(root, files, lock, only)
 	if err != nil {
 		return err
+	}
+	for key := range only {
+		if !plan.used[key] {
+			return xerrors.Wrap(errOnly, "対象外: "+key)
+		}
 	}
 	if err := plan.validate(lock); err != nil {
 		return err

@@ -173,6 +173,7 @@ func run(args []string, wd func() (string, error)) error {
 		fs := flag.NewFlagSet("resolve", flag.ContinueOnError)
 		minAge := fs.Int("min-age-days", 0, "N 日未満の新しすぎる digest は quarantine（0 で無効）")
 		allowFresh := fs.String("allow-fresh", "", "早期採用を許可する image:tag=sha256:digest（カンマ区切り）")
+		expect := fs.String("expect", "", "選択対象の承認済み image:tag=sha256:digest（カンマ区切り）")
 		only := fs.String("only", "", "解決対象の image:tag（カンマ区切り、空なら全件）")
 		if err := fs.Parse(args[1:]); err != nil {
 			// ヘルプ要求は失敗ではないので 0 で終える。usage は flag が既に出力している。
@@ -183,12 +184,20 @@ func run(args []string, wd func() (string, error)) error {
 			return xerrors.Wrap(err, "failed to parse flags")
 		}
 
-		if *allowFresh == "" && *only == "" {
+		if *allowFresh == "" && *expect == "" && *only == "" {
 			return resolve(root, targets, *minAge)
 		}
-		return resolveWithSelection(root, targets, *minAge, *allowFresh, *only)
+		return resolveWithSelection(root, targets, *minAge, *allowFresh, *only, *expect)
 	case "apply":
-		return applyOrCheck(root, targets, false)
+		fs := flag.NewFlagSet("apply", flag.ContinueOnError)
+		only := fs.String("only", "", "固定対象の image:tag（カンマ区切り、空なら全件）")
+		if err := fs.Parse(args[1:]); err != nil {
+			if xerrors.Is(err, flag.ErrHelp) {
+				return nil
+			}
+			return xerrors.Wrap(err, "failed to parse flags")
+		}
+		return applyOrCheck(root, targets, false, *only)
 	case "check":
 		return applyOrCheck(root, targets, true)
 	default:
@@ -363,7 +372,7 @@ func resolveWithAllow(root string, targets []target, minAgeDays int, raw string)
 	return resolveWithSelection(root, targets, minAgeDays, raw, "")
 }
 
-func resolveWithSelection(root string, targets []target, minAgeDays int, rawAllow, rawOnly string) error {
+func resolveWithSelection(root string, targets []target, minAgeDays int, rawAllow, rawOnly string, rawExpect ...string) error {
 	approved := map[string]string{}
 	if rawAllow != "" {
 		for _, item := range strings.Split(rawAllow, ",") {
@@ -377,19 +386,44 @@ func resolveWithSelection(root string, targets []target, minAgeDays int, rawAllo
 			approved[key] = digest
 		}
 	}
-	only := map[string]bool{}
-	if rawOnly != "" {
-		for _, key := range strings.Split(rawOnly, ",") {
-			if key == "" || only[key] {
-				return xerrors.Wrap(errOnly, key)
+	only, err := parseOnly(rawOnly)
+	if err != nil {
+		return err
+	}
+	expected := map[string]string{}
+	if len(rawExpect) > 0 && rawExpect[0] != "" {
+		for _, item := range strings.Split(rawExpect[0], ",") {
+			key, digest, ok := strings.Cut(item, "=")
+			if !ok || key == "" || !allowDigestRe.MatchString(digest) {
+				return xerrors.Wrap(errOnly, item)
 			}
-			only[key] = true
+			if _, duplicate := expected[key]; duplicate {
+				return xerrors.Wrap(errOnly, "重複: "+key)
+			}
+			expected[key] = digest
 		}
 	}
-	return resolveApproved(root, targets, minAgeDays, approved, only)
+	return resolveApproved(root, targets, minAgeDays, approved, only, expected)
 }
 
-func resolveApproved(root string, targets []target, minAgeDays int, approved map[string]string, only map[string]bool) error {
+func parseOnly(raw string) (map[string]bool, error) {
+	only := map[string]bool{}
+	if raw == "" {
+		return only, nil
+	}
+	for _, key := range strings.Split(raw, ",") {
+		if key == "" || only[key] {
+			return nil, xerrors.Wrap(errOnly, key)
+		}
+		only[key] = true
+	}
+	return only, nil
+}
+
+func resolveApproved(root string, targets []target, minAgeDays int, approved map[string]string, only map[string]bool, expected ...map[string]string) error {
+	if len(only) > 0 && len(expected) == 0 {
+		return xerrors.Wrap(errOnly, "選択対象の承認値がありません")
+	}
 	if err := validateLoose(root, targets); err != nil {
 		return err
 	}
@@ -408,6 +442,21 @@ func resolveApproved(root string, targets []target, minAgeDays int, approved map
 	for key := range only {
 		if _, ok := keys[key]; !ok {
 			return xerrors.Wrap(errOnly, "対象外: "+key)
+		}
+	}
+	if len(expected) > 0 {
+		for key, digest := range expected[0] {
+			if !only[key] {
+				return xerrors.Wrap(errOnly, "承認対象外: "+key)
+			}
+			if fresh, ok := approved[key]; ok && fresh != digest {
+				return xerrors.Wrap(errAllowFresh, "承認値不一致: "+key)
+			}
+		}
+		for key := range only {
+			if _, ok := expected[0][key]; !ok {
+				return xerrors.Wrap(errOnly, "承認値無し: "+key)
+			}
 		}
 	}
 	existing, err := readLock(filepath.Join(root, lockFile))
@@ -431,6 +480,11 @@ func resolveApproved(root string, targets []target, minAgeDays int, approved map
 		if err != nil {
 			return xerrors.Wrap(err, "resolve "+k)
 		}
+		if len(only) > 0 {
+			if want := expected[0][k]; want != digest {
+				return xerrors.Wrap(errOnly, fmt.Sprintf("%s: 承認 %s、現在 %s", k, want, digest))
+			}
+		}
 		if expected, ok := approved[k]; ok && expected != digest {
 			return xerrors.Wrap(errAllowFresh, fmt.Sprintf("%s: 承認 %s、現在 %s", k, expected, digest))
 		}
@@ -444,6 +498,10 @@ func resolveApproved(root string, targets []target, minAgeDays int, approved map
 		}
 		if note != "" {
 			notes = append(notes, note)
+			if len(only) > 0 {
+				skipped = append(skipped, k)
+				continue
+			}
 		}
 		if use == "" {
 			skipped = append(skipped, k)
@@ -598,9 +656,9 @@ func inspect(ctx context.Context, ref string, extra ...string) (string, error) {
 	return string(out), nil
 }
 
-// rewritePins は lock を元に image 参照を digest 固定した内容と、lock 未登録の image キー一覧を返す。
-// lock に無い image は「未登録」として報告し、行は書き換えない（digest は剥がさない）。
-func rewritePins(data string, re *regexp.Regexp, lock map[string]string) (string, []string) {
+// rewritePins は lock の digest を選択対象へ反映し、未登録の image キーを返す。
+// 未登録参照と選択外参照は書き換えない。
+func rewritePins(data string, re *regexp.Regexp, lock map[string]string, only ...map[string]bool) (string, []string) {
 	var missing []string
 	out := re.ReplaceAllStringFunc(data, func(line string) string {
 		m := re.FindStringSubmatch(line)
@@ -613,18 +671,18 @@ func rewritePins(data string, re *regexp.Regexp, lock map[string]string) (string
 			missing = append(missing, r.key())
 			return line
 		}
+		if len(only) > 0 && only[0] != nil && !only[0][r.key()] {
+			return line
+		}
 		return m[1] + r.key() + "@" + digest + m[3]
 	})
 	return out, missing
 }
 
-// applyOrCheck は lockfile を SSOT に image 参照を digest 固定する。dryRun=true は書き換えず
-// 未固定/未登録/drift を非ゼロ終了で報告する。tag のみへ戻す正規化はしない（fail-closed）。
-//
-// 全ファイルを読み切って未登録の有無を確定させてから書き込む。1 ファイルずつ書きながら進むと、
-// 後続ファイルの未登録参照で中断したときに「exit 1 なのに作業ツリーは書き換え済み」という
-// 中途半端な状態が残る。
-func applyOrCheck(root string, targets []target, dryRun bool) error {
+// applyOrCheck は lockfile に基づき image 参照を固定・検査する。rawOnly 指定時の
+// apply は選択対象だけを書き換え、check は全対象の drift を報告する。
+// 書き込み前に全対象の未登録を検査する。
+func applyOrCheck(root string, targets []target, dryRun bool, rawOnly ...string) error {
 	if err := validateLoose(root, targets); err != nil {
 		return err
 	}
@@ -632,6 +690,14 @@ func applyOrCheck(root string, targets []target, dryRun bool) error {
 	if err != nil {
 		return xerrors.Wrap(err, "read lockfile（先に make pin-images-resolve を実行してください）")
 	}
+	var only map[string]bool
+	if len(rawOnly) > 0 && rawOnly[0] != "" {
+		only, err = parseOnly(rawOnly[0])
+		if err != nil {
+			return err
+		}
+	}
+	seen := map[string]bool{}
 	var missing, drifted, pending []string
 	rewritten := map[string]string{}
 	for _, t := range targets {
@@ -639,7 +705,12 @@ func applyOrCheck(root string, targets []target, dryRun bool) error {
 		if err != nil {
 			return xerrors.Wrap(err, "read "+rel(root, t.path))
 		}
-		out, miss := rewritePins(string(data), t.re, lock)
+		for _, m := range t.re.FindAllStringSubmatch(string(data), -1) {
+			if r, ok := parseRef(m[2]); ok {
+				seen[r.key()] = true
+			}
+		}
+		out, miss := rewritePins(string(data), t.re, lock, only)
 		missing = append(missing, miss...)
 		if out == string(data) {
 			continue
@@ -650,6 +721,11 @@ func applyOrCheck(root string, targets []target, dryRun bool) error {
 		}
 		pending = append(pending, t.path)
 		rewritten[t.path] = out
+	}
+	for key := range only {
+		if !seen[key] {
+			return xerrors.Wrap(errOnly, "対象外: "+key)
+		}
 	}
 
 	if err := validateMissing(missing); err != nil {

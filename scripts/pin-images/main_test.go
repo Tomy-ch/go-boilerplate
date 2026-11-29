@@ -1364,54 +1364,167 @@ func Test_resolve(t *testing.T) { //nolint:paralleltest // useDockerStub が t.S
 }
 
 func Test_resolveWithAllow(t *testing.T) { //nolint:paralleltest // useDockerStub が t.Setenv を使うため並列化不可
-	root := t.TempDir()
-	writeFile(t, filepath.Join(root, "docker", "app", "Dockerfile"), "FROM alpine:3.24\n")
-	lockPath := filepath.Join(root, lockFile)
-	writeFile(t, lockPath, "\"alpine:3.24\" = \""+digestStale+"\"\n")
-	useDockerStub(t, dockerStubBody(digestFresh, time.Now().UTC()))
-
-	err := resolveWithAllow(root, testTargets(t, root), 14, "alpine:3.24="+digestStale)
-	require.ErrorIs(t, err, errAllowFresh)
-	lock, err := readLock(lockPath)
-	require.NoError(t, err)
-	assert.Equal(t, map[string]string{"alpine:3.24": digestStale}, lock)
-
-	require.NoError(t, resolveWithAllow(root, testTargets(t, root), 14, "alpine:3.24="+digestFresh))
-	lock, err = readLock(lockPath)
-	require.NoError(t, err)
-	assert.Equal(t, map[string]string{"alpine:3.24": digestFresh}, lock)
-
-	err = resolveWithAllow(root, testTargets(t, root), 14, "nginx:1.0="+digestFresh)
-	require.ErrorIs(t, err, errAllowFresh)
-	lock, err = readLock(lockPath)
-	require.NoError(t, err)
-	assert.Equal(t, map[string]string{"alpine:3.24": digestFresh}, lock)
+	t.Run("正常系", func(t *testing.T) { //nolint:paralleltest // useDockerStub が t.Setenv を使うため並列化不可
+		t.Run("一致する digest を早期採用する", func(t *testing.T) { //nolint:paralleltest // useDockerStub が t.Setenv を使うため並列化不可
+			root := t.TempDir()
+			writeFile(t, filepath.Join(root, "docker", "app", "Dockerfile"), "FROM alpine:3.24\n")
+			writeFile(t, filepath.Join(root, lockFile), "\"alpine:3.24\" = \""+digestStale+"\"\n")
+			useDockerStub(t, dockerStubBody(digestFresh, time.Now().UTC()))
+			require.NoError(t, resolveWithAllow(root, testTargets(t, root), 14, "alpine:3.24="+digestFresh))
+			lock, err := readLock(filepath.Join(root, lockFile))
+			require.NoError(t, err)
+			assert.Equal(t, map[string]string{"alpine:3.24": digestFresh}, lock)
+		})
+	})
+	t.Run("異常系", func(t *testing.T) { //nolint:paralleltest // useDockerStub が t.Setenv を使うため並列化不可
+		t.Run("承認 digest が現在値と異なる場合は lock を維持する", func(t *testing.T) { //nolint:paralleltest // useDockerStub が t.Setenv を使うため並列化不可
+			root := t.TempDir()
+			writeFile(t, filepath.Join(root, "docker", "app", "Dockerfile"), "FROM alpine:3.24\n")
+			writeFile(t, filepath.Join(root, lockFile), "\"alpine:3.24\" = \""+digestStale+"\"\n")
+			useDockerStub(t, dockerStubBody(digestFresh, time.Now().UTC()))
+			err := resolveWithAllow(root, testTargets(t, root), 14, "alpine:3.24="+digestStale)
+			require.ErrorIs(t, err, errAllowFresh)
+			lock, err := readLock(filepath.Join(root, lockFile))
+			require.NoError(t, err)
+			assert.Equal(t, map[string]string{"alpine:3.24": digestStale}, lock)
+		})
+		t.Run("対象外の承認指定は lock を維持する", func(t *testing.T) { //nolint:paralleltest // useDockerStub が t.Setenv を使うため並列化不可
+			root := t.TempDir()
+			writeFile(t, filepath.Join(root, "docker", "app", "Dockerfile"), "FROM alpine:3.24\n")
+			writeFile(t, filepath.Join(root, lockFile), "\"alpine:3.24\" = \""+digestStale+"\"\n")
+			useDockerStub(t, dockerStubBody(digestFresh, time.Now().UTC()))
+			err := resolveWithAllow(root, testTargets(t, root), 14, "nginx:1.0="+digestFresh)
+			require.ErrorIs(t, err, errAllowFresh)
+			lock, err := readLock(filepath.Join(root, lockFile))
+			require.NoError(t, err)
+			assert.Equal(t, map[string]string{"alpine:3.24": digestStale}, lock)
+		})
+	})
 }
 
 func Test_resolveWithSelection(t *testing.T) { //nolint:paralleltest // useDockerStub が t.Setenv を使うため並列化不可
-	root := t.TempDir()
-	writeFile(t, filepath.Join(root, "docker", "app", "Dockerfile"), "FROM alpine:3.24 AS app\nFROM nginx:1.0\n")
-	lockPath := filepath.Join(root, lockFile)
-	writeFile(t, lockPath, "\"alpine:3.24\" = \""+digestStale+"\"\n\"nginx:1.0\" = \""+digestStale+"\"\n")
-	useDockerStub(t, dockerStubBody(digestFresh, time.Now().UTC()))
+	t.Run("正常系", func(t *testing.T) { //nolint:paralleltest // useDockerStub が t.Setenv を使うため並列化不可
+		t.Run("選択した digest だけを更新する", func(t *testing.T) { //nolint:paralleltest // useDockerStub が t.Setenv を使うため並列化不可
+			root := t.TempDir()
+			writeFile(t, filepath.Join(root, "docker", "app", "Dockerfile"), "FROM alpine:3.24 AS app\nFROM nginx:1.0\n")
+			writeFile(t, filepath.Join(root, lockFile), "\"alpine:3.24\" = \""+digestStale+"\"\n\"nginx:1.0\" = \""+digestStale+"\"\n")
+			useDockerStub(t, dockerStubBody(digestFresh, time.Now().UTC()))
+			require.NoError(t, resolveWithSelection(root, testTargets(t, root), 14, "alpine:3.24="+digestFresh, "alpine:3.24", "alpine:3.24="+digestFresh))
+			lock, err := readLock(filepath.Join(root, lockFile))
+			require.NoError(t, err)
+			assert.Equal(t, map[string]string{"alpine:3.24": digestFresh, "nginx:1.0": digestStale}, lock)
+		})
+	})
+	t.Run("異常系", func(t *testing.T) { //nolint:paralleltest // useDockerStub が t.Setenv を使うため並列化不可
+		t.Run("存在しない対象は lock を維持する", func(t *testing.T) { //nolint:paralleltest // useDockerStub が t.Setenv を使うため並列化不可
+			root := t.TempDir()
+			writeFile(t, filepath.Join(root, "docker", "app", "Dockerfile"), "FROM alpine:3.24\n")
+			writeFile(t, filepath.Join(root, lockFile), "\"alpine:3.24\" = \""+digestStale+"\"\n")
+			useDockerStub(t, dockerStubBody(digestFresh, time.Now().UTC()))
+			err := resolveWithSelection(root, testTargets(t, root), 14, "", "missing:1", "missing:1="+digestFresh)
+			require.ErrorIs(t, err, errOnly)
+			lock, err := readLock(filepath.Join(root, lockFile))
+			require.NoError(t, err)
+			assert.Equal(t, map[string]string{"alpine:3.24": digestStale}, lock)
+		})
+		t.Run("隔離中の対象は既存ピンがあっても lock を維持する", func(t *testing.T) { //nolint:paralleltest // useDockerStub が t.Setenv を使うため並列化不可
+			root := t.TempDir()
+			writeFile(t, filepath.Join(root, "docker", "app", "Dockerfile"), "FROM alpine:3.24\n")
+			writeFile(t, filepath.Join(root, lockFile), "\"alpine:3.24\" = \""+digestStale+"\"\n")
+			useDockerStub(t, dockerStubBody(digestFresh, time.Now().UTC()))
+			err := resolveWithSelection(root, testTargets(t, root), 14, "", "alpine:3.24", "alpine:3.24="+digestFresh)
+			require.ErrorIs(t, err, errNoStepBack)
+			lock, err := readLock(filepath.Join(root, lockFile))
+			require.NoError(t, err)
+			assert.Equal(t, map[string]string{"alpine:3.24": digestStale}, lock)
+		})
+		t.Run("承認 digest が移動した場合は lock を維持する", func(t *testing.T) { //nolint:paralleltest // useDockerStub が t.Setenv を使うため並列化不可
+			root := t.TempDir()
+			writeFile(t, filepath.Join(root, "docker", "app", "Dockerfile"), "FROM alpine:3.24\n")
+			writeFile(t, filepath.Join(root, lockFile), "\"alpine:3.24\" = \""+digestStale+"\"\n")
+			useDockerStub(t, dockerStubBody(digestFresh, time.Now().UTC()))
+			err := resolveWithSelection(root, testTargets(t, root), 14, "", "alpine:3.24", "alpine:3.24="+digestStale)
+			require.ErrorIs(t, err, errOnly)
+			lock, err := readLock(filepath.Join(root, lockFile))
+			require.NoError(t, err)
+			assert.Equal(t, map[string]string{"alpine:3.24": digestStale}, lock)
+		})
+		t.Run("不正な digest は lock を維持する", func(t *testing.T) { //nolint:paralleltest // useDockerStub が t.Setenv を使うため並列化不可
+			root := t.TempDir()
+			writeFile(t, filepath.Join(root, "docker", "app", "Dockerfile"), "FROM alpine:3.24\n")
+			writeFile(t, filepath.Join(root, lockFile), "\"alpine:3.24\" = \""+digestStale+"\"\n")
+			err := resolveWithSelection(root, testTargets(t, root), 14, "alpine:3.24=bad", "alpine:3.24", "alpine:3.24="+digestFresh)
+			require.ErrorIs(t, err, errAllowFresh)
+			lock, err := readLock(filepath.Join(root, lockFile))
+			require.NoError(t, err)
+			assert.Equal(t, map[string]string{"alpine:3.24": digestStale}, lock)
+		})
+		t.Run("未選択参照の既存ピン欠落は lock を維持する", func(t *testing.T) { //nolint:paralleltest // useDockerStub が t.Setenv を使うため並列化不可
+			root := t.TempDir()
+			writeFile(t, filepath.Join(root, "docker", "app", "Dockerfile"), "FROM alpine:3.24\nFROM nginx:1.0\n")
+			writeFile(t, filepath.Join(root, lockFile), "\"alpine:3.24\" = \""+digestStale+"\"\n")
+			err := resolveWithSelection(root, testTargets(t, root), 14, "", "alpine:3.24", "alpine:3.24="+digestFresh)
+			require.ErrorIs(t, err, errOnly)
+			lock, err := readLock(filepath.Join(root, lockFile))
+			require.NoError(t, err)
+			assert.Equal(t, map[string]string{"alpine:3.24": digestStale}, lock)
+		})
+	})
+}
 
-	require.NoError(t, resolveWithSelection(root, testTargets(t, root), 14, "alpine:3.24="+digestFresh, "alpine:3.24"))
-	lock, err := readLock(lockPath)
-	require.NoError(t, err)
-	assert.Equal(t, map[string]string{"alpine:3.24": digestFresh, "nginx:1.0": digestStale}, lock)
+func Test_parseOnly(t *testing.T) {
+	t.Parallel()
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("指定したキーだけを返す", func(t *testing.T) {
+			t.Parallel()
+			got, err := parseOnly("alpine:3.24,nginx:1.0")
+			require.NoError(t, err)
+			assert.Equal(t, map[string]bool{"alpine:3.24": true, "nginx:1.0": true}, got)
+		})
+	})
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("空要素を拒否する", func(t *testing.T) {
+			t.Parallel()
+			_, err := parseOnly("alpine:3.24,")
+			require.ErrorIs(t, err, errOnly)
+		})
+		t.Run("重複を拒否する", func(t *testing.T) {
+			t.Parallel()
+			_, err := parseOnly("alpine:3.24,alpine:3.24")
+			require.ErrorIs(t, err, errOnly)
+		})
+	})
+}
 
-	err = resolveWithSelection(root, testTargets(t, root), 14, "", "missing:1")
-	require.ErrorIs(t, err, errOnly)
-	lock, err = readLock(lockPath)
-	require.NoError(t, err)
-	assert.Equal(t, map[string]string{"alpine:3.24": digestFresh, "nginx:1.0": digestStale}, lock)
-
-	freshRoot := t.TempDir()
-	writeFile(t, filepath.Join(freshRoot, "docker", "app", "Dockerfile"), "FROM alpine:3.24\n")
-	err = resolveWithSelection(freshRoot, testTargets(t, freshRoot), 14, "", "alpine:3.24")
-	require.ErrorIs(t, err, errNoStepBack)
-	_, err = os.Stat(filepath.Join(freshRoot, lockFile))
-	require.ErrorIs(t, err, os.ErrNotExist)
+func Test_resolveApproved(t *testing.T) { //nolint:paralleltest // useDockerStub が t.Setenv を使うため並列化不可
+	t.Run("正常系", func(t *testing.T) { //nolint:paralleltest // useDockerStub が t.Setenv を使うため並列化不可
+		t.Run("期待 digest と一致した対象を固定する", func(t *testing.T) { //nolint:paralleltest // useDockerStub が t.Setenv を使うため並列化不可
+			root := t.TempDir()
+			writeFile(t, filepath.Join(root, "docker", "app", "Dockerfile"), "FROM alpine:3.24\n")
+			writeFile(t, filepath.Join(root, lockFile), "\"alpine:3.24\" = \""+digestStale+"\"\n")
+			useDockerStub(t, dockerStubBody(digestFresh, time.Now().UTC()))
+			require.NoError(t, resolveApproved(root, testTargets(t, root), 14, map[string]string{"alpine:3.24": digestFresh}, map[string]bool{"alpine:3.24": true}, map[string]string{"alpine:3.24": digestFresh}))
+			lock, err := readLock(filepath.Join(root, lockFile))
+			require.NoError(t, err)
+			assert.Equal(t, map[string]string{"alpine:3.24": digestFresh}, lock)
+		})
+	})
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("期待 digest がない選択を拒否する", func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			writeFile(t, filepath.Join(root, "docker", "app", "Dockerfile"), "FROM alpine:3.24\n")
+			writeFile(t, filepath.Join(root, lockFile), "\"alpine:3.24\" = \""+digestStale+"\"\n")
+			err := resolveApproved(root, testTargets(t, root), 14, nil, map[string]bool{"alpine:3.24": true})
+			require.ErrorIs(t, err, errOnly)
+			lock, err := readLock(filepath.Join(root, lockFile))
+			require.NoError(t, err)
+			assert.Equal(t, map[string]string{"alpine:3.24": digestStale}, lock)
+		})
+	})
 }
 
 func Test_applyOrCheck(t *testing.T) {
@@ -1461,6 +1574,16 @@ func Test_applyOrCheck(t *testing.T) {
 			require.NoError(t, applyOrCheck(root, testTargets(t, root), true))
 
 			assert.Equal(t, body, readAll(t, df))
+		})
+		t.Run("選択適用は対象外の古い digest を変更しない", func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			df := filepath.Join(root, "docker", "app", "Dockerfile")
+			writeFile(t, df, "FROM alpine:3.24\nFROM nginx:1.0@"+digestStale+"\n")
+			require.NoError(t, writeLock(filepath.Join(root, lockFile), map[string]string{"alpine:3.24": digestFresh, "nginx:1.0": digestAlpine}))
+			require.NoError(t, applyOrCheck(root, testTargets(t, root), false, "alpine:3.24"))
+			assert.Equal(t, "FROM alpine:3.24@"+digestFresh+"\nFROM nginx:1.0@"+digestStale+"\n", readAll(t, df))
+			require.ErrorIs(t, applyOrCheck(root, testTargets(t, root), true), errPinDrift)
 		})
 	})
 

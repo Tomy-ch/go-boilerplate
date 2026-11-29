@@ -7,12 +7,13 @@
 PIN_IMAGES_MIN_AGE_DAYS ?= 14
 PIN_IMAGES_ALLOW_FRESH ?=
 PIN_IMAGES_ONLY ?=
+PIN_IMAGES_EXPECT ?=
 
 pin-images-resolve:
-	@go run ./scripts/pin-images resolve --min-age-days=$(PIN_IMAGES_MIN_AGE_DAYS) --allow-fresh='$(PIN_IMAGES_ALLOW_FRESH)' --only='$(PIN_IMAGES_ONLY)'
+	@go run ./scripts/pin-images resolve --min-age-days=$(PIN_IMAGES_MIN_AGE_DAYS) --allow-fresh='$(PIN_IMAGES_ALLOW_FRESH)' --only='$(PIN_IMAGES_ONLY)' --expect='$(PIN_IMAGES_EXPECT)'
 
 pin-images-apply:
-	@go run ./scripts/pin-images apply
+	@go run ./scripts/pin-images apply --only='$(PIN_IMAGES_ONLY)'
 
 pin-images-check:
 	@go run ./scripts/pin-images check
