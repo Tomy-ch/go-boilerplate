@@ -29,6 +29,7 @@ jobs:
     if: github.actor != 'github-actions[bot]' && !startsWith(github.ref_name, 'auto/graphify-update/') && !contains(github.event.head_commit.message, '[skip ci]')
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    cache-mode: none
 
     permissions:
       contents: write
@@ -100,7 +101,7 @@ jobs:
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
         with:
           go-version-file: go.mod
-          cache: true
+          cache: false
 
       # --only-binary :all: refuses a source distribution, so no package here can run a
       # setup script during install. The lockfile resolves entirely from wheels, so this
