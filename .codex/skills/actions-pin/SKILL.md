@@ -14,7 +14,7 @@ Use the trailing tag comment in each external `uses:` reference as the intended 
 uses: owner/repo@<40-hex-sha> # <tag>
 ```
 
-`make pin-actions-resolve` resolves eligible tags into the lockfile, and `make pin-actions-apply` updates only the SHAs. Never update an Action release newer than the exclusion window unless the user explicitly passes `days=0`.
+`make pin-actions-resolve` resolves eligible tags into the lockfile, and `make pin-actions-apply` updates only the SHAs. Never update an Action release newer than the exclusion window without an explicit early-adoption decision (`days=0` standalone or an exact, triaged integrated-plan `PIN_ACTIONS_ALLOW_FRESH`).
 
 Quarantine age is the newer of the release `published_at` and the resolved commit date, so an old release object does not make a freshly re-pointed moving tag appear aged — a moving tag whose release date is old but whose head commit is recent is still quarantined. The quarantine buys time against automated takeover; reviewing lockfile diffs remains the way to detect a re-point itself. Reasoning: `docs/design/security.md`, Build inputs.
 
@@ -39,17 +39,19 @@ Do not use this skill for `mise.toml`, Go, or Go module dependency upgrades. Do 
    3. If no aged release exists in that major, hold the current pin and record why.
    Use the upstream tag spelling exactly; some projects change between `0.x.y` and `v0.x.y`.
 5. For every proposed major upgrade, inspect the upstream release notes or `action.yml` and compare all repository `with:` inputs. Hold the Action if any input is incompatible; do not silently alter workflow behavior to accommodate it.
-6. Present the concrete plan in Japanese before writing: changes (including moving versus exact pin and release age), held items and reasons, and unchanged items. Ask the user to confirm the proposed set. Do not write until confirmation.
+6. Present the concrete plan in Japanese before writing: changes (including moving versus exact pin and release age), held items and reasons, and unchanged items. On a standalone invocation, ask the user to confirm the proposed set. In integrated-plan mode, verify and use only the exact set already approved through `all-version-upgrade`. Do not write until one of these confirmations exists.
 7. For confirmed items only, edit the trailing `# <tag>` comment. Match the full `uses:` line when multiple Actions share a tag. Do not edit held or unchanged entries.
 8. Resolve and apply:
 
    ```sh
    export GITHUB_TOKEN="$(gh auth token)"
-   make pin-actions-resolve PIN_ACTIONS_MIN_AGE_DAYS=<days>
+   make ai-pin-actions-resolve PIN_ACTIONS_MIN_AGE_DAYS=<days>
    make pin-actions-apply
    ```
 
    `apply` settles the verdict for every target before writing; if it aborts, the working tree is untouched. If the moving tag is still fresh under the newer-of-release-and-commit-date rule, retaining an existing within-major pin is expected. An old release whose moving-tag head is recent can therefore make `resolve` print `⚠️ ... 既存ピンを維持`: this is the rule 4.1 → 4.2 fallback firing late, not an error. If resolution reports a missing moving tag, use an eligible exact release instead.
+
+   In integrated-plan mode, pass exactly the approved target keys as `PIN_ACTIONS_ONLY='owner/repo@tag,...'` to both resolve and apply; other live refs retain their prior lock entries and source pins. Pass the exact approved SHA for every selected key as `PIN_ACTIONS_EXPECT='owner/repo@tag=<40-hex-sha>'`. For an individually approved fresh Action, keep `<days>` at its normal value and also pass `PIN_ACTIONS_ALLOW_FRESH='owner/repo@tag=<40-hex-sha>'` (comma-separated for multiple exact refs). `resolve` rejects a changed, unknown, or still-quarantined selected target before rewriting the lockfile. Run the global check after apply and report unrelated pre-existing drift rather than rewriting unselected refs. Never use a global `days=0` for a mixed batch.
 9. Verify:
 
    ```sh
@@ -69,6 +71,8 @@ Do not use this skill for `mise.toml`, Go, or Go module dependency upgrades. Do 
    Report each result. Do not automatically roll back on failure.
 
 ## Safety and Completion
+
+In integrated-plan mode, require the same user's explicit consolidated approval, base/HEAD, current tag and SHA, exact target tag and SHA, release evidence, and triage result for every fresh item. Re-read the live references and resolved identity before writing. Drift returns to the integrator for a new decision. This mode skips only the duplicate question in step 6; all other gates remain. Standalone invocations keep step 6.
 
 - Modify only `.github/workflows/*.{yml,yaml}`, `.github/actions/**/action.{yml,yaml}`, and `.github/actions-pin.toml` while this skill runs.
 - Do not change `with:` inputs, workflow step logic, `scripts/pin-actions`, generated files, or `AGENTS.md`.

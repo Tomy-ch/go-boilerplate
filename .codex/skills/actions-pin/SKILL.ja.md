@@ -8,7 +8,7 @@
 uses: owner/repo@<40-hex-sha> # <tag>
 ```
 
-`make pin-actions-resolve` が対象タグを lockfile へ解決し、`make pin-actions-apply` が SHA だけを更新する。**除外窓より新しい Action リリースへは、ユーザーが明示的に `days=0` を渡さない限り決して更新しないこと。**
+`make pin-actions-resolve` が対象タグを lockfile へ解決し、`make pin-actions-apply` が SHA だけを更新する。**除外窓より新しい Action リリースへは、単独起動の `days=0` またはトリアージ済みの統合計画による正確な `PIN_ACTIONS_ALLOW_FRESH` の早期採用判断がない限り更新しないこと。**
 
 隔離期間の判定に使う日付は、リリースの `published_at` と解決されたコミット日付の**新しいほう**である。したがって、リリースオブジェクトが古いというだけでは、貼り直されたばかりの moving タグが枯れて見えることはない —— リリース日は古いが head コミットが新しい moving タグは、依然として隔離される。隔離が買うのは自動化された乗っ取りに対する時間であり、貼り直しそのものを検出する手段は lockfile の diff をレビューすることのままである。根拠は `docs/design/security.md` の Build inputs。
 
@@ -33,17 +33,19 @@ uses: owner/repo@<40-hex-sha> # <tag>
    3. そのメジャーに枯れたリリースが無ければ、現在の pin を維持し、理由を記録する。
    タグの綴りは上流のものをそのまま使う。プロジェクトによっては `0.x.y` と `v0.x.y` の間で表記が変わる。
 5. メジャー更新を提案するものすべてについて、上流のリリースノートまたは `action.yml` を確認し、リポジトリ側の `with:` 入力をすべて突き合わせる。入力に非互換があればその Action は据え置く。**それに合わせて workflow の挙動を黙って変えないこと。**
-6. 書き込む前に、具体的な計画を日本語で提示する。変更するもの（moving か厳密な pin か、リリースの経過日数を含む）、据え置くものとその理由、変更しないもの。提案した集合の確認をユーザーへ求める。**確認が取れるまで書き込まないこと。**
+6. 書き込む前に、具体的な計画を日本語で提示する。変更するもの（moving か厳密な pin か、リリースの経過日数を含む）、据え置くものとその理由、変更しないもの。単独起動では提案した集合の確認をユーザーへ求める。統合計画モードでは `all-version-upgrade` で承認済みの正確な集合だけを検証して使う。**いずれかの承認が取れるまで書き込まないこと。**
 7. 確認が取れた項目についてのみ、末尾の `# <tag>` コメントを編集する。複数の Action が同じタグを共有する場合は `uses:` 行全体で一致させる。据え置き・変更なしのエントリは編集しない。
 8. 解決と適用:
 
    ```sh
    export GITHUB_TOKEN="$(gh auth token)"
-   make pin-actions-resolve PIN_ACTIONS_MIN_AGE_DAYS=<days>
+   make ai-pin-actions-resolve PIN_ACTIONS_MIN_AGE_DAYS=<days>
    make pin-actions-apply
    ```
 
    `apply` は書き込み前に全対象の判定を確定させる。中断した場合、作業ツリーは手つかずのままである。リリース日とコミット日の新しいほうを見る規則の下で moving タグがまだ新しい場合、メジャー内の既存 pin を保つのは想定どおりの挙動である。したがって、古いリリースでも moving タグの head が新しいと `resolve` が `⚠️ ... 既存ピンを維持` と出すことがある。これは規則 4.1 → 4.2 のフォールバックが遅れて発火しただけであり、エラーではない。解決が moving タグの不在を報告した場合は、条件を満たす厳密なリリースを代わりに使う。
+
+   統合計画モードでは承認済みの正確なキーだけを `PIN_ACTIONS_ONLY='owner/repo@tag,...'` で resolve と apply の両方に渡し、その他の生きた参照の既存 lock とソース中の pin を維持する。選択した全対象の承認済み SHA を `PIN_ACTIONS_EXPECT='owner/repo@tag=<40-hex-sha>'` で渡す。個別に承認された新しい Action については、通常の `<days>` を維持し、さらに `PIN_ACTIONS_ALLOW_FRESH='owner/repo@tag=<40-hex-sha>'` を渡す。複数の正確な参照はカンマで区切る。`resolve` は変更済み、対象外、隔離中の選択対象を lockfile の書き換え前に拒否する。apply 後は全体の check を実行し、未選択参照の既存の不一致は書き換えず報告する。混在した更新で一律 `days=0` にしない。
 9. 検証:
 
    ```sh
@@ -63,6 +65,8 @@ uses: owner/repo@<40-hex-sha> # <tag>
    結果はそれぞれ報告する。失敗しても自動でロールバックしないこと。
 
 ## 安全性と完了
+
+統合計画モードでは、同じユーザーの明示的な一括承認、base/HEAD、現行タグと SHA、目標タグと SHA、公開根拠、早期採用候補のトリアージ結果を要求する。書き込み前に参照と解決先を再確認し、ずれがあれば統合スキルへ戻して再承認を求める。省略できるのはステップ 6 の重複質問だけで、その他のゲートは維持する。単独起動ではステップ 6 を維持する。
 
 - このスキルの実行中に変更してよいのは `.github/workflows/*.{yml,yaml}` / `.github/actions/**/action.{yml,yaml}` / `.github/actions-pin.toml` だけである。
 - `with:` の入力・workflow のステップの論理・`scripts/pin-actions`・生成ファイル・`AGENTS.md` は変更しない。

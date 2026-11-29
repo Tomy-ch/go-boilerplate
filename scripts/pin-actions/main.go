@@ -29,6 +29,7 @@ import (
 
 	"go-boilerplate/pkg/xerrors"
 	"go-boilerplate/scripts/lib/ghfiles"
+	"go-boilerplate/scripts/lib/pinselection"
 	"go-boilerplate/scripts/lib/yamlblock"
 )
 
@@ -51,8 +52,9 @@ var (
 	// クオートは値に含めない。含めるとクオート文字が repo / tag に混入したキーで lockfile を引き、
 	// resolve がそれを GitHub のリポジトリ名として扱って必ず失敗する。厳密パターンから外れた行は
 	// detectLooseUses が拾い、クオートを外して書き直せば通る形で fail-close する。
-	usesRe = regexp.MustCompile(`(?m)^([ \t]*(?:-[ \t]*)?uses:[ \t]*)([^@\s'"]+)@([^\s#'"]+)(?:[ \t]*#[ \t]*(\S+))?[ \t]*$`)
-	lockRe = regexp.MustCompile(`^"([^"]+)"\s*=\s*"([0-9a-f]{40})"`)
+	usesRe     = regexp.MustCompile(`(?m)^([ \t]*(?:-[ \t]*)?uses:[ \t]*)([^@\s'"]+)@([^\s#'"]+)(?:[ \t]*#[ \t]*(\S+))?[ \t]*$`)
+	lockRe     = regexp.MustCompile(`^"([^"]+)"\s*=\s*"([0-9a-f]{40})"`)
+	allowSHARe = regexp.MustCompile(`^[0-9a-f]{40}$`)
 	// usesRe の取りこぼしを拾う緩いパターン。行頭にアンカーせず、クオートされたキー（`"uses":`）も
 	// 拾い、値は行末までまとめて捉えて呼び出し元が解釈する。直前の文字を見るのは `disuses:` のような
 	// 語末一致を弾くため。
@@ -79,7 +81,9 @@ var (
 	// errLockMissingKey は、uses: の参照が lockfile に登録されていない場合のエラー。
 	errLockMissingKey = xerrors.New("lockfile に未登録の参照があります")
 	// errPinDrift は、check で未固定・古い参照を検出した場合のエラー。
-	errPinDrift = xerrors.New("未固定/古い参照があります")
+	errPinDrift   = xerrors.New("未固定/古い参照があります")
+	errAllowFresh = pinselection.ErrAllowFresh
+	errOnly       = pinselection.ErrOnly
 )
 
 // ref はアクション参照 1 件。repo は owner/repo、sub はサブパス（codeql-action/init 等）、tag は固定対象の版。
@@ -134,6 +138,9 @@ func run(args []string, wd func() (string, error), apiBase string) error {
 	case "resolve":
 		fs := flag.NewFlagSet("resolve", flag.ContinueOnError)
 		minAge := fs.Int("min-age-days", 0, "N 日未満のコミットは quarantine（0 で無効）")
+		allowFresh := fs.String("allow-fresh", "", "早期採用を許可する owner/repo@tag=SHA（カンマ区切り）")
+		expect := fs.String("expect", "", "選択対象の承認済み owner/repo@tag=SHA（カンマ区切り）")
+		only := fs.String("only", "", "解決対象の owner/repo@tag（カンマ区切り、空なら全件）")
 		if err := fs.Parse(args[1:]); err != nil {
 			// ヘルプ要求は失敗ではないので 0 で終える。usage は flag が既に出力している。
 			if xerrors.Is(err, flag.ErrHelp) {
@@ -143,9 +150,20 @@ func run(args []string, wd func() (string, error), apiBase string) error {
 			return xerrors.Wrap(err, "failed to parse flags")
 		}
 
-		return resolve(root, apiBase, files, *minAge)
+		if *allowFresh == "" && *expect == "" && *only == "" {
+			return resolve(root, apiBase, files, *minAge)
+		}
+		return resolveWithSelection(root, apiBase, files, *minAge, *allowFresh, *only, *expect)
 	case "apply":
-		return applyOrCheck(root, files, false)
+		fs := flag.NewFlagSet("apply", flag.ContinueOnError)
+		only := fs.String("only", "", "固定対象の owner/repo@tag（カンマ区切り、空なら全件）")
+		if err := fs.Parse(args[1:]); err != nil {
+			if xerrors.Is(err, flag.ErrHelp) {
+				return nil
+			}
+			return xerrors.Wrap(err, "failed to parse flags")
+		}
+		return applyOrCheck(root, files, false, *only)
 	case "check":
 		return applyOrCheck(root, files, true)
 	default:
@@ -264,8 +282,43 @@ func looseUsesValue(rest string) (string, bool) {
 // resolve は走査対象の参照を SHA へ解決して lockfile を書き直す。
 // apiBase は経過日数を問い合わせる GitHub API のルート URL（本番は githubAPIBase）。
 func resolve(root, apiBase string, files []string, minAgeDays int) error {
+	return resolveApproved(root, apiBase, files, minAgeDays, nil, nil)
+}
+
+func resolveWithAllow(root, apiBase string, files []string, minAgeDays int, raw string) error {
+	return resolveWithSelection(root, apiBase, files, minAgeDays, raw, "")
+}
+
+func resolveWithSelection(root, apiBase string, files []string, minAgeDays int, rawAllow, rawOnly string, rawExpect ...string) error {
+	expect := ""
+	if len(rawExpect) > 0 {
+		expect = rawExpect[0]
+	}
+	selection, err := pinselection.Parse(rawAllow, rawOnly, expect, allowSHARe.MatchString)
+	if err != nil {
+		return err
+	}
+	return resolveApproved(root, apiBase, files, minAgeDays, selection.Approved, selection.Only, selection.Expected)
+}
+
+func parseOnly(raw string) (map[string]bool, error) {
+	return pinselection.ParseOnly(raw)
+}
+
+func resolveApproved(
+	root, apiBase string,
+	files []string,
+	minAgeDays int,
+	approved map[string]string,
+	only map[string]bool,
+	expected ...map[string]string,
+) error {
 	keys, err := collectKeys(root, files)
 	if err != nil {
+		return err
+	}
+	selection := pinselection.New(approved, only, expected...)
+	if err := pinselection.ValidateKeys(selection, keys); err != nil {
 		return err
 	}
 	// lockfile 不在（初回）は空マップで続行するが、それ以外の読み込み失敗は握り潰さず fail-close する
@@ -277,21 +330,24 @@ func resolve(root, apiBase string, files []string, minAgeDays int) error {
 
 	ctx := context.Background()
 	lock := map[string]string{}
-	var notes []string
+	var notes, skipped []string
 	for k, r := range keys {
-		sha, err := resolveSHA(ctx, r.repo, r.tag)
+		retained, err := selection.RetainUnselected(k, existing, lock)
 		if err != nil {
-			return xerrors.Wrap(err, "resolve "+k)
+			return err
 		}
-		ageFn := func() (int, error) { return refAgeDays(ctx, apiBase, r.repo, r.tag, sha) }
-		use, note, err := quarantine(ageFn, k, sha, minAgeDays, existing)
+		if retained {
+			continue
+		}
+		use, note, skip, err := resolveAction(ctx, apiBase, r, k, minAgeDays, existing, selection)
 		if err != nil {
-			return xerrors.Wrap(err, "age "+k)
+			return err
 		}
 		if note != "" {
 			notes = append(notes, note)
 		}
-		if use == "" {
+		if skip {
+			skipped = append(skipped, k)
 			continue
 		}
 		lock[k] = use
@@ -301,6 +357,10 @@ func resolve(root, apiBase string, files []string, minAgeDays int) error {
 	for _, n := range notes {
 		log.Printf("  ⚠️ %s", n)
 	}
+	if len(only) > 0 && len(skipped) > 0 {
+		sort.Strings(skipped)
+		return xerrors.Wrap(errOnly, "選択対象が隔離中: "+strings.Join(skipped, ", "))
+	}
 
 	if err := writeLock(filepath.Join(root, lockFile), lock); err != nil {
 		return xerrors.Wrap(err, "write lockfile")
@@ -308,6 +368,31 @@ func resolve(root, apiBase string, files []string, minAgeDays int) error {
 	log.Printf("✅ %s に %d 件を書き出しました", lockFile, len(lock))
 
 	return nil
+}
+
+func resolveAction(
+	ctx context.Context,
+	apiBase string,
+	r ref,
+	key string,
+	minAgeDays int,
+	existing map[string]string,
+	selection pinselection.Selection,
+) (string, string, bool, error) {
+	sha, err := resolveSHA(ctx, r.repo, r.tag)
+	if err != nil {
+		return "", "", false, xerrors.Wrap(err, "resolve "+key)
+	}
+	ageDays, err := selection.Candidate(key, sha, minAgeDays)
+	if err != nil {
+		return "", "", false, err
+	}
+	ageFn := func() (int, error) { return refAgeDays(ctx, apiBase, r.repo, r.tag, sha) }
+	use, note, err := quarantine(ageFn, key, sha, ageDays, existing)
+	if err != nil {
+		return "", "", false, xerrors.Wrap(err, "age "+key)
+	}
+	return use, note, use == "" || note != "" && len(selection.Only) > 0, nil
 }
 
 func collectKeys(root string, files []string) (map[string]ref, error) {
@@ -439,7 +524,7 @@ func daysSince(t time.Time) int {
 }
 
 // rewritePins は lock を元に uses: を固定した内容と、lock 未登録の参照キー一覧を返す。
-func rewritePins(data string, lock map[string]string) (string, []string) {
+func rewritePins(data string, lock map[string]string, only ...map[string]bool) (string, []string) {
 	var missing []string
 	out := usesRe.ReplaceAllStringFunc(data, func(line string) string {
 		m := usesRe.FindStringSubmatch(line)
@@ -450,6 +535,9 @@ func rewritePins(data string, lock map[string]string) (string, []string) {
 		sha, found := lock[r.key()]
 		if !found {
 			missing = append(missing, r.key())
+			return line
+		}
+		if len(only) > 0 && only[0] != nil && !only[0][r.key()] {
 			return line
 		}
 		path := r.repo
@@ -464,7 +552,7 @@ func rewritePins(data string, lock map[string]string) (string, []string) {
 // planRewrites は全ファイルを読み切り、固定後の内容と fail-close 条件を確定させる。
 // 1 ファイルずつ書きながら進むと、未登録参照で中断したときに「exit 1 なのに作業ツリーは書き換え済み」
 // という中途半端な状態が残るため、判定と書き込みを分ける。
-func planRewrites(root string, files []string, lock map[string]string) (*rewritePlan, error) {
+func planRewrites(root string, files []string, lock map[string]string, only ...map[string]bool) (*rewritePlan, error) {
 	plan := &rewritePlan{changes: map[string]string{}, used: map[string]bool{}}
 	for _, f := range files {
 		data, err := os.ReadFile(f) //nolint:gosec // path from cwd glob
@@ -477,7 +565,7 @@ func planRewrites(root string, files []string, lock map[string]string) (*rewrite
 		for _, r := range fileRefs(string(data)) {
 			plan.used[r.key()] = true
 		}
-		out, miss := rewritePins(string(data), lock)
+		out, miss := rewritePins(string(data), lock, only...)
 		plan.missing = append(plan.missing, miss...)
 		if out != string(data) {
 			plan.changes[f] = out
@@ -519,14 +607,26 @@ func orphanKeys(lock map[string]string, used map[string]bool) []string {
 }
 
 // applyOrCheck は lockfile を SSOT に uses: を固定する。dryRun=true は書き換えず drift を非ゼロ終了で報告する。
-func applyOrCheck(root string, files []string, dryRun bool) error {
+func applyOrCheck(root string, files []string, dryRun bool, rawOnly ...string) error {
 	lock, err := readLock(filepath.Join(root, lockFile))
 	if err != nil {
 		return xerrors.Wrap(err, "read lockfile（先に resolve を実行してください）")
 	}
-	plan, err := planRewrites(root, files, lock)
+	var only map[string]bool
+	if len(rawOnly) > 0 && rawOnly[0] != "" {
+		only, err = parseOnly(rawOnly[0])
+		if err != nil {
+			return err
+		}
+	}
+	plan, err := planRewrites(root, files, lock, only)
 	if err != nil {
 		return err
+	}
+	for key := range only {
+		if !plan.used[key] {
+			return xerrors.Wrap(errOnly, "対象外: "+key)
+		}
 	}
 	if err := plan.validate(lock); err != nil {
 		return err

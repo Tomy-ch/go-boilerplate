@@ -31,7 +31,7 @@ Do NOT use this skill for:
 
 ## First Step: Confirm `min_age_days`
 
-This skill **MUST call `ask the user explicitly` immediately after invocation** to confirm the quarantine threshold.
+On a standalone invocation, this skill **MUST call `ask the user explicitly` immediately after invocation** to confirm the quarantine threshold. The integrated-plan mode below is the only exception.
 
 Procedure:
 
@@ -80,6 +80,8 @@ For each tool, fetch:
 
 - **Latest stable version** (skip pre-release tags: `-rc`, `-beta`, `-alpha`, `-pre`, `-dev`, etc.)
 - **Release date** (ISO 8601 timestamp)
+
+The `go`, `node`, and `python` language runtime versions are exempt from publication cooldown under ADR-0095. Still record their release dates and compatibility risk. Their Docker image digests are separate gated artifacts.
 
 Prefer the `gh` CLI (it handles `GITHUB_TOKEN` automatically and raises the rate limit). For non-GitHub endpoints, use `curl -fsSL`.
 
@@ -135,7 +137,7 @@ Pass the backend, tool key, candidate version, the **version currently pinned in
 
 If **eligible** is empty and nothing pending was triaged into a decision, skip to step 7 with no writes.
 
-Otherwise invoke `ask the user explicitly` with `multiSelect: true`. Each option corresponds to one eligible tool, with the version diff and release date as the description. Default state: all selected.
+Otherwise, on a standalone invocation, invoke `ask the user explicitly` with `multiSelect: true`. Each option corresponds to one eligible tool, with the version diff and release date as the description. Default state: all selected. In integrated-plan mode, apply only the exact already approved set.
 
 The user may deselect individual entries (e.g., if a specific bump is known-broken).
 
@@ -175,6 +177,8 @@ If any of `go` / `node` / `python` was updated, run `make sync-versions`. This p
 If only non-runtime tools were updated, skip `make sync-versions`.
 
 ### 8. Re-pin Base Image Digests if a Runtime Changed
+
+In integrated-plan mode, return this step to `all-version-upgrade` after `sync-versions`. It invokes `images-pin` once with the approved image keys, exact expected digests, and any approved fresh exceptions. Do not run the unscoped commands below in integrated-plan mode.
 
 If step 7 ran `make sync-versions` (i.e. a `go` / `node` / `python` bump changed a `FROM` **tag**), the previously-pinned `@sha256:...` digest now points at the OLD image — a tag/digest mismatch (Docker honors the digest). Re-pin from the registry (this is the `images-pin` skill's job, chained here):
 
@@ -252,3 +256,7 @@ Confirm the following before reporting completion:
 - [ ] `make go-lint` + `make go-test` run after writes
 - [ ] Final result table reported to the user
 - [ ] No commit / stage / push performed
+
+## Integrated-plan mode
+
+Accept a handoff from `all-version-upgrade` only when it records the same user's explicit approval, base/HEAD, the exact current and target pin for each selected tool, the applicable window **per backend** from the actual gate (not a single global `<MIN_AGE_DAYS>`), and any selected fresh version's `supply-chain-triage` result plus exact dated bypass. Re-read the declarations and upstream identities before writing. If any value drifted, return to the integrator for a new decision. Skip only the duplicate threshold and per-tool selection questions; keep this skill's update, regeneration, and verification steps. A standalone invocation retains both questions. Never treat a triage score alone as approval.

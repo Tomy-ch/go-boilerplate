@@ -29,7 +29,7 @@
 
 ## 最初に行うこと: `min_age_days` の確認
 
-このスキルでは、**スキル起動直後に必ず `ask the user explicitly` でしきい値を確認する**。
+単独起動では、**スキル起動直後に必ず `ask the user explicitly` でしきい値を確認する**。下記の統合計画モードだけを例外とする。
 
 手順:
 
@@ -78,6 +78,8 @@
 
 - **stable な最新バージョン**（`-rc` / `-beta` / `-alpha` / `-pre` / `-dev` 等の pre-release タグは除外）
 - **公開日時**（ISO 8601）
+
+ADR-0095 により、言語ランタイムである `go`、`node`、`python` の版は公開後の冷却期間を適用しない。公開日と互換性リスクは記録する。対応する Docker image digest は別途ゲートの対象となる。
 
 GitHub Releases 系は `gh api` を優先する（`GITHUB_TOKEN` 経由で認証され rate limit が緩和される）。それ以外のエンドポイントは `curl -fsSL` で取得する。
 
@@ -133,7 +135,7 @@ backend、ツールキー、候補バージョン、**`mise.toml` で現在ピ�
 
 **eligible** が空で、かつトリアージから判断へ進んだ pending も無ければ、ステップ 7 へスキップし書き換えは行わない。
 
-そうでなければ `ask the user explicitly` を `multiSelect: true` で呼ぶ。各 option は 1 つの eligible ツールに対応し、description にバージョン差分と公開日を載せる。既定状態: 全選択。
+そうでなければ単独起動では `ask the user explicitly` を `multiSelect: true` で呼ぶ。各 option は 1 つの eligible ツールに対応し、description にバージョン差分と公開日を載せる。既定状態: 全選択。統合計画モードでは、承認済みの正確な対象だけを適用する。
 
 ユーザーは個別 deselect 可能（特定 bump が既知の壊れもの等）。
 
@@ -173,6 +175,8 @@ backend、ツールキー、候補バージョン、**`mise.toml` で現在ピ�
 非ランタイムのツールだけが更新された場合は `make sync-versions` は不要。
 
 ### 8. ランタイムが変わったら base image digest を再固定
+
+統合計画モードでは、`sync-versions` の後にこの手順を `all-version-upgrade` へ戻す。統合スキルが承認済みのイメージキー、正確な期待 digest、承認済みの新しい対象の例外を渡して `images-pin` を一度だけ呼ぶ。統合計画モードで以下の無選択コマンドを実行しない。
 
 ステップ 7 で `make sync-versions` が走った（＝`go` / `node` / `python` bump で `FROM` の**タグ**が変わった）場合、以前 pin した `@sha256:...` digest は**旧**イメージを指したまま——タグ/digest 不整合になる（Docker は digest を優先）。registry から再 pin する（`images-pin` スキルの役目、ここで chain）:
 
@@ -251,3 +255,7 @@ pin と lockfile が一致しているかを見る検査であり、いま宣言
 - [ ] 最終結果テーブルをユーザーに報告
 - [ ] `SKILL.md` 更新時は `SKILL.ja.md` も同期
 - [ ] コミット / stage / push は一切実行しない
+
+## 統合計画モード
+
+`all-version-upgrade` からの引き継ぎは、同じユーザーの明示的な承認、base/HEAD、選択された各ツールの現行版と目標版、実際のゲートに基づく **backend ごとの**冷却期間（単一の `<MIN_AGE_DAYS>` ではない）、早期採用候補の `supply-chain-triage` 結果と正確な期限付き例外を記録している場合だけ受け入れる。書き込み前に宣言と上流の実体を再確認し、ずれがあれば統合スキルへ戻して再承認を求める。省略できるのは回答済みのしきい値と対象選択の質問だけで、更新、再生成、検証はすべて実施する。単独起動では両方の質問を維持する。トリアージのスコアだけを承認とみなさない。

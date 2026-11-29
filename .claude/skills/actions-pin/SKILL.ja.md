@@ -47,7 +47,7 @@
 
 例: `/actions-pin`（マイナー・14日）・`/actions-pin major`（マイナー+メジャー・14日）・`/actions-pin major 30`（メジャー・30日）・`/actions-pin 21`（マイナー・21日）。
 
-除外日数は非負整数。`0` は隔離を無効化（公開直後でも採用）— ユーザーが明示的に `0` を渡した場合のみ尊重し、サプライチェーンのリスクを提示する。
+除外日数は非負整数。`0` は隔離を無効化（公開直後でも採用）— 単体起動でユーザーが明示的に `0` を渡した場合のみ尊重し、サプライチェーンのリスクを提示する。他のアクションは通常の窓のまま個別の出来立てアクションだけを採用するには、代わりに手順 7 の ref 単位の厳密な許可リストを使う。混在バッチに全体の `0` は決して使わない。
 
 ## AI 変更スコープ
 
@@ -117,7 +117,7 @@ export GITHUB_TOKEN="$(gh auth token)"
 
 ### 5. 計画の提示と確認
 
-日本語サマリを表示する: 適用する更新（moving `# vM` / exact ステップバック `# vM.x.y`・各々の選定版と経過日数）、保留（理由: 新メジャーがまだ新しい / `with:` 破壊的 / aged 版なし）、変更なし。その上で具体的なセットを `AskUserQuestion` で確認する（独立した複数更新がある場合は `multiSelect: true`）。書き込み前にステップバックと保留の判断を可視化する。
+日本語サマリを表示する: 適用する更新（moving `# vM` / exact ステップバック `# vM.x.y`・各々の選定版と経過日数）、保留（理由: 新メジャーがまだ新しい / `with:` 破壊的 / aged 版なし）、変更なし。その上で、単体起動では具体的なセットを `AskUserQuestion` で確認する（独立した複数更新がある場合は `multiSelect: true`）。書き込み前にステップバックと保留の判断を可視化する。*Integrated-plan mode* では質問せず、`/all-version-upgrade` で承認済みの厳密なセットだけを検証して使う。どちらかの確認が存在するまで書き込まない。
 
 ### 6. コメント tag の編集
 
@@ -131,6 +131,27 @@ make pin-actions-resolve PIN_ACTIONS_MIN_AGE_DAYS=<N>   # 解析した除外日�
 make pin-actions-apply
 ```
 
+統合計画モードでは、承認された target のキーをちょうどその集合だけ `PIN_ACTIONS_ONLY` として `resolve` と `apply` の**両方**に渡し、選択外のライブ ref はすべて lockfile の既存 SHA を維持させ、ソース上の `@<sha>` も書き換えさせない。選択した**すべての**キーについて、承認済みの厳密な SHA を `PIN_ACTIONS_EXPECT` として渡す——計画の承認後に tag が動いたことを検出するのはこれである。個別に承認された出来立てのアクションについては、`<N>` を通常値のまま、厳密な ref と SHA を `PIN_ACTIONS_ALLOW_FRESH` としても渡す。これは承認された出来立ての部分集合にすぎず、同じキーの `PIN_ACTIONS_EXPECT` エントリを置き換えるものではない。複数のエントリはカンマで区切る。
+
+```sh
+make ai-pin-actions-resolve PIN_ACTIONS_MIN_AGE_DAYS=<N> \
+  PIN_ACTIONS_ONLY='owner/repo@tag,...' \
+  PIN_ACTIONS_EXPECT='owner/repo@tag=<40-hex-sha>,...' \
+  PIN_ACTIONS_ALLOW_FRESH='owner/repo@tag=<40-hex-sha>'
+make ai-pin-actions-apply PIN_ACTIONS_ONLY='owner/repo@tag,...'
+```
+
+`resolve` は次のとき、lockfile を書き換える前に失敗する。
+
+- `PIN_ACTIONS_ONLY` のキーがどのライブ `uses:` とも一致しない、または選択外のライブ ref に lockfile の既存ピンが無い
+- `PIN_ACTIONS_EXPECT` 無しで `PIN_ACTIONS_ONLY` が与えられた、選択したキーに `PIN_ACTIONS_EXPECT` のエントリが無い、または `PIN_ACTIONS_EXPECT` / `PIN_ACTIONS_ALLOW_FRESH` のエントリが選択集合の外にある
+- 選択した tag が `PIN_ACTIONS_EXPECT` の値以外の SHA に解決されるようになった（tag のドリフト）、または `PIN_ACTIONS_ALLOW_FRESH` の SHA がそれと食い違う
+- 選択した target が、一致する `PIN_ACTIONS_ALLOW_FRESH` エントリ無しにまだ窓の内側にある——**そのキーに古いピンが存在する場合でも**。選択外なら隔離は古いピンを黙って維持するが、選択内で古いピンを維持すると、実際には起きていない承認済み更新を報告することになる。
+
+いずれの場合も新しい判断のため `/all-version-upgrade` に戻す（*Integrated-plan mode* を参照）。ここで集合を広げたり、`EXPECT` を外したり、出来立ての例外を足したりしない。`PIN_ACTIONS_ONLY` 付きの `apply` は、キーがどのライブ `uses:` とも一致しないと失敗する。`PIN_ACTIONS_ALLOW_FRESH` に無いアクションはすべて通常の窓のまま。統合計画モード以外での早期採用は、承認された単体の `days=0` の判断だけである。混在バッチに全体の `days=0` は使わない。
+
+単体起動ではこれらの変数をどれも渡さず、`resolve` / `apply` は従来どおりに動作する。
+
 `resolve` は参照中の全 tag を再解決する（現行メジャーのアクションもメジャー内の最新 aged SHA に更新）。within-major head が除外期間内のものは `⚠️ ... 既存ピンを維持` と表示されるが想定どおりで失敗ではない。`ref "vN" が見つかりません` で中断したら moving-major タグが無い → そのアクションは手順2の exact 固定にすべき。修正して再実行。vendor 不整合で中断したら手順0の `go mod vendor`。
 
 **lockfile の diff で tag の付け替えを見張る。** moving major タグ（`# v6`）が新しい SHA へ進むのは正当である。**exact** 版コメント tag（`# v4.1.0`）はそうではない。exact tag に対して `resolve` が lockfile 記録済みと異なる SHA を返したなら、バージョン参照は同じままで下のコードが変わったということである。これは tag の付け替えであり、`tj-actions/changed-files` 侵害の形であり、pin のリフレッシュではなくセキュリティ事象である。止まり、`apply` せず、書き込みの前にトリアージする（`/supply-chain-triage`、baseline = lockfile の従前 SHA）——上流への通報を実行可能にするのは旧新の SHA である。
@@ -143,6 +164,8 @@ make actions-lint          # actionlint で workflow 検証
 ```
 
 コマンドごとに OK / FAIL を報告。失敗時に自動ロールバックしない（ユーザー判断）。
+
+`pin-actions-check` は選択的な apply の後でも全体を検査する。統合計画モードでは、**選択外**の ref について報告された drift は今回の実行が起こしたものではなく既存の状態である。選択した結果とは分けてそのように報告し、書き換えない——直せば承認されたセット外のアクションを更新することになる。選択した ref の drift は今回の実行の本当の失敗である。
 
 `pin-actions-check`（および同じ判定を共有する `apply`）は、通常の drift 以外に次の4条件で fail-closed になる。いずれも upstream ではなくリポジトリ側の状態の問題であり、ローカルで解消できる。
 
@@ -185,10 +208,27 @@ make actions-lint          # actionlint で workflow 検証
 - [ ] 手順 3 の保留（および勧告起因の出来立て head）を lockfile の SHA を baseline として `/supply-chain-triage` でトリアージ。ステップバックは設計どおりトリアージ対象外
 - [ ] lockfile の diff で **exact** tag の SHA が動いていないか確認（付け替え → `apply` 前に停止・トリアージ・報告）
 - [ ] リリースが aged に見えた tag に `resolve` の隔離ノートが出た場合、commit 日時ゲートの発火でありエラーではないと認識している
-- [ ] 計画（更新 / ステップバック / 保留と理由、トリアージのバンドがあればそれも）を提示し `AskUserQuestion` で確認
+- [ ] 計画（更新 / ステップバック / 保留と理由、トリアージのバンドがあればそれも）を提示し `AskUserQuestion` で確認（*Integrated-plan mode* では、承認済みの厳密なセットをライブの参照と照合し直す）
 - [ ] 承認した更新のみコメント tag 編集・保留/変更なしは不変
-- [ ] `make pin-actions-resolve PIN_ACTIONS_MIN_AGE_DAYS=<N>` + `make pin-actions-apply` を実行
-- [ ] `make pin-actions-check` + `make actions-lint` を実行し報告
+- [ ] `make pin-actions-resolve PIN_ACTIONS_MIN_AGE_DAYS=<N>` + `make pin-actions-apply` を実行。承認済みの出来立てアクションは厳密な `PIN_ACTIONS_ALLOW_FRESH` エントリとしてのみ渡し、混在バッチに全体の `days=0` は使っていない
+- [ ] *Integrated-plan mode* では: `PIN_ACTIONS_ONLY` を `resolve` と `apply` の両方に渡し、`PIN_ACTIONS_EXPECT` が選択した全キーの厳密な SHA を持つ。一致する出来立て例外の無いまま隔離中の選択 target は、ピン維持ではなく停止として扱った
+- [ ] `make pin-actions-check` + `make actions-lint` を実行し報告。*Integrated-plan mode* では、選択外 ref の drift を既存のものとして報告し書き換えていない
 - [ ] 導入した exact 版ステップバック pin を見直し用に一覧化
 - [ ] `SKILL.md` 更新後、`SKILL.ja.md` も同期
 - [ ] commit / stage / push を行っていない
+
+## Integrated-plan mode
+
+`/all-version-upgrade` からの引き渡しを受け付けるのは、渡された計画（その `tmp/version-upgrade/plan-<timestamp>.md` のパス）が以下をすべて備え、かつそれがこのセッションを動かしている同じユーザーによって、同スキルの単一の `AskUserQuestion` で承認されている場合だけである。
+
+- 更新するアクションの**厳密な**集合に対する明示的な承認
+- 計画を作成した時点の base ブランチと HEAD
+- 選択された各アクションについて、現在のコメント tag と lockfile の SHA、および厳密な target の tag と SHA
+- 各 target のリリース証拠（`published_at` と解決先 commit の日時）
+- 窓の内側にある target を選択した場合は、その `/supply-chain-triage` の結果と、計画が承認した厳密な `owner/repo@tag=<sha>` の早期採用エントリ。トリアージのスコアだけでは承認にならない。
+
+いずれかが欠けている、または承認がユーザーの明示的な回答でない場合はこのモードを使わず、単体起動として手順 5 でセットを `AskUserQuestion` で確認する。
+
+書き込む前に値を読み直す: ライブの `uses:` 参照と `.github/actions-pin.toml`、各 target の upstream 上の同一性（tag・解決先 SHA・リリース）、現在のブランチの base と `git rev-parse HEAD`。計画からずれている値があれば停止し、新しい判断のため `/all-version-upgrade` に戻す。ここで、あるいはユーザーに代わって答え直してはならない。
+
+このモードが置き換えるのは手順 5 の重複したセット確認だけである。このスキルの他の手順はすべてそのまま実行する — メジャー更新の `with:` 検証、手順 7 の exact tag 付け替え時の停止、手順 7 での `resolve` と `apply` 両方に対する承認済み target ちょうどの `PIN_ACTIONS_ONLY` 選択、選択した全 target の `PIN_ACTIONS_EXPECT` の SHA、承認済みの出来立て target に対する ref 単位の `PIN_ACTIONS_ALLOW_FRESH`、そして選択外の drift を書き換えず報告する検証。承認されたセット外のアクションは更新しない。単体起動では手順 5 を維持する。

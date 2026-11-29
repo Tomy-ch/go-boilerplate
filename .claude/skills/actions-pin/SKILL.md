@@ -51,7 +51,7 @@ Parse the invocation arguments (order-independent); they drive behavior so the s
 
 Examples: `/actions-pin` (minor, 14d) · `/actions-pin major` (minor+major, 14d) · `/actions-pin major 30` (major, 30d) · `/actions-pin 21` (minor, 21d).
 
-The exclusion days must be a non-negative integer. `0` disables the quarantine (adopt even brand-new releases) — only honor it when the user explicitly passes `0`, and surface the supply-chain risk.
+The exclusion days must be a non-negative integer. `0` disables the quarantine (adopt even brand-new releases) — only honor it on a standalone invocation when the user explicitly passes `0`, and surface the supply-chain risk. To adopt individual fresh Actions while every other Action keeps the normal window, use the exact per-ref allowlist in step 7 instead; never use a global `0` for a mixed batch.
 
 ## AI Modification Scope
 
@@ -121,7 +121,7 @@ Triage is report-only. It never edits a comment tag, the lockfile, or a `uses:` 
 
 ### 5. Display Plan and Confirm
 
-Print a Japanese summary: bumps to apply (moving `# vM` / exact step-back `# vM.x.y`, each with the chosen version + its age), held items (with reason: still-fresh new major / breaking `with:` / no aged release), and unchanged. Then confirm the concrete set via `AskUserQuestion` (`multiSelect: true` when several independent bumps are offered) so the step-back and hold decisions are visible before any write.
+Print a Japanese summary: bumps to apply (moving `# vM` / exact step-back `# vM.x.y`, each with the chosen version + its age), held items (with reason: still-fresh new major / breaking `with:` / no aged release), and unchanged. Then, on a standalone invocation, confirm the concrete set via `AskUserQuestion` (`multiSelect: true` when several independent bumps are offered) so the step-back and hold decisions are visible before any write. In *Integrated-plan mode*, verify and use only the exact set already approved through `/all-version-upgrade` instead of asking. Do not write until one of these confirmations exists.
 
 ### 6. Edit Comment Tags
 
@@ -135,6 +135,27 @@ make pin-actions-resolve PIN_ACTIONS_MIN_AGE_DAYS=<N>   # the parsed exclusion d
 make pin-actions-apply
 ```
 
+In integrated-plan mode, pass exactly the approved target keys as `PIN_ACTIONS_ONLY` to **both** `resolve` and `apply`, so every unselected live ref keeps its existing lockfile SHA and its source `@<sha>` is not rewritten. Pass the exact approved SHA for **every** selected key as `PIN_ACTIONS_EXPECT` — it is what detects a tag that moved after the plan was approved. For an individually approved fresh Action, keep `<N>` at its normal value and also pass the exact ref and SHA as `PIN_ACTIONS_ALLOW_FRESH`; this is only the approved fresh subset and never replaces the `PIN_ACTIONS_EXPECT` entry for the same key. Separate several entries with commas:
+
+```sh
+make ai-pin-actions-resolve PIN_ACTIONS_MIN_AGE_DAYS=<N> \
+  PIN_ACTIONS_ONLY='owner/repo@tag,...' \
+  PIN_ACTIONS_EXPECT='owner/repo@tag=<40-hex-sha>,...' \
+  PIN_ACTIONS_ALLOW_FRESH='owner/repo@tag=<40-hex-sha>'
+make ai-pin-actions-apply PIN_ACTIONS_ONLY='owner/repo@tag,...'
+```
+
+`resolve` fails before rewriting the lockfile when:
+
+- a `PIN_ACTIONS_ONLY` key matches no live `uses:`, or an unselected live ref has no prior lockfile pin;
+- `PIN_ACTIONS_ONLY` is given without `PIN_ACTIONS_EXPECT`, a selected key has no `PIN_ACTIONS_EXPECT` entry, or a `PIN_ACTIONS_EXPECT` / `PIN_ACTIONS_ALLOW_FRESH` entry is outside the selected set;
+- a selected tag now resolves to a SHA other than its `PIN_ACTIONS_EXPECT` value (tag drift), or a `PIN_ACTIONS_ALLOW_FRESH` SHA disagrees with it;
+- a selected target is still inside the window without a matching `PIN_ACTIONS_ALLOW_FRESH` entry — **even when an old pin for that key exists**. Outside selection the quarantine would silently keep the old pin; inside it, keeping the old pin would report an approved update that never happened.
+
+Any of these returns to `/all-version-upgrade` for a new decision (see *Integrated-plan mode*); never widen the set, drop an `EXPECT`, or add a fresh exception here. `apply` with `PIN_ACTIONS_ONLY` fails if a key matches no live `uses:`. Every Action not in `PIN_ACTIONS_ALLOW_FRESH` stays under the normal window. Outside integrated-plan mode, early adoption is only an approved `days=0` standalone decision; never use a global `days=0` for a mixed batch.
+
+Standalone invocations pass none of these variables, and `resolve` / `apply` behave exactly as before.
+
 `resolve` re-resolves every referenced tag (current-major actions also get their latest aged within-major SHA) and prints `⚠️ ... 既存ピンを維持` for any whose within-major head is inside the window — expected, not a failure.
 
 **Watch the lockfile diff for a re-pointed tag.** A moving major tag (`# v6`) legitimately advances to a new SHA. An **exact** comment tag (`# v4.1.0`) must not: if `resolve` gives an exact tag a different SHA than the lockfile already recorded, the version reference stayed the same while the code underneath it changed. That is tag re-pointing, the shape of the `tj-actions/changed-files` compromise, and it is a security event rather than a pin refresh. Stop, do not `apply`, and triage it (`/supply-chain-triage`, baseline = the lockfile's previous SHA) before anything is written — the old and new SHAs are what make an upstream report actionable. If `resolve` aborts with `ref "vN" が見つかりません`, the moving-major tag does not exist — that action should have been a step-2 exact pin; fix and re-run. If it aborts on vendor inconsistency, run step 0's `go mod vendor`.
@@ -147,6 +168,8 @@ make actions-lint          # actionlint over workflows
 ```
 
 Report OK / FAIL per command. Do NOT auto-roll-back on failure — the user decides.
+
+`pin-actions-check` is global even after a selective apply. In integrated-plan mode, a drift it reports on an **unselected** ref is pre-existing state, not something this run caused: report it as such, separately from the selected results, and do not rewrite it — fixing it would update an Action outside the approved set. Drift on a selected ref is a real failure of this run.
 
 `pin-actions-check` (and `apply`, which shares the same verdict) fails closed on four conditions beyond ordinary drift. Each is a repository-state problem, not an upstream one, and each is fixed locally:
 
@@ -189,10 +212,27 @@ Confirm before reporting completion:
 - [ ] Rule 3 holds (and advisory-driven fresh heads) triaged via `/supply-chain-triage` with the lockfile SHA as baseline; step-backs left untriaged by design
 - [ ] Lockfile diff checked for an **exact** tag whose SHA moved (re-pointed tag → stop before `apply`, triage, report)
 - [ ] Any `resolve` quarantine note on a tag whose release looked aged recognized as the commit-date gate firing, not an error
-- [ ] Plan (bumps / step-backs / holds with reasons, with any triage band) presented and confirmed via `AskUserQuestion`
+- [ ] Plan (bumps / step-backs / holds with reasons, with any triage band) presented and confirmed via `AskUserQuestion` (or, in *Integrated-plan mode*, the exact approved set re-checked against live references)
 - [ ] Comment tags edited only for approved bumps; held / unchanged actions left untouched
-- [ ] `make pin-actions-resolve PIN_ACTIONS_MIN_AGE_DAYS=<N>` + `make pin-actions-apply` run
-- [ ] `make pin-actions-check` + `make actions-lint` run and reported
+- [ ] `make pin-actions-resolve PIN_ACTIONS_MIN_AGE_DAYS=<N>` + `make pin-actions-apply` run; any approved fresh Action passed only as an exact `PIN_ACTIONS_ALLOW_FRESH` entry, never as a global `days=0` for a mixed batch
+- [ ] In *Integrated-plan mode*: `PIN_ACTIONS_ONLY` passed to both `resolve` and `apply`, and `PIN_ACTIONS_EXPECT` carries an exact SHA for every selected key; a selected target still quarantined without a matching fresh exception treated as a stop, not a kept pin
+- [ ] `make pin-actions-check` + `make actions-lint` run and reported; in *Integrated-plan mode*, drift on unselected refs reported as pre-existing and left unrewritten
 - [ ] Exact-version step-back pins introduced are listed for later revisit
 - [ ] After updating `SKILL.md`, also update `SKILL.ja.md` to keep the Japanese translation in sync
 - [ ] No commit / stage / push performed
+
+## Integrated-plan mode
+
+Accept a handoff from `/all-version-upgrade` only when the plan it passes (its `tmp/version-upgrade/plan-<timestamp>.md` path) carries all of the following, approved by the same user who is running this session through that skill's single `AskUserQuestion`:
+
+- the explicit approval of the **exact** set of Actions to update;
+- the base branch and HEAD the plan was built on;
+- for each selected Action, its current comment tag and lockfile SHA, and its exact target tag and SHA;
+- the release evidence (`published_at` and resolved commit date) for each target;
+- for any selected target still inside the window, the `/supply-chain-triage` result and the exact `owner/repo@tag=<sha>` early-adoption entry the plan approved. A triage score alone is never approval.
+
+If any of these is missing or the approval is not an explicit user answer, do not use this mode — run standalone and confirm the set via `AskUserQuestion` in step 5.
+
+Before writing anything, re-read the values: the live `uses:` references and `.github/actions-pin.toml`, the upstream identity of each target (tag, resolved SHA, release), the current branch's base and `git rev-parse HEAD`. If any value has drifted from the plan, stop and return to `/all-version-upgrade` for a new decision; never re-answer it here or on the user's behalf.
+
+This mode substitutes only the duplicate set confirmation in step 5. Run every other step of this skill unchanged — the `with:` review for major bumps, the re-pointed-exact-tag stop in step 7, the `PIN_ACTIONS_ONLY` selection of exactly the approved targets for both `resolve` and `apply`, the `PIN_ACTIONS_EXPECT` SHA for every selected target, and the per-ref `PIN_ACTIONS_ALLOW_FRESH` for approved fresh targets in step 7, and verification with unselected drift reported rather than rewritten. Do not update any Action outside the approved set. Standalone invocations keep step 5.
