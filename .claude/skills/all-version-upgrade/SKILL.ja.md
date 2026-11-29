@@ -40,7 +40,7 @@ upstream に問い合わせる前に、すべての直接宣言の現行 exact �
 
 ## 3. 採用判断を 1 回にまとめる
 
-計画を `tmp/version-upgrade/plan-<timestamp>.md`（gitignore 対象）に書く: base ブランチと HEAD、観測時刻、exact な現行／目標バージョン、ファイル所在、リリース証拠、ゲートとその期限、Action / image の各 override の exact な SHA / digest、triage 結果、リスクと互換性の注記、生成されるはずのファイル、検証手順。次のように分ける:
+計画を `tmp/version-upgrade/plan-<timestamp>.md`（gitignore 対象）に書く: base ブランチと HEAD、観測時刻、exact な現行／目標バージョン、ファイル所在、リリース証拠、ゲートとその期限、選択したすべての Action / image の exact な SHA / digest（fresh override に限らない）、triage 結果、リスクと互換性の注記、生成されるはずのファイル、検証手順。次のように分ける:
 
 1. 同一メジャー内で互換、かつ cooldown を通過した変更——項目を列挙した上で 1 グループとして選択可能にする。
 2. メジャー更新、ランタイム系列の変更、ステートフルな image の tag 変更——窓を通過していても 1 件ずつ選択可能にする。
@@ -65,14 +65,20 @@ exact な計画の承認は**1 回だけ**、表示した番号付きグルー�
 
 再生成はリポジトリの resolver で行う: ランタイム編集後は `make ai-sync-versions`、Go モジュール編集後は `make ai-tidy-lib`、Python pin 編集後は `make ai-py-lock`、変更した importer ごとにリポジトリが pin した pnpm。生成された lock を手で編集しない。
 
-Docker: 承認された直接 tag だけを、ランタイムの伝播と Compose 宣言の管掌を尊重して更新し、digest の解決と適用は `/images-pin` に任せる。Actions: 承認された tag コメントの更新と SHA の解決・適用は `/actions-pin` に任せる。選択を渡さないと pinner は経過済みの pin をすべて更新するので、resolve ターゲットには必ず承認された exact なキー — `PIN_IMAGES_ONLY='image:tag,...'` と `PIN_ACTIONS_ONLY='owner/repo@tag,...'` — を渡す。選択されていない現存参照はすべて旧 lock 値を保ち、置き換えられた旧 tag の孤立エントリは削除される。例外でない選択対象にも pinner の通常の最小経過日数が適用される。承認された fresh の exact override は成果物ごとに、対応する選択キーと併せて渡し、複数ならカンマ区切りにする:
+Docker: 承認された直接 tag だけを、ランタイムの伝播と Compose 宣言の管掌を尊重して更新し、digest の解決と適用は選択付きの**1 回**の `/images-pin` 呼び出しに任せる。Actions: 承認された tag コメントの更新と SHA の解決・適用は `/actions-pin` に任せる。選択を渡さないと pinner は経過済みの pin をすべて更新するので、resolve と apply の**両方**のターゲットに必ず承認された exact なキー — `PIN_IMAGES_ONLY='image:tag,...'` と `PIN_ACTIONS_ONLY='owner/repo@tag,...'` — を渡す。選択されていない現存参照はすべて旧 lock 値を保ち、ソース側の参照も触られず、置き換えられた旧 tag の孤立エントリは削除される。計画にある選択対象**すべて**の exact な識別子を `PIN_IMAGES_EXPECT='image:tag=sha256:<digest>,...'` / `PIN_ACTIONS_EXPECT='owner/repo@tag=<40-hex>,...'` として渡す。例外でない選択対象にも pinner の通常の最小経過日数が適用される。`*_ALLOW_FRESH` は別の、より小さい集合のままである: 承認された fresh の exact override だけを成果物ごとに、それぞれ選択と期待値マップにも含めたうえで渡し、複数ならカンマ区切りにする:
 
 ```bash
-make ai-pin-images-resolve PIN_IMAGES_ONLY='image:tag' PIN_IMAGES_ALLOW_FRESH='image:tag=sha256:<digest>'
-make ai-pin-actions-resolve PIN_ACTIONS_ONLY='owner/repo@tag' PIN_ACTIONS_ALLOW_FRESH='owner/repo@tag=<40-hex>'
+make ai-pin-images-resolve PIN_IMAGES_ONLY='image:tag' PIN_IMAGES_EXPECT='image:tag=sha256:<digest>' PIN_IMAGES_ALLOW_FRESH='image:tag=sha256:<digest>'
+make ai-pin-images-apply PIN_IMAGES_ONLY='image:tag'
+make ai-pin-actions-resolve PIN_ACTIONS_ONLY='owner/repo@tag' PIN_ACTIONS_EXPECT='owner/repo@tag=<40-hex>' PIN_ACTIONS_ALLOW_FRESH='owner/repo@tag=<40-hex>'
+make ai-pin-actions-apply PIN_ACTIONS_ONLY='owner/repo@tag'
 ```
 
-resolver は書き込む前に、変わった候補・未知の候補、どの現存参照も使っていない選択キー、旧 lock 値の無い未選択参照、選択外の override、隔離中のままの選択対象を拒否する——その項目は止めてユーザーに戻る。混在したバッチに `MIN_AGE_DAYS=0` を渡さない。
+承認された fresh override が無ければ `*_ALLOW_FRESH` は省く。resolver は書き込む前に、期待した識別子から変わった・未知の・隔離中のままの選択候補、どの現存参照も使っていない選択キー、旧 lock 値の無い未選択参照、選択外の override を拒否する——その項目は止めてユーザーに戻る。混在したバッチに `MIN_AGE_DAYS=0` を渡さない。
+
+選択付きの apply の後に、全体を対象とする `ai-pin-images-check` / `ai-pin-actions-check` を実行する。これらはすべての参照を見るので、この実行の前から lock と食い違っていた未選択の参照を報告することがある。それは既存のドリフトとして止めて報告し、別途の承認なしに未選択の参照を書き換えない。
+
+*Integrated-plan mode* の `/go-upgrade` や `/tools-upgrade` がランタイムの image tag を変えたときは、image の再 pin はこのスキルに戻ってくる: そのキーを、期待 digest と承認された fresh 例外とともに、上記の選択付き 1 回の `/images-pin` 呼び出しにまとめる。統合実行の中で、管掌スキルの単独用・選択なしの `pin-images-resolve` / `pin-images-apply` 手順を実行しない。
 
 pnpm や Go の直接バージョンを早期採用する承認があるときは、`docs/design/security.md` が定める exact バージョン・日付付きの bypass 機構だけを、そのバージョンに限って使い、実際のゲートを再実行する。ワイルドカードやパッケージ全体の除外は追加しない。resolver が承認されていない fresh な間接バージョンを持ち込むなら、止めて exact な検出内容を示す——直接の承認はそれに及ばない。
 

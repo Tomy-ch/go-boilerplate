@@ -180,6 +180,8 @@ If only non-runtime tools were updated, skip `make sync-versions`.
 
 ### 8. Re-pin Base Image Digests if a Runtime Changed
 
+In *Integrated-plan mode*, return this step to `/all-version-upgrade` after `sync-versions`. It invokes `/images-pin` once with the approved image keys, exact expected digests, and any approved fresh exceptions. Do not run the unscoped commands below in that mode. Standalone invocations continue with this step.
+
 If step 7 ran `make sync-versions` (i.e. a `go` / `node` / `python` bump changed a `FROM` **tag**), the previously-pinned `@sha256:...` digest now points at the OLD image — a tag/digest mismatch (Docker honors the digest). Re-pin from the registry (this is the `images-pin` skill's job, chained here):
 
 ```sh
@@ -272,4 +274,4 @@ If any of these is missing or the approval is not an explicit user answer, do no
 
 Before writing anything, re-read the values: the declarations in `mise.toml` / `python/*.in`, the upstream identity of each target (version and release), the current branch's base and `git rev-parse HEAD`. If any value has drifted from the plan, stop and return to `/all-version-upgrade` for a new decision; never re-answer it here or on the user's behalf.
 
-This mode substitutes only the two already answered questions (the threshold in *First Step* and the per-tool set in step 5). Wherever the procedure reads `<MIN_AGE_DAYS>` (classification in step 2, triage in step 4), use the selected tool's own backend window from the plan. Run every other step of this skill unchanged — declaration updates, `make py-lock`, `make sync-versions`, the step 8 image-pin coupling (which still surfaces its own decision), the lockfile audit, and verification. Do not update any tool outside the approved set. Standalone invocations keep both confirmations.
+This mode substitutes only the two already answered questions (the threshold in *First Step* and the per-tool set in step 5). Wherever the procedure reads `<MIN_AGE_DAYS>` (classification in step 2, triage in step 4), use the selected tool's own backend window from the plan. Run every other step of this skill unchanged — declaration updates, `make py-lock`, `make sync-versions`, the lockfile audit, and verification; return step 8's image re-pin to `/all-version-upgrade` for one selected `/images-pin` call rather than running the standalone unscoped commands. Do not update any tool outside the approved set. Standalone invocations keep both confirmations.

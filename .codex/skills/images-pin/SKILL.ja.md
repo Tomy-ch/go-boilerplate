@@ -53,6 +53,7 @@
 | 裸の整数、または `days=N`（`--days N`） | 除外期間（日）= `PIN_IMAGES_MIN_AGE_DAYS`。 | `14` |
 | `allow-fresh=image:tag=sha256:<64-hex>` | 個別に承認された正確な早期採用。`PIN_IMAGES_ALLOW_FRESH` に複数指定する場合はカンマで区切る。 | なし |
 | `only=image:tag,...` | `PIN_IMAGES_ONLY` で正確な選択対象だけを解決し、その他の既存 pin を維持する。 | 全対象 |
+| `expect=image:tag=sha256:<64-hex>` | `PIN_IMAGES_EXPECT` で選択した全対象の承認済み digest を照合し、タグ移動を拒否する。 | なし |
 
 例: `/images-pin`（14日）・`/images-pin 30`（30日）・`/images-pin days=7`。
 
@@ -128,7 +129,7 @@ make docker-lint          # docker/*/Dockerfile に hadolint
 
 ## 補足
 
-- **統合計画モード。** `all-version-upgrade` からの引き継ぎは、同じユーザーの明示的な一括承認、base/HEAD、現行タグと digest、目標タグと digest、早期採用候補のトリアージ結果を含む場合だけ受け入れる。書き込み前に参照と registry の digest を再確認し、ずれがあれば統合スキルへ戻して再承認を求める。承認済みの正確なキーだけを `PIN_IMAGES_ONLY='image:tag,...'` で渡し、その他の生きた image の既存 pin を維持する。選択した image には通常の 14 日間を適用する。承認済みの新しい対象だけを `PIN_IMAGES_ALLOW_FRESH='image:tag=sha256:<64-hex>'` として `make ai-pin-images-resolve` に渡す。複数指定はカンマで区切る。`resolve` は変化した対象と対象外の指定を lockfile 書き換え前に拒否する。単独起動では従来の `days` の選択とタグ変更禁止を維持する。
+- **統合計画モード。** `all-version-upgrade` からの引き継ぎは、同じユーザーの明示的な一括承認、base/HEAD、現行タグと digest、目標タグと digest、早期採用候補のトリアージ結果を含む場合だけ受け入れる。書き込み前に参照と registry の digest を再確認し、ずれがあれば統合スキルへ戻して再承認を求める。承認済みの正確なキーだけを `PIN_IMAGES_ONLY='image:tag,...'` で resolve と apply の両方に渡し、その他の生きた image の既存 lock とソース中の pin を維持する。選択した全対象の承認済み digest を `PIN_IMAGES_EXPECT='image:tag=sha256:<64-hex>'` で渡す。選択した image には通常の 14 日間を適用する。承認済みの新しい対象だけを `PIN_IMAGES_ALLOW_FRESH='image:tag=sha256:<64-hex>'` として `make ai-pin-images-resolve` に追加する。複数指定はカンマで区切る。`resolve` は変化した対象、対象外、隔離中の選択対象を lockfile 書き換え前に拒否する。apply 後は全体の check を実行し、未選択参照の既存の不一致は書き換えず報告する。単独起動では従来の `days` の選択とタグ変更禁止を維持する。
 
 - **速く動く tag は停滞しうる。** tag が `N` 日より短い周期で再ビルドされると現在 digest が常に新しく、pin が最後の古い digest から進まない。これは cooldown の受容コスト。セキュリティパッチを早く採る必要があるときだけ意図的に `N` を下げる（リスクを明示）——その際は緊急性だけで override せず、先に digest をトリアージする（手順 2.5）。
 - **証拠が薄いのはエコシステムの性質であってトリアージの不足ではない。** 再ビルドには読むべき source 差分が存在しないため、ここでの `/supply-chain-triage` は SBOM のパッケージ差分と image config に頼り、しばしば INSUFFICIENT-EVIDENCE を返す。ルール 2・3 が存在するのはまさにこのエコシステムが直接答えられないからであり、cooldown が 7 日ではなく 14 日である理由もそれである。

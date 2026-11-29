@@ -176,6 +176,8 @@ backend、ツールキー、候補バージョン、**`mise.toml` で現在ピ�
 
 ### 8. ランタイムが変わったら base image digest を再固定
 
+統合計画モードでは、`sync-versions` の後にこの手順を `all-version-upgrade` へ戻す。統合スキルが承認済みのイメージキー、正確な期待 digest、承認済みの新しい対象の例外を渡して `images-pin` を一度だけ呼ぶ。統合計画モードで以下の無選択コマンドを実行しない。
+
 ステップ 7 で `make sync-versions` が走った（＝`go` / `node` / `python` bump で `FROM` の**タグ**が変わった）場合、以前 pin した `@sha256:...` digest は**旧**イメージを指したまま——タグ/digest 不整合になる（Docker は digest を優先）。registry から再 pin する（`images-pin` スキルの役目、ここで chain）:
 
 ```sh

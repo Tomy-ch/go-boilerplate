@@ -71,14 +71,15 @@
 
 書き込む前に再検証する：生きている各 `FROM` / `image:` / `uses: docker://` 参照と lockfile を読み直し、各レジストリ digest を再解決する。ベース・`HEAD`・tag・digest のどれかが計画と一致しなくなっていれば書き込まず、その drift を統合側へ返して新たな判断を求める。すべて一致する場合に省いてよいのは、計画が既に答えた質問（窓、対象 image、新しすぎる digest を採るか）だけであり、このスキルの他のゲートはすべて実行する。
 
-`make ai-pin-images-resolve`（`AGENTS.md` に従う `ai-` 形式）を実行する。計画が承認した対象キーをちょうどそのまま `PIN_IMAGES_ONLY` に渡し、resolver がそれらだけを再解決して、選択されていない生きている参照は既存の lock digest を保持するようにする。選択した image のうち計画が新しすぎるものとして承認しなかったものには、通常の 14 日窓が引き続き適用される。承認済みの新しすぎるエントリだけを、承認どおり exact に `PIN_IMAGES_ALLOW_FRESH` として渡す。混在バッチのために窓を全体で下げて（`days=0` / `PIN_IMAGES_MIN_AGE_DAYS`）はならない：
+`make ai-pin-images-resolve`（`AGENTS.md` に従う `ai-` 形式）を実行する。計画が承認した対象キーをちょうどそのまま `PIN_IMAGES_ONLY` として resolve と apply の両方に渡し、選択されていない参照の既存 lock digest とソース中の pin を維持する。選択した全対象の承認済み digest を `PIN_IMAGES_EXPECT` で渡す。選択した image のうち計画が新しすぎるものとして承認しなかったものには、通常の 14 日窓が引き続き適用される。承認済みの新しすぎるエントリだけを、承認どおり exact に `PIN_IMAGES_ALLOW_FRESH` として渡す。混在バッチのために窓を全体で下げて（`days=0` / `PIN_IMAGES_MIN_AGE_DAYS`）はならない：
 
 ```sh
-make ai-pin-images-resolve PIN_IMAGES_ONLY='a:1,b:2' PIN_IMAGES_ALLOW_FRESH='a:1=sha256:<64-hex>'
+make ai-pin-images-resolve PIN_IMAGES_ONLY='a:1,b:2' PIN_IMAGES_EXPECT='a:1=sha256:<64-hex>,b:2=sha256:<64-hex>' PIN_IMAGES_ALLOW_FRESH='a:1=sha256:<64-hex>'
+make ai-pin-images-apply PIN_IMAGES_ONLY='a:1,b:2'
 # 新しすぎるものが複数: PIN_IMAGES_ALLOW_FRESH='a:1=sha256:<64-hex>,b:2=sha256:<64-hex>'
 ```
 
-`ALLOW_FRESH` のエントリが不正な形式・重複している、走査で見つからない `image:tag` や `PIN_IMAGES_ONLY` の対象外を指す、あるいはレジストリが現在返すものと異なる digest を指す場合、また `PIN_IMAGES_ONLY` のキーが空・重複・走査で見つからない場合や、選択されていない生きているキーに保持すべき既存 lock エントリが無い場合、`resolve` は lockfile を書き換える前に run 全体を拒否する。その拒否は drift として扱い統合側へ返す。より緩い値・別の digest・`days=0` で再試行してはならない。
+`ALLOW_FRESH` のエントリが不正な形式・重複している、走査で見つからない `image:tag` や `PIN_IMAGES_ONLY` の対象外を指す、または `PIN_IMAGES_EXPECT` と異なる場合、`EXPECT` のエントリが欠落・不正・重複・対象外であるか、レジストリの現在の digest と異なる場合、`PIN_IMAGES_ONLY` のキーが空・重複・走査で見つからない場合、選択外の生きたキーに保持すべき既存 lock エントリが無い場合、または選択対象が対応する `ALLOW_FRESH` なしでまだ隔離期間内にある場合は、古い pin があっても `resolve` は lockfile を書き換える前に run 全体を拒否する。その拒否は drift として扱い統合側へ返す。より緩い値・別の digest・`days=0` で再試行してはならない。選択適用後は全体の check を実行し、未選択参照に以前からあった不一致は書き換えず報告する。
 
 このモードでも tag の禁止は動かない：承認済みの tag 変更は、このスキルの実行前に tag の管掌者（`/go-upgrade` / `/tools-upgrade` + `make sync-versions`、または compose 宣言の管掌者）が行い、このスキルは引き続き digest だけを書く。
 
@@ -165,7 +166,7 @@ make docker-lint          # docker/*/Dockerfile に hadolint
 
 - [ ] 除外日数 `<N>` を解析（既定 14）; *統合計画モード* では、引き渡しに承認・ベース/`HEAD`・現在と目標の tag + digest・新しすぎる項目ごとのトリアージがそろっている
 - [ ] *統合計画モード* では、書き込み前に生きている参照とレジストリ digest を再検証; drift はここで解決せず統合側へ返す
-- [ ] *統合計画モード* では承認済みの対象キーをちょうどそのまま `PIN_IMAGES_ONLY` に渡し、混在バッチの新しすぎる項目は exact な `PIN_IMAGES_ALLOW_FRESH` エントリでのみ渡し、`days=0` は使わない
+- [ ] *統合計画モード* では承認済みの対象キーをちょうどそのまま `PIN_IMAGES_ONLY` として resolve と apply に渡し、選択した全対象の正確な digest を `PIN_IMAGES_EXPECT` として渡し、新しすぎる対象の例外のみを exact な `PIN_IMAGES_ALLOW_FRESH` エントリで渡す。`days=0` は使わず、例外のない隔離中の選択対象は書き込み前に拒否する
 - [ ] `vendor/` 整合を確保（必要なら `go mod vendor`）; レジストリ到達可（429 なら `docker login`）
 - [ ] 現在の pin を `images-pin.toml` + `FROM` / compose `image:` grep からインベントリ化
 - [ ] `make pin-images-resolve PIN_IMAGES_MIN_AGE_DAYS=<N>` 実行; ルール 2 で維持した image を理由つきで記録; ルール 3 のハード失敗（image + 採用可能日）は提示し無理に通さない

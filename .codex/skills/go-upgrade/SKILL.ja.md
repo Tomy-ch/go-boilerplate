@@ -154,6 +154,8 @@ make install-tools
 
 ### 10. base image digest pin の再固定
 
+統合計画モードでは、タグ変更後にこの手順を `all-version-upgrade` へ戻す。統合スキルが承認済みのイメージキー、正確な期待 digest、承認済みの新しい対象の例外を渡して `images-pin` を一度だけ呼ぶ。統合計画モードで以下の無選択コマンドを実行しない。
+
 ステップ 3 は `FROM golang:` の**タグ**を変えたが、以前 pin した `@sha256:...` digest は**旧** Go イメージを指したまま——タグ/digest 不整合になる（Docker は digest を優先するため、ビルドは旧イメージを黙って pull する）。digest が新タグに追従するよう registry から再 pin する。これは `images-pin` スキルの役目（姉妹関係によりここで chain）:
 
 ```sh

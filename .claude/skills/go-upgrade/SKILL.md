@@ -158,6 +158,8 @@ Step 3 already rewrote the Dockerfile `FROM` tags and the `docker/**/README.md` 
 
 ### 10. Refresh Base Image Digest Pins
 
+In *Integrated-plan mode*, return this step to `/all-version-upgrade` after changing the tag. It invokes `/images-pin` once with the approved image keys, exact expected digests, and any approved fresh exceptions. Do not run the unscoped commands below in that mode. Standalone invocations continue with this step.
+
 Step 3 changed the `FROM golang:` **tag**, but the previously-pinned `@sha256:...` digest still points at the OLD Go image — a tag/digest mismatch (Docker honors the digest, so a build would silently pull the old image). Re-pin from the registry so the digest tracks the new tag. This is the `images-pin` skill's job (chained here per its sibling relationship):
 
 ```sh
@@ -252,4 +254,4 @@ If any of these is missing or the approval is not an explicit user answer, do no
 
 Before writing anything, re-read the values: `mise.toml` `[tools] go`, the current branch's base and `git rev-parse HEAD`, and the target in the plan. If any value has drifted from the plan, stop and return to `/all-version-upgrade` for a new decision; never re-answer it here or on the user's behalf.
 
-This mode substitutes only the two already answered questions (the target version in *First Step* and the update level in step 6). Work on the branch the plan's base / HEAD names rather than cutting a new one. Run every other preparation, propagation, and verification step of this skill unchanged, including the user-performed `make go-update` and the step 10 image-pin coupling, which still surfaces its own decision. Do not raise module dependencies beyond the approved choice. Standalone invocations keep both confirmations.
+This mode substitutes only the two already answered questions (the target version in *First Step* and the update level in step 6). Work on the branch the plan's base / HEAD names rather than cutting a new one. Run every other preparation, propagation, and verification step of this skill unchanged, including the user-performed `make go-update`; return step 10's image re-pin to `/all-version-upgrade` for one selected `/images-pin` call rather than running the standalone unscoped commands. Do not raise module dependencies beyond the approved choice. Standalone invocations keep both confirmations.

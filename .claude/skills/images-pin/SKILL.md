@@ -75,14 +75,15 @@ If any of these is missing, run as a standalone invocation instead and ask your 
 
 Before writing anything, revalidate: re-read each live `FROM` / `image:` / `uses: docker://` reference and the lockfile, and re-resolve each registry digest. If the base, `HEAD`, a tag, or a digest no longer matches the plan, do not write — return the drift to the integrator for a new decision. When everything still matches, skip only the questions the plan already answered (window, which images, whether to adopt a fresh digest); every other gate in this skill still runs.
 
-Run `make ai-pin-images-resolve` (the `ai-` form, per `AGENTS.md`). Pass exactly the plan's approved target keys as `PIN_IMAGES_ONLY`, so the resolver re-resolves only those and every unselected live reference keeps its existing lock digest. The normal 14-day window stays in force for every selected image the plan did not approve as fresh; pass only the approved fresh entries, exactly as approved, as `PIN_IMAGES_ALLOW_FRESH`. Never lower the window globally (`days=0` / `PIN_IMAGES_MIN_AGE_DAYS`) for a mixed batch:
+Run `make ai-pin-images-resolve` (the `ai-` form, per `AGENTS.md`). Pass exactly the plan's approved target keys as `PIN_IMAGES_ONLY` to both resolve and apply, so every unselected live reference keeps its existing lock digest and source pin. Pass the exact approved digest for every selected key as `PIN_IMAGES_EXPECT`. The normal 14-day window stays in force for every selected image the plan did not approve as fresh; pass only the approved fresh entries, exactly as approved, as `PIN_IMAGES_ALLOW_FRESH`. Never lower the window globally (`days=0` / `PIN_IMAGES_MIN_AGE_DAYS`) for a mixed batch:
 
 ```sh
-make ai-pin-images-resolve PIN_IMAGES_ONLY='a:1,b:2' PIN_IMAGES_ALLOW_FRESH='a:1=sha256:<64-hex>'
+make ai-pin-images-resolve PIN_IMAGES_ONLY='a:1,b:2' PIN_IMAGES_EXPECT='a:1=sha256:<64-hex>,b:2=sha256:<64-hex>' PIN_IMAGES_ALLOW_FRESH='a:1=sha256:<64-hex>'
+make ai-pin-images-apply PIN_IMAGES_ONLY='a:1,b:2'
 # several fresh: PIN_IMAGES_ALLOW_FRESH='a:1=sha256:<64-hex>,b:2=sha256:<64-hex>'
 ```
 
-`resolve` rejects the whole run before rewriting the lockfile when an `ALLOW_FRESH` entry is malformed or duplicated, names an `image:tag` the scan does not find or one outside `PIN_IMAGES_ONLY`, or names a digest that differs from what the registry now returns; and when a `PIN_IMAGES_ONLY` key is empty, duplicated, or unknown to the scan, or an unselected live key has no existing lock entry to keep. Treat that refusal as drift and return it to the integrator; never retry with a looser value, a different digest, or `days=0`.
+`resolve` rejects the whole run before rewriting the lockfile when an `ALLOW_FRESH` entry is malformed or duplicated, names an `image:tag` the scan does not find or one outside `PIN_IMAGES_ONLY`, or differs from `PIN_IMAGES_EXPECT`; when an `EXPECT` entry is missing, malformed, duplicated, outside the selected set, or differs from the registry's current digest; when a `PIN_IMAGES_ONLY` key is empty, duplicated, or unknown to the scan; when an unselected live key has no existing lock entry; or when a selected candidate remains inside the window without its matching `ALLOW_FRESH` entry, even if an old lock pin exists. Treat that refusal as drift and return it to the integrator; never retry with a looser value, a different digest, or `days=0`. After selective apply, run the global check and report unrelated pre-existing drift on unselected refs without rewriting them.
 
 The tag prohibition does not move in this mode: an approved tag change is made by the tag's owner (`/go-upgrade` / `/tools-upgrade` + `make sync-versions`, or the compose declaration's owner) before this skill runs, and this skill still only writes digests.
 
@@ -169,7 +170,7 @@ Confirm before reporting completion:
 
 - [ ] Exclusion days `<N>` parsed (default 14); in *Integrated-Plan Mode*, the handoff carries approval, base/`HEAD`, current and target tag + digest, and triage for each fresh item
 - [ ] In *Integrated-Plan Mode*, live references and registry digests revalidated before writing; drift returned to the integrator, not resolved here
-- [ ] In *Integrated-Plan Mode*, exactly the approved target keys passed as `PIN_IMAGES_ONLY`; fresh items of a mixed batch passed only as exact `PIN_IMAGES_ALLOW_FRESH` entries, never via `days=0`
+- [ ] In *Integrated-Plan Mode*, exactly the approved target keys passed as `PIN_IMAGES_ONLY` to resolve and apply, exact digests for every selected key passed as `PIN_IMAGES_EXPECT`, and fresh exceptions passed only as exact `PIN_IMAGES_ALLOW_FRESH` entries, never via `days=0`; selected quarantine refused before writing
 - [ ] `vendor/` consistency ensured (`go mod vendor` if needed); registry reachable (`docker login` if 429)
 - [ ] Current pins inventoried from `images-pin.toml` + `FROM` / compose `image:` grep
 - [ ] `make pin-images-resolve PIN_IMAGES_MIN_AGE_DAYS=<N>` run; rule 2 held images noted with reason; any rule 3 hard failure surfaced (image + adoptable date) and NOT forced through

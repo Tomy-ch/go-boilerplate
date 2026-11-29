@@ -36,7 +36,7 @@
 
 ## 3. 一つの統合採用判断を得る
 
-確認可能な計画を gitignore 対象の `tmp/version-upgrade/` に作る。base と HEAD、観測日時、現行版と目標版、ファイル、公開根拠、ゲートと期限、Action/image の例外ごとの SHA/digest、トリアージ結果、互換性リスク、生成されるファイル、検証手順を含める。以下を分けて提示する。
+確認可能な計画を gitignore 対象の `tmp/version-upgrade/` に作る。base と HEAD、観測日時、現行版と目標版、ファイル、公開根拠、ゲートと期限、選択した Action/image すべての正確な SHA/digest、トリアージ結果、互換性リスク、生成されるファイル、検証手順を含める。以下を分けて提示する。
 
 1. 同じメジャー内で冷却期間を満たす更新は、明細付きの一つの選択可能な推奨グループとする。
 2. メジャー更新、ランタイム系列変更、状態を持つ image のタグ変更は、冷却期間を満たしていても個別選択とする。
@@ -50,7 +50,7 @@
 
 Go ランタイムは `go-upgrade`、その他の mise / Python tool pin と Node/Python ランタイムは `tools-upgrade`、承認済み Go モジュールと pnpm の直接依存は既存の保守手順を使う。ランタイム変更後は `make ai-sync-versions`、Go モジュール変更後は `make ai-tidy-lib`、Python pin 変更後は `make ai-py-lock`、各 Node importer にはリポジトリ固定の pnpm resolver を実行する。間接変更はすべてレビューし、生成 lock を手で編集しない。Go ランタイム更新時のモジュール更新レベル（`skip` も含む）は統合計画で明示する。
 
-Docker タグはランタイムの伝播と Compose の宣言元を尊重し、選択された直接タグだけを更新する。その後 `images-pin` で digest を解決・適用する。Actions は `actions-pin` で選択したタグコメントだけを変え、SHA を解決・適用する。正確な選択対象のキーを `PIN_IMAGES_ONLY='image:tag,...'` と `PIN_ACTIONS_ONLY='owner/repo@tag,...'` で渡し、未選択の参照は既存 pin を維持する。選択対象にも通常の最小経過日数を適用する。承認済みの新しい対象だけ `PIN_IMAGES_ALLOW_FRESH='image:tag=sha256:...'` または `PIN_ACTIONS_ALLOW_FRESH='owner/repo@tag=<40-hex>'` を対応する `make ai-pin-*-resolve` に渡す。複数はカンマ区切り。resolver は対象変更や未知の候補を lock 書き込み前に拒否する。混在更新に `MIN_AGE_DAYS=0` を渡さない。
+Docker タグはランタイムの伝播と Compose の宣言元を尊重し、選択された直接タグだけを更新する。その後 `images-pin` を一度だけ呼んで digest を解決・適用する。Actions は `actions-pin` で選択したタグコメントだけを変え、SHA を解決・適用する。正確な選択対象のキーを `PIN_IMAGES_ONLY='image:tag,...'` と `PIN_ACTIONS_ONLY='owner/repo@tag,...'` で resolve と apply の両方に渡す。pin ツールは未選択の参照について既存 lock とソース中の pin を維持する。選択した全対象の承認済み実体を `PIN_IMAGES_EXPECT='image:tag=sha256:...'` または `PIN_ACTIONS_EXPECT='owner/repo@tag=<40-hex>'` で渡す。通常の最小経過日数を維持し、承認済みの新しい対象だけ `PIN_IMAGES_ALLOW_FRESH='image:tag=sha256:...'` または `PIN_ACTIONS_ALLOW_FRESH='owner/repo@tag=<40-hex>'` を対応する `make ai-pin-*-resolve` に追加する。複数はカンマ区切り。resolver は変化した対象、未知の対象、隔離中の選択対象を lock 書き込み前に拒否する。選択適用後は全体の pin check を実行し、未選択参照と既存 lock の不一致は、承認なしに書き換えず報告する。混在更新に `MIN_AGE_DAYS=0` を渡さない。`go-upgrade` または `tools-upgrade` がランタイムタグを変更した場合、統合モードではイメージ再固定をこの一度の `images-pin` 呼び出しに戻し、各スキルの単独起動用の無選択コマンドは実行しない。
 
 pnpm や Go の直接依存を早期採用する場合は、`docs/design/security.md` が指定する既存の正確な版・期限付き bypass だけを、承認された版に使う。実際の cooldown gate を再実行する。ワイルドカードや package 全体の除外は追加しない。lock の再解決で未承認の新しい間接依存が入る場合は止め、直接依存の承認を流用せず正確な結果を示す。
 

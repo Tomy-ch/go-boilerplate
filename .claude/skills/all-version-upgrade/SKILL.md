@@ -89,8 +89,8 @@ cooldown.
 
 Write the plan to `tmp/version-upgrade/plan-<timestamp>.md` (gitignored): base branch and HEAD,
 observation time, exact current and target versions, file locations, release evidence, gate and its
-expiry, the exact SHA / digest of every Action / image override, triage results, risk and
-compatibility notes, expected generated files, and verification steps. Group it as:
+expiry, the exact SHA / digest of every selected Action / image (not only the fresh overrides),
+triage results, risk and compatibility notes, expected generated files, and verification steps. Group it as:
 
 1. Compatible same-major, cooldown-eligible changes — one selectable group, itemized.
 2. Major upgrades, runtime-line changes, and stateful image tag changes — each selectable on its own,
@@ -134,23 +134,40 @@ ai-tidy-lib` after Go module edits, `make ai-py-lock` after Python pin edits, an
 repository-pinned pnpm for each changed importer. Never hand-edit a generated lock.
 
 Docker: update only the approved direct tags, respecting runtime propagation and the Compose
-declaration's owner, then let `/images-pin` resolve and apply digests. Actions: let `/actions-pin`
-update the approved tag comments, then resolve and apply SHAs. Without a selection the pinners refresh
-every aged pin, so always pass the exact approved keys — `PIN_IMAGES_ONLY='image:tag,...'` and
-`PIN_ACTIONS_ONLY='owner/repo@tag,...'` — to the resolve target. Every unselected live reference keeps
-its old lock value, and orphan entries for a replaced tag are pruned. A selected non-exception item
-still keeps the pinner's normal minimum age. Approved fresh exact overrides are passed only per
-artifact, alongside the matching selection key, comma-separated for several:
+declaration's owner, then let `/images-pin` resolve and apply digests in **one** selected call.
+Actions: let `/actions-pin` update the approved tag comments, then resolve and apply SHAs. Without a
+selection the pinners refresh every aged pin, so always pass the exact approved keys —
+`PIN_IMAGES_ONLY='image:tag,...'` and `PIN_ACTIONS_ONLY='owner/repo@tag,...'` — to **both** the
+resolve and the apply target. Every unselected live reference keeps its old lock value and its source
+reference untouched, and orphan entries for a replaced tag are pruned. Pass the exact identity of
+**every** selected artifact from the plan as `PIN_IMAGES_EXPECT='image:tag=sha256:<digest>,...'` /
+`PIN_ACTIONS_EXPECT='owner/repo@tag=<40-hex>,...'`. A selected non-exception item still keeps the
+pinner's normal minimum age. `*_ALLOW_FRESH` stays a separate, smaller set: only the approved fresh
+exact overrides, per artifact, each also present in the selection and the expectation map,
+comma-separated for several:
 
 ```bash
-make ai-pin-images-resolve PIN_IMAGES_ONLY='image:tag' PIN_IMAGES_ALLOW_FRESH='image:tag=sha256:<digest>'
-make ai-pin-actions-resolve PIN_ACTIONS_ONLY='owner/repo@tag' PIN_ACTIONS_ALLOW_FRESH='owner/repo@tag=<40-hex>'
+make ai-pin-images-resolve PIN_IMAGES_ONLY='image:tag' PIN_IMAGES_EXPECT='image:tag=sha256:<digest>' PIN_IMAGES_ALLOW_FRESH='image:tag=sha256:<digest>'
+make ai-pin-images-apply PIN_IMAGES_ONLY='image:tag'
+make ai-pin-actions-resolve PIN_ACTIONS_ONLY='owner/repo@tag' PIN_ACTIONS_EXPECT='owner/repo@tag=<40-hex>' PIN_ACTIONS_ALLOW_FRESH='owner/repo@tag=<40-hex>'
+make ai-pin-actions-apply PIN_ACTIONS_ONLY='owner/repo@tag'
 ```
 
-The resolvers refuse before writing on a changed or unknown candidate, a selected key no live
-reference uses, an unselected reference with no old lock value, an override outside the selection, or
-a selected item still in quarantine — stop that item and return to the user. Never pass `MIN_AGE_DAYS=0` for a
+Omit `*_ALLOW_FRESH` when no fresh override is approved. The resolvers refuse before writing on a
+selected candidate that changed from its expected identity, is unknown, or is still in quarantine, a
+selected key no live reference uses, an unselected reference with no old lock value, or an override
+outside the selection — stop that item and return to the user. Never pass `MIN_AGE_DAYS=0` for a
 mixed batch.
+
+After the selective apply, run the global `ai-pin-images-check` / `ai-pin-actions-check`. They cover
+every reference, so they can report an unselected reference that was already out of sync with its
+lock before this run; stop and report that as prior drift, and never rewrite an unselected reference
+without a separate approval.
+
+When `/go-upgrade` or `/tools-upgrade` changes a runtime image tag in *Integrated-plan mode*, the
+image re-pin returns to this skill: fold those keys into the single selected `/images-pin` call above,
+with their expected digests and any approved fresh exceptions. Never run an owner's standalone,
+unscoped `pin-images-resolve` / `pin-images-apply` sequence inside an integrated run.
 
 For an approved early pnpm or Go direct version, use only the exact-version, dated bypass mechanism in
 `docs/design/security.md`, for that version only, and re-run the real gate. Never add a wildcard or a

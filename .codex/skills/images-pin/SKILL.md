@@ -57,6 +57,7 @@ Parse the invocation arguments (order-independent):
 | a bare integer, or `days=N` (or `--days N`) | Exclusion window in days = `PIN_IMAGES_MIN_AGE_DAYS`. | `14` |
 | `allow-fresh=image:tag=sha256:<64-hex>` | Exact, individually approved early adoption; `PIN_IMAGES_ALLOW_FRESH` can carry comma-separated entries. | none |
 | `only=image:tag,...` | Limit resolution to the selected exact keys; `PIN_IMAGES_ONLY` retains other existing pins. | all live keys |
+| `expect=image:tag=sha256:<64-hex>` | Require the exact approved digest for every selected key; `PIN_IMAGES_EXPECT` rejects moved tags. | none |
 
 Examples: `/images-pin` (14d) · `/images-pin 30` (30d) · `/images-pin days=7`.
 
@@ -130,7 +131,7 @@ Summarize in Japanese: images newly pinned / digest-refreshed (with the digest a
 
 ## Notes
 
-- **Integrated-plan mode.** Accept `all-version-upgrade`'s handoff only with the same user's explicit consolidated approval, base/HEAD, current tag and digest, exact target tag and digest, and triage result for each fresh item. Re-read each live reference and registry digest before writing; drift returns to the integrator for a new decision. Pass exactly the approved target keys as `PIN_IMAGES_ONLY='image:tag,...'`; other live images retain their prior lock entries. Keep the normal 14-day window for selected images. Pass only approved fresh entries through `PIN_IMAGES_ALLOW_FRESH='image:tag=sha256:<64-hex>'` to `make ai-pin-images-resolve`; comma-separate multiple entries. `resolve` rejects a changed or unknown image before rewriting the lockfile. Standalone invocations retain the existing `days` choice and tag prohibition.
+- **Integrated-plan mode.** Accept `all-version-upgrade`'s handoff only with the same user's explicit consolidated approval, base/HEAD, current tag and digest, exact target tag and digest, and triage result for each fresh item. Re-read each live reference and registry digest before writing; drift returns to the integrator for a new decision. Pass exactly the approved target keys as `PIN_IMAGES_ONLY='image:tag,...'` to both resolve and apply; other live images retain their prior lock entries and source pins. Pass every selected approved digest as `PIN_IMAGES_EXPECT='image:tag=sha256:<64-hex>'`. Keep the normal 14-day window for selected images. Pass only approved fresh entries through `PIN_IMAGES_ALLOW_FRESH='image:tag=sha256:<64-hex>'` to `make ai-pin-images-resolve`; comma-separate multiple entries. `resolve` rejects a changed, unknown, or still-quarantined selected image before rewriting the lockfile. Run the global check after apply and report unrelated pre-existing drift rather than rewriting unselected refs. Standalone invocations retain the existing `days` choice and tag prohibition.
 
 - **The tag is off-limits.** This skill only moves digests. A version bump is `go-upgrade` / `tools-upgrade` + `make sync-versions`.
 - **Rule 2 quarantine is normal, not a failure; rule 3 is.** Official base images rebuild frequently, so a fresh current digest is common; when a prior aged pin exists the gate keeps it (rule 2) — expected. But a fresh image with *no* prior pin (rule 3) has no vetted step-back target, so `resolve` fails closed rather than shipping it tag-only or adopting it.

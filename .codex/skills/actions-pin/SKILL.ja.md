@@ -45,7 +45,7 @@ uses: owner/repo@<40-hex-sha> # <tag>
 
    `apply` は書き込み前に全対象の判定を確定させる。中断した場合、作業ツリーは手つかずのままである。リリース日とコミット日の新しいほうを見る規則の下で moving タグがまだ新しい場合、メジャー内の既存 pin を保つのは想定どおりの挙動である。したがって、古いリリースでも moving タグの head が新しいと `resolve` が `⚠️ ... 既存ピンを維持` と出すことがある。これは規則 4.1 → 4.2 のフォールバックが遅れて発火しただけであり、エラーではない。解決が moving タグの不在を報告した場合は、条件を満たす厳密なリリースを代わりに使う。
 
-   統合計画モードでは承認済みの正確なキーだけを `PIN_ACTIONS_ONLY='owner/repo@tag,...'` で渡し、その他の生きた参照の既存 pin を維持する。個別に承認された新しい Action については、通常の `<days>` を維持し、`PIN_ACTIONS_ALLOW_FRESH='owner/repo@tag=<40-hex-sha>'` を渡す。複数の正確な参照はカンマで区切る。`resolve` は現在のタグの SHA と一致する場合だけ早期採用し、変更済み・対象外の指定は lockfile の書き換え前に拒否する。混在した更新で一律 `days=0` にしない。
+   統合計画モードでは承認済みの正確なキーだけを `PIN_ACTIONS_ONLY='owner/repo@tag,...'` で resolve と apply の両方に渡し、その他の生きた参照の既存 lock とソース中の pin を維持する。選択した全対象の承認済み SHA を `PIN_ACTIONS_EXPECT='owner/repo@tag=<40-hex-sha>'` で渡す。個別に承認された新しい Action については、通常の `<days>` を維持し、さらに `PIN_ACTIONS_ALLOW_FRESH='owner/repo@tag=<40-hex-sha>'` を渡す。複数の正確な参照はカンマで区切る。`resolve` は変更済み、対象外、隔離中の選択対象を lockfile の書き換え前に拒否する。apply 後は全体の check を実行し、未選択参照の既存の不一致は書き換えず報告する。混在した更新で一律 `days=0` にしない。
 9. 検証:
 
    ```sh

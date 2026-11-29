@@ -158,6 +158,8 @@ Step 3 already rewrote the Dockerfile `FROM` tags and the `docker/**/README.md` 
 
 ### 10. Refresh Base Image Digest Pins
 
+In integrated-plan mode, return this step to `all-version-upgrade` after the tag change. It invokes `images-pin` once with the approved image keys, exact expected digests, and any approved fresh exceptions. Do not run the unscoped commands below in integrated-plan mode.
+
 Step 3 changed the `FROM golang:` **tag**, but the previously-pinned `@sha256:...` digest still points at the OLD Go image — a tag/digest mismatch (Docker honors the digest, so a build would silently pull the old image). Re-pin from the registry so the digest tracks the new tag. This is the `images-pin` skill's job (chained here per its sibling relationship):
 
 ```sh
