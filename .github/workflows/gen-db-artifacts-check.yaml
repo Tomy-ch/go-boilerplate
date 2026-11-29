@@ -1,6 +1,5 @@
 name: Generated Database Artifacts Check
 
-# `paths` lists the generated output as well as the inputs — see README.md for why.
 on:
   pull_request:
   workflow_dispatch:
@@ -199,6 +198,7 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Setup DB
+        id: setup_db
         uses: ./.github/actions/setup-postgres
         with:
           db: ${{ env.DB }}
@@ -210,7 +210,11 @@ jobs:
       - name: Initialize Database Table
         run: make db-migrate-ci-up DB="$DB"
       - name: Dump schema
-        run: make dump-schema-ci work-dir="."
+        env:
+          PG_BIN_DIR: ${{ steps.setup_db.outputs.bin_dir }}
+        run: |
+          export PATH="${PG_BIN_DIR}:${PATH}"
+          make dump-schema-ci work-dir="."
       - name: Merge DML
         run: make merge-dml-ci work-dir="."
       - name: Remove generated SQLC code

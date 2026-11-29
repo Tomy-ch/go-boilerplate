@@ -93,6 +93,7 @@ jobs:
       - name: Setup mise and required tools
         uses: ./.github/actions/setup-mise
         with:
+          cache-enabled: "false"
           tools: uv
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
@@ -100,7 +101,7 @@ jobs:
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
         with:
           go-version-file: go.mod
-          cache: true
+          cache: false
 
       # --only-binary :all: refuses a source distribution, so no package here can run a
       # setup script during install. The lockfile resolves entirely from wheels, so this

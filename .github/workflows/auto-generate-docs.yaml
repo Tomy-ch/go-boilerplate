@@ -149,7 +149,7 @@ jobs:
         uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
         with:
           go-version-file: go.mod
-          cache: true
+          cache: false
 
       - name: Tidy & Vendor
         run: make tidy-lib
@@ -218,7 +218,6 @@ jobs:
           BEFORE_SHA: ${{ github.event.before }}
           AFTER_SHA: ${{ github.sha }}
         run: |
-          # Whether this push contains .go changes (used to decide if a coverage update is meaningful).
           go_changed=false
           if [ -z "$BEFORE_SHA" ] || [ "$BEFORE_SHA" = "0000000000000000000000000000000000000000" ]; then
             go_changed=true

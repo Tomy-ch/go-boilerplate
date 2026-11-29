@@ -43,6 +43,11 @@ inputs:
     description: Number of seconds to wait between attempts to check if Postgres is ready
     default: "1"
 
+outputs:
+  bin_dir:
+    description: Directory containing the installed PostgreSQL client binaries
+    value: ${{ steps.install_psql.outputs.bin_dir }}
+
 runs:
   using: composite
   steps:
@@ -72,24 +77,33 @@ runs:
         sudo apt-get update
 
     - name: Install psql client(${{ inputs.pg_version }})
+      id: install_psql
       if: ${{ inputs.install_psql == 'true' }}
       shell: bash
       env:
         PG_VERSION: ${{ inputs.pg_version }}
       run: |
+        if ! [[ "$PG_VERSION" =~ ^[0-9]+$ ]]; then
+          echo "pg_version must be numeric"
+          exit 1
+        fi
         sudo apt-get install -y "postgresql-client-${PG_VERSION}"
-        echo "/usr/lib/postgresql/${PG_VERSION}/bin" >> "$GITHUB_PATH"
+        printf 'bin_dir=/usr/lib/postgresql/%s/bin\n' "$PG_VERSION" >> "$GITHUB_OUTPUT"
 
     - name: Print client versions
       if: ${{ inputs.install_psql == 'true' }}
       shell: bash
+      env:
+        PG_BIN_DIR: ${{ steps.install_psql.outputs.bin_dir }}
       run: |
+        export PATH="${PG_BIN_DIR}:${PATH}"
         psql --version
         pg_dump --version
 
     - name: Wait for database
       shell: bash
       env:
+        PG_BIN_DIR: ${{ steps.install_psql.outputs.bin_dir }}
         PGPASSWORD: ${{ inputs.password }}
         HOST: ${{ inputs.host }}
         PORT: ${{ inputs.port }}
@@ -98,6 +112,7 @@ runs:
         MAX_ATTEMPTS: ${{ inputs.max_attempts }}
         SLEEP_SECONDS: ${{ inputs.sleep_seconds }}
       run: |
+        if [ -n "$PG_BIN_DIR" ]; then export PATH="${PG_BIN_DIR}:${PATH}"; fi
         command -v pg_isready >/dev/null 2>&1 \
           || { echo "pg_isready not found; set install_psql=true"; exit 1; }
         echo "Waiting for Postgres... host=${HOST} port=${PORT} db=${DB}"
@@ -115,6 +130,7 @@ runs:
       if: ${{ inputs.init_sql != '' }}
       shell: bash
       env:
+        PG_BIN_DIR: ${{ steps.install_psql.outputs.bin_dir }}
         PGPASSWORD: ${{ inputs.password }}
         HOST: ${{ inputs.host }}
         PORT: ${{ inputs.port }}
@@ -122,6 +138,7 @@ runs:
         DB: ${{ inputs.db }}
         INIT_SQL: ${{ inputs.init_sql }}
       run: |
+        if [ -n "$PG_BIN_DIR" ]; then export PATH="${PG_BIN_DIR}:${PATH}"; fi
         command -v psql >/dev/null 2>&1 \
           || { echo "psql not found; set install_psql=true"; exit 1; }
         test -f "${INIT_SQL}" || { echo "init_sql not found: ${INIT_SQL}"; exit 1; }

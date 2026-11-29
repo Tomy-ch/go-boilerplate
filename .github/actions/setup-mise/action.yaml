@@ -9,6 +9,10 @@ inputs:
   github-token:
     required: true
     description: Token used while mise resolves tools from GitHub
+  cache-enabled:
+    required: false
+    default: "true"
+    description: Whether to restore and save the mise binary cache
 
 runs:
   using: composite
@@ -22,6 +26,7 @@ runs:
 
     - name: Restore mise binary
       id: cache
+      if: ${{ inputs.cache-enabled == 'true' }}
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ steps.paths.outputs.binary }}
