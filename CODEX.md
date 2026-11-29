@@ -55,6 +55,17 @@ authoritative unless this file states a Codex-specific execution detail.
 - For a real escalation, ask once at the highest meaningful level, explain the risk or unresolved
   decision, and group directly related operations. Never ask solely because a routine command is
   needed for an already-approved task.
+- Treat starting task-owned services, sending HTTP requests to them, reading their traces, and
+  stopping them as one authorized runtime-verification sequence when the user has approved the
+  implementation or its plan. Do not ask in chat whether to perform each check, whether to inspect
+  traces, or whether to continue after a check succeeds.
+- If the sandbox blocks the Docker socket or loopback network, use the tool's permission escalation
+  for the smallest scope that covers the remaining runtime checks. Group related checks into one
+  request where the tool permits it, and reuse an approved scoped rule instead of prompting for
+  `docker ps`, each HTTP request, and the trace lookup separately. A tool permission prompt does not
+  create a new design decision or invalidate the user's existing authorization.
+- If permission escalation is rejected, do not switch tools to evade the rejection. Finish checks
+  that remain possible and report the exact blocked operation and reason once.
 - Never force-push, delete remote refs, use `git branch -D`, `git reset --hard`, `git clean -fd*`,
   destroy shared stashes, or perform destructive DB/filesystem operations without explicit
   authorization or a governing repository policy. Do not modify another agent's worktree or branch
