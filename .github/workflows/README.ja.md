@@ -502,12 +502,12 @@ SARIF アップロードと sticky な PR コメントはどちらも切って�
 
 ### Mise のセットアップ
 
-mise 管理下のツールを要するワークフローはすべて [`.github/actions/setup-mise`](../actions/setup-mise/action.yaml) を使います。この action は固定版の mise バイナリをリトライ付きでファイルへダウンロードし、そのバイナリをバージョンと digest でキャッシュし、実行のたびに SHA256 を検証します。キャッシュから復元できたというだけで信頼することはありません。不一致なら捨てて再ダウンロードし、2 度目の不一致でジョブを落とします。
+mise 管理下のツールを要するワークフローはすべて [`.github/actions/setup-mise`](../actions/setup-mise/action.yaml) を使います。この action は固定版の mise バイナリをリトライ付きでファイルへダウンロードし、`cache-enabled` が true（既定）のときはバージョンと digest でキャッシュし、実行のたびに SHA256 を検証します。キャッシュから復元できたというだけで信頼することはありません。不一致なら捨てて再ダウンロードし、2 度目の不一致でジョブを落とします。
 
 呼び出し側の任意入力 `tools` の導入は、バイナリが検証を通ったあとで行います。ツールのバージョンは [`mise.toml`](../../mise.toml) に残り、呼び出し側が渡すのは必要なツールの backend 修飾付き指定だけです。`make actions-mise-pin-lint` は Actions Lint の一部として走り、action のバージョン・digest・キャッシュキーの食い違いを弾きます。mise 自体を更新するときは、チェックサムをリリースの `SHASUMS256.txt` から取得し、3 つの値をまとめて更新してください。
 
 ### キャッシュの安全性
 
-**キャッシュの安全性**。キャッシュは branch-scoped であり、run が復元できるのは自分の ref とデフォルトブランチのキャッシュだけなので、pull request の run が後続の `release/*` push が読むキャッシュを書くことはできない。通常の CI ワークフローでキャッシュを有効なままにしているのはこのため。`generate-docs`、`deploy-app` の build、`graphify-sync`、`govulncheck` の各ジョブは、公開物を作るか PR コメントを書けるトークンを持つため、ジョブ単位の `cache-mode: none` を使う。これらのジョブでは `setup-go` と `setup-mise` のキャッシュを復元も保存もできない。`deploy-app` の build は BuildKit の GitHub Actions キャッシュ入力も指定しない。依存物とビルドレイヤーは実行ごとに取得または再構築する。
+**キャッシュの安全性**。キャッシュは branch-scoped であり、run が復元できるのは自分の ref とデフォルトブランチのキャッシュだけなので、pull request の run が後続の `release/*` push が読むキャッシュを書くことはできない。通常の CI ワークフローでキャッシュを有効なままにしているのはこのため。`generate-docs`、`deploy-app` の build、`graphify-sync`、`govulncheck` の各ジョブは、公開物を作るか PR コメントを書けるトークンを持つため、`setup-go` のキャッシュを無効にする。`graphify-sync` と `govulncheck` は `setup-mise` に `cache-enabled: false` も渡す。ほかの 2 ジョブは `setup-mise` を呼び出さない。`deploy-app` の build は BuildKit の GitHub Actions キャッシュ入力も指定しない。依存物とビルドレイヤーは実行ごとに取得または再構築する。
 
-汚染が成立しうるのは、信頼できない PR のコードを信頼された scope で実行しながらキャッシュを保存する場合である。`pull_request_target` と `workflow_run` は base ref の scope で動くため、その中で PR head を checkout するワークフローは、特権 run が読む場所にキャッシュを残してしまう。この 2 つを組み合わせてはならず、信頼できないコードを扱うワークフローではキャッシュを無効にする。また mise バイナリのキャッシュは実行前に固定 SHA256 と照合するため、低権限のワークフローが復元されたバイナリを、`security-events: write` 権限を持つジョブの実行入力に変えることはできない。
+汚染が成立しうるのは、信頼できない PR のコードを信頼された scope で実行しながらキャッシュを保存する場合である。`pull_request_target` と `workflow_run` は base ref の scope で動くため、その中で PR head を checkout するワークフローは、特権 run が読む場所にキャッシュを残してしまう。この 2 つを組み合わせてはならず、信頼できないコードを扱うワークフローではキャッシュを無効にする。mise のキャッシュを使う箇所では、バイナリを実行前に固定 SHA256 と照合するため、低権限のワークフローが復元されたバイナリを、`security-events: write` 権限を持つジョブの実行入力に変えることはできない。
