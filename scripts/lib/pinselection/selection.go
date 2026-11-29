@@ -94,40 +94,6 @@ func (s Selection) Validate(keys map[string]bool) error {
 	return s.validateExpected()
 }
 
-func (s Selection) validateTargets(keys map[string]bool) error {
-	for key := range s.Approved {
-		if !keys[key] {
-			return xerrors.Wrap(ErrAllowFresh, "対象外: "+key)
-		}
-		if len(s.Only) > 0 && !s.Only[key] {
-			return xerrors.Wrap(ErrAllowFresh, "解決対象外: "+key)
-		}
-	}
-	for key := range s.Only {
-		if !keys[key] {
-			return xerrors.Wrap(ErrOnly, "対象外: "+key)
-		}
-	}
-	return nil
-}
-
-func (s Selection) validateExpected() error {
-	for key, value := range s.Expected {
-		if !s.Only[key] {
-			return xerrors.Wrap(ErrOnly, "承認対象外: "+key)
-		}
-		if fresh, ok := s.Approved[key]; ok && fresh != value {
-			return xerrors.Wrap(ErrAllowFresh, "承認値不一致: "+key)
-		}
-	}
-	for key := range s.Only {
-		if _, ok := s.Expected[key]; !ok {
-			return xerrors.Wrap(ErrOnly, "承認値無し: "+key)
-		}
-	}
-	return nil
-}
-
 // ValidateKeys は keys に含まれるキーについて選択条件を検証します。
 func ValidateKeys[T any](selection Selection, keys map[string]T) error {
 	keySet := make(map[string]bool, len(keys))
@@ -166,4 +132,38 @@ func (s Selection) Candidate(key, value string, minAgeDays int) (int, error) {
 		return 0, nil
 	}
 	return minAgeDays, nil
+}
+
+func (s Selection) validateTargets(keys map[string]bool) error {
+	for key := range s.Approved {
+		if !keys[key] {
+			return xerrors.Wrap(ErrAllowFresh, "対象外: "+key)
+		}
+		if len(s.Only) > 0 && !s.Only[key] {
+			return xerrors.Wrap(ErrAllowFresh, "解決対象外: "+key)
+		}
+	}
+	for key := range s.Only {
+		if !keys[key] {
+			return xerrors.Wrap(ErrOnly, "対象外: "+key)
+		}
+	}
+	return nil
+}
+
+func (s Selection) validateExpected() error {
+	for key, value := range s.Expected {
+		if !s.Only[key] {
+			return xerrors.Wrap(ErrOnly, "承認対象外: "+key)
+		}
+		if fresh, ok := s.Approved[key]; ok && fresh != value {
+			return xerrors.Wrap(ErrAllowFresh, "承認値不一致: "+key)
+		}
+	}
+	for key := range s.Only {
+		if _, ok := s.Expected[key]; !ok {
+			return xerrors.Wrap(ErrOnly, "承認値無し: "+key)
+		}
+	}
+	return nil
 }
