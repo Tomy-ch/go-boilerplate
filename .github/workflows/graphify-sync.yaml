@@ -29,7 +29,6 @@ jobs:
     if: github.actor != 'github-actions[bot]' && !startsWith(github.ref_name, 'auto/graphify-update/') && !contains(github.event.head_commit.message, '[skip ci]')
     runs-on: ubuntu-latest
     timeout-minutes: 20
-    cache-mode: none
 
     permissions:
       contents: write
@@ -94,6 +93,7 @@ jobs:
       - name: Setup mise and required tools
         uses: ./.github/actions/setup-mise
         with:
+          cache-enabled: "false"
           tools: uv
           github-token: ${{ secrets.GITHUB_TOKEN }}
 

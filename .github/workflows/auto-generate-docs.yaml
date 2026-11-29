@@ -17,7 +17,6 @@ jobs:
     if: github.actor != 'github-actions[bot]' && !startsWith(github.ref_name, 'auto/docs-update/') && !contains(github.event.head_commit.message, '[skip ci]')
     runs-on: ubuntu-latest
     timeout-minutes: 25
-    cache-mode: none
 
     permissions:
       contents: read
