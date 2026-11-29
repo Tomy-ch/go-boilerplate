@@ -40,6 +40,7 @@ import (
 
 	"go-boilerplate/pkg/xerrors"
 	"go-boilerplate/scripts/lib/ghfiles"
+	"go-boilerplate/scripts/lib/pinselection"
 	"go-boilerplate/scripts/lib/yamlblock"
 )
 
@@ -115,8 +116,8 @@ var (
 	errNoStepBack = xerrors.New("退行先の無い出来立て image は採用できません")
 	// errLooseRef は、固定対象として解釈できない image 参照を検出した場合のエラー。
 	errLooseRef   = xerrors.New("固定対象として解釈できない image 参照があります")
-	errAllowFresh = xerrors.New("早期採用の指定が対象または解決先と一致しません")
-	errOnly       = xerrors.New("解決対象の指定が現在の参照と一致しません")
+	errAllowFresh = pinselection.ErrAllowFresh
+	errOnly       = pinselection.ErrOnly
 )
 
 // target は走査対象のファイルと、その参照行を捕捉する正規表現（prefix/ref/suffix の 3 グループ）。
@@ -373,57 +374,22 @@ func resolveWithAllow(root string, targets []target, minAgeDays int, raw string)
 }
 
 func resolveWithSelection(root string, targets []target, minAgeDays int, rawAllow, rawOnly string, rawExpect ...string) error {
-	approved := map[string]string{}
-	if rawAllow != "" {
-		for _, item := range strings.Split(rawAllow, ",") {
-			key, digest, ok := strings.Cut(item, "=")
-			if !ok || key == "" || !allowDigestRe.MatchString(digest) {
-				return xerrors.Wrap(errAllowFresh, item)
-			}
-			if _, duplicate := approved[key]; duplicate {
-				return xerrors.Wrap(errAllowFresh, "重複: "+key)
-			}
-			approved[key] = digest
-		}
+	expect := ""
+	if len(rawExpect) > 0 {
+		expect = rawExpect[0]
 	}
-	only, err := parseOnly(rawOnly)
+	selection, err := pinselection.Parse(rawAllow, rawOnly, expect, allowDigestRe.MatchString)
 	if err != nil {
 		return err
 	}
-	expected := map[string]string{}
-	if len(rawExpect) > 0 && rawExpect[0] != "" {
-		for _, item := range strings.Split(rawExpect[0], ",") {
-			key, digest, ok := strings.Cut(item, "=")
-			if !ok || key == "" || !allowDigestRe.MatchString(digest) {
-				return xerrors.Wrap(errOnly, item)
-			}
-			if _, duplicate := expected[key]; duplicate {
-				return xerrors.Wrap(errOnly, "重複: "+key)
-			}
-			expected[key] = digest
-		}
-	}
-	return resolveApproved(root, targets, minAgeDays, approved, only, expected)
+	return resolveApproved(root, targets, minAgeDays, selection.Approved, selection.Only, selection.Expected)
 }
 
 func parseOnly(raw string) (map[string]bool, error) {
-	only := map[string]bool{}
-	if raw == "" {
-		return only, nil
-	}
-	for _, key := range strings.Split(raw, ",") {
-		if key == "" || only[key] {
-			return nil, xerrors.Wrap(errOnly, key)
-		}
-		only[key] = true
-	}
-	return only, nil
+	return pinselection.ParseOnly(raw)
 }
 
 func resolveApproved(root string, targets []target, minAgeDays int, approved map[string]string, only map[string]bool, expected ...map[string]string) error {
-	if len(only) > 0 && len(expected) == 0 {
-		return xerrors.Wrap(errOnly, "選択対象の承認値がありません")
-	}
 	if err := validateLoose(root, targets); err != nil {
 		return err
 	}
@@ -431,33 +397,16 @@ func resolveApproved(root string, targets []target, minAgeDays int, approved map
 	if err != nil {
 		return err
 	}
-	for key := range approved {
-		if _, ok := keys[key]; !ok {
-			return xerrors.Wrap(errAllowFresh, "対象外: "+key)
-		}
-		if len(only) > 0 && !only[key] {
-			return xerrors.Wrap(errAllowFresh, "解決対象外: "+key)
-		}
-	}
-	for key := range only {
-		if _, ok := keys[key]; !ok {
-			return xerrors.Wrap(errOnly, "対象外: "+key)
-		}
-	}
+	selection := pinselection.Selection{Approved: approved, Only: only}
 	if len(expected) > 0 {
-		for key, digest := range expected[0] {
-			if !only[key] {
-				return xerrors.Wrap(errOnly, "承認対象外: "+key)
-			}
-			if fresh, ok := approved[key]; ok && fresh != digest {
-				return xerrors.Wrap(errAllowFresh, "承認値不一致: "+key)
-			}
-		}
-		for key := range only {
-			if _, ok := expected[0][key]; !ok {
-				return xerrors.Wrap(errOnly, "承認値無し: "+key)
-			}
-		}
+		selection.Expected = expected[0]
+	}
+	keySet := make(map[string]bool, len(keys))
+	for key := range keys {
+		keySet[key] = true
+	}
+	if err := selection.Validate(keySet); err != nil {
+		return err
 	}
 	existing, err := readLock(filepath.Join(root, lockFile))
 	if !isIgnorableLockErr(err) {
@@ -468,42 +417,21 @@ func resolveApproved(root string, targets []target, minAgeDays int, approved map
 	lock := map[string]string{}
 	var notes, skipped []string
 	for k, r := range keys {
-		if len(only) > 0 && !only[k] {
-			prev, ok := existing[k]
-			if !ok {
-				return xerrors.Wrap(errOnly, "既存ピン無し: "+k)
-			}
-			lock[k] = prev
+		retained, err := selection.RetainUnselected(k, existing, lock)
+		if err != nil {
+			return err
+		}
+		if retained {
 			continue
 		}
-		digest, err := resolveDigest(ctx, r.key())
+		use, note, skip, err := resolveImage(ctx, r, k, minAgeDays, existing, selection)
 		if err != nil {
-			return xerrors.Wrap(err, "resolve "+k)
-		}
-		if len(only) > 0 {
-			if want := expected[0][k]; want != digest {
-				return xerrors.Wrap(errOnly, fmt.Sprintf("%s: 承認 %s、現在 %s", k, want, digest))
-			}
-		}
-		if expected, ok := approved[k]; ok && expected != digest {
-			return xerrors.Wrap(errAllowFresh, fmt.Sprintf("%s: 承認 %s、現在 %s", k, expected, digest))
-		}
-		ageDays := minAgeDays
-		if _, ok := approved[k]; ok {
-			ageDays = 0
-		}
-		use, note, err := quarantine(ctx, r, k, digest, ageDays, existing)
-		if err != nil {
-			return xerrors.Wrap(err, "age "+k)
+			return err
 		}
 		if note != "" {
 			notes = append(notes, note)
-			if len(only) > 0 {
-				skipped = append(skipped, k)
-				continue
-			}
 		}
-		if use == "" {
+		if skip {
 			skipped = append(skipped, k)
 			continue
 		}
@@ -536,6 +464,22 @@ func resolveApproved(root string, targets []target, minAgeDays int, approved map
 	}
 
 	return nil
+}
+
+func resolveImage(ctx context.Context, r imageRef, key string, minAgeDays int, existing map[string]string, selection pinselection.Selection) (string, string, bool, error) {
+	digest, err := resolveDigest(ctx, r.key())
+	if err != nil {
+		return "", "", false, xerrors.Wrap(err, "resolve "+key)
+	}
+	ageDays, err := selection.Candidate(key, digest, minAgeDays)
+	if err != nil {
+		return "", "", false, err
+	}
+	use, note, err := quarantine(ctx, r, key, digest, ageDays, existing)
+	if err != nil {
+		return "", "", false, xerrors.Wrap(err, "age "+key)
+	}
+	return use, note, use == "" || note != "" && len(selection.Only) > 0, nil
 }
 
 func collectKeys(targets []target) (map[string]imageRef, error) {
@@ -679,9 +623,8 @@ func rewritePins(data string, re *regexp.Regexp, lock map[string]string, only ..
 	return out, missing
 }
 
-// applyOrCheck は lockfile に基づき image 参照を固定・検査する。rawOnly 指定時の
-// apply は選択対象だけを書き換え、check は全対象の drift を報告する。
-// 書き込み前に全対象の未登録を検査する。
+// applyOrCheck は lockfile に基づき image 参照を固定・検査する。
+// rawOnly は書き換えと drift 判定を選択対象に限る。未登録は全対象で検査する。
 func applyOrCheck(root string, targets []target, dryRun bool, rawOnly ...string) error {
 	if err := validateLoose(root, targets); err != nil {
 		return err
@@ -697,49 +640,63 @@ func applyOrCheck(root string, targets []target, dryRun bool, rawOnly ...string)
 			return err
 		}
 	}
-	seen := map[string]bool{}
-	var missing, drifted, pending []string
-	rewritten := map[string]string{}
-	for _, t := range targets {
-		data, err := os.ReadFile(t.path)
-		if err != nil {
-			return xerrors.Wrap(err, "read "+rel(root, t.path))
-		}
-		for _, m := range t.re.FindAllStringSubmatch(string(data), -1) {
-			if r, ok := parseRef(m[2]); ok {
-				seen[r.key()] = true
-			}
-		}
-		out, miss := rewritePins(string(data), t.re, lock, only)
-		missing = append(missing, miss...)
-		if out == string(data) {
-			continue
-		}
-		if dryRun {
-			drifted = append(drifted, rel(root, t.path))
-			continue
-		}
-		pending = append(pending, t.path)
-		rewritten[t.path] = out
+	plan, err := planImageRewrites(root, targets, lock, only, dryRun)
+	if err != nil {
+		return err
 	}
 	for key := range only {
-		if !seen[key] {
+		if !plan.seen[key] {
 			return xerrors.Wrap(errOnly, "対象外: "+key)
 		}
 	}
 
-	if err := validateMissing(missing); err != nil {
+	if err := validateMissing(plan.missing); err != nil {
 		return err
 	}
 
-	for _, path := range pending {
-		if err := os.WriteFile(path, []byte(rewritten[path]), filePerm); err != nil {
+	for _, path := range plan.pending {
+		if err := os.WriteFile(path, []byte(plan.rewritten[path]), filePerm); err != nil {
 			return xerrors.Wrap(err, "write "+rel(root, path))
 		}
 		log.Printf("  updated %s", rel(root, path))
 	}
 
-	return report(drifted, dryRun, len(pending))
+	return report(plan.drifted, dryRun, len(plan.pending))
+}
+
+type imageRewritePlan struct {
+	seen      map[string]bool
+	missing   []string
+	drifted   []string
+	pending   []string
+	rewritten map[string]string
+}
+
+func planImageRewrites(root string, targets []target, lock map[string]string, only map[string]bool, dryRun bool) (*imageRewritePlan, error) {
+	plan := &imageRewritePlan{seen: map[string]bool{}, rewritten: map[string]string{}}
+	for _, t := range targets {
+		data, err := os.ReadFile(t.path)
+		if err != nil {
+			return nil, xerrors.Wrap(err, "read "+rel(root, t.path))
+		}
+		for _, m := range t.re.FindAllStringSubmatch(string(data), -1) {
+			if r, ok := parseRef(m[2]); ok {
+				plan.seen[r.key()] = true
+			}
+		}
+		out, miss := rewritePins(string(data), t.re, lock, only)
+		plan.missing = append(plan.missing, miss...)
+		if out == string(data) {
+			continue
+		}
+		if dryRun {
+			plan.drifted = append(plan.drifted, rel(root, t.path))
+			continue
+		}
+		plan.pending = append(plan.pending, t.path)
+		plan.rewritten[t.path] = out
+	}
+	return plan, nil
 }
 
 // validateMissing は lockfile 未登録の image があればエラーを返す。書き込みより前に呼ぶことで、

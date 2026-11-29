@@ -29,6 +29,7 @@ import (
 
 	"go-boilerplate/pkg/xerrors"
 	"go-boilerplate/scripts/lib/ghfiles"
+	"go-boilerplate/scripts/lib/pinselection"
 	"go-boilerplate/scripts/lib/yamlblock"
 )
 
@@ -81,8 +82,8 @@ var (
 	errLockMissingKey = xerrors.New("lockfile に未登録の参照があります")
 	// errPinDrift は、check で未固定・古い参照を検出した場合のエラー。
 	errPinDrift   = xerrors.New("未固定/古い参照があります")
-	errAllowFresh = xerrors.New("早期採用の指定が対象または解決先と一致しません")
-	errOnly       = xerrors.New("解決対象の指定が現在の参照と一致しません")
+	errAllowFresh = pinselection.ErrAllowFresh
+	errOnly       = pinselection.ErrOnly
 )
 
 // ref はアクション参照 1 件。repo は owner/repo、sub はサブパス（codeql-action/init 等）、tag は固定対象の版。
@@ -289,88 +290,36 @@ func resolveWithAllow(root, apiBase string, files []string, minAgeDays int, raw 
 }
 
 func resolveWithSelection(root, apiBase string, files []string, minAgeDays int, rawAllow, rawOnly string, rawExpect ...string) error {
-	approved := map[string]string{}
-	if rawAllow != "" {
-		for _, item := range strings.Split(rawAllow, ",") {
-			key, sha, ok := strings.Cut(item, "=")
-			if !ok || key == "" || !allowSHARe.MatchString(sha) {
-				return xerrors.Wrap(errAllowFresh, item)
-			}
-			if _, duplicate := approved[key]; duplicate {
-				return xerrors.Wrap(errAllowFresh, "重複: "+key)
-			}
-			approved[key] = sha
-		}
+	expect := ""
+	if len(rawExpect) > 0 {
+		expect = rawExpect[0]
 	}
-	only, err := parseOnly(rawOnly)
+	selection, err := pinselection.Parse(rawAllow, rawOnly, expect, allowSHARe.MatchString)
 	if err != nil {
 		return err
 	}
-	expected := map[string]string{}
-	if len(rawExpect) > 0 && rawExpect[0] != "" {
-		for _, item := range strings.Split(rawExpect[0], ",") {
-			key, sha, ok := strings.Cut(item, "=")
-			if !ok || key == "" || !allowSHARe.MatchString(sha) {
-				return xerrors.Wrap(errOnly, item)
-			}
-			if _, duplicate := expected[key]; duplicate {
-				return xerrors.Wrap(errOnly, "重複: "+key)
-			}
-			expected[key] = sha
-		}
-	}
-	return resolveApproved(root, apiBase, files, minAgeDays, approved, only, expected)
+	return resolveApproved(root, apiBase, files, minAgeDays, selection.Approved, selection.Only, selection.Expected)
 }
 
 func parseOnly(raw string) (map[string]bool, error) {
-	only := map[string]bool{}
-	if raw == "" {
-		return only, nil
-	}
-	for _, key := range strings.Split(raw, ",") {
-		if key == "" || only[key] {
-			return nil, xerrors.Wrap(errOnly, key)
-		}
-		only[key] = true
-	}
-	return only, nil
+	return pinselection.ParseOnly(raw)
 }
 
 func resolveApproved(root, apiBase string, files []string, minAgeDays int, approved map[string]string, only map[string]bool, expected ...map[string]string) error {
-	if len(only) > 0 && len(expected) == 0 {
-		return xerrors.Wrap(errOnly, "選択対象の承認値がありません")
-	}
 	keys, err := collectKeys(root, files)
 	if err != nil {
 		return err
 	}
-	for key := range approved {
-		if _, ok := keys[key]; !ok {
-			return xerrors.Wrap(errAllowFresh, "対象外: "+key)
-		}
-		if len(only) > 0 && !only[key] {
-			return xerrors.Wrap(errAllowFresh, "解決対象外: "+key)
-		}
-	}
-	for key := range only {
-		if _, ok := keys[key]; !ok {
-			return xerrors.Wrap(errOnly, "対象外: "+key)
-		}
-	}
+	selection := pinselection.Selection{Approved: approved, Only: only}
 	if len(expected) > 0 {
-		for key, sha := range expected[0] {
-			if !only[key] {
-				return xerrors.Wrap(errOnly, "承認対象外: "+key)
-			}
-			if fresh, ok := approved[key]; ok && fresh != sha {
-				return xerrors.Wrap(errAllowFresh, "承認値不一致: "+key)
-			}
-		}
-		for key := range only {
-			if _, ok := expected[0][key]; !ok {
-				return xerrors.Wrap(errOnly, "承認値無し: "+key)
-			}
-		}
+		selection.Expected = expected[0]
+	}
+	keySet := make(map[string]bool, len(keys))
+	for key := range keys {
+		keySet[key] = true
+	}
+	if err := selection.Validate(keySet); err != nil {
+		return err
 	}
 	// lockfile 不在（初回）は空マップで続行するが、それ以外の読み込み失敗は握り潰さず fail-close する
 	// （既存ピンが lock から脱落し供給網ガードの維持保証が破れるのを防ぐ。applyOrCheck と対称）。
@@ -383,43 +332,21 @@ func resolveApproved(root, apiBase string, files []string, minAgeDays int, appro
 	lock := map[string]string{}
 	var notes, skipped []string
 	for k, r := range keys {
-		if len(only) > 0 && !only[k] {
-			prev, ok := existing[k]
-			if !ok {
-				return xerrors.Wrap(errOnly, "既存ピン無し: "+k)
-			}
-			lock[k] = prev
+		retained, err := selection.RetainUnselected(k, existing, lock)
+		if err != nil {
+			return err
+		}
+		if retained {
 			continue
 		}
-		sha, err := resolveSHA(ctx, r.repo, r.tag)
+		use, note, skip, err := resolveAction(ctx, apiBase, r, k, minAgeDays, existing, selection)
 		if err != nil {
-			return xerrors.Wrap(err, "resolve "+k)
-		}
-		if len(only) > 0 {
-			if want := expected[0][k]; want != sha {
-				return xerrors.Wrap(errOnly, fmt.Sprintf("%s: 承認 %s、現在 %s", k, want, sha))
-			}
-		}
-		if expected, ok := approved[k]; ok && expected != sha {
-			return xerrors.Wrap(errAllowFresh, fmt.Sprintf("%s: 承認 %s、現在 %s", k, expected, sha))
-		}
-		ageDays := minAgeDays
-		if _, ok := approved[k]; ok {
-			ageDays = 0
-		}
-		ageFn := func() (int, error) { return refAgeDays(ctx, apiBase, r.repo, r.tag, sha) }
-		use, note, err := quarantine(ageFn, k, sha, ageDays, existing)
-		if err != nil {
-			return xerrors.Wrap(err, "age "+k)
+			return err
 		}
 		if note != "" {
 			notes = append(notes, note)
-			if len(only) > 0 {
-				skipped = append(skipped, k)
-				continue
-			}
 		}
-		if use == "" {
+		if skip {
 			skipped = append(skipped, k)
 			continue
 		}
@@ -441,6 +368,23 @@ func resolveApproved(root, apiBase string, files []string, minAgeDays int, appro
 	log.Printf("✅ %s に %d 件を書き出しました", lockFile, len(lock))
 
 	return nil
+}
+
+func resolveAction(ctx context.Context, apiBase string, r ref, key string, minAgeDays int, existing map[string]string, selection pinselection.Selection) (string, string, bool, error) {
+	sha, err := resolveSHA(ctx, r.repo, r.tag)
+	if err != nil {
+		return "", "", false, xerrors.Wrap(err, "resolve "+key)
+	}
+	ageDays, err := selection.Candidate(key, sha, minAgeDays)
+	if err != nil {
+		return "", "", false, err
+	}
+	ageFn := func() (int, error) { return refAgeDays(ctx, apiBase, r.repo, r.tag, sha) }
+	use, note, err := quarantine(ageFn, key, sha, ageDays, existing)
+	if err != nil {
+		return "", "", false, xerrors.Wrap(err, "age "+key)
+	}
+	return use, note, use == "" || note != "" && len(selection.Only) > 0, nil
 }
 
 func collectKeys(root string, files []string) (map[string]ref, error) {

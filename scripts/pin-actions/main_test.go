@@ -1581,7 +1581,7 @@ func Test_applyOrCheck(t *testing.T) {
 			before := "      - uses: actions/setup-go@v6\n      - uses: actions/checkout@" + shaCodeQL + " # v7.0.0\n"
 			path := writeFile(t, root, ".github/workflows/a.yml", before)
 			require.NoError(t, applyOrCheck(root, []string{path}, false, "actions/setup-go@v6"))
-			data, err := os.ReadFile(path)
+			data, err := os.ReadFile(path) //nolint:gosec // path は t.TempDir() 由来
 			require.NoError(t, err)
 			assert.Equal(t, pinned+"      - uses: actions/checkout@"+shaCodeQL+" # v7.0.0\n", string(data))
 			require.ErrorIs(t, applyOrCheck(root, []string{path}, true), errPinDrift)
@@ -1779,7 +1779,13 @@ func Test_resolveWithSelection(t *testing.T) { //nolint:paralleltest // useGitSt
 			writeLockAt(t, root, map[string]string{"actions/checkout@v7.0.0": shaSetupGo, "actions/setup-go@v6": shaCodeQL})
 			path := writeFile(t, root, ".github/workflows/a.yml", "      - uses: actions/checkout@v7.0.0\n      - uses: actions/setup-go@v6\n")
 			useGitStub(t)
-			require.NoError(t, resolveWithSelection(root, "", []string{path}, 14, "actions/checkout@v7.0.0="+shaCheckout, "actions/checkout@v7.0.0", "actions/checkout@v7.0.0="+shaCheckout))
+			err := resolveWithSelection(
+				root, "", []string{path}, 14,
+				"actions/checkout@v7.0.0="+shaCheckout,
+				"actions/checkout@v7.0.0",
+				"actions/checkout@v7.0.0="+shaCheckout,
+			)
+			require.NoError(t, err)
 			lock, err := readLock(filepath.Join(root, lockFile))
 			require.NoError(t, err)
 			assert.Equal(t, map[string]string{"actions/checkout@v7.0.0": shaCheckout, "actions/setup-go@v6": shaCodeQL}, lock)
@@ -1845,7 +1851,7 @@ func Test_resolveWithSelection(t *testing.T) { //nolint:paralleltest // useGitSt
 			writeLockAt(t, root, map[string]string{"actions/checkout@v7.0.0": shaSetupGo})
 			path := writeFile(t, root, ".github/workflows/a.yml", "      - uses: actions/checkout@v7.0.0\n      - uses: actions/setup-go@v6\n")
 			useGitStub(t)
-			err := resolveWithSelection(root, "", []string{path}, 14, "", "actions/checkout@v7.0.0", "actions/checkout@v7.0.0="+shaCheckout)
+			err := resolveWithSelection(root, "", []string{path}, 0, "", "actions/checkout@v7.0.0", "actions/checkout@v7.0.0="+shaCheckout)
 			require.ErrorIs(t, err, errOnly)
 			lock, err := readLock(filepath.Join(root, lockFile))
 			require.NoError(t, err)

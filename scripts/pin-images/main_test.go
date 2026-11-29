@@ -1409,7 +1409,11 @@ func Test_resolveWithSelection(t *testing.T) { //nolint:paralleltest // useDocke
 			writeFile(t, filepath.Join(root, "docker", "app", "Dockerfile"), "FROM alpine:3.24 AS app\nFROM nginx:1.0\n")
 			writeFile(t, filepath.Join(root, lockFile), "\"alpine:3.24\" = \""+digestStale+"\"\n\"nginx:1.0\" = \""+digestStale+"\"\n")
 			useDockerStub(t, dockerStubBody(digestFresh, time.Now().UTC()))
-			require.NoError(t, resolveWithSelection(root, testTargets(t, root), 14, "alpine:3.24="+digestFresh, "alpine:3.24", "alpine:3.24="+digestFresh))
+			err := resolveWithSelection(
+				root, testTargets(t, root), 14,
+				"alpine:3.24="+digestFresh, "alpine:3.24", "alpine:3.24="+digestFresh,
+			)
+			require.NoError(t, err)
 			lock, err := readLock(filepath.Join(root, lockFile))
 			require.NoError(t, err)
 			assert.Equal(t, map[string]string{"alpine:3.24": digestFresh, "nginx:1.0": digestStale}, lock)
@@ -1498,7 +1502,7 @@ func Test_parseOnly(t *testing.T) {
 	})
 }
 
-func Test_resolveApproved(t *testing.T) { //nolint:paralleltest // useDockerStub が t.Setenv を使うため並列化不可
+func Test_resolveApproved(t *testing.T) { //nolint:paralleltest,tparallel // useDockerStub が t.Setenv を使うため並列化不可
 	t.Run("正常系", func(t *testing.T) { //nolint:paralleltest // useDockerStub が t.Setenv を使うため並列化不可
 		t.Run("期待 digest と一致した対象を固定する", func(t *testing.T) { //nolint:paralleltest // useDockerStub が t.Setenv を使うため並列化不可
 			root := t.TempDir()
