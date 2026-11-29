@@ -1,3 +1,5 @@
+> この文書は [README.md](README.md) の日本語訳です。英語版を正本とします。
+
 # GitHub Actions Workflows
 
 このディレクトリには CI/CD 用の GitHub Actions ワークフロー定義を格納しています。ワークフローは目的別にグルーピングされており、PR ゲート（lint / test / セキュリティスキャン）、push 起点のデプロイ、リリースブランチ起点のドキュメント再生成という構成です。
@@ -460,7 +462,7 @@ SARIF アップロードと sticky な PR コメントはどちらも切って�
 |アクション|目的|
 |---|---|
 |`setup-mise`|digest を検証したうえで固定版の mise バイナリを導入し、続いて呼び出し側が指定したツールを導入する（[Mise のセットアップ](#mise-のセットアップ)を参照）|
-|`setup-postgres`|Postgres サービスコンテナの待機・初期化（DB 依存ジョブで使用）|
+|`setup-postgres`|Postgres サービスコンテナの待機・初期化。ジョブ全体の PATH は変更せず、必要な呼び出し元が使えるよう、インストールしたクライアントの bin ディレクトリを `bin_dir` として公開する|
 |`upsert-pr-comment`|マーカーで既存コメントを検出して update / create する PR コメントの upsert。Commit / UpdatedAt フッターを共通付与し、結果コメント系ワークフローで使用。`status: success` は既存コメントを更新するが新規作成はしない|
 |`notify-detail`|スキャナの Markdown サマリを検出行だけへ削る。検出通知が「何を見つけたか」を名指ししつつ、PR コメント向けに書かれた散文を持ち込まないようにするため|
 |`osv-scan`|osv-scanner を実行し、各 finding をリリースゲートの深刻度ポリシーで分類する。OSV の報告用ワークフローと OSV リリースゲートで共用|
@@ -506,4 +508,6 @@ mise 管理下のツールを要するワークフローはすべて [`.github/a
 
 ### キャッシュの安全性
 
-**キャッシュの安全性**。キャッシュは branch-scoped であり、run が復元できるのは自分の ref とデフォルトブランチのキャッシュだけなので、pull request の run が後続の `release/*` push が読むキャッシュを書くことはできない。通常の CI ワークフローでキャッシュを有効なままにしているのはこのため。汚染が成立する経路は 2 つある。1 つは、信頼できない PR のコードを信頼された scope で実行しつつキャッシュを保存する場合。`pull_request_target` と `workflow_run` は base ref の scope で動くため、そこで PR head を checkout するワークフローを書くと、そのキャッシュが特権 run の読む場所に残る。この 2 つを組み合わせてはならない。信頼できないコードを扱うワークフローではキャッシュを無効にする。もう 1 つは、**同じ branch scope を共有しながら権限が異なるワークフロー間**。protected branch への push で走る通常のワークフローが複数あるため、そのどれかが侵害されると `security-events: write` を持つジョブが復元・実行するツールキャッシュを残せてしまう。そのため当該権限を持つジョブはすべて `cache: false` とし、インストールが遅くなる代わりに、低権限の run が書きえた成果物を引き継がないようにしている
+**キャッシュの安全性**。キャッシュは branch-scoped であり、run が復元できるのは自分の ref とデフォルトブランチのキャッシュだけなので、pull request の run が後続の `release/*` push が読むキャッシュを書くことはできない。通常の CI ワークフローでキャッシュを有効なままにしているのはこのため。`generate-docs`、`deploy-app` の build、`graphify-sync`、`govulncheck` の各ジョブは、公開物を作るか PR コメントを書けるトークンを持つため、ジョブ単位の `cache-mode: none` を使う。これらのジョブでは `setup-go` と `setup-mise` のキャッシュを復元も保存もできない。`deploy-app` の build は BuildKit の GitHub Actions キャッシュ入力も指定しない。依存物とビルドレイヤーは実行ごとに取得または再構築する。
+
+汚染が成立しうるのは、信頼できない PR のコードを信頼された scope で実行しながらキャッシュを保存する場合である。`pull_request_target` と `workflow_run` は base ref の scope で動くため、その中で PR head を checkout するワークフローは、特権 run が読む場所にキャッシュを残してしまう。この 2 つを組み合わせてはならず、信頼できないコードを扱うワークフローではキャッシュを無効にする。また mise バイナリのキャッシュは実行前に固定 SHA256 と照合するため、低権限のワークフローが復元されたバイナリを、`security-events: write` 権限を持つジョブの実行入力に変えることはできない。
