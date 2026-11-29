@@ -508,6 +508,6 @@ mise 管理下のツールを要するワークフローはすべて [`.github/a
 
 ### キャッシュの安全性
 
-**キャッシュの安全性**。キャッシュは branch-scoped であり、run が復元できるのは自分の ref とデフォルトブランチのキャッシュだけなので、pull request の run が後続の `release/*` push が読むキャッシュを書くことはできない。通常の CI ワークフローでキャッシュを有効なままにしているのはこのため。`generate-docs`、`deploy-app` の build、`graphify-sync`、`govulncheck` の各ジョブは、公開物を作るか PR コメントを書けるトークンを持つため、`setup-go` のキャッシュを無効にする。`graphify-sync` と `govulncheck` は `setup-mise` に `cache-enabled: false` も渡す。ほかの 2 ジョブは `setup-mise` を呼び出さない。`deploy-app` の build は BuildKit の GitHub Actions キャッシュ入力も指定しない。依存物とビルドレイヤーは実行ごとに取得または再構築する。
+**キャッシュの安全性**。キャッシュは branch-scoped であり、run が復元できるのは自分の ref とデフォルトブランチのキャッシュだけなので、pull request の run が後続の `release/*` push が読むキャッシュを書くことはできない。通常の CI ワークフローでキャッシュを有効なままにしているのはこのため。`generate-docs`、`deploy-app` の build、`graphify-sync`、`govulncheck` の各ジョブは、公開物を作るか PR コメントを書けるトークンを持つため、`setup-go` のキャッシュを無効にする。`graphify-sync` と `govulncheck` は `setup-mise` に `cache-enabled: false` も渡す。ほかの 2 ジョブは `setup-mise` を呼び出さない。`deploy-app` の build は Buildx バイナリのキャッシュを無効にし、BuildKit の GitHub Actions キャッシュ入力も指定しない。依存物とビルドレイヤーは実行ごとに取得または再構築する。
 
 汚染が成立しうるのは、信頼できない PR のコードを信頼された scope で実行しながらキャッシュを保存する場合である。`pull_request_target` と `workflow_run` は base ref の scope で動くため、その中で PR head を checkout するワークフローは、特権 run が読む場所にキャッシュを残してしまう。この 2 つを組み合わせてはならず、信頼できないコードを扱うワークフローではキャッシュを無効にする。mise のキャッシュを使う箇所では、バイナリを実行前に固定 SHA256 と照合するため、低権限のワークフローが復元されたバイナリを、`security-events: write` 権限を持つジョブの実行入力に変えることはできない。
