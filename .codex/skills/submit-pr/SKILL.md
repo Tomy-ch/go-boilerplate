@@ -21,7 +21,7 @@ A Japanese reference translation of this skill is available at `SKILL.ja.md` in 
 
 ## Preconditions
 
-- `gh` CLI is installed and authenticated (`gh auth status` succeeds).
+- `gh` CLI is installed and authenticated (`sh .codex/scripts/gh-read.sh auth-status` succeeds).
 - Current branch is not a protected branch (`production` / `develop` / `staging` / `release/*`).
 - Working tree is clean. If there are uncommitted changes, the skill aborts and suggests running `/commit` first.
 
@@ -34,14 +34,14 @@ git rev-parse --abbrev-ref HEAD                          # current branch
 git status --porcelain                                   # working-tree state
 git rev-parse --verify '@{u}' 2>/dev/null                # upstream existence
 git log '@{u}'..HEAD --oneline 2>/dev/null               # unpushed commits (if upstream)
-gh auth status
+sh .codex/scripts/gh-read.sh auth-status
 ```
 
 Bail out if any of the following:
 
 - Branch matches `^(production|develop|staging|release/.+)$` → tell the user to switch to a feature branch.
 - `git status --porcelain` is non-empty → tell the user to run `/commit` (or stash) first.
-- `gh auth status` fails → tell the user to run `gh auth login`.
+- `sh .codex/scripts/gh-read.sh auth-status` fails → tell the user to run `gh auth login`.
 
 The four valid working states going into Step 2:
 
@@ -283,7 +283,7 @@ Before reporting completion, confirm:
 - [ ] Current branch is not a protected branch
 - [ ] (必須) Phase 0 (Step 1) で push 前 `/impl-review` の実行可否を確認した（レビューを選んだら submit-pr はキャンセルし、review→fix→commit→再実行へ案内）
 - [ ] Working tree was clean before the push
-- [ ] `gh auth status` passed
+- [ ] `sh .codex/scripts/gh-read.sh auth-status` passed
 - [ ] PR template was read and reflected in the body
 - [ ] Title and body are Japanese
 - [ ] Title ≤ 70 characters

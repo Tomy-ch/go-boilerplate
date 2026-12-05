@@ -44,7 +44,20 @@ prefix_rule(
 prefix_rule(
     pattern = ["gh", ["api", "auth", "config", "extension"]],
     decision = "forbidden",
-    justification = "明示的な安全境界を持つ gh サブコマンドを使う",
+    justification = "読み取りは sh .codex/scripts/gh-read.sh の検証済み経路、通常操作は個別の gh サブコマンドを使う",
+)
+
+# `gh api` / `gh auth status` を直接許可すると、末尾の更新フラグや `--show-token` も通る。
+# 固定引数のラッパーで入力全体を検証する。
+prefix_rule(
+    pattern = ["sh", ".codex/scripts/gh-read.sh"],
+    decision = "allow",
+    justification = "GitHub の認証状態とこのリポジトリの限定 API 経路を読み取る",
+    match = [
+        "sh .codex/scripts/gh-read.sh auth-status",
+        "sh .codex/scripts/gh-read.sh api-get repos/Tomy-ch/go-boilerplate/actions/jobs/123",
+    ],
+    not_match = ["sh .codex/scripts/other.sh api-get repos/Tomy-ch/go-boilerplate/actions/jobs/123"],
 )
 prefix_rule(
     pattern = ["gh", "pr", "merge"],
