@@ -11,6 +11,8 @@ minimumReleaseAge: 10080
 # 期限は .github/pnpm-cooldown-bypass.toml が持つ。ここへ足したら向こうにも expires / issue / reason を
 # 書くこと。期限の無い例外・期限切れ・上限 3 ヶ月超過・lockfile が解決していない版は
 # make pnpm-cooldown-check が落とす。
+minimumReleaseAgeExclude:
+  - "cross-spawn@7.1.1"
 # 冷却期間を満たす版が無ければ解決を失敗させる。
 minimumReleaseAgeStrict: true
 # 公開日時を返さないレジストリの依存は解決を失敗させる。
@@ -46,6 +48,8 @@ trustPolicyExclude:
 # ----- 依存の差し替え -----
 # pnpm は親子の直接辺しか指せないため、親ではなく「解決結果がこの版域に落ちたら」で書く。
 overrides:
+  # Windows でのコマンド注入（GHSA-w3gc-668g-rf8f）。orval と eslint が引く。
+  "cross-spawn@<7.1.1": ">=7.1.1 <8"
   # size が 0 のとき custom generator が無限ループする（GHSA-2v37-7h3g-55p8）。postcss が引く。
   "nanoid@3": ">=3.3.18 <4"
   # 解析器を 1 実装へ揃える。複数版が同居すると Lint 結果が呼び出し経路で変わる。
@@ -70,10 +74,8 @@ overrides:
   # domain host の禁止文字の見逃しと相対参照の正規化不備による URI の取り違え（GHSA-w74x-v6f9-j3xg /
   # wjr9-j795-jxcr / 333x-w4r6-6crp / xhq7-xmqj-769h）。ajv が引く。
   "fast-uri@<3.1.9": ">=3.1.9 <4"
-  # IN_PLACE で親や兄弟を除去する hook が切り離された部分木のイベントハンドラを生かしたまま残す
-  # （GHSA-mrv2-3pqr-j5jr）と、SAFE_FOR_TEMPLATES が shadow root 内で分割された template 式を残す
-  # （GHSA-cg2g-xh64-v4q7）。mermaid が引く。
-  "dompurify@<3.4.17": ">=3.4.17 <4"
+  # SAFE_FOR_TEMPLATES の再解析でテンプレート式が復元される（GHSA-hrxw-jjj6-2g2j）。mermaid が引く。
+  "dompurify@<3.5.0": ">=3.5.0 <4"
   # 過剰な content-encoding の未処理エラーによる DoS（GHSA-xjj6-f33q-929c）。@scalar/json-magic が引く。
   "undici@<7.30.1": ">=7.30.1 <8"
   # indexed source map の section offset によるイベントループの DoS（GHSA-68fv-2mgg-jv7q）。magicast が引く。
