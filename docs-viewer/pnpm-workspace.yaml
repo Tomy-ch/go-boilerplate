@@ -11,7 +11,8 @@ minimumReleaseAge: 10080
 # 期限は .github/pnpm-cooldown-bypass.toml が持つ。ここへ足したら向こうにも expires / issue / reason を
 # 書くこと。期限の無い例外・期限切れ・上限 3 ヶ月超過・lockfile が解決していない版は
 # make pnpm-cooldown-check が落とす。
-minimumReleaseAgeExclude: []
+minimumReleaseAgeExclude:
+  - "cross-spawn@7.1.1"
 # 冷却期間を満たす版が無ければ解決を失敗させる。
 minimumReleaseAgeStrict: true
 # 公開日時を返さないレジストリの依存は解決を失敗させる。
@@ -46,6 +47,8 @@ trustPolicyExclude: []
 # ----- 依存の差し替え -----
 # pnpm は親子の直接辺しか指せないため、親ではなく「解決結果がこの版域に落ちたら」で書く。
 overrides:
+  # Windows でのコマンド注入（GHSA-w3gc-668g-rf8f）。eslint が引く。
+  "cross-spawn@<7.1.1": ">=7.1.1 <8"
   # SAFE_FOR_TEMPLATES の再解析でテンプレート式が復元される（GHSA-hrxw-jjj6-2g2j）。mermaid が引く。
   "dompurify@<3.5.0": ">=3.5.0 <4"
   # parseCommaParts の無制限再帰による DoS（GHSA-6j4f-fj2g-mc7p）。minimatch が引く。
