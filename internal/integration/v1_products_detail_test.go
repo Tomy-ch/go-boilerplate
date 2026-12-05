@@ -149,9 +149,9 @@ func TestV1ProductsDetail_Integration(t *testing.T) {
 			productsdetail.BindHandler(e, tf, mockUC, idempotency.Deps{})
 
 			headers := availableAdmin(t, e)
-			body := &productsdetailgen.PatchProductsDetailJSONRequestBody{
-				Version: 1,
-				Name:    ptr.To("名称のみ更新"),
+			body := map[string]any{
+				"version": 1,
+				"name":    "名称のみ更新",
 			}
 
 			actual := StartServer(t, e).DoJSON(http.MethodPatch, productDetailExistingPath, body, headers)
