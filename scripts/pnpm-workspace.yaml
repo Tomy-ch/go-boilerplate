@@ -70,10 +70,8 @@ overrides:
   # domain host の禁止文字の見逃しと相対参照の正規化不備による URI の取り違え（GHSA-w74x-v6f9-j3xg /
   # wjr9-j795-jxcr / 333x-w4r6-6crp / xhq7-xmqj-769h）。ajv が引く。
   "fast-uri@<3.1.9": ">=3.1.9 <4"
-  # IN_PLACE で親や兄弟を除去する hook が切り離された部分木のイベントハンドラを生かしたまま残す
-  # （GHSA-mrv2-3pqr-j5jr）と、SAFE_FOR_TEMPLATES が shadow root 内で分割された template 式を残す
-  # （GHSA-cg2g-xh64-v4q7）。mermaid が引く。
-  "dompurify@<3.4.17": ">=3.4.17 <4"
+  # SAFE_FOR_TEMPLATES の再解析でテンプレート式が復元される（GHSA-hrxw-jjj6-2g2j）。mermaid が引く。
+  "dompurify@<3.5.0": ">=3.5.0 <4"
   # 過剰な content-encoding の未処理エラーによる DoS（GHSA-xjj6-f33q-929c）。@scalar/json-magic が引く。
   "undici@<7.30.1": ">=7.30.1 <8"
   # indexed source map の section offset によるイベントループの DoS（GHSA-68fv-2mgg-jv7q）。magicast が引く。
