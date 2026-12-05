@@ -14,7 +14,7 @@
 
 ## 書き込みを許す範囲
 
-このスキルの実行中に変更してよいのは、advisory に関係する `**/package.json`、パッケージマネージャが生成する `**/pnpm-lock.yaml`、`**/pnpm-workspace.yaml` の `overrides` と明示的に承認された `minimumReleaseAgeExclude` キー、`go.mod`、`go.sum`、そして `vendor/modules.txt` が存在する場合に限り `go mod vendor` の出力としての `vendor/**` だけである。生成物の再生成は、依存起因のドリフト検査がその変化を証明した場合に、既存の `make` ターゲットを通してのみ行う。
+このスキルの実行中に変更してよいのは、advisory に関係する `**/package.json`、パッケージマネージャが生成する `**/pnpm-lock.yaml`、`**/pnpm-workspace.yaml` の `overrides` と明示的に承認された `minimumReleaseAgeExclude` キー、`go.mod`、`go.sum`、そして `vendor/modules.txt` が存在する場合に限り `go mod vendor` の出力としての `vendor/**` だけである。pnpm の除外が明示的に承認された場合に限り、`.github/pnpm-cooldown-bypass.toml` の期限エントリも変更できる。生成物の再生成は、依存起因のドリフト検査がその変化を証明した場合に、既存の `make` ターゲットを通してのみ行う。
 
 生成出力・lockfile・vendor 配下・`node_modules/**`・`python/*.in`・`python/*.txt` を手編集しないこと。無関係なパッケージを変更しないこと。`minimumReleaseAge`・`minimumReleaseAgeStrict`・`minimumReleaseAgeIgnoreMissingTime`・`trustPolicy*`・`allowBuilds`・`blockExoticSubdeps`・`engineStrict` を変更しないこと。
 
@@ -50,8 +50,8 @@ govulncheck ./...
 lockfile モードの対象範囲は次のとおりである。
 
 - HIGH と CRITICAL の finding は対象に含め、通常の手順で修正する。同一メジャー内の `overrides` 下限、cooldown、triage の規則は変わらない。
-- MODERATE と LOW の finding は報告し、同じエントリまたは更新がすでに覆う場合にのみ修正する。
-- 修正版が無い finding と、cooldown に阻まれた修正は、PR description に記載する未解決行として残す。cooldown に阻まれた修正には必ず解除日を含める。
+- MODERATE と LOW の finding は報告し、同じエントリまたは更新がすでに覆う場合にのみ修正する。ユーザーが全 finding の修正を明示的に求めた場合は、これらの重大度も通常の手順に含める。
+- 修正版が無い finding と、運用者が cooldown の解除を待つと決めた修正は、PR description に記載する未解決行として残す。cooldown に阻まれた修正には必ず解除日を含める。
 
 ## 1. 所在の特定と分類
 
@@ -88,16 +88,16 @@ pnpm は install のたびに lockfile 全体を再検証する。`--frozen-lock
 | --- | --- | --- |
 | `clear` | 十分に枯れている、または pnpm の除外リストに厳密一致で載っている | 適用可。 |
 | `too-new` | pnpm の強制方針は無いが注意窓の内側 | 明示的な同意があるときにのみ適用可。 |
-| `blocked` | pnpm の `minimumReleaseAge` の内側 | 見送る。`公開日 + 閾値` を報告する。 |
+| `blocked` | pnpm の `minimumReleaseAge` の内側 | トリアージ後、バージョン指定の除外と `公開日 + 閾値` まで待つ選択肢を両方提示する。 |
 | `major-bump` | 修正バージョンがインストール済みメジャーを跨ぐ | clear であっても明示的な承認を要する。 |
 
-**cooldown を下げることも迂回することも決してしない。** blocked な pnpm パッケージにはバージョン指定の除外を提示してよいが、**前例があることは新たに追加してよい承認ではない。**
+**全体の cooldown を下げず、黙って迂回しないこと。** blocked な pnpm 候補ごとに、隣接する `pnpm-workspace.yaml` と `.github/pnpm-cooldown-bypass.toml` を確認し、バージョン指定の `minimumReleaseAgeExclude` と待機を必ず併記する。候補を修正不能または見送りと説明する前に行うこと。既存の除外は、新しい除外を追加してよい承認ではない。
 
 ## 3. 捕捉された候補のトリアージと判断
 
 `too-new` または `blocked` の各エントリについて、判断を提示する前に `/supply-chain-triage` を 1 回起動する。エコシステム・パッケージ・候補・lockfile の baseline バージョン・lockfile ごとの閾値・分類・advisory を渡す。トリアージは読み取り専用で、0〜12 の帯と証拠を返すだけであり、**採用を承認するものでは決してない。**
 
-分類ごとにまとめた日本語の要約を提示する。`major-bump` / `too-new` / blocked な pnpm エントリがある場合は、それらだけを列挙した**運用者判断のプロンプトを 1 つにまとめて**提示し、各件について明示的な選択を求める。既定ではどれも選択されていないものとして扱う。トリアージの帯（`1/12 LOW`、`7/12 HIGH`、`INSUFFICIENT-EVIDENCE` など）を併記する。pnpm の除外を選択肢として示す場合は、それが今そのバージョンをインストールすること、そしてその行が消されるまで**全チェックアウトが方針の例外を抱え続ける**ことを述べる。
+分類ごとにまとめた日本語の要約を提示する。`major-bump` / `too-new` / blocked な pnpm エントリがある場合は、それらだけを列挙した**運用者判断のプロンプトを 1 つにまとめて**提示し、各件について明示的な選択を求める。既定ではどれも選択されていないものとして扱う。トリアージの帯（`1/12 LOW`、`7/12 HIGH`、`INSUFFICIENT-EVIDENCE` など）を併記する。pnpm の除外を選択肢として示す場合は、それが今そのバージョンをインストールすること、そしてその行が消されるまで**全チェックアウトが方針の例外を抱え続ける**ことを述べる。正確な `package@version`、影響を受ける workspace、除外を撤去できる JST の時刻を示すこと。pnpm が通常の install を拒否するというだけで、適用経路が無いように説明しない。選択肢には番号を付け、推奨するものを先頭に置き、番号だけで回答できるようにする。
 
 - `clear` かつメジャー跨ぎでないものは、質問せず直ちに適用する。
 - メジャー跨ぎまたは `too-new` は、選択されたときにのみ適用する。
@@ -121,7 +121,7 @@ pnpm install --lockfile-only
 
 override の直上のコメントには、その現在の下限が修正対象としている advisory だけと、そのパッケージを引き込む親を記す。新しい advisory によって既存 override の下限を引き上げる場合は、コメントへ追記せず書き換える。新しい下限は、それより低い下限で修正済みだった advisory もすべて包含するため、その advisory を残した行は pin が存在する現在の理由ではなく履歴を記録することになり、読者は pin を撤去できるか判断するためにその履歴を選別しなければならない。除外のコメントにも同じ規則を適用し、その 1 バージョンを採用することで解消される advisory だけを記す。
 
-**承認された blocked な pnpm バージョン:** 影響する各パッケージの `pnpm-workspace.yaml` の `minimumReleaseAgeExclude` へ `<pkg>@<version>` を足す。既存のエントリはすべて残す。**素のパッケージ名を使わないこと。** JST での撤去時刻（`公開日 + 経過閾値`）・advisory・実行時の暴露面（ブラウザバンドル / tool-runner のビルドステップ / サービスの実行時）を併記する。release-age の方針そのものは変更しない。
+**承認された blocked な pnpm バージョン:** 影響する各パッケージの `pnpm-workspace.yaml` の `minimumReleaseAgeExclude` へ `<pkg>@<version>` を足す。既存のエントリはすべて残す。**素のパッケージ名を使わないこと。** JST での撤去時刻（`公開日 + 経過閾値`）・advisory・実行時の暴露面（ブラウザバンドル / tool-runner のビルドステップ / サービスの実行時）を併記する。同じ厳密バージョンを `.github/pnpm-cooldown-bypass.toml` に `expires`・`issue`・`reason` とともに記録し、`make ai-pnpm-cooldown-check` を実行する。bypass ファイルは例外の期限を管理するもので、pnpm の除外の代わりにはならない。release-age の方針そのものは変更しない。
 
 **Go:** 承認されたモジュールを 1 回の `go get module@version ...` にまとめ、続けて `go mod tidy` を実行する。`go mod vendor` は `vendor/modules.txt` が存在する場合にのみ実行する。
 
@@ -141,17 +141,18 @@ override の直上のコメントには、その現在の下限が修正対象�
 
 ## 最終報告
 
-日本語で報告する。エコシステムと箇所ごとの修正済みパッケージ、バージョンと advisory ID、暫定的な override とその回収条件、メジャー跨ぎ / too-new / 見送り / 除外の各判断、除外に必要な JST での撤去時刻、トリアージの帯と答えられなかった軸、PyPI と not-present / 手動対応の申し送り、生成物のドリフト、tool-runner イメージの再ビルド状況、そして各検証結果。lockfile モードではさらに、触れた lockfile ごとの未解決 finding を、scanner コメントの隣へそのまま PR description に置ける文面で報告する。対象は、修正版が無いものと、cooldown に阻まれた修正（解除日を併記）である。
+日本語で報告する。エコシステムと箇所ごとの修正済みパッケージ、バージョンと advisory ID、暫定的な override とその回収条件、メジャー跨ぎ / too-new / 見送り / 除外の各判断、除外に必要な JST での撤去時刻、トリアージの帯と答えられなかった軸、PyPI と not-present / 手動対応の申し送り、生成物のドリフト、tool-runner イメージの再ビルド状況、そして各検証結果。lockfile モードではさらに、触れた lockfile ごとの未解決 finding を、scanner コメントの隣へそのまま PR description に置ける文面で報告する。対象は、修正版が無いものと、運用者が cooldown の解除を待つと決めた修正（解除日を併記）である。
 
 stage・commit・push はしない。advisory が名指した依存を超えて修正範囲を広げない。後続の同期作業を始めない。
 
 ## 完了チェックリスト
 
 - [ ] pnpm / Go / PyPI の全面で advisory の所在を特定し、直接性を分類し、不在を報告した。
-- [ ] lockfile モードでは、触れた全 lockfile について `osv-scanner` と、該当する `pnpm audit` / `govulncheck` の出力から一覧を構築し、HIGH 以上を修正して残りを報告し、push 後に `trivy-fs` / `grype` のコメントと照合した。
-- [ ] lockfile ごとに pnpm の cooldown 方針と除外を読み、ダウングレードにならない同一メジャー内の最小修正を選んだ。
+- [ ] lockfile モードでは、触れた全 lockfile について `osv-scanner` と、該当する `pnpm audit` / `govulncheck` の出力から一覧を構築し、対象の finding を修正して残りを報告し、push 後に `trivy-fs` / `grype` のコメントと照合した。
+- [ ] lockfile ごとに pnpm の cooldown 方針・除外・bypass の期限を読み、ダウングレードにならない同一メジャー内の最小修正を選んだ。
 - [ ] `too-new` と `blocked` の全エントリを、判断の前にトリアージした。
-- [ ] 自動適用したのは clear かつメジャー跨ぎでないものだけで、メジャー跨ぎ・too-new・pnpm 除外はすべて明示的に判断した。
+- [ ] blocked な pnpm 候補ごとに除外と待機を提示し、メジャー跨ぎ・too-new・pnpm 除外はすべて明示的に判断した。
+- [ ] 承認された pnpm 除外の期限をすべて記録し、`make ai-pnpm-cooldown-check` が通った。
 - [ ] pnpm と Go の出力はそれぞれのツールを通して再生成し、ハッシュ lockfile も方針の制御項目も編集していない。
 - [ ] エコシステムに応じた audit・build・frozen install・ドリフト検査を実行した。
 - [ ] 結果とユーザーが担う撤去 / 申し送り作業を日本語で報告し、stage・commit・push はしていない。
