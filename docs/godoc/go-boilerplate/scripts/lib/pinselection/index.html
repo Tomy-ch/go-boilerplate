@@ -1,0 +1,310 @@
+<!DOCTYPE html><html><head>
+<meta http-equiv="Content-Type" content="text/html; charset=utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<meta name="theme-color" content="#375EAB"/>
+
+  <title>pinselection - go-boilerplate godoc</title>
+
+
+
+
+
+
+
+
+
+
+<link type="text/css" rel="stylesheet" href="../../../../lib/style.css"/></head>
+<body>
+
+<div id="lowframe" style="position: fixed; bottom: 0; left: 0; height: 0; width: 100%; border-top: thin solid grey; background-color: white; overflow: auto;">
+...
+</div><!-- #lowframe -->
+
+<div id="topbar" class="wide"><div class="container">
+<div class="top-heading" id="heading-wide"><a href="../../../../">go-boilerplate godoc</a></div>
+<div class="top-heading" id="heading-narrow"><a href="../../../../">go-boilerplate godoc</a></div>
+<!--<a href="#" id="menu-button"><span id="menu-button-arrow">▽</span></a>-->
+<div id="menu">
+<a href="../../../../" style="margin-right: 10px;">Package Index</a>
+</div>
+</div></div>
+
+
+
+<div id="page" class="wide">
+<div class="container">
+
+
+  <h1>
+    Package pinselection
+    <span class="text-muted"></span>
+  </h1>
+
+
+
+
+
+
+
+<div id="nav"></div>
+
+
+<!--
+	Copyright 2009 The Go Authors. All rights reserved.
+	Use of this source code is governed by a BSD-style
+	license that can be found in the LICENSE file.
+-->
+<!--
+	Note: Static (i.e., not template-generated) href and id
+	attributes start with "pkg-" to make it impossible for
+	them to conflict with generated attributes (some of which
+	correspond to Go identifiers).
+-->
+
+	
+
+	
+		
+		<div id="short-nav">
+			<dl>
+			<dd><code>import &#34;go-boilerplate/scripts/lib/pinselection&#34;</code></dd>
+			</dl>
+			<dl>
+			<dd><a href="#pkg-overview" class="overviewLink">Overview</a></dd>
+			<dd><a href="#pkg-index" class="indexLink">Index</a></dd>
+			
+			
+			</dl>
+		</div>
+		<!-- The package's Name is printed as title by the top-level template -->
+		<div id="pkg-overview" class="toggleVisible">
+			<div class="collapsed">
+				<h2 class="toggleButton" title="Click to show Overview section">Overview ▹</h2>
+			</div>
+			<div class="expanded">
+				<h2 class="toggleButton" title="Click to hide Overview section">Overview ▾</h2>
+				<p>Package pinselection は pin 更新の対象と承認済み解決先を検証します。
+
+				
+			</p></div>
+		</div>
+
+		<div id="pkg-index" class="toggleVisible">
+		<div class="collapsed">
+			<h2 class="toggleButton" title="Click to show Index section">Index ▹</h2>
+		</div>
+		<div class="expanded">
+			<h2 class="toggleButton" title="Click to hide Index section">Index ▾</h2>
+
+		<!-- Table of contents for API; must be named manual-nav to turn off auto nav. -->
+			<div id="manual-nav">
+			<dl>
+			
+			
+				<dd><a href="#pkg-variables">Variables</a></dd>
+			
+			
+				
+				<dd><a href="#ParseOnly">func ParseOnly(raw string) (map[string]bool, error)</a></dd>
+			
+				
+				<dd><a href="#ValidateKeys">func ValidateKeys[T any](selection Selection, keys map[string]T) error</a></dd>
+			
+			
+				
+				<dd><a href="#Selection">type Selection</a></dd>
+				
+					
+					<dd>    <a href="#New">func New(approved map[string]string, only map[string]bool, expected ...map[string]string) Selection</a></dd>
+				
+					
+					<dd>    <a href="#Parse">func Parse(rawAllow, rawOnly, rawExpect string, valid func(string) bool) (Selection, error)</a></dd>
+				
+				
+					
+					<dd>    <a href="#Selection.Candidate">func (s Selection) Candidate(key, value string, minAgeDays int) (int, error)</a></dd>
+				
+					
+					<dd>    <a href="#Selection.RetainUnselected">func (s Selection) RetainUnselected(key string, existing, lock map[string]string) (bool, error)</a></dd>
+				
+					
+					<dd>    <a href="#Selection.Validate">func (s Selection) Validate(keys map[string]bool) error</a></dd>
+				
+			
+			
+			</dl>
+			</div><!-- #manual-nav -->
+
+		
+
+		
+			<h3>Package files</h3>
+			<p>
+			<span style="font-size:90%">
+			
+				<a href="../../../../src/go-boilerplate/scripts/lib/pinselection/selection.go.html">selection.go</a>
+			
+			</span>
+			</p>
+		
+		</div><!-- .expanded -->
+		</div><!-- #pkg-index -->
+
+		
+
+		
+		
+			<h2 id="pkg-variables">Variables</h2>
+			
+				
+				<pre>var (
+    <span class="comment">// ErrAllowFresh は早期採用の指定が対象または解決先と一致しない場合のエラーです。</span>
+    <span id="ErrAllowFresh">ErrAllowFresh</span> = <a href="../../../../go-boilerplate/pkg/xerrors/">xerrors</a>.<a href="../../../../go-boilerplate/pkg/xerrors/#New">New</a>(&#34;早期採用の指定が対象または解決先と一致しません&#34;)
+    <span class="comment">// ErrOnly は選択対象または承認値が現在の参照と一致しない場合のエラーです。</span>
+    <span id="ErrOnly">ErrOnly</span> = <a href="../../../../go-boilerplate/pkg/xerrors/">xerrors</a>.<a href="../../../../go-boilerplate/pkg/xerrors/#New">New</a>(&#34;解決対象の指定が現在の参照と一致しません&#34;)
+)</pre>
+			
+		
+		
+			
+			
+			<h2 id="ParseOnly">func <a href="../../../../src/go-boilerplate/scripts/lib/pinselection/selection.go.html?s=2468:2519#L62">ParseOnly</a>
+				<a class="permalink" href="#ParseOnly">¶</a>
+				
+				
+			</h2>
+			<pre>func ParseOnly(raw <a href="../../../../builtin/#string">string</a>) (map[<a href="../../../../builtin/#string">string</a>]<a href="../../../../builtin/#bool">bool</a>, <a href="../../../../builtin/#error">error</a>)</pre>
+			<p>ParseOnly はカンマ区切りの対象キーを解釈し、空または重複したキーを拒否します。
+
+			
+			
+
+		
+			
+			
+			</p><h2 id="ValidateKeys">func <a href="../../../../src/go-boilerplate/scripts/lib/pinselection/selection.go.html?s=3238:3308#L88">ValidateKeys</a>
+				<a class="permalink" href="#ValidateKeys">¶</a>
+				
+				
+			</h2>
+			<pre>func ValidateKeys[T <a href="../../../../builtin/#any">any</a>](selection <a href="#Selection">Selection</a>, keys map[<a href="../../../../builtin/#string">string</a>]T) <a href="../../../../builtin/#error">error</a></pre>
+			<p>ValidateKeys は keys に含まれるキーについて選択条件を検証します。
+
+			
+			
+
+		
+		
+			
+			
+			</p><h2 id="Selection">type <a href="../../../../src/go-boilerplate/scripts/lib/pinselection/selection.go.html?s=783:890#L10">Selection</a>
+				<a class="permalink" href="#Selection">¶</a>
+				
+				
+			</h2>
+			<p>Selection は更新対象、早期採用値、承認済みの解決先を保持します。
+Expected が nil のとき、選択対象の承認値は指定されていません。
+
+			</p><pre>type Selection struct {
+<span id="Selection.Approved"></span>    Approved map[<a href="../../../../builtin/#string">string</a>]<a href="../../../../builtin/#string">string</a>
+<span id="Selection.Only"></span>    Only     map[<a href="../../../../builtin/#string">string</a>]<a href="../../../../builtin/#bool">bool</a>
+<span id="Selection.Expected"></span>    Expected map[<a href="../../../../builtin/#string">string</a>]<a href="../../../../builtin/#string">string</a>
+}
+</pre>
+
+			
+
+			
+
+			
+			
+			
+
+			
+				
+				<h3 id="New">func <a href="../../../../src/go-boilerplate/scripts/lib/pinselection/selection.go.html?s=975:1074#L17">New</a>
+					<a class="permalink" href="#New">¶</a>
+					
+					
+				</h3>
+				<pre>func New(approved map[<a href="../../../../builtin/#string">string</a>]<a href="../../../../builtin/#string">string</a>, only map[<a href="../../../../builtin/#string">string</a>]<a href="../../../../builtin/#bool">bool</a>, expected ...map[<a href="../../../../builtin/#string">string</a>]<a href="../../../../builtin/#string">string</a>) <a href="#Selection">Selection</a></pre>
+				<p>New は承認値の有無を保ったまま選択条件を組み立てます。
+
+				
+				
+			
+				
+				</p><h3 id="Parse">func <a href="../../../../src/go-boilerplate/scripts/lib/pinselection/selection.go.html?s=1407:1498#L27">Parse</a>
+					<a class="permalink" href="#Parse">¶</a>
+					
+					
+				</h3>
+				<pre>func Parse(rawAllow, rawOnly, rawExpect <a href="../../../../builtin/#string">string</a>, valid func(<a href="../../../../builtin/#string">string</a>) <a href="../../../../builtin/#bool">bool</a>) (<a href="#Selection">Selection</a>, <a href="../../../../builtin/#error">error</a>)</pre>
+				<p>Parse はカンマ区切りの指定を解釈し、値を valid で検証します。
+不正な早期採用値には ErrAllowFresh、対象・承認値には ErrOnly を返します。
+
+				
+				
+			
+
+			
+				
+				</p><h3 id="Selection.Candidate">func (Selection) <a href="../../../../src/go-boilerplate/scripts/lib/pinselection/selection.go.html?s=4119:4195#L112">Candidate</a>
+					<a class="permalink" href="#Selection.Candidate">¶</a>
+					
+					
+				</h3>
+				<pre>func (s <a href="#Selection">Selection</a>) Candidate(key, value <a href="../../../../builtin/#string">string</a>, minAgeDays <a href="../../../../builtin/#int">int</a>) (<a href="../../../../builtin/#int">int</a>, <a href="../../../../builtin/#error">error</a>)</pre>
+				<p>Candidate は解決先を承認値と照合し、適用する最小経過日数を返します。
+早期採用が承認済みなら 0 日を返します。
+
+				
+				
+				
+			
+				
+				</p><h3 id="Selection.RetainUnselected">func (Selection) <a href="../../../../src/go-boilerplate/scripts/lib/pinselection/selection.go.html?s=3645:3740#L98">RetainUnselected</a>
+					<a class="permalink" href="#Selection.RetainUnselected">¶</a>
+					
+					
+				</h3>
+				<pre>func (s <a href="#Selection">Selection</a>) RetainUnselected(key <a href="../../../../builtin/#string">string</a>, existing, lock map[<a href="../../../../builtin/#string">string</a>]<a href="../../../../builtin/#string">string</a>) (<a href="../../../../builtin/#bool">bool</a>, <a href="../../../../builtin/#error">error</a>)</pre>
+				<p>RetainUnselected は選択外のキーについて既存の pin を lock に引き継ぎます。
+引き継いだ場合は true を返し、既存の pin がなければ ErrOnly を返します。
+
+				
+				
+				
+			
+				
+				</p><h3 id="Selection.Validate">func (Selection) <a href="../../../../src/go-boilerplate/scripts/lib/pinselection/selection.go.html?s=2868:2923#L77">Validate</a>
+					<a class="permalink" href="#Selection.Validate">¶</a>
+					
+					
+				</h3>
+				<pre>func (s <a href="#Selection">Selection</a>) Validate(keys map[<a href="../../../../builtin/#string">string</a>]<a href="../../../../builtin/#bool">bool</a>) <a href="../../../../builtin/#error">error</a></pre>
+				<p>Validate は対象キーと承認値が keys に含まれ、互いに矛盾しないことを確認します。
+
+				
+				
+				
+			
+		
+	
+
+	
+
+
+
+
+
+
+
+</p><div id="footer">Generated by <a href="https://godoc.org/golang.org/x/tools/godoc" target="_blank">godoc</a> + <a href="https://codeberg.org/tslocum/godoc-static" target="_blank">godoc-static</a></div>
+
+</div><!-- .container -->
+</div><!-- #page -->
+
+
+</body></html>
