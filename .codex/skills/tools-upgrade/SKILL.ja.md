@@ -64,7 +64,7 @@
 
 | Key format | 宣言元 | Backend | 最新バージョンの取得元 |
 | --- | --- | --- | --- |
-| `aqua:owner/repo` | `mise.toml` | aqua (GitHub Releases) | `gh api repos/owner/repo/releases/latest` |
+| `aqua:owner/repo` | `mise.toml` | aqua (GitHub Releases) | `gh release view --repo owner/repo --json tagName,publishedAt` |
 | `go:path/to/module` | `mise.toml` | go install | GitHub Releases（hosted されていれば）または `go list -m -versions path/to/module` |
 | `npm:package` | `mise.toml` | npm | `https://registry.npmjs.org/{package}` |
 | `pipx:package` | `mise.toml` | pipx (PyPI) | `https://pypi.org/pypi/{package}/json` |
@@ -81,7 +81,7 @@
 
 ADR-0095 により、言語ランタイムである `go`、`node`、`python` の版は公開後の冷却期間を適用しない。公開日と互換性リスクは記録する。対応する Docker image digest は別途ゲートの対象となる。
 
-GitHub Releases 系は `gh api` を優先する（`GITHUB_TOKEN` 経由で認証され rate limit が緩和される）。それ以外のエンドポイントは `curl -fsSL` で取得する。
+GitHub Releases 系は `gh release view` を優先する（`GITHUB_TOKEN` 経由で認証され、認証済みの rate limit を使う）。それ以外のエンドポイントは `curl -fsSL` で取得する。
 
 ### 2. 分類
 
@@ -229,7 +229,7 @@ pin と lockfile が一致しているかを見る検査であり、いま宣言
 - **supply-chain quarantine の根拠**: 典型的な dependency confusion / malicious release インシデント（npm `ua-parser-js` 2021、PyPI `ctx` 2022 等）は公開後 24〜72 時間以内に検知・yank されている。7 日 quarantine は大半をカバーしつつルーチン bump にも追従できるバランス点。
 - **pre-release の除外**: 常に最新の **stable** リリースを選ぶ。upstream が pre-release タグを出していても latest として選択しない。
 - **calendar versioning**: `2024.12.30` のような calendar versioning を使うツールは lexicographic + semver fallback で比較する。downgrade ガードは常時有効。
-- **rate limit**: GitHub API は anonymous で 60 req/h（IP 単位）。本スキルは `gh api` を経由して `GITHUB_TOKEN` 認証で 1000 req/h に上げる。
+- **rate limit**: `gh release view` はリリースの取得に有効な GitHub 認証を使う。
 - **idempotency**: 複数回起動しても安全。適用後に再実行すると、適用済みツールは up-to-date として表示される。
 - スキルは auto-push しない。ユーザーが working tree をレビューし、必要なら `make sync-versions` を回したうえでコミット・push する。
 

@@ -8,6 +8,13 @@ prefix_rule(
         "setup-remove-licensed-scanners",
         "delete-all-labels",
         "apply-branch-protection",
+        "ai-setup-repo",
+        "ai-setup-verify",
+        "ai-setup-remove-boilerplate-identity",
+        "ai-setup-remove-sample-api",
+        "ai-setup-remove-licensed-scanners",
+        "ai-delete-all-labels",
+        "ai-apply-branch-protection",
     ]],
     decision = "forbidden",
     justification = "リポジトリ・GitHub・共有インフラを不可逆または広範囲に変更する make ターゲットは実行しない",
@@ -23,9 +30,30 @@ prefix_rule(
         "branch-patch",
         "branch-minor",
         "branch-major",
+        "ai-tag-patch",
+        "ai-tag-minor",
+        "ai-tag-major",
+        "ai-hotfix-patch",
+        "ai-branch-patch",
+        "ai-branch-minor",
+        "ai-branch-major",
     ]],
     decision = "prompt",
     justification = "リリースタグまたはブランチの作成前に承認を求める",
+)
+
+# 認証や GitHub 上の共有設定を変更するターゲットは ai-% 経由でも確認する。
+prefix_rule(
+    pattern = ["make", [
+        "gh-login",
+        "ai-gh-login",
+        "create-default-labels",
+        "ai-create-default-labels",
+        "enable-workflows",
+        "ai-enable-workflows",
+    ]],
+    decision = "prompt",
+    justification = "認証または GitHub 上の共有設定を変更する前に承認を求める",
 )
 
 # `slot-release` は worktree 整理時に明示許可されており、dirty worktree を自ら拒否するため含めない。
