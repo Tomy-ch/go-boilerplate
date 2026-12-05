@@ -32,8 +32,9 @@ for the Go language version, and `make tidy-lib` for a general Go dependency ref
 While this skill runs, modify only advisory-related `**/package.json`, package-manager generated
 `**/pnpm-lock.yaml`, the `overrides` and explicitly approved `minimumReleaseAgeExclude` keys in
 `**/pnpm-workspace.yaml`, `go.mod`, `go.sum`, and `vendor/**` only as the output of `go mod vendor`
-when `vendor/modules.txt` exists. Regenerate a generated artifact only through its existing `make`
-target when a dependency-driven drift check proves it changed.
+when `vendor/modules.txt` exists. An explicitly approved pnpm exclusion also permits its deadline
+entry in `.github/pnpm-cooldown-bypass.toml`. Regenerate a generated artifact only through its
+existing `make` target when a dependency-driven drift check proves it changed.
 
 Never hand-edit generated output, lockfiles, vendored files, `node_modules/**`, `python/*.in`, or
 `python/*.txt`. Never change unrelated packages. Never alter `minimumReleaseAge`,
@@ -86,8 +87,9 @@ Lockfile-mode scope is:
 - HIGH and CRITICAL findings are in scope and patched through the ordinary steps. The same-major
   `overrides` floor, cooldown, and triage rules remain unchanged.
 - MODERATE and LOW findings are reported and patched only when an entry or bump already covers them.
-- Findings with no fixed release, and fixes blocked by cooldown, remain open as PR-description lines.
-  Include the clear date for every cooldown-blocked fix.
+  If the user explicitly asks to fix all findings, include these severities in the ordinary steps.
+- Findings with no fixed release, and fixes the operator chooses to leave behind the cooldown,
+  remain open as PR-description lines. Include the clear date for every cooldown-blocked fix.
 
 ## 1. Locate and Classify
 
@@ -143,11 +145,13 @@ Fetch each candidate's publish date and classify it:
 | --- | --- | --- |
 | `clear` | Aged enough, or already in the exact pnpm exclusion list | Eligible. |
 | `too-new` | Inside the caution window without a pnpm hard policy | Eligible only by explicit opt-in. |
-| `blocked` | Inside pnpm `minimumReleaseAge` | Defer; report `publish date + threshold`. |
+| `blocked` | Inside pnpm `minimumReleaseAge` | Triage, then present both a version-specific exclusion and waiting until `publish date + threshold`. |
 | `major-bump` | Fixed version changes installed major | Requires explicit approval even when clear. |
 
-Never lower or bypass a cooldown. A blocked pnpm package may be offered a version-specific
-exclusion, but an existing precedent is not approval to add another one.
+Never lower the global cooldown or silently bypass it. For **every** blocked pnpm candidate,
+inspect the adjacent `pnpm-workspace.yaml` and `.github/pnpm-cooldown-bypass.toml`, then present
+the version-specific `minimumReleaseAgeExclude` path alongside waiting. Do this before describing
+the candidate as unfixable or deferred. An existing exclusion is not approval to add another one.
 
 ## 3. Triage Caught Candidates and Decide
 
@@ -160,7 +164,11 @@ Present a Japanese summary grouped by disposition. When a `major-bump`, `too-new
 entry exists, make one consolidated operator-decision prompt listing only those entries; require an
 explicit selection for each and assume none is selected by default. Include its triage band (`1/12
 LOW`, `7/12 HIGH`, or `INSUFFICIENT-EVIDENCE`). For a pnpm exclusion option, say that it installs the
-version now and that every checkout carries the policy exemption until its line is removed.
+version now and that every checkout carries the policy exemption until its line is removed. Name
+the exact `package@version`, the affected workspaces, and the JST time when the exclusion becomes
+removable. Never frame a blocked candidate as having no available path merely because pnpm rejects
+the ordinary install. Number the choices, with the recommended choice first, so the operator can
+answer by number.
 
 - Apply `clear` non-major entries immediately without a question.
 - Apply a major or too-new entry only when selected.
@@ -200,7 +208,10 @@ an exclusion's comment: name only the advisory that adopting that one version re
 **Approved blocked pnpm version:** add `<pkg>@<version>` to `minimumReleaseAgeExclude` in every
 affected package's `pnpm-workspace.yaml`, retaining all existing entries. Never use a bare package
 name. Include its JST removal time (`publish date + age threshold`), advisory, and runtime exposure
-(browser bundle, tool-runner build step, or service runtime). Do not change the release-age policy.
+(browser bundle, tool-runner build step, or service runtime). Record the same exact version in
+`.github/pnpm-cooldown-bypass.toml` with `expires`, `issue`, and `reason`, then run
+`make ai-pnpm-cooldown-check`. The bypass file tracks the exception's deadline; it does not replace
+the pnpm exclusion. Do not change the release-age policy.
 
 **Go:** batch approved modules in one `go get module@version ...`, then `go mod tidy`. Run
 `go mod vendor` only when `vendor/modules.txt` exists.
@@ -235,7 +246,7 @@ decision; required JST removal times for exclusions; every triage band and unans
 and not-present/manual follow-ups; generated drift; tool-runner image rebuild status; and each
 verification result. In lockfile mode, also report the findings left open per touched lockfile in
 text ready to place in the PR description beside the scanner comments: no fixed release, or a fix
-blocked by cooldown with its clear date.
+left behind the cooldown by operator decision with its clear date.
 
 Do not stage, commit, push, broaden the patch beyond advisory-named dependencies, or start a
 follow-up synchronization.
@@ -243,10 +254,11 @@ follow-up synchronization.
 ## Completion Checklist
 
 - [ ] Located every advisory in all pnpm, Go, and PyPI surfaces; classified directness and reported absences.
-- [ ] In lockfile mode, built the list from `osv-scanner` plus applicable `pnpm audit` / `govulncheck` output over every touched lockfile; patched HIGH+ findings, reported the rest, and reconciled `trivy-fs` / `grype` comments after push.
-- [ ] Read the pnpm cooldown policy and exclusions per lockfile; selected non-downgrade minimal same-major fixes.
+- [ ] In lockfile mode, built the list from `osv-scanner` plus applicable `pnpm audit` / `govulncheck` output over every touched lockfile; patched in-scope findings, reported the rest, and reconciled `trivy-fs` / `grype` comments after push.
+- [ ] Read the pnpm cooldown policy, exclusions, and bypass deadlines per lockfile; selected non-downgrade minimal same-major fixes.
 - [ ] Triaged every `too-new` and `blocked` entry before a decision.
-- [ ] Applied only clear non-major entries automatically; explicitly decided every major, too-new, and pnpm exclusion.
+- [ ] Presented exclusion and waiting for every blocked pnpm candidate; explicitly decided every major, too-new, and pnpm exclusion.
+- [ ] Recorded every approved pnpm exclusion's deadline and passed `make ai-pnpm-cooldown-check`.
 - [ ] Regenerated pnpm and Go output through their tools; never edited hash lockfiles or policy controls.
 - [ ] Ran ecosystem-appropriate audit, build, frozen-install, and drift checks.
 - [ ] Reported outcomes and user-owned removal/follow-up work in Japanese without staging, committing, or pushing.
