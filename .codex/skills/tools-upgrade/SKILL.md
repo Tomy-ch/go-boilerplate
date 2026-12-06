@@ -66,7 +66,7 @@ Read `mise.toml` and enumerate every key under `[tools]`, then read every `pytho
 
 | Key format | Declared in | Backend | Latest-version source |
 | --- | --- | --- | --- |
-| `aqua:owner/repo` | `mise.toml` | aqua (GitHub Releases) | `gh api repos/owner/repo/releases/latest` |
+| `aqua:owner/repo` | `mise.toml` | aqua (GitHub Releases) | `gh release view --repo owner/repo --json tagName,publishedAt` |
 | `go:path/to/module` | `mise.toml` | go install | GitHub Releases (if hosted there) or `go list -m -versions path/to/module` |
 | `npm:package` | `mise.toml` | npm | `https://registry.npmjs.org/{package}` |
 | `pipx:package` | `mise.toml` | pipx (PyPI) | `https://pypi.org/pypi/{package}/json` |
@@ -83,7 +83,7 @@ For each tool, fetch:
 
 The `go`, `node`, and `python` language runtime versions are exempt from publication cooldown under ADR-0095. Still record their release dates and compatibility risk. Their Docker image digests are separate gated artifacts.
 
-Prefer the `gh` CLI (it handles `GITHUB_TOKEN` automatically and raises the rate limit). For non-GitHub endpoints, use `curl -fsSL`.
+Prefer `gh release view` for GitHub Releases (it handles `GITHUB_TOKEN` automatically and uses the authenticated rate limit). For non-GitHub endpoints, use `curl -fsSL`.
 
 ### 2. Classify
 
@@ -231,7 +231,7 @@ Do NOT commit, stage, or push. The user reviews the resulting working tree and r
 - **Supply-chain quarantine rationale**: typical "dependency confusion" / "malicious release" attacks (e.g., npm `ua-parser-js` 2021, PyPI `ctx` 2022) were detected and yanked within 24–72 hours. A 7-day quarantine catches the vast majority while still being responsive for routine bumps.
 - **Pre-release exclusion**: this skill always selects the latest **stable** release. Pre-release tags are visible in upstream but never chosen as `latest`.
 - **Calendar versioning**: for tools using calendar versioning (e.g., `2024.12.30`), comparison is lexicographic with semver fallback. The "potential downgrade" guard remains active.
-- **Rate limits**: GitHub API anonymous limit is 60 req/h per IP. The skill SHOULD use `gh api` which authenticates via `GITHUB_TOKEN` (1000 req/h authenticated).
+- **Rate limits**: `gh release view` uses the active GitHub authentication for release lookups.
 - **Idempotency**: multiple invocations are safe. A second run after a successful apply will show those tools as up-to-date.
 - The skill never auto-pushes. The user reviews the working tree, runs `make sync-versions` if needed, then commits and pushes manually.
 
