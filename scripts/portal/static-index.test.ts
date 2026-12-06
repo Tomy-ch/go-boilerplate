@@ -22,6 +22,7 @@ const docs: DocsJson = {
       title: "Guide",
       items: [
         docItem({ name: "Guide", path: "./guides/guide.md", source: "README.md", guideId: "guide" }, "en"),
+        docItem({ name: "Guide", path: "./guides/guide.md", source: "README.md", guideId: "guide" }, "ja"),
         docItem({ name: "Guide", path: "./guides/ja/guide.ja.md", source: "README.ja.md", guideId: "guide" }, "ja"), // doc-pair:line
       ],
     }],
@@ -38,7 +39,7 @@ describe("renderStaticIndex", () => {
       expect(html).toContain(`https://github.com/owner/project/blob/${revision}/README.ja.md`); // doc-pair:line
       expect(html).toContain('href="../openapi/index.html"');
       expect(html).toContain('id="section-en-start-guide"');
-      expect(html).toContain('id="section-ja-start-guide"'); // doc-pair:line
+      expect(html).toContain('id="section-ja-start-guide"');
       expect(html).not.toContain('href="./guides/guide.md"');
     });
   });
@@ -73,6 +74,7 @@ describe("renderStaticIndex", () => {
               docItem({ name: "Reference", path: "../openapi/index.html", source: "docs/openapi/index.html", guideId: "reference" }, "all"),
             ],
             subgroups: [
+              { title: "Unused", items: [] },
               { title: "Guides", items: docs.groups[0].sections[0].items },
               { title: "Reference", items: [
                 docItem({ name: "Reference", path: "../openapi/index.html", source: "docs/openapi/index.html", guideId: "reference" }, "all"),
@@ -85,8 +87,9 @@ describe("renderStaticIndex", () => {
 
       expect(html).not.toContain('id="group-en-empty"');
       expect(html).toContain("<h4>Guides</h4>");
+      expect(html).not.toContain("<h4>Unused</h4>");
       expect(html).toContain('href="../openapi/index.html">Reference</a>');
-      expect(html).toContain('id="section-ja-start-guide"'); // doc-pair:line
+      expect(html).toContain('id="section-ja-start-guide"');
     });
   });
 
