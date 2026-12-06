@@ -1,5 +1,5 @@
 #!/usr/bin/env -S tsx
-// docs/ の走査結果と manifest の meta からビューアーが読む docs/portal/docs.json を生成する。
+// docs/ の走査結果と manifest の meta から静的目次が読む docs/portal/docs.json を生成する。
 
 import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -37,8 +37,11 @@ function discover(): DiscoveredDocs {
   const sectionNames = readdirSync(DOCS_DIR, { withFileTypes: true })
     .filter((entry) => entry.isDirectory() && isSectionDirectory(entry.name))
     .map((entry) => entry.name);
+  const specSections = ["spec/domain", "spec/usecase"].filter((name) =>
+    existsSync(join(DOCS_DIR, name))
+  );
 
-  const directories: DiscoveredDirectory[] = sortSectionNames(sectionNames).map((name) => {
+  const directories: DiscoveredDirectory[] = sortSectionNames([...sectionNames, ...specSections]).map((name) => {
 // doc-pair:replace-begin
     const byLanguage = markdownByLanguage(join(DOCS_DIR, name));
 

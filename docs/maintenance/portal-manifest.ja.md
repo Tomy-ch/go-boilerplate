@@ -34,6 +34,7 @@ scripts/portal/*.ts ← 構築       (それをどう組み立てるか)
 
 ```yaml
 meta:
+  include_unlisted: false  # 任意: groups と reference_links 以外を非表示
   groups:           # 目次のグループを順序付きで定義
     - title: "<Group title>"
       sections: [<section_id>, <section_id>, ...]   # この順序でグループ内に表示
@@ -54,6 +55,7 @@ meta:
 | キー | 用途 | 必須 |
 | --- | --- | --- |
 | `meta.groups` | 目次のグループ、各グループに掲載するセクションとその順序を定義する。 | 必須 |
+| `meta.include_unlisted` | `false` にすると、未掲載セクションはリポジトリとコピー済みガイドの URL に残したまま、目次から外す。既定値は `true`。 | 任意 |
 | `meta.subgroups` | セクションを役割サブグループ (例: `Layer Top / HTTP Stack / Error Response`) に細分化。未掲載 item は末尾に自動追加される `Other` サブグループに集約される。 | 任意 |
 | `meta.section_titles` | section id から自動派生されるデフォルト見出しを上書き。略語の整形 (`DI`, `CLI`, `DB Schema`, `OpenAPI Reference` ...) や、より親しみやすい名前を与えるのに使う。 | 任意 |
 | `meta.reference_links` | セクションの **代表 item 1 個** を参考資料欄に掲載する section id 群。Markdown が同居する場合は生成 HTML を優先し、なければ先頭の item を使う。これらのセクションは通常のグループ/ページ動線からは除外される。 | 任意 |
@@ -89,11 +91,12 @@ meta:
 | `docs/*.ja.md` | section `architecture` の item (lang: ja) | 日本語版 |
 | `docs/<dir>/*.md` | section id `<dir>` | 任意のサブディレクトリで自動。例: `docs/maintenance/*.md` → section `maintenance` |
 | `docs/<dir>/*.ja.md` | section `<dir>` の item (lang: ja) | 日本語版 |
+| `docs/spec/domain/*.md` と `docs/spec/usecase/*.md` | section `spec/domain` と `spec/usecase` (lang: all) | 対訳のない機能 Spec は両方の言語画面に表示 |
 | `docs/<dir>/index.html` | section id `<dir>`、HTML item 1 個 (lang: all) | 生成リファレンスサイト (godoc / coverage / ...) 用 |
 
 auto-discovery で見つかったセクションの配置をコントロールするには、`meta.groups` から id を参照してください (配置)。必要に応じて `meta.section_titles` (表示名) / `meta.subgroups` (細分化) / `meta.reference_links` (クイックリンク化) も使えます。
 
-`meta:` から参照されているが対応する manifest エントリも FS 位置も無い section id は `⚠` 警告でスキップされます。FS から発見されたが `meta.groups` 未掲載 (かつ `meta.reference_links` にも無い) 場合は、フォールバックとして末尾の `Uncategorized` グループに集約されます。
+`meta:` から参照されているが対応する manifest エントリも FS 位置も無い section id は `⚠` 警告でスキップされます。未掲載セクションが `Uncategorized` に入るのは `meta.include_unlisted` が `true` の場合だけです。絞り込んだ目次では `false` にし、セットアップ、機能 Spec、OpenAPI、DB Schema を表示します。その他の正本はリポジトリに残ります。
 
 ## 4. よくある変更パターン
 
@@ -191,6 +194,7 @@ open http://localhost:8082/portal/
 | 関心事 | 出所 |
 | --- | --- |
 | どのグループを掲載するか (グループタイトルと順序) | `manifest.yaml` → `meta.groups` |
+| 未掲載セクションを表示するか | `manifest.yaml` → `meta.include_unlisted` |
 | 各グループにどの section が乗るか (順序付き) | `manifest.yaml` → `meta.groups[].sections` |
 | section 内の役割サブグループ | `manifest.yaml` → `meta.subgroups` |
 | section 見出しの上書き | `manifest.yaml` → `meta.section_titles` |

@@ -310,6 +310,29 @@ describe("buildDocsJson", () => {
       expect(docs.groups).toEqual([]);
       expect(warnings).toEqual([]);
     });
+
+    it("公開対象を絞ると未配置の ADR と設計文書を表示しない", () => {
+      const { docs, warnings } = build({
+        meta: {
+          groups: [{ title: "Specs", sections: ["spec/domain"] }],
+          include_unlisted: false,
+        },
+        adr: [{ src: "docs/adr/0001-x.md", dst: "docs/portal/guides/adr-0001-x.md" }],
+      }, {
+        directories: [
+          { name: "spec/domain", hasIndexHtml: false, enFiles: ["purchase.md"], jaFiles: [] },
+          { name: "design", hasIndexHtml: false, enFiles: ["rest.md"], jaFiles: [] },
+        ],
+        rootEnFiles: [],
+        rootJaFiles: [],
+      });
+
+      expect(docs.groups.map((group) => group.title)).toEqual(["Specs"]);
+      expect(docs.groups[0].sections[0].items).toMatchObject([
+        { source: "docs/spec/domain/purchase.md", path: "../spec/domain/purchase.md", lang: "all" },
+      ]);
+      expect(warnings).toEqual([]);
+    });
   });
 
   describe("異常系", () => {

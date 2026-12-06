@@ -18,6 +18,7 @@ const groupConfigSchema = z.object({
 // 各フィールドが既定値を持つため、`{}` を渡せば全項目が埋まる。外側の既定は置かない。
 const metaSchema = z.object({
   groups: z.array(groupConfigSchema).default([]),
+  include_unlisted: z.boolean().default(true),
   section_titles: z.record(z.string(), z.string()).default({}),
   reference_links: z.array(z.string()).default([]),
   subgroups: z.record(z.string(), z.array(subgroupConfigSchema)).default({}),
@@ -178,7 +179,7 @@ function manifestSections(parsed: Record<string, unknown>): SectionSource[] {
 }
 
 /**
- * `docs/<dir>` の走査結果。静的 HTML（`index.html`）と、同じディレクトリに並ぶ正本・対訳の
+ * `docs/` 配下の走査結果。静的 HTML（`index.html`）と、同じディレクトリに並ぶ正本・対訳の
  * Markdown をまとめて 1 セクションにする。
  *
  * 見出しは `index.html` の項目名にも使うため、`ensureSection` と同じ解決（宣言があればそれ、
@@ -214,7 +215,12 @@ function directorySections(
         items: [
           ...indexItem,
 // doc-pair:replace-begin
-          ...dir.enFiles.map((file) => markdownItem(file, `../${dir.name}/${file}`, "en", dir.name)),
+          ...dir.enFiles.map((file) => markdownItem(
+            file,
+            `../${dir.name}/${file}`,
+            dir.name === "spec" || dir.name.startsWith("spec/") ? "all" : "en",
+            dir.name,
+          )),
           ...dir.jaFiles.map((file) =>
             markdownItem(file, `../ja/${dir.name}/${file}`, "ja", dir.name),
           ),
@@ -255,7 +261,7 @@ function rootSection(discovered: DiscoveredDocs): SectionSource[] {
 function markdownItem(
   file: string,
   path: string,
-  lang: "en" | "ja",
+  lang: "en" | "ja" | "all",
   directory?: string,
 ): DocItem {
   return {
@@ -282,7 +288,7 @@ function markdownItem(
  * manifest と `docs/` の走査結果から docs.json を組み立てる。
  *
  * @remarks
- * 記述の誤り（存在しない section id、複数グループへの重複記載）はビューアーの表示が欠けるだけで
+ * 記述の誤り（存在しない section id、複数グループへの重複記載）は目次の表示が欠けるだけで
  * 生成自体は成立するため、例外ではなく警告として返します。生成を止めるとポータル全体が
  * 出なくなり、1 か所の記述ミスの影響が広がりすぎます。
  */
@@ -352,7 +358,7 @@ export function buildDocsJson(
 
   const orphans = [...sections.values()].filter((section) => !placedSectionIds.has(section.id));
 
-  if (orphans.length) {
+  if (meta.include_unlisted && orphans.length) {
     groups.push({
       title: "Uncategorized",
       slug: "uncategorized",
