@@ -232,7 +232,7 @@ classes = ["mise"]
 classes = []
 
 [job."go-test.yaml:go-test"]
-classes = ["mise"]
+classes = ["image"]
 
 [job."graphify-check.yaml:graphify-check"]
 classes = ["mise"]
@@ -282,6 +282,7 @@ classes = ["mise"]
 classes = []
 extra = [
   "proxy.golang.org",
+  "sum.golang.org",
   "storage.googleapis.com",
 ]
 

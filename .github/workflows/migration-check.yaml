@@ -46,6 +46,7 @@ jobs:
             *.actions.githubusercontent.com
             *.blob.core.windows.net
             proxy.golang.org
+            sum.golang.org
             storage.googleapis.com
 
       - name: Checkout
