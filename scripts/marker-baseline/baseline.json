@@ -195,6 +195,7 @@
   "scripts/portal/docs-json.test.ts": 47,
   "scripts/portal/docs-json.ts": 34,
   "scripts/portal/gen-docs-json.ts": 6,
+  "scripts/portal/static-index.test.ts": 4,
   "scripts/premise-lint/rules.test.ts": 25,
   "scripts/premise-lint/rules.ts": 7,
   "scripts/README.ja.md": 6,
