@@ -29,7 +29,6 @@ on:
       - 'go.mod'
       - 'go.sum'
       - 'scripts/pnpm-lock.yaml'
-      - 'docs-viewer/pnpm-lock.yaml'
   pull_request:
     paths:
       - '.github/workflows/grype.yaml'
@@ -38,7 +37,6 @@ on:
       - 'go.mod'
       - 'go.sum'
       - 'scripts/pnpm-lock.yaml'
-      - 'docs-viewer/pnpm-lock.yaml'
   schedule:
     # A newly published advisory turns unchanged code into a finding, so the weekly run
     # earns its place.

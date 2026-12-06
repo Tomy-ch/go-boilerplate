@@ -36,17 +36,12 @@ const REPOSITORY_ROOT = resolve(import.meta.dirname, "..");
 const WORKFLOW_PATH = resolve(REPOSITORY_ROOT, ".github/workflows/scripts-check.yaml");
 const LEFTHOOK_PATH = resolve(REPOSITORY_ROOT, ".lefthook.yaml");
 
-/** 検査対象のパッケージ 1 件。 */
 type TargetPackage = {
   name: string;
   /** リポジトリルートからのパッケージディレクトリ。 */
   dir: string;
   /**
    * 検査する production ファイルの、パッケージからの相対接頭辞。
-   *
-   * @remarks
-   * `scripts` はパッケージ全体がツールの集合なので空。他の 2 つは `src/` だけがアプリ本体で、
-   * ビルド設定やスクラッチは対象外。
    */
   sourcePrefix: string;
   /** 検査から外すファイル / 接頭辞（パッケージからの相対）。 */
@@ -60,23 +55,14 @@ const PACKAGES: readonly TargetPackage[] = [
     sourcePrefix: "",
     excluded: EXCLUDED_FROM_CHECKS,
   },
-  {
-    name: "docs-viewer",
-    dir: "docs-viewer",
-    sourcePrefix: "src/",
-    // ビューアーの entry。読み込まれた時点で DOM を触るため、判断はすべて mount 側に置いてある。
-    excluded: ["src/main.tsx"],
-  },
 ];
 
-/** `portal/gen-*.ts` のような宣言を、パッケージ相対パスに当てる正規表現へ変える。 */
 function toMatcher(pattern: string): RegExp {
   const escaped = pattern.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*/g, "[^/]*");
 
   return new RegExp(`^${escaped}$`);
 }
 
-/** 除外宣言に当たるか。末尾が `/` の宣言はディレクトリ接頭辞として扱う。 */
 function isExcluded(relativePath: string, excluded: readonly string[]): boolean {
   return excluded.some((pattern) =>
     pattern.endsWith("/")
@@ -124,7 +110,6 @@ function createProgram(packageRoot: string): ts.Program {
   return ts.createProgram(parsed.fileNames, parsed.options);
 }
 
-/** 1 パッケージ分の走査結果。 */
 type PackageScan = {
   violations: Violation[];
   /**
@@ -135,7 +120,6 @@ type PackageScan = {
    * 呼べないものとして扱われます。ゲートは違反ゼロを報告したまま黙るので、別に検出します。
    */
   unresolved: string[];
-  /** 検査した production ファイル数。0 なら走査が的を外している。 */
   checkedFiles: number;
 };
 
@@ -192,7 +176,7 @@ function scanPackage(target: TargetPackage): PackageScan {
   return scan;
 }
 
-// 3 パッケージ分の TypeScript プログラムを構築するため、既定の 5 秒では足りない。
+// 型を解決する TypeScript プログラムを構築するため、既定の 5 秒では足りない。
 const TIMEOUT_MS = 120_000;
 
 describe.each(PACKAGES)("$name の 1:1 テスト対応", (target) => {

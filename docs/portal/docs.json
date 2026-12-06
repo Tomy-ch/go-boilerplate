@@ -1172,6 +1172,13 @@
               "guideId": "0114-predicate-defined-set-writes-on-commandservice"
             },
             {
+              "name": "0115 Static Documentation Index",
+              "path": "../adr/0115-static-documentation-index.md",
+              "lang": "en",
+              "source": "docs/adr/0115-static-documentation-index.md",
+              "guideId": "0115-static-documentation-index"
+            },
+            {
               "name": "README",
               "path": "../adr/README.md",
               "lang": "en",
@@ -1989,6 +1996,13 @@
               "lang": "ja",
               "source": "docs/adr/0114-predicate-defined-set-writes-on-commandservice.ja.md",
               "guideId": "0114-predicate-defined-set-writes-on-commandservice"
+            },
+            {
+              "name": "0115 Static Documentation Index",
+              "path": "../ja/adr/0115-static-documentation-index.ja.md",
+              "lang": "ja",
+              "source": "docs/adr/0115-static-documentation-index.ja.md",
+              "guideId": "0115-static-documentation-index"
             },
             {
               "name": "README",
@@ -2991,6 +3005,13 @@
                   "guideId": "0114-predicate-defined-set-writes-on-commandservice"
                 },
                 {
+                  "name": "0115 Static Documentation Index",
+                  "path": "../adr/0115-static-documentation-index.md",
+                  "lang": "en",
+                  "source": "docs/adr/0115-static-documentation-index.md",
+                  "guideId": "0115-static-documentation-index"
+                },
+                {
                   "name": "0019 Search Query Parameter Shape",
                   "path": "../ja/adr/0019-search-query-parameter-shape.ja.md",
                   "lang": "ja",
@@ -3661,6 +3682,13 @@
                   "lang": "ja",
                   "source": "docs/adr/0114-predicate-defined-set-writes-on-commandservice.ja.md",
                   "guideId": "0114-predicate-defined-set-writes-on-commandservice"
+                },
+                {
+                  "name": "0115 Static Documentation Index",
+                  "path": "../ja/adr/0115-static-documentation-index.ja.md",
+                  "lang": "ja",
+                  "source": "docs/adr/0115-static-documentation-index.ja.md",
+                  "guideId": "0115-static-documentation-index"
                 }
               ]
             }

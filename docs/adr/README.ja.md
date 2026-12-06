@@ -158,6 +158,7 @@ Exclusion ADR（意図的な「X はしない」）は、リポジトリセッ�
 | [0112](0112-pnpm-as-the-only-node-resolver.ja.md) | Node パッケージはすべて pnpm で解決し、npm を使わない | accepted |
 | [0113](0113-outbox-payload-kinds-and-parity-declaration.ja.md) | outbox payload の種別を宣言させ、snapshot は集約とのフィールド対応を検査する | accepted |
 | [0114](0114-predicate-defined-set-writes-on-commandservice.ja.md) | 対象行が述語でしか名指しできない書き込みを CommandService に認める | accepted |
+| [0115](0115-static-documentation-index.ja.md) | 静的な文書目次から正本の Markdown へリンクする | accepted |
 
 フロントマターフィールド: `status`、`date`、`deciders`、`supersedes` / `superseded-by`、`tags`。
 Consequences は MADR 標準に従う（`Positive` / `Negative`; 任意で `Neutral`）。

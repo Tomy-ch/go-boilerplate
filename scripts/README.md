@@ -21,7 +21,8 @@ Node configuration and the cross-package gates sit at the top level. What each t
 |Script|Description|Invoked By|
 |---|---|---|
 |`portal/gen-portal-docs.ts`|Copy source docs to portal `guides/` based on `manifest.yaml`|`make gen-docs`|
-|`portal/gen-docs-json.ts`|Generate `docs.json` navigation for the portal app|`make gen-docs`|
+|`portal/gen-docs-json.ts`|Generate `docs.json` navigation for the static portal index|`make gen-docs`|
+|`portal/gen-static-index.ts`|Generate the static portal index from `docs.json`|`make gen-portal-build`|
 
 ### Linting
 

@@ -299,7 +299,7 @@ The source of truth lives close to the code. Start here and follow the link that
 - [docker/README.md](docker/README.md) — images, compose profiles, single-container operation
 - [scripts/README.md](scripts/README.md) — utility scripts & repository gates (codegen, docs, versioning, supply-chain pins, setup)
 - [python/README.md](python/README.md) — PyPI-published CLI tools, declared and hash-locked
-- [docs-viewer/README.md](docs-viewer/README.md) — documentation portal frontend (renders the generated `docs/portal/docs.json`)
+- [docs/maintenance/portal-manifest.md](docs/maintenance/portal-manifest.md) — documentation portal navigation and static index
 - [.github/workflows/README.md](.github/workflows/README.md) — CI workflows & the repository's security-control inventory
 
 ## Directory Structure
@@ -321,8 +321,8 @@ The top level is split by **what a directory is answerable for**, not by file ty
 - `.agents/` — machine-readable artifacts shared by every AI tool, so no assistant owns them
 - `.claude/` / `.codex/` — configuration for one assistant each
 
-`docs-viewer/` and `python/` are supporting projects with their own toolchains: the documentation
-portal frontend and the hash-locked PyPI CLI tools. The development OIDC provider is not one of them —
+`python/` is a supporting project with its own toolchain: the hash-locked PyPI CLI tools.
+The development OIDC provider is not one of them —
 it is an upstream image the compose file pins, configured by `docker/mock-auth-server/config.json`.
 
 ## Stack

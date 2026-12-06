@@ -285,6 +285,24 @@ describe("buildDocsJson", () => {
       ]);
     });
 
+    it("Markdown が同居しても HTML リファレンスを代表に選ぶ", () => {
+      const { docs } = build(
+        { meta: { reference_links: ["godoc"] } },
+        {
+// doc-pair:replace-begin
+          directories: [{ name: "godoc", hasIndexHtml: true, enFiles: ["README.md"], jaFiles: [] }],
+          rootEnFiles: [],
+          rootJaFiles: [],
+// doc-pair:replace-with
+// =           directories: [{ name: "godoc", hasIndexHtml: true, files: ["README.md"] }],
+// =           rootFiles: [],
+// doc-pair:replace-end
+        },
+      );
+
+      expect(docs.referenceLinks[0].path).toBe("../godoc/index.html");
+    });
+
     it("空の manifest でも見出しだけは組み立てる", () => {
       const { docs, warnings } = build({});
 

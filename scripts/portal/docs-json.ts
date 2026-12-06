@@ -111,7 +111,6 @@ export function slugify(value: string): string {
     .replace(/^-|-$/g, "");
 }
 
-/** 経路の末尾要素。`split().pop()` と違い、常に文字列になる。 */
 function basename(filePath: string): string {
   return filePath.slice(filePath.lastIndexOf("/") + 1);
 }
@@ -148,7 +147,6 @@ export function guideIdOf(filePath: string): string {
 }
 
 // doc-pair:begin
-/** `lang` の並び順。EN を先、JA を後、言語を持たない項目を最後にする。 */
 function langOrder(lang: DocItem["lang"]): number {
   if (lang === "en") return 0;
   if (lang === "ja") return 1;
@@ -157,14 +155,12 @@ function langOrder(lang: DocItem["lang"]): number {
 }
 
 // doc-pair:end
-/** 1 つの取り込み元が寄せるセクションと、その中身。 */
 type SectionSource = {
   id: string;
   fallbackTitle: string;
   items: DocItem[];
 };
 
-/** manifest が宣言した取り込み。 */
 function manifestSections(parsed: Record<string, unknown>): SectionSource[] {
   return Object.entries(parsed)
     .filter(([group, entries]) => group !== META_KEY && Array.isArray(entries))
@@ -477,7 +473,6 @@ function buildGroups(
         );
         continue;
       }
-      // 別グループで既に配置済みの section id は重複配置しない（DOM id 衝突 / 二重表示を防ぐ）。
       if (placedSectionIds.has(id)) {
         warnings.push(
           `meta.groups: section id "${id}" が複数グループに記載されています。"${config.title}" 側は無視します`,
@@ -501,7 +496,6 @@ function buildGroups(
   return { groups, placedSectionIds };
 }
 
-/** サイドバー下部の常設リンク。`meta.reference_links` の順を保ち、各 section の先頭項目を代表にする。 */
 function buildReferenceLinks(
   sections: Map<string, WorkingSection>,
   ids: readonly string[],
@@ -517,7 +511,7 @@ function buildReferenceLinks(
       continue;
     }
 
-    const primary = section.items[0];
+    const primary = section.items.find((item) => item.path.endsWith("/index.html")) ?? section.items[0];
     if (!primary) continue;
 
     links.push({ sectionId: id, title: section.title, path: primary.path, source: primary.source });
@@ -526,7 +520,6 @@ function buildReferenceLinks(
   return links;
 }
 
-/** 内部フィールド（重複検出用の集合）を落として出力形へ移す。 */
 function toDocSection(section: WorkingSection): DocSection {
   return {
     id: section.id,

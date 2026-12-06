@@ -19,4 +19,4 @@
 # その場合は reason にそれぞれの実行場所を書く（tool-runner 内のビルド時か、配布物に同梱されて
 # 利用者の環境で動くのかで、免除の重みが変わるため）。
 
-"cross-spawn@7.1.1" = { expires = 2026-12-07, issue = 1740, reason = "GHSA-ghv9-86vm-4v8m / GHSA-m6qr-m48x-3xhh / GHSA-w3gc-668g-rf8f を修正。scripts はツールランナーでの生成時、docs-viewer は開発時 lint で使用。2026-12-06 08:10 JST 以降に例外を撤去する" }
+"cross-spawn@7.1.1" = { expires = 2026-12-07, issue = 1740, reason = "GHSA-ghv9-86vm-4v8m / GHSA-m6qr-m48x-3xhh / GHSA-w3gc-668g-rf8f を修正。scripts はツールランナーでの生成時に使用。2026-12-06 08:10 JST 以降に例外を撤去する" }

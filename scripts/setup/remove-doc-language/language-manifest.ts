@@ -1,9 +1,4 @@
-// 言語を畳む撤去で、機械規則に載らないものを宣言する manifest（データ定義）。
-// 規則は doc-language.ts、計画は plan.ts、実行は index.ts を参照。
-//
-// 対訳ペアそのものは列挙しない。ペアは `<name>.md` と `<name>.ja.md` の隣接という規則で決まり、
-// 422 組を書き並べても増減のたびに宣言が腐るだけである。ここに書くのは規則で決まらないもの
-// —— 対訳の存在が主題であるがゆえに撤去ごと必要になるツールと、機械では畳めない散文だけ。
+// 機械規則で決まらない撤去対象だけを宣言する。
 
 import { type Mode } from "./doc-language";
 
@@ -24,16 +19,12 @@ export const COMMIT_SUBJECTS: Readonly<Record<Mode | "both", string>> = {
  * `canonicalize-doc` は正本と対訳の組を作って同期するスキルです。組が無くなれば、この
  * スキルが何をするのかを言える人はいなくなります。散文を削って残す道もありますが、
  * 削り終えた後に残るのは「1 つの文書を 1 つの文書へ同期するスキル」で、それは機能ではありません。
- *
- * ポータルの言語フィルタも同じです。畳んだ後の `docs.json` は 1 言語しか持たないため、
- * 切り替え先の無い切り替えボタンだけが残ります。
  */
 export const REMOVED_PATHS: readonly string[] = [
   // ポータルの日本語複製。manifest から作られる生成物だが、作られなくなるだけでは消えない。
   "docs/portal/guides/ja",
   ".claude/skills/canonicalize-doc",
   ".codex/skills/canonicalize-doc",
-  "docs-viewer/src/lang-filter",
 ];
 
 /**
@@ -85,9 +76,7 @@ export type DocReplacement = {
  * 1 ファイル分の差し替えをまとめて宣言する。
  *
  * @remarks
- * 宣言は 170 件を超え、その大半が同じファイルに対する複数の差し替えです。1 件ずつ書くと
- * パスが同じ回数だけ繰り返され、打ち間違えても型では気づけません。ファイルを 1 度だけ書く形に
- * まとめます。`to` を省いた組は削除（空文字への差し替え）です。
+ * `to` を省いた組は削除（空文字への差し替え）として扱う。
  */
 function forFile(
   file: string,
@@ -428,7 +417,7 @@ export const DOC_REPLACEMENTS: readonly DocReplacement[] = [
     ["      {\n        file: README_JA,\n        block:\n          \"\\nSonarQube Cloud にスロットはありません。無料プランは organization ごとに 1 ブランチしか解析せず他は拒否するため、定期実行のブランチ解析はここでは成功し得ません。ベンダーが例外としている pull request と、code scanning のベースラインを保つための保護ブランチへの push でだけ走ります。`05:00` は SonarQube Cloud が手放したスロットで、空いたままです。次に増える定期実行がそこを取ります。\\n\",\n      },\n"],
     ["      { file: README_JA, fragment: \" + `sonarqube.yaml`（SonarQube Cloud） **(gate, 品質ゲート)**\" },\n"],
     ["      {\n        file: README_JA,\n        fragment:\n          \"SonarQube Cloud はもっと単純な理由で未接続です。通知の元になる定期実行を持っていません。\",\n      },\n"],
-    ["      {\n        file: README_JA,\n        block:\n          \"|CodeQL Scan|`code-ql.yaml`|`security-extended` スイートでの CodeQL 解析。言語ごとに matrix を分け、`go` / `javascript-typescript`（docs-viewer / scripts）/ `actions`（ワークフロー定義そのもの）を対象とする|\\n\",\n      },\n"],
+    ["      {\n        file: README_JA,\n        block:\n          \"|CodeQL Scan|`code-ql.yaml`|`security-extended` スイートでの CodeQL 解析。言語ごとに matrix を分け、`go` / `javascript-typescript`（scripts）/ `actions`（ワークフロー定義そのもの）を対象とする|\\n\",\n      },\n"],
     ["      {\n        file: README_JA,\n        block:\n          \"| CodeQL | Go / TypeScript / Actions 定義の変更 PR | 同上 | 週次 |\\n\",\n      },\n"],
     ["      {\n        file: README_JA,\n        block:\n          \"| `code-ql.yaml` `codeql` | 30 | 上限は matrix の最も遅い leg に掛かるが、`go` 以外の leg には完了実行が無く実測できない。加えて `security-extended` は従前の値を測ったスイートより大きい |\\n\",\n      },\n"],
     ["      {\n        file: README_JA,\n        block:\n          \"|Licensed Scanners Removal Check|`licensed-scanners-removal-check.yaml`|ライセンス条件付きのスキャナを撤去し、その後も `make pin-actions-check` / `make egress-check` / Markdown lint が緑であることを検証する。いずれも「どの workflow も参照しないエントリ」で落ちるため、取りこぼしは撤去を走らせたリポジトリでしか現れない|\\n\",\n      },\n"],
@@ -446,7 +435,7 @@ export const DOC_REPLACEMENTS: readonly DocReplacement[] = [
     ["      {\n        file: README_EN,\n        block:\n          \"\\nSonarQube Cloud has no slot. Its free plan analyzes one branch per organization and refuses every other one, so a scheduled branch analysis cannot succeed here — it runs on pull requests, where the vendor exempts that limit, and on a push to a protected branch to keep the code-scanning baseline. `05:00` is the slot it gave up and stays free; the next scheduled workflow takes it.\\n\",\n      },\n"],
     ["      { file: README_EN, fragment: \" + `sonarqube.yaml` (SonarQube Cloud) **(gate, quality gate)**\" },\n"],
     ["      {\n        file: README_EN,\n        fragment:\n          \" SonarQube Cloud is unconnected for a plainer one: it has no scheduled run to notify from.\",\n      },\n"],
-    ["      {\n        file: README_EN,\n        block:\n          \"|CodeQL Scan|`code-ql.yaml`|CodeQL analysis on the `security-extended` suite, one matrix leg per language: `go`, `javascript-typescript` (docs-viewer / scripts) and `actions` (the workflow definitions themselves)|\\n\",\n      },\n"],
+    ["      {\n        file: README_EN,\n        block:\n          \"|CodeQL Scan|`code-ql.yaml`|CodeQL analysis on the `security-extended` suite, one matrix leg per language: `go`, `javascript-typescript` (scripts) and `actions` (the workflow definitions themselves)|\\n\",\n      },\n"],
     ["      {\n        file: README_EN,\n        block:\n          \"| CodeQL | Go / TypeScript / Actions-definition-change PRs | same as above | weekly |\\n\",\n      },\n"],
     ["      {\n        file: README_EN,\n        block:\n          \"|Licensed Scanners Removal Check|`licensed-scanners-removal-check.yaml`|Remove the licence-conditional scanners and verify `make pin-actions-check` / `make egress-check` / Markdown lint stay green afterwards — each of those fails on an entry no workflow references, so a missed one surfaces only in the repository that ran the removal|\\n\",\n      },\n"],
     ["      {\n        file: README_EN,\n        block:\n          \"| `code-ql.yaml` `codeql` | 30 | the limit covers whichever matrix leg is slowest, and no leg but `go` has a completed run to measure; `security-extended` is also a larger suite than the one the previous value was measured against |\\n\",\n      },\n"],
@@ -494,9 +483,6 @@ export const DOC_REPLACEMENTS: readonly DocReplacement[] = [
   ...forFile(".claude/README.ja.md", [
     ["- **英語が canonical。** skill / README 本文は命令形の英語で書き、対になる `*.ja.md` は `canonicalize-doc`\n  skill で同期する人間向け参考訳です。ユーザーへの実行時出力は引き続き `CLAUDE.md` に従います（日本語）。\n"],
   ]),
-  ...forFile("docs-viewer/src/portal-app/portal-app.tsx", [
-    ["            <ToggleGroupNative aria-label=\"表示言語\">\n              <ToggleGroupNativeItem\n                checked={lang === \"EN\"}\n                name=\"lang\"\n                onChange={selectEnglish}\n                value=\"EN\"\n              >\n                EN\n              </ToggleGroupNativeItem>\n              <ToggleGroupNativeItem\n                checked={lang === \"JA\"}\n                name=\"lang\"\n                onChange={selectJapanese}\n                value=\"JA\"\n              >\n                JA\n              </ToggleGroupNativeItem>\n            </ToggleGroupNative>\n"],
-  ]),
 ];
 
 /**
@@ -538,8 +524,6 @@ export const ALLOWED_MENTIONS: readonly string[] = [
  * 文が成立するものだけです。文の途中で対訳に触れている行——`manage-skill` / `sync-ai` の
  * 手順のように、対訳を含む節を別の言い回しへ差し替える必要があるもの——はここではなく、
  * 本文側の `doc-pair:replace-begin` / `replace-with` / `replace-end` が持ちます。
- *
- * 宣言は最小に保ってください。完全一致がなぜ fail-closed になるかは DOC_REPLACEMENTS の @remarks。
  */
 export const DECLARED_LINES: readonly string[] = [
   "| skill | `SKILL.md` | `SKILL.ja.md` |",

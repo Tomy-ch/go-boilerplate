@@ -1,9 +1,11 @@
+> 正本は [英語版](docs-structure.md) です。
+
 # ドキュメント構造ルール (Documentation Structure Rules)
 
 このプロジェクトでは **自動生成されるドキュメントポータル** を使用しています。
 
-ポータル (`docs/portal`) は `docs.json` を読み込みます。  
-このファイルは以下のスクリプトによって生成されます。
+静的目次 (`docs/portal/index.html`) は `docs.json` から生成されます。
+この JSON を生成するスクリプトは次のとおりです。
 
 ```txt
 scripts/portal/gen-docs-json.ts
@@ -97,12 +99,13 @@ docs/portal
 
 ```txt
 docs/portal/docs.json
+docs/portal/index.html
 ```
 
 再生成する場合:
 
 ```txt
-make gen-docs-json
+make gen-docs
 ```
 
 ## 7. 新しいドキュメントセクションの追加
@@ -132,7 +135,7 @@ Security (Japanese)
 ドキュメントポータルは CI により自動更新されます。
 
 ```sh
-make gen-docs-json
+make gen-docs
 ```
 
 ## まとめ

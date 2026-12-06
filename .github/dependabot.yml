@@ -1,5 +1,3 @@
-# Dependabot configuration.
-#
 # `cooldown` withholds an update PR until the stated number of days has passed since the version
 # was published — the supply-chain window ADR-0095 (malicious-package-detection-via-cooldown)
 # records. A security update skips it and opens immediately, which is Dependabot's own behaviour
@@ -29,7 +27,6 @@ updates:
   - package-ecosystem: "npm"
     directories:
       - "/scripts"
-      - "/docs-viewer"
     schedule:
       interval: "weekly"
     open-pull-requests-limit: 5

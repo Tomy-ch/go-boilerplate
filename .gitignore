@@ -7,7 +7,6 @@ node_modules/
 # pnpm がコンテナ実行時にリポジトリ直下へ作る内容アドレス store。
 .pnpm-store/
 
-# ビルド済みのバイナリファイル
 tmp/
 
 # scripts 配下ツールのビルド出力（make build-scripts）。出力先をここへ固定することで、
@@ -56,12 +55,10 @@ graphify-out/cache/*
 # --coverage.reporter=html を直に指定した実行が生む書き出しをコミット対象から外す。
 # 裸の coverage/ は追跡・公開している docs/coverage/（Go 側）にも一致してしまうため、
 # パッケージごとに列挙する。
-docs-viewer/coverage/
 scripts/coverage/
 
-# ビルド済みのドキュメント。docs-viewer(Vite) の出力で、index.html は dist/ のハッシュ付き資産を
-# 参照する対になっているため片方だけ追跡しない。deploy-docs.yaml が公開前に再ビルドする
 docs/portal/dist/**
+# 生成した静的目次。deploy-docs.yaml が公開前に再生成する。
 docs/portal/index.html
 
 # -----ファイル-----

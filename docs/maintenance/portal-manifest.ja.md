@@ -1,6 +1,8 @@
+> 正本は [英語版](portal-manifest.md) です。
+
 # ドキュメントポータル — Manifest 契約
 
-`docs/portal/` のドキュメントポータルは明確な **契約** に従って動いています。すなわち、目に見える構造 (どのグループが存在し、各セクションを何と呼び、どの順序で並べ、サイドバーの Reference ブロックに何を出すか) は `docs/portal/manifest.yaml` で定義され、`scripts/` 配下のビルドスクリプトはその manifest を読み、加えてドキュメントのファイルシステムを走査してポータル用データを **構築する** だけです。
+`docs/portal/` のドキュメントポータルは明確な **契約** に従って動いています。すなわち、目に見える構造 (どのグループが存在し、各セクションを何と呼び、どの順序で並べ、参考資料欄に何を出すか) は `docs/portal/manifest.yaml` で定義され、`scripts/` 配下のビルドスクリプトはその manifest を読み、加えてドキュメントのファイルシステムを走査してポータル用データを **構築する** だけです。
 
 ```txt
 manifest.yaml   ← 構造定義   (どこに何を、どんなラベルで)
@@ -14,8 +16,8 @@ scripts/portal/*.ts ← 構築       (それをどう組み立てるか)
 | ファイル | 役割 |
 | --- | --- |
 | `docs/portal/manifest.yaml` | ポータル構造の単一源泉 |
-| `docs-viewer/src/**` | React ビューアーのソース（`docs.json` を読む）。Vite でビルドする |
-| `docs/portal/index.html` + `dist/**` | **生成物**。`docs-viewer` のビルド出力（`make gen-portal-build`）。どちらも gitignore 対象で、デプロイのたびに再生成される |
+| `scripts/portal/static-index.ts` | `docs.json` から静的目次を生成する |
+| `docs/portal/index.html` | **生成物**。`make gen-portal-build` の出力。Git の追跡対象外で、デプロイ時に再生成する |
 | `docs/portal/docs.json` | **生成物**。直接編集禁止 (`gen-docs-json.ts` の出力) |
 | `docs/portal/guides/**` | **生成物**。直接編集禁止 (`gen-portal-docs.ts` による README のフラットコピー) |
 | `scripts/portal/gen-portal-docs.ts` | manifest の各エントリ `src` を `docs/portal/guides/` 配下の `dst` へコピー |
@@ -32,9 +34,9 @@ scripts/portal/*.ts ← 構築       (それをどう組み立てるか)
 
 ```yaml
 meta:
-  groups:           # サイドバー上のトップレベルページ群を順序付きで定義
-    - title: "<ページタイトル>"
-      sections: [<section_id>, <section_id>, ...]   # この順序でページ内にレンダリング
+  groups:           # 目次のグループを順序付きで定義
+    - title: "<Group title>"
+      sections: [<section_id>, <section_id>, ...]   # この順序でグループ内に表示
 
   subgroups:        # 任意: セクションを役割サブグループに分割
     <section_id>:
@@ -44,17 +46,17 @@ meta:
   section_titles:   # 任意: 自動派生されるセクション表示名を上書き
     <section_id>: "<表示名>"
 
-  reference_links:  # サイドバー Reference ブロックに代表 item を出す section id 群 (順序維持)
+  reference_links:  # 参考資料欄に掲載する section id 群 (順序維持)
     - <section_id>
     - <section_id>
 ```
 
 | キー | 用途 | 必須 |
 | --- | --- | --- |
-| `meta.groups` | どのトップレベルページが存在し、各ページにどの section が属するかを定義。ここの順序がサイドバーの並び順になる。 | 必須 |
+| `meta.groups` | 目次のグループ、各グループに掲載するセクションとその順序を定義する。 | 必須 |
 | `meta.subgroups` | セクションを役割サブグループ (例: `Layer Top / HTTP Stack / Error Response`) に細分化。未掲載 item は末尾に自動追加される `Other` サブグループに集約される。 | 任意 |
 | `meta.section_titles` | section id から自動派生されるデフォルト見出しを上書き。略語の整形 (`DI`, `CLI`, `DB Schema`, `OpenAPI Reference` ...) や、より親しみやすい名前を与えるのに使う。 | 任意 |
-| `meta.reference_links` | セクションの **代表 item 1 個** をサイドバーに常設クイックリンクとして出す section id 群。生成 HTML (godoc / db-schema / coverage / openapi) 用。これらのセクションは通常のグループ/ページ動線からは除外される。 | 任意 |
+| `meta.reference_links` | セクションの **代表 item 1 個** を参考資料欄に掲載する section id 群。Markdown が同居する場合は生成 HTML を優先し、なければ先頭の item を使う。これらのセクションは通常のグループ/ページ動線からは除外される。 | 任意 |
 
 ### 2.2. セクションエントリ
 
@@ -73,7 +75,7 @@ meta:
   - ...
 ```
 
-`src` はリポジトリ内の正本 README、`dst` はビルドで `docs/portal/guides/` 配下にコピーされるパスです。ビューアーは実行時に `dst` をフェッチし、カードの小さな出所表示には `src` が使われます。
+`src` はリポジトリ内の正本 README、`dst` はビルド時のコピー先です。静的目次は配信対象コミットの `src` にリンクし、既存の直接リンクには `docs/portal/guides/` 配下の `dst` を引き続き使えます。
 
 **`dst` の命名規則**: 拡張子 (`.md` / `.ja.md`) を除いた basename が `meta.subgroups` から参照される **guide id** になります。guide id はポータル全体で一意にしてください。
 
@@ -113,7 +115,7 @@ auto-discovery で見つかったセクションの配置をコントロール�
    ```
 
 3. その section が `meta.subgroups` を使っているなら、新しい guide id (`controller-<new-package>`) を該当サブグループの `items:` に追加する。書かなければ `Other` に入る。
-4. `make gen-portal-docs && make gen-docs-json` を実行。
+4. `make gen-docs` を実行。
 
 ### 4.2. 新しいセクションを追加する
 
@@ -152,7 +154,7 @@ meta:
 2. `meta.reference_links` に `<name>` を順序付きで追加する。
 3. 必要に応じて `meta.section_titles.<name>` で表示名を上書きする。
 
-HTML 自体は `docs/portal/guides/` には **コピーされない** ― リンクは元の位置を直接指し、新タブで開く。
+HTML 自体は `docs/portal/guides/` には **コピーされない** ― リンクは元の位置を直接指す。
 
 ## 5. ビルドコマンド
 
@@ -160,7 +162,7 @@ HTML 自体は `docs/portal/guides/` には **コピーされない** ― リン
 | --- | --- |
 | `make gen-portal-docs` | manifest エントリの `src` → `dst` を全てコピー。ソース存在チェックと `dst` の出力ディレクトリ外参照チェックも行う。 |
 | `make gen-docs-json` | `manifest.yaml` 読み込み + `docs/` 走査で `docs/portal/docs.json` を書き出す。 |
-| `make gen-docs` | 上記 2 つに加え OpenAPI redocly ビルドを実行する。 |
+| `make gen-docs` | ガイドをコピーし、`docs.json` と静的目次を順に生成する。 |
 
 `*-ci` 系 (`make gen-portal-docs-ci`, `make gen-docs-json-ci`) は Docker ツールランナーを介さず Node スクリプトを直接実行する。CI 向け。
 
@@ -175,7 +177,7 @@ python3 -m http.server 8082 -d docs
 open http://localhost:8082/portal/
 ```
 
-ポータルは CDN 経由でロードされる React SPA。ビルドステップは無い。`main.jsx` / `styles.css` を編集してページをリロードすればイテレーションできる。
+`scripts/portal/gen-static-index.ts` が `docs.json` から静的目次を生成します。プレビューの更新には `make gen-portal-build` を実行します。`docs/portal/index.html` は Git の追跡対象外で、`deploy-docs.yaml` が Pages へのアップロード前に再生成します。
 
 ## 7. アンチパターン
 
@@ -188,14 +190,14 @@ open http://localhost:8082/portal/
 
 | 関心事 | 出所 |
 | --- | --- |
-| どんなページが存在するか (グループタイトルと順序) | `manifest.yaml` → `meta.groups` |
-| 各ページにどの section が乗るか (順序付き) | `manifest.yaml` → `meta.groups[].sections` |
+| どのグループを掲載するか (グループタイトルと順序) | `manifest.yaml` → `meta.groups` |
+| 各グループにどの section が乗るか (順序付き) | `manifest.yaml` → `meta.groups[].sections` |
 | section 内の役割サブグループ | `manifest.yaml` → `meta.subgroups` |
 | section 見出しの上書き | `manifest.yaml` → `meta.section_titles` |
-| サイドバー Reference クイックリンク | `manifest.yaml` → `meta.reference_links` |
+| 参考資料欄のリンク | `manifest.yaml` → `meta.reference_links` |
 | `guides/` に何をコピーするか | `manifest.yaml` の flat エントリ |
 | `docs/<dir>/` / `docs/*.md` のファイル列挙 | `scripts/portal/gen-docs-json.ts` (FS スキャン) |
-| ファイル名 → カード見出し (`autoTitle`) | `scripts/portal/gen-docs-json.ts` (決定的) |
+| ファイル名 → リンクの表示名 (`autoTitle`) | `scripts/portal/gen-docs-json.ts` (決定的) |
 | EN/JA の並び順 / slug 化 | `scripts/portal/gen-docs-json.ts` (決定的) |
 
 変更が表の上半分に触れるなら **manifest 側**、下半分に触れるなら **スクリプト側** で対応する。この責務分担により、manifest は一目で読み切れる規模に保ちつつ、README が増えても自動で追従するビルドを維持できる。

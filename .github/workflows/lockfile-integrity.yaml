@@ -5,9 +5,6 @@ name: Lockfile Integrity
 # The version and the integrity hash can look untouched while the tarball comes from
 # somewhere else entirely.
 #
-# Both packages in the repository resolve with pnpm — `scripts/`
-# and `docs-viewer/`, each with its own lockfile — so one check covers them.
-#
 # This is a different question from the vulnerability scanners. OSV and Trivy ask
 # "is this package known-bad"; a poisoned lockfile names a package that is not
 # known-bad at all, because the malicious artifact was never published to the
@@ -35,7 +32,6 @@ on:
     paths:
       - '.github/workflows/lockfile-integrity.yaml'
       - 'scripts/pnpm-lock.yaml'
-      - 'docs-viewer/pnpm-lock.yaml'
   pull_request:
   workflow_dispatch:
 
@@ -98,7 +94,6 @@ jobs:
             relevant:
               - '.github/workflows/lockfile-integrity.yaml'
               - 'scripts/pnpm-lock.yaml'
-              - 'docs-viewer/pnpm-lock.yaml'
 
   lockfile-lint:
     needs: changes
@@ -153,19 +148,18 @@ jobs:
           : > lockfile-lint.log
           status=success
 
-          for lockfile in scripts/pnpm-lock.yaml docs-viewer/pnpm-lock.yaml; do
-            echo "### ${lockfile}" >> lockfile-lint.log
+          lockfile=scripts/pnpm-lock.yaml
+          echo "### ${lockfile}" >> lockfile-lint.log
 
-            if exotic=$(grep -n 'resolution: {' "${lockfile}" | grep -v 'resolution: {integrity:'); then
-              echo "non-registry resolutions found:" >> lockfile-lint.log
-              echo "${exotic}" >> lockfile-lint.log
-              status=failure
-            else
-              total=$(grep -c 'resolution: {integrity:' "${lockfile}")
-              echo "ok (${total} registry resolutions, no other resolution form)" >> lockfile-lint.log
-            fi
-            echo >> lockfile-lint.log
-          done
+          if exotic=$(grep -n 'resolution: {' "${lockfile}" | grep -v 'resolution: {integrity:'); then
+            echo "non-registry resolutions found:" >> lockfile-lint.log
+            echo "${exotic}" >> lockfile-lint.log
+            status=failure
+          else
+            total=$(grep -c 'resolution: {integrity:' "${lockfile}")
+            echo "ok (${total} registry resolutions, no other resolution form)" >> lockfile-lint.log
+          fi
+          echo >> lockfile-lint.log
 
           echo "status=${status}" >> "$GITHUB_OUTPUT"
         shell: bash

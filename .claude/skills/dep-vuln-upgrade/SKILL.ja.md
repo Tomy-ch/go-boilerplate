@@ -6,7 +6,7 @@
 
 このスキルは **セキュリティ勧告リスト** を受け取り、名指しされた脆弱な依存だけを修正版へパッチする。本リポジトリの依存解決は 3 通りあり、勧告はそのいずれの package も名指しし得る:
 
-- **pnpm** — `scripts/pnpm-lock.yaml`・`docs-viewer/pnpm-lock.yaml` に記録された依存。各パッケージが自前の `pnpm-workspace.yaml` を持ち、そこに cooldown ポリシーと `overrides` の両方が載る。
+- **pnpm** — `scripts/pnpm-lock.yaml` に記録された依存。対象となる pnpm パッケージはこれだけである。`scripts/pnpm-workspace.yaml` が cooldown ポリシー・`overrides`・`minimumReleaseAgeExclude` 一覧を持つ。
 - **Go** — `go.mod` / `go.sum` のモジュール。**間接（indirect）** 依存を含む。
 - **PyPI** — `python/*.in` が宣言し、`python/*.txt` が sha256 付きで解決を固定している CLI ツール。所在の特定はここの範囲だが、**引き上げは範囲外** — 2 つの宣言先を持つのは `/tools-upgrade`。後述の *PyPI の勧告はたいていこのスキルのものではない* を見ること。
 
@@ -15,7 +15,7 @@ lockfile を再生成する）が、推移的な pin で分かれる。pnpm は 
 `pnpm-workspace.yaml` に置き、その `parent>child` セレクタはその直接の辺しか制約しない（npm の入れ子
 override はサブツリー全体に効く）。よって scoped な npm override をそのまま移すことはできない。本リポジトリの
 pnpm パッケージはセレクタを親の名指しではなく **解決結果の版域**（`"fast-uri@<3.1.5": ">=3.1.5 <4"` =
-「解決がこの版域に落ちたら引き上げる」）として書いている。対象の `pnpm-workspace.yaml` にある既存エントリに
+「解決がこの版域に落ちたら引き上げる」）として書いている。`scripts/pnpm-workspace.yaml` にある既存エントリに
 倣うこと。推移的な pnpm pin がその形で素直に書けないときは、セレクタを発明せず保守者に委ねる。
 
 このスキルは意図的に **対象を絞る**: 勧告で名指しされた package のみを変更し、「すべてを最新へ」の一括更新はしない。そうすることでセキュリティパッチをレビュー可能に保ち、無関係な変更と切り離す。一括更新には `/tools-upgrade`（mise ツール）や `make tidy-lib`（Go モジュール）を使うこと。
@@ -69,7 +69,7 @@ osv-scanner scan --lockfile <path> --format json \
   | jq -r '.results[].packages[] | .package as $p | .vulnerabilities[]
            | "\($p.name) \($p.version) \(.id) \(.database_specific.severity // "-")"' | sort -u
 # pnpm — the fixed-version floor osv-scanner omits
-pnpm audit --dir <dir> --json \
+pnpm audit --dir scripts --json \
   | jq -r '.advisories[] | "\(.severity) \(.module_name) \(.findings[0].version) \(.patched_versions) \(.github_advisory_id)"'
 # Go — whether the vulnerable symbol is actually reached
 govulncheck ./...
@@ -85,12 +85,12 @@ govulncheck ./...
 
 ## First Step: 勧告のパースと caution しきい値の解決
 
-勧告リストをパースし、supply-chain caution しきい値 `<MIN_AGE_DAYS>` を解決する — **スキルとツールチェーンを一致させるため、その lockfile に対してリポジトリが既に宣言している cooldown を優先** し、ディスク上に権威ある値が何も無いときだけユーザーに尋ねる。しきい値は全体で 1 つではなく lockfile ごとに決まる。現状はどちらも 7 日だが、npm と pnpm のパッケージは別々のファイルに支配されている。
+勧告リストをパースし、supply-chain caution しきい値 `<MIN_AGE_DAYS>` を解決する — **スキルとツールチェーンを一致させるため、その lockfile に対してリポジトリが既に宣言している cooldown を優先** し、ディスク上に権威ある値が何も無いときだけユーザーに尋ねる。しきい値は全体で 1 つではなく lockfile ごとに決まる。pnpm の lockfile は `scripts/pnpm-workspace.yaml` が支配し、Go モジュールや PyPI の lockfile は別の場所が支配する。現状はどちらも 7 日であっても同じである。
 
 手順:
 
 1. スキル引数または直近のユーザーメッセージから勧告リストをパースする。各エントリから **package 名** / **現行 version**（あれば）/ **修正版候補**（major 系列ごとに複数あり得る）/ **CVE・GHSA id** / **深刻度** を取り出す。リストは自由形式でよい — よくある形（`- [HIGH] lodash 4.17.23 → 4.18.0 (CVE-...)`、`npm audit` ブロック、Trivy 行）を許容する。エコシステムや所在が曖昧なエントリは Step 1 で解決する（ここで推測しない）。
-2. リポジトリの cooldown を検出する: 各 `pnpm-lock.yaml` と同階層の `pnpm-workspace.yaml` から `minimumReleaseAge`（**分指定**。`10080` = 7 日なので 1440 で割る）と `minimumReleaseAgeStrict`、既存の `minimumReleaseAgeExclude` 一覧を読む。その値をそのパッケージの `<MIN_AGE_DAYS>` として採用する。例外一覧は無関係に見えても必ず読むこと — 候補版を既に覆うエントリがあるなら、窓は意図的に開けられており disposition は `blocked` ではない。
+2. リポジトリの cooldown を検出する: `scripts/pnpm-workspace.yaml` から `minimumReleaseAge`（**分指定**。`10080` = 7 日なので 1440 で割る）と `minimumReleaseAgeStrict`、既存の `minimumReleaseAgeExclude` 一覧を読む。その値を pnpm エントリの `<MIN_AGE_DAYS>` として採用する。例外一覧は無関係に見えても必ず読むこと — 候補版を既に覆うエントリがあるなら、窓は意図的に開けられており disposition は `blocked` ではない。
 3. ある変更にどの cooldown も効かない場合（Go モジュール、またはどちらの設定も無い lockfile）は、引数で値が渡されない限り `7` を既定 `<MIN_AGE_DAYS>` とする。しきい値の確認で `AskUserQuestion` を呼ぶのは真に曖昧なとき（支配ファイル同士が食い違う、またはユーザーが override を求めた）だけ。単一の宣言値や `7` 既定は質問不要 — 使った値とその出所を明記して進める。
 
 しきい値はエコシステムにより 2 つの異なる役割を持つ:
@@ -106,9 +106,9 @@ govulncheck ./...
 
 このスキル実行中に変更可:
 
-- `**/package.json` — 承認済み package の `dependencies` version の追加/調整に限る。
-- `**/pnpm-lock.yaml` — 承認済み変更に対する当該 package ディレクトリでの `pnpm install --lockfile-only` の決定的出力。
-- `**/pnpm-workspace.yaml` — `overrides` と `minimumReleaseAgeExclude` キー **のみ**。例外エントリは **Step 5 でユーザーがその版を承認した後にのみ** 書く。`minimumReleaseAge` / `minimumReleaseAgeStrict` / `minimumReleaseAgeIgnoreMissingTime` / `trustPolicy*` / `allowBuilds` / `blockExoticSubdeps` / `engineStrict` には決して触れない — それらはパッチではなくポリシーそのもの。
+- `scripts/package.json` — 承認済み package の `dependencies` version の追加/調整に限る。
+- `scripts/pnpm-lock.yaml` — 承認済み変更に対する `scripts/` での `pnpm install --lockfile-only` の決定的出力。
+- `scripts/pnpm-workspace.yaml` — `overrides` と `minimumReleaseAgeExclude` キー **のみ**。例外エントリは **Step 5 でユーザーがその版を承認した後にのみ** 書く。`minimumReleaseAge` / `minimumReleaseAgeStrict` / `minimumReleaseAgeIgnoreMissingTime` / `trustPolicy*` / `allowBuilds` / `blockExoticSubdeps` / `engineStrict` には決して触れない — それらはパッチではなくポリシーそのもの。
 - `go.mod` / `go.sum` — 承認済み Go モジュールに対する `go get <module>@<version>` + `go mod tidy` の出力。
 - `vendor/**` — `go mod vendor` の機械的出力として **のみ**、かつ **リポジトリが vendoring するとき（`vendor/modules.txt` が存在）のみ**。`go.mod` バンプは `vendor/modules.txt` を不整合のまま残し、ビルドが `inconsistent vendoring` で落ちる。よって再 vendoring は好みの編集ではなく必須の downstream 手順。vendored ファイルは手編集しない。
 - これら依存が駆動する再生成物 — Step 7 の drift チェックで動いた場合 **のみ**（例: `make gen-bundle-oapi` 経由の `openapi/openapi.gen.yaml`）。リポジトリの `make` ターゲットで再生成する。生成物を手編集しない。
@@ -127,13 +127,12 @@ govulncheck ./...
 勧告エントリごとに、package が実際にどこに存在するかを見つけて分類する。推測せず、ツリーに対して検証する。
 
 ```sh
-# そもそもどの lockfile が存在するか — エコシステムを決めるのは package 名ではなくこれ
-find . -name pnpm-lock.yaml -not -path '*/node_modules/*'
+# エコシステムを決めるのは package 名ではなく、それを保持する lockfile
 
 # pnpm: 存在 + インストール済み version。冒頭付近の `importers:` ブロックが specifier 付きで
 # 直接依存を列挙する。`snapshots:` / `packages:` 配下に裸で並ぶ `<pkg>@<ver>:` は推移的。
-grep -n "^  <pkg>@" <dir>/pnpm-lock.yaml            # 解決された version
-grep -n "\"<pkg>\"" <dir>/package.json              # 宣言があれば直接
+grep -n "^  <pkg>@" scripts/pnpm-lock.yaml          # 解決された version
+grep -n "\"<pkg>\"" scripts/package.json            # 宣言があれば直接
 
 # PyPI: 宣言は .in、推移依存まで含めた解決結果は .txt
 grep -n '<pkg>' python/*.in                          # 宣言あり → ツール。/tools-upgrade の管轄
@@ -148,11 +147,11 @@ grep -n '<module-path>' go.mod
 | 項目 | 方法 |
 | --- | --- |
 | ecosystem | `pnpm` / `pypi` / `go` |
-| location | `pnpm-lock.yaml` のディレクトリ、`python/<tool>.in` + `.txt`、または `go.mod` |
+| location | `scripts/pnpm-lock.yaml`、`python/<tool>.in` + `.txt`、または `go.mod` |
 | installed version | lockfile / `go.mod` から |
-| direct / transitive | その `package.json` の `dependencies`/`devDependencies` に宣言がある（pnpm）／`// indirect` が無い（go）→ direct、そうでなければ transitive/indirect |
+| direct / transitive | `scripts/package.json` の `dependencies`/`devDependencies` に宣言がある（pnpm）／`// indirect` が無い（go）→ direct、そうでなければ transitive/indirect |
 
-1 つの package が **複数の lockfile** に載ることがある（本リポジトリでは `mermaid` / `zod` / `js-yaml` が該当）。所在ごとに 1 エントリを記録すること — それぞれ独立に動き、それぞれ自分の cooldown を持つ。
+1 つの package が **複数の lockfile** に載ることがある（pnpm の lockfile と `python/*.txt`、あるいは同名の pnpm と Go の面など）。所在ごとに 1 エントリを記録すること — それぞれ独立に動き、それぞれ自分の cooldown を持つ。
 
 いずれの lockfile / `go.mod` にも見つからない package は **not-present**（既に除去済み、または本リポジトリに無い lockfile）として報告しスキップする — 所在を捏造しない。
 
@@ -206,20 +205,20 @@ disposition が `too-new` または `blocked` になった全エントリにつ�
 依存脆弱性パッチ監査（min_age_days = 7, pnpm-workspace.yaml 由来）
 
 ✅ 適用（同一 major の最小修正版 / caution 通過 → 確認なしで適用）:
-  - lodash 4.17.23 → 4.18.0  [docker/tools, 推移的]  (CVE-2026-4800, CVE-2026-2950 / HIGH)
-  - js-yaml 4.2.0 → 4.3.0     [docker/tools, 直接]    (CVE-2026-59869, CVE-2026-53550 / HIGH)
+  - lodash 4.17.23 → 4.18.0  [scripts, 推移的]  (CVE-2026-4800, CVE-2026-2950 / HIGH)
+  - js-yaml 4.2.0 → 4.3.0     [scripts, 直接]    (CVE-2026-59869, CVE-2026-53550 / HIGH)
 
 ⚠️ major 跨ぎ（breaking の可能性 / 別途確認）:
-  - vite 7.4.2 → 8.0.1  [docs-viewer, 直接]  (GHSA-frvp-7c67-39w9 / MEDIUM)
+  - vite 7.4.2 → 8.0.1  [scripts, vitest 内]  (GHSA-frvp-7c67-39w9 / MEDIUM)
 
 ⚠️ too-new（公開が min_age 未満 / 別途 opt-in）:
-  - fast-uri 3.1.3 → 3.1.4  [docker/tools]  (公開 3 日 / CVE-2026-16221 / HIGH)
+  - fast-uri 3.1.3 → 3.1.4  [scripts]  (公開 3 日 / CVE-2026-16221 / HIGH)
       トリアージ: 1/12 LOW（発行者同一・provenance 一致・差分は URL parser のみ・新規依存なし）
 
 ⛔ deferred（repo の cooldown に阻まれ install 不可）:
-  - brace-expansion 1.1.16  [docker/tools, spectral-core 内]  (公開が cooldown 内 / 2026-07-22 頃に解除)
+  - brace-expansion 1.1.16  [scripts, spectral-core 内]  (公開が cooldown 内 / 2026-07-22 頃に解除)
       トリアージ: 2/12 LOW（ただし cooldown により install 自体が不可。解除には minimumReleaseAgeExclude の記載が要る）
-  - mermaid 11.16.1  [docs-viewer + scripts, 直接]  (公開 3 日 / 2026-08-12 00:09 JST に解除)
+  - mermaid 11.16.1  [scripts, 直接]  (公開 3 日 / 2026-08-12 00:09 JST に解除)
       トリアージ: 0/12 LOW（pnpm は minimumReleaseAgeExclude での版指定例外が選択肢）
 
 ❓ 未検出 / 要手動:
@@ -231,7 +230,7 @@ disposition が `too-new` または `blocked` になった全エントリにつ�
 - **clear かつ非 major → 確認なしで適用。** これは既定パッチであり、1 件ずつ確認するのは、勧告に対しスキルを起動した時点でユーザーが既に暗黙承認している摩擦にすぎない。
 - **major 跨ぎ（インストール済みより上位 major）→ 常に別途報告・確認**。version 自体が `clear` でも同様。major はそれを import するコードを壊し得るので、ユーザーが承知のうえ判断する。Step 7 でより入念に検証。
 - **too-new（cooldown 無しの caution）→ 報告・確認（opt-in）**、既定は未適用。
-- **blocked / deferred → 独断では決して適用しない。** 報告と解除時期を示す。**npm** エントリはそこで終わり。**pnpm** エントリはさらに `minimumReleaseAgeExclude` の選択肢を提示し、待つか・その 1 版だけ窓を開けるかをユーザーが選べるようにする — 提示はするが、前提にはしない。
+- **blocked / deferred → 独断では決して適用しない。** 報告と解除時期を示し、`minimumReleaseAgeExclude` の選択肢を提示して、待つか・その 1 版だけ窓を開けるかをユーザーが選べるようにする — 提示はするが、前提にはしない。
 
 `AskUserQuestion` を呼ぶのは、判断すべき **major 跨ぎ** / **too-new** / **blocked な pnpm** エントリがあるときだけ（それらだけを並べた 1 回の `multiSelect: true`、既定は全て未選択）。フラグ付き選択肢には Step 4 のトリアージ・バンド（`1/12 LOW` / `7/12 HIGH` / `INSUFFICIENT-EVIDENCE`）を説明として付ける。opt-in するか待つかの理由はそのバンドなのだから、上のサマリだけでなくクリックする場所に置くべきである。pnpm の例外の選択肢では、何を買い何を払うかを説明に書く: その版が今 install できるようになる代わりに、誰かがその行を消すまで全チェックアウトがポリシー例外を抱える。eligible が全て `clear` かつ非 major なら、質問せず即適用する。eligible が無ければ書き込みなしで Step 8 へ。
 
@@ -241,21 +240,21 @@ disposition が `too-new` または `blocked` になった全エントリにつ�
 
 ここで追跡されるのは `package.json` + `pnpm-lock.yaml` + `pnpm-workspace.yaml` のみ（`node_modules/` は git-ignore、toolbox イメージで再構築）なので、`--lockfile-only` で **lockfile だけ** を更新する。レジストリから解決し、ツリーを実体化せずに lockfile を書き換える。
 
-**pnpm — 直接依存**: `<dir>/package.json` の宣言版をバンプし、lockfile だけ再生成する。本リポジトリの pnpm パッケージはレンジではなく **exact 版**で pin しているので、その形を保つこと。
+**pnpm — 直接依存**: `scripts/package.json` の宣言版をバンプし、lockfile だけ再生成する。本リポジトリの pnpm パッケージはレンジではなく **exact 版**で pin しているので、その形を保つこと。
 
 ```sh
-# <dir>/package.json を編集: "<pkg>": "<new-version>"
-cd <dir>
+# scripts/package.json を編集: "<pkg>": "<new-version>"
+cd scripts
 pnpm install --lockfile-only
 ```
 
 `--lockfile-only` は `node_modules/` を実体化せずに解決して `pnpm-lock.yaml` を書き直す。差分を読み戻し、意図した package だけが動いたことを確認する — pnpm の lockfile バンプは通常数行で、差分が広ければ他の何かが再解決されている。
 
-**pnpm — 推移的依存**: `<dir>/pnpm-workspace.yaml`（`package.json` ではない）に `overrides` エントリを追加し、本ファイル冒頭の注意に従って解決版域として書いてから `pnpm install --lockfile-only`。同一 major フロアの原則と暫定債務の原則は上で述べたままに適用する。
+**pnpm — 推移的依存**: `scripts/pnpm-workspace.yaml`（`package.json` ではない）に `overrides` エントリを追加し、本ファイル冒頭の注意に従って解決版域として書いてから `pnpm install --lockfile-only`。同一 major フロアの原則と暫定債務の原則は上で述べたままに適用する。
 
 override の上に置くコメントには、**その override の現在の下限が直す advisory だけ**と、その package を引く親を書く。既にある override の下限を advisory が引き上げるときは、コメントに書き足さず書き換える。新しい下限より下で直った advisory はすべて新しい下限が覆うので、それを名指す行が残っていると、pin が今そこにある理由ではなく経緯を記録することになり、読み手は pin を外せるかを判断するためにその経緯をかき分けることになる。除外（exclusion）のコメントも同じで、その 1 版が買う advisory だけを書く。
 
-**pnpm — cooldown が阻む版を、Step 5 でユーザーが例外を承認した後に入れる場合**: そのパッケージの `pnpm-workspace.yaml` の `minimumReleaseAgeExclude` へ、既存エントリと同じ形式で追加する。
+**pnpm — cooldown が阻む版を、Step 5 でユーザーが例外を承認した後に入れる場合**: `scripts/pnpm-workspace.yaml` の `minimumReleaseAgeExclude` へ、既存エントリと同じ形式で追加する。
 
 ```yaml
 minimumReleaseAgeExclude:
@@ -269,7 +268,7 @@ minimumReleaseAgeExclude:
 - **対象 advisory**。読み手が事案を再導出せずに判断できるようにする。
 - **どこで動くか**（ブラウザバンドル / tool-runner のビルド時 / サービス実行時）。それが、この例外で受け入れている暴露面だから。
 
-その版を取り込む **すべての** パッケージに同じエントリを入れること — 例外は `pnpm-workspace.yaml` 単位なので、片方だけ入れるともう片方の install が落ちたままになる。install を通すために `minimumReleaseAge` や `minimumReleaseAgeStrict` を編集しない。それはポリシーであり、下げると全依存の窓が一斉に、しかも黙って開く。
+install を通すために `minimumReleaseAge` や `minimumReleaseAgeStrict` を編集しない。それはポリシーであり、下げると全依存の窓が一斉に、しかも黙って開く。
 
 **Go モジュール**（直接 / 間接）:
 
@@ -285,23 +284,24 @@ go mod vendor        # リポジトリが vendoring するとき（vendor/module
 
 実際に変わったものに合わせてチェックを走らせる — 依存パッチが一次ソースに触れることは稀なので、常にフルスイートを回すのではなく、動いたエコシステムに検証をスコープする。各々を OK / FAIL で報告し、失敗しても自動ロールバックしない — ユーザーが判断する。
 
-Go 変更は最低限ビルド + vuln スキャンが clean であること（`go build ./...` + `govulncheck ./...`）。Go 変更がフルスイートに値するほど広ければ `make go-lint` / `make go-test` を回す。**pnpm パッケージの major バンプ** はより入念に検証する — その package 自身の `typecheck` + テスト（例 `docs-viewer/` で `pnpm typecheck` + `pnpm test`）を回す。major は呼び出す API を変え得るため。
-
-pnpm 変更 — 意図は同じで、変更した各 package ディレクトリで `pnpm audit`。加えて npm には不要な手順が 1 つある:
-
-```sh
-cd <dir> && pnpm install --frozen-lockfile   # lockfile がなおポリシーを満たすことの証明
-cd <dir> && pnpm audit                       # パッチ対象 CVE が出なくなること
-```
-
-ここでの実質的なゲートは frozen install のほうである。pnpm は再生時にも lockfile 全体をポリシーで再検証するので、これが「CI と他の全チェックアウトで install できる」ことの証明になる — `--lockfile-only` だけでは示せない。`ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION` で落ちたら、覆われていない窓内エントリがある。そのパッケージに例外が無いか、2 つのうち片方にしか入れていないかのどちらか。
-
-`pnpm audit` が返す情報は薄い。真の fix floor や勧告ごとの影響版域が要るときは、要約から推測せず勧告データベースを直接引く（`gh api "/advisories?ecosystem=npm&affects=<pkg>"`）。
+Go 変更は最低限ビルド + vuln スキャンが clean であること（`go build ./...` + `govulncheck ./...`）。Go 変更がフルスイートに値するほど広ければ `make go-lint` / `make go-test` を回す。**pnpm パッケージの major バンプ** はより入念に検証する — `scripts/` で `pnpm typecheck` + `pnpm test` を回す。major は呼び出す API を変え得るため。
 
 勧告データベースが **真の fix floor** の source of truth であり、ユーザーのリストと食い違い得る。黙って解決せず提示すべき 2 ケース:
 
 - **勧告が挙げた版より高い fix floor。** その package が *別の* 勧告を抱え、初修正版がユーザーの貼った版より高いことがある（例: リストは「2.0.5 で修正」だが、`2.0.0 - 2.0.9` に影響し `2.0.10` でのみ修正される別の moderate 勧告が残っている）。その高い版が `too-new` なら黙って飛びつかない — 衝突と、そもそも脆弱経路が到達可能か（例: WS ハンドラ未登録のサーバに対する WebSocket 限定の DoS は非該当の可能性が高い）を提示し、too-new な完全修正への opt-in か部分修正の受容かをユーザーに委ねる。
 - **deferred/スキップした package に残る勧告** — 想定内。失敗ではなく、理由（cooldown で deferred / ユーザーがスキップ）付きで未解消と報告する。
+
+pnpm 変更は `scripts/` で:
+
+```sh
+cd scripts
+pnpm install --frozen-lockfile   # lockfile がなおポリシーを満たすことの証明
+pnpm audit                       # パッチ対象 CVE が出なくなること
+```
+
+ここでの実質的なゲートは frozen install のほうである。pnpm は再生時にも lockfile 全体をポリシーで再検証するので、これが「CI と他の全チェックアウトで install できる」ことの証明になる — `--lockfile-only` だけでは示せない。`ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION` で落ちたら、覆われていない窓内エントリがある。その正確な版の例外が `scripts/pnpm-workspace.yaml` に無い。
+
+`pnpm audit` が返す情報は薄い。真の fix floor や勧告ごとの影響版域が要るときは、要約から推測せず勧告データベースを直接引く（`gh api "/advisories?ecosystem=npm&affects=<pkg>"`）。
 
 Go 変更:
 
@@ -311,7 +311,7 @@ govulncheck ./...                # 利用可能なら。GHSA が解消するこ�
 
 生成物 drift — これら依存はコード生成器を駆動するため、バンプで生成出力が動き得る。変更した lockfile が生成器を養う package のものなら、その生成器を走らせて drift を確認する（CI と同じチェック）:
 
-- `docker/tools/**` 依存（toolbox イメージ: redocly / orval / sqlc 周辺ツール）→ 依存が変わったツールがそれらであるときに限り、そのイメージが生成する成果物（`make gen-*-oapi`、`make gen-query` 等）を再生成し drift を確認。
+- 生成器を駆動する `scripts/` の依存（例 `orval`）→ 依存が変わったツールがそれであるときに限り、その生成器が作る成果物を既存の `make` ターゲットで再生成し drift を確認。
 
 再生成で変更が出たら含める — 生成出力を黙って変えるセキュリティバンプが、CI の drift チェックを落とす状態でツリーを残してはならない。
 
@@ -334,7 +334,7 @@ make tool-runners-build
 - cooldown が捕捉した各エントリについて、そのトリアージ・バンドとそれを決めた軸。採用か待機かの判断が証拠に基づいたことを記録に残すため。答えられなかった軸があればそれも挙げる。
 - ユーザーが別手段で対処すべき `not-present` / `needs-manual` エントリ。
 - lockfile モードでは: 触った lockfile ごとに、未解決のまま残った指摘（修正版が無い、または修正が cooldown で止まっているものはその解除日）。スキャナのコメントの隣に置けるよう、PR の説明へそのまま入る形で書く。
-- 検証結果（`make go-lint` / `make go-test` / `npm audit` / `pnpm audit` / frozen install / `govulncheck` / drift チェック）。
+- 検証結果（`make go-lint` / `make go-test` / `pnpm audit` / frozen install / `govulncheck` / drift チェック）。
 - 再生成物（あれば）と、tool-runner イメージを再ビルドしたかどうか。
 
 commit / stage / push はしない。ユーザーがツリーをレビューし `/commit` を手動実行する。コミットを求められた場合、セキュリティパッチは `docker/**` + `go.mod` + 再生成物にまたがることが多い旨を伝え、CVE を説明する明確な `Build:` / `Fix:` コミットにまとめる。
@@ -350,7 +350,7 @@ commit / stage / push はしない。ユーザーがツリーをレビューし 
 - **override は暫定的な負債 — フロアで書き、後で回収する。** `overrides` エントリは手動の sticky な pin で、リゾルバは失効も通知もしないため、推移的依存への静かなキャップとして腐っていく。健全に保つ 2 つの規則: (1) exact version ではなく **同一 major のフロア**（`">=<fixed> <<next-major>"`）で書き、依存を凍結せずに修正を *最低ライン* として強制する — exact pin は range 内のより新しい版が既知の壊れで留めざるを得ないときだけに取っておく。(2) すべての override を **暫定** として扱う — **親** が修正版を native に引き込む release を出したら回収する: 親をバンプし、不要になった override を削除し、`pnpm install --lockfile-only`、そして `pnpm audit` を再実行して pin 無しでも修正が保たれることを確認する。腐った exact override は、pin した版自体が指摘されると脆弱性を再導入すらしうる。
 - **複数 CVE の package。** 1 つの package が複数勧告行に出ることがある（例 `lodash` が 2 つの CVE 下）— すべてを満たす 1 回のバンプに dedup し、解消する全 CVE を挙げる。
 - **lockfile のみ。** `node_modules/` は追跡されない。`pnpm install --lockfile-only` はフルインストールなしでマニフェストと lockfile を更新する。バンプは解決器に lockfile 内の兄弟コピーを再配置させ得る — diff は確認するが、同一 package の `4.17.x → 4.18.x` 的な dedup churn の増加は想定内で無害。
-- **同じ package が複数の lockfile に載ることがある。** 勧告が届くすべての所在にパッチを当て、理由が無い限り版を揃える。2 つの pnpm パッケージは意図的に設定を揃えているので、片方だけ直すのは慎重さではなく drift である。
+- **同じ package が複数の lockfile に載ることがある。** 勧告が届くすべての所在にパッチを当て、理由が無い限り版を揃える。
 - **冪等性。** 適用成功後の再実行は、package が既に修正版であること（audit / `govulncheck` clean）を示し、書き込みをしない。
 - スキルは決して自動 push しない。ユーザーがレビューし、手動でコミット・push する。
 
@@ -367,10 +367,10 @@ commit / stage / push はしない。ユーザーがツリーをレビューし 
 - [ ] `too-new` / `blocked` の全エントリを `/supply-chain-triage` でトリアージした（baseline = lockfile の現行版）。バンドをサマリと `AskUserQuestion` の選択肢説明へ引き継いだ
 - [ ] 日本語サマリを表示し、**clear 非 major は確認なしで適用**、`AskUserQuestion` は major-bump / too-new / pnpm 例外のみに使用、blocked を独断で適用していない
 - [ ] pnpm 直接は `package.json` の exact 版 + `pnpm install --lockfile-only`、推移的は `pnpm-workspace.yaml` の解決版域 `overrides`、lockfile は手編集しない
-- [ ] 承認された `minimumReleaseAgeExclude` は `pkg@version` 形式で削除日 + advisory + 動作箇所を添えて書き、影響する **すべての** パッケージに入れ、窓の設定自体には触れていない
+- [ ] 承認された `minimumReleaseAgeExclude` は `pkg@version` 形式で削除日 + advisory + 動作箇所を添えて `scripts/pnpm-workspace.yaml` に書き、窓の設定自体には触れていない
 - [ ] 追加した override を報告で暫定と明示した（親が修正版を native に出したら回収 — 親バンプ・override 削除・再 audit）
 - [ ] Go は 1 回にまとめた `go get module@ver ...` + `go mod tidy`、vendoring するなら `go mod vendor`
-- [ ] pnpm 変更に `pnpm install --frozen-lockfile` + `pnpm audit`、Go 変更に `govulncheck` + build、スコープに応じ `make go-lint` / `make go-test`（major バンプはより入念に — typecheck / package テスト）
+- [ ] pnpm 変更に `pnpm install --frozen-lockfile` + `pnpm audit`、Go 変更に `govulncheck` + build、スコープに応じ `make go-lint` / `make go-test`（major バンプはより入念に — `scripts/` で `pnpm typecheck` / `pnpm test`）
 - [ ] 生成器を養う依存には drift を確認し再生成物を含めた。`scripts/` の pnpm 変更後、コンテナ経由のゲートが通ったと報告する前に `make tool-runners-build` を実行した
 - [ ] 最終日本語報告: 適用したセット、major/too-new/例外の判断と削除日、deferred/スキップ項目、検証結果
 - [ ] `SKILL.md` 更新後に `SKILL.ja.md` を再同期した

@@ -19,9 +19,6 @@ paths-ignore:
   # SchemaSpy output: generated DB documentation that bundles third-party JS
   # (jQuery, DataTables, AdminLTE, ...) it does not own.
   - docs/db-schema
-  # Bundled output of the docs-viewer Vite app; the TypeScript sources under
-  # docs-viewer/src are analyzed instead.
-  - docs/portal/dist
   # Generated documentation output: godoc HTML, the Redoc-bundled OpenAPI pages and
   # the coverage report. None of it is editable, so a finding there is not actionable.
   - docs/godoc

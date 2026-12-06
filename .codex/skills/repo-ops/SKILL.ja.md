@@ -208,13 +208,11 @@ CI の失敗を再現するときは必ず full 設定を使う。
 
 ## 9. `commitlint: not found` / `orval: not found` / `ERR_PNPM_VERIFY_DEPS_BEFORE_RUN` / ツールが古い
 
-ツールランナーのイメージは **`docker/tools/Dockerfile` と `mise.toml`、および node ランナーが in-tree で install する全パッケージ（`scripts/` と `docs-viewer/`）の `package.json` + `pnpm-lock.yaml` + `pnpm-workspace.yaml` の 3 点セットのビルド成果物**。ツールはホストではなくランナー内で解決される（コード生成と同じ再現性ルール。`docs/rules.md` 参照）。いずれかを変更した後、あるいはイメージがそれらより古いクローンでは、ランナーにツールが無い / 版が古い / そもそも何も実行できない状態になる。
-
-対象が複数パッケージにまたがる点は意外に映る。`docs-viewer/` だけに閉じた変更でも、両方とも単一の node ランナーへ install されるため、`scripts/` 側のゲートが走るイメージが古くなる。
+ツールランナーのイメージは **`docker/tools/Dockerfile` と `mise.toml`、および `scripts/` 配下の `package.json` + `pnpm-lock.yaml` + `pnpm-workspace.yaml` の 3 点セットのビルド成果物**。`node_tool_runner` が in-tree で install するのは `scripts/` のみ。ツールはホストではなくランナー内で解決される（コード生成と同じ再現性ルール。`docs/rules.md` 参照）。いずれかを変更した後、あるいはイメージがそれらより古いクローンでは、ランナーにツールが無い / 版が古い / そもそも何も実行できない状態になる。
 
 最後の症状は、変更との関係が見えにくい。`scripts/pnpm-workspace.yaml` は `verifyDepsBeforeRun: error` を設定しているため、その設定がイメージ内の `scripts/node_modules` を入れたときの設定と食い違うと、ランナー内の `pnpm run` はすべて `[ERR_PNPM_VERIFY_DEPS_BEFORE_RUN] The value of the <setting> setting has changed` で落ちる。倒れるのは変更と無関係に見えるゲート（`make md-lint` / `make actions-lint` / `make oapi-lint`）で、一方ホスト側の `-ci` ターゲットは緑のままである（ファイル変更時にホストのツリーは入れ直されているため）。`minimumReleaseAgeExclude` や `overrides` のエントリを 1 行足すだけで発火する。したがって**ホストで緑であることは、コンテナ側のゲートが通る証拠にならない**。先に再ビルドし、そのうえで報告するつもりのゲートを回し直すこと。
 
-古いイメージは、**触ってすらいないパッケージの依存が見つからない、という形でコンテナ側のゲートを落とす**形でも現れる。1:1 テストゲート（`scripts/one-to-one.gate.test.ts`）は両パッケージを型検査するため、`docs-viewer/` が現在の manifest を得る前にビルドされたイメージは、`docs-viewer/src/**` に対して TS2307 `Cannot find module` を並べて返す。リポジトリが依存の宣言を忘れているように読めるが、探す木が違う。
+1:1 テストゲート（`scripts/one-to-one.gate.test.ts`）の検査対象は `scripts/` のみ。依存が見つからない場合は、イメージが現在の `scripts/` のマニフェストより古くないか確認する。
 
 **見分けの決め手は、`make` では落ちるのに同じコマンドを素の `docker compose run` で叩くと通ること。** `.makefiles/docker/compose.mk` は `COMPOSE_PROJECT_NAME` を共有インフラのプロジェクトとして export する（§1）ので、`make` は必ず `gobp-shared` のイメージに当たる。一方、素の呼び出しはディレクトリ名からプロジェクトを決めるため、別の——多くは新しい——イメージに当たる。この非対称は、コードについての証拠ではなくイメージの新旧差として読むこと。
 

@@ -1,16 +1,10 @@
 name: ESLint Scan
 
-# ESLint with eslint-plugin-security over the three TypeScript workspaces. What it adds
+# ESLint with eslint-plugin-security over the scripts workspace. What it adds
 # over CodeQL's javascript-typescript leg and Opengrep's p/typescript rules is
 # ecosystem-specific knowledge those two do not encode: a RegExp built from a
 # non-literal, a comparison that leaks timing, `child_process` reached from application
 # code, a Buffer constructed without assertions.
-#
-# One workflow with a leg per workspace rather than three workflows, mirroring
-# code-ql.yaml. The three trees resolve independently — docs-viewer and scripts each own
-# a pnpm-workspace.yaml and its own lockfile — so a shared install is not
-# available, but a shared verdict is not wanted either: `fail-fast: false` keeps one
-# leg's failure from cancelling the others and leaving their categories stale.
 #
 # **Report-only, and every rule in the preset is a warning.** The baseline was left
 # untriaged at adoption so that suppressing a rule would be a decision taken against
@@ -20,8 +14,7 @@ name: ESLint Scan
 # index is computed, whether a `RegExp` is built from a variable, and how deeply a
 # regex nests its quantifiers. scripts/ is repository tooling that reads the repository,
 # so it trips all four by construction. They are off in scripts/eslint.config.js, where
-# the reasoning and the counts sit; the rest of the preset still runs, and docs-viewer
-# runs the preset whole because none of the four fires there.
+# the reasoning and the counts sit; the rest of the preset still runs.
 #
 # The one question of the four that has a real answer here — does a regex actually
 # backtrack — is Sonar's S8786, which analyzes the pattern instead of counting its
@@ -37,7 +30,7 @@ name: ESLint Scan
 #
 # ESLint ships no SARIF formatter and @microsoft/eslint-formatter-sarif is not usable
 # here: it declares `eslint: ^8.9.0` and `jschardet: latest`, so adopting it would nest
-# an end-of-life ESLint 8 in all three lockfiles and leave one dependency unbounded. The
+# an end-of-life ESLint 8 in the scripts lockfile and leave one dependency unbounded. The
 # JSON report is mapped below instead, as zap-api-scan.yaml already does for ZAP.
 #
 # **This job executes code the pull request controls, which the other scanners do not.** A
@@ -57,12 +50,10 @@ on:
       - production
     paths:
       - '.github/workflows/eslint.yaml'
-      - 'docs-viewer/**'
       - 'scripts/**'
   pull_request:
     paths:
       - '.github/workflows/eslint.yaml'
-      - 'docs-viewer/**'
       - 'scripts/**'
   schedule:
     # A preset update turns unchanged code into a finding, which is what the weekly run
@@ -91,7 +82,6 @@ jobs:
       fail-fast: false
       matrix:
         workspace:
-          - docs-viewer
           - scripts
 
     steps:

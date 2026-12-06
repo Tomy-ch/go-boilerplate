@@ -1,15 +1,12 @@
 name: Deploy Docs
 
-# The viewer's build output (`docs/portal/dist/`) is generated here rather than committed, so
-# `docs-viewer/**` has to trigger a deploy too: a change confined to the viewer produces no diff
-# under `docs/` and would otherwise never reach Pages.
 on:
   push:
     branches:
       - production
     paths:
       - "docs/**"
-      - "docs-viewer/**"
+      - "scripts/portal/**"
       - ".makefiles/docs/gen.mk"
       - ".github/workflows/deploy-docs.yaml"
 
@@ -86,7 +83,7 @@ jobs:
       # The versions are pinned in mise.toml (SSOT) — never duplicated here. Same pair the
       # node_tool_runner image installs, so CI and the container run the same toolchain.
 
-      - name: Build the portal viewer
+      - name: Generate the portal index
         run: make gen-portal-build-ci
 
       - name: Upload Pages artifact
