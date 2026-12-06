@@ -72,6 +72,19 @@ jobs:
             api.npmjs.org
             api.osv.dev
             npm.jsr.io
+            docker.io
+            index.docker.io
+            registry-1.docker.io
+            auth.docker.io
+            *.docker.io
+            production.cloudflare.docker.com
+            production.cloudfront.docker.com
+            mirror.gcr.io
+            ghcr.io
+            pkg-containers.githubusercontent.com
+            dl-cdn.alpinelinux.org
+            deb.debian.org
+            security.debian.org
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -119,3 +132,25 @@ jobs:
       - name: Fail if drifted
         if: always() && steps.egress.outputs.status != 'success'
         run: exit 1
+
+      - name: Probe hosted runner and bridge IPv4
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        run: |
+          set +e
+          ip -4 route
+          ip -4 addr show
+          docker network create egress-probe
+          docker network inspect egress-probe --format '{{json .IPAM.Config}}'
+          docker run -d --name egress-probe --network egress-probe -p 18080:8080 \
+            alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf \
+            sh -c 'mkdir -p /www && echo ok >/www/index.html && busybox httpd -f -p 8080 -h /www'
+          sleep 3
+          curl --noproxy '*' --max-time 5 -fsS http://127.0.0.1:18080/
+          echo "published_port_status=$?"
+          timeout 8 bash -c 'exec 3<>/dev/tcp/1.1.1.1/443'
+          echo "host_direct_ip_status=$?"
+          docker exec egress-probe sh -c 'nc -z -w 5 1.1.1.1 443'
+          echo "bridge_direct_ip_status=$?"
+          docker rm -f egress-probe
+          docker network rm egress-probe
