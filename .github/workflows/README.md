@@ -408,14 +408,13 @@ The step stays **inline in every job**, and that is a constraint rather than a p
 
 **What is not fixed is where the list comes from.** [`.github/egress.toml`](../egress.toml) is the source of truth. `make egress-apply` writes it into the `with:` block of every job's bullfrog step, and `make egress-check` fails when a step has drifted from it, when a job with steps has no bullfrog step first, or when a declaration matches no job — on the pre-commit hook and in `egress-check.yaml`. Destinations are domain names without ports; `*.example.com` matches subdomains only, never the apex.
 
-**A job declares its capability class, not its hosts.** What a job reaches follows from what it *does* — install tooling, build an image, boot a database — and not from the job's own identity: execution descends from `make` into docker into `mise` inside the container, so the endpoints a job needs are not visible in its YAML. Four classes cover it, and a job names the ones that apply:
+**A job declares its capability class, not its hosts.** What a job reaches follows from what it *does* — install tooling, build an image, boot a database — and not from the job's own identity: execution descends from `make` into docker into `mise` inside the container, so the endpoints a job needs are not visible in its YAML. Three classes cover it, and a job names the ones that apply:
 
 | Class | Endpoints | Applies to |
 | --- | --- | --- |
 | `base` | the GitHub API / web / codeload hosts, `objects` / `raw` / `release-assets.githubusercontent.com`, `*.actions.githubusercontent.com`, `*.blob.core.windows.net` | **every job, implicitly** — checkout, action download, artifact upload. It is never written in `classes` |
 | `mise` | mise's own distribution, plus every backend `mise.toml` resolves through: aqua / GitHub releases, the Go toolchain and module proxy, `downloads.sqlc.dev`, the npm registry and `get.pnpm.io`, `astral.sh` and PyPI — and Sigstore, because mise verifies each tool's GitHub artifact attestation through it | any job that installs tooling. A job that only runs `setup-go` names this class too: the module proxy lives here, and a narrower Go-only class would be one more classification to get wrong |
 | `image` | the Docker Hub hosts and both CDNs, `mirror.gcr.io`, `ghcr.io`, `pkg-containers.githubusercontent.com`, and the Alpine / Debian package mirrors. Inherits `mise`, because the image build runs `mise install` inside the container | image build / push, service containers, Trivy's DB and checks bundle, and anything driving docker through `make` |
-| `db` | the PGDG apt repository and the Ubuntu archive mirrors that the Postgres service container installs from | jobs that boot Postgres |
 
 Anything genuinely particular to one job goes in that job's `extra`: a scanner's data source (`semgrep.dev`, `api.osv.dev`, `vuln.go.dev`), a deploy target, `hooks.slack.com` for the notifier, `zaproxy.org` for the DAST job (ZAP resolves its add-on manifest at startup). A host that turns up in a second job's `extra` belongs in a class instead.
 
@@ -478,7 +477,7 @@ Reusable composite actions live under [`.github/actions/`](../actions/):
 |Action|Purpose|
 |---|---|
 |`setup-mise`|Install the pinned mise binary after verifying its digest, then the tools the caller names (see [Mise setup](#mise-setup))|
-|`setup-postgres`|Wait for and initialize the Postgres service container; expose the installed client's bin directory as `bin_dir` for callers that need it, without changing the job-wide PATH|
+|`setup-postgres`|Wait for and initialize the Postgres service container using its own client; expose a `pg_dump` wrapper in `bin_dir` for callers that need it, without changing the job-wide PATH. The ZAP job opts into the runner's existing client.|
 |`upsert-pr-comment`|Marker-based PR comment upsert (detect existing → update / create) with a shared Commit / UpdatedAt footer, used by the result-commenting workflows; `status: success` updates an existing comment but creates none|
 |`notify-detail`|Reduce a scanner's Markdown summary to its finding lines, so a detection notification names what was found without carrying the prose a PR comment is written with|
 |`osv-scan`|Run osv-scanner and classify each finding against the release-gate severity policy, shared by the OSV reporting workflow and the OSV release gate|

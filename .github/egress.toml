@@ -76,17 +76,6 @@ hosts = [
   "security.debian.org",
 ]
 
-[class.db]
-hosts = [
-  "apt.postgresql.org",
-  "www.postgresql.org",
-  "archive.ubuntu.com",
-  "azure.archive.ubuntu.com",
-  "security.ubuntu.com",
-  "esm.ubuntu.com",
-  "motd.ubuntu.com",
-]
-
 [job."actions-lint.yaml:actions-lint"]
 classes = ["mise"]
 
@@ -94,8 +83,8 @@ classes = ["mise"]
 classes = ["image"]
 
 [job."auto-generate-docs.yaml:generate-docs"]
-classes = ["image", "db"]
-sudo = "setup-postgres が sudo apt-get で PostgreSQL のクライアントを入れる。gen-db-schema-ci の docker run がホストのパスをマウントし --network host を使い、tool-runner の docker compose run がリポジトリをマウントする"
+classes = ["image"]
+sudo = "gen-db-schema-ci の docker run がホストのパスをマウントし --network host を使い、tool-runner の docker compose run がリポジトリをマウントする。生成後に sudo chown で所有者を戻す"
 
 [job."auto-generate-docs.yaml:open-pr"]
 classes = []
@@ -198,8 +187,7 @@ classes = ["mise"]
 classes = []
 
 [job."gen-db-artifacts-check.yaml:generate-db-check"]
-classes = ["image", "db"]
-sudo = "setup-postgres が sudo apt-get で PostgreSQL のクライアントを入れる"
+classes = ["image"]
 
 [job."gen-go-artifacts-check.yaml:changes"]
 classes = []
@@ -229,8 +217,7 @@ classes = ["image"]
 classes = []
 
 [job."go-test.yaml:go-test"]
-classes = ["image", "db"]
-sudo = "setup-postgres が sudo apt-get で PostgreSQL のクライアントを入れる"
+classes = ["image"]
 
 [job."graphify-check.yaml:graphify-check"]
 classes = ["mise"]
@@ -348,8 +335,8 @@ classes = ["mise"]
 
 # sample-api:begin
 [job."sample-removal-check.yaml:sample-removal-check"]
-classes = ["image", "db"]
-sudo = "setup-postgres が sudo apt-get で PostgreSQL のクライアントを入れる"
+classes = ["image"]
+sudo = "サンプル削除後の生成で docker compose run の tool-runner がワークスペースをホストパスからマウントする"
 # sample-api:end
 
 [job."scorecard.yaml:scorecard"]
@@ -394,7 +381,7 @@ classes = []
 classes = []
 
 [job."sonarqube.yaml:sonarqube"]
-classes = ["image", "db", "mise"]
+classes = ["image", "mise"]
 extra = [
   "sonarcloud.io",
   "*.sonarcloud.io",

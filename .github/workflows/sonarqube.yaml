@@ -171,13 +171,6 @@ jobs:
             dl-cdn.alpinelinux.org
             deb.debian.org
             security.debian.org
-            apt.postgresql.org
-            www.postgresql.org
-            archive.ubuntu.com
-            azure.archive.ubuntu.com
-            security.ubuntu.com
-            esm.ubuntu.com
-            motd.ubuntu.com
             sonarcloud.io
             *.sonarcloud.io
             binaries.sonarsource.com
