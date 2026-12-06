@@ -130,14 +130,14 @@ go through the SHA pinning and quarantine of [ADR-0094](0094-sha-pinned-actions.
 **3. Every job is hardened at the runner level.**
 
 Every job in `.github/workflows/**` that has steps starts with `bullfrogsec/bullfrog`, before
-checkout, in `egress-policy: block` with name resolution limited to the same list
-(`dns-policy: allowed-domains-only`), refusing every outbound call the job has no business
-making. One job — `trufflehog` — stays on `audit`, because it verifies a candidate credential
+checkout. All but `trufflehog` use `egress-policy: block` with name resolution limited to the
+same list (`dns-policy: allowed-domains-only`), refusing unlisted outbound calls from the runner
+host. `trufflehog` stays on `audit`, because it verifies a candidate credential
 against an open-ended set of issuers and a blocked endpoint there would silently downgrade a
 real leak to an unverified result. The step must be the first one, so it cannot live in a
 composite action (`uses: ./…` needs a checkout first). Its inputs are generated from the SSOT
 in `.github/egress.toml` instead: allowed domains by capability class plus a job's own
-`extra`, the IPs every job allows, and the jobs that keep sudo. Each IP and each sudo
+`extra`, globally or per-job scoped IPs, and the jobs that keep sudo. Each IP and each sudo
 exception carries its reason. `make egress-check` fails on drift, on a job with `steps:` and no
 bullfrog step, on a bullfrog step that is not the job's first, on a mention of the action
 outside the step shape it owns, and on a declaration no workflow job matches. Destinations
@@ -156,13 +156,17 @@ short-lived tokens are not part of that rule: the `GITHUB_TOKEN` can be misused 
 `api.github.com`, which stays reachable under any filter, and a job's `id-token` lives no longer
 than the job. The image build and Scorecard keep sudo together with `id-token: write`.
 
-The IPs every job allows are runner-local: `127.0.0.100` (the resolver some hosted runners
-are given while GitHub trials an egress proxy) and the Docker address range `172.16.0.0/12`
-(connections from the host to a service container's published port are judged by the
-container's address). Neither is an outside destination. bullfrog accepts IPv4 only in
-`allowed-ips`, so the IPv6 loopback cannot be allowed: a client that resolves `localhost` to
-`::1` leaves a blocked connection in the job summary, and only a client that then falls back to
-`127.0.0.1` connects. `psql` does not fall back, so the Postgres setup connects to `127.0.0.1`.
+Every job allows the runner-local resolver `127.0.0.100`, used on some hosted runners while
+GitHub trials an egress proxy. Only jobs with service containers allow their Docker bridge
+range `172.18.0.0/16`; DAST also allows `172.17.0.0/16` for its mock OIDC container on the
+default `docker0` bridge. A section in `.github/egress.toml` without `jobs` applies to every
+job; one with `jobs` applies only to those named. The former global `172.16.0.0/12` allowance
+is removed. These addresses serve runner-local connections, not outside destinations.
+Hosted-runner CI confirmed service connectivity with the scoped ranges. bullfrog accepts
+IPv4 only in `allowed-ips`, so the IPv6 loopback cannot be allowed: a client that resolves
+`localhost` to `::1` leaves a blocked connection in the job summary, and only a client that
+then falls back to `127.0.0.1` connects. The Postgres setup now uses a client inside the
+service container.
 
 **The vendor choice.** bullfrog is chosen because it blocks on private repositories with no
 paid tier, and its source is MIT-licensed and readable at the pinned SHA. Its predecessor here, `step-security/harden-runner`, blocks
@@ -177,10 +181,14 @@ summary, while the agent's log reaches the job log only as debug output. **Accep
 it is a small project maintained by a single company; its agent has no SLSA provenance, only
 that checksum; the step runs `sudo apt-get install` of `nftables` and
 `libnetfilter-queue-dev` unpinned, before the filter is up; a wildcard and a CDN's shared IPs
-let through more than the one host that was meant; an IPv4 connection a container on a
-user-defined network makes to an address it already holds is not judged (the names it
-resolves are); every new connection, loopback included, waits for a verdict from a single
-userspace loop, so connection-heavy work is slower than unfiltered; a refused IPv6 connection
+let through more than the one host that was meant; in a
+[hosted-runner probe](https://github.com/Tomy-ch/go-boilerplate/actions/runs/47613461010),
+the runner host was denied a connection to `1.1.1.1:443` while a container on a custom Docker
+bridge reached the same IP with the filter active. The domain and IP allowlists therefore
+cannot be treated as an egress boundary for processes on such bridges. This probe does not
+establish the behaviour of every Docker network or future agent version. Host connections,
+loopback included, wait for a verdict from a single userspace loop, so connection-heavy work
+is slower than unfiltered; a refused IPv6 connection
 is dropped without a reset, so a client that tries `::1` before `127.0.0.1` waits for its own
 connect timeout (the DAST job disables IPv6 on the loopback for that reason, and jobs without
 sudo pay the delay); and it supports only GitHub-hosted Ubuntu runners. The agent's per-verdict
