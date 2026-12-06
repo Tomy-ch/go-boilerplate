@@ -27,6 +27,10 @@ jobs = [
   "zap-api-scan.yaml:dast",
 ]
 
+[ip."172.17.0.0/16"]
+reason = "DAST の mock OIDC コンテナは既定の docker0 bridge で起動し、ホストの公開ポート 4000 から接続する。外す条件は mock OIDC を docker0 を使わない起動方法に変えること"
+jobs = ["zap-api-scan.yaml:dast"]
+
 [class.base]
 hosts = [
   "api.github.com",
