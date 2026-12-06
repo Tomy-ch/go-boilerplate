@@ -144,8 +144,10 @@ jobs:
           docker network inspect egress-probe --format '{{json .IPAM.Config}}'
           docker run -d --name egress-probe --network egress-probe -p 18080:8080 \
             alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf \
-            sh -c 'mkdir -p /www && echo ok >/www/index.html && busybox httpd -f -p 8080 -h /www'
+            sh -c 'while true; do printf "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" | nc -l -p 8080; done'
           sleep 3
+          docker inspect egress-probe --format '{{.State.Status}} {{.State.ExitCode}}'
+          docker logs egress-probe
           curl --noproxy '*' --max-time 5 -fsS http://127.0.0.1:18080/
           echo "published_port_status=$?"
           timeout 8 bash -c 'exec 3<>/dev/tcp/1.1.1.1/443'
