@@ -34,6 +34,7 @@ var (
 	sectionRe   = regexp.MustCompile(`^\[(class|job|ip)\.(?:"([^"]+)"|([A-Za-z0-9_-]+))\]$`)
 	scalarRe    = regexp.MustCompile(`^(\w+)\s*=\s*"([^"]*)"$`)
 	arrayHeadRe = regexp.MustCompile(`^(\w+)\s*=\s*\[(.*)$`)
+	arrayBodyRe = regexp.MustCompile(`^\s*(?:"[^"\r\n]*"\s*(?:,\s*"[^"\r\n]*"\s*)*(?:,\s*)?)?\]\s*$`)
 	quotedRe    = regexp.MustCompile(`"([^"]*)"`)
 	jobIDRe     = regexp.MustCompile(`^  ([A-Za-z_][A-Za-z0-9_-]*):\s*(#.*)?$`)
 	stepsKeyRe  = regexp.MustCompile(`^    steps:\s*$`)
@@ -71,6 +72,7 @@ var (
 	errSSOTIP = xerrors.New("SSOT の IP が不正です")
 	// errSSOTReason は、IP の reason やジョブの sudo の根拠が空の場合のエラー。
 	errSSOTReason = xerrors.New("SSOT に根拠の無い宣言があります")
+	errSSOTIPJob  = xerrors.New("SSOT の IP が未定義のジョブを参照しています")
 	// errWorkflowJobless は、どのジョブにも属さない通信制限ステップを検出した場合のエラー。
 	errWorkflowJobless = xerrors.New("ジョブに属さない通信制限ステップがあります")
 	// errStepMalformed は、通信制限ステップが生成器の所有する形でない場合のエラー。
@@ -107,7 +109,7 @@ type jobSpec struct {
 }
 
 // ssot は .github/egress.toml の内容。order は宣言順（出力の並びを SSOT が決める）。
-// ips は全ジョブが許す IP で、reasons はその根拠。
+// ips は宣言順の IP、reasons は根拠、ipJobs は適用先ジョブ。
 type ssot struct {
 	classes   map[string]*class
 	jobs      map[string]*jobSpec
@@ -115,6 +117,7 @@ type ssot struct {
 	baseHosts []string
 	ips       []string
 	reasons   map[string]string
+	ipJobs    map[string][]string
 }
 
 // section は parseSSOT が読んでいる最中のセクション。class / job / ip のどれか 1 つだけを持つ。
@@ -174,7 +177,7 @@ func run(args []string, wd func() (string, error)) error {
 
 // parseSSOT は SSOT の本文を IP・クラス定義・ジョブ宣言へ分解する。
 func parseSSOT(data string) (*ssot, error) {
-	s := &ssot{classes: map[string]*class{}, jobs: map[string]*jobSpec{}, reasons: map[string]string{}}
+	s := &ssot{classes: map[string]*class{}, jobs: map[string]*jobSpec{}, reasons: map[string]string{}, ipJobs: map[string][]string{}}
 	var cur *section
 
 	lines := strings.Split(data, "\n")
@@ -299,15 +302,21 @@ func parseAssignment(lines []string, i int) (string, []string, int, error) {
 		return "", nil, 0, xerrors.Wrap(errSSOTSyntax, fmt.Sprintf("%d 行目: %q", i+1, line))
 	}
 	key, rest := m[1], m[2]
-	var values []string
+	var body strings.Builder
 	for {
-		closed := strings.Contains(rest, "]")
-		for _, q := range quotedRe.FindAllStringSubmatch(rest, -1) {
-			values = append(values, q[1])
-		}
-		if closed {
+		body.WriteString(rest)
+		if strings.Contains(rest, "]") {
+			if !arrayBodyRe.MatchString(body.String()) {
+				return "", nil, 0, xerrors.Wrap(errSSOTSyntax, fmt.Sprintf("%d 行目: 不正な配列 %q", i+1, body.String()))
+			}
+			matches := quotedRe.FindAllStringSubmatch(body.String(), -1)
+			values := make([]string, 0, len(matches))
+			for _, q := range matches {
+				values = append(values, q[1])
+			}
 			return key, values, i, nil
 		}
+		body.WriteByte('\n')
 		i++
 		if i >= len(lines) {
 			return "", nil, 0, xerrors.Wrap(errSSOTSyntax, "配列が閉じられていません: "+key)
@@ -345,15 +354,25 @@ func assign(c *class, j *jobSpec, key string, values []string) error {
 	return nil
 }
 
-// assignIP は IP セクションのキーを載せる。持てるのは許す根拠の reason だけ。
+// assignIP は IP セクションの根拠と適用先ジョブを載せる。
 func (s *ssot) assignIP(ip, key string, values []string) error {
-	if key != "reason" || len(values) != 1 {
+	switch key {
+	case "reason":
+		if len(values) != 1 || strings.TrimSpace(values[0]) == "" {
+			return xerrors.Wrap(errSSOTReason, "ip "+ip)
+		}
+		s.reasons[ip] = values[0]
+	case "jobs":
+		if len(values) == 0 {
+			return xerrors.Wrap(errSSOTIPJob, "ip "+ip)
+		}
+		if err := requireUnique(values); err != nil {
+			return xerrors.Wrap(err, "ip "+ip)
+		}
+		s.ipJobs[ip] = values
+	default:
 		return xerrors.Wrap(errSSOTSyntax, "未知のキー "+key)
 	}
-	if strings.TrimSpace(values[0]) == "" {
-		return xerrors.Wrap(errSSOTReason, "ip "+ip)
-	}
-	s.reasons[ip] = values[0]
 	return nil
 }
 
@@ -399,10 +418,8 @@ func (s *ssot) validate() error {
 	if base, ok := s.classes["base"]; ok {
 		s.baseHosts = base.hosts
 	}
-	for _, ip := range s.ips {
-		if _, ok := s.reasons[ip]; !ok {
-			return xerrors.Wrap(errSSOTReason, "ip "+ip)
-		}
+	if err := s.validateIPs(); err != nil {
+		return err
 	}
 	for name, c := range s.classes {
 		for _, inc := range c.includes {
@@ -419,6 +436,20 @@ func (s *ssot) validate() error {
 	for _, key := range s.jobOrder {
 		if err := s.validateJob(key, s.jobs[key]); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+func (s *ssot) validateIPs() error {
+	for _, ip := range s.ips {
+		if _, ok := s.reasons[ip]; !ok {
+			return xerrors.Wrap(errSSOTReason, "ip "+ip)
+		}
+		for _, key := range s.ipJobs[ip] {
+			if _, ok := s.jobs[key]; !ok {
+				return xerrors.Wrap(errSSOTIPJob, ip+": "+key)
+			}
 		}
 	}
 	return nil
@@ -761,10 +792,21 @@ func (s *ssot) rewriteFile(name, data string, used map[string]bool) (string, err
 		if err != nil {
 			return "", err
 		}
-		rendered := renderStep(s.jobs[st.jobKey], s.ips, hosts, st.indent)
+		rendered := renderStep(s.jobs[st.jobKey], s.ipsFor(st.jobKey), hosts, st.indent)
 		lines = append(lines[:st.withLine:st.withLine], append(rendered, lines[st.endLine:]...)...)
 	}
 	return strings.Join(lines, "\n"), nil
+}
+
+func (s *ssot) ipsFor(key string) []string {
+	var ips []string
+	for _, ip := range s.ips {
+		jobs, scoped := s.ipJobs[ip]
+		if !scoped || slices.Contains(jobs, key) {
+			ips = append(ips, ip)
+		}
+	}
+	return ips
 }
 
 // checkPolicy は workflow 側の egress-policy が SSOT の宣言と揃うことを検証する。
