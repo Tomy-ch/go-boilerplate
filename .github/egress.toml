@@ -336,6 +336,7 @@ classes = ["mise"]
 # sample-api:begin
 [job."sample-removal-check.yaml:sample-removal-check"]
 classes = ["image"]
+sudo = "サンプル削除後の生成で docker compose run の tool-runner がワークスペースをホストパスからマウントする"
 # sample-api:end
 
 [job."scorecard.yaml:scorecard"]
