@@ -417,6 +417,15 @@ func Test_parseAssignment(t *testing.T) {
 			assert.Equal(t, 3, next)
 		})
 
+		t.Run("閉じ括弧の後のコメントを受け入れる", func(t *testing.T) {
+			t.Parallel()
+			key, values, next, err := parseAssignment([]string{"hosts = [", `  "a",`, "] # note"}, 0)
+			require.NoError(t, err)
+			assert.Equal(t, "hosts", key)
+			assert.Equal(t, []string{"a"}, values)
+			assert.Equal(t, 2, next)
+		})
+
 		t.Run("空配列を読む", func(t *testing.T) {
 			t.Parallel()
 			key, values, _, err := parseAssignment([]string{"classes = []"}, 0)
@@ -438,6 +447,24 @@ func Test_parseAssignment(t *testing.T) {
 		t.Run("閉じられていない配列を弾く", func(t *testing.T) {
 			t.Parallel()
 			_, _, _, err := parseAssignment([]string{"hosts = [", `  "a",`}, 0)
+			require.ErrorIs(t, err, errSSOTSyntax)
+		})
+
+		t.Run("混在する引用形式を黙って読み飛ばさない", func(t *testing.T) {
+			t.Parallel()
+			_, _, _, err := parseAssignment([]string{`jobs = ["a.yaml:one", 'b.yaml:two']`}, 0)
+			require.ErrorIs(t, err, errSSOTSyntax)
+		})
+
+		t.Run("要素間のカンマ欠落を弾く", func(t *testing.T) {
+			t.Parallel()
+			_, _, _, err := parseAssignment([]string{`jobs = ["a.yaml:one" "b.yaml:two"]`}, 0)
+			require.ErrorIs(t, err, errSSOTSyntax)
+		})
+
+		t.Run("引用符内の改行を弾く", func(t *testing.T) {
+			t.Parallel()
+			_, _, _, err := parseAssignment([]string{"hosts = [\"a", "b\"]"}, 0)
 			require.ErrorIs(t, err, errSSOTSyntax)
 		})
 	})
@@ -537,6 +564,21 @@ func Test_ssot_assignIP(t *testing.T) {
 		t.Run("空の reason を弾く", func(t *testing.T) {
 			t.Parallel()
 			require.ErrorIs(t, newSSOT().assignIP("127.0.0.1", "reason", []string{""}), errSSOTReason)
+		})
+
+		t.Run("複数値の reason を弾く", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, newSSOT().assignIP("127.0.0.1", "reason", []string{"a", "b"}), errSSOTReason)
+		})
+
+		t.Run("空の jobs を弾く", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, newSSOT().assignIP("127.0.0.1", "jobs", nil), errSSOTIPJob)
+		})
+
+		t.Run("重複した jobs を弾く", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, newSSOT().assignIP("127.0.0.1", "jobs", []string{"a.yaml:one", "a.yaml:one"}), errSSOTDuplicate)
 		})
 	})
 }
@@ -744,30 +786,38 @@ func Test_ssot_validate(t *testing.T) {
 func Test_ssot_validateIPs(t *testing.T) {
 	t.Parallel()
 
-	t.Run("reason と適用先ジョブが定義済みなら受け入れる", func(t *testing.T) {
+	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
-		s := newSSOT()
-		s.ips = []string{"172.18.0.0/16"}
-		s.reasons["172.18.0.0/16"] = "service bridge"
-		s.ipJobs["172.18.0.0/16"] = []string{"a.yaml:one"}
-		s.jobs["a.yaml:one"] = &jobSpec{}
-		assert.NoError(t, s.validateIPs())
+
+		t.Run("reason と適用先ジョブが定義済みなら受け入れる", func(t *testing.T) {
+			t.Parallel()
+			s := newSSOT()
+			s.ips = []string{"172.18.0.0/16"}
+			s.reasons["172.18.0.0/16"] = "service bridge"
+			s.ipJobs["172.18.0.0/16"] = []string{"a.yaml:one"}
+			s.jobs["a.yaml:one"] = &jobSpec{}
+			assert.NoError(t, s.validateIPs())
+		})
 	})
 
-	t.Run("reason の無い IP を弾く", func(t *testing.T) {
+	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
-		s := newSSOT()
-		s.ips = []string{"172.18.0.0/16"}
-		require.ErrorIs(t, s.validateIPs(), errSSOTReason)
-	})
 
-	t.Run("未定義の適用先ジョブを弾く", func(t *testing.T) {
-		t.Parallel()
-		s := newSSOT()
-		s.ips = []string{"172.18.0.0/16"}
-		s.reasons["172.18.0.0/16"] = "service bridge"
-		s.ipJobs["172.18.0.0/16"] = []string{"missing.yaml:job"}
-		require.ErrorIs(t, s.validateIPs(), errSSOTIPJob)
+		t.Run("reason の無い IP を弾く", func(t *testing.T) {
+			t.Parallel()
+			s := newSSOT()
+			s.ips = []string{"172.18.0.0/16"}
+			require.ErrorIs(t, s.validateIPs(), errSSOTReason)
+		})
+
+		t.Run("未定義の適用先ジョブを弾く", func(t *testing.T) {
+			t.Parallel()
+			s := newSSOT()
+			s.ips = []string{"172.18.0.0/16"}
+			s.reasons["172.18.0.0/16"] = "service bridge"
+			s.ipJobs["172.18.0.0/16"] = []string{"missing.yaml:job"}
+			require.ErrorIs(t, s.validateIPs(), errSSOTIPJob)
+		})
 	})
 }
 
@@ -1300,6 +1350,28 @@ func Test_ssot_rewriteFile(t *testing.T) {
 			assert.Contains(t, out, "            i1\n            x1\n      - name: Checkout\n")
 			assert.NotContains(t, out, "stale:443")
 			assert.True(t, used["a.yaml:one"])
+		})
+
+		t.Run("限定 IP を指定ジョブの with だけに出す", func(t *testing.T) {
+			t.Parallel()
+			body := testSSOT + "\n[ip.\"172.18.0.0/16\"]\nreason = \"service bridge\"\njobs = [\"b.yaml:two\"]\n"
+			out, err := mustParse(t, body).rewriteFile("b.yaml", bYAML, map[string]bool{})
+			require.NoError(t, err)
+			parts := strings.Split(out, "\n  audited:\n")
+			require.Len(t, parts, 2)
+			assert.Contains(t, parts[0], "            172.18.0.0/16\n")
+			assert.NotContains(t, parts[1], "172.18.0.0/16")
+		})
+
+		t.Run("限定 IP を複数の指定ジョブに出す", func(t *testing.T) {
+			t.Parallel()
+			body := testSSOT + "\n[ip.\"172.18.0.0/16\"]\nreason = \"service bridge\"\njobs = [\"b.yaml:two\", \"b.yaml:audited\"]\n"
+			out, err := mustParse(t, body).rewriteFile("b.yaml", bYAML, map[string]bool{})
+			require.NoError(t, err)
+			parts := strings.Split(out, "\n  audited:\n")
+			require.Len(t, parts, 2)
+			assert.Contains(t, parts[0], "            172.18.0.0/16\n")
+			assert.Contains(t, parts[1], "            172.18.0.0/16\n")
 		})
 
 		t.Run("行数の変わるステップが複数あっても互いの位置を崩さない", func(t *testing.T) {

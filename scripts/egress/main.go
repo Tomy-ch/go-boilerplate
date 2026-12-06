@@ -34,6 +34,7 @@ var (
 	sectionRe   = regexp.MustCompile(`^\[(class|job|ip)\.(?:"([^"]+)"|([A-Za-z0-9_-]+))\]$`)
 	scalarRe    = regexp.MustCompile(`^(\w+)\s*=\s*"([^"]*)"$`)
 	arrayHeadRe = regexp.MustCompile(`^(\w+)\s*=\s*\[(.*)$`)
+	arrayBodyRe = regexp.MustCompile(`^\s*(?:"[^"\r\n]*"\s*(?:,\s*"[^"\r\n]*"\s*)*(?:,\s*)?)?\]\s*$`)
 	quotedRe    = regexp.MustCompile(`"([^"]*)"`)
 	jobIDRe     = regexp.MustCompile(`^  ([A-Za-z_][A-Za-z0-9_-]*):\s*(#.*)?$`)
 	stepsKeyRe  = regexp.MustCompile(`^    steps:\s*$`)
@@ -301,15 +302,21 @@ func parseAssignment(lines []string, i int) (string, []string, int, error) {
 		return "", nil, 0, xerrors.Wrap(errSSOTSyntax, fmt.Sprintf("%d 行目: %q", i+1, line))
 	}
 	key, rest := m[1], m[2]
-	var values []string
+	var body strings.Builder
 	for {
-		closed := strings.Contains(rest, "]")
-		for _, q := range quotedRe.FindAllStringSubmatch(rest, -1) {
-			values = append(values, q[1])
-		}
-		if closed {
+		body.WriteString(rest)
+		if strings.Contains(rest, "]") {
+			if !arrayBodyRe.MatchString(body.String()) {
+				return "", nil, 0, xerrors.Wrap(errSSOTSyntax, fmt.Sprintf("%d 行目: 不正な配列 %q", i+1, body.String()))
+			}
+			matches := quotedRe.FindAllStringSubmatch(body.String(), -1)
+			values := make([]string, 0, len(matches))
+			for _, q := range matches {
+				values = append(values, q[1])
+			}
 			return key, values, i, nil
 		}
+		body.WriteByte('\n')
 		i++
 		if i >= len(lines) {
 			return "", nil, 0, xerrors.Wrap(errSSOTSyntax, "配列が閉じられていません: "+key)

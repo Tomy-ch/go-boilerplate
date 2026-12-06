@@ -402,7 +402,7 @@ SARIF upload and the sticky PR comment are both switched off. Each costs a write
 
 #### Runner Hardening
 
-Every job in this directory that has steps starts with `bullfrogsec/bullfrog` in `egress-policy: block` mode, with its own allowed domains and with name resolution limited to them (`dns-policy: allowed-domains-only`). It refuses unlisted outbound connections from the runner host. The decision record and the vendor's accepted limits are in [ADR-0093](../../docs/adr/0093-multi-layer-security-scanning.md) §3; the measured Docker bridge limit is below.
+Every job in this directory that has steps starts with `bullfrogsec/bullfrog`. All except `trufflehog` use `egress-policy: block`, with their own allowed domains and name resolution limited to them (`dns-policy: allowed-domains-only`). Those jobs refuse unlisted outbound connections from the runner host. The decision record and the vendor's accepted limits are in [ADR-0093](../../docs/adr/0093-multi-layer-security-scanning.md) §3; the measured Docker bridge limit is below.
 
 The step stays **inline in every job**, and that is a constraint rather than a preference. A local composite action (`uses: ./.github/actions/*`) resolves only once the repository is checked out, and bullfrog has to run *before* the checkout — the checkout is itself an outbound call, and guarding it is the point. Factoring the step out would open the window it exists to close. Expect this proposal to recur; the answer is that it is not available, not that it was weighed and declined.
 
