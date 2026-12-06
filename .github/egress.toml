@@ -13,9 +13,6 @@
 [ip."127.0.0.100"]
 reason = "一部の hosted runner（westus2）では egress proxy の試験が resolv.conf の先頭をこのローカル転送役にする。bullfrog が信用する DNS サーバに無いので、許さないと名前解決が止まる。転送先の問い合わせも bullfrog の DNS 判定を通るので許すドメインは広がらない。外す条件は runner の resolv.conf が 127.0.0.53 だけを指すようになること"
 
-[ip."172.16.0.0/12"]
-reason = "docker の既定のアドレス帯。ホストからサービスコンテナへの接続（localhost の公開ポート）はコンテナの IP 宛てとして判定されるので、許さないと DB などに繋がらない。私設のアドレス帯で外への宛先は増えない。外す条件はサービスコンテナと公開ポートを使うジョブが無くなること"
-
 [class.base]
 hosts = [
   "api.github.com",
@@ -91,7 +88,7 @@ hosts = [
 classes = ["mise"]
 
 [job."app-di-startup-check.yaml:app-boot-check"]
-classes = ["image"]
+classes = ["mise"]
 
 [job."auto-generate-docs.yaml:generate-docs"]
 classes = ["image", "db"]
@@ -186,7 +183,7 @@ classes = ["mise"]
 classes = ["mise"]
 
 [job."egress-check.yaml:egress-check"]
-classes = ["image"]
+classes = ["mise"]
 
 [job."eslint.yaml:eslint"]
 classes = ["mise"]
@@ -198,7 +195,7 @@ classes = ["mise"]
 classes = []
 
 [job."gen-db-artifacts-check.yaml:generate-db-check"]
-classes = ["image", "db"]
+classes = ["mise", "db"]
 sudo = "setup-postgres が sudo apt-get で PostgreSQL のクライアントを入れる"
 
 [job."gen-go-artifacts-check.yaml:changes"]
@@ -223,13 +220,13 @@ classes = ["mise"]
 classes = []
 
 [job."go-lint.yaml:go-lint"]
-classes = ["image"]
+classes = ["mise"]
 
 [job."go-test.yaml:changes"]
 classes = []
 
 [job."go-test.yaml:go-test"]
-classes = ["image", "db"]
+classes = ["mise", "db"]
 sudo = "setup-postgres が sudo apt-get で PostgreSQL のクライアントを入れる"
 
 [job."graphify-check.yaml:graphify-check"]
@@ -259,7 +256,7 @@ classes = ["image"]
 sudo = "docker/setup-buildx-action の docker-container driver が buildkit を特権コンテナで起動する"
 
 [job."job-boot-check.yaml:job-boot-check"]
-classes = ["image"]
+classes = ["mise"]
 
 [job."doc-language-removal-check.yaml:doc-language-removal-check"]
 classes = ["mise"]
@@ -274,10 +271,10 @@ classes = []
 classes = []
 
 [job."md-lint.yaml:md-lint"]
-classes = ["image"]
+classes = ["mise"]
 
 [job."migration-check.yaml:migration-check"]
-classes = ["image"]
+classes = []
 
 [job."notify.yaml:notify"]
 classes = []
@@ -335,13 +332,13 @@ extra = [
 ]
 
 [job."outbox-relay-boot-check.yaml:outbox-relay-boot-check"]
-classes = ["image"]
+classes = ["mise"]
 
 [job."pin-actions-check.yaml:pin-actions-check"]
-classes = ["image"]
+classes = ["mise"]
 
 [job."pin-images-check.yaml:pin-images-check"]
-classes = ["image"]
+classes = ["mise"]
 
 [job."portal-check.yaml:portal-check"]
 classes = ["mise"]
@@ -373,16 +370,16 @@ extra = [
 classes = []
 
 [job."scripts-check.yaml:scripts-check"]
-classes = ["image"]
+classes = ["mise"]
 
 [job."secret-scan.yaml:secret-scan"]
-classes = ["image"]
+classes = ["mise"]
 
 [job."secret-scan.yaml:trivy-secret"]
-classes = ["image"]
+classes = ["mise"]
 
 [job."setup-scripts-check.yaml:setup-scripts-check"]
-classes = ["image"]
+classes = ["mise"]
 
 [job."sonarqube.yaml:preflight"]
 classes = []
@@ -394,7 +391,7 @@ classes = []
 classes = []
 
 [job."sonarqube.yaml:sonarqube"]
-classes = ["image", "db", "mise"]
+classes = ["mise"]
 extra = [
   "sonarcloud.io",
   "*.sonarcloud.io",
@@ -413,7 +410,7 @@ extra = [
 classes = ["mise"]
 
 [job."sync-versions-check.yaml:sync-versions-check"]
-classes = ["image"]
+classes = ["mise"]
 
 [job."tidy-check.yaml:changes"]
 classes = []
@@ -439,10 +436,10 @@ extra = [
 ]
 
 [job."trivy-fs.yaml:trivy-fs"]
-classes = ["image"]
+classes = ["mise"]
 
 [job."trivy-fs.yaml:trivy-license"]
-classes = ["image"]
+classes = ["mise"]
 
 [job."trivy-release-gate.yaml:trivy-fs-release"]
 classes = ["mise"]
@@ -464,7 +461,7 @@ extra = [
 ]
 
 [job."worker-boot-check.yaml:worker-boot-check"]
-classes = ["image"]
+classes = ["mise"]
 
 [job."zap-api-scan.yaml:dast"]
 classes = ["image"]
@@ -475,7 +472,7 @@ extra = [
 ]
 
 [job."zizmor.yaml:zizmor"]
-classes = ["image"]
+classes = ["mise"]
 
 [job."trufflehog.yaml:trufflehog"]
 egress_policy = "audit"

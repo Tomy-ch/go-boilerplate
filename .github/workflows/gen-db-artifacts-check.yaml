@@ -31,7 +31,6 @@ jobs:
           enable-sudo: false
           allowed-ips: |
             127.0.0.100
-            172.16.0.0/12
           allowed-domains: |
             api.github.com
             github.com
@@ -120,7 +119,6 @@ jobs:
           enable-sudo: true
           allowed-ips: |
             127.0.0.100
-            172.16.0.0/12
           allowed-domains: |
             api.github.com
             github.com
@@ -155,19 +153,6 @@ jobs:
             api.npmjs.org
             api.osv.dev
             npm.jsr.io
-            docker.io
-            index.docker.io
-            registry-1.docker.io
-            auth.docker.io
-            *.docker.io
-            production.cloudflare.docker.com
-            production.cloudfront.docker.com
-            mirror.gcr.io
-            ghcr.io
-            pkg-containers.githubusercontent.com
-            dl-cdn.alpinelinux.org
-            deb.debian.org
-            security.debian.org
             apt.postgresql.org
             www.postgresql.org
             archive.ubuntu.com
