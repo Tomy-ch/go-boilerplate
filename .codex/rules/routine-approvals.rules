@@ -47,6 +47,14 @@ prefix_rule(
 )
 
 prefix_rule(
+    pattern = ["sh", ".codex/scripts/install-locked.sh"],
+    decision = "allow",
+    justification = "mise.toml、pnpm lockfile、go.sum に固定された依存だけをインストールする",
+    match = ["sh .codex/scripts/install-locked.sh pnpm-scripts"],
+    not_match = ["sh .codex/scripts/other.sh pnpm-scripts"],
+)
+
+prefix_rule(
     pattern = ["gh", ["pr", "run"], ["checks", "diff", "list", "status", "view", "watch"]],
     decision = "allow",
     justification = "PR と Actions の状態確認を許可する",

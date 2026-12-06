@@ -75,8 +75,19 @@ For the Make targets approved in `rules/routine-approvals.rules`, invoke
 two cooldown gates). The script accepts one approved `ai-` target per call and rejects additional
 targets, Make options, and arbitrary variable assignments. Direct `make ai-<target>` remains the
 ordinary Make interface, but an execpolicy prefix for it would also approve extra targets appended
-to the same command. Use the same script with `load-status` or `base-branch` to read the
-two Make outputs that must remain visible instead of going to an `ai-` log.
+to the same command. Use the same script with `help`, `load-status`, or `base-branch` to read the
+Make outputs that must remain visible instead of going to an `ai-` log. The same entry point allows
+slot acquisition and the owner-scoped DB targets without extra arguments; it clears DB and Make
+overrides and requires a valid slot owner before running an owner-scoped target. Generic `DB=...`
+targets and shared infrastructure shutdown stay blocked.
+
+Use `sh .codex/scripts/gh-read.sh api-get <path>` for REST GET endpoints that do not expose
+credentials, secrets, contents, blobs, artifacts, or logs. The script fixes the HTTP method to GET
+and rejects sensitive path names. `graphql-query` accepts a named `query` operation and rejects
+mutation and sensitive field names. GraphQL responses and ordinary issue or PR bodies can still
+contain user-written sensitive text; inspect only the resource needed for the task. For toolchain
+setup, `sh .codex/scripts/install-locked.sh` accepts only the declared `mise.toml` tools, the two
+pnpm frozen-lockfile installs, and `go mod download`. Both scripts reject extra arguments.
 
 - **English is canonical.** Skill and configuration bodies are written in English. User-visible
   runtime output follows `AGENTS.md` and is Japanese by default.

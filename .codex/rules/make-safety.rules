@@ -15,9 +15,27 @@ prefix_rule(
         "ai-setup-remove-licensed-scanners",
         "ai-delete-all-labels",
         "ai-apply-branch-protection",
+        "infra-down",
+        "ai-infra-down",
+        "db-drop-tables",
+        "ai-db-drop-tables",
+        "db-reinit",
+        "ai-db-reinit",
+        "db-migrate-up",
+        "ai-db-migrate-up",
+        "db-migrate-down",
+        "ai-db-migrate-down",
+        "db-seed",
+        "ai-db-seed",
     ]],
     decision = "forbidden",
     justification = "リポジトリ・GitHub・共有インフラを不可逆または広範囲に変更する make ターゲットは実行しない",
+)
+# DB の所有分離を外せる引数や worktree 削除は、固定引数の経路に含めない。
+prefix_rule(
+    pattern = ["make", ["slot-release", "ai-slot-release"]],
+    decision = "prompt",
+    justification = "worktree とそのコンテナを削除する前に確認する",
 )
 
 # リリースタグとリリース／hotfix ブランチ作成は、都度の承認が必要。
@@ -55,5 +73,3 @@ prefix_rule(
     decision = "prompt",
     justification = "認証または GitHub 上の共有設定を変更する前に承認を求める",
 )
-
-# `slot-release` は worktree 整理時に明示許可されており、dirty worktree を自ら拒否するため含めない。

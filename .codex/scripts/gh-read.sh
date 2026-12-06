@@ -4,17 +4,15 @@ set -eu
 usage() {
   printf '%s\n' \
     '使い方: sh .codex/scripts/gh-read.sh auth-status' \
-    '        sh .codex/scripts/gh-read.sh api-get <repository API path>' >&2
+    '        sh .codex/scripts/gh-read.sh api-get <REST API path>' \
+    '        sh .codex/scripts/gh-read.sh graphql-query <query>' >&2
   exit 2
 }
 
 [ "$#" -ge 1 ] || usage
 
-api_get() {
-  GH_HOST=github.com
-  export GH_HOST
-  exec gh api --method GET --paginate "$1"
-}
+GH_HOST=github.com
+export GH_HOST
 
 case "$1" in
   auth-status)
@@ -25,54 +23,33 @@ case "$1" in
     [ "$#" -eq 2 ] || usage
     path=$2
     case "$path" in
-      'repos/Tomy-ch/go-boilerplate/code-scanning/alerts?state=open&per_page=100'|\
-      'repos/Tomy-ch/go-boilerplate/dependabot/alerts?state=open&per_page=100')
-        api_get "$path"
-        ;;
-      repos/Tomy-ch/go-boilerplate/commits/*/check-runs)
-        sha=${path#repos/Tomy-ch/go-boilerplate/commits/}
-        sha=${sha%/check-runs}
-        case "$sha" in
-          ''|*[!0-9a-fA-F]*) usage ;;
-        esac
-        [ "${#sha}" -ge 7 ] && [ "${#sha}" -le 40 ] || usage
-        api_get "$path"
-        ;;
-      repos/Tomy-ch/go-boilerplate/branches/release/v*/protection/required_status_checks)
-        version=${path#repos/Tomy-ch/go-boilerplate/branches/release/v}
-        version=${version%/protection/required_status_checks}
-        case "$version" in
-          *[!0-9.]*|''|*.*.*.*) usage ;;
-          *.*.*) ;;
-          *) usage ;;
-        esac
-        major=${version%%.*}
-        minor_patch=${version#*.}
-        minor=${minor_patch%%.*}
-        patch=${minor_patch#*.}
-        [ -n "$major" ] && [ -n "$minor" ] && [ -n "$patch" ] || usage
-        api_get "$path"
-        ;;
-      repos/Tomy-ch/go-boilerplate/actions/jobs/*)
-        id=${path#repos/Tomy-ch/go-boilerplate/actions/jobs/}
-        ;;
-      repos/Tomy-ch/go-boilerplate/check-runs/*/annotations)
-        id=${path#repos/Tomy-ch/go-boilerplate/check-runs/}
-        id=${id%/annotations}
-        ;;
-      repos/Tomy-ch/go-boilerplate/code-scanning/alerts/*)
-        id=${path#repos/Tomy-ch/go-boilerplate/code-scanning/alerts/}
-        ;;
-      *)
-        usage
-        ;;
+      [A-Za-z]*) ;;
+      *) usage ;;
     esac
-    case "$id" in
-      ''|*[!0-9]*) usage ;;
+    case "$path" in
+      ''|/*|*..*|*//*|*%*|*[!A-Za-z0-9/._?=\&,:+-]*) usage ;;
     esac
-    api_get "$path"
+    lower=$(printf '%s' "$path" | tr '[:upper:]' '[:lower:]')
+    case "$lower" in
+      *secret*|*token*|*credential*|*password*|*private*|*variable*|\
+      *contents*|*blob*|*artifact*|*logs*|*archive*|*zipball*|*tarball*|*keys*|\
+      *gists*|*emails*|*applications*) usage ;;
+    esac
+    exec gh api --method GET --paginate "$path"
     ;;
-  *)
-    usage
+  graphql-query)
+    [ "$#" -eq 2 ] || usage
+    query=$2
+    case "$query" in
+      query\ *|query\(*) ;;
+      *) usage ;;
+    esac
+    lower=$(printf '%s' "$query" | tr '[:upper:]' '[:lower:]')
+    case "$lower" in
+      *mutation*|*subscription*|*secret*|*token*|*credential*|*password*|\
+      *private*|*blob*|*object*|*rawtext*) usage ;;
+    esac
+    exec gh api graphql -f "query=$query"
     ;;
+  *) usage ;;
 esac

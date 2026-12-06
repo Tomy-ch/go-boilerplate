@@ -4,7 +4,7 @@ set -eu
 usage() {
   printf '%s\n' \
     '使い方: sh .codex/scripts/make-ai.sh ai-<許可済みターゲット> [BASE=origin/release/vX.Y.Z]' \
-    '        sh .codex/scripts/make-ai.sh load-status|base-branch' >&2
+    '        sh .codex/scripts/make-ai.sh help|load-status|base-branch' >&2
   exit 2
 }
 
@@ -13,7 +13,7 @@ target=$1
 shift
 
 case "$target" in
-  load-status|base-branch)
+  help|load-status|base-branch)
     [ "$#" -eq 0 ] || usage
     exec make -s "$target"
     ;;
@@ -34,6 +34,21 @@ case "$target" in
   ai-merge-dml-ci)
     [ "$#" -eq 0 ] || usage
     exec make "$target" work-dir=.
+    ;;
+  ai-slot-acquire)
+    [ "$#" -eq 0 ] || usage
+    unset DB DB_LOCAL DB_TEST DB_NAME_LOCAL DB_NAME_TEST MAKEFLAGS MFLAGS GNUMAKEFLAGS MAKEFILES
+    exec make "$target"
+    ;;
+  ai-slot-free|ai-db-init|ai-db-init-local|ai-db-init-test|\
+  ai-db-local-reinit|ai-db-test-reinit|\
+  ai-db-local-migrate-up|ai-db-test-migrate-up|\
+  ai-db-local-migrate-down|ai-db-test-migrate-down|\
+  ai-db-local-seed|ai-db-test-seed|ai-realtime-reset)
+    [ "$#" -eq 0 ] || usage
+    unset DB DB_LOCAL DB_TEST DB_NAME_LOCAL DB_NAME_TEST MAKEFLAGS MFLAGS GNUMAKEFLAGS MAKEFILES
+    go run ./cmd/ db-slot require-owner >/dev/null
+    exec make "$target"
     ;;
   ai-go-cooldown-gate|ai-tool-cooldown-gate)
     [ "$#" -eq 1 ] || usage
