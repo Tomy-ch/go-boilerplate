@@ -741,6 +741,36 @@ func Test_ssot_validate(t *testing.T) {
 	})
 }
 
+func Test_ssot_validateIPs(t *testing.T) {
+	t.Parallel()
+
+	t.Run("reason と適用先ジョブが定義済みなら受け入れる", func(t *testing.T) {
+		t.Parallel()
+		s := newSSOT()
+		s.ips = []string{"172.18.0.0/16"}
+		s.reasons["172.18.0.0/16"] = "service bridge"
+		s.ipJobs["172.18.0.0/16"] = []string{"a.yaml:one"}
+		s.jobs["a.yaml:one"] = &jobSpec{}
+		assert.NoError(t, s.validateIPs())
+	})
+
+	t.Run("reason の無い IP を弾く", func(t *testing.T) {
+		t.Parallel()
+		s := newSSOT()
+		s.ips = []string{"172.18.0.0/16"}
+		require.ErrorIs(t, s.validateIPs(), errSSOTReason)
+	})
+
+	t.Run("未定義の適用先ジョブを弾く", func(t *testing.T) {
+		t.Parallel()
+		s := newSSOT()
+		s.ips = []string{"172.18.0.0/16"}
+		s.reasons["172.18.0.0/16"] = "service bridge"
+		s.ipJobs["172.18.0.0/16"] = []string{"missing.yaml:job"}
+		require.ErrorIs(t, s.validateIPs(), errSSOTIPJob)
+	})
+}
+
 func Test_ssot_validateJob(t *testing.T) {
 	t.Parallel()
 
@@ -779,6 +809,16 @@ func Test_ssot_validateJob(t *testing.T) {
 			require.ErrorIs(t, err, errSSOTHost)
 		})
 	})
+}
+
+func Test_ssot_ipsFor(t *testing.T) {
+	t.Parallel()
+	s := newSSOT()
+	s.ips = []string{"127.0.0.100", "172.18.0.0/16"}
+	s.ipJobs["172.18.0.0/16"] = []string{"a.yaml:one"}
+
+	assert.Equal(t, []string{"127.0.0.100", "172.18.0.0/16"}, s.ipsFor("a.yaml:one"))
+	assert.Equal(t, []string{"127.0.0.100"}, s.ipsFor("b.yaml:two"))
 }
 
 func Test_ssot_hostsFor(t *testing.T) {

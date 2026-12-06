@@ -411,15 +411,8 @@ func (s *ssot) validate() error {
 	if base, ok := s.classes["base"]; ok {
 		s.baseHosts = base.hosts
 	}
-	for _, ip := range s.ips {
-		if _, ok := s.reasons[ip]; !ok {
-			return xerrors.Wrap(errSSOTReason, "ip "+ip)
-		}
-		for _, key := range s.ipJobs[ip] {
-			if _, ok := s.jobs[key]; !ok {
-				return xerrors.Wrap(errSSOTIPJob, ip+": "+key)
-			}
-		}
+	if err := s.validateIPs(); err != nil {
+		return err
 	}
 	for name, c := range s.classes {
 		for _, inc := range c.includes {
@@ -436,6 +429,20 @@ func (s *ssot) validate() error {
 	for _, key := range s.jobOrder {
 		if err := s.validateJob(key, s.jobs[key]); err != nil {
 			return err
+		}
+	}
+	return nil
+}
+
+func (s *ssot) validateIPs() error {
+	for _, ip := range s.ips {
+		if _, ok := s.reasons[ip]; !ok {
+			return xerrors.Wrap(errSSOTReason, "ip "+ip)
+		}
+		for _, key := range s.ipJobs[ip] {
+			if _, ok := s.jobs[key]; !ok {
+				return xerrors.Wrap(errSSOTIPJob, ip+": "+key)
+			}
 		}
 	}
 	return nil

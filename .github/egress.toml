@@ -280,6 +280,10 @@ classes = ["mise"]
 
 [job."migration-check.yaml:migration-check"]
 classes = []
+extra = [
+  "proxy.golang.org",
+  "storage.googleapis.com",
+]
 
 [job."notify.yaml:notify"]
 classes = []
@@ -442,6 +446,11 @@ extra = [
 
 [job."trivy-fs.yaml:trivy-fs"]
 classes = ["mise"]
+extra = [
+  "mirror.gcr.io",
+  "ghcr.io",
+  "pkg-containers.githubusercontent.com",
+]
 
 [job."trivy-fs.yaml:trivy-license"]
 classes = ["mise"]
