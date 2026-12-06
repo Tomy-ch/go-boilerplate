@@ -317,22 +317,30 @@ describe("buildDocsJson", () => {
           groups: [{ title: "Specs", sections: ["spec/domain"] }],
           include_unlisted: false,
         },
+        "spec/domain": [{ src: "docs/spec/domain/purchase.md", dst: "docs/portal/guides/purchase.md" }],
         adr: [{ src: "docs/adr/0001-x.md", dst: "docs/portal/guides/adr-0001-x.md" }],
+        design: [{ src: "docs/design/rest.md", dst: "docs/portal/guides/rest.md" }],
+      });
+
+      expect(docs.groups.map((group) => group.title)).toEqual(["Specs"]);
+      expect(warnings).toEqual([]);
+    });
+
+// doc-pair:begin
+    it("対訳のない Spec は両言語の目次に置く", () => {
+      const { docs } = build({
+        meta: { groups: [{ title: "Specs", sections: ["spec/domain"] }] },
       }, {
-        directories: [
-          { name: "spec/domain", hasIndexHtml: false, enFiles: ["purchase.md"], jaFiles: [] },
-          { name: "design", hasIndexHtml: false, enFiles: ["rest.md"], jaFiles: [] },
-        ],
+        directories: [{ name: "spec/domain", hasIndexHtml: false, enFiles: ["purchase.md"], jaFiles: [] }],
         rootEnFiles: [],
         rootJaFiles: [],
       });
 
-      expect(docs.groups.map((group) => group.title)).toEqual(["Specs"]);
       expect(docs.groups[0].sections[0].items).toMatchObject([
         { source: "docs/spec/domain/purchase.md", path: "../spec/domain/purchase.md", lang: "all" },
       ]);
-      expect(warnings).toEqual([]);
     });
+// doc-pair:end
   });
 
   describe("異常系", () => {

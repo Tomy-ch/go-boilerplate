@@ -192,7 +192,7 @@
   "scripts/doc-ref-lint/rules.test.ts": 6,
   "scripts/doc-ref-lint/rules.ts": 4,
   "scripts/make-help/help.test.ts": 1,
-  "scripts/portal/docs-json.test.ts": 50,
+  "scripts/portal/docs-json.test.ts": 52,
   "scripts/portal/docs-json.ts": 34,
   "scripts/portal/gen-docs-json.ts": 6,
   "scripts/portal/static-index.test.ts": 2,
