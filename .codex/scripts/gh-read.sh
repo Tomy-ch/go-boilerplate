@@ -10,6 +10,12 @@ usage() {
 
 [ "$#" -ge 1 ] || usage
 
+api_get() {
+  GH_HOST=github.com
+  export GH_HOST
+  exec gh api --method GET --paginate "$1"
+}
+
 case "$1" in
   auth-status)
     [ "$#" -eq 1 ] || usage
@@ -19,6 +25,34 @@ case "$1" in
     [ "$#" -eq 2 ] || usage
     path=$2
     case "$path" in
+      'repos/Tomy-ch/go-boilerplate/code-scanning/alerts?state=open&per_page=100'|\
+      'repos/Tomy-ch/go-boilerplate/dependabot/alerts?state=open&per_page=100')
+        api_get "$path"
+        ;;
+      repos/Tomy-ch/go-boilerplate/commits/*/check-runs)
+        sha=${path#repos/Tomy-ch/go-boilerplate/commits/}
+        sha=${sha%/check-runs}
+        case "$sha" in
+          ''|*[!0-9a-fA-F]*) usage ;;
+        esac
+        [ "${#sha}" -ge 7 ] && [ "${#sha}" -le 40 ] || usage
+        api_get "$path"
+        ;;
+      repos/Tomy-ch/go-boilerplate/branches/release/v*/protection/required_status_checks)
+        version=${path#repos/Tomy-ch/go-boilerplate/branches/release/v}
+        version=${version%/protection/required_status_checks}
+        case "$version" in
+          *[!0-9.]*|''|*.*.*.*) usage ;;
+          *.*.*) ;;
+          *) usage ;;
+        esac
+        major=${version%%.*}
+        minor_patch=${version#*.}
+        minor=${minor_patch%%.*}
+        patch=${minor_patch#*.}
+        [ -n "$major" ] && [ -n "$minor" ] && [ -n "$patch" ] || usage
+        api_get "$path"
+        ;;
       repos/Tomy-ch/go-boilerplate/actions/jobs/*)
         id=${path#repos/Tomy-ch/go-boilerplate/actions/jobs/}
         ;;
@@ -36,9 +70,7 @@ case "$1" in
     case "$id" in
       ''|*[!0-9]*) usage ;;
     esac
-    GH_HOST=github.com
-    export GH_HOST
-    exec gh api --method GET --paginate "$path"
+    api_get "$path"
     ;;
   *)
     usage

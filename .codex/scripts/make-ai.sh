@@ -2,7 +2,9 @@
 set -eu
 
 usage() {
-  printf '%s\n' '使い方: sh .codex/scripts/make-ai.sh ai-<許可済みターゲット> [BASE=origin/release/vX.Y.Z]' >&2
+  printf '%s\n' \
+    '使い方: sh .codex/scripts/make-ai.sh ai-<許可済みターゲット> [BASE=origin/release/vX.Y.Z]' \
+    '        sh .codex/scripts/make-ai.sh load-status|base-branch' >&2
   exit 2
 }
 
@@ -11,6 +13,10 @@ target=$1
 shift
 
 case "$target" in
+  load-status|base-branch)
+    [ "$#" -eq 0 ] || usage
+    exec make -s "$target"
+    ;;
   ai-actions-lint|ai-actions-shellcheck|ai-actions-zizmor|ai-actions-mise-pin-lint|\
   ai-md-lint|ai-md-mermaid-lint|ai-md-doc-ref-lint|ai-md-skill-lint|ai-md-premise-lint|\
   ai-pin-actions-check|ai-pin-images-check|ai-egress-check|ai-graphify-check|\
@@ -18,9 +24,16 @@ case "$target" in
   ai-required-check-lint|ai-openapi-client-check|ai-oapi-lint|ai-sql-lint|\
   ai-compose-lint|ai-docker-lint|ai-go-lint-config-check|ai-go-lint-fast|ai-go-test-arch|\
   ai-go-test-scripts-cached|ai-go-cooldown-audit|ai-tool-cooldown-audit|ai-tool-cooldown-outdated|\
+  ai-build-scripts|ai-slot-status|ai-go-fix|ai-tidy-lib|ai-gen-go-code|ai-py-lock|\
+  ai-gen-api-docs|ai-gen-portal-build|ai-gen-docs|ai-gen-docs-json|ai-sync-versions|\
+  ai-sqlc-generate-ci|\
   ai-tool-runners-build|ai-pnpm-cooldown-check|ai-gate-fix)
     [ "$#" -eq 0 ] || usage
     exec make "$target"
+    ;;
+  ai-merge-dml-ci)
+    [ "$#" -eq 0 ] || usage
+    exec make "$target" work-dir=.
     ;;
   ai-go-cooldown-gate|ai-tool-cooldown-gate)
     [ "$#" -eq 1 ] || usage

@@ -75,7 +75,8 @@ For the Make targets approved in `rules/routine-approvals.rules`, invoke
 two cooldown gates). The script accepts one approved `ai-` target per call and rejects additional
 targets, Make options, and arbitrary variable assignments. Direct `make ai-<target>` remains the
 ordinary Make interface, but an execpolicy prefix for it would also approve extra targets appended
-to the same command.
+to the same command. Use the same script with `load-status` or `base-branch` to read the
+two Make outputs that must remain visible instead of going to an `ai-` log.
 
 - **English is canonical.** Skill and configuration bodies are written in English. User-visible
   runtime output follows `AGENTS.md` and is Japanese by default.
