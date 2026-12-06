@@ -1,5 +1,6 @@
 import { runInNewContext } from "node:vm";
 
+import { parseHTML } from "linkedom";
 import { describe, expect, it } from "vitest";
 
 import type { DocItem, DocsJson } from "./docs-json";
@@ -136,7 +137,7 @@ describe("renderStaticIndex", () => {
 
     it("読み込み後に既存のセクション URL を解決する", () => {
       const html = renderStaticIndex(docs, "owner/project", revision);
-      const script = html.match(/<script>([\s\S]*?)<\/script>/)?.[1] ?? "";
+      const script = parseHTML(html).document.querySelector("script")?.textContent ?? "";
       expect(script).not.toBe("");
 
       const visited: string[] = [];
@@ -154,7 +155,7 @@ describe("renderStaticIndex", () => {
 
     it("スラッシュのない旧グループ URL を解決する", () => {
       const html = renderStaticIndex(docs, "owner/project", revision);
-      const script = html.match(/<script>([\s\S]*?)<\/script>/)?.[1] ?? "";
+      const script = parseHTML(html).document.querySelector("script")?.textContent ?? "";
       const visited: string[] = [];
       runInNewContext(script, {
         location: { hash: "#start" },
