@@ -111,7 +111,7 @@ func mustParse(t *testing.T, body string) *ssot {
 }
 
 func newSSOT() *ssot {
-	return &ssot{classes: map[string]*class{}, jobs: map[string]*jobSpec{}, reasons: map[string]string{}}
+	return &ssot{classes: map[string]*class{}, jobs: map[string]*jobSpec{}, reasons: map[string]string{}, ipJobs: map[string][]string{}}
 }
 
 func Test_run(t *testing.T) {
@@ -196,6 +196,13 @@ func Test_parseSSOT(t *testing.T) {
 			t.Parallel()
 			s := mustParse(t, testSSOT)
 			assert.Equal(t, policyBlock, s.jobs["a.yaml:one"].policy)
+		})
+
+		t.Run("IP の適用先を指定したジョブだけに限定する", func(t *testing.T) {
+			t.Parallel()
+			s := mustParse(t, testSSOT+"\n[ip.\"172.18.0.0/16\"]\nreason = \"service bridge\"\njobs = [\"a.yaml:one\"]\n")
+			assert.Equal(t, []string{"127.0.0.100", "172.18.0.0/16"}, s.ipsFor("a.yaml:one"))
+			assert.Equal(t, []string{"127.0.0.100"}, s.ipsFor("b.yaml:two"))
 		})
 
 		t.Run("sudo 未指定のジョブは sudo を外す", func(t *testing.T) {
@@ -718,6 +725,12 @@ func Test_ssot_validate(t *testing.T) {
 			t.Parallel()
 			_, err := parseSSOT("[ip.\"127.0.0.1\"]\n")
 			require.ErrorIs(t, err, errSSOTReason)
+		})
+
+		t.Run("IP の適用先が未定義なら弾く", func(t *testing.T) {
+			t.Parallel()
+			_, err := parseSSOT("[ip.\"172.18.0.0/16\"]\nreason = \"bridge\"\njobs = [\"missing.yaml:job\"]\n")
+			require.ErrorIs(t, err, errSSOTIPJob)
 		})
 
 		t.Run("クラスの不正なホストを弾く", func(t *testing.T) {

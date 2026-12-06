@@ -119,6 +119,7 @@ jobs:
           enable-sudo: false
           allowed-ips: |
             127.0.0.100
+            172.18.0.0/16
           allowed-domains: |
             api.github.com
             github.com

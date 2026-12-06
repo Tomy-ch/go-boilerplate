@@ -7,11 +7,25 @@
 # sudo は既定で外す（enable-sudo: false）。残すジョブは job セクションに sudo = "<それが要る根拠>" を
 # 書く。そのジョブでは遮断を外せるので、長命の secret を渡さない。理由は README の Runner Hardening 節。
 
-# 全ジョブが許す IP。セクション名が IPv4 のアドレスか CIDR で、reason がそれを許す根拠と外す条件。
+# 許可 IP。セクション名は IPv4 アドレスか CIDR。jobs を省略すると全ジョブに適用する。
 # IPv6 は bullfrog が allowed-ips に受け付けないので書けない。localhost が ::1 に解決されると公開ポート
 # への接続が Blocked として残る。繋がるのは 127.0.0.1 へ戻るクライアントだけで、psql は戻らない。
 [ip."127.0.0.100"]
 reason = "一部の hosted runner（westus2）では egress proxy の試験が resolv.conf の先頭をこのローカル転送役にする。bullfrog が信用する DNS サーバに無いので、許さないと名前解決が止まる。転送先の問い合わせも bullfrog の DNS 判定を通るので許すドメインは広がらない。外す条件は runner の resolv.conf が 127.0.0.53 だけを指すようになること"
+
+[ip."172.18.0.0/16"]
+reason = "hosted runner のサービスコンテナ用 Docker bridge。公開ポートへの localhost 接続が bullfrog に遮断されたため、その bridge を使うジョブだけに許す。外す条件はサービスへの接続がこの許可なしで通ること"
+jobs = [
+  "app-di-startup-check.yaml:app-boot-check",
+  "auto-generate-docs.yaml:generate-docs",
+  "gen-db-artifacts-check.yaml:generate-db-check",
+  "go-test.yaml:go-test",
+  "job-boot-check.yaml:job-boot-check",
+  "outbox-relay-boot-check.yaml:outbox-relay-boot-check",
+  "sample-removal-check.yaml:sample-removal-check",
+  "worker-boot-check.yaml:worker-boot-check",
+  "zap-api-scan.yaml:dast",
+]
 
 [class.base]
 hosts = [
