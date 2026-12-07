@@ -189,6 +189,10 @@ cross-layer 統合（handler → usecase → domain → infra）が全体とし�
 
 前提:
 
+- DB スロットを所有している worktree では、[動作確認コマンド](../../README.md#conventions)を使う。
+  `sh .codex/scripts/runtime-check.sh start` で起動し、`get-trace /PATH [SEEDED_SUBJECT]` で
+  GET の応答とトレースを確認する。アプリの調査には `ps` と `logs` を使い、
+  終了時は `stop` を実行する。更新系は対象エンドポイントに合わせたリクエストで確認する。
 - `make serve` 稼働中で `api_server` ログが `[Fx] RUNNING` 到達（`scaffold-controller` の DI 起動確認）。
 - `make db-init` 実行済み（local + test を seed する正準セットアップ）。
 

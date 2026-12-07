@@ -201,6 +201,9 @@ Collect all findings and **dedup** by (file, line, claim) — and when two lense
 
 Run this **only if Step 1 found a touched endpoint**, and run it from the **orchestrator (main session)**, not a subagent — it needs interactive bash, real DB/state, log reading, and possibly user confirmation. Follow `scaffold-endpoint` Phase 7:
 
+Use the [worktree runtime commands](../../README.md#conventions) for startup, GET and HEAD checks,
+trace retrieval, app diagnostics, and shutdown. Use the endpoint-specific request for mutations.
+
 1. `make go-test` (mocked) does NOT build the real Fx graph, run auth/OpenAPI middleware, or touch the DB — so this stage exists to catch what Step 2's `runtime-gap` lens only *predicts*.
 2. Pick/seed a target row in a known state. For credential/state-sensitive checks, create a row whose plaintext/state you control.
 3. `curl` the touched endpoint(s) (local auth: `Authorization: Bearer debug:<subject>`) and assert: happy path; key error paths (404 / 400 / 422); and — **if the operation declares `security:`** — no-token ⇒ 401 (prove it is actually protected). For IDOR-shaped findings, curl as a *different* subject and assert it cannot reach another subject's resource.

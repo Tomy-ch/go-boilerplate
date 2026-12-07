@@ -195,6 +195,10 @@ Then run the **runtime verification (curl + o11y)**. `make go-test` uses **mocke
 
 Preconditions:
 
+- For a worktree with an owned DB slot, use the [runtime commands](../../README.md#conventions):
+  `sh .codex/scripts/runtime-check.sh start`, then `get-trace /PATH [SEEDED_SUBJECT]` to check
+  a GET response together with its trace. Use `ps` and `logs` for app diagnostics
+  and `stop` when finished. Use the endpoint-specific request for mutations.
 - `make serve` is running and the `api_server` log reached `[Fx] RUNNING` (the DI boot check from `scaffold-controller`).
 - `make db-init` has run (seeds local + test DB — the canonical setup).
 

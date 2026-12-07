@@ -540,6 +540,11 @@ the PR comment and the final report, naming the issue numbers. Do not treat it a
 
 Exercise the real HTTP path against the running system. No mode relaxes this.
 
+In a worktree with an owned DB slot, use the [runtime commands](../../README.md#conventions) for
+startup, GET and HEAD, trace lookup, app diagnostics, and shutdown. Pass the seeded subject to
+`get` or `head` for authentication. For mutations, obtain the token and send the endpoint-specific
+request as shown below.
+
 ```bash
 make serve                                    # API on 8080+N, mock-auth on 2010+N
 
