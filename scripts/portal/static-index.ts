@@ -51,7 +51,15 @@ function itemLanguage(item: DocItem): Language | "all" {
 }
 
 function renderItems(items: readonly DocItem[], repository: string, revision: string): string {
-  return `<ul>${items.map((item) => `<li><a href="${escapeHtml(itemUrl(item, repository, revision))}">${escapeHtml(item.name)}</a>${itemLanguage(item) === "all" ? "" : ` <small>${itemLanguage(item).toUpperCase()}</small>`}</li>`).join("")}</ul>`;
+  const entries = items.map((item) => {
+    const language = itemLanguage(item);
+    const languageLabel = language === "all" ? "" : ` <small>${language.toUpperCase()}</small>`;
+    const href = escapeHtml(itemUrl(item, repository, revision));
+
+    return `<li><a href="${href}">${escapeHtml(item.name)}</a>${languageLabel}</li>`;
+  });
+
+  return `<ul>${entries.join("")}</ul>`;
 }
 
 function visibleItems(items: readonly DocItem[], language: Language): DocItem[] {
@@ -90,7 +98,7 @@ export function renderStaticIndex(docs: DocsJson, repository: string, revision: 
     return `<section id="${language}" lang="${language}"><h1>${title}</h1>${groups}<section><h2>${language === "en" ? "References" : "参考資料"}</h2><ul>${references}</ul></section></section>`;
   }).join("");
 
-  return `<!doctype html>
+  return String.raw`<!doctype html>
 <html lang="${languages[0]}">
 <head>
 <meta charset="utf-8">
@@ -101,7 +109,7 @@ export function renderStaticIndex(docs: DocsJson, repository: string, revision: 
 <body>
 <nav aria-label="Language">${languages.map((language) => `<a href="#${language}">${language === "en" ? "English" : "日本語"}</a>`).join("")}</nav>
 ${pages}
-<script>function route(){const match=location.hash.match(/^#\\/?([a-z0-9-]+)(?:\\/([a-z0-9-]+))?$/);if(!match)return;const group=match[1]==="get-started"?"setup":match[1];const lang="${languages[0]}";const id=match[2]?"section-"+lang+"-"+group+"-"+match[2]:"group-"+lang+"-"+group;document.getElementById(id)?.scrollIntoView()}addEventListener("hashchange",route);route()</script>
+<script>function route(){const match=location.hash.match(/^#\/?([a-z0-9-]+)(?:\/([a-z0-9-]+))?$/);if(!match)return;const group=match[1]==="get-started"?"setup":match[1];const lang="${languages[0]}";const id=match[2]?"section-"+lang+"-"+group+"-"+match[2]:"group-"+lang+"-"+group;document.getElementById(id)?.scrollIntoView()}addEventListener("hashchange",route);route()</script>
 </body>
 </html>
 `;
