@@ -563,7 +563,7 @@ and a rewritten ADR are not the same amount of work to re-extract.
 | --- | --- | --- |
 | `make gen-portal-docs` | Generates Portal documentation. | None |
 | `make gen-docs-json` | Generates Portal documentation link JSON. | None |
-| `make gen-portal-build` | Generates the static Portal index under `docs/portal/`. | None |
+| `make gen-portal-build` | Generates the static Portal index under `docs/portal/`. | Set `GITHUB_REPOSITORY=owner/repo` if `origin` uses a GitHub SSH host alias. |
 | `make gen-portal-docs-ci` | Generates Portal documentation directly via Node.js script. | CI target |
 | `make gen-docs-json-ci` | Generates Portal JSON directly via Node.js script. | CI target |
 | `make gen-portal-build-ci` | Generates the static Portal index directly with the TypeScript script. | CI target |
@@ -576,7 +576,7 @@ and a rewritten ADR are not the same amount of work to re-extract.
 | --- | --- | --- |
 | `make gen` | Executes all code and documentation generation in batch. | Executes `gen-api` → `gen-query` → `gen-docs`. |
 | `make gen-api` | Executes API-related generation in batch. | Executes `gen-bundle-oapi` →  `gen-api-docs` → `gen-go-code`. |
-| `make gen-docs` | Executes documentation-related generation in batch. | Executes `gen-portal-docs`, `gen-docs-json`, and `gen-portal-build`. |
+| `make gen-docs` | Executes documentation-related generation in batch. | Executes `gen-portal-docs` and `gen-docs-json`. Use `gen-portal-build` to preview the static index. |
 | `make gen-all-docs` | Executes all documentation generation processes. | Executes `gen-docs`, `gen-db-schema`, `gen-test-repo`. |
 | `make gen-query` | Executes SQLC code generation in batch. | Executes `dump-schema` → `merge-dml` → `gen-sqlc` → `fmt`. |
 | `make gen-query-repo` | Executes SQLC code generation for Repository. | Executes `dump-schema` → `merge-dml-repo` → `gen-sqlc`. |

@@ -23,7 +23,6 @@ gen-api:
 gen-docs:
 	@$(MAKE) gen-portal-docs
 	@$(MAKE) gen-docs-json
-	@$(MAKE) gen-portal-build
 
 gen-all-docs:
 	@$(MAKE) gen-api-docs

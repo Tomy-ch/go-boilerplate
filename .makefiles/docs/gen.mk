@@ -24,7 +24,7 @@ gen-portal-docs:
 
 gen-portal-build:
 	@echo "🔍 Portalの静的目次を生成します..."
-	GIT_ORIGIN_URL="$$(git remote get-url origin)" GITHUB_SHA="$$(git rev-parse HEAD)" docker compose run --rm -e GIT_ORIGIN_URL -e GITHUB_SHA node_tool_runner make gen-portal-build-ci
+	GIT_ORIGIN_URL="$$(git remote get-url origin)" GITHUB_SHA="$$(git rev-parse HEAD)" docker compose run --rm -e GIT_ORIGIN_URL -e GITHUB_SHA -e GITHUB_REPOSITORY node_tool_runner make gen-portal-build-ci
 	@echo "✅ Portalの静的目次を生成しました。"
 
 gen-docs-json-ci:
