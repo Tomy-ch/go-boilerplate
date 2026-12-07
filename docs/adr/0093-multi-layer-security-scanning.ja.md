@@ -116,12 +116,13 @@ Dependency Review（GitHub の依存グラフ API）、Scorecard（OIDC によ�
 **3. 全ジョブをランナーレベルでハードニングする。**
 
 `.github/workflows/**` のうちステップを持つ全ジョブは、checkout より前に `bullfrogsec/bullfrog` を
-置く。`egress-policy: block` とし、名前解決も同じ一覧に限る（`dns-policy: allowed-domains-only`）。
-これでそのジョブが本来行わない外向き通信をすべて拒否する。`trufflehog` の 1 ジョブだけは `audit` のままで、
+置く。`trufflehog` 以外は `egress-policy: block` とし、名前解決も同じ一覧に限る
+（`dns-policy: allowed-domains-only`）。ランナーホストからの未登録の外向き通信を拒否する。
+`trufflehog` の 1 ジョブだけは `audit` のままで、
 上限のない発行元集合へ候補資格情報を問い合わせて検証するため、ここでの遮断は本物の漏洩を黙って
 「未検証」へ格下げしてしまう。このステップは先頭でなければならないため、composite action には
 置けない（`uses: ./…` は先に checkout を要する）。代わりに入力を `.github/egress.toml` の SSOT から
-生成する。中身は、能力クラス単位の許可ドメインとジョブ固有の `extra`、全ジョブが許可する IP、
+生成する。中身は、能力クラス単位の許可ドメインとジョブ固有の `extra`、全体またはジョブ別の許可 IP、
 sudo を残すジョブである。IP と sudo の例外には、それぞれ理由を付ける。`make egress-check` は次の
 いずれでも落ちる。drift、`steps:` を持つのに bullfrog ステップが無いジョブ、ジョブの先頭にない
 bullfrog ステップ、生成側が管理するステップの形の外でのこのアクションへの言及、どの workflow の
@@ -140,13 +141,16 @@ builder、workspace をマウントしホストネットワークで動かすス
 ジョブの `id-token` はジョブより長くは生きない。イメージのビルドと Scorecard は、sudo と
 `id-token: write` を両方持つ。
 
-全ジョブが許可する IP はランナー内部のものである。`127.0.0.100`（GitHub が egress proxy を試験
-している間に一部のホステッドランナーへ与えられる resolver）と、Docker のアドレス範囲
-`172.16.0.0/12`（ホストから service container の公開ポートへの接続は、コンテナのアドレスで判定
-される）である。どちらも外部の宛先ではない。bullfrog は `allowed-ips` に IPv4 しか受け付けない
+全ジョブは、一部のホステッドランナーで GitHub が egress proxy を試験している間に使うランナー内部の
+resolver `127.0.0.100` を許可する。service container を使うジョブだけが Docker bridge の
+`172.18.0.0/16` を許可し、DAST は既定の `docker0` bridge 上の mock OIDC コンテナ用に
+`172.17.0.0/16` も許可する。`.github/egress.toml` のセクションで `jobs` を省略すると全ジョブ、
+指定するとそのジョブだけに適用する。以前の全ジョブ共通の `172.16.0.0/12` 許可は削除した。
+これらはランナー内部の接続先であり、外部の宛先ではない。ホステッドランナーの CI で限定した範囲でも
+service container に接続できることを確認した。bullfrog は `allowed-ips` に IPv4 しか受け付けない
 ため、IPv6 の loopback は許可できない。`localhost` を `::1` に解決するクライアントは、遮断された
 接続をジョブサマリーに残す。繋がるのは、その後 `127.0.0.1` へ切り替えるクライアントだけである。
-`psql` は切り替えないので、Postgres のセットアップは `127.0.0.1` へ繋ぐ。
+Postgres のセットアップは service container 内のクライアントを使う。
 
 **ベンダーの選定。** bullfrog を選んだのは、有料プランなしで private リポジトリでも遮断できるから
 である。ソースは MIT ライセンスで、pin した SHA
@@ -160,9 +164,13 @@ post ステップはすべての接続を判定付きでジョブサマリに書
 ジョブログに出ない。**受け入れた限界**: 1 社が保守する小さなプロジェクトである。agent には SLSA
 provenance が無く、あるのはそのチェックサムだけである。このステップは、フィルタが立ち上がる前に
 `nftables` と `libnetfilter-queue-dev` を pin なしで `sudo apt-get install` する。ワイルドカードや
-CDN の共有 IP は、意図した 1 ホストより多くを通す。ユーザー定義ネットワーク上のコンテナが、自分が
-既に持つアドレスへ張る IPv4 接続は判定されない（解決する名前は判定される）。新しい接続は loopback
-も含めすべて、単一のユーザー空間ループの判定を待つ。そのため接続の多い処理はフィルタなしより遅い。
+CDN の共有 IP は、意図した 1 ホストより多くを通す。
+[ホステッドランナーでの実測](https://github.com/Tomy-ch/go-boilerplate/actions/runs/47613461010)では、
+ランナーホストから `1.1.1.1:443` への接続は拒否された一方、フィルタが有効な状態で独自 Docker
+bridge 上のコンテナは同じ IP へ接続できた。そのため、ドメインと IP の許可リストをこの種の bridge
+上のプロセスの egress 境界とはみなせない。この実測だけでは、すべての Docker ネットワークや将来の
+agent の動作までは確定しない。ホストからの新しい接続は loopback も含め、単一のユーザー空間ループの
+判定を待つ。そのため接続の多い処理はフィルタなしより遅い。
 拒否した IPv6 接続は reset を返さずに捨てられる。`127.0.0.1` より先に `::1` を試すクライアントは、
 自分の接続タイムアウトまで待つことになる（DAST ジョブはこのため loopback の IPv6 を無効にする。
 sudo の無いジョブはこの遅延を負う）。対応するのは GitHub ホステッドの Ubuntu ランナーだけである。

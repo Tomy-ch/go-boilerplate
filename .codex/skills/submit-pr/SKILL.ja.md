@@ -15,7 +15,7 @@ PR の本文は `.github/pull_request_template.md` をひな型にして埋め�
 
 ## 前提
 
-- `gh` CLI がインストールされ、認証済みであること（`gh auth status` が成功する）。
+- `gh` CLI がインストールされ、認証済みであること（`sh .codex/scripts/gh-read.sh auth-status` が成功する）。
 - 現在のブランチが保護ブランチ（`production` / `develop` / `staging` / `release/*`）ではないこと。
 - working tree がクリーンであること。未コミット変更がある場合はスキルを中断し、先に `/commit` を実行するよう促す。
 
@@ -28,14 +28,14 @@ git rev-parse --abbrev-ref HEAD                          # 現在のブランチ
 git status --porcelain                                   # working tree の状態
 git rev-parse --verify '@{u}' 2>/dev/null                # upstream の有無
 git log '@{u}'..HEAD --oneline 2>/dev/null               # 未 push コミット（upstream がある場合）
-gh auth status
+sh .codex/scripts/gh-read.sh auth-status
 ```
 
 以下のいずれかに該当する場合は中断する。
 
 - ブランチが `^(production|develop|staging|release/.+)$` にマッチする → feature ブランチに切り替えるようユーザーに伝える。
 - `git status --porcelain` が非空 → 先に `/commit`（または stash）を実行するようユーザーに伝える。
-- `gh auth status` が失敗 → `gh auth login` の実行をユーザーに依頼する。
+- `sh .codex/scripts/gh-read.sh auth-status` が失敗 → `gh auth login` の実行をユーザーに依頼する。
 
 Step 2 に進むときの状態は以下の 4 パターン。
 
@@ -277,7 +277,7 @@ PR の URL を報告したら、**必ず PR ベースのレビュー実行可否
 - [ ] 現在のブランチが保護ブランチではない
 - [ ] (必須) Phase 0（Step 1）で push 前 `/impl-review` の実行可否を確認した（レビューを選んだら submit-pr はキャンセルし、review→fix→commit→再実行へ案内）
 - [ ] push 前の working tree がクリーンだった
-- [ ] `gh auth status` が成功した
+- [ ] `sh .codex/scripts/gh-read.sh auth-status` が成功した
 - [ ] PR テンプレートを読み、本文に反映した
 - [ ] タイトル・本文が日本語である
 - [ ] タイトルが 70 文字以内である

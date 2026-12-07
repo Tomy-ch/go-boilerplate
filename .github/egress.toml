@@ -7,14 +7,29 @@
 # sudo は既定で外す（enable-sudo: false）。残すジョブは job セクションに sudo = "<それが要る根拠>" を
 # 書く。そのジョブでは遮断を外せるので、長命の secret を渡さない。理由は README の Runner Hardening 節。
 
-# 全ジョブが許す IP。セクション名が IPv4 のアドレスか CIDR で、reason がそれを許す根拠と外す条件。
+# 許可 IP。セクション名は IPv4 アドレスか CIDR。jobs を省略すると全ジョブに適用する。
 # IPv6 は bullfrog が allowed-ips に受け付けないので書けない。localhost が ::1 に解決されると公開ポート
 # への接続が Blocked として残る。繋がるのは 127.0.0.1 へ戻るクライアントだけで、psql は戻らない。
 [ip."127.0.0.100"]
 reason = "一部の hosted runner（westus2）では egress proxy の試験が resolv.conf の先頭をこのローカル転送役にする。bullfrog が信用する DNS サーバに無いので、許さないと名前解決が止まる。転送先の問い合わせも bullfrog の DNS 判定を通るので許すドメインは広がらない。外す条件は runner の resolv.conf が 127.0.0.53 だけを指すようになること"
 
-[ip."172.16.0.0/12"]
-reason = "docker の既定のアドレス帯。ホストからサービスコンテナへの接続（localhost の公開ポート）はコンテナの IP 宛てとして判定されるので、許さないと DB などに繋がらない。私設のアドレス帯で外への宛先は増えない。外す条件はサービスコンテナと公開ポートを使うジョブが無くなること"
+[ip."172.18.0.0/16"]
+reason = "hosted runner のサービスコンテナ用 Docker bridge。公開ポートへの localhost 接続が bullfrog に遮断されたため、その bridge を使うジョブだけに許す。外す条件はサービスへの接続がこの許可なしで通ること"
+jobs = [
+  "app-di-startup-check.yaml:app-boot-check",
+  "auto-generate-docs.yaml:generate-docs",
+  "gen-db-artifacts-check.yaml:generate-db-check",
+  "go-test.yaml:go-test",
+  "job-boot-check.yaml:job-boot-check",
+  "outbox-relay-boot-check.yaml:outbox-relay-boot-check",
+  "sample-removal-check.yaml:sample-removal-check",
+  "worker-boot-check.yaml:worker-boot-check",
+  "zap-api-scan.yaml:dast",
+]
+
+[ip."172.17.0.0/16"]
+reason = "DAST の mock OIDC コンテナは既定の docker0 bridge で起動し、ホストの公開ポート 4000 から接続する。外す条件は mock OIDC を docker0 を使わない起動方法に変えること"
+jobs = ["zap-api-scan.yaml:dast"]
 
 [class.base]
 hosts = [
@@ -76,26 +91,15 @@ hosts = [
   "security.debian.org",
 ]
 
-[class.db]
-hosts = [
-  "apt.postgresql.org",
-  "www.postgresql.org",
-  "archive.ubuntu.com",
-  "azure.archive.ubuntu.com",
-  "security.ubuntu.com",
-  "esm.ubuntu.com",
-  "motd.ubuntu.com",
-]
-
 [job."actions-lint.yaml:actions-lint"]
 classes = ["mise"]
 
 [job."app-di-startup-check.yaml:app-boot-check"]
-classes = ["image"]
+classes = ["mise"]
 
 [job."auto-generate-docs.yaml:generate-docs"]
-classes = ["image", "db"]
-sudo = "setup-postgres が sudo apt-get で PostgreSQL のクライアントを入れる。gen-db-schema-ci の docker run がホストのパスをマウントし --network host を使い、tool-runner の docker compose run がリポジトリをマウントする"
+classes = ["image"]
+sudo = "gen-db-schema-ci の docker run がホストのパスをマウントし --network host を使い、tool-runner の docker compose run がリポジトリをマウントする。生成後に sudo chown で所有者を戻す"
 
 [job."auto-generate-docs.yaml:open-pr"]
 classes = []
@@ -198,8 +202,7 @@ classes = ["mise"]
 classes = []
 
 [job."gen-db-artifacts-check.yaml:generate-db-check"]
-classes = ["image", "db"]
-sudo = "setup-postgres が sudo apt-get で PostgreSQL のクライアントを入れる"
+classes = ["mise"]
 
 [job."gen-go-artifacts-check.yaml:changes"]
 classes = []
@@ -223,14 +226,13 @@ classes = ["mise"]
 classes = []
 
 [job."go-lint.yaml:go-lint"]
-classes = ["image"]
+classes = ["mise"]
 
 [job."go-test.yaml:changes"]
 classes = []
 
 [job."go-test.yaml:go-test"]
-classes = ["image", "db"]
-sudo = "setup-postgres が sudo apt-get で PostgreSQL のクライアントを入れる"
+classes = ["image"]
 
 [job."graphify-check.yaml:graphify-check"]
 classes = ["mise"]
@@ -259,7 +261,7 @@ classes = ["image"]
 sudo = "docker/setup-buildx-action の docker-container driver が buildkit を特権コンテナで起動する"
 
 [job."job-boot-check.yaml:job-boot-check"]
-classes = ["image"]
+classes = ["mise"]
 
 [job."doc-language-removal-check.yaml:doc-language-removal-check"]
 classes = ["mise"]
@@ -274,10 +276,15 @@ classes = []
 classes = []
 
 [job."md-lint.yaml:md-lint"]
-classes = ["image"]
+classes = ["mise"]
 
 [job."migration-check.yaml:migration-check"]
-classes = ["image"]
+classes = []
+extra = [
+  "proxy.golang.org",
+  "sum.golang.org",
+  "storage.googleapis.com",
+]
 
 [job."notify.yaml:notify"]
 classes = []
@@ -335,18 +342,18 @@ extra = [
 ]
 
 [job."outbox-relay-boot-check.yaml:outbox-relay-boot-check"]
-classes = ["image"]
+classes = ["mise"]
 
 [job."pin-actions-check.yaml:pin-actions-check"]
-classes = ["image"]
+classes = ["mise"]
 
 [job."pin-images-check.yaml:pin-images-check"]
-classes = ["image"]
+classes = ["mise"]
 
 # sample-api:begin
 [job."sample-removal-check.yaml:sample-removal-check"]
-classes = ["image", "db"]
-sudo = "setup-postgres が sudo apt-get で PostgreSQL のクライアントを入れる"
+classes = ["image"]
+sudo = "サンプル削除後の生成で docker compose run の tool-runner がワークスペースをホストパスからマウントする"
 # sample-api:end
 
 [job."scorecard.yaml:scorecard"]
@@ -370,16 +377,16 @@ extra = [
 classes = []
 
 [job."scripts-check.yaml:scripts-check"]
-classes = ["image"]
+classes = ["mise"]
 
 [job."secret-scan.yaml:secret-scan"]
-classes = ["image"]
+classes = ["mise"]
 
 [job."secret-scan.yaml:trivy-secret"]
-classes = ["image"]
+classes = ["mise"]
 
 [job."setup-scripts-check.yaml:setup-scripts-check"]
-classes = ["image"]
+classes = ["mise"]
 
 [job."sonarqube.yaml:preflight"]
 classes = []
@@ -391,7 +398,7 @@ classes = []
 classes = []
 
 [job."sonarqube.yaml:sonarqube"]
-classes = ["image", "db", "mise"]
+classes = ["mise"]
 extra = [
   "sonarcloud.io",
   "*.sonarcloud.io",
@@ -410,7 +417,7 @@ extra = [
 classes = ["mise"]
 
 [job."sync-versions-check.yaml:sync-versions-check"]
-classes = ["image"]
+classes = ["mise"]
 
 [job."tidy-check.yaml:changes"]
 classes = []
@@ -436,10 +443,15 @@ extra = [
 ]
 
 [job."trivy-fs.yaml:trivy-fs"]
-classes = ["image"]
+classes = ["mise"]
+extra = [
+  "mirror.gcr.io",
+  "ghcr.io",
+  "pkg-containers.githubusercontent.com",
+]
 
 [job."trivy-fs.yaml:trivy-license"]
-classes = ["image"]
+classes = ["mise"]
 
 [job."trivy-release-gate.yaml:trivy-fs-release"]
 classes = ["mise"]
@@ -461,7 +473,7 @@ extra = [
 ]
 
 [job."worker-boot-check.yaml:worker-boot-check"]
-classes = ["image"]
+classes = ["mise"]
 
 [job."zap-api-scan.yaml:dast"]
 classes = ["image"]
@@ -472,7 +484,7 @@ extra = [
 ]
 
 [job."zizmor.yaml:zizmor"]
-classes = ["image"]
+classes = ["mise"]
 
 [job."trufflehog.yaml:trufflehog"]
 egress_policy = "audit"

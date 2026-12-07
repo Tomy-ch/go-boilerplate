@@ -83,7 +83,7 @@ jobs:
           enable-sudo: true
           allowed-ips: |
             127.0.0.100
-            172.16.0.0/12
+            172.18.0.0/16
           allowed-domains: |
             api.github.com
             github.com
@@ -131,13 +131,6 @@ jobs:
             dl-cdn.alpinelinux.org
             deb.debian.org
             security.debian.org
-            apt.postgresql.org
-            www.postgresql.org
-            archive.ubuntu.com
-            azure.archive.ubuntu.com
-            security.ubuntu.com
-            esm.ubuntu.com
-            motd.ubuntu.com
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -157,6 +150,7 @@ jobs:
       - name: Setup DB
         uses: ./.github/actions/setup-postgres
         with:
+          container_id: ${{ job.services.database.id }}
           db: ${{ env.DB }}
           user: ${{ env.DB_USER }}
           password: ${{ env.DB_PASSWORD }}
@@ -272,7 +266,6 @@ jobs:
           enable-sudo: false
           allowed-ips: |
             127.0.0.100
-            172.16.0.0/12
           allowed-domains: |
             api.github.com
             github.com

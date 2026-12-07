@@ -1,7 +1,7 @@
 # Repeatedly approved repository workflow commands. The existing prompt and
 # forbidden rules in this directory still take precedence over these allows.
 prefix_rule(
-    pattern = ["git", ["add", "commit", "fetch", "status", "diff", "log", "rev-parse", "rev-list", "ls-remote"]],
+    pattern = ["git", ["add", "commit", "fetch", "status", "diff", "log", "rev-parse", "rev-list", "ls-remote", "show", "merge-base", "ls-files", "check-ignore"]],
     decision = "allow",
     justification = "通常の Git 作業は都度のコマンド承認なしで実行する",
 )
@@ -39,15 +39,19 @@ prefix_rule(
 )
 
 prefix_rule(
-    pattern = ["make", ["ai-gate-fix", "ai-go-cooldown-gate", "ai-pnpm-cooldown-check"]],
+    pattern = ["sh", ".codex/scripts/make-ai.sh"],
     decision = "allow",
-    justification = "過去に承認されたリポジトリの検証ターゲットを許可する",
+    justification = "検証済みの ai- ターゲットだけを単独実行する",
+    match = ["sh .codex/scripts/make-ai.sh ai-md-lint"],
+    not_match = ["sh .codex/scripts/other.sh ai-md-lint"],
 )
 
 prefix_rule(
-    pattern = ["make", ["ai-actions-lint", "ai-actions-shellcheck", "ai-md-lint", "ai-md-mermaid-lint", "ai-md-doc-ref-lint", "ai-pin-actions-check", "ai-pin-images-check", "ai-egress-check", "ai-scripts-test", "ai-scripts-test-cached", "ai-scripts-typecheck", "ai-required-check-lint", "ai-tool-runners-build", "ai-pnpm-cooldown-check", "ai-tool-cooldown-gate"]],
+    pattern = ["sh", ".codex/scripts/install-locked.sh"],
     decision = "allow",
-    justification = "履歴で承認された読み取り中心の検証ターゲットを許可する",
+    justification = "mise.toml、pnpm lockfile、go.sum に固定された依存だけをインストールする",
+    match = ["sh .codex/scripts/install-locked.sh pnpm-scripts"],
+    not_match = ["sh .codex/scripts/other.sh pnpm-scripts"],
 )
 
 prefix_rule(

@@ -31,7 +31,6 @@ jobs:
           enable-sudo: false
           allowed-ips: |
             127.0.0.100
-            172.16.0.0/12
           allowed-domains: |
             api.github.com
             github.com
@@ -117,10 +116,10 @@ jobs:
           egress-policy: block
           dns-policy: allowed-domains-only
           collect-process-info: false
-          enable-sudo: true
+          enable-sudo: false
           allowed-ips: |
             127.0.0.100
-            172.16.0.0/12
+            172.18.0.0/16
           allowed-domains: |
             api.github.com
             github.com
@@ -155,26 +154,6 @@ jobs:
             api.npmjs.org
             api.osv.dev
             npm.jsr.io
-            docker.io
-            index.docker.io
-            registry-1.docker.io
-            auth.docker.io
-            *.docker.io
-            production.cloudflare.docker.com
-            production.cloudfront.docker.com
-            mirror.gcr.io
-            ghcr.io
-            pkg-containers.githubusercontent.com
-            dl-cdn.alpinelinux.org
-            deb.debian.org
-            security.debian.org
-            apt.postgresql.org
-            www.postgresql.org
-            archive.ubuntu.com
-            azure.archive.ubuntu.com
-            security.ubuntu.com
-            esm.ubuntu.com
-            motd.ubuntu.com
 
       # fetch-depth: 0 so the PR's base and head commits are present locally. The default
       # shallow checkout fetches only the merge commit, so the `git diff` that classifies the
@@ -201,6 +180,7 @@ jobs:
         id: setup_db
         uses: ./.github/actions/setup-postgres
         with:
+          container_id: ${{ job.services.database.id }}
           db: ${{ env.DB }}
           user: ${{ env.DB_USER }}
           password: ${{ env.DB_PASSWORD }}

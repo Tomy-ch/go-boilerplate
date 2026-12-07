@@ -37,7 +37,7 @@
 | シークレットスキャン（gitleaks / TruffleHog） | 強制 | コミットされたシークレットは許容可能な取引ではない |
 | `zizmor` | 強制 | high severity のみ。例外は `.github/zizmor.yml` にファイル単位で。pre-commit でもオフライン監査のみでゲートする |
 | 報告系スキャナ（`trivy-fs` / `osv-scanner` / `govulncheck` / CodeQL） | 検知 | code scanning と PR には届くが、ブロックしない |
-| `bullfrog`（`egress-policy: block`、`enable-sudo: false`） | 強制 | ジョブの許可ドメインと IP の外への egress を拒否し、sudo が無ければ特権コンテナとホストパスのマウントも拒否する。`trufflehog` だけが `audit` で、SSOT で宣言したジョブだけが sudo を残す |
+| `bullfrog`（`egress-policy: block`、`enable-sudo: false`） | 強制 | ジョブの許可ドメインと IP の外へのランナーホストからの egress を拒否し、sudo が無ければ特権コンテナとホストパスのマウントも拒否する。[ホステッドランナーでの実測では、独自 Docker ブリッジはホストのフィルターを迂回した](../../.github/workflows/README.ja.md#ランナーのハードニング)。`trufflehog` だけが `audit` で、SSOT で宣言したジョブだけが sudo を残す |
 | `CODEOWNERS` | 強制 | 「この判断はこのロールのもの」を支えるレビュー要求 |
 | OpenSSF Scorecard | 検知 | 姿勢の計測であり判定ではない |
 

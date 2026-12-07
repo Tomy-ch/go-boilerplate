@@ -385,20 +385,19 @@ SARIF アップロードと sticky な PR コメントはどちらも切って�
 
 #### ランナーのハードニング
 
-このディレクトリのうちステップを持つ全ジョブは、`bullfrogsec/bullfrog` を `egress-policy: block` で先頭に置いています。許可ドメインはジョブ専用で、名前解決もそれに限ります（`dns-policy: allowed-domains-only`）。新しい外向き接続はすべてこの一覧と照合され、載っていない宛先は遮断されます。侵害されたアクションやツールの推移的ダウンロードは、そのジョブが本来必要としない宛先へ持ち出すことができません。決定の記録とベンダーについて受け入れた限界は [ADR-0093](../../docs/adr/0093-multi-layer-security-scanning.ja.md) の決定 3 にあります。
+このディレクトリのうちステップを持つ全ジョブは、`bullfrogsec/bullfrog` を先頭に置いています。`trufflehog` 以外は `egress-policy: block` で動き、許可ドメインと名前解決をジョブごとに制限します（`dns-policy: allowed-domains-only`）。これらのジョブは、ランナーホストからの未許可の外向き接続を遮断します。決定の記録とベンダーについて受け入れた限界は [ADR-0093](../../docs/adr/0093-multi-layer-security-scanning.ja.md) の決定 3 にあり、Docker bridge の実測した限界は下に記します。
 
 このステップは**全ジョブにインラインのまま置きます**。これは好みではなく制約です。ローカルの composite action（`uses: ./.github/actions/*`）はリポジトリが checkout 済みでなければ解決できず、bullfrog は checkout の**前**に走る必要があります。checkout 自体が外向き通信であり、それを守るのが目的だからです。括り出せば、塞ごうとしている窓がそのまま開きます。この案は繰り返し再提案されますが、答えは「検討して見送った」ではなく「そもそも成立しない」です。
 
 **固定されていないのは、その一覧を何処から持ってくるかです。** 正本は [`.github/egress.toml`](../egress.toml) です。`make egress-apply` が各ジョブの bullfrog ステップの `with:` ブロックへ書き込みます。`make egress-check` は、ステップが正本からずれたとき、ステップを持つジョブの先頭に bullfrog ステップが無いとき、どのジョブにも一致しない宣言があるときに落とします（pre-commit フックと `egress-check.yaml` の両方）。宛先はポートを付けないドメイン名です。`*.example.com` はサブドメインだけに一致し、apex には一致しません。
 
-**ジョブが宣言するのは能力クラスであって、ホストの列挙ではありません。** ジョブが何処へ到達するかは、そのジョブが**何をするか**（ツールを入れる / イメージを作る / DB を起動する）から決まり、ジョブそれ自体の性質ではありません。実行は `make` → docker → コンテナ内 `mise` と潜っていくため、必要な宛先はジョブの YAML には現れません。クラスは 4 つで足り、ジョブは自分に当たるものを名指しします。
+**ジョブが宣言するのは能力クラスであって、ホストの列挙ではありません。** ジョブが何処へ到達するかは、そのジョブが**何をするか**（ツールを入れる / イメージを作る）から決まり、ジョブそれ自体の性質ではありません。実行は `make` → docker → コンテナ内 `mise` と潜っていくため、必要な宛先はジョブの YAML には現れません。クラスは 3 つで足り、ジョブは自分に当たるものを名指しします。
 
 | クラス | エンドポイント | 対象 |
 | --- | --- | --- |
 | `base` | GitHub の API / web / codeload、`objects` / `raw` / `release-assets.githubusercontent.com`、`*.actions.githubusercontent.com`、`*.blob.core.windows.net` | **全ジョブへ暗黙に適用**（checkout、action の取得、artifact のアップロード）。`classes` へは書きません |
 | `mise` | mise 自身の配布元と、`mise.toml` が解決に使う全 backend: aqua / GitHub リリース、Go のツールチェーンと module proxy、`downloads.sqlc.dev`、npm レジストリと `get.pnpm.io`、`astral.sh` と PyPI。加えて Sigstore（mise は各ツールの GitHub artifact attestation をここで検証します） | ツールを入れる全ジョブ。`setup-go` しか使わないジョブもこのクラスを名指しします。module proxy はここに居り、Go 専用の細いクラスを設ければ判定を 1 つ増やすだけだからです |
-| `image` | Docker Hub の各ホストと CDN 2 種、`mirror.gcr.io`、`ghcr.io`、`pkg-containers.githubusercontent.com`、および Alpine / Debian のパッケージミラー。`mise` を継承します（イメージのビルドがコンテナ内で `mise install` を走らせるため） | イメージの build / push、service container、Trivy の DB と checks bundle、`make` 経由で docker を起こすもの全般 |
-| `db` | PGDG の apt リポジトリと、Postgres の service container が導入時に参照する Ubuntu のアーカイブミラー | Postgres を起動するジョブ |
+| `image` | Docker Hub の各ホストと CDN 2 種、`mirror.gcr.io`、`ghcr.io`、`pkg-containers.githubusercontent.com`、および Alpine / Debian のパッケージミラー。`mise` を継承します（イメージのビルドがコンテナ内で `mise install` を走らせるため） | ハードニングの後にイメージを pull または build するジョブ。Docker を起動する `make` ターゲットも含む |
 
 本当にそのジョブ固有のものは、当該ジョブの `extra` に書きます。スキャナのデータソース（`semgrep.dev`、`api.osv.dev`、`vuln.go.dev`）、デプロイ先、通知の `hooks.slack.com`、DAST の `zaproxy.org`（ZAP は起動時に add-on のマニフェストを解決します）などです。 2 つ目のジョブの `extra` にも現れたホストは、クラスへ移すべきものです。
 
@@ -408,7 +407,9 @@ SARIF アップロードと sticky な PR コメントはどちらも切って�
 
 遮断された接続は run のジョブサマリに現れます。bullfrog の post ステップが、すべての接続を判定付きで並べます。ジョブ自身のログからは理由が読めない失敗のとき読むべきはそこです。ジョブが解決した名前をすべて見るには、デバッグログを有効にして再実行します。agent のログはデバッグ出力としてしかジョブログに出ないからです。対処はクラスか `extra` を広げることであり、`audit` へ戻すことではありません。温まった run だけでなく、キャッシュを外してイメージを pull する run でも測ってください。
 
-**全ジョブはランナー内部の IP も 2 つ許可します。** それぞれ `[ip."…"]` セクションとして、理由と外す条件を付けて宣言してあります。GitHub が egress proxy を試験している間に一部のホステッドランナーへ与えられる resolver と、Docker のアドレス範囲（ホストから service container の公開ポートへの接続はコンテナのアドレスで判定されます）です。bullfrog はここに IPv4 しか受け付けません。そのため `localhost` への接続が `::1` へ解決されると、遮断された接続としてジョブサマリーに出ます。この行は想定どおりですが、害が無いのは `127.0.0.1` へ切り替えるクライアントだけです。`psql` は切り替えないので、`setup-postgres` は `127.0.0.1` へ繋ぎます。
+**全ジョブが許可するランナー内部の IP は `127.0.0.100` です。** `[ip."…"]` セクションに理由と外す条件を付けて宣言します。`172.18.0.0/16` は service container を使うジョブだけに、`172.17.0.0/16` は既定の `docker0` bridge 上で mock OIDC コンテナを動かす DAST だけに適用します。`jobs` を省略した IP セクションは全ジョブに適用されます。以前の全ジョブ共通の `172.16.0.0/12` 許可は削除しました。ホステッドランナーの CI で、限定したアドレス帯でも service container に接続できることを確認しています。bullfrog の `allowed-ips` は IPv4 しか受け付けません。そのため `localhost` が `::1` へ解決されるとジョブサマリーに遮断として記録されますが、害が無いのは `127.0.0.1` へ切り替えるクライアントだけです。`setup-postgres` は service container 内のクライアントを使います。
+
+**[2026-12-06 のホステッドランナー実測](https://github.com/Tomy-ch/go-boilerplate/actions/runs/47613461010)では、カスタム Docker bridge からの通信がホストのフィルタをすり抜けました。** ランナーは `10.1.0.0/20`、既定の `docker0` は `172.17.0.0/16`、新しく作った bridge は `172.18.0.0/16` を使っていました。bullfrog が有効な状態で、ホストから `1.1.1.1:443` への接続は拒否されましたが、同じ宛先へのカスタム bridge 上のコンテナからの接続は成功しました。コンテナの公開ポートへ `127.0.0.1` から接続することもできました。したがって、ドメインと IP の許可リストをカスタム bridge 上のコンテナ内プロセスの境界とみなすことはできません。この実測だけでは、すべての Docker ネットワークや将来の bullfrog agent の動作までは確定しません。
 
 **sudo は既定で外します（`enable-sudo: false`）。** sudo があればステップはフィルタを外せます。sudo が無ければ、bullfrog は Docker API 経由の特権コンテナ、ホストパスのマウント、ホストの名前空間も拒否します。これらが無いと動かないジョブだけが、自分のセクションの `sudo = "<reason>"` 行で sudo を残します。ジョブを消せば例外も一緒に消えます。そうしたジョブには長期のシークレットを渡しません。`auto-generate-docs.yaml` が別の `open-pr` ジョブから pull request を開くのはそのためです。`open-pr` ジョブは、渡されたパッチのうち生成物のパスだけを取り込みます。
 
