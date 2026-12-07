@@ -11,20 +11,26 @@ any personal credentials or account settings.
 change, protected targets, architecture boundaries, Git rules, and validation expectations. Read it
 before using or modifying this directory.
 
-`config.toml` records this scaffold's intended Codex posture; it is not a loaded repository-level
-configuration. As measured with `codex-cli 0.145.0`, Codex does not auto-load project-level
-configuration. Apply its values with `-c key=value`, layer them through `--profile`, or reflect them
-in `~/.codex/config.toml`. `hooks.json` is separate: as measured with `codex-cli 0.147.0`, Codex
-discovers `.codex/hooks.json` at session start. Nothing is presently mis-set because the effective
-Codex defaults already coincide with this intended posture. The fine-grained safety rules remain
-canonical in `AGENTS.md`: generated-file protection, prohibited Git operations, and repository
-modification scope are not duplicated here.
+Current Codex CLI versions load project configuration, hooks, and command rules from trusted
+`.codex/` layers. User settings, command-line overrides, and managed requirements also affect
+the session. Start a new session in the checkout and use `/status` to check the active approval
+policy, sandbox, and writable roots. See [Codex configuration](https://developers.openai.com/codex/config-basic)
+for trust and precedence.
+
+Use `codex execpolicy check` to verify command arguments against explicit rule files. Check both
+an allowed and a prohibited invocation when you change a rule. The checker evaluates the files
+you pass. Session trust and managed requirements are evaluated separately.
+
+```sh
+codex execpolicy check --rules .codex/rules/routine-approvals.rules --rules .codex/rules/local-safety.rules -- sh .codex/scripts/git-switch-new.sh feature/example
+codex execpolicy check --rules .codex/rules/routine-approvals.rules --rules .codex/rules/local-safety.rules -- git switch --discard-changes feature/example
+```
 
 ## Layout
 
 | Path | Purpose |
 | --- | --- |
-| `config.toml` | Recorded Codex posture: sandbox policy, approval policy, and enabled capabilities. Codex does not auto-load it; apply it with `-c`, `--profile`, or `~/.codex/config.toml`. |
+| `config.toml` | Project defaults for a trusted checkout, including sandbox policy, approval policy, and enabled capabilities. |
 | `hooks.json` | Project hooks. The doc-router hook sends `apply_patch` paths to the shared router, which names the documents governing them. |
 | `skills/<name>/` | Reusable workflows. Each skill has an English-canonical `SKILL.md`; `agents/openai.yaml` provides Codex UI metadata. Some skills bundle `scripts/` or `prompts/`. |
 | `agents/` | Role definitions for read-only parallel work, such as layer auditors and review verifiers. Integrator skills use them when delegation is available and otherwise execute the same role instructions inline. |
@@ -69,6 +75,24 @@ commands stay local versus call an LLM API, and the uninstall caveat — are in
 [`docs/design/security.md`](../docs/design/security.md).
 
 ## Conventions
+
+Use `sh .codex/scripts/git-switch-new.sh BRANCH [START_POINT]` for the preapproved branch creation
+path. It accepts a branch and an optional starting point and rejects options and extra arguments.
+
+For runtime verification in a worktree with an owned DB slot, use
+`sh .codex/scripts/runtime-check.sh` with one operation per invocation:
+
+- `start` runs the normal `serve` flow, keeping existing shared infrastructure containers in place.
+- `ps`, `logs`, and `stop` operate on the worktree's app project. Logs are limited to the last 100
+  API container lines.
+- `get /PATH [SEEDED_SUBJECT]` and `head /PATH [SEEDED_SUBJECT]` target the worktree's published
+  API port. Omit the subject for an anonymous request. Supplying it obtains a token from the
+  worktree's mock provider. The HTTP response goes to stdout and its trace ID to stderr.
+- `get-trace /PATH [SEEDED_SUBJECT]` prints the GET response followed by its trace from the local
+  Tempo API. It generates a fresh trace ID for that request and retries briefly for export.
+
+This preapproval covers the operations above. Endpoint mutations and shared infrastructure
+maintenance follow their existing authorization procedures.
 
 For the Make targets approved in `rules/routine-approvals.rules`, invoke
 `sh .codex/scripts/make-ai.sh ai-<target>` (and pass `BASE=origin/release/vX.Y.Z` only for the
