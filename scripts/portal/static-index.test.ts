@@ -135,22 +135,43 @@ describe("renderStaticIndex", () => {
       expect(html).toContain(`https://github.com/owner/project/blob/${revision}/README.md`);
     });
 
-    it("読み込み後に既存のセクション URL を解決する", () => {
-      const html = renderStaticIndex(docs, "owner/project", revision);
-      const script = parseHTML(html).document.querySelector("script")?.textContent ?? "";
+    it("旧セットアップ URL から生成された概要セクションに移動する", () => {
+      const setup: DocsJson = { ...docs, groups: [{
+        ...docs.groups[0], title: "Setup", slug: "setup", sections: [{
+          ...docs.groups[0].sections[0], id: "overview", slug: "overview", title: "Overview",
+        }],
+      }] };
+      const html = renderStaticIndex(setup, "owner/project", revision);
+      const { document } = parseHTML(html);
+      const script = document.querySelector("script")?.textContent ?? "";
       expect(script).not.toBe("");
 
       const visited: string[] = [];
       runInNewContext(script, {
-        location: { hash: "#/start/guide" },
+        location: { hash: "#/get-started/overview" },
         addEventListener: () => undefined,
         document: { getElementById: (id: string) => {
-          visited.push(id);
-          return { scrollIntoView: () => undefined };
+          return document.getElementById(id)
+            ? { scrollIntoView: () => visited.push(id) }
+            : null;
         } },
       });
 
-      expect(visited).toEqual(["section-en-start-guide"]);
+      expect(visited).toEqual(["section-en-setup-overview"]);
+    });
+
+    it("日本語のみの文書を日本語の目次へ表示する", () => {
+      const japanese: DocsJson = { ...docs, language: "ja", groups: [{
+        ...docs.groups[0], sections: [{
+          ...docs.groups[0].sections[0],
+          items: [docItem({ name: "概要", path: "./guides/guide.md", source: "README.md", guideId: "guide" })],
+        }],
+      }] };
+      const { document } = parseHTML(renderStaticIndex(japanese, "owner/project", revision));
+
+      expect(document.documentElement.lang).toBe("ja");
+      expect(document.getElementById("en")).toBeNull();
+      expect(document.querySelector("#ja #section-ja-start-guide a")?.textContent).toBe("概要");
     });
 
     it("スラッシュのない旧グループ URL を解決する", () => {

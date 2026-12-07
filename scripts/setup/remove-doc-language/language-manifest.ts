@@ -98,6 +98,7 @@ function forFile(
  * 見つからなければ撤去は止まり、宣言を直すまで進みません。
  */
 export const DOC_REPLACEMENTS: readonly DocReplacement[] = [
+  { file: "docs/portal/manifest.yaml", mode: "ja", from: "meta:\n", to: "meta:\n  language: ja\n" },
   ...forFile(".claude/skills/tool-map/SKILL.md", [
     [" (skip `SKILL.ja.md` and other `*.ja.md` translation files)"],
     ["\n- `*.ja.md` translation files (they are not loaded as entries)."],

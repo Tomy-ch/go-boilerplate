@@ -52,6 +52,7 @@ meta:
 
 | Key | Purpose | Required |
 | --- | --- | --- |
+| `meta.language` | Sets the language of the index after single-language setup. | Optional |
 | `meta.groups` | Defines the groups, their sections, and their order in the index. | Yes |
 | `meta.include_unlisted` | Set to `false` for a curated index. Unlisted sections stay in the repository and any copied guide URLs, but do not appear in the index. Defaults to `true`. | Optional |
 | `meta.subgroups` | Subdivides a section into role-based subgroups (e.g., `Layer Top / HTTP Stack / Error Response`). Items not listed fall into an auto-appended `Other` subgroup. | Optional |
@@ -89,7 +90,7 @@ For documentation that lives under `docs/` directly (rather than as `**/README.m
 | `docs/*.ja.md` | items of section `architecture` (lang: ja) | Japanese counterparts |
 | `docs/<dir>/*.md` | section id `<dir>` | Auto for any subdir; e.g. `docs/maintenance/*.md` → section `maintenance` |
 | `docs/<dir>/*.ja.md` | items of section `<dir>` (lang: ja) | Japanese counterparts |
-| `docs/spec/domain/*.md` and `docs/spec/usecase/*.md` | sections `spec/domain` and `spec/usecase` (lang: all) | Feature specs appear in both language views because they have no translated counterparts |
+| `docs/spec/domain/**/*.md` and `docs/spec/usecase/**/*.md` | sections `spec/domain` and `spec/usecase` (lang: all) | Feature specs appear in both language views because they have no translated counterparts |
 | `docs/<dir>/index.html` | section id `<dir>`, single HTML item (lang: all) | For generated reference sites (godoc, coverage, ...) |
 
 To control where an auto-discovered section appears in the portal, reference its id from `meta.groups` (for placement) and optionally `meta.section_titles` (for display name) / `meta.subgroups` (for subdivision) / `meta.reference_links` (to pull it out as a quick link).

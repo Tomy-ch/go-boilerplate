@@ -17,6 +17,7 @@ const groupConfigSchema = z.object({
 
 // 各フィールドが既定値を持つため、`{}` を渡せば全項目が埋まる。外側の既定は置かない。
 const metaSchema = z.object({
+  language: z.enum(["en", "ja"]).optional(),
   groups: z.array(groupConfigSchema).default([]),
   include_unlisted: z.boolean().default(true),
   section_titles: z.record(z.string(), z.string()).default({}),
@@ -81,6 +82,7 @@ export type ReferenceLink = {
 };
 
 export type DocsJson = {
+  language?: "en" | "ja";
   title: string;
   subtitle: string;
   groups: DocGroup[];
@@ -373,6 +375,7 @@ export function buildDocsJson(
 
   return {
     docs: {
+      ...(meta.language && { language: meta.language }),
       title: "go-boilerplate Documentation",
       subtitle:
         "This document portal provides access to the repository implementation, test results, E-R diagrams, and more.",

@@ -18,14 +18,21 @@ const DOCS_DIR = "docs";
 const MANIFEST_PATH = "docs/portal/manifest.yaml";
 const OUTPUT_PATH = "docs/portal/docs.json";
 
-function markdownIn(directory: string): string[] {
-  return existsSync(directory) ? readdirSync(directory).filter(isMarkdownFile).sort() : [];
+function markdownIn(directory: string, recursive = false): string[] {
+  if (!existsSync(directory)) return [];
+
+  return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+    if (entry.isFile() && isMarkdownFile(entry.name)) return [entry.name];
+    if (!recursive || !entry.isDirectory()) return [];
+
+    return markdownIn(join(directory, entry.name), true).map((file) => `${entry.name}/${file}`);
+  }).sort();
 }
 
 // doc-pair:replace-begin
 /** 対訳は正本と同じディレクトリに居る。分けるのは接尾辞であって置き場所ではない。 */
-function markdownByLanguage(directory: string): { en: string[]; ja: string[] } {
-  const files = markdownIn(directory);
+function markdownByLanguage(directory: string, recursive = false): { en: string[]; ja: string[] } {
+  const files = markdownIn(directory, recursive);
 
   return { en: files.filter((file) => !file.endsWith(".ja.md")), ja: files.filter((file) => file.endsWith(".ja.md")) };
 }
@@ -43,7 +50,7 @@ function discover(): DiscoveredDocs {
 
   const directories: DiscoveredDirectory[] = sortSectionNames([...sectionNames, ...specSections]).map((name) => {
 // doc-pair:replace-begin
-    const byLanguage = markdownByLanguage(join(DOCS_DIR, name));
+    const byLanguage = markdownByLanguage(join(DOCS_DIR, name), specSections.includes(name));
 
     return {
       name,
@@ -59,7 +66,7 @@ function discover(): DiscoveredDocs {
 // =     return {
 // =       name,
 // =       hasIndexHtml: existsSync(join(DOCS_DIR, name, "index.html")),
-// =       files: markdownIn(join(DOCS_DIR, name)),
+// =       files: markdownIn(join(DOCS_DIR, name), specSections.includes(name)),
 // =     };
 // =   });
 // =

@@ -331,13 +331,13 @@ describe("buildDocsJson", () => {
       const { docs } = build({
         meta: { groups: [{ title: "Specs", sections: ["spec/domain"] }] },
       }, {
-        directories: [{ name: "spec/domain", hasIndexHtml: false, enFiles: ["purchase.md"], jaFiles: [] }],
+        directories: [{ name: "spec/domain", hasIndexHtml: false, enFiles: ["product/category.md"], jaFiles: [] }],
         rootEnFiles: [],
         rootJaFiles: [],
       });
 
       expect(docs.groups[0].sections[0].items).toMatchObject([
-        { source: "docs/spec/domain/purchase.md", path: "../spec/domain/purchase.md", lang: "all" },
+        { source: "docs/spec/domain/product/category.md", path: "../spec/domain/product/category.md", lang: "all" },
       ]);
     });
 // doc-pair:end

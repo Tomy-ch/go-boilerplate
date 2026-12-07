@@ -79,7 +79,7 @@ function renderGroup(group: DocGroup, language: Language, repository: string, re
 }
 
 export function renderStaticIndex(docs: DocsJson, repository: string, revision: string): string {
-  const languages: Language[] = docs.groups.some((group) => group.sections.some((section) =>
+  const languages: Language[] = docs.language ? [docs.language] : docs.groups.some((group) => group.sections.some((section) =>
     section.items.some((item) => itemLanguage(item) === "ja"))) ? ["en", "ja"] : ["en"];
   const pages = languages.map((language) => {
     const title = language === "en" ? "English" : "日本語";
@@ -91,7 +91,7 @@ export function renderStaticIndex(docs: DocsJson, repository: string, revision: 
   }).join("");
 
   return `<!doctype html>
-<html lang="en">
+<html lang="${languages[0]}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -101,7 +101,7 @@ export function renderStaticIndex(docs: DocsJson, repository: string, revision: 
 <body>
 <nav aria-label="Language">${languages.map((language) => `<a href="#${language}">${language === "en" ? "English" : "日本語"}</a>`).join("")}</nav>
 ${pages}
-<script>function route(){const match=location.hash.match(/^#\\/?([a-z0-9-]+)(?:\\/([a-z0-9-]+))?$/);if(!match)return;const id=match[2]?"section-en-"+match[1]+"-"+match[2]:"group-en-"+match[1];document.getElementById(id)?.scrollIntoView()}addEventListener("hashchange",route);route()</script>
+<script>function route(){const match=location.hash.match(/^#\\/?([a-z0-9-]+)(?:\\/([a-z0-9-]+))?$/);if(!match)return;const group=match[1]==="get-started"?"setup":match[1];const lang="${languages[0]}";const id=match[2]?"section-"+lang+"-"+group+"-"+match[2]:"group-"+lang+"-"+group;document.getElementById(id)?.scrollIntoView()}addEventListener("hashchange",route);route()</script>
 </body>
 </html>
 `;

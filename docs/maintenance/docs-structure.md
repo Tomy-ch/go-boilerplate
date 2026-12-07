@@ -86,7 +86,7 @@ docs/portal
 ```
 
 `docs/openapi`, `docs/coverage`, `docs/db-schema` and `docs/godoc` are scanned as ordinary
-sections and surface as quick links through `meta.reference_links` — see
+sections. Only entries selected by `meta.reference_links` appear as quick links. See
 [`portal-manifest.md`](portal-manifest.md), which is the reference for that contract.
 
 ## 6. Portal Related Files
@@ -119,7 +119,9 @@ docs/security/auth.md
 docs/security/auth.ja.md
 ```
 
-The portal will automatically add the following.
+The generator discovers these documents. To show this section in the curated index, add
+`security` to a group in `meta.groups`. The index can then show the section in the following
+languages.
 
 ```txt
 Security (English)
