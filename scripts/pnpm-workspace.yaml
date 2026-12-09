@@ -20,8 +20,6 @@ minimumReleaseAgeIgnoreMissingTime: false
 # 依存状態が lockfile と一致しないままスクリプトを実行しない。
 verifyDepsBeforeRun: error
 
-# mise.toml[SSOT] と同じ Node.js 版を依存の engine 判定にも使う。
-nodeVersion: 24.18.0
 # Node.js の対応範囲外を宣言する依存の導入を拒否する。
 engineStrict: true
 
