@@ -15,9 +15,11 @@ prefix_rule(
 )
 
 prefix_rule(
-    pattern = ["git", "switch", "-c"],
+    pattern = ["sh", ".codex/scripts/git-switch-new.sh"],
     decision = "allow",
-    justification = "feature ブランチの作成を許可する",
+    justification = "追加オプションを受け付けない経路で新しいブランチを作成する",
+    match = ["sh .codex/scripts/git-switch-new.sh feature/example origin/release/v2.3.0"],
+    not_match = ["git switch -c feature/example"],
 )
 
 prefix_rule(
@@ -44,6 +46,14 @@ prefix_rule(
     justification = "検証済みの ai- ターゲットだけを単独実行する",
     match = ["sh .codex/scripts/make-ai.sh ai-md-lint"],
     not_match = ["sh .codex/scripts/other.sh ai-md-lint"],
+)
+
+prefix_rule(
+    pattern = ["sh", ".codex/scripts/runtime-check.sh", ["start", "stop", "ps", "logs", "get", "head", "get-trace"]],
+    decision = "allow",
+    justification = "所有 DB スロットの動作確認と、そのリクエストのトレース取得を許可する",
+    match = ["sh .codex/scripts/runtime-check.sh ps", "sh .codex/scripts/runtime-check.sh get /health"],
+    not_match = ["sh .codex/scripts/runtime-check.sh exec", "sh .codex/scripts/runtime-check.sh trace arbitrary-id", "docker ps", "curl http://127.0.0.1:8080/"],
 )
 
 prefix_rule(

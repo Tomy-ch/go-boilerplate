@@ -368,6 +368,11 @@ Development sidebar から手作業でしかリンクできない。その事実
 
 動いているシステムに対して実 HTTP 経路を通す。どのモードでも緩められない。
 
+DB スロットを所有している worktree では、起動、GET と HEAD、トレース取得、
+アプリの状態・ログ確認、停止に[動作確認コマンド](../../README.md#conventions)を使う。
+認証には seed 済みの subject を `get` または `head` に渡す。更新系は下記を参考にトークンを取得し、
+対象エンドポイントに合わせたリクエストを送る。
+
 ```bash
 make serve                                    # API は 8080+N、mock-auth は 2010+N
 

@@ -28,6 +28,13 @@ prefix_rule(
     justification = "ファイルを破棄し得るため git switch を使う",
 )
 prefix_rule(
+    pattern = ["git", "switch", ["-f", "--force", "-C", "--force-create", "--discard-changes"]],
+    decision = "forbidden",
+    justification = "ローカルの変更や既存ブランチを破棄する切り替えは行わない",
+    match = ["git switch --discard-changes feature/example", "git switch -C feature/example"],
+    not_match = ["git switch -c feature/example"],
+)
+prefix_rule(
     pattern = ["git", "branch", ["-d", "-D", "--delete"]],
     decision = "forbidden",
     justification = "ブランチ削除は Codex から実行しない",
