@@ -193,7 +193,7 @@ make db-migrate-up-10 DB=local
 | コマンド | 説明 | 補足 |
 | --- | --- | --- |
 | `make gen-db-schema` | Compose ツールでローカル用の ER 図を生成します。 | Pages では使用しません。 |
-| `make gen-db-schema-pages-ci` | マイグレーション済みの PostgreSQL から SchemaCrawler の HTML を生成します。 | Pages CI 用。`SCHEMA_DOCS_DIR` に出力先の絶対パスを指定します。 |
+| `make gen-db-schema-pages-ci` | マイグレーション済みの PostgreSQL から SchemaCrawler の HTML を生成します。 | Pages CI 用。`SCHEMA_DOCS_DIR` に出力先の絶対パス、`SCHEMA_DOCS_NETWORK` に PostgreSQL のサービスネットワークを指定します。 |
 | `make dump-schema` | スキーマダンプを実行します。 | SQLC 生成や DML マージの前処理として利用します。所有者ごとの使い捨てデータベース（`gen_schema`、スロット保持中は `gen_schema_wt<N>`）を当該ブランチの migration から作り直してダンプします。 |
 | `make dump-schema-ci` | Docker を介さず、直接 `cmd/main.go dump-schema` を実行します。 | CI 用ターゲットです。 |
 | `make sql-fix-collation` | データベースのコラテーションを修正します。 | なし |

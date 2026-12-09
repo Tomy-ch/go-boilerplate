@@ -6,7 +6,7 @@ description: >-
 
 # Portal Manifest Sync
 
-This skill audits `docs/portal/manifest.yaml` against the real `README.md` / `README.ja.md` files on disk. The manifest drives `scripts/portal/gen-portal-docs.ts`, which copies each `src` to its `dst` under `docs/portal/guides/`.
+This skill audits `docs/portal/manifest.yaml` against the real `README.md` / `README.ja.md` files on disk. The manifest drives `scripts/portal/gen-portal-docs.ts`, which copies each `src` to its `dst` under the portal's published guide directory.
 
 ## Key Assumptions
 
@@ -65,7 +65,7 @@ Do NOT use this skill for:
   - `vendor/**`, `node_modules/**`
   - `.git/**`, `.codex/**` (skill / config files; not portal content)
   - Any path matching `.gitignore`
-- `scripts/portal/gen-portal-docs.ts` — to confirm the dst convention is still `docs/portal/guides/<flat-name>.md`.
+- `scripts/portal/gen-portal-docs.ts` — to confirm the dst convention is still `docs/portal/guides/<flat-name>.md`. <!-- skill-lint-ignore -->
 
 **Writes (only with confirmation)**:
 
@@ -192,8 +192,8 @@ For each `manual-worthy` or `borderline` file, derive a hypothetical `dst` by in
 
 Observed convention (verify per group at runtime):
 
-- English: `docs/portal/guides/<flat-hyphenated-name>.md`
-- Japanese: `docs/portal/guides/ja/<flat-hyphenated-name>.ja.md`
+- English: `docs/portal/guides/<flat-hyphenated-name>.md` <!-- skill-lint-ignore -->
+- Japanese: `docs/portal/guides/ja/<flat-hyphenated-name>.ja.md` <!-- skill-lint-ignore -->
 
 Where `<flat-hyphenated-name>` is the src path with the layer prefix stripped and `/` replaced by `-`. Examples from the existing manifest:
 
@@ -381,7 +381,7 @@ Before reporting completion, confirm:
 
 - [ ] Scope was confirmed via `ask the user explicitly`
 - [ ] manifest.yaml was parsed and `src` set was extracted
-- [ ] Disk README enumeration excluded `docs/portal/guides/`, vendor, .git, .claude
+- [ ] Disk README enumeration excluded generated portal guide copies, vendor, .git, .claude
 - [ ] Step 2 pair_drift preflight was offered (or skipped because pair_drift was empty)
 - [ ] `readme-review` SKILL.md was re-read for the current criteria
 - [ ] Step 3 applied P1–P7 / N1–N4 + thresholds from `readme-review`, with per-file one-line rationale

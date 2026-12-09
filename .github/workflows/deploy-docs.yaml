@@ -166,6 +166,8 @@ jobs:
           make db-migrate-ci-up
 
       - name: Stage documentation and generate the database report
+        env:
+          SCHEMA_DOCS_NETWORK: ${{ job.services.database.network }}
         run: |
           set -euo pipefail
           portal_docs_dir="$RUNNER_TEMP/pages-docs"

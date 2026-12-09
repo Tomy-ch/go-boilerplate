@@ -15,18 +15,19 @@ gen-db-schema:
 gen-db-schema-pages-ci:
 	@set -eu; \
 	: "$${SCHEMA_DOCS_DIR:?公開用の一時出力先を指定してください}"; \
+	: "$${SCHEMA_DOCS_NETWORK:?一時データベースのサービスネットワークを指定してください}"; \
 	: "$${DB:?一時データベース名を指定してください}"; \
 	: "$${DB_USER:?一時データベースのユーザーを指定してください}"; \
 	: "$${DB_PASSWORD:?一時データベースのパスワードを指定してください}"; \
 	mkdir -p "$$SCHEMA_DOCS_DIR"; \
 	docker build --tag gobp-schema-docs docker/schemacrawler; \
-	docker run --rm --network host --user "$$(id -u):$$(id -g)" \
-		--mount "type=bind,source=$$SCHEMA_DOCS_DIR,target=/report" \
+	docker run --rm --network "$$SCHEMA_DOCS_NETWORK" \
 		--env DB --env DB_USER --env DB_PASSWORD \
 		gobp-schema-docs \
-		sh -ec 'exec schemacrawler --server=postgresql --host=127.0.0.1 --port=5432 \
+		sh -ec 'schemacrawler --server=postgresql --host=database --port=5432 \
 			--database="$$DB" --schemas=public --user="$$DB_USER" --password="$$DB_PASSWORD" \
-			--info-level=detailed --command=details --output-format=htmlx --output-file=/report/index.html'; \
+			--info-level=detailed --command=details --output-format=htmlx --output-file=/tmp/schema.html >&2; \
+			cat /tmp/schema.html' > "$$SCHEMA_DOCS_DIR/index.html"; \
 	test -s "$$SCHEMA_DOCS_DIR/index.html"
 
 # dump-schema(ローカル) は作業用データベースを避け、当該ブランチの migration だけから再構築した

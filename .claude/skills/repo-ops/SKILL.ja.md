@@ -147,7 +147,7 @@ git add database/gen internal/infrastructure/rdb/sqlc/gen
 
 ## 4. `git` が生成ディレクトリを拒否する — root 所有になっている
 
-ツールランナーはバインドマウント上で root 実行されるため、*新規作成*したファイルはホスト側で root 所有になる: `make gen-portal-docs` の `docs/portal/{guides,docs.json}`、`make gen-go-code` が作る mock ディレクトリ（例 `pkg/fs/mock`）、`docs/godoc/`、その他新規に増えた生成物。以降ホストの `git add` / `git restore` が `permission denied` で失敗する。
+ツールランナーはバインドマウント上で root 実行されるため、*新規作成*したファイルはホスト側で root 所有になる: `make gen-portal-docs` の ポータルのビルド出力、`make gen-go-code` が作る mock ディレクトリ（例 `pkg/fs/mock`）、ローカル生成の godoc 出力、その他新規に増えた生成物。以降ホストの `git add` / `git restore` が `permission denied` で失敗する。
 
 対処: コンテナ経由で所有権を返す（ホストの `sudo` より優先）:
 

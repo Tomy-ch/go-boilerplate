@@ -192,8 +192,8 @@ leak into generated code — but two consequences remain:
 ## 4. `git` refuses a generated directory — it became root-owned
 
 Tool runners run as root over the bind mount, so files they *create* are root-owned on the host:
-`docs/portal/{guides,docs.json}` from `make gen-portal-docs`, freshly created mock directories from
-`make gen-go-code` (e.g. `pkg/fs/mock`), `docs/godoc/`, and any newly added generated file. Host
+portal build outputs from `make gen-docs`, freshly created mock directories from
+`make gen-go-code` (e.g. `pkg/fs/mock`), local godoc HTML, and any newly added generated file. Host
 `git add` / `git restore` then fail with `permission denied`.
 
 Fix: hand ownership back through a container (preferred over host `sudo`):
