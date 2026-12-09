@@ -1,2 +1,3 @@
+#checkov:skip=CKV_DOCKER_2:スキーマ文書を生成して終了する使い捨てコンテナで、常駐しないため
 FROM schemacrawler/schemacrawler:18.0.3@sha256:804d9da89b1fe43707791d7cb649025de0a8e193f09bb271eb3b5e494221d125
 USER 1000:100
