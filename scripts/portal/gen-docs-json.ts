@@ -14,9 +14,9 @@ import {
   sortSectionNames,
 } from "./docs-json";
 
-const DOCS_DIR = "docs";
-const MANIFEST_PATH = "docs/portal/manifest.yaml";
-const OUTPUT_PATH = "docs/portal/docs.json";
+const DOCS_DIR = process.env.PORTAL_DOCS_DIR ?? "docs";
+const MANIFEST_PATH = join(DOCS_DIR, "portal", "manifest.yaml");
+const OUTPUT_PATH = join(DOCS_DIR, "portal", "docs.json");
 
 function markdownIn(directory: string, recursive = false): string[] {
   if (!existsSync(directory)) return [];

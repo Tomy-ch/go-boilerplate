@@ -85,9 +85,9 @@ The generator treats only this one as a non-section:
 docs/portal
 ```
 
-`docs/openapi`, `docs/coverage`, `docs/db-schema` and `docs/godoc` are scanned as ordinary
-sections. Only entries selected by `meta.reference_links` appear as quick links. See
-[`portal-manifest.md`](portal-manifest.md), which is the reference for that contract.
+The published references are OpenAPI and the SchemaCrawler report. Pages generates the DB report
+and portal output in its staging directory. Godoc and coverage HTML are local previews only.
+See [`portal-manifest.md`](portal-manifest.md) for how the published index links these outputs.
 
 ## 6. Portal Related Files
 

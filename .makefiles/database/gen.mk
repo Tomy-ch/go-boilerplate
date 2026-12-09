@@ -1,29 +1,33 @@
 ## DBに対する生成コマンド群
+.PHONY: gen-db-schema ## ローカルのER図を生成する
 # -----Dockerコンテナ内で実行するターゲット-----
-.PHONY: gen-db-schema ## スキーマの更新を実行
 .PHONY: dump-schema ## スキーマのダンプを実行
 .PHONY: db-ensure ## 指定DBを無ければ作成し、拡張(pg_trgm)を初期化する
 # ----CI用ターゲット-----
-.PHONY: gen-db-schema-ci ## DBスキーマの生成を実行（CI用）
+.PHONY: gen-db-schema-pages-ci ## 公開用のDBスキーマHTMLを一時出力先に生成する
 .PHONY: dump-schema-ci ## スキーマのダンプを実行（CI用）
 
-# -----Dockerコンテナ内で実行するターゲット-----
-# 注: gen-db-schema(ローカル) と gen-db-schema-ci(CI) は同名だが別処理・別出力。
-#   ローカル = er_diagram_generator(compose) → docs/er-diagram
-#   CI       = schemaspy(raw docker)        → docs/db-schema
 gen-db-schema:
 	@echo "🔄 スキーマの更新を実行します..."
 	docker compose run --rm er_diagram_generator
 	@echo "✅ スキーマの更新が完了しました。"
 
-gen-db-schema-ci:
-	docker run --rm \
-		--network host \
-		-u $(shell id -u):$(shell id -g) \
-		-v $(PWD)/docs/db-schema:/output \
-		-v $(PWD)/docker/database/schemaspy/schemaspy-ci.properties:/schemaspy.properties \
-		schemaspy/schemaspy:latest \
-		-configFile /schemaspy.properties
+gen-db-schema-pages-ci:
+	@set -eu; \
+	: "$${SCHEMA_DOCS_DIR:?公開用の一時出力先を指定してください}"; \
+	: "$${DB:?一時データベース名を指定してください}"; \
+	: "$${DB_USER:?一時データベースのユーザーを指定してください}"; \
+	: "$${DB_PASSWORD:?一時データベースのパスワードを指定してください}"; \
+	mkdir -p "$$SCHEMA_DOCS_DIR"; \
+	docker build --tag gobp-schema-docs docker/schemacrawler; \
+	docker run --rm --network host --user "$$(id -u):$$(id -g)" \
+		--mount "type=bind,source=$$SCHEMA_DOCS_DIR,target=/report" \
+		--env DB --env DB_USER --env DB_PASSWORD \
+		gobp-schema-docs \
+		sh -ec 'exec schemacrawler --server=postgresql --host=127.0.0.1 --port=5432 \
+			--database="$$DB" --schemas=public --user="$$DB_USER" --password="$$DB_PASSWORD" \
+			--info-level=detailed --command=details --output-format=htmlx --output-file=/report/index.html'; \
+	test -s "$$SCHEMA_DOCS_DIR/index.html"
 
 # dump-schema(ローカル) は作業用データベースを避け、当該ブランチの migration だけから再構築した
 # 使い捨て DB($(SCHEMA_GEN_DB)) をダンプする。所有者ごとに 1 つ持つ理由まで含め

@@ -175,9 +175,9 @@ manifest のパス → グループ対応は **実行時に既存 manifest か�
 
 `<flat-hyphenated-name>` は src パスからレイヤー接頭辞を落とし `/` を `-` に置換したもの。既存 manifest の例:
 
-- `internal/controller/handler/README.md` → `docs/portal/guides/controller-handler.md`
+- `internal/controller/handler/README.md` → `docs/portal/guides/controller-handler.md`（生成時の出力例） <!-- skill-lint-ignore -->
 - `internal/controller/handler/debug/README.md` → `docs/portal/guides/controller-handler-debug.md`（仮に追加するなら） <!-- skill-lint-ignore -->
-- `internal/controller/README.md` → `docs/portal/guides/controller.md`
+- `internal/controller/README.md` → `docs/portal/guides/controller.md`（生成時の出力例） <!-- skill-lint-ignore -->
 
 bespoke 命名（例: `database/dml/README.md` → `sqlc-query-guide.md`）もあるため、機械的置換せずグループ実態に倣う。
 
@@ -325,7 +325,7 @@ git diff docs/portal/manifest.yaml
 保護対象（触らない）:
 
 - `docs/portal/guides/**`（生成物）
-- `docs/portal/docs.json`（`make gen-docs-json` の生成物）
+- `make gen-docs-json` で生成される一時索引
 - ソースの README そのもの
 - manifest 以外のすべて
 

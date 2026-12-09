@@ -75,7 +75,7 @@
 
 | 知りたいこと | 読む場所 | 正本に見えるが違うもの |
 | --- | --- | --- |
-| make ターゲットの実体 / どのターゲットが X をやるか | `.makefiles/**/*.mk`、索引は `.makefiles/README.md`、`make help` | `docs/portal/guides/make.md` — 生成物で `.mk` に遅れる |
+| make ターゲットの実体 / どのターゲットが X をやるか | `.makefiles/**/*.mk`、索引は `.makefiles/README.md`、`make help` | ポータルに配布される Make ガイドのコピー |
 | レイヤ境界・生成物 / DTO / tx / コメントの規則 | `docs/rules.md` | — |
 | システム構造とレイヤの責務 | `docs/architecture.md` | — |
 | 変更の進め方（API / DB / ビジネスロジック） | `docs/development-flow.md` | — |

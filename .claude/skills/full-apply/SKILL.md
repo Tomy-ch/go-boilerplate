@@ -23,7 +23,7 @@ verify → commit → record into the ledger and mod."
   expands the range (`cmd/` `scripts/` `internal/cli/` `internal/system/` etc.), follow that.
 - **Never change protected targets**: `AGENTS.md`, generated artifacts (`**/*.gen.go` / `*.sql.go` /
   `*_mock.go` / `**/openapi.gen.yaml`), `docs/` generated content (`docs/openapi` `docs/coverage`
-  `docs/db-schema` `docs/portal/docs.json` `docs/portal/guides`), and anything under
+  `docs/db-schema` portal build outputs), and anything under
   `permissions.deny` in `.claude/settings.json`. For a finding on a generated artifact, either "fix
   the source (template/SQL/OpenAPI)" or defer.
 - Visible output, comments, and commit messages are in **Japanese** (CLAUDE.md language convention).

@@ -192,8 +192,8 @@ make db-migrate-up-10 DB=local
 
 | Command | Description | Notes |
 | --- | --- | --- |
-| `make gen-db-schema` | Generates DB schema documentation. | Used to update ER diagrams and schema outputs. |
-| `make gen-db-schema-ci` | Executes SchemaSpy container directly to generate schema docs. | CI target |
+| `make gen-db-schema` | Generates a local ER diagram with the Compose tool. | Not used by Pages. |
+| `make gen-db-schema-pages-ci` | Generates SchemaCrawler HTML from migrated PostgreSQL. | Pages CI target. Requires an absolute path in `SCHEMA_DOCS_DIR`. |
 | `make dump-schema` | Executes schema dump. | Used as preprocessing for SQLC generation and DML merge. Rebuilds the owner's throwaway database (`gen_schema`, or `gen_schema_wt<N>` while a slot is held) from this branch's migrations and dumps that. |
 | `make dump-schema-ci` | Executes `cmd/main.go dump-schema` directly without Docker. | CI target |
 | `make sql-fix-collation` | Fixes database collation. | None |
@@ -577,7 +577,7 @@ and a rewritten ADR are not the same amount of work to re-extract.
 | `make gen` | Executes all code and documentation generation in batch. | Executes `gen-api` → `gen-query` → `gen-docs`. |
 | `make gen-api` | Executes API-related generation in batch. | Executes `gen-bundle-oapi` →  `gen-api-docs` → `gen-go-code`. |
 | `make gen-docs` | Executes documentation-related generation in batch. | Executes `gen-portal-docs` and `gen-docs-json`. Use `gen-portal-build` to preview the static index. |
-| `make gen-all-docs` | Executes all documentation generation processes. | Executes `gen-docs`, `gen-db-schema`, `gen-test-repo`. |
+| `make gen-all-docs` | Generates local documentation previews. | Executes `gen-api-docs`, `gen-docs`, `gen-db-schema`, and `gen-test-repo`. Pages CI generates the DB report. |
 | `make gen-query` | Executes SQLC code generation in batch. | Executes `dump-schema` → `merge-dml` → `gen-sqlc` → `fmt`. |
 | `make gen-query-repo` | Executes SQLC code generation for Repository. | Executes `dump-schema` → `merge-dml-repo` → `gen-sqlc`. |
 | `make gen-query-qs` | Executes SQLC code generation for Query Service. | Executes `dump-schema` → `merge-dml-qs` → `gen-sqlc`. |

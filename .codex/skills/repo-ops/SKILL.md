@@ -95,7 +95,7 @@ Of roughly 1,000 tracked `*.md`, **over 40% are `*.ja.md` translations** and **7
 
 | To answer | Read | Looks authoritative but is not |
 | --- | --- | --- |
-| What a make target runs / which target does X | `.makefiles/**/*.mk`, index `.makefiles/README.md`, `make help` | `docs/portal/guides/make.md` — generated, lags the `.mk` |
+| What a make target runs / which target does X | `.makefiles/**/*.mk`, index `.makefiles/README.md`, `make help` | The generated portal copy of the Make reference |
 | Layer boundaries, generated-file / DTO / tx / comment rules | `docs/rules.md` | — |
 | System structure, layer responsibilities | `docs/architecture.md` | — |
 | How to carry out a change (API / DB / business logic) | `docs/development-flow.md` | — |

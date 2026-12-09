@@ -89,9 +89,8 @@ generator が非セクションとして扱うのは次の 1 つだけです。
 docs/portal
 ```
 
-`docs/openapi`・`docs/coverage`・`docs/db-schema`・`docs/godoc` は通常のセクションとして走査され、
-`meta.reference_links` 経由でクイックリンクとして現れます。契約の詳細は
-[`portal-manifest.ja.md`](portal-manifest.ja.md) を参照してください。
+公開リファレンスは OpenAPI と SchemaCrawler レポートです。Pages は DB レポートとポータル出力を一時出力先に生成します。
+godoc とカバレッジ HTML はローカル表示専用です。公開目次からのリンク方法は [`portal-manifest.ja.md`](portal-manifest.ja.md) を参照してください。
 
 ## 6. ポータル関連ファイル
 

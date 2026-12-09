@@ -24,55 +24,6 @@ jobs:
     outputs:
       has_diff: ${{ steps.diff.outputs.has_diff }}
 
-    env:
-      ENV: ci
-      DB: test
-      DB_USER: postgres
-      DB_PASSWORD: postgres-password
-
-    services:
-      database:
-        image: postgres:18.4-trixie@sha256:a02db8cac496f15b094798a38254f14d6e00741f709360e5e00bb6668ea31636
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres-password
-          POSTGRES_DB: test
-          TZ: Asia/Tokyo
-          PGTZ: Asia/Tokyo
-        ports:
-          - "5432:5432"
-        options: >-
-          --health-cmd="pg_isready -U postgres -d test"
-          --health-interval=10s
-          --health-timeout=5s
-          --health-retries=5
-      # `gen-test-repo` runs the whole suite for the coverage report, so this job needs the same
-      # backing services `go-test.yaml` provides. Without them every Realtime Delivery package
-      # fails on a connection that never answers, and the report is generated from a run that
-      # never passed. Kept in step with the definitions there.
-      dynamodb_local:
-        # DynamoDB Local, the Realtime Delivery store. Service-container defaults: README.md § Notes.
-        image: amazon/dynamodb-local:3.3.1@sha256:ff89bd48ff32cd8d9be5fee8873b65b8854dc408f1afe881be6eb00247bc0dab
-        ports:
-          - "8000:8000"
-        options: >-
-          --health-cmd="curl -s -o /dev/null http://localhost:8000"
-          --health-interval=5s
-          --health-timeout=5s
-          --health-retries=10
-          --health-start-period=10s
-      goaws:
-        # SNS / SQS emulator for the Realtime Delivery fan-out. Service-container defaults: README.md § Notes.
-        image: admiralpiett/goaws:v0.5.4@sha256:18589afe16517751cc981354536c148854157a718bee9059494d6cdee3dc4e2d
-        ports:
-          - "4100:4100"
-        options: >-
-          --health-cmd="nc -z localhost 4100"
-          --health-interval=5s
-          --health-timeout=5s
-          --health-retries=10
-          --health-start-period=5s
-
     steps:
       - name: Harden the runner
         uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
@@ -83,7 +34,6 @@ jobs:
           enable-sudo: true
           allowed-ips: |
             127.0.0.100
-            172.18.0.0/16
           allowed-domains: |
             api.github.com
             github.com
@@ -147,15 +97,6 @@ jobs:
       - name: Tidy & Vendor
         run: make tidy-lib
 
-      - name: Setup DB
-        uses: ./.github/actions/setup-postgres
-        with:
-          container_id: ${{ job.services.database.id }}
-          db: ${{ env.DB }}
-          user: ${{ env.DB_USER }}
-          password: ${{ env.DB_PASSWORD }}
-          init_sql: docker/database/sql/004-init-extensions-test-db.sql
-
       # Run through the node tool runner, not bare node: `tsx` and the script's dependencies live in the container.
       - name: Stamp OpenAPI version from release branch
         run: make stamp-openapi-version REF="${GITHUB_REF_NAME}"
@@ -171,59 +112,13 @@ jobs:
       - name: Regenerate embedded spec (Go)
         run: make gen-go-code
 
-      - name: Materialize ci env for embedding
-        run: make materialize-env
-
-      - name: Migrate
-        run: go run ./cmd/ migrate-up --database "$DB"
-
-      - name: Seed Database
-        run: go run ./cmd/ db-seed --database "$DB"
-
-      - name: Generate ER Diagram
-        run: make gen-db-schema-ci
-
-      - name: Generate test repository docs
-        run: make gen-test-repo
-
-      - name: Generate portal docs
-        run: make gen-portal-docs
-
-      - name: Generate docs.json
-        run: make gen-docs-json
-
-      - name: Generate portal index
-        run: make gen-portal-build
-
-      - name: Generate godoc
-        run: make gen-godoc
-
       - name: Fix permissions
         run: |
           sudo chown -R "$USER:$USER" docs internal openapi
 
-      # The materialized env/.env is not generated output, so exclude it from the commit check.
-      - name: Restore embedded env
-        run: make restore-env
-
-      - name: Strip nondeterministic noise & detect changes
+      - name: Detect generated changes
         id: diff
-        env:
-          BEFORE_SHA: ${{ github.event.before }}
-          AFTER_SHA: ${{ github.sha }}
         run: |
-          go_changed=false
-          if [ -z "$BEFORE_SHA" ] || [ "$BEFORE_SHA" = "0000000000000000000000000000000000000000" ]; then
-            go_changed=true
-          elif git diff --name-only "$BEFORE_SHA..$AFTER_SHA" -- '*.go' | grep -q .; then
-            go_changed=true
-          fi
-
-          git checkout -- docs/db-schema/index.html docs/db-schema/info-html.txt 2>/dev/null || true
-          if [ "$go_changed" = "false" ]; then
-            git checkout -- docs/coverage/index.html 2>/dev/null || true
-          fi
-
           git add -A
           if git diff --cached --quiet; then
             echo "has_diff=false" >> "$GITHUB_OUTPUT"
@@ -293,7 +188,7 @@ jobs:
           git apply --index --binary generated.patch
           rm generated.patch
           # The patch comes from a job that keeps sudo, so only the generated outputs may reach the pull request.
-          outside="$(git diff --cached --name-only | grep -vE '^docs/(openapi|db-schema|coverage|godoc)/|^docs/portal/(docs\.json$|guides/|dist/)|^openapi/openapi(\.gen)?\.yaml$|\.gen\.go$' || true)"
+          outside="$(git diff --cached --name-only | grep -vE '^docs/openapi/|^openapi/openapi(\.gen)?\.yaml$|\.gen\.go$' || true)"
           if [ -n "$outside" ]; then
             echo '::error::the generated patch touches paths outside the generated outputs:'
             printf '%s\n' "$outside"
@@ -351,17 +246,12 @@ jobs:
             ### 🔗 Source of truth
             All changes are derived from already reviewed sources:
             - OpenAPI definitions (incl. `info.version` synced from the `release/vX.Y.Z` branch name)
-            - SQL / database schema
             - Go code
 
             ### 📦 Included outputs
             - OpenAPI `info.version` (contract version `X.Y.Z`; no SHA — commit-level traceability lives in the runtime `/version`)
             - OpenAPI bundle (`openapi.gen.yaml`) + embedded validation spec (`validate.gen.go`)
             - OpenAPI docs
-            - ER diagram
-            - Test repository docs
-            - Portal docs / docs.json
-            - Portal navigation data (`docs/portal/docs.json`); the static index is generated on deploy
 
             ### ⚠️ Notes
             - No manual edits are included

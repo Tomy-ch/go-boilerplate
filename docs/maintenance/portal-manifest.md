@@ -164,7 +164,7 @@ The HTML is **not copied** into `docs/portal/guides/` — the link points direct
 | --- | --- |
 | `make gen-portal-docs` | Copies every `src` → `dst` declared in manifest entries. Validates that all sources exist and that no `dst` escapes `docs/portal/guides/`. |
 | `make gen-docs-json` | Reads `manifest.yaml` + scans `docs/`, writes `docs/portal/docs.json`. |
-| `make gen-docs` | Copies guides, generates `docs.json`, and builds the static index. |
+| `make gen-docs` | Copies guides and generates `docs.json`. Use `make gen-portal-build` for the static index. |
 
 The `*-ci` variants (`make gen-portal-docs-ci`, `make gen-docs-json-ci`) call the Node scripts directly without the Docker tool runner — used by CI.
 
@@ -179,7 +179,7 @@ python3 -m http.server 8082 -d docs
 open http://localhost:8082/portal/
 ```
 
-The portal index is generated from `docs.json` by `scripts/portal/gen-static-index.ts`. Run `make gen-portal-build` to update the local preview. `docs/portal/index.html` is gitignored; `deploy-docs.yaml` rebuilds it before uploading to Pages.
+The portal index is generated from `docs.json` by `scripts/portal/gen-static-index.ts`. Run `make gen-portal-build` to update the local preview. For publication, `deploy-docs.yaml` generates `db-schema/index.html`, the portal index, and the legacy guide copies in its staging directory. The index consumes `docs.json` during the build, so that file is not published. None of these outputs is tracked in Git.
 
 ## 7. Anti-patterns
 

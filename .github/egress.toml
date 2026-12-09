@@ -17,7 +17,7 @@ reason = "一部の hosted runner（westus2）では egress proxy の試験が r
 reason = "hosted runner のサービスコンテナ用 Docker bridge。公開ポートへの localhost 接続が bullfrog に遮断されたため、その bridge を使うジョブだけに許す。外す条件はサービスへの接続がこの許可なしで通ること"
 jobs = [
   "app-di-startup-check.yaml:app-boot-check",
-  "auto-generate-docs.yaml:generate-docs",
+  "deploy-docs.yaml:build",
   "gen-db-artifacts-check.yaml:generate-db-check",
   "go-test.yaml:go-test",
   "job-boot-check.yaml:job-boot-check",
@@ -99,7 +99,7 @@ classes = ["mise"]
 
 [job."auto-generate-docs.yaml:generate-docs"]
 classes = ["image"]
-sudo = "gen-db-schema-ci の docker run がホストのパスをマウントし --network host を使い、tool-runner の docker compose run がリポジトリをマウントする。生成後に sudo chown で所有者を戻す"
+sudo = "tool-runner の docker compose run がリポジトリをマウントし、生成後に sudo chown で所有者を戻す"
 
 [job."auto-generate-docs.yaml:open-pr"]
 classes = []
@@ -168,7 +168,7 @@ extra = [
 classes = []
 
 [job."deploy-docs.yaml:build"]
-classes = ["mise"]
+classes = ["image"]
 
 [job."deploy-docs.yaml:deploy"]
 classes = ["mise"]
