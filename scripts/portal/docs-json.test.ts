@@ -307,8 +307,15 @@ describe("buildDocsJson", () => {
       const { docs, warnings } = build({});
 
       expect(docs.title).toBe("go-boilerplate Documentation");
+      expect(docs).not.toHaveProperty("language");
       expect(docs.groups).toEqual([]);
       expect(warnings).toEqual([]);
+    });
+
+    it("meta.language の日本語指定を目次データへ引き継ぐ", () => {
+      const { docs } = build({ meta: { language: "ja" } });
+
+      expect(docs.language).toBe("ja");
     });
 
     it("公開対象を絞ると未配置の ADR と設計文書を表示しない", () => {

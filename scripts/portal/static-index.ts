@@ -87,8 +87,12 @@ function renderGroup(group: DocGroup, language: Language, repository: string, re
 }
 
 export function renderStaticIndex(docs: DocsJson, repository: string, revision: string): string {
-  const languages: Language[] = docs.language ? [docs.language] : docs.groups.some((group) => group.sections.some((section) =>
-    section.items.some((item) => itemLanguage(item) === "ja"))) ? ["en", "ja"] : ["en"];
+  const languages: Language[] = [docs.language ?? "en"];
+  if (!docs.language && docs.groups.some((group) => group.sections.some((section) =>
+    section.items.some((item) => itemLanguage(item) === "ja")))) {
+    languages.push("ja");
+  }
+
   const pages = languages.map((language) => {
     const title = language === "en" ? "English" : "日本語";
     const groups = docs.groups.map((group) => renderGroup(group, language, repository, revision)).join("");
