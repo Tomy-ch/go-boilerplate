@@ -6,13 +6,13 @@ This directory contains GitHub Actions workflow definitions for CI/CD. Workflows
 
 | Group | When it runs | What it does |
 | --- | --- | --- |
-| CI Checks | plan checks for every pull request | CI Gate collects the results of applicable checks |
+| CI Checks | each workflow declares its PR trigger | CI Gate aggregates the runs that actually started |
 | Security | per-tool matrix (see below) | Surface vulnerabilities in code, dependencies, images, workflow definitions, and committed secrets |
 | Deployment | push to `production` / `staging` / `develop` | Build artifacts, run migration, deploy app or docs portal |
 | Documentation | push to `release/*` | Regenerate OpenAPI / ER / portal docs and open an auto-sync PR |
 | Assistant | `@claude` mentioned on a pull request | Answer or investigate on demand, restricted to accounts with write access |
 
-The `gen-*-artifacts-check` workflows protect the invariant "the committed generated output is reproducible from the generator". That invariant breaks in two directions — the generator inputs change without the output being regenerated, and the output is edited directly — so the CI Gate path rules must list **both the inputs and the generated output**. Watching only the inputs makes the check structurally blind to a PR that touches the output alone, which lets the broken artifact reach the base branch and turns the next unrelated PR red instead.
+The `gen-*-artifacts-check` workflows protect the invariant "the committed generated output is reproducible from the generator". That invariant breaks in two directions — the generator inputs change without the output being regenerated, and the output is edited directly — so each workflow's `pull_request.paths` must list **both the inputs and the generated output**. Watching only the inputs makes the check structurally blind to a PR that touches the output alone, which lets the broken artifact reach the base branch and turns the next unrelated PR red instead.
 
 Because these workflows pin their generators through `mise.toml`, that file is an input to most of them. A `paths` filter matches whole files, so a bump to any unrelated tool in that shared lockfile also triggers them — including the Postgres-backed `gen-db` job. That over-triggering is accepted deliberately: a generator version bump is exactly the change that should be re-verified, and splitting `mise.toml` to narrow the trigger would cost more than the occasional extra run.
 
@@ -323,28 +323,20 @@ Severity for the OSV gate comes from the advisory's own rating and falls back to
 
 #### Required checks report on every pull request
 
-[CI Gate](ci-gate.yaml) has no workflow-level path filter. Its `plan` job reads the PR diff
-once and decides which checks apply. Inapplicable workflows are not called. The reusable
-workflows run their own validation without another PR path filter.
+[CI Gate](ci-gate.yaml) runs on every PR and does not start any other CI. Each workflow
+declares its own `pull_request.paths` or `pull_request.branches`. A documentation-only
+change does not start Go Test or OpenAPI generation. A Go-only change does not start
+Markdown formatting or Mermaid lint. [Reference checks](doc-references.yaml) run separately
+because code can cite ADRs and a file deletion or rename can break a reference. Trivy and
+OSV promotion scans run based on the destination branch, regardless of the diff.
 
-| Check | Runs for |
-| --- | --- |
-| Go tests, lint and module consistency | Go source, dependencies and the inputs and configuration for each check. Tests also depend on SQL and fixtures. |
-| Go, OpenAPI and DB generation | Generator inputs and outputs. Output-only changes are checked too. |
-| SAST, Trivy Config, Lockfile Integrity, OpenAPI Security and OSV Diff | The relevant source, Dockerfiles, dependency data, API definitions and scanner settings. |
-| Markdown formatting and Mermaid | Markdown and the tools and configuration that lint it. |
-| Documentation references and premises | Markdown, source such as Go and SQL that can cite ADRs, Make targets, the lint tools, and removed or renamed paths. |
-| Trivy and OSV promotion scans | PRs into `develop`, `staging`, or `production`, even without dependency file changes. |
-
-The final `ci-gate` job passes only when every applicable check succeeds and every
-inapplicable check is skipped before it starts. An unknown selection, a failed plan, or a
-missing, failed or cancelled applicable job prevents success. The release and environment
-rulesets require this job.
-
-Standalone PR workflows outside the gate retain their own triggers, such as `paths`.
-The advisory OSV Scan is separate from OSV Diff, which checks newly introduced
-dependencies. Push, scheduled and manual runs do not count toward the PR gate.
-Reporting scans continue to follow [ADR-0093](../../docs/adr/0093-multi-layer-security-scanning.md).
+The required `ci-gate` job reads the GitHub Actions `pull_request` runs for the same PR
+and commit. It excludes itself and push, scheduled and manually dispatched runs. It
+passes when the latest run of every observed workflow succeeds. It has no expected
+workflow list and does not infer which workflows failed to start. It waits for the
+observed run list and outcomes to stay unchanged for 60 seconds to reduce the initial
+registration race. GitHub does not guarantee that registration is complete at that
+point. Rerun CI Gate to refresh its verdict if an individual workflow is rerun later.
 
 `make required-check-lint` checks that every ruleset-required context is reported by
 exactly one job in a workflow whose `pull_request` trigger is unfiltered.
@@ -410,7 +402,7 @@ SARIF upload and the sticky PR comment are both switched off. Each costs a write
 
 #### Runner Hardening
 
-Every job in this directory that has steps starts with `bullfrogsec/bullfrog`. All except `trufflehog` use `egress-policy: block`, with their own allowed domains and name resolution limited to them (`dns-policy: allowed-domains-only`). Those jobs refuse unlisted outbound connections from the runner host. The decision record and the vendor's accepted limits are in [ADR-0093](../../docs/adr/0093-multi-layer-security-scanning.md) §3; the measured Docker bridge limit is below.
+Every job in this directory that has steps starts with `bullfrogsec/bullfrog`. All except `trufflehog` use `egress-policy: block`, with their own allowed domains and name resolution limited to them (`dns-policy: allowed-domains-only`). Those jobs refuse unlisted outbound connections from the runner host. The decision record and the vendor's accepted limits are in [ADR-0093](../../docs/adr/0093-multi-layer-security-scanning.md) `3; the measured Docker bridge limit is below.
 
 The step stays **inline in every job**, and that is a constraint rather than a preference. A local composite action (`uses: ./.github/actions/*`) resolves only once the repository is checked out, and bullfrog has to run *before* the checkout — the checkout is itself an outbound call, and guarding it is the point. Factoring the step out would open the window it exists to close. Expect this proposal to recur; the answer is that it is not available, not that it was weighed and declined.
 
@@ -498,7 +490,7 @@ Reusable composite actions live under [`.github/actions/`](../actions/):
   **English**, including `echo` output and `::error::` annotations. The repository's Japanese-comment
   convention covers Go code, test names, PRs, and replies — it does not extend to CI definitions,
   whose readers are the workflow logs and the wider Actions ecosystem. The content standard in
-  [`docs/rules.md`](../../docs/rules.md) § Comment Rules still applies: no how-narration, no
+  [`docs/rules.md`](../../docs/rules.md) ` Comment Rules still applies: no how-narration, no
   development history, no restatement, and keep a non-obvious Why.
 - `auto-generate-docs.yaml` opens an auto-PR whose branch is named `auto/docs-update/<base>` (one branch per release base, reused across runs with `delete-branch: true`); the workflow skips itself on that branch to avoid recursion.
 - **A job that boots the application, or the Realtime Delivery contract tests, adds two service containers.** `dynamodb_local` is the Realtime Delivery store and `goaws` the SNS / SQS emulator its fan-out publishes to, each pinned to the same version as the matching service in `docker-compose.yaml` so CI and local development do not drift apart. Both run on their image defaults, because a service container accepts neither a command nor a config file: `dynamodb_local` therefore runs `-inMemory` rather than the persisted volume compose gives it, and `goaws` answers under the account id baked into its image, `100010001000`, not the `000000000000` compose configures. A topic ARN copied from `env/.env` into a CI job will not resolve for that reason.

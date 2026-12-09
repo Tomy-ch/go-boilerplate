@@ -4,7 +4,18 @@ name: Generated Go Artifacts Check
 # generated output (*.gen.go / mock/mock_*.gen.go) is Go source too, so `**/*.go` already covers it
 # and no separate entry is needed.
 on:
-  workflow_call:
+  pull_request:
+    paths:
+      - '.github/workflows/gen-go-artifacts-check.yaml'
+      - '**.go'
+      - 'go.mod'
+      - 'go.sum'
+      - '.makefiles/**.mk'
+      - 'openapi/**.yaml'
+      - '**.tpl'
+      - 'docker/tools/Dockerfile'
+      - 'docker-compose.yaml'
+      - 'mise.toml'
   workflow_dispatch:
 
 permissions:

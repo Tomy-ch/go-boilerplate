@@ -1,7 +1,12 @@
 name: Module Tidy Check
 
 on:
-  workflow_call:
+  pull_request:
+    paths:
+      - '.github/workflows/tidy-check.yaml'
+      - '**.go'
+      - 'go.mod'
+      - 'go.sum'
   workflow_dispatch:
 
 permissions:

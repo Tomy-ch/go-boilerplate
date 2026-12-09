@@ -32,7 +32,10 @@ on:
     paths:
       - '.github/workflows/lockfile-integrity.yaml'
       - 'scripts/pnpm-lock.yaml'
-  workflow_call:
+  pull_request:
+    paths:
+      - '.github/workflows/lockfile-integrity.yaml'
+      - 'scripts/pnpm-lock.yaml'
   workflow_dispatch:
 
 permissions:

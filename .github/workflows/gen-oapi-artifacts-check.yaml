@@ -2,7 +2,16 @@ name: Generated OpenAPI Artifacts Check
 
 # `paths` lists the generated output as well as the inputs — see README.md for why.
 on:
-  workflow_call:
+  pull_request:
+    paths:
+      - '.github/workflows/gen-oapi-artifacts-check.yaml'
+      - 'openapi/**.yaml'
+      - '.makefiles/**.mk'
+      - 'redocly.yaml'
+      - 'docker/tools/Dockerfile'
+      - 'docker-compose.yaml'
+      - 'mise.toml'
+      - 'docs/openapi/index.html'
   workflow_dispatch:
 
 permissions:

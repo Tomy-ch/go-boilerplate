@@ -26,7 +26,13 @@ on:
       - '.trivyignore.yaml'
       - 'docker/**/Dockerfile'
       - 'mise.toml'
-  workflow_call:
+  pull_request:
+    paths:
+      - '.github/workflows/trivy-config.yaml'
+      - '.makefiles/security/trivy.mk'
+      - '.trivyignore.yaml'
+      - 'docker/**/Dockerfile'
+      - 'mise.toml'
   workflow_dispatch:
 
 permissions:

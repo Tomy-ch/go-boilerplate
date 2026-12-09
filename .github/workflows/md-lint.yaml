@@ -1,6 +1,19 @@
 name: Markdown Lint
 
 on:
+  pull_request:
+    paths:
+      - 'scripts/lib/**'
+      - 'scripts/package.json'
+      - 'scripts/pnpm-lock.yaml'
+      - '.makefiles/markdown/lint.mk'
+      - 'makefile'
+      - 'mise.toml'
+      - '.github/workflows/md-lint.yaml'
+      - '.github/actions/setup-mise/**'
+      - '.markdownlint*'
+      - 'scripts/mermaid-lint/**'
+      - '**.md'
   workflow_call:
     inputs:
       check:
@@ -12,12 +25,12 @@ permissions:
   contents: read
 
 concurrency:
-  group: markdown-${{ inputs.check || 'all' }}-${{ github.ref }}
+  group: markdown-${{ inputs.check || 'format' }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   md-lint:
-    name: ${{ inputs.check == 'references' && 'Document References' || inputs.check == 'format' && 'Markdown Format' || 'Markdown and References' }}
+    name: ${{ inputs.check == 'references' && 'Document References' || 'Markdown Format' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -87,12 +100,11 @@ jobs:
         id: md-lint
         shell: bash
         env:
-          CHECK: ${{ inputs.check || 'all' }}
+          CHECK: ${{ inputs.check || 'format' }}
         run: |
           set -uo pipefail
 
           case "$CHECK" in
-            all) target=md-lint-ci ;;
             format) target=md-format-lint-ci ;;
             references) target=md-reference-lint-ci ;;
             *) exit 1 ;;

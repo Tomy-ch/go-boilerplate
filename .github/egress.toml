@@ -189,9 +189,6 @@ classes = ["mise"]
 [job."ci-gate.yaml:ci-gate"]
 classes = []
 
-[job."ci-gate.yaml:plan"]
-classes = []
-
 [job."docker-lint.yaml:docker-lint"]
 classes = ["mise"]
 

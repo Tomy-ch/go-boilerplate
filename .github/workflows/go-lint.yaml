@@ -1,7 +1,19 @@
 name: Go Lint
 
 on:
-  workflow_call:
+  pull_request:
+    paths:
+      - '.github/workflows/go-lint.yaml'
+      - '**.go'
+      - 'go.mod'
+      - 'go.sum'
+      - '.golangci.yaml'
+      - '.golangci-fast.yaml'
+      - '.golangci-min.yaml'
+      - 'makefile'
+      - '.makefiles/go/golangci-lint.mk'
+      - '.makefiles/load.mk'
+      - 'mise.toml'
 
 permissions:
   contents: read

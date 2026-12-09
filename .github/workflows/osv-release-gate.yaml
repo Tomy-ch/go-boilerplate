@@ -20,7 +20,11 @@ on:
       - develop
       - staging
       - production
-  workflow_call:
+  pull_request:
+    branches:
+      - develop
+      - staging
+      - production
   workflow_dispatch:
 
 permissions:

@@ -27,14 +27,6 @@ on:
       - 'go.sum'
       - 'vendor/**'
       - 'scripts/pnpm-lock.yaml'
-  workflow_call:
-    inputs:
-      gate-only:
-        type: boolean
-        required: true
-    secrets:
-      SLACK_WEBHOOK_URL:
-        required: false
   schedule:
     - cron: '45 0 * * 1'
   workflow_dispatch:
@@ -43,12 +35,11 @@ permissions:
   contents: read
 
 concurrency:
-  group: OSV Scan-${{ inputs.gate-only && 'gate' || 'report' }}-${{ github.event_name }}-${{ github.ref }}
+  group: OSV Scan-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   osv-scanner:
-    if: ${{ !inputs.gate-only }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -227,7 +218,7 @@ jobs:
   # exists to apply the severity policy, and this gate has none. A set difference
   # over (package, advisory) pairs is the whole verdict.
   osv-diff:
-    if: ${{ inputs.gate-only }}
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

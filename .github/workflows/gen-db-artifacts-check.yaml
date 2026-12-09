@@ -1,7 +1,22 @@
 name: Generated Database Artifacts Check
 
 on:
-  workflow_call:
+  pull_request:
+    paths:
+      - '.github/workflows/gen-db-artifacts-check.yaml'
+      - '.github/actions/setup-postgres/**'
+      - 'database/**.sql'
+      - 'docker/database/**.sql'
+      - '.makefiles/**.mk'
+      - 'sqlc.yaml'
+      - 'mise.toml'
+      - 'internal/cli/dumpschema/**'
+      - 'internal/cli/mergedml/**'
+      - 'cmd/dump_schema.go'
+      - 'cmd/merge_dml.go'
+      - 'internal/infrastructure/rdb/sqlc/gen/**'
+      - 'env/.env'
+      - 'env/.env.ci'
   workflow_dispatch:
 
 permissions:

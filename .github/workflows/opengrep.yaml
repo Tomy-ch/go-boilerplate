@@ -38,7 +38,7 @@ on:
       - production
     paths:
       - '.github/workflows/opengrep.yaml'
-      - '**/*.go'
+      - '**.go'
       - 'go.mod'
       - 'go.sum'
       - 'openapi/**'
@@ -48,10 +48,25 @@ on:
       # pattern.
       - 'scripts/**'
       - 'mise.toml'
-  workflow_call:
-    secrets:
-      SLACK_WEBHOOK_URL:
-        required: false
+  pull_request:
+    paths:
+      - '.github/workflows/opengrep.yaml'
+      - '**.go'
+      - 'go.mod'
+      - 'go.sum'
+      - 'openapi/**.yaml'
+      - 'database/**.sql'
+      - 'scripts/pnpm-lock.yaml'
+      - 'scripts/package.json'
+      - 'mise.toml'
+      - 'scripts/**.ts'
+      - 'scripts/**.tsx'
+      - 'scripts/**.js'
+      - 'scripts/**.jsx'
+      - 'scripts/**.mjs'
+      - 'scripts/**.cjs'
+      - 'scripts/**.mts'
+      - 'scripts/**.cts'
   schedule:
     # New rules can turn existing code into a finding, so a scheduled run earns its place
     # even when nothing changed.
