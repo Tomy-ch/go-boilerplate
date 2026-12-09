@@ -53,7 +53,7 @@ actions-lint-ci: actions-actionlint-ci actions-shellcheck-ci shell-lint-ci actio
 
 # actionlint → shellcheck → node の順序は入れ替えない
 # （理由は .makefiles/README.md の actions-lint-ci 行）。
-actions-node-lint-ci: actions-comment-secret-lint-ci actions-comment-fence-lint-ci actions-cutoff-lint-ci actions-mise-pin-lint-ci
+actions-node-lint-ci: actions-comment-secret-lint-ci actions-comment-fence-lint-ci actions-cutoff-lint-ci actions-mise-pin-lint-ci required-check-lint-ci
 
 actions-actionlint-ci:
 	actionlint

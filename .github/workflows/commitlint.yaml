@@ -16,7 +16,6 @@ name: Commitlint
 
 on:
   pull_request:
-  workflow_dispatch:
 
 permissions:
   contents: read
@@ -29,10 +28,6 @@ jobs:
   commitlint:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    # A base..head range exists only in a pull-request context. Rather than invent a substitute
-    # range on workflow_dispatch — which would be the same silent degradation this job exists to
-    # catch — the job is skipped there.
-    if: github.event_name == 'pull_request'
     permissions:
       contents: read
       pull-requests: write

@@ -1,33 +1,23 @@
 name: Markdown Lint
 
-# `make md-lint` is wired into the lefthook pre-commit hook only, so `--no-verify` and edits
-# made through the GitHub web UI reach a merge unchecked. Every stage runs here.
-#
-# Neither stage needs the node_tool_runner container: markdownlint-cli2 is a mise npm-backend
-# tool like any other, and the script tree `scripts/pnpm-lock.yaml` pins costs a few seconds
-# to install here.
-#
-# A broken mermaid diagram reaches the documentation portal, and markdownlint never looks inside
-# a fence — the mermaid stage is the only thing standing in front of it.
-#
-# No `paths` filter, deliberately. The Markdown checks read every `.md` in the repo, and
-# `skill-lint.ts` additionally resolves the paths and make targets its prose quotes against the
-# whole tree, so renaming `docs/rules.md` or moving a file under `internal/` breaks it without
-# touching anything a filter could name.
-
 on:
-  pull_request:
+  workflow_call:
+    inputs:
+      check:
+        type: string
+        required: true
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: markdown-${{ inputs.check || 'all' }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   md-lint:
+    name: ${{ inputs.check == 'references' && 'Document References' || inputs.check == 'format' && 'Markdown Format' || 'Markdown and References' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -96,19 +86,27 @@ jobs:
       - name: Run Markdown lint
         id: md-lint
         shell: bash
+        env:
+          CHECK: ${{ inputs.check || 'all' }}
         run: |
-          set +e
+          set -uo pipefail
 
-          make md-lint-ci 2>&1 | tee /tmp/md-lint.log
+          case "$CHECK" in
+            all) target=md-lint-ci ;;
+            format) target=md-format-lint-ci ;;
+            references) target=md-reference-lint-ci ;;
+            *) exit 1 ;;
+          esac
+          make "$target" 2>&1 | tee /tmp/md-lint.log
 
           code=${PIPESTATUS[0]}
 
           if [ "$code" -eq 0 ]; then
             echo "status=success" >> "$GITHUB_OUTPUT"
-            echo "title=## ✅ Markdown lint: PASS (markdownlint + mermaid + skill-lint)" >> "$GITHUB_OUTPUT"
+            echo "title=## ✅ Markdown ($CHECK): PASS" >> "$GITHUB_OUTPUT"
           else
             echo "status=failure" >> "$GITHUB_OUTPUT"
-            echo "title=## ❌ Markdown lint: FAIL (markdownlint + mermaid + skill-lint)" >> "$GITHUB_OUTPUT"
+            echo "title=## ❌ Markdown ($CHECK): FAIL" >> "$GITHUB_OUTPUT"
           fi
 
           exit 0
@@ -125,7 +123,7 @@ jobs:
         uses: ./.github/actions/upsert-pr-comment
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
-          marker: '<!-- md-lint-result -->'
+          marker: ${{ inputs.check == 'references' && '<!-- doc-reference-lint-result -->' || '<!-- md-lint-result -->' }}
           status: ${{ steps.md-lint.outputs.status }}
           title: "${{ steps.md-lint.outputs.title || '## ⚠️ Markdown Lint: CUT OFF (no result produced)' }}"
           body-file: /tmp/md-lint.log

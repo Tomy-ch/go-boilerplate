@@ -278,7 +278,9 @@ Markdown ファイルに対する Lint と自動修正を扱うターゲット�
 | `make md-premise-lint` | テンプレート作成後も残る文書が、作成とともに失効する前提に乗っていないことのみを検査します。 | `node_tool_runner` コンテナ内で `make md-premise-lint-ci` を呼び出します。  <!-- boilerplate-only:line --> |
 | `make md-doc-ref-lint` | ADR 参照と対訳ペアが実在するかを検査します。 | `node_tool_runner` コンテナ内で `make md-doc-ref-lint-ci` を呼びます。 |
 | `make md-doc-ref-fix` | ADR 参照に canonical slug を補います。 | `node_tool_runner` コンテナ内で `make md-doc-ref-fix-ci` を呼びます。 |
-| `make md-lint-ci` | `markdownlint-cli2` を実行後、mermaid 構文 Lint、スキル定義 Lint の順に実行します。 | CI 用ターゲットです。`vendor/`、`node_modules/`、`.git/` を除外します。 |
+| `make md-lint-ci` | 書式と参照の検査をまとめて実行します。 | CI 用ターゲットです。 |
+| `make md-format-lint-ci` | Markdown の書式と Mermaid 構文を検証します。 | Markdown と検査ツールへの変更で CI Gate が選択します。 |
+| `make md-reference-lint-ci` | スキルと文書の参照・文書の前提を検証します。 | 書式とは別に判定され、参照先のファイルを削除・移動した場合も対象にします。 |
 | `make md-markdownlint-ci` | `MD_GLOBS` に対して `markdownlint-cli2` を直接実行します。 | CI 用ターゲット |
 | `make md-mermaid-lint-ci` | `scripts/mermaid-lint/index.ts`（実 `mermaid.parse`）で ` ```mermaid ` フェンスを検証します。 | CI 用ターゲット。markdownlint は図の文法を見ません。 |
 | `make md-skill-lint-ci` | `scripts/skill-lint/index.ts` で `.claude/**` の定義（frontmatter / 対訳ペアの構造 / 参照の実在性）と、`.codex/**` との対応（skill / agent の存在対応、Codex skill の構造）を検証します。 | CI 用ターゲット。markdownlint は記述と実態の一致を見ず、片側の環境にだけ入った skill も他の誰も気づきません。 |
@@ -589,7 +591,7 @@ Trivy スキャン）は放置します。ループで回すものではない�
 | `make gh-login` | `gh` コマンドで GitHub にログインします。 | ブラウザ認証方式でログインを行います。 |
 | `make delete-all-labels` | GitHub リポジトリ上の既存ラベルをすべて削除します。 | なし |
 | `make create-default-labels` | `.github/settings/labels.json` をもとに、デフォルトラベルを作成します。 | なし |
-| `make apply-branch-protection` | `.github/settings/branch-protection.json` をもとに、対象リポジトリへブランチルールセットを適用します。 | 一方向の適用です。適用後に JSON を再適用する仕組みも実ルールセットと突き合わせる仕組みも無いため、このファイルが表すのは強制されている状態ではなく意図です。`.github/settings/README.ja.md` を参照してください。 |
+| `make apply-branch-protection` | `.github/settings/branch-protection.json` の各ルールセットを名前で作成・更新します。 | 別名の ruleset は維持します。CI Gate への移行は `.github/settings/README.ja.md` を参照してください。 |
 | `make enable-workflows` | `disabled_fork` 状態のワークフローを一括で有効化します。 | 冪等です。新規に作成されたリポジトリは全ワークフローが無効の状態で始まります。 |
 
 ### GitHub リポジトリ初期化関連

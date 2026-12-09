@@ -1,0 +1,409 @@
+name: CI Gate
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-gate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      trivy-fs-release: ${{ contains(fromJSON('["develop", "staging", "production"]'), github.base_ref) }}
+      osv-release: ${{ contains(fromJSON('["develop", "staging", "production"]'), github.base_ref) }}
+      trivy-config: ${{ steps.filter.outputs.trivy-config }}
+      sast: ${{ steps.filter.outputs.sast }}
+      lockfile-lint: ${{ steps.filter.outputs.lockfile-lint }}
+      openapi-security: ${{ steps.filter.outputs.openapi-security }}
+      osv-diff: ${{ steps.filter.outputs.osv-diff }}
+      go-lint: ${{ steps.filter.outputs.go-lint }}
+      go-test: ${{ steps.filter.outputs.go-test }}
+      generate-go-check: ${{ steps.filter.outputs.generate-go-check }}
+      generate-oapi-check: ${{ steps.filter.outputs.generate-oapi-check }}
+      generate-db-check: ${{ steps.filter.outputs.generate-db-check }}
+      mod-tidy-check: ${{ steps.filter.outputs.mod-tidy-check }}
+      markdown-format: ${{ steps.filter.outputs.markdown-format }}
+      doc-references: ${{ steps.filter.outputs.doc-references }}
+    steps:
+      - name: Harden the runner
+        uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
+        with:
+          egress-policy: block
+          dns-policy: allowed-domains-only
+          collect-process-info: false
+          enable-sudo: false
+          allowed-ips: |
+            127.0.0.100
+          allowed-domains: |
+            api.github.com
+            github.com
+            codeload.github.com
+            objects.githubusercontent.com
+            raw.githubusercontent.com
+            release-assets.githubusercontent.com
+            *.actions.githubusercontent.com
+            *.blob.core.windows.net
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Select applicable checks
+        id: filter
+        uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4
+        with:
+          token: ''
+          filters: |
+            trivy-config:
+              - '.github/workflows/trivy-config.yaml'
+              - '.makefiles/security/trivy.mk'
+              - '.trivyignore.yaml'
+              - 'docker/**/Dockerfile'
+              - 'mise.toml'
+            sast:
+              - '.github/workflows/opengrep.yaml'
+              - '**/*.go'
+              - 'go.mod'
+              - 'go.sum'
+              - 'openapi/**/*.yaml'
+              - 'database/**/*.sql'
+              - 'scripts/**/*.{ts,tsx,js,jsx,mjs,cjs,mts,cts}'
+              - 'scripts/pnpm-lock.yaml'
+              - 'scripts/package.json'
+              - 'mise.toml'
+            lockfile-lint:
+              - '.github/workflows/lockfile-integrity.yaml'
+              - 'scripts/pnpm-lock.yaml'
+            openapi-security:
+              - '.github/workflows/openapi-security.yaml'
+              - '.spectral.yaml'
+              - 'openapi/**/*.yaml'
+              - 'scripts/package.json'
+              - 'scripts/pnpm-lock.yaml'
+              - 'scripts/pnpm-workspace.yaml'
+              - '.makefiles/**/*.mk'
+              - 'makefile'
+              - 'mise.toml'
+            osv-diff:
+              - '.github/workflows/osv-scanner.yaml'
+              - 'go.mod'
+              - 'go.sum'
+              - 'vendor/**'
+              - 'scripts/pnpm-lock.yaml'
+            go-lint:
+              - '.github/workflows/go-lint.yaml'
+              - '**/*.go'
+              - 'go.mod'
+              - 'go.sum'
+              - '.golangci.yaml'
+              - '.golangci-fast.yaml'
+              - '.golangci-min.yaml'
+              - 'makefile'
+              - '.makefiles/go/golangci-lint.mk'
+              - '.makefiles/load.mk'
+              - 'mise.toml'
+            go-test:
+              - '.github/workflows/go-test.yaml'
+              - '.github/actions/setup-postgres/**'
+              - '**/*.go'
+              - 'go.mod'
+              - 'go.sum'
+              - '**/*.sql'
+              - '**/testdata/**'
+              - 'internal/**/*.yaml'
+              - '**/*.tpl'
+              - 'openapi/**/*.yaml'
+              - 'env/.env*'
+              - 'docker-compose*.yaml'
+              - 'docker/server/Dockerfile'
+              - '.github/actions/setup-mise/**'
+              - 'mise.toml'
+              - '.octocov.yaml'
+              - '.makefiles/**/*.mk'
+              - 'makefile'
+            generate-go-check:
+              - '.github/workflows/gen-go-artifacts-check.yaml'
+              - '**/*.go'
+              - 'go.mod'
+              - 'go.sum'
+              - '.makefiles/**/*.mk'
+              - 'openapi/**/*.yaml'
+              - '**/*.tpl'
+              - 'docker/tools/Dockerfile'
+              - 'docker-compose.yaml'
+              - 'mise.toml'
+            generate-oapi-check:
+              - '.github/workflows/gen-oapi-artifacts-check.yaml'
+              - 'openapi/**/*.yaml'
+              - '.makefiles/**/*.mk'
+              - 'redocly.yaml'
+              - 'docker/tools/Dockerfile'
+              - 'docker-compose.yaml'
+              - 'mise.toml'
+              - 'docs/openapi/index.html'
+            generate-db-check:
+              - '.github/workflows/gen-db-artifacts-check.yaml'
+              - '.github/actions/setup-postgres/**'
+              - 'database/**/*.sql'
+              - 'docker/database/**/*.sql'
+              - '.makefiles/**/*.mk'
+              - 'sqlc.yaml'
+              - 'mise.toml'
+              - 'internal/cli/dumpschema/**'
+              - 'internal/cli/mergedml/**'
+              - 'cmd/dump_schema.go'
+              - 'cmd/merge_dml.go'
+              - 'internal/infrastructure/rdb/sqlc/gen/**'
+              - 'env/.env'
+              - 'env/.env.ci'
+            mod-tidy-check:
+              - '.github/workflows/tidy-check.yaml'
+              - '**/*.go'
+              - 'go.mod'
+              - 'go.sum'
+            markdown-format:
+              - '**/*.md'
+              - 'scripts/lib/**'
+              - 'scripts/package.json'
+              - 'scripts/pnpm-lock.yaml'
+              - '.makefiles/markdown/lint.mk'
+              - 'makefile'
+              - 'mise.toml'
+              - '.github/workflows/md-lint.yaml'
+              - '.github/actions/setup-mise/**'
+              - '.markdownlint*'
+              - 'scripts/mermaid-lint/**'
+            doc-references:
+              - '**/*.md'
+              - '**/*.go'
+              - '**/*.sql'
+              - '**/*.yml'
+              - '**/*.yaml'
+              - '**/*.js'
+              - '**/*.mjs'
+              - '**/*.cjs'
+              - '**/*.ts'
+              - 'scripts/lib/**'
+              - 'scripts/package.json'
+              - 'scripts/pnpm-lock.yaml'
+              - '.makefiles/markdown/lint.mk'
+              - 'makefile'
+              - 'mise.toml'
+              - '.github/workflows/md-lint.yaml'
+              - '.github/actions/setup-mise/**'
+              - '.claude/**'
+              - '.codex/**'
+              - '.agents/**'
+              - '.makefiles/**'
+              - 'Makefile'
+              - 'GNUmakefile'
+              - 'scripts/skill-lint/**'
+              - 'scripts/doc-ref-lint/**'
+              - 'scripts/premise-lint/**'
+              - deleted: '**'
+
+  trivy-fs-release:
+    needs: plan
+    if: needs.plan.outputs.trivy-fs-release == 'true'
+    uses: ./.github/workflows/trivy-release-gate.yaml
+    permissions:
+      contents: read
+      pull-requests: write
+
+  osv-release:
+    needs: plan
+    if: needs.plan.outputs.osv-release == 'true'
+    uses: ./.github/workflows/osv-release-gate.yaml
+    permissions:
+      contents: read
+      pull-requests: write
+
+  trivy-config:
+    needs: plan
+    if: needs.plan.outputs.trivy-config == 'true'
+    uses: ./.github/workflows/trivy-config.yaml
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: write
+      security-events: write
+
+  sast:
+    needs: plan
+    if: needs.plan.outputs.sast == 'true'
+    uses: ./.github/workflows/opengrep.yaml
+    permissions:
+      contents: read
+      pull-requests: write
+      security-events: write
+
+  lockfile-lint:
+    needs: plan
+    if: needs.plan.outputs.lockfile-lint == 'true'
+    uses: ./.github/workflows/lockfile-integrity.yaml
+    permissions:
+      contents: read
+      pull-requests: write
+
+  openapi-security:
+    needs: plan
+    if: needs.plan.outputs.openapi-security == 'true'
+    uses: ./.github/workflows/openapi-security.yaml
+    permissions:
+      contents: read
+      pull-requests: write
+
+  osv-diff:
+    needs: plan
+    if: needs.plan.outputs.osv-diff == 'true'
+    uses: ./.github/workflows/osv-scanner.yaml
+    with:
+      gate-only: true
+    permissions:
+      contents: read
+      pull-requests: write
+
+  go-lint:
+    needs: plan
+    if: needs.plan.outputs.go-lint == 'true'
+    uses: ./.github/workflows/go-lint.yaml
+    permissions:
+      contents: read
+      pull-requests: write
+
+  go-test:
+    needs: plan
+    if: needs.plan.outputs.go-test == 'true'
+    uses: ./.github/workflows/go-test.yaml
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: write
+
+  generate-go-check:
+    needs: plan
+    if: needs.plan.outputs.generate-go-check == 'true'
+    uses: ./.github/workflows/gen-go-artifacts-check.yaml
+    permissions:
+      contents: read
+      pull-requests: write
+
+  generate-oapi-check:
+    needs: plan
+    if: needs.plan.outputs.generate-oapi-check == 'true'
+    uses: ./.github/workflows/gen-oapi-artifacts-check.yaml
+    permissions:
+      contents: read
+      pull-requests: write
+
+  generate-db-check:
+    needs: plan
+    if: needs.plan.outputs.generate-db-check == 'true'
+    uses: ./.github/workflows/gen-db-artifacts-check.yaml
+    permissions:
+      contents: read
+      pull-requests: write
+
+  mod-tidy-check:
+    needs: plan
+    if: needs.plan.outputs.mod-tidy-check == 'true'
+    uses: ./.github/workflows/tidy-check.yaml
+    permissions:
+      contents: read
+      pull-requests: write
+      security-events: write
+
+  markdown-format:
+    needs: plan
+    if: needs.plan.outputs.markdown-format == 'true'
+    uses: ./.github/workflows/md-lint.yaml
+    with:
+      check: format
+    permissions:
+      contents: read
+      pull-requests: write
+
+  doc-references:
+    needs: plan
+    if: needs.plan.outputs.doc-references == 'true'
+    uses: ./.github/workflows/md-lint.yaml
+    with:
+      check: references
+    permissions:
+      contents: read
+      pull-requests: write
+
+  ci-gate:
+    if: ${{ always() }}
+    needs:
+      - plan
+      - trivy-fs-release
+      - osv-release
+      - trivy-config
+      - sast
+      - lockfile-lint
+      - openapi-security
+      - osv-diff
+      - go-lint
+      - go-test
+      - generate-go-check
+      - generate-oapi-check
+      - generate-db-check
+      - mod-tidy-check
+      - markdown-format
+      - doc-references
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Harden the runner
+        uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
+        with:
+          egress-policy: block
+          dns-policy: allowed-domains-only
+          collect-process-info: false
+          enable-sudo: false
+          allowed-ips: |
+            127.0.0.100
+          allowed-domains: |
+            api.github.com
+            github.com
+            codeload.github.com
+            objects.githubusercontent.com
+            raw.githubusercontent.com
+            release-assets.githubusercontent.com
+            *.actions.githubusercontent.com
+            *.blob.core.windows.net
+      - name: Verify required CI results
+        shell: bash
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          jq -r '
+            .plan.outputs as $plan
+            | to_entries[] | select(.key != "plan")
+            | "\(.key): \(.value.result) (selected: \($plan[.key] // "missing"))"
+          ' <<< "$RESULTS"
+          jq -e '
+            select(.plan.result == "success")
+            | .plan.outputs as $plan
+            | del(.plan)
+            | ($plan | type == "object")
+              and ($plan | keys | length > 0)
+              and (keys == ($plan | keys))
+              and all(to_entries[];
+                ($plan[.key] == "true" and .value.result == "success") or
+                ($plan[.key] == "false" and .value.result == "skipped")
+              )
+          ' <<< "$RESULTS" > /dev/null

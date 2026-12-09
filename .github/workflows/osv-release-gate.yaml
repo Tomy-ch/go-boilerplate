@@ -20,7 +20,7 @@ on:
       - develop
       - staging
       - production
-  pull_request:
+  workflow_call:
   workflow_dispatch:
 
 permissions:
@@ -28,13 +28,11 @@ permissions:
   pull-requests: write
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  group: Release OSV Scan-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   osv-release:
-    # Why the trigger condition lives in a job: README.md § Required checks report on every pull request.
-    if: ${{ github.event_name != 'pull_request' || contains(fromJSON('["develop", "staging", "production"]'), github.base_ref) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

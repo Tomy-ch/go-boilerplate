@@ -6,13 +6,13 @@ This directory contains GitHub Actions workflow definitions for CI/CD. Workflows
 
 | Group | When it runs | What it does |
 | --- | --- | --- |
-| CI Checks | every pull request | Block merge if lint / test / generated-artifact consistency fails |
+| CI Checks | plan checks for every pull request | CI Gate collects the results of applicable checks |
 | Security | per-tool matrix (see below) | Surface vulnerabilities in code, dependencies, images, workflow definitions, and committed secrets |
 | Deployment | push to `production` / `staging` / `develop` | Build artifacts, run migration, deploy app or docs portal |
 | Documentation | push to `release/*` | Regenerate OpenAPI / ER / portal docs and open an auto-sync PR |
 | Assistant | `@claude` mentioned on a pull request | Answer or investigate on demand, restricted to accounts with write access |
 
-The `gen-*-artifacts-check` workflows protect the invariant "the committed generated output is reproducible from the generator". That invariant breaks in two directions — the generator inputs change without the output being regenerated, and the output is edited directly — so their `on.pull_request.paths` must list **both the inputs and the generated output**. Watching only the inputs makes the check structurally blind to a PR that touches the output alone, which lets the broken artifact reach the base branch and turns the next unrelated PR red instead.
+The `gen-*-artifacts-check` workflows protect the invariant "the committed generated output is reproducible from the generator". That invariant breaks in two directions — the generator inputs change without the output being regenerated, and the output is edited directly — so the CI Gate path rules must list **both the inputs and the generated output**. Watching only the inputs makes the check structurally blind to a PR that touches the output alone, which lets the broken artifact reach the base branch and turns the next unrelated PR red instead.
 
 Because these workflows pin their generators through `mise.toml`, that file is an input to most of them. A `paths` filter matches whole files, so a bump to any unrelated tool in that shared lockfile also triggers them — including the Postgres-backed `gen-db` job. That over-triggering is accepted deliberately: a generator version bump is exactly the change that should be re-verified, and splitting `mise.toml` to narrow the trigger would cost more than the occasional extra run.
 
@@ -323,22 +323,31 @@ Severity for the OSV gate comes from the advisory's own rating and falls back to
 
 #### Required checks report on every pull request
 
-A context named in [`branch-protection.json`](../settings/branch-protection.json) must be *reported* before a merge is allowed. GitHub does not read an absent check as "not applicable"; it waits, and the pull request never becomes mergeable. So a workflow that reports a required context must not filter its `pull_request` trigger at all — `paths:` and `branches:` there decide whether the run happens, and a run that does not happen reports nothing.
+[CI Gate](ci-gate.yaml) has no workflow-level path filter. Its `plan` job reads the PR diff
+once and decides which checks apply. Inapplicable workflows are not called. The reusable
+workflows run their own validation without another PR path filter.
 
-The trigger condition therefore lives in the job instead, where GitHub draws the opposite conclusion: **a job skipped by its `if:` reports `skipped`, and a required check counts that as success.** The eleven path-filtered workflows compute the condition in a `changes` job with [`dorny/paths-filter`](https://github.com/dorny/paths-filter) and gate the reporting job on its output; the two release gates read `github.base_ref` in the `if:` directly, since their condition is a branch name and needs no file list.
+| Check | Runs for |
+| --- | --- |
+| Go tests, lint and module consistency | Go source, dependencies and the inputs and configuration for each check. Tests also depend on SQL and fixtures. |
+| Go, OpenAPI and DB generation | Generator inputs and outputs. Output-only changes are checked too. |
+| SAST, Trivy Config, Lockfile Integrity, OpenAPI Security and OSV Diff | The relevant source, Dockerfiles, dependency data, API definitions and scanner settings. |
+| Markdown formatting and Mermaid | Markdown and the tools and configuration that lint it. |
+| Documentation references and premises | Markdown, source such as Go and SQL that can cite ADRs, Make targets, the lint tools, and removed or renamed paths. |
+| Trivy and OSV promotion scans | PRs into `develop`, `staging`, or `production`, even without dependency file changes. |
 
-The gate is written to **fail open**:
+The final `ci-gate` job passes only when every applicable check succeeds and every
+inapplicable check is skipped before it starts. An unknown selection, a failed plan, or a
+missing, failed or cancelled applicable job prevents success. The release and environment
+rulesets require this job.
 
-```yaml
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.relevant != 'false' }}
-```
+Standalone PR workflows outside the gate retain their own triggers, such as `paths`.
+The advisory OSV Scan is separate from OSV Diff, which checks newly introduced
+dependencies. Push, scheduled and manual runs do not count toward the PR gate.
+Reporting scans continue to follow [ADR-0093](../../docs/adr/0093-multi-layer-security-scanning.md).
 
-`relevant` is empty wherever the filter reached no verdict — skipped on a non-pull-request event, or failed outright — and an empty value is not `false`, so the work runs. The alternative fails silently: a skip hands the required context a green nobody earned, and a broken filter is exactly the moment that matters.
-
-The `push` half of each trigger keeps its own `paths:`. That half reports no context, so filtering it blocks nothing.
-
-`make required-check-lint` verifies that every required context is declared by exactly one job, and that its workflow's `pull_request` trigger carries no filter. **The second half is what keeps the deadlock closed**, and it is checkable only because the condition is stated once. Split it across a filter and its inverse and the invariant moves into the agreement between two lists, which nothing here can compare — and the disagreement surfaces on exactly the pull requests that touch the path someone forgot to add on the other side.
+`make required-check-lint` checks that every ruleset-required context is reported by
+exactly one job in a workflow whose `pull_request` trigger is unfiltered.
 
 #### Pnpm Cooldown
 
