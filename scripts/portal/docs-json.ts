@@ -17,7 +17,9 @@ const groupConfigSchema = z.object({
 
 // 各フィールドが既定値を持つため、`{}` を渡せば全項目が埋まる。外側の既定は置かない。
 const metaSchema = z.object({
+  language: z.enum(["en", "ja"]).optional(),
   groups: z.array(groupConfigSchema).default([]),
+  include_unlisted: z.boolean().default(true),
   section_titles: z.record(z.string(), z.string()).default({}),
   reference_links: z.array(z.string()).default([]),
   subgroups: z.record(z.string(), z.array(subgroupConfigSchema)).default({}),
@@ -80,6 +82,7 @@ export type ReferenceLink = {
 };
 
 export type DocsJson = {
+  language?: "en" | "ja";
   title: string;
   subtitle: string;
   groups: DocGroup[];
@@ -111,7 +114,6 @@ export function slugify(value: string): string {
     .replace(/^-|-$/g, "");
 }
 
-/** 経路の末尾要素。`split().pop()` と違い、常に文字列になる。 */
 function basename(filePath: string): string {
   return filePath.slice(filePath.lastIndexOf("/") + 1);
 }
@@ -148,7 +150,6 @@ export function guideIdOf(filePath: string): string {
 }
 
 // doc-pair:begin
-/** `lang` の並び順。EN を先、JA を後、言語を持たない項目を最後にする。 */
 function langOrder(lang: DocItem["lang"]): number {
   if (lang === "en") return 0;
   if (lang === "ja") return 1;
@@ -157,14 +158,12 @@ function langOrder(lang: DocItem["lang"]): number {
 }
 
 // doc-pair:end
-/** 1 つの取り込み元が寄せるセクションと、その中身。 */
 type SectionSource = {
   id: string;
   fallbackTitle: string;
   items: DocItem[];
 };
 
-/** manifest が宣言した取り込み。 */
 function manifestSections(parsed: Record<string, unknown>): SectionSource[] {
   return Object.entries(parsed)
     .filter(([group, entries]) => group !== META_KEY && Array.isArray(entries))
@@ -182,7 +181,7 @@ function manifestSections(parsed: Record<string, unknown>): SectionSource[] {
 }
 
 /**
- * `docs/<dir>` の走査結果。静的 HTML（`index.html`）と、同じディレクトリに並ぶ正本・対訳の
+ * `docs/` 配下の走査結果。静的 HTML（`index.html`）と、同じディレクトリに並ぶ正本・対訳の
  * Markdown をまとめて 1 セクションにする。
  *
  * 見出しは `index.html` の項目名にも使うため、`ensureSection` と同じ解決（宣言があればそれ、
@@ -218,7 +217,12 @@ function directorySections(
         items: [
           ...indexItem,
 // doc-pair:replace-begin
-          ...dir.enFiles.map((file) => markdownItem(file, `../${dir.name}/${file}`, "en", dir.name)),
+          ...dir.enFiles.map((file) => markdownItem(
+            file,
+            `../${dir.name}/${file}`,
+            dir.name === "spec" || dir.name.startsWith("spec/") ? "all" : "en",
+            dir.name,
+          )),
           ...dir.jaFiles.map((file) =>
             markdownItem(file, `../ja/${dir.name}/${file}`, "ja", dir.name),
           ),
@@ -259,7 +263,7 @@ function rootSection(discovered: DiscoveredDocs): SectionSource[] {
 function markdownItem(
   file: string,
   path: string,
-  lang: "en" | "ja",
+  lang: "en" | "ja" | "all",
   directory?: string,
 ): DocItem {
   return {
@@ -286,7 +290,7 @@ function markdownItem(
  * manifest と `docs/` の走査結果から docs.json を組み立てる。
  *
  * @remarks
- * 記述の誤り（存在しない section id、複数グループへの重複記載）はビューアーの表示が欠けるだけで
+ * 記述の誤り（存在しない section id、複数グループへの重複記載）は目次の表示が欠けるだけで
  * 生成自体は成立するため、例外ではなく警告として返します。生成を止めるとポータル全体が
  * 出なくなり、1 か所の記述ミスの影響が広がりすぎます。
  */
@@ -356,7 +360,7 @@ export function buildDocsJson(
 
   const orphans = [...sections.values()].filter((section) => !placedSectionIds.has(section.id));
 
-  if (orphans.length) {
+  if (meta.include_unlisted && orphans.length) {
     groups.push({
       title: "Uncategorized",
       slug: "uncategorized",
@@ -371,6 +375,7 @@ export function buildDocsJson(
 
   return {
     docs: {
+      ...(meta.language && { language: meta.language }),
       title: "go-boilerplate Documentation",
       subtitle:
         "This document portal provides access to the repository implementation, test results, E-R diagrams, and more.",
@@ -477,7 +482,6 @@ function buildGroups(
         );
         continue;
       }
-      // 別グループで既に配置済みの section id は重複配置しない（DOM id 衝突 / 二重表示を防ぐ）。
       if (placedSectionIds.has(id)) {
         warnings.push(
           `meta.groups: section id "${id}" が複数グループに記載されています。"${config.title}" 側は無視します`,
@@ -501,7 +505,6 @@ function buildGroups(
   return { groups, placedSectionIds };
 }
 
-/** サイドバー下部の常設リンク。`meta.reference_links` の順を保ち、各 section の先頭項目を代表にする。 */
 function buildReferenceLinks(
   sections: Map<string, WorkingSection>,
   ids: readonly string[],
@@ -517,7 +520,7 @@ function buildReferenceLinks(
       continue;
     }
 
-    const primary = section.items[0];
+    const primary = section.items.find((item) => item.path.endsWith("/index.html")) ?? section.items[0];
     if (!primary) continue;
 
     links.push({ sectionId: id, title: section.title, path: primary.path, source: primary.source });
@@ -526,7 +529,6 @@ function buildReferenceLinks(
   return links;
 }
 
-/** 内部フィールド（重複検出用の集合）を落として出力形へ移す。 */
 function toDocSection(section: WorkingSection): DocSection {
   return {
     id: section.id,

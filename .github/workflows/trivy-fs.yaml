@@ -13,7 +13,6 @@ on:
       - 'go.mod'
       - 'go.sum'
       - 'scripts/pnpm-lock.yaml'
-      - 'docs-viewer/pnpm-lock.yaml'
   pull_request:
     paths:
       - '.github/workflows/trivy-fs.yaml'
@@ -21,7 +20,6 @@ on:
       - 'go.mod'
       - 'go.sum'
       - 'scripts/pnpm-lock.yaml'
-      - 'docs-viewer/pnpm-lock.yaml'
   schedule:
     - cron: '0 0 * * 1'
   workflow_dispatch:
@@ -117,7 +115,6 @@ jobs:
         run: |
           set -euo pipefail
           
-          # total vulnerability count
           COUNT=$(jq '
             .Results
             | map(.Vulnerabilities // [])
@@ -135,7 +132,6 @@ jobs:
 
           echo "title=## 🚨 Trivy FS: FOUND (${COUNT})" >> "$GITHUB_OUTPUT"
 
-          # Build markdown summary
           jq -r '
             .Results
             | map(.Vulnerabilities // [])

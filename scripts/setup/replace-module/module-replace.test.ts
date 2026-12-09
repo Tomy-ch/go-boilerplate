@@ -55,7 +55,7 @@ describe("isReplacementTarget", () => {
         "scripts/tool.cjs",
         "scripts/tool.mjs",
         "package.json",
-        "docs-viewer/index.html",
+        "public/index.html",
       ]) {
         expect(isReplacementTarget(target)).toBe(true);
       }
@@ -67,7 +67,6 @@ describe("isReplacementTarget", () => {
   });
 
   describe("異常系", () => {
-    // 生成物を書き換えると、再生成で戻る変更をコミットに載せることになる。
     it("生成物を対象から外す", () => {
       for (const generated of [
         "internal/controller/handler/gen/server.gen.go",
@@ -80,8 +79,6 @@ describe("isReplacementTarget", () => {
       }
     });
 
-    // `openapi.gen.yaml` はセパレータ込みで判定する。接尾辞だけで見ると
-    // `my-openapi.gen.yaml` のような別ファイルまで巻き込む。
     it("ルート直下でない openapi.gen.yaml と同名接尾辞を区別する", () => {
       expect(isReplacementTarget("openapi/openapi.gen.yaml")).toBe(false);
       expect(isReplacementTarget("openapi/my-openapi.gen.yaml")).toBe(true);
@@ -92,10 +89,8 @@ describe("isReplacementTarget", () => {
       expect(isReplacementTarget("scripts/setup/replace-module.ts")).toBe(false);
     });
 
-    // 接頭辞はセパレータまで含めて判定する。`docs` だけで見ると `docs-viewer/` や
-    // `documentation.md` まで除外され、置換の取りこぼしになる。
     it("接頭辞の部分一致で無関係なパスを除外しない", () => {
-      expect(isReplacementTarget("docs-viewer/src/main.html")).toBe(true);
+      expect(isReplacementTarget("docs-assets/src/main.html")).toBe(true);
       expect(isReplacementTarget("scripts/setup-notes.md")).toBe(true);
     });
 

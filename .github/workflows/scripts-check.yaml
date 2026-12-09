@@ -1,7 +1,7 @@
 name: Scripts Check
 
 # Type check and unit tests for the repository's TypeScript helper scripts (`scripts/**/*.ts`),
-# plus the 1:1 test gate, which walks `docs-viewer` as well.
+# plus the 1:1 test gate.
 #
 # Many of those scripts are gates, and they all fail in the same direction when broken: they stop
 # finding things and report a clean run. Nothing downstream notices, because a gate that inspects
@@ -25,12 +25,9 @@ on:
       - 'scripts/package.json'
       - 'scripts/pnpm-lock.yaml'
       - 'scripts/pnpm-workspace.yaml'
-      # The 1:1 gate walks two packages beyond `scripts/`, so their sources have to reach this
-      # workflow too — otherwise a new callable export lands untested and the PR adding it never
-      # runs the gate that would have said so. These entries track the gate's own package list,
-      # and `one-to-one.gate.test.ts` fails when they stop tracking it.
-      - 'docs-viewer/src/**'
       - '.makefiles/node/**'
+      - '.makefiles/docs/gen.mk'
+      - 'docs/**'
   workflow_dispatch:
 
 permissions:
@@ -106,15 +103,6 @@ jobs:
       - name: Install the script tree for scripts/
         run: pnpm install --dir scripts --frozen-lockfile
 
-      # The 1:1 gate walks every TypeScript package from here, and it decides "is this export
-      # callable" from the type checker. A package whose dependencies are absent resolves to
-      # `any`, which has no call signatures — the gate would then require nothing and report a
-      # clean run. It fails loudly on an unresolved import instead, so the trees have to be here.
-      - name: Install the trees the 1:1 gate type-checks
-        run: |
-          set -euo pipefail
-          pnpm install --dir docs-viewer --frozen-lockfile
-
       - name: Typecheck
         run: make scripts-typecheck-ci
 
@@ -124,3 +112,6 @@ jobs:
       # branch fails here rather than being reported as a percentage nobody reads.
       - name: Test
         run: make scripts-test-ci
+
+      - name: Generate the static index
+        run: make gen-portal-build-ci

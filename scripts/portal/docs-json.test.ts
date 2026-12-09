@@ -285,13 +285,69 @@ describe("buildDocsJson", () => {
       ]);
     });
 
+    it("Markdown が同居しても HTML リファレンスを代表に選ぶ", () => {
+      const { docs } = build(
+        { meta: { reference_links: ["godoc"] } },
+        {
+// doc-pair:replace-begin
+          directories: [{ name: "godoc", hasIndexHtml: true, enFiles: ["README.md"], jaFiles: [] }],
+          rootEnFiles: [],
+          rootJaFiles: [],
+// doc-pair:replace-with
+// =           directories: [{ name: "godoc", hasIndexHtml: true, files: ["README.md"] }],
+// =           rootFiles: [],
+// doc-pair:replace-end
+        },
+      );
+
+      expect(docs.referenceLinks[0].path).toBe("../godoc/index.html");
+    });
+
     it("空の manifest でも見出しだけは組み立てる", () => {
       const { docs, warnings } = build({});
 
       expect(docs.title).toBe("go-boilerplate Documentation");
+      expect(docs).not.toHaveProperty("language");
       expect(docs.groups).toEqual([]);
       expect(warnings).toEqual([]);
     });
+
+    it("meta.language の日本語指定を目次データへ引き継ぐ", () => {
+      const { docs } = build({ meta: { language: "ja" } });
+
+      expect(docs.language).toBe("ja");
+    });
+
+    it("公開対象を絞ると未配置の ADR と設計文書を表示しない", () => {
+      const { docs, warnings } = build({
+        meta: {
+          groups: [{ title: "Specs", sections: ["spec/domain"] }],
+          include_unlisted: false,
+        },
+        "spec/domain": [{ src: "docs/spec/domain/purchase.md", dst: "docs/portal/guides/purchase.md" }],
+        adr: [{ src: "docs/adr/0001-x.md", dst: "docs/portal/guides/adr-0001-x.md" }],
+        design: [{ src: "docs/design/rest.md", dst: "docs/portal/guides/rest.md" }],
+      });
+
+      expect(docs.groups.map((group) => group.title)).toEqual(["Specs"]);
+      expect(warnings).toEqual([]);
+    });
+
+// doc-pair:begin
+    it("対訳のない Spec は両言語の目次に置く", () => {
+      const { docs } = build({
+        meta: { groups: [{ title: "Specs", sections: ["spec/domain"] }] },
+      }, {
+        directories: [{ name: "spec/domain", hasIndexHtml: false, enFiles: ["product/category.md"], jaFiles: [] }],
+        rootEnFiles: [],
+        rootJaFiles: [],
+      });
+
+      expect(docs.groups[0].sections[0].items).toMatchObject([
+        { source: "docs/spec/domain/product/category.md", path: "../spec/domain/product/category.md", lang: "all" },
+      ]);
+    });
+// doc-pair:end
   });
 
   describe("異常系", () => {

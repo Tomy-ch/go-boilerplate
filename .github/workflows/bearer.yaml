@@ -47,14 +47,12 @@ on:
       - '**/*.go'
       - 'go.mod'
       - 'go.sum'
-      - 'docs-viewer/**'
   pull_request:
     paths:
       - '.github/workflows/bearer.yaml'
       - '**/*.go'
       - 'go.mod'
       - 'go.sum'
-      - 'docs-viewer/**'
   schedule:
     # Rule updates change the verdict on code that stood still, which is what the weekly
     # run is for.

@@ -8,7 +8,7 @@ name: SAST
 # full-repository run rather than guessed:
 #
 #   - Only hand-written source is scanned: internal / pkg / cmd / database / openapi
-#     on the Go side, and docs-viewer / scripts on the TypeScript
+#     on the Go side, and scripts on the TypeScript
 #     side. A whole-repo run returned 347 findings, 335 of which were plaintext-HTTP
 #     links inside the generated SchemaSpy HTML under docs/db-schema/.
 #   - Dockerfiles are NOT scanned here even though the rulesets cover them. Every
@@ -46,7 +46,6 @@ on:
       # The TypeScript workspaces. Without these the TS rulesets below would only
       # ever run on the weekly schedule, never on the change that introduced the
       # pattern.
-      - 'docs-viewer/**'
       - 'scripts/**'
       - 'mise.toml'
   pull_request:
@@ -118,7 +117,6 @@ jobs:
               - 'go.sum'
               - 'openapi/**'
               - 'database/**'
-              - 'docs-viewer/**'
               - 'scripts/**'
               - 'mise.toml'
 
@@ -212,7 +210,7 @@ jobs:
             --json \
             --output opengrep.json \
             internal pkg cmd database openapi \
-            docs-viewer scripts
+            scripts
         shell: bash
 
       - name: Create SAST summary (Markdown)
@@ -303,7 +301,7 @@ jobs:
             --sarif \
             --output opengrep-raw.sarif \
             internal pkg cmd database openapi \
-            docs-viewer scripts
+            scripts
 
           jq '.runs[]?.results |= map(select((.suppressions // []) | length == 0))' \
             opengrep-raw.sarif > opengrep.sarif

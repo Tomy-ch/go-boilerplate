@@ -16,7 +16,7 @@ advisory-named packages and mechanically required output.
 
 The repository has three independent resolution surfaces:
 
-- **pnpm:** `scripts/` and `docs-viewer/`; each has its own
+- **pnpm:** `scripts/` contains the
   `pnpm-lock.yaml` and `pnpm-workspace.yaml`. The workspace file owns its cooldown,
   `overrides`, and release-age exclusions.
 - **Go:** `go.mod` and `go.sum`, including indirect modules.
@@ -29,9 +29,9 @@ for the Go language version, and `make tidy-lib` for a general Go dependency ref
 
 ## Allowed Write Surface
 
-While this skill runs, modify only advisory-related `**/package.json`, package-manager generated
-`**/pnpm-lock.yaml`, the `overrides` and explicitly approved `minimumReleaseAgeExclude` keys in
-`**/pnpm-workspace.yaml`, `go.mod`, `go.sum`, and `vendor/**` only as the output of `go mod vendor`
+While this skill runs, modify only advisory-related `scripts/package.json`, package-manager generated
+`scripts/pnpm-lock.yaml`, the `overrides` and explicitly approved `minimumReleaseAgeExclude` keys in
+`scripts/pnpm-workspace.yaml`, `go.mod`, `go.sum`, and `vendor/**` only as the output of `go mod vendor`
 when `vendor/modules.txt` exists. An explicitly approved pnpm exclusion also permits its deadline
 entry in `.github/pnpm-cooldown-bypass.toml`. Regenerate a generated artifact only through its
 existing `make` target when a dependency-driven drift check proves it changed.
@@ -71,7 +71,7 @@ osv-scanner scan --lockfile <path> --format json \
   | jq -r '.results[].packages[] | .package as $p | .vulnerabilities[]
            | "\($p.name) \($p.version) \(.id) \(.database_specific.severity // "-")"' | sort -u
 # pnpm — the fixed-version floor osv-scanner omits
-pnpm audit --dir <dir> --json \
+pnpm audit --dir scripts --json \
   | jq -r '.advisories[] | "\(.severity) \(.module_name) \(.findings[0].version) \(.patched_versions) \(.github_advisory_id)"'
 # Go — whether the vulnerable symbol is actually reached
 govulncheck ./...
@@ -94,15 +94,15 @@ Lockfile-mode scope is:
 ## 1. Locate and Classify
 
 Find every location that resolves the named package; do not infer ecosystem from its name. Search
-all pnpm lockfiles outside `node_modules`. In pnpm, `importers:` identifies direct dependencies and
+`scripts/pnpm-lock.yaml` for pnpm dependencies. In pnpm, `importers:` identifies direct dependencies and
 `packages:` / `snapshots:` records resolved transitive packages. In Go, `go.mod` and its
 `// indirect` marker establish directness. For Python, a match in `python/*.in` is a declared tool;
 a match only in `python/*.txt` may be transitive.
 
 ```sh
-find . -name pnpm-lock.yaml -not -path '*/node_modules/*'
-grep -n "^  <pkg>@" <dir>/pnpm-lock.yaml
-grep -n '"<pkg>"' <dir>/package.json
+
+grep -n "^  <pkg>@" scripts/pnpm-lock.yaml
+grep -n '"<pkg>"' scripts/package.json
 grep -n '<pkg>' python/*.in
 grep -niE '^<pkg>==' python/*.txt
 grep -n '<module-path>' go.mod
@@ -181,17 +181,17 @@ answer by number.
 Batch approved entries by package directory. Read the resulting diff; do not accept unrelated
 re-resolution churn.
 
-**pnpm direct:** set the exact version in `<dir>/package.json`, then run:
+**pnpm direct:** set the exact version in `scripts/package.json`, then run:
 
 ```sh
-cd <dir>
+cd scripts
 pnpm install --lockfile-only
 ```
 
 Re-read the resolved lockfile version and re-gate it. The command rewrites `pnpm-lock.yaml` without
 materializing `node_modules`; investigate a wide diff.
 
-**pnpm transitive:** add the override only to `<dir>/pnpm-workspace.yaml`, never `package.json`.
+**pnpm transitive:** add the override only to `scripts/pnpm-workspace.yaml`, never `package.json`.
 Use a same-major range floor (`">=<fixed> <<next-major>"`), not an exact pin, unless a documented
 newer in-range version is known broken. Preserve sibling overrides, then run the lockfile-only
 command. A pnpm selector is not a nested-override translation: follow the local resolution-range
@@ -220,7 +220,7 @@ the pnpm exclusion. Do not change the release-age policy.
 
 Run checks matching changed ecosystems and report each result; do not auto-revert on failure.
 
-- pnpm: in every changed package directory run `pnpm install --frozen-lockfile`, then `pnpm audit`.
+- pnpm: from `scripts/`, run `pnpm install --frozen-lockfile`, then `pnpm audit`.
   The frozen install proves the lockfile still satisfies policy. An age-violation means an affected
   workspace lacks its necessary exclusion.
 - Go: run `go build ./...` and `govulncheck ./...` when available; add `make go-lint` and `make go-test`

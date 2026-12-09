@@ -6,7 +6,6 @@ import tseslint from "typescript-eslint";
 
 export default [
   {
-    // 依存ツリーと生成物。編集できないものの指摘は行動に繋がらない。
     ignores: ["node_modules/**", "coverage/**"],
   },
   security.configs.recommended,
@@ -26,9 +25,6 @@ export default [
     // 直した上で、残った 7 件はいずれも入れ子の深さだけを根拠にしている。detect-non-literal-regexp
     // は `new RegExp(変数)` の形を見るもので、ここで渡るのはアクションのパス・マーカー名・スキル
     // 名といったリポジトリが決めた文字列だけである（組み立て側はメタ文字を退避してもいる）。
-    //
-    // docs-viewer は 4 規則とも当たらないため、あちらの設定は触らない。プリセットの残りは
-    // ここでも動いたままで、外したのはこの 4 つだけである。
     rules: {
       "security/detect-non-literal-fs-filename": "off",
       "security/detect-object-injection": "off",

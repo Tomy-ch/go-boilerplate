@@ -350,9 +350,6 @@ classes = ["mise"]
 [job."pin-images-check.yaml:pin-images-check"]
 classes = ["mise"]
 
-[job."portal-check.yaml:portal-check"]
-classes = ["mise"]
-
 # sample-api:begin
 [job."sample-removal-check.yaml:sample-removal-check"]
 classes = ["image"]

@@ -61,7 +61,7 @@ Adopt a three-layer documentation strategy:
 
 1. **English canonical** — `docs/**/*.md` (excluding `*.ja.md` and `docs/portal/**`) is
    the authoritative source. These are what agents read, what rules reference, and what the
-   portal renders.
+   portal links to.
 2. **Japanese translation** — `<name>.ja.md` beside its canonical `<name>.md`, human-maintained.
    Agents never read it (per `AGENTS.md`: agents must not read `*.ja.md` files). **The suffix is
    what excludes it, not its location**, so no parallel directory is needed and none is used —
@@ -74,7 +74,7 @@ Adopt a three-layer documentation strategy:
 <!-- = Adopt a two-layer documentation strategy: -->
 <!-- =  -->
 <!-- = 1. **Canonical markdown** — `docs/**/*.md` (excluding `docs/portal/**`) is the authoritative -->
-<!-- =    source. These are what agents read, what rules reference, and what the portal renders. -->
+<!-- =    source. These are what agents read, what rules reference, and what the portal links to. -->
 <!-- =    The documentation is maintained in a single language. -->
 <!-- = 2. **Generated portal** — `docs/portal/docs.json` and `docs/portal/guides/**` are generated -->
 <!-- =    by `scripts/portal/gen-docs-json.ts` from the canonical sources, driven by -->
@@ -104,6 +104,17 @@ subgroups), and controls section display titles. It is human-maintained.
 
 The following directories are reserved by the generator and cannot be used as normal
 documentation sections: `docs/portal`, `docs/openapi`, `docs/coverage`, `docs/er-diagram`.
+
+### Static documentation index
+
+Generate a static index from `docs/portal/docs.json` for GitHub Pages
+([ADR-0107](0107-docs-via-github-pages.md)). The index lists setup, feature specs, OpenAPI,
+and DB Schema. Markdown links point to source files on GitHub at the deployed commit.
+Generated reference HTML remains on Pages. Keep existing hash routes for sections listed in the
+index and keep direct guide URLs.
+
+GitHub already renders the source Markdown. A dedicated viewer would duplicate that
+rendering and add its own dependencies, build, tests, and deployment checks.
 
 ## Consequences
 
@@ -135,7 +146,17 @@ documentation sections: `docs/portal`, `docs/openapi`, `docs/coverage`, `docs/er
   out-of-date manifest causes new docs to not appear in the portal.
 - The reserved directory list limits naming choices for new documentation sections.
 
+- Opening source Markdown from the index requires access to the GitHub repository. Assess
+  Pages visibility separately for private projects because the published artifact contains
+  documentation under `docs/`, including copies kept for direct guide URLs.
+
 ## Alternatives Considered
+
+### Dedicated viewer or static HTML for Markdown
+
+A viewer preserves in-page search and rendering and requires a separate application.
+Generating HTML for every Markdown file keeps readers on Pages and requires a separate
+conversion and verification pipeline.
 
 <!-- doc-pair:begin -->
 ### Auto-translation

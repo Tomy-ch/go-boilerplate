@@ -1,7 +1,7 @@
 ---
 name: dep-vuln-upgrade
 description: >-
-  Patch specific vulnerable dependencies flagged by a security advisory (CVE / GHSA) across this repo's dependency resolvers — the pnpm-resolved packages (`scripts/`, `docs-viewer/`), the Go module graph, and the PyPI tools hash-locked in `python/*.txt` — targeting only the named packages rather than a blanket upgrade, and chaining `/supply-chain-triage` on every entry the supply-chain cooldown catches. Use it whenever the user pastes a vulnerability report — `npm audit`, `pnpm audit`, Trivy, Dependabot, `govulncheck`, or a hand-written list of "package current → fixed (CVE)" lines — and wants those exact packages bumped to a fixed version, including transitive deps that need an `overrides` pin and indirect Go modules. Also use it in lockfile mode — pass the lockfile path(s) instead of a list — right after any change rewrote a `pnpm-lock.yaml` / `go.sum` / `python/*.txt` (a hand-made bulk bump, a Dependabot redo, `make py-lock`), before pushing, so the residual findings the scanners will post for that whole file are cleared in the same PR (「lockfile を触ったので監査して」). Safe patches are applied automatically; only major-version bumps and deliberate cooldown overrides are asked about. Do NOT use it for routine "bump every tool to latest" audits (`/tools-upgrade`, which owns `mise.toml` and `python/*.in`), for upgrading the Go language version (`/go-upgrade`), or for a general `go.mod` dependency refresh (`make tidy-lib`).
+  Patch specific vulnerable dependencies flagged by a security advisory (CVE / GHSA) across this repo's dependency resolvers — the pnpm-resolved packages (`scripts/`), the Go module graph, and the PyPI tools hash-locked in `python/*.txt` — targeting only the named packages rather than a blanket upgrade, and chaining `/supply-chain-triage` on every entry the supply-chain cooldown catches. Use it whenever the user pastes a vulnerability report — `npm audit`, `pnpm audit`, Trivy, Dependabot, `govulncheck`, or a hand-written list of "package current → fixed (CVE)" lines — and wants those exact packages bumped to a fixed version, including transitive deps that need an `overrides` pin and indirect Go modules. Also use it in lockfile mode — pass the lockfile path(s) instead of a list — right after any change rewrote a `pnpm-lock.yaml` / `go.sum` / `python/*.txt` (a hand-made bulk bump, a Dependabot redo, `make py-lock`), before pushing, so the residual findings the scanners will post for that whole file are cleared in the same PR (「lockfile を触ったので監査して」). Safe patches are applied automatically; only major-version bumps and deliberate cooldown overrides are asked about. Do NOT use it for routine "bump every tool to latest" audits (`/tools-upgrade`, which owns `mise.toml` and `python/*.in`), for upgrading the Go language version (`/go-upgrade`), or for a general `go.mod` dependency refresh (`make tidy-lib`).
 argument-hint: '[advisory list — one "package current → fixed (CVE/GHSA)" per line | lockfile path(s)] [min_age_days]'
 ---
 
@@ -9,7 +9,7 @@ argument-hint: '[advisory list — one "package current → fixed (CVE/GHSA)" pe
 
 This skill takes a **security advisory list** and patches only the named vulnerable dependencies to a fixed version. This repo resolves dependencies three ways, and an advisory can name a package in any of them:
 
-- **pnpm** — dependencies recorded in `scripts/pnpm-lock.yaml` and `docs-viewer/pnpm-lock.yaml`, each package carrying its own `pnpm-workspace.yaml` that holds both its cooldown policy and its `overrides`.
+- **pnpm** — dependencies recorded in `scripts/pnpm-lock.yaml`, the only pnpm package in scope. Its `scripts/pnpm-workspace.yaml` holds the cooldown policy, the `overrides`, and the `minimumReleaseAgeExclude` list.
 - **Go** — modules in `go.mod` / `go.sum`, including **indirect** dependencies.
 - **PyPI** — the CLI tools declared in `python/*.in` and resolved, with sha256 hashes, into `python/*.txt`. Locating one is in scope; **bumping it is not** — that belongs to `/tools-upgrade`, which owns both declaration sites. See *A PyPI advisory usually is not this skill's* below.
 
@@ -20,7 +20,7 @@ selector constrains only that direct edge where npm's nested override applies to
 So a scoped npm override cannot be copied across unchanged. This repo's pnpm packages therefore
 write the selector as a **resolution range** (`"fast-uri@<3.1.5": ">=3.1.5 <4"` — "if resolution
 lands in this range, force it up") instead of naming a parent. Follow the existing entries in the
-target `pnpm-workspace.yaml`; when a transitive pnpm pin is not obviously expressible that way, stop
+`scripts/pnpm-workspace.yaml`; when a transitive pnpm pin is not obviously expressible that way, stop
 and hand the entry to the maintainer rather than inventing a selector.
 
 It is deliberately **targeted**: it changes only the packages named in the advisory, never a blanket "everything to latest". That keeps a security patch reviewable and decoupled from unrelated churn. For blanket upgrades use `/tools-upgrade` (mise tools) or `make tidy-lib` (Go modules) instead.
@@ -85,7 +85,7 @@ osv-scanner scan --lockfile <path> --format json \
   | jq -r '.results[].packages[] | .package as $p | .vulnerabilities[]
            | "\($p.name) \($p.version) \(.id) \(.database_specific.severity // "-")"' | sort -u
 # pnpm — the fixed-version floor osv-scanner omits
-pnpm audit --dir <dir> --json \
+pnpm audit --dir scripts --json \
   | jq -r '.advisories[] | "\(.severity) \(.module_name) \(.findings[0].version) \(.patched_versions) \(.github_advisory_id)"'
 # Go — whether the vulnerable symbol is actually reached
 govulncheck ./...
@@ -110,12 +110,12 @@ Scope of the fix:
 
 ## First Step: Parse Advisories and Resolve the Caution Threshold
 
-Parse the advisory list, then resolve the supply-chain caution threshold `<MIN_AGE_DAYS>` — **preferring whichever cooldown the repo already declares for that lockfile, so the skill and the toolchain agree**, and asking the user only when nothing authoritative is on disk. The threshold is per-lockfile, not global: an npm and a pnpm package can be governed by different files even when both currently say 7 days.
+Parse the advisory list, then resolve the supply-chain caution threshold `<MIN_AGE_DAYS>` — **preferring whichever cooldown the repo already declares for that lockfile, so the skill and the toolchain agree**, and asking the user only when nothing authoritative is on disk. The threshold is per-lockfile, not global: the pnpm lockfile is governed by `scripts/pnpm-workspace.yaml`, while a Go module or a PyPI lockfile is governed elsewhere even when both currently say 7 days.
 
 Procedure:
 
 1. Parse the advisory list from the skill arguments or the most recent user message. Each entry yields: **package name**, **current version** (if given), **candidate fixed version(s)** (there may be several, one per major line), **CVE/GHSA id**, and **severity**. The list may be free-form — tolerate the common shapes (`- [HIGH] lodash 4.17.23 → 4.18.0 (CVE-...)`, `npm audit` blocks, Trivy rows). If an entry's ecosystem or location is ambiguous, resolve it in Step 1 (do not guess here).
-2. Detect the repo's cooldown: read the `pnpm-workspace.yaml` beside each `pnpm-lock.yaml` for `minimumReleaseAge` (**stated in minutes** — `10080` is 7 days, so divide by 1440), plus `minimumReleaseAgeStrict` and the existing `minimumReleaseAgeExclude` list. Adopt that value as `<MIN_AGE_DAYS>` for that package. Read the exclusion list even when it looks irrelevant: an entry already covering the candidate version means the window has been opened deliberately and the disposition is not `blocked`.
+2. Detect the repo's cooldown: read `scripts/pnpm-workspace.yaml` for `minimumReleaseAge` (**stated in minutes** — `10080` is 7 days, so divide by 1440), plus `minimumReleaseAgeStrict` and the existing `minimumReleaseAgeExclude` list. Adopt that value as `<MIN_AGE_DAYS>` for the pnpm entries. Read the exclusion list even when it looks irrelevant: an entry already covering the candidate version means the window has been opened deliberately and the disposition is not `blocked`.
 3. If no cooldown governs a given change (e.g. a Go module, or a lockfile with neither setting), use `7` as the default `<MIN_AGE_DAYS>` for it, unless a value was passed in arguments. Only call `AskUserQuestion` to confirm the threshold when there is genuine ambiguity (the governing files disagree, or the user asked to override); a lone declared value or the `7` default does not need a question — proceed and state the value you used and where it came from.
 
 The threshold plays two different roles depending on ecosystem:
@@ -131,9 +131,9 @@ Do NOT fetch registries or edit any file until `<MIN_AGE_DAYS>` is resolved.
 
 Permitted to modify while this skill runs:
 
-- `**/package.json` — only to add/adjust a `dependencies` version for an approved package.
-- `**/pnpm-lock.yaml` — the deterministic output of `pnpm install --lockfile-only` in that package directory for approved changes.
-- `**/pnpm-workspace.yaml` — **only** the `overrides` and `minimumReleaseAgeExclude` keys, and the exclusion **only after the user has approved that specific version** at Step 5. Never touch `minimumReleaseAge`, `minimumReleaseAgeStrict`, `minimumReleaseAgeIgnoreMissingTime`, `trustPolicy*`, `allowBuilds`, `blockExoticSubdeps`, or `engineStrict` — those are the policy itself, not the patch.
+- `scripts/package.json` — only to add/adjust a `dependencies` version for an approved package.
+- `scripts/pnpm-lock.yaml` — the deterministic output of `pnpm install --lockfile-only` in `scripts/` for approved changes.
+- `scripts/pnpm-workspace.yaml` — **only** the `overrides` and `minimumReleaseAgeExclude` keys, and the exclusion **only after the user has approved that specific version** at Step 5. Never touch `minimumReleaseAge`, `minimumReleaseAgeStrict`, `minimumReleaseAgeIgnoreMissingTime`, `trustPolicy*`, `allowBuilds`, `blockExoticSubdeps`, or `engineStrict` — those are the policy itself, not the patch.
 - `go.mod` / `go.sum` — the output of `go get <module>@<version>` + `go mod tidy` for approved Go modules.
 - `vendor/**` — **only** as the mechanical output of `go mod vendor`, and **only if the repo vendors** (a `vendor/modules.txt` exists). A `go.mod` bump leaves `vendor/modules.txt` out of sync; the build then fails with `inconsistent vendoring`, so re-vendoring is a required downstream step, not an edit of taste. Never hand-edit vendored files.
 - Regenerated artifacts that these dependencies drive, **only** when a drift check (Step 7) shows they moved — e.g. `openapi/openapi.gen.yaml` via `make gen-bundle-oapi`. Regenerate with the repo's `make` target; never hand-edit a generated file.
@@ -152,13 +152,12 @@ Hard-protected even during this skill (never touch):
 For every advisory entry, find where the package actually lives and classify it. Do not assume — verify against the tree.
 
 ```sh
-# which lockfile(s) exist at all — this is what decides the ecosystem, not the package name
-find . -name pnpm-lock.yaml -not -path '*/node_modules/*'
+# the lockfile that holds the package decides the ecosystem, not the package name
 
 # pnpm: presence + installed version. The `importers:` block near the top lists the DIRECT deps
 # with their specifier; a bare `<pkg>@<ver>:` under `snapshots:` / `packages:` is transitive.
-grep -n "^  <pkg>@" <dir>/pnpm-lock.yaml            # resolved version(s)
-grep -n "\"<pkg>\"" <dir>/package.json              # declared → direct
+grep -n "^  <pkg>@" scripts/pnpm-lock.yaml          # resolved version(s)
+grep -n "\"<pkg>\"" scripts/package.json            # declared → direct
 
 # PyPI: the declaration is the .in, the resolved tree (transitive deps included) is the .txt
 grep -n '<pkg>' python/*.in                          # declared → this is a tool, /tools-upgrade owns it
@@ -173,11 +172,11 @@ Record per entry:
 | Field | How |
 | --- | --- |
 | ecosystem | `pnpm`, `pypi`, or `go` |
-| location | the `pnpm-lock.yaml` dir, `python/<tool>.in` + `.txt`, or `go.mod` |
+| location | `scripts/pnpm-lock.yaml`, `python/<tool>.in` + `.txt`, or `go.mod` |
 | installed version | from the lockfile / `go.mod` |
-| direct / transitive | declared in that `package.json`'s `dependencies`/`devDependencies` (pnpm) or without `// indirect` (go) → direct; else transitive/indirect |
+| direct / transitive | declared in `scripts/package.json`'s `dependencies`/`devDependencies` (pnpm) or without `// indirect` (go) → direct; else transitive/indirect |
 
-A package can appear in **more than one** lockfile (this repo resolves `mermaid`, `zod`, and `js-yaml` in several). Record one entry per location — they move independently and each has its own cooldown.
+A package can appear in **more than one** lockfile (the pnpm lockfile and a `python/*.txt`, or a pnpm and a Go surface sharing a name). Record one entry per location — they move independently and each has its own cooldown.
 
 If a package cannot be found in any lockfile or `go.mod`, report it as **not-present** (already removed, or in a lockfile this repo does not have) and skip it — do not invent a location.
 
@@ -231,20 +230,20 @@ Print a Japanese summary grouped by disposition. Example:
 依存脆弱性パッチ監査（min_age_days = 7, pnpm-workspace.yaml 由来）
 
 ✅ 適用（同一 major の最小修正版 / caution 通過 → 確認なしで適用）:
-  - lodash 4.17.23 → 4.18.0  [docker/tools, 推移的]  (CVE-2026-4800, CVE-2026-2950 / HIGH)
-  - js-yaml 4.2.0 → 4.3.0     [docker/tools, 直接]    (CVE-2026-59869, CVE-2026-53550 / HIGH)
+  - lodash 4.17.23 → 4.18.0  [scripts, 推移的]  (CVE-2026-4800, CVE-2026-2950 / HIGH)
+  - js-yaml 4.2.0 → 4.3.0     [scripts, 直接]    (CVE-2026-59869, CVE-2026-53550 / HIGH)
 
 ⚠️ major 跨ぎ（breaking の可能性 / 別途確認）:
-  - vite 7.4.2 → 8.0.1  [docs-viewer, 直接]  (GHSA-frvp-7c67-39w9 / MEDIUM)
+  - vite 7.4.2 → 8.0.1  [scripts, vitest 内]  (GHSA-frvp-7c67-39w9 / MEDIUM)
 
 ⚠️ too-new（公開が min_age 未満 / 別途 opt-in）:
-  - fast-uri 3.1.3 → 3.1.4  [docker/tools]  (公開 3 日 / CVE-2026-16221 / HIGH)
+  - fast-uri 3.1.3 → 3.1.4  [scripts]  (公開 3 日 / CVE-2026-16221 / HIGH)
       トリアージ: 1/12 LOW（発行者同一・provenance 一致・差分は URL parser のみ・新規依存なし）
 
 ⛔ deferred（repo の cooldown に阻まれ install 不可）:
-  - brace-expansion 1.1.16  [docker/tools, spectral-core 内]  (公開が cooldown 内 / 2026-07-22 頃に解除)
+  - brace-expansion 1.1.16  [scripts, spectral-core 内]  (公開が cooldown 内 / 2026-07-22 頃に解除)
       トリアージ: 2/12 LOW（ただし cooldown により install 自体が不可。解除には minimumReleaseAgeExclude の記載が要る）
-  - mermaid 11.16.1  [docs-viewer + scripts, 直接]  (公開 3 日 / 2026-08-12 00:09 JST に解除)
+  - mermaid 11.16.1  [scripts, 直接]  (公開 3 日 / 2026-08-12 00:09 JST に解除)
       トリアージ: 0/12 LOW（pnpm は minimumReleaseAgeExclude での版指定例外が選択肢）
 
 ❓ 未検出 / 要手動:
@@ -266,17 +265,17 @@ Group approved packages by location and apply per group. Never edit a `pnpm-lock
 
 Only `package.json` + `pnpm-lock.yaml` + `pnpm-workspace.yaml` are tracked here (`node_modules/` is git-ignored and rebuilt in the toolbox image), so update the **lockfile only** with `--lockfile-only` — it resolves from the registry and rewrites the lockfile without materializing the tree.
 
-**pnpm — direct dependency**: bump the declared version in `<dir>/package.json`, then regenerate the lockfile only. This repo's pnpm packages pin **exact versions** rather than ranges, so keep that form.
+**pnpm — direct dependency**: bump the declared version in `scripts/package.json`, then regenerate the lockfile only. This repo's pnpm package pins **exact versions** rather than ranges, so keep that form.
 
 ```sh
-# edit <dir>/package.json: "<pkg>": "<new-version>"
-cd <dir>
+# edit scripts/package.json: "<pkg>": "<new-version>"
+cd scripts
 pnpm install --lockfile-only
 ```
 
 `--lockfile-only` resolves and rewrites `pnpm-lock.yaml` without materializing `node_modules/`. Read back the diff and confirm it moved only the intended package: a pnpm lockfile bump is usually a handful of lines, and a wide diff means something else re-resolved.
 
-**pnpm — transitive dependency**: add an `overrides` entry to `<dir>/pnpm-workspace.yaml` (not `package.json`), written as a resolution range per the caution at the top of this file, then `pnpm install --lockfile-only`. The same-major-floor rule and the provisional-debt rule stated above apply unchanged.
+**pnpm — transitive dependency**: add an `overrides` entry to `scripts/pnpm-workspace.yaml` (not `package.json`), written as a resolution range per the caution at the top of this file, then `pnpm install --lockfile-only`. The same-major-floor rule and the provisional-debt rule stated above apply unchanged.
 
 The comment above an override names **only the advisories its current floor is the fix for**, plus
 the parent that pulls the package. When an advisory raises the floor of an override that already
@@ -285,7 +284,7 @@ covered by the new floor too, so a line still naming one records history, not th
 there — and that history is what a reader then has to sift through to decide whether the pin can go.
 The same holds for an exclusion's comment, which names only the advisory that one version buys.
 
-**pnpm — a version the cooldown blocks, after the user approved the exclusion at Step 5**: add the entry to `minimumReleaseAgeExclude` in that package's `pnpm-workspace.yaml`, matching the form of the entries already there.
+**pnpm — a version the cooldown blocks, after the user approved the exclusion at Step 5**: add the entry to `minimumReleaseAgeExclude` in `scripts/pnpm-workspace.yaml`, matching the form of the entries already there.
 
 ```yaml
 minimumReleaseAgeExclude:
@@ -299,7 +298,7 @@ Four things make the entry reviewable, and all four are required:
 - **The advisory** the exemption is buying, so a reader can judge it without re-deriving the case.
 - **Where the package runs** (browser bundle / tool-runner build step / service runtime), because that is the exposure the exemption accepts.
 
-Add the same entry to **every** package whose lockfile takes the version — the exclusion is per `pnpm-workspace.yaml`, so covering one package leaves the other's install failing. Never edit `minimumReleaseAge` or `minimumReleaseAgeStrict` to make an install pass; that is the policy, and lowering it silently opens the window for every dependency at once.
+Never edit `minimumReleaseAge` or `minimumReleaseAgeStrict` to make an install pass; that is the policy, and lowering it silently opens the window for every dependency at once.
 
 **Go module** (direct or indirect):
 
@@ -315,21 +314,22 @@ Batch all approved Go modules into one `go get` (multiple `module@version` args)
 
 Run the checks that match what actually changed — a dependency patch rarely touches first-party source, so scope the verification to the ecosystems that moved rather than always running the full suite. Report each as OK / FAIL; do NOT auto-roll-back on failure — the user decides.
 
-Go changes at minimum build and vuln-scan clean (`go build ./...` + `govulncheck ./...`); run `make go-lint` / `make go-test` when a Go change is broad enough to warrant the full suite. A **major bump of a pnpm package** must be verified more closely — run that package's own `typecheck` + tests (e.g. `pnpm typecheck` + `pnpm test` in `docs-viewer/`), since a major can change the API the code calls.
+Go changes at minimum build and vuln-scan clean (`go build ./...` + `govulncheck ./...`); run `make go-lint` / `make go-test` when a Go change is broad enough to warrant the full suite. A **major bump of a pnpm package** must be verified more closely — run `pnpm typecheck` + `pnpm test` in `scripts/`, since a major can change the API the code calls.
 
 The advisory database is the source of truth for the **real fix floor**, and it can differ from the user's list. Two cases to surface rather than silently resolve:
 
 - **A higher fix floor than the advisory named.** The package may carry a *second* advisory whose first-fixed version is higher than the one the user pasted (e.g. the list says "fixed in 2.0.5", but a separate moderate advisory still affects `2.0.0 - 2.0.9` and is fixed only in `2.0.10`). Do not silently jump to that higher version if it is `too-new` — surface the conflict and whether the vulnerable path is even reachable (e.g. a WebSocket-only DoS on a server that registers no WS handler is likely non-applicable), and let the user opt into the too-new full fix or accept the partial one.
 - **A residual advisory on a deferred/skipped package** — expected; report it as still-open with the reason (deferred by cooldown / skipped by the user), not as a failure.
 
-In each changed package dir:
+pnpm changes, from `scripts/`:
 
 ```sh
-cd <dir> && pnpm install --frozen-lockfile   # proves the lockfile still satisfies the policy
-cd <dir> && pnpm audit                       # the patched CVEs should no longer appear
+cd scripts
+pnpm install --frozen-lockfile   # proves the lockfile still satisfies the policy
+pnpm audit                       # the patched CVEs should no longer appear
 ```
 
-The frozen install is the real gate here. pnpm re-verifies the whole lockfile against the active policies on replay, so this is what proves the change is installable by CI and every other checkout — a `--lockfile-only` run alone does not. If it fails with `ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION`, an in-window entry is uncovered: either the exclusion is missing from that package, or it was added to only one of the two.
+The frozen install is the real gate here. pnpm re-verifies the whole lockfile against the active policies on replay, so this is what proves the change is installable by CI and every other checkout — a `--lockfile-only` run alone does not. If it fails with `ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION`, an in-window entry is uncovered: the exclusion for that exact version is missing from `scripts/pnpm-workspace.yaml`.
 
 `pnpm audit` reports limited detail; when you need the real fix floor and the per-advisory version ranges, query the advisory database directly (`gh api "/advisories?ecosystem=npm&affects=<pkg>"`) rather than inferring from the summary.
 
@@ -341,7 +341,7 @@ govulncheck ./...                # if available; the GHSA should clear
 
 Generated-artifact drift — these deps drive code generators, so a bump can move generated output. If a changed lockfile belongs to a package that feeds a generator, run its generator and check for drift (the same check CI runs):
 
-- `docker/tools/**` deps (the toolbox image: redocly / orval / sqlc-adjacent tooling) → regenerate the artifacts that image produces (`make gen-*-oapi`, `make gen-query`, etc.) only if the tool whose dep changed is one of them, and check for drift.
+- `scripts/` deps that drive a generator (e.g. `orval`) → regenerate the artifacts that generator produces through its existing `make` target only if the tool whose dep changed is one of them, and check for drift.
 
 If regeneration produces changes, include them — a security bump that silently changes generated output must not leave the tree in a state where CI's drift check fails.
 
@@ -380,7 +380,7 @@ Do NOT commit, stage, or push. The user reviews the working tree and runs `/comm
 - **Overrides are provisional debt — write a floor, then reclaim them.** An `overrides` entry is a manual, sticky pin that the resolver neither expires nor reminds you about, so it rots into a silent cap on a transitive dep. Two rules keep it healthy: (1) write it as a **same-major floor** (`">=<fixed> <<next-major>"`), never an exact version, so it enforces the fix as a *minimum* without freezing the dep — reserve an exact pin for when a newer in-range version is known-broken and must be held; (2) treat every override as **temporary** — once the **parent** ships a release that natively pulls a fixed version, reclaim it: bump the parent, delete the now-redundant override, `pnpm install --lockfile-only`, and re-run `pnpm audit` to confirm the fix still holds without the pin. A stale exact override can even re-introduce a vulnerability once the pinned version is itself flagged.
 - **Multi-CVE packages.** A package may appear in several advisory lines (e.g. `lodash` under two CVEs) — dedup to one bump that satisfies all, and cite every CVE it resolves.
 - **Lockfile-only.** `node_modules/` is not tracked; `pnpm install --lockfile-only` updates the manifest + lockfile without a full install. A bump can still cause the resolver to re-arrange sibling copies in the lockfile — review the diff, but extra `4.17.x → 4.18.x`-style dedup churn on the same package is expected and benign.
-- **The same package can live in several lockfiles.** Patch every location the advisory reaches, and keep them on one version unless there is a reason not to; the two pnpm packages deliberately share settings, so a fix applied to one and not the other is drift, not caution.
+- **The same package can live in several lockfiles.** Patch every location the advisory reaches, and keep them on one version unless there is a reason not to.
 - **Idempotency.** Re-running after a successful apply shows the packages already at the fixed version (audit / `govulncheck` clean) and makes no writes.
 - The skill never auto-pushes. The user reviews, then commits and pushes manually.
 
@@ -397,10 +397,10 @@ Confirm before reporting completion:
 - [ ] Every `too-new` / `blocked` entry triaged via `/supply-chain-triage` (baseline = the lockfile's current version); band carried into the summary and the `AskUserQuestion` option descriptions
 - [ ] Japanese summary shown; **clear non-major applied without asking**; `AskUserQuestion` used only for major-bump / too-new / pnpm exclusion; blocked entries never applied unilaterally
 - [ ] pnpm direct via an exact version in `package.json` + `pnpm install --lockfile-only`; transitive via a resolution-range `overrides` in `pnpm-workspace.yaml`; lockfile never hand-edited
-- [ ] Any approved `minimumReleaseAgeExclude` entry written as `pkg@version` with removal date + advisory + where it runs, added to **every** affected package, and the window settings themselves left untouched
+- [ ] Any approved `minimumReleaseAgeExclude` entry written as `pkg@version` with removal date + advisory + where it runs in `scripts/pnpm-workspace.yaml`, and the window settings themselves left untouched
 - [ ] Any override recorded as provisional in the report (reclaim — bump parent, drop override, re-audit — once the parent natively ships the fix)
 - [ ] Go via a single batched `go get module@ver ...` + `go mod tidy`; `go mod vendor` if the repo vendors
-- [ ] `pnpm install --frozen-lockfile` + `pnpm audit` for pnpm changes; `govulncheck` + build for Go changes; `make go-lint` / `make go-test` as scope warrants (major bumps verified more closely — typecheck / package tests)
+- [ ] `pnpm install --frozen-lockfile` + `pnpm audit` for pnpm changes; `govulncheck` + build for Go changes; `make go-lint` / `make go-test` as scope warrants (major bumps verified more closely — `pnpm typecheck` / `pnpm test` in `scripts/`)
 - [ ] Generator drift checked for generator-feeding deps; regenerated artifacts included; tool-runner images rebuilt (`make tool-runners-build`) after a `scripts/` pnpm change before claiming a containerized gate passes
 - [ ] Final Japanese report: applied set, major/too-new/exclusion decisions with removal dates, deferred/skipped items, verification results
 - [ ] After updating `SKILL.md`, re-sync `SKILL.ja.md`

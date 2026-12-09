@@ -56,7 +56,7 @@ checkout 毎の **app 層**（`api_server` / `mock_auth_server`）は自 checkou
 | `make serve-stop` | 自 checkout の app プロジェクトだけを停止します。 | 共有インフラや他 checkout に触れず API を止める |
 | `make infra-up` | 共有インフラのサービス（`--wait`）と one-shot の `garage_init` を `gobp-shared` プロジェクトで起動します。 | 共有インフラだけを起動する（`serve` / `job` / `worker` が冪等に呼びます）。worktree では `INFRA_NO_RECREATE` も渡し、他の checkout が使っている可能性のある稼働中コンテナは残します。このとき定義変更の反映は `infra-down` → `infra-up` になります |
 | `make infra-down` | 共有インフラのプロジェクトを停止します（名前付きボリュームは保持）。 | インフラを落とす。**全 checkout / worktree に影響します** |
-| `make tools` | `tools` プロファイルの開発支援ツール群を共有インフラのプロジェクトで起動します。 | 開発ツール利用時（SQL editor `:2000` / docs viewer `:2001`）。こちらも `INFRA_NO_RECREATE` を渡します（プロファイルに `database` / `garage` が含まれるため） |
+| `make tools` | `tools` プロファイルの開発支援ツール群を共有インフラのプロジェクトで起動します。 | 開発ツール利用時（SQL editor `:2000` / ドキュメント配信サーバー `:2001`）。こちらも `INFRA_NO_RECREATE` を渡します（プロファイルに `database` / `garage` が含まれるため） |
 | `make all` | `tools` → `serve-build` の順に全サービスを一括起動します。 | ローカルスタック全体を一度に立ち上げる |
 | `make tool-runners-build` | オンデマンド実行のツールランナー画像(go/node/python)をキャッシュ利用でビルドします（起動はしません）。 | ツールランナーの Dockerfile や依存変更の反映 |
 | `make tool-runners-build-clean` | ツールランナー画像を `--no-cache --pull` 付きでクリーンビルドします（起動はしません）。 | ツールランナーの base image 更新の取り込み |
@@ -524,14 +524,10 @@ Trivy スキャン）は放置します。ループで回すものではない�
 | --- | --- | --- |
 | `make gen-portal-docs` | Portal 用ドキュメントを生成します。 | なし |
 | `make gen-docs-json` | Portal 用ドキュメントリンク JSON を生成します。 | なし |
-| `make gen-portal-build` | Portal フロントエンド（`docs-viewer/`）を Vite で `docs/portal/` へビルドします。 | なし |
-| `make portal-test` | `docs-viewer/` のテストを実行します。 | なし |
-| `make portal-typecheck` | `docs-viewer/` の型検査を実行します。 | なし |
+| `make gen-portal-build` | `docs/portal/` に静的目次を生成します。 | なし |
 | `make gen-portal-docs-ci` | Node.js スクリプトで Portal 用ドキュメントを直接生成します。 | CI 用ターゲットです。 |
 | `make gen-docs-json-ci` | Node.js スクリプトで Portal 用 JSON を直接生成します。 | CI 用ターゲットです。 |
-| `make gen-portal-build-ci` | pnpm を直接実行して Portal フロントエンドをビルドします。 | CI 用ターゲットです。 |
-| `make portal-test-ci` | pnpm を直接実行して Portal フロントエンドのテストを実行します。 | CI 用ターゲットです。 |
-| `make portal-typecheck-ci` | pnpm を直接実行して Portal フロントエンドの型検査を実行します。 | CI 用ターゲットです。 |
+| `make gen-portal-build-ci` | TypeScript スクリプトを直接実行して静的目次を生成します。 | CI 用ターゲットです。 |
 | `make gen-godoc` | godoc の静的 HTML を `docs/godoc/` に生成します。 | なし |
 | `make gen-godoc-ci` | godoc-static を直接実行して静的 HTML を生成します。 | CI 用ターゲットです。 |
 
@@ -541,7 +537,7 @@ Trivy スキャン）は放置します。ループで回すものではない�
 | --- | --- | --- |
 | `make gen` | 各種コード・ドキュメント生成をまとめて実行します。 | `gen-api` → `gen-query` → `gen-docs` を順に実行します。 |
 | `make gen-api` | API 関連の生成処理をまとめて実行します。 | `gen-bundle-oapi` →  `gen-api-docs` → `gen-go-code` を実行します。 |
-| `make gen-docs` | ドキュメント関連の生成処理をまとめて実行します。 | `gen-api-docs`、`gen-portal-docs`、`gen-docs-json` を実行します。 |
+| `make gen-docs` | ドキュメント関連の生成処理をまとめて実行します。 | `gen-portal-docs`、`gen-docs-json`、`gen-portal-build` を実行します。 |
 | `make gen-all-docs` | すべてのドキュメント生成処理を実行します。 | `gen-docs`、`gen-db-schema`、`gen-test-repo` を実行します。 |
 | `make gen-query` | SQLC コード生成をまとめて実行します。 | `dump-schema` → `merge-dml` → `gen-sqlc` → `fmt` を順に実行します。 |
 | `make gen-query-repo` | Repository 用 SQLC コード生成を実行します。 | `dump-schema` → `merge-dml-repo` → `gen-sqlc` を実行します。 |

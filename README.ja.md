@@ -292,7 +292,7 @@ model）と `CommandService`（読み込み・変更・保存の形では表現�
 - [docker/README.md](docker/README.md) — イメージ・compose プロファイル・単一コンテナ運用
 - [scripts/README.md](scripts/README.md) — ユーティリティスクリプトとリポジトリのゲート（コード生成・ドキュメント・バージョニング・供給網ピン・セットアップ）
 - [python/README.md](python/README.md) — PyPI 公開の CLI ツール。宣言とハッシュ固定
-- [docs-viewer/README.md](docs-viewer/README.md) — ドキュメントポータルのフロントエンド（生成された `docs/portal/docs.json` を描画）
+- [docs/maintenance/portal-manifest.md](docs/maintenance/portal-manifest.md) — ドキュメントポータルのナビゲーションと静的目次
 - [.github/workflows/README.md](.github/workflows/README.md) — CI ワークフローとリポジトリのセキュリティ統制の目録
 
 ## ディレクトリ構成
@@ -314,8 +314,8 @@ model）と `CommandService`（読み込み・変更・保存の形では表現�
 - `.agents/` — すべての AI ツールが共有する機械可読の成果物。どのアシスタントにも所有させない
 - `.claude/` / `.codex/` — それぞれ 1 つのアシスタント向けの設定
 
-`docs-viewer/` / `python/` は独自のツールチェーンを持つ補助プロジェクトで、
-順にドキュメントポータルのフロントエンド・ハッシュ固定した PyPI 製 CLI である。開発用 OIDC
+`python/` はハッシュ固定した PyPI 製 CLI を管理する、独自のツールチェーンを持つ補助プロジェクトである。
+開発用 OIDC
 プロバイダはここに含まれない——compose が digest 固定した上流イメージを引き、設定は
 `docker/mock-auth-server/config.json` が持つ。
 

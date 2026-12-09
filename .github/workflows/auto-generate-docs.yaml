@@ -192,7 +192,7 @@ jobs:
       - name: Generate docs.json
         run: make gen-docs-json
 
-      - name: Build portal frontend
+      - name: Generate portal index
         run: make gen-portal-build
 
       - name: Generate godoc
@@ -361,7 +361,7 @@ jobs:
             - ER diagram
             - Test repository docs
             - Portal docs / docs.json
-            - Portal frontend bundle (`docs/portal/dist/`)
+            - Portal navigation data (`docs/portal/docs.json`); the static index is generated on deploy
 
             ### ⚠️ Notes
             - No manual edits are included

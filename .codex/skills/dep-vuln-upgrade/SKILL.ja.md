@@ -6,7 +6,7 @@
 
 このリポジトリには独立した解決面が 3 つある。
 
-- **pnpm:** `scripts/` / `docs-viewer/`。それぞれが自前の `pnpm-lock.yaml` と `pnpm-workspace.yaml` を持つ。cooldown・`overrides`・release-age の除外を所有するのは workspace ファイルである。
+- **pnpm:** `scripts/` のみが対象で、同ディレクトリに `pnpm-lock.yaml` と `pnpm-workspace.yaml` がある。cooldown・`overrides`・release-age の除外を所有するのは workspace ファイルである。
 - **Go:** `go.mod` と `go.sum`。indirect モジュールを含む。
 - **PyPI:** `python/*.in` の CLI ツール宣言と、`python/*.txt` に sha256 ハッシュ付きで解決された結果。**該当箇所をここで特定するのはよいが、ここで更新することは決してしない** —— 宣言と `make py-lock` による再生成を所有するのは `/tools-upgrade` である。
 
@@ -14,7 +14,7 @@
 
 ## 書き込みを許す範囲
 
-このスキルの実行中に変更してよいのは、advisory に関係する `**/package.json`、パッケージマネージャが生成する `**/pnpm-lock.yaml`、`**/pnpm-workspace.yaml` の `overrides` と明示的に承認された `minimumReleaseAgeExclude` キー、`go.mod`、`go.sum`、そして `vendor/modules.txt` が存在する場合に限り `go mod vendor` の出力としての `vendor/**` だけである。pnpm の除外が明示的に承認された場合に限り、`.github/pnpm-cooldown-bypass.toml` の期限エントリも変更できる。生成物の再生成は、依存起因のドリフト検査がその変化を証明した場合に、既存の `make` ターゲットを通してのみ行う。
+このスキルの実行中に変更してよいのは、advisory に関係する `scripts/package.json`、パッケージマネージャが生成する `scripts/pnpm-lock.yaml`、`scripts/pnpm-workspace.yaml` の `overrides` と明示的に承認された `minimumReleaseAgeExclude` キー、`go.mod`、`go.sum`、そして `vendor/modules.txt` が存在する場合に限り `go mod vendor` の出力としての `vendor/**` だけである。pnpm の除外が明示的に承認された場合に限り、`.github/pnpm-cooldown-bypass.toml` の期限エントリも変更できる。生成物の再生成は、依存起因のドリフト検査がその変化を証明した場合に、既存の `make` ターゲットを通してのみ行う。
 
 生成出力・lockfile・vendor 配下・`node_modules/**`・`python/*.in`・`python/*.txt` を手編集しないこと。無関係なパッケージを変更しないこと。`minimumReleaseAge`・`minimumReleaseAgeStrict`・`minimumReleaseAgeIgnoreMissingTime`・`trustPolicy*`・`allowBuilds`・`blockExoticSubdeps`・`engineStrict` を変更しないこと。
 
@@ -39,7 +39,7 @@ osv-scanner scan --lockfile <path> --format json \
   | jq -r '.results[].packages[] | .package as $p | .vulnerabilities[]
            | "\($p.name) \($p.version) \(.id) \(.database_specific.severity // "-")"' | sort -u
 # pnpm — the fixed-version floor osv-scanner omits
-pnpm audit --dir <dir> --json \
+pnpm audit --dir scripts --json \
   | jq -r '.advisories[] | "\(.severity) \(.module_name) \(.findings[0].version) \(.patched_versions) \(.github_advisory_id)"'
 # Go — whether the vulnerable symbol is actually reached
 govulncheck ./...
@@ -55,12 +55,12 @@ lockfile モードの対象範囲は次のとおりである。
 
 ## 1. 所在の特定と分類
 
-名指されたパッケージを解決している箇所をすべて見つける。**名前からエコシステムを推測しないこと。** `node_modules` の外にある pnpm lockfile をすべて探す。pnpm では `importers:` が直接依存を示し、`packages:` / `snapshots:` が解決された推移的パッケージを記録する。Go では `go.mod` とその `// indirect` マーカーが直接性を決める。Python では `python/*.in` に一致すれば宣言されたツールであり、`python/*.txt` にだけ一致する場合は推移的な可能性がある。
+名指されたパッケージを解決している箇所をすべて見つける。**名前からエコシステムを推測しないこと。** pnpm の依存は `scripts/pnpm-lock.yaml` で探す。pnpm では `importers:` が直接依存を示し、`packages:` / `snapshots:` が解決された推移的パッケージを記録する。Go では `go.mod` とその `// indirect` マーカーが直接性を決める。Python では `python/*.in` に一致すれば宣言されたツールであり、`python/*.txt` にだけ一致する場合は推移的な可能性がある。
 
 ```sh
-find . -name pnpm-lock.yaml -not -path '*/node_modules/*'
-grep -n "^  <pkg>@" <dir>/pnpm-lock.yaml
-grep -n '"<pkg>"' <dir>/package.json
+
+grep -n "^  <pkg>@" scripts/pnpm-lock.yaml
+grep -n '"<pkg>"' scripts/package.json
 grep -n '<pkg>' python/*.in
 grep -niE '^<pkg>==' python/*.txt
 grep -n '<module-path>' go.mod
@@ -108,16 +108,16 @@ pnpm は install のたびに lockfile 全体を再検証する。`--frozen-lock
 
 承認されたエントリをパッケージディレクトリ単位でまとめる。生じた diff を読むこと。**無関係な再解決による揺れを受け入れないこと。**
 
-**pnpm 直接依存:** `<dir>/package.json` に厳密バージョンを設定し、次を実行する。
+**pnpm 直接依存:** `scripts/package.json` に厳密バージョンを設定し、次を実行する。
 
 ```sh
-cd <dir>
+cd scripts
 pnpm install --lockfile-only
 ```
 
 解決された lockfile のバージョンを読み直し、再度ゲートを掛ける。このコマンドは `node_modules` を実体化せずに `pnpm-lock.yaml` を書き換える。diff が広い場合は調べること。
 
-**pnpm 推移的依存:** override は `<dir>/pnpm-workspace.yaml` にだけ足す。`package.json` には決して書かない。範囲内のより新しいバージョンが壊れていると分かっている場合を除き、厳密 pin ではなく同一メジャー内の下限（`">=<fixed> <<next-major>"`）を使う。既存の override は保ったまま、lockfile のみのコマンドを実行する。**pnpm のセレクタは入れ子 override の翻訳ではない** —— ローカルの解決範囲の形に従い、必要なセレクタを明確に表現できない場合は人間の判断へ回す。**すべての override は暫定的な負債として扱うこと。**
+**pnpm 推移的依存:** override は `scripts/pnpm-workspace.yaml` にだけ足す。`package.json` には決して書かない。範囲内のより新しいバージョンが壊れていると分かっている場合を除き、厳密 pin ではなく同一メジャー内の下限（`">=<fixed> <<next-major>"`）を使う。既存の override は保ったまま、lockfile のみのコマンドを実行する。**pnpm のセレクタは入れ子 override の翻訳ではない** —— ローカルの解決範囲の形に従い、必要なセレクタを明確に表現できない場合は人間の判断へ回す。**すべての override は暫定的な負債として扱うこと。**
 
 override の直上のコメントには、その現在の下限が修正対象としている advisory だけと、そのパッケージを引き込む親を記す。新しい advisory によって既存 override の下限を引き上げる場合は、コメントへ追記せず書き換える。新しい下限は、それより低い下限で修正済みだった advisory もすべて包含するため、その advisory を残した行は pin が存在する現在の理由ではなく履歴を記録することになり、読者は pin を撤去できるか判断するためにその履歴を選別しなければならない。除外のコメントにも同じ規則を適用し、その 1 バージョンを採用することで解消される advisory だけを記す。
 
@@ -129,7 +129,7 @@ override の直上のコメントには、その現在の下限が修正対象�
 
 変更したエコシステムに応じた検査を実行し、結果をそれぞれ報告する。**失敗しても自動で戻さないこと。**
 
-- pnpm: 変更した各パッケージディレクトリで `pnpm install --frozen-lockfile`、続けて `pnpm audit` を実行する。frozen install は lockfile が方針をなお満たしていることを証明する。age 違反が出た場合、影響を受けた workspace に必要な除外が無いということである。
+- pnpm: pnpm 関連の変更時は `scripts/` で `pnpm install --frozen-lockfile`、続けて `pnpm audit` を実行する。frozen install は lockfile が方針をなお満たしていることを証明する。age 違反が出た場合、影響を受けた workspace に必要な除外が無いということである。
 - Go: `go build ./...` と、利用できるなら `govulncheck ./...` を実行する。Go 側の変更が十分に広いなら `make go-lint` と `make go-test` も足す。
 - 生成器へ入力される依存については、既存の生成ターゲットを実行し、生成物のドリフトを確認する。`scripts/` の pnpm マニフェスト・lockfile・workspace ファイルを変更した場合は、コンテナ経由のゲートが通ったと主張する前に `make tool-runners-build` を実行する。
 

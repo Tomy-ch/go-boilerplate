@@ -208,8 +208,8 @@ separately by Trivy FS and OSV-Scanner, which match on version rather than call 
 
 ### pnpm
 
-Every Node package resolves with pnpm — `scripts/` and `docs-viewer/` —
-each carrying its own `pnpm-workspace.yaml` and `pnpm-lock.yaml`. The window is 7 days, derived
+The repository's only Node package, `scripts/`, resolves with pnpm and carries its own
+`pnpm-workspace.yaml` and `pnpm-lock.yaml`. The window is 7 days, derived
 the same way as the other ecosystems; pnpm states it in minutes, so `minimumReleaseAge: 10080`.
 
 The window is enforced on **every install**, not only while resolving: pnpm re-verifies the

@@ -72,7 +72,6 @@ RUN apk add --no-cache \
     make \
     postgresql-client
 
-# go_tools_builder からツールのバイナリだけを取り込む（mise 本体や install キャッシュは含まない）
 COPY --from=go_tools_builder /out/ /usr/local/bin/
 
 WORKDIR /app
@@ -121,26 +120,11 @@ RUN --mount=type=secret,id=github_token \
     && mise install npm:pnpm \
     && rm -rf /root/.cache /root/.npm
 
-# scripts の依存を in-tree（/app/scripts/node_modules）へ install する。補助スクリプト
-# （TypeScript）は同じ場所の tsx / vitest で実行・検査する。
-#
-# 以降の pnpm install は、依存ライフサイクルスクリプトの実行可否を各 package の
-# pnpm-workspace.yaml が宣言する（strictDepBuilds + allowBuilds）。宣言に無い依存が script を
+# 以降の pnpm install は、依存ライフサイクルスクリプトの実行可否を
+# scripts/pnpm-workspace.yaml が宣言する（strictDepBuilds + allowBuilds）。宣言に無い依存が script を
 # 持ち込んだ時点で install が失敗する。
 WORKDIR /app/scripts
 COPY scripts/package.json scripts/pnpm-lock.yaml scripts/pnpm-workspace.yaml ./
-RUN pnpm install --frozen-lockfile \
-    && pnpm store prune \
-    && rm -rf /root/.cache
-
-# docs-viewer の依存を in-tree（/app/docs-viewer/node_modules）へ install する。scripts とは
-# 別パッケージで、パッケージマネージャも pnpm で分かれている。
-#
-# ここで install しておくのは、compose がこのパスへ匿名ボリュームを当てて host の node_modules を
-# 隠すため。vite / rolldown はプラットフォーム別のバイナリを引くので、host（darwin）の解決結果が
-# そのままコンテナ（linux）へ見えると実行できない。
-WORKDIR /app/docs-viewer
-COPY docs-viewer/package.json docs-viewer/pnpm-lock.yaml docs-viewer/pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile \
     && pnpm store prune \
     && rm -rf /root/.cache

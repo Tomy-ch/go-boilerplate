@@ -289,15 +289,11 @@ Always reproduce CI failures with the full config.
 ## 9. `commitlint: not found` / `orval: not found` / `ERR_PNPM_VERIFY_DEPS_BEFORE_RUN` / a stale tool version
 
 The tool-runner images are **build artifacts of `docker/tools/Dockerfile`, `mise.toml`, and the
-`package.json` + `pnpm-lock.yaml` + `pnpm-workspace.yaml` triple of every package the node runner
-installs in-tree — `scripts/` and `docs-viewer/`**. Tools
-are resolved inside the runners, never on the host (the same reproducibility rule as codegen — see
-`docs/rules.md`). After changing any of those files — or on a fresh clone whose images predate them —
-the runner is missing the tool, ships an old version, or refuses to run anything at all.
-
-The cross-package span is the part that surprises: a change confined to `docs-viewer/` still
-stales the image that `scripts/`-based gates run in, because both are installed into the one node
-runner.
+`package.json` + `pnpm-lock.yaml` + `pnpm-workspace.yaml` files under `scripts/`**.
+`node_tool_runner` installs only `scripts/` in-tree. Tools are resolved inside the runners, never on
+the host (the same reproducibility rule as codegen — see `docs/rules.md`). After changing any of those
+files — or on a fresh clone whose images predate them — the runner is missing the tool, ships an old
+version, or refuses to run anything at all.
 
 That last symptom is the one that reads as unrelated to the edit. `scripts/pnpm-workspace.yaml` sets
 `verifyDepsBeforeRun: error`, so once its settings no longer match what the image's
@@ -309,11 +305,8 @@ when the file changed. Adding a `minimumReleaseAgeExclude` or `overrides` entry 
 it. Green on the host is therefore **not** evidence that the containerized gate passes: rebuild
 first, then re-run whichever gate you intend to report.
 
-A stale image also shows up as **a containerized gate reporting missing dependencies for a package
-you never touched**. The 1:1 test gate (`scripts/one-to-one.gate.test.ts`) type-checks both packages,
-so an image built before `docs-viewer/` gained its current manifests answers with a column of TS2307
-`Cannot find module` against `docs-viewer/src/**`. It reads as a dependency the repository forgot to
-declare, which is the wrong tree to search.
+The 1:1 test gate (`scripts/one-to-one.gate.test.ts`) checks only `scripts/`. If it reports a
+missing dependency, check whether the image predates the current `scripts/` manifests.
 
 **The tell is that `make` fails while the same command through a bare `docker compose run` passes.**
 `.makefiles/docker/compose.mk` exports `COMPOSE_PROJECT_NAME` as the shared infra project (§1), so
