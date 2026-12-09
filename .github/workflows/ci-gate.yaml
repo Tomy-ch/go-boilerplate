@@ -270,8 +270,10 @@ jobs:
     with:
       gate-only: true
     permissions:
+      actions: read
       contents: read
       pull-requests: write
+      security-events: write
 
   go-lint:
     needs: plan

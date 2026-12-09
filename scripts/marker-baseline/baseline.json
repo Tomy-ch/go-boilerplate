@@ -27,7 +27,7 @@
   ".gitleaksignore": 2,
   ".makefiles/app/job.mk": 3,
   ".makefiles/github/operation/setup-repository.mk": 11,
-  ".makefiles/markdown/lint.mk": 10,
+  ".makefiles/markdown/lint.mk": 9,
   ".makefiles/README.ja.md": 5,
   ".makefiles/README.md": 5,
   "AGENTS.md": 4,
