@@ -1,0 +1,17 @@
+name: Document References
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  doc-references:
+    uses: ./.github/workflows/md-lint.yaml
+    with:
+      check: references
+    permissions:
+      contents: read
+      pull-requests: write

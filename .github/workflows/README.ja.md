@@ -8,13 +8,13 @@
 
 | グループ | 発火タイミング | 目的 |
 | --- | --- | --- |
-| CI チェック | 全 PR | lint / test / 生成物整合性が失敗したらマージブロック |
+| CI チェック | 各ワークフローの PR 条件に従う | 実際に起動した検証の結果を CI Gate に集約 |
 | セキュリティ | ツールごとのマトリクス（後述） | コード / 依存 / イメージ / ワークフロー定義 / コミット済みシークレットの問題を surface |
 | デプロイ | `production` / `staging` / `develop` への push | 成果物ビルド、マイグレーション実行、アプリ / docs portal をデプロイ |
 | ドキュメント | `release/*` への push | OpenAPI / ER / portal ドキュメントを再生成し auto-sync PR を作成 |
 | アシスタント | プルリクエストでの `@claude` メンション | オンデマンドで回答・調査する。書き込み権限を持つアカウントに限定 |
 
-`gen-*-artifacts-check` 系のワークフローが守る不変条件は「コミットされた生成物が生成器から再現できる」ことです。この不変条件は「入力が変わったのに生成物が再生成されていない」「生成物が直接書き換えられた」の 2 方向で崩れるため、`on.pull_request.paths` には**入力と生成物の双方**を列挙する必要があります。入力側だけを見張ると、生成物のみを触った PR に対して構造的に盲目になり、壊れた生成物がそのままベースブランチへ入って次の無関係な PR が代わりに赤くなります。
+`gen-*-artifacts-check` 系のワークフローが守る不変条件は「コミットされた生成物が生成器から再現できる」ことです。この不変条件は「入力が変わったのに生成物が再生成されていない」「生成物が直接書き換えられた」の 2 方向で崩れるため、各ワークフローの `pull_request.paths` には**入力と生成物の双方**を列挙する必要があります。入力側だけを見張ると、生成物のみを触った PR に対して構造的に盲目になり、壊れた生成物がそのままベースブランチへ入って次の無関係な PR が代わりに赤くなります。
 
 これらのワークフローは生成器のバージョンを `mise.toml` で固定しているため、同ファイルは多くの検査にとって入力です。`paths` フィルタはファイル単位でしか判定できないので、この共有ロックファイル内の無関係なツールを更新しただけでも検査が起動します（Postgres を伴う `gen-db` ジョブを含む）。この過剰起動は意図的に受け入れています。生成器のバージョン更新こそ再検証すべき変更であり、トリガを絞るために `mise.toml` を分割するコストの方が、たまの余分な実行より大きいためです。
 
@@ -322,22 +322,21 @@ OSV ゲートの深刻度は advisory 自身の評価を使い、無ければ os
 
 #### required check は全 pull request で報告される
 
-[`branch-protection.json`](../settings/branch-protection.json) が挙げた context はマージ前に**報告される**必要があります。GitHub は「報告が無い」を「該当しない」とは読まず、待ち続けます。その pull request は永久にマージ可能になりません。したがって required context を報告するワークフローは、`pull_request` トリガーにフィルタを持ってはいけません。`paths:` や `branches:` はそこでは run が起きるかどうかを決めるものであり、起きなかった run は何も報告しないからです。
+[CI Gate](ci-gate.yaml) は全 PR で起動し、個別の CI を起動しません。各ワークフローが
+`pull_request.paths` や `pull_request.branches` で自分の起動条件を宣言します。文書だけの
+変更では Go テストや OpenAPI 生成を起動せず、Go だけの変更では Markdown の書式・Mermaid
+検査を起動しません。[参照検査](doc-references.yaml) は別で、コード中の ADR 参照や参照先の
+削除・移動も検査します。Trivy と OSV の昇格スキャンは差分ではなく昇格先で起動します。
 
-そこで起動条件は job 側へ移します。GitHub はこちらでは逆の結論を出すためです。**`if:` で skip された job は `skipped` を報告し、required check はそれを成功として数えます。** path フィルタを持っていた 11 本は [`dorny/paths-filter`](https://github.com/dorny/paths-filter) を使う `changes` job で条件を計算し、その出力で報告 job をゲートします。リリースゲート 2 本は条件がブランチ名でファイル一覧を要さないため、`if:` で `github.base_ref` を直接読みます。
+最終ジョブ `ci-gate` は、GitHub Actions がその PR の同じコミットに登録した
+`pull_request` 実行を読みます。自分自身、push・定期・手動実行は判定に混ぜません。
+各ワークフローの最新実行がすべて成功すると合格します。対象を列挙しないため、起動しなかった
+ワークフローの期待値は持ちません。初回登録時の競合を避けるため、確認した実行一覧と結果が
+60 秒間変わらないことを待ちます。これは登録が完了したことを GitHub が保証するものではありません。
+後から個別 CI を再実行した場合は、集約結果の更新に CI Gate の再実行も必要です。
 
-ゲートは **fail open** で書いてあります。
-
-```yaml
-    needs: changes
-    if: ${{ !cancelled() && needs.changes.outputs.relevant != 'false' }}
-```
-
-`relevant` はフィルタが判定に到達しなかったところで空になります（pull_request 以外のイベントで skip された場合と、失敗した場合）。空は `false` ではないので、本体が走ります。逆向きだと静かに壊れます。skip は required context に誰も稼いでいない緑を渡すことになり、フィルタが壊れているときこそそれが効いてしまいます。
-
-各トリガーの `push` 側は `paths:` をそのまま持っています。そちらは context を報告しないので、絞っても何もブロックしません。
-
-`make required-check-lint` は、required context がちょうど 1 つの job から宣言されていること、およびその workflow の `pull_request` トリガーがフィルタを持たないことを検査します。**デッドロックを塞いでいるのは後半で**、これが検査できるのは条件が 1 箇所にしか書かれていないからです。フィルタとその反転に分けて書くと、不変条件は 2 つのリストの一致という、ここでは誰も比較できないものへ移ります。そして食い違いは、片側に足し忘れたパスを変更した pull request でだけ表面化します。
+`make required-check-lint` は、各 ruleset の必須チェックが、フィルタのない
+`pull_request` ワークフロー内のちょうど1つのジョブから報告されることを検査します。
 
 #### pnpm の cooldown 例外
 
@@ -472,7 +471,7 @@ SARIF アップロードと sticky な PR コメントはどちらも切って�
 - `.github/workflows/**` と `.github/actions/**` のコメントおよびログ文言は **英語**で書く（`echo` の出力と
   `::error::` アノテーションを含む）。このリポジトリの日本語コメント規則は Go コード・テスト名・PR・応答を
   対象とし、読み手が workflow ログと Actions エコシステムである CI 定義には及ばない。内容基準
-  （[`docs/rules.md`](../../docs/rules.md) § Comment Rules）はそのまま適用される — 手順のナレーション・
+  （[`docs/rules.md`](../../docs/rules.md) ` Comment Rules）はそのまま適用される — 手順のナレーション・
   開発経緯・言い換えは書かず、非自明な Why は残す
 - `auto-generate-docs.yaml` は `auto/docs-update/<base>` というブランチ名で auto-PR を作成（release base ごとに 1 ブランチを `delete-branch: true` で再利用）。再帰実行を避けるため自己ブランチでは workflow をスキップ
 - **アプリケーションや Realtime Delivery の contract test を起動するジョブは、service container を 2 つ追加する。** `dynamodb_local` は Realtime Delivery のストア、`goaws` はそのファンアウトが publish する先の SNS / SQS エミュレータで、それぞれ `docker-compose.yaml` 上の同名サービスと同じバージョンへ固定し、CI とローカル開発を乖離させない。service container は command も config file も受け取れないため、両者ともイメージの既定値で動く。そのため `dynamodb_local` は compose が与える永続ボリュームではなく `-inMemory` になり、`goaws` は compose が設定する `000000000000` ではなくイメージに焼き込まれたアカウント id `100010001000` で応答する。`env/.env` の topic ARN をそのまま CI ジョブへ持ち込んでも解決しないのはこのためである

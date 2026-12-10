@@ -14,7 +14,6 @@ on:
       - 'go.sum'
       - 'vendor/**'
       - 'scripts/pnpm-lock.yaml'
-  workflow_dispatch:
 
 permissions:
   contents: read
@@ -27,10 +26,6 @@ jobs:
   dependency-review:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    # The action diffs the base ref against the head ref, so it only has the
-    # required context on a pull request. Skip it on workflow_dispatch instead
-    # of letting the run fail.
-    if: github.event_name == 'pull_request'
     permissions:
       contents: read
       # Required by comment-summary-in-pr.

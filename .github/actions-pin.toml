@@ -19,7 +19,6 @@
 "bullfrogsec/bullfrog@v0.11.1" = "7dee337d4575320b6d8cbe9a56d48d2fb765963a"
 "docker/build-push-action@v7" = "c3c9e263c25d99ce0380d002d59b67737d91b0dc"
 "docker/setup-buildx-action@v4.4.1" = "f87e5991a6d7451dcb8d9637bfbc97413f497069"
-"dorny/paths-filter@v4" = "ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d"
 "github/codeql-action@v4.39.3" = "33d7b85da1a04171e211befe2c739303b9a4c066"
 "k1LoW/octocov-action@v1" = "a167dc0dee441b7ffc45e1b862ab55ec0d87f278"
 "ossf/scorecard-action@v2.5.0" = "fa7117db83c52d787ae5a89f350999701505d78e"

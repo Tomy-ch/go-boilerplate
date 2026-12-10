@@ -6,7 +6,9 @@
 
 JSON は一方向の適用に渡す入力であって、GitHub が現在強制している内容のミラーではありません。
 
-- `make apply-branch-protection` が `branch-protection.json` を `branch-protection` という名前のリポジトリルールセットとして送り、`make create-default-labels` が `labels.json` を送ります。いずれも派生リポジトリの初期化時に `make setup-repo` から一度だけ呼ばれます。
+- `make apply-branch-protection` は `branch-protection.json` の各ルールセットを名前で作成・更新します。
+  `make create-default-labels` は `labels.json` を適用します。両方とも派生リポジトリの初期化時に
+  `make setup-repo` から一度だけ実行します。
 - 以後これらを再実行する仕組みも、実態と突き合わせる仕組みもありません。Web UI からルールが外された場合も、JSON を変更したまま適用を走らせなかった場合も、宣言と実態は何の兆候も無いままずれます。
 
 したがってこのディレクトリが答えるのは「このリポジトリが何を強制するつもりか」であって、「このリポジトリが何を強制しているか」ではありません。後者は GitHub に直接問い合わせてください。
@@ -20,7 +22,15 @@ gh api /repos/{owner}/{repo}/rulesets/{ruleset_id}
 
 ## branch-protection.json
 
-`conditions.ref_name.include` の対象は `production` / `staging` / `develop` / `release/**/*` / `hotfix/**/*` です。各ルールの宣言内容は次のとおりです。
+JSON 配列の ruleset は PR のマージ先に適用されます。
+
+| Ruleset | 対象 | 保護 |
+| --- | --- | --- |
+| `work-branches` | `feature/**/*`、`fix/**/*` | 強制 push を拒否します。通常の push とブランチ削除は許可します。 |
+| `release-branches` | `release/**/*`、`hotfix/**/*` | レビュー要件と `ci-gate` を適用します。 |
+| `environment-branches` | `develop`、`staging`、`production` | レビュー要件と `ci-gate` を適用し、昇格時の2つのスキャンも確認します。 |
+
+リリースと環境の ruleset は次のルールを宣言します。
 
 | ルール | 宣言している内容 |
 | --- | --- |
@@ -29,7 +39,7 @@ gh api /repos/{owner}/{repo}/rulesets/{ruleset_id}
 | `pull_request` | 対象ブランチへの変更は PR 経由に限る。承認 1 件、push 時に既存の承認を破棄、最終 push 後の再承認、全レビュースレッドの解決、CODEOWNERS レビュー、マージ方法は merge commit か squash に限定（rebase merge を除外）。 |
 | `copilot_code_review` | Copilot が各 PR を自動レビューする。push のたび、および draft に対しても実行する。 |
 | `code_quality` | GitHub の code quality ルールを `errors` 深刻度でブロックする。 |
-| `required_status_checks` | 13 件のチェックが成功してからマージする。 |
+| `required_status_checks` | `ci-gate` の成功をマージの条件とする。 |
 
 ### 単独メンテナのリポジトリに `pull_request` を適用する場合
 
@@ -39,26 +49,18 @@ GitHub では自分の PR を自分で承認できません。`required_approvin
 
 GitHub の案内は、ruleset に Code Quality の閾値を宣言する**前に** Code Quality のワークフローが動作し PR へ結果を報告していることを確認せよ、というものです。確認しないまま宣言すると、このルールが全 PR のマージをブロックし得ます。機能の有効化はこのディレクトリの外にあるリポジトリ単位の操作なので、機能が無効なら無害だと仮定せず、適用前に確認してください。
 
-### Required status check はすべての PR で報告経路を持つ必要がある
+### 既存リポジトリを CI Gate に移行する
 
-宣言する required context は 2 群に分かれます。
+適用コマンドは、旧 `branch-protection` など別名の ruleset を残します。GitHub は同じ
+ブランチを対象とするルールを重ねるため、旧 ruleset が有効な間は旧チェック名も必須のままです。
 
-| 群 | context |
-| --- | --- |
-| セキュリティスキャン（`docs/adr/0093-multi-layer-security-scanning.md`） | `trivy-fs-release`、`osv-release`、`trivy-config`、`sast`、`lockfile-lint`、`openapi-security`、`osv-diff` |
-| ビルド品質 | `go-lint`、`go-test`、`generate-go-check`、`generate-oapi-check`、`generate-db-check`、`mod-tidy-check` |
+1. 移行 PR の現在のコミットと対象ブランチで `ci-gate` が報告され、必須にする場合は
+   GitHub Code Quality も結果を報告していることを確認します。
+2. 新 ruleset を適用し、作業・リリース・環境ブランチに効いている保護を確認します。
+3. 新ゲートの報告と保護の有効化を確認してから、旧 ruleset を無効にします。
+   旧ワークフローを使うオープン中の PR は更新します。
 
-第 2 群の線引きは、赤が周囲ではなく変更そのものについての事実かどうかです。lint 指摘、失敗したテスト、
-ソースとずれた生成物、tidy されていないモジュール宣言 —— いずれも pull request 自身がやったことでしか
-落ちず、いずれも checkout だけで再現します。継承した状態を報告するチェックや、runner の外のサービスに
-依存するチェックはこの一覧に入れません。
-
-これらの workflow はいずれも `pull_request` トリガーにフィルタを持ちません。`paths:` や
-`branches:` で除外された pull request では run が 1 件も起動せず、GitHub は報告されなかった
-context を「該当しない」とは読まずに待ち続けるため、その pull request は永久にマージ可能に
-なりません。起動条件は job の `if:` に置きます。skip された job は `skipped` を報告し、required
-check はそれを成功として数えます。`make required-check-lint` がこの点を検査します。
-`../workflows/README.md` の「required check は全 pull request で報告される」節を参照してください。
+判定対象とスキップの扱いは[ワークフローの説明](../workflows/README.ja.md#required-check-は全-pull-request-で報告される)を参照してください。
 
 ## labels.json
 

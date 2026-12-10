@@ -8,11 +8,12 @@ import { checkRequiredChecks } from "./required-checks";
 
 const rulesetPath = ".github/settings/branch-protection.json";
 const workflowsDir = ".github/workflows";
-const ruleset = JSON.parse(fs.readFileSync(rulesetPath, "utf8")) as {
+const rulesets = JSON.parse(fs.readFileSync(rulesetPath, "utf8")) as {
   rules: { type: string; parameters?: { required_status_checks?: { context: string }[] } }[];
-};
-const statusRule = ruleset.rules.find((rule) => rule.type === "required_status_checks");
-const contexts = statusRule?.parameters?.required_status_checks?.map(({ context }) => context) ?? [];
+}[];
+const contexts = [...new Set(rulesets.flatMap(({ rules }) => rules
+  .filter(({ type }) => type === "required_status_checks")
+  .flatMap(({ parameters }) => parameters?.required_status_checks?.map(({ context }) => context) ?? [])))];
 const workflows = selectWorkflowFiles(fs.readdirSync(workflowsDir), workflowsDir).map((file) => ({
   file,
   // `file` は readdirSync が返したファイル名からこの固定ディレクトリ内へ組み立てた値だけを取る。

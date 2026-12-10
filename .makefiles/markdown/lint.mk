@@ -8,6 +8,8 @@
 .PHONY: md-doc-ref-fix ## ADR 参照へ canonical slug を補う
 .PHONY: md-premise-lint ## テンプレート作成後も残る文書に失効予定の前提が書かれていないかのみを検査 # boilerplate-only:line
 # -----CI内で実行するコマンド群-----
+.PHONY: md-format-lint-ci ## Markdown の体裁と Mermaid 構文を検査(CI用)
+.PHONY: md-reference-lint-ci ## スキルと文書の参照・前提を検査(CI用)
 .PHONY: md-lint-ci ## MarkdownのLintを実行(CI用)
 .PHONY: md-fix-ci ## MarkdownのLint自動修正を実行(CI用)
 .PHONY: md-markdownlint-ci ## markdownlint-cli2 で Markdown 体裁を Lint(CI用)
@@ -43,13 +45,15 @@ md-premise-lint:
 # 除外は .markdownlint-cli2.yaml の ignores: に集約する（エディタ拡張と同じ結果にするため）。
 MD_GLOBS := "**/*.md"
 
-# markdownlint（体裁）・mermaid（図の構文）・skill-lint（.claude/** の意味と .codex/** との対応）の3段を通す。
-# 上流ではこれに premise-lint（テンプレート作成後も残る文書に失効予定の前提が無いこと）が加わる。 # boilerplate-only:line
 # boilerplate-only:replace-begin
-md-lint-ci: md-markdownlint-ci md-mermaid-lint-ci md-skill-lint-ci md-doc-ref-lint-ci md-premise-lint-ci
+md-reference-lint-ci: md-skill-lint-ci md-doc-ref-lint-ci md-premise-lint-ci
 # boilerplate-only:replace-with
-# = md-lint-ci: md-markdownlint-ci md-mermaid-lint-ci md-skill-lint-ci
+# = md-reference-lint-ci: md-skill-lint-ci
 # boilerplate-only:replace-end
+
+md-lint-ci: md-format-lint-ci md-reference-lint-ci
+
+md-format-lint-ci: md-markdownlint-ci md-mermaid-lint-ci
 
 md-markdownlint-ci:
 	markdownlint-cli2 $(MD_GLOBS)

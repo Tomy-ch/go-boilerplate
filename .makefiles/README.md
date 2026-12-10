@@ -281,7 +281,9 @@ This group handles linting and auto-fixing of Markdown files.
 | `make md-premise-lint` | Checks only that no document which outlives template instantiation rests on a premise that lapses with it. | Invokes `make md-premise-lint-ci` inside the `node_tool_runner` container.  <!-- boilerplate-only:line --> |
 | `make md-doc-ref-lint` | Checks that ADR references and translation pairs actually resolve. | Invokes `make md-doc-ref-lint-ci` inside the `node_tool_runner` container. |
 | `make md-doc-ref-fix` | Fills the canonical slug into ADR references. | Invokes `make md-doc-ref-fix-ci` inside the `node_tool_runner` container. |
-| `make md-lint-ci` | Runs `markdownlint-cli2`, then the mermaid syntax lint, then the skill-definition lint. | CI target. Excludes `vendor/`, `node_modules/`, `.git/`. |
+| `make md-lint-ci` | Runs formatting and reference checks together. | CI target. |
+| `make md-format-lint-ci` | Checks Markdown formatting and Mermaid syntax. | Selected by CI Gate for Markdown and lint-tool inputs. |
+| `make md-reference-lint-ci` | Checks skill and documentation references and documentation premises. | Selected separately from formatting, including when referenced paths are removed or renamed. |
 | `make md-markdownlint-ci` | Runs `markdownlint-cli2` over `MD_GLOBS` directly. | CI target |
 | `make md-mermaid-lint-ci` | Validates ` ```mermaid ` fences with `scripts/mermaid-lint/index.ts` (real `mermaid.parse`). | CI target. markdownlint never checks diagram grammar. |
 | `make md-skill-lint-ci` | Checks `.claude/**` definitions with `scripts/skill-lint/index.ts` (frontmatter / translation-pair structure / reference existence) and their `.codex/**` correspondence (skill / agent existence parity, Codex skill structure). | CI target. markdownlint never checks whether the prose matches reality, and nothing else notices a skill that landed on only one of the two environments. |
@@ -628,7 +630,7 @@ and a rewritten ADR are not the same amount of work to re-extract.
 | `make gh-login` | Logs in to GitHub using `gh` command. | Uses browser-based authentication. |
 | `make delete-all-labels` | Deletes all existing labels in the GitHub repository. | None |
 | `make create-default-labels` | Creates default labels based on `.github/settings/labels.json`. | None |
-| `make apply-branch-protection` | Applies branch rules based on `.github/settings/branch-protection.json`. | One-directional apply. Nothing re-applies the JSON or compares it against the live ruleset afterwards, so the file states intent rather than the enforced state — see `.github/settings/README.md`. |
+| `make apply-branch-protection` | Creates or updates each named ruleset in `.github/settings/branch-protection.json`. | Other rulesets stay in place. See `.github/settings/README.md` for the CI Gate migration. |
 | `make enable-workflows` | Enables every workflow left in `disabled_fork` state. | Idempotent. A newly created repository starts with all workflows disabled. |
 
 ### GitHub repository initialization related

@@ -186,6 +186,9 @@ extra = [
 [job."compose-lint.yaml:compose-lint"]
 classes = ["mise"]
 
+[job."ci-gate.yaml:ci-gate"]
+classes = []
+
 [job."docker-lint.yaml:docker-lint"]
 classes = ["mise"]
 
@@ -198,20 +201,11 @@ classes = ["mise"]
 [job."fuzz.yaml:fuzz"]
 classes = ["mise"]
 
-[job."gen-db-artifacts-check.yaml:changes"]
-classes = []
-
 [job."gen-db-artifacts-check.yaml:generate-db-check"]
 classes = ["mise"]
 
-[job."gen-go-artifacts-check.yaml:changes"]
-classes = []
-
 [job."gen-go-artifacts-check.yaml:generate-go-check"]
 classes = ["mise"]
-
-[job."gen-oapi-artifacts-check.yaml:changes"]
-classes = []
 
 [job."gen-oapi-artifacts-check.yaml:generate-oapi-check"]
 classes = ["mise"]
@@ -222,14 +216,8 @@ classes = ["mise"]
 [job."pnpm-cooldown.yaml:pnpm-cooldown"]
 classes = ["mise"]
 
-[job."go-lint.yaml:changes"]
-classes = []
-
 [job."go-lint.yaml:go-lint"]
 classes = ["mise"]
-
-[job."go-test.yaml:changes"]
-classes = []
 
 [job."go-test.yaml:go-test"]
 classes = ["image"]
@@ -269,9 +257,6 @@ classes = ["mise"]
 [job."licensed-scanners-removal-check.yaml:licensed-scanners-removal-check"]
 classes = ["mise"]
 
-[job."lockfile-integrity.yaml:changes"]
-classes = []
-
 [job."lockfile-integrity.yaml:lockfile-lint"]
 classes = []
 
@@ -298,14 +283,8 @@ classes = ["mise"]
 [job."oapi-lint.yaml:openapi-client"]
 classes = ["mise"]
 
-[job."openapi-security.yaml:changes"]
-classes = []
-
 [job."openapi-security.yaml:openapi-security"]
 classes = ["mise"]
-
-[job."opengrep.yaml:changes"]
-classes = []
 
 [job."opengrep.yaml:sast"]
 classes = ["mise"]
@@ -321,9 +300,6 @@ extra = [
   "api.deps.dev",
   "osv-vulnerabilities.storage.googleapis.com",
 ]
-
-[job."osv-scanner.yaml:changes"]
-classes = []
 
 [job."osv-scanner.yaml:osv-diff"]
 classes = ["mise"]
@@ -419,9 +395,6 @@ classes = ["mise"]
 [job."sync-versions-check.yaml:sync-versions-check"]
 classes = ["mise"]
 
-[job."tidy-check.yaml:changes"]
-classes = []
-
 [job."tidy-check.yaml:mod-tidy-check"]
 classes = ["mise"]
 
@@ -430,9 +403,6 @@ classes = ["mise"]
 
 [job."tool-outdated-report.yaml:report"]
 classes = ["mise"]
-
-[job."trivy-config.yaml:changes"]
-classes = []
 
 [job."trivy-config.yaml:trivy-config"]
 classes = ["mise"]

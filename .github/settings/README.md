@@ -1,12 +1,15 @@
 # Repository Settings
 
-This directory holds repository-level GitHub settings as JSON — the branch ruleset and the label set — so a repository derived from this boilerplate is configured reproducibly instead of by clicking through the web UI.
+This directory holds the GitHub branch rulesets and label set as JSON so repositories derived
+from this boilerplate can apply the same settings.
 
 ## These files declare intent, they do not reflect state
 
 The JSON is the input to a one-directional apply, not a mirror of what GitHub currently enforces.
 
-- `make apply-branch-protection` sends `branch-protection.json` as a repository ruleset named `branch-protection`, and `make create-default-labels` sends `labels.json`. Both are invoked once by `make setup-repo` when a derived repository is initialized.
+- `make apply-branch-protection` creates or updates each ruleset in `branch-protection.json`
+  by name. `make create-default-labels` sends `labels.json`. Both run once during
+  `make setup-repo` in a derived repository.
 - Nothing runs them again, and nothing compares them against the live state afterwards. A rule removed through the web UI, or a JSON change that was never followed by an apply, leaves declaration and reality out of step with no signal.
 
 So this directory answers "what this repository intends to enforce", never "what this repository enforces". For the latter, ask GitHub:
@@ -20,7 +23,16 @@ Both are readable with the repository's ordinary read access — on a public rep
 
 ## branch-protection.json
 
-`conditions.ref_name.include` targets `production`, `staging`, `develop`, `release/**/*`, and `hotfix/**/*`. Each rule declares:
+The JSON array contains three independent rulesets. GitHub applies PR requirements to the
+base branch.
+
+| Ruleset | Targets | Protection |
+| --- | --- | --- |
+| `work-branches` | `feature/**/*`, `fix/**/*` | Blocks force-push. Ordinary pushes and branch cleanup are allowed. |
+| `release-branches` | `release/**/*`, `hotfix/**/*` | Review requirements and `ci-gate`. |
+| `environment-branches` | `develop`, `staging`, `production` | Review requirements and `ci-gate`, which also checks both promotion scans. |
+
+The release and environment rulesets declare the following rules.
 
 | Rule | What it declares |
 | --- | --- |
@@ -29,7 +41,7 @@ Both are readable with the repository's ordinary read access — on a public rep
 | `pull_request` | Changes reach a targeted branch only through a pull request: one approving review, approvals dismissed on push, re-approval required after the last push, every review thread resolved, code-owner review, and merge restricted to merge commit or squash (rebase merge excluded). |
 | `copilot_code_review` | Copilot reviews each pull request automatically, on every push and on drafts as well. |
 | `code_quality` | GitHub's code quality rule blocks at `errors` severity. |
-| `required_status_checks` | Thirteen checks must report success before merging. |
+| `required_status_checks` | The `ci-gate` job must report success before merging. |
 
 ### Applying `pull_request` to a single-maintainer repository
 
@@ -39,27 +51,21 @@ GitHub does not let an author approve their own pull request. With `required_app
 
 GitHub's own guidance is to confirm that the Code Quality workflow is running and reporting results back to pull requests **before** a ruleset declares a Code Quality threshold, because otherwise the rule can block every pull request from merging. Enabling the feature is a repository-level action outside this directory, so check it before applying rather than assuming the rule is inert where the feature is off.
 
-### Required status checks need a reporting path on every PR
+### Moving an existing repository to CI Gate
 
-The declared required contexts fall into two groups:
+The apply target leaves rulesets with other names in place, including the old
+`branch-protection` ruleset. GitHub combines overlapping rulesets, so an active legacy
+ruleset would still require the old check names.
 
-| Group | Contexts |
-| --- | --- |
-| Security scanning (`docs/adr/0093-multi-layer-security-scanning.md`) | `trivy-fs-release`, `osv-release`, `trivy-config`, `sast`, `lockfile-lint`, `openapi-security`, `osv-diff` |
-| Build quality | `go-lint`, `go-test`, `generate-go-check`, `generate-oapi-check`, `generate-db-check`, `mod-tidy-check` |
+1. Verify that the migration PR reports `ci-gate` on its current commit with the intended
+   base branch and that the GitHub Code Quality integration reports results if required.
+2. Apply the new rulesets and inspect the effective protections for work, release, and
+   environment branches.
+3. Disable the legacy ruleset when the replacement gate is reporting and the new
+   protections are active. Refresh any open PRs that still use the old workflows.
 
-Membership of the second group is decided by whether a red check is a fact about the change rather
-than about its surroundings: each of these fails only on something the pull request itself did — a
-lint finding, a failing test, a generated artifact left out of step with its source, an untidied
-module manifest — and each is reproducible from the checkout alone. A check that reports an
-inherited state, or that depends on a service outside the runner, stays off the list.
-
-None of these workflows filters its `pull_request` trigger. A `paths:` or `branches:` filter that
-excludes a pull request starts no run at all, and GitHub does not read a context that was never
-reported as "not applicable" — it waits, and the pull request never becomes mergeable. The trigger
-condition therefore lives in the job's `if:`, where a skip reports `skipped` and a required check
-counts that as success. `make required-check-lint` verifies exactly this. See
-`../workflows/README.md` § Required checks report on every pull request.
+The [workflow reference](../workflows/README.md#required-checks-report-on-every-pull-request)
+describes which checks the gate accepts and how it handles skips.
 
 ## labels.json
 
