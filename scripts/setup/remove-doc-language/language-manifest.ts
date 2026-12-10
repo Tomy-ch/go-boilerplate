@@ -21,8 +21,6 @@ export const COMMIT_SUBJECTS: Readonly<Record<Mode | "both", string>> = {
  * 削り終えた後に残るのは「1 つの文書を 1 つの文書へ同期するスキル」で、それは機能ではありません。
  */
 export const REMOVED_PATHS: readonly string[] = [
-  // ポータルの日本語複製。manifest から作られる生成物だが、作られなくなるだけでは消えない。
-  "docs/portal/guides/ja",
   ".claude/skills/canonicalize-doc",
   ".codex/skills/canonicalize-doc",
 ];
@@ -166,13 +164,13 @@ export const DOC_REPLACEMENTS: readonly DocReplacement[] = [
   ]),
   ...forFile(".claude/skills/portal-manifest-sync/SKILL.md", [
     [" / `README.ja.md`"],
-    ["\n- Japanese: `docs/portal/guides/ja/<flat-hyphenated-name>.ja.md`"],
+    ["\n- Japanese: `docs/portal/guides/ja/<flat-hyphenated-name>.ja.md` <!-- skill-lint-ignore -->"],
     ["\n  - src: foo/bar/README.ja.md"],
     ["1. Read the English README content (and the `*.ja.md` sibling for completeness check; sibling existence already established via Step 2 preflight).", "1. Read the README content."],
   ]),
   ...forFile(".codex/skills/portal-manifest-sync/SKILL.md", [
     [" / `README.ja.md`"],
-    ["\n- Japanese: `docs/portal/guides/ja/<flat-hyphenated-name>.ja.md`"],
+    ["\n- Japanese: `docs/portal/guides/ja/<flat-hyphenated-name>.ja.md` <!-- skill-lint-ignore -->"],
     ["\n  - src: foo/bar/README.ja.md"],
     ["1. Read the English README content (and the `*.ja.md` sibling for completeness check; sibling existence already established via Step 2 preflight).", "1. Read the README content."],
   ]),
@@ -299,7 +297,7 @@ export const DOC_REPLACEMENTS: readonly DocReplacement[] = [
   ]),
   ...forFile(".claude/skills/portal-manifest-sync/SKILL.ja.md", [
     [" / `README.ja.md`"],
-    ["\n- 日本語: `docs/portal/guides/ja/<flat-hyphenated-name>.ja.md`"],
+    ["\n- 日本語: `docs/portal/guides/ja/<flat-hyphenated-name>.ja.md` <!-- skill-lint-ignore -->"],
     ["1. 英語 README を読み込む（`*.ja.md` sibling は Step 2 プリフライトで存在保証済み）", "1. README を読み込む"],
   ]),
   ...forFile(".claude/skills/repo-ops/SKILL.ja.md", [
@@ -327,7 +325,7 @@ export const DOC_REPLACEMENTS: readonly DocReplacement[] = [
   ]),
   ...forFile(".codex/skills/portal-manifest-sync/SKILL.ja.md", [
     [" / `README.ja.md`"],
-    ["\n- 日本語: `docs/portal/guides/ja/<flat-hyphenated-name>.ja.md`"],
+    ["\n- 日本語: `docs/portal/guides/ja/<flat-hyphenated-name>.ja.md` <!-- skill-lint-ignore -->"],
     ["1. 英語 README を読み込む（`*.ja.md` sibling は Step 2 プリフライトで存在保証済み）", "1. README を読み込む"],
   ]),
   ...forFile(".codex/skills/repo-ops/SKILL.ja.md", [

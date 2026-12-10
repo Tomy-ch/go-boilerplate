@@ -86,7 +86,8 @@ git diff --name-only --diff-filter=U
 | --- | --- | --- |
 | Generated Go / API | `**/*.gen.go`, `**/*.sql.go`, `**/*_mock.go`, `openapi/openapi.gen.yaml` | Remove the conflicted artifact and run the owning `make gen-api` or `make gen-query` generator |
 | DML concatenation | `database/gen/*.gen.sql` | From the assigned worktree run `make merge-dml-ci work-dir=.` then `make sqlc-generate-ci`; do this even without a conflict |
-| Generated docs | `docs/openapi/**`, `docs/godoc/**`, `docs/db-schema/**`, `docs/coverage/**`, `docs/portal/guides/**`, `docs/portal/docs.json` | Regenerate from source; generated docs stay out of a feature PR because the release-push workflow synchronizes them |
+| Generated docs | `docs/openapi/**` | The release-push workflow regenerates the OpenAPI HTML. |
+| Untracked generated docs | Pages artifacts and local previews | Pages builds the DB report and portal outputs. Godoc and coverage HTML are local outputs. Do not merge these outputs into the branch. |
 | Pin lockfile | `.github/actions-pin.toml`, `docker/images-pin.toml` | Rerun `make pin-actions-resolve` plus `make pin-actions-apply`, or `make pin-images-resolve` plus `make pin-images-apply`; never reconcile lockfile lines manually |
 | Version projection | The `go` directive in `go.mod`, Dockerfile `FROM` values, and documented version strings | Resolve `mise.toml` first, then run `make sync-versions` |
 | Vendored dependency | `vendor/**` | Reconstruct with `go mod vendor` |

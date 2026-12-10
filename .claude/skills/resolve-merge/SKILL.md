@@ -91,7 +91,8 @@ git diff --name-only --diff-filter=U
 | --- | --- | --- |
 | Generated — Go / API | `**/*.gen.go`, `**/*.sql.go`, `**/*_mock.go`, `openapi/openapi.gen.yaml` | Discard both sides; `make gen-api` / `make gen-query` |
 | Generated — DML concatenation | `database/gen/*.gen.sql` | `make merge-dml` then `make gen-sqlc`. **Also runs when it did not conflict** |
-| Generated — docs | `docs/openapi/**`, `docs/godoc/**`, `docs/db-schema/**`, `docs/coverage/**`, `docs/portal/guides/**`, `docs/portal/docs.json` | Regenerate. Keep them out of a feature PR — the release-push workflow syncs them |
+| Generated — docs | `docs/openapi/**` | The release-push workflow regenerates the OpenAPI HTML. |
+| Untracked generated docs | Pages artifacts and local previews | Pages builds the DB report and portal outputs. Godoc and coverage HTML are local outputs. Do not merge these outputs into the branch. |
 | Pin lockfile | `.github/actions-pin.toml`, `docker/images-pin.toml` | Never pick lines. `make pin-actions-resolve` + `make pin-actions-apply`, `make pin-images-resolve` + `make pin-images-apply` |
 | Version derivation | the `go` line in `go.mod`, Dockerfile `FROM`, versions quoted in READMEs | The source is `mise.toml`. Settle that file first, then `make sync-versions` |
 | Vendored deps | `vendor/**` | Untracked; `go mod vendor` |

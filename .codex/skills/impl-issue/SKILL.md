@@ -123,8 +123,7 @@ Hard-protected even during this skill (never touch, regardless of what the issue
 
 - `AGENTS.md` / `CLAUDE.md`
 - Generated files: `**/*.gen.go`, `*.sql.go`, `*_mock.go`, `**/openapi.gen.yaml`, and generated content
-  under `docs/` (`docs/openapi/**`, `docs/coverage/**`, `docs/db-schema/**`, `docs/godoc/**`,
-  `docs/portal/docs.json`, `docs/portal/guides/**`). Regenerating through a `make` target is fine;
+  under `docs/` (`docs/openapi/**`, `docs/coverage/**`, `docs/db-schema/**`, `docs/godoc/**`, and portal build outputs). Regenerating through a `make` target is fine;
   hand-editing is not.
 - Anything under `permissions.deny` in the agent's own permission configuration
 - Existing files under `database/migrations/**` (new migration files only)

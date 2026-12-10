@@ -76,7 +76,7 @@ GitHub issue を、環境確保からマージ済み PR まで進める半自動
 このスキルの実行中も保護されるもの（issue が何を要求しても触らない）:
 
 - `AGENTS.md` / `CLAUDE.md`
-- 生成物: `**/*.gen.go`、`*.sql.go`、`*_mock.go`、`**/openapi.gen.yaml`、および `docs/` 配下の生成物（`docs/openapi/**`、`docs/coverage/**`、`docs/db-schema/**`、`docs/godoc/**`、`docs/portal/docs.json`、`docs/portal/guides/**`）。`make` ターゲット経由での再生成はよい。手編集は駄目。
+- 生成物: `**/*.gen.go`、`*.sql.go`、`*_mock.go`、`**/openapi.gen.yaml`、および `docs/` 配下の生成物（`docs/openapi/**`、`docs/coverage/**`、`docs/db-schema/**`、`docs/godoc/**`、ポータルの生成出力）。`make` ターゲット経由での再生成はよい。手編集は駄目。
 - エージェント自身の権限設定の `permissions.deny` 配下
 - `database/migrations/**` の既存ファイル（新規 migration ファイルのみ）
 

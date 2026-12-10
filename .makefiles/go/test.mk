@@ -49,6 +49,7 @@ go-test-arch:
 
 gen-test-repo: require-db-owner
 	@echo "🔄 テストを実行し、レポートを生成します..."
+	mkdir -p docs/coverage
 	go clean -testcache
 	rm -f docs/coverage/coverage.out
 	$(GO_TEST_ENV) TGT_PKGS="$$(go list ./... | grep -Ev '$(GO_TEST_EXCLUDE)')"; \
