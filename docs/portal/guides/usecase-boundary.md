@@ -230,3 +230,18 @@ kind of token is a rule of the type that holds it.
 - boundary contains no business logic (only interfaces and value objects)
 - Importing Infrastructure is prohibited (dependency direction violation)
 - All interfaces have `mockgen` auto-generation configured
+
+## Test Strategy
+
+Choose the test by what the declaration or helper owns, not by the external capability named
+by the port. Do not use the real external system to test code in this subtree.
+
+- **Interface or data declaration without behavior.** A declaration has no behavior to
+  exercise on its own. Check consumers' handling of the contract in consumer tests and the
+  adapter's fulfillment of it where the adapter is implemented.
+- **Executable helper or value object.** Test its own contract through observable results and
+  errors. Use direct inputs when the behavior is self-contained. If the helper delegates to
+  a port, control that port to distinguish the results or errors the helper produces or propagates.
+- **Handwritten test double.** Drive the operations in the sequence needed to distinguish the
+  promised port behavior, state transitions or test controls. Test concurrency when the fake
+  promises it. A nearer testkit strategy owns any more specific viewpoints.

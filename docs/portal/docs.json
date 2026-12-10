@@ -186,11 +186,32 @@
               "guideId": "product"
             },
             {
+              "name": "Product/Category",
+              "path": "../spec/domain/product/category.md",
+              "lang": "all",
+              "source": "docs/spec/domain/product/category.md",
+              "guideId": "category"
+            },
+            {
+              "name": "Product/Status",
+              "path": "../spec/domain/product/status.md",
+              "lang": "all",
+              "source": "docs/spec/domain/product/status.md",
+              "guideId": "status"
+            },
+            {
               "name": "Purchase",
               "path": "../spec/domain/purchase.md",
               "lang": "all",
               "source": "docs/spec/domain/purchase.md",
               "guideId": "purchase"
+            },
+            {
+              "name": "Purchase/Status",
+              "path": "../spec/domain/purchase/status.md",
+              "lang": "all",
+              "source": "docs/spec/domain/purchase/status.md",
+              "guideId": "status"
             },
             {
               "name": "User",
@@ -277,6 +298,27 @@
               "guideId": "product"
             },
             {
+              "name": "Product/Category",
+              "path": "../spec/usecase/product/category.md",
+              "lang": "all",
+              "source": "docs/spec/usecase/product/category.md",
+              "guideId": "category"
+            },
+            {
+              "name": "Product/Ranking",
+              "path": "../spec/usecase/product/ranking.md",
+              "lang": "all",
+              "source": "docs/spec/usecase/product/ranking.md",
+              "guideId": "ranking"
+            },
+            {
+              "name": "Product/Status",
+              "path": "../spec/usecase/product/status.md",
+              "lang": "all",
+              "source": "docs/spec/usecase/product/status.md",
+              "guideId": "status"
+            },
+            {
               "name": "Purchase",
               "path": "../spec/usecase/purchase.md",
               "lang": "all",
@@ -284,11 +326,25 @@
               "guideId": "purchase"
             },
             {
+              "name": "Purchase/Status",
+              "path": "../spec/usecase/purchase/status.md",
+              "lang": "all",
+              "source": "docs/spec/usecase/purchase/status.md",
+              "guideId": "status"
+            },
+            {
               "name": "User",
               "path": "../spec/usecase/user.md",
               "lang": "all",
               "source": "docs/spec/usecase/user.md",
               "guideId": "user"
+            },
+            {
+              "name": "User/Search",
+              "path": "../spec/usecase/user/search.md",
+              "lang": "all",
+              "source": "docs/spec/usecase/user/search.md",
+              "guideId": "search"
             }
           ]
         }

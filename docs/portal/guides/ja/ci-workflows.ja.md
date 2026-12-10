@@ -1,3 +1,5 @@
+> この文書は [README.md](README.md) の日本語訳です。英語版を正本とします。
+
 # GitHub Actions Workflows
 
 このディレクトリには CI/CD 用の GitHub Actions ワークフロー定義を格納しています。ワークフローは目的別にグルーピングされており、PR ゲート（lint / test / セキュリティスキャン）、push 起点のデプロイ、リリースブランチ起点のドキュメント再生成という構成です。
@@ -81,8 +83,7 @@
 |Generated Go Artifacts Check|`gen-go-artifacts-check.yaml`|生成済み Go コードとコミット済み成果物の一致検証|
 |Generated Database Artifacts Check|`gen-db-artifacts-check.yaml`|生成済み sqlc コードとコミット済み成果物の一致検証|
 |Generated OpenAPI Artifacts Check|`gen-oapi-artifacts-check.yaml`|OpenAPI バンドルとドキュメントの一致検証|
-|Portal Check|`portal-check.yaml`|ドキュメントポータルのビューアー（`docs-viewer/`）の型検査とテスト|
-|Scripts Check|`scripts-check.yaml`|リポジトリの TypeScript 補助スクリプト（`scripts/**/*.ts`）の型検査と、判定ロジックを覆う単体テスト、および `docs-viewer/src/**` も走査する 1:1 テスト対応ゲートを実行します|
+|Scripts Check|`scripts-check.yaml`|リポジトリの TypeScript 補助スクリプト（`scripts/**/*.ts`）の型検査、単体テスト、1:1 テスト対応ゲートを実行し、文書の静的目次を生成します|
 |OpenAPI Lint|`oapi-lint.yaml`|OpenAPI 定義を `redocly lint` で検証（命名 / casing / description / 未使用コンポーネント）|
 |App Boot Check|`app-di-startup-check.yaml`|DB 付きでアプリケーションサーバが正常に起動するか検証|
 |Job Boot Check|`job-boot-check.yaml`|ジョブのエントリポイントが起動し、未知のジョブを拒否するか検証|
@@ -114,7 +115,7 @@
 
 |ワークフロー|ファイル|説明|
 |---|---|---|
-|CodeQL Scan|`code-ql.yaml`|`security-extended` スイートでの CodeQL 解析。言語ごとに matrix を分け、`go` / `javascript-typescript`（docs-viewer / scripts）/ `actions`（ワークフロー定義そのもの）を対象とする|
+|CodeQL Scan|`code-ql.yaml`|`security-extended` スイートでの CodeQL 解析。言語ごとに matrix を分け、`go` / `javascript-typescript`（scripts）/ `actions`（ワークフロー定義そのもの）を対象とする|
 |Dependency Scan|`trivy-fs.yaml`|Trivy によるライブラリ脆弱性スキャン(開発者向け)|
 |Release Dependency Scan|`trivy-release-gate.yaml`|develop/staging/production 向け PR での Trivy 依存スキャン|
 |Grype Scan|`grype.yaml`|Trivy と同じ依存マニフェストを、別の脆弱性 DB と別のマッチャで走査する Anchore Grype のファイルシステムスキャン|
@@ -136,7 +137,7 @@
 |SAST|`opengrep.yaml`|Opengrep（Semgrep 互換）による自前の Go / TypeScript ソースの解析（taint 追跡あり）|
 |DevSkim Scan|`devskim.yaml`|言語を問わずツリー内の全ファイルに当たる DevSkim の正規表現スキャン|
 |Bearer Scan|`bearer.yaml`|機微な値が sink へ到達する経路を追う Bearer のデータフロースキャン（報告専用。Elastic License 2.0 — [Bearer のライセンスと撤去](#bearer-のライセンスと撤去)を参照）|
-|ESLint Scan|`eslint.yaml`|3 つの TypeScript ワークスペースに対する `eslint-plugin-security` の検査。matrix の 1 レグずつ（報告専用）|
+|ESLint Scan|`eslint.yaml`|`scripts/` に対する `eslint-plugin-security` の検査（報告専用）|
 |SonarQube Cloud Scan|`sonarqube.yaml`|SonarQube Cloud による一次ソースの解析。結果は Web API から読み戻して SARIF へ変換する（**Sonar の品質ゲートでブロックする**。issue の一覧は報告専用。`SONAR_TOKEN` が必要。[資格情報を要するスキャナの撤去](#資格情報を要するスキャナの撤去)を参照）|
 |Lockfile Integrity|`lockfile-integrity.yaml`|npm の `resolved` URL が正規レジストリかつ HTTPS であることの検証|
 |OpenAPI Security|`openapi-security.yaml`|Spectral + OWASP API Security ルールセットによる OpenAPI 定義の検証|
@@ -384,20 +385,19 @@ SARIF アップロードと sticky な PR コメントはどちらも切って�
 
 #### ランナーのハードニング
 
-このディレクトリのうちステップを持つ全ジョブは、`bullfrogsec/bullfrog` を `egress-policy: block` で先頭に置いています。許可ドメインはジョブ専用で、名前解決もそれに限ります（`dns-policy: allowed-domains-only`）。新しい外向き接続はすべてこの一覧と照合され、載っていない宛先は遮断されます。侵害されたアクションやツールの推移的ダウンロードは、そのジョブが本来必要としない宛先へ持ち出すことができません。決定の記録とベンダーについて受け入れた限界は [ADR-0093](../../docs/adr/0093-multi-layer-security-scanning.ja.md) の決定 3 にあります。
+このディレクトリのうちステップを持つ全ジョブは、`bullfrogsec/bullfrog` を先頭に置いています。`trufflehog` 以外は `egress-policy: block` で動き、許可ドメインと名前解決をジョブごとに制限します（`dns-policy: allowed-domains-only`）。これらのジョブは、ランナーホストからの未許可の外向き接続を遮断します。決定の記録とベンダーについて受け入れた限界は [ADR-0093](../../docs/adr/0093-multi-layer-security-scanning.ja.md) の決定 3 にあり、Docker bridge の実測した限界は下に記します。
 
 このステップは**全ジョブにインラインのまま置きます**。これは好みではなく制約です。ローカルの composite action（`uses: ./.github/actions/*`）はリポジトリが checkout 済みでなければ解決できず、bullfrog は checkout の**前**に走る必要があります。checkout 自体が外向き通信であり、それを守るのが目的だからです。括り出せば、塞ごうとしている窓がそのまま開きます。この案は繰り返し再提案されますが、答えは「検討して見送った」ではなく「そもそも成立しない」です。
 
 **固定されていないのは、その一覧を何処から持ってくるかです。** 正本は [`.github/egress.toml`](../egress.toml) です。`make egress-apply` が各ジョブの bullfrog ステップの `with:` ブロックへ書き込みます。`make egress-check` は、ステップが正本からずれたとき、ステップを持つジョブの先頭に bullfrog ステップが無いとき、どのジョブにも一致しない宣言があるときに落とします（pre-commit フックと `egress-check.yaml` の両方）。宛先はポートを付けないドメイン名です。`*.example.com` はサブドメインだけに一致し、apex には一致しません。
 
-**ジョブが宣言するのは能力クラスであって、ホストの列挙ではありません。** ジョブが何処へ到達するかは、そのジョブが**何をするか**（ツールを入れる / イメージを作る / DB を起動する）から決まり、ジョブそれ自体の性質ではありません。実行は `make` → docker → コンテナ内 `mise` と潜っていくため、必要な宛先はジョブの YAML には現れません。クラスは 4 つで足り、ジョブは自分に当たるものを名指しします。
+**ジョブが宣言するのは能力クラスであって、ホストの列挙ではありません。** ジョブが何処へ到達するかは、そのジョブが**何をするか**（ツールを入れる / イメージを作る）から決まり、ジョブそれ自体の性質ではありません。実行は `make` → docker → コンテナ内 `mise` と潜っていくため、必要な宛先はジョブの YAML には現れません。クラスは 3 つで足り、ジョブは自分に当たるものを名指しします。
 
 | クラス | エンドポイント | 対象 |
 | --- | --- | --- |
 | `base` | GitHub の API / web / codeload、`objects` / `raw` / `release-assets.githubusercontent.com`、`*.actions.githubusercontent.com`、`*.blob.core.windows.net` | **全ジョブへ暗黙に適用**（checkout、action の取得、artifact のアップロード）。`classes` へは書きません |
 | `mise` | mise 自身の配布元と、`mise.toml` が解決に使う全 backend: aqua / GitHub リリース、Go のツールチェーンと module proxy、`downloads.sqlc.dev`、npm レジストリと `get.pnpm.io`、`astral.sh` と PyPI。加えて Sigstore（mise は各ツールの GitHub artifact attestation をここで検証します） | ツールを入れる全ジョブ。`setup-go` しか使わないジョブもこのクラスを名指しします。module proxy はここに居り、Go 専用の細いクラスを設ければ判定を 1 つ増やすだけだからです |
-| `image` | Docker Hub の各ホストと CDN 2 種、`mirror.gcr.io`、`ghcr.io`、`pkg-containers.githubusercontent.com`、および Alpine / Debian のパッケージミラー。`mise` を継承します（イメージのビルドがコンテナ内で `mise install` を走らせるため） | イメージの build / push、service container、Trivy の DB と checks bundle、`make` 経由で docker を起こすもの全般 |
-| `db` | PGDG の apt リポジトリと、Postgres の service container が導入時に参照する Ubuntu のアーカイブミラー | Postgres を起動するジョブ |
+| `image` | Docker Hub の各ホストと CDN 2 種、`mirror.gcr.io`、`ghcr.io`、`pkg-containers.githubusercontent.com`、および Alpine / Debian のパッケージミラー。`mise` を継承します（イメージのビルドがコンテナ内で `mise install` を走らせるため） | ハードニングの後にイメージを pull または build するジョブ。Docker を起動する `make` ターゲットも含む |
 
 本当にそのジョブ固有のものは、当該ジョブの `extra` に書きます。スキャナのデータソース（`semgrep.dev`、`api.osv.dev`、`vuln.go.dev`）、デプロイ先、通知の `hooks.slack.com`、DAST の `zaproxy.org`（ZAP は起動時に add-on のマニフェストを解決します）などです。 2 つ目のジョブの `extra` にも現れたホストは、クラスへ移すべきものです。
 
@@ -407,7 +407,9 @@ SARIF アップロードと sticky な PR コメントはどちらも切って�
 
 遮断された接続は run のジョブサマリに現れます。bullfrog の post ステップが、すべての接続を判定付きで並べます。ジョブ自身のログからは理由が読めない失敗のとき読むべきはそこです。ジョブが解決した名前をすべて見るには、デバッグログを有効にして再実行します。agent のログはデバッグ出力としてしかジョブログに出ないからです。対処はクラスか `extra` を広げることであり、`audit` へ戻すことではありません。温まった run だけでなく、キャッシュを外してイメージを pull する run でも測ってください。
 
-**全ジョブはランナー内部の IP も 2 つ許可します。** それぞれ `[ip."…"]` セクションとして、理由と外す条件を付けて宣言してあります。GitHub が egress proxy を試験している間に一部のホステッドランナーへ与えられる resolver と、Docker のアドレス範囲（ホストから service container の公開ポートへの接続はコンテナのアドレスで判定されます）です。bullfrog はここに IPv4 しか受け付けません。そのため `localhost` への接続が `::1` へ解決されると、遮断された接続としてジョブサマリーに出ます。この行は想定どおりですが、害が無いのは `127.0.0.1` へ切り替えるクライアントだけです。`psql` は切り替えないので、`setup-postgres` は `127.0.0.1` へ繋ぎます。
+**全ジョブが許可するランナー内部の IP は `127.0.0.100` です。** `[ip."…"]` セクションに理由と外す条件を付けて宣言します。`172.18.0.0/16` は service container を使うジョブだけに、`172.17.0.0/16` は既定の `docker0` bridge 上で mock OIDC コンテナを動かす DAST だけに適用します。`jobs` を省略した IP セクションは全ジョブに適用されます。以前の全ジョブ共通の `172.16.0.0/12` 許可は削除しました。ホステッドランナーの CI で、限定したアドレス帯でも service container に接続できることを確認しています。bullfrog の `allowed-ips` は IPv4 しか受け付けません。そのため `localhost` が `::1` へ解決されるとジョブサマリーに遮断として記録されますが、害が無いのは `127.0.0.1` へ切り替えるクライアントだけです。`setup-postgres` は service container 内のクライアントを使います。
+
+**[2026-12-06 のホステッドランナー実測](https://github.com/Tomy-ch/go-boilerplate/actions/runs/47613461010)では、カスタム Docker bridge からの通信がホストのフィルタをすり抜けました。** ランナーは `10.1.0.0/20`、既定の `docker0` は `172.17.0.0/16`、新しく作った bridge は `172.18.0.0/16` を使っていました。bullfrog が有効な状態で、ホストから `1.1.1.1:443` への接続は拒否されましたが、同じ宛先へのカスタム bridge 上のコンテナからの接続は成功しました。コンテナの公開ポートへ `127.0.0.1` から接続することもできました。したがって、ドメインと IP の許可リストをカスタム bridge 上のコンテナ内プロセスの境界とみなすことはできません。この実測だけでは、すべての Docker ネットワークや将来の bullfrog agent の動作までは確定しません。
 
 **sudo は既定で外します（`enable-sudo: false`）。** sudo があればステップはフィルタを外せます。sudo が無ければ、bullfrog は Docker API 経由の特権コンテナ、ホストパスのマウント、ホストの名前空間も拒否します。これらが無いと動かないジョブだけが、自分のセクションの `sudo = "<reason>"` 行で sudo を残します。ジョブを消せば例外も一緒に消えます。そうしたジョブには長期のシークレットを渡しません。`auto-generate-docs.yaml` が別の `open-pr` ジョブから pull request を開くのはそのためです。`open-pr` ジョブは、渡されたパッチのうち生成物のパスだけを取り込みます。
 
@@ -422,7 +424,7 @@ SARIF アップロードと sticky な PR コメントはどちらも切って�
 |ワークフロー|ファイル|トリガー|説明|
 |---|---|---|---|
 |Deploy App|`deploy-app.yaml`|production/staging/develop への push|Docker イメージのビルド・プッシュ（cosign による image 署名 + provenance / SBOM attestation）、マイグレーション実行、デプロイ|
-|Deploy Docs|`deploy-docs.yaml`|production への push（docs 変更時）|ドキュメントポータルを GitHub Pages にデプロイ|
+|Deploy Docs|`deploy-docs.yaml`|production への push（`docs/**`、`scripts/portal/**`、`.makefiles/docs/gen.mk`、またはこのワークフローの変更時）|静的目次を生成し、ドキュメントを GitHub Pages に公開する|
 
 ### ドキュメント生成（Push）
 
@@ -460,7 +462,7 @@ SARIF アップロードと sticky な PR コメントはどちらも切って�
 |アクション|目的|
 |---|---|
 |`setup-mise`|digest を検証したうえで固定版の mise バイナリを導入し、続いて呼び出し側が指定したツールを導入する（[Mise のセットアップ](#mise-のセットアップ)を参照）|
-|`setup-postgres`|Postgres サービスコンテナの待機・初期化（DB 依存ジョブで使用）|
+|`setup-postgres`|Postgres サービスコンテナの待機・初期化。ジョブ全体の PATH は変更せず、必要な呼び出し元が使えるよう、インストールしたクライアントの bin ディレクトリを `bin_dir` として公開する|
 |`upsert-pr-comment`|マーカーで既存コメントを検出して update / create する PR コメントの upsert。Commit / UpdatedAt フッターを共通付与し、結果コメント系ワークフローで使用。`status: success` は既存コメントを更新するが新規作成はしない|
 |`notify-detail`|スキャナの Markdown サマリを検出行だけへ削る。検出通知が「何を見つけたか」を名指ししつつ、PR コメント向けに書かれた散文を持ち込まないようにするため|
 |`osv-scan`|osv-scanner を実行し、各 finding をリリースゲートの深刻度ポリシーで分類する。OSV の報告用ワークフローと OSV リリースゲートで共用|
@@ -500,10 +502,12 @@ SARIF アップロードと sticky な PR コメントはどちらも切って�
 
 ### Mise のセットアップ
 
-mise 管理下のツールを要するワークフローはすべて [`.github/actions/setup-mise`](../actions/setup-mise/action.yaml) を使います。この action は固定版の mise バイナリをリトライ付きでファイルへダウンロードし、そのバイナリをバージョンと digest でキャッシュし、実行のたびに SHA256 を検証します。キャッシュから復元できたというだけで信頼することはありません。不一致なら捨てて再ダウンロードし、2 度目の不一致でジョブを落とします。
+mise 管理下のツールを要するワークフローはすべて [`.github/actions/setup-mise`](../actions/setup-mise/action.yaml) を使います。この action は固定版の mise バイナリをリトライ付きでファイルへダウンロードし、`cache-enabled` が true（既定）のときはバージョンと digest でキャッシュし、実行のたびに SHA256 を検証します。キャッシュから復元できたというだけで信頼することはありません。不一致なら捨てて再ダウンロードし、2 度目の不一致でジョブを落とします。
 
 呼び出し側の任意入力 `tools` の導入は、バイナリが検証を通ったあとで行います。ツールのバージョンは [`mise.toml`](../../mise.toml) に残り、呼び出し側が渡すのは必要なツールの backend 修飾付き指定だけです。`make actions-mise-pin-lint` は Actions Lint の一部として走り、action のバージョン・digest・キャッシュキーの食い違いを弾きます。mise 自体を更新するときは、チェックサムをリリースの `SHASUMS256.txt` から取得し、3 つの値をまとめて更新してください。
 
 ### キャッシュの安全性
 
-**キャッシュの安全性**。キャッシュは branch-scoped であり、run が復元できるのは自分の ref とデフォルトブランチのキャッシュだけなので、pull request の run が後続の `release/*` push が読むキャッシュを書くことはできない。通常の CI ワークフローでキャッシュを有効なままにしているのはこのため。汚染が成立する経路は 2 つある。1 つは、信頼できない PR のコードを信頼された scope で実行しつつキャッシュを保存する場合。`pull_request_target` と `workflow_run` は base ref の scope で動くため、そこで PR head を checkout するワークフローを書くと、そのキャッシュが特権 run の読む場所に残る。この 2 つを組み合わせてはならない。信頼できないコードを扱うワークフローではキャッシュを無効にする。もう 1 つは、**同じ branch scope を共有しながら権限が異なるワークフロー間**。protected branch への push で走る通常のワークフローが複数あるため、そのどれかが侵害されると `security-events: write` を持つジョブが復元・実行するツールキャッシュを残せてしまう。そのため当該権限を持つジョブはすべて `cache: false` とし、インストールが遅くなる代わりに、低権限の run が書きえた成果物を引き継がないようにしている
+**キャッシュの安全性**。キャッシュは branch-scoped であり、run が復元できるのは自分の ref とデフォルトブランチのキャッシュだけなので、pull request の run が後続の `release/*` push が読むキャッシュを書くことはできない。通常の CI ワークフローでキャッシュを有効なままにしているのはこのため。`generate-docs`、`deploy-app` の build、`graphify-sync`、`govulncheck` の各ジョブは、公開物を作るか PR コメントを書けるトークンを持つため、`setup-go` のキャッシュを無効にする。`graphify-sync` と `govulncheck` は `setup-mise` に `cache-enabled: false` も渡す。ほかの 2 ジョブは `setup-mise` を呼び出さない。`deploy-app` の build は Buildx バイナリのキャッシュを無効にし、BuildKit の GitHub Actions キャッシュ入力も指定しない。依存物とビルドレイヤーは実行ごとに取得または再構築する。
+
+汚染が成立しうるのは、信頼できない PR のコードを信頼された scope で実行しながらキャッシュを保存する場合である。`pull_request_target` と `workflow_run` は base ref の scope で動くため、その中で PR head を checkout するワークフローは、特権 run が読む場所にキャッシュを残してしまう。この 2 つを組み合わせてはならず、信頼できないコードを扱うワークフローではキャッシュを無効にする。mise のキャッシュを使う箇所では、バイナリを実行前に固定 SHA256 と照合するため、低権限のワークフローが復元されたバイナリを、`security-events: write` 権限を持つジョブの実行入力に変えることはできない。

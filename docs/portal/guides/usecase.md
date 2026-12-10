@@ -523,11 +523,18 @@ Infrastructure access must go through:
 
 ## Testing Strategy
 
-Usecase tests must be **pure unit tests**.
+Usecase tests are unit tests. Choose the viewpoints by the contract the operation owns.
+An interactor coordinates application work. An event helper owns an event representation, not
+the workflow that publishes or consumes it. The [tools](tools/README.md#test-strategy) and
+[boundary](boundary/README.md#test-strategy) packages have their own strategies.
 
-External systems and Infrastructure must not be used.
+### Interactor orchestration
 
-### Test dependencies
+Apply the viewpoints below to interactor operations only. Assert collaborator calls or their
+order when the workflow makes them observable, and assert transaction behavior only when the
+operation owns that boundary. Do not bring in Infrastructure or external systems.
+
+#### Test dependencies
 
 |Dependency|Strategy|
 |---|---|
@@ -536,7 +543,7 @@ External systems and Infrastructure must not be used.
 |Boundary|mock|
 |Infrastructure|not used|
 
-### Testing goals
+#### Testing goals
 
 Verify:
 
@@ -545,7 +552,7 @@ Verify:
 - Error propagation
 - DTO composition
 
-### Domain should not be mocked
+#### Domain should not be mocked
 
 Domain contains **actual business rules**, so real implementation should be used.
 
@@ -554,7 +561,7 @@ userDomain, err := user.New(...)
 require.NoError(t, err)
 ```
 
-### Repository / Boundary should be mocked
+#### Repository / Boundary should be mocked
 
 Repositories and Boundaries are injected as interfaces.
 
@@ -565,7 +572,7 @@ userRepo := mock_user.NewMockRepository(ctrl)
 clock := mock_clock.NewMockClock(ctrl)
 ```
 
-### Test targets
+#### Test targets
 
 Normal cases:
 
@@ -581,7 +588,7 @@ Error cases:
 - Domain creation failure propagates
 - Empty / zero result handling
 
-### Test structure
+#### Test structure
 
 Tests should be divided into **success / failure cases**.
 
@@ -595,7 +602,7 @@ TestListUsers
   └ failure
 ```
 
-### Deterministic
+#### Deterministic
 
 Use fixed time values.
 
@@ -604,7 +611,7 @@ now := time.Date(2025, time.January, 1, 0, 0, 0, 0, time.Local)
 clock.EXPECT().Now().Return(now)
 ```
 
-### Fail Fast
+#### Fail Fast
 
 Prefer `require`.
 
@@ -613,7 +620,7 @@ require.NoError(t, err)
 require.Equal(t, expected, actual)
 ```
 
-### What not to test
+#### What not to test
 
 Do not test:
 
@@ -625,7 +632,7 @@ Do not test:
 
 These belong to **Infrastructure / Controller**.
 
-### Summary
+#### Summary
 
 ```txt
 Usecase
@@ -642,6 +649,23 @@ This allows fast and stable validation of:
 - Transaction boundaries
 - Error propagation
 - DTO conversion
+
+### Event representation
+
+Exercise event helpers directly without repositories, boundary mocks, or transactions. What
+to observe depends on the part of the wire contract the operation owns.
+
+- **Build a payload.** Use a real aggregate when its state drives the payload. Observe the
+  public field names, values, and omissions that distinguish the supported states. Cover
+  reachable failures that the builder owns. Use [ADR-0113](../../docs/adr/0113-outbox-payload-kinds-and-parity-declaration.md)
+  to distinguish aggregate snapshots from bounded notifications and rely on the existing parity
+  check for declared snapshot field correspondence, not for the values or arithmetic of an
+  emitted payload.
+- **Read a payload.** Use inputs expressed in the public format, including ones the parser
+  rejects. A round trip through the builder alone cannot show that either side kept a public
+  field name. Assert the parser's decoding contract, not additional validation owned by consumers.
+- **Map an event type.** Assert the public identifier, including its version if the contract
+  defines one, and the rejection of unsupported input if the operation defines it.
 
 ## Do / Don’t
 

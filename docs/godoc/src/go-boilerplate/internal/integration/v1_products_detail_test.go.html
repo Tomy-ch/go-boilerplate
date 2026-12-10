@@ -206,9 +206,9 @@
 <span id="L149" class="ln">   149  </span>			productsdetail.BindHandler(e, tf, mockUC, idempotency.Deps{})
 <span id="L150" class="ln">   150  </span>
 <span id="L151" class="ln">   151  </span>			headers := availableAdmin(t, e)
-<span id="L152" class="ln">   152  </span>			body := &amp;productsdetailgen.PatchProductsDetailJSONRequestBody{
-<span id="L153" class="ln">   153  </span>				Version: 1,
-<span id="L154" class="ln">   154  </span>				Name:    ptr.To(&#34;名称のみ更新&#34;),
+<span id="L152" class="ln">   152  </span>			body := map[string]any{
+<span id="L153" class="ln">   153  </span>				&#34;version&#34;: 1,
+<span id="L154" class="ln">   154  </span>				&#34;name&#34;:    &#34;名称のみ更新&#34;,
 <span id="L155" class="ln">   155  </span>			}
 <span id="L156" class="ln">   156  </span>
 <span id="L157" class="ln">   157  </span>			actual := StartServer(t, e).DoJSON(http.MethodPatch, productDetailExistingPath, body, headers)
