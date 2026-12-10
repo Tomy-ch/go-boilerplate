@@ -1,18 +1,19 @@
 ---
 name: impl-review
 description: >-
-  Local adversarial, low-bias code review of the current change, run by subagents on a DIFFERENT model than the implementer, plus a runtime (curl + o11y) stage that mocked tests cannot cover. Lenses: correctness, security, architecture, runtime-gap, DDD modeling, and type design. Scope (changed files / branch-vs-base diff / specific paths) and reviewer model are confirmed at the start; source remains read-only, and surviving findings are posted to the branch's PR as inline review comments (`--no-comment` to skip). Step 0 also asks — default yes — whether to delegate the test viewpoint to `test-review`, which suppresses this skill's own `test-gap` lens so the two never double-report. Use before commit / PR to get an independent second opinion that the implementer's own model would not surface. Do not use it for source comments, which `settle-comments` owns as the unconditional final implementation step.
+  Local adversarial code review of the current change, with difficulty-based independent finders and separate finding verifiers, plus a runtime (curl + o11y) stage that mocked tests cannot cover. Lenses: correctness, security, architecture, runtime-gap, DDD modeling, and type design. Scope (changed files / branch-vs-base diff / specific paths) is confirmed at the start; source remains read-only, and surviving findings are posted to the branch's PR as inline review comments (`--no-comment` to skip). Step 0 also asks — default yes — whether to delegate the test viewpoint to `test-review`, which suppresses this skill's own `test-gap` lens so the two never double-report. Use before commit / PR or when asked to review the implementation. Do not use it for source comments, which `settle-comments` owns as the unconditional final implementation step.
 ---
 
 # Impl Review
 
-Independent, adversarial, **different-model** code review you can run locally — no Copilot, no cloud `/code-review`. The implementer's own model has blind spots; the whole point is to review with another model so those blind spots get caught. Built on the `/code-review` finder → verify pattern, plus a runtime curl + o11y stage that mocked unit tests structurally cannot reach.
+Independent, adversarial code review, built on the finder → verifier pattern, plus a
+runtime curl + o11y stage that mocked unit tests structurally cannot reach.
 
 A Japanese reference translation of this skill lives at `SKILL.ja.md` in this directory (for human reference only; not loaded as a skill).
 
 ## When to Use
 
-- Before committing / opening a PR, to get a second opinion the implementer's model would not produce on its own.
+- Before committing / opening a PR, to get an independent review of the change.
 - After a multi-layer change where mocked tests pass but DI / middleware / real-DB behavior is unverified.
 - Whenever you want an adversarial pass focused on bugs, auth/IDOR, and layer violations.
 
@@ -33,14 +34,15 @@ Do NOT use this skill for:
 | **Starts when** | A reviewable diff and its intent exist |
 | **Stops when** | A tier 1 finding requires a human design decision |
 
-## Core Idea — reviewer ≠ implementer
+## Core Idea — independent finder and verifier contexts
 
-Bias reduction is the design constraint, not a nicety. Reviewers therefore run as **subagents on a different model than whoever wrote the code**:
-
-- The reviewer agents (`adversarial-reviewer`, `ddd-modeling-reviewer`, `type-design-reviewer`, `review-verifier`) default to **`sonnet`** in their frontmatter, which differs from the usual Opus implementer.
-- **The reviewer model is chosen by the user in Step 0.** The options are `fable` (Fable 5) / `sonnet` / `opus` / `haiku`, plus an *auto* default that resolves to a model ≠ the session's implementer. Pass the chosen model to every reviewer subagent via the `Agent` tool's `model` parameter (it takes precedence over the agent file's `sonnet` default) — e.g. `opus` for depth, `haiku` for a cheap divergent pass, `fable` for a fresh independent perspective.
-- **The orchestrator MUST guarantee reviewer ≠ implementer.** If the user selects the same model as the session's implementer, warn that it undermines the different-model bias reduction and confirm before proceeding. Never silently let reviewer and implementer be the same model.
-- Reviewer subagents are **read-only** (their agent files grant no Edit/Write) — they only return findings. This skill never mutates source.
+Read [model routing](../impl-issue/references/model-routing.md) before dispatch. Classify
+review difficulty from the actual diff, independently of planning difficulty. Low and
+normal finders may use the implementer's Sol family, but must have separate agent
+contexts. High runs Astra-medium and Sol-medium finders for each applicable lens and
+deduplicates their findings. Every finding is then checked in a separate Sol-medium
+verifier context. Resolve current model identifiers and effort controls at dispatch;
+record actual or unknown effort. Reviewer subagents are read-only.
 
 ## Precedence — findings are ranked, not just collected
 
@@ -97,32 +99,17 @@ failure in Japanese if the base cannot be resolved.
   - キャンセル
 ```
 
-### Reviewer model selection
+### Review difficulty
 
-In the same `ask the user explicitly` call (a second question alongside scope), ask which model the
-reviewer subagents run on. `fable` (Fable 5) is available alongside the existing tiers:
-
-```text
-質問: レビュアーをどのモデルで実行しますか？（バイアス低減のため 実装者 ≠ レビュアー を推奨）
-選択肢:
-  - 自動（実装者と異なるモデルを既定選択）  ← 既定
-  - fable（Fable 5）
-  - sonnet
-  - opus（深掘り）
-  - haiku（安価・高速な発散パス）
-```
-
-*Auto* resolves to the agent-file default (`sonnet`) when the implementer is not `sonnet`,
-otherwise to a different tier. If the user picks the implementer's own model, warn (per Core
-Idea) that it weakens the different-model guarantee and confirm before continuing. The chosen
-model is passed to every `adversarial-reviewer` / `ddd-modeling-reviewer` / `type-design-reviewer` /
-`review-verifier`
-`Agent` call via the `model` parameter in Step 2 and Step 3, and to `/test-review` as the
-`reviewer_model` payload field in Step 5.
+Resolve the difficulty from the actual diff using the shared routing table. State the
+signal and resulting finder/verifier profiles alongside the scope question. A caller
+may pass the difficulty, signal, and resolved profiles; in that case do not ask again.
+If the user specifies a different difficulty, record the override. Do not infer review
+difficulty from finding severity after the review.
 
 ### Test-viewpoint delegation
 
-In the same `ask the user explicitly` call (a third question), ask whether to delegate the test
+In the same `ask the user explicitly` call (a second question), ask whether to delegate the test
 viewpoint to `/test-review`. Ask it **unconditionally** — the file-set predicate that decides
 whether the delegation actually has anything to audit is resolved in Step 1, which runs after
 the scope this question is asked alongside:
@@ -166,9 +153,12 @@ it to separate time spent reviewing from time spent implementing:
 
   Record which of the four applies — Step 6 reports it on the `テスト観点:` line (the last two both map to `未実施`, with the reason distinguishing them).
 
-## Step 2 — Fan-out Finders (different model, concurrent)
+## Step 2 — Fan-out Finders (independent contexts)
 
-Spawn all finders concurrently (issue every `Agent` call in a single message). Apply the model rule from Core Idea — pass the Step 0 user-selected reviewer model to every `Agent` call via the `model` parameter (omit only when *auto* already resolves to the agent-file default).
+Spawn all applicable finders in separate contexts. At high difficulty dispatch both
+resolved finder profiles per lens. Respect the current concurrency limit by batching
+calls where necessary; concurrency does not change the required finder count. Set the
+actual model and effort through the delegation controls, and record them in the report.
 
 - The four **code lenses** run `adversarial-reviewer` — one per lens, `agentType: "adversarial-reviewer"`, `label` like `find:security`.
 - The **DDD modeling dimension** runs the dedicated `ddd-modeling-reviewer` — `agentType: "ddd-modeling-reviewer"`, `label: "find:ddd"` — when the diff touches `internal/domain/**` or `internal/usecase/**`. It asks whether the change models the domain well by this repository's own written interpretation (aggregate boundary vs transaction boundary, where a rule belongs, cross-aggregate reference discipline, ubiquitous language, Factory / Repository semantics). It is a **tier 1** lens: its findings decide what the code should be, so they are settled before the lower tiers act. Do NOT point it at Evans directly — that is `ddd-origin-auditor`'s subject, and its subject is the repo's documents rather than code.
@@ -192,7 +182,13 @@ Each `adversarial-reviewer` prompt MUST include: the lens name + its definition,
 
 ## Step 3 — Adversarial Verify
 
-Collect all findings and **dedup** by (file, line, claim) — and when two lenses report the same fact, apply Precedence rule 4: keep the higher tier's framing, fold the lower one in as corroboration, and carry ONE finding forward. For each surviving finding, spawn one `review-verifier` subagent (concurrently), handing it the single finding + the base ref. Use `agentType: "review-verifier"`, `label` like `verify:<file>`, and the Step 0 user-selected reviewer `model` (same reviewer ≠ implementer rule).
+Collect all findings and **dedup** by (file, line, claim) — including duplicates across
+high-difficulty finder families. When two lenses report the same fact, apply Precedence
+rule 4: keep the higher tier's framing, fold the lower one in as corroboration, and
+carry ONE finding forward. For each surviving finding, spawn one `review-verifier`
+subagent in a separate context with the resolved Sol-medium profile, handing it the
+single finding + the base ref. Use `agentType: "review-verifier"`, `label` like
+`verify:<file>`. The verifier re-derives the claim regardless of model overlap.
 
 - Keep **CONFIRMED** and **PLAUSIBLE** findings. Drop **REFUTED** (but keep a count for the report).
 - For a critical/high finding where a single verdict feels shaky, spawn 2–3 verifiers and go by majority — diversity beats one opinion on the findings that matter.
@@ -225,8 +221,9 @@ Invoke the `test-review` skill via the Skill tool with:
   changed `*_test.go`. Passing production files whose paired test does not exist is the point, not
   an error: that pair is Lens 5's finding.
 - `base_ref`: the base resolved in Step 1, when the scope is a branch-vs-base diff.
-- `reviewer_model`: the model the user selected in Step 0, so the delegated finders and verifiers
-  inherit the same reviewer ≠ implementer guarantee.
+- `review_difficulty`, `difficulty_signal`, `finder_profiles`, and `verifier_profile`:
+  the same resolved review allocation, so the test viewpoint uses equivalent finders
+  and a separate Sol-medium verifier.
 - `skip_verifier`: `false`. This skill verifies every finding before reporting it; buying speed by
   dropping the verify stage would let unverified findings into a report whose other half is
   verified, which is worse than not running the audit.
@@ -249,9 +246,12 @@ unverified" into one axis.
 Produce one Japanese report:
 
 ```text
-## ローカルレビュー結果（reviewer: <model> / implementer: <model>）
+## ローカルレビュー結果
 
 スコープ: <base>...HEAD（<N> files） / lens: <実際に走らせた lens のみを列挙>
+難易度: <低/通常/高>（根拠: <diff から確認した条件>）
+finder: <実際のモデルと effort、high の両系統の実施状況>
+verifier: <実際のモデルと effort>
 ランタイム検証: 実施（curl/o11y）/ 対象外（エンドポイント変更なし）
 テスト観点: <下記 3 状態のいずれか>
 
@@ -328,7 +328,7 @@ Posting to GitHub is an outward-facing action, so confirm **once** before postin
    {
      "commit_id": "<SHA>",
      "event": "COMMENT",
-     "body": "🔎 impl-review (reviewer: <model>) — CONFIRMED <n> / PLAUSIBLE <m>\n\ndiff 外で行アンカー不可の指摘:\n- <path>: <要約>",
+     "body": "impl-review (finder: <models and effort>; verifier: <model and effort>) - CONFIRMED <n> / PLAUSIBLE <m>\n\ndiff 外で行アンカー不可の指摘:\n- <path>: <要約>",
      "comments": [
        {
          "path": "<file>",
@@ -346,7 +346,7 @@ Posting to GitHub is an outward-facing action, so confirm **once** before postin
 
 ## Do / Do NOT
 
-- ✅ Guarantee reviewer model ≠ implementer model (user selects it in Step 0; warn + confirm if they pick the implementer's model).
+- ✅ Classify review difficulty from the diff and record the actual finder/verifier models and effort.
 - ✅ Rank findings by tier (Precedence): order the report by tier, hold lower-tier findings that wait on a higher one, fold duplicate facts into the higher tier's framing, and ask the user when a lower-tier finding looks critical enough to outrank the tier above it.
 - ✅ Run all applicable finders concurrently.
 - ✅ Independently verify every finding before reporting; drop REFUTED.
@@ -361,19 +361,19 @@ Posting to GitHub is an outward-facing action, so confirm **once** before postin
 - ❌ Run `test-gap` and `/test-review` on the same review — one owner per gap, never two reports of it.
 - ❌ Remap the delegated findings' severities onto CONFIRMED / PLAUSIBLE × 重大度, or post an off-diff test finding to the PR.
 - ❌ Order the report by severity alone, report one fact as two findings from two tiers, let a lower-tier lens raise a higher finding's severity, or silently reorder the tiers when a lower finding looks critical — present both and ask.
-- ❌ Let a reviewer run on the same model as the implementer.
+- ❌ Treat a same-model self-review in the implementer's context as an independent finder.
 - ❌ Report speculative style nits as findings, or pad the list to look thorough.
 
 ## Checklist
 
 - [ ] Scope confirmed via `ask the user explicitly`; base ref resolved.
-- [ ] Reviewer model selected in Step 0 and verified ≠ implementer model (warn + confirm if same).
+- [ ] Review difficulty and signal recorded; finder and verifier profiles resolved at dispatch.
 - [ ] Test-viewpoint delegation asked in Step 0; predicate resolved in Step 1; the resulting state recorded.
-- [ ] Applicable finders fanned out concurrently; `test-gap` among them only when delegation was declined **and** production `.go` was touched.
+- [ ] Applicable finders ran in separate contexts; high difficulty used both finder families; `test-gap` among them only when delegation was declined **and** production `.go` was touched.
 - [ ] Duplicate facts folded into the higher tier; report ordered by tier then severity; lower-tier findings waiting on a higher one marked `保留`.
 - [ ] Every finding independently verified; REFUTED dropped (count kept).
 - [ ] Runtime curl + o11y done for touched endpoints (shared-schema → all consumers); destructive curls confirmed.
-- [ ] Step 5 ran when delegated, with `scope` / `base_ref` / `reviewer_model` / `skip_verifier: false` passed and `test-gap` not spawned.
+- [ ] Step 5 ran when delegated, with `scope` / `base_ref` / review difficulty and profiles / `skip_verifier: false` passed and `test-gap` not spawned.
 - [ ] Single Japanese report: CONFIRMED → PLAUSIBLE, runtime coverage stated, `テスト観点:` line present with one of the three states.
 - [ ] Unless `--no-comment` / no PR: confirmed once, then posted the code lenses' CONFIRMED + PLAUSIBLE as inline PR comments (off-diff → summary body); REFUTED excluded; `event: COMMENT`.
 - [ ] Delegated test findings posted only when their anchor is inside a diff hunk (all 4 severities); off-diff ones kept local with the withheld count stated.

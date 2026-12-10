@@ -2,11 +2,11 @@
 
 # Impl Review
 
-実装者とは**別モデル**で回す、ローカルの敵対的・低バイアスなコードレビュー。Copilot もクラウド `/code-review` も使わない。実装者自身のモデルには盲点があり、その盲点を別モデルで拾うのが本質。`/code-review` の finder → verify パターンを下敷きにしつつ、すべてローカルで完結させ、さらにモック単体テストでは構造的に届かない **ランタイム（curl + o11y）検証** を足す。既定では、verifier を通過した CONFIRMED / PLAUSIBLE の指摘を、ブランチの PR に各指摘の行へアンカーした**インラインレビューコメント**として投稿する（`--no-comment` でオプトアウト。PR が無ければローカルレポートのみにフォールバック）。
+独立した finder と verifier による敵対的コードレビュー。finder → verifier の流れに、モック単体テストでは届かないランタイム（curl + o11y）検証を加える。既定では、verifier を通過した CONFIRMED / PLAUSIBLE の指摘を、ブランチの PR にインラインレビューコメントとして投稿する（`--no-comment` で抑止。PR が無ければローカルレポートのみ）。
 
 ## 使うとき
 
-- commit / PR 前に、実装者のモデル単独では出ないセカンドオピニオンが欲しいとき。
+- commit / PR 前に、変更の独立したレビューが欲しいとき。
 - 複数 layer に跨る変更で、モックテストは通るが DI / middleware / 実 DB 挙動が未検証のとき。
 - バグ・認証/IDOR・レイヤ違反に絞った敵対的パスをかけたいとき。
 
@@ -27,14 +27,9 @@
 | **開始条件** | レビュー可能な差分とその意図が存在するとき |
 | **停止条件** | tier 1 の finding が人間の設計判断を要するとき |
 
-## 中核アイデア — reviewer ≠ implementer
+## 中核アイデア — 独立した finder と verifier の文脈
 
-バイアス低減が設計上の制約であって、おまけではない。よって reviewer は **コードを書いた者とは別モデルの subagent** として動く:
-
-- reviewer エージェント（`adversarial-reviewer` / `ddd-modeling-reviewer` / `type-design-reviewer` / `review-verifier`）は frontmatter で既定 **`sonnet`**。通常の Opus 実装者と異なる。
-- **reviewer のモデルは Step 0 でユーザーが選ぶ。** 選択肢は `fable`（Fable 5）/ `sonnet` / `opus` / `haiku`、加えて実装者と異なるモデルへ解決される *自動* 既定。選んだモデルを `Agent` ツールの `model` 引数で各 reviewer subagent に渡す（この引数はエージェント定義の `sonnet` 既定より優先）— 深さなら `opus`、安価な発散なら `haiku`、独立した新しい視点なら `fable`。
-- **オーケストレーターは reviewer ≠ implementer を必ず保証する。** ユーザーが本セッションの実装者と同一モデルを選んだ場合は、別モデルによるバイアス低減が損なわれる旨を警告し、確認してから進める。reviewer と implementer を無言で同一モデルにしない。
-- reviewer は **read-only**（エージェント定義に Edit/Write 権限なし）。本スキルが修正を当てることはない。
+[モデル割り当て規則](../impl-issue/references/model-routing.md)を委譲前に読む。計画とは別に実際の diff からレビュー難易度を判定する。低・通常の finder は実装担当と同じ Sol 系でもよいが、別のエージェント文脈を使う。高ではレンズごとに Astra・medium と Sol・medium の両 finder を動かし、指摘を重複排除する。各指摘は別文脈の Sol・medium verifier が検証する。モデル名と effort は実行時に解決し、実際の設定または不明を記録する。レビュー担当は読み取り専用である。
 
 ## 評価順 — 指摘は集めるだけでなく順位を付ける
 
@@ -90,29 +85,13 @@ git diff --name-only "origin/${BASE}...HEAD"
   - キャンセル
 ```
 
-### reviewer モデルの選択
+### レビュー難易度
 
-同じ `ask the user explicitly` 呼び出しの中で（スコープと並べて2つ目の質問として）、reviewer subagent を
-どのモデルで動かすかを聞く。既存のティアに加え `fable`（Fable 5）が利用可能:
-
-```text
-質問: レビュアーをどのモデルで実行しますか？（バイアス低減のため 実装者 ≠ レビュアー を推奨）
-選択肢:
-  - 自動（実装者と異なるモデルを既定選択）  ← 既定
-  - fable（Fable 5）
-  - sonnet
-  - opus（深掘り）
-  - haiku（安価・高速な発散パス）
-```
-
-*自動* は、実装者が `sonnet` でなければエージェント定義の既定（`sonnet`）に、そうでなければ別ティアに
-解決する。ユーザーが実装者と同一モデルを選んだ場合は（中核アイデアのとおり）別モデル保証が弱まる旨を
-警告し、確認してから進める。選んだモデルは Step 2・Step 3 の各 `Agent` 呼び出しへ `model` 引数で渡し、
-Step 5 では `/test-review` へ `reviewer_model` payload として渡す。
+共通の割り当て表に従い、実際の diff から難易度を決める。スコープの質問とともに根拠と finder / verifier の組を示す。呼び手から難易度・根拠・解決済みの組を受けた場合は聞き直さない。ユーザーが別の難易度を指定した場合は上書きを記録する。レビュー後に指摘の重大度から難易度を遡って決めない。
 
 ### テスト観点の委譲
 
-同じ `ask the user explicitly` 呼び出しの中で（3つ目の質問として）、テスト観点を `/test-review` へ委譲するかを聞く。
+同じ `ask the user explicitly` 呼び出しの中で（2つ目の質問として）、テスト観点を `/test-review` へ委譲するかを聞く。
 委譲に監査対象があるかを決めるファイル集合の判定は Step 1（この質問と同時に確定するスコープの後）で行うため、
 質問自体は **無条件** に出す:
 
@@ -154,9 +133,9 @@ Step 5 では `/test-review` へ `reviewer_model` payload として渡す。
 
   この4状態のどれかを記録する — Step 6 の `テスト観点:` 行に出す（後ろ2つはどちらも `未実施` に落ち、理由で区別する）。
 
-## Step 2 — Finder の fan-out（別モデル、並列）
+## Step 2 — Finder の fan-out（独立した文脈）
 
-全 finder を並列起動する（`Agent` 呼び出しを1メッセージにまとめる）。中核アイデアのモデル規則を適用し、Step 0 で選んだ reviewer モデルを各 `Agent` 呼び出しの `model` 引数で渡す（*自動* がエージェント定義の既定に解決するときのみ省略可）。
+適用対象の finder を別文脈で起動する。高難度では各レンズに解決した両方の組を割り当てる。同時実行数の上限があれば分割して実行し、必要な finder 数は減らさない。モデルと effort を委譲機構で指定し、実際の設定をレポートに残す。
 
 - 4 つの **コード lens** は `adversarial-reviewer` を使う。lens ごとに1体、`agentType: "adversarial-reviewer"`、`label` は `find:security` のように。
 - **DDD モデリング次元**は専用の `ddd-modeling-reviewer` を使う（`agentType: "ddd-modeling-reviewer"`, `label: "find:ddd"`）。diff が `internal/domain/**` または `internal/usecase/**` に触れた時。この変更がドメインをうまくモデル化できているかを、このリポジトリ自身が書き残した解釈で問う。**階層 1** の lens であり、その指摘は「コードが何であるべきか」を決めるため、下位の階層が動く前に決着させる。Evans の原典を直接の基準にしないこと — それは `ddd-origin-auditor` の担当で、対象も文書でありコードではない。
@@ -180,7 +159,7 @@ Step 5 では `/test-review` へ `reviewer_model` payload として渡す。
 
 ## Step 3 — 敵対的 verify
 
-全 finding を集め、(file, line, claim) で **dedup**。加えて 2 つの lens が同じ事実を報告した場合は評価順の規則 4 を適用し、上位の枠組みを残して下位はその裏付けとして畳み、指摘は 1 件だけ先へ送る。残った finding ごとに `review-verifier` subagent を1体（並列）起動し、単一 finding + ベース ref を渡す。`agentType: "review-verifier"`、`label` は `verify:<file>`、Step 0 で選んだ reviewer `model`（reviewer ≠ implementer は同様に維持）。
+全 finding を (file, line, claim) で **dedup** する。高難度の両 finder 間の重複も含める。異なる lens が同じ事実を報告したら評価順の規則 4 に従い、上位の枠組みを残して下位を裏付けとして畳む。残った finding ごとに別文脈の Sol・medium `review-verifier` subagent を起動し、単一 finding とベース ref を渡す。`agentType: "review-verifier"`、`label` は `verify:<file>`。同じモデル系が重なっても verifier は独立して再導出する。
 
 - **CONFIRMED** と **PLAUSIBLE** を残す。**REFUTED** は落とす（件数はレポート用に保持）。
 - critical/high で単一判定が頼りないときは verifier を 2〜3 体立て多数決。重要な finding ほど単一意見より多様性。
@@ -209,7 +188,7 @@ Step 1 のテスト観点判定式が真 **かつ** Step 0 でユーザーが委
 
 - `scope`: 解決済みファイル一覧 — 変更された非生成本番 `.go` と変更された `*_test.go` の **両方**。ペアのテストが存在しない本番ファイルを渡すのは誤りではなく狙いそのもの。その組が Lens 5 の finding になる。
 - `base_ref`: スコープが branch-vs-base の diff のとき、Step 1 で解決したベース。
-- `reviewer_model`: Step 0 でユーザーが選んだモデル。委譲先の finder / verifier も同じ reviewer ≠ implementer 保証を継ぐ。
+- `review_difficulty`、`difficulty_signal`、`finder_profiles`、`verifier_profile`: 同じレビュー割り当てを委譲し、テスト観点にも同等の finder と別文脈の Sol・medium verifier を使わせる。
 - `skip_verifier`: `false`。本スキルは全 finding を verify してから報告する。verify 段を落として速度を買うと、他半分が verify 済みのレポートに未検証の finding が混じることになり、監査しないより悪い。
 
 チェインは **逐次・インライン** — オーケストレーターが `test-review` を読み込み、その手順をこのセッションで実行する。本リポジトリの他のチェインと同じ形。`/test-review` は read-only で、委譲先が独自の `ask the user explicitly` を出すこともない（`scope` payload が First Step の質問を飛ばす）。Step 2 の fan-out と並走させず Step 3 / Step 4 の後に置くのは、2つの fan-out を融合すると `/test-review` 側のコンテキスト読解ステップを本スキルへ引き上げることになり、既に所管のある手順を二重に持つため。
@@ -221,9 +200,12 @@ Step 1 のテスト観点判定式が真 **かつ** Step 0 でユーザーが委
 1つの日本語レポートを出す:
 
 ```text
-## ローカルレビュー結果（reviewer: <model> / implementer: <model>）
+## ローカルレビュー結果
 
 スコープ: <base>...HEAD（<N> files） / lens: <実際に走らせた lens のみを列挙>
+難易度: <低/通常/高>（根拠: <diff から確認した条件>）
+finder: <実際のモデルと effort、高難度の両系統の実施状況>
+verifier: <実際のモデルと effort>
 ランタイム検証: 実施（curl/o11y）/ 対象外（エンドポイント変更なし）
 テスト観点: <下記 3 状態のいずれか>
 
@@ -300,7 +282,7 @@ GitHub への投稿は外向きアクションなので、投稿前に **一度�
    {
      "commit_id": "<SHA>",
      "event": "COMMENT",
-     "body": "🔎 impl-review (reviewer: <model>) — CONFIRMED <n> / PLAUSIBLE <m>\n\ndiff 外で行アンカー不可の指摘:\n- <path>: <要約>",
+     "body": "impl-review (finder: <models and effort>; verifier: <model and effort>) - CONFIRMED <n> / PLAUSIBLE <m>\n\ndiff 外で行アンカー不可の指摘:\n- <path>: <要約>",
      "comments": [
        {
          "path": "<file>",
@@ -318,9 +300,9 @@ GitHub への投稿は外向きアクションなので、投稿前に **一度�
 
 ## やる / やらない
 
-- ✅ reviewer モデル ≠ implementer モデルを保証（Step 0 でユーザーが選択。実装者と同一を選んだ場合は警告して確認）。
+- ✅ 実際の diff からレビュー難易度を決め、finder / verifier の実際のモデルと effort を記録する。
 - ✅ 指摘を階層で順位づける（評価順）: レポートを階層順に並べ、上位待ちの下位指摘は保留にし、同じ事実は上位の枠組みへ畳み、下位がクリティカルで上位を outrank しそうなときはユーザーに問う。
-- ✅ finder は並列（1メッセージ・複数 `Agent` 呼び出し）、lens ごとに1体。
+- ✅ finder は別文脈で実行し、高難度では lens ごとに両系統を動かす。
 - ✅ レポート前に全 finding を独立 verify、REFUTED は落とす。
 - ✅ 触られたエンドポイントはランタイム検証、共有スキーマ編集なら全 consumer に拡大。
 - ✅ Step 0 でテスト観点の委譲を聞き（既定: 委譲する）、委譲したら `test-gap` を停止して Step 5 を実行。
@@ -334,19 +316,19 @@ GitHub への投稿は外向きアクションなので、投稿前に **一度�
 - ❌ 同じレビューで `test-gap` と `/test-review` の両方を回す — ギャップの所管は1つ、報告も1つ。
 - ❌ 委譲した指摘の severity を CONFIRMED / PLAUSIBLE × 重大度 に写像し直す / diff 外のテスト指摘を PR に投稿する。
 - ❌ 重大度だけでレポートを並べる / 1 つの事実を 2 階層から 2 件として出す / 下位の合致で上位の重大度を上げる / 下位がクリティカルに見えるときに黙って階層を並べ替える。
-- ❌ reviewer を implementer と同一モデルで回す。
+- ❌ 実装者自身の文脈で行った同一モデルの自己レビューを独立した finder とみなす。
 - ❌ 思いつきの style nit を finding として出す / 網羅に見せるための水増し。
 
 ## チェックリスト
 
 - [ ] `ask the user explicitly` でスコープ確認、ベース ref 解決。
-- [ ] reviewer モデル ≠ implementer モデルを確認。
+- [ ] レビュー難易度と根拠を記録し、finder / verifier の組を実行時に解決した。
 - [ ] Step 0 でテスト観点の委譲を確認、Step 1 で判定式を解決、結果の状態を記録。
-- [ ] lens ごとに finder を fan-out（並列）。`test-gap` は委譲を辞退したときのみ含める。
+- [ ] finder を別文脈で実行し、高難度では両系統を使った。`test-gap` は委譲を辞退したときのみ含める。
 - [ ] 同じ事実を上位の階層へ畳んだ。レポートは階層順→重大度順。上位待ちの下位指摘は `保留` と明記。
 - [ ] 全 finding を独立 verify、REFUTED は除外（件数は保持）。
 - [ ] 触られたエンドポイントの curl + o11y 実施（共有スキーマ → 全 consumer）、破壊系は確認済み。
-- [ ] 委譲したときは Step 5 を実行（`scope` / `base_ref` / `reviewer_model` / `skip_verifier: false` を渡し、`test-gap` は起動しない）。
+- [ ] 委譲したときは Step 5 を実行（`scope` / `base_ref` / レビュー難易度と各組 / `skip_verifier: false` を渡し、`test-gap` は起動しない）。
 - [ ] 1つの日本語レポート: CONFIRMED → PLAUSIBLE、ランタイムのカバー範囲を明記、`テスト観点:` 行が3状態のいずれかで存在。
 - [ ] `--no-comment` / PR 無し以外: 一度確認のうえ CONFIRMED + PLAUSIBLE をインライン PR コメント投稿（diff 外 → 要約 body）、REFUTED は除外、`event: COMMENT`。
 - [ ] 委譲したテスト指摘は diff ハンク内にアンカーできるものだけ投稿（severity 4種すべて）、diff 外はローカルに留め伏せた件数を明記。
