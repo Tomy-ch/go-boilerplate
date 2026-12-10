@@ -123,8 +123,7 @@ Hard-protected even during this skill (never touch, regardless of what the issue
 
 - `AGENTS.md` / `CLAUDE.md`
 - Generated files: `**/*.gen.go`, `*.sql.go`, `*_mock.go`, `**/openapi.gen.yaml`, and generated content
-  under `docs/` (`docs/openapi/**`, `docs/coverage/**`, `docs/db-schema/**`, `docs/godoc/**`,
-  `docs/portal/docs.json`, `docs/portal/guides/**`). Regenerating through a `make` target is fine;
+  under `docs/` (`docs/openapi/**`, `docs/coverage/**`, `docs/db-schema/**`, `docs/godoc/**`, and portal build outputs). Regenerating through a `make` target is fine;
   hand-editing is not.
 - Anything under `permissions.deny` in the agent's own permission configuration
 - Existing files under `database/migrations/**` (new migration files only)
@@ -179,19 +178,20 @@ growth surfaced as it happens rather than at the end.
 
 Ask one `ask the user explicitly` interaction containing the plan-mode question immediately after
 the first call. **State what each mode costs when asking, not only what it does, and recommend one
-instead of presenting three unpriced options.** This cost is paid on every run regardless of issue
-size; the user is the only one who knows before Step 3 whether the change is a one-line documentation
-fix or a cross-layer feature.
+instead of presenting three unpriced options.** Before Step 1 verifies the issue against
+the base, recommend provisionally from the issue description and user context. Step 3
+records the evidence-based planning difficulty; keep the user's selected mode and
+disclose any review stage that it omits for that difficulty.
 
-**Plan mode** — how much the planning phase spends. It selects which Step 3 stages run. Every mode
-satisfies Step 3's invariant that a model other than the implementer's sees the plan; the trade is
-the number of passes and how many use a tier at or near the top.
+**Plan mode** — how much the planning phase spends. It selects which Step 3 stages run;
+resolve the models through [model routing](references/model-routing.md) at dispatch time.
+Planning difficulty selects the recommended shape, while the user's explicit mode wins.
 
 | Mode | Stages | Cost |
 | --- | --- | --- |
-| `full` *(default)* | 3a + 3b + 3c | Three passes — the drafter's, plus two more on a tier at or near the top |
-| `draft-review` | 3b + 3c | Two passes; the framing stage is skipped |
-| `single` | 3b only, drafted by a model that is not the implementer's | One pass |
+| `full` *(default)* | 3a + 3b + 3c | Astra at high for research, plan, and independent review |
+| `draft-review` | 3b + 3c | Sol at medium drafts; Astra at low reviews |
+| `single` | 3b only | Sol at medium drafts |
 
 Recommend `full` when the issue spans layers, changes a contract, or names a design decision;
 recommend `draft-review` when the shape is settled and only details need working out; recommend
@@ -210,11 +210,11 @@ Write one line per event, carrying both what happened and what was decided:
 | Written at | Entry |
 | --- | --- |
 | Step 0 | The four settled modes |
-| Step 3 | The plan file's path, and whether 3a / 3c ran |
+| Step 3 | Planning difficulty and signal; selected plan mode; plan file's path; actual implementer model and effort; each planning stage's resolved model and actual or unknown effort; omitted stages and any routing deviation |
 | Step 4 | Every trip-wire that fired — its number, what triggered it, and the call taken |
-| Step 6 | Every gate that did not run, and why |
-| Step 7 | Every finding rejected, or fixed differently than proposed, with the reason |
-| Step 8 | What runtime verification covered, and what it did not |
+| Step 6 | Every local gate deferred to CI or omitted, the expected CI job, and why |
+| Step 7 | Review difficulty and signal; each approved review's finder and verifier models and actual or unknown effort; whether both high finders ran; every finding rejected or fixed differently than proposed, with the reason |
+| Step 8 | The CI results, including skipped jobs; what runtime verification covered, and what it did not |
 
 **Write each entry when the event happens, not in a batch at the end.** A batch is exactly what a
 compaction eats. **Step 9 builds its comment by reading this file, never by recalling the run.**
@@ -320,9 +320,11 @@ If the user's instruction named a release version **other than the resolved one*
 
 ## Step 3 — Plan, then wait
 
-**The invariant: the plan is seen by a model that is not the implementer's.** The three stages below
-are one default way of satisfying it, not the rule — read the rule off the session's own model rather
-than off a model name written here.
+Read [model routing](references/model-routing.md) and classify planning difficulty from the
+verified issue and base. The coordinator and implementer use Sol at medium effort; the
+planning stage uses the selected plan mode's role assignments. The implementation worker
+reads the plan and any separate review before coding. Unresolved architecture, domain, or
+policy choices go to the human gate at every difficulty.
 
 No later gate re-opens the plan: `impl-review` / `test-review` / `settle-comments` all take the finished
 change as their subject, so whether the plan solves the issue at all is checked here or nowhere.
@@ -330,34 +332,30 @@ Drafting it well and drafting it unbiased are different jobs, so keep them as se
 the selected plan mode includes them. **The three stages add no stopping point.** The approval at the
 end is the same single wait.
 
-**Resolve each stage's model at runtime; do not read one off this file.** Model ids are
-`<family><generation>`, and the session states which model is running it, so both facts this section
-needs — which family is the implementer's, and which tier is above which — are available when Step 3
-executes. A name written into a skill is a snapshot of a roster that changes; these properties do not.
+Resolve actual models and effort controls before dispatch. A same-family low plan is
+intentional; a separate reviewer in normal and high modes is independent by context even
+when it uses a family already involved in the plan. Record omitted stages when the user
+chooses a cheaper mode than the difficulty recommends.
 
 | Stage | Runs on | Produces | Runs in |
 | --- | --- | --- | --- |
-| 3a — Framing | A tier at or near the top, on a family that is not the implementer's | The questions the plan must answer — nothing else | `full` |
-| 3b — Research and draft | The strongest tier available for research and drafting, as a sub-agent | The plan file | Every mode |
-| 3c — Plan review | The same model as 3a; in `single`, the invariant is carried by 3b instead | Findings appended to the plan file as their own section | `full`, `draft-review` |
+| 3a — Research framing | Astra at high effort | Evidence and open questions the plan must answer | `full` |
+| 3b — Plan draft | Sol at medium in `single` / `draft-review`; Astra at high in `full` | The plan file | Every mode |
+| 3c — Plan review | Astra at low in `draft-review`; a separate Astra agent at high in `full` | Findings appended to the plan file as their own section | `full`, `draft-review` |
 
 ### 3a — Framing
 
-In `full`, use Codex's agent delegation mechanism to give a tier at or near the top on a family that
-is not the implementer's the issue body,
-the Step 1 issue-vs-base discrepancies, and the paths already read. Require **open questions only**:
-the questions the plan must answer. Refuse a draft plan, a recommendation, or a direction if the
-stage returns one. At this point it has read almost nothing of the repository, so anything it asserts
-is a generality — and a generality handed to a stronger drafter anchors rather than widens.
+In `full`, give the Astra research worker the issue body, Step 1 discrepancies, and paths
+already read. Require repository-backed evidence and open questions for the plan; it must
+not choose architecture, domain, or policy options reserved for the human gate.
 
 ### 3b — Research and draft
 
-In every mode, delegate this stage to a sub-agent on whichever model is strongest for research and drafting, so the
+In every mode, delegate this stage to the model assigned by the plan mode, so the
 research happens in a window carrying none of the orchestrator's accumulated framing. Give it the
 issue, the Step 1 corrections, the paths already read, and, when 3a ran, 3a's questions. Tell it to
 verify your summary rather than trust it. When 3a ran, require an answer to **every** 3a question:
-either how it decided or that the question does not apply here. Under `single`, 3b's model must be on
-a family that is not the implementer's, because it is the only pass the plan gets.
+either the evidence and proposed option, or that the question does not apply here.
 
 The plan is a written artifact, not a chat message, because Step 5 compares against it mechanically.
 Write it under the repo's gitignored `tmp/` (it may be a symlink to a directory outside the repo if
@@ -372,25 +370,16 @@ the operator prefers). It must contain:
 
 ### 3c — Plan review
 
-Derive whether this stage is required by the invariant; never assume it from a fixed model name. If
-3b's model is the implementer's, which is the ordinary case when the strongest drafting tier is also
-the one running this session, no other model has seen the plan yet, so 3c is required. If 3b's model
-already differs because the session runs on a family that is not the strongest drafter, the invariant
-is satisfied when 3b finishes and 3c is optional as far as the invariant is concerned. Plan mode still
-governs execution: run 3c whenever `full` or `draft-review` selected it, and omit it under `single`.
-Run 3c on the same model as 3a. Append its findings to the plan file as their own section and present
+Plan mode governs execution: run 3c whenever `full` or `draft-review` selected it, and omit it
+under `single`. Run 3c in a separate agent context on the assigned Astra effort. Append its
+findings to the plan file as their own section and present
 them beside the plan, not folded into it. A reviewer that silently rewrites the plan hides the
 disagreement at the moment the user is asked to approve it; the user arbitrates each finding at
 approval.
 
-If the current Codex surface cannot dispatch an agent on a different model, state explicitly which
-of the selected stages could not run on a distinct model. In `full`, run 3a yourself while enforcing
-its questions-only contract. Delegate 3b when possible or draft it yourself, then, in `full` or
-`draft-review`, make a separate self-critique pass as 3c and append those findings as above. State
-that this fallback does not satisfy the invariant. `single` is not a way around the invariant: if no
-distinct family is reachable at all, say so explicitly instead of silently turning it into a
-same-model draft. Do not silently drop the invariant or make the self-critique stand in for all of
-Step 3.
+If the current surface cannot dispatch the required separate planning worker or reviewer,
+state which stage was unavailable. A self-critique is not a completed independent review;
+record the missing stage and present the limitation with the plan for human approval.
 
 ### Then wait
 
@@ -471,10 +460,15 @@ Run this before the gates. Compare:
 Present the deltas. A long run drifts for good reasons; the problem is drift the user never saw. If
 nothing drifted, say so in one line and move on.
 
-## Step 6 — Local gates
+## Step 6 — CI-first gates
 
-`make go-fix`, then `make go-lint` / `make go-test`. When many worktrees are active these may be left to CI,
-but **say in the PR that they were not run locally**. Silence reads as "verified".
+Perform required generation and formatting under the repository's target rules.
+Run test and lint workloads in CI unless the user explicitly requested local verification. This
+includes `go-lint`, `go-test`, `sql-lint`, and equivalent full checks. Even a light check moves to
+CI when host load warrants it. Record the
+expected CI jobs in the plan's gate table and say in the PR which checks were not run locally.
+An unstarted or skipped CI job is not a passing validation; obtain an applicable CI result before
+the merge gate.
 
 Runtime verification is deliberately *not* here. It belongs after the PR exists (Step 8), so CI runs
 in parallel with it instead of after it.
@@ -498,6 +492,12 @@ Handle findings per the review mode from Step 0. Auto-application is confined to
 machine-checkable — formatting, lint fixes, regenerated artifacts. **A fix
 that changes the design is always a decision point**, even under review mode `all`: `all` authorizes a
 large rewrite, not an unreviewed one.
+
+Reclassify review difficulty from the actual diff using [model routing](references/model-routing.md).
+For each approved review skill, pass the resolved finder profile(s), Sol-medium verifier
+profile, difficulty signal, and scope. High review requires both independent finder families.
+Pass Sol-low to the unconditional Step 4 comment audit. Record the actual or unknown effort
+instead of claiming a requested setting was applied.
 
 Then present every recorded trip-wire and deferred judgment together, in one place. Batching beats
 trickling: the user sees the shape of the whole run at once.
@@ -641,9 +641,9 @@ answers as a payload so the sub-skill skips its own gate.
 | --- | --- | --- |
 | `commit` | The grouping you already presented | Its grouping-approval question |
 | `submit-pr` | That a review already ran; the push decision | Its Phase 0 review prompt and push confirmation |
-| `impl-review` | Scope, reviewer model | Its Step 0 |
-| `test-review` | Scope, reviewer model | Its scope question |
-| `settle-comments` (Step 4) | Scope **and apply mode** | Its scope and apply-mode questions |
+| `impl-review` | Scope, difficulty signal, finder profile(s), verifier profile | Its Step 0 |
+| `test-review` | Scope, difficulty signal, finder profile(s), verifier profile | Its scope question |
+| `settle-comments` (Step 4) | Scope, apply mode, Sol-low auditor profile | Its scope and apply-mode questions |
 
 **Every row is required, because a missing one reinstates a gate this skill already settled.** A
 sub-skill whose default is to confirm per item — `settle-comments` is the one to watch — will do exactly
@@ -657,7 +657,7 @@ decision points this skill exists to create.
 - ✅ Secure the worktree and slot before touching code.
 - ✅ Verify the issue's claims against the actual base, and put the discrepancies in the kickoff comment.
 - ✅ Get the plan approved before implementing, and keep it as a file so Step 5 can diff against it.
-- ✅ Put the plan through a model that is not the implementer's, and present that review's findings beside the plan rather than folded into it.
+- ✅ Use the plan mode's assigned workers, and present an independent plan review beside the plan when that mode includes one.
 - ✅ Treat the five trip-wires as mechanical triggers, not as things to notice.
 - ✅ Stop only at the five listed places — where stopping means ending the turn, not only asking —
   and append every other call to the run record as it happens;
@@ -676,7 +676,7 @@ decision points this skill exists to create.
 - ❌ Carry the run's decisions in context alone, or build Step 9's comment by recalling them.
 - ❌ Treat a seam as a stopping point, or wait at one.
 - ❌ Pick which review skills run, or run one on the assumption another chains it.
-- ❌ Let the framing stage return a plan, a recommendation, or a direction instead of questions.
+- ❌ Let the research stage settle a choice reserved for the human design gate.
 - ❌ File an issue without checking for an existing one, unless issue mode says to.
 - ❌ Release the DB slot, or ask about releasing it, unprompted.
 - ❌ Poll CI in a foreground sleep loop.
@@ -686,7 +686,7 @@ decision points this skill exists to create.
 - [ ] Four modes confirmed across Step 0's two back-to-back `ask the user explicitly` interactions, with plan-mode cost stated when asked.
 - [ ] Kickoff comment posted, including issue-vs-base discrepancies.
 - [ ] Worktree created from a freshly fetched base; DB slot leased only when DB work begins; `go mod vendor` run when needed.
-- [ ] Plan built through the stages plan mode selected, every 3a question answered when 3a ran, all four sections present, seen by a model that is not the implementer's, and approved before implementation.
+- [ ] Planning difficulty and signal recorded; actual implementer and stage models and effort recorded; every 3a question answered when 3a ran, all four plan sections present, and the plan approved before implementation.
 - [ ] Trip-wires handled per their row's default and the flow mode; nothing silently absorbed, and
       every call appended to the run record when it happened.
 - [ ] No stop outside the five listed places, and no turn ended at a phase boundary or on a progress
@@ -696,7 +696,7 @@ decision points this skill exists to create.
       was under standing full delegation while the user was away, in which case it announced and
       continued.
 - [ ] Plan reconciled against the actual diff.
-- [ ] Local gates run, or their delegation to CI stated in the PR.
+- [ ] Test and lint gates validated in CI, with unstarted or skipped jobs treated as missing evidence; local exceptions and their reasons stated in the PR.
 - [ ] The comment pass run unconditionally at the end of Step 4. The two review skills each estimated
       and put to the user; the approved ones run with their
       answers passed through. Auto-application confined to machine-checkable fixes.

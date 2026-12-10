@@ -39,11 +39,10 @@ point:
 
 ## Test Strategy
 
-A fake is production code for the tests that depend on it: when it drifts from the port, every test
-built on it keeps passing while proving something the real store never does. Walking up from here
-reaches `internal/usecase/README.md`, whose Testing Strategy is about interactors — mock the
-boundary, never touch infrastructure — and says nothing about how a boundary's own fake is pinned.
-These are that missing baseline.
+A fake is production code for the tests that depend on it. If it drifts from the port, those
+tests can keep passing while relying on behavior the real store does not provide. These
+viewpoints specialize the [boundary test strategy](../../README.md#test-strategy) for this
+testkit's stores.
 
 - **Every port method against the interface contract** — `Append` (validation, idempotent re-append,
   conflict on a different `EventID`), `ReadAfter` (ascending order, exclusive `After`, per-stream

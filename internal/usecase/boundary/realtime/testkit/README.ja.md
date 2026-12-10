@@ -30,11 +30,9 @@ fake が要るのは、そうではなく「複数回の呼び出しをまたい
 
 ## テスト戦略
 
-fake は、それに依存するテストにとっての production code です。port からドリフトすると、その上に組まれた
-テストは、本物の store が決してしない振る舞いを証明しながら通り続けます。ここから上へ辿ると
-`internal/usecase/README.md` に行き着きますが、その Test戦略が扱うのは interactor — boundary を mock し、
-infrastructure には触れない — であり、boundary 自身の fake をどう固定するかは述べていません。以下がその
-欠けている基準線です。
+fake は、それに依存するテストにとっての production code です。port からずれると、実際の store が提供しない
+振る舞いに依存していても、テストは通り続けます。以下は [boundary のテスト戦略](../../README.md#test-strategy) を
+この testkit の store に具体化した観点です。
 
 - **port の全メソッドをインターフェース契約に対して** — `Append`（検証・冪等な再 append・別 `EventID` での
   conflict）、`ReadAfter`（昇順・`After` の排他・stream ごとの分離・切り詰め時の `HasMore`）、`Latest`、

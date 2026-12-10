@@ -165,7 +165,7 @@ HTML 自体は `docs/portal/guides/` には **コピーされない** ― リン
 | --- | --- |
 | `make gen-portal-docs` | manifest エントリの `src` → `dst` を全てコピー。ソース存在チェックと `dst` の出力ディレクトリ外参照チェックも行う。 |
 | `make gen-docs-json` | `manifest.yaml` 読み込み + `docs/` 走査で `docs/portal/docs.json` を書き出す。 |
-| `make gen-docs` | ガイドをコピーし、`docs.json` と静的目次を順に生成する。 |
+| `make gen-docs` | ガイドと `docs.json` を生成する。静的目次は `make gen-portal-build` で生成する。 |
 
 `*-ci` 系 (`make gen-portal-docs-ci`, `make gen-docs-json-ci`) は Docker ツールランナーを介さず Node スクリプトを直接実行する。CI 向け。
 
@@ -180,7 +180,7 @@ python3 -m http.server 8082 -d docs
 open http://localhost:8082/portal/
 ```
 
-`scripts/portal/gen-static-index.ts` が `docs.json` から静的目次を生成します。プレビューの更新には `make gen-portal-build` を実行します。`docs/portal/index.html` は Git の追跡対象外で、`deploy-docs.yaml` が Pages へのアップロード前に再生成します。
+`scripts/portal/gen-static-index.ts` が `docs.json` から静的目次を生成します。プレビューの更新には `make gen-portal-build` を実行します。公開時は `deploy-docs.yaml` が一時出力先に `db-schema/index.html`、ポータルの目次、旧 URL 用のガイドを生成します。`docs.json` はビルド中に目次の入力として使うだけで、公開しません。これらの出力は Git で追跡しません。
 
 ## 7. アンチパターン
 

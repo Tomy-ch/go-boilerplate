@@ -437,7 +437,7 @@ jobs:
           allow_issue_writing: false
           artifact_name: zap-dast-report
 
-      # ZAP writes no SARIF of its own, so the JSON report is mapped here. Every alert
+      # ZAP writes no SARIF of its own, so the JSON report is mapped here. Every retained alert
       # instance becomes one result, and all of them are anchored to the OpenAPI bundle:
       # a DAST finding is about the HTTP surface that file describes, and pointing at a
       # file that exists is what makes the alert navigable in code scanning. The request
@@ -477,7 +477,16 @@ jobs:
             def rid: .alertRef // .pluginid;
             def suppressed: . as $a | ($ignored | index($a | rid)) != null or ($ignored | index($a.pluginid)) != null;
 
-            [ (.site // [])[] | (.alerts // [])[] | select(suppressed | not) ] as $alerts
+            def runner_http_only:
+              "http://localhost:8080" as $origin
+              | (.uri? | strings | . == $origin or startswith($origin + "/")
+                 or startswith($origin + "?") or startswith($origin + "#")) // false;
+            def without_runner_http_only:
+              if ((.pluginid | tostring) == "10106") and ((.instances | arrays | length > 0) // false)
+              then .instances |= map(select(runner_http_only | not)) | select(.instances | length > 0)
+              else . end;
+
+            [ (.site // [])[] | (.alerts // [])[] | select(suppressed | not) | without_runner_http_only ] as $alerts
             | {
                 "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
                 version: "2.1.0",

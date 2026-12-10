@@ -71,7 +71,8 @@ git diff --name-only --diff-filter=U
 | --- | --- | --- |
 | Go / API 生成物 | `**/*.gen.go`、`**/*.sql.go`、`**/*_mock.go`、`openapi/openapi.gen.yaml` | 衝突した生成物を除き、所有する `make gen-api` または `make gen-query` で再生成 |
 | DML 連結物 | `database/gen/*.gen.sql` | 割り当て済み worktree で `make merge-dml-ci work-dir=.`、続いて `make sqlc-generate-ci`。衝突なしでも実行 |
-| 生成文書 | `docs/openapi/**`、`docs/godoc/**`、`docs/db-schema/**`、`docs/coverage/**`、`docs/portal/guides/**`、`docs/portal/docs.json` | 正本から再生成。release-push が同期するため feature PR には含めない |
+| 生成文書 | `docs/openapi/**` | OpenAPI HTML は release push のワークフローが再生成する。 |
+| Git 追跡外の生成文書 | Pages 成果物とローカルプレビュー | DB レポートとポータル出力は Pages が生成し、godoc とカバレッジ HTML はローカル生成のみ。いずれもマージ対象にしない。 |
 | Pin lockfile | `.github/actions-pin.toml`、`docker/images-pin.toml` | `make pin-actions-resolve` と `make pin-actions-apply`、または `make pin-images-resolve` と `make pin-images-apply` を再実行。手で行を統合しない |
 | バージョン派生 | `go.mod` の `go` directive、Dockerfile の `FROM`、文書中のバージョン | 先に `mise.toml` を解決し、`make sync-versions` |
 | Vendored dependency | `vendor/**` | `go mod vendor` で再構築 |

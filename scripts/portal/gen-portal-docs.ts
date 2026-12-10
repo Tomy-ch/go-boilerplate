@@ -2,7 +2,7 @@
 // docs/portal/manifest.yaml に登録された canonical ドキュメントを docs/portal/guides/ へ複製する。
 
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import yaml from "js-yaml";
 
 import {
@@ -16,6 +16,7 @@ import {
 
 const MANIFEST_PATH = "docs/portal/manifest.yaml";
 const OUTPUT_ROOT = "docs/portal/guides";
+const PUBLISHED_ROOT = join(process.env.PORTAL_DOCS_DIR ?? "docs", "portal", "guides");
 
 function main(): void {
   if (!existsSync(MANIFEST_PATH)) {
@@ -38,18 +39,19 @@ function main(): void {
   }
 
   console.log("🧹 Cleaning output directory...");
-  rmSync(OUTPUT_ROOT, { force: true, recursive: true });
-  mkdirSync(OUTPUT_ROOT, { recursive: true });
+  rmSync(PUBLISHED_ROOT, { force: true, recursive: true });
+  mkdirSync(PUBLISHED_ROOT, { recursive: true });
 
   console.log("🚀 Generating docs from manifest...");
 
   for (const entry of entries) {
-    mkdirSync(dirname(entry.dst), { recursive: true });
-    copyFileSync(entry.src, entry.dst);
-    console.log(`✔ [${entry.section}] ${entry.src} -> ${entry.dst}`);
+    const destination = join(PUBLISHED_ROOT, relative(OUTPUT_ROOT, entry.dst));
+    mkdirSync(dirname(destination), { recursive: true });
+    copyFileSync(entry.src, destination);
+    console.log(`✔ [${entry.section}] ${entry.src} -> ${destination}`);
   }
 
-  console.log(`✅ ${entries.length} 件を ${OUTPUT_ROOT} へ複製しました`);
+  console.log(`✅ ${entries.length} 件を ${PUBLISHED_ROOT} へ複製しました`);
 }
 
 try {

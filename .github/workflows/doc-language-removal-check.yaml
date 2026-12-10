@@ -209,7 +209,8 @@ jobs:
             echo "${LEFTOVER}"
             exit 1
           fi
-          for kept in .claude/skills/canonicalize-doc docs/portal/guides/ja; do
+          PORTAL_DOCS_DIR="$RUNNER_TEMP/lang-fold-preview" make gen-portal-docs-ci
+          for kept in .claude/skills/canonicalize-doc "$RUNNER_TEMP/lang-fold-preview/portal/guides/ja"; do
             if [ ! -e "${kept}" ]; then
               echo "::error::${kept} が消えました。両方を残す選択では対訳を運ぶ仕組みも残ります"
               exit 1

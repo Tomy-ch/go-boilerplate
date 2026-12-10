@@ -2,6 +2,7 @@
 
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 
 import type { DocsJson } from "./docs-json";
 import { renderStaticIndex } from "./static-index";
@@ -22,9 +23,10 @@ function repository(): string {
 }
 
 function main(): void {
-  const docs = JSON.parse(readFileSync("docs/portal/docs.json", "utf8")) as DocsJson;
+  const portal = join(process.env.PORTAL_DOCS_DIR ?? "docs", "portal");
+  const docs = JSON.parse(readFileSync(join(portal, "docs.json"), "utf8")) as DocsJson;
   const revision = process.env.GITHUB_SHA || git("rev-parse", "HEAD");
-  writeFileSync("docs/portal/index.html", renderStaticIndex(docs, repository(), revision));
+  writeFileSync(join(portal, "index.html"), renderStaticIndex(docs, repository(), revision));
 }
 
 main();

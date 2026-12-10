@@ -6,22 +6,73 @@ on:
       - production
     paths:
       - "docs/**"
+      - "database/migrations/**"
+      - "docker/database/sql/004-init-extensions-test-db.sql"
+      - "docker/images-pin.toml"
+      - "docker/schemacrawler/**"
+      - "env/.env.ci"
+      - "go.mod"
+      - "go.sum"
+      - ".github/actions/setup-postgres/**"
+      - ".github/egress.toml"
+      - ".makefiles/database/gen.mk"
+      - ".makefiles/database/migrate.mk"
       - "scripts/portal/**"
+      - "**/README*.md"
       - ".makefiles/docs/gen.mk"
       - ".github/workflows/deploy-docs.yaml"
+  pull_request:
+    paths:
+      - "database/migrations/**"
+      - "docker/database/sql/004-init-extensions-test-db.sql"
+      - "docker/schemacrawler/**"
+      - "docker/images-pin.toml"
+      - ".github/actions/setup-postgres/**"
+      - ".github/egress.toml"
+      - ".github/workflows/deploy-docs.yaml"
+      - ".makefiles/database/gen.mk"
+      - ".makefiles/database/migrate.mk"
+      - ".makefiles/docs/gen.mk"
+      - "scripts/portal/**"
+      - "docs/portal/manifest.yaml"
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: "pages"
+  group: ${{ github.event_name == 'push' && 'pages' || format('pages-preview-{0}', github.ref) }}
   cancel-in-progress: false
 
 jobs:
   build:
 
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
+
+    env:
+      ENV: ci
+      DB: test
+      DB_HOST: 127.0.0.1
+      DB_USER: postgres
+      DB_PASSWORD: postgres-password
+
+    services:
+      database:
+        image: postgres:18.4-trixie@sha256:a02db8cac496f15b094798a38254f14d6e00741f709360e5e00bb6668ea31636
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres-password
+          POSTGRES_DB: test
+          TZ: Asia/Tokyo
+          PGTZ: Asia/Tokyo
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
 
     steps:
       - name: Harden the runner
@@ -33,6 +84,7 @@ jobs:
           enable-sudo: false
           allowed-ips: |
             127.0.0.100
+            172.18.0.0/16
           allowed-domains: |
             api.github.com
             github.com
@@ -67,6 +119,19 @@ jobs:
             api.npmjs.org
             api.osv.dev
             npm.jsr.io
+            docker.io
+            index.docker.io
+            registry-1.docker.io
+            auth.docker.io
+            *.docker.io
+            production.cloudflare.docker.com
+            production.cloudfront.docker.com
+            mirror.gcr.io
+            ghcr.io
+            pkg-containers.githubusercontent.com
+            dl-cdn.alpinelinux.org
+            deb.debian.org
+            security.debian.org
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -82,16 +147,68 @@ jobs:
       # The versions are pinned in mise.toml (SSOT) — never duplicated here. Same pair the
       # node_tool_runner image installs, so CI and the container run the same toolchain.
 
-      - name: Generate the portal index
-        run: make gen-portal-build-ci
+      - name: Setup Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Initialize schema documentation database
+        uses: ./.github/actions/setup-postgres
+        with:
+          container_id: ${{ job.services.database.id }}
+          db: ${{ env.DB }}
+          user: ${{ env.DB_USER }}
+          password: ${{ env.DB_PASSWORD }}
+          init_sql: docker/database/sql/004-init-extensions-test-db.sql
+
+      - name: Apply migrations
+        run: |
+          make materialize-env
+          make db-migrate-ci-up
+
+      - name: Stage documentation and generate the database report
+        env:
+          SCHEMA_DOCS_NETWORK: ${{ job.services.database.network }}
+        run: |
+          set -euo pipefail
+          portal_docs_dir="$RUNNER_TEMP/pages-docs"
+          mkdir -p "$portal_docs_dir"
+          tar -C docs --exclude='./coverage' --exclude='./godoc' --exclude='./db-schema' \
+            --exclude='./portal/guides' --exclude='./portal/docs.json' -cf - . |
+            tar -C "$portal_docs_dir" -xf -
+          SCHEMA_DOCS_DIR="$portal_docs_dir/db-schema" make gen-db-schema-pages-ci
+          printf 'PORTAL_DOCS_DIR=%s\n' "$portal_docs_dir" >> "$GITHUB_ENV"
+
+      - name: Generate the portal index and legacy guide URLs
+        run: |
+          make gen-portal-build-ci gen-portal-docs-ci
+          rm "$PORTAL_DOCS_DIR/portal/docs.json"
+
+      - name: Verify published documentation
+        run: |
+          node --input-type=module <<'JS'
+          import assert from "node:assert/strict";
+          import { existsSync, readFileSync } from "node:fs";
+          import { join } from "node:path";
+          const root = process.env.PORTAL_DOCS_DIR;
+          const html = (path) => readFileSync(join(root, path), "utf8");
+          assert.match(html("db-schema/index.html"), /<svg\b/i, "SchemaCrawler report has no ER diagram");
+          assert.ok(html("portal/index.html").includes("../db-schema/index.html"), "Portal does not link the DB report");
+          assert.ok(existsSync(join(root, "portal/guides")), "Legacy guide URLs are missing");
+          for (const path of ["godoc", "coverage", "portal/docs.json"]) {
+            assert.ok(!existsSync(join(root, path)), `Unexpected publication: ${path}`);
+          }
+          JS
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5
         with:
-          path: docs
+          path: ${{ env.PORTAL_DOCS_DIR }}
 
   deploy:
     needs: build
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # Only this job talks to the Pages deployment API: `pages: write` creates the

@@ -2,7 +2,7 @@
 
 # Portal Manifest Sync
 
-このスキルは `docs/portal/manifest.yaml` をディスク上の実体（`README.md` / `README.ja.md`）と照合します。manifest は `scripts/portal/gen-portal-docs.ts` の入力で、各 `src` を `docs/portal/guides/` 配下の `dst` にコピーします。
+このスキルは `docs/portal/manifest.yaml` をディスク上の実体（`README.md` / `README.ja.md`）と照合します。manifest は `scripts/portal/gen-portal-docs.ts` の入力で、各 `src` を ポータルの配布用出力先 配下の `dst` にコピーします。
 
 ## 重要な前提
 
@@ -170,14 +170,14 @@ manifest のパス → グループ対応は **実行時に既存 manifest か�
 
 観測される規約:
 
-- 英語: `docs/portal/guides/<flat-hyphenated-name>.md`
-- 日本語: `docs/portal/guides/ja/<flat-hyphenated-name>.ja.md`
+- 英語: `docs/portal/guides/<flat-hyphenated-name>.md` <!-- skill-lint-ignore -->
+- 日本語: `docs/portal/guides/ja/<flat-hyphenated-name>.ja.md` <!-- skill-lint-ignore -->
 
 `<flat-hyphenated-name>` は src パスからレイヤー接頭辞を落とし `/` を `-` に置換したもの。既存 manifest の例:
 
-- `internal/controller/handler/README.md` → `docs/portal/guides/controller-handler.md`
+- `internal/controller/handler/README.md` → `docs/portal/guides/controller-handler.md`（生成時の出力例） <!-- skill-lint-ignore -->
 - `internal/controller/handler/debug/README.md` → `docs/portal/guides/controller-handler-debug.md`（仮に追加するなら） <!-- skill-lint-ignore -->
-- `internal/controller/README.md` → `docs/portal/guides/controller.md`
+- `internal/controller/README.md` → `docs/portal/guides/controller.md`（生成時の出力例） <!-- skill-lint-ignore -->
 
 bespoke 命名（例: `database/dml/README.md` → `sqlc-query-guide.md`）もあるため、機械的置換せずグループ実態に倣う。
 
@@ -325,7 +325,7 @@ git diff docs/portal/manifest.yaml
 保護対象（触らない）:
 
 - `docs/portal/guides/**`（生成物）
-- `docs/portal/docs.json`（`make gen-docs-json` の生成物）
+- `make gen-docs-json` で生成される一時索引
 - ソースの README そのもの
 - manifest 以外のすべて
 
@@ -353,7 +353,7 @@ git diff docs/portal/manifest.yaml
 
 - [ ] `AskUserQuestion` でスコープを確認した
 - [ ] manifest.yaml をパースして `src` 集合を抽出した
-- [ ] ディスク README 列挙から `docs/portal/guides/`, vendor, .git, .claude を除外した
+- [ ] ディスク README 列挙から ポータルの生成コピー, vendor, .git, .claude を除外した
 - [ ] Step 2 pair_drift プリフライトを提示した（または pair_drift 空でスキップ）
 - [ ] `readme-review` SKILL.md を再読込して現在の基準を取得した
 - [ ] Step 3 で各 uncurated に P1〜P7 / N1〜N4 + 閾値を適用し、1 行根拠付きで分類した
