@@ -85,8 +85,14 @@ jurisdictional destination.
 
 ## 3. Audit read-only in three passes
 
+Read [model routing](../impl-issue/references/model-routing.md) before dispatching
+auditors. Comment auditors use the newest available Sol-family model at low effort at
+every difficulty. Resolve the actual model and effort on the current surface and
+record them in the audit result; if effort cannot be set, record `unknown` rather
+than claiming low effort. A caller may pass a resolved `auditor_profile`.
+
 When the runtime supports parallel inspection, spawn one `comment-reviewer` per independent package
-group using Codex's delegation surface (`agentType: "comment-reviewer"`) and run them concurrently;
+group using Codex's delegation surface (`agentType: "comment-reviewer"`) with that profile and run them concurrently;
 otherwise audit them sequentially inline. Each auditor must:
 
 - Be strictly read-only: surface evidence, verdicts, and landing forms only; never ask the user or write.
