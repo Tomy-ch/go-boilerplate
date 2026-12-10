@@ -45,6 +45,14 @@ authoritative unless this file states a Codex-specific execution detail.
   or branch.
 - Treat an explicitly assigned worktree as trusted task workspace even when its path differs from
   the primary checkout. Do not stop merely because of that path difference.
+- When relying on an existing command allow rule, pass the target directory as the execution tool's
+  `workdir` and invoke the command directly in the argument order matched by the rule. Do not add
+  leading environment assignments, `env`, shell wrappers, or options before a matched subcommand
+  when they would change the matched prefix. Keep any arguments required by the task.
+- If a command that should be covered fails with a sandbox permission error, compare the actual
+  invocation with the applicable rule and check which rules the session loaded before changing
+  worktree locations or widening permissions. Retry a matching invocation only if it preserves the
+  intended operation and the failed attempt did not partially apply the change.
 - Continue until acceptance criteria and validation succeed. Routine implementation steps are not
   synchronization points. Ask only for a material, non-derivable design/security decision, a
   repository-boundary crossing, sensitive-data access, a new dependency, unusually costly work,
