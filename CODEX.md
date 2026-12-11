@@ -79,6 +79,16 @@ authoritative unless this file states a Codex-specific execution detail.
   authorization or a governing repository policy. Do not modify another agent's worktree or branch
   unless the task explicitly requires it.
 
+## Separate Codex tasks
+
+- When coordinating workers in separate Codex TUI tasks, have each worker report progress,
+  blockers, and results in its own task. The coordinator uses the read-only `wait_threads` and
+  `read_thread` tools to collect those reports instead of asking workers to send updates back.
+- Use `send_message_to_thread` only when a worker needs a decision, an approval outcome, or new
+  instructions to continue. Combine pending directions for the same worker into one message.
+  This reduces inter-task approval prompts without skipping any required human decision or tool
+  approval.
+
 <!-- boilerplate-only:begin -->
 ## CI-first validation
 
