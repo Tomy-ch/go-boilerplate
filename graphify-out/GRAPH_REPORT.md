@@ -1,334 +1,333 @@
-# Graph Report - go-boilerplate  (2026-09-11)
+# Graph Report - go-boilerplate  (2026-12-11)
 
 ## Corpus Check
-- 2330 files · ~1,525,479 words
+- 2631 files · ~1,531,310 words
 - Verdict: corpus is large enough that graph structure adds value.
+- Unclassified: 126 file(s) not represented in the graph (top: .mk 54, .toml 35, (none) 19)
 
 ## Summary
-- 20117 nodes · 45204 edges · 1289 communities (912 shown, 124 thin omitted)
-- Extraction: 91% EXTRACTED · 9% INFERRED · 0% AMBIGUOUS · INFERRED: 3892 edges (avg confidence: 0.85)
+- 29573 nodes · 104689 edges · 1745 communities (1433 shown, 312 thin omitted)
+- Extraction: 93% EXTRACTED · 7% INFERRED · 0% AMBIGUOUS · INFERRED: 6863 edges (avg confidence: 0.85)
 - Token cost: 0 input · 0 output
 
 ## Graph Freshness
-- Built from commit: `2acf4621`
+- Built from commit: `0538c529`
 - Run `git rev-parse HEAD` and compare to check if the graph is stale.
 - Run `graphify update .` after code changes (no API cost).
 
 ## Community Hubs (Navigation)
 - NewNoopTracerFactory
-- Inquiry
-- allow
-- time.Location
-- testing.T
+- with
+- with
+- parseloc_test.go
+- model_test.go
 - New
 - actions-shellcheck/main_test.go
 - NewMockUsecaseLayerTracer
-- moduleRoot
-- cart_domain_test.go
-- stream/registry_test.go
+- env_consistency_test.go
+- with
+- testRegistry
 - fx_populate_guard_test.go
-- NewTestDB
+- responses
 - newTestCartItem
-- pin-actions/main_test.go
+- pin-actions/main.go
 - pin-images/main_test.go
-- NewTestFromSalt
+- NewPurchaseDetail
 - Loader
 - rules.md
 - Registry
 - repo-setup/main_test.go
-- StreamTicketStore
-- v1_products_detail_handler_test.go
-- Usecase
+- with
+- Value
+- responses
 - repo-setup/main.go
-- portal/docs-json.ts
+- docs-json.ts
 - egress/main_test.go
-- release/main_test.go
+- release/main.go
 - tool-cooldown/main_test.go
-- deny
-- merge_dml_test.go
-- one-to-one.gate.test.ts
+- responses
+- RunMerge
+- vitest
 - To
 - time.Duration
-- sync.Mutex
+- post
 - graphify-export/main.go
-- net/http.ResponseWriter
+- pin-actions/main_test.go
 - openapi/README.md
-- .stop
+- with
 - time.Time
 - Authn
-- devDependencies
-- NewTestLogFieldBuilder
-- newCookieRewriteWriter
+- package.json
+- NewOperatingSystemConfig
+- cookie_writer_test.go
 - campaign_domain_test.go
 - jwks_test.go
 - adr/README.md
 - pin-images/main.go
-- testing.TB
-- NewTestClient
-- NewObservabilityConfig
-- New
+- responses
+- with
+- NewTestFromSalt
 - 新機能・改善
-- MethodPost
-- commonDeps
-- sync-versions/main.go
-- net/http.Request
+- isRetrySafe
+- go.uber.org/fx.Option
+- sync-versions/main_test.go
+- NewTextMapPropagator
 - httpstack
 - infrastructure/README.md
-- Fake
-- load-band/main_test.go
-- db-seed
-- Engine
-- sanitized-document.ts
-- newTestAllocator
-- module/realtime_test.go
+- post
+- load-band/main.go
+- migrations
+- WorkerConfig
+- with
+- with
+- with
 - NewRequest
-- extension.go
-- New
+- field_builder_test.go
+- with
 - Usecase Boundary Catalog
 - Repository Implementation Guide
-- cn
-- input-group.tsx
-- v1_products_low_stock_handler_test.go
-- extractFromCarrier
+- with
+- put
+- responses
+- inputs
 - closed-loop/index.ts
-- ProductView
+- Cursor
 - go-cooldown/main_test.go
-- New
-- remove-licensed-scanners/index.ts
-- PrometheusRecorder
+- with
+- remove-doc-language/index.ts
+- http_red_metrics_di_test.go
 - sqlc.yaml Options Affecting Go Code Generation (sqlc / PostgreSQL — pinned version in `mise.toml`)
 - Go Boilerplate OpenAPI Specification
-- NewMeta
-- OperatingSystemConfig
-- RunFix
-- markers.ts
+- plainError
+- with
+- with
+- remove-boilerplate-identity/index.ts
 - route_spec_parity_test.go
-- TracerFactory
-- DBTX
-- RuneCount
+- with
+- context.Context
+- with
 - verify-sample-removal/index.ts
 - checks.ts
 - Decimal
-- context.Context
-- server hook
-- RelayUsecase
-- send/index.ts
+- New
+- integration/README.md
+- Publisher
+- properties
 - remove-sample-api/index.ts
 - DDD Pattern Ledger
-- score.ts
-- genctxkey/generator.go
+- properties
+- with
 - breaker
-- run
-- NewMockClock
+- .Start
+- with
 - Job Controller Layer (`internal/controller/job`) Guide
 - premise-lint/rules.ts
-- InstanceID
-- newWorkerUnderTest
-- Outbox Subsystem Design Reference
-- workflow.ts
-- NewRole
+- with
+- with
+- with
+- ref_node_path
+- with
 - internal/observability
 - DI Layer (`internal/di`)
-- MakeAvailableAuthn
+- with
 - outbox_system_cqrs_test.go
 - Sequence
 - doc-ref-lint/index.ts
-- StreamTicket
+- with
 - unit_test_mapping_completeness_test.go
-- ConsumerQueueConfig
-- .attempt
-- NewAuthenticator
-- weekly/index.ts
+- with
+- .doWithRetry
+- fields
+- send/index.ts
 - outbox_payload_parity_test.go
-- dependencies
-- NewLimit
-- query_metric.go
-- NewApplicationConfig
-- Cart
+- rules
+- with
+- TraceContext
+- register
+- Is
 - Codex CLI Operational Safeguards
 - Query Service Implementation Guide
-- NewProductSnapshot
-- compilerOptions
-- newPurchaseWithStatus
-- skill-lint/rules.test.ts
+- with
+- with
+- with
+- skill-lint/rules.ts
 - Downstream
-- go.uber.org/fx.Option
+- settings
 - Distributed Ready Architecture (v3 requirements)
-- graphify-check/main_test.go
+- go_pkg_strings
 - verify-setup/index.ts
 - GitHub Actions Workflows
 - request_unknown_field_rejection_test.go
-- graphify-pending/main_test.go
+- graphify-pending/main.go
 - .claude/skills/full-verify/scripts/run.sh
 - .codex/skills/full-verify/scripts/run.sh
 - ADR-0101: A single runtime image with command override (no purpose-specific images)
-- devDependencies
-- portal-app.tsx
-- OutboxConfig
-- Client
+- responses
+- responses
+- responses
+- core/auth_test.go
 - base-branch/main_test.go
-- WithStreamGrant
+- responses
 - Pool
-- decimal_test.go
+- responses
 - skill-lint/index.ts
-- Test_server_GetStream
-- remove-doc-language/index.ts
-- newEngine
+- StreamRequest
+- with
+- with
 - classify
-- Purchase
+- Wrap
 - fence.ts
 - Repo Ops Runbook
-- newFanoutFixture
+- .Infra
 - Architecture Rules
 - resolve_test.go
 - users
-- Deps
-- sqs_test.go
+- go_pkg_context
+- delete
 - tool-cooldown/main.go
-- integration/README.md
-- newRevocationServer
+- with
+- net/http.Request
 - usecase/tools/README.md
-- user_domain_test.go
+- with
 - mermaid-lint/index.ts
-- Storage
-- newTestUsecase
-- cookieAttrs
-- docs-viewer
+- properties
+- node
+- cookie_parser_test.go
+- properties
 - ADR-0093: Multi-layer security scanning, splitting reporting from gating, on hardened runners
 - Architecture Decision Records
 - CLI core
 - plan.ts
-- sseClient
-- NewEchoTestClient
-- Lifecycle Registrar and Supervised Runner
-- jwksResolver
-- pubSubSmoke
-- New
+- sse_client_test.go
+- responses
+- job DI Module
+- overrides
+- go
 - New Spec Integrator
 - Registry
 - Repo Ops Runbook
-- Job
-- ApplicationConfig
+- steps
+- env
 - 新機能・改善
 - Execution Steps
-- pnpm-cooldown/main_test.go
-- NewPgxAdmin
+- pnpm-cooldown/main.go
+- admin_test.go
 - Execution Steps
 - Tutorial: Build the User Feature From Zero
-- clockModule
-- realtime-reset/main.go
+- post
+- with
 - RDB Infrastructure Guide (`internal/infrastructure/rdb`)
 - EchoTestClient
-- newSubscription
+- with
 - logging
-- v1_coupons_handler_test.go
-- net/http.Client
-- purchase_summary_usecase_test.go
+- get
+- outdated.go
+- with
 - compilerOptions
 - DDD Audit
-- Usecase
-- ask
+- properties
+- hooks
 - Package Details
-- NewStepClock
-- Middleware
-- New
+- responses
+- responses
+- responses
 - Scaffold Endpoint
-- campaign_repository_test.go
-- run
-- TestNewMetricsServer
-- required-checks.ts
-- file-utils.ts
-- LevelError
+- responses
+- realtime-smoke/main.go
+- responses
+- responses
+- with
+- registerCommands
 - Submit PR
-- cutoff.ts
+- properties
 - Broker-Agnostic Worker Scaffold
 - rdb/testkit/README.md
-- HTTPServerHooksIn
-- NewQueueStatsProvider
-- Comment Sweep
-- NewRegistry
-- fetcher
+- properties
+- properties
+- with
+- properties
+- go-boilerplate/internal/controller/stream/gen.ControlEvent
 - Impl Issue
-- sync-versions/main_test.go
-- ImageGCUsecase
+- get
+- get
 - metricNamesOf
 - Scaffold Lifecycle
 - Commit
-- LayerTracer
+- RequireAuthn
 - ADR-0014 oapi-codegen Strict Server
-- github.com/spf13/cobra.Command
-- NewRateDiscount
+- get
+- get
 - Sync README
-- user_purge_job.go
+- get
 - UUID
-- Status
-- authenticatorParams
-- stream/connection_test.go
-- buildinfo_test.go
+- get
+- get
+- testConn
+- get
 - go.opentelemetry.io/otel/metric.Meter
 - ADR-0034: Reserve CommandService for multi-aggregate writes that require single-transaction atomicity
-- events.ts
-- report.ts
+- with
+- inquiryId
 - scan.ts
-- cart_repository_test.go
+- with
 - Canonicalize Doc
 - GitHub Pages
 - Variables by Subsystem
 - 新機能・改善
 - 設定値一覧と意味
-- newDDB
-- Config
-- lookupErrorMetaByAppError
-- purchase_summary_usecase.go
-- SecurityConfig
-- Usecase
-- NewDatabaseConfig
-- registerOrExisting
-- logger_test.go
-- IdempotencyMetrics
-- observability/test_kit_test.go
+- dynamodb_test.go
+- settings
+- responses
+- responses
+- config_testing_setter_test.go
+- get
+- get
+- query_tracer_test.go
+- get
+- with
+- go.opentelemetry.io/otel/sdk/trace.ReadOnlySpan
 - CommandService Implementation Guide
 - Infrastructure Layer (`internal/infrastructure`) Guide
 - OpenAPI Guide (`openapi/`)
 - Shared Utility Packages
-- candidates.ts
-- cover-gate/main_test.go
-- replace-codeowners/index.ts
+- expiresAt
+- properties
+- responses
 - Scan Issue Report
-- RequireProvidesOne
+- Settle Comments
 - Scaffold Controller
 - driver
 - Make Command List
 - Impl Issue
-- Subdirectory List
+- steps
 - New Issue
-- ADR-0031: Ship master data via migration; keep transactional seed out of production
+- properties
 - genctxkey
-- run
-- Domain Spec Format
+- properties
+- properties
 - Scaffold Domain
 - graph-affected.ts
-- fakeAPIError
-- Parse
-- newMockPool
+- properties
+- properties
+- properties
 - ADR-0043: Subsystem-scoped envPrefix typed config loaders
 - Agents Documentation
-- run
+- lint.go
 - Test Review
 - docker
-- discoveryResolver
-- help.ts
+- get
+- make-help/index.ts
 - ADR-0032: Adopt lightweight CQRS — Repository for writes, QueryService for reads
 - pgerror Package
 - Package Details
-- newJSONStacktraceLogger
+- patterns
 - go-boilerplate
-- toggle-group-native.tsx
-- usecase
+- Settle Comments
+- with
 - Scaffold Integration Test
-- EndpointConfig
+- NewApplicationConfig
 - Scaffold Usecase
-- report.go
+- report_test.go
 - Reusable OpenAPI Schemas
 - Full Verify
 - Impl Review
@@ -337,43 +336,43 @@
 - Verify-Spec Rules
 - Docker Base Image Pin Refresh
 - db-slot.go
-- Usecase
+- with
 - Execution Steps
 - Scaffold Controller
 - Docker Base Image Pin Refresh
-- createInquiry
+- ReferenceAmount.yaml
 - Go Version Upgrade
 - Targeted Dependency Vulnerability Upgrade
 - Full Verify
-- QueryService DML
-- docs-viewer/package.json
-- mount-portal.tsx
-- loader_test.go
+- properties
+- get
+- get
+- interval
 - Job Controller Layer
 - Readme Review
 - Execution Steps
 - Development Workflow
-- Documentation
-- Roadmap
+- updates
+- Outbox Subsystem Design Reference
 - errorhandler
 - New Issue
 - Scaffold Domain
 - Documentation Drift Review
 - doc-router.sh
 - Single-Transaction At-Most-Once Idempotency
-- API
-- observability/realtime_metrics_test.go
-- handler
+- run
+- newTestRealtimeMetrics
+- forcejson_test.go
 - Scaffold Infra DB
 - oapi
-- Is
-- Scaffold Integration Test
+- mockNetError
+- Scaffold Test
 - Scaffold Usecase
-- state
-- like.go
+- module/job.go
+- like_test.go
 - Controller Layer Guide (`internal/controller`)
-- ADR-0030: Use sequential 6-digit migration IDs with CI-enforced gap and pair checks
-- coupon_domain_test.go
+- prefectureId
+- testing.T
 - Tool Map
 - semver.ts
 - version.ts
@@ -381,37 +380,37 @@
 - Execution Steps
 - Path-scoped Security Exceptions
 - database/dml
-- newInput
+- properties
 - ADR-0036: Serialize contended writes with ordered pessimistic row locks taken before the guarded condition
-- newTestMessage
+- get
 - Alternatives Considered
-- ADR-NNNN: imperative decision title
+- template.md
 - fake_test.go
-- newJob
-- go.opentelemetry.io/otel/sdk/metric/metricdata.ResourceMetrics
+- get
+- get
 - Testing Conventions
-- Wrap
-- Resolve
+- Product
+- selection_test.go
 - Database Driver
-- actions-cutoff-lint/index.ts
-- MustParse
+- rules
+- steps
 - Scaffold Endpoint
-- Scaffold Test
+- with
 - StatsCollector
-- pin-consistency.ts
+- actions-mise-pin-lint/index.ts
 - Glossary
 - send.sh
 - ADR-0026 SQL-first Data Access
-- document-content.tsx
-- portal-sidebar.tsx
+- with
+- maxAmount
 - Alternatives Considered
 - sseWriter
-- migrate_test.go
-- Job Subsystem Design Reference
-- circuit
+- Migrator
+- Observability Subsystem Design Reference
+- with
 - JWT Authenticator
 - Design Policy
-- Script Categories
+- with
 - Glossary
 - Purchase Detail Response
 - Impl Review
@@ -423,40 +422,40 @@
 - net/http.Header
 - Arch Check
 - 2. State transitions
-- Comment Sweep — auditor instructions
-- Engine
-- newContext
-- newRevoker
+- realtime_isolation_test.go
+- rules
+- settings
+- retryAfterMs
 - Repo Truth
 - Context Map
-- Scaffold Test
-- Repository DML
-- Database Initialization SQL
+- maxAmount
+- QueryService DML
+- environment
 - Repo Truth
 - Paging Tool
-- Clock
+- LayerTracer
 - Supply-chain Triage
 - Supply-chain Triage
 - Feature Proposal
 - ADR-0025: Adopt an egress SSRF / dial-guard security posture for outbound HTTP
 - Pragmatic Onion Architecture
-- ddbSmoke
+- with
 - outdated_test.go
-- Purchase — Usecase Spec
-- Local Development Environment
+- with
+- with
 - Security
 - app error
-- auth Directory
+- affectedCartCount
 - Workflow
 - sqlc/README.md
 - system_cqrs
-- http_client_metrics_test.go
-- index-store.ts
+- productId
+- get
 - Back-Prop
 - Input Boundary Value Ownership
 - Portal Manifest Sync
 - Notify
-- GCUsecase
+- get
 - Post-Repository Clone Task List
 - Documentation Structure Rules
 - New Spec — Domain
@@ -466,17 +465,17 @@
 - ADR-0008: Align the agent environment around declared, checkable properties, and improve it in a closed loop
 - ADR-0010: Make the development window the unit the feedback loop observes
 - ADR-0015: Retain the bundled openapi.gen.yaml as a committed cross-repo contract artifact
-- ADR-0019: Repeat the parameter name for multi-value filters, and keep free-text input scalar
+- get
 - ADR-0024: Provide an outbound-HTTP resilience foundation (retry / circuit breaker / retry budget / dual timeout)
 - ADR-0035: Retry transactions on serialization conflict; require callers to be idempotent
 - ADR-0037: Use UUIDv7 (time-ordered) identifiers for all entity primary keys
 - ADR-0039: Cross-aggregate value objects live in a curated domain lexicon
 - ADR-0053: Measure broker-SDK isolation as coupling, not as linkage
-- Message
+- get
 - Unpaginated Product Category Master List
 - Cursor Pagination Metadata
 - Get User Detail
-- reportOutdated
+- with
 - Test Review
 - Verify Spec
 - DAST
@@ -484,25 +483,25 @@
 - Agent Environment Alignment
 - Resolve Merge
 - Security Posture
-- Logger
-- Agent Environment
+- .Named
+- with
 - Ready Handler (`internal/controller/handler/ready`)
-- Data Access Pattern
-- Observability Subsystem Design Reference
+- with
+- with
 - Authorization Infrastructure
-- REST Subsystem Design Reference
+- golines
 - OpenTelemetry Observability
 - Resolve Merge
 - error response
 - Idempotency-Key Processing
-- recordingQueryTracer
+- net/http/httptest.Server
 - Product Patch Request
 - Purchase Dispatch Group Response
 - Product Category Reference
 - Patch Product Detail
 - Get Purchases
 - Portal Manifest Sync
-- Comment Sweep
+- orderedAt
 - Manage Skill
 - Repository Operations Runbook
 - Sync README
@@ -539,9 +538,9 @@
 - OpenAPI Lint
 - New Spec — Usecase
 - Fresh Fx App Per Job Run
-- clean-dist.mjs
-- Label
-- Verify Spec
+- code
+- with
+- couponValidityDays
 - New Spec — Usecase
 - ADR-0006: Enforce structural safety with tooling and CI (depguard)
 - ADR-0011: Docs-as-canonical-source strategy (English canonical + ja mirror + portal)
@@ -551,8 +550,8 @@
 - JWT Bearer Authentication Scheme
 - Purchase Group Response
 - ADR-0017: Designate the domain layer as the sole authority for business-validity rules
-- ADR-0020: /metrics is an auth exception — outside OpenAPI validation, protected by a separate BasicAuth middleware
-- docker/tools/README.md
+- expiresAt
+- id
 - Human-by-Default Classification
 - Meta
 - Pkg Architecture Auditor
@@ -570,7 +569,7 @@
 - Repository Settings
 - Go Lint
 - Pin Actions Check
-- Portal Check
+- Setup Scripts Check
 - Scripts Check
 - Sync Versions Check
 - Supply-Chain Cooldown Window
@@ -578,37 +577,37 @@
 - hadolint Configuration
 - Centralized Markdown Exclusions
 - octocov Configuration
-- ADR-0021: Optional authentication is allowed, and a failed authentication still denies the request
+- displaySort
 - bootstrap-external-skills.sh
 - bootstrap-plugins.sh
 - handoff-to-codex.sh
-- ADR-0013: Author the spec in modular Redocly files, bundle, then generate
+- productId
 - load-codex-instructions.sh
 - handoff-to-claude.sh
 - init.sh
 - ADR-0011 Docs as Canonical Source
 - Two-Scale Quantity Model
 - Fixed Idempotency TTL
-- FromInt
+- PurchaseGroupResponse.yaml
 - Go Version Upgrade Procedure
 - Exported API Comment Contract
-- README.md
+- scripts/README.md
 - Versioning Policy
-- infrastructure/queue
-- hast-util-sanitize
-- zod
-- tailwindcss
-- @tailwindcss/vite
-- @testing-library/dom
-- @types/react
-- typescript
-- @vitejs/plugin-react
-- vitest-axe
-- SearchFieldClient
-- ToggleGroupNative
-- Print
-- ScrollFade
-- Shimmer
+- Direct Dependency Inventory
+- get
+- extractSteps
+- release/main_test.go
+- with
+- with
+- clamped
+- targetId
+- ErrorResponse.yaml
+- total
+- count
+- attributes
+- with
+- testkit/eventlog_test.go
+- CategoryCodesParam.yaml
 - ADR-0022: Adopt Echo as the HTTP framework
 - ADR-0023: Build the middleware chain as a priority-ordered, data-driven list
 - ADR-0028: Use merged DML and a dumped schema as sqlc's single input
@@ -638,7 +637,7 @@
 - Base Error Response
 - Product Image Input
 - Object Path Based Image Delivery
-- coupon_usecase_test.go
+- StatusCodesParam.yaml
 - Get Product Categories
 - Get Products Count
 - Version Endpoint
@@ -655,13 +654,50 @@
 - Sample Removal Check
 - OpenSSF Scorecard
 - SQL Lint
+- PurchaseStatusCodesParam.yaml
 - UUIDv7 Identifiers
 - Research
-- Dialog
+- PurchasesPostRequest.yaml
+- purchases
+- targetId
+- displaySort
+- get
+- get
+- get
+- delete
+- get
+- pnpm-cooldown/main_test.go
+- Settle Comments — auditor instructions
+- garage_init
+- services
 - HTTP Observability Middleware
 - Panic Recovery Middleware
 - Security Headers Middleware
 - URI Middleware
+- feature_request.yaml
+- image-scan.yaml
+- with
+- notify-failure
+- .octocov.yaml
+- CouponBulkIssuePostRequest.yaml
+- total
+- code
+- product_backlog_item.yaml
+- with
+- with
+- doc-references.yaml
+- with
+- rules
+- rules
+- fields
+- PurchaseGroupByParam.yaml
+- AddressCandidatesResponse.yaml
+- nextCursor
+- id
+- id
+- id
+- status
+- get
 - Usecase Testkit
 - Product ID Path Parameter
 - Product Publication Sort
@@ -674,55 +710,59 @@
 - Pagination Metadata
 - Prefecture Response
 - Purchase Subgroup Response
+- with
+- generate-db-check
 - go-boilerplate
+- sonarqube.yaml
+- dast
 - ADR-0062: Run claim, business function, and complete in a single transaction for at-most-once semantics
 - ADR-0065: Persist the response body as JSON to enable deterministic replay (accepted PII tradeoff)
 - ADR-0068: Each job launch constructs a fresh fx.App (one-shot lifecycle)
 - ADR-0069: Jobs deliberately have no broker, circuit breaker, drain, or health machinery
 - ADR-0070: Jobs are explicitly registered (no auto-discovery)
 - ADR-0074: Authenticate SSE streams with an opaque query ticket bound to subject, destination, scope, and expiry
-- keyedDispatcher
+- steps
 - ADR-0097: Use multi-model adversarial review with finder and verifier subagents
 - ADR-0111: Ship a balanced outbox relay; delegate hardening to operational evidence
-- Workflow
-- dbDriver
+- linters
+- golines
 - How To
 - Question
 - How To
 - Question
-- ADR-0058: An outbox row dies on a permanent error; transient failures retry with per-message backoff
+- pending
 - ADR-0073: Fan out realtime wakeups to serve instances with SNS to per-instance SQS queues
-- Channel
+- linters
 - ADR-0084: mise.toml is the single source of truth for mise-resolved versions; versions propagate downstream with a CI drift gate
-- Architecture
+- golines
 - Authentication Subsystem Design Reference
-- Worker Subsystem Design Reference
+- .lefthook.yaml
 - Go Doc-Comment Conventions (Condensed)
 - Business Glossary
 - ADR-0092: Generated-artifact drift gate + release-branch-centralized auto-generation bot
-- `Config` Package
+- quantity
 - Metrics Handler (`internal/controller/handler/metrics`)
 - Test Strategy
-- Test_service_SumItemsByUserID
+- nextCursor
 - lifecycle
 - Domain Layer (`internal/domain`) Guide
 - ADR-0114: Admit a write whose target rows are named only by a predicate to CommandService
-- ParseSearchTokens
-- useDockerStub
-- server Dockerfile
+- search_test.go
+- allOf
+- Tools Container
 - ADR-0000: Record architecture decisions as ADRs
 - ADR-0001: Adopt lock-in avoidance as a design principle
 - ADR-0002: Adopt pragmatic onion architecture
 - ADR-0003: Define boundaries with interfaces for loose coupling (DIP)
 - ADR-0004: Adopt a modular monolith (microservices are a non-goal)
 - ADR-0005: REST / Worker / Job are driving adapters, not a service-split axis
-- .GetStream
-- ADR-0018: OpenAPI is the wire contract, not the domain rule; request is subset of domain, domain is subset of response
+- hintRetryAfter
+- allOf
 - ADR-0026: SQL-first data access
 - ADR-0027: Generate type-safe SQL access with sqlc
 - ADR-0040: Adopt Uber Fx for dependency injection and lifecycle
 - ADR-0041: Contain fx behind a neutral DI abstraction (Registrar / Shutdowner)
-- EnsureRepoRootAndEnv
+- PurchaseSubGroupResponse.yaml
 - ADR-0044: Governance: default-in-code (immutable) vs required-in-file (variable)
 - ADR-0045: Config is immutable, loaded once at startup, fail-fast
 - ADR-0046: go:embed bundles config (.env) and migrations for a self-contained binary
@@ -739,40 +779,40 @@
 - ADR-0064: Fix idempotency key TTL at 24 hours with no per-route configuration
 - ADR-0066: Run idempotency key garbage collection as a separate one-shot CLI job
 - ADR-0088: Layered golangci configs, split by who runs them and how often
-- openapi-client-check/index.ts
+- fakeRunner
 - ADR-0078: Metrics travel two paths — OTLP push and Prometheus scrape
 - ADR-0079: Observability providers are lifecycle-independent (ProviderShutdowner)
-- ADR-0086: Operational scripts live in scripts/ as TypeScript or Go; shell scripting is not used
+- database
 - ADR-0091: CI boots the real fx graph against real Postgres (startup verification)
 - ADR-0096: Run infrastructure integration tests against a real DB with sentinel-error rollback
 - Cart — Usecase Spec
-- Orphan Cleanup Job Guide (`internal/controller/job/orphancleanup`)
-- attributeOf
+- env
+- env
 - ADR-0075: Config-driven observability gating
 - ADR-0076: Vendor-neutral OTLP-only export (delegate backend to the Collector)
-- ADR-0080: Fix the SDK default sampling; do not expose sampling as an env knob
-- ADR-0083: Use a containerized toolchain pinned by mise for reproducibility
-- ADR-0085: Make is the single tool entrypoint with .mk registration and self-documenting help
-- ADR-0087: Local dev environment is provided via Docker Compose with profile-separated services
+- sample-removal-check
+- unconfigured-notice
+- findMetric
+- ContextWithAllowPrivateNetwork
 - ADR-0090: Total coverage 90% is a CI hard gate, with an exception-governance path
 - Idempotency Subsystem Design Reference
 - Boilerplate-only Conventions
 - Troubleshooting
 - ADR-0094: Pin GitHub Actions by SHA with a supply-chain quarantine
-- Job CLI
+- usestdlibvars
 - ctxhelper
-- outbox
+- withdrawal-archive worker (sample)
 - Testing Strategy
-- New
+- commands
 - Dependency Vulnerability Upgrade
 - Arch Auditor — Controller
 - Arch Auditor — Infra
 - Arch Auditor — Pkg
 - Drift Detector — Business Glossary
-- Tools Container
+- commands
 - ADR-0102: Use a hardened-alpine runtime base; do NOT use distroless/scratch
 - ADR-0107: Publish static docs/ via GitHub Pages (released on production push)
-- RealtimeConfig
+- CategoryIdParam.yaml
 - Join
 - idempotency
 - Implementation notes
@@ -780,25 +820,25 @@
 - Arch Auditor — Domain
 - Arch Auditor — Usecase
 - Doc Reviewer
-- Spec Validator — Domain
+- StatusIdParam.yaml
 - Execution Steps
-- stream
+- body
 - errMetricExporter
-- ADR-0077: Use only official OpenTelemetry semantic conventions; do not invent custom semconv or put vendor keys in typed config
+- allOf
 - ADR-0081: Single-responsibility library selection policy
 - ADR-0082: Bridge / instrumentation libraries as bounded SRP exceptions
 - bindhandler_di_parity_test.go
 - Controller Layer Handler (`internal/controller/handler`) Guide
-- design/README.md
-- NewCredential
-- GCUsecase
-- ADR-0012: Define the API contract OpenAPI-first
+- Orphan Cleanup Job Guide (`internal/controller/job/orphancleanup`)
+- discountAmount
+- count
+- compose_slot_env_test.go
 - Implementation Notes
 - Drift Detector — DDD Ledger
 - Evidence collection — npm
 - Evidence collection — npm
 - Alternatives Considered
-- Design References
+- Data Access Pattern
 - ADR-0089: Local git hooks duplicate the CI contract (local == CI, glob-scoped, bypass-then-verify-once)
 - ADR-0098: Scaffold only domain and usecase from spec files; derive controller and infra from generated code
 - ADR-0103: Per-environment images (.env matrix x APP_ENV build-arg, fixed at build time)
@@ -806,10 +846,10 @@
 - ADR-0106: Deploy is a vendor-neutral skeleton (build/sign implemented; cloud CD is a stub; registry not fixed)
 - ADR-0108: Do not provide an in-application rate limiter
 - ADR-0109: Do not control scheduled-job concurrency in-app; delegate to the scheduler
-- Toggle
-- ADR-0014: Generate per tag/handler with oapi-codegen in strict-server mode
+- Spec Validator — Usecase
+- Context Map Audit
 - Do not leak HTTP into Usecase
-- newActiveUser
+- Local
 - ADR-0110: Do not provide a generic Cache abstraction
 - Testing strategy
 - metrics
@@ -820,10 +860,10 @@
 - Drift Detector — Controller
 - Drift Detector — Domain
 - Drift Detector — Infra
-- shutdown_test.go
-- IsCommittedStream
-- Type Design Reviewer
-- `.claude/` — Agent configuration for this repository
+- .Shutdown
+- ADR-0067: Keep idempotency orthogonal to optimistic locking and rate limiting
+- Spec Validator — Domain
+- version
 - Evidence collection — Docker images
 - Evidence collection — GitHub Actions
 - Evidence collection — PyPI
@@ -833,13 +873,14 @@
 - Evidence collection — PyPI
 - Sync AI Skills (Codex)
 - SystemQuery DML
-- Accordion
-- Card
-- InputGroup
+- inputs
+- env
+- env
 - fix-collation
 - DI (Dependency Injection) Mechanism (Controller Layer)
-- job DI Module
-- worker DI Module
+- products
+- steps
+- with
 - Aggregate Design
 - userrole (user_roles-based Authorizer)
 - buildinfo
@@ -851,12 +892,12 @@
 - .claude/skills/full-verify/prompts/verify-impl.md
 - Behavior on Launch
 - Evidence collection — Go modules
-- `.codex/` — Codex configuration for this repository
+- deploy-docs.yaml
 - .codex/skills/full-verify/prompts/verify-arch.md
 - .codex/skills/full-verify/prompts/verify-impl.md
 - Evidence collection — Go modules
-- Architectural Principles
-- pubsub.go
+- go-test.yaml
+- queuePolicy
 - Workflow List
 - dump-schema
 - job
@@ -867,10 +908,10 @@
 - Integration with OpenAPI
 - Test Kit (testkit)
 - Architecture Compliance Check
-- job hook
-- DI Module Groups
-- Server Extension Layer
-- worker hook
+- env
+- go-test
+- steps
+- opengrep.yaml
 - Usecase Spec Format
 - Where a rule goes
 - local (Simple Authentication for Local Development)
@@ -880,40 +921,40 @@
 - `.makefiles/database` group
 - Arch Verifier (full-verify worker)
 - Impl Verifier (full-verify worker)
-- Exchange Rate — Usecase Spec
+- steps
 - Upstream design phases (Mode A only) — Phases 1–4
-- Layer Responsibilities
+- env
 - ADR conventions that apply only upstream
 - Gates and generated artifacts
 - User Search — Usecase Spec
-- Importance
+- report
 - Observability
 - Sub-package List
 - Test Strategy
-- outbox relay hook
+- steps
 - outbound
 - security
 - testkit
 - Validation
-- button.tsx
+- env
 - worker
 - Boundary Concept
 - CQRS Policy
 - `.makefiles/go` group
 - patch
-- ADR-0016: Validate requests and enforce auth from the spec at runtime; do not validate responses
+- zizmor.yaml
 - DevSkim Scan
 - Usage
 - 0. Finding the authoritative source
 - Step 0 — Confirm Scope
 - Core (both modes) — Phases 5–7
-- naming_test.go
+- TestRun
 - Arguments that rest on there being no adopter yet
 - Setup
 - Verify-Spec Rules
 - 概要
 - Notes
-- Test Support
+- Idempotency (Idempotency-Key)
 - Architecture
 - testkit
 - bodylimit
@@ -937,7 +978,7 @@
 - httpheader
 - ptr
 - safecast
-- TestNewApplicationCore
+- schema
 - Bearer Scan
 - Step 2 — Secure the environment
 - Step 8 — PR, then runtime verification, then merge
@@ -955,129 +996,627 @@
 - requestid
 - security
 - uri
-- RunReplayWith
+- schema
 - Application Policy
 - Do / Don’t
 - Observability (Tracing)
-- Inquiry — Domain Spec
+- schema
 - fnmeta
 - stringkit
 - Deploy App
 - 000001_create_idempotency_keys.up.sql
-- 000002_create_outbox.up.sql
-- Product — Domain Spec
-- Purchase — Domain Spec
-- User — Domain Spec
+- outbox
+- schema
+- schema
+- Campaign — Usecase Spec
 - Dashboard — Usecase Spec
 - ProductRanking — Usecase Spec
-- assertClaimLockTimeoutRestored
-- Campaign — Usecase Spec
-- runJob
-- serveRun
+- IdempotencyKeyRequiredParam.yaml
+- schema
+- schema
+- schema
+- schema
+- job/job_test.go
+- schema
 - Closed Loop
-- skill-lint/rules.ts
-- compose_test.go
-- newComposeCmd
+- checkReferences
+- schema
+- schema
 - Prefecture — Domain Spec
-- ProductCategory — Domain Spec
-- ProductStatus — Domain Spec
+- schema
+- ProductStockPatchRequest.yaml
 - PurchaseStatus — Domain Spec
 - ADR-0112: Resolve every Node package with pnpm; do not use npm
 - Address — Usecase Spec
-- NewNoopSleeper
-- run
+- fatalRecorder
+- count
 - Health Check — Usecase Spec
-- Prefecture — Usecase Spec
-- Handler
-- ProductCategory — Usecase Spec
+- allOf
+- exchange-rate-stub.py
+- allOf
 - ProductStatus — Usecase Spec
 - PurchaseStatus — Usecase Spec
-- Message
-- redmetrics/status.go
-- withdrawal-archive worker (sample)
-- v1_users_me_coupons_handler_test.go
+- allOf
+- allOf
+- allOf
+- collisions
 - Drift Detector — Pkg
-- TestWorkerModule_GraphIsValid
+- api_server
 - Adversarial Reviewer
-- github.com/prometheus/client_golang/prometheus.Desc
-- Campaign — Domain Spec
+- with
+- domain_aggregate_isolation_test.go
 - redaction
 - Cart — Domain Spec
-- Coupon — Usecase Spec
-- TestStreamTicketRedaction_Integration
+- closed-loop-weekly.yaml
+- gen-go-artifacts-check.yaml
 - Coupon — Domain Spec
-- New
-- AssertJSONEqual
-- provideOutboundHTTPClient
-- queuePolicyDocument
-- realtime/testkit
+- steps
+- notify
+- osv-diff
+- .Build
+- outbox-relay-boot-check.yaml
 - 規約逸脱への対処（lean A の trade-off）
 - Test Perspectives Subagent
-- 4. Write side
-- markdown-document.test.ts
-- streampath
-- 10. Semantic quality bar (anti-patterns)
-- LoadRealtimeBase
-- 000020_add_outbox_delivery_channel_and_stream_sequences.up.sql
-- StreamID
-- Test_dockerfileExemptTagless
-- Inquiry — Usecase Spec
+- outbox-relay-boot-check
+- with
+- trivy-license
+- trufflehog.yaml
+- steps
+- steps
+- govulncheck
+- steps
+- go-test-scripts
+- AfterSequenceParam.yaml
+- MaxPriceParam.yaml
+- purchases
 - GitHub Pages Operations
-- Direct Dependency Inventory
-- secureCookieMiddleware
-- newNoopMeterBuilder
-- xerrors/errors_test.go
-- ContentLines
-- newServer
-- newServer
+- MaxQuantityParam.yaml
+- MinPriceParam.yaml
+- MinQuantityParam.yaml
+- SortParam.yaml
+- PurchaseCodeParam.yaml
+- KeywordParam.yaml
+- StreamDestinationParam.yaml
+- CampaignClaimsPostRequest.yaml
+- ProductImagePostRequest.yaml
+- CartCouponListResponse.yaml
+- CouponListResponse.yaml
+- ProductLowStockResponse.yaml
+- ProductAmountRankingResponse.yaml
+- ProductQuantityRankingResponse.yaml
+- PurchaseShippableResponse.yaml
+- UserRolesResponse.yaml
+- patch
+- context
+- CustomError
+- yamlblock_test.go
+- sql_editor
+- dynamodb_local
 - lexicon
-- runPruneReleaseNotes
-- Test_commandService_IssuePromotionalCoupons
-- infrastructure/realtime
-- classify
-- NewPgxTracer
-- Test_Collect
-- Realtime Consumer Engine Guide (`internal/controller/realtime`)
-- TestRequireProvidesOne
-- Architecture Decision Records (ADR)
-- 3. Read side: when is decomposition forbidden
-- Override
+- app-di-startup-check.yaml
+- services
+- auto-generate-docs.yaml
+- generate-docs
+- on
+- on
+- to
+- on
+- deploy
+- env
+- notify-failure
 - fakeNetError
 - timeoutError
-- .RoundTrip
-- streamTicket
-- recordingLifecycle
-- TestAppErrorsCompleteness
+- steps
+- on
+- fuzz
+- steps
 - `.makefiles/docker` group
 - `.makefiles/sql` group
-- clsx
+- generate-go-check
+- services
+- graphify-sync.yaml
+- steps
+- notify-failure
+- on
+- on
+- notify-failure
+- on
+- services
+- scorecard
+- env
+- sonarqube
+- on
+- steps
+- notify-failure
+- on
+- services
+- on
+- InquiryIdParam.yaml
+- CursorAfterParam.yaml
+- OrderedAfterParam.yaml
+- OrderedBeforeParam.yaml
+- IncludeUnpublishedParam.yaml
+- DisplayCurrencyParam.yaml
+- IncludeOtherUsersParam.yaml
+- PurchaseProductIdParam.yaml
+- images
+- HealthResponse.yaml
+- ProductImageResponse.yaml
+- misconfigurations
+- Execution Steps
+- Contributing
+- go_tool_runner
+- node_tool_runner
+- python_tool_runner
+- steps
+- bearer
+- notify-failure
+- checkov.yaml
+- steps
+- notify-failure
+- steps
+- notify-failure
+- notify-failure
+- build
+- build
+- steps
+- deploy
+- devskim.yaml
+- steps
+- notify-failure
+- notify-failure
+- steps
+- steps
+- steps
+- graphify-extract.yaml
+- graphify-extract
+- graphify-sync
+- notify-failure
+- notify-failure
+- steps
+- notify-failure
+- notify-failure
+- notify-failure
+- on
+- notify-failure
+- architest/realtime_metrics_test.go
+- Outbox Relay Engine Guide (`internal/controller/outbox`)
+- DiscontinuedParam.yaml
+- ActiveParam.yaml
+- publishedAt
+- stockWarningThreshold
+- application/json
+- Drift Detector — Usecase
+- campaign_claims
+- dynamodb_init
+- setup-postgres/action.yaml
+- open-pr
+- steps
+- permissions
+- codeql
+- permissions
+- on
+- notify-detection
+- on
+- eslint
+- env
+- notify-detection
+- steps
+- with
+- notify-detection
+- permissions
+- env
+- notify-detection
+- notify-detection
+- env
+- run
+- run
+- Worker Engine Guide (`internal/controller/worker`)
+- NewObservedHTTPClientMetrics
+- LastEventIdParam.yaml
+- StreamAfterParam.yaml
+- categoryId
+- description
+- statusId
+- categoryId
+- properties
+- statusId
+- InquiryMessageResponse.yaml
+- properties
+- properties
+- properties
+- properties
+- properties
+- properties
+- expandBraces
+- Review Verifier
+- .agents
+- er_diagram_generator
+- app-boot-check
+- bearer.yaml
+- code-ql.yaml
+- deploy-app.yaml
+- steps
+- env
+- env
+- devskim
+- permissions
+- eslint.yaml
+- strategy
+- env
+- env
+- env
+- steps
+- grype.yaml
+- grype
+- permissions
+- on
+- inputs
+- osv-scanner
+- include
+- scorecard.yaml
+- on
+- permissions
+- jobs
+- trivy-fs
+- vulnerability-check.yaml
+- rules
+- extra
+- forbid
+- extra
+- config
+- minPurchaseAmount
+- usableFrom
+- properties
+- publishedAt
+- stockWarningThreshold
+- minPurchaseAmount
+- suspendedAt
+- usableFrom
+- BadRequest400.yaml
+- ClientClosedRequest499.yaml
+- Conflict409.yaml
+- Forbidden403.yaml
+- Gone410.yaml
+- InternalServerError500.yaml
+- MethodNotAllowed405.yaml
+- NotFound404.yaml
+- NotImplemented501.yaml
+- PayloadTooLarge413.yaml
+- ServiceUnavailable503.yaml
+- TooManyRequests429.yaml
+- Unauthorized401.yaml
+- UnprocessableEntity422.yaml
+- UnsupportedMediaType415.yaml
+- discontinuedAt
+- publishedAt
+- stockWarningThreshold
+- appliedCoupon
+- canceledAt
+- paidAt
+- appliedCoupon
+- building
+- email
+- skills
+- interface
+- interface
+- interface
+- interface
+- interface
+- interface
+- interface
+- interface
+- interface
+- interface
+- interface
+- interface
+- interface
+- interface
+- interface
+- interface
+- interface
+- interface
+- interface
+- carts
+- elasticmq
+- codeql-config.yml
+- steps
+- permissions
+- permissions
+- env
+- details
+- detected
+- failed-job
+- database
+- env
+- on
+- configure_only_the_controller_layer
+- configure_only_the_infrastructure_layer
+- configure_only_the_usecase_layer
+- independent_pkg
+- maintain_realtime_feature_neutrality
+- independent_cli
+- independent_pkg
+- maintain_realtime_feature_neutrality
+- maintain_realtime_feature_neutrality
+- cookie
+- Withdrawn
+- CampaignsPostRequest.yaml
+- couponExpiresAt
+- properties
+- endsAt
+- perUserLimit
+- startsAt
+- totalLimit
+- ProductPatchRequest.yaml
+- path
+- name
+- price
+- quantity
+- ProductsPostRequest.yaml
+- description
+- name
+- price
+- quantity
+- allOf
+- allOf
+- PrefecturesResponse.yaml
+- ProductsCategoriesResponse.yaml
+- ProductsStatusesResponse.yaml
+- PurchasesStatusesResponse.yaml
+- couponExpiresAt
+- properties
+- endsAt
+- id
+- issuedCount
+- perUserLimit
+- startsAt
+- totalLimit
+- CartItemIssue.yaml
+- properties
+- description
+- id
+- images
+- name
+- price
+- quantity
+- version
+- canceledAt
+- details
+- orderedAt
+- shippingFee
+- subtotalAmount
+- taxAmount
+- totalAmount
+- userId
+- deliveredAt
+- details
+- orderedAt
+- shippingFee
+- subtotalAmount
+- taxAmount
+- totalAmount
+- userId
+- details
+- discountAmount
+- orderedAt
+- shippingFee
+- subtotalAmount
+- taxAmount
+- totalAmount
+- userId
+- details
+- orderedAt
+- paidAt
+- shippingFee
+- subtotalAmount
+- taxAmount
+- totalAmount
+- userId
+- details
+- discountAmount
+- orderedAt
+- shippingFee
+- statusId
+- subtotalAmount
+- taxAmount
+- totalAmount
+- userId
+- details
+- orderedAt
+- shippedAt
+- shippingFee
+- subtotalAmount
+- taxAmount
+- totalAmount
+- userId
+- city
+- firstName
+- lastName
+- phone
+- postalCode
+- prefecture
+- street
+- properties
+- building
+- city
+- deletedAt
+- email
+- firstName
+- id
+- lastName
+- phone
+- postalCode
+- prefecture
+- street
+- put
+- machine_authors
+- runtime-check.sh
+- interface
+- interface
+- interface
+- interface
+- interface
+- interface
+- interface
+- interface
+- interface
+- interface
+- interface
+- interface
+- interface
+- interface
+- interface
+- interface
+- interface
+- interface
+- interface
+- interface
+- interface
+- interface
+- interface
+- interface
+- interface
+- interface
+- interface
+- interface
+- interface
+- user_roles
+- environment
+- container_id
+- host
+- init_sql
+- install_psql
+- max_attempts
+- port
+- user
+- on
+- from
+- steps
+- on
+- on
+- steps
+- on
+- steps
+- discourage_reflect
+- discourage_reflect
+- funcorder
+- maintain_a_sound_controller
+- maintain_a_sound_domain
+- maintain_a_sound_infrastructure
+- maintain_a_sound_outbound_http_client
+- maintain_a_sound_usecase
+- only_the_original_error_is_permitted
+- only_the_original_uuid_is_permitted
+- independent_apperror
+- independent_logging
+- maintain_a_sound_domain
+- maintain_a_sound_domain_service
+- maintain_a_sound_usecase
+- funcorder
+- maintain_a_sound_controller
+- maintain_a_sound_domain
+- only_the_original_error_is_permitted
+- only_the_original_uuid_is_permitted
+- only_the_original_error_is_permitted
+- only_the_original_uuid_is_permitted
+- reject_dangerous_os
+- reject_go_toolchain_packages
+- restrict_di_hook_to_di
+- restrict_lifecycle_to_di
+- restrict_the_use_of_cli
+- restrict_the_use_of_di_container
+- restrict_the_use_of_observability
+- restrict_the_use_of_zap_logger
+- ignore
+- closed-loop-mark
+- code
+- UserPatchRequest.yaml
+- CampaignResponse.yaml
+- code
+- ProductResponse.yaml
+- PurchaseCancelResponse.yaml
+- PurchaseDeliverResponse.yaml
+- code
+- code
+- code
+- code
+- properties
+- mockNonTimeoutNetError
+- blockIndentWidth
+- Gateway
+- gh-read.sh
+- git-switch-new.sh
+- make-ai.sh
+- product_images
+- purchase_details
+- concurrency
+- concurrency
+- concurrency
+- concurrency
+- concurrency
+- buildCORSConfig
+- misspell
+- nolintlint
+- actions-lint
+- actions-zizmor
+- docker-lint
+- md-lint
+- migration-check-gap
+- migration-check-version
+- oapi-lint
+- pin-actions
+- sql-lint
+- queuePolicy
+- install-locked.sh
+- .hadolint.yaml
+- errReader
 
 ## God Nodes (most connected - your core abstractions)
-1. `Wrap()` - 565 edges
+1. `Wrap()` - 642 edges
 2. `NewTestFromSalt()` - 500 edges
 3. `NewNoopTracerFactory()` - 331 edges
-4. `New()` - 205 edges
-5. `TracerFactory` - 181 edges
-6. `New()` - 178 edges
-7. `NewTestDB()` - 162 edges
-8. `LayerTracer` - 152 edges
-9. `Logger` - 129 edges
-10. `NewTestLogger()` - 129 edges
+4. `New()` - 286 edges
+5. `New()` - 205 edges
+6. `TracerFactory` - 181 edges
+7. `NewTestDB()` - 163 edges
+8. `LayerTracer` - 156 edges
+9. `Logger` - 131 edges
+10. `NormalizeError()` - 130 edges
 
 ## Surprising Connections (you probably didn't know these)
-- `Domain Spec Format` --semantically_similar_to--> `Scaffold Domain`  [INFERRED] [semantically similar]
-  .codex/scaffold-spec/domain-spec.md → .claude/skills/scaffold-domain/SKILL.md
-- `Environment Variables` --conceptually_related_to--> ``Config` Package`  [INFERRED]
-  env/README.md → internal/config/README.md
 - `Generated RDB Access Contract` --semantically_similar_to--> `Reproducible Context Helper Generation`  [INFERRED] [semantically similar]
   sqlc.yaml → scripts/genctxkey/README.md
 - `Ecosystem Update Cooldowns` --semantically_similar_to--> `Tool Supply-chain Quarantine`  [INFERRED] [semantically similar]
   .github/dependabot.yml → .codex/skills/tools-upgrade/SKILL.md
-- `Scoped zizmor Exception Policy` --semantically_similar_to--> `Path-scoped Security Exceptions`  [INFERRED] [semantically similar]
-  .github/zizmor.yml → .trivyignore.yaml
+- `Business Vocabulary Leak` --semantically_similar_to--> `Ubiquitous Language`  [INFERRED] [semantically similar]
+  .claude/agents/drift-detector-glossary.md → .agents/ddd-audit/pattern-ledger.yaml
+- `Notes` --references--> `registerCommands()`  [INFERRED]
+  docs/adr/0099-cli-humble-object-split.md → cmd/commands.go
+- `Positive Consequences` --references--> `registerCommands()`  [INFERRED]
+  docs/adr/0099-cli-humble-object-split.md → cmd/commands.go
 
 ## Import Cycles
-- None detected.
+- 2-file cycle: `internal/infrastructure/rdb/driver/query_metric_external_test.go -> internal/infrastructure/rdb/driver/transaction_retry_test.go -> internal/infrastructure/rdb/driver/query_metric_external_test.go`
+- 2-file cycle: `internal/cli/outbox/relay_test.go -> internal/cli/outbox/replay_test.go -> internal/cli/outbox/relay_test.go`
+- 2-file cycle: `internal/observability/http_client_metrics_test.go -> internal/observability/idempotency_metrics_test.go -> internal/observability/http_client_metrics_test.go`
+- 2-file cycle: `internal/observability/http_client_metrics_test.go -> internal/observability/outbox_metrics_test.go -> internal/observability/http_client_metrics_test.go`
+- 2-file cycle: `internal/observability/http_client_metrics_test.go -> internal/observability/realtime_metrics_test.go -> internal/observability/http_client_metrics_test.go`
+- 2-file cycle: `internal/observability/http_client_metrics_test.go -> internal/observability/worker_metrics_test.go -> internal/observability/http_client_metrics_test.go`
+- 2-file cycle: `internal/observability/idempotency_metrics_test.go -> internal/observability/outbox_metrics_test.go -> internal/observability/idempotency_metrics_test.go`
+- 2-file cycle: `internal/observability/idempotency_metrics_test.go -> internal/observability/realtime_metrics_test.go -> internal/observability/idempotency_metrics_test.go`
+- 2-file cycle: `internal/observability/idempotency_metrics_test.go -> internal/observability/worker_metrics_test.go -> internal/observability/idempotency_metrics_test.go`
+- 2-file cycle: `internal/observability/outbox_metrics_test.go -> internal/observability/realtime_metrics_test.go -> internal/observability/outbox_metrics_test.go`
+- 2-file cycle: `internal/observability/outbox_metrics_test.go -> internal/observability/worker_metrics_test.go -> internal/observability/outbox_metrics_test.go`
+- 2-file cycle: `internal/observability/realtime_metrics_test.go -> internal/observability/worker_metrics_test.go -> internal/observability/realtime_metrics_test.go`
+- 2-file cycle: `internal/apperror/apperror_test.go -> internal/apperror/meta_test.go -> internal/apperror/apperror_test.go`
+- 2-file cycle: `internal/infrastructure/httpclient/client_test.go -> internal/infrastructure/httpclient/httpclient_test.go -> internal/infrastructure/httpclient/client_test.go`
+- 2-file cycle: `internal/infrastructure/httpclient/client_test.go -> internal/infrastructure/httpclient/profile_test.go -> internal/infrastructure/httpclient/client_test.go`
+- 2-file cycle: `internal/infrastructure/realtime/aws/fanout_contract_test.go -> internal/infrastructure/realtime/aws/subscription_contract_test.go -> internal/infrastructure/realtime/aws/fanout_contract_test.go`
+- 2-file cycle: `internal/infrastructure/realtime/aws/fanout_contract_test.go -> internal/infrastructure/realtime/local/attributes.go -> internal/infrastructure/realtime/aws/fanout_contract_test.go`
+- 2-file cycle: `internal/infrastructure/realtime/aws/fanout_contract_test.go -> internal/infrastructure/realtime/testkit/testkit.go -> internal/infrastructure/realtime/aws/fanout_contract_test.go`
+- 2-file cycle: `internal/infrastructure/realtime/aws/fanout_contract_test.go -> internal/infrastructure/realtime/testkit/testkit_test.go -> internal/infrastructure/realtime/aws/fanout_contract_test.go`
+- 2-file cycle: `internal/infrastructure/webapi/address/address_gateway_test.go -> internal/infrastructure/webapi/address/config_test.go -> internal/infrastructure/webapi/address/address_gateway_test.go`
 
 ## Hyperedges (group relationships)
 - **Agent Feedback Governance Decisions** — docs_adr_0007_agents_md_operational_contract_ai_assisted_development_contract, docs_adr_0008_agent_environment_alignment_agent_environment_alignment, docs_adr_0009_long_running_agent_state_durable_agent_state, docs_adr_0010_development_window_as_feedback_unit_development_window [EXTRACTED 1.00]
@@ -1144,9 +1683,7 @@
 - **DDD Interpretation Audit Views** — _agents_ddd_audit_pattern_ledger_ddd_pattern_ledger, claude_agents_ddd_modeling_reviewer_ddd_modeling_reviewer, claude_agents_ddd_origin_auditor_ddd_origin_auditor, _claude_agents_drift_detector_ddd_drift_detector_ddd [INFERRED 0.85]
 - **Deterministic Generation Toolchain** — scripts_readme_scripts_tooling_catalog, scripts_genctxkey_readme_reproducible_generation, sqlc_sqlc_configuration [INFERRED 0.85]
 - **DI application execution profiles** — internal_di_readme_dependency_injection_layer, internal_di_server_readme_server_di, internal_di_job_readme_job_di_module, internal_di_worker_readme_worker_di_module, internal_di_outboxrelay_hook_readme_outbox_relay_hook [INFERRED 0.85]
-- **Docs Viewer Design System Subset** — docs_viewer_readme_docs_viewer, docs_viewer_src_components_design_system_action_button_readme_button, docs_viewer_src_components_design_system_action_toggle_readme_toggle, docs_viewer_src_components_design_system_container_accordion_readme_accordion, docs_viewer_src_components_design_system_display_card_readme_card, docs_viewer_src_components_design_system_form_input_group_readme_input_group [INFERRED 0.85]
 - **Documentation Portal Contract** — docs_index_documentation_portal_redirect, docs_maintenance_docs_structure_documentation_structure_rules, docs_maintenance_portal_manifest_documentation_portal_manifest_contract [INFERRED 0.85]
-- **Form Control Primitives** — docs_viewer_src_components_design_system_form_input_readme_input, docs_viewer_src_components_design_system_form_label_readme_label, docs_viewer_src_components_design_system_form_textarea_readme_textarea, docs_viewer_src_components_design_system_form_toggle_group_native_readme_togglegroupnative [INFERRED 0.85]
 - **GitHub Vulnerability Reporting Flow** — _github_actions_osv_scan_action_normalized_advisory_findings, _github_actions_notify_detail_action_compact_finding_lines, _github_actions_upsert_pr_comment_action_marker_based_comment_upsert [INFERRED 0.85]
 - **HTTP Error Response Pipeline** — internal_controller_error_response_readme_error_response, internal_controller_httpstack_errorhandler_readme_error_handler, internal_controller_httpstack_forcejson_readme_force_json [INFERRED 0.85]
 - **Product Request Contracts** — openapi_components_requests_products_productimagepostrequest_product_image_upload_request, openapi_components_requests_products_productpatchrequest_product_patch_request, openapi_components_requests_products_productstockpatchrequest_product_stock_delta_request, openapi_components_requests_products_productspostrequest_product_creation_request [INFERRED 0.85]
@@ -1159,7 +1696,6 @@
 - **Worker Broker and Outbox Decisions** — docs_adr_0050_broker_agnostic_worker_scaffold_broker_agnostic_worker_scaffold, docs_adr_0051_out_of_scope_push_streaming_brokers_push_and_streaming_broker_exclusion, docs_adr_0052_sqs_adapter_opt_in_sqs_adapter_opt_in, docs_adr_0053_broker_sdk_isolation_measured_as_coupling_broker_sdk_coupling_isolation, docs_adr_0054_transactional_outbox_transactional_outbox [INFERRED 0.85]
 - **Cart Subject and Ownership Workflow** — openapi_paths_v1_carts_me_cart_endpoint, openapi_paths_v1_carts_me_items_productid_cart_item_endpoint, openapi_paths_v1_carts_me_merge_cart_merge_endpoint [INFERRED 0.95]
 - **Codex Skill Interface Metadata** — _codex_skills_scaffold_endpoint_agents_openai_scaffold_endpoint_interface, _codex_skills_scaffold_infra_db_agents_openai_scaffold_infra_db_interface, _codex_skills_scaffold_integration_test_agents_openai_scaffold_integration_test_interface, _codex_skills_scaffold_test_agents_openai_scaffold_test_interface, _codex_skills_scaffold_usecase_agents_openai_scaffold_usecase_interface, _codex_skills_submit_pr_agents_openai_submit_pr_interface, _codex_skills_supply_chain_triage_agents_openai_supply_chain_triage_interface, _codex_skills_sync_ai_agents_openai_sync_ai_skills_interface, _codex_skills_sync_readme_agents_openai_sync_readme_interface [INFERRED 0.95]
-- **Codex Skill and Agent Interface Pairs** — codex_skills_actions_pin_skill_github_actions_pin_update, _codex_skills_actions_pin_agents_openai_actions_pin_interface, codex_skills_arch_check_skill_architecture_compliance_check, _codex_skills_arch_check_agents_openai_arch_check_interface, codex_skills_back_prop_skill_documentation_drift_review, _codex_skills_back_prop_agents_openai_back_prop_interface, codex_skills_canonicalize_doc_skill_canonical_document_sync, _codex_skills_canonicalize_doc_agents_openai_canonicalize_doc_interface, codex_skills_comment_sweep_skill_comment_sweep, _codex_skills_comment_sweep_agents_openai_comment_sweep_interface, codex_skills_commit_skill_scoped_git_commit, _codex_skills_commit_agents_openai_commit_interface, codex_skills_context_map_audit_skill_context_map_audit, _codex_skills_context_map_audit_agents_openai_context_map_audit_interface, codex_skills_context_map_skill_context_map, _codex_skills_context_map_agents_openai_context_map_interface [INFERRED 0.95]
 - **Driving Adapter Entry Points** — docs_design_rest_request_in_driving_adapter, docs_design_worker_message_in_driving_adapter, docs_design_job_command_in_driving_adapter [INFERRED 0.95]
 - **Foundational Architecture Decisions** — docs_adr_0001_avoid_lock_in_lock_in_avoidance, docs_adr_0002_onion_architecture_pragmatic_onion_architecture, docs_adr_0003_interface_based_decoupling_interface_based_decoupling, docs_adr_0004_modular_monolith_modular_monolith, docs_adr_0005_driving_adapters_not_split_axis_driving_adapters_not_split_axis, docs_adr_0006_structural_safety_via_tooling_structural_safety_via_tooling [INFERRED 0.95]
 - **Generated Artifact Drift Checks** — _github_workflows_gen_db_artifacts_check_generated_database_artifacts_check, _github_workflows_gen_go_artifacts_check_generated_go_artifacts_check, _github_workflows_gen_oapi_artifacts_check_generated_openapi_artifacts_check [INFERRED 0.95]
@@ -1175,235 +1711,231 @@
 - **SQL and Migration Contract Chain** — docs_adr_0026_sql_first_data_access_adr_0026, docs_adr_0027_sqlc_type_safe_sql_adr_0027, docs_adr_0028_merged_dml_schema_as_sqlc_input_adr_0028, docs_adr_0029_append_only_immutable_migrations_adr_0029, docs_adr_0030_sequential_migration_ids_adr_0030, docs_adr_0031_master_data_via_migration_adr_0031 [INFERRED 0.95]
 - **Unpaginated Ordered Master Responses** — openapi_components_responses_prefecture_prefecturesresponse_prefecture_list_response, openapi_components_responses_products_category_productscategoriesresponse_product_categories_response, openapi_components_responses_products_status_productsstatusesresponse_product_statuses_response [INFERRED 0.95]
 
-## Communities (1289 total, 124 thin omitted)
+## Communities (1745 total, 312 thin omitted)
 
 ### Community 0 - "NewNoopTracerFactory"
-Cohesion: 0.03
-Nodes (110): encoding/json.RawMessage, go-boilerplate/internal/controller/error/response/gen.ErrorResponseWithDetails, go-boilerplate/internal/controller/handler/v1/purchases/gen.PostPurchasesJSONRequestBody, go-boilerplate/internal/usecase/cart/mock.MockUsecase, net/http.Response, reflect.StructField, reflect.Type, Server (+102 more)
-
-### Community 1 - "Inquiry"
-Cohesion: 0.04
-Nodes (62): messageAuthor, messageCreated, threadUpdated, HistoryParams, AppendMessageParams, Attributes, HistoryView, InquiryListView (+54 more)
-
-### Community 2 - "allow"
-Cohesion: 0.02
-Nodes (120): allow, Bash(awk *), Bash(basename *), Bash(cat *), Bash(comm *), Bash(cp /private/tmp/*), Bash(cp /tmp/*), Bash(cut *) (+112 more)
-
-### Community 3 - "time.Location"
-Cohesion: 0.09
-Nodes (37): go-boilerplate/internal/controller/handler/version/gen.GetVersionRequestObject, go-boilerplate/internal/controller/handler/version/gen.GetVersionResponseObject, time.Location, BindHandler(), echo.Echo, ParseCustomLayout(), ParseDateOnly(), ParseDateTime() (+29 more)
-
-### Community 4 - "testing.T"
 Cohesion: 0.01
-Nodes (287): testing.T, Test_mockLoader(), Test_setEnvVarsForTesting(), TestMockConfigForTest(), TestApplicationConfig_SetApplicationEnv(), TestApplicationConfig_SetApplicationLogLevel(), TestApplicationConfig_SetApplicationMode(), TestAuthConfig_SetAuthAudience() (+279 more)
+Nodes (355): Step 1. Read Inputs, Sleeper, Step 1. Read Inputs, authenticatorParams, Drainer, Runner, Server, NewGenerator() (+347 more)
+
+### Community 1 - "with"
+Cohesion: 0.04
+Nodes (48): concurrency, cancel-in-progress, group, jobs, trivy-config, name, on, pull_request (+40 more)
+
+### Community 2 - "with"
+Cohesion: 0.04
+Nodes (47): concurrency, cancel-in-progress, group, ARTIFACT_MODIFIED, BASE_SHA, ENV, HAS_DIFF, HEAD_SHA (+39 more)
+
+### Community 3 - "parseloc_test.go"
+Cohesion: 0.10
+Nodes (32): ParseCustomLayout(), ParseDateOnly(), ParseDateTime(), ParseISO8601(), ParseRFC3339(), ParseRFC3339Nano(), ParseRFC3339UTC(), TestParseCustomLayout() (+24 more)
+
+### Community 4 - "model_test.go"
+Cohesion: 0.02
+Nodes (124): TestApplicationConfig_Env(), TestApplicationConfig_IsDevelopmentMode(), TestApplicationConfig_IsProductionMode(), TestApplicationConfig_LogLevel(), TestApplicationConfig_Mode(), TestApplicationConfig_Name(), TestApplicationConfig_ShutdownTimeout(), TestAuthConfig_AllowedAlgorithms() (+116 more)
 
 ### Community 5 - "New"
-Cohesion: 0.06
-Nodes (112): go.uber.org/fx/fxevent.Logger, go.uber.org/zap/zaptest/observer.ObservedLogs, Test_jobImpl_Execute(), Test_jobImpl_Execute(), Test_jobImpl_Execute(), Test_jobImpl_Execute(), TestEngine_repairIfGone(), baseSettings() (+104 more)
+Cohesion: 0.02
+Nodes (181): newTestGenerator(), TestGenerator_dumpSchema(), TestGenerator_RunDump(), Test_fixCollation(), TestRunFix(), newTestGenerator(), TestGenerator_buildCategorySQLFile(), TestGenerator_cleanupStaleGeneratedFiles() (+173 more)
 
 ### Community 6 - "actions-shellcheck/main_test.go"
-Cohesion: 0.06
-Nodes (68): failOpenFS, result, step, io/fs.File, io/fs.FS, testing/fstest.MapFS, actionFiles(), appendSymlink() (+60 more)
+Cohesion: 0.07
+Nodes (41): failOpenFS, step, actionFiles(), appendSymlink(), check(), collectSteps(), countRunSteps(), exprEnd() (+33 more)
 
 ### Community 7 - "NewMockUsecaseLayerTracer"
 Cohesion: 0.04
-Nodes (91): testDeps, testDeps, deps, go-boilerplate/internal/domain/campaign/mock.MockRepository, go-boilerplate/internal/domain/cart/mock.MockRepository, go-boilerplate/internal/domain/coupon/mock.MockRepository, go-boilerplate/internal/domain/product/category/mock.MockRepository, go-boilerplate/internal/domain/product/mock.MockRepository (+83 more)
+Nodes (72): testDeps, testDeps, deps, New(), TestNew(), TestPrefecture_Code(), TestPrefecture_ID(), TestPrefecture_Name() (+64 more)
 
-### Community 8 - "moduleRoot"
+### Community 8 - "env_consistency_test.go"
+Cohesion: 0.15
+Nodes (24): dockerfileStage, statusCodeTier, excludeStatusCodes(), parseEnvContent(), parseEnvFile(), policyEnvFiles(), readCommittedFile(), readEnvFileValues() (+16 more)
+
+### Community 9 - "with"
+Cohesion: 0.04
+Nodes (47): required, type, concurrency, cancel-in-progress, group, CHECK, check, jobs (+39 more)
+
+### Community 10 - "testRegistry"
 Cohesion: 0.06
-Nodes (66): dockerfileStage, interpolation, statusCodeTier, classifyOverlayEnv(), interpolations(), overlayEnv(), renderEnvKeys(), Test_classifyOverlayEnv() (+58 more)
-
-### Community 9 - "cart_domain_test.go"
-Cohesion: 0.07
-Nodes (55): fillItems(), Cart, CartItem, mergeIntoNearFullCart(), newDatedItems(), newMergeSource(), newTestGuestCart(), newTestOwnedCart() (+47 more)
-
-### Community 10 - "stream/registry_test.go"
-Cohesion: 0.16
-Nodes (24): fakeSleeper, bufio.Reader, go-boilerplate/internal/usecase/realtime/mock.MockReplayer, sync/atomic.Bool, callStream(), doStreamRequest(), Registry, Settings (+16 more)
+Nodes (35): StartupProbe, Degraded operation, callStream(), doStreamRequest(), readLine(), serveStream(), TestNewRegistry(), testRegistry() (+27 more)
 
 ### Community 11 - "fx_populate_guard_test.go"
 Cohesion: 0.11
-Nodes (32): stripState, strings.Builder, byteAt(), collectUnguardedFxPopulate(), containsIdentifier(), enclosingClosure(), funcEndLine(), funcStartLine() (+24 more)
+Nodes (31): stripState, byteAt(), collectUnguardedFxPopulate(), containsIdentifier(), enclosingClosure(), funcEndLine(), funcStartLine(), fxNewSite() (+23 more)
 
-### Community 12 - "NewTestDB"
+### Community 12 - "responses"
 Cohesion: 0.05
-Nodes (89): Test_registrar_Register(), TestNewRegistrar(), Test_resolver_Resolve(), TestNew(), insertProductWithImage(), Test_service_FilterExistingImagePaths(), TestNew(), mustParse() (+81 more)
+Nodes (47): content, description, content, description, $ref, $ref, $ref, $ref (+39 more)
 
 ### Community 13 - "newTestCartItem"
-Cohesion: 0.10
-Nodes (46): Generator, usecase, newClearUsecase(), Test_usecase_ClearCart(), newPassthroughTx(), Test_usecase_GetCart(), expectEnsureOwner(), usecase (+38 more)
+Cohesion: 0.11
+Nodes (36): newClearUsecase(), Test_usecase_ClearCart(), newPassthroughTx(), Test_usecase_GetCart(), newFilledItems(), newMergeUsecase(), Test_indexCarts(), Test_usecase_ensureOwnerCartID() (+28 more)
 
-### Community 14 - "pin-actions/main_test.go"
-Cohesion: 0.07
-Nodes (64): ref, rewritePlan, applyOrCheck(), collectKeys(), daysSince(), detectLooseUses(), fileRefs(), githubGet() (+56 more)
+### Community 14 - "pin-actions/main.go"
+Cohesion: 0.09
+Nodes (42): ref, rewritePlan, applyOrCheck(), collectKeys(), daysSince(), detectLooseUses(), fileRefs(), githubGet() (+34 more)
 
 ### Community 15 - "pin-images/main_test.go"
 Cohesion: 0.11
-Nodes (34): readLock(), captureLog(), composeTarget(), dockerfileTarget(), dockerStubBody(), readAll(), stubWD(), Test_applyOrCheck() (+26 more)
+Nodes (41): readLock(), captureLog(), composeTarget(), dockerfileTarget(), dockerStubBody(), readAll(), stubWD(), Test_applyOrCheck() (+33 more)
 
-### Community 16 - "NewTestFromSalt"
-Cohesion: 0.05
-Nodes (119): paid, shipped, allEventTypes(), Test_newEvent(), TestEvent_OccurredAt(), TestEvent_PurchaseID(), TestEvent_Type(), TestEventType_Name() (+111 more)
+### Community 16 - "NewPurchaseDetail"
+Cohesion: 0.03
+Nodes (112): TestEvent_OccurredAt(), TestEvent_PurchaseID(), TestEvent_Type(), buildDetails(), New(), NewLockedProduct(), NewPurchaseDetail(), Reconstruct() (+104 more)
 
 ### Community 17 - "Loader"
-Cohesion: 0.06
-Nodes (58): Application, Auth, ConsumerQueue, Database, DBConnection, Endpoint, Loader, Metrics (+50 more)
+Cohesion: 0.05
+Nodes (43): Application, Auth, ConsumerQueue, Database, DBConnection, Loader, ObjectStorage, Observability (+35 more)
 
 ### Community 18 - "rules.md"
-Cohesion: 0.06
-Nodes (23): clock, Implementation, Why Abstract?, Implementation, token, Why Abstract?, Design Intent, Implementation (+15 more)
+Cohesion: 0.03
+Nodes (49): Agents Documentation, CLAUDE.md Agents Documentation Alias, AI-Assisted Development, Architectural Assumptions, Assumed Development Method, Non-Target Use Cases, Project Scope, Target Systems (+41 more)
 
 ### Community 19 - "Registry"
-Cohesion: 0.10
-Nodes (20): golang.org/x/sync/semaphore.Weighted, newConnection(), stopControl(), Test_newConnection(), Test_stopControl(), addIndex(), echo.Context, Settings (+12 more)
+Cohesion: 0.17
+Nodes (9): fanoutToRegistry, newConnection(), Test_newConnection(), addIndex(), removeIndex(), Test_addIndex(), Test_removeIndex(), connection (+1 more)
 
 ### Community 20 - "repo-setup/main_test.go"
-Cohesion: 0.11
-Nodes (31): fakeRunner, bootstrappableRunner(), captureLog(), commands(), git(), runner, step, initRepo() (+23 more)
+Cohesion: 0.09
+Nodes (31): fakeRunner, branchExists(), bootstrappableRunner(), captureLog(), commands(), git(), initRepo(), mkdirStep() (+23 more)
 
-### Community 21 - "StreamTicketStore"
-Cohesion: 0.08
-Nodes (38): go-boilerplate/internal/usecase/boundary/realtime/mock.MockSecretGenerator, provideAccessRevoker(), provideStreamTicketScheme(), provideTicketVerifier(), Test_provideAccessRevoker(), Test_provideRealtimeSecretGenerator(), Test_provideStreamTicketScheme(), Test_provideTicketIssuer() (+30 more)
+### Community 21 - "with"
+Cohesion: 0.04
+Nodes (46): permissions, runs-on, steps, timeout-minutes, concurrency, cancel-in-progress, group, BASE_SHA (+38 more)
 
-### Community 22 - "v1_products_detail_handler_test.go"
-Cohesion: 0.08
-Nodes (46): github.com/oapi-codegen/nullable.Nullable, go-boilerplate/internal/controller/handler/v1/products/detail/gen.PatchProductsDetailRequestObject, go-boilerplate/internal/controller/handler/v1/products/detail/gen.ProductImageInput, go-boilerplate/internal/controller/handler/v1/products/detail/gen.ProductImageItem, go-boilerplate/internal/controller/handler/v1/products/detail/gen.ProductResponse, go-boilerplate/internal/domain/product/status/mock.MockRepository, T, authnContext() (+38 more)
+### Community 22 - "Value"
+Cohesion: 0.18
+Nodes (15): Test_toPatchField(), Test_toPatchFieldImages(), Test_toPatchFieldInt(), toPatchField(), toPatchFieldImages(), toPatchFieldInt(), resolveUpdatedImages(), Test_resolveUpdatedImages() (+7 more)
 
-### Community 23 - "Usecase"
-Cohesion: 0.12
-Nodes (17): go-boilerplate/internal/controller/handler/v1/prefectures/gen.GetPrefecturesRequestObject, go-boilerplate/internal/controller/handler/v1/prefectures/gen.GetPrefecturesResponseObject, go-boilerplate/internal/controller/handler/v1/prefectures/gen.PrefectureResponse, go-boilerplate/internal/usecase/prefecture/mock.MockUsecase, BindHandler(), echo.Echo, server, newServer() (+9 more)
+### Community 23 - "responses"
+Cohesion: 0.05
+Nodes (46): content, description, content, description, $ref, $ref, $ref, $ref (+38 more)
 
 ### Community 24 - "repo-setup/main.go"
-Cohesion: 0.21
-Nodes (22): runner, step, branchCreationSteps(), branchExists(), branchPushStep(), createBranches(), defaultBranchStep(), execute() (+14 more)
+Cohesion: 0.18
+Nodes (24): runner, step, branchCreationSteps(), branchPushStep(), createBranches(), defaultBranchStep(), execute(), hostRunner() (+16 more)
 
-### Community 25 - "portal/docs-json.ts"
-Cohesion: 0.07
-Nodes (54): applySubgroups(), autoTitle(), basename(), buildDocsJson(), buildGroups(), buildReferenceLinks(), directorySections(), DiscoveredDirectory (+46 more)
+### Community 25 - "docs-json.ts"
+Cohesion: 0.06
+Nodes (59): applySubgroups(), autoTitle(), basename(), buildDocsJson(), buildGroups(), buildReferenceLinks(), directorySections(), DiscoveredDirectory (+51 more)
 
 ### Community 26 - "egress/main_test.go"
-Cohesion: 0.08
-Nodes (46): block, class, jobSpec, orderedHosts, ssot, applyOrCheck(), assign(), main() (+38 more)
+Cohesion: 0.05
+Nodes (67): class, jobSpec, orderedHosts, section, ssot, step, applyOrCheck(), assign() (+59 more)
 
-### Community 27 - "release/main_test.go"
-Cohesion: 0.08
-Nodes (48): flag.FlagSet, fakeRunner, runner, step, version, branchSteps(), bump(), execute() (+40 more)
+### Community 27 - "release/main.go"
+Cohesion: 0.27
+Nodes (14): runner, step, branchSteps(), execute(), hostRunner(), main(), parseFlags(), resolveNext() (+6 more)
 
 ### Community 28 - "tool-cooldown/main_test.go"
+Cohesion: 0.07
+Nodes (51): captureLog(), day(), fakeUpstream(), offlineClient(), releasedOn(), requestedPath(), respondJSON(), respondStatus() (+43 more)
+
+### Community 29 - "responses"
+Cohesion: 0.05
+Nodes (46): content, description, content, description, $ref, $ref, $ref, $ref (+38 more)
+
+### Community 30 - "RunMerge"
 Cohesion: 0.09
-Nodes (46): net/http.HandlerFunc, captureLog(), day(), fakeUpstream(), offlineClient(), releasedOn(), requestedPath(), respondJSON() (+38 more)
+Nodes (11): OS, RunMerge(), Test_osFileSystem_FindSQLFiles(), Test_osFileSystem_ListGenFileNames(), Test_osFileSystem_ListSubDirNames(), Test_osFileSystem_ReadFile(), Test_osFileSystem_Remove(), Test_osFileSystem_WriteFile() (+3 more)
 
-### Community 29 - "deny"
-Cohesion: 0.04
-Nodes (57): deny, Bash(git branch -D *), Bash(git checkout *), Bash(git clean *), Bash(git commit --amend *), Bash(git filter-branch *), Bash(git push --force*), Bash(git rebase *) (+49 more)
-
-### Community 30 - "merge_dml_test.go"
-Cohesion: 0.10
-Nodes (25): NewGenerator(), resolveConcurrency(), resolveConcurrencyConst(), RunMerge(), Generator, newTestGenerator(), Test_osFileSystem_FindSQLFiles(), Test_osFileSystem_ListGenFileNames() (+17 more)
-
-### Community 31 - "one-to-one.gate.test.ts"
-Cohesion: 0.08
-Nodes (32): callbackBody(), checkFile(), checkGroups(), collectDescribeTree(), collectTestableExports(), DescribeNode, exportedNames(), ExportedSymbol (+24 more)
+### Community 31 - "vitest"
+Cohesion: 0.07
+Nodes (36): typescript, vitest, callbackBody(), checkFile(), checkGroups(), collectDescribeTree(), collectTestableExports(), DescribeNode (+28 more)
 
 ### Community 32 - "To"
-Cohesion: 0.04
-Nodes (118): MetaFrom(), Test_toAvailableQuantity(), Test_toCartResponse(), New(), Reconstruct(), Attributes, imagesOfCount(), mustCategoryRef() (+110 more)
+Cohesion: 0.03
+Nodes (139): MetaFrom(), Test_toAvailableQuantity(), Test_toCartResponse(), toCartResponse(), Test_toAvailableQuantity(), Test_toCartResponse(), Test_server_GetProductsCount(), limitParam() (+131 more)
 
 ### Community 33 - "time.Duration"
 Cohesion: 0.02
-Nodes (36): txManager, github.com/jackc/pgx/v5/pgxpool.Config, time.Duration, RunRelay(), TestRunRelay(), AuthConfig, DatabaseConfig, DBConnectionConfig (+28 more)
+Nodes (86): Exponential, buildMigrateInstance(), DatabaseConfig, DBConnectionConfig, Server, Worker, Interface, fakeQueryRecorder (+78 more)
 
-### Community 34 - "sync.Mutex"
-Cohesion: 0.12
-Nodes (24): crypto/rsa.PrivateKey, github.com/golang-jwt/jwt/v5.MapClaims, github.com/golang-jwt/jwt/v5.SigningMethod, sync.Mutex, blockingJWKS, rotatingJWKS, rotClock, signTokenWithTestKID() (+16 more)
+### Community 34 - "post"
+Cohesion: 0.05
+Nodes (46): content, description, content, description, $ref, $ref, $ref, $ref (+38 more)
 
 ### Community 35 - "graphify-export/main.go"
 Cohesion: 0.12
-Nodes (38): encoding/json.Number, counts, documents, edge, edgeDocument, generator, location, metadata (+30 more)
+Nodes (35): counts, documents, edge, edgeDocument, generator, location, metadata, semanticModel (+27 more)
 
-### Community 36 - "net/http.ResponseWriter"
-Cohesion: 0.33
-Nodes (8): net/http.ResponseWriter, agoRFC3339(), githubAPIStub(), githubTimesStub(), Test_refAgeDays(), writeCommitDate(), writePublishedAt(), unwrappableWriter
+### Community 36 - "pin-actions/main_test.go"
+Cohesion: 0.12
+Nodes (38): readLock(), agoRFC3339(), githubAPIStub(), githubTimesStub(), stubWD(), Test_applyOrCheck(), Test_collectKeys(), Test_githubGet() (+30 more)
 
 ### Community 37 - "openapi/README.md"
-Cohesion: 0.03
-Nodes (54): CI Check, File Generation, File Naming Convention, migrations, Notes, Reference-master table shape, Rules, Running Migrations (+46 more)
+Cohesion: 0.02
+Nodes (120): ADR-0012: Define the API contract OpenAPI-first, Alternatives Considered, Code-first API (generate OpenAPI from code), Consequences, Context, Decision, GraphQL-first, Negative Consequences (+112 more)
 
-### Community 38 - ".stop"
-Cohesion: 0.09
-Nodes (29): newWorkerCommand(), net/http.ServeMux, healthMux(), NewHealthServer(), blockingReady(), canceledContext(), driveInFlight(), httpGet() (+21 more)
+### Community 38 - "with"
+Cohesion: 0.04
+Nodes (45): concurrency, cancel-in-progress, group, PNPM_STATUS, jobs, lockfile-lint, permissions, runs-on (+37 more)
 
 ### Community 39 - "time.Time"
-Cohesion: 0.03
-Nodes (38): claimInput, ClaimParams, time.Time, Campaign, Code, Template, Attributes, Coupon (+30 more)
+Cohesion: 0.02
+Nodes (112): Attributes, Campaign, Campaigns, Claim, ClaimCountParams, claimInput, Code, ListParams (+104 more)
 
 ### Community 40 - "Authn"
-Cohesion: 0.04
-Nodes (49): Resource, CampaignListView, CampaignView, ClaimedCouponView, CartCouponView, CouponView, stubIdentityResolver, GetAuthn() (+41 more)
+Cohesion: 0.03
+Nodes (72): authorizer, Authn, Credential, IdentityResolver, Action, Resource, CampaignListView, CampaignView (+64 more)
 
-### Community 41 - "devDependencies"
-Cohesion: 0.04
-Nodes (48): commander, js-yaml, linkedom, orval, dependencies, commander, js-yaml, linkedom (+40 more)
+### Community 41 - "package.json"
+Cohesion: 0.06
+Nodes (45): commander, eslint, eslint-plugin-security, js-yaml, linkedom, mermaid, orval, @stoplight/spectral-cli (+37 more)
 
-### Community 42 - "NewTestLogFieldBuilder"
-Cohesion: 0.04
-Nodes (77): echo.HTTPErrorHandler, badWriter, Policies, stubAllowPolicy, stubDetailPolicy, isActiveExporter(), Test_isActiveExporter(), ObservabilityConfig (+69 more)
+### Community 42 - "NewOperatingSystemConfig"
+Cohesion: 0.01
+Nodes (230): Step 2. Test-Perspective Subagent, Step 2. Test-Perspective Subagent, OperatingSystemConfig, fxEventLogger, StartFunc, StopFunc, queryLogData, QueryRecorder (+222 more)
 
-### Community 43 - "newCookieRewriteWriter"
-Cohesion: 0.15
-Nodes (20): fakeOrig, minimalResponseWriter, bufio.ReadWriter, net.Conn, net/http.PushOptions, newCookieRewriteWriter(), newFakeOrig(), Test_cookieRewriteWriter_addRewrittenCookies() (+12 more)
+### Community 43 - "cookie_writer_test.go"
+Cohesion: 0.19
+Nodes (16): minimalResponseWriter, newCookieRewriteWriter(), newFakeOrig(), Test_cookieRewriteWriter_addRewrittenCookies(), Test_cookieRewriteWriter_Flush(), Test_cookieRewriteWriter_Header(), Test_cookieRewriteWriter_Hijack(), Test_cookieRewriteWriter_Push() (+8 more)
 
 ### Community 44 - "campaign_domain_test.go"
-Cohesion: 0.05
-Nodes (82): Attributes, ClaimAttributes, TemplateAttributes, Campaigns, New(), newCampaign(), Reconstruct(), Attributes (+74 more)
+Cohesion: 0.10
+Nodes (44): ClaimAttributes, newTestCampaign(), newTestDecimal(), newTestTemplate(), newTestUUID(), Test_newCampaign(), Test_validateLimits(), Test_validatePeriod() (+36 more)
 
 ### Community 45 - "jwks_test.go"
-Cohesion: 0.15
-Nodes (40): crypto/rsa.PublicKey, go-boilerplate/internal/infrastructure/httpclient/mock.MockClient, newRSAKey(), newDiscoveryResolver(), discoveryDoc(), newHTTPSDiscovery(), Test_discoveryResolver_cached(), Test_discoveryResolver_fetch() (+32 more)
+Cohesion: 0.04
+Nodes (95): Authenticator, Endpoint, provideAuthenticator(), Test_provideAuthenticator(), provideCachedExchangeRateGateway(), Test_provideCachedExchangeRateGateway(), buildAuthenticator(), extractScopes() (+87 more)
 
 ### Community 46 - "adr/README.md"
 Cohesion: 0.04
-Nodes (29): ADR-0067: Keep idempotency orthogonal to optimistic locking and rate limiting, Alternatives Considered, Bundle optimistic locking into the idempotency middleware, Co-locate rate-limiting counters with idempotency state, Consequences, Context, Decision, Negative Consequences (+21 more)
+Nodes (33): Architecture Decision Records (ADR), Conventions, Log, What belongs here (and what does not), Architecture Decisions, Items Dependent on Company Infrastructure Choices, Items Expected to Be Implemented by Users, Items Strongly Dependent on Domain Requirements (+25 more)
 
 ### Community 47 - "pin-images/main.go"
-Cohesion: 0.22
-Nodes (22): imageRef, target, applyOrCheck(), collectKeys(), detectLooseRefs(), globFiles(), isIgnorableLockErr(), lastColonSplit() (+14 more)
+Cohesion: 0.12
+Nodes (37): imageRef, imageRewritePlan, target, applyOrCheck(), collectKeys(), detectLooseRefs(), dockerfileExemptTagless(), globFiles() (+29 more)
 
-### Community 48 - "testing.TB"
-Cohesion: 0.06
-Nodes (14): testing.TB, ApplicationConfig, AuthConfig, ConsumerQueueConfig, DatabaseConfig, DBConnectionConfig, EndpointConfig, MetricsConfig (+6 more)
+### Community 48 - "responses"
+Cohesion: 0.05
+Nodes (45): content, description, $ref, $ref, $ref, $ref, $ref, $ref (+37 more)
 
-### Community 49 - "NewTestClient"
-Cohesion: 0.07
-Nodes (60): github.com/aws/aws-sdk-go-v2/service/dynamodb.Client, github.com/aws/aws-sdk-go-v2/service/dynamodb/types.AttributeDefinition, github.com/aws/aws-sdk-go-v2/service/dynamodb/types.AttributeValue, github.com/aws/aws-sdk-go-v2/service/dynamodb/types.GlobalSecondaryIndex, github.com/aws/aws-sdk-go-v2/service/dynamodb/types.KeySchemaElement, github.com/aws/smithy-go/middleware.Stack, provideRealtimeClient(), EnsureTable() (+52 more)
+### Community 50 - "with"
+Cohesion: 0.05
+Nodes (44): concurrency, cancel-in-progress, group, jobs, openapi-security, name, on, pull_request (+36 more)
 
-### Community 50 - "NewObservabilityConfig"
-Cohesion: 0.07
-Nodes (50): fxEventLogger, StartFunc, StopFunc, go.uber.org/fx/fxevent.Event, NewObservabilityConfig(), loggedJSON(), Test_httpErrorField(), loggedJSON() (+42 more)
-
-### Community 51 - "New"
-Cohesion: 0.04
-Nodes (106): authnSlot, authnSlotKey, github.com/getkin/kin-openapi/openapi3filter.AuthenticationFunc, go-boilerplate/internal/controller/handler/v1/carts/items/gen.PutCartsMeItemRequestObject, go-boilerplate/internal/controller/handler/v1/carts/merge/gen.PostCartsMeMergeRequestObject, AuthnFailure(), SetAuthn(), SetAuthnFailure() (+98 more)
+### Community 51 - "NewTestFromSalt"
+Cohesion: 0.01
+Nodes (315): NextFunc, strictHandlerFunc, deps, AuthnFailure(), GetAuthn(), SetAuthn(), newTestAuthn(), TestAuthnFailure() (+307 more)
 
 ### Community 52 - "新機能・改善"
 Cohesion: 0.07
 Nodes (29): AI 開発環境の整備, CI / ツールチェーン, DB スキーマ, Echo v5 への移行とフレームワーク周辺, HTTP / エラー応答, worktree 並列開発基盤（DB スロットプール）, オブジェクトストレージ基盤と画像, サプライチェーン対策 (+21 more)
 
-### Community 53 - "MethodPost"
-Cohesion: 0.10
-Nodes (35): Header, Method, RequestOption, Request, MethodDelete(), MethodPatch(), MethodPost(), MethodPut() (+27 more)
+### Community 53 - "isRetrySafe"
+Cohesion: 0.27
+Nodes (11): MethodDelete(), MethodPatch(), MethodPut(), TestMethod(), TestMethod_String(), TestMethodDelete(), TestMethodPatch(), TestMethodPut() (+3 more)
 
-### Community 54 - "commonDeps"
+### Community 54 - "go.uber.org/fx.Option"
+Cohesion: 0.03
+Nodes (177): outboxRelayRun(), NewJobCore(), TestNewJobCore(), Module(), authModule(), Test_authModule(), Test_authModule_ProvidesJWKSProfile(), authzModule() (+169 more)
+
+### Community 55 - "sync-versions/main_test.go"
+Cohesion: 0.12
+Nodes (38): applyMiseKV(), buildRules(), computeChanges(), dockerfileRule(), emptyAs(), fromReplacer(), main(), parseMiseTOML() (+30 more)
+
+### Community 56 - "NewTextMapPropagator"
 Cohesion: 0.06
-Nodes (51): NewJobCore(), authzModule(), Test_authzModule(), Test_authzModule_GraphIsValid(), commonDeps(), validateGraph(), identityModule(), Test_identityModule() (+43 more)
-
-### Community 55 - "sync-versions/main.go"
-Cohesion: 0.21
-Nodes (22): regexp.Regexp, applyMiseKV(), buildRules(), computeChanges(), dockerfileRule(), emptyAs(), fromReplacer(), main() (+14 more)
-
-### Community 56 - "net/http.Request"
-Cohesion: 0.06
-Nodes (49): dialControl, go.opentelemetry.io/otel/trace.TracerProvider, net/http.Request, net/http.RoundTripper, net/http.Transport, syscall.RawConn, TestNewHTTPClientTransport(), allowPrivateNetworkFromContext() (+41 more)
+Nodes (35): provideOutboundHTTPClient(), TestNewHTTPClientTransport(), ContextWithTracePropagation(), newSampledContext(), Test_conditionalPropagator_Extract(), Test_conditionalPropagator_Fields(), Test_conditionalPropagator_Inject(), Test_newGuardedBaseTransport() (+27 more)
 
 ### Community 57 - "httpstack"
 Cohesion: 0.13
@@ -1411,43 +1943,47 @@ Nodes (16): Request Lifecycle Sentinels, Request Body Limit Middleware, Early Pa
 
 ### Community 58 - "infrastructure/README.md"
 Cohesion: 0.02
-Nodes (74): Credentials: one path, not a choice, Fail-fast, infrastructure/awsclient, Notes, Role, Two HTTP clients, because they guard different things, infrastructure/dynamodbclient, Test strategy (+66 more)
+Nodes (76): 1 Implement the Boundary, 2 Do not include business logic, 3 Separate by verification method, 4 Constructor convention, auth Directory, Design Policy, IdentityResolver Implementations, jwt Implementation (+68 more)
 
-### Community 60 - "load-band/main_test.go"
+### Community 59 - "post"
+Cohesion: 0.05
+Nodes (44): content, description, content, description, $ref, $ref, $ref, $ref (+36 more)
+
+### Community 60 - "load-band/main.go"
 Cohesion: 0.13
 Nodes (35): band, advice(), bandFor(), countWindows(), golangciConcurrencyFlag(), goTestLoadEnv(), goTestPFlag(), main() (+27 more)
 
-### Community 61 - "db-seed"
-Cohesion: 0.15
-Nodes (11): Command, db-seed, Flags, Notes, Placeholders, Seed objects, Usage, Rows that reference an object (+3 more)
+### Community 61 - "migrations"
+Cohesion: 0.03
+Nodes (60): CI Check, File Generation, File Naming Convention, migrations, Notes, Reference-master table shape, Rules, Running Migrations (+52 more)
 
-### Community 62 - "Engine"
-Cohesion: 0.08
-Nodes (24): go-boilerplate/internal/usecase/boundary/worker/mock.MockWorker, sync/atomic.Int64, NewWorkerConfig(), Settings, state, NewState(), Test_state_Set(), Test_state_Snapshot() (+16 more)
-
-### Community 63 - "sanitized-document.ts"
-Cohesion: 0.14
-Nodes (13): DOCUMENT_BLOCK_TAG_NAMES, DOCUMENT_CODE_CLASS_PATTERN, DOCUMENT_INLINE_TAG_NAMES, DOCUMENT_LINK_PROTOCOLS, DOCUMENT_SANITIZE_SCHEMA, DOCUMENT_STRIPPED_TAG_NAMES, DOCUMENT_TAG_NAMES, dropProtocolRelativeUrls() (+5 more)
-
-### Community 64 - "newTestAllocator"
-Cohesion: 0.39
-Nodes (6): NewSequenceAllocator(), canceledContext(), newTestAllocator(), Test_allocator_Allocate(), Test_allocator_Current(), TestNewSequenceAllocator()
-
-### Community 65 - "module/realtime_test.go"
+### Community 62 - "WorkerConfig"
 Cohesion: 0.04
-Nodes (75): go-boilerplate/internal/infrastructure/realtime.AttributesBuilder, go-boilerplate/internal/infrastructure/realtime.ClientConfig, go-boilerplate/internal/infrastructure/realtime.Clients, go-boilerplate/internal/usecase/realtime/mock.MockLeaseKeeper, NewEngine(), TestReprovisionFunc_Reprovision(), NewHeartbeat(), newHeartbeat() (+67 more)
+Nodes (29): WorkerConfig, healthMux(), NewHealthServer(), state, state, TestModule(), NewLifecycleRegistrar(), Test_lifecycleRegistrar_RegisterStart() (+21 more)
+
+### Community 63 - "with"
+Cohesion: 0.05
+Nodes (43): concurrency, cancel-in-progress, group, BASE_REF, permissions, runs-on, steps, timeout-minutes (+35 more)
+
+### Community 64 - "with"
+Cohesion: 0.05
+Nodes (43): concurrency, cancel-in-progress, group, env, image, options, ports, ENV (+35 more)
+
+### Community 65 - "with"
+Cohesion: 0.05
+Nodes (43): concurrency, cancel-in-progress, group, EXIT_CODE_DML, EXIT_CODE_MIGRATIONS, EXIT_CODE_SEED, LINT_STATUS, jobs (+35 more)
 
 ### Community 66 - "NewRequest"
-Cohesion: 0.13
-Nodes (43): net/http/httptest.Server, sync/atomic.Int32, errReader, Test_client_attempt(), Test_client_canRetryWithin(), Test_client_doWithRetry(), Test_client_recordOutcome(), Test_readBody() (+35 more)
+Cohesion: 0.08
+Nodes (69): Endpoint, RequestOption, Test_client_attempt(), Test_client_canRetryWithin(), Test_client_doWithRetry(), Test_client_recordOutcome(), Test_Request_validate(), New() (+61 more)
 
-### Community 67 - "extension.go"
-Cohesion: 0.07
-Nodes (44): middlewareEntry, PreMiddleware, ServerExtends, SrvCfg, UseMiddleware, go.uber.org/fx.Out, echo.MiddlewareFunc, Middleware() (+36 more)
+### Community 67 - "field_builder_test.go"
+Cohesion: 0.10
+Nodes (33): contextMapper, resolveConcurrency(), resolveConcurrencyConst(), Test_resolveConcurrency(), Test_resolveConcurrencyConst(), Test_validateTargetType(), validateTargetType(), TestTopicName() (+25 more)
 
-### Community 68 - "New"
-Cohesion: 0.23
-Nodes (11): github.com/prometheus/client_golang/prometheus.ValueType, New(), NewRegisterer(), RegisterPoolStatsCollector(), TestNew(), TestNewRegisterer(), TestPoolStatsCollector_Collect(), TestPoolStatsCollector_Describe() (+3 more)
+### Community 68 - "with"
+Cohesion: 0.05
+Nodes (43): concurrency, cancel-in-progress, group, EXIT_CODE, jobs, mod-tidy-check, permissions, runs-on (+35 more)
 
 ### Community 69 - "Usecase Boundary Catalog"
 Cohesion: 0.05
@@ -1457,45 +1993,45 @@ Nodes (43): External Service Anticorruption Translation, External Web API Gatewa
 Cohesion: 0.04
 Nodes (48): 1. Writing business logic, 2. Creating DTO, 3. Returning sqlc Row as-is, 4. Writing QueryService, 5. Starting transaction, 6. Referencing Controller type, 7. Defining Domain interface in Infra, About LIKE search (+40 more)
 
-### Community 71 - "cn"
-Cohesion: 0.10
-Nodes (26): cn(), Card(), CardAction(), CardContent(), CardDescription(), CardFooter(), CardHeader(), CardTitle() (+18 more)
+### Community 71 - "with"
+Cohesion: 0.05
+Nodes (43): concurrency, cancel-in-progress, group, env, image, options, ports, ENV (+35 more)
 
-### Community 72 - "input-group.tsx"
-Cohesion: 0.09
-Nodes (24): INPUT_GROUP_ADDON_ALIGN, INPUT_GROUP_BUTTON_SIZE, InputGroupAddonAlign, InputGroupButtonSize, InputGroup(), InputGroupAddon(), InputGroupAddonProps, inputGroupAddonVariants (+16 more)
+### Community 72 - "put"
+Cohesion: 0.05
+Nodes (43): content, description, description, $ref, $ref, $ref, $ref, $ref (+35 more)
 
-### Community 73 - "v1_products_low_stock_handler_test.go"
-Cohesion: 0.09
-Nodes (30): go-boilerplate/internal/controller/handler/v1/products/gen.PostProductsRequestObject, go-boilerplate/internal/controller/handler/v1/products/gen.ProductImageItem, go-boilerplate/internal/controller/handler/v1/products/gen.ProductResponse, go-boilerplate/internal/controller/handler/v1/products/lowstock/gen.ProductImageItem, go-boilerplate/internal/controller/handler/v1/products/lowstock/gen.ProductResponse, go-boilerplate/internal/usecase/product/mock.MockUsecase, mime/multipart.Reader, expectedImageItems() (+22 more)
+### Community 73 - "responses"
+Cohesion: 0.05
+Nodes (43): content, description, content, description, $ref, $ref, $ref, $ref (+35 more)
 
-### Community 74 - "extractFromCarrier"
-Cohesion: 0.11
-Nodes (20): go.opentelemetry.io/otel/propagation.TextMapCarrier, go.opentelemetry.io/otel/propagation.TextMapPropagator, go.opentelemetry.io/otel/trace.SpanContext, run, ExtractFromCarrier(), extractFromCarrier(), injectToCarrier(), InjectTraceContextToCarrier() (+12 more)
+### Community 74 - "inputs"
+Cohesion: 0.05
+Nodes (42): description, required, description, default, description, required, BODY_FILE, DETAILS_SUMMARY (+34 more)
 
 ### Community 75 - "closed-loop/index.ts"
-Cohesion: 0.10
-Nodes (30): summarizeSession(), claudeDir, codexDir, listJsonl(), MARKS_DIR, marksReader, period, readSessions() (+22 more)
+Cohesion: 0.05
+Nodes (60): claudeBase(), claudeBlockEvent(), Client, codexEventMsg(), codexResponseItem(), Event, EventBase, EventKind (+52 more)
 
-### Community 76 - "ProductView"
-Cohesion: 0.12
-Nodes (22): usecase, usecase, ensurePublished(), SearchFilter, SearchFilter, parseProductListRange(), parseProductPriceFilter(), toDomainSearchFilter() (+14 more)
+### Community 76 - "Cursor"
+Cohesion: 0.06
+Nodes (40): CountProducts, CreateProduct, Dependencies, DTOs, GetProduct, ListLowStockProducts, ListProducts, Overview (+32 more)
 
 ### Community 77 - "go-cooldown/main_test.go"
 Cohesion: 0.09
 Nodes (57): bypass, finding, options, requirement, roundTripFunc, added(), appendOutput(), classify() (+49 more)
 
-### Community 78 - "New"
+### Community 78 - "with"
 Cohesion: 0.05
-Nodes (54): Attributes, go-boilerplate/internal/controller/handler/v1/addresses/gen.AddressCandidate, go-boilerplate/internal/usecase/address/mock.MockUsecase, TestUUID(), TestUUIDPtr(), server, newServer(), Test_server_GetAddresses() (+46 more)
+Nodes (42): if, permissions, runs-on, steps, timeout-minutes, concurrency, cancel-in-progress, group (+34 more)
 
-### Community 79 - "remove-licensed-scanners/index.ts"
-Cohesion: 0.09
-Nodes (29): removeEgressSections(), assertCleanWorktree(), commitPaths(), DirtyWorktreeError, git(), commitCount(), git(), trackedFiles() (+21 more)
+### Community 79 - "remove-doc-language/index.ts"
+Cohesion: 0.03
+Nodes (98): removeEgressSections(), listChildFiles(), ListFilesOptions, toAbsolutePath(), Transformer, updateAbsoluteFile(), updateFile(), assertCleanWorktree() (+90 more)
 
-### Community 80 - "PrometheusRecorder"
-Cohesion: 0.21
-Nodes (14): github.com/prometheus/client_golang/prometheus.CounterVec, github.com/prometheus/client_golang/prometheus.HistogramVec, PrometheusRecorder, ignoreAlreadyRegistered(), NewPrometheusRecorder(), RegisterRecorder(), collectMetrics(), Test_ignoreAlreadyRegistered() (+6 more)
+### Community 80 - "http_red_metrics_di_test.go"
+Cohesion: 0.05
+Nodes (40): fakeRegisterer, IsOpsPath(), TestIsOpsPath(), Middleware(), okHandler(), serve(), TestMiddleware(), ignoreAlreadyRegistered() (+32 more)
 
 ### Community 81 - "sqlc.yaml Options Affecting Go Code Generation (sqlc / PostgreSQL — pinned version in `mise.toml`)"
 Cohesion: 0.05
@@ -1505,65 +2041,61 @@ Nodes (43): 10. Build Tags & JSON Case Style, 1. Output & Package Configuration,
 Cohesion: 0.08
 Nodes (35): 401 Unauthorized Response, Invalid Field Details, 422 Unprocessable Entity Response, Nonpersistent Degraded Currency Conversion, Reference Currency Amount, Go Boilerplate OpenAPI Specification, OpenAPI-First Contract, OpenAPI Parameter Reference Guide (+27 more)
 
-### Community 83 - "NewMeta"
-Cohesion: 0.22
-Nodes (16): plainError, NewMeta(), asMetaError(), TestMeta_Code(), TestMeta_Details(), TestMeta_Message(), TestMeta_WithMessage(), TestMetaError_Error() (+8 more)
+### Community 84 - "with"
+Cohesion: 0.05
+Nodes (42): concurrency, cancel-in-progress, group, EXIT_CODE, permissions, runs-on, steps, timeout-minutes (+34 more)
 
-### Community 84 - "OperatingSystemConfig"
-Cohesion: 0.07
-Nodes (35): go.uber.org/fx.Shutdowner, net/http.Server, net.Listener, OperatingSystemConfig, NewServerConfig(), echo.MiddlewareFunc, Middleware(), TestMiddleware() (+27 more)
+### Community 85 - "with"
+Cohesion: 0.05
+Nodes (42): concurrency, cancel-in-progress, group, jobs, trivy-fs-release, name, on, pull_request (+34 more)
 
-### Community 85 - "RunFix"
-Cohesion: 0.22
-Nodes (10): OS, fixCollation(), RunFix(), Test_fixCollation(), Test_validateDatabaseName(), Test_withDatabase(), TestRunFix(), validateDatabaseName() (+2 more)
-
-### Community 86 - "markers.ts"
-Cohesion: 0.10
-Nodes (33): toRelativePath(), blockTransition(), cut(), keep(), LineOutcome, markerPattern(), MarkerPatterns, replaceTransition() (+25 more)
+### Community 86 - "remove-boilerplate-identity/index.ts"
+Cohesion: 0.19
+Nodes (18): toRelativePath(), deletePaths(), program, run(), selfDestruct(), stripFiles(), StrippedFile, BOILERPLATE_DELETE_PATHS (+10 more)
 
 ### Community 87 - "route_spec_parity_test.go"
-Cohesion: 0.17
+Cohesion: 0.16
 Nodes (20): echoRouteScan, routeIndex, routeRegistration, assertOpaque(), echoFuncSource(), echoPath(), echoSource(), isScannableGoFile() (+12 more)
 
-### Community 88 - "TracerFactory"
-Cohesion: 0.03
-Nodes (108): echo.Routes, go-boilerplate/internal/usecase/user/search.Usecase, H, NextFunc, spyRequest, strictHandlerFunc, BindHandler(), echo.Echo (+100 more)
+### Community 88 - "with"
+Cohesion: 0.05
+Nodes (41): permissions, runs-on, steps, timeout-minutes, concurrency, cancel-in-progress, group, jobs (+33 more)
 
-### Community 89 - "DBTX"
-Cohesion: 0.10
-Nodes (39): txKey, insertCartWithItem(), insertDiscontinuedProduct(), insertRecipientUser(), newIssueParams(), Test_commandService_IssueDiscontinuationCoupons(), TestNew(), DBTX (+31 more)
+### Community 89 - "context.Context"
+Cohesion: 0.01
+Nodes (144): Compose, ExecCompose, Interface, dbDriver, DBTX, stubDriver, stubTx, txManager (+136 more)
 
-### Community 90 - "RuneCount"
-Cohesion: 0.11
-Nodes (27): ErrorMsgGreaterThanMin(), ErrorMsgInRange(), ErrorMsgLessThanMax(), ErrorMsgMaxOrLess(), ErrorMsgMinOrMore(), ErrorMsgStrictInRange(), TestErrorMsgGreaterThanMin(), TestErrorMsgInRange() (+19 more)
+### Community 90 - "with"
+Cohesion: 0.05
+Nodes (41): concurrency, cancel-in-progress, group, jobs, osv-release, name, on, pull_request (+33 more)
 
 ### Community 91 - "verify-sample-removal/index.ts"
 Cohesion: 0.12
 Nodes (31): listSurvivingComponents(), main(), readDanglingHits(), readGitStatus(), readMakeHelp(), readRegisteredPaths(), refsFromWorktree(), ROOT_DIR (+23 more)
 
 ### Community 92 - "checks.ts"
-Cohesion: 0.11
-Nodes (26): RFC-7235, allowlistLocation(), asRepoPath(), collectMakeTargets(), CONFIG_FILE_RE, eachLineOutsideFence(), EXCLUDE_DIRS, expandBraces() (+18 more)
+Cohesion: 0.12
+Nodes (22): RFC-7235, allowlistLocation(), asRepoPath(), collectMakeTargets(), CONFIG_FILE_RE, eachLineOutsideFence(), EXCLUDE_DIRS, EXTERNAL_SKILLS (+14 more)
 
 ### Community 93 - "Decimal"
-Cohesion: 0.03
-Nodes (51): server, IssuePromotionalCouponsParams, IssuePromotionalCouponsView, ConvertInput, ConvertResult, ReferenceAmount, server, github.com/shopspring/decimal.Decimal (+43 more)
-
-### Community 94 - "context.Context"
 Cohesion: 0.02
-Nodes (102): commandService, service, stubDriver, stubTx, context.Context, go-boilerplate/internal/infrastructure/rdb/sqlc/gen.Campaigns, go-boilerplate/internal/infrastructure/rdb/sqlc/gen.Carts, go-boilerplate/internal/infrastructure/rdb/sqlc/gen.Coupons (+94 more)
+Nodes (99): Line, LineAttributes, server, service, StatusCountView, SummaryView, Usecase, Decimal (+91 more)
 
-### Community 95 - "server hook"
-Cohesion: 0.05
-Nodes (37): Echo context utilities, Notes, Role, server, Server construction, Test Strategy, core module, Design Policy (+29 more)
+### Community 94 - "New"
+Cohesion: 0.02
+Nodes (262): ClaimParams, Cart, Carts, SessionToken, Categories, openSeedDB(), Coupons, Decision (+254 more)
 
-### Community 96 - "RelayUsecase"
-Cohesion: 0.12
-Nodes (32): provideRelayUsecase(), Test_provideRelayUsecase(), NewNoopOutboxMetrics(), Store, Publisher, decodeHeaders(), Metrics, RelayDeps (+24 more)
+### Community 95 - "integration/README.md"
+Cohesion: 0.02
+Nodes (77): Echo context utilities, Notes, Role, server, Server construction, Test Strategy, core module, Design Policy (+69 more)
 
-### Community 97 - "send/index.ts"
+### Community 96 - "Publisher"
 Cohesion: 0.09
-Nodes (29): Candidate, looksSecret(), FINDING_KINDS, branch, DRY_RUN, gh(), INDEX_FILE, localSummary() (+21 more)
+Nodes (33): provideRelayUsecase(), Test_provideRelayUsecase(), provideRealtimePublisher(), Test_provideRealtimePublisher(), captureSendMessage(), newPublisher(), Test_publisher_Publish(), NewPublisher() (+25 more)
+
+### Community 97 - "properties"
+Cohesion: 0.05
+Nodes (41): description, example, format, nullable, type, description, description, example (+33 more)
 
 ### Community 98 - "remove-sample-api/index.ts"
 Cohesion: 0.12
@@ -1573,25 +2105,25 @@ Nodes (32): ADR-0114, assertWithinRoot(), DeletedPath, deletePaths(), DeletionRe
 Cohesion: 0.04
 Nodes (45): Aggregate, Anticorruption Layer, Context Map, DDD Pattern Ledger, Domain Event, Layered Architecture, Published Language, Repository (+37 more)
 
-### Community 100 - "score.ts"
-Cohesion: 0.17
-Nodes (20): ADR-0008, Cluster, clusterIssues(), clusterKey(), DEFAULT_WEIGHTS, failureRate(), FeedbackIssue, FindingKind (+12 more)
+### Community 100 - "properties"
+Cohesion: 0.05
+Nodes (41): description, $ref, description, example, format, type, description, example (+33 more)
 
-### Community 101 - "genctxkey/generator.go"
-Cohesion: 0.13
-Nodes (27): Param, extractQualifier(), GenerateCtxKey(), isValidIdentifier(), lastSegment(), resolveImportAlias(), resolveOutDir(), resolveTestValue() (+19 more)
+### Community 101 - "with"
+Cohesion: 0.05
+Nodes (40): permissions, runs-on, steps, timeout-minutes, concurrency, cancel-in-progress, group, HEAD_SHA (+32 more)
 
 ### Community 102 - "breaker"
-Cohesion: 0.17
+Cohesion: 0.15
 Nodes (19): breaker, BreakerConfig, breakerManager, breakerState, newBreaker(), newBreakerManager(), recordClosedFailures(), Test_breaker_allow() (+11 more)
 
-### Community 103 - "run"
-Cohesion: 0.14
-Nodes (6): Engine, run, msSince(), Test_msSince(), msgFields(), Test_msgFields()
+### Community 103 - ".Start"
+Cohesion: 0.03
+Nodes (30): Withdrawn, msSince(), msgFields(), Test_handler_Handle(), withdrawnMessage(), normalizeError(), visibilitySeconds(), parseApproxCount() (+22 more)
 
-### Community 104 - "NewMockClock"
-Cohesion: 0.11
-Nodes (34): Authenticator, buildAuthenticator(), buildJWKSURLProvider(), extractScopes(), New(), NewJWKS(), NewWithKeyResolver(), newAuthenticator() (+26 more)
+### Community 104 - "with"
+Cohesion: 0.05
+Nodes (40): permissions, runs-on, steps, timeout-minutes, concurrency, cancel-in-progress, group, jobs (+32 more)
 
 ### Community 105 - "Job Controller Layer (`internal/controller/job`) Guide"
 Cohesion: 0.05
@@ -1601,25 +2133,25 @@ Nodes (38): 1. Starting and Ending a Span in the Controller Layer, 2. DI of Trac
 Cohesion: 0.11
 Nodes (25): ALLOWANCES, EXCLUDED_DIRECTORIES, EXCLUDED_PREFIXES, findings, listMarkdown(), REPO_ROOT, Allowance, ALLOWED_PREFIXES (+17 more)
 
-### Community 107 - "InstanceID"
+### Community 107 - "with"
 Cohesion: 0.05
-Nodes (57): cleanupFixture, github.com/aws/aws-sdk-go-v2/service/dynamodb/types.AttributeValueMemberN, go-boilerplate/internal/usecase/boundary/clock/mock.MockClock, go-boilerplate/internal/usecase/boundary/realtime/mock.MockInstanceLeaseStore, go-boilerplate/internal/usecase/boundary/realtime/mock.MockOrphanReclaimer, provideOrphanSweeperFactory(), fromItem(), fromNano() (+49 more)
+Nodes (40): concurrency, cancel-in-progress, group, env, permissions, runs-on, steps, strategy (+32 more)
 
-### Community 108 - "newWorkerUnderTest"
-Cohesion: 0.14
-Nodes (12): New(), newWorkerUnderTest(), Test_workerImpl_Consumer(), Test_workerImpl_FailureHandler(), Test_workerImpl_Handler(), Test_workerImpl_Name(), TestNew(), Consumer (+4 more)
+### Community 108 - "with"
+Cohesion: 0.05
+Nodes (40): concurrency, cancel-in-progress, group, permissions, runs-on, steps, timeout-minutes, jobs (+32 more)
 
-### Community 109 - "Outbox Subsystem Design Reference"
-Cohesion: 0.13
-Nodes (15): 1. Role theory (what, and what for), 2.1 Outbox row lifecycle (`status` column: `pending` / `published` / `dead`), 2.2 Relay poll loop (`Engine.Run` + `RelayUsecase.RelayBatch`), 2. State transitions, 3.1 Package placement and dependency direction, 3.2 Per-batch action sequence (relay process), 3. Implementation locations (where in the architecture it lives and acts), 4. What an integrator implements (the parts the subsystem does not provide) (+7 more)
+### Community 109 - "with"
+Cohesion: 0.05
+Nodes (40): concurrency, cancel-in-progress, group, jobs, pin-actions-check, name, on, pull_request (+32 more)
 
-### Community 110 - "workflow.ts"
-Cohesion: 0.14
-Nodes (19): splitJobs(), SplitWorkflow, toLine(), usesActionPattern(), WorkflowJob, WorkflowLine, WorkflowStep, ALLOWED_SECRET (+11 more)
+### Community 110 - "ref_node_path"
+Cohesion: 0.05
+Nodes (73): BLOCK_SCALAR_HEAD, callsCommentAction(), callsReusableWorkflow(), checkCommentStep(), COMMENT_ACTION, COMMENT_ACTION_USE, conditionOf(), CutOffScan (+65 more)
 
-### Community 111 - "NewRole"
-Cohesion: 0.09
-Nodes (28): Role, RoleCode, Roles, NewRole(), RoleRepository, Test_RoleCode_valid(), TestNewRole(), TestRole_Code() (+20 more)
+### Community 111 - "with"
+Cohesion: 0.05
+Nodes (40): concurrency, cancel-in-progress, group, jobs, pin-images-check, name, on, pull_request (+32 more)
 
 ### Community 112 - "internal/observability"
 Cohesion: 0.05
@@ -1629,69 +2161,69 @@ Nodes (38): 1.1 NewResource / NewMeterProvider, 1.2 NewLoggerProvider / NewLogCo
 Cohesion: 0.05
 Nodes (37): 1. Application Execution, 2. Execution Profile Switching, 3. Environment-Based Dependency Switching, Adapter — explicit wiring only (never forced into the default graph), Assemble dependencies, Bring frameworks into Domain / Usecase, Composition Root, Core — always wired (shared substrate) (+29 more)
 
-### Community 114 - "MakeAvailableAuthn"
-Cohesion: 0.07
-Nodes (39): server, go-boilerplate/internal/controller/handler/v1/users/detail/gen.UserResponse, go-boilerplate/internal/controller/handler/v1/users/feed/gen.GetUsersFeedRequestObject, go-boilerplate/internal/controller/handler/v1/users/feed/gen.GetUsersFeedResponseObject, go-boilerplate/internal/controller/handler/v1/users/feed/gen.UserResponse, go-boilerplate/internal/controller/handler/v1/users/search/gen.UsersSearchResponseItem, go-boilerplate/internal/usecase/user/mock.MockUsecase, go-boilerplate/internal/usecase/user/search/mock.MockUsecase (+31 more)
+### Community 114 - "with"
+Cohesion: 0.05
+Nodes (39): concurrency, cancel-in-progress, group, permissions, runs-on, steps, timeout-minutes, jobs (+31 more)
 
 ### Community 115 - "outbox_system_cqrs_test.go"
-Cohesion: 0.23
-Nodes (20): New(), assertSkipLockedContention(), canceledContext(), emitParams(), store, newTestStore(), orderedEmitParams(), Test_store_ClaimPending() (+12 more)
+Cohesion: 0.35
+Nodes (16): canceledContext(), emitParams(), newTestStore(), orderedEmitParams(), Test_store_ClaimPending(), Test_store_ClaimPending_channelIsolation(), Test_store_ClaimPending_headOfLine(), Test_store_CountBlockedStreams() (+8 more)
 
 ### Community 116 - "Sequence"
-Cohesion: 0.05
-Nodes (52): cursorValidator, sseFixture, sseSleeper, parseCursor(), resolveCursor(), Test_parseCursor(), Test_resolveCursor(), store (+44 more)
+Cohesion: 0.02
+Nodes (126): SchemeAuthenticator, streamTicket, stubScheme, streamGrantSlot, revocationFixture, sseFixture, stubCursorValidator, stubTicketVerifier (+118 more)
 
 ### Community 117 - "doc-ref-lint/index.ts"
 Cohesion: 0.12
-Nodes (28): adr, files, findings, readRepositoryFile(), repositoryPath(), root, skip, write (+20 more)
+Nodes (30): adr, files, findings, readRepositoryFile(), repositoryPath(), root, skip, walk() (+22 more)
 
-### Community 118 - "StreamTicket"
-Cohesion: 0.11
-Nodes (28): fromItem(), key(), New(), store, newStore(), Test_fromItem(), Test_key(), Test_store_Find() (+20 more)
+### Community 118 - "with"
+Cohesion: 0.05
+Nodes (39): concurrency, cancel-in-progress, group, APP_NAME, CODE_OWNERS, COPILOT_TITLE, COPYRIGHT_HOLDER, COPYRIGHT_YEAR (+31 more)
 
 ### Community 119 - "unit_test_mapping_completeness_test.go"
-Cohesion: 0.11
-Nodes (32): prodSubject, io/fs.DirEntry, TestFxPopulateHasConstructionErrorGuard(), collectInlineXerrorsNew(), Test_collectInlineXerrorsNew(), TestNoInlineXerrorsNew(), collectSkipReasonViolations(), commentStart() (+24 more)
+Cohesion: 0.16
+Nodes (23): prodSubject, Step 3. Plan the Test Structure, Step 3. Plan the Test Structure, 1. Structure, TestFxPopulateHasConstructionErrorGuard(), TestNoInlineXerrorsNew(), TestSkipReasonDoesNotNameCoveringTest(), TestSubtestGroupPolicy() (+15 more)
 
-### Community 120 - "ConsumerQueueConfig"
-Cohesion: 0.15
-Nodes (12): ConsumerQueueConfig, NewConsumerQueueConfig(), provideWithdrawalArchiveQueue(), provideWithdrawalArchiveQueueStats(), provideWithdrawalArchiveWorker(), newConsumerQueueConfig(), newWithdrawalArchiveQueueForTest(), Test_provideWithdrawalArchiveQueue() (+4 more)
+### Community 120 - "with"
+Cohesion: 0.05
+Nodes (39): concurrency, cancel-in-progress, group, jobs, sync-versions-check, name, on, pull_request (+31 more)
 
-### Community 121 - ".attempt"
+### Community 121 - ".doWithRetry"
 Cohesion: 0.09
-Nodes (30): buildRequest(), client, Request, Profile, Registry, Test_noFollowRedirect(), noFollowRedirect(), readBody() (+22 more)
+Nodes (16): client, Header, Method, Request, Response, buildRequest(), normalizeTransportError(), redactErrMessage() (+8 more)
 
-### Community 122 - "NewAuthenticator"
-Cohesion: 0.17
-Nodes (15): ctxKeyForTest, IdentityResolver, SchemeAuthenticator, stubScheme, authExtractor(), extractBearerToken(), isBearerScheme(), NewAuthenticator() (+7 more)
+### Community 122 - "fields"
+Cohesion: 0.05
+Nodes (39): kind, of, omit, fields, kind, of, kind, of (+31 more)
 
-### Community 123 - "weekly/index.ts"
-Cohesion: 0.09
-Nodes (34): buildConcernPrompt(), Concern, INTEGRATION_LABEL, parseConcerns(), renderIntegrationBody(), renderRollupComment(), ROLLED_UP_REASON, rollupDestinations() (+26 more)
+### Community 123 - "send/index.ts"
+Cohesion: 0.03
+Nodes (105): ADR-0008, Candidate, CandidateReason, CORRECTIVE_MARKERS, DEFAULT_LIMIT, excerpt(), INJECTED_MARKERS, isCorrective() (+97 more)
 
 ### Community 124 - "outbox_payload_parity_test.go"
-Cohesion: 0.11
-Nodes (38): payloadFieldRule, payloadParityDoc, payloadParityEntry, collectBuildPayloadNames(), collectDirPayloadNames(), collectEventPackages(), collectOutboxPayloadParityViolations(), collectPayloadJSONTags() (+30 more)
+Cohesion: 0.10
+Nodes (42): payloadFieldRule, payloadParityDoc, payloadParityEntry, collectBuildPayloadNames(), collectDirPayloadNames(), collectEventPackages(), collectOutboxPayloadParityViolations(), collectPayloadJSONTags() (+34 more)
 
-### Community 125 - "dependencies"
-Cohesion: 0.07
-Nodes (27): class-variance-authority, dependencies, class-variance-authority, fuse.js, hast-util-from-html, hast-util-to-jsx-runtime, highlight.js, lucide-react (+19 more)
+### Community 125 - "rules"
+Cohesion: 0.06
+Nodes (39): casing, defined, enum, extends, assertions, severity, subject, assertions (+31 more)
 
-### Community 126 - "NewLimit"
-Cohesion: 0.29
-Nodes (6): NewLimit(), TestLimit_Value(), TestLimit_Value32(), TestNewLimit(), Limit, LimitPolicy
-
-### Community 127 - "query_metric.go"
+### Community 126 - "with"
 Cohesion: 0.05
-Nodes (49): fakeQueryRecorder, queryLogData, queryLogKey, queryNameKey, queryTracer, go-boilerplate/internal/logging/mock.MockLogger, TestStartTestSpanForEcho(), buildQueryAttrs() (+41 more)
+Nodes (38): concurrency, cancel-in-progress, group, CLAUDE_CODE_TOKEN, ISSUE_NUMBER, types, jobs, summarize (+30 more)
 
-### Community 128 - "NewApplicationConfig"
-Cohesion: 0.11
-Nodes (21): Collector, fakeRegisterer, github.com/prometheus/client_golang/prometheus.Collector, NewApplicationConfig(), Test_server_GetVersion(), TestBindHandler(), ObservabilityModule(), TestObservabilityModule() (+13 more)
+### Community 127 - "TraceContext"
+Cohesion: 0.29
+Nodes (4): TestTraceContext_ParentSpanID(), TestTraceContext_SpanID(), TestTraceContext_TraceID(), TraceContext
 
-### Community 129 - "Cart"
-Cohesion: 0.03
-Nodes (64): Attributes, CartItemView, CartView, Evaluation, ItemIssue, MergeCartResult, MergeOnLoginParams, ProductSnapshotAttributes (+56 more)
+### Community 128 - "register"
+Cohesion: 0.50
+Nodes (4): Register(), register(), Test_register(), TestRegister()
+
+### Community 129 - "Is"
+Cohesion: 0.04
+Nodes (34): CandidateView, Result, Usecase, server, CartView, MergeCartResult, MergeOnLoginParams, RemoveItemParams (+26 more)
 
 ### Community 130 - "Codex CLI Operational Safeguards"
 Cohesion: 0.22
@@ -1701,53 +2233,53 @@ Nodes (8): CI-first validation, Codex CLI Operational Safeguards, Execution and 
 Cohesion: 0.06
 Nodes (35): 1. Writing search in Repository, 2. Writing business logic, 3. Returning sqlc Row, About Nullable, About span name, About UUID, Anti-Patterns, Architecture Position (+27 more)
 
-### Community 132 - "NewProductSnapshot"
-Cohesion: 0.28
-Nodes (14): CartItem, ProductSnapshot, NewProductSnapshot(), CartItem, newDiscontinuedEvalSnapshot(), newEvalItem(), newEvalPrice(), newEvalSnapshot() (+6 more)
+### Community 132 - "with"
+Cohesion: 0.05
+Nodes (38): concurrency, cancel-in-progress, group, BASE_REF, GATE_BASE, GITHUB_TOKEN, jobs, tool-cooldown (+30 more)
 
-### Community 133 - "compilerOptions"
-Cohesion: 0.08
-Nodes (25): compilerOptions, isolatedModules, jsx, lib, module, moduleResolution, noEmit, paths (+17 more)
+### Community 133 - "with"
+Cohesion: 0.05
+Nodes (37): concurrency, cancel-in-progress, group, jobs, migration-check, runs-on, steps, timeout-minutes (+29 more)
 
-### Community 134 - "newPurchaseWithStatus"
-Cohesion: 0.09
-Nodes (30): go-boilerplate/internal/controller/handler/v1/purchases/shippable/gen.PurchaseDispatchGroupResponse, go-boilerplate/internal/usecase/purchase/mock.MockUsecase, limitParam(), server, newDispatchGroupView(), newServer(), Test_limitParam(), Test_server_GetPurchasesShippable() (+22 more)
+### Community 134 - "with"
+Cohesion: 0.05
+Nodes (37): concurrency, cancel-in-progress, group, ACTIONABLE, GITHUB_TOKEN, jobs, report, name (+29 more)
 
-### Community 135 - "skill-lint/rules.test.ts"
-Cohesion: 0.14
-Nodes (17): onlyIn(), readMakefileSources(), agentName(), checkAgentParity(), checkPlatformOnlyAllowlist(), checkSkillParity(), EnvLayout, formatFindings() (+9 more)
+### Community 135 - "skill-lint/rules.ts"
+Cohesion: 0.10
+Nodes (32): compareHeadingStructure(), extractSectionRefs(), hasTranslationNote(), Heading, IGNORE_DIRECTIVE, onlyIn(), readMakefileSources(), agentName() (+24 more)
 
 ### Community 136 - "Downstream"
-Cohesion: 0.12
-Nodes (20): Profile, retryBudget, staticRegistry, provideJWKSDownstreamProfile(), provideHTTPClientRegistry(), Test_provideHTTPClientRegistry(), NewDownstreamProfile(), RequiredDownstream() (+12 more)
+Cohesion: 0.10
+Nodes (29): Downstream, DownstreamProfile, Profile, Registry, retryBudget, staticRegistry, provideHTTPClientRegistry(), Test_provideHTTPClientRegistry() (+21 more)
 
-### Community 137 - "go.uber.org/fx.Option"
-Cohesion: 0.08
-Nodes (46): go.uber.org/fx.Option, ControllerModule(), TestControllerModule(), TestControllerModule_GraphIsValid(), AuthnModule(), authnDeps(), resolverDeps(), Test_allowInsecureJWKSURL() (+38 more)
+### Community 137 - "settings"
+Cohesion: 0.05
+Nodes (38): dec-order, disable-dec-order-check, disable-init-func-first-check, ignore-underscore-vars, threshold, default-signifies-exhaustive, alphabetical, constructor (+30 more)
 
 ### Community 138 - "Distributed Ready Architecture (v3 requirements)"
 Cohesion: 0.06
 Nodes (34): Authentication / Authorization Boundary, Communicating on the assumption of failure, Configuration Management, Contract Management, Database Boundary Support, Declaring the boundaries, Distributed Context Management, Distributed Logging (+26 more)
 
-### Community 139 - "graphify-check/main_test.go"
-Cohesion: 0.11
-Nodes (36): hit, pathLister, violation, checkNamespaces(), diffAgainst(), excerpt(), inspect(), listTracked() (+28 more)
+### Community 139 - "go_pkg_strings"
+Cohesion: 0.02
+Nodes (166): Param, hit, pathLister, violation, collectMarkedParams(), collectRunWrapped(), collectUnwrappedOperations(), handlerRoot() (+158 more)
 
 ### Community 140 - "verify-setup/index.ts"
-Cohesion: 0.14
-Nodes (26): expectedIdentity(), main(), read(), requireEnv(), ROOT_DIR, SELF_DIR, selfDestruct(), SETUP_DIR (+18 more)
+Cohesion: 0.08
+Nodes (44): listFilesRecursive(), ChangedFile, collectTargetFiles(), program, replaceInFile(), run(), ensureModuleArguments(), ensureSimpleModuleName() (+36 more)
 
 ### Community 141 - "GitHub Actions Workflows"
 Cohesion: 0.11
 Nodes (20): Actions Lint, App Boot Check, Auto-generate Docs, Capability Diff, Checkov Scan, Claude Assistant Workflow, Closed Loop Summarize, Closed Loop Weekly (+12 more)
 
 ### Community 142 - "request_unknown_field_rejection_test.go"
-Cohesion: 0.11
-Nodes (41): closureVerdict, requestSchemaSubject, github.com/getkin/kin-openapi/openapi3.Content, github.com/getkin/kin-openapi/openapi3.Operation, github.com/getkin/kin-openapi/openapi3.Paths, github.com/getkin/kin-openapi/openapi3.Schema, github.com/getkin/kin-openapi/openapi3.SchemaRef, github.com/getkin/kin-openapi/openapi3.SecurityRequirements (+33 more)
+Cohesion: 0.17
+Nodes (20): closureVerdict, requestSchemaSubject, closed(), collectRequestBodySchemas(), composed(), contentKeys(), evaluateClosure(), flattenAllOf() (+12 more)
 
-### Community 143 - "graphify-pending/main_test.go"
+### Community 143 - "graphify-pending/main.go"
 Cohesion: 0.11
-Nodes (35): manifestEntry, pending, atoiOrZero(), emitCounts(), gitOutput(), isDocument(), lastSemanticCommit(), loadIgnore() (+27 more)
+Nodes (34): manifestEntry, atoiOrZero(), emitCounts(), gitOutput(), isDocument(), lastSemanticCommit(), loadIgnore(), main() (+26 more)
 
 ### Community 144 - ".claude/skills/full-verify/scripts/run.sh"
 Cohesion: 0.20
@@ -1761,73 +2293,73 @@ Nodes (24): add_module(), attempt_module(), cb_on_fail(), cb_reset(), code_exts(
 Cohesion: 0.18
 Nodes (11): ADR-0101: A single runtime image with command override (no purpose-specific images), Alternatives Considered, Consequences, Context, Decision, Dedicated migration image, Init-container that pulls migration binary separately, Negative Consequences (+3 more)
 
-### Community 147 - "devDependencies"
-Cohesion: 0.08
-Nodes (25): devDependencies, eslint, eslint-plugin-security, jsdom, msw, @testing-library/jest-dom, @testing-library/react, @types/hast (+17 more)
+### Community 147 - "responses"
+Cohesion: 0.05
+Nodes (37): content, description, $ref, $ref, $ref, $ref, $ref, $ref (+29 more)
 
-### Community 148 - "portal-app.tsx"
-Cohesion: 0.07
-Nodes (42): ADR-0001, ADR-0021, DocsJson, docsJsonSchema, PortalGroup, portalGroupSchema, PortalItem, portalItemSchema (+34 more)
+### Community 148 - "responses"
+Cohesion: 0.05
+Nodes (37): content, description, $ref, $ref, $ref, $ref, $ref, $ref (+29 more)
 
-### Community 149 - "OutboxConfig"
-Cohesion: 0.09
-Nodes (13): OutboxConfig, NewOutboxConfig(), Test_provideRelaySettings(), Endpoint, NewEndpoint(), parseEndpoint(), Test_parseEndpoint(), TestNewEndpoint() (+5 more)
+### Community 149 - "responses"
+Cohesion: 0.05
+Nodes (37): content, description, $ref, $ref, $ref, $ref, $ref, $ref (+29 more)
 
-### Community 150 - "Client"
-Cohesion: 0.09
-Nodes (26): Candidate, Endpoint, zipcloudResponse, zipcloudResult, Client, NewDownstreamProfile(), NewHTTP(), RequiredDownstream() (+18 more)
+### Community 150 - "core/auth_test.go"
+Cohesion: 0.18
+Nodes (16): recordingLifecycle, allowInsecureJWKSURL(), Test_allowInsecureJWKSURL(), newRetryBudget(), Test_newRetryBudget(), Test_retryBudget(), Test_retryBudget_refill(), Test_retryBudget_tryConsume() (+8 more)
 
 ### Community 151 - "base-branch/main_test.go"
 Cohesion: 0.18
-Nodes (18): releaseLine, latestRelease(), lsRemoteReleases(), main(), parseLine(), parseTriple(), run(), checkoutOf() (+10 more)
+Nodes (16): releaseLine, latestRelease(), lsRemoteReleases(), parseLine(), parseTriple(), checkoutOf(), gitEnv(), remoteWithInvertedDates() (+8 more)
 
-### Community 152 - "WithStreamGrant"
-Cohesion: 0.22
-Nodes (17): streamGrantSlot, streamGrantSlotKey, stubTicketVerifier, GetStreamGrant(), GetStreamRevalidator(), RequireStreamGrant(), SetStreamGrant(), SetStreamRevalidator() (+9 more)
+### Community 152 - "responses"
+Cohesion: 0.05
+Nodes (37): content, description, $ref, $ref, $ref, $ref, $ref, $ref (+29 more)
 
 ### Community 153 - "Pool"
-Cohesion: 0.29
-Nodes (5): dbLocal(), dbTest(), Config, Pool, serveProject()
-
-### Community 154 - "decimal_test.go"
 Cohesion: 0.16
-Nodes (21): mustParse(), TestDecimal_Add(), TestDecimal_Cmp(), TestDecimal_DivRound(), TestDecimal_Equal(), TestDecimal_IsNegative(), TestDecimal_IsZero(), TestDecimal_MarshalJSON() (+13 more)
+Nodes (13): Config, DBAdmin, Pool, dbLocal(), dbTest(), NewPool(), serveProject(), Test_dbLocal() (+5 more)
+
+### Community 154 - "responses"
+Cohesion: 0.05
+Nodes (37): content, description, $ref, $ref, $ref, $ref, $ref, $ref (+29 more)
 
 ### Community 155 - "skill-lint/index.ts"
 Cohesion: 0.09
 Nodes (28): extractNumberedSections(), agentFiles, ALLOWLIST_REL, basenameIndex, buildSectionIndex(), claudeSections, codexAgentFiles, codexMarkdownFiles (+20 more)
 
-### Community 156 - "Test_server_GetStream"
-Cohesion: 0.19
-Nodes (12): go-boilerplate/internal/usecase/realtime/mock.MockCursorValidator, stubStreamer, echo.Context, server, grantFor(), newContext(), newServer(), Test_server_GetStream() (+4 more)
+### Community 156 - "StreamRequest"
+Cohesion: 0.21
+Nodes (4): stubStreamer, newServer(), StreamRequest, stubStreamer
 
-### Community 157 - "remove-doc-language/index.ts"
-Cohesion: 0.12
-Nodes (27): toAbsolutePath(), Mode, applyOperation(), LanguageChoice, Options, planFold(), program, readRepoFile() (+19 more)
+### Community 157 - "with"
+Cohesion: 0.06
+Nodes (36): concurrency, cancel-in-progress, group, BASE_REF, GATE_BASE, permissions, runs-on, steps (+28 more)
 
-### Community 158 - "newEngine"
-Cohesion: 0.09
-Nodes (34): revocationBody, wakeupBody, github.com/aws/aws-sdk-go-v2/service/sns/types.MessageAttributeValue, go-boilerplate/internal/controller/realtime/mock.MockFanoutObserver, go-boilerplate/internal/controller/realtime/mock.MockReprovisioner, go-boilerplate/internal/controller/realtime/mock.MockRevoker, go-boilerplate/internal/controller/realtime/mock.MockWaker, go-boilerplate/internal/usecase/boundary/realtime/mock.MockInstanceSubscription (+26 more)
+### Community 158 - "with"
+Cohesion: 0.06
+Nodes (36): concurrency, cancel-in-progress, group, jobs, licensed-scanners-removal-check, permissions, runs-on, steps (+28 more)
 
 ### Community 159 - "classify"
-Cohesion: 0.12
-Nodes (37): pubSubSmoke, Test_dispatchByType(), Test_pubSubSmoke_attributeSteps(), Test_pubSubSmoke_firstQueue(), Test_pubSubSmoke_kmsKey(), Test_pubSubSmoke_listSubscriptions(), Test_pubSubSmoke_managedSSE(), Test_pubSubSmoke_notificationTypes() (+29 more)
+Cohesion: 0.10
+Nodes (44): isNotification(), Test_dispatchByType(), Test_isNotification(), Test_pubSubSmoke_attributeSteps(), Test_pubSubSmoke_firstQueue(), Test_pubSubSmoke_kmsKey(), Test_pubSubSmoke_listSubscriptions(), Test_pubSubSmoke_managedSSE() (+36 more)
 
-### Community 160 - "Purchase"
+### Community 160 - "Wrap"
 Cohesion: 0.03
-Nodes (66): CreatePurchaseParams, PurchaseView, ReferenceAmountView, Usecase, Event, canceled, created, createdDetail (+58 more)
+Nodes (102): 自動派生ルール（spec に書かない）, newCLIConfig(), newConfigForSeed(), 自動派生ルール（spec に書かない）, The Repository write contract, GET 発送待ち一覧（まとめ発送・admin）, NewMeta(), asMetaError() (+94 more)
 
 ### Community 161 - "fence.ts"
-Cohesion: 0.16
-Nodes (21): basename(), COMMENT_ACTION, COMMENT_ACTION_USE, compareImplementations(), extractFenceFor(), fencesBody(), FenceScan, findFixedFences() (+13 more)
+Cohesion: 0.15
+Nodes (22): basename(), COMMENT_ACTION, COMMENT_ACTION_USE, compareImplementations(), extractFenceFor(), fencesBody(), FenceScan, findFixedFences() (+14 more)
 
 ### Community 162 - "Repo Ops Runbook"
 Cohesion: 0.07
 Nodes (28): 0. Finding the authoritative source, 10. `commitlint: not found` / `orval: not found` / `ERR_PNPM_VERIFY_DEPS_BEFORE_RUN` / a stale tool version, 11. Hook map — what runs when, and what to do when it fails for reasons outside your change, 12. `pin-images-check` / `pin-actions-check` — fail-closed lockfiles, 13. "Migration version gap / duplicate" from pre-commit, 14. Local S3 calls return 503, 15. Per-environment Docker images, 16. `sync-versions` drift (+20 more)
 
-### Community 163 - "newFanoutFixture"
-Cohesion: 0.05
-Nodes (58): AttributesBuilder, ClientConfig, fanoutFixture, queueAttributes, QueueAttributesInput, redrivePolicy, provideRealtimePublisher(), NewQueueAttributes() (+50 more)
+### Community 163 - ".Infra"
+Cohesion: 0.01
+Nodes (264): AttributesBuilder, cleanupFixture, ClientConfig, Clients, fanoutFixture, queueAttributes, QueueAttributesInput, SubscriptionTarget (+256 more)
 
 ### Community 164 - "Architecture Rules"
 Cohesion: 0.05
@@ -1835,59 +2367,59 @@ Nodes (40): AI Agent Rules, Allowed Dependencies, Allowed in Domain, Architectur
 
 ### Community 165 - "resolve_test.go"
 Cohesion: 0.09
-Nodes (39): GitContext, GitProbe, LeaseProbe, probeStub, Values, bytes.Buffer, Config, Resolver (+31 more)
+Nodes (37): GitContext, GitProbe, LeaseProbe, probeStub, Resolver, Values, hasGitEntry(), mockAuthIssuer() (+29 more)
 
 ### Community 166 - "users"
-Cohesion: 0.06
-Nodes (19): prefectures, users, roles, user_roles, user_identities, product_statuses, product_categories, products (+11 more)
-
-### Community 167 - "Deps"
-Cohesion: 0.02
-Nodes (105): DefineCampaignParams, server, server, IssueCouponParams, github.com/oapi-codegen/runtime/types.UUID, go-boilerplate/internal/controller/handler/v1/campaigns/claims/gen.CouponResponse, go-boilerplate/internal/controller/handler/v1/campaigns/claims/gen.PostCampaignsClaimsRequestObject, go-boilerplate/internal/controller/handler/v1/campaigns/claims/gen.PostCampaignsClaimsResponseObject (+97 more)
-
-### Community 168 - "sqs_test.go"
 Cohesion: 0.18
-Nodes (16): NewDeadLetter(), Config, NewConsumer(), Config, newConsumer(), newConsumerWithConfig(), Test_consumer_Ack(), Test_consumer_Extend() (+8 more)
+Nodes (7): prefectures, users, user_identities, users_search_text_trgm_idx, inquiries, inquiries_updated_at_id_index, inquiry_messages
+
+### Community 167 - "go_pkg_context"
+Cohesion: 0.06
+Nodes (34): zipcloudResponse, zipcloudResult, ctxKeyForTest, policyStatement, redrivePolicy, revocationBody, wakeupBody, authnSlotKey (+26 more)
+
+### Community 168 - "delete"
+Cohesion: 0.06
+Nodes (36): content, description, description, $ref, $ref, $ref, $ref, $ref (+28 more)
 
 ### Community 169 - "tool-cooldown/main.go"
-Cohesion: 0.13
-Nodes (37): added(), addedFrom(), appendOutput(), baseDeclarations(), classify(), declarationPaths(), diffAdded(), fenced() (+29 more)
+Cohesion: 0.14
+Nodes (38): added(), addedFrom(), appendOutput(), baseDeclarations(), classify(), declarationPaths(), diffAdded(), fenced() (+30 more)
 
-### Community 170 - "integration/README.md"
-Cohesion: 0.07
-Nodes (27): 1 Do not use DB / SQL / Repository, 2 Mock Usecase, 3 Actually hit HTTP, 4 Verify with response types, 5 Wire a middleware-order contract from the DI providers, not by hand, `AssertErrorResponse(t, actual, wantStatus)`, `AssertErrorResponseBody(t, actual, wantStatus)`, `AssertJSONResponseType[T any]` (+19 more)
+### Community 170 - "with"
+Cohesion: 0.06
+Nodes (36): with, allowed-domains, allowed-ips, artifact-name, body-file, cache, cache-from, cache-to (+28 more)
 
-### Community 171 - "newRevocationServer"
-Cohesion: 0.04
-Nodes (76): openAPIAllowPolicy, openAPIDetailPolicy, github.com/getkin/kin-openapi/openapi3.PathItem, github.com/getkin/kin-openapi/openapi3.ResponseRef, github.com/getkin/kin-openapi/openapi3.T, github.com/getkin/kin-openapi/routers.Router, github.com/labstack/echo/v5/middleware.Skipper, stubCursorValidator (+68 more)
+### Community 171 - "net/http.Request"
+Cohesion: 0.08
+Nodes (16): openAPIAllowPolicy, openAPIDetailPolicy, stubAllowPolicy, stubDetailPolicy, extractBearerToken(), Test_extractBearerToken(), Test_noFollowRedirect(), noFollowRedirect() (+8 more)
 
 ### Community 172 - "usecase/tools/README.md"
-Cohesion: 0.08
-Nodes (20): Behavior, Constants, Cursor-based, Offset-based, paging, Test coverage exception, Top-N (no pagination), Usage (+12 more)
+Cohesion: 0.07
+Nodes (24): Behavior, datetime, Role, Usage, Behavior, Constants, Cursor-based, Offset-based (+16 more)
 
-### Community 173 - "user_domain_test.go"
-Cohesion: 0.16
-Nodes (23): newAccessorUser(), newUserWithUpdatedAt(), newValidUser(), Test_User_ensureNotDeleted(), Test_User_ensureUpdatedAt(), Test_validateDeletedAt(), TestNew(), TestUser_Building() (+15 more)
+### Community 173 - "with"
+Cohesion: 0.06
+Nodes (35): concurrency, cancel-in-progress, group, jobs, trustabl, name, on, schedule (+27 more)
 
 ### Community 174 - "mermaid-lint/index.ts"
-Cohesion: 0.20
+Cohesion: 0.18
 Nodes (17): EXCLUDE_DIRS, EXCLUDE_FILES, EXCLUDE_PREFIXES, extractMermaidBlocks(), isExcludedPath(), isTargetMarkdown(), MermaidBlock, shouldDescend() (+9 more)
 
-### Community 175 - "Storage"
-Cohesion: 0.11
-Nodes (27): github.com/johannesboyne/gofakes3.Backend, go-boilerplate/internal/usecase/boundary/objectstorage/mock.MockStorage, listedKeys(), newFakeS3(), newPartialDeleteFailureS3(), newStorage(), newStorageWithOutbound(), putObjects() (+19 more)
+### Community 175 - "properties"
+Cohesion: 0.06
+Nodes (35): description, description, example, format, type, messageId, description, example (+27 more)
 
-### Community 176 - "newTestUsecase"
-Cohesion: 0.11
-Nodes (32): go-boilerplate/internal/domain/inquiry/mock.MockRepository, go-boilerplate/internal/usecase/boundary/realtime/mock.MockSequenceAllocator, go-boilerplate/internal/usecase/outbox/mock.MockEmitUsecase, go-boilerplate/internal/usecase/realtime/mock.MockTicketIssuer, deps, expectAppendSucceeds(), deps, Test_usecase_appendForUser() (+24 more)
+### Community 176 - "node"
+Cohesion: 0.06
+Nodes (33): 1. Inventory every direct pin, 2. Classify, then ask which fresh candidates to triage, 3. One consolidated adoption decision, 4. Apply the approved plan through the owners, 5. Audit and verify the resulting graph, All Version Upgrade, Authority and scope, 10. Final Report (+25 more)
 
-### Community 177 - "cookieAttrs"
+### Community 177 - "cookie_parser_test.go"
 Cohesion: 0.14
-Nodes (29): cookieAttrs, buildSetCookie(), canonicalAttrKey(), delAttr(), parseSetCookie(), setBoolAttr(), setKVAttr(), splitAttr() (+21 more)
+Nodes (29): cookieAttrs, SecurityCookie, buildSetCookie(), canonicalAttrKey(), delAttr(), parseSetCookie(), setBoolAttr(), setKVAttr() (+21 more)
 
-### Community 178 - "docs-viewer"
-Cohesion: 0.12
-Nodes (16): Docs Portal HTML Shell, Docs Viewer Dependency Policy, Commands, Dependency policy, docs-viewer, Relationship to the design system, Rendering documents, Structure (+8 more)
+### Community 178 - "properties"
+Cohesion: 0.06
+Nodes (34): description, enum, example, type, description, example, type, description (+26 more)
 
 ### Community 179 - "ADR-0093: Multi-layer security scanning, splitting reporting from gating, on hardened runners"
 Cohesion: 0.13
@@ -1898,36 +2430,32 @@ Cohesion: 0.67
 Nodes (3): Architecture Decision Records, ADR Template, Architecture Decisions Redirect
 
 ### Community 181 - "CLI core"
-Cohesion: 0.13
-Nodes (15): Database Slot CLI, Dump Schema CLI, Fix Collation CLI, Merge DML CLI, Migration CLI, Outbox Relay CLI, CLI core, Command List (+7 more)
+Cohesion: 0.07
+Nodes (31): Build User Feature Tutorial, Application Error Taxonomy, Database Slot CLI, Dump Schema CLI, Fix Collation CLI, Job CLI, Merge DML CLI, Migration CLI (+23 more)
 
 ### Community 182 - "plan.ts"
-Cohesion: 0.10
-Nodes (40): keepMarked(), stripMarkers(), canonicalOf(), describesAPair(), DocPair, EXCLUDED_PREFIXES, frontmatterOf(), hrefOf() (+32 more)
+Cohesion: 0.07
+Nodes (53): blockTransition(), cut(), keep(), keepMarked(), LineOutcome, markerPattern(), MarkerPatterns, replaceTransition() (+45 more)
 
-### Community 183 - "sseClient"
-Cohesion: 0.16
-Nodes (12): go-boilerplate/internal/controller/stream/gen.ControlEventAction, sync.Once, fanoutToRegistry, revocationFixture, sseClient, sseFrame, connectSSE(), connectSSEWithHeaders() (+4 more)
+### Community 183 - "sse_client_test.go"
+Cohesion: 0.23
+Nodes (9): sseClient, sseFrame, connectSSE(), connectSSEWithHeaders(), mustCloseOnControl(), TestStreamRevocation_Integration(), parseSequence(), streamPath() (+1 more)
 
-### Community 184 - "NewEchoTestClient"
-Cohesion: 0.19
-Nodes (19): NewEchoTestClient(), echo.Echo, newEchoWithUserRoute(), Test_newTestRedactor(), TestEchoTestClient_AuthBearer(), TestEchoTestClient_Build(), TestEchoTestClient_buildRequest(), TestEchoTestClient_Header() (+11 more)
+### Community 184 - "responses"
+Cohesion: 0.06
+Nodes (34): content, description, $ref, $ref, $ref, $ref, $ref, $ref (+26 more)
 
-### Community 185 - "Lifecycle Registrar and Supervised Runner"
-Cohesion: 0.43
-Nodes (7): Job Lifecycle Hook, Lifecycle Registrar and Supervised Runner, Dependency Injection Layer, Server Lifecycle Hooks, Server DI Module, Application Shutdowner, Worker Lifecycle Hook
+### Community 185 - "job DI Module"
+Cohesion: 0.05
+Nodes (41): job hook, Job Lifecycle Hook, Notes, Role, Usage Flow, Architecture, DI Registration Example, job DI Module (+33 more)
 
-### Community 186 - "jwksResolver"
-Cohesion: 0.20
-Nodes (9): crypto.PublicKey, sync.WaitGroup, detachedErr(), parseJWKSKeys(), sameKeySet(), Test_detachedErr(), errKeyResolver, fixedKeyResolver (+1 more)
+### Community 186 - "overrides"
+Cohesion: 0.06
+Nodes (34): allowBuilds, esbuild, @scarf/scarf, blockExoticSubdeps, engineStrict, minimumReleaseAge, minimumReleaseAgeExclude, minimumReleaseAgeIgnoreMissingTime (+26 more)
 
-### Community 187 - "pubSubSmoke"
-Cohesion: 0.11
-Nodes (12): github.com/aws/aws-sdk-go-v2/service/sqs/types.Message, github.com/aws/aws-sdk-go-v2/service/sqs/types.QueueAttributeName, redrivePolicy, revocation, dispatchByType(), pubSubSmoke, step, isNotification() (+4 more)
-
-### Community 188 - "New"
-Cohesion: 0.70
-Nodes (4): New(), newPrefecture(), Test_usecase_LookupByPostalCode(), TestNew()
+### Community 188 - "go"
+Cohesion: 0.06
+Nodes (34): go, emit_all_enum_values, emit_db_tags, emit_empty_slices, emit_enum_valid_method, emit_exact_table_names, emit_exported_queries, emit_interface (+26 more)
 
 ### Community 189 - "New Spec Integrator"
 Cohesion: 0.25
@@ -1937,13 +2465,13 @@ Nodes (8): New Spec Agent Interface, New Spec Domain Agent Interface, Business V
 Cohesion: 0.08
 Nodes (25): Worktree Slot Ring, 10. `commitlint: not found` / `orval: not found` / `ERR_PNPM_VERIFY_DEPS_BEFORE_RUN` / a stale tool version, 11. Hook map — what runs when, and what to do when it fails for reasons outside your change, 12. `pin-images-check` / `pin-actions-check` — fail-closed lockfiles, 13. "Migration version gap / duplicate" from pre-commit, 14. Local S3 calls return 503, 15. Per-environment Docker images, 16. `sync-versions` drift (+17 more)
 
-### Community 192 - "Job"
+### Community 192 - "steps"
 Cohesion: 0.06
-Nodes (31): go.uber.org/fx.In, abortedMessage(), New(), parseArgs(), resultMessage(), Test_abortedMessage(), Test_jobImpl_Execute(), Test_jobImpl_Name() (+23 more)
+Nodes (33): default, description, required, description, BIN_DIR, BINARY, GITHUB_TOKEN, MISE_SHA256 (+25 more)
 
-### Community 193 - "ApplicationConfig"
-Cohesion: 0.08
-Nodes (21): authorizer, github.com/labstack/echo/v5/middleware.RecoverConfig, ApplicationConfig, developmentConfig(), echo.Context, echo.MiddlewareFunc, Middleware(), newPanicLogFunc() (+13 more)
+### Community 193 - "env"
+Cohesion: 0.06
+Nodes (33): runs-on, steps, timeout-minutes, concurrency, cancel-in-progress, group, BASE_BRANCH, GH_TOKEN (+25 more)
 
 ### Community 194 - "新機能・改善"
 Cohesion: 0.08
@@ -1953,13 +2481,13 @@ Nodes (23): DB トランザクションの信頼性, REST の信頼性強化, Tr
 Cohesion: 0.09
 Nodes (22): 10. Refresh Base Image Digest Pins, 11. Rebuild Docker Containers, 12. Re-run Code Generation, 13. Run Tests, 14. Run Lint, 15. Final Verification, 1. Check the Release Notes, 2. Update `mise.toml` (+14 more)
 
-### Community 196 - "pnpm-cooldown/main_test.go"
-Cohesion: 0.16
-Nodes (32): bypass, exclusion, checkExclusion(), checkResolved(), findExcludeSequence(), findWorkspaces(), yaml.Node, lockedSpecs() (+24 more)
+### Community 196 - "pnpm-cooldown/main.go"
+Cohesion: 0.24
+Nodes (16): bypass, exclusion, checkExclusion(), checkResolved(), findExcludeSequence(), findWorkspaces(), lockedSpecs(), main() (+8 more)
 
-### Community 197 - "NewPgxAdmin"
-Cohesion: 0.49
-Nodes (9): NewPgxAdmin(), dropTestDB(), testAdmin(), TestNewPgxAdmin(), TestPgxAdmin_ActiveConnections(), TestPgxAdmin_connect(), TestPgxAdmin_dsn(), TestPgxAdmin_EnsureDatabase() (+1 more)
+### Community 197 - "admin_test.go"
+Cohesion: 0.22
+Nodes (11): PgxAdmin, Execution Order, NewPgxAdmin(), dropTestDB(), testAdmin(), TestNewPgxAdmin(), TestPgxAdmin_ActiveConnections(), TestPgxAdmin_connect() (+3 more)
 
 ### Community 198 - "Execution Steps"
 Cohesion: 0.09
@@ -1969,109 +2497,109 @@ Nodes (22): 10. Refresh Base Image Digest Pins, 11. Rebuild Docker Containers, 1
 Cohesion: 0.09
 Nodes (23): 2a. OpenAPI, 2b. Database, Dependency order, Maintenance note, Prerequisites, Recap, Step 0 — Reset to zero, Step 10 — The event-driven side (optional) (+15 more)
 
-### Community 200 - "clockModule"
-Cohesion: 0.11
-Nodes (26): authModule(), Test_authModule(), Test_authModule_ProvidesJWKSProfile(), Test_provideJWKSDownstreamProfile(), clockModule(), Test_clockModule(), Test_clockModule_GraphIsValid(), collectGroup() (+18 more)
+### Community 200 - "post"
+Cohesion: 0.06
+Nodes (33): content, description, $ref, $ref, $ref, $ref, $ref, $ref (+25 more)
 
-### Community 201 - "realtime-reset/main.go"
-Cohesion: 0.11
-Nodes (26): github.com/aws/aws-sdk-go-v2/service/dynamodb.DeleteTableInput, github.com/aws/aws-sdk-go-v2/service/dynamodb.DeleteTableOutput, github.com/aws/aws-sdk-go-v2/service/dynamodb.DescribeTableInput, github.com/aws/aws-sdk-go-v2/service/dynamodb.DescribeTableOutput, apiFactory, fakeTableAPI, options, tableResolver (+18 more)
+### Community 201 - "with"
+Cohesion: 0.07
+Nodes (32): concurrency, cancel-in-progress, group, jobs, oapi-lint, openapi-client, name, runs-on (+24 more)
 
 ### Community 202 - "RDB Infrastructure Guide (`internal/infrastructure/rdb`)"
 Cohesion: 0.09
 Nodes (23): 1. Hiding DB Implementation, 2. Separation of Responsibility (Repository / QueryService), 3. Centralized Transaction Boundary Management, 4. DB Error Normalization, 5. SQL Type Safety, 6. Observability, 7. Test Strategy (Integration-based), command_service (+15 more)
 
 ### Community 203 - "EchoTestClient"
-Cohesion: 0.13
-Nodes (7): io.Reader, net/http/httptest.ResponseRecorder, echo.Context, echo.Echo, cryptoGenerator, EchoTestClient, EchoTestParam
+Cohesion: 0.10
+Nodes (7): readBody(), cryptoGenerator, newRunID(), Test_newRunID(), EchoTestClient, EchoTestParam, cryptoGenerator
 
-### Community 204 - "newSubscription"
-Cohesion: 0.11
-Nodes (31): subscriptionMocks, go-boilerplate/internal/infrastructure/realtime/aws/mock.MockSNSAPI, go-boilerplate/internal/infrastructure/realtime/aws/mock.MockSQSAPI, go-boilerplate/internal/usecase/boundary/realtime/mock.MockEventLogStore, newPublisher(), outboxMessage(), Test_classifyAppend(), Test_decodeEvent() (+23 more)
+### Community 204 - "with"
+Cohesion: 0.06
+Nodes (32): cancel-in-progress, group, GH_TOKEN, jobs, report, name, on, workflow_run (+24 more)
 
 ### Community 205 - "logging"
 Cohesion: 0.09
 Nodes (22): Attaching an Additional Core (Observability), Design Policy, Error, Field, HTTP, HTTP Logging, Input Structs, Job (+14 more)
 
-### Community 206 - "v1_coupons_handler_test.go"
-Cohesion: 0.09
-Nodes (28): go-boilerplate/internal/controller/handler/v1/coupons/bulkissue/gen.CouponBulkIssuePostRequest, go-boilerplate/internal/controller/handler/v1/coupons/gen.CouponsPostRequest, go-boilerplate/internal/usecase/coupon/mock.MockUsecase, server, newCouponView(), newServer(), Test_server_GetCartsMeCoupons(), Test_toCartCouponResponses() (+20 more)
+### Community 206 - "get"
+Cohesion: 0.06
+Nodes (32): content, description, $ref, $ref, $ref, $ref, schema, application/json (+24 more)
 
-### Community 207 - "net/http.Client"
-Cohesion: 0.17
-Nodes (29): io.ReadCloser, net/http.Client, backendKind(), escapeModulePath(), fetchBody(), getJSON(), getText(), githubReleaseAt() (+21 more)
+### Community 207 - "outdated.go"
+Cohesion: 0.13
+Nodes (31): backendKind(), escapeModulePath(), fetchBody(), getJSON(), getText(), githubReleaseAt(), goModuleAt(), npmPackageAt() (+23 more)
 
-### Community 208 - "purchase_summary_usecase_test.go"
-Cohesion: 0.27
-Nodes (10): dec(), newAuthn(), Test_accumulate(), Test_levelsOf(), Test_toGroups(), Test_toSummaryView(), Test_usecase_GetPurchaseSummary(), Test_usecase_summarizeItems() (+2 more)
+### Community 208 - "with"
+Cohesion: 0.06
+Nodes (31): concurrency, cancel-in-progress, group, jobs, pnpm-cooldown, name, on, pull_request (+23 more)
 
 ### Community 209 - "compilerOptions"
-Cohesion: 0.10
-Nodes (20): ES2023, **/*.mts, node, compilerOptions, allowImportingTsExtensions, isolatedModules, lib, module (+12 more)
+Cohesion: 0.12
+Nodes (15): compilerOptions, allowImportingTsExtensions, isolatedModules, lib, module, moduleResolution, noEmit, noUncheckedIndexedAccess (+7 more)
 
 ### Community 210 - "DDD Audit"
-Cohesion: 0.09
-Nodes (21): Impl Verifier, How to verify, Output (Japanese), Review Verifier, Your input, AI Modification Scope, Architecture: fan-out unit is the pattern, not the document, Checklist (+13 more)
+Cohesion: 0.12
+Nodes (16): AI Modification Scope, Architecture: fan-out unit is the pattern, not the document, Checklist, Constraints, Contract, DDD Audit, Step 0. Confirm scope, Step 1. Load the ledger and resolve the corpus (+8 more)
 
-### Community 211 - "Usecase"
-Cohesion: 0.21
-Nodes (9): server, CategoryDTO, CategoryDTOs, Usecase, go-boilerplate/internal/controller/handler/v1/products/categories/gen.GetProductCategoriesRequestObject, go-boilerplate/internal/controller/handler/v1/products/categories/gen.GetProductCategoriesResponseObject, go-boilerplate/internal/controller/handler/v1/products/categories/gen.ProductCategoryResponse, toProductCategoryResponse() (+1 more)
+### Community 211 - "properties"
+Cohesion: 0.06
+Nodes (31): additionalProperties, description, $ref, description, example, format, type, description (+23 more)
 
-### Community 212 - "ask"
-Cohesion: 0.10
-Nodes (19): hooks, PreCompact, PreToolUse, SessionEnd, SessionStart, permissions, ask, $schema (+11 more)
+### Community 212 - "hooks"
+Cohesion: 0.18
+Nodes (10): hooks, PreCompact, PreToolUse, SessionEnd, SessionStart, permissions, allow, ask (+2 more)
 
 ### Community 213 - "Package Details"
 Cohesion: 0.09
 Nodes (23): backoff, Checklist for Adding a New Package, Constraints, datetime, decimal, Doc comments must stay context-independent too, envutil, exec (+15 more)
 
-### Community 214 - "NewStepClock"
-Cohesion: 0.08
-Nodes (30): cacheEntry, cacheGateway, cacheKey, Endpoint, Rate, rateResponse, sync.RWMutex, provideCachedExchangeRateGateway() (+22 more)
+### Community 214 - "responses"
+Cohesion: 0.06
+Nodes (30): content, description, $ref, $ref, $ref, $ref, $ref, $ref (+22 more)
 
-### Community 215 - "Middleware"
-Cohesion: 0.18
-Nodes (14): echo.MiddlewareFunc, Middleware(), echo.HandlerFunc, okHandler(), serve(), TestMiddleware(), Recorder, HTTPRedMetricsMiddleware() (+6 more)
+### Community 215 - "responses"
+Cohesion: 0.06
+Nodes (30): content, description, $ref, $ref, $ref, $ref, $ref, $ref (+22 more)
 
-### Community 216 - "New"
-Cohesion: 0.14
-Nodes (26): canceledContext(), clearSeededPurchases(), insertPurchase(), mustParse(), newService(), Test_service_CountPurchasesByStatus(), Test_service_SummarizeSales(), todayWindow() (+18 more)
+### Community 216 - "responses"
+Cohesion: 0.06
+Nodes (30): content, description, $ref, $ref, $ref, $ref, $ref, $ref (+22 more)
 
 ### Community 217 - "Scaffold Endpoint"
-Cohesion: 0.09
-Nodes (21): AI Modification Scope, Checklist, Constraints, Core (both modes) — Phases 5–7, Phase 0. Confirm Feature + Detect Mode, Phase 1. Discovery + Clarifying Questions, Phase 2. Codebase Exploration, Phase 3. Architecture Design (+13 more)
+Cohesion: 0.10
+Nodes (22): AI Modification Scope, Checklist, Constraints, Core (both modes) — Phases 5–7, Phase 0. Confirm Feature + Detect Mode, Phase 1. Discovery + Clarifying Questions, Phase 2. Codebase Exploration, Phase 3. Architecture Design (+14 more)
 
-### Community 218 - "campaign_repository_test.go"
-Cohesion: 0.17
-Nodes (27): raceRowIDs, cleanupRaceRows(), newRaceCampaign(), newRaceTxManager(), raceClaimParams(), Test_lockByCodeSerializesConcurrentClaimsAgainstPerUserLimit(), Test_lockByCodeSerializesConcurrentClaimsAgainstTotalLimit(), indexOfCampaign() (+19 more)
+### Community 218 - "responses"
+Cohesion: 0.06
+Nodes (30): content, description, $ref, $ref, $ref, $ref, $ref, $ref (+22 more)
 
-### Community 219 - "run"
-Cohesion: 0.09
-Nodes (27): github.com/aws/aws-sdk-go-v2/service/sns.Client, github.com/aws/aws-sdk-go-v2/service/sqs.Client, clients, dialFunc, names, options, newAWSFake(), hostPort() (+19 more)
+### Community 219 - "realtime-smoke/main.go"
+Cohesion: 0.16
+Nodes (17): clients, dialFunc, options, hostPort(), main(), newClients(), parseOptions(), run() (+9 more)
 
-### Community 220 - "TestNewMetricsServer"
-Cohesion: 0.11
-Nodes (18): github.com/labstack/echo/v5/middleware.BasicAuthValidator, logListenError(), metricsServer(), NewMetricsServer(), blockingHandler(), canceledContext(), driveInFlight(), reservePort() (+10 more)
+### Community 220 - "responses"
+Cohesion: 0.06
+Nodes (30): content, description, $ref, $ref, $ref, $ref, $ref, $ref (+22 more)
 
-### Community 221 - "required-checks.ts"
-Cohesion: 0.19
-Nodes (11): findings, ruleset, statusRule, workflows, appendTriggerFindings(), checkRequiredChecks(), findPullRequestTrigger(), PullRequestTrigger (+3 more)
+### Community 221 - "responses"
+Cohesion: 0.06
+Nodes (30): content, description, $ref, $ref, $ref, $ref, $ref, $ref (+22 more)
 
-### Community 222 - "file-utils.ts"
-Cohesion: 0.08
-Nodes (39): listChildFiles(), ListFilesOptions, listFilesRecursive(), Transformer, updateAbsoluteFile(), updateFile(), currentDir, newSetupCommand() (+31 more)
+### Community 222 - "with"
+Cohesion: 0.07
+Nodes (29): concurrency, cancel-in-progress, group, jobs, scripts-check, name, on, pull_request (+21 more)
 
-### Community 223 - "LevelError"
-Cohesion: 0.12
-Nodes (31): go.uber.org/zap/zapcore.Encoder, go.uber.org/zap/zapcore.EncoderConfig, go.uber.org/zap/zapcore.LevelEncoder, go.uber.org/zap/zapcore.WriteSyncer, provideLogger(), Test_provideLogger(), LevelDebug(), LevelError() (+23 more)
+### Community 223 - "registerCommands"
+Cohesion: 0.04
+Nodes (77): registerCommands(), newDumpSchemaCommand(), runDumpSchema(), newFixCollationCommand(), runFixCollation(), main(), mergeDMLRun(), newMergeDMLCommand() (+69 more)
 
 ### Community 224 - "Submit PR"
 Cohesion: 0.09
 Nodes (21): Body, Checklist, Constraints, Create path, Create the PR, Preconditions, Step 0. Pre-flight Checks, Step 1. Pre-push Local Review Gate (confirm) (+13 more)
 
-### Community 225 - "cutoff.ts"
-Cohesion: 0.21
-Nodes (18): BLOCK_SCALAR_HEAD, callsCommentAction(), callsReusableWorkflow(), checkCommentStep(), COMMENT_ACTION_USE, conditionOf(), CutOffScan, hasCutOffHeading() (+10 more)
+### Community 225 - "properties"
+Cohesion: 0.07
+Nodes (29): description, $ref, properties, publishedProductCount, purchaseStatusCounts, salesAmount, salesCount, totalProductCount (+21 more)
 
 ### Community 226 - "Broker-Agnostic Worker Scaffold"
 Cohesion: 0.15
@@ -2081,41 +2609,41 @@ Nodes (19): System CQRS DML Category, CommandService Atomicity Criterion, Transa
 Cohesion: 0.09
 Nodes (21): Architectural Position, Connects to a Real DB, DB Instance, Design of WithinTx, HoldSuiteSerialization, NewTestDB, NewTestTransactionRunner, Notes (+13 more)
 
-### Community 228 - "HTTPServerHooksIn"
-Cohesion: 0.18
-Nodes (18): boundRunner, callLog, fixture, HTTPServerHooksIn, serveLifecycle, Provisioner, StartupProbe, Drainer (+10 more)
+### Community 228 - "properties"
+Cohesion: 0.07
+Nodes (29): description, example, format, type, description, example, format, type (+21 more)
 
-### Community 229 - "NewQueueStatsProvider"
-Cohesion: 0.16
-Nodes (15): github.com/aws/aws-sdk-go-v2/service/sqs.GetQueueAttributesOutput, Config, NewQueueStatsProvider(), parseApproxCount(), attrs(), Config, newStatsProvider(), Test_parseApproxCount() (+7 more)
+### Community 229 - "properties"
+Cohesion: 0.07
+Nodes (29): description, example, type, description, description, example, type, description (+21 more)
 
-### Community 230 - "Comment Sweep"
-Cohesion: 0.09
-Nodes (22): Comment Sweep Auditor Instructions, Apply modes, Authoritative sources — read at runtime, hardcode nothing, Comment Sweep, Explicitly out of scope, Flags, Relationship to the existing reviewers, Relocating is not dumping — each destination has an entry bar (+14 more)
+### Community 230 - "with"
+Cohesion: 0.07
+Nodes (28): concurrency, cancel-in-progress, group, permissions, runs-on, steps, timeout-minutes, jobs (+20 more)
 
-### Community 231 - "NewRegistry"
-Cohesion: 0.14
-Nodes (26): newCapturingPool(), TestNewRegistry(), TestPool_ensureLocalEnv(), TestPool_ensureSlotDBs(), TestPool_finishAcquire(), TestPool_heldSlot(), TestPool_printSlotFile(), TestPool_writeSlotFile() (+18 more)
+### Community 231 - "properties"
+Cohesion: 0.07
+Nodes (28): $ref, description, additionalProperties, description, type, $ref, description, example (+20 more)
 
-### Community 232 - "fetcher"
-Cohesion: 0.12
-Nodes (15): go-boilerplate/internal/controller/stream/gen.ControlEvent, jitteredCatchUp(), reauthenticateControl(), reconnectControl(), resyncControl(), retryLaterControl(), startTicker(), Test_jitteredCatchUp() (+7 more)
+### Community 232 - "go-boilerplate/internal/controller/stream/gen.ControlEvent"
+Cohesion: 0.24
+Nodes (6): reauthenticateControl(), resyncControl(), retryLaterControl(), Test_reauthenticateControl(), Test_resyncControl(), Test_retryLaterControl()
 
 ### Community 233 - "Impl Issue"
 Cohesion: 0.10
 Nodes (20): Issue to PR Interface, Runtime Merge Gate, AI Modification Scope, Checklist, [Codex-side difference], Delegating without double-asking, Do / Do NOT, Impl Issue (+12 more)
 
-### Community 234 - "sync-versions/main_test.go"
-Cohesion: 0.21
-Nodes (17): atRoot(), captureLog(), readSynced(), ruleByLabel(), Test_applyMiseKV(), Test_buildRules(), Test_emptyAs(), Test_parseMiseTOML() (+9 more)
+### Community 234 - "get"
+Cohesion: 0.07
+Nodes (28): content, description, $ref, $ref, $ref, $ref, $ref, $ref (+20 more)
 
-### Community 235 - "ImageGCUsecase"
-Cohesion: 0.17
-Nodes (12): New(), agedImageKeys(), excludeKeys(), ImageGCUsecase, NewImageGC(), Test_agedImageKeys(), Test_excludeKeys(), Test_imageGCUsecase_sweepPage() (+4 more)
+### Community 235 - "get"
+Cohesion: 0.07
+Nodes (28): content, description, $ref, $ref, $ref, $ref, $ref, $ref (+20 more)
 
 ### Community 236 - "metricNamesOf"
-Cohesion: 0.43
-Nodes (15): counterValueOf(), collectWorkerMetrics(), histogramSumOf(), metricNamesOf(), newWorkerMetricsForTest(), TestNewWorkerMetrics(), TestWorkerMetrics_DLQ(), TestWorkerMetrics_ExtendError() (+7 more)
+Cohesion: 0.12
+Nodes (49): attrOfAny(), collectHTTPClientMetrics(), gaugeValueOf(), newHTTPClientMetricsForTest(), TestHTTPClientMetrics_InFlightAdd(), TestHTTPClientMetrics_RecordError(), TestHTTPClientMetrics_RecordLatencyMs(), TestHTTPClientMetrics_RecordRequest() (+41 more)
 
 ### Community 237 - "Scaffold Lifecycle"
 Cohesion: 0.10
@@ -2125,77 +2653,77 @@ Nodes (19): scaffold-domain のスコープ, Scaffold Lifecycle, spec format, sp
 Cohesion: 0.10
 Nodes (20): Checklist, Commit, Commit message rules, Confirmation, Constraints (Summary), Error handling, Granularity guidance, Lefthook notice (+12 more)
 
-### Community 239 - "LayerTracer"
-Cohesion: 0.02
-Nodes (93): CandidateView, Result, Usecase, server, server, github.com/oapi-codegen/runtime/types.Email, go-boilerplate/internal/controller/handler/health/gen.GetHealthRequestObject, go-boilerplate/internal/controller/handler/health/gen.GetHealthResponseObject (+85 more)
+### Community 239 - "RequireAuthn"
+Cohesion: 0.01
+Nodes (84): server, server, server, CreatePurchaseParams, PurchaseView, ReferenceAmountView, Usecase, usecase (+76 more)
 
 ### Community 240 - "ADR-0014 oapi-codegen Strict Server"
 Cohesion: 0.13
-Nodes (18): ADR-0012 OpenAPI-first, OpenAPI Wire-contract SSOT, ADR-0013 Redocly Modular Spec Pipeline, Lint Bundle Generate Docs Pipeline, ADR-0014 oapi-codegen Strict Server, Per-tag Strict-server Generation, ADR-0015 Retain Generated OpenAPI, Committed Cross-repo Contract Artifact (+10 more)
+Nodes (16): ADR-0012 OpenAPI-first, OpenAPI Wire-contract SSOT, ADR-0013 Redocly Modular Spec Pipeline, Lint Bundle Generate Docs Pipeline, ADR-0014 oapi-codegen Strict Server, Per-tag Strict-server Generation, ADR-0015 Retain Generated OpenAPI, ADR-0016 Spec-driven Request Validation (+8 more)
 
-### Community 241 - "github.com/spf13/cobra.Command"
-Cohesion: 0.14
-Nodes (18): registerCommands(), newDumpSchemaCommand(), runDumpSchema(), newFixCollationCommand(), runFixCollation(), main(), mergeDMLRun(), newMergeDMLCommand() (+10 more)
+### Community 241 - "get"
+Cohesion: 0.07
+Nodes (28): content, description, $ref, $ref, $ref, $ref, $ref, $ref (+20 more)
 
-### Community 242 - "NewRateDiscount"
-Cohesion: 0.14
-Nodes (24): DiscountKind, allDiscountKinds(), NewDiscount(), NewDiscountKind(), NewDiscountKindByName(), NewFlatDiscount(), NewRateDiscount(), newTestDecimal() (+16 more)
+### Community 242 - "get"
+Cohesion: 0.07
+Nodes (28): content, description, $ref, $ref, $ref, $ref, $ref, $ref (+20 more)
 
 ### Community 243 - "Sync README"
 Cohesion: 0.10
 Nodes (20): 1. Read the target README, 2. Enumerate the actual file tree, 3. Compute the diff, 4. Apply the update, 5. Verify the canonical update, 6. Chain into `canonicalize-doc` to sync the translation, 7. Verify with Markdown Lint, 8. Final verification (+12 more)
 
-### Community 244 - "user_purge_job.go"
-Cohesion: 0.21
-Nodes (10): abortedMessage(), parseArgs(), resultMessage(), Test_abortedMessage(), Test_jobImpl_Name(), Test_parseArgs(), Test_resultMessage(), TestNew() (+2 more)
+### Community 244 - "get"
+Cohesion: 0.07
+Nodes (28): content, description, $ref, $ref, $ref, $ref, $ref, $ref (+20 more)
 
 ### Community 245 - "UUID"
-Cohesion: 0.03
-Nodes (53): CartItemAttributes, MergeResult, LineAttributes, feedRow, service, database/sql/driver.Value, github.com/google/uuid.UUID, go-boilerplate/internal/infrastructure/rdb/sqlc/gen.ListCartItemsByCartIDRow (+45 more)
+Cohesion: 0.01
+Nodes (159): raceRowIDs, Attributes, CartItemAttributes, MergeResult, SetItemAttributes, Attributes, Category, Overview (+151 more)
 
-### Community 246 - "Status"
-Cohesion: 0.11
-Nodes (22): allStatuses(), Status, NewStatus(), TerminalStatusCodes(), Test_allStatuses(), TestNewStatus(), TestStatus_CanTransitionTo(), TestStatus_Code() (+14 more)
+### Community 246 - "get"
+Cohesion: 0.07
+Nodes (28): content, description, $ref, $ref, $ref, $ref, $ref, $ref (+20 more)
 
-### Community 247 - "authenticatorParams"
-Cohesion: 0.11
-Nodes (13): authenticatorParams, go.uber.org/fx.Lifecycle, Registrar, NewLifecycleRegistrar(), SupervisedRunner, allowInsecureJWKSURL(), provideAuthenticator(), provideJWKSAuthenticator() (+5 more)
+### Community 247 - "get"
+Cohesion: 0.07
+Nodes (28): content, description, $ref, $ref, $ref, $ref, $ref, $ref (+20 more)
 
-### Community 248 - "stream/connection_test.go"
-Cohesion: 0.22
-Nodes (18): newFakeSleeper(), Test_connection_close(), Test_connection_closeWith(), Test_connection_signalControl(), Test_connection_takeControl(), Test_connection_wake(), Test_fetcher_awaitTrigger(), Test_fetcher_drainPages() (+10 more)
+### Community 248 - "testConn"
+Cohesion: 0.13
+Nodes (22): reconnectControl(), stopControl(), newFakeSleeper(), Test_connection_close(), Test_connection_closeWith(), Test_connection_signalControl(), Test_connection_takeControl(), Test_connection_wake() (+14 more)
 
-### Community 249 - "buildinfo_test.go"
-Cohesion: 0.53
-Nodes (5): buildInfo, newTestBuildInfo(), Test_buildInfo_BuildDate(), Test_buildInfo_Revision(), Test_buildInfo_Version()
+### Community 249 - "get"
+Cohesion: 0.07
+Nodes (28): content, description, $ref, $ref, $ref, $ref, $ref, $ref (+20 more)
 
 ### Community 250 - "go.opentelemetry.io/otel/metric.Meter"
-Cohesion: 0.13
-Nodes (11): go.opentelemetry.io/otel/metric/embedded.MeterProvider, go.opentelemetry.io/otel/metric.Meter, failingGaugeMeterProvider, failingMeter, failingMeterProvider, failingUpDownMeter, failingUpDownMeterProvider, histogramFailingMeter (+3 more)
+Cohesion: 0.08
+Nodes (18): NewHTTPClientMetrics(), TestNewHTTPClientMetrics(), NewIdempotencyMetrics(), TestNewIdempotencyMetrics(), NewOutboxMetrics(), TestNewOutboxMetrics(), NewRealtimeMetrics(), NewWorkerMetrics() (+10 more)
 
 ### Community 251 - "ADR-0034: Reserve CommandService for multi-aggregate writes that require single-transaction atomicity"
 Cohesion: 0.10
 Nodes (21): ADR-0034: Reserve CommandService for multi-aggregate writes that require single-transaction atomicity, Alternatives Considered, Classification by derivability, Classifying every multi-aggregate write as CommandService, Consequences, Context, Criterion, Decision (+13 more)
 
-### Community 252 - "events.ts"
-Cohesion: 0.20
-Nodes (14): claudeBase(), claudeBlockEvent(), Client, codexEventMsg(), codexResponseItem(), Event, EventBase, EventKind (+6 more)
+### Community 252 - "with"
+Cohesion: 0.07
+Nodes (28): with, allowed-domains, allowed-ips, build-args, cache, cache-binary, collect-process-info, context (+20 more)
 
-### Community 253 - "report.ts"
-Cohesion: 0.18
-Nodes (15): SessionFacts, DAY_BOUNDARY_OFFSET_SEC, foldWindowEvents(), overlapsPeriod(), parseDay(), Period, PeriodSummary, resolvePeriod() (+7 more)
+### Community 253 - "inquiryId"
+Cohesion: 0.07
+Nodes (27): description, description, example, format, nullable, type, $ref, description (+19 more)
 
 ### Community 254 - "scan.ts"
-Cohesion: 0.25
-Nodes (13): actual, failures, Baseline, countMarkerLines(), diffBaseline(), EXCLUDED_DIRECTORIES, EXCLUDED_PATH_PREFIXES, isBaselineTarget() (+5 more)
+Cohesion: 0.11
+Nodes (24): actual, failures, Baseline, countMarkerLines(), diffBaseline(), EXCLUDED_DIRECTORIES, EXCLUDED_PATH_PREFIXES, isBaselineTarget() (+16 more)
 
-### Community 255 - "cart_repository_test.go"
-Cohesion: 0.29
-Nodes (21): insertProduct(), mustNewUUID(), mustParse(), newGuestCart(), newGuestCartWithID(), newOwnerCart(), newTestToken(), Test_lastSeenPriceValue() (+13 more)
+### Community 255 - "with"
+Cohesion: 0.07
+Nodes (27): with, allow_issue_writing, allowed-domains, allowed-ips, artifact_name, cache, category, cmd_options (+19 more)
 
 ### Community 256 - "Canonicalize Doc"
-Cohesion: 0.10
-Nodes (20): 1. Read the source, 2. Determine the output path, 3. Translate (or sync), 4. Write the output, 5. Add cross-references, 6. Verify, 7. Verify with Markdown Lint, AI Modification Scope (+12 more)
+Cohesion: 0.15
+Nodes (12): AI Modification Scope, Canonicalize Doc, Checklist, `docs/**` parallel-tree docs, First Step: Confirm Input, Language, Notes, Reading the translation side (+4 more)
 
 ### Community 257 - "GitHub Pages"
 Cohesion: 0.10
@@ -2213,49 +2741,49 @@ Nodes (19): API パラメータ命名の統一, httpclient / outbox relay の堅
 Cohesion: 0.10
 Nodes (19): applyToAll, config.SecureCookieConfig から反映される値, Cookie Prefix の扱い（自動ルール）, cookieNames, enforceSecureWhenSameSiteNone, forceDomain, forceHTTPOnly, forceMaxAge (+11 more)
 
-### Community 261 - "newDDB"
-Cohesion: 0.22
-Nodes (17): newDDB(), queryInput(), Test_ddbSmoke_cleanup(), Test_ddbSmoke_conditionalPut(), Test_ddbSmoke_createTable(), Test_ddbSmoke_duplicatePut(), Test_ddbSmoke_putSequence(), Test_ddbSmoke_query() (+9 more)
-
-### Community 262 - "Config"
-Cohesion: 0.06
-Nodes (36): AuthConfig, newCLIConfig(), dbSeedRun(), newConfigForSeed(), newDBSeedCommand(), openSeedObjectStorage(), seedVars(), ConsumerQueueConfig (+28 more)
-
-### Community 263 - "lookupErrorMetaByAppError"
-Cohesion: 0.46
-Nodes (6): lookupErrorMetaByAppError(), lookupErrorMetaByHTTPStatus(), Test_lookupErrorMetaByAppError(), Test_lookupErrorMetaByHTTPStatus(), TestErrorMetaLiteralContract(), httpErrorMeta
-
-### Community 264 - "purchase_summary_usecase.go"
-Cohesion: 0.09
-Nodes (38): go-boilerplate/internal/controller/handler/v1/users/me/purchases/gen.GetUsersMePurchasesSummaryRequestObject, go-boilerplate/internal/controller/handler/v1/users/me/purchases/gen.GetUsersMePurchasesSummaryResponseObject, go-boilerplate/internal/controller/handler/v1/users/me/purchases/gen.PurchaseAggregateResponse, go-boilerplate/internal/controller/handler/v1/users/me/purchases/gen.PurchaseGroupByParam, go-boilerplate/internal/controller/handler/v1/users/me/purchases/gen.PurchaseGroupResponse, go-boilerplate/internal/controller/handler/v1/users/me/purchases/gen.PurchaseSubGroupResponse, BindHandler(), echo.Echo (+30 more)
-
-### Community 265 - "SecurityConfig"
-Cohesion: 0.06
-Nodes (30): echo.IPExtractor, github.com/labstack/echo/v5/middleware.CORSConfig, github.com/labstack/echo/v5/middleware.SecureConfig, net.IPNet, SecurityConfig, SecurityConfig, NewSecurityConfig(), buildCORSConfig() (+22 more)
-
-### Community 266 - "Usecase"
-Cohesion: 0.11
-Nodes (16): go-boilerplate/internal/controller/handler/v1/purchases/statuses/gen.GetPurchaseStatusesRequestObject, go-boilerplate/internal/controller/handler/v1/purchases/statuses/gen.GetPurchaseStatusesResponseObject, go-boilerplate/internal/controller/handler/v1/purchases/statuses/gen.PurchaseStatusRef, go-boilerplate/internal/usecase/purchase/status/mock.MockUsecase, server, server, newServer(), Test_server_GetPurchaseStatuses() (+8 more)
-
-### Community 267 - "NewDatabaseConfig"
-Cohesion: 0.06
-Nodes (64): buildMigrateInstance(), openSeedDB(), net/url.URL, net/url.Values, NewDatabaseConfig(), NewDBConnectionConfig(), NewOperatingSystemConfig(), TestConfigConstructors_WithProvidedConfig() (+56 more)
-
-### Community 268 - "registerOrExisting"
+### Community 261 - "dynamodb_test.go"
 Cohesion: 0.23
-Nodes (14): github.com/prometheus/client_golang/prometheus.Registerer, github.com/prometheus/client_golang/prometheus.Registry, github.com/prometheus/client_model/go.Metric, github.com/prometheus/client_model/go.MetricFamily, collectorFQNames(), T, NewQueryRecorder(), registerOrExisting() (+6 more)
+Nodes (16): newDDB(), queryInput(), Test_ddbSmoke_cleanup(), Test_ddbSmoke_conditionalPut(), Test_ddbSmoke_createTable(), Test_ddbSmoke_putSequence(), Test_ddbSmoke_query(), Test_ddbSmoke_queryAfterCursor() (+8 more)
 
-### Community 269 - "logger_test.go"
-Cohesion: 0.23
-Nodes (13): logger, newBufLogger(), newExtractSpyLogger(), Test_levelGatedCore_Check(), Test_levelGatedCore_Enabled(), Test_levelGatedCore_With(), Test_logger_CallerSkip(), Test_logger_Debug() (+5 more)
+### Community 262 - "settings"
+Cohesion: 0.07
+Nodes (27): dec-order, disable-dec-order-check, disable-init-func-first-check, ignore-underscore-vars, lines, statements, min-complexity, keywords (+19 more)
 
-### Community 270 - "IdempotencyMetrics"
+### Community 263 - "responses"
+Cohesion: 0.07
+Nodes (26): content, description, $ref, $ref, $ref, $ref, $ref, $ref (+18 more)
+
+### Community 264 - "responses"
+Cohesion: 0.07
+Nodes (26): content, description, $ref, $ref, $ref, $ref, $ref, $ref (+18 more)
+
+### Community 265 - "config_testing_setter_test.go"
+Cohesion: 0.14
+Nodes (21): Endpoint, Metrics, Test_validateServerShutdown(), Test_validateUploadBodyLimit(), TestValidateServerShutdown(), ValidateServerShutdown(), validateServerShutdown(), validateUploadBodyLimit() (+13 more)
+
+### Community 266 - "get"
+Cohesion: 0.07
+Nodes (26): content, description, $ref, $ref, $ref, $ref, $ref, schema (+18 more)
+
+### Community 267 - "get"
+Cohesion: 0.07
+Nodes (26): content, description, $ref, $ref, $ref, $ref, $ref, schema (+18 more)
+
+### Community 268 - "query_tracer_test.go"
+Cohesion: 0.19
+Nodes (15): queryLogKey, expandPlaceholders(), sortedNames(), Test_expandPlaceholders(), NewRegisterer(), TestNewRegisterer(), collectorFQNames(), NewQueryRecorder() (+7 more)
+
+### Community 269 - "get"
+Cohesion: 0.07
+Nodes (26): content, description, $ref, $ref, $ref, $ref, $ref, schema (+18 more)
+
+### Community 270 - "with"
+Cohesion: 0.08
+Nodes (26): with, allowed-domains, allowed-ips, app-id, base, body, branch, cache (+18 more)
+
+### Community 271 - "go.opentelemetry.io/otel/sdk/trace.ReadOnlySpan"
 Cohesion: 0.16
-Nodes (10): go.opentelemetry.io/otel/sdk/metric.ManualReader, IdempotencyMetrics, collectLabelValues(), newIdempotencyMetricsWithReader(), Test_normalizeOperationID(), TestIdempotencyMetrics_incFailure(), TestIdempotencyMetrics_incRequest(), NewIdempotencyMetrics() (+2 more)
-
-### Community 271 - "observability/test_kit_test.go"
-Cohesion: 0.04
-Nodes (79): go.opentelemetry.io/otel/attribute.Set, go.opentelemetry.io/otel/sdk/metric/metricdata.HistogramDataPoint, go.opentelemetry.io/otel/sdk/metric/metricdata.Metrics, go.opentelemetry.io/otel/sdk/trace.ReadOnlySpan, go.opentelemetry.io/otel/trace.Link, go.opentelemetry.io/otel/trace.Tracer, echo.MiddlewareFunc, Middleware() (+71 more)
+Nodes (13): TestMiddleware_Integration(), Test_newHTTPClientTransport_redactsQueryFromSpanButPreservesRequest(), hasAttribute(), InstallRecordingTracerProvider(), NewRecordingTracerProvider(), SpanAttributeValues(), Test_hasAttribute(), Test_spanRecorder_ExportSpans() (+5 more)
 
 ### Community 272 - "CommandService Implementation Guide"
 Cohesion: 0.20
@@ -2273,25 +2801,25 @@ Nodes (20): 1. Modular Structure (Redocly), 2. `$ref` Uses Relative Paths, 3. On
 Cohesion: 0.11
 Nodes (21): Conclusion, Evaluation of UUID Exposure, Prerequisites and Design Philosophy, Security Defense Layers, UUID Exposure Security Evaluation, Exponential Backoff Utility, Date and Time Parsing Utility, Exact Decimal Utility (+13 more)
 
-### Community 276 - "candidates.ts"
-Cohesion: 0.23
-Nodes (10): CandidateReason, CORRECTIVE_MARKERS, DEFAULT_LIMIT, excerpt(), INJECTED_MARKERS, isCorrective(), isInjected(), renderCandidateComment() (+2 more)
+### Community 276 - "expiresAt"
+Cohesion: 0.08
+Nodes (25): description, description, example, format, nullable, type, description, items (+17 more)
 
-### Community 277 - "cover-gate/main_test.go"
-Cohesion: 0.21
-Nodes (14): annotate(), coverTotal(), judge(), main(), parseTotal(), run(), captureLog(), stubTotal() (+6 more)
+### Community 277 - "properties"
+Cohesion: 0.08
+Nodes (25): description, example, format, type, description, description, example, type (+17 more)
 
-### Community 278 - "replace-codeowners/index.ts"
-Cohesion: 0.13
-Nodes (20): ensureCodeOwners(), ensureFourDigitYear(), ensureRepositoryReference(), CODEOWNERS_FILE, CodeownersUpdate, isOwnerless(), OWNER_TOKEN, parseOwners() (+12 more)
+### Community 278 - "responses"
+Cohesion: 0.15
+Nodes (26): description, description, $ref, $ref, $ref, $ref, $ref, $ref (+18 more)
 
 ### Community 279 - "Scan Issue Report"
 Cohesion: 0.18
 Nodes (12): Release OSV Scan, OSV Double Gate, OSV Scan, Scan Issue Report, Security Finding Aggregation, SonarQube Cloud Scan, Config Scan, Dockerfile Misconfiguration Scan (+4 more)
 
-### Community 280 - "RequireProvidesOne"
-Cohesion: 0.11
-Nodes (17): BodyLimitModule(), TestBodyLimitModule(), TestIPExtractorModule(), TestOpenAPIModule(), TestTimeoutModule(), TestURIModule(), TestLoggingModule(), TestObservabilityModule() (+9 more)
+### Community 280 - "Settle Comments"
+Cohesion: 0.08
+Nodes (23): Complete consolidation landing form, Complete relocation landing form, Exclude entirely, Output in Japanese, Pass 0 — per-comment guard ownership, Pass 1 — per-comment jurisdiction, Pass 2 — whole-package ownership, Read at runtime (+15 more)
 
 ### Community 281 - "Scaffold Controller"
 Cohesion: 0.11
@@ -2309,29 +2837,29 @@ Nodes (13): Conventions, Make Command List, `.makefiles/docs` group, `.makefiles
 Cohesion: 0.11
 Nodes (17): Human-gated Issue-to-PR Pipeline, AI Modification Scope, Checklist, Delegating without double-asking, Do / Do NOT, Impl Issue, Step 0 — Confirm the three modes (one `AskUserQuestion`), Step 1 — Kickoff (+9 more)
 
-### Community 285 - "Subdirectory List"
-Cohesion: 0.13
-Nodes (13): extension, How It Works, inbound (Request Receiving), instrumentation (Instrumentation), Notes, outbound (Response Output), security (Security), Subdirectory List (+5 more)
+### Community 285 - "steps"
+Cohesion: 0.08
+Nodes (24): description, MAX_LINES, SUMMARY_FILE, inputs, max-lines, summary-file, description, value (+16 more)
 
 ### Community 286 - "New Issue"
 Cohesion: 0.11
 Nodes (17): New Issue Agent Interface, Issue-Worthiness Gate, Verified Issue Premises, Checklist, Do / Do NOT, Handoff to `impl-issue`, New Issue, Step 0 — Confirm two things (ask the user explicitly once, in one interaction) (+9 more)
 
-### Community 287 - "ADR-0031: Ship master data via migration; keep transactional seed out of production"
-Cohesion: 0.18
-Nodes (11): ADR-0031: Ship master data via migration; keep transactional seed out of production, All initial data via seed/, Alternatives Considered, Consequences, Context, Decision, Negative Consequences, Notes (+3 more)
+### Community 287 - "properties"
+Cohesion: 0.08
+Nodes (24): description, description, example, format, type, description, example, format (+16 more)
 
 ### Community 288 - "genctxkey"
 Cohesion: 0.06
 Nodes (36): 1. Define in generate.go, 1. Responsibilities of generator, 2. Generate code, 2. template has minimal responsibility, 3. deterministic (reproducible), About editing, Complex types (supported), Generated Context Key Safety (+28 more)
 
-### Community 289 - "run"
-Cohesion: 0.24
-Nodes (13): collectVersions(), expectedSequence(), main(), reportDuplicates(), reportGaps(), run(), captureLog(), Test_collectVersions() (+5 more)
+### Community 289 - "properties"
+Cohesion: 0.08
+Nodes (24): description, example, type, description, example, pattern, type, description (+16 more)
 
-### Community 290 - "Domain Spec Format"
-Cohesion: 0.25
-Nodes (7): Sync AI Skills, Codex Configuration for This Repository, Domain Service を置く条件, Domain Spec Format, テンプレ例, 節構成, 自動派生ルール（spec に書かない）
+### Community 290 - "properties"
+Cohesion: 0.08
+Nodes (24): description, example, format, type, description, example, format, type (+16 more)
 
 ### Community 291 - "Scaffold Domain"
 Cohesion: 0.11
@@ -2341,13 +2869,17 @@ Nodes (17): Scaffold Domain Agent Interface, Spec-Driven Domain Generation, AI M
 Cohesion: 0.21
 Nodes (16): buildGraphifyArgs(), CliOptions, describeNode(), findCandidates(), fold(), GraphNode, main(), parseArgs() (+8 more)
 
-### Community 294 - "Parse"
-Cohesion: 0.05
-Nodes (45): go-boilerplate/internal/controller/handler/v1/campaigns/gen.CampaignsPostRequest, go-boilerplate/internal/controller/handler/v1/carts/items/gen.CartItemIssue, go-boilerplate/internal/controller/handler/v1/carts/items/gen.CartItemResponse, go-boilerplate/internal/controller/handler/v1/carts/items/gen.CartResponse, go-boilerplate/internal/usecase/campaign/mock.MockUsecase, testing.F, server, newClaimedView() (+37 more)
+### Community 293 - "properties"
+Cohesion: 0.08
+Nodes (24): description, example, format, type, description, description, example, format (+16 more)
 
-### Community 295 - "newMockPool"
-Cohesion: 0.13
-Nodes (23): Compose, DBAdmin, go-boilerplate/internal/cli/dbslot/mock.MockCompose, go-boilerplate/internal/cli/dbslot/mock.MockDBAdmin, Registry, NewPool(), expectSlotDBs(), fillSlots() (+15 more)
+### Community 294 - "properties"
+Cohesion: 0.08
+Nodes (24): description, description, example, maxLength, type, description, example, pattern (+16 more)
+
+### Community 295 - "properties"
+Cohesion: 0.08
+Nodes (24): description, description, example, maxLength, type, description, example, pattern (+16 more)
 
 ### Community 296 - "ADR-0043: Subsystem-scoped envPrefix typed config loaders"
 Cohesion: 0.18
@@ -2357,9 +2889,9 @@ Nodes (11): ADR-0043: Subsystem-scoped envPrefix typed config loaders, Alternati
 Cohesion: 0.11
 Nodes (18): Agents Documentation, AI Modification Scope, Canonical Documentation (read before changing code), Conflicting Authority, Do Not Edit Generated Files, Exception: Skill Execution, Forbidden Shortcuts, Git Rules for AI Agents (+10 more)
 
-### Community 298 - "run"
-Cohesion: 0.17
-Nodes (17): composeFile, healthcheck, service, appServicesValue(), checkHealthcheck(), yaml.Node, loadAppServices(), loadServices() (+9 more)
+### Community 298 - "lint.go"
+Cohesion: 0.15
+Nodes (16): composeFile, healthcheck, service, appServicesValue(), checkHealthcheck(), loadAppServices(), loadServices(), Test_appServicesValue() (+8 more)
 
 ### Community 299 - "Test Review"
 Cohesion: 0.11
@@ -2369,11 +2901,11 @@ Nodes (17): Checklist, Constraints (Summary), First Step: Resolve Scope, Lens 1:
 Cohesion: 0.11
 Nodes (18): Auxiliary Services (profile: `tools`, infra layer), Compose Layering (infra / app), database, Development Environment (profile: `development`), Directory Structure, docker, document, elasticmq (+10 more)
 
-### Community 301 - "discoveryResolver"
-Cohesion: 0.33
-Nodes (4): requireSecureURL(), Test_requireSecureURL(), discoveryResolver, openidConfiguration
+### Community 301 - "get"
+Cohesion: 0.08
+Nodes (24): content, description, $ref, $ref, $ref, $ref, $ref, schema (+16 more)
 
-### Community 302 - "help.ts"
+### Community 302 - "make-help/index.ts"
 Cohesion: 0.32
 Nodes (9): categoryLines(), HelpOutput, isMakefileSource(), MakefileSource, renderHelp(), targetLines(), source(), collectMakefiles() (+1 more)
 
@@ -2389,37 +2921,37 @@ Nodes (17): Architectural Position, Connection Failure Detection, Development / 
 Cohesion: 0.11
 Nodes (18): auth, authz, boundary, clock, Design Policy, Difference from Domain Repository Interface, exchangerate, idempotency (+10 more)
 
-### Community 306 - "newJSONStacktraceLogger"
-Cohesion: 0.15
-Nodes (14): go.uber.org/zap.Logger, go.uber.org/zap/zapcore.CheckedEntry, go.uber.org/zap/zapcore.Core, go.uber.org/zap/zapcore.Entry, go.uber.org/zap/zapcore.Field, go.uber.org/zap/zapcore.Level, newJSONStacktraceLogger(), Test_stacktraceArrayCore_Check() (+6 more)
+### Community 306 - "patterns"
+Cohesion: 0.08
+Nodes (23): corpus, kind, rule, id, kind, path, section, slug (+15 more)
 
 ### Community 307 - "go-boilerplate"
 Cohesion: 0.05
-Nodes (41): Dependency Boundary Lint, golangci-lint Configuration, Agent Operational Contract, Onion Architecture Constraints, Agent compatibility, AI-assisted development, Architecture Overview, Branch Strategy (+33 more)
+Nodes (40): Dependency Boundary Lint, golangci-lint Configuration, Agent Operational Contract, Onion Architecture Constraints, Agent compatibility, AI-assisted development, Architecture Overview, Branch Strategy (+32 more)
 
-### Community 308 - "toggle-group-native.tsx"
-Cohesion: 0.22
-Nodes (7): Toggle(), ToggleProps, toggleVariants, ToggleGroupNative(), ToggleGroupNativeItem(), ToggleGroupNativeItemProps, ToggleGroupNativeProps
+### Community 308 - "Settle Comments"
+Cohesion: 0.08
+Nodes (23): Apply modes, Authoritative sources — read at runtime, hardcode nothing, Explicitly out of scope, Flags, Relationship to the existing reviewers, Relocating is not dumping — each destination has an entry bar, Settle Comments, Standalone by design (+15 more)
 
-### Community 309 - "usecase"
-Cohesion: 0.13
-Nodes (15): go-boilerplate/internal/controller/handler/ready/gen.GetReadyRequestObject, go-boilerplate/internal/controller/handler/ready/gen.GetReadyResponseObject, go-boilerplate/internal/controller/handler/ready/gen.ReadyDependency, go-boilerplate/internal/usecase/healthcheck.Usecase, DependencyStatus, DTO, usecase, Test_toDependencies() (+7 more)
+### Community 309 - "with"
+Cohesion: 0.08
+Nodes (24): with, allowed-domains, allowed-ips, app-id, base, body, branch, claude_args (+16 more)
 
 ### Community 310 - "Scaffold Integration Test"
-Cohesion: 0.12
-Nodes (16): Scaffold Integration Test Interface, AI Modification Scope, Checklist, Constraints, First Step: Resolve Identity, Preconditions, Scaffold Integration Test, Step 1. Read Inputs (+8 more)
+Cohesion: 0.07
+Nodes (27): Scaffold Integration Test Interface, Scaffold Test Interface, AI Modification Scope, Checklist, Constraints, First Step: Resolve Identity, Preconditions, Scaffold Integration Test (+19 more)
 
-### Community 311 - "EndpointConfig"
-Cohesion: 0.06
-Nodes (44): go-boilerplate/internal/logging.LogCore, go.opentelemetry.io/otel/metric.MeterProvider, go.opentelemetry.io/otel/sdk/log.Exporter, go.opentelemetry.io/otel/sdk/log.LoggerProvider, go.opentelemetry.io/otel/sdk/metric.Exporter, go.opentelemetry.io/otel/sdk/metric.MeterProvider, go.opentelemetry.io/otel/sdk/metric.Reader, go.opentelemetry.io/otel/sdk/resource.Resource (+36 more)
+### Community 311 - "NewApplicationConfig"
+Cohesion: 0.01
+Nodes (259): openSeedObjectStorage(), seedVars(), ApplicationConfig, AuthConfig, Config, ConsumerQueueConfig, EndpointConfig, MetricsConfig (+251 more)
 
 ### Community 312 - "Scaffold Usecase"
 Cohesion: 0.12
 Nodes (16): Scaffold Usecase Interface, AI Modification Scope, Checklist, Constraints, First Step: Resolve Spec Path, Preconditions, Scaffold Usecase, Step 1. Read Spec + Reference Context (+8 more)
 
-### Community 313 - "report.go"
-Cohesion: 0.16
-Nodes (21): context.CancelFunc, io.Writer, apiError, incompatibleError, recorder, Result, step, Verdict (+13 more)
+### Community 313 - "report_test.go"
+Cohesion: 0.07
+Nodes (37): describe(), apiError, fakeAPIError, incompatibleError, recorder, Result, step, Verdict (+29 more)
 
 ### Community 314 - "Reusable OpenAPI Schemas"
 Cohesion: 0.15
@@ -2427,11 +2959,11 @@ Nodes (14): Bad Request 400 Response, Client Closed Request 499 Response, Confli
 
 ### Community 315 - "Full Verify"
 Cohesion: 0.17
-Nodes (12): Architecture Verification Prompt, No Undocumented Intent Inference, Implementation Verification Prompt, Module-scoped Implementation Review, Design Documents as Verification Basis, Three-pass Verification, Arguments (with Defaults), Constraints (Restated, Strict) (+4 more)
+Nodes (10): Architecture Verification Prompt, Implementation Verification Prompt, Module-scoped Implementation Review, Three-pass Verification, Arguments (with Defaults), Constraints (Restated, Strict), Full Verify, Output (Artifacts) (+2 more)
 
 ### Community 316 - "Impl Review"
-Cohesion: 0.10
-Nodes (19): Impl Review Interface, Different-model Adversarial Review, Finder-verifier Pipeline, Single Test-viewpoint Owner, Checklist, Core Idea — reviewer ≠ implementer, Do / Do NOT, Impl Review (+11 more)
+Cohesion: 0.11
+Nodes (18): Impl Review Interface, Different-model Adversarial Review, Finder-verifier Pipeline, Checklist, Core Idea — reviewer ≠ implementer, Do / Do NOT, Impl Review, Precedence — findings are ranked, not just collected (+10 more)
 
 ### Community 317 - "marks.sh"
 Cohesion: 0.38
@@ -2442,64 +2974,64 @@ Cohesion: 0.20
 Nodes (10): Glossary — Business Vocabulary Spec, How a term earns a row, Mechanism vocabulary, Overview, Terms, Watch list, What this document is not, 同音異義（未決） (+2 more)
 
 ### Community 319 - "Verify-Spec Rules"
-Cohesion: 0.07
-Nodes (27): Constraints, Output (Japanese — this IS the return value), Source of Truth (read every run — never hardcode rules), Spec Validator — Usecase, Step 1. Format Check, Step 2. Cross-Spec Reference Check, Step 3. Interface Coverage Check, Step 4. Naming Convention Check (lean A — suggestion only) (+19 more)
+Cohesion: 0.11
+Nodes (17): Usecase Spec Format, テンプレ例, メソッドの書き方は 2 形式ある, 展開形（`## <メソッドの説明>` を独立させる）, 節構成, 自動派生ルール（spec に書かない）, 集約形（既定）, cross-spec 参照ルール（lean A） (+9 more)
 
 ### Community 320 - "Docker Base Image Pin Refresh"
 Cohesion: 0.12
 Nodes (16): 0. Pre-flight: vendor consistency + registry access, 1. Parse Arguments and Inventory, 2. Resolve, 3. Triage a Rule 3 Refusal (only when a decision needs it), 4. Apply, 5. Verify, 6. Final Report, AI Modification Scope (+8 more)
 
 ### Community 321 - "db-slot.go"
-Cohesion: 0.38
-Nodes (12): envInt(), envStr(), gitBranch(), newDBSlotCommand(), newDBSlotResolverCommand(), newDBSlotStatusCommand(), newDBSlotSubCommand(), newSlotPool() (+4 more)
+Cohesion: 0.23
+Nodes (17): envInt(), envStr(), gitBranch(), newDBSlotCommand(), newDBSlotResolverCommand(), newDBSlotStatusCommand(), newDBSlotSubCommand(), newSlotPool() (+9 more)
 
-### Community 322 - "Usecase"
-Cohesion: 0.21
-Nodes (9): go-boilerplate/internal/controller/handler/v1/products/statuses/gen.GetProductStatusesRequestObject, go-boilerplate/internal/controller/handler/v1/products/statuses/gen.GetProductStatusesResponseObject, go-boilerplate/internal/controller/handler/v1/products/statuses/gen.ProductStatusResponse, server, toProductStatusResponse(), StatusDTO, StatusDTOs, Usecase (+1 more)
+### Community 322 - "with"
+Cohesion: 0.08
+Nodes (24): with, allowed-domains, allowed-ips, app-id, base, body, branch, cache (+16 more)
 
 ### Community 323 - "Execution Steps"
 Cohesion: 0.12
 Nodes (16): 1. FROM tag (comparison base), 1. Guard: Output File Does Not Exist, 2. Collect Diff Metadata, 2. New version (NEW_VERSION), 3. Categorize Commits, 4. Compose the Release Note, 5. Show a Preview Before Writing, 6. Verify with Markdown Lint (+8 more)
 
 ### Community 324 - "Scaffold Controller"
-Cohesion: 0.12
-Nodes (16): AI Modification Scope, Checklist, Constraints, First Step: Resolve Identity, Preconditions, Scaffold Controller, Step 1. Read Inputs, Step 2. Derive Mapping (lean A core) (+8 more)
+Cohesion: 0.07
+Nodes (27): AI Modification Scope, Checklist, Constraints, First Step: Resolve Identity, Preconditions, Scaffold Controller, Step 1. Read Inputs, Step 2. Derive Mapping (lean A core) (+19 more)
 
 ### Community 325 - "Docker Base Image Pin Refresh"
 Cohesion: 0.12
 Nodes (16): 0. Pre-flight: vendor consistency + registry access, 1. Parse Arguments and Inventory, 2. Resolve, 3. Triage a Rule 3 Refusal (only when a decision needs it), 4. Apply, 5. Verify, 6. Final Report, AI Modification Scope (+8 more)
 
-### Community 326 - "createInquiry"
-Cohesion: 0.20
-Nodes (18): TestHistoryCursorContract(), newMessage(), Test_reconstructMessage(), Test_repository_CreateMessage(), Test_repository_ListMessages(), createInquiry(), mustNewUUID(), Test_flatten() (+10 more)
+### Community 326 - "ReferenceAmount.yaml"
+Cohesion: 0.08
+Nodes (23): description, example, format, type, description, example, type, description (+15 more)
 
 ### Community 327 - "Go Version Upgrade"
 Cohesion: 0.29
-Nodes (7): Supply-chain Cooldown, Go Version Upgrade, sync-versions Propagation, Docker Digest Lockfile, Docker Image Pin Refresh, Mutable Tag Quarantine, Generated Artifact Recovery
+Nodes (5): Go Version Upgrade, sync-versions Propagation, Docker Digest Lockfile, Docker Image Pin Refresh, Generated Artifact Recovery
 
 ### Community 328 - "Targeted Dependency Vulnerability Upgrade"
 Cohesion: 0.10
-Nodes (21): Targeted Vulnerability Upgrade Interface, Advisory-named Patch, Per-lockfile Release-age Gate, Go Upgrade Interface, Go Version Upgrade, mise.toml Version Source of Truth, sync-versions Propagation, Images Pin Interface (+13 more)
+Nodes (19): Targeted Vulnerability Upgrade Interface, Advisory-named Patch, Go Upgrade Interface, Go Version Upgrade, mise.toml Version Source of Truth, sync-versions Propagation, Images Pin Interface, Docker Digest Lockfile (+11 more)
 
 ### Community 329 - "Full Verify"
 Cohesion: 0.07
-Nodes (27): Apply Verification Findings Interface, Review Ledger, Severity-ordered Remediation, Full Verify Interface, Architecture Verification Prompt, No Undocumented Intent Inference, Implementation Verification Prompt, Module-scoped Review (+19 more)
+Nodes (25): Apply Verification Findings Interface, Review Ledger, Severity-ordered Remediation, Full Verify Interface, Architecture Verification Prompt, Implementation Verification Prompt, Module-scoped Review, Three-pass Verification (+17 more)
 
-### Community 330 - "QueryService DML"
-Cohesion: 0.25
-Nodes (7): Code Generation, Directory Structure, Infrastructure Mapping, Naming Convention, Predicates That Mirror a Domain Invariant, Purpose, QueryService DML
+### Community 330 - "properties"
+Cohesion: 0.08
+Nodes (23): description, description, example, format, type, description, example, type (+15 more)
 
-### Community 331 - "docs-viewer/package.json"
-Cohesion: 0.17
-Nodes (11): name, private, scripts, build, dev, lint:security, lint:security:json, test (+3 more)
+### Community 331 - "get"
+Cohesion: 0.08
+Nodes (23): content, description, $ref, $ref, $ref, $ref, schema, application/json (+15 more)
 
-### Community 332 - "mount-portal.tsx"
-Cohesion: 0.22
-Nodes (8): parseDocsJson(), minimalDocs, container, describe(), mountPortal(), PORTAL_LOAD_ERROR_MESSAGE, docs, server
+### Community 332 - "get"
+Cohesion: 0.08
+Nodes (23): content, description, $ref, $ref, $ref, $ref, schema, application/json (+15 more)
 
-### Community 333 - "loader_test.go"
-Cohesion: 0.36
-Nodes (7): collectEnvKeys(), declaredEnvKeys(), parseEmbeddedEnv(), restoreEnvAfterTest(), TestEmbeddedEnvConsistency(), TestLoad(), TestSetUpConfig()
+### Community 333 - "interval"
+Cohesion: 0.18
+Nodes (23): healthcheck, healthcheck, healthcheck, healthcheck, entrypoint, healthcheck, image, ports (+15 more)
 
 ### Community 334 - "Job Controller Layer"
 Cohesion: 0.18
@@ -2514,16 +3046,16 @@ Cohesion: 0.12
 Nodes (16): 1. FROM tag (comparison base), 1. Guard: Output File Does Not Exist, 2. Collect Diff Metadata, 2. New version (NEW_VERSION), 3. Categorize Commits, 4. Compose the Release Note, 5. Show a Preview Before Writing, 6. Verify with Markdown Lint (+8 more)
 
 ### Community 337 - "Development Workflow"
-Cohesion: 0.12
-Nodes (17): AI-assisted Development, API Change Flow, API Change Steps, API Code Generation, Business Logic Change Flow, Business Logic Change Steps, CI and Structural Safety, Code Generation (+9 more)
+Cohesion: 0.06
+Nodes (34): AI-assisted Development, API Change Flow, API Change Steps, API Code Generation, Business Logic Change Flow, Business Logic Change Steps, CI and Structural Safety, Code Generation (+26 more)
 
-### Community 338 - "Documentation"
-Cohesion: 0.12
-Nodes (17): AI Agents, AI-assisted Development, Contribution Guide, Document List, Documentation, Key Concepts, Maintainers / Contributors, New Developers (+9 more)
+### Community 338 - "updates"
+Cohesion: 0.09
+Nodes (22): default-days, semver-major-days, semver-minor-days, semver-patch-days, patterns, patterns, patterns, docker (+14 more)
 
-### Community 339 - "Roadmap"
-Cohesion: 0.12
-Nodes (17): Disclaimer, Library Selection Policy, Maintainer Policy, Maintenance Policy, Project Policy, Vendor-neutral Maintenance Policy, Vendor Neutrality, Beyond this repository (+9 more)
+### Community 339 - "Outbox Subsystem Design Reference"
+Cohesion: 0.06
+Nodes (30): 1. Role theory (what, and what for), 2.1 Outbox row lifecycle (`status` column: `pending` / `published` / `dead`), 2.2 Relay poll loop (`Engine.Run` + `RelayUsecase.RelayBatch`), 2. State transitions, 3.1 Package placement and dependency direction, 3.2 Per-batch action sequence (relay process), 3. Implementation locations (where in the architecture it lives and acts), 4. What an integrator implements (the parts the subsystem does not provide) (+22 more)
 
 ### Community 340 - "errorhandler"
 Cohesion: 0.12
@@ -2534,8 +3066,8 @@ Cohesion: 0.12
 Nodes (15): Verified Issue Premises, Checklist, Do / Do NOT, Handoff to `impl-issue`, New Issue, Step 0 — Confirm two things (one `AskUserQuestion`), Step 1 — Capture the question, Step 2 — Trace the path end to end (+7 more)
 
 ### Community 342 - "Scaffold Domain"
-Cohesion: 0.12
-Nodes (15): AI Modification Scope, Checklist, Constraints, First Step: Resolve Spec Path, Scaffold Domain, Step 1. Read Spec + README Context, Step 2. Test-Perspective Subagent, Step 3. Derive Auto-Generated Elements (+7 more)
+Cohesion: 0.10
+Nodes (19): AI Modification Scope, Checklist, Constraints, First Step: Resolve Spec Path, Scaffold Domain, Step 1. Read Spec + README Context, Step 2. Test-Perspective Subagent, Step 3. Derive Auto-Generated Elements (+11 more)
 
 ### Community 343 - "Documentation Drift Review"
 Cohesion: 0.05
@@ -2549,17 +3081,17 @@ Nodes (10): checkout_for(), checkout_root(), match_route(), nearest_readme(), ro
 Cohesion: 0.20
 Nodes (10): At-Least-Once Outbox Polling, Skip-Locked Outbox Relay, Message ID Idempotency Propagation, Outbox Retention GC, Publisher HTTP Profile Isolation, Resident Relay and One-Shot GC, Single-Transaction At-Most-Once Idempotency, Required Idempotency Scope (+2 more)
 
-### Community 346 - "API"
-Cohesion: 0.20
-Nodes (13): github.com/aws/aws-sdk-go-v2/service/sqs.SendMessageInput, go-boilerplate/internal/infrastructure/queue/sqs/mock.MockAPI, PublisherConfig, NewPublisher(), captureSendMessage(), newPublisher(), newTestUUID(), Test_publisher_messageAttributes() (+5 more)
+### Community 346 - "run"
+Cohesion: 0.09
+Nodes (22): paths, rules, formatters, enable, exclusions, linters, default, enable (+14 more)
 
-### Community 347 - "observability/realtime_metrics_test.go"
-Cohesion: 0.29
+### Community 347 - "newTestRealtimeMetrics"
+Cohesion: 0.21
 Nodes (23): collectRealtime(), histogramCountFloat64(), newTestRealtimeMetrics(), sumInt64(), TestNewRealtimeMetrics(), TestRealtimeMetrics_CatchUpLag(), TestRealtimeMetrics_CleanupExecuted(), TestRealtimeMetrics_CleanupInstances() (+15 more)
 
-### Community 348 - "handler"
-Cohesion: 0.08
-Nodes (22): go-boilerplate/internal/usecase/user/mock.MockArchiveUsecase, ensureJSONContentType(), echo.Context, echo.MiddlewareFunc, Middleware(), shouldForceJSON(), Test_ensureJSONContentType(), Test_shouldForceJSON() (+14 more)
+### Community 348 - "forcejson_test.go"
+Cohesion: 0.21
+Nodes (8): ensureJSONContentType(), Middleware(), shouldForceJSON(), Test_ensureJSONContentType(), Test_shouldForceJSON(), TestMiddleware(), ForceJSONMiddleware(), TestForceJSONMiddleware()
 
 ### Community 349 - "Scaffold Infra DB"
 Cohesion: 0.12
@@ -2569,23 +3101,19 @@ Nodes (15): AI Modification Scope, Checklist, Constraints, First Step: Resolve I
 Cohesion: 0.06
 Nodes (31): HTTP Structured Logging Middleware, Authentication Steps, Authn Slot Integration, OpenAPI Bearer Authentication, Errors, Extraction Rules, Notes, oapi/auth (+23 more)
 
-### Community 351 - "Is"
-Cohesion: 0.04
-Nodes (41): Withdrawn, github.com/golang-jwt/jwt/v5.Keyfunc, github.com/golang-jwt/jwt/v5.Parser, github.com/golang-jwt/jwt/v5.Token, IsAppError(), TestIsAppError(), Test_authExtractor(), normalizeTxResult() (+33 more)
-
-### Community 352 - "Scaffold Integration Test"
-Cohesion: 0.12
-Nodes (15): AI Modification Scope, Checklist, Constraints, First Step: Resolve Identity, Preconditions, Scaffold Integration Test, Step 1. Read Inputs, Step 2. Derive Per-Operation Test Plan (+7 more)
+### Community 352 - "Scaffold Test"
+Cohesion: 0.07
+Nodes (25): AI Modification Scope, Checklist, Constraints, First Step: Resolve Identity, Preconditions, Scaffold Integration Test, Step 2. Derive Per-Operation Test Plan, Step 3. Test-Perspective Subagent (+17 more)
 
 ### Community 353 - "Scaffold Usecase"
 Cohesion: 0.12
 Nodes (15): AI Modification Scope, Checklist, Constraints, First Step: Resolve Spec Path, Preconditions, Scaffold Usecase, Step 1. Read Spec + Reference Context, Step 2. Test-Perspective Subagent (+7 more)
 
-### Community 354 - "state"
-Cohesion: 0.31
-Nodes (5): state, NewState(), Test_state_Set(), Test_state_Snapshot(), TestNewState()
+### Community 354 - "module/job.go"
+Cohesion: 0.36
+Nodes (4): NewState(), Test_state_Set(), Test_state_Snapshot(), TestNewState()
 
-### Community 355 - "like.go"
+### Community 355 - "like_test.go"
 Cohesion: 0.27
 Nodes (8): EscapeForLike(), TestEscapeForLike(), TestWrapContainsLikePattern(), TestWrapPrefixLikePattern(), TestWrapSuffixLikePattern(), WrapContainsLikePattern(), WrapPrefixLikePattern(), WrapSuffixLikePattern()
 
@@ -2593,17 +3121,17 @@ Nodes (8): EscapeForLike(), TestEscapeForLike(), TestWrapContainsLikePattern(), 
 Cohesion: 0.22
 Nodes (9): Controller Layer Guide (`internal/controller`), Dependency Rules, Directory Structure, Doc comments stay in HTTP vocabulary, HTTP handlers, Loop-driven controllers (`outbox/`, `worker/`), Role in Onion Architecture, Subdirectory Roles (+1 more)
 
-### Community 357 - "ADR-0030: Use sequential 6-digit migration IDs with CI-enforced gap and pair checks"
-Cohesion: 0.17
-Nodes (12): 4-digit IDs, ADR-0030: Use sequential 6-digit migration IDs with CI-enforced gap and pair checks, Alternatives Considered, Consequences, Context, Decision, Negative Consequences, No CI enforcement (honor system) (+4 more)
+### Community 357 - "prefectureId"
+Cohesion: 0.09
+Nodes (22): description, example, type, description, description, example, format, nullable (+14 more)
 
-### Community 358 - "coupon_domain_test.go"
-Cohesion: 0.07
-Nodes (58): ScopeKind, Attributes, newConditionedCoupon(), newScopedCoupon(), newTestCoupon(), Test_newCoupon(), Test_validateConditions(), Test_validateValidity() (+50 more)
+### Community 358 - "testing.T"
+Cohesion: 0.01
+Nodes (632): subscriptionMocks, declaredErrNames(), TestAppErrorsCompleteness(), TestMeta_Code(), TestMeta_Details(), TestMeta_Message(), TestMeta_WithMessage(), TestNewMeta() (+624 more)
 
 ### Community 359 - "Tool Map"
-Cohesion: 0.12
-Nodes (15): 1. Summary, 2. Inventory Tables, 3. Dependency Graph, 4. Notes, Checklist, Constraints, Language, Step 1. Resolve Inputs (+7 more)
+Cohesion: 0.11
+Nodes (17): Sync AI Skills, Codex Configuration for This Repository, 1. Summary, 2. Inventory Tables, 3. Dependency Graph, 4. Notes, Checklist, Constraints (+9 more)
 
 ### Community 360 - "semver.ts"
 Cohesion: 0.36
@@ -2619,85 +3147,85 @@ Nodes (13): Lean Two-Spec Architecture, scaffold-domain のスコープ, Scaffol
 
 ### Community 363 - "Execution Steps"
 Cohesion: 0.08
-Nodes (26): Tools Upgrade Interface, ADR-0080 mise SSOT Drift Gate, Dual Tool Declaration Surface, Tool Supply-chain Quarantine, Pinned mise Binary Digest Verification, Setup mise Action, Dependabot Configuration, Ecosystem Update Cooldowns (+18 more)
+Nodes (23): Tools Upgrade Interface, ADR-0080 mise SSOT Drift Gate, Dual Tool Declaration Surface, Setup mise Action, Dependabot Configuration, Grouped Weekly Updates, 10. Final Report, 1. Parse the Declarations (+15 more)
 
 ### Community 364 - "Path-scoped Security Exceptions"
 Cohesion: 0.20
-Nodes (10): govulncheck Reporting Flow, Vulnerability Scan, Actions Static Analysis, zizmor SARIF Gate, Scoped zizmor Exception Policy, zizmor Configuration, Evidence-scoped Grype False Positive, Grype Ignore Policy (+2 more)
+Nodes (7): govulncheck Reporting Flow, Vulnerability Scan, Actions Static Analysis, zizmor SARIF Gate, zizmor Configuration, Grype Ignore Policy, Trivy Ignore Policy
 
 ### Community 365 - "database/dml"
-Cohesion: 0.12
-Nodes (16): 1. `-- name:` and Execution Type, 2. Fix Parameter Names with `sqlc.arg()`, 3. Nest JOIN Results with `sqlc.embed()`, 4. Nullable Parameters with `sqlc.narg()`, 5. Reinforce Go Types with CAST, 6. Override Generated Types with `overrides`, 7. Combine Array Parameters with `ANY()`, 8. SELECT Column Names = Go Field Names (+8 more)
+Cohesion: 0.08
+Nodes (28): 1. `-- name:` and Execution Type, 2. Fix Parameter Names with `sqlc.arg()`, 3. Nest JOIN Results with `sqlc.embed()`, 4. Nullable Parameters with `sqlc.narg()`, 5. Reinforce Go Types with CAST, 6. Override Generated Types with `overrides`, 7. Combine Array Parameters with `ANY()`, 8. SELECT Column Names = Go Field Names (+20 more)
 
-### Community 366 - "newInput"
-Cohesion: 0.32
-Nodes (7): github.com/getkin/kin-openapi/openapi3.SecurityScheme, github.com/getkin/kin-openapi/openapi3filter.AuthenticationInput, newInput(), Test_streamTicket_Authenticate(), Test_streamTicket_Scheme(), TestNew(), TestStreamTicketSchemeDeclaration()
+### Community 366 - "properties"
+Cohesion: 0.09
+Nodes (22): description, example, type, description, description, example, items, type (+14 more)
 
 ### Community 367 - "ADR-0036: Serialize contended writes with ordered pessimistic row locks taken before the guarded condition"
 Cohesion: 0.12
 Nodes (16): A database constraint (partial unique index or trigger), ADR-0036: Serialize contended writes with ordered pessimistic row locks taken before the guarded condition, Advisory locks (`pg_advisory_xact_lock`), Alternatives Considered, An unlocked existence check (plain `SELECT ... WHERE <condition>`), Consequences, Context, Decision (+8 more)
 
-### Community 368 - "newTestMessage"
-Cohesion: 0.18
-Nodes (17): newTestAuthor(), Test_validateAuthor(), TestAuthor_Kind(), TestAuthor_SubjectID(), TestNewAuthor(), Message, newTestMessage(), newTestMessageAttributes() (+9 more)
+### Community 368 - "get"
+Cohesion: 0.09
+Nodes (22): content, description, $ref, $ref, $ref, $ref, schema, application/json (+14 more)
 
 ### Community 369 - "Alternatives Considered"
 Cohesion: 0.12
 Nodes (16): ADR-0038: Hold a quantity in two scales — exact decimal for precision, integer minor unit for settlement, Alternatives Considered, Bake the rounding mode and minor-unit digit count into the decimal container, `big.Rat` (true rationals), Consequences, Context, Decision, Fix `NUMERIC(precision, scale)` per column (+8 more)
 
-### Community 370 - "ADR-NNNN: imperative decision title"
-Cohesion: 0.18
-Nodes (11): ADR-NNNN: imperative decision title, Alternative A, Alternative B, Alternatives Considered, Consequences, Context, Decision, Negative Consequences (+3 more)
+### Community 370 - "template.md"
+Cohesion: 0.12
+Nodes (15): ADR-NNNN: imperative decision title, Alternative A, Alternative B, Alternatives Considered, boilerplate-only:replace-begin, boilerplate-only:replace-end, boilerplate-only:replace-with, Consequences (+7 more)
 
 ### Community 371 - "fake_test.go"
-Cohesion: 0.21
-Nodes (15): awsFake, ddbState, fakeHandler, fakeRequest, fakeResponse, goawsState, fakeQuery(), installDynamoDB() (+7 more)
+Cohesion: 0.22
+Nodes (16): awsFake, ddbState, fakeHandler, fakeRequest, fakeResponse, goawsState, fakeQuery(), installDynamoDB() (+8 more)
 
-### Community 372 - "newJob"
-Cohesion: 0.20
-Nodes (12): go-boilerplate/internal/usecase/realtime/mock.MockOrphanSweeper, SweeperFactory, New(), resultFields(), newJob(), newSweeperMock(), Test_jobImpl_Name(), Test_jobImpl_recordOutcomes() (+4 more)
+### Community 372 - "get"
+Cohesion: 0.09
+Nodes (22): content, description, $ref, $ref, $ref, $ref, schema, application/json (+14 more)
 
-### Community 373 - "go.opentelemetry.io/otel/sdk/metric/metricdata.ResourceMetrics"
-Cohesion: 0.17
-Nodes (15): go.opentelemetry.io/otel/metric.Int64Gauge, go.opentelemetry.io/otel/sdk/metric/metricdata.ResourceMetrics, attrOfAny(), metricPresent(), NewOutboxMetrics(), lagSecondsOfChannel(), metricByName(), TestNewOutboxMetrics() (+7 more)
+### Community 373 - "get"
+Cohesion: 0.09
+Nodes (22): content, description, $ref, $ref, $ref, $ref, schema, application/json (+14 more)
 
 ### Community 374 - "Testing Conventions"
-Cohesion: 0.15
-Nodes (13): 11. Test Strategy sections: ownership and adjudicating drift, 1. Structure, 2. Naming, 3. Parallelism, 4. No table-driven `for` loops, 5. Assertions, 6. Mocks and generated files, 7. Architectural rules in tests (+5 more)
+Cohesion: 0.12
+Nodes (16): 10. Semantic quality bar (anti-patterns), 11. Test Strategy sections: ownership and adjudicating drift, 2. Naming, 3. Parallelism, 4. No table-driven `for` loops, 5. Assertions, 6. Mocks and generated files, 7. Architectural rules in tests (+8 more)
 
-### Community 375 - "Wrap"
+### Community 375 - "Product"
 Cohesion: 0.02
-Nodes (93): server, server, PgxAdmin, server, github.com/aws/aws-sdk-go-v2/service/s3.Client, go-boilerplate/internal/controller/handler/v1/products/count/gen.GetProductsCountRequestObject, go-boilerplate/internal/controller/handler/v1/products/count/gen.GetProductsCountResponseObject, go-boilerplate/internal/controller/handler/v1/products/gen.GetProductsParamsSort (+85 more)
+Nodes (123): CartItem, CartItemView, ProductSnapshot, ProductSnapshotAttributes, server, Overview, Behavior Methods, Behavior Methods (+115 more)
 
-### Community 376 - "Resolve"
-Cohesion: 0.17
-Nodes (12): Config, Config, github.com/aws/aws-sdk-go-v2/aws.Config, github.com/aws/aws-sdk-go-v2/aws.HTTPClient, Resolve(), New(), NewClient(), ClientConfig (+4 more)
+### Community 376 - "selection_test.go"
+Cohesion: 0.15
+Nodes (16): Selection, New(), Parse(), ParseOnly(), parsePins(), Test_New(), Test_Parse(), Test_ParseOnly() (+8 more)
 
 ### Community 377 - "Database Driver"
 Cohesion: 0.29
 Nodes (10): Database Driver, Transaction Manager, Database Metrics, PostgreSQL Error Normalization, Query Service, RDB Infrastructure, Repository Implementation, sqlc Query Substrate (+2 more)
 
-### Community 378 - "actions-cutoff-lint/index.ts"
-Cohesion: 0.18
-Nodes (13): COMMENT_ACTION, findings, listWorkflowFiles(), REPO_ROOT, workflowFiles, Finding, formatFindings(), selectWorkflowFiles() (+5 more)
+### Community 378 - "rules"
+Cohesion: 0.11
+Nodes (22): extends, overrides, files, rules, rules, owasp:api2:2023-no-api-keys-in-url, owasp:api2:2023-no-http-basic, owasp:api2:2023-read-restricted (+14 more)
 
-### Community 379 - "MustParse"
-Cohesion: 0.03
-Nodes (85): go-boilerplate/internal/controller/handler/v1/products/ranking/gen.GetProductsRankingAmountRequestObject, go-boilerplate/internal/controller/handler/v1/products/ranking/gen.GetProductsRankingAmountResponseObject, go-boilerplate/internal/controller/handler/v1/products/ranking/gen.GetProductsRankingQuantityRequestObject, go-boilerplate/internal/controller/handler/v1/products/ranking/gen.GetProductsRankingQuantityResponseObject, go-boilerplate/internal/controller/handler/v1/products/ranking/gen.ProductAmountRankingResponse, go-boilerplate/internal/controller/handler/v1/products/ranking/gen.ProductQuantityRankingResponse, go-boilerplate/internal/infrastructure/rdb/sqlc/gen.GetPurchaseDetailForUserRow, go-boilerplate/internal/infrastructure/rdb/sqlc/gen.ListPurchaseDetailItemsForUserRow (+77 more)
+### Community 379 - "steps"
+Cohesion: 0.09
+Nodes (21): description, SCAN_EXIT_CODE, description, value, name, outputs, gating, status (+13 more)
 
 ### Community 380 - "Scaffold Endpoint"
 Cohesion: 0.13
 Nodes (14): Deterministic Scaffold Core, Idea-First and Specs-Ready Modes, AI Modification Scope, Checklist, Constraints, Phase 0. Confirm Feature + Detect Mode, Phase 8. Quality Review (reuse the repo's review skills), Phase 9. Closing (+6 more)
 
-### Community 381 - "Scaffold Test"
-Cohesion: 0.13
-Nodes (14): Scaffold Test Interface, Chainability, Checklist, Constraints (Summary), First Step: Resolve Target, Scaffold Test, Step 1. Read Layer Context, Step 2. Test-Perspective Subagent (+6 more)
+### Community 381 - "with"
+Cohesion: 0.09
+Nodes (22): with, allowed-domains, allowed-ips, body-file, cache, collect-process-info, container_id, db (+14 more)
 
 ### Community 382 - "StatsCollector"
-Cohesion: 0.15
-Nodes (20): github.com/prometheus/client_golang/prometheus.Metric, provideQueueStatsCollector(), Test_provideQueueStatsCollector(), drainMetrics(), labeledValues(), Test_StatsCollector_emitFailures(), TestStatsCollector_collectDepth(), TestStatsCollector_recordFailure() (+12 more)
+Cohesion: 0.08
+Nodes (22): Collector, provideQueueStatsCollector(), Test_provideQueueStatsCollector(), drainMetrics(), labeledValues(), Test_StatsCollector_emitFailures(), TestStatsCollector_collectDepth(), TestStatsCollector_recordFailure() (+14 more)
 
-### Community 383 - "pin-consistency.ts"
+### Community 383 - "actions-mise-pin-lint/index.ts"
 Cohesion: 0.36
 Nodes (7): abort(), main(), DIGEST_PREFIX_LENGTH, findViolations(), MisePin, readPin(), readYamlValue()
 
@@ -2711,51 +3239,51 @@ Nodes (8): acquire_lock(), lock_is_stale(), locked_run(), release_lock(), run(),
 
 ### Community 386 - "ADR-0026 SQL-first Data Access"
 Cohesion: 0.25
-Nodes (9): ADR-0026 SQL-first Data Access, SQL as Explicit Contract, ADR-0027 sqlc Type-safe SQL, Generated Typed Go Data Access, ADR-0028 Merged DML and Schema as sqlc Input, Unified Generated sqlc Inputs, ADR-0032 Lightweight CQRS, Repository QueryService CommandService Split (+1 more)
+Nodes (8): ADR-0026 SQL-first Data Access, SQL as Explicit Contract, ADR-0027 sqlc Type-safe SQL, Generated Typed Go Data Access, ADR-0028 Merged DML and Schema as sqlc Input, Unified Generated sqlc Inputs, ADR-0032 Lightweight CQRS, Repository QueryService CommandService Split
 
-### Community 387 - "document-content.tsx"
+### Community 387 - "with"
 Cohesion: 0.09
-Nodes (26): CodeBlock(), CodeBlockProps, highlightCodeMock, highlightCode(), CodeFence, languageOf(), readCodeFence(), codeFence() (+18 more)
+Nodes (22): with, allowed-domains, allowed-ips, body-file, cache, collect-process-info, container_id, db (+14 more)
 
-### Community 388 - "portal-sidebar.tsx"
-Cohesion: 0.27
-Nodes (8): Accordion(), AccordionContent(), AccordionItem(), AccordionTrigger(), PortalReferenceLink, PortalSidebarProps, groups, referenceLinks
+### Community 388 - "maxAmount"
+Cohesion: 0.09
+Nodes (21): additionalProperties, description, description, enum, example, type, description, example (+13 more)
 
 ### Community 389 - "Alternatives Considered"
-Cohesion: 0.10
-Nodes (20): A contiguous watermark instead of head-of-line blocking, A failure marker that consumes the sequence, Accepting any cursor past the end, ADR-0072: PostgreSQL holds current state; the DynamoDB EventLog is a bounded replay store, not an event-sourced log, Alternatives Considered, An event table in PostgreSQL, Checking the predecessor at append time (publisher-side ordering), Consequences (+12 more)
+Cohesion: 0.12
+Nodes (17): A contiguous watermark instead of head-of-line blocking, A failure marker that consumes the sequence, Accepting any cursor past the end, ADR-0072: PostgreSQL holds current state; the DynamoDB EventLog is a bounded replay store, not an event-sourced log, Alternatives Considered, An event table in PostgreSQL, Checking the predecessor at append time (publisher-side ordering), Consequences (+9 more)
 
 ### Community 390 - "sseWriter"
-Cohesion: 0.19
-Nodes (12): net/http.ResponseController, newSSEWriter(), captureSSE(), sseTestEvent(), Test_newSSEWriter(), Test_sseWriter_commit(), Test_sseWriter_flush(), Test_sseWriter_write() (+4 more)
-
-### Community 391 - "migrate_test.go"
 Cohesion: 0.22
-Nodes (14): factoryFailing(), factoryReturning(), Test_executeMigrateDownSteps(), Test_executeMigrateFullDown(), Test_executeMigrateUp(), TestMigrateDownRun(), TestMigrateUpRun(), executeMigrateDownSteps() (+6 more)
+Nodes (10): newSSEWriter(), captureSSE(), sseTestEvent(), Test_newSSEWriter(), Test_sseWriter_flush(), Test_sseWriter_write(), Test_sseWriter_writeControl(), Test_sseWriter_writeEvent() (+2 more)
 
-### Community 392 - "Job Subsystem Design Reference"
-Cohesion: 0.13
-Nodes (15): 1. Role theory (what, and what for), 2.1 invocation lifecycle (`cli/job.RunJobWith` / `runJob` + DI hook), 2.2 state hand-off (`controller/job/state.go`), 2.3 dispatch (`run.Run`, registry lookup), 2. State transitions, 3.1 Package placement and dependency direction, 3.2 Per-invocation action sequence, 3. Implementation locations (where in the architecture it lives and acts) (+7 more)
+### Community 391 - "Migrator"
+Cohesion: 0.15
+Nodes (16): factoryFailing(), factoryReturning(), Test_executeMigrateDownSteps(), Test_executeMigrateFullDown(), Test_executeMigrateUp(), TestMigrateDownRun(), TestMigrateUpRun(), executeMigrateDownSteps() (+8 more)
 
-### Community 393 - "circuit"
-Cohesion: 0.12
-Nodes (12): newCircuit(), Test_circuit_cooldown(), Test_circuit_phaseNow(), Test_circuit_trip(), Test_newCircuit(), Test_circuit_abortProbe(), Test_circuit_onFailure(), Test_circuit_onSuccess() (+4 more)
+### Community 392 - "Observability Subsystem Design Reference"
+Cohesion: 0.03
+Nodes (63): 1. Role theory (what, and what for), 2.1 invocation lifecycle (`cli/job.RunJobWith` / `runJob` + DI hook), 2.2 state hand-off (`controller/job/state.go`), 2.3 dispatch (`run.Run`, registry lookup), 2. State transitions, 3.1 Package placement and dependency direction, 3.2 Per-invocation action sequence, 3. Implementation locations (where in the architecture it lives and acts) (+55 more)
+
+### Community 393 - "with"
+Cohesion: 0.10
+Nodes (21): with, allowed-domains, allowed-ips, body-file, category, collect-process-info, details-summary, dns-policy (+13 more)
 
 ### Community 394 - "JWT Authenticator"
 Cohesion: 0.22
-Nodes (9): JWKS Key Resolution, JWT Authenticator, Local Development Authenticator, Downstream Resilience Profile, Resilient HTTP Client, Outbox Publisher Adapter, System Clock and Sleeper, Time Abstraction Rationale (+1 more)
+Nodes (8): JWKS Key Resolution, JWT Authenticator, Local Development Authenticator, Downstream Resilience Profile, Resilient HTTP Client, Outbox Publisher Adapter, System Clock and Sleeper, Opaque Token Generator
 
 ### Community 395 - "Design Policy"
 Cohesion: 0.13
 Nodes (15): Checklist, Core Schemas, CursorPaginationMetadataResponse, Design Policy, Directory Contents, ErrorResponse / ErrorResponseWithDetails, errors/ — reusable error response objects (DRY), Naming Convention (+7 more)
 
-### Community 396 - "Script Categories"
-Cohesion: 0.13
-Nodes (15): AI Feedback Loop (`closed-loop/`), CI / Supply Chain, Code Generation, Directory Structure, Documentation Generation, Initial Setup (`setup/` / `repo-setup/`), Knowledge Graph (`graphify-*`), Linting (+7 more)
+### Community 396 - "with"
+Cohesion: 0.10
+Nodes (21): with, allowed-domains, allowed-ips, body-file, cache, cache-enabled, collect-process-info, details-summary (+13 more)
 
 ### Community 397 - "Glossary"
 Cohesion: 0.14
-Nodes (13): Glossary Interface, Human Vocabulary Decision Boundary, Ubiquitous Language, Human-gated Issue-to-PR Pipeline, Checklist, Constraints, Decision boundary, Extract the runtime inventory (+5 more)
+Nodes (12): Glossary Interface, Ubiquitous Language, Human-gated Issue-to-PR Pipeline, Checklist, Constraints, Decision boundary, Extract the runtime inventory, Glossary (+4 more)
 
 ### Community 398 - "Purchase Detail Response"
 Cohesion: 0.22
@@ -2771,7 +3299,7 @@ Nodes (16): Scaffold Infra DB Interface, AI Modification Scope, Checklist, Const
 
 ### Community 401 - "Normalized Advisory Findings"
 Cohesion: 0.25
-Nodes (8): Compact Finding Lines, Notification Detail Action, Normalized Advisory Findings, OSV Scan Action, Vulnerability Promotion Gate Policy, Cut-off Job Reporting, Marker-based Comment Upsert, Upsert PR Comment Action
+Nodes (6): Compact Finding Lines, Notification Detail Action, Normalized Advisory Findings, OSV Scan Action, Marker-based Comment Upsert, Upsert PR Comment Action
 
 ### Community 402 - "session-start-env.sh"
 Cohesion: 0.46
@@ -2783,55 +3311,55 @@ Nodes (6): Unknown-worker Boot Probe, Worker Boot Check, Change-scoped Git Gates
 
 ### Community 404 - "ADR-0031 Master Data via Migration"
 Cohesion: 0.29
-Nodes (8): ADR-0019 Search Query Parameter Shape, Repeated Filter and Scalar Free-text, ADR-0029 Append-only Immutable Migrations, New Migration for Every Schema Change, ADR-0030 Sequential Migration IDs, Six-digit Up-down Migration Pair, ADR-0031 Master Data via Migration, Master Data and Transactional Seed Boundary
+Nodes (7): ADR-0019 Search Query Parameter Shape, Repeated Filter and Scalar Free-text, ADR-0029 Append-only Immutable Migrations, ADR-0030 Sequential Migration IDs, Six-digit Up-down Migration Pair, ADR-0031 Master Data via Migration, Master Data and Transactional Seed Boundary
 
 ### Community 405 - "net/http.Header"
-Cohesion: 0.20
-Nodes (3): cookieRewriteWriter, net/http.Header, unflushableWriter
+Cohesion: 0.08
+Nodes (7): cookieRewriteWriter, fakeOrig, badWriter, Test_sseWriter_commit(), requestHeaders, refuse(), unflushableWriter
 
 ### Community 406 - "Arch Check"
 Cohesion: 0.13
 Nodes (14): AI Modification Scope, Arch Check, Architecture: parallel auditor subagents, Checklist, Constraints, Contract, First Step: Confirm Scope + TODO opt, Step 1. Resolve Scope to Layers + File Lists (+6 more)
 
 ### Community 407 - "2. State transitions"
-Cohesion: 0.11
-Nodes (19): 1. Role theory (what, and what for), 2.1 Delivery lifecycle (one event, end to end), 2.2 The ordering chain as a state machine (per stream, in the outbox), 2.3 Connection lifecycle (one SSE connection), 2.4 Ticket lifecycle, 2.5 Serve instance lifecycle and the instance lease, 2.6 Degraded operation, 2. State transitions (+11 more)
+Cohesion: 0.08
+Nodes (24): result, 2.1 Delivery lifecycle (one event, end to end), 2.2 The ordering chain as a state machine (per stream, in the outbox), 2.3 Connection lifecycle (one SSE connection), 2.4 Ticket lifecycle, 2.5 Serve instance lifecycle and the instance lease, 2.6 Degraded operation, 2. State transitions (+16 more)
 
-### Community 408 - "Comment Sweep — auditor instructions"
-Cohesion: 0.14
-Nodes (13): Comment Sweep — auditor instructions, Destinations have entry bars — refuse the misroutes, Go exported-declaration caveat, Out of scope — do not flag, Output (Japanese), Pass 1 — per comment: jurisdiction, Pass 2 — per file: which single site owns this content, Read these first (single source of truth) (+5 more)
+### Community 408 - "realtime_isolation_test.go"
+Cohesion: 0.19
+Nodes (19): moduleRoot(), collectInstanceLeaseStoreUsers(), collectRealtimeFeatureImports(), featureImportViolations(), isFeatureImport(), isInstanceLeaseStoreAllowed(), isRealtimeDIModule(), Test_collectInstanceLeaseStoreUsers() (+11 more)
 
-### Community 409 - "Engine"
-Cohesion: 0.13
-Nodes (15): go-boilerplate/internal/usecase/boundary/clock/mock.MockSleeper, go-boilerplate/internal/usecase/outbox/mock.MockRelayUsecase, NewEngine(), Engine, newObserveLagEngine(), TestEngine_observeLag(), newEngine(), TestEngine_Run() (+7 more)
+### Community 409 - "rules"
+Cohesion: 0.10
+Nodes (21): rules, deny, files, list-mode, deny, files, list-mode, deny (+13 more)
 
-### Community 410 - "newContext"
-Cohesion: 0.33
-Nodes (5): echo.Context, routeOf(), echo.Context, newContext(), Test_routeOf()
+### Community 410 - "settings"
+Cohesion: 0.10
+Nodes (21): dec-order, disable-dec-order-check, disable-init-func-first-check, ignore-underscore-vars, lines, statements, min-complexity, keywords (+13 more)
 
-### Community 411 - "newRevoker"
-Cohesion: 0.33
-Nodes (6): accessRevoker, go-boilerplate/internal/usecase/boundary/realtime/mock.MockRevocationNotifier, go-boilerplate/internal/usecase/boundary/realtime/mock.MockStreamTicketStore, newRevoker(), Test_accessRevoker_Revoke(), TestNewAccessRevoker()
+### Community 411 - "retryAfterMs"
+Cohesion: 0.10
+Nodes (20): description, enum, example, type, description, properties, action, reason (+12 more)
 
 ### Community 412 - "Repo Truth"
 Cohesion: 0.11
 Nodes (17): Arguments, and the door check, Checklist, Contract, Do / Do NOT, Gaps are an answer, Record the frontier before concluding, Repo Truth, Search index-first, by concern (+9 more)
 
 ### Community 413 - "Context Map"
-Cohesion: 0.08
-Nodes (23): AI Modification Scope, Checklist, Constraints, Context Map Audit, Step 1. Load the map, Step 2. Re-enumerate contact points (deterministic — do not delegate), Step 3. Compare, Step 4. Report (Japanese, read-only) (+15 more)
-
-### Community 414 - "Scaffold Test"
 Cohesion: 0.14
-Nodes (13): Chainability, Checklist, Constraints (Summary), First Step: Resolve Target, Scaffold Test, Step 1. Read Layer Context, Step 2. Test-Perspective Subagent, Step 3. Plan the Test Structure (+5 more)
+Nodes (13): AI Modification Scope, Checklist, Constraints, Context Map, Step 0. Confirm scope, Step 1. Enumerate contact points (deterministic — do not delegate), Step 2. Gather evidence per contact point, Step 3. Propose candidates — never choose (+5 more)
 
-### Community 415 - "Repository DML"
-Cohesion: 0.14
-Nodes (12): Code Generation, CommandService DML, Directory Structure, Infrastructure Mapping, Naming Convention, Purpose, Code Generation, Directory Structure (+4 more)
+### Community 414 - "maxAmount"
+Cohesion: 0.10
+Nodes (20): description, description, enum, example, type, description, example, format (+12 more)
 
-### Community 416 - "Database Initialization SQL"
-Cohesion: 0.16
-Nodes (13): Database Migrations, Data Lifecycle, database, Details, Related Commands, Subdirectory Roles, Database Seed Data, Current Files (+5 more)
+### Community 415 - "QueryService DML"
+Cohesion: 0.09
+Nodes (19): Code Generation, CommandService DML, Directory Structure, Infrastructure Mapping, Naming Convention, Purpose, Code Generation, Directory Structure (+11 more)
+
+### Community 416 - "environment"
+Cohesion: 0.10
+Nodes (19): depends_on, environment, ports, mock_auth_server, AUTH_ISSUER, DB_HOST, DB_NAME, ENDPOINT_CONSUMER_QUEUE (+11 more)
 
 ### Community 417 - "Repo Truth"
 Cohesion: 0.11
@@ -2841,17 +3369,17 @@ Nodes (17): Arguments and Entry Check, Checklist, Contract, Do / Do NOT, Gaps Ar
 Cohesion: 0.25
 Nodes (8): Money Rounding Tool, Cursor and Offset Pagination, Paging Tool, Shared Usecase Tools, Search Tokenization Tool, Cursor After Parameter, Cursor First Parameter, Page Parameter
 
-### Community 419 - "Clock"
-Cohesion: 0.04
-Nodes (71): IdentityRegistrar, StatusCountView, SummaryView, Usecase, BindHandler(), echo.Echo, TestBindHandler(), BindHandler() (+63 more)
+### Community 419 - "LayerTracer"
+Cohesion: 0.01
+Nodes (192): usecase, IdentityRegistrar, Authorizer, usecase, usecase, server, CategoryDTO, CategoryDTOs (+184 more)
 
 ### Community 420 - "Supply-chain Triage"
-Cohesion: 0.05
-Nodes (36): Evidence Collection — Docker Images, Evidence Collection — GitHub Actions, Evidence Collection — Go Modules, Evidence Collection — npm, Evidence Collection — PyPI, 1. Establish the candidate, 2. Read the matching reference, 3. Gather, score, band (+28 more)
+Cohesion: 0.11
+Nodes (18): Evidence Collection — Docker Images, Evidence Collection — GitHub Actions, Evidence Collection — Go Modules, Evidence Collection — npm, Evidence Collection — PyPI, 1. Establish the candidate, 2. Read the matching reference, 3. Gather, score, band (+10 more)
 
 ### Community 421 - "Supply-chain Triage"
-Cohesion: 0.13
-Nodes (14): Supply Chain Triage Interface, Evidence Collection — Docker Images, Evidence Collection — GitHub Actions, Evidence Collection — Go Modules, Evidence Collection — npm, Evidence Collection — PyPI, Band and exposure, Compromise signatures for D (+6 more)
+Cohesion: 0.14
+Nodes (13): Supply Chain Triage Interface, Evidence Collection — Docker Images, Evidence Collection — GitHub Actions, Evidence Collection — Go Modules, Evidence Collection — npm, Evidence Collection — PyPI, Band and exposure, Compromise signatures for D (+5 more)
 
 ### Community 422 - "Feature Proposal"
 Cohesion: 0.29
@@ -2865,21 +3393,21 @@ Nodes (14): ADR-0025: Adopt an egress SSRF / dial-guard security posture for out
 Cohesion: 0.43
 Nodes (7): Record Architecture Decisions as ADRs, Lock-In Avoidance, Pragmatic Onion Architecture, Interface-Based Decoupling, Modular Monolith, Driving Adapters, Not a Split Axis, Structural Safety via Tooling
 
-### Community 425 - "ddbSmoke"
-Cohesion: 0.20
-Nodes (7): github.com/aws/aws-sdk-go-v2/service/dynamodb.QueryInput, ddbSmoke, equalInts(), step, joinInts(), Test_equalInts(), Test_joinInts()
+### Community 425 - "with"
+Cohesion: 0.10
+Nodes (20): with, allowed-domains, allowed-ips, body-file, category, collect-process-info, details-summary, dns-policy (+12 more)
 
 ### Community 426 - "outdated_test.go"
-Cohesion: 0.22
-Nodes (17): daysAgo(), Test_ageDays(), Test_candidate_actionable(), Test_candidate_heldByWindow(), Test_evaluate(), Test_githubReleases(), Test_goModuleReleases(), Test_goModuleVersions() (+9 more)
+Cohesion: 0.19
+Nodes (19): daysAgo(), Test_ageDays(), Test_appendOutdatedOutput(), Test_candidate_actionable(), Test_candidate_heldByWindow(), Test_evaluate(), Test_githubReleases(), Test_goModuleReleases() (+11 more)
 
-### Community 427 - "Purchase — Usecase Spec"
-Cohesion: 0.11
-Nodes (18): Dependencies, DTOs, GET 一覧（購入履歴・cursor）, GET 発送待ち一覧（まとめ発送・admin）, GET 詳細（購入詳細・集約跨ぎ QS）, GET 集計（購入サマリ・me）, Interface, Notes (+10 more)
+### Community 427 - "with"
+Cohesion: 0.10
+Nodes (20): with, allowed-domains, allowed-ips, body-file, category, collect-process-info, details-summary, dns-policy (+12 more)
 
-### Community 428 - "Local Development Environment"
-Cohesion: 0.14
-Nodes (14): One Database per Worktree Slot, Shared Infra and DB Slot Pool, Code-generation runners (tool-runner), Collation version mismatch after a `database` base-OS change, Compose layering (infra / app), Containers, Host port allocation, Hot reload (air + delve) (+6 more)
+### Community 428 - "with"
+Cohesion: 0.10
+Nodes (20): with, allowed-domains, allowed-ips, body-file, category, collect-process-info, details-summary, dns-policy (+12 more)
 
 ### Community 429 - "Security"
 Cohesion: 0.14
@@ -2889,33 +3417,33 @@ Nodes (14): Agent Config Scan, Bearer's licence and removal, DAST, DevSkim's ver
 Cohesion: 0.14
 Nodes (14): app error, Basic Policy, Classification Helper (`IsAppError`), Error Handling in Job / CLI, Error Metadata (`Meta`), How it works: a wrapper, not a mutation, HTTP Error Mapping (Controller Layer), Infra Error Translation (+6 more)
 
-### Community 431 - "auth Directory"
-Cohesion: 0.13
-Nodes (14): 1 Implement the Boundary, 2 Do not include business logic, 3 Separate by verification method, 4 Constructor convention, auth Directory, Design Policy, IdentityResolver Implementations, jwt Implementation (+6 more)
+### Community 431 - "affectedCartCount"
+Cohesion: 0.10
+Nodes (19): description, example, format, type, description, example, format, type (+11 more)
 
 ### Community 432 - "Workflow"
-Cohesion: 0.12
-Nodes (17): CountUsers, CreateUser, DeleteUser, Dependencies, DTOs, GET ロール（me）, GetUser, Interface (+9 more)
+Cohesion: 0.18
+Nodes (11): CountUsers, CreateUser, DeleteUser, GetUser, ListUsers, ListUsersFeed, ListUsersWithTotal, PurgeDeleted（PurgeUsecase） (+3 more)
 
 ### Community 433 - "sqlc/README.md"
 Cohesion: 0.14
 Nodes (13): About Generated Code, Design Policy, Directory Structure, EscapeForLike, Helper Utilities, **Important**, LIKE Pattern Generation, LIKE Search Helpers (+5 more)
 
 ### Community 434 - "system_cqrs"
-Cohesion: 0.14
-Nodes (12): Current Implementation, Design Policy, Extending, healthcheck, idempotency, outbox, Position in Onion Architecture, Structure (+4 more)
-
-### Community 435 - "http_client_metrics_test.go"
-Cohesion: 0.33
-Nodes (11): NewHTTPClientMetrics(), collectHTTPClientMetrics(), gaugeValueOf(), newHTTPClientMetricsForTest(), TestHTTPClientMetrics_InFlightAdd(), TestHTTPClientMetrics_RecordError(), TestHTTPClientMetrics_RecordLatencyMs(), TestHTTPClientMetrics_RecordRequest() (+3 more)
-
-### Community 436 - "index-store.ts"
 Cohesion: 0.22
-Nodes (11): EMPTY, findByBranch(), findByWindow(), IndexEntry, IndexStore, needsSend(), parseIndex(), pendingEntries() (+3 more)
+Nodes (9): Current Implementation, Design Policy, Extending, healthcheck, idempotency, outbox, Position in Onion Architecture, Structure (+1 more)
+
+### Community 435 - "productId"
+Cohesion: 0.10
+Nodes (19): description, description, example, format, type, properties, productId, quantity (+11 more)
+
+### Community 436 - "get"
+Cohesion: 0.10
+Nodes (19): content, description, $ref, $ref, $ref, schema, application/json, get (+11 more)
 
 ### Community 437 - "Back-Prop"
-Cohesion: 0.10
-Nodes (18): Constraints, Detection (run only the selected categories), Drift Detector — Usecase, Output (Japanese — this IS the return value), What you read (priority: README > Code > SKILL), Your input (from the orchestrator), AI Modification Scope, Architecture: parallel detector subagents + integrator-side approval (+10 more)
+Cohesion: 0.15
+Nodes (12): AI Modification Scope, Architecture: parallel detector subagents + integrator-side approval, Back-Prop, Checklist, Constraints, First Step: Confirm Scope + Detection Categories, Step 1. Resolve Layers + File Lists in Scope, Step 2. Fan Out Detector Subagents IN PARALLEL (+4 more)
 
 ### Community 438 - "Input Boundary Value Ownership"
 Cohesion: 0.09
@@ -2929,9 +3457,9 @@ Nodes (29): Portal Manifest Sync Agent Interface, Curated Portal Reading List, R
 Cohesion: 0.50
 Nodes (5): Fuzz, Grype Scan, Image Scan, Notify, SAST
 
-### Community 441 - "GCUsecase"
-Cohesion: 0.15
-Nodes (10): New(), parseBatchSize(), Test_jobImpl_Name(), Test_parseBatchSize(), TestNew(), GCUsecase, NewGC(), Test_gcUsecase_SweepPublished() (+2 more)
+### Community 441 - "get"
+Cohesion: 0.10
+Nodes (19): content, description, $ref, $ref, $ref, schema, application/json, get (+11 more)
 
 ### Community 442 - "Post-Repository Clone Task List"
 Cohesion: 0.12
@@ -2969,9 +3497,9 @@ Nodes (13): ADR-0010: Make the development window the unit the feedback loop obs
 Cohesion: 0.15
 Nodes (12): ADR-0015: Retain the bundled openapi.gen.yaml as a committed cross-repo contract artifact, Alternatives Considered, Consequences, Context, Decision, Discard after generation; frontend replicates the bundle step, Negative Consequences, Notes (+4 more)
 
-### Community 451 - "ADR-0019: Repeat the parameter name for multi-value filters, and keep free-text input scalar"
-Cohesion: 0.15
-Nodes (13): A delimiter-separated array (`style: form`, `explode: false`), Abbreviating parameter names (`cc=1&cc=2`), ADR-0019: Repeat the parameter name for multi-value filters, and keep free-text input scalar, Alternatives Considered, Bracket notation (`categoryCodes[]=1&categoryCodes[]=2`), Consequences, Context, Decision (+5 more)
+### Community 451 - "get"
+Cohesion: 0.10
+Nodes (19): content, description, $ref, $ref, $ref, schema, application/json, get (+11 more)
 
 ### Community 452 - "ADR-0024: Provide an outbound-HTTP resilience foundation (retry / circuit breaker / retry budget / dual timeout)"
 Cohesion: 0.15
@@ -2993,9 +3521,9 @@ Nodes (13): A generic `internal/domain/shared` (or `common` / `util`) package, A
 Cohesion: 0.15
 Nodes (13): ADR-0053: Measure broker-SDK isolation as coupling, not as linkage, Alternatives Considered, Consequences, Context, Decision, Demonstrate with a broker that needs no SDK, Keep E3 in its linkage form, Negative Consequences (+5 more)
 
-### Community 457 - "Message"
-Cohesion: 0.22
-Nodes (6): normalizeError(), Test_normalizeError(), toMessage(), visibilitySeconds(), Message, consumer
+### Community 457 - "get"
+Cohesion: 0.10
+Nodes (19): content, description, $ref, $ref, $ref, schema, application/json, get (+11 more)
 
 ### Community 458 - "Unpaginated Product Category Master List"
 Cohesion: 0.33
@@ -3009,21 +3537,21 @@ Nodes (6): Product Count Response, Cursor-Paginated Product List Response, Curso
 Cohesion: 0.33
 Nodes (6): Get Current User, Get Current User Roles, Delete User, Get User Detail, Patch User Detail, Put User Detail
 
-### Community 461 - "reportOutdated"
-Cohesion: 0.17
-Nodes (14): options, firstBackend(), miseRegistry(), resolveBackends(), Test_firstBackend(), Test_miseRegistry(), Test_resolveBackends(), appendOutdatedOutput() (+6 more)
+### Community 461 - "with"
+Cohesion: 0.11
+Nodes (19): with, allowed-domains, allowed-ips, body-file, category, collect-process-info, details-summary, dns-policy (+11 more)
 
 ### Community 462 - "Test Review"
-Cohesion: 0.09
-Nodes (21): Test Review Interface, Branch × Meaning Matrix, Five-lens Test Audit, Single Test-viewpoint Owner, Chainability, Checklist, Constraints (Summary), First Step: Resolve Scope (+13 more)
+Cohesion: 0.05
+Nodes (37): Test Review Interface, Branch × Meaning Matrix, Five-lens Test Audit, `.claude/` — Agent configuration for this repository, Conventions, First-time setup: official plugins, First-time setup: recommended external skills, Layout (+29 more)
 
 ### Community 463 - "Verify Spec"
 Cohesion: 0.12
-Nodes (15): Verify Spec Interface, Spec Validation Dependency Direction, Lean A Two-layer Specs, Parallel Spec Validators, AI Modification Scope, Architecture: parallel validator subagents, Checklist, Constraints (+7 more)
+Nodes (14): Verify Spec Interface, Lean A Two-layer Specs, Parallel Spec Validators, AI Modification Scope, Architecture: parallel validator subagents, Checklist, Constraints, First Step: Confirm Target Feature (+6 more)
 
 ### Community 464 - "DAST"
 Cohesion: 0.40
-Nodes (5): DAST, OpenAPI-driven ZAP API Scan, Real Authentication Scan Profile, Reasoned API Security Rule Overrides, Spectral OWASP API Configuration
+Nodes (3): DAST, OpenAPI-driven ZAP API Scan, Spectral OWASP API Configuration
 
 ### Community 465 - "Research"
 Cohesion: 0.12
@@ -3039,35 +3567,35 @@ Nodes (15): Anything left → stop there, Arguments, Checklist, Contract, Do / D
 
 ### Community 468 - "Security Posture"
 Cohesion: 0.10
-Nodes (20): Application runtime, Build Dependency and Runtime Controls, Build inputs, Dependencies, Go modules, Honest limits, pnpm, PyPI (+12 more)
+Nodes (18): Application runtime, Build Dependency and Runtime Controls, Build inputs, Dependencies, Go modules, Honest limits, pnpm, PyPI (+10 more)
 
-### Community 469 - "Logger"
-Cohesion: 0.05
-Nodes (48): Generator, OS, go-boilerplate/pkg/exec/mock.MockRunner, go-boilerplate/pkg/fs/mock.MockFS, go.uber.org/zap.Field, os.FileMode, jobImpl, NewGenerator() (+40 more)
+### Community 469 - ".Named"
+Cohesion: 0.04
+Nodes (56): AppliedServerExtends, middlewareEntry, PreMiddleware, ServerExtends, SrvCfg, FS, collectSeedObjects(), putSeedObject() (+48 more)
 
-### Community 470 - "Agent Environment"
-Cohesion: 0.25
-Nodes (8): Agent Environment, Correct after action, Escalation and load-aware verification, Guide before action, Improving the environment itself, Keeping this interpretation current, Signals whose meaning depends on a human sending them, AI Feedback Closed Loop
+### Community 470 - "with"
+Cohesion: 0.11
+Nodes (19): with, allowed-domains, allowed-ips, body-file, category, collect-process-info, details-summary, dns-policy (+11 more)
 
 ### Community 471 - "Ready Handler (`internal/controller/handler/ready`)"
 Cohesion: 0.18
 Nodes (9): Ready Handler (`internal/controller/handler/ready`), Response, Role, Standard handler pattern, What it checks, DB probe — `healthcheck/query`, healthcheck, Layout (+1 more)
 
-### Community 472 - "Data Access Pattern"
-Cohesion: 0.22
-Nodes (9): 1. The underlying fact, 2. The four constructs, 5. The guard branch, 6. Derivation: what a CommandService may enforce, 7. What is not a criterion, 8. Where each construct lives, 9. Departure from "1 Aggregate = 1 Transaction Boundary", Data Access Pattern (+1 more)
+### Community 472 - "with"
+Cohesion: 0.11
+Nodes (19): with, allowed-domains, allowed-ips, body-file, category, collect-process-info, details-summary, dns-policy (+11 more)
 
-### Community 473 - "Observability Subsystem Design Reference"
-Cohesion: 0.15
-Nodes (13): 1. Role theory (what, and what for), 2.1 Provider construction (per signal, config-gated), 2.2 Exporter selection (protocol switch, shared endpoint), 2. Signal lifecycles (state transitions), 3.1 Package placement and dependency direction, 3.2 Two metric exit paths (this is deliberate), 3. Implementation locations (where in the architecture it lives and acts), 4. Provided capabilities (what observability gives you) (+5 more)
+### Community 473 - "with"
+Cohesion: 0.11
+Nodes (19): with, allowed-domains, allowed-ips, body-file, category, collect-process-info, details-summary, dns-policy (+11 more)
 
 ### Community 474 - "Authorization Infrastructure"
 Cohesion: 0.40
 Nodes (5): Allow-All Authorizer, Authorization Infrastructure, Policy Decision Point, Role and Ownership Policy, User-Role Authorizer
 
-### Community 475 - "REST Subsystem Design Reference"
-Cohesion: 0.15
-Nodes (13): 1. Role theory (what, and what for), 2.1 server lifecycle (`cli/server.RunServer` + fx + signal), 2.2 per-request flow (middleware order → handler → usecase → present), 2.3 error path (`apperror` → HTTP), 2. State transitions, 3.1 Package placement and dependency direction, 3.2 Per-request action sequence, 3. Implementation locations (where in the architecture it lives and acts) (+5 more)
+### Community 475 - "golines"
+Cohesion: 0.11
+Nodes (19): balance-calls, clothe-returns, group-params, settings, rewrite-rules, extra, module-path, local-prefixes (+11 more)
 
 ### Community 476 - "OpenTelemetry Observability"
 Cohesion: 0.40
@@ -3085,9 +3613,9 @@ Nodes (13): apperror → HTTP Mapping, `apperror.Meta` Overrides, Configuration 
 Cohesion: 0.40
 Nodes (5): At-Most-Once Side Effect, Idempotency-Key Processing, Outbox Entry Lifecycle, Transactional Outbox, Idempotency-Key Parameter
 
-### Community 480 - "recordingQueryTracer"
-Cohesion: 0.40
-Nodes (4): recordingQueryTracer, pgx.Conn, pgx.TraceQueryEndData, pgx.TraceQueryStartData
+### Community 480 - "net/http/httptest.Server"
+Cohesion: 0.22
+Nodes (4): recordingQueryTracer, countingLargeBodyServer(), truncatingHijackServer(), newPartialDeleteFailureS3()
 
 ### Community 481 - "Product Patch Request"
 Cohesion: 0.40
@@ -3111,11 +3639,11 @@ Nodes (5): Get Purchases, Post Purchases, Cancel Purchase, Get Purchase Detail, 
 
 ### Community 486 - "Portal Manifest Sync"
 Cohesion: 0.05
-Nodes (42): Curated Reading List, Manual-worthiness Criteria, 1. manifest is a manual, not a dictionary, 2. API surface is godoc's responsibility, not the portal's, 3. Candidate quality is judged by the criteria in `readme-review`, AI Modification Scope, Checklist, Constraints (+34 more)
+Nodes (41): Manual-worthiness Criteria, 1. manifest is a manual, not a dictionary, 2. API surface is godoc's responsibility, not the portal's, 3. Candidate quality is judged by the criteria in `readme-review`, AI Modification Scope, Checklist, Constraints, First Step: Confirm Scope (+33 more)
 
-### Community 487 - "Comment Sweep"
-Cohesion: 0.09
-Nodes (21): Comment Sweep Agent Interface, Comment Jurisdiction, Comment Sweep Auditor Instructions, Complete consolidation landing form, Complete relocation landing form, Exclude entirely, Output in Japanese, Pass 1 — per-comment jurisdiction (+13 more)
+### Community 487 - "orderedAt"
+Cohesion: 0.11
+Nodes (18): description, example, type, description, description, example, format, type (+10 more)
 
 ### Community 488 - "Manage Skill"
 Cohesion: 0.11
@@ -3138,8 +3666,8 @@ Cohesion: 0.50
 Nodes (4): Production Service Foundation, Release v2.0.0, Release v2.1.0, Security and API Contract Hardening
 
 ### Community 493 - "Security Policy"
-Cohesion: 0.18
-Nodes (12): Cosign, SLSA, and SBOM Attestations, Digest-based Artifact Verification, Private Vulnerability Reporting, 0. Resolve the target digest, 1. Verify the cosign signature, 2. Verify the provenance attestation (where and from what it was built), 3. Verify the SBOM (SPDX) attestation (proof of contents), Making verification a deploy gate (recommended) (+4 more)
+Cohesion: 0.17
+Nodes (11): Cosign, SLSA, and SBOM Attestations, Private Vulnerability Reporting, 0. Resolve the target digest, 1. Verify the cosign signature, 2. Verify the provenance attestation (where and from what it was built), 3. Verify the SBOM (SPDX) attestation (proof of contents), Making verification a deploy gate (recommended), Reporting a Vulnerability (+3 more)
 
 ### Community 494 - "Echo v5 with Application-owned Server Lifecycle"
 Cohesion: 0.50
@@ -3237,10 +3765,6 @@ Nodes (27): Per-environment Value Matrix, Typed Environment Configuration, AI Mo
 Cohesion: 0.67
 Nodes (3): Release Notes Agent Interface, Release Notes Generation, Version Comparison Summary
 
-### Community 518 - "CodeQL Configuration"
-Cohesion: 0.67
-Nodes (3): CodeQL Configuration, Generated and Dependency Exclusions, Security-extended Queries
-
 ### Community 519 - "go-boilerplate Copilot Instructions"
 Cohesion: 0.14
 Nodes (13): AGENTS.md Authority, OpenAPI- and Database-first Workflow, 1. API Changes, 2. Database Changes, 3. Business Logic Changes, AI Modification Scope, Generated Code Rules, Git Rules (+5 more)
@@ -3253,13 +3777,17 @@ Nodes (11): AI Modification Scope, Checklist, Constraints, First Step: Confirm I
 Cohesion: 0.67
 Nodes (3): Fresh Fx App Per Job Run, Jobs Without Worker Machinery, Explicit Job Registration
 
-### Community 525 - "Label"
-Cohesion: 0.10
-Nodes (18): Input, テスト, 利用ケース, 役割と公開 component, 用途, 責務境界, Label, テスト (+10 more)
+### Community 524 - "code"
+Cohesion: 0.11
+Nodes (18): description, example, format, type, description, description, example, format (+10 more)
 
-### Community 526 - "Verify Spec"
-Cohesion: 0.17
-Nodes (11): AI Modification Scope, Architecture: parallel validator subagents, Checklist, Constraints, First Step: Confirm Target Package Path, Step 1. Detect Existing Spec Files, Step 2. Fan Out Validator Subagents IN PARALLEL, Step 3. Aggregate Report (Japanese) (+3 more)
+### Community 525 - "with"
+Cohesion: 0.11
+Nodes (18): with, allowed-domains, allowed-ips, cache, collect-process-info, container_id, db, dns-policy (+10 more)
+
+### Community 526 - "couponValidityDays"
+Cohesion: 0.11
+Nodes (17): additionalProperties, description, example, pattern, type, description, example, format (+9 more)
 
 ### Community 527 - "New Spec — Usecase"
 Cohesion: 0.17
@@ -3290,28 +3818,24 @@ Cohesion: 0.67
 Nodes (3): HTTP Basic Authentication Scheme, JWT Bearer Authentication Scheme, RFC 8725 JSON Web Token Best Current Practices
 
 ### Community 535 - "ADR-0017: Designate the domain layer as the sole authority for business-validity rules"
-Cohesion: 0.17
+Cohesion: 0.15
 Nodes (12): ADR-0017: Designate the domain layer as the sole authority for business-validity rules, Alternatives Considered, Consequences, Context, Decision, Negative Consequences, Notes, Positive Consequences (+4 more)
 
-### Community 536 - "ADR-0020: /metrics is an auth exception — outside OpenAPI validation, protected by a separate BasicAuth middleware"
-Cohesion: 0.17
-Nodes (12): ADR-0020: /metrics is an auth exception — outside OpenAPI validation, protected by a separate BasicAuth middleware, Alternatives Considered, Consequences, Context, Decision, Include /metrics in the OpenAPI spec and generate a handler interface for it, Negative Consequences, Notes (+4 more)
+### Community 536 - "expiresAt"
+Cohesion: 0.11
+Nodes (17): description, description, example, format, type, properties, expiresAt, streamId (+9 more)
 
-### Community 537 - "docker/tools/README.md"
-Cohesion: 0.67
-Nodes (3): Graphify Python Lockfile, Python Tool Lockfiles, SQLFluff Python Lockfile
-
-### Community 539 - "Meta"
-Cohesion: 0.20
-Nodes (3): Meta, fmt.State, MetaError
+### Community 537 - "id"
+Cohesion: 0.11
+Nodes (17): description, example, type, description, description, example, format, type (+9 more)
 
 ### Community 542 - "Comment Reviewer"
 Cohesion: 0.15
 Nodes (12): Comment Contract Quality, A. Validate the comment is good (quality of What / Why), Authoritative policy — read it first, B. Detect bad comments (content that should not be there), C. godoc / pkgsite conventions (Go only), Comment Reviewer, Exported-declaration caveat (Go), How to review (+4 more)
 
 ### Community 544 - "Execution Steps"
-Cohesion: 0.10
-Nodes (20): Commit Workflow, 0. Pre-flight: vendor consistency + token, 1. Parse Arguments and Inventory, 2. Query Releases and Compute the Target Pin, 3. Verify `with:` for Major Bumps, 4. Triage Where Step-back Is Not Available, 5. Display Plan and Confirm, 6. Edit Comment Tags (+12 more)
+Cohesion: 0.09
+Nodes (21): Commit Workflow, 0. Pre-flight: vendor consistency + token, 1. Parse Arguments and Inventory, 2. Query Releases and Compute the Target Pin, 3. Verify `with:` for Major Bumps, 4. Triage Where Step-back Is Not Available, 5. Display Plan and Confirm, 6. Edit Comment Tags (+13 more)
 
 ### Community 545 - "New Env"
 Cohesion: 0.07
@@ -3325,53 +3849,89 @@ Nodes (22): Submit PR Interface, Body, Checklist, Constraints, Create path, Crea
 Cohesion: 0.22
 Nodes (8): Declared vs Live GitHub State, Applying `pull_request` to a single-maintainer repository, branch-protection.json, `code_quality` needs its backing feature to be reporting first, labels.json, Repository Settings, Required status checks need a reporting path on every PR, These files declare intent, they do not reflect state
 
-### Community 563 - "ADR-0021: Optional authentication is allowed, and a failed authentication still denies the request"
-Cohesion: 0.17
-Nodes (12): ADR-0021: Optional authentication is allowed, and a failed authentication still denies the request, Alternatives Considered, Consequences, Context, Decision, Negative Consequences, Notes, Positive Consequences (+4 more)
+### Community 563 - "displaySort"
+Cohesion: 0.11
+Nodes (17): additionalProperties, description, description, example, format, maximum, minimum, type (+9 more)
 
-### Community 567 - "ADR-0013: Author the spec in modular Redocly files, bundle, then generate"
-Cohesion: 0.18
-Nodes (11): ADR-0013: Author the spec in modular Redocly files, bundle, then generate, Alternatives Considered, Consequences, Context, Decision, Inline `$ref` using JSON pointer fragments, Negative Consequences, Notes (+3 more)
+### Community 567 - "productId"
+Cohesion: 0.11
+Nodes (17): additionalProperties, description, description, example, format, maxLength, pattern, type (+9 more)
 
-### Community 574 - "FromInt"
-Cohesion: 0.10
-Nodes (44): go-boilerplate/internal/infrastructure/rdb/sqlc/gen.Products, NewPrice(), TestNewPrice(), TestPrice_Decimal(), TestPrice_String(), TestPrice_ToMinorUnit(), countProductImages(), newImage() (+36 more)
+### Community 574 - "PurchaseGroupResponse.yaml"
+Cohesion: 0.11
+Nodes (17): $ref, description, additionalProperties, description, type, description, example, type (+9 more)
 
 ### Community 575 - "Go Version Upgrade Procedure"
 Cohesion: 0.11
 Nodes (18): 10. Run tests, 11. Run lint, 12. Final check, 1. Check Release Notes, 2. Update `mise.toml` (SSOT) and run sync, 3. Update Local Go Environment, 4. CI uses `go.mod` automatically, 5.5. (Optional) Update Go module dependencies (+10 more)
 
-### Community 577 - "README.md"
-Cohesion: 0.04
-Nodes (43): Agents Documentation, Human Architecture and Policy Decision Gate, CLAUDE.md Agents Documentation Alias, Before pushing, Before you start, Branching, Commits, Contributing (+35 more)
+### Community 577 - "scripts/README.md"
+Cohesion: 0.02
+Nodes (103): external, external, external, environment, external, secrets, github_token, volumes (+95 more)
 
 ### Community 578 - "Versioning Policy"
 Cohesion: 0.18
 Nodes (10): Creating the Next Release Branch, Hotfix Procedure, Principles, Release Branch Strategy, Release-Centric Branching, Release Procedure, Rules for Breaking Changes, Tagging (+2 more)
 
-### Community 579 - "infrastructure/queue"
-Cohesion: 0.40
-Nodes (4): infrastructure/queue, Layout convention, SQS is one worked example, not the target, Test Strategy
-
-### Community 589 - "SearchFieldClient"
+### Community 579 - "Direct Dependency Inventory"
 Cohesion: 0.18
-Nodes (10): Debounced Client Search, `onSearch` は安定した関数を渡す, `search` 要素と landmark, SearchFieldClient, テスト, 利用ケース, 役割と公開 component, 用途 (+2 more)
+Nodes (9): Bridge / instrumentation exceptions, Direct dependencies by responsibility, Direct Dependency Inventory, Notes, Single-Responsibility Dependencies, infrastructure/queue, Layout convention, SQS is one worked example, not the target (+1 more)
 
-### Community 590 - "ToggleGroupNative"
-Cohesion: 0.22
-Nodes (8): SSR-First Native Selection, ToggleGroupNative, テスト, 利用ケース, 役割と公開 component, 用途, 責務境界, 隠した input の扱い
+### Community 580 - "get"
+Cohesion: 0.11
+Nodes (17): content, description, $ref, text/plain, get, description, operationId, responses (+9 more)
 
-### Community 591 - "Print"
-Cohesion: 0.14
-Nodes (12): Print, 何を持つか, 使い方, 用途, 責務境界, 配色, Typeset, テスト (+4 more)
+### Community 581 - "extractSteps"
+Cohesion: 0.18
+Nodes (16): bodyColumnBase(), bodyFirstLine(), documentRoot(), extractSteps(), mapValue(), mergeValue(), resolveAlias(), parseDoc() (+8 more)
 
-### Community 592 - "ScrollFade"
-Cohesion: 0.14
-Nodes (13): 2 方向は重ねられません, ScrollFade, いつ使うか, 実装上の制約, 挙動, 用途, 責務境界, Scrollbar (+5 more)
+### Community 582 - "release/main_test.go"
+Cohesion: 0.16
+Nodes (17): notePath(), output(), remoteBranchExists(), commands(), gitIn(), newRepo(), Test_branchSteps(), Test_hostRunner() (+9 more)
 
-### Community 593 - "Shimmer"
-Cohesion: 0.22
-Nodes (8): Indeterminate Progress Cue, Shimmer, `Skeleton` との違い, 併用が必要な理由, 使い方, 用途, 見た目の決め方, 責務境界
+### Community 583 - "with"
+Cohesion: 0.12
+Nodes (17): with, allowed-domains, allowed-ips, body-file, cache, collect-process-info, dns-policy, egress-policy (+9 more)
+
+### Community 584 - "with"
+Cohesion: 0.12
+Nodes (17): with, allowed-domains, allowed-ips, cache, collect-process-info, container_id, db, dns-policy (+9 more)
+
+### Community 585 - "clamped"
+Cohesion: 0.13
+Nodes (16): description, example, items, type, description, description, example, items (+8 more)
+
+### Community 586 - "targetId"
+Cohesion: 0.12
+Nodes (16): additionalProperties, description, description, enum, example, type, properties, kind (+8 more)
+
+### Community 587 - "ErrorResponse.yaml"
+Cohesion: 0.12
+Nodes (16): description, example, type, description, description, example, type, properties (+8 more)
+
+### Community 588 - "total"
+Cohesion: 0.12
+Nodes (16): description, example, type, description, example, type, properties, limit (+8 more)
+
+### Community 589 - "count"
+Cohesion: 0.12
+Nodes (16): description, example, format, type, description, properties, count, status (+8 more)
+
+### Community 590 - "attributes"
+Cohesion: 0.12
+Nodes (15): description, label, placeholder, render, value, body, attributes, id (+7 more)
+
+### Community 591 - "with"
+Cohesion: 0.12
+Nodes (16): with, allowed-ips, body-file, collect-process-info, details-summary, egress-policy, enable-sudo, fetch-depth (+8 more)
+
+### Community 592 - "testkit/eventlog_test.go"
+Cohesion: 0.30
+Nodes (15): NewEventLog(), event(), Test_insert(), TestEventLog_Append(), TestEventLog_AppendedThrough(), TestEventLog_awaitRelease(), TestEventLog_concurrentUse(), TestEventLog_Find() (+7 more)
+
+### Community 593 - "CategoryCodesParam.yaml"
+Cohesion: 0.12
+Nodes (15): description, explode, in, format, maximum, minimum, type, name (+7 more)
 
 ### Community 594 - "ADR-0022: Adopt Echo as the HTTP framework"
 Cohesion: 0.17
@@ -3407,7 +3967,7 @@ Nodes (12): ADR-0056: Single-transaction relay using SELECT FOR UPDATE SKIP LOCK
 
 ### Community 602 - "Alternatives Considered"
 Cohesion: 0.13
-Nodes (15): ADR-0113: Declare each outbox payload's kind, and check a snapshot's field correspondence, Alternatives Considered, Consequences, Context, Decision, Declare the correspondence in Go, beside the payload — the `wireTypes` shape, Enforce the arithmetic only, without a field-level declaration, Keep the declaration on the checking side, in `internal/architest` (+7 more)
+Nodes (16): ADR-0113: Declare each outbox payload's kind, and check a snapshot's field correspondence, Alternatives Considered, Consequences, Context, Decision, Declare the correspondence in Go, beside the payload — the `wireTypes` shape, Enforce the arithmetic only, without a field-level declaration, Keep the declaration on the checking side, in `internal/architest` (+8 more)
 
 ### Community 603 - "ADR-0059: 7-day retention GC of published rows (batches of 10,000)"
 Cohesion: 0.17
@@ -3417,28 +3977,192 @@ Nodes (12): ADR-0059: 7-day retention GC of published rows (batches of 10,000), 
 Cohesion: 0.18
 Nodes (11): ADR-0099: CLI humble-object split (thin cmd/ shell + testable internal/cli core), Alternatives Considered, Cobra handler contains all logic, Consequences, Context, Decision, Negative Consequences, Notes (+3 more)
 
-### Community 623 - "coupon_usecase_test.go"
-Cohesion: 0.14
-Nodes (28): newBulkIssueParams(), newTestCategoryEntity(), newTestProductEntity(), runBulkIssueInTx(), Test_ensureFlatDiscountWithinCap(), Test_newDiscount(), Test_newScope(), Test_usecase_IssuePromotionalCoupons() (+20 more)
+### Community 623 - "StatusCodesParam.yaml"
+Cohesion: 0.12
+Nodes (15): description, explode, in, format, maximum, minimum, type, name (+7 more)
 
 ### Community 636 - "ADR-0100: All roles are one multi-command binary"
 Cohesion: 0.18
 Nodes (11): ADR-0100: All roles are one multi-command binary, Alternatives Considered, Consequences, Context, Decision, Negative Consequences, Notes, Positive Consequences (+3 more)
 
+### Community 641 - "PurchaseStatusCodesParam.yaml"
+Cohesion: 0.12
+Nodes (15): description, explode, in, format, maximum, minimum, type, name (+7 more)
+
 ### Community 643 - "Research"
 Cohesion: 0.13
 Nodes (14): Arguments, Checklist, Contract, Research, Sources, Standalone by Design, Step 0 — Establish That the Choice Is Open, Step 1 — Try to Dissolve the Question by Structure (+6 more)
 
-### Community 645 - "Dialog"
-Cohesion: 0.29
-Nodes (6): Dialog, テスト, 利用ケース, 役割と公開 component, 用途, 責務境界
+### Community 644 - "PurchasesPostRequest.yaml"
+Cohesion: 0.12
+Nodes (15): additionalProperties, description, example, format, type, description, description, items (+7 more)
+
+### Community 645 - "purchases"
+Cohesion: 0.12
+Nodes (15): description, $ref, properties, purchases, userId, description, items, minItems (+7 more)
+
+### Community 646 - "targetId"
+Cohesion: 0.12
+Nodes (15): description, description, enum, example, type, properties, kind, targetId (+7 more)
+
+### Community 647 - "displaySort"
+Cohesion: 0.12
+Nodes (15): description, description, example, format, maximum, minimum, type, description (+7 more)
+
+### Community 648 - "get"
+Cohesion: 0.12
+Nodes (15): content, description, $ref, schema, application/json, get, description, operationId (+7 more)
+
+### Community 649 - "get"
+Cohesion: 0.12
+Nodes (15): content, description, $ref, schema, application/json, get, description, operationId (+7 more)
+
+### Community 650 - "get"
+Cohesion: 0.12
+Nodes (15): content, description, $ref, schema, application/json, get, description, operationId (+7 more)
+
+### Community 651 - "delete"
+Cohesion: 0.13
+Nodes (15): delete, description, operationId, security, summary, tags, get, description (+7 more)
+
+### Community 652 - "get"
+Cohesion: 0.12
+Nodes (15): content, description, $ref, schema, application/json, get, description, operationId (+7 more)
+
+### Community 653 - "pnpm-cooldown/main_test.go"
+Cohesion: 0.32
+Nodes (15): bypassLine(), lockWith(), setup(), Test_checkExclusion(), Test_checkResolved(), Test_findWorkspaces(), Test_lockedSpecs(), Test_parseBypasses() (+7 more)
+
+### Community 654 - "Settle Comments — auditor instructions"
+Cohesion: 0.13
+Nodes (14): Destinations have entry bars — refuse the misroutes, Go exported-declaration caveat, Out of scope — do not flag, Output (Japanese), Pass 0 — per comment: is a mechanism already guarding this?, Pass 1 — per comment: jurisdiction, Pass 2 — per package: which single site owns this content, Read these first (single source of truth) (+6 more)
+
+### Community 655 - "garage_init"
+Cohesion: 0.13
+Nodes (15): depends_on, garage, garage_init, mock_auth_server, condition, build, condition, depends_on (+7 more)
+
+### Community 656 - "services"
+Cohesion: 0.13
+Nodes (15): ports, profiles, volumes, command, image, ports, profiles, volumes (+7 more)
+
+### Community 661 - "feature_request.yaml"
+Cohesion: 0.13
+Nodes (14): description, label, placeholder, value, body, attributes, id, type (+6 more)
+
+### Community 662 - "image-scan.yaml"
+Cohesion: 0.14
+Nodes (14): permissions, runs-on, timeout-minutes, concurrency, cancel-in-progress, group, jobs, build (+6 more)
+
+### Community 663 - "with"
+Cohesion: 0.13
+Nodes (15): with, allowed-domains, allowed-ips, category, collect-process-info, dns-policy, egress-policy, enable-sudo (+7 more)
+
+### Community 664 - "notify-failure"
+Cohesion: 0.14
+Nodes (15): notify-failure, notify-failure-license, secrets, if, if, needs, secrets, uses (+7 more)
+
+### Community 665 - ".octocov.yaml"
+Cohesion: 0.13
+Nodes (14): codeToTestRatio, code, test, comment, if, coverage, paths, diff (+6 more)
+
+### Community 666 - "CouponBulkIssuePostRequest.yaml"
+Cohesion: 0.13
+Nodes (14): additionalProperties, description, $ref, description, example, format, type, properties (+6 more)
+
+### Community 667 - "total"
+Cohesion: 0.13
+Nodes (14): description, items, type, description, $ref, properties, campaigns, total (+6 more)
+
+### Community 668 - "code"
+Cohesion: 0.13
+Nodes (14): description, enum, example, type, description, description, example, maxLength (+6 more)
+
+### Community 669 - "product_backlog_item.yaml"
+Cohesion: 0.14
+Nodes (13): description, label, placeholder, body, attributes, id, type, validations (+5 more)
+
+### Community 670 - "with"
+Cohesion: 0.14
+Nodes (14): with, allowed-domains, allowed-ips, category, collect-process-info, dns-policy, egress-policy, enable-sudo (+6 more)
+
+### Community 671 - "with"
+Cohesion: 0.14
+Nodes (14): with, allowed-domains, allowed-ips, build-mode, cache, category, collect-process-info, config-file (+6 more)
+
+### Community 672 - "doc-references.yaml"
+Cohesion: 0.15
+Nodes (13): permissions, uses, with, jobs, doc-references, name, on, pull_request (+5 more)
+
+### Community 673 - "with"
+Cohesion: 0.14
+Nodes (14): with, allowed-domains, allowed-ips, category, collect-process-info, dns-policy, egress-policy, enable-sudo (+6 more)
+
+### Community 674 - "rules"
+Cohesion: 0.14
+Nodes (14): rules, deny, files, list-mode, deny, files, list-mode, deny (+6 more)
+
+### Community 675 - "rules"
+Cohesion: 0.14
+Nodes (14): rules, deny, files, list-mode, deny, files, list-mode, deny (+6 more)
+
+### Community 676 - "fields"
+Cohesion: 0.14
+Nodes (13): author, body, createdAt, id, sequence, fields, kind, of (+5 more)
+
+### Community 677 - "PurchaseGroupByParam.yaml"
+Cohesion: 0.14
+Nodes (13): description, explode, in, enum, type, name, required, schema (+5 more)
+
+### Community 678 - "AddressCandidatesResponse.yaml"
+Cohesion: 0.14
+Nodes (13): description, items, type, description, description, example, type, $ref (+5 more)
+
+### Community 679 - "nextCursor"
+Cohesion: 0.14
+Nodes (13): description, items, $ref, type, description, example, nullable, type (+5 more)
+
+### Community 680 - "id"
+Cohesion: 0.14
+Nodes (13): description, $ref, description, example, format, type, properties, discount (+5 more)
+
+### Community 681 - "id"
+Cohesion: 0.14
+Nodes (13): description, description, example, format, type, description, example, type (+5 more)
+
+### Community 682 - "id"
+Cohesion: 0.14
+Nodes (13): description, description, example, format, type, description, example, type (+5 more)
+
+### Community 683 - "status"
+Cohesion: 0.14
+Nodes (13): description, description, example, type, properties, name, status, required (+5 more)
+
+### Community 684 - "get"
+Cohesion: 0.14
+Nodes (13): content, description, schema, application/json, get, description, operationId, responses (+5 more)
+
+### Community 697 - "with"
+Cohesion: 0.15
+Nodes (13): with, allowed-domains, allowed-ips, cache, collect-process-info, dns-policy, egress-policy, enable-sudo (+5 more)
+
+### Community 698 - "generate-db-check"
+Cohesion: 0.17
+Nodes (12): concurrency, cancel-in-progress, group, permissions, runs-on, timeout-minutes, jobs, generate-db-check (+4 more)
+
+### Community 700 - "sonarqube.yaml"
+Cohesion: 0.15
+Nodes (12): concurrency, cancel-in-progress, group, name, on, pull_request, push, workflow_dispatch (+4 more)
+
+### Community 701 - "dast"
+Cohesion: 0.17
+Nodes (12): concurrency, cancel-in-progress, group, permissions, runs-on, timeout-minutes, jobs, dast (+4 more)
 
 ### Community 702 - "ADR-0062: Run claim, business function, and complete in a single transaction for at-most-once semantics"
 Cohesion: 0.18
 Nodes (11): ADR-0062: Run claim, business function, and complete in a single transaction for at-most-once semantics, Alternatives Considered, Consequences, Context, Decision, Idempotency table in a separate database, Negative Consequences, Notes (+3 more)
 
 ### Community 703 - "ADR-0065: Persist the response body as JSON to enable deterministic replay (accepted PII tradeoff)"
-Cohesion: 0.18
+Cohesion: 0.17
 Nodes (11): ADR-0065: Persist the response body as JSON to enable deterministic replay (accepted PII tradeoff), Alternatives Considered, Consequences, Context, Decision, Encrypt the response payload at rest, Negative Consequences, Notes (+3 more)
 
 ### Community 704 - "ADR-0068: Each job launch constructs a fresh fx.App (one-shot lifecycle)"
@@ -3457,25 +4181,25 @@ Nodes (11): ADR-0070: Jobs are explicitly registered (no auto-discovery), Altern
 Cohesion: 0.13
 Nodes (15): A cookie-backed session for the stream endpoint, A one-time ticket, ADR-0074: Authenticate SSE streams with an opaque query ticket bound to subject, destination, scope, and expiry, Alternatives Considered, `Authorization: Bearer` on the stream request, Consequences, Context, Decision (+7 more)
 
-### Community 708 - "keyedDispatcher"
-Cohesion: 0.29
-Nodes (6): newKeyedDispatcher(), Test_newKeyedDispatcher(), Test_keyedDispatcher_dispatch(), Test_keyedDispatcher_runKey(), keyedDispatcher, keyRunner
+### Community 708 - "steps"
+Cohesion: 0.15
+Nodes (13): steps, PROBE_PATH, ZAP_AUTH_HEADER, ZAP_AUTH_HEADER_SITE, ZAP_AUTH_HEADER_VALUE, continue-on-error, env, id (+5 more)
 
 ### Community 709 - "ADR-0097: Use multi-model adversarial review with finder and verifier subagents"
-Cohesion: 0.14
+Cohesion: 0.13
 Nodes (14): ADR-0097: Use multi-model adversarial review with finder and verifier subagents, Alternatives Considered, Automated linting only, Consequences, Context, Decision, Heuristic static analysis for undecidable properties, Human-only review (+6 more)
 
 ### Community 710 - "ADR-0111: Ship a balanced outbox relay; delegate hardening to operational evidence"
-Cohesion: 0.13
-Nodes (15): ADR-0111: Ship a balanced outbox relay; delegate hardening to operational evidence, Alternatives Considered, At-most-once relay (mark published before sending; never retry ambiguous outcomes), Consequences, Context, Decision, Hardening blueprint, Implement the multi-layer redesign up front (+7 more)
+Cohesion: 0.11
+Nodes (17): ADR-0111: Ship a balanced outbox relay; delegate hardening to operational evidence, Alternatives Considered, At-most-once relay (mark published before sending; never retry ambiguous outcomes), Consequences, Context, Decision, Hardening blueprint, Implement the multi-layer redesign up front (+9 more)
 
-### Community 711 - "Workflow"
-Cohesion: 0.13
-Nodes (15): CountProducts, CreateProduct, Dependencies, DTOs, GetProduct, Interface, ListLowStockProducts, ListProducts (+7 more)
+### Community 711 - "linters"
+Cohesion: 0.17
+Nodes (12): paths, rules, formatters, enable, exclusions, linters, default, enable (+4 more)
 
-### Community 712 - "dbDriver"
-Cohesion: 0.14
-Nodes (7): dbDriver, github.com/jackc/pgx/v5/pgconn.CommandTag, github.com/jackc/pgx/v5/pgxpool.Pool, github.com/jackc/pgx/v5/pgxpool.Stat, pgx.Tx, pgx.Row, pgx.Rows
+### Community 712 - "golines"
+Cohesion: 0.15
+Nodes (13): settings, rewrite-rules, local-prefixes, chain-split-dots, max-len, reformat-tags, shorten-comments, tab-len (+5 more)
 
 ### Community 713 - "How To"
 Cohesion: 0.14
@@ -3493,45 +4217,45 @@ Nodes (13): Arguments and Door Check, Checklist, Contract, Do / Do Not, How To, 
 Cohesion: 0.14
 Nodes (13): Arguments, Checklist, Contract, Do / Do NOT, Not a Chain, Question, Step 1 — Resolve What the Question Already Says, Step 2 — Confirm Only the Split Axes (+5 more)
 
-### Community 717 - "ADR-0058: An outbox row dies on a permanent error; transient failures retry with per-message backoff"
-Cohesion: 0.14
-Nodes (14): ADR-0058: An outbox row dies on a permanent error; transient failures retry with per-message backoff, Alternatives Considered, Consequences, Context, Dead after a fixed attempt count (`MaxAttempts = 10`) — the previous decision, Decision, Delete on exhaustion, Keep a very large attempt cap as a backstop (+6 more)
+### Community 717 - "pending"
+Cohesion: 0.12
+Nodes (18): When to Use, 1. Parse the Declarations, Trigger boundary, ADR-0058: An outbox row dies on a permanent error; transient failures retry with per-message backoff, Alternatives Considered, Consequences, Context, Dead after a fixed attempt count (`MaxAttempts = 10`) — the previous decision (+10 more)
 
 ### Community 718 - "ADR-0073: Fan out realtime wakeups to serve instances with SNS to per-instance SQS queues"
 Cohesion: 0.14
 Nodes (14): A general lease, lock, or leader election for the cleanup, A queue per user or per browser, ADR-0073: Fan out realtime wakeups to serve instances with SNS to per-instance SQS queues, Alternatives Considered, An inbox / deduplication table for wakeups, Carrying the payload in the notification, Consequences, Context (+6 more)
 
-### Community 719 - "Channel"
-Cohesion: 0.06
-Nodes (28): Module(), TestModule(), ConfigModule(), TestConfigModule(), DatabaseModule(), TestDatabaseModule(), TestDatabaseModule_Composes(), LoggingModule() (+20 more)
+### Community 719 - "linters"
+Cohesion: 0.17
+Nodes (12): paths, rules, formatters, enable, exclusions, linters, default, enable (+4 more)
 
 ### Community 720 - "ADR-0084: mise.toml is the single source of truth for mise-resolved versions; versions propagate downstream with a CI drift gate"
 Cohesion: 0.14
 Nodes (14): ADR-0084: mise.toml is the single source of truth for mise-resolved versions; versions propagate downstream with a CI drift gate, Alternatives Considered, Consequences, Context, Decision, Keep PyPI tools in `[tools]` and accept unpinned transitive dependencies, Negative Consequences, No sync; maintain each file independently (+6 more)
 
-### Community 721 - "Architecture"
-Cohesion: 0.17
-Nodes (12): AI-assisted Development, Architecture, Code Generation, Dependency Injection, Extensibility, Modular Monolith Strategy, Non-Goals, Overview (+4 more)
+### Community 721 - "golines"
+Cohesion: 0.15
+Nodes (13): settings, rewrite-rules, local-prefixes, chain-split-dots, max-len, reformat-tags, shorten-comments, tab-len (+5 more)
 
 ### Community 722 - "Authentication Subsystem Design Reference"
 Cohesion: 0.17
 Nodes (12): 1. Role theory (what, and what for), 2. User validity & deactivation (who invalidates, and how), 3.1 RS token verification — normal path, 3.2 RS token verification — error paths (every verdict reached normalizes to `401`), 3.3.1 Why `aud` is multi-valued, 3.3 Provider Authorization Code Flow + PKCE — normal path, 3.4 Key rotation (JWKS phases), 3. State transitions (+4 more)
 
-### Community 723 - "Worker Subsystem Design Reference"
+### Community 723 - ".lefthook.yaml"
 Cohesion: 0.17
-Nodes (12): 1. Role theory (what, and what for), 2.1 engine lifecycle (`Engine.Run` / `run.loop` / `run.drain`), 2.2 circuit breaker (`circuit.go`, B4), 2.3 message processing (`run.process` / `run.handleResult`, A1/A2/A5/A6), 2. State transitions, 3.1 Package placement and dependency direction, 3.2 Per-message action sequence (when a real broker is wired), 3. Implementation locations (where in the architecture it lives and acts) (+4 more)
+Nodes (12): commitlint, vendor-sync, commit-msg, commands, run, post-checkout, commands, post-merge (+4 more)
 
 ### Community 724 - "Go Doc-Comment Conventions (Condensed)"
 Cohesion: 0.17
 Nodes (11): Commands, Consts and Vars, Funcs and Methods, Go Doc-Comment Conventions (Condensed), Not Prescribed by godoc (treat as surplus in a doc comment), Packages, Per-Declaration Conventions, Purpose and Scope (+3 more)
 
 ### Community 726 - "ADR-0092: Generated-artifact drift gate + release-branch-centralized auto-generation bot"
-Cohesion: 0.14
+Cohesion: 0.13
 Nodes (14): 1. PR-time drift gate (two workflows), 2. Release-branch auto-generation bot (`auto-generate-docs.yaml`), ADR-0092: Generated-artifact drift gate + release-branch-centralized auto-generation bot, Alternatives Considered, Commit generated artifacts manually as part of every PR, Consequences, Context, Decision (+6 more)
 
-### Community 727 - "`Config` Package"
-Cohesion: 0.18
-Nodes (10): Database Seed CLI, Server CLI, Config Loading Flow, `Config` Package, Design Principles, Implementation, Main Libraries Used, Notes (+2 more)
+### Community 727 - "quantity"
+Cohesion: 0.15
+Nodes (12): additionalProperties, description, properties, quantity, description, example, format, maximum (+4 more)
 
 ### Community 728 - "Metrics Handler (`internal/controller/handler/metrics`)"
 Cohesion: 0.17
@@ -3541,9 +4265,9 @@ Nodes (10): Access control, Difference from the standard handler pattern, Implem
 Cohesion: 0.17
 Nodes (12): Error Test, Handler Test, Not Covered in Controller Tests, Observability Test, Response Verification, Router Test, Test Dependencies, Test Policy (+4 more)
 
-### Community 730 - "Test_service_SumItemsByUserID"
-Cohesion: 0.35
-Nodes (12): New(), canceledContext(), clearSeededPurchases(), insertPurchase(), insertPurchaseAt(), insertPurchaseDetail(), mustParse(), Test_service_SumItemsByUserID() (+4 more)
+### Community 730 - "nextCursor"
+Cohesion: 0.15
+Nodes (12): description, example, type, description, example, nullable, type, properties (+4 more)
 
 ### Community 731 - "lifecycle"
 Cohesion: 0.17
@@ -3557,17 +4281,17 @@ Nodes (12): Callable layers, Do, Do / Don’t, Domain boundaries, Domain events,
 Cohesion: 0.15
 Nodes (13): Admitting the set write to the Repository, ADR-0114: Admit a write whose target rows are named only by a predicate to CommandService, Alternatives Considered, Bundling the write with a second aggregate so 3a applies, Consequences, Context, Decision, Leaving the gap unrecorded (+5 more)
 
-### Community 734 - "ParseSearchTokens"
+### Community 734 - "search_test.go"
 Cohesion: 0.33
 Nodes (8): dedupePreserveOrder(), limit(), ParseSearchTokens(), splitIntoTerms(), Test_dedupePreserveOrder(), Test_limit(), Test_splitIntoTerms(), TestParseSearchTokens()
 
-### Community 735 - "useDockerStub"
-Cohesion: 0.19
-Nodes (13): digestAgeDays(), inspect(), latestCreated(), maxCreated(), resolveDigest(), Test_digestAgeDays(), Test_inspect(), Test_latestCreated() (+5 more)
+### Community 735 - "allOf"
+Cohesion: 0.15
+Nodes (12): allOf, description, properties, $ref, required, type, description, example (+4 more)
 
-### Community 736 - "server Dockerfile"
-Cohesion: 0.22
-Nodes (10): Docker Compose App Override, Docker Compose Services, Docker Configuration, Build Targets, docker-compose Service, Notes, Role, runtime (+2 more)
+### Community 736 - "Tools Container"
+Cohesion: 0.11
+Nodes (20): Docker Compose App Override, Docker Compose Services, Docker Configuration, Build Targets, docker-compose Service, Notes, Role, runtime (+12 more)
 
 ### Community 737 - "ADR-0000: Record architecture decisions as ADRs"
 Cohesion: 0.18
@@ -3593,13 +4317,9 @@ Nodes (11): ADR-0004: Adopt a modular monolith (microservices are a non-goal), A
 Cohesion: 0.18
 Nodes (11): ADR-0005: REST / Worker / Job are driving adapters, not a service-split axis, Alternatives Considered, Consequences, Context, Decision, Negative Consequences, Notes, Per-transport Usecase packages (+3 more)
 
-### Community 743 - ".GetStream"
-Cohesion: 0.13
-Nodes (10): go-boilerplate/internal/controller/stream/gen.GetStreamParams, go-boilerplate/internal/controller/stream/gen.StreamDestinationParam, echo.Context, hintRetryAfter(), Test_hintRetryAfter(), echo.Context, Streamer, provideStreamer() (+2 more)
-
-### Community 744 - "ADR-0018: OpenAPI is the wire contract, not the domain rule; request is subset of domain, domain is subset of response"
-Cohesion: 0.18
-Nodes (11): ADR-0018: OpenAPI is the wire contract, not the domain rule; request is subset of domain, domain is subset of response, Alternatives Considered, Consequences, Context, Decision, Keep OpenAPI and domain constraints identical, Let the domain own all constraints (derive OpenAPI from domain constants), Negative Consequences (+3 more)
+### Community 744 - "allOf"
+Cohesion: 0.15
+Nodes (12): allOf, description, properties, $ref, required, type, description, example (+4 more)
 
 ### Community 745 - "ADR-0026: SQL-first data access"
 Cohesion: 0.18
@@ -3617,9 +4337,9 @@ Nodes (11): ADR-0040: Adopt Uber Fx for dependency injection and lifecycle, Alte
 Cohesion: 0.18
 Nodes (11): ADR-0041: Contain fx behind a neutral DI abstraction (Registrar / Shutdowner), Alternatives Considered, Consequences, Context, Decision, Negative Consequences, Notes, Positive Consequences (+3 more)
 
-### Community 749 - "EnsureRepoRootAndEnv"
-Cohesion: 0.07
-Nodes (26): RealtimeTestConnection, IsLocalClassEnv(), TestIsLocalClassEnv(), EnsureRepoRootAndEnv(), NewRealtimeTestConnection(), NewTestLocation(), repoRoot(), ResolvedAuthIssuer() (+18 more)
+### Community 749 - "PurchaseSubGroupResponse.yaml"
+Cohesion: 0.15
+Nodes (12): description, description, example, type, description, example, type, properties (+4 more)
 
 ### Community 750 - "ADR-0044: Governance: default-in-code (immutable) vs required-in-file (variable)"
 Cohesion: 0.18
@@ -3646,7 +4366,7 @@ Cohesion: 0.18
 Nodes (11): A general multi-broker abstraction (incl. push / streaming), A separate streaming-log port alongside the pull-ack port, ADR-0051: Push-type brokers and streaming-log platforms are out of scope for the worker port, Alternatives Considered, Consequences, Context, Decision, Negative Consequences (+3 more)
 
 ### Community 756 - "ADR-0052: SQS adapter is opt-in and not linked into the default binary"
-Cohesion: 0.17
+Cohesion: 0.18
 Nodes (11): ADR-0052: SQS adapter is opt-in and not linked into the default binary, Alternatives Considered, Build tags for dependency isolation, Consequences, Context, Decision, Negative Consequences, Notes (+3 more)
 
 ### Community 757 - "ADR-0054: Transactional outbox: emit events within the business transaction"
@@ -3670,7 +4390,7 @@ Cohesion: 0.18
 Nodes (11): ADR-0061: The relay is a resident process; GC is a one-shot cron job, Alternatives Considered, Consequences, Context, Decision, GC embedded in the relay process on a timer, Negative Consequences, Notes (+3 more)
 
 ### Community 762 - "ADR-0063: Every Store call requires an explicit scope to prevent cross-user key collisions"
-Cohesion: 0.17
+Cohesion: 0.18
 Nodes (11): ADR-0063: Every Store call requires an explicit scope to prevent cross-user key collisions, Alternatives Considered, Caller-specified arbitrary scope string, Consequences, Context, Decision, Global key namespace (no scope), Negative Consequences (+3 more)
 
 ### Community 763 - "ADR-0064: Fix idempotency key TTL at 24 hours with no per-route configuration"
@@ -3685,41 +4405,41 @@ Nodes (11): ADR-0066: Run idempotency key garbage collection as a separate one-s
 Cohesion: 0.17
 Nodes (12): ADR-0088: Layered golangci configs, split by who runs them and how often, Alternatives Considered, Consequences, Context, Decision, golangci-lint `--fast` flag, Negative Consequences, Notes (+4 more)
 
-### Community 766 - "openapi-client-check/index.ts"
-Cohesion: 0.22
-Nodes (10): declaredTypeNames(), DegenerateOutputError, Finding, missingTypes(), SAMPLE, EXPECTED_TYPES, INPUT, OUTPUT_DIR (+2 more)
+### Community 766 - "fakeRunner"
+Cohesion: 0.19
+Nodes (7): fakeRunner, taggableRunner(), Test_execute(), Test_resolveNext(), Test_runBranch(), Test_runTag(), writeNote()
 
 ### Community 767 - "ADR-0078: Metrics travel two paths — OTLP push and Prometheus scrape"
-Cohesion: 0.17
+Cohesion: 0.15
 Nodes (12): ADR-0078: Metrics travel two paths — OTLP push and Prometheus scrape, Alternatives Considered, Consequences, Context, Decision, Negative Consequences, Notes, OTLP push only (bridge Prometheus collectors into the OTel MeterProvider) (+4 more)
 
 ### Community 768 - "ADR-0079: Observability providers are lifecycle-independent (ProviderShutdowner)"
-Cohesion: 0.17
-Nodes (12): A lifecycle interface injected into provider constructors, ADR-0079: Observability providers are lifecycle-independent (ProviderShutdowner), Alternatives Considered, Consequences, Context, Decision, Negative Consequences, Notes (+4 more)
+Cohesion: 0.29
+Nodes (7): A lifecycle interface injected into provider constructors, ADR-0079: Observability providers are lifecycle-independent (ProviderShutdowner), Alternatives Considered, Context, Provider constructors register their own lifecycle hooks, Rely on process exit (no explicit Shutdown), Status
 
-### Community 769 - "ADR-0086: Operational scripts live in scripts/ as TypeScript or Go; shell scripting is not used"
-Cohesion: 0.15
-Nodes (13): ADR-0086: Operational scripts live in scripts/ as TypeScript or Go; shell scripting is not used, Alternatives Considered, Consequences, Context, Decision, Deno, Negative Consequences, Notes (+5 more)
+### Community 769 - "database"
+Cohesion: 0.17
+Nodes (12): environment, image, ports, profiles, user, volumes, PGTZ, POSTGRES_INITDB_ARGS (+4 more)
 
 ### Community 770 - "ADR-0091: CI boots the real fx graph against real Postgres (startup verification)"
 Cohesion: 0.17
 Nodes (12): ADR-0091: CI boots the real fx graph against real Postgres (startup verification), Alternatives Considered, Consequences, Context, Decision, Mock the fx graph in tests, Negative Consequences, Notes (+4 more)
 
 ### Community 771 - "ADR-0096: Run infrastructure integration tests against a real DB with sentinel-error rollback"
-Cohesion: 0.17
-Nodes (12): ADR-0096: Run infrastructure integration tests against a real DB with sentinel-error rollback, Alternatives Considered, Consequences, Context, Database driver mocking (sqlmock / interface mocks), Decision, Full database reset between tests, In-memory database (SQLite) (+4 more)
+Cohesion: 0.18
+Nodes (11): ADR-0096: Run infrastructure integration tests against a real DB with sentinel-error rollback, Alternatives Considered, Consequences, Context, Database driver mocking (sqlmock / interface mocks), Full database reset between tests, In-memory database (SQLite), Negative Consequences (+3 more)
 
 ### Community 772 - "Cart — Usecase Spec"
-Cohesion: 0.15
-Nodes (13): Cart — Usecase Spec, ClearCart, Dependencies, DTOs, GetCart, Interface, MergeOnLogin, Notes (+5 more)
+Cohesion: 0.17
+Nodes (12): Cart — Usecase Spec, ClearCart, Dependencies, DTOs, GetCart, Interface, MergeOnLogin, Overview (+4 more)
 
-### Community 773 - "Orphan Cleanup Job Guide (`internal/controller/job/orphancleanup`)"
-Cohesion: 0.25
-Nodes (8): Args, Dependencies, Execution semantics (`Execute`), Notes, Orphan Cleanup Job Guide (`internal/controller/job/orphancleanup`), Public API, Result counts, Role in Onion Architecture
+### Community 773 - "env"
+Cohesion: 0.17
+Nodes (12): env, image, options, ports, PGTZ, POSTGRES_DB, POSTGRES_INITDB_ARGS, POSTGRES_PASSWORD (+4 more)
 
-### Community 774 - "attributeOf"
-Cohesion: 0.54
-Nodes (12): attributeOf(), collectIdempotencyMetrics(), newIdempotencyMetricsForTest(), operationIDOf(), TestIdempotencyMetrics_IncClaimFailure(), TestIdempotencyMetrics_IncCompleteFailure(), TestIdempotencyMetrics_IncConflict(), TestIdempotencyMetrics_IncExpiredCleanup() (+4 more)
+### Community 774 - "env"
+Cohesion: 0.17
+Nodes (12): ACTOR, COMMIT, DETAILS, DETECTED, FAILED_JOB, REF_NAME, REPOSITORY, RUN_URL (+4 more)
 
 ### Community 775 - "ADR-0075: Config-driven observability gating"
 Cohesion: 0.17
@@ -3729,21 +4449,21 @@ Nodes (12): A dedicated `OBSERVABILITY_ENABLED` flag alongside exporter settings
 Cohesion: 0.17
 Nodes (12): ADR-0076: Vendor-neutral OTLP-only export (delegate backend to the Collector), Alternatives Considered, Consequences, Console exporter for local development, Context, Decision, Negative Consequences, Notes (+4 more)
 
-### Community 777 - "ADR-0080: Fix the SDK default sampling; do not expose sampling as an env knob"
+### Community 777 - "sample-removal-check"
 Cohesion: 0.18
-Nodes (11): ADR-0080: Fix the SDK default sampling; do not expose sampling as an env knob, Alternatives Considered, Consequences, Context, Decision, Head-based configurable sampling via `OBS_SAMPLE_RATE`, Negative Consequences, Notes (+3 more)
+Nodes (11): concurrency, cancel-in-progress, group, jobs, sample-removal-check, name, permissions, contents (+3 more)
 
-### Community 778 - "ADR-0083: Use a containerized toolchain pinned by mise for reproducibility"
-Cohesion: 0.17
-Nodes (12): ADR-0083: Use a containerized toolchain pinned by mise for reproducibility, Alternatives Considered, Consequences, Context, Decision, devcontainer (VS Code Dev Containers), Direct host tool execution, Negative Consequences (+4 more)
+### Community 778 - "unconfigured-notice"
+Cohesion: 0.18
+Nodes (12): unconfigured-notice, actions, contents, pull-requests, security-events, permissions, permissions, if (+4 more)
 
-### Community 779 - "ADR-0085: Make is the single tool entrypoint with .mk registration and self-documenting help"
-Cohesion: 0.17
-Nodes (12): ADR-0085: Make is the single tool entrypoint with .mk registration and self-documenting help, Alternatives Considered, Bare shell scripts, Consequences, Context, Decision, Just, Negative Consequences (+4 more)
+### Community 779 - "findMetric"
+Cohesion: 0.18
+Nodes (7): findMetric(), matchesLabel(), Test_findMetric(), Test_matchesLabel(), Test_totalHistogramCount(), totalHistogramCount(), ObservedRealtimeMetrics
 
-### Community 780 - "ADR-0087: Local dev environment is provided via Docker Compose with profile-separated services"
-Cohesion: 0.17
-Nodes (12): ADR-0087: Local dev environment is provided via Docker Compose with profile-separated services, Alternatives Considered, Consequences, Context, Decision, devcontainer (VS Code Dev Containers), Negative Consequences, Notes (+4 more)
+### Community 780 - "ContextWithAllowPrivateNetwork"
+Cohesion: 0.21
+Nodes (10): allowPrivateNetworkFromContext(), ContextWithAllowPrivateNetwork(), guardedDialControl(), Test_guardedDialControl(), permissiveDialControl(), Test_allowPrivateNetworkFromContext(), Test_permissiveDialControl(), TestContextWithAllowPrivateNetwork() (+2 more)
 
 ### Community 781 - "ADR-0090: Total coverage 90% is a CI hard gate, with an exception-governance path"
 Cohesion: 0.17
@@ -3755,7 +4475,7 @@ Nodes (11): 1. Role theory (what, and what for), 2.1 record lifecycle (one row i
 
 ### Community 783 - "Boilerplate-only Conventions"
 Cohesion: 0.18
-Nodes (11): Arguments that rest on the sample feature set, Boilerplate-only Conventions, Broker-SDK isolation is checked by running the sample removal, Finding the pointers, Marker convention, Sample occupants kept to make a rule legible, The premise, The sample API moves the authorization gate's boundary (+3 more)
+Nodes (10): Arguments that rest on the sample feature set, Boilerplate-only Conventions, Broker-SDK isolation is checked by running the sample removal, Finding the pointers, Marker convention, Sample occupants kept to make a rule legible, The premise, The sample API moves the authorization gate's boundary (+2 more)
 
 ### Community 784 - "Troubleshooting"
 Cohesion: 0.18
@@ -3765,25 +4485,25 @@ Nodes (11): A host port is already allocated, `CREATE DATABASE` fails with a col
 Cohesion: 0.17
 Nodes (12): ADR-0094: Pin GitHub Actions by SHA with a supply-chain quarantine, Alternatives Considered, Consequences, Context, Decision, Dependabot for Actions updates, Negative Consequences, Notes (+4 more)
 
-### Community 786 - "Job CLI"
-Cohesion: 0.40
-Nodes (5): Build User Feature Tutorial, Application Error Taxonomy, Job CLI, Controller Boundary Conversions, Controller Layer
+### Community 786 - "usestdlibvars"
+Cohesion: 0.17
+Nodes (12): usestdlibvars, constant-kind, crypto-hash, default-rpc-path, http-method, http-status-code, sql-isolation-level, time-date-month (+4 more)
 
 ### Community 787 - "ctxhelper"
 Cohesion: 0.18
 Nodes (10): About editing, Complex types, ctxhelper, How to specify type, Implementation Method, Notes, Primitive types / same-package types, Provided helpers (+2 more)
 
-### Community 788 - "outbox"
-Cohesion: 0.20
-Nodes (10): emit — `EmitUsecase`, Entry lifecycle, GC — `GCUsecase`, Layout, outbox, relay — `RelayUsecase`, replay — `ReplayUsecase`, The consuming end (+2 more)
+### Community 788 - "withdrawal-archive worker (sample)"
+Cohesion: 0.11
+Nodes (17): Error classification, Idempotency, Message selection, Running it end to end, Structure, What it archives, and why that, withdrawal-archive worker (sample), emit — `EmitUsecase` (+9 more)
 
 ### Community 789 - "Testing Strategy"
 Cohesion: 0.18
 Nodes (11): Deterministic, Domain should not be mocked, Fail Fast, Repository / Boundary should be mocked, Summary, Test dependencies, Test structure, Test targets (+3 more)
 
-### Community 790 - "New"
-Cohesion: 0.33
-Nodes (4): New(), Test_cryptoGenerator_Generate(), TestNew(), cryptoGenerator
+### Community 790 - "commands"
+Cohesion: 0.17
+Nodes (12): egress, graphify-check, pin-images, glob, run, glob, run, glob (+4 more)
 
 ### Community 791 - "Dependency Vulnerability Upgrade"
 Cohesion: 0.20
@@ -3805,28 +4525,28 @@ Nodes (9): Arch Auditor — Pkg, Constraints, Key Rules (re-read `pkg/README.md`
 Cohesion: 0.20
 Nodes (9): Constraints, Detection, Drift Detector — Business Glossary, Identifiers that cannot be probed in some forms, Output (Japanese — this IS the return value), What to search for, What you read, Your input (from the orchestrator) (+1 more)
 
-### Community 796 - "Tools Container"
-Cohesion: 0.20
-Nodes (10): Build Targets, docker-compose Services, Execution, go_tools, node_tools, Notes, python_tools, Role (+2 more)
+### Community 796 - "commands"
+Cohesion: 0.17
+Nodes (12): gen-go-check, go-gates, secret-scan, tidy-check, glob, run, glob, run (+4 more)
 
 ### Community 797 - "ADR-0102: Use a hardened-alpine runtime base; do NOT use distroless/scratch"
 Cohesion: 0.17
 Nodes (11): ADR-0102: Use a hardened-alpine runtime base; do NOT use distroless/scratch, Alternatives Considered, Consequences, Context, Decision, distroless/static or distroless/base, Negative Consequences, Notes (+3 more)
 
 ### Community 798 - "ADR-0107: Publish static docs/ via GitHub Pages (released on production push)"
-Cohesion: 0.17
+Cohesion: 0.18
 Nodes (11): ADR-0107: Publish static docs/ via GitHub Pages (released on production push), Alternatives Considered, Consequences, Context, Decision, External static hosting (Netlify, Cloudflare Pages, Vercel), Manual publishing, Negative Consequences (+3 more)
 
-### Community 799 - "RealtimeConfig"
-Cohesion: 0.05
-Nodes (35): newRealtimeInitCommand(), runRealtimeInit(), Run(), RunTopic(), TableNames(), TestRun(), TestRunTopic(), TestTableNames() (+27 more)
+### Community 799 - "CategoryIdParam.yaml"
+Cohesion: 0.17
+Nodes (11): deprecated, description, in, name, required, schema, example, format (+3 more)
 
 ### Community 800 - "Join"
-Cohesion: 0.07
-Nodes (35): notifier, publisher, reclaimer, SNSAPI, SQSAPI, subscription, SubscriptionTarget, github.com/aws/aws-sdk-go-v2/service/sns.ListSubscriptionsByTopicOutput (+27 more)
+Cohesion: 0.03
+Nodes (55): notifier, publisher, reclaimer, SNSAPI, SQSAPI, subscription, boundRunner, callLog (+47 more)
 
 ### Community 801 - "idempotency"
-Cohesion: 0.20
+Cohesion: 0.22
 Nodes (8): Mutable Authentication Context Slot, testauth, Usage, Test User ID Resolution, idempotency, Notes, Idempotency Request Fingerprint, Role
 
 ### Community 802 - "Implementation notes"
@@ -3849,25 +4569,21 @@ Nodes (8): Arch Auditor — Usecase, Constraints, Output (Japanese — this IS t
 Cohesion: 0.22
 Nodes (8): Authoritative policy — read it first, Doc Reviewer, How to review, Output (Japanese), What is a finding, What is NOT a finding (do not flag), You are NOT these other tools, Your input
 
-### Community 807 - "Spec Validator — Domain"
-Cohesion: 0.22
-Nodes (8): Constraints, Output (Japanese — this IS the return value), Source of Truth (read every run — never hardcode rules), Spec Validator — Domain, Step 1. Format Check, Step 2. Entity ↔ SQL Soft Check, Step 3. Internal Consistency Check, Your input (from the orchestrator)
+### Community 807 - "StatusIdParam.yaml"
+Cohesion: 0.17
+Nodes (11): deprecated, description, in, name, required, schema, example, format (+3 more)
 
 ### Community 808 - "Execution Steps"
 Cohesion: 0.22
 Nodes (9): 1. Locate Each Package, 2. Select the Fixed Version, 3. Apply the Supply-chain Caution Gate, 4. Triage What the Gate Caught, 5. Display Summary; Auto-apply Clear, Confirm Only the Flagged, 6. Apply the Updates, 7. Verify, 8. Final Report (+1 more)
 
-### Community 809 - "stream"
+### Community 809 - "body"
 Cohesion: 0.17
-Nodes (12): Degraded operation, Placement, Reason codes this package sends, Runtime: what one connection does after commit, Stop-time budget, stream, Sub-packages, Test Strategy (+4 more)
+Nodes (11): additionalProperties, description, example, maxLength, minLength, type, description, properties (+3 more)
 
-### Community 810 - "errMetricExporter"
-Cohesion: 0.25
-Nodes (4): go.opentelemetry.io/otel/sdk/metric.Aggregation, go.opentelemetry.io/otel/sdk/metric.InstrumentKind, go.opentelemetry.io/otel/sdk/metric/metricdata.Temporality, errMetricExporter
-
-### Community 811 - "ADR-0077: Use only official OpenTelemetry semantic conventions; do not invent custom semconv or put vendor keys in typed config"
-Cohesion: 0.18
-Nodes (11): Add vendor-specific keys to `ObservabilityConfig`, ADR-0077: Use only official OpenTelemetry semantic conventions; do not invent custom semconv or put vendor keys in typed config, Alternatives Considered, Consequences, Context, Decision, Invent project-local semconv-like keys, Negative Consequences (+3 more)
+### Community 811 - "allOf"
+Cohesion: 0.17
+Nodes (11): allOf, properties, $ref, required, type, description, description, items (+3 more)
 
 ### Community 812 - "ADR-0081: Single-responsibility library selection policy"
 Cohesion: 0.18
@@ -3878,28 +4594,28 @@ Cohesion: 0.18
 Nodes (11): ADR-0082: Bridge / instrumentation libraries as bounded SRP exceptions, Alternatives Considered, Consequences, Context, Decision, Negative Consequences, Notes, Positive Consequences (+3 more)
 
 ### Community 814 - "bindhandler_di_parity_test.go"
-Cohesion: 0.13
-Nodes (26): handlerTreeIndex, collectHandlerImports(), collectInvokedBindHandlers(), controllerModuleSource(), declaresFunc(), dirSetOf(), newHandlerTreeIndex(), packageNameOf() (+18 more)
+Cohesion: 0.17
+Nodes (18): handlerTreeIndex, collectHandlerImports(), collectInvokedBindHandlers(), controllerModuleSource(), declaresFunc(), dirSetOf(), newHandlerTreeIndex(), packageNameOf() (+10 more)
 
 ### Community 815 - "Controller Layer Handler (`internal/controller/handler`) Guide"
 Cohesion: 0.22
 Nodes (9): Controller Layer Handler (`internal/controller/handler`) Guide, Example, Handler Design, Handler Responsibilities, Reference Snippet, Role in This Project, Thin Controller Principle, What is Presenter (+1 more)
 
-### Community 816 - "design/README.md"
-Cohesion: 0.02
-Nodes (77): conv, Notes, Why, Note, Response, Role, Standard handler pattern, Version Handler (`internal/controller/handler/version`) (+69 more)
+### Community 816 - "Orphan Cleanup Job Guide (`internal/controller/job/orphancleanup`)"
+Cohesion: 0.05
+Nodes (35): Args, Dependencies, Execution semantics (`Execute`), Idempotency GC Job Guide (`internal/controller/job/idempotencygc`), Notes, Public API, Role in Onion Architecture, Args (+27 more)
 
-### Community 817 - "NewCredential"
-Cohesion: 0.15
-Nodes (10): Credential, New(), Test_authenticator_Authenticate(), Test_authenticator_resolveSubject(), TestNew(), NewCredential(), TestCredential_Scheme(), TestCredential_Token() (+2 more)
+### Community 817 - "discountAmount"
+Cohesion: 0.17
+Nodes (11): $ref, description, description, example, format, type, properties, coupon (+3 more)
 
-### Community 818 - "GCUsecase"
-Cohesion: 0.29
-Nodes (6): GCMetrics, nopGCMetrics, GCUsecase, NewGC(), Test_gcUsecase_SweepExpired(), TestNewGC()
+### Community 818 - "count"
+Cohesion: 0.17
+Nodes (11): description, example, format, type, description, properties, count, status (+3 more)
 
-### Community 819 - "ADR-0012: Define the API contract OpenAPI-first"
-Cohesion: 0.18
-Nodes (11): ADR-0012: Define the API contract OpenAPI-first, Alternatives Considered, Code-first API (generate OpenAPI from code), Consequences, Context, Decision, GraphQL-first, Negative Consequences (+3 more)
+### Community 819 - "compose_slot_env_test.go"
+Cohesion: 0.35
+Nodes (10): interpolation, classifyOverlayEnv(), interpolations(), overlayEnv(), renderEnvKeys(), Test_classifyOverlayEnv(), Test_interpolations(), Test_overlayEnv() (+2 more)
 
 ### Community 820 - "Implementation Notes"
 Cohesion: 0.22
@@ -3921,16 +4637,16 @@ Nodes (7): Applies to pnpm too, with one difference, Axis A — artifact versus 
 Cohesion: 0.25
 Nodes (8): ADR-0009: Keep durable agent state in its owning canonical form, Alternatives Considered, Consequences, Decision, Keep loop observation in `.agents/`, Persist every run's progress, Put all resume state in `.agents/`, Standardize the three existing resume formats
 
-### Community 825 - "Design References"
-Cohesion: 0.15
-Nodes (15): System Architecture, Authentication Subsystem, An undecided edge is an entry, not a blank, Context Map, Diagram, Edges, Sample-derived contact points, The open questions (+7 more)
+### Community 825 - "Data Access Pattern"
+Cohesion: 0.03
+Nodes (62): AI-assisted Development, Architectural Principles, Architecture, Code Generation, Contract-first API, Controller, Dependency Injection, Dependency Inversion (+54 more)
 
 ### Community 826 - "ADR-0089: Local git hooks duplicate the CI contract (local == CI, glob-scoped, bypass-then-verify-once)"
-Cohesion: 0.18
+Cohesion: 0.17
 Nodes (11): ADR-0089: Local git hooks duplicate the CI contract (local == CI, glob-scoped, bypass-then-verify-once), Alternatives Considered, Consequences, Context, Decision, Negative Consequences, No local hooks; rely entirely on CI, Notes (+3 more)
 
 ### Community 827 - "ADR-0098: Scaffold only domain and usecase from spec files; derive controller and infra from generated code"
-Cohesion: 0.18
+Cohesion: 0.17
 Nodes (11): ADR-0098: Scaffold only domain and usecase from spec files; derive controller and infra from generated code, Alternatives Considered, Consequences, Context, Decision, Four-layer spec (domain + usecase + controller + infra), Negative Consequences, No spec files (pure derivation) (+3 more)
 
 ### Community 828 - "ADR-0103: Per-environment images (.env matrix x APP_ENV build-arg, fixed at build time)"
@@ -3953,21 +4669,21 @@ Nodes (11): ADR-0108: Do not provide an in-application rate limiter, Alternative
 Cohesion: 0.18
 Nodes (11): ADR-0109: Do not control scheduled-job concurrency in-app; delegate to the scheduler, Advisory database lock per job (`pg_try_advisory_lock`), Alternatives Considered, Consequences, Context, Decision, Distributed lock via Redis, Negative Consequences (+3 more)
 
-### Community 833 - "Toggle"
-Cohesion: 0.25
-Nodes (7): Switch との使い分け, Toggle, テスト, 利用ケース, 役割と公開 component, 用途, 責務境界
-
-### Community 834 - "ADR-0014: Generate per tag/handler with oapi-codegen in strict-server mode"
+### Community 833 - "Spec Validator — Usecase"
 Cohesion: 0.18
-Nodes (11): ADR-0014: Generate per tag/handler with oapi-codegen in strict-server mode, Alternatives Considered, Consequences, Context, Decision, Negative Consequences, Notes, Plain echo-server mode (without strict-server) (+3 more)
+Nodes (10): Constraints, Output (Japanese — this IS the return value), Source of Truth (read every run — never hardcode rules), Spec Validator — Usecase, Step 1. Format Check, Step 2. Cross-Spec Reference Check, Step 3. Interface Coverage Check, Step 4. Naming Convention Check (lean A — suggestion only) (+2 more)
+
+### Community 834 - "Context Map Audit"
+Cohesion: 0.18
+Nodes (10): AI Modification Scope, Checklist, Constraints, Context Map Audit, Step 1. Load the map, Step 2. Re-enumerate contact points (deterministic — do not delegate), Step 3. Compare, Step 4. Report (Japanese, read-only) (+2 more)
 
 ### Community 835 - "Do not leak HTTP into Usecase"
 Cohesion: 0.25
 Nodes (8): Dependency Policy, Do not introduce HTTP vocabulary into Usecase, Do not leak HTTP into Usecase, Error Mapping, Implementation Rules, Naming / Structure, Page, Transaction
 
-### Community 836 - "newActiveUser"
-Cohesion: 0.90
-Nodes (4): newActiveUser(), newWithdrawnUser(), TestEnsurePurchasable(), TestEnsureWithdrawable()
+### Community 836 - "Local"
+Cohesion: 0.18
+Nodes (10): Local, AccountId, Host, LogToFile, Port, QueueAttributeDefaults, Region, MaximumMessageSize (+2 more)
 
 ### Community 837 - "ADR-0110: Do not provide a generic Cache abstraction"
 Cohesion: 0.18
@@ -4009,21 +4725,21 @@ Nodes (6): Constraints, Detection (run only the selected categories), Drift Dete
 Cohesion: 0.29
 Nodes (6): Constraints, Detection (run only the selected categories), Drift Detector — Infra, Output (Japanese — this IS the return value), What you read (priority: README > Code > SKILL), Your input (from the orchestrator)
 
-### Community 849 - "shutdown_test.go"
+### Community 849 - ".Shutdown"
+Cohesion: 0.12
+Nodes (9): Decision, RegisterObservabilityShutdownHooks(), TestRegisterObservabilityShutdownHooks(), TestModule(), errLogExporter, errSpanExporter, ProviderShutdowner, recordingExporter (+1 more)
+
+### Community 850 - "ADR-0067: Keep idempotency orthogonal to optimistic locking and rate limiting"
+Cohesion: 0.18
+Nodes (11): ADR-0067: Keep idempotency orthogonal to optimistic locking and rate limiting, Alternatives Considered, Bundle optimistic locking into the idempotency middleware, Co-locate rate-limiting counters with idempotency state, Consequences, Context, Decision, Negative Consequences (+3 more)
+
+### Community 851 - "Spec Validator — Domain"
+Cohesion: 0.10
+Nodes (17): Constraints, Output (Japanese — this IS the return value), Source of Truth (read every run — never hardcode rules), Spec Validator — Domain, Step 1. Format Check, Step 2. Entity ↔ SQL Soft Check, Step 3. Internal Consistency Check, Your input (from the orchestrator) (+9 more)
+
+### Community 852 - "version"
 Cohesion: 0.20
-Nodes (5): go.opentelemetry.io/otel/sdk/log.Record, Test_providerShutdowner_Shutdown(), TestNewProviderShutdowner(), errLogExporter, errSpanExporter
-
-### Community 850 - "IsCommittedStream"
-Cohesion: 0.40
-Nodes (4): Is(), IsCommittedStream(), TestIs(), TestIsCommittedStream()
-
-### Community 851 - "Type Design Reviewer"
-Cohesion: 0.17
-Nodes (11): Authoritative policy — read it first, Constraints, How to review, Output (Japanese), Type Design Reviewer, Your input, Domain Service を置く条件, Domain Spec Format (+3 more)
-
-### Community 852 - "`.claude/` — Agent configuration for this repository"
-Cohesion: 0.29
-Nodes (7): `.claude/` — Agent configuration for this repository, Conventions, First-time setup: official plugins, First-time setup: recommended external skills, Layout, Relationship to `AGENTS.md`, What the graph is good for here, and what it is not
+Nodes (10): Decision, The ordering chain is one invariant, What the invariant makes unnecessary, and the one thing it does not, version, bump(), latestVersion(), parseVersion(), Test_bump() (+2 more)
 
 ### Community 853 - "Evidence collection — Docker images"
 Cohesion: 0.29
@@ -4061,17 +4777,17 @@ Nodes (6): 1. Resolve direction and unit, 2. Build the transfer contract, 3. Rec
 Cohesion: 0.29
 Nodes (6): Code Generation, Directory Structure, Infrastructure Mapping, Naming Convention, Purpose, SystemQuery DML
 
-### Community 863 - "Accordion"
-Cohesion: 0.29
-Nodes (6): Accordion, テスト, 利用ケース, 役割と公開 component, 用途, 責務境界
+### Community 863 - "inputs"
+Cohesion: 0.18
+Nodes (11): description, required, inputs, db, password, sleep_seconds, description, required (+3 more)
 
-### Community 864 - "Card"
-Cohesion: 0.29
-Nodes (6): Card, テスト, 利用ケース, 役割と公開 component, 用途, 責務境界
+### Community 864 - "env"
+Cohesion: 0.18
+Nodes (11): CONTAINER_ID, DB, HOST, INIT_SQL, MAX_ATTEMPTS, PGPASSWORD, PGUSER, PORT (+3 more)
 
-### Community 865 - "InputGroup"
-Cohesion: 0.29
-Nodes (6): InputGroup, テスト, 利用ケース, 役割と公開 component, 用途, 責務境界
+### Community 865 - "env"
+Cohesion: 0.18
+Nodes (11): env, image, options, ports, PGTZ, POSTGRES_DB, POSTGRES_INITDB_ARGS, POSTGRES_PASSWORD (+3 more)
 
 ### Community 866 - "fix-collation"
 Cohesion: 0.29
@@ -4081,13 +4797,17 @@ Nodes (6): Command, fix-collation, Flags, Notes, Role, Usage
 Cohesion: 0.29
 Nodes (7): AI / Developer Rules, BindHandler Design, DI (Dependency Injection) Mechanism (Controller Layer), Handler Struct Rules, Overall Structure, Role of internal/di/module/controller.go, Why use fx.Invoke
 
-### Community 869 - "job DI Module"
-Cohesion: 0.29
-Nodes (7): Architecture, DI Registration Example, job DI Module, Job Execution Flow, Notes, Role, Structure
+### Community 868 - "products"
+Cohesion: 0.15
+Nodes (11): product_statuses, product_categories, products, products_category_id_idx, products_low_stock_quantity_id_idx, products_published_at_id_idx, products_status_id_idx, products_description_trgm_idx (+3 more)
 
-### Community 870 - "worker DI Module"
-Cohesion: 0.29
-Nodes (7): Architecture, DI Registration Example, Notes, Role, Structure, worker DI Module, Worker Execution Flow
+### Community 869 - "steps"
+Cohesion: 0.27
+Nodes (11): AUTO_PR_APP_ID, AUTO_PR_APP_PRIVATE_KEY, GITHUB_REF_NAME, steps, steps, env, id, if (+3 more)
+
+### Community 870 - "with"
+Cohesion: 0.18
+Nodes (11): with, allowed-domains, allowed-ips, collect-process-info, dns-policy, egress-policy, enable-sudo, fetch-depth (+3 more)
 
 ### Community 871 - "Aggregate Design"
 Cohesion: 0.29
@@ -4133,9 +4853,9 @@ Nodes (6): 1. Repository Detection (Claude surveys first), 2. Fixing the Basis (
 Cohesion: 0.33
 Nodes (5): Axis A — artifact versus source, Axis D — what actually changed, Axis P — publisher, Axis S — dependency and capability surface, Evidence collection — Go modules
 
-### Community 882 - "`.codex/` — Codex configuration for this repository"
-Cohesion: 0.33
-Nodes (6): `.codex/` — Codex configuration for this repository, Conventions, First-time setup, Layout, Recommended external skills, Relationship to `AGENTS.md`
+### Community 882 - "deploy-docs.yaml"
+Cohesion: 0.18
+Nodes (10): concurrency, cancel-in-progress, group, permissions, jobs, name, permissions, contents (+2 more)
 
 ### Community 883 - ".codex/skills/full-verify/prompts/verify-arch.md"
 Cohesion: 0.33
@@ -4149,13 +4869,9 @@ Nodes (5): 出力要件, 前提文脈, 対象ユニット, 検証観点（対象
 Cohesion: 0.33
 Nodes (5): Axis A — artifact versus source, Axis D — what actually changed, Axis P — publisher, Axis S — dependency and capability surface, Evidence collection — Go modules
 
-### Community 886 - "Architectural Principles"
-Cohesion: 0.33
-Nodes (6): Architectural Principles, Contract-first API, Dependency Inversion, SQL-first Data Access, Structural Safety, Vendor Neutrality
-
-### Community 887 - "pubsub.go"
-Cohesion: 0.20
-Nodes (10): notification, policyStatement, queuePolicy, canonicalJSON(), policyStatement, isSNSEnvelope(), sameJSON(), Test_canonicalJSON() (+2 more)
+### Community 886 - "go-test.yaml"
+Cohesion: 0.18
+Nodes (10): concurrency, cancel-in-progress, group, jobs, name, on, pull_request, permissions (+2 more)
 
 ### Community 888 - "Workflow List"
 Cohesion: 0.33
@@ -4197,21 +4913,21 @@ Nodes (6): Test Kit (testkit), testassert, testauth, testecho, testspan, testuui
 Cohesion: 0.20
 Nodes (9): TODO Hand-Off Model, Arch Check Agent Interface, Architecture Compliance Check, Auditor architecture, Completion constraints, Contract, Optional TODO hand-off, Procedure (+1 more)
 
-### Community 898 - "job hook"
-Cohesion: 0.33
-Nodes (4): job hook, Notes, Role, Usage Flow
+### Community 898 - "env"
+Cohesion: 0.18
+Nodes (11): env, image, options, ports, PGTZ, POSTGRES_DB, POSTGRES_INITDB_ARGS, POSTGRES_PASSWORD (+3 more)
 
-### Community 899 - "DI Module Groups"
-Cohesion: 0.40
-Nodes (6): Core HTTP DI Modules, DI Module Groups, Domain Lexicon, Domain Layer, Authentication Infrastructure, Infrastructure Layer
+### Community 899 - "go-test"
+Cohesion: 0.18
+Nodes (11): DB, DB_PASSWORD, DB_USER, ENV, env, permissions, runs-on, timeout-minutes (+3 more)
 
-### Community 900 - "Server Extension Layer"
-Cohesion: 0.33
-Nodes (6): Inbound Server Extensions, Instrumentation Server Extensions, Outbound Server Extensions, Server Extension Layer, Security Server Extensions, Server Extension Testkit
+### Community 900 - "steps"
+Cohesion: 0.18
+Nodes (11): steps, DOCKLE_IGNORES, IMAGE, continue-on-error, env, id, if, name (+3 more)
 
-### Community 901 - "worker hook"
-Cohesion: 0.33
-Nodes (4): Notes, Role, Usage Flow, worker hook
+### Community 901 - "opengrep.yaml"
+Cohesion: 0.20
+Nodes (10): jobs, sast, name, permissions, contents, pull-requests, security-events, permissions (+2 more)
 
 ### Community 902 - "Usecase Spec Format"
 Cohesion: 0.18
@@ -4249,17 +4965,17 @@ Nodes (4): Arch Verifier (full-verify worker), Canonical criteria (single source
 Cohesion: 0.40
 Nodes (4): Canonical criteria (single source of truth — do not restate), Impl Verifier (full-verify worker), Output, Your input (from the orchestrator — these fill the prompt's placeholders)
 
-### Community 911 - "Exchange Rate — Usecase Spec"
-Cohesion: 0.20
-Nodes (10): API Contract, Caching, Convert, Dependencies, DTOs, Exchange Rate — Usecase Spec, Interface, Notes (+2 more)
+### Community 911 - "steps"
+Cohesion: 0.29
+Nodes (11): BASE_SHA, steps, steps, continue-on-error, env, id, if, name (+3 more)
 
 ### Community 912 - "Upstream design phases (Mode A only) — Phases 1–4"
 Cohesion: 0.40
 Nodes (5): Phase 1. Discovery + Clarifying Questions, Phase 2. Codebase Exploration, Phase 3. Architecture Design, Phase 4. Draft the Input Artifacts, Upstream design phases (Mode A only) — Phases 1–4
 
-### Community 913 - "Layer Responsibilities"
-Cohesion: 0.40
-Nodes (5): Controller, Domain, Infrastructure, Layer Responsibilities, Usecase
+### Community 913 - "env"
+Cohesion: 0.18
+Nodes (11): env, image, options, ports, PGTZ, POSTGRES_DB, POSTGRES_INITDB_ARGS, POSTGRES_PASSWORD (+3 more)
 
 ### Community 914 - "ADR conventions that apply only upstream"
 Cohesion: 0.40
@@ -4270,12 +4986,12 @@ Cohesion: 0.40
 Nodes (5): A `vendor/` inconsistency after switching branches, CI fails on a generated artifact, but the code compiles locally, Gates and generated artifacts, Local gates seem to have stopped running, The editor's lint findings differ from `make lint`
 
 ### Community 916 - "User Search — Usecase Spec"
-Cohesion: 0.20
-Nodes (9): CountUsersByKeyword, Dependencies, DTOs, Interface, ListUsersByKeyword, ListUsersByKeywordWithTotal, Overview, User Search — Usecase Spec (+1 more)
+Cohesion: 0.22
+Nodes (8): CountUsersByKeyword, Dependencies, DTOs, Interface, ListUsersByKeyword, ListUsersByKeywordWithTotal, User Search — Usecase Spec, Workflow
 
-### Community 917 - "Importance"
-Cohesion: 0.40
-Nodes (5): Development / Test Importance, How to Add a New Category (e.g., AWS or GCP), Impact if Disabled, Importance, Production Importance
+### Community 917 - "report"
+Cohesion: 0.18
+Nodes (11): jobs, preflight, report, configured, outputs, runs-on, timeout-minutes, if (+3 more)
 
 ### Community 918 - "Observability"
 Cohesion: 0.40
@@ -4289,9 +5005,9 @@ Nodes (5): Error Handling, Infrastructure / Utilities, Middleware, OpenAPI Integ
 Cohesion: 0.40
 Nodes (5): Real vs mocked, Sub-packages that are not middleware, Test Strategy, Viewpoints every middleware covers, Viewpoints for `Before` / `After` hooks
 
-### Community 921 - "outbox relay hook"
+### Community 921 - "steps"
 Cohesion: 0.40
-Nodes (4): Notes, outbox relay hook, Role, Usage Flow
+Nodes (11): steps, steps, steps, continue-on-error, id, if, name, run (+3 more)
 
 ### Community 922 - "outbound"
 Cohesion: 0.40
@@ -4309,9 +5025,9 @@ Nodes (4): Helpers, Notes, testkit, Usage
 Cohesion: 0.40
 Nodes (5): Boundary value check, Errors, Format check, Validation, Why validate here when OpenAPI already validates the request?
 
-### Community 926 - "button.tsx"
-Cohesion: 0.42
-Nodes (7): Button(), ButtonProps, buttonVariants, BUTTON_SIZE, BUTTON_VARIANT, ButtonSize, ButtonVariant
+### Community 926 - "env"
+Cohesion: 0.18
+Nodes (11): env, image, options, ports, PGTZ, POSTGRES_DB, POSTGRES_INITDB_ARGS, POSTGRES_PASSWORD (+3 more)
 
 ### Community 927 - "worker"
 Cohesion: 0.40
@@ -4333,9 +5049,9 @@ Nodes (5): Go format / lint / dependency update related, Go generation related, 
 Cohesion: 0.40
 Nodes (4): Notes, patch, Public API, Role
 
-### Community 932 - "ADR-0016: Validate requests and enforce auth from the spec at runtime; do not validate responses"
-Cohesion: 0.18
-Nodes (11): ADR-0016: Validate requests and enforce auth from the spec at runtime; do not validate responses, Alternatives Considered, Consequences, Context, Decision, Negative Consequences, Notes, Per-handler manual validation (+3 more)
+### Community 932 - "zizmor.yaml"
+Cohesion: 0.20
+Nodes (10): jobs, zizmor, name, permissions, contents, pull-requests, security-events, permissions (+2 more)
 
 ### Community 933 - "DevSkim Scan"
 Cohesion: 0.50
@@ -4357,9 +5073,9 @@ Nodes (4): Flags, Reviewer model selection, Step 0 — Confirm Scope, Test-viewp
 Cohesion: 0.50
 Nodes (4): Core (both modes) — Phases 5–7, Phase 5. Verify Specs (auto-chain), Phase 6. Chain Child Skills in Dependency Order, Phase 7. Integration Verification (make test + runtime curl + o11y)
 
-### Community 938 - "naming_test.go"
-Cohesion: 0.29
-Nodes (5): failingReader, Test_names_dlq(), Test_names_queue(), Test_names_table(), Test_names_topic()
+### Community 938 - "TestRun"
+Cohesion: 0.24
+Nodes (11): Request, requestFromContext(), Test_requestFromContext(), TestWithRequest(), WithRequest(), Test_decideExisting(), newDeps(), newDepsNoTx() (+3 more)
 
 ### Community 939 - "Arguments that rest on there being no adopter yet"
 Cohesion: 0.50
@@ -4381,9 +5097,9 @@ Nodes (3): 動作確認方法, 変更内容, 概要
 Cohesion: 0.50
 Nodes (4): Cache safety, Mise setup, Notes, PR comment fencing
 
-### Community 944 - "Test Support"
-Cohesion: 0.50
-Nodes (4): Test exceptions (files not required to reach full unit coverage), Test Helpers, Test Setters, Test Support
+### Community 944 - "Idempotency (Idempotency-Key)"
+Cohesion: 0.18
+Nodes (9): 1. Concept — why a transaction is not enough, 2. State transitions, 3. How to make an endpoint idempotent, 4. Client contract, 5. (c) Per-endpoint scope extension (no config flag), 6. Operations, Idempotency (Idempotency-Key), Layout (+1 more)
 
 ### Community 945 - "Architecture"
 Cohesion: 0.50
@@ -4477,9 +5193,9 @@ Nodes (3): Notes, ptr, Role
 Cohesion: 0.50
 Nodes (3): Notes, Role, safecast
 
-### Community 968 - "TestNewApplicationCore"
-Cohesion: 0.33
-Nodes (9): go.uber.org/fx.App, applicationCoreOptions(), NewApplicationCore(), serveRealtimeOptions(), realtimeSubstrate(), Test_applicationCoreOptions(), Test_serveBaseOptions(), Test_serveRealtimeOptions() (+1 more)
+### Community 968 - "schema"
+Cohesion: 0.18
+Nodes (10): description, in, name, required, schema, example, maxLength, minLength (+2 more)
 
 ### Community 969 - "Bearer Scan"
 Cohesion: 0.67
@@ -4521,9 +5237,9 @@ Nodes (3): Phase 9: Repository Initialization, When starting from a GitHub templ
 Cohesion: 0.67
 Nodes (3): Do, Do / Don’t, Don’t
 
-### Community 986 - "RunReplayWith"
-Cohesion: 0.50
-Nodes (3): RunReplayWith(), TestRunReplayWith(), ReplayFunc
+### Community 986 - "schema"
+Cohesion: 0.18
+Nodes (10): description, in, name, required, schema, example, format, maxLength (+2 more)
 
 ### Community 987 - "Application Policy"
 Cohesion: 0.67
@@ -4537,73 +5253,89 @@ Nodes (3): Do, Do / Don’t, Don’t
 Cohesion: 0.67
 Nodes (3): Observability (Tracing), Start / End span, Tracer injection
 
-### Community 990 - "Inquiry — Domain Spec"
-Cohesion: 0.22
-Nodes (9): Behavior Methods, Cross-field Invariants, Domain Service, Entity, Inquiry — Domain Spec, Notes, Overview, Repository Methods (+1 more)
+### Community 990 - "schema"
+Cohesion: 0.18
+Nodes (10): description, in, name, required, schema, example, maxLength, minLength (+2 more)
 
-### Community 996 - "Product — Domain Spec"
-Cohesion: 0.22
-Nodes (8): Behavior Methods, Cross-field Invariants, Entity, Image（子エンティティ）, Overview, Product — Domain Spec, Repository Methods, Value Objects
+### Community 995 - "outbox"
+Cohesion: 0.24
+Nodes (9): outbox, outbox_dead_idx, outbox_pending_idx, outbox_published_gc_idx, outbox_pending_idx, outbox_ordering_head_idx, outbox_ordering_unique_idx, outbox_pending_claim_idx (+1 more)
 
-### Community 997 - "Purchase — Domain Spec"
-Cohesion: 0.22
-Nodes (9): Behavior Methods, Cross-field Invariants, Domain Service, Entity, Notes, Overview, Purchase — Domain Spec, Repository Methods (+1 more)
+### Community 996 - "schema"
+Cohesion: 0.18
+Nodes (10): description, in, name, required, schema, example, maxLength, minLength (+2 more)
 
-### Community 998 - "User — Domain Spec"
-Cohesion: 0.22
-Nodes (8): Behavior Methods, Cross-field Invariants, Entity, Notes, Overview, Repository Methods, User — Domain Spec, Value Objects
+### Community 997 - "schema"
+Cohesion: 0.18
+Nodes (10): description, in, name, required, schema, example, maxLength, minLength (+2 more)
+
+### Community 998 - "Campaign — Usecase Spec"
+Cohesion: 0.10
+Nodes (17): Behavior Methods, Cross-field Invariants, Entity, Notes, Overview, Repository Methods, User — Domain Spec, Value Objects (+9 more)
 
 ### Community 999 - "Dashboard — Usecase Spec"
 Cohesion: 0.22
 Nodes (8): Dashboard — Usecase Spec, Dependencies, DTOs, GetDashboardSummary, Interface, Notes, Overview, Workflow
 
 ### Community 1000 - "ProductRanking — Usecase Spec"
-Cohesion: 0.22
-Nodes (8): Dependencies, DTOs, GetAmountRanking, GetQuantityRanking, Interface, Overview, ProductRanking — Usecase Spec, Workflow
+Cohesion: 0.25
+Nodes (7): Dependencies, DTOs, GetAmountRanking, GetQuantityRanking, Interface, ProductRanking — Usecase Spec, Workflow
 
-### Community 1001 - "assertClaimLockTimeoutRestored"
-Cohesion: 0.38
-Nodes (10): assertClaimLockContentionTimeout(), assertClaimLockTimeoutRestored(), store, newFingerprint(), newOversizedScope(), Test_store_Claim(), Test_store_Complete(), Test_store_DeleteExpired() (+2 more)
+### Community 1001 - "IdempotencyKeyRequiredParam.yaml"
+Cohesion: 0.18
+Nodes (10): description, example, in, name, required, schema, maxLength, minLength (+2 more)
 
-### Community 1027 - "Campaign — Usecase Spec"
-Cohesion: 0.20
-Nodes (10): Campaign — Usecase Spec, Command Service, Dependencies, DTOs, Interface, Notes, Overview, Query Service (+2 more)
+### Community 1027 - "schema"
+Cohesion: 0.18
+Nodes (10): description, in, name, required, schema, default, example, maximum (+2 more)
 
-### Community 1142 - "runJob"
+### Community 1094 - "schema"
+Cohesion: 0.18
+Nodes (10): description, in, name, required, schema, default, example, maximum (+2 more)
+
+### Community 1096 - "schema"
+Cohesion: 0.18
+Nodes (10): description, in, name, required, schema, default, example, maximum (+2 more)
+
+### Community 1141 - "schema"
+Cohesion: 0.18
+Nodes (10): description, in, name, required, schema, default, example, maximum (+2 more)
+
+### Community 1142 - "job/job_test.go"
 Cohesion: 0.26
-Nodes (12): newJobCommand(), gracefulStop(), runJob(), RunJobWith(), StartFunc, makeStart(), Test_gracefulStop(), Test_runJob() (+4 more)
+Nodes (11): newJobCommand(), gracefulStop(), runJob(), RunJobWith(), makeStart(), Test_gracefulStop(), Test_runJob(), TestRunJobWith() (+3 more)
 
-### Community 1143 - "serveRun"
-Cohesion: 0.28
-Nodes (6): serveRun(), RunServer(), StartMetricsAndResolveStop(), TestRunServer(), TestStartMetricsAndResolveStop(), NewApplicationServer()
+### Community 1143 - "schema"
+Cohesion: 0.18
+Nodes (10): description, in, name, required, schema, example, format, maxLength (+2 more)
 
 ### Community 1144 - "Closed Loop"
-Cohesion: 0.13
-Nodes (14): .agents, Editing, Layout, Scope for AI agents, What belongs here, Why not under `.claude/`, Closed Loop, Deterministic first, model second (+6 more)
+Cohesion: 0.25
+Nodes (8): Closed Loop, Deterministic first, model second, Issue and pull request comments are part of the input, Keeping this interpretation current, Skills are judged against their class, What is observed, and by whom, What the loop may not do, Where each thing lives
 
-### Community 1145 - "skill-lint/rules.ts"
-Cohesion: 0.13
-Nodes (23): compareHeadingStructure(), extractInlineCode(), extractMakeTargets(), extractSectionRefs(), hasTranslationNote(), Heading, IGNORE_DIRECTIVE, parseFrontmatterKeys() (+15 more)
+### Community 1145 - "checkReferences"
+Cohesion: 0.40
+Nodes (5): extractInlineCode(), extractMakeTargets(), checkReferences(), missingMakeTargets(), missingPath()
 
-### Community 1146 - "compose_test.go"
-Cohesion: 0.43
-Nodes (7): stubDocker(), stubDockerStdout(), TestExecCompose_DownServe(), TestExecCompose_output(), TestExecCompose_run(), TestExecCompose_RunningContainers(), TestExecCompose_UpSharedDB()
+### Community 1146 - "schema"
+Cohesion: 0.18
+Nodes (10): description, in, name, required, schema, default, example, maximum (+2 more)
 
-### Community 1147 - "newComposeCmd"
-Cohesion: 0.33
-Nodes (4): ExecCompose, os/exec.Cmd, newComposeCmd(), Test_newComposeCmd()
+### Community 1147 - "schema"
+Cohesion: 0.18
+Nodes (10): description, in, name, required, schema, default, example, maximum (+2 more)
 
 ### Community 1148 - "Prefecture — Domain Spec"
 Cohesion: 0.25
 Nodes (7): Behavior Methods, Cross-field Invariants, Entity, Overview, Prefecture — Domain Spec, Repository Methods, Value Objects
 
-### Community 1149 - "ProductCategory — Domain Spec"
-Cohesion: 0.25
-Nodes (7): Behavior Methods, Cross-field Invariants, Entity, Overview, ProductCategory — Domain Spec, Repository Methods, Value Objects
+### Community 1149 - "schema"
+Cohesion: 0.18
+Nodes (10): description, in, name, required, schema, example, format, maxLength (+2 more)
 
-### Community 1150 - "ProductStatus — Domain Spec"
-Cohesion: 0.25
-Nodes (7): Behavior Methods, Cross-field Invariants, Entity, Overview, ProductStatus — Domain Spec, Repository Methods, Value Objects
+### Community 1150 - "ProductStockPatchRequest.yaml"
+Cohesion: 0.18
+Nodes (10): additionalProperties, description, example, format, type, description, properties, delta (+2 more)
 
 ### Community 1151 - "PurchaseStatus — Domain Spec"
 Cohesion: 0.25
@@ -4614,32 +5346,24 @@ Cohesion: 0.22
 Nodes (8): ADR-0112: Resolve every Node package with pnpm; do not use npm, Consequences, Context, Decision, Negative, Neutral, Positive, Status
 
 ### Community 1153 - "Address — Usecase Spec"
-Cohesion: 0.25
-Nodes (7): Address — Usecase Spec, Dependencies, DTOs, Interface, LookupByPostalCode, Overview, Workflow
-
-### Community 1154 - "NewNoopSleeper"
 Cohesion: 0.22
-Nodes (5): NewNoopSleeper(), TestNewMockClock(), TestNewMockClockOnce(), TestNewNoopSleeper(), fatalRecorder
+Nodes (8): Candidate, Address — Usecase Spec, Dependencies, DTOs, Interface, LookupByPostalCode, Overview, Workflow
 
-### Community 1155 - "run"
-Cohesion: 0.16
-Nodes (16): Setup(), canceledContext(), requireShellcheck(), TestRun(), TestSetup(), main(), prefixFindings(), run() (+8 more)
+### Community 1155 - "count"
+Cohesion: 0.18
+Nodes (10): description, example, format, minimum, type, description, properties, count (+2 more)
 
 ### Community 1156 - "Health Check — Usecase Spec"
 Cohesion: 0.25
 Nodes (7): CheckHealth, Dependencies, DTOs, Health Check — Usecase Spec, Interface, Overview, Workflow
 
-### Community 1157 - "Prefecture — Usecase Spec"
-Cohesion: 0.25
-Nodes (7): Dependencies, DTOs, Interface, ListPrefectures, Overview, Prefecture — Usecase Spec, Workflow
+### Community 1157 - "allOf"
+Cohesion: 0.18
+Nodes (10): allOf, properties, $ref, required, type, description, $ref, items (+2 more)
 
-### Community 1158 - "Handler"
-Cohesion: 0.33
-Nodes (3): BaseHTTPRequestHandler, Handler, Silence per-request logging; the scan makes many calls and the job log is…
-
-### Community 1159 - "ProductCategory — Usecase Spec"
-Cohesion: 0.25
-Nodes (7): Dependencies, DTOs, Interface, ListCategories, Overview, ProductCategory — Usecase Spec, Workflow
+### Community 1159 - "allOf"
+Cohesion: 0.18
+Nodes (10): allOf, properties, $ref, required, type, description, $ref, users (+2 more)
 
 ### Community 1160 - "ProductStatus — Usecase Spec"
 Cohesion: 0.25
@@ -4649,77 +5373,81 @@ Nodes (7): Dependencies, DTOs, Interface, ListStatuses, Overview, ProductStatus 
 Cohesion: 0.25
 Nodes (7): Dependencies, DTOs, Interface, ListStatuses, Overview, PurchaseStatus — Usecase Spec, Workflow
 
-### Community 1162 - "Message"
-Cohesion: 0.25
-Nodes (4): github.com/aws/aws-sdk-go-v2/service/sqs/types.MessageAttributeValue, IsSensitive(), TestIsSensitive(), Message
+### Community 1162 - "allOf"
+Cohesion: 0.18
+Nodes (10): allOf, properties, $ref, required, type, description, $ref, users (+2 more)
 
-### Community 1163 - "redmetrics/status.go"
-Cohesion: 0.28
-Nodes (6): normalizeStatus(), statusClass(), statusCodeLabel(), Test_normalizeStatus(), Test_statusClass(), Test_statusCodeLabel()
+### Community 1163 - "allOf"
+Cohesion: 0.18
+Nodes (10): allOf, properties, $ref, required, type, description, $ref, users (+2 more)
 
-### Community 1164 - "withdrawal-archive worker (sample)"
-Cohesion: 0.29
-Nodes (7): Error classification, Idempotency, Message selection, Running it end to end, Structure, What it archives, and why that, withdrawal-archive worker (sample)
+### Community 1164 - "allOf"
+Cohesion: 0.18
+Nodes (10): allOf, properties, $ref, required, type, description, registeredAt, description (+2 more)
 
-### Community 1165 - "v1_users_me_coupons_handler_test.go"
-Cohesion: 0.16
-Nodes (17): go-boilerplate/internal/controller/handler/v1/users/me/coupons/gen.CouponResponse, go-boilerplate/internal/controller/handler/v1/users/me/coupons/gen.GetUsersMeCouponsRequestObject, go-boilerplate/internal/controller/handler/v1/users/me/coupons/gen.GetUsersMeCouponsResponseObject, BindHandler(), server, echo.Echo, server, newCouponView() (+9 more)
+### Community 1165 - "collisions"
+Cohesion: 0.20
+Nodes (9): collisions, collides_with, identifier, usable_forms, exclusions, path, reason, until (+1 more)
 
 ### Community 1166 - "Drift Detector — Pkg"
 Cohesion: 0.29
 Nodes (6): Constraints, Detection (run only the selected categories), Drift Detector — Pkg, Output (Japanese — this IS the return value), What you read (priority: README > Code > SKILL), Your input (from the orchestrator)
 
-### Community 1167 - "TestWorkerModule_GraphIsValid"
-Cohesion: 0.39
-Nodes (6): provideQueueStatsTargets(), provideWorkers(), Test_provideWorkers(), TestWorkerModule_GraphIsValid(), WorkerModule(), fakeWorker
+### Community 1167 - "api_server"
+Cohesion: 0.20
+Nodes (10): environment, extra_hosts, ports, profiles, stdin_open, tty, volumes, working_dir (+2 more)
 
 ### Community 1168 - "Adversarial Reviewer"
 Cohesion: 0.25
 Nodes (7): Correctness Security Architecture Runtime-Gap Lenses, Adversarial Reviewer, How to review, Lens definitions, Output (Japanese), Silent-failure focus (correctness lens only), Your input
 
-### Community 1170 - "Campaign — Domain Spec"
-Cohesion: 0.25
-Nodes (8): Behavior Methods, Campaign — Domain Spec, Cross-field Invariants, Entity, Notes, Overview, Repository Methods, Value Objects
+### Community 1169 - "with"
+Cohesion: 0.20
+Nodes (10): with, allowed-domains, allowed-ips, cache, collect-process-info, dns-policy, egress-policy, enable-sudo (+2 more)
+
+### Community 1170 - "domain_aggregate_isolation_test.go"
+Cohesion: 0.18
+Nodes (14): Behavior Methods, Campaign — Domain Spec, Cross-field Invariants, Entity, Notes, Overview, Repository Methods, Value Objects (+6 more)
 
 ### Community 1171 - "redaction"
-Cohesion: 0.25
-Nodes (6): API, redaction, Role, Test Strategy, Where the names come from, Wiring
+Cohesion: 0.40
+Nodes (5): API, redaction, Role, Test Strategy, Where the names come from
 
 ### Community 1172 - "Cart — Domain Spec"
-Cohesion: 0.25
-Nodes (8): Behavior Methods, Cart — Domain Spec, Cross-field Invariants, Entity, Notes, Overview, Repository Methods, Value Objects
+Cohesion: 0.11
+Nodes (18): Evaluation, Issue, ItemIssue, Behavior Methods, Cart — Domain Spec, Cross-field Invariants, Entity, Notes (+10 more)
 
-### Community 1173 - "Coupon — Usecase Spec"
+### Community 1173 - "closed-loop-weekly.yaml"
 Cohesion: 0.22
-Nodes (9): Command Service, Coupon — Usecase Spec, Dependencies, DTOs, Interface, Notes, Overview, Query Service (+1 more)
+Nodes (9): jobs, weekly, name, permissions, contents, issues, permissions, runs-on (+1 more)
 
-### Community 1174 - "TestStreamTicketRedaction_Integration"
-Cohesion: 0.60
-Nodes (5): E, contextMapper, entriesMentioning(), loggedText(), TestStreamTicketRedaction_Integration()
+### Community 1174 - "gen-go-artifacts-check.yaml"
+Cohesion: 0.20
+Nodes (9): concurrency, cancel-in-progress, group, jobs, name, on, pull_request, workflow_dispatch (+1 more)
 
 ### Community 1175 - "Coupon — Domain Spec"
 Cohesion: 0.25
 Nodes (8): Behavior Methods, Coupon — Domain Spec, Cross-field Invariants, Entity, Notes, Overview, Repository Methods, Value Objects
 
-### Community 1176 - "New"
-Cohesion: 0.40
-Nodes (4): passthroughResolver, New(), Test_passthroughResolver_Resolve(), TestNew()
+### Community 1176 - "steps"
+Cohesion: 0.20
+Nodes (10): GRYPE_CHECK_FOR_APP_UPDATE, steps, continue-on-error, env, id, if, name, run (+2 more)
 
-### Community 1177 - "AssertJSONEqual"
-Cohesion: 0.25
-Nodes (6): AssertJSONEqual(), T, TestAssertEchoRouterMethods(), TestAssertEchoRouterPath(), TestAssertJSONEqual(), testResponse
+### Community 1177 - "notify"
+Cohesion: 0.22
+Nodes (9): jobs, notify, name, permissions, runs-on, timeout-minutes, on, permissions (+1 more)
 
-### Community 1178 - "provideOutboundHTTPClient"
-Cohesion: 0.39
-Nodes (6): allowPrivateNetworkForEnv(), provideOutboundHTTPClient(), getWith(), newAppCfgForEnv(), Test_allowPrivateNetworkForEnv(), Test_provideOutboundHTTPClient()
+### Community 1178 - "osv-diff"
+Cohesion: 0.20
+Nodes (9): concurrency, cancel-in-progress, group, jobs, osv-diff, name, if, runs-on (+1 more)
 
-### Community 1179 - "queuePolicyDocument"
-Cohesion: 0.29
-Nodes (5): policyStatement, queuePolicy, policyStatement, queuePolicyDocument(), Test_queuePolicyDocument()
+### Community 1179 - ".Build"
+Cohesion: 0.22
+Nodes (7): redrivePolicyDocument(), Test_redrivePolicyDocument(), TestTimingAttributes(), TimingAttributes(), queuePolicyDocument(), Test_queuePolicyDocument(), queueAttributes
 
-### Community 1180 - "realtime/testkit"
-Cohesion: 0.40
-Nodes (4): `EventLog`, realtime/testkit, `StreamTicketStore`, Test Strategy
+### Community 1180 - "outbox-relay-boot-check.yaml"
+Cohesion: 0.20
+Nodes (9): concurrency, cancel-in-progress, group, jobs, name, on, pull_request, workflow_dispatch (+1 more)
 
 ### Community 1181 - "規約逸脱への対処（lean A の trade-off）"
 Cohesion: 0.50
@@ -4729,93 +5457,201 @@ Nodes (4): TODO hand-off モデル（suggestion レベル逸脱の取り扱い�
 Cohesion: 0.50
 Nodes (3): Test Perspectives Subagent, 層固有の主要観点, 起動方法
 
-### Community 1183 - "4. Write side"
-Cohesion: 0.50
-Nodes (4): 4. Write side, Gate 1 — Eligibility: can the write be expressed as load-mutate-save?, Gate 2 — Indivisibility: does a non-functional requirement forbid decomposing the write?, The Repository write contract
+### Community 1183 - "outbox-relay-boot-check"
+Cohesion: 0.20
+Nodes (10): ENDPOINT_OUTBOX, ENV, outbox-relay-boot-check, env, name, permissions, runs-on, timeout-minutes (+2 more)
 
-### Community 1184 - "markdown-document.test.ts"
-Cohesion: 0.83
-Nodes (3): collectElements(), firstElement(), tagNamesOf()
+### Community 1184 - "with"
+Cohesion: 0.20
+Nodes (10): with, allowed-domains, allowed-ips, cache, collect-process-info, dns-policy, egress-policy, enable-sudo (+2 more)
 
-### Community 1185 - "streampath"
-Cohesion: 0.50
-Nodes (3): streampath, What consults which, and why, What must not consult it
+### Community 1185 - "trivy-license"
+Cohesion: 0.22
+Nodes (10): trivy-license, permissions, actions, contents, pull-requests, security-events, permissions, permissions (+2 more)
 
-### Community 1186 - "10. Semantic quality bar (anti-patterns)"
-Cohesion: 0.50
-Nodes (4): 10. Semantic quality bar (anti-patterns), Anti-patterns (avoid when writing, flag when reviewing), Meaning coverage (意味網羅), When a test is meaningful at all
+### Community 1186 - "trufflehog.yaml"
+Cohesion: 0.22
+Nodes (9): jobs, trufflehog, name, permissions, contents, pull-requests, permissions, runs-on (+1 more)
 
-### Community 1187 - "LoadRealtimeBase"
-Cohesion: 0.48
-Nodes (5): RealtimeBase, LoadRealtimeBase(), realtimeBaseFrom(), Test_realtimeBaseFrom(), TestLoadRealtimeBase()
+### Community 1187 - "steps"
+Cohesion: 0.20
+Nodes (10): PR_BASE_SHA, continue-on-error, env, id, if, name, run, shell (+2 more)
 
-### Community 1192 - "Inquiry — Usecase Spec"
-Cohesion: 0.29
-Nodes (7): Dependencies, DTOs, Inquiry — Usecase Spec, Interface, Notes, Overview, Workflow
+### Community 1188 - "steps"
+Cohesion: 0.20
+Nodes (10): PR_LOGIN, steps, continue-on-error, env, id, if, name, run (+2 more)
 
-### Community 1241 - "Direct Dependency Inventory"
-Cohesion: 0.40
-Nodes (5): Bridge / instrumentation exceptions, Direct dependencies by responsibility, Direct Dependency Inventory, Notes, Single-Responsibility Dependencies
+### Community 1189 - "govulncheck"
+Cohesion: 0.20
+Nodes (10): outputs, permissions, runs-on, timeout-minutes, govulncheck, count, detail, permissions (+2 more)
 
-### Community 1242 - "secureCookieMiddleware"
-Cohesion: 0.43
-Nodes (5): echo.MiddlewareFunc, Middleware(), secureCookieMiddleware(), Test_secureCookieMiddleware(), TestMiddleware()
+### Community 1190 - "steps"
+Cohesion: 0.20
+Nodes (10): GH_TOKEN, continue-on-error, env, id, if, name, run, shell (+2 more)
 
-### Community 1243 - "newNoopMeterBuilder"
-Cohesion: 0.52
-Nodes (6): newNoopMeterBuilder(), Test_meterBuilder_counter(), Test_meterBuilder_countHistogram(), Test_meterBuilder_gauge(), Test_meterBuilder_histogram(), Test_meterBuilder_upDownCounter()
+### Community 1192 - "go-test-scripts"
+Cohesion: 0.20
+Nodes (10): go-test-scripts, scripts-test, skip, glob, run, skip, glob, run (+2 more)
 
-### Community 1244 - "xerrors/errors_test.go"
-Cohesion: 0.29
-Nodes (5): TestJoin(), TestNew(), TestStackTrace(), TestWrap(), CustomError
+### Community 1216 - "AfterSequenceParam.yaml"
+Cohesion: 0.20
+Nodes (9): description, in, name, required, schema, example, format, minimum (+1 more)
 
-### Community 1245 - "ContentLines"
-Cohesion: 0.50
+### Community 1220 - "MaxPriceParam.yaml"
+Cohesion: 0.20
+Nodes (9): description, example, in, name, required, schema, maxLength, pattern (+1 more)
+
+### Community 1223 - "purchases"
+Cohesion: 0.24
+Nodes (6): purchase_statuses, purchases, purchases_user_id_ordered_at_id_idx, coupons, coupons_user_id_idx, purchases_coupon_id_idx
+
+### Community 1226 - "MaxQuantityParam.yaml"
+Cohesion: 0.20
+Nodes (9): description, example, in, name, required, schema, format, minimum (+1 more)
+
+### Community 1227 - "MinPriceParam.yaml"
+Cohesion: 0.20
+Nodes (9): description, example, in, name, required, schema, maxLength, pattern (+1 more)
+
+### Community 1228 - "MinQuantityParam.yaml"
+Cohesion: 0.20
+Nodes (9): description, example, in, name, required, schema, format, minimum (+1 more)
+
+### Community 1229 - "SortParam.yaml"
+Cohesion: 0.20
+Nodes (9): description, in, name, required, schema, default, enum, example (+1 more)
+
+### Community 1230 - "PurchaseCodeParam.yaml"
+Cohesion: 0.20
+Nodes (9): description, in, name, required, schema, example, maxLength, minLength (+1 more)
+
+### Community 1231 - "KeywordParam.yaml"
+Cohesion: 0.20
+Nodes (9): description, in, name, required, schema, example, maxLength, minLength (+1 more)
+
+### Community 1232 - "StreamDestinationParam.yaml"
+Cohesion: 0.20
+Nodes (9): description, in, name, required, schema, example, maxLength, pattern (+1 more)
+
+### Community 1233 - "CampaignClaimsPostRequest.yaml"
+Cohesion: 0.20
+Nodes (9): additionalProperties, description, example, type, description, properties, code, required (+1 more)
+
+### Community 1234 - "ProductImagePostRequest.yaml"
+Cohesion: 0.20
+Nodes (9): additionalProperties, description, description, format, type, properties, image, required (+1 more)
+
+### Community 1235 - "CartCouponListResponse.yaml"
+Cohesion: 0.20
+Nodes (9): description, items, type, description, $ref, properties, coupons, required (+1 more)
+
+### Community 1236 - "CouponListResponse.yaml"
+Cohesion: 0.20
+Nodes (9): description, items, type, description, $ref, properties, coupons, required (+1 more)
+
+### Community 1237 - "ProductLowStockResponse.yaml"
+Cohesion: 0.20
+Nodes (9): description, $ref, description, items, type, properties, products, required (+1 more)
+
+### Community 1238 - "ProductAmountRankingResponse.yaml"
+Cohesion: 0.20
+Nodes (9): description, $ref, properties, rankings, description, items, type, required (+1 more)
+
+### Community 1239 - "ProductQuantityRankingResponse.yaml"
+Cohesion: 0.20
+Nodes (9): description, $ref, properties, rankings, description, items, type, required (+1 more)
+
+### Community 1240 - "PurchaseShippableResponse.yaml"
+Cohesion: 0.20
+Nodes (9): description, description, items, type, $ref, properties, groups, required (+1 more)
+
+### Community 1241 - "UserRolesResponse.yaml"
+Cohesion: 0.20
+Nodes (9): description, $ref, properties, roles, required, description, items, type (+1 more)
+
+### Community 1242 - "patch"
+Cohesion: 0.20
+Nodes (10): parameters, parameters, $ref, patch, description, operationId, parameters, summary (+2 more)
+
+### Community 1243 - "context"
+Cohesion: 0.53
+Nodes (9): build, context, dockerfile, secrets, target, build, build, build (+1 more)
+
+### Community 1245 - "yamlblock_test.go"
+Cohesion: 0.60
 Nodes (3): ContentLines(), lines(), Test_ContentLines()
 
-### Community 1246 - "newServer"
-Cohesion: 0.40
-Nodes (5): go-boilerplate/internal/usecase/product/category/mock.MockUsecase, server, newServer(), Test_server_GetProductCategories(), Test_toProductCategoryResponse()
+### Community 1246 - "sql_editor"
+Cohesion: 0.22
+Nodes (9): condition, database, DATABASE_URL, sql_editor, depends_on, environment, image, ports (+1 more)
 
-### Community 1247 - "newServer"
-Cohesion: 0.40
-Nodes (5): go-boilerplate/internal/usecase/product/status/mock.MockUsecase, server, newServer(), Test_server_GetProductStatuses(), Test_toProductStatusResponse()
+### Community 1247 - "dynamodb_local"
+Cohesion: 0.22
+Nodes (9): dynamodb_init, condition, command, depends_on, image, ports, profiles, volumes (+1 more)
 
 ### Community 1248 - "lexicon"
 Cohesion: 0.33
 Nodes (6): Admission bar, Enforcement, lexicon, Packages, Where a type goes, Why this exists
 
-### Community 1249 - "runPruneReleaseNotes"
-Cohesion: 0.50
-Nodes (4): releaseNotesToDelete(), runPruneReleaseNotes(), Test_releaseNotesToDelete(), Test_runPruneReleaseNotes()
+### Community 1249 - "app-di-startup-check.yaml"
+Cohesion: 0.22
+Nodes (8): permissions, concurrency, cancel-in-progress, group, jobs, name, permissions, contents
 
-### Community 1250 - "Test_commandService_IssuePromotionalCoupons"
-Cohesion: 0.53
-Nodes (5): countActiveUsers(), insertUser(), newBulkIssueParams(), Test_commandService_IssuePromotionalCoupons(), TestNew()
+### Community 1250 - "services"
+Cohesion: 0.22
+Nodes (9): services, image, options, ports, image, options, ports, dynamodb_local (+1 more)
 
-### Community 1251 - "infrastructure/realtime"
-Cohesion: 0.33
-Nodes (6): Emulator compatibility (`local/`), Error classification, infrastructure/realtime, Port mapping, Role, Test strategy
+### Community 1251 - "auto-generate-docs.yaml"
+Cohesion: 0.22
+Nodes (8): concurrency, cancel-in-progress, group, jobs, name, on, push, branches
 
-### Community 1253 - "NewPgxTracer"
-Cohesion: 0.40
-Nodes (3): github.com/exaring/otelpgx.Tracer, NewPgxTracer(), TestNewPgxTracer()
+### Community 1252 - "generate-docs"
+Cohesion: 0.22
+Nodes (9): if, outputs, permissions, runs-on, timeout-minutes, generate-docs, has_diff, permissions (+1 more)
 
-### Community 1255 - "Realtime Consumer Engine Guide (`internal/controller/realtime`)"
-Cohesion: 0.40
-Nodes (5): Loop semantics (`Run`), Public API, Realtime Consumer Engine Guide (`internal/controller/realtime`), Role in Onion Architecture, Test strategy
+### Community 1253 - "on"
+Cohesion: 0.22
+Nodes (9): on, pull_request, push, schedule, workflow_dispatch, paths, branches, paths (+1 more)
 
-### Community 1256 - "TestRequireProvidesOne"
-Cohesion: 0.70
-Nodes (4): provideOnePre(), provideStopError(), runIsolated(), TestRequireProvidesOne()
+### Community 1254 - "on"
+Cohesion: 0.22
+Nodes (9): on, pull_request, push, schedule, workflow_dispatch, paths, branches, paths (+1 more)
 
-### Community 1257 - "Architecture Decision Records (ADR)"
-Cohesion: 0.50
-Nodes (4): Architecture Decision Records (ADR), Conventions, Log, What belongs here (and what does not)
+### Community 1255 - "to"
+Cohesion: 0.22
+Nodes (9): to, on, schedule, workflow_dispatch, cron, description, required, type (+1 more)
 
-### Community 1258 - "3. Read side: when is decomposition forbidden"
-Cohesion: 0.50
-Nodes (4): 3.1 Is the aggregate even the source of record for what is being read?, 3.2 Does the read span independent aggregates?, 3.3 Would decomposition materialize an aggregate the operation does not need?, 3. Read side: when is decomposition forbidden
+### Community 1256 - "on"
+Cohesion: 0.22
+Nodes (9): on, pull_request, push, schedule, workflow_dispatch, paths, branches, paths (+1 more)
+
+### Community 1257 - "deploy"
+Cohesion: 0.25
+Nodes (9): concurrency, cancel-in-progress, group, concurrency, environment, needs, runs-on, timeout-minutes (+1 more)
+
+### Community 1258 - "env"
+Cohesion: 0.22
+Nodes (9): IMAGE_DIGEST_REF, REF_NAME, REGISTRY, REGISTRY_TOKEN, REGISTRY_USER, REPOSITORY_OWNER, SUFFIX, VERSION (+1 more)
+
+### Community 1259 - "notify-failure"
+Cohesion: 0.22
+Nodes (9): notify-failure, secrets, if, needs, secrets, uses, with, slack-webhook-url (+1 more)
+
+### Community 1262 - "steps"
+Cohesion: 0.22
+Nodes (9): WORKSPACE, steps, continue-on-error, env, if, name, run, shell (+1 more)
+
+### Community 1263 - "on"
+Cohesion: 0.22
+Nodes (9): on, pull_request, push, schedule, workflow_dispatch, paths, branches, paths (+1 more)
+
+### Community 1264 - "fuzz"
+Cohesion: 0.25
+Nodes (8): permissions, runs-on, timeout-minutes, jobs, fuzz, name, permissions, contents
+
+### Community 1265 - "steps"
+Cohesion: 0.22
+Nodes (9): PACKAGE, TARGET, steps, env, if, name, run, shell (+1 more)
 
 ### Community 1266 - "`.makefiles/docker` group"
 Cohesion: 0.67
@@ -4825,25 +5661,1809 @@ Nodes (3): Compose project definitions (`compose.mk`), Dockerfile lint / image p
 Cohesion: 0.67
 Nodes (3): `.makefiles/sql` group, SQL Fix related, SQL Lint related
 
+### Community 1268 - "generate-go-check"
+Cohesion: 0.22
+Nodes (9): ENV, env, permissions, runs-on, timeout-minutes, generate-go-check, permissions, contents (+1 more)
+
+### Community 1287 - "services"
+Cohesion: 0.22
+Nodes (9): image, options, ports, services, image, options, ports, dynamodb_local (+1 more)
+
+### Community 1288 - "graphify-sync.yaml"
+Cohesion: 0.22
+Nodes (8): concurrency, cancel-in-progress, group, jobs, name, on, push, branches
+
+### Community 1289 - "steps"
+Cohesion: 0.22
+Nodes (9): AUTO_PR_APP_ID, AUTO_PR_APP_PRIVATE_KEY, steps, env, id, if, name, run (+1 more)
+
+### Community 1290 - "notify-failure"
+Cohesion: 0.22
+Nodes (9): notify-failure, secrets, if, needs, secrets, uses, with, slack-webhook-url (+1 more)
+
+### Community 1291 - "on"
+Cohesion: 0.22
+Nodes (9): on, pull_request, push, schedule, workflow_dispatch, paths, branches, paths (+1 more)
+
+### Community 1292 - "on"
+Cohesion: 0.22
+Nodes (9): on, pull_request, push, schedule, workflow_dispatch, paths, branches, paths (+1 more)
+
+### Community 1293 - "notify-failure"
+Cohesion: 0.22
+Nodes (9): notify-failure, secrets, if, needs, secrets, uses, with, slack-webhook-url (+1 more)
+
+### Community 1294 - "on"
+Cohesion: 0.22
+Nodes (9): on, pull_request, push, schedule, workflow_dispatch, paths, branches, paths (+1 more)
+
+### Community 1295 - "services"
+Cohesion: 0.22
+Nodes (9): image, options, ports, image, options, ports, services, dynamodb_local (+1 more)
+
+### Community 1296 - "scorecard"
+Cohesion: 0.22
+Nodes (9): scorecard, if, runs-on, steps, timeout-minutes, continue-on-error, if, name (+1 more)
+
+### Community 1297 - "env"
+Cohesion: 0.22
+Nodes (9): ANALYSIS_ID, CE_TASK_ID, DASHBOARD_URL, GATE_STATUS, PR_NUMBER, PROJECT_KEY, SERVER_URL, SONAR_TOKEN (+1 more)
+
+### Community 1298 - "sonarqube"
+Cohesion: 0.22
+Nodes (9): sonarqube, count, detail, gate, if, needs, outputs, runs-on (+1 more)
+
+### Community 1299 - "on"
+Cohesion: 0.22
+Nodes (9): on, pull_request, push, schedule, workflow_dispatch, paths, branches, paths (+1 more)
+
+### Community 1300 - "steps"
+Cohesion: 0.39
+Nodes (9): continue-on-error, id, if, name, run, shell, uses, steps (+1 more)
+
+### Community 1301 - "notify-failure"
+Cohesion: 0.22
+Nodes (9): notify-failure, secrets, if, needs, secrets, uses, with, slack-webhook-url (+1 more)
+
+### Community 1302 - "on"
+Cohesion: 0.22
+Nodes (9): on, pull_request, push, schedule, workflow_dispatch, paths, branches, paths (+1 more)
+
+### Community 1303 - "services"
+Cohesion: 0.22
+Nodes (9): services, image, options, ports, image, options, ports, dynamodb_local (+1 more)
+
+### Community 1304 - "on"
+Cohesion: 0.22
+Nodes (9): on, pull_request, push, schedule, workflow_dispatch, paths, branches, paths (+1 more)
+
+### Community 1305 - "InquiryIdParam.yaml"
+Cohesion: 0.22
+Nodes (8): description, in, name, required, schema, example, format, type
+
+### Community 1306 - "CursorAfterParam.yaml"
+Cohesion: 0.22
+Nodes (8): description, in, name, required, schema, maxLength, pattern, type
+
+### Community 1307 - "OrderedAfterParam.yaml"
+Cohesion: 0.22
+Nodes (8): description, in, name, required, schema, example, format, type
+
+### Community 1308 - "OrderedBeforeParam.yaml"
+Cohesion: 0.22
+Nodes (8): description, in, name, required, schema, example, format, type
+
+### Community 1309 - "IncludeUnpublishedParam.yaml"
+Cohesion: 0.22
+Nodes (8): description, in, name, required, schema, default, example, type
+
+### Community 1310 - "DisplayCurrencyParam.yaml"
+Cohesion: 0.22
+Nodes (8): description, in, name, required, schema, enum, example, type
+
+### Community 1311 - "IncludeOtherUsersParam.yaml"
+Cohesion: 0.22
+Nodes (8): description, in, name, required, schema, default, example, type
+
+### Community 1312 - "PurchaseProductIdParam.yaml"
+Cohesion: 0.22
+Nodes (8): description, in, name, required, schema, example, format, type
+
+### Community 1313 - "images"
+Cohesion: 0.22
+Nodes (9): description, items, maxItems, nullable, type, x-go-type, x-go-type-skip-optional-pointer, $ref (+1 more)
+
+### Community 1314 - "HealthResponse.yaml"
+Cohesion: 0.22
+Nodes (8): description, properties, status, required, description, example, type, type
+
+### Community 1315 - "ProductImageResponse.yaml"
+Cohesion: 0.22
+Nodes (8): description, description, example, type, properties, imagePath, required, type
+
+### Community 1316 - "misconfigurations"
+Cohesion: 0.22
+Nodes (8): misconfigurations, id, paths, statement, secrets, id, paths, statement
+
+### Community 1317 - "Execution Steps"
+Cohesion: 0.25
+Nodes (8): 1. Read the source, 2. Determine the output path, 3. Translate (or sync), 4. Write the output, 5. Add cross-references, 6. Verify, 7. Verify with Markdown Lint, Execution Steps
+
+### Community 1318 - "Contributing"
+Cohesion: 0.25
+Nodes (8): Before pushing, Before you start, Branching, Commits, Contributing, Pull requests, Security, When a change needs a decision record
+
+### Community 1319 - "go_tool_runner"
+Cohesion: 0.25
+Nodes (8): entrypoint, profiles, stdin_open, tty, user, volumes, working_dir, go_tool_runner
+
+### Community 1320 - "node_tool_runner"
+Cohesion: 0.25
+Nodes (8): entrypoint, profiles, stdin_open, tty, user, volumes, working_dir, node_tool_runner
+
+### Community 1321 - "python_tool_runner"
+Cohesion: 0.25
+Nodes (8): entrypoint, profiles, stdin_open, tty, user, volumes, working_dir, python_tool_runner
+
+### Community 1322 - "steps"
+Cohesion: 0.25
+Nodes (8): runs, steps, using, id, if, name, run, shell
+
+### Community 1323 - "bearer"
+Cohesion: 0.25
+Nodes (8): permissions, runs-on, timeout-minutes, bearer, permissions, actions, contents, security-events
+
+### Community 1324 - "notify-failure"
+Cohesion: 0.25
+Nodes (8): notify-failure, if, needs, secrets, uses, with, slack-webhook-url, failed-job
+
+### Community 1325 - "checkov.yaml"
+Cohesion: 0.25
+Nodes (7): concurrency, cancel-in-progress, group, jobs, name, permissions, contents
+
+### Community 1326 - "steps"
+Cohesion: 0.25
+Nodes (8): steps, continue-on-error, id, if, name, run, shell, uses
+
+### Community 1327 - "notify-failure"
+Cohesion: 0.25
+Nodes (8): notify-failure, if, needs, secrets, uses, with, slack-webhook-url, failed-job
+
+### Community 1328 - "steps"
+Cohesion: 0.25
+Nodes (8): FROM, GH_TOKEN, TO, env, name, run, uses, steps
+
+### Community 1329 - "notify-failure"
+Cohesion: 0.25
+Nodes (8): notify-failure, if, needs, secrets, uses, with, slack-webhook-url, failed-job
+
+### Community 1330 - "notify-failure"
+Cohesion: 0.25
+Nodes (8): notify-failure, if, needs, secrets, uses, with, slack-webhook-url, failed-job
+
+### Community 1331 - "build"
+Cohesion: 0.25
+Nodes (8): runs-on, strategy, timeout-minutes, suffix, target, build, include, matrix
+
+### Community 1332 - "build"
+Cohesion: 0.25
+Nodes (8): runs-on, services, timeout-minutes, image, options, ports, build, database
+
+### Community 1333 - "steps"
+Cohesion: 0.29
+Nodes (8): steps, steps, SCHEMA_DOCS_NETWORK, env, id, name, run, uses
+
+### Community 1334 - "deploy"
+Cohesion: 0.25
+Nodes (8): environment, if, needs, runs-on, timeout-minutes, name, url, deploy
+
+### Community 1335 - "devskim.yaml"
+Cohesion: 0.25
+Nodes (7): concurrency, cancel-in-progress, group, env, DEVSKIM_VERSION, jobs, name
+
+### Community 1336 - "steps"
+Cohesion: 0.25
+Nodes (8): steps, continue-on-error, id, if, name, run, shell, uses
+
+### Community 1337 - "notify-failure"
+Cohesion: 0.25
+Nodes (8): notify-failure, if, needs, secrets, uses, with, slack-webhook-url, failed-job
+
+### Community 1338 - "notify-failure"
+Cohesion: 0.25
+Nodes (8): notify-failure, if, needs, secrets, uses, with, slack-webhook-url, failed-job
+
+### Community 1339 - "steps"
+Cohesion: 0.25
+Nodes (8): steps, continue-on-error, id, if, name, run, shell, uses
+
+### Community 1340 - "steps"
+Cohesion: 0.25
+Nodes (8): steps, continue-on-error, id, if, name, run, shell, uses
+
+### Community 1341 - "steps"
+Cohesion: 0.25
+Nodes (8): steps, continue-on-error, id, if, name, run, shell, uses
+
+### Community 1342 - "graphify-extract.yaml"
+Cohesion: 0.25
+Nodes (7): concurrency, cancel-in-progress, group, jobs, name, on, workflow_dispatch
+
+### Community 1343 - "graphify-extract"
+Cohesion: 0.25
+Nodes (8): permissions, runs-on, timeout-minutes, graphify-extract, permissions, contents, id-token, pull-requests
+
+### Community 1344 - "graphify-sync"
+Cohesion: 0.25
+Nodes (8): if, permissions, runs-on, timeout-minutes, graphify-sync, permissions, contents, pull-requests
+
+### Community 1345 - "notify-failure"
+Cohesion: 0.25
+Nodes (8): notify-failure, if, needs, secrets, uses, with, slack-webhook-url, failed-job
+
+### Community 1346 - "notify-failure"
+Cohesion: 0.25
+Nodes (8): notify-failure, if, needs, secrets, uses, with, slack-webhook-url, failed-job
+
+### Community 1347 - "steps"
+Cohesion: 0.25
+Nodes (8): steps, continue-on-error, id, if, name, run, shell, uses
+
+### Community 1348 - "notify-failure"
+Cohesion: 0.25
+Nodes (8): notify-failure, if, needs, secrets, uses, with, slack-webhook-url, failed-job
+
+### Community 1349 - "notify-failure"
+Cohesion: 0.25
+Nodes (8): notify-failure, if, needs, secrets, uses, with, slack-webhook-url, failed-job
+
+### Community 1350 - "notify-failure"
+Cohesion: 0.25
+Nodes (8): notify-failure, if, needs, secrets, uses, with, slack-webhook-url, failed-job
+
+### Community 1351 - "on"
+Cohesion: 0.25
+Nodes (8): on, pull_request, push, schedule, workflow_dispatch, paths, branches, cron
+
+### Community 1352 - "notify-failure"
+Cohesion: 0.25
+Nodes (8): notify-failure, if, needs, secrets, uses, with, slack-webhook-url, failed-job
+
+### Community 1353 - "architest/realtime_metrics_test.go"
+Cohesion: 0.43
+Nodes (7): readRealtimeMetricsSource(), realtimeInstrumentNames(), realtimeLabelKeys(), resolveLabelKey(), TestRealtimeMeterIsDeclaredInOnePlace(), TestRealtimeMetricLabelsCarryNoIdentifier(), TestRealtimeMetricNamesAreFeatureNeutral()
+
+### Community 1354 - "Outbox Relay Engine Guide (`internal/controller/outbox`)"
+Cohesion: 0.25
+Nodes (8): Files, Loop semantics (`Run`), Observability, Outbox Relay Engine Guide (`internal/controller/outbox`), Public API, Related, Role in Onion Architecture, Wiring & lifecycle
+
+### Community 1355 - "DiscontinuedParam.yaml"
+Cohesion: 0.25
+Nodes (7): description, in, name, required, schema, example, type
+
+### Community 1356 - "ActiveParam.yaml"
+Cohesion: 0.25
+Nodes (7): description, in, name, required, schema, example, type
+
+### Community 1357 - "publishedAt"
+Cohesion: 0.25
+Nodes (8): publishedAt, description, example, format, nullable, type, x-go-type, x-go-type-skip-optional-pointer
+
+### Community 1358 - "stockWarningThreshold"
+Cohesion: 0.25
+Nodes (8): stockWarningThreshold, description, example, format, nullable, type, x-go-type, x-go-type-skip-optional-pointer
+
+### Community 1359 - "application/json"
+Cohesion: 0.29
+Nodes (8): content, schema, application/json, requestBody, requestBody, content, required, $ref
+
+### Community 1360 - "Drift Detector — Usecase"
+Cohesion: 0.29
+Nodes (6): Constraints, Detection (run only the selected categories), Drift Detector — Usecase, Output (Japanese — this IS the return value), What you read (priority: README > Code > SKILL), Your input (from the orchestrator)
+
+### Community 1361 - "campaign_claims"
+Cohesion: 0.43
+Nodes (5): campaigns, campaign_claims, campaign_claims_campaign_id_user_id_idx, campaign_claims_coupon_id_idx, campaign_claims_user_id_idx
+
+### Community 1362 - "dynamodb_init"
+Cohesion: 0.29
+Nodes (7): entrypoint, image, profiles, restart, user, volumes, dynamodb_init
+
+### Community 1363 - "setup-postgres/action.yaml"
+Cohesion: 0.29
+Nodes (6): description, value, description, name, outputs, bin_dir
+
+### Community 1364 - "open-pr"
+Cohesion: 0.29
+Nodes (7): open-pr, if, needs, permissions, runs-on, timeout-minutes, pull-requests
+
+### Community 1365 - "steps"
+Cohesion: 0.29
+Nodes (7): steps, continue-on-error, if, name, run, shell, uses
+
+### Community 1366 - "permissions"
+Cohesion: 0.29
+Nodes (7): permissions, runs-on, timeout-minutes, checkov, actions, pull-requests, security-events
+
+### Community 1367 - "codeql"
+Cohesion: 0.29
+Nodes (7): runs-on, strategy, timeout-minutes, codeql, language, fail-fast, matrix
+
+### Community 1368 - "permissions"
+Cohesion: 0.33
+Nodes (7): permissions, permissions, permissions, attestations, contents, id-token, packages
+
+### Community 1369 - "on"
+Cohesion: 0.29
+Nodes (7): on, pull_request, push, workflow_dispatch, paths, branches, paths
+
+### Community 1370 - "notify-detection"
+Cohesion: 0.29
+Nodes (7): notify-detection, if, needs, uses, with, details, detected
+
+### Community 1371 - "on"
+Cohesion: 0.29
+Nodes (7): on, pull_request, push, schedule, workflow_dispatch, branches, cron
+
+### Community 1372 - "eslint"
+Cohesion: 0.29
+Nodes (7): runs-on, strategy, timeout-minutes, eslint, workspace, fail-fast, matrix
+
+### Community 1373 - "env"
+Cohesion: 0.29
+Nodes (7): ARTIFACT_MODIFIED, BASE_SHA, HAS_DIFF, HEAD_SHA, PG_BIN_DIR, SOURCE_MODIFIED, env
+
+### Community 1374 - "notify-detection"
+Cohesion: 0.29
+Nodes (7): notify-detection, if, needs, uses, with, details, detected
+
+### Community 1375 - "steps"
+Cohesion: 0.29
+Nodes (7): steps, id, if, name, run, shell, uses
+
+### Community 1376 - "with"
+Cohesion: 0.29
+Nodes (7): with, allowed-domains, allowed-ips, collect-process-info, dns-policy, egress-policy, enable-sudo
+
+### Community 1377 - "notify-detection"
+Cohesion: 0.29
+Nodes (7): notify-detection, if, needs, uses, with, details, detected
+
+### Community 1378 - "permissions"
+Cohesion: 0.33
+Nodes (7): permissions, permissions, permissions, actions, contents, pull-requests, security-events
+
+### Community 1379 - "env"
+Cohesion: 0.29
+Nodes (7): env, PGTZ, POSTGRES_DB, POSTGRES_INITDB_ARGS, POSTGRES_PASSWORD, POSTGRES_USER, TZ
+
+### Community 1380 - "notify-detection"
+Cohesion: 0.29
+Nodes (7): notify-detection, if, needs, uses, with, details, detected
+
+### Community 1381 - "notify-detection"
+Cohesion: 0.29
+Nodes (7): notify-detection, if, needs, uses, with, details, detected
+
+### Community 1382 - "env"
+Cohesion: 0.29
+Nodes (7): env, APP_ENV, DB, DB_PASSWORD, DB_USER, PORT, SCAN_SUBJECT
+
+### Community 1383 - "run"
+Cohesion: 0.29
+Nodes (7): run, allow-parallel-runners, allow-serial-runners, concurrency, relative-path-mode, tests, timeout
+
+### Community 1384 - "run"
+Cohesion: 0.29
+Nodes (7): run, allow-parallel-runners, allow-serial-runners, concurrency, relative-path-mode, tests, timeout
+
+### Community 1385 - "Worker Engine Guide (`internal/controller/worker`)"
+Cohesion: 0.29
+Nodes (7): Config clamping (safe defaults, not silent), Files, Invariants (acceptance criteria), Pull-type premise & first-class platforms, Role in Onion Architecture, "Stopping" — three distinct mechanisms, Worker Engine Guide (`internal/controller/worker`)
+
+### Community 1386 - "NewObservedHTTPClientMetrics"
+Cohesion: 0.33
+Nodes (6): counterLabelValues(), NewObservedHTTPClientMetrics(), Test_counterLabelValues(), TestNewObservedHTTPClientMetrics(), TestObservedHTTPClientMetrics_LabelValues(), ObservedHTTPClientMetrics
+
+### Community 1387 - "LastEventIdParam.yaml"
+Cohesion: 0.29
+Nodes (6): description, in, name, required, schema, $ref
+
+### Community 1388 - "StreamAfterParam.yaml"
+Cohesion: 0.29
+Nodes (6): description, in, name, required, schema, $ref
+
+### Community 1389 - "categoryId"
+Cohesion: 0.29
+Nodes (7): description, example, format, maxLength, pattern, type, categoryId
+
+### Community 1390 - "description"
+Cohesion: 0.29
+Nodes (7): description, example, nullable, type, x-go-type, x-go-type-skip-optional-pointer, description
+
+### Community 1391 - "statusId"
+Cohesion: 0.29
+Nodes (7): statusId, description, example, format, maxLength, pattern, type
+
+### Community 1392 - "categoryId"
+Cohesion: 0.29
+Nodes (7): description, example, format, maxLength, pattern, type, categoryId
+
+### Community 1393 - "properties"
+Cohesion: 0.29
+Nodes (7): description, items, maxItems, type, $ref, properties, images
+
+### Community 1394 - "statusId"
+Cohesion: 0.29
+Nodes (7): statusId, description, example, format, maxLength, pattern, type
+
+### Community 1395 - "InquiryMessageResponse.yaml"
+Cohesion: 0.29
+Nodes (6): description, $ref, properties, message, required, type
+
+### Community 1396 - "properties"
+Cohesion: 0.29
+Nodes (7): description, example, type, properties, code, status, $ref
+
+### Community 1397 - "properties"
+Cohesion: 0.29
+Nodes (7): description, example, type, properties, code, status, $ref
+
+### Community 1398 - "properties"
+Cohesion: 0.29
+Nodes (6): description, properties, status, required, $ref, type
+
+### Community 1399 - "properties"
+Cohesion: 0.29
+Nodes (6): description, properties, status, required, $ref, type
+
+### Community 1400 - "properties"
+Cohesion: 0.29
+Nodes (6): description, properties, referenceAmount, $ref, required, type
+
+### Community 1401 - "properties"
+Cohesion: 0.29
+Nodes (6): description, properties, status, required, $ref, type
+
+### Community 1402 - "expandBraces"
+Cohesion: 0.38
+Nodes (7): expandBraces(), literalParentDir(), makeTargetExists(), placeholderToRegExp(), configFileExists(), isExternalSkillPath(), repoPathExists()
+
+### Community 1403 - "Review Verifier"
+Cohesion: 0.33
+Nodes (5): Impl Verifier, How to verify, Output (Japanese), Review Verifier, Your input
+
+### Community 1404 - ".agents"
+Cohesion: 0.33
+Nodes (6): .agents, Editing, Layout, Scope for AI agents, What belongs here, Why not under `.claude/`
+
+### Community 1405 - "er_diagram_generator"
+Cohesion: 0.33
+Nodes (6): image, ports, profiles, user, volumes, er_diagram_generator
+
+### Community 1406 - "app-boot-check"
+Cohesion: 0.33
+Nodes (6): env, runs-on, timeout-minutes, ENV, PORT, app-boot-check
+
+### Community 1407 - "bearer.yaml"
+Cohesion: 0.33
+Nodes (5): concurrency, cancel-in-progress, group, jobs, name
+
+### Community 1408 - "code-ql.yaml"
+Cohesion: 0.33
+Nodes (5): concurrency, cancel-in-progress, group, jobs, name
+
+### Community 1409 - "deploy-app.yaml"
+Cohesion: 0.33
+Nodes (5): jobs, name, on, push, branches
+
+### Community 1410 - "steps"
+Cohesion: 0.47
+Nodes (6): steps, steps, id, name, run, uses
+
+### Community 1411 - "env"
+Cohesion: 0.33
+Nodes (6): env, DB, DB_HOST, DB_PASSWORD, DB_USER, ENV
+
+### Community 1412 - "env"
+Cohesion: 0.33
+Nodes (6): env, PGTZ, POSTGRES_DB, POSTGRES_PASSWORD, POSTGRES_USER, TZ
+
+### Community 1413 - "devskim"
+Cohesion: 0.33
+Nodes (6): outputs, runs-on, timeout-minutes, devskim, count, detail
+
+### Community 1414 - "permissions"
+Cohesion: 0.33
+Nodes (6): permissions, permissions, actions, contents, pull-requests, security-events
+
+### Community 1415 - "eslint.yaml"
+Cohesion: 0.33
+Nodes (5): concurrency, cancel-in-progress, group, jobs, name
+
+### Community 1416 - "strategy"
+Cohesion: 0.33
+Nodes (6): strategy, package, target, include, fail-fast, matrix
+
+### Community 1417 - "env"
+Cohesion: 0.33
+Nodes (6): ARTIFACT_MODIFIED, BASE_SHA, HAS_DIFF, HEAD_SHA, SOURCE_MODIFIED, env
+
+### Community 1418 - "env"
+Cohesion: 0.33
+Nodes (6): COVER_CODE, GATE_CODE, JOB_STATUS, REQUIRE_SHELLCHECK, SCRIPTS_CODE, env
+
+### Community 1419 - "env"
+Cohesion: 0.33
+Nodes (6): AUTO_PR_APP_ID, AUTO_PR_APP_PRIVATE_KEY, CLAUDE_CODE_TOKEN, UV_CONSTRAINT, WAITING, env
+
+### Community 1420 - "steps"
+Cohesion: 0.33
+Nodes (6): steps, id, if, name, run, uses
+
+### Community 1421 - "grype.yaml"
+Cohesion: 0.33
+Nodes (5): concurrency, cancel-in-progress, group, jobs, name
+
+### Community 1422 - "grype"
+Cohesion: 0.33
+Nodes (6): outputs, runs-on, timeout-minutes, grype, count, detail
+
+### Community 1423 - "permissions"
+Cohesion: 0.33
+Nodes (6): permissions, permissions, actions, contents, pull-requests, security-events
+
+### Community 1424 - "on"
+Cohesion: 0.33
+Nodes (6): on, pull_request, schedule, workflow_dispatch, branches, cron
+
+### Community 1425 - "inputs"
+Cohesion: 0.33
+Nodes (6): workflow_call, slack-webhook-url, description, required, inputs, secrets
+
+### Community 1426 - "osv-scanner"
+Cohesion: 0.33
+Nodes (6): osv-scanner, outputs, runs-on, timeout-minutes, detail, gating
+
+### Community 1427 - "include"
+Cohesion: 0.33
+Nodes (6): channel, endpoint_outbox, include, strategy, fail-fast, matrix
+
+### Community 1428 - "scorecard.yaml"
+Cohesion: 0.33
+Nodes (5): concurrency, cancel-in-progress, group, jobs, name
+
+### Community 1429 - "on"
+Cohesion: 0.33
+Nodes (6): on, push, schedule, workflow_dispatch, branches, cron
+
+### Community 1430 - "permissions"
+Cohesion: 0.33
+Nodes (6): permissions, actions, contents, id-token, security-events, permissions
+
+### Community 1431 - "jobs"
+Cohesion: 0.33
+Nodes (5): concurrency, cancel-in-progress, group, jobs, name
+
+### Community 1432 - "trivy-fs"
+Cohesion: 0.33
+Nodes (6): trivy-fs, count, detail, outputs, runs-on, timeout-minutes
+
+### Community 1433 - "vulnerability-check.yaml"
+Cohesion: 0.33
+Nodes (5): concurrency, cancel-in-progress, group, jobs, name
+
+### Community 1434 - "rules"
+Cohesion: 0.33
+Nodes (5): ignore, ignore, rules, dangerous-triggers, dependabot-cooldown
+
+### Community 1435 - "extra"
+Cohesion: 0.33
+Nodes (6): balance-calls, clothe-returns, group-params, extra, module-path, gofumpt
+
+### Community 1436 - "forbid"
+Cohesion: 0.33
+Nodes (6): msg, pattern, pkg, analyze-types, forbid, forbidigo
+
+### Community 1437 - "extra"
+Cohesion: 0.33
+Nodes (6): balance-calls, clothe-returns, group-params, extra, module-path, gofumpt
+
+### Community 1438 - "config"
+Cohesion: 0.33
+Nodes (5): config, MD013, MD033, MD041, ignores
+
+### Community 1439 - "minPurchaseAmount"
+Cohesion: 0.33
+Nodes (6): description, example, format, nullable, type, minPurchaseAmount
+
+### Community 1440 - "usableFrom"
+Cohesion: 0.33
+Nodes (6): usableFrom, description, example, format, nullable, type
+
+### Community 1441 - "properties"
+Cohesion: 0.33
+Nodes (6): properties, version, description, example, format, type
+
+### Community 1442 - "publishedAt"
+Cohesion: 0.33
+Nodes (6): publishedAt, description, example, format, nullable, type
+
+### Community 1443 - "stockWarningThreshold"
+Cohesion: 0.33
+Nodes (6): stockWarningThreshold, description, example, format, nullable, type
+
+### Community 1444 - "minPurchaseAmount"
+Cohesion: 0.33
+Nodes (6): description, example, format, nullable, type, minPurchaseAmount
+
+### Community 1445 - "suspendedAt"
+Cohesion: 0.33
+Nodes (6): suspendedAt, description, example, format, nullable, type
+
+### Community 1446 - "usableFrom"
+Cohesion: 0.33
+Nodes (6): usableFrom, description, example, format, nullable, type
+
+### Community 1447 - "BadRequest400.yaml"
+Cohesion: 0.33
+Nodes (5): schema, content, application/json, description, $ref
+
+### Community 1448 - "ClientClosedRequest499.yaml"
+Cohesion: 0.33
+Nodes (5): schema, content, application/json, description, $ref
+
+### Community 1449 - "Conflict409.yaml"
+Cohesion: 0.33
+Nodes (5): schema, content, application/json, description, $ref
+
+### Community 1450 - "Forbidden403.yaml"
+Cohesion: 0.33
+Nodes (5): schema, content, application/json, description, $ref
+
+### Community 1451 - "Gone410.yaml"
+Cohesion: 0.33
+Nodes (5): schema, content, application/json, description, $ref
+
+### Community 1452 - "InternalServerError500.yaml"
+Cohesion: 0.33
+Nodes (5): schema, content, application/json, description, $ref
+
+### Community 1453 - "MethodNotAllowed405.yaml"
+Cohesion: 0.33
+Nodes (5): schema, content, application/json, description, $ref
+
+### Community 1454 - "NotFound404.yaml"
+Cohesion: 0.33
+Nodes (5): schema, content, application/json, description, $ref
+
+### Community 1455 - "NotImplemented501.yaml"
+Cohesion: 0.33
+Nodes (5): schema, content, application/json, description, $ref
+
+### Community 1456 - "PayloadTooLarge413.yaml"
+Cohesion: 0.33
+Nodes (5): schema, content, application/json, description, $ref
+
+### Community 1457 - "ServiceUnavailable503.yaml"
+Cohesion: 0.33
+Nodes (5): schema, content, application/json, description, $ref
+
+### Community 1458 - "TooManyRequests429.yaml"
+Cohesion: 0.33
+Nodes (5): schema, content, application/json, description, $ref
+
+### Community 1459 - "Unauthorized401.yaml"
+Cohesion: 0.33
+Nodes (5): schema, content, application/json, description, $ref
+
+### Community 1460 - "UnprocessableEntity422.yaml"
+Cohesion: 0.33
+Nodes (5): schema, content, application/json, description, $ref
+
+### Community 1461 - "UnsupportedMediaType415.yaml"
+Cohesion: 0.33
+Nodes (5): schema, content, application/json, description, $ref
+
+### Community 1462 - "discontinuedAt"
+Cohesion: 0.33
+Nodes (6): description, example, format, nullable, type, discontinuedAt
+
+### Community 1463 - "publishedAt"
+Cohesion: 0.33
+Nodes (6): publishedAt, description, example, format, nullable, type
+
+### Community 1464 - "stockWarningThreshold"
+Cohesion: 0.33
+Nodes (6): stockWarningThreshold, description, example, format, nullable, type
+
+### Community 1465 - "appliedCoupon"
+Cohesion: 0.33
+Nodes (6): $ref, allOf, description, nullable, type, appliedCoupon
+
+### Community 1466 - "canceledAt"
+Cohesion: 0.33
+Nodes (6): description, example, format, nullable, type, canceledAt
+
+### Community 1467 - "paidAt"
+Cohesion: 0.33
+Nodes (6): description, example, format, nullable, type, paidAt
+
+### Community 1468 - "appliedCoupon"
+Cohesion: 0.33
+Nodes (6): $ref, allOf, description, nullable, type, appliedCoupon
+
+### Community 1469 - "building"
+Cohesion: 0.33
+Nodes (6): description, example, maxLength, nullable, type, building
+
+### Community 1470 - "email"
+Cohesion: 0.33
+Nodes (6): description, example, format, maxLength, type, email
+
+### Community 1471 - "skills"
+Cohesion: 0.40
+Nodes (4): skills, opportunity_predicate, skill, usage_class
+
+### Community 1472 - "interface"
+Cohesion: 0.40
+Nodes (4): interface, default_prompt, display_name, short_description
+
+### Community 1473 - "interface"
+Cohesion: 0.40
+Nodes (4): interface, default_prompt, display_name, short_description
+
+### Community 1474 - "interface"
+Cohesion: 0.40
+Nodes (4): interface, default_prompt, display_name, short_description
+
+### Community 1475 - "interface"
+Cohesion: 0.40
+Nodes (4): interface, default_prompt, display_name, short_description
+
+### Community 1476 - "interface"
+Cohesion: 0.40
+Nodes (4): interface, default_prompt, display_name, short_description
+
+### Community 1477 - "interface"
+Cohesion: 0.40
+Nodes (4): interface, default_prompt, display_name, short_description
+
+### Community 1478 - "interface"
+Cohesion: 0.40
+Nodes (4): interface, default_prompt, display_name, short_description
+
+### Community 1479 - "interface"
+Cohesion: 0.40
+Nodes (4): interface, default_prompt, display_name, short_description
+
+### Community 1480 - "interface"
+Cohesion: 0.40
+Nodes (4): interface, default_prompt, display_name, short_description
+
+### Community 1481 - "interface"
+Cohesion: 0.40
+Nodes (4): interface, default_prompt, display_name, short_description
+
+### Community 1482 - "interface"
+Cohesion: 0.40
+Nodes (4): interface, default_prompt, display_name, short_description
+
+### Community 1483 - "interface"
+Cohesion: 0.40
+Nodes (4): interface, default_prompt, display_name, short_description
+
+### Community 1484 - "interface"
+Cohesion: 0.40
+Nodes (4): interface, default_prompt, display_name, short_description
+
+### Community 1485 - "interface"
+Cohesion: 0.40
+Nodes (4): interface, default_prompt, display_name, short_description
+
+### Community 1486 - "interface"
+Cohesion: 0.40
+Nodes (4): interface, default_prompt, display_name, short_description
+
+### Community 1487 - "interface"
+Cohesion: 0.40
+Nodes (4): interface, default_prompt, display_name, short_description
+
+### Community 1488 - "interface"
+Cohesion: 0.40
+Nodes (4): interface, default_prompt, display_name, short_description
+
+### Community 1489 - "interface"
+Cohesion: 0.40
+Nodes (4): interface, default_prompt, display_name, short_description
+
+### Community 1490 - "interface"
+Cohesion: 0.40
+Nodes (4): interface, default_prompt, display_name, short_description
+
+### Community 1491 - "carts"
+Cohesion: 0.50
+Nodes (3): carts, carts_expires_at_index, cart_items
+
+### Community 1492 - "elasticmq"
+Cohesion: 0.40
+Nodes (5): image, ports, profiles, volumes, elasticmq
+
+### Community 1493 - "codeql-config.yml"
+Cohesion: 0.40
+Nodes (4): name, paths-ignore, queries, uses
+
+### Community 1494 - "steps"
+Cohesion: 0.40
+Nodes (5): steps, if, name, run, uses
+
+### Community 1495 - "permissions"
+Cohesion: 0.40
+Nodes (5): permissions, permissions, actions, contents, security-events
+
+### Community 1496 - "permissions"
+Cohesion: 0.40
+Nodes (5): permissions, permissions, actions, contents, security-events
+
+### Community 1497 - "env"
+Cohesion: 0.40
+Nodes (5): DB, DB_PASSWORD, DB_USER, ENV, env
+
+### Community 1498 - "details"
+Cohesion: 0.40
+Nodes (5): default, description, required, type, details
+
+### Community 1499 - "detected"
+Cohesion: 0.40
+Nodes (5): default, description, required, type, detected
+
+### Community 1500 - "failed-job"
+Cohesion: 0.40
+Nodes (5): default, description, required, type, failed-job
+
+### Community 1501 - "database"
+Cohesion: 0.40
+Nodes (5): image, options, ports, services, database
+
+### Community 1502 - "env"
+Cohesion: 0.40
+Nodes (5): DB, DB_PASSWORD, DB_USER, ENV, env
+
+### Community 1503 - "on"
+Cohesion: 0.40
+Nodes (5): on, pull_request, schedule, workflow_dispatch, cron
+
+### Community 1504 - "configure_only_the_controller_layer"
+Cohesion: 0.40
+Nodes (5): allow, deny, files, list-mode, configure_only_the_controller_layer
+
+### Community 1505 - "configure_only_the_infrastructure_layer"
+Cohesion: 0.40
+Nodes (5): allow, deny, files, list-mode, configure_only_the_infrastructure_layer
+
+### Community 1506 - "configure_only_the_usecase_layer"
+Cohesion: 0.40
+Nodes (5): allow, deny, files, list-mode, configure_only_the_usecase_layer
+
+### Community 1507 - "independent_pkg"
+Cohesion: 0.40
+Nodes (5): allow, deny, files, list-mode, independent_pkg
+
+### Community 1508 - "maintain_realtime_feature_neutrality"
+Cohesion: 0.40
+Nodes (5): allow, deny, files, list-mode, maintain_realtime_feature_neutrality
+
+### Community 1509 - "independent_cli"
+Cohesion: 0.40
+Nodes (5): allow, deny, files, list-mode, independent_cli
+
+### Community 1510 - "independent_pkg"
+Cohesion: 0.40
+Nodes (5): allow, deny, files, list-mode, independent_pkg
+
+### Community 1511 - "maintain_realtime_feature_neutrality"
+Cohesion: 0.40
+Nodes (5): allow, deny, files, list-mode, maintain_realtime_feature_neutrality
+
+### Community 1512 - "maintain_realtime_feature_neutrality"
+Cohesion: 0.40
+Nodes (5): allow, deny, files, list-mode, maintain_realtime_feature_neutrality
+
+### Community 1513 - "cookie"
+Cohesion: 0.40
+Nodes (4): cookie, Role, `SECURE_COOKIE_SAME_SITE` clamping (safe default, not silent), The `ResponseWriter` wrapper must not own its own header map
+
+### Community 1514 - "Withdrawn"
+Cohesion: 0.40
+Nodes (4): payloads, Withdrawn, kind, of
+
+### Community 1515 - "CampaignsPostRequest.yaml"
+Cohesion: 0.40
+Nodes (4): additionalProperties, description, required, type
+
+### Community 1516 - "couponExpiresAt"
+Cohesion: 0.40
+Nodes (5): description, example, format, type, couponExpiresAt
+
+### Community 1517 - "properties"
+Cohesion: 0.40
+Nodes (5): $ref, properties, discount, scope, $ref
+
+### Community 1518 - "endsAt"
+Cohesion: 0.40
+Nodes (5): description, example, format, type, endsAt
+
+### Community 1519 - "perUserLimit"
+Cohesion: 0.40
+Nodes (5): description, example, format, type, perUserLimit
+
+### Community 1520 - "startsAt"
+Cohesion: 0.40
+Nodes (5): startsAt, description, example, format, type
+
+### Community 1521 - "totalLimit"
+Cohesion: 0.40
+Nodes (5): totalLimit, description, example, format, type
+
+### Community 1522 - "ProductPatchRequest.yaml"
+Cohesion: 0.40
+Nodes (4): additionalProperties, description, required, type
+
+### Community 1523 - "path"
+Cohesion: 0.40
+Nodes (5): x-go-type-import, x-go-type-import, x-go-type-import, x-go-type-import, path
+
+### Community 1524 - "name"
+Cohesion: 0.40
+Nodes (5): description, example, maxLength, type, name
+
+### Community 1525 - "price"
+Cohesion: 0.40
+Nodes (5): description, example, pattern, type, price
+
+### Community 1526 - "quantity"
+Cohesion: 0.40
+Nodes (5): quantity, description, example, format, type
+
+### Community 1527 - "ProductsPostRequest.yaml"
+Cohesion: 0.40
+Nodes (4): additionalProperties, description, required, type
+
+### Community 1528 - "description"
+Cohesion: 0.40
+Nodes (5): description, example, nullable, type, description
+
+### Community 1529 - "name"
+Cohesion: 0.40
+Nodes (5): description, example, maxLength, type, name
+
+### Community 1530 - "price"
+Cohesion: 0.40
+Nodes (5): description, example, pattern, type, price
+
+### Community 1531 - "quantity"
+Cohesion: 0.40
+Nodes (5): quantity, description, example, format, type
+
+### Community 1532 - "allOf"
+Cohesion: 0.40
+Nodes (4): allOf, $ref, required, description
+
+### Community 1533 - "allOf"
+Cohesion: 0.40
+Nodes (4): allOf, $ref, required, description
+
+### Community 1534 - "PrefecturesResponse.yaml"
+Cohesion: 0.40
+Nodes (4): description, items, $ref, type
+
+### Community 1535 - "ProductsCategoriesResponse.yaml"
+Cohesion: 0.40
+Nodes (4): description, items, $ref, type
+
+### Community 1536 - "ProductsStatusesResponse.yaml"
+Cohesion: 0.40
+Nodes (4): description, items, $ref, type
+
+### Community 1537 - "PurchasesStatusesResponse.yaml"
+Cohesion: 0.40
+Nodes (4): description, items, $ref, type
+
+### Community 1538 - "couponExpiresAt"
+Cohesion: 0.40
+Nodes (5): description, example, format, type, couponExpiresAt
+
+### Community 1539 - "properties"
+Cohesion: 0.40
+Nodes (5): $ref, properties, discount, scope, $ref
+
+### Community 1540 - "endsAt"
+Cohesion: 0.40
+Nodes (5): description, example, format, type, endsAt
+
+### Community 1541 - "id"
+Cohesion: 0.40
+Nodes (5): description, example, format, type, id
+
+### Community 1542 - "issuedCount"
+Cohesion: 0.40
+Nodes (5): description, example, format, type, issuedCount
+
+### Community 1543 - "perUserLimit"
+Cohesion: 0.40
+Nodes (5): description, example, format, type, perUserLimit
+
+### Community 1544 - "startsAt"
+Cohesion: 0.40
+Nodes (5): startsAt, description, example, format, type
+
+### Community 1545 - "totalLimit"
+Cohesion: 0.40
+Nodes (5): totalLimit, description, example, format, type
+
+### Community 1546 - "CartItemIssue.yaml"
+Cohesion: 0.40
+Nodes (4): description, enum, example, type
+
+### Community 1547 - "properties"
+Cohesion: 0.40
+Nodes (5): $ref, properties, category, status, $ref
+
+### Community 1548 - "description"
+Cohesion: 0.40
+Nodes (5): description, example, nullable, type, description
+
+### Community 1549 - "id"
+Cohesion: 0.40
+Nodes (5): description, example, format, type, id
+
+### Community 1550 - "images"
+Cohesion: 0.40
+Nodes (5): description, items, type, $ref, images
+
+### Community 1551 - "name"
+Cohesion: 0.40
+Nodes (5): description, example, maxLength, type, name
+
+### Community 1552 - "price"
+Cohesion: 0.40
+Nodes (5): description, example, pattern, type, price
+
+### Community 1553 - "quantity"
+Cohesion: 0.40
+Nodes (5): quantity, description, example, format, type
+
+### Community 1554 - "version"
+Cohesion: 0.40
+Nodes (5): version, description, example, format, type
+
+### Community 1555 - "canceledAt"
+Cohesion: 0.40
+Nodes (5): description, example, format, type, canceledAt
+
+### Community 1556 - "details"
+Cohesion: 0.40
+Nodes (5): description, items, type, $ref, details
+
+### Community 1557 - "orderedAt"
+Cohesion: 0.40
+Nodes (5): description, example, format, type, orderedAt
+
+### Community 1558 - "shippingFee"
+Cohesion: 0.40
+Nodes (5): shippingFee, description, example, format, type
+
+### Community 1559 - "subtotalAmount"
+Cohesion: 0.40
+Nodes (5): subtotalAmount, description, example, format, type
+
+### Community 1560 - "taxAmount"
+Cohesion: 0.40
+Nodes (5): taxAmount, description, example, format, type
+
+### Community 1561 - "totalAmount"
+Cohesion: 0.40
+Nodes (5): totalAmount, description, example, format, type
+
+### Community 1562 - "userId"
+Cohesion: 0.40
+Nodes (5): userId, description, example, format, type
+
+### Community 1563 - "deliveredAt"
+Cohesion: 0.40
+Nodes (5): description, example, format, type, deliveredAt
+
+### Community 1564 - "details"
+Cohesion: 0.40
+Nodes (5): description, items, type, $ref, details
+
+### Community 1565 - "orderedAt"
+Cohesion: 0.40
+Nodes (5): description, example, format, type, orderedAt
+
+### Community 1566 - "shippingFee"
+Cohesion: 0.40
+Nodes (5): shippingFee, description, example, format, type
+
+### Community 1567 - "subtotalAmount"
+Cohesion: 0.40
+Nodes (5): subtotalAmount, description, example, format, type
+
+### Community 1568 - "taxAmount"
+Cohesion: 0.40
+Nodes (5): taxAmount, description, example, format, type
+
+### Community 1569 - "totalAmount"
+Cohesion: 0.40
+Nodes (5): totalAmount, description, example, format, type
+
+### Community 1570 - "userId"
+Cohesion: 0.40
+Nodes (5): userId, description, example, format, type
+
+### Community 1571 - "details"
+Cohesion: 0.40
+Nodes (5): description, items, type, $ref, details
+
+### Community 1572 - "discountAmount"
+Cohesion: 0.40
+Nodes (5): description, example, format, type, discountAmount
+
+### Community 1573 - "orderedAt"
+Cohesion: 0.40
+Nodes (5): description, example, format, type, orderedAt
+
+### Community 1574 - "shippingFee"
+Cohesion: 0.40
+Nodes (5): shippingFee, description, example, format, type
+
+### Community 1575 - "subtotalAmount"
+Cohesion: 0.40
+Nodes (5): subtotalAmount, description, example, format, type
+
+### Community 1576 - "taxAmount"
+Cohesion: 0.40
+Nodes (5): taxAmount, description, example, format, type
+
+### Community 1577 - "totalAmount"
+Cohesion: 0.40
+Nodes (5): totalAmount, description, example, format, type
+
+### Community 1578 - "userId"
+Cohesion: 0.40
+Nodes (5): userId, description, example, format, type
+
+### Community 1579 - "details"
+Cohesion: 0.40
+Nodes (5): description, items, type, $ref, details
+
+### Community 1580 - "orderedAt"
+Cohesion: 0.40
+Nodes (5): description, example, format, type, orderedAt
+
+### Community 1581 - "paidAt"
+Cohesion: 0.40
+Nodes (5): description, example, format, type, paidAt
+
+### Community 1582 - "shippingFee"
+Cohesion: 0.40
+Nodes (5): shippingFee, description, example, format, type
+
+### Community 1583 - "subtotalAmount"
+Cohesion: 0.40
+Nodes (5): subtotalAmount, description, example, format, type
+
+### Community 1584 - "taxAmount"
+Cohesion: 0.40
+Nodes (5): taxAmount, description, example, format, type
+
+### Community 1585 - "totalAmount"
+Cohesion: 0.40
+Nodes (5): totalAmount, description, example, format, type
+
+### Community 1586 - "userId"
+Cohesion: 0.40
+Nodes (5): userId, description, example, format, type
+
+### Community 1587 - "details"
+Cohesion: 0.40
+Nodes (5): description, items, type, $ref, details
+
+### Community 1588 - "discountAmount"
+Cohesion: 0.40
+Nodes (5): description, example, format, type, discountAmount
+
+### Community 1589 - "orderedAt"
+Cohesion: 0.40
+Nodes (5): description, example, format, type, orderedAt
+
+### Community 1590 - "shippingFee"
+Cohesion: 0.40
+Nodes (5): shippingFee, description, example, format, type
+
+### Community 1591 - "statusId"
+Cohesion: 0.40
+Nodes (5): statusId, description, example, format, type
+
+### Community 1592 - "subtotalAmount"
+Cohesion: 0.40
+Nodes (5): subtotalAmount, description, example, format, type
+
+### Community 1593 - "taxAmount"
+Cohesion: 0.40
+Nodes (5): taxAmount, description, example, format, type
+
+### Community 1594 - "totalAmount"
+Cohesion: 0.40
+Nodes (5): totalAmount, description, example, format, type
+
+### Community 1595 - "userId"
+Cohesion: 0.40
+Nodes (5): userId, description, example, format, type
+
+### Community 1596 - "details"
+Cohesion: 0.40
+Nodes (5): description, items, type, $ref, details
+
+### Community 1597 - "orderedAt"
+Cohesion: 0.40
+Nodes (5): description, example, format, type, orderedAt
+
+### Community 1598 - "shippedAt"
+Cohesion: 0.40
+Nodes (5): shippedAt, description, example, format, type
+
+### Community 1599 - "shippingFee"
+Cohesion: 0.40
+Nodes (5): shippingFee, description, example, format, type
+
+### Community 1600 - "subtotalAmount"
+Cohesion: 0.40
+Nodes (5): subtotalAmount, description, example, format, type
+
+### Community 1601 - "taxAmount"
+Cohesion: 0.40
+Nodes (5): taxAmount, description, example, format, type
+
+### Community 1602 - "totalAmount"
+Cohesion: 0.40
+Nodes (5): totalAmount, description, example, format, type
+
+### Community 1603 - "userId"
+Cohesion: 0.40
+Nodes (5): userId, description, example, format, type
+
+### Community 1604 - "city"
+Cohesion: 0.40
+Nodes (5): description, example, maxLength, type, city
+
+### Community 1605 - "firstName"
+Cohesion: 0.40
+Nodes (5): description, example, maxLength, type, firstName
+
+### Community 1606 - "lastName"
+Cohesion: 0.40
+Nodes (5): description, example, maxLength, type, lastName
+
+### Community 1607 - "phone"
+Cohesion: 0.40
+Nodes (5): description, example, pattern, type, phone
+
+### Community 1608 - "postalCode"
+Cohesion: 0.40
+Nodes (5): description, example, pattern, type, postalCode
+
+### Community 1609 - "prefecture"
+Cohesion: 0.40
+Nodes (5): description, example, maxLength, type, prefecture
+
+### Community 1610 - "street"
+Cohesion: 0.40
+Nodes (5): street, description, example, maxLength, type
+
+### Community 1611 - "properties"
+Cohesion: 0.40
+Nodes (4): description, properties, required, type
+
+### Community 1612 - "building"
+Cohesion: 0.40
+Nodes (5): description, example, maxLength, type, building
+
+### Community 1613 - "city"
+Cohesion: 0.40
+Nodes (5): description, example, maxLength, type, city
+
+### Community 1614 - "deletedAt"
+Cohesion: 0.40
+Nodes (5): description, format, nullable, type, deletedAt
+
+### Community 1615 - "email"
+Cohesion: 0.40
+Nodes (5): description, example, format, type, email
+
+### Community 1616 - "firstName"
+Cohesion: 0.40
+Nodes (5): description, example, maxLength, type, firstName
+
+### Community 1617 - "id"
+Cohesion: 0.40
+Nodes (5): description, example, format, type, id
+
+### Community 1618 - "lastName"
+Cohesion: 0.40
+Nodes (5): description, example, maxLength, type, lastName
+
+### Community 1619 - "phone"
+Cohesion: 0.40
+Nodes (5): description, example, pattern, type, phone
+
+### Community 1620 - "postalCode"
+Cohesion: 0.40
+Nodes (5): description, example, pattern, type, postalCode
+
+### Community 1621 - "prefecture"
+Cohesion: 0.40
+Nodes (5): description, example, maxLength, type, prefecture
+
+### Community 1622 - "street"
+Cohesion: 0.40
+Nodes (5): street, description, example, maxLength, type
+
+### Community 1623 - "put"
+Cohesion: 0.40
+Nodes (5): put, description, operationId, summary, tags
+
+### Community 1624 - "machine_authors"
+Cohesion: 0.50
+Nodes (3): machine_authors, login, why
+
+### Community 1625 - "runtime-check.sh"
+Cohesion: 0.83
+Nodes (3): local_http(), runtime-check.sh script, usage()
+
+### Community 1626 - "interface"
+Cohesion: 0.50
+Nodes (3): interface, display_name, short_description
+
+### Community 1627 - "interface"
+Cohesion: 0.50
+Nodes (3): interface, display_name, short_description
+
+### Community 1628 - "interface"
+Cohesion: 0.50
+Nodes (3): interface, display_name, short_description
+
+### Community 1629 - "interface"
+Cohesion: 0.50
+Nodes (3): interface, display_name, short_description
+
+### Community 1630 - "interface"
+Cohesion: 0.50
+Nodes (3): interface, display_name, short_description
+
+### Community 1631 - "interface"
+Cohesion: 0.50
+Nodes (3): interface, display_name, short_description
+
+### Community 1632 - "interface"
+Cohesion: 0.50
+Nodes (3): interface, display_name, short_description
+
+### Community 1633 - "interface"
+Cohesion: 0.50
+Nodes (3): interface, display_name, short_description
+
+### Community 1634 - "interface"
+Cohesion: 0.50
+Nodes (3): interface, display_name, short_description
+
+### Community 1635 - "interface"
+Cohesion: 0.50
+Nodes (3): interface, display_name, short_description
+
+### Community 1636 - "interface"
+Cohesion: 0.50
+Nodes (3): interface, display_name, short_description
+
+### Community 1637 - "interface"
+Cohesion: 0.50
+Nodes (3): interface, display_name, short_description
+
+### Community 1638 - "interface"
+Cohesion: 0.50
+Nodes (3): interface, display_name, short_description
+
+### Community 1639 - "interface"
+Cohesion: 0.50
+Nodes (3): interface, display_name, short_description
+
+### Community 1640 - "interface"
+Cohesion: 0.50
+Nodes (3): interface, display_name, short_description
+
+### Community 1641 - "interface"
+Cohesion: 0.50
+Nodes (3): interface, display_name, short_description
+
+### Community 1642 - "interface"
+Cohesion: 0.50
+Nodes (3): interface, display_name, short_description
+
+### Community 1643 - "interface"
+Cohesion: 0.50
+Nodes (3): interface, display_name, short_description
+
+### Community 1644 - "interface"
+Cohesion: 0.50
+Nodes (3): interface, display_name, short_description
+
+### Community 1645 - "interface"
+Cohesion: 0.50
+Nodes (3): interface, display_name, short_description
+
+### Community 1646 - "interface"
+Cohesion: 0.50
+Nodes (3): interface, display_name, short_description
+
+### Community 1647 - "interface"
+Cohesion: 0.50
+Nodes (3): interface, display_name, short_description
+
+### Community 1648 - "interface"
+Cohesion: 0.50
+Nodes (3): interface, display_name, short_description
+
+### Community 1649 - "interface"
+Cohesion: 0.50
+Nodes (3): interface, display_name, short_description
+
+### Community 1650 - "interface"
+Cohesion: 0.50
+Nodes (3): interface, display_name, short_description
+
+### Community 1651 - "interface"
+Cohesion: 0.50
+Nodes (3): interface, display_name, short_description
+
+### Community 1652 - "interface"
+Cohesion: 0.50
+Nodes (3): interface, display_name, short_description
+
+### Community 1653 - "interface"
+Cohesion: 0.50
+Nodes (3): interface, display_name, short_description
+
+### Community 1654 - "interface"
+Cohesion: 0.50
+Nodes (3): interface, display_name, short_description
+
+### Community 1656 - "environment"
+Cohesion: 0.50
+Nodes (4): JSON_CONFIG_PATH, LOG_LEVEL, SERVER_PORT, environment
+
+### Community 1657 - "container_id"
+Cohesion: 0.50
+Nodes (4): default, description, required, container_id
+
+### Community 1658 - "host"
+Cohesion: 0.50
+Nodes (4): default, description, required, host
+
+### Community 1659 - "init_sql"
+Cohesion: 0.50
+Nodes (4): default, description, required, init_sql
+
+### Community 1660 - "install_psql"
+Cohesion: 0.50
+Nodes (4): install_psql, default, description, required
+
+### Community 1661 - "max_attempts"
+Cohesion: 0.50
+Nodes (4): max_attempts, default, description, required
+
+### Community 1662 - "port"
+Cohesion: 0.50
+Nodes (4): port, default, description, required
+
+### Community 1663 - "user"
+Cohesion: 0.50
+Nodes (4): user, default, description, required
+
+### Community 1664 - "on"
+Cohesion: 0.50
+Nodes (4): on, pull_request, workflow_dispatch, paths
+
+### Community 1665 - "from"
+Cohesion: 0.50
+Nodes (4): description, required, type, from
+
+### Community 1666 - "steps"
+Cohesion: 0.50
+Nodes (4): steps, if, name, uses
+
+### Community 1667 - "on"
+Cohesion: 0.50
+Nodes (4): on, schedule, workflow_dispatch, cron
+
+### Community 1668 - "on"
+Cohesion: 0.50
+Nodes (4): on, pull_request, workflow_dispatch, paths
+
+### Community 1669 - "steps"
+Cohesion: 0.50
+Nodes (4): steps, name, run, uses
+
+### Community 1670 - "on"
+Cohesion: 0.50
+Nodes (4): on, pull_request, workflow_dispatch, paths
+
+### Community 1671 - "steps"
+Cohesion: 0.50
+Nodes (4): steps, name, run, uses
+
+### Community 1672 - "discourage_reflect"
+Cohesion: 0.50
+Nodes (4): deny, files, list-mode, discourage_reflect
+
+### Community 1673 - "discourage_reflect"
+Cohesion: 0.50
+Nodes (4): deny, files, list-mode, discourage_reflect
+
+### Community 1674 - "funcorder"
+Cohesion: 0.50
+Nodes (4): alphabetical, constructor, struct-method, funcorder
+
+### Community 1675 - "maintain_a_sound_controller"
+Cohesion: 0.50
+Nodes (4): deny, files, list-mode, maintain_a_sound_controller
+
+### Community 1676 - "maintain_a_sound_domain"
+Cohesion: 0.50
+Nodes (4): deny, files, list-mode, maintain_a_sound_domain
+
+### Community 1677 - "maintain_a_sound_infrastructure"
+Cohesion: 0.50
+Nodes (4): deny, files, list-mode, maintain_a_sound_infrastructure
+
+### Community 1678 - "maintain_a_sound_outbound_http_client"
+Cohesion: 0.50
+Nodes (4): deny, files, list-mode, maintain_a_sound_outbound_http_client
+
+### Community 1679 - "maintain_a_sound_usecase"
+Cohesion: 0.50
+Nodes (4): deny, files, list-mode, maintain_a_sound_usecase
+
+### Community 1680 - "only_the_original_error_is_permitted"
+Cohesion: 0.50
+Nodes (4): deny, files, list-mode, only_the_original_error_is_permitted
+
+### Community 1681 - "only_the_original_uuid_is_permitted"
+Cohesion: 0.50
+Nodes (4): deny, files, list-mode, only_the_original_uuid_is_permitted
+
+### Community 1682 - "independent_apperror"
+Cohesion: 0.50
+Nodes (4): deny, files, list-mode, independent_apperror
+
+### Community 1683 - "independent_logging"
+Cohesion: 0.50
+Nodes (4): deny, files, list-mode, independent_logging
+
+### Community 1684 - "maintain_a_sound_domain"
+Cohesion: 0.50
+Nodes (4): deny, files, list-mode, maintain_a_sound_domain
+
+### Community 1685 - "maintain_a_sound_domain_service"
+Cohesion: 0.50
+Nodes (4): deny, files, list-mode, maintain_a_sound_domain_service
+
+### Community 1686 - "maintain_a_sound_usecase"
+Cohesion: 0.50
+Nodes (4): deny, files, list-mode, maintain_a_sound_usecase
+
+### Community 1687 - "funcorder"
+Cohesion: 0.50
+Nodes (4): alphabetical, constructor, struct-method, funcorder
+
+### Community 1688 - "maintain_a_sound_controller"
+Cohesion: 0.50
+Nodes (4): deny, files, list-mode, maintain_a_sound_controller
+
+### Community 1689 - "maintain_a_sound_domain"
+Cohesion: 0.50
+Nodes (4): deny, files, list-mode, maintain_a_sound_domain
+
+### Community 1690 - "only_the_original_error_is_permitted"
+Cohesion: 0.50
+Nodes (4): deny, files, list-mode, only_the_original_error_is_permitted
+
+### Community 1691 - "only_the_original_uuid_is_permitted"
+Cohesion: 0.50
+Nodes (4): deny, files, list-mode, only_the_original_uuid_is_permitted
+
+### Community 1692 - "only_the_original_error_is_permitted"
+Cohesion: 0.50
+Nodes (4): deny, files, list-mode, only_the_original_error_is_permitted
+
+### Community 1693 - "only_the_original_uuid_is_permitted"
+Cohesion: 0.50
+Nodes (4): deny, files, list-mode, only_the_original_uuid_is_permitted
+
+### Community 1694 - "reject_dangerous_os"
+Cohesion: 0.50
+Nodes (4): deny, files, list-mode, reject_dangerous_os
+
+### Community 1695 - "reject_go_toolchain_packages"
+Cohesion: 0.50
+Nodes (4): deny, files, list-mode, reject_go_toolchain_packages
+
+### Community 1696 - "restrict_di_hook_to_di"
+Cohesion: 0.50
+Nodes (4): deny, files, list-mode, restrict_di_hook_to_di
+
+### Community 1697 - "restrict_lifecycle_to_di"
+Cohesion: 0.50
+Nodes (4): deny, files, list-mode, restrict_lifecycle_to_di
+
+### Community 1698 - "restrict_the_use_of_cli"
+Cohesion: 0.50
+Nodes (4): deny, files, list-mode, restrict_the_use_of_cli
+
+### Community 1699 - "restrict_the_use_of_di_container"
+Cohesion: 0.50
+Nodes (4): deny, files, list-mode, restrict_the_use_of_di_container
+
+### Community 1700 - "restrict_the_use_of_observability"
+Cohesion: 0.50
+Nodes (4): deny, files, list-mode, restrict_the_use_of_observability
+
+### Community 1701 - "restrict_the_use_of_zap_logger"
+Cohesion: 0.50
+Nodes (4): deny, files, list-mode, restrict_the_use_of_zap_logger
+
+### Community 1702 - "ignore"
+Cohesion: 0.50
+Nodes (3): ignore, package, name
+
+### Community 1703 - "closed-loop-mark"
+Cohesion: 0.50
+Nodes (4): run, closed-loop-mark, post-commit, commands
+
+### Community 1704 - "code"
+Cohesion: 0.50
+Nodes (4): description, example, type, code
+
+### Community 1705 - "UserPatchRequest.yaml"
+Cohesion: 0.50
+Nodes (3): allOf, $ref, description
+
+### Community 1706 - "CampaignResponse.yaml"
+Cohesion: 0.50
+Nodes (3): description, required, type
+
+### Community 1707 - "code"
+Cohesion: 0.50
+Nodes (4): description, example, type, code
+
+### Community 1708 - "ProductResponse.yaml"
+Cohesion: 0.50
+Nodes (3): description, required, type
+
+### Community 1709 - "PurchaseCancelResponse.yaml"
+Cohesion: 0.50
+Nodes (3): description, required, type
+
+### Community 1710 - "PurchaseDeliverResponse.yaml"
+Cohesion: 0.50
+Nodes (3): description, required, type
+
+### Community 1711 - "code"
+Cohesion: 0.50
+Nodes (4): description, example, type, code
+
+### Community 1712 - "code"
+Cohesion: 0.50
+Nodes (4): description, example, type, code
+
+### Community 1713 - "code"
+Cohesion: 0.50
+Nodes (4): description, example, type, code
+
+### Community 1714 - "code"
+Cohesion: 0.50
+Nodes (4): description, example, type, code
+
+### Community 1715 - "properties"
+Cohesion: 0.50
+Nodes (3): additionalProperties, description, properties
+
+### Community 1717 - "blockIndentWidth"
+Cohesion: 0.50
+Nodes (4): blockIndentWidth(), firstIndentWidth(), Test_blockIndentWidth(), Test_firstIndentWidth()
+
+### Community 1724 - "concurrency"
+Cohesion: 0.67
+Nodes (3): concurrency, cancel-in-progress, group
+
+### Community 1725 - "concurrency"
+Cohesion: 0.67
+Nodes (3): concurrency, cancel-in-progress, group
+
+### Community 1726 - "concurrency"
+Cohesion: 0.67
+Nodes (3): concurrency, cancel-in-progress, group
+
+### Community 1727 - "concurrency"
+Cohesion: 0.67
+Nodes (3): concurrency, cancel-in-progress, group
+
+### Community 1728 - "concurrency"
+Cohesion: 0.67
+Nodes (3): concurrency, cancel-in-progress, group
+
+### Community 1730 - "misspell"
+Cohesion: 0.67
+Nodes (3): ignore-rules, locale, misspell
+
+### Community 1731 - "nolintlint"
+Cohesion: 0.67
+Nodes (3): require-explanation, require-specific, nolintlint
+
+### Community 1732 - "actions-lint"
+Cohesion: 0.67
+Nodes (3): glob, run, actions-lint
+
+### Community 1733 - "actions-zizmor"
+Cohesion: 0.67
+Nodes (3): glob, run, actions-zizmor
+
+### Community 1734 - "docker-lint"
+Cohesion: 0.67
+Nodes (3): docker-lint, glob, run
+
+### Community 1735 - "md-lint"
+Cohesion: 0.67
+Nodes (3): md-lint, glob, run
+
+### Community 1736 - "migration-check-gap"
+Cohesion: 0.67
+Nodes (3): migration-check-gap, glob, run
+
+### Community 1737 - "migration-check-version"
+Cohesion: 0.67
+Nodes (3): migration-check-version, glob, run
+
+### Community 1738 - "oapi-lint"
+Cohesion: 0.67
+Nodes (3): oapi-lint, glob, run
+
+### Community 1739 - "pin-actions"
+Cohesion: 0.67
+Nodes (3): pin-actions, glob, run
+
+### Community 1740 - "sql-lint"
+Cohesion: 0.67
+Nodes (3): sql-lint, glob, run
+
 ## Knowledge Gaps
-- **6040 isolated node(s):** `bootstrap-external-skills.sh script`, `bootstrap-plugins.sh script`, `PINNED_GRAPHIFY`, `GraphNode`, `CliOptions` (+6035 more)
-  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 7737 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
-- **124 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
+- **517 isolated node(s):** `go-boilerplate`, `store`, `repository`, `ADR-0010`, `ADR-0010` (+512 more)
+  These have ≤1 connection - possible missing edges or undocumented components. (Counts symbols only; 12919 node(s) total have ≤1 connection when file, concept and rationale nodes are included.)
+- **312 thin communities (<3 nodes) omitted from report** — run `graphify query` to explore isolated nodes.
 
 ## Suggested Questions
 _Questions this graph is uniquely positioned to answer:_
 
-- **Why does `Wrap()` connect `Wrap` to `NewNoopTracerFactory`, `Inquiry`, `time.Location`, `testing.T`, `New`, `actions-shellcheck/main_test.go`, `NewMockUsecaseLayerTracer`, `moduleRoot`, `newTestCartItem`, `pin-actions/main_test.go`, `pin-images/main_test.go`, `NewTestFromSalt`, `StreamTicketStore`, `repo-setup/main.go`, `egress/main_test.go`, `release/main_test.go`, `merge_dml_test.go`, `To`, `time.Duration`, `sync.Mutex`, `graphify-export/main.go`, `.stop`, `time.Time`, `Authn`, `NewTestLogFieldBuilder`, `campaign_domain_test.go`, `jwks_test.go`, `pin-images/main.go`, `NewTestClient`, `New`, `commonDeps`, `sync-versions/main.go`, `net/http.Request`, `load-band/main_test.go`, `Engine`, `FromInt`, `module/realtime_test.go`, `NewRequest`, `extension.go`, `v1_products_low_stock_handler_test.go`, `ProductView`, `go-cooldown/main_test.go`, `New`, `NewMeta`, `OperatingSystemConfig`, `RunFix`, `TracerFactory`, `Decimal`, `context.Context`, `genctxkey/generator.go`, `run`, `NewMockClock`, `InstanceID`, `NewRole`, `Sequence`, `StreamTicket`, `ConsumerQueueConfig`, `.attempt`, `NewAuthenticator`, `newComposeCmd`, `query_metric.go`, `Cart`, `run`, `Downstream`, `Message`, `graphify-check/main_test.go`, `graphify-pending/main_test.go`, `OutboxConfig`, `Client`, `base-branch/main_test.go`, `Pool`, `queuePolicyDocument`, `Test_server_GetStream`, `newEngine`, `Purchase`, `LoadRealtimeBase`, `newFanoutFixture`, `resolve_test.go`, `Deps`, `tool-cooldown/main.go`, `Storage`, `jwksResolver`, `pubSubSmoke`, `Registry`, `Job`, `ApplicationConfig`, `pnpm-cooldown/main_test.go`, `realtime-reset/main.go`, `EchoTestClient`, `Channel`, `purchase_summary_usecase_test.go`, `net/http.Client`, `NewStepClock`, `New`, `run`, `xerrors/errors_test.go`, `LevelError`, `useDockerStub`, `runPruneReleaseNotes`, `.GetStream`, `fetcher`, `Override`, `LayerTracer`, `NewRateDiscount`, `user_purge_job.go`, `UUID`, `Status`, `authenticatorParams`, `stream/connection_test.go`, `Config`, `lookupErrorMetaByAppError`, `purchase_summary_usecase.go`, `NewDatabaseConfig`, `registerOrExisting`, `cover-gate/main_test.go`, `New`, `RealtimeConfig`, `Join`, `run`, `Parse`, `run`, `discoveryResolver`, `EndpointConfig`, `report.go`, `handler`, `Is`, `coupon_domain_test.go`, `go.opentelemetry.io/otel/sdk/metric/metricdata.ResourceMetrics`, `pubsub.go`, `Resolve`, `MustParse`, `sseWriter`, `migrate_test.go`, `ddbSmoke`, `GCUsecase`, `reportOutdated`, `Logger`?**
-  _High betweenness centrality (0.025) - this node is a cross-community bridge._
-- **Why does `HTTPClientTransport` connect `net/http.Request` to `provideOutboundHTTPClient`, `NewRequest`, `observability/test_kit_test.go`?**
-  _High betweenness centrality (0.010) - this node is a cross-community bridge._
-- **Why does `Logger` connect `Logger` to `New`, `Config`, `migrate_test.go`, `NewDatabaseConfig`, `observability/test_kit_test.go`, `Registry`, `Engine`, `merge_dml_test.go`, `RealtimeConfig`, `newEngine`, `time.Duration`, `Clock`, `.stop`, `NewTestLogFieldBuilder`, `newRevocationServer`, `NewObservabilityConfig`, `newJSONStacktraceLogger`, `GCUsecase`, `Engine`, `Job`, `ApplicationConfig`, `module/realtime_test.go`, `extension.go`, `OperatingSystemConfig`, `RunFix`, `TestNewMetricsServer`, `handler`, `Decimal`, `LevelError`, `RelayUsecase`, `context.Context`, `HTTPServerHooksIn`, `fetcher`, `newWorkerUnderTest`, `github.com/spf13/cobra.Command`, `newJob`, `user_purge_job.go`, `authenticatorParams`, `ConsumerQueueConfig`, `query_metric.go`?**
-  _High betweenness centrality (0.007) - this node is a cross-community bridge._
+- **Why does `Wrap()` connect `Wrap` to `NewNoopTracerFactory`, `parseloc_test.go`, `New`, `actions-shellcheck/main_test.go`, `NewMockUsecaseLayerTracer`, `newTestCartItem`, `pin-actions/main.go`, `pin-images/main_test.go`, `NewPurchaseDetail`, `repo-setup/main.go`, `egress/main_test.go`, `release/main.go`, `RunMerge`, `To`, `time.Duration`, `graphify-export/main.go`, `pin-actions/main_test.go`, `time.Time`, `Authn`, `NewOperatingSystemConfig`, `campaign_domain_test.go`, `jwks_test.go`, `pin-images/main.go`, `NewTestFromSalt`, `go.uber.org/fx.Option`, `sync-versions/main_test.go`, `load-band/main.go`, `WorkerConfig`, `NewRequest`, `field_builder_test.go`, `extractSteps`, `release/main_test.go`, `Cursor`, `go-cooldown/main_test.go`, `context.Context`, `Decimal`, `New`, `.Start`, `Sequence`, `.doWithRetry`, `Is`, `Downstream`, `go_pkg_strings`, `graphify-pending/main.go`, `core/auth_test.go`, `base-branch/main_test.go`, `Pool`, `.Build`, `.Infra`, `resolve_test.go`, `go_pkg_context`, `tool-cooldown/main.go`, `Registry`, `pnpm-cooldown/main.go`, `admin_test.go`, `EchoTestClient`, `outdated.go`, `realtime-smoke/main.go`, `registerCommands`, `RequireAuthn`, `UUID`, `go.opentelemetry.io/otel/metric.Meter`, `config_testing_setter_test.go`, `query_tracer_test.go`, `ContextWithAllowPrivateNetwork`, `Join`, `lint.go`, `compose_slot_env_test.go`, `NewApplicationConfig`, `report_test.go`, `db-slot.go`, `version`, `testing.T`, `Product`, `selection_test.go`, `sseWriter`, `Migrator`, `LayerTracer`, `.Named`?**
+  _High betweenness centrality (0.024) - this node is a cross-community bridge._
 - **Are the 3 inferred relationships involving `Wrap()` (e.g. with `TestAs()` and `TestIs()`) actually correct?**
   _`Wrap()` has 3 INFERRED edges - model-reasoned connections that need verification._
-- **What connects `bootstrap-external-skills.sh script`, `bootstrap-plugins.sh script`, `PINNED_GRAPHIFY` to the rest of the system?**
-  _6040 weakly-connected nodes found - possible documentation gaps or missing edges._
+- **What connects `go-boilerplate`, `store`, `repository` to the rest of the system?**
+  _517 weakly-connected nodes found - possible documentation gaps or missing edges._
 - **Should `NewNoopTracerFactory` be split into smaller, more focused modules?**
-  _Cohesion score 0.03466371027346637 - nodes in this community are weakly interconnected._
-- **Should `Inquiry` be split into smaller, more focused modules?**
-  _Cohesion score 0.03626373626373627 - nodes in this community are weakly interconnected._
+  _Cohesion score 0.011709474326296756 - nodes in this community are weakly interconnected._
+- **Why does `UUID` connect `UUID` to `NewNoopTracerFactory`, `Is`, `NewMockUsecaseLayerTracer`, `newTestCartItem`, `NewPurchaseDetail`, `To`, `Wrap`, `Join`, `LayerTracer`, `time.Time`, `Authn`, `go_pkg_context`, `campaign_domain_test.go`, `NewTestFromSalt`, `Cursor`, `context.Context`, `Decimal`, `New`, `testing.T`, `RequireAuthn`, `Product`?**
+  _High betweenness centrality (0.010) - this node is a cross-community bridge._
+- **Should `with` be split into smaller, more focused modules?**
+  _Cohesion score 0.041666666666666664 - nodes in this community are weakly interconnected._
+- **Why does `services` connect `services` to `scripts/README.md`, `database`, `go_tool_runner`, `node_tool_runner`, `python_tool_runner`, `interval`, `api_server`, `garage_init`, `dynamodb_init`, `elasticmq`, `er_diagram_generator`, `sql_editor`, `dynamodb_local`?**
+  _High betweenness centrality (0.009) - this node is a cross-community bridge._

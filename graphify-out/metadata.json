@@ -11,11 +11,12 @@
     "multigraph": false
   },
   "counts": {
-    "nodes": 20117,
-    "edges": 45204
+    "nodes": 29573,
+    "edges": 104689
   },
   "source_attributes": {
     "graph": {
+      "graphify_version": "0.9.115",
       "hyperedges": [
         {
           "confidence": "EXTRACTED",
@@ -950,22 +951,6 @@
         {
           "confidence": "INFERRED",
           "confidence_score": 0.85,
-          "id": "docs_viewer_design_system_subset",
-          "label": "Docs Viewer Design System Subset",
-          "nodes": [
-            "docs_viewer_readme_docs_viewer",
-            "docs_viewer_src_components_design_system_action_button_readme_button",
-            "docs_viewer_src_components_design_system_action_toggle_readme_toggle",
-            "docs_viewer_src_components_design_system_container_accordion_readme_accordion",
-            "docs_viewer_src_components_design_system_display_card_readme_card",
-            "docs_viewer_src_components_design_system_form_input_group_readme_input_group"
-          ],
-          "relation": "participate_in",
-          "source_file": "docs-viewer/README.md"
-        },
-        {
-          "confidence": "INFERRED",
-          "confidence_score": 0.85,
           "id": "documentation_portal_contract",
           "label": "Documentation Portal Contract",
           "nodes": [
@@ -975,20 +960,6 @@
           ],
           "relation": "form",
           "source_file": "docs/maintenance/portal-manifest.md"
-        },
-        {
-          "confidence": "INFERRED",
-          "confidence_score": 0.85,
-          "id": "form_control_primitives",
-          "label": "Form Control Primitives",
-          "nodes": [
-            "docs_viewer_src_components_design_system_form_input_readme_input",
-            "docs_viewer_src_components_design_system_form_label_readme_label",
-            "docs_viewer_src_components_design_system_form_textarea_readme_textarea",
-            "docs_viewer_src_components_design_system_form_toggle_group_native_readme_togglegroupnative"
-          ],
-          "relation": "form",
-          "source_file": "docs-viewer/src/components/design-system/form/input/README.md"
         },
         {
           "confidence": "INFERRED",
@@ -1158,32 +1129,6 @@
           ],
           "relation": "form",
           "source_file": ".codex/skills/scaffold-endpoint/agents/openai.yaml"
-        },
-        {
-          "confidence": "INFERRED",
-          "confidence_score": 0.95,
-          "id": "codex_skill_interface_pairs",
-          "label": "Codex Skill and Agent Interface Pairs",
-          "nodes": [
-            "codex_skills_actions_pin_skill_github_actions_pin_update",
-            "_codex_skills_actions_pin_agents_openai_actions_pin_interface",
-            "codex_skills_arch_check_skill_architecture_compliance_check",
-            "_codex_skills_arch_check_agents_openai_arch_check_interface",
-            "codex_skills_back_prop_skill_documentation_drift_review",
-            "_codex_skills_back_prop_agents_openai_back_prop_interface",
-            "codex_skills_canonicalize_doc_skill_canonical_document_sync",
-            "_codex_skills_canonicalize_doc_agents_openai_canonicalize_doc_interface",
-            "codex_skills_comment_sweep_skill_comment_sweep",
-            "_codex_skills_comment_sweep_agents_openai_comment_sweep_interface",
-            "codex_skills_commit_skill_scoped_git_commit",
-            "_codex_skills_commit_agents_openai_commit_interface",
-            "codex_skills_context_map_audit_skill_context_map_audit",
-            "_codex_skills_context_map_audit_agents_openai_context_map_audit_interface",
-            "codex_skills_context_map_skill_context_map",
-            "_codex_skills_context_map_agents_openai_context_map_interface"
-          ],
-          "relation": "form",
-          "source_file": ".codex/skills/actions-pin/agents/openai.yaml"
         },
         {
           "confidence": "INFERRED",
@@ -1394,7 +1339,8 @@
           "relation": "form",
           "source_file": "openapi/components/responses/prefecture/PrefecturesResponse.yaml"
         }
-      ]
+      ],
+      "schema_version": 1
     },
     "hyperedges": [
       {
@@ -2330,22 +2276,6 @@
       {
         "confidence": "INFERRED",
         "confidence_score": 0.85,
-        "id": "docs_viewer_design_system_subset",
-        "label": "Docs Viewer Design System Subset",
-        "nodes": [
-          "docs_viewer_readme_docs_viewer",
-          "docs_viewer_src_components_design_system_action_button_readme_button",
-          "docs_viewer_src_components_design_system_action_toggle_readme_toggle",
-          "docs_viewer_src_components_design_system_container_accordion_readme_accordion",
-          "docs_viewer_src_components_design_system_display_card_readme_card",
-          "docs_viewer_src_components_design_system_form_input_group_readme_input_group"
-        ],
-        "relation": "participate_in",
-        "source_file": "docs-viewer/README.md"
-      },
-      {
-        "confidence": "INFERRED",
-        "confidence_score": 0.85,
         "id": "documentation_portal_contract",
         "label": "Documentation Portal Contract",
         "nodes": [
@@ -2355,20 +2285,6 @@
         ],
         "relation": "form",
         "source_file": "docs/maintenance/portal-manifest.md"
-      },
-      {
-        "confidence": "INFERRED",
-        "confidence_score": 0.85,
-        "id": "form_control_primitives",
-        "label": "Form Control Primitives",
-        "nodes": [
-          "docs_viewer_src_components_design_system_form_input_readme_input",
-          "docs_viewer_src_components_design_system_form_label_readme_label",
-          "docs_viewer_src_components_design_system_form_textarea_readme_textarea",
-          "docs_viewer_src_components_design_system_form_toggle_group_native_readme_togglegroupnative"
-        ],
-        "relation": "form",
-        "source_file": "docs-viewer/src/components/design-system/form/input/README.md"
       },
       {
         "confidence": "INFERRED",
@@ -2538,32 +2454,6 @@
         ],
         "relation": "form",
         "source_file": ".codex/skills/scaffold-endpoint/agents/openai.yaml"
-      },
-      {
-        "confidence": "INFERRED",
-        "confidence_score": 0.95,
-        "id": "codex_skill_interface_pairs",
-        "label": "Codex Skill and Agent Interface Pairs",
-        "nodes": [
-          "codex_skills_actions_pin_skill_github_actions_pin_update",
-          "_codex_skills_actions_pin_agents_openai_actions_pin_interface",
-          "codex_skills_arch_check_skill_architecture_compliance_check",
-          "_codex_skills_arch_check_agents_openai_arch_check_interface",
-          "codex_skills_back_prop_skill_documentation_drift_review",
-          "_codex_skills_back_prop_agents_openai_back_prop_interface",
-          "codex_skills_canonicalize_doc_skill_canonical_document_sync",
-          "_codex_skills_canonicalize_doc_agents_openai_canonicalize_doc_interface",
-          "codex_skills_comment_sweep_skill_comment_sweep",
-          "_codex_skills_comment_sweep_agents_openai_comment_sweep_interface",
-          "codex_skills_commit_skill_scoped_git_commit",
-          "_codex_skills_commit_agents_openai_commit_interface",
-          "codex_skills_context_map_audit_skill_context_map_audit",
-          "_codex_skills_context_map_audit_agents_openai_context_map_audit_interface",
-          "codex_skills_context_map_skill_context_map",
-          "_codex_skills_context_map_agents_openai_context_map_interface"
-        ],
-        "relation": "form",
-        "source_file": ".codex/skills/actions-pin/agents/openai.yaml"
       },
       {
         "confidence": "INFERRED",
