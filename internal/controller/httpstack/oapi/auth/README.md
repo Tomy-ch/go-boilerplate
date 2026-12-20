@@ -47,6 +47,11 @@ callers still admits them.
 
 ## Scheme dispatch
 
+<!-- sample-api:begin -->
+`BearerAuthRegistrationStatus` is reserved for `GetUsersMeRegistrationStatus`. The middleware
+verifies the JWT and passes the external principal to the status usecase, which resolves the identity.
+<!-- sample-api:end -->
+
 The validator calls one `AuthenticationFunc` for every security requirement and names the scheme it
 is evaluating (`input.SecuritySchemeName`). `NewAuthenticator` takes, besides the Bearer
 `Authenticator` / `IdentityResolver`, a list of `SchemeAuthenticator` collected through the fx group

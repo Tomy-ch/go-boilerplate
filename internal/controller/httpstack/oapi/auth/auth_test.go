@@ -15,6 +15,7 @@ import (
 
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/getkin/kin-openapi/openapi3filter"
+	"github.com/getkin/kin-openapi/routers" // sample-api:line
 	"github.com/labstack/echo/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -201,6 +202,28 @@ func TestNewAuthenticator(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		// sample-api:begin
+		t.Run("照会専用スキームを別の操作に宣言しても本人解決を省略できない", func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			fn, err := NewAuthenticator(mock_auth.NewMockAuthenticator(ctrl), mock_auth.NewMockIdentityResolver(ctrl), nil)
+			require.NoError(t, err)
+			req := httptest.NewRequestWithContext(ctxhelper.WithAuthn(t.Context()), http.MethodGet, "/v1/users/me", nil)
+			req.Header.Set("Authorization", "Bearer user123")
+			input := &openapi3filter.AuthenticationInput{
+				RequestValidationInput: &openapi3filter.RequestValidationInput{
+					Request: req,
+					Route:   &routers.Route{Operation: &openapi3.Operation{OperationID: "GetUsersMe"}},
+				},
+				SecuritySchemeName: SchemeBearerRegistrationStatus,
+			}
+
+			require.ErrorIs(t, fn(t.Context(), input), ErrUnauthorizedSchemeUnsupported)
+			require.ErrorIs(t, ctxhelper.AuthnFailure(req.Context()), ErrUnauthorizedSchemeUnsupported)
+		})
+		// sample-api:end
 
 		t.Run("Authnスロットが未仕込みの場合、ErrAuthnSlotNotFoundを返す", func(t *testing.T) {
 			t.Parallel()

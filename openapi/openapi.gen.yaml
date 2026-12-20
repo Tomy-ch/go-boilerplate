@@ -55,6 +55,8 @@ tags:
     description: 認証主体自身の購入集計（認証必須・自分絞り込み / query_service サンプル）。
   - name: v1/users/me/roles
     description: 認証主体自身のロール（認証必須・自分絞り込み / クライアントの楽観的な権限分岐用）。
+  - name: v1/users/me/registration-status
+    description: 検証済みの本人のアプリ内登録状態。
   - name: v1/users/me/coupons
     description: 認証主体自身の保有クーポン（認証必須・使用済みや失効済みも並ぶ「持っているもの」の一覧）。
   - name: v1/prefectures
@@ -313,7 +315,9 @@ paths:
       description: |
         認証済みの主体を内部ユーザーとして登録します。認証したトークンの issuer と subject を
         そのまま外部アイデンティティとして結び付けるため、リクエストボディには本人の属性だけを含めます。
-        同じ主体で 2 回目を呼ぶと 409 を返します。
+        同じ冪等キーと同じ内容の完了済み要求は 201 を再送します。新しいキーによる同じ主体の
+        二重登録や、他の利用者が登録済みのメールアドレスとの競合は 409 です。
+        201 の再送や 409 を受けたら、現在の登録状態を確認してください。
       security:
         - BearerAuthRegistration: []
       parameters:
@@ -590,6 +594,49 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/UserRolesResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized401'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed405'
+        '500':
+          $ref: '#/components/responses/InternalServerError500'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable503'
+  /v1/users/me/registration-status:
+    get:
+      operationId: GetUsersMeRegistrationStatus
+      tags:
+        - v1/users/me/registration-status
+      summary: 認証済みの本人の登録状態を取得
+      description: |
+        検証済みの Bearer トークンの issuer と subject を使って、本人のアプリ内登録状態を照会します。
+        登録前でも呼び出せます。登録の最終判定は POST /v1/users が行います。
+      security:
+        - BearerAuthRegistrationStatus: []
+      responses:
+        '200':
+          description: 本人の登録状態を取得しました。
+          headers:
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                  - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserRegistrationStatusResponse'
+              examples:
+                eligible:
+                  value:
+                    status: eligible
+                registered:
+                  value:
+                    status: registered
+                unavailable:
+                  value:
+                    status: unavailable
         '401':
           $ref: '#/components/responses/Unauthorized401'
         '405':
@@ -3238,6 +3285,15 @@ components:
         このスキームを宣言してよいのは、内部ユーザーを自ら作る操作だけです。
       scheme: bearer
       bearerFormat: JWT
+    BearerAuthRegistrationStatus:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: |
+        本人の登録状態照会専用の Bearer トークン認証です。JWT の検証は BearerAuth と同一で、
+        RFC8725 に従い設定済みの署名アルゴリズムだけを受け入れます。照会では検証済みの
+        issuer と subject によって本人の登録状態を判定します。内部ユーザー ID の解決を
+        照会の前提にせず、業務リソースへのアクセスや登録書き込みを許可しません。
     BasicAuth:
       type: http
       description: 認証にBasic認証を使用することを示します。
@@ -4787,6 +4843,22 @@ components:
           description: 認証ユーザー自身に割り当てられた全ロール。ロールが 1 つも割り当てられていない場合は空配列です。
           items:
             $ref: '#/components/schemas/RoleRef'
+    UserRegistrationStatusResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - status
+      properties:
+        status:
+          type: string
+          enum:
+            - eligible
+            - registered
+            - unavailable
+          description: |
+            eligible は照会時点で本人の登録を妨げる identity がない状態です。物理削除が完了した主体も
+            含み、登録入力の受理は登録操作で判定します。registered は有効な内部ユーザーが存在する
+            状態です。unavailable は内部ユーザーが論理削除済みなどで利用できない状態です。
     CouponDiscount:
       type: object
       description: |

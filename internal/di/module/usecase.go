@@ -22,19 +22,20 @@ import (
 	"go-boilerplate/internal/usecase/idempotency"
 	inquiryuc "go-boilerplate/internal/usecase/inquiry" // sample-api:line
 	"go-boilerplate/internal/usecase/outbox"
-	prefectureuc "go-boilerplate/internal/usecase/prefecture"            // sample-api:line
-	productuc "go-boilerplate/internal/usecase/product"                  // sample-api:line
-	categoryuc "go-boilerplate/internal/usecase/product/category"        // sample-api:line
-	productcommand "go-boilerplate/internal/usecase/product/command"     // sample-api:line
-	productquery "go-boilerplate/internal/usecase/product/query"         // sample-api:line
-	rankinguc "go-boilerplate/internal/usecase/product/ranking"          // sample-api:line
-	statusuc "go-boilerplate/internal/usecase/product/status"            // sample-api:line
-	purchaseuc "go-boilerplate/internal/usecase/purchase"                // sample-api:line
-	purchasestatusuc "go-boilerplate/internal/usecase/purchase/status"   // sample-api:line
-	purchasesummaryuc "go-boilerplate/internal/usecase/purchase/summary" // sample-api:line
-	"go-boilerplate/internal/usecase/user"                               // sample-api:line
-	userroleuc "go-boilerplate/internal/usecase/user/role"               // sample-api:line
-	"go-boilerplate/internal/usecase/user/search"                        // sample-api:line
+	prefectureuc "go-boilerplate/internal/usecase/prefecture"              // sample-api:line
+	productuc "go-boilerplate/internal/usecase/product"                    // sample-api:line
+	categoryuc "go-boilerplate/internal/usecase/product/category"          // sample-api:line
+	productcommand "go-boilerplate/internal/usecase/product/command"       // sample-api:line
+	productquery "go-boilerplate/internal/usecase/product/query"           // sample-api:line
+	rankinguc "go-boilerplate/internal/usecase/product/ranking"            // sample-api:line
+	statusuc "go-boilerplate/internal/usecase/product/status"              // sample-api:line
+	purchaseuc "go-boilerplate/internal/usecase/purchase"                  // sample-api:line
+	purchasestatusuc "go-boilerplate/internal/usecase/purchase/status"     // sample-api:line
+	purchasesummaryuc "go-boilerplate/internal/usecase/purchase/summary"   // sample-api:line
+	"go-boilerplate/internal/usecase/user"                                 // sample-api:line
+	userregistrationuc "go-boilerplate/internal/usecase/user/registration" // sample-api:line
+	userroleuc "go-boilerplate/internal/usecase/user/role"                 // sample-api:line
+	"go-boilerplate/internal/usecase/user/search"                          // sample-api:line
 
 	"go.uber.org/fx"
 )
@@ -65,6 +66,7 @@ func UsecaseModule() fx.Option {
 			user.New,
 			user.NewPurge,
 			user.NewArchive,
+			userregistrationuc.New,
 			userroleuc.New,
 			search.New,
 			exchangerateuc.New,
