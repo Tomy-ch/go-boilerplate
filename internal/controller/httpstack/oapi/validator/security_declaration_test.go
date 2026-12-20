@@ -378,3 +378,35 @@ func TestRegistrationSecurityDeclarations(t *testing.T) {
 }
 
 // sample-api:end
+
+func TestBFFServiceSecurityDeclaration(t *testing.T) {
+	t.Parallel()
+
+	spec, err := gen.GetSpec()
+	require.NoError(t, err)
+
+	const schemeName = "BffServiceAuth"
+	scheme := spec.Components.SecuritySchemes[schemeName]
+	require.NotNil(t, scheme)
+	require.NotNil(t, scheme.Value)
+	assert.Equal(t, "apiKey", scheme.Value.Type)
+	assert.Equal(t, "header", scheme.Value.In)
+	assert.Equal(t, "X-Bff-Credential", scheme.Value.Name)
+
+	declared := make(map[string]bool)
+	for path, item := range spec.Paths.Map() {
+		for method, operation := range item.Operations() {
+			requirements := effectiveSecurity(spec, operation)
+			for _, requirement := range requirements {
+				if _, ok := requirement[schemeName]; ok {
+					declared[method+" "+path] = true
+					assert.Equal(t, openapi3.SecurityRequirements{{schemeName: []string{}}}, requirements)
+				}
+			}
+		}
+	}
+	assert.Equal(t, map[string]bool{
+		"POST /v1/sign-ins":            true,
+		"POST /v1/sign-ins/challenges": true,
+	}, declared)
+}

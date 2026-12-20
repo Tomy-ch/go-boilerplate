@@ -43,6 +43,10 @@ tags:
     description: Prometheus メトリクス。
   - name: v1/streams
     description: Server-Sent Events による配信（query の stream ticket で認証・cursor から再開）。
+  - name: v1/sign-ins
+    description: BFF からの認証試行の開始。
+  - name: v1/sign-ins/challenges
+    description: BFF からの認証試行の継続。
   - name: v1/users
     description: ユーザーリソース（一覧取得・作成）。
   - name: v1/users/detail
@@ -275,6 +279,205 @@ paths:
           $ref: '#/components/responses/InternalServerError500'
         '503':
           $ref: '#/components/responses/ServiceUnavailable503'
+  /v1/sign-ins:
+    post:
+      operationId: PostSignIns
+      tags:
+        - v1/sign-ins
+      summary: 認証試行を開始
+      description: |
+        BFF から利用者の入力を受け付け、認証の完了または最初の追加入力を返します。既存の federation のブラウザ遷移はこの操作を経由しません。
+        BFF 認証器の配線がない環境では 401 を返します。
+        同じ BFF と試行識別子の重複開始は 410 です。拒否や結果が不明な場合は、同じ試行を再送せず新規に開始します。
+        完了後のアプリ内登録状態と業務ロールは、Access Token を使う別の操作で確認します。
+      security:
+        - BffServiceAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SignInsPostRequest'
+            example:
+              attemptId: attempt-example-0001
+              loginId: example
+              password: example-only
+      responses:
+        '200':
+          description: 認証が完了したか、追加入力が必要です。
+          headers:
+            Access-Control-Allow-Origin:
+              description: Origin がサーバーの許可リストに一致する場合に CORS ミドルウェアが付与します。
+              schema:
+                type: string
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                  - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SignInResponse'
+              examples:
+                authenticated:
+                  value:
+                    status: authenticated
+                    accessToken: synthetic-only
+                    expiresAt: '2030-01-01T00:30:00Z'
+                    issuer: https://issuer.example
+                    subject: subject-example
+                challenge:
+                  value:
+                    status: challenge
+                    challenge: totp
+                    continuation: handle-example-0001
+                    expiresAt: '2030-01-01T00:03:00Z'
+        '400':
+          $ref: '#/components/responses/BadRequest400'
+        '401':
+          description: UNAUTHORIZED は BFF の資格情報の拒否、AUTH_REJECTED は利用者の入力の拒否です。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed405'
+        '410':
+          description: AUTH_ATTEMPT_EXPIRED は試行や継続値の失効、不一致、使用済みを含みます。最初から認証を開始します。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge413'
+        '429':
+          description: |
+            試行制限。GBP のエラーコードは TOO_MANY_REQUESTS です。
+            入口の応答が JSON で扱えない場合も、BFF は 429 のステータスを使って待機し、新しい試行を開始します。
+          headers:
+            Access-Control-Allow-Origin:
+              description: Origin がサーバーの許可リストに一致する場合に CORS ミドルウェアが付与します。
+              schema:
+                type: string
+            Retry-After:
+              description: 配備側またはプロバイダが指定する待機時間。
+              schema:
+                type: string
+                maxLength: 128
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/InternalServerError500'
+        '503':
+          description: SERVICE_UNAVAILABLE は未構成、AUTH_PROVIDER_UNAVAILABLE は上流の障害、AUTH_CHALLENGE_UNSUPPORTED は対応外の追加入力です。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+  /v1/sign-ins/challenges:
+    post:
+      operationId: PostSignInChallenges
+      tags:
+        - v1/sign-ins/challenges
+      summary: 認証試行を継続
+      description: |
+        同じ BFF と試行に結び付いた最新の継続値を一度だけ使用します。次の追加入力がある場合は継続値を更新します。試行の期限は更新で延長しません。
+        BFF 認証器の配線がない環境では 401 を返します。
+        継続値の失効・再送・試行不一致は 410 です。結果が不明な場合は同じ継続値を再送せず、新しい試行を開始します。
+        完了後のアプリ内登録状態と業務ロールは、Access Token を使う別の操作で確認します。
+      security:
+        - BffServiceAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SignInChallengesPostRequest'
+            example:
+              attemptId: attempt-example-0001
+              continuation: handle-example-0001
+              challenge: totp
+              code: '012345'
+      responses:
+        '200':
+          description: 認証が完了したか、追加入力が必要です。
+          headers:
+            Access-Control-Allow-Origin:
+              description: Origin がサーバーの許可リストに一致する場合に CORS ミドルウェアが付与します。
+              schema:
+                type: string
+            Cache-Control:
+              required: true
+              schema:
+                type: string
+                enum:
+                  - no-store
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SignInResponse'
+              examples:
+                authenticated:
+                  value:
+                    status: authenticated
+                    accessToken: synthetic-only
+                    expiresAt: '2030-01-01T00:30:00Z'
+                    issuer: https://issuer.example
+                    subject: subject-example
+                challenge:
+                  value:
+                    status: challenge
+                    challenge: totp
+                    continuation: handle-example-0002
+                    expiresAt: '2030-01-01T00:03:00Z'
+        '400':
+          $ref: '#/components/responses/BadRequest400'
+        '401':
+          description: UNAUTHORIZED は BFF の資格情報の拒否、AUTH_REJECTED は利用者の入力の拒否です。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '405':
+          $ref: '#/components/responses/MethodNotAllowed405'
+        '410':
+          description: AUTH_ATTEMPT_EXPIRED は試行や継続値の失効、不一致、使用済みを含みます。最初から認証を開始します。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge413'
+        '429':
+          description: |
+            試行制限。GBP のエラーコードは TOO_MANY_REQUESTS です。
+            入口の応答が JSON で扱えない場合も、BFF は 429 のステータスを使って待機し、継続値を再送せず新しい試行を開始します。
+          headers:
+            Access-Control-Allow-Origin:
+              description: Origin がサーバーの許可リストに一致する場合に CORS ミドルウェアが付与します。
+              schema:
+                type: string
+            Retry-After:
+              description: 配備側またはプロバイダが指定する待機時間。
+              schema:
+                type: string
+                maxLength: 128
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '500':
+          $ref: '#/components/responses/InternalServerError500'
+        '503':
+          description: SERVICE_UNAVAILABLE は未構成、AUTH_PROVIDER_UNAVAILABLE は上流の障害、AUTH_CHALLENGE_UNSUPPORTED は対応外の追加入力です。
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
   /v1/users:
     get:
       operationId: GetUsers
@@ -3268,6 +3471,14 @@ components:
         format: uuid
         example: 0198a1b2-c3d4-7e5f-8a9b-0c1d2e3f4a60
   securitySchemes:
+    BffServiceAuth:
+      type: apiKey
+      in: header
+      name: X-Bff-Credential
+      description: |
+        許可済みの BFF がサーバー間で提示するサービス資格情報です。TLS で保護した
+        専用入口で発行元・宛先・期限・呼び出し元を検証します。ユーザーの Bearer
+        トークンやブラウザから受け取った値はサービス資格情報として扱いません。
     BearerAuth:
       type: http
       description: |
@@ -4697,6 +4908,122 @@ components:
           example:
             - firstName
             - email
+    SignInsPostRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - attemptId
+        - loginId
+        - password
+      properties:
+        attemptId:
+          type: string
+          minLength: 16
+          maxLength: 128
+          description: BFF が現在のブラウザ試行に割り当てた推測困難な識別子。
+        loginId:
+          type: string
+          minLength: 1
+          maxLength: 256
+          description: 利用者が入力したログイン識別子。
+        password:
+          type: string
+          format: password
+          minLength: 1
+          maxLength: 256
+          description: 認証開始の中継に一度だけ用いる秘密。
+    SignInAuthenticated:
+      type: object
+      additionalProperties: false
+      required:
+        - status
+        - accessToken
+        - expiresAt
+        - issuer
+        - subject
+      properties:
+        status:
+          type: string
+          enum:
+            - authenticated
+        accessToken:
+          type: string
+          minLength: 1
+          description: GBP が検証した API 用の Bearer トークン。BFF のサーバー側で保持します。
+        expiresAt:
+          type: string
+          format: date-time
+          description: API 用トークンが使用できる上限時刻。
+        issuer:
+          type: string
+          minLength: 1
+          description: 検証済みトークンの発行元。
+        subject:
+          type: string
+          minLength: 1
+          description: 検証済みトークンが示す外部主体。
+    SignInChallenge:
+      type: object
+      additionalProperties: false
+      required:
+        - status
+        - challenge
+        - continuation
+        - expiresAt
+      properties:
+        status:
+          type: string
+          enum:
+            - challenge
+        challenge:
+          type: string
+          enum:
+            - totp
+          description: 設定済みの認証アプリから 6 桁のコードを入力します。
+        continuation:
+          type: string
+          minLength: 16
+          maxLength: 256
+          description: GBP が発行した単回使用の継続値。BFF のサーバー側でだけ保持します。
+        expiresAt:
+          type: string
+          format: date-time
+          description: 試行開始から 3 分と上流側の期限のうち、早い方を超えない時刻。
+    SignInResponse:
+      description: 認証の完了、または最新の追加入力要求。
+      oneOf:
+        - $ref: '#/components/schemas/SignInAuthenticated'
+        - $ref: '#/components/schemas/SignInChallenge'
+    SignInChallengesPostRequest:
+      type: object
+      additionalProperties: false
+      required:
+        - attemptId
+        - continuation
+        - challenge
+        - code
+      properties:
+        attemptId:
+          type: string
+          minLength: 16
+          maxLength: 128
+          description: 開始時と同じ BFF 管理の試行識別子。
+        continuation:
+          type: string
+          minLength: 16
+          maxLength: 256
+          description: GBP が直前の応答で発行した継続値。
+        challenge:
+          type: string
+          enum:
+            - totp
+          description: 直前の応答で要求された追加入力の種類。
+        code:
+          type: string
+          minLength: 6
+          maxLength: 6
+          pattern: ^[0-9]{6}$
+          description: 利用者が入力した 6 桁の認証コード。先頭の 0 も保持します。
     PaginationMetadataResponse:
       type: object
       required:
@@ -6341,6 +6668,12 @@ components:
         application/json:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
+    PayloadTooLarge413:
+      description: ファイルサイズが大きすぎます。
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
     Forbidden403:
       description: 権限が必要です。
       content:
@@ -6361,12 +6694,6 @@ components:
             $ref: '#/components/schemas/ErrorResponseWithDetails'
     NotFound404:
       description: 指定されたリソースが存在しません。
-      content:
-        application/json:
-          schema:
-            $ref: '#/components/schemas/ErrorResponse'
-    PayloadTooLarge413:
-      description: ファイルサイズが大きすぎます。
       content:
         application/json:
           schema:
