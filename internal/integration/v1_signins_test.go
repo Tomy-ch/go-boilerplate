@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"go-boilerplate/internal/apperror"
-	"go-boilerplate/internal/controller/handler/v1/sign-ins"
+	signin "go-boilerplate/internal/controller/handler/v1/sign-ins"
 	signinchallenges "go-boilerplate/internal/controller/handler/v1/sign-ins/challenges"
 	"go-boilerplate/internal/controller/httpstack/oapi"
 	"go-boilerplate/internal/controller/httpstack/oapi/auth"
@@ -67,7 +67,7 @@ func signInsServer(t *testing.T, logger logging.Logger, schemes ...auth.SchemeAu
 	UseAppErrorHandlerWithLogger(t, e, logger,
 		instrumentation.LoggingMiddleware(logger, logging.NewTestLogFieldBuilder(t), redaction.FromSpec(spec)).Middleware)
 	e.Use(oapi.Middleware(spec, nil, authenticate))
-	signins.BindHandler(e, observability.NewNoopTracerFactory(t))
+	signin.BindHandler(e, observability.NewNoopTracerFactory(t))
 	signinchallenges.BindHandler(e, observability.NewNoopTracerFactory(t))
 	return StartServer(t, e)
 }

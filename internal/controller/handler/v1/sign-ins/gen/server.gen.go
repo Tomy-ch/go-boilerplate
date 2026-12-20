@@ -102,7 +102,8 @@ type PostSignInsResponseObject interface {
 }
 
 type PostSignIns200ResponseHeaders struct {
-	CacheControl string
+	AccessControlAllowOrigin *string
+	CacheControl             string
 }
 
 type PostSignIns200JSONResponse struct {
@@ -117,6 +118,15 @@ func (response PostSignIns200JSONResponse) VisitPostSignInsResponse(w http.Respo
 		return err
 	}
 	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.AccessControlAllowOrigin != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Access-Control-Allow-Origin", *response.Headers.AccessControlAllowOrigin, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Access-Control-Allow-Origin: %w", err)
+			}
+			w.Header().Set("Access-Control-Allow-Origin", v)
+		}
+	}
 	{
 		v, err := runtime.StyleParamWithOptions("simple", false, "Cache-Control", response.Headers.CacheControl, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
 		if err != nil {
@@ -202,7 +212,8 @@ func (response PostSignIns413JSONResponse) VisitPostSignInsResponse(w http.Respo
 }
 
 type PostSignIns429ResponseHeaders struct {
-	RetryAfter *string
+	AccessControlAllowOrigin *string
+	RetryAfter               *string
 }
 
 type PostSignIns429JSONResponse struct {
@@ -217,6 +228,15 @@ func (response PostSignIns429JSONResponse) VisitPostSignInsResponse(w http.Respo
 		return err
 	}
 	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.AccessControlAllowOrigin != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Access-Control-Allow-Origin", *response.Headers.AccessControlAllowOrigin, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Access-Control-Allow-Origin: %w", err)
+			}
+			w.Header().Set("Access-Control-Allow-Origin", v)
+		}
+	}
 	if response.Headers.RetryAfter != nil {
 		{
 			v, err := runtime.StyleParamWithOptions("simple", false, "Retry-After", *response.Headers.RetryAfter, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})

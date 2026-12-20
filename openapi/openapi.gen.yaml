@@ -304,6 +304,10 @@ paths:
         '200':
           description: 認証が完了したか、追加入力が必要です。
           headers:
+            Access-Control-Allow-Origin:
+              description: Origin がサーバーの許可リストに一致する場合に CORS ミドルウェアが付与します。
+              schema:
+                type: string
             Cache-Control:
               required: true
               schema:
@@ -351,6 +355,10 @@ paths:
             試行制限。GBP のエラーコードは TOO_MANY_REQUESTS です。
             入口の応答が JSON で扱えない場合も、BFF は 429 のステータスを使って待機し、新しい試行を開始します。
           headers:
+            Access-Control-Allow-Origin:
+              description: Origin がサーバーの許可リストに一致する場合に CORS ミドルウェアが付与します。
+              schema:
+                type: string
             Retry-After:
               description: 配備側またはプロバイダが指定する待機時間。
               schema:
@@ -396,6 +404,10 @@ paths:
         '200':
           description: 認証が完了したか、追加入力が必要です。
           headers:
+            Access-Control-Allow-Origin:
+              description: Origin がサーバーの許可リストに一致する場合に CORS ミドルウェアが付与します。
+              schema:
+                type: string
             Cache-Control:
               required: true
               schema:
@@ -443,6 +455,10 @@ paths:
             試行制限。GBP のエラーコードは TOO_MANY_REQUESTS です。
             入口の応答が JSON で扱えない場合も、BFF は 429 のステータスを使って待機し、継続値を再送せず新しい試行を開始します。
           headers:
+            Access-Control-Allow-Origin:
+              description: Origin がサーバーの許可リストに一致する場合に CORS ミドルウェアが付与します。
+              schema:
+                type: string
             Retry-After:
               description: 配備側またはプロバイダが指定する待機時間。
               schema:

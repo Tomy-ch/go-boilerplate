@@ -1,6 +1,7 @@
 //go:generate oapi-codegen --include-tags=v1/sign-ins/challenges --package=gen --generate=types -o ./gen/type.gen.go ../../../../../../openapi/openapi.gen.yaml
 //go:generate oapi-codegen --include-tags=v1/sign-ins/challenges --package=gen --generate=echo5-server,strict-server -o ./gen/server.gen.go ../../../../../../openapi/openapi.gen.yaml
 
+// Package challenges は、BFF の追加認証を受け付ける HTTP ハンドラを提供します。
 package challenges
 
 import (
