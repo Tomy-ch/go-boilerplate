@@ -25,7 +25,7 @@ LOAD_GH_TOKEN = export GITHUB_TOKEN="$${GITHUB_TOKEN:-$$(gh auth token 2>/dev/nu
 # （COMPOSE_INFRA は profile 無指定。tools 等でサービス名を省く呼び出しがあり、development を混ぜられない）。
 COMPOSE_INFRA = $(LOAD_GH_TOKEN); docker compose -p $(INFRA_PROJECT)
 COMPOSE_APP = $(LOAD_SLOT); $(DB_SLOT_ENV_EXPORTED); $(LOAD_GH_TOKEN); docker compose -p "$$APP_PROJECT" \
-	-f docker-compose.yaml -f docker-compose.attach.yaml --profile development
+	-f docker-compose.yaml -f docker-compose.attach.yaml $(if $(filter 1,$(LOCAL_SIGN_IN)),-f docker-compose.local-sign-in.yaml) --profile development
 
 # スロットと git 文脈から導かれる値（DB_LOCAL / DB_TEST / APP_PROJECT / AUTH_ISSUER /
 # INFRA_NO_RECREATE / REALTIME_*）の導出は internal/cli/dbslot だけが持つ。レシピ内で 1 回解決して

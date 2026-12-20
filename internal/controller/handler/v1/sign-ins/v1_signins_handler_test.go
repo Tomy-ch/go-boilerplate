@@ -22,7 +22,7 @@ func TestBindHandler(t *testing.T) {
 	t.Parallel()
 
 	e := echo.New()
-	BindHandler(e, observability.NewNoopTracerFactory(t))
+	BindHandler(e, observability.NewNoopTracerFactory(t), nil)
 	registered := make(map[string]string)
 	for _, route := range e.Router().Routes() {
 		registered[route.Path] = route.Method

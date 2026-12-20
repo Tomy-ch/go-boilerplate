@@ -2,13 +2,17 @@ package integration
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"go-boilerplate/internal/apperror"
+	"go-boilerplate/internal/controller/ctxhelper"
 	signin "go-boilerplate/internal/controller/handler/v1/sign-ins"
 	signinchallenges "go-boilerplate/internal/controller/handler/v1/sign-ins/challenges"
 	"go-boilerplate/internal/controller/httpstack/oapi"
@@ -20,6 +24,12 @@ import (
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
 	authmock "go-boilerplate/internal/usecase/boundary/auth/mock"
+	"go-boilerplate/internal/usecase/boundary/clock/testkit"
+	idempotencymock "go-boilerplate/internal/usecase/boundary/idempotency/mock"
+	signinboundary "go-boilerplate/internal/usecase/boundary/signin"
+	providermock "go-boilerplate/internal/usecase/boundary/signin/mock"
+	txmock "go-boilerplate/internal/usecase/boundary/tx/mock"
+	signinusecase "go-boilerplate/internal/usecase/signin"
 
 	"github.com/getkin/kin-openapi/openapi3filter"
 	"github.com/labstack/echo/v5"
@@ -46,6 +56,7 @@ func mockBFF(t *testing.T, calls int) auth.SchemeAuthenticator {
 			if input.RequestValidationInput.Request.Header.Get(serviceHeader) != serviceFixture {
 				return apperror.ErrUnauthenticated
 			}
+			ctxhelper.SetBFF(input.RequestValidationInput.Request.Context(), signinboundary.Caller{Issuer: "example", Subject: "njbp"})
 			return nil
 		},
 	).Times(calls)
@@ -53,6 +64,11 @@ func mockBFF(t *testing.T, calls int) auth.SchemeAuthenticator {
 }
 
 func signInsServer(t *testing.T, logger logging.Logger, schemes ...auth.SchemeAuthenticator) *Server {
+	t.Helper()
+	return signInsServerWithService(t, logger, nil, schemes...)
+}
+
+func signInsServerWithService(t *testing.T, logger logging.Logger, service signinusecase.Usecase, schemes ...auth.SchemeAuthenticator) *Server {
 	t.Helper()
 
 	spec, err := validator.GetValidator()
@@ -67,9 +83,63 @@ func signInsServer(t *testing.T, logger logging.Logger, schemes ...auth.SchemeAu
 	UseAppErrorHandlerWithLogger(t, e, logger,
 		instrumentation.LoggingMiddleware(logger, logging.NewTestLogFieldBuilder(t), redaction.FromSpec(spec)).Middleware)
 	e.Use(oapi.Middleware(spec, nil, authenticate))
-	signin.BindHandler(e, observability.NewNoopTracerFactory(t))
-	signinchallenges.BindHandler(e, observability.NewNoopTracerFactory(t))
+	signin.BindHandler(e, observability.NewNoopTracerFactory(t), service)
+	signinchallenges.BindHandler(e, observability.NewNoopTracerFactory(t), service)
 	return StartServer(t, e)
+}
+
+func TestSignInContinuationHTTP(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("追加入力までトークンを返さず使用済み継続値を410で拒否する", func(t *testing.T) {
+			t.Parallel()
+			ctrl := gomock.NewController(t)
+			store := idempotencymock.NewMockStore(ctrl)
+			store.EXPECT().Claim(gomock.Any(), gomock.Any()).Return(true, nil)
+			manager := txmock.NewMockManager(ctrl)
+			manager.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(
+				func(ctx context.Context, fn func(context.Context) error) error { return fn(ctx) },
+			)
+			now := time.Date(2030, time.February, 1, 0, 0, 0, 0, time.UTC)
+			token := signinboundary.Token{Value: "synthetic-api-token", Issuer: "example",
+				Subject: "subject", ExpiresAt: now.Add(time.Hour)}
+			ticket := signinboundary.Ticket{Kind: signinboundary.TOTP, State: "synthetic-provider-state"}
+			provider := providermock.NewMockProvider(ctrl)
+			provider.EXPECT().Start(gomock.Any(), signinboundary.Credentials{
+				LoginID: "example", Password: "synthetic-password",
+			}).Return(signinboundary.Step{Ticket: &ticket}, nil)
+			provider.EXPECT().Continue(gomock.Any(), ticket, "012345").Return(signinboundary.Step{Token: &token}, nil)
+			service := signinusecase.New(provider, testkit.NewMockClock(t, now), manager, store, rand.Text)
+			server := signInsServerWithService(t, logging.NewTestLogger(t), service, mockBFF(t, 3))
+			headers := http.Header{serviceHeader: {serviceFixture}}
+
+			start := server.Do(http.MethodPost, signInsPath, strings.NewReader(startFixture), echo.MIMEApplicationJSON, headers)
+			require.Equal(t, http.StatusOK, start.StatusCode)
+			assert.Equal(t, "no-store", start.Header.Get("Cache-Control"))
+			var challenge map[string]string
+			require.NoError(t, json.NewDecoder(start.Body).Decode(&challenge))
+			assert.Equal(t, "challenge", challenge["status"])
+			assert.NotContains(t, challenge, "accessToken")
+			assert.NotContains(t, fmt.Sprint(challenge), "synthetic-provider-state")
+			require.NotEmpty(t, challenge["continuation"])
+
+			body := strings.Replace(continueFixture, "handle-example-0001", challenge["continuation"], 1)
+			completed := server.Do(http.MethodPost, challengesPath, strings.NewReader(body), echo.MIMEApplicationJSON, headers)
+			require.Equal(t, http.StatusOK, completed.StatusCode)
+			assert.Equal(t, "no-store", completed.Header.Get("Cache-Control"))
+			var authResult map[string]string
+			require.NoError(t, json.NewDecoder(completed.Body).Decode(&authResult))
+			assert.Equal(t, "authenticated", authResult["status"])
+			assert.Equal(t, token.Value, authResult["accessToken"])
+
+			replay := server.Do(http.MethodPost, challengesPath, strings.NewReader(body), echo.MIMEApplicationJSON, headers)
+			AssertErrorResponse(t, replay, http.StatusGone)
+			assert.Equal(t, "no-store", replay.Header.Get("Cache-Control"))
+		})
+	})
 }
 
 func TestSignInsHTTPBoundary(t *testing.T) {

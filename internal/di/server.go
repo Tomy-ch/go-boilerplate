@@ -62,6 +62,7 @@ func serveBaseOptions() []fx.Option {
 		// DDD Modules
 		module.InfrastructureModule(),
 		module.UsecaseModule(),
+		module.ServeSignInModule(),
 		module.ControllerModule(),
 		// Server Module
 		server.MiddlewareModule(),

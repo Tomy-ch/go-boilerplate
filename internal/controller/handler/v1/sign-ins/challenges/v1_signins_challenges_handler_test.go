@@ -17,7 +17,7 @@ func TestBindHandler(t *testing.T) {
 	t.Parallel()
 
 	e := echo.New()
-	BindHandler(e, observability.NewNoopTracerFactory(t))
+	BindHandler(e, observability.NewNoopTracerFactory(t), nil)
 	routes := e.Router().Routes()
 	require.Len(t, routes, 1)
 	assert.Equal(t, "/v1/sign-ins/challenges", routes[0].Path)
