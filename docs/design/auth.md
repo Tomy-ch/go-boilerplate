@@ -25,9 +25,10 @@ Responsibility split (who owns what):
 | **mock provider** | provider (dev) | issue access / id tokens, serve JWKS + discovery, run Authorization Code Flow + PKCE | production use; anything the RS's own tests must be able to drive deterministically |
 | **`AUTH_*` config** | config | issuer / audience / JWKS URL / algorithms / clock-skew / cache-TTL | logic |
 
-### Registration: the one route that skips identity resolution
+<!-- sample-api:begin -->
+### Registration and self-service status
 
-Resolution is enforced for every authenticated route, which creates a bootstrap problem: a subject with
+Protected resources require an internal identity, which creates a bootstrap problem: a subject with
 no internal user yet is rejected with `401`, so it can never reach the endpoint that would create one.
 `user_identities.user_id` carries a non-deferrable foreign key to `users(id)`, so the link cannot be
 provisioned ahead of the user either.
@@ -35,7 +36,7 @@ provisioned ahead of the user either.
 The exception is declared in the spec rather than inferred in code. A route that creates its own
 internal user declares the `BearerAuthRegistration` security scheme instead of `BearerAuth`; the
 middleware verifies the token identically and skips only the resolution step, leaving `Authn` with an
-unresolved `UserID`. Every other route keeps `BearerAuth` and stays fail-closed.
+unresolved `UserID`. Protected resource operations still require resolution through `BearerAuth`.
 
 Two consequences worth stating:
 
@@ -46,9 +47,19 @@ Two consequences worth stating:
   `(issuer, subject)` unique constraint and rolls the whole registration back. A read-then-write guard
   would be both redundant and racy.
 
-Declaring `BearerAuthRegistration` on a route that does *not* create an internal user would hand an
-unresolved — and therefore unauthorized — subject to a handler expecting one, so the scheme belongs
-only on registration.
+`POST /v1/users` is the sole use of `BearerAuthRegistration`. The read-only
+`GET /v1/users/me/registration-status` declares `BearerAuthRegistrationStatus`. It verifies the same JWT
+and resolves the verified issuer and subject inside the status usecase. Active users return
+`registered`, missing identities return `eligible`, and soft-deleted users return `unavailable`.
+An invalid credential returns 401. A dependency failure classified as unavailable returns 503.
+An unexpected verification or lookup failure returns 500.
+Responses use `Cache-Control: no-store`. The lookup reports eligibility at the time of the request.
+
+Physical purge removes the identity link. That subject can register again as a new user and receives
+the welcome coupon for the new account. A soft-deleted user whose row remains is still unavailable.
+The BFF checks the status before it requests business roles and requests those roles once the subject
+is registered. Each protected API request still runs its own identity resolution and authorization.
+<!-- sample-api:end -->
 
 Design principles (invariants):
 
