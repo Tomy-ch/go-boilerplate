@@ -50,6 +50,10 @@ tags:
     description: Prometheus メトリクス。
   - name: v1/streams
     description: Server-Sent Events による配信（query の stream ticket で認証・cursor から再開）。
+  - name: v1/sign-ins
+    description: BFF からの認証試行の開始。
+  - name: v1/sign-ins/challenges
+    description: BFF からの認証試行の継続。
   # sample-api:begin
   - name: v1/users
     description: ユーザーリソース（一覧取得・作成）。
@@ -150,6 +154,10 @@ paths:
     $ref: './paths/internal/types/error_response.yaml'
   /v1/streams/{destination}:
     $ref: './paths/v1/streams/destination.yaml'
+  /v1/sign-ins:
+    $ref: './paths/v1/sign-ins.yaml'
+  /v1/sign-ins/challenges:
+    $ref: './paths/v1/sign-ins/challenges.yaml'
   # sample-api:begin
   /v1/users:
     $ref: './paths/v1/users.yaml'
@@ -283,6 +291,8 @@ components:
       $ref: './components/parameters/cart/CartSessionParam.yaml'
     # sample-api:end
   securitySchemes:
+    BffServiceAuth:
+      $ref: './components/schemas/BffServiceAuth.yaml'
     # sample-api:begin
     BearerAuth:
       $ref: './components/schemas/BearerAuth.yaml'

@@ -1,0 +1,88 @@
+post:
+  operationId: PostSignIns
+  tags: [v1/sign-ins]
+  summary: 認証試行を開始
+  description: |
+    BFF から利用者の入力を受け付け、認証の完了または最初の追加入力を返します。既存の federation のブラウザ遷移はこの操作を経由しません。
+    BFF 認証器の配線がない環境では 401 を返します。
+    同じ BFF と試行識別子の重複開始は 410 です。拒否や結果が不明な場合は、同じ試行を再送せず新規に開始します。
+    完了後のアプリ内登録状態と業務ロールは、Access Token を使う別の操作で確認します。
+  security:
+    - BffServiceAuth: []
+  requestBody:
+    required: true
+    content:
+      application/json:
+        schema:
+          $ref: '../../components/requests/signins/SignInsPostRequest.yaml'
+        example:
+          attemptId: attempt-example-0001
+          loginId: example
+          password: example-only
+  responses:
+    '200':
+      description: 認証が完了したか、追加入力が必要です。
+      headers:
+        Cache-Control:
+          required: true
+          schema:
+            type: string
+            enum: [no-store]
+      content:
+        application/json:
+          schema:
+            $ref: '../../components/responses/signins/SignInResponse.yaml'
+          examples:
+            authenticated:
+              value:
+                status: authenticated
+                accessToken: synthetic-only
+                expiresAt: '2030-01-01T00:30:00Z'
+                issuer: https://issuer.example
+                subject: subject-example
+            challenge:
+              value:
+                status: challenge
+                challenge: totp
+                continuation: handle-example-0001
+                expiresAt: '2030-01-01T00:03:00Z'
+    '400':
+      $ref: '../../components/schemas/errors/BadRequest400.yaml'
+    '401':
+      description: UNAUTHORIZED は BFF の資格情報の拒否、AUTH_REJECTED は利用者の入力の拒否です。
+      content:
+        application/json:
+          schema:
+            $ref: '../../components/schemas/ErrorResponse.yaml'
+    '405':
+      $ref: '../../components/schemas/errors/MethodNotAllowed405.yaml'
+    '410':
+      description: AUTH_ATTEMPT_EXPIRED は試行や継続値の失効、不一致、使用済みを含みます。最初から認証を開始します。
+      content:
+        application/json:
+          schema:
+            $ref: '../../components/schemas/ErrorResponse.yaml'
+    '413':
+      $ref: '../../components/schemas/errors/PayloadTooLarge413.yaml'
+    '429':
+      description: |
+        試行制限。GBP のエラーコードは TOO_MANY_REQUESTS です。
+        入口の応答が JSON で扱えない場合も、BFF は 429 のステータスを使って待機し、新しい試行を開始します。
+      headers:
+        Retry-After:
+          description: 配備側またはプロバイダが指定する待機時間。
+          schema:
+            type: string
+            maxLength: 128
+      content:
+        application/json:
+          schema:
+            $ref: '../../components/schemas/ErrorResponse.yaml'
+    '500':
+      $ref: '../../components/schemas/errors/InternalServerError500.yaml'
+    '503':
+      description: SERVICE_UNAVAILABLE は未構成、AUTH_PROVIDER_UNAVAILABLE は上流の障害、AUTH_CHALLENGE_UNSUPPORTED は対応外の追加入力です。
+      content:
+        application/json:
+          schema:
+            $ref: '../../components/schemas/ErrorResponse.yaml'

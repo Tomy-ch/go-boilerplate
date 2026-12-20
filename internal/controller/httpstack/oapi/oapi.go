@@ -3,6 +3,8 @@ package oapi
 
 import (
 	"go-boilerplate/internal/controller/ctxhelper"
+	"go-boilerplate/internal/controller/server"
+	"go-boilerplate/pkg/xerrors"
 
 	echomw "github.com/labstack/echo/v5/middleware"
 	oapimw "github.com/oapi-codegen/echo-v5-middleware"
@@ -16,6 +18,7 @@ import (
 // バリデーション実行前にリクエストコンテキストへ authn スロット（ctxhelper.WithAuthn）と stream grant スロット
 // （ctxhelper.WithStreamGrant）を注入するため、authFunc はそのスロットへ認証結果を書き込めます。
 // 認証が失敗したリクエストは、spec がそれを任意と宣言していてもハンドラへ到達しません（failClosed）。
+// サインインと追加認証の Echo HTTP エラーは、ステータスを保ち、メッセージを空にして返します。
 func Middleware(
 	spec *openapi3.T,
 	skipper echomw.Skipper,
@@ -32,10 +35,19 @@ func Middleware(
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c *echo.Context) error {
 			req := c.Request()
+			isSignIn := server.IsSignInPath(req.URL.Path)
+			if isSignIn {
+				c.Response().Header().Set(echo.HeaderCacheControl, "no-store")
+			}
 			req = req.WithContext(ctxhelper.WithStreamGrant(ctxhelper.WithAuthn(req.Context())))
 			c.SetRequest(req)
 
-			return oapiValidator(failClosed(next))(c)
+			err := oapiValidator(failClosed(next))(c)
+			var httpErr *echo.HTTPError
+			if isSignIn && xerrors.As(err, &httpErr) {
+				return echo.NewHTTPError(httpErr.Code, "")
+			}
+			return err
 		}
 	}
 }

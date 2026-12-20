@@ -50,6 +50,31 @@ Declaring `BearerAuthRegistration` on a route that does *not* create an internal
 unresolved — and therefore unauthorized — subject to a handler expecting one, so the scheme belongs
 only on registration.
 
+### BFF-owned sign-in
+
+`POST /v1/sign-ins` starts authentication. `POST /v1/sign-ins/challenges` answers the current
+challenge. Both operations are for authenticated BFFs over a protected TLS connection. An unconfigured
+service authenticator denies the request before the handler. A handler without a provider returns 503.
+
+The provider validates user credentials and protects accounts. The deployment edge applies
+request limits across the fleet ([ADR-0108](../adr/0108-no-in-app-rate-limiter.md)). GBP verifies
+the BFF credential, owns the continuation lifecycle when an adapter is configured and normalizes
+the provider's result. A challenge carries a single-use continuation bound to the authenticated
+BFF and login attempt. The BFF keeps this value server-side and exposes only the input type.
+Unknown challenges and ambiguous upstream results end the attempt.
+
+After completion the BFF receives a verified access token, its deadline and the token's issuer
+and subject. It checks application registration status before obtaining business roles.
+Federation continues through the existing browser redirect and callback.
+
+The stand-alone contract uses a configured authenticator app code as its representative challenge.
+The BFF starts a fresh attempt after an expired continuation or an upstream failure with an unknown
+outcome. After a 429, it waits before starting a fresh attempt. Late responses affect only the
+attempt to which they belong. Case A01 is immediate completion, A02 completion after a challenge,
+A03 an initial or repeated challenge, A04 malformed input, A05 caller or user rejection, A06 an invalid
+or consumed continuation, A07 throttling, A08 a provider outage or missing configuration, A09 an
+unsupported provider result, and A10 an internal failure.
+
 Design principles (invariants):
 
 - **Fail-closed.** No error ever grants access. Every verification *failure* — a verdict reached about the credential — normalizes to `apperror.ErrUnauthenticated` (`401`), with the underlying cause preserved in the error chain for logs/traces. An *inability to verify* is a different fact and keeps its own classification: when the signing key cannot be fetched or the request's context ends, the error stays `apperror.ErrUnavailable` (`503`) or `apperror.ErrCanceled` (`499`), because it says nothing about the token and a `401` would tell the client to fix a credential nobody examined. Both are denials; only the reason reported differs.

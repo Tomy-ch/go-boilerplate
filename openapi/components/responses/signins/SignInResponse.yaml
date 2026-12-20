@@ -1,0 +1,4 @@
+description: 認証の完了、または最新の追加入力要求。
+oneOf:
+  - $ref: '../../schemas/SignInAuthenticated.yaml'
+  - $ref: '../../schemas/SignInChallenge.yaml'

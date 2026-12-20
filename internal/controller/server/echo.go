@@ -1,6 +1,7 @@
 package server
 
 import (
+	"net/http"
 	"time"
 
 	"go-boilerplate/internal/controller/httpstack/redaction"
@@ -18,7 +19,7 @@ func BuildHTTPRequestLogInput(c *echo.Context, eventType string, red redaction.R
 		EventAt:       time.Now(),
 		Method:        req.Method,
 		Path:          c.Path(),
-		URI:           red.URI(req.RequestURI),
+		URI:           RequestURIForLog(req, red),
 		RemoteIP:      c.RealIP(),
 		Host:          req.Host,
 		Scheme:        c.Scheme(),
@@ -26,9 +27,32 @@ func BuildHTTPRequestLogInput(c *echo.Context, eventType string, red redaction.R
 		UserAgent:     req.UserAgent(),
 		ContentType:   req.Header.Get(echo.HeaderContentType),
 		ContentLength: req.ContentLength,
-		QueryParams:   red.QueryParams(ExtractQueryParams(c)),
+		QueryParams:   QueryParamsForLog(c, red),
 		PathParams:    ExtractPathParams(c),
 	}
+}
+
+// IsSignInPath は、URL パスがサインインまたは追加認証のパスと完全に一致するかを返します。
+func IsSignInPath(path string) bool {
+	return path == "/v1/sign-ins" || path == "/v1/sign-ins/challenges"
+}
+
+// RequestURIForLog は、サインインと追加認証ではエスケープ済みパスだけを返します。
+// 他の操作では機密情報をマスクしたリクエスト URI を返します。
+func RequestURIForLog(req *http.Request, red redaction.Redactor) string {
+	if IsSignInPath(req.URL.Path) {
+		return req.URL.EscapedPath()
+	}
+	return red.URI(req.RequestURI)
+}
+
+// QueryParamsForLog は、サインインと追加認証では nil を返します。
+// 他の操作では機密情報をマスクしたクエリパラメータを返します。
+func QueryParamsForLog(c *echo.Context, red redaction.Redactor) map[string][]string {
+	if IsSignInPath(c.Request().URL.Path) {
+		return nil
+	}
+	return red.QueryParams(ExtractQueryParams(c))
 }
 
 // ExtractPathParams は、Echoコンテキストからパスパラメータを抽出します。

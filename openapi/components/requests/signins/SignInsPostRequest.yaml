@@ -1,0 +1,20 @@
+type: object
+additionalProperties: false
+required: [attemptId, loginId, password]
+properties:
+  attemptId:
+    type: string
+    minLength: 16
+    maxLength: 128
+    description: BFF が現在のブラウザ試行に割り当てた推測困難な識別子。
+  loginId:
+    type: string
+    minLength: 1
+    maxLength: 256
+    description: 利用者が入力したログイン識別子。
+  password:
+    type: string
+    format: password
+    minLength: 1
+    maxLength: 256
+    description: 認証開始の中継に一度だけ用いる秘密。
