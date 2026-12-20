@@ -67,6 +67,8 @@ tags:
     description: 認証主体自身の購入集計（認証必須・自分絞り込み / query_service サンプル）。
   - name: v1/users/me/roles
     description: 認証主体自身のロール（認証必須・自分絞り込み / クライアントの楽観的な権限分岐用）。
+  - name: v1/users/me/registration-status
+    description: 検証済みの本人のアプリ内登録状態。
   - name: v1/users/me/coupons
     description: 認証主体自身の保有クーポン（認証必須・使用済みや失効済みも並ぶ「持っているもの」の一覧）。
   - name: v1/prefectures
@@ -169,6 +171,8 @@ paths:
     $ref: './paths/v1/users/me/purchases/summary.yaml'
   /v1/users/me/roles:
     $ref: './paths/v1/users/me/roles.yaml'
+  /v1/users/me/registration-status:
+    $ref: './paths/v1/users/me/registration-status.yaml'
   /v1/users/me/coupons:
     $ref: './paths/v1/users/me/coupons.yaml'
   /v1/users/search:
@@ -298,6 +302,8 @@ components:
       $ref: './components/schemas/BearerAuth.yaml'
     BearerAuthRegistration:
       $ref: './components/schemas/BearerAuthRegistration.yaml'
+    BearerAuthRegistrationStatus:
+      $ref: './components/schemas/BearerAuthRegistrationStatus.yaml'
     # sample-api:end
     BasicAuth:
       $ref: './components/schemas/BasicAuth.yaml'

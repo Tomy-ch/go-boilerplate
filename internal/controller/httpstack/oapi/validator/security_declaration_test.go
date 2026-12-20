@@ -339,6 +339,46 @@ func TestSecurityRequirementOrder(t *testing.T) {
 	})
 }
 
+// sample-api:begin
+func TestRegistrationSecurityDeclarations(t *testing.T) {
+	t.Parallel()
+
+	spec, err := gen.GetSpec()
+	require.NoError(t, err)
+
+	check := func(t *testing.T, scheme, operationID string) {
+		t.Helper()
+
+		var count int
+		for _, path := range spec.Paths.Map() {
+			for _, operation := range path.Operations() {
+				requirements := effectiveSecurity(spec, operation)
+				for _, requirement := range requirements {
+					if _, declared := requirement[scheme]; declared {
+						count++
+						assert.Equal(t, operationID, operation.OperationID)
+						assert.Equal(t, openapi3.SecurityRequirements{{scheme: []string{}}}, requirements)
+					}
+				}
+			}
+		}
+		assert.Equal(t, 1, count, scheme)
+	}
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("登録専用スキームはユーザー作成操作だけが使う", func(t *testing.T) {
+			t.Parallel()
+			check(t, "BearerAuthRegistration", "PostUsers")
+		})
+		t.Run("照会専用スキームは本人の登録状態照会だけが使う", func(t *testing.T) {
+			t.Parallel()
+			check(t, "BearerAuthRegistrationStatus", "GetUsersMeRegistrationStatus")
+		})
+	})
+}
+
+// sample-api:end
+
 func TestBFFServiceSecurityDeclaration(t *testing.T) {
 	t.Parallel()
 

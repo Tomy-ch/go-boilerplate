@@ -1,0 +1,45 @@
+get:
+  operationId: GetUsersMeRegistrationStatus
+  tags:
+    - v1/users/me/registration-status
+  summary: 認証済みの本人の登録状態を取得
+  description: |
+    検証済みの Bearer トークンの issuer と subject を使って、本人のアプリ内登録状態を照会します。
+    登録前でも呼び出せます。登録の最終判定は POST /v1/users が行います。
+  security:
+    - BearerAuthRegistrationStatus: []
+  responses:
+    '200':
+      description: 本人の登録状態を取得しました。
+      headers:
+        Access-Control-Allow-Origin:
+          description: Origin がサーバーの許可リストに一致する場合に CORS ミドルウェアが付与します。
+          schema:
+            type: string
+        Cache-Control:
+          required: true
+          schema:
+            type: string
+            enum: [no-store]
+      content:
+        application/json:
+          schema:
+            $ref: '../../../../components/responses/users/UserRegistrationStatusResponse.yaml'
+          examples:
+            eligible:
+              value:
+                status: eligible
+            registered:
+              value:
+                status: registered
+            unavailable:
+              value:
+                status: unavailable
+    '401':
+      $ref: '../../../../components/schemas/errors/Unauthorized401.yaml'
+    '405':
+      $ref: '../../../../components/schemas/errors/MethodNotAllowed405.yaml'
+    '500':
+      $ref: '../../../../components/schemas/errors/InternalServerError500.yaml'
+    '503':
+      $ref: '../../../../components/schemas/errors/ServiceUnavailable503.yaml'

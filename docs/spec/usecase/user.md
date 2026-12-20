@@ -246,6 +246,7 @@ calls:
 errors:
   - FindByName / user.New / Create のエラーを伝播
   - 登録済みの主体からの 2 回目は identity_registrar.Register が Conflict を返す
+  - 物理削除で identity の結び付けが消えた主体は新しい内部ユーザーとして登録できる。ウェルカムクーポンも新たに発行する
   - ウェルカムクーポンの生成・永続化のエラーも伝播し、登録ごと巻き戻す
 notes:
   - 内部ユーザー ID は呼出元から受け取らずここで採番する。登録の入口には内部ユーザーがまだ無い主体が
