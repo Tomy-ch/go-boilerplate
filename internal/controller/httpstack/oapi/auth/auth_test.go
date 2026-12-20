@@ -25,6 +25,16 @@ import (
 // apiKeyScheme は、query の apiKey として宣言された securityScheme（StreamTicket と同じ形）です。
 var apiKeyScheme = &openapi3.SecurityScheme{Type: "apiKey", In: "query", Name: "ticket"}
 
+// ctxKeyForTest は、バリデータが渡す context を識別するためのテスト用キーです。
+type ctxKeyForTest struct{}
+
+// stubScheme は、dispatch の検証に使う SchemeAuthenticator です。
+type stubScheme struct {
+	name   string
+	err    error
+	called *bool
+}
+
 // sample-api:begin
 func Test_isRegistrationStatusOperation(t *testing.T) {
 	t.Parallel()
@@ -54,16 +64,6 @@ func Test_isRegistrationStatusOperation(t *testing.T) {
 }
 
 // sample-api:end
-
-// ctxKeyForTest は、バリデータが渡す context を識別するためのテスト用キーです。
-type ctxKeyForTest struct{}
-
-// stubScheme は、dispatch の検証に使う SchemeAuthenticator です。
-type stubScheme struct {
-	name   string
-	err    error
-	called *bool
-}
 
 func TestNewAuthenticator(t *testing.T) {
 	t.Parallel()
