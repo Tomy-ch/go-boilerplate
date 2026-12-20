@@ -40,7 +40,7 @@ const (
 func mockBFF(t *testing.T, calls int) auth.SchemeAuthenticator {
 	t.Helper()
 	scheme := schememock.NewMockSchemeAuthenticator(gomock.NewController(t))
-	scheme.EXPECT().Scheme().Return("BffServiceAuth")
+	scheme.EXPECT().Scheme().Return("BffServiceAuth").AnyTimes()
 	scheme.EXPECT().Authenticate(gomock.Any(), gomock.Any()).DoAndReturn(
 		func(_ context.Context, input *openapi3filter.AuthenticationInput) error {
 			if input.RequestValidationInput.Request.Header.Get(serviceHeader) != serviceFixture {
