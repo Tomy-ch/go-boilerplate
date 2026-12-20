@@ -32,11 +32,16 @@ const (
 	// このスキームでは、認証時に外部アイデンティティを内部ユーザーへ解決しません。
 	//nolint:gosec // G101: securityScheme の名前であって資格情報ではない
 	SchemeBearerRegistration = "BearerAuthRegistration"
-	// sample-api:begin
-	// SchemeBearerRegistrationStatus は、登録状態の照会に限り、認証時に内部ユーザーの解決を省く Bearer スキーム名です。
-	SchemeBearerRegistrationStatus = "BearerAuthRegistrationStatus"
-	// sample-api:end
 )
+
+// sample-api:begin
+
+// SchemeBearerRegistrationStatus は、登録状態の照会に限り、認証時に内部ユーザーの解決を省く Bearer スキーム名です。
+//
+//nolint:gosec // G101: securityScheme の名前であって資格情報ではない
+const SchemeBearerRegistrationStatus = "BearerAuthRegistrationStatus"
+
+// sample-api:end
 
 // SchemeAuthenticator は、Bearer 以外の 1 つの securityScheme を担当する認証器です。
 // NewAuthenticator が選び、検証結果は request の context スロットへ書き込みます。
@@ -86,9 +91,7 @@ func NewAuthenticator(
 
 		resolveIdentity := input.SecuritySchemeName != SchemeBearerRegistration
 		// sample-api:begin
-		route := input.RequestValidationInput.Route
-		if input.SecuritySchemeName == SchemeBearerRegistrationStatus &&
-			(route == nil || route.Operation == nil || route.Operation.OperationID != "GetUsersMeRegistrationStatus") {
+		if input.SecuritySchemeName == SchemeBearerRegistrationStatus && !isRegistrationStatusOperation(input.RequestValidationInput) {
 			failure := withHTTPStatus(xerrors.Wrap(ErrUnauthorizedSchemeUnsupported, input.SecuritySchemeName))
 			//nolint:contextcheck // input が内包する request の context のスロットへ書き戻すため
 			ctxhelper.SetAuthnFailure(req.Context(), failure)
@@ -123,6 +126,14 @@ func NewAuthenticator(
 		return nil
 	}, nil
 }
+
+// sample-api:begin
+func isRegistrationStatusOperation(input *openapi3filter.RequestValidationInput) bool {
+	route := input.Route
+	return route != nil && route.Operation != nil && route.Operation.OperationID == "GetUsersMeRegistrationStatus"
+}
+
+// sample-api:end
 
 // isBearerScheme は、scheme を Bearer 経路で扱ってよいかを返します。
 // 宣言が渡されない場合（nil）は Bearer とみなします — 既定の経路であり、spec 外からの呼び出しがこれに当たります。

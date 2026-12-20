@@ -25,6 +25,36 @@ import (
 // apiKeyScheme は、query の apiKey として宣言された securityScheme（StreamTicket と同じ形）です。
 var apiKeyScheme = &openapi3.SecurityScheme{Type: "apiKey", In: "query", Name: "ticket"}
 
+// sample-api:begin
+func Test_isRegistrationStatusOperation(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("登録状態照会の操作だけに一致する", func(t *testing.T) {
+			t.Parallel()
+			input := &openapi3filter.RequestValidationInput{
+				Route: &routers.Route{Operation: &openapi3.Operation{OperationID: "GetUsersMeRegistrationStatus"}},
+			}
+			assert.True(t, isRegistrationStatusOperation(input))
+		})
+	})
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("ルートを特定できなければ一致しない", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, isRegistrationStatusOperation(&openapi3filter.RequestValidationInput{}))
+		})
+		t.Run("操作を特定できなければ一致しない", func(t *testing.T) {
+			t.Parallel()
+			input := &openapi3filter.RequestValidationInput{Route: &routers.Route{}}
+			assert.False(t, isRegistrationStatusOperation(input))
+		})
+	})
+}
+
+// sample-api:end
+
 // ctxKeyForTest は、バリデータが渡す context を識別するためのテスト用キーです。
 type ctxKeyForTest struct{}
 

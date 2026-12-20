@@ -1,5 +1,6 @@
 //go:generate mockgen -source=$GOFILE -destination=mock/mock_$GOFILE.gen.go -package=mock_$GOPACKAGE
 
+// Package registration は、認証済み本人の登録状態を照会します。
 package registration
 
 import (
@@ -11,9 +12,6 @@ import (
 	"go-boilerplate/pkg/xerrors"
 )
 
-// Status は、認証済みの本人の登録状態です。
-type Status string
-
 const (
 	// Eligible は、本人に紐づくアイデンティティが存在せず、登録可能であることを示します。
 	Eligible Status = "eligible"
@@ -22,6 +20,9 @@ const (
 	// Unavailable は、本人に対応する内部ユーザーが利用できないことを示します。
 	Unavailable Status = "unavailable"
 )
+
+// Status は、認証済みの本人の登録状態です。
+type Status string
 
 // Usecase は、認証済みの本人の登録状態を照会します。
 type Usecase interface {

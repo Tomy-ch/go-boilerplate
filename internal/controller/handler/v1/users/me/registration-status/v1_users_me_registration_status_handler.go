@@ -1,6 +1,7 @@
 //go:generate oapi-codegen --include-tags=v1/users/me/registration-status --package=gen --generate=types -o ./gen/type.gen.go ../../../../../../../openapi/openapi.gen.yaml
 //go:generate oapi-codegen --include-tags=v1/users/me/registration-status --package=gen --generate=echo5-server,strict-server -o ./gen/server.gen.go ../../../../../../../openapi/openapi.gen.yaml
 
+// Package registrationstatus は、本人の登録状態を返す HTTP ハンドラを提供します。
 package registrationstatus
 
 import (

@@ -101,7 +101,8 @@ type GetUsersMeRegistrationStatusResponseObject interface {
 }
 
 type GetUsersMeRegistrationStatus200ResponseHeaders struct {
-	CacheControl string
+	AccessControlAllowOrigin *string
+	CacheControl             string
 }
 
 type GetUsersMeRegistrationStatus200JSONResponse struct {
@@ -116,6 +117,15 @@ func (response GetUsersMeRegistrationStatus200JSONResponse) VisitGetUsersMeRegis
 		return err
 	}
 	w.Header().Set("Content-Type", "application/json")
+	if response.Headers.AccessControlAllowOrigin != nil {
+		{
+			v, err := runtime.StyleParamWithOptions("simple", false, "Access-Control-Allow-Origin", *response.Headers.AccessControlAllowOrigin, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
+			if err != nil {
+				return fmt.Errorf("error styling response header Access-Control-Allow-Origin: %w", err)
+			}
+			w.Header().Set("Access-Control-Allow-Origin", v)
+		}
+	}
 	{
 		v, err := runtime.StyleParamWithOptions("simple", false, "Cache-Control", response.Headers.CacheControl, runtime.StyleParamOptions{ParamLocation: runtime.ParamLocationHeader, Type: "string", Format: ""})
 		if err != nil {

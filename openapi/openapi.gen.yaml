@@ -617,6 +617,10 @@ paths:
         '200':
           description: 本人の登録状態を取得しました。
           headers:
+            Access-Control-Allow-Origin:
+              description: Origin がサーバーの許可リストに一致する場合に CORS ミドルウェアが付与します。
+              schema:
+                type: string
             Cache-Control:
               required: true
               schema:
