@@ -121,8 +121,12 @@ function previousDestinations(
 function statusOf(plan: Plan): string[] {
   return [
     ...plan.destinations.map((item, i) => {
-      const stage = item.progress.stage === "created" ? `作成済み #${item.progress.issue}`
-        : item.progress.stage === "creating" ? `作成結果未確定 ${operationMarker(item.marker)}` : "未作成";
+      let stage = "未作成";
+      if (item.progress.stage === "created") {
+        stage = `作成済み #${item.progress.issue}`;
+      } else if (item.progress.stage === "creating") {
+        stage = `作成結果未確定 ${operationMarker(item.marker)}`;
+      }
       const sources = item.concern.sources.map((issue) => `#${issue}`).join(" ");
       return `  統合先 ${i + 1}: ${stage} ${item.concern.title} (元 Issue ${sources})`;
     }),
@@ -160,6 +164,21 @@ function isComplete(plan: Plan): boolean {
     && plan.sources.every((item) => item.stage === "closed");
 }
 
+function reconcileDestination(
+  item: Plan["destinations"][number], marker: string, body: string,
+  existing: ReturnType<ConsolidationGitHub["listDestinations"]>,
+): number {
+  const matches = existing.filter((candidate) => hasMarker(candidate.body, marker));
+  if (matches.length !== 1) {
+    throw new Error(`作成結果を一意に確認できません（照合 ${matches.length} 件）`);
+  }
+  const match = matches[0];
+  if (match.title !== item.concern.title || normalizedBody(match.body) !== normalizedBody(body)) {
+    throw new Error("保存済みの件名・本文と一致しません");
+  }
+  return match.number;
+}
+
 function advanceDestinations(plan: Plan, directory: string, github: ConsolidationGitHub): string[] {
   const blocked: string[] = [];
   let existing: ReturnType<ConsolidationGitHub["listDestinations"]> | undefined;
@@ -171,22 +190,13 @@ function advanceDestinations(plan: Plan, directory: string, github: Consolidatio
       let issue: number;
       if (item.progress.stage === "creating") {
         existing ??= github.listDestinations();
-        const matches = existing.filter((candidate) => hasMarker(candidate.body, marker));
-        if (matches.length !== 1) {
-          blocked.push(`統合先 ${i + 1} の作成結果を一意に確認できません（照合 ${matches.length} 件）`);
-          continue;
-        }
-        if (matches[0].title !== item.concern.title || normalizedBody(matches[0].body) !== normalizedBody(body)) {
-          blocked.push(`統合先 ${i + 1} が保存済みの件名・本文と一致しません`);
-          continue;
-        }
-        issue = issueNumber.parse(matches[0].number);
+        issue = reconcileDestination(item, marker, body, existing);
       } else {
         item.progress = { stage: "creating" };
         savePlan(directory, plan);
-        issue = issueNumber.parse(github.createDestination(item.concern.title, body));
+        issue = github.createDestination(item.concern.title, body);
       }
-      item.progress = { stage: "created", issue };
+      item.progress = { stage: "created", issue: issueNumber.parse(issue) };
       savePlan(directory, plan);
     } catch (error) {
       if (error instanceof PlanWriteError) throw error;
@@ -194,6 +204,40 @@ function advanceDestinations(plan: Plan, directory: string, github: Consolidatio
     }
   }
   return blocked;
+}
+
+function advanceSource(
+  plan: Plan, directory: string, github: ConsolidationGitHub,
+  source: Plan["sources"][number], destinations: number[],
+): void {
+  const marker = operationMarker(source.marker);
+  const body = `${marker}\n${renderRollupComment(destinations)}`;
+  const remote = github.readSource(source.issue);
+  const matches = remote.comments.filter((comment) => hasMarker(comment, marker));
+  const commented = matches.length === 1 && normalizedBody(matches[0]) === normalizedBody(body);
+  if (matches.length > 0 && !commented) {
+    throw new Error("参照コメントを一意に確認できません");
+  }
+  if (remote.closed) {
+    if (!commented) throw new Error("クローズ済みですが参照コメントを確認できません");
+    source.stage = "closed";
+    savePlan(directory, plan);
+    return;
+  }
+  if (source.stage === "closing") throw new Error("クローズ結果を確認できません");
+  if (!commented) {
+    if (source.stage !== "pending") throw new Error("参照コメントを確認できません");
+    source.stage = "commenting";
+    savePlan(directory, plan);
+    github.commentSource(source.issue, body);
+  }
+  source.stage = "commented";
+  savePlan(directory, plan);
+  source.stage = "closing";
+  savePlan(directory, plan);
+  github.closeSource(source.issue);
+  source.stage = "closed";
+  savePlan(directory, plan);
 }
 
 function advanceSources(plan: Plan, directory: string, github: ConsolidationGitHub): string[] {
@@ -205,45 +249,8 @@ function advanceSources(plan: Plan, directory: string, github: ConsolidationGitH
     const destinations = confirmed.get(source.issue);
     if (destinations === undefined) continue;
     if (plan.destinations.some((item) => item.progress.stage !== "created" && item.concern.sources.includes(source.issue))) continue;
-    const marker = operationMarker(source.marker);
-    const body = `${marker}\n${renderRollupComment(destinations)}`;
     try {
-      const remote = github.readSource(source.issue);
-      const matches = remote.comments.filter((comment) => hasMarker(comment, marker));
-      const commented = matches.length === 1 && normalizedBody(matches[0]) === normalizedBody(body);
-      if (matches.length > 0 && !commented) {
-        blocked.push(`元 Issue #${source.issue} の参照コメントを一意に確認できません`);
-        continue;
-      }
-      if (remote.closed) {
-        if (!commented) {
-          blocked.push(`元 Issue #${source.issue} はクローズ済みですが参照コメントを確認できません`);
-          continue;
-        }
-        source.stage = "closed";
-        savePlan(directory, plan);
-        continue;
-      }
-      if (source.stage === "closing") {
-        blocked.push(`元 Issue #${source.issue} のクローズ結果を確認できません`);
-        continue;
-      }
-      if (!commented) {
-        if (source.stage !== "pending") {
-          blocked.push(`元 Issue #${source.issue} の参照コメントを確認できません`);
-          continue;
-        }
-        source.stage = "commenting";
-        savePlan(directory, plan);
-        github.commentSource(source.issue, body);
-      }
-      source.stage = "commented";
-      savePlan(directory, plan);
-      source.stage = "closing";
-      savePlan(directory, plan);
-      github.closeSource(source.issue);
-      source.stage = "closed";
-      savePlan(directory, plan);
+      advanceSource(plan, directory, github, source, destinations);
     } catch (error) {
       if (error instanceof PlanWriteError) throw error;
       blocked.push(`元 Issue #${source.issue} を確認できません: ${String(error).split("\n")[0]}`);
@@ -271,7 +278,8 @@ export function runConsolidation(
       if (concerns.length === 0) return { status: ["統合: 新しい統合先がありません"], blocked: [] };
       const previous = previousDestinations(concerns, github.listDestinations());
       if (previous.length > 0) {
-        return { status: [], blocked: [`元 Issue を参照する統合先が既にあります: ${previous.map((n) => `#${n}`).join(" ")}`] };
+        const refs = previous.map((issue) => `#${issue}`).join(" ");
+        return { status: [], blocked: [`元 Issue を参照する統合先が既にあります: ${refs}`] };
       }
       plan = planSchema.parse(buildPlan(repository, concerns));
       savePlan(directory, plan);
