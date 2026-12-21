@@ -3,7 +3,7 @@ set -eu
 
 usage() {
   printf '%s\n' \
-    '使い方: sh .codex/scripts/runtime-check.sh start|stop|ps|logs' \
+    '使い方: sh .codex/scripts/runtime-check.sh start|stop|ps|port|logs' \
     '        sh .codex/scripts/runtime-check.sh get|head|get-trace /PATH [SEEDED_SUBJECT]' >&2
   exit 2
 }
@@ -12,7 +12,7 @@ usage() {
 operation=$1
 shift
 case "$operation" in
-  start|stop|ps|logs) [ "$#" -eq 0 ] || usage ;;
+  start|stop|ps|port|logs) [ "$#" -eq 0 ] || usage ;;
   get|head|get-trace)
     [ "$#" -ge 1 ] && [ "$#" -le 2 ] || usage
     case "$1" in /*) ;; *) usage ;; esac
@@ -47,6 +47,7 @@ case "$operation" in
   start) exec make serve INFRA_NO_RECREATE=--no-recreate ;;
   stop) exec make ai-serve-stop ;;
   ps) exec docker ps --all --filter "label=com.docker.compose.project=$APP_PROJECT" ;;
+  port) exec docker port "$APP_PROJECT-api_server-1" ;;
   logs) exec docker logs --tail 100 "$APP_PROJECT-api_server-1" ;;
 esac
 
