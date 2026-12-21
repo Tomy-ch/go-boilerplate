@@ -75,12 +75,13 @@ func (m *mockIssuer) issue(ctx context.Context, subject string) (signin.Step, er
 		httpclient.WithBody([]byte(form.Encode())),
 	)
 	resp, err := m.client.Do(ctx, request)
-	if xerrors.Is(err, apperror.ErrTooManyRequests) && resp != nil {
+	if xerrors.Is(err, apperror.ErrTooManyRequests) {
 		if delay, ok := resp.RetryAfter(m.clock.Now()); ok {
 			return signin.Step{}, &signin.RateLimitError{Delay: delay}
 		}
+		return signin.Step{}, err
 	}
-	if xerrors.Is(err, apperror.ErrTooManyRequests) || xerrors.Is(err, apperror.ErrCanceled) {
+	if xerrors.Is(err, apperror.ErrCanceled) {
 		return signin.Step{}, err
 	}
 	if err != nil || resp == nil {

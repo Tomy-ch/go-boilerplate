@@ -20,4 +20,7 @@ func TestResponse_RetryAfter(t *testing.T) {
 	resp.Header["Retry-After"] = []string{strconv.FormatInt(math.MaxInt64/int64(time.Second)+1, 10)}
 	_, ok = resp.RetryAfter(now)
 	assert.False(t, ok)
+
+	_, ok = (*Response)(nil).RetryAfter(now)
+	assert.False(t, ok)
 }

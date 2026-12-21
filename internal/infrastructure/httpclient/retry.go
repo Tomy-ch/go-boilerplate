@@ -87,6 +87,9 @@ func retryWait(attempt int, profile Profile, resp *Response, now time.Time) time
 
 // RetryAfter は、上流が指定した有効な待機時間を返します。
 func (r *Response) RetryAfter(now time.Time) (time.Duration, bool) {
+	if r == nil {
+		return 0, false
+	}
 	return retryAfter(r.Header, now)
 }
 
