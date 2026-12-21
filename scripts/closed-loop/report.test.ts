@@ -289,6 +289,26 @@ describe("foldWindowEvents", () => {
       const out = foldWindowEvents([claude(150, "s1"), claude(160, "s2")], { from: 100, to: 200 });
       expect(out.events).toHaveLength(2);
     });
+
+    it("Codex のログだけを窓の期間内に絞り、識別子のないイベントを同じセッションに数える", () => {
+      const prompt = (at: number) =>
+        line({
+          type: "event_msg",
+          timestamp: new Date(at * 1000).toISOString(),
+          payload: { type: "user_message" },
+        });
+      const failure = line({
+        type: "response_item",
+        timestamp: new Date(160 * 1000).toISOString(),
+        payload: { type: "function_call_output", output: "Script failed" },
+      });
+      const contents = [[prompt(150), prompt(151), failure, prompt(900)].join("\n"), claude(155, "s1")];
+      const result = foldWindowEvents(contents, { from: 100, to: 200 }, "codex");
+      expect(result.sessions).toBe(1);
+      expect(result.facts.prompts).toBe(2);
+      expect(result.facts.toolFailures).toBe(1);
+      expect(result.facts.skillCalls).toBeUndefined();
+    });
   });
 
   describe("異常系", () => {

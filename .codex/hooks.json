@@ -2,7 +2,7 @@
   "hooks": {
     "SessionStart": [
       {
-        "matcher": "startup|resume|clear|compact",
+        "matcher": "startup|resume|clear|compact|fork",
         "hooks": [
           {
             "type": "command",
@@ -12,7 +12,7 @@
           },
           {
             "type": "command",
-            "command": "\"$(git rev-parse --show-toplevel 2>/dev/null || pwd)\"/.agents/closed-loop/marks.sh --hook session-start"
+            "command": "\"$(git rev-parse --show-toplevel 2>/dev/null || pwd)\"/.agents/closed-loop/marks.sh --hook session-start codex"
           },
           {
             "type": "command",
@@ -26,7 +26,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"$(git rev-parse --show-toplevel 2>/dev/null || pwd)\"/.agents/closed-loop/marks.sh --hook pre-compact"
+            "command": "\"$(git rev-parse --show-toplevel 2>/dev/null || pwd)\"/.agents/closed-loop/marks.sh --hook pre-compact codex"
           }
         ]
       }
@@ -36,7 +36,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"$(git rev-parse --show-toplevel 2>/dev/null || pwd)\"/.agents/closed-loop/marks.sh --hook session-end"
+            "command": "\"$(git rev-parse --show-toplevel 2>/dev/null || pwd)\"/.agents/closed-loop/marks.sh --hook session-end codex"
           }
         ]
       }
