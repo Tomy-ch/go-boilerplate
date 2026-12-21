@@ -25,7 +25,12 @@ type fixtureProvider struct {
 	answer func(context.Context, boundary.Ticket, string) (boundary.Step, error)
 }
 
-func newScenario(t *testing.T, fixture fixtureProvider, initial time.Time, step time.Duration) (*Service, *testkit.StepClock, *idempotencymock.MockStore) {
+func newScenario(
+	t *testing.T,
+	fixture fixtureProvider,
+	initial time.Time,
+	step time.Duration,
+) (*Service, *testkit.StepClock, *idempotencymock.MockStore) {
 	t.Helper()
 	ctrl := gomock.NewController(t)
 	store := idempotencymock.NewMockStore(ctrl)
@@ -71,7 +76,13 @@ func TestService_Continue(t *testing.T) {
 			require.NotNil(t, start.Challenge)
 			require.NoError(t, clk.Sleep(t.Context(), time.Second))
 
-			params := ContinueParams{Caller: caller, AttemptID: in.AttemptID, Continuation: start.Challenge.Continuation, Kind: boundary.TOTP, Code: "012345"}
+			params := ContinueParams{
+				Caller:       caller,
+				AttemptID:    in.AttemptID,
+				Continuation: start.Challenge.Continuation,
+				Kind:         boundary.TOTP,
+				Code:         "012345",
+			}
 			next, err := service.Continue(t.Context(), params)
 			require.NoError(t, err)
 			require.NotNil(t, next.Challenge)
