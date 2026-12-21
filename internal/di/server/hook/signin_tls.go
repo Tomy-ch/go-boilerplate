@@ -24,6 +24,8 @@ func NewSignInTLS(e *echo.Echo, cfg *config.LocalSignInConfig, srvCfg *config.Se
 		}
 		e.ServeHTTP(w, r)
 	})
+	srv.TLSConfig = &tls.Config{MinVersion: tls.VersionTLS12}
+
 	return Provisioner{
 		Name: "local-sign-in-tls",
 		Provision: func(ctx context.Context) error {
@@ -31,7 +33,7 @@ func NewSignInTLS(e *echo.Echo, cfg *config.LocalSignInConfig, srvCfg *config.Se
 			if err != nil {
 				return xerrors.Wrap(err, "invalid local sign-in TLS certificate or key")
 			}
-			srv.TLSConfig = &tls.Config{Certificates: []tls.Certificate{cert}}
+			srv.TLSConfig.Certificates = []tls.Certificate{cert}
 			ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", cfg.ListenAddress())
 			if err != nil {
 				return xerrors.Wrap(err, "failed to listen for local sign-in")
