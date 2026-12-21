@@ -150,8 +150,9 @@ func TestLocalSignInConfig_ListenAddress(t *testing.T) {
 
 func TestLocalSignInConfig_TokenURL(t *testing.T) {
 	t.Parallel()
-	cfg := LocalSignInConfig{tokenURL: "http://mock.example.test/default/token"}
-	assert.Equal(t, "http://mock.example.test/default/token", cfg.TokenURL())
+	endpoint := url.URL{Scheme: "http", Host: "mock.example.test", Path: "/default/token"}
+	cfg := LocalSignInConfig{tokenURL: endpoint.String()}
+	assert.Equal(t, endpoint.String(), cfg.TokenURL())
 	assert.Empty(t, (&LocalSignInConfig{}).TokenURL())
 }
 

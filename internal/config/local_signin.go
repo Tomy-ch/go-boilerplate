@@ -9,13 +9,13 @@ import (
 )
 
 type localSignInEnv struct {
-	Enabled         bool   `env:"ENABLED" envDefault:"false"`
+	Enabled         bool   `env:"ENABLED"          envDefault:"false"`
 	ContainerListen bool   `env:"CONTAINER_LISTEN" envDefault:"false"`
-	TLSCertificate  string `env:"TLS_CERT" envDefault:""`
-	TLSKey          string `env:"TLS_KEY" envDefault:""`
-	BFFPublicKey    string `env:"BFF_PUBLIC_KEY" envDefault:""`
+	TLSCertificate  string `env:"TLS_CERT"         envDefault:""`
+	TLSKey          string `env:"TLS_KEY"          envDefault:""`
+	BFFPublicKey    string `env:"BFF_PUBLIC_KEY"   envDefault:""`
 	MockIssuerPort  uint16 `env:"MOCK_ISSUER_PORT" envDefault:"0"`
-	FixtureInput    string `env:"FIXTURE_INPUT" envDefault:""`
+	FixtureInput    string `env:"FIXTURE_INPUT"    envDefault:""`
 }
 
 // LocalSignInConfig は、開発専用サインインの起動設定です。
@@ -63,7 +63,10 @@ func localSignInConfig(cfg Loader, embeddedEnv string) (LocalSignInConfig, error
 		return LocalSignInConfig{}, nil
 	}
 	if embeddedEnv != EnvLocal || cfg.App.Env != EnvLocal || cfg.App.Mode != DevelopmentMode {
-		return LocalSignInConfig{}, xerrors.Wrap(ErrFailedToParseConfig, "local sign-in requires embedded and effective local development configuration")
+		return LocalSignInConfig{}, xerrors.Wrap(
+			ErrFailedToParseConfig,
+			"local sign-in requires embedded and effective local development configuration",
+		)
 	}
 	if !opt.Enabled || opt.TLSCertificate == "" || opt.TLSKey == "" || opt.BFFPublicKey == "" ||
 		opt.MockIssuerPort == 0 || opt.FixtureInput == "" {

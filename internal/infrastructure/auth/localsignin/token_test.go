@@ -18,7 +18,7 @@ import (
 func TestNew(t *testing.T) {
 	t.Parallel()
 	clk := testkit.NewMockClock(t, time.Time{})
-	provider := New(nil, nil, clk, Config{Issuer: "http://localhost:2014/default", TokenURL: tokenEndpoint})
+	provider := New(nil, nil, clk, Config{Issuer: "http://localhost:2014/default", TokenURL: fixtureIssuerEndpoint.String()})
 	require.NotNil(t, provider)
 	assert.Equal(t, clk, provider.issuer.clock)
 	assert.Equal(t, "http://localhost:2014/default", provider.issuer.issuer)
@@ -26,7 +26,7 @@ func TestNew(t *testing.T) {
 
 func TestNewProfile(t *testing.T) {
 	t.Parallel()
-	profile := NewProfile(tokenEndpoint, "localhost:2014")
+	profile := NewProfile(fixtureIssuerEndpoint.String(), "localhost:2014")
 	assert.Equal(t, 1, profile.Profile.MaxAttempts)
 	assert.True(t, profile.Profile.AllowPrivateNetwork)
 	assert.False(t, profile.Profile.PropagateTrace)

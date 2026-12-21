@@ -20,7 +20,10 @@ var (
 	// ErrExpired は、試行または継続値を利用できないことを表します。
 	ErrExpired = apperror.WithMeta(xerrors.Wrap(apperror.ErrGone, "sign-in attempt expired"), apperror.NewMeta("AUTH_ATTEMPT_EXPIRED"))
 	// ErrProvider は、プロバイダーから有効な認証結果を得られない場合のエラーです。
-	ErrProvider = apperror.WithMeta(xerrors.Wrap(apperror.ErrUnavailable, "sign-in provider unavailable"), apperror.NewMeta("AUTH_PROVIDER_UNAVAILABLE"))
+	ErrProvider = apperror.WithMeta(
+		xerrors.Wrap(apperror.ErrUnavailable, "sign-in provider unavailable"),
+		apperror.NewMeta("AUTH_PROVIDER_UNAVAILABLE"),
+	)
 	// ErrUnsupported は、返された認証結果や追加入力に対応していない場合のエラーです。
 	ErrUnsupported = apperror.WithMeta(
 		xerrors.Wrap(apperror.ErrUnavailable, "sign-in provider challenge unsupported"),
