@@ -49,10 +49,10 @@ prefix_rule(
 )
 
 prefix_rule(
-    pattern = ["sh", ".codex/scripts/runtime-check.sh", ["start", "stop", "ps", "logs", "get", "head", "get-trace"]],
+    pattern = ["sh", ".codex/scripts/runtime-check.sh", ["start", "stop", "ps", "port", "logs", "get", "head", "get-trace"]],
     decision = "allow",
     justification = "所有 DB スロットの動作確認と、そのリクエストのトレース取得を許可する",
-    match = ["sh .codex/scripts/runtime-check.sh ps", "sh .codex/scripts/runtime-check.sh get /health"],
+    match = ["sh .codex/scripts/runtime-check.sh ps", "sh .codex/scripts/runtime-check.sh port", "sh .codex/scripts/runtime-check.sh get /health"],
     not_match = ["sh .codex/scripts/runtime-check.sh exec", "sh .codex/scripts/runtime-check.sh trace arbitrary-id", "docker ps", "curl http://127.0.0.1:8080/"],
 )
 

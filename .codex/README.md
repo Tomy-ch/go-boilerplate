@@ -83,8 +83,8 @@ For runtime verification in a worktree with an owned DB slot, use
 `sh .codex/scripts/runtime-check.sh` with one operation per invocation:
 
 - `start` runs the normal `serve` flow, keeping existing shared infrastructure containers in place.
-- `ps`, `logs`, and `stop` operate on the worktree's app project. Logs are limited to the last 100
-  API container lines.
+- `ps`, `port`, `logs`, and `stop` operate on the worktree's app project. `port` shows the API
+  container's published ports. Logs are limited to the last 100 API container lines.
 - `get /PATH [SEEDED_SUBJECT]` and `head /PATH [SEEDED_SUBJECT]` target the worktree's published
   API port. Omit the subject for an anonymous request. Supplying it obtains a token from the
   worktree's mock provider. The HTTP response goes to stdout and its trace ID to stderr.
@@ -93,6 +93,10 @@ For runtime verification in a worktree with an owned DB slot, use
 
 This preapproval covers the operations above. Endpoint mutations and shared infrastructure
 maintenance follow their existing authorization procedures.
+
+Run `sh .codex/scripts/gh-pr-merge.sh PR_NUMBER` for a requested GBP pull request merge.
+The script requires a GBP checkout with GBP as its `origin`, accepts one numeric PR number, and
+uses a merge commit under GitHub's branch protection.
 
 For the Make targets approved in `rules/routine-approvals.rules`, invoke
 `sh .codex/scripts/make-ai.sh ai-<target>` (and pass `BASE=origin/release/vX.Y.Z` only for the
