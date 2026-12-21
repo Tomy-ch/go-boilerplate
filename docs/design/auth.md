@@ -86,6 +86,20 @@ A03 an initial or repeated challenge, A04 malformed input, A05 caller or user re
 or consumed continuation, A07 throttling, A08 a provider outage or missing configuration, A09 an
 unsupported provider result, and A10 an internal failure.
 
+The opt-in local adapter is wired only for an API built and run as local in development mode.
+The dedicated HTTPS listener serves the two sign-in operations. The HTTP listener denies BFF
+credentials. The service JWT has a pinned local public key, issuer, audience and caller, separate
+from the standard access-token verifier. The adapter evaluates synthetic credentials before calling
+the existing mock token endpoint. GBP verifies the returned access token through its normal JWT
+authenticator and checks the expected external subject before completing the sign-in.
+
+GBP reserves the BFF-scoped attempt ID before the provider call. The ID is retained for at least
+24 hours and through restart until swept by the existing idempotency GC. Only the reservation is
+stored in the database. A known refusal or uncertain provider result also consumes the attempt.
+Challenge state remains in the serving process, is consumed atomically, and expires no later than
+three minutes after the attempt started. Restart invalidates outstanding continuations. The fixtures
+and BFF credential parameters are in the [local environment guide](../maintenance/local-environment.md#local-bff-sign-in).
+
 Design principles (invariants):
 
 - **Fail-closed.** No error ever grants access. Every verification *failure* — a verdict reached about the credential — normalizes to `apperror.ErrUnauthenticated` (`401`), with the underlying cause preserved in the error chain for logs/traces. An *inability to verify* is a different fact and keeps its own classification: when the signing key cannot be fetched or the request's context ends, the error stays `apperror.ErrUnavailable` (`503`) or `apperror.ErrCanceled` (`499`), because it says nothing about the token and a `401` would tell the client to fix a credential nobody examined. Both are denials; only the reason reported differs.

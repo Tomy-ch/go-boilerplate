@@ -269,6 +269,49 @@ graph LR
   so acquiring a slot is an **opt-in for parallel work** rather than a prerequisite.
 - **All details — leasing, bootstrap, `make slot-acquire` / `slot-free` / `slot-release`, etc. — are in the canonical [db-worktree-pool.md](db-worktree-pool.md).**
 
+## Local BFF sign-in
+
+Acquire the worktree DB slot and initialize its schema and seed data as usual. Start the app with
+`make serve LOCAL_SIGN_IN=1`. Provide the following settings before starting it. Use absolute paths
+outside the checkout for all files.
+
+|Variable|Purpose|
+|---|---|
+|`LOCAL_SIGN_IN_CERT_FILE`|Server certificate trusted by the BFF, with a DNS SAN for `localhost`|
+|`LOCAL_SIGN_IN_KEY_FILE`|Private key matching the server certificate|
+|`LOCAL_SIGN_IN_BFF_PUBLIC_FILE`|PEM RSA public key for BFF credentials, at least 2048 bits|
+|`GOBP_LOCAL_SIGN_IN_FIXTURE_INPUT`|Synthetic password accepted by the fixture accounts, for example `local-fixture-only`|
+
+Only the BFF needs the BFF private signing key. The API mounts the three listed files read-only.
+Inspect the published port with `docker port <api-container> 8443/tcp` and use
+`https://localhost:<port>` for the two sign-in requests. Recheck the port after container restart or recreation.
+The BFF must trust the local CA, verify the host name, and call the ordinary Bearer API on its
+existing URL. Stop this stack with `make serve-stop LOCAL_SIGN_IN=1` and the same settings.
+
+Send a service JWT in `X-Bff-Credential` using RS256 with `iss=urn:gbp:local:njbp`,
+`sub=njbp`, and `aud=urn:gbp:local:sign-in`. Set integer `iat`, `nbf`, and `exp` timestamps.
+Set `nbf` at or after `iat`, and `exp` within 60 seconds of `iat`. Send a new attempt ID for each
+start, and pass the same attempt ID and latest continuation to each challenge. Keep both the
+service credential and the returned access token on the server. Actual service trust policy is
+deployment-specific and is configured separately from this local overlay.
+
+Use synthetic inputs only. All successful fixture accounts accept the configured fixture input value.
+The TOTP fixture code is the string `012345`. Other passwords and unknown login IDs are rejected.
+
+|Login ID|Expected result|
+|---|---|
+|`registered@example.test`|Immediate completion with seeded subject `user-john-doe`|
+|`unregistered@example.test`|Immediate completion with `owner-login-unregistered`, which starts as eligible|
+|`unavailable@example.test`|Immediate completion with seeded withdrawn subject `user-charlie-davis`|
+|`totp@example.test`|One TOTP input before completion with `user-john-doe`|
+|`repeat@example.test`|Two TOTP inputs before completion, with a fresh continuation for the second input|
+|`expire@example.test`|TOTP continuation expires after 10 seconds|
+
+After completion, use the returned access token with the normal authorization header. Verify
+`GET /v1/users/me/registration-status`. For `eligible` call `POST /v1/users` with a new idempotency
+key and then check the registration status again. Fetch `/v1/users/me/roles` only for
+`registered`. An `unavailable` identity cannot register or access protected resources.
+
 ## Related documents
 
 | Purpose | Reference |

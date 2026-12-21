@@ -30,6 +30,7 @@ type Config struct {
 	objectStorage ObjectStorageConfig
 	realtime      RealtimeConfig
 	endpoint      EndpointConfig
+	localSignIn   LocalSignInConfig
 }
 
 // OperatingSystemConfig は、OS レベルの設定（タイムゾーン）を保持します。

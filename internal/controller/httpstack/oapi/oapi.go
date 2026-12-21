@@ -2,8 +2,12 @@
 package oapi
 
 import (
+	"strconv"
+	"time"
+
 	"go-boilerplate/internal/controller/ctxhelper"
 	"go-boilerplate/internal/controller/server"
+	"go-boilerplate/internal/usecase/boundary/signin"
 	"go-boilerplate/pkg/xerrors"
 
 	echomw "github.com/labstack/echo/v5/middleware"
@@ -14,10 +18,9 @@ import (
 	"github.com/labstack/echo/v5"
 )
 
-// Middleware は、OpenAPI スキーマに基づくリクエストバリデーション（認証は authFunc 経由）を行うミドルウェアを返します。
-// バリデーション実行前にリクエストコンテキストへ authn スロット（ctxhelper.WithAuthn）と stream grant スロット
-// （ctxhelper.WithStreamGrant）を注入するため、authFunc はそのスロットへ認証結果を書き込めます。
-// 認証が失敗したリクエストは、spec がそれを任意と宣言していてもハンドラへ到達しません（failClosed）。
+// Middleware は、OpenAPI スキーマでリクエストを検証し、authFunc で認証します。
+// authFunc は、サインインの BFF 認証結果を含め、リクエストコンテキストに認証結果を書き込めます。
+// 認証が失敗したリクエストは、spec がそれを任意と宣言していてもハンドラへ到達しません。
 // サインインと追加認証の Echo HTTP エラーは、ステータスを保ち、メッセージを空にして返します。
 func Middleware(
 	spec *openapi3.T,
@@ -38,11 +41,15 @@ func Middleware(
 			isSignIn := server.IsSignInPath(req.URL.Path)
 			if isSignIn {
 				c.Response().Header().Set(echo.HeaderCacheControl, "no-store")
+				req = req.WithContext(ctxhelper.WithBFF(req.Context()))
 			}
 			req = req.WithContext(ctxhelper.WithStreamGrant(ctxhelper.WithAuthn(req.Context())))
 			c.SetRequest(req)
 
 			err := oapiValidator(failClosed(next))(c)
+			if isSignIn {
+				setSignInRetryAfter(c, err)
+			}
 			var httpErr *echo.HTTPError
 			if isSignIn && xerrors.As(err, &httpErr) {
 				return echo.NewHTTPError(httpErr.Code, "")
@@ -50,6 +57,18 @@ func Middleware(
 			return err
 		}
 	}
+}
+
+func setSignInRetryAfter(c *echo.Context, err error) {
+	var limited *signin.RateLimitError
+	if !xerrors.As(err, &limited) {
+		return
+	}
+	seconds := int64(limited.Delay / time.Second)
+	if limited.Delay%time.Second != 0 {
+		seconds++
+	}
+	c.Response().Header().Set("Retry-After", strconv.FormatInt(seconds, 10))
 }
 
 // failClosed は、認証に失敗したリクエストをハンドラへ到達させず、その失敗を返します。
