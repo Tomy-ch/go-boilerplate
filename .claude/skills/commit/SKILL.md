@@ -18,15 +18,16 @@ This command intentionally bypasses lefthook on every commit (`git commit --no-v
 
 ## Step 0. Auto-format
 
-Run `make gate-fix` once at the very start to absorb formatting fixes (gofmt / goimports / auto-fixable lint rules). This removes the most common source of noise from the subsequent diff inspection and reduces the chance the Step 6 verification fails on pure formatting.
+Before the first command that can change the repository, record the current HEAD as `ORIGINAL_HEAD`. It is the baseline every later failure inspection compares against, and the rollback target if anything fails during Step 5. Then run `make gate-fix` once to absorb formatting fixes (gofmt / goimports / auto-fixable lint rules). This removes the most common source of noise from the subsequent diff inspection and reduces the chance the Step 6 verification fails on pure formatting.
 
 ```sh
+git rev-parse HEAD   # save as ORIGINAL_HEAD
 make gate-fix
 ```
 
 `gate-fix` rather than `fix`, because this runs on every `/commit` and `fix` drives the same full-config golangci-lint as `lint`. `.makefiles/load.mk` therefore defers it in the `ci-first` band along with the other heavy gates (`repo-ops` §19) and CI's lint reports the formatting drift instead. A bare `make go-fix` still runs unconditionally — an explicitly typed command does what it says.
 
-If `make gate-fix` itself fails, abort and report the failure to the user. Do not continue. Any changes it produces are folded into the working tree and become part of the candidate change set inspected in Step 2. When the band deferred it, it produces no changes by design — do not read that as evidence the tree was already formatted.
+If `make gate-fix` itself fails or is interrupted, do not continue: follow [Failure inspection](#failure-inspection) against `ORIGINAL_HEAD`, report, and stop. Any changes it produces are folded into the working tree and become part of the candidate change set inspected in Step 2. When the band deferred it, it produces no changes by design — do not read that as evidence the tree was already formatted.
 
 ## Step 1. Pre-flight Checks
 
@@ -34,7 +35,7 @@ Run these in parallel:
 
 ```sh
 git rev-parse --abbrev-ref HEAD                      # current branch
-git rev-parse HEAD                                   # current HEAD commit (save as ORIGINAL_HEAD)
+git rev-parse HEAD                                   # current HEAD commit (must still equal ORIGINAL_HEAD)
 git status --porcelain                               # staged + unstaged
 git diff --shortstat                                 # unstaged summary
 git diff --staged --shortstat                        # staged summary
@@ -43,7 +44,7 @@ git rev-parse --verify CHERRY_PICK_HEAD 2>/dev/null  # detect ongoing cherry-pic
 git rev-parse --verify REBASE_HEAD 2>/dev/null       # detect ongoing rebase
 ```
 
-Save the current HEAD commit hash as `ORIGINAL_HEAD`. This is the rollback target if anything fails during Step 5.
+`ORIGINAL_HEAD` was recorded in Step 0. If HEAD no longer equals it, something other than formatting moved the branch: follow [Failure inspection](#failure-inspection) and stop rather than re-recording the baseline. The only exception is the user-approved branch switch in the Merged-PR check below, which re-records `ORIGINAL_HEAD` after it succeeds.
 
 Bail out (do not commit) if any of the following:
 
@@ -77,7 +78,7 @@ Interpret the result:
       git switch -c <new-branch> "origin/$BASE"
       ```
 
-      The base here is the **current** active release line, which `make base-branch` resolves from `origin`'s live state — not the merged PR's `baseRefName`. That field records the line the old work merged into, and a release line may well have opened since; branching off it would start the new work one generation behind. This is also why `gh repo view --json defaultBranchRef` is not the answer: the GitHub default branch lags behind the active line too. Note that `git switch -c … origin/release/*` sets the new branch's upstream to the **protected** base, so the eventual push must use an explicit refspec (`git push -u origin <new-branch>`), never a bare `git push` (which would target the protected base). The uncommitted working-tree changes carry over to the new branch; continue the normal flow (Step 2 onward) on it. **Exception:** under `--dry-run`, do not switch branches — only surface the warning and the recommended command, then proceed with the dry-run proposal.
+      The base here is the **current** active release line, which `make base-branch` resolves from `origin`'s live state — not the merged PR's `baseRefName`. That field records the line the old work merged into, and a release line may well have opened since; branching off it would start the new work one generation behind. This is also why `gh repo view --json defaultBranchRef` is not the answer: the GitHub default branch lags behind the active line too. Note that `git switch -c … origin/release/*` sets the new branch's upstream to the **protected** base, so the eventual push must use an explicit refspec (`git push -u origin <new-branch>`), never a bare `git push` (which would target the protected base). The uncommitted working-tree changes carry over to the new branch. After the switch succeeds, run `git rev-parse HEAD` and record the result as `ORIGINAL_HEAD` before Step 2 — the old branch's SHA does not mark where this run's commits start on the new branch (once merged it may even be an ancestor, making `<ORIGINAL_HEAD>..HEAD` list base commits as this run's), so it can serve as neither the failure-inspection baseline nor the rollback target. Then continue the normal flow (Step 2 onward) on the new branch. **Exception:** under `--dry-run`, do not switch branches — only surface the warning and the recommended command, then proceed with the dry-run proposal.
     - 「このブランチのまま続ける」 — the user accepts committing on the merged branch; continue on the current branch.
 - **`state` is `CLOSED`** (closed without merge) → not blocked, but note it to the user once (the branch's PR was closed) and continue.
 
@@ -191,9 +192,13 @@ When `--dry-run` is set, print the proposal and stop. Do not stage or commit.
 
 ## Step 5. Execute Each Commit
 
-For each approved group, run the following in order:
+For each approved group, run the following in order. Before its `git add`, record the group's baseline: the current HEAD as `GROUP_HEAD` and the already-staged path list as `GROUP_STAGED`.
 
 ```sh
+# Record this group's baseline before staging
+git rev-parse HEAD                    # save as GROUP_HEAD
+git diff --cached --name-status       # save as GROUP_STAGED
+
 # Stage only the files belonging to this group (never use -A / .)
 git add path/to/file1 path/to/file2
 
@@ -223,19 +228,39 @@ EOF
 
 ### Error handling
 
-If `git add` or `git commit` fails for any group (file-path typo, mid-operation state that slipped through pre-flight, GPG signing failure, etc.):
+If `git add` or `git commit` fails or is interrupted for any group (file-path typo, mid-operation state that slipped through pre-flight, GPG signing failure, a killed process, etc.):
 
-1. Stop further commits immediately. Do not continue with the next group.
-2. Report to the user:
-   - Which group failed (`[k]` index and proposed title)
-   - The captured stderr from the failed command
-   - The commits already created in this session: `git log --oneline <ORIGINAL_HEAD>..HEAD`
-3. Use `AskUserQuestion` to ask how to recover:
-   - Question: 「ここまでに作成したコミットをどうしますか？」
-   - Options:
-     - 「ロールバックする (`git reset --mixed <ORIGINAL_HEAD>`)」 — rewinds HEAD to the saved `ORIGINAL_HEAD`, leaves all changes in the working tree, clears the index
-     - 「そのまま残して停止する」 — keep the partial commits and hand control back to the user
-4. If the user chooses rollback, run `git reset --mixed <ORIGINAL_HEAD>` and confirm with `git status` and `git log --oneline -n 3`. Never use `--hard`.
+1. Stop further commits immediately. Do not continue with the next group, and do not retry the failed command.
+2. Follow [Failure inspection](#failure-inspection) against `GROUP_HEAD` / `GROUP_STAGED` before saying anything about recovery. A failed or interrupted `git add` / `git commit` can still have updated the index or created the commit, so the exit status alone does not say what state the branch is in.
+
+### Failure inspection
+
+Step 0's formatting, Step 5's staging and commit, and Step 6's verification all come here when they fail or are interrupted. Inspect the worktree first: no retry, rollback, reset, or further commit happens before this inspection has been reported.
+
+1. Run `git rev-parse HEAD` and compare it with the recorded HEAD for the phase that failed — `GROUP_HEAD` for a group failure, `ORIGINAL_HEAD` for Step 0, `VERIFY_HEAD` for Step 6.
+2. Check that `ORIGINAL_HEAD` is still an ancestor of HEAD with `git merge-base --is-ancestor <ORIGINAL_HEAD> HEAD` (exit 0 = ancestor). This command is outside this skill's `allowed-tools`, so it may ask for permission; if it is denied or unavailable, record the ancestry as unverified and report it that way.
+   - When it is an ancestor, list this run's commits with `git log --oneline <ORIGINAL_HEAD>..HEAD`. For each, read `git log -1 --name-status <commit>` (and `git log -1 -p <commit>` when needed) and compare it with the approved grouping, noting any path that belongs to no approved group.
+   - When it is not an ancestor, or ancestry is unverified, do not attribute the history to this run: report the unexpected HEAD instead.
+3. Run `git status --short --branch`, `git diff --cached`, and `git diff`. For a group failure, compare the staged paths with `GROUP_STAGED` and the group's file list. Use the status output to account for untracked paths, which neither diff shows.
+4. Treat anything you could not read, or a recorded baseline that is missing, as unknown — say so rather than inferring it.
+5. Report in Japanese, then stop:
+   - the failed command and its exit status (if known) and captured stderr, plus which group failed (`[k]` index and proposed title) when it was Step 5
+   - whether HEAD moved, and from which recorded HEAD
+   - the commits actually created and their contents, and any unexpected paths
+   - what remains staged and unstaged (including untracked paths)
+   - what could not be verified
+
+Recovery comes only after that report:
+
+- **Step 5 group failure, and the inspected state shows commits from this run on top of `ORIGINAL_HEAD`** → use `AskUserQuestion`:
+  - Question: 「ここまでに作成したコミットをどうしますか？」
+  - Options:
+    - 「ロールバックする (`git reset --mixed <ORIGINAL_HEAD>`)」 — rewinds HEAD to `ORIGINAL_HEAD`, keeps every change in the working tree, clears the index
+    - 「そのまま残して停止する」 — keep the commits and hand control back to the user
+
+  If the user chooses rollback, run `git reset --mixed <ORIGINAL_HEAD>` and confirm with `git status` and `git log --oneline -n 3`. Never use `--hard`.
+- **Ancestry not verified, HEAD unexpected, or nothing to undo** → do not offer the reset; hand the reported state back to the user.
+- **Step 6 verification failure** → never offer or run a reset. The commits stay; see Step 6.
 
 ## Step 6. Verification
 
@@ -245,12 +270,12 @@ The hook decides for itself how hard to run. `.makefiles/load.mk` sizes the heav
 
 ### Procedure
 
-0. Run `make -s load-status` and note the resolved band. It tells you, before anything runs, whether the heavy gates will execute locally (`full` / `low`) or be deferred to CI (`ci-first`), so the summary in step 4 can say which verification actually happened.
-1. Run `lefthook run pre-commit --force`. It executes every command under `pre-commit.commands.*` against the working tree (which reflects the committed state) and exits non-zero if any command fails. If `.lefthook.yaml` is absent or `lefthook` is not installed, skip to step 3 (run only `make go-fix`) and note it.
+0. Run `make -s load-status` and note the resolved band. It tells you, before anything runs, whether the heavy gates will execute locally (`full` / `low`) or be deferred to CI (`ci-first`), so the summary in step 4 can say which verification actually happened. Then record the current HEAD as `VERIFY_HEAD` (`git rev-parse HEAD`) before any verification command runs.
+1. Run `lefthook run pre-commit --force`. It executes every command under `pre-commit.commands.*` against the working tree (which reflects the committed state) and exits non-zero if any command fails. If it exits non-zero or is interrupted, immediately follow [Failure inspection](#failure-inspection) against `VERIFY_HEAD` and stop — do not continue to step 3. If `.lefthook.yaml` is absent or `lefthook` is not installed, skip to step 3 (run only `make go-fix`) and note it.
 2. Read lefthook's per-command summary — it lists each command with ✔️ / ❌ and a timing.
-3. Run `make gate-fix`. If it modifies any tracked file, surface the diff to the user — it indicates the committed state was not fully formatted, and the user must decide whether to stage and commit those fixes.
+3. Run `make gate-fix`. If it exits non-zero or is interrupted, immediately follow [Failure inspection](#failure-inspection) against `VERIFY_HEAD` and stop. If it modifies any tracked file, surface the diff to the user — it indicates the committed state was not fully formatted, and the user must decide whether to stage and commit those fixes.
 4. Summarize the outcome to the user: lefthook's pass/fail summary (or the note that lefthook was unavailable) plus whether `make go-fix` produced changes. When the band was `ci-first`, say plainly which gates were deferred and that CI is what verifies them — a summary that reads "検証が通りました" without that qualifier overstates what was checked.
-5. If `lefthook run pre-commit --force` exits non-zero (any command failed), report the failing command (from lefthook's summary) and stop. Do NOT roll back commits — the failure is informational; the user decides whether to add fix-up commits or amend. Tell the user explicitly:
+5. If `lefthook run pre-commit --force` or `make gate-fix` exits non-zero or is interrupted, follow [Failure inspection](#failure-inspection) against `VERIFY_HEAD` — the hook's commands can themselves rewrite files — then stop. Do NOT roll back or reset commits — the failure is informational; the user decides whether to add fix-up commits. Report the failing command (from lefthook's summary) explicitly:
 
    ```txt
    検証で失敗があります。push 前に修正してください。
@@ -315,9 +340,11 @@ If the user passes `--no-verify` to `/commit` itself (a future-compatible flag),
 - ✅ `--no-verify` on every commit produced by this command
 - ✅ Stage only the files in the current group
 - ✅ `make go-fix` once at Step 0 before inspection
-- ✅ Capture `ORIGINAL_HEAD` at Step 1 for safe rollback
+- ✅ Capture `ORIGINAL_HEAD` at Step 0 before `make gate-fix`, `GROUP_HEAD` / `GROUP_STAGED` before each group's `git add`, and `VERIFY_HEAD` before Step 6
+- ❌ Retrying, rolling back, resetting, or committing again after a failure before Failure inspection has been reported
+- ❌ Resetting after a Step 6 verification failure
 - ✅ At Step 1, detect a current branch whose PR is already merged (`gh pr view`) and recommend cutting a fresh branch from the base before committing (degrade gracefully when `gh` is unavailable)
-- ✅ On failure, propose `git reset --mixed <ORIGINAL_HEAD>` via `AskUserQuestion`
+- ✅ On a Step 5 group failure, propose `git reset --mixed <ORIGINAL_HEAD>` via `AskUserQuestion` only when the inspected state shows this run's commits on top of `ORIGINAL_HEAD`
 - ✅ Step 6 runs the whole pre-commit hook via `lefthook run pre-commit --force` + `make go-fix`
 - ✅ Always pass `--force` to `lefthook run pre-commit` in Step 6 — without it, lefthook skips every command against the now-clean post-commit tree
 
@@ -326,7 +353,8 @@ If the user passes `--no-verify` to `/commit` itself (a future-compatible flag),
 Before reporting completion, confirm:
 
 - [ ] `make go-fix` ran successfully at Step 0
-- [ ] `ORIGINAL_HEAD` captured before any commit
+- [ ] `ORIGINAL_HEAD` captured before Step 0's `make gate-fix`, `GROUP_HEAD` / `GROUP_STAGED` before each group's `git add`, `VERIFY_HEAD` before Step 6
+- [ ] On any failure or interruption, Failure inspection was reported in Japanese (failed command / exit status, HEAD movement, commit contents, unexpected paths, staged / unstaged / untracked state, anything unverified) before any retry, reset, or further commit
 - [ ] Commits were made on a non-protected branch
 - [ ] Checked whether the current branch's PR is already merged; if so, recommended cutting a fresh branch (and acted on the user's choice)
 - [ ] Repository was not mid-merge / mid-rebase / mid-cherry-pick
