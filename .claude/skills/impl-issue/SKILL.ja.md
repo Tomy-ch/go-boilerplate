@@ -369,20 +369,9 @@ runtime 検証は意図的にここに置いていない。PR ができた後（
 
 先に `submit-pr` で PR を開く。ローカル検証の間に CI が回り始める。
 
-### issue を PR の Development に登録する
+### issue の完了根拠を PR のワークフローへ渡す
 
-`submit-pr` が戻ったら直ちに、**この run が解決するすべての issue** — 引き渡されたものに加え、計画で取り込んだもの — を PR の Development に登録する。`submit-pr` が `closes #N` を足すのはブランチ名に番号があるときだけで、しかも 1 つだけなので、済んでいると仮定しない。
-
-手段は PR 本文の closing keyword しかない。GitHub の API には既存の PR を issue へ紐付ける mutation が無い（`createLinkedBranch` が紐付けるのはブランチであって PR ではない）。本文の末尾に issue ごとに `closes #N` を 1 行ずつ置き、GitHub が実際に紐付けたものを測る:
-
-```bash
-gh pr edit <pr> --body-file <body-with-closes-lines>
-gh pr view <pr> --json baseRefName,closingIssuesReferences \
-  --jq '"\(.baseRefName) \([.closingIssuesReferences[].number])"'
-gh repo view --json defaultBranchRef --jq .defaultBranchRef.name
-```
-
-キーワードが紐付くのは PR のベースがリポジトリの **default branch** のときだけで、ここではそれがしばしば `release/*` の線であり、時とともに変わる — 毎回測り、決して仮定しない。ベースが default branch でないために `closingIssuesReferences` に issue が載らないとき、紐付けは issue の Development サイドバーから人手で足すしかない。そのことを run record に追記し、PR コメントと最終報告で issue 番号を挙げて伝える。停止点としては扱わない。
+起点となった各 issue — 引き渡されたものに加え、計画で取り込んだもの — の正確な URL を、受け入れ条件とその時点で手元にある根拠（まだ保留中の条件を含む）とあわせて `submit-pr` に渡す。承認された Development 紐付けの提案・適用・検証は `submit-pr` が持つ。ここで closing keyword を足したり PR 本文を編集したりしない。確認済みの紐付けと保留中の紐付けを run record に記録する。受け入れが完了する前に PR が開いた場合は、マージの前に新たに得た根拠を持って `submit-pr` に戻る。適用または確認できなかった紐付けは、PR の URL と issue の URL の両方を添えて報告する。
 
 ### runtime 検証 — マージのゲート
 
@@ -430,15 +419,17 @@ until [ "$(gh pr checks <n> --json bucket --jq '[.[]|select(.bucket=="pending")]
 gh pr checks <n>
 ```
 
-その上で、マージの可否を聞くこと。停止点の表の 5 行目はマージそのものをユーザーの手に置いている。緑のチェックはその問いの答えではなく前提である。CI が何と言い、runtime 検証が何を見つけたかを報告し、承認を得てから `gh pr merge <n> --merge` を実行する。
+マージの可否を聞く前に、`submit-pr` に戻って PR が満たす issue の Development 紐付けを確認し直し、保留中の検証を承認された範囲で解消する。その上で、マージの可否を聞くこと。停止点の表の 5 行目はマージそのものをユーザーの手に置いている。緑のチェックはその問いの答えではなく前提である。CI が何と言い、runtime 検証が何を見つけたかを報告し、承認を得てから `gh pr merge <n> --merge` を実行する。
 
 ## Step 9 — 締め
 
-run が解決したすべての issue に申し送りコメントを投稿し、まだ開いているものをそれぞれクローズする。マージが既に閉じたかどうかは Step 8 の Development 登録と同じ default branch の条件で決まるので、予測せず state を読む:
+run が解決したすべての issue に申し送りコメントを投稿し、予測せず state を読む。まだ開いている issue をクローズするのは、手動クローズが承認された申し送りの範囲内にあるときだけ:
 
 ```bash
 gh issue comment <n> --body-file <handover>
-if [ "$(gh issue view <n> --json state --jq .state)" = OPEN ]; then gh issue close <n>; fi
+gh issue view <n> --json state --jq .state
+# When the issue is open and manual closure is authorized:
+gh issue close <n>
 ```
 
 申し送りコメントには、決めたこと・計画から想定外だったこと・意図的に手を付けなかったことを書く。
@@ -507,6 +498,6 @@ if [ "$(gh issue view <n> --json state --jq .state)" = OPEN ]; then gh issue clo
 - [ ] ローカルゲートを実行した、または CI へ委ねたことを PR に書いた。
 - [ ] コメントのパスを Step 4 の末尾で無条件に走らせた。2 つのレビュースキルをそれぞれ見積もってユーザーへ諮り、承認されたものを決着済みの答えを渡して回した。自動適用は機械的に判定できるものに限定した。
 - [ ] 決定点をまとめて提示した。
-- [ ] PR を開いた上で、解決したすべての issue を `closes #N` で Development に登録し `closingIssuesReferences` で確かめた — またはベースブランチのために紐付かなかった issue を、人手での Development 登録が要るものとして run record・PR コメント・報告で名指しした。
+- [ ] 起点となった issue の URL・受け入れ条件・完了根拠を `submit-pr` に渡した。Development 紐付けをマージ前に確認した、または両方の URL と保留理由を添えて記録した。
 - [ ] PR を開いた上で runtime 検証（curl + トレース）を完了した — または未実施であることと、2 択のどちらを採ったかを明言した — 上でマージした。
-- [ ] 解決したすべての issue に申し送りコメントを投稿し、マージ後もまだ開いているものをクローズした。無関係な指摘は issue モードどおりに処理し、各々起票前に検証済み。残った自己判断を PR コメントへ記録した。
+- [ ] 解決したすべての issue に申し送りコメントを投稿し、まだ開いているものを承認された申し送りの範囲内でクローズした。無関係な指摘は issue モードどおりに処理し、各々起票前に検証済み。残った自己判断を PR コメントへ記録した。
