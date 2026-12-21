@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { Event } from "./events";
+import { parseClaudeLine, type Event } from "./events";
 import {
   CORRECTIVE_MARKERS,
   INJECTED_MARKERS,
@@ -54,11 +54,23 @@ describe("isInjected", () => {
     it("再開時の要約を注入と判定する", () => {
       expect(isInjected("This session is being continued from a previous conversation")).toBe(true);
     });
+
+    it.each([
+      "[Subagent hand-back] 前提が違うという報告",
+      "\n  Another Claude session sent a message: <agent-message>作業が違うという報告</agent-message>",
+    ])("発話冒頭のエージェント通知を注入と判定する (%s)", (text) => {
+      expect(isInjected(text)).toBe(true);
+    });
   });
 
   describe("異常系", () => {
     it("人の発話は注入と判定しない", () => {
       expect(isInjected("それは違う")).toBe(false);
+    });
+
+    it("利用者が通知名を引用しても注入と判定しない", () => {
+      expect(isInjected("違う。[Subagent hand-back] のことです")).toBe(false);
+      expect(isInjected("違う。Another Claude session sent a message: の箇所です")).toBe(false);
     });
   });
 });
@@ -343,6 +355,26 @@ describe("selectCandidates", () => {
 
     it("注入された本文は中断や失敗の文脈でも選ばない", () => {
       expect(selectCandidates([prompt(100, "<task-notification> done"), interrupt(200)])).toEqual([]);
+    });
+
+    it("同じセッションに記録されたエージェント通知を読み飛ばし利用者の訂正だけを残す", () => {
+      const turns = [
+        [20, "違う。[Subagent hand-back] の直前の作業を見てください"],
+        [30, "[Subagent hand-back] そこは違うという確認結果"],
+        [40, "Another Claude session sent a message: <agent-message>結果が違う</agent-message>"],
+      ] as const;
+      const events = turns.flatMap(([at, content]) => parseClaudeLine(JSON.stringify({
+        type: "user",
+        sessionId: "synthetic-session",
+        timestamp: new Date(at * 1000).toISOString(),
+        message: { content },
+      })));
+
+      const selected = selectCandidates([...events, failure(25), interrupt(50)]);
+
+      expect(selected).toEqual([{ at: 20, reason: "corrective", text: turns[0][1] }]);
+      expect(renderCandidateComment(selected)).not.toContain("確認結果");
+      expect(renderCandidateComment(selected)).not.toContain("結果が違う");
     });
 
     it("秘密情報を含む発話は是正の語を含んでいても選ばない", () => {
