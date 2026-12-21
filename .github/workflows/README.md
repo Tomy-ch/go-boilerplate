@@ -30,6 +30,46 @@ Three callers pass a constant `report`, all in `image-scan.yaml`: an SBOM invent
 
 A comment can outlive the run that wrote it. A `paths` filter means a later push may not run the workflow at all, leaving a red comment standing on a head it never examined; the Commit / UpdatedAt footer every comment carries is what distinguishes it from a current one, and the check run is what carries the authoritative status.
 
+### Check what still needs attention on a pull request
+
+Pull request conversation comments and inline review threads are separate sources. Collect both,
+and record the pull request's head SHA so the check results and review evidence refer to the same
+revision.
+
+1. Read the conversation and current checks with `gh pr view <number> --json headRefOid,comments`
+   and `gh pr checks <number>`. For a workflow result in the conversation, match the workflow and
+   the reported commit to the check for the current head. Record unrun or pending checks as such.
+2. Fetch `reviewThreads` independently. Replace the repository and pull request number in this
+   read-only query.
+
+   ```sh
+   sh .codex/scripts/gh-read.sh graphql-query 'query ReviewThreads {
+     repository(owner: "OWNER", name: "REPO") {
+       pullRequest(number: 123) {
+         headRefOid
+         reviewThreads(first: 100) {
+           pageInfo { hasNextPage endCursor }
+           nodes {
+             path
+             isResolved
+             isOutdated
+             comments(first: 1) { nodes { url } }
+           }
+         }
+       }
+     }
+   }'
+   ```
+
+   While `hasNextPage` is true, use the returned `endCursor` as `after: "CURSOR"` on
+   `reviewThreads` and collect the next page. The first comment URL identifies the thread.
+   Read its replies and the latest diff before deciding what remains. If any page is unavailable,
+   report the thread list as incomplete. Collect again if the head changes while gathering evidence.
+3. Report resolved threads, threads that still need a change, and threads waiting for confirmation
+   or a decision. An outdated thread remains unresolved while `isResolved` is false. Give each
+   outstanding thread's URL and reason. Report current CI failures or pending checks alongside the
+   thread summary as check results.
+
 ## Job Cut-off
 
 A job can stop without reaching a verdict — a timeout, a cancellation, a runner fault. What a reader sees on the pull request in that case is not a property of the tool that was running; it follows from how the job and its comment step are declared, and every default here is the wrong one. `make actions-cutoff-lint` enforces the rules below, because keeping every comment step and every job in this directory correct by eye is not something a review can be asked to do.

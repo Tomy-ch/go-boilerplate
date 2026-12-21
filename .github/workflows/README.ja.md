@@ -32,6 +32,45 @@
 
 コメントはそれを書いた実行より長く残ることがあります。`paths` フィルタにより後続の push でワークフローが走らないことがあり、赤いコメントが、検査していない head の上に立ったまま残ります。各コメントが持つ Commit / UpdatedAt のフッタが現行のものと区別する手がかりであり、権威ある状態はチェックラン側にあります。
 
+### PR で対応が残っている項目を確認する
+
+PR 会話のコメントとインラインレビューのスレッドは別々に取得します。チェック結果と
+レビューの根拠を同じ変更に揃えるため、PR の HEAD の SHA を控えます。
+
+1. `gh pr view <number> --json headRefOid,comments` と `gh pr checks <number>` で、
+   会話と現在のチェック結果を取得します。会話にあるワークフロー結果は、ワークフロー名と
+   報告対象のコミットを現在の HEAD のチェックと照合します。未実行・実行待ちはその状態を記録します。
+2. `reviewThreads` を別に取得します。以下の読み取り専用クエリで、リポジトリと PR 番号を
+   対象に合わせて置き換えます。
+
+   ```sh
+   sh .codex/scripts/gh-read.sh graphql-query 'query ReviewThreads {
+     repository(owner: "OWNER", name: "REPO") {
+       pullRequest(number: 123) {
+         headRefOid
+         reviewThreads(first: 100) {
+           pageInfo { hasNextPage endCursor }
+           nodes {
+             path
+             isResolved
+             isOutdated
+             comments(first: 1) { nodes { url } }
+           }
+         }
+       }
+     }
+   }'
+   ```
+
+   `hasNextPage` が true の間は、返された `endCursor` を `reviewThreads` の
+   `after: "CURSOR"` に指定して次のページを取得します。最初のコメントの URL が
+   スレッドを指します。残作業を判断する前に、スレッドの返信と最新の差分を確認します。
+   取得できないページがある場合は、スレッド一覧が不完全であると伝えます。
+   取得中に HEAD が変わった場合は、取り直します。
+3. 解決済み、修正が必要、確認や判断待ちに分けて報告します。対象行が古くなったスレッドも
+   `isResolved` が false の間は未解決です。残っているスレッドごとに URL と理由を示します。
+   現在の CI の失敗や実行待ちは、スレッドの要約と並べてチェック結果として報告します。
+
 ## ジョブの打ち切り
 
 ジョブは判定に到達しないまま止まることがあります（タイムアウト、キャンセル、ランナー障害）。そのとき PR 上で何が読めるかは、走っていたツールの性質ではなく、ジョブとコメントステップをどう宣言したかで決まります。しかもここでの既定値はどれも誤った側に倒れています。以下の規約は `make actions-cutoff-lint` で機械的に守っています。このディレクトリの全コメントステップと全ジョブを目視で維持することはレビューに要求できないためです。
