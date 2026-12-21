@@ -29,7 +29,7 @@ import {
   LOCAL_EXCERPT_CHARS,
   type Summary,
 } from "../summarize";
-import { collectWindows, isSubstantive, phasesOf, representativeAt, type MarksReader } from "../windows";
+import { collectWindows, isSubstantive, phasesOf, representativeAt, type MarksReader, type Window } from "../windows";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 const MARKS_DIR = path.join(REPO_ROOT, "tmp", "closed-loop", "marks");
@@ -145,8 +145,20 @@ function readTranscripts(dir: string): string[] {
   return contents;
 }
 
-function sessionFactsFor(dir: string | undefined, from: number | undefined, to: number | undefined) {
-  if (dir === undefined || !fs.existsSync(dir) || from === undefined || to === undefined) return undefined;
+function sessionFactsFor(window: Window, dir: string | undefined, from: number | undefined, to: number | undefined) {
+  if (from === undefined || to === undefined) return undefined;
+  if (window.codexTranscript !== undefined) {
+    if (!path.isAbsolute(window.codexTranscript) || path.extname(window.codexTranscript) !== ".jsonl") return undefined;
+    try {
+      if (!fs.statSync(window.codexTranscript).isFile()) return undefined;
+      const contents = fs.readFileSync(window.codexTranscript, "utf8");
+      const result = foldWindowEvents([contents], { from, to }, "codex");
+      return result.events.length > 0 ? result : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  if (dir === undefined || !fs.existsSync(dir)) return undefined;
   return foldWindowEvents(readTranscripts(dir), { from, to });
 }
 
@@ -164,7 +176,8 @@ for (const window of collectWindows(marksReader)) {
 
   const openedAt = representativeAt(window, "openedAt");
   const closedAt = representativeAt(window, "closedAt");
-  const transcripts = sessionFactsFor(transcriptsDir, openedAt, closedAt);
+  const client = window.codexTranscript === undefined ? "claude" : "codex";
+  const transcripts = sessionFactsFor(window, transcriptsDir, openedAt, closedAt);
 
   // 開いて閉じただけの窓は送らない。公開 issue にしても読む人に何も伝えないうえ、
   // 消すには手作業が要る。打刻は tmp/ に残るので closed-loop-report からは見える。
@@ -175,7 +188,7 @@ for (const window of collectWindows(marksReader)) {
 
   const observation: Observation = {
     windowId: window.id,
-    client: "claude",
+    client,
     branch,
     pr: branch === undefined ? undefined : prFor(branch),
     openedAt,
@@ -193,21 +206,24 @@ for (const window of collectWindows(marksReader)) {
 
   // 手元の読解に渡す候補は、公開する既定より多く長く取る（docs/design/closed-loop.md）。
   // dry-run は読解を呼ばない。何も送らない実行がモデルを窓の数だけ叩かないようにする。
+  const readingEvents = client === "claude" ? transcripts?.events : undefined;
   const summary =
-    transcripts === undefined || NO_SUMMARY || DRY_RUN
+    readingEvents === undefined || NO_SUMMARY || DRY_RUN
       ? undefined
       : localSummary(
-          buildPrompt(observation, selectCandidates(transcripts.events, LOCAL_CANDIDATE_LIMIT, LOCAL_EXCERPT_CHARS)),
+          buildPrompt(observation, selectCandidates(readingEvents, LOCAL_CANDIDATE_LIMIT, LOCAL_EXCERPT_CHARS)),
         );
-  const gap = readingGap(summary, transcripts !== undefined);
+  const gap = readingGap(summary, readingEvents !== undefined);
   const body = renderBody(observation, summary?.sections);
   const labels = issueLabels(gap, summary);
 
   if (DRY_RUN) {
     const comment =
-      transcripts === undefined
-        ? "(トランスクリプト未指定)"
-        : "(dry-run では読解を呼ばないため、実際の送出でコメントが付くかは確定しない)";
+      client === "codex"
+        ? "(Codex は計測値のみ送出)"
+        : readingEvents === undefined
+          ? "(トランスクリプト未指定)"
+          : "(dry-run では読解を呼ばないため、実際の送出でコメントが付くかは確定しない)";
     console.log(`--- ${title}\nラベル: ${labels.join(", ")}\n${body}\n--- コメント\n${comment}`);
     sent += 1;
     continue;
@@ -227,9 +243,9 @@ for (const window of collectWindows(marksReader)) {
   }
 
   let commentPending: boolean | undefined;
-  if (issueNumber !== undefined && transcripts !== undefined && needsCandidateComment(gap)) {
+  if (issueNumber !== undefined && readingEvents !== undefined && needsCandidateComment(gap)) {
     try {
-      const comment = renderCandidateComment(selectCandidates(transcripts.events));
+      const comment = renderCandidateComment(selectCandidates(readingEvents));
       gh(["issue", "comment", String(issueNumber), "--body", comment]);
     } catch (e) {
       commentPending = true;
