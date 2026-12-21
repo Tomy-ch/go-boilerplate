@@ -95,7 +95,8 @@ This preapproval covers the operations above. Endpoint mutations and shared infr
 maintenance follow their existing authorization procedures.
 
 Run `sh .codex/scripts/gh-pr-merge.sh PR_NUMBER` for a requested GBP pull request merge.
-The script accepts one numeric PR number and uses a merge commit under GitHub's branch protection.
+The script requires a GBP checkout with GBP as its `origin`, accepts one numeric PR number, and
+uses a merge commit under GitHub's branch protection.
 
 For the Make targets approved in `rules/routine-approvals.rules`, invoke
 `sh .codex/scripts/make-ai.sh ai-<target>` (and pass `BASE=origin/release/vX.Y.Z` only for the

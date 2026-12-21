@@ -11,4 +11,14 @@ case "$1" in
   ''|0*|*[!0123456789]*) usage ;;
 esac
 
-exec gh pr merge "$1" --repo Tomy-ch/go-boilerplate --merge
+cd "$(dirname "$0")/../.."
+origin=$(git remote get-url origin 2>/dev/null) || origin=
+case "${origin%.git}" in
+  https://github.com/Tomy-ch/go-boilerplate|git@github.com:Tomy-ch/go-boilerplate|ssh://git@github.com/Tomy-ch/go-boilerplate) ;;
+  *)
+    printf '%s\n' 'GBP を origin に設定したチェックアウトで実行してください。' >&2
+    exit 1
+    ;;
+esac
+
+exec gh pr merge "$1" --repo github.com/Tomy-ch/go-boilerplate --merge
