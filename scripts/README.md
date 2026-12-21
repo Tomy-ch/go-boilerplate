@@ -191,6 +191,28 @@ and leave `validateEndpoint` as the only thing between a mistyped flag and a pro
 |`closed-loop/send/`|Send the windows that have closed but never reached their feedback issue. The observation block becomes the issue body, and the reading of it is produced here too — a local model call over the selected turns, so the transcript never leaves the machine. When that call cannot run the issue is labelled `feedback/needs-summary` and the selected turns are posted as a comment, which is the only way a runner can see them; that is the one route on which verbatim turns are published, and [`docs/design/security.md`](../docs/design/security.md) records it. Creating the issue and posting the comment are separate failures — an issue with no comment is retried for its comment alone, because folding them together would let a half-sent window read as done. Runs on the host: the transcripts it reads live under the user's home, which the tool-runner container cannot see.|`make closed-loop-send` / SessionStart hook|
 |`closed-loop/weekly/`|Collect the feedback issues created in a period, cluster them by the classification labels they carry, and score each cluster on frequency / impact / human intervention / recurrence so a retrospective has an order to work through, printing each issue's `Suggested Improvement` under its cluster so the agenda does not require opening every issue. Recurrence weighs heaviest: a problem that reappears across windows is a foundation problem rather than one person's slip. Also names the windows whose merge wait exceeded their implementation time, since working faster does not shorten those, and — taking a closed feedback issue as the signal that an improvement landed — reports whether the same classification has come back since. It reports the recurrence and never the verdict: keep, simplify or revert is decided in the retrospective.|`make closed-loop-weekly FROM=<date> TO=<date>` / weekly workflow|
 
+#### Manual feedback consolidation
+
+From the repository root with the script dependencies available, run
+`scripts/node_modules/.bin/tsx scripts/closed-loop/weekly --consolidate`. This is the mode that
+creates `feedback-integration` issues, posts destination links, and closes source issues as duplicates.
+Run the same command again to resume an incomplete plan. The regular weekly report stays read-only.
+
+Run `scripts/node_modules/.bin/tsx scripts/closed-loop/weekly --consolidation-status` to see the saved
+progress without writing to GitHub. The plan and lock live under `gbp-closed-loop/` in the Git common
+directory, shared by linked worktrees in the same clone. Run consolidation from that clone until the
+plan completes.
+
+If an interrupted command leaves a lock, the status shows its path and PID. Verify that the recorded
+process and its GitHub command have stopped before removing that lock file and resuming. Keep the
+plan file so completed writes can be recognized.
+
+When a GitHub write is uncertain, check the reported destination or source before retrying manually.
+An uncertain creation or comment can be reconciled on resume when its exact marker is present.
+The status displays the marker and the plan stores the intended destination title, body, and sources.
+An uncertain close is reconciled when the source is closed and its reference comment is present.
+Older integration issues without a marker are reported as candidates for manual reconciliation.
+
 ### Initial Setup (`setup/` / `repo-setup/`)
 
 Scripts for configuring the boilerplate when creating a new project from this template.
