@@ -53,13 +53,13 @@ function consolidationContext() {
 function consolidationGitHub({ repository, slug, repoFlag }: ReturnType<typeof consolidationContext>): ConsolidationGitHub {
   return {
     listDestinations() {
-      type Issue = { number: number; body: string | null; pull_request?: object };
+      type Issue = { number: number; title: string; body: string | null; pull_request?: object };
       const pages: Issue[][] = JSON.parse(gh([
         "api", "--hostname", repository.host, "--paginate", "--slurp",
         `repos/${slug}/issues?state=all&labels=${encodeURIComponent(INTEGRATION_LABEL)}&per_page=100`,
       ]));
       return pages.flat().filter((issue) => issue.pull_request === undefined)
-        .map(({ number, body }) => ({ number, body: body ?? "" }));
+        .map(({ number, title, body }) => ({ number, title, body: body ?? "" }));
     },
     createDestination(title, body) {
       const url = new URL(gh(["issue", "create", ...repoFlag, "--title", title, "--body", body, "--label", INTEGRATION_LABEL]));
@@ -113,28 +113,54 @@ const epoch = (iso: string | null): number | undefined => {
   return Number.isFinite(n) ? n : undefined;
 };
 
+function readFeedback(repoFlag: string[] = []): RawIssue[] {
+  return JSON.parse(gh([
+    "issue", "list", ...repoFlag,
+    "--label", "feedback",
+    "--state", "all",
+    "--limit", "200",
+    "--json", "number,title,body,createdAt,closedAt,stateReason,labels",
+  ]));
+}
+
+// 統合は明示したときだけ走らせる。既定を読むだけに保つのは、この入口が定期実行から無人で
+// 呼ばれるため。Issue を作って閉じる副作用が既定に入ると、意図しない畳み込みが起きたときに
+// 気づく人がいない。
+if (process.argv.includes("--consolidate") && !process.argv.includes("--json")) {
+  const context = consolidationContext();
+  const result = runConsolidation(context.directory, context.repository.href, consolidationGitHub(context), () => {
+    const sources: RollupSource[] = [];
+    for (const issue of readFeedback(context.repoFlag)) {
+      if (issue.closedAt !== null) continue;
+      const observation = parseObservation(issue.body);
+      if (observation !== undefined) {
+        sources.push({ number: issue.number, observation, sections: parseSections(issue.body) });
+      }
+    }
+
+    const targets = rollupTargets(sources);
+    if (targets.length === 0) return [];
+    const out = execFileSync("claude", ["-p", "--model", "sonnet", "--disallowed-tools", CONSOLIDATE_DENIED_TOOLS], {
+      cwd: os.tmpdir(),
+      encoding: "utf8",
+      input: buildConcernPrompt(targets),
+      stdio: ["pipe", "pipe", "ignore"],
+      timeout: CONSOLIDATE_TIMEOUT_MS,
+    });
+    const concerns = parseConcerns(out, targets.map((item) => item.number));
+    if (concerns.length === 0) throw new Error("統合: 関心へ分解できませんでした");
+    return concerns;
+  });
+  console.log(`\n${result.status.join("\n")}`);
+  for (const message of result.blocked) console.error(message);
+  process.exit(result.blocked.length > 0 ? 1 : 0);
+}
+
 const period = resolvePeriod(flag("from"), flag("to"), Math.floor(Date.now() / 1000));
 
 // `gh search` サブコマンドは REST の検索バケット（30/h）を消費する。list は GraphQL 側
 // （5,000/h）なのでこちらを使う。
-const raw: RawIssue[] = JSON.parse(
-  execFileSync(
-    "gh",
-    [
-      "issue",
-      "list",
-      "--label",
-      "feedback",
-      "--state",
-      "all",
-      "--limit",
-      "200",
-      "--json",
-      "number,title,body,createdAt,closedAt,stateReason,labels",
-    ],
-    { encoding: "utf8" },
-  ),
-);
+const raw = readFeedback();
 
 // 期間の内と外を両方組み立てる。検討課題は期間内で並べるが、測り直しは「期間より前に閉じた
 // 改善が、期間内で再発したか」を問うので、期間外の Issue が母数から落ちると答えが出せない。
@@ -224,38 +250,4 @@ for (const i of issues) {
       ` 中断${i.observation.interrupts ?? "—"}` +
       ` 待ち${wait === undefined ? "—" : `${Math.round(wait / 60)}分`}`,
   );
-}
-
-// 統合は明示したときだけ走らせる。既定を読むだけに保つのは、この入口が定期実行から無人で
-// 呼ばれるため。Issue を作って閉じる副作用が既定に入ると、意図しない畳み込みが起きたときに
-// 気づく人がいない。
-if (process.argv.includes("--consolidate")) {
-  const context = consolidationContext();
-  const result = runConsolidation(context.directory, context.repository.href, consolidationGitHub(context), () => {
-    const byNumber = new Map(all.map((i) => [i.number, i]));
-    const sources: RollupSource[] = [];
-    for (const r of raw) {
-      if (r.closedAt !== null) continue;
-      const issue = byNumber.get(r.number);
-      if (issue?.sections !== undefined) {
-        sources.push({ number: r.number, observation: issue.observation, sections: issue.sections });
-      }
-    }
-
-    const targets = rollupTargets(sources);
-    if (targets.length === 0) return [];
-    const out = execFileSync("claude", ["-p", "--model", "sonnet", "--disallowed-tools", CONSOLIDATE_DENIED_TOOLS], {
-      cwd: os.tmpdir(),
-      encoding: "utf8",
-      input: buildConcernPrompt(targets),
-      stdio: ["pipe", "pipe", "ignore"],
-      timeout: CONSOLIDATE_TIMEOUT_MS,
-    });
-    const concerns = parseConcerns(out, targets.map((item) => item.number));
-    if (concerns.length === 0) throw new Error("統合: 関心へ分解できませんでした");
-    return concerns;
-  });
-  console.log(`\n${result.status.join("\n")}`);
-  for (const message of result.blocked) console.error(message);
-  if (result.blocked.length > 0) process.exitCode = 1;
 }

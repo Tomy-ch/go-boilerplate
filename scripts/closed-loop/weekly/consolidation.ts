@@ -14,6 +14,7 @@ const issueNumber = z.number().int().positive();
 const concern = z.object({ title: z.string().min(1), body: z.string(), sources: z.array(issueNumber).min(1) });
 const destination = z.object({
   concern,
+  marker: z.uuid(),
   progress: z.discriminatedUnion("stage", [
     z.object({ stage: z.literal("pending") }),
     z.object({ stage: z.literal("creating") }),
@@ -22,11 +23,11 @@ const destination = z.object({
 });
 const planSchema = z.object({
   version: z.literal(1),
-  batch: z.uuid(),
   repository: z.string().min(1),
   destinations: z.array(destination).min(1),
   sources: z.array(z.object({
     issue: issueNumber,
+    marker: z.uuid(),
     stage: z.enum(["pending", "commenting", "commented", "closing", "closed"]),
   })).min(1),
 }).refine((plan) => {
@@ -38,7 +39,7 @@ const planSchema = z.object({
 type Plan = z.infer<typeof planSchema>;
 
 export type ConsolidationGitHub = {
-  listDestinations(): readonly { readonly number: number; readonly body: string }[];
+  listDestinations(): readonly { readonly number: number; readonly title: string; readonly body: string }[];
   createDestination(title: string, body: string): number;
   readSource(issue: number): { readonly closed: boolean; readonly comments: readonly string[] };
   commentSource(issue: number, body: string): void;
@@ -86,18 +87,27 @@ function savePlan(directory: string, plan: Plan): void {
 function buildPlan(repository: string, concerns: readonly Concern[]): Plan {
   return {
     version: 1,
-    batch: randomUUID(),
     repository,
     destinations: concerns.map((item) => ({
       concern: { ...item, sources: [...new Set(item.sources)] },
+      marker: randomUUID(),
       progress: { stage: "pending" },
     })),
-    sources: [...new Set(concerns.flatMap((item) => item.sources))].map((issue) => ({ issue, stage: "pending" })),
+    sources: [...new Set(concerns.flatMap((item) => item.sources))]
+      .map((issue) => ({ issue, marker: randomUUID(), stage: "pending" })),
   };
 }
 
-function operationMarker(plan: Plan, operation: string): string {
-  return `<!-- closed-loop-consolidation:${plan.batch}:${operation} -->`;
+function operationMarker(marker: string): string {
+  return `<!-- closed-loop-consolidation:${marker} -->`;
+}
+
+function normalizedBody(body: string): string {
+  return body.replaceAll("\r\n", "\n").trimEnd();
+}
+
+function hasMarker(body: string, marker: string): boolean {
+  return body.split(/\r?\n/, 1)[0] === marker;
 }
 
 function previousDestinations(
@@ -112,18 +122,22 @@ function statusOf(plan: Plan): string[] {
   return [
     ...plan.destinations.map((item, i) => {
       const stage = item.progress.stage === "created" ? `作成済み #${item.progress.issue}`
-        : item.progress.stage === "creating" ? `作成結果未確定 ${operationMarker(plan, `destination-${i + 1}`)}` : "未作成";
-      return `  統合先 ${i + 1}: ${stage} ${item.concern.title}`;
+        : item.progress.stage === "creating" ? `作成結果未確定 ${operationMarker(item.marker)}` : "未作成";
+      const sources = item.concern.sources.map((issue) => `#${issue}`).join(" ");
+      return `  統合先 ${i + 1}: ${stage} ${item.concern.title} (元 Issue ${sources})`;
     }),
     ...plan.sources.map((item) => {
+      const waitingForDestination = plan.destinations.some(
+        (destination) => destination.concern.sources.includes(item.issue) && destination.progress.stage !== "created",
+      );
       const stages = {
-        pending: "統合先または参照コメント待ち",
+        pending: waitingForDestination ? "統合先待ち" : "参照コメント待ち",
         commenting: "参照コメントの結果未確定",
         commented: "クローズ待ち",
         closing: "クローズ結果未確定",
         closed: "クローズ済み",
       };
-      const marker = item.stage === "commenting" ? ` ${operationMarker(plan, `source-${item.issue}`)}` : "";
+      const marker = item.stage === "commenting" ? ` ${operationMarker(item.marker)}` : "";
       return `  元 Issue #${item.issue}: ${stages[item.stage]}${marker}`;
     }),
   ];
@@ -151,21 +165,26 @@ function advanceDestinations(plan: Plan, directory: string, github: Consolidatio
   let existing: ReturnType<ConsolidationGitHub["listDestinations"]> | undefined;
   for (const [i, item] of plan.destinations.entries()) {
     if (item.progress.stage === "created") continue;
-    const marker = operationMarker(plan, `destination-${i + 1}`);
+    const marker = operationMarker(item.marker);
+    const body = `${marker}\n${renderIntegrationBody(item.concern)}`;
     try {
       let issue: number;
       if (item.progress.stage === "creating") {
         existing ??= github.listDestinations();
-        const matches = existing.filter(({ body }) => body.split(/\r?\n/, 1)[0] === marker);
+        const matches = existing.filter((candidate) => hasMarker(candidate.body, marker));
         if (matches.length !== 1) {
           blocked.push(`統合先 ${i + 1} の作成結果を一意に確認できません（照合 ${matches.length} 件）`);
+          continue;
+        }
+        if (matches[0].title !== item.concern.title || normalizedBody(matches[0].body) !== normalizedBody(body)) {
+          blocked.push(`統合先 ${i + 1} が保存済みの件名・本文と一致しません`);
           continue;
         }
         issue = issueNumber.parse(matches[0].number);
       } else {
         item.progress = { stage: "creating" };
         savePlan(directory, plan);
-        issue = issueNumber.parse(github.createDestination(item.concern.title, `${marker}\n${renderIntegrationBody(item.concern)}`));
+        issue = issueNumber.parse(github.createDestination(item.concern.title, body));
       }
       item.progress = { stage: "created", issue };
       savePlan(directory, plan);
@@ -186,10 +205,16 @@ function advanceSources(plan: Plan, directory: string, github: ConsolidationGitH
     const destinations = confirmed.get(source.issue);
     if (destinations === undefined) continue;
     if (plan.destinations.some((item) => item.progress.stage !== "created" && item.concern.sources.includes(source.issue))) continue;
-    const marker = operationMarker(plan, `source-${source.issue}`);
+    const marker = operationMarker(source.marker);
+    const body = `${marker}\n${renderRollupComment(destinations)}`;
     try {
       const remote = github.readSource(source.issue);
-      const commented = remote.comments.some((body) => body.split(/\r?\n/, 1)[0] === marker);
+      const matches = remote.comments.filter((comment) => hasMarker(comment, marker));
+      const commented = matches.length === 1 && normalizedBody(matches[0]) === normalizedBody(body);
+      if (matches.length > 0 && !commented) {
+        blocked.push(`元 Issue #${source.issue} の参照コメントを一意に確認できません`);
+        continue;
+      }
       if (remote.closed) {
         if (!commented) {
           blocked.push(`元 Issue #${source.issue} はクローズ済みですが参照コメントを確認できません`);
@@ -210,7 +235,7 @@ function advanceSources(plan: Plan, directory: string, github: ConsolidationGitH
         }
         source.stage = "commenting";
         savePlan(directory, plan);
-        github.commentSource(source.issue, `${marker}\n${renderRollupComment(destinations)}`);
+        github.commentSource(source.issue, body);
       }
       source.stage = "commented";
       savePlan(directory, plan);
@@ -235,9 +260,8 @@ export function runConsolidation(
   let fd: number;
   try {
     fd = openSync(lock, "wx", 0o600);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-    throw new Error(`統合が実行中か中断されています。ロックを確認してください: ${lock}`, { cause: error });
+  } catch (cause) {
+    throw new Error(`統合ロックを取得できませんでした: ${lock}`, { cause });
   }
   try {
     writeFileSync(fd, `${process.pid}\n`);

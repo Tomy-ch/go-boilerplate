@@ -208,9 +208,12 @@ process and its GitHub command have stopped before removing that lock file and r
 plan file so completed writes can be recognized.
 
 When a GitHub write is uncertain, check the reported destination or source before retrying manually.
-An uncertain creation or comment can be reconciled on resume when its exact marker is present.
+An uncertain creation or comment can be reconciled on resume when a single result matches the
+operation marker and the planned content.
 The status displays the marker and the plan stores the intended destination title, body, and sources.
 An uncertain close is reconciled when the source is closed and its reference comment is present.
+If it is still open, verify the destination links in its reference comment. If they are correct,
+close the source as a duplicate and run the command again to record completion.
 Older integration issues without a marker are reported as candidates for manual reconciliation.
 
 ### Initial Setup (`setup/` / `repo-setup/`)

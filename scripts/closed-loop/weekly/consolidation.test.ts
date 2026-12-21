@@ -16,13 +16,13 @@ const concerns = [
 ];
 
 function fakeGitHub() {
-  const issues: { number: number; body: string }[] = [];
+  const issues: { number: number; title: string; body: string }[] = [];
   const source = { closed: false, comments: [] as string[] };
   const github = {
     listDestinations: vi.fn(() => issues),
-    createDestination: vi.fn((_title: string, body: string) => {
+    createDestination: vi.fn((title: string, body: string) => {
       const number = 100 + issues.length;
-      issues.push({ number, body });
+      issues.push({ number, title, body });
       return number;
     }),
     readSource: vi.fn((_issue: number) => source),
@@ -36,8 +36,55 @@ let directory: string;
 beforeEach(() => { directory = mkdtempSync(path.join(os.tmpdir(), "closed-loop-test-")); });
 afterEach(() => { rmSync(directory, { recursive: true, force: true }); });
 
+function weeklyCommand(args: string[], destinations?: object[][]) {
+  const calls = path.join(directory, "gh-calls");
+  writeFileSync(path.join(directory, "gh"), `#!/bin/sh
+printf '%s %s\\n' "$1" "$2" >> "$FAKE_GH_CALLS"
+case "$1 $2" in
+  'repo view') printf '%s\\n' '{"url":"https://github.com/example/feedback"}' ;;
+  'api --hostname') test -n "$FAKE_GH_DESTINATIONS" && printf '%s\\n' "$FAKE_GH_DESTINATIONS" ;;
+  'issue view') test "$3 $4 $5" = '--repo github.com/example/feedback 7' && printf '%s\\n' '{"state":"OPEN","comments":[]}' ;;
+  'issue comment') test "$3 $4 $5 $6" = '--repo github.com/example/feedback 7 --body' ;;
+  'issue close') test "$3 $4 $5 $6 $7" = '--repo github.com/example/feedback 7 --reason duplicate' ;;
+  'issue list') test -z "$FAKE_GH_DESTINATIONS" && printf '%s\\n' '[]' ;;
+  *) exit 1 ;;
+esac
+`, { mode: 0o700 });
+  writeFileSync(path.join(directory, "git"), `#!/bin/sh
+test "$*" = 'rev-parse --path-format=absolute --git-common-dir' && printf '%s\\n' "$FAKE_GIT_DIR"
+`, { mode: 0o700 });
+  const entry = fileURLToPath(new URL("./index.ts", import.meta.url));
+  const output = execFileSync(process.execPath, ["--import", import.meta.resolve("tsx"), entry, ...args], {
+    cwd: directory,
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      PATH: `${directory}${path.delimiter}${process.env.PATH ?? ""}`,
+      FAKE_GH_CALLS: calls,
+      FAKE_GH_DESTINATIONS: destinations ? JSON.stringify(destinations) : "",
+      FAKE_GIT_DIR: directory,
+    },
+  });
+  return { output, calls: readFileSync(calls, "utf8").trim().split("\n") };
+}
+
 describe("runConsolidation", () => {
   describe("正常系", () => {
+    it("週次一覧に失敗しても保存計画から CLI の統合を再開する", () => {
+      const { issues, github } = fakeGitHub();
+      github.createDestination.mockImplementationOnce((title, body) => {
+        issues.push({ number: 100, title, body });
+        throw new Error("応答が失われた");
+      });
+      const planDirectory = path.join(directory, "gbp-closed-loop");
+      runConsolidation(planDirectory, repository, github, () => [concerns[0]]);
+
+      const { output, calls } = weeklyCommand(["--consolidate"], [[], issues]);
+
+      expect(output).toContain("元 Issue #7: クローズ済み");
+      expect(calls).toEqual(["repo view", "api --hostname", "issue view", "issue comment", "issue close"]);
+    });
+
     it("すべての統合先を参照するコメントの後で元 Issue を閉じる", () => {
       const { source, github } = fakeGitHub();
 
@@ -53,8 +100,8 @@ describe("runConsolidation", () => {
 
     it("作成直後に応答を失った統合先を再利用し、残りの統合先が揃うまで元 Issue は閉じない", () => {
       const { issues, source, github } = fakeGitHub();
-      github.createDestination.mockImplementationOnce((_title, body) => {
-        issues.push({ number: 100, body });
+      github.createDestination.mockImplementationOnce((title, body) => {
+        issues.push({ number: 100, title, body });
         throw new Error("応答が失われた");
       });
       const makeConcerns = vi.fn(() => concerns);
@@ -99,16 +146,16 @@ describe("runConsolidation", () => {
       expect(runConsolidation(directory, repository, github, () => concerns).blocked).toHaveLength(1);
       expect(runConsolidation(directory, repository, github, () => concerns).blocked).toEqual([]);
       expect(github.closeSource).toHaveBeenCalledTimes(1);
-      expect(consolidationStatus(directory, repository).join("\n")).toContain("クローズ済み");
+      expect(source.closed).toBe(true);
     });
 
     it("中断時点で未作成の統合先と作成結果が未確定の統合先を区別する", () => {
       const { issues, github } = fakeGitHub();
-      github.createDestination.mockImplementationOnce((_title, body) => {
+      github.createDestination.mockImplementationOnce((title, body) => {
         const status = consolidationStatus(directory, repository).join("\n");
         expect(status).toContain("統合先 1: 作成結果未確定");
         expect(status).toContain("統合先 2: 未作成");
-        issues.push({ number: 100, body });
+        issues.push({ number: 100, title, body });
         return 100;
       });
 
@@ -124,9 +171,9 @@ describe("runConsolidation", () => {
       github.readSource.mockImplementation((issue) => sources.get(issue)!);
       github.commentSource.mockImplementation((issue, body) => { sources.get(issue)!.comments.push(body); });
       github.closeSource.mockImplementation((issue) => { sources.get(issue)!.closed = true; });
-      github.createDestination.mockImplementation((_title, body) => {
+      github.createDestination.mockImplementation((title, body) => {
         const number = 100 + issues.length;
-        issues.push({ number, body });
+        issues.push({ number, title, body });
         if (number === 101) throw new Error("応答が失われた");
         return number;
       });
@@ -137,13 +184,75 @@ describe("runConsolidation", () => {
       expect(runConsolidation(directory, repository, github, makeConcerns).blocked).toEqual([]);
       expect(github.closeSource.mock.calls).toEqual([[7], [8]]);
     });
+
+    it("作成結果が未確定の統合先が複数あるときも一覧を一度だけ照合する", () => {
+      const { github, issues, source } = fakeGitHub();
+      github.createDestination.mockImplementation((title, body) => {
+        issues.push({ number: 100 + issues.length, title, body });
+        throw new Error("応答が失われた");
+      });
+
+      expect(runConsolidation(directory, repository, github, () => concerns).blocked).toHaveLength(2);
+      github.listDestinations.mockClear();
+      expect(runConsolidation(directory, repository, github, () => concerns).blocked).toEqual([]);
+      expect(github.listDestinations).toHaveBeenCalledTimes(1);
+      expect(github.createDestination).toHaveBeenCalledTimes(2);
+      expect(source.comments[0]).toContain("#100 #101");
+    });
+
+    it("前の計画が完了済みなら無関係な元 Issue から新しい計画を開始する", () => {
+      const { github, source } = fakeGitHub();
+      expect(runConsolidation(directory, repository, github, () => [concerns[0]]).blocked).toEqual([]);
+      source.closed = false;
+      source.comments = [];
+      const next = { ...concerns[1], sources: [8] };
+
+      expect(runConsolidation(directory, repository, github, () => [next]).blocked).toEqual([]);
+      expect(github.closeSource.mock.calls).toEqual([[7], [8]]);
+      expect(github.createDestination).toHaveBeenCalledTimes(2);
+    });
   });
 
   describe("異常系", () => {
+    it.each(["重複", "参照先欠落"])("参照コメントが %s のときはクローズしない", (scenario) => {
+      const { source, github } = fakeGitHub();
+      github.commentSource.mockImplementationOnce((_issue, body) => {
+        if (scenario === "重複") source.comments.push(body, body);
+        else source.comments.push(body.split("\n", 1)[0]);
+        throw new Error("応答が失われた");
+      });
+
+      runConsolidation(directory, repository, github, () => concerns);
+      const resumed = runConsolidation(directory, repository, github, () => concerns);
+
+      expect(resumed.blocked[0]).toContain("参照コメントを一意に確認できません");
+      expect(github.commentSource).toHaveBeenCalledTimes(1);
+      expect(github.closeSource).not.toHaveBeenCalled();
+    });
+
+    it.each(["件名", "本文"])("統合先の %s が予定と違えば元 Issue を閉じない", (field) => {
+      const { issues, github } = fakeGitHub();
+      github.createDestination.mockImplementationOnce((title, body) => {
+        issues.push({
+          number: 100,
+          title: field === "件名" ? "別件" : title,
+          body: field === "本文" ? body.split("\n", 1)[0] : body,
+        });
+        throw new Error("応答が失われた");
+      });
+
+      runConsolidation(directory, repository, github, () => [concerns[0]]);
+      const resumed = runConsolidation(directory, repository, github, () => [concerns[0]]);
+
+      expect(resumed.blocked[0]).toContain("件名・本文と一致しません");
+      expect(github.createDestination).toHaveBeenCalledTimes(1);
+      expect(github.closeSource).not.toHaveBeenCalled();
+    });
+
     it.each([0, 2])("マーカーの照合が %i 件なら作り直さず元 Issue も閉じない", (matches) => {
       const { issues, github } = fakeGitHub();
-      github.createDestination.mockImplementationOnce((_title, body) => {
-        for (let i = 0; i < matches; i++) issues.push({ number: 200 + i, body });
+      github.createDestination.mockImplementationOnce((title, body) => {
+        for (let i = 0; i < matches; i++) issues.push({ number: 200 + i, title, body });
         throw new Error("作成結果を確認できない");
       });
 
@@ -157,8 +266,11 @@ describe("runConsolidation", () => {
     });
 
     it("応答を失った参照コメントが見つからない場合は投稿もクローズも再送しない", () => {
-      const { github } = fakeGitHub();
-      github.commentSource.mockImplementationOnce(() => { throw new Error("コメント結果を確認できない"); });
+      const { source, github } = fakeGitHub();
+      github.commentSource.mockImplementationOnce((_issue, body) => {
+        source.comments.push(`別のコメント\n${body}`);
+        throw new Error("コメント結果を確認できない");
+      });
 
       runConsolidation(directory, repository, github, () => concerns);
       const resumed = runConsolidation(directory, repository, github, () => concerns);
@@ -219,7 +331,7 @@ describe("runConsolidation", () => {
 
     it("同じ元 Issue を参照する旧形式の統合先があるときは要確認にする", () => {
       const { issues, github } = fakeGitHub();
-      issues.push({ number: 99, body: renderIntegrationBody(concerns[0]) });
+      issues.push({ number: 99, title: concerns[0].title, body: renderIntegrationBody(concerns[0]) });
 
       expect(runConsolidation(directory, repository, github, () => concerns).blocked[0]).toContain("#99");
       expect(github.createDestination).not.toHaveBeenCalled();
@@ -250,19 +362,21 @@ describe("runConsolidation", () => {
       expect(github.createDestination).toHaveBeenCalledTimes(2);
     });
 
-    it.each([{ numbers: [] }, { numbers: [7, 7] }, { numbers: [8] }])(
+    it.each([{ numbers: [] }, { numbers: [7, 7] }, { numbers: [7, 9] }])(
       "保存した元 Issue の一覧が壊れていれば GitHub へ書き込まない ($numbers)", ({ numbers }) => {
         const { github } = fakeGitHub();
-        runConsolidation(directory, repository, github, () => concerns);
+        runConsolidation(directory, repository, github, () => [{ ...concerns[0], sources: [7, 8] }]);
         const file = path.join(directory, "consolidation-v1.json");
         const plan = JSON.parse(readFileSync(file, "utf8"));
-        plan.sources = numbers.map((issue) => ({ issue, stage: "pending" }));
+        plan.sources = numbers.map((issue) => ({ ...plan.sources[0], issue }));
         writeFileSync(file, JSON.stringify(plan));
         github.createDestination.mockClear();
+        github.commentSource.mockClear();
         github.closeSource.mockClear();
 
         expect(() => runConsolidation(directory, repository, github, () => concerns)).toThrow();
         expect(github.createDestination).not.toHaveBeenCalled();
+        expect(github.commentSource).not.toHaveBeenCalled();
         expect(github.closeSource).not.toHaveBeenCalled();
       },
     );
@@ -271,52 +385,39 @@ describe("runConsolidation", () => {
 
 describe("consolidationStatus", () => {
   describe("正常系", () => {
+    it("統合先待ちと参照コメント待ちを元 Issue ごとに区別する", () => {
+      const { issues, github } = fakeGitHub();
+      github.createDestination.mockImplementationOnce(() => { throw new Error("応答が失われた"); });
+      github.readSource.mockImplementationOnce(() => { throw new Error("元 Issue を読み取れない"); });
+      runConsolidation(directory, repository, github, () => [concerns[0], { ...concerns[1], sources: [8] }]);
+
+      const status = consolidationStatus(directory, repository).join("\n");
+
+      expect(issues).toHaveLength(1);
+      expect(status).toContain("元 Issue #7: 統合先待ち");
+      expect(status).toContain("元 Issue #8: 参照コメント待ち");
+    });
+
     it("計画が無くてもファイルを作成しない", () => {
       expect(consolidationStatus(directory, repository)).toEqual(["統合: 保存済みの計画がありません"]);
       expect(readdirSync(directory)).toEqual([]);
     });
 
-    it("中断したロックの保存先と PID を表示しロックは保持する", () => {
-      writeFileSync(path.join(directory, "consolidation.lock"), "4567\n");
+    it.each(["4567", ""])("中断したロックの保存先と PID を表示しロックは保持する (%j)", (pid) => {
+      const file = path.join(directory, "consolidation.lock");
+      writeFileSync(file, `${pid}\n`);
       const { github } = fakeGitHub();
 
-      expect(consolidationStatus(directory, repository).join("\n")).toContain("PID 4567");
+      expect(consolidationStatus(directory, repository).join("\n")).toContain(`${file} (PID ${pid || "不明"})`);
       expect(() => runConsolidation(directory, repository, github, () => concerns)).toThrow("ロック");
       expect(readdirSync(directory)).toEqual(["consolidation.lock"]);
       expect(github.listDestinations).not.toHaveBeenCalled();
     });
 
-    function weeklyCommand(args: string[]) {
-      const calls = path.join(directory, "gh-calls");
-      writeFileSync(path.join(directory, "gh"), `#!/bin/sh
-printf '%s %s\\n' "$1" "$2" >> "$FAKE_GH_CALLS"
-case "$1 $2" in
-  'repo view') printf '%s\\n' '{"url":"https://github.com/example/feedback"}' ;;
-  'issue list') printf '%s\\n' '[]' ;;
-  *) exit 1 ;;
-esac
-`, { mode: 0o700 });
-      writeFileSync(path.join(directory, "git"), `#!/bin/sh
-printf '%s\\n' "$FAKE_GIT_DIR"
-`, { mode: 0o700 });
-      const entry = fileURLToPath(new URL("./index.ts", import.meta.url));
-      const output = execFileSync(process.execPath, ["--import", import.meta.resolve("tsx"), entry, ...args], {
-        cwd: directory,
-        encoding: "utf8",
-        env: {
-          ...process.env,
-          PATH: `${directory}${path.delimiter}${process.env.PATH ?? ""}`,
-          FAKE_GH_CALLS: calls,
-          FAKE_GIT_DIR: directory,
-        },
-      });
-      return { output, calls: readFileSync(calls, "utf8").trim().split("\n") };
-    }
-
     it("通常の週次集計は Issue 一覧だけを参照する", () => {
-      const { output, calls } = weeklyCommand(["--json"]);
+      const { output, calls } = weeklyCommand([]);
 
-      expect(JSON.parse(output).issues).toBe(0);
+      expect(output).toContain("Feedback Issue 0 件");
       expect(calls).toEqual(["issue list"]);
     });
 
