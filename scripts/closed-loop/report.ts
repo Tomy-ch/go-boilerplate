@@ -199,14 +199,12 @@ export function foldWindowEvents(contents: readonly string[], period: Period, cl
   const events: Event[] = [];
   const sessions = new Set<string>();
   const parseLine = client === "codex" ? parseCodexLine : parseClaudeLine;
+  const eventsInPeriod = (line: string) => parseLine(line).filter((event) => withinPeriod(event.at, period));
   for (const [index, content] of contents.entries()) {
-    for (const line of content.split("\n")) {
-      for (const e of parseLine(line)) {
-        if (!withinPeriod(e.at, period)) continue;
-        events.push(e);
-        const session = client === "codex" ? String(index) : e.sessionId;
-        if (session !== undefined) sessions.add(session);
-      }
+    for (const event of content.split("\n").flatMap(eventsInPeriod)) {
+      events.push(event);
+      const session = client === "codex" ? String(index) : event.sessionId;
+      if (session !== undefined) sessions.add(session);
     }
   }
   return { facts: summarizeSession(client, events), sessions: sessions.size, events };

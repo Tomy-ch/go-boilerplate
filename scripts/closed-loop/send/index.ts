@@ -223,12 +223,14 @@ for (const window of collectWindows(marksReader)) {
   const labels = issueLabels(gap, summary);
 
   if (DRY_RUN) {
+    const claudeComment =
+      readingEvents === undefined
+        ? "(トランスクリプト未指定)"
+        : "(dry-run では読解を呼ばないため、実際の送出でコメントが付くかは確定しない)";
     const comment =
       client === "codex"
         ? "(Codex は計測値のみ送出)"
-        : readingEvents === undefined
-          ? "(トランスクリプト未指定)"
-          : "(dry-run では読解を呼ばないため、実際の送出でコメントが付くかは確定しない)";
+        : claudeComment;
     console.log(`--- ${title}\nラベル: ${labels.join(", ")}\n${body}\n--- コメント\n${comment}`);
     sent += 1;
     continue;
