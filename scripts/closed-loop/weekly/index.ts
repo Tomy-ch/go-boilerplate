@@ -9,13 +9,11 @@
 
 import { execFileSync } from "node:child_process";
 import os from "node:os";
+import path from "node:path";
 
 import {
   buildConcernPrompt,
   parseConcerns,
-  renderIntegrationBody,
-  renderRollupComment,
-  rollupDestinations,
   rollupTargets,
   INTEGRATION_LABEL,
   ROLLED_UP_REASON,
@@ -33,6 +31,7 @@ import {
   REEVALUATION_DAYS,
   type FeedbackIssue,
 } from "../score";
+import { consolidationStatus, runConsolidation, type ConsolidationGitHub } from "./consolidation";
 
 // 分解に必要なのは渡した本文だけ。読解と同じく、外界へ出る手段は落としてリポジトリの外で走らせる
 // （docs/design/security.md「Secrets」）。
@@ -40,7 +39,57 @@ const CONSOLIDATE_DENIED_TOOLS = "Read Bash Glob Grep Edit Write NotebookEdit We
 const CONSOLIDATE_TIMEOUT_MS = 180_000;
 
 function gh(args: string[]): string {
-  return execFileSync("gh", args, { encoding: "utf8" }).trim();
+  return execFileSync("gh", args, { encoding: "utf8", maxBuffer: 32 * 1024 * 1024 }).trim();
+}
+
+function consolidationContext() {
+  const repository = new URL(JSON.parse(gh(["repo", "view", "--json", "url"])).url);
+  const slug = repository.pathname.slice(1);
+  const repoFlag = ["--repo", `${repository.host}/${slug}`];
+  const gitDir = execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { encoding: "utf8" }).trim();
+  return { repository, slug, repoFlag, directory: path.join(gitDir, "gbp-closed-loop") };
+}
+
+function consolidationGitHub({ repository, slug, repoFlag }: ReturnType<typeof consolidationContext>): ConsolidationGitHub {
+  return {
+    listDestinations() {
+      type Issue = { number: number; body: string | null; pull_request?: object };
+      const pages: Issue[][] = JSON.parse(gh([
+        "api", "--hostname", repository.host, "--paginate", "--slurp",
+        `repos/${slug}/issues?state=all&labels=${encodeURIComponent(INTEGRATION_LABEL)}&per_page=100`,
+      ]));
+      return pages.flat().filter((issue) => issue.pull_request === undefined)
+        .map(({ number, body }) => ({ number, body: body ?? "" }));
+    },
+    createDestination(title, body) {
+      const url = new URL(gh(["issue", "create", ...repoFlag, "--title", title, "--body", body, "--label", INTEGRATION_LABEL]));
+      const prefix = `${repository.pathname}/issues/`;
+      if (url.origin !== repository.origin || !url.pathname.startsWith(prefix)) {
+        throw new Error("統合 Issue の URL が現在のリポジトリと一致しません");
+      }
+      const number = url.pathname.slice(prefix.length);
+      if (!/^\d+$/.test(number)) throw new Error("統合 Issue の URL から番号を取得できません");
+      return Number(number);
+    },
+    readSource(issue) {
+      const source: { state: "OPEN" | "CLOSED"; comments: { body: string }[] } = JSON.parse(
+        gh(["issue", "view", ...repoFlag, String(issue), "--json", "state,comments"]),
+      );
+      return { closed: source.state === "CLOSED", comments: source.comments.map(({ body }) => body) };
+    },
+    commentSource(issue, body) {
+      gh(["issue", "comment", ...repoFlag, String(issue), "--body", body]);
+    },
+    closeSource(issue) {
+      gh(["issue", "close", ...repoFlag, String(issue), "--reason", ROLLED_UP_REASON]);
+    },
+  };
+}
+
+if (process.argv.includes("--consolidation-status")) {
+  const { directory, repository } = consolidationContext();
+  console.log(consolidationStatus(directory, repository.href).join("\n"));
+  process.exit(0);
 }
 
 function flag(name: string): string | undefined {
@@ -181,64 +230,32 @@ for (const i of issues) {
 // 呼ばれるため。Issue を作って閉じる副作用が既定に入ると、意図しない畳み込みが起きたときに
 // 気づく人がいない。
 if (process.argv.includes("--consolidate")) {
-  const open = raw.filter((r) => r.closedAt === null);
-  const byNumber = new Map(all.map((i) => [i.number, i]));
-  const sources: RollupSource[] = [];
-  for (const r of open) {
-    const issue = byNumber.get(r.number);
-    if (issue?.sections !== undefined) sources.push({ number: r.number, observation: issue.observation, sections: issue.sections });
-  }
-
-  const targets = rollupTargets(sources);
-  if (targets.length === 0) {
-    console.log("\n統合: 畳む対象がありません（改善提案を持つ未クローズの Issue が無い）");
-  } else {
-    // 読解が要る唯一の段。ここが落ちても上の集計は済んでいるので、何も畳まずに終える。
-    let concerns: ReturnType<typeof parseConcerns> = [];
-    try {
-      const out = execFileSync("claude", ["-p", "--model", "sonnet", "--disallowed-tools", CONSOLIDATE_DENIED_TOOLS], {
-        cwd: os.tmpdir(),
-        encoding: "utf8",
-        input: buildConcernPrompt(targets),
-        stdio: ["pipe", "pipe", "ignore"],
-        timeout: CONSOLIDATE_TIMEOUT_MS,
-      });
-      concerns = parseConcerns(out, targets.map((t) => t.number));
-    } catch {
-      concerns = [];
-    }
-
-    if (concerns.length === 0) {
-      console.log("\n統合: 関心へ分解できませんでした（何も畳んでいません）");
-    } else {
-      console.log(`\n統合: ${targets.length} 件を ${concerns.length} の関心へ畳みます`);
-      const madeConcerns: { issue: number; sources: readonly number[] }[] = [];
-      // 1 つの関心で落ちても他は畳む。全体を落とすと、既に作った統合 Issue だけが残って
-      // 大元が開いたままになり、次回また同じ関心が作られる。
-      for (const c of concerns) {
-        try {
-          const url = gh(["issue", "create", "--title", c.title, "--body", renderIntegrationBody(c), "--label", INTEGRATION_LABEL]);
-          const m = /\/(\d+)$/.exec(url);
-          const created = m ? Number(m[1]) : undefined;
-          if (created === undefined) throw new Error(`URL から番号を読めない: ${url}`);
-          console.log(`  #${created} ${c.title}  ← ${c.sources.map((n) => `#${n}`).join(" ")}`);
-          madeConcerns.push({ issue: created, sources: c.sources });
-        } catch (e) {
-          console.error(`統合 Issue を作れませんでした（この関心だけ飛ばします）: ${c.title}: ${String(e).split("\n")[0]}`);
-        }
-      }
-
-      // 大元を鍵に反転してから 1 回だけ閉じる。関心ごとに閉じると、複数の関心が同じ大元を
-      // 指したとき 2 回目以降が空振りし、辿り先も 1 つに縮む。
-      for (const [source, destinations] of rollupDestinations(madeConcerns)) {
-        try {
-          // 先にコメント、次にクローズ。逆にすると、閉じた直後に落ちた場合へ辿る先が残らない。
-          gh(["issue", "comment", String(source), "--body", renderRollupComment(destinations)]);
-          gh(["issue", "close", String(source), "--reason", ROLLED_UP_REASON]);
-        } catch (e) {
-          console.error(`#${source} を閉じられませんでした: ${String(e).split("\n")[0]}`);
-        }
+  const context = consolidationContext();
+  const result = runConsolidation(context.directory, context.repository.href, consolidationGitHub(context), () => {
+    const byNumber = new Map(all.map((i) => [i.number, i]));
+    const sources: RollupSource[] = [];
+    for (const r of raw) {
+      if (r.closedAt !== null) continue;
+      const issue = byNumber.get(r.number);
+      if (issue?.sections !== undefined) {
+        sources.push({ number: r.number, observation: issue.observation, sections: issue.sections });
       }
     }
-  }
+
+    const targets = rollupTargets(sources);
+    if (targets.length === 0) return [];
+    const out = execFileSync("claude", ["-p", "--model", "sonnet", "--disallowed-tools", CONSOLIDATE_DENIED_TOOLS], {
+      cwd: os.tmpdir(),
+      encoding: "utf8",
+      input: buildConcernPrompt(targets),
+      stdio: ["pipe", "pipe", "ignore"],
+      timeout: CONSOLIDATE_TIMEOUT_MS,
+    });
+    const concerns = parseConcerns(out, targets.map((item) => item.number));
+    if (concerns.length === 0) throw new Error("統合: 関心へ分解できませんでした");
+    return concerns;
+  });
+  console.log(`\n${result.status.join("\n")}`);
+  for (const message of result.blocked) console.error(message);
+  if (result.blocked.length > 0) process.exitCode = 1;
 }

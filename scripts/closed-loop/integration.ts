@@ -37,18 +37,9 @@ export type Concern = {
 };
 
 const SOURCES_LINE = /^sources:\s*(.*)$/;
+const EVIDENCE_HEADING = "## 根拠";
 
-/**
- * 畳む対象を選ぶ。
- *
- * @remarks
- * 開いているものだけを対象にします。一度畳んで閉じた Issue を次の週も拾うと、同じ関心の
- * 統合 Issue が毎週生まれます。「開いている」を唯一の条件にすることで、再実行しても結果が
- * 変わりません——余分な状態を持たずに冪等になります。
- *
- * 読解も改善提案も無い Issue は外します。関心へ分解する材料が無く、渡しても
- * 「該当なし」が返るだけで、モデルに読ませる分だけ費用が増えます。
- */
+/** 改善提案があり、空文字でも「該当なし」で始まる文でもない Feedback Issue を選ぶ。 */
 export function rollupTargets(sources: readonly RollupSource[]): RollupSource[] {
   return sources.filter((s) => {
     const improvement = s.sections[IMPROVEMENT_SECTION];
@@ -146,23 +137,30 @@ export function parseConcerns(output: string, known: readonly number[]): Concern
   return concerns;
 }
 
-/**
- * 統合 Issue の本文を組み立てる。
- *
- * @remarks
- * 根拠を先に置きます。統合 Issue は「読解の読解」で、大元より 1 段抽象が上がっているぶん、
- * どの観測から来たのかを辿れないと検証できない主張になります。
- */
+/** 統合 Issue の本文を組み立て、末尾に根拠の Feedback Issue を列挙する。 */
 export function renderIntegrationBody(concern: Concern): string {
   return [
     "<!-- 週次の統合機構が作成しました。根拠は下の Feedback Issue です -->",
     "",
     concern.body,
     "",
-    "## 根拠",
+    EVIDENCE_HEADING,
     "",
     ...concern.sources.map((n) => `- #${n}`),
   ].join("\n");
+}
+
+export function integrationSourceNumbers(body: string): number[] {
+  const lines = body.split(/\r?\n/);
+  const heading = lines.lastIndexOf(EVIDENCE_HEADING);
+  if (heading < 0) return [];
+  const sources: number[] = [];
+  for (const line of lines.slice(heading + 1)) {
+    if (line.startsWith("#")) break;
+    const match = /^- #(\d+)\s*$/.exec(line);
+    if (match !== null) sources.push(Number(match[1]));
+  }
+  return sources;
 }
 
 /**
