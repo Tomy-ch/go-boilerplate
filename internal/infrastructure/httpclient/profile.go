@@ -60,13 +60,6 @@ type Profile struct {
 	Breaker BreakerConfig
 }
 
-// WithFixedAuthority は、指定した URL への送信だけを許し、リクエストの Host を設定する Profile を返します。
-func (p Profile) WithFixedAuthority(endpoint, authority string) Profile {
-	p.fixedURL = endpoint
-	p.authority = authority
-	return p
-}
-
 // BreakerConfig は、circuit breaker の設定です。
 type BreakerConfig struct {
 	// FailureThreshold は、open に倒す失敗率です（0.0〜1.0）。
@@ -159,6 +152,13 @@ func MissingDownstreams(profiles []DownstreamProfile, required []Downstream) []D
 		}
 	}
 	return missing
+}
+
+// WithFixedAuthority は、指定した URL への送信だけを許し、リクエストの Host を設定する Profile を返します。
+func (p Profile) WithFixedAuthority(endpoint, authority string) Profile {
+	p.fixedURL = endpoint
+	p.authority = authority
+	return p
 }
 
 // Profile は、d に対応する Profile を返します。未登録なら fallback を返します。

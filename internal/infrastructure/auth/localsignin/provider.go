@@ -11,20 +11,20 @@ import (
 )
 
 const (
-	fixturePassword  = "local-fixture-only"
 	fixtureCode      = "012345"
 	expiryFixtureTTL = 10 * time.Second
 )
 
 // Provider は、試験用の資格情報から認証完了または追加入力を返します。
 type Provider struct {
-	issuer *mockIssuer
-	clock  clock.Clock
+	issuer       *mockIssuer
+	clock        clock.Clock
+	fixtureInput string
 }
 
 // Start は、試験用のログイン ID とパスワードで認証を開始します。
 func (p *Provider) Start(ctx context.Context, in signin.Credentials) (signin.Step, error) {
-	if subtle.ConstantTimeCompare([]byte(in.Password), []byte(fixturePassword)) != 1 {
+	if subtle.ConstantTimeCompare([]byte(in.Password), []byte(p.fixtureInput)) != 1 {
 		return signin.Step{}, signin.ErrRejected
 	}
 	switch in.LoginID {

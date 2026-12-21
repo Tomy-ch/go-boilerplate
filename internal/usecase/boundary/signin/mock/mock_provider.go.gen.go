@@ -42,33 +42,33 @@ func (m *MockProvider) EXPECT() *MockProviderMockRecorder {
 }
 
 // Continue mocks base method.
-func (m *MockProvider) Continue(arg0 context.Context, arg1 signin.Ticket, arg2 string) (signin.Step, error) {
+func (m *MockProvider) Continue(ctx context.Context, ticket signin.Ticket, code string) (signin.Step, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "Continue", arg0, arg1, arg2)
+	ret := m.ctrl.Call(m, "Continue", ctx, ticket, code)
 	ret0, _ := ret[0].(signin.Step)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // Continue indicates an expected call of Continue.
-func (mr *MockProviderMockRecorder) Continue(arg0, arg1, arg2 any) *gomock.Call {
+func (mr *MockProviderMockRecorder) Continue(ctx, ticket, code any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Continue", reflect.TypeOf((*MockProvider)(nil).Continue), arg0, arg1, arg2)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Continue", reflect.TypeOf((*MockProvider)(nil).Continue), ctx, ticket, code)
 }
 
 // Start mocks base method.
-func (m *MockProvider) Start(arg0 context.Context, arg1 signin.Credentials) (signin.Step, error) {
+func (m *MockProvider) Start(ctx context.Context, credentials signin.Credentials) (signin.Step, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "Start", arg0, arg1)
+	ret := m.ctrl.Call(m, "Start", ctx, credentials)
 	ret0, _ := ret[0].(signin.Step)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // Start indicates an expected call of Start.
-func (mr *MockProviderMockRecorder) Start(arg0, arg1 any) *gomock.Call {
+func (mr *MockProviderMockRecorder) Start(ctx, credentials any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Start", reflect.TypeOf((*MockProvider)(nil).Start), arg0, arg1)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Start", reflect.TypeOf((*MockProvider)(nil).Start), ctx, credentials)
 }
 
 // MockCallerVerifier is a mock of CallerVerifier interface.
@@ -96,16 +96,16 @@ func (m *MockCallerVerifier) EXPECT() *MockCallerVerifierMockRecorder {
 }
 
 // Verify mocks base method.
-func (m *MockCallerVerifier) Verify(arg0 context.Context, arg1 string) (signin.Caller, error) {
+func (m *MockCallerVerifier) Verify(ctx context.Context, credential string) (signin.Caller, error) {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "Verify", arg0, arg1)
+	ret := m.ctrl.Call(m, "Verify", ctx, credential)
 	ret0, _ := ret[0].(signin.Caller)
 	ret1, _ := ret[1].(error)
 	return ret0, ret1
 }
 
 // Verify indicates an expected call of Verify.
-func (mr *MockCallerVerifierMockRecorder) Verify(arg0, arg1 any) *gomock.Call {
+func (mr *MockCallerVerifierMockRecorder) Verify(ctx, credential any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Verify", reflect.TypeOf((*MockCallerVerifier)(nil).Verify), arg0, arg1)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Verify", reflect.TypeOf((*MockCallerVerifier)(nil).Verify), ctx, credential)
 }

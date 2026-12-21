@@ -22,7 +22,10 @@ var (
 	// ErrProvider は、プロバイダーから有効な認証結果を得られない場合のエラーです。
 	ErrProvider = apperror.WithMeta(xerrors.Wrap(apperror.ErrUnavailable, "sign-in provider unavailable"), apperror.NewMeta("AUTH_PROVIDER_UNAVAILABLE"))
 	// ErrUnsupported は、返された認証結果や追加入力に対応していない場合のエラーです。
-	ErrUnsupported = apperror.WithMeta(xerrors.Wrap(apperror.ErrUnavailable, "sign-in provider challenge unsupported"), apperror.NewMeta("AUTH_CHALLENGE_UNSUPPORTED"))
+	ErrUnsupported = apperror.WithMeta(
+		xerrors.Wrap(apperror.ErrUnavailable, "sign-in provider challenge unsupported"),
+		apperror.NewMeta("AUTH_CHALLENGE_UNSUPPORTED"),
+	)
 )
 
 // Caller は、発行者と主体で認証済み BFF を識別します。
@@ -60,13 +63,13 @@ type Step struct {
 
 // Provider は、認証開始と追加入力を処理する境界です。
 type Provider interface {
-	Start(context.Context, Credentials) (Step, error)
-	Continue(context.Context, Ticket, string) (Step, error)
+	Start(ctx context.Context, credentials Credentials) (Step, error)
+	Continue(ctx context.Context, ticket Ticket, code string) (Step, error)
 }
 
 // CallerVerifier は、サービス資格情報から認証済み BFF を識別します。
 type CallerVerifier interface {
-	Verify(context.Context, string) (Caller, error)
+	Verify(ctx context.Context, credential string) (Caller, error)
 }
 
 // RateLimitError は、プロバイダーが指定した再試行までの待機時間を保持します。

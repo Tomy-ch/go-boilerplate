@@ -15,12 +15,14 @@ type localSignInEnv struct {
 	TLSKey          string `env:"TLS_KEY" envDefault:""`
 	BFFPublicKey    string `env:"BFF_PUBLIC_KEY" envDefault:""`
 	MockIssuerPort  uint16 `env:"MOCK_ISSUER_PORT" envDefault:"0"`
+	FixtureInput    string `env:"FIXTURE_INPUT" envDefault:""`
 }
 
 // LocalSignInConfig は、開発専用サインインの起動設定です。
 type LocalSignInConfig struct {
 	env        localSignInEnv
 	issuerHost string
+	tokenURL   string
 }
 
 // NewLocalSignInConfig は、読み込み済みの開発専用サインイン設定を返します。
@@ -41,6 +43,12 @@ func (c *LocalSignInConfig) BFFPublicKey() string { return c.env.BFFPublicKey }
 // IssuerHost は、mock issuer のホストとポートを返します。無効時は空です。
 func (c *LocalSignInConfig) IssuerHost() string { return c.issuerHost }
 
+// TokenURL は、起動時に検証した mock issuer のトークンエンドポイントを返します。
+func (c *LocalSignInConfig) TokenURL() string { return c.tokenURL }
+
+// FixtureInput は、合成アカウントで使う開発用の入力を返します。
+func (c *LocalSignInConfig) FixtureInput() string { return c.env.FixtureInput }
+
 // ListenAddress は、専用 TLS リスナーの待ち受け先を返します。
 func (c *LocalSignInConfig) ListenAddress() string {
 	if c.env.ContainerListen {
@@ -57,7 +65,8 @@ func localSignInConfig(cfg Loader, embeddedEnv string) (LocalSignInConfig, error
 	if embeddedEnv != EnvLocal || cfg.App.Env != EnvLocal || cfg.App.Mode != DevelopmentMode {
 		return LocalSignInConfig{}, xerrors.Wrap(ErrFailedToParseConfig, "local sign-in requires embedded and effective local development configuration")
 	}
-	if !opt.Enabled || opt.TLSCertificate == "" || opt.TLSKey == "" || opt.BFFPublicKey == "" || opt.MockIssuerPort == 0 {
+	if !opt.Enabled || opt.TLSCertificate == "" || opt.TLSKey == "" || opt.BFFPublicKey == "" ||
+		opt.MockIssuerPort == 0 || opt.FixtureInput == "" {
 		return LocalSignInConfig{}, xerrors.Wrap(ErrFailedToParseConfig, "incomplete local sign-in configuration")
 	}
 	host := "localhost:" + strconv.Itoa(int(opt.MockIssuerPort))
@@ -67,5 +76,6 @@ func localSignInConfig(cfg Loader, embeddedEnv string) (LocalSignInConfig, error
 		cfg.Auth.Audience != "go-boilerplate-api" || !slices.Equal(cfg.Auth.AllowedAlgorithms, []string{"RS256"}) {
 		return LocalSignInConfig{}, xerrors.Wrap(ErrFailedToParseConfig, "local sign-in mock issuer settings do not match the local slot")
 	}
-	return LocalSignInConfig{env: opt, issuerHost: host}, nil
+	mockEndpoint.Path = "/default/token"
+	return LocalSignInConfig{env: opt, issuerHost: host, tokenURL: mockEndpoint.String()}, nil
 }

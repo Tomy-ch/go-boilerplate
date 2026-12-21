@@ -19,7 +19,7 @@ import (
 
 func TestVerifier_Verify(t *testing.T) {
 	t.Parallel()
-	now := time.Date(2030, 2, 1, 0, 0, 0, 0, time.UTC)
+	now := time.Date(2030, time.February, 1, 0, 0, 0, 0, time.UTC)
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	require.NoError(t, err)
 	der, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
@@ -78,7 +78,7 @@ func TestVerifier_Verify(t *testing.T) {
 func TestNew(t *testing.T) {
 	t.Parallel()
 	_, err := New([]byte("invalid public key"), testkit.NewMockClock(t, time.Time{}))
-	require.Error(t, err)
+	require.ErrorIs(t, err, errInvalidPublicKey)
 }
 
 func Test_validLifetime(t *testing.T) {

@@ -19,10 +19,15 @@ import (
 	"go.uber.org/mock/gomock"
 )
 
+const (
+	fixturePassword = "fixture-input"
+	tokenEndpoint   = "http://mock_auth_server:4000/default/token"
+)
+
 func TestProvider_Start(t *testing.T) {
 	t.Parallel()
 
-	now := time.Date(2030, 2, 1, 0, 0, 0, 0, time.UTC)
+	now := time.Date(2030, time.February, 1, 0, 0, 0, 0, time.UTC)
 	const issuer = "http://localhost:2014/default"
 	const token = "synthetic-access-token"
 	newProvider := func(t *testing.T) (*Provider, *httpmock.MockClient, *authmock.MockAuthenticator) {
@@ -30,7 +35,8 @@ func TestProvider_Start(t *testing.T) {
 		ctrl := gomock.NewController(t)
 		client := httpmock.NewMockClient(ctrl)
 		verifier := authmock.NewMockAuthenticator(ctrl)
-		return New(client, verifier, testkit.NewMockClock(t, now), issuer), client, verifier
+		cfg := Config{Issuer: issuer, TokenURL: tokenEndpoint, FixtureInput: fixturePassword}
+		return New(client, verifier, testkit.NewMockClock(t, now), cfg), client, verifier
 	}
 
 	t.Run("正常系", func(t *testing.T) {
@@ -64,7 +70,6 @@ func TestProvider_Start(t *testing.T) {
 			assert.Equal(t, exp, result.Token.ExpiresAt)
 			assert.Equal(t, "owner-login-unregistered", result.Token.Subject)
 		})
-
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -89,7 +94,6 @@ func TestProvider_Start(t *testing.T) {
 			require.ErrorIs(t, err, signin.ErrProvider)
 			assert.Nil(t, result.Token)
 		})
-
 	})
 }
 

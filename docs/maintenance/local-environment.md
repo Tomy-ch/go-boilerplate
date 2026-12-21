@@ -272,20 +272,21 @@ graph LR
 ## Local BFF sign-in
 
 Acquire the worktree DB slot and initialize its schema and seed data as usual. Start the app with
-`make serve LOCAL_SIGN_IN=1`. Provide absolute paths outside the checkout in these variables before
-starting it:
+`make serve LOCAL_SIGN_IN=1`. Provide the following settings before starting it. Use absolute paths
+outside the checkout for all files.
 
 |Variable|Purpose|
 |---|---|
 |`LOCAL_SIGN_IN_CERT_FILE`|Server certificate trusted by the BFF, with a DNS SAN for `localhost`|
 |`LOCAL_SIGN_IN_KEY_FILE`|Private key matching the server certificate|
 |`LOCAL_SIGN_IN_BFF_PUBLIC_FILE`|PEM RSA public key for BFF credentials, at least 2048 bits|
+|`LOCAL_SIGN_IN_FIXTURE_INPUT`|Synthetic password accepted by the fixture accounts, for example `local-fixture-only`|
 
 Only the BFF needs the BFF private signing key. The API mounts the three listed files read-only.
 Inspect the published port with `docker port <api-container> 8443/tcp` and use
-`https://localhost:<port>` for the two sign-in requests. Recheck the port after container recreation.
+`https://localhost:<port>` for the two sign-in requests. Recheck the port after container restart or recreation.
 The BFF must trust the local CA, verify the host name, and call the ordinary Bearer API on its
-existing URL. Stop this stack with `make serve-stop LOCAL_SIGN_IN=1` and the same file settings.
+existing URL. Stop this stack with `make serve-stop LOCAL_SIGN_IN=1` and the same settings.
 
 Send a service JWT in `X-Bff-Credential` using RS256 with `iss=urn:gbp:local:njbp`,
 `sub=njbp`, and `aud=urn:gbp:local:sign-in`. Set integer `iat`, `nbf`, and `exp` timestamps.
@@ -294,7 +295,7 @@ start, and pass the same attempt ID and latest continuation to each challenge. K
 service credential and the returned access token on the server. Actual service trust policy is
 deployment-specific and is configured separately from this local overlay.
 
-Use synthetic inputs only. All successful fixture accounts share the password `local-fixture-only`.
+Use synthetic inputs only. All successful fixture accounts accept the configured fixture input value.
 The TOTP fixture code is the string `012345`. Other passwords and unknown login IDs are rejected.
 
 |Login ID|Expected result|

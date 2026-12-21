@@ -37,10 +37,12 @@ func (b *BFF) Authenticate(_ context.Context, input *openapi3filter.Authenticati
 		(route.Operation.OperationID != "PostSignIns" && route.Operation.OperationID != "PostSignInChallenges") {
 		return apperror.ErrUnauthenticated
 	}
+	//nolint:contextcheck // OpenAPI が渡す context ではなく、認証結果を保持する元リクエストの context を使う
 	caller, err := b.verifier.Verify(req.Context(), credentials[0])
 	if err != nil {
 		return err
 	}
+	//nolint:contextcheck // OpenAPI が渡す context ではなく、元リクエストのスロットに書き込む
 	if !ctxhelper.SetBFF(req.Context(), caller) {
 		return apperror.ErrUnauthenticated
 	}

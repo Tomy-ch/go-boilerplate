@@ -56,6 +56,7 @@ func mockBFF(t *testing.T, calls int) auth.SchemeAuthenticator {
 			if input.RequestValidationInput.Request.Header.Get(serviceHeader) != serviceFixture {
 				return apperror.ErrUnauthenticated
 			}
+			//nolint:contextcheck // 認証器の実装と同じく、元リクエストのスロットへ書き込む
 			ctxhelper.SetBFF(input.RequestValidationInput.Request.Context(), signinboundary.Caller{Issuer: "example", Subject: "njbp"})
 			return nil
 		},
@@ -104,8 +105,10 @@ func TestSignInContinuationHTTP(t *testing.T) {
 				func(ctx context.Context, fn func(context.Context) error) error { return fn(ctx) },
 			)
 			now := time.Date(2030, time.February, 1, 0, 0, 0, 0, time.UTC)
-			token := signinboundary.Token{Value: "synthetic-api-token", Issuer: "example",
-				Subject: "subject", ExpiresAt: now.Add(time.Hour)}
+			token := signinboundary.Token{
+				Value: "synthetic-api-token", Issuer: "example",
+				Subject: "subject", ExpiresAt: now.Add(time.Hour),
+			}
 			ticket := signinboundary.Ticket{Kind: signinboundary.TOTP, State: "synthetic-provider-state"}
 			provider := providermock.NewMockProvider(ctrl)
 			provider.EXPECT().Start(gomock.Any(), signinboundary.Credentials{

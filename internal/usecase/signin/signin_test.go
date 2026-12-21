@@ -50,7 +50,7 @@ func TestService_Continue(t *testing.T) {
 	t.Parallel()
 	caller := boundary.Caller{Issuer: "example", Subject: "bff"}
 	in := StartParams{Caller: caller, AttemptID: "test-attempt-0001"}
-	now := time.Date(2030, 2, 1, 0, 0, 0, 0, time.UTC)
+	now := time.Date(2030, time.February, 1, 0, 0, 0, 0, time.UTC)
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
@@ -111,8 +111,10 @@ func TestService_Continue(t *testing.T) {
 			require.NoError(t, err)
 			require.NotNil(t, start.Challenge)
 
-			params := ContinueParams{Caller: boundary.Caller{Issuer: "example", Subject: "other"}, AttemptID: in.AttemptID,
-				Continuation: start.Challenge.Continuation, Kind: boundary.TOTP, Code: "012345"}
+			params := ContinueParams{
+				Caller: boundary.Caller{Issuer: "example", Subject: "other"}, AttemptID: in.AttemptID,
+				Continuation: start.Challenge.Continuation, Kind: boundary.TOTP, Code: "012345",
+			}
 			_, err = service.Continue(t.Context(), params)
 			require.ErrorIs(t, err, boundary.ErrExpired)
 			params.Caller = caller

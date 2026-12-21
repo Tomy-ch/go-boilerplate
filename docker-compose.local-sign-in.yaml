@@ -10,6 +10,7 @@ services:
       LOCAL_SIGN_IN_TLS_CERT: /run/local-sign-in/server.pem
       LOCAL_SIGN_IN_TLS_KEY: /run/local-sign-in/server-key.pem
       LOCAL_SIGN_IN_BFF_PUBLIC_KEY: /run/local-sign-in/bff-public.pem
+      LOCAL_SIGN_IN_FIXTURE_INPUT: "${LOCAL_SIGN_IN_FIXTURE_INPUT:?local sign-in fixture input is required}"
       LOCAL_SIGN_IN_MOCK_ISSUER_PORT: "${MOCK_AUTH_HOST_PORT:-2010}"
     volumes:
       - type: bind

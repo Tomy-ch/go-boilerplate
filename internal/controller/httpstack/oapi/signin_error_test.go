@@ -16,7 +16,7 @@ import (
 func Test_setSignInRetryAfter(t *testing.T) {
 	t.Parallel()
 	e := echo.New()
-	req := httptest.NewRequest(http.MethodPost, "/v1/sign-ins", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/sign-ins", nil)
 	w := httptest.NewRecorder()
 	ctx := e.NewContext(req, w)
 	setSignInRetryAfter(ctx, apperror.ErrTooManyRequests)

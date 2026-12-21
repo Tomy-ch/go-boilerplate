@@ -16,8 +16,10 @@ func Test_localSignInConfig(t *testing.T) {
 		App:      Application{Env: EnvLocal, Mode: DevelopmentMode},
 		Auth:     Auth{Issuer: "http://localhost:2014/default", Audience: "go-boilerplate-api", AllowedAlgorithms: []string{"RS256"}},
 		Endpoint: Endpoint{JWKS: issuerKeysEndpoint.String()},
-		LocalSignIn: localSignInEnv{Enabled: true, TLSCertificate: "server.pem", TLSKey: "server-key.pem",
-			BFFPublicKey: "bff-public.pem", MockIssuerPort: 2014},
+		LocalSignIn: localSignInEnv{
+			Enabled: true, TLSCertificate: "server.pem", TLSKey: "server-key.pem",
+			BFFPublicKey: "bff-public.pem", MockIssuerPort: 2014, FixtureInput: "test-input",
+		},
 	}
 
 	t.Run("正常系", func(t *testing.T) {
@@ -29,6 +31,10 @@ func Test_localSignInConfig(t *testing.T) {
 			require.NoError(t, err)
 			assert.True(t, cfg.Enabled())
 			assert.Equal(t, "localhost:2014", cfg.IssuerHost())
+			parsed, err := url.Parse(cfg.TokenURL())
+			require.NoError(t, err)
+			assert.Equal(t, issuerKeysEndpoint.Host, parsed.Host)
+			assert.Equal(t, "/default/token", parsed.Path)
 		})
 
 		t.Run("未設定では配線を有効化しない", func(t *testing.T) {
@@ -140,4 +146,17 @@ func TestLocalSignInConfig_ListenAddress(t *testing.T) {
 	assert.Equal(t, "127.0.0.1:8443", (&LocalSignInConfig{}).ListenAddress())
 	container := LocalSignInConfig{env: localSignInEnv{ContainerListen: true}}
 	assert.Equal(t, ":8443", container.ListenAddress())
+}
+
+func TestLocalSignInConfig_TokenURL(t *testing.T) {
+	t.Parallel()
+	cfg := LocalSignInConfig{tokenURL: "http://mock.example.test/default/token"}
+	assert.Equal(t, "http://mock.example.test/default/token", cfg.TokenURL())
+	assert.Empty(t, (&LocalSignInConfig{}).TokenURL())
+}
+
+func TestLocalSignInConfig_FixtureInput(t *testing.T) {
+	t.Parallel()
+	cfg := LocalSignInConfig{env: localSignInEnv{FixtureInput: "fixture-input"}}
+	assert.Equal(t, "fixture-input", cfg.FixtureInput())
 }

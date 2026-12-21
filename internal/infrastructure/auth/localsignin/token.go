@@ -2,6 +2,7 @@ package localsignin
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"net/url"
 	"time"
@@ -17,34 +18,44 @@ import (
 )
 
 const (
-	downstream    httpclient.Downstream = "local_sign_in_issuer"
-	tokenEndpoint                       = "http://mock_auth_server:4000/default/token"
+	downstream             httpclient.Downstream = "local_sign_in_issuer"
+	issuerTimeout          time.Duration         = 2 * time.Second
+	issuerMaxResponseBytes int64                 = 32 * 1024
 )
+
+// Config は、起動時に解決した mock issuer と合成入力の設定です。
+type Config struct {
+	Issuer       string
+	TokenURL     string
+	FixtureInput string
+}
 
 type mockIssuer struct {
 	client        httpclient.Client
 	authenticator auth.Authenticator
 	clock         clock.Clock
 	issuer        string
+	tokenURL      string
 }
 
 // New は、mock issuer のトークンを通常の認証器で検証するローカルプロバイダーを返します。
-func New(client httpclient.Client, authenticator auth.Authenticator, clk clock.Clock, issuer string) *Provider {
+func New(client httpclient.Client, authenticator auth.Authenticator, clk clock.Clock, cfg Config) *Provider {
 	return &Provider{
-		issuer: &mockIssuer{client: client, authenticator: authenticator, clock: clk, issuer: issuer},
-		clock:  clk,
+		issuer:       &mockIssuer{client: client, authenticator: authenticator, clock: clk, issuer: cfg.Issuer, tokenURL: cfg.TokenURL},
+		clock:        clk,
+		fixtureInput: cfg.FixtureInput,
 	}
 }
 
 // NewProfile は、mock の発行先に固定した HTTP 設定を返します。host をリクエストの Host に使います。
-func NewProfile(host string) httpclient.DownstreamProfile {
-	profile := httpclient.DefaultProfile().WithFixedAuthority(tokenEndpoint, host)
+func NewProfile(endpoint, host string) httpclient.DownstreamProfile {
+	profile := httpclient.DefaultProfile().WithFixedAuthority(endpoint, host)
 	profile.AllowPrivateNetwork = true
 	profile.PropagateTrace = false
 	profile.MaxAttempts = 1
-	profile.OverallTimeout = 2 * time.Second
-	profile.PerAttemptTimeout = 2 * time.Second
-	profile.MaxResponseBytes = 32 * 1024
+	profile.OverallTimeout = issuerTimeout
+	profile.PerAttemptTimeout = issuerTimeout
+	profile.MaxResponseBytes = issuerMaxResponseBytes
 	return httpclient.DownstreamProfile{Name: downstream, Profile: profile}
 }
 
@@ -57,9 +68,9 @@ func (m *mockIssuer) issue(ctx context.Context, subject string) (signin.Step, er
 		"grant_type": {"password"},
 		"client_id":  {"go-boilerplate-client"},
 		"username":   {subject},
-		"password":   {"local-issuer-fixture"},
+		"password":   {rand.Text()},
 	}
-	request := httpclient.NewRequest(httpclient.MethodPost(), downstream, tokenEndpoint,
+	request := httpclient.NewRequest(httpclient.MethodPost(), downstream, m.tokenURL,
 		httpclient.WithHeader(httpclient.Header{"Content-Type": {"application/x-www-form-urlencoded"}}),
 		httpclient.WithBody([]byte(form.Encode())),
 	)
@@ -77,8 +88,8 @@ func (m *mockIssuer) issue(ctx context.Context, subject string) (signin.Step, er
 	}
 
 	var body struct {
-		AccessToken string `json:"access_token"`
-		ExpiresIn   int64  `json:"expires_in"`
+		AccessToken string `json:"access_token"` //nolint:tagliatelle // mock issuer の OAuth 2.0 応答仕様
+		ExpiresIn   int64  `json:"expires_in"`   //nolint:tagliatelle // mock issuer の OAuth 2.0 応答仕様
 	}
 	if err := json.Unmarshal(resp.Body, &body); err != nil || body.ExpiresIn <= 0 || body.ExpiresIn > 86400 {
 		return signin.Step{}, signin.ErrProvider

@@ -50,8 +50,8 @@ type Result struct {
 
 // Usecase は、認証試行の開始と追加入力の継続を受け付けます。
 type Usecase interface {
-	Start(context.Context, StartParams) (Result, error)
-	Continue(context.Context, ContinueParams) (Result, error)
+	Start(ctx context.Context, in StartParams) (Result, error)
+	Continue(ctx context.Context, in ContinueParams) (Result, error)
 }
 
 // Service は、BFF ごとの試行を予約し、追加入力の継続を管理します。

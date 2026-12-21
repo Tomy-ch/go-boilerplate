@@ -2,7 +2,6 @@ package module
 
 import (
 	"crypto/rand"
-	"os"
 
 	"go-boilerplate/internal/config"
 	oapiauth "go-boilerplate/internal/controller/httpstack/oapi/auth"
@@ -17,11 +16,24 @@ import (
 	boundary "go-boilerplate/internal/usecase/boundary/signin"
 	"go-boilerplate/internal/usecase/boundary/tx"
 	"go-boilerplate/internal/usecase/signin"
+	"go-boilerplate/pkg/fs"
 	"go-boilerplate/pkg/xerrors"
 
 	"github.com/labstack/echo/v5"
 	"go.uber.org/fx"
 )
+
+type signInParams struct {
+	fx.In
+
+	Local    *config.LocalSignInConfig
+	Auth     *config.AuthConfig
+	HTTP     httpclient.Client
+	Verifier auth.Authenticator
+	Clock    clock.Clock
+	Tx       tx.Manager
+	Claims   idempotency.Store
+}
 
 // ServeSignInModule は、サインインを結線し、ローカルで有効な場合のみ BFF 認証器と TLS リスナーを登録します。
 func ServeSignInModule() fx.Option {
@@ -36,35 +48,25 @@ func ServeSignInModule() fx.Option {
 	)
 }
 
-type signInParams struct {
-	fx.In
-
-	Local    *config.LocalSignInConfig
-	Auth     *config.AuthConfig
-	HTTP     httpclient.Client
-	Verifier auth.Authenticator
-	Clock    clock.Clock
-	Tx       tx.Manager
-	Claims   idempotency.Store
-}
-
 func provideSignInService(p signInParams) signin.Usecase {
 	var provider boundary.Provider
 	if p.Local.Enabled() {
-		provider = localsignin.New(p.HTTP, p.Verifier, p.Clock, p.Auth.Issuer())
+		provider = localsignin.New(p.HTTP, p.Verifier, p.Clock, localsignin.Config{
+			Issuer: p.Auth.Issuer(), TokenURL: p.Local.TokenURL(), FixtureInput: p.Local.FixtureInput(),
+		})
 	}
 	return signin.New(provider, p.Clock, p.Tx, p.Claims, rand.Text)
 }
 
 func provideLocalSignInProfile(cfg *config.LocalSignInConfig) httpclient.DownstreamProfile {
-	return localsignin.NewProfile(cfg.IssuerHost())
+	return localsignin.NewProfile(cfg.TokenURL(), cfg.IssuerHost())
 }
 
 func provideBFFScheme(cfg *config.LocalSignInConfig, clk clock.Clock) ([]oapiauth.SchemeAuthenticator, error) {
 	if !cfg.Enabled() {
 		return nil, nil
 	}
-	content, err := os.ReadFile(cfg.BFFPublicKey())
+	content, err := (fs.OS{}).ReadFile(cfg.BFFPublicKey())
 	if err != nil {
 		return nil, xerrors.Wrap(err, "read local sign-in BFF public key")
 	}

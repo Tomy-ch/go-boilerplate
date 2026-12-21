@@ -24,6 +24,8 @@ const (
 	maxLifetime = time.Minute
 )
 
+var errInvalidPublicKey = xerrors.New("invalid local BFF RSA public key")
+
 // Verifier は、専用鍵で BFF のサービス資格情報を検証します。
 type Verifier struct {
 	key    *rsa.PublicKey
@@ -34,7 +36,7 @@ type Verifier struct {
 func New(publicKey []byte, clk clock.Clock) (*Verifier, error) {
 	key, err := jwt.ParseRSAPublicKeyFromPEM(publicKey)
 	if err != nil || key.N.BitLen() < 2048 {
-		return nil, xerrors.New("invalid local BFF RSA public key")
+		return nil, errInvalidPublicKey
 	}
 	return &Verifier{
 		key: key,
