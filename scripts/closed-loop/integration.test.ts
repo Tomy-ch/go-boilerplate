@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { IMPROVEMENT_SECTION, type Observation } from "./issue";
 import {
   buildConcernPrompt,
+  integrationSourceNumbers,
   parseConcerns,
   renderIntegrationBody,
   renderRollupComment,
@@ -42,6 +43,23 @@ describe("ROLLED_UP_REASON", () => {
   describe("正常系", () => {
     it("着地を表す completed とは別の理由である", () => {
       expect(ROLLED_UP_REASON).not.toBe("completed");
+    });
+  });
+});
+
+describe("integrationSourceNumbers", () => {
+  describe("正常系", () => {
+    it("統合本文末尾の根拠リストだけを読み取る", () => {
+      const rendered = renderIntegrationBody({ title: "確認", body: "## 根拠\n- #8", sources: [9, 10] });
+      const body = `${rendered}\n\n## 対応方針\n- #11`.replaceAll("\n", "\r\n");
+
+      expect(integrationSourceNumbers(body)).toEqual([9, 10]);
+    });
+  });
+
+  describe("異常系", () => {
+    it("根拠の見出しがなければ本文中の参照を取り込まない", () => {
+      expect(integrationSourceNumbers("## 対応方針\n- #11")).toEqual([]);
     });
   });
 });
