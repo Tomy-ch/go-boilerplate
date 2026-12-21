@@ -150,10 +150,15 @@ function sessionFactsFor(window: Window, dir: string | undefined, from: number |
   if (window.codexTranscript !== undefined) {
     if (!path.isAbsolute(window.codexTranscript) || path.extname(window.codexTranscript) !== ".jsonl") return undefined;
     try {
-      if (!fs.statSync(window.codexTranscript).isFile()) return undefined;
-      const contents = fs.readFileSync(window.codexTranscript, "utf8");
-      const result = foldWindowEvents([contents], { from, to }, "codex");
-      return result.events.length > 0 ? result : undefined;
+      const transcript = fs.openSync(window.codexTranscript, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
+      try {
+        if (!fs.fstatSync(transcript).isFile()) return undefined;
+        const contents = fs.readFileSync(transcript, "utf8");
+        const result = foldWindowEvents([contents], { from, to }, "codex");
+        return result.events.length > 0 ? result : undefined;
+      } finally {
+        fs.closeSync(transcript);
+      }
     } catch {
       return undefined;
     }
