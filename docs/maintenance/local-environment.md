@@ -280,7 +280,7 @@ outside the checkout for all files.
 |`LOCAL_SIGN_IN_CERT_FILE`|Server certificate trusted by the BFF, with a DNS SAN for `localhost`|
 |`LOCAL_SIGN_IN_KEY_FILE`|Private key matching the server certificate|
 |`LOCAL_SIGN_IN_BFF_PUBLIC_FILE`|PEM RSA public key for BFF credentials, at least 2048 bits|
-|`LOCAL_SIGN_IN_FIXTURE_INPUT`|Synthetic password accepted by the fixture accounts, for example `local-fixture-only`|
+|`GOBP_LOCAL_SIGN_IN_FIXTURE_INPUT`|Synthetic password accepted by the fixture accounts, for example `local-fixture-only`|
 
 Only the BFF needs the BFF private signing key. The API mounts the three listed files read-only.
 Inspect the published port with `docker port <api-container> 8443/tcp` and use
