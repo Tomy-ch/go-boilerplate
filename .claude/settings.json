@@ -125,8 +125,10 @@
 
       "Bash(make)",
       "Bash(make *)",
+      "Bash(sh .codex/scripts/make-ai.sh help)",
       "Bash(sh .codex/scripts/make-ai.sh base-branch)",
       "Bash(sh .codex/scripts/make-ai.sh load-status)",
+      "Bash(sh .codex/scripts/make-ai.sh slot-status)",
       "Bash(sh .agents/closed-loop/marks.sh prOpenedAt)",
 
       "Bash(graphify query *)",

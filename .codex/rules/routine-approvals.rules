@@ -59,8 +59,14 @@ prefix_rule(
 prefix_rule(
     pattern = ["sh", ".codex/scripts/make-ai.sh"],
     decision = "allow",
-    justification = "検証済みの ai- ターゲットだけを単独実行する",
-    match = ["sh .codex/scripts/make-ai.sh ai-md-lint"],
+    justification = "検証済みの Make ターゲットを固定引数で実行する",
+    match = [
+        "sh .codex/scripts/make-ai.sh ai-md-lint",
+        "sh .codex/scripts/make-ai.sh help",
+        "sh .codex/scripts/make-ai.sh load-status",
+        "sh .codex/scripts/make-ai.sh base-branch",
+        "sh .codex/scripts/make-ai.sh slot-status",
+    ],
     not_match = ["sh .codex/scripts/other.sh ai-md-lint"],
 )
 

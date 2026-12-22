@@ -103,9 +103,9 @@ For the Make targets approved in `rules/routine-approvals.rules`, invoke
 two cooldown gates). The script accepts one approved `ai-` target per call and rejects additional
 targets, Make options, and arbitrary variable assignments. Direct `make ai-<target>` remains the
 ordinary Make interface, but an execpolicy prefix for it would also approve extra targets appended
-to the same command. Use the same script with `help`, `load-status`, or `base-branch` to read the
-Make outputs that must remain visible instead of going to an `ai-` log. The same entry point allows
-slot acquisition and the owner-scoped DB targets without extra arguments; it clears DB and Make
+to the same command. Use the same script with `help`, `load-status`, `base-branch`, or `slot-status` to
+keep the output visible. The script clears Make option overrides for these four targets. The same
+entry point allows slot acquisition and the owner-scoped DB targets without extra arguments; it clears DB and Make
 overrides and requires a valid slot owner before running an owner-scoped target. Generic `DB=...`
 targets and shared infrastructure shutdown stay blocked.
 
