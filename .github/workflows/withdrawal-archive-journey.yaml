@@ -152,7 +152,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Go
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version-file: go.mod
           cache: true
@@ -208,8 +208,12 @@ jobs:
             aws --endpoint-url "$ENDPOINT_CONSUMER_QUEUE" sqs create-queue --queue-name "$queue" >/dev/null
           done
           queue_url() {
-            aws --endpoint-url "$ENDPOINT_CONSUMER_QUEUE" sqs get-queue-url --queue-name "$1" --output text |
-              sed -E 's#^http://[^/]+#http://127.0.0.1:9324#'
+            local name=$1 url path
+            url=$(aws --endpoint-url "$ENDPOINT_CONSUMER_QUEUE" sqs get-queue-url --queue-name "$name" --output text)
+            path=${url#*://}
+            path=/${path#*/}
+            [[ "$path" =~ ^/[0-9]{12}/"$name"$ ]] || return 1
+            printf '%s%s\n' "$ENDPOINT_CONSUMER_QUEUE" "$path"
           }
           OUTBOX_QUEUE_URL="$(queue_url gobp-events)"
           CONSUMER_QUEUE_DLQ_URL="$(queue_url gobp-events-dlq)"

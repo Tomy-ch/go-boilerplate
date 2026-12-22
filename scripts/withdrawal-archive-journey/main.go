@@ -15,16 +15,21 @@ import (
 	"strings"
 	"time"
 
+	pkgfs "go-boilerplate/pkg/fs"
 	"go-boilerplate/pkg/xerrors"
 )
 
 const (
-	userID      = "099bfa4f-4e6f-586d-af12-9bfce82cc552"
-	eventType   = "user.withdrawn.v1"
-	workerName  = "withdrawal-archive"
-	apiURL      = "http://127.0.0.1:8080"
-	eventFilter = "aggregate_id = '" + userID + "' AND event_type = '" + eventType + "' AND delivery_channel = 'http'"
-	objectKey   = "withdrawals/" + userID + ".json"
+	journeyTimeout    = 5 * time.Minute
+	operationTimeout  = 45 * time.Second
+	pollInterval      = 250 * time.Millisecond
+	consoleFieldCount = 6
+	userID            = "099bfa4f-4e6f-586d-af12-9bfce82cc552"
+	eventType         = "user.withdrawn.v1"
+	workerName        = "withdrawal-archive"
+	apiURL            = "http://127.0.0.1:8080"
+	eventFilter       = "aggregate_id = '" + userID + "' AND event_type = '" + eventType + "' AND delivery_channel = 'http'"
+	objectKey         = "withdrawals/" + userID + ".json"
 )
 
 var (
@@ -47,7 +52,6 @@ type process struct {
 }
 
 type journey struct {
-	ctx       context.Context
 	binary    string
 	baseURL   string
 	dir       string
@@ -55,15 +59,15 @@ type journey struct {
 }
 
 type delivery struct {
-	MessageId         string                      `json:"MessageId"`
-	Body              string                      `json:"Body"`
-	ReceiptHandle     string                      `json:"ReceiptHandle"`
-	MessageAttributes map[string]messageAttribute `json:"MessageAttributes"`
+	MessageID         string                      `json:"messageId"`
+	Body              string                      `json:"body"`
+	ReceiptHandle     string                      `json:"receiptHandle"`
+	MessageAttributes map[string]messageAttribute `json:"messageAttributes"`
 }
 
 type messageAttribute struct {
-	DataType    string `json:"DataType"`
-	StringValue string `json:"StringValue"`
+	DataType    string `json:"DataType"`    //nolint:tagliatelle // AWS CLI の属性入力に必要なキー名。
+	StringValue string `json:"StringValue"` //nolint:tagliatelle // AWS CLI の属性入力に必要なキー名。
 }
 
 func main() {
@@ -73,30 +77,35 @@ func main() {
 	}
 }
 
-func run(check func(*journey) error) error {
+func run(check func(context.Context, *journey) error) error {
 	dir, err := os.MkdirTemp("", "withdrawal-journey-")
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(dir)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
-	j := &journey{ctx: ctx, dir: dir, binary: "./bin/journey-app", baseURL: apiURL}
+	defer func() { _ = os.RemoveAll(dir) }()
+	ctx, cancel := context.WithTimeout(context.Background(), journeyTimeout)
+	j := &journey{dir: dir, binary: "./bin/journey-app", baseURL: apiURL}
 	defer func() {
 		cancel()
 		for _, p := range j.processes {
 			<-p.done
 		}
 	}()
-	return check(j)
+	return check(ctx, j)
 }
 
-func (j *journey) start(name, port string, args ...string) error {
-	logFile, err := os.Create(filepath.Join(j.dir, name+".log"))
+func (j *journey) start(ctx context.Context, name, port string, args ...string) error {
+	root, err := os.OpenRoot(j.dir)
 	if err != nil {
 		return err
 	}
-	defer logFile.Close()
-	cmd := exec.CommandContext(j.ctx, j.binary, args...)
+	defer func() { _ = root.Close() }()
+	logFile, err := root.Create(name + ".log")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = logFile.Close() }()
+	cmd := exec.CommandContext(ctx, j.binary, args...) //nolint:gosec // バイナリと引数は CI の検査コードが指定する。
 	cmd.Env = append(os.Environ(), "METRICS_PORT="+port)
 	cmd.Stdout, cmd.Stderr = logFile, logFile
 	if err := cmd.Start(); err != nil {
@@ -108,8 +117,8 @@ func (j *journey) start(name, port string, args ...string) error {
 	return nil
 }
 
-func (j *journey) until(stage string, probe func(context.Context) (bool, error)) error {
-	ctx, cancel := context.WithTimeout(j.ctx, 45*time.Second)
+func (j *journey) until(ctx context.Context, stage string, probe func(context.Context) (bool, error)) error {
+	ctx, cancel := context.WithTimeout(ctx, operationTimeout)
 	defer cancel()
 	for {
 		for _, p := range j.processes {
@@ -129,13 +138,13 @@ func (j *journey) until(stage string, probe func(context.Context) (bool, error))
 		select {
 		case <-ctx.Done():
 			return xerrors.Wrap(ctx.Err(), stage)
-		case <-time.After(250 * time.Millisecond):
+		case <-time.After(pollInterval):
 		}
 	}
 }
 
 func query(ctx context.Context, sql string) (string, error) {
-	cmd := exec.CommandContext(
+	cmd := exec.CommandContext( //nolint:gosec // コンテナ ID は CI の service ID、SQL はコード内で固定。
 		ctx, "docker", "exec", os.Getenv("POSTGRES_CONTAINER"), "psql", "-XAt", "-v", "ON_ERROR_STOP=1",
 		"-U", "postgres", "-d", "test", "-c", sql,
 	)
@@ -155,15 +164,15 @@ func (j *journey) request(ctx context.Context, method, path, token string) (int,
 	if err != nil {
 		return 0, err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	_, err = io.Copy(io.Discard, resp.Body)
 	return resp.StatusCode, err
 }
 
-func (j *journey) withdraw() (string, string, error) {
+func (j *journey) withdraw(ctx context.Context) (string, string, error) {
 	var readinessStatus int
 	var readinessErr error
-	if err := j.until("API readiness", func(ctx context.Context) (bool, error) {
+	if err := j.until(ctx, "API readiness", func(ctx context.Context) (bool, error) {
 		readinessStatus, readinessErr = j.request(ctx, http.MethodGet, "/ready", "")
 		return readinessErr == nil && readinessStatus == http.StatusOK, nil
 	}); err != nil {
@@ -171,7 +180,7 @@ func (j *journey) withdraw() (string, string, error) {
 	}
 	const activeUser = "SELECT EXISTS (SELECT 1 FROM users WHERE id='" + userID + "' AND deleted_at IS NULL)"
 	const untouchedUser = activeUser + ", NOT EXISTS (SELECT 1 FROM outbox WHERE " + eventFilter + ")"
-	initial, err := query(j.ctx, untouchedUser)
+	initial, err := query(ctx, untouchedUser)
 	if err != nil {
 		return "", "", xerrors.Wrap(err, "退会前の状態を取得")
 	}
@@ -180,21 +189,21 @@ func (j *journey) withdraw() (string, string, error) {
 	}
 
 	path := "/v1/users/" + userID
-	status, err := j.request(j.ctx, http.MethodDelete, path, "")
+	status, err := j.request(ctx, http.MethodDelete, path, "")
 	if err != nil {
 		return "", "", xerrors.Wrap(err, "未認証の退会要求")
 	}
 	if status != http.StatusUnauthorized {
 		return "", "", xerrors.Wrap(errUnexpectedHTTPStatus, fmt.Sprintf("未認証の退会 HTTP %d (期待値 %d)", status, http.StatusUnauthorized))
 	}
-	afterDenial, err := query(j.ctx, untouchedUser)
+	afterDenial, err := query(ctx, untouchedUser)
 	if err != nil {
 		return "", "", xerrors.Wrap(err, "未認証の退会後の状態を取得")
 	}
 	if afterDenial != initial {
 		return "", "", errDeniedWithdrawalChangedState
 	}
-	status, err = j.request(j.ctx, http.MethodDelete, path, "debug:"+userID)
+	status, err = j.request(ctx, http.MethodDelete, path, "debug:"+userID)
 	if err != nil {
 		return "", "", xerrors.Wrap(err, "認証済みの退会要求")
 	}
@@ -208,7 +217,7 @@ WHERE ` + eventFilter + `
   AND status = 'pending'
   AND payload->>'userId' = users.id::text
   AND abs(extract(epoch FROM users.deleted_at - (payload->>'deletedAt')::timestamptz)) < 0.000002`
-	raw, err := query(j.ctx, sql)
+	raw, err := query(ctx, sql)
 	if err != nil {
 		return "", "", err
 	}
@@ -223,7 +232,8 @@ WHERE ` + eventFilter + `
 }
 
 func awsCLI(ctx context.Context, endpoint, service string, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "aws", append([]string{"--endpoint-url", endpoint, "--output", "json", service}, args...)...)
+	params := append([]string{"--endpoint-url", endpoint, "--output", "json", service}, args...)
+	cmd := exec.CommandContext(ctx, "aws", params...) //nolint:gosec // シェルを介さず、固定の操作名と明示した CI の引数を渡す。
 	out, err := cmd.Output()
 	if err != nil {
 		return nil, xerrors.Wrap(err, service+" "+args[0])
@@ -236,15 +246,15 @@ func queue(ctx context.Context, operation string, args ...string) ([]byte, error
 	return awsCLI(ctx, os.Getenv("ENDPOINT_CONSUMER_QUEUE"), "sqs", params...)
 }
 
-func (j *journey) receive(id, body string) (delivery, error) {
+func (j *journey) receive(ctx context.Context, id, body string) (delivery, error) {
 	var msg delivery
-	err := j.until("初回配送", func(ctx context.Context) (bool, error) {
+	err := j.until(ctx, "初回配送", func(ctx context.Context) (bool, error) {
 		data, err := queue(ctx, "receive-message", "--wait-time-seconds", "2", "--max-number-of-messages", "1", "--message-attribute-names", "All")
 		if err != nil {
 			return false, err
 		}
 		var envelope struct {
-			Messages []delivery `json:"Messages"`
+			Messages []delivery `json:"messages"`
 		}
 		if len(bytes.TrimSpace(data)) == 0 {
 			return false, nil
@@ -256,7 +266,7 @@ func (j *journey) receive(id, body string) (delivery, error) {
 			return false, nil
 		}
 		msg = envelope.Messages[0]
-		if msg.MessageId == "" || msg.ReceiptHandle == "" || msg.Body != body ||
+		if msg.MessageID == "" || msg.ReceiptHandle == "" || msg.Body != body ||
 			msg.MessageAttributes["event_type"].StringValue != eventType || msg.MessageAttributes["message_id"].StringValue != id {
 			return false, errDeliveryMismatch
 		}
@@ -276,57 +286,56 @@ func replay(ctx context.Context, msg delivery) (string, error) {
 		return "", err
 	}
 	var result struct {
-		MessageId string `json:"MessageId"`
+		MessageID string `json:"messageId"`
 	}
 	if err := json.Unmarshal(data, &result); err != nil {
 		return "", err
 	}
-	if result.MessageId == "" || result.MessageId == msg.MessageId {
+	if result.MessageID == "" || result.MessageID == msg.MessageID {
 		return "", errRepeatedDeliveryID
 	}
-	return result.MessageId, nil
+	return result.MessageID, nil
 }
 
 func completed(logData, id string) (bool, error) {
+	const skipped = workerName + "/skipped a message of another event type"
+	const success = "worker.process/message processed"
 	found := false
-	for _, line := range strings.Split(logData, "\n") {
-		cols := strings.Split(line, "\t")
-		if len(cols) < 6 {
+	for line := range strings.SplitSeq(logData, "\n") {
+		cols := strings.SplitN(line, "\t", consoleFieldCount)
+		if len(cols) != consoleFieldCount {
 			continue
 		}
-		logger, message := cols[2], cols[4]
-		if logger == "worker.ack" && message == "ack error" {
+		kind := cols[2] + "/" + cols[4]
+		switch kind {
+		case "worker.ack/ack error":
 			return false, errWorkerAck
-		}
-		if message != "message processed" && message != "skipped a message of another event type" {
+		case skipped, success:
+		default:
 			continue
 		}
 		var fields struct {
-			Worker string `json:"worker_name"`
-			ID     string `json:"message_id"`
+			Worker string `json:"worker_name"` //nolint:tagliatelle // worker の構造化ログで定義されたフィールド名。
+			ID     string `json:"message_id"`  //nolint:tagliatelle // worker の構造化ログで定義されたフィールド名。
 		}
-		if err := json.Unmarshal([]byte(cols[5]), &fields); err != nil {
+		if err := json.Unmarshal([]byte(cols[5]), &fields); err != nil || id == "" || fields.ID != id {
 			continue
 		}
-		if id == "" || fields.ID != id {
-			continue
-		}
-		if logger == workerName && message == "skipped a message of another event type" {
+		if kind == skipped {
 			return false, errEventSkipped
 		}
-		if logger == "worker.process" && message == "message processed" && fields.Worker == workerName {
-			found = true
-		}
+		found = found || fields.Worker == workerName
 	}
 	return found, nil
 }
 
-func (j *journey) keys() (keys []string, err error) {
-	data, err := awsCLI(j.ctx, os.Getenv("ENDPOINT_OBJECT_STORAGE"), "s3api", "list-objects-v2",
+func (j *journey) keys(ctx context.Context) ([]string, error) {
+	data, err := awsCLI(ctx, os.Getenv("ENDPOINT_OBJECT_STORAGE"), "s3api", "list-objects-v2",
 		"--bucket", os.Getenv("OBJECT_STORAGE_BUCKET"), "--query", "Contents[].Key")
 	if err != nil {
 		return nil, err
 	}
+	var keys []string
 	err = json.Unmarshal(data, &keys)
 	return keys, err
 }
@@ -335,9 +344,9 @@ func archiveMatches(keys []string, body, expected []byte) bool {
 	return slices.Equal(keys, []string{objectKey}) && len(expected) > 0 && bytes.Equal(body, expected)
 }
 
-func (j *journey) verifyArchive(id, body string) error {
-	if err := j.until("worker "+id, func(_ context.Context) (bool, error) {
-		logData, err := os.ReadFile(filepath.Join(j.dir, "worker.log"))
+func (j *journey) verifyArchive(ctx context.Context, id, body string) error {
+	if err := j.until(ctx, "worker "+id, func(_ context.Context) (bool, error) {
+		logData, err := (pkgfs.OS{}).ReadFile(filepath.Join(j.dir, "worker.log"))
 		if err != nil {
 			return false, err
 		}
@@ -345,66 +354,66 @@ func (j *journey) verifyArchive(id, body string) error {
 	}); err != nil {
 		return err
 	}
-	keys, err := j.keys()
+	keys, err := j.keys(ctx)
 	if err != nil {
 		return err
 	}
 	dest := filepath.Join(j.dir, "archive.json")
-	_, err = awsCLI(j.ctx, os.Getenv("ENDPOINT_OBJECT_STORAGE"), "s3api", "get-object",
+	_, err = awsCLI(ctx, os.Getenv("ENDPOINT_OBJECT_STORAGE"), "s3api", "get-object",
 		"--bucket", os.Getenv("OBJECT_STORAGE_BUCKET"), "--key", objectKey, dest)
 	if err != nil {
 		return err
 	}
-	actual, err := os.ReadFile(dest)
+	actual, err := (pkgfs.OS{}).ReadFile(dest)
 	if err != nil {
 		return err
 	}
 	if !archiveMatches(keys, actual, []byte(body)) {
 		return xerrors.Wrap(errArchiveMismatch, "配送 "+id)
 	}
-	fmt.Fprintf(os.Stdout, "配送 %s 完了: %s 1件 SHA-256 %x\n", id, objectKey, sha256.Sum256(actual))
+	_, _ = fmt.Fprintf(os.Stdout, "配送 %s 完了: %s 1件 SHA-256 %x\n", id, objectKey, sha256.Sum256(actual))
 	return nil
 }
 
-func (j *journey) check() error {
-	keys, err := j.keys()
+func (j *journey) check(ctx context.Context) error {
+	keys, err := j.keys(ctx)
 	if err != nil {
 		return err
 	}
 	if len(keys) != 0 {
 		return errDirtyBucket
 	}
-	if err := j.start("api", "6060", "serve"); err != nil {
+	if err := j.start(ctx, "api", "6060", "serve"); err != nil {
 		return err
 	}
-	id, body, err := j.withdraw()
+	id, body, err := j.withdraw(ctx)
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(os.Stdout, "退会 HTTP 401/204、outbox %s pending\n", id)
-	if err := j.start("relay", "6061", "outbox-relay", "--channel=http"); err != nil {
+	_, _ = fmt.Fprintf(os.Stdout, "退会 HTTP 401/204、outbox %s pending\n", id)
+	if err := j.start(ctx, "relay", "6061", "outbox-relay", "--channel=http"); err != nil {
 		return err
 	}
-	if err := j.until("outbox publish", func(ctx context.Context) (bool, error) {
+	if err := j.until(ctx, "outbox publish", func(ctx context.Context) (bool, error) {
 		status, err := query(ctx, "SELECT message_id FROM outbox WHERE "+eventFilter+" AND status='published' AND published_at IS NOT NULL")
 		return status == id, err
 	}); err != nil {
 		return err
 	}
-	fmt.Fprintf(os.Stdout, "outbox %s published\n", id)
-	msg, err := j.receive(id, body)
+	_, _ = fmt.Fprintf(os.Stdout, "outbox %s published\n", id)
+	msg, err := j.receive(ctx, id, body)
 	if err != nil {
 		return err
 	}
-	if err := j.start("worker", "6062", "worker", workerName); err != nil {
+	if err := j.start(ctx, "worker", "6062", "worker", workerName); err != nil {
 		return err
 	}
-	if err := j.verifyArchive(msg.MessageId, msg.Body); err != nil {
+	if err := j.verifyArchive(ctx, msg.MessageID, msg.Body); err != nil {
 		return err
 	}
-	replayID, err := replay(j.ctx, msg)
+	replayID, err := replay(ctx, msg)
 	if err != nil {
 		return err
 	}
-	return j.verifyArchive(replayID, msg.Body)
+	return j.verifyArchive(ctx, replayID, msg.Body)
 }

@@ -115,7 +115,7 @@ func Test_run(t *testing.T) {
 		t.Run("検証失敗を伝えて作業ディレクトリを削除する", func(t *testing.T) {
 			t.Parallel()
 			var path string
-			err := run(func(j *journey) error {
+			err := run(func(_ context.Context, j *journey) error {
 				path = j.dir
 				require.DirExists(t, path)
 				return errDirtyBucket
@@ -133,8 +133,8 @@ func Test_journey_start(t *testing.T) {
 		t.Run("子プロセスにポートと引数を渡してログを保存する", func(t *testing.T) {
 			t.Parallel()
 			binary := stubCommand(t, "app", "printf '%s %s' \"$METRICS_PORT\" \"$1\"")
-			j := &journey{ctx: t.Context(), dir: t.TempDir(), binary: binary}
-			require.NoError(t, j.start("api", "6060", "serve"))
+			j := &journey{dir: t.TempDir(), binary: binary}
+			require.NoError(t, j.start(t.Context(), "api", "6060", "serve"))
 			require.Len(t, j.processes, 1)
 			select {
 			case <-j.processes[0].done:
@@ -157,8 +157,8 @@ func Test_journey_until(t *testing.T) {
 			t.Parallel()
 			done := make(chan struct{})
 			close(done)
-			j := &journey{ctx: t.Context(), processes: []*process{{name: "api", done: done}}}
-			err := j.until("readiness", func(context.Context) (bool, error) {
+			j := &journey{processes: []*process{{name: "api", done: done}}}
+			err := j.until(t.Context(), "readiness", func(context.Context) (bool, error) {
 				t.Fatal("終了したプロセスを検査しました")
 				return false, nil
 			})
@@ -170,7 +170,7 @@ func Test_journey_until(t *testing.T) {
 func Test_query(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Run("対象コンテナの psql を呼び標準出力の末尾改行を除く", func(t *testing.T) {
-			setCommandStub(t, "docker", "test \"$1:$2:$3\" = exec:db:psql; printf '1\\n'")
+			t.Setenv("PATH", commandStubPath(t, "docker", "test \"$1:$2:$3\" = exec:db:psql; printf '1\\n'"))
 			t.Setenv("POSTGRES_CONTAINER", "db")
 			value, err := query(t.Context(), "SELECT 1")
 			require.NoError(t, err)
@@ -206,7 +206,7 @@ func Test_journey_withdraw(t *testing.T) {
 		t.Run("401 でも退会状態が変われば認証済み要求へ進まない", func(t *testing.T) {
 			state := filepath.Join(t.TempDir(), "withdrawal-state")
 			t.Setenv("JOURNEY_TEST_STATE", state)
-			setCommandStub(t, "docker", "if [ -f \"$JOURNEY_TEST_STATE\" ]; then printf 'f|f\\n'; else printf 't|t\\n'; fi")
+			t.Setenv("PATH", commandStubPath(t, "docker", "if [ -f \"$JOURNEY_TEST_STATE\" ]; then printf 'f|f\\n'; else printf 't|t\\n'; fi"))
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch {
 				case r.URL.Path == "/ready":
@@ -222,8 +222,8 @@ func Test_journey_withdraw(t *testing.T) {
 				}
 			}))
 			t.Cleanup(server.Close)
-			j := &journey{ctx: t.Context(), baseURL: server.URL}
-			_, _, err := j.withdraw()
+			j := &journey{baseURL: server.URL}
+			_, _, err := j.withdraw(t.Context())
 			require.ErrorIs(t, err, errDeniedWithdrawalChangedState)
 		})
 	})
@@ -232,7 +232,14 @@ func Test_journey_withdraw(t *testing.T) {
 func Test_awsCLI(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Run("指定 endpoint への呼び出しで JSON 出力を選ぶ", func(t *testing.T) {
-			setCommandStub(t, "aws", "test \"$1:$2:$3:$4:$5:$6\" = --endpoint-url:http://127.0.0.1:9324:--output:json:sqs:list-queues; printf '{}'")
+			t.Setenv(
+				"PATH",
+				commandStubPath(
+					t,
+					"aws",
+					"test \"$1:$2:$3:$4:$5:$6\" = --endpoint-url:http://127.0.0.1:9324:--output:json:sqs:list-queues; printf '{}'",
+				),
+			)
 			data, err := awsCLI(t.Context(), "http://127.0.0.1:9324", "sqs", "list-queues")
 			require.NoError(t, err)
 			assert.JSONEq(t, "{}", string(data))
@@ -244,7 +251,10 @@ func Test_queue(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Run("指定キュー URL を操作に渡す", func(t *testing.T) {
 			t.Setenv("CONSUMER_QUEUE_URL", "fixture-queue")
-			setCommandStub(t, "aws", "test \"$5:$6:$7:$8:$9\" = sqs:receive-message:--queue-url:fixture-queue:--fixture; printf '{}'")
+			t.Setenv(
+				"PATH",
+				commandStubPath(t, "aws", "test \"$5:$6:$7:$8:$9\" = sqs:receive-message:--queue-url:fixture-queue:--fixture; printf '{}'"),
+			)
 			data, err := queue(t.Context(), "receive-message", "--fixture")
 			require.NoError(t, err)
 			assert.JSONEq(t, "{}", string(data))
@@ -255,7 +265,7 @@ func Test_queue(t *testing.T) {
 func Test_journey_receive(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Run("元配送を取得し同じ受領ハンドルの可視性を戻す", func(t *testing.T) {
-			setCommandStub(t, "aws", `
+			t.Setenv("PATH", commandStubPath(t, "aws", `
 case "$6" in
   receive-message)
     printf '%s' '{"Messages":[{"MessageId":"delivery","Body":"payload","ReceiptHandle":"receipt",' \
@@ -263,11 +273,11 @@ case "$6" in
     ;;
   change-message-visibility) test "$9:${10}:${11}:${12}" = --receipt-handle:receipt:--visibility-timeout:0 ;;
   *) exit 1 ;;
-esac`)
-			j := &journey{ctx: t.Context()}
-			msg, err := j.receive("event", "payload")
+esac`))
+			j := &journey{}
+			msg, err := j.receive(t.Context(), "event", "payload")
 			require.NoError(t, err)
-			assert.Equal(t, "delivery", msg.MessageId)
+			assert.Equal(t, "delivery", msg.MessageID)
 		})
 	})
 }
@@ -275,11 +285,11 @@ esac`)
 func Test_replay(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Run("再投入が元と同じ配送 ID を返したら拒否する", func(t *testing.T) {
-			setCommandStub(t, "aws", `
+			t.Setenv("PATH", commandStubPath(t, "aws", `
 test "$6:$9:${10}:${11}:${12}" = 'send-message:--message-body:payload:--message-attributes:{"message_id":{"DataType":"String","StringValue":"event"}}'
-printf '%s' '{"MessageId":"same"}'`)
+printf '%s' '{"MessageId":"same"}'`))
 			msg := delivery{
-				MessageId: "same", Body: "payload",
+				MessageID: "same", Body: "payload",
 				MessageAttributes: map[string]messageAttribute{"message_id": {DataType: "String", StringValue: "event"}},
 			}
 			_, err := replay(t.Context(), msg)
@@ -292,10 +302,13 @@ func Test_journey_keys(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Run("指定バケットのキー集合を取得する", func(t *testing.T) {
 			t.Setenv("OBJECT_STORAGE_BUCKET", "fixture-bucket")
-			setCommandStub(t, "aws", `test "$5:$6:$7:$8:$9:${10}" = 's3api:list-objects-v2:--bucket:fixture-bucket:--query:Contents[].Key'
-printf '%s' '["first","second"]'`)
-			j := &journey{ctx: t.Context()}
-			keys, err := j.keys()
+			t.Setenv(
+				"PATH",
+				commandStubPath(t, "aws", `test "$5:$6:$7:$8:$9:${10}" = 's3api:list-objects-v2:--bucket:fixture-bucket:--query:Contents[].Key'
+printf '%s' '["first","second"]'`),
+			)
+			j := &journey{}
+			keys, err := j.keys(t.Context())
 			require.NoError(t, err)
 			assert.Equal(t, []string{"first", "second"}, keys)
 		})
@@ -309,14 +322,14 @@ func Test_journey_verifyArchive(t *testing.T) {
 			const success = "時刻\tDEBUG\tworker.process\trun.go:278\tmessage processed\t" + `{"worker_name":"withdrawal-archive","message_id":"first"}`
 			require.NoError(t, os.WriteFile(filepath.Join(dir, "worker.log"), []byte(success), 0o600))
 			t.Setenv("JOURNEY_TEST_KEY", objectKey)
-			setCommandStub(t, "aws", `
+			t.Setenv("PATH", commandStubPath(t, "aws", `
 case "$6" in
   list-objects-v2) printf '["%s"]' "$JOURNEY_TEST_KEY" ;;
   get-object) test "${10}" = "$JOURNEY_TEST_KEY"; printf 'wrong payload' > "${11}" ;;
   *) exit 1 ;;
-esac`)
-			j := &journey{ctx: t.Context(), dir: dir}
-			require.ErrorIs(t, j.verifyArchive("first", "payload"), errArchiveMismatch)
+esac`))
+			j := &journey{dir: dir}
+			require.ErrorIs(t, j.verifyArchive(t.Context(), "first", "payload"), errArchiveMismatch)
 		})
 	})
 }
@@ -324,23 +337,23 @@ esac`)
 func Test_journey_check(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Run("保存先が空でなければ退会や配送を開始しない", func(t *testing.T) {
-			setCommandStub(t, "aws", "printf '%s' '[\"unexpected.json\"]'")
-			j := &journey{ctx: t.Context()}
-			require.ErrorIs(t, j.check(), errDirtyBucket)
+			t.Setenv("PATH", commandStubPath(t, "aws", "printf '%s' '[\"unexpected.json\"]'"))
+			j := &journey{}
+			require.ErrorIs(t, j.check(t.Context()), errDirtyBucket)
 			assert.Empty(t, j.processes)
 		})
 	})
 }
 
-func setCommandStub(t *testing.T, name, body string) {
+func commandStubPath(t *testing.T, name, body string) string {
 	t.Helper()
 	stub := stubCommand(t, name, body)
-	t.Setenv("PATH", filepath.Dir(stub)+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return filepath.Dir(stub) + string(os.PathListSeparator) + os.Getenv("PATH")
 }
 
 func stubCommand(t *testing.T, name, body string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), name)
-	require.NoError(t, os.WriteFile(path, []byte("#!/bin/sh\nset -eu\n"+body+"\n"), 0o700))
+	require.NoError(t, os.WriteFile(path, []byte("#!/bin/sh\nset -eu\n"+body+"\n"), 0o700)) //nolint:gosec // 一時ディレクトリ内でテスト用コマンドを実行する。
 	return path
 }
