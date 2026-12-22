@@ -518,7 +518,6 @@ Reusable composite actions live under [`.github/actions/`](../actions/):
 
 |Action|Purpose|
 |---|---|
-|`app-boot-check`|Build and start the server, require HTTP 200 from `GET /ready` while the process is alive, and stop it. Callers prepare the dependencies for the tree they boot.|
 |`setup-mise`|Install the pinned mise binary after verifying its digest, then the tools the caller names (see [Mise setup](#mise-setup))|
 |`setup-postgres`|Wait for and initialize the Postgres service container using its own client; expose a `pg_dump` wrapper in `bin_dir` for callers that need it, without changing the job-wide PATH. The ZAP job opts into the runner's existing client.|
 |`upsert-pr-comment`|Marker-based PR comment upsert (detect existing → update / create) with a shared Commit / UpdatedAt footer, used by the result-commenting workflows; `status: success` updates an existing comment but creates none|
