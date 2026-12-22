@@ -14,3 +14,9 @@ outbox-relay: require-db-owner
 	@echo "🏃 outbox relay を起動します: $(ARGS)（停止は Ctrl-C）"
 	@$(MAKE) infra-up
 	@$(COMPOSE_APP) run --rm api_server go run ./cmd/ outbox-relay $(ARGS)
+
+# sample-api:begin
+.PHONY: withdrawal-archive-journey-ci ## CI の退会イベント配送と再配信後の証跡を照合する
+withdrawal-archive-journey-ci:
+	@go run ./scripts/withdrawal-archive-journey
+# sample-api:end
