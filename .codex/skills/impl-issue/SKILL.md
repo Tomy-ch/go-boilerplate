@@ -216,11 +216,18 @@ Write one line per event, carrying both what happened and what was decided:
 | Written at | Entry |
 | --- | --- |
 | Step 0 | The four settled modes |
-| Step 3 | Planning difficulty and signal; selected plan mode; plan file's path; actual implementer model and effort; each planning stage's resolved model and actual or unknown effort; omitted stages and any routing deviation; approved comment apply mode |
+| Step 3 | Planning difficulty and signal; selected plan mode; plan file's path; actual implementer model and effort; the planning-stage entries below; any routing deviation; approved comment apply mode |
 | Step 4 | Every trip-wire that fired — its number, what triggered it, and the call taken |
 | Step 6 | Every local gate deferred to CI or omitted, the expected CI job, and why |
 | Step 7 | Review difficulty and signal; each approved review's finder and verifier models and actual or unknown effort; whether both high finders ran; every finding rejected or fixed differently than proposed, with the reason |
 | Step 8 | The CI results, including skipped jobs; what runtime verification covered, and what it did not |
+
+For each planning stage (3a, 3b, 3c), record the selected plan mode, stage, and outcome in its
+own entry. Use `completed` or `failed` for each dispatch attempt, `omitted` when the chosen mode
+excludes the stage, and `unavailable` when a selected stage cannot be dispatched. Record the
+requested model and effort for each attempt, then the actual model and effort from runtime
+metadata. Write `unknown` for each actual value the runtime cannot confirm. For an omitted or
+unavailable stage, record the reason. Keep retries as separate entries.
 
 **Write each entry when the event happens, not in a batch at the end.** A batch is exactly what a
 compaction eats. **Step 9 builds its comment by reading this file, never by recalling the run.**
