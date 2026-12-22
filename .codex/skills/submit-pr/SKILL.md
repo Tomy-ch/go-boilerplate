@@ -208,7 +208,38 @@ A branch cut from `origin/release/*` (the merged-PR recovery flow in `commit`) h
 
 Never use `--force` or `--force-with-lease` unless the user has explicitly requested it.
 
-On push failure (non-fast-forward, permission denied, network error, etc.), report the error verbatim to the user and stop. Do not attempt automatic recovery.
+### Resume after a failed push
+
+Before pushing, record the local branch and HEAD, the approved destination, and that the worktree
+is clean. Read and record the destination's current branch SHA or confirmed absence. For the usual
+single push destination on `origin`, run this against the exact feature ref:
+
+```sh
+git ls-remote --exit-code --branches origin "refs/heads/<branch>"
+```
+
+Use the approved push destination for the read if it differs from the fetch remote. Exit 2 from a
+successful remote connection with this exact ref means the branch is absent. Treat other read errors
+as an unknown result.
+
+If push fails, record the exit status and relevant error, with sensitive values redacted. Check the
+local branch, HEAD, and worktree again, then re-read the same remote ref before deciding where to
+resume:
+
+- If the remote contains the intended HEAD and the local state is unchanged, recheck whether a PR
+  already exists and continue at Step 7 when required checks from the push were satisfied or
+  deferred to CI. Resolve any reported hook failure through the hook's existing procedure.
+- If the remote is still absent or still at its pre-push SHA, and the local state and authorized
+  destination are unchanged, retry the same ordinary push once after resolving a transient
+  transport error. Keep the first push's explicit refspec if the upstream was never set. After
+  another failure, re-read the remote before reporting where work can resume.
+- If the remote moved to another SHA, the local state changed, the destination is uncertain, or a
+  permission or check failure needs intervention, report the observed state and use the existing
+  procedure for that cause. Preserve the local commit. Do not repeat completed work or overwrite
+  remote changes.
+
+Report what failed, what was observed locally and remotely, and whether the push was retried or
+the PR step resumed.
 
 ### Let the Pre-push Hook Size Itself — Do Not Pre-empt It
 
