@@ -57,6 +57,7 @@ func makeTicket(t *testing.T, username, session string) signin.Ticket {
 	require.NoError(t, err)
 	return signin.Ticket{Kind: signin.TOTP, State: string(state)}
 }
+
 func TestNew(t *testing.T) {
 	t.Parallel()
 	t.Run("正常系", func(t *testing.T) {
@@ -76,7 +77,6 @@ func TestNew(t *testing.T) {
 			assert.Equal(t, clk, provider.clock)
 			assert.Equal(t, cfg, provider.config)
 		})
-
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -111,7 +111,7 @@ func TestNew(t *testing.T) {
 			require.ErrorIs(t, err, errInvalidConfig)
 			assert.Nil(t, provider)
 		})
-		t.Run("ユーザープール IDが欠けていれば構成エラーを返す", func(t *testing.T) {
+		t.Run("ユーザープール ID が欠けていれば構成エラーを返す", func(t *testing.T) {
 			t.Parallel()
 			ctrl := gomock.NewController(t)
 			client := cognitomock.NewMockClient(ctrl)
@@ -121,7 +121,7 @@ func TestNew(t *testing.T) {
 			require.ErrorIs(t, err, errInvalidConfig)
 			assert.Nil(t, provider)
 		})
-		t.Run("クライアント IDが欠けていれば構成エラーを返す", func(t *testing.T) {
+		t.Run("クライアント ID が欠けていれば構成エラーを返す", func(t *testing.T) {
 			t.Parallel()
 			ctrl := gomock.NewController(t)
 			client := cognitomock.NewMockClient(ctrl)
@@ -131,7 +131,7 @@ func TestNew(t *testing.T) {
 			require.ErrorIs(t, err, errInvalidConfig)
 			assert.Nil(t, provider)
 		})
-		t.Run("issuerが欠けていれば構成エラーを返す", func(t *testing.T) {
+		t.Run("issuer が欠けていれば構成エラーを返す", func(t *testing.T) {
 			t.Parallel()
 			ctrl := gomock.NewController(t)
 			client := cognitomock.NewMockClient(ctrl)
@@ -141,9 +141,7 @@ func TestNew(t *testing.T) {
 			require.ErrorIs(t, err, errInvalidConfig)
 			assert.Nil(t, provider)
 		})
-
 	})
-
 }
 
 func Test_continuationState_valid(t *testing.T) {
@@ -160,7 +158,6 @@ func Test_continuationState_valid(t *testing.T) {
 			state := continuationState{Username: loginID, Session: strings.Repeat("s", maxSessionLength)}
 			assert.True(t, state.valid())
 		})
-
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -185,9 +182,7 @@ func Test_continuationState_valid(t *testing.T) {
 			state := continuationState{Username: loginID, Session: " " + firstSession}
 			assert.False(t, state.valid())
 		})
-
 	})
-
 }
 
 func TestProvider_Start(t *testing.T) {
@@ -213,7 +208,29 @@ func TestProvider_Start(t *testing.T) {
 			want := makeTicket(t, loginID, firstSession)
 			assert.Equal(t, signin.Step{Ticket: &want}, step)
 		})
+		t.Run("SDK 呼び出し中の経過時間をトークンの有効期間に含める", func(t *testing.T) {
+			t.Parallel()
+			clk := testkit.NewStepClock(now, 10*time.Second)
+			verifier, key := newVerifier(t, clk)
+			client := cognitomock.NewMockClient(gomock.NewController(t))
+			provider, err := New(client, verifier, clk, config())
+			require.NoError(t, err)
+			token := issueToken(t, key, "at+jwt", audience, now.Add(time.Minute))
+			client.EXPECT().AdminInitiateAuth(gomock.Any(), gomock.Any()).DoAndReturn(
+				func(ctx context.Context, _ *cognito.AdminInitiateAuthInput, _ ...func(*cognito.Options)) (*cognito.AdminInitiateAuthOutput, error) {
+					require.NoError(t, clk.Sleep(ctx, 10*time.Second))
+					return &cognito.AdminInitiateAuthOutput{AuthenticationResult: &types.AuthenticationResultType{
+						AccessToken: aws.String(token), ExpiresIn: 30,
+					}}, nil
+				},
+			)
 
+			step, err := provider.Start(t.Context(), signin.Credentials{LoginID: loginID})
+			require.NoError(t, err)
+			assert.Equal(t, signin.Step{Token: &signin.Token{
+				Value: token, Issuer: issuer, Subject: subject, ExpiresAt: now.Add(30 * time.Second),
+			}}, step)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -238,9 +255,7 @@ func TestProvider_Start(t *testing.T) {
 			assert.NotContains(t, err.Error(), credentials.Password)
 			assert.Equal(t, signin.Step{}, step)
 		})
-
 	})
-
 }
 
 func TestProvider_Continue(t *testing.T) {
@@ -260,7 +275,6 @@ func TestProvider_Continue(t *testing.T) {
 			want := makeTicket(t, loginID, nextSession)
 			assert.Equal(t, signin.Step{Ticket: &want}, step)
 		})
-
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -319,9 +333,7 @@ func TestProvider_Continue(t *testing.T) {
 			assert.NotContains(t, err.Error(), firstSession)
 			assert.Equal(t, signin.Step{}, step)
 		})
-
 	})
-
 }
 
 func Test_Provider_finish(t *testing.T) {
@@ -341,7 +353,6 @@ func Test_Provider_finish(t *testing.T) {
 			want := makeTicket(t, "canonical-user", firstSession)
 			assert.Equal(t, signin.Step{Ticket: &want}, step)
 		})
-
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -396,9 +407,7 @@ func Test_Provider_finish(t *testing.T) {
 			t.Parallel()
 			requireFinishError(t, authResponse{result: validAuthResult(), choices: []types.ChallengeNameType{types.ChallengeNameTypeSoftwareTokenMfa}}, signin.ErrProvider)
 		})
-
 	})
-
 }
 
 func requireFinishError(t *testing.T, out authResponse, want error) {
@@ -478,19 +487,19 @@ func Test_normalizeError(t *testing.T) {
 		t.Run("上流 HTTP 応答が無い試行制限は待ち時間を返さない", func(t *testing.T) {
 			t.Parallel()
 			err := normalizeError(t.Context(), &types.TooManyRequestsException{}, false, now)
-			assert.Equal(t, apperror.ErrTooManyRequests, err)
+			assert.Same(t, apperror.ErrTooManyRequests, err)
 		})
 		t.Run("Retry-After が無い試行制限は待ち時間を返さない", func(t *testing.T) {
 			t.Parallel()
 			err := normalizeError(t.Context(), throttledResponse(t), false, now)
-			assert.Equal(t, apperror.ErrTooManyRequests, err)
+			assert.Same(t, apperror.ErrTooManyRequests, err)
 		})
 		t.Run("Retry-After が無効な試行制限は待ち時間を返さない", func(t *testing.T) {
 			t.Parallel()
 			upstream := throttledResponse(t)
 			upstream.Response.Header.Set("Retry-After", "invalid")
 			err := normalizeError(t.Context(), upstream, false, now)
-			assert.Equal(t, apperror.ErrTooManyRequests, err)
+			assert.Same(t, apperror.ErrTooManyRequests, err)
 		})
 		t.Run("Retry-After の秒数を試行制限の待ち時間にする", func(t *testing.T) {
 			t.Parallel()
@@ -500,9 +509,7 @@ func Test_normalizeError(t *testing.T) {
 			t.Parallel()
 			requireRateLimitDelay(t, "Tue, 15 Jan 2030 00:01:30 GMT", 90*time.Second)
 		})
-
 	})
-
 }
 
 func requireNormalizedError(t *testing.T, upstream error, continuation bool, want error) {
@@ -517,6 +524,7 @@ func throttledResponse(t *testing.T) *smithyhttp.ResponseError {
 	t.Helper()
 	response, err := (smithyhttp.NopClient{}).Do(nil)
 	require.NoError(t, err)
+	response.StatusCode = 400
 	return &smithyhttp.ResponseError{
 		Response: &smithyhttp.Response{Response: response},
 		Err:      &types.TooManyRequestsException{Message: aws.String(firstSession)},

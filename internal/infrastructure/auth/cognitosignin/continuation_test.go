@@ -100,6 +100,7 @@ func startContinuation(t *testing.T) (*signin.Service, *testkit.StepClock, *cogn
 	input.Continuation = next.Challenge.Continuation
 	return service, clk, client, authentication, input
 }
+
 func TestProvider_WithSignInService(t *testing.T) {
 	t.Parallel()
 	t.Run("正常系", func(t *testing.T) {
@@ -116,7 +117,6 @@ func TestProvider_WithSignInService(t *testing.T) {
 			assert.Equal(t, subject, complete.Token.Subject)
 			assert.Nil(t, complete.Challenge)
 		})
-
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -129,7 +129,5 @@ func TestProvider_WithSignInService(t *testing.T) {
 			_, err := service.Continue(t.Context(), input)
 			require.ErrorIs(t, err, boundary.ErrExpired)
 		})
-
 	})
-
 }

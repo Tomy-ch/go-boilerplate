@@ -106,7 +106,6 @@ func Test_Provider_verifyToken(t *testing.T) {
 				Value: token, Issuer: issuer, Subject: subject, ExpiresAt: now.Add(30 * time.Second),
 			}}, step)
 		})
-
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -153,7 +152,5 @@ func Test_Provider_verifyToken(t *testing.T) {
 			require.ErrorIs(t, err, signin.ErrProvider)
 			assert.Equal(t, signin.Step{}, step)
 		})
-
 	})
-
 }
