@@ -167,6 +167,11 @@ nothing, because a wrong move is much harder to undo than a comment left alone.
 One `AskUserQuestion` call carrying **two** questions. Skip whichever question a flag or a caller
 already answers it; skip the call entirely when both are fixed.
 
+For a delegated call, check the caller's payload for an explicit scope and apply mode first. If
+either is missing, return a Japanese warning to the caller naming the missing input, before reading
+targets, calling `AskUserQuestion`, or writing. A corrected delegation then runs normally. A
+standalone invocation is unaffected: the flags and questions here apply unchanged.
+
 - 「settle-comments の対象スコープを選んでください」
   - 「指定パス配下（パッケージ / ディレクトリを続けて指定）」
   - 「ベースブランチとの diff で変更されたファイル」
