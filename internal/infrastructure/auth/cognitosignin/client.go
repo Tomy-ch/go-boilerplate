@@ -8,6 +8,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/cognitoidentityprovider"
 )
 
+var _ Client = (*cognitoidentityprovider.Client)(nil)
+
 // Client は Cognito の管理者用認証の開始とチャレンジ応答を提供します。
 type Client interface {
 	AdminInitiateAuth(
@@ -21,5 +23,3 @@ type Client interface {
 		options ...func(*cognitoidentityprovider.Options),
 	) (*cognitoidentityprovider.AdminRespondToAuthChallengeOutput, error)
 }
-
-var _ Client = (*cognitoidentityprovider.Client)(nil)

@@ -2,7 +2,6 @@ package cognitosignin
 
 import (
 	"context"
-	"encoding/json"
 	"testing"
 	"time"
 
@@ -60,7 +59,9 @@ func expectAnswer(client *cognitomock.MockClient, session, username string, out 
 	}).Return(out, nil)
 }
 
-func startContinuation(t *testing.T) (*signin.Service, *testkit.StepClock, *cognitomock.MockClient, *types.AuthenticationResultType, signin.ContinueParams) {
+func startContinuation(
+	t *testing.T,
+) (*signin.Service, *testkit.StepClock, *cognitomock.MockClient, *types.AuthenticationResultType, signin.ContinueParams) {
 	t.Helper()
 	service, clk, client, authentication := newContinuationService(t)
 	client.EXPECT().AdminInitiateAuth(gomock.Any(), gomock.Any()).Return(&cognito.AdminInitiateAuthOutput{
@@ -86,14 +87,13 @@ func startContinuation(t *testing.T) (*signin.Service, *testkit.StepClock, *cogn
 	next, err := service.Continue(t.Context(), input)
 	require.NoError(t, err)
 	require.NotNil(t, next.Challenge)
-	assert.NotEqual(t, start.Challenge.Continuation, next.Challenge.Continuation)
-	assert.Equal(t, now.Add(3*time.Minute), start.Challenge.ExpiresAt)
-	assert.Equal(t, start.Challenge.ExpiresAt, next.Challenge.ExpiresAt)
-	public, err := json.Marshal(next)
-	require.NoError(t, err)
-	assert.NotContains(t, string(public), firstSession)
-	assert.NotContains(t, string(public), nextSession)
-	assert.NotContains(t, string(public), "canonical-user")
+	deadline := now.Add(3 * time.Minute)
+	assert.Equal(t, signin.Result{
+		Challenge: &signin.Challenge{Continuation: "gbp-continuation-first", ExpiresAt: deadline},
+	}, start)
+	assert.Equal(t, signin.Result{
+		Challenge: &signin.Challenge{Continuation: "gbp-continuation-next", ExpiresAt: deadline},
+	}, next)
 	_, err = service.Continue(t.Context(), input)
 	require.ErrorIs(t, err, boundary.ErrExpired)
 

@@ -389,7 +389,15 @@ func Test_Provider_finish(t *testing.T) {
 		})
 		t.Run("TOTP と認証方式の選択が混在する場合は上流障害を返す", func(t *testing.T) {
 			t.Parallel()
-			requireFinishError(t, authResponse{challenge: types.ChallengeNameTypeSoftwareTokenMfa, session: firstSession, choices: []types.ChallengeNameType{types.ChallengeNameTypeSoftwareTokenMfa}}, signin.ErrProvider)
+			requireFinishError(
+				t,
+				authResponse{
+					challenge: types.ChallengeNameTypeSoftwareTokenMfa,
+					session:   firstSession,
+					choices:   []types.ChallengeNameType{types.ChallengeNameTypeSoftwareTokenMfa},
+				},
+				signin.ErrProvider,
+			)
 		})
 		t.Run("認証成功と次の入力が混在する場合は上流障害を返す", func(t *testing.T) {
 			t.Parallel()
@@ -405,7 +413,11 @@ func Test_Provider_finish(t *testing.T) {
 		})
 		t.Run("認証成功と認証方式の選択が混在する場合は上流障害を返す", func(t *testing.T) {
 			t.Parallel()
-			requireFinishError(t, authResponse{result: validAuthResult(), choices: []types.ChallengeNameType{types.ChallengeNameTypeSoftwareTokenMfa}}, signin.ErrProvider)
+			requireFinishError(
+				t,
+				authResponse{result: validAuthResult(), choices: []types.ChallengeNameType{types.ChallengeNameTypeSoftwareTokenMfa}},
+				signin.ErrProvider,
+			)
 		})
 	})
 }

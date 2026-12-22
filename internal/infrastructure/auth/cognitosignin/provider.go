@@ -28,6 +28,10 @@ const (
 	maxSessionLength  = 4096
 )
 
+var _ signin.Provider = (*Provider)(nil)
+
+var errInvalidConfig = xerrors.New("invalid Cognito sign-in configuration")
+
 // Config はユーザープール ID、アプリクライアント ID、トークンの発行者を指定します。
 type Config struct {
 	UserPoolID string
@@ -43,28 +47,9 @@ type Provider struct {
 	config   Config
 }
 
-var _ signin.Provider = (*Provider)(nil)
-
-var errInvalidConfig = xerrors.New("invalid Cognito sign-in configuration")
-
-// New は必須の依存と設定値を検証して Provider を返します。
-func New(client Client, verifier auth.Authenticator, clk clock.Clock, cfg Config) (*Provider, error) {
-	if client == nil || verifier == nil || clk == nil ||
-		strings.TrimSpace(cfg.UserPoolID) == "" || strings.TrimSpace(cfg.ClientID) == "" || strings.TrimSpace(cfg.Issuer) == "" {
-		return nil, errInvalidConfig
-	}
-	return &Provider{client: client, verifier: verifier, clock: clk, config: cfg}, nil
-}
-
 type continuationState struct {
-	Username string
-	Session  string
-}
-
-func (s continuationState) valid() bool {
-	return strings.TrimSpace(s.Username) != "" &&
-		len(s.Session) >= minSessionLength && len(s.Session) <= maxSessionLength &&
-		strings.TrimSpace(s.Session) == s.Session
+	Username string `json:"username"`
+	Session  string `json:"session"`
 }
 
 type authResponse struct {
@@ -73,6 +58,15 @@ type authResponse struct {
 	choices    []types.ChallengeNameType
 	session    string
 	parameters map[string]string
+}
+
+// New は必須の依存と設定値を検証して Provider を返します。
+func New(client Client, verifier auth.Authenticator, clk clock.Clock, cfg Config) (*Provider, error) {
+	if client == nil || verifier == nil || clk == nil ||
+		strings.TrimSpace(cfg.UserPoolID) == "" || strings.TrimSpace(cfg.ClientID) == "" || strings.TrimSpace(cfg.Issuer) == "" {
+		return nil, errInvalidConfig
+	}
+	return &Provider{client: client, verifier: verifier, clock: clk, config: cfg}, nil
 }
 
 // Start はログイン ID とパスワードで認証を開始し、検証済みのアクセストークンまたは TOTP チケットを返します。
@@ -229,4 +223,10 @@ func normalizeError(ctx context.Context, err error, continuation bool, now time.
 		return signin.ErrUnsupported
 	}
 	return signin.ErrProvider
+}
+
+func (s continuationState) valid() bool {
+	return strings.TrimSpace(s.Username) != "" &&
+		len(s.Session) >= minSessionLength && len(s.Session) <= maxSessionLength &&
+		strings.TrimSpace(s.Session) == s.Session
 }
