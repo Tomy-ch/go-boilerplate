@@ -22,6 +22,8 @@ export const SAMPLE_DOMAINS: Readonly<Record<string, SampleDomain>> = {
       // 退会イベントの consuming 端（worker 実例）と、その broker adapter を組み立てる DI
       // （理由は internal/controller/worker/withdrawalarchive/README.md 参照）。
       "internal/controller/worker/withdrawalarchive",
+      ".github/workflows/withdrawal-archive-journey.yaml",
+      "scripts/withdrawal-archive-journey",
       "internal/di/module/withdrawalarchive.go",
       "internal/di/module/withdrawalarchive_test.go",
       "internal/integration/v1_users_test.go",

@@ -22,7 +22,8 @@ jobs = [
   "go-test.yaml:go-test",
   "job-boot-check.yaml:job-boot-check",
   "outbox-relay-boot-check.yaml:outbox-relay-boot-check",
-  "sample-removal-check.yaml:sample-removal-check",
+  "sample-removal-check.yaml:sample-removal-check", # sample-api:line
+  "withdrawal-archive-journey.yaml:journey", # sample-api:line
   "worker-boot-check.yaml:worker-boot-check",
   "zap-api-scan.yaml:dast",
 ]
@@ -327,6 +328,9 @@ classes = ["mise"]
 classes = ["mise"]
 
 # sample-api:begin
+[job."withdrawal-archive-journey.yaml:journey"]
+classes = ["image"]
+
 [job."sample-removal-check.yaml:sample-removal-check"]
 classes = ["image"]
 sudo = "サンプル削除後の生成で docker compose run の tool-runner がワークスペースをホストパスからマウントする"
