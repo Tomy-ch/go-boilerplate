@@ -71,6 +71,7 @@
       "Bash(git rev-list *)",
       "Bash(git config --get *)",
       "Bash(git config --list *)",
+      "Bash(git check-attr linguist-generated -- *)",
       "Bash(git stash list *)",
       "Bash(git stash show *)",
       "Bash(git tag -l *)",

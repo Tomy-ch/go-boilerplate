@@ -29,6 +29,22 @@ prefix_rule(
 )
 
 prefix_rule(
+    pattern = ["git", "check-attr", "linguist-generated", "--"],
+    decision = "allow",
+    justification = "指定したパスが生成物として扱われるか確認する",
+    match = ["git check-attr linguist-generated -- internal/controller/api.gen.go"],
+    not_match = ["git check-attr filter -- internal/controller/api.gen.go"],
+)
+
+prefix_rule(
+    pattern = ["git", "config", "--get", "core.hooksPath"],
+    decision = "allow",
+    justification = "Git が使うフックの経路を読み取る",
+    match = ["git config --get core.hooksPath"],
+    not_match = ["git config core.hooksPath /tmp/other-hooks", "git config --get credential.helper"],
+)
+
+prefix_rule(
     pattern = ["git", "merge"],
     decision = "allow",
     justification = "承認済みの作業で必要な通常の merge を許可する",
@@ -43,9 +59,23 @@ prefix_rule(
 prefix_rule(
     pattern = ["sh", ".codex/scripts/make-ai.sh"],
     decision = "allow",
-    justification = "検証済みの ai- ターゲットだけを単独実行する",
-    match = ["sh .codex/scripts/make-ai.sh ai-md-lint"],
+    justification = "検証済みの Make ターゲットを固定引数で実行する",
+    match = [
+        "sh .codex/scripts/make-ai.sh ai-md-lint",
+        "sh .codex/scripts/make-ai.sh help",
+        "sh .codex/scripts/make-ai.sh load-status",
+        "sh .codex/scripts/make-ai.sh base-branch",
+        "sh .codex/scripts/make-ai.sh slot-status",
+    ],
     not_match = ["sh .codex/scripts/other.sh ai-md-lint"],
+)
+
+prefix_rule(
+    pattern = ["sh", ".agents/closed-loop/marks.sh", "prOpenedAt"],
+    decision = "allow",
+    justification = "PR の作成時刻をローカルの作業記録に残す",
+    match = ["sh .agents/closed-loop/marks.sh prOpenedAt"],
+    not_match = ["sh .agents/closed-loop/marks.sh mergedAt", "sh .agents/closed-loop/marks.sh --hook session-end"],
 )
 
 prefix_rule(
