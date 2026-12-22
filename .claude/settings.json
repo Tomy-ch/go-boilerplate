@@ -71,6 +71,7 @@
       "Bash(git rev-list *)",
       "Bash(git config --get *)",
       "Bash(git config --list *)",
+      "Bash(git check-attr linguist-generated -- *)",
       "Bash(git stash list *)",
       "Bash(git stash show *)",
       "Bash(git tag -l *)",
@@ -124,6 +125,9 @@
 
       "Bash(make)",
       "Bash(make *)",
+      "Bash(sh .codex/scripts/make-ai.sh base-branch)",
+      "Bash(sh .codex/scripts/make-ai.sh load-status)",
+      "Bash(sh .agents/closed-loop/marks.sh prOpenedAt)",
 
       "Bash(graphify query *)",
       "Bash(graphify affected *)",
