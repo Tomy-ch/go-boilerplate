@@ -208,16 +208,24 @@ and nothing in it says an entry went missing. A file is also what makes the run 
 that picks this up later can recover which modes were settled and what has fired since, which no
 amount of inspecting the worktree will tell it.
 
+**Head the record with its scope** as soon as the worktree is assigned: the absolute worktree path,
+the branch name, the exact originating issue URL, and the PR number and URL — or `not created`.
+Replace `not created` with the PR the moment `submit-pr` opens it, not at the next seam. Put the same
+fields first in every compaction summary or resume handoff. Keep each record in its own worktree's
+run, and select a record by the task you were assigned, never by recency — another window's newer
+record is not yours.
+
 Append one line per event, each carrying what happened and what was decided:
 
 | Written at | Entry |
 | --- | --- |
 | Step 0 | the four settled modes |
+| Step 2 | the scope header, once the worktree is assigned |
 | Step 3 | the plan file's path, and whether 3a / 3c ran |
 | Step 4 | every trip-wire that fired — its number, what triggered it, and the call taken |
 | Step 6 | every gate that did not run, and why |
 | Step 7 | every finding rejected, or fixed differently than proposed, with the reason |
-| Step 8 | what runtime verification covered, and what it did not |
+| Step 8 | the PR number and URL in the scope header the moment the PR opens; what runtime verification covered, and what it did not |
 
 Write the entry when the event happens, not in a batch at the end — a batch is exactly the thing a
 compaction eats. Step 9 then builds its comment by reading this file, never by recalling the run.
@@ -319,10 +327,26 @@ a deliberate backport target is the one case the resolver cannot know about.
 
 Setup already happened. Observe it and report what you found; do not re-run any of it.
 
-**Read the run record before anything else.** Inspecting the worktree recovers where the work is, not
-what has been decided about it — the settled modes, the trip-wires that fired, the gates that were
-skipped are in that file and nowhere else. A resume that skips it silently restarts with a blank
-decision history and loses every one of them from Step 9's comment.
+**Verify the scope before using a run record or a handoff** — on every resume, including one that
+follows a compaction. Change no state until this is done:
+
+1. Read the assigned worktree's root and branch with `git rev-parse --show-toplevel` and
+   `git branch --show-current`. Compare them, and the exact issue URL from the current task or its
+   verified kickoff comment, with the record's scope header and any handoff's.
+2. If a PR is recorded, open that exact URL on GitHub, confirm its head branch and repository match
+   the assigned work, and read its current state. If the record says `not created`, look for a PR on
+   that head, and update the record only when the PR can be confirmed as this task's. A similarly
+   named branch, or an issue or PR number alone, does not confirm it.
+3. If a header is missing or its fields disagree, set that record or handoff aside and report the
+   discrepancy. Look for matching evidence in the assigned worktree and on GitHub, and recover only
+   the decisions and completed work that can be verified as this task's. Ask which task to resume
+   only if its identity is still ambiguous, and leave any action that depends on an approval you
+   cannot verify pending.
+
+**Then read the matching run record before resuming work.** Inspecting the worktree recovers where
+the work is, not what has been decided about it — the settled modes, the trip-wires that fired, the
+gates that were skipped are in that file and nowhere else. A resume that skips it silently restarts
+with a blank decision history and loses every one of them from Step 9's comment.
 
 The session-start environment line (`[agent-env] checkout=… branch=… vendor=… db-slot=…`) already
 carries the three facts that matter — which checkout this is, whether `vendor/` exists, and which DB
@@ -535,7 +559,8 @@ else until the loop goes back to `gh` for it:
 .agents/closed-loop/marks.sh mergedAt 2>/dev/null || true
 ```
 
-Open the PR first via `submit-pr`, so CI starts while you verify locally.
+Open the PR first via `submit-pr`, so CI starts while you verify locally. Write its number and URL
+into the run record's scope header as soon as it opens.
 
 ### Pass issue completion evidence to the PR workflow
 
@@ -658,7 +683,8 @@ decision points this skill exists to create.
 ## Do / Do NOT
 
 - ✅ Secure the worktree and slot before touching code.
-- ✅ On resume, inspect the worktree and report what you found — path, `vendor/`, slot.
+- ✅ On resume, verify the scope header against the assigned worktree, issue and PR before using a
+      run record or handoff; then inspect the worktree and report what you found — path, `vendor/`, slot.
 - ✅ Verify the issue's claims against the actual base, and put the discrepancies in the kickoff comment.
 - ✅ Get the plan approved before implementing, and keep it as a file so Step 5 can diff against it.
 - ✅ Put the plan through a model that is not the implementer's, and present that review's findings
@@ -684,6 +710,8 @@ decision points this skill exists to create.
 - ❌ Acquire a slot or reinitialize a database merely because a session resumed.
 - ❌ Poll CI in a foreground sleep loop.
 - ❌ Carry the run's decisions in context alone, or build Step 9's comment by recalling them.
+- ❌ Pick a run record or handoff by recency, or act on one whose scope header does not match the
+      assigned task.
 - ❌ Treat a seam as a stopping point, or wait at one.
 
 ## Checklist
@@ -692,7 +720,8 @@ decision points this skill exists to create.
 - [ ] Kickoff comment posted, including issue-vs-base discrepancies.
 - [ ] Environment secured on the right half of Step 2: a new worktree created from a freshly fetched
       base with a slot leased and `go mod vendor` run — or an existing one observed and reported,
-      with no slot acquired and no database reinitialized just because the session resumed.
+      with no slot acquired and no database reinitialized just because the session resumed, and the
+      run record's scope header written — or, on resume, verified before the record was used.
 - [ ] Plan built through the stages plan mode selected, every 3a question answered when 3a ran, all
       four sections present, seen by a model that is not the implementer's, and approved before
       implementation.

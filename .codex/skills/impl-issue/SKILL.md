@@ -205,6 +205,12 @@ outlives its context, and anything held there can disappear without Step 9 being
 loss. The file also makes the run resumable: a later session can recover which modes were settled and
 what has fired since, which inspecting the worktree alone cannot reveal.
 
+Once the worktree is assigned, put the scope at the top of its run record: the absolute worktree
+path, branch name, exact originating issue URL, and PR number and URL or `not created`. Record the
+PR as soon as it opens. Put those same fields first in every compaction or resume handoff. Keep
+records in their own worktree and use the assigned task to select a record, even when another
+window has a newer one.
+
 Write one line per event, carrying both what happened and what was decided:
 
 | Written at | Entry |
@@ -264,12 +270,24 @@ gh issue comment <n> --body-file <file>
 
 Do this before any code is touched, so nothing lands in a shared checkout.
 
-When resuming an existing worktree, read the run record before anything else. Inspecting the worktree
-recovers where the work is, not what has been decided about it: the settled modes, fired trip-wires,
-and skipped gates live in that file and nowhere else. Skipping it silently restarts with a blank
-decision history and loses every one of those calls from Step 9's comment. Then inspect the worktree
-without changing state: confirm its path, whether `vendor/` exists, and whether `.gobp-db-slot`
-exists. A missing slot means that DB work
+When resuming, including after compaction, verify the run record and handoff before using their
+contents:
+
+1. Read the assigned worktree's root and branch with `git rev-parse --show-toplevel` and
+   `git branch --show-current`. Compare them and the exact issue URL from the current task or its
+   verified kickoff comment with the record header and any handoff header.
+2. If a PR is recorded, open its exact URL in GitHub. Confirm its head branch and repository match
+   the assigned work and read its current state. If the record says `not created`, check for a PR
+   on that head. Update the record only when the PR can be confirmed for this task. A similarly
+   named branch or an issue or PR number alone is insufficient.
+3. If a header is missing or the fields disagree, set aside the affected record or handoff. Report
+   the discrepancy and look for matching evidence in the assigned worktree and GitHub. Recover
+   only decisions or completed work that can be verified for this task. Ask which task to resume
+   only if its identity is still ambiguous. Leave actions that depend on unverifiable approvals
+   pending.
+
+After scope verification, read the matching run record before resuming work. Then inspect whether
+`vendor/` exists and whether `.gobp-db-slot` exists without changing state. A missing slot means that DB work
 must run `make slot-acquire` immediately before it begins; do **not** acquire it merely to resume the
 conversation. Never run slot acquisition or DB reinitialization as an unconditional resume action.
 
@@ -511,7 +529,8 @@ else until the loop goes back to `gh` for it:
 .agents/closed-loop/marks.sh mergedAt 2>/dev/null || true
 ```
 
-Open the PR first via `submit-pr`, so CI starts while you verify locally.
+Open the PR first via `submit-pr`, so CI starts while you verify locally. Write its number and URL
+into the run record's scope header as soon as it opens.
 
 ### Pass issue completion evidence to the PR workflow
 
@@ -674,6 +693,7 @@ decision points this skill exists to create.
       every call appended to the run record when it happened.
 - [ ] No stop outside the five listed places, and no turn ended at a phase boundary or on a progress
       report.
+- [ ] Run record scope written, and verified against the assigned task on resume before use.
 - [ ] Both seams taken: run record written and compaction recommended; the Step 5 seam announced and
       continued, and the PR seam asked through Codex's explicit user-input interaction unless the run
       was under standing full delegation while the user was away, in which case it announced and
