@@ -115,7 +115,7 @@ func Test_run(t *testing.T) {
 		t.Run("検証失敗を伝えて作業ディレクトリを削除する", func(t *testing.T) {
 			t.Parallel()
 			var path string
-			err := run(func(_ context.Context, j *journey) error {
+			err := run(func(j *journey, _ context.Context) error {
 				path = j.dir
 				require.DirExists(t, path)
 				return errDirtyBucket

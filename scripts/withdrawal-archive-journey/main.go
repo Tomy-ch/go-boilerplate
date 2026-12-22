@@ -77,7 +77,7 @@ func main() {
 	}
 }
 
-func run(check func(context.Context, *journey) error) error {
+func run(check func(*journey, context.Context) error) error {
 	dir, err := os.MkdirTemp("", "withdrawal-journey-")
 	if err != nil {
 		return err
@@ -91,7 +91,7 @@ func run(check func(context.Context, *journey) error) error {
 			<-p.done
 		}
 	}()
-	return check(ctx, j)
+	return check(j, ctx)
 }
 
 func (j *journey) start(ctx context.Context, name, port string, args ...string) error {
