@@ -21,7 +21,7 @@ func TestControllerModule_GraphIsValid(t *testing.T) {
 		core.AuthnModule(), core.BasicAuthModule(), core.SkipperModule(),
 		InfrastructureModule(), RealtimeAdapterModule(), UsecaseModule(),
 		server.MiddlewareModule(), server.Module(), server.HookModule(),
-		ControllerModule(),
+		ServeSignInModule(), ControllerModule(),
 	)
 	validateGraph(t, opts...)
 }

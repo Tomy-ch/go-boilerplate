@@ -83,8 +83,8 @@ For runtime verification in a worktree with an owned DB slot, use
 `sh .codex/scripts/runtime-check.sh` with one operation per invocation:
 
 - `start` runs the normal `serve` flow, keeping existing shared infrastructure containers in place.
-- `ps`, `logs`, and `stop` operate on the worktree's app project. Logs are limited to the last 100
-  API container lines.
+- `ps`, `port`, `logs`, and `stop` operate on the worktree's app project. `port` shows the API
+  container's published ports. Logs are limited to the last 100 API container lines.
 - `get /PATH [SEEDED_SUBJECT]` and `head /PATH [SEEDED_SUBJECT]` target the worktree's published
   API port. Omit the subject for an anonymous request. Supplying it obtains a token from the
   worktree's mock provider. The HTTP response goes to stdout and its trace ID to stderr.
@@ -94,14 +94,18 @@ For runtime verification in a worktree with an owned DB slot, use
 This preapproval covers the operations above. Endpoint mutations and shared infrastructure
 maintenance follow their existing authorization procedures.
 
+Run `sh .codex/scripts/gh-pr-merge.sh PR_NUMBER` for a requested GBP pull request merge.
+The script requires a GBP checkout with GBP as its `origin`, accepts one numeric PR number, and
+uses a merge commit under GitHub's branch protection.
+
 For the Make targets approved in `rules/routine-approvals.rules`, invoke
 `sh .codex/scripts/make-ai.sh ai-<target>` (and pass `BASE=origin/release/vX.Y.Z` only for the
 two cooldown gates). The script accepts one approved `ai-` target per call and rejects additional
 targets, Make options, and arbitrary variable assignments. Direct `make ai-<target>` remains the
 ordinary Make interface, but an execpolicy prefix for it would also approve extra targets appended
-to the same command. Use the same script with `help`, `load-status`, or `base-branch` to read the
-Make outputs that must remain visible instead of going to an `ai-` log. The same entry point allows
-slot acquisition and the owner-scoped DB targets without extra arguments; it clears DB and Make
+to the same command. Use the same script with `help`, `load-status`, `base-branch`, or `slot-status` to
+keep the output visible. The script clears Make option overrides for these four targets. The same
+entry point allows slot acquisition and the owner-scoped DB targets without extra arguments; it clears DB and Make
 overrides and requires a valid slot owner before running an owner-scoped target. Generic `DB=...`
 targets and shared infrastructure shutdown stay blocked.
 

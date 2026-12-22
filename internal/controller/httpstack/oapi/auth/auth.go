@@ -1,3 +1,5 @@
+//go:generate mockgen -source=$GOFILE -destination=mock/mock_$GOFILE.gen.go -package=mock_$GOPACKAGE
+
 // Package auth は認証に関連する設定を扱うパッケージです。
 package auth
 
@@ -28,12 +30,20 @@ const (
 	securitySchemeTypeHTTP = "http"
 	// securitySchemeBearer は、HTTP 認証の scheme のうち Bearer を表す値です。
 	securitySchemeBearer = "bearer"
-	// SchemeBearerRegistration は、内部ユーザーが未登録の主体を受け付ける securityScheme の名前です
-	// （spec の securitySchemes のキー）。この名前を宣言した operation だけ、外部アイデンティティを
-	// 内部ユーザーへ解決せずに通します。宣言できるのは内部ユーザーを自ら作る操作だけです。
+	// SchemeBearerRegistration は、内部ユーザーを作成する操作向けの Bearer スキーム名です。
+	// このスキームでは、認証時に外部アイデンティティを内部ユーザーへ解決しません。
 	//nolint:gosec // G101: securityScheme の名前であって資格情報ではない
 	SchemeBearerRegistration = "BearerAuthRegistration"
 )
+
+// sample-api:begin
+
+// SchemeBearerRegistrationStatus は、登録状態の照会に限り、認証時に内部ユーザーの解決を省く Bearer スキーム名です。
+//
+//nolint:gosec // G101: securityScheme の名前であって資格情報ではない
+const SchemeBearerRegistrationStatus = "BearerAuthRegistrationStatus"
+
+// sample-api:end
 
 // SchemeAuthenticator は、Bearer 以外の 1 つの securityScheme を担当する認証器です。
 // NewAuthenticator が選び、検証結果は request の context スロットへ書き込みます。
@@ -46,7 +56,7 @@ type SchemeAuthenticator interface {
 
 // NewAuthenticator は、認証用のOpenAPIオプションを返します。
 // operation が宣言した securityScheme の名前が schemes のいずれかと一致すればその認証器へ委譲し、
-// 一致しなければ Bearer として扱います。Bearer でもない scheme に認証器が無い場合は検証できないため拒否します。
+// 対応する認証器がなければ Bearer スキームのみを受け付けます。
 // 同じ scheme を担当する認証器が 2 つあれば ErrDuplicateScheme を返します（起動時に結線の不具合として落とす）。
 func NewAuthenticator(
 	authenticator authbd.Authenticator,
@@ -82,6 +92,15 @@ func NewAuthenticator(
 		}
 
 		resolveIdentity := input.SecuritySchemeName != SchemeBearerRegistration
+		// sample-api:begin
+		if input.SecuritySchemeName == SchemeBearerRegistrationStatus && !isRegistrationStatusOperation(input.RequestValidationInput) {
+			failure := withHTTPStatus(xerrors.Wrap(ErrUnauthorizedSchemeUnsupported, input.SecuritySchemeName))
+			//nolint:contextcheck // input が内包する request の context のスロットへ書き戻すため
+			ctxhelper.SetAuthnFailure(req.Context(), failure)
+			return failure
+		}
+		resolveIdentity = resolveIdentity && input.SecuritySchemeName != SchemeBearerRegistrationStatus
+		// sample-api:end
 
 		// OpenAPI バリデータが渡す context は context.Background() から組み立てられており、
 		// スパン・deadline・キャンセルのいずれも持たない。認証は request の予算の内側で行う。
@@ -109,6 +128,14 @@ func NewAuthenticator(
 		return nil
 	}, nil
 }
+
+// sample-api:begin
+func isRegistrationStatusOperation(input *openapi3filter.RequestValidationInput) bool {
+	route := input.Route
+	return route != nil && route.Operation != nil && route.Operation.OperationID == "GetUsersMeRegistrationStatus"
+}
+
+// sample-api:end
 
 // isBearerScheme は、scheme を Bearer 経路で扱ってよいかを返します。
 // 宣言が渡されない場合（nil）は Bearer とみなします — 既定の経路であり、spec 外からの呼び出しがこれに当たります。

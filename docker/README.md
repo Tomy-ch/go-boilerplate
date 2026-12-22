@@ -31,6 +31,12 @@ The infra layer holds every service that can only run on a fixed host port, whic
 |Local development topology as a whole|[`docs/maintenance/local-environment.md`](../docs/maintenance/local-environment.md)|
 |Slot assignment of host ports / DB names|[`docs/maintenance/db-worktree-pool.md`](../docs/maintenance/db-worktree-pool.md)|
 
+Setting `LOCAL_SIGN_IN=1` adds `docker-compose.local-sign-in.yaml` to the app stack and publishes the
+dedicated HTTPS entry point on an allocated loopback port. The required certificate and public-key
+mounts apply only when the overlay is selected. The
+[local BFF sign-in guide](../docs/maintenance/local-environment.md#local-bff-sign-in) owns the
+configuration and start/stop instructions.
+
 ## Service Overview
 
 The following table maps services defined in docker-compose.yaml to their corresponding Dockerfile / configuration.

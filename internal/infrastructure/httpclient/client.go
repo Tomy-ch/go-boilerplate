@@ -78,6 +78,9 @@ func (c *client) Do(ctx context.Context, req *Request) (*Response, error) {
 	}
 
 	profile := c.registry.Profile(req.downstream)
+	if profile.fixedURL != "" && req.url != profile.fixedURL {
+		return nil, xerrors.Wrap(apperror.ErrInvalidArgument, "request does not match the configured downstream endpoint")
+	}
 	ds := string(req.downstream)
 
 	// overall I/O デッドラインは実時間で設定する。context のタイマーは実時刻基準のため、
@@ -169,6 +172,9 @@ func (c *client) attempt(ctx context.Context, req *Request, profile Profile) (*R
 	httpReq, err := buildRequest(attemptCtx, req)
 	if err != nil {
 		return nil, xerrors.Wrap(apperror.ErrInvalidArgument, redactErrMessage(err))
+	}
+	if profile.authority != "" {
+		httpReq.Host = profile.authority
 	}
 
 	httpResp, err := c.httpClient.Do(httpReq)

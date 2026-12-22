@@ -63,9 +63,16 @@ export const INJECTED_MARKERS: readonly string[] = [
   "This session is being continued from a previous conversation",
 ] as const;
 
+const INJECTED_PREFIXES = [
+  "[Subagent hand-back]",
+  "Another Claude session sent a message:",
+] as const;
+
 /** ハーネスが注入した本文か。 */
 export function isInjected(text: string): boolean {
-  return INJECTED_MARKERS.some((m) => text.includes(m));
+  const start = text.trimStart();
+  return INJECTED_PREFIXES.some((prefix) => start.startsWith(prefix)) ||
+    INJECTED_MARKERS.some((marker) => text.includes(marker));
 }
 
 /**

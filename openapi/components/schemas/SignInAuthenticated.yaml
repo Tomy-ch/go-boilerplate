@@ -1,0 +1,23 @@
+type: object
+additionalProperties: false
+required: [status, accessToken, expiresAt, issuer, subject]
+properties:
+  status:
+    type: string
+    enum: [authenticated]
+  accessToken:
+    type: string
+    minLength: 1
+    description: GBP が検証した API 用の Bearer トークン。BFF のサーバー側で保持します。
+  expiresAt:
+    type: string
+    format: date-time
+    description: API 用トークンが使用できる上限時刻。
+  issuer:
+    type: string
+    minLength: 1
+    description: 検証済みトークンの発行元。
+  subject:
+    type: string
+    minLength: 1
+    description: 検証済みトークンが示す外部主体。

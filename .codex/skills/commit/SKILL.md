@@ -12,11 +12,13 @@ Parse `--dry-run` and `--scope=staged|all` (`all` is default). Never commit with
 
 ## Preflight
 
-1. Run `make gate-fix` once. It runs on every commit, while `fix` uses the same full-config lint as `lint`, so the load band defers it in `ci-first` and CI's lint reports formatting drift instead; a bare `make go-fix` still runs unconditionally. When the band defers it, producing no changes is by design and does not mean the tree was already formatted. Stop if it fails; include its resulting changes in the candidate set.
-2. Inspect branch, `HEAD`, staged and unstaged status, diff summaries, and merge/cherry-pick/rebase state.
+1. Record the current HEAD as `ORIGINAL_HEAD` before running `make gate-fix` once. It runs on every commit, while `fix` uses the same full-config lint as `lint`, so the load band defers it in `ci-first` and CI's lint reports formatting drift instead; a bare `make go-fix` still runs unconditionally. When the band defers it, producing no changes is by design and does not mean the tree was already formatted. If it fails, follow [Inspect a failure](#inspect-a-failure). Otherwise include its resulting changes in the candidate set.
+2. Inspect branch, `HEAD`, staged and unstaged status, diff summaries, and merge/cherry-pick/rebase state. If HEAD moved after the baseline was recorded, follow [Inspect a failure](#inspect-a-failure) and stop.
 3. Stop without writing if the branch is `production`, `develop`, `staging`, or `release/*`; if there is no in-scope change; or if a Git operation is in progress.
 4. When available, inspect the current branch's PR. If it is merged, recommend a fresh feature branch before committing from the current active release line resolved by `make base-branch` from `origin`'s live state—not the merged PR's `baseRefName`, which records the line where the old work merged and may now be one release behind, nor `gh repo view --json defaultBranchRef`, whose default branch can lag behind the active line. Stop and report rather than guessing if that base cannot be resolved. If `git switch -c` from `origin/<base>` establishes the protected base as the new branch's upstream, the eventual push must use the explicit refspec `git push -u origin <new-branch>`, never a bare `git push`. Do not switch branches without approval. If the PR is open, retain the branch; after verification, report that the commits are local and wait for explicit push confirmation.
 5. Read `.lefthook.yaml` when present so the proposal can name the checks that will be run once after all split commits.
+
+After an approved switch to a fresh feature branch, record its HEAD as the new `ORIGINAL_HEAD` before continuing.
 
 ## Inspect and propose
 
@@ -41,7 +43,17 @@ For each approved group:
 2. Commit with `git commit --no-verify` and a Japanese message headed `<Prefix>: <title>`. Include the required `Co-Authored-By` footer for Codex. If the change applies a documented review finding, add its `Refs:` footer.
 3. Do not amend, force-push, disable signing, or use destructive reset commands.
 
-If one group fails, stop immediately. Report completed commits and the error. Offer the user a recoverable `git reset --mixed <original-head>`; never run it without approval and never use `--hard`.
+Before running `git add` for each group, record the current HEAD as `GROUP_HEAD` and record the staged path list with `git diff --cached --name-status`. If either `git add` or `git commit` fails, stop processing groups and follow [Inspect a failure](#inspect-a-failure).
+
+## Inspect a failure
+
+Inspect the current worktree before retrying the command or offering recovery. A failed or interrupted invocation can leave the index updated or a commit already created.
+
+- Run `git rev-parse HEAD` and compare it with `GROUP_HEAD` for a group failure, or with the recorded HEAD before formatting or verification. Use `git merge-base --is-ancestor <ORIGINAL_HEAD> HEAD` to check the baseline before listing commits in `git log --oneline <ORIGINAL_HEAD>..HEAD`. For each new commit, use `git log -1 --name-status <commit>` and inspect its patch with `git log -1 -p <commit>` when needed to compare it with the approved grouping. If the baseline is not an ancestor, report the unexpected HEAD instead of attributing the history to this run.
+- Run `git status --short --branch`, `git diff --cached`, and `git diff`. Compare staged paths with the recorded list and group. Use status to account for untracked paths, which the diffs omit.
+- In Japanese, report the failed command and exit status if available, whether HEAD moved, the completed commits and any unexpected paths, and what remains staged or unstaged. If a read fails or the prior state is unavailable, report what could not be verified.
+
+Stop after reporting. After a group failure, offer `git reset --mixed <ORIGINAL_HEAD>` only if the inspected state confirms the commits to undo belong to this run. Explain its effects on HEAD, the index, and the working tree. Run it only after explicit approval. Never use `--hard`. After a verification failure, leave the commits in place.
 
 ## Verify and hand off
 
@@ -50,8 +62,8 @@ After every commit succeeds, run `lefthook run pre-commit --force` when availabl
 The hook sizes itself: `.makefiles/load.mk` decides from the number of open worktrees whether heavy Go gates run at full speed, throttled, or are deferred to CI. `make load-status` reports the current band; `repo-ops` section 19 explains it. Do not work around that decision by invoking `make go-lint` or `make go-test` directly to "really" verify: with several worktrees open, a full local lint costs minutes of saturated host to rediscover what CI re-runs identically. Report what the band did and let the push carry the rest.
 
 1. Run `make -s load-status` and note the resolved band, so the later summary can state which verification actually happened: locally under `full` / `low`, or deferred to CI under `ci-first`.
-2. Run `lefthook run pre-commit --force` when available, then `make gate-fix`.
-3. If verification fails, report the failed command and stop; do not roll back commits.
+2. Record HEAD before verification. Run `lefthook run pre-commit --force` when available. Run `make gate-fix` only if the hook succeeded or was unavailable.
+3. If verification fails, follow [Inspect a failure](#inspect-a-failure) and stop.
 4. If the final formatter changes files, show the diff and ask whether to create a follow-up commit.
 5. Do not push automatically. For an existing PR branch, report that the commits are local, ask exactly 「変更はローカルにコミット済みです。これらの変更をプルリクエストにプッシュしますか？」, and stop for the user's answer. Never force-push, rebase, or push directly to a protected branch.
 

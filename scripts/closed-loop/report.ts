@@ -6,7 +6,7 @@
  * 実行時刻に依存してはならないためです（相対指定は入口側の糖衣にとどめます）。
  */
 
-import { parseClaudeLine, summarizeSession, type Event, type SessionFacts } from "./events";
+import { parseClaudeLine, parseCodexLine, summarizeSession, type Client, type Event, type SessionFacts } from "./events";
 
 /** 集計対象の期間。両端とも epoch 秒で、`from` を含み `to` を含みます。 */
 export type Period = {
@@ -195,17 +195,17 @@ export type WindowEvents = {
  * 解析できない行は捨てます。1 行のために窓ぶんの集計を落とすと、観測できたはずの窓が
  * まるごと消えます。
  */
-export function foldWindowEvents(contents: readonly string[], period: Period): WindowEvents {
+export function foldWindowEvents(contents: readonly string[], period: Period, client: Client = "claude"): WindowEvents {
   const events: Event[] = [];
   const sessions = new Set<string>();
-  for (const content of contents) {
-    for (const line of content.split("\n")) {
-      for (const e of parseClaudeLine(line)) {
-        if (!withinPeriod(e.at, period)) continue;
-        events.push(e);
-        if (e.sessionId !== undefined) sessions.add(e.sessionId);
-      }
+  const parseLine = client === "codex" ? parseCodexLine : parseClaudeLine;
+  const eventsInPeriod = (line: string) => parseLine(line).filter((event) => withinPeriod(event.at, period));
+  for (const [index, content] of contents.entries()) {
+    for (const event of content.split("\n").flatMap(eventsInPeriod)) {
+      events.push(event);
+      const session = client === "codex" ? String(index) : event.sessionId;
+      if (session !== undefined) sessions.add(session);
     }
   }
-  return { facts: summarizeSession("claude", events), sessions: sessions.size, events };
+  return { facts: summarizeSession(client, events), sessions: sessions.size, events };
 }

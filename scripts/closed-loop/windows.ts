@@ -30,6 +30,7 @@ export const MARK_ORDER: readonly string[] = [
 export type Window = {
   readonly id: string;
   readonly marks: Readonly<Record<string, readonly number[]>>;
+  readonly codexTranscript?: string;
 };
 
 /** 隣り合う 2 つのマーカーが張る区間。 */
@@ -214,6 +215,8 @@ export function collectWindows(read: MarksReader): Window[] {
           // 読めないファイルは無いものとして扱う
         }
       }
-      return toWindow(id, files);
+      const window = toWindow(id, files);
+      const codexTranscript = files.codexTranscript?.trim();
+      return codexTranscript === undefined ? window : { ...window, codexTranscript };
     });
 }

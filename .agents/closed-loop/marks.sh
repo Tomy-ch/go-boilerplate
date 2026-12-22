@@ -38,6 +38,8 @@ SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 REPO_ROOT=$(CDPATH='' cd -- "${SCRIPT_DIR}/../.." && pwd)
 LOOP_DIR="${REPO_ROOT}/tmp/closed-loop"
 CURRENT_FILE="${LOOP_DIR}/current"
+session_id=${CODEX_SESSION_ID:-${CODEX_THREAD_ID:-}}
+transcript=""
 
 # The phases the loop reports on. Adding one here is what makes it writable.
 KNOWN_MARKS='openedAt planApprovedAt implStartedAt commitAt reviewStartedAt prOpenedAt mergedAt closedAt'
@@ -98,6 +100,32 @@ Marks are written under tmp/closed-loop/marks/<window-id>/ in this checkout.
 USAGE
 }
 
+select_current_file() {
+  CURRENT_FILE="${LOOP_DIR}/current"
+  LOCK_DIR="${LOOP_DIR}/.rotate.lock"
+  case "${session_id}" in
+    ''|*[!a-zA-Z0-9_-]*) session_id="" ;;
+    *)
+      CURRENT_FILE="${LOOP_DIR}/current.codex.${session_id}"
+      LOCK_DIR="${LOOP_DIR}/.rotate.codex.${session_id}.lock"
+      ;;
+  esac
+}
+
+record_codex_transcript() {
+  [ -n "${session_id}" ] || return 0
+  transcript_file="${LOOP_DIR}/marks/$1/codexTranscript"
+  case "${transcript}" in
+    /*.jsonl)
+      printf '%s\n' "${transcript}" >"${transcript_file}.tmp.$$"
+      mv "${transcript_file}.tmp.$$" "${transcript_file}"
+      ;;
+    *)
+      [ -f "${transcript_file}" ] || touch "${transcript_file}"
+      ;;
+  esac
+}
+
 is_known() {
   for known in ${KNOWN_MARKS}; do
     [ "$1" = "${known}" ] && return 0
@@ -125,6 +153,7 @@ open_window() {
   id=$(new_window_id)
   mkdir -p "${LOOP_DIR}/marks/${id}"
   date +%s >>"${LOOP_DIR}/marks/${id}/openedAt"
+  record_codex_transcript "${id}"
   # ポインタは最後に、一時ファイル経由で差し替える。窓の中身が揃う前にポインタだけが
   # 新窓を指す瞬間を作らないため。同一ディレクトリ内の mv は原子的に置き換わる。
   printf '%s\n' "${id}" >"${CURRENT_FILE}.tmp.$$"
@@ -190,6 +219,8 @@ stamp_mark() {
   date +%s >>"${dir}/${name}"
 }
 
+select_current_file
+
 case "${1:-}" in
   -h | --help)
     usage
@@ -214,6 +245,12 @@ case "${1:-}" in
     done
     ;;
   --hook)
+    session_id=""
+    if [ "${3:-}" != "codex" ] && [ "${2:-}" = "session-end" ]; then
+      select_current_file
+      close_window
+      exit 0
+    fi
     # The payload arrives on stdin. Reading it must never be able to fail the hook, so every step
     # degrades to "continue the current window" — the conservative answer, since a missed rotation
     # merges two windows while a spurious one destroys a window that was still open.
@@ -221,17 +258,33 @@ case "${1:-}" in
     case "${2:-}" in
       session-start) field='.source' ;;
       pre-compact) field='.trigger' ;;
-      session-end)
-        close_window
-        exit 0
-        ;;
+      session-end) field='' ;;
       *) exit 0 ;;
     esac
 
     value=""
+    payload=""
     if command -v jq >/dev/null 2>&1; then
       payload=$(cat 2>/dev/null) || payload=""
-      [ -n "${payload}" ] && value=$(printf '%s' "${payload}" | jq -r "${field} // empty" 2>/dev/null || printf '')
+      if [ -n "${payload}" ] && [ -n "${field}" ]; then
+        value=$(printf '%s' "${payload}" | jq -r "${field} // empty" 2>/dev/null || printf '')
+      fi
+    fi
+    if [ "${3:-}" = "codex" ]; then
+      [ -n "${payload}" ] || exit 0
+      session_id=$(printf '%s' "${payload}" | jq -r 'select(.subagent == null) | .session_id | strings' 2>/dev/null || printf '')
+      transcript=$(printf '%s' "${payload}" | jq -r '.transcript_path | strings' 2>/dev/null || printf '')
+    fi
+    select_current_file
+    [ "${3:-}" != "codex" ] || [ -n "${session_id}" ] || exit 0
+
+    id=$(current_window_unsafe) || id=""
+    if [ -n "${id}" ] && ! is_window_closed "${id}"; then
+      record_codex_transcript "${id}"
+    fi
+    if [ "${2}" = "session-end" ]; then
+      close_window
+      exit 0
     fi
 
     rotate=0
@@ -240,6 +293,9 @@ case "${1:-}" in
         for ending in ${ROTATING_SOURCES}; do
           [ "${value}" = "${ending}" ] && rotate=1
         done
+        if [ -n "${session_id}" ] && is_window_closed "${id}"; then
+          rotate=1
+        fi
         ;;
       pre-compact)
         [ "${value}" = "manual" ] && rotate=1

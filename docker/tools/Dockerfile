@@ -3,13 +3,13 @@
 # 上の #checkov:skip は checkov 自身の判定からしか外れない。code scanning へは checkov.yaml の
 # 「Drop suppressed results」が落としており、片方だけでは消えない。
 # mise 本体の固定バージョン（全ツールステージ共通。bump 時はここだけ変更する）
-ARG MISE_VERSION=v2026.6.0
+ARG MISE_VERSION=v2026.12.5
 
 # ------------------------------
 # Go ツールビルダー：mise.toml のバージョン pin で Go 系ツール一式を install し、
 # バイナリだけを /out に抽出する。最終 go_tools ステージに mise 本体を残さないための中継。
 # ------------------------------
-FROM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS go_tools_builder
+FROM golang:1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868 AS go_tools_builder
 
 # CGO_ENABLED=0: `go:` backend で install されるツール（mockgen）を静的バイナリにする
 ENV CGO_ENABLED=0
@@ -28,7 +28,9 @@ RUN curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors https://mise.run -o 
 
 WORKDIR /app
 COPY mise.toml ./
-RUN mise trust mise.toml
+RUN mise trust mise.toml \
+    && go_version="$(go env GOVERSION)" \
+    && mise link "go@${go_version#go}" "$(go env GOROOT)"
 
 # 未認証の GitHub API（60 req/hour・IP 単位）ではこの install 群を賄えず 403 になる。トークンは
 # イメージ履歴に焼き込む build-arg を避け secret で渡す（未指定なら従来どおり未認証で成立）。
@@ -64,7 +66,7 @@ RUN mkdir /out \
 # Go ツールボックス：migrate / mockgen / oapi-codegen / sqlc / trivy / actionlint / shellcheck / hadolint / gitleaks / godoc / godoc-static を mise.toml のバージョンで提供
 # Go ランタイムは golang 公式 base image を使用（mise.toml の go 値と `make sync-go-version` で同期）
 # ------------------------------
-FROM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS go_tools
+FROM golang:1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868 AS go_tools
 
 RUN apk add --no-cache \
     bash \
@@ -108,7 +110,9 @@ RUN curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors https://mise.run -o 
 
 WORKDIR /app
 COPY mise.toml ./
-RUN mise trust mise.toml
+RUN mise trust mise.toml \
+    && node_version="$(node --version)" \
+    && mise link "node@${node_version#v}" /usr/local
 
 # install 対象は npm backend だが、mise は対象に関わらず mise.toml 全体を解決するため GitHub を引く。
 RUN --mount=type=secret,id=github_token \

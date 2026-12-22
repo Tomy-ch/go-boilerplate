@@ -6,12 +6,12 @@
 #
 # PyPI のツールだけはここに書かない。バージョンの宣言は python/*.in、推移依存まで含めた
 # 解決結果と sha256 は python/*.txt が持つ（ADR-0084）。
-min_version = "2026.6.0"
+min_version = "2026.12.5"
 
 [tools]
 # 言語ランタイム。make tool-cooldown-* の検査対象から意図的に外してあり（ADR-0095）、
 # 昇格の判断は LTS を待つ方針が担う。
-go = "1.27.4"
+go = "1.27.5"
 node = "24.22.1"
 python = "3.14.9"
 
@@ -21,9 +21,9 @@ sqlc = "1.31.1"
 golangci-lint = "2.15.0"
 actionlint = "1.7.12"
 # actionlint が run スクリプトを検査するために PATH 上で参照する（同梱ではなく別バイナリ）
-shellcheck = "0.11.0"
-lefthook = "2.2.2"
-air = "1.67.4"
+shellcheck = "0.12.0"
+lefthook = "2.3.1"
+air = "1.67.5"
 golines = "0.13.0"
 gofumpt = "0.12.0"
 hadolint = "2.15.1"
@@ -70,7 +70,7 @@ rtk = "0.51.0"
 # scripts/ の依存解決に使う。aqua backend ではなく
 # npm backend を指定するのは、pnpm の公開元が npm レジストリであり、cooldown の窓を
 # レジストリ側（7 日）で測るのが実態に合うため。
-"npm:pnpm" = "11.28.13"
+"npm:pnpm" = "12.29.0"
 
 # Python ベース
 # 下限は 0.13.5。CPython 3.14.9 の配布物を知るのがこの版からで、これより古いと

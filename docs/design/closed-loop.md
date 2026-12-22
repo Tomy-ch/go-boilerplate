@@ -52,6 +52,22 @@ first edit is worth having, and worth knowing it was recovered.
 The moments themselves and the reasoning for each are in `.agents/closed-loop/marks.sh`, which is
 where they belong: the script is what a later reader will open when they wonder why a mark exists.
 
+### Reading negative phase intervals
+
+Each phase uses the first recorded stamp of its endpoints and follows the declared order in
+`scripts/closed-loop/windows.ts`. A negative duration appears as `out-of-order` in the window report.
+The report and the feedback observation retain the signed difference for diagnosis. The weekly
+wait-to-work comparison uses zero for a negative work interval.
+
+The order can differ in a valid workflow. A review of uncommitted changes may start before the
+first commit. An implementation review may also start after the pull request opens. Either case
+can produce a negative interval under the declared order.
+
+Use the original marks, when available, to check which order occurred. GitHub records can confirm
+when a pull request opened or a review was submitted. The submitted review and the start of a
+local implementation review are different events. If the local stamp is unavailable, mark the
+local start as unverified and keep the negative interval available for diagnosis.
+
 ## Deterministic first, model second
 
 Most of what the loop reports needs no model at all. Skill invocations, tool failures,

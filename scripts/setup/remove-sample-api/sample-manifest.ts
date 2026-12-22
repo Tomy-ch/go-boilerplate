@@ -28,6 +28,7 @@ export const SAMPLE_DOMAINS: Readonly<Record<string, SampleDomain>> = {
       "internal/integration/v1_users_detail_test.go",
       "internal/integration/v1_users_me_test.go",
       "internal/integration/v1_users_me_roles_test.go",
+      "internal/integration/v1_users_me_registration_status_test.go",
       "internal/integration/v1_users_search_test.go",
       "internal/integration/v1_users_feed_test.go",
 
@@ -41,6 +42,7 @@ export const SAMPLE_DOMAINS: Readonly<Record<string, SampleDomain>> = {
       "openapi/components/parameters/search",
       "openapi/components/requests/users",
       "openapi/components/responses/users",
+      "openapi/components/schemas/BearerAuthRegistrationStatus.yaml",
       "openapi/components/schemas/UserBaseInputRequest.yaml",
       "openapi/components/schemas/UserResponse.yaml",
 

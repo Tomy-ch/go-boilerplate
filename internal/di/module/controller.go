@@ -38,13 +38,16 @@ import (
 	purchasesshiphandler "go-boilerplate/internal/controller/handler/v1/purchases/detail/ship"             // sample-api:line
 	purchasesshippablehandler "go-boilerplate/internal/controller/handler/v1/purchases/shippable"          // sample-api:line
 	purchasestatuseshandler "go-boilerplate/internal/controller/handler/v1/purchases/statuses"             // sample-api:line
-	"go-boilerplate/internal/controller/handler/v1/users"                                                  // sample-api:line
-	"go-boilerplate/internal/controller/handler/v1/users/detail"                                           // sample-api:line
-	"go-boilerplate/internal/controller/handler/v1/users/feed"                                             // sample-api:line
-	usersmecouponshandler "go-boilerplate/internal/controller/handler/v1/users/me/coupons"                 // sample-api:line
-	usersmepurchaseshandler "go-boilerplate/internal/controller/handler/v1/users/me/purchases"             // sample-api:line
-	usersmeroleshandler "go-boilerplate/internal/controller/handler/v1/users/me/roles"                     // sample-api:line
-	"go-boilerplate/internal/controller/handler/v1/users/search"                                           // sample-api:line
+	signin "go-boilerplate/internal/controller/handler/v1/sign-ins"
+	signinchallenges "go-boilerplate/internal/controller/handler/v1/sign-ins/challenges"
+	"go-boilerplate/internal/controller/handler/v1/users"                                                         // sample-api:line
+	"go-boilerplate/internal/controller/handler/v1/users/detail"                                                  // sample-api:line
+	"go-boilerplate/internal/controller/handler/v1/users/feed"                                                    // sample-api:line
+	usersmecouponshandler "go-boilerplate/internal/controller/handler/v1/users/me/coupons"                        // sample-api:line
+	usersmepurchaseshandler "go-boilerplate/internal/controller/handler/v1/users/me/purchases"                    // sample-api:line
+	usersmeregistrationstatushandler "go-boilerplate/internal/controller/handler/v1/users/me/registration-status" // sample-api:line
+	usersmeroleshandler "go-boilerplate/internal/controller/handler/v1/users/me/roles"                            // sample-api:line
+	"go-boilerplate/internal/controller/handler/v1/users/search"                                                  // sample-api:line
 	"go-boilerplate/internal/controller/handler/version"
 
 	"go.uber.org/fx"
@@ -59,12 +62,15 @@ func ControllerModule() fx.Option {
 			ready.BindHandler,
 			version.BindHandler,
 			metrics.BindHandler,
+			signin.BindHandler,
+			signinchallenges.BindHandler,
 			// sample-api:begin
 			users.BindHandler,
 			detail.BindHandler,
 			feed.BindHandler,
 			search.BindHandler,
 			usersmepurchaseshandler.BindHandler,
+			usersmeregistrationstatushandler.BindHandler,
 			usersmeroleshandler.BindHandler,
 			usersmecouponshandler.BindHandler, // sample-api:line
 			exchangeratehandler.BindHandler,

@@ -35,6 +35,7 @@ jobs:
             *.actions.githubusercontent.com
             *.blob.core.windows.net
       - name: Wait for pull request workflows
+        id: wait
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -97,9 +98,58 @@ jobs:
               stable_since=$SECONDS
             elif (( SECONDS - stable_since >= 60 )) \
               && jq -e 'all(.[]; .status == "completed")' <<< "$snapshot" > /dev/null; then
-              jq -e 'all(.[]; .conclusion == "success")' <<< "$snapshot" > /dev/null
-              exit 0
+              failed_runs=$(jq -c '[.[] | select(.conclusion != "success")]' <<< "$snapshot")
+              if [[ "$failed_runs" == '[]' ]]; then
+                exit 0
+              fi
+              printf 'failed_runs=%s\n' "$failed_runs" >> "$GITHUB_OUTPUT"
+              exit 1
             fi
 
             sleep 15
           done
+
+      - name: 成功しなかったワークフローの実行結果を表示
+        if: failure() && steps.wait.outputs.failed_runs != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FAILED_RUNS: ${{ steps.wait.outputs.failed_runs }}
+        run: |
+          set -euo pipefail
+
+          runs=$(jq -r '
+            .[] | [.id, .run_attempt, (.name | gsub("[[:cntrl:]]"; " ") | .[0:200] | @html),
+              (.conclusion // "unknown" | @html)] | join("\t")
+          ' <<< "$FAILED_RUNS")
+
+          {
+            printf '## CI Gate で成功を確認できなかったワークフロー\n\n'
+            while IFS=$'\t' read -r run_id attempt name conclusion; do
+              run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run_id/attempts/$attempt"
+              printf '<h3><a href="%s">%s</a> (%s)</h3>\n\n' "$run_url" "$name" "$conclusion"
+
+              if ! jobs=$(gh api --paginate --slurp \
+                "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/attempts/$attempt/jobs?per_page=100"); then
+                printf 'ジョブ情報を取得できませんでした。リンク先の実行ログを参照してください。\n\n'
+                continue
+              fi
+
+              details=$(jq -r '
+                def summary_text: gsub("[[:cntrl:]]"; " ") | .[0:200] | @html;
+                def unsuccessful: .conclusion as $result
+                  | [null, "success", "skipped", "neutral"] | index($result) | not;
+                [.[].jobs[] | select(unsuccessful)] as $jobs
+                | ($jobs[:20][] | "  \(.name | summary_text) (\(.conclusion | summary_text))",
+                    ([.steps[]? | select(unsuccessful)] | .[:10][] |
+                      "    - \(.name | summary_text) (\(.conclusion | summary_text))")),
+                  (if ($jobs | length) > 20 then "  以降のジョブは実行ログを参照" else empty end)
+              ' <<< "$jobs")
+              if [[ -n "$details" ]]; then
+                printf '<pre>%s</pre>\n\n' "$details"
+              else
+                printf 'GitHub のジョブ情報に失敗箇所が記録されていません。\n\n'
+              fi
+            done <<< "$runs"
+            printf '表示内容は GitHub Actions が記録した実行結果です。失敗原因の調査には各実行ログを参照してください。\n'
+          } >> "$GITHUB_STEP_SUMMARY"

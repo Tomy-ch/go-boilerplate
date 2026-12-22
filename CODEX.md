@@ -9,6 +9,8 @@ authoritative unless this file states a Codex-specific execution detail.
   supplying a commit message. Preserve Git's generated merge subject and body; do not rename it
   to a conventional-commit-style subject such as `Merge: ...`.
 - Do not amend, rebase, squash, or force-push unless the user explicitly requests that operation.
+- When a GBP pull request merge is authorized, run `sh .codex/scripts/gh-pr-merge.sh <PR number>`
+  wherever a workflow calls for `gh pr merge`.
 - Use this repository's `/commit` workflow for every commit. Do not stage, commit, or push
   manually; `/commit` owns change grouping, verification, and an ordinary push for an open PR.
 - Use this repository's `/submit-pr` workflow to create or update a pull request. It owns the
@@ -78,6 +80,16 @@ authoritative unless this file states a Codex-specific execution detail.
   destroy shared stashes, or perform destructive DB/filesystem operations without explicit
   authorization or a governing repository policy. Do not modify another agent's worktree or branch
   unless the task explicitly requires it.
+
+## Separate Codex tasks
+
+- When coordinating workers in separate Codex TUI tasks, have each worker report progress,
+  blockers, and results in its own task. The coordinator uses the read-only `wait_threads` and
+  `read_thread` tools to collect those reports instead of asking workers to send updates back.
+- Use `send_message_to_thread` only when a worker needs a decision, an approval outcome, or new
+  instructions to continue. Combine pending directions for the same worker into one message.
+  This reduces inter-task approval prompts without skipping any required human decision or tool
+  approval.
 
 <!-- boilerplate-only:begin -->
 ## CI-first validation
