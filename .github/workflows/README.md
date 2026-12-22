@@ -474,7 +474,7 @@ A blocked connection appears in the run's job summary, where bullfrog's post ste
 
 **One job's failure mode is inverted and is called out where it lives.** `trufflehog.yaml` verifies a candidate credential by calling the service that issued it, and that set of services is open-ended. A missing endpoint there does not turn the job red; it turns a real leak into an unverified result the workflow does not report. Treat a disappearing TruffleHog finding as a possible allowlist gap. It is the only job on `egress-policy: audit`, declared as such in the SSOT so that its step carries no allowed domains at all — and `make egress-check` fails if the two ever disagree.
 
-Two jobs carry an assumption worth restating when instantiating this template: `deploy-app.yaml`'s build job assumes `ghcr.io` and the public Sigstore instance (its `extra`), and its deploy job is a placeholder that declares no class at all, so it gets `base` and nothing else — wiring a real deployment in means adding that cloud's control-plane hosts to its `extra`, since the OIDC exchange is an outbound call like any other.
+The build and sign jobs in `deploy-app.yaml` share the registry host and image repository defined at workflow level. When changing the registry, adapt the login in both jobs and the SBOM step's registry credentials, and update the corresponding egress entries. The `sign` job uses GHCR and public Sigstore by default and signs the digest returned by the build. The deploy placeholder gets only `base`; when wiring a real deployment, add the cloud provider's control-plane hosts to that job's `extra` for its OIDC exchange.
 
 ### Deployment (Push)
 
