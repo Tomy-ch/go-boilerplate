@@ -135,6 +135,7 @@ export const LOCALIZATION_MARKER = "setup-localize";
  * 生成物（`docs/portal/guides/**`）は再生成で追随するため挙げません。
  */
 export const LOCALIZATION_MARKER_FILES: readonly string[] = [
+  ".github/workflows/sample-removal-check.yaml",
   ".makefiles/github/operation/setup-repository.mk",
   ".makefiles/README.md",
   ".makefiles/README.ja.md", // doc-pair:line
