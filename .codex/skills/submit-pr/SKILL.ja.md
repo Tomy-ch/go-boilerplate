@@ -261,7 +261,24 @@ PR の HEAD、ベース、リポジトリの既定ブランチを確認する。
 
 ## Step 8. 結果報告
 
-PR の URL、確認済みまたは保留中の Development リンク、簡単な要約を日本語で表示する。`make -s load-status` を実行する。解決された帯が `ci-first` の場合、`gh pr checks --watch` で委譲した CI の結果を待ち、最終ステータスを報告する。CI が最後の完了条件を満たした場合は、報告前に [Development の紐付けを確認する](#development-の紐付けを確認する)手順へ戻る。チェックが失敗したら結果を報告する。`full` / `low` では、今回の完了条件を確認するのに必要な場合だけ CI を待つ。
+PR の URL、確認済みまたは保留中の Development リンク、簡単な要約を日本語で表示する。`make -s load-status` を実行する。`ci-first` で CI に委譲した場合や、今回の完了条件を確かめる必要がある場合は、[待機前に CI の状態を確認する](#待機前に-ci-の状態を確認する)手順に従う。CI が最後の完了条件を満たした場合は、報告前に [Development の紐付けを確認する](#development-の紐付けを確認する)手順へ戻る。CI の結果または未確認の理由を報告する。
+
+### 待機前に CI の状態を確認する
+
+CI の監視を始める前に、開いている PR の状態を直接取得する。
+
+```sh
+gh pr view <pr> --json state,headRefOid,baseRefName,baseRefOid,mergeable,mergeStateStatus,statusCheckRollup
+```
+
+PR の HEAD の SHA とベースブランチを結果と一緒に記録する。PR の `baseRefOid` は実際の先端よりも
+古いことがあるため、このリポジトリの `git ls-remote origin "refs/heads/<base-branch>"` で
+ベースの先端を確認してから、順に確認する。
+
+- PR が開いていなければその状態を報告する。取得が失敗した場合やマージ可否が `UNKNOWN` の場合は、短時間置いて再取得する。それでも取得失敗や不明が続く場合は、未確認と報告する。
+- `mergeable` が `CONFLICTING`、または `mergeStateStatus` が `DIRTY` の場合は、コンフリクトと取得できたチェックの状態を報告する。承認済みの範囲で、その PR の実際のベースに対する既存の同期手順と `resolve-merge` を使う。解消差分を push したら HEAD、ベース、CI を再確認する。
+- チェックが空、または実行を見込むチェックが見つからない場合は、スケジュールの反映を待ってから、ワークフローの起動条件と現在の HEAD に対する実行履歴（`gh run list --commit <head-sha>`）を確認する。未起動のチェックや、起動対象がない理由を報告する。空の結果では必要なチェックを完了扱いにしない。
+- 実行を見込むチェックが待機中または実行中なら `gh pr checks <pr> --watch` で監視する。進捗が止まった場合や監視の終了時には、結果を使う前に PR を再取得する。HEAD またはベースが変わっていれば確認をやり直す。失敗は報告し、確認した HEAD とベースに対する完了結果を受け入れの根拠に使う。
 
 Create 経路:
 

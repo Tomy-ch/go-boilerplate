@@ -394,12 +394,10 @@ runtime 検証がどうしても実行できないときの正直な選択肢は
 
 ### マージ
 
-別々の foreground sleep 呼び出しで繰り返しポーリングせずに CI を待つ。以下を 1 本の長時間コマンドとして実行し、現在の surface が対応する場合は Codex の background/yield-and-notify 機構で完了通知を 1 回だけ受ける。その機構が無い場合は、この 1 本のループを維持して blocking であることを明示する。foreground sleep-poll の連続に置き換えてはならない:
-
-```bash
-until [ "$(gh pr checks <n> --json bucket --jq '[.[]|select(.bucket=="pending")]|length')" = "0" ]; do sleep 30; done
-gh pr checks <n>
-```
+マージを確認する前に、`submit-pr` の Step 8「待機前に CI の状態を確認する」に従う。
+PR の HEAD とベースが同じで、必要なチェックの完了結果をすべて確認済みなら、その結果を使う。
+チェックが実行中の場合、対応している環境では Codex の background/yield-and-notify 機構で完了通知を受ける。
+コンフリクトや未確認のチェックは共通の確認手順に戻って扱う。
 
 マージの確認前に、PR が完了条件を満たした Issue の Development リンクを `submit-pr` で
 再確認し、承認された範囲で保留中の検証を完了させる。その上で、Codex の
