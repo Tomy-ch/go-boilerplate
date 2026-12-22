@@ -216,7 +216,7 @@ Write one line per event, carrying both what happened and what was decided:
 | Written at | Entry |
 | --- | --- |
 | Step 0 | The four settled modes |
-| Step 3 | Planning difficulty and signal; selected plan mode; plan file's path; actual implementer model and effort; each planning stage's resolved model and actual or unknown effort; omitted stages and any routing deviation |
+| Step 3 | Planning difficulty and signal; selected plan mode; plan file's path; actual implementer model and effort; each planning stage's resolved model and actual or unknown effort; omitted stages and any routing deviation; approved comment apply mode |
 | Step 4 | Every trip-wire that fired — its number, what triggered it, and the call taken |
 | Step 6 | Every local gate deferred to CI or omitted, the expected CI job, and why |
 | Step 7 | Review difficulty and signal; each approved review's finder and verifier models and actual or unknown effort; whether both high finders ran; every finding rejected or fixed differently than proposed, with the reason |
@@ -385,6 +385,7 @@ the operator prefers). It must contain:
 | Per-step deliverables | Lets a partially-finished run be resumed or handed over |
 | Chosen options **and rejected ones, with reasons** | Trip-wire 2 fires when a rejected option is later adopted |
 | Gate table | Fixes at plan time whether runtime verification is required, so it cannot be quietly dropped |
+| Comment pass | Names the `settle-comments` apply mode included in the plan approval |
 
 ### 3c — Plan review
 
@@ -402,6 +403,7 @@ record the missing stage and present the limitation with the plan for human appr
 ### Then wait
 
 Present the plan and **wait for approval. Do not implement before it.**
+Record the approved comment apply mode in the run record when approval arrives.
 
 **That approval covers Steps 4–9.** The plan enumerates the whole run, so no phase inside it needs
 approving again; the run continues to the next stopping point on its own.
@@ -647,9 +649,11 @@ answers as a payload so the sub-skill skips its own gate.
 | `test-review` | Scope, difficulty signal, finder profile(s), verifier profile | Its scope question |
 | `settle-comments` (Step 4) | Scope, apply mode, Sol-low auditor profile | Its scope and apply-mode questions |
 
-**Every row is required, because a missing one reinstates a gate this skill already settled.** A
-sub-skill whose default is to confirm per item — `settle-comments` is the one to watch — will do exactly
-that when its apply mode does not arrive, and the omission is invisible until the questions start.
+Pass every answer listed for the delegated skill. Before dispatching `settle-comments`, check the
+touched-declaration scope and the approved apply mode. Resolve a missing scope from this change's
+touched declarations and a missing mode from this task's verified plan or run record.
+Rebuild the payload before retrying a delegated call that returned a missing-input warning.
+If approval cannot be verified, follow Step 2's resume check and leave the comment pass pending.
 
 Asking the user the same thing twice trains them to approve without reading, which defeats the
 decision points this skill exists to create.

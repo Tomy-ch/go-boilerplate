@@ -45,6 +45,10 @@ auditor. It is the single shared instruction file for all auditors.
 Before reading target files, present two numbered questions in Japanese and wait for the user's
 choices. Skip a question when a flag or caller already fixed it; skip both when both are fixed.
 
+For a delegated call, check the caller payload for an explicit scope and apply mode first. If
+either is missing, return a Japanese warning naming the missing input to the caller before
+inspecting targets, asking questions, or editing. The caller can retry with the settled values.
+
 Scope:
 
 1. 指定パス配下（パッケージまたはディレクトリ）

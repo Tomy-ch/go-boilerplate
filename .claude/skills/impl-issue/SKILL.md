@@ -221,7 +221,7 @@ Append one line per event, each carrying what happened and what was decided:
 | --- | --- |
 | Step 0 | the four settled modes |
 | Step 2 | the scope header, once the worktree is assigned |
-| Step 3 | the plan file's path, and whether 3a / 3c ran |
+| Step 3 | the plan file's path, and whether 3a / 3c ran; at approval, the approved comment apply mode |
 | Step 4 | every trip-wire that fired — its number, what triggered it, and the call taken |
 | Step 6 | every gate that did not run, and why |
 | Step 7 | every finding rejected, or fixed differently than proposed, with the reason |
@@ -423,6 +423,7 @@ the operator prefers). It must contain:
 | Per-step deliverables | Lets a partially-finished run be resumed or handed over |
 | Chosen options **and rejected ones, with reasons** | Trip-wire 2 fires when a rejected option is later adopted |
 | Gate table | Fixes at plan time whether runtime verification is required, so it cannot be quietly dropped |
+| Comment pass | Names the `settle-comments` apply mode that the plan approval includes |
 
 ### 3c — Plan review
 
@@ -442,6 +443,7 @@ the user is being asked to approve it. The user arbitrates each finding at the a
 ### Then wait
 
 Present the plan and **wait for approval. Do not implement before it.**
+When approval arrives, record the approved comment apply mode in the run record.
 
 **That approval covers Steps 4–9.** The plan enumerates the whole run, so no phase inside it needs
 approving again; the run continues to the next stopping point on its own.
@@ -673,9 +675,16 @@ answers as a payload so the sub-skill skips its own gate.
 | `test-review` | Scope, reviewer model | Its scope question |
 | `settle-comments` (Step 4) | Scope **and apply mode** | Its scope and apply-mode questions |
 
-**Every row is required, because a missing one reinstates a gate this skill already settled.** A
-sub-skill whose default is to confirm per item — `settle-comments` is the one to watch — will do exactly
-that when its apply mode does not arrive, and the omission is invisible until the questions start.
+**Pass every item listed in a sub-skill's row; none of them is optional.**
+
+Before dispatching `settle-comments`, check the scope against this change's touched declarations and
+the apply mode against the value approved with the plan:
+
+- A missing scope is reconstructed from this change's touched declarations.
+- A missing apply mode is recovered from the verified plan or run record for this task — never
+  guessed, and never taken from another task's record.
+- A delegated call that returns a missing-input warning gets its payload rebuilt before it is retried.
+- If the approval cannot be verified, follow Step 2's resume check and leave the comment pass pending.
 
 Asking the user the same thing twice trains them to approve without reading, which defeats the
 decision points this skill exists to create.
