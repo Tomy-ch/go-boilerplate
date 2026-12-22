@@ -46,9 +46,11 @@ The four valid working states going into Step 2:
 | none | n/a | First push case |
 | set | > 0 | Subsequent push case |
 | set | 0 | Nothing to push; PR may still need to be created |
-| set | 0 + PR open | Nothing to do (handled in Step 2) |
+| set | 0 + PR open | Link-only update when requested (Step 2) |
 
 ### Step 1. Pre-push Local Review Gate (confirm)
+
+For an existing PR with no unpushed commits and a link-only request, skip this gate and go to Step 2: there is no commit to review. The PR's metadata can still change on GitHub, so the approval and link verification in Steps 5 and 7 still apply.
 
 Immediately after the pre-flight bail-outs pass — **before composing anything or pushing** — ask which pre-push reviews to run. Review before the change leaves the machine is the point: it inspects the local diff on a different model than the implementer and catches gaps (auth / IDOR, DI / SQL, shared-schema propagation) that mocked tests miss.
 
@@ -106,7 +108,7 @@ For the "create" path, confirm the resolved base via `AskUserQuestion` — a bac
 
 Special early-exit cases:
 
-- "update" path with 0 unpushed commits → tell the user there is nothing to push and stop. Print the existing PR URL.
+- "update" path with 0 unpushed commits → skip the push (Step 6). If the invocation covers an issue link, continue to Step 4's [Resolve the originating issues](#resolve-the-originating-issues) and the link-only approval in Step 5. Otherwise print the existing PR URL, report that the branch is current, and stop.
 - "create" path with 0 unpushed commits but the remote branch exists → continue to Step 3 (we will create a PR for whatever is already on the remote).
 
 ## Step 3. Gather Context and Read Template
@@ -134,7 +136,7 @@ Strip the HTML comment placeholders. If the template is absent, fall back to the
 
 - Derive from the most significant change. Single-commit PR → use that commit's title (strip the leading `<Prefix>:` only if redundant). Multi-commit PR → summarize the overall intent in Japanese.
 - ≤ 70 characters.
-- If the branch name embeds an issue number (`feature/1234-...`, `bugfix/5678-...`), include `#1234` in the title naturally.
+- If a same-repository originating issue was confirmed in [Resolve the originating issues](#resolve-the-originating-issues), include `#N` in the title naturally; an issue in another repository never puts its number in the title. A number in the branch name (`feature/1234-...`) is only a candidate to look up, never the confirmation.
 - For the "update" path: keep the existing PR title unchanged unless the user explicitly asks to change it.
 
 ### Body
@@ -145,13 +147,38 @@ Fill each template section in Japanese:
 - **変更内容**: Bullet list grouped by area (API / DB / 内部ロジック / テスト / ドキュメント など). Reference changed files and commit titles. Group meaningfully — do not paste a raw file list.
 - **動作確認方法**: Concrete verification steps. Adapt to what actually changed: `make serve` + curl for API changes, `make db-local-migrate-up` for migrations, `make go-test` for logic, etc.
 
-If the branch name encodes an issue number, append `closes #N` at the bottom of the body (or fold it into 概要 if natural).
+### Resolve the originating issues
+
+Read each originating issue by its exact URL. A number in the branch name only suggests a candidate to look up; it never decides which issue the PR resolves, and it never adds a closing keyword on its own. Determine completion from the issue's acceptance conditions and the evidence for the current PR head. When `impl-issue` delegates this step, accept the issue URL, acceptance conditions and evidence it hands over instead of re-deriving them.
+
+To propose a link for a complete issue, compare the actual PR base (Step 2) with the repository's current default branch:
+
+```sh
+gh repo view --json defaultBranchRef --jq .defaultBranchRef.name
+```
+
+The default branch is read here only to decide the link method and its closing behavior — never to choose the base, which Step 2 owns.
+
+- **Same-repository issue, PR base equals the default branch** → propose `Closes #N` in the body as a proposal for the user to approve, and disclose that merging will close the issue automatically.
+- **Base differs from the default branch** → a closing keyword would not fire, so propose the manual GitHub **Development** sidebar link instead, and treat the issue's state as a separate decision after merge.
+- **Issue in another repository** → follow the per-case cross-repository rule in `AGENTS.md` (`redirect.github.com` by default, a plain link only on a fresh human decision each time).
+
+For acceptance conditions that are incomplete or unverified, use a plain reference (e.g. `#N` / `関連: #N`) as appropriate and keep the link pending. If CI or runtime checks are still pending, the PR can be created or updated with the plain reference, and the approved link becomes a conditional action applied in Step 7 once the checks pass.
 
 ## Step 5. Confirm with the User
 
-The pre-push impl-review decision was already made at **Step 1** (Phase 0) — do not re-ask it here.
+If this path pushes commits, the pre-push review decision was already made at **Step 1** (Phase 0) — carry it over and do not re-ask it here. A link-only update skipped that gate and has no review decision to carry.
 
-Display the resolved title, base branch, push command, and full body.
+Display the resolved title, base branch, push command (if a push applies), and full body. For each originating issue include its exact URL, its completion status, the proposed link and method, and any automatic closure on merge. If the link depends on pending acceptance checks, state that condition so the approval covers it. Approving the body is approving the link exactly as shown; a closing keyword is never added without it.
+
+### Link-only path
+
+For an existing PR with no unpushed commits where only an issue link was requested, show the exact PR URL, each exact issue URL, and the planned body edit or Development action. Then `AskUserQuestion`:
+
+- Question: 「以下の Issue 紐付けを PR に適用しますか？」
+- Options: 「適用する」 / 「キャンセル」
+
+On approval, skip Step 6 and go to Step 7 (Update the PR → Verify the Development link).
 
 ### Create path
 
@@ -168,10 +195,17 @@ If the user chooses "修正したい", collect free-text feedback, regenerate th
 
 ### Update path
 
+If the update also changes the body (for example to add an approved closing keyword), show that edit and its link effect alongside the push; the push approval below does not by itself approve a body change.
+
 Display the unpushed commit list and diff summary. Then ask with the wording required by `CLAUDE.md`:
 
 - Question: 「変更はローカルにコミット済みです。これらの変更をプルリクエストにプッシュしますか？」
 - Options: 「push する」 / 「キャンセル」
+
+When a body edit was shown, ask for it separately after the push answer:
+
+- Question: 「あわせて、以下の本文変更と Issue 紐付けを適用しますか？」
+- Options: 「適用する」 / 「適用しない（紐付けは保留）」
 
 ## Step 6. Push
 
@@ -220,9 +254,9 @@ EOF
 
 ### Update the PR
 
-Step 6's push already updated the PR's diff. Do NOT touch the PR's title or body by default.
+Step 6's push (when there was one) already updated the PR's diff. Do NOT touch the PR's title or body by default.
 
-Only if the user explicitly asked to update them, run:
+Only if the user explicitly approved the text change in Step 5 — including a closing keyword approved as part of a link — run:
 
 ```sh
 gh pr edit <number> [--title "<new-title>"] [--body "$(cat <<'EOF'
@@ -231,9 +265,21 @@ EOF
 )"]
 ```
 
+### Verify the Development link
+
+Runs on both the create and update paths, for each complete issue with an approved link. Check the existing link first:
+
+```sh
+gh pr view <pr> --json closingIssuesReferences --jq '.closingIssuesReferences[].url'
+```
+
+If the exact issue URL is absent, apply the approved method: the closing keyword through `gh pr edit` on a default-base PR, or — for an approved manual link — ask the user to set it through the approved GitHub **Development** sidebar, then run the same command again to verify. This workflow adds no API write route or permission for the link. If the sidebar operation is unavailable, report both URLs and leave the link pending. A plain body reference is context only and never counts as the link. When the link cannot be applied or verified, report both the PR URL and the issue URL and leave the link pending.
+
+For a link deferred on pending checks, re-enter this step once the final acceptance checks pass — before reporting and before any merge. Recheck the PR head, base and the repository's default branch before applying it; if the scope or the automatic-closure effect has changed since approval, ask for renewed approval rather than applying the old one.
+
 ## Step 8. Report
 
-Print the PR URL and a brief summary in Japanese. Run `make -s load-status`. When its resolved band is `ci-first`, the heavy gates were delegated by the push hook, so wait for their CI result with `gh pr checks --watch` and include the final check status in this report. If checks fail, report the failure and do not describe the PR as verified. Do not wait for CI in `full` or `low`: this step follows delegated verification, not every CI-only check.
+Print the PR URL, each verified or pending Development link (with the issue URL), and a brief summary in Japanese. Run `make -s load-status`. When its resolved band is `ci-first`, the heavy gates were delegated by the push hook, so wait for their CI result with `gh pr checks --watch` and include the final check status in this report. If CI supplies the last acceptance evidence, return to [Verify the Development link](#verify-the-development-link) before reporting. If checks fail, report the failure, keep the link pending, and do not describe the PR as verified. Do not wait for CI in `full` or `low` unless it is needed to resolve acceptance conditions within this run.
 
 For the create path:
 
@@ -243,14 +289,16 @@ PR を作成しました: <url>
 タイトル: <title>
 コミット数: N
 CI 委譲: <なし / ci-first。gh pr checks の最終結果>
+Issue 紐付け: <issue URL — 確認済み（Closes / Development） / 保留（理由）>
 ```
 
-For the update path:
+For the update path (a link-only update reports 追加コミット数: 0):
 
 ```text
 PR を更新しました: <url>
 追加コミット数: N
 CI 委譲: <なし / ci-first。gh pr checks の最終結果>
+Issue 紐付け: <issue URL — 確認済み（Closes / Development） / 保留（理由）>
 ```
 
 ## Step 9. Post-PR Review (confirm)
@@ -270,27 +318,30 @@ Scale the default recommendation to what changed, using the **Depth by change ty
 
 - ❌ Push to protected branches (`production` / `develop` / `staging` / `release/*`)
 - ❌ `git push --force` / `--force-with-lease` (only with explicit user instruction)
-- ❌ Auto-update an existing PR's title or body (only on explicit user request)
+- ❌ Auto-update an existing PR's title or body (only on explicit user approval, including an approved link)
+- ❌ Add a closing keyword from the branch name alone, or without the user's approval of the link and its closing effect
 - ❌ Push while the working tree has uncommitted changes
 - ❌ Create a PR without user confirmation
 - ❌ Push to an existing PR branch without re-confirming with the exact wording required by `CLAUDE.md`
 - ✅ Use `.github/pull_request_template.md` as the body skeleton
 - ✅ Japanese title and body
 - ✅ HEREDOC for the body when calling `gh pr create` / `gh pr edit`
-- ✅ Detect issue number from branch name and surface it in title / body
+- ✅ Treat a branch-name issue number as a candidate; confirm the issue by its exact URL and acceptance conditions before surfacing it in the body, and put its number in the title only for a confirmed same-repository issue
 
 ## Checklist
 
 Before reporting completion, confirm:
 
 - [ ] Current branch is not a protected branch
-- [ ] (必須) Phase 0 (Step 1) で push 前 `/impl-review` の実行可否を確認した（レビューを選んだら submit-pr はキャンセルし、review→fix→commit→再実行へ案内）
-- [ ] Working tree was clean before the push
+- [ ] (push する場合・必須) Phase 0 (Step 1) で push 前 `/impl-review` の実行可否を確認した（レビューを選んだら submit-pr はキャンセルし、review→fix→commit→再実行へ案内）
+- [ ] (push する場合) Working tree was clean before the push
 - [ ] `gh auth status` passed
 - [ ] PR template was read and reflected in the body
 - [ ] Title and body are Japanese
 - [ ] Title ≤ 70 characters
-- [ ] User confirmation was obtained before the push (mandatory for update path per `CLAUDE.md`)
+- [ ] (push する場合) User confirmation was obtained before the push (mandatory for update path per `CLAUDE.md`)
+- [ ] Approval was obtained in Step 5 for the push, the PR creation, or the link-only update that applied
 - [ ] PR URL was reported to the user
+- [ ] Each approved issue link was verified with `closingIssuesReferences`, or reported as pending with both PR and issue URLs
 - [ ] (必須) PR 作成/更新後に PR ベースのレビュー実行可否を確認した（深さは変更種別でスケール）
 - [ ] No `--force` was used

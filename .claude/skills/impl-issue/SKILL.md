@@ -537,28 +537,15 @@ else until the loop goes back to `gh` for it:
 
 Open the PR first via `submit-pr`, so CI starts while you verify locally.
 
-### Register the issues in the PR's Development
+### Pass issue completion evidence to the PR workflow
 
-Right after `submit-pr` returns, register **every issue this run resolves** — the one handed over,
-plus any the plan folded in — in the PR's Development. `submit-pr` adds `closes #N` only when the
-branch name carries a number, and only one, so do not assume it happened.
-
-The only mechanism is a closing keyword in the PR body: GitHub's API has no mutation that links an
-existing PR to an issue (`createLinkedBranch` links a branch, not a PR). Put one `closes #N` line per
-issue at the end of the body, then measure what GitHub actually linked:
-
-```bash
-gh pr edit <pr> --body-file <body-with-closes-lines>
-gh pr view <pr> --json baseRefName,closingIssuesReferences \
-  --jq '"\(.baseRefName) \([.closingIssuesReferences[].number])"'
-gh repo view --json defaultBranchRef --jq .defaultBranchRef.name
-```
-
-A keyword links only when the PR's base is the repository's **default branch**, which here is often a
-`release/*` line and changes over time — measure it every run, never assume it. When an issue is
-missing from `closingIssuesReferences` because the base is not the default branch, the link can only
-be added by hand from the issue's Development sidebar: append that to the run record and say it in
-the PR comment and the final report, naming the issue numbers. Do not treat it as a stop.
+Pass `submit-pr` each originating issue's exact URL — the one handed over, plus any the plan folded
+in — with its acceptance conditions and the evidence available so far, including any conditions still
+pending. `submit-pr` owns proposing, applying, and verifying the authorized Development links; do not
+add closing keywords or edit the PR body here. Record the verified and pending links in the run
+record. If the PR opens before acceptance is complete, return to `submit-pr` with the newly available
+evidence before merging. Report any link that could not be applied or verified with both the PR URL
+and the issue URL.
 
 ### Runtime verification — the merge gate
 
@@ -617,19 +604,21 @@ until [ "$(gh pr checks <n> --json bucket --jq '[.[]|select(.bucket=="pending")]
 gh pr checks <n>
 ```
 
-Then ask before merging. Row 5 of the stopping list puts the merge itself with the user, so green
+Before asking to merge, return to `submit-pr` to recheck the Development links for the issues the PR
+fulfils and resolve any pending verification within the authorized scope. Then ask before merging. Row 5 of the stopping list puts the merge itself with the user, so green
 checks are the precondition for the question rather than the answer to it: report what CI said and
 what runtime verification found, and merge with `gh pr merge <n> --merge` once that is approved.
 
 ## Step 9 — Close out
 
-Post the handover comment on every issue the run resolved, then close each one that is still open.
-Whether the merge already closed it depends on the same default-branch condition as the Development
-link in Step 8, so read the state instead of predicting it:
+Post the handover comment on every issue the run resolved, then read its state instead of
+predicting it. Close an issue still open only when manual closure is within the approved handover:
 
 ```bash
 gh issue comment <n> --body-file <handover>
-if [ "$(gh issue view <n> --json state --jq .state)" = OPEN ]; then gh issue close <n>; fi
+gh issue view <n> --json state --jq .state
+# When the issue is open and manual closure is authorized:
+gh issue close <n>
 ```
 
 The handover comment covers what was decided, what surprised you relative to the plan, and what was
@@ -721,10 +710,9 @@ decision points this skill exists to create.
       and put to the user; the approved ones run with their
       answers passed through. Auto-application confined to machine-checkable fixes.
 - [ ] Decision points presented together.
-- [ ] PR opened, then every resolved issue registered in its Development via `closes #N` and
-      confirmed in `closingIssuesReferences` — or each one the base branch could not link named in the
-      run record, the PR comment and the report as needing a manual Development link.
+- [ ] Originating issue URLs, acceptance conditions and completion evidence passed to `submit-pr`.
+      Development links verified before merge, or recorded with both URLs and their pending reasons.
 - [ ] PR opened, then runtime verification (curl + traces) completed — or its absence stated together
       with which of the two options was taken — before merging.
-- [ ] Handover comment posted on every resolved issue, and each one still open after the merge closed; unrelated findings routed per issue mode, each
+- [ ] Handover comment posted on every resolved issue, and those still open closed within the approved handover; unrelated findings routed per issue mode, each
       verified before filing; remaining judgment calls recorded in a PR comment.
