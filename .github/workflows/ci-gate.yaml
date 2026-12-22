@@ -90,7 +90,7 @@ jobs:
             snapshot=$(jq -c '
               group_by(.workflow_id)
               | map(max_by([.run_number, .run_attempt])
-                  | {id, run_attempt, name, status, conclusion, html_url})
+                  | {id, run_attempt, name, status, conclusion, html_url, path})
             ' <<< "$candidates")
             if [[ "$snapshot" != "$previous" ]]; then
               jq -r '.[] | [.name, .status, (.conclusion // "-"), .html_url] | @tsv' <<< "$snapshot"
@@ -120,12 +120,13 @@ jobs:
 
           runs=$(jq -r '
             .[] | [.id, .run_attempt, (.name | gsub("[[:cntrl:]]"; " ") | .[0:200] | @html),
-              (.conclusion // "unknown" | @html)] | join("\t")
+              (.conclusion // "unknown" | @html),
+              ((.path // "") | gsub("[[:cntrl:]]"; " "))] | join("\t")
           ' <<< "$FAILED_RUNS")
 
           {
             printf '## CI Gate で成功を確認できなかったワークフロー\n\n'
-            while IFS=$'\t' read -r run_id attempt name conclusion; do
+            while IFS=$'\t' read -r run_id attempt name conclusion workflow_path; do
               run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run_id/attempts/$attempt"
               printf '<h3><a href="%s">%s</a> (%s)</h3>\n\n' "$run_url" "$name" "$conclusion"
 
@@ -135,12 +136,24 @@ jobs:
                 continue
               fi
 
-              details=$(jq -r '
+              details=$(jq -r --arg path "$workflow_path" '
+                def artifact_check_job:
+                  {
+                    ".github/workflows/gen-db-artifacts-check.yaml": "generate-db-check",
+                    ".github/workflows/gen-go-artifacts-check.yaml": "generate-go-check",
+                    ".github/workflows/gen-oapi-artifacts-check.yaml": "generate-oapi-check"
+                  }[$path];
+                def detected_artifact_diff:
+                  .name == artifact_check_job
+                  and any(.steps[]?; .name == "Fail if diff exists" and .conclusion == "failure");
                 def summary_text: gsub("[[:cntrl:]]"; " ") | .[0:200] | @html;
                 def unsuccessful: .conclusion as $result
                   | [null, "success", "skipped", "neutral"] | index($result) | not;
                 [.[].jobs[] | select(unsuccessful)] as $jobs
-                | ($jobs[:20][] | "  \(.name | summary_text) (\(.conclusion | summary_text))",
+                | (if any($jobs[]; detected_artifact_diff)
+                    then "  再生成した成果物に差分があります。"
+                    else empty end),
+                  ($jobs[:20][] | "  \(.name | summary_text) (\(.conclusion | summary_text))",
                     ([.steps[]? | select(unsuccessful)] | .[:10][] |
                       "    - \(.name | summary_text) (\(.conclusion | summary_text))")),
                   (if ($jobs | length) > 20 then "  以降のジョブは実行ログを参照" else empty end)
