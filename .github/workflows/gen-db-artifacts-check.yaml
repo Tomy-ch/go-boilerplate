@@ -192,12 +192,12 @@ jobs:
             echo "::warning::failed to diff ${base_sha}..${head_sha}; cause classification skipped"
             changed=""
           fi
-          if echo "$changed" | grep -E '^(database|docker/database)/.*\.sql$' | grep -qvE '^database/gen/'; then
+          if grep -E '^(database|docker/database)/.*\.sql$' <<< "$changed" | grep -vE '^database/gen/' > /dev/null; then
             echo "source_modified=true" >> "$GITHUB_OUTPUT"
           else
             echo "source_modified=false" >> "$GITHUB_OUTPUT"
           fi
-          if echo "$changed" | grep -qE '^(database/gen/|internal/infrastructure/rdb/sqlc/gen/)'; then
+          if grep -qE '^(database/gen/|internal/infrastructure/rdb/sqlc/gen/)' <<< "$changed"; then
             echo "artifact_modified=true" >> "$GITHUB_OUTPUT"
           else
             echo "artifact_modified=false" >> "$GITHUB_OUTPUT"

@@ -136,12 +136,12 @@ jobs:
             echo "::warning::failed to diff ${base_sha}..${head_sha}; cause classification skipped"
             changed=""
           fi
-          if echo "$changed" | grep -E '^openapi/' | grep -qvE '^openapi/openapi\.gen\.yaml$'; then
+          if grep -E '^openapi/' <<< "$changed" | grep -vE '^openapi/openapi\.gen\.yaml$' > /dev/null; then
             echo "source_modified=true" >> "$GITHUB_OUTPUT"
           else
             echo "source_modified=false" >> "$GITHUB_OUTPUT"
           fi
-          if echo "$changed" | grep -qE '^openapi/openapi\.gen\.yaml$|^docs/openapi/index\.html$'; then
+          if grep -qE '^openapi/openapi\.gen\.yaml$|^docs/openapi/index\.html$' <<< "$changed"; then
             echo "artifact_modified=true" >> "$GITHUB_OUTPUT"
           else
             echo "artifact_modified=false" >> "$GITHUB_OUTPUT"

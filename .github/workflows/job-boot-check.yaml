@@ -128,7 +128,7 @@ jobs:
             exit 1
           fi
 
-          if ! echo "${output}" | grep -q "unknown job"; then
+          if ! grep -q "unknown job" <<< "$output"; then
             echo "FAIL: non-zero exit but not via the 'unknown job' path (boot / DI / DB connection may have failed)"
             exit 1
           fi

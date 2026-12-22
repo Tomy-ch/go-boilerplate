@@ -218,7 +218,7 @@ jobs:
           TOTAL_PKGS=$(jq -r '.packages | length' "$FILE")
           DIGEST=$(jq -r '[.packages[] | select(.primaryPackagePurpose=="CONTAINER") | .checksums[]? | select(.algorithm=="SHA256") | .checksumValue][0] // "unknown"' "$FILE")
           # A SHA256 digest has exactly one shape; anything else in that field is not one.
-          if ! printf '%s' "$DIGEST" | grep -Eq '^[0-9a-f]{64}$'; then DIGEST="unknown"; fi
+          if ! [[ "$DIGEST" =~ ^[0-9a-f]{64}$ ]]; then DIGEST="unknown"; fi
           DISTRO=$(jq -r '[.packages[]?.externalRefs[]? | select(.referenceType=="purl") | .referenceLocator | capture("distro=(?<distro>[^&]+)").distro] | .[0] // "unknown"' "$FILE")
           GOVERSION=$(jq -r '(.packages[] | select(.name=="stdlib") | .versionInfo) // "unknown"' "$FILE")
           jq -r '
