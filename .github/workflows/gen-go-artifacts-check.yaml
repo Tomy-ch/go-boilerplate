@@ -97,7 +97,7 @@ jobs:
       - name: Setup mise and required tools
         uses: ./.github/actions/setup-mise
         with:
-          tools: oapi-codegen go:go.uber.org/mock/mockgen
+          tools: go oapi-codegen go:go.uber.org/mock/mockgen
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Run Go generators

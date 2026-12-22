@@ -3,7 +3,7 @@
 # 上の #checkov:skip は checkov 自身の判定からしか外れない。code scanning へは checkov.yaml の
 # 「Drop suppressed results」が落としており、片方だけでは消えない。
 # mise 本体の固定バージョン（全ツールステージ共通。bump 時はここだけ変更する）
-ARG MISE_VERSION=v2026.6.0
+ARG MISE_VERSION=v2026.12.5
 
 # ------------------------------
 # Go ツールビルダー：mise.toml のバージョン pin で Go 系ツール一式を install し、
@@ -28,7 +28,9 @@ RUN curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors https://mise.run -o 
 
 WORKDIR /app
 COPY mise.toml ./
-RUN mise trust mise.toml
+RUN mise trust mise.toml \
+    && go_version="$(go env GOVERSION)" \
+    && mise link "go@${go_version#go}" "$(go env GOROOT)"
 
 # 未認証の GitHub API（60 req/hour・IP 単位）ではこの install 群を賄えず 403 になる。トークンは
 # イメージ履歴に焼き込む build-arg を避け secret で渡す（未指定なら従来どおり未認証で成立）。
@@ -108,7 +110,9 @@ RUN curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors https://mise.run -o 
 
 WORKDIR /app
 COPY mise.toml ./
-RUN mise trust mise.toml
+RUN mise trust mise.toml \
+    && node_version="$(node --version)" \
+    && mise link "node@${node_version#v}" /usr/local
 
 # install 対象は npm backend だが、mise は対象に関わらず mise.toml 全体を解決するため GitHub を引く。
 RUN --mount=type=secret,id=github_token \
