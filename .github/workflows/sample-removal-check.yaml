@@ -6,8 +6,17 @@ on:
   pull_request:
     paths:
       - '.github/workflows/sample-removal-check.yaml'
+      - '.github/actions/app-boot-check/action.yaml'
+      - '.github/actions/setup-mise/action.yaml'
+      - '.github/actions/setup-postgres/action.yaml'
+      - 'cmd/**.go'
       - 'internal/**'
+      - 'pkg/**.go'
+      - '*.go'
       - 'database/**'
+      - 'docker-compose.yaml'
+      - 'docker/tools/Dockerfile'
+      - 'docker/database/sql/004-init-extensions-test-db.sql'
       - 'openapi/**'
       - 'docs/**'
       - 'scripts/**'
@@ -38,6 +47,7 @@ jobs:
       DB: test
       DB_USER: postgres
       DB_PASSWORD: postgres-password
+      PORT: 8080
     services:
       database:
         image: postgres:18.4-trixie@sha256:a02db8cac496f15b094798a38254f14d6e00741f709360e5e00bb6668ea31636
@@ -166,20 +176,39 @@ jobs:
           password: ${{ env.DB_PASSWORD }}
           init_sql: docker/database/sql/004-init-extensions-test-db.sql
 
+      # setup-localize:begin
+      - name: Localize the repository
+        env:
+          MODULE: example-api
+          REPOSITORY: example-org/example-api
+          APP_NAME: example-api
+          OPENAPI_TITLE: Example API
+          COPILOT_TITLE: Example API
+          COPYRIGHT_HOLDER: Example Org
+          COPYRIGHT_YEAR: "2026"
+          CODE_OWNERS: "@example-org/tech-leads"
+        run: |
+          bash scripts/setup/verify-setup/localize-ci.sh
+          make gen-sqlc
+          pnpm --dir scripts run tsx scripts/setup/verify-setup
+      # setup-localize:end
+
       - name: Materialize ci env for embedding
         run: make materialize-env
+
+      - name: Record the pre-removal Git baseline
+        run: |
+          git add -A
+          git -c user.name='Sample Removal Check' -c user.email='sample-removal@users.noreply.github.com' \
+            -c core.hooksPath=/dev/null commit --allow-empty --no-gpg-sign -m 'CI: Record the pre-removal tree'
+          status=$(git status --porcelain)
+          test -z "$status"
 
       - name: Remove sample files (delete + strip markers + self-destruct)
         run: pnpm --dir scripts run tsx scripts/setup/remove-sample-api/index.ts
 
-      # Removal shrinks the hand-written spec, but it does not touch the embedded generated
-      # one. Running build / lint / test without regenerating checks the tests against the
-      # spec as it was *before* the removal: every test that reads the real spec (the security
-      # allow-lists, Allow resolution, details opt-in) then passes while still carrying sample
-      # paths, so this job would never see the leftovers it exists to catch. The user-facing
-      # `make setup-remove-sample-api` regenerates immediately after deleting, so the order
-      # here matches it.
-      #
+      # 撤去の直後に再生成し、残ったサンプル API を古い埋め込み仕様が隠すのを防ぐ。
+
       # `gen-query` is deliberately not included: it dumps the schema of a live DB, which this
       # job only builds further down. Nothing reads its artifacts (`models.gen.go`,
       # `*.gen.sql.go`) from a test, and the code that did is deleted with the sample, so
@@ -210,6 +239,9 @@ jobs:
 
       - name: Verify build
         run: go build ./...
+
+      - name: Boot the sample-free server
+        uses: ./.github/actions/app-boot-check
 
       - name: Verify lint
         run: make go-lint

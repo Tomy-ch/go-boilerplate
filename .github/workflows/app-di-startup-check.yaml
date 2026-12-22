@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - '.github/workflows/app-di-startup-check.yaml'
+      - '.github/actions/app-boot-check/action.yaml'
       - 'cmd/**.go'
       - 'internal/**.go'
       - 'pkg/**.go'
@@ -133,39 +134,9 @@ jobs:
       - name: Materialize ci env for embedding
         run: make materialize-env
 
-      - name: Build server
-        run: go build -o ./bin/server ./cmd/
-
       # Why this must run before the server starts: README.md § Notes.
       - name: Initialize the Realtime Delivery store and topic
         run: go run ./cmd/ realtime-init
 
-      - name: Start server
-        run: |
-          ./bin/server serve > server.log 2>&1 &
-          echo $! > server.pid
-
-      - name: Wait for /ready endpoint
-        run: |
-          set -euo pipefail
-
-          for i in {1..30}; do
-            if curl -fsS "http://localhost:${PORT}/ready" > /dev/null; then
-              echo "Readiness check OK"
-              exit 0
-            fi
-            echo "Waiting for server... ($i)"
-            sleep 2
-          done
-
-          echo "Readiness check failed"
-          echo "Server logs:"
-          cat server.log || true
-          exit 1
-
-      - name: Stop server
-        if: always()
-        run: |
-          if [ -f server.pid ]; then
-            kill "$(cat server.pid)" || true
-          fi
+      - name: Boot the server
+        uses: ./.github/actions/app-boot-check
