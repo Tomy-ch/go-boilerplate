@@ -206,7 +206,7 @@ jobs:
       - name: Verify the sample removal target survived
         run: |
           set -euo pipefail
-          pnpm --dir scripts run --silent tsx scripts/make-help | grep -q 'setup-remove-sample-api'
+          pnpm --dir scripts run --silent tsx scripts/make-help | grep 'setup-remove-sample-api' > /dev/null
           echo "sample removal target retained: OK"
       # sample-api:end
 
@@ -253,8 +253,8 @@ jobs:
             echo "FAIL: the tool did not remove itself"
             exit 1
           fi
-          if pnpm --dir scripts run --silent tsx scripts/make-help \
-            | grep -q 'setup-remove-boilerplate-identity'; then
+          targets="$(pnpm --dir scripts run --silent tsx scripts/make-help)"
+          if grep -q 'setup-remove-boilerplate-identity' <<< "$targets"; then
             echo "FAIL: the make target outlived the tool"
             exit 1
           fi
