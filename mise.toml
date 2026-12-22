@@ -6,7 +6,7 @@
 #
 # PyPI のツールだけはここに書かない。バージョンの宣言は python/*.in、推移依存まで含めた
 # 解決結果と sha256 は python/*.txt が持つ（ADR-0084）。
-min_version = "2026.6.0"
+min_version = "2026.12.5"
 
 [tools]
 # 言語ランタイム。make tool-cooldown-* の検査対象から意図的に外してあり（ADR-0095）、

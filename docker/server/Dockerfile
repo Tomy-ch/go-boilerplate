@@ -84,7 +84,7 @@ ENV MISE_DATA_DIR=/root/.local/share/mise \
     PATH="/root/.local/bin:/root/.local/share/mise/shims:$PATH"
 # パイプのままだとリトライ時に部分受信分が sh へ流れ込むため、ファイルへ落としてから実行する。
 RUN curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors https://mise.run -o /tmp/mise-install.sh \
-    && MISE_VERSION=v2026.6.0 sh /tmp/mise-install.sh \
+    && MISE_VERSION=v2026.12.5 sh /tmp/mise-install.sh \
     && rm /tmp/mise-install.sh \
     && /root/.local/bin/mise --version
 

@@ -3,7 +3,7 @@
 # 上の #checkov:skip は checkov 自身の判定からしか外れない。code scanning へは checkov.yaml の
 # 「Drop suppressed results」が落としており、片方だけでは消えない。
 # mise 本体の固定バージョン（全ツールステージ共通。bump 時はここだけ変更する）
-ARG MISE_VERSION=v2026.6.0
+ARG MISE_VERSION=v2026.12.5
 
 # ------------------------------
 # Go ツールビルダー：mise.toml のバージョン pin で Go 系ツール一式を install し、
