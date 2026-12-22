@@ -144,12 +144,12 @@ jobs:
           # only file matching it is the hand-written helper internal/config/config_testing_mock.go.
           generated='\.gen\.go$|\.sql\.go$|/mock/.+\.go$'
           # Exclude the generated output itself from the source set
-          if echo "$changed" | grep -E '\.go$' | grep -qvE "$generated"; then
+          if grep -E '\.go$' <<< "$changed" | grep -vE "$generated" > /dev/null; then
             echo "source_modified=true" >> "$GITHUB_OUTPUT"
           else
             echo "source_modified=false" >> "$GITHUB_OUTPUT"
           fi
-          if echo "$changed" | grep -qE "$generated"; then
+          if grep -qE "$generated" <<< "$changed"; then
             echo "artifact_modified=true" >> "$GITHUB_OUTPUT"
           else
             echo "artifact_modified=false" >> "$GITHUB_OUTPUT"

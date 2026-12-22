@@ -129,7 +129,7 @@ jobs:
             exit 1
           fi
 
-          if ! echo "${output}" | grep -q "unknown worker"; then
+          if ! grep -q "unknown worker" <<< "$output"; then
             echo "FAIL: non-zero exit but not via the 'unknown worker' path (boot / DI / DB connection may have failed)"
             exit 1
           fi
