@@ -20,6 +20,7 @@ type Loader struct {
 	ObjectStorage ObjectStorage   `envPrefix:"OBJECT_STORAGE_"`
 	Realtime      Realtime        `envPrefix:"REALTIME_"`
 	Endpoint      Endpoint        `envPrefix:"ENDPOINT_"`
+	LocalSignIn   localSignInEnv  `envPrefix:"LOCAL_SIGN_IN_"`
 }
 
 // Endpoint は、このアプリが接続する外部サービスの所在をまとめて保持する。

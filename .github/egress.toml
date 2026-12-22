@@ -160,8 +160,12 @@ extra = [
 [job."deploy-app.yaml:build"]
 classes = ["image"]
 sudo = "docker/setup-buildx-action の docker-container driver が buildkit を特権コンテナで起動する"
+
+[job."deploy-app.yaml:sign"]
+classes = []
 extra = [
-  "oauth2.sigstore.dev",
+  "ghcr.io",
+  "pkg-containers.githubusercontent.com",
   "*.sigstore.dev",
 ]
 

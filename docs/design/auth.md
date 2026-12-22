@@ -25,9 +25,10 @@ Responsibility split (who owns what):
 | **mock provider** | provider (dev) | issue access / id tokens, serve JWKS + discovery, run Authorization Code Flow + PKCE | production use; anything the RS's own tests must be able to drive deterministically |
 | **`AUTH_*` config** | config | issuer / audience / JWKS URL / algorithms / clock-skew / cache-TTL | logic |
 
-### Registration: the one route that skips identity resolution
+<!-- sample-api:begin -->
+### Registration and self-service status
 
-Resolution is enforced for every authenticated route, which creates a bootstrap problem: a subject with
+Protected resources require an internal identity, which creates a bootstrap problem: a subject with
 no internal user yet is rejected with `401`, so it can never reach the endpoint that would create one.
 `user_identities.user_id` carries a non-deferrable foreign key to `users(id)`, so the link cannot be
 provisioned ahead of the user either.
@@ -35,7 +36,7 @@ provisioned ahead of the user either.
 The exception is declared in the spec rather than inferred in code. A route that creates its own
 internal user declares the `BearerAuthRegistration` security scheme instead of `BearerAuth`; the
 middleware verifies the token identically and skips only the resolution step, leaving `Authn` with an
-unresolved `UserID`. Every other route keeps `BearerAuth` and stays fail-closed.
+unresolved `UserID`. Protected resource operations still require resolution through `BearerAuth`.
 
 Two consequences worth stating:
 
@@ -46,9 +47,58 @@ Two consequences worth stating:
   `(issuer, subject)` unique constraint and rolls the whole registration back. A read-then-write guard
   would be both redundant and racy.
 
-Declaring `BearerAuthRegistration` on a route that does *not* create an internal user would hand an
-unresolved — and therefore unauthorized — subject to a handler expecting one, so the scheme belongs
-only on registration.
+`POST /v1/users` is the sole use of `BearerAuthRegistration`. The read-only
+`GET /v1/users/me/registration-status` declares `BearerAuthRegistrationStatus`. It verifies the same JWT
+and resolves the verified issuer and subject inside the status usecase. Active users return
+`registered`, missing identities return `eligible`, and soft-deleted users return `unavailable`.
+An invalid credential returns 401. A dependency failure classified as unavailable returns 503.
+An unexpected verification or lookup failure returns 500.
+Responses use `Cache-Control: no-store`. The lookup reports eligibility at the time of the request.
+
+Physical purge removes the identity link. That subject can register again as a new user and receives
+the welcome coupon for the new account. A soft-deleted user whose row remains is still unavailable.
+The BFF checks the status before it requests business roles and requests those roles once the subject
+is registered. Each protected API request still runs its own identity resolution and authorization.
+<!-- sample-api:end -->
+
+### BFF-owned sign-in
+
+`POST /v1/sign-ins` starts authentication. `POST /v1/sign-ins/challenges` answers the current
+challenge. Both operations are for authenticated BFFs over a protected TLS connection. An unconfigured
+service authenticator denies the request before the handler. A handler without a provider returns 503.
+
+The provider validates user credentials and protects accounts. The deployment edge applies
+request limits across the fleet ([ADR-0108](../adr/0108-no-in-app-rate-limiter.md)). GBP verifies
+the BFF credential, owns the continuation lifecycle when an adapter is configured and normalizes
+the provider's result. A challenge carries a single-use continuation bound to the authenticated
+BFF and login attempt. The BFF keeps this value server-side and exposes only the input type.
+Unknown challenges and ambiguous upstream results end the attempt.
+
+After completion the BFF receives a verified access token, its deadline and the token's issuer
+and subject. It checks application registration status before obtaining business roles.
+Federation continues through the existing browser redirect and callback.
+
+The stand-alone contract uses a configured authenticator app code as its representative challenge.
+The BFF starts a fresh attempt after an expired continuation or an upstream failure with an unknown
+outcome. After a 429, it waits before starting a fresh attempt. Late responses affect only the
+attempt to which they belong. Case A01 is immediate completion, A02 completion after a challenge,
+A03 an initial or repeated challenge, A04 malformed input, A05 caller or user rejection, A06 an invalid
+or consumed continuation, A07 throttling, A08 a provider outage or missing configuration, A09 an
+unsupported provider result, and A10 an internal failure.
+
+The opt-in local adapter is wired only for an API built and run as local in development mode.
+The dedicated HTTPS listener serves the two sign-in operations. The HTTP listener denies BFF
+credentials. The service JWT has a pinned local public key, issuer, audience and caller, separate
+from the standard access-token verifier. The adapter evaluates synthetic credentials before calling
+the existing mock token endpoint. GBP verifies the returned access token through its normal JWT
+authenticator and checks the expected external subject before completing the sign-in.
+
+GBP reserves the BFF-scoped attempt ID before the provider call. The ID is retained for at least
+24 hours and through restart until swept by the existing idempotency GC. Only the reservation is
+stored in the database. A known refusal or uncertain provider result also consumes the attempt.
+Challenge state remains in the serving process, is consumed atomically, and expires no later than
+three minutes after the attempt started. Restart invalidates outstanding continuations. The fixtures
+and BFF credential parameters are in the [local environment guide](../maintenance/local-environment.md#local-bff-sign-in).
 
 Design principles (invariants):
 

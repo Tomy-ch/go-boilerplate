@@ -32,6 +32,45 @@
 
 コメントはそれを書いた実行より長く残ることがあります。`paths` フィルタにより後続の push でワークフローが走らないことがあり、赤いコメントが、検査していない head の上に立ったまま残ります。各コメントが持つ Commit / UpdatedAt のフッタが現行のものと区別する手がかりであり、権威ある状態はチェックラン側にあります。
 
+### PR で対応が残っている項目を確認する
+
+PR 会話のコメントとインラインレビューのスレッドは別々に取得します。チェック結果と
+レビューの根拠を同じ変更に揃えるため、PR の HEAD の SHA を控えます。
+
+1. `gh pr view <number> --json headRefOid,comments` と `gh pr checks <number>` で、
+   会話と現在のチェック結果を取得します。会話にあるワークフロー結果は、ワークフロー名と
+   報告対象のコミットを現在の HEAD のチェックと照合します。未実行・実行待ちはその状態を記録します。
+2. `reviewThreads` を別に取得します。以下の読み取り専用クエリで、リポジトリと PR 番号を
+   対象に合わせて置き換えます。
+
+   ```sh
+   sh .codex/scripts/gh-read.sh graphql-query 'query ReviewThreads {
+     repository(owner: "OWNER", name: "REPO") {
+       pullRequest(number: 123) {
+         headRefOid
+         reviewThreads(first: 100) {
+           pageInfo { hasNextPage endCursor }
+           nodes {
+             path
+             isResolved
+             isOutdated
+             comments(first: 1) { nodes { url } }
+           }
+         }
+       }
+     }
+   }'
+   ```
+
+   `hasNextPage` が true の間は、返された `endCursor` を `reviewThreads` の
+   `after: "CURSOR"` に指定して次のページを取得します。最初のコメントの URL が
+   スレッドを指します。残作業を判断する前に、スレッドの返信と最新の差分を確認します。
+   取得できないページがある場合は、スレッド一覧が不完全であると伝えます。
+   取得中に HEAD が変わった場合は、取り直します。
+3. 解決済み、修正が必要、確認や判断待ちに分けて報告します。対象行が古くなったスレッドも
+   `isResolved` が false の間は未解決です。残っているスレッドごとに URL と理由を示します。
+   現在の CI の失敗や実行待ちは、スレッドの要約と並べてチェック結果として報告します。
+
 ## ジョブの打ち切り
 
 ジョブは判定に到達しないまま止まることがあります（タイムアウト、キャンセル、ランナー障害）。そのとき PR 上で何が読めるかは、走っていたツールの性質ではなく、ジョブとコメントステップをどう宣言したかで決まります。しかもここでの既定値はどれも誤った側に倒れています。以下の規約は `make actions-cutoff-lint` で機械的に守っています。このディレクトリの全コメントステップと全ジョブを目視で維持することはレビューに要求できないためです。
@@ -97,7 +136,7 @@
 |Egress Check|`egress-check.yaml`|各ジョブの bullfrog ステップが SSOT 通りか検証（[ランナーのハードニング](#ランナーのハードニング)を参照）|
 |Graphify Check|`graphify-check.yaml`|追跡している graphify の生成物が可搬なまま保たれているか検証。`.gitignore` のホワイトリスト外が追跡されていないこと、生成したマシンの絶対パスがどの生成物にも残っていないこと|
 |Setup Scripts Check|`setup-scripts-check.yaml`|文書化されたローカライズ手順を実際に走らせ、結果を検証する。dry run が何も書かないこと、再実行で何も起きないこと、ツールとその `make` ターゲットが揃って自爆すること、サンプル撤去がまだ必要とする共有モジュールは残ること<!-- boilerplate-only:line -->|
-|Sample Removal Check|`sample-removal-check.yaml`|サンプル API を撤去し、縮んだ spec から再生成したうえで、撤去後のリポジトリが build / lint / test / migrate を通り、参照の取りこぼしが無いことを検証<!-- sample-api:line -->|
+|Sample Removal Check|`sample-removal-check.yaml`|テンプレートをローカライズし、同じ checkout でサンプル API を撤去して、縮んだ spec から再生成する。build / lint / test / migrate に通り、参照の取りこぼしがなく、`GET /ready` に応答することを検証する。ローカライズ済みのプロジェクトではローカライズ手順だけが消え、サンプル撤去の検証は残る。<!-- sample-api:line -->|
 |Licensed Scanners Removal Check|`licensed-scanners-removal-check.yaml`|ライセンス条件付きのスキャナを撤去し、その後も `make pin-actions-check` / `make egress-check` / Markdown lint が緑であることを検証する。いずれも「どの workflow も参照しないエントリ」で落ちるため、取りこぼしは撤去を走らせたリポジトリでしか現れない|
 |Doc Language Removal Check|`doc-language-removal-check.yaml`|ドキュメントを 1 言語へ畳み、畳んだ後のリポジトリが緑であることを検証する。`ja` 経路では正本のフロントマターが移植されたことも含む — 失えばスキルが 1 本も読み込まれなくなるが、ファイルは全て在るため他の何も報告しない<!-- lang-choice:line -->|
 
@@ -416,7 +455,7 @@ SARIF アップロードと sticky な PR コメントはどちらも切って�
 
 **1 つだけ失敗の出方が逆転しているジョブがあり、その旨は当該ファイルに書いてあります。** `trufflehog.yaml` は候補の資格情報を発行元サービスへ問い合わせて検証しますが、その発行元の集合には上限がありません。ここでのエンドポイント漏れはジョブを赤くせず、本物の漏洩を「未検証」に変えます。このワークフローは検証済みのみを報告するため、結果として黙って緑になります。TruffleHog の検出が消えたときは allowlist の漏れをまず疑ってください。`egress-policy: audit` を持つ唯一のジョブで、SSOT 上もそう宣言してあるため、そのステップは許可ドメインを一切持ちません。両者が食い違えば `make egress-check` が落ちます。
 
-テンプレート作成時に読み直す価値のある前提が 2 つあります。`deploy-app.yaml` の build ジョブは `ghcr.io` と公開 Sigstore インスタンスを前提にしており（その `extra`）、deploy ジョブは placeholder でクラスを 1 つも宣言しないため `base` だけを持ちます。実際のデプロイを結線する際は、その環境の control plane のホストをそのジョブの `extra` へ足す必要があります。`id-token` の交換も外向き通信だからです。
+`deploy-app.yaml` の build と sign は、ワークフローで定義したレジストリのホストとイメージのリポジトリ名を共有します。レジストリを変更する場合は、両ジョブのログイン、SBOM ステップの認証情報、対応する通信制限の宣言を更新します。sign は既定で GHCR と公開 Sigstore を使用し、build が返した digest を署名します。deploy のプレースホルダーには `base` だけが適用されます。実際のデプロイを組み込む際は、OIDC の交換に必要なクラウドのコントロールプレーンのホストを、そのジョブの `extra` に追加します。
 
 ### デプロイ（Push）
 
@@ -475,7 +514,7 @@ SARIF アップロードと sticky な PR コメントはどちらも切って�
   開発経緯・言い換えは書かず、非自明な Why は残す
 - `auto-generate-docs.yaml` は `auto/docs-update/<base>` というブランチ名で auto-PR を作成（release base ごとに 1 ブランチを `delete-branch: true` で再利用）。再帰実行を避けるため自己ブランチでは workflow をスキップ
 - **アプリケーションや Realtime Delivery の contract test を起動するジョブは、service container を 2 つ追加する。** `dynamodb_local` は Realtime Delivery のストア、`goaws` はそのファンアウトが publish する先の SNS / SQS エミュレータで、それぞれ `docker-compose.yaml` 上の同名サービスと同じバージョンへ固定し、CI とローカル開発を乖離させない。service container は command も config file も受け取れないため、両者ともイメージの既定値で動く。そのため `dynamodb_local` は compose が与える永続ボリュームではなく `-inMemory` になり、`goaws` は compose が設定する `000000000000` ではなくイメージに焼き込まれたアカウント id `100010001000` で応答する。`env/.env` の topic ARN をそのまま CI ジョブへ持ち込んでも解決しないのはこのためである
-- **実サーバを起動するジョブは、先に `go run ./cmd/ realtime-init` を走らせる。** Realtime Delivery の table と topic はこの one-shot が作成するのであってアプリ起動時には作られないため、これが無いと起動時 probe の接続先が存在せず、グラフが壊れているように見える形で失敗する
+- **Realtime Delivery を結線した実サーバーを起動するジョブは、先に `go run ./cmd/ realtime-init` を走らせる。** この一回限りの処理が起動時プローブの参照するテーブルとトピックを作る。結線なしで起動できることを検証する場合は、残った依存を見逃さないよう、それらのリソースを初期化しない。
 - **auto-PR は `GITHUB_TOKEN` ではなく GitHub App のトークンで作成する。** ワークフローが自分の `GITHUB_TOKEN` で起こしたイベントを GitHub は抑止するため、そのトークンで作成した pull request はワークフローを 1 本も起動しない。そして報告されない required context は「該当しない」とは読まれず、待つ対象の無いまま待ち続ける。そこで `auto-generate-docs.yaml` / `graphify-sync.yaml` / `graphify-extract.yaml` は `AUTO_PR_APP_ID` / `AUTO_PR_APP_PRIVATE_KEY` から installation token を発行し、`contents: write` と `pull-requests: write` に絞って渡す（ブランチを push して pull request を開くのが仕事のすべてなので）。App の登録は人間の手順で、未登録のうちは警告を出して `GITHUB_TOKEN` へフォールバックする。pull request は開くが、チェックは付かず、required がある限りマージはできない。3 本のコミットメッセージから `[skip ci]` を外したのも同じ理由による。このキーワードは `push` **と `pull_request`** の両方を抑止するが、これらの workflow はそもそも `auto/` ブランチを見ていない（`push` フィルタは `release/**`）ので、実際に抑止していたのは auto-PR 自身のチェックだけだった
 - `graphify-sync.yaml` と `graphify-extract.yaml` は `auto/graphify-update/<base>` 上で同じ形を取る。2 本を別 workflow にしているのは意図的で、後者は `contents: write` を持つアシスタントを走らせるため、条件分岐として前者へ畳むとリリース push のたびに走るジョブへその権限が付く。`graphify-extract.yaml` が `--max-turns` を持たないのも同じ性質による。抽出は変更されたドキュメントの数で長さが決まる連続処理なので、ターン上限は途中で切ってグラフを書きかけのまま残す。ここに置くべき上限は `timeout-minutes` の方である。そもそもグラフをリリース線で更新している理由は、これがどのソースファイルの移動でも書き換わる 45 万行の単一ファイルであり、並行する feature ブランチが必ず衝突するうえ、生成物の常道である「正本から再生成」が意味抽出の半分にモデルを要するため使えないからである。そこで `graphify-check.yaml` は `graphify-out/` への変更を含む pull request を落とし、sync ブランチ自身を除くすべてで `BASE` を渡す。生成物をまだ持たない base はツール自身が設ける例外で、グラフの導入は何とも衝突せず、ここで止めると生成物に入り口が無くなる
 - デプロイ系 workflow の target ブランチ（`production` / `staging` / `develop`）はすべてブランチ保護を有効化。マージは必ず PR レビュー経由

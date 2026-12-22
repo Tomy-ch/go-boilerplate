@@ -4,7 +4,7 @@ set -eu
 usage() {
   printf '%s\n' \
     '使い方: sh .codex/scripts/make-ai.sh ai-<許可済みターゲット> [BASE=origin/release/vX.Y.Z]' \
-    '        sh .codex/scripts/make-ai.sh help|load-status|base-branch' >&2
+    '        sh .codex/scripts/make-ai.sh help|load-status|base-branch|slot-status' >&2
   exit 2
 }
 
@@ -13,8 +13,9 @@ target=$1
 shift
 
 case "$target" in
-  help|load-status|base-branch)
+  help|load-status|base-branch|slot-status)
     [ "$#" -eq 0 ] || usage
+    unset MAKEFLAGS MFLAGS GNUMAKEFLAGS MAKEFILES MAKEOVERRIDES
     exec make -s "$target"
     ;;
   ai-actions-lint|ai-actions-shellcheck|ai-actions-zizmor|ai-actions-mise-pin-lint|\

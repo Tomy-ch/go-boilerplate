@@ -11,8 +11,10 @@
 |`PaginationMetadataResponse.yaml`|Response|Offset pagination metadata (total / limit / offset)|
 |`CursorPaginationMetadataResponse.yaml`|Response|Cursor (keyset) pagination metadata (nextCursor / hasNext)|
 |`BasicAuth.yaml`|Security|HTTP Basic authentication scheme|
+|`BffServiceAuth.yaml`|Security|Service credential for the BFF-only sign-in operations|
 |`BearerAuth.yaml`|Security|HTTP Bearer (JWT) authentication scheme|
 |`BearerAuthRegistration.yaml`|Security|HTTP Bearer (JWT) scheme for the one route that creates its own internal user — verified identically to `BearerAuth`, but identity resolution is skipped so a subject with no internal user yet can reach it (`docs/design/auth.md`)|
+|`BearerAuthRegistrationStatus.yaml`|Security|HTTP Bearer (JWT) scheme for reading the verified caller's registration status before internal user resolution<!-- sample-api:line -->|
 |`StreamCursor.yaml`|Value|Stream position as a decimal string (SSE `id`, `after`, `Last-Event-ID`)|
 |`DeliveryEvent.yaml`|Event|Feature-neutral SSE business-event envelope|
 |`ControlEvent.yaml`|Event|In-band SSE control instruction (`action` / `reason` / `retryAfterMs`)|

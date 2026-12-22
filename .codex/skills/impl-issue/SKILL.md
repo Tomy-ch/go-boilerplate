@@ -205,16 +205,29 @@ outlives its context, and anything held there can disappear without Step 9 being
 loss. The file also makes the run resumable: a later session can recover which modes were settled and
 what has fired since, which inspecting the worktree alone cannot reveal.
 
+Once the worktree is assigned, put the scope at the top of its run record: the absolute worktree
+path, branch name, exact originating issue URL, and PR number and URL or `not created`. Record the
+PR as soon as it opens. Put those same fields first in every compaction or resume handoff. Keep
+records in their own worktree and use the assigned task to select a record, even when another
+window has a newer one.
+
 Write one line per event, carrying both what happened and what was decided:
 
 | Written at | Entry |
 | --- | --- |
 | Step 0 | The four settled modes |
-| Step 3 | Planning difficulty and signal; selected plan mode; plan file's path; actual implementer model and effort; each planning stage's resolved model and actual or unknown effort; omitted stages and any routing deviation |
+| Step 3 | Planning difficulty and signal; selected plan mode; plan file's path; actual implementer model and effort; the planning-stage entries below; any routing deviation; approved comment apply mode |
 | Step 4 | Every trip-wire that fired — its number, what triggered it, and the call taken |
 | Step 6 | Every local gate deferred to CI or omitted, the expected CI job, and why |
 | Step 7 | Review difficulty and signal; each approved review's finder and verifier models and actual or unknown effort; whether both high finders ran; every finding rejected or fixed differently than proposed, with the reason |
 | Step 8 | The CI results, including skipped jobs; what runtime verification covered, and what it did not |
+
+For each planning stage (3a, 3b, 3c), record the selected plan mode, stage, and outcome in its
+own entry. Use `completed` or `failed` for each dispatch attempt, `omitted` when the chosen mode
+excludes the stage, and `unavailable` when a selected stage cannot be dispatched. Record the
+requested model and effort for each attempt, then the actual model and effort from runtime
+metadata. Write `unknown` for each actual value the runtime cannot confirm. For an omitted or
+unavailable stage, record the reason. Keep retries as separate entries.
 
 **Write each entry when the event happens, not in a batch at the end.** A batch is exactly what a
 compaction eats. **Step 9 builds its comment by reading this file, never by recalling the run.**
@@ -264,12 +277,24 @@ gh issue comment <n> --body-file <file>
 
 Do this before any code is touched, so nothing lands in a shared checkout.
 
-When resuming an existing worktree, read the run record before anything else. Inspecting the worktree
-recovers where the work is, not what has been decided about it: the settled modes, fired trip-wires,
-and skipped gates live in that file and nowhere else. Skipping it silently restarts with a blank
-decision history and loses every one of those calls from Step 9's comment. Then inspect the worktree
-without changing state: confirm its path, whether `vendor/` exists, and whether `.gobp-db-slot`
-exists. A missing slot means that DB work
+When resuming, including after compaction, verify the run record and handoff before using their
+contents:
+
+1. Read the assigned worktree's root and branch with `git rev-parse --show-toplevel` and
+   `git branch --show-current`. Compare them and the exact issue URL from the current task or its
+   verified kickoff comment with the record header and any handoff header.
+2. If a PR is recorded, open its exact URL in GitHub. Confirm its head branch and repository match
+   the assigned work and read its current state. If the record says `not created`, check for a PR
+   on that head. Update the record only when the PR can be confirmed for this task. A similarly
+   named branch or an issue or PR number alone is insufficient.
+3. If a header is missing or the fields disagree, set aside the affected record or handoff. Report
+   the discrepancy and look for matching evidence in the assigned worktree and GitHub. Recover
+   only decisions or completed work that can be verified for this task. Ask which task to resume
+   only if its identity is still ambiguous. Leave actions that depend on unverifiable approvals
+   pending.
+
+After scope verification, read the matching run record before resuming work. Then inspect whether
+`vendor/` exists and whether `.gobp-db-slot` exists without changing state. A missing slot means that DB work
 must run `make slot-acquire` immediately before it begins; do **not** acquire it merely to resume the
 conversation. Never run slot acquisition or DB reinitialization as an unconditional resume action.
 
@@ -367,6 +392,7 @@ the operator prefers). It must contain:
 | Per-step deliverables | Lets a partially-finished run be resumed or handed over |
 | Chosen options **and rejected ones, with reasons** | Trip-wire 2 fires when a rejected option is later adopted |
 | Gate table | Fixes at plan time whether runtime verification is required, so it cannot be quietly dropped |
+| Comment pass | Names the `settle-comments` apply mode included in the plan approval |
 
 ### 3c — Plan review
 
@@ -384,6 +410,7 @@ record the missing stage and present the limitation with the plan for human appr
 ### Then wait
 
 Present the plan and **wait for approval. Do not implement before it.**
+Record the approved comment apply mode in the run record when approval arrives.
 
 **That approval covers Steps 4–9.** The plan enumerates the whole run, so no phase inside it needs
 approving again; the run continues to the next stopping point on its own.
@@ -511,30 +538,16 @@ else until the loop goes back to `gh` for it:
 .agents/closed-loop/marks.sh mergedAt 2>/dev/null || true
 ```
 
-Open the PR first via `submit-pr`, so CI starts while you verify locally.
+Open the PR first via `submit-pr`, so CI starts while you verify locally. Write its number and URL
+into the run record's scope header as soon as it opens.
 
-### Register the issues in the PR's Development
+### Pass issue completion evidence to the PR workflow
 
-Right after `submit-pr` returns, register **every issue this run resolves** — the one handed over,
-plus any the plan folded in — in the PR's Development. `submit-pr` adds `closes #N` only when the
-branch name carries a number, and only one, so do not assume it happened.
-
-The only mechanism is a closing keyword in the PR body: GitHub's API has no mutation that links an
-existing PR to an issue (`createLinkedBranch` links a branch, not a PR). Put one `closes #N` line per
-issue at the end of the body, then measure what GitHub actually linked:
-
-```bash
-gh pr edit <pr> --body-file <body-with-closes-lines>
-gh pr view <pr> --json baseRefName,closingIssuesReferences \
-  --jq '"\(.baseRefName) \([.closingIssuesReferences[].number])"'
-gh repo view --json defaultBranchRef --jq .defaultBranchRef.name
-```
-
-A keyword links only when the PR's base is the repository's **default branch**, which here is often a
-`release/*` line and changes over time — measure it every run, never assume it. When an issue is
-missing from `closingIssuesReferences` because the base is not the default branch, the link can only
-be added by hand from the issue's Development sidebar: append that to the run record and say it in
-the PR comment and the final report, naming the issue numbers. Do not treat it as a stop.
+Pass `submit-pr` each originating issue's exact URL, acceptance conditions, and available
+evidence, including any conditions still pending. `submit-pr` owns proposing, applying, and
+verifying the authorized Development links. Record the verified and pending links in the run
+record. If the PR opens before acceptance is complete, return to that workflow with the missing
+evidence before merging. Report any link that could not be applied or verified with both URLs.
 
 ### Runtime verification — the merge gate
 
@@ -590,30 +603,28 @@ Say plainly which one you took.
 
 ### Merge
 
-Wait for CI without repeatedly foreground-polling in separate sleep calls. Run this as one
-long-running command and use Codex's background/yield-and-notify mechanism when the current surface
-provides it, so one completion notification arrives. If that mechanism is unavailable, retain the
-single loop below and state that it blocks; do not replace it with a foreground sleep-poll sequence:
+Follow `submit-pr` Step 8, **Check CI before waiting**, before asking to merge. Reuse the
+completed result if the PR has the same head and base and all expected checks were verified.
+For checks still running, use Codex's background/yield-and-notify mechanism when available to
+receive the result. Bring any conflict or unverified checks back to the shared procedure.
 
-```bash
-until [ "$(gh pr checks <n> --json bucket --jq '[.[]|select(.bucket=="pending")]|length')" = "0" ]; do sleep 30; done
-gh pr checks <n>
-```
-
-Then use Codex's `ask the user explicitly` interaction to ask before merging. Row 5 of the stopping
+Before asking to merge, use `submit-pr` to recheck Development links for the issues fulfilled by the
+PR and resolve any pending verification within the authorized scope. Then use Codex's
+`ask the user explicitly` interaction to ask before merging. Row 5 of the stopping
 list puts the merge itself with the user, so green checks are the precondition for the question rather
 than the answer to it: report what CI said and what runtime verification found, and merge with
 `gh pr merge <n> --merge` once that is approved.
 
 ## Step 9 — Close out
 
-Post the handover comment on every issue the run resolved, then close each one that is still open.
-Whether the merge already closed it depends on the same default-branch condition as the Development
-link in Step 8, so read the state instead of predicting it:
+Post the handover comment on every issue the run resolved, then check its state. Close an issue
+still open only when manual closure is within the authorized handover:
 
 ```bash
 gh issue comment <n> --body-file <handover>
-if [ "$(gh issue view <n> --json state --jq .state)" = OPEN ]; then gh issue close <n>; fi
+gh issue view <n> --json state --jq .state
+# When the issue is open and manual closure is authorized:
+gh issue close <n>
 ```
 
 The handover comment covers what was decided, what surprised you relative to the plan, and what was
@@ -645,9 +656,11 @@ answers as a payload so the sub-skill skips its own gate.
 | `test-review` | Scope, difficulty signal, finder profile(s), verifier profile | Its scope question |
 | `settle-comments` (Step 4) | Scope, apply mode, Sol-low auditor profile | Its scope and apply-mode questions |
 
-**Every row is required, because a missing one reinstates a gate this skill already settled.** A
-sub-skill whose default is to confirm per item — `settle-comments` is the one to watch — will do exactly
-that when its apply mode does not arrive, and the omission is invisible until the questions start.
+Pass every answer listed for the delegated skill. Before dispatching `settle-comments`, check the
+touched-declaration scope and the approved apply mode. Resolve a missing scope from this change's
+touched declarations and a missing mode from this task's verified plan or run record.
+Rebuild the payload before retrying a delegated call that returned a missing-input warning.
+If approval cannot be verified, follow Step 2's resume check and leave the comment pass pending.
 
 Asking the user the same thing twice trains them to approve without reading, which defeats the
 decision points this skill exists to create.
@@ -691,6 +704,7 @@ decision points this skill exists to create.
       every call appended to the run record when it happened.
 - [ ] No stop outside the five listed places, and no turn ended at a phase boundary or on a progress
       report.
+- [ ] Run record scope written, and verified against the assigned task on resume before use.
 - [ ] Both seams taken: run record written and compaction recommended; the Step 5 seam announced and
       continued, and the PR seam asked through Codex's explicit user-input interaction unless the run
       was under standing full delegation while the user was away, in which case it announced and
@@ -701,10 +715,9 @@ decision points this skill exists to create.
       and put to the user; the approved ones run with their
       answers passed through. Auto-application confined to machine-checkable fixes.
 - [ ] Decision points presented together.
-- [ ] PR opened, then every resolved issue registered in its Development via `closes #N` and
-      confirmed in `closingIssuesReferences` — or each one the base branch could not link named in the
-      run record, the PR comment and the report as needing a manual Development link.
+- [ ] Originating issue URLs and completion evidence passed to `submit-pr`. Development links
+      verified before merge or recorded with both URLs and their pending reasons.
 - [ ] PR opened, then runtime verification (curl + traces) completed — or its absence stated together
       with which of the two options was taken — before merging.
-- [ ] Handover comment posted on every resolved issue, and each one still open after the merge closed; unrelated findings routed per issue mode, each
+- [ ] Handover comment posted on every resolved issue, and those still open closed within the approved handover; unrelated findings routed per issue mode, each
       verified before filing; remaining judgment calls recorded in a PR comment.

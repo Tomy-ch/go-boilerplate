@@ -1,0 +1,7 @@
+type: apiKey
+in: header
+name: X-Bff-Credential
+description: |
+  許可済みの BFF がサーバー間で提示するサービス資格情報です。TLS で保護した
+  専用入口で発行元・宛先・期限・呼び出し元を検証します。ユーザーの Bearer
+  トークンやブラウザから受け取った値はサービス資格情報として扱いません。

@@ -33,6 +33,8 @@ var ErrDuplicateProfile = xerrors.New("duplicate httpclient profile for downstre
 
 // Profile は、Downstream ごとの resilient な振る舞いの設定です（infra 内部・port に漏らしません）。
 type Profile struct {
+	fixedURL  string
+	authority string
 	// PerAttemptTimeout は、1 回の試行(attempt)あたりのタイムアウトです。
 	PerAttemptTimeout time.Duration
 	// OverallTimeout は、retry を含む呼び出し全体のタイムアウトです。
@@ -150,6 +152,13 @@ func MissingDownstreams(profiles []DownstreamProfile, required []Downstream) []D
 		}
 	}
 	return missing
+}
+
+// WithFixedAuthority は、指定した URL への送信だけを許し、リクエストの Host を設定する Profile を返します。
+func (p Profile) WithFixedAuthority(endpoint, authority string) Profile {
+	p.fixedURL = endpoint
+	p.authority = authority
+	return p
 }
 
 // Profile は、d に対応する Profile を返します。未登録なら fallback を返します。

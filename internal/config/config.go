@@ -26,6 +26,10 @@ func New() (*Config, error) {
 	if err := validateConfig(cfg); err != nil {
 		return nil, err
 	}
+	localSignIn, err := localSignInConfig(cfg, embeddedAppEnv)
+	if err != nil {
+		return nil, err
+	}
 
 	// CIDR の検証は parseCIDR が兼ねる。
 	cidr, err := parseCIDR(cfg.Security.CIDR)
@@ -34,6 +38,7 @@ func New() (*Config, error) {
 	}
 
 	return &Config{
+		localSignIn: localSignIn,
 		os: OperatingSystemConfig{
 			timezone: cfg.OS.Timezone,
 		},

@@ -30,6 +30,46 @@ Three callers pass a constant `report`, all in `image-scan.yaml`: an SBOM invent
 
 A comment can outlive the run that wrote it. A `paths` filter means a later push may not run the workflow at all, leaving a red comment standing on a head it never examined; the Commit / UpdatedAt footer every comment carries is what distinguishes it from a current one, and the check run is what carries the authoritative status.
 
+### Check what still needs attention on a pull request
+
+Pull request conversation comments and inline review threads are separate sources. Collect both,
+and record the pull request's head SHA so the check results and review evidence refer to the same
+revision.
+
+1. Read the conversation and current checks with `gh pr view <number> --json headRefOid,comments`
+   and `gh pr checks <number>`. For a workflow result in the conversation, match the workflow and
+   the reported commit to the check for the current head. Record unrun or pending checks as such.
+2. Fetch `reviewThreads` independently. Replace the repository and pull request number in this
+   read-only query.
+
+   ```sh
+   sh .codex/scripts/gh-read.sh graphql-query 'query ReviewThreads {
+     repository(owner: "OWNER", name: "REPO") {
+       pullRequest(number: 123) {
+         headRefOid
+         reviewThreads(first: 100) {
+           pageInfo { hasNextPage endCursor }
+           nodes {
+             path
+             isResolved
+             isOutdated
+             comments(first: 1) { nodes { url } }
+           }
+         }
+       }
+     }
+   }'
+   ```
+
+   While `hasNextPage` is true, use the returned `endCursor` as `after: "CURSOR"` on
+   `reviewThreads` and collect the next page. The first comment URL identifies the thread.
+   Read its replies and the latest diff before deciding what remains. If any page is unavailable,
+   report the thread list as incomplete. Collect again if the head changes while gathering evidence.
+3. Report resolved threads, threads that still need a change, and threads waiting for confirmation
+   or a decision. An outdated thread remains unresolved while `isResolved` is false. Give each
+   outstanding thread's URL and reason. Report current CI failures or pending checks alongside the
+   thread summary as check results.
+
 ## Job Cut-off
 
 A job can stop without reaching a verdict — a timeout, a cancellation, a runner fault. What a reader sees on the pull request in that case is not a property of the tool that was running; it follows from how the job and its comment step are declared, and every default here is the wrong one. `make actions-cutoff-lint` enforces the rules below, because keeping every comment step and every job in this directory correct by eye is not something a review can be asked to do.
@@ -95,7 +135,7 @@ All three rules live in one check rather than three, because they are not three 
 |Egress Check|`egress-check.yaml`|Verify every job's bullfrog step matches the SSOT (see [Runner Hardening](#runner-hardening))|
 |Graphify Check|`graphify-check.yaml`|Verify the tracked graphify artifacts stay portable: nothing outside the `.gitignore` whitelist is tracked, and no artifact carries an absolute path from the machine that produced it|
 |Setup Scripts Check|`setup-scripts-check.yaml`|Run the documented localization sequence for real, then verify the result: a dry run writes nothing, a second run changes nothing, the tools and their `make` targets self-destruct together, and the modules the sample remover still needs survive<!-- boilerplate-only:line -->|
-|Sample Removal Check|`sample-removal-check.yaml`|Remove the sample API, regenerate from the shrunken spec, and verify the resulting repository still builds, lints, tests and migrates with no dangling reference left<!-- sample-api:line -->|
+|Sample Removal Check|`sample-removal-check.yaml`|Localize the template, remove the sample API from the same checkout, and regenerate from the reduced spec. Verify that the result builds, lints, tests, migrates, has no dangling references, and serves `GET /ready`. On an already localized project the localization step is removed, while the sample removal check remains.<!-- sample-api:line -->|
 |Licensed Scanners Removal Check|`licensed-scanners-removal-check.yaml`|Remove the licence-conditional scanners and verify `make pin-actions-check` / `make egress-check` / Markdown lint stay green afterwards — each of those fails on an entry no workflow references, so a missed one surfaces only in the repository that ran the removal|
 |Doc Language Removal Check|`doc-language-removal-check.yaml`|Fold the documentation to one language and verify the resulting repository is green, including that the canonical front matter survived the `ja` path — lose it and no skill loads at all, while every file is still present, so nothing else would report it<!-- lang-choice:line -->|
 
@@ -434,7 +474,7 @@ A blocked connection appears in the run's job summary, where bullfrog's post ste
 
 **One job's failure mode is inverted and is called out where it lives.** `trufflehog.yaml` verifies a candidate credential by calling the service that issued it, and that set of services is open-ended. A missing endpoint there does not turn the job red; it turns a real leak into an unverified result the workflow does not report. Treat a disappearing TruffleHog finding as a possible allowlist gap. It is the only job on `egress-policy: audit`, declared as such in the SSOT so that its step carries no allowed domains at all — and `make egress-check` fails if the two ever disagree.
 
-Two jobs carry an assumption worth restating when instantiating this template: `deploy-app.yaml`'s build job assumes `ghcr.io` and the public Sigstore instance (its `extra`), and its deploy job is a placeholder that declares no class at all, so it gets `base` and nothing else — wiring a real deployment in means adding that cloud's control-plane hosts to its `extra`, since the OIDC exchange is an outbound call like any other.
+The build and sign jobs in `deploy-app.yaml` share the registry host and image repository defined at workflow level. When changing the registry, adapt the login in both jobs and the SBOM step's registry credentials, and update the corresponding egress entries. The `sign` job uses GHCR and public Sigstore by default and signs the digest returned by the build. The deploy placeholder gets only `base`; when wiring a real deployment, add the cloud provider's control-plane hosts to that job's `extra` for its OIDC exchange.
 
 ### Deployment (Push)
 
@@ -494,7 +534,7 @@ Reusable composite actions live under [`.github/actions/`](../actions/):
   development history, no restatement, and keep a non-obvious Why.
 - `auto-generate-docs.yaml` opens an auto-PR whose branch is named `auto/docs-update/<base>` (one branch per release base, reused across runs with `delete-branch: true`); the workflow skips itself on that branch to avoid recursion.
 - **A job that boots the application, or the Realtime Delivery contract tests, adds two service containers.** `dynamodb_local` is the Realtime Delivery store and `goaws` the SNS / SQS emulator its fan-out publishes to, each pinned to the same version as the matching service in `docker-compose.yaml` so CI and local development do not drift apart. Both run on their image defaults, because a service container accepts neither a command nor a config file: `dynamodb_local` therefore runs `-inMemory` rather than the persisted volume compose gives it, and `goaws` answers under the account id baked into its image, `100010001000`, not the `000000000000` compose configures. A topic ARN copied from `env/.env` into a CI job will not resolve for that reason.
-- **A job that boots the real server runs `go run ./cmd/ realtime-init` first.** The Realtime Delivery tables and topic are created by that one-shot and never at application start, so without it the server's startup probe has nothing to reach and the boot fails for a reason that looks like a broken graph.
+- **A job that boots the real server with Realtime Delivery wired runs `go run ./cmd/ realtime-init` first.** The one-shot creates the tables and topic the startup probe expects. When verifying that the server boots without the wiring, leave those resources uninitialized so they cannot mask a leftover dependency.
 - **The auto-PRs are opened with a GitHub App token, not `GITHUB_TOKEN`.** GitHub suppresses the events a workflow raises with its own `GITHUB_TOKEN`, so a pull request opened with it starts no workflow run at all — and a required context that never reports is not read as "not applicable": the merge waits with nothing to wait for. `auto-generate-docs.yaml`, `graphify-sync.yaml` and `graphify-extract.yaml` therefore mint an installation token from `AUTO_PR_APP_ID` / `AUTO_PR_APP_PRIVATE_KEY`, narrowed to `contents: write` and `pull-requests: write` because pushing the branch and opening the pull request is the whole job. Registering the app is a human step; until it exists the workflows fall back to `GITHUB_TOKEN` with a warning, so the pull request still opens — it just carries no checks and cannot be merged while any is required. The same reasoning removed `[skip ci]` from all three commit messages: the keyword suppresses `push` **and `pull_request`** events, and since none of these workflows watches the `auto/` branches in the first place (their `push` filter is `release/**`), the only thing it ever suppressed was the auto-PR's own checks.
 - `graphify-sync.yaml` and `graphify-extract.yaml` follow the same shape on `auto/graphify-update/<base>`. They are separate workflows on purpose: the second runs an assistant with `contents: write`, and folding it into the first as a conditional branch would attach that permission to a job that fires on every release push. `graphify-extract.yaml` also carries no `--max-turns` — the extraction is a long sequence whose length depends on how many documents changed, so a turn cap would cut it mid-flow and leave a half-written graph; `timeout-minutes` is the bound that belongs there. Why the graph is updated on the release line at all: it is one 450k-line blob rewritten whenever any source file moves, so concurrent feature branches always conflict on it, and the usual remedy for a generated artifact — regenerate from the source of truth — does not apply because the semantic half needs a model. `graphify-check.yaml` therefore fails a pull request that carries a change to `graphify-out/`, passing `BASE` everywhere except on the sync branch itself. A base that has no output yet is the exception the tool makes on its own — the introduction of the graph conflicts with nothing, and holding it would leave the artifact no way in.
 - All deployment workflows require their target branch (`production` / `staging` / `develop`) to be branch-protected; merges must flow through PR review.

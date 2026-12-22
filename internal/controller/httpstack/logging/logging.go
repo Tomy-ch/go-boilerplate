@@ -81,7 +81,7 @@ func (l requestLog) buildRequestLogFields(start time.Time) []*logging.Field {
 		EventType:     logging.EventTypeStart,
 		EventAt:       start,
 		Method:        req.Method,
-		URI:           l.red.URI(req.RequestURI),
+		URI:           server.RequestURIForLog(req, l.red),
 		Path:          req.URL.Path,
 		RemoteIP:      req.RemoteAddr,
 		Host:          req.Host,
@@ -91,7 +91,7 @@ func (l requestLog) buildRequestLogFields(start time.Time) []*logging.Field {
 		ContentType:   req.Header.Get(echo.HeaderContentType),
 		ContentLength: req.ContentLength,
 		PathParams:    server.ExtractPathParams(l.c),
-		QueryParams:   l.red.QueryParams(server.ExtractQueryParams(l.c)),
+		QueryParams:   server.QueryParamsForLog(l.c, l.red),
 	}
 
 	return l.lf.BuildHTTPRequestFields(reqIn)
@@ -105,7 +105,7 @@ func (l requestLog) buildResponseLogFields(eventAt time.Time, latency time.Durat
 		EventAt:   eventAt,
 		Method:    req.Method,
 		Path:      req.URL.Path,
-		URI:       l.red.URI(req.RequestURI),
+		URI:       server.RequestURIForLog(req, l.red),
 		Status:    l.res.Status,
 		Latency:   latency,
 		RequestID: requestid.GetRequestIDFromResponse(l.c),

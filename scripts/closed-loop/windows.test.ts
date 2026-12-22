@@ -289,6 +289,18 @@ describe("collectWindows", () => {
       const windows = collectWindows(fakeReader({ w3: { openedAt: "3\n" }, w1: { openedAt: "1\n" }, w2: { openedAt: "2\n" } }));
       expect(windows.map((w) => w.id)).toEqual(["w1", "w2", "w3"]);
     });
+
+    it("Codex のログパスとログ未取得の窓を区別して取り込む", () => {
+      const windows = collectWindows(
+        fakeReader({
+          w1: { openedAt: "100\n", codexTranscript: "/tmp/codex rollout.jsonl\n" },
+          w2: { openedAt: "200\n", codexTranscript: "" },
+          w3: { openedAt: "300\n" },
+        }),
+      );
+      expect(windows.map((w) => w.codexTranscript)).toEqual(["/tmp/codex rollout.jsonl", "", undefined]);
+      expect(windows[0]?.marks).toEqual({ openedAt: [100] });
+    });
   });
 
   describe("異常系", () => {

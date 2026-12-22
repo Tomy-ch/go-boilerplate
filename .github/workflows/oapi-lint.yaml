@@ -78,7 +78,7 @@ jobs:
       - name: Setup mise and required tools
         uses: ./.github/actions/setup-mise
         with:
-          tools: npm:@redocly/cli
+          tools: node npm:@redocly/cli
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Run redocly lint
