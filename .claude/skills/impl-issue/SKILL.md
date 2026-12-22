@@ -596,13 +596,11 @@ Say plainly which one you took.
 
 ### Merge
 
-Wait for CI without burning the session on a foreground sleep loop — run a background command that
-exits once the checks settle, so one notification arrives:
-
-```bash
-until [ "$(gh pr checks <n> --json bucket --jq '[.[]|select(.bucket=="pending")]|length')" = "0" ]; do sleep 30; done
-gh pr checks <n>
-```
+Follow `submit-pr` Step 8, **Check CI before waiting**, before asking to merge. Reuse the
+completed result if the PR has the same head and base and all expected checks were verified.
+For checks still running, run that procedure's watch as a background command rather than a
+foreground sleep loop, so one completion notification arrives. Bring any conflict, unexpected
+status, or unverified check back to the shared procedure.
 
 Before asking to merge, return to `submit-pr` to recheck the Development links for the issues the PR
 fulfils and resolve any pending verification within the authorized scope. Then ask before merging. Row 5 of the stopping list puts the merge itself with the user, so green

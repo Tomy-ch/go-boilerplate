@@ -412,12 +412,7 @@ runtime 検証がどうしても実行できないときの正直な選択肢は
 
 ### マージ
 
-foreground の sleep ループでセッションを潰さずに CI を待つ。チェックが確定したら終了する background コマンドを使い、通知を 1 回だけ受ける:
-
-```bash
-until [ "$(gh pr checks <n> --json bucket --jq '[.[]|select(.bucket=="pending")]|length')" = "0" ]; do sleep 30; done
-gh pr checks <n>
-```
+マージの可否を聞く前に、`submit-pr` の Step 8 **待機前に CI の状態を確認する** に従う。PR の head と base が同じで、期待されるチェックがすべて検証済みなら、完了済みの結果を再利用する。実行中のチェックが残っていれば、その手順の watch を foreground の sleep ループではなく background コマンドとして走らせ、完了通知を 1 回だけ受ける。衝突、想定外の状態、未検証のチェックはいずれも共通の手順に戻して扱う。
 
 マージの可否を聞く前に、`submit-pr` に戻って PR が満たす issue の Development 紐付けを確認し直し、保留中の検証を承認された範囲で解消する。その上で、マージの可否を聞くこと。停止点の表の 5 行目はマージそのものをユーザーの手に置いている。緑のチェックはその問いの答えではなく前提である。CI が何と言い、runtime 検証が何を見つけたかを報告し、承認を得てから `gh pr merge <n> --merge` を実行する。
 

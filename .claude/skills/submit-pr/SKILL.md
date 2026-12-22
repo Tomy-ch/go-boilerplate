@@ -279,7 +279,22 @@ For a link deferred on pending checks, re-enter this step once the final accepta
 
 ## Step 8. Report
 
-Print the PR URL, each verified or pending Development link (with the issue URL), and a brief summary in Japanese. Run `make -s load-status`. When its resolved band is `ci-first`, the heavy gates were delegated by the push hook, so wait for their CI result with `gh pr checks --watch` and include the final check status in this report. If CI supplies the last acceptance evidence, return to [Verify the Development link](#verify-the-development-link) before reporting. If checks fail, report the failure, keep the link pending, and do not describe the PR as verified. Do not wait for CI in `full` or `low` unless it is needed to resolve acceptance conditions within this run.
+Print the PR URL, each verified or pending Development link (with the issue URL), and a brief summary in Japanese. Run `make -s load-status`. Wait for CI when its resolved band is `ci-first` (the push hook delegated the heavy gates), or when CI is needed to complete this run's acceptance checks, using [Check CI before waiting](#check-ci-before-waiting); otherwise do not wait. If CI supplies the last acceptance evidence, return to [Verify the Development link](#verify-the-development-link) before reporting. Include the CI result or the reason it remains unverified. If checks fail, report the failure, keep the link pending, and do not describe the PR as verified.
+
+### Check CI before waiting
+
+Read the open PR directly before starting a CI watch:
+
+```sh
+gh pr view <pr> --json state,headRefOid,baseRefName,baseRefOid,mergeable,mergeStateStatus,statusCheckRollup
+```
+
+Record the PR head SHA and base branch with the result. Resolve the live base tip with `git ls-remote origin "refs/heads/<base-branch>"` in this repository, since the PR's `baseRefOid` can lag behind it. Apply these checks in order:
+
+- If the PR is no longer open, report its state. If the read fails or mergeability is `UNKNOWN`, re-read after a short delay. Report a persistent read error or unknown result as unverified.
+- If `mergeable` is `CONFLICTING` or `mergeStateStatus` is `DIRTY`, report the conflict and the observed checks. Use the PR's actual base and the existing base-sync and `resolve-merge` procedure when authorized. Recheck the head, base, and CI once the resolution is pushed.
+- If no checks are reported, or an expected check is absent, inspect workflow triggers and runs for the current head (`gh run list --commit <head-sha>`) after allowing for scheduling. Report which checks have not appeared or why none are expected. An empty result does not satisfy an expected check.
+- When expected checks are queued or running, watch them with `gh pr checks <pr> --watch`. If progress stalls or the watch returns, re-read the PR before relying on the result. A changed head or base requires a fresh check. Report failures, and use only the completed results for the verified head and base as acceptance evidence.
 
 For the create path:
 

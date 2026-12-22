@@ -575,15 +575,10 @@ Say plainly which one you took.
 
 ### Merge
 
-Wait for CI without repeatedly foreground-polling in separate sleep calls. Run this as one
-long-running command and use Codex's background/yield-and-notify mechanism when the current surface
-provides it, so one completion notification arrives. If that mechanism is unavailable, retain the
-single loop below and state that it blocks; do not replace it with a foreground sleep-poll sequence:
-
-```bash
-until [ "$(gh pr checks <n> --json bucket --jq '[.[]|select(.bucket=="pending")]|length')" = "0" ]; do sleep 30; done
-gh pr checks <n>
-```
+Follow `submit-pr` Step 8, **Check CI before waiting**, before asking to merge. Reuse the
+completed result if the PR has the same head and base and all expected checks were verified.
+For checks still running, use Codex's background/yield-and-notify mechanism when available to
+receive the result. Bring any conflict or unverified checks back to the shared procedure.
 
 Before asking to merge, use `submit-pr` to recheck Development links for the issues fulfilled by the
 PR and resolve any pending verification within the authorized scope. Then use Codex's
