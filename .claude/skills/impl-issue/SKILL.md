@@ -221,11 +221,19 @@ Append one line per event, each carrying what happened and what was decided:
 | --- | --- |
 | Step 0 | the four settled modes |
 | Step 2 | the scope header, once the worktree is assigned |
-| Step 3 | the plan file's path, and whether 3a / 3c ran; at approval, the approved comment apply mode |
+| Step 3 | the plan file's path; the planning-stage entries below; at approval, the approved comment apply mode |
 | Step 4 | every trip-wire that fired — its number, what triggered it, and the call taken |
 | Step 6 | every gate that did not run, and why |
 | Step 7 | every finding rejected, or fixed differently than proposed, with the reason |
 | Step 8 | the PR number and URL in the scope header the moment the PR opens; what runtime verification covered, and what it did not |
+
+For each planning stage (3a, 3b, 3c), record the selected plan mode, the stage, and its outcome in
+its own entry. Use `completed` or `failed` for each dispatch attempt, `omitted` when the chosen mode
+excludes the stage, and `unavailable` when a selected stage cannot be dispatched. Record the
+requested model and effort for each attempt, then the actual model and effort as the Claude
+runtime's metadata for that subagent reports them. Write `unknown` for each actual value the
+runtime cannot confirm. For an omitted or unavailable stage, record the reason. Keep retries as
+separate entries.
 
 Write the entry when the event happens, not in a batch at the end — a batch is exactly the thing a
 compaction eats. Step 9 then builds its comment by reading this file, never by recalling the run.
