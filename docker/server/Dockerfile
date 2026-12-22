@@ -90,7 +90,9 @@ RUN curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors https://mise.run -o 
 
 WORKDIR /app
 COPY mise.toml ./
-RUN mise trust mise.toml
+RUN mise trust mise.toml \
+    && go_version="$(go env GOVERSION)" \
+    && mise link "go@${go_version#go}" "$(go env GOROOT)"
 
 # 未認証の GitHub API（60 req/hour・IP 単位）ではこの install 群を賄えず 403 になる。トークンは
 # イメージ履歴に焼き込む build-arg を避け secret で渡す（未指定なら従来どおり未認証で成立）。

@@ -102,7 +102,7 @@ jobs:
       - name: Setup mise and required tools
         uses: ./.github/actions/setup-mise
         with:
-          tools: go:github.com/google/capslock/cmd/capslock
+          tools: go go:github.com/google/capslock/cmd/capslock
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       # The version is pinned in mise.toml (SSOT) — never duplicated here.
