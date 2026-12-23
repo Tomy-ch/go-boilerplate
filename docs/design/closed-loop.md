@@ -52,12 +52,20 @@ first edit is worth having, and worth knowing it was recovered.
 The moments themselves and the reasoning for each are in `.agents/closed-loop/marks.sh`, which is
 where they belong: the script is what a later reader will open when they wonder why a mark exists.
 
+Claude hooks associate each window with a session ID. Codex windows use the recorded rollout from
+the configured Codex home and verify its session metadata against the checkout. If a rollout was
+archived, the reader can use the same filename in the archive. Transcript totals exclude the
+opening and closing seconds because the marks record whole seconds. A missing or unverified session
+leaves transcript metrics unavailable. Recorded phase marks remain usable.
+
 ### Reading negative phase intervals
 
 Each phase uses the first recorded stamp of its endpoints and follows the declared order in
 `scripts/closed-loop/windows.ts`. A negative duration appears as `out-of-order` in the window report.
 The report and the feedback observation retain the signed difference for diagnosis. The weekly
-wait-to-work comparison uses zero for a negative work interval.
+wait-to-work comparison uses only observed work intervals ending at or before PR opening. It uses
+zero for a negative work interval. Observations require both a pre-PR work interval and a merge
+wait to enter the comparison. A negative merge wait cannot qualify as longer than the work.
 
 The order can differ in a valid workflow. A review of uncommitted changes may start before the
 first commit. An implementation review may also start after the pull request opens. Either case
@@ -143,6 +151,12 @@ date would be a second record of that same declaration, kept up by hand, and the
 re-reads is the one that goes stale. Fourteen days later the weekly reports whether the same
 classification came back — and reports only that. Whether the improvement worked, and whether to
 keep, simplify or revert it, stays with the people in the retrospective.
+
+The weekly report covers the seven completed JST dates before the run by default. Explicit dates
+are inclusive and must be completed days. The end of the last date is the cutoff for completion
+and recurrence. The report reads all Feedback Issue pages, so older improvements remain eligible
+for re-measurement. It uses the issue details available at the time of the run, including current
+classification labels and closure status.
 
 ## Keeping this interpretation current
 

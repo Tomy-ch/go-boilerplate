@@ -9,8 +9,7 @@
 # Nothing here reads a model. The tally, the clustering key and the score are all counted from the
 # observation blocks the issues already carry.
 #
-# The period is passed as absolute dates rather than derived from the run's clock, so a week whose
-# run failed can be recomputed later and produce the same answer.
+# Manual dispatch accepts absolute JST dates so a failed week's interval can be selected again.
 name: Closed Loop Weekly
 
 on:
@@ -23,11 +22,11 @@ on:
   workflow_dispatch:
     inputs:
       from:
-        description: Start date (YYYY-MM-DD). Defaults to seven days before `to`.
+        description: First included date in JST (YYYY-MM-DD). Defaults to six days before the end date.
         required: false
         type: string
       to:
-        description: End date (YYYY-MM-DD). Defaults to today.
+        description: Last included, completed date in JST (YYYY-MM-DD). Defaults to yesterday.
         required: false
         type: string
 

@@ -38,7 +38,7 @@ Do not use this skill for `mise.toml`, Go, or Go module dependency upgrades. Do 
    2. Otherwise choose the newest exact `vM.x.y` release older than the cutoff.
    3. If no aged release exists in that major, hold the current pin and record why.
    Use the upstream tag spelling exactly; some projects change between `0.x.y` and `v0.x.y`.
-5. For every proposed major upgrade, inspect the upstream release notes or `action.yml` and compare all repository `with:` inputs. Hold the Action if any input is incompatible; do not silently alter workflow behavior to accommodate it.
+5. For every proposed major upgrade, inspect the upstream release notes or action metadata and compare all repository `with:` inputs. Hold the Action if any input is incompatible; do not silently alter workflow behavior to accommodate it.
 6. Present the concrete plan in Japanese before writing: changes (including moving versus exact pin and release age), held items and reasons, and unchanged items. On a standalone invocation, ask the user to confirm the proposed set. In integrated-plan mode, verify and use only the exact set already approved through `all-version-upgrade`. Do not write until one of these confirmations exists.
 7. For confirmed items only, edit the trailing `# <tag>` comment. Match the full `uses:` line when multiple Actions share a tag. Do not edit held or unchanged entries.
 8. Resolve and apply:
