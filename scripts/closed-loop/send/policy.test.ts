@@ -1,5 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { parseSendMode, publicSkillCounts } from "./policy";
+import { isWindowId, parseSendMode, publicSkillCounts } from "./policy";
+
+describe("isWindowId", () => {
+  describe("正常系", () => {
+    it("生成済みの窓 ID を認める", () => {
+      expect(isWindowId("w1798-0011ab")).toBe(true);
+    });
+  });
+  describe("異常系", () => {
+    it.each([undefined, 1, "", "../w1"])("不正な ID を拒否する (%j)", (value) => {
+      expect(isWindowId(value)).toBe(false);
+    });
+  });
+});
 
 describe("parseSendMode", () => {
   describe("正常系", () => {
