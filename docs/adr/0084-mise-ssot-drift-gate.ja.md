@@ -5,7 +5,7 @@ deciders: [maintainers]
 tags: [toolchain, ci]
 ---
 
-# ADR-0084: mise が解決するバージョンは mise.toml を単一の情報源とし、下流に伝播させ CI でドリフトを検知する
+# ADR-0084: mise の環境ごとにツールの版を固定し、下流のランタイム版のずれを CI で検出する
 
 ## ステータス
 
@@ -35,7 +35,9 @@ PyPI で公開されているツールも、`[tools]` エントリだけでは�
 
 ## 決定
 
-`mise.toml` を、mise が解決するすべてのツールおよびランタイムバージョンの単一情報源とする。
+`mise.toml` は既定のホスト環境と共用ランタイムの固定版を持つ。Docker と CI は `tool` 環境を選び、
+`mise.tool.toml` の追加ツールを読み込む。mise は両設定を合成するため、共用ツールは既定の固定版を使うか、
+`tool` 環境で明示的に別の版を指定できる。cooldown 検査は両ファイルからツールと版の組を読み取る。
 
 **PyPI のツールは mise の外で宣言し固定する。** バージョンは `python/<tool>.in` で宣言し、
 `make py-lock`（`uv pip compile --generate-hashes --universal`）が生成する `python/<tool>.txt` が
@@ -53,11 +55,11 @@ lockfile の解決対象となる Python ランタイムは引き続き `mise.to
 **mise のツール解決モデルの外にある Docker イメージバージョン**は `mise.toml` の `[env]` セクションに
 宣言する（例: `OTEL_LGTM_VERSION`）。これにより `[tools]` テーブルを汚染せず、同一ファイル内に収める。
 
-**宣言と lockfile のドリフトゲート:** `scripts/tool-cooldown` は `mise.toml` と併せて `python/*.in` を
+**宣言と lockfile のドリフトゲート:** `scripts/tool-cooldown` は `mise.toml`、`mise.tool.toml` と併せて `python/*.in` を
 読み、宣言したバージョンが lockfile の固定と食い違っていれば失敗する。この検査が無いと、`.in` を上げて
 `.txt` を再生成し忘れたときに、実際には入らないバージョンに対して cooldown ゲートが通ってしまう。
 
-**CI ドリフトゲート:** `sync-versions-check` ワークフローは `mise.toml`・`go.mod`・Dockerfile・
+**CI ドリフトゲート:** `sync-versions-check` ワークフローは `mise.toml`・`mise.tool.toml`・`go.mod`・Dockerfile・
 同期スクリプト自体に触れるプルリクエストでトリガーされる。ブランチに対して `go run ./scripts/sync-versions`
 を実行し、その後 `git diff --quiet` を確認する。差分が生じた場合はワークフローが失敗し、
 ローカルで `make sync-versions` を実行して結果をコミットするよう作成者に指示する。
@@ -122,6 +124,7 @@ uv 本来のプロジェクト lockfile もアーティファクトごとにハ�
   [ADR-0083](0083-containerized-pinned-toolchain.ja.md)。
 - SSOT コメントと `[env]` セクションを持つ `mise.toml`:
   [`mise.toml`](../../mise.toml)。
+- Docker と CI のツールの固定版: [`mise.tool.toml`](../../mise.tool.toml)。
 - PyPI ツールの宣言と lockfile: [`python/`](../../python)。
 - lockfile 再生成のターゲット: [`.makefiles/python/lock.mk`](../../.makefiles/python/lock.mk)。
 - CI ドリフトゲートワークフロー:

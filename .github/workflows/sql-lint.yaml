@@ -7,6 +7,7 @@ on:
       - '**/*.sql'
       - '**/*.sqlfluff'
       - 'mise.toml'
+      - 'mise.tool.toml'
       - 'python/sqlfluff.*'
   workflow_dispatch:
 
@@ -88,7 +89,7 @@ jobs:
       - name: Install sqlfluff
         run: |
           set -euo pipefail
-          python_version="$(mise config get tools.python)"
+          python_version="$(mise config get --file mise.toml tools.python)"
           uv venv --python "${python_version}" .venv
           uv pip install --only-binary :all: --require-hashes --no-cache -r python/sqlfluff.txt
           echo "${PWD}/.venv/bin" >> "$GITHUB_PATH"

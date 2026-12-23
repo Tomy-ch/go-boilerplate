@@ -8,7 +8,7 @@
 
 計画前に `AGENTS.md`、`docs/rules.md`、`docs/design/security.md`、ADR-0095、担当スキル、現在の宣言を読む。出力を得る例外コマンド `make -s base-branch` で origin の最新の数値順 release 系列を解決し、専用 feature worktree を作る。その他の CLI と `ai-<target>` の規則に従う。冷却期間は実際のゲートと lockfile 設定を正とする。ホストへのツール導入や冷却ポリシーの変更を自発的に行わない。
 
-承認済みの対象に限り、`mise.toml`、`python/*.in` と生成される `python/*.txt`、`go.mod` / `go.sum` / `vendor/`、各 `package.json` / `pnpm-lock.yaml` と正確な例外に必要な `pnpm-workspace.yaml`、Dockerfile / Compose の image 参照と `docker/images-pin.toml`、外部 Action のタグコメントと `.github/actions-pin.toml` を変更できる。担当スキルの範囲はさらに狭い。生成ソース、Python のハッシュ lock、SHA/digest lock を手で編集しない。`AGENTS.md` と既存 migration は変更しない。バージョン更新を通すためだけにアプリの挙動、workflow 入力、コンテナ設定を変えず、別の判断として提示する。
+承認済みの対象に限り、`mise.toml`、`mise.tool.toml`、`python/*.in` と生成される `python/*.txt`、`go.mod` / `go.sum` / `vendor/`、各 `package.json` / `pnpm-lock.yaml` と正確な例外に必要な `pnpm-workspace.yaml`、Dockerfile / Compose の image 参照と `docker/images-pin.toml`、外部 Action のタグコメントと `.github/actions-pin.toml` を変更できる。担当スキルの範囲はさらに狭い。生成ソース、Python のハッシュ lock、SHA/digest lock を手で編集しない。`AGENTS.md` と既存 migration は変更しない。バージョン更新を通すためだけにアプリの挙動、workflow 入力、コンテナ設定を変えず、別の判断として提示する。
 
 ## 1. 直接 pin をすべて棚卸しする
 
@@ -16,7 +16,7 @@
 
 | 対象 | 直接宣言 | resolver / 担当 |
 | --- | --- | --- |
-| ツールとランタイム | `mise.toml` の `[tools]`、`python/*.in` | `tools-upgrade`、Go ランタイムは `go-upgrade` |
+| ツールとランタイム | `mise.toml` と `mise.tool.toml` の `[tools]`、`python/*.in` | `tools-upgrade`、Go ランタイムは `go-upgrade` |
 | Go モジュール | `go.mod` の直接 `require` | Go のツールと `go-cooldown` |
 | Node パッケージ | リポジトリ内の各 `package.json` importer と対応する `pnpm-workspace.yaml` / lockfile | pnpm のみ |
 | Docker | 管理対象の全 Dockerfile `FROM`、Compose `image:`、workflow の `docker://` と service image。タグと digest を別々に扱う | タグの所有元、digest は `images-pin` |

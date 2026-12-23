@@ -51,5 +51,5 @@ api_server:
 
 ## Notes
 
-- `tooling` target installs tools at the versions pinned in `mise.toml` (the version SSOT), keeping local and CI parity
+- `tooling` installs the pinned versions from `mise.toml` and `mise.tool.toml` using the `tool` environment.
 - Working directory is `/app` for all targets

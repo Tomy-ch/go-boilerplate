@@ -90,5 +90,5 @@ make gen-query  # sqlc コード生成
 
 - すべてのターゲットで作業ディレクトリは `/app`
 - Go ツールはビルダーステージでインストールし、ランタイムステージにコピーしてイメージサイズを最小化（`go_tools`）
-- ツールのバージョンは `mise.toml`（バージョンの SSOT）で固定 — 更新はそこで行い、ローカルと CI のイメージを一致させること。PyPI のツールだけは例外で、詳細は上の [python_tools](#python_tools) を参照
+- `tool` 環境は `mise.toml` と `mise.tool.toml` を読み込みます。PyPI のツールは [python_tools](#python_tools) のハッシュ付き lockfile を使います。
 - イメージは `scripts/package.json`、`scripts/pnpm-lock.yaml`、`scripts/pnpm-workspace.yaml` を `/app/scripts` にコピーしてから依存パッケージをインストールする。

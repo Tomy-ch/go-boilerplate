@@ -34,8 +34,9 @@ import (
 )
 
 const (
-	miseFile   = "mise.toml"
-	bypassFile = ".github/tool-cooldown-bypass.toml" //nolint:gosec // 資格情報ではなくバイパス lockfile のパス
+	miseFile     = "mise.toml"
+	miseToolFile = "mise.tool.toml"
+	bypassFile   = ".github/tool-cooldown-bypass.toml" //nolint:gosec // 資格情報ではなくバイパス lockfile のパス
 	// pyRequirementsGlob は PyPI ツールの直接宣言。解決結果は同名の .txt が持つ。
 	pyRequirementsGlob  = "python/*.in"
 	pyRequirementSuffix = ".in"
@@ -336,7 +337,7 @@ func declarationPaths() ([]string, error) {
 		return nil, xerrors.Wrap(err, pyRequirementsGlob)
 	}
 	sort.Strings(reqs)
-	return append([]string{miseFile}, reqs...), nil
+	return append([]string{miseFile, miseToolFile}, reqs...), nil
 }
 
 // readDeclarations は作業ツリーの宣言ファイルを読む。
@@ -355,12 +356,14 @@ func readDeclarations(paths []string) ([]declaration, error) {
 // parseDeclarations は宣言ファイル群をツールの一覧へ畳む。形式はパスで決まる。
 func parseDeclarations(decls []declaration) ([]tool, error) {
 	var tools []tool
+	seenMiseTools := make(map[string]struct{})
 	for _, d := range decls {
 		var (
 			parsed []tool
 			err    error
 		)
-		if d.path == miseFile {
+		isMise := d.path == miseFile || d.path == miseToolFile
+		if isMise {
 			parsed, err = parseTools(d.content)
 		} else {
 			parsed, err = parsePyRequirements(d.content)
@@ -369,6 +372,13 @@ func parseDeclarations(decls []declaration) ([]tool, error) {
 			return nil, xerrors.Wrap(err, d.path)
 		}
 		for _, t := range parsed {
+			if isMise {
+				id := t.id()
+				if _, exists := seenMiseTools[id]; exists {
+					continue
+				}
+				seenMiseTools[id] = struct{}{}
+			}
 			t.file = d.path
 			tools = append(tools, t)
 		}
@@ -847,8 +857,8 @@ func validateBypasses(bypasses map[string]bypass, declared []tool, today time.Ti
 		default:
 			if _, ok := inDeclarations[key]; !ok {
 				violations = append(violations, violation{file: bypassFile, msg: fmt.Sprintf(
-					"%s:%d %s は %s / %s のどちらにも存在しません。不要になったエントリは消してください",
-					bypassFile, b.line, key, miseFile, pyRequirementsGlob,
+					"%s:%d %s は %s / %s / %s に存在しません。不要になったエントリは消してください",
+					bypassFile, b.line, key, miseFile, miseToolFile, pyRequirementsGlob,
 				)})
 			}
 		}

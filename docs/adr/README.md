@@ -139,7 +139,7 @@ can enumerate them. The tag has no reader once setup is done.
 | [0081](0081-library-selection-policy.md) | Single-responsibility library selection policy | accepted |
 | [0082](0082-bridge-instrumentation-exceptions.md) | Bridge / instrumentation libraries as bounded SRP exceptions | accepted |
 | [0083](0083-containerized-pinned-toolchain.md) | Use a containerized toolchain pinned by mise for reproducibility | accepted |
-| [0084](0084-mise-ssot-drift-gate.md) | mise.toml is the single source of truth for mise-resolved versions; versions propagate downstream with a CI drift gate | accepted |
+| [0084](0084-mise-ssot-drift-gate.md) | Pin tool versions by mise environment and detect downstream runtime drift in CI | accepted |
 | [0085](0085-make-single-entrypoint.md) | Make is the single tool entrypoint with .mk registration and self-documenting help | accepted |
 | [0086](0086-scripts-in-node-go.md) | Operational scripts live in scripts/ as TypeScript or Go; shell scripting is not used | accepted |
 | [0087](0087-docker-compose-dev-environment.md) | Local dev environment is provided via Docker Compose with profile-separated services | accepted |

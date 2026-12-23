@@ -5,7 +5,8 @@ set -eu
 
 case "$1" in
   mise)
-    exec mise install
+    unset MAKEFLAGS MFLAGS GNUMAKEFLAGS MAKEFILES MAKEOVERRIDES
+    exec make ai-install-tools
     ;;
   mise-go)
     exec mise install go

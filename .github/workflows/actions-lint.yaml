@@ -10,6 +10,7 @@ on:
       - '.github/settings/branch-protection.json'
       - 'docker/tools/Dockerfile'
       - 'mise.toml'
+      - 'mise.tool.toml'
       - '.makefiles/github/lint.mk'
       - 'scripts/pr-comment-secret-lint/index.ts'
       - 'scripts/pr-comment-fence-lint/index.ts'

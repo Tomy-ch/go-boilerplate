@@ -9,6 +9,7 @@ on:
       - '.makefiles/markdown/lint.mk'
       - 'makefile'
       - 'mise.toml'
+      - 'mise.tool.toml'
       - '.github/workflows/md-lint.yaml'
       - '.github/actions/setup-mise/**'
       - '.markdownlint*'

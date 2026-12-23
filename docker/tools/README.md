@@ -56,8 +56,7 @@ Tools for OpenAPI document processing and portal generation:
 |`sqlfluff`|SQL linter for migrations, DML, and seed files|
 |`graphify`|Knowledge-graph build. Only the deterministic half runs here — `graphify update` re-extracts changed code with tree-sitter and needs no model. Semantic extraction over docs is driven by an assistant and never runs in this image|
 
-Unlike the other two stages, the tools themselves do not come from `mise.toml`: mise installs
-only `uv`, which then installs each of them from its own lockfile
+mise installs `uv`, which then installs each Python tool from its own lockfile
 ([`python/sqlfluff.txt`](../../python/sqlfluff.txt) / [`python/graphify.txt`](../../python/graphify.txt))
 with `--require-hashes`, so the whole transitive tree is version- and hash-pinned
 (see [ADR-0084 (mise-ssot-drift-gate)](../../docs/adr/0084-mise-ssot-drift-gate.md)).
@@ -95,5 +94,5 @@ make gen-query  # sqlc code generation
 
 - Working directory is `/app` for all targets
 - Tools are installed in a builder stage and copied to the runtime stage to minimize image size (`go_tools`)
-- Tool versions are pinned in `mise.toml` (the version SSOT); update them there so local and CI images stay in sync. PyPI tools are the exception — see [python_tools](#python_tools) above
+- The `tool` environment reads both `mise.toml` and `mise.tool.toml`. PyPI tools use the hash-pinned lockfiles described under [python_tools](#python_tools).
 - The image copies `scripts/package.json`, `scripts/pnpm-lock.yaml`, and `scripts/pnpm-workspace.yaml` into `/app/scripts` before installing dependencies.

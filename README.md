@@ -105,13 +105,12 @@ Full setup (incl. module localization) is in
 [.makefiles/README.md](.makefiles/README.md). Worker / relay / job entry points are
 `make worker`, `make outbox-relay`, `make job`.
 
-> **`mise` is the single source of truth for tool & runtime versions.** Every version (Go,
-> `golangci-lint`, `sqlc`, `oapi-codegen`, `mockgen`, `lefthook`, …) is pinned in
-> [`mise.toml`](mise.toml); the Dockerfiles, the local installer, and CI all install from that
-> same file via `mise install <tool>`, so local and CI stay identical. `make sync-versions`
-> propagates it to `go.mod` and the Dockerfile `FROM` lines. Tools published to PyPI are the one
-> exception: they are declared and hash-locked in [`python/`](python/README.md), since a version
-> pin alone would leave their dependencies unpinned.
+> **mise pins the tool and runtime versions.** `mise install` uses [`mise.toml`](mise.toml)
+> for the host toolchain. Docker and CI use the `tool` environment, which also loads
+> [`mise.tool.toml`](mise.tool.toml). Use `mise --env tool install` to install that combined
+> tool set explicitly. `make sync-versions` propagates the runtime pins in `mise.toml` to
+> `go.mod` and the Dockerfile `FROM` lines. PyPI tools are declared and hash-locked in
+> [`python/`](python/README.md) to pin their transitive dependencies.
 
 ## Example API
 

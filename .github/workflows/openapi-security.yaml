@@ -24,6 +24,7 @@ on:
       - '.makefiles/**.mk'
       - 'makefile'
       - 'mise.toml'
+      - 'mise.tool.toml'
   push:
     branches:
       - 'release/*'
@@ -37,6 +38,7 @@ on:
       - '.makefiles/**.mk'
       - 'makefile'
       - 'mise.toml'
+      - 'mise.tool.toml'
   workflow_dispatch:
 
 permissions:

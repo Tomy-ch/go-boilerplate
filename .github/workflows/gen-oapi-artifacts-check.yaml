@@ -11,6 +11,7 @@ on:
       - 'docker/tools/Dockerfile'
       - 'docker-compose.yaml'
       - 'mise.toml'
+      - 'mise.tool.toml'
       - 'docs/openapi/index.html'
   workflow_dispatch:
 

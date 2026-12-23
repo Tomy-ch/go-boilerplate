@@ -26,12 +26,18 @@ which mise
 
 ## Phase 2: Go ランタイムとプロジェクトツールのインストール
 
-全ツール（golangci-lint / sqlc / oapi-codegen / mockgen / dlv / lefthook / ...）のバージョンは [`mise.toml`](../../mise.toml) を SSOT として管理しています。Dockerfile・ローカルインストーラ (`.makefiles/go/installer.mk`)・CI ワークフローはすべて同じ `mise.toml` を参照し、各環境で必要なものだけを `mise install <tool>` で個別取得します。
+[`mise.toml`](../../mise.toml) にホスト用ツールと共用ランタイムの版を固定します。Docker と CI は `tool` 環境を選び、[`mise.tool.toml`](../../mise.tool.toml) も読み込みます。
 
 ```sh
 make go-update       # Go ランタイムを mise.toml 記載の pin でインストール
-make install-tools   # gopls / gotests / impl / dlv / lefthook / golangci-lint / zizmor をインストール
+make install-tools   # 固定版のホスト用ツールをインストール
 make activate-tools  # `lefthook install` で git hooks を有効化
+```
+
+任意の Go コード生成ツールをホストに導入する場合は、次を実行します。
+
+```sh
+mise --env tool install go:github.com/cweill/gotests/gotests go:github.com/josharian/impl
 ```
 
 ## Phase 3: エージェント設定のインストール（標準経路）
