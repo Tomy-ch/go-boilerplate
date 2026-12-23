@@ -15,12 +15,14 @@ on:
       - '.github/workflows/*.yml'
       - '.github/actions/**'
       - 'docker/**/Dockerfile'
+      - 'mise.toml'
   pull_request:
     paths:
       - '.github/workflows/*.yaml'
       - '.github/workflows/*.yml'
       - '.github/actions/**'
       - 'docker/**/Dockerfile'
+      - 'mise.toml'
   schedule:
     # A rule set the scanner ships can grow without the files changing.
     - cron: '15 4 * * 1'
