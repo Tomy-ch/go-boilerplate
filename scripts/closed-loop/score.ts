@@ -141,7 +141,7 @@ export function mergeWaitSec(observation: Observation): number | undefined {
  * クラスタリングはここでは行いません（`docs/design/closed-loop.md`
  * 「Deterministic first, model second」）。
  */
-export function clusterKey(issue: FeedbackIssue): string {
+export function clusterKey(issue: Pick<FeedbackIssue, "kinds">): string {
   return issue.kinds.length === 0 ? UNCLASSIFIED : [...issue.kinds].sort((a, b) => a.localeCompare(b)).join("+");
 }
 
@@ -230,6 +230,53 @@ export type Reevaluation = {
   readonly due: boolean;
 };
 
+export type IntegrationCompletion = {
+  readonly number: number;
+  readonly sources: readonly number[];
+  readonly kinds: readonly FindingKind[];
+  readonly createdAt: number;
+  readonly completedAt?: number;
+};
+
+type Landing = { number: number; at: number };
+
+function integrationLandings(
+  issues: readonly FeedbackIssue[], integrations: readonly IntegrationCompletion[], asOf: number,
+): Map<string, Landing> {
+  const byNumber = new Map(issues.map((issue) => [issue.number, issue]));
+  const eligible = integrations.filter(({ createdAt }) => createdAt <= asOf);
+  const destinationCount = new Map<number, number>();
+  for (const { sources } of eligible) {
+    for (const source of new Set(sources)) {
+      destinationCount.set(source, (destinationCount.get(source) ?? 0) + 1);
+    }
+  }
+
+  const landings = new Map<string, Landing>();
+  for (const { number, sources, kinds, completedAt } of eligible) {
+    if (completedAt === undefined || completedAt > asOf) continue;
+    const evidence = sources.map((source) => {
+      const issue = byNumber.get(source);
+      return issue?.createdAt !== undefined && issue.createdAt <= completedAt ? issue : undefined;
+    });
+    const marked = clusterKey({ kinds });
+    let key = marked;
+    if (marked === UNCLASSIFIED) {
+      const kind = evidence[0]?.kinds[0];
+      if (kind === undefined || !evidence.every((issue) => issue?.kinds.length === 1 && issue.kinds[0] === kind) ||
+          sources.some((source) => destinationCount.get(source) !== 1)) continue;
+      key = kind;
+    } else if (!evidence.some((issue) => issue !== undefined && clusterKey(issue) === marked)) continue;
+
+    const previous = landings.get(key);
+    if (previous === undefined || completedAt > previous.at ||
+        (completedAt === previous.at && number < previous.number)) {
+      landings.set(key, { number, at: completedAt });
+    }
+  }
+  return landings;
+}
+
 /**
  * 着地した改善を、その後の再発と並べて返す。
  *
@@ -242,32 +289,39 @@ export type Reevaluation = {
  *
  * 判定はしません。再発の件数と、測り直しの時期が来たかを並べるだけです。
  */
-export function reevaluations(issues: readonly FeedbackIssue[], now: number): Reevaluation[] {
+export function reevaluations(
+  issues: readonly FeedbackIssue[], asOf: number, integrations: readonly IntegrationCompletion[] = [],
+): Reevaluation[] {
   const byKey = new Map<string, FeedbackIssue[]>();
   for (const issue of issues) {
     const key = clusterKey(issue);
-    if (key === UNCLASSIFIED) continue;
+    if (key === UNCLASSIFIED || (issue.createdAt !== undefined && issue.createdAt > asOf)) continue;
     byKey.set(key, [...(byKey.get(key) ?? []), issue]);
   }
 
+  const rollups = integrationLandings(issues, integrations, asOf);
   const out: Reevaluation[] = [];
   for (const [key, group] of byKey) {
-    const landed = group
-      .filter((i): i is FeedbackIssue & { resolvedAt: number } => i.resolvedAt !== undefined && i.completed === true)
+    const direct = group
+      .filter((i): i is FeedbackIssue & { resolvedAt: number } =>
+        i.resolvedAt !== undefined && i.resolvedAt <= asOf && i.completed === true)
       .sort((a, b) => b.resolvedAt - a.resolvedAt)[0];
+    const rollup = rollups.get(key);
+    const landed = direct !== undefined && (rollup === undefined || direct.resolvedAt >= rollup.at)
+      ? { number: direct.number, at: direct.resolvedAt } : rollup;
     if (landed === undefined) continue;
 
     const recurred = group
-      .filter((i) => i.createdAt !== undefined && i.createdAt > landed.resolvedAt)
+      .filter((i) => i.createdAt !== undefined && i.createdAt > landed.at)
       .map((i) => i.number)
       .sort((a, b) => a - b);
 
     out.push({
       key,
       landedIssue: landed.number,
-      landedAt: landed.resolvedAt,
+      landedAt: landed.at,
       recurred,
-      due: now >= landed.resolvedAt + REEVALUATION_DAYS * 86_400,
+      due: asOf >= landed.at + REEVALUATION_DAYS * 86_400,
     });
   }
 

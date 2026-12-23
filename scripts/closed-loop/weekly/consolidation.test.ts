@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { renderIntegrationBody } from "../integration";
+import { renderObservation } from "../issue";
 import { consolidationStatus, runConsolidation } from "./consolidation";
 
 const repository = "https://github.com/example/feedback";
@@ -36,17 +37,17 @@ let directory: string;
 beforeEach(() => { directory = mkdtempSync(path.join(os.tmpdir(), "closed-loop-test-")); });
 afterEach(() => { rmSync(directory, { recursive: true, force: true }); });
 
-function weeklyCommand(args: string[], destinations?: object[][]) {
+function weeklyCommand(args: string[], destinations?: object[][], feedback?: object[]) {
   const calls = path.join(directory, "gh-calls");
   writeFileSync(path.join(directory, "gh"), `#!/bin/sh
 printf '%s %s\\n' "$1" "$2" >> "$FAKE_GH_CALLS"
 case "$1 $2" in
   'repo view') printf '%s\\n' '{"url":"https://github.com/example/feedback"}' ;;
-  'api --hostname') test -n "$FAKE_GH_DESTINATIONS" && printf '%s\\n' "$FAKE_GH_DESTINATIONS" ;;
+  'api --hostname') printf '%s\\n' "$FAKE_GH_DESTINATIONS" ;;
   'issue view') test "$3 $4 $5" = '--repo github.com/example/feedback 7' && printf '%s\\n' '{"state":"OPEN","comments":[]}' ;;
   'issue comment') test "$3 $4 $5 $6" = '--repo github.com/example/feedback 7 --body' ;;
   'issue close') test "$3 $4 $5 $6 $7" = '--repo github.com/example/feedback 7 --reason duplicate' ;;
-  'issue list') test -z "$FAKE_GH_DESTINATIONS" && printf '%s\\n' '[]' ;;
+  'issue list') test -n "$FAKE_GH_FEEDBACK" && printf '%s\\n' "$FAKE_GH_FEEDBACK" ;;
   *) exit 1 ;;
 esac
 `, { mode: 0o700 });
@@ -61,7 +62,8 @@ test "$*" = 'rev-parse --path-format=absolute --git-common-dir' && printf '%s\\n
       ...process.env,
       PATH: `${directory}${path.delimiter}${process.env.PATH ?? ""}`,
       FAKE_GH_CALLS: calls,
-      FAKE_GH_DESTINATIONS: destinations ? JSON.stringify(destinations) : "",
+      FAKE_GH_DESTINATIONS: JSON.stringify(destinations ?? []),
+      FAKE_GH_FEEDBACK: args.includes("--consolidate") ? "" : JSON.stringify(feedback ?? []),
       FAKE_GIT_DIR: directory,
     },
   });
@@ -418,7 +420,36 @@ describe("consolidationStatus", () => {
       const { output, calls } = weeklyCommand([]);
 
       expect(output).toContain("Feedback Issue 0 件");
-      expect(calls).toEqual(["issue list"]);
+      expect(calls).toEqual(["issue list", "repo view", "api --hostname"]);
+    });
+
+    it("統合先の完了日を使い、再開中と重複クローズを着地から除く", () => {
+      const feedback = [7, 8].map((number) => ({
+        number,
+        body: renderObservation({ windowId: "w" + number, client: "claude", phases: [] }),
+        createdAt: number === 7 ? "2026-01-01T00:00:00Z" : "2026-01-20T00:00:00Z",
+        closedAt: number === 7 ? "2026-01-02T00:00:00Z" : null,
+        stateReason: number === 7 ? "DUPLICATE" : null,
+        labels: [{ name: "feedback/skill" }],
+      }));
+      const destination = {
+        number: 100,
+        body: renderIntegrationBody(concerns[0]),
+        state: "closed",
+        state_reason: "completed",
+        created_at: "2026-01-02T00:00:00Z",
+        closed_at: "2026-01-05T00:00:00Z",
+        labels: [{ name: "feedback/skill" }],
+      };
+      const { output, calls } = weeklyCommand(["--json", "--from", "2026-01-19", "--to", "2026-01-25"], [
+        [destination, { ...destination, number: 101, state: "open", closed_at: "2026-01-12T00:00:00Z" }],
+        [{ ...destination, number: 102, state_reason: "duplicate", closed_at: "2026-01-13T00:00:00Z" }],
+      ], feedback);
+      expect(JSON.parse(output)).toMatchObject({
+        issues: 1,
+        reevaluations: [{ key: "skill", landedIssue: 100, recurred: [8], due: true }],
+      });
+      expect(calls).toEqual(["issue list", "repo view", "api --hostname"]);
     });
 
     it("ステータス表示は統合の指定が併記されても保存計画を作らない", () => {
