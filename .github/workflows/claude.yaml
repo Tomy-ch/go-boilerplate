@@ -61,6 +61,8 @@ jobs:
             release-assets.githubusercontent.com
             *.actions.githubusercontent.com
             *.blob.core.windows.net
+            claude.ai
+            downloads.claude.ai
             api.anthropic.com
             *.anthropic.com
             statsig.anthropic.com

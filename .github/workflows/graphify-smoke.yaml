@@ -62,6 +62,8 @@ jobs:
             api.npmjs.org
             api.osv.dev
             npm.jsr.io
+            claude.ai
+            downloads.claude.ai
             api.anthropic.com
             *.anthropic.com
             statsig.anthropic.com

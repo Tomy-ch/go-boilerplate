@@ -94,6 +94,8 @@ hosts = [
 
 [class.claude]
 hosts = [
+  "claude.ai",
+  "downloads.claude.ai",
   "api.anthropic.com",
   "*.anthropic.com",
   "statsig.anthropic.com",
