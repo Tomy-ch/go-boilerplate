@@ -47,7 +47,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "\"$PWD\"/.agents/doc-router/doc-router.sh --hook"
+            "command": "root=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0; router=\"$root/.agents/doc-router/doc-router.sh\"; [ -x \"$router\" ] || exit 0; exec \"$router\" --hook"
           }
         ]
       }

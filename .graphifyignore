@@ -1,5 +1,5 @@
 # graphify の解析対象から外すパス。
-# このリポジトリは生成物を追跡下に置くため、.gitignore では生成物が落ちない。
+graphify-out/
 
 # 生成ドキュメント。docs/db-schema は SchemaSpy がベンダ同梱の JS を吐く。
 docs/db-schema/
