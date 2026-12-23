@@ -224,13 +224,16 @@ Write one line per event, carrying both what happened and what was decided:
 
 For each planning stage (3a, 3b, 3c), record the selected plan mode, stage, and outcome in its
 own entry. Use `completed` or `failed` for each dispatch attempt, `omitted` when the chosen mode
-excludes the stage, and `unavailable` when a selected stage cannot be dispatched. Record the
+or its routing rules skip the stage, and `unavailable` when a selected stage cannot be dispatched. Record the
 requested model and effort for each attempt, then the actual model and effort from runtime
 metadata. Write `unknown` for each actual value the runtime cannot confirm. For an omitted or
 unavailable stage, record the reason. Keep retries as separate entries.
 
+Store these planning-stage entries in a JSONL sidecar beside the run record so they can be counted
+without interpreting prose. Follow the [planning-stage record format](../../../scripts/closed-loop/plan-stage-usage.md).
+
 **Write each entry when the event happens, not in a batch at the end.** A batch is exactly what a
-compaction eats. **Step 9 builds its comment by reading this file, never by recalling the run.**
+compaction eats. **Step 9 reads the run record and its planning-stage sidecar to build the comment.**
 
 ## Seams
 
@@ -639,9 +642,9 @@ reading code can be wrong in a way static review cannot catch — most often bec
 the one being read (middleware, DI wiring, the database) already handles the case. Step 8's runtime
 stage is usually enough to check.
 
-Finally, read the run record and work down it to put every entry into one PR comment, together with
-any further call not already visible in a commit message or the PR description. Every trip-wire
-recorded rather than halted on lands here, and the file is the only place they all survive.
+Finally, read the run record and the planning-stage sidecar. Put the entries into one PR comment,
+together with any further call not already visible in a commit message or the PR description.
+Include every trip-wire recorded rather than halted on.
 
 ## Delegating without double-asking
 
