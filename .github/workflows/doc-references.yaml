@@ -7,11 +7,15 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: document-references-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   doc-references:
     uses: ./.github/workflows/md-lint.yaml
     with:
-      check: references
+      check: ${{ github.event_name == 'pull_request' && 'pull-request' || 'references' }}
     permissions:
       contents: read
       pull-requests: write

@@ -53,6 +53,9 @@ on:
       - 'scripts/**'
   pull_request:
     paths:
+      - '.github/actions/setup-mise/**'
+      - 'mise.toml'
+      - 'mise.tool.toml'
       - '.github/workflows/eslint.yaml'
       - 'scripts/**'
   schedule:

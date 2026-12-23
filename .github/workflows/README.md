@@ -16,6 +16,31 @@ The `gen-*-artifacts-check` workflows protect the invariant "the committed gener
 
 Because these workflows pin their generators through `mise.toml`, that file is an input to most of them. A `paths` filter matches whole files, so a bump to any unrelated tool in that shared lockfile also triggers them — including the Postgres-backed `gen-db` job. That over-triggering is accepted deliberately: a generator version bump is exactly the change that should be re-verified, and splitting `mise.toml` to narrow the trigger would cost more than the occasional extra run.
 
+| Check or run | What can be skipped | Evidence |
+| --- | --- | --- |
+| Markdown format | The format step on a PR with no changes to Markdown or its tooling | `scripts/markdown-format-needed.sh` compares the checked-out PR merge commit to its first parent after checking the second parent against the event's head. When the comparison is unavailable, the shared job runs format as well as references. |
+| Document references | An obsolete execution for the same PR | References can break when any cited file moves or is deleted, so the latest PR run always checks them. Format shares its runner and setup when needed. |
+| Deploy Docs and Pinned Dependency Updates | An obsolete PR preview or PR test run | Each cancels only runs in the PR's concurrency group. Production Pages deployments and scheduled or manually dispatched dependency updates keep their run policy. |
+
+PR path filters include the shared `setup-mise` action and both mise configuration files when
+the check installs tools through that action. The generated artifact checks also watch the root
+makefile. The dependency and Pages checks include their directly used composite actions and build
+inputs. The declarations cover changes to the mechanism that runs each check as well as changes
+to the source it checks.
+
+Compare capacity using the GitHub run and job records for each PR head. Count runs, count jobs
+that actually started (excluding skipped jobs), and sum the time between job start and completion.
+The baseline at `992cf5643` was 16 runs, 23 jobs and 3,931 job-seconds. Markdown format and
+references accounted for two jobs and 141 job-seconds. The combined job uses one slot when both
+checks are needed, with the savings measured after CI runs on a comparable change.
+
+Any future reuse of a successful run needs to prove that the verified Git tree and the tree
+being accepted are equivalent for that check, including its workflow, toolchain and inputs.
+Use the GitHub Actions run's event, identity, head and conclusion as provenance. Cache entries
+and commit statuses alone are insufficient. Keep execution as the fallback whenever the proof is
+incomplete. Historical runs without active jobs can stay as operational records and do not belong
+in the runner usage total.
+
 ## Result Comments
 
 A pull request here runs some thirty checks and nearly every one of them can comment. A comment per passing check states what no one asked and buries the one comment that has something to say, so a result comment is **created only when the check has something to report**. The `status` input on `upsert-pr-comment` carries that verdict: the literal `success` is the only value that suppresses a comment, and every other value — including the empty string a cut-off job leaves behind — posts one.
@@ -127,7 +152,7 @@ All three rules live in one check rather than three, because they are not three 
 |Worker Boot Check|`worker-boot-check.yaml`|Verify the worker entrypoint boots (DI / DB) and rejects an unknown worker|
 |Outbox Relay Boot Check|`outbox-relay-boot-check.yaml`|Verify the outbox relay boots (DI / DB) on the realtime channel and shuts down cleanly|
 |Dockerfile Lint|`docker-lint.yaml`|Run hadolint on Dockerfiles (via go_tool_runner)|
-|Markdown Lint|`md-lint.yaml`|Lint Markdown shape with markdownlint, validate every ` ```mermaid ` fence with the real parser, and check the `.claude/**` skill / agent definitions against reality and their `.codex/**` counterparts|
+|Markdown and Document References|`doc-references.yaml`, `md-lint.yaml`|Run reference and skill checks on every PR. On Markdown or formatting-tool changes, use the same job for markdownlint and Mermaid validation.|
 |Commitlint|`commitlint.yaml`|Lint every commit message the PR adds to the base branch — the route the `commit-msg` hook cannot cover|
 |Pin Actions Check|`pin-actions-check.yaml`|Verify GitHub Actions are pinned to a SHA (supply-chain hardening)|
 |Pin Images Check|`pin-images-check.yaml`|Verify Docker base images are pinned to a digest per the lockfile (supply-chain hardening)|
@@ -366,7 +391,7 @@ Severity for the OSV gate comes from the advisory's own rating and falls back to
 [CI Gate](ci-gate.yaml) runs on every PR and does not start any other CI. Each workflow
 declares its own `pull_request.paths` or `pull_request.branches`. A documentation-only
 change does not start Go Test or OpenAPI generation. A Go-only change does not start
-Markdown formatting or Mermaid lint. [Reference checks](doc-references.yaml) run separately
+Markdown formatting or Mermaid lint. [Reference checks](doc-references.yaml) run for every PR
 because code can cite ADRs and a file deletion or rename can break a reference. Trivy and
 OSV promotion scans run based on the destination branch, regardless of the diff.
 
