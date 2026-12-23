@@ -75,4 +75,5 @@ case "$hook_mode" in
     export PATH
     describe_rtk 'ホームフックの PATH' "$(command -v rtk || :)"
     ;;
+  *) exit 2 ;;
 esac
