@@ -110,6 +110,44 @@ func TestNewNoopWorkerMetrics(t *testing.T) {
 	})
 }
 
+func TestNewObservedWorkerMetrics(t *testing.T) {
+	t.Parallel()
+
+	metrics := NewObservedWorkerMetrics(t)
+	require.NotNil(t, metrics.WorkerMetrics)
+	metrics.Failed(t.Context())
+	var collected metricdata.ResourceMetrics
+	require.NoError(t, metrics.reader.Collect(t.Context(), &collected))
+	_, found := findMetric(collected, "worker.failed")
+	assert.True(t, found)
+}
+
+func TestObservedWorkerMetrics_CounterValue(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("指定したカウンターの合計を返す", func(t *testing.T) {
+			t.Parallel()
+
+			metrics := NewObservedWorkerMetrics(t)
+			metrics.Failed(t.Context())
+			metrics.DLQ(t.Context())
+			metrics.DLQ(t.Context())
+			assert.Equal(t, int64(2), metrics.CounterValue(t, "worker.dlq"))
+		})
+
+		t.Run("指定したカウンターが未記録なら -1 を返す", func(t *testing.T) {
+			t.Parallel()
+
+			metrics := NewObservedWorkerMetrics(t)
+			metrics.Failed(t.Context())
+			assert.Equal(t, int64(-1), metrics.CounterValue(t, "worker.dlq"))
+		})
+	})
+}
+
 func TestNewNoopHTTPClientMetrics(t *testing.T) {
 	t.Parallel()
 
