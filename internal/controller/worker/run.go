@@ -289,6 +289,11 @@ func (r *run) handleResult(ctx context.Context, m worker.Message, err error) {
 		r.e.met.Retried(ctx)
 		r.e.log.Named("worker.process").Warn(ctx, "retryable failure, nacked", fields...)
 	case catPermanent:
+		if r.failure == nil {
+			r.cb.onSuccess()
+			r.e.log.Named("worker.process").Warn(ctx, "permanent failure, deferred to broker redrive", fields...)
+			return
+		}
 		if ferr := r.routePermanent(ctx, m, err); ferr != nil { // A5
 			// dead-letter 退避に失敗した。実際には退避できていないため DLQ 計上・成功ログは出さず、
 			// Ack もしない（暗黙の再配送へ委ねる）。退避先障害は下流失敗として circuit へ計上する。
@@ -308,11 +313,9 @@ func (r *run) handleResult(ctx context.Context, m worker.Message, err error) {
 // routePermanent は、Permanent を FailureHandler へ退避してから Ack します。
 // 退避に失敗した場合は Ack せず、その error を返します（呼び出し元が circuit / ログを分岐する）。
 func (r *run) routePermanent(ctx context.Context, m worker.Message, cause error) error {
-	if r.failure != nil {
-		if err := r.failure.Fail(ctx, m, cause); err != nil {
-			r.logErr(ctx, "worker.failure", "failure handler error", err)
-			return err
-		}
+	if err := r.failure.Fail(ctx, m, cause); err != nil {
+		r.logErr(ctx, "worker.failure", "failure handler error", err)
+		return err
 	}
 	r.ack(ctx, m)
 	return nil

@@ -33,7 +33,7 @@ These are easy to conflate. The circuit breaker is applied to the **intake side*
 The engine is **completed against the in-memory fake** (`internal/usecase/boundary/worker/testkit`, the `Fake` test double); all engine tests are green without a real broker. Test names map to invariant IDs A1–A7 / B1–B4 / C1 (engine) plus D1–D3 (O11Y). Key ones:
 
 - A1/A2: `Ack` only after success; `NackWithBackoff` (per-message exponential + jitter) on Retryable.
-- A5: Permanent → `FailureHandler` → `Ack`; Fatal → stop.
+- A5: After a Permanent failure, acknowledge only after the configured `FailureHandler` succeeds. With no handler, leave the message unacknowledged for broker redrive. Fatal stops the engine.
 - A6: a single message's panic is recovered and does not take down the engine.
 - B1/B2/B3: concurrency cap / in-flight cap / `PartitionKey` serialization.
 - B4: circuit breaker (Open pauses intake; Half-open recovers).
