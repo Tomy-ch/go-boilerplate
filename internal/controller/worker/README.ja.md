@@ -33,7 +33,7 @@
 engine は **in-memory fake**（`internal/usecase/boundary/worker/testkit` の `Fake` テストダブル）に対して完成し、実 broker 無しで全テストが green。テスト名は不変条件 ID A1–A7 / B1–B4 / C1（engine）＋ D1–D3（O11Y）にマップ。主なもの：
 
 - A1/A2：成功時のみ `Ack`、Retryable で `NackWithBackoff`（per-message 指数 + jitter）。
-- A5：Permanent → `FailureHandler` → `Ack`、Fatal → 停止。
+- A5：Permanent は設定した `FailureHandler` が成功してから Ack する。未設定なら Ack せずブローカーの redrive に委ねる。Fatal はエンジンを停止する。
 - A6：1 メッセージの panic を recover し engine を巻き込まない。
 - B1/B2/B3：同時数上限 / in-flight 上限 / `PartitionKey` 直列化。
 - B4：サーキットブレーカ（Open で intake 停止、Half-open で回復）。

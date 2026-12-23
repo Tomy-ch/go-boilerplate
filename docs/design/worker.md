@@ -66,7 +66,7 @@ stateDiagram-v2
     end note
 ```
 
-- **Signals**: `onFailure` = handler Retryable failure + poll error / `onSuccess` = handler success + Permanent routed.
+- **Signals**: `onFailure` = handler Retryable failure + poll error + FailureHandler failure / `onSuccess` = handler success + Permanent routed or deferred to broker redrive.
 - AIMD is not used. cooldown is the exponential backoff from `pkg/backoff` (default 1s → 30s cap).
 
 ### 2.3 message processing (`run.process` / `run.handleResult`, A1/A2/A5/A6)
@@ -78,11 +78,14 @@ stateDiagram-v2
     Received --> Handling: acquire concurrency semaphore → Handle (Extend heartbeat alongside)
     Handling --> Acked: success(nil) → Ack (A1) / circuit.onSuccess
     Handling --> Nacked: Retryable / recovered panic → Nack = redeliver (A2/A6) / circuit.onFailure
-    Handling --> DeadLettered: Permanent → FailureHandler.Fail → Ack (A5) / circuit.onSuccess
+    Handling --> DeadLettered: Permanent with successful FailureHandler → Ack / circuit.onSuccess
+    Handling --> AwaitRedelivery: Permanent without FailureHandler / circuit.onSuccess
+    Handling --> AwaitRedelivery: FailureHandler failure / circuit.onFailure
     Handling --> EngineStop: Fatal → triggerFatal (engine stops, this message not Acked)
     Acked --> [*]
     Nacked --> [*]
     DeadLettered --> [*]
+    AwaitRedelivery --> [*]
     Skipped --> [*]
     EngineStop --> [*]
 
@@ -180,9 +183,13 @@ sequenceDiagram
         E->>C: Ack (= DeleteMessage)
     else Retryable / panic
         E->>C: Nack (= visibility 0, redeliver)
-    else Permanent
+    else Permanent with FailureHandler
         E->>F: Fail (= DLQ SendMessage)
-        E->>C: Ack
+        opt FailureHandler succeeded
+            E->>C: Ack
+        end
+    else Permanent without FailureHandler
+        Note over E,Q: Broker redrive handles the unacknowledged message
     else Fatal
         E->>E: triggerFatal → engine stops
     end
@@ -246,7 +253,7 @@ flowchart LR
 | **circuit breaker** | The 3-state machine (Closed/Open/HalfOpen) that stops intake on continued downstream failure (B4). |
 | **cooldown** | How long it stays Open. Grows per trip via the exponential backoff in `pkg/backoff`. |
 | **Ack / Nack / Extend** | Confirm-and-delete / return for redelivery / extend lease (visibility). Methods of the Consumer port. |
-| **Retryable / Permanent / Fatal** | Error classification sentinels (`apperror`). Nack-redeliver / route to FailureHandler then Ack / stop the engine. |
+| **Retryable / Permanent / Fatal** | Error classification sentinels (`apperror`). Nack-redeliver / route to an app or broker dead-letter path / stop the engine. |
 | **FailureHandler / DeadLetter / DLQ** | The dead-letter seam for permanent failures / its SQS implementation / the dead-letter queue. |
 | **redrive** | The SQS IaC setting that auto-sends to the DLQ past `maxReceiveCount`. The app's general path is the FailureHandler. |
 | **drain (`DrainTimeout`)** | On stop, wait for in-flight up to a deadline. Unfinished messages are not Acked = redelivered. |

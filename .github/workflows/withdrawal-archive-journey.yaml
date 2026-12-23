@@ -195,7 +195,15 @@ jobs:
           image="$(docker compose -f docker-compose.yaml --profile development config --format json | jq -er '.services.garage.image')"
           docker create --name garage --network "$NETWORK" --network-alias garage \
             -p 127.0.0.1:3900:3900 --entrypoint /garage "$image" -c /etc/garage.toml server
-          trap 'docker rm -f garage >/dev/null' EXIT
+          worker_pid=
+          cleanup() {
+            if [[ -n "$worker_pid" ]]; then
+              kill "$worker_pid" 2>/dev/null || true
+              wait "$worker_pid" 2>/dev/null || true
+            fi
+            docker rm -f garage >/dev/null
+          }
+          trap cleanup EXIT
           docker cp docker/garage/garage.toml garage:/etc/garage.toml
           docker start garage
           garage() { docker exec garage /garage "$@"; }
@@ -220,3 +228,40 @@ jobs:
           export OUTBOX_QUEUE_URL CONSUMER_QUEUE_DLQ_URL
           export CONSUMER_QUEUE_URL="$OUTBOX_QUEUE_URL"
           make withdrawal-archive-journey-ci
+
+          broker_sqs() { aws --endpoint-url "$ENDPOINT_CONSUMER_QUEUE" sqs "$@"; }
+          broker_sqs create-queue --queue-name gobp-poison-dlq >/dev/null
+          broker_dlq=$(queue_url gobp-poison-dlq)
+          dlq_arn=$(broker_sqs get-queue-attributes --queue-url "$broker_dlq" \
+            --attribute-names QueueArn --query Attributes.QueueArn --output text)
+          redrive=$(jq -cn --arg arn "$dlq_arn" \
+            '{RedrivePolicy: ({deadLetterTargetArn: $arn, maxReceiveCount: 2} | tojson)}')
+          broker_sqs create-queue --queue-name gobp-poison-source --attributes "$redrive" >/dev/null
+          broker_source=$(queue_url gobp-poison-source)
+          poison='not-a-withdrawal-event'
+          attrs='{"event_type":{"DataType":"String","StringValue":"user.withdrawn.v1"}}'
+          poison_id=$(broker_sqs send-message --queue-url "$broker_source" --message-body "$poison" \
+            --message-attributes "$attrs" --query MessageId --output text)
+          test -n "$poison_id"
+          worker_log="$RUNNER_TEMP/withdrawal-worker-redrive.log"
+          CONSUMER_QUEUE_URL="$broker_source" CONSUMER_QUEUE_DLQ_URL='' \
+            CONSUMER_QUEUE_VISIBILITY_TIMEOUT=1 CONSUMER_QUEUE_WAIT_TIME_SECONDS=1 \
+            WORKER_EXTEND_INTERVAL=0s METRICS_PORT=6063 \
+            timeout --kill-after=5s 45s ./bin/journey-app worker withdrawal-archive >"$worker_log" 2>&1 &
+          worker_pid=$!
+          delivered=
+          for _ in {1..15}; do
+            kill -0 "$worker_pid" 2>/dev/null || { echo "::error::Redrive test worker exited early"; exit 1; }
+            message=$(broker_sqs receive-message --queue-url "$broker_dlq" --wait-time-seconds 2 \
+              --max-number-of-messages 1 --output json)
+            if jq -e --arg body "$poison" 'any(.Messages[]?; .Body == $body)' <<<"$message" >/dev/null; then
+              delivered=yes
+              break
+            fi
+          done
+          test "$delivered" = yes || { echo "::error::Broker DLQ did not receive the invalid event"; exit 1; }
+          awk -F '\t' '$3 == "worker.process" && $5 == "permanent failure, deferred to broker redrive" { print $6 }' "$worker_log" \
+            | jq -se --arg id "$poison_id" '[.[] | select(.message_id == $id) | .receive_count] | index(1) != null and any(.[]; . >= 2)' >/dev/null \
+            || { echo "::error::Expected the worker to delegate the first delivery and a redelivery to the broker"; exit 1; }
+          awk '/permanent failure, routed to dead-letter/ { found = 1 } END { exit found }' "$worker_log" \
+            || { echo "::error::Worker reported an app-side dead-letter success"; exit 1; }
