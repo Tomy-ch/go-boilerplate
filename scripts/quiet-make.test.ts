@@ -38,11 +38,12 @@ function run(command: string, args: string[], input?: string) {
   return new Promise<{ code: number; stdout: string; stderr: string }>((done, fail) => {
     const child = execFile(command, args, { cwd: directory, env, encoding: "utf8", timeout: 8_000 },
       (error, stdout, stderr) => {
-        if (error && typeof error.code !== "number") {
+        const code = error ? error.code : 0;
+        if (typeof code !== "number") {
           fail(error);
           return;
         }
-        done({ code: error?.code ?? 0, stdout, stderr });
+        done({ code, stdout, stderr });
       });
     child.stdin?.end(input);
   });
