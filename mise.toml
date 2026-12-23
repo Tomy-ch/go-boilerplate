@@ -78,7 +78,7 @@ rtk = "0.51.0"
 uv = "0.13.13"
 # Python 実装だが実行環境を同梱した単体バイナリで配布されるため、python/*.in ではなく
 # aqua backend で入れる。
-"aqua:bridgecrewio/checkov" = "3.4.14"
+"aqua:bridgecrewio/checkov" = "3.4.5"
 
 # Docker イメージのバージョン。[tools] は mise の解決対象専用のため [env] で宣言する。
 [env]
