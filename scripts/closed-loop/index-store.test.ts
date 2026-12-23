@@ -5,6 +5,7 @@ import {
   needsSend,
   findByWindow,
   parseIndex,
+  parseWritableIndex,
   pendingEntries,
   retireCandidateComments,
   upsert,
@@ -14,6 +15,37 @@ import {
 
 const entry = (o: Partial<IndexEntry> & { windowId: string }): IndexEntry => ({ updatedAt: 0, ...o });
 const store = (...entries: IndexEntry[]): IndexStore => ({ entries });
+
+describe("parseWritableIndex", () => {
+  it("旧形式と有効な関連を維持する", () => {
+    const index = { entries: [
+      { windowId: "old", feedbackIssue: 3, commentPending: true },
+      { windowId: "new", parentIssue: 4, branch: "feature/new", updatedAt: 15, candidateComment: "retired" },
+      { windowId: "waiting", commentPending: false },
+    ] };
+    expect(parseWritableIndex(index).entries).toMatchObject([
+      { windowId: "old", feedbackIssue: 3, updatedAt: 0, commentPending: true },
+      index.entries[1],
+      { windowId: "waiting", updatedAt: 0 },
+    ]);
+  });
+
+  it.each([
+    null, {}, { unrelated: [] }, { entries: "invalid" }, { entries: [], extra: 1 },
+    ...[
+      null, "invalid", {}, { windowId: 1 }, { windowId: " " }, { windowId: "w", feedbackIssue: "3" },
+      { windowId: "w", feedbackIssue: -1 }, { windowId: "w", parentIssue: 1.5 },
+      { windowId: "w", parentIssue: 2 ** 53 }, { windowId: "w", updatedAt: -1 },
+      { windowId: "w", updatedAt: "1" }, { windowId: "w", branch: null },
+      { windowId: "w", commentPending: "yes" }, { windowId: "w", candidateComment: true },
+      { windowId: "w", unknown: 7 },
+    ].map((entry) => ({ entries: [{ windowId: "safe", feedbackIssue: 5 }, entry] })),
+    { entries: [{ windowId: "w" }, { windowId: "w" }] },
+    { entries: [{ windowId: "a", feedbackIssue: 7 }, { windowId: "b", feedbackIssue: 7 }] },
+  ])("異常な索引全体を拒否する (%j)", (raw) => {
+    expect(() => parseWritableIndex(raw)).toThrow(/送出索引/);
+  });
+});
 
 describe("parseIndex", () => {
   describe("正常系", () => {

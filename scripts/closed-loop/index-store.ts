@@ -34,6 +34,42 @@ export type IndexStore = {
 
 const EMPTY: IndexStore = { entries: [] };
 
+export function isIssueNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+}
+
+const indexFields: Record<string, (value: unknown) => boolean> = {
+  windowId: (value) => typeof value === "string" && value.trim() !== "",
+  branch: (value) => typeof value === "string",
+  parentIssue: isIssueNumber,
+  feedbackIssue: isIssueNumber,
+  commentPending: (value) => typeof value === "boolean",
+  candidateComment: (value) => value === "retired",
+  updatedAt: (value) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0,
+};
+
+export function parseWritableIndex(raw: unknown): IndexStore {
+  if (typeof raw !== "object" || raw === null || Object.keys(raw).length !== 1
+    || !("entries" in raw) || !Array.isArray(raw.entries)) {
+    throw new Error("送出索引の形式が不正です");
+  }
+  const ids = new Set<string>();
+  const issues = new Set<number>();
+  for (const item of raw.entries as unknown[]) {
+    if (typeof item !== "object" || item === null || !("windowId" in item) || typeof item.windowId !== "string"
+      || !Object.entries(item).every(([key, value]) => Object.hasOwn(indexFields, key) && indexFields[key](value))) {
+      throw new Error("送出索引に不正な項目があります");
+    }
+    if (ids.has(item.windowId)) throw new Error("送出索引に同じ窓が複数あります");
+    ids.add(item.windowId);
+    if ("feedbackIssue" in item && isIssueNumber(item.feedbackIssue)) {
+      if (issues.has(item.feedbackIssue)) throw new Error("送出索引に同じ Issue 番号が複数あります");
+      issues.add(item.feedbackIssue);
+    }
+  }
+  return parseIndex(raw);
+}
+
 /**
  * 索引を解析する。
  *

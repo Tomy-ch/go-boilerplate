@@ -14,6 +14,12 @@ describe("parseSendMode", () => {
       expect(parseSendMode(["--preview-summary", "window-1", "session-1"]))
         .toEqual({ mode: "preview", windowId: "window-1", sessionId: "session-1" });
     });
+
+    it("対象窓を指定した明示再試行を分ける", () => {
+      expect(parseSendMode(["--retry-unconfirmed", "w1"])).toEqual({ mode: "retry", windowId: "w1" });
+      expect(parseSendMode(["--retry-unconfirmed", "w1", "--transcripts", "/example"]))
+        .toEqual({ mode: "retry", windowId: "w1", transcripts: "/example" });
+    });
   });
 
   describe("異常系", () => {
@@ -24,6 +30,12 @@ describe("parseSendMode", () => {
       ["--preview-summary", "window"],
       ["--preview-summary", "window", "session", "--dry-run"],
       ["--dry-run", "--preview-summary", "window", "session"],
+      ["--retry-unconfirmed"],
+      ["--retry-unconfirmed", "../window"],
+      ["--retry-unconfirmed", "w1", "--dry-run"],
+      ["--retry-unconfirmed", "w1", "--dry-run", "/"],
+      ["--retry-unconfirmed", "w1", "--transcripts", ""],
+      ["--retry-unconfirmed", "w1", "--transcripts", "--no-summary"],
       ["--transcripts"],
       ["--transcripts", "--dry-run"],
       ["--dry-run", "--dry-run"],
