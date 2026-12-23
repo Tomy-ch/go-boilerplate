@@ -218,7 +218,7 @@ Each tool runs where its findings can actually change: a PR surfaces the risk th
 | DevSkim | all PRs | `develop` / `staging` / `production` / `release/*` | weekly |
 | Bearer | Go / TypeScript-change PRs | same as above | weekly |
 | ESLint (security) | TypeScript-workspace-change PRs | same as above | weekly |
-| SonarQube Cloud | Go / TypeScript / `sonar-project.properties`-change PRs | same as above | — (see below) |
+| SonarQube Cloud | Go / JavaScript / TypeScript, scanner config, or workflow changes | — | — (see below) |
 | lockfile-lint | lockfile-change PRs | — | — |
 | Spectral (OpenAPI) | spec-change PRs | `release/*` / deploy branches | — |
 | capslock | `go.mod`-change PRs | — | — |
@@ -234,7 +234,7 @@ GitHub does not honour a scheduled time exactly — a run can start well after i
 
 DAST takes `03:00`. It is placed behind every file-reading scanner because it is the only one that builds and boots the application before it scans, so it is the longest and the least useful to have queued ahead of anything else.
 
-SonarQube Cloud has no slot. Its free plan analyzes one branch per organization and refuses every other one, so a scheduled branch analysis cannot succeed here — it runs on pull requests, where the vendor exempts that limit, and on a push to a protected branch to keep the code-scanning baseline. `05:00` is the slot it gave up and stays free; the next scheduled workflow takes it.
+SonarQube Cloud runs only for pull requests and fetches findings for the PR being analyzed. The SonarQube Cloud API refused access to the release branch analysis under its restrictions on non-main branches. Existing SonarQube Cloud alerts on protected branches may stay open until an analysis of the same ref updates them.
 
 #### Notification triggers
 

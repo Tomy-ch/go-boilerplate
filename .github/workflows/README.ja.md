@@ -218,7 +218,7 @@ PR 会話のコメントとインラインレビューのスレッドは別々�
 | DevSkim | 全 PR | `develop` / `staging` / `production` / `release/*` | 週次 |
 | Bearer | Go / TypeScript 変更 PR | 同上 | 週次 |
 | ESLint（security） | TypeScript ワークスペース変更 PR | 同上 | 週次 |
-| SonarQube Cloud | Go / TypeScript / `sonar-project.properties` 変更 PR | 同上 | — （下記参照） |
+| SonarQube Cloud | Go / JavaScript / TypeScript、スキャナ設定、ワークフローの変更 | — | — （下記参照） |
 | lockfile-lint | lockfile 変更 PR | 不要 | 不要 |
 | Spectral（OpenAPI） | spec 変更 PR | `release/*` / デプロイ先ブランチ | 不要 |
 | capslock | `go.mod` 変更 PR | 不要 | 不要 |
@@ -234,7 +234,7 @@ GitHub は指定時刻を厳密には守らず、負荷次第でスロットよ�
 
 DAST は `03:00` に入ります。スキャンの前にアプリケーションをビルドして起動する唯一のワークフローで、いちばん長く、他の前に並べても得るものが無いため、ファイルを読むだけのスキャナ群より後ろに置いています。
 
-SonarQube Cloud にスロットはありません。無料プランは organization ごとに 1 ブランチしか解析せず他は拒否するため、定期実行のブランチ解析はここでは成功し得ません。ベンダーが例外としている pull request と、code scanning のベースラインを保つための保護ブランチへの push でだけ走ります。`05:00` は SonarQube Cloud が手放したスロットで、空いたままです。次に増える定期実行がそこを取ります。
+SonarQube Cloud は pull request でのみ実行し、対象 PR の所見を取得します。release ブランチは Sonar プロジェクトの main ブランチではないため、SonarQube Cloud API は解析結果へのアクセスを拒否しました。保護ブランチにある既存の SonarQube Cloud アラートは、同じ ref の解析で更新されるまで残ることがあります。
 
 #### 検出通知のトリガー
 
