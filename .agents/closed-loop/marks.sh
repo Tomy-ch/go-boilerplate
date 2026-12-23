@@ -63,14 +63,15 @@ LOCK_DIR="${LOOP_DIR}/.rotate.lock"
 LOCK_HELD=0
 
 acquire_lock() {
+  attempts=${1:-50}
   attempt=0
-  while [ "${attempt}" -lt 50 ]; do
+  while [ "${attempt}" -lt "${attempts}" ]; do
     if mkdir "${LOCK_DIR}" 2>/dev/null; then
       LOCK_HELD=1
       return 0
     fi
     attempt=$((attempt + 1))
-    sleep 0.1
+    [ "${attempt}" -ge "${attempts}" ] || sleep 0.1
   done
   return 1
 }
@@ -90,6 +91,7 @@ Usage:
   marks.sh --list     Print the current window's marks as `<name> <epoch>` lines
   marks.sh --window   Print the current window id (opening one if none exists)
   marks.sh --names    Print the writable mark names
+  marks.sh --checkout Record a checkout in open windows with a work stamp
   marks.sh --hook <event>
                       Called from a hook. <event> is one of:
                         session-start  rotate when `source` ends a window, else continue
@@ -149,6 +151,12 @@ open_window() {
     current_window_unsafe
     return 0
   }
+  open_window_locked
+  release_lock
+  printf '%s' "${id}"
+}
+
+open_window_locked() {
   close_window
   id=$(new_window_id)
   mkdir -p "${LOOP_DIR}/marks/${id}"
@@ -158,17 +166,58 @@ open_window() {
   # 新窓を指す瞬間を作らないため。同一ディレクトリ内の mv は原子的に置き換わる。
   printf '%s\n' "${id}" >"${CURRENT_FILE}.tmp.$$"
   mv "${CURRENT_FILE}.tmp.$$" "${CURRENT_FILE}"
-  release_lock
-  printf '%s' "${id}"
 }
 
 # Stamping the outgoing window is what makes a window a closed interval. Without it the last
 # phase of every window would run to infinity, and no duration could be computed for it.
 close_window() {
-  id=$(current_window_unsafe) || return 0
+  id=${1:-}
+  if [ -z "${id}" ]; then
+    id=$(current_window_unsafe) || return 0
+  fi
   dir="${LOOP_DIR}/marks/${id}"
   [ -d "${dir}" ] || return 0
-  [ -f "${dir}/closedAt" ] || date +%s >>"${dir}/closedAt"
+  [ -f "${dir}/closedAt" ] && return 0
+  if [ -f "${dir}/branchObservations" ]; then
+    append_branch_observation "${dir}" closedAt
+  fi
+  date +%s >>"${dir}/closedAt"
+}
+
+close_current_window() {
+  [ -f "${CURRENT_FILE}" ] || return 0
+  acquire_lock || return 0
+  close_window
+  release_lock
+}
+
+append_branch_observation() {
+  dir=$1
+  branch=$(git -C "${REPO_ROOT}" symbolic-ref --quiet HEAD 2>/dev/null) || branch=-
+  commit=-
+  if [ "$2" = commitAt ]; then
+    commit=$(git -C "${REPO_ROOT}" rev-parse --verify HEAD 2>/dev/null) || commit=-
+  fi
+  printf '%s\t%s\n' "${branch}" "${commit}" 2>/dev/null >>"${dir}/branchObservations" || :
+}
+
+observe_checkout() {
+  for pointer in "${LOOP_DIR}/current" "${LOOP_DIR}"/current.codex.*; do
+    [ -f "${pointer}" ] || continue
+    case "${pointer##*/}" in
+      current) session_id="" ;;
+      current.codex.*) session_id=${pointer##*/current.codex.} ;;
+    esac
+    select_current_file
+    [ "${CURRENT_FILE}" = "${pointer}" ] || continue
+    acquire_lock 1 || continue
+    id=$(current_window_unsafe) || id=""
+    dir="${LOOP_DIR}/marks/${id}"
+    if [ -n "${id}" ] && [ -f "${dir}/branchObservations" ] && ! is_window_closed "${id}"; then
+      append_branch_observation "${dir}" checkout
+    fi
+    release_lock
+  done
 }
 
 # 現在の窓を読むだけで、無ければ開かない。診断や一覧のように「見るだけ」の経路が
@@ -203,20 +252,34 @@ is_window_closed() {
 # stamping it would record the open twice.
 stamp_mark() {
   name=$1
-  id=$(current_window)
+  mkdir -p "${LOOP_DIR}"
+  acquire_lock || return 0
+  id=$(current_window_unsafe) || open_window_locked
   if is_window_closed "${id}"; then
     case "${name}" in
-      closedAt) return 0 ;;
-      openedAt)
-        open_window >/dev/null
+      closedAt)
+        release_lock
         return 0
         ;;
-      *) id=$(open_window) ;;
+      openedAt)
+        open_window_locked
+        release_lock
+        return 0
+        ;;
+      *) open_window_locked ;;
     esac
   fi
   dir="${LOOP_DIR}/marks/${id}"
   mkdir -p "${dir}"
-  date +%s >>"${dir}/${name}"
+  if [ "${name}" = closedAt ]; then
+    close_window "${id}"
+  else
+    if [ "${name}" != openedAt ]; then
+      append_branch_observation "${dir}" "${name}"
+    fi
+    date +%s >>"${dir}/${name}"
+  fi
+  release_lock
 }
 
 select_current_file
@@ -231,6 +294,9 @@ case "${1:-}" in
   --window)
     current_window
     printf '\n'
+    ;;
+  --checkout)
+    observe_checkout
     ;;
   --list)
     id=$(current_window_unsafe) || exit 0
@@ -248,7 +314,7 @@ case "${1:-}" in
     session_id=""
     if [ "${3:-}" != "codex" ] && [ "${2:-}" = "session-end" ]; then
       select_current_file
-      close_window
+      close_current_window
       exit 0
     fi
     # The payload arrives on stdin. Reading it must never be able to fail the hook, so every step
@@ -283,7 +349,7 @@ case "${1:-}" in
       record_codex_transcript "${id}"
     fi
     if [ "${2}" = "session-end" ]; then
-      close_window
+      close_current_window
       exit 0
     fi
 

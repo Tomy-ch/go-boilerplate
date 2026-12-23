@@ -19,6 +19,7 @@ import { issueTitle, renderObservation, type Observation } from "../issue";
 import { foldWindowEvents } from "../report";
 import { collectWindows, isSubstantive, phasesOf, representativeAt, type MarksReader, type Window } from "../windows";
 import { parseSendMode, publicSkillCounts } from "./policy";
+import { resolveWindowPullRequest } from "./provenance";
 import { previewSummary } from "./summary";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -89,7 +90,7 @@ function acquireSendLock(): boolean {
 }
 
 function gh(args: string[]): string {
-  return execFileSync("gh", args, { encoding: "utf8" }).trim();
+  return execFileSync("gh", args, { cwd: REPO_ROOT, encoding: "utf8" }).trim();
 }
 
 function runModel(prompt: string): string {
@@ -102,29 +103,6 @@ function runModel(prompt: string): string {
     stdio: ["pipe", "pipe", "ignore"],
     timeout: SUMMARY_TIMEOUT_MS,
   });
-}
-
-/** 窓のブランチ。打刻には無いので git から引く。窓ごとに違う値は取れないため現在値を使う。 */
-function currentBranch(): string | undefined {
-  try {
-    const b = execFileSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], { encoding: "utf8" }).trim();
-    return b === "HEAD" ? undefined : b;
-  } catch {
-    return undefined;
-  }
-}
-
-/** ブランチに紐づく PR 番号。無ければ undefined。 */
-function prFor(branch: string): number | undefined {
-  try {
-    const out = gh(["pr", "list", "--head", branch, "--state", "all", "--limit", "1", "--json", "number"]);
-    const parsed: unknown = JSON.parse(out);
-    const first = Array.isArray(parsed) ? parsed[0] : undefined;
-    const n = typeof first === "object" && first !== null ? (first as { number?: unknown }).number : undefined;
-    return typeof n === "number" ? n : undefined;
-  } catch {
-    return undefined;
-  }
 }
 
 /**
@@ -226,7 +204,6 @@ function declaredSkills(): ReadonlySet<string> {
 type SendContext = {
   dryRun: boolean;
   transcriptsDir?: string;
-  branch?: string;
   skills: ReadonlySet<string>;
 };
 
@@ -234,12 +211,14 @@ function windowObservation(window: Window, closedAt: number, context: SendContex
   const openedAt = representativeAt(window, "openedAt");
   const transcripts = sessionFactsFor(window, context.transcriptsDir, openedAt, closedAt);
   if (!isSubstantive(window, transcripts?.facts)) return undefined;
+  const pullRequest = context.dryRun ? {} : resolveWindowPullRequest(window, closedAt, gh);
 
   return {
     windowId: window.id,
     client: window.codexTranscript === undefined ? "claude" : "codex",
-    branch: context.branch,
-    pr: context.dryRun || context.branch === undefined ? undefined : prFor(context.branch),
+    branch: window.branch,
+    branchState: window.branch === undefined ? window.branchState ?? "missing" : undefined,
+    ...pullRequest,
     openedAt,
     closedAt,
     phases: phasesOf(window).map((p) => ({ from: p.from, to: p.to, sec: p.durationSec })),
@@ -273,8 +252,7 @@ function printSendResult(dryRun: boolean, sent: number, pending: number, retired
 }
 
 function send(dryRun: boolean, transcriptsDir?: string): void {
-  const branch = currentBranch();
-  const context: SendContext = { dryRun, transcriptsDir, branch, skills: declaredSkills() };
+  const context: SendContext = { dryRun, transcriptsDir, skills: declaredSkills() };
   const previous = readIndex();
   let store = retireCandidateComments(previous);
   if (!dryRun && store !== previous) writeIndex(store);
@@ -309,7 +287,7 @@ function send(dryRun: boolean, transcriptsDir?: string): void {
     store = upsert(store, {
       ...existing,
       windowId: window.id,
-      branch,
+      branch: observation.branch,
       feedbackIssue: issueNumber,
       updatedAt: Math.floor(Date.now() / 1000),
     });

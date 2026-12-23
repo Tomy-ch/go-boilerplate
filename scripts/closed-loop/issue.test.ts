@@ -140,6 +140,12 @@ describe("parseObservation", () => {
       expect(parseObservation(renderBody(original))).toEqual(original);
     });
 
+    it("曖昧と欠測を定型値として往復できる", () => {
+      const original = obs({ branchState: "ambiguous", prState: "missing" });
+      expect(renderObservation(original)).toContain("branch_state: ambiguous\npr_state: missing");
+      expect(parseObservation(renderBody(original))).toEqual(original);
+    });
+
     it("H2 節に文章が書き足されても読み返せる", () => {
       const body = `${renderBody(obs({ toolCalls: 5 }))}\nここに AI が Friction を書く\n`;
       expect(parseObservation(body)?.toolCalls).toBe(5);
@@ -154,6 +160,11 @@ describe("parseObservation", () => {
   describe("異常系", () => {
     it("観測ブロックが無ければ undefined を返す", () => {
       expect(parseObservation("## Outcome\n\nふつうの issue")).toBeUndefined();
+    });
+
+    it("認識しない帰属状態は読み込まない", () => {
+      const body = "```yaml closed-loop\nwindow_id: w1\nclient: claude\nbranch_state: 不明\npr_state: 不明\n```";
+      expect(parseObservation(body)).toMatchObject({ branchState: undefined, prState: undefined });
     });
 
     it("ブロックが閉じていなければ undefined を返す", () => {

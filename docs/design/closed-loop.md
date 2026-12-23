@@ -52,6 +52,23 @@ first edit is worth having, and worth knowing it was recovered.
 The moments themselves and the reasoning for each are in `.agents/closed-loop/marks.sh`, which is
 where they belong: the script is what a later reader will open when they wonder why a mark exists.
 
+### Branch and pull request attribution
+
+The first work stamp starts branch attribution. Later stamps and the checkout hook record which
+branch is active in the same checkout. Switching branches before the first work stamp is part of
+preparing the checkout. Changes between stamps are visible only when the checkout hook runs.
+
+The sender uses the branch recorded for the window. A window with conflicting branch samples
+reports `branch_state: ambiguous`. A legacy window, a window with no usable branch sample, or a
+window observed only at a detached HEAD reports `branch_state: missing`.
+
+A pull request must have the recorded branch as its head in the same repository. Pull requests
+that closed before the first work stamp are excluded. A pull request created after the window
+closed needs a commit recorded by `commitAt` in that window. Multiple eligible pull requests leave
+`pr_state: ambiguous`. An unavailable lookup or the absence of an eligible pull request leaves
+`pr_state: missing`. The observation still carries the window's metrics. The sampled commit IDs
+stay in the checkout.
+
 ### Reading negative phase intervals
 
 Each phase uses the first recorded stamp of its endpoints and follows the declared order in

@@ -143,3 +143,5 @@ post-checkout:
   commands:
     vendor-sync:
       run: make vendor-sync
+    closed-loop-branch:
+      run: .agents/closed-loop/marks.sh --checkout || true

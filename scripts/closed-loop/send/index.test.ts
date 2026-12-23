@@ -37,6 +37,7 @@ beforeEach(() => {
   fs.writeFileSync(path.join(mark, "openedAt"), "100\n");
   fs.writeFileSync(path.join(mark, "commitAt"), "150\n");
   fs.writeFileSync(path.join(mark, "closedAt"), "200\n");
+  fs.writeFileSync(path.join(mark, "branchObservations"), "refs/heads/feature/fixture\t-\n");
   index = path.join(root, ".agents/private/closed_loop_index.json");
   fs.mkdirSync(path.dirname(index), { recursive: true });
   fs.mkdirSync(bin);
@@ -66,9 +67,11 @@ const context = name === "claude" ? { input: fs.readFileSync(0, "utf8"), cwd: pr
 fs.appendFileSync(process.env.CALLS, JSON.stringify({ name, args, ...context }) + "\\n");
 if (name === "git") {
   if (args[0] === "ls-tree") process.stdout.write(".claude/skills/known/SKILL.md\\0");
-  else console.log("feature/fixture");
+  else console.log("feature/later");
 }
-if (name === "gh" && args[0] === "pr") console.log("[]");
+if (name === "gh" && args[0] === "pr") console.log(JSON.stringify([
+  { number: 17, headRefName: "feature/fixture", isCrossRepository: false, createdAt: new Date(170000).toISOString(), closedAt: null },
+]));
 if (name === "gh" && args[0] === "issue") console.log("https://example.invalid/issues/321");
 if (name === "claude") {
   if (process.env.MODEL_FAIL === "1") process.exit(1);
@@ -119,7 +122,7 @@ describe("Closed-loop 送出 CLI", () => {
     expect(JSON.parse(fs.readFileSync(index, "utf8")).entries[0].feedbackIssue).toBe(321);
     expect(fs.existsSync(lock)).toBe(false);
     expect(recordedCalls().map(({ name, args }) => [name, ...args.slice(0, 2)]))
-      .toEqual([["git", "rev-parse", "--abbrev-ref"], ["git", "ls-tree", "-rz"], ["gh", "pr", "list"], ["gh", "issue", "create"]]);
+      .toEqual([["git", "ls-tree", "-rz"], ["gh", "pr", "list"], ["gh", "issue", "create"]]);
   });
 
   it.each([false, true])("既定と旧オプションは計測値と既知スキルだけを送る %s", (legacy) => {
@@ -128,15 +131,40 @@ describe("Closed-loop 送出 CLI", () => {
     expect(invoke(args).status).toBe(0);
     const calls = recordedCalls();
     expect(calls.map(({ name, args: argv }) => [name, ...argv.slice(0, 2)]))
-      .toEqual([["git", "rev-parse", "--abbrev-ref"], ["git", "ls-tree", "-rz"], ["gh", "pr", "list"], ["gh", "issue", "create"]]);
-    const write = calls[3];
+      .toEqual([["git", "ls-tree", "-rz"], ["gh", "pr", "list"], ["gh", "issue", "create"]]);
+    expect(calls[1].args).toContain("--head=feature/fixture");
+    const write = calls[2];
     const body = write.args[5];
     expect(write.args).toEqual([
       "issue", "create", "--title", "[feedback] feature/fixture (w1)", "--body", body, "--label", "feedback",
     ]);
     expect(body).toContain("tool_calls: 3");
     expect(body).toContain("known: 1");
+    expect(body).toContain("branch: feature/fixture\npr: 17\n");
+    expect(JSON.parse(fs.readFileSync(index, "utf8")).entries[0].branch).toBe("feature/fixture");
     expect(body).not.toMatch(/合成の原文|arbitrary-skill-text|local-only|needs-summary/);
+  });
+
+  it("曖昧な枝と旧窓を現在の枝へ補完せず、計測値だけを送る", () => {
+    const marks = path.join(root, "tmp/closed-loop/marks");
+    const legacy = path.join(marks, "w-legacy");
+    fs.cpSync(path.join(marks, "w1"), legacy, { recursive: true });
+    fs.unlinkSync(path.join(legacy, "branchObservations"));
+    fs.appendFileSync(path.join(marks, "w1", "branchObservations"), "refs/heads/feature/other\t-\n");
+    fs.writeFileSync(index, JSON.stringify({ entries: [
+      { windowId: "w-legacy", branch: "feature/incorrect", updatedAt: 1 },
+    ] }));
+
+    expect(invoke(["--transcripts", transcripts]).status).toBe(0);
+    const calls = recordedCalls();
+    expect(calls.some(({ args }) => args[0] === "pr" || args[0] === "rev-parse")).toBe(false);
+    const bodies = calls.filter(({ args }) => args[0] === "issue").map(({ args }) => args[5]);
+    expect(bodies).toHaveLength(2);
+    expect(bodies.join("\n")).not.toMatch(/^branch:|^pr:/m);
+    expect(bodies.join("\n")).toContain("branch_state: missing");
+    expect(bodies.join("\n")).toContain("branch_state: ambiguous");
+    expect(JSON.parse(fs.readFileSync(index, "utf8")).entries.every((entry: { branch?: string }) =>
+      entry.branch === undefined)).toBe(true);
   });
 
   it("旧保留は Issue に触れず移行し、不明な番号は再起票しない", () => {
@@ -153,14 +181,14 @@ describe("Closed-loop 送出 CLI", () => {
       { windowId: "w1", feedbackIssue: 321, parentIssue: 7, updatedAt: 1, candidateComment: "retired" },
       { windowId: "unknown", updatedAt: 2, candidateComment: "retired" },
     ]);
-    expect(recordedCalls().map(({ name }) => name)).toEqual(["git", "git"]);
+    expect(recordedCalls().map(({ name }) => name)).toEqual(["git"]);
   });
 
   it("送出予定はモデルにも GitHub にも接続せず索引を書かない", () => {
     const result = invoke(["--transcripts", transcripts, "--dry-run"]);
     expect(result.status).toBe(0);
     expect(result.stdout).toContain("送出予定 1 件");
-    expect(recordedCalls().map(({ name }) => name)).toEqual(["git", "git"]);
+    expect(recordedCalls().map(({ name }) => name)).toEqual(["git"]);
     expect(fs.existsSync(index)).toBe(false);
   });
 

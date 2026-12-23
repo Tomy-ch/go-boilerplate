@@ -16,7 +16,9 @@ export type Observation = {
   readonly windowId: string;
   readonly client: string;
   readonly branch?: string;
+  readonly branchState?: "missing" | "ambiguous";
   readonly pr?: number;
+  readonly prState?: "missing" | "ambiguous";
   readonly parentIssue?: number;
   readonly kind?: string;
   readonly openedAt?: number;
@@ -76,7 +78,9 @@ export function renderObservation(observation: Observation): string {
   put("window_id", observation.windowId);
   put("client", observation.client);
   put("branch", observation.branch);
+  put("branch_state", observation.branchState);
   put("pr", observation.pr);
+  put("pr_state", observation.prState);
   put("parent_issue", observation.parentIssue);
   put("kind", observation.kind);
   put("opened_at", observation.openedAt);
@@ -207,12 +211,18 @@ export function parseObservation(body: string): Observation | undefined {
     const n = Number(v);
     return Number.isFinite(n) ? n : undefined;
   };
+  const attributionState = (key: string) => {
+    const value = scalars[key];
+    return value === "missing" || value === "ambiguous" ? value : undefined;
+  };
 
   return {
     windowId,
     client,
     branch: scalars.branch,
+    branchState: attributionState("branch_state"),
     pr: num("pr"),
+    prState: attributionState("pr_state"),
     parentIssue: num("parent_issue"),
     kind: scalars.kind,
     openedAt: num("opened_at"),

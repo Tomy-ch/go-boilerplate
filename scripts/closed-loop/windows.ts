@@ -31,7 +31,29 @@ export type Window = {
   readonly id: string;
   readonly marks: Readonly<Record<string, readonly number[]>>;
   readonly codexTranscript?: string;
+  readonly branch?: string;
+  readonly branchState?: "missing" | "ambiguous";
+  readonly workCommits?: readonly string[];
 };
+
+function observedBranch(content: string | undefined): Pick<Window, "branch" | "branchState" | "workCommits"> {
+  if (content === undefined) return {};
+  if (content === "") return { branchState: "missing" };
+
+  const branches = new Set<string>();
+  const commits = new Set<string>();
+  for (const row of content.trimEnd().split("\n")) {
+    const parts = /^(-|refs\/heads\/[A-Za-z0-9][A-Za-z0-9._/-]*)\t(-|[a-f0-9]{40}|[a-f0-9]{64})$/.exec(row);
+    if (parts === null) return { branchState: "missing" };
+    branches.add(parts[1]);
+    if (parts[2] !== "-") commits.add(parts[2]);
+  }
+  if (branches.size > 1) return { branchState: "ambiguous" };
+  const [ref] = branches;
+  if (ref === "-") return { branchState: "missing" };
+
+  return { branch: ref.slice("refs/heads/".length), workCommits: [...commits] };
+}
 
 /** 隣り合う 2 つのマーカーが張る区間。 */
 export type Phase = {
@@ -69,7 +91,7 @@ export function parseMarkFile(content: string): number[] {
  * 打刻ファイル群から窓を組み立てる。
  *
  * @param id 窓 ID（`marks/` 直下のディレクトリ名）。
- * @param files マーカー名 → ファイル内容。正準順序に無い名前は捨てます。
+ * @param files マーカー名から内容への対応。フェーズの打刻とブランチ観測は別々に読みます。
  */
 export function toWindow(id: string, files: Readonly<Record<string, string>>): Window {
   const marks: Record<string, readonly number[]> = {};
@@ -79,7 +101,7 @@ export function toWindow(id: string, files: Readonly<Record<string, string>>): W
     const epochs = parseMarkFile(content);
     if (epochs.length > 0) marks[name] = epochs;
   }
-  return { id, marks };
+  return { id, marks, ...observedBranch(files.branchObservations) };
 }
 
 /**
