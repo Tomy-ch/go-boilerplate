@@ -27,23 +27,23 @@ INSERT INTO campaigns (
     per_user_limit,
     issued_count
 ) VALUES
-(
-    sqlc.arg('id'),
-    sqlc.arg('code'),
-    sqlc.arg('discount_kind'),
-    sqlc.arg('discount_value'),
-    sqlc.narg('discount_max_amount'),
-    sqlc.arg('scope_kind'),
-    sqlc.arg('scope_target_id'),
-    sqlc.narg('coupon_min_purchase_amount'),
-    sqlc.narg('coupon_usable_from'),
-    sqlc.arg('coupon_expires_at'),
-    sqlc.arg('starts_at'),
-    sqlc.arg('ends_at'),
-    sqlc.arg('total_limit'),
-    sqlc.arg('per_user_limit'),
-    sqlc.arg('issued_count')
-);
+    (
+        sqlc.arg('id'),
+        sqlc.arg('code'),
+        sqlc.arg('discount_kind'),
+        sqlc.arg('discount_value'),
+        sqlc.narg('discount_max_amount'),
+        sqlc.arg('scope_kind'),
+        sqlc.arg('scope_target_id'),
+        sqlc.narg('coupon_min_purchase_amount'),
+        sqlc.narg('coupon_usable_from'),
+        sqlc.arg('coupon_expires_at'),
+        sqlc.arg('starts_at'),
+        sqlc.arg('ends_at'),
+        sqlc.arg('total_limit'),
+        sqlc.arg('per_user_limit'),
+        sqlc.arg('issued_count')
+    );
 
 -- === source: database/dml/repository/campaign/insert_campaign_claim.sql ===
 -- name: CreateCampaignClaim :exec
@@ -54,13 +54,13 @@ INSERT INTO campaign_claims (
     coupon_id,
     claimed_at
 ) VALUES
-(
-    sqlc.arg('id'),
-    sqlc.arg('campaign_id'),
-    sqlc.arg('user_id'),
-    sqlc.arg('coupon_id'),
-    sqlc.arg('claimed_at')
-);
+    (
+        sqlc.arg('id'),
+        sqlc.arg('campaign_id'),
+        sqlc.arg('user_id'),
+        sqlc.arg('coupon_id'),
+        sqlc.arg('claimed_at')
+    );
 
 -- === source: database/dml/repository/campaign/lock_campaign_by_code.sql ===
 -- name: LockCampaignByCode :one

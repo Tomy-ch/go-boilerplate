@@ -20,14 +20,14 @@ INSERT INTO inquiry_messages (
     body,
     stream_sequence
 ) VALUES
-(
-    $1,
-    $2,
-    $3,
-    $4,
-    $5,
-    $6
-)
+    (
+        $1,
+        $2,
+        $3,
+        $4,
+        $5,
+        $6
+    )
 `
 
 type CreateInquiryMessageParams struct {
@@ -51,14 +51,14 @@ type CreateInquiryMessageParams struct {
 //	    body,
 //	    stream_sequence
 //	) VALUES
-//	(
-//	    $1,
-//	    $2,
-//	    $3,
-//	    $4,
-//	    $5,
-//	    $6
-//	)
+//	    (
+//	        $1,
+//	        $2,
+//	        $3,
+//	        $4,
+//	        $5,
+//	        $6
+//	    )
 func (q *Queries) CreateInquiryMessage(ctx context.Context, arg *CreateInquiryMessageParams) error {
 	_, err := q.db.Exec(ctx, createInquiryMessage,
 		arg.ID,

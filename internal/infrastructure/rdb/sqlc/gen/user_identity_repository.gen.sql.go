@@ -19,12 +19,12 @@ INSERT INTO user_identities (
     issuer,
     subject
 ) VALUES
-(
-    $1,
-    $2,
-    $3,
-    $4
-)
+    (
+        $1,
+        $2,
+        $3,
+        $4
+    )
 `
 
 type CreateUserIdentityParams struct {
@@ -42,12 +42,12 @@ type CreateUserIdentityParams struct {
 //	    issuer,
 //	    subject
 //	) VALUES
-//	(
-//	    $1,
-//	    $2,
-//	    $3,
-//	    $4
-//	)
+//	    (
+//	        $1,
+//	        $2,
+//	        $3,
+//	        $4
+//	    )
 func (q *Queries) CreateUserIdentity(ctx context.Context, arg *CreateUserIdentityParams) error {
 	_, err := q.db.Exec(ctx, createUserIdentity,
 		arg.ID,

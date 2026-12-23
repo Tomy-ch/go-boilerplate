@@ -253,19 +253,19 @@ INSERT INTO products (
     discontinued_at,
     created_at
 ) VALUES
-(
-    $1,
-    $2,
-    $3,
-    $4,
-    $5,
-    $6,
-    $7,
-    $8,
-    $9,
-    $10,
-    $11
-)
+    (
+        $1,
+        $2,
+        $3,
+        $4,
+        $5,
+        $6,
+        $7,
+        $8,
+        $9,
+        $10,
+        $11
+    )
 `
 
 type CreateProductParams struct {
@@ -297,19 +297,19 @@ type CreateProductParams struct {
 //	    discontinued_at,
 //	    created_at
 //	) VALUES
-//	(
-//	    $1,
-//	    $2,
-//	    $3,
-//	    $4,
-//	    $5,
-//	    $6,
-//	    $7,
-//	    $8,
-//	    $9,
-//	    $10,
-//	    $11
-//	)
+//	    (
+//	        $1,
+//	        $2,
+//	        $3,
+//	        $4,
+//	        $5,
+//	        $6,
+//	        $7,
+//	        $8,
+//	        $9,
+//	        $10,
+//	        $11
+//	    )
 func (q *Queries) CreateProduct(ctx context.Context, arg *CreateProductParams) error {
 	_, err := q.db.Exec(ctx, createProduct,
 		arg.ID,
@@ -334,12 +334,12 @@ INSERT INTO product_images (
     image_path,
     display_sort
 ) VALUES
-(
-    $1,
-    $2,
-    $3,
-    $4
-)
+    (
+        $1,
+        $2,
+        $3,
+        $4
+    )
 `
 
 type CreateProductImageParams struct {
@@ -359,12 +359,12 @@ type CreateProductImageParams struct {
 //	    image_path,
 //	    display_sort
 //	) VALUES
-//	(
-//	    $1,
-//	    $2,
-//	    $3,
-//	    $4
-//	)
+//	    (
+//	        $1,
+//	        $2,
+//	        $3,
+//	        $4
+//	    )
 func (q *Queries) CreateProductImage(ctx context.Context, arg *CreateProductImageParams) error {
 	_, err := q.db.Exec(ctx, createProductImage,
 		arg.ID,
@@ -376,12 +376,13 @@ func (q *Queries) CreateProductImage(ctx context.Context, arg *CreateProductImag
 }
 
 const createProductImagesIfAbsent = `-- name: CreateProductImagesIfAbsent :exec
-INSERT INTO product_images (
-    id,
-    product_id,
-    image_path,
-    display_sort
-)
+INSERT INTO
+    product_images (
+        id,
+        product_id,
+        image_path,
+        display_sort
+    )
 SELECT
     src.id,
     $1,
@@ -406,12 +407,13 @@ type CreateProductImagesIfAbsentParams struct {
 // 商品画像をまとめて登録する。同じ ID が既にある場合は何もしない。
 // 衝突判定を主キーに限定しているため、生存行の (product_id, display_sort) の重複は従来どおり 23505 で失敗する。
 //
-//	INSERT INTO product_images (
-//	    id,
-//	    product_id,
-//	    image_path,
-//	    display_sort
-//	)
+//	INSERT INTO
+//	    product_images (
+//	        id,
+//	        product_id,
+//	        image_path,
+//	        display_sort
+//	    )
 //	SELECT
 //	    src.id,
 //	    $1,

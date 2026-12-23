@@ -6,10 +6,10 @@ INSERT INTO campaign_claims (
     coupon_id,
     claimed_at
 ) VALUES
-(
-    sqlc.arg('id'),
-    sqlc.arg('campaign_id'),
-    sqlc.arg('user_id'),
-    sqlc.arg('coupon_id'),
-    sqlc.arg('claimed_at')
-);
+    (
+        sqlc.arg('id'),
+        sqlc.arg('campaign_id'),
+        sqlc.arg('user_id'),
+        sqlc.arg('coupon_id'),
+        sqlc.arg('claimed_at')
+    );
