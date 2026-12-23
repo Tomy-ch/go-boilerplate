@@ -30,37 +30,6 @@ type ObservedWorkerMetrics struct {
 	reader *sdkmetric.ManualReader
 }
 
-// NewObservedWorkerMetrics は、呼び出し元が計上結果を検証できる WorkerMetrics を返します。
-func NewObservedWorkerMetrics(t *testing.T) *ObservedWorkerMetrics {
-	t.Helper()
-
-	reader := sdkmetric.NewManualReader()
-	provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
-	t.Cleanup(func() { require.NoError(t, provider.Shutdown(context.Background())) })
-	metrics, err := NewWorkerMetrics(provider)
-	require.NoError(t, err)
-
-	return &ObservedWorkerMetrics{WorkerMetrics: metrics, reader: reader}
-}
-
-// CounterValue は、ラベルを持たない worker のカウンター値を返します。未記録の場合は -1 を返します。
-func (o *ObservedWorkerMetrics) CounterValue(t *testing.T, name string) int64 {
-	t.Helper()
-
-	var collected metricdata.ResourceMetrics
-	require.NoError(t, o.reader.Collect(context.Background(), &collected))
-	metric, found := findMetric(collected, name)
-	if !found {
-		return -1
-	}
-
-	sum, ok := metric.Data.(metricdata.Sum[int64])
-	require.True(t, ok)
-	require.Len(t, sum.DataPoints, 1)
-
-	return sum.DataPoints[0].Value
-}
-
 // ObservedHTTPClientMetrics は、計上内容を読み出せる HTTPClientMetrics です。
 type ObservedHTTPClientMetrics struct {
 	*HTTPClientMetrics
@@ -128,6 +97,37 @@ func NewNoopWorkerMetrics(t *testing.T) *WorkerMetrics {
 		t.Fatalf("failed to build noop worker metrics: %v", err)
 	}
 	return wm
+}
+
+// NewObservedWorkerMetrics は、呼び出し元が計上結果を検証できる WorkerMetrics を返します。
+func NewObservedWorkerMetrics(t *testing.T) *ObservedWorkerMetrics {
+	t.Helper()
+
+	reader := sdkmetric.NewManualReader()
+	provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
+	t.Cleanup(func() { require.NoError(t, provider.Shutdown(context.Background())) })
+	metrics, err := NewWorkerMetrics(provider)
+	require.NoError(t, err)
+
+	return &ObservedWorkerMetrics{WorkerMetrics: metrics, reader: reader}
+}
+
+// CounterValue は、ラベルを持たない worker のカウンター値を返します。未記録の場合は -1 を返します。
+func (o *ObservedWorkerMetrics) CounterValue(t *testing.T, name string) int64 {
+	t.Helper()
+
+	var collected metricdata.ResourceMetrics
+	require.NoError(t, o.reader.Collect(context.Background(), &collected))
+	metric, found := findMetric(collected, name)
+	if !found {
+		return -1
+	}
+
+	sum, ok := metric.Data.(metricdata.Sum[int64])
+	require.True(t, ok)
+	require.Len(t, sum.DataPoints, 1)
+
+	return sum.DataPoints[0].Value
 }
 
 // NewNoopHTTPClientMetrics は、テスト用に no-op の MeterProvider から HTTPClientMetrics を生成します。
