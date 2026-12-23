@@ -113,7 +113,9 @@ func listArtifactRuns(run commandRunner, repo, branch string) ([]artifactRun, bo
 		}
 		truncated = truncated || len(runs) >= artifactRunLimit
 		for _, item := range runs {
-			if item.Event != "push" && item.Event != "workflow_dispatch" {
+			switch item.Event {
+			case "push", "workflow_dispatch":
+			default:
 				continue
 			}
 			if !validListedArtifactRun(item, branch) {
