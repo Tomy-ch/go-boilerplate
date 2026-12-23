@@ -7,6 +7,7 @@ on:
       - 'scripts/pinned-updates/**'
   schedule:
     - cron: '30 5 * * 1'
+  #checkov:skip=CKV_GHA_7:配布用ビルドは行わない。入力はレビュー対象の更新差分に限り、固定値と冷却期間を検証してから PR を開く。
   workflow_dispatch:
     inputs:
       plan:
