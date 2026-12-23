@@ -531,7 +531,7 @@ func Test_installArtifactDirectory(t *testing.T) {
 			writeArtifactTestFile(t, dir, provenanceArtifactFile, "old")
 			writeArtifactTestFile(t, staging, provenanceArtifactFile, "new")
 			require.NoError(t, installArtifactDirectory(staging, dir))
-			raw, err := os.ReadFile(filepath.Join(dir, provenanceArtifactFile))
+			raw, err := testArtifactRoot(t, dir).ReadFile(provenanceArtifactFile)
 			require.NoError(t, err)
 			assert.Equal(t, "new", string(raw))
 		})

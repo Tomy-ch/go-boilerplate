@@ -256,7 +256,7 @@ func buildProvenance(env func(string) string, run commandRunner, source, seed, p
 }
 
 func readPromptPin(path string) (string, error) {
-	data, err := os.ReadFile(path)
+	data, err := readShareFile(filepath.Dir(path), filepath.Base(path))
 	if err != nil {
 		return "", xerrors.Wrap(err, "抽出仕様の pin を読み込めません")
 	}
@@ -273,7 +273,7 @@ func applySemanticProvenance(p *shareProvenance, updated bool, run commandRunner
 		return nil
 	}
 
-	data, err := os.ReadFile(filepath.Join(seed, "provenance.json"))
+	data, err := readShareFile(seed, provenanceArtifactFile)
 	if err == nil {
 		var previous shareProvenance
 		if json.Unmarshal(data, &previous) != nil || previous.PromptPin != p.PromptPin {

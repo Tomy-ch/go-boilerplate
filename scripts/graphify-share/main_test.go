@@ -259,6 +259,7 @@ func TestGraphifySourceMake(t *testing.T) {
 		"printf '%s\\n' \"$GRAPHIFY_BRANCH\"\n"
 	testShareFile(t, dir, "run", stub)
 
+	//nolint:gosec // このリポジトリの固定 Makefile と固定ターゲットをテストします。
 	cmd := exec.CommandContext(
 		t.Context(),
 		"make",
