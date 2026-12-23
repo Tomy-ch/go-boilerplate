@@ -114,6 +114,21 @@ A found precedent is independently inspectable. A claim that no precedent exists
 frontier: identify every layer and package family enumerated. When the structural sweep is partial,
 label the comparison provisional instead of asserting the branch is real.
 
+When the question crosses an infrastructure/application boundary and involves retries or duplicate
+execution, trace the concrete entry point across the boundary before comparing placement:
+
+- Identify the operation, caller, trigger, and conditions under which execution can repeat.
+- Identify the owner of the business state transition and the component that schedules or retries
+  delivery. Cite configuration and the relevant implementation symbols for each claim.
+- State what must remain true under repeated execution, such as an effect that must happen once,
+  and what enforces it, including the key or scope if applicable. Cite the verification evidence for
+  the repeat or failure case. A replay or redelivery mechanism alone does not establish that the
+  business invariant holds.
+
+Include the verified trace in `前提` and the evidence in `出典`. Put unknown triggers, ownership, or
+safeguards in `未確認` and identify the missing evidence. If the operation itself is ambiguous,
+report the missing identifier before recommending where it belongs.
+
 When the precedent settles the question, report this in Japanese and stop:
 
 > 設計分岐なし。`<X>` は既存の `<Y>` と同型で、配置・構築・呼び出し位置はそちらの前例で確定する。
