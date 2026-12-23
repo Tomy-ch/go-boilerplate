@@ -1,4 +1,5 @@
 import argparse
+from functools import cache
 import json
 import os
 from pathlib import Path
@@ -13,8 +14,8 @@ from urllib.request import Request, urlopen
 LOCKS = {"actions": Path(".github/actions-pin.toml"), "images": Path("docker/images-pin.toml")}
 IDENTITIES = {"actions": re.compile(r"[0-9a-f]{40}"), "images": re.compile(r"sha256:[0-9a-f]{64}")}
 ACTION_KEY = re.compile(r"([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)@([A-Za-z0-9_.-]+)")
-IMAGE_KEY = re.compile(r"([a-z0-9]+(?:[a-z0-9._/-]*[a-z0-9])?):([A-Za-z0-9_.-]+)")
-VERSION = re.compile(r"(v?)([0-9]+(?:\.[0-9]+){0,2})([-a-z0-9.]*)")
+IMAGE_KEY = re.compile(r"([a-z0-9][a-z0-9._/-]*):([A-Za-z0-9_.-]+)")
+VERSION = re.compile(r"(v?)(\d+(?:\.\d+){0,2})", re.ASCII)
 RUNTIME_IMAGES = {"golang", "node", "python"}
 
 
@@ -22,6 +23,8 @@ def split_key(kind, key):
     pattern = ACTION_KEY if kind == "actions" else IMAGE_KEY
     match = pattern.fullmatch(key)
     if match is None:
+        raise ValueError(f"未対応の参照: {key}")
+    if kind == "images" and not match[1][-1].isalnum():
         raise ValueError(f"未対応の参照: {key}")
     return match.groups()
 
@@ -35,11 +38,12 @@ def run(*args, **kwargs):
 
 
 def version_parts(tag):
-    match = VERSION.fullmatch(tag)
+    number, separator, suffix = tag.partition("-")
+    match = VERSION.fullmatch(number)
     if match is None:
         return None
-    prefix, numbers, suffix = match.groups()
-    return prefix, tuple(map(int, numbers.split("."))), suffix
+    prefix, numbers = match.groups()
+    return prefix, tuple(map(int, numbers.split("."))), separator + suffix
 
 
 def latest_in_track(current, tags):
@@ -60,6 +64,7 @@ def latest_in_track(current, tags):
     return best_tag
 
 
+@cache
 def action_tags(repo):
     result = run("git", "ls-remote", "--tags", f"https://github.com/{repo}.git",
                  timeout=60, capture_output=True)
@@ -93,42 +98,30 @@ def image_tags(repo):
     return [tag["name"] for tag in data["results"]]
 
 
-def discover():
-    updates = []
-    failures = []
-    checked = 0
-    action_cache = {}
-    for kind in LOCKS:
-        for old, before in sorted(lock_entries(kind).items()):
-            repo, current = split_key(kind, old)
-            try:
-                if kind == "actions":
-                    if repo not in action_cache:
-                        action_cache[repo] = action_tags(repo)
-                    refs = action_cache[repo]
-                    candidate = latest_in_track(current, refs)
-                    identity = refs.get(candidate)
-                    new = f"{repo}@{candidate}"
-                else:
-                    candidate = current
-                    if repo not in RUNTIME_IMAGES:
-                        try:
-                            candidate = latest_in_track(current, image_tags(repo))
-                        except (OSError, ValueError, KeyError) as error:
-                            failures.append(f"{old}: タグ一覧の取得に失敗 ({type(error).__name__})")
-                    new = f"{repo}:{candidate}"
-                    output = run("docker", "buildx", "imagetools", "inspect", new,
-                                 timeout=60, capture_output=True).stdout
-                    match = re.search(r"(?m)^Digest:\s*(sha256:[0-9a-f]{64})$", output)
-                    identity = match[1] if match else None
-                if identity is None or IDENTITIES[kind].fullmatch(identity) is None:
-                    raise ValueError("更新先を解決できません")
-                checked += 1
-                if new != old or identity != before:
-                    updates.append({"kind": kind, "old": old, "before": before,
-                                    "new": new, "identity": identity})
-            except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
-                failures.append(f"{old}: 候補取得に失敗 ({type(error).__name__})")
+def image_candidate(repo, current, failures):
+    tag = current
+    if repo not in RUNTIME_IMAGES:
+        try:
+            tag = latest_in_track(current, image_tags(repo))
+        except (OSError, ValueError, KeyError) as error:
+            failures.append(f"{repo}:{current}: タグ一覧の取得に失敗 ({type(error).__name__})")
+    new = f"{repo}:{tag}"
+    output = run("docker", "buildx", "imagetools", "inspect", new,
+                 timeout=60, capture_output=True).stdout
+    match = re.search(r"(?m)^Digest:\s*(sha256:[0-9a-f]{64})$", output)
+    return new, match[1] if match else None
+
+
+def candidate_for(kind, old, failures):
+    repo, tag = split_key(kind, old)
+    if kind == "images":
+        return image_candidate(repo, tag, failures)
+    refs = action_tags(repo)
+    next_tag = latest_in_track(tag, refs)
+    return f"{repo}@{next_tag}", refs.get(next_tag)
+
+
+def report_discovery(checked, updates, failures):
     if summary := os.environ.get("GITHUB_STEP_SUMMARY"):
         with Path(summary).open("a") as stream:
             stream.write(f"参照確認 {checked} 件、候補 {len(updates)} 件、取得エラー {len(failures)} 件\n")
@@ -142,6 +135,44 @@ def discover():
     print(json.dumps(updates, indent=2))
 
 
+def discover():
+    updates = []
+    failures = []
+    checked = 0
+    pins = ((kind, old, before) for kind in LOCKS for old, before in sorted(lock_entries(kind).items()))
+    for kind, old, before in pins:
+        try:
+            new, identity = candidate_for(kind, old, failures)
+            if not identity or IDENTITIES[kind].fullmatch(identity) is None:
+                raise ValueError("更新先を解決できません")
+        except (OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+            failures.append(f"{old}: 候補取得に失敗 ({type(error).__name__})")
+            continue
+        checked += 1
+        if (new, identity) != (old, before):
+            updates.append({"kind": kind, "old": old, "before": before,
+                            "new": new, "identity": identity})
+    report_discovery(checked, updates, failures)
+
+
+def parse_candidate(item, locks):
+    keys = ("kind", "old", "before", "new", "identity")
+    if not isinstance(item, dict) or set(item) != set(keys):
+        raise ValueError("更新計画の項目が不正です")
+    if not all(isinstance(value, str) for value in item.values()):
+        raise ValueError("更新計画の値は文字列で指定してください")
+    kind, old, before, new, identity = (item[key] for key in keys)
+    if kind not in LOCKS or IDENTITIES[kind].fullmatch(identity) is None:
+        raise ValueError("更新対象または固定値が不正です")
+    old_repo, old_tag = split_key(kind, old)
+    repo, tag = split_key(kind, new)
+    if repo != old_repo or locks[kind].get(old) != before:
+        raise ValueError(f"更新前の固定値または配布元が一致しません: {old}")
+    if kind == "images" and repo in RUNTIME_IMAGES and tag != old_tag:
+        raise ValueError(f"ランタイムのバージョン更新は sync-versions の既存手順を使います: {old}")
+    return kind, old, new, identity
+
+
 def read_plan(raw):
     plan = json.loads(raw)
     if not isinstance(plan, list) or not plan:
@@ -150,21 +181,8 @@ def read_plan(raw):
     locks = {kind: lock_entries(kind) for kind in LOCKS}
     targets = {kind: {} for kind in LOCKS}
     for item in plan:
-        if not isinstance(item, dict) or set(item) != {"kind", "old", "before", "new", "identity"}:
-            raise ValueError("更新計画の項目が不正です")
-        if not all(isinstance(value, str) for value in item.values()):
-            raise ValueError("更新計画の値は文字列で指定してください")
-        kind, old, before, new, identity = (item[key] for key in
-                                            ("kind", "old", "before", "new", "identity"))
-        if kind not in LOCKS or IDENTITIES[kind].fullmatch(identity) is None:
-            raise ValueError("更新対象または固定値が不正です")
-        old_repo, old_tag = split_key(kind, old)
-        repo, tag = split_key(kind, new)
-        if repo != old_repo or locks[kind].get(old) != before:
-            raise ValueError(f"更新前の固定値または配布元が一致しません: {old}")
-        if kind == "images" and repo in RUNTIME_IMAGES and tag != old_tag:
-            raise ValueError(f"ランタイムのバージョン更新は sync-versions の既存手順を使います: {old}")
-        if old in groups[kind] or (new in targets[kind] and targets[kind][new] != identity):
+        kind, old, new, identity = parse_candidate(item, locks)
+        if old in groups[kind] or targets[kind].get(new, identity) != identity:
             raise ValueError(f"更新計画に重複や矛盾があります: {old}")
         groups[kind][old] = (new, identity)
         targets[kind][new] = identity

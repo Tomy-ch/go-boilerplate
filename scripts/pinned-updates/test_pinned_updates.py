@@ -30,6 +30,16 @@ class PinnedUpdatesTest(unittest.TestCase):
         self.assertEqual(updates.latest_in_track("v2", tags), "v2")
         self.assertEqual(updates.latest_in_track("1.0-alpine", ["1.2", "1.1-alpine"]), "1.1-alpine")
 
+    def test_registry_list_failure_keeps_digest_discovery(self):
+        failures = []
+        inspection = subprocess.CompletedProcess([], 0, f"Digest: {AFTER_DIGEST}\n")
+        with patch.object(updates, "image_tags", side_effect=OSError), \
+                patch.object(updates, "run", return_value=inspection) as run:
+            self.assertEqual(updates.image_candidate("example", "1.0", failures),
+                             ("example:1.0", AFTER_DIGEST))
+        self.assertEqual(run.call_args.args[-1], "example:1.0")
+        self.assertEqual(len(failures), 1)
+
     def test_plan_requires_exact_existing_identity_and_source(self):
         for item in [ACTION | {"before": AFTER_SHA},
                      ACTION | {"new": "other/action@v2.2.0"},
@@ -84,11 +94,11 @@ class PinnedUpdatesTest(unittest.TestCase):
 
     def test_resolver_failure_stops_preparation(self):
         source = f"uses: owner/action@{BEFORE_SHA} # v2.0.0\n"
-        with patch.object(Path, "glob", side_effect=[[Path(".github/workflows/example.yaml")], [], [], []]), \
+        with self.assertRaises(subprocess.CalledProcessError), \
+                patch.object(Path, "glob", side_effect=[[Path(".github/workflows/example.yaml")], [], [], []]), \
                 patch.object(Path, "rglob", return_value=[]), \
                 patch.object(Path, "read_text", return_value=source), \
                 patch.object(Path, "write_text"), \
                 patch.object(updates, "run", side_effect=[None, subprocess.CalledProcessError(1, "make")]) as run:
-            with self.assertRaises(subprocess.CalledProcessError):
-                updates.prepare(json.dumps([ACTION]))
+            updates.prepare(json.dumps([ACTION]))
         self.assertEqual(run.call_count, 2)
