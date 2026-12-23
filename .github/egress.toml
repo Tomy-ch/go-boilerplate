@@ -92,6 +92,15 @@ hosts = [
   "security.debian.org",
 ]
 
+[class.claude]
+hosts = [
+  "api.anthropic.com",
+  "*.anthropic.com",
+  "statsig.anthropic.com",
+  "sentry.io",
+  "*.ingest.sentry.io",
+]
+
 [job."actions-lint.yaml:actions-lint"]
 classes = ["mise"]
 
@@ -112,27 +121,13 @@ classes = ["mise"]
 classes = ["mise"]
 
 [job."claude.yaml:claude"]
-classes = []
-extra = [
-  "api.anthropic.com",
-  "*.anthropic.com",
-  "statsig.anthropic.com",
-  "sentry.io",
-  "*.ingest.sentry.io",
-]
+classes = ["claude"]
 
 [job."closed-loop-weekly.yaml:weekly"]
 classes = ["mise"]
 
 [job."closed-loop-summarize.yaml:summarize"]
-classes = []
-extra = [
-  "api.anthropic.com",
-  "*.anthropic.com",
-  "statsig.anthropic.com",
-  "sentry.io",
-  "*.ingest.sentry.io",
-]
+classes = ["claude"]
 
 [job."checkov.yaml:checkov"]
 classes = ["mise"]
@@ -231,14 +226,10 @@ classes = ["image"]
 classes = ["mise"]
 
 [job."graphify-extract.yaml:graphify-extract"]
-classes = ["mise"]
-extra = [
-  "api.anthropic.com",
-  "*.anthropic.com",
-  "statsig.anthropic.com",
-  "sentry.io",
-  "*.ingest.sentry.io",
-]
+classes = ["mise", "claude"]
+
+[job."graphify-extract.yaml:graphify-smoke"]
+classes = ["mise", "claude"]
 
 [job."graphify-sync.yaml:graphify-sync"]
 classes = ["mise"]
