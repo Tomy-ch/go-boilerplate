@@ -55,7 +55,7 @@ export const SCANNER_DOMAINS: readonly ScannerDomain[] = [
     commitSubject: "CI: SonarQube Cloud のワークフローを撤去する",
     presenceMarker: ".github/workflows/sonarqube.yaml",
     paths: [".github/workflows/sonarqube.yaml", "sonar-project.properties"],
-    pinKeys: ["SonarSource/sonarqube-scan-action@v8.5.0", "actions/download-artifact@v8"],
+    pinKeys: ["SonarSource/sonarqube-scan-action@v9.0.0", "actions/download-artifact@v8"],
     egressJobs: [
       'sonarqube.yaml:preflight',
       'sonarqube.yaml:report',
