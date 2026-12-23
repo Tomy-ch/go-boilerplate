@@ -167,16 +167,49 @@ verdict_line() {
   printf '%s' "${line}"
 }
 
+patch_paths() {
+  patch_cwd=$(printf '%s' "$1" | jq -er '.cwd | strings | select(startswith("/"))' 2>/dev/null) || return 0
+  patch_cwd=$(CDPATH='' cd -- "$patch_cwd" 2>/dev/null && pwd -P) || return 0
+  [ -n "$(checkout_root "$patch_cwd/.")" ] || return 0
+
+  patch=$(printf '%s' "$1" | jq -er '.tool_input.command | strings' 2>/dev/null) || return 0
+  printf '%s\n' "$patch" | awk '
+    /^\*\*\* ((Add|Update|Delete) File|Move to): / {
+      sub(/^\*\*\* ((Add|Update|Delete) File|Move to): /, "")
+      if (length) print
+    }' | while IFS= read -r path; do
+    case "$path" in
+      /*) ;;
+      *) path="$patch_cwd/$path" ;;
+    esac
+    path=$(printf '%s\n' "$path" | awk -F / '
+      {
+        n = 0
+        for (i = 1; i <= NF; i++) {
+          if ($i == "" || $i == ".") continue
+          if ($i == "..") {
+            if (n > 0) n--
+          } else {
+            parts[++n] = $i
+          }
+        }
+        for (i = 1; i <= n; i++) printf "/%s", parts[i]
+        print ""
+      }')
+    [ -n "$path" ] && [ -n "$(checkout_root "$path")" ] || continue
+    printf '%s\n' "$path"
+  done | awk '!seen[$0]++'
+}
+
 run_hook() {
   # Without jq there is no way to read the payload. Staying silent is the right failure: the
   # alternative is an error notice on every single edit.
   command -v jq >/dev/null 2>&1 || exit 0
 
   payload=$(cat) || exit 0
-  paths=$(printf '%s' "${payload}" | jq -r '.tool_input.file_path // empty' 2>/dev/null) || exit 0
+  paths=$(printf '%s' "${payload}" | jq -r '.tool_input.file_path | strings' 2>/dev/null) || exit 0
   if [ -z "${paths}" ]; then
-    paths=$(printf '%s' "${payload}" | jq -r '.tool_input.command // empty' 2>/dev/null \
-      | awk '/^\*\*\* (Add|Update|Delete) File: / { sub(/^\*\*\* (Add|Update|Delete) File: /, ""); print }') || exit 0
+    paths=$(patch_paths "${payload}") || exit 0
   fi
   [ -n "${paths}" ] || exit 0
 
