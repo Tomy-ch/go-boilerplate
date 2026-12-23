@@ -229,14 +229,21 @@ Append one line per event, each carrying what happened and what was decided:
 
 For each planning stage (3a, 3b, 3c), record the selected plan mode, the stage, and its outcome in
 its own entry. Use `completed` or `failed` for each dispatch attempt, `omitted` when the chosen mode
-excludes the stage, and `unavailable` when a selected stage cannot be dispatched. Record the
+excludes the stage or the stage rules below skip it (3c when 3b's model already differs from the
+implementer's and the change is too small for a second pass), and `unavailable` when a selected
+stage cannot be dispatched. Record the
 requested model and effort for each attempt, then the actual model and effort as the Claude
 runtime's metadata for that subagent reports them. Write `unknown` for each actual value the
 runtime cannot confirm. For an omitted or unavailable stage, record the reason. Keep retries as
 separate entries.
 
+Store these planning-stage entries in a JSONL sidecar beside the run record so they can be counted
+without interpreting prose. Follow the [planning-stage record format](../../../scripts/closed-loop/plan-stage-usage.md).
+The sidecar is where these entries live; do not write them into the run record a second time.
+
 Write the entry when the event happens, not in a batch at the end — a batch is exactly the thing a
-compaction eats. Step 9 then builds its comment by reading this file, never by recalling the run.
+compaction eats. Step 9 then builds its comment by reading the run record and its planning-stage
+sidecar, never by recalling the run.
 
 ## Seams — where compacting is cheap
 
@@ -667,8 +674,9 @@ the one being read (middleware, DI wiring, the database) already handles the cas
 stage is usually enough to check.
 
 Finally, record in a PR comment any call not already visible in a commit message or the PR
-description. **Read the run record and work down it**; every trip-wire recorded rather than halted on
-lands here, and the file is the only place they all survive.
+description. **Read the run record and the planning-stage sidecar, and work down both**; every
+trip-wire recorded rather than halted on lands here, and these files are the only place they all
+survive.
 
 ## Delegating without double-asking
 
