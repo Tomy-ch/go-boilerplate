@@ -130,6 +130,24 @@ frontier. "There is none" is a claim about 150 packages you did not open, so say
 enumerated — and if the sweep was partial, present the options as *provisional pending that check*
 rather than asserting the branch is real.
 
+When the question crosses an infrastructure/application boundary and involves retries or duplicate
+execution, trace the concrete entry point across that boundary before comparing placement:
+
+- Identify the operation, its caller, its trigger, and the conditions under which execution can
+  repeat.
+- Identify who owns the business state transition and which component schedules or retries
+  delivery. Cite the configuration and the implementation symbols behind each claim.
+- State the business invariant that must hold under repeated execution — an effect that must happen
+  once is one example — and what actually enforces it, including the key and its scope where there
+  is one, and cite the evidence that verifies the repeat or failure case. A redelivery or replay
+  mechanism alone does not establish that the business invariant holds; those are two claims, and
+  each needs its own evidence.
+
+Put the verified trace in `前提` and its evidence in `出典`. Anything about the trigger, ownership, or
+safeguard you could not observe goes in `未確認`, naming the evidence that is missing. If the
+operation itself is ambiguous, report the missing identifier and withhold a placement recommendation
+until it is resolved.
+
 Say plainly when it applies:
 
 > 設計分岐なし。`<X>` は既存の `<Y>` と同型で、配置・構築・呼び出し位置はそちらの前例で確定する。
