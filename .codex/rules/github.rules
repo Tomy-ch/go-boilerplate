@@ -21,6 +21,16 @@ prefix_rule(
     justification = "Issue の非破壊的な操作は開発フロー中に自動実行する",
 )
 prefix_rule(
+    pattern = ["gh", "label", "list"],
+    decision = "allow",
+    justification = "GitHub リポジトリのラベル一覧を読み取る",
+    match = [
+        "gh label list",
+        "gh label list --repo Tomy-ch/go-boilerplate --search monitoring --json name",
+    ],
+    not_match = ["gh label create monitoring", "gh label edit monitoring", "gh label delete monitoring"],
+)
+prefix_rule(
     pattern = ["gh", "run", ["cancel", "download", "list", "rerun", "view", "watch"]],
     decision = "allow",
     justification = "Actions の非破壊的な操作は開発フロー中に自動実行する",
