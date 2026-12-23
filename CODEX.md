@@ -87,10 +87,12 @@ authoritative unless this file states a Codex-specific execution detail.
   identifier using `sh .codex/scripts/approval-review.sh record WORK_ITEM OPERATION`. Use the same
   work item identifier across retries. Store identifiers only. Tool success does not establish
   that a person approved a command.
-- At a work boundary such as a confirmed merge, use `sh .codex/scripts/approval-review.sh report`
-  to count approvals by distinct work item across the repository's registered worktrees. Treat
-  missing records as unavailable evidence.
-- For recurring approvals, check the active rules and sandbox first. Propose a rule only when the
+- The GBP merge wrapper surfaces operations approved in at least two distinct work items across
+  the repository's registered worktrees when GitHub confirms the merge. Evaluate those candidates
+  in the completion response without waiting for another request. At other work boundaries, use
+  `sh .codex/scripts/approval-review.sh candidates` for the same list. Treat missing records as
+  unavailable evidence.
+- For surfaced candidates, check the active rules and sandbox first. Propose a rule only when the
   operation is low risk and the proposed pattern cannot run arbitrary commands or code through
   extra arguments, environment variables, configuration, or a replaceable execution target.
   Consider a validated, fixed-purpose wrapper when a prefix cannot express these limits. Show the

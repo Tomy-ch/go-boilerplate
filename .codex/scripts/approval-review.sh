@@ -2,7 +2,7 @@
 set -eu
 
 usage() {
-  printf '%s\n' '使い方: approval-review.sh record WORK_ITEM OPERATION | approval-review.sh report' >&2
+  printf '%s\n' '使い方: approval-review.sh record WORK_ITEM OPERATION | approval-review.sh report | approval-review.sh candidates' >&2
   exit 2
 }
 
@@ -26,8 +26,12 @@ case "${1:-}" in
     timestamp=$(date -u +%Y-%m-%dT%H:%M:%SZ)
     printf '%s\t%s\t%s\n' "$timestamp" "$2" "$3" >>"$record_file"
     ;;
-  report)
+  report|candidates)
     [ "$#" -eq 1 ] || usage
+    minimum=1
+    if [ "$1" = candidates ]; then
+      minimum=2
+    fi
     worktrees=$(git -c core.quotePath=false worktree list --porcelain)
     printf '%s\n' "$worktrees" |
       while IFS= read -r entry; do
@@ -40,13 +44,14 @@ case "${1:-}" in
             ;;
         esac
       done |
-      awk -F '\t' '
+      awk -F '\t' -v minimum="$minimum" '
         NF == 3 && $2 ~ /^[a-zA-Z0-9._-]+$/ && $3 ~ /^[a-zA-Z0-9._-]+$/ && !seen[$2, $3]++ {
           count[$3]++
         }
         END {
           for (operation in count)
-            printf "%d\t%s\n", count[operation], operation
+            if (count[operation] >= minimum)
+              printf "%d\t%s\n", count[operation], operation
         }
       ' |
       LC_ALL=C sort -k1,1nr -k2,2

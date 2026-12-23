@@ -97,6 +97,8 @@ maintenance follow their existing authorization procedures.
 Run `sh .codex/scripts/gh-pr-merge.sh PR_NUMBER` for a requested GBP pull request merge.
 The script requires a GBP checkout with GBP as its `origin`, accepts one numeric PR number, and
 uses a merge commit under GitHub's branch protection.
+After GitHub confirms the merge, the wrapper surfaces operations explicitly approved in at least
+two distinct work items for review under [`CODEX.md`](../CODEX.md#approval-review).
 
 For the Make targets approved in `rules/routine-approvals.rules`, invoke
 `sh .codex/scripts/make-ai.sh ai-<target>` (and pass `BASE=origin/release/vX.Y.Z` only for the
@@ -111,7 +113,8 @@ generic `DB=...` targets, and shared infrastructure shutdown stay blocked.
 
 The approval review in [`CODEX.md`](../CODEX.md#approval-review) records operation identifiers
 in ignored `tmp/closed-loop/` files. The report combines records from registered worktrees and
-counts a repeated operation once per work item.
+counts a repeated operation once per work item. The `candidates` output includes operations
+recorded in two or more work items.
 
 Use `sh .codex/scripts/gh-read.sh api-get <path>` for REST GET endpoints that do not expose
 credentials, secrets, contents, blobs, artifacts, or logs. The script fixes the HTTP method to GET

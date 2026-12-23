@@ -21,4 +21,11 @@ case "${origin%.git}" in
     ;;
 esac
 
-exec gh pr merge "$1" --repo github.com/Tomy-ch/go-boilerplate --merge
+repo=github.com/Tomy-ch/go-boilerplate
+gh pr merge "$1" --repo "$repo" --merge
+
+if candidates=$(sh .codex/scripts/approval-review.sh candidates 2>/dev/null) &&
+  [ -n "$candidates" ] &&
+  [ "$(gh pr view "$1" --repo "$repo" --json state --jq .state 2>/dev/null)" = MERGED ]; then
+  printf '\n%s\n%s\n' '承認の振り返り候補（別作業数・操作ID）' "$candidates"
+fi
