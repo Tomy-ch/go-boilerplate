@@ -43,17 +43,23 @@ For each approved group:
 2. Commit with `git commit --no-verify` and a Japanese message headed `<Prefix>: <title>`. Include the required `Co-Authored-By` footer for Codex. If the change applies a documented review finding, add its `Refs:` footer.
 3. Do not amend, force-push, disable signing, or use destructive reset commands.
 
-Before running `git add` for each group, record the current HEAD as `GROUP_HEAD` and record the staged path list with `git diff --cached --name-status`. If either `git add` or `git commit` fails, stop processing groups and follow [Inspect a failure](#inspect-a-failure).
+Before running `git add` for each group, record the current HEAD as `GROUP_HEAD` and record the staged paths, modes, and object IDs with `git diff --cached --raw --no-abbrev`. If either `git add` or `git commit` fails, pause the group and follow [Inspect a failure](#inspect-a-failure).
 
 ## Inspect a failure
 
 Inspect the current worktree before retrying the command or offering recovery. A failed or interrupted invocation can leave the index updated or a commit already created.
 
 - Run `git rev-parse HEAD` and compare it with `GROUP_HEAD` for a group failure, or with the recorded HEAD before formatting or verification. Use `git merge-base --is-ancestor <ORIGINAL_HEAD> HEAD` to check the baseline before listing commits in `git log --oneline <ORIGINAL_HEAD>..HEAD`. For each new commit, use `git log -1 --name-status <commit>` and inspect its patch with `git log -1 -p <commit>` when needed to compare it with the approved grouping. If the baseline is not an ancestor, report the unexpected HEAD instead of attributing the history to this run.
-- Run `git status --short --branch`, `git diff --cached`, and `git diff`. Compare staged paths with the recorded list and group. Use status to account for untracked paths, which the diffs omit.
+- Run `git status --short --branch`, `git diff --cached --raw --no-abbrev`, and `git diff`. Compare the staged entries with the recorded index state and the approved group. Use status to account for untracked paths, which the diffs omit.
 - In Japanese, report the failed command and exit status if available, whether HEAD moved, the completed commits and any unexpected paths, and what remains staged or unstaged. If a read fails or the prior state is unavailable, report what could not be verified.
 
-Stop after reporting. After a group failure, offer `git reset --mixed <ORIGINAL_HEAD>` only if the inspected state confirms the commits to undo belong to this run. Explain its effects on HEAD, the index, and the working tree. Run it only after explicit approval. Never use `--hard`. After a verification failure, leave the commits in place.
+Stop after reporting unless the Codex staging recovery below applies. After a group failure, offer `git reset --mixed <ORIGINAL_HEAD>` only if the inspected state confirms the commits to undo belong to this run. Explain its effects on HEAD, the index, and the working tree. Run it only after explicit approval. Never use `--hard`. After a verification failure, leave the commits in place.
+
+### Resume after a Codex sandbox denial at staging
+
+If Codex blocked `git add` from writing the index in the assigned worktree, retry the same path-limited staging command once only when the inspection confirms that the branch, HEAD, and staged entries match the pre-staging state, the worktree still matches the approved group, and no Git operation is in progress. Use the assigned worktree as the execution directory and the permission route authorized by the current Codex session. Keep the approval scope and the original paths.
+
+If staging succeeds, inspect the staged diff against the approved group and resume at its commit step. If the retry fails or the required state or permission cannot be confirmed, report the current state and stop. A `git commit` failure still follows the stop-and-report procedure above.
 
 ## Verify and hand off
 
