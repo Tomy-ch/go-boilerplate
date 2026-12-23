@@ -20,7 +20,7 @@ import {
   type RollupSource,
 } from "../integration";
 import { parseObservation, parseSections, IMPROVEMENT_SECTION } from "../issue";
-import { resolvePeriod, withinPeriod } from "../report";
+import { formatJstDay, resolveWeeklyPeriod, withinPeriod } from "../report";
 import {
   clusterIssues,
   failureRate,
@@ -43,9 +43,14 @@ function gh(args: string[]): string {
   return execFileSync("gh", args, { encoding: "utf8", maxBuffer: 32 * 1024 * 1024 }).trim();
 }
 
-function consolidationContext() {
+function repositoryContext() {
   const repository = new URL(JSON.parse(gh(["repo", "view", "--json", "url"])).url);
   const slug = repository.pathname.slice(1);
+  return { repository, slug };
+}
+
+function consolidationContext() {
+  const { repository, slug } = repositoryContext();
   const repoFlag = ["--repo", `${repository.host}/${slug}`];
   const gitDir = execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { encoding: "utf8" }).trim();
   return { repository, slug, repoFlag, directory: path.join(gitDir, "gbp-closed-loop") };
@@ -114,7 +119,7 @@ const epoch = (iso: string | null): number | undefined => {
   return Number.isFinite(n) ? n : undefined;
 };
 
-function readFeedback(repoFlag: string[] = []): RawIssue[] {
+function readConsolidationSources(repoFlag: string[]): RawIssue[] {
   return JSON.parse(gh([
     "issue", "list", ...repoFlag,
     "--label", "feedback",
@@ -124,6 +129,41 @@ function readFeedback(repoFlag: string[] = []): RawIssue[] {
   ]));
 }
 
+function readWeeklyFeedback(): RawIssue[] {
+  const { repository, slug } = repositoryContext();
+  const pages: unknown = JSON.parse(gh([
+    "api", "--hostname", repository.host, "--paginate", "--slurp",
+    `repos/${slug}/issues?state=all&labels=feedback&sort=created&direction=asc&per_page=100`,
+  ]));
+  if (!Array.isArray(pages) || !pages.every(Array.isArray)) {
+    throw new Error("Feedback Issue 一覧のページ形式が不正です");
+  }
+  const issues = new Map<number, RawIssue>();
+  type RestIssue = {
+    number: number;
+    title: string;
+    body: string | null;
+    created_at: string;
+    closed_at: string | null;
+    state_reason: string | null;
+    labels: { name: string }[];
+    pull_request?: unknown;
+  };
+  for (const item of (pages as RestIssue[][]).flat()) {
+    if (item.pull_request !== undefined) continue;
+    issues.set(item.number, {
+      number: item.number,
+      title: item.title,
+      body: item.body ?? "",
+      createdAt: item.created_at,
+      closedAt: item.closed_at,
+      stateReason: item.state_reason?.toUpperCase() ?? null,
+      labels: item.labels,
+    });
+  }
+  return [...issues.values()];
+}
+
 // 統合は明示したときだけ走らせる。既定を読むだけに保つのは、この入口が定期実行から無人で
 // 呼ばれるため。Issue を作って閉じる副作用が既定に入ると、意図しない畳み込みが起きたときに
 // 気づく人がいない。
@@ -131,7 +171,7 @@ if (process.argv.includes("--consolidate") && !process.argv.includes("--json")) 
   const context = consolidationContext();
   const result = runConsolidation(context.directory, context.repository.href, consolidationGitHub(context), () => {
     const sources: RollupSource[] = [];
-    for (const issue of readFeedback(context.repoFlag)) {
+    for (const issue of readConsolidationSources(context.repoFlag)) {
       if (issue.closedAt !== null) continue;
       const observation = parseObservation(issue.body);
       if (observation !== undefined) {
@@ -157,23 +197,21 @@ if (process.argv.includes("--consolidate") && !process.argv.includes("--json")) 
   process.exit(result.blocked.length > 0 ? 1 : 0);
 }
 
-const period = resolvePeriod(flag("from"), flag("to"), Math.floor(Date.now() / 1000));
+const period = resolveWeeklyPeriod(flag("from"), flag("to"), Math.floor(Date.now() / 1000));
+const raw = readWeeklyFeedback();
 
-// `gh search` サブコマンドは REST の検索バケット（30/h）を消費する。list は GraphQL 側
-// （5,000/h）なのでこちらを使う。
-const raw = readFeedback();
-
-// 期間の内と外を両方組み立てる。検討課題は期間内で並べるが、測り直しは「期間より前に閉じた
-// 改善が、期間内で再発したか」を問うので、期間外の Issue が母数から落ちると答えが出せない。
+// 検討課題は期間内の観測から、再計測は着地から集計終端までの観測から作る。
 const issues: FeedbackIssue[] = [];
 const all: FeedbackIssue[] = [];
 let unparsed = 0;
 for (const r of raw) {
   const createdAt = epoch(r.createdAt);
+  if (createdAt === undefined || createdAt > period.to) continue;
+  const inPeriod = withinPeriod(createdAt, period);
   const observation = parseObservation(r.body);
   if (observation === undefined) {
     // 人が手で壊した issue 1 件で週次全体を落とさない。件数だけ報告する。
-    unparsed += 1;
+    if (inPeriod) unparsed += 1;
     continue;
   }
   const issue: FeedbackIssue = {
@@ -186,7 +224,7 @@ for (const r of raw) {
     sections: parseSections(r.body),
   };
   all.push(issue);
-  if (createdAt !== undefined && withinPeriod(createdAt, period)) issues.push(issue);
+  if (inPeriod) issues.push(issue);
 }
 
 const clusters = clusterIssues(issues);
@@ -204,8 +242,7 @@ if (process.argv.includes("--json")) {
   process.exit(0);
 }
 
-const asDate = (e: number) => new Date(e * 1000).toISOString().slice(0, 10);
-console.log(`期間 ${asDate(period.from)} 〜 ${asDate(period.to)}`);
+console.log(`期間 ${formatJstDay(period.from)} 〜 ${formatJstDay(period.to)} (JST)`);
 console.log(`Feedback Issue ${issues.length} 件${unparsed > 0 ? `（解析できず ${unparsed} 件）` : ""}`);
 
 if (clusters.length > 0) {
@@ -230,7 +267,7 @@ if (clusters.length > 0) {
 if (remeasured.length > 0) {
   console.log(`\n測り直し（着地から ${REEVALUATION_DAYS} 日後に判定する）`);
   for (const r of remeasured) {
-    const when = asDate(r.landedAt);
+    const when = formatJstDay(r.landedAt);
     const since = r.recurred.length === 0 ? "再発なし" : `再発 ${r.recurred.map((n) => `#${n}`).join(" ")}`;
     console.log(`  ${r.key}  #${r.landedIssue} を ${when} にクローズ → ${since}${r.due ? "" : "（判定はまだ早い）"}`);
   }
