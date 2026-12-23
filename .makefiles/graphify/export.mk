@@ -5,12 +5,22 @@
 .PHONY: graphify-export-ci ## CI/tool-runner 内で Graphify JSON の full export を実行
 .PHONY: graphify-check ## 追跡中の Graphify 成果物とキャッシュの素性を検証（書き換えなし・CI/hook用）
 .PHONY: graphify-pending ## 意味論抽出がどれだけ溜まっているかを測る（報告のみ）
+.PHONY: graphify-source-branch ## 作業ベースに対応する共有グラフの公開元を表示
+.PHONY: graphify-fetch ## 公開元の最新成功成果物を graphify-out/shared に取得
 
 # SPEC / BASE の意味と使いどころは .makefiles/README.md の `.makefiles/graphify` group を参照。
 SPEC ?=
 BASE ?=
 # 目安であって門ではない（超えても失敗しない）。値の根拠は .makefiles/README.md を参照。
 GRAPHIFY_PENDING_THRESHOLD ?= 3000
+GRAPHIFY_BRANCH ?=
+
+graphify-source-branch graphify-fetch: export GRAPHIFY_BRANCH := $(GRAPHIFY_BRANCH)
+graphify-source-branch:
+	@go run ./scripts/graphify-share resolve
+
+graphify-fetch:
+	@go run ./scripts/graphify-share fetch
 
 graphify-update:
 	@docker compose run --rm python_tool_runner make graphify-update-ci
