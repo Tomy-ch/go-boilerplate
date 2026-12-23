@@ -429,13 +429,14 @@ SARIF アップロードと sticky な PR コメントはどちらも切って�
 
 **固定されていないのは、その一覧を何処から持ってくるかです。** 正本は [`.github/egress.toml`](../egress.toml) です。`make egress-apply` が各ジョブの bullfrog ステップの `with:` ブロックへ書き込みます。`make egress-check` は、ステップが正本からずれたとき、ステップを持つジョブの先頭に bullfrog ステップが無いとき、どのジョブにも一致しない宣言があるときに落とします（pre-commit フックと `egress-check.yaml` の両方）。宛先はポートを付けないドメイン名です。`*.example.com` はサブドメインだけに一致し、apex には一致しません。
 
-**ジョブが宣言するのは能力クラスであって、ホストの列挙ではありません。** ジョブが何処へ到達するかは、そのジョブが**何をするか**（ツールを入れる / イメージを作る）から決まり、ジョブそれ自体の性質ではありません。実行は `make` → docker → コンテナ内 `mise` と潜っていくため、必要な宛先はジョブの YAML には現れません。クラスは 3 つで足り、ジョブは自分に当たるものを名指しします。
+**ジョブが宣言するのは能力クラスであって、ホストの列挙ではありません。** ジョブが何処へ到達するかは、そのジョブが**何をするか**（ツールを入れる / イメージを作る）から決まり、ジョブそれ自体の性質ではありません。実行は `make` → docker → コンテナ内 `mise` と潜っていくため、必要な宛先はジョブの YAML には現れません。ジョブは該当するクラスを名指しします。
 
 | クラス | エンドポイント | 対象 |
 | --- | --- | --- |
 | `base` | GitHub の API / web / codeload、`objects` / `raw` / `release-assets.githubusercontent.com`、`*.actions.githubusercontent.com`、`*.blob.core.windows.net` | **全ジョブへ暗黙に適用**（checkout、action の取得、artifact のアップロード）。`classes` へは書きません |
 | `mise` | mise 自身の配布元と、`mise.toml` が解決に使う全 backend: aqua / GitHub リリース、Go のツールチェーンと module proxy、`downloads.sqlc.dev`、npm レジストリと `get.pnpm.io`、`astral.sh` と PyPI。加えて Sigstore（mise は各ツールの GitHub artifact attestation をここで検証します） | ツールを入れる全ジョブ。`setup-go` しか使わないジョブもこのクラスを名指しします。module proxy はここに居り、Go 専用の細いクラスを設ければ判定を 1 つ増やすだけだからです |
 | `image` | Docker Hub の各ホストと CDN 2 種、`mirror.gcr.io`、`ghcr.io`、`pkg-containers.githubusercontent.com`、および Alpine / Debian のパッケージミラー。`mise` を継承します（イメージのビルドがコンテナ内で `mise install` を走らせるため） | ハードニングの後にイメージを pull または build するジョブ。Docker を起動する `make` ターゲットも含む |
+| `claude` | Anthropic の API とサービスのホスト、Statsig、Sentry | Claude Code Action を実行するジョブ |
 
 本当にそのジョブ固有のものは、当該ジョブの `extra` に書きます。スキャナのデータソース（`semgrep.dev`、`api.osv.dev`、`vuln.go.dev`）、デプロイ先、通知の `hooks.slack.com`、DAST の `zaproxy.org`（ZAP は起動時に add-on のマニフェストを解決します）などです。 2 つ目のジョブの `extra` にも現れたホストは、クラスへ移すべきものです。
 
@@ -470,7 +471,8 @@ SARIF アップロードと sticky な PR コメントはどちらも切って�
 |---|---|---|---|
 |Auto-generate Docs|`auto-generate-docs.yaml`|release/* への push|`release/vX.Y.Z` のブランチ名から OpenAPI `info.version` を同期し、OpenAPI バンドル、埋め込み spec、HTML を自動生成|
 |Graphify Sync|`graphify-sync.yaml`|release/* への push|内容が変わったコードファイルをナレッジグラフへ再抽出し、結果を PR で出す。決定論的な半分だけを担い、併せて意味抽出がどれだけ溜まったかを報告する|
-|Graphify Extract|`graphify-extract.yaml`|手動実行（`workflow_dispatch`）|変更されたドキュメントに対する意味抽出をアシスタントとして走らせ、PR で出す。sync と別の workflow なのは、書き込み権限を持つアシスタントを走らせるのがこれだけだから。`CLAUDE_CODE_TOKEN` が未設定なら自分をスキップするので、テンプレート由来のリポジトリが用意していないトークンを使うことはない|
+|Graphify Extract|`graphify-extract.yaml`|手動実行（`workflow_dispatch`）|変更された文書を意味抽出し、グラフの更新を PR で出す|
+|Graphify Extract Smoke|`graphify-smoke.yaml`|手動実行（`workflow_dispatch`）|Claude による合成文書1件の抽出とキャッシュの再読込を検証する|
 
 ### アシスタント（コメント）
 
@@ -517,6 +519,7 @@ SARIF アップロードと sticky な PR コメントはどちらも切って�
 - **Realtime Delivery を結線した実サーバーを起動するジョブは、先に `go run ./cmd/ realtime-init` を走らせる。** この一回限りの処理が起動時プローブの参照するテーブルとトピックを作る。結線なしで起動できることを検証する場合は、残った依存を見逃さないよう、それらのリソースを初期化しない。
 - **auto-PR は `GITHUB_TOKEN` ではなく GitHub App のトークンで作成する。** ワークフローが自分の `GITHUB_TOKEN` で起こしたイベントを GitHub は抑止するため、そのトークンで作成した pull request はワークフローを 1 本も起動しない。そして報告されない required context は「該当しない」とは読まれず、待つ対象の無いまま待ち続ける。そこで `auto-generate-docs.yaml` / `graphify-sync.yaml` / `graphify-extract.yaml` は `AUTO_PR_APP_ID` / `AUTO_PR_APP_PRIVATE_KEY` から installation token を発行し、`contents: write` と `pull-requests: write` に絞って渡す（ブランチを push して pull request を開くのが仕事のすべてなので）。App の登録は人間の手順で、未登録のうちは警告を出して `GITHUB_TOKEN` へフォールバックする。pull request は開くが、チェックは付かず、required がある限りマージはできない。3 本のコミットメッセージから `[skip ci]` を外したのも同じ理由による。このキーワードは `push` **と `pull_request`** の両方を抑止するが、これらの workflow はそもそも `auto/` ブランチを見ていない（`push` フィルタは `release/**`）ので、実際に抑止していたのは auto-PR 自身のチェックだけだった
 - `graphify-sync.yaml` と `graphify-extract.yaml` は `auto/graphify-update/<base>` 上で同じ形を取る。2 本を別 workflow にしているのは意図的で、後者は `contents: write` を持つアシスタントを走らせるため、条件分岐として前者へ畳むとリリース push のたびに走るジョブへその権限が付く。`graphify-extract.yaml` が `--max-turns` を持たないのも同じ性質による。抽出は変更されたドキュメントの数で長さが決まる連続処理なので、ターン上限は途中で切ってグラフを書きかけのまま残す。ここに置くべき上限は `timeout-minutes` の方である。そもそもグラフをリリース線で更新している理由は、これがどのソースファイルの移動でも書き換わる 45 万行の単一ファイルであり、並行する feature ブランチが必ず衝突するうえ、生成物の常道である「正本から再生成」が意味抽出の半分にモデルを要するため使えないからである。そこで `graphify-check.yaml` は `graphify-out/` への変更を含む pull request を落とし、sync ブランチ自身を除くすべてで `BASE` を渡す。生成物をまだ持たない base はツール自身が設ける例外で、グラフの導入は何とも衝突せず、ここで止めると生成物に入り口が無くなる
+- Graphify Extract Smoke は通常の抽出とは別に実行します。固定した Graphify で、Claude のサブエージェントが合成文書1件を抽出し、キャッシュから再読込できることを確認します。`CLAUDE_CODE_TOKEN` が必要です。実行結果は件数で出力し、グラフや会話ログは公開しません。
 - デプロイ系 workflow の target ブランチ（`production` / `staging` / `develop`）はすべてブランチ保護を有効化。マージは必ず PR レビュー経由
 - セキュリティスキャンのトリガーは上記「セキュリティのトリガーマトリクス」でツールごとに定義。CodeQL / Trivy で high-severity が出るとブランチ保護ルールでマージブロック
 - `trivy-fs.yaml` と `osv-scanner.yaml` は**チェックを落とさない**。修正版の有無に関わらず全 finding を code scanning と PR コメントへ載せ、ブロックの判定は上記のリリースゲートに委ねる。これにより、既知の脆弱性が黙って昇格に載ることはなく、かつ通常の PR がその PR の持ち込みでない脆弱性に足止めされることもない
