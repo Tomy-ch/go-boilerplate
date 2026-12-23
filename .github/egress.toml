@@ -128,9 +128,6 @@ classes = ["claude"]
 [job."closed-loop-weekly.yaml:weekly"]
 classes = ["mise"]
 
-[job."closed-loop-summarize.yaml:summarize"]
-classes = ["claude"]
-
 [job."checkov.yaml:checkov"]
 classes = ["mise"]
 

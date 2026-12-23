@@ -98,7 +98,6 @@ PR 会話のコメントとインラインレビューのスレッドは別々�
 | `app-di-startup-check.yaml`、`gen-go-artifacts-check.yaml` | 15 | 式より前から存在する値。動いている上限を下げてもリスクしか増えないためそのまま |
 | `claude.yaml`、`go-lint.yaml`、`sample-removal-check.yaml` | 30 | 同上。`go-lint` は golangci-lint 自身の timeout を無効化して走らせているため、これがそのジョブ唯一の打ち切り点でもある |
 | `graphify-extract.yaml` `graphify-extract` | 60 | 変更されたドキュメントの数だけアシスタントを走らせるうえ、後述の理由で `--max-turns` を持たないため、これがこのジョブ唯一の上限になる |
-| `closed-loop-summarize.yaml` `summarize` | 20 | こちらもアシスタントを走らせる。完了実行が存在しない時点で置いた値 |
 | `setup-scripts-check.yaml`、`doc-language-removal-check.yaml` | 20 | 実測できる実行が無い作成時点で置いた値。いずれも撤去を通しで実行したうえで撤去後のリポジトリを検証し直す |
 | `eslint.yaml` `eslint` | 15 | 同上。その後の実測は大きく下回るが、動いている上限を下げてもリスクしか増えないためそのまま |
 
@@ -480,9 +479,8 @@ SARIF アップロードと sticky な PR コメントはどちらも切って�
 |ワークフロー|ファイル|トリガー|説明|
 |---|---|---|---|
 |Claude|`claude.yaml`|プルリクエストのコメント / レビューでの `@claude`|オンデマンドでプルリクエストに対して Claude Code を実行|
-|Closed Loop Summarize|`closed-loop-summarize.yaml`|issue に `feedback/needs-summary` ラベルが付いたとき、または手動実行|手元で読解できなかった Feedback Issue の、読解にあたる節を埋める。通常経路はトランスクリプトを持つマシン上で読むので、これが動くのは縮退経路だけ — `feedback` で待ち受けると読解済みの窓まで読み直す。観測ブロックには**触れない** — そちらは決定論的な半分であり、週次の集計が読むのはそこ|
 
-どちらも `CLAUDE_CODE_TOKEN` が無ければ静かにスキップする。派生リポジトリはワークフローを
+Claude は `CLAUDE_CODE_TOKEN` が無ければ静かにスキップする。派生リポジトリはワークフローを
 受け取るがシークレットは受け取らないため、そこで赤くなると任意レイヤの不在を失敗として
 報告することになる。
 
@@ -490,7 +488,7 @@ SARIF アップロードと sticky な PR コメントはどちらも切って�
 
 |ワークフロー|ファイル|トリガー|説明|
 |---|---|---|---|
-|Closed Loop Weekly|`closed-loop-weekly.yaml`|週次、または期間を指定した手動実行|期間内の Feedback Issue を集め、分類ラベルでまとめ、クラスタごとにスコアを付けて run summary へ出す。モデルは読まない — 数字はすべて Issue が既に持つ観測ブロックから数える。`closed-loop-summarize.yaml` と違ってトークンが要らないのはそのため|
+|Closed Loop Weekly|`closed-loop-weekly.yaml`|週次、または期間を指定した手動実行|期間内の Feedback Issue を集め、分類ラベルでまとめ、クラスタごとにスコアを付けて run summary へ出す。モデルは読まない — 数字はすべて Issue が既に持つ観測ブロックから数える。会話の本文もモデル用トークンも使わない|
 
 `make closed-loop-weekly` に委ねず定期実行にしているのは、効果の測り直しが
 [ADR-0008](../../docs/adr/0008-agent-environment-alignment.ja.md) がループの条件として置いた段であり、

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { parseClaudeLine, type Event } from "./events";
+import { parseClaudeLine } from "./events";
+import type { Event } from "./events";
 import {
   CORRECTIVE_MARKERS,
   INJECTED_MARKERS,
@@ -10,10 +11,9 @@ import {
   isInjected,
   looksSecret,
   SECRET_PATTERNS,
-  renderCandidateComment,
   selectCandidates,
-  type Candidate,
 } from "./candidates";
+import type { Candidate } from "./candidates";
 
 const prompt = (at: number, text: string): Event => ({ client: "claude", kind: "prompt", at, text });
 const interrupt = (at: number): Event => ({ client: "claude", kind: "interrupt", at });
@@ -358,11 +358,11 @@ describe("selectCandidates", () => {
         message: { content },
       })));
 
-      const selected = selectCandidates([...events, failure(25), interrupt(50)]);
+      const selected: Candidate[] = selectCandidates([...events, failure(25), interrupt(50)]);
 
       expect(selected).toEqual([{ at: 20, reason: "corrective", text: turns[0][1] }]);
-      expect(renderCandidateComment(selected)).not.toContain("確認結果");
-      expect(renderCandidateComment(selected)).not.toContain("結果が違う");
+      expect(selected.map((candidate) => candidate.text).join("\n")).not.toContain("確認結果");
+      expect(selected.map((candidate) => candidate.text).join("\n")).not.toContain("結果が違う");
     });
 
     it("秘密情報を含む発話は是正の語を含んでいても選ばない", () => {
@@ -380,32 +380,6 @@ describe("selectCandidates", () => {
 
     it("上限が 0 以下なら何も返さない", () => {
       expect(selectCandidates([prompt(100, "それは違う")], -1)).toEqual([]);
-    });
-  });
-});
-
-describe("renderCandidateComment", () => {
-  const c = (o: Partial<Candidate> = {}): Candidate => ({ at: 100, reason: "corrective", text: "それは違う", ...o });
-
-  describe("正常系", () => {
-    it("理由と逐語を並べる", () => {
-      const out = renderCandidateComment([c()]);
-      expect(out).toContain("`corrective`");
-      expect(out).toContain("> それは違う");
-    });
-
-    it("時刻を機械が読める形で残す", () => {
-      expect(renderCandidateComment([c({ at: 1787 })])).toContain("<!-- at:1787 -->");
-    });
-
-    it("要約ではなく逐語であることを明示する", () => {
-      expect(renderCandidateComment([c()])).toContain("逐語");
-    });
-  });
-
-  describe("異常系", () => {
-    it("候補が無いことを明示する", () => {
-      expect(renderCandidateComment([])).toContain("該当したターンはありません");
     });
   });
 });

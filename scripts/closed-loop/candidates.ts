@@ -79,9 +79,7 @@ export function isInjected(text: string): boolean {
  * 秘密情報らしき形。
  *
  * @remarks
- * 候補は public な Issue へ逐語で投稿されうるので、パターンを緩めるときは**疑わしきは落とす**
- * を崩さないこと——落とした 1 件は他の候補で埋まりますが、出てしまった 1 件は取り消せません。
- * この関門が置かれている理由と実測の根拠は `docs/design/security.md`「Secrets」にあります。
+ * 外部モデルに渡す候補と出力の節を除外するために使う（`docs/design/security.md`「Secrets」）。
  */
 export const SECRET_PATTERNS: readonly RegExp[] = [
   /\b(?:sk|pk|rk)-[A-Za-z0-9_-]{16,}/,                 // OpenAI 系
@@ -149,7 +147,7 @@ export function selectCandidates(
       e.text !== undefined &&
       e.text !== "" &&
       !isInjected(e.text) &&
-      // 秘密情報らしき本文は、どの選定理由に当たっても候補にしない。投稿は取り消せない。
+      // 秘密情報らしき本文は、どの選定理由に当たっても候補にしない。
       !looksSecret(e.text),
   );
 
@@ -183,30 +181,4 @@ export function selectCandidates(
   }
 
   return [...corrective, ...beforeInterrupt, ...afterFailure].slice(0, Math.max(limit, 0));
-}
-
-/**
- * 候補を Issue コメントの本文にする。
- *
- * @remarks
- * 本文ではなくコメントへ載せるのは、本文が AI の出力面だからです。入力と出力を同じ
- * テキストに混ぜると、AI が自分の入力を上書きしうるうえ、後から「何を読んで書いたか」を
- * 追えなくなります。
- */
-export function renderCandidateComment(candidates: readonly Candidate[]): string {
-  if (candidates.length === 0) {
-    return "## 読解候補\n\n決定論的な絞り込みで該当したターンはありませんでした。";
-  }
-  const lines = [
-    "## 読解候補",
-    "",
-    "以下は機械的に選んだターンです。要約ではなく逐語の抜粋で、選定理由を添えてあります。",
-    "本文の H2 節を埋めるときの材料にしてください。",
-    "",
-  ];
-  for (const c of candidates) {
-    lines.push(`- \`${c.reason}\` <!-- at:${c.at} -->`);
-    lines.push(`  > ${c.text}`);
-  }
-  return lines.join("\n");
 }

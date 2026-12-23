@@ -100,11 +100,6 @@
     "color": "bfb0ff"
   },
   {
-    "name": "feedback/needs-summary",
-    "description": "手元で読解できなかった窓。CI 側の要約を待っている",
-    "color": "d4c5ff"
-  },
-  {
     "name": "feedback-integration",
     "description": "週次が関心ごとにまとめた検討課題。根拠の Feedback Issue を本文から辿れる",
     "color": "5319e7"

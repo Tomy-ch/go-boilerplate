@@ -6,6 +6,7 @@ import {
   findByWindow,
   parseIndex,
   pendingEntries,
+  retireCandidateComments,
   upsert,
   type IndexEntry,
   type IndexStore,
@@ -126,9 +127,9 @@ describe("pendingEntries", () => {
       expect(pendingEntries(store(entry({ windowId: "w1", feedbackIssue: 5 })))).toEqual([]);
     });
 
-    it("issue はあるがコメント未投稿の窓も未完了として挙げる", () => {
+    it("旧コメント経路が廃止された窓は再送しない", () => {
       const st = store(entry({ windowId: "w1", feedbackIssue: 5, commentPending: true }));
-      expect(pendingEntries(st).map((e) => e.windowId)).toEqual(["w1"]);
+      expect(pendingEntries(retireCandidateComments(st))).toEqual([]);
     });
   });
 });
@@ -143,13 +144,13 @@ describe("needsSend", () => {
       expect(needsSend(entry({ windowId: "w1" }))).toBe(true);
     });
 
-    it("issue はあるがコメントが未投稿なら送る", () => {
-      expect(needsSend(entry({ windowId: "w1", feedbackIssue: 5, commentPending: true }))).toBe(true);
+    it("通常の未送出は旧フラグが false でも送る", () => {
+      expect(needsSend(entry({ windowId: "w1", commentPending: false }))).toBe(true);
     });
   });
 
   describe("異常系", () => {
-    it("issue もコメントも揃っていれば送らない", () => {
+    it("issue が作成済みなら送らない", () => {
       expect(needsSend(entry({ windowId: "w1", feedbackIssue: 5 }))).toBe(false);
     });
 
@@ -180,6 +181,30 @@ describe("upsert", () => {
       const original = store(entry({ windowId: "w1" }));
       upsert(original, entry({ windowId: "w2" }));
       expect(original.entries).toHaveLength(1);
+    });
+  });
+});
+
+describe("retireCandidateComments", () => {
+  describe("正常系", () => {
+    it("旧保留を別状態に移し Issue 番号と窓の関連情報を保持する", () => {
+      const other = entry({ windowId: "other" });
+      const legacy = entry({ windowId: "legacy", feedbackIssue: 5, parentIssue: 7, branch: "feature/work", commentPending: true });
+      const migrated = retireCandidateComments(store(legacy, other));
+      expect(migrated.entries).toEqual([
+        { windowId: "legacy", feedbackIssue: 5, parentIssue: 7, branch: "feature/work", updatedAt: legacy.updatedAt, candidateComment: "retired" },
+        other,
+      ]);
+      expect(parseIndex(JSON.parse(JSON.stringify(migrated))).entries[0]?.candidateComment).toBe("retired");
+      expect(retireCandidateComments(migrated)).toBe(migrated);
+    });
+  });
+
+  describe("異常系", () => {
+    it("番号不明の旧保留と移行済みを再送に回さない", () => {
+      const legacy = entry({ windowId: "legacy", commentPending: true });
+      expect(needsSend(legacy)).toBe(false);
+      expect(needsSend(retireCandidateComments(store(legacy)).entries[0])).toBe(false);
     });
   });
 });

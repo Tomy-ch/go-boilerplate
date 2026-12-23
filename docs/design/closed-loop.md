@@ -11,7 +11,7 @@ flowchart TB
     A["Window opens · SessionStart"] --> B["Work · marks and transcript accumulate locally"]
     B --> C["Window closes · /clear · manual compact · SessionEnd"]
     C --> D["Send to the window's feedback issue"]
-    D --> E["Weekly · deterministic tally, then semantic classification"]
+    D --> E["Weekly · deterministic tally"]
     E --> F["Retro · a human decides what to absorb"]
     F --> G["Improvement lands, with an evaluation date"]
     G --> H["After 14 days · re-measure"]
@@ -79,17 +79,11 @@ input rather than the whole corpus — the deterministic pass selects the turns 
 a model sees any of them. Both halves matter: the narrowing is what makes the reading affordable,
 and the reading is what makes the narrowing worth doing.
 
-**That reading happens on the machine that produced the transcript**, not on a runner, and the
-reason is where the transcript lives. It sits under the developer's home, which no runner can
-reach, so putting the reading in CI would mean publishing the selected turns verbatim to a public
-issue first — creating an outbound path for anything a person pasted into a session
-([security.md](security.md)). Reading locally publishes only the resulting prose. It also gives the
-model more to work with, since the amount that can be shown to a local model is bounded by prompt
-length rather than by what one is willing to make public.
-
-CI keeps the fallback, because a machine may have no model available at all. A window that could
-not be read locally is labelled as such and carries its excerpts, and only those windows are read
-by a runner. The cost of that route is the publication above, which is why it is the exception.
+Automatic and default manual delivery publish window metadata and deterministic observations.
+An explicit preview sends selected excerpts from one verified Claude session to the configured
+external model and displays the result locally. People can add their own finding or classification.
+Model failure leaves the observation intact. A retired comment retry preserves the issue link.
+An old retry with an unknown issue number is shown separately and skipped.
 
 Findings record which half produced them. A count and a reading are not equally strong evidence,
 and a report that blurs them cannot be argued with.
