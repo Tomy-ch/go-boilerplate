@@ -122,10 +122,15 @@ something, and it exists only for the skills whose predicate could be written ho
 no general way to observe an opportunity; the ones that cannot be expressed are marked as such and
 judged on something else. The declarations are in `.agents/closed-loop/skill-meta.yaml`.
 
-Today those predicates are prose and no evaluator reads them, so what the loop actually reports is
-the call count and which skills went uncalled — with the warning that a count alone is not grounds
-to retire anything. Reading the comments on issues and pull requests is in the same state: the
-machine-author list exists, and the aggregation that would consult it does not yet fetch comments.
+Today those predicates are prose and no evaluator reads them, so the loop reports observed call
+counts and lists uncalled skills only when the supplied inputs support that conclusion. The
+period report shows per-client input coverage. Its JSON `inputs` field records read and incomplete
+file counts and unreadable directory counts. `uncalledSkills` is `null` when a conclusion is
+unavailable, including when part of the input is missing or there are Codex sessions whose skill
+calls the parser cannot observe. Counts still reflect the events the report could read. A count
+alone does not justify retiring a skill. Reading comments on issues and pull requests is also
+pending. The machine-author list exists, and the aggregation that would consult it does not yet
+fetch comments.
 Both are named here because the gap is worth seeing; neither is named as if it were running.
 
 ## What the loop may not do
