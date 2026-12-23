@@ -246,18 +246,19 @@ export type Reevaluation = {
  *
  * 判定はしません。再発の件数と、測り直しの時期が来たかを並べるだけです。
  */
-export function reevaluations(issues: readonly FeedbackIssue[], now: number): Reevaluation[] {
+export function reevaluations(issues: readonly FeedbackIssue[], asOf: number): Reevaluation[] {
   const byKey = new Map<string, FeedbackIssue[]>();
   for (const issue of issues) {
     const key = clusterKey(issue);
-    if (key === UNCLASSIFIED) continue;
+    if (key === UNCLASSIFIED || (issue.createdAt !== undefined && issue.createdAt > asOf)) continue;
     byKey.set(key, [...(byKey.get(key) ?? []), issue]);
   }
 
   const out: Reevaluation[] = [];
   for (const [key, group] of byKey) {
     const landed = group
-      .filter((i): i is FeedbackIssue & { resolvedAt: number } => i.resolvedAt !== undefined && i.completed === true)
+      .filter((i): i is FeedbackIssue & { resolvedAt: number } =>
+        i.resolvedAt !== undefined && i.resolvedAt <= asOf && i.completed === true)
       .sort((a, b) => b.resolvedAt - a.resolvedAt)[0];
     if (landed === undefined) continue;
 
@@ -271,7 +272,7 @@ export function reevaluations(issues: readonly FeedbackIssue[], now: number): Re
       landedIssue: landed.number,
       landedAt: landed.resolvedAt,
       recurred,
-      due: now >= landed.resolvedAt + REEVALUATION_DAYS * 86_400,
+      due: asOf >= landed.resolvedAt + REEVALUATION_DAYS * 86_400,
     });
   }
 

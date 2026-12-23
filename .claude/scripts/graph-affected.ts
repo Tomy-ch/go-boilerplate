@@ -8,14 +8,14 @@
 // 使い方:
 //   node .claude/scripts/graph-affected.ts <symbol> [--depth N] [--graph PATH] [-- <graphify の追加引数>]
 //
-// 前提: `graphify update .` 済み（graphify-out/graph.json が存在する）。
-
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
 const DEFAULT_GRAPH = "graphify-out/graph.json";
+const SHARED_GRAPH = "graphify-out/shared/graph.json";
+const COMMIT_ID = /^[0-9a-f]{40}$/u;
 /**
  * bootstrap が `python/graphify.txt` から作る venv 内の graphify。
  *
@@ -57,24 +57,18 @@ type CliOptions = {
 type ParsedArgs = {
   symbol?: string;
   options: CliOptions;
-  /** `--` 以降。graphify へそのまま渡す。 */
+  /** `--` 以降の追加引数。 */
   passThrough: string[];
 };
 
-/**
- * 引数を解釈する。`--` 以降は解釈せず graphify への素通しにする。
- *
- * @remarks
- * 素通しを先に切り出すのは、graphify 側のオプションをここで知らずに済ませるため。
- * 知っていると graphify が増やすたびにこのラッパーも直すことになる。
- */
 function parseArgs(argv: readonly string[]): ParsedArgs {
   const separator = argv.indexOf("--");
-  const passThrough = separator === -1 ? [] : [...argv.slice(separator + 1)];
+  const extra = separator === -1 ? [] : argv.slice(separator + 1);
   const args = separator === -1 ? argv : argv.slice(0, separator);
 
   const options: CliOptions = {};
   const positional: string[] = [];
+  const passThrough: string[] = [];
 
   for (let i = 0; i < args.length; i += 1) {
     if (args[i] === "--depth" || args[i] === "--graph") {
@@ -84,6 +78,21 @@ function parseArgs(argv: readonly string[]): ParsedArgs {
       continue;
     }
     positional.push(args[i]);
+  }
+
+  for (let i = 0; i < extra.length; i += 1) {
+    const arg = extra[i];
+
+    if (arg === "--graph" && i + 1 < extra.length) {
+      options.graph = extra[++i];
+    } else if (arg.startsWith("--graph=")) {
+      options.graph = arg.slice("--graph=".length);
+    } else {
+      passThrough.push(arg);
+      if ((arg === "--depth" || arg === "--relation") && i + 1 < extra.length) {
+        passThrough.push(extra[++i]);
+      }
+    }
   }
 
   return { symbol: positional[0], options, passThrough };
@@ -133,6 +142,7 @@ function describeNode(node: GraphNode): string {
 /** 固定版 graphify へ渡す引数列を組み立てる。 */
 function buildGraphifyArgs(
   nodeId: string,
+  graphPath: string,
   options: CliOptions,
   passThrough: readonly string[],
 ): string[] {
@@ -141,22 +151,36 @@ function buildGraphifyArgs(
   if (options.depth !== undefined) {
     args.push("--depth", options.depth);
   }
-  if (options.graph !== undefined) {
-    args.push("--graph", options.graph);
-  }
-
+  args.push("--graph", graphPath);
   return [...args, ...passThrough];
 }
 
-function readNodes(graphPath: string): GraphNode[] {
-  const graph = JSON.parse(fs.readFileSync(graphPath, "utf8")) as { nodes?: GraphNode[] };
+function readGraph(graphPath: string): { nodes: GraphNode[]; source?: string } {
+  const graph = JSON.parse(fs.readFileSync(graphPath, "utf8")) as { nodes?: GraphNode[]; built_at_commit?: unknown };
+  return {
+    nodes: graph.nodes ?? [],
+    source: typeof graph.built_at_commit === "string" && COMMIT_ID.test(graph.built_at_commit) ? graph.built_at_commit : undefined,
+  };
+}
 
-  return graph.nodes ?? [];
+function reportFreshness(source: string | undefined): void {
+  const result = spawnSync("git", ["rev-parse", "--verify", "HEAD"], { encoding: "utf8" });
+  const head = result.status === 0 ? result.stdout.trim() : "";
+  const comparable = source !== undefined && COMMIT_ID.test(head);
+  let freshness = "不明";
+  if (comparable && source === head) {
+    freshness = "一致";
+  } else if (comparable) {
+    const ancestry = spawnSync("git", ["merge-base", "--is-ancestor", source, head], { stdio: "ignore" });
+    if (ancestry.status === 0) freshness = "古い";
+  }
+
+  console.error(`Graphify: 生成元 ${source ?? "不明"} / 比較先 HEAD ${head || "不明"} / 鮮度 ${freshness}`);
 }
 
 function reportMissingGraph(graphPath: string): void {
   console.error(`✘ グラフがありません: ${graphPath}`);
-  console.error("    対処: `make graphify-update` で生成する（コンテナ内の固定版で走る）。");
+  console.error("    対処: `make graphify-fetch` で共有グラフを取得するか、`make graphify-update` で生成する。");
 }
 
 /** 固定版が入っていないときの案内。ここで `mise exec` へ退避すると版のずれが黙って戻る。 */
@@ -167,7 +191,6 @@ function reportMissingGraphify(): void {
 
 function reportNoMatch(symbol: string, nodeCount: number): void {
   console.error(`✘ '${symbol}' に一致するノードがありません（${nodeCount} ノードを検索）`);
-  console.error("    グラフが古い可能性があります。`make graphify-update` を実行してから再試行してください。");
 }
 
 function reportAmbiguous(symbol: string, candidates: readonly GraphNode[]): void {
@@ -191,7 +214,7 @@ function main(argv: readonly string[]): number {
     return EXIT_USAGE;
   }
 
-  const graphPath = options.graph ?? DEFAULT_GRAPH;
+  const graphPath = options.graph ?? (fs.existsSync(DEFAULT_GRAPH) || !fs.existsSync(SHARED_GRAPH) ? DEFAULT_GRAPH : SHARED_GRAPH);
 
   if (!fs.existsSync(graphPath)) {
     reportMissingGraph(graphPath);
@@ -199,7 +222,8 @@ function main(argv: readonly string[]): number {
     return EXIT_USAGE;
   }
 
-  const nodes = readNodes(graphPath);
+  const { nodes, source } = readGraph(graphPath);
+  reportFreshness(source);
   const candidates = findCandidates(nodes, symbol);
 
   if (candidates.length === 0) {
@@ -224,7 +248,7 @@ function main(argv: readonly string[]): number {
     return EXIT_USAGE;
   }
 
-  const run = spawnSync(PINNED_GRAPHIFY, buildGraphifyArgs(target.id, options, passThrough), {
+  const run = spawnSync(PINNED_GRAPHIFY, buildGraphifyArgs(target.id, graphPath, options, passThrough), {
     stdio: "inherit",
   });
 

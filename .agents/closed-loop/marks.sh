@@ -17,8 +17,8 @@
 #   separate files  Marks are appended from more than one process — a git hook fires while a
 #                   session is mid-turn, and two sessions can share one checkout — so appending to
 #                   one shared file would interleave writes. Separate files cannot collide. Note
-#                   that this protects the MARKS only: the pointer to the current window is a
-#                   single shared file, and it needs the lock below.
+#                   that this protects the MARKS only: each current-window pointer needs the lock
+#                   below.
 #   epoch per line  Comparable without parsing, in any language, with no timezone to get wrong.
 #
 # Marks live under the checkout's ignored `tmp/` (docs/design/closed-loop.md, Where each thing lives).
@@ -38,7 +38,12 @@ SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 REPO_ROOT=$(CDPATH='' cd -- "${SCRIPT_DIR}/../.." && pwd)
 LOOP_DIR="${REPO_ROOT}/tmp/closed-loop"
 CURRENT_FILE="${LOOP_DIR}/current"
+client="codex"
 session_id=${CODEX_SESSION_ID:-${CODEX_THREAD_ID:-}}
+if [ -z "${session_id}" ] && [ -n "${GBP_CLAUDE_SESSION_ID:-}" ]; then
+  client="claude"
+  session_id=${GBP_CLAUDE_SESSION_ID}
+fi
 transcript=""
 
 # The phases the loop reports on. Adding one here is what makes it writable.
@@ -51,10 +56,6 @@ KNOWN_MARKS='openedAt planApprovedAt implStartedAt commitAt reviewStartedAt prOp
 # `PreCompact` instead, whose payload carries `trigger`.
 ROTATING_SOURCES='clear'
 
-# The pointer to the current window is one shared file, so the marks' separate-file safety does
-# not extend to it. Rotating is read-modify-write across several commands, and two processes doing
-# it at once leave one window orphaned — reproduced at 29 of 30 with no timing help at all.
-#
 # `mkdir` is the lock because it is atomic on every POSIX filesystem and needs no `flock`, which
 # macOS does not ship. A stale lock from a killed process would wedge every later run, so the wait
 # is bounded and gives up rather than blocking a session — losing a rotation degrades the data,
@@ -106,14 +107,14 @@ select_current_file() {
   case "${session_id}" in
     ''|*[!a-zA-Z0-9_-]*) session_id="" ;;
     *)
-      CURRENT_FILE="${LOOP_DIR}/current.codex.${session_id}"
-      LOCK_DIR="${LOOP_DIR}/.rotate.codex.${session_id}.lock"
+      CURRENT_FILE="${LOOP_DIR}/current.${client}.${session_id}"
+      LOCK_DIR="${LOOP_DIR}/.rotate.${client}.${session_id}.lock"
       ;;
   esac
 }
 
 record_codex_transcript() {
-  [ -n "${session_id}" ] || return 0
+  [ "${client}" = "codex" ] && [ -n "${session_id}" ] || return 0
   transcript_file="${LOOP_DIR}/marks/$1/codexTranscript"
   case "${transcript}" in
     /*.jsonl)
@@ -153,6 +154,9 @@ open_window() {
   id=$(new_window_id)
   mkdir -p "${LOOP_DIR}/marks/${id}"
   date +%s >>"${LOOP_DIR}/marks/${id}/openedAt"
+  if [ -n "${session_id}" ]; then
+    printf '%s\n' "${session_id}" >"${LOOP_DIR}/marks/${id}/${client}SessionId"
+  fi
   record_codex_transcript "${id}"
   # ポインタは最後に、一時ファイル経由で差し替える。窓の中身が揃う前にポインタだけが
   # 新窓を指す瞬間を作らないため。同一ディレクトリ内の mv は原子的に置き換わる。
@@ -245,15 +249,9 @@ case "${1:-}" in
     done
     ;;
   --hook)
+    client=${3:-claude}
+    case "${client}" in claude | codex) ;; *) exit 0 ;; esac
     session_id=""
-    if [ "${3:-}" != "codex" ] && [ "${2:-}" = "session-end" ]; then
-      select_current_file
-      close_window
-      exit 0
-    fi
-    # The payload arrives on stdin. Reading it must never be able to fail the hook, so every step
-    # degrades to "continue the current window" — the conservative answer, since a missed rotation
-    # merges two windows while a spurious one destroys a window that was still open.
     field=""
     case "${2:-}" in
       session-start) field='.source' ;;
@@ -270,20 +268,27 @@ case "${1:-}" in
         value=$(printf '%s' "${payload}" | jq -r "${field} // empty" 2>/dev/null || printf '')
       fi
     fi
-    if [ "${3:-}" = "codex" ]; then
-      [ -n "${payload}" ] || exit 0
+    [ -n "${payload}" ] || exit 0
+    if [ "${client}" = "codex" ]; then
       session_id=$(printf '%s' "${payload}" | jq -r 'select(.subagent == null) | .session_id | strings' 2>/dev/null || printf '')
       transcript=$(printf '%s' "${payload}" | jq -r '.transcript_path | strings' 2>/dev/null || printf '')
+    else
+      session_id=$(printf '%s' "${payload}" | jq -r '.session_id | strings' 2>/dev/null || printf '')
     fi
     select_current_file
-    [ "${3:-}" != "codex" ] || [ -n "${session_id}" ] || exit 0
+    [ -n "${session_id}" ] || exit 0
+    if [ "${client}" = "claude" ] && [ "${2}" = "session-start" ] && [ -n "${CLAUDE_ENV_FILE:-}" ]; then
+      printf 'export GBP_CLAUDE_SESSION_ID=%s\n' "${session_id}" >>"${CLAUDE_ENV_FILE}" 2>/dev/null || :
+    fi
 
     id=$(current_window_unsafe) || id=""
     if [ -n "${id}" ] && ! is_window_closed "${id}"; then
       record_codex_transcript "${id}"
     fi
     if [ "${2}" = "session-end" ]; then
-      close_window
+      if [ -n "${id}" ] && acquire_lock && [ "$(current_window_unsafe || :)" = "${id}" ]; then
+        close_window
+      fi
       exit 0
     fi
 
@@ -293,7 +298,7 @@ case "${1:-}" in
         for ending in ${ROTATING_SOURCES}; do
           [ "${value}" = "${ending}" ] && rotate=1
         done
-        if [ -n "${session_id}" ] && is_window_closed "${id}"; then
+        if is_window_closed "${id}"; then
           rotate=1
         fi
         ;;
