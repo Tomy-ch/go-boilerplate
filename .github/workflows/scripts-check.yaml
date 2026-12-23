@@ -30,6 +30,9 @@ on:
       - '.makefiles/agents/quiet.mk'
       - '.makefiles/go/test.mk'
       - '.codex/scripts/make-ai.sh'
+      - '.codex/hooks.json'
+      - '.agents/doc-router/**'
+      - 'scripts/doc-router/hook.test.sh'
       - 'docs/**'
   workflow_dispatch:
 
@@ -96,6 +99,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Test document routing hooks
+        run: sh scripts/doc-router/hook.test.sh
 
       - name: Setup mise and required tools
         uses: ./.github/actions/setup-mise
