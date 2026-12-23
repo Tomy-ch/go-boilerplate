@@ -222,7 +222,10 @@ AI agents may modify code only in these directories unless explicitly instructed
 
 - `internal/`
 - `pkg/`
-- `database/` (`database/dml/**`; `database/migrations/**` — new files only, never edit existing migrations)
+- `database/` (`database/dml/**`; `database/migrations/**` — add new files for changes to
+  executable SQL. Existing files may be reformatted when a lint or formatter flags them and a
+  mechanical comparison confirms that the executable SQL is identical. See
+  [Database Migration](docs/rules.md#database-migration).)
 - `openapi/`
 
 Do NOT modify other top-level directories (e.g. `cmd/`, `docker/`, `scripts/`, `docs/`,

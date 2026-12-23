@@ -50,7 +50,9 @@ Also available via CLI:
 
 ## Rules
 
-- **Never modify existing migration files** — changing applied files causes hash mismatches
+- **Keep existing migrations' executable SQL and version identifiers immutable.** For
+  formatting flagged by a lint or formatter, follow the mechanical comparison required in
+  [Database Migration](../../docs/rules.md#database-migration).
 - **Always create new files** — schema changes must be done via new migrations
 - **Create up and down as pairs** — rollback is impossible without down
 - **down must be the exact inverse of up** — table creation → DROP, column addition → DROP COLUMN
