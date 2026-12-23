@@ -41,12 +41,16 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
+	"io/fs"
 	"log"
 	"maps"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
@@ -91,12 +95,17 @@ var artifacts = []string{
 	"nodes.json",
 }
 
+var requiredArtifactFiles = []string{"graph.json", "metadata.json", "provenance.json"}
+
 // homePrefixes は成果物を生成したマシンのホームディレクトリを表す接頭辞。大文字の `/Users/` を
 // 見るので、この API が持つ `/users` のような小文字のパスとは衝突しない。
 var homePrefixes = []string{"/Users/", "/home/", "/root/", `C:\Users\`}
 
 // pinLine は pin ファイルの `key = "value"` 行。
-var pinLine = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*"([^"]*)"$`)
+var (
+	pinLine              = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*"([^"]*)"$`)
+	semanticArtifactName = regexp.MustCompile(`^[0-9a-f]{64}\.json$`)
+)
 
 var (
 	// errUnexpectedTracked は、追跡してよい成果物の一覧に無いものが追跡されていることを表す。
@@ -112,7 +121,11 @@ var (
 	// errPinMissingKey は、pin ファイルに必須キーが無いことを表す。
 	errPinMissingKey = xerrors.New("missing key in the spec pin")
 	// errArtifactInDiff は、base からの差分に graphify の出力が含まれていることを表す。
-	errArtifactInDiff = xerrors.New("graphify output changed relative to the base branch")
+	errArtifactInDiff      = xerrors.New("graphify output changed relative to the base branch")
+	errUnexpectedArtifact  = xerrors.New("unexpected file in graphify distribution artifact")
+	errMissingArtifactFile = xerrors.New("graphify distribution artifact is incomplete")
+	errConflictingModes    = xerrors.New("-artifact と -base は同時に指定できません")
+	errMalformedArtifact   = xerrors.New("invalid JSON in graphify distribution artifact")
 )
 
 // pathLister は ref と出力ディレクトリを受けてパスの一覧を返す手段。
@@ -141,9 +154,7 @@ func main() {
 	}
 }
 
-// run は、追跡中の graphify 成果物を検査して違反を報告します。
-// list は追跡パスの列挙手段、read はファイルの読み出し手段、diff は base ref からの変更パスの
-// 列挙手段、atBase は base 時点の追跡内容の列挙手段で、いずれも差し替えられるよう引数で受けます。
+// run は、指定されたモードに応じて Git の追跡対象または配布用の Graphify 成果物を検査します。
 func run(
 	args []string,
 	list func(dir string) ([]string, error),
@@ -156,6 +167,7 @@ func run(
 	pin := fs.String("pin", defaultPin, "抽出プロンプトの pin ファイル")
 	spec := fs.String("spec", "", "これから抽出に使う extraction-spec.md（省略時は照合しない）")
 	base := fs.String("base", "", "この ref からの差分に出力が含まれていないか検査する（省略時は検査しない）")
+	artifact := fs.Bool("artifact", false, "Git の追跡状態を参照せず、配布用ディレクトリを検査する")
 
 	if err := fs.Parse(args); err != nil {
 		// ヘルプ要求は失敗ではないので 0 で終える。usage は flag が既に出力している。
@@ -164,6 +176,9 @@ func run(
 		}
 
 		return xerrors.Wrap(err, "failed to parse flags")
+	}
+	if *artifact && *base != "" {
+		return errConflictingModes
 	}
 
 	fingerprint, err := readPinnedFingerprint(*pin, read)
@@ -175,6 +190,10 @@ func run(
 		if err := verifySpec(*spec, fingerprint, read); err != nil {
 			return err
 		}
+	}
+
+	if *artifact {
+		return verifyArtifact(*dir, fingerprint, read)
 	}
 
 	if *base != "" {
@@ -207,6 +226,10 @@ func run(
 		return nil
 	}
 
+	return reportViolations(violations)
+}
+
+func reportViolations(violations []violation) error {
 	// 呼び出し側が分岐に使うのは違反の種類だけなので、戻り値には種類を、中身はログへ出す。
 	kinds := make([]error, 0, len(violations))
 	for _, found := range violations {
@@ -217,6 +240,105 @@ func run(
 	}
 
 	return xerrors.Join(kinds...)
+}
+
+func verifyArtifact(dir, fingerprint string, read func(string) ([]byte, error)) error {
+	files, err := listArtifact(dir, fingerprint)
+	if err != nil {
+		return err
+	}
+
+	for _, file := range files {
+		body, err := read(filepath.Join(dir, file))
+		if err != nil {
+			return xerrors.Wrap(err, file+msgUnreadable)
+		}
+		if err := verifyArtifactJSON(body); err != nil {
+			return xerrors.Wrap(err, file)
+		}
+	}
+
+	log.Printf("graphify: 配布用成果物 %d ファイルを検査しました", len(files))
+
+	return nil
+}
+
+func verifyArtifactJSON(body []byte) error {
+	if !json.Valid(body) {
+		return errMalformedArtifact
+	}
+
+	decoder := json.NewDecoder(bytes.NewReader(body))
+	decoder.UseNumber()
+	for {
+		token, err := decoder.Token()
+		if xerrors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return xerrors.Wrap(errMalformedArtifact, err.Error())
+		}
+		if value, isString := token.(string); isString {
+			for _, prefix := range homePrefixes {
+				if strings.Contains(value, prefix) {
+					return errMachineLocalPath
+				}
+			}
+		}
+	}
+}
+
+func listArtifact(dir, fingerprint string) ([]string, error) {
+	var files []string
+
+	err := filepath.WalkDir(dir, func(file string, entry fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+
+		relative, err := filepath.Rel(dir, file)
+		if err != nil {
+			return xerrors.Wrap(err, "配布成果物の相対パスを特定できません")
+		}
+
+		name := filepath.ToSlash(relative)
+		if !allowedArtifactEntry(name, fingerprint, entry.Type()) {
+			return xerrors.Wrap(errUnexpectedArtifact, name)
+		}
+		if !entry.IsDir() {
+			files = append(files, name)
+		}
+
+		return nil
+	})
+	if err != nil {
+		return nil, xerrors.Wrap(err, "graphify の配布成果物を列挙できません")
+	}
+
+	for _, required := range requiredArtifactFiles {
+		if !slices.Contains(files, required) {
+			return nil, xerrors.Wrap(errMissingArtifactFile, required)
+		}
+	}
+
+	return files, nil
+}
+
+func allowedArtifactEntry(name, fingerprint string, mode fs.FileMode) bool {
+	namespace := semanticCache + "/p" + fingerprint
+	if mode.IsDir() {
+		return name == "." || name == "cache" || name == semanticCache || name == namespace
+	}
+	if !mode.IsRegular() {
+		return false
+	}
+	if slices.Contains(requiredArtifactFiles, name) || name == "manifest.json" {
+		return true
+	}
+
+	filename, cached := strings.CutPrefix(name, namespace+"/")
+
+	return cached && semanticArtifactName.MatchString(filename)
 }
 
 // verifySpec は、これから抽出に使うプロンプトが pin と同じものかを照合します。

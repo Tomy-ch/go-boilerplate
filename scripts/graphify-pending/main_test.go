@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -122,6 +123,39 @@ func Test_run(t *testing.T) {
 			assert.Contains(t, buffer.String(), "行数は測れません")
 		})
 
+		t.Run("配布メタデータに差分基点が無ければ Git 履歴に戻らない", func(t *testing.T) {
+			buffer := captureLog(t)
+			output := filepath.Join(t.TempDir(), "output.txt")
+			t.Setenv("GITHUB_OUTPUT", output)
+			t.Setenv("GITHUB_STEP_SUMMARY", "")
+
+			read := func(name string) ([]byte, error) {
+				if name == "provenance.json" {
+					return []byte(`{"semanticDiffBaseCommit":null}`), nil
+				}
+
+				return staticRead(corpus)(name)
+			}
+			err := run([]string{"-provenance", "provenance.json", "-github"}, read, func(...string) (string, error) {
+				return "", xerrors.New("基点が不明なときに Git を呼び出しました")
+			})
+
+			require.NoError(t, err)
+			assert.Contains(t, buffer.String(), "未処理 1 ファイル")
+			body, readErr := os.ReadFile(output) //nolint:gosec // テスト内で組み立てた一時パス
+			require.NoError(t, readErr)
+			assert.Equal(t, "files=1\nlines=unknown\n", string(body))
+		})
+
+		t.Run("差分行が無くても未抽出ファイルは数える", func(t *testing.T) {
+			buffer := captureLog(t)
+
+			err := run(nil, staticRead(corpus), staticGit(baseline+"\n", ""))
+
+			require.NoError(t, err)
+			assert.Contains(t, buffer.String(), "未処理 1 ファイル / 0 行")
+		})
+
 		t.Run("消えたファイルは抽出し直す対象ではないので数えない", func(t *testing.T) {
 			buffer := captureLog(t)
 			missing := map[string]string{
@@ -178,6 +212,109 @@ func Test_run(t *testing.T) {
 			captureLog(t)
 
 			require.Error(t, run([]string{"-unknown"}, staticRead(corpus), staticGit("", "")))
+		})
+	})
+}
+
+func Test_semanticBaseline(t *testing.T) {
+	t.Parallel()
+
+	const (
+		cache = "graphify-out/cache/semantic"
+		file  = "graphify-out/provenance.json"
+		id    = "0123456789abcdef0123456789abcdef01234567"
+	)
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("provenance の指定が無ければ従来の Git 履歴を使う", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := semanticBaseline("", cache, staticRead(nil), func(args ...string) (string, error) {
+				assert.Equal(t, []string{"log", "-1", "--format=%H", "--", cache}, args)
+
+				return id + "\n", nil
+			})
+
+			require.NoError(t, err)
+			assert.Equal(t, id, got)
+		})
+
+		t.Run("到達可能な配布メタデータのコミットを使う", func(t *testing.T) {
+			t.Parallel()
+
+			read := staticRead(map[string]string{file: `{"semanticDiffBaseCommit":"` + id + `"}`})
+			var commands [][]string
+
+			got, err := semanticBaseline(file, cache, read, func(args ...string) (string, error) {
+				commands = append(commands, args)
+
+				return "", nil
+			})
+
+			require.NoError(t, err)
+			assert.Equal(t, id, got)
+			assert.Equal(t, [][]string{
+				{"rev-parse", "--verify", "--quiet", id + "^{commit}"},
+				{"merge-base", "--is-ancestor", id, "HEAD"},
+			}, commands)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		for name, tc := range map[string]struct {
+			body string
+			want error
+		}{
+			"空欄の基点":        {`{"semanticDiffBaseCommit":""}`, errNoBaseline},
+			"基点が記録されていない":  {`{}`, errNoBaseline},
+			"JSON が壊れている":  {`{`, errMalformedProvenance},
+			"オブジェクト ID 以外": {`{"semanticDiffBaseCommit":"HEAD"}`, errMalformedProvenance},
+			"基点の型が不正":      {`{"semanticDiffBaseCommit":42}`, errMalformedProvenance},
+		} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+
+				_, err := semanticBaseline(file, cache, staticRead(map[string]string{file: tc.body}), func(...string) (string, error) {
+					return "", xerrors.New("無効な基点で Git を呼び出しました")
+				})
+
+				require.ErrorIs(t, err, tc.want)
+			})
+		}
+
+		t.Run("指定された配布メタデータが無ければエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := semanticBaseline(file, cache, staticRead(nil), staticGit(id, ""))
+
+			require.ErrorIs(t, err, os.ErrNotExist)
+		})
+
+		t.Run("Git で解決できないコミットは基点不明とする", func(t *testing.T) {
+			t.Parallel()
+
+			cmdErr := exec.CommandContext(t.Context(), "sh", "-c", "exit 1").Run()
+			var exitErr *exec.ExitError
+			require.ErrorAs(t, cmdErr, &exitErr)
+
+			read := staticRead(map[string]string{file: `{"semanticDiffBaseCommit":"` + id + `"}`})
+			_, err := semanticBaseline(file, cache, read, func(...string) (string, error) { return "", cmdErr })
+
+			require.ErrorIs(t, err, errNoBaseline)
+		})
+
+		t.Run("Git の実行自体が失敗した場合はエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			sentinel := xerrors.New("Git がありません")
+			read := staticRead(map[string]string{file: `{"semanticDiffBaseCommit":"` + id + `"}`})
+			_, err := semanticBaseline(file, cache, read, func(...string) (string, error) { return "", sentinel })
+
+			require.ErrorIs(t, err, sentinel)
 		})
 	})
 }
@@ -545,6 +682,17 @@ func Test_parseNumstat(t *testing.T) {
 // t.Setenv がプロセス全体の環境を触るため、このテストは並列化しない。
 func Test_emitCounts(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
+		t.Run("基準が不明なら 0 行とは区別して書く", func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "output.txt")
+			t.Setenv("GITHUB_OUTPUT", path)
+
+			require.NoError(t, emitCounts(3, unknownLineCount))
+
+			body, err := os.ReadFile(path) //nolint:gosec // テスト内で組み立てた一時パス
+			require.NoError(t, err)
+			assert.Equal(t, "files=3\nlines=unknown\n", string(body))
+		})
+
 		t.Run("未処理量をステップ出力へ書く", func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "output.txt")
 			t.Setenv("GITHUB_OUTPUT", path)
@@ -586,6 +734,19 @@ func Test_emitCounts(t *testing.T) {
 // t.Setenv がプロセス全体の環境を触るため、このテストは並列化しない。
 func Test_report(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
+		t.Run("基準が不明であれば job summary に行数を出さない", func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "summary.md")
+			t.Setenv("GITHUB_STEP_SUMMARY", path)
+			t.Setenv("GITHUB_OUTPUT", "")
+
+			require.NoError(t, report(true, 2, unknownLineCount, 20, nil))
+
+			body, err := os.ReadFile(path) //nolint:gosec // テスト内で組み立てた一時パス
+			require.NoError(t, err)
+			assert.Contains(t, string(body), "未処理 2 ファイル")
+			assert.Contains(t, string(body), "行数は不明")
+		})
+
 		t.Run("閾値を超えていれば警告付きで job summary に書く", func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "summary.md")
 			t.Setenv("GITHUB_STEP_SUMMARY", path)
