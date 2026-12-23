@@ -57,7 +57,9 @@ where they belong: the script is what a later reader will open when they wonder 
 Each phase uses the first recorded stamp of its endpoints and follows the declared order in
 `scripts/closed-loop/windows.ts`. A negative duration appears as `out-of-order` in the window report.
 The report and the feedback observation retain the signed difference for diagnosis. The weekly
-wait-to-work comparison uses zero for a negative work interval.
+wait-to-work comparison uses only observed work intervals ending at or before PR opening. It uses
+zero for a negative work interval. Observations require both a pre-PR work interval and a merge
+wait to enter the comparison. A negative merge wait cannot qualify as longer than the work.
 
 The order can differ in a valid workflow. A review of uncommitted changes may start before the
 first commit. An implementation review may also start after the pull request opens. Either case

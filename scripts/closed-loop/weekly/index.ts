@@ -29,6 +29,7 @@ import {
   reevaluations,
   waitDominated,
   REEVALUATION_DAYS,
+  UNCLASSIFIED,
   type FeedbackIssue,
 } from "../score";
 import { consolidationStatus, runConsolidation, type ConsolidationGitHub } from "./consolidation";
@@ -211,8 +212,9 @@ if (clusters.length > 0) {
   console.log("\n検討課題（スコア降順）");
   const byNumber = new Map(issues.map((i) => [i.number, i]));
   for (const c of clusters) {
+    const recurrence = c.isRecurring ? " 反復" : " 単発";
     console.log(
-      `  [${c.score.toString().padStart(4)}] ${c.key}  件数${c.frequency} 影響${c.impact} 介入${c.humanIntervention} ${c.isRecurring ? "反復" : "単発"}`,
+      `  [${c.score.toString().padStart(4)}] ${c.key}  件数${c.frequency} 影響${c.impact} 介入${c.humanIntervention}${c.key === UNCLASSIFIED ? "" : recurrence}`,
     );
     console.log(`         ${c.issues.map((n) => `#${n}`).join(" ")}`);
     // 順位だけでなく提案そのものを並べる。GitHub を開かずにレトロの議題が読めるようにする
