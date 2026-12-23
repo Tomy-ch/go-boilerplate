@@ -70,7 +70,7 @@ func Test_newJobCommand(t *testing.T) {
 				return nil
 			})
 			_, err := executeCLICommand(t, cmd)
-			require.ErrorContains(t, err, "ジョブ名")
+			require.ErrorIs(t, err, errJobNameRequired)
 		})
 
 		t.Run("固有フラグだけではジョブ名として扱わない", func(t *testing.T) {
@@ -80,7 +80,7 @@ func Test_newJobCommand(t *testing.T) {
 				return nil
 			})
 			_, err := executeCLICommand(t, cmd, "--batch-size=100")
-			require.ErrorContains(t, err, "ジョブ名")
+			require.ErrorIs(t, err, errJobNameRequired)
 		})
 
 		t.Run("タイムアウトの値が不正なら起動しない", func(t *testing.T) {

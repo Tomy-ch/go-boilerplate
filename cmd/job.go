@@ -14,6 +14,8 @@ import (
 	"go-boilerplate/pkg/xerrors"
 )
 
+var errJobNameRequired = xerrors.New("ジョブ名を指定してください")
+
 func newJobCommand(run func(context.Context, string, []string, time.Duration) error) *cobra.Command {
 	var timeout time.Duration
 
@@ -25,7 +27,7 @@ func newJobCommand(run func(context.Context, string, []string, time.Duration) er
 		FParseErrWhitelist: cobra.FParseErrWhitelist{UnknownFlagsHandling: pflag.PassUnknownFlagToArgs},
 		Args: func(_ *cobra.Command, args []string) error {
 			if len(args) == 0 || strings.HasPrefix(args[0], "-") {
-				return xerrors.New("ジョブ名を指定してください")
+				return errJobNameRequired
 			}
 			return nil
 		},
