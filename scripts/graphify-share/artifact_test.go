@@ -241,6 +241,31 @@ func Test_listArtifactRuns(t *testing.T) {
 	})
 }
 
+func Test_validListedArtifactRun(t *testing.T) {
+	t.Parallel()
+
+	valid := sampleArtifactRun()
+	assert.True(t, validListedArtifactRun(valid, testArtifactBranch))
+	for _, tc := range []struct {
+		name    string
+		corrupt func(*artifactRun)
+	}{
+		{"結論が成功以外", func(run *artifactRun) { run.Conclusion = "failure" }},
+		{"ブランチが不一致", func(run *artifactRun) { run.Branch = "production" }},
+		{"実行 ID がない", func(run *artifactRun) { run.ID = 0 }},
+		{"再実行番号がない", func(run *artifactRun) { run.Attempt = 0 }},
+		{"作成日時がない", func(run *artifactRun) { run.CreatedAt = time.Time{} }},
+		{"コミット SHA が不正", func(run *artifactRun) { run.Commit = "invalid" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			item := valid
+			tc.corrupt(&item)
+			assert.False(t, validListedArtifactRun(item, testArtifactBranch))
+		})
+	}
+}
+
 func Test_fetchArtifactRun(t *testing.T) {
 	t.Parallel()
 	t.Run("正常系", func(t *testing.T) {
