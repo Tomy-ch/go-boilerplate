@@ -139,7 +139,7 @@ Claude reporting these checks as passed is precisely the claim this paragraph ex
 - The source-side `manage-skill` starts synchronization; the receiver-side `manage-skill` is a
   child operation and must not start a second outbound synchronization.
 - Each side hands off to the other CLI headlessly through its own bundled script
-  (`scripts/handoff-to-claude.sh` here, `scripts/handoff-to-codex.sh` on the Claude side). Keeping the
+  (`scripts/handoff-to-claude.sh` here, `.claude/skills/sync-ai/scripts/handoff-to-codex.sh` on the Claude side). Keeping the
   posture in a script rather than in prose is what stops the two directions from drifting apart.
 - A headless receiver has no user. Never hand it a contract that depends on a question being asked,
   and never give it flags that would let it wait for an approval nobody can grant.

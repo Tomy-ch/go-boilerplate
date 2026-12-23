@@ -10,6 +10,7 @@
  */
 
 import type { Observation } from "./issue";
+import { MARK_ORDER } from "./windows";
 
 /** 所見の分類。Feedback Issue のラベル `feedback/*` に対応する。 */
 export type FindingKind =
@@ -101,10 +102,10 @@ export type Cluster = {
   readonly impact: number;
   /** 人間の介入。中断の合計。 */
   readonly humanIntervention: number;
-  /** 再発。2 件以上に跨って現れたか。単発と反復を分けるための 0/1。 */
+  /** 同じ分類で 2 件以上に跨って現れたかを表す 0/1。 */
   readonly recurrence: number;
   readonly score: number;
-  /** 複数の Issue に跨っていれば反復事象。 */
+  /** 分類済みの同じクラスタに複数の Issue があれば反復事象。 */
   readonly isRecurring: boolean;
 };
 
@@ -164,7 +165,7 @@ export function clusterIssues(issues: readonly FeedbackIssue[], weights: Weights
     const frequency = members.length;
     const impact = members.reduce((n, m) => n + (m.observation.toolFailures ?? 0), 0);
     const humanIntervention = members.reduce((n, m) => n + (m.observation.interrupts ?? 0), 0);
-    const isRecurring = frequency > 1;
+    const isRecurring = key !== UNCLASSIFIED && frequency > 1;
     const recurrence = isRecurring ? 1 : 0;
     clusters.push({
       key,
@@ -193,14 +194,17 @@ export function clusterIssues(issues: readonly FeedbackIssue[], weights: Weights
  * ここに載る窓は、実装を速くしても縮まないため、改善の向きが他と違います。
  */
 export function waitDominated(issues: readonly FeedbackIssue[]): number[] {
+  const prOpened = MARK_ORDER.indexOf("prOpenedAt");
   return issues
     .filter((i) => {
       const wait = mergeWaitSec(i.observation);
       if (wait === undefined) return false;
-      const work = i.observation.phases
-        .filter((p) => p.to !== "mergedAt")
-        .reduce((n, p) => n + Math.max(p.sec, 0), 0);
-      return wait > work;
+      const work = i.observation.phases.filter((p) => {
+        const from = MARK_ORDER.indexOf(p.from);
+        const to = MARK_ORDER.indexOf(p.to);
+        return from >= 0 && from < to && to <= prOpened;
+      });
+      return work.length > 0 && wait > work.reduce((n, p) => n + Math.max(p.sec, 0), 0);
     })
     .map((i) => i.number)
     .sort((a, b) => a - b);

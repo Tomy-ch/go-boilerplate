@@ -3,14 +3,13 @@
 .PHONY: graphify-update-ci ## CI/tool-runner 内で Graphify のコード差分反映を実行
 .PHONY: graphify-export ## Graphify graph.json を決定的な nodes/edges/metadata JSON へ full export
 .PHONY: graphify-export-ci ## CI/tool-runner 内で Graphify JSON の full export を実行
-.PHONY: graphify-check ## 追跡中の Graphify 成果物とキャッシュの素性を検証（書き換えなし・CI/hook用）
+.PHONY: graphify-check ## Graphify 成果物が追跡されていないことを検証（書き換えなし・CI/hook用）
 .PHONY: graphify-pending ## 意味論抽出がどれだけ溜まっているかを測る（報告のみ）
 .PHONY: graphify-source-branch ## 作業ベースに対応する共有グラフの公開元を表示
 .PHONY: graphify-fetch ## 公開元の最新成功成果物を graphify-out/shared に取得
 
-# SPEC / BASE の意味と使いどころは .makefiles/README.md の `.makefiles/graphify` group を参照。
+# SPEC の意味と使いどころは .makefiles/README.md の `.makefiles/graphify` group を参照。
 SPEC ?=
-BASE ?=
 # 目安であって門ではない（超えても失敗しない）。値の根拠は .makefiles/README.md を参照。
 GRAPHIFY_PENDING_THRESHOLD ?= 3000
 GRAPHIFY_BRANCH ?=
@@ -38,7 +37,7 @@ graphify-export-ci:
 
 # 検査対象は git の index でツールチェーンではないため、ホストで走らせる。
 graphify-check:
-	@go run ./scripts/graphify-check $(if $(SPEC),-spec $(SPEC)) $(if $(BASE),-base $(BASE))
+	@go run ./scripts/graphify-check $(if $(SPEC),-spec $(SPEC))
 
 # 抽出しないこのターゲットを graphify-extract と名付けないこと。意味論抽出は make から起動できず
 # （アシスタントの `/graphify --update`）、正規の経路と手順は .makefiles/README.md にある。

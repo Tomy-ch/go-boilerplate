@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -12,11 +12,17 @@ let index: string;
 let transcripts: string;
 let bin: string;
 let launcher: string;
+let remote: string;
+let faultPath: string;
+let attempts: string;
 
 beforeEach(() => {
   root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "closed-loop-cli-")));
   home = path.join(root, "home");
   calls = path.join(root, "calls");
+  remote = path.join(root, "remote");
+  faultPath = path.join(root, "fault.cjs");
+  attempts = path.join(root, "tmp/closed-loop/send-attempts");
   bin = path.join(root, "bin");
   const entry = path.join(root, "scripts", "closed-loop");
   fs.mkdirSync(path.dirname(entry), { recursive: true });
@@ -68,24 +74,73 @@ if (name === "git") {
   if (args[0] === "ls-tree") process.stdout.write(".claude/skills/known/SKILL.md\\0");
   else console.log("feature/fixture");
 }
-if (name === "gh" && args[0] === "pr") console.log("[]");
-if (name === "gh" && args[0] === "issue") console.log("https://example.invalid/issues/321");
+if (name === "gh") {
+  const remote = process.env.REMOTE;
+  const rows = fs.existsSync(remote) ? JSON.parse(fs.readFileSync(remote, "utf8")) : [];
+  const scenario = process.env.SCENARIO;
+  const issueUrl = "https://example.invalid/team/fixture";
+  if (process.cwd() !== process.env.FIXTURE_ROOT) process.exit(8);
+  if (args[0] === "repo") console.log(JSON.stringify({ url: issueUrl }));
+  if (args[0] === "pr") console.log("[]");
+  if (args[0] === "api") {
+    if (scenario === "list-error") process.exit(1);
+    console.log(JSON.stringify([[], scenario === "hidden" ? [] : rows]));
+  }
+  if (args[0] === "issue") {
+    if (scenario === "not-created") process.exit(1);
+    const number = 321 + rows.length;
+    rows.push({ number, title: args[args.indexOf("--title") + 1], body: args[args.indexOf("--body") + 1], labels: [{ name: "feedback" }] });
+    fs.writeFileSync(remote, JSON.stringify(rows));
+    if (scenario === "lost") process.exit(1);
+    if (scenario === "crash") process.kill(process.ppid, "SIGKILL");
+    if (scenario === "concurrent") Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1200);
+    console.log(scenario === "invalid-url" ? "https://other.invalid/team/fixture/issues/" + number : issueUrl + "/issues/" + number);
+  }
+}
 if (name === "claude") {
   if (process.env.MODEL_FAIL === "1") process.exit(1);
   console.log("## Outcome\\n要約できました");
 }
 `, { mode: 0o755 });
   }
+  fs.writeFileSync(faultPath, `
+const fs = require("node:fs");
+const { SCENARIO, INDEX, REMOTE } = process.env;
+const deny = () => { throw Object.assign(new Error("fixture permission failure"), { code: "EACCES" }); };
+const rename = fs.renameSync;
+const open = fs.openSync;
+const unlink = fs.unlinkSync;
+fs.renameSync = (from, to) => {
+  if (SCENARIO === "save-fails" && to === INDEX) deny();
+  if (SCENARIO === "journal-fails" && to.includes("/send-attempts/")) deny();
+  if (SCENARIO === "before-create" && to.includes("/send-attempts/")) {
+    rename(from, to);
+    process.exit(13);
+  }
+  return rename(from, to);
+};
+fs.openSync = (file, ...args) => SCENARIO === "read-fails" && file === INDEX ? deny() : open(file, ...args);
+fs.unlinkSync = (file) => SCENARIO === "after-index" && fs.existsSync(REMOTE) && file.includes("/send-attempts/")
+  ? deny() : unlink(file);
+`);
 });
 
 afterEach(() => {
   fs.rmSync(root, { recursive: true, force: true });
 });
 
-function invoke(args: readonly string[], modelFailure = false) {
+function fixtureEnv(scenario?: string, modelFailure = false) {
+  return {
+    PATH: bin, HOME: home, CALLS: calls, MODEL_FAIL: modelFailure ? "1" : "0",
+    SCENARIO: scenario, REMOTE: remote, INDEX: index, FIXTURE_ROOT: root,
+    NODE_OPTIONS: `--require=${faultPath}`,
+  };
+}
+
+function invoke(args: readonly string[], modelFailure = false, scenario?: string) {
   return spawnSync(process.execPath, [launcher, path.join(root, "scripts/closed-loop/send/index.ts"), ...args], {
     cwd: root,
-    env: { PATH: bin, HOME: home, CALLS: calls, MODEL_FAIL: modelFailure ? "1" : "0" },
+    env: fixtureEnv(scenario, modelFailure),
     encoding: "utf8",
     timeout: 8000,
   });
@@ -99,10 +154,30 @@ function recordedCalls(): Array<{ name: string; args: string[] }> {
 function invokeShell(args: readonly string[]) {
   return spawnSync("/bin/sh", [path.join(root, ".agents/closed-loop/send.sh"), ...args], {
     cwd: root,
-    env: { PATH: `${bin}:/usr/bin:/bin`, HOME: home, CALLS: calls },
+    env: { ...fixtureEnv(), PATH: `${bin}:/usr/bin:/bin` },
     encoding: "utf8",
     timeout: 8000,
   });
+}
+
+function createCalls() {
+  return recordedCalls().filter(({ name, args }) => name === "gh" && args[0] === "issue");
+}
+
+function seedIndex() {
+  const other = { windowId: "other", feedbackIssue: 7, parentIssue: 2, updatedAt: 1 };
+  const original = JSON.stringify({ entries: [other] });
+  fs.writeFileSync(index, original);
+  return { other, original };
+}
+
+function savedEntries() {
+  return JSON.parse(fs.readFileSync(index, "utf8")).entries;
+}
+
+function expireLock() {
+  const lock = path.join(root, "tmp/closed-loop/send.lock");
+  if (fs.existsSync(lock)) fs.utimesSync(lock, new Date(0), new Date(0));
 }
 
 describe("Closed-loop 送出 CLI", () => {
@@ -119,7 +194,7 @@ describe("Closed-loop 送出 CLI", () => {
     expect(JSON.parse(fs.readFileSync(index, "utf8")).entries[0].feedbackIssue).toBe(321);
     expect(fs.existsSync(lock)).toBe(false);
     expect(recordedCalls().map(({ name, args }) => [name, ...args.slice(0, 2)]))
-      .toEqual([["git", "rev-parse", "--abbrev-ref"], ["git", "ls-tree", "-rz"], ["gh", "pr", "list"], ["gh", "issue", "create"]]);
+      .toEqual([["git", "rev-parse", "--abbrev-ref"], ["git", "ls-tree", "-rz"], ["gh", "repo", "view"], ["gh", "api", "--hostname"], ["gh", "pr", "list"], ["gh", "issue", "create"]]);
   });
 
   it.each([false, true])("既定と旧オプションは計測値と既知スキルだけを送る %s", (legacy) => {
@@ -128,11 +203,14 @@ describe("Closed-loop 送出 CLI", () => {
     expect(invoke(args).status).toBe(0);
     const calls = recordedCalls();
     expect(calls.map(({ name, args: argv }) => [name, ...argv.slice(0, 2)]))
-      .toEqual([["git", "rev-parse", "--abbrev-ref"], ["git", "ls-tree", "-rz"], ["gh", "pr", "list"], ["gh", "issue", "create"]]);
-    const write = calls[3];
-    const body = write.args[5];
+      .toEqual([["git", "rev-parse", "--abbrev-ref"], ["git", "ls-tree", "-rz"], ["gh", "repo", "view"], ["gh", "api", "--hostname"], ["gh", "pr", "list"], ["gh", "issue", "create"]]);
+    const write = calls[5];
+    const body = write.args[7];
+    expect(calls[3].args).toEqual([
+      "api", "--hostname", "example.invalid", "--paginate", "--slurp", "repos/team/fixture/issues?state=all&per_page=100",
+    ]);
     expect(write.args).toEqual([
-      "issue", "create", "--title", "[feedback] feature/fixture (w1)", "--body", body, "--label", "feedback",
+      "issue", "create", "--repo", "example.invalid/team/fixture", "--title", "[feedback] feature/fixture (w1)", "--body", body, "--label", "feedback",
     ]);
     expect(body).toContain("tool_calls: 3");
     expect(body).toContain("known: 1");
@@ -197,10 +275,134 @@ describe("Closed-loop 送出 CLI", () => {
   it("期限切れのロックから復旧して送出する", () => {
     const lock = path.join(root, "tmp/closed-loop/send.lock");
     fs.mkdirSync(lock);
+    fs.writeFileSync(path.join(lock, "pid"), "2147483647");
     fs.utimesSync(lock, new Date(0), new Date(0));
     expect(invoke(["--no-summary"]).status).toBe(0);
     expect(JSON.parse(fs.readFileSync(index, "utf8")).entries[0].feedbackIssue).toBe(321);
     expect(fs.existsSync(lock)).toBe(false);
+  });
+
+  it.each(["broken", "read-fails", "list-error"])("障害時は索引を上書きしない (%s)", (scenario) => {
+    const { original } = seedIndex();
+    const expected = scenario === "broken" ? original.slice(0, -1) : original;
+    fs.writeFileSync(index, expected);
+    expect(invoke([], false, scenario).status).toBe(1);
+    expect(fs.readFileSync(index, "utf8")).toBe(expected);
+    expect(createCalls()).toEqual([]);
+    expect(fs.existsSync(attempts)).toBe(false);
+  });
+
+  it("索引がリンク切れでも初回とみなさない", () => {
+    fs.symlinkSync(path.join(root, "missing-index"), index);
+    expect(invoke([]).status).toBe(1);
+    expect(fs.lstatSync(index).isSymbolicLink()).toBe(true);
+    expect(createCalls()).toEqual([]);
+  });
+
+  it.each(["lost", "invalid-url", "crash", "save-fails"])("既に作った Issue に再接続する (%s)", (scenario) => {
+    const { other, original } = seedIndex();
+    invoke([], false, scenario);
+    expect(fs.readFileSync(index, "utf8")).toBe(original);
+    expect(createCalls()).toHaveLength(1);
+    expect(fs.existsSync(path.join(attempts, "w1.json"))).toBe(true);
+    expireLock();
+    expect(invoke([], false, "hidden").status).toBe(0);
+    expect(fs.readFileSync(index, "utf8")).toBe(original);
+    expect(createCalls()).toHaveLength(1);
+    fs.rmSync(path.join(root, "tmp/closed-loop/marks/w1"), { recursive: true });
+    expect(invoke([]).status).toBe(0);
+    expect(savedEntries()).toMatchObject([other, { windowId: "w1", feedbackIssue: 321 }]);
+    expect(createCalls()).toHaveLength(1);
+    expect(fs.existsSync(path.join(attempts, "w1.json"))).toBe(false);
+  });
+
+  it("作成試行の記録が失敗した場合は作成を呼ばない", () => {
+    const { original } = seedIndex();
+    expect(invoke([], false, "journal-fails").status).toBe(1);
+    expect(fs.readFileSync(index, "utf8")).toBe(original);
+    expect(createCalls()).toEqual([]);
+  });
+
+  it.each(["before-create", "not-created"])("未確定0件は窓を明示したときだけ再試行する (%s)", (scenario) => {
+    const { other } = seedIndex();
+    invoke([], false, scenario);
+    expireLock();
+    const mark = path.join(root, "tmp/closed-loop/marks");
+    fs.cpSync(path.join(mark, "w1"), path.join(mark, "w2"), { recursive: true });
+    expect(invoke(["--retry-unconfirmed", "w2"]).status).toBe(1);
+    expect(invokeShell(["--retry-unconfirmed", "w1"]).status).toBe(0);
+    expect(createCalls().map(({ args }) => args[5])).toEqual(
+      Array(scenario === "before-create" ? 1 : 2).fill("[feedback] feature/fixture (w1)"),
+    );
+    expect(savedEntries()).toMatchObject([other, { windowId: "w1", feedbackIssue: 321 }]);
+  });
+
+  it("索引保存直後の中断で残った試行を片付け、再起票しない", () => {
+    expect(invoke([], false, "after-index").status).toBe(1);
+    expect(savedEntries()).toMatchObject([{ windowId: "w1", feedbackIssue: 321 }]);
+    expect(fs.existsSync(path.join(attempts, "w1.json"))).toBe(true);
+    expect(invoke([]).status).toBe(0);
+    expect(fs.existsSync(path.join(attempts, "w1.json"))).toBe(false);
+    expect(createCalls()).toHaveLength(1);
+  });
+
+  it("試行だけが残る場合は一覧に反映されるまで再投稿を保留する", () => {
+    seedIndex();
+    invoke([], false, "lost");
+    fs.unlinkSync(index);
+    expect(invoke([], false, "hidden").status).toBe(0);
+    expect(createCalls()).toHaveLength(1);
+    expect(fs.existsSync(index)).toBe(false);
+    expect(invoke([]).status).toBe(0);
+    expect(savedEntries()).toMatchObject([{ windowId: "w1", feedbackIssue: 321 }]);
+    expect(createCalls()).toHaveLength(1);
+  });
+
+  it("旧番号なしの窓を既存 Issue と照合し親を保全する", () => {
+    expect(invoke([]).status).toBe(0);
+    fs.writeFileSync(index, JSON.stringify({ entries: [{ windowId: "w1", parentIssue: 7 }] }));
+    expect(invoke([]).status).toBe(0);
+    expect(savedEntries()).toMatchObject([{ windowId: "w1", parentIssue: 7, feedbackIssue: 321 }]);
+    expect(createCalls()).toHaveLength(1);
+  });
+
+  it("別の送出先の試行からは作成も復旧も行わない", () => {
+    const journal = path.join(attempts, "w1.json");
+    fs.mkdirSync(attempts);
+    fs.writeFileSync(journal, JSON.stringify({ windowId: "w1", repository: "https://example.invalid/other/repo" }));
+    expect(invokeShell(["--retry-unconfirmed", "w1"]).status).toBe(0);
+    expect(fs.existsSync(journal)).toBe(true);
+    expect(createCalls()).toEqual([]);
+    expect(fs.existsSync(index)).toBe(false);
+  });
+
+  it.each(["unknown", "live", "recovery"])("危険なロック引き継ぎを行わない (%s)", (mode) => {
+    const lock = path.join(root, "tmp/closed-loop/send.lock");
+    fs.mkdirSync(lock);
+    if (mode === "live") fs.writeFileSync(path.join(lock, "pid"), String(process.pid));
+    if (mode === "recovery") fs.mkdirSync(lock + ".recovery");
+    expireLock();
+    expect(invoke([]).stderr).toContain("ロック");
+    expect(fs.existsSync(lock)).toBe(true);
+    expect(createCalls()).toEqual([]);
+  });
+
+  it("明示再試行中のフックは同じ窓を起票しない", async () => {
+    invoke([], false, "not-created");
+    const child = spawn(process.execPath, [
+      launcher, path.join(root, "scripts/closed-loop/send/index.ts"), "--retry-unconfirmed", "w1",
+    ], { cwd: home, env: fixtureEnv("concurrent"), stdio: "ignore" });
+    const done = new Promise((resolve) => child.once("exit", resolve));
+    try {
+      for (let elapsed = 0; !fs.existsSync(remote) && elapsed < 5000; elapsed += 25) await delay(25);
+      expect(fs.existsSync(remote)).toBe(true);
+      expect(invokeShell(["--hook"]).status).toBe(0);
+      expect(await done).toBe(0);
+      expect(JSON.parse(fs.readFileSync(remote, "utf8"))).toHaveLength(1);
+      expect(createCalls()).toHaveLength(2);
+    } finally {
+      if (child.exitCode === null) child.kill();
+    }
   });
 
   it("指定ログがシンボリックリンクならモデルを呼ばない", () => {
