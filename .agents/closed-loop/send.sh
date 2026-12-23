@@ -31,6 +31,9 @@ Usage:
   send.sh            Send closed, unsent windows (blocking; prints the result)
   send.sh --hook     Same, detached and silent (SessionStart)
   send.sh --dry-run  Print what would be sent, send nothing
+  send.sh --retry-unconfirmed <window-id>
+                     After confirming no issue was created and the prior sender and gh stopped,
+                     recheck and retry this window only
   send.sh --preview-summary <window-id> <session-id>
                      Send selected excerpts to the model and display the summary locally
 
@@ -81,6 +84,16 @@ case "${1:-}" in
     [ "$#" -eq 3 ] || exit 2
     [ -x "${RUNNER}" ] || { echo "tsx が見つかりません: ${RUNNER}" >&2; exit 1; }
     "${RUNNER}" "${ENTRY}" "$@"
+    ;;
+  --retry-unconfirmed)
+    [ "$#" -eq 2 ] || exit 2
+    [ -x "${RUNNER}" ] || { echo "tsx が見つかりません: ${RUNNER}" >&2; exit 1; }
+    dir=$(transcripts_dir)
+    if [ -d "${dir}" ]; then
+      "${RUNNER}" "${ENTRY}" "$@" --transcripts "${dir}"
+    else
+      "${RUNNER}" "${ENTRY}" "$@"
+    fi
     ;;
   '')
     [ "$#" -eq 0 ] || exit 2

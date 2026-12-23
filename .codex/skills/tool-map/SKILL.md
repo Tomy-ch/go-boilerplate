@@ -37,7 +37,7 @@ Scan only project-level paths under the current working directory:
 
 | Type | Path glob | Entry file |
 | --- | --- | --- |
-| commands | `.codex/commands/` | `<name>.md` |
+| commands | `.codex/commands/` <!-- skill-lint-ignore --> | `<name>.md` |
 | skills | `.codex/skills/` | `<name>/SKILL.md` (skip `SKILL.ja.md` and other `*.ja.md` translation files) |
 | agents | `.codex/agents/` | `<name>.md` |
 
@@ -176,7 +176,7 @@ When `--output=inline`, skip this step (no file was written).
 - Scan scope is **project-level only**. Do NOT read or list anything under `~/.codex/`.
 - Plugin-provided entries are out of scope.
 - Do NOT modify any scanned entry. This command only inspects.
-- If `.codex/commands/`, `.codex/skills/`, or `.codex/agents/` does not exist, treat its entry count as 0 and note it in the report rather than erroring.
+- For each missing directory listed above, report an entry count of zero.
 
 ## Checklist
 
