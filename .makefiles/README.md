@@ -538,6 +538,31 @@ the release line (`graphify-sync.yaml`). Semantic extraction over docs needs a m
 an assistant, so it is manual: dispatch the `Graphify Extract` workflow, which is the canonical route
 and runs on the repository's own token.
 
+The publish targets are `production`, `release/*`, and `hotfix/*` once the workflow is present on the
+branch. During the migration, Git tracking and the existing update PR continue alongside the
+90-day Actions artifacts. Use the authenticated host GitHub CLI to get the shared graph without
+a model API key:
+
+```sh
+make graphify-source-branch
+make graphify-fetch
+```
+
+`GRAPHIFY_BRANCH` takes precedence. Otherwise the tool uses the current public branch, follows open
+same-repository PR bases from the worktree, or uses that worktree's public `origin` upstream when no
+PR exists. Detached HEAD, ambiguous PRs, cycles, and lookup failures require an explicit branch.
+The normal source target emits the branch on stdout. The `ai-` wrapper captures it in
+`tmp/ai-logs/graphify-source-branch.txt`.
+
+Check that the branch printed by the fetch matches the worktree base before querying the graph.
+`graphify-out/shared/provenance.json` records the verified source commit, the actual graph
+generation commit, and the confirmed semantic commit when available. Compare those commits with
+the worktree base to judge freshness. The download prints the Actions run ID and writes the graph
+under `graphify-out/shared/`, which is already ignored. A failed download preserves the previous
+copy. If no artifact remains, dispatch Graphify Sync against the public branch with `cold_start`
+enabled to regenerate structure without restoring a prior artifact or using a model. Graphify
+Extract remains the manual path to refresh semantics.
+
 Running it locally instead is the escape hatch, not the default — the extraction is `/graphify
 --update` in your own assistant session, so it spends *your* plan quota rather than the project's,
 and there is deliberately no make target for it because make cannot invoke an assistant command. A
@@ -550,6 +575,8 @@ and a rewritten ADR are not the same amount of work to re-extract.
 
 | Command | Description | Notes |
 | --- | --- | --- |
+| `make graphify-source-branch` | Prints the public source branch for the worktree. | Accepts `GRAPHIFY_BRANCH` for an explicit source. |
+| `make graphify-fetch` | Fetches the latest valid successful shared graph and matching metadata. | Uses the host Git and GitHub CLI. Saves to `graphify-out/shared/`. |
 | `make graphify-update` | Re-extracts the code files whose content changed into `graph.json`. Deterministic and needs no model. | Invokes `make graphify-update-ci` inside the `python_tool_runner` container. The graph is updated on the release line by `graphify-sync.yaml`; locally this keeps your own working copy current. |
 | `make graphify-export` | Converts `graphify-out/graph.json` into the deterministic `nodes.json` / `edges.json` / `metadata.json` triple. | Invokes `make graphify-export-ci` inside the `go_tool_runner` container. |
 | `make graphify-check` | Verifies that nothing outside the whitelist is tracked, that no tracked artifact carries an absolute path from the machine that produced it, and that the tracked semantic cache belongs to the extraction prompt `.agents/graphify/spec-pin.toml` pins. | Runs on the host: the subject is the git index, not a toolchain. Called from the `pre-commit` hook and the `Graphify Check` workflow. |

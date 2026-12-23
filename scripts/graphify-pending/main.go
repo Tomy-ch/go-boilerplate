@@ -32,6 +32,7 @@ import (
 	"os"
 	"os/exec"
 	"path"
+	"regexp"
 	"slices"
 	"sort"
 	"strconv"
@@ -54,18 +55,21 @@ const (
 	// shortCommitLength は報告に使うコミットハッシュの桁数。
 	shortCommitLength = 8
 	// summaryFileMode は job summary へ追記するときのパーミッション。
-	summaryFileMode = 0o600
+	summaryFileMode  = 0o600
+	unknownLineCount = -1
 )
 
 // docExtensions は graphify が意味論抽出の対象とする拡張子（graphify.detect の DOC_EXTENSIONS）。
 var docExtensions = []string{".md", ".mdx", ".qmd", ".skill", ".txt", ".rst", ".html", ".yaml", ".yml"}
+var commitObjectID = regexp.MustCompile(`^(?:[a-f0-9]{40}|[a-f0-9]{64})$`)
 
 var (
 	// errManifestUnreadable は、manifest を読めないことを表す。読めないまま 0 件と報告すると、
 	// 「溜まっていない」と「測れなかった」が見分けられなくなる。
 	errManifestUnreadable = xerrors.New("cannot read the graphify manifest")
 	// errNoBaseline は、意味論抽出を回した地点を特定できないことを表す。
-	errNoBaseline = xerrors.New("cannot locate the last semantic extraction commit")
+	errNoBaseline          = xerrors.New("cannot locate the last semantic extraction commit")
+	errMalformedProvenance = xerrors.New("invalid graphify distribution provenance")
 )
 
 // pending は未処理の 1 ファイル。
@@ -89,14 +93,14 @@ func main() {
 	}
 }
 
-// run は、未処理のドキュメントとその変更行数を報告します。
-// read はファイルの読み出し手段、git は git の実行手段で、差し替えられるよう引数で受けます。
+// run は、未処理のドキュメント数と変更行数を報告します。基準コミットを特定できないときは変更行数を不明とします。
 func run(args []string, read func(name string) ([]byte, error), git func(args ...string) (string, error)) error {
 	fs := flag.NewFlagSet("graphify-pending", flag.ContinueOnError)
 	dir := fs.String("dir", defaultDir, "graphify の出力ディレクトリ")
 	ignore := fs.String("ignore", defaultIgnore, "解析対象から外すパスの宣言")
 	threshold := fs.Int("threshold", 0, "この行数以上たまっていたら未処理ありとして報告する")
 	summary := fs.Bool("github", false, "GitHub Actions の job summary へ書き出す")
+	provenance := fs.String("provenance", "", "意味論抽出の差分基点を記録した配布メタデータ")
 
 	if err := fs.Parse(args); err != nil {
 		if xerrors.Is(err, flag.ErrHelp) {
@@ -116,16 +120,15 @@ func run(args []string, read func(name string) ([]byte, error), git func(args ..
 		return report(*summary, 0, 0, *threshold, nil)
 	}
 
-	baseline, err := lastSemanticCommit(path.Join(*dir, semanticCache), git)
+	baseline, err := semanticBaseline(*provenance, path.Join(*dir, semanticCache), read, git)
 	if err != nil {
-		// 基準が無いのは意味論抽出をまだ一度もコミットしていない状態なので、落とさず件数だけ報告する。
 		if xerrors.Is(err, errNoBaseline) {
 			log.Printf("graphify: 意味論抽出の未処理 %d ファイル（基準コミットが無いため行数は測れません）", len(stale))
 			for _, file := range stale[:min(len(stale), maxListedFiles)] {
 				log.Printf("     %s", file)
 			}
 
-			return report(*summary, len(stale), 0, *threshold, nil)
+			return report(*summary, len(stale), unknownLineCount, *threshold, nil)
 		}
 
 		return err
@@ -136,7 +139,7 @@ func run(args []string, read func(name string) ([]byte, error), git func(args ..
 		return err
 	}
 
-	log.Printf("graphify: 意味論抽出の未処理 %d ファイル / %d 行（基準 %s）", len(items), total, short(baseline))
+	log.Printf("graphify: 意味論抽出の未処理 %d ファイル / %d 行（基準 %s）", len(stale), total, short(baseline))
 	for _, item := range items[:min(len(items), maxListedFiles)] {
 		log.Printf("     %6d  %s", item.changed, item.path)
 	}
@@ -144,7 +147,47 @@ func run(args []string, read func(name string) ([]byte, error), git func(args ..
 		log.Printf("     ... 他 %d ファイル", len(items)-maxListedFiles)
 	}
 
-	return report(*summary, len(items), total, *threshold, items)
+	return report(*summary, len(stale), total, *threshold, items)
+}
+
+func semanticBaseline(provenance, cachePath string, read func(string) ([]byte, error), git func(...string) (string, error)) (string, error) {
+	if provenance == "" {
+		return lastSemanticCommit(cachePath, git)
+	}
+
+	body, err := read(provenance)
+	if err != nil {
+		return "", xerrors.Wrap(err, provenance+" を読み込めません")
+	}
+
+	var metadata struct {
+		Commit string `json:"semantic_diff_base_commit"` //nolint:tagliatelle // Graphify 配布成果物のスキーマと一致させる。
+	}
+	if err := json.Unmarshal(body, &metadata); err != nil {
+		return "", xerrors.Wrap(errMalformedProvenance, err.Error())
+	}
+	if metadata.Commit == "" {
+		return "", errNoBaseline
+	}
+	if !commitObjectID.MatchString(metadata.Commit) {
+		return "", errMalformedProvenance
+	}
+
+	for _, args := range [][]string{
+		{"rev-parse", "--verify", "--quiet", metadata.Commit + "^{commit}"},
+		{"merge-base", "--is-ancestor", metadata.Commit, "HEAD"},
+	} {
+		if _, err := git(args...); err != nil {
+			var exitErr *exec.ExitError
+			if xerrors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+				return "", errNoBaseline
+			}
+
+			return "", xerrors.Wrap(err, "配布メタデータの基準コミットを確認できません")
+		}
+	}
+
+	return metadata.Commit, nil
 }
 
 // staleDocuments は、manifest 上で意味論抽出が追いついていないドキュメントを返します。
@@ -354,11 +397,14 @@ func report(summary bool, files, total, threshold int, items []pending) error {
 
 	var body strings.Builder
 	body.WriteString("## graphify semantic extraction\n\n")
-	if total >= threshold && threshold > 0 {
+	switch {
+	case total == unknownLineCount:
+		fmt.Fprintf(&body, "未処理 %d ファイル。基準コミットを特定できないため行数は不明です。\n\n", files)
+	case total >= threshold && threshold > 0:
 		fmt.Fprintf(&body,
 			"⚠️ %d files / %d changed lines are waiting (threshold %d). Run `/graphify --update`.\n\n",
 			files, total, threshold)
-	} else {
+	default:
 		fmt.Fprintf(&body, "%d files / %d changed lines are waiting (threshold %d).\n\n", files, total, threshold)
 	}
 	for _, item := range items[:min(len(items), maxListedFiles)] {
@@ -380,9 +426,8 @@ func report(summary bool, files, total, threshold int, items []pending) error {
 	return nil
 }
 
-// emitCounts は未処理量を後続のステップが読める形で書き出します。job summary は人が読むための
-// もので、同じ数を機械が読む経路にはならない。抽出が何も生まなかったとき、それが「溜まって
-// いなかった」のか「動かなかった」のかは、この数と差分の有無を突き合わせて初めて分かれる。
+// emitCounts は、GITHUB_OUTPUT に未処理のファイル数と変更行数を書き出します。
+// 基準コミットを特定できない場合は lines=unknown を書き出します。
 func emitCounts(files, total int) error {
 	destination := os.Getenv("GITHUB_OUTPUT")
 	if destination == "" {
@@ -395,7 +440,11 @@ func emitCounts(files, total int) error {
 	}
 	defer func() { _ = file.Close() }()
 
-	if _, err := fmt.Fprintf(file, "files=%d\nlines=%d\n", files, total); err != nil {
+	lines := strconv.Itoa(total)
+	if total == unknownLineCount {
+		lines = "unknown"
+	}
+	if _, err := fmt.Fprintf(file, "files=%d\nlines=%s\n", files, lines); err != nil {
 		return xerrors.Wrap(err, "❌ ステップ出力へ書けません")
 	}
 

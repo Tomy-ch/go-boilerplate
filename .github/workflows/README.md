@@ -490,8 +490,8 @@ The build and sign jobs in `deploy-app.yaml` share the registry host and image r
 |Workflow|File|Trigger|Description|
 |---|---|---|---|
 |Auto-generate Docs|`auto-generate-docs.yaml`|push to release/* branches|Sync OpenAPI `info.version` from the `release/vX.Y.Z` branch name, then auto-generate the OpenAPI bundle, embedded spec, and HTML|
-|Graphify Sync|`graphify-sync.yaml`|push to release/* branches|Re-extract the code files whose content changed into the knowledge graph and open a PR with the result. Deterministic half only, and it also reports how much semantic work has accumulated|
-|Graphify Extract|`graphify-extract.yaml`|manual (`workflow_dispatch`)|Extract changed documents and publish the graph update in a PR|
+|Graphify Sync|`graphify-sync.yaml`|push and manual on production, release/*, or hotfix/*|Refresh the structural graph, report pending semantic work, and publish Actions artifacts alongside the update PR during migration|
+|Graphify Extract|`graphify-extract.yaml`|manual on production, release/*, or hotfix/*|Extract document semantics and publish Actions artifacts alongside the update PR during migration|
 |Graphify Extract Smoke|`graphify-smoke.yaml`|manual (`workflow_dispatch`)|Verify Claude extraction and cache reload for one synthetic document|
 
 ### Assistant (Comment)
@@ -541,6 +541,17 @@ Reusable composite actions live under [`.github/actions/`](../actions/):
 - **The auto-PRs are opened with a GitHub App token, not `GITHUB_TOKEN`.** GitHub suppresses the events a workflow raises with its own `GITHUB_TOKEN`, so a pull request opened with it starts no workflow run at all — and a required context that never reports is not read as "not applicable": the merge waits with nothing to wait for. `auto-generate-docs.yaml`, `graphify-sync.yaml` and `graphify-extract.yaml` therefore mint an installation token from `AUTO_PR_APP_ID` / `AUTO_PR_APP_PRIVATE_KEY`, narrowed to `contents: write` and `pull-requests: write` because pushing the branch and opening the pull request is the whole job. Registering the app is a human step; until it exists the workflows fall back to `GITHUB_TOKEN` with a warning, so the pull request still opens — it just carries no checks and cannot be merged while any is required. The same reasoning removed `[skip ci]` from all three commit messages: the keyword suppresses `push` **and `pull_request`** events, and since none of these workflows watches the `auto/` branches in the first place (their `push` filter is `release/**`), the only thing it ever suppressed was the auto-PR's own checks.
 - `graphify-sync.yaml` and `graphify-extract.yaml` follow the same shape on `auto/graphify-update/<base>`. They are separate workflows on purpose: the second runs an assistant with `contents: write`, and folding it into the first as a conditional branch would attach that permission to a job that fires on every release push. `graphify-extract.yaml` also carries no `--max-turns` — the extraction is a long sequence whose length depends on how many documents changed, so a turn cap would cut it mid-flow and leave a half-written graph; `timeout-minutes` is the bound that belongs there. Why the graph is updated on the release line at all: it is one 450k-line blob rewritten whenever any source file moves, so concurrent feature branches always conflict on it, and the usual remedy for a generated artifact — regenerate from the source of truth — does not apply because the semantic half needs a model. `graphify-check.yaml` therefore fails a pull request that carries a change to `graphify-out/`, passing `BASE` everywhere except on the sync branch itself. A base that has no output yet is the exception the tool makes on its own — the introduction of the graph conflicts with nothing, and holding it would leave the artifact no way in.
 - Graphify Extract Smoke runs separately from full extraction. It checks one Claude subagent extraction and cache reload with the locked Graphify version. The job requires `CLAUDE_CODE_TOKEN` and emits counts without publishing graph artifacts or an execution transcript.
+- Graphify Sync and Extract serialize updates on the same branch. Each successful publishing
+  attempt supplies a reader bundle and a regeneration seed for 90 days. The reader bundle
+  contains the graph, export metadata, and provenance. The seed also carries the manifest
+  and the pinned semantic cache. The artifact name includes the run attempt so reruns leave
+  earlier attempts intact. Consumers select an artifact from a successful run for the chosen
+  branch. A manual Sync with `cold_start` enabled can regenerate structure without a model after
+  artifacts expire.
+  GitHub keeps one waiting run per branch in this group. If a later push replaces a queued manual
+  Extract, dispatch Extract again after the pending Sync completes.
+- Graphify Extract measures pending documents and fingerprints the semantic cache before and after
+  extraction. A run with pending documents remaining cannot publish a new shared artifact.
 - All deployment workflows require their target branch (`production` / `staging` / `develop`) to be branch-protected; merges must flow through PR review.
 - Security scan triggers are defined per tool in the Security Trigger Matrix above; if a high-severity CodeQL or Trivy finding appears, the corresponding branch-protection rule blocks merge.
 - `trivy-fs.yaml` and `osv-scanner.yaml` never fail a check: every finding, fixed or not, is written to code scanning and to the PR comment, and the blocking verdict is left to the release gates described above, so a promotion cannot silently ship a known vulnerability while an ordinary PR is not held hostage to one it did not introduce.

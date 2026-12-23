@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"io/fs"
 	"log"
 	"os"
 	"os/exec"
@@ -109,6 +110,27 @@ func staticRead(bodies map[string]string) func(string) ([]byte, error) {
 //nolint:paralleltest // 標準ロガーを捕まえるため並列化できない
 func Test_run(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
+		t.Run("artifact モードでは Git の追跡状態を参照しない", func(t *testing.T) {
+			buffer := captureLog(t)
+			dir := t.TempDir()
+			writeArtifactFixture(t, dir, map[string]string{"graph.json": "{}", "metadata.json": "{}", "provenance.json": "{}"})
+
+			read := func(name string) ([]byte, error) {
+				if name == defaultPin {
+					return staticRead(nil)(name)
+				}
+
+				return os.ReadFile(name) //nolint:gosec // テスト内で指定した一時ディレクトリのみを読み込む
+			}
+
+			err := checkRun([]string{"-artifact", "-dir", dir}, func(string) ([]string, error) {
+				return nil, xerrors.New("Git の index を参照しました")
+			}, read)
+
+			require.NoError(t, err)
+			assert.Contains(t, buffer.String(), "配布用成果物 3 ファイル")
+		})
+
 		t.Run("ホワイトリスト内の成果物だけが追跡され絶対パスも無ければ合格する", func(t *testing.T) {
 			buffer := captureLog(t)
 
@@ -207,6 +229,12 @@ func Test_run(t *testing.T) {
 	})
 
 	t.Run("異常系", func(t *testing.T) {
+		t.Run("配布用の検査と Git 差分の検査は混在できない", func(t *testing.T) {
+			err := checkRun([]string{"-artifact", "-base", "HEAD"}, staticList(), staticRead(nil))
+
+			require.ErrorIs(t, err, errConflictingModes)
+		})
+
 		t.Run("キャッシュが追跡されていれば追跡対象外として落とす", func(t *testing.T) {
 			buffer := captureLog(t)
 
@@ -349,6 +377,197 @@ func Test_run(t *testing.T) {
 			require.Error(t, err)
 		})
 	})
+}
+
+func writeArtifactFixture(t *testing.T, dir string, files map[string]string) {
+	t.Helper()
+
+	for name, body := range files {
+		file := filepath.Join(dir, name)
+		require.NoError(t, os.MkdirAll(filepath.Dir(file), 0o750))
+		require.NoError(t, os.WriteFile(file, []byte(body), 0o600))
+	}
+}
+
+func Test_reportViolations(t *testing.T) {
+	t.Parallel()
+
+	t.Run("同じ種類は1件にまとめ、異なる違反は残す", func(t *testing.T) {
+		t.Parallel()
+
+		err := reportViolations([]violation{
+			{path: "graph.json", kind: errMachineLocalPath},
+			{path: "metadata.json", kind: errMachineLocalPath},
+			{path: "cache", kind: errSpecPinMismatch},
+		})
+
+		require.ErrorIs(t, err, errMachineLocalPath)
+		require.ErrorIs(t, err, errSpecPinMismatch)
+		var joined interface{ Unwrap() []error }
+		require.ErrorAs(t, err, &joined)
+		assert.Equal(t, []error{errMachineLocalPath, errSpecPinMismatch}, joined.Unwrap())
+	})
+}
+
+func Test_verifyArtifact(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("配布メタデータを含む公開用成果物を検査する", func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			writeArtifactFixture(t, dir, map[string]string{"graph.json": "{}", "metadata.json": "{}", "provenance.json": "{}"})
+
+			require.NoError(t, verifyArtifact(dir, pinnedFingerprint, os.ReadFile))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("配布ファイルを読めない場合は失敗する", func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			writeArtifactFixture(t, dir, map[string]string{"graph.json": "{}", "metadata.json": "{}", "provenance.json": "{}"})
+
+			require.ErrorIs(t, verifyArtifact(dir, pinnedFingerprint, staticRead(nil)), os.ErrNotExist)
+		})
+
+		t.Run("意味抽出キャッシュ内のマシン固有パスも拒否する", func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			name := semanticCache + "/p" + pinnedFingerprint + "/" + strings.Repeat("a", 64) + ".json"
+			writeArtifactFixture(t, dir, map[string]string{
+				"graph.json": "{}", "metadata.json": "{}", "provenance.json": "{}", name: `{"source_file":"/home/runner/repository"}`,
+			})
+
+			require.ErrorIs(t, verifyArtifact(dir, pinnedFingerprint, os.ReadFile), errMachineLocalPath)
+		})
+	})
+}
+
+func Test_verifyArtifactJSON(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("APIパスをマシン固有のパスとして扱わない", func(t *testing.T) {
+			t.Parallel()
+
+			require.NoError(t, verifyArtifactJSON([]byte(`{"nodes":[{"label":"/v1/users"}]}`)))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("Windows のホームパスを JSON のエスケープ後も検出する", func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, verifyArtifactJSON([]byte(`{"source":"C:\\Users\\agent\\workspace"}`)), errMachineLocalPath)
+		})
+
+		t.Run("Unicode エスケープを使ったホームパスも検出する", func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, verifyArtifactJSON([]byte(`{"source":"\u002fhome\u002fagent"}`)), errMachineLocalPath)
+		})
+
+		t.Run("不正な JSON は配布前に拒否する", func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, verifyArtifactJSON([]byte(`{"broken":`)), errMalformedArtifact)
+		})
+	})
+}
+
+func Test_listArtifact(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("正しい名前空間の seed を含めて列挙する", func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			name := semanticCache + "/p" + pinnedFingerprint + "/" + strings.Repeat("a", 64) + ".json"
+			writeArtifactFixture(t, dir, map[string]string{
+				"graph.json": "{}", "metadata.json": "{}", "provenance.json": "{}", "manifest.json": "{}", name: "{}",
+			})
+
+			got, err := listArtifact(dir, pinnedFingerprint)
+
+			require.NoError(t, err)
+			assert.ElementsMatch(t, []string{"graph.json", "metadata.json", "provenance.json", "manifest.json", name}, got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("生成元メタデータの無い成果物は拒否する", func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			writeArtifactFixture(t, dir, map[string]string{"graph.json": "{}", "metadata.json": "{}"})
+
+			_, err := listArtifact(dir, pinnedFingerprint)
+
+			require.ErrorIs(t, err, errMissingArtifactFile)
+		})
+
+		t.Run("名前が正しくてもシンボリックリンクは拒否する", func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			target := filepath.Join(t.TempDir(), "external.json")
+			require.NoError(t, os.WriteFile(target, []byte("{}"), 0o600))
+			require.NoError(t, os.Symlink(target, filepath.Join(dir, "graph.json")))
+
+			_, err := listArtifact(dir, pinnedFingerprint)
+
+			require.ErrorIs(t, err, errUnexpectedArtifact)
+		})
+
+		t.Run("存在しない配布ディレクトリを空の成果物として扱わない", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := listArtifact(filepath.Join(t.TempDir(), "missing"), pinnedFingerprint)
+
+			require.ErrorIs(t, err, os.ErrNotExist)
+		})
+	})
+}
+
+func Test_allowedArtifactEntry(t *testing.T) {
+	t.Parallel()
+
+	cachePrefix := semanticCache + "/p" + pinnedFingerprint
+	cacheFile := strings.Repeat("a", 64) + ".json"
+	for name, tc := range map[string]struct {
+		path string
+		mode fs.FileMode
+		want bool
+	}{
+		"ルート":              {".", fs.ModeDir, true},
+		"必須の配布ファイル":        {"provenance.json", 0, true},
+		"seed 用の manifest": {"manifest.json", 0, true},
+		"pin の名前空間":        {cachePrefix, fs.ModeDir, true},
+		"pin の名前空間を使うセマンティックキャッシュ": {cachePrefix + "/" + cacheFile, 0, true},
+		"別の pin の名前空間":             {semanticCache + "/pother/" + cacheFile, 0, false},
+		"AST キャッシュ":                {"cache/ast", fs.ModeDir, false},
+		"ホスト固有の設定":                 {".graphify_root", 0, false},
+		"ファイルは通常のファイルに限る":          {"graph.json", fs.ModeSymlink, false},
+		"キャッシュ直下の未検証ファイル":          {semanticCache + "/" + cacheFile, 0, false},
+		"セマンティックキャッシュ内の追加ディレクトリ":   {cachePrefix + "/other", fs.ModeDir, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, tc.want, allowedArtifactEntry(tc.path, pinnedFingerprint, tc.mode))
+		})
+	}
 }
 
 func Test_listTracked(t *testing.T) {

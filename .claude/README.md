@@ -83,8 +83,13 @@ merge driver. So the bootstrap runs the install against a throwaway `HOME` and c
 skill directory. Those subcommands are additionally routed to `ask` in `settings.json`, so an agent
 reading `graphify --help` surfaces them for a human decision instead of running them.
 
-The graph is a derived artifact and is gitignored, so build it locally. `update` and the query
-commands are AST-only and need no API key; the docs / PDF / image extraction, `--mode deep`
+Fetch the shared graph for the current worktree with `make graphify-fetch`. It requires GitHub
+read access and writes to `graphify-out/shared/`. Check the resolved branch and generation
+commits as described in [the Graphify Make targets](../.makefiles/README.md#makefilesgraphify-group).
+Pass `--graph graphify-out/shared/graph.json` when querying the downloaded graph.
+
+To refresh the local structural graph, use `update`. It and the query commands need no API key;
+the docs / PDF / image extraction, `--mode deep`
 inference, `--wiki`, and community *naming* call an LLM API and send content off the machine, so
 keep those opt-in.
 

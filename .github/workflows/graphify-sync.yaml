@@ -1,36 +1,37 @@
 name: Graphify Sync
 
-# The knowledge graph is a single 450k-line blob that is rewritten whenever any source file moves,
-# so two feature branches updating it always conflict — and the usual escape hatch for a generated
-# artifact, regenerating from the source of truth, does not apply here because the semantic half
-# needs a model. Updates are therefore kept on the release line, and this job owns the half that
-# needs no model: `graphify update` re-extracts changed code with tree-sitter, deterministically.
-#
-# The semantic half (docs / papers / images) needs a model and lives in `graphify-extract.yaml`,
-# which is manual and runs an assistant with write access. Keeping the two apart means this job —
-# which fires on every release push — never carries that permission decision. What this job does do
-# is measure the backlog: the manifest tracks `semantic_hash` separately, and `graphify update`
-# deliberately leaves it alone for changed files, so pending semantic work accumulates visibly
-# rather than being masked.
+# Keep structural updates deterministic; run semantic extraction only in graphify-extract.yaml.
+# Rationale and publishing policy: .github/workflows/README.md § Notes.
 on:
   push:
     branches:
+      - production
       - release/**
+      - hotfix/**
+  workflow_dispatch:
+    inputs:
+      cold_start:
+        description: Regenerate structure without restoring a previous artifact
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref_name }}
-  cancel-in-progress: true
+  group: graphify-share-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   graphify-sync:
-    if: github.actor != 'github-actions[bot]' && !startsWith(github.ref_name, 'auto/graphify-update/') && !contains(github.event.head_commit.message, '[skip ci]')
+    if: >-
+      (github.ref == 'refs/heads/production' || startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/heads/hotfix/')) &&
+      github.actor != 'github-actions[bot]' && !contains(github.event.head_commit.message, '[skip ci]')
     runs-on: ubuntu-latest
     timeout-minutes: 20
 
     permissions:
+      actions: read
       contents: write
       pull-requests: write
 
@@ -83,10 +84,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # `graphify-pending` takes its baseline from the last commit that touched
-          # `graphify-out/cache/semantic/`. Under the default shallow checkout that history is
-          # absent, so the lookup returns the one commit that is present — the tip — and the
-          # measurement silently reports zero pending work on every run.
+          # Full history lets graphify-pending resolve the semantic diff base and count changed lines.
           fetch-depth: 0
 
       - name: Setup mise and required tools
@@ -114,6 +112,12 @@ jobs:
           uv pip install --only-binary :all: --require-hashes --no-cache -r python/graphify.txt
           echo "${PWD}/.venv/bin" >> "$GITHUB_PATH"
 
+      - name: Restore the previous shared graph
+        if: github.event_name != 'workflow_dispatch' || !inputs.cold_start
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: go run ./scripts/graphify-share seed
+
       - name: Re-extract changed code
         run: make graphify-update-ci
 
@@ -123,15 +127,37 @@ jobs:
       - name: Verify the refreshed artifacts stay portable
         run: make graphify-check
 
-      # `claude.yaml` is not an alternative route: it is comment-triggered and holds `contents: read`.
+      - name: Prepare and validate shared artifacts
+        run: |
+          set -euo pipefail
+          go run ./scripts/graphify-share bundle
+          go run ./scripts/graphify-check -artifact -dir tmp/graphify-share/publish/graphify
+          go run ./scripts/graphify-check -artifact -dir tmp/graphify-share/publish/graphify-seed
+
       - name: Measure pending semantic extraction
-        run: make graphify-pending GRAPHIFY_PENDING_ARGS=-github
+        run: make graphify-pending GRAPHIFY_PENDING_ARGS='-github -provenance tmp/graphify-share/publish/graphify/provenance.json'
+
+      - name: Publish the shared graph
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: graphify-${{ github.run_attempt }}
+          path: tmp/graphify-share/publish/graphify/
+          if-no-files-found: error
+          retention-days: 90
+
+      - name: Publish the graph seed
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: graphify-seed-${{ github.run_attempt }}
+          path: tmp/graphify-share/publish/graphify-seed/
+          if-no-files-found: error
+          retention-days: 90
 
       - name: Detect changes
         id: diff
         run: |
           set -euo pipefail
-          git add -A
+          git add -A -- graphify-out
           if git diff --cached --quiet; then
             echo "has_diff=false" >> "$GITHUB_OUTPUT"
           else
