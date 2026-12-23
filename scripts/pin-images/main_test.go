@@ -1187,7 +1187,9 @@ func Test_quarantine(t *testing.T) { //nolint:paralleltest // useDockerStub が 
 		})
 
 		t.Run("窓を越えた digest はそのまま採用する", func(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
-			useDockerStub(t, dockerStubBody(digestFresh, time.Now().UTC().Add(-30*hoursPerDay*time.Hour)))
+			stub := "test \"$4\" = '" + ref.image + "@" + digestFresh + "' || exit 1\n"
+			stub += dockerStubBody(digestFresh, time.Now().UTC().Add(-30*hoursPerDay*time.Hour))
+			useDockerStub(t, stub)
 
 			use, note, err := quarantine(context.Background(), ref, key, digestFresh, 14, existing)
 			require.NoError(t, err)
