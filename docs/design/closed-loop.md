@@ -139,6 +139,12 @@ re-reads is the one that goes stale. Fourteen days later the weekly reports whet
 classification came back — and reports only that. Whether the improvement worked, and whether to
 keep, simplify or revert it, stays with the people in the retrospective.
 
+The weekly report covers the seven completed JST dates before the run by default. Explicit dates
+are inclusive and must be completed days. The end of the last date is the cutoff for completion
+and recurrence. The report reads all Feedback Issue pages, so older improvements remain eligible
+for re-measurement. It uses the issue details available at the time of the run, including current
+classification labels and closure status.
+
 ## Keeping this interpretation current
 
 This is a describing document. Update it when the relationship it describes changes, not when an

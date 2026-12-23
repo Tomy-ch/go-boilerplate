@@ -70,10 +70,27 @@ export function resolvePeriod(from: string | undefined, to: string | undefined, 
   return { from: startDay, to: end };
 }
 
+/** JST の完了済み日付を両端込みで解決する。既定は直近7日間。 */
+export function resolveWeeklyPeriod(from: string | undefined, to: string | undefined, now: number): Period {
+  const today = startOfDay(now);
+  const lastDay = to === undefined ? today - DAY_SEC : parseDay(to);
+  if (lastDay >= today) throw new Error("週次集計の終了日は完了済みの日を指定してください");
+  const firstDay = from === undefined ? lastDay - 6 * DAY_SEC : parseDay(from);
+  if (firstDay > lastDay) throw new Error("週次集計の期間が逆転しています");
+  return { from: firstDay, to: lastDay + DAY_SEC - 1 };
+}
+
+/** epoch 秒を JST の日付として返す。 */
+export function formatJstDay(epochSec: number): string {
+  return new Date((epochSec + DAY_BOUNDARY_OFFSET_SEC) * 1000).toISOString().slice(0, 10);
+}
+
 function parseDay(day: string): number {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new Error(`日付は YYYY-MM-DD で指定する: ${day}`);
   const ms = Date.parse(`${day}T00:00:00Z`);
-  if (Number.isNaN(ms)) throw new Error(`日付として解釈できない: ${day}`);
+  if (!Number.isFinite(ms) || new Date(ms).toISOString().slice(0, 10) !== day) {
+    throw new Error(`日付として解釈できない: ${day}`);
+  }
   return Math.floor(ms / 1000) - DAY_BOUNDARY_OFFSET_SEC;
 }
 

@@ -333,6 +333,23 @@ describe("reevaluations", () => {
       expect(r[0]?.landedIssue).toBe(2);
     });
 
+    it("再計測の基準日より後の完了と再発を除き、境界の観測は含める", () => {
+      const r = reevaluations(
+        [
+          tracked(1, ["skill"], { createdAt: 10, resolvedAt: 100, completed: true }),
+          tracked(2, ["skill"], { createdAt: 30, resolvedAt: 301, completed: true }),
+          tracked(3, ["skill"], { createdAt: 300 }),
+          tracked(4, ["skill"], { createdAt: 301 }),
+          tracked(5, ["ci"], { createdAt: 10, resolvedAt: 300, completed: true }),
+        ],
+        300,
+      );
+      expect(r.map(({ landedIssue, recurred }) => ({ landedIssue, recurred }))).toEqual([
+        { landedIssue: 1, recurred: [3] },
+        { landedIssue: 5, recurred: [] },
+      ]);
+    });
+
     it("再発が多い鍵を先に並べる", () => {
       const r = reevaluations(
         [
