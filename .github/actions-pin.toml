@@ -6,7 +6,7 @@
 "actions/cache@v6.1.0" = "55cc8345863c7cc4c66a329aec7e433d2d1c52a9"
 "actions/checkout@v7.0.1" = "3d3c42e5aac5ba805825da76410c181273ba90b1"
 "actions/create-github-app-token@v3" = "64ab729a6294000f5aa4a4bc0b73d1f32bc45510"
-"actions/dependency-review-action@v5.0.0" = "a1d282b36b6f3519aa1f3fc636f609c47dddb294"
+"actions/dependency-review-action@v5.0.1" = "bbc44d14a204704ccc493733616cd1e93a0321ec"
 "actions/deploy-pages@v5" = "368f82528645a54fb793d4d04e342629a3f51346"
 "actions/download-artifact@v8" = "9000827ccba6bdab643e8b6fd33ac0654aef8333"
 "actions/github-script@v9" = "3a2844b7e9c422d3c10d287c895573f7108da1b3"
