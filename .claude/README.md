@@ -162,9 +162,28 @@ the checkout, so neither ships with the repo. Two consequences:
   | Excluded | Why |
   | --- | --- |
   | `gh` | `--json` output drives decisions (`mergeable`, `baseRefName`, `state`) |
-  | `make` | Some targets' output *is* the value (`base-branch`, `slot-status`), and the tool-runners hide the real tool from `rtk` anyway, so excluding costs nothing |
+  | `make` | Some targets' output *is* the value (`base-branch`, `slot-status`). Quiet Make keeps the command output in its log for inspection. |
   | `psql` | Row values are what is being verified |
   | `curl` | API response bodies are verified against the spec |
+
+### Check which RTK will run
+
+Run the read-only diagnostic from the checkout. Pass the hook's actual `PATH` and run from its
+working directory if that path contains relative entries. Use an absolute script path when running
+outside the checkout root. A terminal's login-shell path may
+differ from the hook's. Use the explicit unknown mode when you cannot establish the hook's path.
+
+```sh
+sh scripts/rtk-diagnose.sh
+sh scripts/rtk-diagnose.sh --hook-path "$HOOK_PATH"
+sh scripts/rtk-diagnose.sh --hook-path-unknown
+```
+
+The first command compares the RTK you invoke explicitly in the current shell environment. The
+diagnostic prints the repository pin, the executable selected by mise, and the version resolved
+by the selected PATH. It disables mise auto-installation and leaves home hook settings alone.
+For exact output from GitHub CLI, Make, SQL queries, or HTTP verification, run the original
+command and consult the quiet Make log when applicable.
 
 ## Conventions
 
