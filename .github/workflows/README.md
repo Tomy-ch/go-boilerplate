@@ -97,7 +97,6 @@ A job can stop without reaching a verdict — a timeout, a cancellation, a runne
 | `app-di-startup-check.yaml`, `gen-go-artifacts-check.yaml` | 15 | predate the formula; left as they are, since lowering a working limit only adds risk |
 | `claude.yaml`, `go-lint.yaml`, `sample-removal-check.yaml` | 30 | as above; `go-lint` additionally runs golangci-lint with its own timeout disabled, so this is that job's only cutoff |
 | `graphify-extract.yaml` `graphify-extract` | 60 | runs an assistant over however many documents changed, and carries no `--max-turns` for the reason given below, so this is the job's only bound |
-| `closed-loop-summarize.yaml` `summarize` | 20 | also runs an assistant, and was set before a completed run existed to measure |
 | `setup-scripts-check.yaml`, `doc-language-removal-check.yaml` | 20 | set at creation, before a run existed to measure; each performs a removal end to end and then re-verifies the resulting repository |
 | `eslint.yaml` `eslint` | 15 | as above; measured well under it since, and left rather than lowered |
 
@@ -499,9 +498,8 @@ The build and sign jobs in `deploy-app.yaml` share the registry host and image r
 |Workflow|File|Trigger|Description|
 |---|---|---|---|
 |Claude|`claude.yaml`|`@claude` in a pull-request comment or review|Run Claude Code against the pull request on demand|
-|Closed Loop Summarize|`closed-loop-summarize.yaml`|the `feedback/needs-summary` label lands on an issue, or manual dispatch|Fill the reading-comprehension sections of a Feedback Issue the local path could not read. The normal route reads on the machine that holds the transcript, so this fires only on the fallback — gating on `feedback` would re-read every window. The observation block it does **not** touch: that half is deterministic and is what the weekly tally reads|
 
-Both skip quietly when `CLAUDE_CODE_TOKEN` is absent. A derived repository inherits the workflows
+Claude skips quietly when `CLAUDE_CODE_TOKEN` is absent. A derived repository inherits the workflows
 but not the secret, and a red run there would be reporting the absence of an optional layer as a
 failure.
 
@@ -509,7 +507,7 @@ failure.
 
 |Workflow|File|Trigger|Description|
 |---|---|---|---|
-|Closed Loop Weekly|`closed-loop-weekly.yaml`|weekly, or manual dispatch with a period|Collect the period's Feedback Issues, cluster them by their classification labels and score each cluster, into the run summary. Reads no model — every number comes from the observation blocks the issues already carry, which is why this needs no token where `closed-loop-summarize.yaml` does|
+|Closed Loop Weekly|`closed-loop-weekly.yaml`|weekly, or manual dispatch with a period|Collect the period's Feedback Issues, cluster them by their classification labels and score each cluster, into the run summary. Reads no model — every number comes from the observation blocks the issues already carry, and the workflow reads no conversation text|
 
 It is scheduled rather than left to `make closed-loop-weekly` because the re-measurement is the
 step [ADR-0008](../../docs/adr/0008-agent-environment-alignment.md) makes the loop conditional on,

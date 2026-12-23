@@ -4,29 +4,26 @@
  * @remarks
  * 索引であって正本ではありません（`docs/design/closed-loop.md`「Where each thing lives」）。
  * 答えるのは 2 つだけ。同じ checkout 内で「この作業は既にどの Feedback Issue に属するか」と、
- * GitHub へ到達できなかった窓はどれか。
+ * 送出を再試行できる窓はどれか。
  *
  * 窓を開く／閉じる処理はネットワークの成否に関わらず成功しなければならないので、送出でき
- * なかった窓は `feedbackIssue` を持たないまま残します。未送出を表す別のフラグは持ちません
- * — 同じ意味を 2 箇所で持てば必ず食い違うためです。
+ * なかった通常の窓は `feedbackIssue` を持たないまま残します。
  */
 
 /**
  * 索引の 1 件。
  *
  * @remarks
- * `feedbackIssue` が無いものは「まだ issue を作れていない」を意味します。
- * `commentPending` は「issue は作れたが読解候補コメントを付けられなかった」を意味し、
- * 両者は別の未完了です。1 つのフラグで両方を表すと、部分的に成功した窓が
- * 「送出済み」に見えて二度と再試行されません。
+ * `feedbackIssue` がない旧コメント再送の窓は、Issue の作成状態が不明です。
  */
 export type IndexEntry = {
   readonly windowId: string;
   readonly branch?: string;
   readonly parentIssue?: number;
   readonly feedbackIssue?: number;
-  /** issue はあるがコメントが未投稿。次回コメントだけを再送する。 */
+  /** 旧形式で候補コメントの再送が保留されていたことを示す。 */
   readonly commentPending?: boolean;
+  readonly candidateComment?: "retired";
   readonly updatedAt: number;
 };
 
@@ -74,6 +71,7 @@ function toEntry(item: unknown): IndexEntry | undefined {
     parentIssue: typeof o.parentIssue === "number" ? o.parentIssue : undefined,
     feedbackIssue: typeof o.feedbackIssue === "number" ? o.feedbackIssue : undefined,
     commentPending: o.commentPending === true ? true : undefined,
+    candidateComment: o.candidateComment === "retired" ? "retired" : undefined,
     updatedAt: typeof o.updatedAt === "number" ? o.updatedAt : 0,
   };
 }
@@ -96,32 +94,26 @@ export function findByBranch(store: IndexStore, branch: string): IndexEntry | un
     .sort((a, b) => b.updatedAt - a.updatedAt)[0];
 }
 
-/**
- * まだ完了していない窓。
- *
- * @remarks
- * issue が無いものと、issue はあるがコメントが欠けているものの両方を返します。
- * 後者を落とすと、部分的に成功した窓が永久に半端なまま残ります。
- */
+/** 送出対象の索引エントリーを返す。 */
 export function pendingEntries(store: IndexStore): IndexEntry[] {
-  return store.entries.filter((e) => e.feedbackIssue === undefined || e.commentPending === true);
+  return store.entries.filter(needsSend);
 }
 
-/**
- * その窓をまだ送る必要があるか。
- *
- * @remarks
- * 完了しているのは「issue があり、かつコメントも付いた」窓だけです。issue はあるが
- * コメントが欠けている窓は、コメントだけを再送するために対象へ残します。
- *
- * 入口ではなくここに置くのは、これが状態遷移の判定だからです。組み合わせを誤ると
- * issue が二重に作られるか、逆に二度と再送されずに埋もれます。どちらも黙って起きるため、
- * テストが張れる位置に無いと壊れたことに気づけません。
- */
+/** Feedback Issue の作成対象かを判定する。番号不明の旧コメント再送は対象から外す。 */
 export function needsSend(entry: IndexEntry | undefined): boolean {
   if (entry === undefined) return true;
-  if (entry.feedbackIssue === undefined) return true;
-  return entry.commentPending === true;
+  return entry.feedbackIssue === undefined && entry.candidateComment !== "retired" && entry.commentPending !== true;
+}
+
+export function retireCandidateComments(store: IndexStore): IndexStore {
+  if (!store.entries.some((entry) => entry.commentPending === true)) return store;
+  return {
+    entries: store.entries.map((entry) => {
+      if (entry.commentPending !== true) return entry;
+      const { commentPending: _legacy, ...retained } = entry;
+      return { ...retained, candidateComment: "retired" };
+    }),
+  };
 }
 
 /**

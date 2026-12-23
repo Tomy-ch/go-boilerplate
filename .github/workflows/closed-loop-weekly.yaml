@@ -7,8 +7,7 @@
 # left to a `make` target somebody remembers on a Monday.
 #
 # Nothing here reads a model. The tally, the clustering key and the score are all counted from the
-# observation blocks the issues already carry, which is why this runs on a plain runner while
-# `closed-loop-summarize.yaml` needs a token. The reading half is done elsewhere, per window.
+# observation blocks the issues already carry.
 #
 # The period is passed as absolute dates rather than derived from the run's clock, so a week whose
 # run failed can be recomputed later and produce the same answer.

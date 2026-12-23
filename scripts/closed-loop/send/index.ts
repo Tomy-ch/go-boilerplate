@@ -3,8 +3,7 @@
 //
 // 窓を閉じるのはここではなく .agents/closed-loop/marks.sh。
 //
-// 届かなかった窓は索引に feedbackIssue を持たないまま残り、次回に持ち越す。逐語のターンが
-// public に出るのは、手元の読解が走らなかったときの縮退経路だけ（docs/design/security.md）。
+// 届かなかった窓は索引に feedbackIssue を持たないまま残り、次回に持ち越す。
 //
 // 使い方:
 //   tsx scripts/closed-loop/send [--dry-run] [--transcripts <dir>]
@@ -15,36 +14,19 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { selectCandidates } from "../candidates";
-import { findByWindow, needsSend, parseIndex, upsert, type IndexEntry } from "../index-store";
-import { issueTitle, renderBody, type Observation } from "../issue";
+import { findByWindow, needsSend, parseIndex, retireCandidateComments, upsert, type IndexEntry } from "../index-store";
+import { issueTitle, renderObservation, type Observation } from "../issue";
 import { foldWindowEvents } from "../report";
-import {
-  buildPrompt,
-  issueLabels,
-  parseSummary,
-  readingGap,
-  LOCAL_CANDIDATE_LIMIT,
-  LOCAL_EXCERPT_CHARS,
-  type Summary,
-} from "../summarize";
 import { collectWindows, isSubstantive, phasesOf, representativeAt, type MarksReader, type Window } from "../windows";
-import { sendCandidateComment } from "./comment";
+import { parseSendMode, publicSkillCounts } from "./policy";
+import { previewSummary } from "./summary";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 const MARKS_DIR = path.join(REPO_ROOT, "tmp", "closed-loop", "marks");
+const LOCK_DIR = path.join(path.dirname(MARKS_DIR), "send.lock");
 const INDEX_FILE = path.join(REPO_ROOT, ".agents", "private", "closed_loop_index.json");
-const DRY_RUN = process.argv.includes("--dry-run");
-const NO_SUMMARY = process.argv.includes("--no-summary");
 const SUMMARY_TIMEOUT_MS = 180_000;
-// 読解に必要なのは渡したプロンプトだけ。外界へ出る手段は落とす。
-// `--allowed-tools ''` は無視される（実測）ので、許可側ではなく拒否側で列挙する。
-const SUMMARY_DENIED_TOOLS = "Read Bash Glob Grep Edit Write NotebookEdit WebFetch WebSearch Task";
-
-function flag(name: string): string | undefined {
-  const i = process.argv.indexOf(`--${name}`);
-  return i >= 0 ? process.argv[i + 1] : undefined;
-}
+const STALE_LOCK_MS = 30 * 60 * 1000;
 
 const marksReader: MarksReader = {
   listWindowIds: () =>
@@ -67,41 +49,59 @@ function readIndex() {
 }
 
 function writeIndex(store: { entries: readonly IndexEntry[] }): void {
-  fs.mkdirSync(path.dirname(INDEX_FILE), { recursive: true });
-  fs.writeFileSync(INDEX_FILE, `${JSON.stringify(store, null, 2)}\n`);
+  const directory = path.dirname(INDEX_FILE);
+  fs.mkdirSync(directory, { recursive: true });
+  const temporary = fs.mkdtempSync(path.join(directory, ".closed-loop-index-"));
+  try {
+    const file = path.join(temporary, "index.json");
+    fs.writeFileSync(file, `${JSON.stringify(store, null, 2)}\n`);
+    fs.renameSync(file, INDEX_FILE);
+  } finally {
+    fs.rmSync(temporary, { recursive: true, force: true });
+  }
+}
+
+function acquireSendLock(): boolean {
+  fs.mkdirSync(path.dirname(LOCK_DIR), { recursive: true });
+  try {
+    fs.mkdirSync(LOCK_DIR);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+  }
+  const recovery = `${LOCK_DIR}.recovery`;
+  try {
+    fs.mkdirSync(recovery);
+  } catch {
+    return false;
+  }
+  try {
+    const lock = fs.lstatSync(LOCK_DIR);
+    if (!lock.isDirectory() || Date.now() - lock.mtimeMs <= STALE_LOCK_MS) return false;
+    fs.rmdirSync(LOCK_DIR);
+    fs.mkdirSync(LOCK_DIR);
+    return true;
+  } catch {
+    return false;
+  } finally {
+    fs.rmdirSync(recovery);
+  }
 }
 
 function gh(args: string[]): string {
   return execFileSync("gh", args, { encoding: "utf8" }).trim();
 }
 
-/**
- * 手元のモデルに読解させる。呼べない／失敗した場合は `undefined`。
- *
- * @remarks
- * リポジトリの外で走らせる。中で走らせると 2 つ壊れる。`.claude/settings.json` の
- * `SessionEnd` フックが発火して**いま観測中の窓が閉じられ**、1 つの作業が 2 窓に割れる
- * （実測: 開いた窓に `closedAt` が打たれる）。加えて同じ設定の広い `allow` 規則を継承し、
- * リポジトリ内のファイルへ到達できてしまう。
- *
- * ツールは `SUMMARY_DENIED_TOOLS` で落とす。
- *
- * stderr は捨てる。claude は設定の警告などを stderr に出すが、それは読解の成否と関係が無く、
- * 混ぜると本文の解析が壊れる。
- */
-function localSummary(prompt: string): Summary | undefined {
-  try {
-    const out = execFileSync("claude", ["-p", "--model", "sonnet", "--disallowed-tools", SUMMARY_DENIED_TOOLS], {
-      cwd: os.tmpdir(),
-      encoding: "utf8",
-      input: prompt,
-      stdio: ["pipe", "pipe", "ignore"],
-      timeout: SUMMARY_TIMEOUT_MS,
-    });
-    return parseSummary(out);
-  } catch {
-    return undefined;
-  }
+function runModel(prompt: string): string {
+  return execFileSync("claude", [
+    "-p", "--model", "sonnet", "--safe-mode", "--tools", "", "--strict-mcp-config", "--no-session-persistence",
+  ], {
+    cwd: os.tmpdir(),
+    encoding: "utf8",
+    input: prompt,
+    stdio: ["pipe", "pipe", "ignore"],
+    timeout: SUMMARY_TIMEOUT_MS,
+  });
 }
 
 /** 窓のブランチ。打刻には無いので git から引く。窓ごとに違う値は取れないため現在値を使う。 */
@@ -167,117 +167,163 @@ function sessionFactsFor(window: Window, dir: string | undefined, from: number |
   return foldWindowEvents(readTranscripts(dir), { from, to });
 }
 
-const branch = currentBranch();
-const transcriptsDir = flag("transcripts");
-let store = readIndex();
-let sent = 0;
-let pending = 0;
-let skipped = 0;
-
-for (const window of collectWindows(marksReader)) {
-  if (representativeAt(window, "closedAt") === undefined) continue; // まだ開いている窓は送らない
-  const existing = findByWindow(store, window.id);
-  if (!needsSend(existing)) continue;
-
-  const openedAt = representativeAt(window, "openedAt");
-  const closedAt = representativeAt(window, "closedAt");
-  const client = window.codexTranscript === undefined ? "claude" : "codex";
-  const transcripts = sessionFactsFor(window, transcriptsDir, openedAt, closedAt);
-
-  // 開いて閉じただけの窓は送らない。公開 issue にしても読む人に何も伝えないうえ、
-  // 消すには手作業が要る。打刻は tmp/ に残るので closed-loop-report からは見える。
-  if (!isSubstantive(window, transcripts?.facts)) {
-    if (existing?.commentPending === true) pending += 1;
-    else skipped += 1;
-    continue;
+function readPreviewEvents(sessionId: string, from: number, to: number) {
+  const home = fs.realpathSync(os.homedir());
+  const project = REPO_ROOT.replace(/[^a-zA-Z0-9-]/g, "-");
+  const dir = path.join(home, ".claude", "projects", project);
+  if (fs.realpathSync(dir) !== dir) return [];
+  const descriptor = fs.openSync(
+    path.join(dir, `${sessionId}.jsonl`),
+    fs.constants.O_RDONLY | fs.constants.O_NONBLOCK | fs.constants.O_NOFOLLOW,
+  );
+  try {
+    if (!fs.fstatSync(descriptor).isFile()) return [];
+    return foldWindowEvents([fs.readFileSync(descriptor, "utf8")], { from, to }).events;
+  } finally {
+    fs.closeSync(descriptor);
   }
-
-  const observation: Observation = {
-    windowId: window.id,
-    client,
-    branch,
-    pr: branch === undefined ? undefined : prFor(branch),
-    openedAt,
-    closedAt,
-    phases: phasesOf(window).map((p) => ({ from: p.from, to: p.to, sec: p.durationSec })),
-    sessions: transcripts?.sessions,
-    prompts: transcripts?.facts.prompts,
-    toolCalls: transcripts?.facts.toolCalls,
-    toolFailures: transcripts?.facts.toolFailures,
-    interrupts: transcripts?.facts.interrupts,
-    skills: transcripts?.facts.skillCalls,
-  };
-
-  const title = issueTitle(observation);
-
-  // 手元の読解に渡す候補は、公開する既定より多く長く取る（docs/design/closed-loop.md）。
-  // dry-run は読解を呼ばない。何も送らない実行がモデルを窓の数だけ叩かないようにする。
-  const readingEvents = client === "claude" ? transcripts?.events : undefined;
-  const summary =
-    readingEvents === undefined || NO_SUMMARY || DRY_RUN
-      ? undefined
-      : localSummary(
-          buildPrompt(observation, selectCandidates(readingEvents, LOCAL_CANDIDATE_LIMIT, LOCAL_EXCERPT_CHARS)),
-        );
-  const gap = readingGap(summary, readingEvents !== undefined);
-  const body = renderBody(observation, summary?.sections);
-  const labels = issueLabels(gap, summary);
-
-  if (DRY_RUN) {
-    const claudeComment =
-      readingEvents === undefined
-        ? "(トランスクリプト未指定)"
-        : "(dry-run では読解を呼ばないため、実際の送出でコメントが付くかは確定しない)";
-    const comment =
-      client === "codex"
-        ? "(Codex は計測値のみ送出)"
-        : claudeComment;
-    console.log(`--- ${title}\nラベル: ${labels.join(", ")}\n${body}\n--- コメント\n${comment}`);
-    sent += 1;
-    continue;
-  }
-
-  // issue の作成とコメントの投稿は別の try に分ける。束ねると部分成功が「送出済み」になり、
-  // コメントだけが二度と再試行されない（scripts/README.md）。
-  let issueNumber = existing?.feedbackIssue;
-  if (issueNumber === undefined) {
-    try {
-      const url = gh(["issue", "create", "--title", title, "--body", body, ...labels.flatMap((l) => ["--label", l])]);
-      const m = /\/(\d+)$/.exec(url);
-      issueNumber = m ? Number(m[1]) : undefined;
-    } catch (e) {
-      console.error(`issue を作成できませんでした（次回に持ち越します）: ${window.id}: ${String(e).split("\n")[0]}`);
-    }
-  }
-
-  const commentPending = issueNumber === undefined
-    ? existing?.commentPending
-    : sendCandidateComment(existing?.commentPending, gap, readingEvents, (comment) => {
-        try {
-          gh(["issue", "comment", String(issueNumber), "--body", comment]);
-          return true;
-        } catch (e) {
-          console.error(`コメントを投稿できませんでした（次回に再送します）: #${issueNumber}: ${String(e).split("\n")[0]}`);
-          return false;
-        }
-      });
-
-  store = upsert(store, {
-    windowId: window.id,
-    branch,
-    feedbackIssue: issueNumber,
-    commentPending,
-    updatedAt: Math.floor(Date.now() / 1000),
-  });
-  // 窓ごとに書き出す。最後にまとめて書くと、途中で落ちた実行が作った issue が索引に残らず、
-  // 次回そのぶんを作り直す。
-  writeIndex(store);
-  if (issueNumber === undefined || commentPending === true) pending += 1;
-  else sent += 1;
 }
 
-console.log(
-  `送出 ${sent} 件` +
-    `${pending > 0 ? ` / 未送出 ${pending} 件（次回に持ち越し）` : ""}` +
-    `${skipped > 0 ? ` / 中身が無く送らなかった窓 ${skipped} 件` : ""}`,
-);
+function runPreview(windowId: string, sessionId: string): void {
+  try {
+    const window = collectWindows(marksReader).find(({ id }) => id === windowId);
+    if (window === undefined || window.codexTranscript !== undefined) throw new Error();
+    const openedAt = representativeAt(window, "openedAt");
+    const closedAt = representativeAt(window, "closedAt");
+    if (openedAt === undefined || closedAt === undefined) throw new Error();
+    const events = readPreviewEvents(sessionId, openedAt, closedAt);
+    const summary = previewSummary(
+      { windowId, client: "claude", openedAt, closedAt, phases: [] },
+      events, sessionId, REPO_ROOT, runModel,
+    );
+    if (summary === undefined) throw new Error();
+
+    for (const [heading, section] of Object.entries(summary.sections)) {
+      console.log(`## ${heading}\n\n${section}\n`);
+    }
+    if (summary.kinds.length > 0) console.log(`分類候補 ${summary.kinds.join(", ")}`);
+  } catch {
+    console.error("要約を作成できませんでした。窓・セッションの所属、候補、モデルの設定を確認してください。");
+    process.exitCode = 1;
+  }
+}
+
+function declaredSkills(): ReadonlySet<string> {
+  try {
+    const tracked = execFileSync("git", ["ls-tree", "-rz", "--name-only", "HEAD", "--", ".claude/skills"], {
+      cwd: REPO_ROOT,
+      encoding: "utf8",
+    });
+    return new Set(tracked.split("\0").flatMap((file) => {
+      const match = /^\.claude\/skills\/([^/]+)\/SKILL\.md$/.exec(file);
+      return match === null ? [] : [match[1]];
+    }));
+  } catch {
+    return new Set();
+  }
+}
+
+function send(dryRun: boolean, transcriptsDir?: string): void {
+  const branch = currentBranch();
+  const skills = declaredSkills();
+  const previous = readIndex();
+  let store = retireCandidateComments(previous);
+  if (!dryRun && store !== previous) writeIndex(store);
+
+  const retired = store.entries.filter((entry) => entry.candidateComment === "retired");
+  const uncertain = retired.filter((entry) => entry.feedbackIssue === undefined).length;
+  let sent = 0;
+  let pending = 0;
+  let skipped = 0;
+
+  for (const window of collectWindows(marksReader)) {
+    const closedAt = representativeAt(window, "closedAt");
+    if (closedAt === undefined) continue;
+    const existing = findByWindow(store, window.id);
+    if (!needsSend(existing)) continue;
+
+    const openedAt = representativeAt(window, "openedAt");
+    const client = window.codexTranscript === undefined ? "claude" : "codex";
+    const transcripts = sessionFactsFor(window, transcriptsDir, openedAt, closedAt);
+    if (!isSubstantive(window, transcripts?.facts)) {
+      skipped += 1;
+      continue;
+    }
+
+    const observation: Observation = {
+      windowId: window.id,
+      client,
+      branch,
+      pr: dryRun || branch === undefined ? undefined : prFor(branch),
+      openedAt,
+      closedAt,
+      phases: phasesOf(window).map((p) => ({ from: p.from, to: p.to, sec: p.durationSec })),
+      sessions: transcripts?.sessions,
+      prompts: transcripts?.facts.prompts,
+      toolCalls: transcripts?.facts.toolCalls,
+      toolFailures: transcripts?.facts.toolFailures,
+      interrupts: transcripts?.facts.interrupts,
+      skills: publicSkillCounts(transcripts?.facts.skillCalls, skills),
+    };
+    const title = issueTitle(observation);
+    const body = renderObservation(observation);
+    if (dryRun) {
+      console.log(`--- ${title}\nラベル: feedback\n${body}`);
+      sent += 1;
+      continue;
+    }
+
+    let issueNumber: number | undefined;
+    try {
+      const url = gh(["issue", "create", "--title", title, "--body", body, "--label", "feedback"]);
+      const match = /\/(\d+)$/.exec(url);
+      issueNumber = match ? Number(match[1]) : undefined;
+    } catch {
+      console.error(`Issue を作成できませんでした（次回に持ち越します）: ${window.id}`);
+    }
+
+    store = upsert(store, {
+      ...existing,
+      windowId: window.id,
+      branch,
+      feedbackIssue: issueNumber,
+      updatedAt: Math.floor(Date.now() / 1000),
+    });
+    writeIndex(store);
+    if (issueNumber === undefined) pending += 1;
+    else sent += 1;
+  }
+
+  console.log(
+    `${dryRun ? "送出予定" : "送出"} ${sent} 件` +
+      `${pending > 0 ? ` / 未送出 ${pending} 件（次回に持ち越し）` : ""}` +
+      `${retired.length > 0 ? ` / 旧コメント経路の廃止 ${retired.length} 件` : ""}` +
+      `${uncertain > 0 ? ` / Issue 番号不明 ${uncertain} 件（要確認）` : ""}` +
+      `${skipped > 0 ? ` / 中身が無く送らなかった窓 ${skipped} 件` : ""}`,
+  );
+}
+
+function main(): void {
+  const mode = parseSendMode(process.argv.slice(2));
+  if (mode === undefined) {
+    console.error("送出モードと引数の組み合わせを確認してください。");
+    process.exitCode = 2;
+    return;
+  }
+  if (mode.mode === "preview") {
+    runPreview(mode.windowId, mode.sessionId);
+    return;
+  }
+  if (mode.mode === "dry-run") {
+    send(true, mode.transcripts);
+    return;
+  }
+  if (!acquireSendLock()) return;
+  try {
+    send(false, mode.transcripts);
+  } finally {
+    fs.rmdirSync(LOCK_DIR);
+  }
+}
+
+main();

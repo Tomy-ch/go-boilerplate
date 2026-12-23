@@ -6,15 +6,9 @@ import { FINDING_KINDS } from "./score";
 import {
   buildPrompt,
   dropSecretSections,
-  issueLabels,
-  kindLabels,
-  needsCandidateComment,
   parseSummary,
-  readingGap,
   LOCAL_CANDIDATE_LIMIT,
   LOCAL_EXCERPT_CHARS,
-  NEEDS_SUMMARY_LABEL,
-  type Summary,
 } from "./summarize";
 
 const observation: Observation = {
@@ -33,11 +27,9 @@ const observation: Observation = {
 
 const candidate = (reason: Candidate["reason"], text: string): Candidate => ({ at: 1, reason, text });
 
-const summary = (kinds: Summary["kinds"]): Summary => ({ sections: { Outcome: "完了" }, kinds });
-
 describe("LOCAL_CANDIDATE_LIMIT", () => {
   describe("正常系", () => {
-    it("公開時の既定より多く材料を取る", () => {
+    it("候補の既定より多く材料を取る", () => {
       expect(LOCAL_CANDIDATE_LIMIT).toBeGreaterThan(20);
     });
   });
@@ -45,21 +37,8 @@ describe("LOCAL_CANDIDATE_LIMIT", () => {
 
 describe("LOCAL_EXCERPT_CHARS", () => {
   describe("正常系", () => {
-    it("公開時の既定より長く材料を取る", () => {
+    it("候補の既定より長く材料を取る", () => {
       expect(LOCAL_EXCERPT_CHARS).toBeGreaterThan(300);
-    });
-  });
-});
-
-describe("NEEDS_SUMMARY_LABEL", () => {
-  describe("正常系", () => {
-    it("分類ラベルと同じ接頭辞を持つ", () => {
-      expect(NEEDS_SUMMARY_LABEL.startsWith("feedback/")).toBe(true);
-    });
-
-    it("分類として集計されない名前である", () => {
-      const asKind = NEEDS_SUMMARY_LABEL.slice("feedback/".length);
-      expect(FINDING_KINDS).not.toContain(asKind);
     });
   });
 });
@@ -167,82 +146,6 @@ describe("parseSummary", () => {
       const parsed = parseSummary("## Outcome\nok\nkinds:\n");
       expect(parsed?.kinds).toEqual([]);
       expect(parsed?.sections.Outcome).toBe("ok");
-    });
-  });
-});
-
-describe("kindLabels", () => {
-  describe("正常系", () => {
-    it("分類をラベル名に変換する", () => {
-      expect(kindLabels(["skill", "ci"])).toEqual(["feedback/skill", "feedback/ci"]);
-    });
-  });
-
-  describe("異常系", () => {
-    it("分類が無ければ空を返す", () => {
-      expect(kindLabels([])).toEqual([]);
-    });
-  });
-});
-
-describe("readingGap", () => {
-  describe("正常系", () => {
-    it("読解できていれば read", () => {
-      expect(readingGap(summary(["skill"]), true)).toBe("read");
-    });
-  });
-
-  describe("異常系", () => {
-    it("材料はあるのに読解できなければ model-unavailable", () => {
-      expect(readingGap(undefined, true)).toBe("model-unavailable");
-    });
-
-    it("材料が無ければ material-unavailable", () => {
-      expect(readingGap(undefined, false)).toBe("material-unavailable");
-    });
-  });
-});
-
-describe("issueLabels", () => {
-  describe("正常系", () => {
-    it("読解できていれば分類ラベルを重ねる", () => {
-      expect(issueLabels("read", summary(["skill"]))).toEqual(["feedback", "feedback/skill"]);
-    });
-
-    it("読解できていれば needs-summary を付けない", () => {
-      expect(issueLabels("read", summary([]))).not.toContain(NEEDS_SUMMARY_LABEL);
-    });
-  });
-
-  describe("異常系", () => {
-    it("材料があるなら CI に託すため needs-summary を付ける", () => {
-      expect(issueLabels("model-unavailable", undefined)).toEqual(["feedback", NEEDS_SUMMARY_LABEL]);
-    });
-
-    it("材料が無ければ needs-summary を付けない（CI にできることが無い）", () => {
-      expect(issueLabels("material-unavailable", undefined)).toEqual(["feedback"]);
-    });
-
-    it("read なのに読解が無ければ分類を付けない", () => {
-      expect(issueLabels("read", undefined)).toEqual(["feedback"]);
-    });
-  });
-});
-
-describe("needsCandidateComment", () => {
-  describe("正常系", () => {
-    it("材料があって読解できなかったときだけ逐語を公開する", () => {
-      expect(needsCandidateComment("model-unavailable")).toBe(true);
-    });
-  });
-
-  describe("異常系", () => {
-    it("読解できていれば公開しない", () => {
-      expect(needsCandidateComment("read")).toBe(false);
-    });
-
-    it("材料が無ければ公開しない", () => {
-      expect(needsCandidateComment("material-unavailable")).toBe(false);
     });
   });
 });

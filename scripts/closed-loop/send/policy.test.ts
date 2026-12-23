@@ -1,0 +1,55 @@
+import { describe, expect, it } from "vitest";
+import { parseSendMode, publicSkillCounts } from "./policy";
+
+describe("parseSendMode", () => {
+  describe("正常系", () => {
+    it("既定と旧来の要約無効指定は計測を送出する", () => {
+      expect(parseSendMode([])).toEqual({ mode: "send" });
+      expect(parseSendMode(["--no-summary"])).toEqual({ mode: "send" });
+    });
+
+    it("送出予定と明示要約を別のモードにする", () => {
+      expect(parseSendMode(["--transcripts", "/example", "--dry-run"]))
+        .toEqual({ mode: "dry-run", transcripts: "/example" });
+      expect(parseSendMode(["--preview-summary", "window-1", "session-1"]))
+        .toEqual({ mode: "preview", windowId: "window-1", sessionId: "session-1" });
+    });
+  });
+
+  describe("異常系", () => {
+    it.each([
+      ["--preview-summary", "../window", "session"],
+      ["--preview-summary", "window", "../session"],
+      ["--preview-summary", "window", "--dry-run"],
+      ["--preview-summary", "window"],
+      ["--preview-summary", "window", "session", "--dry-run"],
+      ["--dry-run", "--preview-summary", "window", "session"],
+      ["--transcripts"],
+      ["--transcripts", "--dry-run"],
+      ["--dry-run", "--dry-run"],
+      ["--no-summary", "--no-summary"],
+      ["--transcripts", "/first", "--transcripts", "/second"],
+      ["--unknown"],
+    ])("不正な引数を拒否する %j", (...args: string[]) => {
+      expect(parseSendMode(args)).toBeUndefined();
+    });
+  });
+});
+
+describe("publicSkillCounts", () => {
+  describe("正常系", () => {
+    it("登録済みの名前で、公開用の構文に合うものだけを返す", () => {
+      expect(publicSkillCounts(
+        { known: 2, unknown: 3, "text: invalid": 7 },
+        new Set(["known", "text: invalid"]),
+      )).toEqual({ known: 2 });
+    });
+  });
+
+  describe("異常系", () => {
+    it("計測や登録名が取得できない場合は未観測にする", () => {
+      expect(publicSkillCounts(undefined, new Set(["known"]))).toBeUndefined();
+      expect(publicSkillCounts({ known: 2 }, new Set())).toBeUndefined();
+    });
+  });
+});
