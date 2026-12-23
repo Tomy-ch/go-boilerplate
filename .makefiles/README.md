@@ -83,9 +83,9 @@ Both are long-running daemons that reside until `SIGTERM` / `Ctrl-C`. They run i
 `api_server` container of this checkout's app project after the shared infra is brought up
 (same mechanism as `make job`, via `go run ./cmd/`).
 
-#### `make worker NAME=<worker_name> ARGS="<arguments>"`
+#### `make worker NAME=<worker_name>`
 
-Starts a pull-ack worker. `NAME` is the worker name (required); `ARGS` is optional.
+Starts a pull-ack worker. `NAME` is required. Remove `ARGS` from existing start scripts because a nonempty value now causes an error.
 
 > No worker is registered by default (`WorkerModule()` is an empty seam), so
 > this fails with `unknown worker` until you wire a real worker. It is kept as the

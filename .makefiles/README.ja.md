@@ -83,9 +83,9 @@ make job NAME=batch-import ARGS="--target=local --dry-run"
 app プロジェクトの使い捨て `api_server` コンテナ内（`make job` と同じ `go run ./cmd/` 方式）で
 実行します。
 
-#### `make worker NAME=<worker名> ARGS="<引数>"`
+#### `make worker NAME=<worker名>`
 
-pull-ack worker を起動します。`NAME` は worker 名（必須）、`ARGS` は任意です。
+pull-ack worker を起動します。`NAME` は必須です。起動スクリプトに `ARGS` を指定していた場合は削除してください。空でない `ARGS` はエラーになります。
 
 > 既定では worker が 1 つも登録されていません（`WorkerModule()` は空の seam）。
 > そのため実 worker を配線するまでは `unknown worker` で失敗します。worker 追加後の

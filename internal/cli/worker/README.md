@@ -5,21 +5,18 @@ Starts a named pull-ack worker as a resident process and runs it until a termina
 ## Command
 
 ```text
-worker <worker-name> [args...]
+worker <worker-name>
 ```
 
 ## Flags
 
-This command takes no flags. The worker name is required and any following arguments are passed through to the worker implementation.
+Specify exactly one worker name. The command rejects extra positional arguments and unsupported flags before startup.
 
 ## Usage
 
 ```bash
 # Start a worker by name
 ./server worker myworker
-
-# Pass extra arguments through to the worker
-./server worker myworker --some-arg value
 ```
 
 ## Notes

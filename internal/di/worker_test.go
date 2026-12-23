@@ -71,7 +71,7 @@ func TestRunWorker(t *testing.T) {
 			require.NotNil(t, start)
 			require.NotNil(t, stop)
 
-			done := start(context.Background(), "no-worker", nil)
+			done := start(context.Background(), "no-worker")
 			require.NotNil(t, done)
 			// no-worker は未登録のため engine が即座にエラーを done へ返す（起動自体は成功）。
 			require.Error(t, <-done)
@@ -91,7 +91,7 @@ func TestRunWorker(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel()
 
-			done := start(ctx, "no-worker", nil)
+			done := start(ctx, "no-worker")
 			err := <-done
 			require.ErrorIs(t, err, context.Canceled)
 
@@ -109,7 +109,7 @@ func TestRunWorker(t *testing.T) {
 			require.NotNil(t, start)
 			require.NotNil(t, stop)
 
-			done := start(context.Background(), "no-worker", nil)
+			done := start(context.Background(), "no-worker")
 			require.Error(t, <-done)
 
 			// 既にキャンセル済みの context で停止すると app.Stop がエラーを返す。
@@ -129,7 +129,7 @@ func TestRunWorker(t *testing.T) {
 			// nil 参照の退行が起きても panic をこのテスト内で捕捉し、同一パッケージの後続テストを巻き込まない。
 			var done <-chan error
 			require.NotPanics(t, func() {
-				done = start(context.Background(), "no-worker", nil)
+				done = start(context.Background(), "no-worker")
 			})
 
 			require.ErrorIs(t, <-done, config.ErrFailedToParseConfig)
