@@ -33,6 +33,7 @@ on:
       - '.github/workflows/sonarqube.yaml'
       - '.github/workflows/code-ql.yaml'
       - 'mise.toml'
+      - 'mise.tool.toml'
   pull_request:
     paths:
       - '.github/workflows/licensed-scanners-removal-check.yaml'
@@ -48,6 +49,7 @@ on:
       - '.github/workflows/sonarqube.yaml'
       - '.github/workflows/code-ql.yaml'
       - 'mise.toml'
+      - 'mise.tool.toml'
   workflow_dispatch:
 
 permissions:

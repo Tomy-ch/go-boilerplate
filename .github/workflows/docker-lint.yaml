@@ -6,6 +6,7 @@ on:
       - 'docker/**/Dockerfile'
       - '.hadolint.yaml'
       - 'mise.toml'
+      - 'mise.tool.toml'
       - '.makefiles/docker/lint.mk'
       - '.github/workflows/docker-lint.yaml'
   workflow_dispatch:

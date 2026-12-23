@@ -12,7 +12,7 @@ Use this as the integrator for a whole-repository version decision. The English 
 
 Read `AGENTS.md`, `docs/rules.md`, `docs/design/security.md`, ADR-0095, the relevant owner skills, and the current declarations before making a plan. Work in a feature worktree from the live numeric release base resolved with `make -s base-branch` (the output-only exception to `ai-<target>`). Follow the repo's CLI and `ai-<target>` conventions otherwise. The repository's actual gate and lockfile configuration, not this sheet's summary, sets each cooldown. Never install a host tool or change the cooldown policy on your own initiative.
 
-This skill may edit version declarations and their generated lockfiles for the approved set: `mise.toml`, `python/*.in` and generated `python/*.txt`, `go.mod` / `go.sum` / `vendor/`, each repository `package.json` / `pnpm-lock.yaml` / `pnpm-workspace.yaml` as needed for an exact approved exception, Dockerfile and Compose image references plus `docker/images-pin.toml`, and external Action tag comments plus `.github/actions-pin.toml`. The owner skills specify narrower responsibilities. Never hand-edit generated source, a Python hash lock, or a SHA/digest lock. Do not edit `AGENTS.md` or an existing migration. Do not alter application behavior, workflow inputs, or container configuration merely to make a version bump pass; raise that as a separate decision.
+This skill may edit version declarations and their generated lockfiles for the approved set: `mise.toml`, `mise.tool.toml`, `python/*.in` and generated `python/*.txt`, `go.mod` / `go.sum` / `vendor/`, each repository `package.json` / `pnpm-lock.yaml` / `pnpm-workspace.yaml` as needed for an exact approved exception, Dockerfile and Compose image references plus `docker/images-pin.toml`, and external Action tag comments plus `.github/actions-pin.toml`. The owner skills specify narrower responsibilities. Never hand-edit generated source, a Python hash lock, or a SHA/digest lock. Do not edit `AGENTS.md` or an existing migration. Do not alter application behavior, workflow inputs, or container configuration merely to make a version bump pass; raise that as a separate decision.
 
 ## 1. Inventory every direct pin
 
@@ -20,7 +20,7 @@ Record current exact versions and source locations before querying upstream. Cov
 
 | Surface | Direct declarations | Resolver / owner |
 | --- | --- | --- |
-| Tools and runtimes | `mise.toml` `[tools]`; `python/*.in` | `tools-upgrade`; `go-upgrade` for Go runtime |
+| Tools and runtimes | `mise.toml` and `mise.tool.toml` `[tools]`, plus `python/*.in` | `tools-upgrade`; `go-upgrade` for Go runtime |
 | Go modules | direct `require` entries in `go.mod` | Go module tooling and `go-cooldown` |
 | Node packages | each repository `package.json` importer, with its own `pnpm-workspace.yaml` / lockfile | pnpm only |
 | Docker | every managed Dockerfile `FROM`, Compose `image:`, and workflow `docker://` or service image; tag and digest separately | tag owner, then `images-pin` for digest |

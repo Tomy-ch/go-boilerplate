@@ -15,14 +15,13 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { renderCandidateComment, selectCandidates } from "../candidates";
+import { selectCandidates } from "../candidates";
 import { findByWindow, needsSend, parseIndex, upsert, type IndexEntry } from "../index-store";
 import { issueTitle, renderBody, type Observation } from "../issue";
 import { foldWindowEvents } from "../report";
 import {
   buildPrompt,
   issueLabels,
-  needsCandidateComment,
   parseSummary,
   readingGap,
   LOCAL_CANDIDATE_LIMIT,
@@ -30,6 +29,7 @@ import {
   type Summary,
 } from "../summarize";
 import { collectWindows, isSubstantive, phasesOf, representativeAt, type MarksReader, type Window } from "../windows";
+import { sendCandidateComment } from "./comment";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 const MARKS_DIR = path.join(REPO_ROOT, "tmp", "closed-loop", "marks");
@@ -187,7 +187,8 @@ for (const window of collectWindows(marksReader)) {
   // 開いて閉じただけの窓は送らない。公開 issue にしても読む人に何も伝えないうえ、
   // 消すには手作業が要る。打刻は tmp/ に残るので closed-loop-report からは見える。
   if (!isSubstantive(window, transcripts?.facts)) {
-    skipped += 1;
+    if (existing?.commentPending === true) pending += 1;
+    else skipped += 1;
     continue;
   }
 
@@ -249,16 +250,17 @@ for (const window of collectWindows(marksReader)) {
     }
   }
 
-  let commentPending: boolean | undefined;
-  if (issueNumber !== undefined && readingEvents !== undefined && needsCandidateComment(gap)) {
-    try {
-      const comment = renderCandidateComment(selectCandidates(readingEvents));
-      gh(["issue", "comment", String(issueNumber), "--body", comment]);
-    } catch (e) {
-      commentPending = true;
-      console.error(`コメントを投稿できませんでした（次回に再送します）: #${issueNumber}: ${String(e).split("\n")[0]}`);
-    }
-  }
+  const commentPending = issueNumber === undefined
+    ? existing?.commentPending
+    : sendCandidateComment(existing?.commentPending, gap, readingEvents, (comment) => {
+        try {
+          gh(["issue", "comment", String(issueNumber), "--body", comment]);
+          return true;
+        } catch (e) {
+          console.error(`コメントを投稿できませんでした（次回に再送します）: #${issueNumber}: ${String(e).split("\n")[0]}`);
+          return false;
+        }
+      });
 
   store = upsert(store, {
     windowId: window.id,

@@ -542,8 +542,8 @@ what may be persisted to support it: [ADR-0009 (long-running-agent-state)](adr/0
 
 > Rationale: [ADR-0083 (containerized-pinned-toolchain)](adr/0083-containerized-pinned-toolchain.md), [ADR-0084 (mise-ssot-drift-gate)](adr/0084-mise-ssot-drift-gate.md).
 
-Tool versions are pinned in `mise.toml` (the single source of truth for everything mise resolves)
-and executed in the containerized tool-runners so they stay reproducible across machines. Tools
+The default mise configuration pins host and shared tools in `mise.toml`. The `tool` environment
+adds the pins in `mise.tool.toml` for the containerized tool-runners and CI. Tools
 installed from PyPI are declared in `python/*.in` and locked with per-package hashes in
 `python/*.txt` instead, because a mise pin leaves their transitive dependencies floating
 ([ADR-0084 (mise-ssot-drift-gate)](adr/0084-mise-ssot-drift-gate.md)).

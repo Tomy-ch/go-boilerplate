@@ -51,5 +51,5 @@ api_server:
 
 ## 注意点
 
-- `tooling` ターゲットはツールを `mise.toml`（バージョンの SSOT）で pin されたバージョンで install し、ローカルと CI のバージョンを揃える
+- `tooling` ターゲットは `tool` 環境を使い、`mise.toml` と `mise.tool.toml` に固定したバージョンを導入します。
 - すべてのターゲットで作業ディレクトリは `/app`

@@ -26,7 +26,7 @@ accepted
 
 ## 決定
 
-ツールバージョンは一元的に宣言され（mise が解決するものは `mise.toml`、PyPI のツールは
+ツールバージョンは一元的に宣言され（mise が解決するものは `mise.toml` と `mise.tool.toml`、PyPI のツールは
 `python/*.in` と `python/*.txt`。[ADR-0084](0084-mise-ssot-drift-gate.ja.md)）、Docker イメージに
 焼き込まれる。
 リント・フォーマット・コード生成・ドキュメント生成・コミットメッセージリントなど

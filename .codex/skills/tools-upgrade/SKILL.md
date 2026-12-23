@@ -1,7 +1,7 @@
 ---
 name: tools-upgrade
 description: >-
-  Audit this repository's pinned tool versions against upstream latest, across both declaration sites — `mise.toml` `[tools]` and the `python/*.in` PyPI tools installed from the hash-pinned `python/*.txt` — with a configurable supply-chain quarantine. Releases newer than `min_age_days` are reported as informational only and never applied automatically, and when an advisory drove the run each quarantined release is handed to `supply-chain-triage` for a scored evidence verdict. The window and the per-tool update set are confirmed with the user before anything is applied. Use this skill on a routine cadence (monthly / quarterly) or after a security advisory. Do NOT use it to patch a specific advisory-flagged dependency (`dep-vuln-upgrade`), to upgrade the Go language version (`go-upgrade`), or to pin GitHub Actions or Docker images (`actions-pin`, `images-pin`).
+  Audit this repository's pinned tool versions against upstream latest, across `mise.toml`, `mise.tool.toml` and the `python/*.in` PyPI tools installed from the hash-pinned `python/*.txt` — with a configurable supply-chain quarantine. Releases newer than `min_age_days` are reported as informational only and never applied automatically, and when an advisory drove the run each quarantined release is handed to `supply-chain-triage` for a scored evidence verdict. The window and the per-tool update set are confirmed with the user before anything is applied. Use this skill on a routine cadence (monthly / quarterly) or after a security advisory. Do NOT use it to patch a specific advisory-flagged dependency (`dep-vuln-upgrade`), to upgrade the Go language version (`go-upgrade`), or to pin GitHub Actions or Docker images (`actions-pin`, `images-pin`).
 ---
 
 # Tool Version Upgrade
@@ -10,9 +10,9 @@ A Japanese reference translation of this skill is available at `SKILL.ja.md` in 
 
 This skill audits every pinned tool version against upstream latest, with a **supply-chain quarantine gate**: releases newer than `min_age_days` are surfaced as informational only and are never applied automatically. The gate exists because malicious uploads to npm / PyPI / Go module proxies are typically detected and revoked within hours to days; waiting reduces exposure.
 
-The audit surface is **both** declaration sites, because a tool that is not read is a tool that never gets upgraded:
+The audit covers mise and PyPI declarations.
 
-- `mise.toml` `[tools]` — everything mise resolves.
+- `mise.toml` and `mise.tool.toml` `[tools]` — host and `tool` environment declarations.
 - `python/*.in` — the PyPI tools, whose resolved trees are hash-pinned in `python/*.txt` ([ADR-0084 (mise-ssot-drift-gate)](../../../docs/adr/0084-mise-ssot-drift-gate.md)). Bumping one of these is a two-file change: the pin, then `make py-lock`.
 
 ## When to Use
@@ -27,7 +27,7 @@ Do NOT use this skill for:
 
 - Upgrading Go itself — use the `go-upgrade` skill (different downstream sync via `make sync-versions`)
 - Updating Go module dependencies (`go.mod` `require` block) — use `make tidy-lib` directly
-- One-off ad-hoc version bumps — just edit the declaration (`mise.toml` + `make sync-versions`, or a `python/*.in` pin + `make py-lock`)
+- One-off ad-hoc version bumps — just edit the declaration (the owning mise file, with `make sync-versions` for a shared runtime, or a `python/*.in` pin + `make py-lock`)
 
 ## First Step: Confirm `min_age_days`
 
@@ -47,7 +47,7 @@ Do NOT fetch any upstream API or read the declarations until `<MIN_AGE_DAYS>` is
 
 Per the "Exception: Skill Execution" clause in `AGENTS.md`, the following paths are permitted to be modified while this skill is running:
 
-- `mise.toml` (the `[tools]` table — write only entries the user explicitly approved)
+- `mise.toml` and `mise.tool.toml` (their `[tools]` tables — write only entries the user explicitly approved)
 - `python/*.in` (the version pin — only entries the user explicitly approved) and `python/*.txt` — the latter only as the output of `make py-lock`, never hand-edited
 - `go.mod`, `docker/**/Dockerfile`, `docker/**/README.md`, `docker/**/README.ja.md` — only as the downstream output of `make sync-versions` (the script handles these atomically)
 - `docker/**/Dockerfile` `FROM` `@sha256:...` digests + `docker/images-pin.toml` — only via `make pin-images-apply` / `pin-images-resolve`, when a `go` / `node` / `python` runtime bump changed a base-image tag
@@ -62,16 +62,16 @@ The following remain protected even during skill execution:
 
 ### 1. Parse the Declarations
 
-Read `mise.toml` and enumerate every key under `[tools]`, then read every `python/*.in` and enumerate its `==` pins. For each entry, determine the backend:
+Enumerate `[tools]` in `mise.toml` and `mise.tool.toml` and the `==` pins in every `python/*.in`. Keep the declaration path in the inventory and in the approval. When one key appears in both mise files, track each declaration independently. Identical pins can share release evidence. For each entry, determine the backend:
 
 | Key format | Declared in | Backend | Latest-version source |
 | --- | --- | --- | --- |
-| `aqua:owner/repo` | `mise.toml` | aqua (GitHub Releases) | `gh release view --repo owner/repo --json tagName,publishedAt` |
-| `go:path/to/module` | `mise.toml` | go install | GitHub Releases (if hosted there) or `go list -m -versions path/to/module` |
-| `npm:package` | `mise.toml` | npm | `https://registry.npmjs.org/{package}` |
-| `pipx:package` | `mise.toml` | pipx (PyPI) | `https://pypi.org/pypi/{package}/json` |
+| `aqua:owner/repo` | mise config | aqua (GitHub Releases) | `gh release view --repo owner/repo --json tagName,publishedAt` |
+| `go:path/to/module` | mise config | go install | GitHub Releases (if hosted there) or `go list -m -versions path/to/module` |
+| `npm:package` | mise config | npm | `https://registry.npmjs.org/{package}` |
+| `pipx:package` | mise config | pipx (PyPI) | `https://pypi.org/pypi/{package}/json` |
 | `package[extras]==X.Y.Z` | `python/<tool>.in` | PyPI (installed by `uv` from `python/<tool>.txt`) | `https://pypi.org/pypi/{package}/json` (strip the extras) |
-| Short name (e.g., `golangci-lint`) | `mise.toml` | mise registry default | Resolve via `mise registry`, then query the resolved backend |
+| Short name (e.g., `golangci-lint`) | mise config | mise registry default | Resolve via `mise registry`, then query the resolved backend |
 | `go` (runtime) | `mise.toml` | language download manifest | `https://go.dev/dl/?mode=json` |
 | `node` (runtime) | `mise.toml` | language download manifest | `https://nodejs.org/dist/index.json` |
 | `python` (runtime) | `mise.toml` | language download manifest | `https://www.python.org/api/v2/downloads/release/` |
@@ -107,7 +107,7 @@ Print a Japanese-language summary grouped by class. Example:
 
 ✅ 更新候補（公開から 7 日以上経過 / supply-chain quarantine 通過）:
   - golangci-lint: 2.12.2 → 2.13.0 （公開 2026-05-18, 17 日前）
-  - sqlc: 1.31.1 → 1.32.0 （公開 2026-04-29, 36 日前）
+  - sqlc（mise.tool.toml）: 1.31.1 → 1.32.0 （公開 2026-04-29, 36 日前）
 
 ⚠️ supply-chain quarantine（公開から 7 日未満、通知のみ）:
   - air: 1.65.3 → 1.66.0 （公開 2026-06-02, 2 日前）
@@ -122,7 +122,7 @@ Print a Japanese-language summary grouped by class. Example:
   - sqlfluff（python/sqlfluff.in）: PyPI への接続失敗
 ```
 
-Show the declaration file for a `python/*.in` entry, as above. Which file holds the pin decides what applying the bump involves, and the user is about to approve that in step 5.
+Show each tool with its declaration file.
 
 ### 4. Triage Pending Releases the Quarantine Caught
 
@@ -137,7 +137,7 @@ Pass the backend, tool key, candidate version, the **version currently pinned in
 
 If **eligible** is empty and nothing pending was triaged into a decision, skip to step 7 with no writes.
 
-Otherwise, on a standalone invocation, invoke `ask the user explicitly` with `multiSelect: true`. Each option corresponds to one eligible tool, with the version diff and release date as the description. Default state: all selected. In integrated-plan mode, apply only the exact already approved set.
+Otherwise, on a standalone invocation, invoke `ask the user explicitly` with `multiSelect: true`. Show the declaration path and tool key in each option, with the version diff and release date as the description. Default state: all selected. In integrated-plan mode, apply only the exact already approved set.
 
 The user may deselect individual entries (e.g., if a specific bump is known-broken).
 
@@ -145,19 +145,19 @@ A **pending** tool may appear in this question only when it was triaged in step 
 
 ### 6. Update the Declarations
 
-For each approved tool declared in `mise.toml`:
+For each approved tool declared in either mise file:
 
-- Locate the exact line in `mise.toml`
+- Locate the exact line in the approved declaration file
 - Replace the version literal only — preserve the original key (`aqua:owner/repo` / `go:path/to/module` / short name) and the original `v`-prefix convention if any
 - Do not reorder keys, do not touch unrelated keys, do not touch the `[settings]` table
 - **Never record why a pin sits below latest, and delete such a note when you meet one.** A note naming the upstream latest and its age restates a policy [ADR-0095](../../../docs/adr/0095-malicious-package-detection-via-cooldown.md) already states and `tool-cooldown` already enforces, and both of its facts rot: the age is wrong tomorrow, the named latest at the next upstream release. `make tool-cooldown-outdated` answers the same question every time without going stale, and against this repository's own window rather than upstream latest alone. What survives is a constraint that does not depend on a version — why a backend was chosen over another, a floor and the thing that requires it — and those stay.
 
-After computing all approved changes, write `mise.toml` **once** (atomic single-pass write). Read the file → apply all replacements in memory → write.
+After computing all approved changes, write each affected mise file **once** (atomic single-pass write). Read the file → apply all replacements in memory → write.
 
 For each approved tool declared in `python/*.in`:
 
 - Replace the version after `==` only — preserve the package name and its extras (`graphifyy[sql]`)
-- Delete any note above the pin that says why the tool is held below latest, by the rule stated for `mise.toml` above.
+- Delete any note above the pin that says why the tool is held below latest, by the rule for mise declarations above.
 - Then regenerate the lockfiles:
 
   ```sh
@@ -240,13 +240,13 @@ Do NOT commit, stage, or push. The user reviews the resulting working tree and r
 Confirm the following before reporting completion:
 
 - [ ] `<MIN_AGE_DAYS>` confirmed via `ask the user explicitly`
-- [ ] Both declaration sites enumerated: `mise.toml` `[tools]` and every `python/*.in`
+- [ ] Declaration sites enumerated: both mise `[tools]` tables and every `python/*.in`
 - [ ] Every entry's backend was resolved (or surfaced as resolution_failed with a reason)
 - [ ] Each tool was classified (up-to-date / eligible / pending / resolution_failed)
 - [ ] Classification table presented to the user
 - [ ] Pending releases triaged via `supply-chain-triage` when an advisory drove the run (baseline = the version currently pinned in the declarations); otherwise offered, not spent
 - [ ] If eligible set non-empty: user confirmed per-tool update set via `ask the user explicitly`; any early-adopted pending tool listed separately and deselected by default with its band
-- [ ] `mise.toml` rewritten atomically with only approved changes, preserving key formats and `v`-prefix convention
+- [ ] Each affected mise file rewritten atomically with only approved changes, preserving key formats and `v`-prefix convention
 - [ ] Approved `python/*.in` pins rewritten (package name and extras preserved), `make py-lock` run, and both files left in the tree; no `.txt` hand-edited
 - [ ] Every `python/*.txt` that `make py-lock` rewrote audited via the `dep-vuln-upgrade` skill in lockfile mode before the report
 - [ ] No note recording why a pin sits below latest was written, and any met along the way was deleted; version-independent constraints left in place
@@ -259,4 +259,4 @@ Confirm the following before reporting completion:
 
 ## Integrated-plan mode
 
-Accept a handoff from `all-version-upgrade` only when it records the same user's explicit approval, base/HEAD, the exact current and target pin for each selected tool, the applicable window **per backend** from the actual gate (not a single global `<MIN_AGE_DAYS>`), and any selected fresh version's `supply-chain-triage` result plus exact dated bypass. Re-read the declarations and upstream identities before writing. If any value drifted, return to the integrator for a new decision. Skip only the duplicate threshold and per-tool selection questions; keep this skill's update, regeneration, and verification steps. A standalone invocation retains both questions. Never treat a triage score alone as approval.
+Accept a handoff from `all-version-upgrade` only when it records the same user's explicit approval, base/HEAD, the declaration path and the exact current and target pin for each selected tool, the applicable window **per backend** from the actual gate (not a single global `<MIN_AGE_DAYS>`), and any selected fresh version's `supply-chain-triage` result plus exact dated bypass. Re-read the declarations and upstream identities before writing. If any value drifted, return to the integrator for a new decision. Skip only the duplicate threshold and per-tool selection questions; keep this skill's update, regeneration, and verification steps. A standalone invocation retains both questions. Never treat a triage score alone as approval.

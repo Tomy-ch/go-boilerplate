@@ -20,6 +20,7 @@ on:
   pull_request:
     paths:
       - 'mise.toml'
+      - 'mise.tool.toml'
       - 'python/*.in'
       - 'python/*.txt'
       - 'scripts/tool-cooldown/**'

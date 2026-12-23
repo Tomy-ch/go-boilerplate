@@ -10,6 +10,7 @@ on:
       - '.makefiles/**.mk'
       - 'sqlc.yaml'
       - 'mise.toml'
+      - 'mise.tool.toml'
       - 'internal/cli/dumpschema/**'
       - 'internal/cli/mergedml/**'
       - 'cmd/dump_schema.go'

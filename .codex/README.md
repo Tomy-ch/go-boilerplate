@@ -46,7 +46,7 @@ or user-specific MCP settings here.
 ```bash
 codex login
 gh auth login       # required by GitHub-aware skills
-mise install        # installs the repository-pinned toolchain
+make install-tools  # installs the repository-pinned host tools
 ```
 
 Docker is required for workflows that run the repository's containerized tools or database. Follow
@@ -121,8 +121,10 @@ credentials, secrets, contents, blobs, artifacts, or logs. The script fixes the 
 and rejects sensitive path names. `graphql-query` accepts a named `query` operation and rejects
 mutation and sensitive field names. GraphQL responses and ordinary issue or PR bodies can still
 contain user-written sensitive text; inspect only the resource needed for the task. For toolchain
-setup, `sh .codex/scripts/install-locked.sh` accepts only the declared `mise.toml` tools, the two
-pnpm frozen-lockfile installs, and `go mod download`. Both scripts reject extra arguments.
+setup, `sh .codex/scripts/install-locked.sh mise` installs the host tools in
+[`mise.toml`](../mise.toml) via `make install-tools`. The wrapper also supports the
+pinned Go runtime, the two pnpm frozen-lockfile installs, and `go mod download`. Both scripts
+reject extra arguments.
 
 - **English is canonical.** Skill and configuration bodies are written in English. User-visible
   runtime output follows `AGENTS.md` and is Japanese by default.

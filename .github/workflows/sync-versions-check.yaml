@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - 'mise.toml'
+      - 'mise.tool.toml'
       - 'go.mod'
       - 'docker/server/Dockerfile'
       - 'docker/tools/Dockerfile'

@@ -26,12 +26,18 @@ which mise
 
 ## Phase 2: Install the Go runtime and project tools
 
-All tool versions (golangci-lint / sqlc / oapi-codegen / mockgen / dlv / lefthook / ...) are pinned in [`mise.toml`](../../mise.toml) as the single source of truth. The Dockerfiles, the local installer (`.makefiles/go/installer.mk`), and the CI workflows all install only what they need via `mise install <tool>` against the same `mise.toml`.
+[`mise.toml`](../../mise.toml) pins the default host tools and shared runtimes. Docker and CI select the `tool` environment, which also reads [`mise.tool.toml`](../../mise.tool.toml).
 
 ```sh
 make go-update       # installs the pinned Go runtime
-make install-tools   # installs gopls / gotests / impl / dlv / lefthook / golangci-lint / zizmor
+make install-tools   # installs the pinned host tools
 make activate-tools  # runs `lefthook install` to wire git hooks
+```
+
+To install the optional Go code generators on the host:
+
+```sh
+mise --env tool install go:github.com/cweill/gotests/gotests go:github.com/josharian/impl
 ```
 
 ## Phase 3: Install the agent configuration (standard path)

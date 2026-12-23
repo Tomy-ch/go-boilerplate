@@ -102,13 +102,11 @@ make db-init
 全ターゲットは [.makefiles/README.md](.makefiles/README.md) にあります。worker / relay / job の
 起動口はそれぞれ `make worker`・`make outbox-relay`・`make job` です。
 
-> **`mise` がツール & ランタイムのバージョンの単一の真実源（SSOT）です。** すべてのバージョン
-> （Go・`golangci-lint`・`sqlc`・`oapi-codegen`・`mockgen`・`lefthook` …）は [`mise.toml`](mise.toml)
-> に固定され、Dockerfile・ローカルインストーラ・CI はいずれも同じファイルから `mise install <tool>`
-> で導入します。そのためローカルと CI が一致します。`make sync-versions` がこれを `go.mod` と
-> Dockerfile の `FROM` 行へ反映します。PyPI で公開されているツールだけは例外で、
-> [`python/`](python/README.ja.md) で宣言しハッシュ付きで固定します。バージョンの pin だけでは
-> 依存が固定されないためです。
+> **mise でツールとランタイムのバージョンを固定します。** `mise install` は [`mise.toml`](mise.toml) の
+> ホスト用ツールを導入します。Docker と CI は `tool` 環境を選び、[`mise.tool.toml`](mise.tool.toml) の
+> 追加ツールも読み込みます。両方のツールを導入する場合は `mise --env tool install` を使います。
+> `make sync-versions` は `mise.toml` のランタイム版を `go.mod` と Dockerfile の `FROM` 行へ反映します。
+> PyPI のツールは [`python/`](python/README.ja.md) で宣言し、推移依存もハッシュ付きで固定します。
 
 ## API の例
 

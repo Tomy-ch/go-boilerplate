@@ -9,6 +9,7 @@ on:
       - '.github/zizmor.yml'
       - '.makefiles/security/zizmor.mk'
       - 'mise.toml'
+      - 'mise.tool.toml'
   push:
     branches:
       - develop
@@ -22,6 +23,7 @@ on:
       - '.github/zizmor.yml'
       - '.makefiles/security/zizmor.mk'
       - 'mise.toml'
+      - 'mise.tool.toml'
   schedule:
     - cron: '0 2 * * 1'
   workflow_dispatch:
