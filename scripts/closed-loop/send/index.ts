@@ -187,16 +187,16 @@ function readPreviewEvents(sessionId: string, from: number, to: number) {
 function runPreview(windowId: string, sessionId: string): void {
   try {
     const window = collectWindows(marksReader).find(({ id }) => id === windowId);
-    if (window === undefined || window.codexTranscript !== undefined) throw new Error();
+    if (window === undefined || window.codexTranscript !== undefined) throw new Error("Claude の対象窓がありません");
     const openedAt = representativeAt(window, "openedAt");
     const closedAt = representativeAt(window, "closedAt");
-    if (openedAt === undefined || closedAt === undefined) throw new Error();
+    if (openedAt === undefined || closedAt === undefined) throw new Error("窓の開始・終了時刻を確認できません");
     const events = readPreviewEvents(sessionId, openedAt, closedAt);
     const summary = previewSummary(
       { windowId, client: "claude", openedAt, closedAt, phases: [] },
       events, sessionId, REPO_ROOT, runModel,
     );
-    if (summary === undefined) throw new Error();
+    if (summary === undefined) throw new Error("表示できる要約がありません");
 
     for (const [heading, section] of Object.entries(summary.sections)) {
       console.log(`## ${heading}\n\n${section}\n`);
@@ -223,9 +223,58 @@ function declaredSkills(): ReadonlySet<string> {
   }
 }
 
+type SendContext = {
+  dryRun: boolean;
+  transcriptsDir?: string;
+  branch?: string;
+  skills: ReadonlySet<string>;
+};
+
+function windowObservation(window: Window, closedAt: number, context: SendContext): Observation | undefined {
+  const openedAt = representativeAt(window, "openedAt");
+  const transcripts = sessionFactsFor(window, context.transcriptsDir, openedAt, closedAt);
+  if (!isSubstantive(window, transcripts?.facts)) return undefined;
+
+  return {
+    windowId: window.id,
+    client: window.codexTranscript === undefined ? "claude" : "codex",
+    branch: context.branch,
+    pr: context.dryRun || context.branch === undefined ? undefined : prFor(context.branch),
+    openedAt,
+    closedAt,
+    phases: phasesOf(window).map((p) => ({ from: p.from, to: p.to, sec: p.durationSec })),
+    sessions: transcripts?.sessions,
+    prompts: transcripts?.facts.prompts,
+    toolCalls: transcripts?.facts.toolCalls,
+    toolFailures: transcripts?.facts.toolFailures,
+    interrupts: transcripts?.facts.interrupts,
+    skills: publicSkillCounts(transcripts?.facts.skillCalls, context.skills),
+  };
+}
+
+function createFeedbackIssue(title: string, body: string, windowId: string): number | undefined {
+  try {
+    const url = gh(["issue", "create", "--title", title, "--body", body, "--label", "feedback"]);
+    const match = /\/(\d+)$/.exec(url);
+    return match === null ? undefined : Number(match[1]);
+  } catch {
+    console.error(`Issue を作成できませんでした（次回に持ち越します）: ${windowId}`);
+    return undefined;
+  }
+}
+
+function printSendResult(dryRun: boolean, sent: number, pending: number, retired: number, uncertain: number, skipped: number): void {
+  const counts = [`${dryRun ? "送出予定" : "送出"} ${sent} 件`];
+  if (pending > 0) counts.push(`未送出 ${pending} 件（次回に持ち越し）`);
+  if (retired > 0) counts.push(`旧コメント経路の廃止 ${retired} 件`);
+  if (uncertain > 0) counts.push(`Issue 番号不明 ${uncertain} 件（要確認）`);
+  if (skipped > 0) counts.push(`中身が無く送らなかった窓 ${skipped} 件`);
+  console.log(counts.join(" / "));
+}
+
 function send(dryRun: boolean, transcriptsDir?: string): void {
   const branch = currentBranch();
-  const skills = declaredSkills();
+  const context: SendContext = { dryRun, transcriptsDir, branch, skills: declaredSkills() };
   const previous = readIndex();
   let store = retireCandidateComments(previous);
   if (!dryRun && store !== previous) writeIndex(store);
@@ -242,29 +291,12 @@ function send(dryRun: boolean, transcriptsDir?: string): void {
     const existing = findByWindow(store, window.id);
     if (!needsSend(existing)) continue;
 
-    const openedAt = representativeAt(window, "openedAt");
-    const client = window.codexTranscript === undefined ? "claude" : "codex";
-    const transcripts = sessionFactsFor(window, transcriptsDir, openedAt, closedAt);
-    if (!isSubstantive(window, transcripts?.facts)) {
+    const observation = windowObservation(window, closedAt, context);
+    if (observation === undefined) {
       skipped += 1;
       continue;
     }
 
-    const observation: Observation = {
-      windowId: window.id,
-      client,
-      branch,
-      pr: dryRun || branch === undefined ? undefined : prFor(branch),
-      openedAt,
-      closedAt,
-      phases: phasesOf(window).map((p) => ({ from: p.from, to: p.to, sec: p.durationSec })),
-      sessions: transcripts?.sessions,
-      prompts: transcripts?.facts.prompts,
-      toolCalls: transcripts?.facts.toolCalls,
-      toolFailures: transcripts?.facts.toolFailures,
-      interrupts: transcripts?.facts.interrupts,
-      skills: publicSkillCounts(transcripts?.facts.skillCalls, skills),
-    };
     const title = issueTitle(observation);
     const body = renderObservation(observation);
     if (dryRun) {
@@ -273,15 +305,7 @@ function send(dryRun: boolean, transcriptsDir?: string): void {
       continue;
     }
 
-    let issueNumber: number | undefined;
-    try {
-      const url = gh(["issue", "create", "--title", title, "--body", body, "--label", "feedback"]);
-      const match = /\/(\d+)$/.exec(url);
-      issueNumber = match ? Number(match[1]) : undefined;
-    } catch {
-      console.error(`Issue を作成できませんでした（次回に持ち越します）: ${window.id}`);
-    }
-
+    const issueNumber = createFeedbackIssue(title, body, window.id);
     store = upsert(store, {
       ...existing,
       windowId: window.id,
@@ -294,13 +318,7 @@ function send(dryRun: boolean, transcriptsDir?: string): void {
     else sent += 1;
   }
 
-  console.log(
-    `${dryRun ? "送出予定" : "送出"} ${sent} 件` +
-      `${pending > 0 ? ` / 未送出 ${pending} 件（次回に持ち越し）` : ""}` +
-      `${retired.length > 0 ? ` / 旧コメント経路の廃止 ${retired.length} 件` : ""}` +
-      `${uncertain > 0 ? ` / Issue 番号不明 ${uncertain} 件（要確認）` : ""}` +
-      `${skipped > 0 ? ` / 中身が無く送らなかった窓 ${skipped} 件` : ""}`,
-  );
+  printSendResult(dryRun, sent, pending, retired.length, uncertain, skipped);
 }
 
 function main(): void {

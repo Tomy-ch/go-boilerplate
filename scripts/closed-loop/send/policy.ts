@@ -6,12 +6,14 @@ type PreviewMode = { readonly mode: "preview"; readonly windowId: string; readon
 const ID = /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/;
 const SKILL_NAME = /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/;
 
+function parsePreviewMode(args: readonly string[]): PreviewMode | undefined {
+  const [, windowId, sessionId] = args;
+  if (args.length !== 3 || !ID.test(windowId) || !ID.test(sessionId)) return undefined;
+  return { mode: "preview", windowId, sessionId };
+}
+
 export function parseSendMode(args: readonly string[]): SendMode | PreviewMode | undefined {
-  if (args[0] === "--preview-summary") {
-    const [, windowId, sessionId] = args;
-    if (args.length !== 3 || !ID.test(windowId) || !ID.test(sessionId)) return undefined;
-    return { mode: "preview", windowId, sessionId };
-  }
+  if (args[0] === "--preview-summary") return parsePreviewMode(args);
 
   let transcripts: string | undefined;
   let dryRun = false;
