@@ -1,6 +1,6 @@
 ---
 name: all-version-upgrade
-description: Inventory and upgrade every directly declared stable version in this repository in one decision — `mise.toml` tools and runtimes, `python/*.in` tools, direct Go modules, each pnpm importer's direct packages, Docker image tags and digests, and GitHub Actions — respecting each ecosystem's real cooldown, offering optional `/supply-chain-triage` of fresh candidates, and taking one consolidated approval before handing the approved exact items to the owning skills. Use it for a periodic whole-repository version refresh or when all upgradeable versions should be decided together (「全バージョンを一括更新」「依存関係とツールをまとめて監査」「全部最新にして」). Do NOT use it for one advisory-named vulnerability (`dep-vuln-upgrade`), the Go language version alone (`go-upgrade`), `mise.toml` / Python tools alone (`tools-upgrade`), or a digest-only / SHA-only pin refresh (`images-pin` / `actions-pin`). It never commits or pushes.
+description: Inventory and upgrade every directly declared stable version in this repository in one decision — `mise.toml` / `mise.tool.toml` tools and runtimes, `python/*.in` tools, direct Go modules, each pnpm importer's direct packages, Docker image tags and digests, and GitHub Actions — respecting each ecosystem's real cooldown, offering optional `/supply-chain-triage` of fresh candidates, and taking one consolidated approval before handing the approved exact items to the owning skills. Use it for a periodic whole-repository version refresh or when all upgradeable versions should be decided together (「全バージョンを一括更新」「依存関係とツールをまとめて監査」「全部最新にして」). Do NOT use it for one advisory-named vulnerability (`dep-vuln-upgrade`), the Go language version alone (`go-upgrade`), mise / Python tools alone (`tools-upgrade`), or a digest-only / SHA-only pin refresh (`images-pin` / `actions-pin`). It never commits or pushes.
 ---
 
 # All Version Upgrade
@@ -24,7 +24,7 @@ output-only exceptions to the `ai-<target>` rule, so call it bare; invoke every 
 — sets each cooldown. Never install a host tool, and never change cooldown policy on your own
 initiative.
 
-Writable for the approved set only: `mise.toml`; `python/*.in` and the generated `python/*.txt`;
+Writable for the approved set only: `mise.toml` and `mise.tool.toml`; `python/*.in` and the generated `python/*.txt`;
 `go.mod` / `go.sum` / `vendor/`; each repository `package.json` / `pnpm-lock.yaml` /
 `pnpm-workspace.yaml` (the last only for an approved exact exception); Dockerfile and Compose image
 references plus `docker/images-pin.toml`; external Action tag comments plus `.github/actions-pin.toml`;
@@ -40,7 +40,7 @@ upstream:
 
 | Surface | Direct declarations | Resolver / owner |
 | --- | --- | --- |
-| Tools and runtimes | `mise.toml` `[tools]`; `python/*.in` | `/tools-upgrade`; `/go-upgrade` for the Go runtime |
+| Tools and runtimes | `mise.toml` and `mise.tool.toml` `[tools]`, plus `python/*.in` — record the declaring file with each entry | `/tools-upgrade`; `/go-upgrade` for the Go runtime |
 | Go modules | direct `require` entries in `go.mod` | Go module tooling, `make ai-go-cooldown-gate BASE=origin/<approved-base>` |
 | Node packages | every repository `package.json` importer, with its own `pnpm-workspace.yaml` / lockfile | pnpm only |
 | Docker | every managed Dockerfile `FROM`, Compose `image:`, workflow `docker://` / service image — tag and digest recorded separately | the tag's owner, then `/images-pin` for the digest |
@@ -112,8 +112,10 @@ and a security advisory is never implicit early-adoption permission.
 
 Hand each owner skill only its exact approved items:
 
-- Go runtime → `/go-upgrade`; other `mise.toml` / Python tool pins and the Node / Python runtimes →
-  `/tools-upgrade`; Docker digests → `/images-pin`; Action SHAs → `/actions-pin`.
+- Go runtime → `/go-upgrade`; other `mise.toml` / `mise.tool.toml` / Python tool pins and the Node /
+  Python runtimes → `/tools-upgrade`, each mise item named by declaring file + key — when a key is
+  declared in both mise files, the approval names which declaration(s) it covers; Docker digests →
+  `/images-pin`; Action SHAs → `/actions-pin`.
 - Go modules and pnpm direct packages follow the existing maintenance procedures directly here, since
   no owner skill covers a routine refresh of them.
 
@@ -188,7 +190,7 @@ changes.
 Run the relevant deterministic checks and report exactly what they said: the cooldown gates
 (`make ai-go-cooldown-gate BASE=origin/<approved-base>` whenever Go modules changed — the target has
 no default `BASE` and refuses to run without one; `make ai-tool-cooldown-gate
-BASE=origin/<approved-base>` likewise when `mise.toml` / `python/*.in` changed — and
+BASE=origin/<approved-base>` likewise when `mise.toml` / `mise.tool.toml` / `python/*.in` changed — and
 `ai-pnpm-cooldown-check`), `ai-pin-actions-check`,
 `ai-pin-images-check`, version-sync drift, frozen-lockfile install / build, and the relevant script and
 Markdown checks. Follow the checkout's CI-first policy for expensive lint and tests. A check that did

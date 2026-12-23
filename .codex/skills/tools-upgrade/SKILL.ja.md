@@ -10,7 +10,7 @@
 
 監査対象は宣言の **2 か所どちらも**である。読まれないツールは永久に更新されないためである。
 
-- `mise.toml` の `[tools]` — mise が解決するもの全部。
+- `mise.toml` と `mise.tool.toml` の `[tools]` — ホストと `tool` 環境のツール宣言。
 - `python/*.in` — PyPI のツール。解決結果は `python/*.txt` にハッシュ付きで固定される（[ADR-0084 (mise-ssot-drift-gate)](../../../docs/adr/0084-mise-ssot-drift-gate.ja.md)）。こちらの bump は 2 ファイルの変更になる（pin を書き換えてから `make py-lock`）。
 
 ## 使用タイミング
@@ -25,7 +25,7 @@
 
 - Go 自体のアップグレード → `/go-upgrade` を使う（`make sync-versions` 経由の伝播範囲が異なる）
 - Go module 依存のアップデート（`go.mod` の `require` ブロック）→ `make tidy-lib` を直接使う
-- 単発のアドホックなバージョン bump → 宣言を直接編集（`mise.toml` なら `make sync-versions`、`python/*.in` の pin なら `make py-lock`）
+- 単発のアドホックなバージョン bump → 宣言を直接編集（mise なら宣言元を編集し、共用ランタイムは `make sync-versions` を実行。`python/*.in` の pin なら `make py-lock`）
 
 ## 最初に行うこと: `min_age_days` の確認
 
@@ -45,7 +45,7 @@
 
 `AGENTS.md` の "Exception: Skill Execution" 節に基づき、スキル実行中に以下のパスへの変更が許可される。
 
-- `mise.toml`（`[tools]` table のみ、ユーザーが承認したエントリだけを書き換え）
+- `mise.toml` と `mise.tool.toml`（`[tools]` table のみ、ユーザーが承認したエントリだけを書き換え）
 - `python/*.in`（バージョンの pin のみ、ユーザーが承認したエントリだけ）と `python/*.txt` — 後者は `make py-lock` の出力としてのみで、手書きはしない
 - `go.mod`, `docker/**/Dockerfile`, `docker/**/README.md`, `docker/**/README.ja.md` — `make sync-versions` の下流出力としてのみ（スクリプトが atomic に処理）
 - `docker/**/Dockerfile` の `FROM` `@sha256:...` digest ＋ `docker/images-pin.toml` — `go` / `node` / `python` ランタイム bump で base image タグが変わった場合のみ、`make pin-images-apply` / `pin-images-resolve` 経由で
@@ -60,16 +60,16 @@
 
 ### 1. 宣言のパース
 
-`mise.toml` を読んで `[tools]` 配下の全 key を列挙し、続いて `python/*.in` を読んでその `==` の pin を列挙する。各エントリについて backend を判定する。
+`mise.toml` と `mise.tool.toml` の `[tools]`、全 `python/*.in` の `==` pin を列挙する。棚卸しと承認には宣言元ファイルを含める。同じキーが両方の mise ファイルにある場合は宣言ごとに記録し、同じ版の公開根拠は共用できる。各エントリについて backend を判定する。
 
 | Key format | 宣言元 | Backend | 最新バージョンの取得元 |
 | --- | --- | --- | --- |
-| `aqua:owner/repo` | `mise.toml` | aqua (GitHub Releases) | `gh release view --repo owner/repo --json tagName,publishedAt` |
-| `go:path/to/module` | `mise.toml` | go install | GitHub Releases（hosted されていれば）または `go list -m -versions path/to/module` |
-| `npm:package` | `mise.toml` | npm | `https://registry.npmjs.org/{package}` |
-| `pipx:package` | `mise.toml` | pipx (PyPI) | `https://pypi.org/pypi/{package}/json` |
+| `aqua:owner/repo` | mise 設定 | aqua (GitHub Releases) | `gh release view --repo owner/repo --json tagName,publishedAt` |
+| `go:path/to/module` | mise 設定 | go install | GitHub Releases（hosted されていれば）または `go list -m -versions path/to/module` |
+| `npm:package` | mise 設定 | npm | `https://registry.npmjs.org/{package}` |
+| `pipx:package` | mise 設定 | pipx (PyPI) | `https://pypi.org/pypi/{package}/json` |
 | `package[extras]==X.Y.Z` | `python/<tool>.in` | PyPI（`uv` が `python/<tool>.txt` から install） | `https://pypi.org/pypi/{package}/json`（extras は落とす） |
-| 短い名前（例 `golangci-lint`） | `mise.toml` | mise registry のデフォルト | `mise registry` で resolve、続いて該当 backend を query |
+| 短い名前（例 `golangci-lint`） | mise 設定 | mise registry のデフォルト | `mise registry` で resolve、続いて該当 backend を query |
 | `go`（ランタイム） | `mise.toml` | 公式 download manifest | `https://go.dev/dl/?mode=json` |
 | `node`（ランタイム） | `mise.toml` | 公式 download manifest | `https://nodejs.org/dist/index.json` |
 | `python`（ランタイム） | `mise.toml` | 公式 download manifest | `https://www.python.org/api/v2/downloads/release/` |
@@ -105,7 +105,7 @@ GitHub Releases 系は `gh release view` を優先する（`GITHUB_TOKEN` 経由
 
 ✅ 更新候補（公開から 7 日以上経過 / supply-chain quarantine 通過）:
   - golangci-lint: 2.12.2 → 2.13.0 （公開 2026-05-18, 17 日前）
-  - sqlc: 1.31.1 → 1.32.0 （公開 2026-04-29, 36 日前）
+  - sqlc（mise.tool.toml）: 1.31.1 → 1.32.0 （公開 2026-04-29, 36 日前）
 
 ⚠️ supply-chain quarantine（公開から 7 日未満、通知のみ）:
   - air: 1.65.3 → 1.66.0 （公開 2026-06-02, 2 日前）
@@ -120,7 +120,7 @@ GitHub Releases 系は `gh release view` を優先する（`GITHUB_TOKEN` 経由
   - sqlfluff（python/sqlfluff.in）: PyPI への接続失敗
 ```
 
-`python/*.in` のエントリは、上のように宣言元のファイルを添えて示す。どのファイルが pin を持つかで適用時の作業が変わり、ユーザーはステップ 5 でそれを承認しようとしているためである。
+各ツールに宣言元ファイルを添えて示す。
 
 ### 4. 隔離が捕捉した pending リリースをトリアージする
 
@@ -129,13 +129,13 @@ GitHub Releases 系は `gh release view` を優先する（`GITHUB_TOKEN` 経由
 - pending リリースがこのスキルを起動した理由そのものであるとき（当該ツールを名指しするセキュリティ勧告）は常に実行する。
 - それ以外は要求されたときのみ。3 つの pending を報告する定例の月次監査で 3 回のトリアージは不要である——まだ誰も何も判断しておらず、来月にはただ eligible になる。run を費やす代わりに「トリアージが可能である」と述べる。
 
-backend、ツールキー、候補バージョン、**`mise.toml` で現在ピンしているバージョン**（差分のもう一方の端）、`<MIN_AGE_DAYS>`、公開日を渡す。トリアージは報告のみ——リリース artifact を実行せずに読み、バンドと根拠を伴う 0–12 のスコアを返し、`mise.toml` の編集も適用も行わない。pending のツールは pending のままである——スコアはユーザーが秤にかけるものであり、採用は別の明示的な判断（ステップ 5）として残る。
+backend、ツールキー、候補バージョン、**対象の mise 設定で現在ピンしているバージョン**（差分のもう一方の端）、`<MIN_AGE_DAYS>`、公開日を渡す。トリアージは報告のみ——リリース artifact を実行せずに読み、バンドと根拠を伴う 0–12 のスコアを返し、mise 設定の編集も適用も行わない。pending のツールは pending のままである——スコアはユーザーが秤にかけるものであり、採用は別の明示的な判断（ステップ 5）として残る。
 
 ### 5. 適用候補の per-tool 確認
 
 **eligible** が空で、かつトリアージから判断へ進んだ pending も無ければ、ステップ 7 へスキップし書き換えは行わない。
 
-そうでなければ単独起動では `ask the user explicitly` を `multiSelect: true` で呼ぶ。各 option は 1 つの eligible ツールに対応し、description にバージョン差分と公開日を載せる。既定状態: 全選択。統合計画モードでは、承認済みの正確な対象だけを適用する。
+そうでなければ単独起動では `ask the user explicitly` を `multiSelect: true` で呼ぶ。各選択肢に宣言元ファイルとツールキーを示し、説明にバージョン差分と公開日を載せる。既定状態: 全選択。統合計画モードでは、承認済みの正確な対象だけを適用する。
 
 ユーザーは個別 deselect 可能（特定 bump が既知の壊れもの等）。
 
@@ -143,19 +143,19 @@ backend、ツールキー、候補バージョン、**`mise.toml` で現在ピ�
 
 ### 6. 宣言の更新
 
-`mise.toml` で宣言されている承認済みツールについて:
+どちらかの mise 設定で宣言されている承認済みツールについて:
 
-- `mise.toml` 内の該当行を特定する
+- 承認済みの宣言元ファイル内の該当行を特定する
 - バージョンリテラルだけを置換する。key（`aqua:owner/repo` / `go:path/to/module` / 短い名前）と、もとが `v` prefix を使っていた場合はその慣習を保持する
 - key の並び順を変えない、無関係な key を触らない、`[settings]` table も触らない
 - **pin が最新より前にある理由は決して記録せず、そのようなメモに遭遇したら削除する。** upstream の最新版とその公開からの経過日数を示すメモは、[ADR-0095](../../../docs/adr/0095-malicious-package-detection-via-cooldown.md) が定め、`tool-cooldown` が強制するポリシーを繰り返すうえ、そこに加えた二つの事実はいずれも陳腐化する。経過日数は翌日には誤りになり、名指しした最新版は次の upstream リリースで古くなる。`make tool-cooldown-outdated` なら同じ問いに毎回答えられ、陳腐化しない。しかも上流の最新だけでなく、この repo の窓を満たす最新まで答える。残すべきものはバージョンに依存しない制約——ある backend を別の backend より選んだ理由や、下限とそれを必要とする対象——であり、それらは維持する。
 
-全承認分の置換を memory 上で計算したあと、`mise.toml` を **1 回だけ書き出す**（atomic single-pass）。
+全承認分の置換を memory 上で計算したあと、変更対象の mise 設定をそれぞれ **1 回だけ書き出す**（atomic single-pass）。
 
 `python/*.in` で宣言されている承認済みツールについて:
 
 - `==` の後ろのバージョンだけを置換する。パッケージ名と extras（`graphifyy[sql]`）は保持する
-- pin が最新より前にある理由を述べるメモが pin の上にあれば、上記の `mise.toml` のルールに従って削除する
+- pin が最新より前にある理由を述べるメモが pin の上にあれば、上記の mise 宣言のルールに従って削除する
 - そのうえで lockfile を再生成する:
 
   ```sh
@@ -238,13 +238,13 @@ pin と lockfile が一致しているかを見る検査であり、いま宣言
 完了報告時に以下を確認すること。
 
 - [ ] `<MIN_AGE_DAYS>` を `ask the user explicitly` でユーザーに確認済み
-- [ ] 宣言の 2 か所（`mise.toml` の `[tools]` と全 `python/*.in`）を列挙済み
+- [ ] 宣言元（両方の mise 設定の `[tools]` と全 `python/*.in`）を列挙済み
 - [ ] 全エントリの backend を resolve（不能なら理由付きで resolution_failed に分類）
 - [ ] 各ツールを up-to-date / eligible / pending / resolution_failed のいずれかに分類
 - [ ] 分類結果テーブルをユーザーに提示
-- [ ] 勧告が run の契機なら pending リリースを `/supply-chain-triage` でトリアージ（baseline = `mise.toml` のピン済みバージョン）。そうでなければ実行せず提示にとどめる
+- [ ] 勧告が run の契機なら pending リリースを `/supply-chain-triage` でトリアージ（baseline = 対象の mise 設定のピン済みバージョン）。そうでなければ実行せず提示にとどめる
 - [ ] eligible が非空なら、per-tool 適用候補を `ask the user explicitly` で確定。早期採用する pending は別枠・既定未選択・バンド付きで提示
-- [ ] `mise.toml` を承認分のみ atomic に書き換え、key 形式と `v` prefix 慣習を保持
+- [ ] 変更対象の mise 設定を承認分のみ atomic に書き換え、key 形式と `v` prefix 慣習を保持
 - [ ] 承認された `python/*.in` の pin を書き換え（パッケージ名と extras を保持）、`make py-lock` を実行し、両方のファイルを残す。`.txt` は手書きしない
 - [ ] `make py-lock` が書き換えたすべての `python/*.txt` を、最終報告前に `dep-vuln-upgrade` スキルの lockfile mode で監査
 - [ ] pin が最新より前にある理由を記録するメモを書かず、途中で見つけたものは削除し、バージョンに依存しない制約は残す
@@ -258,4 +258,4 @@ pin と lockfile が一致しているかを見る検査であり、いま宣言
 
 ## 統合計画モード
 
-`all-version-upgrade` からの引き継ぎは、同じユーザーの明示的な承認、base/HEAD、選択された各ツールの現行版と目標版、実際のゲートに基づく **backend ごとの**冷却期間（単一の `<MIN_AGE_DAYS>` ではない）、早期採用候補の `supply-chain-triage` 結果と正確な期限付き例外を記録している場合だけ受け入れる。書き込み前に宣言と上流の実体を再確認し、ずれがあれば統合スキルへ戻して再承認を求める。省略できるのは回答済みのしきい値と対象選択の質問だけで、更新、再生成、検証はすべて実施する。単独起動では両方の質問を維持する。トリアージのスコアだけを承認とみなさない。
+`all-version-upgrade` からの引き継ぎは、同じユーザーの明示的な承認、base/HEAD、選択された各ツールの宣言元ファイル、現行版、目標版、実際のゲートに基づく **backend ごとの**冷却期間（単一の `<MIN_AGE_DAYS>` ではない）、早期採用候補の `supply-chain-triage` 結果と正確な期限付き例外を記録している場合だけ受け入れる。書き込み前に宣言と上流の実体を再確認し、ずれがあれば統合スキルへ戻して再承認を求める。省略できるのは回答済みのしきい値と対象選択の質問だけで、更新、再生成、検証はすべて実施する。単独起動では両方の質問を維持する。トリアージのスコアだけを承認とみなさない。

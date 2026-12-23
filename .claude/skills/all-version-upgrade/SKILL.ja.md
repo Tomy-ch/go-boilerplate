@@ -10,7 +10,7 @@
 
 計画前に `AGENTS.md`、`docs/rules.md`、`docs/design/security.md`、`docs/adr/0095-malicious-package-detection-via-cooldown.md`、以下で名指しする管掌スキルすべての `SKILL.md`、現在の宣言を読む。作業は `make -s base-branch` が解決する、数値比較で最新の release base（既存 PR があればその `baseRefName`）から切った feature worktree で行う。`base-branch` は `ai-<target>` 規則の例外（出力そのものが成果物）なので素のまま呼ぶ。それ以外の make ターゲットは `ai-<target>` で呼び、`rg` / `fd` を使う。各 cooldown を決めるのはこのシートの要約ではなく、リポジトリ自身のゲートと lockfile 設定である。ホストツールのインストールや cooldown 方針の変更を自分の判断で行わない。
 
-承認された範囲に限り書き込める対象: `mise.toml`、`python/*.in` と生成物 `python/*.txt`、`go.mod` / `go.sum` / `vendor/`、各リポジトリの `package.json` / `pnpm-lock.yaml` / `pnpm-workspace.yaml`（最後は承認された exact 例外に限る）、Dockerfile と Compose の image 参照および `docker/images-pin.toml`、外部 Action の tag コメントおよび `.github/actions-pin.toml`、security 設計が定める日付付き bypass ファイル。管掌スキルの範囲はより狭く、狭い側が優先する。生成ソース・Python の hash lock・SHA / digest lock を手で編集しない。`AGENTS.md` と既存 migration は編集しない。バージョン更新を通すためだけにアプリの挙動・workflow の入力・コンテナ設定を変えない——それは別の判断として提示する。
+承認された範囲に限り書き込める対象: `mise.toml` と `mise.tool.toml`、`python/*.in` と生成物 `python/*.txt`、`go.mod` / `go.sum` / `vendor/`、各リポジトリの `package.json` / `pnpm-lock.yaml` / `pnpm-workspace.yaml`（最後は承認された exact 例外に限る）、Dockerfile と Compose の image 参照および `docker/images-pin.toml`、外部 Action の tag コメントおよび `.github/actions-pin.toml`、security 設計が定める日付付き bypass ファイル。管掌スキルの範囲はより狭く、狭い側が優先する。生成ソース・Python の hash lock・SHA / digest lock を手で編集しない。`AGENTS.md` と既存 migration は編集しない。バージョン更新を通すためだけにアプリの挙動・workflow の入力・コンテナ設定を変えない——それは別の判断として提示する。
 
 ## 1. 直接 pin をすべて棚卸しする
 
@@ -18,7 +18,7 @@ upstream に問い合わせる前に、すべての直接宣言の現行 exact �
 
 | 対象 | 直接宣言 | resolver / 管掌 |
 | --- | --- | --- |
-| ツールとランタイム | `mise.toml` `[tools]`、`python/*.in` | `/tools-upgrade`。Go ランタイムは `/go-upgrade` |
+| ツールとランタイム | `mise.toml` と `mise.tool.toml` の `[tools]`、および `python/*.in`——各エントリに宣言元ファイルを記録する | `/tools-upgrade`。Go ランタイムは `/go-upgrade` |
 | Go モジュール | `go.mod` の直接 `require` | Go モジュールツール、`make ai-go-cooldown-gate BASE=origin/<approved-base>` |
 | Node パッケージ | 各リポジトリの `package.json` importer（それぞれの `pnpm-workspace.yaml` / lockfile 付き） | pnpm のみ |
 | Docker | 管理対象 Dockerfile の `FROM`、Compose の `image:`、workflow の `docker://` / service image——tag と digest を別々に記録 | tag の管掌、続いて digest は `/images-pin` |
@@ -54,7 +54,7 @@ exact な計画の承認は**1 回だけ**、表示した番号付きグルー�
 
 各管掌スキルには承認された exact な項目だけを渡す:
 
-- Go ランタイム → `/go-upgrade`、その他の `mise.toml` / Python ツール pin と Node / Python ランタイム → `/tools-upgrade`、Docker digest → `/images-pin`、Action SHA → `/actions-pin`。
+- Go ランタイム → `/go-upgrade`、その他の `mise.toml` / `mise.tool.toml` / Python ツール pin と Node / Python ランタイム → `/tools-upgrade`（mise の項目は宣言元ファイル + キーで指定し、同じキーが両方の mise ファイルにあるときは、承認がどちらの宣言（または両方）を対象とするかを明示する）、Docker digest → `/images-pin`、Action SHA → `/actions-pin`。
 - Go モジュールと pnpm の直接パッケージは、定常的な更新を担う管掌スキルが無いため、既存のメンテナンス手順にここで直接従う。
 
 各管掌スキルは *Integrated-plan mode* で呼び、計画ファイルのパス・base / HEAD・exact な項目を渡す。管掌スキルが重複する target / 窓 / 対象集合の確認を省いてよいのは、承認・現在の宣言・exact な目標・自身の範囲を再確認した後に限る。**管掌スキルを単独で呼んだときは元の質問をすべて保つ**。このモードが唯一の例外である。
@@ -86,7 +86,7 @@ pnpm や Go の直接バージョンを早期採用する承認があるとき�
 
 再生成後、リポジトリの**すべての** lockfile を、触っていないものも含めて既知の脆弱性と cooldown 違反について再走査する。書き換わった各 lockfile は**解決済みグラフ全体**——変更されていない間接エントリも含めて——を監査し、残存する検出には `/dep-vuln-upgrade` を lockfile モードで使う。最終走査を手順 1 のベースラインと比較し、引き継いだ検出を新たに持ち込んだものと、持ち込んだ検出を引き継いだものと取り違えない。残った HIGH 以上の検出、予期しない推移依存の更新、新しい直接依存、ゲート失敗は、解消するか提示するかであって、黙って見逃さない。lockfile の変動を承認された直接集合と突き合わせ、間接依存の件数と目立つ変更を報告する。
 
-関係する決定的チェックを実行し、その出力をそのまま報告する: cooldown ゲート（Go モジュールを変えたときは `make ai-go-cooldown-gate BASE=origin/<approved-base>`——このターゲットは `BASE` に既定を持たず、無ければ実行を拒否する。`mise.toml` / `python/*.in` を変えたときは同様に `make ai-tool-cooldown-gate BASE=origin/<approved-base>`。加えて `ai-pnpm-cooldown-check`）、`ai-pin-actions-check`、`ai-pin-images-check`、バージョン同期のドリフト、frozen-lockfile での install / build、関係するスクリプトと Markdown のチェック。重い lint とテストは checkout の CI 優先方針に従う。実行しなかったチェックは「未実行」と報告し、通ったとは書かない。
+関係する決定的チェックを実行し、その出力をそのまま報告する: cooldown ゲート（Go モジュールを変えたときは `make ai-go-cooldown-gate BASE=origin/<approved-base>`——このターゲットは `BASE` に既定を持たず、無ければ実行を拒否する。`mise.toml` / `mise.tool.toml` / `python/*.in` を変えたときは同様に `make ai-tool-cooldown-gate BASE=origin/<approved-base>`。加えて `ai-pnpm-cooldown-check`）、`ai-pin-actions-check`、`ai-pin-images-check`、バージョン同期のドリフト、frozen-lockfile での install / build、関係するスクリプトと Markdown のチェック。重い lint とテストは checkout の CI 優先方針に従う。実行しなかったチェックは「未実行」と報告し、通ったとは書かない。
 
 stage・commit・push・PR 作成は行わない。別途依頼されたときに `/commit` と `/submit-pr` が行う。
 
