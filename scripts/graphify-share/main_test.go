@@ -69,7 +69,7 @@ func Test_copySeed(t *testing.T) {
 
 	require.NoError(t, copySeed(source, destination))
 
-	data, err := os.ReadFile(filepath.Join(destination, "graph.json"))
+	data, err := testArtifactRoot(t, destination).ReadFile(graphArtifactFile)
 	require.NoError(t, err)
 	assert.Equal(t, "new graph", string(data))
 	assert.FileExists(t, filepath.Join(destination, "cache/semantic/entry.json"))

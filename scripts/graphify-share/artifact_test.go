@@ -606,7 +606,7 @@ func Test_recoverArtifactDirectory(t *testing.T) {
 	writeArtifactTestFile(t, previous, provenanceArtifactFile, "old provenance")
 	writeArtifactTestFile(t, previous, graphArtifactFile, "old graph")
 	require.NoError(t, recoverArtifactDirectory(destination))
-	graph, err := os.ReadFile(filepath.Join(destination, graphArtifactFile))
+	graph, err := testArtifactRoot(t, destination).ReadFile(graphArtifactFile)
 	require.NoError(t, err)
 	assert.Equal(t, "old graph", string(graph))
 	assert.NoDirExists(t, previous)
