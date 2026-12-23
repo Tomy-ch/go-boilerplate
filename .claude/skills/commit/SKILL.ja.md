@@ -184,12 +184,12 @@ Plus `make go-fix` as a final formatting pass.
 
 ## Step 5. 各コミットの実行
 
-承認された各グループについて、以下を順に実行する。`git add` の前にグループの基準点を記録する: 現在の HEAD を `GROUP_HEAD`、既にステージ済みのパス一覧を `GROUP_STAGED` とする。
+承認された各グループについて、以下を順に実行する。`git add` の前にグループの基準点を記録する: 現在の HEAD を `GROUP_HEAD`、既にステージ済みのパス・モード・オブジェクト ID を `GROUP_STAGED` とする。
 
 ```sh
 # ステージ前にこのグループの基準点を記録する
 git rev-parse HEAD                    # GROUP_HEAD として保存
-git diff --cached --name-status       # GROUP_STAGED として保存
+git diff --cached --raw --no-abbrev   # GROUP_STAGED として保存
 
 # このグループに属すファイルのみをステージ（-A / . は決して使わない）
 git add path/to/file1 path/to/file2
@@ -222,7 +222,7 @@ EOF
 
 いずれかのグループで `git add` / `git commit` が失敗または中断した場合（ファイルパスの打ち間違い、事前チェックをすり抜けた操作途中状態、GPG 署名失敗、プロセスの強制終了など）:
 
-1. 直ちに以降のコミットを止める。次のグループに進まず、失敗したコマンドを再試行しない。
+1. 直ちに一時停止する。次のグループに進まず、[失敗の検査](#失敗の検査)のステージ復旧を経る場合を除き、失敗したコマンドを再試行しない。
 2. 復旧について何か言う前に、`GROUP_HEAD` / `GROUP_STAGED` に対して[失敗の検査](#失敗の検査)を行う。失敗または中断した `git add` / `git commit` でも index が更新されていたりコミットが作成されていたりしうるため、終了ステータスだけではブランチの状態は分からない。
 
 ### 失敗の検査
@@ -233,9 +233,9 @@ Step 0 のフォーマット、Step 5 のステージとコミット、Step 6 �
 2. `git merge-base --is-ancestor <ORIGINAL_HEAD> HEAD`（終了コード 0 = 祖先）で、`ORIGINAL_HEAD` がまだ HEAD の祖先であることを確かめる。このコマンドはこのスキルの `allowed-tools` 外なので許可を求められることがある; 拒否されたり使えなかったりしたら、祖先関係を未検証として記録し、そのまま報告する。
    - 祖先なら、`git log --oneline <ORIGINAL_HEAD>..HEAD` でこの実行のコミットを列挙する。それぞれについて `git log -1 --name-status <commit>`（必要に応じて `git log -1 -p <commit>`）を読み、承認したグループ分けと比較して、どの承認グループにも属さないパスを控える。
    - 祖先でない、または祖先関係が未検証なら、その履歴をこの実行に帰属させない: 代わりに予期しない HEAD として報告する。
-3. `git status --short --branch`、`git diff --cached`、`git diff` を実行する。グループの失敗なら、ステージ済みパスを `GROUP_STAGED` およびグループのファイル一覧と比較する。どちらの diff にも出ない未追跡パスは status の出力で把握する。
+3. `git status --short --branch`、`git diff --cached --raw --no-abbrev`、`git diff` を実行する。グループの失敗なら、ステージ済みエントリ — パス・モード・オブジェクト ID — を `GROUP_STAGED` およびグループのファイル一覧と比較する。どちらの diff にも出ない未追跡パスは status の出力で把握する。
 4. 読めなかったもの、記録したはずの基準点が欠けているものは不明として扱う — 推測せずそう述べる。
-5. 日本語で報告し、停止する:
+5. 日本語で報告し、後述のステージ復旧に該当しない限り停止する:
    - 失敗したコマンドとその終了ステータス（分かれば）・取得した stderr、Step 5 なら失敗したグループ（`[k]` インデックスと提案タイトル）
    - HEAD が動いたか、どの記録済み HEAD から動いたか
    - 実際に作成されたコミットとその内容、予期しないパス
@@ -244,6 +244,13 @@ Step 0 のフォーマット、Step 5 のステージとコミット、Step 6 �
 
 復旧はその報告の後にだけ行う:
 
+- **Step 5 の `git add` が権限境界に拒否された**（例: sandbox が index への書き込みを拒否した）場合で、ユーザーが拒否したのではない → 同じ明示パスで完全に同じ `git add` を最大 1 回だけ再試行する。ただし以下がすべて成り立つときに限る:
+  - ブランチが Step 1 で記録したものと一致したまま、HEAD が `GROUP_HEAD` と等しく、`git diff --cached --raw --no-abbrev` が `GROUP_STAGED` と同一である
+  - グループのパスに対する `git diff` と `git status --short` が、Step 4 で承認した作業ツリーの変更をそのまま示している
+  - 進行中の Git 操作が無い: Step 1 の `MERGE_HEAD` / `CHERRY_PICK_HEAD` / `REBASE_HEAD` チェックがいずれも未設定で、`git rev-parse --git-path index.lock` の位置に `index.lock` が存在しない
+  - 現在有効な Claude Code の権限が再試行を認めている: 現在の権限ルールが同じコマンドを許可しているか、通常のツール承認プロンプトを経てユーザーが承認する
+
+  再試行はこの実行を開始した同じ worktree から行う。ユーザーの拒否、またはハードブロック（`permissions.deny` ルール、フック、classifier によるブロック）は、再試行・権限モードの変更・sandbox の無効化・別のツール / コマンド / ディレクトリでの試行のいずれの根拠にもならない。ステージが成功したら、`git diff --cached --raw --no-abbrev` と `git diff --cached` を `GROUP_STAGED` とグループのファイルちょうどの和と比較し、そのグループの `git commit` から再開して残りのグループを続ける。再試行が失敗した、いずれかの条件を検証できない、または再試行が認められていない場合は、現在の状態を日本語で報告して停止する; 以下の選択肢は引き続き適用される。`git commit` の失敗がこの経路を取ることは決してない。
 - **Step 5 のグループ失敗で、検査した状態が `ORIGINAL_HEAD` の上にこの実行のコミットを示している** → `AskUserQuestion` を使う:
   - 質問: 「ここまでに作成したコミットをどうしますか？」
   - 選択肢:
@@ -334,6 +341,7 @@ Step 0 のフォーマット、Step 5 のステージとコミット、Step 6 �
 - ✅ 確認前の Step 0 で `make go-fix` を 1 回
 - ✅ Step 0 の `make gate-fix` 前に `ORIGINAL_HEAD`、各グループの `git add` 前に `GROUP_HEAD` / `GROUP_STAGED`、Step 6 の前に `VERIFY_HEAD` を記録
 - ❌ 失敗後、失敗の検査を報告する前に再試行・ロールバック・リセット・再コミットすること
+- ❌ 権限境界による拒否の後、状態が変わっていないことを検証し、現在有効な Claude Code の権限が認めた、同じパスでの 1 回限りの `git add` 再試行以外で、失敗したステップを再試行すること
 - ❌ Step 6 の検証失敗後にリセットすること
 - ✅ Step 1 で、現在ブランチの PR がマージ済みか検出（`gh pr view`）し、コミット前に base から新ブランチを切ることを推奨（`gh` が使えない場合はグレースフルに劣化）
 - ✅ Step 5 のグループ失敗時、検査した状態が `ORIGINAL_HEAD` の上にこの実行のコミットを示すときに限り `AskUserQuestion` で `git reset --mixed <ORIGINAL_HEAD>` を提案
@@ -347,6 +355,7 @@ Step 0 のフォーマット、Step 5 のステージとコミット、Step 6 �
 - [ ] Step 0 で `make go-fix` が成功した
 - [ ] Step 0 の `make gate-fix` 前に `ORIGINAL_HEAD`、各グループの `git add` 前に `GROUP_HEAD` / `GROUP_STAGED`、Step 6 の前に `VERIFY_HEAD` を記録した
 - [ ] 失敗・中断のたびに、再試行・リセット・追加コミットより前に失敗の検査を日本語で報告した（失敗コマンド / 終了ステータス、HEAD の移動、コミット内容、予期しないパス、ステージ済み / 未ステージ / 未追跡の状態、検証できなかったこと）
+- [ ] ステージの再試行をしたなら、それは権限境界による拒否の後の、同じパスでの 1 回限りの `git add` であり、ブランチ・HEAD・ステージ済みエントリ・承認した作業ツリーの変更・進行中の Git 操作が無いことを検証し、現在有効な Claude Code の権限が認めたものだった
 - [ ] 非保護ブランチでコミットした
 - [ ] 現在ブランチの PR がマージ済みか確認し、そうであれば新ブランチを切ることを推奨した（そしてユーザーの選択に従った）
 - [ ] リポジトリが merge / rebase / cherry-pick の途中でなかった
