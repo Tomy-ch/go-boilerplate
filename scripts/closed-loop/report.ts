@@ -19,7 +19,7 @@ export type PeriodSummary = {
   readonly period: Period;
   readonly sessions: number;
   readonly byClient: Readonly<Record<string, number>>;
-  readonly prompts: number;
+  readonly prompts?: number;
   readonly toolCalls: number;
   readonly interrupts: number;
   readonly compactions: number;
@@ -112,9 +112,8 @@ export function overlapsPeriod(facts: SessionFacts, period: Period): boolean {
  * 期間内のセッションを横断して畳む。
  *
  * @remarks
- * `toolFailures` と `skillCalls` は、観測できたセッションが 1 つでもあれば数値になり、
- * 1 つも無ければ `undefined` のままになります。Codex だけの期間で「スキル呼出 0 件」と
- * 表示してしまうと、棚卸しで実際に使われていないスキルと区別がつかなくなるためです。
+ * `prompts` は発話数が未観測のセッションを含むと `undefined` です。
+ * `toolFailures` と `skillCalls` は、それぞれ観測できたセッションを集計します。
  */
 export function summarizePeriod(all: readonly SessionFacts[], period: Period): PeriodSummary {
   const inPeriod = all.filter((f) => overlapsPeriod(f, period));
@@ -122,6 +121,7 @@ export function summarizePeriod(all: readonly SessionFacts[], period: Period): P
   const skillCalls: Record<string, number> = {};
   const branches = new Set<string>();
   let prompts = 0;
+  let missingPromptObservation = false;
   let toolCalls = 0;
   let interrupts = 0;
   let compactions = 0;
@@ -131,7 +131,8 @@ export function summarizePeriod(all: readonly SessionFacts[], period: Period): P
 
   for (const f of inPeriod) {
     byClient[f.client] = (byClient[f.client] ?? 0) + 1;
-    prompts += f.prompts;
+    if (f.prompts === undefined) missingPromptObservation = true;
+    else prompts += f.prompts;
     toolCalls += f.toolCalls;
     interrupts += f.interrupts;
     compactions += f.compactions;
@@ -152,7 +153,7 @@ export function summarizePeriod(all: readonly SessionFacts[], period: Period): P
     period,
     sessions: inPeriod.length,
     byClient,
-    prompts,
+    prompts: missingPromptObservation ? undefined : prompts,
     toolCalls,
     interrupts,
     compactions,

@@ -118,7 +118,7 @@ if (sessions.length === 0) {
   console.log("セッション記録は渡されていません（--transcripts / --codex で指定する）");
 } else {
   console.log(`\nセッション ${summary.sessions} 件 ${JSON.stringify(summary.byClient)}`);
-  console.log(`  人の発話 ${summary.prompts} / ツール呼出 ${summary.toolCalls} / 中断 ${summary.interrupts} / compact ${summary.compactions}`);
+  console.log(`  人の発話 ${summary.prompts ?? "観測できず"} / ツール呼出 ${summary.toolCalls} / 中断 ${summary.interrupts} / compact ${summary.compactions}`);
   console.log(
     summary.toolFailures === undefined
       ? "  ツール失敗: 観測できず"

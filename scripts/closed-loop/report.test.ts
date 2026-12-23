@@ -211,6 +211,15 @@ describe("summarizePeriod", () => {
   });
 
   describe("異常系", () => {
+    it("発話未観測のセッションが含まれる期間は観測済みの件数だけを総数として返さない", () => {
+      const s = summarizePeriod(
+        [facts({ ...inside, prompts: 7 }), facts({ ...inside, client: "codex", prompts: undefined, toolCalls: 5 })],
+        period,
+      );
+      expect(s.prompts).toBeUndefined();
+      expect(s.toolCalls).toBe(5);
+    });
+
     it("観測できたセッションが無ければ失敗数は undefined になる", () => {
       const s = summarizePeriod([facts({ ...inside, client: "codex", toolCalls: 5 })], period);
       expect(s.toolFailures).toBeUndefined();
@@ -312,6 +321,23 @@ describe("foldWindowEvents", () => {
   });
 
   describe("異常系", () => {
+    it("Codex のユーザー役の項目だけでは発話数を確定しない", () => {
+      const timestamp = new Date(150 * 1000).toISOString();
+      const message = line({
+        type: "response_item",
+        timestamp,
+        payload: {
+          type: "message",
+          role: "user",
+          content: [{ type: "input_text", text: "<environment_context>環境情報</environment_context>" }],
+        },
+      });
+      const tool = line({ type: "response_item", timestamp, payload: { type: "function_call", name: "exec" } });
+      const { facts: observed } = foldWindowEvents([`${message}\n${tool}`], { from: 100, to: 200 }, "codex");
+      expect(observed.prompts).toBeUndefined();
+      expect(observed.toolCalls).toBe(1);
+    });
+
     it("解析できない行を飛ばして続ける", () => {
       const contents = [`壊れた行\n${claude(150, "s1")}`];
       expect(foldWindowEvents(contents, { from: 100, to: 200 }).facts.prompts).toBe(1);
