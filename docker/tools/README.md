@@ -12,7 +12,7 @@ This Dockerfile provides **code generation and bundling tool containers** for th
 |---|---|---|
 |`go_tools`|`golang:1.27.5-alpine3.24`|Go code generation, linting, security scanning, documentation ([tools](#go_tools))|
 |`node_tools`|`node:24.22.1-alpine`|OpenAPI bundling, Markdown / commit linting, portal build and script tests ([tools](#node_tools))|
-|`python_tools`|`python:3.14.9-slim`|SQL linting, knowledge-graph build ([tools](#python_tools))|
+|`python_tools`|`python:3.14.11-slim`|SQL linting, knowledge-graph build ([tools](#python_tools))|
 
 ## go_tools
 
