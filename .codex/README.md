@@ -97,17 +97,24 @@ maintenance follow their existing authorization procedures.
 Run `sh .codex/scripts/gh-pr-merge.sh PR_NUMBER` for a requested GBP pull request merge.
 The script requires a GBP checkout with GBP as its `origin`, accepts one numeric PR number, and
 uses a merge commit under GitHub's branch protection.
+After GitHub confirms the merge, the wrapper surfaces operations explicitly approved in at least
+two distinct work items for review under [`CODEX.md`](../CODEX.md#approval-review).
 
 For the Make targets approved in `rules/routine-approvals.rules`, invoke
 `sh .codex/scripts/make-ai.sh ai-<target>` (and pass `BASE=origin/release/vX.Y.Z` only for the
 two cooldown gates). The script accepts one approved `ai-` target per call and rejects additional
-targets, Make options, and arbitrary variable assignments. Direct `make ai-<target>` remains the
-ordinary Make interface, but an execpolicy prefix for it would also approve extra targets appended
-to the same command. Use the same script with `help`, `load-status`, `base-branch`, or `slot-status` to
-keep the output visible. The script clears Make option overrides for these four targets. The same
+targets, Make options, and arbitrary variable assignments. It clears inherited Make option
+overrides for every target. Direct Make restrictions in `rules/make-safety.rules` carry over the
+prohibited operations in `../.claude/settings.json`, including their Codex `ai-` forms. Use the same
+script with `help`, `load-status`, `base-branch`, or `slot-status` to keep the output visible. The same
 entry point allows slot acquisition and the owner-scoped DB targets without extra arguments; it clears DB and Make
-overrides and requires a valid slot owner before running an owner-scoped target. Generic `DB=...`
-targets and shared infrastructure shutdown stay blocked.
+overrides and requires a valid slot owner before running an owner-scoped target. Migration rollback,
+generic `DB=...` targets, and shared infrastructure shutdown stay blocked.
+
+The approval review in [`CODEX.md`](../CODEX.md#approval-review) records operation identifiers
+in ignored `tmp/closed-loop/` files. The report combines records from registered worktrees and
+counts a repeated operation once per work item. The `candidates` output includes operations
+recorded in two or more work items.
 
 Use `sh .codex/scripts/gh-read.sh api-get <path>` for REST GET endpoints that do not expose
 credentials, secrets, contents, blobs, artifacts, or logs. The script fixes the HTTP method to GET

@@ -27,20 +27,8 @@ prefix_rule(
         "ai-db-migrate-down",
         "db-seed",
         "ai-db-seed",
-    ]],
-    decision = "forbidden",
-    justification = "リポジトリ・GitHub・共有インフラを不可逆または広範囲に変更する make ターゲットは実行しない",
-)
-# DB の所有分離を外せる引数や worktree 削除は、固定引数の経路に含めない。
-prefix_rule(
-    pattern = ["make", ["slot-release", "ai-slot-release"]],
-    decision = "prompt",
-    justification = "worktree とそのコンテナを削除する前に確認する",
-)
-
-# リリースタグとリリース／hotfix ブランチ作成は、都度の承認が必要。
-prefix_rule(
-    pattern = ["make", [
+        "create-default-labels",
+        "ai-create-default-labels",
         "tag-patch",
         "tag-minor",
         "tag-major",
@@ -55,21 +43,66 @@ prefix_rule(
         "ai-branch-patch",
         "ai-branch-minor",
         "ai-branch-major",
-    ]],
-    decision = "prompt",
-    justification = "リリースタグまたはブランチの作成前に承認を求める",
-)
-
-# 認証や GitHub 上の共有設定を変更するターゲットは ai-% 経由でも確認する。
-prefix_rule(
-    pattern = ["make", [
+        "setup-replace-module",
+        "setup-replace-app-metadata",
+        "setup-replace-license-copyright",
+        "setup-replace-repository-reference",
+        "ai-setup-replace-module",
+        "ai-setup-replace-app-metadata",
+        "ai-setup-replace-license-copyright",
+        "ai-setup-replace-repository-reference",
+        "db-local-migrate-down",
+        "db-test-migrate-down",
+        "db-migrate-ci-down",
+        "ai-db-local-migrate-down",
+        "ai-db-test-migrate-down",
+        "ai-db-migrate-ci-down",
+        "fix-collation",
+        "ai-fix-collation",
+        "sql-fix-collation",
+        "sql-fix-collation-ci",
+        "ai-sql-fix-collation",
+        "ai-sql-fix-collation-ci",
+        "go-update",
+        "ai-go-update",
         "gh-login",
         "ai-gh-login",
-        "create-default-labels",
-        "ai-create-default-labels",
-        "enable-workflows",
-        "ai-enable-workflows",
+        "remove-generated-sqlc",
+        "remove-generated-sqlc-ci",
+        "ai-remove-generated-sqlc",
+        "ai-remove-generated-sqlc-ci",
     ]],
+    decision = "forbidden",
+    justification = "Claude Code と Codex の設定で禁止されたリポジトリ・GitHub・DB・ツール環境の変更を実行しない",
+    match = [
+        "make tag-patch",
+        "make ai-tag-patch",
+        "make ai-db-local-migrate-down",
+        "make remove-generated-sqlc-ci",
+    ],
+    not_match = ["make help", "make ai-sql-lint"],
+)
+
+prefix_rule(
+    pattern = ["sh", ".codex/scripts/make-ai.sh", [
+        "ai-db-local-migrate-down",
+        "ai-db-test-migrate-down",
+    ]],
+    decision = "forbidden",
+    justification = "所有スロット経由でも既存マイグレーションをロールバックしない",
+    match = ["sh .codex/scripts/make-ai.sh ai-db-local-migrate-down"],
+    not_match = ["sh .codex/scripts/make-ai.sh ai-db-local-migrate-up"],
+)
+
+# DB の所有分離を外せる引数や worktree 削除は、固定引数の経路に含めない。
+prefix_rule(
+    pattern = ["make", ["slot-release", "ai-slot-release"]],
     decision = "prompt",
-    justification = "認証または GitHub 上の共有設定を変更する前に承認を求める",
+    justification = "worktree とそのコンテナを削除する前に確認する",
+)
+
+prefix_rule(
+    pattern = ["make", ["enable-workflows", "ai-enable-workflows"]],
+    decision = "prompt",
+    justification = "GitHub のワークフローを有効にする前に承認を求める",
 )
