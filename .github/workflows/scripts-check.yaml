@@ -30,6 +30,8 @@ on:
       - '.makefiles/agents/quiet.mk'
       - '.makefiles/go/test.mk'
       - '.codex/scripts/make-ai.sh'
+      - '.codex/hooks.json'
+      - '.agents/doc-router/**'
       - 'docs/**'
   workflow_dispatch:
 

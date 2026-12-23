@@ -20,7 +20,7 @@ set -eu
 
 SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 ROUTES="${SCRIPT_DIR}/routes.conf"
-REPO_ROOT=$(CDPATH='' cd -- "${SCRIPT_DIR}/../.." && pwd)
+REPO_ROOT=$(CDPATH='' cd -P -- "${SCRIPT_DIR}/../.." && pwd -P)
 
 # The object store REPO_ROOT shares with its worktrees, and the sole test for whether a path
 # belongs to this repository. Empty when git cannot answer, which narrows recognition to paths
@@ -149,7 +149,13 @@ verdict_line() {
   target=$1
   rel=$(to_relative "${target}")
   root=$(checkout_for "${target}")
+  render_verdict "${rel}" "${root}" "${rel}"
+}
 
+render_verdict() {
+  rel=$1
+  root=$2
+  label=$3
   readme=$(nearest_readme "${rel}" "${root}")
   matched=$(match_route "${rel}")
   docs=$(printf '%s' "${matched}" | cut -f1)
@@ -157,7 +163,7 @@ verdict_line() {
 
   [ -n "${readme}" ] || [ -n "${docs}" ] || return 0
 
-  line="${rel}:"
+  line="${label}:"
   [ -z "${readme}" ] || line="${line} governed by ${readme}"
   if [ -n "${docs}" ]; then
     [ -z "${readme}" ] || line="${line};"
@@ -167,28 +173,112 @@ verdict_line() {
   printf '%s' "${line}"
 }
 
+patch_paths() {
+  awk '
+    { sub(/\r$/, "") }
+    NR == 1 { if ($0 != "*** Begin Patch") exit; next }
+    complete { complete = 0; exit }
+    $0 == "*** End Patch" { complete = 1; next }
+    /^\*\*\* (Add|Update|Delete) File: / {
+      moved = /^\*\*\* Update File: /
+      sub(/^\*\*\* (Add|Update|Delete) File: /, "")
+      paths[++n] = $0
+      next
+    }
+    /^\*\*\* Move to: / && moved {
+      sub(/^\*\*\* Move to: /, "")
+      paths[++n] = $0
+    }
+    { moved = 0 }
+    END { if (complete) for (i = 1; i <= n; i++) print paths[i] }
+  '
+}
+
+physical_target() {
+  raw=$1
+  parent=$(dirname -- "${raw}")
+  suffix="/${raw##*/}"
+  while [ ! -d "${parent}" ]; do
+    next=$(dirname -- "${parent}")
+    [ "${next}" != "${parent}" ] || return 0
+    suffix="/${parent##*/}${suffix}"
+    parent=${next}
+  done
+  parent=$(CDPATH='' cd -P -- "${parent}" 2>/dev/null && pwd -P) || return 0
+  printf '%s%s\n' "${parent%/}" "${suffix}"
+}
+
+canonical_paths() {
+  base=$1
+  while IFS= read -r target; do
+    case "${target}" in
+      '') continue ;;
+      /*) printf '%s\n' "${target}" ;;
+      *) printf '%s/%s\n' "${base}" "${target}" ;;
+    esac
+  done | awk '
+    /[[:cntrl:]]/ { next }
+    {
+      depth = 0
+      count = split($0, parts, "/")
+      for (i = 1; i <= count; i++) {
+        if (parts[i] == "" || parts[i] == ".") continue
+        if (parts[i] == "..") { if (depth > 0) depth--; continue }
+        path[++depth] = parts[i]
+      }
+      if (!depth) next
+      for (i = 1; i <= depth; i++) printf "/%s", path[i]
+      printf "\n"
+    }
+  ' | while IFS= read -r absolute; do
+    physical_target "${absolute}"
+  done | awk '!seen[$0]++'
+}
+
+hook_verdict() {
+  absolute=$1
+  checkout=$(checkout_root "${absolute}")
+  [ -n "${checkout}" ] || return 0
+  case "${absolute}" in
+    "${checkout}/"*) relative=${absolute#"${checkout}"/} ;;
+    *) return 0 ;;
+  esac
+  if [ "${checkout}" = "${REPO_ROOT}" ]; then
+    render_verdict "${relative}" "${checkout}" "${relative}"
+  else
+    render_verdict "${relative}" "${checkout}" "${absolute}"
+  fi
+}
+
 run_hook() {
   # Without jq there is no way to read the payload. Staying silent is the right failure: the
   # alternative is an error notice on every single edit.
   command -v jq >/dev/null 2>&1 || exit 0
 
   payload=$(cat) || exit 0
-  paths=$(printf '%s' "${payload}" | jq -r '.tool_input.file_path // empty' 2>/dev/null) || exit 0
-  if [ -z "${paths}" ]; then
-    paths=$(printf '%s' "${payload}" | jq -r '.tool_input.command // empty' 2>/dev/null \
-      | awk '/^\*\*\* (Add|Update|Delete) File: / { sub(/^\*\*\* (Add|Update|Delete) File: /, ""); print }') || exit 0
+  file=$(printf '%s' "${payload}" | jq -r '.tool_input.file_path | strings | select(test("[[:cntrl:]]") | not)' 2>/dev/null) || exit 0
+  if [ -n "${file}" ]; then
+    base=${REPO_ROOT}
+    paths=${file}
+  else
+    base=$(printf '%s' "${payload}" | jq -r 'select(.tool_target_is_remote != true) | .cwd | strings | select(startswith("/") and (test("[[:cntrl:]]") | not))' 2>/dev/null) || exit 0
+    [ -n "${base}" ] || exit 0
+    base=$(CDPATH='' cd -P -- "${base}" 2>/dev/null && pwd -P) || exit 0
+    [ -n "$(checkout_root "${base%/}/.")" ] || exit 0
+    command=$(printf '%s' "${payload}" | jq -r '.tool_input.command | strings' 2>/dev/null) || exit 0
+    paths=$(printf '%s\n' "${command}" | patch_paths) || exit 0
   fi
-  [ -n "${paths}" ] || exit 0
+  targets=$(printf '%s\n' "${paths}" | canonical_paths "${base}") || exit 0
+  [ -n "${targets}" ] || exit 0
 
   context=''
   while IFS= read -r target; do
-    [ -n "${target}" ] || continue
-    line=$(verdict_line "${target}") || continue
+    line=$(hook_verdict "${target}") || continue
     [ -n "${line}" ] || continue
     context="${context}${context:+
 }${line}"
   done <<EOF
-${paths}
+${targets}
 EOF
   [ -n "${context}" ] || exit 0
 
