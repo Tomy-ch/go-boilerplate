@@ -30,6 +30,7 @@ on:
       - '.makefiles/agents/quiet.mk'
       - '.makefiles/go/test.mk'
       - '.codex/scripts/make-ai.sh'
+      - '.claude/scripts/graph-affected.ts'
       - '.codex/hooks.json'
       - '.agents/doc-router/**'
       - 'docs/**'
