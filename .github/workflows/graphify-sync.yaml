@@ -9,11 +9,6 @@ on:
       - release/**
       - hotfix/**
   workflow_dispatch:
-    inputs:
-      cold_start:
-        description: Regenerate structure without restoring a previous artifact
-        type: boolean
-        default: false
 
 permissions:
   contents: read
@@ -113,9 +108,9 @@ jobs:
           echo "${PWD}/.venv/bin" >> "$GITHUB_PATH"
 
       - name: Restore the previous shared graph
-        if: github.event_name != 'workflow_dispatch' || !inputs.cold_start
         env:
           GH_TOKEN: ${{ github.token }}
+          GRAPHIFY_ALLOW_COLD_START: ${{ github.event_name == 'workflow_dispatch' }}
         run: go run ./scripts/graphify-share seed
 
       - name: Re-extract changed code

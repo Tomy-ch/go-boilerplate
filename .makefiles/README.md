@@ -559,9 +559,10 @@ Check that the branch printed by the fetch matches the worktree base before quer
 generation commit, and the confirmed semantic commit when available. Compare those commits with
 the worktree base to judge freshness. The download prints the Actions run ID and writes the graph
 under `graphify-out/shared/`, which is already ignored. A failed download preserves the previous
-copy. If no artifact remains, dispatch Graphify Sync against the public branch with `cold_start`
-enabled to regenerate structure without restoring a prior artifact or using a model. Graphify
-Extract remains the manual path to refresh semantics.
+copy. If no artifact remains, dispatch Graphify Sync against the public branch to regenerate
+structure without a model. A manual Sync can start from the checked-out graph or from structure
+when the recent run search reaches its limit without a usable seed. Graphify Extract remains
+the manual path to refresh semantics.
 
 Running it locally instead is the escape hatch, not the default — the extraction is `/graphify
 --update` in your own assistant session, so it spends *your* plan quota rather than the project's,

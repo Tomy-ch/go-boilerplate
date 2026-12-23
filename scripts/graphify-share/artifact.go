@@ -3,7 +3,6 @@ package main
 import (
 	"cmp"
 	"encoding/json"
-	"fmt"
 	"io/fs"
 	"os"
 	"path"
@@ -58,7 +57,11 @@ type artifactRun struct {
 	Workflow   string    `json:"-"`
 }
 
-func fetchArtifact(run commandRunner, repo, branch, artifactName, destination string, compatible func(shareProvenance) error) (artifactResult, error) {
+func fetchArtifact(
+	run commandRunner,
+	repo, branch, artifactName, destination string,
+	compatible func(shareProvenance) error,
+) (artifactResult, error) {
 	if artifactName != userGraphArtifact && artifactName != seedGraphArtifact {
 		return artifactResult{}, errArtifactName
 	}
@@ -113,8 +116,7 @@ func listArtifactRuns(run commandRunner, repo, branch string) ([]artifactRun, bo
 			if item.Event != "push" && item.Event != "workflow_dispatch" {
 				continue
 			}
-			if item.Conclusion != "success" || item.Branch != branch || item.ID <= 0 || item.Attempt <= 0 ||
-				item.CreatedAt.IsZero() || !commitPattern.MatchString(item.Commit) {
+			if !validListedArtifactRun(item, branch) {
 				return nil, false, xerrors.Wrap(errArtifactRunResponse, workflow)
 			}
 			item.Workflow = workflow
@@ -132,7 +134,17 @@ func listArtifactRuns(run commandRunner, repo, branch string) ([]artifactRun, bo
 	return candidates, truncated, nil
 }
 
-func fetchArtifactRun(run commandRunner, candidate artifactRun, repo, artifactName, destination string, compatible func(shareProvenance) error) (artifactResult, error) {
+func validListedArtifactRun(run artifactRun, branch string) bool {
+	return run.Conclusion == "success" && run.Branch == branch && run.ID > 0 && run.Attempt > 0 &&
+		!run.CreatedAt.IsZero() && commitPattern.MatchString(run.Commit)
+}
+
+func fetchArtifactRun(
+	run commandRunner,
+	candidate artifactRun,
+	repo, artifactName, destination string,
+	compatible func(shareProvenance) error,
+) (artifactResult, error) {
 	staging, err := os.MkdirTemp(filepath.Dir(destination), ".graphify-download-")
 	if err != nil {
 		return artifactResult{}, xerrors.Wrap(err, "共有グラフの一時保存先を作成")
@@ -308,7 +320,7 @@ func artifactDestination(destination string) (string, error) {
 	if destination == "." || destination == ".." || filepath.Dir(destination) == destination {
 		return "", errArtifactDestination
 	}
-	if err := os.MkdirAll(filepath.Dir(destination), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(destination), shareDirMode); err != nil {
 		return "", xerrors.Wrap(err, "共有グラフの保存先の親ディレクトリを作成")
 	}
 
@@ -316,8 +328,12 @@ func artifactDestination(destination string) (string, error) {
 }
 
 func lockArtifactDestination(destination string) (*os.File, error) {
-	path := destination + ".lock"
-	lock, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0o600)
+	root, err := os.OpenRoot(filepath.Dir(destination))
+	if err != nil {
+		return nil, xerrors.Wrap(err, "共有グラフの保存先を開く")
+	}
+	defer func() { _ = root.Close() }()
+	lock, err := root.OpenFile(filepath.Base(destination)+".lock", os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, shareFileMode)
 	if err != nil {
 		return nil, xerrors.Wrap(err, "共有グラフのロックを開く")
 	}
@@ -388,7 +404,7 @@ func replaceArtifactDirectory(staging, destination string) error {
 	}
 	if err := os.Rename(staging, destination); err != nil {
 		if restoreErr := os.Rename(previous, destination); restoreErr != nil {
-			return xerrors.Join(err, xerrors.Wrap(restoreErr, fmt.Sprintf("共有グラフを復元できません。退避先は %s", previous)))
+			return xerrors.Join(err, xerrors.Wrap(restoreErr, "共有グラフを復元できません。退避先は "+previous))
 		}
 		return xerrors.Wrap(err, "検証済みの共有グラフを設置")
 	}

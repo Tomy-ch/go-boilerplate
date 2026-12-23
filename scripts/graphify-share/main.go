@@ -26,6 +26,8 @@ const (
 	publishedOutput = "tmp/graphify-share/publish"
 	semanticCache   = "cache/semantic"
 	pinFilename     = ".agents/graphify/spec-pin.toml"
+	shareDirMode    = 0o750
+	shareFileMode   = 0o600
 )
 
 var (
@@ -51,13 +53,13 @@ type shareProvenance struct {
 	Repository             string  `json:"repository"`
 	Branch                 string  `json:"branch"`
 	Workflow               string  `json:"workflow"`
-	RunID                  int64   `json:"run_id"`
-	RunAttempt             int     `json:"run_attempt"`
-	SourceCommit           string  `json:"source_commit"`
-	GraphCommit            string  `json:"graph_commit"`
-	PromptPin              string  `json:"prompt_pin"`
-	SemanticCommit         *string `json:"semantic_commit"`
-	SemanticDiffBaseCommit *string `json:"semantic_diff_base_commit"`
+	RunID                  int64   `json:"runId"`
+	RunAttempt             int     `json:"runAttempt"`
+	SourceCommit           string  `json:"sourceCommit"`
+	GraphCommit            string  `json:"graphCommit"`
+	PromptPin              string  `json:"promptPin"`
+	SemanticCommit         *string `json:"semanticCommit"`
+	SemanticDiffBaseCommit *string `json:"semanticDiffBaseCommit"`
 }
 
 func main() {
@@ -107,7 +109,7 @@ func runShare(args []string, env func(string) string, run commandRunner, out io.
 		}
 		digest := sha256.New()
 		for _, name := range files {
-			data, err := os.ReadFile(filepath.Join(graphOutput, name))
+			data, err := readShareFile(graphOutput, name)
 			if err != nil {
 				return xerrors.Wrap(err, "意味キャッシュを読み込めません")
 			}
@@ -135,7 +137,8 @@ func restoreSeed(env func(string) string, run commandRunner, out io.Writer) erro
 		return checkSeedCompatibility(p, env("GITHUB_SHA"), pinFilename, run)
 	}
 	result, err := fetchArtifact(run, "github.com/"+repository, branch, seedGraphArtifact, startingSeed, compatible)
-	if xerrors.Is(err, errNoArtifact) {
+	if xerrors.Is(err, errNoArtifact) ||
+		(xerrors.Is(err, errArtifactRunLimit) && env("GRAPHIFY_ALLOW_COLD_START") == "true") {
 		_, err = fmt.Fprintln(out, "有効な seed 成果物がありません。"+
 			"利用できる Git 追跡データか構造生成から開始します。")
 		return err
@@ -176,7 +179,7 @@ func copySeed(source, destination string) error {
 	if err != nil {
 		return err
 	}
-	files = append(files, "graph.json", "manifest.json")
+	files = append(files, graphArtifactFile, manifestArtifactFile)
 	for _, name := range files {
 		if err := copyBundleFile(filepath.Join(source, name), filepath.Join(destination, name)); err != nil {
 			return err
@@ -197,9 +200,9 @@ func commandOutput(name string, args ...string) (string, error) {
 	var command *exec.Cmd
 	switch name {
 	case "git":
-		command = exec.CommandContext(ctx, "git", args...)
+		command = exec.CommandContext(ctx, "git", args...) //nolint:gosec // Git の操作と引数は呼び出し元で組み立て、シェルには渡しません。
 	case "gh":
-		command = exec.CommandContext(ctx, "gh", args...)
+		command = exec.CommandContext(ctx, "gh", args...) //nolint:gosec // gh の読み取り操作とリポジトリ・ref は呼び出し元で検査します。
 	default:
 		return "", errShareCommand
 	}
@@ -214,9 +217,10 @@ func commandOutput(name string, args ...string) (string, error) {
 func buildProvenance(env func(string) string, run commandRunner, source, seed, pinPath string) (shareProvenance, error) {
 	runID, runErr := strconv.ParseInt(env("GITHUB_RUN_ID"), 10, 64)
 	attempt, attemptErr := strconv.Atoi(env("GITHUB_RUN_ATTEMPT"))
+	workflowRef, _, _ := strings.Cut(env("GITHUB_WORKFLOW_REF"), "@")
 	p := shareProvenance{
 		Version: 1, Repository: env("GITHUB_REPOSITORY"), Branch: env("GITHUB_REF_NAME"),
-		Workflow: filepath.Base(strings.SplitN(env("GITHUB_WORKFLOW_REF"), "@", 2)[0]),
+		Workflow: filepath.Base(workflowRef),
 		RunID:    runID, RunAttempt: attempt, SourceCommit: env("GITHUB_SHA"),
 	}
 	if runErr != nil || attemptErr != nil || runID <= 0 || attempt <= 0 ||
@@ -229,12 +233,12 @@ func buildProvenance(env func(string) string, run commandRunner, source, seed, p
 		return p, xerrors.Wrap(errBundleSource, "checkout HEAD と Actions SHA が一致しません")
 	}
 
-	graph, err := os.ReadFile(filepath.Join(source, "graph.json"))
+	graph, err := readShareFile(source, graphArtifactFile)
 	if err != nil {
 		return p, xerrors.Wrap(err, "graph.json を読み込めません")
 	}
 	var info struct {
-		BuiltAtCommit string `json:"built_at_commit"`
+		BuiltAtCommit string `json:"built_at_commit"` //nolint:tagliatelle // Graphify が生成する外部 JSON のキーです。
 	}
 	if json.Unmarshal(graph, &info) != nil || !commitPattern.MatchString(info.BuiltAtCommit) {
 		return p, errGraphCommit
@@ -257,7 +261,7 @@ func readPromptPin(path string) (string, error) {
 		return "", xerrors.Wrap(err, "抽出仕様の pin を読み込めません")
 	}
 	match := pinPattern.FindSubmatch(data)
-	if len(match) != 2 {
+	if match == nil {
 		return "", errPromptPin
 	}
 	return string(match[1]), nil
@@ -288,7 +292,10 @@ func applySemanticProvenance(p *shareProvenance, updated bool, run commandRunner
 	}
 	path := filepath.ToSlash(filepath.Join(source, semanticCache))
 	tracked, err := run("git", "ls-files", "--", path)
-	if err != nil || strings.TrimSpace(tracked) == "" {
+	if err != nil {
+		return xerrors.Wrap(err, "旧 Graphify キャッシュの追跡状況を取得できません")
+	}
+	if strings.TrimSpace(tracked) == "" {
 		return nil
 	}
 	legacy, err := run("git", "log", "-1", "--diff-filter=AM", "--format=%H", "--", path)
@@ -331,8 +338,8 @@ func writeBundles(source, destination string, p shareProvenance) error {
 	if err != nil {
 		return err
 	}
-	consumer := []string{"graph.json", "metadata.json"}
-	seed := append([]string{"graph.json", "metadata.json", "manifest.json"}, files...)
+	consumer := []string{graphArtifactFile, metadataArtifactFile}
+	seed := append([]string{graphArtifactFile, metadataArtifactFile, manifestArtifactFile}, files...)
 	for _, bundle := range []struct {
 		name  string
 		files []string
@@ -343,7 +350,7 @@ func writeBundles(source, destination string, p shareProvenance) error {
 				return err
 			}
 		}
-		if err := os.WriteFile(filepath.Join(dir, "provenance.json"), provenance, 0o600); err != nil {
+		if err := writeShareFile(dir, provenanceArtifactFile, provenance); err != nil {
 			return err
 		}
 	}
@@ -358,12 +365,31 @@ func copyBundleFile(source, destination string) error {
 	if !info.Mode().IsRegular() {
 		return errUnsafeBundleFile
 	}
-	data, err := os.ReadFile(source)
+	data, err := readShareFile(filepath.Dir(source), filepath.Base(source))
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Dir(destination), 0o750); err != nil {
+	dir := filepath.Dir(destination)
+	if err := os.MkdirAll(dir, shareDirMode); err != nil {
 		return err
 	}
-	return os.WriteFile(destination, data, 0o600)
+	return writeShareFile(dir, filepath.Base(destination), data)
+}
+
+func readShareFile(dir, name string) ([]byte, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+	return root.ReadFile(name)
+}
+
+func writeShareFile(dir, name string, data []byte) error {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = root.Close() }()
+	return root.WriteFile(name, data, shareFileMode)
 }

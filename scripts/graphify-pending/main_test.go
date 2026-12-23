@@ -131,7 +131,7 @@ func Test_run(t *testing.T) {
 
 			read := func(name string) ([]byte, error) {
 				if name == "provenance.json" {
-					return []byte(`{"semantic_diff_base_commit":null}`), nil
+					return []byte(`{"semanticDiffBaseCommit":null}`), nil
 				}
 
 				return staticRead(corpus)(name)
@@ -244,7 +244,7 @@ func Test_semanticBaseline(t *testing.T) {
 		t.Run("到達可能な配布メタデータのコミットを使う", func(t *testing.T) {
 			t.Parallel()
 
-			read := staticRead(map[string]string{file: `{"semantic_diff_base_commit":"` + id + `"}`})
+			read := staticRead(map[string]string{file: `{"semanticDiffBaseCommit":"` + id + `"}`})
 			var commands [][]string
 
 			got, err := semanticBaseline(file, cache, read, func(args ...string) (string, error) {
@@ -269,11 +269,11 @@ func Test_semanticBaseline(t *testing.T) {
 			body string
 			want error
 		}{
-			"空欄の基点":        {`{"semantic_diff_base_commit":""}`, errNoBaseline},
+			"空欄の基点":        {`{"semanticDiffBaseCommit":""}`, errNoBaseline},
 			"基点が記録されていない":  {`{}`, errNoBaseline},
 			"JSON が壊れている":  {`{`, errMalformedProvenance},
-			"オブジェクト ID 以外": {`{"semantic_diff_base_commit":"HEAD"}`, errMalformedProvenance},
-			"基点の型が不正":      {`{"semantic_diff_base_commit":42}`, errMalformedProvenance},
+			"オブジェクト ID 以外": {`{"semanticDiffBaseCommit":"HEAD"}`, errMalformedProvenance},
+			"基点の型が不正":      {`{"semanticDiffBaseCommit":42}`, errMalformedProvenance},
 		} {
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
@@ -301,7 +301,7 @@ func Test_semanticBaseline(t *testing.T) {
 			var exitErr *exec.ExitError
 			require.ErrorAs(t, cmdErr, &exitErr)
 
-			read := staticRead(map[string]string{file: `{"semantic_diff_base_commit":"` + id + `"}`})
+			read := staticRead(map[string]string{file: `{"semanticDiffBaseCommit":"` + id + `"}`})
 			_, err := semanticBaseline(file, cache, read, func(...string) (string, error) { return "", cmdErr })
 
 			require.ErrorIs(t, err, errNoBaseline)
@@ -311,7 +311,7 @@ func Test_semanticBaseline(t *testing.T) {
 			t.Parallel()
 
 			sentinel := xerrors.New("Git がありません")
-			read := staticRead(map[string]string{file: `{"semantic_diff_base_commit":"` + id + `"}`})
+			read := staticRead(map[string]string{file: `{"semanticDiffBaseCommit":"` + id + `"}`})
 			_, err := semanticBaseline(file, cache, read, func(...string) (string, error) { return "", sentinel })
 
 			require.ErrorIs(t, err, sentinel)

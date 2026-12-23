@@ -102,8 +102,10 @@ var requiredArtifactFiles = []string{"graph.json", "metadata.json", "provenance.
 var homePrefixes = []string{"/Users/", "/home/", "/root/", `C:\Users\`}
 
 // pinLine は pin ファイルの `key = "value"` 行。
-var pinLine = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*"([^"]*)"$`)
-var semanticArtifactName = regexp.MustCompile(`^[0-9a-f]{64}\.json$`)
+var (
+	pinLine              = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*"([^"]*)"$`)
+	semanticArtifactName = regexp.MustCompile(`^[0-9a-f]{64}\.json$`)
+)
 
 var (
 	// errUnexpectedTracked は、追跡してよい成果物の一覧に無いものが追跡されていることを表す。

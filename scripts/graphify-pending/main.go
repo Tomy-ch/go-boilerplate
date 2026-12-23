@@ -60,8 +60,10 @@ const (
 )
 
 // docExtensions は graphify が意味論抽出の対象とする拡張子（graphify.detect の DOC_EXTENSIONS）。
-var docExtensions = []string{".md", ".mdx", ".qmd", ".skill", ".txt", ".rst", ".html", ".yaml", ".yml"}
-var commitObjectID = regexp.MustCompile(`^(?:[a-f0-9]{40}|[a-f0-9]{64})$`)
+var (
+	docExtensions  = []string{".md", ".mdx", ".qmd", ".skill", ".txt", ".rst", ".html", ".yaml", ".yml"}
+	commitObjectID = regexp.MustCompile(`^(?:[a-f0-9]{40}|[a-f0-9]{64})$`)
+)
 
 var (
 	// errManifestUnreadable は、manifest を読めないことを表す。読めないまま 0 件と報告すると、
@@ -161,7 +163,7 @@ func semanticBaseline(provenance, cachePath string, read func(string) ([]byte, e
 	}
 
 	var metadata struct {
-		Commit string `json:"semantic_diff_base_commit"` //nolint:tagliatelle // Graphify 配布成果物のスキーマと一致させる。
+		Commit string `json:"semanticDiffBaseCommit"`
 	}
 	if err := json.Unmarshal(body, &metadata); err != nil {
 		return "", xerrors.Wrap(errMalformedProvenance, err.Error())

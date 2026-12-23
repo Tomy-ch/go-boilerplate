@@ -546,8 +546,7 @@ Reusable composite actions live under [`.github/actions/`](../actions/):
   contains the graph, export metadata, and provenance. The seed also carries the manifest
   and the pinned semantic cache. The artifact name includes the run attempt so reruns leave
   earlier attempts intact. Consumers select an artifact from a successful run for the chosen
-  branch. A manual Sync with `cold_start` enabled can regenerate structure without a model after
-  artifacts expire.
+  branch. A manual Sync can regenerate structure without a model after artifacts expire.
   GitHub keeps one waiting run per branch in this group. If a later push replaces a queued manual
   Extract, dispatch Extract again after the pending Sync completes.
 - Graphify Extract measures pending documents and fingerprints the semantic cache before and after

@@ -84,7 +84,7 @@ skill directory. Those subcommands are additionally routed to `ask` in `settings
 reading `graphify --help` surfaces them for a human decision instead of running them.
 
 Fetch the shared graph for the current worktree with `make graphify-fetch`. It requires GitHub
-read access and writes to `graphify-out/shared/`. Check the resolved branch and generation
+read access and writes to the ignored shared-output directory. Check the resolved branch and generation
 commits as described in [the Graphify Make targets](../.makefiles/README.md#makefilesgraphify-group).
 Pass `--graph graphify-out/shared/graph.json` when querying the downloaded graph.
 

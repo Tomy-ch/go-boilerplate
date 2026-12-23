@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +10,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go-boilerplate/pkg/xerrors"
 )
 
 func Test_runShare(t *testing.T) {
@@ -178,7 +179,7 @@ func Test_applySemanticProvenance(t *testing.T) {
 			assert.Contains(t, args, "--diff-filter=AM")
 			return legacy + "\n", nil
 		default:
-			return "", errors.New("unexpected Git command")
+			return "", xerrors.New("unexpected Git command")
 		}
 	}
 	p := shareProvenance{Workflow: "graphify-sync.yaml", SourceCommit: sourceSHA, PromptPin: "d5fd89c46bb5"}
@@ -188,8 +189,8 @@ func Test_applySemanticProvenance(t *testing.T) {
 	assert.Equal(t, legacy, *p.SemanticDiffBaseCommit)
 
 	baseline := strings.Repeat("c", 40)
-	testShareFile(t, seed, "provenance.json", `{"prompt_pin":"d5fd89c46bb5","semantic_commit":"`+legacy+
-		`","semantic_diff_base_commit":"`+baseline+`"}`)
+	testShareFile(t, seed, "provenance.json", `{"promptPin":"d5fd89c46bb5","semanticCommit":"`+legacy+
+		`","semanticDiffBaseCommit":"`+baseline+`"}`)
 	require.NoError(t, applySemanticProvenance(&p, true, nil, source, seed))
 	require.NotNil(t, p.SemanticCommit)
 	assert.Equal(t, legacy, *p.SemanticCommit)
@@ -251,14 +252,23 @@ func TestGraphifySourceMake(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	script := filepath.Join(dir, "go")
-	stub := "#!/bin/sh\n" +
-		"[ \"$*\" = 'run ./scripts/graphify-share resolve' ] || exit 2\n" +
+	makefile, err := filepath.Abs(filepath.Join("..", "..", ".makefiles", "graphify", "export.mk"))
+	require.NoError(t, err)
+	require.NoError(t, os.Symlink("/bin/sh", filepath.Join(dir, "go")))
+	stub := "[ \"$*\" = './scripts/graphify-share resolve' ] || exit 2\n" +
 		"printf '%s\\n' \"$GRAPHIFY_BRANCH\"\n"
-	require.NoError(t, os.WriteFile(script, []byte(stub), 0o700))
+	testShareFile(t, dir, "run", stub)
 
-	cmd := exec.CommandContext(t.Context(), "make", "--no-print-directory", "-f", ".makefiles/graphify/export.mk", "graphify-source-branch", "GRAPHIFY_BRANCH=release/v2.3.0")
-	cmd.Dir = filepath.Join("..", "..")
+	cmd := exec.CommandContext(
+		t.Context(),
+		"make",
+		"--no-print-directory",
+		"-f",
+		makefile,
+		"graphify-source-branch",
+		"GRAPHIFY_BRANCH=release/v2.3.0",
+	)
+	cmd.Dir = dir
 	cmd.Env = append(os.Environ(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	out, err := cmd.Output()
 	require.NoError(t, err)
@@ -271,4 +281,32 @@ func testShareFile(t *testing.T, dir, name, content string) {
 	path := filepath.Join(dir, name)
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
 	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+}
+
+func Test_readShareFile(t *testing.T) {
+	t.Parallel()
+
+	parent := t.TempDir()
+	dir := filepath.Join(parent, "share")
+	testShareFile(t, dir, "graph.json", "{}")
+	testShareFile(t, parent, "elsewhere.json", "outside share")
+
+	data, err := readShareFile(dir, "graph.json")
+	require.NoError(t, err)
+	assert.JSONEq(t, "{}", string(data))
+	_, err = readShareFile(dir, "../elsewhere.json")
+	require.Error(t, err)
+}
+
+func Test_writeShareFile(t *testing.T) {
+	t.Parallel()
+
+	parent := t.TempDir()
+	dir := filepath.Join(parent, "share")
+	require.NoError(t, os.Mkdir(dir, shareDirMode))
+
+	require.NoError(t, writeShareFile(dir, provenanceArtifactFile, []byte("{}")))
+	assert.FileExists(t, filepath.Join(dir, provenanceArtifactFile))
+	require.Error(t, writeShareFile(dir, "../elsewhere.json", []byte("{}")))
+	assert.NoFileExists(t, filepath.Join(parent, "elsewhere.json"))
 }
