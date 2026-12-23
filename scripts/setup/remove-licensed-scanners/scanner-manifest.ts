@@ -137,7 +137,7 @@ export const SCANNER_DOMAINS: readonly ScannerDomain[] = [
       ".github/workflows/licensed-scanners-removal-check.yaml",
       "scripts/setup/remove-licensed-scanners",
     ],
-    pinKeys: ["github/codeql-action@v4.39.3"],
+    pinKeys: ["github/codeql-action@v4.39.7"],
     egressJobs: [
       'code-ql.yaml:codeql',
       'licensed-scanners-removal-check.yaml:licensed-scanners-removal-check',
