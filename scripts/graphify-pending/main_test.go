@@ -232,7 +232,7 @@ func Test_semanticBaseline(t *testing.T) {
 			t.Parallel()
 
 			got, err := semanticBaseline("", cache, staticRead(nil), func(args ...string) (string, error) {
-				assert.Equal(t, []string{"log", "-1", "--format=%H", "--", cache}, args)
+				assert.Equal(t, []string{"log", "-1", "--diff-filter=AM", "--format=%H", "--", cache}, args)
 
 				return id + "\n", nil
 			})
@@ -456,10 +456,13 @@ func Test_lastSemanticCommit(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("改行を落としたコミットハッシュを返す", func(t *testing.T) {
+		t.Run("キャッシュの追加または変更のコミットを返す", func(t *testing.T) {
 			t.Parallel()
 
-			got, err := lastSemanticCommit("cache", func(...string) (string, error) { return "abc123\n", nil })
+			got, err := lastSemanticCommit("cache", func(args ...string) (string, error) {
+				assert.Contains(t, args, "--diff-filter=AM")
+				return "abc123\n", nil
+			})
 
 			require.NoError(t, err)
 			assert.Equal(t, "abc123", got)
