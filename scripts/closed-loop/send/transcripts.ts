@@ -23,13 +23,15 @@ function inside(directory: string, target: string): boolean {
 
 function regularTranscript(file: string): string | undefined {
   try {
-    if (fs.realpathSync(path.dirname(file)) !== path.dirname(file)) return undefined;
-    const before = fs.lstatSync(file);
-    if (!before.isFile()) return undefined;
-    const descriptor = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK | fs.constants.O_NOFOLLOW);
+    const descriptor = fs.openSync(
+      file,
+      fs.constants.O_RDONLY | fs.constants.O_NONBLOCK | fs.constants.O_NOFOLLOW | fs.constants.O_NOCTTY,
+    );
     try {
       const opened = fs.fstatSync(descriptor);
-      if (!opened.isFile() || opened.dev !== before.dev || opened.ino !== before.ino || fs.realpathSync(file) !== file) return undefined;
+      if (!opened.isFile() || fs.realpathSync(file) !== file) return undefined;
+      const named = fs.lstatSync(file);
+      if (opened.dev !== named.dev || opened.ino !== named.ino) return undefined;
       return fs.readFileSync(descriptor, "utf8");
     } finally {
       fs.closeSync(descriptor);

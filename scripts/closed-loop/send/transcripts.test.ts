@@ -174,9 +174,11 @@ describe("sessionFactsFor", () => {
         { at: 120, cwd: checkout, id: "s1" },
         { at: 125, cwd: fixture, id: "s1" },
         { at: 130, cwd: checkout, id: "s2" },
+        { at: 135, cwd: checkout, id: "s1" },
+        { at: 136, cwd: fixture, id: "s1" },
       ]);
       writeClaude("s2", [{ at: 120, cwd: checkout, id: "s2" }]);
-      expect(read({ claudeSessionId: "s1" })?.facts.prompts).toBe(1);
+      expect(read({ claudeSessionId: "s1" })?.events.map(({ at }) => at)).toEqual([120, 135]);
       expect(read({})).toBeUndefined();
       expect(read({ claudeSessionId: "bad/id" })).toBeUndefined();
       expect(sessionFactsFor({ id: "w", marks: {}, claudeSessionId: "s1" }, checkout, undefined, home, 100, 200)).toBeUndefined();
@@ -184,7 +186,7 @@ describe("sessionFactsFor", () => {
       fs.appendFileSync(original, "\n" + JSON.stringify({
         type: "user", timestamp: new Date(141_000).toISOString(), sessionId: "s1", message: { content: "合成データ" },
       }));
-      expect(read({ claudeSessionId: "s1" })?.facts.prompts).toBe(1);
+      expect(read({ claudeSessionId: "s1" })?.facts.prompts).toBe(2);
       fs.unlinkSync(original);
       fs.symlinkSync(path.join(claude, "s2.jsonl"), original);
       expect(read({ claudeSessionId: "s1" })).toBeUndefined();
