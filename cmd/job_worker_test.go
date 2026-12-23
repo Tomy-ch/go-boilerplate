@@ -32,7 +32,9 @@ func Test_newJobCommand(t *testing.T) {
 
 		t.Run("固有フラグの後の共通フラグだけを取り除く", func(t *testing.T) {
 			t.Parallel()
-			requireJobArgs(t, []string{"outbox-gc", "--limit", "100", "--timeout=5s", "--dry-run", "--limit", "200"}, []string{"--limit", "100", "--dry-run", "--limit", "200"}, 5*time.Second)
+			input := []string{"outbox-gc", "--limit", "100", "--timeout=5s", "--dry-run", "--limit", "200"}
+			expected := []string{"--limit", "100", "--dry-run", "--limit", "200"}
+			requireJobArgs(t, input, expected, 5*time.Second)
 		})
 
 		t.Run("区切り後の共通フラグとヘルプをそのまま渡す", func(t *testing.T) {
@@ -59,6 +61,16 @@ func Test_newJobCommand(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("引数がなければジョブを起動しない", func(t *testing.T) {
+			t.Parallel()
+			cmd := newJobCommand(func(context.Context, string, []string, time.Duration) error {
+				t.Fatal("ジョブ名がないままジョブを起動しました")
+				return nil
+			})
+			_, err := executeCLICommand(t, cmd)
+			require.ErrorContains(t, err, "ジョブ名")
+		})
 
 		t.Run("固有フラグだけではジョブ名として扱わない", func(t *testing.T) {
 			t.Parallel()
