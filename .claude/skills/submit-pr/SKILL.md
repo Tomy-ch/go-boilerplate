@@ -326,7 +326,8 @@ Record the PR head SHA and base branch with the result. Resolve the live base ti
 - If the PR is no longer open, report its state. If the read fails or mergeability is `UNKNOWN`, re-read after a short delay. Report a persistent read error or unknown result as unverified.
 - If `mergeable` is `CONFLICTING` or `mergeStateStatus` is `DIRTY`, report the conflict and the observed checks. Use the PR's actual base and the existing base-sync and `resolve-merge` procedure when authorized. Recheck the head, base, and CI once the resolution is pushed.
 - If no checks are reported, or an expected check is absent, inspect workflow triggers and runs for the current head (`gh run list --commit <head-sha>`) after allowing for scheduling. Report which checks have not appeared or why none are expected. An empty result does not satisfy an expected check.
-- When expected checks are queued or running, watch them with `gh pr checks <pr> --watch`. If progress stalls or the watch returns, re-read the PR before relying on the result. A changed head or base requires a fresh check. Report failures, and use only the completed results for the verified head and base as acceptance evidence.
+- When expected checks are queued or running, watch them with `gh pr checks <pr> --watch`. If progress stalls or the watch returns, re-read the PR before relying on the result. A changed head or base requires a fresh check.
+- If a check fails on the initial read or during the watch, follow [Resume after a transient CI failure](#resume-after-a-transient-ci-failure) when eligible. Report failures, and use only the completed results for the verified head and base as acceptance evidence.
 
 For the create path:
 
@@ -347,6 +348,13 @@ PR を更新しました: <url>
 CI 委譲: <なし / ci-first。gh pr checks の最終結果>
 Issue 紐付け: <issue URL — 確認済み（Closes / Development） / 保留（理由）>
 ```
+
+### Resume after a transient CI failure
+
+1. Open the run linked by the current PR check. Match the run's head SHA to the PR head, or verify the tested merge commit against the current head and base. If a run's PR association is present, confirm it also matches. For checks that test a merged tree, verify that the tested base is still current before retrying. Record the head, base branch and live base tip, run ID, attempt, and minimal evidence from the failed step. If the PR or base moved, verify the new checks. If this failure already has a later attempt, follow that attempt.
+2. Start a retry only for attempt 1, with a verified head and base, when the log isolates a transient external failure before the relevant check produced a verdict, such as a registry returning HTTP 502 during setup. Verify that every failed job included in the retry has that explanation and that rerunning it and its dependent jobs is safe. Test or lint findings, unclear causes, and workflows that could repeat a deployment or publication stay on the normal failure path.
+3. Use `gh run rerun <run-id> --failed --repo <owner/repo>` with existing authorization. This retains the original run's commit and ref and includes dependent jobs. If the request returns an ambiguous error, re-read the run's attempt and status after allowing for scheduling. Follow a new attempt when one appears. If submission remains uncertain, report it as unverified and keep the retry pending.
+4. Follow the new attempt to completion and re-read the PR checks for the same head and base. Record the original failure and retry result. A repeated failure or unverified result stays pending for diagnosis, and the Development link stays pending with it. See [GitHub's rerun behavior](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs).
 
 ## Step 9. Post-PR Review (confirm)
 
