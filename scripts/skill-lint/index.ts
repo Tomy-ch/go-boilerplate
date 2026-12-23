@@ -324,9 +324,13 @@ for (const rel of markdownFiles) {
 }
 for (const rel of codexMarkdownFiles) {
   const content = readFile(rel);
+// doc-pair:replace-begin
   if (!rel.endsWith(".ja.md")) {
     findings.push(...checkReferences(rel, content, resolvers));
   }
+// doc-pair:replace-with
+// =   findings.push(...checkReferences(rel, content, resolvers));
+// doc-pair:replace-end
   findings.push(...checkSectionReferences(rel, content, codexSections));
 }
 

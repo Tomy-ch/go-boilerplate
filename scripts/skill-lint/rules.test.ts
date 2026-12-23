@@ -393,8 +393,8 @@ describe("checkReferences", () => {
   });
 
   describe("異常系", () => {
-    it("Codex の文書にある架空の静音ターゲットと欠落パスを報告する", () => {
-      const file = ".codex/skills/a/SKILL.md";
+    it.each([".claude", ".codex"])("%s の文書にある架空の静音ターゲットと欠落パスを報告する", (root) => {
+      const file = `${root}/skills/a/SKILL.md`;
       const index = collectMakeTargets(["ai-%:\nlint:\nnew-migrate-%:"]);
       const findings = checkReferences(file, doc(
         "`make ai-lint`",
