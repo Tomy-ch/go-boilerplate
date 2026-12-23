@@ -36,7 +36,7 @@ accepted
 | PyPI から入れる CLI ツール | 7 日 | `scripts/tool-cooldown` が `python/*.in` の宣言を読む（[ADR-0084](0084-mise-ssot-drift-gate.ja.md)） |
 | GitHub Actions | 14 日 | `PIN_ACTIONS_MIN_AGE_DAYS`（`scripts/pin-actions` が強制） |
 | コンテナイメージ | 14 日 | `PIN_IMAGES_MIN_AGE_DAYS`（`scripts/pin-images` が強制） |
-| Dependabot | 5 / 7 / 30 日（patch / minor / major） | `.github/dependabot.yml` の cooldown |
+| Dependabot | Go と npm は 7 日（メジャー更新は 30 日）、Docker と GitHub Actions は 14 日 | `.github/dependabot.yml` の cooldown |
 
 mise の行が 2 段になっているのは、ツールではなく backend の性質で決まるためである。GitHub リリース経由の版は tag を別 commit へ付け替えられるため `pin-actions` / `pin-images` と同じ窓を採り、パッケージレジストリ経由の版は公開が immutable なので短いほうの窓を採る。
 

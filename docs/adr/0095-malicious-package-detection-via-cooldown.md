@@ -58,7 +58,7 @@ corrects a compromise rather than by blast radius:
 | CLI tools installed from PyPI | 7 days | `scripts/tool-cooldown`, reading the `python/*.in` declarations ([ADR-0084](0084-mise-ssot-drift-gate.md)) |
 | GitHub Actions | 14 days | `PIN_ACTIONS_MIN_AGE_DAYS`, enforced by `scripts/pin-actions` |
 | Container images | 14 days | `PIN_IMAGES_MIN_AGE_DAYS`, enforced by `scripts/pin-images` |
-| Dependabot | 5 / 7 / 30 days (patch / minor / major) | cooldown in `.github/dependabot.yml` |
+| Dependabot | 7 days for Go and npm (30 for major updates), 14 days for Docker and GitHub Actions | cooldown in `.github/dependabot.yml` |
 
 The two tiers in the mise row come from the backend rather than the tool: a version resolved
 through a GitHub release gets the same window as `pin-actions` / `pin-images`, because a tag can
