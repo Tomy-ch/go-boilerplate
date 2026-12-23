@@ -224,6 +224,11 @@ describe("isSubstantive", () => {
       expect(isSubstantive(w, { prompts: 0, toolCalls: 5 })).toBe(true);
     });
 
+    it("発話数が未観測でもツール呼出があれば送る", () => {
+      const w = windowOf({ openedAt: [100], closedAt: [200] });
+      expect(isSubstantive(w, { toolCalls: 5 })).toBe(true);
+    });
+
     it("打刻があれば活動が 0 でも送るに値する", () => {
       const w = windowOf({ openedAt: [100], reviewStartedAt: [150], closedAt: [200] });
       expect(isSubstantive(w, { prompts: 0, toolCalls: 0 })).toBe(true);

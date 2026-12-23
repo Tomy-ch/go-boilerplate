@@ -55,7 +55,7 @@ export type SessionFacts = {
   readonly startedAt?: number;
   readonly endedAt?: number;
   readonly branches: readonly string[];
-  readonly prompts: number;
+  readonly prompts?: number;
   readonly toolCalls: number;
   readonly interrupts: number;
   readonly compactions: number;
@@ -251,8 +251,8 @@ function tally(events: readonly Event[]): Tally {
  * イベント列を 1 セッションぶんの事実に畳む。
  *
  * @remarks
- * `skillCalls` と `toolFailures` は、そのクライアントで観測できる場合にのみ生えます。
- * Codex は前者を観測できないため常に `undefined` になり、「0 回」とは区別されます。
+ * Codex のログには `user_message` がない形式もあり、ユーザー役の項目には環境情報も含まれます。
+ * Codex で発話イベントが記録されていない場合、`prompts` は `undefined` です。
  */
 export function summarizeSession(client: Client, events: readonly Event[]): SessionFacts {
   const times = events.map((e) => e.at);
@@ -265,7 +265,7 @@ export function summarizeSession(client: Client, events: readonly Event[]): Sess
     startedAt: times.length > 0 ? Math.min(...times) : undefined,
     endedAt: times.length > 0 ? Math.max(...times) : undefined,
     branches,
-    prompts,
+    prompts: client === "codex" && prompts === 0 ? undefined : prompts,
     toolCalls,
     interrupts,
     compactions,
