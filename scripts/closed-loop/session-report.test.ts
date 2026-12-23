@@ -104,7 +104,10 @@ describe("sessionReport", () => {
 
     it("Claude の観測上のゼロと、Codex の未観測を区別する", () => {
       write(claude, "prompt.jsonl", prompt());
-      expect(sessionReport(claude, codex, period, declared).uncalledSkills).toEqual(declared);
+      const claudeOnly = sessionReport(claude, codex, period, declared);
+      expect(claudeOnly.summary.skillCalls).toEqual({});
+      expect(claudeOnly.uncalledSkills).toHaveLength(declared.length);
+      expect(claudeOnly.uncalledSkills).toEqual(expect.arrayContaining(declared));
       write(codex, "session.jsonl", {
         ...prompt(), type: "event_msg", payload: { type: "user_message" },
       });
