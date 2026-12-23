@@ -196,11 +196,17 @@ export type WindowEvents = {
  * 解析できない行は捨てます。1 行のために窓ぶんの集計を落とすと、観測できたはずの窓が
  * まるごと消えます。
  */
-export function foldWindowEvents(contents: readonly string[], period: Period, client: Client = "claude"): WindowEvents {
+export function foldWindowEvents(
+  contents: readonly string[],
+  period: Period,
+  client: Client = "claude",
+  belongs: (event: Event) => boolean = () => true,
+): WindowEvents {
   const events: Event[] = [];
   const sessions = new Set<string>();
   const parseLine = client === "codex" ? parseCodexLine : parseClaudeLine;
-  const eventsInPeriod = (line: string) => parseLine(line).filter((event) => withinPeriod(event.at, period));
+  const eventsInPeriod = (line: string) => parseLine(line)
+    .filter((event) => withinPeriod(event.at, period) && belongs(event));
   for (const [index, content] of contents.entries()) {
     for (const event of content.split("\n").flatMap(eventsInPeriod)) {
       events.push(event);

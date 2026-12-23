@@ -52,6 +52,12 @@ first edit is worth having, and worth knowing it was recovered.
 The moments themselves and the reasoning for each are in `.agents/closed-loop/marks.sh`, which is
 where they belong: the script is what a later reader will open when they wonder why a mark exists.
 
+Claude hooks associate each window with a session ID. Codex windows use the recorded rollout from
+the configured Codex home and verify its session metadata against the checkout. If a rollout was
+archived, the reader can use the same filename in the archive. Transcript totals exclude the
+opening and closing seconds because the marks record whole seconds. A missing or unverified session
+leaves transcript metrics unavailable. Recorded phase marks remain usable.
+
 ### Reading negative phase intervals
 
 Each phase uses the first recorded stamp of its endpoints and follows the declared order in

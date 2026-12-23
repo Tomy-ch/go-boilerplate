@@ -1,0 +1,241 @@
+import { execFileSync, spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Window } from "../windows";
+import { sessionFactsFor } from "./transcripts";
+
+let fixture: string;
+let checkout: string;
+let home: string;
+let claude: string;
+let active: string;
+let archive: string;
+
+beforeEach(() => {
+  fixture = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "loop-transcripts-")));
+  checkout = path.join(fixture, "worktree");
+  home = path.join(fixture, "codex");
+  claude = path.join(fixture, "claude");
+  active = path.join(home, "sessions", "2026", "12", "24", "rollout-c1.jsonl");
+  archive = path.join(home, "archived_sessions", path.basename(active));
+  for (const dir of [checkout, claude, path.dirname(active), path.dirname(archive)]) {
+    fs.mkdirSync(dir, { recursive: true });
+  }
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  fs.rmSync(fixture, { recursive: true, force: true });
+});
+
+function writeCodex(file: string, cwd: string, id = "c1"): void {
+  fs.writeFileSync(file, [
+    { type: "session_meta", payload: { id, cwd } },
+    { type: "event_msg", timestamp: new Date(120_000).toISOString(), payload: { type: "user_message" } },
+  ].map((event) => JSON.stringify(event)).join("\n"));
+}
+
+function writeClaude(sessionId: string, events: ReadonlyArray<{ at: number; cwd: string; id: string }>): void {
+  fs.writeFileSync(path.join(claude, `${sessionId}.jsonl`), events.map(({ at, cwd, id }) => JSON.stringify({
+    type: "user", timestamp: new Date(at * 1000).toISOString(), cwd, sessionId: id,
+    message: { content: "合成データ" },
+  })).join("\n"));
+}
+
+function read(fields: Partial<Window>, from = 100, to = 200) {
+  return sessionFactsFor({ id: "w1", marks: {}, ...fields }, checkout, claude, home, from, to);
+}
+
+describe("sessionFactsFor", () => {
+  describe("正常系", () => {
+    it("許可領域の同じ checkout とセッションの Codex ログを集計する", () => {
+      writeCodex(active, checkout);
+      expect(read({ codexTranscript: active, codexSessionId: "c1" })?.facts.prompts).toBe(1);
+    });
+
+    it("元ファイルが移動した場合は同じ名前のアーカイブを照合する", () => {
+      writeCodex(archive, checkout);
+      expect(read({ codexTranscript: active, codexSessionId: "c1" })?.facts.prompts).toBe(1);
+      expect(read({ codexTranscript: archive })?.facts.prompts).toBe(1);
+    });
+
+    it("Codex home の別名でも実パスと設定上のパスを読める", () => {
+      const alias = path.join(fixture, "home-alias");
+      fs.symlinkSync(home, alias);
+      writeCodex(active, checkout);
+      const contents = (file: string) =>
+        sessionFactsFor({ id: "w1", marks: {}, codexTranscript: file }, checkout, claude, alias, 100, 200);
+      expect(contents(active)?.facts.prompts).toBe(1);
+      expect(contents(path.join(alias, path.relative(home, active)))?.facts.prompts).toBe(1);
+    });
+
+    it("同一 checkout のサブディレクトリで開始した Codex ログを数える", () => {
+      execFileSync("git", ["init", "--quiet", checkout]);
+      const nested = path.join(checkout, "subdirectory");
+      fs.mkdirSync(nested);
+      writeCodex(active, nested);
+      expect(read({ codexTranscript: active })?.facts.prompts).toBe(1);
+      expect(read({ codexTranscript: active }, 130, 140)).toBeUndefined();
+    });
+
+    it("対象外 checkout の turn_context を窓の開始前から追跡する", () => {
+      fs.writeFileSync(active, [
+        { type: "session_meta", payload: { id: "c1", cwd: checkout } },
+        { type: "turn_context", timestamp: new Date(90_000).toISOString(), payload: { cwd: fixture } },
+        { type: "event_msg", timestamp: new Date(120_000).toISOString(), payload: { type: "user_message" } },
+        { type: "turn_context", timestamp: new Date(130_000).toISOString(), payload: { cwd: checkout } },
+        { type: "event_msg", timestamp: new Date(140_000).toISOString(), payload: { type: "user_message", cwd: fixture } },
+        { type: "event_msg", timestamp: new Date(150_000).toISOString(), payload: { type: "user_message" } },
+      ].map((event) => JSON.stringify(event)).join("\n"));
+      expect(read({ codexTranscript: active, codexSessionId: "c1" })?.events.map(({ at }) => at)).toEqual([150]);
+    });
+  });
+
+  describe("異常系", () => {
+    it("形式の異なるパス、境界の不足、ディレクトリを欠測にする", () => {
+      expect(read({ codexSessionId: "c1" })).toBeUndefined();
+      expect(read({ codexTranscript: "relative.jsonl" })).toBeUndefined();
+      expect(read({ codexTranscript: active + ".bak" })).toBeUndefined();
+      expect(read({ codexTranscript: archive })).toBeUndefined();
+      expect(sessionFactsFor({ id: "w", marks: {} }, checkout, claude, home, undefined, 200)).toBeUndefined();
+      expect(sessionFactsFor({ id: "w", marks: {} }, checkout, claude, home, 100, undefined)).toBeUndefined();
+      fs.mkdirSync(active);
+      expect(read({ codexTranscript: active })).toBeUndefined();
+    });
+
+    it("許可領域内の別名ディレクトリは辿らない", () => {
+      writeCodex(active, checkout);
+      const alias = path.join(home, "sessions", "alias");
+      fs.symlinkSync(path.dirname(active), alias);
+      expect(read({ codexTranscript: path.join(alias, path.basename(active)) })).toBeUndefined();
+    });
+
+    it("開いた記述子の種類またはファイル識別子が変われば読まない", () => {
+      writeCodex(active, checkout);
+      writeCodex(archive, checkout);
+      const stat = vi.spyOn(fs, "fstatSync");
+      stat.mockImplementationOnce(() => fs.statSync(checkout));
+      expect(read({ codexTranscript: active })).toBeUndefined();
+      stat.mockImplementationOnce(() => fs.statSync(archive));
+      expect(read({ codexTranscript: active })).toBeUndefined();
+      stat.mockImplementationOnce(() => ({ ...fs.statSync(active), dev: -1, isFile: () => true }) as fs.Stats);
+      expect(read({ codexTranscript: active })).toBeUndefined();
+      const realpath = fs.realpathSync;
+      vi.spyOn(fs, "realpathSync").mockImplementation((file) => file === active ? archive : realpath(file));
+      expect(read({ codexTranscript: active })).toBeUndefined();
+    });
+
+    it("読取エラーではアーカイブに切り替えない", () => {
+      writeCodex(active, checkout);
+      writeCodex(archive, checkout);
+      const open = fs.openSync;
+      vi.spyOn(fs, "openSync").mockImplementation((p, flags, mode) => {
+        if (p === active) throw Object.assign(new Error("fixture"), { code: "EACCES" });
+        return open(p, flags, mode);
+      });
+      expect(read({ codexTranscript: active })).toBeUndefined();
+    });
+
+    it("許可範囲外と、許可範囲内から外を指すリンクを欠測にする", () => {
+      const outside = path.join(fixture, path.basename(active));
+      writeCodex(outside, checkout);
+      writeCodex(archive, checkout);
+      expect(read({ codexTranscript: outside })).toBeUndefined();
+      fs.symlinkSync(outside, active);
+      expect(read({ codexTranscript: active })).toBeUndefined();
+    });
+
+    it("Codex ログの checkout・セッション・形式を確認できなければ欠測にする", () => {
+      writeCodex(active, fixture);
+      expect(read({ codexTranscript: active })).toBeUndefined();
+      writeCodex(active, "relative");
+      expect(read({ codexTranscript: active })).toBeUndefined();
+      writeCodex(active, path.join(checkout, "deleted"));
+      expect(read({ codexTranscript: active })).toBeUndefined();
+      writeCodex(active, checkout, "invalid/id");
+      expect(read({ codexTranscript: active })).toBeUndefined();
+      fs.writeFileSync(active, JSON.stringify({ type: "session_meta", payload: {} }));
+      expect(read({ codexTranscript: active })).toBeUndefined();
+      fs.writeFileSync(active, "null\n");
+      expect(read({ codexTranscript: active })).toBeUndefined();
+      writeCodex(active, checkout, "wrong-session");
+      expect(read({ codexTranscript: active, codexSessionId: "c1" })).toBeUndefined();
+      fs.writeFileSync(active, "{");
+      expect(read({ codexTranscript: active })).toBeUndefined();
+      fs.unlinkSync(active);
+      expect(read({ codexTranscript: active })).toBeUndefined();
+    });
+
+    it("Claude の指定セッションと checkout の内部イベントだけを集計する", () => {
+      writeClaude("s1", [
+        { at: 120, cwd: checkout, id: "s1" },
+        { at: 125, cwd: fixture, id: "s1" },
+        { at: 130, cwd: checkout, id: "s2" },
+      ]);
+      writeClaude("s2", [{ at: 120, cwd: checkout, id: "s2" }]);
+      expect(read({ claudeSessionId: "s1" })?.facts.prompts).toBe(1);
+      expect(read({})).toBeUndefined();
+      expect(read({ claudeSessionId: "bad/id" })).toBeUndefined();
+      expect(sessionFactsFor({ id: "w", marks: {}, claudeSessionId: "s1" }, checkout, undefined, home, 100, 200)).toBeUndefined();
+      const original = path.join(claude, "s1.jsonl");
+      fs.appendFileSync(original, "\n" + JSON.stringify({
+        type: "user", timestamp: new Date(141_000).toISOString(), sessionId: "s1", message: { content: "合成データ" },
+      }));
+      expect(read({ claudeSessionId: "s1" })?.facts.prompts).toBe(1);
+      fs.unlinkSync(original);
+      fs.symlinkSync(path.join(claude, "s2.jsonl"), original);
+      expect(read({ claudeSessionId: "s1" })).toBeUndefined();
+    });
+
+    it("隣接する窓の境界を二重に集計せず、同秒の窓は欠測にする", () => {
+      writeClaude("s1", [120, 200, 220].map((at) => ({ at, cwd: checkout, id: "s1" })));
+      const window = { claudeSessionId: "s1" };
+      expect(read(window, 100, 200)?.events.map(({ at }) => at)).toEqual([120]);
+      expect(read(window, 200, 300)?.events.map(({ at }) => at)).toEqual([220]);
+      expect(read(window, 200, 200)).toBeUndefined();
+    });
+  });
+});
+
+it("Claude の並行セッションを別窓に記録し、自動 compact では窓を維持する", () => {
+  const script = path.join(checkout, ".agents/closed-loop/marks.sh");
+  fs.mkdirSync(path.dirname(script), { recursive: true });
+  fs.copyFileSync(fileURLToPath(new URL("../../../.agents/closed-loop/marks.sh", import.meta.url)), script);
+  const loop = path.join(checkout, "tmp/closed-loop");
+  const envFile = path.join(fixture, "claude-env");
+  const hook = (event: string, sessionId: string, payload = {}) => {
+    const result = spawnSync("sh", [script, "--hook", event], {
+      input: JSON.stringify({ session_id: sessionId, ...payload }),
+      env: { ...process.env, CLAUDE_ENV_FILE: envFile },
+      encoding: "utf8",
+    });
+    expect(result.status).toBe(0);
+  };
+  const current = (id: string) => fs.readFileSync(path.join(loop, `current.claude.${id}`), "utf8").trim();
+  const mark = (window: string, field: string) => path.join(loop, "marks", window, field);
+
+  hook("session-start", "s1", { source: "startup" });
+  hook("session-start", "s2", { source: "startup" });
+  const first = current("s1");
+  const second = current("s2");
+  expect(first).not.toBe(second);
+  expect(fs.readFileSync(mark(first, "claudeSessionId"), "utf8")).toBe("s1\n");
+  expect(fs.readFileSync(envFile, "utf8")).toContain("export GBP_CLAUDE_SESSION_ID=s1\n");
+  const stamp = spawnSync("sh", [script, "implStartedAt"], {
+    env: { ...process.env, CODEX_SESSION_ID: "", CODEX_THREAD_ID: "", GBP_CLAUDE_SESSION_ID: "s1" },
+  });
+  expect(stamp.status).toBe(0);
+  expect(fs.existsSync(mark(first, "implStartedAt"))).toBe(true);
+  hook("pre-compact", "s1", { trigger: "auto" });
+  expect(current("s1")).toBe(first);
+  hook("pre-compact", "s1", { trigger: "manual" });
+  expect(current("s1")).not.toBe(first);
+  expect(fs.existsSync(mark(first, "closedAt"))).toBe(true);
+  hook("session-end", "s1");
+  expect(fs.existsSync(mark(current("s1"), "closedAt"))).toBe(true);
+  expect(current("s2")).toBe(second);
+  expect(fs.existsSync(mark(second, "closedAt"))).toBe(false);
+});

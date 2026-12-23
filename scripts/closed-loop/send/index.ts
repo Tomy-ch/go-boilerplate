@@ -21,8 +21,10 @@ import { collectWindows, isSubstantive, phasesOf, representativeAt, type MarksRe
 import { isWindowId, parseSendMode, publicSkillCounts } from "./policy";
 import { createdIssue, indexCandidates, matchCandidate, parseAttempt, parseCandidates, parseRepository, type Attempt, type Repository } from "./recovery";
 import { previewSummary } from "./summary";
+import { sessionFactsFor } from "./transcripts";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
+const CODEX_HOME = path.resolve(process.env.CODEX_HOME || path.join(os.homedir(), ".codex"));
 const MARKS_DIR = path.join(REPO_ROOT, "tmp", "closed-loop", "marks");
 const LOCK_DIR = path.join(path.dirname(MARKS_DIR), "send.lock");
 const ATTEMPTS_DIR = path.join(path.dirname(MARKS_DIR), "send-attempts");
@@ -209,46 +211,6 @@ function prFor(branch: string, repo: string): number | undefined {
   }
 }
 
-/**
- * 窓の期間に落ちるイベントだけを畳む。
- *
- * ディレクトリ全体を畳むと、窓 1 件の本文に全期間の合計が載る。窓ごとの数字であることが
- * 前提の集計なので、期間で絞るのはここの責務になる。
- */
-function readTranscripts(dir: string): string[] {
-  const contents: string[] = [];
-  for (const f of fs.readdirSync(dir).filter((n) => n.endsWith(".jsonl"))) {
-    try {
-      contents.push(fs.readFileSync(path.join(dir, f), "utf8"));
-    } catch {
-      // 読めないファイルは無いものとして扱う
-    }
-  }
-  return contents;
-}
-
-function sessionFactsFor(window: Window, dir: string | undefined, from: number | undefined, to: number | undefined) {
-  if (from === undefined || to === undefined) return undefined;
-  if (window.codexTranscript !== undefined) {
-    if (!path.isAbsolute(window.codexTranscript) || path.extname(window.codexTranscript) !== ".jsonl") return undefined;
-    try {
-      const transcript = fs.openSync(window.codexTranscript, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
-      try {
-        if (!fs.fstatSync(transcript).isFile()) return undefined;
-        const contents = fs.readFileSync(transcript, "utf8");
-        const result = foldWindowEvents([contents], { from, to }, "codex");
-        return result.events.length > 0 ? result : undefined;
-      } finally {
-        fs.closeSync(transcript);
-      }
-    } catch {
-      return undefined;
-    }
-  }
-  if (dir === undefined || !fs.existsSync(dir)) return undefined;
-  return foldWindowEvents(readTranscripts(dir), { from, to });
-}
-
 function readPreviewEvents(sessionId: string, from: number, to: number) {
   const home = fs.realpathSync(os.homedir());
   const project = REPO_ROOT.replace(/[^a-zA-Z0-9-]/g, "-");
@@ -269,7 +231,8 @@ function readPreviewEvents(sessionId: string, from: number, to: number) {
 function runPreview(windowId: string, sessionId: string): void {
   try {
     const window = collectWindows(marksReader).find(({ id }) => id === windowId);
-    if (window === undefined || window.codexTranscript !== undefined) throw new Error("Claude の対象窓がありません");
+    if (window === undefined || window.claudeSessionId !== sessionId || window.codexTranscript !== undefined
+        || window.codexSessionId !== undefined) throw new Error("Claude の対象窓がありません");
     const openedAt = representativeAt(window, "openedAt");
     const closedAt = representativeAt(window, "closedAt");
     if (openedAt === undefined || closedAt === undefined) throw new Error("窓の開始・終了時刻を確認できません");
@@ -313,12 +276,12 @@ type SendContext = {
 
 function windowObservation(window: Window, closedAt: number, context: SendContext): Observation | undefined {
   const openedAt = representativeAt(window, "openedAt");
-  const transcripts = sessionFactsFor(window, context.transcriptsDir, openedAt, closedAt);
+  const transcripts = sessionFactsFor(window, REPO_ROOT, context.transcriptsDir, CODEX_HOME, openedAt, closedAt);
   if (!isSubstantive(window, transcripts?.facts)) return undefined;
 
   return {
     windowId: window.id,
-    client: window.codexTranscript === undefined ? "claude" : "codex",
+    client: window.codexTranscript === undefined && window.codexSessionId === undefined ? "claude" : "codex",
     branch: context.branch,
     openedAt,
     closedAt,
