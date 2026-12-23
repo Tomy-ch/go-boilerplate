@@ -125,6 +125,18 @@ export function overlapsPeriod(facts: SessionFacts, period: Period): boolean {
   return start <= period.to && end >= period.from;
 }
 
+function sumSkillCalls(sessions: readonly SessionFacts[]): Readonly<Record<string, number>> | undefined {
+  let total: Record<string, number> | undefined;
+  for (const { skillCalls } of sessions) {
+    if (skillCalls === undefined) continue;
+    total ??= {};
+    for (const [name, count] of Object.entries(skillCalls)) {
+      total[name] = (total[name] ?? 0) + count;
+    }
+  }
+  return total;
+}
+
 /**
  * 期間内のセッションを横断して畳む。
  *
@@ -135,7 +147,6 @@ export function overlapsPeriod(facts: SessionFacts, period: Period): boolean {
 export function summarizePeriod(all: readonly SessionFacts[], period: Period): PeriodSummary {
   const inPeriod = all.filter((f) => overlapsPeriod(f, period));
   const byClient: Record<string, number> = {};
-  const skillCalls: Record<string, number> = {};
   const branches = new Set<string>();
   let prompts = 0;
   let missingPromptObservation = false;
@@ -144,7 +155,6 @@ export function summarizePeriod(all: readonly SessionFacts[], period: Period): P
   let compactions = 0;
   let failures = 0;
   let sawFailureObservation = false;
-  let sawSkillObservation = false;
 
   for (const f of inPeriod) {
     byClient[f.client] = (byClient[f.client] ?? 0) + 1;
@@ -158,12 +168,6 @@ export function summarizePeriod(all: readonly SessionFacts[], period: Period): P
       sawFailureObservation = true;
       failures += f.toolFailures;
     }
-    if (f.skillCalls !== undefined) {
-      sawSkillObservation = true;
-      for (const [name, count] of Object.entries(f.skillCalls)) {
-        skillCalls[name] = (skillCalls[name] ?? 0) + count;
-      }
-    }
   }
 
   return {
@@ -176,7 +180,7 @@ export function summarizePeriod(all: readonly SessionFacts[], period: Period): P
     compactions,
     toolFailures: sawFailureObservation ? failures : undefined,
     toolFailureRate: sawFailureObservation && toolCalls > 0 ? failures / toolCalls : undefined,
-    skillCalls: sawSkillObservation ? skillCalls : undefined,
+    skillCalls: sumSkillCalls(inPeriod),
     branches: [...branches].sort((a, b) => a.localeCompare(b)),
   };
 }

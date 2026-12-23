@@ -231,7 +231,7 @@ function readPreviewEvents(sessionId: string, from: number, to: number) {
 function runPreview(windowId: string, sessionId: string): void {
   try {
     const window = collectWindows(marksReader).find(({ id }) => id === windowId);
-    if (window === undefined || window.claudeSessionId !== sessionId || window.codexTranscript !== undefined
+    if (window?.claudeSessionId !== sessionId || window.codexTranscript !== undefined
         || window.codexSessionId !== undefined) throw new Error("Claude の対象窓がありません");
     const openedAt = representativeAt(window, "openedAt");
     const closedAt = representativeAt(window, "closedAt");
