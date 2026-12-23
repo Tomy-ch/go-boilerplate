@@ -21,6 +21,8 @@ Responsibility split (who owns what):
 
 Design principle (invariant): **the engine depends only on the seam and never imports broker implementations** (mechanically enforced by depguard). This lets the engine be **completed against the fake** and have every invariant tested without a real broker.
 
+`<binary> worker <name>` accepts exactly one worker name. Extra arguments are rejected before startup and workers are configured through environment variables.
+
 ---
 
 ## 2. State transitions

@@ -49,7 +49,7 @@ fx.Invoke(queuemetrics.RegisterStatsCollector)
 
 ## Worker Execution Flow
 
-1. CLI sets worker info via `state.Set(name, args, done)`
+1. CLI sets worker info via `state.Set(name, done)`
 2. Application starts
 3. Start hook starts the health listener and references `state.Snapshot()`
 4. If `done` exists, `engine.Run()` executes the worker in a detached goroutine

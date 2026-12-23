@@ -2,7 +2,6 @@ package main
 
 import "github.com/spf13/cobra"
 
-// registerCommands は、CLIのサブコマンドを root に登録します。
 func registerCommands(rootCmd *cobra.Command) {
 	rootCmd.AddCommand(
 		newServeCommand(),
@@ -12,8 +11,8 @@ func registerCommands(rootCmd *cobra.Command) {
 		newFixCollationCommand(),
 		newDumpSchemaCommand(),
 		newMergeDMLCommand(),
-		newJobCommand(),
-		newWorkerCommand(),
+		newJobCommand(runJobCommand),
+		newWorkerCommand(runWorkerCommand),
 		newOutboxRelayCommand(),
 		newDBSlotCommand(),
 		newRealtimeInitCommand(),

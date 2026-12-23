@@ -268,9 +268,8 @@ func TestNewState(t *testing.T) {
 			s := NewState()
 			require.NotNil(t, s)
 
-			name, args, done := s.Snapshot()
+			name, done := s.Snapshot()
 			assert.Empty(t, name)
-			assert.Nil(t, args)
 			assert.Nil(t, done)
 		})
 	})
@@ -282,16 +281,15 @@ func Test_state_Set(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("設定した worker 名・引数・done が Snapshot で取得できる", func(t *testing.T) {
+		t.Run("設定した worker 名と done が Snapshot で取得できる", func(t *testing.T) {
 			t.Parallel()
 
 			s := NewState()
 			done := make(chan error, 1)
-			s.Set("w", []string{"--flag"}, done)
+			s.Set("w", done)
 
-			name, args, gotDone := s.Snapshot()
+			name, gotDone := s.Snapshot()
 			assert.Equal(t, "w", name)
-			assert.Equal(t, []string{"--flag"}, args)
 			assert.Equal(t, done, gotDone)
 		})
 	})
@@ -307,17 +305,15 @@ func Test_state_Snapshot(t *testing.T) {
 			t.Parallel()
 
 			s := NewState()
-			name, args, done := s.Snapshot()
+			name, done := s.Snapshot()
 			assert.Empty(t, name)
-			assert.Nil(t, args)
 			assert.Nil(t, done)
 
 			ch := make(chan error, 1)
-			s.Set("worker", []string{"a", "b"}, ch)
+			s.Set("worker", ch)
 
-			name, args, done = s.Snapshot()
+			name, done = s.Snapshot()
 			assert.Equal(t, "worker", name)
-			assert.Equal(t, []string{"a", "b"}, args)
 			assert.Equal(t, ch, done)
 		})
 	})

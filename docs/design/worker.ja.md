@@ -21,6 +21,8 @@ worker は **HTTP handler と同格の「message-in driving adapter」**。新�
 
 設計原則（不変）: **engine は seam のみに依存し broker 実装を import しない**（depguard で機械担保）。これにより engine は **fake に対して完成**し、実 broker 無しで全不変条件をテストできる。
 
+`<binary> worker <name>` は名前を一つ受け付けます。追加引数は起動前に拒否されます。起動時の設定には環境変数を使います。
+
 ---
 
 ## 2. 状態遷移図

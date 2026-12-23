@@ -110,6 +110,9 @@ jobs:
       - name: Materialize ci env for embedding
         run: make materialize-env
 
+      - name: Check Job and Worker command arguments
+        run: go test ./cmd -run '^(Test_newJobCommand|Test_newWorkerCommand)$'
+
       # Boot with a non-existent job name so this check does not depend on any sample job name.
       - name: Boot job entrypoint and expect "unknown job"
         run: |
