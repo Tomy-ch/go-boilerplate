@@ -39,7 +39,8 @@ func Test_newJobCommand(t *testing.T) {
 
 		t.Run("区切り後の共通フラグとヘルプをそのまま渡す", func(t *testing.T) {
 			t.Parallel()
-			requireJobArgs(t, []string{"outbox-gc", "--timeout=5s", "--", "--timeout=30s", "--help"}, []string{"--timeout=30s", "--help"}, 5*time.Second)
+			input := []string{"outbox-gc", "--timeout=5s", "--", "--timeout=30s", "--help"}
+			requireJobArgs(t, input, []string{"--timeout=30s", "--help"}, 5*time.Second)
 		})
 
 		t.Run("ジョブ名だけなら固有引数なしで起動する", func(t *testing.T) {
