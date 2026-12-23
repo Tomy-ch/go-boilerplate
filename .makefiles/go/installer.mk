@@ -17,16 +17,14 @@ install-tools:
 		echo "❌ mise が見つかりません。docs/maintenance/go-upgrade.md を参照してセットアップしてください。"; \
 		exit 1; \
 	fi
-	@if [ ! -r mise.host.toml ]; then \
-		echo "❌ mise.host.toml を読み取れません"; \
+	@if [ ! -r mise.toml ]; then \
+		echo "❌ mise.toml を読み取れません"; \
 		exit 1; \
 	fi
-	@echo "🔄 mise.host.toml で選んだホスト用ツールをインストールします..."
-	@unset MISE_ENABLE_TOOLS; \
-		mise --env host settings get enable_tools >/dev/null && \
-		mise --env host install
-	@mise reshim
-	@echo "✅ Go tools installed successfully."
+	@echo "🔄 mise.toml のホスト用ツールをインストールします..."
+	@MISE_ENV= mise install
+	@MISE_ENV= mise reshim
+	@echo "✅ ホスト用ツールのインストールが完了しました。"
 
 activate-tools:
 	@$(shell mise which lefthook 2>/dev/null || command -v lefthook 2>/dev/null || echo lefthook) install

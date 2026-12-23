@@ -26,6 +26,7 @@ on:
       - 'go.sum'
       - 'sqlc.yaml'
       - 'mise.toml'
+      - 'mise.tool.toml'
       - 'env/.env'
       - 'env/.env.ci'
 

@@ -1,5 +1,5 @@
-# ランタイム / ツールのバージョンを一元管理する SSOT。ここが持つのはバージョンの宣言だけで、
-# ツールをどう実行するかは docs/rules.md の Toolchain Execution Rules が持つ。
+# ホストと他の実行環境で共用するランタイム、およびホスト用ツールの固定版。
+# Docker・CI の追加ツールは mise.tool.toml に置く。
 #
 # go / node / python の version は `make sync-versions` が go.mod・各 Dockerfile の
 # FROM タグ・関連 README へ伝播する。短い名前で解決できないツールは backend を明示する。
@@ -16,39 +16,18 @@ node = "24.22.1"
 python = "3.14.9"
 
 # Go ベース（標準レジストリで解決可）
-oapi-codegen = "2.9.0"
-sqlc = "1.31.1"
 golangci-lint = "2.15.0"
-actionlint = "1.7.12"
-# actionlint が run スクリプトを検査するために PATH 上で参照する（同梱ではなく別バイナリ）
 shellcheck = "0.12.0"
 lefthook = "2.3.2"
-air = "1.67.5"
-golines = "0.13.0"
-gofumpt = "0.12.0"
-hadolint = "2.16.1"
-gitleaks = "8.30.1"
 
 # Go ベース（backend 明示）
-"aqua:golang-migrate/migrate" = "4.20.1"
-"go:go.uber.org/mock/mockgen" = "0.6.0"
 # aqua ではなく go backend を使うのは、上流がプリビルドバイナリを一部のタグでしか公開せず
 # （v1.26.2 / v1.26.3 には資産があり v1.26.0 / v1.26.1 / v1.27.x には無い）、リリース資産に
 # 依存する backend では版の選択が上流の公開都合に握られるため。go install が上流の正規経路。
 "go:github.com/go-delve/delve/cmd/dlv" = "1.27.2"
-"aqua:aquasecurity/trivy" = "0.77.0"
-"aqua:google/osv-scanner" = "2.7.1"
-"aqua:anchore/grype" = "0.122.1"
-"aqua:Bearer/bearer" = "2.1.3"
-"aqua:trufflesecurity/trufflehog" = "3.100.1"
-"aqua:goodwithtech/dockle" = "0.4.15"
-"go:golang.org/x/vuln/cmd/govulncheck" = "1.11.0"
 "go:github.com/cweill/gotests/gotests" = "1.10.0"
 "go:golang.org/x/tools/gopls" = "0.25.0"
 "go:github.com/josharian/impl" = "1.5.0"
-"go:golang.org/x/tools/cmd/godoc" = "0.1.0-deprecated"
-"go:codeberg.org/tslocum/godoc-static" = "1.0.1"
-"go:github.com/google/capslock/cmd/capslock" = "0.3.4"
 
 # Rust ベース（標準レジストリで解決可）
 # エージェントの Bash 出力を圧縮するトークンプロキシ。make target が呼ぶのではなく
@@ -58,15 +37,7 @@ rtk = "0.51.0"
 # Rust ベース（backend 明示）
 "aqua:zizmorcore/zizmor" = "1.33.1"
 
-# OCaml ベース（backend 明示）
-"aqua:opengrep/opengrep" = "1.33.1"
-
 # Node ベース
-"npm:@redocly/cli" = "2.93.0"
-# fastq@1.20.2 は maintainer が手動 publish した版で provenance が無く、aube の trust policy（no-downgrade）が
-# 推移依存の解決を拒む。6 時間後の 1.20.3 は trusted workflow から出ており、改竄の兆候は無い。例外はこの 1 版に限る。
-"npm:markdownlint-cli2" = { version = "0.25.0", trust_policy_excludes = ["fastq@1.20.2"] }
-"npm:@commitlint/cli" = "21.3.0"
 # scripts/ の依存解決に使う。aqua backend ではなく
 # npm backend を指定するのは、pnpm の公開元が npm レジストリであり、cooldown の窓を
 # レジストリ側（7 日）で測るのが実態に合うため。
@@ -76,9 +47,6 @@ rtk = "0.51.0"
 # 下限は 0.13.5。CPython 3.14.9 の配布物を知るのがこの版からで、これより古いと
 # sql-lint がホストで走らせる uv venv が宣言中の python を解決できない。
 uv = "0.13.13"
-# Python 実装だが実行環境を同梱した単体バイナリで配布されるため、python/*.in ではなく
-# aqua backend で入れる。
-"aqua:bridgecrewio/checkov" = "3.4.5"
 
 # Docker イメージのバージョン。[tools] は mise の解決対象専用のため [env] で宣言する。
 [env]

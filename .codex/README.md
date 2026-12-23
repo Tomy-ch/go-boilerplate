@@ -114,8 +114,8 @@ credentials, secrets, contents, blobs, artifacts, or logs. The script fixes the 
 and rejects sensitive path names. `graphql-query` accepts a named `query` operation and rejects
 mutation and sensitive field names. GraphQL responses and ordinary issue or PR bodies can still
 contain user-written sensitive text; inspect only the resource needed for the task. For toolchain
-setup, `sh .codex/scripts/install-locked.sh mise` uses the host selection in
-[`mise.host.toml`](../mise.host.toml) via `make install-tools`. The wrapper also supports the
+setup, `sh .codex/scripts/install-locked.sh mise` installs the host tools in
+[`mise.toml`](../mise.toml) via `make install-tools`. The wrapper also supports the
 pinned Go runtime, the two pnpm frozen-lockfile installs, and `go mod download`. Both scripts
 reject extra arguments.
 

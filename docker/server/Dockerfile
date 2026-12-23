@@ -69,7 +69,7 @@ HEALTHCHECK --interval=10s --timeout=3s --retries=3 --start-period=10s \
 CMD ["/app/server", "serve"]
 
 # ------------------------------
-# 開発用ツールビルダー：mise.toml のバージョン pin で開発用 Go ツール一式を install し、
+# 開発用ツールビルダー：mise の固定バージョン で開発用 Go ツール一式を install し、
 # バイナリだけを /out に抽出する。最終 tooling ステージに mise 本体を残さないための中継。
 # ------------------------------
 FROM golang:1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868 AS tooling_builder
@@ -81,6 +81,7 @@ RUN apk add --no-cache bash ca-certificates curl git
 
 ENV MISE_DATA_DIR=/root/.local/share/mise \
     MISE_CONFIG_DIR=/root/.config/mise \
+    MISE_ENV=tool \
     PATH="/root/.local/bin:/root/.local/share/mise/shims:$PATH"
 # パイプのままだとリトライ時に部分受信分が sh へ流れ込むため、ファイルへ落としてから実行する。
 RUN curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors https://mise.run -o /tmp/mise-install.sh \
@@ -89,8 +90,9 @@ RUN curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors https://mise.run -o 
     && /root/.local/bin/mise --version
 
 WORKDIR /app
-COPY mise.toml ./
+COPY mise.toml mise.tool.toml ./
 RUN mise trust mise.toml \
+    && mise trust mise.tool.toml \
     && go_version="$(go env GOVERSION)" \
     && mise link "go@${go_version#go}" "$(go env GOROOT)"
 

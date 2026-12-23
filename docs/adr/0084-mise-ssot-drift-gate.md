@@ -5,7 +5,7 @@ deciders: [maintainers]
 tags: [toolchain, ci]
 ---
 
-# ADR-0084: mise.toml is the single source of truth for mise-resolved versions; versions propagate downstream with a CI drift gate
+# ADR-0084: Pin tool versions by mise environment and detect downstream runtime drift in CI
 
 ## Status
 
@@ -38,8 +38,10 @@ that `osv-scanner` knows how to read.
 
 ## Decision
 
-`mise.toml` is the single source of truth for every tool and runtime version that mise
-resolves.
+`mise.toml` is the source for the default host environment and the shared language runtime pins.
+`mise.tool.toml` adds Docker and CI tools when the `tool` environment is selected. mise merges
+the configurations, so a shared tool can use the default pin or an explicit `tool` override.
+The cooldown check reads both files and compares tool and version pairs across the full set.
 
 **PyPI tools are declared and locked outside mise.** The version is declared in
 `python/<tool>.in`, and `python/<tool>.txt` — produced by `make py-lock`
@@ -62,12 +64,12 @@ the `[env]` section of `mise.toml` (for example `OTEL_LGTM_VERSION`), keeping th
 the same single file without polluting the `[tools]` table.
 
 **Declaration / lockfile drift gate:** `scripts/tool-cooldown` reads `python/*.in`
-alongside `mise.toml` and fails when a declared version is not the one its lockfile
+alongside `mise.toml` and `mise.tool.toml` and fails when a declared version is not the one its lockfile
 pins. Without that check, raising a `.in` without regenerating its `.txt` would leave
 the cooldown gate clearing a version that is never installed.
 
 **CI drift gate:** the `sync-versions-check` workflow triggers on pull requests that
-touch `mise.toml`, `go.mod`, the Dockerfiles, or the sync script itself. It runs
+touch `mise.toml`, `mise.tool.toml`, `go.mod`, the Dockerfiles, or the sync script itself. It runs
 `go run ./scripts/sync-versions` against the branch and then checks `git diff --quiet`.
 Any resulting diff causes the workflow to fail and instructs the author to run
 `make sync-versions` locally and commit the result.
@@ -139,8 +141,9 @@ would also put a Python project manifest at the root of a Go repository.
 
 - Related decision on container-based execution:
   [ADR-0083](0083-containerized-pinned-toolchain.md).
-- `mise.toml` with SSOT comment and `[env]` section:
+- Host and shared pins with the `[env]` section:
   [`mise.toml`](../../mise.toml).
+- Docker and CI tool pins: [`mise.tool.toml`](../../mise.tool.toml).
 - PyPI tool declarations and lockfiles: [`python/`](../../python/).
 - Lockfile regeneration target: [`.makefiles/python/lock.mk`](../../.makefiles/python/lock.mk).
 - CI drift-gate workflow:

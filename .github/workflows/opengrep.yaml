@@ -48,6 +48,7 @@ on:
       # pattern.
       - 'scripts/**'
       - 'mise.toml'
+      - 'mise.tool.toml'
   pull_request:
     paths:
       - '.github/workflows/opengrep.yaml'
@@ -59,6 +60,7 @@ on:
       - 'scripts/pnpm-lock.yaml'
       - 'scripts/package.json'
       - 'mise.toml'
+      - 'mise.tool.toml'
       - 'scripts/**.ts'
       - 'scripts/**.tsx'
       - 'scripts/**.js'

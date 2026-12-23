@@ -163,12 +163,13 @@ func releasedOn(t *testing.T, publishedOn string) *http.Client {
 	))
 }
 
-// useMiseWorkTree は mise.toml だけを持つ作業ディレクトリを作り、そこへ移動します。パスを返すのは
+// useMiseWorkTree は両方の mise 設定を持つ作業ディレクトリを作り、そこへ移動します。パスを返すのは
 // バイパス lockfile や出力先を同じツリーへ置けるようにするため。
 func useMiseWorkTree(t *testing.T, content string) string {
 	t.Helper()
 	dir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(dir, miseFile), []byte(content), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, miseToolFile), []byte("[tools]\n"), 0o600))
 	t.Chdir(dir)
 	return dir
 }
@@ -188,6 +189,7 @@ func useMiseGateRepo(t *testing.T, base, current string) {
 	}
 
 	require.NoError(t, os.WriteFile(filepath.Join(dir, miseFile), []byte(current), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, miseToolFile), []byte("[tools]\n"), 0o600))
 	t.Chdir(dir)
 }
 
@@ -356,6 +358,20 @@ func Test_parseDeclarations(t *testing.T) {
 			require.Len(t, got, 1)
 			assert.Equal(t, "python/graphify.in", got[0].file)
 		})
+
+		t.Run("両方にある同じ版をまとめ、異なる版は別々に返す", func(t *testing.T) {
+			t.Parallel()
+			got, err := parseDeclarations([]declaration{
+				{path: miseFile, content: []byte("[tools]\nsqlc = \"1.31.1\"\nmockgen = \"0.6.0\"\n")},
+				{path: miseToolFile, content: []byte("[tools]\nsqlc = \"1.32.0\"\nmockgen = \"0.6.0\"\n")},
+			})
+			require.NoError(t, err)
+			require.Len(t, got, 3)
+			assert.Equal(t, "sqlc@1.31.1", got[0].id())
+			assert.Equal(t, "mockgen@0.6.0", got[1].id())
+			assert.Equal(t, "sqlc@1.32.0", got[2].id())
+			assert.Equal(t, miseToolFile, got[2].file)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -375,7 +391,7 @@ func Test_parseDeclarations(t *testing.T) {
 func Test_declarationPaths(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		// glob を取り違えると、PyPI の宣言だけが検査されないまま通る。
-		t.Run("mise.toml と python/*.in を列挙する", func(t *testing.T) {
+		t.Run("両方の mise 設定と python/*.in を列挙する", func(t *testing.T) {
 			dir := t.TempDir()
 			require.NoError(t, os.MkdirAll(filepath.Join(dir, "python"), 0o750))
 			for _, name := range []string{"python/b.in", "python/a.in", "python/a.txt"} {
@@ -385,15 +401,15 @@ func Test_declarationPaths(t *testing.T) {
 
 			got, err := declarationPaths()
 			require.NoError(t, err)
-			assert.Equal(t, []string{miseFile, "python/a.in", "python/b.in"}, got)
+			assert.Equal(t, []string{miseFile, miseToolFile, "python/a.in", "python/b.in"}, got)
 		})
 
-		t.Run("python/*.in が無ければ mise.toml だけを返す", func(t *testing.T) {
+		t.Run("python/*.in が無ければ両方の mise 設定だけを返す", func(t *testing.T) {
 			t.Chdir(t.TempDir())
 
 			got, err := declarationPaths()
 			require.NoError(t, err)
-			assert.Equal(t, []string{miseFile}, got)
+			assert.Equal(t, []string{miseFile, miseToolFile}, got)
 		})
 	})
 }
@@ -733,7 +749,8 @@ func Test_validateBypasses(t *testing.T) {
 				"aqua:gone/away@9.9.9": {expires: day("2026-09-06"), issue: 1, reason: "r", line: 3},
 			}, declared, today)
 			require.Len(t, violations, 1)
-			assert.Contains(t, violations[0].msg, "どちらにも存在しません")
+			assert.Contains(t, violations[0].msg, miseToolFile)
+			assert.Contains(t, violations[0].msg, "存在しません")
 		})
 	})
 }
@@ -1140,6 +1157,15 @@ func Test_addedFrom(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, got, 1)
 			assert.Equal(t, "sqlc@1.32.0", got[0].id())
+		})
+
+		t.Run("版を変えずに tool 設定へ移したツールを追加扱いにしない", func(t *testing.T) {
+			t.Parallel()
+			current, err := parseDeclarations([]declaration{{path: miseToolFile, content: []byte(miseOneAquaTool)}})
+			require.NoError(t, err)
+			got, err := addedFrom([]declaration{{path: miseFile, content: []byte(miseOneAquaTool)}}, current)
+			require.NoError(t, err)
+			assert.Empty(t, got)
 		})
 	})
 
@@ -2016,6 +2042,18 @@ func Test_run(t *testing.T) {
 
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "宣言ファイルの読み取り: "+miseFile)
+		})
+
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("mise.tool.toml が無ければ失敗にする", func(t *testing.T) {
+			dir := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(dir, miseFile), []byte(miseOneAquaTool), 0o600))
+			t.Chdir(dir)
+
+			_, err := runCaptured(t, []string{"audit"}, offlineClient(), now)
+
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "宣言ファイルの読み取り: "+miseToolFile)
 		})
 
 		// 読み切れなかった宣言を空として扱うと、そのツールは検査されないまま通る。

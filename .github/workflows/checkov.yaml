@@ -16,6 +16,7 @@ on:
       - '.github/actions/**'
       - 'docker/**/Dockerfile'
       - 'mise.toml'
+      - 'mise.tool.toml'
   pull_request:
     paths:
       - '.github/workflows/*.yaml'
@@ -23,6 +24,7 @@ on:
       - '.github/actions/**'
       - 'docker/**/Dockerfile'
       - 'mise.toml'
+      - 'mise.tool.toml'
   schedule:
     # A rule set the scanner ships can grow without the files changing.
     - cron: '15 4 * * 1'

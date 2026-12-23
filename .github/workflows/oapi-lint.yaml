@@ -8,6 +8,7 @@ on:
       - '.makefiles/openapi/**'
       - '.github/workflows/oapi-lint.yaml'
       - 'mise.toml'
+      - 'mise.tool.toml'
       - 'scripts/openapi-client-check/**'
       - 'scripts/package.json'
       - 'scripts/pnpm-lock.yaml'

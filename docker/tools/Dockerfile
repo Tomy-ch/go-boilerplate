@@ -6,7 +6,7 @@
 ARG MISE_VERSION=v2026.12.5
 
 # ------------------------------
-# Go ツールビルダー：mise.toml のバージョン pin で Go 系ツール一式を install し、
+# Go ツールビルダー：mise の固定バージョン で Go 系ツール一式を install し、
 # バイナリだけを /out に抽出する。最終 go_tools ステージに mise 本体を残さないための中継。
 # ------------------------------
 FROM golang:1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868 AS go_tools_builder
@@ -19,6 +19,7 @@ RUN apk add --no-cache bash ca-certificates curl git
 ARG MISE_VERSION
 ENV MISE_DATA_DIR=/root/.local/share/mise \
     MISE_CONFIG_DIR=/root/.config/mise \
+    MISE_ENV=tool \
     PATH="/root/.local/bin:/root/.local/share/mise/shims:$PATH"
 # パイプのままだとリトライ時に部分受信分が sh へ流れ込むため、ファイルへ落としてから実行する。
 RUN curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors https://mise.run -o /tmp/mise-install.sh \
@@ -27,8 +28,9 @@ RUN curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors https://mise.run -o 
     && /root/.local/bin/mise --version
 
 WORKDIR /app
-COPY mise.toml ./
+COPY mise.toml mise.tool.toml ./
 RUN mise trust mise.toml \
+    && mise trust mise.tool.toml \
     && go_version="$(go env GOVERSION)" \
     && mise link "go@${go_version#go}" "$(go env GOROOT)"
 
@@ -63,8 +65,7 @@ RUN mkdir /out \
     && cp "$(mise which godoc-static)" /out/
 
 # ------------------------------
-# Go ツールボックス：migrate / mockgen / oapi-codegen / sqlc / trivy / actionlint / shellcheck / hadolint / gitleaks / godoc / godoc-static を mise.toml のバージョンで提供
-# Go ランタイムは golang 公式 base image を使用（mise.toml の go 値と `make sync-go-version` で同期）
+# Go ツールボックス：migrate / mockgen / oapi-codegen / sqlc / trivy / actionlint / shellcheck / hadolint / gitleaks / godoc / godoc-static を mise の固定バージョンで提供
 # ------------------------------
 FROM golang:1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868 AS go_tools
 
@@ -85,7 +86,7 @@ ENTRYPOINT []
 CMD []
 
 # ------------------------------
-# Node ツールボックス：redocly / markdownlint-cli2 / pnpm を mise.toml のバージョンで提供
+# Node ツールボックス
 # Node ランタイムは公式 node:X.Y-alpine（musl 対応のプリビルド）を使用。
 # mise の Node ビルドは alpine 上でソースコンパイルを要求するため、ここでは公式 base に頼る。
 # 補助スクリプトが依存するパッケージを pnpm でローカル node_modules にインストールしておく
@@ -102,6 +103,7 @@ RUN apk add --no-cache \
 ARG MISE_VERSION
 ENV MISE_DATA_DIR=/root/.local/share/mise \
     MISE_CONFIG_DIR=/root/.config/mise \
+    MISE_ENV=tool \
     PATH="/root/.local/bin:/root/.local/share/mise/shims:$PATH"
 RUN curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors https://mise.run -o /tmp/mise-install.sh \
     && MISE_VERSION=${MISE_VERSION} sh /tmp/mise-install.sh \
@@ -109,12 +111,13 @@ RUN curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors https://mise.run -o 
     && /root/.local/bin/mise --version
 
 WORKDIR /app
-COPY mise.toml ./
+COPY mise.toml mise.tool.toml ./
 RUN mise trust mise.toml \
+    && mise trust mise.tool.toml \
     && node_version="$(node --version)" \
     && mise link "node@${node_version#v}" /usr/local
 
-# install 対象は npm backend だが、mise は対象に関わらず mise.toml 全体を解決するため GitHub を引く。
+# install 対象は npm backend だが、mise は対象に関わらず 両方の mise 設定を解決するため GitHub を引く。
 RUN --mount=type=secret,id=github_token \
     github_token="$(cat /run/secrets/github_token 2>/dev/null || true)"; \
     if [ -n "$github_token" ]; then export GITHUB_TOKEN="$github_token"; fi; \
@@ -158,17 +161,18 @@ RUN apt-get update \
 ARG MISE_VERSION
 ENV PATH="/root/.local/bin:/root/.local/share/mise/shims:$PATH" \
     MISE_DATA_DIR=/root/.local/share/mise \
-    MISE_CONFIG_DIR=/root/.config/mise
+    MISE_CONFIG_DIR=/root/.config/mise \
+    MISE_ENV=tool
 RUN curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors https://mise.run -o /tmp/mise-install.sh \
     && MISE_VERSION=${MISE_VERSION} sh /tmp/mise-install.sh \
     && rm /tmp/mise-install.sh \
     && /root/.local/bin/mise --version
 
 WORKDIR /app
-COPY mise.toml ./
-RUN mise trust mise.toml
+COPY mise.toml mise.tool.toml ./
+RUN mise trust mise.toml && mise trust mise.tool.toml
 
-# uv 自体が aqua:astral-sh/uv（GitHub Releases 解決）であるうえ、mise は mise.toml 全体を解決する。
+# uv 自体が aqua:astral-sh/uv（GitHub Releases 解決）であるうえ、mise は 両方の mise 設定を解決する。
 RUN --mount=type=secret,id=github_token \
     github_token="$(cat /run/secrets/github_token 2>/dev/null || true)"; \
     if [ -n "$github_token" ]; then export GITHUB_TOKEN="$github_token"; fi; \

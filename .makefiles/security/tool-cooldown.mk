@@ -1,4 +1,4 @@
-## pin している CLI ツール(mise.toml / python/*.in)の供給網 cooldown
+## pin している CLI ツール(mise.toml / mise.tool.toml / python/*.in)の供給網 cooldown
 # -----ホスト上で実行するコマンド群-----
 .PHONY: tool-cooldown-gate ## 宣言の差分で追加/更新したツールが cooldown を満たすか検査(違反でfail)
 .PHONY: tool-cooldown-audit ## 宣言全件の cooldown 状況を棚卸し(警告のみ・ゲートしない)

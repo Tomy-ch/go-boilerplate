@@ -127,7 +127,7 @@ Exclusion ADR（意図的な「X はしない」）は、リポジトリセッ�
 | [0081](0081-library-selection-policy.ja.md) | 単一責任のライブラリ選定ポリシー | accepted |
 | [0082](0082-bridge-instrumentation-exceptions.ja.md) | ブリッジ / 計装ライブラリを有界な SRP 例外として認める | accepted |
 | [0083](0083-containerized-pinned-toolchain.ja.md) | 再現性のために mise でバージョン固定されたコンテナ化ツールチェーンを使用する | accepted |
-| [0084](0084-mise-ssot-drift-gate.ja.md) | mise が解決するバージョンは mise.toml を単一の情報源とし、下流に伝播させ CI でドリフトを検知する | accepted |
+| [0084](0084-mise-ssot-drift-gate.ja.md) | mise の環境ごとにツールの版を固定し、下流のランタイム版のずれを CI で検出する | accepted |
 | [0085](0085-make-single-entrypoint.ja.md) | Make を単一のツールエントリポイントとし、.mk 登録とセルフドキュメンティングなヘルプを提供する | accepted |
 | [0086](0086-scripts-in-node-go.ja.md) | 運用スクリプトは scripts/ に TypeScript または Go で配置し、シェルスクリプトは使用しない | accepted |
 | [0087](0087-docker-compose-dev-environment.ja.md) | ローカル開発環境はプロファイルで分離されたサービスを持つ Docker Compose で提供する | accepted |

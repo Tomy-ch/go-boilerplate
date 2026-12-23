@@ -26,7 +26,7 @@ what a developer happens to have installed.
 
 ## Decision
 
-Tool versions are declared centrally — in `mise.toml` for everything mise resolves, and in
+Tool versions are declared in `mise.toml` and the `tool` environment's `mise.tool.toml`, and in
 `python/*.in` + `python/*.txt` for PyPI tools ([ADR-0084](0084-mise-ssot-drift-gate.md)) —
 and baked into Docker images. All
 tool execution — lint, format, codegen, documentation generation, commit-message lint,
@@ -88,7 +88,7 @@ approach is editor-agnostic.
 
 - Toolchain execution rules (including the "never bypass the container" constraint):
   [`docs/rules.md`](../rules.md) § "Toolchain Execution Rules".
-- Tool versions declared in: [`mise.toml`](../../mise.toml), and [`python/`](../../python/)
+- Tool versions declared in: [`mise.toml`](../../mise.toml), [`mise.tool.toml`](../../mise.tool.toml), and [`python/`](../../python/)
   for PyPI tools.
 - Container service definitions: [`docker-compose.yaml`](../../docker-compose.yaml)
   (`go_tool_runner`, `node_tool_runner`, `python_tool_runner` — profile `generate`).
