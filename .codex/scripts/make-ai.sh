@@ -11,11 +11,11 @@ usage() {
 [ "$#" -ge 1 ] || usage
 target=$1
 shift
+unset MAKEFLAGS MFLAGS GNUMAKEFLAGS MAKEFILES MAKEOVERRIDES
 
 case "$target" in
   help|load-status|base-branch|slot-status)
     [ "$#" -eq 0 ] || usage
-    unset MAKEFLAGS MFLAGS GNUMAKEFLAGS MAKEFILES MAKEOVERRIDES
     exec make -s "$target"
     ;;
   ai-actions-lint|ai-actions-shellcheck|ai-actions-zizmor|ai-actions-mise-pin-lint|\
@@ -38,16 +38,15 @@ case "$target" in
     ;;
   ai-slot-acquire)
     [ "$#" -eq 0 ] || usage
-    unset DB DB_LOCAL DB_TEST DB_NAME_LOCAL DB_NAME_TEST MAKEFLAGS MFLAGS GNUMAKEFLAGS MAKEFILES
+    unset DB DB_LOCAL DB_TEST DB_NAME_LOCAL DB_NAME_TEST
     exec make "$target"
     ;;
   ai-slot-free|ai-db-init|ai-db-init-local|ai-db-init-test|\
   ai-db-local-reinit|ai-db-test-reinit|\
   ai-db-local-migrate-up|ai-db-test-migrate-up|\
-  ai-db-local-migrate-down|ai-db-test-migrate-down|\
   ai-db-local-seed|ai-db-test-seed|ai-realtime-reset)
     [ "$#" -eq 0 ] || usage
-    unset DB DB_LOCAL DB_TEST DB_NAME_LOCAL DB_NAME_TEST MAKEFLAGS MFLAGS GNUMAKEFLAGS MAKEFILES
+    unset DB DB_LOCAL DB_TEST DB_NAME_LOCAL DB_NAME_TEST
     go run ./cmd/ db-slot require-owner >/dev/null
     exec make "$target"
     ;;
