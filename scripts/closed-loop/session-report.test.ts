@@ -173,6 +173,20 @@ describe("sessionReport", () => {
       expect(sessionReport(claude, undefined, period, declared).inputs.claude.status).toBe("failed");
     });
 
+    it("通常ファイルへのリンクは追跡せず欠測に数える", () => {
+      const target = write(fixture, "outside.jsonl", skill("used"));
+      const link = path.join(claude, "linked.jsonl");
+      fs.symlinkSync(target, link);
+      const open = vi.spyOn(fs, "openSync");
+
+      const report = sessionReport(claude, undefined, period, declared);
+
+      expect(open.mock.calls.map(([file]) => file)).not.toContain(link);
+      expect(report.inputs.claude).toMatchObject({ status: "failed", filesRead: 0, filesIncomplete: 1 });
+      expect(report.summary.sessions).toBe(0);
+      expect(report.uncalledSkills).toBeNull();
+    });
+
     it("CLI の通常出力と JSON が未指定と取得完了を区別する", () => {
       write(claude, "skill.jsonl", skill("used"));
       expect(cli()).toContain("セッション記録は渡されていません");

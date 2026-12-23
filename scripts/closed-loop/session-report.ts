@@ -4,6 +4,7 @@ import { parseClaudeLine, parseCodexLine, summarizeSession, type Client, type Ev
 import { summarizePeriod, uncalledSkills, withinPeriod, type Period } from "./report";
 
 type InputStatus = "not-provided" | "complete" | "partial" | "failed";
+type ParseLine = (line: string) => Event[];
 type InputCoverage = {
   status: InputStatus;
   filesRead: number;
@@ -21,7 +22,7 @@ function readLog(file: string): string {
   }
 }
 
-function readableRecord(line: string, parse: (record: string) => Event[]): boolean {
+function readableRecord(line: string, parse: ParseLine): boolean {
   try {
     const value: unknown = JSON.parse(line);
     if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
@@ -33,55 +34,53 @@ function readableRecord(line: string, parse: (record: string) => Event[]): boole
   }
 }
 
+function parseSession(contents: string, client: Client, parse: ParseLine, period: Period) {
+  const events: Event[] = [];
+  let incomplete = false;
+  for (const line of contents.split("\n")) {
+    if (line.trim() === "") continue;
+    const parsed = parse(line);
+    if (parsed.length === 0 && !readableRecord(line, parse)) incomplete = true;
+    events.push(...parsed.filter((event) => withinPeriod(event.at, period)));
+  }
+  if (events.some((event) => event.kind === "skill_invoke" && !event.skill)) incomplete = true;
+  return { incomplete, facts: events.length > 0 ? summarizeSession(client, events) : undefined };
+}
+
+function collectLogs(directory: string, coverage: InputCoverage, read: (file: string) => void): void {
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(directory, { withFileTypes: true });
+  } catch {
+    coverage.directoriesUnreadable += 1;
+    return;
+  }
+  for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+    const file = path.join(directory, entry.name);
+    if (entry.isDirectory()) {
+      collectLogs(file, coverage, read);
+    } else if (entry.name.endsWith(".jsonl")) {
+      if (entry.isFile()) read(file);
+      else coverage.filesIncomplete += 1;
+    }
+  }
+}
+
 function readInput(dir: string | undefined, client: Client, period: Period) {
   const coverage: InputCoverage = { status: "not-provided", filesRead: 0, filesIncomplete: 0, directoriesUnreadable: 0 };
   const sessions: SessionFacts[] = [];
   if (dir === undefined) return { coverage, sessions };
   const parse = client === "claude" ? parseClaudeLine : parseCodexLine;
-
-  function collect(directory: string): void {
-    let entries: fs.Dirent[];
+  collectLogs(dir, coverage, (file) => {
     try {
-      entries = fs.readdirSync(directory, { withFileTypes: true });
+      const { incomplete, facts } = parseSession(readLog(file), client, parse, period);
+      coverage.filesRead += 1;
+      if (incomplete) coverage.filesIncomplete += 1;
+      if (facts !== undefined) sessions.push(facts);
     } catch {
-      coverage.directoriesUnreadable += 1;
-      return;
+      coverage.filesIncomplete += 1;
     }
-    for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
-      const file = path.join(directory, entry.name);
-      if (entry.isDirectory()) {
-        collect(file);
-        continue;
-      }
-      if (!entry.name.endsWith(".jsonl")) continue;
-      if (!entry.isFile()) {
-        coverage.filesIncomplete += 1;
-        continue;
-      }
-      try {
-        const contents = readLog(file);
-        const events: Event[] = [];
-        let incomplete = false;
-        for (const line of contents.split("\n")) {
-          if (line.trim() === "") continue;
-          const parsed = parse(line);
-          if (parsed.length === 0 && !readableRecord(line, parse)) incomplete = true;
-          for (const event of parsed) {
-            if (!withinPeriod(event.at, period)) continue;
-            if (event.kind === "skill_invoke" && !event.skill) incomplete = true;
-            events.push(event);
-          }
-        }
-        coverage.filesRead += 1;
-        if (incomplete) coverage.filesIncomplete += 1;
-        if (events.length > 0) sessions.push(summarizeSession(client, events));
-      } catch {
-        coverage.filesIncomplete += 1;
-      }
-    }
-  }
-
-  collect(dir);
+  });
   if (coverage.filesIncomplete + coverage.directoriesUnreadable === 0) coverage.status = "complete";
   else coverage.status = coverage.filesRead > 0 ? "partial" : "failed";
   return { coverage, sessions };
