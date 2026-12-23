@@ -1,7 +1,7 @@
 name: Tool Version Report
 
 # `tool-cooldown` gates a declared version against the window; neither it nor anything else notices
-# that upstream has published a newer one. Without this, the pins in `mise.toml` and `python/*.in`
+# that upstream has published a newer one. Without this, the pins in both mise files and `python/*.in`
 # sit still until somebody remembers to run `/tools-upgrade`. This reports so that remembering is
 # not a person's job; it never applies an update.
 #

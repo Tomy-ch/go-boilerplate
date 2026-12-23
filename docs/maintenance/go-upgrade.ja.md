@@ -34,7 +34,7 @@ https://go.dev/doc/devel/release
 
 ## 2. `mise.toml` を更新し sync を実行
 
-このプロジェクトでは Go バージョンを含む全ツールのバージョンを `mise.toml` を SSOT として管理しています。
+Go バージョンは `mise.toml` に固定します。
 Go ランタイムは `actions/setup-go` や `golang:X.Y.Z-alpine` base image との互換のために
 いくつかのファイルへ複製する必要があり、`make sync-versions` でこの伝播を行います。
 
@@ -156,10 +156,10 @@ make install-tools
 - golangci-lint
 - delve (dlv)
 - lefthook
-- gotests
-- impl
 - zizmor
 - shellcheck
+
+任意の Go コード生成ツールを使っている場合は、[`tool` 環境](../get-started/setup-repository.ja.md#phase-2-go-ランタイムとプロジェクトツールのインストール)から再導入します。
 
 ## 7. Docker イメージは sync で自動反映
 
@@ -167,8 +167,7 @@ make install-tools
 `FROM golang:X.Y.Z-alpine` を使っています。ステップ 2 の `make sync-versions` がこの
 `FROM` 行を自動で書き換えるため、Dockerfile を手動で編集する必要はありません。
 
-Dockerfile 内の Go 以外のツール（air / dlv / golangci-lint 等）も `mise install <tool>` で導入されており、
-バージョンは `mise.toml` から解決されます。
+Docker はツールを導入する際に `tool` 環境を選び、`mise.toml` と `mise.tool.toml` の固定版を読み込みます。
 
 ## 7.5. base image の digest pin を貼り直す
 

@@ -24,10 +24,8 @@ lefthook = "2.3.2"
 # aqua ではなく go backend を使うのは、上流がプリビルドバイナリを一部のタグでしか公開せず
 # （v1.26.2 / v1.26.3 には資産があり v1.26.0 / v1.26.1 / v1.27.x には無い）、リリース資産に
 # 依存する backend では版の選択が上流の公開都合に握られるため。go install が上流の正規経路。
-"go:github.com/go-delve/delve/cmd/dlv" = "1.27.2"
-"go:github.com/cweill/gotests/gotests" = "1.10.0"
+"go:github.com/go-delve/delve/cmd/dlv" = "1.28.0"
 "go:golang.org/x/tools/gopls" = "0.25.0"
-"go:github.com/josharian/impl" = "1.5.0"
 
 # Rust ベース（標準レジストリで解決可）
 # エージェントの Bash 出力を圧縮するトークンプロキシ。make target が呼ぶのではなく
