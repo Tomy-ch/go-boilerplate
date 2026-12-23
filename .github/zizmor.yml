@@ -9,8 +9,8 @@
 
 rules:
   # The cooldown windows in .github/dependabot.yml are a deliberate, documented
-  # supply-chain policy (Go modules: patch 5 / minor 7 / major 30 days; Docker and
-  # GitHub Actions: a flat 5 days; security updates bypass the cooldown by design),
+  # supply-chain policy (Go and npm: 7 days, 30 for major updates; Docker and
+  # GitHub Actions: 14 days; security updates bypass the cooldown by design),
   # not an oversight.
   dependabot-cooldown:
     ignore:
