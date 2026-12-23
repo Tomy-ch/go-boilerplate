@@ -524,6 +524,9 @@ machine-local paths before publication.
 The extraction prompt ships with the locked Graphify version.
 [`.agents/graphify/spec-pin.toml`](../.agents/graphify/spec-pin.toml) records its fingerprint,
 which identifies the semantic cache namespace accepted by the artifact check.
+Graphify Check compares the pin with the Claude extraction prompt in the hash-locked wheel.
+When that prompt changes, Graphify Sync can publish a fresh structural seed, and Graphify Extract
+rebuilds the semantic cache for the new fingerprint.
 
 The build splits along what needs a model, and the two halves are produced in different places.
 `graphify update` re-extracts changed code with tree-sitter, is deterministic, and runs unattended on
