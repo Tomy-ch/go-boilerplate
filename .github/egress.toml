@@ -228,7 +228,7 @@ classes = ["mise"]
 [job."graphify-extract.yaml:graphify-extract"]
 classes = ["mise", "claude"]
 
-[job."graphify-extract.yaml:graphify-smoke"]
+[job."graphify-smoke.yaml:graphify-smoke"]
 classes = ["mise", "claude"]
 
 [job."graphify-sync.yaml:graphify-sync"]
