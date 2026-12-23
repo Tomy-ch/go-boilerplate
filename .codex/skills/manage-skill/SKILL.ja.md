@@ -26,29 +26,21 @@
 
 `AGENTS.md` は通常 `.codex/**` をスコープ外として扱います。**このスキルを起動することが、それを緩和する明示的なユーザー指示** ですが、緩和は `.codex/skills/**` に限定され、この実行の間だけです。`AGENTS.md` の hard-protected パスはここでも保護されたままです。`AGENTS.md`・生成ファイル（`**/*.gen.go`, `*.sql.go`, `*_mock.go`, `**/openapi.gen.yaml`）・生成された `docs/` 配下・`permissions.deny` 配下には決して触れないこと。
 
-## Step 0 — 公式手法の担保と読み込み（最初に行う）
+## Step 0 — 利用できる外部手法を確認する（最初に行う）
 
-公式の `skill-creator` が *how* の真の出所です。「存在する前提」で運用します。これは本リポジトリの `.codex/settings.json` に **project スコープ** で宣言されているため、信頼済みの clone には既に入っています。もし無ければ、リポジトリ共通のプラグイン bootstrap で担保します:
-
-```bash
-bash .codex/scripts/bootstrap-plugins.sh
-```
-
-bootstrap は `claude-plugins-official` マーケットプレイスを宣言し、このリポジトリが依存する公式プラグイン（`skill-creator`・`feature-dev`）を project スコープで有効化します。冪等であり、再実行は no-op です。新たに有効化されたプラグインは次セッションで読み込まれ、そのとき `skill-creator` は `/skill-creator` としても起動可能になります。ただしこのラッパーはそれに依存しません。パスでファイルを読むため同一セッションでも動作します。
-
-その `SKILL.md` を全文読みます（スクリプトが表示したパス。必要なら以下の glob で探索）:
+Codex CLI のプラグインは `codex plugin marketplace` と `codex plugin add` で管理できます。このリポジトリにはプロジェクトスコープのマーケットプレイスや `skill-creator` の宣言がありません。現在の環境で使えるか確認します。
 
 ```bash
-ls ~/.codex/plugins/marketplaces/*/plugins/skill-creator/skills/skill-creator/SKILL.md
+codex plugin list
 ```
 
-そこに書かれた **Creating a skill**・**Running and evaluating test cases**・**Improving the skill**・**Description Optimization**・blind comparison・packaging はすべてそのまま適用されます。付属リソースは隣接して置かれ、そのまま利用します:
+インストール済みの `skill-creator` があれば、一覧の `PATH` にある `SKILL.md` を読み、この手順の補足として使います。判断が分かれる場合はリポジトリの規則に従います。利用可能な一覧にだけ載っている場合は、インストールの前にユーザーに確認します。承認後、表示された正確なセレクターを指定します。
 
-- `scripts/` — `aggregate_benchmark`・`run_loop`（description 最適化）・`package_skill` など。公式スキルのディレクトリから実行し、再実装しないこと。
-- `eval-viewer/generate_review.py` — レビュービューア。常にこれを使い、レビュー用 HTML を自作しないこと。
-- `agents/`（`grader.md`・`comparator.md`・`analyzer.md`）と `references/schemas.md`。
+```bash
+codex plugin add <plugin@marketplace>
+```
 
-bootstrap が失敗した場合（ネットワーク無し、`claude` CLI 不在など）は、失敗をユーザーに報告し、中断する代わりにインラインで要約した手法（ドラフト → テスト → レビュー → 改善）で進めてよいか確認します。
+`skill-creator` がインストールされていなければ、このスキルの手順で意図の確認、既存スキルの調査、文書の修正、具体的な呼び出し例の確認を進めます。作業の前提としてマーケットプレイスの追加やプラグインのインストールは行いません。
 
 ## リポジトリオーバーレイ（＝このラッパーが足すもの）
 

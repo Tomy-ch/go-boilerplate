@@ -420,6 +420,20 @@ describe("makeTargetExists", () => {
 
       expect(makeTargetExists("gen-{api,query}", index)).toBe(true);
     });
+    it("明示された ai- ターゲットや個別の ai- パターンを認識する", () => {
+      const index = collectMakeTargets(["ai-%:\nai-review:\nai-project-%:"]);
+
+      expect(makeTargetExists("ai-review", index)).toBe(true);
+      expect(makeTargetExists("ai-project-setup", index)).toBe(true);
+    });
+    it("静音ラッパーの内側にある実在ターゲット、パターン、動的な参照を認識する", () => {
+      const index = collectMakeTargets(["ai-%:\nlint:\nnew-migrate-%:\ngen-api:\ngen-query:"]);
+
+      expect(makeTargetExists("ai-lint", index)).toBe(true);
+      expect(makeTargetExists("ai-new-migrate-example", index)).toBe(true);
+      expect(makeTargetExists("ai-gen-<kind>", index)).toBe(true);
+      expect(makeTargetExists("ai-gen-{api,query}", index)).toBe(true);
+    });
   });
 
   describe("異常系", () => {
@@ -430,6 +444,19 @@ describe("makeTargetExists", () => {
       const index = collectMakeTargets([".PHONY: gen-api"]);
 
       expect(makeTargetExists("gen-{api,query}", index)).toBe(false);
+    });
+    it("静音ラッパーの内側にターゲットがなければ名前を受理しない", () => {
+      const index = collectMakeTargets(["ai-%:\nlint:\ngen-api:"]);
+
+      expect(makeTargetExists("ai-absent-target", index)).toBe(false);
+      expect(makeTargetExists("ai-ai-lint", index)).toBe(false);
+      expect(makeTargetExists("ai-absent-<name>", index)).toBe(false);
+      expect(makeTargetExists("ai-gen-{api,query}", index)).toBe(false);
+    });
+    it("静音ラッパーが宣言されていなければターゲットを補わない", () => {
+      const index = collectMakeTargets(["lint:"]);
+
+      expect(makeTargetExists("ai-lint", index)).toBe(false);
     });
   });
 });

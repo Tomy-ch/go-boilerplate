@@ -315,8 +315,6 @@ for (const rel of markdownFiles) {
   findings.push(...checkReferences(rel, readFile(rel), resolvers));
 }
 
-// 節番号の参照だけは両ツリーを見る。make ターゲットとパスの検査を `.codex/` へ広げると、
-// これまで一度も検査されていない側の既存違反がまとめて出て、この変更とは別の判断になる。
 const claudeSections = buildSectionIndex(LAYOUT.claudeSkills, skillDirs);
 const codexSections = buildSectionIndex(LAYOUT.codexSkills, codexSkillDirs);
 const codexMarkdownFiles = collectMarkdown(CODEX_DIR);
@@ -325,7 +323,15 @@ for (const rel of markdownFiles) {
   findings.push(...checkSectionReferences(rel, readFile(rel), claudeSections));
 }
 for (const rel of codexMarkdownFiles) {
-  findings.push(...checkSectionReferences(rel, readFile(rel), codexSections));
+  const content = readFile(rel);
+// doc-pair:replace-begin
+  if (!rel.endsWith(".ja.md")) {
+    findings.push(...checkReferences(rel, content, resolvers));
+  }
+// doc-pair:replace-with
+// =   findings.push(...checkReferences(rel, content, resolvers));
+// doc-pair:replace-end
+  findings.push(...checkSectionReferences(rel, content, codexSections));
 }
 
 const summary =
