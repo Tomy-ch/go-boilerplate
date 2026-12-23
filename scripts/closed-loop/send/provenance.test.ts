@@ -43,11 +43,12 @@ describe("resolveWindowPullRequest", () => {
   });
 
   describe("異常系", () => {
-    it.each([
+    const incompleteWindows: Window[] = [
       { ...window, branch: undefined },
       { ...window, marks: { openedAt: [100], closedAt: [200] } },
       { ...window, marks: { implStartedAt: [201] } },
-    ])("枝または作業時間が分からない窓は照会しない", (unknownWindow) => {
+    ];
+    it.each(incompleteWindows)("枝または作業時間が分からない窓は照会しない", (unknownWindow) => {
       const query = vi.fn();
       expect(resolveWindowPullRequest(unknownWindow, 200, query)).toEqual({ prState: "missing" });
       expect(query).not.toHaveBeenCalled();
@@ -63,7 +64,7 @@ describe("resolveWindowPullRequest", () => {
       [null], [1], [pr({ headRefName: 1 })], [pr({ isCrossRepository: null })],
       [pr({ number: "7" })], [pr({ number: -1 })], [pr({ number: 3.3 })],
       [pr({ createdAt: "不明" })], [pr({ createdAt: null })], [pr({ closedAt: "不明" })], [pr({ closedAt: time(140) })],
-    ])("候補が無いか照会結果が不確定なら未確定にする %j", (raw) => {
+    ].map((raw) => ({ raw })))("候補が無いか照会結果が不確定なら未確定にする %j", ({ raw }) => {
       expect(resolveWindowPullRequest(window, 200, () => JSON.stringify(raw)))
         .toEqual({ prState: "missing" });
     });
