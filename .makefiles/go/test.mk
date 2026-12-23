@@ -121,10 +121,10 @@ cover-scripts:
 #
 # grep の -a は必須。NUL が 1 バイト混ざると grep はバイナリとみなし、何も出さずに終わる。
 # 失敗行が無いときの報せは stderr へ出す。呼び出し側が `> file` で受けて空判定できるように。
-LOG ?= $(AI_LOG_DIR)/test.txt
+LOG ?= $(AI_LOG_DIR)/go-test.txt
 
 go-test-fails:
-	@out="$$(cat $(LOG) \
+	@out="$$(cat -- "$(LOG)" \
 		| sed -E -e 's|^[^	]*	[^	]*	[^0-9]*[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]+Z ||' \
 		| sed -e 's|$(CURDIR)/||g' -e 's|\(of statements\) in .*|\1 in ...|' \
 		| grep -avE '^(ok|\?)[[:space:]]' \
