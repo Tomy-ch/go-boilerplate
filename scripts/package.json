@@ -5,7 +5,7 @@
   "scripts": {
     "test": "vitest run one-to-one.gate.test.ts --no-cache && vitest run --coverage --no-cache --exclude one-to-one.gate.test.ts",
     "test:cached": "vitest run",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "node node_modules/typescript-compiler/bin/tsc --noEmit",
     "tsx": "cd .. && tsx",
     "lint:security": "eslint .",
     "lint:security:json": "eslint . --format json --output-file node_modules/.eslint-report.json",
@@ -18,19 +18,20 @@
     "commander": "15.1.0",
     "js-yaml": "4.3.2",
     "linkedom": "0.18.15",
-    "mermaid": "12.3.0",
-    "orval": "8.48.0",
+    "mermaid": "12.4.1",
+    "orval": "8.53.0",
     "zod": "4.6.7"
   },
   "devDependencies": {
     "@types/js-yaml": "4.0.9",
-    "@vitest/coverage-v8": "5.1.1",
+    "@vitest/coverage-v8": "5.1.2",
     "@types/node": "24.19.2",
-    "eslint": "10.15.0",
+    "eslint": "10.17.0",
     "eslint-plugin-security": "4.2.1",
-    "tsx": "4.23.15",
+    "tsx": "4.23.16",
     "typescript": "6.0.3",
-    "typescript-eslint": "8.73.0",
-    "vitest": "5.1.1"
+    "typescript-compiler": "npm:typescript@7.1.2",
+    "typescript-eslint": "8.76.0",
+    "vitest": "5.1.2"
   }
 }

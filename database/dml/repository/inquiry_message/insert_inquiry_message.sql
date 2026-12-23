@@ -9,11 +9,11 @@ INSERT INTO inquiry_messages (
     body,
     stream_sequence
 ) VALUES
-(
-    sqlc.arg('id'),
-    sqlc.arg('inquiry_id'),
-    sqlc.arg('author_kind'),
-    sqlc.arg('author_subject_id'),
-    sqlc.arg('body'),
-    sqlc.arg('stream_sequence')
-);
+    (
+        sqlc.arg('id'),
+        sqlc.arg('inquiry_id'),
+        sqlc.arg('author_kind'),
+        sqlc.arg('author_subject_id'),
+        sqlc.arg('body'),
+        sqlc.arg('stream_sequence')
+    );

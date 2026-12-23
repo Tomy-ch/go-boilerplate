@@ -12,7 +12,7 @@
 |---|---|---|
 |`go_tools`|`golang:1.27.5-alpine3.24`|Go のコード生成・lint・セキュリティスキャン・ドキュメント生成（[ツール](#go_tools)）|
 |`node_tools`|`node:24.22.1-alpine`|OpenAPI バンドル、Markdown / コミットの lint、ポータルのビルドとスクリプトのテスト（[ツール](#node_tools)）|
-|`python_tools`|`python:3.14.9-slim`|SQL の lint（[ツール](#python_tools)）|
+|`python_tools`|`python:3.14.11-slim`|SQL の lint（[ツール](#python_tools)）|
 
 ## go_tools
 

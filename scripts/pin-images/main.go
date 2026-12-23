@@ -519,7 +519,7 @@ func quarantine(ctx context.Context, r imageRef, key, candidate string, minAgeDa
 	if minAgeDays <= 0 {
 		return candidate, "", nil
 	}
-	age, err := digestAgeDays(ctx, r.key())
+	age, err := digestAgeDays(ctx, r.image+"@"+candidate)
 	if err != nil {
 		return "", "", err
 	}

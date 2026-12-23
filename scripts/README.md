@@ -342,6 +342,8 @@ alike: the runner differs (`make go-test-scripts` vs. `make scripts-test`), the 
 - The TypeScript scripts run through `tsx` and are type-checked with `tsc`; their dependencies are
   declared here (`package.json` + `pnpm-lock.yaml` + `pnpm-workspace.yaml`) and installed into
   `scripts/node_modules` by the `node_tool_runner` image build and by the CI jobs that need them
+  The ESLint parser and the 1:1 gate still depend on the classic TypeScript Compiler API.
+  The `typescript-compiler` alias runs the native compiler for the standalone typecheck.
 - Every entry point is invoked as `pnpm --dir scripts <script>` rather than through
   `node_modules/.bin`, because `pnpm-workspace.yaml`'s `verifyDepsBeforeRun` only inspects the
   installed tree when a run goes through pnpm. The `tsx` entry returns to the repository root

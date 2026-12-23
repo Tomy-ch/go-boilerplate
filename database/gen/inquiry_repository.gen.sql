@@ -10,10 +10,10 @@ INSERT INTO inquiries (
     id,
     user_id
 ) VALUES
-(
-    sqlc.arg('id'),
-    sqlc.arg('user_id')
-)
+    (
+        sqlc.arg('id'),
+        sqlc.arg('user_id')
+    )
 ON CONFLICT ON CONSTRAINT inquiries_user_id_unique DO UPDATE
     SET
         user_id = excluded.user_id

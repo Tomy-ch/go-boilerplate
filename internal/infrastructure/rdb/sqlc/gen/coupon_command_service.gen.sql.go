@@ -14,16 +14,17 @@ import (
 )
 
 const insertCoupons = `-- name: InsertCoupons :execrows
-INSERT INTO coupons (
-    id,
-    user_id,
-    discount_kind,
-    discount_value,
-    scope_kind,
-    scope_target_id,
-    expires_at,
-    issued_at
-)
+INSERT INTO
+    coupons (
+        id,
+        user_id,
+        discount_kind,
+        discount_value,
+        scope_kind,
+        scope_target_id,
+        expires_at,
+        issued_at
+    )
 SELECT
     ids.id,
     ids.user_id,
@@ -62,16 +63,17 @@ type InsertCouponsParams struct {
 // 2 つの配列は WITH ORDINALITY の行番号で突き合わせる（sqlc が 2 引数形の unnest を解決できない）。
 // 長さが食い違うと内部結合で余った側が落ちるため、呼び出し側が必ず同じ長さで渡す。
 //
-//	INSERT INTO coupons (
-//	    id,
-//	    user_id,
-//	    discount_kind,
-//	    discount_value,
-//	    scope_kind,
-//	    scope_target_id,
-//	    expires_at,
-//	    issued_at
-//	)
+//	INSERT INTO
+//	    coupons (
+//	        id,
+//	        user_id,
+//	        discount_kind,
+//	        discount_value,
+//	        scope_kind,
+//	        scope_target_id,
+//	        expires_at,
+//	        issued_at
+//	    )
 //	SELECT
 //	    ids.id,
 //	    ids.user_id,

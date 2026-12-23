@@ -12,12 +12,12 @@ INSERT INTO carts (
     session_token,
     expires_at
 ) VALUES
-(
-    sqlc.arg('id'),
-    sqlc.arg('user_id'),
-    NULL,
-    sqlc.arg('expires_at')
-)
+    (
+        sqlc.arg('id'),
+        sqlc.arg('user_id'),
+        NULL,
+        sqlc.arg('expires_at')
+    )
 ON CONFLICT ON CONSTRAINT carts_user_id_unique DO UPDATE
     SET
         user_id = excluded.user_id

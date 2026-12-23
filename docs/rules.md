@@ -146,7 +146,10 @@ Changes to the database schema must follow strict migration rules.
 
 ### Migration Rules
 
-- Existing migration files must **not be modified**
+- The executable SQL and version identifiers of existing migrations are immutable
+- An existing migration may be reformatted in response to a lint or formatter diagnostic.
+  Verify mechanically that statement order, SQL tokens, and any whitespace significant to
+  execution are identical before and after. This applies to both up and down migrations.
 - Migration is **append-only**
 - Schema changes must always start from **migration**
 

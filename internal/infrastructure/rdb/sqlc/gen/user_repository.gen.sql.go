@@ -137,20 +137,20 @@ INSERT INTO users (
     created_at,
     updated_at
 ) VALUES
-(
-    $1,
-    $2,
-    $3,
-    $4,
-    $5,
-    $6,
-    $7,
-    $8,
-    $9,
-    $10,
-    $11,
-    $12
-)
+    (
+        $1,
+        $2,
+        $3,
+        $4,
+        $5,
+        $6,
+        $7,
+        $8,
+        $9,
+        $10,
+        $11,
+        $12
+    )
 `
 
 type CreateUserParams struct {
@@ -184,20 +184,20 @@ type CreateUserParams struct {
 //	    created_at,
 //	    updated_at
 //	) VALUES
-//	(
-//	    $1,
-//	    $2,
-//	    $3,
-//	    $4,
-//	    $5,
-//	    $6,
-//	    $7,
-//	    $8,
-//	    $9,
-//	    $10,
-//	    $11,
-//	    $12
-//	)
+//	    (
+//	        $1,
+//	        $2,
+//	        $3,
+//	        $4,
+//	        $5,
+//	        $6,
+//	        $7,
+//	        $8,
+//	        $9,
+//	        $10,
+//	        $11,
+//	        $12
+//	    )
 func (q *Queries) CreateUser(ctx context.Context, arg *CreateUserParams) error {
 	_, err := q.db.Exec(ctx, createUser,
 		arg.ID,
