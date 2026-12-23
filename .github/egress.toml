@@ -324,6 +324,15 @@ classes = ["mise"]
 [job."pin-images-check.yaml:pin-images-check"]
 classes = ["mise"]
 
+[job."pinned-dependency-updates.yaml:test"]
+classes = []
+
+[job."pinned-dependency-updates.yaml:prepare"]
+classes = ["image"]
+
+[job."pinned-dependency-updates.yaml:publish"]
+classes = []
+
 # sample-api:begin
 [job."withdrawal-archive-journey.yaml:journey"]
 classes = ["image"]

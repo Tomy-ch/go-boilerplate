@@ -1,0 +1,275 @@
+name: Pinned Dependency Updates
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/pinned-dependency-updates.yaml'
+      - 'scripts/pinned-updates/**'
+  schedule:
+    - cron: '30 5 * * 1'
+  workflow_dispatch:
+    inputs:
+      plan:
+        description: "承認した候補の JSON 配列。空欄は候補の調査のみ"
+        type: string
+        default: ""
+      publish:
+        description: "台帳を揃えた PR を作成"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pinned-dependency-updates-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Harden the runner
+        uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
+        with:
+          egress-policy: block
+          dns-policy: allowed-domains-only
+          collect-process-info: false
+          enable-sudo: false
+          allowed-ips: |
+            127.0.0.100
+          allowed-domains: |
+            api.github.com
+            github.com
+            codeload.github.com
+            objects.githubusercontent.com
+            raw.githubusercontent.com
+            release-assets.githubusercontent.com
+            *.actions.githubusercontent.com
+            *.blob.core.windows.net
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test planning and pin preparation
+        run: python3 -m unittest discover -s scripts/pinned-updates
+      - name: Validate dispatch
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          PLAN: ${{ inputs.plan }}
+          PUBLISH: ${{ inputs.publish }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REF_TYPE" = branch
+          test "$GITHUB_REF_NAME" = "$DEFAULT_BRANCH"
+          if [ "$PUBLISH" = true ] && [ -z "$PLAN" ]; then
+            echo '::error::PR を作るには承認済みの候補を指定してください'
+            exit 1
+          fi
+
+  prepare:
+    if: github.event_name != 'pull_request' && github.ref_name == github.event.repository.default_branch
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      changed: ${{ steps.patch.outputs.changed }}
+    steps:
+      - name: Harden the runner
+        uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
+        with:
+          egress-policy: block
+          dns-policy: allowed-domains-only
+          collect-process-info: false
+          enable-sudo: false
+          allowed-ips: |
+            127.0.0.100
+          allowed-domains: |
+            api.github.com
+            github.com
+            codeload.github.com
+            objects.githubusercontent.com
+            raw.githubusercontent.com
+            release-assets.githubusercontent.com
+            *.actions.githubusercontent.com
+            *.blob.core.windows.net
+            mise.jdx.dev
+            mise-versions.jdx.dev
+            mise.run
+            mise.en.dev
+            aquaproj.github.io
+            proxy.golang.org
+            sum.golang.org
+            index.golang.org
+            storage.googleapis.com
+            dl.google.com
+            go.dev
+            golang.org
+            downloads.sqlc.dev
+            nodejs.org
+            registry.npmjs.org
+            get.pnpm.io
+            astral.sh
+            pypi.org
+            files.pythonhosted.org
+            tuf-repo-cdn.sigstore.dev
+            rekor.sigstore.dev
+            fulcio.sigstore.dev
+            api.npmjs.org
+            api.osv.dev
+            npm.jsr.io
+            docker.io
+            index.docker.io
+            registry-1.docker.io
+            auth.docker.io
+            *.docker.io
+            production.cloudflare.docker.com
+            production.cloudfront.docker.com
+            mirror.gcr.io
+            ghcr.io
+            pkg-containers.githubusercontent.com
+            dl-cdn.alpinelinux.org
+            deb.debian.org
+            security.debian.org
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - name: Verify the release base
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          authorization="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          latest="$(GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=http.https://github.com/.extraheader \
+            GIT_CONFIG_VALUE_0="Authorization: Basic $authorization" make -s base-branch)"
+          test "$latest" = "$GITHUB_REF_NAME"
+      - name: Discover pinned dependency updates
+        if: inputs.plan == ''
+        run: python3 scripts/pinned-updates/pinned_updates.py discover > candidates.json
+      - name: Upload candidates
+        if: inputs.plan == ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: pinned-update-candidates
+          path: candidates.json
+          if-no-files-found: error
+      - name: Resolve and verify the approved pins
+        if: inputs.plan != ''
+        env:
+          PIN_UPDATES_PLAN: ${{ inputs.plan }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/pinned-updates/pinned_updates.py prepare
+      - name: Save the verified diff
+        id: patch
+        if: inputs.plan != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          git diff --check
+          git diff --binary > pinned-updates.patch
+          if [ -s pinned-updates.patch ]; then
+            echo 'changed=true' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Upload the verified diff
+        if: steps.patch.outputs.changed == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: pinned-update-patch
+          path: pinned-updates.patch
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish && needs.prepare.outputs.changed == 'true'
+    needs: prepare
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: pinned-dependency-publish
+    steps:
+      - name: Harden the runner
+        uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
+        with:
+          egress-policy: block
+          dns-policy: allowed-domains-only
+          collect-process-info: false
+          enable-sudo: false
+          allowed-ips: |
+            127.0.0.100
+          allowed-domains: |
+            api.github.com
+            github.com
+            codeload.github.com
+            objects.githubusercontent.com
+            raw.githubusercontent.com
+            release-assets.githubusercontent.com
+            *.actions.githubusercontent.com
+            *.blob.core.windows.net
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Download the verified diff
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: pinned-update-patch
+          path: pinned-update-artifact
+      - name: Apply the verified diff
+        id: patch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          remote="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$GITHUB_REF_NAME" --jq .object.sha)"
+          test "$remote" = "$GITHUB_SHA"
+          patch=pinned-update-artifact/pinned-updates.patch
+          git apply --index "$patch"
+          git diff --cached --check
+          if ! git diff --cached --diff-filter=ACDRTUXB --quiet; then
+            echo '::error::固定値の更新でファイルの追加、削除や種類の変更が発生しました'
+            exit 1
+          fi
+          while IFS= read -r -d '' path; do
+            case "$path" in
+              .github/actions-pin.toml|docker/images-pin.toml|docker/*/Dockerfile|docker-compose*.yaml|\
+              .github/workflows/*.yaml|.github/workflows/*.yml|\
+              .github/actions/*/action.yaml|.github/actions/*/action.yml) ;;
+              *) echo '::error::更新対象外のファイルが含まれています'; exit 1 ;;
+            esac
+          done < <(git diff --cached --name-only -z)
+          test -n "$(git diff --cached --name-only)"
+          rm "$patch"
+          digest="$(git diff --cached --binary | sha256sum)"
+          digest="${digest%% *}"
+          echo "branch=auto/pinned-dependencies/${GITHUB_SHA:0:12}-${digest:0:12}" >> "$GITHUB_OUTPUT"
+      - name: Mint the pinned-update App token
+        id: token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.PIN_UPDATE_APP_ID }}
+          private-key: ${{ secrets.PIN_UPDATE_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+          permission-workflows: write
+      - name: Open one updates PR
+        uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
+        with:
+          token: ${{ steps.token.outputs.token }}
+          base: ${{ github.ref_name }}
+          branch: ${{ steps.patch.outputs.branch }}
+          commit-message: 'Build: Actions と Docker の固定版を更新する'
+          title: 'Build: Actions と Docker の固定版を更新する'
+          body: |
+            Actions と Docker の承認済み更新をまとめました。
+            参照と台帳の一致、固定値、14 日の cooldown を PR の作成前に検証済みです。
+            変更に対応するリポジトリの CI をこの PR で実行します。
