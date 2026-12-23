@@ -193,9 +193,10 @@ close_current_window() {
 
 append_branch_observation() {
   dir=$1
+  observation_mark=$2
   branch=$(git -C "${REPO_ROOT}" symbolic-ref --quiet HEAD 2>/dev/null) || branch=-
   commit=-
-  if [ "$2" = commitAt ]; then
+  if [ "${observation_mark}" = commitAt ]; then
     commit=$(git -C "${REPO_ROOT}" rev-parse --verify HEAD 2>/dev/null) || commit=-
   fi
   printf '%s\t%s\n' "${branch}" "${commit}" 2>/dev/null >>"${dir}/branchObservations" || :
@@ -207,6 +208,7 @@ observe_checkout() {
     case "${pointer##*/}" in
       current) session_id="" ;;
       current.codex.*) session_id=${pointer##*/current.codex.} ;;
+      *) continue ;;
     esac
     select_current_file
     [ "${CURRENT_FILE}" = "${pointer}" ] || continue
