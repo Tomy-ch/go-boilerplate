@@ -43,6 +43,8 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+    env:
+      MISE_NODE_VERSION: '26.15.1'
 
     steps:
       - name: Harden the runner
@@ -101,7 +103,10 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Install the script tree for scripts/
-        run: pnpm install --dir scripts --frozen-lockfile
+        id: install
+        run: |
+          test "$(node --version)" = "v${MISE_NODE_VERSION}"
+          pnpm install --dir scripts --frozen-lockfile
 
       - name: Typecheck
         run: make scripts-typecheck-ci
@@ -111,7 +116,32 @@ jobs:
       # exercises is exactly how these scripts start reporting a clean run, so an uncovered
       # branch fails here rather than being reported as a percentage nobody reads.
       - name: Test
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: make scripts-test-ci
 
       - name: Generate the static index
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: make gen-portal-build-ci
+
+      - name: TypeScript 6 の ESLint
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: pnpm --dir scripts lint:security
+
+      - name: TypeScript 7.0.2 に差し替え
+        id: typescript7
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: |
+          pnpm --dir scripts add --save-dev --save-exact typescript@7.0.2
+          pnpm --dir scripts exec tsc --version
+
+      - name: TypeScript 7 の型検査
+        if: ${{ !cancelled() && steps.typescript7.outcome == 'success' }}
+        run: make scripts-typecheck-ci
+
+      - name: TypeScript 7 のテスト
+        if: ${{ !cancelled() && steps.typescript7.outcome == 'success' }}
+        run: make scripts-test-ci
+
+      - name: TypeScript 7 の ESLint
+        if: ${{ !cancelled() && steps.typescript7.outcome == 'success' }}
+        run: pnpm --dir scripts lint:security
