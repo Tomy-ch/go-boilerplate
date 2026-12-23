@@ -81,6 +81,23 @@ authoritative unless this file states a Codex-specific execution detail.
   authorization or a governing repository policy. Do not modify another agent's worktree or branch
   unless the task explicitly requires it.
 
+## Approval review
+
+- After an observable, explicit command approval, record the work item and a stable operation
+  identifier using `sh .codex/scripts/approval-review.sh record WORK_ITEM OPERATION`. Use the same
+  work item identifier across retries. Store identifiers only. Tool success does not establish
+  that a person approved a command.
+- At a work boundary such as a confirmed merge, use `sh .codex/scripts/approval-review.sh report`
+  to count approvals by distinct work item across the repository's registered worktrees. Treat
+  missing records as unavailable evidence.
+- For recurring approvals, check the active rules and sandbox first. Propose a rule only when the
+  operation is low risk and the proposed pattern cannot run arbitrary commands or code through
+  extra arguments, environment variables, configuration, or a replaceable execution target.
+  Consider a validated, fixed-purpose wrapper when a prefix cannot express these limits. Show the
+  counts, the exact scope, and examples the rule would allow or block.
+- Wait for explicit approval of each proposed rule. Put approved rules in a separate pull request
+  and verify both allowed and rejected invocations. Keep the local approval records out of the PR.
+
 ## Separate Codex tasks
 
 - When coordinating workers in separate Codex TUI tasks, have each worker report progress,
