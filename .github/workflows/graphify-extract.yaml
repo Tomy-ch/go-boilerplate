@@ -138,7 +138,7 @@ jobs:
 
       - name: Run semantic extraction
         if: steps.config.outputs.configured == 'true'
-        uses: anthropics/claude-code-action@f3b070c88125d33dbae5653df5f143101d4ea9dc # v1.0.276
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
         env:
           # The skill resolves its own interpreter, and its first branch is
           # `uv tool run --from graphifyy`, which takes the newest release from PyPI rather than the
