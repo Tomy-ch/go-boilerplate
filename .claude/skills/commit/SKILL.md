@@ -192,12 +192,12 @@ When `--dry-run` is set, print the proposal and stop. Do not stage or commit.
 
 ## Step 5. Execute Each Commit
 
-For each approved group, run the following in order. Before its `git add`, record the group's baseline: the current HEAD as `GROUP_HEAD` and the already-staged path list as `GROUP_STAGED`.
+For each approved group, run the following in order. Before its `git add`, record the group's baseline: the current HEAD as `GROUP_HEAD` and the already-staged paths, modes, and object IDs as `GROUP_STAGED`.
 
 ```sh
 # Record this group's baseline before staging
 git rev-parse HEAD                    # save as GROUP_HEAD
-git diff --cached --name-status       # save as GROUP_STAGED
+git diff --cached --raw --no-abbrev   # save as GROUP_STAGED
 
 # Stage only the files belonging to this group (never use -A / .)
 git add path/to/file1 path/to/file2
@@ -230,7 +230,7 @@ EOF
 
 If `git add` or `git commit` fails or is interrupted for any group (file-path typo, mid-operation state that slipped through pre-flight, GPG signing failure, a killed process, etc.):
 
-1. Stop further commits immediately. Do not continue with the next group, and do not retry the failed command.
+1. Pause immediately. Do not continue with the next group, and do not retry the failed command except through the staging recovery in [Failure inspection](#failure-inspection).
 2. Follow [Failure inspection](#failure-inspection) against `GROUP_HEAD` / `GROUP_STAGED` before saying anything about recovery. A failed or interrupted `git add` / `git commit` can still have updated the index or created the commit, so the exit status alone does not say what state the branch is in.
 
 ### Failure inspection
@@ -241,9 +241,9 @@ Step 0's formatting, Step 5's staging and commit, and Step 6's verification all 
 2. Check that `ORIGINAL_HEAD` is still an ancestor of HEAD with `git merge-base --is-ancestor <ORIGINAL_HEAD> HEAD` (exit 0 = ancestor). This command is outside this skill's `allowed-tools`, so it may ask for permission; if it is denied or unavailable, record the ancestry as unverified and report it that way.
    - When it is an ancestor, list this run's commits with `git log --oneline <ORIGINAL_HEAD>..HEAD`. For each, read `git log -1 --name-status <commit>` (and `git log -1 -p <commit>` when needed) and compare it with the approved grouping, noting any path that belongs to no approved group.
    - When it is not an ancestor, or ancestry is unverified, do not attribute the history to this run: report the unexpected HEAD instead.
-3. Run `git status --short --branch`, `git diff --cached`, and `git diff`. For a group failure, compare the staged paths with `GROUP_STAGED` and the group's file list. Use the status output to account for untracked paths, which neither diff shows.
+3. Run `git status --short --branch`, `git diff --cached --raw --no-abbrev`, and `git diff`. For a group failure, compare the staged entries — paths, modes, and object IDs — with `GROUP_STAGED` and the group's file list. Use the status output to account for untracked paths, which neither diff shows.
 4. Treat anything you could not read, or a recorded baseline that is missing, as unknown — say so rather than inferring it.
-5. Report in Japanese, then stop:
+5. Report in Japanese, then stop unless the staging recovery below applies:
    - the failed command and its exit status (if known) and captured stderr, plus which group failed (`[k]` index and proposed title) when it was Step 5
    - whether HEAD moved, and from which recorded HEAD
    - the commits actually created and their contents, and any unexpected paths
@@ -252,6 +252,13 @@ Step 0's formatting, Step 5's staging and commit, and Step 6's verification all 
 
 Recovery comes only after that report:
 
+- **Step 5 `git add` refused by a permission boundary** (for example, the sandbox denied writing the index), not declined by the user → retry precisely the same `git add` with the same explicit paths, at most once, and only when all of these hold:
+  - the branch still matches the one recorded in Step 1, HEAD equals `GROUP_HEAD`, and `git diff --cached --raw --no-abbrev` is identical to `GROUP_STAGED`
+  - `git diff` and `git status --short` for the group's paths still show the working-tree change approved in Step 4
+  - no Git operation is underway: Step 1's `MERGE_HEAD` / `CHERRY_PICK_HEAD` / `REBASE_HEAD` checks come back unset, and no `index.lock` exists at `git rev-parse --git-path index.lock`
+  - the active Claude Code permissions authorize the retry: the current permission rules allow the same command, or it goes through the normal tool approval prompt and the user approves it
+
+  Run the retry from the same worktree this run started in. A user denial, or a hard block (a `permissions.deny` rule, a hook, a classifier block), gives no authority to retry, to change the permission mode, to disable the sandbox, or to try a different tool, command, or directory. If staging succeeds, compare `git diff --cached --raw --no-abbrev` and `git diff --cached` with `GROUP_STAGED` plus exactly the group's files, then resume at that group's `git commit` and continue with the remaining groups. If the retry fails, any condition cannot be verified, or the retry is not authorized, report the current state in Japanese and stop; the options below still apply. A `git commit` failure never takes this route.
 - **Step 5 group failure, and the inspected state shows commits from this run on top of `ORIGINAL_HEAD`** → use `AskUserQuestion`:
   - Question: 「ここまでに作成したコミットをどうしますか？」
   - Options:
@@ -342,6 +349,7 @@ If the user passes `--no-verify` to `/commit` itself (a future-compatible flag),
 - ✅ `make go-fix` once at Step 0 before inspection
 - ✅ Capture `ORIGINAL_HEAD` at Step 0 before `make gate-fix`, `GROUP_HEAD` / `GROUP_STAGED` before each group's `git add`, and `VERIFY_HEAD` before Step 6
 - ❌ Retrying, rolling back, resetting, or committing again after a failure before Failure inspection has been reported
+- ❌ Retrying a failed step other than the single same-path `git add` retry after a permission-boundary refusal, verified unchanged state, and authorization by the active Claude Code permissions
 - ❌ Resetting after a Step 6 verification failure
 - ✅ At Step 1, detect a current branch whose PR is already merged (`gh pr view`) and recommend cutting a fresh branch from the base before committing (degrade gracefully when `gh` is unavailable)
 - ✅ On a Step 5 group failure, propose `git reset --mixed <ORIGINAL_HEAD>` via `AskUserQuestion` only when the inspected state shows this run's commits on top of `ORIGINAL_HEAD`
@@ -355,6 +363,7 @@ Before reporting completion, confirm:
 - [ ] `make go-fix` ran successfully at Step 0
 - [ ] `ORIGINAL_HEAD` captured before Step 0's `make gate-fix`, `GROUP_HEAD` / `GROUP_STAGED` before each group's `git add`, `VERIFY_HEAD` before Step 6
 - [ ] On any failure or interruption, Failure inspection was reported in Japanese (failed command / exit status, HEAD movement, commit contents, unexpected paths, staged / unstaged / untracked state, anything unverified) before any retry, reset, or further commit
+- [ ] Any staging retry was the single same-path `git add` after a permission-boundary refusal, with the branch, HEAD, staged entries, approved working-tree change, and absence of an in-progress Git operation verified, and authorized by the active Claude Code permissions
 - [ ] Commits were made on a non-protected branch
 - [ ] Checked whether the current branch's PR is already merged; if so, recommended cutting a fresh branch (and acted on the user's choice)
 - [ ] Repository was not mid-merge / mid-rebase / mid-cherry-pick
