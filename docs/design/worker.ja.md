@@ -68,7 +68,7 @@ stateDiagram-v2
     end note
 ```
 
-- **信号**: `onFailure` = handler の Retryable 失敗 ＋ poll エラー / `onSuccess` = handler 成功 ＋ Permanent 退避完了。
+- **信号**: `onFailure` = handler の Retryable 失敗 ＋ poll エラー ＋ FailureHandler の失敗 / `onSuccess` = handler 成功 ＋ Permanent の退避成功またはブローカーへの委任。
 - AIMD は不採用。cooldown は `pkg/backoff` の指数バックオフ（既定 1s→30s 上限）。
 
 ### 2.3 メッセージ処理（`run.process` / `run.handleResult`、A1/A2/A5/A6）
@@ -80,11 +80,14 @@ stateDiagram-v2
     Received --> Handling: concurrency セマフォ取得 → Handle（Extend ハートビート併走）
     Handling --> Acked: 成功(nil) → Ack（A1） / circuit.onSuccess
     Handling --> Nacked: Retryable / panic recover → Nack＝再配送（A2/A6） / circuit.onFailure
-    Handling --> DeadLettered: Permanent → FailureHandler.Fail → Ack（A5） / circuit.onSuccess
+    Handling --> DeadLettered: Permanent の退避成功 → Ack / circuit.onSuccess
+    Handling --> AwaitRedelivery: Permanent の退避先未設定 / circuit.onSuccess
+    Handling --> AwaitRedelivery: FailureHandler 失敗 / circuit.onFailure
     Handling --> EngineStop: Fatal → triggerFatal（engine 停止、当該は Ack しない）
     Acked --> [*]
     Nacked --> [*]
     DeadLettered --> [*]
+    AwaitRedelivery --> [*]
     Skipped --> [*]
     EngineStop --> [*]
 
@@ -183,9 +186,13 @@ sequenceDiagram
         E->>C: Ack（=DeleteMessage）
     else Retryable / panic
         E->>C: Nack（=可視性0, 再配送）
-    else Permanent
+    else Permanent で FailureHandler が設定済み
         E->>F: Fail（=DLQ SendMessage）
-        E->>C: Ack
+        opt FailureHandler 成功
+            E->>C: Ack
+        end
+    else Permanent で FailureHandler が未設定
+        Note over E,Q: Ack せずブローカーの redrive に委ねる
     else Fatal
         E->>E: triggerFatal → engine 停止
     end
@@ -249,7 +256,7 @@ flowchart LR
 | **circuit breaker** | 下流失敗継続時に intake を止める 3 状態機械（Closed/Open/HalfOpen、B4）。 |
 | **cooldown** | Open でいる時間。`pkg/backoff` の指数バックオフで trip ごとに伸長。 |
 | **Ack / Nack / Extend** | 確定削除 / 再配送へ戻す / lease（可視性）延長。Consumer port のメソッド。 |
-| **Retryable / Permanent / Fatal** | エラー分類 sentinel（`apperror`）。Nack 再配送 / FailureHandler 退避→Ack / engine 停止。 |
+| **Retryable / Permanent / Fatal** | エラー分類 sentinel（`apperror`）。Nack 再配送 / アプリまたはブローカーによる退避 / engine 停止。 |
 | **FailureHandler / DeadLetter / DLQ** | 永久失敗の退避 seam / その SQS 実装 / dead-letter queue。 |
 | **redrive** | SQS が `maxReceiveCount` 超で自動的に DLQ へ送る IaC 設定。app の一般経路は FailureHandler。 |
 | **drain（`DrainTimeout`）** | 停止時に in-flight を期限まで待つ。未完は Ack しない＝再配送。 |

@@ -420,17 +420,21 @@ func Test_run_routePermanent(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("FailureHandler 未設定の場合は直接 Ack する", func(t *testing.T) {
+		t.Run("FailureHandler への退避に成功してから Ack する", func(t *testing.T) {
 			t.Parallel()
 
-			f := testkit.NewFake()
-			w := testWorker{name: "w", cons: f, handler: handlerFunc(func(context.Context, bw.Message) error { return nil })}
+			ctrl := gomock.NewController(t)
+			consumer := mock_worker.NewMockConsumer(ctrl)
+			failure := mock_worker.NewMockFailureHandler(ctrl)
+			message := bw.Message{ID: "a"}
+			gomock.InOrder(
+				failure.EXPECT().Fail(gomock.Any(), message, cause).Return(nil),
+				consumer.EXPECT().Ack(gomock.Any(), message).Return(nil),
+			)
+			w := testWorker{name: "w", cons: consumer, failure: failure}
 			r := newRun(newTestEngine(t, baseSettings(), w), w)
 
-			err := r.routePermanent(context.Background(), bw.Message{ID: "a"}, cause)
-
-			require.NoError(t, err)
-			assert.Equal(t, []string{"a"}, f.AckedIDs())
+			require.NoError(t, r.routePermanent(context.Background(), message, cause))
 		})
 	})
 
@@ -1463,12 +1467,38 @@ func Test_run_startHeartbeat(t *testing.T) {
 func Test_run_handleResult(t *testing.T) {
 	t.Parallel()
 
-	// Fake は Fail エラーを注入できず circuit 状態も engine から観測しにくいため、
-	// 「Permanent の dead-letter 退避成否による circuit / Ack 分岐」に絞って mock で検証する。
 	permErr := xerrors.Wrap(apperror.ErrPermanent, "bad message")
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("退避先未設定なら削除せずブローカーへ委ねて半開状態を終了する", func(t *testing.T) {
+			t.Parallel()
+
+			ctx := context.Background()
+			metrics := observability.NewObservedWorkerMetrics(t)
+			logger, observed := logging.NewObservedTestLogger(t)
+			f := testkit.NewFake()
+			w := testWorker{name: "w", cons: f, handler: handlerFunc(func(context.Context, bw.Message) error { return nil })}
+			set := baseSettings()
+			set.CircuitFailureThreshold = 1
+			engine, err := New([]bw.Worker{w}, set, observability.NewNoopTracerFactory(t), metrics.WorkerMetrics, logger)
+			require.NoError(t, err)
+			r := newRun(engine, w)
+			r.cb.onFailure()
+			r.cb.toHalfOpen()
+			require.True(t, r.cb.tryBeginProbe())
+
+			r.handleResult(ctx, bw.Message{ID: "a"}, permErr)
+
+			assert.Empty(t, f.AckedIDs())
+			assert.Empty(t, f.NackedIDs())
+			assert.Equal(t, phaseClosed, r.cb.phaseNow())
+			assert.Equal(t, 1, observed.FilterMessage("permanent failure, deferred to broker redrive").Len())
+			assert.Zero(t, observed.FilterMessage("permanent failure, routed to dead-letter").Len())
+			assert.Equal(t, int64(1), metrics.CounterValue(t, "worker.failed"))
+			assert.Equal(t, int64(-1), metrics.CounterValue(t, "worker.dlq"))
+		})
 
 		t.Run("Permanentは退避成功でAckしcircuitをOpenしない", func(t *testing.T) {
 			t.Parallel()
@@ -1477,13 +1507,17 @@ func Test_run_handleResult(t *testing.T) {
 			set := baseSettings()
 			set.CircuitFailureThreshold = 1
 			w := testWorker{name: "w", cons: f, failure: f, handler: handlerFunc(func(context.Context, bw.Message) error { return nil })}
-			r := newRun(newTestEngine(t, set, w), w)
+			metrics := observability.NewObservedWorkerMetrics(t)
+			engine, err := New([]bw.Worker{w}, set, observability.NewNoopTracerFactory(t), metrics.WorkerMetrics, logging.NewTestLogger(t))
+			require.NoError(t, err)
+			r := newRun(engine, w)
 
 			r.handleResult(context.Background(), bw.Message{ID: "a"}, permErr)
 
 			assert.Equal(t, []string{"a"}, f.AckedIDs())
 			assert.Empty(t, f.NackedIDs())
 			assert.Equal(t, phaseClosed, r.cb.phaseNow())
+			assert.Equal(t, int64(1), metrics.CounterValue(t, "worker.dlq"))
 		})
 	})
 
@@ -1501,13 +1535,17 @@ func Test_run_handleResult(t *testing.T) {
 			set := baseSettings()
 			set.CircuitFailureThreshold = 1 // 1 度の退避失敗で Open へ遷移させる
 			w := testWorker{name: "w", cons: f, failure: fh, handler: handlerFunc(func(context.Context, bw.Message) error { return nil })}
-			r := newRun(newTestEngine(t, set, w), w)
+			metrics := observability.NewObservedWorkerMetrics(t)
+			engine, err := New([]bw.Worker{w}, set, observability.NewNoopTracerFactory(t), metrics.WorkerMetrics, logging.NewTestLogger(t))
+			require.NoError(t, err)
+			r := newRun(engine, w)
 
 			r.handleResult(context.Background(), bw.Message{ID: "a"}, permErr)
 
 			assert.Empty(t, f.AckedIDs())  // 退避できていないので Ack しない
 			assert.Empty(t, f.NackedIDs()) // Nack もしない（暗黙の再配送へ委ねる）
 			assert.Equal(t, phaseOpen, r.cb.phaseNow())
+			assert.Equal(t, int64(-1), metrics.CounterValue(t, "worker.dlq"))
 		})
 	})
 }

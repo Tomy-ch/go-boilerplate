@@ -100,7 +100,7 @@ The app-level dead-letter path is `worker.FailureHandler` (the `NewDeadLetter` h
 `SendMessage`s to a DLQ). Alternatively, rely on the SQS **redrive policy**
 (`maxReceiveCount` → DLQ) configured in **IaC**; in that mode do not wire `NewDeadLetter` and let
 the app only monitor `ReceiveCount` (see worker invariant A7). Redrive policy is infrastructure
-configuration, not application code.
+configuration, not application code. If the source queue has no redrive policy, it can redeliver permanent failures repeatedly.
 
 ## Config
 
