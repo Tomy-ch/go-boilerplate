@@ -37,7 +37,7 @@ Scan only project-level paths under the current working directory:
 
 | Type | Path glob | Entry file |
 | --- | --- | --- |
-| commands | `.codex/commands/` | `<name>.md` | <!-- skill-lint-ignore -->
+| commands | `.codex/commands/` <!-- skill-lint-ignore --> | `<name>.md` |
 | skills | `.codex/skills/` | `<name>/SKILL.md` (skip `SKILL.ja.md` and other `*.ja.md` translation files) |
 | agents | `.codex/agents/` | `<name>.md` |
 
