@@ -86,6 +86,34 @@ describe("Codex の doc-router", () => {
     expect(context(launch(cwd, patch(cwd, "*** Add File: new.ts")))).toContain("dst/new.ts: governed by dst/README.md");
   });
 
+  it("フックの起動場所と異なる作業ディレクトリから未作成の移動先を案内する", () => {
+    const output = context(launch(repo, patch(
+      join(repo, "src"),
+      "*** Update File: ./old name.ts",
+      "*** Move to: ../dst/new folder/new name.ts",
+    )));
+    expect(output).toContain("src/old name.ts: governed by src/README.md");
+    expect(output).toContain("dst/new folder/new name.ts: governed by dst/README.md");
+  });
+
+  it("同じ相対パスでも別 worktree のファイルを区別し、同じ物理パスの別名はまとめる", () => {
+    const linked = join(fixture, "linked checkout");
+    git(repo, "worktree", "add", "--quiet", "--detach", linked, "HEAD");
+    const alias = join(repo, "linked-alias");
+    symlinkSync(linked, alias, "dir");
+    const linkedFile = join(linked, "src", "new.ts");
+    const output = context(launch(repo, patch(
+      repo,
+      "*** Add File: src/new.ts",
+      `*** Add File: ${linkedFile}`,
+      "*** Add File: linked-alias/src/new.ts",
+    )));
+    expect(output).toContain("Read before editing — src/new.ts: governed by src/README.md");
+    expect(output).toContain(`\n${linkedFile}: governed by src/README.md`);
+    expect(output.split(linkedFile)).toHaveLength(2);
+    expect(output).not.toContain("linked-alias");
+  });
+
   it("無関係な checkout と壊れた入力を黙って通す", () => {
     const foreign = join(fixture, "foreign");
     mkdirSync(foreign);
@@ -94,6 +122,34 @@ describe("Codex の doc-router", () => {
     expect(launch(repo, patch(foreign, "*** Update File: file.ts"))).toBe("");
     expect(launch(repo, patch(repo, `*** Update File: ${join(foreign, "file.ts")}`))).toBe("");
     expect(launch(repo, "{invalid")).toBe("");
+  });
+
+  it("入れ子の別リポジトリは案内せず、混在する通常の対象は残す", () => {
+    const nested = join(repo, "src", "nested");
+    mkdirSync(nested);
+    git(nested, "init", "--quiet");
+    const output = context(launch(repo, patch(repo, "*** Add File: src/nested/no.ts", "*** Add File: src/yes.ts")));
+    expect(output).toContain("src/yes.ts: governed by src/README.md");
+    expect(output).not.toContain("nested/no.ts");
+  });
+
+  it("Update に続かない移動先と完結していないパッチを案内しない", () => {
+    const output = context(launch(repo, patch(repo, "*** Add File: src/yes.ts", "*** Move to: dst/no.ts")));
+    expect(output).toContain("src/yes.ts: governed by src/README.md");
+    expect(output).not.toContain("dst/no.ts");
+    expect(launch(repo, JSON.stringify({
+      cwd: repo, tool_input: { command: "*** Begin Patch\n*** Update File: src/unfinished.ts" },
+    }))).toBe("");
+  });
+
+  it("リモート編集をホスト側の作業ディレクトリに割り当てない", () => {
+    const input = JSON.stringify({
+      cwd: repo,
+      tool_name: "apply_patch",
+      tool_target_is_remote: true,
+      tool_input: { command: "*** Begin Patch\n*** Update File: src/file.ts\n*** End Patch" },
+    });
+    expect(launch(repo, input)).toBe("");
   });
 
   it("jq がなければ編集を妨げない", () => {
@@ -113,8 +169,8 @@ describe("Codex の doc-router", () => {
 });
 
 describe("Claude の doc-router", () => {
-  it("Edit または Write から受け取ったファイルを案内する", () => {
-    const output = launch(repo, JSON.stringify({ tool_input: { file_path: join(repo, "dst", "edited.ts") } }));
+  it.each(["Edit", "Write"])("%s から受け取ったファイルを案内する", (toolName) => {
+    const output = launch(repo, JSON.stringify({ tool_name: toolName, tool_input: { file_path: join(repo, "dst", "edited.ts") } }));
     expect(context(output)).toContain("dst/edited.ts: governed by dst/README.md");
   });
 
