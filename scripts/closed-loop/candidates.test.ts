@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { parseClaudeLine, type Event } from "./events";
+import { parseClaudeLine } from "./events";
+import type { Event } from "./events";
 import {
   CORRECTIVE_MARKERS,
   INJECTED_MARKERS,
@@ -12,6 +13,7 @@ import {
   SECRET_PATTERNS,
   selectCandidates,
 } from "./candidates";
+import type { Candidate } from "./candidates";
 
 const prompt = (at: number, text: string): Event => ({ client: "claude", kind: "prompt", at, text });
 const interrupt = (at: number): Event => ({ client: "claude", kind: "interrupt", at });
@@ -356,7 +358,7 @@ describe("selectCandidates", () => {
         message: { content },
       })));
 
-      const selected = selectCandidates([...events, failure(25), interrupt(50)]);
+      const selected: Candidate[] = selectCandidates([...events, failure(25), interrupt(50)]);
 
       expect(selected).toEqual([{ at: 20, reason: "corrective", text: turns[0][1] }]);
       expect(selected.map((candidate) => candidate.text).join("\n")).not.toContain("確認結果");
