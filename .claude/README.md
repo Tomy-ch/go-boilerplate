@@ -47,7 +47,7 @@ its commands and the discipline for using them are in `AGENTS.md`, which every a
 turn.
 
 - `graphify` (`/graphify`) — parses the repo with tree-sitter into a queryable knowledge graph
-  under `graphify-out/`, then answers structural questions (`query` / `affected` / `god-nodes`)
+  under the ignored Graphify output directory, then answers structural questions (`query` / `affected` / `god-nodes`)
   from the graph instead of from repeated greps.
 
 Install it for every assistant this repo supports (Claude Code + Codex CLI) with the idempotent
@@ -71,7 +71,7 @@ Three properties differ from the plugins above and are worth knowing before runn
   `EXTERNAL_SKILLS` (`scripts/skill-lint/checks.ts`) and skipped. Holding it to rules nobody here
   can satisfy would only teach readers to ignore the gate.
 - **`graphify uninstall` does not reach it.** The uninstaller looks in the home directory; remove
-  the two directories above by hand. `--purge` additionally deletes `graphify-out/`.
+  the two directories above by hand. `--purge` additionally deletes the Graphify output directory.
 
 **The bootstrap never lets the installer write into the checkout.** Every mode the tool offers
 writes something this repository keeps hard-protected: `install --project` appends a `## graphify`
