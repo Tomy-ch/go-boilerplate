@@ -13,7 +13,7 @@ min_version = "2026.12.5"
 # 昇格の判断は LTS を待つ方針が担う。
 go = "1.27.5"
 node = "24.22.1"
-python = "3.14.9"
+python = "3.14.11"
 
 # Go ベース（標準レジストリで解決可）
 oapi-codegen = "2.9.0"
@@ -73,9 +73,9 @@ rtk = "0.51.0"
 "npm:pnpm" = "12.29.0"
 
 # Python ベース
-# 下限は 0.13.5。CPython 3.14.9 の配布物を知るのがこの版からで、これより古いと
+# 下限は 0.13.15。CPython 3.14.11 の配布物を知るのがこの版からで、これより古いと
 # sql-lint がホストで走らせる uv venv が宣言中の python を解決できない。
-uv = "0.13.13"
+uv = "0.13.16"
 # Python 実装だが実行環境を同梱した単体バイナリで配布されるため、python/*.in ではなく
 # aqua backend で入れる。
 "aqua:bridgecrewio/checkov" = "3.4.5"

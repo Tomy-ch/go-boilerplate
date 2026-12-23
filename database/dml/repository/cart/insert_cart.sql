@@ -6,12 +6,12 @@ INSERT INTO carts (
     session_token,
     expires_at
 ) VALUES
-(
-    sqlc.arg('id'),
-    sqlc.arg('user_id'),
-    sqlc.arg('session_token'),
-    sqlc.arg('expires_at')
-);
+    (
+        sqlc.arg('id'),
+        sqlc.arg('user_id'),
+        sqlc.arg('session_token'),
+        sqlc.arg('expires_at')
+    );
 
 -- name: CreateCartItem :exec
 -- カート明細を 1 件登録する。同一カート内の同一商品は一意（cart_items_cart_id_product_id_unique）。
@@ -23,11 +23,11 @@ INSERT INTO cart_items (
     last_seen_price,
     added_at
 ) VALUES
-(
-    sqlc.arg('id'),
-    sqlc.arg('cart_id'),
-    sqlc.arg('product_id'),
-    sqlc.arg('quantity'),
-    sqlc.arg('last_seen_price'),
-    sqlc.arg('added_at')
-);
+    (
+        sqlc.arg('id'),
+        sqlc.arg('cart_id'),
+        sqlc.arg('product_id'),
+        sqlc.arg('quantity'),
+        sqlc.arg('last_seen_price'),
+        sqlc.arg('added_at')
+    );

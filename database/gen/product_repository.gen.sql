@@ -93,19 +93,19 @@ INSERT INTO products (
     discontinued_at,
     created_at
 ) VALUES
-(
-    sqlc.arg('id'),
-    sqlc.arg('name'),
-    sqlc.arg('description'),
-    sqlc.arg('price'),
-    sqlc.arg('quantity'),
-    sqlc.arg('stock_warning_threshold'),
-    sqlc.arg('status_id'),
-    sqlc.arg('category_id'),
-    sqlc.arg('published_at'),
-    sqlc.arg('discontinued_at'),
-    sqlc.arg('created_at')
-);
+    (
+        sqlc.arg('id'),
+        sqlc.arg('name'),
+        sqlc.arg('description'),
+        sqlc.arg('price'),
+        sqlc.arg('quantity'),
+        sqlc.arg('stock_warning_threshold'),
+        sqlc.arg('status_id'),
+        sqlc.arg('category_id'),
+        sqlc.arg('published_at'),
+        sqlc.arg('discontinued_at'),
+        sqlc.arg('created_at')
+    );
 
 -- === source: database/dml/repository/product/insert_product_image.sql ===
 -- name: CreateProductImage :exec
@@ -117,12 +117,12 @@ INSERT INTO product_images (
     image_path,
     display_sort
 ) VALUES
-(
-    sqlc.arg('id'),
-    sqlc.arg('product_id'),
-    sqlc.arg('image_path'),
-    sqlc.arg('display_sort')
-);
+    (
+        sqlc.arg('id'),
+        sqlc.arg('product_id'),
+        sqlc.arg('image_path'),
+        sqlc.arg('display_sort')
+    );
 
 -- === source: database/dml/repository/product/select_all_products.sql ===
 -- name: ListAllProductsDescFirst :many
@@ -627,12 +627,13 @@ WHERE product_images.product_id = sqlc.arg('product_id')
 -- name: CreateProductImagesIfAbsent :exec
 -- 商品画像をまとめて登録する。同じ ID が既にある場合は何もしない。
 -- 衝突判定を主キーに限定しているため、生存行の (product_id, display_sort) の重複は従来どおり 23505 で失敗する。
-INSERT INTO product_images (
-    id,
-    product_id,
-    image_path,
-    display_sort
-)
+INSERT INTO
+    product_images (
+        id,
+        product_id,
+        image_path,
+        display_sort
+    )
 SELECT
     src.id,
     sqlc.arg('product_id'),

@@ -20,12 +20,12 @@ INSERT INTO carts (
     session_token,
     expires_at
 ) VALUES
-(
-    $1,
-    $2,
-    $3,
-    $4
-)
+    (
+        $1,
+        $2,
+        $3,
+        $4
+    )
 `
 
 type CreateCartParams struct {
@@ -44,12 +44,12 @@ type CreateCartParams struct {
 //	    session_token,
 //	    expires_at
 //	) VALUES
-//	(
-//	    $1,
-//	    $2,
-//	    $3,
-//	    $4
-//	)
+//	    (
+//	        $1,
+//	        $2,
+//	        $3,
+//	        $4
+//	    )
 func (q *Queries) CreateCart(ctx context.Context, arg *CreateCartParams) error {
 	_, err := q.db.Exec(ctx, createCart,
 		arg.ID,
@@ -69,14 +69,14 @@ INSERT INTO cart_items (
     last_seen_price,
     added_at
 ) VALUES
-(
-    $1,
-    $2,
-    $3,
-    $4,
-    $5,
-    $6
-)
+    (
+        $1,
+        $2,
+        $3,
+        $4,
+        $5,
+        $6
+    )
 `
 
 type CreateCartItemParams struct {
@@ -98,14 +98,14 @@ type CreateCartItemParams struct {
 //	    last_seen_price,
 //	    added_at
 //	) VALUES
-//	(
-//	    $1,
-//	    $2,
-//	    $3,
-//	    $4,
-//	    $5,
-//	    $6
-//	)
+//	    (
+//	        $1,
+//	        $2,
+//	        $3,
+//	        $4,
+//	        $5,
+//	        $6
+//	    )
 func (q *Queries) CreateCartItem(ctx context.Context, arg *CreateCartItemParams) error {
 	_, err := q.db.Exec(ctx, createCartItem,
 		arg.ID,
@@ -125,12 +125,12 @@ INSERT INTO carts (
     session_token,
     expires_at
 ) VALUES
-(
-    $1,
-    $2,
-    NULL,
-    $3
-)
+    (
+        $1,
+        $2,
+        NULL,
+        $3
+    )
 ON CONFLICT ON CONSTRAINT carts_user_id_unique DO UPDATE
     SET
         user_id = excluded.user_id
@@ -162,12 +162,12 @@ type CreateOwnerCartIfAbsentRow struct {
 //	    session_token,
 //	    expires_at
 //	) VALUES
-//	(
-//	    $1,
-//	    $2,
-//	    NULL,
-//	    $3
-//	)
+//	    (
+//	        $1,
+//	        $2,
+//	        NULL,
+//	        $3
+//	    )
 //	ON CONFLICT ON CONSTRAINT carts_user_id_unique DO UPDATE
 //	    SET
 //	        user_id = excluded.user_id
@@ -506,14 +506,14 @@ INSERT INTO cart_items (
     last_seen_price,
     added_at
 ) VALUES
-(
-    $1,
-    $2,
-    $3,
-    $4,
-    $5,
-    $6
-)
+    (
+        $1,
+        $2,
+        $3,
+        $4,
+        $5,
+        $6
+    )
 ON CONFLICT ON CONSTRAINT cart_items_cart_id_product_id_unique DO UPDATE
     SET
         quantity = excluded.quantity,
@@ -541,14 +541,14 @@ type UpsertCartItemParams struct {
 //	    last_seen_price,
 //	    added_at
 //	) VALUES
-//	(
-//	    $1,
-//	    $2,
-//	    $3,
-//	    $4,
-//	    $5,
-//	    $6
-//	)
+//	    (
+//	        $1,
+//	        $2,
+//	        $3,
+//	        $4,
+//	        $5,
+//	        $6
+//	    )
 //	ON CONFLICT ON CONSTRAINT cart_items_cart_id_product_id_unique DO UPDATE
 //	    SET
 //	        quantity = excluded.quantity,

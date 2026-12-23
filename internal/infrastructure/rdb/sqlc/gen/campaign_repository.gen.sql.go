@@ -74,23 +74,23 @@ INSERT INTO campaigns (
     per_user_limit,
     issued_count
 ) VALUES
-(
-    $1,
-    $2,
-    $3,
-    $4,
-    $5,
-    $6,
-    $7,
-    $8,
-    $9,
-    $10,
-    $11,
-    $12,
-    $13,
-    $14,
-    $15
-)
+    (
+        $1,
+        $2,
+        $3,
+        $4,
+        $5,
+        $6,
+        $7,
+        $8,
+        $9,
+        $10,
+        $11,
+        $12,
+        $13,
+        $14,
+        $15
+    )
 `
 
 type CreateCampaignParams struct {
@@ -130,23 +130,23 @@ type CreateCampaignParams struct {
 //	    per_user_limit,
 //	    issued_count
 //	) VALUES
-//	(
-//	    $1,
-//	    $2,
-//	    $3,
-//	    $4,
-//	    $5,
-//	    $6,
-//	    $7,
-//	    $8,
-//	    $9,
-//	    $10,
-//	    $11,
-//	    $12,
-//	    $13,
-//	    $14,
-//	    $15
-//	)
+//	    (
+//	        $1,
+//	        $2,
+//	        $3,
+//	        $4,
+//	        $5,
+//	        $6,
+//	        $7,
+//	        $8,
+//	        $9,
+//	        $10,
+//	        $11,
+//	        $12,
+//	        $13,
+//	        $14,
+//	        $15
+//	    )
 func (q *Queries) CreateCampaign(ctx context.Context, arg *CreateCampaignParams) error {
 	_, err := q.db.Exec(ctx, createCampaign,
 		arg.ID,
@@ -176,13 +176,13 @@ INSERT INTO campaign_claims (
     coupon_id,
     claimed_at
 ) VALUES
-(
-    $1,
-    $2,
-    $3,
-    $4,
-    $5
-)
+    (
+        $1,
+        $2,
+        $3,
+        $4,
+        $5
+    )
 `
 
 type CreateCampaignClaimParams struct {
@@ -202,13 +202,13 @@ type CreateCampaignClaimParams struct {
 //	    coupon_id,
 //	    claimed_at
 //	) VALUES
-//	(
-//	    $1,
-//	    $2,
-//	    $3,
-//	    $4,
-//	    $5
-//	)
+//	    (
+//	        $1,
+//	        $2,
+//	        $3,
+//	        $4,
+//	        $5
+//	    )
 func (q *Queries) CreateCampaignClaim(ctx context.Context, arg *CreateCampaignClaimParams) error {
 	_, err := q.db.Exec(ctx, createCampaignClaim,
 		arg.ID,

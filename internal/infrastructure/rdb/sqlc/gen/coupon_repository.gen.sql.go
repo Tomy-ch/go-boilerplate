@@ -27,19 +27,19 @@ INSERT INTO coupons (
     expires_at,
     issued_at
 ) VALUES
-(
-    $1,
-    $2,
-    $3,
-    $4,
-    $5,
-    $6,
-    $7,
-    $8,
-    $9,
-    $10,
-    $11
-)
+    (
+        $1,
+        $2,
+        $3,
+        $4,
+        $5,
+        $6,
+        $7,
+        $8,
+        $9,
+        $10,
+        $11
+    )
 `
 
 type CreateCouponParams struct {
@@ -71,19 +71,19 @@ type CreateCouponParams struct {
 //	    expires_at,
 //	    issued_at
 //	) VALUES
-//	(
-//	    $1,
-//	    $2,
-//	    $3,
-//	    $4,
-//	    $5,
-//	    $6,
-//	    $7,
-//	    $8,
-//	    $9,
-//	    $10,
-//	    $11
-//	)
+//	    (
+//	        $1,
+//	        $2,
+//	        $3,
+//	        $4,
+//	        $5,
+//	        $6,
+//	        $7,
+//	        $8,
+//	        $9,
+//	        $10,
+//	        $11
+//	    )
 func (q *Queries) CreateCoupon(ctx context.Context, arg *CreateCouponParams) error {
 	_, err := q.db.Exec(ctx, createCoupon,
 		arg.ID,
