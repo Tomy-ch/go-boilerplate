@@ -17,17 +17,14 @@ install-tools:
 		echo "❌ mise が見つかりません。docs/maintenance/go-upgrade.md を参照してセットアップしてください。"; \
 		exit 1; \
 	fi
-	@echo "🔄 host 用 Go ツール群を mise.toml のバージョンでインストールします..."
-	@mise install go:golang.org/x/tools/gopls
-	@mise install go:github.com/cweill/gotests/gotests
-	@mise install go:github.com/josharian/impl
-	@mise install go:github.com/go-delve/delve/cmd/dlv
-	@mise install lefthook
-	@mise install golangci-lint
-	@mise install aqua:zizmorcore/zizmor
-	# make go-test-scripts の actions-shellcheck のテストは実物の shellcheck を呼ぶ。無いと自分で skip
-	# するため、host にも入れておかないと hook が緑でも検査されていない範囲が残る。
-	@mise install shellcheck
+	@if [ ! -r mise.host.toml ]; then \
+		echo "❌ mise.host.toml を読み取れません"; \
+		exit 1; \
+	fi
+	@echo "🔄 mise.host.toml で選んだホスト用ツールをインストールします..."
+	@unset MISE_ENABLE_TOOLS; \
+		mise --env host settings get enable_tools >/dev/null && \
+		mise --env host install
 	@mise reshim
 	@echo "✅ Go tools installed successfully."
 

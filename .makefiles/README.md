@@ -462,7 +462,7 @@ in a loop.
 | Command | Description | Notes |
 | --- | --- | --- |
 | `make go-update` | Installs the Go runtime pinned in `mise.toml` via mise. See `docs/maintenance/go-upgrade.md`. | mise required |
-| `make install-tools` | Installs the host development tools via mise (versions from `mise.toml`). | Installs `gopls`, `gotests`, `impl`, `dlv`, `lefthook`, `golangci-lint`, `zizmor`, `shellcheck`. `golangci-lint` and `zizmor` are the tools the pre-commit hook runs on the host because no musl build exists for the Alpine tool-runners; `shellcheck` is there because the hook's `go-test-scripts` runs `actions-shellcheck`'s tests on the host and they shell out to the real binary. |
+| `make install-tools` | Installs the tools selected in [`mise.host.toml`](../mise.host.toml) at the versions pinned in [`mise.toml`](../mise.toml). | Installs Go, `gopls`, `gotests`, `impl`, `dlv`, `lefthook`, `golangci-lint`, `zizmor`, and `shellcheck`. The pre-commit hook needs host `golangci-lint` and `zizmor` because the Alpine tool-runners lack musl builds, and the `actions-shellcheck` tests invoke the host `shellcheck` binary. |
 | `make activate-tools` | Executes `lefthook install` to set up Git hooks. | None |
 | `make sync-versions` | Propagates the `mise.toml` go / node / python versions into `go.mod` and the Dockerfile `FROM` lines. | Referenced by the `docs/maintenance/go-upgrade.md` procedure. Runs `scripts/sync-versions`. |
 

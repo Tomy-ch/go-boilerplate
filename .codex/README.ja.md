@@ -27,10 +27,12 @@
 ```bash
 codex login
 gh auth login       # GitHub を使うスキルで必要
-mise install        # リポジトリで固定したツールチェーンを導入
+make install-tools  # リポジトリで固定したホスト用ツールを導入
 ```
 
 コンテナ化したツールやデータベースを使うワークフローには Docker が必要です。プロジェクトの検証コマンドは、リポジトリルートのドキュメントと `AGENTS.md` に従います。
+
+`sh .codex/scripts/install-locked.sh mise` も `make install-tools` を使い、[`mise.host.toml`](../mise.host.toml) で指定したホスト用ツールを導入します。
 
 MCP サーバー、個人のモデル設定、アカウント固有の plugin は、利用者の Codex 設定に置きます。すべての信頼した clone が必要とし、かつ秘密情報やマシン固有の値を含まない場合に限り、プロジェクトレベルの integration を追加します。
 
