@@ -14,12 +14,12 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import type { Event } from "../events";
+import type { Client, Event } from "../events";
 import { findByWindow, needsSend, parseIndex, parseWritableIndex, retireCandidateComments, upsert, type IndexStore } from "../index-store";
 import { issueTitle, renderBody, renderObservation, type Observation } from "../issue";
 import { kindLabels } from "../score";
-import { collectWindows, isSubstantive, phasesOf, representativeAt, type MarksReader, type Window } from "../windows";
-import { isWindowId, parseSendMode, publicSkillCounts } from "./policy";
+import { collectWindows, isSubstantive, phasesOf, representativeAt, windowClient, type MarksReader, type Window } from "../windows";
+import { isWindowId, parseSendMode, previewClient, publicSkillCounts } from "./policy";
 import { createdIssue, indexCandidates, matchCandidate, parseAttempt, parseCandidates, parseRepository, type Attempt, type Repository } from "./recovery";
 import { resolveWindowPullRequest } from "./provenance";
 import { summarizeWindow, type Reading } from "./summary";
@@ -33,6 +33,8 @@ const ATTEMPTS_DIR = path.join(path.dirname(MARKS_DIR), "send-attempts");
 const INDEX_FILE = path.join(REPO_ROOT, ".agents", "private", "closed_loop_index.json");
 const SUMMARY_TIMEOUT_MS = 180_000;
 const STALE_LOCK_MS = 30 * 60 * 1000;
+const SENT_SUMMARY_CLIENTS: ReadonlySet<Client> = new Set(["claude"]);
+const PREVIEW_SUMMARY_CLIENTS: ReadonlySet<Client> = new Set(["claude", "codex"]);
 
 const marksReader: MarksReader = {
   listWindowIds: () =>
@@ -195,19 +197,27 @@ function runModel(prompt: string): string {
   });
 }
 
+function previewWork(windowId: string, sessionId: string): SendWork | string {
+  const window = collectWindows(marksReader).find(({ id }) => id === windowId);
+  const client = previewClient(window, sessionId);
+  if (window === undefined || client === undefined) return "指定した窓とセッションが一致しません。";
+  const closedAt = representativeAt(window, "closedAt");
+  if (closedAt === undefined) return "窓が閉じていません。";
+  const transcriptsDir = client === "claude"
+    ? path.join(fs.realpathSync(os.homedir()), ".claude", "projects", REPO_ROOT.replace(/[^a-zA-Z0-9-]/g, "-"))
+    : undefined;
+  return windowWork(window, closedAt, { transcriptsDir, skills: new Set() }) ?? "窓に読める記録がありません。";
+}
+
 function runPreview(windowId: string, sessionId: string): void {
   try {
-    const window = collectWindows(marksReader).find(({ id }) => id === windowId);
-    if (window?.claudeSessionId !== sessionId || window.codexTranscript !== undefined
-        || window.codexSessionId !== undefined) throw new Error("Claude の対象窓がありません");
-    const closedAt = representativeAt(window, "closedAt");
-    if (closedAt === undefined) throw new Error("窓の終了時刻を確認できません");
-    const transcriptsDir = path.join(
-      fs.realpathSync(os.homedir()), ".claude", "projects", REPO_ROOT.replace(/[^a-zA-Z0-9-]/g, "-"),
-    );
-    const work = windowWork(window, closedAt, { transcriptsDir, skills: new Set() });
-    if (work === undefined) throw new Error("窓に読める記録がありません");
-    const { summary, state } = summarizeWindow(work.observation, work.events, runModel);
+    const work = previewWork(windowId, sessionId);
+    if (typeof work === "string") {
+      console.error(work);
+      process.exitCode = 1;
+      return;
+    }
+    const { summary, state } = summarizeWindow(work.observation, work.events, runModel, PREVIEW_SUMMARY_CLIENTS);
     if (summary === undefined) {
       console.error(`要約がありません (${state})。`);
       process.exitCode = 1;
@@ -251,7 +261,7 @@ function windowWork(window: Window, closedAt: number, context: SendContext): Sen
 
   const observation: SendWork["observation"] = {
     windowId: window.id,
-    client: window.codexTranscript === undefined && window.codexSessionId === undefined ? "claude" : "codex",
+    client: windowClient(window),
     branch: window.branch,
     branchState: window.branch === undefined ? window.branchState ?? "missing" : undefined,
     openedAt,
@@ -376,7 +386,7 @@ function registerIssue(store: IndexStore, id: string, issue: number, details: { 
 
 function startAttempt(id: string, { window, observation, events }: SendWork, store: IndexStore, delivery: Delivery): IndexStore | undefined {
   const reading: Reading = delivery.summarize
-    ? summarizeWindow(observation, events, runModel) : { state: "disabled" };
+    ? summarizeWindow(observation, events, runModel, SENT_SUMMARY_CLIENTS) : { state: "disabled" };
   const labels = existingLabels(kindLabels(reading.summary?.kinds ?? []), delivery.repo);
   if (labels === undefined) {
     pendingWindow(id, "分類ラベルの一覧を取得できません。次回の送出で作成します。");

@@ -189,6 +189,46 @@ function expireLock() {
   if (fs.existsSync(lock)) fs.utimesSync(lock, new Date(0), new Date(0));
 }
 
+function codexWindow(options: { marks?: Record<string, string>; header?: Record<string, unknown>; lines?: readonly object[] } = {}) {
+  const rollout = path.join(home, ".codex/sessions/2026/12/24/rollout-c1.jsonl");
+  const at = (sec: number) => new Date(sec * 1000).toISOString();
+  const said = (sec: number, text: string) => ({
+    timestamp: at(sec), type: "event_msg",
+    payload: { type: "item_completed", item: { type: "UserMessage", content: [{ type: "text", text, text_elements: [] }] } },
+  });
+  const elsewhere = path.join(path.dirname(root), "other-checkout");
+  const lines = options.lines ?? [
+    said(50, "開始前の合成発話です"),
+    said(140, "違う、Codex の合成発話です"),
+    { timestamp: at(145), type: "turn_context", payload: { cwd: elsewhere } },
+    said(150, "別の checkout の合成発話です"),
+    { timestamp: at(155), type: "turn_context", payload: { cwd: root } },
+    { timestamp: at(160), type: "event_msg", payload: { type: "turn_aborted", duration_ms: 900 } },
+    said(250, "終了後の合成発話です"),
+  ];
+  fs.mkdirSync(path.dirname(rollout), { recursive: true });
+  fs.writeFileSync(rollout, [
+    { timestamp: at(100), type: "session_meta", payload: { id: "c1", cwd: root }, ...options.header },
+    ...lines,
+  ].map((line) => JSON.stringify(line)).join("\n"));
+  const mark = path.join(root, "tmp/closed-loop/marks/wc");
+  fs.mkdirSync(mark, { recursive: true });
+  const marks: Record<string, string> = {
+    openedAt: "100\n", closedAt: "200\n", codexSessionId: "c1\n", codexTranscript: `${rollout}\n`, ...options.marks,
+  };
+  for (const [name, value] of Object.entries(marks)) {
+    if (value !== "") fs.writeFileSync(path.join(mark, name), value);
+  }
+  return rollout;
+}
+
+function expectNoWrites() {
+  expect(recordedCalls().some(({ name }) => name === "gh")).toBe(false);
+  expect(fs.existsSync(index)).toBe(false);
+  expect(fs.existsSync(attempts)).toBe(false);
+  expect(fs.existsSync(path.join(root, "tmp/closed-loop/send.lock"))).toBe(false);
+}
+
 describe("Closed-loop 送出 CLI", () => {
   it("フック経由でも要約を付けた送出を開始する", async () => {
     expect(invokeShell(["--hook", "--dry-run"]).status).toBe(2);
@@ -512,6 +552,142 @@ describe("Closed-loop 送出 CLI", () => {
     } finally {
       if (child.exitCode === null) child.kill();
     }
+  });
+
+  it("Codex の窓も明示要約で期間内の自分の発話だけを読み、GitHub と索引に書かない", () => {
+    codexWindow();
+    const result = invokeShell(["--preview-summary", "wc", "c1"]);
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain("要約できました");
+    const [request, ...rest] = recordedCalls() as Array<{ name: string; args: string[]; input: string; cwd: string }>;
+    expect(rest).toEqual([]);
+    expect(request.name).toBe("claude");
+    expect(request.input).toContain("Codex の合成発話");
+    expect(request.input).toContain("クライアント: codex");
+    expect(request.input).not.toMatch(/開始前の合成発話|終了後の合成発話|別の checkout の合成発話/);
+    expect(request.cwd).not.toBe(root);
+    expect(request.args).toEqual(expect.arrayContaining(["--safe-mode", "--tools", "", "--strict-mcp-config", "--no-session-persistence"]));
+    expectNoWrites();
+  });
+
+  it.each([
+    ["セッション ID 違い", {}, "c2"],
+    ["Claude の打刻と混在", { claudeSessionId: "c1\n" }, "c1"],
+    ["Codex のセッション ID の欠落", { codexSessionId: "" }, "c1"],
+    ["rollout の欠落", { codexTranscript: "" }, "c1"],
+  ])("対象を確かめられない Codex の窓はモデルを呼ばない (%s)", (_, marks, session) => {
+    codexWindow({ marks });
+    const result = invoke(["--preview-summary", "wc", session]);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("一致しません");
+    expect(recordedCalls()).toEqual([]);
+    expectNoWrites();
+  });
+
+  it("閉じていない Codex の窓はモデルを呼ばない", () => {
+    codexWindow({ marks: { closedAt: "" } });
+    const result = invoke(["--preview-summary", "wc", "c1"]);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("閉じていません");
+    expect(recordedCalls()).toEqual([]);
+    expectNoWrites();
+  });
+
+  it.each([
+    ["rollout の欠測", (rollout: string) => fs.rmSync(rollout)],
+    ["rollout のシンボリックリンク", (rollout: string) => {
+      const other = rollout.replace("rollout-c1", "rollout-other");
+      fs.renameSync(rollout, other);
+      fs.symlinkSync(other, rollout);
+    }],
+  ])("読める記録が無い Codex の窓はモデルを呼ばない (%s)", (_, alter) => {
+    alter(codexWindow());
+    const result = invoke(["--preview-summary", "wc", "c1"]);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("読める記録がありません");
+    expect(recordedCalls()).toEqual([]);
+    expectNoWrites();
+  });
+
+  it.each([
+    ["別の checkout", () => ({ payload: { id: "c1", cwd: path.join(path.dirname(root), "other-checkout") } })],
+    ["形式不明のヘッダ", () => ({ type: "unknown" })],
+    ["別のセッションのヘッダ", () => ({ payload: { id: "c2", cwd: root } })],
+  ])("所属を確かめられない rollout はモデルを呼ばない (%s)", (_, header) => {
+    codexWindow({ header: header() });
+    const result = invoke(["--preview-summary", "wc", "c1"]);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("読める記録がありません");
+    expect(recordedCalls()).toEqual([]);
+    expectNoWrites();
+  });
+
+  it("実質的な打刻がある Codex の窓で記録を読めなければ欠測として扱う", () => {
+    fs.rmSync(codexWindow({ marks: { commitAt: "150\n" } }));
+    const result = invoke(["--preview-summary", "wc", "c1"]);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("(missing)");
+    expect(recordedCalls()).toEqual([]);
+  });
+
+  it("本文を確かめられる発話が無い Codex の窓はモデルを呼ばない", () => {
+    const at = new Date(140_000).toISOString();
+    codexWindow({ lines: [{ timestamp: at, type: "event_msg", payload: { type: "user_message", message: "違う、Codex の合成発話です" } }] });
+    const result = invoke(["--preview-summary", "wc", "c1"]);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("(no-candidates)");
+    expect(recordedCalls()).toEqual([]);
+  });
+
+  it("モデルが無い場合は Codex の窓の要約を失敗として扱い、モデルを呼ばない", () => {
+    codexWindow();
+    fs.rmSync(path.join(bin, "claude"));
+    const result = invoke(["--preview-summary", "wc", "c1"]);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("(failed)");
+    expect(recordedCalls()).toEqual([]);
+    expectNoWrites();
+  });
+
+  it("モデルが失敗した場合は Codex の窓の要約を失敗として扱う", () => {
+    codexWindow();
+    const result = invoke(["--preview-summary", "wc", "c1"], true);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("(failed)");
+    expect(recordedCalls().map(({ name }) => name)).toEqual(["claude"]);
+    expectNoWrites();
+  });
+
+  it("既定の送出は Codex の窓を要約せず計測値だけで起票する", () => {
+    codexWindow();
+    expect(invoke(["--transcripts", transcripts]).status).toBe(0);
+    const models = recordedCalls().filter(({ name }) => name === "claude") as Array<{ input: string }>;
+    expect(models).toHaveLength(1);
+    expect(models[0].input).toContain("合成の原文");
+    const codexBody = createCalls().map(({ args }) => args[7]).find((body) => body.includes("client: codex"));
+    expect(codexBody).toContain("summary_state: unsupported");
+    expect(codexBody).not.toContain("合成発話");
+    expect(savedEntries()).toMatchObject([{ windowId: "w1" }, { windowId: "wc" }]);
+  });
+
+  it("Codex の窓の再試行も要約せず計測値だけで起票する", () => {
+    codexWindow();
+    expect(invoke(["--transcripts", transcripts, "--no-summary"], false, "not-created").status).toBe(0);
+    expect(invoke(["--retry-unconfirmed", "wc", "--transcripts", transcripts]).status).toBe(0);
+    expect(recordedCalls().some(({ name }) => name === "claude")).toBe(false);
+    const retried = createCalls().at(-1)?.args[7];
+    expect(retried).toContain("client: codex");
+    expect(retried).toContain("summary_state: unsupported");
+    expect(retried).not.toContain("合成発話");
+  });
+
+  it("Codex の窓を含む送出予定もモデルと GitHub に接続せず書き込まない", () => {
+    codexWindow();
+    const result = invoke(["--transcripts", transcripts, "--dry-run"]);
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain("送出予定 2 件");
+    expect(recordedCalls().map(({ name }) => name)).toEqual(["git"]);
+    expectNoWrites();
   });
 
   it("指定ログがシンボリックリンクならモデルを呼ばない", () => {

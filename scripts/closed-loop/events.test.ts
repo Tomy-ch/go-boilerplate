@@ -130,6 +130,17 @@ describe("parseCodexLine", () => {
       expect(e).toMatchObject({ client: "codex", kind: "prompt", sessionId: "c1" });
     });
 
+    it("UserMessage の完了を本文付きの発話として読む", () => {
+      const item = { type: "UserMessage", id: "u1", content: [{ type: "text", text: "違う、合成の発話です", text_elements: [] }] };
+      const [e] = parseCodexLine(codex({ type: "event_msg", payload: { type: "item_completed", item } }));
+      expect(e).toMatchObject({ client: "codex", kind: "prompt", text: "違う、合成の発話です" });
+    });
+
+    it("plain の user_message は発話の本文を持つ", () => {
+      const [e] = parseCodexLine(codex({ type: "event_msg", payload: { type: "user_message", kind: "plain", message: "違う、合成の発話です" } }));
+      expect(e).toMatchObject({ kind: "prompt", text: "違う、合成の発話です" });
+    });
+
     it("turn_aborted を中断として読み所要時間を持つ", () => {
       const [e] = parseCodexLine(codex({ type: "event_msg", payload: { type: "turn_aborted", duration_ms: 1694 } }));
       expect(e).toMatchObject({ kind: "interrupt", durationMs: 1694 });
@@ -166,6 +177,36 @@ describe("parseCodexLine", () => {
   });
 
   describe("異常系", () => {
+    it.each([
+      ["kind の指定なし", { message: "合成の発話です" }],
+      ["plain 以外の kind", { kind: "environment_context", message: "合成の注入文です" }],
+      ["文字列でない message", { kind: "plain", message: ["合成の発話です"] }],
+    ])("本文として確かめられない user_message は本文を持たない (%s)", (_, fields) => {
+      const [e] = parseCodexLine(codex({ type: "event_msg", payload: { type: "user_message", ...fields } }));
+      expect(e?.kind).toBe("prompt");
+      expect(e).not.toHaveProperty("text");
+    });
+
+    it("text 以外の内容だけの UserMessage は本文を持たない発話として読む", () => {
+      const item = { type: "UserMessage", content: [{ type: "image", url: "合成の添付です" }] };
+      const [e] = parseCodexLine(codex({ type: "event_msg", payload: { type: "item_completed", item } }));
+      expect(e?.kind).toBe("prompt");
+      expect(e).not.toHaveProperty("text");
+    });
+
+    it("利用者の発話でない完了項目は発話にしない", () => {
+      const item = { type: "AgentMessage", content: [{ type: "Text", text: "合成の応答です" }] };
+      expect(parseCodexLine(codex({ type: "event_msg", payload: { type: "item_completed", item } }))).toEqual([]);
+    });
+
+    it("ツールの出力やメッセージ項目を発話の本文にしない", () => {
+      const lines = [
+        codex({ type: "response_item", payload: { type: "function_call_output", output: "合成の出力です" } }),
+        codex({ type: "response_item", payload: { type: "message", role: "user", content: [{ type: "input_text", text: "合成の注入文です" }] } }),
+      ];
+      expect(lines.flatMap(parseCodexLine).filter((e) => e.text !== undefined)).toEqual([]);
+    });
+
     it("JSON でない行を捨てる", () => {
       expect(parseCodexLine("{")).toEqual([]);
     });

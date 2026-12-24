@@ -1,5 +1,34 @@
 import { describe, expect, it } from "vitest";
-import { isWindowId, parseSendMode, publicSkillCounts } from "./policy";
+import { isWindowId, parseSendMode, previewClient, publicSkillCounts } from "./policy";
+
+describe("previewClient", () => {
+  const codex = { id: "w1", marks: {}, codexTranscript: "/home/.codex/sessions/rollout-c1.jsonl", codexSessionId: "c1" };
+
+  describe("正常系", () => {
+    it("Claude の窓はセッション ID が一致すれば Claude を返す", () => {
+      expect(previewClient({ id: "w1", marks: {}, claudeSessionId: "s1" }, "s1")).toBe("claude");
+    });
+
+    it("Codex の窓は rollout があり、セッション ID が一致すれば Codex を返す", () => {
+      expect(previewClient(codex, "c1")).toBe("codex");
+    });
+  });
+
+  describe("異常系", () => {
+    it.each([
+      ["窓なし", undefined, "c1"],
+      ["打刻の無い窓", { id: "w1", marks: {} }, "s1"],
+      ["Claude のセッション違い", { id: "w1", marks: {}, claudeSessionId: "s1" }, "s2"],
+      ["Codex のセッション違い", codex, "c2"],
+      ["Claude と Codex の打刻が混在", { ...codex, claudeSessionId: "s1" }, "c1"],
+      ["rollout の欠落", { ...codex, codexTranscript: undefined }, "c1"],
+      ["空の rollout", { ...codex, codexTranscript: "" }, "c1"],
+      ["Codex のセッション ID の欠落", { ...codex, codexSessionId: undefined }, "c1"],
+    ])("対象を一つに確かめられない窓は選ばない (%s)", (_, window, sessionId) => {
+      expect(previewClient(window, sessionId)).toBeUndefined();
+    });
+  });
+});
 
 describe("isWindowId", () => {
   describe("正常系", () => {

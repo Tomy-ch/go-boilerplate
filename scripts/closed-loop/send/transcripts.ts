@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 import { foldWindowEvents, type Period, type WindowEvents } from "../report";
-import type { Window } from "../windows";
+import { windowClient, type Window } from "../windows";
 
 const SESSION_ID = /^[a-zA-Z0-9_-]+$/u;
 
@@ -125,7 +125,7 @@ export function sessionFactsFor(
   const period = { from: openedAt + 1, to: closedAt - 1 };
   try {
     const canonical = fs.realpathSync(checkout);
-    const result = window.codexTranscript === undefined && window.codexSessionId === undefined
+    const result = windowClient(window) === "claude"
       ? readClaude(window, canonical, claudeDir, period)
       : readCodex(window, canonical, codexHome, period);
     return result && result.events.length > 0 ? result : undefined;

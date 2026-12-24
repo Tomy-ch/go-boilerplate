@@ -38,6 +38,7 @@ export type Event = {
   readonly durationMs?: number;
   /**
    * `prompt` のみ。候補抽出が本文を必要とするため持ちます。
+   * Codex の発話は、利用者の発話の記録（`UserMessage` の完了、または `kind` が `plain` の `user_message`）だけが持ちます。
    *
    * 集計はこれを読みません。数える処理に本文が要らないのは意図的で、
    * 本文が要るのは「どのターンを AI に読ませるか」を選ぶときだけです。
@@ -74,14 +75,6 @@ const toEpochSec = (iso: unknown): number | undefined => {
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v);
 
-/**
- * Claude のトランスクリプト 1 行を正規化する。
- *
- * @remarks
- * 1 行が複数のイベントを含みます（1 つの assistant エントリに複数の `tool_use`）。
- * 該当が無ければ空配列を返し、壊れた行は黙って捨てます。1 行のために
- * セッション全体の集計を落とさないためです。
- */
 /** 1 行を JSON として読む。読めなければ `undefined`。壊れた 1 行で集計を落とさないため。 */
 function readLine(line: string): Record<string, unknown> | undefined {
   try {
@@ -121,6 +114,14 @@ function claudeBlockEvent(base: EventBase, block: unknown): Event | undefined {
   return undefined;
 }
 
+/**
+ * Claude のトランスクリプト 1 行を正規化する。
+ *
+ * @remarks
+ * 1 行が複数のイベントを含みます（1 つの assistant エントリに複数の `tool_use`）。
+ * 該当が無ければ空配列を返し、壊れた行は黙って捨てます。1 行のために
+ * セッション全体の集計を落とさないためです。
+ */
 export function parseClaudeLine(line: string): Event[] {
   const raw = readLine(line);
   if (raw === undefined) return [];
@@ -129,7 +130,7 @@ export function parseClaudeLine(line: string): Event[] {
 
   // 人の発話は `user` エントリのうち content が素の文字列のもの。`last-prompt` は使わない。
   // あれは「直近の入力」を再開のために書き戻すチェックポイントであり、発話ごとではなく
-  // 何度も上書きされる（実測 11,382 件に対し、素の文字列を持つ user は 3,598 件）。
+  // 何度も上書きされる。
   // 加えて timestamp を持たないため、そもそも期間で絞れない。
   if (raw.type === "user" && typeof (isRecord(raw.message) ? raw.message.content : undefined) === "string") {
     const text = (raw.message as { content: string }).content;
@@ -142,17 +143,28 @@ export function parseClaudeLine(line: string): Event[] {
   return content.map((b) => claudeBlockEvent(base, b)).filter((e): e is Event => e !== undefined);
 }
 
-/**
- * Codex の rollout 1 行を正規化する。
- *
- * @remarks
- * ツールの成否は hook payload には無く、rollout の出力本文が `Script completed` /
- * `Script failed` で始まるかで判ります。スキル呼出はどちらにも無いため、ここは決して
- * `skill_invoke` を生みません。
- */
+function codexUserText(payload: Record<string, unknown>): string | undefined {
+  if (payload.type === "user_message") {
+    return payload.kind === "plain" && typeof payload.message === "string" ? payload.message : undefined;
+  }
+  const content = isRecord(payload.item) ? payload.item.content : undefined;
+  if (!Array.isArray(content)) return undefined;
+  const texts = content.flatMap((part: unknown) =>
+    isRecord(part) && part.type === "text" && typeof part.text === "string" ? [part.text] : []);
+  return texts.length === 0 ? undefined : texts.join("\n");
+}
+
+function isCodexUserMessage(payload: Record<string, unknown>): boolean {
+  return payload.type === "user_message"
+    || (payload.type === "item_completed" && isRecord(payload.item) && payload.item.type === "UserMessage");
+}
+
 /** Codex の `event_msg` をイベントにする。該当しなければ `undefined`。 */
 function codexEventMsg(base: EventBase, payload: Record<string, unknown> | undefined): Event | undefined {
-  if (payload?.type === "user_message") return { ...base, kind: "prompt" };
+  if (payload !== undefined && isCodexUserMessage(payload)) {
+    const text = codexUserText(payload);
+    return text === undefined ? { ...base, kind: "prompt" } : { ...base, kind: "prompt", text };
+  }
   if (payload?.type === "turn_aborted") {
     const ms = typeof payload.duration_ms === "number" ? payload.duration_ms : undefined;
     return { ...base, kind: "interrupt", durationMs: ms };
@@ -183,6 +195,12 @@ function codexResponseItem(base: EventBase, payload: Record<string, unknown>): E
   return undefined;
 }
 
+/**
+ * Codex の rollout 1 行を正規化する。
+ *
+ * @remarks
+ * Codex の記録にはスキル呼出に相当するものが無いため、`skill_invoke` を生みません。
+ */
 export function parseCodexLine(line: string): Event[] {
   const raw = readLine(line);
   if (raw === undefined) return [];
