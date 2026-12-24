@@ -133,7 +133,7 @@ PR 会話のコメントとインラインレビューのスレッドは別々�
 |Pin Actions Check|`pin-actions-check.yaml`|GitHub Actions が SHA でピン留めされているか検証（サプライチェーン対策）|
 |Pin Images Check|`pin-images-check.yaml`|Docker base image が lockfile 通り digest でピン留めされているか検証（サプライチェーン対策）|
 |Egress Check|`egress-check.yaml`|各ジョブの bullfrog ステップが SSOT 通りか検証（[ランナーのハードニング](#ランナーのハードニング)を参照）|
-|Graphify Check|`graphify-check.yaml`|追跡している graphify の生成物が可搬なまま保たれているか検証。`.gitignore` のホワイトリスト外が追跡されていないこと、生成したマシンの絶対パスがどの生成物にも残っていないこと|
+|Graphify Check|`graphify-check.yaml`|Graphify 出力ディレクトリ配下の Git 追跡ファイルを拒否する|
 |Setup Scripts Check|`setup-scripts-check.yaml`|文書化されたローカライズ手順を実際に走らせ、結果を検証する。dry run が何も書かないこと、再実行で何も起きないこと、ツールとその `make` ターゲットが揃って自爆すること、サンプル撤去がまだ必要とする共有モジュールは残ること<!-- boilerplate-only:line -->|
 |Sample Removal Check|`sample-removal-check.yaml`|テンプレートをローカライズし、同じ checkout でサンプル API を撤去して、縮んだ spec から再生成する。build / lint / test / migrate に通り、参照の取りこぼしがなく、`GET /ready` に応答することを検証する。ローカライズ済みのプロジェクトではローカライズ手順だけが消え、サンプル撤去の検証は残る。<!-- sample-api:line -->|
 |Licensed Scanners Removal Check|`licensed-scanners-removal-check.yaml`|ライセンス条件付きのスキャナを撤去し、その後も `make pin-actions-check` / `make egress-check` / Markdown lint が緑であることを検証する。いずれも「どの workflow も参照しないエントリ」で落ちるため、取りこぼしは撤去を走らせたリポジトリでしか現れない|
@@ -470,8 +470,8 @@ SARIF アップロードと sticky な PR コメントはどちらも切って�
 |ワークフロー|ファイル|トリガー|説明|
 |---|---|---|---|
 |Auto-generate Docs|`auto-generate-docs.yaml`|release/* への push|`release/vX.Y.Z` のブランチ名から OpenAPI `info.version` を同期し、OpenAPI バンドル、埋め込み spec、HTML を自動生成|
-|Graphify Sync|`graphify-sync.yaml`|release/* への push|内容が変わったコードファイルをナレッジグラフへ再抽出し、結果を PR で出す。決定論的な半分だけを担い、併せて意味抽出がどれだけ溜まったかを報告する|
-|Graphify Extract|`graphify-extract.yaml`|手動実行（`workflow_dispatch`）|変更された文書を意味抽出し、グラフの更新を PR で出す|
+|Graphify Sync|`graphify-sync.yaml`|production、release/*、hotfix/* への push と手動実行|構造グラフを更新し、未処理の意味抽出を報告して Actions 成果物を公開する|
+|Graphify Extract|`graphify-extract.yaml`|production、release/*、hotfix/* での手動実行|文書の意味情報を抽出して Actions 成果物を公開する|
 |Graphify Extract Smoke|`graphify-smoke.yaml`|手動実行（`workflow_dispatch`）|Claude による合成文書1件の抽出とキャッシュの再読込を検証する|
 
 ### アシスタント（コメント）
@@ -516,9 +516,20 @@ Claude は `CLAUDE_CODE_TOKEN` が無ければ静かにスキップする。派�
 - `auto-generate-docs.yaml` は `auto/docs-update/<base>` というブランチ名で auto-PR を作成（release base ごとに 1 ブランチを `delete-branch: true` で再利用）。再帰実行を避けるため自己ブランチでは workflow をスキップ
 - **アプリケーションや Realtime Delivery の contract test を起動するジョブは、service container を 2 つ追加する。** `dynamodb_local` は Realtime Delivery のストア、`goaws` はそのファンアウトが publish する先の SNS / SQS エミュレータで、それぞれ `docker-compose.yaml` 上の同名サービスと同じバージョンへ固定し、CI とローカル開発を乖離させない。service container は command も config file も受け取れないため、両者ともイメージの既定値で動く。そのため `dynamodb_local` は compose が与える永続ボリュームではなく `-inMemory` になり、`goaws` は compose が設定する `000000000000` ではなくイメージに焼き込まれたアカウント id `100010001000` で応答する。`env/.env` の topic ARN をそのまま CI ジョブへ持ち込んでも解決しないのはこのためである
 - **Realtime Delivery を結線した実サーバーを起動するジョブは、先に `go run ./cmd/ realtime-init` を走らせる。** この一回限りの処理が起動時プローブの参照するテーブルとトピックを作る。結線なしで起動できることを検証する場合は、残った依存を見逃さないよう、それらのリソースを初期化しない。
-- **auto-PR は `GITHUB_TOKEN` ではなく GitHub App のトークンで作成する。** ワークフローが自分の `GITHUB_TOKEN` で起こしたイベントを GitHub は抑止するため、そのトークンで作成した pull request はワークフローを 1 本も起動しない。そして報告されない required context は「該当しない」とは読まれず、待つ対象の無いまま待ち続ける。そこで `auto-generate-docs.yaml` / `graphify-sync.yaml` / `graphify-extract.yaml` は `AUTO_PR_APP_ID` / `AUTO_PR_APP_PRIVATE_KEY` から installation token を発行し、`contents: write` と `pull-requests: write` に絞って渡す（ブランチを push して pull request を開くのが仕事のすべてなので）。App の登録は人間の手順で、未登録のうちは警告を出して `GITHUB_TOKEN` へフォールバックする。pull request は開くが、チェックは付かず、required がある限りマージはできない。3 本のコミットメッセージから `[skip ci]` を外したのも同じ理由による。このキーワードは `push` **と `pull_request`** の両方を抑止するが、これらの workflow はそもそも `auto/` ブランチを見ていない（`push` フィルタは `release/**`）ので、実際に抑止していたのは auto-PR 自身のチェックだけだった
-- `graphify-sync.yaml` と `graphify-extract.yaml` は `auto/graphify-update/<base>` 上で同じ形を取る。2 本を別 workflow にしているのは意図的で、後者は `contents: write` を持つアシスタントを走らせるため、条件分岐として前者へ畳むとリリース push のたびに走るジョブへその権限が付く。`graphify-extract.yaml` が `--max-turns` を持たないのも同じ性質による。抽出は変更されたドキュメントの数で長さが決まる連続処理なので、ターン上限は途中で切ってグラフを書きかけのまま残す。ここに置くべき上限は `timeout-minutes` の方である。そもそもグラフをリリース線で更新している理由は、これがどのソースファイルの移動でも書き換わる 45 万行の単一ファイルであり、並行する feature ブランチが必ず衝突するうえ、生成物の常道である「正本から再生成」が意味抽出の半分にモデルを要するため使えないからである。そこで `graphify-check.yaml` は `graphify-out/` への変更を含む pull request を落とし、sync ブランチ自身を除くすべてで `BASE` を渡す。生成物をまだ持たない base はツール自身が設ける例外で、グラフの導入は何とも衝突せず、ここで止めると生成物に入り口が無くなる
+- **docs の auto-PR は GitHub App のトークンを使う。** ワークフロー自身のトークンで開いた pull request に対して、GitHub はワークフローの実行を抑止する。docs の更新ジョブは、更新ブランチの push と pull request の作成に絞った installation token を発行する。
+- Graphify Extract はモデルを呼び出すため手動で実行する。抽出の上限はジョブの timeout が担い、モデルのターン数を固定して途中で打ち切ることはしない。
 - Graphify Extract Smoke は通常の抽出とは別に実行します。固定した Graphify で、Claude のサブエージェントが合成文書1件を抽出し、キャッシュから再読込できることを確認します。`CLAUDE_CODE_TOKEN` が必要です。実行結果は件数で出力し、グラフや会話ログは公開しません。
+- Graphify Sync と Extract は同じブランチ上の更新を直列化する。公開に成功した各実行は、閲覧用バンドルと再生成用の seed を 90 日間提供する。
+  閲覧用バンドルはグラフ、エクスポートのメタデータ、出所情報を含む。seed はさらにマニフェストと
+  ピン留めされたセマンティックキャッシュを持つ。成果物名には再実行番号が入るので、再実行しても
+  以前の試行は残る。利用側は、選んだブランチの成功した run から成果物を選ぶ。成果物が失効した後は、手動の Sync がモデルなしで構造を再生成できる。
+  抽出プロンプトのピンが変わると、Sync も Extract も以前の seed を再利用しない。Sync は push 起動を含めて構造を再生成し、
+  Extract は構造から始めてすべての文書を抽出する。Extract は run 照会の上限を越えて開始できないので、その場合は先に Sync を
+  ディスパッチする。
+  GitHub はこのグループでブランチごとに待機中の run を 1 つだけ保持する。後の push が待機中の手動 Extract を置き換えた場合は、
+  保留中の Sync が完了してから Extract を再度ディスパッチする。
+- Graphify Extract は抽出の前後で未処理の文書を計測し、セマンティックキャッシュのフィンガープリントを取る。未処理の文書が
+  残った実行は、新しい共有成果物を公開できない。
 - デプロイ系 workflow の target ブランチ（`production` / `staging` / `develop`）はすべてブランチ保護を有効化。マージは必ず PR レビュー経由
 - セキュリティスキャンのトリガーは上記「セキュリティのトリガーマトリクス」でツールごとに定義。CodeQL / Trivy で high-severity が出るとブランチ保護ルールでマージブロック
 - `trivy-fs.yaml` と `osv-scanner.yaml` は**チェックを落とさない**。修正版の有無に関わらず全 finding を code scanning と PR コメントへ載せ、ブロックの判定は上記のリリースゲートに委ねる。これにより、既知の脆弱性が黙って昇格に載ることはなく、かつ通常の PR がその PR の持ち込みでない脆弱性に足止めされることもない
