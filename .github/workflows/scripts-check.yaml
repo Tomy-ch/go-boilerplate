@@ -19,8 +19,6 @@ on:
       - 'mise.toml'
       - 'mise.tool.toml'
       - '.github/workflows/scripts-check.yaml'
-      # The entry scripts sit directly under `scripts/` and the decision logic one level
-      # down; both levels are spelled out so a change to either reaches this workflow.
       - 'scripts/*.ts'
       - 'scripts/**/*.ts'
       - 'scripts/**/*.mts'
@@ -35,6 +33,7 @@ on:
       - '.makefiles/go/test.mk'
       - '.codex/scripts/make-ai.sh'
       - '.agents/closed-loop/marks.sh'
+      - '.lefthook.yaml'
       - '.claude/scripts/graph-affected.ts'
       - '.codex/hooks.json'
       - '.agents/doc-router/**'
