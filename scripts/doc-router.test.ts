@@ -12,8 +12,13 @@ const command = hooks.hooks.PreToolUse.find((entry) => entry.matcher === "apply_
 let fixture: string;
 let repo: string;
 
+const identity = {
+  GIT_AUTHOR_NAME: "Fixture", GIT_AUTHOR_EMAIL: "fixture@example.invalid",
+  GIT_COMMITTER_NAME: "Fixture", GIT_COMMITTER_EMAIL: "fixture@example.invalid",
+};
+
 function git(cwd: string, ...args: string[]): void {
-  execFileSync("git", ["-C", cwd, ...args], { stdio: "pipe" });
+  execFileSync("git", ["-C", cwd, ...args], { stdio: "pipe", env: { ...process.env, ...identity } });
 }
 
 beforeEach(() => {
@@ -31,7 +36,7 @@ beforeEach(() => {
   writeFileSync(join(repo, "dst", "README.md"), "destination\n");
   git(repo, "init", "--quiet");
   git(repo, "add", "--", ".agents", "src", "dst");
-  git(repo, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.com", "-c", "commit.gpgsign=false", "commit", "-qm", "fixture");
+  git(repo, "-c", "commit.gpgsign=false", "commit", "-qm", "fixture");
 });
 
 afterEach(() => {
