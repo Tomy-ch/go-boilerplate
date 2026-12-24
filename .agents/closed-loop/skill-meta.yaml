@@ -62,6 +62,15 @@ skills:
   - skill: settle-comments
     usage_class: situational
     opportunity_predicate: null
+  - skill: cluster-bootstrap
+    usage_class: situational
+    opportunity_predicate: null
+  - skill: cluster-lead
+    usage_class: situational
+    opportunity_predicate: null
+  - skill: cluster-worker
+    usage_class: situational
+    opportunity_predicate: null
   - skill: commit
     usage_class: frequent
     opportunity_predicate: "Bash の input.command に `git commit` が現れた窓"
