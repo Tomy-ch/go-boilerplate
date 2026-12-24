@@ -11,7 +11,7 @@ flowchart TB
     A["Window opens · SessionStart"] --> B["Work · marks and transcript accumulate locally"]
     B --> C["Window closes · /clear · manual compact · SessionEnd"]
     C --> D["Send to the window's feedback issue"]
-    D --> E["Weekly · deterministic tally"]
+    D --> E["Weekly · deterministic tally of observations and labels"]
     E --> F["Retro · a human decides what to absorb"]
     F --> G["Improvement lands, with an evaluation date"]
     G --> H["After 14 days · re-measure"]
@@ -104,10 +104,22 @@ input rather than the whole corpus — the deterministic pass selects the turns 
 a model sees any of them. Both halves matter: the narrowing is what makes the reading affordable,
 and the reading is what makes the narrowing worth doing.
 
-Automatic and default manual delivery publish window metadata and deterministic observations.
-An explicit preview sends selected excerpts from one verified Claude session to the configured
-external model and displays the result locally. People can add their own finding or classification.
-Model failure leaves the observation intact. A retired comment retry preserves the issue link.
+Automatic and default manual delivery run that reading through the developer's own Claude CLI, and
+publish its prose and classification labels beside the deterministic observations. The selected
+excerpts go to the configured external model and never to the issue. When there is no reading, the
+issue carries the observations alone, and `summary_state` says why:
+
+| `summary_state` | Meaning |
+| --- | --- |
+| absent | A reading is present. An older issue may predate the field |
+| `no-candidates` | The session was read, and no turn met the selection rules |
+| `failed` | The model could not be run, or its output was not publishable |
+| `missing` | No verified session record was available for the window |
+| `unsupported` | The client is one whose sessions are not read |
+| `disabled` | The run was given `--no-summary` |
+
+An explicit preview performs the same reading for one verified Claude session and displays it
+locally without publishing. People can add their own finding or classification. A retired comment retry preserves the issue link.
 An old retry with an unknown issue number is shown separately and skipped.
 
 Findings record which half produced them. A count and a reading are not equally strong evidence,

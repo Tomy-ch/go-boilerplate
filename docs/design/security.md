@@ -416,15 +416,17 @@ a PR comment, or an artifact.** Summaries carry detector name, path, line, and c
 the match itself. A leak report that leaks is worse than no report, because it publishes the
 credential to a wider audience than the commit did.
 
-The default feedback sender publishes deterministic observations without transcript excerpts
-or model calls. The discontinued comment fallback operated outside the commit scanners.
-A historical sample of 4,093 raw human turns included two live credentials.
+The feedback sender publishes to an issue, a path the commit scanners do not see. A historical
+sample of 4,093 raw human turns included two live credentials, so transcript excerpts are never
+published, including when the reading fails: the issue then carries deterministic observations only.
 
-An explicit preview sends selected excerpts from one verified Claude session to the configured
-external model. The client runs outside the checkout, restricts normal customizations, tools and
+What is published is a model's prose about selected excerpts. Default delivery, including the
+SessionStart hook, sends those excerpts from the window's verified Claude session to the configured
+external model without asking each time; `--no-summary` turns that off for a run. The client runs outside the checkout, restricts normal customizations, tools and
 MCP, and filters candidates and output sections for secret patterns. Organization-managed settings
-may still apply. The parsed result displays locally, and any publication requires a separate
-human action. Update old checkouts to stop their old sender.
+may still apply. The pattern filter recognises credential shapes, not confidential meaning: prose
+that paraphrases something sensitive passes it. An explicit preview displays the same reading
+locally without publishing. Update old checkouts to stop their old sender.
 
 ## The developer endpoint
 
