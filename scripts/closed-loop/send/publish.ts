@@ -7,11 +7,12 @@ const OMITTED_URL = "（URL 省略）";
 const GITHUB_THREAD = /(?<![\w.-])(?:www\.)?github\.com(?=\/[\w.-]+\/[\w.-]+\/(?:issues|pull|discussions)\/\d)/gi;
 const GITHUB_URL = /https?:\/\/(?:redirect\.)?github\.com\/[\w./#-]*/gi;
 const OTHER_URL = /(?!https?:\/\/(?:redirect\.)?github\.com\/(?![\w./#-]*\?))\b[a-z][a-z0-9+.-]*:\/\/[^\s()<>`"'\u0080-\uffff]+/gi;
-const SHORT_REFERENCE = /(?<![\w./-])([\w-]+\/[\w.-]+)(?<!\.(?:md|ya?ml|[jt]sx?|json|go|sh|sql))#(\d+)(?![\w-])/g;
+const SHORT_REFERENCE = /(?<![\w./-])([\w-]+\/[\w.-]+)#(\d+)(?![\w-])/g;
+const FILE_EXTENSION = /\.(?:md|ya?ml|[jt]sx?|json|go|sh|sql)$/;
 const MENTION = /(?<![A-Za-z0-9])@(?=[A-Za-z0-9])/g;
-const FENCE_LINE = /^[ \t>]*(?:`{3,}|~{3,}).*$/gm;
+const FENCE_LINE = /^[ \t>]*(?:```|~~~).*/gm;
 const HTML_BLOCK = /^([ \t>*+-]*)<(?=[A-Za-z/!?])/gm;
-const FILE_PATH = /[\w.-]+(?:\/[\w.-]+)+/g;
+const FILE_PATH = /(?<![\w.-])[\w.-]+(?:\/[\w.-]+)+/g;
 
 function neutralize(text: string): string {
   return text
@@ -20,7 +21,8 @@ function neutralize(text: string): string {
     .replace(HTML_BLOCK, "$1&lt;")
     .replace(GITHUB_THREAD, "redirect.github.com")
     .replace(OTHER_URL, OMITTED_URL)
-    .replace(SHORT_REFERENCE, "https://redirect.github.com/$1/issues/$2")
+    .replace(SHORT_REFERENCE, (reference, repository: string, number: string) =>
+      FILE_EXTENSION.test(repository) ? reference : `https://redirect.github.com/${repository}/issues/${number}`)
     .replace(MENTION, "＠")
     .trim();
 }
@@ -34,7 +36,7 @@ function comparable(published: string): string {
 }
 
 function isProse(text: string): boolean {
-  return /[^\x20-\x7e\s]/.test(text) || text.trim().split(/\s+/).length >= 5;
+  return /[^\x21-\x7e\s]/.test(text) || text.trim().split(/\s+/).length >= 5;
 }
 
 function quotes(section: string, excerpt: string): boolean {
