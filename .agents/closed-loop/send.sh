@@ -28,16 +28,18 @@ ENTRY="${REPO_ROOT}/scripts/closed-loop/send"
 usage() {
   cat <<'USAGE'
 Usage:
-  send.sh            Send closed, unsent windows (blocking; prints the result)
+  send.sh            Send closed, unsent windows with a summary read by the local Claude CLI
+                     (blocking; prints the result)
   send.sh --hook     Same, detached and silent (SessionStart)
-  send.sh --dry-run  Print what would be sent, send nothing
+  send.sh --dry-run  Print the observations that would be sent; no model call, no write
   send.sh --retry-unconfirmed <window-id>
                      After confirming no issue was created and the prior sender and gh stopped,
                      recheck and retry this window only
   send.sh --preview-summary <window-id> <session-id>
                      Send selected excerpts to the model and display the summary locally
 
-All modes require scripts/node_modules/.bin/tsx. Normal sending needs an authenticated gh.
+All modes require scripts/node_modules/.bin/tsx. Normal sending needs an authenticated gh;
+without a usable Claude CLI it sends the observations alone.
 Summary preview uses the configured Claude CLI and does not use gh.
 USAGE
 }

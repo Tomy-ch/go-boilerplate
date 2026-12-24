@@ -70,7 +70,10 @@ beforeEach(() => {
 const fs = require("node:fs");
 const name = require("node:path").basename(process.argv[1]);
 const args = process.argv.slice(2);
-const context = name === "claude" ? { input: fs.readFileSync(0, "utf8"), cwd: process.cwd() } : {};
+const context = name === "claude" ? {
+  input: fs.readFileSync(0, "utf8"), cwd: process.cwd(),
+  attempted: fs.existsSync(process.env.FIXTURE_ROOT + "/tmp/closed-loop/send-attempts/w1.json"),
+} : {};
 fs.appendFileSync(process.env.CALLS, JSON.stringify({ name, args, ...context }) + "\\n");
 if (name === "git") {
   if (args[0] === "ls-tree") process.stdout.write(".claude/skills/known/SKILL.md\\0");
@@ -103,7 +106,7 @@ if (name === "gh") {
 }
 if (name === "claude") {
   if (process.env.MODEL_FAIL === "1") process.exit(1);
-  console.log("## Outcome\\n要約できました");
+  console.log("## Outcome\\n要約できました\\n\\nkinds: skill");
 }
 `, { mode: 0o755 });
   }
@@ -185,7 +188,7 @@ function expireLock() {
 }
 
 describe("Closed-loop 送出 CLI", () => {
-  it("フック経由でも計測値の送出だけを開始する", async () => {
+  it("フック経由でも要約を付けた送出を開始する", async () => {
     expect(invokeShell(["--hook", "--dry-run"]).status).toBe(2);
     expect(recordedCalls()).toEqual([]);
     expect(invokeShell(["--hook"]).status).toBe(0);
@@ -198,13 +201,39 @@ describe("Closed-loop 送出 CLI", () => {
     expect(JSON.parse(fs.readFileSync(index, "utf8")).entries[0].feedbackIssue).toBe(321);
     expect(fs.existsSync(lock)).toBe(false);
     expect(recordedCalls().map(({ name, args }) => [name, ...args.slice(0, 2)]))
-      .toEqual([["git", "ls-tree", "-rz"], ["gh", "repo", "view"], ["gh", "api", "--hostname"], ["gh", "pr", "list"], ["gh", "issue", "create"]]);
+      .toEqual([["git", "ls-tree", "-rz"], ["gh", "repo", "view"], ["gh", "api", "--hostname"], ["claude", "-p", "--model"], ["gh", "pr", "list"], ["gh", "issue", "create"]]);
   });
 
-  it.each([false, true])("既定と旧オプションは計測値と既知スキルだけを送る %s", (legacy) => {
-    const args = ["--transcripts", transcripts];
-    if (legacy) args.push("--no-summary");
-    expect(invoke(args).status).toBe(0);
+  it("既定は手元の要約と分類を計測値に添え、会話の原文を載せない", () => {
+    expect(invoke(["--transcripts", transcripts]).status).toBe(0);
+    const [{ args }] = createCalls();
+    expect(args[7]).toContain("## Outcome\n要約できました\n");
+    expect(args[7]).toContain("tool_calls: 3");
+    expect(args[7]).not.toMatch(/合成の原文|summary_state/);
+    expect(args.slice(8)).toEqual(["--label", "feedback", "--label", "feedback/skill"]);
+    const model = recordedCalls().find(({ name }) => name === "claude");
+    expect(model).toMatchObject({ input: expect.stringContaining("合成の原文"), attempted: false });
+  });
+
+  it("要約に失敗した窓は計測値と理由だけを送り、次回も二重に起票しない", () => {
+    expect(invoke(["--transcripts", transcripts], true).status).toBe(0);
+    const [{ args }] = createCalls();
+    expect(args[7]).toContain("summary_state: failed");
+    expect(args[7]).not.toMatch(/合成の原文|## /);
+    expect(args.slice(8)).toEqual(["--label", "feedback"]);
+    expect(invoke(["--transcripts", transcripts]).status).toBe(0);
+    expect(createCalls()).toHaveLength(1);
+  });
+
+  it("要約付きで作った Issue にも応答喪失後に再接続する", () => {
+    invoke(["--transcripts", transcripts], false, "lost");
+    expect(invoke(["--transcripts", transcripts]).status).toBe(0);
+    expect(savedEntries()).toMatchObject([{ windowId: "w1", feedbackIssue: 321 }]);
+    expect(createCalls()).toHaveLength(1);
+  });
+
+  it("要約の無効指定はモデルを呼ばず計測値と既知スキルだけを送る", () => {
+    expect(invoke(["--transcripts", transcripts, "--no-summary"]).status).toBe(0);
     const calls = recordedCalls();
     expect(calls.map(({ name, args: argv }) => [name, ...argv.slice(0, 2)]))
       .toEqual([["git", "ls-tree", "-rz"], ["gh", "repo", "view"], ["gh", "api", "--hostname"], ["gh", "pr", "list"], ["gh", "issue", "create"]]);
@@ -218,6 +247,7 @@ describe("Closed-loop 送出 CLI", () => {
       "issue", "create", "--repo", "example.invalid/team/fixture", "--title", "[feedback] feature/fixture (w1)", "--body", body, "--label", "feedback",
     ]);
     expect(body).toContain("tool_calls: 3");
+    expect(body).toContain("summary_state: disabled");
     expect(body).toContain("known: 1");
     expect(body).toContain("branch: feature/fixture\npr: 17\n");
     expect(savedEntries()[0].branch).toBe("feature/fixture");

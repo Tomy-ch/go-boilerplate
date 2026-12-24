@@ -20,7 +20,7 @@ export type Summary = {
 
 const KINDS_LINE = /^kinds:\s*(.*)$/;
 
-/** 明示プレビュー用の観測・読解候補・出力形式を組み立てる。 */
+/** 観測・読解候補・出力形式から読解の問いを組み立てる。 */
 export function buildPrompt(observation: Observation, candidates: readonly Candidate[]): string {
   const lines: string[] = [
     "あなたは開発セッションの記録を読み、そこで何が摩擦になったかを言葉にする担当です。",

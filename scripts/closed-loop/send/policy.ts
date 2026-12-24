@@ -1,6 +1,6 @@
 import type { Observation } from "../issue";
 
-type SendMode = { readonly mode: "send" | "dry-run"; readonly transcripts?: string };
+type SendMode = { readonly mode: "send" | "dry-run"; readonly transcripts?: string; readonly summarize: boolean };
 type PreviewMode = { readonly mode: "preview"; readonly windowId: string; readonly sessionId: string };
 type RetryMode = { readonly mode: "retry"; readonly windowId: string; readonly transcripts?: string };
 
@@ -47,7 +47,7 @@ export function parseSendMode(args: readonly string[]): SendMode | PreviewMode |
       return undefined;
     }
   }
-  return { mode: dryRun ? "dry-run" : "send", transcripts };
+  return { mode: dryRun ? "dry-run" : "send", transcripts, summarize: !noSummary };
 }
 
 export function publicSkillCounts(

@@ -5,6 +5,7 @@ import {
   DEFAULT_WEIGHTS,
   FINDING_KINDS,
   KIND_LABEL_PREFIX,
+  kindLabels,
   labelsToKinds,
   clusterIssues,
   clusterKey,
@@ -54,6 +55,15 @@ describe("FINDING_KINDS", () => {
   describe("正常系", () => {
     it("重複した分類を持たない", () => {
       expect(new Set(FINDING_KINDS).size).toBe(FINDING_KINDS.length);
+    });
+  });
+});
+
+describe("kindLabels", () => {
+  describe("正常系", () => {
+    it("付けたラベルから全分類を読み返せる", () => {
+      expect(kindLabels(["skill"])).toEqual(["feedback/skill"]);
+      expect(labelsToKinds(kindLabels(FINDING_KINDS))).toEqual([...FINDING_KINDS]);
     });
   });
 });

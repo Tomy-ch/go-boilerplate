@@ -77,6 +77,10 @@ export function labelsToKinds(labels: readonly string[]): FindingKind[] {
     .filter((n): n is FindingKind => known.has(n));
 }
 
+export function kindLabels(kinds: readonly FindingKind[]): string[] {
+  return kinds.map((kind) => `${KIND_LABEL_PREFIX}${kind}`);
+}
+
 /** スコアの重み。運用データで調整する前提の既定値。 */
 export type Weights = {
   readonly frequency: number;

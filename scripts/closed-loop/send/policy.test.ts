@@ -16,14 +16,14 @@ describe("isWindowId", () => {
 
 describe("parseSendMode", () => {
   describe("正常系", () => {
-    it("既定と旧来の要約無効指定は計測を送出する", () => {
-      expect(parseSendMode([])).toEqual({ mode: "send" });
-      expect(parseSendMode(["--no-summary"])).toEqual({ mode: "send" });
+    it("既定は要約を付け、無効指定では計測だけを送出する", () => {
+      expect(parseSendMode([])).toEqual({ mode: "send", summarize: true });
+      expect(parseSendMode(["--no-summary"])).toEqual({ mode: "send", summarize: false });
     });
 
     it("送出予定と明示要約を別のモードにする", () => {
       expect(parseSendMode(["--transcripts", "/example", "--dry-run"]))
-        .toEqual({ mode: "dry-run", transcripts: "/example" });
+        .toEqual({ mode: "dry-run", transcripts: "/example", summarize: true });
       expect(parseSendMode(["--preview-summary", "window-1", "session-1"]))
         .toEqual({ mode: "preview", windowId: "window-1", sessionId: "session-1" });
     });
