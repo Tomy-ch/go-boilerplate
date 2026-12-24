@@ -32,7 +32,7 @@ var (
 	artifactPromptPin      = regexp.MustCompile(`^[0-9a-f]{12}$`)
 	artifactCacheFile      = regexp.MustCompile(`^[0-9a-f]{64}\.json$`)
 	errNoArtifact          = xerrors.New("取得できる共有グラフの成果物がありません")
-	errArtifactRunLimit    = xerrors.New("成果物を特定する前に workflow run の照会上限に達しました")
+	errArtifactRunLimit    = xerrors.New("直近の成功 run に使える成果物が無く、それより古い run は照会していません")
 	errArtifactRunList     = xerrors.New("GitHub Actions の成功 run を照会できません")
 	errArtifactRunResponse = xerrors.New("GitHub Actions の run 一覧の形式が不正です")
 	errArtifactDownload    = xerrors.New("GitHub Actions の成果物をダウンロードできません")

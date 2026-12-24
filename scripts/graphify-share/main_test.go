@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -44,18 +45,86 @@ func Test_runShare(t *testing.T) {
 }
 
 func Test_restoreSeed(t *testing.T) {
-	t.Parallel()
-
-	var out bytes.Buffer
-	run := func(name string, args ...string) (string, error) {
-		require.Equal(t, "gh", name)
-		require.Equal(t, []string{"run", "list"}, args[:2])
-		return "[]", nil
+	env := func(allowColdStart string) func(string) string {
+		values := map[string]string{
+			"GITHUB_REPOSITORY":         testArtifactRepo,
+			"GITHUB_REF_NAME":           testArtifactBranch,
+			"GITHUB_SHA":                strings.Repeat("c", 40),
+			"GRAPHIFY_ALLOW_COLD_START": allowColdStart,
+		}
+		return func(key string) string { return values[key] }
 	}
-	env := map[string]string{"GITHUB_REPOSITORY": "Tomy-ch/go-boilerplate", "GITHUB_REF_NAME": "release/v2.3.0"}
+	runLimitRunner := func(t *testing.T) commandRunner {
+		t.Helper()
+		item := sampleArtifactRun()
+		runs := make([]artifactRun, artifactRunLimit)
+		for i := range runs {
+			runs[i] = item
+			runs[i].ID += int64(i)
+		}
+		return func(_ string, args ...string) (string, error) {
+			if args[1] == "list" {
+				return artifactJSON(t, runs), nil
+			}
+			return "no artifact matches any of the names or patterns provided", xerrors.New("gh failed")
+		}
+	}
 
-	require.NoError(t, restoreSeed(func(key string) string { return env[key] }, run, &out))
-	assert.Contains(t, out.String(), "有効な seed 成果物がありません")
+	t.Run("正常系", func(t *testing.T) {
+		t.Run("成果物が無ければ構造生成から開始すると出力して続行する", func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			var out bytes.Buffer
+			run := func(name string, args ...string) (string, error) {
+				require.Equal(t, "gh", name)
+				require.Equal(t, []string{"run", "list"}, args[:2])
+				return "[]", nil
+			}
+
+			require.NoError(t, restoreSeed(env(""), run, &out))
+			assert.Contains(t, out.String(), "有効な seed 成果物がありません")
+		})
+		t.Run("履歴上の最新seedのpinが異なれば旧pinと現在のpinを出力しseedを複製せず続行する", func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			testShareFile(t, ".", pinFilename, "spec_fingerprint = \"d5fd89c46bb5\"\n")
+			item := sampleArtifactRun()
+			var out bytes.Buffer
+			run := func(name string, args ...string) (string, error) {
+				if name == "git" {
+					return "", nil
+				}
+				if args[1] == "list" {
+					if args[5] == item.Workflow {
+						return artifactJSON(t, []artifactRun{item}), nil
+					}
+					return "[]", nil
+				}
+				writeArtifactFixture(t, args[8], item, seedGraphArtifact)
+				return "", nil
+			}
+
+			require.NoError(t, restoreSeed(env(""), run, &out))
+			assert.Contains(t, out.String(), testArtifactPin)
+			assert.Contains(t, out.String(), "d5fd89c46bb5")
+			assert.NoDirExists(t, graphOutput)
+		})
+		t.Run("照会上限に達しても手動実行で許可されていれば構造生成から続行する", func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			var out bytes.Buffer
+
+			require.NoError(t, restoreSeed(env("true"), runLimitRunner(t), &out))
+			assert.Contains(t, out.String(), "手動実行のため構造生成から開始します")
+		})
+	})
+	t.Run("異常系", func(t *testing.T) {
+		t.Run("照会上限に達して許可が無ければ何も出力せず停止する", func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			var out bytes.Buffer
+
+			err := restoreSeed(env("false"), runLimitRunner(t), &out)
+			require.ErrorIs(t, err, errArtifactRunLimit)
+			assert.Empty(t, out.String())
+		})
+	})
 }
 
 func Test_copySeed(t *testing.T) {
@@ -139,15 +208,126 @@ func Test_checkSeedCompatibility(t *testing.T) {
 	testShareFile(t, dir, "pin.toml", "spec_fingerprint = \"d5fd89c46bb5\"\n")
 	pinPath := filepath.Join(dir, "pin.toml")
 	source, previous := strings.Repeat("a", 40), strings.Repeat("b", 40)
-	seed := shareProvenance{SourceCommit: previous, PromptPin: "d5fd89c46bb5"}
-	run := func(name string, args ...string) (string, error) {
-		require.Equal(t, "git", name)
-		require.Equal(t, []string{"merge-base", "--is-ancestor", previous, source}, args)
-		return "", nil
+	ancestry := func(result error) commandRunner {
+		return func(name string, args ...string) (string, error) {
+			require.Equal(t, "git", name)
+			require.Equal(t, []string{"merge-base", "--is-ancestor", previous, source}, args)
+			return "", result
+		}
 	}
-	require.NoError(t, checkSeedCompatibility(seed, source, pinPath, run))
-	seed.PromptPin = "different"
-	require.ErrorIs(t, checkSeedCompatibility(seed, source, pinPath, nil), errSeedIncompatible)
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("履歴上にありpinが一致するseedを受け付ける", func(t *testing.T) {
+			t.Parallel()
+			seed := shareProvenance{SourceCommit: previous, PromptPin: "d5fd89c46bb5"}
+			require.NoError(t, checkSeedCompatibility(seed, source, pinPath, ancestry(nil)))
+		})
+	})
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("履歴上にあるseedのpinが異なれば旧pinと現在のpinを添えてpin変更を返す", func(t *testing.T) {
+			t.Parallel()
+			seed := shareProvenance{SourceCommit: previous, PromptPin: "0123456789ab", RunID: 42}
+			err := checkSeedCompatibility(seed, source, pinPath, ancestry(nil))
+			require.ErrorIs(t, err, errSeedPinChanged)
+			assert.Contains(t, err.Error(), "run 42")
+			assert.Contains(t, err.Error(), "0123456789ab")
+			assert.Contains(t, err.Error(), "d5fd89c46bb5")
+		})
+		t.Run("履歴外のseedはpinが異なってもpin変更ではなく非互換として飛ばす", func(t *testing.T) {
+			t.Parallel()
+			seed := shareProvenance{SourceCommit: previous, PromptPin: "0123456789ab"}
+			err := checkSeedCompatibility(seed, source, pinPath, ancestry(exitError(t, 1)))
+			require.ErrorIs(t, err, errSeedIncompatible)
+			assert.NotErrorIs(t, err, errSeedPinChanged)
+		})
+		t.Run("履歴に無いcommitを指すseedはgitが128で終わっても非互換として飛ばす", func(t *testing.T) {
+			t.Parallel()
+			seed := shareProvenance{SourceCommit: previous, PromptPin: "d5fd89c46bb5"}
+			err := checkSeedCompatibility(seed, source, pinPath, ancestry(exitError(t, 128)))
+			require.ErrorIs(t, err, errSeedIncompatible)
+		})
+		t.Run("照合するActionsのコミットが不正ならgitを呼ばずに停止する", func(t *testing.T) {
+			t.Parallel()
+			seed := shareProvenance{SourceCommit: previous, PromptPin: "d5fd89c46bb5"}
+			err := checkSeedCompatibility(seed, "invalid", pinPath, nil)
+			require.ErrorIs(t, err, errSeedSource)
+		})
+		t.Run("履歴の照合自体が失敗すればseedを飛ばさず停止する", func(t *testing.T) {
+			t.Parallel()
+			seed := shareProvenance{SourceCommit: previous, PromptPin: "d5fd89c46bb5"}
+			err := checkSeedCompatibility(seed, source, pinPath, ancestry(exitError(t, 2)))
+			require.ErrorIs(t, err, errSeedAncestry)
+		})
+	})
+}
+
+func Test_seedFallback(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("成果物が無ければ構造生成から続行する", func(t *testing.T) {
+			t.Parallel()
+			message, proceed := seedFallback(errNoArtifact, false)
+			assert.True(t, proceed)
+			assert.Contains(t, message, "有効な seed 成果物がありません")
+		})
+		t.Run("pin変更なら照会上限の許可が無くても理由と再抽出の案内を出して続行する", func(t *testing.T) {
+			t.Parallel()
+			message, proceed := seedFallback(xerrors.Wrap(errSeedPinChanged, "run 42 の seed は pin 0123456789ab"), false)
+			assert.True(t, proceed)
+			assert.Contains(t, message, "run 42 の seed は pin 0123456789ab")
+			assert.Contains(t, message, "Graphify Extract")
+		})
+		t.Run("照会上限は手動実行で許可されたときだけ手動実行の旨を出して続行する", func(t *testing.T) {
+			t.Parallel()
+			message, proceed := seedFallback(errArtifactRunLimit, true)
+			assert.True(t, proceed)
+			assert.Contains(t, message, "手動実行のため構造生成から開始します")
+		})
+	})
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("取得に成功していれば構造生成に流さず取得したseedを使う", func(t *testing.T) {
+			t.Parallel()
+			message, proceed := seedFallback(nil, true)
+			assert.False(t, proceed)
+			assert.Empty(t, message)
+		})
+		t.Run("照会上限は許可が無ければ停止する", func(t *testing.T) {
+			t.Parallel()
+			message, proceed := seedFallback(errArtifactRunLimit, false)
+			assert.False(t, proceed)
+			assert.Empty(t, message)
+		})
+		t.Run("ダウンロード失敗は許可があっても構造生成に流さない", func(t *testing.T) {
+			t.Parallel()
+			message, proceed := seedFallback(errArtifactDownload, true)
+			assert.False(t, proceed)
+			assert.Empty(t, message)
+		})
+		t.Run("run一覧の照会失敗は許可があっても構造生成に流さない", func(t *testing.T) {
+			t.Parallel()
+			message, proceed := seedFallback(errArtifactRunList, true)
+			assert.False(t, proceed)
+			assert.Empty(t, message)
+		})
+		t.Run("履歴の照合失敗は許可があっても構造生成に流さない", func(t *testing.T) {
+			t.Parallel()
+			message, proceed := seedFallback(errSeedAncestry, true)
+			assert.False(t, proceed)
+			assert.Empty(t, message)
+		})
+	})
+}
+
+func exitError(t *testing.T, code int) error {
+	t.Helper()
+	err := exec.CommandContext(t.Context(), "sh", "-c", "exit "+strconv.Itoa(code)).Run()
+	require.Error(t, err)
+	return err
 }
 
 func Test_readPromptPin(t *testing.T) {

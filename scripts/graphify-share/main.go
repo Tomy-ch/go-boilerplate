@@ -37,7 +37,8 @@ var (
 	errShareCommand     = xerrors.New("Graphify 共有操作で扱えないコマンドです")
 	errSeedContext      = xerrors.New("seed の取得には Actions のリポジトリとブランチが必要です")
 	errSeedSource       = xerrors.New("seed を照合する Actions のコミットが不正です")
-	errSeedIncompatible = xerrors.New("seed が現在の抽出仕様またはコミット履歴と互換ではありません")
+	errSeedIncompatible = xerrors.New("seed の生成元が現在のコミット履歴に含まれません")
+	errSeedPinChanged   = xerrors.New("履歴上の最新 seed は抽出仕様の pin が現在と異なります")
 	errSeedAncestry     = xerrors.New("seed の生成元の履歴を照合できません")
 	errSeedPrompt       = xerrors.New("seed の抽出仕様が現在の pin と一致しません")
 	errBundleSource     = xerrors.New("Actions の成果物生成元を確認できません")
@@ -137,10 +138,8 @@ func restoreSeed(env func(string) string, run commandRunner, out io.Writer) erro
 		return checkSeedCompatibility(p, env("GITHUB_SHA"), pinFilename, run)
 	}
 	result, err := fetchArtifact(run, "github.com/"+repository, branch, seedGraphArtifact, startingSeed, compatible)
-	if xerrors.Is(err, errNoArtifact) ||
-		(xerrors.Is(err, errArtifactRunLimit) && env("GRAPHIFY_ALLOW_COLD_START") == "true") {
-		_, err = fmt.Fprintln(out, "有効な seed 成果物がありません。"+
-			"利用できる Git 追跡データか構造生成から開始します。")
+	if message, proceed := seedFallback(err, env("GRAPHIFY_ALLOW_COLD_START") == "true"); proceed {
+		_, err = fmt.Fprintln(out, message)
 		return err
 	}
 	if err != nil {
@@ -161,9 +160,6 @@ func checkSeedCompatibility(p shareProvenance, source, pinPath string, run comma
 	if err != nil {
 		return err
 	}
-	if p.PromptPin != pin {
-		return errSeedIncompatible
-	}
 	if _, err := run("git", "merge-base", "--is-ancestor", p.SourceCommit, source); err != nil {
 		var exitErr *exec.ExitError
 		if xerrors.As(err, &exitErr) && (exitErr.ExitCode() == 1 || exitErr.ExitCode() == 128) {
@@ -171,7 +167,25 @@ func checkSeedCompatibility(p shareProvenance, source, pinPath string, run comma
 		}
 		return errSeedAncestry
 	}
+	if p.PromptPin != pin {
+		return xerrors.Wrap(errSeedPinChanged,
+			fmt.Sprintf("run %d の seed は pin %s、現在の pin は %s", p.RunID, p.PromptPin, pin))
+	}
 	return nil
+}
+
+func seedFallback(err error, allowColdStart bool) (string, bool) {
+	switch {
+	case xerrors.Is(err, errNoArtifact):
+		return "有効な seed 成果物がありません。利用できる Git 追跡データか構造生成から開始します。", true
+	case xerrors.Is(err, errSeedPinChanged):
+		return err.Error() + "\n旧 pin の seed は引き継がず、構造生成から開始します。" +
+			"意味情報は新しい pin の Graphify Extract が再構築するまで未収録です。", true
+	case xerrors.Is(err, errArtifactRunLimit) && allowColdStart:
+		return "照会した範囲に有効な seed 成果物がありません。手動実行のため構造生成から開始します。", true
+	default:
+		return "", false
+	}
 }
 
 func copySeed(source, destination string) error {
