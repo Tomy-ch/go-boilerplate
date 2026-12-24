@@ -661,7 +661,7 @@ describe("Closed-loop 送出 CLI", () => {
   it("既定の送出は Codex の窓を要約せず計測値だけで起票する", () => {
     codexWindow();
     expect(invoke(["--transcripts", transcripts]).status).toBe(0);
-    const models = recordedCalls().filter(({ name }) => name === "claude") as Array<{ input: string }>;
+    const models = recordedCalls().filter(({ name }) => name === "claude") as Array<{ name: string; args: string[]; input: string }>;
     expect(models).toHaveLength(1);
     expect(models[0].input).toContain("合成の原文");
     const codexBody = createCalls().map(({ args }) => args[7]).find((body) => body.includes("client: codex"));
