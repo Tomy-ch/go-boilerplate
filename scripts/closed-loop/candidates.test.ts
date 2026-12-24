@@ -11,8 +11,7 @@ import {
   isInjected,
   looksSecret,
   SECRET_PATTERNS,
-  selectCandidates,
-  selectContext,
+  selectCandidates, selectContext,
 } from "./candidates";
 import type { Candidate } from "./candidates";
 
@@ -385,6 +384,12 @@ describe("selectCandidates", () => {
   });
 });
 
+describe("isInjected のコマンド入出力", () => {
+  it.each(["bash-input", "bash-stdout", "bash-stderr", "local-command-stdout", "local-command-stderr"])("コマンドの入出力を人の発話とみなさない (%s)", (tag) => {
+    expect(isInjected(`<${tag}>設定が間違っています</${tag}>`)).toBe(true);
+  });
+});
+
 describe("selectContext", () => {
   const skill = (at: number): Event => ({ client: "claude", kind: "skill_invoke", at, tool: "Skill", skill: "known" });
 
@@ -415,7 +420,7 @@ describe("selectContext", () => {
       ["本文がない", [{ client: "claude", kind: "prompt", at: 100 }]],
       ["本文が空", [prompt(100, "")]],
       ["注入された本文", [prompt(100, "<task-notification> done")]],
-      ["秘密らしき本文", [prompt(100, "AKIAIOSFODNN7EXAMPLE を試す")]],
+      ["秘密らしき本文", [prompt(100, `${["DB", "PASS"].join("_")}=${"x".repeat(12)}`)]],
     ] as const)("読ませられる発話が無ければ空になる (%s)", (_, events) => {
       expect(selectContext(events, 10, 300)).toEqual([]);
     });
@@ -423,11 +428,5 @@ describe("selectContext", () => {
     it("上限が 0 以下なら何も返さない", () => {
       expect(selectContext([prompt(100, "調べて")], -1, 300)).toEqual([]);
     });
-  });
-});
-
-describe("isInjected のコマンド入出力", () => {
-  it.each(["bash-input", "bash-stdout", "bash-stderr", "local-command-stdout", "local-command-stderr"])("コマンドの入出力を人の発話とみなさない (%s)", (tag) => {
-    expect(isInjected(`<${tag}>設定が間違っています</${tag}>`)).toBe(true);
   });
 });
