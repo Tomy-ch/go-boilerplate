@@ -106,7 +106,8 @@ and the reading is what makes the narrowing worth doing.
 
 Automatic and default manual delivery run that reading through the developer's own Claude CLI, and
 publish its prose and classification labels beside the deterministic observations. The selected
-excerpts go to the configured external model and never to the issue. When there is no reading, the
+excerpts go to the configured external model. A section that quotes one is dropped before
+publication, within the limits stated in [security.md](security.md#secrets). When there is no reading, the
 issue carries the observations alone, and `summary_state` says why:
 
 | `summary_state` | Meaning |
@@ -115,14 +116,15 @@ issue carries the observations alone, and `summary_state` says why:
 | `no-candidates` | The session was read, and no turn met the selection rules |
 | `failed` | The model could not be run, or its output was not publishable |
 | `missing` | No verified session record was available for the window |
-| `unsupported` | The client is one whose sessions are not read |
+| `unsupported` | The client's sessions are counted but not summarized |
 | `disabled` | The run was given `--no-summary` |
 
 An explicit preview performs the same reading for one verified Claude session and displays it
 locally without publishing. People can add their own finding or classification. A retired comment retry preserves the issue link.
 An old retry with an unknown issue number is shown separately and skipped.
 
-Findings record which half produced them. A count and a reading are not equally strong evidence,
+Findings record which half produced them: `model_kinds` lists the classifications the model chose,
+or `none`. Where the field is present, a `feedback/*` label missing from it was added by a person. A count and a reading are not equally strong evidence,
 and a report that blurs them cannot be argued with.
 
 ## Issue and pull request comments are part of the input

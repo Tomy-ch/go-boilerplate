@@ -6,8 +6,9 @@
 # A step nobody is reminded to run is a step that stops being run, so it is scheduled rather than
 # left to a `make` target somebody remembers on a Monday.
 #
-# Nothing here reads a model. The tally, the clustering key and the score are all counted from the
-# observation blocks the issues already carry.
+# Nothing here calls a model. The tally, the clustering key and the score are counted from the
+# observation blocks and labels the issues already carry; a model may have chosen those labels when
+# the window was sent.
 #
 # Manual dispatch accepts absolute JST dates so a failed week's interval can be selected again.
 name: Closed Loop Weekly

@@ -417,15 +417,18 @@ the match itself. A leak report that leaks is worse than no report, because it p
 credential to a wider audience than the commit did.
 
 The feedback sender publishes to an issue, a path the commit scanners do not see. A historical
-sample of 4,093 raw human turns included two live credentials, so transcript excerpts are never
-published, including when the reading fails: the issue then carries deterministic observations only.
+sample of 4,093 raw human turns included two live credentials, so no path publishes excerpts as a
+fallback: when the reading fails, the issue carries deterministic observations only.
 
 What is published is a model's prose about selected excerpts. Default delivery, including the
 SessionStart hook, sends those excerpts from the window's verified Claude session to the configured
-external model without asking each time; `--no-summary` turns that off for a run. The client runs outside the checkout, restricts normal customizations, tools and
+external model without asking each time. `--no-summary` turns that off for a manual send or a
+retry; the hook has no such switch. The client runs outside the checkout, restricts normal customizations, tools and
 MCP, and filters candidates and output sections for secret patterns. Organization-managed settings
-may still apply. The pattern filter recognises credential shapes, not confidential meaning: prose
-that paraphrases something sensitive passes it. An explicit preview displays the same reading
+may still apply. Before publication, a section is dropped when it repeats 40 consecutive characters of
+an excerpt, or the whole of a shorter one of at least 10. Shorter quotations and paraphrases pass,
+and the pattern filter recognises credential shapes, not confidential meaning. Links to GitHub
+threads are rewritten through `redirect.github.com`, and mentions are written so they notify nobody. An explicit preview displays the same reading
 locally without publishing. Update old checkouts to stop their old sender.
 
 ## The developer endpoint
