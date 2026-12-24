@@ -42,6 +42,10 @@ func Test_fetchArtifact(t *testing.T) {
 			t.Parallel()
 			checkNoArtifactDestination(t)
 		})
+		t.Run("履歴上の最新seedのpinが異なれば古い候補を取得せず走査を打ち切る", func(t *testing.T) {
+			t.Parallel()
+			checkPinChangedSeedStopsScan(t)
+		})
 		t.Run("全候補が成果物なしで照会上限に達した場合は基点なしと扱わない", func(t *testing.T) {
 			t.Parallel()
 			checkArtifactRunLimit(t)
@@ -89,6 +93,38 @@ func checkIncompatibleSeedFallback(t *testing.T) {
 	got, err := fetchArtifact(run, testArtifactRepo, testArtifactBranch, seedGraphArtifact, destination, compatible)
 	require.NoError(t, err)
 	assert.Equal(t, old.ID, got.RunID)
+}
+
+func checkPinChangedSeedStopsScan(t *testing.T) {
+	t.Helper()
+	destination := filepath.Join(t.TempDir(), "seed")
+	old := sampleArtifactRun()
+	newer := old
+	newer.ID++
+	newer.CreatedAt = newer.CreatedAt.Add(time.Hour)
+	writeArtifactFixture(t, destination, old, seedGraphArtifact)
+	before, err := testArtifactRoot(t, destination).ReadFile(provenanceArtifactFile)
+	require.NoError(t, err)
+	var downloads []string
+	run := func(_ string, args ...string) (string, error) {
+		if args[1] == "list" {
+			if args[5] == old.Workflow {
+				return artifactJSON(t, []artifactRun{newer, old}), nil
+			}
+			return "[]", nil
+		}
+		downloads = append(downloads, args[2])
+		writeArtifactFixture(t, args[8], newer, seedGraphArtifact)
+		return "", nil
+	}
+	compatible := func(shareProvenance) error { return errSeedPinChanged }
+
+	_, err = fetchArtifact(run, testArtifactRepo, testArtifactBranch, seedGraphArtifact, destination, compatible)
+	require.ErrorIs(t, err, errSeedPinChanged)
+	assert.Equal(t, []string{"13"}, downloads)
+	after, err := testArtifactRoot(t, destination).ReadFile(provenanceArtifactFile)
+	require.NoError(t, err)
+	assert.Equal(t, before, after)
 }
 
 func checkExpiredArtifactFallback(t *testing.T) {

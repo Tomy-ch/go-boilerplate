@@ -570,6 +570,10 @@ Reusable composite actions live under [`.github/actions/`](../actions/):
   and the pinned semantic cache. The artifact name includes the run attempt so reruns leave
   earlier attempts intact. Consumers select an artifact from a successful run for the chosen
   branch. A manual Sync can regenerate structure without a model after artifacts expire.
+  When the extraction-prompt pin changes, neither Sync nor Extract reuses the older seed: Sync,
+  push-triggered included, regenerates structure, and Extract starts from structure and extracts
+  every document. Extract cannot start past the run-search limit, so dispatch Sync first in that
+  case.
   GitHub keeps one waiting run per branch in this group. If a later push replaces a queued manual
   Extract, dispatch Extract again after the pending Sync completes.
 - Graphify Extract measures pending documents and fingerprints the semantic cache before and after
