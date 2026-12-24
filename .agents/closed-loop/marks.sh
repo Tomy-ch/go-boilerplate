@@ -6,8 +6,8 @@
 # here. Why marks and not the transcript: docs/design/closed-loop.md (What is observed, and by whom).
 #
 # A window is one unit of work, not one session, so marks are filed per window rather than per
-# checkout; what opens and closes one is `ROTATING_SOURCES` below. Why the session is the wrong
-# unit, with the measurements behind it, is docs/adr/0010-development-window-as-feedback-unit.md.
+# checkout. Why the session is the wrong unit, with the measurements behind it, is
+# docs/adr/0010-development-window-as-feedback-unit.md.
 #
 # Every mark is an EVENT STREAM: one file, one epoch per line, always appended. The reader takes
 # the first line, the last, or the count, whichever the question needs — "when did implementation
@@ -49,11 +49,9 @@ transcript=""
 # The phases the loop reports on. Adding one here is what makes it writable.
 KNOWN_MARKS='openedAt planApprovedAt implStartedAt commitAt reviewStartedAt prOpenedAt mergedAt closedAt'
 
-# What ends a window is a person saying "that is done": `/clear`, or a `/compact` they typed.
-# `startup` and `resume` continue whatever was already open. Do NOT add `compact` here —
-# `SessionStart` reports the automatic and the manual form alike, and only the manual one is a
-# boundary (docs/adr/0010-development-window-as-feedback-unit.md), which is why it is caught at
-# `PreCompact` instead, whose payload carries `trigger`.
+# Do NOT add `compact` here — `SessionStart` reports the automatic and the manual form alike, and
+# only the manual one is a boundary (docs/adr/0010-development-window-as-feedback-unit.md), which
+# is why it is caught at `PreCompact` instead, whose payload carries `trigger`.
 ROTATING_SOURCES='clear'
 
 # `mkdir` is the lock because it is atomic on every POSIX filesystem and needs no `flock`, which
@@ -147,8 +145,7 @@ new_window_id() {
 open_window() {
   mkdir -p "${LOOP_DIR}"
   acquire_lock || {
-    # ロックを取れなければ、既に別プロセスがローテーションしている。そちらの結果に従うのが
-    # 正しく、ここで重ねて開くと窓が二重になる。
+    # ロックを取れなければローテーションしない。ここで重ねて開くと窓が二重になる。
     current_window_unsafe
     return 0
   }

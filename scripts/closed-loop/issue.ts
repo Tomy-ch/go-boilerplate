@@ -6,9 +6,8 @@
  * 形式が片方だけ変わると集計が黙って空になります。往復が同じモジュールにあれば、
  * 変更したときにテストが両側で落ちます。
  *
- * 本文は 2 層です。人が読む H2 節と、機械が読む YAML ブロック。決定論的に取れた事実だけを
- * YAML に置き、意味の分類は AI が後から H2 節へ書きます（`docs/design/closed-loop.md`
- * 「Deterministic first, model second」）。
+ * 本文は 2 層です。人が読む H2 節と、機械が読む YAML ブロック。YAML には決定論的に取れた事実だけを
+ * 置きます（`docs/design/closed-loop.md`「Deterministic first, model second」）。
  */
 
 /** 機械が読む観測ブロック。決定論的に取れたものだけを置く。 */
@@ -193,7 +192,7 @@ function readNestedLine(out: BlockContent, mode: "top" | "phases" | "skills", li
  *
  * @remarks
  * 解析できない本文は `undefined` を返します。人が手で壊した Issue 1 件で
- * 週次集計全体を落とさないためです。落ちた件数は呼び出し側が報告します。
+ * 週次集計全体を落とさないためです。
  */
 export function parseObservation(body: string): Observation | undefined {
   const block = extractBlock(body);

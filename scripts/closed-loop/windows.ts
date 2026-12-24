@@ -63,7 +63,7 @@ export type Phase = {
   readonly to: string;
   readonly startedAt: number;
   readonly endedAt: number;
-  /** 秒。`endedAt < startedAt` のときは負になりうるため、利用側は {@link anomaliesOf} を先に見ること。 */
+  /** 秒。打刻が前後していれば負になります（{@link anomaliesOf} が `out-of-order` として報告します）。 */
   readonly durationSec: number;
 };
 
@@ -220,10 +220,7 @@ export type MarksReader = {
  * 打刻ディレクトリ群から窓を組み立てる。
  *
  * @remarks
- * 読めないファイルは無いものとして扱い、その窓の残りと他の窓は取り込みます。打刻は複数の
- * プロセス（git フックと進行中のセッション）から書かれるので書き込み途中に当たることが
- * 普通に起こり、1 件の読み取り失敗で全体を落とすとループが同時実行に依存してしまいます
- * （ADR-0010 (development-window-as-feedback-unit)）。
+ * 読めないファイルは無いものとして扱い、その窓の残りと他の窓は取り込みます。
  *
  * 窓 ID で整列するのは、読む側が実行のたびに違う順序を受け取らないようにするためです。
  */

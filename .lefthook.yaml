@@ -26,7 +26,7 @@ pre-commit:
         - "scripts/pr-comment-secret-lint/index.ts"
         - "scripts/pr-comment-fence-lint/index.ts"
         - "scripts/actions-cutoff-lint/index.ts"
-        # 判定ロジックは lib/ 側に居るため、入口だけを見ると検査の変更を取り逃がす。
+        # 判定ロジックは入口の外（lib/ と隣のモジュール）に居るため、入口だけを見ると検査の変更を取り逃がす。
         - "scripts/lib/workflow.ts"
         - "scripts/pr-comment-secret-lint/secret.ts"
         - "scripts/pr-comment-fence-lint/fence.ts"
