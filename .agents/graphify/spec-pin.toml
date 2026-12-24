@@ -23,5 +23,5 @@
 # （upstream #1939 の意図した挙動で、素性の違うプロンプトの結果を再生しないための仕組み）。
 # この値を書き換えるのは、新しいプロンプトで焼き直したキャッシュに差し替えるときだけにする。
 # 値だけ先に変えるとキャッシュとの不一致を graphify-check が検出する。
-graphify_version = "0.9.40"
-spec_fingerprint = "d5fd89c46bb5"
+graphify_version = "0.9.130"
+spec_fingerprint = "138b3f7aa743"

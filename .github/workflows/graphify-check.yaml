@@ -84,13 +84,18 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Check that Graphify output is untracked
+      - name: Check Git tracking and the locked extraction prompt
         id: graphify
         shell: bash
         run: |
           set +e
 
-          make graphify-check 2>&1 | tee /tmp/graphify-check.log
+          (
+            set -e
+            scratch=tmp/graphify-check
+            bash scripts/graphify-check/unpack-locked-wheel.sh "$scratch"
+            make graphify-check SPEC="$scratch/package/graphify/skills/claude/references/extraction-spec.md"
+          ) 2>&1 | tee /tmp/graphify-check.log
 
           code=${PIPESTATUS[0]}
 
@@ -116,6 +121,6 @@ jobs:
           body-file: /tmp/graphify-check.log
           details-summary: 'graphify-check log'
 
-      - name: Fail if Graphify output is tracked
+      - name: Fail if Graphify validation failed
         if: always() && steps.graphify.outputs.status != 'success'
         run: exit 1
