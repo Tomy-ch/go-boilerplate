@@ -279,27 +279,52 @@ func Test_listArtifactRuns(t *testing.T) {
 
 func Test_validListedArtifactRun(t *testing.T) {
 	t.Parallel()
+	corrupted := func(corrupt func(*artifactRun)) artifactRun {
+		item := sampleArtifactRun()
+		corrupt(&item)
+		return item
+	}
 
-	valid := sampleArtifactRun()
-	assert.True(t, validListedArtifactRun(valid, testArtifactBranch))
-	for _, tc := range []struct {
-		name    string
-		corrupt func(*artifactRun)
-	}{
-		{"結論が成功以外", func(run *artifactRun) { run.Conclusion = "failure" }},
-		{"ブランチが不一致", func(run *artifactRun) { run.Branch = "production" }},
-		{"実行 ID がない", func(run *artifactRun) { run.ID = 0 }},
-		{"再実行番号がない", func(run *artifactRun) { run.Attempt = 0 }},
-		{"作成日時がない", func(run *artifactRun) { run.CreatedAt = time.Time{} }},
-		{"コミット SHA が不正", func(run *artifactRun) { run.Commit = "invalid" }},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("成功した同じブランチのrunを有効と判定する", func(t *testing.T) {
 			t.Parallel()
-			item := valid
-			tc.corrupt(&item)
+			assert.True(t, validListedArtifactRun(sampleArtifactRun(), testArtifactBranch))
+		})
+	})
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("結論が成功以外なら無効と判定する", func(t *testing.T) {
+			t.Parallel()
+			item := corrupted(func(run *artifactRun) { run.Conclusion = "failure" })
 			assert.False(t, validListedArtifactRun(item, testArtifactBranch))
 		})
-	}
+		t.Run("ブランチが不一致なら無効と判定する", func(t *testing.T) {
+			t.Parallel()
+			item := corrupted(func(run *artifactRun) { run.Branch = "production" })
+			assert.False(t, validListedArtifactRun(item, testArtifactBranch))
+		})
+		t.Run("実行IDが無ければ無効と判定する", func(t *testing.T) {
+			t.Parallel()
+			item := corrupted(func(run *artifactRun) { run.ID = 0 })
+			assert.False(t, validListedArtifactRun(item, testArtifactBranch))
+		})
+		t.Run("再実行番号が無ければ無効と判定する", func(t *testing.T) {
+			t.Parallel()
+			item := corrupted(func(run *artifactRun) { run.Attempt = 0 })
+			assert.False(t, validListedArtifactRun(item, testArtifactBranch))
+		})
+		t.Run("作成日時が無ければ無効と判定する", func(t *testing.T) {
+			t.Parallel()
+			item := corrupted(func(run *artifactRun) { run.CreatedAt = time.Time{} })
+			assert.False(t, validListedArtifactRun(item, testArtifactBranch))
+		})
+		t.Run("コミットSHAが不正なら無効と判定する", func(t *testing.T) {
+			t.Parallel()
+			item := corrupted(func(run *artifactRun) { run.Commit = "invalid" })
+			assert.False(t, validListedArtifactRun(item, testArtifactBranch))
+		})
+	})
 }
 
 func Test_fetchArtifactRun(t *testing.T) {
@@ -617,39 +642,72 @@ func Test_installArtifactDirectory(t *testing.T) {
 
 func Test_lockArtifactDestination(t *testing.T) {
 	t.Parallel()
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("先行するロックが解放されれば再びロックを取得できる", func(t *testing.T) {
+			t.Parallel()
+			destination := filepath.Join(t.TempDir(), "shared")
+			first, err := lockArtifactDestination(destination)
+			require.NoError(t, err)
+			require.NoError(t, first.Close())
 
-	destination := filepath.Join(t.TempDir(), "shared")
-	first, err := lockArtifactDestination(destination)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = first.Close() })
+			second, err := lockArtifactDestination(destination)
+			require.NoError(t, err)
+			require.NoError(t, second.Close())
+		})
+	})
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("先行するロックが保持されている間は取得できずエラーを返す", func(t *testing.T) {
+			t.Parallel()
+			destination := filepath.Join(t.TempDir(), "shared")
+			first, err := lockArtifactDestination(destination)
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = first.Close() })
 
-	_, err = lockArtifactDestination(destination)
-	require.Error(t, err)
-	require.NoError(t, first.Close())
-
-	second, err := lockArtifactDestination(destination)
-	require.NoError(t, err)
-	require.NoError(t, second.Close())
+			_, err = lockArtifactDestination(destination)
+			require.Error(t, err)
+		})
+	})
 }
 
 func Test_recoverArtifactDirectory(t *testing.T) {
 	t.Parallel()
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("退避先が無ければ何もしない", func(t *testing.T) {
+			t.Parallel()
+			destination := filepath.Join(t.TempDir(), "shared")
 
-	destination := filepath.Join(t.TempDir(), "shared")
-	previous := destination + ".previous"
-	require.NoError(t, recoverArtifactDirectory(destination))
+			require.NoError(t, recoverArtifactDirectory(destination))
+			assert.NoDirExists(t, destination)
+		})
+		t.Run("保存先が無く退避先に出所情報があれば退避先を保存先へ戻す", func(t *testing.T) {
+			t.Parallel()
+			destination := filepath.Join(t.TempDir(), "shared")
+			previous := destination + ".previous"
+			writeArtifactTestFile(t, previous, provenanceArtifactFile, "old provenance")
+			writeArtifactTestFile(t, previous, graphArtifactFile, "old graph")
 
-	writeArtifactTestFile(t, previous, provenanceArtifactFile, "old provenance")
-	writeArtifactTestFile(t, previous, graphArtifactFile, "old graph")
-	require.NoError(t, recoverArtifactDirectory(destination))
-	graph, err := testArtifactRoot(t, destination).ReadFile(graphArtifactFile)
-	require.NoError(t, err)
-	assert.Equal(t, "old graph", string(graph))
-	assert.NoDirExists(t, previous)
+			require.NoError(t, recoverArtifactDirectory(destination))
+			graph, err := testArtifactRoot(t, destination).ReadFile(graphArtifactFile)
+			require.NoError(t, err)
+			assert.Equal(t, "old graph", string(graph))
+			assert.NoDirExists(t, previous)
+		})
+	})
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("退避先に出所情報が無ければ戻さずエラーを返す", func(t *testing.T) {
+			t.Parallel()
+			destination := filepath.Join(t.TempDir(), "shared")
+			previous := destination + ".previous"
+			writeArtifactTestFile(t, previous, "unrelated", "keep")
 
-	writeArtifactTestFile(t, previous, "unrelated", "keep")
-	require.ErrorIs(t, recoverArtifactDirectory(destination), errArtifactDestination)
-	assert.FileExists(t, filepath.Join(previous, "unrelated"))
+			require.ErrorIs(t, recoverArtifactDirectory(destination), errArtifactDestination)
+			assert.FileExists(t, filepath.Join(previous, "unrelated"))
+		})
+	})
 }
 
 func Test_replaceArtifactDirectory(t *testing.T) {
