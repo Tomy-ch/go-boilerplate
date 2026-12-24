@@ -6,6 +6,8 @@ name: Generated Go Artifacts Check
 on:
   pull_request:
     paths:
+      - '.github/actions/setup-mise/**'
+      - 'makefile'
       - '.github/workflows/gen-go-artifacts-check.yaml'
       - '**.go'
       - 'go.mod'

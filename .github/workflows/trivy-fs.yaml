@@ -15,6 +15,9 @@ on:
       - 'scripts/pnpm-lock.yaml'
   pull_request:
     paths:
+      - '.github/actions/setup-mise/**'
+      - 'mise.toml'
+      - 'mise.tool.toml'
       - '.github/workflows/trivy-fs.yaml'
       - '**/*.go'
       - 'go.mod'

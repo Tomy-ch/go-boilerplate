@@ -3,6 +3,7 @@ name: Go Lint
 on:
   pull_request:
     paths:
+      - '.github/actions/setup-mise/**'
       - '.github/workflows/go-lint.yaml'
       - '**.go'
       - 'go.mod'

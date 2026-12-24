@@ -19,6 +19,7 @@ name: Tool Cooldown
 on:
   pull_request:
     paths:
+      - '.github/actions/setup-mise/**'
       - 'mise.toml'
       - 'mise.tool.toml'
       - 'python/*.in'

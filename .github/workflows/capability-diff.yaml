@@ -19,6 +19,9 @@ name: Capability Diff
 on:
   pull_request:
     paths:
+      - '.github/actions/setup-mise/**'
+      - 'mise.toml'
+      - 'mise.tool.toml'
       - '.github/workflows/capability-diff.yaml'
       - 'go.mod'
       - 'go.sum'

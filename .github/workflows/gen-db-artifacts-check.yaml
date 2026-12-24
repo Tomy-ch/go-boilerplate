@@ -3,6 +3,8 @@ name: Generated Database Artifacts Check
 on:
   pull_request:
     paths:
+      - '.github/actions/setup-mise/**'
+      - 'makefile'
       - '.github/workflows/gen-db-artifacts-check.yaml'
       - '.github/actions/setup-postgres/**'
       - 'database/**.sql'
