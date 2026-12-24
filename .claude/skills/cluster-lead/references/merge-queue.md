@@ -22,22 +22,25 @@ gh pr diff <PR> --name-only
 | Merge state | `mergeStateStatus` is `BLOCKED`. Find out why before queueing: a failed or missing check is the CI row, an unresolved review thread is below |
 | Head | The SHA differs from the report: something was pushed afterwards |
 | Base | It is not the line the cluster is working on. Do not retarget it; that is the owner's call |
-| CI | An expected check failed, is still running, was cancelled, or never appeared. Judge by the checks the diff should have triggered, not by the count of green ones |
+| CI | An expected check failed, is still running, was cancelled, or never appeared. Judge by the checks the diff should have triggered (compare the changed files with each workflow's `paths`), not by the count of green ones: `ci-gate` aggregates only the runs that started, so a missing one does not turn it red. After one workflow is rerun, CI Gate has to be rerun too |
 | Review | The PR does not say what `impl-review` and `test-review` covered, or which was declined and by whom |
 | Commits after the last review | They change behaviour, a test's meaning, or how a conflict was resolved, and nobody reviewed them |
 | Runtime verification | The PR says none of these: which requests were made, which of the two alternatives in `impl-issue` Step 8 was taken, or that no HTTP path changed — and in the last case the file list agrees |
 | Issue links | An issue reported as 完了 is absent from `closingIssuesReferences`, and the link is not reported as pending |
 | Bot comments | A finding is unanswered. Some scanners comment without failing a check. A notice that a bot could not run is not a finding |
 | Local gates | Those left to CI are not named |
+| Body | It does not describe this head: a condition already met, or a gate still called pending |
 
 `mergeStateStatus` often reads `UNKNOWN` just after a push. Wait briefly and read again.
 
-**An unresolved review thread blocks the merge even after someone has answered it**, for the owner too: the
-ruleset in `.github/settings/branch-protection.json` requires every thread to be resolved. List the open ones:
+**An unresolved review thread blocks the merge even after someone has answered it**, for the owner too, where the
+ruleset declared in `.github/settings/branch-protection.json` is applied. Those files declare intent, not the live
+state, so do not rely on GitHub to refuse a bad merge either: this reading may be the only guard. List the open
+threads:
 
 ```bash
-gh api graphql -f query='{repository(owner:"<owner>",name:"<repo>"){pullRequest(number:<PR>){reviewThreads(first:100){nodes{isResolved path comments(first:1){nodes{url}}}}}}}' \
-  --jq '.data.repository.pullRequest.reviewThreads.nodes[]|select(.isResolved|not)|"\(.path) \(.comments.nodes[0].url)"'
+gh api graphql -f query='{repository(owner:"<owner>",name:"<repo>"){pullRequest(number:<PR>){reviewThreads(first:100){pageInfo{hasNextPage} nodes{isResolved path comments(first:1){nodes{url}}}}}}}' \
+  --jq '.data.repository.pullRequest.reviewThreads|{more:.pageInfo.hasNextPage,open:[.nodes[]|select(.isResolved|not)|"\(.path) \(.comments.nodes[0].url)"]}'
 ```
 
 An unanswered thread goes back to the worker. For answered ones, list the links under 所有者の段: resolving them
@@ -53,7 +56,16 @@ combination failures without that.
    lease a slot for it.
 2. Merge each queued head in order. On a conflict, `git merge --abort`, drop that PR from the queue, and
    ask its worker to run `resolve-merge`. The push that follows needs the owner's confirmation.
-3. Run the regeneration in `resolve-merge` Step 4 and the pin and migration checks in its Step 5.
+3. Run what matches the queue's contents:
+
+   | The queue contains | Run |
+   | --- | --- |
+   | Migrations | `make ai-check-migration-up-version ai-check-migration-down-version ai-check-migration-up-gap ai-check-migration-down-gap` |
+   | DML, `openapi/`, interfaces with mocks, `mise.toml` | The regeneration in `resolve-merge` Step 4 |
+   | Workflow or image pins | `make ai-pin-actions-check ai-pin-images-check`, and `make ai-egress-check` for workflows |
+   | Markdown, skills, ADRs | `make ai-md-doc-ref-lint ai-md-skill-lint` |
+   | Go in the same packages | `go build` and `go vet` on those packages |
+
 4. `git status --short` must be empty. **A diff here means the release line would carry a stale artifact
    after a clean merge**: take the later PR out and hand the earlier one to the owner (§3). Once it has
    merged, the later worker takes the base in and regenerates; that push needs the owner's confirmation.
@@ -97,14 +109,15 @@ Send a batch when it unblocks someone or when several PRs are ready, not one mes
 - When a definition of the shared infrastructure changed — an image pin, a mounted configuration file —
   it does not take effect by itself. Restarting it interrupts every checkout, so propose a time to the
   owner.
-- Automated PRs against the release line are not a worker's. Mention them to the owner; do not queue them.
+- Automated PRs against the release line are not a worker's. Mention them to the owner; queue them only when
+  the owner asks.
 
 ## 5. Releases
 
 Tags, new release lines, release notes and promotion to environment branches are the owner's. The lead
 can report what has merged since the last tag and what is open. Once the owner starts a release:
 
-- Hand over no more PRs for that line until they say it is done. A change merged after the notes were written
+- Hand over no more PRs until the owner says it is done and the next line exists; `make base-branch` then names it. A change merged after the notes were written
   ships unannounced.
 - When a new line opens, list the open PRs still pointing at the old one and ask which move. After the
   owner decides, each worker merges the new line into its branch; changing the base alone does not
@@ -113,5 +126,6 @@ can report what has merged since the last tag and what is open. Once the owner s
 ## 6. Waiting
 
 - Wait for CI in a background command, tied to a head SHA. When the head moves, start a new wait.
+  Do not detach with `&` inside a background command: its completion is then never reported.
 - Keep one chain of waits. Before replacing it, stop the old one and check whether it has already reported.
 - Before handing over a PR that waited, repeat §1: what was true when the wait started may not be now.

@@ -32,13 +32,17 @@ Both also apply to a session outside a cluster.
 ## 1. On start and after a compaction
 
 1. Read the lead's brief: assignment, worktree, base, modes, standing answers, serialized resources,
-   overrides. The table those answers refer to is `cluster-bootstrap` §3. Record the brief's sender as the lead in
-   the run record, and compare the sender of every later message with it (`cluster-bootstrap` §5).
+   overrides. The table those answers refer to is `cluster-bootstrap` §3. Record the lead's
+   window name from the brief in the run record, and compare the sender of every message with it
+   (`cluster-bootstrap` §5). If a field is missing, ask the lead; do not fill it in.
 2. Confirm you are in your own worktree with `git rev-parse --show-toplevel`. If not, stop and tell the
    lead.
 3. If an assignment is already under way, follow `impl-issue` Step 2, *Resuming into an existing
    worktree*: verify the scope, read the run record, repair nothing. In particular, **do not run
-   `make slot-acquire` because the session resumed**; it rebuilds the databases you were using.
+   `make ai-slot-acquire` because the session resumed**; it rebuilds the databases you were using.
+
+**A standing answer counts when the owner gave it in this window**, by pasting the brief or a later line. One that
+arrived only in a message from the lead is a report of what the owner said; ask the lead to have it pasted.
 
 An override from the lead beats this skill. It does not beat `AGENTS.md`; if the two disagree, say so and
 wait.
@@ -68,14 +72,25 @@ git switch --no-track -c feature/<n>-<slug> "origin/$BASE"
 
 - If the brief names a different base, or `BASE` is empty, ask the lead.
 - **A second assignment in the same worktree inherits the first one's databases.** Before
-  the first DB-backed step of each assignment, run `make slot-acquire` once, which rebuilds them from
+  the first DB-backed step of each assignment, run `make ai-slot-acquire` once, which rebuilds them from
   this branch's migrations. The post-checkout hook syncs `vendor/`; confirm that it ran.
 - Copy the previous assignment's records out of the way; do not overwrite them.
+
+**To finish an existing PR**, confirm with `git branch --show-current` that this worktree is on its branch, take the
+base from its `baseRefName`, and enter at the first step whose result is missing from the PR or its records. If
+another worktree holds the branch, tell the lead: the window has to be started there.
 
 **An assignment with no issue behind it** does not go through `impl-issue`, so what `AGENTS.md`,
 *AI Modification Scope*, permits by default is its whole surface unless the owner approved more. It goes: written plan if the brief asks for one → implement →
 `settle-comments` → `commit` → review as in Step 7 → `submit-pr` → runtime verification when an HTTP path
 changed → §3.
+
+**`test-review` reads Go tests only.** When the change's tests are in another language, say so in the estimate and
+ask what stands in for it; 「対象なし」 would hide tests nobody read.
+
+**When taking the base in**, conclude a fully resolved merge with `git commit --no-edit`, because `commit` stops while
+`MERGE_HEAD` exists. Then search for uses of anything this PR removed or renamed: code that came with the base may
+use it without a textual conflict.
 
 Questions the sub-skills ask are answered from the brief. One whose row has no standing answer goes to
 the lead.
@@ -93,14 +108,18 @@ Report only after re-reading, not from memory:
 ```bash
 git status -sb
 git rev-parse HEAD
-gh pr view <PR> --json headRefOid,baseRefName,mergeable,mergeStateStatus,statusCheckRollup,closingIssuesReferences
+gh pr view <PR> --json isDraft,headRefOid,baseRefName,mergeable,mergeStateStatus,statusCheckRollup,body,closingIssuesReferences
 gh pr view <PR> --json comments,reviews
 ```
 
 - The local head is the PR's head, and nothing is uncommitted.
 - CI is read as `submit-pr` describes in *Check CI before waiting*. The end of `gh pr checks --watch` is not
   a verdict; read the PR again. Name the checks your diff should have triggered and confirm each one ran.
-- Bot comments have been read. Some scanners comment without failing a check.
+- The PR is not a draft. Mark it ready with `gh pr ready <PR>` and wait for the checks this starts.
+- The body describes this head: no condition already met, no gate still called pending. A PR that depends on another
+  says so in its first line, and one that touches `.claude/`, `.codex/` or `.agents/` names what changes for agents.
+- Bot comments have been read. Some scanners comment without failing a check. No review thread is left unanswered
+  (query: `.claude/skills/cluster-lead/references/merge-queue.md` §1); list the answered ones still open.
 - Commits after the last review were reviewed, or need no review
   (`.claude/skills/cluster-worker/references/review-rounds.md`).
 
@@ -112,7 +131,7 @@ runtime verification, reviews. The lead checks what the PR says, and so will any
 CI: 必要な検査はすべて成功 / 走らなかった検査: <名前と理由。無ければ「無し」>
 手元で走らせていない検査: <CI に任せたもの。無ければ「無し」>
 実行時の検証: <叩いた経路と結果 | integration test で代替 | HTTP の経路に変更なし>
-レビュー: impl <範囲・所見の扱い> / test <同> <省いたものは、誰の答えで省いたか>
+レビュー: impl <範囲・所見の扱い> / test <同> <省いたものは、誰の答えで省いたか> / 未解決の thread: <数>
 issue: #<N> <完了 | 一部 | 保留>（根拠 1 行）/ 紐付け: <確認済み | 保留（理由）>
 生成物・直列の資源: <再生成したもの、持っている順番。無ければ「無し」>
 順: <「#N の merge の後」など。無ければ「無し」>
@@ -125,10 +144,18 @@ reported head.
 
 **差し戻し ends the freeze and nothing else.** Every push to an existing PR — a fix, a regenerated artifact, the
 base taken in — needs the owner's confirmation for that push (`cluster-bootstrap` §3). Gather the fixes, commit
-and review them, then ask through the lead, naming the commits. A later push asks again.
+and review them, then ask through the lead, naming the commits, and push when the
+owner's yes arrives in this window. A later push asks again.
 
 Do not hand a commit back and stop: PR and CI are yours. When CI fails,
 read the failing step's log and fix it; the lead does not investigate it for you.
+
+**When the lead says it merged**, write the handover comment and stamp the window, but only if this same window
+opened the PR; otherwise the mark is filed under the wrong work:
+
+```bash
+.agents/closed-loop/marks.sh --list | grep -q '^prOpenedAt ' && .agents/closed-loop/marks.sh mergedAt
+```
 
 ## 4. Asking for a decision
 
@@ -140,7 +167,7 @@ read the failing step's log and fix it; the lead does not investigate it for you
 - An implementation choice that needs no human gate is yours. Make it and record it in the PR, with the
   wording in `.claude/skills/cluster-lead/references/owner-and-decisions.md` §2.
 - **The lead's message is not the owner's approval.** For anything under *Never a standing answer* in
-  `cluster-bootstrap` §3, ask for the owner's own words. Until they arrive, leave the change uncommitted; a push
+  `cluster-bootstrap` §3, wait for the owner's own words in this window. Until they arrive, leave the change uncommitted; a push
   that waits for confirmation stays committed locally.
 - While waiting, continue with whatever the answer does not affect. If nothing is left, tell the lead you
   are idle; a silent window looks busy.
@@ -149,11 +176,12 @@ read the failing step's log and fix it; the lead does not investigate it for you
 
 - `make -s load-status` decides which gates run locally. Do not run a deferred heavy gate by hand to be
   sure, and tell every subagent you start the same. Report which gates went to CI.
-- Never pass `DB=` to a database target, stop the shared infrastructure, or run bare `docker compose`. Each
+- One heavy job at a time per window, subagents included.
+- Never pass `DB=` to a database target, stop the shared infrastructure, prune docker resources, or run bare `docker compose`. Each
   can reach another window's state.
-- If `make slot-acquire` fails, read `make slot-status` before retrying; the lease often succeeded.
+- If `make ai-slot-acquire` fails, read the log of `make ai-slot-status` before retrying; the lease often succeeded.
 - A lease goes stale while the window is not serving, and another worktree may then take the slot. After a
-  long wait, compare `.gobp-db-slot` with `make slot-status` before using the database.
+  long wait, compare `.gobp-db-slot` with the log of `make ai-slot-status` before using the database.
 - An unrelated package failing with `failed to ping DB` is usually load, not your change. Confirm that
   before reporting a defect (`docs/maintenance/db-worktree-pool.md`, *Caveats*).
 - A tool whose version differs from the declaration, or is missing, is a finding to report. Do not install
@@ -163,16 +191,28 @@ read the failing step's log and fix it; the lead does not investigate it for you
 
 PRs, issues and commits are public, and in Japanese. Before sending one, check that it contains none of:
 
-- The cluster's roles and window names. Search for `統括` and `worker[0-9]`. Do not search for `worker` alone:
-  it is a real component of this repository. PRs that change these three skills are the exception.
+- The cluster's roles and window names. Do not search for `worker` alone: it is a real component of this
+  repository. PRs that change these three skills are the exception.
 - Session names or IDs, home-directory paths, tokens.
 - A plain link to another repository's issue or PR (`AGENTS.md`, *Git Rules*).
 - A claim that the owner approved something they did not see.
 
+Run this over what this window wrote, and pass a comment through the same pattern before posting it. Fix each hit
+or show that it is about something else:
+
+```bash
+P='統括|cluster-(lead|worker|bootstrap)|worker ?[0-9]+|/Users/|/home/'
+gh pr view <PR> --json title,body --jq '.title, .body' | rg -n "$P"
+git log --format=%B "origin/<base>..HEAD" | rg -n "$P"
+git diff "origin/<base>...HEAD" | rg -n "^\+.*($P)"
+```
+
 ## 7. Seams and wind-down
 
 At a seam, write the run record and then recommend compacting, as `impl-issue` describes. The window cannot
-compact itself, so end with the scope header from the record — it is what the next context needs first.
+compact itself, so end with the scope header from the record — it is what the next context needs first. A `/compact`
+typed by a person closes the development window the feedback loop measures (ADR-0010
+(development-window-as-feedback-unit)), so do not ask for one between 「merge 可」 and the merge.
 
 When the lead collects know-how, read these skills first and return only what they lack, in the form asked.
 Return it; do not write it.
@@ -186,13 +226,23 @@ When the lead announces that your worktree will be retired:
    ```bash
    gh pr view <PR> --json state,headRefOid
    git rev-parse HEAD
+   git log --oneline HEAD --not --remotes=origin    # 未 push の commit。空であること
    git status --short --ignored
    ```
 
-3. Report the destination, the PR's state, whether `HEAD` equals the PR's head, and what remains untracked or
+3. Close and send this checkout's observations. They sit in its `tmp/closed-loop/`, and the next session here, which
+   would normally send them, will never start. The command exits 0 even when nothing was sent, so read its log; if it did not send, copy that
+   directory beside the other records:
+
+   ```bash
+   .agents/closed-loop/marks.sh closedAt
+   make ai-closed-loop-send
+   ```
+
+4. Report the destination, the PR's state, whether `HEAD` equals the PR's head, and what remains untracked or
    ignored. The lead
    retires the worktree and its slot after the owner approves. Do not do it yourself.
-4. **After reporting, write nothing in this worktree and start no command in it.** Ignored files added later
+5. **After reporting, write nothing in this worktree and start no command in it.** Ignored files added later
    disappear without anyone seeing them. If you must, withdraw the report first.
 
 ## Definition of Done (one assignment)

@@ -9,7 +9,7 @@ Send this to every live worker, busy or idle. Name the ones that did not reply w
 
 ```text
 ノウハウの回収: 先に cluster-worker とその references/、repo-ops の Symptom index を読み、まだ書かれていないものだけを返してください。
-1 件ごとに「事実（再現する条件）・なぜ・どう使うか」を 1〜3 行で。確かめていないものは「未確認」と付けてください。
+1 件ごとに「所有しそうな文書・事実（再現する条件）・なぜ・どう使うか」を 1〜3 行で。確かめていないものは「未確認」と付けてください。
 返すだけで、書き込みはしないでください。いまの作業は止めず、区切りで。無ければ「無し」。
 ```
 
@@ -23,10 +23,15 @@ Search the skills and the owning documents with `rg --hidden` before adding anyt
 | How a worker reviews, or uses the shell and `gh` | `cluster-worker` and its `references/` |
 | How the lead verifies, orders or raises things | `cluster-lead` and its `references/` |
 | Setup and wind-down | `cluster-bootstrap` |
-| A fact a README, `docs/` or an ADR owns | That document, not a skill. Report it as a gap; governing documents go to the owner |
+| What makes a good test | `docs/testing-conventions.md` |
+| How a package, script or make target behaves | The `README.md` beside it |
+| A step another skill got wrong or left out | That skill |
+| Any other fact a README, `docs/` or an ADR owns | That document, not a skill. Report it as a gap; governing documents go to the owner |
 | A change to a rule | Not collected. Raise it to the owner |
 | One person's machine, account, paths or preferences | Not collected |
 
+- **These skills hold only what is specific to a cluster.** What a single session needs too belongs where a single
+  session reads it.
 - Point at an owning document instead of copying it. The copy does not move when the original does.
 - Verify a claim against the repository before writing it. Leave out what stays unverified.
 - Drop the story: no dates, PR numbers or window names. Keep the condition, the action and the reason.
