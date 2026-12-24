@@ -12,7 +12,11 @@ import { fileURLToPath } from "node:url";
  * 判断が要ります）。異常なのは「未移植であることが宣言されていない」状態なので、理由を書かせた
  * うえで許可します。両側に揃ったらこの表から消してください（残すと stale として落ちます）。
  */
-export const PLATFORM_ONLY_SKILLS: ReadonlyMap<string, string> = new Map<string, string>();
+export const PLATFORM_ONLY_SKILLS: ReadonlyMap<string, string> = new Map<string, string>([
+  ["cluster-bootstrap", "Claude Code の窓の間のメッセージを前提にクラスタを立ち上げる。Codex の窓は加わらない"],
+  ["cluster-lead", "Claude Code の窓の間のメッセージを前提にした統括の運用。Codex の窓は加わらない"],
+  ["cluster-worker", "Claude Code の窓の間のメッセージを前提にした worker の作法。Codex の窓は加わらない"],
+]);
 
 /**
  * 外部のツールが持ち込む skill と、その出所。
