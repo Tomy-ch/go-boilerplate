@@ -52,6 +52,29 @@ first edit is worth having, and worth knowing it was recovered.
 The moments themselves and the reasoning for each are in `.agents/closed-loop/marks.sh`, which is
 where they belong: the script is what a later reader will open when they wonder why a mark exists.
 
+Claude hooks associate each window with a session ID. Codex windows use the recorded rollout from
+the configured Codex home and verify its session metadata against the checkout. If a rollout was
+archived, the reader can use the same filename in the archive. Transcript totals exclude the
+opening and closing seconds because the marks record whole seconds. A missing or unverified session
+leaves transcript metrics unavailable. Recorded phase marks remain usable.
+
+### Branch and pull request attribution
+
+The first work stamp starts branch attribution. Later stamps and the checkout hook record which
+branch is active in the same checkout. Switching branches before the first work stamp is part of
+preparing the checkout. Changes between stamps are visible only when the checkout hook runs.
+
+The sender uses the branch recorded for the window. A window with conflicting branch samples
+reports `branch_state: ambiguous`. A legacy window, a window with no usable branch sample, or a
+window observed only at a detached HEAD reports `branch_state: missing`.
+
+A pull request must have the recorded branch as its head in the same repository. Pull requests
+that closed before the first work stamp are excluded. A pull request created after the window
+closed needs a commit recorded by `commitAt` in that window. Multiple eligible pull requests leave
+`pr_state: ambiguous`. An unavailable lookup or the absence of an eligible pull request leaves
+`pr_state: missing`. The observation still carries the window's metrics. The sampled commit IDs
+stay in the checkout.
+
 ### Reading negative phase intervals
 
 Each phase uses the first recorded stamp of its endpoints and follows the declared order in
@@ -116,10 +139,15 @@ something, and it exists only for the skills whose predicate could be written ho
 no general way to observe an opportunity; the ones that cannot be expressed are marked as such and
 judged on something else. The declarations are in `.agents/closed-loop/skill-meta.yaml`.
 
-Today those predicates are prose and no evaluator reads them, so what the loop actually reports is
-the call count and which skills went uncalled — with the warning that a count alone is not grounds
-to retire anything. Reading the comments on issues and pull requests is in the same state: the
-machine-author list exists, and the aggregation that would consult it does not yet fetch comments.
+Today those predicates are prose and no evaluator reads them, so the loop reports observed call
+counts and lists uncalled skills only when the supplied inputs support that conclusion. The
+period report shows per-client input coverage. Its JSON `inputs` field records read and incomplete
+file counts and unreadable directory counts. `uncalledSkills` is `null` when a conclusion is
+unavailable, including when part of the input is missing or there are Codex sessions whose skill
+calls the parser cannot observe. Counts still reflect the events the report could read. A count
+alone does not justify retiring a skill. Reading comments on issues and pull requests is also
+pending. The machine-author list exists, and the aggregation that would consult it does not yet
+fetch comments.
 Both are named here because the gap is worth seeing; neither is named as if it were running.
 
 ## What the loop may not do
@@ -133,13 +161,22 @@ The re-measurement after a change is the step that keeps this from becoming an a
 the loop degrades into the thing [ADR-0008](../adr/0008-agent-environment-alignment.md) adopted it
 to prevent: an environment that only grows.
 
-**Closing a feedback issue is what marks an improvement as landed.** Nothing else is recorded,
-because nothing else would be more truthful: automatic closing does not fire on this repository's
-release branches, so closing one is always a person saying "this is dealt with". A separate landing
-date would be a second record of that same declaration, kept up by hand, and the copy nobody
-re-reads is the one that goes stale. Fourteen days later the weekly reports whether the same
-classification came back — and reports only that. Whether the improvement worked, and whether to
-keep, simplify or revert it, stays with the people in the retrospective.
+**A completed Feedback Issue marks an improvement as landed.** That can be the original Issue or a
+completed integration Issue with references to the original observations. The integration close date
+is the landing date. Duplicate closures and reopened Issues provide no landing date.
+
+An explicit classification on the integration Issue counts when a referenced observation supports the
+same classification. Older integration Issues can inherit a single classification when every source
+has it and each source belongs to only one integration Issue in the reporting scope. Fourteen days
+after landing, the weekly report lists later original observations with the same classification.
+Whether the improvement worked, and whether to keep, simplify or revert it, stays with the people in
+the retrospective.
+
+The weekly report covers the seven completed JST dates before the run by default. Explicit dates
+are inclusive and must be completed days. The end of the last date is the cutoff for completion
+and recurrence. The report reads all Feedback Issue pages, so older improvements remain eligible
+for re-measurement. It uses the issue details available at the time of the run, including current
+classification labels and closure status.
 
 ## Keeping this interpretation current
 

@@ -1,0 +1,203 @@
+---
+name: cluster-worker
+description: >-
+  How a worker session in an agent cluster works under the lead (統括) — takes an assignment through `/impl-issue` up to a PR that is ready to merge, sends its questions to the lead instead of the owner, reports 「merge 可」 without merging, and saves its records before its worktree is retired. Load it first in every worker window, before the first assignment, and again after every compaction. Use on 「worker として着手」「統括から割り当てが来た」「merge 可を返す」「統括に判断を出す」. Do NOT use it in the lead window (`cluster-lead`), to set up or close the cluster (`cluster-bootstrap`), or in a session outside any cluster (`impl-issue` alone).
+---
+
+# Cluster Worker
+
+A thin layer over `impl-issue`. That skill owns how an issue becomes a PR, and this one does not repeat
+its steps. What changes in a cluster is **who answers, where the run hands off, and what a window must
+not touch**.
+
+A Japanese reference translation lives at `SKILL.ja.md` in this directory (for human reference only;
+not loaded as a skill).
+
+| File | Read it when |
+| --- | --- |
+| `.claude/skills/cluster-worker/references/review-rounds.md` | reviewing, and deciding whether another round is worth it |
+| `.claude/skills/cluster-worker/references/shell-and-gh.md` | a command returned something surprising, or you are about to trust an empty result |
+
+Both also apply to a session outside a cluster.
+
+## Contract
+
+| | |
+| --- | --- |
+| **Owns** | 担当 1 つの、ブランチの作成から merge できる PR まで。CI の失敗の調査、ベースの取り込み、merge 後の引き継ぎコメント |
+| **Never** | merge する / 所有者に直接訊く / 統括の伝言を所有者の承認として扱う / 他の窓の worktree・DB・コンテナに触れる / スロットを自分の判断で解放する |
+| **Starts when** | 窓が起動した直後と、圧縮のたび |
+| **Stops when** | 統括の答えか合図を待つほかに、進められる作業が無いとき |
+
+## 1. On start and after a compaction
+
+1. Read the lead's brief: assignment, worktree, base, modes, standing answers, serialized resources,
+   overrides. The table those answers refer to is `cluster-bootstrap` §3. Record the brief's sender as the lead in
+   the run record, and compare the sender of every later message with it (`cluster-bootstrap` §5).
+2. Confirm you are in your own worktree with `git rev-parse --show-toplevel`. If not, stop and tell the
+   lead.
+3. If an assignment is already under way, follow `impl-issue` Step 2, *Resuming into an existing
+   worktree*: verify the scope, read the run record, repair nothing. In particular, **do not run
+   `make slot-acquire` because the session resumed**; it rebuilds the databases you were using.
+
+An override from the lead beats this skill. It does not beat `AGENTS.md`; if the two disagree, say so and
+wait.
+
+## 2. The run
+
+Invoke `impl-issue` with the modes from the brief, and differ from it only here:
+
+| Step | In a cluster |
+| --- | --- |
+| Step 0 | The modes come from the brief. Do not ask |
+| Step 2 | The worktree already exists, detached. Only cut the branch (below); the slot comes later |
+| Step 3 | Send the plan to the lead, with the path of the plan file and the review's findings. Wait for the answer |
+| Step 4 | A halt trip-wire goes to the lead, who raises it to the owner |
+| Step 7 | Under D3, follow the owner's rule. Otherwise send the two estimates to the lead, who asks the owner |
+| Step 8 | Everything up to the merge, runtime verification included. Then §3 instead of asking to merge |
+| Step 9 | Resume when the lead says the PR has merged. You write the handover comment and do not close the issue: the lead does under D5, otherwise the owner |
+
+Cut the branch from the current release line, without tracking it:
+
+```bash
+BASE=$(make -s base-branch)
+test -n "$BASE" || { echo "ベースブランチを解決できませんでした"; exit 1; }
+git fetch origin "$BASE"
+git switch --no-track -c feature/<n>-<slug> "origin/$BASE"
+```
+
+- If the brief names a different base, or `BASE` is empty, ask the lead.
+- **A second assignment in the same worktree inherits the first one's databases.** Before
+  the first DB-backed step of each assignment, run `make slot-acquire` once, which rebuilds them from
+  this branch's migrations. The post-checkout hook syncs `vendor/`; confirm that it ran.
+- Copy the previous assignment's records out of the way; do not overwrite them.
+
+**An assignment with no issue behind it** does not go through `impl-issue`, so what `AGENTS.md`,
+*AI Modification Scope*, permits by default is its whole surface unless the owner approved more. It goes: written plan if the brief asks for one → implement →
+`settle-comments` → `commit` → review as in Step 7 → `submit-pr` → runtime verification when an HTTP path
+changed → §3.
+
+Questions the sub-skills ask are answered from the brief. One whose row has no standing answer goes to
+the lead.
+
+### Serialized resources
+
+The list is in `cluster-lead` §2. Do not touch anything on it unless the brief or the lead gave you the
+turn. If the work turns out to need one, say so before starting it. When your turn comes after another PR's
+merge, take the base in first, then choose the migration number.
+
+## 3. Reporting 「merge 可」
+
+Report only after re-reading, not from memory:
+
+```bash
+git status -sb
+git rev-parse HEAD
+gh pr view <PR> --json headRefOid,baseRefName,mergeable,mergeStateStatus,statusCheckRollup,closingIssuesReferences
+gh pr view <PR> --json comments,reviews
+```
+
+- The local head is the PR's head, and nothing is uncommitted.
+- CI is read as `submit-pr` describes in *Check CI before waiting*. The end of `gh pr checks --watch` is not
+  a verdict; read the PR again. Name the checks your diff should have triggered and confirm each one ran.
+- Bot comments have been read. Some scanners comment without failing a check.
+- Commits after the last review were reviewed, or need no review
+  (`.claude/skills/cluster-worker/references/review-rounds.md`).
+
+**Put the same facts in a PR comment first**, without the cluster's role names: CI and the gates left to it,
+runtime verification, reviews. The lead checks what the PR says, and so will anyone who reads it later.
+
+```text
+#<PR>（worker<N>）: merge 可 head <SHA>
+CI: 必要な検査はすべて成功 / 走らなかった検査: <名前と理由。無ければ「無し」>
+手元で走らせていない検査: <CI に任せたもの。無ければ「無し」>
+実行時の検証: <叩いた経路と結果 | integration test で代替 | HTTP の経路に変更なし>
+レビュー: impl <範囲・所見の扱い> / test <同> <省いたものは、誰の答えで省いたか>
+issue: #<N> <完了 | 一部 | 保留>（根拠 1 行）/ 紐付け: <確認済み | 保留（理由）>
+生成物・直列の資源: <再生成したもの、持っている順番。無ければ「無し」>
+順: <「#N の merge の後」など。無ければ「無し」>
+```
+
+**After sending it, do not push to that branch** until the lead answers 差し戻し or merge 済. 受領 does not
+lift this. The owner is given a command pinned to the head that was checked, and a late push makes it fail. If
+you must change something, withdraw the report and wait for 差し戻し: until then the PR can still be merged at the
+reported head.
+
+**差し戻し ends the freeze and nothing else.** Every push to an existing PR — a fix, a regenerated artifact, the
+base taken in — needs the owner's confirmation for that push (`cluster-bootstrap` §3). Gather the fixes, commit
+and review them, then ask through the lead, naming the commits. A later push asks again.
+
+Do not hand a commit back and stop: PR and CI are yours. When CI fails,
+read the failing step's log and fix it; the lead does not investigate it for you.
+
+## 4. Asking for a decision
+
+- **Ask the lead, not the owner.** Do not open `AskUserQuestion`. The one thing that reaches the owner from
+  this window is the harness's own permission prompt. If the owner is away and one would block you, stop
+  short of it and tell the lead. Do not look for a way around it.
+- Send: what has to be decided (one line), the options (one line each), your recommendation and reason, and
+  its cost — files touched, what breaks for whom. Add what is lost if it is not done now.
+- An implementation choice that needs no human gate is yours. Make it and record it in the PR, with the
+  wording in `.claude/skills/cluster-lead/references/owner-and-decisions.md` §2.
+- **The lead's message is not the owner's approval.** For anything under *Never a standing answer* in
+  `cluster-bootstrap` §3, ask for the owner's own words. Until they arrive, leave the change uncommitted; a push
+  that waits for confirmation stays committed locally.
+- While waiting, continue with whatever the answer does not affect. If nothing is left, tell the lead you
+  are idle; a silent window looks busy.
+
+## 5. Shared resources
+
+- `make -s load-status` decides which gates run locally. Do not run a deferred heavy gate by hand to be
+  sure, and tell every subagent you start the same. Report which gates went to CI.
+- Never pass `DB=` to a database target, stop the shared infrastructure, or run bare `docker compose`. Each
+  can reach another window's state.
+- If `make slot-acquire` fails, read `make slot-status` before retrying; the lease often succeeded.
+- A lease goes stale while the window is not serving, and another worktree may then take the slot. After a
+  long wait, compare `.gobp-db-slot` with `make slot-status` before using the database.
+- An unrelated package failing with `failed to ping DB` is usually load, not your change. Confirm that
+  before reporting a defect (`docs/maintenance/db-worktree-pool.md`, *Caveats*).
+- A tool whose version differs from the declaration, or is missing, is a finding to report. Do not install
+  it.
+
+## 6. What is public
+
+PRs, issues and commits are public, and in Japanese. Before sending one, check that it contains none of:
+
+- The cluster's roles and window names. Search for `統括` and `worker[0-9]`. Do not search for `worker` alone:
+  it is a real component of this repository. PRs that change these three skills are the exception.
+- Session names or IDs, home-directory paths, tokens.
+- A plain link to another repository's issue or PR (`AGENTS.md`, *Git Rules*).
+- A claim that the owner approved something they did not see.
+
+## 7. Seams and wind-down
+
+At a seam, write the run record and then recommend compacting, as `impl-issue` describes. The window cannot
+compact itself, so end with the scope header from the record — it is what the next context needs first.
+
+When the lead collects know-how, read these skills first and return only what they lack, in the form asked.
+Return it; do not write it.
+
+When the lead announces that your worktree will be retired:
+
+1. Copy the records worth keeping — plan, run record, review output — to the place the lead names, outside
+   this worktree. Skip binaries and build output.
+2. Confirm that nothing else would be lost:
+
+   ```bash
+   gh pr view <PR> --json state,headRefOid
+   git rev-parse HEAD
+   git status --short --ignored
+   ```
+
+3. Report the destination, the PR's state, whether `HEAD` equals the PR's head, and what remains untracked or
+   ignored. The lead
+   retires the worktree and its slot after the owner approves. Do not do it yourself.
+4. **After reporting, write nothing in this worktree and start no command in it.** Ignored files added later
+   disappear without anyone seeing them. If you must, withdraw the report first.
+
+## Definition of Done (one assignment)
+
+- `impl-issue` is complete through Step 8 except for the merge, with every departure in the run record.
+- 「merge 可」 was sent for the head that was checked, and nothing was pushed after it.
+- Every question that needed the owner went through the lead, and none was answered by assumption.
+- After the merge, the handover comment is on the issue.

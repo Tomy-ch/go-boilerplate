@@ -4,6 +4,8 @@ name: Generated OpenAPI Artifacts Check
 on:
   pull_request:
     paths:
+      - '.github/actions/setup-mise/**'
+      - 'makefile'
       - '.github/workflows/gen-oapi-artifacts-check.yaml'
       - 'openapi/**.yaml'
       - '.makefiles/**.mk'

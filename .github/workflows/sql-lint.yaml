@@ -3,6 +3,7 @@ name: SQL Lint
 on:
   pull_request:
     paths:
+      - '.github/actions/setup-mise/**'
       - '.github/workflows/sql-lint.yaml'
       - '**/*.sql'
       - '**/*.sqlfluff'

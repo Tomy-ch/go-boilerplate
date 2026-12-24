@@ -20,9 +20,12 @@ import { foldWindowEvents } from "../report";
 import { collectWindows, isSubstantive, phasesOf, representativeAt, type MarksReader, type Window } from "../windows";
 import { isWindowId, parseSendMode, publicSkillCounts } from "./policy";
 import { createdIssue, indexCandidates, matchCandidate, parseAttempt, parseCandidates, parseRepository, type Attempt, type Repository } from "./recovery";
+import { resolveWindowPullRequest } from "./provenance";
 import { previewSummary } from "./summary";
+import { sessionFactsFor } from "./transcripts";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
+const CODEX_HOME = path.resolve(process.env.CODEX_HOME || path.join(os.homedir(), ".codex"));
 const MARKS_DIR = path.join(REPO_ROOT, "tmp", "closed-loop", "marks");
 const LOCK_DIR = path.join(path.dirname(MARKS_DIR), "send.lock");
 const ATTEMPTS_DIR = path.join(path.dirname(MARKS_DIR), "send-attempts");
@@ -186,69 +189,6 @@ function runModel(prompt: string): string {
   });
 }
 
-/** 窓のブランチ。打刻には無いので git から引く。窓ごとに違う値は取れないため現在値を使う。 */
-function currentBranch(): string | undefined {
-  try {
-    const b = execFileSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], { cwd: REPO_ROOT, encoding: "utf8" }).trim();
-    return b === "HEAD" ? undefined : b;
-  } catch {
-    return undefined;
-  }
-}
-
-/** ブランチに紐づく PR 番号。無ければ undefined。 */
-function prFor(branch: string, repo: string): number | undefined {
-  try {
-    const out = gh(["pr", "list", "--repo", repo, "--head", branch, "--state", "all", "--limit", "1", "--json", "number"]);
-    const parsed: unknown = JSON.parse(out);
-    const first = Array.isArray(parsed) ? parsed[0] : undefined;
-    const n = typeof first === "object" && first !== null ? (first as { number?: unknown }).number : undefined;
-    return typeof n === "number" ? n : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-/**
- * 窓の期間に落ちるイベントだけを畳む。
- *
- * ディレクトリ全体を畳むと、窓 1 件の本文に全期間の合計が載る。窓ごとの数字であることが
- * 前提の集計なので、期間で絞るのはここの責務になる。
- */
-function readTranscripts(dir: string): string[] {
-  const contents: string[] = [];
-  for (const f of fs.readdirSync(dir).filter((n) => n.endsWith(".jsonl"))) {
-    try {
-      contents.push(fs.readFileSync(path.join(dir, f), "utf8"));
-    } catch {
-      // 読めないファイルは無いものとして扱う
-    }
-  }
-  return contents;
-}
-
-function sessionFactsFor(window: Window, dir: string | undefined, from: number | undefined, to: number | undefined) {
-  if (from === undefined || to === undefined) return undefined;
-  if (window.codexTranscript !== undefined) {
-    if (!path.isAbsolute(window.codexTranscript) || path.extname(window.codexTranscript) !== ".jsonl") return undefined;
-    try {
-      const transcript = fs.openSync(window.codexTranscript, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
-      try {
-        if (!fs.fstatSync(transcript).isFile()) return undefined;
-        const contents = fs.readFileSync(transcript, "utf8");
-        const result = foldWindowEvents([contents], { from, to }, "codex");
-        return result.events.length > 0 ? result : undefined;
-      } finally {
-        fs.closeSync(transcript);
-      }
-    } catch {
-      return undefined;
-    }
-  }
-  if (dir === undefined || !fs.existsSync(dir)) return undefined;
-  return foldWindowEvents(readTranscripts(dir), { from, to });
-}
-
 function readPreviewEvents(sessionId: string, from: number, to: number) {
   const home = fs.realpathSync(os.homedir());
   const project = REPO_ROOT.replace(/[^a-zA-Z0-9-]/g, "-");
@@ -269,7 +209,8 @@ function readPreviewEvents(sessionId: string, from: number, to: number) {
 function runPreview(windowId: string, sessionId: string): void {
   try {
     const window = collectWindows(marksReader).find(({ id }) => id === windowId);
-    if (window === undefined || window.codexTranscript !== undefined) throw new Error("Claude の対象窓がありません");
+    if (window?.claudeSessionId !== sessionId || window.codexTranscript !== undefined
+        || window.codexSessionId !== undefined) throw new Error("Claude の対象窓がありません");
     const openedAt = representativeAt(window, "openedAt");
     const closedAt = representativeAt(window, "closedAt");
     if (openedAt === undefined || closedAt === undefined) throw new Error("窓の開始・終了時刻を確認できません");
@@ -307,19 +248,19 @@ function declaredSkills(): ReadonlySet<string> {
 
 type SendContext = {
   transcriptsDir?: string;
-  branch?: string;
   skills: ReadonlySet<string>;
 };
 
-function windowObservation(window: Window, closedAt: number, context: SendContext): Observation | undefined {
+function windowObservation(window: Window, closedAt: number, context: SendContext): (Observation & { closedAt: number }) | undefined {
   const openedAt = representativeAt(window, "openedAt");
-  const transcripts = sessionFactsFor(window, context.transcriptsDir, openedAt, closedAt);
+  const transcripts = sessionFactsFor(window, REPO_ROOT, context.transcriptsDir, CODEX_HOME, openedAt, closedAt);
   if (!isSubstantive(window, transcripts?.facts)) return undefined;
 
   return {
     windowId: window.id,
-    client: window.codexTranscript === undefined ? "claude" : "codex",
-    branch: context.branch,
+    client: window.codexTranscript === undefined && window.codexSessionId === undefined ? "claude" : "codex",
+    branch: window.branch,
+    branchState: window.branch === undefined ? window.branchState ?? "missing" : undefined,
     openedAt,
     closedAt,
     phases: phasesOf(window).map((p) => ({ from: p.from, to: p.to, sec: p.durationSec })),
@@ -361,9 +302,11 @@ function workWindows(only: string | undefined): Map<string, { window: Window; cl
   return windows;
 }
 
+type SendWork = { window: Window; observation: Observation & { closedAt: number } };
+
 function collectWork(store: IndexStore, attempts: ReadonlyMap<string, Attempt>, context: SendContext, only?: string) {
   const windows = workWindows(only);
-  const work = new Map<string, Observation | undefined>();
+  const work = new Map<string, SendWork | undefined>();
   for (const id of attempts.keys()) {
     if (only === undefined || id === only) work.set(id, undefined);
   }
@@ -375,7 +318,7 @@ function collectWork(store: IndexStore, attempts: ReadonlyMap<string, Attempt>, 
     const entry = findByWindow(store, id);
     if (!needsSend(entry) || (only !== undefined && !work.has(id))) continue;
     const observation = windowObservation(window, closedAt, context);
-    if (observation !== undefined) work.set(id, observation);
+    if (observation !== undefined) work.set(id, { window, observation });
     else skipped += 1;
   }
   return { work, skipped };
@@ -385,11 +328,12 @@ function pendingWindow(windowId: string, reason: string): void {
   console.error(`${windowId} は保留です。${reason}`);
 }
 
-function runDrySend(store: IndexStore, work: ReadonlyMap<string, Observation | undefined>,
+function runDrySend(store: IndexStore, work: ReadonlyMap<string, SendWork | undefined>,
   attempts: ReadonlyMap<string, Attempt>): [number, number] {
   let planned = 0;
   let pending = 0;
-  for (const [windowId, observation] of work) {
+  for (const [windowId, item] of work) {
+    const observation = item?.observation;
     if (observation === undefined || attempts.has(windowId) || findByWindow(store, windowId) !== undefined) {
       pending += 1;
     } else {
@@ -405,22 +349,22 @@ type Delivery = {
   repo: string;
   candidates: ReturnType<typeof indexCandidates>;
   claimed: Set<number>;
-  pr?: number;
 };
 
 function registerIssue(store: IndexStore, id: string, issue: number, details: { branch?: string; parentIssue?: number }): IndexStore {
   const previous = findByWindow(store, id);
   return upsert(store, {
     ...previous, windowId: id, feedbackIssue: issue,
-    branch: previous?.branch ?? details.branch, parentIssue: previous?.parentIssue ?? details.parentIssue,
+    branch: details.branch, parentIssue: previous?.parentIssue ?? details.parentIssue,
     updatedAt: Math.floor(Date.now() / 1000),
   });
 }
 
-function startAttempt(id: string, observation: Observation, store: IndexStore, delivery: Delivery): IndexStore | undefined {
+function startAttempt(id: string, { window, observation }: SendWork, store: IndexStore, delivery: Delivery): IndexStore | undefined {
   const journal = attemptPath(id);
   writeState(journal, { windowId: id, repository: delivery.repository.origin + "/" + delivery.repository.slug });
-  const issue = createFeedbackIssue({ ...observation, pr: delivery.pr }, delivery.repository, delivery.repo, delivery.claimed);
+  const pullRequest = resolveWindowPullRequest(window, observation.closedAt, (args) => gh([...args, "--repo", delivery.repo]));
+  const issue = createFeedbackIssue({ ...observation, ...pullRequest }, delivery.repository, delivery.repo, delivery.claimed);
   if (issue === undefined) {
     pendingWindow(id, "作成応答を確認できません。次回は既存 Issue を照合します。");
     return undefined;
@@ -431,7 +375,7 @@ function startAttempt(id: string, observation: Observation, store: IndexStore, d
 }
 
 function resumeOrCreate(
-  id: string, observation: Observation | undefined, store: IndexStore, attempts: ReadonlyMap<string, Attempt>,
+  id: string, item: SendWork | undefined, store: IndexStore, attempts: ReadonlyMap<string, Attempt>,
   delivery: Delivery, retry: boolean,
 ): IndexStore | undefined {
   const previous = findByWindow(store, id);
@@ -455,11 +399,11 @@ function resumeOrCreate(
     saveDelivery(next, file, match.number, delivery);
     return next;
   }
-  if (observation === undefined || (!retry && (attempt !== undefined || previous !== undefined))) {
+  if (item === undefined || (!retry && (attempt !== undefined || previous !== undefined))) {
     pendingWindow(id, "未作成と確認し、前回の送出と gh が停止してから --retry-unconfirmed で対象窓を指定してください。");
     return undefined;
   }
-  return startAttempt(id, observation, store, delivery);
+  return startAttempt(id, item, store, delivery);
 }
 
 function saveDelivery(store: IndexStore, attempt: string | undefined, issue: number, delivery: Delivery): void {
@@ -468,8 +412,8 @@ function saveDelivery(store: IndexStore, attempt: string | undefined, issue: num
   if (attempt !== undefined) fs.unlinkSync(attempt);
 }
 
-function deliver(store: IndexStore, work: ReadonlyMap<string, Observation | undefined>, attempts: ReadonlyMap<string, Attempt>,
-  branch: string | undefined, retry: boolean): [number, number] {
+function deliver(store: IndexStore, work: ReadonlyMap<string, SendWork | undefined>, attempts: ReadonlyMap<string, Attempt>,
+  retry: boolean): [number, number] {
   if (work.size === 0) return [0, 0];
   const repository = parseRepository(gh(["repo", "view", "--json", "url"]));
   const repo = repository.host + "/" + repository.slug;
@@ -478,13 +422,11 @@ function deliver(store: IndexStore, work: ReadonlyMap<string, Observation | unde
     `repos/${repository.slug}/issues?state=all&per_page=100`,
   ])));
   const claimed = new Set(store.entries.flatMap(({ feedbackIssue }) => feedbackIssue === undefined ? [] : [feedbackIssue]));
-  const pr = branch === undefined || ![...work.values()].some((observation) => observation !== undefined)
-    ? undefined : prFor(branch, repo);
-  const delivery: Delivery = { repository, repo, candidates, claimed, pr };
+  const delivery: Delivery = { repository, repo, candidates, claimed };
   let sent = 0;
   let pending = 0;
-  for (const [id, observation] of work) {
-    const updated = resumeOrCreate(id, observation, store, attempts, delivery, retry);
+  for (const [id, item] of work) {
+    const updated = resumeOrCreate(id, item, store, attempts, delivery, retry);
     if (updated === undefined) pending += 1;
     else if (updated !== store) {
       sent += 1;
@@ -498,8 +440,7 @@ function send(dryRun: boolean, transcriptsDir?: string, only?: string): void {
   const previous = readIndex();
   const attempts = readAttempts();
   const store = only === undefined ? retireCandidateComments(previous) : previous;
-  const branch = currentBranch();
-  const context: SendContext = { transcriptsDir, branch, skills: declaredSkills() };
+  const context: SendContext = { transcriptsDir, skills: declaredSkills() };
   const { work, skipped } = collectWork(store, attempts, context, only);
   if (only !== undefined && (!work.has(only) || !needsSend(findByWindow(store, only)))) {
     throw new Error("再試行できる未確定の窓を指定してください");
@@ -509,7 +450,7 @@ function send(dryRun: boolean, transcriptsDir?: string, only?: string): void {
   const uncertain = retired.filter((entry) => entry.feedbackIssue === undefined).length;
   const [sent, pending] = dryRun
     ? runDrySend(store, work, attempts)
-    : deliver(store, work, attempts, branch, only !== undefined);
+    : deliver(store, work, attempts, only !== undefined);
   printSendResult(dryRun, sent, pending, retired.length, uncertain, skipped);
 }
 

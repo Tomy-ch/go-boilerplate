@@ -72,9 +72,29 @@ describe("toWindow", () => {
       expect(w.id).toBe("w1");
       expect(w.marks).toEqual({ openedAt: [100], closedAt: [300] });
     });
+
+    it("同じ枝の観測をまとめ、打刻したコミットだけを保持する", () => {
+      const sha = "a".repeat(40);
+      const w = toWindow("w1", {
+        branchObservations: `refs/heads/feature/a\t-\nrefs/heads/feature/a\t${sha}\nrefs/heads/feature/a\t${sha}\n`,
+      });
+      expect(w).toMatchObject({ branch: "feature/a", workCommits: [sha] });
+    });
   });
 
   describe("異常系", () => {
+    it.each([
+      ["refs/heads/a\t-\nrefs/heads/b\t-\nrefs/heads/a\t-\n", "ambiguous"],
+      ["refs/heads/a\t-\n-\t-\n", "ambiguous"],
+      ["-\t-\n", "missing"],
+      ["", "missing"],
+      ["refs/heads/a\t-\n不正な行\n", "missing"],
+    ])("枝が一意に取れない観測 %j は %s とする", (branchObservations, branchState) => {
+      const w = toWindow("w1", { branchObservations });
+      expect(w.branch).toBeUndefined();
+      expect(w.branchState).toBe(branchState);
+    });
+
     it("正準順序に無い名前を捨てる", () => {
       const w = toWindow("w1", { openedAt: "100\n", bogusAt: "200\n" });
       expect(w.marks).toEqual({ openedAt: [100] });

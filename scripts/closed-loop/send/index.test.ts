@@ -42,7 +42,9 @@ beforeEach(() => {
   fs.mkdirSync(mark, { recursive: true });
   fs.writeFileSync(path.join(mark, "openedAt"), "100\n");
   fs.writeFileSync(path.join(mark, "commitAt"), "150\n");
+  fs.writeFileSync(path.join(mark, "branchObservations"), "refs/heads/feature/fixture\t-\n");
   fs.writeFileSync(path.join(mark, "closedAt"), "200\n");
+  fs.writeFileSync(path.join(mark, "claudeSessionId"), "s1\n");
   index = path.join(root, ".agents/private/closed_loop_index.json");
   fs.mkdirSync(path.dirname(index), { recursive: true });
   fs.mkdirSync(bin);
@@ -72,7 +74,7 @@ const context = name === "claude" ? { input: fs.readFileSync(0, "utf8"), cwd: pr
 fs.appendFileSync(process.env.CALLS, JSON.stringify({ name, args, ...context }) + "\\n");
 if (name === "git") {
   if (args[0] === "ls-tree") process.stdout.write(".claude/skills/known/SKILL.md\\0");
-  else console.log("feature/fixture");
+  else console.log("feature/later");
 }
 if (name === "gh") {
   const remote = process.env.REMOTE;
@@ -81,7 +83,9 @@ if (name === "gh") {
   const issueUrl = "https://example.invalid/team/fixture";
   if (process.cwd() !== process.env.FIXTURE_ROOT) process.exit(8);
   if (args[0] === "repo") console.log(JSON.stringify({ url: issueUrl }));
-  if (args[0] === "pr") console.log("[]");
+  if (args[0] === "pr") console.log(JSON.stringify([
+    { number: 17, headRefName: "feature/fixture", isCrossRepository: false, createdAt: new Date(170000).toISOString(), closedAt: null },
+  ]));
   if (args[0] === "api") {
     if (scenario === "list-error") process.exit(1);
     console.log(JSON.stringify([[], scenario === "hidden" ? [] : rows]));
@@ -194,7 +198,7 @@ describe("Closed-loop 送出 CLI", () => {
     expect(JSON.parse(fs.readFileSync(index, "utf8")).entries[0].feedbackIssue).toBe(321);
     expect(fs.existsSync(lock)).toBe(false);
     expect(recordedCalls().map(({ name, args }) => [name, ...args.slice(0, 2)]))
-      .toEqual([["git", "rev-parse", "--abbrev-ref"], ["git", "ls-tree", "-rz"], ["gh", "repo", "view"], ["gh", "api", "--hostname"], ["gh", "pr", "list"], ["gh", "issue", "create"]]);
+      .toEqual([["git", "ls-tree", "-rz"], ["gh", "repo", "view"], ["gh", "api", "--hostname"], ["gh", "pr", "list"], ["gh", "issue", "create"]]);
   });
 
   it.each([false, true])("既定と旧オプションは計測値と既知スキルだけを送る %s", (legacy) => {
@@ -203,10 +207,11 @@ describe("Closed-loop 送出 CLI", () => {
     expect(invoke(args).status).toBe(0);
     const calls = recordedCalls();
     expect(calls.map(({ name, args: argv }) => [name, ...argv.slice(0, 2)]))
-      .toEqual([["git", "rev-parse", "--abbrev-ref"], ["git", "ls-tree", "-rz"], ["gh", "repo", "view"], ["gh", "api", "--hostname"], ["gh", "pr", "list"], ["gh", "issue", "create"]]);
-    const write = calls[5];
+      .toEqual([["git", "ls-tree", "-rz"], ["gh", "repo", "view"], ["gh", "api", "--hostname"], ["gh", "pr", "list"], ["gh", "issue", "create"]]);
+    expect(calls[3].args).toEqual(expect.arrayContaining(["--head=feature/fixture", "--repo", "example.invalid/team/fixture"]));
+    const write = calls[4];
     const body = write.args[7];
-    expect(calls[3].args).toEqual([
+    expect(calls[2].args).toEqual([
       "api", "--hostname", "example.invalid", "--paginate", "--slurp", "repos/team/fixture/issues?state=all&per_page=100",
     ]);
     expect(write.args).toEqual([
@@ -214,7 +219,26 @@ describe("Closed-loop 送出 CLI", () => {
     ]);
     expect(body).toContain("tool_calls: 3");
     expect(body).toContain("known: 1");
+    expect(body).toContain("branch: feature/fixture\npr: 17\n");
+    expect(savedEntries()[0].branch).toBe("feature/fixture");
     expect(body).not.toMatch(/合成の原文|arbitrary-skill-text|local-only|needs-summary/);
+  });
+
+  it("枝が曖昧な窓と旧窓は帰属状態と計測値を送る", () => {
+    const marks = path.join(root, "tmp/closed-loop/marks");
+    const legacy = path.join(marks, "w-legacy");
+    fs.cpSync(path.join(marks, "w1"), legacy, { recursive: true });
+    fs.unlinkSync(path.join(legacy, "branchObservations"));
+    fs.appendFileSync(path.join(marks, "w1", "branchObservations"), "refs/heads/feature/other\t-\n");
+
+    expect(invoke(["--transcripts", transcripts]).status).toBe(0);
+    expect(recordedCalls().some(({ args }) => args[0] === "pr" || args[0] === "rev-parse")).toBe(false);
+    const bodies = createCalls().map(({ args }) => args[7]);
+    expect(bodies).toHaveLength(2);
+    expect(bodies.join("\n")).not.toMatch(/^branch:|^pr:/m);
+    expect(bodies.join("\n")).toContain("branch_state: missing");
+    expect(bodies.join("\n")).toContain("branch_state: ambiguous");
+    expect(savedEntries().every((entry: { branch?: string }) => entry.branch === undefined)).toBe(true);
   });
 
   it("旧保留は Issue に触れず移行し、不明な番号は再起票しない", () => {
@@ -231,15 +255,24 @@ describe("Closed-loop 送出 CLI", () => {
       { windowId: "w1", feedbackIssue: 321, parentIssue: 7, updatedAt: 1, candidateComment: "retired" },
       { windowId: "unknown", updatedAt: 2, candidateComment: "retired" },
     ]);
-    expect(recordedCalls().map(({ name }) => name)).toEqual(["git", "git"]);
+    expect(recordedCalls().map(({ name }) => name)).toEqual(["git"]);
   });
 
   it("送出予定はモデルにも GitHub にも接続せず索引を書かない", () => {
     const result = invoke(["--transcripts", transcripts, "--dry-run"]);
     expect(result.status).toBe(0);
     expect(result.stdout).toContain("送出予定 1 件");
-    expect(recordedCalls().map(({ name }) => name)).toEqual(["git", "git"]);
+    expect(recordedCalls().map(({ name }) => name)).toEqual(["git"]);
     expect(fs.existsSync(index)).toBe(false);
+  });
+
+  it("同じ checkout で並行した別の Claude セッションを送出に含めない", () => {
+    const other = { cwd: root, timestamp: new Date(140_000).toISOString(), sessionId: "s2" };
+    fs.writeFileSync(path.join(transcripts, "s2.jsonl"), JSON.stringify({
+      ...other, type: "assistant", message: { content: [{ type: "tool_use", name: "Bash" }] },
+    }));
+    expect(invoke(["--transcripts", transcripts]).status).toBe(0);
+    expect(createCalls()[0].args[7]).toContain("tool_calls: 3");
   });
 
   it("明示要約はモデル結果を手元に表示し、失敗や混在指定で送出しない", () => {
@@ -311,7 +344,7 @@ describe("Closed-loop 送出 CLI", () => {
     expect(createCalls()).toHaveLength(1);
     fs.rmSync(path.join(root, "tmp/closed-loop/marks/w1"), { recursive: true });
     expect(invoke([]).status).toBe(0);
-    expect(savedEntries()).toMatchObject([other, { windowId: "w1", feedbackIssue: 321 }]);
+    expect(savedEntries()).toMatchObject([other, { windowId: "w1", branch: "feature/fixture", feedbackIssue: 321 }]);
     expect(createCalls()).toHaveLength(1);
     expect(fs.existsSync(path.join(attempts, "w1.json"))).toBe(false);
   });
@@ -334,7 +367,7 @@ describe("Closed-loop 送出 CLI", () => {
     expect(createCalls().map(({ args }) => args[5])).toEqual(
       Array(scenario === "before-create" ? 1 : 2).fill("[feedback] feature/fixture (w1)"),
     );
-    expect(savedEntries()).toMatchObject([other, { windowId: "w1", feedbackIssue: 321 }]);
+    expect(savedEntries()).toMatchObject([other, { windowId: "w1", branch: "feature/fixture", feedbackIssue: 321 }]);
   });
 
   it("索引保存直後の中断で残った試行を片付け、再起票しない", () => {
@@ -358,12 +391,17 @@ describe("Closed-loop 送出 CLI", () => {
     expect(createCalls()).toHaveLength(1);
   });
 
-  it("旧番号なしの窓を既存 Issue と照合し親を保全する", () => {
+  it("旧番号なしの窓を既存 Issue と照合し、親と本文の帰属を索引に反映する", () => {
+    const observations = path.join(root, "tmp/closed-loop/marks/w1/branchObservations");
+    fs.unlinkSync(observations);
     expect(invoke([]).status).toBe(0);
-    fs.writeFileSync(index, JSON.stringify({ entries: [{ windowId: "w1", parentIssue: 7 }] }));
+    fs.writeFileSync(observations, "refs/heads/feature/restored\t-\n");
+    fs.writeFileSync(index, JSON.stringify({ entries: [{ windowId: "w1", branch: "feature/incorrect", parentIssue: 7 }] }));
     expect(invoke([]).status).toBe(0);
     expect(savedEntries()).toMatchObject([{ windowId: "w1", parentIssue: 7, feedbackIssue: 321 }]);
+    expect(savedEntries()[0].branch).toBeUndefined();
     expect(createCalls()).toHaveLength(1);
+    expect(recordedCalls().some(({ args }) => args[0] === "pr")).toBe(false);
   });
 
   it("別の送出先の試行からは作成も復旧も行わない", () => {
