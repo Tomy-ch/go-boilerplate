@@ -36,8 +36,8 @@ export function buildPrompt(observation: Observation, candidates: readonly Candi
   if (observation.toolCalls !== undefined) lines.push(`ツール呼び出し: ${observation.toolCalls}`);
   if (observation.toolFailures !== undefined) lines.push(`ツール失敗: ${observation.toolFailures}`);
   if (observation.interrupts !== undefined) lines.push(`中断: ${observation.interrupts}`);
-  const skills = Object.entries(observation.skills ?? {});
-  if (skills.length > 0) lines.push(`スキル呼び出し: ${skills.map(([name, count]) => `${name} ${count}`).join(", ")}`);
+  const skills = Object.entries(observation.skills ?? {}).map(([name, count]) => `${name} ${count}`).join(", ");
+  if (skills !== "") lines.push(`スキル呼び出し: ${skills}`);
   for (const p of observation.phases) lines.push(`フェーズ ${p.from} → ${p.to}: ${p.sec} 秒`);
 
   lines.push("", "## 読解候補（機械が選んだ逐語の抜粋）", "");
