@@ -12,6 +12,7 @@ import {
   stampCount,
   toWindow,
   totalDurationSec,
+  windowClient,
   type Window,
   type MarksReader,
 } from "./windows";
@@ -27,6 +28,23 @@ describe("MARK_ORDER", () => {
 
     it("重複した名前を持たない", () => {
       expect(new Set(MARK_ORDER).size).toBe(MARK_ORDER.length);
+    });
+  });
+});
+
+describe("windowClient", () => {
+  describe("正常系", () => {
+    it("Codex の打刻が無い窓は Claude の窓とする", () => {
+      expect(windowClient({ id: "w1", marks: {}, claudeSessionId: "s1" })).toBe("claude");
+    });
+
+    it.each([
+      ["rollout だけ", { codexTranscript: "/tmp/rollout.jsonl" }],
+      ["セッション ID だけ", { codexSessionId: "c1" }],
+      ["空の rollout", { codexTranscript: "" }],
+      ["Claude の打刻と混在", { codexSessionId: "c1", claudeSessionId: "s1" }],
+    ])("Codex の打刻がある窓は Codex の窓とする (%s)", (_, fields) => {
+      expect(windowClient({ id: "w1", marks: {}, ...fields })).toBe("codex");
     });
   });
 });

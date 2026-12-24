@@ -1,5 +1,5 @@
 import { selectMaterial } from "../candidates";
-import type { Event } from "../events";
+import type { Client, Event } from "../events";
 import { containsObservationBlock, type Observation, type SummaryState } from "../issue";
 import { buildPrompt, LOCAL_CANDIDATE_LIMIT, LOCAL_EXCERPT_CHARS, parseSummary, type Summary } from "../summarize";
 import { publishableSections } from "./publish";
@@ -12,8 +12,10 @@ export function summarizeWindow(
   observation: Observation,
   events: readonly Event[] | undefined,
   runModel: (prompt: string) => string,
+  clients: ReadonlySet<Client>,
 ): Reading {
-  if (observation.client !== "claude") return { state: "unsupported" };
+  const allowed: ReadonlySet<string> = clients;
+  if (!allowed.has(observation.client)) return { state: "unsupported" };
   if (events === undefined) return { state: "missing" };
 
   const candidates = selectMaterial(events, LOCAL_CANDIDATE_LIMIT, LOCAL_EXCERPT_CHARS);

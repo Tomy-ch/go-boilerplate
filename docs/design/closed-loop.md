@@ -121,11 +121,12 @@ issue carries the observations alone, and `summary_state` says why:
 | `no-candidates` | The session was read, and it held no human turn that could be passed to the model |
 | `failed` | The model could not be run, or its output was not publishable |
 | `missing` | No verified session record was available for the window |
-| `unsupported` | The client's sessions are counted but not summarized |
+| `unsupported` | The client's sessions are counted but not summarized; Codex windows are summarized only by an explicit preview |
 | `disabled` | The run was given `--no-summary` |
 
-An explicit preview performs the same reading for one verified Claude session and displays it
-locally without publishing. People can add their own finding or classification. A retired comment retry preserves the issue link.
+An explicit preview performs the same reading for one verified Claude or Codex session and displays
+it locally without publishing. A Codex turn is read only from the rollout's record of the user's message,
+never from context injected into the model input. People can add their own finding or classification. A retired comment retry preserves the issue link.
 An old retry with an unknown issue number is shown separately and skipped.
 
 Findings record which half produced them: `model_kinds` lists the classifications the model chose,

@@ -1,4 +1,6 @@
+import type { Client } from "../events";
 import type { Observation } from "../issue";
+import { windowClient, type Window } from "../windows";
 
 type SendMode = { readonly mode: "send" | "dry-run"; readonly transcripts?: string; readonly summarize: boolean };
 type PreviewMode = { readonly mode: "preview"; readonly windowId: string; readonly sessionId: string };
@@ -11,6 +13,13 @@ function parsePreviewMode(args: readonly string[]): PreviewMode | undefined {
   const [, windowId, sessionId] = args;
   if (args.length !== 3 || !ID.test(windowId) || !ID.test(sessionId)) return undefined;
   return { mode: "preview", windowId, sessionId };
+}
+
+export function previewClient(window: Window | undefined, sessionId: string): Client | undefined {
+  if (window === undefined) return undefined;
+  if (windowClient(window) === "claude") return window.claudeSessionId === sessionId ? "claude" : undefined;
+  if (window.claudeSessionId !== undefined || !window.codexTranscript) return undefined;
+  return window.codexSessionId === sessionId ? "codex" : undefined;
 }
 
 export function isWindowId(value: unknown): value is string {

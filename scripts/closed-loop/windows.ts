@@ -7,6 +7,8 @@
  * `.agents/closed-loop/marks.sh` が担い、このモジュールはその出力を読む側だけを持ちます。
  */
 
+import type { Client } from "./events";
+
 /**
  * 打刻の正準順序。フェーズ区間は、この順序で隣り合う「実在するマーカー」の間に張られます。
  *
@@ -55,6 +57,10 @@ function observedBranch(content: string | undefined): Pick<Window, "branch" | "b
   if (ref === "-") return { branchState: "missing" };
 
   return { branch: ref.slice("refs/heads/".length), workCommits: [...commits] };
+}
+
+export function windowClient(window: Window): Client {
+  return window.codexTranscript === undefined && window.codexSessionId === undefined ? "claude" : "codex";
 }
 
 /** 隣り合う 2 つのマーカーが張る区間。 */
