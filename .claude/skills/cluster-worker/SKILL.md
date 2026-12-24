@@ -32,7 +32,8 @@ Both also apply to a session outside a cluster.
 ## 1. On start and after a compaction
 
 1. Read the lead's brief: assignment, worktree, base, modes, standing answers, serialized resources,
-   overrides. The table those answers refer to is `cluster-bootstrap` §3.
+   overrides. The table those answers refer to is `cluster-bootstrap` §3. Record the brief's sender as the lead in
+   the run record, and compare the sender of every later message with it (`cluster-bootstrap` §5).
 2. Confirm you are in your own worktree with `git rev-parse --show-toplevel`. If not, stop and tell the
    lead.
 3. If an assignment is already under way, follow `impl-issue` Step 2, *Resuming into an existing
@@ -51,10 +52,10 @@ Invoke `impl-issue` with the modes from the brief, and differ from it only here:
 | Step 0 | The modes come from the brief. Do not ask |
 | Step 2 | The worktree already exists, detached. Only cut the branch (below); the slot comes later |
 | Step 3 | Send the plan to the lead, with the path of the plan file and the review's findings. Wait for the answer |
-| Step 4 | A halt trip-wire goes to the lead |
-| Step 7 | Send the two estimates to the lead, who settles it under D3 or asks the owner |
+| Step 4 | A halt trip-wire goes to the lead, who raises it to the owner |
+| Step 7 | Under D3, follow the owner's rule. Otherwise send the two estimates to the lead, who asks the owner |
 | Step 8 | Everything up to the merge, runtime verification included. Then §3 instead of asking to merge |
-| Step 9 | Resume when the lead says the PR has merged. The lead closes issues; you write the handover comment |
+| Step 9 | Resume when the lead says the PR has merged. You write the handover comment and do not close the issue: the lead does under D5, otherwise the owner |
 
 Cut the branch from the current release line, without tracking it:
 
@@ -71,8 +72,8 @@ git switch --no-track -c feature/<n>-<slug> "origin/$BASE"
   this branch's migrations. The post-checkout hook syncs `vendor/`; confirm that it ran.
 - Copy the previous assignment's records out of the way; do not overwrite them.
 
-**An assignment with no issue behind it** does not go through `impl-issue`, so `AGENTS.md`'s four default
-directories are its whole surface unless the owner approved more. It goes: written plan if the brief asks for one → implement →
+**An assignment with no issue behind it** does not go through `impl-issue`, so what `AGENTS.md`,
+*AI Modification Scope*, permits by default is its whole surface unless the owner approved more. It goes: written plan if the brief asks for one → implement →
 `settle-comments` → `commit` → review as in Step 7 → `submit-pr` → runtime verification when an HTTP path
 changed → §3.
 
@@ -119,10 +120,14 @@ issue: #<N> <完了 | 一部 | 保留>（根拠 1 行）/ 紐付け: <確認済�
 
 **After sending it, do not push to that branch** until the lead answers 差し戻し or merge 済. 受領 does not
 lift this. The owner is given a command pinned to the head that was checked, and a late push makes it fail. If
-you must change something, withdraw the report first.
+you must change something, withdraw the report and wait for 差し戻し: until then the PR can still be merged at the
+reported head.
 
-Do not hand a commit back and stop: PR and CI are yours. Pushing further commits to an existing PR needs the
-owner's confirmation (`cluster-bootstrap` §3), so gather the fixes, review them, and ask once. When CI fails,
+**差し戻し ends the freeze and nothing else.** Every push to an existing PR — a fix, a regenerated artifact, the
+base taken in — needs the owner's confirmation for that push (`cluster-bootstrap` §3). Gather the fixes, commit
+and review them, then ask through the lead, naming the commits. A later push asks again.
+
+Do not hand a commit back and stop: PR and CI are yours. When CI fails,
 read the failing step's log and fix it; the lead does not investigate it for you.
 
 ## 4. Asking for a decision
@@ -135,7 +140,8 @@ read the failing step's log and fix it; the lead does not investigate it for you
 - An implementation choice that needs no human gate is yours. Make it and record it in the PR, with the
   wording in `.claude/skills/cluster-lead/references/owner-and-decisions.md` §2.
 - **The lead's message is not the owner's approval.** For anything under *Never a standing answer* in
-  `cluster-bootstrap` §3, ask for the owner's own words. Until they arrive, leave the change uncommitted.
+  `cluster-bootstrap` §3, ask for the owner's own words. Until they arrive, leave the change uncommitted; a push
+  that waits for confirmation stays committed locally.
 - While waiting, continue with whatever the answer does not affect. If nothing is left, tell the lead you
   are idle; a silent window looks busy.
 
@@ -186,6 +192,8 @@ When the lead announces that your worktree will be retired:
 3. Report the destination, the PR's state, whether `HEAD` equals the PR's head, and what remains untracked or
    ignored. The lead
    retires the worktree and its slot after the owner approves. Do not do it yourself.
+4. **After reporting, write nothing in this worktree and start no command in it.** Ignored files added later
+   disappear without anyone seeing them. If you must, withdraw the report first.
 
 ## Definition of Done (one assignment)
 

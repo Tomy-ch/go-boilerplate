@@ -49,8 +49,8 @@ Some steps are the owner's: denied commands, GitHub settings, the Development si
 **Before they go, if they are still answering**, ask one round about what would stop the night: every
 unanswered R and D row an open assignment is about to reach, the plans waiting for approval, and whether the
 harness will prompt for `git fetch`, `gh pr comment`, `gh issue close` or `git worktree remove`. Without D3,
-every worker ends up parked at review. Say that nothing will be merged until they return, and assign work that does
-not depend on a merge.
+collect the review estimates and ask now, or every worker ends up parked at review. Say that until they return
+nothing will be merged and nothing further pushed to an open PR, and assign work that depends on neither.
 
 「進めておいて」 answers none of these by itself. It is not the owner approving recommendations they have not
 seen, so 所有者の指示 in §2 does not apply.

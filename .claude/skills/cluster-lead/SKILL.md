@@ -14,7 +14,7 @@ not loaded as a skill).
 
 | File | Read it when |
 | --- | --- |
-| `.claude/skills/cluster-lead/references/merge-queue.md` | a 「merge 可」 arrives, and before any merge |
+| `.claude/skills/cluster-lead/references/merge-queue.md` | a 「merge 可」 arrives, and before handing a batch to the owner |
 | `.claude/skills/cluster-lead/references/owner-and-decisions.md` | raising something to the owner, recording a decision, or covering while the owner is away |
 | `.claude/skills/cluster-lead/references/knowhow-loop.md` | collecting know-how from the workers |
 
@@ -35,6 +35,7 @@ Each turn starts from one of these events. End every turn by checking the ledger
 | Event | Do |
 | --- | --- |
 | A worker reports 「merge 可」 | Queue it (§4) and update 担当 |
+| A worker withdraws a 「merge 可」 | Take the PR out of the queue and update 担当. If its command was already handed over, first tell the owner not to run it. Then answer 差し戻し（取り下げ） |
 | A worker asks for a decision | Decide or raise it (§3) |
 | A worker submits a plan | Approve or raise it (§3) |
 | A PR merges | Work through the signals (§5) |
@@ -50,8 +51,8 @@ state from GitHub before listing what remains; remembered state goes stale faste
 
 - Give a free worker the next issue, or the triage of an unassigned one. While it waits on an outside
   result, give it work that does not depend on that result.
-- The usual shape: compare the issue with the current base → close it with evidence if it is already
-  done, otherwise plan → implement → 「merge 可」.
+- The usual shape: compare the issue with the current base → if it is already done, report it to the owner with
+  the evidence and leave closing to them, otherwise plan → implement → 「merge 可」.
 - Collect questions for the owner and ask them together. Do not park a worker on a pending answer when
   part of its work is unaffected. Merging, closing and anything irreversible do wait.
 
@@ -79,7 +80,7 @@ state from GitHub before listing what remains; remembered state goes stale faste
 ## 3. Decide, or raise it
 
 Look the question up in `cluster-bootstrap` §3. Raise it when it is under *Never a standing answer*, when its
-row says Owner, or when it is a delegation (D1–D7) the owner did not give. Otherwise decide, and record the
+row says Owner, or when it is a delegation (D1–D6) the owner did not give. Otherwise decide, and record the
 decision in the ledger and, through the worker, in the PR.
 
 - A question in none of the tables is raised if it is a design, domain or policy decision. `AGENTS.md` is
@@ -89,7 +90,7 @@ decision in the ledger and, through the worker, in the PR.
 
 **A plan** may be approved by the lead only under D2, and only when **every** line holds:
 
-- `Files to touch` stays inside `internal/`, `pkg/`, `database/` and `openapi/`.
+- `Files to touch` stays inside what `AGENTS.md`, *AI Modification Scope*, permits without an explicit instruction.
 - It settles no design question the issue left open, and adopts nothing the issue or an ADR rejected.
 - It adds no architectural pattern, dependency or tool.
 - The plan review returned no findings, or the plan adopted all of them. A rejected finding is the owner's to
@@ -135,8 +136,8 @@ compaction drops.
 - Report to the owner in Japanese, answer first. Do not repeat what they have already approved.
 - At a seam — a batch merged, a decision round closed — write the ledger, then recommend compacting.
 - What the lead writes in a PR or an issue follows `cluster-worker` §6 too.
-- Answer every 「merge 可」 with one of three words — 受領 / 差し戻し（理由）/ merge 済 — because the worker may
-  not push until it hears one of the last two.
+- Answer every 「merge 可」 with one of three words — 受領 / 差し戻し（理由）/ merge 済 — because the worker's
+  freeze on that branch ends only with one of the last two. Neither is permission to push.
 
 ## 7. While the owner is away
 

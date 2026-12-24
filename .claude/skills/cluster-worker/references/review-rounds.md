@@ -35,7 +35,7 @@ and list in the PR the forms it deliberately does not cover.
   the verifier the claim and the location, not the finder's reasoning. To ask whether this change introduced
   it, give the base as well.
 - Rejecting a finding, or fixing it differently, is trip-wire 4 of `impl-issue`: send it to the lead with the
-  reason, and record the reason in the PR.
+  reviewer's claim, the reason and the `file:line`. The owner rules on it; record the outcome in the PR.
 - When a finding shows that a governing document disagrees with the code, change neither. Send the
   disagreement to the lead.
 - Send a fix to an agent that can write. The auditors and reviewers here are read-only.

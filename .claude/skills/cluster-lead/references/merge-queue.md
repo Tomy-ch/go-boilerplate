@@ -17,8 +17,9 @@ gh pr diff <PR> --name-only
 | Check | Send it back when |
 | --- | --- |
 | Whose it is | It is not in the ledger's 担当. **Do not queue it**; ask the owner. The author does not tell you, since every window uses the same account |
-| Files | It touches a path the approved plan does not list, or one outside `internal/`, `pkg/`, `database/` and `openapi/` under a plan the owner did not approve themselves |
+| Files | It touches a path the approved plan does not list, or one outside the default *AI Modification Scope* of `AGENTS.md` under a plan the owner did not approve themselves |
 | State | It is a draft, or conflicts with its base |
+| Merge state | `mergeStateStatus` is `BLOCKED`. Find out why before queueing: a failed or missing check is the CI row, an unresolved review thread is below |
 | Head | The SHA differs from the report: something was pushed afterwards |
 | Base | It is not the line the cluster is working on. Do not retarget it; that is the owner's call |
 | CI | An expected check failed, is still running, was cancelled, or never appeared. Judge by the checks the diff should have triggered, not by the count of green ones |
@@ -31,6 +32,17 @@ gh pr diff <PR> --name-only
 
 `mergeStateStatus` often reads `UNKNOWN` just after a push. Wait briefly and read again.
 
+**An unresolved review thread blocks the merge even after someone has answered it**, for the owner too: the
+ruleset in `.github/settings/branch-protection.json` requires every thread to be resolved. List the open ones:
+
+```bash
+gh api graphql -f query='{repository(owner:"<owner>",name:"<repo>"){pullRequest(number:<PR>){reviewThreads(first:100){nodes{isResolved path comments(first:1){nodes{url}}}}}}}' \
+  --jq '.data.repository.pullRequest.reviewThreads.nodes[]|select(.isResolved|not)|"\(.path) \(.comments.nodes[0].url)"'
+```
+
+An unanswered thread goes back to the worker. For answered ones, list the links under 所有者の段: resolving them
+is the owner's, and the PR is queued once none is open.
+
 ## 2. Stack the queue
 
 Each PR's CI proves it against the base it ran on, not against the other PRs in the queue. Taking the
@@ -40,11 +52,11 @@ combination failures without that.
 1. Create a disposable detached worktree at the tip of the release line. Never push from it, and do not
    lease a slot for it.
 2. Merge each queued head in order. On a conflict, `git merge --abort`, drop that PR from the queue, and
-   ask its worker to run `resolve-merge`.
+   ask its worker to run `resolve-merge`. The push that follows needs the owner's confirmation.
 3. Run the regeneration in `resolve-merge` Step 4 and the pin and migration checks in its Step 5.
 4. `git status --short` must be empty. **A diff here means the release line would carry a stale artifact
-   after a clean merge**: take the later PR out, merge the earlier one, and have the later worker take
-   the base in and regenerate.
+   after a clean merge**: take the later PR out and hand the earlier one to the owner (§3). Once it has
+   merged, the later worker takes the base in and regenerates; that push needs the owner's confirmation.
 5. `git restore .`, then `git worktree remove` it from the lead's worktree. If git refuses because untracked
    files remain, put it under 所有者の段. An abandoned one counts as a window in the load band.
 
@@ -59,9 +71,9 @@ treat a failure there as the first item in the queue.
 Agents do not merge: `gh pr merge` is denied. Do not run it through a script, `gh api` or another session either;
 that is the same action by another path.
 
-1. Read each `headRefOid` again. If one moved, go back to §1 for that PR.
+1. Read each `headRefOid` again. If one moved, go back to §1 for that PR. Drop any whose report was withdrawn.
 2. Give the owner the batch in merge order. For each PR: one line on what it changes, anything they should look at
-   first — files outside the four default directories, a decision marked 不在中の判断（要確認）, a check that did not
+   first — files outside that default scope, a decision marked 不在中の判断（要確認）, a check that did not
    run — and its command, pinned to the SHA that was checked:
 
    ```bash
@@ -69,16 +81,16 @@ that is the same action by another path.
    ```
 
    The pin makes GitHub refuse the merge if the branch has moved since. Order the PRs as they state.
-3. When the owner says they are done, confirm each with `gh pr view <PR> --json state,mergeCommit`. A refused one goes
-   back to §1. One that has become `DIRTY` goes back to its worker for the next batch.
+3. When the owner says they are done, confirm each with `gh pr view <PR> --json state,mergeCommit`. For a refused one,
+   read the reason `gh` printed before going back to §1; the same head passes the same checks again. One that has become `DIRTY` goes back to its worker for the next batch.
 
 Send a batch when it unblocks someone or when several PRs are ready, not one message per PR.
 
 ## 4. After each merge
 
 - **Read the state of every issue the PR claimed.** Closing keywords act only when the base is the
-  default branch. Close by hand only under D6 and on a 完了 verdict, and comment the evidence. On 一部 or 保留, leave it
-  open; if a keyword closed it anyway, reopen it and say why.
+  default branch. Close by hand only under D5 and on a 完了 verdict, and comment the evidence. On 一部 or 保留, leave it
+  open; if a keyword closed it anyway, reopen it under D5 and say why. Without D5, report either to the owner.
 - Tell the worker, who then writes the handover comment (`impl-issue` Step 9).
 - Release the serialized resource the PR held, and notify the next holder. A worker that was waiting to
   add a migration takes the base in first, then picks its number.
@@ -101,5 +113,5 @@ can report what has merged since the last tag and what is open. Once the owner s
 ## 6. Waiting
 
 - Wait for CI in a background command, tied to a head SHA. When the head moves, start a new wait.
-- Keep one chain of waits. Before replacing it, stop the old one and check that it has not already acted.
+- Keep one chain of waits. Before replacing it, stop the old one and check whether it has already reported.
 - Before handing over a PR that waited, repeat §1: what was true when the wait started may not be now.
