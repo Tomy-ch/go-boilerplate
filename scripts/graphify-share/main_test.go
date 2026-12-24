@@ -325,7 +325,7 @@ func Test_seedFallback(t *testing.T) {
 
 func exitError(t *testing.T, code int) error {
 	t.Helper()
-	err := exec.CommandContext(t.Context(), "sh", "-c", "exit "+strconv.Itoa(code)).Run()
+	err := exec.CommandContext(t.Context(), "sh", "-c", "exit "+strconv.Itoa(code)).Run() //nolint:gosec // 終了コードはテスト内で渡す整数だけで外部入力を含まない
 	require.Error(t, err)
 	return err
 }
