@@ -430,7 +430,8 @@ dropped when it repeats 40 consecutive characters of an excerpt, or the whole of
 least 10. File paths, GitHub URLs, and short excerpts that are only a command do not count as
 quotation. Shorter quotations and paraphrases pass, and the pattern filter recognises credential shapes, not confidential meaning. Links to GitHub
 threads are rewritten through `redirect.github.com`, and mentions are written so they notify nobody. An explicit preview displays the same reading
-locally without publishing. Update old checkouts to stop their old sender.
+locally without publishing. It also accepts a verified Codex session, whose excerpts then go to
+the same external model through the Claude CLI; default delivery never sends Codex excerpts. Update old checkouts to stop their old sender.
 
 ## The developer endpoint
 

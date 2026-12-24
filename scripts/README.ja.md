@@ -143,7 +143,7 @@ Realtime Delivery の table を `cmd/` のサブコマンドとして作り（[`
 |スクリプト|説明|実行元|
 |---|---|---|
 |`closed-loop/`|`tmp/closed-loop/marks/` に窓が残した打刻を読み、窓ごとのフェーズ区間・重複した打刻・数字を使う前に見るべき状態（開始の打刻が無い / 閉じられていない / 打刻が順序どおりでない）を報告する。`--transcripts` / `--codex` を渡せば、期間内のセッション記録を決定論的な数——発話数・ツール呼び出し・失敗・中断・スキル呼出——へ畳み、一度も呼ばれなかったスキルも挙げる（回数だけでは撤去の根拠にならない、という但し書き付きで）。窓とは何か、なぜ順序をタイムスタンプではなく宣言から取るのかは [ADR-0010 (development-window-as-feedback-unit)](../docs/adr/0010-development-window-as-feedback-unit.md)。|`make closed-loop-report`|
-|`closed-loop/send/`|閉じた窓の決定論的な観測値に、手元の Claude CLI が読解した要約と分類を添えて送る。要約が無い窓は理由を `summary_state` に記録する。`--no-summary` はモデルを呼ばない。`--dry-run` はモデルを呼ばず書き込みもせずに観測値をプレビューする。明示的な `send.sh --preview-summary <window-id> <session-id>` は指定した Claude セッションの抜粋を外部モデルに送り、結果を手元に表示する。|`make closed-loop-send` / SessionStart hook|
+|`closed-loop/send/`|閉じた窓の決定論的な観測値に、手元の Claude CLI が読解した要約と分類を添えて送る。要約が無い窓は理由を `summary_state` に記録する。`--no-summary` はモデルを呼ばない。`--dry-run` はモデルを呼ばず書き込みもせずに観測値をプレビューする。明示的な `send.sh --preview-summary <window-id> <session-id>` は確認済みの Claude または Codex のセッション1件の抜粋を外部モデルに送り、結果を手元に表示する。|`make closed-loop-send` / SessionStart hook|
 |`closed-loop/weekly/`|期間内に作られた Feedback Issue を集め、付いている分類ラベルでまとめ、頻度 / 影響 / 人の介入 / 再発でクラスタごとにスコアを付けて、レトロが着手順を持てるようにする。各 Issue の `Suggested Improvement` をクラスタの下に並べるので、議題を作るのに Issue を 1 件ずつ開かなくてよい。再発を最も重く見るのは、窓をまたいで再び現れる問題が個人の失敗ではなく基盤の問題だからである。マージ待ちが実装時間を超えた窓も名指しする。速く作っても短くならない待ちだからである。加えて、Feedback Issue のクローズを改善が着地した合図として、その後に同じ分類が戻ってきたかを報告する。報告するのは再発であって判定ではない。保持 / 簡素化 / 撤回はレトロで決める。|`make closed-loop-weekly FROM=<date> TO=<date>` / 週次ワークフロー|
 
 ### 初期設定（`setup/` / `repo-setup/`）
