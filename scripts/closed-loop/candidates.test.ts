@@ -47,8 +47,8 @@ describe("INJECTED_MARKERS", () => {
 
 describe("isInjected", () => {
   describe("正常系", () => {
-    it("task 通知を注入と判定する", () => {
-      expect(isInjected("<task-notification> 完了しました")).toBe(true);
+    it.each(["task-notification", "bash-input", "bash-stdout", "bash-stderr", "local-command-stdout", "local-command-stderr"])("通知とコマンドの入出力を注入と判定する (%s)", (tag) => {
+      expect(isInjected(`<${tag}> 設定が間違っています`)).toBe(true);
     });
 
     it("再開時の要約を注入と判定する", () => {
@@ -381,12 +381,6 @@ describe("selectCandidates", () => {
     it("上限が 0 以下なら何も返さない", () => {
       expect(selectCandidates([prompt(100, "それは違う")], -1)).toEqual([]);
     });
-  });
-});
-
-describe("isInjected のコマンド入出力", () => {
-  it.each(["bash-input", "bash-stdout", "bash-stderr", "local-command-stdout", "local-command-stderr"])("コマンドの入出力を人の発話とみなさない (%s)", (tag) => {
-    expect(isInjected(`<${tag}>設定が間違っています</${tag}>`)).toBe(true);
   });
 });
 
