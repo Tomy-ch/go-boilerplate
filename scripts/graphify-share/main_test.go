@@ -199,9 +199,9 @@ func Test_commandOutput(t *testing.T) {
 
 func Test_buildProvenance(t *testing.T) {
 	t.Parallel()
-	setup := func(t *testing.T) (source, seed, pinPath string, env func(string) string) {
+	setup := func(t *testing.T) (string, string, string, func(string) string) {
 		t.Helper()
-		source, seed = t.TempDir(), t.TempDir()
+		source, seed := t.TempDir(), t.TempDir()
 		testShareFile(t, source, "graph.json", `{"built_at_commit":"`+strings.Repeat("b", 40)+`"}`)
 		testShareFile(t, source, "spec-pin.toml", "spec_fingerprint = \"d5fd89c46bb5\"\n")
 		values := map[string]string{
@@ -600,10 +600,10 @@ func Test_readShareFile(t *testing.T) {
 
 func Test_writeShareFile(t *testing.T) {
 	t.Parallel()
-	setup := func(t *testing.T) (parent, dir string) {
+	setup := func(t *testing.T) (string, string) {
 		t.Helper()
-		parent = t.TempDir()
-		dir = filepath.Join(parent, "share")
+		parent := t.TempDir()
+		dir := filepath.Join(parent, "share")
 		require.NoError(t, os.Mkdir(dir, shareDirMode))
 		return parent, dir
 	}
