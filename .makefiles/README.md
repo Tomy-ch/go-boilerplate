@@ -525,8 +525,11 @@ The extraction prompt ships with the locked Graphify version.
 [`.agents/graphify/spec-pin.toml`](../.agents/graphify/spec-pin.toml) records its fingerprint,
 which identifies the semantic cache namespace accepted by the artifact check.
 Graphify Check compares the pin with the Claude extraction prompt in the hash-locked wheel.
-When that prompt changes, Graphify Sync can publish a fresh structural seed, and Graphify Extract
-rebuilds the semantic cache for the new fingerprint.
+When that prompt changes, the next Graphify Sync on the branch does not reuse the earlier seed. It
+logs the old and new pins, regenerates structure without a model, and publishes a seed with no
+semantic commit. Every reader of that branch then fetches a graph without semantics until Graphify
+Extract rebuilds the semantic cache for the new fingerprint, which it does by starting from
+structure and extracting every document.
 
 The build splits along what needs a model, and the two halves are produced in different places.
 `graphify update` re-extracts changed code with tree-sitter, is deterministic, and runs unattended on
@@ -556,8 +559,10 @@ the worktree base to judge freshness. The download prints the Actions run ID and
 under `graphify-out/shared/`, which is already ignored. A failed download preserves the previous
 copy. If no artifact remains, dispatch Graphify Sync against the public branch to regenerate
 structure without a model. A manual Sync can start from structure
-when the recent run search reaches its limit without a usable seed. Graphify Extract remains
-the manual path to refresh semantics.
+when the recent run search reaches its limit without a usable seed. A push-triggered Sync stops in
+that case instead, so a usable seed in an older run is never discarded silently. Graphify Extract
+has no such override: when the search reaches its limit, dispatch Sync first. Extract remains the
+manual path to refresh semantics.
 
 Running it locally instead is the escape hatch, not the default — the extraction is `/graphify
 --update` in your own assistant session, so it spends *your* plan quota rather than the project's,
