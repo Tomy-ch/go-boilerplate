@@ -45,31 +45,6 @@ func Test_runShare(t *testing.T) {
 }
 
 func Test_restoreSeed(t *testing.T) {
-	env := func(allowColdStart string) func(string) string {
-		values := map[string]string{
-			"GITHUB_REPOSITORY":         testArtifactRepo,
-			"GITHUB_REF_NAME":           testArtifactBranch,
-			"GITHUB_SHA":                strings.Repeat("c", 40),
-			"GRAPHIFY_ALLOW_COLD_START": allowColdStart,
-		}
-		return func(key string) string { return values[key] }
-	}
-	runLimitRunner := func(t *testing.T) commandRunner {
-		t.Helper()
-		item := sampleArtifactRun()
-		runs := make([]artifactRun, artifactRunLimit)
-		for i := range runs {
-			runs[i] = item
-			runs[i].ID += int64(i)
-		}
-		return func(_ string, args ...string) (string, error) {
-			if args[1] == "list" {
-				return artifactJSON(t, runs), nil
-			}
-			return "no artifact matches any of the names or patterns provided", xerrors.New("gh failed")
-		}
-	}
-
 	t.Run("正常系", func(t *testing.T) {
 		t.Run("成果物が無ければ構造生成から開始すると出力して続行する", func(t *testing.T) {
 			t.Chdir(t.TempDir())
@@ -80,29 +55,15 @@ func Test_restoreSeed(t *testing.T) {
 				return "[]", nil
 			}
 
-			require.NoError(t, restoreSeed(env(""), run, &out))
+			require.NoError(t, restoreSeed(seedEnv(""), run, &out))
 			assert.Contains(t, out.String(), "有効な seed 成果物がありません")
 		})
 		t.Run("履歴上の最新seedのpinが異なれば旧pinと現在のpinを出力しseedを複製せず続行する", func(t *testing.T) {
 			t.Chdir(t.TempDir())
 			testShareFile(t, ".", pinFilename, "spec_fingerprint = \"d5fd89c46bb5\"\n")
-			item := sampleArtifactRun()
 			var out bytes.Buffer
-			run := func(name string, args ...string) (string, error) {
-				if name == "git" {
-					return "", nil
-				}
-				if args[1] == "list" {
-					if args[5] == item.Workflow {
-						return artifactJSON(t, []artifactRun{item}), nil
-					}
-					return "[]", nil
-				}
-				writeArtifactFixture(t, args[8], item, seedGraphArtifact)
-				return "", nil
-			}
 
-			require.NoError(t, restoreSeed(env(""), run, &out))
+			require.NoError(t, restoreSeed(seedEnv(""), singleSeedRunner(t, sampleArtifactRun()), &out))
 			assert.Contains(t, out.String(), testArtifactPin)
 			assert.Contains(t, out.String(), "d5fd89c46bb5")
 			assert.NoDirExists(t, graphOutput)
@@ -111,7 +72,7 @@ func Test_restoreSeed(t *testing.T) {
 			t.Chdir(t.TempDir())
 			var out bytes.Buffer
 
-			require.NoError(t, restoreSeed(env("true"), runLimitRunner(t), &out))
+			require.NoError(t, restoreSeed(seedEnv("true"), runLimitRunner(t), &out))
 			assert.Contains(t, out.String(), "手動実行のため構造生成から開始します")
 		})
 	})
@@ -120,11 +81,54 @@ func Test_restoreSeed(t *testing.T) {
 			t.Chdir(t.TempDir())
 			var out bytes.Buffer
 
-			err := restoreSeed(env("false"), runLimitRunner(t), &out)
+			err := restoreSeed(seedEnv("false"), runLimitRunner(t), &out)
 			require.ErrorIs(t, err, errArtifactRunLimit)
 			assert.Empty(t, out.String())
 		})
 	})
+}
+
+func seedEnv(allowColdStart string) func(string) string {
+	values := map[string]string{
+		"GITHUB_REPOSITORY":         testArtifactRepo,
+		"GITHUB_REF_NAME":           testArtifactBranch,
+		"GITHUB_SHA":                strings.Repeat("c", 40),
+		"GRAPHIFY_ALLOW_COLD_START": allowColdStart,
+	}
+	return func(key string) string { return values[key] }
+}
+
+func singleSeedRunner(t *testing.T, item artifactRun) commandRunner {
+	t.Helper()
+	return func(name string, args ...string) (string, error) {
+		switch {
+		case name == "git":
+			return "", nil
+		case args[1] != "list":
+			writeArtifactFixture(t, args[8], item, seedGraphArtifact)
+			return "", nil
+		case args[5] == item.Workflow:
+			return artifactJSON(t, []artifactRun{item}), nil
+		default:
+			return "[]", nil
+		}
+	}
+}
+
+func runLimitRunner(t *testing.T) commandRunner {
+	t.Helper()
+	item := sampleArtifactRun()
+	runs := make([]artifactRun, artifactRunLimit)
+	for i := range runs {
+		runs[i] = item
+		runs[i].ID += int64(i)
+	}
+	return func(_ string, args ...string) (string, error) {
+		if args[1] == "list" {
+			return artifactJSON(t, runs), nil
+		}
+		return "no artifact matches any of the names or patterns provided", xerrors.New("gh failed")
+	}
 }
 
 func Test_copySeed(t *testing.T) {
