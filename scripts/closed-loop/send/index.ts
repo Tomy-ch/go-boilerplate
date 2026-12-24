@@ -161,9 +161,9 @@ function acquireSendLock(): boolean {
   try {
     const current = statOptional(LOCK_DIR);
     if (current === undefined) return trySendLock();
-    const owner = lockOwner();
+    const owner = current.isDirectory() ? lockOwner() : { state: "unknown" as const };
     if (owner.state === "alive") {
-      console.error(`送出ロックの所有者 (pid ${owner.pid}) が動作中です。送出であれば完了を待ってください。`);
+      console.error(`送出ロックの所有者 (pid ${owner.pid}) が動作中です。送出であれば完了を待ち、別のプロセスであれば残留ロックを退避してください。`);
       return false;
     }
     if (current.ino !== lock?.ino || !current.isDirectory() || Date.now() - current.mtimeMs <= STALE_LOCK_MS
@@ -208,7 +208,11 @@ function runPreview(windowId: string, sessionId: string): void {
     const work = windowWork(window, closedAt, { transcriptsDir, skills: new Set() });
     if (work === undefined) throw new Error("窓に読める記録がありません");
     const { summary, state } = summarizeWindow(work.observation, work.events, runModel);
-    if (summary === undefined) throw new Error(`要約がありません: ${state}`);
+    if (summary === undefined) {
+      console.error(`要約がありません (${state})。`);
+      process.exitCode = 1;
+      return;
+    }
 
     for (const [heading, section] of Object.entries(summary.sections)) {
       console.log(`## ${heading}\n\n${section}\n`);
@@ -263,15 +267,15 @@ function windowWork(window: Window, closedAt: number, context: SendContext): Sen
   return { window, observation, events: transcripts?.events };
 }
 
-function existingLabels(labels: readonly string[], repo: string): string[] {
+function existingLabels(labels: readonly string[], repo: string): string[] | undefined {
   if (labels.length === 0) return [];
   try {
     const listed: unknown = JSON.parse(gh(["label", "list", "--repo", repo, "--limit", "1000", "--json", "name"]));
-    if (!Array.isArray(listed)) return [];
+    if (!Array.isArray(listed)) return undefined;
     const names = new Set(listed.map((label: { name?: unknown } | null) => label?.name));
     return labels.filter((label) => names.has(label));
   } catch {
-    return [];
+    return undefined;
   }
 }
 
@@ -374,11 +378,15 @@ function startAttempt(id: string, { window, observation, events }: SendWork, sto
   const reading: Reading = delivery.summarize
     ? summarizeWindow(observation, events, runModel) : { state: "disabled" };
   const labels = existingLabels(kindLabels(reading.summary?.kinds ?? []), delivery.repo);
+  if (labels === undefined) {
+    pendingWindow(id, "分類ラベルの一覧を取得できません。次回の送出で作成します。");
+    return undefined;
+  }
   const journal = attemptPath(id);
   writeState(journal, { windowId: id, repository: delivery.repository.origin + "/" + delivery.repository.slug });
   const pullRequest = resolveWindowPullRequest(window, observation.closedAt, (args) => gh([...args, "--repo", delivery.repo]));
   const issue = createFeedbackIssue(
-    { ...observation, ...pullRequest, summaryState: reading.state, modelKinds: reading.summary?.kinds },
+    { ...observation, ...pullRequest, summaryState: reading.state, modelKinds: reading.summary?.kinds, droppedSections: reading.dropped },
     reading.summary?.sections, labels,
     delivery.repository, delivery.repo, delivery.claimed,
   );

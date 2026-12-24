@@ -161,6 +161,11 @@ describe("parseObservation", () => {
       expect(parseObservation(renderObservation(original))).toEqual(original);
     });
 
+    it("公開前に落とした節の数を往復できる", () => {
+      const original = obs({ droppedSections: 2 });
+      expect(parseObservation(renderObservation(original))).toEqual(original);
+    });
+
     it("モデルが付けた分類を往復できる", () => {
       const original = obs({ modelKinds: ["skill", "ai-misread"] });
       expect(renderObservation(original)).toContain("model_kinds: skill,ai-misread");

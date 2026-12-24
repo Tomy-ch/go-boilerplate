@@ -66,7 +66,7 @@ flowchart TB
 
 自動送出と手動送出の既定は、この読解を開発者自身の Claude CLI で行い、得られた文章と分類ラベルを
 決定論的な観測値に添えて公開します。選んだ抜粋は設定済みの外部モデルに渡ります。抜粋を引用した節は、
-[security.md](security.ja.md) に示す限界の範囲で、公開前に落とします。
+[security.md](security.ja.md) に示す限界の範囲で公開前に落とし、その数を `dropped_sections` に記録します。
 読解が無い場合、issue には観測値だけを載せ、理由を `summary_state` に記録します。
 
 | `summary_state` | 意味 |

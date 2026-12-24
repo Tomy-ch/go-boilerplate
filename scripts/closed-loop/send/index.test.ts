@@ -89,6 +89,7 @@ if (name === "gh") {
   if (args[0] === "pr") console.log(JSON.stringify([
     { number: 17, headRefName: "feature/fixture", isCrossRepository: false, createdAt: new Date(170000).toISOString(), closedAt: null },
   ]));
+  if (args[0] === "label" && scenario === "label-error") process.exit(1);
   if (args[0] === "label") console.log(JSON.stringify(scenario === "no-labels" ? [] : [{ name: "feedback/skill" }]));
   if (args[0] === "api") {
     if (scenario === "list-error") process.exit(1);
@@ -235,6 +236,15 @@ describe("Closed-loop 送出 CLI", () => {
     expect(savedEntries()).toMatchObject([{ windowId: "w1", feedbackIssue: 321 }]);
   });
 
+  it("ラベルの一覧を取得できない窓は試行を残さず次回に送る", () => {
+    const result = invoke(["--transcripts", transcripts], false, "label-error");
+    expect(result.stderr).toContain("分類ラベル");
+    expect(createCalls()).toEqual([]);
+    expect(fs.existsSync(path.join(attempts, "w1.json"))).toBe(false);
+    expect(invoke(["--transcripts", transcripts]).status).toBe(0);
+    expect(createCalls()).toHaveLength(1);
+  });
+
   it("send.sh の無効指定は通常送出と再試行の両方でモデルを呼ばない", () => {
     invoke(["--transcripts", transcripts, "--no-summary"], false, "not-created");
     expect(invokeShell(["--retry-unconfirmed", "w1", "--no-summary"]).status).toBe(0);
@@ -337,7 +347,9 @@ describe("Closed-loop 送出 CLI", () => {
     const result = invokeShell(args);
     expect(result.status).toBe(0);
     expect(result.stdout).toContain("要約できました");
-    expect(invoke(args, true).status).toBe(1);
+    const failed = invoke(args, true);
+    expect(failed.status).toBe(1);
+    expect(failed.stderr).toContain("failed");
     expect(invoke([...args, "--dry-run"]).status).toBe(2);
     expect(recordedCalls().map(({ name }) => name)).toEqual(["claude", "claude"]);
     const request = JSON.parse(fs.readFileSync(calls, "utf8").split("\n")[0]);

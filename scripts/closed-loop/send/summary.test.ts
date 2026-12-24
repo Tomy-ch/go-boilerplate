@@ -17,6 +17,12 @@ describe("summarizeWindow", () => {
         .toEqual({ summary: { sections: { Friction: "手戻りがあった" }, kinds: ["skill"] } });
     });
 
+    it("引用を含む節だけを落とし、落とした数を返す", () => {
+      const output = "## Outcome\n記録を直した\n## Friction\n「違う、合成の作業記録です」\n\nkinds:";
+      expect(summarizeWindow(window, [event], () => output))
+        .toEqual({ summary: { sections: { Outcome: "記録を直した" }, kinds: [] }, dropped: 1 });
+    });
+
     it("摩擦の兆候が無い窓では通常の発話を材料に読解する", () => {
       const model = vi.fn<(prompt: string) => string>(() => "## Outcome\n作業が完了した\n\nkinds:");
       expect(summarizeWindow(window, [calm], model))

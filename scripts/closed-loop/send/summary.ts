@@ -5,8 +5,8 @@ import { buildPrompt, LOCAL_CANDIDATE_LIMIT, LOCAL_EXCERPT_CHARS, parseSummary, 
 import { publishableSections } from "./publish";
 
 export type Reading =
-  | { readonly summary: Summary; readonly state?: never }
-  | { readonly summary?: never; readonly state: SummaryState };
+  | { readonly summary: Summary; readonly dropped?: number; readonly state?: never }
+  | { readonly summary?: never; readonly dropped?: never; readonly state: SummaryState };
 
 export function summarizeWindow(
   observation: Observation,
@@ -26,7 +26,10 @@ export function summarizeWindow(
       return { state: "failed" };
     }
     const sections = publishableSections(summary.sections, candidates);
-    return Object.keys(sections).length === 0 ? { state: "failed" } : { summary: { ...summary, sections } };
+    const kept = Object.keys(sections).length;
+    if (kept === 0) return { state: "failed" };
+    const dropped = Object.keys(summary.sections).length - kept;
+    return { summary: { ...summary, sections }, dropped: dropped > 0 ? dropped : undefined };
   } catch {
     return { state: "failed" };
   }

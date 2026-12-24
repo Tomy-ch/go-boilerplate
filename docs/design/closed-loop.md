@@ -111,7 +111,8 @@ its ordinary turns are read instead, keeping those around a skill call when the 
 Automatic and default manual delivery run that reading through the developer's own Claude CLI, and
 publish its prose and classification labels beside the deterministic observations. The selected
 excerpts go to the configured external model. A section that quotes one is dropped before
-publication, within the limits stated in [security.md](security.md#secrets). When there is no reading, the
+publication, within the limits stated in [security.md](security.md#secrets), and
+`dropped_sections` counts them. When there is no reading, the
 issue carries the observations alone, and `summary_state` says why:
 
 | `summary_state` | Meaning |
