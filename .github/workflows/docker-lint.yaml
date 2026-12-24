@@ -3,6 +3,7 @@ name: Dockerfile Lint
 on:
   pull_request:
     paths:
+      - '.github/actions/setup-mise/**'
       - 'docker/**/Dockerfile'
       - '.hadolint.yaml'
       - 'mise.toml'

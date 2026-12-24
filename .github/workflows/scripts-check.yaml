@@ -15,6 +15,9 @@ name: Scripts Check
 on:
   pull_request:
     paths:
+      - '.github/actions/setup-mise/**'
+      - 'mise.toml'
+      - 'mise.tool.toml'
       - '.github/workflows/scripts-check.yaml'
       # The entry scripts sit directly under `scripts/` and the decision logic one level
       # down; both levels are spelled out so a change to either reaches this workflow.
@@ -25,6 +28,7 @@ on:
       - 'scripts/package.json'
       - 'scripts/pnpm-lock.yaml'
       - 'scripts/pnpm-workspace.yaml'
+      - 'scripts/markdown-format-needed.sh'
       - '.makefiles/node/**'
       - '.makefiles/docs/gen.mk'
       - '.makefiles/agents/quiet.mk'
@@ -32,6 +36,9 @@ on:
       - '.codex/scripts/make-ai.sh'
       - '.agents/closed-loop/marks.sh'
       - '.lefthook.yaml'
+      - '.claude/scripts/graph-affected.ts'
+      - '.codex/hooks.json'
+      - '.agents/doc-router/**'
       - 'docs/**'
   workflow_dispatch:
 

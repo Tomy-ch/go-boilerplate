@@ -47,7 +47,7 @@ its commands and the discipline for using them are in `AGENTS.md`, which every a
 turn.
 
 - `graphify` (`/graphify`) — parses the repo with tree-sitter into a queryable knowledge graph
-  under `graphify-out/`, then answers structural questions (`query` / `affected` / `god-nodes`)
+  under the ignored Graphify output directory, then answers structural questions (`query` / `affected` / `god-nodes`)
   from the graph instead of from repeated greps.
 
 Install it for every assistant this repo supports (Claude Code + Codex CLI) with the idempotent
@@ -71,7 +71,7 @@ Three properties differ from the plugins above and are worth knowing before runn
   `EXTERNAL_SKILLS` (`scripts/skill-lint/checks.ts`) and skipped. Holding it to rules nobody here
   can satisfy would only teach readers to ignore the gate.
 - **`graphify uninstall` does not reach it.** The uninstaller looks in the home directory; remove
-  the two directories above by hand. `--purge` additionally deletes `graphify-out/`.
+  the two directories above by hand. `--purge` additionally deletes the Graphify output directory.
 
 **The bootstrap never lets the installer write into the checkout.** Every mode the tool offers
 writes something this repository keeps hard-protected: `install --project` appends a `## graphify`
@@ -87,6 +87,11 @@ Fetch the shared graph for the current worktree with `make graphify-fetch`. It r
 read access and writes to the ignored shared-output directory. Check the resolved branch and generation
 commits as described in [the Graphify Make targets](../.makefiles/README.md#makefilesgraphify-group).
 Pass `--graph graphify-out/shared/graph.json` when querying the downloaded graph.
+The affected wrapper uses the downloaded graph when a local graph is absent. It reports the
+selected graph's `built_at_commit` and the worktree's HEAD on stderr. Matching commits are current.
+A graph built from an ancestor of HEAD is stale. If either commit or its relation is unavailable,
+the wrapper reports unknown. A direct Graphify CLI user can read `built_at_commit` in the selected
+graph JSON and compare it to the same HEAD.
 
 To refresh the local structural graph, use `update`. It and the query commands need no API key;
 the docs / PDF / image extraction, `--mode deep`
@@ -162,9 +167,28 @@ the checkout, so neither ships with the repo. Two consequences:
   | Excluded | Why |
   | --- | --- |
   | `gh` | `--json` output drives decisions (`mergeable`, `baseRefName`, `state`) |
-  | `make` | Some targets' output *is* the value (`base-branch`, `slot-status`), and the tool-runners hide the real tool from `rtk` anyway, so excluding costs nothing |
+  | `make` | Some targets' output *is* the value (`base-branch`, `slot-status`). Quiet Make keeps the command output in its log for inspection. |
   | `psql` | Row values are what is being verified |
   | `curl` | API response bodies are verified against the spec |
+
+### Check which RTK will run
+
+Run the read-only diagnostic from the checkout. Pass the hook's actual `PATH` and run from its
+working directory if that path contains relative entries. Use an absolute script path when running
+outside the checkout root. A terminal's login-shell path may
+differ from the hook's. Use the explicit unknown mode when you cannot establish the hook's path.
+
+```sh
+sh scripts/rtk-diagnose.sh
+sh scripts/rtk-diagnose.sh --hook-path "$HOOK_PATH"
+sh scripts/rtk-diagnose.sh --hook-path-unknown
+```
+
+The first command compares the RTK you invoke explicitly in the current shell environment. The
+diagnostic prints the repository pin, the executable selected by mise, and the version resolved
+by the selected PATH. It disables mise auto-installation and leaves home hook settings alone.
+For exact output from GitHub CLI, Make, SQL queries, or HTTP verification, run the original
+command and consult the quiet Make log when applicable.
 
 ## Conventions
 

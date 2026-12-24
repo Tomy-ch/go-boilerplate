@@ -38,6 +38,13 @@ codex execpolicy check --rules .codex/rules/routine-approvals.rules --rules .cod
 | `scripts/` | Fixed-argument entry points for command classes that prefix rules cannot safely validate on their own. |
 | `scaffold-spec/` | Runtime spec-format definitions used by `new-spec-*`, `verify-spec`, and `scaffold-*` skills. Updating these files changes the shared format without duplicating it into skills. |
 
+## Graphify
+
+The shared affected wrapper in `.claude/scripts/graph-affected.ts` compares the selected
+graph's generation commit with the worktree's HEAD. It reports the result on stderr and uses the
+downloaded graph when a local graph is absent. See the [shared Graphify guide](../.claude/README.md)
+for the freshness rules and how to check the same commit when using the Graphify CLI directly.
+
 ## First-time setup
 
 Install and authenticate personal tools outside this repository. Do not commit credentials, tokens,

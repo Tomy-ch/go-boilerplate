@@ -70,10 +70,27 @@ export function resolvePeriod(from: string | undefined, to: string | undefined, 
   return { from: startDay, to: end };
 }
 
+/** JST の完了済み日付を両端込みで解決する。既定は直近7日間。 */
+export function resolveWeeklyPeriod(from: string | undefined, to: string | undefined, now: number): Period {
+  const today = startOfDay(now);
+  const lastDay = to === undefined ? today - DAY_SEC : parseDay(to);
+  if (lastDay >= today) throw new Error("週次集計の終了日は完了済みの日を指定してください");
+  const firstDay = from === undefined ? lastDay - 6 * DAY_SEC : parseDay(from);
+  if (firstDay > lastDay) throw new Error("週次集計の期間が逆転しています");
+  return { from: firstDay, to: lastDay + DAY_SEC - 1 };
+}
+
+/** epoch 秒を JST の日付として返す。 */
+export function formatJstDay(epochSec: number): string {
+  return new Date((epochSec + DAY_BOUNDARY_OFFSET_SEC) * 1000).toISOString().slice(0, 10);
+}
+
 function parseDay(day: string): number {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) throw new Error(`日付は YYYY-MM-DD で指定する: ${day}`);
   const ms = Date.parse(`${day}T00:00:00Z`);
-  if (Number.isNaN(ms)) throw new Error(`日付として解釈できない: ${day}`);
+  if (!Number.isFinite(ms) || new Date(ms).toISOString().slice(0, 10) !== day) {
+    throw new Error(`日付として解釈できない: ${day}`);
+  }
   return Math.floor(ms / 1000) - DAY_BOUNDARY_OFFSET_SEC;
 }
 
@@ -108,6 +125,18 @@ export function overlapsPeriod(facts: SessionFacts, period: Period): boolean {
   return start <= period.to && end >= period.from;
 }
 
+function sumSkillCalls(sessions: readonly SessionFacts[]): Readonly<Record<string, number>> | undefined {
+  let total: Record<string, number> | undefined;
+  for (const { skillCalls } of sessions) {
+    if (skillCalls === undefined) continue;
+    total ??= {};
+    for (const [name, count] of Object.entries(skillCalls)) {
+      total[name] = (total[name] ?? 0) + count;
+    }
+  }
+  return total;
+}
+
 /**
  * 期間内のセッションを横断して畳む。
  *
@@ -118,7 +147,6 @@ export function overlapsPeriod(facts: SessionFacts, period: Period): boolean {
 export function summarizePeriod(all: readonly SessionFacts[], period: Period): PeriodSummary {
   const inPeriod = all.filter((f) => overlapsPeriod(f, period));
   const byClient: Record<string, number> = {};
-  const skillCalls: Record<string, number> = {};
   const branches = new Set<string>();
   let prompts = 0;
   let missingPromptObservation = false;
@@ -127,7 +155,6 @@ export function summarizePeriod(all: readonly SessionFacts[], period: Period): P
   let compactions = 0;
   let failures = 0;
   let sawFailureObservation = false;
-  let sawSkillObservation = false;
 
   for (const f of inPeriod) {
     byClient[f.client] = (byClient[f.client] ?? 0) + 1;
@@ -141,12 +168,6 @@ export function summarizePeriod(all: readonly SessionFacts[], period: Period): P
       sawFailureObservation = true;
       failures += f.toolFailures;
     }
-    if (f.skillCalls !== undefined) {
-      sawSkillObservation = true;
-      for (const [name, count] of Object.entries(f.skillCalls)) {
-        skillCalls[name] = (skillCalls[name] ?? 0) + count;
-      }
-    }
   }
 
   return {
@@ -159,7 +180,7 @@ export function summarizePeriod(all: readonly SessionFacts[], period: Period): P
     compactions,
     toolFailures: sawFailureObservation ? failures : undefined,
     toolFailureRate: sawFailureObservation && toolCalls > 0 ? failures / toolCalls : undefined,
-    skillCalls: sawSkillObservation ? skillCalls : undefined,
+    skillCalls: sumSkillCalls(inPeriod),
     branches: [...branches].sort((a, b) => a.localeCompare(b)),
   };
 }
@@ -196,11 +217,17 @@ export type WindowEvents = {
  * 解析できない行は捨てます。1 行のために窓ぶんの集計を落とすと、観測できたはずの窓が
  * まるごと消えます。
  */
-export function foldWindowEvents(contents: readonly string[], period: Period, client: Client = "claude"): WindowEvents {
+export function foldWindowEvents(
+  contents: readonly string[],
+  period: Period,
+  client: Client = "claude",
+  belongs: (event: Event) => boolean = () => true,
+): WindowEvents {
   const events: Event[] = [];
   const sessions = new Set<string>();
   const parseLine = client === "codex" ? parseCodexLine : parseClaudeLine;
-  const eventsInPeriod = (line: string) => parseLine(line).filter((event) => withinPeriod(event.at, period));
+  const eventsInPeriod = (line: string) => parseLine(line)
+    .filter((event) => withinPeriod(event.at, period) && belongs(event));
   for (const [index, content] of contents.entries()) {
     for (const event of content.split("\n").flatMap(eventsInPeriod)) {
       events.push(event);

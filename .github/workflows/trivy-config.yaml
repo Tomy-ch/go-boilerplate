@@ -29,6 +29,7 @@ on:
       - 'mise.tool.toml'
   pull_request:
     paths:
+      - '.github/actions/setup-mise/**'
       - '.github/workflows/trivy-config.yaml'
       - '.makefiles/security/trivy.mk'
       - '.trivyignore.yaml'

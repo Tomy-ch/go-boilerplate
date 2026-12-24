@@ -34,6 +34,8 @@ export type Window = {
   readonly branch?: string;
   readonly branchState?: "missing" | "ambiguous";
   readonly workCommits?: readonly string[];
+  readonly codexSessionId?: string;
+  readonly claudeSessionId?: string;
 };
 
 function observedBranch(content: string | undefined): Pick<Window, "branch" | "branchState" | "workCommits"> {
@@ -237,8 +239,11 @@ export function collectWindows(read: MarksReader): Window[] {
           // 読めないファイルは無いものとして扱う
         }
       }
-      const window = toWindow(id, files);
-      const codexTranscript = files.codexTranscript?.trim();
-      return codexTranscript === undefined ? window : { ...window, codexTranscript };
+      return {
+        ...toWindow(id, files),
+        codexTranscript: files.codexTranscript?.trim(),
+        codexSessionId: files.codexSessionId?.trim(),
+        claudeSessionId: files.claudeSessionId?.trim(),
+      };
     });
 }

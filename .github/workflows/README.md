@@ -16,6 +16,31 @@ The `gen-*-artifacts-check` workflows protect the invariant "the committed gener
 
 Because these workflows pin their generators through `mise.toml`, that file is an input to most of them. A `paths` filter matches whole files, so a bump to any unrelated tool in that shared lockfile also triggers them — including the Postgres-backed `gen-db` job. That over-triggering is accepted deliberately: a generator version bump is exactly the change that should be re-verified, and splitting `mise.toml` to narrow the trigger would cost more than the occasional extra run.
 
+| Check or run | What can be skipped | Evidence |
+| --- | --- | --- |
+| Markdown format | The format step on a PR with no changes to Markdown or its tooling | `scripts/markdown-format-needed.sh` compares the checked-out PR merge commit to its first parent after checking the second parent against the event's head. When the comparison is unavailable, the shared job runs format as well as references. |
+| Document references | An obsolete execution for the same PR | References can break when any cited file moves or is deleted, so the latest PR run always checks them. Format shares its runner and setup when needed. |
+| Deploy Docs and Pinned Dependency Updates | An obsolete PR preview or PR test run | Each cancels only runs in the PR's concurrency group. Production Pages deployments and scheduled or manually dispatched dependency updates keep their run policy. |
+
+PR path filters include the shared `setup-mise` action and both mise configuration files when
+the check installs tools through that action. The generated artifact checks also watch the root
+makefile. The dependency and Pages checks include their directly used composite actions and build
+inputs. The declarations cover changes to the mechanism that runs each check as well as changes
+to the source it checks.
+
+Compare capacity using the GitHub run and job records for each PR head. Count runs, count jobs
+that actually started (excluding skipped jobs), and sum the time between job start and completion.
+The baseline at `992cf5643` was 16 runs, 23 jobs and 3,931 job-seconds. Markdown format and
+references accounted for two jobs and 141 job-seconds. The combined job uses one slot when both
+checks are needed, with the savings measured after CI runs on a comparable change.
+
+Any future reuse of a successful run needs to prove that the verified Git tree and the tree
+being accepted are equivalent for that check, including its workflow, toolchain and inputs.
+Use the GitHub Actions run's event, identity, head and conclusion as provenance. Cache entries
+and commit statuses alone are insufficient. Keep execution as the fallback whenever the proof is
+incomplete. Historical runs without active jobs can stay as operational records and do not belong
+in the runner usage total.
+
 ## Result Comments
 
 A pull request here runs some thirty checks and nearly every one of them can comment. A comment per passing check states what no one asked and buries the one comment that has something to say, so a result comment is **created only when the check has something to report**. The `status` input on `upsert-pr-comment` carries that verdict: the literal `success` is the only value that suppresses a comment, and every other value — including the empty string a cut-off job leaves behind — posts one.
@@ -127,12 +152,12 @@ All three rules live in one check rather than three, because they are not three 
 |Worker Boot Check|`worker-boot-check.yaml`|Verify the worker entrypoint boots (DI / DB) and rejects an unknown worker|
 |Outbox Relay Boot Check|`outbox-relay-boot-check.yaml`|Verify the outbox relay boots (DI / DB) on the realtime channel and shuts down cleanly|
 |Dockerfile Lint|`docker-lint.yaml`|Run hadolint on Dockerfiles (via go_tool_runner)|
-|Markdown Lint|`md-lint.yaml`|Lint Markdown shape with markdownlint, validate every ` ```mermaid ` fence with the real parser, and check the `.claude/**` skill / agent definitions against reality and their `.codex/**` counterparts|
+|Markdown and Document References|`doc-references.yaml`, `md-lint.yaml`|Run reference and skill checks on every PR. On Markdown or formatting-tool changes, use the same job for markdownlint and Mermaid validation.|
 |Commitlint|`commitlint.yaml`|Lint every commit message the PR adds to the base branch — the route the `commit-msg` hook cannot cover|
 |Pin Actions Check|`pin-actions-check.yaml`|Verify GitHub Actions are pinned to a SHA (supply-chain hardening)|
 |Pin Images Check|`pin-images-check.yaml`|Verify Docker base images are pinned to a digest per the lockfile (supply-chain hardening)|
 |Egress Check|`egress-check.yaml`|Verify every job's bullfrog step matches the SSOT (see [Runner Hardening](#runner-hardening))|
-|Graphify Check|`graphify-check.yaml`|Verify the tracked graphify artifacts stay portable: nothing outside the `.gitignore` whitelist is tracked, and no artifact carries an absolute path from the machine that produced it|
+|Graphify Check|`graphify-check.yaml`|Reject Git-tracked files under the Graphify output directory|
 |Setup Scripts Check|`setup-scripts-check.yaml`|Run the documented localization sequence for real, then verify the result: a dry run writes nothing, a second run changes nothing, the tools and their `make` targets self-destruct together, and the modules the sample remover still needs survive<!-- boilerplate-only:line -->|
 |Sample Removal Check|`sample-removal-check.yaml`|Localize the template, remove the sample API from the same checkout, and regenerate from the reduced spec. Verify that the result builds, lints, tests, migrates, has no dangling references, and serves `GET /ready`. On an already localized project the localization step is removed, while the sample removal check remains.<!-- sample-api:line -->|
 |Licensed Scanners Removal Check|`licensed-scanners-removal-check.yaml`|Remove the licence-conditional scanners and verify `make pin-actions-check` / `make egress-check` / Markdown lint stay green afterwards — each of those fails on an entry no workflow references, so a missed one surfaces only in the repository that ran the removal|
@@ -366,7 +391,7 @@ Severity for the OSV gate comes from the advisory's own rating and falls back to
 [CI Gate](ci-gate.yaml) runs on every PR and does not start any other CI. Each workflow
 declares its own `pull_request.paths` or `pull_request.branches`. A documentation-only
 change does not start Go Test or OpenAPI generation. A Go-only change does not start
-Markdown formatting or Mermaid lint. [Reference checks](doc-references.yaml) run separately
+Markdown formatting or Mermaid lint. [Reference checks](doc-references.yaml) run for every PR
 because code can cite ADRs and a file deletion or rename can break a reference. Trivy and
 OSV promotion scans run based on the destination branch, regardless of the diff.
 
@@ -489,8 +514,8 @@ The build and sign jobs in `deploy-app.yaml` share the registry host and image r
 |Workflow|File|Trigger|Description|
 |---|---|---|---|
 |Auto-generate Docs|`auto-generate-docs.yaml`|push to release/* branches|Sync OpenAPI `info.version` from the `release/vX.Y.Z` branch name, then auto-generate the OpenAPI bundle, embedded spec, and HTML|
-|Graphify Sync|`graphify-sync.yaml`|push and manual on production, release/*, or hotfix/*|Refresh the structural graph, report pending semantic work, and publish Actions artifacts alongside the update PR during migration|
-|Graphify Extract|`graphify-extract.yaml`|manual on production, release/*, or hotfix/*|Extract document semantics and publish Actions artifacts alongside the update PR during migration|
+|Graphify Sync|`graphify-sync.yaml`|push and manual on production, release/*, or hotfix/*|Refresh the structural graph, report pending semantic work, and publish Actions artifacts|
+|Graphify Extract|`graphify-extract.yaml`|manual on production, release/*, or hotfix/*|Extract document semantics and publish Actions artifacts|
 |Graphify Extract Smoke|`graphify-smoke.yaml`|manual (`workflow_dispatch`)|Verify Claude extraction and cache reload for one synthetic document|
 
 ### Assistant (Comment)
@@ -536,8 +561,8 @@ Reusable composite actions live under [`.github/actions/`](../actions/):
 - `auto-generate-docs.yaml` opens an auto-PR whose branch is named `auto/docs-update/<base>` (one branch per release base, reused across runs with `delete-branch: true`); the workflow skips itself on that branch to avoid recursion.
 - **A job that boots the application, or the Realtime Delivery contract tests, adds two service containers.** `dynamodb_local` is the Realtime Delivery store and `goaws` the SNS / SQS emulator its fan-out publishes to, each pinned to the same version as the matching service in `docker-compose.yaml` so CI and local development do not drift apart. Both run on their image defaults, because a service container accepts neither a command nor a config file: `dynamodb_local` therefore runs `-inMemory` rather than the persisted volume compose gives it, and `goaws` answers under the account id baked into its image, `100010001000`, not the `000000000000` compose configures. A topic ARN copied from `env/.env` into a CI job will not resolve for that reason.
 - **A job that boots the real server with Realtime Delivery wired runs `go run ./cmd/ realtime-init` first.** The one-shot creates the tables and topic the startup probe expects. When verifying that the server boots without the wiring, leave those resources uninitialized so they cannot mask a leftover dependency.
-- **The auto-PRs are opened with a GitHub App token, not `GITHUB_TOKEN`.** GitHub suppresses the events a workflow raises with its own `GITHUB_TOKEN`, so a pull request opened with it starts no workflow run at all — and a required context that never reports is not read as "not applicable": the merge waits with nothing to wait for. `auto-generate-docs.yaml`, `graphify-sync.yaml` and `graphify-extract.yaml` therefore mint an installation token from `AUTO_PR_APP_ID` / `AUTO_PR_APP_PRIVATE_KEY`, narrowed to `contents: write` and `pull-requests: write` because pushing the branch and opening the pull request is the whole job. Registering the app is a human step; until it exists the workflows fall back to `GITHUB_TOKEN` with a warning, so the pull request still opens — it just carries no checks and cannot be merged while any is required. The same reasoning removed `[skip ci]` from all three commit messages: the keyword suppresses `push` **and `pull_request`** events, and since none of these workflows watches the `auto/` branches in the first place (their `push` filter is `release/**`), the only thing it ever suppressed was the auto-PR's own checks.
-- `graphify-sync.yaml` and `graphify-extract.yaml` follow the same shape on `auto/graphify-update/<base>`. They are separate workflows on purpose: the second runs an assistant with `contents: write`, and folding it into the first as a conditional branch would attach that permission to a job that fires on every release push. `graphify-extract.yaml` also carries no `--max-turns` — the extraction is a long sequence whose length depends on how many documents changed, so a turn cap would cut it mid-flow and leave a half-written graph; `timeout-minutes` is the bound that belongs there. Why the graph is updated on the release line at all: it is one 450k-line blob rewritten whenever any source file moves, so concurrent feature branches always conflict on it, and the usual remedy for a generated artifact — regenerate from the source of truth — does not apply because the semantic half needs a model. `graphify-check.yaml` therefore fails a pull request that carries a change to `graphify-out/`, passing `BASE` everywhere except on the sync branch itself. A base that has no output yet is the exception the tool makes on its own — the introduction of the graph conflicts with nothing, and holding it would leave the artifact no way in.
+- **The docs auto-PR uses a GitHub App token.** GitHub suppresses workflow runs for pull requests opened with its own workflow token. The docs updater mints an installation token limited to pushing its update branch and opening the pull request.
+- Graphify Extract runs manually because it invokes a model. The job timeout bounds extraction without cutting it off after a fixed number of model turns.
 - Graphify Extract Smoke runs separately from full extraction. It checks one Claude subagent extraction and cache reload with the locked Graphify version. The job requires `CLAUDE_CODE_TOKEN` and emits counts without publishing graph artifacts or an execution transcript.
 - Graphify Sync and Extract serialize updates on the same branch. Each successful publishing
   attempt supplies a reader bundle and a regeneration seed for 90 days. The reader bundle

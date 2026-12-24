@@ -5,6 +5,8 @@ import {
   DAY_BOUNDARY_OFFSET_SEC,
   overlapsPeriod,
   resolvePeriod,
+  resolveWeeklyPeriod,
+  formatJstDay,
   summarizePeriod,
   uncalledSkills,
   withinPeriod,
@@ -87,6 +89,44 @@ describe("resolvePeriod", () => {
 
     it("to を省略していても from が未来なら拒否する", () => {
       expect(() => resolvePeriod("2027-01-01", undefined, day("2026-08-19"))).toThrow("to=(既定)");
+    });
+  });
+});
+
+describe("resolveWeeklyPeriod", () => {
+  describe("正常系", () => {
+    it("月をまたぐ連続した週を重複や欠落なく区切る", () => {
+      const first = resolveWeeklyPeriod(undefined, undefined, day("2026-09-04") + 3600);
+      const next = resolveWeeklyPeriod(undefined, undefined, day("2026-09-11") + 3600);
+      expect(first).toEqual({ from: day("2026-08-28"), to: day("2026-09-04") - 1 });
+      expect(first.to + 1).toBe(next.from);
+      expect(next.to - next.from + 1).toBe(7 * DAY);
+    });
+
+    it("終了日から両端込みの7日間を再現し、明示した単日も扱える", () => {
+      const now = day("2026-10-01");
+      expect(resolveWeeklyPeriod(undefined, "2026-09-03", now).from).toBe(day("2026-08-28"));
+      const single = resolveWeeklyPeriod("2026-09-03", "2026-09-03", now);
+      expect(single).toEqual({ from: day("2026-09-03"), to: day("2026-09-04") - 1 });
+    });
+  });
+
+  describe("異常系", () => {
+    it("当日・未来・存在しない日・逆転した期間を拒否する", () => {
+      const now = day("2026-10-01");
+      expect(() => resolveWeeklyPeriod(undefined, "2026-10-01", now)).toThrow("完了済み");
+      expect(() => resolveWeeklyPeriod(undefined, "2026-10-02", now)).toThrow("完了済み");
+      expect(() => resolveWeeklyPeriod(undefined, "2026-02-30", now)).toThrow("解釈できない");
+      expect(() => resolveWeeklyPeriod("2026-09-04", "2026-09-03", now)).toThrow("逆転");
+    });
+  });
+});
+
+describe("formatJstDay", () => {
+  describe("正常系", () => {
+    it("UTC では前日になる JST 0時も同じ暦日で表示する", () => {
+      expect(formatJstDay(day("2026-09-04") - 1)).toBe("2026-09-03");
+      expect(formatJstDay(day("2026-09-04"))).toBe("2026-09-04");
     });
   });
 });

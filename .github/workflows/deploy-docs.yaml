@@ -23,6 +23,14 @@ on:
       - ".github/workflows/deploy-docs.yaml"
   pull_request:
     paths:
+      - ".github/actions/setup-mise/**"
+      - "mise.toml"
+      - "mise.tool.toml"
+      - "go.mod"
+      - "go.sum"
+      - "env/.env.ci"
+      - "makefile"
+      - ".makefiles/app/env.mk"
       - "database/migrations/**"
       - "docker/database/sql/004-init-extensions-test-db.sql"
       - "docker/schemacrawler/**"
@@ -42,7 +50,7 @@ permissions:
 
 concurrency:
   group: ${{ github.event_name == 'push' && 'pages' || format('pages-preview-{0}', github.ref) }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:

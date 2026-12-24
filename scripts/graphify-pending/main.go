@@ -316,9 +316,9 @@ func isDocument(file string) bool {
 	return slices.Contains(docExtensions, ext)
 }
 
-// lastSemanticCommit は、意味論キャッシュを最後に変更したコミットを返します。
+// lastSemanticCommit は、意味論キャッシュを最後に追加または更新したコミットを返します。
 func lastSemanticCommit(cachePath string, git func(args ...string) (string, error)) (string, error) {
-	out, err := git("log", "-1", "--format=%H", "--", cachePath)
+	out, err := git("log", "-1", "--diff-filter=AM", "--format=%H", "--", cachePath)
 	if err != nil {
 		return "", xerrors.Wrap(err, "❌ "+cachePath+" の履歴を辿れません")
 	}

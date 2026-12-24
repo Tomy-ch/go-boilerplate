@@ -3,6 +3,7 @@ name: OpenAPI Lint
 on:
   pull_request:
     paths:
+      - '.github/actions/setup-mise/**'
       - 'openapi/**/*.yaml'
       - 'redocly.yaml'
       - '.makefiles/openapi/**'

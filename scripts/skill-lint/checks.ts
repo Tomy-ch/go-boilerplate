@@ -368,20 +368,22 @@ export function onlyIn(names: readonly string[], otherNames: readonly string[]):
 export type MakeTargetIndex = {
   exact: Set<string>;
   patterns: RegExp[];
+  quietWrapper: boolean;
 };
 
-/**
- * `.mk` / `makefile` の内容からターゲット名を集める。
- *
- * @remarks
- * `%` を含むパターンルール（`db-migrate-up-%` など）は正規表現として保持します。
- */
+/** `.mk` / `makefile` の内容からターゲット名を集める。 */
 export function collectMakeTargets(contents: readonly string[]): MakeTargetIndex {
   const exact = new Set<string>();
   const patterns: RegExp[] = [];
+  let quietWrapper = false;
 
   const addTarget = (name: string): void => {
     if (name === "" || name.startsWith(".")) return;
+
+    if (name === "ai-%") {
+      quietWrapper = true;
+      return;
+    }
 
     if (name.includes("%")) {
       patterns.push(
@@ -415,7 +417,20 @@ export function collectMakeTargets(contents: readonly string[]): MakeTargetIndex
     }
   }
 
-  return { exact, patterns };
+  return { exact, patterns, quietWrapper };
+}
+
+function matchesMakeTarget(candidate: string, index: MakeTargetIndex): boolean {
+  if (index.exact.has(candidate)) return true;
+  if (index.patterns.some((pattern) => pattern.test(candidate))) return true;
+  if (!WILDCARD_RE.test(candidate)) return false;
+
+  const pattern = placeholderToRegExp(candidate, { segmentSeparator: false });
+
+  return (
+    [...index.exact].some((name) => pattern.test(name)) ||
+    index.patterns.some((declared) => pattern.test(declared.source.replace(/[$^\\]/g, "")))
+  );
 }
 
 /**
@@ -427,15 +442,12 @@ export function collectMakeTargets(contents: readonly string[]): MakeTargetIndex
  */
 export function makeTargetExists(target: string, index: MakeTargetIndex): boolean {
   return expandBraces(target).every((candidate) => {
-    if (index.exact.has(candidate)) return true;
-    if (index.patterns.some((pattern) => pattern.test(candidate))) return true;
-    if (!WILDCARD_RE.test(candidate)) return false;
-
-    const pattern = placeholderToRegExp(candidate, { segmentSeparator: false });
+    if (matchesMakeTarget(candidate, index)) return true;
 
     return (
-      [...index.exact].some((name) => pattern.test(name)) ||
-      index.patterns.some((declared) => pattern.test(declared.source.replace(/[$^\\]/g, "")))
+      index.quietWrapper &&
+      candidate.startsWith("ai-") &&
+      matchesMakeTarget(candidate.slice("ai-".length), index)
     );
   });
 }

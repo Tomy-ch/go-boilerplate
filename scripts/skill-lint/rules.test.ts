@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { collectMakeTargets, makeTargetExists } from "./checks";
 import {
   type EnvLayout,
   agentName,
@@ -392,6 +393,27 @@ describe("checkReferences", () => {
   });
 
   describe("異常系", () => {
+    it.each([".claude", ".codex"])("%s の文書にある架空の静音ターゲットと欠落パスを報告する", (root) => {
+      const file = `${root}/skills/a/SKILL.md`;
+      const index = collectMakeTargets(["ai-%:\nlint:\nnew-migrate-%:"]);
+      const findings = checkReferences(file, doc(
+        "`make ai-lint`",
+        "`make ai-new-migrate-<name>`",
+        "`make ai-absent-target`",
+        "`scripts/missing.sh`",
+      ), {
+        ...NO_REFERENCES,
+        makeTargetExists: (target) => makeTargetExists(target, index),
+        asRepoPath: (span) => span.startsWith("scripts/") ? span : null,
+        repoPathExists: () => false,
+      });
+
+      expect(findings).toMatchObject([
+        { file, line: 3, rule: "make-ref" },
+        { file, line: 4, rule: "path-ref" },
+      ]);
+    });
+
     it("存在しない make ターゲットを行番号付きで報告する", () => {
       const content = doc("見出し", "", "`make no-such-target` を実行する");
 

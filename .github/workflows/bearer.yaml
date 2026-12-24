@@ -49,6 +49,9 @@ on:
       - 'go.sum'
   pull_request:
     paths:
+      - '.github/actions/setup-mise/**'
+      - 'mise.toml'
+      - 'mise.tool.toml'
       - '.github/workflows/bearer.yaml'
       - '**/*.go'
       - 'go.mod'
