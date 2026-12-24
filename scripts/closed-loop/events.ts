@@ -150,13 +150,15 @@ function userMessageText(content: unknown): string | undefined {
   return texts.length === 0 ? undefined : texts.join("\n");
 }
 
+function legacyUserMessageText(payload: Record<string, unknown>): string | undefined {
+  return payload.kind === "plain" && typeof payload.message === "string" ? payload.message : undefined;
+}
+
 function codexPrompt(base: EventBase, payload: Record<string, unknown>): Event | undefined {
   const item = payload.type === "item_completed" && isRecord(payload.item) && payload.item.type === "UserMessage"
     ? payload.item : undefined;
   if (item === undefined && payload.type !== "user_message") return undefined;
-  const text = item === undefined
-    ? (payload.kind === "plain" && typeof payload.message === "string" ? payload.message : undefined)
-    : userMessageText(item.content);
+  const text = item === undefined ? legacyUserMessageText(payload) : userMessageText(item.content);
   return text === undefined ? { ...base, kind: "prompt" } : { ...base, kind: "prompt", text };
 }
 
