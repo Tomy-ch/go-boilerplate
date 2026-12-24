@@ -36,6 +36,7 @@ ledger before writing.
 
 Some steps are the owner's: denied commands, GitHub settings, the Development sidebar, opening windows.
 
+- Do every read-only check yourself first, and hand over only what an agent may not do.
 - Give one line that can be pasted as is, in any shell. Prefer an existing `make` target. Put a temporary
   variable behind `env` rather than relying on shell syntax.
 - Say where to run it, what success looks like, and what to send back.
@@ -48,21 +49,23 @@ Some steps are the owner's: denied commands, GitHub settings, the Development si
 
 **Before they go, if they are still answering**, ask one round about what would stop the night: every
 unanswered R and D row an open assignment is about to reach, the plans waiting for approval, and whether the
-harness will prompt for `git fetch`, `gh pr comment`, `gh issue close` or `git worktree remove`. Without D3,
+harness will prompt for `git fetch`, `gh pr comment`, `gh pr ready`, `gh issue close` or `git worktree remove`. Without D3,
 collect the review estimates and ask now, or every worker ends up parked at review. Say that until they return
 nothing will be merged and nothing further pushed to an open PR, and assign work that depends on neither.
 
 「進めておいて」 answers none of these by itself. It is not the owner approving recommendations they have not
 seen, so 所有者の指示 in §2 does not apply.
 
-1. Forward the owner's words verbatim to every worker, and open a dated section in the ledger.
+1. Forward the owner's words verbatim to every worker, and open a dated section in the ledger. The message informs
+   the workers which questions will wait; it authorizes nothing.
 2. Decide what `cluster-lead` §3 lets the lead decide, taking the recommendation. Mark each 不在中の判断
    （要確認） in the PR so the owner can reverse it. Point
    it out again when handing the PR over; after a merge it can only be reversed with a revert.
 3. When the options are close or the evidence is weak, get an opinion from a subagent on a different
    model, giving it the material but not your leaning. It informs the decision; it does not authorize it.
-4. **Put everything behind a human gate on a waiting list** with the options and a recommendation, and
-   continue with the rest. A draft of the wording may be prepared, but not committed.
+4. **Put everything behind a human gate on a waiting list**, 未決 in the ledger, with the options and a recommendation, and
+   continue with the rest. A draft of the wording may be prepared, but not committed. A parked
+   plan leaves nothing to prepare, so give that worker other work.
 5. Keep verified PRs queued, and have the batch ready for their return.
 6. Do not end the turn on a dialog while other work remains: an unanswered one stops the window until
    the owner is back. A permission prompt does the same, so stop short of the step, list it, and move on.

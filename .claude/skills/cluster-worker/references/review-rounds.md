@@ -34,6 +34,8 @@ and list in the PR the forms it deliberately does not cover.
 - Verify each finding against the code before applying it, with the `review-verifier` agent or by hand. Give
   the verifier the claim and the location, not the finder's reasoning. To ask whether this change introduced
   it, give the base as well.
+- Ask whether this change introduced it. A defect that was already there goes to the lead and is routed by the issue
+  mode, not folded in silently.
 - Rejecting a finding, or fixing it differently, is trip-wire 4 of `impl-issue`: send it to the lead with the
   reviewer's claim, the reason and the `file:line`. The owner rules on it; record the outcome in the PR.
 - When a finding shows that a governing document disagrees with the code, change neither. Send the

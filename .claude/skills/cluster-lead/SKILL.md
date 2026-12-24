@@ -40,7 +40,7 @@ Each turn starts from one of these events. End every turn by checking the ledger
 | A worker submits a plan | Approve or raise it (§3) |
 | A PR merges | Work through the signals (§5) |
 | A worker is free | Assign the next piece (§2) |
-| The owner gives an instruction that affects everyone | Forward it verbatim to every worker and copy it to the ledger |
+| The owner gives an instruction that affects everyone | Copy it to the ledger verbatim and forward it for information. If it authorizes something, give the owner the line to paste into each window |
 
 **Answer 「何待ち？」 with a PR number, who holds it, and the step it is stuck on.** Re-read issue and PR
 state from GitHub before listing what remains; remembered state goes stale fastest in this window.
@@ -83,6 +83,9 @@ Look the question up in `cluster-bootstrap` §3. Raise it when it is under *Neve
 row says Owner, or when it is a delegation (D1–D6) the owner did not give. Otherwise decide, and record the
 decision in the ledger and, through the worker, in the PR.
 
+Write a raised question under 未決 and remove it when it is answered. When a worker has to act on the answer, give
+the owner the line to paste into that worker's window (`cluster-bootstrap` §5).
+
 - A question in none of the tables is raised if it is a design, domain or policy decision. `AGENTS.md` is
   the authority on that, not the tables.
 - When unsure which side something falls on, raise it. Asking costs one question; a decision the owner
@@ -96,6 +99,7 @@ decision in the ledger and, through the worker, in the PR.
 - The plan review returned no findings, or the plan adopted all of them. A rejected finding is the owner's to
   settle.
 - Its gate table includes runtime verification, or says why no HTTP path changes.
+- It says in up to three lines what is lost if this is not built now. Being buildable does not make it needed.
 
 Otherwise it goes to the owner, sensitive paths named. Record who approved it under 担当; the merge check reads
 that. When a premise of an owner's decision collapses
@@ -134,7 +138,8 @@ compaction drops.
 
 - Append merges, decisions, owner steps and signals to the ledger as they happen, not in a batch.
 - Report to the owner in Japanese, answer first. Do not repeat what they have already approved.
-- At a seam — a batch merged, a decision round closed — write the ledger, then recommend compacting.
+- At a seam — a batch merged, a decision round closed — write the ledger, then recommend compacting,
+  printing one block to paste: assignments, open PRs and heads, decisions, open questions.
 - What the lead writes in a PR or an issue follows `cluster-worker` §6 too.
 - Answer every 「merge 可」 with one of three words — 受領 / 差し戻し（理由）/ merge 済 — because the worker's
   freeze on that branch ends only with one of the last two. Neither is permission to push.
@@ -142,7 +147,8 @@ compaction drops.
 ## 7. While the owner is away
 
 Only when the owner says they are leaving and asks for the work to continue. It ends when they return,
-and is not a standing mode.
+and is not a standing mode. If they only say they are leaving, do not ask back, since nobody will answer: go on
+with the standing answers and what §3 leaves to the lead, and park the rest.
 
 The lead then decides, without asking, what §3 already lets it decide. **Being away widens nothing**:
 whatever needs a human gate waits, and only that item waits. Procedure:

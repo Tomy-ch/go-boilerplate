@@ -157,6 +157,9 @@ Before declaring the tree mechanically clean, inspect again for unmerged entries
 markers. Distinguish evidence (Git state and command output) from inference. Do not invent success for
 a class whose resolver did not complete.
 
+Then search for uses of anything this branch removed or renamed. Code brought in with the base can
+still use an old name without causing a textual conflict.
+
 ## Step 6 — End in exactly one of two states
 
 The sole branch condition is whether any non-mechanical or excluded unresolved work remains.
@@ -199,8 +202,9 @@ First report the completed classes and gates under the Japanese headings `## 統
 3. 何もしない（作業ツリーのまま）
 ```
 
-Never infer approval from merge success. Read `.codex/skills/commit/SKILL.md` before creating a
-commit and use that workflow rather than staging or committing manually. Read
+Never infer approval from merge success. After the user chooses to commit, follow the `MERGE_HEAD`
+cases below. Use the `commit` workflow for ordinary changes; direct staging and committing are
+limited to concluding an open merge. Read
 `.codex/skills/submit-pr/SKILL.md` before creating or updating a pull request. Because sibling skills
 may be unsynchronized, confirm their current behavior can express the selected choice before invoking
 them. If `commit` owns an automatic push for an open PR, option 2 cannot be implemented for that state:
@@ -210,6 +214,25 @@ For an existing PR, preserve the repository-required push confirmation exactly w
 workflow permits a separate push gate:
 
 > 変更はローカルにコミット済みです。これらの変更をプルリクエストにプッシュしますか？
+
+Check `MERGE_HEAD` after the user chooses to commit:
+
+- **Set** — The merge conflicted and is still open. Conclude it in `resolve-merge` because `commit`
+  stops while a Git operation is in progress and a merge commit cannot be split. Stage the resolved
+  and regenerated paths by name, then run:
+
+  ```bash
+  test -z "$(git diff --name-only --diff-filter=U)" \
+    && ! git diff --cached --check | grep 'leftover conflict marker' \
+    && git commit --no-verify --no-edit
+  ```
+
+  Commit only when no path is unmerged and no staged conflict marker remains. `--no-edit` preserves
+  Git's generated merge message. `--no-verify` matches `commit`; Step 5 ran the gates or identified
+  those deferred to CI.
+- **Unset** — The merge was clean and Git already committed it. If Step 4 produced changes, read
+  `.codex/skills/commit/SKILL.md` and use that workflow for the ordinary changes. If Step 4 produced
+  no changes, there is nothing to commit.
 
 Do not amend, rebase, squash, force-push, or manually work around a current skill's confirmation
 contract.
@@ -241,4 +264,4 @@ contract.
 - [ ] Commands run, failures, and CI-deferred gates were reported accurately.
 - [ ] The run ended in exactly one Step 6 state.
 - [ ] Remaining work kept its markers and produced no commit or commit offer.
-- [ ] A mechanically clean tree waited for numbered commit/push selection and used current Codex workflows.
+- [ ] A mechanically clean tree waited for numbered commit/push selection. After approval, `resolve-merge` concluded an open merge, or the current `commit` workflow handled Step 4 changes after a clean merge. With no changes after a clean merge, there was nothing to commit.

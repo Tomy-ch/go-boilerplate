@@ -13,6 +13,9 @@ authoritative unless this file states a Codex-specific execution detail.
   wherever a workflow calls for `gh pr merge`.
 - Use this repository's `/commit` workflow for every commit. Do not stage, commit, or push
   manually; `/commit` owns change grouping, verification, and an ordinary push for an open PR.
+  The one exception is concluding a conflicted merge: after the user chooses to commit,
+  `resolve-merge` stages the resolved paths and commits the open merge itself, because `/commit`
+  stops while a Git operation is in progress. The exception does not cover pushing.
 - Use this repository's `/submit-pr` workflow to create or update a pull request. It owns the
   PR template, review decision, and required push confirmation.
 
