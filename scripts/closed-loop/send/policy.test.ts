@@ -29,9 +29,11 @@ describe("parseSendMode", () => {
     });
 
     it("対象窓を指定した明示再試行を分ける", () => {
-      expect(parseSendMode(["--retry-unconfirmed", "w1"])).toEqual({ mode: "retry", windowId: "w1" });
+      expect(parseSendMode(["--retry-unconfirmed", "w1"])).toEqual({ mode: "retry", windowId: "w1", summarize: true });
       expect(parseSendMode(["--retry-unconfirmed", "w1", "--transcripts", "/example"]))
-        .toEqual({ mode: "retry", windowId: "w1", transcripts: "/example" });
+        .toEqual({ mode: "retry", windowId: "w1", transcripts: "/example", summarize: true });
+      expect(parseSendMode(["--retry-unconfirmed", "w1", "--no-summary"]))
+        .toEqual({ mode: "retry", windowId: "w1", summarize: false });
     });
   });
 

@@ -35,6 +35,7 @@ export type Observation = {
   readonly toolFailures?: number;
   readonly interrupts?: number;
   readonly summaryState?: SummaryState;
+  readonly modelKinds?: readonly string[];
   readonly skills?: Readonly<Record<string, number>>;
 };
 
@@ -97,6 +98,7 @@ export function renderObservation(observation: Observation): string {
   put("tool_failures", observation.toolFailures);
   put("interrupts", observation.interrupts);
   put("summary_state", observation.summaryState);
+  put("model_kinds", observation.modelKinds && (observation.modelKinds.join(",") || "none"));
   if (observation.phases.length > 0) {
     lines.push("phases:");
     for (const p of observation.phases) lines.push(`  - {from: ${p.from}, to: ${p.to}, sec: ${p.sec}}`);
@@ -245,6 +247,7 @@ export function parseObservation(body: string): Observation | undefined {
     toolFailures: num("tool_failures"),
     interrupts: num("interrupts"),
     summaryState: SUMMARY_STATES.find((state) => state === scalars.summary_state),
+    modelKinds: scalars.model_kinds === "none" ? [] : scalars.model_kinds?.split(","),
     skills: block.includes("skills:") ? skills : undefined,
   };
 }

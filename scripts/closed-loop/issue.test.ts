@@ -161,6 +161,14 @@ describe("parseObservation", () => {
       expect(parseObservation(renderObservation(original))).toEqual(original);
     });
 
+    it("モデルが付けた分類を往復できる", () => {
+      const original = obs({ modelKinds: ["skill", "ai-misread"] });
+      expect(renderObservation(original)).toContain("model_kinds: skill,ai-misread");
+      expect(parseObservation(renderObservation(original))).toEqual(original);
+      expect(parseObservation(renderObservation(obs({ modelKinds: [] })))?.modelKinds).toEqual([]);
+      expect(parseObservation(renderObservation(obs()))?.modelKinds).toBeUndefined();
+    });
+
     it("H2 節に文章が書き足されても読み返せる", () => {
       const body = `${renderBody(obs({ toolCalls: 5 }))}\nここに AI が Friction を書く\n`;
       expect(parseObservation(body)?.toolCalls).toBe(5);

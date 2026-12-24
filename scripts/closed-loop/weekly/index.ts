@@ -18,6 +18,7 @@ import {
   INTEGRATION_LABEL,
   ROLLED_UP_REASON,
   type RollupSource,
+  hasFinding,
 } from "../integration";
 import { parseObservation, parseSections, IMPROVEMENT_SECTION } from "../issue";
 import { formatJstDay, resolveWeeklyPeriod, withinPeriod } from "../report";
@@ -258,7 +259,7 @@ if (clusters.length > 0) {
     // （scripts/README.md）。
     for (const n of c.issues) {
       const proposal = byNumber.get(n)?.sections?.[IMPROVEMENT_SECTION];
-      if (proposal === undefined) continue;
+      if (!hasFinding(proposal)) continue;
       for (const line of proposal.split("\n")) console.log(`         #${n} ${line}`);
     }
   }

@@ -89,6 +89,7 @@ if (name === "gh") {
   if (args[0] === "pr") console.log(JSON.stringify([
     { number: 17, headRefName: "feature/fixture", isCrossRepository: false, createdAt: new Date(170000).toISOString(), closedAt: null },
   ]));
+  if (args[0] === "label") console.log(JSON.stringify(scenario === "no-labels" ? [] : [{ name: "feedback/skill" }]));
   if (args[0] === "api") {
     if (scenario === "list-error") process.exit(1);
     console.log(JSON.stringify([[], scenario === "hidden" ? [] : rows]));
@@ -201,7 +202,7 @@ describe("Closed-loop 送出 CLI", () => {
     expect(JSON.parse(fs.readFileSync(index, "utf8")).entries[0].feedbackIssue).toBe(321);
     expect(fs.existsSync(lock)).toBe(false);
     expect(recordedCalls().map(({ name, args }) => [name, ...args.slice(0, 2)]))
-      .toEqual([["git", "ls-tree", "-rz"], ["gh", "repo", "view"], ["gh", "api", "--hostname"], ["claude", "-p", "--model"], ["gh", "pr", "list"], ["gh", "issue", "create"]]);
+      .toEqual([["git", "ls-tree", "-rz"], ["gh", "repo", "view"], ["gh", "api", "--hostname"], ["claude", "-p", "--model"], ["gh", "label", "list"], ["gh", "pr", "list"], ["gh", "issue", "create"]]);
   });
 
   it("既定は手元の要約と分類を計測値に添え、会話の原文を載せない", () => {
@@ -210,6 +211,7 @@ describe("Closed-loop 送出 CLI", () => {
     expect(args[7]).toContain("## Outcome\n要約できました\n");
     expect(args[7]).toContain("tool_calls: 3");
     expect(args[7]).not.toMatch(/合成の原文|summary_state/);
+    expect(args[7]).toContain("model_kinds: skill");
     expect(args.slice(8)).toEqual(["--label", "feedback", "--label", "feedback/skill"]);
     const model = recordedCalls().find(({ name }) => name === "claude");
     expect(model).toMatchObject({ input: expect.stringContaining("合成の原文"), attempted: false });
@@ -223,6 +225,24 @@ describe("Closed-loop 送出 CLI", () => {
     expect(args.slice(8)).toEqual(["--label", "feedback"]);
     expect(invoke(["--transcripts", transcripts]).status).toBe(0);
     expect(createCalls()).toHaveLength(1);
+  });
+
+  it("分類ラベルが無いリポジトリでも起票し、分類は本文に残す", () => {
+    expect(invoke(["--transcripts", transcripts], false, "no-labels").status).toBe(0);
+    const [{ args }] = createCalls();
+    expect(args[7]).toContain("model_kinds: skill");
+    expect(args.slice(8)).toEqual(["--label", "feedback"]);
+    expect(savedEntries()).toMatchObject([{ windowId: "w1", feedbackIssue: 321 }]);
+  });
+
+  it("send.sh の無効指定は通常送出と再試行の両方でモデルを呼ばない", () => {
+    invoke(["--transcripts", transcripts, "--no-summary"], false, "not-created");
+    expect(invokeShell(["--retry-unconfirmed", "w1", "--no-summary"]).status).toBe(0);
+    fs.cpSync(path.join(root, "tmp/closed-loop/marks/w1"), path.join(root, "tmp/closed-loop/marks/w2"), { recursive: true });
+    expect(invokeShell(["--no-summary"]).status).toBe(0);
+    expect(savedEntries()).toMatchObject([{ windowId: "w1" }, { windowId: "w2" }]);
+    expect(createCalls().every(({ args }) => args[7].includes("summary_state: disabled"))).toBe(true);
+    expect(recordedCalls().some(({ name }) => name === "claude")).toBe(false);
   });
 
   it("要約付きで作った Issue にも応答喪失後に再接続する", () => {
@@ -326,6 +346,15 @@ describe("Closed-loop 送出 CLI", () => {
     expect(request.cwd).not.toBe(root);
     expect(request.args).toEqual(expect.arrayContaining(["--safe-mode", "--tools", "", "--strict-mcp-config", "--no-session-persistence"]));
     expect(fs.existsSync(index)).toBe(false);
+  });
+
+  it("明示要約は checkout 内のサブディレクトリで行った作業も読む", () => {
+    const directory = path.join(root, "scripts");
+    const log = path.join(transcripts, "s1.jsonl");
+    const lines = fs.readFileSync(log, "utf8").split("\n").map((line) => JSON.parse(line));
+    fs.writeFileSync(log, lines.map((line) => JSON.stringify({ ...line, cwd: directory })).join("\n"));
+    fs.writeFileSync(path.join(bin, "git"), `#!/bin/sh\necho "${root}"\n`, { mode: 0o755 });
+    expect(invoke(["--preview-summary", "w1", "s1"]).stdout).toContain("要約できました");
   });
 
   it("別の送出がロックを保持しているときは直接実行からも書き込まない", () => {
@@ -450,7 +479,7 @@ describe("Closed-loop 送出 CLI", () => {
     if (mode === "live") fs.writeFileSync(path.join(lock, "pid"), String(process.pid));
     if (mode === "recovery") fs.mkdirSync(lock + ".recovery");
     expireLock();
-    expect(invoke([]).stderr).toContain("ロック");
+    expect(invoke([]).stderr).toContain(mode === "live" ? "動作中" : "残留ロック");
     expect(fs.existsSync(lock)).toBe(true);
     expect(createCalls()).toEqual([]);
   });

@@ -64,6 +64,11 @@ export const INJECTED_MARKERS: readonly string[] = [
 ] as const;
 
 const INJECTED_PREFIXES = [
+  "<bash-input>",
+  "<bash-stdout>",
+  "<bash-stderr>",
+  "<local-command-stdout>",
+  "<local-command-stderr>",
   "[Subagent hand-back]",
   "Another Claude session sent a message:",
 ] as const;

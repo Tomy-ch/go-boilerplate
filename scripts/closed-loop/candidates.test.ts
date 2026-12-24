@@ -383,3 +383,9 @@ describe("selectCandidates", () => {
     });
   });
 });
+
+describe("isInjected のコマンド入出力", () => {
+  it.each(["bash-input", "bash-stdout", "bash-stderr", "local-command-stdout", "local-command-stderr"])("コマンドの入出力を人の発話とみなさない (%s)", (tag) => {
+    expect(isInjected(`<${tag}>設定が間違っています</${tag}>`)).toBe(true);
+  });
+});
