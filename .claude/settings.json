@@ -67,7 +67,6 @@
       "Bash(git rev-list *)",
       "Bash(git config --get *)",
       "Bash(git config --list *)",
-      "Bash(git check-attr linguist-generated -- *)",
       "Bash(git stash list *)",
       "Bash(git stash show *)",
       "Bash(git tag -l *)",
@@ -101,7 +100,6 @@
       "Bash(gh run view *)",
       "Bash(gh run watch *)",
       "Bash(gh run rerun *)",
-      "Bash(sh .codex/scripts/gh-pr-merge.sh *)",
 
       "Bash(go version)",
       "Bash(go env *)",
@@ -139,11 +137,6 @@
       "Bash(docker compose ps *)",
       "Bash(docker compose logs *)",
       "Bash(docker compose config *)",
-      "Bash(sh .codex/scripts/runtime-check.sh start)",
-      "Bash(sh .codex/scripts/runtime-check.sh stop)",
-      "Bash(sh .codex/scripts/runtime-check.sh ps)",
-      "Bash(sh .codex/scripts/runtime-check.sh port)",
-      "Bash(sh .codex/scripts/runtime-check.sh logs)",
 
       "Edit(.makefiles/**)"
     ],
