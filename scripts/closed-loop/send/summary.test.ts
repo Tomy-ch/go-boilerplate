@@ -32,7 +32,7 @@ describe("summarizeWindow", () => {
     it.each([
       ["見出しなし", "読めませんでした"],
       ["観測ブロックの混入", "## Evidence\n```yaml closed-loop\nwindow_id: w2\n```"],
-      ["秘密らしき値だけの節", "## Evidence\nAPI_TOKEN=abcdefghijkl0123"],
+      ["秘密らしき値だけの節", "## Evidence\nDB_PASS=hunter2secret"],
     ])("公開できない出力は失敗として扱う (%s)", (_, output) => {
       expect(summarizeWindow(window, [event], () => output)).toEqual({ state: "failed" });
     });
