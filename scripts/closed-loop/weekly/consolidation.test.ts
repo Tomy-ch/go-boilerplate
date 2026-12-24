@@ -58,7 +58,7 @@ case "$1 $2" in
   'issue view') test "$3 $4 $5" = '--repo github.com/example/feedback 7' && printf '%s\\n' '{"state":"OPEN","comments":[]}' ;;
   'issue comment') test "$3 $4 $5 $6" = '--repo github.com/example/feedback 7 --body' ;;
   'issue close') test "$3 $4 $5 $6 $7" = '--repo github.com/example/feedback 7 --reason duplicate' ;;
-  'issue list') test -z "$FAKE_GH_DESTINATIONS" && printf '%s\\n' '[]' ;;
+  'issue list') test -n "$FAKE_GH_FEEDBACK" && printf '%s\\n' "$FAKE_GH_FEEDBACK" ;;
   *) exit 1 ;;
 esac
 `, { mode: 0o700 });
@@ -73,7 +73,7 @@ test "$*" = 'rev-parse --path-format=absolute --git-common-dir' && printf '%s\\n
       ...process.env,
       PATH: `${directory}${path.delimiter}${process.env.PATH ?? ""}`,
       FAKE_GH_CALLS: calls,
-      FAKE_GH_DESTINATIONS: destinations ? JSON.stringify(destinations) : "",
+      FAKE_GH_DESTINATIONS: JSON.stringify(destinations ?? []),
       FAKE_GH_FEEDBACK: feedbackFile,
       FAKE_GH_FAILED: feedback === "failed" ? "yes" : "no",
       FAKE_GIT_DIR: directory,
@@ -432,7 +432,37 @@ describe("consolidationStatus", () => {
       const { output, calls } = weeklyCommand([]);
 
       expect(output).toContain("Feedback Issue 0 件");
-      expect(calls).toEqual(["repo view", "api --hostname"]);
+      expect(calls).toEqual(["repo view", "api --hostname", "repo view", "api --hostname"]);
+    });
+
+    it("統合先の完了日を使い、再開中と重複クローズを着地から除く", () => {
+      const feedback = [[7, 8].map((number) => ({
+        number,
+        title: "feedback",
+        body: renderObservation({ windowId: "w" + number, client: "claude", phases: [] }),
+        created_at: number === 7 ? "2026-01-01T00:00:00Z" : "2026-01-20T00:00:00Z",
+        closed_at: number === 7 ? "2026-01-02T00:00:00Z" : null,
+        state_reason: number === 7 ? "duplicate" : null,
+        labels: [{ name: "feedback/skill" }],
+      }))];
+      const destination = {
+        number: 100,
+        body: renderIntegrationBody(concerns[0]),
+        state: "closed",
+        state_reason: "completed",
+        created_at: "2026-01-02T00:00:00Z",
+        closed_at: "2026-01-05T00:00:00Z",
+        labels: [{ name: "feedback/skill" }],
+      };
+      const { output, calls } = weeklyCommand(["--json", "--from", "2026-01-19", "--to", "2026-01-25"], [
+        [destination, { ...destination, number: 101, state: "open", closed_at: "2026-01-12T00:00:00Z" }],
+        [{ ...destination, number: 102, state_reason: "duplicate", closed_at: "2026-01-13T00:00:00Z" }],
+      ], feedback);
+      expect(JSON.parse(output)).toMatchObject({
+        issues: 1,
+        reevaluations: [{ key: "skill", landedIssue: 100, recurred: [8], due: true }],
+      });
+      expect(calls).toEqual(["repo view", "api --hostname", "repo view", "api --hostname"]);
     });
 
     it("201件目を含む全ページを集計し、範囲外と PR を混ぜない", () => {

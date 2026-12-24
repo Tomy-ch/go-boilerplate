@@ -13,6 +13,7 @@ import path from "node:path";
 
 import {
   buildConcernPrompt,
+  integrationSourceNumbers,
   parseConcerns,
   rollupTargets,
   INTEGRATION_LABEL,
@@ -31,6 +32,7 @@ import {
   REEVALUATION_DAYS,
   UNCLASSIFIED,
   type FeedbackIssue,
+  type IntegrationCompletion,
 } from "../score";
 import { consolidationStatus, runConsolidation, type ConsolidationGitHub } from "./consolidation";
 
@@ -56,15 +58,37 @@ function consolidationContext() {
   return { repository, slug, repoFlag, directory: path.join(gitDir, "gbp-closed-loop") };
 }
 
+type IntegrationIssue = {
+  number: number;
+  title: string;
+  body: string | null;
+  state: string;
+  state_reason: string | null;
+  created_at: string;
+  closed_at: string | null;
+  labels: { name: string }[];
+  pull_request?: unknown;
+};
+
+function readIntegrationIssues({ repository, slug }: ReturnType<typeof repositoryContext>): IntegrationIssue[] {
+  const pages: unknown = JSON.parse(gh([
+    "api", "--hostname", repository.host, "--paginate", "--slurp",
+    `repos/${slug}/issues?state=all&labels=${encodeURIComponent(INTEGRATION_LABEL)}&per_page=100`,
+  ]));
+  if (!Array.isArray(pages) || !pages.every(Array.isArray)) {
+    throw new Error("統合 Issue 一覧のページ形式が不正です");
+  }
+  const issues = new Map<number, IntegrationIssue>();
+  for (const issue of (pages as IntegrationIssue[][]).flat()) {
+    if (issue.pull_request === undefined) issues.set(issue.number, issue);
+  }
+  return [...issues.values()];
+}
+
 function consolidationGitHub({ repository, slug, repoFlag }: ReturnType<typeof consolidationContext>): ConsolidationGitHub {
   return {
     listDestinations() {
-      type Issue = { number: number; title: string; body: string | null; pull_request?: object };
-      const pages: Issue[][] = JSON.parse(gh([
-        "api", "--hostname", repository.host, "--paginate", "--slurp",
-        `repos/${slug}/issues?state=all&labels=${encodeURIComponent(INTEGRATION_LABEL)}&per_page=100`,
-      ]));
-      return pages.flat().filter((issue) => issue.pull_request === undefined)
+      return readIntegrationIssues({ repository, slug })
         .map(({ number, title, body }) => ({ number, title, body: body ?? "" }));
     },
     createDestination(title, body) {
@@ -229,7 +253,21 @@ for (const r of raw) {
 
 const clusters = clusterIssues(issues);
 const waiting = waitDominated(issues);
-const remeasured = reevaluations(all, period.to);
+const integrations: IntegrationCompletion[] = readIntegrationIssues(repositoryContext()).flatMap((issue) => {
+  const createdAt = epoch(issue.created_at);
+  if (createdAt === undefined) return [];
+  const closedAt = epoch(issue.closed_at);
+  const completedAt = issue.state === "closed" && issue.state_reason === "completed" &&
+    closedAt !== undefined && closedAt >= createdAt ? closedAt : undefined;
+  return [{
+    number: issue.number,
+    kinds: labelsToKinds(issue.labels.map(({ name }) => name)),
+    sources: integrationSourceNumbers(issue.body ?? ""),
+    createdAt,
+    completedAt,
+  }];
+});
+const remeasured = reevaluations(all, period.to, integrations);
 
 if (process.argv.includes("--json")) {
   console.log(

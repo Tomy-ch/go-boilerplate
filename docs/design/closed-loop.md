@@ -161,13 +161,16 @@ The re-measurement after a change is the step that keeps this from becoming an a
 the loop degrades into the thing [ADR-0008](../adr/0008-agent-environment-alignment.md) adopted it
 to prevent: an environment that only grows.
 
-**Closing a feedback issue is what marks an improvement as landed.** Nothing else is recorded,
-because nothing else would be more truthful: automatic closing does not fire on this repository's
-release branches, so closing one is always a person saying "this is dealt with". A separate landing
-date would be a second record of that same declaration, kept up by hand, and the copy nobody
-re-reads is the one that goes stale. Fourteen days later the weekly reports whether the same
-classification came back — and reports only that. Whether the improvement worked, and whether to
-keep, simplify or revert it, stays with the people in the retrospective.
+**A completed Feedback Issue marks an improvement as landed.** That can be the original Issue or a
+completed integration Issue with references to the original observations. The integration close date
+is the landing date. Duplicate closures and reopened Issues provide no landing date.
+
+An explicit classification on the integration Issue counts when a referenced observation supports the
+same classification. Older integration Issues can inherit a single classification when every source
+has it and each source belongs to only one integration Issue in the reporting scope. Fourteen days
+after landing, the weekly report lists later original observations with the same classification.
+Whether the improvement worked, and whether to keep, simplify or revert it, stays with the people in
+the retrospective.
 
 The weekly report covers the seven completed JST dates before the run by default. Explicit dates
 are inclusive and must be completed days. The end of the last date is the cutoff for completion

@@ -350,6 +350,67 @@ describe("REEVALUATION_DAYS", () => {
 });
 
 describe("reevaluations", () => {
+  describe("統合先の完了", () => {
+    const completed = { number: 100, sources: [1], kinds: [], createdAt: 20, completedAt: 100 };
+
+    it("一意な旧統合先から完了を取り込み、基準日までの元 Issue だけで再発を集計する", () => {
+      const asOf = 100 + REEVALUATION_DAYS * DAY;
+      const issues = [
+        tracked(1, ["skill"], { createdAt: 10, resolvedAt: 30 }),
+        tracked(2, ["skill"], { createdAt: 100 }),
+        tracked(3, ["skill"], { createdAt: 101 }),
+        tracked(4, ["skill"], { createdAt: asOf + 1 }),
+      ];
+      expect(reevaluations(issues, asOf, [completed])).toEqual([
+        { key: "skill", landedIssue: 100, landedAt: 100, recurred: [3], due: true },
+      ]);
+      expect(reevaluations(issues, asOf - 1, [completed])[0]?.due).toBe(false);
+    });
+
+    it("元を共有する統合先があっても明示分類で裏付けられる関心だけを着地にする", () => {
+      const issues = [
+        tracked(1, ["skill"], { createdAt: 10 }),
+        tracked(2, ["ci"], { createdAt: 10 }),
+      ];
+      const other = { number: 101, sources: [1, 2], kinds: [], createdAt: 20 };
+      expect(reevaluations(issues, 200, [{ ...completed, sources: [1, 2], kinds: ["skill"] }, other]))
+        .toMatchObject([{ key: "skill", landedIssue: 100 }]);
+      expect(reevaluations(issues, 200, [completed, other])).toEqual([]);
+      expect(reevaluations(issues, 200, [{ ...completed, kinds: ["ci"] }, other])).toEqual([]);
+    });
+
+    it("完了より後の根拠、欠落、未分類、複数分類から着地を推定しない", () => {
+      expect(reevaluations([tracked(1, ["skill"], { createdAt: 101 })], 200, [completed])).toEqual([]);
+      expect(reevaluations([], 200, [completed])).toEqual([]);
+      expect(reevaluations([tracked(1, [], { createdAt: 10 })], 200, [completed])).toEqual([]);
+      expect(reevaluations([tracked(1, ["skill", "ci"], { createdAt: 10 })], 200, [completed])).toEqual([]);
+      expect(reevaluations([tracked(1, ["skill"], { createdAt: 10 })], 200, [{ ...completed, sources: [1, 2] }])).toEqual([]);
+    });
+
+    it("基準日より後の完了や未完了を除き、より新しい直接完了を優先する", () => {
+      const issues = [
+        tracked(1, ["skill"], { createdAt: 10, resolvedAt: 120, completed: true }),
+      ];
+      expect(reevaluations(issues, 50, [completed])).toEqual([]);
+      expect(reevaluations(issues, 150, [completed, { ...completed, number: 101, completedAt: undefined }]))
+        .toMatchObject([{ landedIssue: 1, landedAt: 120 }]);
+    });
+
+    it("古い直接完了より新しい統合先の完了を着地にする", () => {
+      const issues = [tracked(1, ["skill"], { createdAt: 10, resolvedAt: 50, completed: true })];
+      expect(reevaluations(issues, 200, [completed])).toMatchObject([{ landedIssue: 100, landedAt: 100 }]);
+    });
+
+    it("同じ関心の統合先が複数完了した場合は最新の完了を、同時刻なら若い番号を着地にする", () => {
+      const issues = [tracked(1, ["skill"], { createdAt: 10 })];
+      const explicit = { ...completed, kinds: ["skill" as const] };
+      expect(reevaluations(issues, 200, [explicit, { ...explicit, number: 102, completedAt: 110 }, { ...explicit, number: 101 }]))
+        .toMatchObject([{ landedIssue: 102, landedAt: 110 }]);
+      expect(reevaluations(issues, 200, [{ ...explicit, number: 101 }, explicit, { ...explicit, number: 103 }]))
+        .toMatchObject([{ landedIssue: 100, landedAt: 100 }]);
+    });
+  });
+
   describe("正常系", () => {
     it("completed として閉じた Issue を着地として扱う", () => {
       const r = reevaluations([tracked(1, ["skill"], { createdAt: 0, resolvedAt: 100, completed: true })], 100 + REEVALUATION_DAYS * DAY);
