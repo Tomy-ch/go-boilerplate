@@ -143,28 +143,27 @@ export function parseClaudeLine(line: string): Event[] {
   return content.map((b) => claudeBlockEvent(base, b)).filter((e): e is Event => e !== undefined);
 }
 
-function codexUserText(payload: Record<string, unknown>): string | undefined {
-  if (payload.type === "user_message") {
-    return payload.kind === "plain" && typeof payload.message === "string" ? payload.message : undefined;
-  }
-  const content = isRecord(payload.item) ? payload.item.content : undefined;
+function userMessageText(content: unknown): string | undefined {
   if (!Array.isArray(content)) return undefined;
   const texts = content.flatMap((part: unknown) =>
     isRecord(part) && part.type === "text" && typeof part.text === "string" ? [part.text] : []);
   return texts.length === 0 ? undefined : texts.join("\n");
 }
 
-function isCodexUserMessage(payload: Record<string, unknown>): boolean {
-  return payload.type === "user_message"
-    || (payload.type === "item_completed" && isRecord(payload.item) && payload.item.type === "UserMessage");
+function codexPrompt(base: EventBase, payload: Record<string, unknown>): Event | undefined {
+  const item = payload.type === "item_completed" && isRecord(payload.item) && payload.item.type === "UserMessage"
+    ? payload.item : undefined;
+  if (item === undefined && payload.type !== "user_message") return undefined;
+  const text = item === undefined
+    ? (payload.kind === "plain" && typeof payload.message === "string" ? payload.message : undefined)
+    : userMessageText(item.content);
+  return text === undefined ? { ...base, kind: "prompt" } : { ...base, kind: "prompt", text };
 }
 
 /** Codex の `event_msg` をイベントにする。該当しなければ `undefined`。 */
 function codexEventMsg(base: EventBase, payload: Record<string, unknown> | undefined): Event | undefined {
-  if (payload !== undefined && isCodexUserMessage(payload)) {
-    const text = codexUserText(payload);
-    return text === undefined ? { ...base, kind: "prompt" } : { ...base, kind: "prompt", text };
-  }
+  const prompt = payload === undefined ? undefined : codexPrompt(base, payload);
+  if (prompt !== undefined) return prompt;
   if (payload?.type === "turn_aborted") {
     const ms = typeof payload.duration_ms === "number" ? payload.duration_ms : undefined;
     return { ...base, kind: "interrupt", durationMs: ms };

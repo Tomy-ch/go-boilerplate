@@ -187,16 +187,23 @@ describe("parseCodexLine", () => {
       expect(e).not.toHaveProperty("text");
     });
 
-    it("text 以外の内容だけの UserMessage は本文を持たない発話として読む", () => {
-      const item = { type: "UserMessage", content: [{ type: "image", url: "合成の添付です" }] };
+    it.each([
+      ["text 以外の内容", [{ type: "image", url: "合成の添付です" }]],
+      ["オブジェクトでない内容", ["合成の発話です"]],
+      ["文字列でない text", [{ type: "text", text: ["合成の発話です"] }]],
+      ["配列でない content", "合成の発話です"],
+    ])("本文として確かめられない UserMessage は本文を持たない発話として読む (%s)", (_, content) => {
+      const item = { type: "UserMessage", content };
       const [e] = parseCodexLine(codex({ type: "event_msg", payload: { type: "item_completed", item } }));
       expect(e?.kind).toBe("prompt");
       expect(e).not.toHaveProperty("text");
     });
 
-    it("利用者の発話でない完了項目は発話にしない", () => {
-      const item = { type: "AgentMessage", content: [{ type: "Text", text: "合成の応答です" }] };
-      expect(parseCodexLine(codex({ type: "event_msg", payload: { type: "item_completed", item } }))).toEqual([]);
+    it.each([
+      ["応答の項目", { item: { type: "AgentMessage", content: [{ type: "Text", text: "合成の応答です" }] } }],
+      ["項目なし", {}],
+    ])("利用者の発話でない完了記録は発話にしない (%s)", (_, fields) => {
+      expect(parseCodexLine(codex({ type: "event_msg", payload: { type: "item_completed", ...fields } }))).toEqual([]);
     });
 
     it("ツールの出力やメッセージ項目を発話の本文にしない", () => {
