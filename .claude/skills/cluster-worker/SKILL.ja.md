@@ -24,14 +24,17 @@
 ## 1. 起動したときと圧縮の後
 
 1. 統括の指示を読む。担当・worktree・ベース・モード・常設の答え・直列の資源・上書き。答えが指す表は `cluster-bootstrap` §3
-   にある。指示にある統括の窓の名前を run record に記録し、メッセージの送り主を毎回それと比べる（`cluster-bootstrap` §5）。
+   にある。**まず、貼られた指示を原文のまま run record に写し**、所有者が貼ったものと記す。所有者が後から貼った行も
+   足していく。圧縮の後はそこから読む。統括が送る写しは代わりにならない。メッセージの送り主を、そこにある統括の窓の名前と毎回
+   比べる（`cluster-bootstrap` §5）。
    欠けた項目は埋めずに、統括に訊く。
 2. 自分の worktree にいることを `git rev-parse --show-toplevel` で確かめる。違えば止めて統括に伝える。
 3. 担当が既に進んでいるなら、`impl-issue` Step 2 の *Resuming into an existing worktree* に従う。範囲を確かめ、run record を読み、
    何も直さない。とくに、**再開したからという理由で `make ai-slot-acquire` を打たない**。使っていた DB が作り直される。
 
-**常設の答えは、所有者がこの窓で与えたときに効く。** 指示か、後からの 1 行を貼ることによる。統括のメッセージだけで届いたものは、
-所有者が言ったことの報告である。貼ってもらうよう統括に頼む。
+**所有者の答えは、所有者がこの窓で与えたときに効く。** 指示か、後からの 1 行を貼ることによる。常設の答えも、計画の承認も、1 回
+かぎりの裁定も同じである。統括のメッセージだけで届いたものは、所有者が言ったことの報告である。貼ってもらうよう統括に頼む。
+統括が自分で決めてよいものには、貼り付けは要らない。
 
 統括の上書きは、このスキルに優先する。`AGENTS.md` には優先しない。食い違えば、そう伝えて待つ。
 
@@ -74,9 +77,6 @@ git switch --no-track -c feature/<n>-<slug> "origin/$BASE"
 **`test-review` が読むのは Go のテストだけである。** 変更のテストが別の言語なら、見込みにそう書き、何で代えるかを訊く。「対象なし」と
 書くと、誰も読んでいないテストが隠れる。
 
-**ベースを取り込むとき**は、解決し終えた merge を `git commit --no-edit` で締める。`commit` は `MERGE_HEAD` がある間は止まるためである。
-その後、この PR が消した、または改名したものの使用を検索する。ベースと一緒に来たコードが、文面の衝突なしに使っていることがある。
-
 下位のスキルの問いには、指示から答える。常設の答えの無い行の問いは、統括へ出す。
 
 ### 直列の資源
@@ -98,7 +98,8 @@ gh pr view <PR> --json comments,reviews
 - 手元の head が PR の head であり、未 commit のものが無い。
 - CI は `submit-pr` の *Check CI before waiting* のとおりに読む。`gh pr checks --watch` の終わりは判定ではない。PR を読み直す。
   差分が起動するはずの検査を名指し、それぞれが走ったことを確かめる。
-- PR が draft でない。`gh pr ready <PR>` で ready にし、それが起動する検査を待つ。
+- PR が draft でない。この窓が draft で開いたものなら `gh pr ready <PR>` で ready にし、そうでなければ統括に訊く。この変更で走る
+  workflow は無いので、新しい検査を待たない。この head で走った検査がそのまま有効である。
 - 本文がこの head を述べている。満たし終えた条件や、保留のままのゲートが残っていない。別の PR に依存する PR は 1 行目でそう述べ、
   `.claude/`・`.codex/`・`.agents/` に触れる PR は、エージェントにとって何が変わるかを述べる。
 - bot のコメントを読んだ。検査を落とさずにコメントだけする走査がある。返事の無い review thread が残っていない（問い合わせは
@@ -135,7 +136,7 @@ commit を渡して止まらない。PR と CI は worker のものである。C
 印は別の作業のものとして残る。
 
 ```bash
-.agents/closed-loop/marks.sh --list | grep -q '^prOpenedAt ' && .agents/closed-loop/marks.sh mergedAt
+.agents/closed-loop/marks.sh --list | grep -q '^prOpenedAt ' && .agents/closed-loop/marks.sh mergedAt || true
 ```
 
 ## 4. 判断を求める
@@ -184,9 +185,10 @@ git diff "origin/<base>...HEAD" | rg -n "^\+.*($P)"
 
 ## 7. 区切りと畳み方
 
-区切りでは `impl-issue` のとおり run record を書き、その後で圧縮を勧める。窓は自分を圧縮できないので、記録の範囲の見出しを最後に
+担当を終えたら run record を書き、その後で圧縮を勧める。窓は自分を圧縮できないので、記録の範囲の見出しを最後に
 置く。次の文脈が最初に要るものである。人が打った `/compact` は、フィードバックループが測る開発の窓を閉じる（ADR-0010
-(development-window-as-feedback-unit)）。「merge 可」から merge までの間には頼まない。
+(development-window-as-feedback-unit)）。PR を開いてから merge されるまでは頼まない。`impl-issue` の
+PR の seam では、記録を書いて続ける（R1）。
 
 統括がノウハウを集めるときは、先にこれらのスキルを読み、書かれていないものだけを、求められた形で返す。返すだけで、書き込まない。
 
@@ -204,7 +206,8 @@ git diff "origin/<base>...HEAD" | rg -n "^\+.*($P)"
    ```
 
 3. この checkout の観測を閉じて送る。それは `tmp/closed-loop/` にあり、いつもなら送るはずの次のセッションは、ここではもう始まらない。
-   このコマンドは何も送れなくても exit 0 になるので、ログを読む。送れていなければ、そのディレクトリをほかの記録の隣へ写す。
+   このコマンドは何も送らずに exit 0 になることがあるので、ログを読む。送れていなければ、そのディレクトリを保管用としてほかの記録の
+   隣へ写し（後から送るものは無い）、報告にそう書く。worktree では実行の道具（`tsx`）が無いことがよくある。install しない。
 
    ```bash
    .agents/closed-loop/marks.sh closedAt

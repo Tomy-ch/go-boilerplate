@@ -41,7 +41,7 @@ Search the skills and the owning documents with `rg --hidden` before adding anyt
 
 Only when the owner asked for it or agreed to the collection. The lead does not edit: hand it to a free worker as
 an assignment with no issue (`cluster-worker` §2) and record it under 担当. `.claude/` is outside the default
-scope, so the owner approves the plan. The worker edits through `manage-skill`, in one PR, and the owner sees it
+scope, so the owner approves the plan, pasting the approval into that worker's window. The worker edits through `manage-skill`, in one PR, and the owner sees it
 before it merges. When a reference file grows past about 200 lines, propose a split rather
 than reorganizing it unasked.
 

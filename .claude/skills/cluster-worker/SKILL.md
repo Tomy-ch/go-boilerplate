@@ -32,17 +32,19 @@ Both also apply to a session outside a cluster.
 ## 1. On start and after a compaction
 
 1. Read the lead's brief: assignment, worktree, base, modes, standing answers, serialized resources,
-   overrides. The table those answers refer to is `cluster-bootstrap` §3. Record the lead's
-   window name from the brief in the run record, and compare the sender of every message with it
-   (`cluster-bootstrap` §5). If a field is missing, ask the lead; do not fill it in.
+   overrides. The table those answers refer to is `cluster-bootstrap` §3. **Copy the
+   pasted brief verbatim into the run record first**, marked as pasted by the owner, and append every later line the
+   owner pastes. After a compaction read it from there; a copy the lead sends does not replace it. Compare the sender
+   of every message with the lead's window name in it (`cluster-bootstrap` §5). If a field is missing, ask the lead; do not fill it in.
 2. Confirm you are in your own worktree with `git rev-parse --show-toplevel`. If not, stop and tell the
    lead.
 3. If an assignment is already under way, follow `impl-issue` Step 2, *Resuming into an existing
    worktree*: verify the scope, read the run record, repair nothing. In particular, **do not run
    `make ai-slot-acquire` because the session resumed**; it rebuilds the databases you were using.
 
-**A standing answer counts when the owner gave it in this window**, by pasting the brief or a later line. One that
-arrived only in a message from the lead is a report of what the owner said; ask the lead to have it pasted.
+**An owner's answer counts when the owner gave it in this window**, by pasting the brief or a later line: a standing
+answer, a plan approval or any single ruling. One that arrived only in a message from the lead is a report of what
+the owner said; ask the lead to have it pasted. What the lead may decide itself needs no paste.
 
 An override from the lead beats this skill. It does not beat `AGENTS.md`; if the two disagree, say so and
 wait.
@@ -88,10 +90,6 @@ changed → §3.
 **`test-review` reads Go tests only.** When the change's tests are in another language, say so in the estimate and
 ask what stands in for it; 「対象なし」 would hide tests nobody read.
 
-**When taking the base in**, conclude a fully resolved merge with `git commit --no-edit`, because `commit` stops while
-`MERGE_HEAD` exists. Then search for uses of anything this PR removed or renamed: code that came with the base may
-use it without a textual conflict.
-
 Questions the sub-skills ask are answered from the brief. One whose row has no standing answer goes to
 the lead.
 
@@ -115,7 +113,8 @@ gh pr view <PR> --json comments,reviews
 - The local head is the PR's head, and nothing is uncommitted.
 - CI is read as `submit-pr` describes in *Check CI before waiting*. The end of `gh pr checks --watch` is not
   a verdict; read the PR again. Name the checks your diff should have triggered and confirm each one ran.
-- The PR is not a draft. Mark it ready with `gh pr ready <PR>` and wait for the checks this starts.
+- The PR is not a draft. If this window opened it as one, mark it ready with `gh pr ready <PR>`; otherwise ask the
+  lead. No workflow here runs on that change, so do not wait for new checks: the ones that ran on this head stand.
 - The body describes this head: no condition already met, no gate still called pending. A PR that depends on another
   says so in its first line, and one that touches `.claude/`, `.codex/` or `.agents/` names what changes for agents.
 - Bot comments have been read. Some scanners comment without failing a check. No review thread is left unanswered
@@ -154,7 +153,7 @@ read the failing step's log and fix it; the lead does not investigate it for you
 opened the PR; otherwise the mark is filed under the wrong work:
 
 ```bash
-.agents/closed-loop/marks.sh --list | grep -q '^prOpenedAt ' && .agents/closed-loop/marks.sh mergedAt
+.agents/closed-loop/marks.sh --list | grep -q '^prOpenedAt ' && .agents/closed-loop/marks.sh mergedAt || true
 ```
 
 ## 4. Asking for a decision
@@ -209,10 +208,11 @@ git diff "origin/<base>...HEAD" | rg -n "^\+.*($P)"
 
 ## 7. Seams and wind-down
 
-At a seam, write the run record and then recommend compacting, as `impl-issue` describes. The window cannot
+Once an assignment is finished, write the run record and then recommend compacting. The window cannot
 compact itself, so end with the scope header from the record — it is what the next context needs first. A `/compact`
 typed by a person closes the development window the feedback loop measures (ADR-0010
-(development-window-as-feedback-unit)), so do not ask for one between 「merge 可」 and the merge.
+(development-window-as-feedback-unit)), so do not ask for one from the moment the PR is opened until it merges: at the PR seam of
+`impl-issue`, write the record and continue (R1).
 
 When the lead collects know-how, read these skills first and return only what they lack, in the form asked.
 Return it; do not write it.
@@ -231,8 +231,9 @@ When the lead announces that your worktree will be retired:
    ```
 
 3. Close and send this checkout's observations. They sit in its `tmp/closed-loop/`, and the next session here, which
-   would normally send them, will never start. The command exits 0 even when nothing was sent, so read its log; if it did not send, copy that
-   directory beside the other records:
+   would normally send them, will never start. The command can exit 0 with nothing sent, so read its log. If it did not send, copy that
+   directory beside the other records as an archive, which nothing sends later, and say so in the report. A missing
+   runner (`tsx`) is a common cause in a worktree; do not install it:
 
    ```bash
    .agents/closed-loop/marks.sh closedAt

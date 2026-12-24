@@ -83,6 +83,9 @@ Look the question up in `cluster-bootstrap` §3. Raise it when it is under *Neve
 row says Owner, or when it is a delegation (D1–D6) the owner did not give. Otherwise decide, and record the
 decision in the ledger and, through the worker, in the PR.
 
+Write a raised question under 未決 and remove it when it is answered. When a worker has to act on the answer, give
+the owner the line to paste into that worker's window (`cluster-bootstrap` §5).
+
 - A question in none of the tables is raised if it is a design, domain or policy decision. `AGENTS.md` is
   the authority on that, not the tables.
 - When unsure which side something falls on, raise it. Asking costs one question; a decision the owner

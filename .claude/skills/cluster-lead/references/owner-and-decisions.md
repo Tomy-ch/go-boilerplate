@@ -49,7 +49,7 @@ Some steps are the owner's: denied commands, GitHub settings, the Development si
 
 **Before they go, if they are still answering**, ask one round about what would stop the night: every
 unanswered R and D row an open assignment is about to reach, the plans waiting for approval, and whether the
-harness will prompt for `git fetch`, `gh pr comment`, `gh issue close` or `git worktree remove`. Without D3,
+harness will prompt for `git fetch`, `gh pr comment`, `gh pr ready`, `gh issue close` or `git worktree remove`. Without D3,
 collect the review estimates and ask now, or every worker ends up parked at review. Say that until they return
 nothing will be merged and nothing further pushed to an open PR, and assign work that depends on neither.
 
@@ -63,7 +63,7 @@ seen, so 所有者の指示 in §2 does not apply.
    it out again when handing the PR over; after a merge it can only be reversed with a revert.
 3. When the options are close or the evidence is weak, get an opinion from a subagent on a different
    model, giving it the material but not your leaning. It informs the decision; it does not authorize it.
-4. **Put everything behind a human gate on a waiting list** with the options and a recommendation, and
+4. **Put everything behind a human gate on a waiting list**, 未決 in the ledger, with the options and a recommendation, and
    continue with the rest. A draft of the wording may be prepared, but not committed. A parked
    plan leaves nothing to prepare, so give that worker other work.
 5. Keep verified PRs queued, and have the batch ready for their return.

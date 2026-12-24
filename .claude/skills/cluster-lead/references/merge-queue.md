@@ -39,8 +39,8 @@ state, so do not rely on GitHub to refuse a bad merge either: this reading may b
 threads:
 
 ```bash
-gh api graphql -f query='{repository(owner:"<owner>",name:"<repo>"){pullRequest(number:<PR>){reviewThreads(first:100){pageInfo{hasNextPage} nodes{isResolved path comments(first:1){nodes{url}}}}}}}' \
-  --jq '.data.repository.pullRequest.reviewThreads|{more:.pageInfo.hasNextPage,open:[.nodes[]|select(.isResolved|not)|"\(.path) \(.comments.nodes[0].url)"]}'
+gh api graphql -f query='{repository(owner:"<owner>",name:"<repo>"){pullRequest(number:<PR>){reviewThreads(first:100){pageInfo{hasNextPage} nodes{isResolved path comments(first:1){totalCount nodes{url}}}}}}}' \
+  --jq '.data.repository.pullRequest.reviewThreads|{more:.pageInfo.hasNextPage,open:[.nodes[]|select(.isResolved|not)|"\(.path) replies=\(.comments.totalCount-1) \(.comments.nodes[0].url)"]}'
 ```
 
 An unanswered thread goes back to the worker. For answered ones, list the links under 所有者の段: resolving them
