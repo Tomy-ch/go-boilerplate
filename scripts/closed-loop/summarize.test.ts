@@ -106,6 +106,16 @@ describe("parseSummary", () => {
       expect(parsed?.kinds).toEqual(["skill", "ci"]);
     });
 
+    it("接頭辞の無い分類名だけの最終行も分類として読む", () => {
+      expect(parseSummary("## Outcome\n終わった\n\nskill, documentation"))
+        .toEqual({ sections: { Outcome: "終わった" }, kinds: ["skill", "documentation"] });
+    });
+
+    it("分類名以外を含む最終行は本文に残す", () => {
+      expect(parseSummary("## Outcome\nskill, その他"))
+        .toEqual({ sections: { Outcome: "skill, その他" }, kinds: [] });
+    });
+
     it("kinds 行は節の本文に混ぜない", () => {
       const parsed = parseSummary("## Outcome\nok\nkinds: skill\n");
       expect(parsed?.sections.Outcome).toBe("ok");

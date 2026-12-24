@@ -87,12 +87,12 @@ export function parseSummary(output: string): Summary | undefined {
   // Evidence に引用した逐語がたまたま `kinds:` で始まっていた場合に、その行が本文から抜かれる。
   const lastIndex = lines.map((l) => l.trim()).findLastIndex((l) => l !== "");
   const lastLine = lastIndex < 0 ? "" : (lines[lastIndex] as string).trim();
-  const kindLine = KINDS_LINE.exec(lastLine);
-
   const kindSet = new Set<string>(FINDING_KINDS);
+  const listed = (KINDS_LINE.exec(lastLine)?.[1] ?? lastLine).split(",").map((s) => s.trim());
   const kinds: FindingKind[] = [];
-  if (kindLine !== null) {
-    for (const k of (kindLine[1] as string).split(",").map((s) => s.trim())) {
+  // 接頭辞を省いて分類名だけを並べた行も分類として読む。本文に残すと、分類の無い窓として数えられる。
+  if (KINDS_LINE.test(lastLine) || listed.every((k) => kindSet.has(k))) {
+    for (const k of listed) {
       if (kindSet.has(k) && !kinds.includes(k as FindingKind)) kinds.push(k as FindingKind);
     }
     lines.splice(lastIndex, 1);

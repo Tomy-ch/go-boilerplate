@@ -30,10 +30,10 @@ describe("summarizeWindow", () => {
       expect(model.mock.calls[0]?.[0]).toContain("- `conversation`\n  > 進めてください");
     });
 
-    it("摩擦の兆候がある窓では通常の発話を渡さない", () => {
+    it("摩擦の兆候がある窓でも通常の発話を添えて渡す", () => {
       const model = vi.fn<(prompt: string) => string>(() => "## Friction\n手戻りがあった\n\nkinds:");
       summarizeWindow(window, [event, calm], model);
-      expect(model.mock.calls[0]?.[0]).not.toContain("進めてください");
+      expect(model.mock.calls[0]?.[0]).toContain("- `corrective`\n  > 違う、合成の作業記録です\n- `conversation`\n  > 進めてください");
     });
   });
 

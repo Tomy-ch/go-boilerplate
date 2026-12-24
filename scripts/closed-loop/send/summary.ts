@@ -1,4 +1,4 @@
-import { selectCandidates, selectContext } from "../candidates";
+import { selectMaterial } from "../candidates";
 import type { Event } from "../events";
 import { containsObservationBlock, type Observation, type SummaryState } from "../issue";
 import { buildPrompt, LOCAL_CANDIDATE_LIMIT, LOCAL_EXCERPT_CHARS, parseSummary, type Summary } from "../summarize";
@@ -16,9 +16,7 @@ export function summarizeWindow(
   if (observation.client !== "claude") return { state: "unsupported" };
   if (events === undefined) return { state: "missing" };
 
-  const friction = selectCandidates(events, LOCAL_CANDIDATE_LIMIT, LOCAL_EXCERPT_CHARS);
-  const candidates = friction.length > 0
-    ? friction : selectContext(events, LOCAL_CANDIDATE_LIMIT, LOCAL_EXCERPT_CHARS);
+  const candidates = selectMaterial(events, LOCAL_CANDIDATE_LIMIT, LOCAL_EXCERPT_CHARS);
   if (candidates.length === 0) return { state: "no-candidates" };
   try {
     const summary = parseSummary(runModel(buildPrompt(observation, candidates)));

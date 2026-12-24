@@ -105,8 +105,8 @@ a model sees any of them. Both halves matter: the narrowing is what makes the re
 and the reading is what makes the narrowing worth doing.
 
 Turns that show friction are selected first: a correction, the turn before an interruption, the turn
-after a tool failure. A window with none of them still says how the work and its skills were used, so
-its ordinary turns are read instead, keeping those around a skill call when the limit is reached.
+after a tool failure. Those turns alone do not say how the work and its skills were used, so ordinary
+turns fill the rest of the limit, those around a skill call first.
 
 Automatic and default manual delivery run that reading through the developer's own Claude CLI, and
 publish its prose and classification labels beside the deterministic observations. The selected

@@ -10,7 +10,7 @@
  * 先に選ぶのは 3 種類。人が是正した発話、中断の直前、ツールが失敗した直後。いずれも
  * 「うまくいかなかった瞬間」の代理指標であって、摩擦そのものではありません。だから
  * 見落としもします。取りこぼしを許してでも読む量を抑える、という判断です。
- * どれにも当たらない窓では `selectContext` が人の発話を上限まで選びます。
+ * 残りの枠は `selectMaterial` が経緯を読むための発話で埋めます。
  */
 
 import type { Event } from "./events";
@@ -138,34 +138,6 @@ function readablePrompts(ordered: readonly Event[]): Prompt[] {
 }
 
 /**
- * 摩擦の兆候が無い窓から、経緯とスキルの使われ方を読むための発話を選ぶ。
- *
- * @remarks
- * 上限を超える場合はスキル呼び出しの前後を先に残し、返す順は時刻順にします。
- */
-export function selectContext(events: readonly Event[], limit: number, maxChars: number): Candidate[] {
-  const ordered = [...events].sort((a, b) => a.at - b.at);
-  const prompts = readablePrompts(ordered);
-  const aroundSkill = new Set<Prompt>();
-  for (const e of ordered) {
-    if (e.kind !== "skill_invoke") continue;
-    const before = prompts.findLast((p) => p.at <= e.at);
-    const after = prompts.find((p) => p.at > e.at);
-    if (before !== undefined) aroundSkill.add(before);
-    if (after !== undefined) aroundSkill.add(after);
-  }
-  const rest = prompts.filter((p) => !aroundSkill.has(p));
-  return [...aroundSkill, ...rest]
-    .slice(0, Math.max(limit, 0))
-    .sort((a, b) => a.at - b.at)
-    .map((p) => ({
-      at: p.at,
-      reason: aroundSkill.has(p) ? "around-skill" : "conversation",
-      text: excerpt(p.text, maxChars),
-    }));
-}
-
-/**
  * 読ませる候補を選ぶ。
  *
  * @param events 窓に属するイベント列。時刻順である必要はない。
@@ -214,4 +186,33 @@ export function selectCandidates(
   }
 
   return [...corrective, ...beforeInterrupt, ...afterFailure].slice(0, Math.max(limit, 0));
+}
+
+/**
+ * 1 窓ぶんの読解の材料を選ぶ。
+ *
+ * @remarks
+ * 上限を超える場合は、摩擦の兆候・スキル呼び出しの前後・通常の発話の順に残します。
+ * 返す順は時刻順です。
+ */
+export function selectMaterial(events: readonly Event[], limit: number, maxChars: number): Candidate[] {
+  const friction = selectCandidates(events, limit, maxChars);
+  const ordered = [...events].sort((a, b) => a.at - b.at);
+  const prompts = readablePrompts(ordered);
+  const aroundSkill = new Set<Prompt>();
+  for (const e of ordered) {
+    if (e.kind !== "skill_invoke") continue;
+    const before = prompts.findLast((p) => p.at <= e.at);
+    const after = prompts.find((p) => p.at > e.at);
+    if (before !== undefined) aroundSkill.add(before);
+    if (after !== undefined) aroundSkill.add(after);
+  }
+  const context = [...aroundSkill, ...prompts.filter((p) => !aroundSkill.has(p))]
+    .map((p): Candidate => ({
+      at: p.at,
+      reason: aroundSkill.has(p) ? "around-skill" : "conversation",
+      text: excerpt(p.text, maxChars),
+    }))
+    .filter((c) => !friction.some((f) => f.at === c.at && f.text === c.text));
+  return [...friction, ...context].slice(0, Math.max(limit, 0)).sort((a, b) => a.at - b.at);
 }

@@ -11,7 +11,7 @@ import {
   isInjected,
   looksSecret,
   SECRET_PATTERNS,
-  selectCandidates, selectContext,
+  selectCandidates, selectMaterial,
 } from "./candidates";
 import type { Candidate } from "./candidates";
 
@@ -384,13 +384,13 @@ describe("selectCandidates", () => {
   });
 });
 
-describe("selectContext", () => {
+describe("selectMaterial", () => {
   const skill = (at: number): Event => ({ client: "claude", kind: "skill_invoke", at, tool: "Skill", skill: "known" });
 
   describe("正常系", () => {
     it("スキル呼び出しの前後とそれ以外の発話を時刻順に返す", () => {
       const events = [prompt(400, "ありがとう"), prompt(100, "調べて"), prompt(200, "直して"), skill(250), prompt(300, "次へ")];
-      expect(selectContext(events, 10, 300)).toEqual([
+      expect(selectMaterial(events, 10, 300)).toEqual([
         { at: 100, reason: "conversation", text: "調べて" },
         { at: 200, reason: "around-skill", text: "直して" },
         { at: 300, reason: "around-skill", text: "次へ" },
@@ -398,13 +398,28 @@ describe("selectContext", () => {
       ]);
     });
 
+    it("摩擦の兆候に経緯の発話を添え、同じ発話は一度だけ返す", () => {
+      const events = [prompt(100, "調べて"), skill(150), prompt(200, "それは違う"), failure(250), prompt(300, "次へ")];
+      expect(selectMaterial(events, 10, 300)).toEqual([
+        { at: 100, reason: "around-skill", text: "調べて" },
+        { at: 200, reason: "corrective", text: "それは違う" },
+        { at: 300, reason: "after-failure", text: "次へ" },
+      ]);
+    });
+
+    it("上限を超えたら摩擦の兆候を最優先で残す", () => {
+      const events = [prompt(100, "調べて"), prompt(200, "直して"), skill(250), prompt(300, "次へ"), prompt(400, "それは違う")];
+      expect(selectMaterial(events, 1, 300).map(({ reason }) => reason)).toEqual(["corrective"]);
+      expect(selectMaterial(events, 3, 300).map(({ at }) => at)).toEqual([200, 300, 400]);
+    });
+
     it("上限を超えたらスキル呼び出しの前後を優先して残す", () => {
       const events = [prompt(100, "調べて"), prompt(200, "直して"), skill(250), prompt(300, "次へ")];
-      expect(selectContext(events, 2, 300).map(({ at }) => at)).toEqual([200, 300]);
+      expect(selectMaterial(events, 2, 300).map(({ at }) => at)).toEqual([200, 300]);
     });
 
     it("長い発話を指定の長さで切る", () => {
-      expect(selectContext([prompt(100, "あいうえお")], 10, 3)[0]?.text).toBe("あいう…");
+      expect(selectMaterial([prompt(100, "あいうえお")], 10, 3)[0]?.text).toBe("あいう…");
     });
   });
 
@@ -416,11 +431,11 @@ describe("selectContext", () => {
       ["注入された本文", [prompt(100, "<task-notification> done")]],
       ["秘密らしき本文", [prompt(100, `${["DB", "PASS"].join("_")}=${"x".repeat(12)}`)]],
     ] as const)("読ませられる発話が無ければ空になる (%s)", (_, events) => {
-      expect(selectContext(events, 10, 300)).toEqual([]);
+      expect(selectMaterial(events, 10, 300)).toEqual([]);
     });
 
     it("上限が 0 以下なら何も返さない", () => {
-      expect(selectContext([prompt(100, "調べて")], -1, 300)).toEqual([]);
+      expect(selectMaterial([prompt(100, "調べて")], -1, 300)).toEqual([]);
     });
   });
 });
