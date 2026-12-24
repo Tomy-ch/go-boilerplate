@@ -10,6 +10,12 @@
  * 置きます（`docs/design/closed-loop.md`「Deterministic first, model second」）。
  */
 
+export type SummaryState = "disabled" | "unsupported" | "missing" | "no-candidates" | "failed";
+
+const SUMMARY_STATES: readonly SummaryState[] = [
+  "disabled", "unsupported", "missing", "no-candidates", "failed",
+];
+
 /** 機械が読む観測ブロック。決定論的に取れたものだけを置く。 */
 export type Observation = {
   readonly windowId: string;
@@ -28,6 +34,9 @@ export type Observation = {
   readonly toolCalls?: number;
   readonly toolFailures?: number;
   readonly interrupts?: number;
+  readonly summaryState?: SummaryState;
+  readonly modelKinds?: readonly string[];
+  readonly droppedSections?: number;
   readonly skills?: Readonly<Record<string, number>>;
 };
 
@@ -89,6 +98,9 @@ export function renderObservation(observation: Observation): string {
   put("tool_calls", observation.toolCalls);
   put("tool_failures", observation.toolFailures);
   put("interrupts", observation.interrupts);
+  put("summary_state", observation.summaryState);
+  put("model_kinds", observation.modelKinds && (observation.modelKinds.join(",") || "none"));
+  put("dropped_sections", observation.droppedSections);
   if (observation.phases.length > 0) {
     lines.push("phases:");
     for (const p of observation.phases) lines.push(`  - {from: ${p.from}, to: ${p.to}, sec: ${p.sec}}`);
@@ -119,6 +131,10 @@ export function renderBody(observation: Observation, sections?: Readonly<Record<
     ...BODY_SECTIONS.map((s) => `## ${s}\n${sections?.[s] ?? ""}\n`),
   ];
   return parts.join("\n");
+}
+
+export function containsObservationBlock(text: string): boolean {
+  return text.includes(BLOCK_START);
 }
 
 /** 本文から観測ブロックの中身だけを取り出す。囲みが揃っていなければ `undefined`。 */
@@ -232,6 +248,9 @@ export function parseObservation(body: string): Observation | undefined {
     toolCalls: num("tool_calls"),
     toolFailures: num("tool_failures"),
     interrupts: num("interrupts"),
+    summaryState: SUMMARY_STATES.find((state) => state === scalars.summary_state),
+    modelKinds: scalars.model_kinds === "none" ? [] : scalars.model_kinds?.split(","),
+    droppedSections: num("dropped_sections"),
     skills: block.includes("skills:") ? skills : undefined,
   };
 }

@@ -28,16 +28,20 @@ ENTRY="${REPO_ROOT}/scripts/closed-loop/send"
 usage() {
   cat <<'USAGE'
 Usage:
-  send.sh            Send closed, unsent windows (blocking; prints the result)
+  send.sh            Send closed, unsent windows with a summary read by the local Claude CLI
+                     (blocking; prints the result)
+  send.sh --no-summary
+                     Send observations only; never call the model
   send.sh --hook     Same, detached and silent (SessionStart)
-  send.sh --dry-run  Print what would be sent, send nothing
-  send.sh --retry-unconfirmed <window-id>
+  send.sh --dry-run  Print the observations that would be sent; no model call, no write
+  send.sh --retry-unconfirmed <window-id> [--no-summary]
                      After confirming no issue was created and the prior sender and gh stopped,
                      recheck and retry this window only
   send.sh --preview-summary <window-id> <session-id>
                      Send selected excerpts to the model and display the summary locally
 
-All modes require scripts/node_modules/.bin/tsx. Normal sending needs an authenticated gh.
+All modes require scripts/node_modules/.bin/tsx. Normal sending needs an authenticated gh;
+without a usable Claude CLI it sends the observations alone.
 Summary preview uses the configured Claude CLI and does not use gh.
 USAGE
 }
@@ -75,10 +79,10 @@ case "${1:-}" in
     (run >/dev/null 2>&1 &) || :
     exit 0
     ;;
-  --dry-run)
+  --dry-run | --no-summary)
     [ "$#" -eq 1 ] || exit 2
     [ -x "${RUNNER}" ] || { echo "tsx が見つかりません: ${RUNNER}" >&2; exit 1; }
-    run --dry-run
+    run "$1"
     ;;
   --preview-summary)
     [ "$#" -eq 3 ] || exit 2
@@ -86,7 +90,7 @@ case "${1:-}" in
     "${RUNNER}" "${ENTRY}" "$@"
     ;;
   --retry-unconfirmed)
-    [ "$#" -eq 2 ] || exit 2
+    [ "$#" -eq 2 ] || { [ "$#" -eq 3 ] && [ "$3" = "--no-summary" ]; } || exit 2
     [ -x "${RUNNER}" ] || { echo "tsx が見つかりません: ${RUNNER}" >&2; exit 1; }
     dir=$(transcripts_dir)
     if [ -d "${dir}" ]; then

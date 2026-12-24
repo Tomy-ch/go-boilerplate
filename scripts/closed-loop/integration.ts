@@ -39,12 +39,13 @@ export type Concern = {
 const SOURCES_LINE = /^sources:\s*(.*)$/;
 const EVIDENCE_HEADING = "## 根拠";
 
+export function hasFinding(text: string | undefined): text is string {
+  return text !== undefined && text !== "" && !text.startsWith("該当なし");
+}
+
 /** 改善提案があり、空文字でも「該当なし」で始まる文でもない Feedback Issue を選ぶ。 */
 export function rollupTargets(sources: readonly RollupSource[]): RollupSource[] {
-  return sources.filter((s) => {
-    const improvement = s.sections[IMPROVEMENT_SECTION];
-    return improvement !== undefined && improvement !== "" && !improvement.startsWith("該当なし");
-  });
+  return sources.filter((s) => hasFinding(s.sections[IMPROVEMENT_SECTION]));
 }
 
 /**
@@ -68,7 +69,7 @@ export function buildConcernPrompt(targets: readonly RollupSource[]): string {
     if (t.observation.branch !== undefined) lines.push(`ブランチ: ${t.observation.branch}`);
     for (const name of BODY_SECTIONS) {
       const text = t.sections[name];
-      if (text === undefined || text === "" || text.startsWith("該当なし")) continue;
+      if (!hasFinding(text)) continue;
       lines.push(`### ${name}`, text);
     }
     lines.push("");

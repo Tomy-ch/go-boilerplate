@@ -70,7 +70,10 @@ beforeEach(() => {
 const fs = require("node:fs");
 const name = require("node:path").basename(process.argv[1]);
 const args = process.argv.slice(2);
-const context = name === "claude" ? { input: fs.readFileSync(0, "utf8"), cwd: process.cwd() } : {};
+const context = name === "claude" ? {
+  input: fs.readFileSync(0, "utf8"), cwd: process.cwd(),
+  attempted: fs.existsSync(process.env.FIXTURE_ROOT + "/tmp/closed-loop/send-attempts/w1.json"),
+} : {};
 fs.appendFileSync(process.env.CALLS, JSON.stringify({ name, args, ...context }) + "\\n");
 if (name === "git") {
   if (args[0] === "ls-tree") process.stdout.write(".claude/skills/known/SKILL.md\\0");
@@ -86,6 +89,8 @@ if (name === "gh") {
   if (args[0] === "pr") console.log(JSON.stringify([
     { number: 17, headRefName: "feature/fixture", isCrossRepository: false, createdAt: new Date(170000).toISOString(), closedAt: null },
   ]));
+  if (args[0] === "label" && scenario === "label-error") process.exit(1);
+  if (args[0] === "label") console.log(JSON.stringify(scenario === "no-labels" ? [] : [{ name: "feedback/skill" }]));
   if (args[0] === "api") {
     if (scenario === "list-error") process.exit(1);
     console.log(JSON.stringify([[], scenario === "hidden" ? [] : rows]));
@@ -103,7 +108,7 @@ if (name === "gh") {
 }
 if (name === "claude") {
   if (process.env.MODEL_FAIL === "1") process.exit(1);
-  console.log("## Outcome\\n要約できました");
+  console.log("## Outcome\\n要約できました\\n\\nkinds: skill");
 }
 `, { mode: 0o755 });
   }
@@ -185,7 +190,7 @@ function expireLock() {
 }
 
 describe("Closed-loop 送出 CLI", () => {
-  it("フック経由でも計測値の送出だけを開始する", async () => {
+  it("フック経由でも要約を付けた送出を開始する", async () => {
     expect(invokeShell(["--hook", "--dry-run"]).status).toBe(2);
     expect(recordedCalls()).toEqual([]);
     expect(invokeShell(["--hook"]).status).toBe(0);
@@ -198,13 +203,67 @@ describe("Closed-loop 送出 CLI", () => {
     expect(JSON.parse(fs.readFileSync(index, "utf8")).entries[0].feedbackIssue).toBe(321);
     expect(fs.existsSync(lock)).toBe(false);
     expect(recordedCalls().map(({ name, args }) => [name, ...args.slice(0, 2)]))
-      .toEqual([["git", "ls-tree", "-rz"], ["gh", "repo", "view"], ["gh", "api", "--hostname"], ["gh", "pr", "list"], ["gh", "issue", "create"]]);
+      .toEqual([["git", "ls-tree", "-rz"], ["gh", "repo", "view"], ["gh", "api", "--hostname"], ["claude", "-p", "--model"], ["gh", "label", "list"], ["gh", "pr", "list"], ["gh", "issue", "create"]]);
   });
 
-  it.each([false, true])("既定と旧オプションは計測値と既知スキルだけを送る %s", (legacy) => {
-    const args = ["--transcripts", transcripts];
-    if (legacy) args.push("--no-summary");
-    expect(invoke(args).status).toBe(0);
+  it("既定は手元の要約と分類を計測値に添え、会話の原文を載せない", () => {
+    expect(invoke(["--transcripts", transcripts]).status).toBe(0);
+    const [{ args }] = createCalls();
+    expect(args[7]).toContain("## Outcome\n要約できました\n");
+    expect(args[7]).toContain("tool_calls: 3");
+    expect(args[7]).not.toMatch(/合成の原文|summary_state/);
+    expect(args[7]).toContain("model_kinds: skill");
+    expect(args.slice(8)).toEqual(["--label", "feedback", "--label", "feedback/skill"]);
+    const model = recordedCalls().find(({ name }) => name === "claude");
+    expect(model).toMatchObject({ input: expect.stringContaining("合成の原文"), attempted: false });
+  });
+
+  it("要約に失敗した窓は計測値と理由だけを送り、次回も二重に起票しない", () => {
+    expect(invoke(["--transcripts", transcripts], true).status).toBe(0);
+    const [{ args }] = createCalls();
+    expect(args[7]).toContain("summary_state: failed");
+    expect(args[7]).not.toMatch(/合成の原文|## /);
+    expect(args.slice(8)).toEqual(["--label", "feedback"]);
+    expect(invoke(["--transcripts", transcripts]).status).toBe(0);
+    expect(createCalls()).toHaveLength(1);
+  });
+
+  it("分類ラベルが無いリポジトリでも起票し、分類は本文に残す", () => {
+    expect(invoke(["--transcripts", transcripts], false, "no-labels").status).toBe(0);
+    const [{ args }] = createCalls();
+    expect(args[7]).toContain("model_kinds: skill");
+    expect(args.slice(8)).toEqual(["--label", "feedback"]);
+    expect(savedEntries()).toMatchObject([{ windowId: "w1", feedbackIssue: 321 }]);
+  });
+
+  it("ラベルの一覧を取得できない窓は試行を残さず次回に送る", () => {
+    const result = invoke(["--transcripts", transcripts], false, "label-error");
+    expect(result.stderr).toContain("分類ラベル");
+    expect(createCalls()).toEqual([]);
+    expect(fs.existsSync(path.join(attempts, "w1.json"))).toBe(false);
+    expect(invoke(["--transcripts", transcripts]).status).toBe(0);
+    expect(createCalls()).toHaveLength(1);
+  });
+
+  it("send.sh の無効指定は通常送出と再試行の両方でモデルを呼ばない", () => {
+    invoke(["--transcripts", transcripts, "--no-summary"], false, "not-created");
+    expect(invokeShell(["--retry-unconfirmed", "w1", "--no-summary"]).status).toBe(0);
+    fs.cpSync(path.join(root, "tmp/closed-loop/marks/w1"), path.join(root, "tmp/closed-loop/marks/w2"), { recursive: true });
+    expect(invokeShell(["--no-summary"]).status).toBe(0);
+    expect(savedEntries()).toMatchObject([{ windowId: "w1" }, { windowId: "w2" }]);
+    expect(createCalls().every(({ args }) => args[7].includes("summary_state: disabled"))).toBe(true);
+    expect(recordedCalls().some(({ name }) => name === "claude")).toBe(false);
+  });
+
+  it("要約付きで作った Issue にも応答喪失後に再接続する", () => {
+    invoke(["--transcripts", transcripts], false, "lost");
+    expect(invoke(["--transcripts", transcripts]).status).toBe(0);
+    expect(savedEntries()).toMatchObject([{ windowId: "w1", feedbackIssue: 321 }]);
+    expect(createCalls()).toHaveLength(1);
+  });
+
+  it("要約の無効指定はモデルを呼ばず計測値と既知スキルだけを送る", () => {
+    expect(invoke(["--transcripts", transcripts, "--no-summary"]).status).toBe(0);
     const calls = recordedCalls();
     expect(calls.map(({ name, args: argv }) => [name, ...argv.slice(0, 2)]))
       .toEqual([["git", "ls-tree", "-rz"], ["gh", "repo", "view"], ["gh", "api", "--hostname"], ["gh", "pr", "list"], ["gh", "issue", "create"]]);
@@ -218,6 +277,7 @@ describe("Closed-loop 送出 CLI", () => {
       "issue", "create", "--repo", "example.invalid/team/fixture", "--title", "[feedback] feature/fixture (w1)", "--body", body, "--label", "feedback",
     ]);
     expect(body).toContain("tool_calls: 3");
+    expect(body).toContain("summary_state: disabled");
     expect(body).toContain("known: 1");
     expect(body).toContain("branch: feature/fixture\npr: 17\n");
     expect(savedEntries()[0].branch).toBe("feature/fixture");
@@ -287,7 +347,9 @@ describe("Closed-loop 送出 CLI", () => {
     const result = invokeShell(args);
     expect(result.status).toBe(0);
     expect(result.stdout).toContain("要約できました");
-    expect(invoke(args, true).status).toBe(1);
+    const failed = invoke(args, true);
+    expect(failed.status).toBe(1);
+    expect(failed.stderr).toContain("failed");
     expect(invoke([...args, "--dry-run"]).status).toBe(2);
     expect(recordedCalls().map(({ name }) => name)).toEqual(["claude", "claude"]);
     const request = JSON.parse(fs.readFileSync(calls, "utf8").split("\n")[0]);
@@ -296,6 +358,15 @@ describe("Closed-loop 送出 CLI", () => {
     expect(request.cwd).not.toBe(root);
     expect(request.args).toEqual(expect.arrayContaining(["--safe-mode", "--tools", "", "--strict-mcp-config", "--no-session-persistence"]));
     expect(fs.existsSync(index)).toBe(false);
+  });
+
+  it("明示要約は checkout 内のサブディレクトリで行った作業も読む", () => {
+    const directory = path.join(root, "scripts");
+    const log = path.join(transcripts, "s1.jsonl");
+    const lines = fs.readFileSync(log, "utf8").split("\n").map((line) => JSON.parse(line));
+    fs.writeFileSync(log, lines.map((line) => JSON.stringify({ ...line, cwd: directory })).join("\n"));
+    fs.writeFileSync(path.join(bin, "git"), `#!/bin/sh\necho "${root}"\n`, { mode: 0o755 });
+    expect(invoke(["--preview-summary", "w1", "s1"]).stdout).toContain("要約できました");
   });
 
   it("別の送出がロックを保持しているときは直接実行からも書き込まない", () => {
@@ -420,7 +491,7 @@ describe("Closed-loop 送出 CLI", () => {
     if (mode === "live") fs.writeFileSync(path.join(lock, "pid"), String(process.pid));
     if (mode === "recovery") fs.mkdirSync(lock + ".recovery");
     expireLock();
-    expect(invoke([]).stderr).toContain("ロック");
+    expect(invoke([]).stderr).toContain(mode === "live" ? "動作中" : "残留ロック");
     expect(fs.existsSync(lock)).toBe(true);
     expect(createCalls()).toEqual([]);
   });

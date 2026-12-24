@@ -72,4 +72,6 @@ graphify-out/graph.json:sourcegraph-access-token:627733
 0f0157be54fd47eba060c1332c26c67a0ba93fff:.pnpm-store/v11/files/e3/86070ce0a1f441332d8dc0ba9f27577b0a880e527a94c74039286ff382089a2870ee0b29c93f8e984e05b0baa8422c3ddb91ed15bafd5f6d950e994447d932:generic-api-key:529
 # 43 文字のテスト用セッショントークン定数。作業ツリーでは既に検出されない。
 140ed538e78bcc44749f6b98799d3fc4712a68a8:internal/usecase/cart/cart_set_item_usecase_test.go:generic-api-key:27
+# 秘密らしき節を落とすテスト用の合成文字列。作業ツリーでは既に検出されない。
+ce28a434b941630e990368850187c99d1e7d5a08:scripts/closed-loop/send/summary.test.ts:generic-api-key:35
 # boilerplate-only:end

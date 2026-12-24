@@ -52,6 +52,11 @@ describe("buildPrompt", () => {
       expect(p).toContain("#1250");
     });
 
+    it("スキルの呼び出し回数を問いに含める", () => {
+      expect(buildPrompt({ ...observation, skills: { commit: 2, "submit-pr": 1 } }, []))
+        .toContain("スキル呼び出し: commit 2, submit-pr 1");
+    });
+
     it("フェーズ区間を秒付きで並べる", () => {
       expect(buildPrompt(observation, [])).toContain("openedAt → implStartedAt: 300 秒");
     });
@@ -99,6 +104,16 @@ describe("parseSummary", () => {
     it("kinds 行から既知の分類を取り出す", () => {
       const parsed = parseSummary("## Outcome\nok\nkinds: skill, ci\n");
       expect(parsed?.kinds).toEqual(["skill", "ci"]);
+    });
+
+    it("接頭辞の無い分類名だけの最終行も分類として読む", () => {
+      expect(parseSummary("## Outcome\n終わった\n\nskill, documentation"))
+        .toEqual({ sections: { Outcome: "終わった" }, kinds: ["skill", "documentation"] });
+    });
+
+    it("分類名以外を含む最終行は本文に残す", () => {
+      expect(parseSummary("## Outcome\nskill, その他"))
+        .toEqual({ sections: { Outcome: "skill, その他" }, kinds: [] });
     });
 
     it("kinds 行は節の本文に混ぜない", () => {

@@ -1,26 +1,34 @@
-import { selectCandidates } from "../candidates";
+import { selectMaterial } from "../candidates";
 import type { Event } from "../events";
-import type { Observation } from "../issue";
+import { containsObservationBlock, type Observation, type SummaryState } from "../issue";
 import { buildPrompt, LOCAL_CANDIDATE_LIMIT, LOCAL_EXCERPT_CHARS, parseSummary, type Summary } from "../summarize";
+import { publishableSections } from "./publish";
 
-export function previewSummary(
+export type Reading =
+  | { readonly summary: Summary; readonly dropped?: number; readonly state?: never }
+  | { readonly summary?: never; readonly dropped?: never; readonly state: SummaryState };
+
+export function summarizeWindow(
   observation: Observation,
-  events: readonly Event[],
-  sessionId: string,
-  checkout: string,
+  events: readonly Event[] | undefined,
   runModel: (prompt: string) => string,
-): Summary | undefined {
-  const { openedAt, closedAt } = observation;
-  if (observation.client !== "claude" || openedAt === undefined || closedAt === undefined) return undefined;
+): Reading {
+  if (observation.client !== "claude") return { state: "unsupported" };
+  if (events === undefined) return { state: "missing" };
 
-  const windowEvents = events.filter(({ at }) => at > openedAt && at < closedAt);
-  if (windowEvents.some((event) => event.sessionId !== sessionId || event.cwd !== checkout)) return undefined;
-
-  const candidates = selectCandidates(windowEvents, LOCAL_CANDIDATE_LIMIT, LOCAL_EXCERPT_CHARS);
-  if (candidates.length === 0) return undefined;
+  const candidates = selectMaterial(events, LOCAL_CANDIDATE_LIMIT, LOCAL_EXCERPT_CHARS);
+  if (candidates.length === 0) return { state: "no-candidates" };
   try {
-    return parseSummary(runModel(buildPrompt(observation, candidates)));
+    const summary = parseSummary(runModel(buildPrompt(observation, candidates)));
+    if (summary === undefined || Object.values(summary.sections).some(containsObservationBlock)) {
+      return { state: "failed" };
+    }
+    const sections = publishableSections(summary.sections, candidates);
+    const kept = Object.keys(sections).length;
+    if (kept === 0) return { state: "failed" };
+    const dropped = Object.keys(summary.sections).length - kept;
+    return { summary: { ...summary, sections }, dropped: dropped > 0 ? dropped : undefined };
   } catch {
-    return undefined;
+    return { state: "failed" };
   }
 }

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { IMPROVEMENT_SECTION, type Observation } from "./issue";
 import {
+  hasFinding,
   buildConcernPrompt,
   integrationSourceNumbers,
   parseConcerns,
@@ -60,6 +61,15 @@ describe("integrationSourceNumbers", () => {
   describe("異常系", () => {
     it("根拠の見出しがなければ本文中の参照を取り込まない", () => {
       expect(integrationSourceNumbers("## 対応方針\n- #11")).toEqual([]);
+    });
+  });
+});
+
+describe("hasFinding", () => {
+  describe("正常系", () => {
+    it("内容のある節だけを所見とみなす", () => {
+      expect(hasFinding("手順を文書へ移す")).toBe(true);
+      for (const text of [undefined, "", "該当なし", "該当なし（候補なし）"]) expect(hasFinding(text)).toBe(false);
     });
   });
 });

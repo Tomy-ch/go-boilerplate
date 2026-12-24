@@ -6,7 +6,7 @@
 // 届かなかった窓は索引に feedbackIssue を持たないまま残り、次回に持ち越す。
 //
 // 使い方:
-//   tsx scripts/closed-loop/send [--dry-run] [--transcripts <dir>]
+//   tsx scripts/closed-loop/send [--dry-run] [--no-summary] [--transcripts <dir>]
 
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -14,14 +14,15 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import type { Event } from "../events";
 import { findByWindow, needsSend, parseIndex, parseWritableIndex, retireCandidateComments, upsert, type IndexStore } from "../index-store";
-import { issueTitle, renderObservation, type Observation } from "../issue";
-import { foldWindowEvents } from "../report";
+import { issueTitle, renderBody, renderObservation, type Observation } from "../issue";
+import { kindLabels } from "../score";
 import { collectWindows, isSubstantive, phasesOf, representativeAt, type MarksReader, type Window } from "../windows";
 import { isWindowId, parseSendMode, publicSkillCounts } from "./policy";
 import { createdIssue, indexCandidates, matchCandidate, parseAttempt, parseCandidates, parseRepository, type Attempt, type Repository } from "./recovery";
 import { resolveWindowPullRequest } from "./provenance";
-import { previewSummary } from "./summary";
+import { summarizeWindow, type Reading } from "./summary";
 import { sessionFactsFor } from "./transcripts";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -133,14 +134,14 @@ function trySendLock(): boolean {
   }
 }
 
-function deadOwner(): boolean {
+function lockOwner(): { pid?: number; state: "alive" | "dead" | "unknown" } {
   const pid = Number(readState(path.join(LOCK_DIR, "pid")));
-  if (!Number.isSafeInteger(pid) || pid <= 0) return false;
+  if (!Number.isSafeInteger(pid) || pid <= 0) return { state: "unknown" };
   try {
     process.kill(pid, 0);
-    return false;
+    return { pid, state: "alive" };
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "ESRCH";
+    return { pid, state: (error as NodeJS.ErrnoException).code === "ESRCH" ? "dead" : "unknown" };
   }
 }
 
@@ -160,8 +161,13 @@ function acquireSendLock(): boolean {
   try {
     const current = statOptional(LOCK_DIR);
     if (current === undefined) return trySendLock();
+    const owner = current.isDirectory() ? lockOwner() : { state: "unknown" as const };
+    if (owner.state === "alive") {
+      console.error(`送出ロックの所有者 (pid ${owner.pid}) が動作中です。送出であれば完了を待ち、別のプロセスであれば残留ロックを退避してください。`);
+      return false;
+    }
     if (current.ino !== lock?.ino || !current.isDirectory() || Date.now() - current.mtimeMs <= STALE_LOCK_MS
-      || !deadOwner()) {
+      || owner.state !== "dead") {
       console.error("送出ロックの所有者を確認してください。送出と gh が停止していることを確認してから残留ロックを退避してください。");
       return false;
     }
@@ -189,37 +195,24 @@ function runModel(prompt: string): string {
   });
 }
 
-function readPreviewEvents(sessionId: string, from: number, to: number) {
-  const home = fs.realpathSync(os.homedir());
-  const project = REPO_ROOT.replace(/[^a-zA-Z0-9-]/g, "-");
-  const dir = path.join(home, ".claude", "projects", project);
-  if (fs.realpathSync(dir) !== dir) return [];
-  const descriptor = fs.openSync(
-    path.join(dir, `${sessionId}.jsonl`),
-    fs.constants.O_RDONLY | fs.constants.O_NONBLOCK | fs.constants.O_NOFOLLOW,
-  );
-  try {
-    if (!fs.fstatSync(descriptor).isFile()) return [];
-    return foldWindowEvents([fs.readFileSync(descriptor, "utf8")], { from, to }).events;
-  } finally {
-    fs.closeSync(descriptor);
-  }
-}
-
 function runPreview(windowId: string, sessionId: string): void {
   try {
     const window = collectWindows(marksReader).find(({ id }) => id === windowId);
     if (window?.claudeSessionId !== sessionId || window.codexTranscript !== undefined
         || window.codexSessionId !== undefined) throw new Error("Claude の対象窓がありません");
-    const openedAt = representativeAt(window, "openedAt");
     const closedAt = representativeAt(window, "closedAt");
-    if (openedAt === undefined || closedAt === undefined) throw new Error("窓の開始・終了時刻を確認できません");
-    const events = readPreviewEvents(sessionId, openedAt, closedAt);
-    const summary = previewSummary(
-      { windowId, client: "claude", openedAt, closedAt, phases: [] },
-      events, sessionId, REPO_ROOT, runModel,
+    if (closedAt === undefined) throw new Error("窓の終了時刻を確認できません");
+    const transcriptsDir = path.join(
+      fs.realpathSync(os.homedir()), ".claude", "projects", REPO_ROOT.replace(/[^a-zA-Z0-9-]/g, "-"),
     );
-    if (summary === undefined) throw new Error("表示できる要約がありません");
+    const work = windowWork(window, closedAt, { transcriptsDir, skills: new Set() });
+    if (work === undefined) throw new Error("窓に読める記録がありません");
+    const { summary, state } = summarizeWindow(work.observation, work.events, runModel);
+    if (summary === undefined) {
+      console.error(`要約がありません (${state})。`);
+      process.exitCode = 1;
+      return;
+    }
 
     for (const [heading, section] of Object.entries(summary.sections)) {
       console.log(`## ${heading}\n\n${section}\n`);
@@ -251,12 +244,12 @@ type SendContext = {
   skills: ReadonlySet<string>;
 };
 
-function windowObservation(window: Window, closedAt: number, context: SendContext): (Observation & { closedAt: number }) | undefined {
+function windowWork(window: Window, closedAt: number, context: SendContext): SendWork | undefined {
   const openedAt = representativeAt(window, "openedAt");
   const transcripts = sessionFactsFor(window, REPO_ROOT, context.transcriptsDir, CODEX_HOME, openedAt, closedAt);
   if (!isSubstantive(window, transcripts?.facts)) return undefined;
 
-  return {
+  const observation: SendWork["observation"] = {
     windowId: window.id,
     client: window.codexTranscript === undefined && window.codexSessionId === undefined ? "claude" : "codex",
     branch: window.branch,
@@ -271,13 +264,29 @@ function windowObservation(window: Window, closedAt: number, context: SendContex
     interrupts: transcripts?.facts.interrupts,
     skills: publicSkillCounts(transcripts?.facts.skillCalls, context.skills),
   };
+  return { window, observation, events: transcripts?.events };
+}
+
+function existingLabels(labels: readonly string[], repo: string): string[] | undefined {
+  if (labels.length === 0) return [];
+  try {
+    const listed: unknown = JSON.parse(gh(["label", "list", "--repo", repo, "--limit", "1000", "--json", "name"]));
+    if (!Array.isArray(listed)) return undefined;
+    const names = new Set(listed.map((label: { name?: unknown } | null) => label?.name));
+    return labels.filter((label) => names.has(label));
+  } catch {
+    return undefined;
+  }
 }
 
 function createFeedbackIssue(
-  observation: Observation, repository: Repository, repo: string, claimed: ReadonlySet<number>,
+  observation: Observation, sections: Readonly<Record<string, string>> | undefined, labels: readonly string[],
+  repository: Repository, repo: string, claimed: ReadonlySet<number>,
 ): number | undefined {
+  const body = sections === undefined ? renderObservation(observation) : renderBody(observation, sections);
+  const labelArgs = ["feedback", ...labels].flatMap((label) => ["--label", label]);
   try {
-    const url = gh(["issue", "create", "--repo", repo, "--title", issueTitle(observation), "--body", renderObservation(observation), "--label", "feedback"]);
+    const url = gh(["issue", "create", "--repo", repo, "--title", issueTitle(observation), "--body", body, ...labelArgs]);
     return createdIssue(url, repository, claimed);
   } catch {
     return undefined;
@@ -302,7 +311,11 @@ function workWindows(only: string | undefined): Map<string, { window: Window; cl
   return windows;
 }
 
-type SendWork = { window: Window; observation: Observation & { closedAt: number } };
+type SendWork = {
+  window: Window;
+  observation: Observation & { closedAt: number };
+  events?: readonly Event[];
+};
 
 function collectWork(store: IndexStore, attempts: ReadonlyMap<string, Attempt>, context: SendContext, only?: string) {
   const windows = workWindows(only);
@@ -317,8 +330,8 @@ function collectWork(store: IndexStore, attempts: ReadonlyMap<string, Attempt>, 
   for (const [id, { window, closedAt }] of windows) {
     const entry = findByWindow(store, id);
     if (!needsSend(entry) || (only !== undefined && !work.has(id))) continue;
-    const observation = windowObservation(window, closedAt, context);
-    if (observation !== undefined) work.set(id, { window, observation });
+    const item = windowWork(window, closedAt, context);
+    if (item !== undefined) work.set(id, item);
     else skipped += 1;
   }
   return { work, skipped };
@@ -349,6 +362,7 @@ type Delivery = {
   repo: string;
   candidates: ReturnType<typeof indexCandidates>;
   claimed: Set<number>;
+  summarize: boolean;
 };
 
 function registerIssue(store: IndexStore, id: string, issue: number, details: { branch?: string; parentIssue?: number }): IndexStore {
@@ -360,11 +374,22 @@ function registerIssue(store: IndexStore, id: string, issue: number, details: { 
   });
 }
 
-function startAttempt(id: string, { window, observation }: SendWork, store: IndexStore, delivery: Delivery): IndexStore | undefined {
+function startAttempt(id: string, { window, observation, events }: SendWork, store: IndexStore, delivery: Delivery): IndexStore | undefined {
+  const reading: Reading = delivery.summarize
+    ? summarizeWindow(observation, events, runModel) : { state: "disabled" };
+  const labels = existingLabels(kindLabels(reading.summary?.kinds ?? []), delivery.repo);
+  if (labels === undefined) {
+    pendingWindow(id, "分類ラベルの一覧を取得できません。次回の送出で作成します。");
+    return undefined;
+  }
   const journal = attemptPath(id);
   writeState(journal, { windowId: id, repository: delivery.repository.origin + "/" + delivery.repository.slug });
   const pullRequest = resolveWindowPullRequest(window, observation.closedAt, (args) => gh([...args, "--repo", delivery.repo]));
-  const issue = createFeedbackIssue({ ...observation, ...pullRequest }, delivery.repository, delivery.repo, delivery.claimed);
+  const issue = createFeedbackIssue(
+    { ...observation, ...pullRequest, summaryState: reading.state, modelKinds: reading.summary?.kinds, droppedSections: reading.dropped },
+    reading.summary?.sections, labels,
+    delivery.repository, delivery.repo, delivery.claimed,
+  );
   if (issue === undefined) {
     pendingWindow(id, "作成応答を確認できません。次回は既存 Issue を照合します。");
     return undefined;
@@ -413,7 +438,7 @@ function saveDelivery(store: IndexStore, attempt: string | undefined, issue: num
 }
 
 function deliver(store: IndexStore, work: ReadonlyMap<string, SendWork | undefined>, attempts: ReadonlyMap<string, Attempt>,
-  retry: boolean): [number, number] {
+  retry: boolean, summarize: boolean): [number, number] {
   if (work.size === 0) return [0, 0];
   const repository = parseRepository(gh(["repo", "view", "--json", "url"]));
   const repo = repository.host + "/" + repository.slug;
@@ -422,7 +447,7 @@ function deliver(store: IndexStore, work: ReadonlyMap<string, SendWork | undefin
     `repos/${repository.slug}/issues?state=all&per_page=100`,
   ])));
   const claimed = new Set(store.entries.flatMap(({ feedbackIssue }) => feedbackIssue === undefined ? [] : [feedbackIssue]));
-  const delivery: Delivery = { repository, repo, candidates, claimed };
+  const delivery: Delivery = { repository, repo, candidates, claimed, summarize };
   let sent = 0;
   let pending = 0;
   for (const [id, item] of work) {
@@ -436,7 +461,7 @@ function deliver(store: IndexStore, work: ReadonlyMap<string, SendWork | undefin
   return [sent, pending];
 }
 
-function send(dryRun: boolean, transcriptsDir?: string, only?: string): void {
+function send(dryRun: boolean, summarize: boolean, transcriptsDir?: string, only?: string): void {
   const previous = readIndex();
   const attempts = readAttempts();
   const store = only === undefined ? retireCandidateComments(previous) : previous;
@@ -450,7 +475,7 @@ function send(dryRun: boolean, transcriptsDir?: string, only?: string): void {
   const uncertain = retired.filter((entry) => entry.feedbackIssue === undefined).length;
   const [sent, pending] = dryRun
     ? runDrySend(store, work, attempts)
-    : deliver(store, work, attempts, only !== undefined);
+    : deliver(store, work, attempts, only !== undefined, summarize);
   printSendResult(dryRun, sent, pending, retired.length, uncertain, skipped);
 }
 
@@ -466,10 +491,10 @@ function main(): void {
     return;
   }
   try {
-    if (mode.mode === "dry-run") return send(true, mode.transcripts);
+    if (mode.mode === "dry-run") return send(true, mode.summarize, mode.transcripts);
     if (!acquireSendLock()) return;
     try {
-      send(false, mode.transcripts, mode.mode === "retry" ? mode.windowId : undefined);
+      send(false, mode.summarize, mode.transcripts, mode.mode === "retry" ? mode.windowId : undefined);
     } finally {
       const owner = path.join(LOCK_DIR, "pid");
       if (readState(owner) === String(process.pid)) {

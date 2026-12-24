@@ -11,7 +11,7 @@ flowchart TB
     A["Window opens · SessionStart"] --> B["Work · marks and transcript accumulate locally"]
     B --> C["Window closes · /clear · manual compact · SessionEnd"]
     C --> D["Send to the window's feedback issue"]
-    D --> E["Weekly · deterministic tally"]
+    D --> E["Weekly · deterministic tally of observations and labels"]
     E --> F["Retro · a human decides what to absorb"]
     F --> G["Improvement lands, with an evaluation date"]
     G --> H["After 14 days · re-measure"]
@@ -104,13 +104,32 @@ input rather than the whole corpus — the deterministic pass selects the turns 
 a model sees any of them. Both halves matter: the narrowing is what makes the reading affordable,
 and the reading is what makes the narrowing worth doing.
 
-Automatic and default manual delivery publish window metadata and deterministic observations.
-An explicit preview sends selected excerpts from one verified Claude session to the configured
-external model and displays the result locally. People can add their own finding or classification.
-Model failure leaves the observation intact. A retired comment retry preserves the issue link.
+Turns that show friction are selected first: a correction, the turn before an interruption, the turn
+after a tool failure. Those turns alone do not say how the work and its skills were used, so ordinary
+turns fill the rest of the limit, those around a skill call first.
+
+Automatic and default manual delivery run that reading through the developer's own Claude CLI, and
+publish its prose and classification labels beside the deterministic observations. The selected
+excerpts go to the configured external model. A section that quotes one is dropped before
+publication, within the limits stated in [security.md](security.md#secrets), and
+`dropped_sections` counts them. When there is no reading, the
+issue carries the observations alone, and `summary_state` says why:
+
+| `summary_state` | Meaning |
+| --- | --- |
+| absent | A reading is present. An older issue may predate the field |
+| `no-candidates` | The session was read, and it held no human turn that could be passed to the model |
+| `failed` | The model could not be run, or its output was not publishable |
+| `missing` | No verified session record was available for the window |
+| `unsupported` | The client's sessions are counted but not summarized |
+| `disabled` | The run was given `--no-summary` |
+
+An explicit preview performs the same reading for one verified Claude session and displays it
+locally without publishing. People can add their own finding or classification. A retired comment retry preserves the issue link.
 An old retry with an unknown issue number is shown separately and skipped.
 
-Findings record which half produced them. A count and a reading are not equally strong evidence,
+Findings record which half produced them: `model_kinds` lists the classifications the model chose,
+or `none`. Where the field is present, a `feedback/*` label missing from it was added by a person. A count and a reading are not equally strong evidence,
 and a report that blurs them cannot be argued with.
 
 ## Issue and pull request comments are part of the input

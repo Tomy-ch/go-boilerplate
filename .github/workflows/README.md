@@ -532,7 +532,7 @@ failure.
 
 |Workflow|File|Trigger|Description|
 |---|---|---|---|
-|Closed Loop Weekly|`closed-loop-weekly.yaml`|weekly, or manual dispatch with a period|Collect the period's Feedback Issues, cluster them by their classification labels and score each cluster, into the run summary. Reads no model — every number comes from the observation blocks the issues already carry, and the workflow reads no conversation text|
+|Closed Loop Weekly|`closed-loop-weekly.yaml`|weekly, or manual dispatch with a period|Collect the period's Feedback Issues, cluster them by their classification labels and score each cluster, into the run summary. Calls no model and reads no session transcript — numbers come from the observation blocks and labels the issues already carry. The labels and the improvement proposals it prints may have been written by a model when the window was sent|
 
 It is scheduled rather than left to `make closed-loop-weekly` because the re-measurement is the
 step [ADR-0008](../../docs/adr/0008-agent-environment-alignment.md) makes the loop conditional on,

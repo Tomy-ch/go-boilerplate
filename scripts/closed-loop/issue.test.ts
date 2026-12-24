@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   BODY_SECTIONS,
+  containsObservationBlock,
   IMPROVEMENT_SECTION,
   issueTitle,
   parseObservation,
@@ -116,6 +117,15 @@ describe("renderBody", () => {
   });
 });
 
+describe("containsObservationBlock", () => {
+  describe("正常系", () => {
+    it("観測ブロックの開始だけを見分ける", () => {
+      expect(containsObservationBlock(renderObservation(obs()))).toBe(true);
+      expect(containsObservationBlock("```yaml\nkey: value\n```")).toBe(false);
+    });
+  });
+});
+
 describe("parseObservation", () => {
   describe("正常系", () => {
     it("書いたものをそのまま読み返せる", () => {
@@ -146,6 +156,24 @@ describe("parseObservation", () => {
       expect(parseObservation(renderBody(original))).toEqual(original);
     });
 
+    it.each(["disabled", "unsupported", "missing", "no-candidates", "failed"] as const)("要約が無い理由を往復できる (%s)", (summaryState) => {
+      const original = obs({ summaryState });
+      expect(parseObservation(renderObservation(original))).toEqual(original);
+    });
+
+    it("公開前に落とした節の数を往復できる", () => {
+      const original = obs({ droppedSections: 2 });
+      expect(parseObservation(renderObservation(original))).toEqual(original);
+    });
+
+    it("モデルが付けた分類を往復できる", () => {
+      const original = obs({ modelKinds: ["skill", "ai-misread"] });
+      expect(renderObservation(original)).toContain("model_kinds: skill,ai-misread");
+      expect(parseObservation(renderObservation(original))).toEqual(original);
+      expect(parseObservation(renderObservation(obs({ modelKinds: [] })))?.modelKinds).toEqual([]);
+      expect(parseObservation(renderObservation(obs()))?.modelKinds).toBeUndefined();
+    });
+
     it("H2 節に文章が書き足されても読み返せる", () => {
       const body = `${renderBody(obs({ toolCalls: 5 }))}\nここに AI が Friction を書く\n`;
       expect(parseObservation(body)?.toolCalls).toBe(5);
@@ -165,6 +193,11 @@ describe("parseObservation", () => {
     it("認識しない帰属状態は読み込まない", () => {
       const body = "```yaml closed-loop\nwindow_id: w1\nclient: claude\nbranch_state: 不明\npr_state: 不明\n```";
       expect(parseObservation(body)).toMatchObject({ branchState: undefined, prState: undefined });
+    });
+
+    it("認識しない要約の状態は読み込まない", () => {
+      const body = "```yaml closed-loop\nwindow_id: w1\nclient: claude\nsummary_state: 不明\n```";
+      expect(parseObservation(body)?.summaryState).toBeUndefined();
     });
 
     it("ブロックが閉じていなければ undefined を返す", () => {

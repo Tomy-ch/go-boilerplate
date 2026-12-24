@@ -7,15 +7,16 @@
  * 節約のためだけではなく、絞り込みが決定論なら「なぜこのターンが選ばれたか」を後から
  * 説明できるからでもあります。
  *
- * 選ぶのは 3 種類。人が是正した発話、中断の直前、ツールが失敗した直後。いずれも
+ * 先に選ぶのは 3 種類。人が是正した発話、中断の直前、ツールが失敗した直後。いずれも
  * 「うまくいかなかった瞬間」の代理指標であって、摩擦そのものではありません。だから
  * 見落としもします。取りこぼしを許してでも読む量を抑える、という判断です。
+ * 残りの枠は `selectMaterial` が経緯を読むための発話で埋めます。
  */
 
 import type { Event } from "./events";
 
 /** なぜこのターンが選ばれたか。AI へ渡す際に添える。 */
-export type CandidateReason = "corrective" | "before-interrupt" | "after-failure";
+export type CandidateReason = "corrective" | "before-interrupt" | "after-failure" | "around-skill" | "conversation";
 
 /** AI に読ませる 1 件。 */
 export type Candidate = {
@@ -64,6 +65,11 @@ export const INJECTED_MARKERS: readonly string[] = [
 ] as const;
 
 const INJECTED_PREFIXES = [
+  "<bash-input>",
+  "<bash-stdout>",
+  "<bash-stderr>",
+  "<local-command-stdout>",
+  "<local-command-stderr>",
   "[Subagent hand-back]",
   "Another Claude session sent a message:",
 ] as const;
@@ -124,6 +130,13 @@ export function excerpt(text: string, maxChars: number): string {
   return flat.length <= maxChars ? flat : `${flat.slice(0, maxChars)}…`;
 }
 
+type Prompt = Event & { readonly text: string };
+
+function readablePrompts(ordered: readonly Event[]): Prompt[] {
+  return ordered.filter((e): e is Prompt =>
+    e.kind === "prompt" && e.text !== undefined && e.text !== "" && !isInjected(e.text) && !looksSecret(e.text));
+}
+
 /**
  * 読ませる候補を選ぶ。
  *
@@ -141,29 +154,21 @@ export function selectCandidates(
   maxChars = 300,
 ): Candidate[] {
   const ordered = [...events].sort((a, b) => a.at - b.at);
-  const prompts = ordered.filter(
-    (e) =>
-      e.kind === "prompt" &&
-      e.text !== undefined &&
-      e.text !== "" &&
-      !isInjected(e.text) &&
-      // 秘密情報らしき本文は、どの選定理由に当たっても候補にしない。
-      !looksSecret(e.text),
-  );
+  const prompts = readablePrompts(ordered);
 
   const corrective: Candidate[] = [];
   const beforeInterrupt: Candidate[] = [];
   const afterFailure: Candidate[] = [];
   const taken = new Set<number>();
 
-  const push = (into: Candidate[], e: Event, reason: CandidateReason) => {
+  const push = (into: Candidate[], e: Prompt, reason: CandidateReason) => {
     if (taken.has(e.at)) return;
     taken.add(e.at);
-    into.push({ at: e.at, reason, text: excerpt(e.text as string, maxChars) });
+    into.push({ at: e.at, reason, text: excerpt(e.text, maxChars) });
   };
 
   for (const p of prompts) {
-    if (isCorrective(p.text as string)) push(corrective, p, "corrective");
+    if (isCorrective(p.text)) push(corrective, p, "corrective");
   }
 
   // 中断の直前の発話。何を止めたのかは、その手前で人が言ったことに書いてある。
@@ -181,4 +186,33 @@ export function selectCandidates(
   }
 
   return [...corrective, ...beforeInterrupt, ...afterFailure].slice(0, Math.max(limit, 0));
+}
+
+/**
+ * 1 窓ぶんの読解の材料を選ぶ。
+ *
+ * @remarks
+ * 上限を超える場合は、摩擦の兆候・スキル呼び出しの前後・通常の発話の順に残します。
+ * 返す順は時刻順です。
+ */
+export function selectMaterial(events: readonly Event[], limit: number, maxChars: number): Candidate[] {
+  const friction = selectCandidates(events, limit, maxChars);
+  const ordered = [...events].sort((a, b) => a.at - b.at);
+  const prompts = readablePrompts(ordered);
+  const aroundSkill = new Set<Prompt>();
+  for (const e of ordered) {
+    if (e.kind !== "skill_invoke") continue;
+    const before = prompts.findLast((p) => p.at <= e.at);
+    const after = prompts.find((p) => p.at > e.at);
+    if (before !== undefined) aroundSkill.add(before);
+    if (after !== undefined) aroundSkill.add(after);
+  }
+  const context = [...aroundSkill, ...prompts.filter((p) => !aroundSkill.has(p))]
+    .map((p): Candidate => ({
+      at: p.at,
+      reason: aroundSkill.has(p) ? "around-skill" : "conversation",
+      text: excerpt(p.text, maxChars),
+    }))
+    .filter((c) => !friction.some((f) => f.at === c.at && f.text === c.text));
+  return [...friction, ...context].slice(0, Math.max(limit, 0)).sort((a, b) => a.at - b.at);
 }

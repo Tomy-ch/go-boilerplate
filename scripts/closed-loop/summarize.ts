@@ -20,7 +20,7 @@ export type Summary = {
 
 const KINDS_LINE = /^kinds:\s*(.*)$/;
 
-/** 明示プレビュー用の観測・読解候補・出力形式を組み立てる。 */
+/** 観測・読解候補・出力形式から読解の問いを組み立てる。 */
 export function buildPrompt(observation: Observation, candidates: readonly Candidate[]): string {
   const lines: string[] = [
     "あなたは開発セッションの記録を読み、そこで何が摩擦になったかを言葉にする担当です。",
@@ -36,6 +36,8 @@ export function buildPrompt(observation: Observation, candidates: readonly Candi
   if (observation.toolCalls !== undefined) lines.push(`ツール呼び出し: ${observation.toolCalls}`);
   if (observation.toolFailures !== undefined) lines.push(`ツール失敗: ${observation.toolFailures}`);
   if (observation.interrupts !== undefined) lines.push(`中断: ${observation.interrupts}`);
+  const skills = Object.entries(observation.skills ?? {}).map(([name, count]) => `${name} ${count}`).join(", ");
+  if (skills !== "") lines.push(`スキル呼び出し: ${skills}`);
   for (const p of observation.phases) lines.push(`フェーズ ${p.from} → ${p.to}: ${p.sec} 秒`);
 
   lines.push("", "## 読解候補（機械が選んだ逐語の抜粋）", "");
@@ -57,8 +59,10 @@ export function buildPrompt(observation: Observation, candidates: readonly Candi
     ...BODY_SECTIONS.map((s) => `## ${s}`),
     "",
     "書き方:",
+    "- `around-skill` はスキル呼び出しの前後の発話、`conversation` は選別の条件に当たらない通常の発話で、それ自体は摩擦の証拠ではない。",
     "- 読み取れないことは書かない。候補に根拠が無い節は「該当なし」とだけ書く。",
-    "- Evidence には根拠の要旨か PR / コミットへの参照を置き、候補を逐語で引用しない。",
+    "- どの節でも候補を逐語で引用せず、要旨を自分の言葉で書く。引用を含む節は破棄される。",
+    "- Evidence には根拠の要旨か、このリポジトリの PR / コミットへの参照を置く。",
     "- Suggested Improvement は、対象（skill / rule / doc / ci / tool）が特定できる場合だけ書く。",
     "",
     "最後の行に、該当する分類をカンマ区切りで 1 行だけ出力してください。該当が無ければ空にすること。",
@@ -83,12 +87,12 @@ export function parseSummary(output: string): Summary | undefined {
   // Evidence に引用した逐語がたまたま `kinds:` で始まっていた場合に、その行が本文から抜かれる。
   const lastIndex = lines.map((l) => l.trim()).findLastIndex((l) => l !== "");
   const lastLine = lastIndex < 0 ? "" : (lines[lastIndex] as string).trim();
-  const kindLine = KINDS_LINE.exec(lastLine);
-
   const kindSet = new Set<string>(FINDING_KINDS);
+  const listed = (KINDS_LINE.exec(lastLine)?.[1] ?? lastLine).split(",").map((s) => s.trim());
   const kinds: FindingKind[] = [];
-  if (kindLine !== null) {
-    for (const k of (kindLine[1] as string).split(",").map((s) => s.trim())) {
+  // 接頭辞を省いて分類名だけを並べた行も分類として読む。本文に残すと、分類の無い窓として数えられる。
+  if (KINDS_LINE.test(lastLine) || listed.every((k) => kindSet.has(k))) {
+    for (const k of listed) {
       if (kindSet.has(k) && !kinds.includes(k as FindingKind)) kinds.push(k as FindingKind);
     }
     lines.splice(lastIndex, 1);
