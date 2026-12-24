@@ -395,6 +395,20 @@ describe("reevaluations", () => {
       expect(reevaluations(issues, 150, [completed, { ...completed, number: 101, completedAt: undefined }]))
         .toMatchObject([{ landedIssue: 1, landedAt: 120 }]);
     });
+
+    it("古い直接完了より新しい統合先の完了を着地にする", () => {
+      const issues = [tracked(1, ["skill"], { createdAt: 10, resolvedAt: 50, completed: true })];
+      expect(reevaluations(issues, 200, [completed])).toMatchObject([{ landedIssue: 100, landedAt: 100 }]);
+    });
+
+    it("同じ関心の統合先が複数完了した場合は最新の完了を、同時刻なら若い番号を着地にする", () => {
+      const issues = [tracked(1, ["skill"], { createdAt: 10 })];
+      const explicit = { ...completed, kinds: ["skill" as const] };
+      expect(reevaluations(issues, 200, [explicit, { ...explicit, number: 102, completedAt: 110 }, { ...explicit, number: 101 }]))
+        .toMatchObject([{ landedIssue: 102, landedAt: 110 }]);
+      expect(reevaluations(issues, 200, [{ ...explicit, number: 101 }, explicit, { ...explicit, number: 103 }]))
+        .toMatchObject([{ landedIssue: 100, landedAt: 100 }]);
+    });
   });
 
   describe("正常系", () => {
