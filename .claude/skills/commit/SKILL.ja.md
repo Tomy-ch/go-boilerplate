@@ -42,7 +42,7 @@ git rev-parse --verify REBASE_HEAD 2>/dev/null       # 進行中の rebase を�
 
 - 現在のブランチが `^(production|develop|staging|release/.+)$` に一致する。`CLAUDE.md` の git ルールにより、保護ブランチには決してコミットしない。ユーザーに知らせ、先に feature ブランチ（例: `feature/<issue-or-topic>`）を作るよう促す。
 - staged / unstaged の porcelain 出力が両方とも空。コミットするものが無い旨を伝えて停止する。
-- `MERGE_HEAD` / `CHERRY_PICK_HEAD` / `REBASE_HEAD` のいずれかが設定されている。リポジトリが操作の途中なので、先にそれを解決するよう促す。
+- `MERGE_HEAD` / `CHERRY_PICK_HEAD` / `REBASE_HEAD` のいずれかが設定されている。リポジトリが操作の途中なので、先にそれを解決するよう促す。開いているマージは、ここではなく `resolve-merge`（Step 6）が締める。
 
 ### マージ済み PR チェック（現在ブランチの PR が既にマージ済みなら新ブランチを推奨）
 

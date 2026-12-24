@@ -147,6 +147,9 @@ make go-lint && make go-test
 `make go-lint` / `make go-test` may be deferred to CI per this repository's local-gate load bands; say which
 gates you actually ran rather than implying all of them.
 
+Then search for uses of anything this branch removed or renamed: code that came with the base may still use the old
+name without a textual conflict.
+
 ## Step 6 — Two ways this ends
 
 The run ends in one of exactly two states. Which one is decided by whether anything non-mechanical is
@@ -192,7 +195,21 @@ already has a pull request:
 
 > 変更はローカルにコミット済みです。これらの変更をプルリクエストにプッシュしますか？
 
-Delegate the commit itself to `commit`, which splits and words it by the repository's convention.
+**How to commit depends on whether the merge is still open**, which `MERGE_HEAD` tells:
+
+- **Set** — the merge conflicted. Conclude it here; `commit` stops while `MERGE_HEAD` exists, and a merge cannot be
+  split. Stage the resolved and regenerated paths by name, then:
+
+  ```bash
+  test -z "$(git diff --name-only --diff-filter=U)" \
+    && ! git diff --cached --check | grep 'leftover conflict marker' \
+    && git commit --no-verify --no-edit
+  ```
+
+  It commits only when no path is unmerged and no staged marker is left. `--no-edit` keeps the message git wrote for the merge. `--no-verify` matches `commit`: Step 5 already ran the gates
+  or named the ones left to CI.
+- **Not set** — the merge was clean and git has already committed it. What Step 4 changed is an ordinary change:
+  delegate it to `commit`. With no change, there is nothing to commit.
 
 ## Do / Do NOT
 
@@ -225,4 +242,4 @@ Delegate the commit itself to `commit`, which splits and words it by the reposit
 - [ ] Gates run and named; deferred ones said to be deferred.
 - [ ] Ended in exactly one of the two states.
 - [ ] Anything left → markers intact, nothing committed, nothing offered, run stopped.
-- [ ] Nothing left → commit / push asked, never assumed; `commit` used for the commit itself.
+- [ ] Nothing left → commit / push asked, never assumed; an open merge concluded here, changes after a clean one through `commit`.
