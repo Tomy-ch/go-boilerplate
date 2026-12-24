@@ -37,13 +37,24 @@ let directory: string;
 beforeEach(() => { directory = mkdtempSync(path.join(os.tmpdir(), "closed-loop-test-")); });
 afterEach(() => { rmSync(directory, { recursive: true, force: true }); });
 
-function weeklyCommand(args: string[], destinations?: object[][], feedback?: object[]) {
+function weeklyCommand(args: string[], destinations?: object[][], feedback: object[][] | "failed" = [[]]) {
   const calls = path.join(directory, "gh-calls");
+  const feedbackFile = path.join(directory, "feedback.json");
+  writeFileSync(feedbackFile, JSON.stringify(feedback === "failed" ? [[]] : feedback));
   writeFileSync(path.join(directory, "gh"), `#!/bin/sh
 printf '%s %s\\n' "$1" "$2" >> "$FAKE_GH_CALLS"
 case "$1 $2" in
   'repo view') printf '%s\\n' '{"url":"https://github.com/example/feedback"}' ;;
-  'api --hostname') printf '%s\\n' "$FAKE_GH_DESTINATIONS" ;;
+  'api --hostname')
+    test "$3 $4 $5" = 'github.com --paginate --slurp' || exit 1
+    case "$6" in
+      'repos/example/feedback/issues?state=all&labels=feedback&sort=created&direction=asc&per_page=100')
+        cat "$FAKE_GH_FEEDBACK"
+        if [ "$FAKE_GH_FAILED" = yes ]; then echo 'page failed' >&2; exit 1; fi
+        ;;
+      *) test -n "$FAKE_GH_DESTINATIONS" && printf '%s\\n' "$FAKE_GH_DESTINATIONS" ;;
+    esac
+    ;;
   'issue view') test "$3 $4 $5" = '--repo github.com/example/feedback 7' && printf '%s\\n' '{"state":"OPEN","comments":[]}' ;;
   'issue comment') test "$3 $4 $5 $6" = '--repo github.com/example/feedback 7 --body' ;;
   'issue close') test "$3 $4 $5 $6 $7" = '--repo github.com/example/feedback 7 --reason duplicate' ;;
@@ -63,7 +74,8 @@ test "$*" = 'rev-parse --path-format=absolute --git-common-dir' && printf '%s\\n
       PATH: `${directory}${path.delimiter}${process.env.PATH ?? ""}`,
       FAKE_GH_CALLS: calls,
       FAKE_GH_DESTINATIONS: JSON.stringify(destinations ?? []),
-      FAKE_GH_FEEDBACK: args.includes("--consolidate") ? "" : JSON.stringify(feedback ?? []),
+      FAKE_GH_FEEDBACK: feedbackFile,
+      FAKE_GH_FAILED: feedback === "failed" ? "yes" : "no",
       FAKE_GIT_DIR: directory,
     },
   });
@@ -420,18 +432,19 @@ describe("consolidationStatus", () => {
       const { output, calls } = weeklyCommand([]);
 
       expect(output).toContain("Feedback Issue 0 件");
-      expect(calls).toEqual(["issue list", "repo view", "api --hostname"]);
+      expect(calls).toEqual(["repo view", "api --hostname", "repo view", "api --hostname"]);
     });
 
     it("統合先の完了日を使い、再開中と重複クローズを着地から除く", () => {
-      const feedback = [7, 8].map((number) => ({
+      const feedback = [[7, 8].map((number) => ({
         number,
+        title: "feedback",
         body: renderObservation({ windowId: "w" + number, client: "claude", phases: [] }),
-        createdAt: number === 7 ? "2026-01-01T00:00:00Z" : "2026-01-20T00:00:00Z",
-        closedAt: number === 7 ? "2026-01-02T00:00:00Z" : null,
-        stateReason: number === 7 ? "DUPLICATE" : null,
+        created_at: number === 7 ? "2026-01-01T00:00:00Z" : "2026-01-20T00:00:00Z",
+        closed_at: number === 7 ? "2026-01-02T00:00:00Z" : null,
+        state_reason: number === 7 ? "duplicate" : null,
         labels: [{ name: "feedback/skill" }],
-      }));
+      }))];
       const destination = {
         number: 100,
         body: renderIntegrationBody(concerns[0]),
@@ -449,7 +462,30 @@ describe("consolidationStatus", () => {
         issues: 1,
         reevaluations: [{ key: "skill", landedIssue: 100, recurred: [8], due: true }],
       });
-      expect(calls).toEqual(["issue list", "repo view", "api --hostname"]);
+      expect(calls).toEqual(["repo view", "api --hostname", "repo view", "api --hostname"]);
+    });
+
+    it("201件目を含む全ページを集計し、範囲外と PR を混ぜない", () => {
+      const args = ["--from", "2026-09-01", "--to", "2026-09-01", "--json"];
+      const body = renderObservation({ windowId: "weekly-fixture", client: "claude", phases: [] });
+      const issue = (number: number, created_at = "2026-08-31T15:00:00Z") => ({
+        number, title: "feedback", body, created_at, closed_at: null, state_reason: null,
+        labels: [{ name: "feedback/skill" }],
+      });
+      const rows = Array.from({ length: 201 }, (_, index) => issue(index + 1));
+      const pages = [
+        rows.slice(0, 100),
+        rows.slice(100, 200),
+        [issue(201), issue(202, "2026-09-01T15:00:00Z"), { ...issue(203), pull_request: {} }],
+      ];
+      const { output } = weeklyCommand(args, undefined, pages);
+      const report = JSON.parse(output) as { issues: number; clusters: { issues: number[] }[] };
+      expect(report.issues).toBe(201);
+      expect(report.clusters[0]?.issues).toContain(201);
+    });
+
+    it("ページの取得に失敗した場合は正常な集計を返さない", () => {
+      expect(() => weeklyCommand(["--json"], undefined, "failed")).toThrow("page failed");
     });
 
     it("ステータス表示は統合の指定が併記されても保存計画を作らない", () => {

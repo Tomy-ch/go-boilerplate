@@ -160,6 +160,24 @@ describe("clusterIssues", () => {
       expect(c?.recurrence).toBe(1);
     });
 
+    it("未分類は件数と影響を維持し、反復点を加えない", () => {
+      const clusters = clusterIssues([
+        issue(1, [], { toolFailures: 1 }),
+        issue(2, []),
+        issue(3, ["skill"]),
+        issue(4, ["skill"]),
+      ]);
+      expect(clusters.find((c) => c.key === UNCLASSIFIED)).toMatchObject({
+        frequency: 2,
+        impact: 1,
+        issues: [1, 2],
+        isRecurring: false,
+        recurrence: 0,
+        score: 2 * DEFAULT_WEIGHTS.frequency + DEFAULT_WEIGHTS.impact,
+      });
+      expect(clusters.find((c) => c.key === "skill")?.isRecurring).toBe(true);
+    });
+
     it("影響と人間の介入を合算する", () => {
       const [c] = clusterIssues([
         issue(1, ["skill"], { toolFailures: 10, interrupts: 2 }),
@@ -230,6 +248,16 @@ describe("waitDominated", () => {
         });
       expect(waitDominated([mk(9), mk(2)])).toEqual([2, 9]);
     });
+
+    it("PR 作成前10分とマージ待ち30分を比較し、マージ後60分は除く", () => {
+      const phases = [
+        { from: "openedAt", to: "commitAt", sec: 420 },
+        { from: "commitAt", to: "prOpenedAt", sec: 180 },
+        { from: "prOpenedAt", to: "mergedAt", sec: 1800 },
+        { from: "mergedAt", to: "closedAt", sec: 3600 },
+      ];
+      expect(waitDominated([issue(1, [], { phases })])).toEqual([1]);
+    });
   });
 
   describe("異常系", () => {
@@ -255,6 +283,22 @@ describe("waitDominated", () => {
 
     it("待ち時間が観測できなければ挙げない", () => {
       expect(waitDominated([issue(1, [], { phases: [{ from: "openedAt", to: "commitAt", sec: 10 }] })])).toEqual([]);
+    });
+
+    it("PR 作成前の作業時間が欠測なら挙げない", () => {
+      const phases = [
+        { from: "prOpenedAt", to: "mergedAt", sec: 1800 },
+        { from: "mergedAt", to: "closedAt", sec: 300 },
+      ];
+      expect(waitDominated([issue(1, [], { phases })])).toEqual([]);
+    });
+
+    it("負のマージ待ち時間なら挙げない", () => {
+      const phases = [
+        { from: "openedAt", to: "prOpenedAt", sec: 100 },
+        { from: "prOpenedAt", to: "mergedAt", sec: -300 },
+      ];
+      expect(waitDominated([issue(1, [], { phases })])).toEqual([]);
     });
 
     it("負の区間を実装時間に数えない", () => {
@@ -378,6 +422,23 @@ describe("reevaluations", () => {
         1_000_000,
       );
       expect(r[0]?.landedIssue).toBe(2);
+    });
+
+    it("再計測の基準日より後の完了と再発を除き、境界の観測は含める", () => {
+      const r = reevaluations(
+        [
+          tracked(1, ["skill"], { createdAt: 10, resolvedAt: 100, completed: true }),
+          tracked(2, ["skill"], { createdAt: 30, resolvedAt: 301, completed: true }),
+          tracked(3, ["skill"], { createdAt: 300 }),
+          tracked(4, ["skill"], { createdAt: 301 }),
+          tracked(5, ["ci"], { createdAt: 10, resolvedAt: 300, completed: true }),
+        ],
+        300,
+      );
+      expect(r.map(({ landedIssue, recurred }) => ({ landedIssue, recurred }))).toEqual([
+        { landedIssue: 1, recurred: [3] },
+        { landedIssue: 5, recurred: [] },
+      ]);
     });
 
     it("再発が多い鍵を先に並べる", () => {

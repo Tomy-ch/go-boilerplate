@@ -1,20 +1,6 @@
 name: Markdown Lint
 
 on:
-  pull_request:
-    paths:
-      - 'scripts/lib/**'
-      - 'scripts/package.json'
-      - 'scripts/pnpm-lock.yaml'
-      - '.makefiles/markdown/lint.mk'
-      - 'makefile'
-      - 'mise.toml'
-      - 'mise.tool.toml'
-      - '.github/workflows/md-lint.yaml'
-      - '.github/actions/setup-mise/**'
-      - '.markdownlint*'
-      - 'scripts/mermaid-lint/**'
-      - '**.md'
   workflow_call:
     inputs:
       check:
@@ -31,7 +17,7 @@ concurrency:
 
 jobs:
   md-lint:
-    name: ${{ inputs.check == 'references' && 'Document References' || 'Markdown Format' }}
+    name: ${{ inputs.check == 'pull-request' && 'Markdown and Document References' || inputs.check == 'references' && 'Document References' || 'Markdown Format' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -87,6 +73,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
 
       - name: Setup mise and required tools
         uses: ./.github/actions/setup-mise
@@ -102,27 +89,36 @@ jobs:
         shell: bash
         env:
           CHECK: ${{ inputs.check || 'format' }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
           set -uo pipefail
 
+          check() {
+            local mode=$1 target=$2 code
+            make "$target" 2>&1 | tee "/tmp/md-lint-$mode.log"
+            code=${PIPESTATUS[0]}
+            if [ "$code" -eq 0 ]; then
+              echo "${mode}_status=success" >> "$GITHUB_OUTPUT"
+              echo "${mode}_title=## ✅ Markdown ($mode): PASS" >> "$GITHUB_OUTPUT"
+            else
+              echo "${mode}_status=failure" >> "$GITHUB_OUTPUT"
+              echo "${mode}_title=## ❌ Markdown ($mode): FAIL" >> "$GITHUB_OUTPUT"
+            fi
+          }
+
           case "$CHECK" in
-            format) target=md-format-lint-ci ;;
-            references) target=md-reference-lint-ci ;;
+            format) check format md-format-lint-ci ;;
+            references) check references md-reference-lint-ci ;;
+            pull-request)
+              if decision=$(sh scripts/markdown-format-needed.sh "$PR_HEAD") && [ "$decision" = skip ]; then
+                echo 'format_status=skipped' >> "$GITHUB_OUTPUT"
+              else
+                check format md-format-lint-ci
+              fi
+              check references md-reference-lint-ci
+              ;;
             *) exit 1 ;;
           esac
-          make "$target" 2>&1 | tee /tmp/md-lint.log
-
-          code=${PIPESTATUS[0]}
-
-          if [ "$code" -eq 0 ]; then
-            echo "status=success" >> "$GITHUB_OUTPUT"
-            echo "title=## ✅ Markdown ($CHECK): PASS" >> "$GITHUB_OUTPUT"
-          else
-            echo "status=failure" >> "$GITHUB_OUTPUT"
-            echo "title=## ❌ Markdown ($CHECK): FAIL" >> "$GITHUB_OUTPUT"
-          fi
-
-          exit 0
 
       # The checkout must be as clean as it was before the lint, or a later reader cannot tell a
       # real drift from this job's own leftovers. `scripts/node_modules` is ignored, so anything
@@ -130,18 +126,42 @@ jobs:
       - name: Verify the working tree is clean
         run: git status --porcelain --untracked-files=all | tee /tmp/md-lint-dirty.log && test ! -s /tmp/md-lint-dirty.log
 
-      - name: Comment Markdown lint result on PR
+      - name: Comment Markdown format result on PR
+        if: always() && github.event_name == 'pull_request' && steps.md-lint.outputs.format_status != 'skipped'
+        continue-on-error: true
+        uses: ./.github/actions/upsert-pr-comment
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          marker: '<!-- md-lint-result -->'
+          status: ${{ steps.md-lint.outputs.format_status }}
+          title: "${{ steps.md-lint.outputs.format_title || '## ⚠️ Markdown (format): CUT OFF (no result produced)' }}"
+          body-file: /tmp/md-lint-format.log
+          details-summary: 'md-lint log'
+
+      - name: Comment document reference result on PR
         if: always() && github.event_name == 'pull_request'
         continue-on-error: true
         uses: ./.github/actions/upsert-pr-comment
         with:
           github-token: ${{ secrets.GITHUB_TOKEN }}
-          marker: ${{ inputs.check == 'references' && '<!-- doc-reference-lint-result -->' || '<!-- md-lint-result -->' }}
-          status: ${{ steps.md-lint.outputs.status }}
-          title: "${{ steps.md-lint.outputs.title || '## ⚠️ Markdown Lint: CUT OFF (no result produced)' }}"
-          body-file: /tmp/md-lint.log
+          marker: '<!-- doc-reference-lint-result -->'
+          status: ${{ steps.md-lint.outputs.references_status }}
+          title: "${{ steps.md-lint.outputs.references_title || '## ⚠️ Markdown (references): CUT OFF (no result produced)' }}"
+          body-file: /tmp/md-lint-references.log
           details-summary: 'md-lint log'
 
       - name: Fail if Markdown lint failed
-        if: always() && steps.md-lint.outputs.status != 'success'
-        run: exit 1
+        if: always()
+        env:
+          CHECK: ${{ inputs.check || 'format' }}
+          FORMAT: ${{ steps.md-lint.outputs.format_status }}
+          REFERENCES: ${{ steps.md-lint.outputs.references_status }}
+        run: |
+          case "$CHECK" in
+            format) [ "$FORMAT" = success ] ;;
+            references) [ "$REFERENCES" = success ] ;;
+            pull-request)
+              [ "$REFERENCES" = success ] && { [ "$FORMAT" = success ] || [ "$FORMAT" = skipped ]; }
+              ;;
+            *) exit 1 ;;
+          esac

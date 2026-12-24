@@ -15,6 +15,7 @@ name: OpenAPI Security
 on:
   pull_request:
     paths:
+      - '.github/actions/setup-mise/**'
       - '.github/workflows/openapi-security.yaml'
       - '.spectral.yaml'
       - 'openapi/**.yaml'

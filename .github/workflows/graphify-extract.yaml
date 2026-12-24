@@ -1,8 +1,5 @@
 name: Graphify Extract
 
-# The semantic half of the graph: extraction over documents, which needs a model. This is the only
-# job here that runs an assistant with `contents: write`, which is why it is a separate workflow
-# from `graphify-sync.yaml`, and manual only.
 # Background: .github/workflows/README.md § Notes.
 on:
   workflow_dispatch:
@@ -24,8 +21,7 @@ jobs:
 
     permissions:
       actions: read
-      contents: write
-      pull-requests: write
+      contents: read
       # `claude-code-action` reaches GitHub through a token it mints itself, by exchanging this
       # workflow's OIDC identity with the Claude GitHub App. Without the permission the exchange
       # fails and the action stops before the model runs. It grants no repository access of its
@@ -103,7 +99,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # Full history lets graphify-pending resolve the seed's semantic diff base or the legacy cache commit.
+          # Full history is needed to count changes from the seed's semantic diff base.
           fetch-depth: 0
 
       - name: Setup mise and required tools
@@ -120,8 +116,6 @@ jobs:
           go-version-file: go.mod
           cache: false
 
-      # Install from the lockfile, not a fresh install: the pinned build is what makes the prompt
-      # match `.agents/graphify/spec-pin.toml`, which the next step verifies.
       - name: Install the graphify skill from the lockfile
         if: steps.config.outputs.configured == 'true'
         run: bash .claude/scripts/bootstrap-external-skills.sh
@@ -179,10 +173,10 @@ jobs:
           claude_args: --allowedTools Agent,Bash,Read,Write,Edit,Glob,Grep
           prompt: |
             Run `/graphify --update` on this repository, then stop.
-            Do not commit, push, or open a pull request — a later step handles that.
+            Do not commit, push, or open a pull request.
             Do not edit any file outside `graphify-out/`.
 
-      - name: Verify the refreshed artifacts stay portable
+      - name: Check that Graphify output is untracked
         if: steps.config.outputs.configured == 'true'
         run: make graphify-check
 
@@ -245,77 +239,3 @@ jobs:
           path: tmp/graphify-share/publish/graphify-seed/
           if-no-files-found: error
           retention-days: 90
-
-      - name: Detect changes
-        if: steps.config.outputs.configured == 'true'
-        id: diff
-        run: |
-          set -euo pipefail
-          git add -A -- graphify-out
-          if git diff --cached --quiet; then
-            echo "has_diff=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "has_diff=true" >> "$GITHUB_OUTPUT"
-          fi
-
-      # The secrets context is unavailable in `if:`, hence the detour through a run step output.
-      - name: Check auto-PR app credentials
-        id: app-config
-        if: steps.config.outputs.configured == 'true' && steps.diff.outputs.has_diff == 'true'
-        env:
-          AUTO_PR_APP_ID: ${{ secrets.AUTO_PR_APP_ID }}
-          AUTO_PR_APP_PRIVATE_KEY: ${{ secrets.AUTO_PR_APP_PRIVATE_KEY }}
-        run: |
-          set -euo pipefail
-          if [ -n "${AUTO_PR_APP_ID}" ] && [ -n "${AUTO_PR_APP_PRIVATE_KEY}" ]; then
-            echo 'configured=true' >> "${GITHUB_OUTPUT}"
-          else
-            echo '::warning::AUTO_PR_APP_ID / AUTO_PR_APP_PRIVATE_KEY are not configured; the pull request is opened with GITHUB_TOKEN, whose events start no workflow, so its required checks never report and the merge stays blocked.'
-            echo 'configured=false' >> "${GITHUB_OUTPUT}"
-          fi
-
-      # A pull request opened with GITHUB_TOKEN starts no workflow run at all — GitHub suppresses
-      # the events that token raises, to stop a workflow from triggering itself — so every required
-      # context stays unreported and the merge blocks with nothing to wait for. An app token is a
-      # separate identity, and the events it raises are ordinary ones.
-      - name: Mint the auto-PR app token
-        id: app-token
-        if: steps.config.outputs.configured == 'true' && steps.diff.outputs.has_diff == 'true' && steps.app-config.outputs.configured == 'true'
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
-        with:
-          app-id: ${{ secrets.AUTO_PR_APP_ID }}
-          private-key: ${{ secrets.AUTO_PR_APP_PRIVATE_KEY }}
-          # An installation token carries the app's whole permission set unless it is narrowed here.
-          # Pushing the branch and opening the pull request is the entire job.
-          permission-contents: write
-          permission-pull-requests: write
-
-      - name: Create PR
-        if: steps.config.outputs.configured == 'true' && steps.diff.outputs.has_diff == 'true'
-        uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
-        with:
-          # Falls back to GITHUB_TOKEN when the app is not configured: the pull request still opens,
-          # it just carries no checks. A skipped step leaves an empty output, which is falsy, so the
-          # fallback is reached exactly when the token was not minted.
-          token: ${{ steps.app-token.outputs.token || github.token }}
-          commit-message: "Chore: sync semantic graph"
-          branch: auto/graphify-update/${{ github.ref_name }}
-          base: ${{ github.ref_name }}
-          title: "Chore: sync semantic graph"
-          body: |
-            ## 🤖 Semantic Graph Sync
-
-            Semantic extraction over the documents that changed since the last run, produced by
-            `/graphify --update` with the prompt `.agents/graphify/spec-pin.toml` pins.
-
-            ### 📦 Included outputs
-            - `graphify-out/graph.json` (+ `GRAPH_REPORT.md`)
-            - `graphify-out/nodes.json` / `edges.json` / `metadata.json`
-            - `graphify-out/cache/semantic/` — new entries, keyed by content, additive
-            - `graphify-out/manifest.json` — its `mtime` values are the runner's, so the whole file
-              changes even where the content hashes did not
-
-            ### ⚠️ Review note
-            The node and edge text is model output. It describes the documents rather than changing
-            behaviour, so a diff review here is about whether the description is right, not whether
-            the code still works.

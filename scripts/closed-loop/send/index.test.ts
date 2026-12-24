@@ -43,6 +43,7 @@ beforeEach(() => {
   fs.writeFileSync(path.join(mark, "openedAt"), "100\n");
   fs.writeFileSync(path.join(mark, "commitAt"), "150\n");
   fs.writeFileSync(path.join(mark, "closedAt"), "200\n");
+  fs.writeFileSync(path.join(mark, "claudeSessionId"), "s1\n");
   index = path.join(root, ".agents/private/closed_loop_index.json");
   fs.mkdirSync(path.dirname(index), { recursive: true });
   fs.mkdirSync(bin);
@@ -240,6 +241,15 @@ describe("Closed-loop 送出 CLI", () => {
     expect(result.stdout).toContain("送出予定 1 件");
     expect(recordedCalls().map(({ name }) => name)).toEqual(["git", "git"]);
     expect(fs.existsSync(index)).toBe(false);
+  });
+
+  it("同じ checkout で並行した別の Claude セッションを送出に含めない", () => {
+    const other = { cwd: root, timestamp: new Date(140_000).toISOString(), sessionId: "s2" };
+    fs.writeFileSync(path.join(transcripts, "s2.jsonl"), JSON.stringify({
+      ...other, type: "assistant", message: { content: [{ type: "tool_use", name: "Bash" }] },
+    }));
+    expect(invoke(["--transcripts", transcripts]).status).toBe(0);
+    expect(createCalls()[0].args[7]).toContain("tool_calls: 3");
   });
 
   it("明示要約はモデル結果を手元に表示し、失敗や混在指定で送出しない", () => {

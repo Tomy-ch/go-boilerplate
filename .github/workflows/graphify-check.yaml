@@ -3,6 +3,7 @@ name: Graphify Check
 on:
   pull_request:
     paths:
+      - 'graphify-out'
       - 'graphify-out/**'
       - '.gitignore'
       - '.agents/graphify/spec-pin.toml'
@@ -76,9 +77,6 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # The base ref must be resolvable for the BASE diff; the default shallow checkout
-          # leaves it a bad object and the step degrades to "no output changed".
-          fetch-depth: 0
 
       - name: Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
@@ -86,22 +84,13 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Check tracked graphify artifacts carry no machine-local paths
+      - name: Check that Graphify output is untracked
         id: graphify
         shell: bash
-        env:
-          # BASE is passed only for a feature branch merging into a release line: a promotion
-          # (release -> develop / staging / production) legitimately carries the graph forward, and
-          # the sync branch is where the update is produced in the first place. A base that has no
-          # output yet is the tool's own exception — the introduction conflicts with nothing.
-          BASE_REF: ${{ github.event_name == 'pull_request'
-            && startsWith(github.base_ref, 'release/')
-            && !startsWith(github.head_ref, 'auto/graphify-update/')
-            && format('origin/{0}', github.base_ref) || '' }}
         run: |
           set +e
 
-          make graphify-check BASE="${BASE_REF}" 2>&1 | tee /tmp/graphify-check.log
+          make graphify-check 2>&1 | tee /tmp/graphify-check.log
 
           code=${PIPESTATUS[0]}
 
@@ -127,6 +116,6 @@ jobs:
           body-file: /tmp/graphify-check.log
           details-summary: 'graphify-check log'
 
-      - name: Fail if a tracked artifact is machine-local
+      - name: Fail if Graphify output is tracked
         if: always() && steps.graphify.outputs.status != 'success'
         run: exit 1

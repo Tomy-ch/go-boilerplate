@@ -31,6 +31,8 @@ export type Window = {
   readonly id: string;
   readonly marks: Readonly<Record<string, readonly number[]>>;
   readonly codexTranscript?: string;
+  readonly codexSessionId?: string;
+  readonly claudeSessionId?: string;
 };
 
 /** 隣り合う 2 つのマーカーが張る区間。 */
@@ -215,8 +217,11 @@ export function collectWindows(read: MarksReader): Window[] {
           // 読めないファイルは無いものとして扱う
         }
       }
-      const window = toWindow(id, files);
-      const codexTranscript = files.codexTranscript?.trim();
-      return codexTranscript === undefined ? window : { ...window, codexTranscript };
+      return {
+        ...toWindow(id, files),
+        codexTranscript: files.codexTranscript?.trim(),
+        codexSessionId: files.codexSessionId?.trim(),
+        claudeSessionId: files.claudeSessionId?.trim(),
+      };
     });
 }

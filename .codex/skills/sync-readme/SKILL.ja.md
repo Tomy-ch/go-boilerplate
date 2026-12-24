@@ -75,9 +75,8 @@ AGENTS.md の "Exception: Skill Execution" 節に基づき、このスキル実�
 
 スキル実行中でも保護対象として維持されるもの:
 
-- `AGENTS.md` / `AGENTS.md`
+- `AGENTS.md`
 - 生成ファイル（`**/*.gen.go`, `*.sql.go`, `*_mock.go`, `**/openapi.gen.yaml`, `docs/` 配下の生成物）
-- `.codex/settings.json` の `permissions.deny` に列挙された任意のパス
 - スコープルート配下のその他全ファイル／ディレクトリ（読み取りはするが書き込みはしない）
 
 ## 実行ステップ

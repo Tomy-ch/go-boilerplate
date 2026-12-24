@@ -516,21 +516,14 @@ the user's credentials. A container reaches neither.
 ## `.makefiles/graphify` group
 
 [graphify](https://github.com/graphify/graphify) turns the repository into a knowledge graph under
-`graphify-out/`. That directory mixes two kinds of file: artifacts that mean the same thing in any
-checkout, and state that only means something on the machine that produced it — the extraction cache
-builds node IDs from the paths it was handed, so an absolute run bakes the host's user name into
-them. `.gitignore` therefore whitelists the artifacts rather than listing what to ignore, and these
-targets keep the two apart.
+the ignored Graphify output directory. Actions publishes a reader bundle and a regeneration seed.
+The seed carries the manifest and the pinned semantic cache. The AST cache and machine-specific
+state stay on the machine that produced them. The artifact check rejects unexpected files and
+machine-local paths before publication.
 
-The semantic cache is the one part of `cache/` that is shared: its keys are content hashes, so it
-saves re-running LLM extraction on a full rebuild. What it is *not* keyed by is the extraction prompt
-that produced its contents. That prompt ships with graphify, so pinning the build is what makes it a
-property of `python/graphify.in` rather than of whoever happened to run it — the `python_tool_runner`
-image for the deterministic half, and `UV_CONSTRAINT` pointed at the lockfile for the extraction
-workflow, whose skill would otherwise resolve its own interpreter from the newest release on PyPI.
-[`.agents/graphify/spec-pin.toml`](../.agents/graphify/spec-pin.toml) records the resulting
-fingerprint so CI can check a committed cache without installing graphify at all, and
-`graphify-check` refuses one baked by anything else.
+The extraction prompt ships with the locked Graphify version.
+[`.agents/graphify/spec-pin.toml`](../.agents/graphify/spec-pin.toml) records its fingerprint,
+which identifies the semantic cache namespace accepted by the artifact check.
 
 The build splits along what needs a model, and the two halves are produced in different places.
 `graphify update` re-extracts changed code with tree-sitter, is deterministic, and runs unattended on
@@ -539,9 +532,8 @@ an assistant, so it is manual: dispatch the `Graphify Extract` workflow, which i
 and runs on the repository's own token.
 
 The publish targets are `production`, `release/*`, and `hotfix/*` once the workflow is present on the
-branch. During the migration, Git tracking and the existing update PR continue alongside the
-90-day Actions artifacts. Use the authenticated host GitHub CLI to get the shared graph without
-a model API key:
+branch. Actions retains the artifacts for 90 days. The authenticated host GitHub CLI can fetch the
+shared graph without a model API key:
 
 ```sh
 make graphify-source-branch
@@ -560,15 +552,14 @@ generation commit, and the confirmed semantic commit when available. Compare tho
 the worktree base to judge freshness. The download prints the Actions run ID and writes the graph
 under `graphify-out/shared/`, which is already ignored. A failed download preserves the previous
 copy. If no artifact remains, dispatch Graphify Sync against the public branch to regenerate
-structure without a model. A manual Sync can start from the checked-out graph or from structure
+structure without a model. A manual Sync can start from structure
 when the recent run search reaches its limit without a usable seed. Graphify Extract remains
 the manual path to refresh semantics.
 
 Running it locally instead is the escape hatch, not the default — the extraction is `/graphify
 --update` in your own assistant session, so it spends *your* plan quota rather than the project's,
 and there is deliberately no make target for it because make cannot invoke an assistant command. A
-local run refreshes your working copy only: `graphify-check BASE=<ref>` rejects a feature branch that
-carries the output, so the shared graph still comes from the release line. The manifest keeps an `ast_hash` and a `semantic_hash`
+local run refreshes your working copy. The manifest keeps an `ast_hash` and a `semantic_hash`
 per file precisely so the deterministic half can run as often as it likes without stamping the
 semantic side — pending doc work accumulates rather than being masked. `make graphify-pending`
 reads that accumulation and reports it in changed lines rather than file count, because a typo fix
@@ -580,10 +571,9 @@ and a rewritten ADR are not the same amount of work to re-extract.
 | `make graphify-fetch` | Fetches the latest valid successful shared graph and matching metadata. | Uses the host Git and GitHub CLI. Saves to `graphify-out/shared/`. |
 | `make graphify-update` | Re-extracts the code files whose content changed into `graph.json`. Deterministic and needs no model. | Invokes `make graphify-update-ci` inside the `python_tool_runner` container. The graph is updated on the release line by `graphify-sync.yaml`; locally this keeps your own working copy current. |
 | `make graphify-export` | Converts `graphify-out/graph.json` into the deterministic `nodes.json` / `edges.json` / `metadata.json` triple. | Invokes `make graphify-export-ci` inside the `go_tool_runner` container. |
-| `make graphify-check` | Verifies that nothing outside the whitelist is tracked, that no tracked artifact carries an absolute path from the machine that produced it, and that the tracked semantic cache belongs to the extraction prompt `.agents/graphify/spec-pin.toml` pins. | Runs on the host: the subject is the git index, not a toolchain. Called from the `pre-commit` hook and the `Graphify Check` workflow. |
+| `make graphify-check` | Verifies that Git tracks no Graphify output. | Runs on the host: the subject is the git index, not a toolchain. Called from the `pre-commit` hook and the `Graphify Check` workflow. |
 | `make graphify-check SPEC=<path>` | Also fingerprints the given `extraction-spec.md` and fails when it differs from the pin. | Run before an extraction. The prompt lives in the assistant's skill directory, which `bootstrap-external-skills.sh` writes into the checkout, so the extraction workflow verifies it there as well. |
-| `make graphify-check BASE=<ref>` | Also fails when the diff against `<ref>` touches the output directory. | Used by the pull-request gate: the graph is a single blob that conflicts between concurrent branches, so its updates stay on the release line. |
-| `make graphify-pending` | Reports how much semantic extraction is waiting: which documents changed since the last extraction, and by how many lines. | Reports only, never fails. The threshold is `GRAPHIFY_PENDING_THRESHOLD` (default 3000 changed lines, about 3% of the ~92,500-line document corpus) and exists to inform the decision to run `/graphify --update`, which needs a model no workflow here can start. The count and the per-file breakdown are printed on every run regardless, so a small but consequential rewrite is still visible below the threshold. |
+| `make graphify-pending` | Reports how much semantic extraction is waiting: which documents changed since the last extraction, and by how many lines. | Reports only, never fails. The threshold is `GRAPHIFY_PENDING_THRESHOLD` (default 3000 changed lines, about 3% of the ~92,500-line document corpus) and exists to inform the decision to run `/graphify --update`, which needs a model. The count and the per-file breakdown are printed on every run regardless, so a small but consequential rewrite is still visible below the threshold. |
 | `make graphify-update-ci` | Runs `graphify update .` directly. | CI target. The scan root is passed explicitly because graphify would otherwise recover it from `graphify-out/.graphify_root`, which holds a host path and is not tracked. |
 | `make graphify-export-ci` | Runs the export directly with `go run ./scripts/graphify-export`. | CI target |
 
