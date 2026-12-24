@@ -7,6 +7,7 @@ const window: Observation = { windowId: "w1", client: "claude", openedAt: 100, c
 const event: Event = {
   client: "claude", kind: "prompt", at: 150, sessionId: "s1", text: "違う、合成の作業記録です",
 };
+const calm: Event = { ...event, at: 160, text: "進めてください" };
 
 describe("summarizeWindow", () => {
   describe("正常系", () => {
@@ -15,13 +16,26 @@ describe("summarizeWindow", () => {
       expect(summarizeWindow(window, [event], model))
         .toEqual({ summary: { sections: { Friction: "手戻りがあった" }, kinds: ["skill"] } });
     });
+
+    it("摩擦の兆候が無い窓では通常の発話を材料に読解する", () => {
+      const model = vi.fn<(prompt: string) => string>(() => "## Outcome\n作業が完了した\n\nkinds:");
+      expect(summarizeWindow(window, [calm], model))
+        .toEqual({ summary: { sections: { Outcome: "作業が完了した" }, kinds: [] } });
+      expect(model.mock.calls[0]?.[0]).toContain("- `conversation`\n  > 進めてください");
+    });
+
+    it("摩擦の兆候がある窓では通常の発話を渡さない", () => {
+      const model = vi.fn<(prompt: string) => string>(() => "## Friction\n手戻りがあった\n\nkinds:");
+      summarizeWindow(window, [event, calm], model);
+      expect(model.mock.calls[0]?.[0]).not.toContain("進めてください");
+    });
   });
 
   describe("異常系", () => {
     it.each([
       ["unsupported", { ...window, client: "codex" }, [event]],
       ["missing", window, undefined],
-      ["no-candidates", window, [{ ...event, text: "進めてください" }]],
+      ["no-candidates", window, [{ ...event, text: "<task-notification> done" }]],
     ] as const)("読む材料がない窓は理由を返しモデルを呼ばない (%s)", (state, observation, events) => {
       const model = vi.fn(() => "");
       expect(summarizeWindow(observation, events, model)).toEqual({ state });

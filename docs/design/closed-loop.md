@@ -104,6 +104,10 @@ input rather than the whole corpus — the deterministic pass selects the turns 
 a model sees any of them. Both halves matter: the narrowing is what makes the reading affordable,
 and the reading is what makes the narrowing worth doing.
 
+Turns that show friction are selected first: a correction, the turn before an interruption, the turn
+after a tool failure. A window with none of them still says how the work and its skills were used, so
+its ordinary turns are read instead, keeping those around a skill call when the limit is reached.
+
 Automatic and default manual delivery run that reading through the developer's own Claude CLI, and
 publish its prose and classification labels beside the deterministic observations. The selected
 excerpts go to the configured external model. A section that quotes one is dropped before
@@ -113,7 +117,7 @@ issue carries the observations alone, and `summary_state` says why:
 | `summary_state` | Meaning |
 | --- | --- |
 | absent | A reading is present. An older issue may predate the field |
-| `no-candidates` | The session was read, and no turn met the selection rules |
+| `no-candidates` | The session was read, and it held no human turn that could be passed to the model |
 | `failed` | The model could not be run, or its output was not publishable |
 | `missing` | No verified session record was available for the window |
 | `unsupported` | The client's sessions are counted but not summarized |

@@ -36,6 +36,8 @@ export function buildPrompt(observation: Observation, candidates: readonly Candi
   if (observation.toolCalls !== undefined) lines.push(`ツール呼び出し: ${observation.toolCalls}`);
   if (observation.toolFailures !== undefined) lines.push(`ツール失敗: ${observation.toolFailures}`);
   if (observation.interrupts !== undefined) lines.push(`中断: ${observation.interrupts}`);
+  const skills = Object.entries(observation.skills ?? {});
+  if (skills.length > 0) lines.push(`スキル呼び出し: ${skills.map(([name, count]) => `${name} ${count}`).join(", ")}`);
   for (const p of observation.phases) lines.push(`フェーズ ${p.from} → ${p.to}: ${p.sec} 秒`);
 
   lines.push("", "## 読解候補（機械が選んだ逐語の抜粋）", "");
@@ -57,6 +59,7 @@ export function buildPrompt(observation: Observation, candidates: readonly Candi
     ...BODY_SECTIONS.map((s) => `## ${s}`),
     "",
     "書き方:",
+    "- `around-skill` はスキル呼び出しの前後の発話、`conversation` は選別の条件に当たらない通常の発話で、それ自体は摩擦の証拠ではない。",
     "- 読み取れないことは書かない。候補に根拠が無い節は「該当なし」とだけ書く。",
     "- どの節でも候補を逐語で引用せず、要旨を自分の言葉で書く。引用を含む節は破棄される。",
     "- Evidence には根拠の要旨か、このリポジトリの PR / コミットへの参照を置く。",

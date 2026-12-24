@@ -12,6 +12,7 @@ import {
   looksSecret,
   SECRET_PATTERNS,
   selectCandidates,
+  selectContext,
 } from "./candidates";
 import type { Candidate } from "./candidates";
 
@@ -380,6 +381,47 @@ describe("selectCandidates", () => {
 
     it("上限が 0 以下なら何も返さない", () => {
       expect(selectCandidates([prompt(100, "それは違う")], -1)).toEqual([]);
+    });
+  });
+});
+
+describe("selectContext", () => {
+  const skill = (at: number): Event => ({ client: "claude", kind: "skill_invoke", at, tool: "Skill", skill: "known" });
+
+  describe("正常系", () => {
+    it("スキル呼び出しの前後とそれ以外の発話を時刻順に返す", () => {
+      const events = [prompt(400, "ありがとう"), prompt(100, "調べて"), prompt(200, "直して"), skill(250), prompt(300, "次へ")];
+      expect(selectContext(events, 10, 300)).toEqual([
+        { at: 100, reason: "conversation", text: "調べて" },
+        { at: 200, reason: "around-skill", text: "直して" },
+        { at: 300, reason: "around-skill", text: "次へ" },
+        { at: 400, reason: "conversation", text: "ありがとう" },
+      ]);
+    });
+
+    it("上限を超えたらスキル呼び出しの前後を優先して残す", () => {
+      const events = [prompt(100, "調べて"), prompt(200, "直して"), skill(250), prompt(300, "次へ")];
+      expect(selectContext(events, 2, 300).map(({ at }) => at)).toEqual([200, 300]);
+    });
+
+    it("長い発話を指定の長さで切る", () => {
+      expect(selectContext([prompt(100, "あいうえお")], 10, 3)[0]?.text).toBe("あいう…");
+    });
+  });
+
+  describe("異常系", () => {
+    it.each([
+      ["発話がない", [skill(100)]],
+      ["本文がない", [{ client: "claude", kind: "prompt", at: 100 }]],
+      ["本文が空", [prompt(100, "")]],
+      ["注入された本文", [prompt(100, "<task-notification> done")]],
+      ["秘密らしき本文", [prompt(100, "AKIAIOSFODNN7EXAMPLE を試す")]],
+    ] as const)("読ませられる発話が無ければ空になる (%s)", (_, events) => {
+      expect(selectContext(events, 10, 300)).toEqual([]);
+    });
+
+    it("上限が 0 以下なら何も返さない", () => {
+      expect(selectContext([prompt(100, "調べて")], -1, 300)).toEqual([]);
     });
   });
 });

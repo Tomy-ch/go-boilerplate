@@ -52,6 +52,11 @@ describe("buildPrompt", () => {
       expect(p).toContain("#1250");
     });
 
+    it("スキルの呼び出し回数を問いに含める", () => {
+      expect(buildPrompt({ ...observation, skills: { commit: 2, "submit-pr": 1 } }, []))
+        .toContain("スキル呼び出し: commit 2, submit-pr 1");
+    });
+
     it("フェーズ区間を秒付きで並べる", () => {
       expect(buildPrompt(observation, [])).toContain("openedAt → implStartedAt: 300 秒");
     });
