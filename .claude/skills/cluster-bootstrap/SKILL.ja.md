@@ -126,10 +126,11 @@ git worktree add --detach "$MAIN/../go-boilerplate.worktrees/<name>" "origin/$BA
 | R8 | `test-review`: 範囲 | PR のベースとの差分 |
 | R9 | `settle-comments`: 範囲と適用の形 | 変更が触れたファイル、`--apply`。その形で報告だけになるものは統括へ |
 | R11 | `commit` Step 6: pre-commit の hook の全体を 1 回走らせる | 手元では走らせない。そのスキルがこのために持つ `/commit --no-verify` で起動する。全体の検査は CI が持ち、報告で CI に任せたと書く。pre-push の hook は走る（*その都度答える人* の hook の段） |
+| R12 | `submit-pr` Step 5: worker 自身の開いている PR への追加の push | 訊かずに push する。直し、再生成した生成物、merge によるベースの取り込みを含む。amend の後の push は含まない（*常設の答えにしないもの*） |
 
 **PR を開くことも、この表に無い。それは worker 自身が決める。** worker は、役に立つと判断したときにいつでも、ブランチを push
 して PR を draft として開く。早めに開いて、手元で走らせられないテストを CI に回させてもよい。PR を作る push には誰の承認も要らない
-（`cluster-worker` §2 の *PR を開く*）。その PR へのその後の push は、すべて *常設の答えにしないもの* に残る。
+（`cluster-worker` §2 の *PR を開く*）。その PR へのその後の push は R12 が答える。
 
 どのレビューのスキルを走らせるかは、この表に無い。`AGENTS.md` の *Review Phase Protocol* が、スキルごとの見積もりを添えて変更ごとに
 訊く（*その都度答える人*）。
@@ -171,7 +172,7 @@ git worktree add --detach "$MAIN/../go-boilerplate.worktrees/<name>" "origin/$BA
 
 - 設計・ドメイン・方針の決定と、何を変えてよいかについて 2 つの権威が食い違う場合。
 - `AGENTS.md` の編集。統べる文書（`docs/rules.md`・`docs/architecture.md`・ADR）をコードに合わせて曲げること。
-- rebase・squash・force-push と、既存の PR への追加の push のすべて（`AGENTS.md` の *Git Rules*）。
+- rebase・squash・force-push と、amend の後の既存の PR への push（`AGENTS.md` の *Git Rules*）。
 - hotfix の間のベースと、既存の PR を別のベースへ移すこと。
 - 別のリポジトリの issue や PR への素のリンク。
 - あらゆる install。

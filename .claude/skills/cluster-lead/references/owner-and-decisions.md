@@ -84,7 +84,7 @@ seen, so 所有者の指示 in §2 does not apply.
 3. When the options are close or the evidence is weak, get an opinion from a subagent on a different
    model, giving it the material but not your leaning. It informs the decision; it does not authorize it.
 4. **Put everything behind a human gate on a waiting list** — everything under *Never a standing answer*
-   (every push to an existing PR among them), design, domain and policy decisions, the wording of a
+   (a push after an amend among them), every push when R12 is unanswered, design, domain and policy decisions, the wording of a
    governing document, trip-wires — 未決 in the ledger, with the options and a recommendation, and
    continue with the rest. A draft of the wording may be prepared, but not committed. A parked
    plan leaves nothing to prepare, so give that worker other work.

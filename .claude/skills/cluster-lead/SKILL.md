@@ -179,8 +179,9 @@ with the standing answers and what §3 leaves to the lead, and park the rest.
 The lead then decides, in the owner's place, **everything else** — every question `AGENTS.md` leaves to an
 agent's judgment, including the rows that route to the owner for convenience rather than for a human gate, and
 the premises of a plan. What waits is what needs a human gate: everything under *Never a standing answer*
-(every push to an existing PR among them), which review skills run, design, domain and policy
-decisions, the wording of a governing document, and trip-wires. Only that item waits. **Merging waits too**:
+(a push after an amend among them), every push when R12 is unanswered, which review skills run, design,
+domain and policy decisions, the wording of a governing document, and trip-wires. Only that item waits.
+**Merging waits too**:
 §4 merges only on the owner's yes. Keep verifying and stacking reported PRs, so the batch is ready to put to
 them on their return. Procedure:
 `.claude/skills/cluster-lead/references/owner-and-decisions.md` §4.

@@ -144,11 +144,12 @@ Show the table and ask whether to adopt it as it stands. Ask separately about an
 | R8 | `test-review`: scope | Diff against the PR's base |
 | R9 | `settle-comments`: scope and apply mode | The files the change touched, with `--apply`. What that mode only reports goes to the lead |
 | R11 | `commit` Step 6: the one full run of the pre-commit hook | Do not run it locally: invoke `/commit --no-verify`, the flag that skill provides for this. The full checks are CI's; the report names them as left to CI. The pre-push hook still runs (*Who answers each time*, hook stages) |
+| R12 | `submit-pr` Step 5: pushing further commits to the worker's own open PR | Push without asking: fixes, regenerated artifacts, the base taken in by a merge. A push after an amend is not covered (*Never a standing answer*) |
 
 **Opening the PR is not in this table either: it is the worker's own call.** The worker pushes its branch and
 opens the PR as a draft whenever it judges useful — early included, so CI runs the tests it cannot run locally —
 and the push that creates the PR needs nobody's approval (`cluster-worker` §2, *Opening the PR*). Every later push
-to that PR stays under *Never a standing answer*.
+to that PR is R12.
 
 Which review skills run is not in this table: the *Review Phase Protocol* of `AGENTS.md` asks it per change,
 with an estimate per skill (*Who answers each time*).
@@ -191,7 +192,7 @@ granted once is not an authorization to invoke it again.
 
 - A design, domain or policy decision, and two authorities that disagree about what may be changed.
 - Editing `AGENTS.md`, or bending a governing document (`docs/rules.md`, `docs/architecture.md`, an ADR) to match code.
-- Rebase, squash, force-push, and every push of further commits to an existing PR (`AGENTS.md`, *Git Rules*).
+- Rebase, squash, force-push, and a push to an existing PR after an amend (`AGENTS.md`, *Git Rules*).
 - The base during a hotfix, and moving an existing PR to another base.
 - A plain link to another repository's issue or PR.
 - Installing anything.

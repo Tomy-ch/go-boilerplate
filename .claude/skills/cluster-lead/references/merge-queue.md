@@ -75,7 +75,7 @@ combination failures without that.
 1. Create a disposable detached worktree at the tip of the release line. Never push from it, and do not
    lease a slot for it.
 2. Merge each queued head in order. On a conflict, `git merge --abort`, drop that PR from the queue, and
-   ask its worker to run `resolve-merge` (an automated PR: its bot, §1). The push that follows needs the owner's confirmation.
+   ask its worker to run `resolve-merge` (an automated PR: its bot, §1). The push that follows is under R12.
 3. Run what matches the queue's contents:
 
    | The queue contains | Run |
@@ -88,7 +88,7 @@ combination failures without that.
 
 4. `git status --short` must be empty. **A diff here means the release line would carry a stale artifact
    after a clean merge**: take the later PR out and merge the earlier one (§3). Once it has
-   merged, the later worker takes the base in and regenerates; that push needs the owner's confirmation.
+   merged, the later worker takes the base in and regenerates; that push is under R12.
 5. `git restore .`, then `git worktree remove` it from the lead's worktree. If git refuses because untracked
    files remain, put it under 所有者の段. An abandoned one counts as a window in the load band.
 

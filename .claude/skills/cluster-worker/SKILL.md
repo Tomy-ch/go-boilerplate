@@ -98,10 +98,9 @@ early, so that CI, which runs only on pull requests, exercises the tests you can
 `submit-pr`'s questions about it. Write the PR into the run record the moment it opens, and tell the lead
 its number.
 
-That covers the first push only. **Every later push to the PR is a push to an existing PR** (`AGENTS.md`,
-*Git Rules* 3): ask through the lead and push on the owner's forwarded yes (§3). Weigh that before opening
-early: from then on, each round of commits waits for that yes. Nothing here becomes a standing grant
-to push.
+**Later pushes to your own PR follow R12** (`cluster-bootstrap` §3). With that answer in your brief, push fixes,
+regenerated artifacts and the base taken in without asking. Without it, ask through the lead, naming the commits,
+and push on the owner's forwarded yes. A push after an amend is asked either way (`AGENTS.md`, *Git Rules* 3).
 
 The PR stays a draft until the lead's merge step; the lead marks it ready (`cluster-lead` §4).
 
@@ -170,10 +169,8 @@ push after sending it, report again at the new head. Until the push reaches GitH
 the reported head; once it has, the pin makes that merge fail.
 To stop a merge, withdraw the report.
 
-**A 差し戻し permits no push.** Every push to an existing PR — a fix, a regenerated artifact, the
-base taken in — needs the owner's confirmation for that push (`cluster-bootstrap` §3). Gather the fixes, commit
-and review them, then ask through the lead, naming the commits, and push when the lead forwards the
-owner's yes. A later push asks again.
+**A 差し戻し permits no push by itself.** What does is R12 (§2, *Opening the PR*). Gather the fixes, commit and review
+them, push them together, and report 「merge 可」 again at the new head.
 
 Do not hand a commit back and stop: PR and CI are yours. When CI fails,
 read the failing step's log and fix it; the lead does not investigate it for you.
