@@ -120,9 +120,9 @@ function claudeTranscript(projects: string, sessionId: string): string | undefin
     .map((entry) => path.join(root, entry.name, `${sessionId}.jsonl`))
     .filter((file) => fs.existsSync(file));
   const contents = files.map(regularTranscript);
-  if (contents.length === 0 || contents.includes(undefined)) return undefined;
+  if (contents.length === 0 || !contents.every((content) => content !== undefined)) return undefined;
   // 別の checkout で再開したセッションは、同じ行を写した 2 つ目のファイルを持つことがある。
-  return [...new Set(contents.flatMap((content) => content?.split("\n") ?? []))].join("\n");
+  return [...new Set(contents.flatMap((content) => content.split("\n")))].join("\n");
 }
 
 function readClaude(window: Window, inClone: Membership, projects: string | undefined, period: Period): WindowEvents | undefined {

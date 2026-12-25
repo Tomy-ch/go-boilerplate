@@ -244,7 +244,7 @@ append_branch_observation() {
 # clone are here, and a branch switch must not wait on them.
 observe_checkout() {
   for pointer in "${LOOP_DIR}"/current*; do
-    case "${pointer##*/}" in *.tmp.*) continue ;; esac
+    case "${pointer##*/}" in *.tmp.*) continue ;; *) ;; esac
     [ -f "${pointer}" ] || continue
     use_key "${pointer##*/current}"
     works_here || continue
@@ -356,7 +356,7 @@ collect_staged() {
     staged_at=${staged%%.*}
     staged=${staged#*.}
     staged_name=${staged%%.*}
-    case "${staged_at}" in ''|*[!0-9]*) continue ;; esac
+    case "${staged_at}" in ''|*[!0-9]*) continue ;; *) ;; esac
     is_known "${staged_name}" || continue
     staged_branch=- staged_commit=- staged_from="" transcript=""
     {
@@ -441,8 +441,9 @@ collect_all() {
     case "${staged_key}" in
       .codex.*) session_id=${staged_key#.codex.} ;;
       .claude.*) client=claude session_id=${staged_key#.claude.} ;;
+      *) ;;
     esac
-    case "${session_id}" in *[!a-zA-Z0-9_-]*) continue ;; esac
+    case "${session_id}" in *[!a-zA-Z0-9_-]*) continue ;; *) ;; esac
     use_key "${staged_key}"
     if ! writable || ! acquire_lock; then continue; fi
     collect_staged
