@@ -45,6 +45,10 @@ var (
 	ErrFatal = xerrors.New("fatal")
 )
 
+// ErrOutcomeUnknown は、COMMIT の結果（確定したか rollback されたか）を判定できないことを示します。
+// 自動では再試行しません。HTTP の分類ではないため、appErrors（IsAppError 判定対象）には含めません。
+var ErrOutcomeUnknown = xerrors.New("outcome unknown")
+
 // appErrors は、HTTP taxonomy に属する全センチネルです。
 var appErrors = []error{
 	ErrInvalidArgument,

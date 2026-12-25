@@ -1,0 +1,1100 @@
+{
+  "baseCommit": "f06daf655b0e",
+  "source": "database/dml/**/*.sql",
+  "extraction": "行頭の '-- name: <名前> <種別>'。照合のキーは (file, name)",
+  "categoryRule": "database/dml/system_cqrs/** は M2、それ以外は M1",
+  "comparisonFacts": {
+    "sqlFiles": 112,
+    "namedQueries": 149,
+    "byArea": {
+      "command_service": 4,
+      "query_service": 17,
+      "repository": 112,
+      "system_cqrs": 16
+    },
+    "byCategory": {
+      "M1": 133,
+      "M2": 16
+    },
+    "note": "件数は比較元の事実であり、合格条件ではない。合格条件は再抽出した (file, name) との双方向の差分 0 件・重複 0 件"
+  },
+  "entries": [
+    {
+      "file": "database/dml/command_service/coupon/insert_coupons.sql",
+      "name": "InsertCoupons",
+      "kind": ":execrows",
+      "area": "command_service",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/command_service/coupon/select_bulk_issue_recipients.sql",
+      "name": "SelectBulkIssueRecipients",
+      "kind": ":many",
+      "area": "command_service",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/command_service/product/count_discontinue_affected_carts.sql",
+      "name": "CountDiscontinueAffectedCarts",
+      "kind": ":one",
+      "area": "command_service",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/command_service/product/select_discontinue_coupon_recipients.sql",
+      "name": "SelectDiscontinueCouponRecipients",
+      "kind": ":many",
+      "area": "command_service",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/query_service/dashboard/select_dashboard_purchase_status_counts.sql",
+      "name": "CountDashboardPurchasesByStatus",
+      "kind": ":many",
+      "area": "query_service",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/query_service/dashboard/select_dashboard_sales.sql",
+      "name": "SummarizeDashboardSales",
+      "kind": ":one",
+      "area": "query_service",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/query_service/product/count_discontinue_impact_carts.sql",
+      "name": "CountDiscontinueImpactCarts",
+      "kind": ":one",
+      "area": "query_service",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/query_service/product/count_discontinue_impact_in_progress_purchases.sql",
+      "name": "CountDiscontinueImpactInProgressPurchases",
+      "kind": ":one",
+      "area": "query_service",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/query_service/product/count_discontinue_impact_users.sql",
+      "name": "CountDiscontinueImpactUsers",
+      "kind": ":one",
+      "area": "query_service",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/query_service/product/select_existing_image_paths.sql",
+      "name": "ListExistingProductImagePaths",
+      "kind": ":many",
+      "area": "query_service",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/query_service/product/select_product_ranking.sql",
+      "name": "ListProductQuantityRanking",
+      "kind": ":many",
+      "area": "query_service",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/query_service/product/select_product_ranking.sql",
+      "name": "ListProductAmountRanking",
+      "kind": ":many",
+      "area": "query_service",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/query_service/purchase/select_all_purchases_feed.sql",
+      "name": "ListAllPurchasesFeedFirst",
+      "kind": ":many",
+      "area": "query_service",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/query_service/purchase/select_all_purchases_feed.sql",
+      "name": "ListAllPurchasesFeedAfter",
+      "kind": ":many",
+      "area": "query_service",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/query_service/purchase/select_purchase_detail_by_code.sql",
+      "name": "GetPurchaseDetailForUser",
+      "kind": ":one",
+      "area": "query_service",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/query_service/purchase/select_purchase_detail_by_code.sql",
+      "name": "ListPurchaseDetailItemsForUser",
+      "kind": ":many",
+      "area": "query_service",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/query_service/purchase/select_purchase_summary.sql",
+      "name": "SummarizePurchasesByUserID",
+      "kind": ":many",
+      "area": "query_service",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/query_service/purchase/select_purchase_summary.sql",
+      "name": "SumPurchaseItemsByUserID",
+      "kind": ":one",
+      "area": "query_service",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/query_service/purchase/select_purchase_summary.sql",
+      "name": "SummarizePurchaseItemsByProductByUserID",
+      "kind": ":many",
+      "area": "query_service",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/query_service/purchase/select_purchases_feed.sql",
+      "name": "ListPurchasesFeedFirst",
+      "kind": ":many",
+      "area": "query_service",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/query_service/purchase/select_purchases_feed.sql",
+      "name": "ListPurchasesFeedAfter",
+      "kind": ":many",
+      "area": "query_service",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/campaign/count_campaign_claims.sql",
+      "name": "CountCampaignClaimsByCampaignIDAndUserID",
+      "kind": ":one",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/campaign/insert_campaign.sql",
+      "name": "CreateCampaign",
+      "kind": ":exec",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/campaign/insert_campaign_claim.sql",
+      "name": "CreateCampaignClaim",
+      "kind": ":exec",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/campaign/lock_campaign_by_code.sql",
+      "name": "LockCampaignByCode",
+      "kind": ":one",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/campaign/lock_campaign_by_id.sql",
+      "name": "LockCampaignByID",
+      "kind": ":one",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/campaign/select_campaigns.sql",
+      "name": "SelectCampaigns",
+      "kind": ":many",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/campaign/select_campaigns.sql",
+      "name": "CountCampaigns",
+      "kind": ":one",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/campaign/update_campaign_issued_count.sql",
+      "name": "UpdateCampaignIssuedCount",
+      "kind": ":execrows",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/campaign/update_campaign_suspended.sql",
+      "name": "UpdateCampaignSuspended",
+      "kind": ":execrows",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/cart/delete_cart.sql",
+      "name": "DeleteCart",
+      "kind": ":exec",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/cart/delete_expired_carts.sql",
+      "name": "DeleteExpiredCarts",
+      "kind": ":execrows",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/cart/insert_cart.sql",
+      "name": "CreateCart",
+      "kind": ":exec",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/cart/insert_cart.sql",
+      "name": "CreateCartItem",
+      "kind": ":exec",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/cart/insert_owner_cart_if_absent.sql",
+      "name": "CreateOwnerCartIfAbsent",
+      "kind": ":one",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/cart/lock_cart_by_id.sql",
+      "name": "LockCartByID",
+      "kind": ":one",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/cart/lock_carts_by_ids.sql",
+      "name": "LockCartsByIDs",
+      "kind": ":many",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/cart/select_cart_by_owner_id.sql",
+      "name": "GetCartByOwnerID",
+      "kind": ":one",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/cart/select_cart_by_session_token.sql",
+      "name": "GetCartBySessionToken",
+      "kind": ":one",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/cart/select_cart_items_by_cart_id.sql",
+      "name": "ListCartItemsByCartID",
+      "kind": ":many",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/cart/update_cart.sql",
+      "name": "UpdateCart",
+      "kind": ":execrows",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/cart/update_cart.sql",
+      "name": "UpsertCartItem",
+      "kind": ":exec",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/cart/update_cart.sql",
+      "name": "DeleteCartItemsNotIn",
+      "kind": ":exec",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/coupon/insert_coupon.sql",
+      "name": "CreateCoupon",
+      "kind": ":exec",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/coupon/lock_coupon_by_id.sql",
+      "name": "LockCouponByID",
+      "kind": ":one",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/coupon/select_coupons_by_user_id.sql",
+      "name": "ListCouponsByUserID",
+      "kind": ":many",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/coupon/update_coupon_unused.sql",
+      "name": "UpdateCouponUnused",
+      "kind": ":execrows",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/coupon/update_coupon_used.sql",
+      "name": "UpdateCouponUsed",
+      "kind": ":execrows",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/inquiry/insert_inquiry.sql",
+      "name": "CreateInquiryIfAbsent",
+      "kind": ":one",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/inquiry/select_inquiries_for_operator.sql",
+      "name": "ListInquiriesForOperatorFirst",
+      "kind": ":many",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/inquiry/select_inquiries_for_operator.sql",
+      "name": "ListInquiriesForOperatorAfter",
+      "kind": ":many",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/inquiry/select_inquiry_by_id.sql",
+      "name": "GetInquiryByID",
+      "kind": ":one",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/inquiry/select_inquiry_by_user_id.sql",
+      "name": "GetInquiryByUserID",
+      "kind": ":one",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/inquiry/update_inquiry.sql",
+      "name": "TouchInquiry",
+      "kind": ":exec",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/inquiry_message/insert_inquiry_message.sql",
+      "name": "CreateInquiryMessage",
+      "kind": ":exec",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/inquiry_message/select_inquiry_messages.sql",
+      "name": "ListInquiryMessages",
+      "kind": ":many",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/prefecture/select_all_prefectures.sql",
+      "name": "GetPrefectureDomainAll",
+      "kind": ":many",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/prefecture/select_prefecture_by_id.sql",
+      "name": "GetPrefectureDomainByID",
+      "kind": ":one",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/prefecture/select_prefecture_by_ids.sql",
+      "name": "GetPrefectureDomainByIDs",
+      "kind": ":many",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/prefecture/select_prefecture_by_name.sql",
+      "name": "GetPrefectureDomainByName",
+      "kind": ":one",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/product/count_product.sql",
+      "name": "CountProducts",
+      "kind": ":one",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/product/count_product.sql",
+      "name": "CountPublishedProductsByFilter",
+      "kind": ":one",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/product/count_product.sql",
+      "name": "CountAllProductsByFilter",
+      "kind": ":one",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/product/insert_product.sql",
+      "name": "CreateProduct",
+      "kind": ":exec",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/product/insert_product_image.sql",
+      "name": "CreateProductImage",
+      "kind": ":exec",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/product/select_all_products.sql",
+      "name": "ListAllProductsDescFirst",
+      "kind": ":many",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/product/select_all_products.sql",
+      "name": "ListAllProductsDescAfter",
+      "kind": ":many",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/product/select_all_products.sql",
+      "name": "ListAllProductsAscFirst",
+      "kind": ":many",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/product/select_all_products.sql",
+      "name": "ListAllProductsAscAfter",
+      "kind": ":many",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/product/select_low_stock_products.sql",
+      "name": "ListLowStockProducts",
+      "kind": ":many",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/product/select_product_by_id.sql",
+      "name": "GetProductByID",
+      "kind": ":one",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/product/select_product_by_id_for_update.sql",
+      "name": "GetProductByIDForUpdate",
+      "kind": ":one",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/product/select_product_images.sql",
+      "name": "ListProductImagesByProductIDs",
+      "kind": ":many",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/product/select_products.sql",
+      "name": "ListPublishedProductsDescFirst",
+      "kind": ":many",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/product/select_products.sql",
+      "name": "ListPublishedProductsDescAfter",
+      "kind": ":many",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/product/select_products.sql",
+      "name": "ListPublishedProductsAscFirst",
+      "kind": ":many",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/product/select_products.sql",
+      "name": "ListPublishedProductsAscAfter",
+      "kind": ":many",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/product/select_products_by_ids.sql",
+      "name": "ListProductsByIDs",
+      "kind": ":many",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/product/select_products_by_ids_for_update.sql",
+      "name": "ListProductsByIDsForUpdate",
+      "kind": ":many",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/product/select_published_product_by_id.sql",
+      "name": "GetPublishedProductByID",
+      "kind": ":one",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/product/sync_product_images.sql",
+      "name": "SoftDeleteProductImagesNotIn",
+      "kind": ":exec",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/product/sync_product_images.sql",
+      "name": "CreateProductImagesIfAbsent",
+      "kind": ":exec",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/product/update_product.sql",
+      "name": "UpdateProduct",
+      "kind": ":one",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/product/update_product_stock.sql",
+      "name": "UpdateProductStock",
+      "kind": ":one",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/product_category/select_all_product_categories.sql",
+      "name": "GetProductCategoryDomainAll",
+      "kind": ":many",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/product_category/select_product_category_by_id.sql",
+      "name": "GetProductCategoryByID",
+      "kind": ":one",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/product_status/select_all_product_statuses.sql",
+      "name": "GetProductStatusDomainAll",
+      "kind": ":many",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/product_status/select_product_status_by_id.sql",
+      "name": "GetProductStatusByID",
+      "kind": ":one",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/purchase/insert_purchase.sql",
+      "name": "InsertPurchase",
+      "kind": ":exec",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/purchase/insert_purchase_detail.sql",
+      "name": "InsertPurchaseDetail",
+      "kind": ":exec",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/purchase/lock_purchase_by_code.sql",
+      "name": "LockPurchaseByCode",
+      "kind": ":one",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/purchase/select_purchase_by_id.sql",
+      "name": "GetPurchaseByID",
+      "kind": ":one",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/purchase/select_purchase_by_id.sql",
+      "name": "GetPurchaseDetailByID",
+      "kind": ":one",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/purchase/select_purchase_by_id.sql",
+      "name": "ListPurchaseDetailsByPurchaseID",
+      "kind": ":many",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/purchase/select_purchase_status_codes_by_product_id.sql",
+      "name": "SelectPurchaseStatusCodesByProductID",
+      "kind": ":many",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/purchase/select_purchase_status_codes_by_user_id.sql",
+      "name": "SelectPurchaseStatusCodesByUserID",
+      "kind": ":many",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/purchase/select_shippable_purchases.sql",
+      "name": "ListShippablePurchases",
+      "kind": ":many",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/purchase/select_shippable_purchases.sql",
+      "name": "ListPurchaseDetailsByPurchaseIDs",
+      "kind": ":many",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/purchase/select_user_ids_with_purchases.sql",
+      "name": "ListUserIDsWithPurchases",
+      "kind": ":many",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/purchase/update_purchase_canceled.sql",
+      "name": "UpdatePurchaseCanceled",
+      "kind": ":exec",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/purchase/update_purchase_delivered.sql",
+      "name": "UpdatePurchaseDelivered",
+      "kind": ":exec",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/purchase/update_purchase_paid.sql",
+      "name": "UpdatePurchasePaid",
+      "kind": ":exec",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/purchase/update_purchase_shipped.sql",
+      "name": "UpdatePurchaseShipped",
+      "kind": ":exec",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/purchase_status/select_all_purchase_statuses.sql",
+      "name": "GetPurchaseStatusDomainAll",
+      "kind": ":many",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/user/count_user.sql",
+      "name": "CountUsers",
+      "kind": ":one",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/user/count_user.sql",
+      "name": "CountActiveUsers",
+      "kind": ":one",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/user/count_user.sql",
+      "name": "CountDeletedUsers",
+      "kind": ":one",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/user/count_users_by_keyword.sql",
+      "name": "CountSearchUsers",
+      "kind": ":one",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/user/count_users_by_keyword.sql",
+      "name": "CountSearchActiveUsers",
+      "kind": ":one",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/user/count_users_by_keyword.sql",
+      "name": "CountSearchDeletedUsers",
+      "kind": ":one",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/user/delete_purged_users.sql",
+      "name": "DeleteUserIdentitiesByUserIDs",
+      "kind": ":exec",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/user/delete_purged_users.sql",
+      "name": "DeleteUserRolesByUserIDs",
+      "kind": ":exec",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/user/delete_purged_users.sql",
+      "name": "DeleteUsersByIDs",
+      "kind": ":execrows",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/user/delete_purged_users.sql",
+      "name": "DeleteCouponsByUserIDs",
+      "kind": ":exec",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/user/delete_purged_users.sql",
+      "name": "DeleteCampaignClaimsByUserIDs",
+      "kind": ":exec",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/user/insert_user.sql",
+      "name": "CreateUser",
+      "kind": ":exec",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/user/lock_user_by_id.sql",
+      "name": "LockUserByID",
+      "kind": ":one",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/user/lock_user_share_by_id.sql",
+      "name": "LockUserShareByID",
+      "kind": ":one",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/user/select_purge_candidate_users.sql",
+      "name": "ListPurgeCandidateUserIDsFirst",
+      "kind": ":many",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/user/select_purge_candidate_users.sql",
+      "name": "ListPurgeCandidateUserIDsAfter",
+      "kind": ":many",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/user/select_roles_by_user_id.sql",
+      "name": "GetUserRolesByUserID",
+      "kind": ":many",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/user/select_user_by_id.sql",
+      "name": "GetUserByID",
+      "kind": ":one",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/user/select_users.sql",
+      "name": "ListUsers",
+      "kind": ":many",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/user/select_users.sql",
+      "name": "ListActiveUsers",
+      "kind": ":many",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/user/select_users.sql",
+      "name": "ListDeletedUsers",
+      "kind": ":many",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/user/select_users_by_keyword.sql",
+      "name": "SearchUsers",
+      "kind": ":many",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/user/select_users_by_keyword.sql",
+      "name": "SearchActiveUsers",
+      "kind": ":many",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/user/select_users_by_keyword.sql",
+      "name": "SearchDeletedUsers",
+      "kind": ":many",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/user/select_users_feed.sql",
+      "name": "ListUsersFeedFirst",
+      "kind": ":many",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/user/select_users_feed.sql",
+      "name": "ListUsersFeedAfter",
+      "kind": ":many",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/user/update_user.sql",
+      "name": "UpdateUser",
+      "kind": ":execrows",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/user_identity/insert_user_identity.sql",
+      "name": "CreateUserIdentity",
+      "kind": ":exec",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/repository/user_identity/resolve_user_by_identity.sql",
+      "name": "ResolveUserByIdentity",
+      "kind": ":one",
+      "area": "repository",
+      "category": "M1"
+    },
+    {
+      "file": "database/dml/system_cqrs/health_check/select_system_health.sql",
+      "name": "GetDBHealthCheck",
+      "kind": ":one",
+      "area": "system_cqrs",
+      "category": "M2"
+    },
+    {
+      "file": "database/dml/system_cqrs/idempotency/claim_idempotency_key.sql",
+      "name": "ClaimIdempotencyKey",
+      "kind": ":one",
+      "area": "system_cqrs",
+      "category": "M2"
+    },
+    {
+      "file": "database/dml/system_cqrs/idempotency/complete_idempotency_key.sql",
+      "name": "CompleteIdempotencyKey",
+      "kind": ":execrows",
+      "area": "system_cqrs",
+      "category": "M2"
+    },
+    {
+      "file": "database/dml/system_cqrs/idempotency/delete_expired_idempotency_keys.sql",
+      "name": "DeleteExpiredIdempotencyKeys",
+      "kind": ":execrows",
+      "area": "system_cqrs",
+      "category": "M2"
+    },
+    {
+      "file": "database/dml/system_cqrs/idempotency/get_idempotency_key.sql",
+      "name": "GetIdempotencyKey",
+      "kind": ":one",
+      "area": "system_cqrs",
+      "category": "M2"
+    },
+    {
+      "file": "database/dml/system_cqrs/outbox/claim_pending_outbox.sql",
+      "name": "ClaimPendingOutbox",
+      "kind": ":many",
+      "area": "system_cqrs",
+      "category": "M2"
+    },
+    {
+      "file": "database/dml/system_cqrs/outbox/count_blocked_streams_outbox.sql",
+      "name": "CountBlockedStreamsOutbox",
+      "kind": ":one",
+      "area": "system_cqrs",
+      "category": "M2"
+    },
+    {
+      "file": "database/dml/system_cqrs/outbox/delete_published_outbox.sql",
+      "name": "DeletePublishedOutbox",
+      "kind": ":execrows",
+      "area": "system_cqrs",
+      "category": "M2"
+    },
+    {
+      "file": "database/dml/system_cqrs/outbox/insert_outbox.sql",
+      "name": "InsertOutbox",
+      "kind": ":one",
+      "area": "system_cqrs",
+      "category": "M2"
+    },
+    {
+      "file": "database/dml/system_cqrs/outbox/mark_outbox_dead.sql",
+      "name": "MarkOutboxDead",
+      "kind": ":execrows",
+      "area": "system_cqrs",
+      "category": "M2"
+    },
+    {
+      "file": "database/dml/system_cqrs/outbox/mark_outbox_failed.sql",
+      "name": "MarkOutboxFailed",
+      "kind": ":execrows",
+      "area": "system_cqrs",
+      "category": "M2"
+    },
+    {
+      "file": "database/dml/system_cqrs/outbox/mark_outbox_published.sql",
+      "name": "MarkOutboxPublished",
+      "kind": ":execrows",
+      "area": "system_cqrs",
+      "category": "M2"
+    },
+    {
+      "file": "database/dml/system_cqrs/outbox/oldest_pending_outbox.sql",
+      "name": "OldestPendingOutbox",
+      "kind": ":one",
+      "area": "system_cqrs",
+      "category": "M2"
+    },
+    {
+      "file": "database/dml/system_cqrs/outbox/replay_dead_outbox.sql",
+      "name": "ReplayDeadOutbox",
+      "kind": ":execrows",
+      "area": "system_cqrs",
+      "category": "M2"
+    },
+    {
+      "file": "database/dml/system_cqrs/realtime/allocate_stream_sequence.sql",
+      "name": "AllocateStreamSequence",
+      "kind": ":one",
+      "area": "system_cqrs",
+      "category": "M2"
+    },
+    {
+      "file": "database/dml/system_cqrs/realtime/current_stream_sequence.sql",
+      "name": "CurrentStreamSequence",
+      "kind": ":one",
+      "area": "system_cqrs",
+      "category": "M2"
+    }
+  ],
+  "directSql": [
+    {
+      "location": "internal/infrastructure/rdb/system_cqrs/idempotency/idempotency_system_cqrs.go:47",
+      "sql": "SET LOCAL lock_timeout = '<claimLockTimeout>'",
+      "category": "M2",
+      "note": "sqlc で表現できないセッション設定。Claim の前に同じ tx の中で発行する"
+    },
+    {
+      "location": "internal/infrastructure/rdb/system_cqrs/idempotency/idempotency_system_cqrs.go:66",
+      "sql": "SET LOCAL lock_timeout TO DEFAULT",
+      "category": "M2",
+      "note": "Claim の成功と既存キーの検出のときに同じ tx の中で戻す。abort した tx では発行しない"
+    }
+  ],
+  "outsideMigration": [
+    {
+      "area": "testkit",
+      "location": "internal/infrastructure/rdb/testkit/test_kit.go:169,172",
+      "owner": "B3",
+      "note": "区分のみ"
+    },
+    {
+      "area": "seed",
+      "location": "internal/cli/seed/seed.go:121, database/seed/*.sql",
+      "owner": "B3",
+      "note": "区分のみ"
+    },
+    {
+      "area": "db-admin",
+      "location": "internal/cli/dbslot/admin.go, database/maintenance/drop-all-tables.sql",
+      "owner": "B1",
+      "note": "区分のみ"
+    }
+  ]
+}

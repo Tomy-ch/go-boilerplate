@@ -43,6 +43,7 @@ include .makefiles/github/workflows.mk
 # Go言語関連
 include .makefiles/go/fmt.mk
 include .makefiles/go/gen.mk
+include .makefiles/go/gormpoc.mk
 include .makefiles/go/golangci-lint.mk
 include .makefiles/go/installer.mk
 include .makefiles/go/lib.mk
