@@ -40,8 +40,8 @@ export type Concern = {
   readonly kinds: readonly FindingKind[];
 };
 
-const SOURCES_LINE = /^sources:\s*(.*)$/;
-const KINDS_LINE = /^kinds:\s*(.*)$/;
+const SOURCES_LINE = /^sources:(.*)$/;
+const KINDS_LINE = /^kinds:(.*)$/;
 const EVIDENCE_HEADING = "## 根拠";
 
 export function hasFinding(text: string | undefined): text is string {

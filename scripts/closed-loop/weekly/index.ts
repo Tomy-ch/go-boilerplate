@@ -230,7 +230,8 @@ if (process.argv.includes("--consolidate") && !process.argv.includes("--json")) 
 
     const { targets, unclassified } = rollupTargets(sources);
     if (unclassified.length > 0) {
-      console.log(`統合: 分類が無いので開いたまま残す ${unclassified.length} 件 ${unclassified.map(({ number }) => `#${number}`).join(" ")}`);
+      const numbers = unclassified.map(({ number }) => `#${number}`).join(" ");
+      console.log(`統合: 分類が無いので開いたまま残す ${unclassified.length} 件 ${numbers}`);
     }
     if (targets.length === 0) return [];
     const out = execFileSync("claude", ["-p", "--model", "sonnet", "--disallowed-tools", CONSOLIDATE_DENIED_TOOLS], {
@@ -351,10 +352,12 @@ const otherwise = Object.entries(closures.otherwise).sort(([a], [b]) => a.locale
 console.log("\n閉じた Issue（集計終端まで）");
 console.log(`  完了 ${closures.completed} 件`);
 if (closures.incomparable.length > 0) {
-  console.log(`    うち分類から比べられない ${closures.incomparable.length} 件 ${closures.incomparable.map((n) => `#${n}`).join(" ")}`);
+  const numbers = closures.incomparable.map((n) => `#${n}`).join(" ");
+  console.log(`    うち分類から比べられない ${closures.incomparable.length} 件 ${numbers}`);
 }
+const reasons = otherwise.map(([reason, count]) => `${reason} ${count}`).join(" / ");
 console.log(`  ほかの理由 ${otherwise.reduce((sum, [, count]) => sum + count, 0)} 件` +
-  (otherwise.length > 0 ? `（${otherwise.map(([reason, count]) => `${reason} ${count}`).join(" / ")}）` : ""));
+  (otherwise.length > 0 ? `（${reasons}）` : ""));
 
 if (unparsedClosed > 0) console.log(`  解析できず、上の内訳に入れていない ${unparsedClosed} 件`);
 
@@ -383,11 +386,13 @@ console.log("\n窓ごとの実測");
 for (const i of issues) {
   const fr = failureRate(i.observation);
   const wait = mergeWaitSec(i);
-  const unreadable = pullRequestsUnreadable && i.observation.pr !== undefined;
+  let waited = "—";
+  if (pullRequestsUnreadable && i.observation.pr !== undefined) waited = "読めず";
+  else if (wait !== undefined) waited = `${Math.round(wait / 60)}分`;
   console.log(
     `  #${i.number} ${i.observation.branch ?? "-"}` +
       `  失敗${fr === undefined ? "—" : `${(fr * 100).toFixed(1)}%`}` +
       ` 中断${i.observation.interrupts ?? "—"}` +
-      ` 待ち${unreadable ? "読めず" : wait === undefined ? "—" : `${Math.round(wait / 60)}分`}`,
+      ` 待ち${waited}`,
   );
 }

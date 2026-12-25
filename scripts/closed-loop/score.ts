@@ -262,7 +262,8 @@ export function closureOf({ state, closedAt, stateReason }: RawClosure): Closure
 export function requireCloseReasons(issues: readonly (RawClosure & { readonly number: number })[]): void {
   const unknown = issues.filter(({ state, stateReason }) => state === "closed" && !stateReason);
   if (unknown.length > 0) {
-    throw new Error(`閉じた理由の無い Issue があります: ${unknown.map(({ number }) => `#${number}`).join(" ")}`);
+    const numbers = unknown.map(({ number }) => `#${number}`).join(" ");
+    throw new Error(`閉じた理由の無い Issue があります: ${numbers}`);
   }
 }
 
