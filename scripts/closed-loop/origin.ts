@@ -15,6 +15,9 @@ export function parseOrigin(remote: string): string {
       !(url.protocol === "ssh:" || (url.protocol === "https:" && url.port === "")) || url.search !== "" || url.hash !== "") {
     throw new OriginError("origin の URL から GitHub のリポジトリを読み取れません。");
   }
+  if (!/^[a-z\d][a-z\d.-]*$/i.test(url.hostname)) {
+    throw new OriginError("origin のホスト名を読み取れません。");
+  }
   if (!url.hostname.includes(".")) {
     throw new OriginError("origin のホストが SSH の別名に見えます。github.com などの実際のホスト名で指定してください。");
   }

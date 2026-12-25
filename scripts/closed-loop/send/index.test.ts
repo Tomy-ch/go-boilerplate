@@ -78,6 +78,7 @@ fs.appendFileSync(process.env.CALLS, JSON.stringify({ name, args, ...context }) 
 if (name === "git") {
   if (args[0] === "ls-tree") process.stdout.write(".claude/skills/known/SKILL.md\\0");
   else if (args.join(" ") === "remote get-url origin") {
+    if (process.cwd() !== process.env.FIXTURE_ROOT) process.exit(8);
     if (process.env.SCENARIO === "no-origin") process.exit(2);
     console.log(process.env.SCENARIO === "ssh-alias" ? "git@github-work:team/fixture.git" : "git@example.invalid:team/fixture.git");
   }
@@ -94,7 +95,7 @@ if (name === "gh") {
   if (args[0] === "pr") console.log(JSON.stringify([
     { number: 17, headRefName: "feature/fixture", isCrossRepository: false, createdAt: new Date(170000).toISOString(), closedAt: null },
   ]));
-  if (args[0] === "label" && scenario === "label-error") process.exit(1);
+  if (args[0] === "label" && (scenario === "label-error" || args[args.indexOf("--repo") + 1] !== "example.invalid/team/fixture")) process.exit(1);
   if (args[0] === "label") console.log(JSON.stringify(scenario === "no-labels" ? [] : [{ name: "feedback/skill" }]));
   if (args[0] === "api") {
     if (scenario === "list-error") process.exit(1);

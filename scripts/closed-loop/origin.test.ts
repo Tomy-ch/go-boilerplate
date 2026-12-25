@@ -4,6 +4,17 @@ import { OriginError, parseOrigin, readOrigin, viewOrigin } from "./origin";
 
 const target = "github.com/example/project";
 
+describe("OriginError", () => {
+  describe("正常系", () => {
+    it("表示する理由を保ち、ほかの失敗と区別できる", () => {
+      const error = new OriginError("理由");
+
+      expect(error.message).toBe("理由");
+      expect(new Error("理由")).not.toBeInstanceOf(OriginError);
+    });
+  });
+});
+
 describe("parseOrigin", () => {
   describe("正常系", () => {
     it.each([
@@ -39,6 +50,8 @@ describe("parseOrigin", () => {
       "https://github.com/example/project/extra",
       "https://github.com/example/project?q=1",
       "https://github.com/example/project#main",
+      "ssh://-bexample.com/example/project",
+      "-bexample.com:example/project",
     ])("%j を拒む", (remote) => {
       expect(() => parseOrigin(remote)).toThrow(OriginError);
     });
@@ -54,39 +67,47 @@ describe("parseOrigin", () => {
 });
 
 describe("readOrigin", () => {
-  it("origin だけを照会する", () => {
-    const git = vi.fn(() => "git@github.com:example/project.git\n");
+  describe("正常系", () => {
+    it("origin だけを照会する", () => {
+      const git = vi.fn(() => "git@github.com:example/project.git\n");
 
-    expect(readOrigin(git)).toBe(target);
-    expect(git.mock.calls).toEqual([[["remote", "get-url", "origin"]]]);
+      expect(readOrigin(git)).toBe(target);
+      expect(git.mock.calls).toEqual([[["remote", "get-url", "origin"]]]);
+    });
   });
 
-  it("origin が無ければ理由を示す", () => {
-    expect(() => readOrigin(() => { throw new Error("no such remote"); })).toThrow("origin がありません");
+  describe("異常系", () => {
+    it("origin が無ければ理由を示す", () => {
+      expect(() => readOrigin(() => { throw new Error("no such remote"); })).toThrow("origin がありません");
+    });
   });
 });
 
 describe("viewOrigin", () => {
   const git = () => "git@github.com:example/project.git\n";
 
-  it("gh に宛先を選ばせず origin を明示する", () => {
-    const gh = vi.fn(() => '{"url":"https://github.com/example/renamed"}');
+  describe("正常系", () => {
+    it("gh に宛先を選ばせず origin を明示する", () => {
+      const gh = vi.fn(() => '{"url":"https://github.com/example/renamed"}');
 
-    expect(viewOrigin(git, gh)).toBe('{"url":"https://github.com/example/renamed"}');
-    expect(gh.mock.calls).toEqual([[["repo", "view", target, "--json", "url"]]]);
+      expect(viewOrigin(git, gh)).toBe('{"url":"https://github.com/example/renamed"}');
+      expect(gh.mock.calls).toEqual([[["repo", "view", target, "--json", "url"]]]);
+    });
   });
 
-  it("origin を gh で確認できなければ、ほかの宛先を試さず理由を示す", () => {
-    const gh = vi.fn(() => { throw new Error("not found"); });
+  describe("異常系", () => {
+    it("origin を gh で確認できなければ、ほかの宛先を試さず理由を示す", () => {
+      const gh = vi.fn(() => { throw new Error("not found"); });
 
-    expect(() => viewOrigin(git, gh)).toThrow(target);
-    expect(gh).toHaveBeenCalledTimes(1);
-  });
+      expect(() => viewOrigin(git, gh)).toThrow(target);
+      expect(gh).toHaveBeenCalledTimes(1);
+    });
 
-  it("origin が無ければ gh を呼ばない", () => {
-    const gh = vi.fn(() => "");
+    it("origin が無ければ gh を呼ばない", () => {
+      const gh = vi.fn(() => "");
 
-    expect(() => viewOrigin(() => { throw new Error("no such remote"); }, gh)).toThrow(OriginError);
-    expect(gh).not.toHaveBeenCalled();
+      expect(() => viewOrigin(() => { throw new Error("no such remote"); }, gh)).toThrow(OriginError);
+      expect(gh).not.toHaveBeenCalled();
+    });
   });
 });
