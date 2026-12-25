@@ -31,7 +31,7 @@ SCRIPTS_COVERAGE_THRESHOLD := 95
 GO_TEST_ENV = $(LOAD_BAND); $(LOAD_SLOT); $(DB_SLOT_ENV); export AUTH_ISSUER; \
 	if [ -n "$$GO_TEST_LOAD_ENV" ]; then export $$GO_TEST_LOAD_ENV; fi;
 
-# ホスト実行の go test は DB_NAME_TEST を見て接続先を決める（internal/config/config_testing_mock.go）。
+# ホスト実行の go test は DB_NAME_TEST を見て接続先を決める（internal/config/config_testing_fixtures.go）。
 # 未設定なら共有 test へ落ちるため、スロット未取得の worktree では require-db-owner で止める
 # （不変条件は .makefiles/database/pool.mk）。CI 用の go-test-cover-ci は CI 側で DB を用意するため対象外。
 go-test: require-db-owner
