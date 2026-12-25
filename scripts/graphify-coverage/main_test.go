@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -76,6 +77,20 @@ func Test_run(t *testing.T) {
 			assert.Contains(t, output.String(), "1 / 1")
 		})
 
+		t.Run("対象が 0 件なら、読むべき文書が無いものとして成功する", func(t *testing.T) {
+			dir := t.TempDir()
+			log.SetOutput(&strings.Builder{})
+			targets := writeFile(t, dir, "targets.txt", "")
+			summary := filepath.Join(dir, "summary.md")
+
+			err := run([]string{"-trace", writeTrace(t, dir, cost), "-targets", targets, "-root", dir}, summary)
+
+			require.NoError(t, err)
+			body, err := os.ReadFile(summary) //nolint:gosec // テストが作ったパス
+			require.NoError(t, err)
+			assert.Contains(t, string(body), "0 / 0")
+		})
+
 		t.Run("使い方の表示は失敗にしない", func(t *testing.T) {
 			require.NoError(t, run([]string{"-h"}, ""))
 		})
@@ -94,6 +109,7 @@ func Test_run(t *testing.T) {
 			err := run([]string{"-trace", trace, "-targets", targets, "-root", dir}, summary)
 
 			require.ErrorIs(t, err, errUnread)
+			assert.NotContains(t, err.Error(), "公開しない本文")
 			body, err := os.ReadFile(summary) //nolint:gosec // テストが作ったパス
 			require.NoError(t, err)
 			assert.Contains(t, string(body), "1.23 USD")
@@ -119,13 +135,20 @@ func Test_run(t *testing.T) {
 			require.ErrorIs(t, run([]string{"-targets", filepath.Join(t.TempDir(), "none.txt")}, ""), os.ErrNotExist)
 		})
 
-		t.Run("対象の文書が実在しなければ失敗する", func(t *testing.T) {
+		t.Run("Read が 1 件も記録されていなければ、費用を残して失敗する", func(t *testing.T) {
 			dir := t.TempDir()
-			targets := writeFile(t, dir, "targets.txt", "none.md\n")
+			log.SetOutput(&strings.Builder{})
+			writeFile(t, dir, "docs/a.md", "一\n二\n")
+			targets := writeFile(t, dir, "targets.txt", "docs/a.md\n")
+			summary := filepath.Join(dir, "summary.md")
 
-			err := run([]string{"-trace", writeTrace(t, dir, cost), "-targets", targets, "-root", dir}, "")
+			err := run([]string{"-trace", writeTrace(t, dir, cost), "-targets", targets, "-root", dir}, summary)
 
-			require.ErrorIs(t, err, os.ErrNotExist)
+			require.ErrorIs(t, err, errUnread)
+			body, err := os.ReadFile(summary) //nolint:gosec // テストが作ったパス
+			require.NoError(t, err)
+			assert.Contains(t, string(body), "1.23 USD")
+			assert.Contains(t, string(body), "`docs/a.md` (1-2)")
 		})
 
 		t.Run("報告を書けなければ失敗する", func(t *testing.T) {
@@ -133,11 +156,13 @@ func Test_run(t *testing.T) {
 			log.SetOutput(&strings.Builder{})
 			targets := writeFile(t, dir, "targets.txt", "")
 
-			require.Error(t, run([]string{"-trace", writeTrace(t, dir, cost), "-targets", targets, "-root", dir}, dir))
+			err := run([]string{"-trace", writeTrace(t, dir, cost), "-targets", targets, "-root", dir}, dir)
+
+			require.ErrorIs(t, err, syscall.EISDIR)
 		})
 
 		t.Run("未知の引数は失敗する", func(t *testing.T) {
-			require.Error(t, run([]string{"-unknown"}, ""))
+			require.ErrorContains(t, run([]string{"-unknown"}, ""), "failed to parse flags")
 		})
 	})
 }
@@ -208,6 +233,35 @@ func Test_loadTrace(t *testing.T) {
 			assert.Empty(t, got.readings)
 		})
 
+		t.Run("相対パスの Read は、root を起点とする文書として数える", func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			doc := writeFile(t, dir, "a.md", "一\n")
+			want, err := filepath.EvalSymlinks(doc)
+			require.NoError(t, err)
+
+			got, err := loadTrace(writeTrace(t, dir, readEvents(t, "r1", "agent-1", "a.md", "1\t一", false)...), dir)
+
+			require.NoError(t, err)
+			assert.Equal(t, map[string]map[string]reading{want: {"agent-1": {1: "一"}}}, got.readings)
+		})
+
+		t.Run("費用は最後に記録された値を採り、後続の費用の無い記録では消えない", func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			trace := writeTrace(t, dir,
+				`{"type":"result","total_cost_usd":1}`,
+				`{"type":"result","total_cost_usd":2}`,
+				`{"type":"system"}`,
+			)
+
+			got, err := loadTrace(trace, dir)
+
+			require.NoError(t, err)
+			require.NotNil(t, got.costUSD)
+			assert.InDelta(t, 2, *got.costUSD, 1e-9)
+		})
+
 		t.Run("Read 以外のツールの結果は数えない", func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
@@ -226,18 +280,22 @@ func Test_loadTrace(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		for name, body := range map[string]string{
-			"JSON として壊れている": `[{"type":"assist`,
-			"1 件も記録が無い":     `[]`,
-		} {
-			t.Run(name, func(t *testing.T) {
-				t.Parallel()
-				dir := t.TempDir()
-				_, err := loadTrace(writeFile(t, dir, "trace.json", body), dir)
+		t.Run("JSON として壊れている記録は、中身を出さずに失敗する", func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			_, err := loadTrace(writeFile(t, dir, "trace.json", `[秘`), dir)
 
-				require.ErrorIs(t, err, errTraceUnreadable)
-			})
-		}
+			require.ErrorIs(t, err, errTraceUnreadable)
+			assert.NotContains(t, err.Error(), "秘")
+		})
+
+		t.Run("1 件も記録が無い", func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			_, err := loadTrace(writeFile(t, dir, "trace.json", `[]`), dir)
+
+			require.ErrorIs(t, err, errTraceUnreadable)
+		})
 
 		t.Run("ファイルが無い", func(t *testing.T) {
 			t.Parallel()
@@ -261,6 +319,15 @@ func Test_trace_add(t *testing.T) {
 			recorded.add("/a.md", "agent-1", "     9\t九\n    10\t十\tタブ\n注記")
 
 			assert.Equal(t, map[string]map[string]reading{"/a.md": {"agent-1": {9: "九", 10: "十\tタブ"}}}, recorded.readings)
+		})
+
+		t.Run("本文が空の行も、受け取った行として取り込む", func(t *testing.T) {
+			t.Parallel()
+			recorded := trace{readings: map[string]map[string]reading{}}
+
+			recorded.add("/a.md", "agent-1", "1\t一\n2\t\n3\t三")
+
+			assert.Equal(t, map[string]map[string]reading{"/a.md": {"agent-1": {1: "一", 2: "", 3: "三"}}}, recorded.readings)
 		})
 	})
 }
@@ -292,16 +359,22 @@ func Test_text(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		for name, tt := range map[string]struct{ content, want string }{
-			"文字列":   {`"1\t一"`, "1\t一"},
-			"要素の並び": {`[{"type":"text","text":"1\t一"},{"type":"text","text":"2\t二"}]`, "1\t一\n2\t二"},
-			"どちらでもなければ空にする": {`{"a":1}`, ""},
-		} {
-			t.Run(name, func(t *testing.T) {
-				t.Parallel()
-				assert.Equal(t, tt.want, text(json.RawMessage(tt.content)))
-			})
-		}
+		t.Run("文字列をそのまま返す", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, "1\t一", text(json.RawMessage(`"1\t一"`)))
+		})
+
+		t.Run("要素の並びは改行でつなぐ", func(t *testing.T) {
+			t.Parallel()
+			content := `[{"type":"text","text":"1\t一"},{"type":"text","text":"2\t二"}]`
+
+			assert.Equal(t, "1\t一\n2\t二", text(json.RawMessage(content)))
+		})
+
+		t.Run("どちらでもなければ空にする", func(t *testing.T) {
+			t.Parallel()
+			assert.Empty(t, text(json.RawMessage(`{"a":1}`)))
+		})
 	})
 }
 
@@ -317,8 +390,12 @@ func Test_resolve(t *testing.T) {
 			file := writeFile(t, dir, "AGENTS.md", "一\n")
 			require.NoError(t, os.Symlink("AGENTS.md", filepath.Join(dir, "CLAUDE.md")))
 
-			assert.Equal(t, resolve(dir, file), resolve(dir, "AGENTS.md"))
-			assert.Equal(t, resolve(dir, file), resolve(dir, "CLAUDE.md"))
+			want, err := filepath.EvalSymlinks(file)
+			require.NoError(t, err)
+
+			assert.Equal(t, want, resolve(dir, file))
+			assert.Equal(t, want, resolve(dir, "AGENTS.md"))
+			assert.Equal(t, want, resolve(dir, "CLAUDE.md"))
 		})
 
 		t.Run("実在しないパスは整えて返す", func(t *testing.T) {
@@ -331,34 +408,68 @@ func Test_resolve(t *testing.T) {
 func Test_findGaps(t *testing.T) {
 	t.Parallel()
 
-	const body = "一\n二\n三\n"
-
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		for name, tt := range map[string]struct {
-			body     string
-			readings map[string]reading
-			want     []gap
-		}{
-			"全行を受け取っている":              {body, map[string]reading{"agent-1": {1: "一", 2: "二", 3: "三"}}, nil},
-			"一度も読まれていない":              {body, nil, []gap{{path: "a.md", lines: "1-3"}}},
-			"最も多く読んだサブエージェントの欠けを報告する": {body, map[string]reading{"agent-1": {1: "一"}, "agent-2": {1: "一", 2: "二"}}, []gap{{path: "a.md", lines: "3"}}},
-			"サブエージェントをまたいだ断片は足し合わせない": {body, map[string]reading{"agent-1": {1: "一", 2: "二"}, "agent-2": {3: "三"}}, []gap{{path: "a.md", lines: "3"}}},
-			"空の文書は読まれていなくても欠けにならない":   {"", nil, nil},
-			"改行で終わらない文書の最後の行も照らす":     {"一\n二", map[string]reading{"agent-1": {1: "一"}}, []gap{{path: "a.md", lines: "2"}}},
-		} {
-			t.Run(name, func(t *testing.T) {
-				t.Parallel()
-				dir := t.TempDir()
-				file := writeFile(t, dir, "a.md", tt.body)
+		t.Run("全行を受け取っていれば欠けは無い", func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			file := writeFile(t, dir, "a.md", "一\n二\n三\n")
 
-				got, err := findGaps(dir, []string{"a.md"}, map[string]map[string]reading{resolve(dir, file): tt.readings})
+			got := findGaps(dir, []string{"a.md"}, map[string]map[string]reading{resolve(dir, file): {"agent-1": {1: "一", 2: "二", 3: "三"}}})
 
-				require.NoError(t, err)
-				assert.Equal(t, tt.want, got)
-			})
-		}
+			assert.Empty(t, got)
+		})
+
+		t.Run("一度も読まれていなければ全行が欠ける", func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			file := writeFile(t, dir, "a.md", "一\n二\n三\n")
+
+			got := findGaps(dir, []string{"a.md"}, map[string]map[string]reading{resolve(dir, file): nil})
+
+			assert.Equal(t, []gap{{path: "a.md", lines: "1-3"}}, got)
+		})
+
+		t.Run("最も多く読んだサブエージェントの欠けを報告する", func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			file := writeFile(t, dir, "a.md", "一\n二\n三\n")
+
+			got := findGaps(dir, []string{"a.md"}, map[string]map[string]reading{resolve(dir, file): {"agent-1": {1: "一"}, "agent-2": {1: "一", 2: "二"}}})
+
+			assert.Equal(t, []gap{{path: "a.md", lines: "3"}}, got)
+		})
+
+		t.Run("サブエージェントをまたいだ断片は足し合わせない", func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			file := writeFile(t, dir, "a.md", "一\n二\n三\n")
+
+			got := findGaps(dir, []string{"a.md"}, map[string]map[string]reading{resolve(dir, file): {"agent-1": {1: "一", 2: "二"}, "agent-2": {3: "三"}}})
+
+			assert.Equal(t, []gap{{path: "a.md", lines: "3"}}, got)
+		})
+
+		t.Run("空の文書は読まれていなくても欠けにならない", func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			file := writeFile(t, dir, "a.md", "")
+
+			got := findGaps(dir, []string{"a.md"}, map[string]map[string]reading{resolve(dir, file): nil})
+
+			assert.Empty(t, got)
+		})
+
+		t.Run("改行で終わらない文書の最後の行も照らす", func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			file := writeFile(t, dir, "a.md", "一\n二")
+
+			got := findGaps(dir, []string{"a.md"}, map[string]map[string]reading{resolve(dir, file): {"agent-1": {1: "一"}}})
+
+			assert.Equal(t, []gap{{path: "a.md", lines: "2"}}, got)
+		})
 
 		t.Run("リンク先が読まれていれば、リンクの文書も読まれたとみなす", func(t *testing.T) {
 			t.Parallel()
@@ -366,9 +477,8 @@ func Test_findGaps(t *testing.T) {
 			file := writeFile(t, dir, "AGENTS.md", "一\n")
 			require.NoError(t, os.Symlink("AGENTS.md", filepath.Join(dir, "CLAUDE.md")))
 
-			got, err := findGaps(dir, []string{"CLAUDE.md"}, map[string]map[string]reading{resolve(dir, file): {"agent-1": {1: "一"}}})
+			got := findGaps(dir, []string{"CLAUDE.md"}, map[string]map[string]reading{resolve(dir, file): {"agent-1": {1: "一"}}})
 
-			require.NoError(t, err)
 			assert.Empty(t, got)
 		})
 	})
@@ -376,11 +486,14 @@ func Test_findGaps(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("対象の文書を読めなければ失敗する", func(t *testing.T) {
+		t.Run("実物を読めない文書は欠けとして報告し、残りの文書も照らす", func(t *testing.T) {
 			t.Parallel()
-			_, err := findGaps(t.TempDir(), []string{"none.md"}, nil)
+			dir := t.TempDir()
+			writeFile(t, dir, "a.md", "一\n")
 
-			require.ErrorIs(t, err, os.ErrNotExist)
+			got := findGaps(dir, []string{"none.md", "a.md"}, nil)
+
+			assert.Equal(t, []gap{{path: "none.md", lines: "照合できません"}, {path: "a.md", lines: "1"}}, got)
 		})
 	})
 }
@@ -391,20 +504,25 @@ func Test_splitLines(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		for name, tt := range map[string]struct {
-			body string
-			want []string
-		}{
-			"空": {"", nil},
-			"末尾の改行は行を増やさない": {"一\n二\n", []string{"一", "二"}},
-			"末尾の空行は残す":      {"一\n\n", []string{"一", ""}},
-			"改行だけなら空の 1 行":  {"\n", []string{""}},
-		} {
-			t.Run(name, func(t *testing.T) {
-				t.Parallel()
-				assert.Equal(t, tt.want, splitLines(tt.body))
-			})
-		}
+		t.Run("空の本文は行を持たない", func(t *testing.T) {
+			t.Parallel()
+			assert.Empty(t, splitLines(""))
+		})
+
+		t.Run("末尾の改行は行を増やさない", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, []string{"一", "二"}, splitLines("一\n二\n"))
+		})
+
+		t.Run("末尾の空行は残す", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, []string{"一", ""}, splitLines("一\n\n"))
+		})
+
+		t.Run("改行だけなら空の 1 行になる", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, []string{""}, splitLines("\n"))
+		})
 	})
 }
 
@@ -414,21 +532,25 @@ func Test_missingLines(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		for name, tt := range map[string]struct {
-			lines []string
-			read  reading
-			want  []int
-		}{
-			"番号も内容も揃っている":      {[]string{"一", "二"}, reading{1: "一", 2: "二"}, nil},
-			"切り詰められた行は欠けになる":   {[]string{"長い一行"}, reading{1: "長い"}, []int{1}},
-			"空の行も受け取っていなければ欠け": {[]string{"一", ""}, reading{1: "一"}, []int{2}},
-			"改行コードの違いは無視する":    {[]string{"一\r"}, reading{1: "一"}, nil},
-		} {
-			t.Run(name, func(t *testing.T) {
-				t.Parallel()
-				assert.Equal(t, tt.want, missingLines(tt.lines, tt.read))
-			})
-		}
+		t.Run("番号も内容も揃っていれば欠けは無い", func(t *testing.T) {
+			t.Parallel()
+			assert.Empty(t, missingLines([]string{"一", "二"}, reading{1: "一", 2: "二"}))
+		})
+
+		t.Run("切り詰められた行は欠けになる", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, []int{1}, missingLines([]string{"長い一行"}, reading{1: "長い"}))
+		})
+
+		t.Run("空の行も受け取っていなければ欠けになる", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, []int{2}, missingLines([]string{"一", ""}, reading{1: "一"}))
+		})
+
+		t.Run("改行コードの違いは、どちらの側にあっても無視する", func(t *testing.T) {
+			t.Parallel()
+			assert.Empty(t, missingLines([]string{"一\r", "二"}, reading{1: "一", 2: "二\r"}))
+		})
 	})
 }
 
@@ -438,18 +560,15 @@ func Test_ranges(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		for name, tt := range map[string]struct {
-			numbers []int
-			want    string
-		}{
-			"空":         {nil, ""},
-			"単独と連続が混ざる": {[]int{1, 3, 4, 5, 9}, "1, 3-5, 9"},
-		} {
-			t.Run(name, func(t *testing.T) {
-				t.Parallel()
-				assert.Equal(t, tt.want, ranges(tt.numbers))
-			})
-		}
+		t.Run("番号が無ければ空にする", func(t *testing.T) {
+			t.Parallel()
+			assert.Empty(t, ranges(nil))
+		})
+
+		t.Run("連続する番号だけを範囲にまとめる", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, "1, 3-5, 9", ranges([]int{1, 3, 4, 5, 9}))
+		})
 	})
 }
 
@@ -494,8 +613,7 @@ func Test_publish(t *testing.T) {
 
 			body, err := os.ReadFile(destination) //nolint:gosec // テストが作ったパス
 			require.NoError(t, err)
-			assert.True(t, strings.HasPrefix(string(body), "前の段\n"))
-			assert.Contains(t, string(body), "報告")
+			assert.Equal(t, "前の段\n## graphify document coverage\n\n報告\n\n", string(body))
 		})
 
 		t.Run("宛先が無ければログだけに出す", func(t *testing.T) {
@@ -511,7 +629,7 @@ func Test_publish(t *testing.T) {
 		t.Run("宛先を開けなければ失敗する", func(t *testing.T) {
 			log.SetOutput(&strings.Builder{})
 
-			require.Error(t, publish(t.TempDir(), "報告"))
+			require.ErrorIs(t, publish(t.TempDir(), "報告"), syscall.EISDIR)
 		})
 	})
 }

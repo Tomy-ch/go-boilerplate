@@ -631,9 +631,10 @@ Reusable composite actions live under [`.github/actions/`](../actions/):
   documents before the model starts, and afterwards `scripts/graphify-coverage` compares the lines
   each subagent received from its Read calls with the files. One subagent has to have received every
   line of a document. A single unread line fails the run before anything is published, and the job
-  summary names the cost, the documents, and the missing lines, never their content. The extracting
-  subagent has only Read and Write: a shell could print part of a file, and the trace would not show
-  which lines reached the model.
+  summary names the cost, the documents, and the missing lines, never their content. Only the results
+  of Read count, so a document read through a shell or by the main agent is reported as unread. The
+  prompt therefore sends every document to a subagent that has only Read and Write. A later step
+  fails the run if a tracked file changed, because the comparison uses the files as they are then.
 - Both extraction workflows pass `github.token` to `claude-code-action`, so they do not need
   `id-token: write`. Their allowlist names only the Anthropic hosts used for installation and
   inference, and optional traffic is turned off.

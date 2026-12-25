@@ -116,11 +116,7 @@ func run(args []string, summary string) error {
 		return xerrors.Join(err, publish(summary, "実行の記録を読めないため、費用と読み取りの範囲を確認できません。\n"))
 	}
 
-	gaps, err := findGaps(*root, targets, recorded.readings)
-	if err != nil {
-		return err
-	}
-
+	gaps := findGaps(*root, targets, recorded.readings)
 	if err := publish(summary, render(len(targets), gaps, recorded.costUSD)); err != nil {
 		return err
 	}
@@ -157,7 +153,8 @@ func loadTrace(name, root string) (trace, error) {
 
 	var events []event
 	if err := json.Unmarshal(body, &events); err != nil {
-		return trace{}, xerrors.Wrap(errTraceUnreadable, err.Error())
+		// json のエラー文は記録の中身の一部を含むので、公開ログへ渡さない。
+		return trace{}, xerrors.Wrap(errTraceUnreadable, "invalid JSON")
 	}
 	if len(events) == 0 {
 		return trace{}, xerrors.Wrap(errTraceUnreadable, "no events")
@@ -255,14 +252,17 @@ func resolve(root, name string) string {
 
 // findGaps は、1 つのサブエージェントが全行を受け取った文書だけを読了とみなします。
 // 複数のサブエージェントの断片を足し合わせても、文書全体を見て抽出したことにはなりません。
-func findGaps(root string, targets []string, readings map[string]map[string]reading) ([]gap, error) {
+// 実物を読めない文書は照合できないので、欠けとして扱います。
+func findGaps(root string, targets []string, readings map[string]map[string]reading) []gap {
 	var gaps []gap
 
 	for _, target := range targets {
 		file := resolve(root, target)
 		body, err := os.ReadFile(file) //nolint:gosec // graphify が列挙したリポジトリ内の文書
 		if err != nil {
-			return nil, xerrors.Wrap(err, target+" を読み込めません")
+			gaps = append(gaps, gap{path: target, lines: "照合できません"})
+
+			continue
 		}
 
 		lines := splitLines(string(body))
@@ -277,7 +277,7 @@ func findGaps(root string, targets []string, readings map[string]map[string]read
 		}
 	}
 
-	return gaps, nil
+	return gaps
 }
 
 func splitLines(body string) []string {

@@ -172,6 +172,9 @@ jobs:
           spec = Path(".claude/skills/graphify/references/extraction-spec.md")
           *_, uncached = check_semantic_cache(changed["document"], root=root, prompt_file=spec)
           targets = [Path(name).relative_to(root).as_posix() for name in uncached]
+          # The names are printed to the public log and the job summary one per line.
+          if any(not name.isprintable() or "`" in name for name in targets):
+              raise SystemExit("a document name contains a control character or a backtick")
           Path("tmp/graphify-coverage/targets.txt").write_text(
               "".join(f"{name}\n" for name in targets), encoding="utf-8",
           )
@@ -227,6 +230,12 @@ jobs:
         env:
           EXECUTION_FILE: ${{ steps.extraction.outputs.execution_file }}
         run: go run ./scripts/graphify-coverage -trace "$EXECUTION_FILE" -targets tmp/graphify-coverage/targets.txt
+
+      # The reading check compares against the files as they are now, so a document emptied after it
+      # was read would pass.
+      - name: Verify that the extraction changed no tracked file
+        if: steps.config.outputs.configured == 'true'
+        run: git diff --exit-code --name-only
 
       - name: Check that Graphify output is untracked
         if: steps.config.outputs.configured == 'true'
