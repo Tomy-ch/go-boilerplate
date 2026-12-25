@@ -389,9 +389,9 @@ node .claude/scripts/graph-affected.ts <symbol> --depth 2   # 影響範囲・呼
 make graphify-update              # グラフを現在のコードへ更新（コンテナ内、固定版）
 ```
 
-- **State freshness whenever you used it.** Compare `Built from commit:` in
-  `graphify-out/GRAPH_REPORT.md` against `git rev-parse HEAD`, and say so in the answer. For a
-  question about *uncommitted* work the graph is blind.
+- **State freshness whenever you used it.** Compare `built_at_commit` in the
+  `graph.json` you used against `git rev-parse HEAD`, and say so in the answer. For a question about
+  *uncommitted* work the graph is blind.
 - **The graph is a way to reach a file, never the evidence itself.** Open what it points at and cite
   that. A graph result carries no separation of fact from inference.
 - **Keep the LLM-calling commands opt-in.** The commands above are AST-only and local; docs / PDF /
