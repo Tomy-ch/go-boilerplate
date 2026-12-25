@@ -413,7 +413,7 @@ node .claude/scripts/graph-affected.ts <symbol> --depth 2   # 影響範囲・呼
 make graphify-update              # グラフを現在のコードへ更新（コンテナ内、固定版）
 ```
 
-- **使ったときは必ず鮮度を述べる。** `graphify-out/GRAPH_REPORT.md` の `Built from commit:` を
+- **使ったときは必ず鮮度を述べる。** 使った `graph.json` の `built_at_commit` を
   `git rev-parse HEAD` と比べ、それを回答に書く。**未コミット**の作業についての問いにはグラフは盲目。
 - **グラフはファイルへ到達する手段であって、根拠そのものではない。** 指した先を開いてそちらを引用する。
   グラフの結果には事実と推論の分離が無い。
