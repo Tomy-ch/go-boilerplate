@@ -89,7 +89,20 @@ describe("Graphify の生成元と鮮度", () => {
     expect(result.stderr).toContain(`生成元 ${initial} / 比較先 HEAD ${head} / 鮮度 古い`);
   });
 
-  it("Git で生成元を比較できない場合は古いと断定しない", () => {
+  it("生成元が HEAD の子孫なら先行と報告する", () => {
+    writeGraph(localGraph, head);
+    git("switch", "--quiet", "--detach", initial);
+    expect(run().stderr).toContain(`生成元 ${head} / 比較先 HEAD ${initial} / 鮮度 先行`);
+  });
+
+  it("生成元と HEAD が枝分かれしていれば分岐と報告する", () => {
+    writeGraph(localGraph, head);
+    git("switch", "--quiet", "--detach", initial);
+    const other = commit("other");
+    expect(run().stderr).toContain(`生成元 ${head} / 比較先 HEAD ${other} / 鮮度 分岐`);
+  });
+
+  it("Git で生成元を比較できない場合は古いとも分岐とも断定しない", () => {
     writeGraph(localGraph, "a".repeat(40));
     expect(run().stderr).toContain("鮮度 不明");
   });
