@@ -18,6 +18,24 @@
 
 これらのワークフローは生成器のバージョンを `mise.toml` で固定しているため、同ファイルは多くの検査にとって入力です。`paths` フィルタはファイル単位でしか判定できないので、この共有ロックファイル内の無関係なツールを更新しただけでも検査が起動します（Postgres を伴う `gen-db` ジョブを含む）。この過剰起動は意図的に受け入れています。生成器のバージョン更新こそ再検証すべき変更であり、トリガを絞るために `mise.toml` を分割するコストの方が、たまの余分な実行より大きいためです。
 
+## pull request の起動条件
+
+[`.github/pr-checks.toml`](../pr-checks.toml) は、各検査が pull request でいつ起動するかを宣言します。`make pr-checks-apply` は宣言を、名指しした workflow の `on.pull_request` ブロックへ書き込みます。`make pr-checks-check` は両者が食い違うと失敗します。編集するのは宣言の側で、生成されたブロックではありません。`push` の絞り込みは workflow に置いたままです。
+
+`pull_request` のトリガーを持つ workflow は、それぞれ `[check."<file>"]` の節を 1 つ持ちます。ほかの検査を待つ `ci-gate.yaml` だけは例外です。
+
+| キー | 意味 |
+| --- | --- |
+| `paths` | 変更したファイルが当たれば起動する。書き方は GitHub の `paths` フィルタと同じで、順序に依存する `!` も使える |
+| `branches` | ベースがこれらのブランチのときだけ起動する。`paths` と併用できる |
+| `always` | すべての pull request で起動する。値はその理由で、ほかの 2 つのキーとは併用できない |
+
+検査を足すときは、空の `pull_request:` キーを持つ workflow を書き、節を足して `make pr-checks-apply` を実行します。外すときは workflow と節を一緒に消します。次のものも検査で落ちます。
+
+- workflow 自身のファイルに当たらない `paths`、または `setup-mise` を使うのに mise の設定に当たらない `paths`
+- `types` や `paths-ignore` など、`pull_request` の下のほかのキー
+- 同じ pull request の古い run を取り消さない `concurrency`
+
 ## 結果コメント
 
 このリポジトリの PR では 30 件ほどの検査が走り、そのほとんどがコメントを投稿しえます。通過した検査ごとのコメントは誰も尋ねていないことを述べるだけで、言うべきことがある唯一のコメントを埋もれさせます。したがって結果コメントは**その検査に報告すべきことがあるときにだけ作成します**。この判定を運ぶのが `upsert-pr-comment` の `status` 入力で、コメントを抑止する値はリテラル `success` ただ 1 つです。それ以外の値は、打ち切られたジョブが残す空文字も含めて、すべて投稿します。
@@ -115,7 +133,7 @@ PR 会話のコメントとインラインレビューのスレッドは別々�
 |Go Test|`go-test.yaml`|Go テスト実行とカバレッジレポート、およびカバレッジゲート対象外の `scripts/` ツールテスト|
 |Module Tidy Check|`tidy-check.yaml`|go.mod / go.sum の整合性検証|
 |SQL Lint|`sql-lint.yaml`|sqlfluff による migration / DML / seed SQL の検証|
-|Actions Lint|`actions-lint.yaml`|actionlint によるワークフロー定義の検証、composite action の `run:` スクリプトの shellcheck 検査、PR コメント本文への secret 混入・固定長フェンスの検査、ジョブ打ち切り時の振る舞いの検査|
+|Actions Lint|`actions-lint.yaml`|actionlint によるワークフロー定義の検証、composite action の `run:` スクリプトの shellcheck 検査、PR コメント本文への secret 混入・固定長フェンスの検査、ジョブ打ち切り時の振る舞いの検査、宣言した pull request の起動条件との照合（[pull request の起動条件](#pull-request-の起動条件)を参照）|
 |Migration Check|`migration-check.yaml`|マイグレーションファイルの検証（重複、欠番、up/down ペア）|
 |Sync Versions Check|`sync-versions-check.yaml`|mise.toml のバージョンが go.mod / 各 Dockerfile / README へ伝播済みか検証|
 |Generated Go Artifacts Check|`gen-go-artifacts-check.yaml`|生成済み Go コードとコミット済み成果物の一致検証|

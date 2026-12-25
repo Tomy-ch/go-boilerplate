@@ -41,6 +41,24 @@ and commit statuses alone are insufficient. Keep execution as the fallback whene
 incomplete. Historical runs without active jobs can stay as operational records and do not belong
 in the runner usage total.
 
+## Pull Request Triggers
+
+[`.github/pr-checks.toml`](../pr-checks.toml) declares when each check starts on a pull request. `make pr-checks-apply` writes a declaration into the `on.pull_request` block of the workflow it names, and `make pr-checks-check` fails when the two differ. Edit the declaration, not the generated block. The `push` filters stay in the workflow.
+
+Every workflow with a `pull_request` trigger has one `[check."<file>"]` section, except `ci-gate.yaml`, which waits for the others.
+
+| Key | Meaning |
+| --- | --- |
+| `paths` | Start when a changed file matches. The syntax is that of GitHub's `paths` filter, including the order-dependent `!` |
+| `branches` | Start only for these base branches. Can be combined with `paths` |
+| `always` | Start on every pull request. The value is the reason, and it excludes the other two keys |
+
+To add a check, write the workflow with an empty `pull_request:` key, add its section, and run `make pr-checks-apply`. To remove one, delete the workflow and its section together. The check also rejects:
+
+- a `paths` list that does not match the workflow's own file, or that misses the mise configuration when the workflow uses `setup-mise`
+- any other key under `pull_request`, such as `types` or `paths-ignore`
+- a workflow whose `concurrency` does not cancel the superseded run of the same pull request
+
 ## Result Comments
 
 A pull request here runs some thirty checks and nearly every one of them can comment. A comment per passing check states what no one asked and buries the one comment that has something to say, so a result comment is **created only when the check has something to report**. The `status` input on `upsert-pr-comment` carries that verdict: the literal `success` is the only value that suppresses a comment, and every other value — including the empty string a cut-off job leaves behind — posts one.
@@ -139,7 +157,7 @@ All three rules live in one check rather than three, because they are not three 
 |Go Test|`go-test.yaml`|Run Go tests with coverage reporting, plus the `scripts/` tool tests outside the coverage gate|
 |Module Tidy Check|`tidy-check.yaml`|Verify go.mod / go.sum are tidied|
 |SQL Lint|`sql-lint.yaml`|Run sqlfluff on migration / DML / seed SQL files|
-|Actions Lint|`actions-lint.yaml`|Run actionlint on workflow definitions, shellcheck the `run:` scripts of composite actions, and run the Node checks for PR comments, job cut-off behavior, and the setup-mise pin|
+|Actions Lint|`actions-lint.yaml`|Run actionlint on workflow definitions, shellcheck the `run:` scripts of composite actions, and run the Node checks for PR comments, job cut-off behavior, the setup-mise pin, and the declared pull request triggers (see [Pull Request Triggers](#pull-request-triggers))|
 |Migration Check|`migration-check.yaml`|Validate migration files (duplicates, gaps, up/down pairing)|
 |Sync Versions Check|`sync-versions-check.yaml`|Verify mise.toml versions are propagated to go.mod / Dockerfiles / READMEs|
 |Generated Go Artifacts Check|`gen-go-artifacts-check.yaml`|Verify generated Go code matches committed artifacts|
