@@ -133,16 +133,16 @@ Findings record which half produced them: `model_kinds` lists the classification
 or `none`. Where the field is present, a `feedback/*` label missing from it was added by a person. A count and a reading are not equally strong evidence,
 and a report that blurs them cannot be argued with.
 
-## Issue and pull request comments are part of the input
+## Issue and pull request comments are not read yet
 
 A reviewer's remark is where a problem is finally stated in words, and it appears in no session
-log. The loop therefore reads the comments on the issues and pull requests a window touched — and
-filters them, because on this repository most comments are scanner output rather than remarks. The
+log. The loop does not fetch those comments yet. When it does, it must filter them, because on this
+repository most comments are scanner output rather than remarks. The
 declared list of machine authors is in `.agents/closed-loop/comment-authors.yaml`; an author not on
 it is treated as human, since admitting noise degrades a report while dropping a person's remark
 loses the finding entirely.
 
-Reading them also supplies the half of lead time that implementation speed cannot explain. A pull
+Reading them would also supply the half of lead time that implementation speed cannot explain. A pull
 request that opens quickly and merges slowly consumed the same calendar as one that opened slowly,
 and only one of those is fixed by working faster.
 
