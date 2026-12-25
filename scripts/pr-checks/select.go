@@ -76,9 +76,12 @@ func changedFiles(ctx context.Context, git gitRunner) ([]string, int, error) {
 	if err != nil {
 		return nil, 0, err
 	}
+	if diff == "" {
+		return nil, 0, nil
+	}
 	var paths []string
 	changed := 0
-	for fields := strings.Split(strings.TrimSuffix(diff, "\x00"), "\x00"); len(fields) > 1; changed++ {
+	for fields := strings.Split(strings.TrimSuffix(diff, "\x00"), "\x00"); len(fields) > 0; changed++ {
 		width := 1
 		if strings.HasPrefix(fields[0], "R") {
 			width = 2

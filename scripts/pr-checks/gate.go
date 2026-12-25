@@ -315,16 +315,16 @@ func (r reporter) failure(cause error, selected selection) error {
 func (r reporter) verdict(result verdict, selected selection, details string) error {
 	rows := make([]string, 0, len(result.missing)+len(result.failed)+len(result.unfinished)+len(result.succeeded))
 	for _, name := range result.missing {
-		log.Printf("::error::%s should run for this change but no run was created", name)
-		rows = append(rows, "| `"+name+"` | ❌ 起動していません |")
+		log.Printf("::error::%s should run for this change but no run was created", label(name))
+		rows = append(rows, "| `"+label(name)+"` | ❌ 起動していません |")
 	}
 	for _, run := range result.failed {
-		log.Printf("::error::%s concluded %s: %s", run.file(), run.Conclusion, run.HTMLURL)
+		log.Printf("::error::%s concluded %s: %s", label(run.file()), run.Conclusion, run.HTMLURL)
 		rows = append(rows, run.row("❌ "+run.Conclusion))
 	}
 	for _, run := range result.unfinished {
 		if len(result.failed) == 0 {
-			log.Printf("::error::%s has not finished: %s", run.file(), run.HTMLURL)
+			log.Printf("::error::%s has not finished: %s", label(run.file()), run.HTMLURL)
 		}
 		rows = append(rows, run.row("⏳ 終わっていません"))
 	}
@@ -348,7 +348,7 @@ func (r workflowRun) startedFor(number int, bases []string) bool {
 }
 
 func (r workflowRun) row(state string) string {
-	return fmt.Sprintf("| [`%s`](%s) | %s |", r.file(), r.HTMLURL, state)
+	return fmt.Sprintf("| [`%s`](%s) | %s |", label(r.file()), r.HTMLURL, state)
 }
 
 func (v verdict) passed() bool {
@@ -359,6 +359,9 @@ func (v verdict) waiting() string {
 	names := slices.Clone(v.missing)
 	for _, run := range v.unfinished {
 		names = append(names, run.file())
+	}
+	for i, name := range names {
+		names[i] = label(name)
 	}
 	slices.Sort(names)
 	return strings.Join(names, ", ")
@@ -376,10 +379,10 @@ func (p *progress) report(waiting string, elapsed time.Duration) {
 func (g *gate) failureDetails(ctx context.Context, failed []workflowRun) string {
 	var text strings.Builder
 	for _, run := range failed {
-		fmt.Fprintf(&text, "\n### [`%s`](%s)\n\n", run.file(), run.HTMLURL)
+		fmt.Fprintf(&text, "\n### [`%s`](%s)\n\n", label(run.file()), run.HTMLURL)
 		jobs, err := g.client.jobs(ctx, run)
 		if err != nil {
-			log.Printf("%s のジョブを読めませんでした: %v", run.file(), err)
+			log.Printf("%s のジョブを読めませんでした: %v", label(run.file()), err)
 			text.WriteString("ジョブの情報を取得できませんでした。リンク先のログを見てください。\n")
 			continue
 		}
@@ -416,16 +419,25 @@ func unsuccessful(conclusion string) bool {
 
 // plainText は、PR が決められる名前を、要約の HTML を崩さない 1 行の文字列にします。
 func plainText(name string) string {
-	line := strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
-			return ' '
-		}
-		return r
-	}, name)
+	line := visible(name)
 	if runes := []rune(line); len(runes) > maxNameLength {
 		line = string(runes[:maxNameLength])
 	}
 	return html.EscapeString(line)
+}
+
+// label は、PR が決められるファイル名を、Markdown のコードと表を崩さない 1 行の文字列にします。
+func label(name string) string {
+	return strings.NewReplacer("`", "'", "|", "/").Replace(visible(name))
+}
+
+func visible(name string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsGraphic(r) {
+			return r
+		}
+		return ' '
+	}, name)
 }
 
 func (s selection) advice() string {
