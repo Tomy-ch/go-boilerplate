@@ -163,6 +163,9 @@ jobs:
         env:
           # Constrain the skill's uv tool run to the locked Graphify build whose extraction spec was verified.
           UV_CONSTRAINT: ${{ github.workspace }}/python/graphify.txt
+          # A non-interactive session ends without waiting for background subagents, discarding
+          # their extraction; run them in the foreground so the session waits for each result.
+          CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1"
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_TOKEN }}
           # Nothing here is interactive, so a tool outside the allowed set is refused rather than
