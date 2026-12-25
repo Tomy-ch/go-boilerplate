@@ -59,6 +59,15 @@ func newDB(
 		return nil, xerrors.Wrap(err, "failed to parse DB config")
 	}
 
+	return openPool(poolCfg, dbCfg, dbConnCfg, tracer)
+}
+
+func openPool(
+	poolCfg *pgxpool.Config,
+	dbCfg *config.DatabaseConfig,
+	dbConnCfg *config.DBConnectionConfig,
+	tracer pgx.QueryTracer,
+) (DatabaseDriver, error) {
 	poolCfg.MaxConns = dbConnCfg.MaxConns()
 	poolCfg.MinConns = dbConnCfg.MinConns()
 	poolCfg.MaxConnLifetime = dbConnCfg.MaxLifetime()
