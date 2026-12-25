@@ -65,16 +65,6 @@ type event struct {
 	} `json:"changes"`
 }
 
-func (e event) destination() destination {
-	head, base := e.PullRequest.Head, e.PullRequest.Base
-	fromLine := strings.HasPrefix(head.Ref, "release/") || strings.HasPrefix(head.Ref, "hotfix/")
-	return destination{
-		branch: base.Ref,
-		promotion: fromLine && head.Repo.ID == base.Repo.ID &&
-			slices.Contains([]string{"develop", "staging", "production"}, base.Ref),
-	}
-}
-
 type gate struct {
 	client   *client
 	clock    clock
@@ -101,6 +91,16 @@ type progress struct {
 
 type reporter struct {
 	summary string
+}
+
+func (e event) destination() destination {
+	head, base := e.PullRequest.Head, e.PullRequest.Base
+	fromLine := strings.HasPrefix(head.Ref, "release/") || strings.HasPrefix(head.Ref, "hotfix/")
+	return destination{
+		branch: base.Ref,
+		promotion: fromLine && head.Repo.ID == base.Repo.ID &&
+			slices.Contains([]string{"develop", "staging", "production"}, base.Ref),
+	}
 }
 
 func runGate(ctx context.Context, getenv func(string) string, git gitRunner, c clock) error {

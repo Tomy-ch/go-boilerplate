@@ -380,7 +380,8 @@ func Test_resolveChecks(t *testing.T) {
 		t.Run("PR の側だけにある検査も待つ", func(t *testing.T) {
 			t.Parallel()
 			got, err := resolveChecks(
-				mustParse(t, docsOnly), mustParse(t, goOnly), map[string]bool{"go.yaml": true}, destination{branch: mainLine}, files,
+				mustParse(t, docsOnly), mustParse(t, goOnly), map[string]bool{"docs.yaml": true, "go.yaml": true},
+				destination{branch: mainLine}, files,
 			)
 			require.NoError(t, err)
 			assert.Equal(t, []string{"go.yaml"}, got.required)
