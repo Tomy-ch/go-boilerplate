@@ -617,7 +617,7 @@ Reusable composite actions live under [`.github/actions/`](../actions/):
 - **A job that boots the real server with Realtime Delivery wired runs `go run ./cmd/ realtime-init` first.** The one-shot creates the tables and topic the startup probe expects. When verifying that the server boots without the wiring, leave those resources uninitialized so they cannot mask a leftover dependency.
 - **The docs auto-PR uses a GitHub App token.** GitHub suppresses workflow runs for pull requests opened with its own workflow token. The docs updater mints an installation token limited to pushing its update branch and opening the pull request.
 - Graphify Extract runs manually because it invokes a model. The job timeout bounds extraction without cutting it off after a fixed number of model turns.
-- Graphify Extract Smoke runs separately from full extraction. It checks one Claude subagent extraction and cache reload with the locked Graphify version. The job requires `CLAUDE_CODE_TOKEN` and emits counts without publishing graph artifacts or an execution transcript.
+- Graphify Extract Smoke runs separately from full extraction. It checks one Claude subagent extraction, the reading check described below, and cache reload with the locked Graphify version. The job requires `CLAUDE_CODE_TOKEN` and emits counts without publishing graph artifacts or an execution transcript.
 - Graphify Sync and Extract serialize updates on the same branch. Each successful publishing
   attempt supplies a reader bundle and a regeneration seed for 90 days. The reader bundle
   contains the graph, export metadata, and provenance. The seed also carries the manifest
@@ -632,6 +632,19 @@ Reusable composite actions live under [`.github/actions/`](../actions/):
   Extract, dispatch Extract again after the pending Sync completes.
 - Graphify Extract measures pending documents and fingerprints the semantic cache before and after
   extraction. A run with pending documents remaining cannot publish a new shared artifact.
+- **Graphify Extract verifies that every document was read, not that the model says so.** A subagent
+  reports its own coverage and can claim a file it read only in part. The workflow lists the
+  documents before the model starts, and afterwards `scripts/graphify-coverage` compares the lines
+  each subagent received from its Read calls with the files. One subagent has to have received every
+  line of a document. A single unread line fails the run before anything is published, and the job
+  summary names the cost, the documents, and the missing lines, never their content. Only the results
+  of Read count, so a document read through a shell or by the main agent is reported as unread. The
+  prompt therefore sends every document to a subagent that has only Read and Write. An empty list
+  passes, unless a subagent read a document anyway, which means the list was wrong. A later step
+  fails the run if a tracked file changed, because the comparison uses the files as they are then.
+- Both extraction workflows pass `github.token` to `claude-code-action`, so they do not need
+  `id-token: write`. Their allowlist names only the Anthropic hosts used for installation and
+  inference, and optional traffic is turned off.
 - All deployment workflows require their target branch (`production` / `staging` / `develop`) to be branch-protected; merges must flow through PR review.
 - Security scan triggers are defined per tool in the Security Trigger Matrix above; if a high-severity CodeQL or Trivy finding appears, the corresponding branch-protection rule blocks merge.
 - `trivy-fs.yaml` and `osv-scanner.yaml` never fail a check: every finding, fixed or not, is written to code scanning and to the PR comment, and the blocking verdict is left to the release gates described above, so a promotion cannot silently ship a known vulnerability while an ordinary PR is not held hostage to one it did not introduce.
