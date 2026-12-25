@@ -578,7 +578,7 @@ describe("Closed-loop 送出 CLI", () => {
     const result = invoke(["--preview-summary", "wc", "c1"]);
     expect(result.status).toBe(0);
     expect(result.stdout).toContain("要約できました");
-    const [request, ...rest] = recordedCalls() as Array<{ name: string; input: string }>;
+    const [request, ...rest] = recordedCalls() as Array<{ name: string; args: string[]; input: string }>;
     expect(rest).toEqual([]);
     expect(request.input).toContain("Codex の合成発話");
     expect(request.input).not.toMatch(/開始前の合成発話|終了後の合成発話|別の checkout の合成発話/);
