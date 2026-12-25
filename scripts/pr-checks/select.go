@@ -87,7 +87,7 @@ func changedFiles(ctx context.Context, git gitRunner) ([]string, int, error) {
 			width = 2
 		}
 		if len(fields) <= width {
-			return nil, 0, &detailError{errGit, "git diff --name-status: " + strings.Join(fields, " ")}
+			return nil, 0, &detailError{errGit, "git diff --name-status: " + fields[0] + " に続くパスがありません"}
 		}
 		paths = append(paths, fields[1:1+width]...)
 		fields = fields[1+width:]
