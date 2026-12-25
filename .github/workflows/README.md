@@ -55,7 +55,7 @@ Every workflow with a `pull_request` trigger has one entry in `checks`, except `
 | `absentPaths` | The entries of `paths` that do not exist in the repository, each with the reason |
 | `branches` | Start only for these base branches. Can be combined with `paths` |
 | `always` | Start on every pull request. The value is the reason, and it excludes `paths` and `branches` |
-| `skippableJobs` | The jobs that a pull request can skip, each with the reason. Accept only a credential the project may not have configured, or a call to a workflow in another repository, which the check cannot read |
+| `skippableJobs` | The jobs that a pull request can skip, each with the reason. The reason is a credential the project may not have configured, or a call to a workflow in another repository, which the check cannot read |
 | `removable` | One pull request may delete the workflow. The value is the reason. It has an effect only once it is on the base branch |
 
 To add a check, write the workflow with an empty `pull_request:` key, add its entry, and run `make pr-checks-apply`. To remove one, delete the workflow and its entry together. CI Gate rejects that pull request unless the base already marks the check `removable`, so removing or renaming any other check takes two: the first adds `removable`, the second deletes the workflow. A promotion, from `release/*` or `hotfix/*` into `develop`, `staging` or `production`, gets a warning instead of a rejection. The checks a new project is expected to remove during setup carry the mark from the start.
