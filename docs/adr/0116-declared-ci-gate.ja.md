@@ -31,6 +31,12 @@ head commit に現れた run を待つだけの gate は、不要だった検査
 run が無い必要な検査は、名指しで失敗にします。gate が読むのは workflow run だけです。commit status と
 check run は、push できる人なら誰でも書けるためです。
 
+**どの run がその pull request のものか。** 宣言された検査はすべて、run の名前に、pull request の番号、
+base、起動のきっかけになった操作を付けます。gate が数えるのは、head commit の run のうち、自分の番号と
+自分の base を名前に持つものだけです。workflow はファイルで見分け、それぞれ最新の run を使います。
+名前を読めない run は数えません。そのため、当てはまる run が無い検査は、起動しなかった検査として
+失敗にします。
+
 **検査を外す。** pull request は、base が宣言している検査の workflow を削除できません。その検査が
 この pull request では起動しない場合も同じです。例外は、base がすでに `removable` の印を付けている
 検査で、このとき gate はその検査を警告で名指しします。プロジェクトが初期設定で外すと見込まれる検査には、
@@ -41,8 +47,9 @@ check run は、push できる人なら誰でも書けるためです。
 印は昇格先にまだ届いていないことがあります。そのため gate は、削除された検査を失敗にせず、警告で
 名指しします。残っている検査の判定は、ほかの pull request と同じです。
 
-**base を変える。** base を手動で変えると、その変更より前に作られた run は無効になります。積み重ねた
-pull request の親が merge されて GitHub が base を自動で変えたときは、それまでの run を引き続き数えます。
+**base を変える。** base が変わると、その変更より前に作られた run は無効になります。後で base を元に
+戻しても同じです。手動で変えたときも、merge された親のブランチが消えて GitHub が変えたときも、扱いは
+変わりません。
 
 ## 結果
 
@@ -54,13 +61,15 @@ pull request の親が merge されて GitHub が base を自動で変えたと�
 
 ### 欠点
 
-- base を手動で変えた pull request は、閉じて開き直すか push するまで、gate を通れません。
+- base が変わった pull request は、閉じて開き直すか push するまで、gate を通れません。積み重ねた
+  pull request は、親が merge されてブランチが消えるたびにこれが要ります。
 - GitHub が `paths` を評価する変更ファイルの数には上限があります。3,000 ファイルを超える pull request
   では、起動しない検査が残ることがあり、gate はその pull request を失敗にします。そのような
   pull request は分けます。分けられないときに限り、管理者が `ci-gate` の必須指定を外して merge します。
   必須指定を戻すまでは、ほかのすべての pull request も gate なしで merge できるためです。
 - gate が知らせるのは、最初に見つけた失敗です。それより後に失敗した検査は、その検査自身の結果にだけ
   出ます。
+- Actions の一覧には、pull request の題の代わりに、番号と base が表示されます。
 - gate には checkout と Go のツールチェーンが要ります。
 
 ### gate が捕まえないもの
@@ -70,15 +79,12 @@ pull request の親が merge されて GitHub が base を自動で変えたと�
 - **gate を変える pull request。** workflow とそのコードは pull request のものが使われます。
 - **gate を通らずにリリースブランチへ入った削除。** 直接の push や、`ci-gate` の必須指定を外している間の
   merge で入った削除は、昇格のときにも止まりません。警告は、その検査を名指しします。
-- **base の自動の変更。** それまでの結果は、新しい base との組み合わせを確かめていません。これが問題に
-  なるのは、親が squash merge され、かつ衝突の解消で内容が変わったときです。古い base の宣言で決めた
-  gate の結果も残ります。
-- **base を手動で変えた直後。** すでに動いている gate は、GitHub が変更を一覧に載せる前に合格することが
+- **base が変わった直後。** すでに動いている gate は、GitHub が変更を一覧に載せる前に合格することが
   あります。変更によって起動した gate が判定をやり直し、通常は前の gate を取り消します。作成が遅れて
-  変更の後になった run も数えられます。
-- **1 つの head commit に、開いている pull request が複数あるとき。** run からは、どの pull request の
-  ものかを確実には判別できません。gate はその head のすべての run に成功を求めますが、自分の
-  pull request の run だけが欠けていても気づきません。
+  変更の後になった run も、新しい base の名前を持っていれば数えられます。
+- **run の名前を偽る pull request。** workflow は pull request の側にあるため、その run は別の番号や
+  base を名乗れます。問題になるのは、両方の pull request が同じ head commit を持つときです。
+- **fork からの pull request。** run の名前を fork からの pull request で試したことはありません。
 
 ## 検討した代替案
 
@@ -90,6 +96,16 @@ pull request の親が merge されて GitHub が base を自動で変えたと�
 
 1 回の結果で、失敗をすべて名指しできます。その代わり、結果がもう変わらないのに、いちばん遅い検査が
 終わるまで gate が runner を占有します。
+
+### run から pull request を読み取る
+
+GitHub は、それぞれの run に pull request の一覧を付けます。1 つの head commit に複数の pull request が
+開いていると、どの run にもその全部が載るため、どれが起動したのかは分かりません。
+
+### head commit のすべての run に成功を求める
+
+run の名前は要りません。その代わり、ほかの pull request が起動した検査のせいで失敗し、自分の run が
+無いことには気づけません。
 
 ### 検査を外すことを pull request 自身に書かせる
 
@@ -106,10 +122,11 @@ pull request は 2 本ではなく 1 本で済みます。その代わり、ど�
 すべての workflow に `edited` を足せば、古い結果は捨てられます。ただし、同じイベントはタイトルや説明の
 編集でも発生します。編集は base の変更よりはるかに多く、そのたびに全検査が取り消されて起動し直します。
 
-### base の自動の変更でも結果を無効にする
+### base の自動の変更では結果を残す
 
-上に書いた穴は塞がります。その代わり、積み重ねた pull request はどれも、親が merge されるたびに閉じて
-開き直す必要があります。
+積み重ねた pull request は、親が merge された後に push も開き直しも要らなくなります。ただし、それまでの
+結果は新しい base との組み合わせを確かめていません。これが問題になるのは、親が squash merge され、
+かつ衝突の解消で内容が変わったときです。
 
 ### gate を `pull_request_target` で base から走らせる
 

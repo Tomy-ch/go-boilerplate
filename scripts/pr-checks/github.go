@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"time"
 )
@@ -28,7 +29,6 @@ const pullRequestQuery = `query($owner: String!, $name: String!, $number: Int!) 
       createdAt
       timelineItems(last: 100, itemTypes: [BASE_REF_CHANGED_EVENT, AUTOMATIC_BASE_CHANGE_SUCCEEDED_EVENT]) {
         nodes {
-          __typename
           ... on BaseRefChangedEvent { createdAt from: previousRefName to: currentRefName }
           ... on AutomaticBaseChangeSucceededEvent { createdAt from: oldBase to: newBase }
         }
@@ -54,8 +54,9 @@ type client struct {
 
 type workflowRun struct {
 	ID             int64     `json:"id"`
-	RunNumber      int64     `json:"run_number"`  //nolint:tagliatelle // GitHub API の項目名
-	RunAttempt     int       `json:"run_attempt"` //nolint:tagliatelle // GitHub API の項目名
+	RunNumber      int64     `json:"run_number"`    //nolint:tagliatelle // GitHub API の項目名
+	RunAttempt     int       `json:"run_attempt"`   //nolint:tagliatelle // GitHub API の項目名
+	Title          string    `json:"display_title"` //nolint:tagliatelle // GitHub API の項目名
 	Path           string    `json:"path"`
 	Status         string    `json:"status"`
 	Conclusion     string    `json:"conclusion"`
@@ -79,7 +80,6 @@ type workflowStep struct {
 }
 
 type baseChange struct {
-	Type      string    `json:"__typename"` //nolint:tagliatelle // GitHub API の項目名
 	CreatedAt time.Time `json:"createdAt"`
 	From      string    `json:"from"`
 	To        string    `json:"to"`
@@ -168,29 +168,6 @@ func (c *client) jobs(ctx context.Context, run workflowRun) ([]workflowJob, erro
 	}
 }
 
-func (c *client) sharesHead(ctx context.Context, e event) (bool, error) {
-	query := url.Values{
-		"state": {"open"}, "head": {e.PullRequest.Head.Repo.Owner.Login + ":" + e.PullRequest.Head.Ref},
-		"per_page": {strconv.Itoa(pageSize)},
-	}
-	var pulls []struct {
-		Number int `json:"number"`
-		Head   struct {
-			SHA string `json:"sha"`
-		} `json:"head"`
-	}
-	endpoint := c.apiURL + "/repos/" + c.repository + "/pulls?" + query.Encode()
-	if err := c.call(ctx, http.MethodGet, endpoint, nil, &pulls); err != nil {
-		return false, err
-	}
-	for _, pull := range pulls {
-		if pull.Number != e.PullRequest.Number && pull.Head.SHA == e.PullRequest.Head.SHA {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
 func (c *client) pullRequest(ctx context.Context, owner, name string, number int) (pullRequestState, error) {
 	payload, err := json.Marshal(map[string]any{
 		"query":     pullRequestQuery,
@@ -217,6 +194,9 @@ func (c *client) pullRequest(ctx context.Context, owner, name string, number int
 	}
 	if body.Data.Repository.PullRequest == nil {
 		return pullRequestState{}, &detailError{errAPI, "pull request がありません"}
+	}
+	if slices.ContainsFunc(body.Data.Repository.PullRequest.Timeline.Changes, func(change baseChange) bool { return change.CreatedAt.IsZero() }) {
+		return pullRequestState{}, &detailError{errAPI, "base の変更の時刻がありません"}
 	}
 	return *body.Data.Repository.PullRequest, nil
 }
