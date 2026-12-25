@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -55,7 +56,6 @@ type workflowRun struct {
 	ID             int64     `json:"id"`
 	RunNumber      int64     `json:"run_number"`  //nolint:tagliatelle // GitHub API の項目名
 	RunAttempt     int       `json:"run_attempt"` //nolint:tagliatelle // GitHub API の項目名
-	Name           string    `json:"name"`
 	Path           string    `json:"path"`
 	Status         string    `json:"status"`
 	Conclusion     string    `json:"conclusion"`
@@ -65,6 +65,17 @@ type workflowRun struct {
 	HeadRepository struct {
 		ID int64 `json:"id"`
 	} `json:"head_repository"` //nolint:tagliatelle // GitHub API の項目名
+}
+
+type workflowJob struct {
+	Name       string         `json:"name"`
+	Conclusion string         `json:"conclusion"`
+	Steps      []workflowStep `json:"steps"`
+}
+
+type workflowStep struct {
+	Name       string `json:"name"`
+	Conclusion string `json:"conclusion"`
 }
 
 type baseChange struct {
@@ -82,7 +93,25 @@ type pullRequestState struct {
 	} `json:"timelineItems"`
 }
 
+// workflowRuns は、head の pull_request の run をすべて返します。
+// ページを読む間に run が増えると一覧がずれるため、総数と合い、重複が無くなるまで読み直します。
 func (c *client) workflowRuns(ctx context.Context, headSHA string) ([]workflowRun, error) {
+	for attempt := 1; ; attempt++ {
+		runs, total, err := c.listRuns(ctx, headSHA)
+		if err != nil {
+			return nil, err
+		}
+		err = inspectRuns(runs, total)
+		if err == nil || attempt == maxAttempts {
+			return runs, err
+		}
+		if err := c.pause(retryDelay); err != nil {
+			return nil, err
+		}
+	}
+}
+
+func (c *client) listRuns(ctx context.Context, headSHA string) ([]workflowRun, int, error) {
 	var runs []workflowRun
 	for page := 1; ; page++ {
 		query := url.Values{
@@ -90,15 +119,51 @@ func (c *client) workflowRuns(ctx context.Context, headSHA string) ([]workflowRu
 			"per_page": {strconv.Itoa(pageSize)}, "page": {strconv.Itoa(page)},
 		}
 		var body struct {
-			Runs []workflowRun `json:"workflow_runs"` //nolint:tagliatelle // GitHub API の項目名
+			Total int           `json:"total_count"`   //nolint:tagliatelle // GitHub API の項目名
+			Runs  []workflowRun `json:"workflow_runs"` //nolint:tagliatelle // GitHub API の項目名
 		}
 		endpoint := c.apiURL + "/repos/" + c.repository + "/actions/runs?" + query.Encode()
 		if err := c.call(ctx, http.MethodGet, endpoint, nil, &body); err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		runs = append(runs, body.Runs...)
 		if len(body.Runs) < pageSize {
-			return runs, nil
+			return runs, body.Total, nil
+		}
+	}
+}
+
+func inspectRuns(runs []workflowRun, total int) error {
+	if len(runs) != total {
+		return &detailError{errRunList, fmt.Sprintf("総数 %d、読めた件数 %d", total, len(runs))}
+	}
+	seen := map[int64]bool{}
+	for _, run := range runs {
+		if run.ID == 0 || run.Path == "" || run.Status == "" || run.CreatedAt.IsZero() {
+			return &detailError{errRunList, fmt.Sprintf("run %d に欠けた値があります", run.ID)}
+		}
+		if seen[run.ID] {
+			return &detailError{errRunList, fmt.Sprintf("run %d が重複しています", run.ID)}
+		}
+		seen[run.ID] = true
+	}
+	return nil
+}
+
+func (c *client) jobs(ctx context.Context, run workflowRun) ([]workflowJob, error) {
+	var jobs []workflowJob
+	for page := 1; ; page++ {
+		endpoint := fmt.Sprintf("%s/repos/%s/actions/runs/%d/attempts/%d/jobs?per_page=%d&page=%d",
+			c.apiURL, c.repository, run.ID, run.RunAttempt, pageSize, page)
+		var body struct {
+			Jobs []workflowJob `json:"jobs"`
+		}
+		if err := c.call(ctx, http.MethodGet, endpoint, nil, &body); err != nil {
+			return nil, err
+		}
+		jobs = append(jobs, body.Jobs...)
+		if len(body.Jobs) < pageSize {
+			return jobs, nil
 		}
 	}
 }

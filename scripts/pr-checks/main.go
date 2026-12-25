@@ -44,6 +44,7 @@ const (
 	errConcurrency       checkError = "古い run を取り消す concurrency がありません"
 	errGit               checkError = "git の読み取りに失敗しました"
 	errAPI               checkError = "GitHub API の応答が不正です"
+	errRunList           checkError = "workflow run の一覧がそろいません"
 	errRateLimit         checkError = "API の上限の回復を待つと、判定の期限を過ぎます"
 	errMergeCommit       checkError = "merge commit の第 2 の親が PR の head と違います"
 	errNoDeclaration     checkError = "base にも PR にも宣言がありません"
