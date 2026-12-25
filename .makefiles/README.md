@@ -570,7 +570,7 @@ Freshness compares the graph's generation commit with HEAD:
 | `古い` | The graph was built from an ancestor of HEAD. |
 | `先行` | The graph was built from a descendant of HEAD. |
 | `分岐` | Neither commit is an ancestor of the other. |
-| `不明` | A commit is missing, the clone is shallow, or Git cannot compare the two. |
+| `不明` | A commit is missing, Git cannot compare the two, or a shallow clone shows neither as an ancestor of the other. |
 
 `provenance.json` carries a `version`. Version 2 adds `graphifyVersion`, the version of the tool that
 built the graph, and `generatedAt`, the UTC time at which the provenance was written. That time is for

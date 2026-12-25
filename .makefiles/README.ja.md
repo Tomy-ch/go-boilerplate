@@ -526,7 +526,7 @@ make graphify-fetch
 | `古い` | グラフは HEAD の祖先から作られています。 |
 | `先行` | グラフは HEAD の子孫から作られています。 |
 | `分岐` | どちらのコミットも、もう一方の祖先ではありません。 |
-| `不明` | コミットが手元にないか、浅い clone であるか、Git が 2 つを比べられません。 |
+| `不明` | コミットが手元にない、Git が 2 つを比べられない、または浅い clone でどちらも祖先と確かめられません。 |
 
 `provenance.json` は `version` を持ちます。version 2 では、グラフを作ったツールの版 `graphifyVersion` と、生成元の情報を書いた UTC の時刻 `generatedAt` が加わりました。この時刻は表示用で、鮮度には使いません。version 1 の成果物も引き続き読めます。その version より前のチェックアウトは成果物を拒否しますが、ベースブランチを取り込めば解決します。プロジェクトがセマンティック層を持たない場合、`promptPin`、`semanticCommit`、`semanticDiffBaseCommit` は null です。この層を外すには、ピンのファイルを削除し、どのモードでもピンを必須とする `graphify-check` を変更します。
 

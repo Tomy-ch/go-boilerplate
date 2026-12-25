@@ -760,10 +760,10 @@ func Test_applySemanticProvenance(t *testing.T) {
 
 			require.ErrorIs(t, applySemanticProvenance(&p, false, nil, t.TempDir(), seed), errSeedPrompt)
 		})
-		t.Run("seedの生成元がJSONでなければ失敗する", func(t *testing.T) {
+		t.Run("seedの生成元の型が合わなければpinが一致していても失敗する", func(t *testing.T) {
 			t.Parallel()
 			seed := t.TempDir()
-			testShareFile(t, seed, "provenance.json", "{")
+			testShareFile(t, seed, "provenance.json", `{"promptPin":"d5fd89c46bb5","runId":"x"}`)
 			p := shareProvenance{Workflow: "graphify-sync.yaml", SourceCommit: sourceSHA, PromptPin: new("d5fd89c46bb5")}
 
 			require.ErrorIs(t, applySemanticProvenance(&p, false, nil, t.TempDir(), seed), errSeedPrompt)
