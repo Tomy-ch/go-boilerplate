@@ -164,11 +164,17 @@ function report(
     console.log(`  - ${item.relativePath} (${item.removedLines} 行)`);
   }
 
-  if (undeclared.length > 0) {
-    console.log(`\n${dryRun ? "【Dry Run】宣言の除去対象" : "宣言の除去完了"}: ${undeclared.length} ファイル`);
-    for (const relativePath of undeclared) {
-      console.log(`  - ${relativePath}`);
-    }
+  reportUndeclared(undeclared, dryRun);
+}
+
+function reportUndeclared(undeclared: readonly string[], dryRun: boolean): void {
+  if (undeclared.length === 0) {
+    return;
+  }
+
+  console.log(`\n${dryRun ? "【Dry Run】宣言の除去対象" : "宣言の除去完了"}: ${undeclared.length} ファイル`);
+  for (const relativePath of undeclared) {
+    console.log(`  - ${relativePath}`);
   }
 }
 
