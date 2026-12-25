@@ -78,6 +78,10 @@ jobs:
           go-version-file: go.mod
           cache: false
 
+      - name: Verify the declarations against the repository
+        shell: bash
+        run: go run ./scripts/pr-checks check
+
       - name: Wait for the declared checks
         shell: bash
         env:

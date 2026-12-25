@@ -138,7 +138,10 @@
         "go.sum",
         "vendor/**",
         "scripts/pnpm-lock.yaml"
-      ]
+      ],
+      "absentPaths": {
+        "vendor/**": "go mod vendor の出力で、追跡していない。commit されたときに検査する"
+      }
     },
     {
       "name": "deploy-docs",
@@ -361,7 +364,11 @@
         "scripts/graphify-check/**",
         ".makefiles/graphify/export.mk",
         ".github/workflows/graphify-check.yaml"
-      ]
+      ],
+      "absentPaths": {
+        "graphify-out": "グラフの生成物で、追跡していない。commit されたときに検査する",
+        "graphify-out/**": "グラフの生成物で、追跡していない。commit されたときに検査する"
+      }
     },
     {
       "name": "grype",
@@ -533,7 +540,10 @@
         "go.sum",
         "vendor/**",
         "scripts/pnpm-lock.yaml"
-      ]
+      ],
+      "absentPaths": {
+        "vendor/**": "go mod vendor の出力で、追跡していない。commit されたときに検査する"
+      }
     },
     {
       "name": "outbox-relay-boot-check",
@@ -689,7 +699,12 @@
         "**/*.js",
         "**/*.mjs",
         "**/*.jsx"
-      ]
+      ],
+      "skippableJobs": {
+        "sonarqube": "SONAR_TOKEN が未設定のプロジェクトでは解析できない",
+        "report": "SONAR_TOKEN が未設定のプロジェクトでは解析できない",
+        "unconfigured-notice": "SONAR_TOKEN が設定済みなら、未設定の知らせは要らない"
+      }
     },
     {
       "name": "sql-lint",

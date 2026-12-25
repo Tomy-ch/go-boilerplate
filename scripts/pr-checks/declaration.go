@@ -2,7 +2,11 @@ package main
 
 import (
 	"encoding/json/v2"
+	"io/fs"
+	"maps"
+	"path"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -10,19 +14,23 @@ import (
 var workflowFileRe = regexp.MustCompile(`^[A-Za-z0-9._-]+\.ya?ml$`)
 
 type declaredCheck struct {
-	Name      string   `json:"name"`
-	Workflow  string   `json:"workflow"`
-	Paths     []string `json:"paths"`
-	Branches  []string `json:"branches"`
-	Always    *string  `json:"always"`
-	Removable *string  `json:"removable"`
+	Name      string            `json:"name"`
+	Workflow  string            `json:"workflow"`
+	Paths     []string          `json:"paths"`
+	Absent    map[string]string `json:"absentPaths"`
+	Branches  []string          `json:"branches"`
+	Always    *string           `json:"always"`
+	Skips     map[string]string `json:"skippableJobs"`
+	Removable *string           `json:"removable"`
 }
 
 type prCheck struct {
 	name      string
 	paths     []string
+	absent    map[string]string
 	branches  []string
 	always    string
+	skips     map[string]string
 	removable string
 	watched   filter
 	targets   filter
@@ -81,7 +89,20 @@ func (d declaredCheck) read() (*prCheck, error) {
 	if err := inspectList("branches", d.Branches); err != nil {
 		return nil, err
 	}
-	return &prCheck{name: d.Name, paths: d.Paths, branches: d.Branches, always: always, removable: removable}, nil
+	if err := inspectReasons("absentPaths", d.Absent); err != nil {
+		return nil, err
+	}
+	for _, declared := range slices.Sorted(maps.Keys(d.Absent)) {
+		if !slices.Contains(d.Paths, declared) {
+			return nil, &detailError{errSyntax, "absentPaths の " + declared + " が paths にありません"}
+		}
+	}
+	if err := inspectReasons("skippableJobs", d.Skips); err != nil {
+		return nil, err
+	}
+	return &prCheck{
+		name: d.Name, paths: d.Paths, absent: d.Absent, branches: d.Branches, always: always, skips: d.Skips, removable: removable,
+	}, nil
 }
 
 func readReason(key string, value *string) (string, error) {
@@ -92,6 +113,18 @@ func readReason(key string, value *string) (string, error) {
 		return "", &detailError{errSyntax, key + " には理由を書いてください"}
 	}
 	return *value, nil
+}
+
+func inspectReasons(key string, reasons map[string]string) error {
+	if reasons != nil && len(reasons) == 0 {
+		return &detailError{errSyntax, key + " が空です"}
+	}
+	for _, subject := range slices.Sorted(maps.Keys(reasons)) {
+		if strings.TrimSpace(reasons[subject]) == "" {
+			return &detailError{errSyntax, key + " の " + strconv.Quote(subject) + " には理由を書いてください"}
+		}
+	}
+	return nil
 }
 
 func inspectList(key string, items []string) error {
@@ -106,6 +139,31 @@ func inspectList(key string, items []string) error {
 		seen[item] = true
 	}
 	return nil
+}
+
+func (d *declarations) inspectPaths(root fs.FS) []error {
+	var problems []error
+	for _, name := range d.names {
+		check := d.checks[name]
+		for _, declared := range check.paths {
+			if _, excused := check.absent[declared]; excused || startsInTree(root, declared) {
+				continue
+			}
+			problems = append(problems, &detailError{errPathGone, name + ": " + declared +
+				"（" + declarationFile + " のこの検査の paths を直すか、実在しない理由を absentPaths に書いてください）"})
+		}
+	}
+	return problems
+}
+
+func startsInTree(root fs.FS, declared string) bool {
+	special := strings.IndexAny(declared, "*?+[")
+	if special < 0 {
+		info, err := fs.Stat(root, declared)
+		return err == nil && !info.IsDir()
+	}
+	info, err := fs.Stat(root, path.Dir(declared[:special]))
+	return err == nil && info.IsDir()
 }
 
 func (d *declarations) validate() error {
