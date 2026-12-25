@@ -20,18 +20,20 @@
 
 ## pull request の起動条件
 
-[`.github/pr-checks.toml`](../pr-checks.toml) は、各検査が pull request でいつ起動するかを宣言します。`make pr-checks-apply` は宣言を、名指しした workflow の `on.pull_request` ブロックへ書き込みます。`make pr-checks-check` は両者が食い違うと失敗します。CI Gate が、どの pull request が起動した実行かを見分けるための `run-name` も書き込みます。編集するのは宣言の側で、生成された部分ではありません。`push` の絞り込みは workflow に置いたままです。
+[`.github/settings/checks.json`](../settings/checks.json) は、各検査が pull request でいつ起動するかを宣言します。`make pr-checks-apply` は宣言を、名指しした workflow の `on.pull_request` ブロックへ書き込みます。`make pr-checks-check` は両者が食い違うと失敗します。CI Gate が、どの pull request が起動した実行かを見分けるための `run-name` も書き込みます。編集するのは宣言の側で、生成された部分ではありません。`push` の絞り込みは workflow に置いたままです。
 
-`pull_request` のトリガーを持つ workflow は、それぞれ `[check."<file>"]` の節を 1 つ持ちます。[ほかの検査を待つ](#required-check-は全-pull-request-で報告される) `ci-gate.yaml` だけは例外です。
+`pull_request` のトリガーを持つ workflow は、それぞれ `checks` にエントリを 1 つ持ちます。[ほかの検査を待つ](#required-check-は全-pull-request-で報告される) `ci-gate.yaml` だけは例外です。
 
 | キー | 意味 |
 | --- | --- |
-| `paths` | 変更したファイルが当たれば起動する。書き方は GitHub の `paths` フィルタと同じで、順序に依存する `!` も使える |
+| `name` | CI Gate の要約に出る名前。必須で、重複できない |
+| `workflow` | workflow のファイル名。必須で、重複できない |
+| `paths` | 変更したファイルが当たれば起動する。書き方は GitHub の `paths` フィルタと同じで、`!` だけは使えない |
 | `branches` | ベースがこれらのブランチのときだけ起動する。`paths` と併用できる |
 | `always` | すべての pull request で起動する。値はその理由で、`paths` や `branches` とは併用できない |
 | `removable` | workflow の削除を pull request 1 本で済ませてよい。値はその理由。base ブランチに入ってから効力を持つ |
 
-検査を足すときは、空の `pull_request:` キーを持つ workflow を書き、節を足して `make pr-checks-apply` を実行します。外すときは workflow と節を一緒に消します。ただし CI Gate は、base がその検査にすでに `removable` の印を付けていない限り、その pull request を落とします。そのため、ほかの検査の削除と改名には 2 本要ります。1 本目で `removable` を足し、2 本目で workflow を消します。`release/*` か `hotfix/*` から `develop`、`staging`、`production` への昇格では、落とさずに警告します。新しいプロジェクトが初期設定で外すと見込まれる検査には、最初から印が付いています。
+検査を足すときは、空の `pull_request:` キーを持つ workflow を書き、エントリを足して `make pr-checks-apply` を実行します。外すときは workflow とエントリを一緒に消します。ただし CI Gate は、base がその検査にすでに `removable` の印を付けていない限り、その pull request を落とします。そのため、ほかの検査の削除と改名には 2 本要ります。1 本目で `removable` を足し、2 本目で workflow を消します。`release/*` か `hotfix/*` から `develop`、`staging`、`production` への昇格では、落とさずに警告します。新しいプロジェクトが初期設定で外すと見込まれる検査には、最初から印が付いています。
 
 `make pr-checks-check` は次のものも落とします。
 
@@ -313,7 +315,7 @@ OSI の定義の外にあること自体は Bearer に固有ではありませ�
 | `.github/workflows/bearer.yaml` | — |
 | [`mise.toml`](../../mise.toml) の `aqua:Bearer/bearer` 行 | `make tool-cooldown-gate` はこの固定値を読む |
 | [`.github/egress.toml`](../egress.toml) の `[job."bearer.yaml:bearer"]` セクション | `make egress-check` が「対応する workflow の無いジョブセクション」で落ちる |
-| [`.github/pr-checks.toml`](../pr-checks.toml) の `[check."bearer.yaml"]` セクション | `make pr-checks-check` が「対応する workflow の無いセクション」で落ちる |
+| [`.github/settings/checks.json`](../settings/checks.json) の `bearer.yaml` のエントリ | `make pr-checks-check` が「対応する workflow の無いエントリ」で落ちる |
 | [`scan-issue-report.yaml`](scan-issue-report.yaml) の `Bearer Scan` の登録 2 か所（`workflow_run` の一覧と `targets`） | `licensed-scanners-removal-check.yaml` が「対応する workflow の無い登録名」で落ちる。この検査を撤去済みなら、残っても気づくものは無い |
 | このファイルと対訳の `README.md` にある `bearer.yaml` の行 — timeout 表 / Security 表 / トリガーマトリクス / 週次のずらし方 / 検知が重なる面 — およびこの節 | `make md-lint` が見るのは対訳ペアであって行ではない |
 
@@ -334,7 +336,7 @@ OSI の定義の外にあること自体は Bearer に固有ではありませ�
 | 製品と一緒に消えるもの | 残さなければならないもの |
 | --- | --- |
 | ワークフローファイル。Sonar は `sonar-project.properties` も | — |
-| [`.github/egress.toml`](../egress.toml) の `[job."<workflow>:<job>"]` セクションと、[`.github/pr-checks.toml`](../pr-checks.toml) の `[check."<workflow>"]` セクション | — |
+| [`.github/egress.toml`](../egress.toml) の `[job."<workflow>:<job>"]` セクションと、[`.github/settings/checks.json`](../settings/checks.json) のその workflow のエントリ | — |
 | [`.github/actions-pin.toml`](../actions-pin.toml) のうち他から参照されなくなったエントリ | `github/codeql-action` — SARIF をアップロードする他のすべてのワークフローが参照する |
 | このファイルと `README.ja.md` の行および散文 | 残るスキャナの行 |
 | CodeQL の `.github/codeql/**` | — |
@@ -393,7 +395,7 @@ OSV ゲートの深刻度は advisory 自身の評価を使い、無ければ os
 検査を起動しません。[参照検査](doc-references.yaml) は別で、コード中の ADR 参照や参照先の
 削除・移動も検査します。Trivy と OSV の昇格スキャンは差分ではなく昇格先で起動します。
 
-必須の `ci-gate` ジョブは、[`.github/pr-checks.toml`](../pr-checks.toml) を PR が変更した
+必須の `ci-gate` ジョブは、[`.github/settings/checks.json`](../settings/checks.json) を PR が変更した
 ファイルに当てはめ、起動すべき検査をすべて待ちます。使うのは、base の宣言と merge 後の木の宣言を
 合わせたものです。読むのは PR の head commit の `pull_request` 実行だけで、push・定期・手動実行は
 読みません。そのうち、この PR の番号と base を名前に持つ実行を数えます。名前を変えたファイルは、GitHub と同じく、元のパスと新しいパスの両方で照らします。

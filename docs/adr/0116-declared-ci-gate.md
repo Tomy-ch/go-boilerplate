@@ -23,7 +23,7 @@ reported as failed.
 
 ## Decision
 
-Declare when each check starts in `.github/pr-checks.toml`. Generate `on.pull_request` of each
+Declare when each check starts in `.github/settings/checks.json`. Generate `on.pull_request` of each
 workflow from it, and have `ci-gate` work out from the same declaration which checks to wait for.
 
 **Which checks are required.** The gate reads the merge commit. It takes the declaration of the
@@ -143,6 +143,11 @@ squash-merged and resolving a conflict changed its content.
 A pull request could no longer change its own gate. GitHub restricts this trigger on public
 repositories by default, so every project created from this repository would have to relax its
 Actions policy.
+
+### Declare the checks in TOML
+
+TOML allows comments. The Go and Node.js standard libraries do not read it, so the gate would need
+its own parser or a dependency. A reason that matters is a value in the declaration instead.
 
 ### Call every check from one workflow
 

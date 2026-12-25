@@ -43,24 +43,29 @@ in the runner usage total.
 
 ## Pull Request Triggers
 
-[`.github/pr-checks.toml`](../pr-checks.toml) declares when each check starts on a pull request. `make pr-checks-apply` writes a declaration into the `on.pull_request` block of the workflow it names, and `make pr-checks-check` fails when the two differ. It also writes the `run-name` that CI Gate reads to tell which pull request started a run. Edit the declaration, not the generated parts. The `push` filters stay in the workflow.
+[`.github/settings/checks.json`](../settings/checks.json) declares when each check starts on a pull request. `make pr-checks-apply` writes a declaration into the `on.pull_request` block of the workflow it names, and `make pr-checks-check` fails when the two differ. It also writes the `run-name` that CI Gate reads to tell which pull request started a run. Edit the declaration, not the generated parts. The `push` filters stay in the workflow.
 
-Every workflow with a `pull_request` trigger has one `[check."<file>"]` section, except `ci-gate.yaml`, which [waits for the others](#required-checks-report-on-every-pull-request).
+Every workflow with a `pull_request` trigger has one entry in `checks`, except `ci-gate.yaml`, which [waits for the others](#required-checks-report-on-every-pull-request).
 
 | Key | Meaning |
 | --- | --- |
-| `paths` | Start when a changed file matches. The syntax is that of GitHub's `paths` filter, including the order-dependent `!` |
+| `name` | The name in the CI Gate summary. Required, and unique |
+| `workflow` | The file name of the workflow. Required, and unique |
+| `paths` | Start when a changed file matches. The syntax is that of GitHub's `paths` filter, without `!` |
 | `branches` | Start only for these base branches. Can be combined with `paths` |
 | `always` | Start on every pull request. The value is the reason, and it excludes `paths` and `branches` |
 | `removable` | One pull request may delete the workflow. The value is the reason. It has an effect only once it is on the base branch |
 
-To add a check, write the workflow with an empty `pull_request:` key, add its section, and run `make pr-checks-apply`. To remove one, delete the workflow and its section together. CI Gate rejects that pull request unless the base already marks the check `removable`, so removing or renaming any other check takes two: the first adds `removable`, the second deletes the workflow. A promotion, from `release/*` or `hotfix/*` into `develop`, `staging` or `production`, gets a warning instead of a rejection. The checks a new project is expected to remove during setup carry the mark from the start.
+To add a check, write the workflow with an empty `pull_request:` key, add its entry, and run `make pr-checks-apply`. To remove one, delete the workflow and its entry together. CI Gate rejects that pull request unless the base already marks the check `removable`, so removing or renaming any other check takes two: the first adds `removable`, the second deletes the workflow. A promotion, from `release/*` or `hotfix/*` into `develop`, `staging` or `production`, gets a warning instead of a rejection. The checks a new project is expected to remove during setup carry the mark from the start.
 
 `make pr-checks-check` also rejects:
 
 - a `paths` list that does not match the workflow's own file, or that misses the mise configuration when the workflow uses `setup-mise`
 - any other key under `pull_request`, such as `types` or `paths-ignore`
 - a workflow whose `concurrency` does not cancel the superseded run of the same pull request
+- an unknown or repeated key, an empty list, and an empty reason
+
+When a check runs through an entry file and keeps its logic elsewhere, such as `scripts/lib/`, list both in `paths`. A change to the logic would not start the check otherwise.
 
 A new job that takes a credential for a pull request goes in a workflow triggered only by `workflow_call`, with one caller. `pinned-dependency-updates.yaml` also starts on pull requests, but the `if:` of its `prepare` and `publish` jobs excludes them.
 
@@ -340,7 +345,7 @@ Being outside the OSI definition is not what makes Bearer unusual here — CodeQ
 | `.github/workflows/bearer.yaml` | — |
 | the `aqua:Bearer/bearer` line in [`mise.toml`](../../mise.toml) | `make tool-cooldown-gate` reads the pin from here |
 | the `[job."bearer.yaml:bearer"]` section in [`.github/egress.toml`](../egress.toml) | `make egress-check` fails on a job section with no matching workflow |
-| the `[check."bearer.yaml"]` section in [`.github/pr-checks.toml`](../pr-checks.toml) | `make pr-checks-check` fails on a section with no matching workflow |
+| the `bearer.yaml` entry in [`.github/settings/checks.json`](../settings/checks.json) | `make pr-checks-check` fails on an entry with no matching workflow |
 | the two `Bearer Scan` entries in [`scan-issue-report.yaml`](scan-issue-report.yaml) — the `workflow_run` list and `targets` | `licensed-scanners-removal-check.yaml` fails on a registered name no workflow has. If that check is already gone, nothing notices a leftover |
 | the `bearer.yaml` rows in this file and its `README.ja.md` translation — timeout table, Security table, trigger matrix, weekly rotation, overlapping surfaces — and this section | `make md-lint` checks the pair, not the rows |
 
@@ -361,7 +366,7 @@ What the script takes with each product, and what has to survive:
 | Removed with the product | Must survive |
 | --- | --- |
 | the workflow file, and `sonar-project.properties` for Sonar | — |
-| the `[job."<workflow>:<job>"]` sections in [`.github/egress.toml`](../egress.toml) and the `[check."<workflow>"]` section in [`.github/pr-checks.toml`](../pr-checks.toml) | — |
+| the `[job."<workflow>:<job>"]` sections in [`.github/egress.toml`](../egress.toml) and the entry of the workflow in [`.github/settings/checks.json`](../settings/checks.json) | — |
 | the lockfile entries in [`.github/actions-pin.toml`](../actions-pin.toml) that nothing else references | `github/codeql-action` — every other workflow that uploads SARIF references it |
 | the rows and prose in this file and its `README.ja.md` translation | the rows of every scanner that stays |
 | `.github/codeql/**` for CodeQL | — |
@@ -421,7 +426,7 @@ Markdown formatting or Mermaid lint. [Reference checks](doc-references.yaml) run
 because code can cite ADRs and a file deletion or rename can break a reference. Trivy and
 OSV promotion scans run based on the destination branch, regardless of the diff.
 
-The required `ci-gate` job applies [`.github/pr-checks.toml`](../pr-checks.toml) to the
+The required `ci-gate` job applies [`.github/settings/checks.json`](../settings/checks.json) to the
 files the PR changes, and waits for every check that should run. It uses the base's
 declaration together with the one in the merged tree. It reads the `pull_request` runs of
 the PR's head commit only, not push, scheduled or manually dispatched runs. Of those it
