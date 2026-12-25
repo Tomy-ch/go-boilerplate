@@ -17,7 +17,7 @@ function git(...args: string[]): string {
 }
 
 function commit(message: string): string {
-  git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.com", "-c", "commit.gpgsign=false", "commit", "--quiet", "--allow-empty", "-m", message);
+  git("-c", "commit.gpgsign=false", "commit", "--quiet", "--allow-empty", "-m", message);
   return git("rev-parse", "HEAD");
 }
 
@@ -38,6 +38,8 @@ function run(...args: string[]) {
 beforeEach(() => {
   fixture = mkdtempSync(join(tmpdir(), "graph-affected-"));
   git("init", "--quiet", "--object-format=sha1");
+  git("config", "user.name", "Fixture");
+  git("config", "user.email", "fixture@example.com");
   initial = commit("initial");
   head = commit("head");
   const bin = join(fixture, "cache", "go-boilerplate", "graphify", "bin");

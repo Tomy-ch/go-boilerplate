@@ -25,6 +25,16 @@ const (
 	testArtifactPin    = "abcdef012345"
 	testArtifactTime   = "2026-12-25T17:43:00Z"
 	testArtifactTool   = "0.9.130"
+
+	currentProvenance = `{"version":2,"repository":"Owner/Repo","branch":"release/v2.3.0","workflow":"graphify-sync.yaml",
+"runId":12,"runAttempt":1,"sourceCommit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+"graphCommit":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","promptPin":"abcdef012345","semanticCommit":null,
+"semanticDiffBaseCommit":null,"graphifyVersion":"0.9.130","generatedAt":"2026-12-25T17:43:00Z"}`
+	publishedProvenance = `{"version":1,"repository":"Owner/Repo","branch":"release/v2.3.0","workflow":"graphify-sync.yaml",
+"runId":12,"runAttempt":1,"sourceCommit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+"graphCommit":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","promptPin":"138b3f7aa743",
+"semanticCommit":"1b29f120b6a15917baa8945151d241b57755a6d2",
+"semanticDiffBaseCommit":"1b29f120b6a15917baa8945151d241b57755a6d2"}`
 )
 
 func Test_fetchArtifact(t *testing.T) {
@@ -524,18 +534,6 @@ func Test_validateDownloadedArtifact(t *testing.T) {
 		})
 	})
 }
-
-const (
-	currentProvenance = `{"version":2,"repository":"Owner/Repo","branch":"release/v2.3.0","workflow":"graphify-sync.yaml",
-"runId":12,"runAttempt":1,"sourceCommit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-"graphCommit":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","promptPin":"abcdef012345","semanticCommit":null,
-"semanticDiffBaseCommit":null,"graphifyVersion":"0.9.130","generatedAt":"2026-12-25T17:43:00Z"}`
-	publishedProvenance = `{"version":1,"repository":"Owner/Repo","branch":"release/v2.3.0","workflow":"graphify-sync.yaml",
-"runId":12,"runAttempt":1,"sourceCommit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-"graphCommit":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","promptPin":"138b3f7aa743",
-"semanticCommit":"1b29f120b6a15917baa8945151d241b57755a6d2",
-"semanticDiffBaseCommit":"1b29f120b6a15917baa8945151d241b57755a6d2"}`
-)
 
 func validateRewrittenProvenance(t *testing.T, rewrite func(map[string]any), base string) (shareProvenance, error) {
 	t.Helper()
