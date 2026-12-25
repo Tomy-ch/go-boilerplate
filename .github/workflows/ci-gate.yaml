@@ -85,7 +85,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: go run ./scripts/pr-checks gate
 
-      - name: 成功しなかったワークフローの実行結果を表示
+      - name: Show the unsuccessful workflow runs
         if: failure() && steps.wait.outputs.failed_runs != ''
         shell: bash
         env:
