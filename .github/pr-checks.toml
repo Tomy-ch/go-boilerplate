@@ -1,0 +1,731 @@
+# pull request で起動する検査の起動条件の SSOT。各 workflow の on.pull_request の paths / branches は
+# ここから生成するので、手で編集してはならない。書き方・追加手順・反映と検査のコマンドは
+# .github/workflows/README.md の Pull Request Triggers 節。
+
+[check."actions-lint.yaml"]
+paths = [
+  ".github/workflows/*.yaml",
+  ".github/workflows/*.yml",
+  ".github/actions/**",
+  ".github/actionlint.yaml",
+  ".github/settings/branch-protection.json",
+  "docker/tools/Dockerfile",
+  "mise.toml",
+  "mise.tool.toml",
+  ".makefiles/github/lint.mk",
+  "scripts/pr-comment-secret-lint/index.ts",
+  "scripts/pr-comment-fence-lint/index.ts",
+  "scripts/actions-cutoff-lint/index.ts",
+  "scripts/actions-mise-pin-lint/**",
+  "scripts/required-check-lint/**",
+  # 判定の本体は lib/ にあり、入口のファイルだけに絞ると取りこぼす。
+  "scripts/lib/workflow.ts",
+  "scripts/pr-comment-secret-lint/secret.ts",
+  "scripts/pr-comment-fence-lint/fence.ts",
+  "scripts/actions-cutoff-lint/cutoff.ts",
+  "scripts/package.json",
+  "scripts/pnpm-lock.yaml",
+  "scripts/pnpm-workspace.yaml",
+  "scripts/actions-shellcheck/**",
+  "**/*.sh",
+  ".github/pr-checks.toml",
+  "scripts/pr-checks/**",
+  ".makefiles/github/pr-checks.mk",
+  "go.mod",
+  "go.sum",
+  "pkg/xerrors/**",
+]
+
+[check."app-di-startup-check.yaml"]
+paths = [
+  ".github/workflows/app-di-startup-check.yaml",
+  "scripts/app-boot-check.sh",
+  "cmd/**.go",
+  "internal/**.go",
+  "pkg/**.go",
+  "*.go",
+  "env/.env.ci",
+  "env/.env",
+  "go.mod",
+  "go.sum",
+  ".makefiles/**/*.mk",
+  "makefile",
+]
+
+[check."bearer.yaml"]
+paths = [
+  ".github/actions/setup-mise/**",
+  "mise.toml",
+  "mise.tool.toml",
+  ".github/workflows/bearer.yaml",
+  "**/*.go",
+  "go.mod",
+  "go.sum",
+]
+
+[check."capability-diff.yaml"]
+paths = [
+  ".github/actions/setup-mise/**",
+  "mise.toml",
+  "mise.tool.toml",
+  ".github/workflows/capability-diff.yaml",
+  "go.mod",
+  "go.sum",
+]
+
+[check."checkov.yaml"]
+paths = [
+  ".github/workflows/*.yaml",
+  ".github/workflows/*.yml",
+  ".github/actions/**",
+  "docker/**/Dockerfile",
+  "mise.toml",
+  "mise.tool.toml",
+]
+
+[check."code-ql.yaml"]
+paths = [
+  ".github/workflows/code-ql.yaml",
+  ".github/codeql/**",
+  ".github/workflows/**",
+  ".github/actions/**",
+  "**/*.go",
+  "go.mod",
+  "go.sum",
+  "**/*.ts",
+  "**/*.tsx",
+  "**/*.js",
+  "**/*.jsx",
+  "**/*.mjs",
+  "**/*.cjs",
+]
+
+[check."commitlint.yaml"]
+always = "検査の対象はコミットの文面で、どのパスの変更にも付いてくる"
+
+[check."compose-lint.yaml"]
+paths = [
+  "docker-compose*.yaml",
+  ".makefiles/docker/compose.mk",
+  ".makefiles/docker/lint.mk",
+  "scripts/compose-lint/**",
+  ".github/workflows/compose-lint.yaml",
+]
+
+[check."dependency-review.yaml"]
+paths = [
+  ".github/workflows/*.yaml",
+  ".github/workflows/*.yml",
+  ".github/actions/**",
+  "go.mod",
+  "go.sum",
+  "vendor/**",
+  "scripts/pnpm-lock.yaml",
+]
+
+[check."deploy-docs.yaml"]
+paths = [
+  ".github/actions/setup-mise/**",
+  "mise.toml",
+  "mise.tool.toml",
+  "go.mod",
+  "go.sum",
+  "env/.env.ci",
+  "makefile",
+  ".makefiles/app/env.mk",
+  "database/migrations/**",
+  "docker/database/sql/004-init-extensions-test-db.sql",
+  "docker/schemacrawler/**",
+  "docker/images-pin.toml",
+  ".github/actions/setup-postgres/**",
+  ".github/egress.toml",
+  ".github/workflows/deploy-docs.yaml",
+  ".makefiles/database/gen.mk",
+  ".makefiles/database/migrate.mk",
+  ".makefiles/docs/gen.mk",
+  "scripts/portal/**",
+  "docs/portal/manifest.yaml",
+]
+
+[check."devskim.yaml"]
+always = "どの言語のファイルも 1 つの規則で読むので、どの変更でも結果が変わり得る"
+
+[check."doc-language-removal-check.yaml"]
+paths = [
+  ".github/actions/setup-mise/**",
+  "mise.toml",
+  "mise.tool.toml",
+  ".github/workflows/doc-language-removal-check.yaml",
+  "scripts/setup/remove-doc-language/**",
+  "scripts/setup/lib/**",
+  "scripts/package.json",
+  "scripts/pnpm-lock.yaml",
+  ".makefiles/**",
+  "makefile",
+  "docs/portal/manifest.yaml",
+  "**/*.md",
+  ".github/pr-checks.toml",
+  "scripts/pr-checks/**",
+]
+
+[check."doc-references.yaml"]
+always = "文書が参照する先はリポジトリのどこにでもあり、参照先だけを動かす変更でも切れる"
+
+[check."docker-lint.yaml"]
+paths = [
+  ".github/actions/setup-mise/**",
+  "docker/**/Dockerfile",
+  ".hadolint.yaml",
+  "mise.toml",
+  "mise.tool.toml",
+  ".makefiles/docker/lint.mk",
+  ".github/workflows/docker-lint.yaml",
+]
+
+[check."egress-check.yaml"]
+paths = [
+  ".github/workflows/*.yaml",
+  ".github/egress.toml",
+  "scripts/egress/**",
+  "go.mod",
+  "go.sum",
+  "pkg/xerrors/**",
+  ".makefiles/github/egress.mk",
+]
+
+[check."eslint.yaml"]
+paths = [
+  ".github/actions/setup-mise/**",
+  "mise.toml",
+  "mise.tool.toml",
+  ".github/workflows/eslint.yaml",
+  "scripts/**",
+]
+
+[check."gen-db-artifacts-check.yaml"]
+paths = [
+  ".github/actions/setup-mise/**",
+  "makefile",
+  ".github/workflows/gen-db-artifacts-check.yaml",
+  ".github/actions/setup-postgres/**",
+  "database/**.sql",
+  "docker/database/**.sql",
+  ".makefiles/**.mk",
+  "sqlc.yaml",
+  "mise.toml",
+  "mise.tool.toml",
+  "internal/cli/dumpschema/**",
+  "internal/cli/mergedml/**",
+  "cmd/dump_schema.go",
+  "cmd/merge_dml.go",
+  "internal/infrastructure/rdb/sqlc/gen/**",
+  "env/.env",
+  "env/.env.ci",
+]
+
+[check."gen-go-artifacts-check.yaml"]
+paths = [
+  ".github/actions/setup-mise/**",
+  "makefile",
+  ".github/workflows/gen-go-artifacts-check.yaml",
+  "**.go",
+  "go.mod",
+  "go.sum",
+  ".makefiles/**.mk",
+  "openapi/**.yaml",
+  "**.tpl",
+  "docker/tools/Dockerfile",
+  "docker-compose.yaml",
+  "mise.toml",
+  "mise.tool.toml",
+]
+
+[check."gen-oapi-artifacts-check.yaml"]
+paths = [
+  ".github/actions/setup-mise/**",
+  "makefile",
+  ".github/workflows/gen-oapi-artifacts-check.yaml",
+  "openapi/**.yaml",
+  ".makefiles/**.mk",
+  "redocly.yaml",
+  "docker/tools/Dockerfile",
+  "docker-compose.yaml",
+  "mise.toml",
+  "mise.tool.toml",
+  "docs/openapi/index.html",
+]
+
+[check."go-cooldown.yaml"]
+paths = [
+  "go.mod",
+  "go.sum",
+  "scripts/go-cooldown/**",
+  ".github/go-cooldown-bypass.toml",
+  ".github/workflows/go-cooldown.yaml",
+]
+
+[check."go-lint.yaml"]
+paths = [
+  ".github/actions/setup-mise/**",
+  ".github/workflows/go-lint.yaml",
+  "**.go",
+  "go.mod",
+  "go.sum",
+  ".golangci.yaml",
+  ".golangci-fast.yaml",
+  ".golangci-min.yaml",
+  "makefile",
+  ".makefiles/go/golangci-lint.mk",
+  ".makefiles/load.mk",
+  "mise.toml",
+  "mise.tool.toml",
+]
+
+[check."go-test.yaml"]
+paths = [
+  ".github/workflows/go-test.yaml",
+  ".github/actions/setup-postgres/**",
+  "**.go",
+  "go.mod",
+  "go.sum",
+  "**.sql",
+  "**/testdata/**",
+  "internal/**.yaml",
+  "**.tpl",
+  "openapi/**.yaml",
+  "env/.env*",
+  "docker-compose*.yaml",
+  "docker/server/Dockerfile",
+  ".github/actions/setup-mise/**",
+  "mise.toml",
+  "mise.tool.toml",
+  ".octocov.yaml",
+  ".makefiles/**.mk",
+  "makefile",
+]
+
+[check."graphify-check.yaml"]
+paths = [
+  "graphify-out",
+  "graphify-out/**",
+  ".gitignore",
+  ".agents/graphify/spec-pin.toml",
+  "python/graphify.*",
+  "scripts/graphify-check/**",
+  ".makefiles/graphify/export.mk",
+  ".github/workflows/graphify-check.yaml",
+]
+
+[check."grype.yaml"]
+paths = [
+  ".github/actions/setup-mise/**",
+  "mise.toml",
+  "mise.tool.toml",
+  ".github/workflows/grype.yaml",
+  ".grype.yaml",
+  "**/*.go",
+  "go.mod",
+  "go.sum",
+  "scripts/pnpm-lock.yaml",
+]
+
+[check."image-scan.yaml"]
+branches = ["production", "staging", "develop"]
+
+[check."job-boot-check.yaml"]
+paths = [
+  ".github/workflows/job-boot-check.yaml",
+  "cmd/**.go",
+  "internal/**.go",
+  "pkg/**.go",
+  "*.go",
+  "env/.env.ci",
+  "env/.env",
+  "go.mod",
+  "go.sum",
+  ".makefiles/**/*.mk",
+  "makefile",
+]
+
+[check."licensed-scanners-removal-check.yaml"]
+paths = [
+  ".github/actions/setup-mise/**",
+  ".github/workflows/licensed-scanners-removal-check.yaml",
+  "scripts/setup/remove-licensed-scanners/**",
+  "scripts/package.json",
+  "scripts/pnpm-lock.yaml",
+  ".makefiles/**",
+  "makefile",
+  ".github/workflows/README.md",
+  ".github/workflows/README.ja.md", # doc-pair:line
+  ".github/actions-pin.toml",
+  ".github/egress.toml",
+  ".github/workflows/sonarqube.yaml",
+  ".github/workflows/code-ql.yaml",
+  "mise.toml",
+  "mise.tool.toml",
+  ".github/pr-checks.toml",
+  "scripts/pr-checks/**",
+]
+
+[check."lockfile-integrity.yaml"]
+paths = [
+  ".github/workflows/lockfile-integrity.yaml",
+  "scripts/pnpm-lock.yaml",
+]
+
+[check."migration-check.yaml"]
+paths = [
+  "database/migrations/**",
+  "scripts/migration-lint/**",
+  "go.mod",
+  "go.sum",
+  "pkg/xerrors/**",
+  ".github/workflows/migration-check.yaml",
+  ".makefiles/**/*.mk",
+  "makefile",
+]
+
+[check."oapi-lint.yaml"]
+paths = [
+  ".github/actions/setup-mise/**",
+  "openapi/**/*.yaml",
+  "redocly.yaml",
+  ".makefiles/openapi/**",
+  ".github/workflows/oapi-lint.yaml",
+  "mise.toml",
+  "mise.tool.toml",
+  "scripts/openapi-client-check/**",
+  "scripts/package.json",
+  "scripts/pnpm-lock.yaml",
+  "scripts/pnpm-workspace.yaml",
+]
+
+[check."openapi-security.yaml"]
+paths = [
+  ".github/actions/setup-mise/**",
+  ".github/workflows/openapi-security.yaml",
+  ".spectral.yaml",
+  "openapi/**.yaml",
+  "scripts/package.json",
+  "scripts/pnpm-lock.yaml",
+  "scripts/pnpm-workspace.yaml",
+  ".makefiles/**.mk",
+  "makefile",
+  "mise.toml",
+  "mise.tool.toml",
+]
+
+[check."opengrep.yaml"]
+paths = [
+  ".github/actions/setup-mise/**",
+  ".github/workflows/opengrep.yaml",
+  "**.go",
+  "go.mod",
+  "go.sum",
+  "openapi/**.yaml",
+  "database/**.sql",
+  "scripts/pnpm-lock.yaml",
+  "scripts/package.json",
+  "mise.toml",
+  "mise.tool.toml",
+  "scripts/**.ts",
+  "scripts/**.tsx",
+  "scripts/**.js",
+  "scripts/**.jsx",
+  "scripts/**.mjs",
+  "scripts/**.cjs",
+  "scripts/**.mts",
+  "scripts/**.cts",
+]
+
+[check."osv-release-gate.yaml"]
+branches = ["develop", "staging", "production"]
+
+[check."osv-scanner.yaml"]
+paths = [
+  ".github/actions/setup-mise/**",
+  "mise.toml",
+  "mise.tool.toml",
+  ".github/actions/osv-scan/**",
+  ".github/workflows/osv-scanner.yaml",
+  "go.mod",
+  "go.sum",
+  "vendor/**",
+  "scripts/pnpm-lock.yaml",
+]
+
+[check."outbox-relay-boot-check.yaml"]
+paths = [
+  ".github/workflows/outbox-relay-boot-check.yaml",
+  "cmd/**.go",
+  "internal/**.go",
+  "pkg/**.go",
+  "*.go",
+  "env/.env.ci",
+  "env/.env",
+  "go.mod",
+  "go.sum",
+  ".makefiles/**/*.mk",
+  "makefile",
+]
+
+[check."pin-actions-check.yaml"]
+paths = [
+  ".github/workflows/*.yaml",
+  ".github/workflows/*.yml",
+  ".github/actions/**",
+  ".github/actions-pin.toml",
+  "scripts/pin-actions/**",
+  "scripts/lib/ghfiles/**",
+  "scripts/lib/yamlblock/**",
+  "go.mod",
+  "go.sum",
+  "pkg/xerrors/**",
+  ".makefiles/github/pin.mk",
+]
+
+[check."pin-images-check.yaml"]
+paths = [
+  "docker/*/Dockerfile",
+  "docker-compose*.yaml",
+  "docker/images-pin.toml",
+  "scripts/pin-images/**",
+  ".makefiles/docker/pin.mk",
+  ".github/workflows/pin-images-check.yaml",
+]
+
+[check."pinned-dependency-updates.yaml"]
+paths = [
+  ".github/workflows/pinned-dependency-updates.yaml",
+  "scripts/pinned-updates/**",
+]
+
+[check."pnpm-cooldown.yaml"]
+paths = [
+  "**/pnpm-workspace.yaml",
+  "**/pnpm-lock.yaml",
+  ".github/pnpm-cooldown-bypass.toml",
+  "scripts/pnpm-cooldown/**",
+  ".github/workflows/pnpm-cooldown.yaml",
+  ".makefiles/**/*.mk",
+  "makefile",
+]
+
+# sample-api:begin
+[check."sample-removal-check.yaml"]
+paths = [
+  ".github/workflows/sample-removal-check.yaml",
+  "scripts/app-boot-check.sh",
+  ".github/actions/setup-mise/action.yaml",
+  ".github/actions/setup-postgres/action.yaml",
+  "cmd/**.go",
+  "internal/**",
+  "pkg/**.go",
+  "*.go",
+  "database/**",
+  "docker-compose.yaml",
+  "docker/tools/Dockerfile",
+  "docker/database/sql/004-init-extensions-test-db.sql",
+  "openapi/**",
+  "docs/**",
+  "scripts/**",
+  ".makefiles/**",
+  "makefile",
+  "go.mod",
+  "go.sum",
+  "sqlc.yaml",
+  "mise.toml",
+  "mise.tool.toml",
+  "env/.env",
+  "env/.env.ci",
+  ".github/pr-checks.toml",
+]
+# sample-api:end
+
+[check."scripts-check.yaml"]
+paths = [
+  ".github/actions/setup-mise/**",
+  "mise.toml",
+  "mise.tool.toml",
+  ".github/workflows/scripts-check.yaml",
+  "scripts/*.ts",
+  "scripts/**/*.ts",
+  "scripts/**/*.mts",
+  "scripts/tsconfig.json",
+  "scripts/package.json",
+  "scripts/pnpm-lock.yaml",
+  "scripts/pnpm-workspace.yaml",
+  "scripts/markdown-format-needed.sh",
+  ".makefiles/node/**",
+  ".makefiles/docs/gen.mk",
+  ".makefiles/agents/quiet.mk",
+  ".makefiles/go/test.mk",
+  ".codex/scripts/make-ai.sh",
+  ".agents/closed-loop/marks.sh",
+  ".lefthook.yaml",
+  ".claude/scripts/graph-affected.ts",
+  ".codex/hooks.json",
+  ".agents/doc-router/**",
+  "docs/**",
+]
+
+[check."secret-scan.yaml"]
+always = "秘密情報はどのファイルにも混ざり得る"
+
+[check."setup-scripts-check.yaml"]
+always = "初期化の道具はリポジトリ全体を書き換えるので、どのファイルの変更でも壊れ得る"
+
+[check."sonarqube.yaml"]
+paths = [
+  ".github/workflows/sonarqube.yaml",
+  "sonar-project.properties",
+  "**/*.go",
+  "**/*.ts",
+  "**/*.tsx",
+  "**/*.js",
+  "**/*.mjs",
+  "**/*.jsx",
+]
+
+[check."sql-lint.yaml"]
+paths = [
+  ".github/actions/setup-mise/**",
+  ".github/workflows/sql-lint.yaml",
+  "**/*.sql",
+  "**/*.sqlfluff",
+  "mise.toml",
+  "mise.tool.toml",
+  "python/sqlfluff.*",
+]
+
+[check."sync-versions-check.yaml"]
+paths = [
+  "mise.toml",
+  "mise.tool.toml",
+  "go.mod",
+  "docker/server/Dockerfile",
+  "docker/tools/Dockerfile",
+  "docker/**/README.md",
+  "docker/**/README.ja.md", # doc-pair:line
+  "scripts/sync-versions/**",
+  ".github/workflows/sync-versions-check.yaml",
+  ".makefiles/**/*.mk",
+  "makefile",
+]
+
+[check."tidy-check.yaml"]
+paths = [
+  ".github/workflows/tidy-check.yaml",
+  "**.go",
+  "go.mod",
+  "go.sum",
+]
+
+[check."tool-cooldown.yaml"]
+paths = [
+  ".github/actions/setup-mise/**",
+  "mise.toml",
+  "mise.tool.toml",
+  "python/*.in",
+  "python/*.txt",
+  "scripts/tool-cooldown/**",
+  ".github/tool-cooldown-bypass.toml",
+  ".github/workflows/tool-cooldown.yaml",
+]
+
+[check."trivy-config.yaml"]
+paths = [
+  ".github/actions/setup-mise/**",
+  ".github/workflows/trivy-config.yaml",
+  ".makefiles/security/trivy.mk",
+  ".trivyignore.yaml",
+  "docker/**/Dockerfile",
+  "mise.toml",
+  "mise.tool.toml",
+]
+
+[check."trivy-fs.yaml"]
+paths = [
+  ".github/actions/setup-mise/**",
+  "mise.toml",
+  "mise.tool.toml",
+  ".github/workflows/trivy-fs.yaml",
+  "**/*.go",
+  "go.mod",
+  "go.sum",
+  "scripts/pnpm-lock.yaml",
+]
+
+[check."trivy-release-gate.yaml"]
+branches = ["develop", "staging", "production"]
+
+[check."trufflehog.yaml"]
+always = "秘密情報はどのファイルにも混ざり得る"
+
+[check."vulnerability-check.yaml"]
+paths = [
+  ".github/actions/setup-mise/**",
+  "mise.toml",
+  "mise.tool.toml",
+  ".github/workflows/vulnerability-check.yaml",
+  "**/*.go",
+  "go.mod",
+  "go.sum",
+]
+
+# sample-api:begin
+[check."withdrawal-archive-journey.yaml"]
+paths = [
+  ".github/workflows/withdrawal-archive-journey.yaml",
+  ".github/egress.toml",
+  ".makefiles/app/worker.mk",
+  ".makefiles/app/env.mk",
+  "makefile",
+  "scripts/withdrawal-archive-journey/**",
+  "scripts/setup/remove-sample-api/sample-manifest.ts",
+  "cmd/**",
+  "internal/**",
+  "pkg/**",
+  "database/**",
+  "openapi/**",
+  "env/.env.ci",
+  "docker-compose.yaml",
+  "docker/garage/**",
+  "docker/database/sql/**",
+  "go.mod",
+  "go.sum",
+]
+# sample-api:end
+
+[check."worker-boot-check.yaml"]
+paths = [
+  ".github/workflows/worker-boot-check.yaml",
+  "cmd/**.go",
+  "internal/**.go",
+  "pkg/**.go",
+  "*.go",
+  "env/.env.ci",
+  "env/.env",
+  "go.mod",
+  "go.sum",
+  ".makefiles/**/*.mk",
+  "makefile",
+]
+
+[check."zap-api-scan.yaml"]
+paths = [
+  ".github/workflows/zap-api-scan.yaml",
+  ".github/zap/**",
+]
+
+[check."zizmor.yaml"]
+paths = [
+  ".github/workflows/*.yaml",
+  ".github/workflows/*.yml",
+  ".github/actions/**",
+  ".github/zizmor.yml",
+  ".makefiles/security/zizmor.mk",
+  "mise.toml",
+  "mise.tool.toml",
+]

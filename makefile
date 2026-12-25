@@ -38,6 +38,7 @@ include .makefiles/github/lint.mk
 include .makefiles/github/commitlint.mk
 include .makefiles/github/pin.mk
 include .makefiles/github/egress.mk
+include .makefiles/github/pr-checks.mk
 include .makefiles/github/workflows.mk
 # Go言語関連
 include .makefiles/go/fmt.mk
