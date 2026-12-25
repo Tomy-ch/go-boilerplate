@@ -190,7 +190,6 @@ func (w workflow) rewrite(check *prCheck, trigger span) workflow {
 	return w.titled()
 }
 
-// titled は、gate が起動元の PR を見分けるための run-name を、name のすぐ後の 1 行にそろえます。
 func (w workflow) titled() workflow {
 	lines := slices.Clone(w.lines)
 	if block, found := w.block("run-name"); found {

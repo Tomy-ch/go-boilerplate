@@ -232,7 +232,6 @@ func (s pullRequestState) manuallyRetargeted() time.Time {
 	return last
 }
 
-// automaticallyLeft は、最後の手動の付け替えより後に、GitHub が自動で変える前の base を返します。
 func (s pullRequestState) automaticallyLeft() []string {
 	retargeted := s.manuallyRetargeted()
 	var left []string
@@ -343,7 +342,6 @@ func (r reporter) verdict(result verdict, selected selection, details string) er
 	return errNotSucceeded
 }
 
-// startedFor は、run の題に残した PR の番号と base で起動元を見分けます。読めない題は false です。
 func (r workflowRun) startedFor(number int, bases []string) bool {
 	title := runTitleRe.FindStringSubmatch(r.Title)
 	return title != nil && title[1] == strconv.Itoa(number) && slices.Contains(bases, title[2])
