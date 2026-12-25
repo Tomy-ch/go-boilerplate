@@ -6,7 +6,8 @@ description: >-
 
 # Cluster Lead
 
-How the lead window runs. Setup, the standing answers and wind-down belong to `cluster-bootstrap`; the
+How the lead window runs. The window that ran `cluster-bootstrap` invokes this skill as that skill's last step
+and is the lead from then on. Setup, the standing answers and wind-down belong to `cluster-bootstrap`; the
 worker's side belongs to `cluster-worker`. Rules owned by `AGENTS.md` and the ADRs are not restated.
 
 A Japanese reference translation lives at `SKILL.ja.md` in this directory (for human reference only;
@@ -24,7 +25,7 @@ not loaded as a skill).
 | --- | --- |
 | **Owns** | 割り当て、計画の承認、判断の一次の仕分け、所有者の答えの中継、merge の列と merge、合図の台帳、記録、ノウハウの回収とスキルへの取り込み |
 | **Never** | 実装する（§8 のノウハウの取り込みを除く）/ 照らしの済んでいない PR、所有者の判断が要るのに得ていない PR、`release/*` 以外を base にした PR を merge する / worker の CI の失敗を代わりに調べる / 所有者の関門を代わりに通す / 自分の判断を所有者の答えとして伝える |
-| **Starts when** | クラスタが立ち上がった後と、圧縮のたび |
+| **Starts when** | `cluster-bootstrap` の最後の段（立ち上げ・増減の後）から引き継いだときと、圧縮のたび |
 | **Stops when** | 所有者の判断が要り、それを待たずに進められる作業が 1 つも無いとき |
 
 ## 1. The turn

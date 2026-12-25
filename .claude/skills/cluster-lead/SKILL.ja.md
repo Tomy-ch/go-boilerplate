@@ -2,7 +2,7 @@
 
 # Cluster Lead
 
-統括の窓の回し方。立ち上げ・常設の答え・畳む手順は `cluster-bootstrap`、worker の側は `cluster-worker` が持つ。`AGENTS.md` と
+統括の窓の回し方。`cluster-bootstrap` を走らせた窓が、その最後の段でこのスキルを起動し、そこから統括になる。立ち上げ・常設の答え・畳む手順は `cluster-bootstrap`、worker の側は `cluster-worker` が持つ。`AGENTS.md` と
 ADR が持つ規則は再掲しない。
 
 | ファイル | 読むとき |
@@ -17,7 +17,7 @@ ADR が持つ規則は再掲しない。
 | --- | --- |
 | **Owns** | 割り当て、計画の承認、判断の一次の仕分け、所有者の答えの中継、merge の列と merge、合図の台帳、記録、ノウハウの回収とスキルへの取り込み |
 | **Never** | 実装する（§8 のノウハウの取り込みを除く）/ 照らしの済んでいない PR、所有者の判断が要るのに得ていない PR、`release/*` 以外を base にした PR を merge する / worker の CI の失敗を代わりに調べる / 所有者の関門を代わりに通す / 自分の判断を所有者の答えとして伝える |
-| **Starts when** | クラスタが立ち上がった後と、圧縮のたび |
+| **Starts when** | `cluster-bootstrap` の最後の段（立ち上げ・増減の後）から引き継いだときと、圧縮のたび |
 | **Stops when** | 所有者の判断が要り、それを待たずに進められる作業が 1 つも無いとき |
 
 ## 1. 1 回の turn

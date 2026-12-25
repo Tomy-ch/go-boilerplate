@@ -38,7 +38,7 @@ at one of those gates.
 
 | Window | Loads first | Afterwards |
 | --- | --- | --- |
-| Lead | this skill, to set up / resize / close | `cluster-lead`; again after every compaction |
+| Lead | this skill, to set up / resize / close. It runs in the lead's window, and that window becomes the lead | `cluster-lead`, invoked as the last step of setup or resizing (§5, *Hand over to `cluster-lead`*); again after every compaction |
 | Worker | `cluster-worker`, before its first assignment | the skill that owns the assignment (`impl-issue`, …); `cluster-worker` again after every compaction |
 
 A window that starts without its skill falls back to the single-session defaults — ask the owner
@@ -62,7 +62,8 @@ Real resources cap it. Read them now rather than from memory:
 In `ci-first`, more workers means more load on CI and on the lead, not on the machine. Say which band
 is in force when proposing a size.
 
-Name the windows 「統括」 and 「worker1」, 「worker2」, ….
+Name the windows 「統括」 and 「worker1」, 「worker2」, …. The name is given when the window starts (`claude -n`,
+§4), and it is the name `ListAgents` shows.
 
 Settle the first assignments here (`cluster-lead` §2), since each brief needs one. When the work is a set of
 existing issues or PRs, show the owner the list first, and ask whether PRs opened by automation are in it.
@@ -204,33 +205,38 @@ forwards the owner's new wording verbatim, with the date, to every worker (§5).
 ## 4. Start the windows
 
 A session cannot open another window. Give the owner one pasteable line per window, and wait. Starting
-the window is all the owner is asked to do; the brief follows by message (§5). A worker's line carries the lead's
-window name, so the owner — not a message — tells the worker who its lead is:
+the window is all the owner is asked to do; the brief follows by message (§5). The line names the window (§1) and
+loads its skill; a worker's line also carries the lead's window name, so the owner — not a message — tells the
+worker who its lead is:
 
 ```text
-cd <worker の worktree の絶対パス> && claude "/cluster-worker 統括: <統括の窓の名前>"
+cd <worker の worktree の絶対パス> && claude -n worker<N> "/cluster-worker 統括: <統括の窓の名前>"
 ```
 
-If a window started with that line did not load `cluster-worker` — the harness does not promise to treat the
-initial prompt as typed input — the owner types `/cluster-worker 統括: <統括の窓の名前>` in that window instead.
+The lead's own window is the one running this skill, so it gets no line here. Only when the lead has to restart in
+its worktree (§2) — the current session is not running there, or it resumes after closing — does the owner start it
+with `cd <統括の worktree の絶対パス> && claude -n 統括 "/cluster-bootstrap"`, after closing the old lead window, so
+that two windows never carry the lead's name.
 
-The lead's own window starts with `cd <統括の worktree の絶対パス> && claude`.
-
-Ask them to name each window with `/rename` as in §1 so that messages can be addressed. `impl-issue` relabels the terminal
-title with the issue, so address windows by what `ListAgents` shows, not by the title.
+If a window started with that line did not load its skill — the harness does not promise to treat the initial
+prompt as typed input — the owner types the quoted command in that window instead, and `/rename` too if the
+window has no name. `impl-issue` relabels the terminal title with the issue, so address windows by what
+`ListAgents` shows, not by the title.
 
 ## 5. Brief each worker
 
-**The lead sends the brief to each window by message** once the window appears in `ListAgents`. A worker
+**The lead sends the brief to each window by message** once the window appears in `ListAgents` and has answered
+that it loaded `cluster-worker` — ask it first, and have the owner type the start command in any window that has
+not. A worker
 accepts it only from the name its start line gave (`cluster-worker` §1); one started without a name waits until
 the owner confirms the lead in that window. If it cannot be delivered, give the owner the block to paste. The
 standing answers in it are the owner's words, quoted verbatim with the date they were given. One block per worker:
 
 ```text
-宛先: worker<N> / 統括: <ListAgents に出る統括の窓の名前>
-0. 最初に cluster-worker スキルを読み込み、AGENTS.md を読む
+宛先: worker<N>
+0. AGENTS.md を読む
 1. 前の作業の記録: <計画と run record のパスと、計画が承認済みか。新規なら「無し」>
-2. 担当: <issue の URL か作業> / worktree: <絶対パス> / 分岐元: <リリース線>
+2. 担当: <issue の URL か作業> / 分岐元: <リリース線>
 3. impl-issue の 4 モード: <--review-mode / --issue-mode / --flow / --plan の値>
 4. 所有者の常設の答え: <表を一括で採ったとき: その答えの原文（日付）と対象の ID / 行ごとに答えたとき: ID ごとの原文と日付。無ければ「無し」>
 5. 直列の資源: <順番。無ければ「無し」>
@@ -238,8 +244,8 @@ standing answers in it are the owner's words, quoted verbatim with the date they
 7. 統括からの上書き: <この回だけの制約。無ければ「無し」>
 ```
 
-Later assignments, the owner's answers and changed standing answers travel the same way. Then load
-`cluster-lead`.
+Later assignments, the owner's answers and changed standing answers travel the same way. The lead's window name
+is not repeated here: the start line gave it (§4).
 
 ### Messages between windows
 
@@ -263,10 +269,20 @@ Later assignments, the owner's answers and changed standing answers travel the s
 - Window names and session IDs are addresses, not records. Keep them out of PRs, issues, commits and
   documents, except in attribution lines the harness itself adds.
 
+### Hand over to `cluster-lead`
+
+The last step of setting up (§1–§5) and of growing or shrinking (§6). This skill runs in the lead's window,
+and that window is the lead from here on. Write 担当 in the ledger, then invoke `cluster-lead` with the Skill tool
+and continue under it. Everything this skill states keeps applying — the ledger (§2), the standing answers and
+what may never be one (§3), the rules for messages between windows (§5) and wind-down (§7); only the setup steps
+are finished. Come back to
+this skill only to resize or wind down.
+
 ## 6. Grow or shrink
 
 To grow, repeat §2, §4 and §5 for the new windows, with the current standing answers in the brief. To shrink,
-settle the worker's unfinished assignment first — hand it over, or record its PR's state — and follow §7.
+settle the worker's unfinished assignment first — hand it over, or record its PR's state — and follow §7. Either
+way, end with *Hand over to `cluster-lead`*.
 
 ## 7. Wind down
 
@@ -308,6 +324,7 @@ them. Plans, run records and review output live there.
 
 - Every worker has a worktree and a brief the lead sent (or the owner pasted when it could not be
   delivered), and every window has loaded its skill.
+- The lead's window invoked `cluster-lead` as the last step of setup or resizing.
 - The ledger exists with all seven sections, and the standing answers are in the owner's words.
 - No unanswered row is being treated as answered.
 - On wind-down: every window answered, records were saved under `tmp/worktree-records/`, and each slot was
