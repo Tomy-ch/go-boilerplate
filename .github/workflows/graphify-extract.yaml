@@ -174,7 +174,6 @@ jobs:
           # `Agent` is load-bearing: the skill extracts documents by dispatching one subagent per
           # chunk, so without it only the structural half runs and the semantic cache never grows.
           claude_args: --allowedTools Agent,Bash,Read,Write,Edit,Glob,Grep
-          show_full_output: true
           prompt: |
             Run `/graphify --update` on this repository, then stop.
             This run explicitly opts in to semantic extraction of documents; it exists to perform it.

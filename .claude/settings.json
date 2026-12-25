@@ -190,7 +190,6 @@
       "Bash(git update-ref -d *)",
       "Bash(git commit --amend *)",
       "Bash(git commit * --amend*)",
-      "Bash(gh pr merge *)",
       "Bash(make apply-branch-protection*)",
       "Bash(make create-default-labels*)",
       "Bash(make delete-all-labels*)",

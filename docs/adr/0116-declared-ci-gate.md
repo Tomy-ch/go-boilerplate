@@ -36,10 +36,17 @@ fails the gate.
 run five minutes after the gate starts fails by name. The gate reads workflow runs only, because
 anyone who can push can write a commit status or a check run.
 
-**Removing a check.** A pull request cannot drop a check that its base requires. The exception is
-a check the base already marks `removable`, whose workflow the pull request deletes; the gate
-then names it in a warning. The checks that a project is expected to remove during setup carry
-the mark from the start. Any other removal or rename takes two pull requests.
+**Removing a check.** A pull request cannot delete the workflow of a check that its base declares,
+even when the check would not start for that pull request. The exception is a check the base
+already marks `removable`; the gate then names it in a warning. The checks that a project is
+expected to remove during setup carry the mark from the start. Any other removal or rename takes
+two pull requests.
+
+**Promoting a branch.** A pull request from `release/*` or `hotfix/*` of the same repository into
+`develop`, `staging` or `production` is a promotion. The removals it carries were decided when
+they entered that branch, and the mark may not have reached the promotion target yet. The gate
+therefore names a deleted check in a warning instead of failing. Every check that remains is
+judged as in any other pull request.
 
 **Changing the base.** Changing the base by hand invalidates the runs created before the change.
 When GitHub changes the base automatically, because the parent of a stacked pull request was
@@ -68,6 +75,9 @@ merged, the earlier runs still count.
 - **A declaration that is too narrow.** The gate waits for what is declared, and nothing runs
   every check against the release line afterwards.
 - **A pull request that changes the gate.** The workflow and its code come from the pull request.
+- **A removal that reached a release branch without the gate.** A direct push, or a merge made
+  while the `ci-gate` requirement was lifted, is not stopped at the promotion either. The warning
+  still names the check.
 - **An automatic base change.** The earlier results did not test the combination with the new
   base. This matters when the parent was squash-merged and resolving a conflict changed its
   content. A gate result decided from the old base's declaration also remains.
@@ -87,6 +97,11 @@ This needs no declaration. It cannot see a check that did not start.
 ### Let a pull request state that it removes a check
 
 This takes one pull request instead of two. It also lets any pull request drop its own checks.
+
+### Require the mark at the promotion target
+
+The promotion would need no rule of its own. A removal would then take two promotions, or an
+administrator lifting the requirement, although the release branch had already accepted it.
 
 ### Rerun every check when the base changes
 

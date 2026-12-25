@@ -14,7 +14,7 @@
 name: Closed Loop Weekly
 
 on:
-  #checkov:skip=CKV_GHA_7:ビルドではない。成果物を作らず run summary に書くだけで、下流が消費する出力が無いのでビルド再現性の前提が当たらない。from / to は落ちた週を後から同じ答えで取り直すための入力で、外すと「直近 7 日」しか計算できなくなる（冒頭の注記のとおり）。workflow_dispatch は write 権限を要するので渡せるのは信頼済みの人だけで、値は env 経由でクォートして渡している
+  #checkov:skip=CKV_GHA_7:ビルドではない。成果物を作らず run summary に書くだけで、下流が消費する出力が無いのでビルド再現性の前提が当たらない。from / to は落ちた週を後から同じ答えで取り直すための入力で、外すと「直近に完了した月曜から日曜」しか計算できなくなる（冒頭の注記のとおり）。workflow_dispatch は write 権限を要するので渡せるのは信頼済みの人だけで、値は env 経由でクォートして渡している
   # 上の #checkov:skip は checkov 自身の判定からしか外れない。code scanning へは checkov.yaml の
   # SARIF フィルタが落とす（そちらの理由はワークフロー側のコメントにある）。
   schedule:
@@ -23,11 +23,11 @@ on:
   workflow_dispatch:
     inputs:
       from:
-        description: First included date in JST (YYYY-MM-DD). Defaults to six days before the end date.
+        description: First included date in JST (YYYY-MM-DD). With only an end date, defaults to six days before it. With neither date, the latest completed Monday-to-Sunday week is used.
         required: false
         type: string
       to:
-        description: Last included, completed date in JST (YYYY-MM-DD). Defaults to yesterday.
+        description: Last included, completed date in JST (YYYY-MM-DD). With only a start date, defaults to yesterday.
         required: false
         type: string
 

@@ -54,7 +54,7 @@ Every workflow with a `pull_request` trigger has one `[check."<file>"]` section,
 | `always` | Start on every pull request. The value is the reason, and it excludes `paths` and `branches` |
 | `removable` | One pull request may delete the workflow. The value is the reason. It has an effect only once it is on the base branch |
 
-To add a check, write the workflow with an empty `pull_request:` key, add its section, and run `make pr-checks-apply`. To remove one, delete the workflow and its section together. CI Gate rejects that pull request unless the base already marks the check `removable`, so removing or renaming any other check takes two: the first adds `removable`, the second deletes the workflow. The checks a new project is expected to remove during setup carry the mark from the start.
+To add a check, write the workflow with an empty `pull_request:` key, add its section, and run `make pr-checks-apply`. To remove one, delete the workflow and its section together. CI Gate rejects that pull request unless the base already marks the check `removable`, so removing or renaming any other check takes two: the first adds `removable`, the second deletes the workflow. A promotion, from `release/*` or `hotfix/*` into `develop`, `staging` or `production`, gets a warning instead of a rejection. The checks a new project is expected to remove during setup carry the mark from the start.
 
 `make pr-checks-check` also rejects:
 
@@ -432,7 +432,7 @@ the PR's head commit only, not push, scheduled or manually dispatched runs.
 | A required check has no run after five minutes | Fails and names the check |
 | A run ends as anything but `success`, including `skipped` and `cancelled` | Fails |
 | A run has not finished after 60 minutes | Fails and names the check |
-| A required workflow is gone from the merged tree | Fails, unless the base marks it `removable`; then a warning names it |
+| The workflow of a check the base declares is gone from the merged tree | Fails, unless the base marks it `removable` or the PR is a promotion; then a warning names it |
 | A declaration cannot be read | Fails |
 
 When the gate is red for a reason other than a failed check:
