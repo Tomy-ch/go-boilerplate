@@ -62,9 +62,10 @@ type Profile struct {
 
 // BreakerConfig は、circuit breaker の設定です。
 type BreakerConfig struct {
-	// FailureThreshold は、open に倒す失敗率です（0.0〜1.0）。
+	// FailureThreshold は、open に倒す失敗率の境界です（0.0〜1.0）。失敗率がこの値を超えたときだけ open にするため、
+	// 1.0 では open になりません。
 	FailureThreshold float64
-	// MinRequests は、評価に必要な最小サンプル数です。
+	// MinRequests は、失敗率を評価する直近の試行の件数です。この件数がそろうまで open になりません（1 未満は 1 として扱います）。
 	MinRequests int
 	// OpenDuration は、open から half-open へ遷移するまでの待機時間です。
 	OpenDuration time.Duration

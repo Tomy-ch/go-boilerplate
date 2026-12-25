@@ -739,6 +739,46 @@ func Test_client_Do_Breaker(t *testing.T) {
 	})
 }
 
+func Test_client_Do_BreakerAfterHealthyPeriod(t *testing.T) {
+	t.Parallel()
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("成功が続いた後でも既定の設定では連続失敗11件でopenし以降はサーバへ到達しない", func(t *testing.T) {
+			t.Parallel()
+
+			var hits, failing atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				hits.Add(1)
+				if failing.Load() == 1 {
+					w.WriteHeader(http.StatusServiceUnavailable)
+				}
+			}))
+			t.Cleanup(srv.Close)
+
+			profile := httpclient.DefaultProfile()
+			profile.MaxAttempts = 1
+			profile.Breaker.OpenDuration = time.Hour // テスト中は half-open へ遷移させない
+			client := newClient(t, httpclient.NewRegistry(map[httpclient.Downstream]httpclient.Profile{"brk": profile}))
+			req := httpclient.NewRequest(httpclient.MethodGet(), "brk", srv.URL)
+
+			const successes, failuresToOpen = 100, 11
+			for range successes {
+				_, err := client.Do(context.Background(), req)
+				require.NoError(t, err)
+			}
+			failing.Store(1)
+			for range failuresToOpen + 5 {
+				_, err := client.Do(context.Background(), req)
+				require.ErrorIs(t, err, apperror.ErrUnavailable)
+			}
+
+			assert.Equal(t, int32(successes+failuresToOpen), hits.Load())
+		})
+	})
+}
+
 func Test_client_Do_BreakerReturnsLastResponse(t *testing.T) {
 	t.Parallel()
 

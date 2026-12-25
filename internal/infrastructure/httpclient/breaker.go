@@ -26,12 +26,18 @@ type breaker struct {
 	// generation は状態遷移ごとに増加し、allow で発行したプローブ枠と record の整合を取るためのエポック識別子です。
 	generation uint64
 
-	requests int
-	failures int
+	window outcomeWindow
 
 	openedAt        time.Time
 	halfOpenProbes  int
 	halfOpenSuccess int
+}
+
+type outcomeWindow struct {
+	size     int
+	failed   []bool
+	next     int
+	failures int
 }
 
 // breakerManager は、Downstream ごとの breaker を保持します。
@@ -42,7 +48,7 @@ type breakerManager struct {
 
 // newBreaker は、closed 状態の breaker を生成します。
 func newBreaker(config BreakerConfig) *breaker {
-	return &breaker{config: config, state: breakerClosed}
+	return &breaker{config: config, state: breakerClosed, window: newOutcomeWindow(config.MinRequests)}
 }
 
 // allow は、now 時点でリクエストを通してよいかと、その試行が属するエポックを返します。
@@ -92,10 +98,7 @@ func (b *breaker) record(success bool, now time.Time, generation uint64) {
 		}
 	case breakerClosed:
 		// closed の集計は状態遷移時にリセットされるため、競合した遅延 record も無害に計上できる。
-		b.requests++
-		if !success {
-			b.failures++
-		}
+		b.window.add(!success)
 		if b.shouldOpen() {
 			b.toOpen(now)
 		}
@@ -111,11 +114,7 @@ func (b *breaker) currentState() breakerState {
 }
 
 func (b *breaker) shouldOpen() bool {
-	if b.requests < b.config.MinRequests {
-		return false
-	}
-	rate := float64(b.failures) / float64(b.requests)
-	return rate >= b.config.FailureThreshold
+	return b.window.full() && b.window.failureRate() > b.config.FailureThreshold
 }
 
 func (b *breaker) toOpen(now time.Time) {
@@ -136,10 +135,40 @@ func (b *breaker) toHalfOpen() {
 func (b *breaker) toClosed() {
 	b.state = breakerClosed
 	b.generation++
-	b.requests = 0
-	b.failures = 0
+	b.window.reset()
 	b.halfOpenProbes = 0
 	b.halfOpenSuccess = 0
+}
+
+func newOutcomeWindow(size int) outcomeWindow {
+	return outcomeWindow{size: max(1, size)}
+}
+
+func (w *outcomeWindow) add(failed bool) {
+	if failed {
+		w.failures++
+	}
+	if !w.full() {
+		w.failed = append(w.failed, failed)
+		return
+	}
+	if w.failed[w.next] {
+		w.failures--
+	}
+	w.failed[w.next] = failed
+	w.next = (w.next + 1) % w.size
+}
+
+func (w *outcomeWindow) full() bool { return len(w.failed) >= w.size }
+
+func (w *outcomeWindow) failureRate() float64 {
+	return float64(w.failures) / float64(len(w.failed))
+}
+
+func (w *outcomeWindow) reset() {
+	w.failed = w.failed[:0]
+	w.next = 0
+	w.failures = 0
 }
 
 // newBreakerManager は、breakerManager を生成します。

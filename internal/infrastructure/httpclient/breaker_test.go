@@ -1,6 +1,7 @@
 package httpclient
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -43,7 +44,7 @@ func Test_breaker_allow_record(t *testing.T) {
 			assert.True(t, allowed)
 		})
 
-		t.Run("MinRequests以上かつ失敗率が閾値以上でopenに倒れfail-fastする", func(t *testing.T) {
+		t.Run("MinRequests件がそろい失敗率が閾値を超えるとopenに倒れfail-fastする", func(t *testing.T) {
 			t.Parallel()
 
 			b := newBreaker(testBreakerConfig())
@@ -264,7 +265,7 @@ func Test_breaker_record(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("closedの成功失敗を集計し閾値到達でopenへ倒す", func(t *testing.T) {
+		t.Run("closedの成功失敗を集計し閾値を超えるとopenへ倒す", func(t *testing.T) {
 			t.Parallel()
 
 			b := newBreaker(testBreakerConfig()) // MinRequests=4, FailureThreshold=0.5
@@ -338,13 +339,55 @@ func Test_breaker_shouldOpen(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("失敗率が閾値ちょうど_2失敗2成功_0.5_でopenする", func(t *testing.T) {
+		t.Run("失敗率が閾値ちょうど_2失敗2成功_0.5_ではclosedのままで次に超えるとopenする", func(t *testing.T) {
 			t.Parallel()
 
 			b := newBreaker(testBreakerConfig()) // MinRequests=4, FailureThreshold=0.5
-			recordOutcomes(b, 2, 2)
+			recordOutcomes(b, 0, 2)
+			recordOutcomes(b, 2, 0)
+			require.Equal(t, breakerClosed, b.currentState())
+
+			recordOutcomes(b, 1, 0)
 
 			assert.Equal(t, breakerOpen, b.currentState())
+		})
+
+		t.Run("閾値1.0では全件失敗してもopenしない", func(t *testing.T) {
+			t.Parallel()
+
+			config := testBreakerConfig()
+			config.FailureThreshold = 1
+			b := newBreaker(config)
+			recordOutcomes(b, 100, 0)
+
+			assert.Equal(t, breakerClosed, b.currentState())
+		})
+
+		for _, tc := range []struct{ successes, failuresToOpen int }{
+			{0, 20}, {1, 19}, {10, 11}, {19, 11}, {20, 11}, {100, 11}, {1000, 11}, {10000, 11},
+		} {
+			t.Run(fmt.Sprintf("既定の設定では成功%d件の後の連続失敗%d件目でopenする", tc.successes, tc.failuresToOpen), func(t *testing.T) {
+				t.Parallel()
+
+				b := newBreaker(DefaultProfile().Breaker)
+				recordOutcomes(b, 0, tc.successes)
+				recordOutcomes(b, tc.failuresToOpen-1, 0)
+				require.Equal(t, breakerClosed, b.currentState())
+
+				recordOutcomes(b, 1, 0)
+
+				assert.Equal(t, breakerOpen, b.currentState())
+			})
+		}
+
+		t.Run("窓から外れた古い失敗は失敗率に数えない", func(t *testing.T) {
+			t.Parallel()
+
+			b := newBreaker(testBreakerConfig()) // MinRequests=4
+			recordOutcomes(b, 2, 2)              // 累積なら次の 2 件で 4/6 になり open する
+			recordOutcomes(b, 2, 0)
+
+			assert.Equal(t, breakerClosed, b.currentState())
 		})
 
 		t.Run("失敗率が閾値未満_1失敗3成功_0.25_ならclosedのまま", func(t *testing.T) {
@@ -493,8 +536,8 @@ func Test_breaker_toClosed(t *testing.T) {
 
 			assert.Equal(t, breakerClosed, b.currentState())
 			assert.Equal(t, before+1, b.generation)
-			assert.Zero(t, b.requests)
-			assert.Zero(t, b.failures)
+			assert.Empty(t, b.window.failed)
+			assert.Zero(t, b.window.failures)
 			assert.Zero(t, b.halfOpenProbes)
 			assert.Zero(t, b.halfOpenSuccess)
 		})
@@ -517,8 +560,8 @@ func Test_newBreaker(t *testing.T) {
 			require.NotNil(t, b)
 			assert.Equal(t, config, b.config)
 			assert.Equal(t, breakerClosed, b.currentState())
-			assert.Zero(t, b.requests)
-			assert.Zero(t, b.failures)
+			assert.Equal(t, config.MinRequests, b.window.size)
+			assert.Empty(t, b.window.failed)
 		})
 	})
 }
@@ -536,6 +579,123 @@ func Test_newBreakerManager(t *testing.T) {
 
 			assert.NotNil(t, m.breakers)
 			assert.Empty(t, m.breakers)
+		})
+	})
+}
+
+func Test_newOutcomeWindow(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("指定した件数の空の窓を返す", func(t *testing.T) {
+			t.Parallel()
+
+			w := newOutcomeWindow(4)
+
+			assert.Equal(t, 4, w.size)
+			assert.Empty(t, w.failed)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("1未満の件数は1件として扱う", func(t *testing.T) {
+			t.Parallel()
+
+			zero, negative := newOutcomeWindow(0), newOutcomeWindow(-1)
+
+			assert.Equal(t, 1, zero.size)
+			assert.Equal(t, 1, negative.size)
+		})
+	})
+}
+
+func Test_outcomeWindow_add(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("満杯の後は最も古い結果から入れ替え失敗数を追従させる", func(t *testing.T) {
+			t.Parallel()
+
+			w := newOutcomeWindow(3)
+			var failures []int
+			for _, failed := range []bool{true, false, true, false, false, false, true, true} {
+				w.add(failed)
+				failures = append(failures, w.failures)
+			}
+
+			assert.Equal(t, []int{1, 1, 2, 1, 1, 0, 1, 2}, failures)
+			assert.Len(t, w.failed, 3)
+		})
+	})
+}
+
+func Test_outcomeWindow_full(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("窓の件数がそろったときに初めて真になる", func(t *testing.T) {
+			t.Parallel()
+
+			w := newOutcomeWindow(2)
+			w.add(false)
+			assert.False(t, w.full())
+
+			w.add(false)
+
+			assert.True(t, w.full())
+		})
+	})
+}
+
+func Test_outcomeWindow_failureRate(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("窓の中の失敗の割合を返す", func(t *testing.T) {
+			t.Parallel()
+
+			w := newOutcomeWindow(4)
+			for _, failed := range []bool{true, false, false, false} {
+				w.add(failed)
+			}
+
+			assert.InDelta(t, 0.25, w.failureRate(), 1e-9)
+		})
+	})
+}
+
+func Test_outcomeWindow_reset(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("入れ替えの途中で空にしても次の窓は最初から数える", func(t *testing.T) {
+			t.Parallel()
+
+			w := newOutcomeWindow(3)
+			for range 4 {
+				w.add(true)
+			}
+
+			w.reset()
+
+			assert.False(t, w.full())
+			for _, failed := range []bool{true, false, false, false} {
+				w.add(failed)
+			}
+			assert.True(t, w.full())
+			assert.Zero(t, w.failures)
 		})
 	})
 }
