@@ -642,6 +642,7 @@
         "mise.toml",
         "mise.tool.toml",
         ".github/workflows/scripts-check.yaml",
+        ".github/settings/checks.json",
         "scripts/*.ts",
         "scripts/**/*.ts",
         "scripts/**/*.mts",
