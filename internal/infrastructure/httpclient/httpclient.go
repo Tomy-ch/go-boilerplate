@@ -47,7 +47,7 @@ type Header map[string][]string
 //
 // 構築は NewRequest（必須項目をシグネチャで強制）と With* オプション経由のみ。任意メソッド文字列は
 // 型でコンパイル時に排除し、「空 Downstream」「空メソッド」「AllowRetry なのに IdempotencyKey 不在」
-// 「空白だけ、またはタブ以外の制御文字を含む IdempotencyKey」といった残りの不正状態は Do 実行時に
+// 「前後に空白がある、またはタブ以外の制御文字を含む IdempotencyKey」といった残りの不正状態は Do 実行時に
 // ErrInvalidArgument で弾きます。
 type Request struct {
 	// downstream は、論理依存名です（必須）。breaker / metrics / profile / budget のキーになります。

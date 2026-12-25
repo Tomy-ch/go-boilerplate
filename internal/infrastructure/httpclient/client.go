@@ -77,7 +77,7 @@ func (r *Request) validate() error {
 }
 
 func isValidIdempotencyKey(key string) bool {
-	if strings.TrimSpace(key) == "" {
+	if key == "" || strings.TrimSpace(key) != key {
 		return false
 	}
 	for _, c := range []byte(key) {

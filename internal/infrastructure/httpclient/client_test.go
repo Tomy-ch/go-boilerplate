@@ -853,6 +853,8 @@ func Test_client_Do_IdempotencyKeyOptions(t *testing.T) {
 			"タブだけのWithRetry":   {retry("\t")},
 			"改行を含むWithRetry":   {retry("a\nb")},
 			"空白だけのキー":          {key("   ")},
+			"前に空白があるWithRetry": {retry(" k1")},
+			"後に空白があるキー":        {key("k1 ")},
 		} {
 			t.Run(name+"は送信せずErrInvalidArgumentを返す", func(t *testing.T) {
 				t.Parallel()

@@ -88,11 +88,13 @@ func Test_Request_validate(t *testing.T) {
 		})
 
 		for name, opt := range map[string]RequestOption{
-			"WithRetryの空白だけのキー":          WithRetry("   "),
-			"WithIdempotencyKeyの空白だけのキー": WithIdempotencyKey("\t"),
-			"WithRetryの改行を含むキー":          WithRetry("a\nb"),
-			"WithIdempotencyKeyの改行を含むキー": WithIdempotencyKey("a\r\nb"),
-			"後に指定した空白だけのキーで上書きしたリクエスト":   func(r *Request) { WithRetry("k1")(r); WithIdempotencyKey(" ")(r) },
+			"WithRetryの空白だけのキー":            WithRetry("   "),
+			"WithIdempotencyKeyの空白だけのキー":   WithIdempotencyKey("\t"),
+			"WithRetryの前に空白があるキー":          WithRetry(" k1"),
+			"WithIdempotencyKeyの後に空白があるキー": WithIdempotencyKey("k1 "),
+			"WithRetryの改行を含むキー":            WithRetry("a\nb"),
+			"WithIdempotencyKeyの改行を含むキー":   WithIdempotencyKey("a\r\nb"),
+			"後に指定した空白だけのキーで上書きしたリクエスト":     func(r *Request) { WithRetry("k1")(r); WithIdempotencyKey(" ")(r) },
 		} {
 			t.Run(name+"はerrIdempotencyKeyInvalidを返す", func(t *testing.T) {
 				t.Parallel()
@@ -123,7 +125,7 @@ func Test_isValidIdempotencyKey(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		for _, key := range []string{"", " ", "\t", " \r\n", "a\nb", "a\rb", "a\x00b", "a\x1fb", "a\x7fb"} {
+		for _, key := range []string{"", " ", "\t", " \r\n", " k1", "k1 ", "\tk1", "k1\t", "a\nb", "a\rb", "a\x00b", "a\x1fb", "a\x7fb"} {
 			t.Run(fmt.Sprintf("%qは無効", key), func(t *testing.T) {
 				t.Parallel()
 				assert.False(t, isValidIdempotencyKey(key))
