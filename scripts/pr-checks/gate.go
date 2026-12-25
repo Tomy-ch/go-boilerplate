@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -32,8 +33,9 @@ const (
 	maxNameLength    = 200
 	artifactDiffStep = "Fail if diff exists"
 	setupGuide       = "docs/get-started/setup-repository.md"
-	manualChange     = "BaseRefChangedEvent"
 )
+
+var runTitleRe = regexp.MustCompile(`^pr=([0-9]+) base=(\S+) action=\S+$`)
 
 type event struct {
 	PullRequest struct {
@@ -43,10 +45,7 @@ type event struct {
 			SHA  string `json:"sha"`
 			Ref  string `json:"ref"`
 			Repo struct {
-				ID    int64 `json:"id"`
-				Owner struct {
-					Login string `json:"login"`
-				} `json:"owner"`
+				ID int64 `json:"id"`
 			} `json:"repo"`
 		} `json:"head"`
 		Base struct {
@@ -74,7 +73,6 @@ type gate struct {
 	repo     string
 	runID    int64
 	selected selection
-	shared   bool
 }
 
 type verdict struct {
@@ -182,10 +180,10 @@ func (g *gate) decided(ctx context.Context, result verdict, runs []workflowRun, 
 	if self < 0 {
 		return false, nil
 	}
-	return g.confirm(ctx, runs[self].CreatedAt)
+	return true, g.confirm(ctx, runs[self].CreatedAt)
 }
 
-// settledState は、この gate を起動した base の付け替えが、手動か自動かを判別できるまで待ちます。
+// settledState は、この gate を起動した base の変更が、PR の履歴に出るまで待ちます。
 func (g *gate) settledState(ctx context.Context) (pullRequestState, error) {
 	for {
 		state, err := g.client.pullRequest(ctx, g.owner, g.repo, g.event.PullRequest.Number)
@@ -211,26 +209,21 @@ func (g *gate) recorded(state pullRequestState) bool {
 }
 
 // confirm は、緑を返す直前に PR が変わっていないことを確かめます。
-// 同じ head の PR がほかに見つかったときは false を返し、すべての run を見る判定をやり直させます。
-func (g *gate) confirm(ctx context.Context, created time.Time) (bool, error) {
+func (g *gate) confirm(ctx context.Context, created time.Time) error {
 	state, err := g.client.pullRequest(ctx, g.owner, g.repo, g.event.PullRequest.Number)
 	if err != nil {
-		return false, err
+		return err
 	}
-	if state.HeadSHA != g.event.PullRequest.Head.SHA || state.manuallyRetargeted().After(created) {
-		return false, errPullRequestMoved
+	if state.HeadSHA != g.event.PullRequest.Head.SHA || state.retargeted().After(created) {
+		return errPullRequestMoved
 	}
-	if g.shared {
-		return true, nil
-	}
-	g.shared, err = g.client.sharesHead(ctx, g.event)
-	return !g.shared, err
+	return nil
 }
 
-func (s pullRequestState) manuallyRetargeted() time.Time {
+func (s pullRequestState) retargeted() time.Time {
 	var last time.Time
 	for _, change := range s.Timeline.Changes {
-		if change.Type == manualChange && change.CreatedAt.After(last) {
+		if change.CreatedAt.After(last) {
 			last = change.CreatedAt
 		}
 	}
@@ -261,18 +254,16 @@ func (g *gate) judge(runs []workflowRun, state pullRequestState) verdict {
 }
 
 func (g *gate) currentRuns(runs []workflowRun, state pullRequestState) []workflowRun {
-	retargeted := state.manuallyRetargeted()
-	head := g.event.PullRequest.Head
+	retargeted := state.retargeted()
+	head, base := g.event.PullRequest.Head, g.event.PullRequest.Base.Ref
 	counted := slices.DeleteFunc(slices.Clone(runs), func(run workflowRun) bool {
 		return run.file() == gateFile || run.HeadRepository.ID != head.Repo.ID || run.HeadBranch != head.Ref ||
-			run.CreatedAt.Before(state.CreatedAt) || !run.CreatedAt.After(retargeted)
+			run.CreatedAt.Before(state.CreatedAt) || !run.CreatedAt.After(retargeted) ||
+			!run.startedFor(g.event.PullRequest.Number, base)
 	})
 	slices.SortFunc(counted, func(a, b workflowRun) int {
 		return cmp.Or(cmp.Compare(a.file(), b.file()), cmp.Compare(b.RunNumber, a.RunNumber))
 	})
-	if g.shared {
-		return counted
-	}
 	return slices.CompactFunc(counted, func(a, b workflowRun) bool { return a.file() == b.file() })
 }
 
@@ -335,6 +326,11 @@ func (r reporter) verdict(result verdict, selected selection, details string) er
 		return err
 	}
 	return errNotSucceeded
+}
+
+func (r workflowRun) startedFor(number int, base string) bool {
+	title := runTitleRe.FindStringSubmatch(r.Title)
+	return title != nil && title[1] == strconv.Itoa(number) && title[2] == base
 }
 
 func (r workflowRun) row(state string) string {
@@ -431,9 +427,9 @@ func visible(name string) string {
 }
 
 func (s selection) advice() string {
-	text := "\n- base を手動で付け替えた PR は、閉じて開き直すと検査が走り直します。\n" +
+	text := "\n- base が変わると、merge された親のブランチが消えたときの自動の変更でも、それより前の実行は数えません。push するか、PR を閉じて開き直してください。\n" +
 		"- 本文の編集だけでも、この gate は進んだ base の宣言で判定し直します。base に検査が増えていれば、待つ検査も増えます。\n" +
-		"- 同じ head の PR がほかに開いていると、その PR の結果も判定に入ります。\n"
+		"- 題に PR の番号と base が残っていない古い実行は数えません。push するか、PR を閉じて開き直してください。\n"
 	if note := s.note(); note != "" {
 		text += "- " + note + "。\n"
 	}
