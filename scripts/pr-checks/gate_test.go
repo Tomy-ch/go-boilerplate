@@ -107,6 +107,57 @@ func newTestGate(t *testing.T, s scenario, required ...string) (*gate, *fakeCloc
 	}, fake
 }
 
+func Test_event_destination(t *testing.T) {
+	t.Parallel()
+
+	const baseRepoID = testHeadRepoID
+	from := func(headRepoID int64, head, base string) destination {
+		var e event
+		e.PullRequest.Head.Ref = head
+		e.PullRequest.Head.Repo.ID = headRepoID
+		e.PullRequest.Base.Ref = base
+		e.PullRequest.Base.Repo.ID = baseRepoID
+		return e.destination()
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("release から環境ブランチへの PR は昇格", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, destination{branch: "develop", promotion: true}, from(baseRepoID, mainLine, "develop"))
+			assert.Equal(t, destination{branch: "staging", promotion: true}, from(baseRepoID, mainLine, "staging"))
+			assert.Equal(t, destination{branch: "production", promotion: true}, from(baseRepoID, mainLine, "production"))
+		})
+
+		t.Run("hotfix から環境ブランチへの PR は昇格", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t,
+				destination{branch: "production", promotion: true}, from(baseRepoID, "hotfix/v1.0.1", "production"))
+		})
+
+		t.Run("fork の同じ名前のブランチからの PR は昇格ではない", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, destination{branch: "develop"}, from(baseRepoID+1, mainLine, "develop"))
+		})
+
+		t.Run("release から release への PR は昇格ではない", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, destination{branch: "release/v1.1.0"}, from(baseRepoID, mainLine, "release/v1.1.0"))
+		})
+
+		t.Run("環境ブランチどうしの PR は昇格ではない", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, destination{branch: "develop"}, from(baseRepoID, "production", "develop"))
+		})
+
+		t.Run("作業ブランチから環境ブランチへの PR は昇格ではない", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, destination{branch: "develop"}, from(baseRepoID, "feature/release/a", "develop"))
+		})
+	})
+}
+
 func Test_gate_wait(t *testing.T) {
 	t.Parallel()
 
@@ -654,14 +705,19 @@ func Test_reporter_released(t *testing.T) {
 		t.Run("待たなかった検査を名指しする", func(t *testing.T) {
 			r := newTestReporter(t)
 			logged := captureLog(t)
-			require.NoError(t, r.released([]string{"a.yaml"}))
-			assert.Contains(t, logged.String(), "::warning::a.yaml was not waited for")
-			assert.Contains(t, readReport(t, r.summary), "- `a.yaml`")
+			require.NoError(t, r.released(selection{released: []string{"a.yaml"}, promoted: []string{"b.yaml"}}))
+			assert.Equal(t,
+				"::warning::a.yaml was not waited for: its workflow is gone and the base marks it removable\n"+
+					"::warning::b.yaml was not waited for: its workflow is gone and this pull request is a promotion\n",
+				logged.String())
+			summary := readReport(t, r.summary)
+			assert.Contains(t, summary, "- `a.yaml`: base の宣言に `removable` があります\n")
+			assert.Contains(t, summary, "- `b.yaml`: 昇格の PR です。base の宣言に `removable` はありません\n")
 		})
 
 		t.Run("無ければ何も書かない", func(t *testing.T) {
 			r := newTestReporter(t)
-			require.NoError(t, r.released(nil))
+			require.NoError(t, r.released(selection{required: []string{"a.yaml"}}))
 			assert.Empty(t, readReport(t, r.summary))
 		})
 	})
@@ -832,6 +888,18 @@ func Test_runGate(t *testing.T) {
 			require.NoError(t, runGate(t.Context(), getenv, removed.run, c))
 			assert.Contains(t, readReport(t, r.summary), "- `go.yaml`")
 		})
+
+		t.Run("昇格の PR では印の無い検査の workflow が消えていても待たずに要約へ残す", func(t *testing.T) {
+			t.Parallel()
+			promotion := `{"pull_request":{"number":7,"updated_at":"2026-01-01T00:00:00Z",
+				"head":{"sha":"` + headSHA + `","ref":"release/v1.0.0","repo":{"id":42,"owner":{"login":"owner"}}},
+				"base":{"ref":"develop","repo":{"id":42}}}}`
+			getenv, c, r := setup(t, scenario{runs: always(), state: steady(openState())}, promotion)
+			removed := tree
+			removed.merged, removed.workflows = docsOnly, nil
+			require.NoError(t, runGate(t.Context(), getenv, removed.run, c))
+			assert.Contains(t, readReport(t, r.summary), "- `go.yaml`: 昇格の PR です")
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -842,6 +910,14 @@ func Test_runGate(t *testing.T) {
 			getenv, c, r := setup(t, scenario{runs: always(), state: steady(openState())}, payload)
 			require.ErrorIs(t, runGate(t.Context(), getenv, tree.run, c), errNotSucceeded)
 			assert.Contains(t, readReport(t, r.summary), "- `go.yaml`: 起動していません")
+		})
+
+		t.Run("昇格ではない PR が印の無い検査の workflow を消せば落ちる", func(t *testing.T) {
+			t.Parallel()
+			getenv, c, _ := setup(t, scenario{runs: always(), state: steady(openState())}, payload)
+			removed := tree
+			removed.merged, removed.workflows = docsOnly, nil
+			require.ErrorIs(t, runGate(t.Context(), getenv, removed.run, c), errNotRemovable)
 		})
 
 		t.Run("宛先のブランチで決まる検査が起動していなければ落ちる", func(t *testing.T) {
