@@ -3,6 +3,9 @@
 //	apply: .github/pr-checks.toml を元に各 workflow の on.pull_request を書き換える。
 //	check: apply と同じ判定を書き換えなしで行い、ドリフトがあれば非ゼロ終了する（CI / hook 用）。
 //
+// 外部 module を取得できないときも動くよう、標準ライブラリだけで書いています。pkg/xerrors は外部 module に
+// 依存するため使いません。
+//
 // 詳細は .github/workflows/README.md の Pull Request Triggers 節を参照。
 package main
 
@@ -40,13 +43,15 @@ const (
 
 type checkError string
 
-func (e checkError) Error() string {
-	return string(e)
-}
-
 type detailError struct {
 	kind   error
 	detail string
+}
+
+type problemsError []error
+
+func (e checkError) Error() string {
+	return string(e)
 }
 
 func (e *detailError) Error() string {
@@ -56,8 +61,6 @@ func (e *detailError) Error() string {
 func (e *detailError) Unwrap() error {
 	return e.kind
 }
-
-type problemsError []error
 
 func (e problemsError) Error() string {
 	messages := make([]string, 0, len(e))
@@ -152,7 +155,7 @@ func loadWorkflows(root string) ([]workflow, error) {
 
 func writeWorkflows(workflows []workflow) error {
 	for _, w := range workflows {
-		if err := os.WriteFile(w.path, []byte(strings.Join(w.lines, "\n")), filePerm); err != nil { //nolint:gosec // path from loadWorkflows
+		if err := os.WriteFile(w.path, []byte(strings.Join(w.lines, "\n")), filePerm); err != nil {
 			return err
 		}
 		log.Printf("  updated %s", w.name)

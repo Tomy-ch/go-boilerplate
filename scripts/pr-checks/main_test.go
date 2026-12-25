@@ -29,9 +29,9 @@ func newTestRepo(t *testing.T, declaration string, workflows map[string]string) 
 	return root
 }
 
-func readWorkflow(t *testing.T, root, name string) string {
+func readWorkflow(t *testing.T, root string) string {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join(root, workflowDir, name)) //nolint:gosec // path from t.TempDir
+	data, err := os.ReadFile(filepath.Join(root, workflowDir, "a.yaml")) //nolint:gosec // path from t.TempDir
 	require.NoError(t, err)
 	return string(data)
 }
@@ -117,7 +117,7 @@ func Test_run(t *testing.T) {
 			root := newTestRepo(t, testDeclaration, map[string]string{"a.yaml": driftedWorkflow})
 			wd := func() (string, error) { return root, nil }
 			require.NoError(t, run([]string{"apply"}, wd))
-			assert.Equal(t, syncedWorkflow, readWorkflow(t, root, "a.yaml"))
+			assert.Equal(t, syncedWorkflow, readWorkflow(t, root))
 			assert.NoError(t, run([]string{"check"}, wd))
 		})
 	})
@@ -168,7 +168,7 @@ func Test_applyOrCheck(t *testing.T) {
 			err := applyOrCheck(root, true)
 			require.ErrorIs(t, err, errDrift)
 			assert.Contains(t, err.Error(), "a.yaml")
-			assert.Equal(t, driftedWorkflow, readWorkflow(t, root, "a.yaml"))
+			assert.Equal(t, driftedWorkflow, readWorkflow(t, root))
 		})
 
 		t.Run("ほかに違反があれば apply は何も書かない", func(t *testing.T) {
@@ -178,7 +178,7 @@ func Test_applyOrCheck(t *testing.T) {
 				"b.yaml": strings.Replace(syncedWorkflow, "a.yaml", "b.yaml", 1),
 			})
 			require.ErrorIs(t, applyOrCheck(root, false), errNotDeclared)
-			assert.Equal(t, driftedWorkflow, readWorkflow(t, root, "a.yaml"))
+			assert.Equal(t, driftedWorkflow, readWorkflow(t, root))
 		})
 	})
 }
@@ -233,7 +233,7 @@ func Test_writeWorkflows(t *testing.T) {
 			w := newWorkflow("a.yaml", syncedWorkflow)
 			w.path = filepath.Join(root, workflowDir, w.name)
 			require.NoError(t, writeWorkflows([]workflow{w}))
-			assert.Equal(t, syncedWorkflow, readWorkflow(t, root, "a.yaml"))
+			assert.Equal(t, syncedWorkflow, readWorkflow(t, root))
 		})
 	})
 

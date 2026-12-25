@@ -50,6 +50,14 @@ func Test_declarations_plan(t *testing.T) {
 			assert.Equal(t, []workflow{inSync}, changed)
 		})
 
+		t.Run("always の検査に残った paths を消して返す", func(t *testing.T) {
+			t.Parallel()
+			decls := mustParse(t, "[check.\"a.yaml\"]\nalways = \"x\"\n")
+			changed, problems := decls.plan([]workflow{inSync})
+			assert.Empty(t, problems)
+			assert.Equal(t, []workflow{newWorkflow("a.yaml", "name: A\n\non:\n  pull_request:\n  workflow_dispatch:\n\n"+testConcurrency)}, changed)
+		})
+
 		t.Run("gate と、pull request で起動しない workflow には宣言を求めない", func(t *testing.T) {
 			t.Parallel()
 			_, problems := mustParse(t, declared).plan([]workflow{
@@ -87,6 +95,15 @@ func Test_declarations_plan(t *testing.T) {
 			assert.ErrorIs(t, problems[0], errWorkflowGone)
 		})
 
+		t.Run("gate の節は workflow の無い宣言として報告する", func(t *testing.T) {
+			t.Parallel()
+			decls := mustParse(t, "[check.\"ci-gate.yaml\"]\nalways = \"x\"\n")
+			_, problems := decls.plan([]workflow{newWorkflow(gateFile, "on:\n  pull_request:\n")})
+			require.Len(t, problems, 1)
+			require.ErrorIs(t, problems[0], errWorkflowGone)
+			assert.Contains(t, problems[0].Error(), gateFile)
+		})
+
 		t.Run("読めない書き方は 1 件だけ報告し、宣言の側は責めない", func(t *testing.T) {
 			t.Parallel()
 			_, problems := mustParse(t, declared).plan([]workflow{newWorkflow("a.yaml", "on: pull_request\n")})
@@ -103,7 +120,9 @@ func Test_declarations_plan(t *testing.T) {
 			})
 			require.Len(t, problems, 2)
 			require.ErrorIs(t, problems[0], errConcurrency)
-			assert.ErrorIs(t, problems[1], errConcurrency)
+			assert.Contains(t, problems[0].Error(), "a.yaml")
+			require.ErrorIs(t, problems[1], errConcurrency)
+			assert.Contains(t, problems[1].Error(), "b.yaml")
 		})
 	})
 }
@@ -138,14 +157,42 @@ func Test_workflow_trigger(t *testing.T) {
 			assert.Equal(t, span{start: 5, end: 7}, got)
 		})
 
-		t.Run("pull_request を持たない workflow は対象にしない", func(t *testing.T) {
+		t.Run("on: の行末のコメントを無視して pull_request を見つける", func(t *testing.T) {
 			t.Parallel()
-			for _, body := range []string{"on:\n  pull_request_target:\n", "on: push\n", "on:\n  # pull_request:\n  push:\n"} {
-				_, found, err := newWorkflow("a.yaml", body).trigger()
-				require.NoError(t, err, body)
-				assert.False(t, found, body)
-			}
+			got, found, err := newWorkflow("a.yaml", "on: # note\n  pull_request:\n    paths:\n").trigger()
+			require.NoError(t, err)
+			assert.True(t, found)
+			assert.Equal(t, span{start: 2, end: 3}, got)
 		})
+
+		t.Run("pull_request_target は対象にしない", func(t *testing.T) {
+			t.Parallel()
+			_, found, err := newWorkflow("a.yaml", "on:\n  pull_request_target:\n").trigger()
+			require.NoError(t, err)
+			assert.False(t, found)
+		})
+
+		t.Run("1 つの別のイベントを同じ行に書いた workflow は対象にしない", func(t *testing.T) {
+			t.Parallel()
+			_, found, err := newWorkflow("a.yaml", "on: push\n").trigger()
+			require.NoError(t, err)
+			assert.False(t, found)
+		})
+
+		t.Run("別のイベントの一覧を同じ行に書いた workflow は対象にしない", func(t *testing.T) {
+			t.Parallel()
+			_, found, err := newWorkflow("a.yaml", "on: [push, workflow_dispatch]\n").trigger()
+			require.NoError(t, err)
+			assert.False(t, found)
+		})
+
+		t.Run("コメントにした pull_request は対象にしない", func(t *testing.T) {
+			t.Parallel()
+			_, found, err := newWorkflow("a.yaml", "on:\n  # pull_request:\n  push:\n").trigger()
+			require.NoError(t, err)
+			assert.False(t, found)
+		})
+
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -163,13 +210,42 @@ func Test_workflow_trigger(t *testing.T) {
 			require.ErrorIs(t, err, errTriggerForm)
 		})
 
-		t.Run("一覧で書いたもの、値を同じ行に書いたもの、字下げの違うものを弾く", func(t *testing.T) {
+		t.Run("一覧で書いた pull_request を弾く", func(t *testing.T) {
 			t.Parallel()
-			for _, line := range []string{"  - pull_request", "  pull_request: {}", "    pull_request:"} {
-				_, _, err := newWorkflow("a.yaml", "on:\n"+line+"\n").trigger()
-				require.ErrorIs(t, err, errTriggerForm, line)
-			}
+			_, _, err := newWorkflow("a.yaml", "on:\n  - pull_request\n").trigger()
+			require.ErrorIs(t, err, errTriggerForm)
 		})
+
+		t.Run("値を同じ行に書いた pull_request を弾く", func(t *testing.T) {
+			t.Parallel()
+			_, _, err := newWorkflow("a.yaml", "on:\n  pull_request: {}\n").trigger()
+			require.ErrorIs(t, err, errTriggerForm)
+		})
+
+		t.Run("字下げの違う pull_request を弾く", func(t *testing.T) {
+			t.Parallel()
+			_, _, err := newWorkflow("a.yaml", "on:\n    pull_request:\n").trigger()
+			require.ErrorIs(t, err, errTriggerForm)
+		})
+
+		t.Run("アンカーの付いた on: を弾く", func(t *testing.T) {
+			t.Parallel()
+			_, _, err := newWorkflow("a.yaml", "on: &triggers\n  pull_request:\n").trigger()
+			require.ErrorIs(t, err, errTriggerForm)
+		})
+
+		t.Run("行をまたぐ一覧を弾く", func(t *testing.T) {
+			t.Parallel()
+			_, _, err := newWorkflow("a.yaml", "on: [push,\n  pull_request]\n").trigger()
+			require.ErrorIs(t, err, errTriggerForm)
+		})
+
+		t.Run("CRLF の改行を弾く", func(t *testing.T) {
+			t.Parallel()
+			_, _, err := newWorkflow("a.yaml", "on:\r\n  pull_request:\r\n").trigger()
+			require.ErrorIs(t, err, errTriggerForm)
+		})
+
 	})
 }
 
@@ -270,28 +346,44 @@ func Test_workflow_inspect(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("paths と branches のほかのキーを名指しする", func(t *testing.T) {
+		t.Run("types を名指しする", func(t *testing.T) {
 			t.Parallel()
-			for _, key := range []string{"types", "paths-ignore", "branches-ignore"} {
-				problems := inspect(t, newCheck(t, self), "on:\n  pull_request:\n    "+key+": [a]\n"+testConcurrency)
-				require.Len(t, problems, 1, key)
-				require.ErrorIs(t, problems[0], errTriggerKey, key)
-				assert.Contains(t, problems[0].Error(), key)
-			}
+			problems := inspect(t, newCheck(t, self), "on:\n  pull_request:\n    types: [a]\n"+testConcurrency)
+			require.Len(t, problems, 1)
+			require.ErrorIs(t, problems[0], errTriggerKey)
+			assert.Contains(t, problems[0].Error(), "types")
+		})
+
+		t.Run("paths-ignore を名指しする", func(t *testing.T) {
+			t.Parallel()
+			problems := inspect(t, newCheck(t, self), "on:\n  pull_request:\n    paths-ignore: [a]\n"+testConcurrency)
+			require.Len(t, problems, 1)
+			require.ErrorIs(t, problems[0], errTriggerKey)
+			assert.Contains(t, problems[0].Error(), "paths-ignore")
+		})
+
+		t.Run("branches-ignore を名指しする", func(t *testing.T) {
+			t.Parallel()
+			problems := inspect(t, newCheck(t, self), "on:\n  pull_request:\n    branches-ignore: [a]\n"+testConcurrency)
+			require.Len(t, problems, 1)
+			require.ErrorIs(t, problems[0], errTriggerKey)
+			assert.Contains(t, problems[0].Error(), "branches-ignore")
 		})
 
 		t.Run("自分の workflow に当たらない paths を報告する", func(t *testing.T) {
 			t.Parallel()
 			problems := inspect(t, newCheck(t, "go.mod"), "on:\n  pull_request:\n"+testConcurrency)
 			require.Len(t, problems, 1)
-			assert.ErrorIs(t, problems[0], errSelfUnwatched)
+			require.ErrorIs(t, problems[0], errSelfUnwatched)
+			assert.Contains(t, problems[0].Error(), "a.yaml")
 		})
 
 		t.Run("setup-mise を使うのに mise の設定に当たらない paths を報告する", func(t *testing.T) {
 			t.Parallel()
 			problems := inspect(t, newCheck(t, self), "on:\n  pull_request:\n"+testConcurrency+"    uses: ./.github/actions/setup-mise\n")
 			require.Len(t, problems, 1)
-			assert.ErrorIs(t, problems[0], errMiseUnwatched)
+			require.ErrorIs(t, problems[0], errMiseUnwatched)
+			assert.Contains(t, problems[0].Error(), "a.yaml")
 		})
 
 		t.Run("古い run を取り消さない検査を報告する", func(t *testing.T) {
@@ -314,6 +406,13 @@ func Test_workflow_usesMise(t *testing.T) {
 			assert.True(t, newWorkflow("a.yaml", "      - uses: ./.github/actions/setup-mise # note").usesMise())
 			assert.True(t, newWorkflow("a.yaml", "        uses: ./.github/actions/setup-mise").usesMise())
 		})
+
+		t.Run("引用符で囲んだ書き方も見つける", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, newWorkflow("a.yaml", "      - uses: './.github/actions/setup-mise'").usesMise())
+			assert.True(t, newWorkflow("a.yaml", "      - uses: \"./.github/actions/setup-mise/\"").usesMise())
+		})
+
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -400,6 +499,12 @@ func Test_prCheck_render(t *testing.T) {
 		t.Run("記号を含む branch は引用符で囲む", func(t *testing.T) {
 			t.Parallel()
 			assert.Equal(t, []string{"    branches:", "      - 'release/*'"}, (&prCheck{branches: []string{"release/*"}}).render())
+		})
+
+		t.Run("YAML が文字列と読まない branch は引用符で囲む", func(t *testing.T) {
+			t.Parallel()
+			c := &prCheck{branches: []string{"True", "null", "1.10"}}
+			assert.Equal(t, []string{"    branches:", "      - 'True'", "      - 'null'", "      - '1.10'"}, c.render())
 		})
 
 		t.Run("always の検査には何も書かない", func(t *testing.T) {

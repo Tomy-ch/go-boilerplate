@@ -12,9 +12,11 @@ var (
 	commentRe        = regexp.MustCompile(`(^|\s)#.*$`)
 	triggerRe        = regexp.MustCompile(`^\s*(- *)?['"]?pull_request['"]?\s*(:|$)`)
 	inlineTriggerRe  = regexp.MustCompile(`\bpull_request\b`)
+	inlineEventsRe   = regexp.MustCompile(`^on:\s+(\w+|\[[\w, '"-]*\])$`)
 	triggerKeyRe     = regexp.MustCompile(`^\s+['"]?([A-Za-z_-]+)['"]?\s*:`)
-	plainRe          = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]*$`)
-	setupMiseRe      = regexp.MustCompile(`^\s*(- )?uses:\s*\./\.github/actions/setup-mise\s*$`)
+	plainRe          = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9._/-]*$`)
+	yamlWordRe       = regexp.MustCompile(`(?i)^(true|false|null|yes|no|on|off|y|n)$`)
+	setupMiseRe      = regexp.MustCompile(`^\s*(- )?uses:\s*['"]?\./\.github/actions/setup-mise/?['"]?\s*$`)
 	concurrencyKeyRe = regexp.MustCompile(`^  (group|cancel-in-progress):\s*(.+)$`)
 	refRe            = regexp.MustCompile(`\bgithub\.ref\b`)
 
@@ -81,7 +83,7 @@ func (w workflow) trigger() (span, bool, error) {
 		return span{}, false, &detailError{errTriggerForm, w.name + ": on: がありません"}
 	}
 	if head := stripComment(w.lines[on.start]); head != "on:" {
-		if inlineTriggerRe.MatchString(head) {
+		if inlineTriggerRe.MatchString(head) || !inlineEventsRe.MatchString(head) {
 			return span{}, false, &detailError{errTriggerForm, w.name + ": " + head}
 		}
 		return span{}, false, nil
@@ -188,7 +190,7 @@ func (c *prCheck) render() []string {
 	if c.branches != nil {
 		lines = append(lines, "    branches:")
 		for _, branch := range c.branches {
-			if !plainRe.MatchString(branch) {
+			if !plainRe.MatchString(branch) || yamlWordRe.MatchString(branch) {
 				branch = quote(branch)
 			}
 			lines = append(lines, "      - "+branch)

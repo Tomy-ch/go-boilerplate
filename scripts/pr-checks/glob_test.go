@@ -217,6 +217,14 @@ func Test_nextToken(t *testing.T) {
 			assert.False(t, ok)
 		})
 
+		t.Run("** の直後の ? と + を弾く", func(t *testing.T) {
+			t.Parallel()
+			_, err := compilePattern("**?")
+			require.ErrorIs(t, err, errPattern)
+			_, err = compilePattern("**+")
+			require.ErrorIs(t, err, errPattern)
+		})
+
 		t.Run("閉じない角括弧と、開きの無い閉じ括弧を弾く", func(t *testing.T) {
 			t.Parallel()
 			_, ok := nextToken("[ab", 0, false)

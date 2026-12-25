@@ -78,12 +78,14 @@ func Test_parseDeclarations(t *testing.T) {
 			_, err := parseDeclarations("[check.\"a.yaml\"]\ntypes = [\"edited\"]\n")
 			require.ErrorIs(t, err, errSyntax)
 			assert.Contains(t, err.Error(), "types")
+			assert.Contains(t, err.Error(), "2 行目")
 		})
 
-		t.Run("閉じない配列が後ろの節を飲み込まない", func(t *testing.T) {
+		t.Run("閉じない配列を、始まりの行番号つきで弾く", func(t *testing.T) {
 			t.Parallel()
 			_, err := parseDeclarations("[check.\"a.yaml\"]\npaths = [\n  \"a\",\n\n[check.\"b.yaml\"]\nalways = \"x\"\n")
 			require.ErrorIs(t, err, errSyntax)
+			assert.Contains(t, err.Error(), "2 行目")
 		})
 	})
 }
