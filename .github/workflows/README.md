@@ -52,8 +52,10 @@ Every workflow with a `pull_request` trigger has one entry in `checks`, except `
 | `name` | The name in the CI Gate summary. Required, and unique |
 | `workflow` | The file name of the workflow. Required, and unique |
 | `paths` | Start when a changed file matches. The syntax is that of GitHub's `paths` filter, without `!` |
+| `absentPaths` | The entries of `paths` that do not exist in the repository, each with the reason |
 | `branches` | Start only for these base branches. Can be combined with `paths` |
 | `always` | Start on every pull request. The value is the reason, and it excludes `paths` and `branches` |
+| `skippableJobs` | The jobs that a pull request can skip, each with the reason |
 | `removable` | One pull request may delete the workflow. The value is the reason. It has an effect only once it is on the base branch |
 
 To add a check, write the workflow with an empty `pull_request:` key, add its entry, and run `make pr-checks-apply`. To remove one, delete the workflow and its entry together. CI Gate rejects that pull request unless the base already marks the check `removable`, so removing or renaming any other check takes two: the first adds `removable`, the second deletes the workflow. A promotion, from `release/*` or `hotfix/*` into `develop`, `staging` or `production`, gets a warning instead of a rejection. The checks a new project is expected to remove during setup carry the mark from the start.
@@ -61,16 +63,22 @@ To add a check, write the workflow with an empty `pull_request:` key, add its en
 `make pr-checks-check` also rejects:
 
 - a `paths` list that does not match the workflow's own file, or that misses the mise configuration when the workflow uses `setup-mise`
+- an entry of `paths` that does not exist, unless `absentPaths` gives the reason. A path without a wildcard must name a file, and a pattern must start in an existing directory
+- a job that a pull request can skip, unless `skippableJobs` gives the reason. A job is also skipped when one it waits for through `needs` is, and the jobs of a called workflow are checked too. A job that runs only on other events, such as a notification, needs no reason when it waits for another job
+- a job with `continue-on-error`, because its failure leaves the run successful. Steps are not checked
+- a `jobs` block in a form the check cannot read, such as an `if:` over several lines
 - any other key under `pull_request`, such as `types` or `paths-ignore`
 - a workflow whose `concurrency` does not cancel the superseded run of the same pull request
 - an unknown or repeated key, an empty list, and an empty reason
+
+CI Gate runs the same check before it waits, because renaming a file can break a declaration without starting any check that reads it. A typing mistake after the directory part of a pattern is not found. A pattern that starts with a wildcard, such as `**.go`, has no directory to check.
 
 When a check runs through an entry file and keeps its logic elsewhere, such as `scripts/lib/`, list both in `paths`. A change to the logic would not start the check otherwise.
 
 CI Gate runs the code of the pull request merged into its base, and reads the declarations of both sides with it. How a change to the format reaches the base depends on its direction:
 
 - **Adding an optional key** takes one pull request. Its reader accepts the base declaration, which lacks the key.
-- **Removing a key, requiring one, or tightening a rule** fails when the base declaration does not satisfy the new reader. Change the declaration first, and the reader in a second pull request. To remove a required key, the first one also makes it optional. To require a new key, the first one adds it as optional and fills it in everywhere. The base of a promotion can be a whole release behind, so change the reader only after the declaration has reached `develop`, `staging` and `production`.
+- **Removing a key, requiring one, or tightening a rule** fails when the base declaration does not satisfy the new reader. Change the declaration first, and the reader in a second pull request. To remove a required key, the first one also changes the reader to accept a declaration without it. To require a new key, the first one adds it as optional and fills it in everywhere. The base of a promotion can be a whole release behind, so change the reader only after the declaration has reached `develop`, `staging` and `production`.
 
 Do not make the reader ignore unknown keys to avoid the second pull request. A misspelled key would then pass.
 
