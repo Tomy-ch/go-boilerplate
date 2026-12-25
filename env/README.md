@@ -41,7 +41,7 @@ All three are needed: dropping the first would leave the application at the clus
 2. `docker-compose.yaml`, the `database` service — `TZ` and `PGTZ`. `TZ` only takes effect during `initdb`, so an existing volume keeps its old cluster default until the volume is recreated; `docs/maintenance/db-worktree-pool.md` owns that procedure and its worktree caveat. `PGTZ` applies per `psql` session and therefore takes effect immediately, even on an old volume.
 3. The PostgreSQL service block of each workflow under `.github/workflows/` that provisions a database — `TZ` and `PGTZ`. GitHub Actions cannot share a service definition between workflows, so the value is repeated in every one of them. Enumerate them by the service image rather than by the variable (`grep -rl 'image: postgres' .github/workflows/`) — grepping for `PGTZ` finds only the workflows that already set it and silently skips the one that still needs it.
 4. `docker/server/Dockerfile` — the `ENV TZ` of the `runtime` and `tooling` stages. Both are stated because they are separate images: `runtime` is what a deployment runs, `tooling` is what `make serve` runs. A deployment can override the value at run time without a rebuild, so treat the `ENV` as the default rather than as the only place it can come from. `ENV` is baked at build time, so — like the `initdb` caveat in item 2 — an image built before the change keeps the old value: `make serve` reuses the cached `gobp-wt-<N>-api_server` image and reports success while the container still reports the previous timezone, so run `make serve-build` to pick the change up.
-5. Test expectations that pin the value as a literal — `expectedOSTimeZone` in `internal/config/config_testing_mock.go`, plus the assertions in `internal/di/job_test.go`, `internal/di/server/hook/http_server_hook_test.go`, and `internal/infrastructure/rdb/driver/config_test.go`.
+5. Test expectations that pin the value as a literal — `expectedOSTimeZone` in `internal/config/config_testing_fixtures.go`, plus the assertions in `internal/di/job_test.go`, `internal/di/server/hook/http_server_hook_test.go`, and `internal/infrastructure/rdb/driver/config_test.go`.
 
 `internal/architest` fails on a partially propagated change, so it is caught by `make go-test` rather than by reading a timestamp in production: `TestTimezoneMechanismValuesMatch` when items 1 through 4 hold different values, and `TestPostgresProvisionersDeclareTimeZone` / `TestDockerfileTzdataStagesDeclareTimeZone` when a declaration is missing outright. Item 5 is not machine-checked — a stale literal there surfaces as a failing assertion in the test that pins it.
 
@@ -98,9 +98,10 @@ All three are needed: dropping the first would leave the application at the clus
 
 ### Database
 
+The application connects to PostgreSQL with pgx, and migrations with lib/pq. The connection driver cannot be selected through an environment variable.
+
 |Variable Name|Description|Type|Example|Notes|
 |---|---|---|---|---|
-|DB_DRIVER|DB driver|string|pgx|Code default `pgx`. Recommended fixed|
 |DB_HOST|DB host|string|database|docker service name (change per environment). Per-environment value — the compose service name in `local`, `localhost` in `ci` / `dast`. Injected at deploy time for `dev` / `stg` / `prd`|
 |DB_PORT|DB port|int|5432|Injected at deploy time for `dev` / `stg` / `prd`|
 |DB_USER|User|string|postgres|Secret management recommended. Injected at deploy time for `dev` / `stg` / `prd`|
