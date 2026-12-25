@@ -235,7 +235,7 @@ jobs:
       # was read would pass.
       - name: Verify that the extraction changed no tracked file
         if: steps.config.outputs.configured == 'true'
-        run: git diff --exit-code --name-only
+        run: git diff --exit-code --name-only "$GITHUB_SHA"
 
       - name: Check that Graphify output is untracked
         if: steps.config.outputs.configured == 'true'
