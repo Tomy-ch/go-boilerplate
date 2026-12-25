@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,11 +18,72 @@ import (
 )
 
 func Test_runShare(t *testing.T) {
-	t.Parallel()
+	t.Run("正常系", func(t *testing.T) {
+		t.Run("fetchは飛ばしたrunと取得したグラフの鮮度を出す", func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			old := sampleArtifactRun()
+			expired := old
+			expired.ID++
+			expired.CreatedAt = expired.CreatedAt.Add(time.Hour)
+			run := func(name string, args ...string) (string, error) {
+				switch {
+				case name == "gh" && args[1] == "list" && args[5] == old.Workflow:
+					return artifactJSON(t, []artifactRun{expired, old}), nil
+				case name == "gh" && args[1] == "list":
+					return "[]", nil
+				case name == "gh" && args[2] == "13":
+					return "no valid artifacts found to download\n", xerrors.New("gh failed")
+				case name == "gh":
+					writeArtifactFixture(t, args[8], old, userGraphArtifact)
+					return "", nil
+				case args[0] == "remote":
+					return "https://github.com/" + testArtifactRepo + ".git\n", nil
+				case args[0] == "rev-parse":
+					return testArtifactGraph + "\n", nil
+				default:
+					return "", nil
+				}
+			}
+			var out bytes.Buffer
+
+			require.NoError(t, runShare([]string{"fetch"}, func(string) string { return testArtifactBranch }, run, &out))
+			assert.Contains(t, out.String(), "飛ばした run 13 ")
+			assert.Contains(t, out.String(), "鮮度: 一致\n")
+			assert.FileExists(t, filepath.Join(consumerOutput, graphArtifactFile))
+		})
+		t.Run("bundleは固定の版と現在時刻を配布物へ書く", func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			testShareFile(t, graphOutput, graphArtifactFile, `{"built_at_commit":"`+testArtifactGraph+`"}`)
+			testShareFile(t, graphOutput, metadataArtifactFile, `{"schema_version":"1.0.0"}`)
+			testShareFile(t, graphOutput, manifestArtifactFile, "{}")
+			testShareFile(t, ".", lockFilename, "graphifyy==0.9.130 \\\n")
+			values := map[string]string{
+				"GITHUB_REPOSITORY": testArtifactRepo, "GITHUB_REF_NAME": testArtifactBranch, "GITHUB_SHA": testArtifactCommit,
+				"GITHUB_RUN_ID": "12", "GITHUB_RUN_ATTEMPT": "1",
+				"GITHUB_WORKFLOW_REF": testArtifactRepo + "/.github/workflows/graphify-sync.yaml@refs/heads/" + testArtifactBranch,
+			}
+			run := func(name string, _ ...string) (string, error) {
+				if name == "graphify" {
+					return "graphify 0.9.130\n", nil
+				}
+				return testArtifactCommit + "\n", nil
+			}
+			before := time.Now().Add(-time.Second)
+
+			require.NoError(t, runShare([]string{"bundle"}, func(key string) string { return values[key] }, run, &bytes.Buffer{}))
+			raw, err := os.ReadFile(filepath.Join(publishedOutput, "graphify", provenanceArtifactFile))
+			require.NoError(t, err)
+			var got shareProvenance
+			require.NoError(t, json.Unmarshal(raw, &got))
+			assert.Equal(t, "0.9.130", got.GraphifyVersion)
+			generated, err := time.Parse(time.RFC3339, got.GeneratedAt)
+			require.NoError(t, err)
+			assert.WithinRange(t, generated, before, time.Now())
+		})
+	})
 
 	t.Run("明示指定は公開元を一行だけ出す", func(t *testing.T) {
-		t.Parallel()
-
+		t.Chdir(t.TempDir())
 		var out bytes.Buffer
 		run := func(name string, args ...string) (string, error) {
 			require.Equal(t, "git", name)
@@ -37,8 +99,7 @@ func Test_runShare(t *testing.T) {
 	})
 
 	t.Run("不明な操作は出力せず失敗する", func(t *testing.T) {
-		t.Parallel()
-
+		t.Chdir(t.TempDir())
 		var out bytes.Buffer
 		require.ErrorIs(t, runShare([]string{"unknown"}, func(string) string { return "" }, nil, &out), errShareUsage)
 		assert.Empty(t, out.String())
@@ -56,12 +117,15 @@ func Test_describeFetched(t *testing.T) {
 				resolveTestStep{argv: []string{"git", "rev-parse", "--verify", "HEAD"}, out: head + "\n"},
 				resolveTestStep{argv: []string{"git", "merge-base", "--is-ancestor", testArtifactGraph, head}},
 			)
-			result := artifactResult{RunID: 12, Provenance: shareProvenance{SourceCommit: head, GraphCommit: testArtifactGraph}}
+			source, semantic := strings.Repeat("c", 40), strings.Repeat("d", 40)
+			result := artifactResult{RunID: 12, Provenance: shareProvenance{
+				SourceCommit: source, GraphCommit: testArtifactGraph, SemanticCommit: &semantic,
+			}}
 
 			got := describeFetched(run, testArtifactBranch, result)
-			assert.Contains(t, got, "ブランチ release/v2.3.0 / run 12 /")
-			assert.Contains(t, got, "グラフ生成元: "+testArtifactGraph)
-			assert.Contains(t, got, "比較先 HEAD: "+head+" / 鮮度: 古い\n")
+			assert.Equal(t, "共有グラフ: ブランチ release/v2.3.0 / run 12 / "+consumerOutput+"/graph.json\n"+
+				"検証対象: "+source+" / グラフ生成元: "+testArtifactGraph+" / 意味抽出元: "+semantic+"\n"+
+				"比較先 HEAD: "+head+" / 鮮度: 古い\n", got)
 		})
 	})
 }
@@ -212,6 +276,11 @@ func Test_commandOutput(t *testing.T) {
 			require.Error(t, err)
 			assert.NotEmpty(t, out)
 		})
+		t.Run("graphifyは許可されていて実行の成否だけを返す", func(t *testing.T) {
+			t.Parallel()
+			_, err := commandOutput("graphify", "--version")
+			require.NotErrorIs(t, err, errShareCommand)
+		})
 		t.Run("許可されていないコマンドは実行せずエラーを返す", func(t *testing.T) {
 			t.Parallel()
 			_, err := commandOutput("sh")
@@ -291,6 +360,22 @@ func Test_buildProvenance(t *testing.T) {
 	})
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+		t.Run("Graphifyの版がlockと違えば配布用の記録を作らず失敗する", func(t *testing.T) {
+			t.Parallel()
+			source, env := setup(t)
+			testShareFile(t, source.graphDir, "graphify.txt", "graphifyy==0.9.131\n")
+
+			_, err := buildProvenance(env, head(t, strings.Repeat("a", 40)), source)
+			require.ErrorIs(t, err, errGraphifyVersion)
+		})
+		t.Run("pinの形式が不正なら意味の層なしに落とさず失敗する", func(t *testing.T) {
+			t.Parallel()
+			source, env := setup(t)
+			testShareFile(t, source.graphDir, "spec-pin.toml", "spec_fingerprint = \"broken\"\n")
+
+			_, err := buildProvenance(env, head(t, strings.Repeat("a", 40)), source)
+			require.ErrorIs(t, err, errPromptPin)
+		})
 		t.Run("作業ツリーのHEADが実行元と異なればエラーを返す", func(t *testing.T) {
 			t.Parallel()
 			source, env := setup(t)
@@ -343,9 +428,15 @@ func Test_graphifyVersion(t *testing.T) {
 			require.ErrorContains(t, err, "graphify 0.9.13")
 			require.ErrorContains(t, err, "0.9.130")
 		})
-		t.Run("graphifyを実行できなければ失敗する", func(t *testing.T) {
+		t.Run("graphifyが失敗すれば出力が正しくても原因を示して失敗する", func(t *testing.T) {
 			t.Parallel()
-			_, err := graphifyVersion(tool(t, "", xerrors.New("not found")), lock(t, pinned))
+			_, err := graphifyVersion(tool(t, "graphify 0.9.130\n", xerrors.New("exit status 1")), lock(t, pinned))
+			require.ErrorIs(t, err, errGraphifyVersion)
+			require.ErrorContains(t, err, "exit status 1")
+		})
+		t.Run("版の出力に名前が無ければ値が同じでも失敗する", func(t *testing.T) {
+			t.Parallel()
+			_, err := graphifyVersion(tool(t, "0.9.130\n", nil), lock(t, pinned))
 			require.ErrorIs(t, err, errGraphifyVersion)
 		})
 		t.Run("lockに版の固定が無ければ実物に訊かず失敗する", func(t *testing.T) {
@@ -643,6 +734,39 @@ func Test_applySemanticProvenance(t *testing.T) {
 			p := shareProvenance{Workflow: "graphify-sync.yaml", SourceCommit: sourceSHA}
 
 			require.ErrorIs(t, applySemanticProvenance(&p, false, nil, source, t.TempDir()), errPromptPinMissing)
+		})
+		t.Run("pinが無く意味キャッシュを読めなければエラーを返す", func(t *testing.T) {
+			t.Parallel()
+			source := t.TempDir()
+			testShareFile(t, source, "outside.json", "outside")
+			require.NoError(t, os.MkdirAll(filepath.Join(source, "cache", "semantic"), 0o750))
+			require.NoError(t, os.Symlink(filepath.Join(source, "outside.json"), filepath.Join(source, "cache", "semantic", "entry.json")))
+			p := shareProvenance{Workflow: "graphify-sync.yaml", SourceCommit: sourceSHA}
+
+			require.ErrorIs(t, applySemanticProvenance(&p, false, nil, source, t.TempDir()), errUnsafeBundleFile)
+		})
+		t.Run("seedのpinが現在と異なれば意味情報コミットを引き継がず失敗する", func(t *testing.T) {
+			t.Parallel()
+			p := shareProvenance{Workflow: "graphify-sync.yaml", SourceCommit: sourceSHA, PromptPin: new("0123456789ab")}
+
+			require.ErrorIs(t, applySemanticProvenance(&p, false, nil, t.TempDir(), seedWithSemantic(t)), errSeedPrompt)
+			assert.Nil(t, p.SemanticCommit)
+		})
+		t.Run("seedのpinがnullなら意味情報コミットを引き継がず失敗する", func(t *testing.T) {
+			t.Parallel()
+			seed := t.TempDir()
+			testShareFile(t, seed, "provenance.json", `{"promptPin":null}`)
+			p := shareProvenance{Workflow: "graphify-sync.yaml", SourceCommit: sourceSHA, PromptPin: new("d5fd89c46bb5")}
+
+			require.ErrorIs(t, applySemanticProvenance(&p, false, nil, t.TempDir(), seed), errSeedPrompt)
+		})
+		t.Run("seedの生成元がJSONでなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+			seed := t.TempDir()
+			testShareFile(t, seed, "provenance.json", "{")
+			p := shareProvenance{Workflow: "graphify-sync.yaml", SourceCommit: sourceSHA, PromptPin: new("d5fd89c46bb5")}
+
+			require.ErrorIs(t, applySemanticProvenance(&p, false, nil, t.TempDir(), seed), errSeedPrompt)
 		})
 	})
 }
