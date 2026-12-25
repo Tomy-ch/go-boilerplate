@@ -523,6 +523,20 @@ func Test_isSeedCacheEntry(t *testing.T) {
 			assert.True(t, isSeedCacheEntry(dir, dir, fs.FileInfoToDirEntry(directoryInfo)))
 			assert.True(t, isSeedCacheEntry(file, dir, fs.FileInfoToDirEntry(fileInfo)))
 		})
+		t.Run("ハッシュ先頭2文字のシャード配下のキャッシュJSONを受け付ける", func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			dir := "cache/semantic/p" + testArtifactPin
+			shard := dir + "/ab"
+			file := shard + "/ab" + strings.Repeat("c", 62) + ".json"
+			writeArtifactTestFile(t, root, file, "{}")
+			shardInfo, err := os.Lstat(filepath.Join(root, shard))
+			require.NoError(t, err)
+			fileInfo, err := os.Lstat(filepath.Join(root, file))
+			require.NoError(t, err)
+			assert.True(t, isSeedCacheEntry(shard, dir, fs.FileInfoToDirEntry(shardInfo)))
+			assert.True(t, isSeedCacheEntry(file, dir, fs.FileInfoToDirEntry(fileInfo)))
+		})
 	})
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
@@ -538,6 +552,22 @@ func Test_isSeedCacheEntry(t *testing.T) {
 
 			assert.False(t, isSeedCacheEntry(file, dir, entry))
 			assert.False(t, isSeedCacheEntry("cache/semantic/pdifferent/"+strings.Repeat("a", 64)+".json", dir, entry))
+		})
+		t.Run("シャード名と一致しないキャッシュJSONとシャード規則外のディレクトリを拒否する", func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			dir := "cache/semantic/p" + testArtifactPin
+			file := dir + "/ab/" + strings.Repeat("c", 64) + ".json"
+			other := dir + "/other"
+			writeArtifactTestFile(t, root, file, "{}")
+			require.NoError(t, os.MkdirAll(filepath.Join(root, other), 0o750))
+			fileInfo, err := os.Lstat(filepath.Join(root, file))
+			require.NoError(t, err)
+			otherInfo, err := os.Lstat(filepath.Join(root, other))
+			require.NoError(t, err)
+
+			assert.False(t, isSeedCacheEntry(file, dir, fs.FileInfoToDirEntry(fileInfo)))
+			assert.False(t, isSeedCacheEntry(other, dir, fs.FileInfoToDirEntry(otherInfo)))
 		})
 	})
 }
