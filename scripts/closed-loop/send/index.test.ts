@@ -79,7 +79,12 @@ if (name === "git" && args.includes("--git-common-dir")) {
   const root = process.env.FIXTURE_ROOT;
   const cwd = args[0] === "-C" ? args[1] : process.cwd();
   if (cwd !== root && !cwd.startsWith(root + "/")) process.exit(1);
+  if (args.includes("--show-toplevel")) console.log(root);
   console.log(root + "/.git");
+  process.exit(0);
+}
+if (name === "git" && args.includes("worktree")) {
+  console.log("worktree " + process.env.FIXTURE_ROOT);
   process.exit(0);
 }
 const context = name === "claude" ? {
@@ -506,7 +511,9 @@ describe("Closed-loop 送出 CLI", () => {
       expect(savedEntries()).toMatchObject([{ windowId: "w1", feedbackIssue: 321 }]);
       expect(JSON.parse(fs.readFileSync(oldIndex, "utf8")).entries)
         .toMatchObject([{ windowId: "old-sent", feedbackIssue: 7 }, { windowId: "old-unsent", feedbackIssue: 322 }]);
-      expect(invoke(["--no-summary"]).status).toBe(0);
+      const again = invoke(["--no-summary"]);
+      expect(again.status).toBe(0);
+      expect(again.stdout).not.toContain("以前の置き場");
       expect(createCalls()).toHaveLength(2);
     });
 
@@ -734,7 +741,6 @@ describe("Closed-loop 送出 CLI", () => {
   });
 
   it.each([
-    ["別の checkout", () => ({ payload: { id: "c1", cwd: path.join(path.dirname(root), "other-checkout") } })],
     ["形式不明のヘッダ", () => ({ type: "unknown" })],
     ["別のセッションのヘッダ", () => ({ payload: { id: "c2", cwd: root } })],
   ])("所属を確かめられない rollout はモデルを呼ばない (%s)", (_, header) => {
@@ -742,6 +748,15 @@ describe("Closed-loop 送出 CLI", () => {
     const result = invoke(["--preview-summary", "wc", "c1"]);
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("読める記録がありません");
+    expect(recordedCalls()).toEqual([]);
+    expectNoWrites();
+  });
+
+  it("この clone の外で作業した Codex の発話はモデルに渡さない", () => {
+    codexWindow({ header: { payload: { id: "c1", cwd: path.join(path.dirname(root), "other-repository") } } });
+    const result = invoke(["--preview-summary", "wc", "c1"]);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("要約がありません (no-candidates)");
     expect(recordedCalls()).toEqual([]);
     expectNoWrites();
   });

@@ -18,6 +18,12 @@ describe("gitCommonDirectory", () => {
       expect(git).toHaveBeenCalledWith(["rev-parse", "--path-format=absolute", "--git-common-dir"]);
     });
   });
+
+  describe("異常系", () => {
+    it("絶対パスを返さない git では置き場を決めない", () => {
+      expect(() => gitCommonDirectory(() => "--path-format=absolute\n.git\n")).toThrow("共通ディレクトリ");
+    });
+  });
 });
 
 describe("loopDirectory", () => {

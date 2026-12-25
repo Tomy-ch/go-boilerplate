@@ -14,7 +14,9 @@ export type Records = {
 };
 
 export function gitCommonDirectory(git: (args: string[]) => string): string {
-  return git(["rev-parse", "--path-format=absolute", "--git-common-dir"]).trim();
+  const directory = git(["rev-parse", "--path-format=absolute", "--git-common-dir"]).trim();
+  if (!path.isAbsolute(directory)) throw new Error("git の共通ディレクトリを確認できません");
+  return directory;
 }
 
 export function loopDirectory(commonDirectory: string): string {

@@ -44,13 +44,19 @@ function regularTranscript(file: string): string | undefined {
 
 function cloneMembership(commonDirectory: string): (cwd: unknown) => boolean {
   const verified = new Map<unknown, boolean>();
+  // 呼び出し元の GIT_DIR などは `-C` より優先され、どの作業場所もこの clone に見せる。
+  const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")));
+  const git = (...args: string[]) => execFileSync("git", args, { encoding: "utf8", env, stdio: ["ignore", "pipe", "ignore"] })
+    .trimEnd().split("\n");
+  let worktrees: string[] | undefined;
   const verify = (cwd: unknown): boolean => {
     if (typeof cwd !== "string" || !path.isAbsolute(cwd)) return false;
     try {
-      const own = execFileSync("git", ["-C", cwd, "rev-parse", "--path-format=absolute", "--git-common-dir"], {
-        encoding: "utf8", stdio: ["ignore", "pipe", "ignore"],
-      }).trim();
-      return fs.realpathSync(own) === fs.realpathSync(commonDirectory);
+      const [top, own] = git("-C", cwd, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir");
+      // 別の場所の `.git` ファイルもこの clone を指せるので、登録済みの worktree であることも確かめる。
+      worktrees ??= git("--git-dir", commonDirectory, "worktree", "list", "--porcelain")
+        .filter((line) => line.startsWith("worktree ")).map((line) => line.slice("worktree ".length));
+      return worktrees.includes(top) && fs.realpathSync(own) === fs.realpathSync(commonDirectory);
     } catch {
       return false;
     }
@@ -85,7 +91,7 @@ function readCodex(window: Window, inClone: (cwd: unknown) => boolean, codexHome
   const header = rolloutRecord(first);
   const session = header?.payload?.id;
   if (header?.type !== "session_meta" || typeof session !== "string" || !SESSION_ID.test(session)
-      || (window.codexSessionId !== undefined && session !== window.codexSessionId)) return undefined;
+      || session !== window.codexSessionId) return undefined;
   let working = inClone(header.payload?.cwd);
   const readable = lines.filter((line) => {
     const record = rolloutRecord(line);

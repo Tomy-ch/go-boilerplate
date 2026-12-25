@@ -85,6 +85,7 @@ export type Anomaly =
  * @remarks
  * 空行と数値でない行は落とします。打刻は `date +%s >> file` の追記なので、
  * 並行実行で行が壊れることは原理的に起きませんが、人が手で触った場合に備えます。
+ * 一時置きの打刻は後から追記されるので、時刻順に並べ直します。
  */
 export function parseMarkFile(content: string): number[] {
   return content
@@ -92,7 +93,8 @@ export function parseMarkFile(content: string): number[] {
     .map((line) => line.trim())
     .filter((line) => line.length > 0)
     .map((line) => Number(line))
-    .filter((n) => Number.isInteger(n) && n > 0);
+    .filter((n) => Number.isInteger(n) && n > 0)
+    .sort((a, b) => a - b);
 }
 
 /**

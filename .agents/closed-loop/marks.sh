@@ -40,6 +40,7 @@ REPO_ROOT=$(CDPATH='' cd -- "${SCRIPT_DIR}/../.." && pwd -P)
 # A git hook exports these for its own repository, and they would override `git -C`.
 unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE
 GIT_COMMON=$(git -C "${REPO_ROOT}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || GIT_COMMON=""
+case "${GIT_COMMON}" in /*) ;; *) GIT_COMMON="" ;; esac
 LOOP_DIR="${GIT_COMMON}/gbp-closed-loop"
 STAGED_ROOT="${REPO_ROOT}/tmp/closed-loop/staged"
 client="codex"
@@ -49,6 +50,7 @@ if [ -z "${session_id}" ] && [ -n "${GBP_CLAUDE_SESSION_ID:-}" ]; then
   session_id=${GBP_CLAUDE_SESSION_ID}
 fi
 transcript=""
+staged_branch=""
 
 # The phases the loop reports on. Adding one here is what makes it writable.
 KNOWN_MARKS='openedAt planApprovedAt implStartedAt commitAt reviewStartedAt prOpenedAt mergedAt closedAt'
@@ -208,7 +210,13 @@ close_window() {
   if [ -f "${dir}/branchObservations" ]; then
     # A hook runs from the checkout the session started in, which need not be where it worked.
     worked_in=$(last_checkout "${dir}")
-    if [ -d "${worked_in}" ]; then
+    if [ -n "${staged_branch}" ]; then
+      # The checkout may have moved on since the mark was staged, so its branch now says nothing.
+      if [ "${worked_in}" = "${REPO_ROOT}" ]; then
+        branch=${staged_branch} commit=-
+        append_branch_observation "${dir}"
+      fi
+    elif [ -d "${worked_in}" ]; then
       read_branch "${worked_in}" closedAt
       append_branch_observation "${dir}"
     fi
@@ -340,7 +348,7 @@ stage_mark() {
 
 # The caller holds the lock.
 collect_staged() {
-  [ -d "${STAGED_DIR}" ] || return 0
+  [ -d "${STAGED_DIR}" ] && [ ! -L "${STAGED_DIR}" ] && [ ! -L "${STAGED_ROOT}" ] || return 0
   hook_transcript=${transcript}
   for entry in "${STAGED_DIR}"/*; do
     [ -f "${entry}" ] && [ ! -L "${entry}" ] || continue
@@ -358,7 +366,7 @@ collect_staged() {
     file_staged_mark
     rm -f "${entry}"
   done
-  transcript=${hook_transcript}
+  transcript=${hook_transcript} staged_branch=""
   rmdir "${STAGED_DIR}" 2>/dev/null || :
 }
 
@@ -367,6 +375,8 @@ file_staged_mark() {
   find_window_at "${staged_at}"
   case "${staged_name}" in
     openedAt)
+      # A run killed between filing and deleting leaves the entry for the next one.
+      [ "${found_opened}" != "${staged_at}" ] || return 0
       if [ -z "${id}" ] || [ "${closed}" = "${staged_at}" ] || { [ "${id}" = "${current}" ] && [ -z "${closed}" ]; }; then
         open_staged_window
       fi
@@ -376,7 +386,6 @@ file_staged_mark() {
       ;;
     *)
       [ -n "${id}" ] || open_staged_window
-      # A run killed between filing and deleting leaves the entry for the next one.
       if ! grep -qx "${staged_at}" "${LOOP_DIR}/marks/${id}/${staged_name}" 2>/dev/null; then
         branch=${staged_branch} commit=${staged_commit}
         write_work_mark "${staged_name}" "${staged_at}"
@@ -386,7 +395,7 @@ file_staged_mark() {
 }
 
 # Sets `id` and `closed` for the window of this session open at $1, and `next_open` for the
-# earliest one opened after it.
+# earliest one opened after it. `found_opened` is when the former opened, or 0.
 find_window_at() {
   found="" found_opened=0 found_closed="" next_open=""
   for opened_file in "${LOOP_DIR}"/marks/*/openedAt; do
@@ -430,6 +439,7 @@ collect_all() {
       .codex.*) session_id=${staged_key#.codex.} ;;
       .claude.*) client=claude session_id=${staged_key#.claude.} ;;
     esac
+    case "${session_id}" in *[!a-zA-Z0-9_-]*) continue ;; esac
     use_key "${staged_key}"
     if ! writable || ! acquire_lock; then continue; fi
     collect_staged

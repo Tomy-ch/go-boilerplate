@@ -51,7 +51,7 @@ function writeClaude(sessionId: string, events: ReadonlyArray<{ at: number; cwd:
 }
 
 function read(fields: Partial<Window>, from = 100, to = 200) {
-  return sessionFactsFor({ id: "w1", marks: {}, ...fields }, common, projects, home, from, to);
+  return sessionFactsFor({ id: "w1", marks: {}, codexSessionId: fields.codexTranscript && "c1", ...fields }, common, projects, home, from, to);
 }
 
 describe("sessionFactsFor", () => {
@@ -72,7 +72,7 @@ describe("sessionFactsFor", () => {
       fs.symlinkSync(home, alias);
       writeCodex(active, checkout);
       const contents = (file: string) =>
-        sessionFactsFor({ id: "w1", marks: {}, codexTranscript: file }, common, projects, alias, 100, 200);
+        sessionFactsFor({ id: "w1", marks: {}, codexTranscript: file, codexSessionId: "c1" }, common, projects, alias, 100, 200);
       expect(contents(active)?.facts.prompts).toBe(1);
       expect(contents(path.join(alias, path.relative(home, active)))?.facts.prompts).toBe(1);
     });
@@ -103,7 +103,7 @@ describe("sessionFactsFor", () => {
       const linked = path.join(fixture, "linked");
       const author = ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid"];
       execFileSync("git", ["-C", checkout, ...author, "commit", "--quiet", "--allow-empty", "--no-verify", "-m", "fixture"]);
-      execFileSync("git", ["-C", checkout, "worktree", "add", "--quiet", "--detach", linked]);
+      execFileSync("git", ["-C", checkout, ...author, "worktree", "add", "--quiet", "--detach", linked]);
       const other = path.join(fixture, "other-repository");
       execFileSync("git", ["init", "--quiet", "--template=", other]);
       writeClaude("s1", [
@@ -116,6 +116,22 @@ describe("sessionFactsFor", () => {
       const result = read({ claudeSessionId: "s1" });
       expect(result?.facts.prompts).toBe(4);
       expect(result?.events.map(({ at }) => at)).toEqual([120, 125]);
+    });
+
+    it("呼び出し元の GIT_DIR と、この clone を指す .git ファイルに惑わされない", () => {
+      const forged = path.join(fixture, "forged");
+      fs.mkdirSync(forged);
+      fs.writeFileSync(path.join(forged, ".git"), `gitdir: ${common}\n`);
+      writeClaude("s1", [
+        { at: 120, cwd: checkout, id: "s1" },
+        { at: 125, cwd: forged, id: "s1" },
+        { at: 130, cwd: fixture, id: "s1" },
+      ]);
+      vi.stubEnv("GIT_DIR", common);
+      const result = read({ claudeSessionId: "s1" });
+      vi.unstubAllEnvs();
+      expect(result?.facts.prompts).toBe(3);
+      expect(result?.events.map(({ at }) => at)).toEqual([120]);
     });
 
     it("別の checkout で再開したセッションの記録を合わせ、写された行を二重に数えない", () => {

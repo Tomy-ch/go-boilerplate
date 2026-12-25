@@ -226,12 +226,40 @@ describe("置き場に書けないときの一時置き", () => {
   });
 
   it("移した後に消せなかった打刻を、二重に数えない", () => {
+    const entries = () => { stage(100, "openedAt"); stage(200, "openedAt"); stage(220, "implStartedAt"); };
+    entries();
+    marks(repository, ["--collect"]);
+    entries();
+    marks(repository, ["--collect"]);
+    expect(windows()).toEqual([{ opened: "100", closed: "200" }, { opened: "200", impl: "220" }]);
+  });
+
+  it("閉じた時点の枝を記録し、移した時点の枝を混ぜない", () => {
     stage(100, "openedAt");
     stage(120, "implStartedAt");
+    stage(200, "closedAt");
+    git(repository, "switch", "--quiet", "feature/b");
     marks(repository, ["--collect"]);
-    stage(120, "implStartedAt");
+    const [id] = fs.readdirSync(path.join(repository, loop, "marks"));
+    expect(fs.readFileSync(file(id, "branchObservations"), "utf8")).toBe("refs/heads/base\t-\nrefs/heads/base\t-\n");
+  });
+
+  it("一時置き場がリンクなら、リンク先を読まず消さない", () => {
+    stage(100, "openedAt");
+    const root = path.dirname(staged());
+    const outside = path.join(repository, "outside");
+    fs.renameSync(root, outside);
+    fs.symlinkSync(outside, root);
     marks(repository, ["--collect"]);
-    expect(windows()).toEqual([{ opened: "100", impl: "120" }]);
+    expect(windows()).toEqual([]);
+    expect(fs.readdirSync(path.join(outside, path.basename(staged())))).toEqual(["100.openedAt.1"]);
+  });
+
+  it("セッション ID として読めない一時置きは移さない", () => {
+    stage(100, "openedAt");
+    fs.renameSync(staged(), path.join(path.dirname(staged()), "session.codex.a b"));
+    marks(repository, ["--collect"]);
+    expect(fs.existsSync(path.join(repository, loop, "marks"))).toBe(false);
   });
 
   it("名前を確かめられないファイルとリンクは移さない", () => {
