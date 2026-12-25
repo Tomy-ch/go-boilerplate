@@ -158,9 +158,9 @@ err := tx.Do(ctx, func(ctx context.Context) error {
 
 ### トランザクション cleanup タイムアウト
 
-rollback / commit 実行時は、リクエストの `context` がキャンセルされていても cleanup を必ず試行する必要があります。
+rollback は、リクエストの `context` がキャンセルされていても必ず試行する必要があります。
 
-そのため、以下のパターンを採用しています。
+そのため、rollback は以下のパターンを採用しています。
 
 ```go
 context.WithTimeout(
@@ -174,7 +174,7 @@ context.WithTimeout(
 cleanup は **リクエストライフサイクルに依存してはいけません**。
 
 - リクエストがキャンセル（timeout / client 切断）された場合、元の `ctx` をそのまま使うと次が起きます:
-  - rollback / commit がキャンセルされる
+  - rollback がキャンセルされる
   - トランザクションが開いたまま残る
   - connection が pool へ返らない
 
@@ -185,9 +185,11 @@ cleanup は **リクエストライフサイクルに依存してはいけませ
 
 > cleanup は「成功させること」ではなく「安全に試みること」が重要です。
 
+commit は cleanup ではありません。リクエストの `context` そのもので実行されるため、リクエストのキャンセルで中断され得ます。
+
 #### cleanupTimeout について
 
-- rollback / commit に許可する最大時間
+- rollback に許可する最大時間
 - 現在は `5秒` に固定
 
 この値は **ビジネス設定ではなくインフラ保護のためのセーフティ値** です。
