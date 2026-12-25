@@ -70,7 +70,7 @@ When a check runs through an entry file and keeps its logic elsewhere, such as `
 CI Gate runs the code of the pull request merged into its base, and reads the declarations of both sides with it. How a change to the format reaches the base depends on its direction:
 
 - **Adding an optional key** takes one pull request. Its reader accepts the base declaration, which lacks the key.
-- **Removing a key, requiring one, or tightening a rule** fails when the base declaration does not satisfy the new reader. Change the declaration first, and the reader in a second pull request. To require a new key, the first one adds it as optional and fills it in everywhere. The base of a promotion can be a whole release behind, so change the reader only after the declaration has reached `develop`, `staging` and `production`.
+- **Removing a key, requiring one, or tightening a rule** fails when the base declaration does not satisfy the new reader. Change the declaration first, and the reader in a second pull request. To remove a required key, the first one also makes it optional. To require a new key, the first one adds it as optional and fills it in everywhere. The base of a promotion can be a whole release behind, so change the reader only after the declaration has reached `develop`, `staging` and `production`.
 
 Do not make the reader ignore unknown keys to avoid the second pull request. A misspelled key would then pass.
 
