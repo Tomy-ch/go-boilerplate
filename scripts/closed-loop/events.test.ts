@@ -19,12 +19,26 @@ describe("parseClaudeLine", () => {
       { name: "人でない出所", fields: { origin: { kind: "task-notification" } }, human: false },
       { name: "出所の無い付随の行", fields: { isMeta: true }, human: false },
       { name: "出所の無い圧縮の要約", fields: { isCompactSummary: true }, human: false },
+      { name: "出所の無い、打った入力", fields: { promptSource: "typed" }, human: true },
+      { name: "出所の無い、選んだ候補", fields: { promptSource: "suggestion_accepted" }, human: true },
+      { name: "出所の無い、続けて打った入力", fields: { promptSource: "queued" }, human: true },
+      { name: "出所の無い、道具からの入力", fields: { promptSource: "sdk" }, human: false },
+      { name: "付随の印は入力の種類より優先する", fields: { promptSource: "typed", isMeta: true }, human: false },
+      { name: "出所は入力の種類より優先する", fields: { origin: { kind: "human" }, promptSource: "sdk" }, human: true },
       { name: "出所も印も無い古い記録", fields: {}, human: undefined },
       { name: "種別の無い出所", fields: { origin: {} }, human: undefined },
     ])("人が打ったかを記録の欄から読む ($name)", ({ fields, human }) => {
       const [e] = parseClaudeLine(claude({ type: "user", message: { content: "やって" }, ...fields }));
       expect(e?.kind).toBe("prompt");
       expect(e?.human).toBe(human);
+    });
+
+    it("人の出所の行は、配列の本文も 1 つの発話として読む", () => {
+      const content = [{ type: "text", text: "先にこれを" }, { type: "image" }, { type: "text", text: "[Request interrupted by user] とは何" }];
+      const events = parseClaudeLine(claude({ type: "user", origin: { kind: "human" }, promptSource: "queued", message: { content } }));
+      expect(events).toEqual([expect.objectContaining({
+        kind: "prompt", human: true, text: "先にこれを\n[Request interrupted by user] とは何",
+      })]);
     });
 
     it("Skill の tool_use から skill 名を取る", () => {
@@ -109,6 +123,11 @@ describe("parseClaudeLine", () => {
 
     it("中断を含まない本文は取り込まない", () => {
       expect(parseClaudeLine(claude({ type: "user", message: { content: [{ type: "text", text: "ふつうの発言" }] } }))).toEqual([]);
+    });
+
+    it("入力の種類だけがある配列の本文は発話として数えない", () => {
+      const content = [{ type: "text", text: "ふつうの発言" }];
+      expect(parseClaudeLine(claude({ type: "user", promptSource: "queued", message: { content } }))).toEqual([]);
     });
 
     it("content が配列でなければ何も取り出さない", () => {

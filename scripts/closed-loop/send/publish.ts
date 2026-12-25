@@ -1,4 +1,6 @@
 import { looksSecret, type Candidate } from "../candidates";
+import { FINDING_KINDS } from "../score";
+import { MARK_ORDER } from "../windows";
 
 const MIN_QUOTE = 10;
 const MAX_QUOTE = 40;
@@ -13,6 +15,28 @@ const MENTION = /(?<![A-Za-z0-9])@(?=[A-Za-z0-9])/g;
 const FENCE_LINE = /^[ \t>]*(?:```|~~~).*/gm;
 const HTML_BLOCK = /^([ \t>*+-]*)<(?=[A-Za-z/!?])/gm;
 const FILE_PATH = /(?<![\w.-])[\w.-]+(?:\/[\w.-]+)+/g;
+
+const KIND = `(?:${FINDING_KINDS.join("|")})`;
+const MARK = `(?:${MARK_ORDER.join("|")})`;
+const OBSERVATION_LINES: readonly RegExp[] = [
+  /^(?:phases|skills):$/,
+  /^window_id: [A-Za-z0-9][\w-]{0,79}$/,
+  /^client: (?:claude|codex)$/,
+  /^branch: [A-Za-z0-9][\w./-]{0,199}$/,
+  /^(?:branch_state|pr_state): (?:missing|ambiguous)$/,
+  /^(?:pr|parent_issue|opened_at|closed_at|sessions|prompts|tool_calls|tool_failures|interrupts|dropped_sections): \d{1,12}$/,
+  /^summary_state: (?:disabled|unsupported|missing|no-candidates|failed)$/,
+  new RegExp(`^model_kinds: (?:none|${KIND}(?:,${KIND})*)$`),
+  new RegExp(`^  - \\{from: ${MARK}, to: ${MARK}, sec: -?\\d{1,12}\\}$`),
+  /^ {2}[A-Za-z0-9][\w-]{0,79}: \d{1,12}$/,
+];
+
+/** 観測ブロックが決めた形の行だけでできているか。1 行でも外れたら公開しない。 */
+export function publishableObservation(block: string): boolean {
+  const lines = block.split("\n");
+  return lines[0] === "```yaml closed-loop" && lines.length > 2 && lines[lines.length - 1] === "```"
+    && lines.slice(1, -1).every((line) => OBSERVATION_LINES.some((form) => form.test(line)));
+}
 
 function neutralize(text: string): string {
   return text

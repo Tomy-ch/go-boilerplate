@@ -101,10 +101,31 @@ function claudeBase(raw: Record<string, unknown>): EventBase | undefined {
   };
 }
 
-function recordedAsHuman(raw: Record<string, unknown>): boolean | undefined {
+const TYPED_SOURCES: readonly unknown[] = ["typed", "suggestion_accepted", "queued"];
+
+function originKind(raw: Record<string, unknown>): string | undefined {
   const kind = isRecord(raw.origin) ? raw.origin.kind : undefined;
-  if (typeof kind === "string") return kind === "human";
-  return raw.isMeta === true || raw.isCompactSummary === true ? false : undefined;
+  return typeof kind === "string" ? kind : undefined;
+}
+
+function recordedAsHuman(raw: Record<string, unknown>): boolean | undefined {
+  const kind = originKind(raw);
+  if (kind !== undefined) return kind === "human";
+  if (raw.isMeta === true || raw.isCompactSummary === true) return false;
+  return typeof raw.promptSource === "string" ? TYPED_SOURCES.includes(raw.promptSource) : undefined;
+}
+
+/**
+ * `user` の行の発話の本文。発話でなければ `undefined`。
+ *
+ * @remarks
+ * 処理中に続けて打った発話は、content がブロックの配列になります。中断の印やツールの結果も
+ * 同じ形なので、配列は人の出所がある行だけを発話として読みます。
+ */
+function spokenText(raw: Record<string, unknown>, content: unknown): string | undefined {
+  if (raw.type !== "user") return undefined;
+  if (typeof content === "string") return content;
+  return originKind(raw) === "human" ? textBlocks(content) : undefined;
 }
 
 /** assistant の content ブロック 1 つをイベントにする。該当しなければ `undefined`。 */
@@ -137,22 +158,20 @@ export function parseClaudeLine(line: string): Event[] {
   const base = claudeBase(raw);
   if (base === undefined) return [];
 
-  // 発話の記録として読むのは `user` エントリのうち content が素の文字列のもの。`last-prompt` は使わない。
+  // 発話の記録として読むのは `user` エントリだけで、`last-prompt` は使わない。
   // あれは「直近の入力」を再開のために書き戻すチェックポイントであり、発話ごとではなく
   // 何度も上書きされる。
   // 加えて timestamp を持たないため、そもそも期間で絞れない。
-  if (raw.type === "user" && typeof (isRecord(raw.message) ? raw.message.content : undefined) === "string") {
-    const text = (raw.message as { content: string }).content;
-    return [{ ...base, kind: "prompt", text, human: recordedAsHuman(raw) }];
-  }
+  const content = isRecord(raw.message) ? raw.message.content : undefined;
+  const text = spokenText(raw, content);
+  if (text !== undefined) return [{ ...base, kind: "prompt", text, human: recordedAsHuman(raw) }];
   if (raw.subtype === "compact_boundary") return [{ ...base, kind: "compact" }];
 
-  const content = isRecord(raw.message) ? raw.message.content : undefined;
   if (!Array.isArray(content)) return [];
   return content.map((b) => claudeBlockEvent(base, b)).filter((e): e is Event => e !== undefined);
 }
 
-function userMessageText(content: unknown): string | undefined {
+function textBlocks(content: unknown): string | undefined {
   if (!Array.isArray(content)) return undefined;
   const texts = content.flatMap((part: unknown) =>
     isRecord(part) && part.type === "text" && typeof part.text === "string" ? [part.text] : []);
@@ -167,7 +186,7 @@ function codexPrompt(base: EventBase, payload: Record<string, unknown>): Event |
   const item = payload.type === "item_completed" && isRecord(payload.item) && payload.item.type === "UserMessage"
     ? payload.item : undefined;
   if (item === undefined && payload.type !== "user_message") return undefined;
-  const text = item === undefined ? legacyUserMessageText(payload) : userMessageText(item.content);
+  const text = item === undefined ? legacyUserMessageText(payload) : textBlocks(item.content);
   return text === undefined ? { ...base, kind: "prompt" } : { ...base, kind: "prompt", text };
 }
 
