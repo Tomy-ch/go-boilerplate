@@ -8,8 +8,7 @@ import {
   DEFAULT_LIMIT,
   excerpt,
   isCorrective,
-  isHumanPrompt,
-  isInjected,
+  isHumanPrompt, isInjected,
   looksSecret,
   SECRET_PATTERNS,
   selectCandidates, selectMaterial,
@@ -60,32 +59,6 @@ describe("isInjected", () => {
   describe("異常系", () => {
     it("人の発話は注入と判定しない", () => {
       expect(isInjected("それは違う")).toBe(false);
-    });
-  });
-});
-
-describe("isHumanPrompt", () => {
-  describe("正常系", () => {
-    it.each([true, undefined])("人の記録と、出所の分からない古い記録を人の発話とする (%s)", (human) => {
-      expect(isHumanPrompt({ ...prompt(100, "やって"), human })).toBe(true);
-    });
-
-    it("本文の無い発話の記録も人の発話とする", () => {
-      expect(isHumanPrompt({ client: "codex", kind: "prompt", at: 100 })).toBe(true);
-    });
-  });
-
-  describe("異常系", () => {
-    it("人のものでないと記録された文を除く", () => {
-      expect(isHumanPrompt({ ...prompt(100, "違う、付随の文です"), human: false })).toBe(false);
-    });
-
-    it("人の記録でも、中身がコマンドや通知なら除く", () => {
-      expect(isHumanPrompt({ ...prompt(100, "<command-name>/clear</command-name>"), human: true })).toBe(false);
-    });
-
-    it("発話でないイベントを除く", () => {
-      expect(isHumanPrompt(interrupt(100))).toBe(false);
     });
   });
 });
@@ -469,6 +442,32 @@ describe("selectMaterial", () => {
 
     it("上限が 0 以下なら何も返さない", () => {
       expect(selectMaterial([prompt(100, "調べて")], -1, 300)).toEqual([]);
+    });
+  });
+});
+
+describe("isHumanPrompt", () => {
+  describe("正常系", () => {
+    it.each([true, undefined])("人の記録と、出所の分からない古い記録を人の発話とする (%s)", (human) => {
+      expect(isHumanPrompt({ ...prompt(100, "やって"), human })).toBe(true);
+    });
+
+    it("本文の無い発話の記録も人の発話とする", () => {
+      expect(isHumanPrompt({ client: "codex", kind: "prompt", at: 100 })).toBe(true);
+    });
+  });
+
+  describe("異常系", () => {
+    it("人のものでないと記録された文を除く", () => {
+      expect(isHumanPrompt({ ...prompt(100, "違う、付随の文です"), human: false })).toBe(false);
+    });
+
+    it("人の記録でも、中身がコマンドや通知なら除く", () => {
+      expect(isHumanPrompt({ ...prompt(100, "<command-name>/clear</command-name>"), human: true })).toBe(false);
+    });
+
+    it("発話でないイベントを除く", () => {
+      expect(isHumanPrompt(interrupt(100))).toBe(false);
     });
   });
 });
