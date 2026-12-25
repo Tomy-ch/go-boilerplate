@@ -357,6 +357,7 @@ export const DOC_REPLACEMENTS: readonly DocReplacement[] = [
   ]),
   ...forFile(".gitleaksignore", [
     ["env/README.ja.md:generic-api-key:258\n"],
+    ["env/README.ja.md:generic-api-key:259\n"],
     ["env/README.ja.md:generic-api-key:217\n"],
     ["env/README.ja.md:generic-api-key:219\n"],
     ["env/README.ja.md:generic-api-key:245\n"],
@@ -367,6 +368,7 @@ export const DOC_REPLACEMENTS: readonly DocReplacement[] = [
     ".gitleaksignore",
     [
       ["env/README.md:generic-api-key:260", "env/README.md:generic-api-key:259"],
+      ["env/README.md:generic-api-key:261", "env/README.md:generic-api-key:260"],
       ["env/README.md:generic-api-key:219", "env/README.md:generic-api-key:218"],
     ],
     "en",
@@ -375,6 +377,7 @@ export const DOC_REPLACEMENTS: readonly DocReplacement[] = [
     ".gitleaksignore",
     [
       ["env/README.md:generic-api-key:260", "env/README.md:generic-api-key:257"],
+      ["env/README.md:generic-api-key:261", "env/README.md:generic-api-key:258"],
       ["env/README.md:generic-api-key:219", "env/README.md:generic-api-key:216"],
     ],
     "ja",

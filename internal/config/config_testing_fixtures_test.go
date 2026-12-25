@@ -54,7 +54,6 @@ func TestMockConfigForTest(t *testing.T) {
 					targetStatusCodeSet: expectedObservabilityTargetStatusCodeSet,
 				},
 				database: DatabaseConfig{
-					driver:                 expectedDBDriver,
 					host:                   expectedDBHost,
 					port:                   expectedDBPort,
 					user:                   expectedDBUser,
@@ -329,7 +328,6 @@ func Test_setEnvVarsForTesting(t *testing.T) { //nolint:paralleltest // t.Setenv
 			assert.Equal(t, strconv.FormatBool(expectedObservabilityMaskedDBQueryArgs), os.Getenv("OBS_MASKED_DB_QUERY_ARGS"))
 			assert.Equal(t, expectedObservabilityTargetStatusCodesStr, os.Getenv("OBS_TARGET_STATUS_CODES"))
 			// Database
-			assert.Equal(t, expectedDBDriver, os.Getenv("DB_DRIVER"))
 			assert.Equal(t, expectedDBHost, os.Getenv("DB_HOST"))
 			assert.Equal(t, strconv.Itoa(expectedDBPort), os.Getenv("DB_PORT"))
 			assert.Equal(t, expectedDBUser, os.Getenv("DB_USER"))

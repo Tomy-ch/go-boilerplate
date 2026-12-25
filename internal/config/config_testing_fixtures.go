@@ -69,8 +69,7 @@ var (
 	expectedObservabilityTargetStatusCodesStr = "400,401,403,404,405,409,410,422,429,500,501,503"
 	expectedObservabilityTargetStatusCodeSet  = buildStatusCodeSet(expectedObservabilityTargetStatusCodes)
 	// database
-	expectedDBDriver = "pgx"
-	expectedDBHost   = "localhost"
+	expectedDBHost = "localhost"
 	// worktree の分離はポートではなくデータベース名（DB_NAME_TEST）で行うため、接続ポートは固定。
 	expectedDBPort     = testDBHostPort
 	expectedDBUser     = "postgres"
@@ -79,8 +78,8 @@ var (
 	expectedDBName    = testDBName()
 	expectedDBSSLMode = "disable"
 	// テストは 1 つの共有インスタンスへ複数の go test プロセスが同時にプールを張るため、順番待ちしている
-	// だけの接続を「DB が落ちている」と読み違えないよう、起動時 fail-fast を意図した本番の予算（env/.env の
-	// 5s）ではなく、その競合を吸収するマージンを取る。
+	// だけの接続を「DB が落ちている」と読み違えないよう、起動時 fail-fast の予算ではなく、その競合を吸収する
+	// マージンを取る。
 	expectedDBPingTimeoutCount            = 30
 	expectedDBPingTimeoutStr              = fmt.Sprintf("%ds", expectedDBPingTimeoutCount)
 	expectedDBPingTimeout                 = time.Duration(expectedDBPingTimeoutCount) * time.Second
@@ -250,7 +249,6 @@ func MockConfigForTest(tb testing.TB) *Config {
 			targetStatusCodeSet: expectedObservabilityTargetStatusCodeSet,
 		},
 		database: DatabaseConfig{
-			driver:                 expectedDBDriver,
 			host:                   expectedDBHost,
 			port:                   expectedDBPort,
 			user:                   expectedDBUser,
@@ -502,7 +500,6 @@ func setEnvVarsForTesting(t *testing.T) { //nolint:funlen // テスト用の環�
 	t.Setenv("OBS_MASKED_DB_QUERY_ARGS", strconv.FormatBool(expectedObservabilityMaskedDBQueryArgs))
 	t.Setenv("OBS_TARGET_STATUS_CODES", expectedObservabilityTargetStatusCodesStr)
 	// Database
-	t.Setenv("DB_DRIVER", expectedDBDriver)
 	t.Setenv("DB_HOST", expectedDBHost)
 	t.Setenv("DB_PORT", strconv.Itoa(expectedDBPort))
 	t.Setenv("DB_USER", expectedDBUser)

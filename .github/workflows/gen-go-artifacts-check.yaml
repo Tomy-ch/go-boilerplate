@@ -143,10 +143,8 @@ jobs:
             changed=""
           fi
           # mockgen writes into a `mock/` directory and its output ends in `.gen.go`, so the two
-          # patterns below cover every generated file. A bare `_mock.go$` must NOT be added: the
-          # only file matching it is the hand-written helper internal/config/config_testing_mock.go.
+          # patterns below cover every generated file.
           generated='\.gen\.go$|\.sql\.go$|/mock/.+\.go$'
-          # Exclude the generated output itself from the source set
           if grep -E '\.go$' <<< "$changed" | grep -vE "$generated" > /dev/null; then
             echo "source_modified=true" >> "$GITHUB_OUTPUT"
           else
