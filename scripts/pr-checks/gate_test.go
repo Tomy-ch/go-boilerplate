@@ -316,6 +316,13 @@ func Test_gate_wait(t *testing.T) {
 			require.Len(t, got.failed, 1)
 			assert.Equal(t, older.RunNumber, got.failed[0].RunNumber)
 		})
+
+		t.Run("run の一覧を確かめられなければ判定しない", func(t *testing.T) {
+			t.Parallel()
+			g, _ := newTestGate(t, scenario{runs: always(passed("a.yaml"), passed("a.yaml")), state: steady(openState())}, "a.yaml")
+			_, err := g.wait(t.Context())
+			require.ErrorIs(t, err, errRunList)
+		})
 	})
 }
 
@@ -364,6 +371,17 @@ func Test_gate_decided(t *testing.T) {
 			require.NoError(t, err)
 			assert.True(t, done)
 		})
+
+		t.Run("終わらない検査は 60 分ちょうどで打ち切る", func(t *testing.T) {
+			t.Parallel()
+			unfinished := verdict{unfinished: []workflowRun{testRun("a.yaml", "queued", "")}}
+			early, err := (&gate{}).decided(t.Context(), unfinished, nil, completionLimit-time.Second)
+			require.NoError(t, err)
+			assert.False(t, early)
+			due, err := (&gate{}).decided(t.Context(), unfinished, nil, completionLimit)
+			require.NoError(t, err)
+			assert.True(t, due)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -411,6 +429,13 @@ func Test_gate_settledState(t *testing.T) {
 			_, err := g.settledState(t.Context())
 			require.ErrorIs(t, err, errBaseChangeUnknown)
 			assert.Equal(t, arrivalLimit, fake.current.Sub(testStart))
+		})
+
+		t.Run("PR の状態を読めなければ落ちる", func(t *testing.T) {
+			t.Parallel()
+			c, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNotFound) })
+			_, err := (&gate{client: c, event: testEvent()}).settledState(t.Context())
+			require.ErrorIs(t, err, errAPI)
 		})
 	})
 }
@@ -514,6 +539,22 @@ func Test_gate_confirm(t *testing.T) {
 			))})
 			_, err := g.confirm(t.Context(), testStart)
 			require.ErrorIs(t, err, errPullRequestMoved)
+		})
+
+		t.Run("PR の状態を読めなければ緑を返さない", func(t *testing.T) {
+			t.Parallel()
+			c, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNotFound) })
+			_, err := (&gate{client: c, event: testEvent()}).confirm(t.Context(), testStart)
+			require.ErrorIs(t, err, errAPI)
+		})
+
+		t.Run("同じ head の PR を調べられなければ緑を返さない", func(t *testing.T) {
+			t.Parallel()
+			g, _ := newTestGate(t, scenario{state: steady(openState())})
+			broken, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNotFound) })
+			g.client.apiURL = broken.apiURL
+			_, err := g.confirm(t.Context(), testStart)
+			require.ErrorIs(t, err, errAPI)
 		})
 	})
 }
@@ -741,6 +782,14 @@ func Test_reporter_released(t *testing.T) {
 			assert.Empty(t, readReport(t, r.summary))
 		})
 	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Run("要約を書けなければ落ちる", func(t *testing.T) {
+			captureLog(t)
+			r := reporter{summary: filepath.Join(t.TempDir(), "missing", "summary")}
+			require.ErrorIs(t, r.released(selection{released: []string{"a.yaml"}}), os.ErrNotExist)
+		})
+	})
 }
 
 //nolint:paralleltest // 標準ロガーを捕まえるため並列化できない
@@ -758,6 +807,12 @@ func Test_reporter_failure(t *testing.T) {
 			require.ErrorIs(t, r.failure(problemsError{errNotRemovable, errSyntax}, selection{}), errSyntax)
 			assert.Equal(t, "::error::CI Gate could not decide: "+errNotRemovable.Error()+"%0A"+errSyntax.Error()+"\n",
 				logged.String())
+		})
+
+		t.Run("要約を書けなければ落ちる", func(t *testing.T) {
+			captureLog(t)
+			r := reporter{summary: filepath.Join(t.TempDir(), "missing", "summary")}
+			require.ErrorIs(t, r.failure(errNotRemovable, selection{}), os.ErrNotExist)
 		})
 	})
 }
@@ -807,6 +862,22 @@ func Test_reporter_verdict(t *testing.T) {
 			assert.Contains(t, summary, "| [`b.yaml`](https://example.com/b.yaml) | ⏳ 終わっていません |")
 			assert.Contains(t, summary, "失敗の詳細")
 		})
+
+		t.Run("失敗があっても、起動していない検査は注釈にする", func(t *testing.T) {
+			r := newTestReporter(t)
+			logged := captureLog(t)
+			require.ErrorIs(t, r.verdict(verdict{
+				failed: []workflowRun{testRun("a.yaml", statusCompleted, "failure")}, missing: []string{"b.yaml"},
+			}, selection{}, ""), errNotSucceeded)
+			assert.Contains(t, logged.String(), "::error::a.yaml concluded failure")
+			assert.Contains(t, logged.String(), "::error::b.yaml should run")
+		})
+
+		t.Run("成功していても要約を書けなければ落ちる", func(t *testing.T) {
+			captureLog(t)
+			r := reporter{summary: filepath.Join(t.TempDir(), "missing", "summary")}
+			require.ErrorIs(t, r.verdict(verdict{}, selection{}, ""), os.ErrNotExist)
+		})
 	})
 }
 
@@ -819,6 +890,13 @@ func Test_workflowRun_row(t *testing.T) {
 		t.Run("検査の名前から run へリンクする", func(t *testing.T) {
 			t.Parallel()
 			assert.Equal(t, "| [`a.yaml`](https://example.com/a.yaml) | 状態 |", passed("a.yaml").row("状態"))
+		})
+
+		t.Run("ファイル名で表を崩させない", func(t *testing.T) {
+			t.Parallel()
+			run := passed("a.yaml")
+			run.Path = workflowDir + "/a`|b.yaml"
+			assert.Equal(t, "| [`a'/b.yaml`](https://example.com/a.yaml) | 状態 |", run.row("状態"))
 		})
 	})
 }
@@ -921,6 +999,23 @@ func Test_gate_failureDetails(t *testing.T) {
 			assert.Contains(t, got, "https://example.com/a.yaml")
 			assert.Contains(t, got, "ジョブの情報を取得できませんでした")
 		})
+
+		t.Run("1 つのジョブを読めなくても残りの run を書く", func(t *testing.T) {
+			t.Parallel()
+			c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+				if strings.Contains(r.URL.Path, "/runs/97/") {
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				writeJSON(w, map[string]any{"jobs": []workflowJob{{Name: "test", Conclusion: "failure"}}})
+			})
+			other := testRun("b.yaml", statusCompleted, "failure")
+			unreadable := failed[0]
+			unreadable.ID = 97
+			got := (&gate{client: c}).failureDetails(t.Context(), []workflowRun{unreadable, other})
+			assert.Contains(t, got, "ジョブの情報を取得できませんでした")
+			assert.Contains(t, got, "<pre>test (failure)</pre>")
+		})
 	})
 }
 
@@ -970,6 +1065,24 @@ func Test_describeJobs(t *testing.T) {
 			assert.Equal(t, maxListedJobs, strings.Count(got, "job (failure)"))
 			assert.Contains(t, got, "ほかのジョブはリンク先を見てください")
 		})
+
+		t.Run("上限を超えた step は書かない", func(t *testing.T) {
+			t.Parallel()
+			steps := make([]workflowStep, maxListedSteps+1)
+			for i := range steps {
+				steps[i] = workflowStep{Name: "step", Conclusion: "failure"}
+			}
+			got := describeJobs([]workflowJob{{Name: "test", Conclusion: "failure", Steps: steps}})
+			assert.Equal(t, maxListedSteps, strings.Count(got, "step (failure)"))
+		})
+
+		t.Run("ジョブと step の名前で要約の HTML を閉じさせない", func(t *testing.T) {
+			t.Parallel()
+			got := describeJobs([]workflowJob{{
+				Name: "</pre>job", Conclusion: "failure", Steps: []workflowStep{{Name: "</pre>step", Conclusion: "failure"}},
+			}})
+			assert.Equal(t, "<pre>&lt;/pre&gt;job (failure)\n  - &lt;/pre&gt;step (failure)</pre>\n", got)
+		})
 	})
 }
 
@@ -1009,6 +1122,42 @@ func Test_plainText(t *testing.T) {
 		t.Run("長い名前は文字の途中で切らない", func(t *testing.T) {
 			t.Parallel()
 			assert.Equal(t, strings.Repeat("検", maxNameLength), plainText(strings.Repeat("検", maxNameLength+1)))
+		})
+
+		t.Run("上限ちょうどの名前は切らない", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, strings.Repeat("a", maxNameLength), plainText(strings.Repeat("a", maxNameLength)))
+		})
+	})
+}
+
+func Test_label(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("普通のファイル名は変えない", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, "go-test.yaml", label("go-test.yaml"))
+		})
+
+		t.Run("コードと表の区切りと改行を置き換える", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, "a'/b ::error::x", label("a`|b\n::error::x"))
+		})
+	})
+}
+
+func Test_visible(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("表示の順序を変える文字と行の区切りを空白にする", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, "a b c d 検査", visible("a\u202eb\u2028c\nd 検査"))
 		})
 	})
 }

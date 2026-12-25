@@ -122,7 +122,9 @@ func Test_client_workflowRuns(t *testing.T) {
 			c, fake := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
 				calls++
 				if calls == 2 {
-					writeJSON(w, map[string]any{"total_count": pageSize + 1, "workflow_runs": []workflowRun{passed("a.yaml")}})
+					repeated := passed("a.yaml")
+					repeated.ID = pageSize
+					writeJSON(w, map[string]any{"total_count": pageSize + 1, "workflow_runs": []workflowRun{repeated}})
 					return
 				}
 				pagedRuns(pageSize+1)(w, r)
@@ -161,6 +163,15 @@ func Test_client_workflowRuns(t *testing.T) {
 			_, err := c.workflowRuns(t.Context(), headSHA)
 			require.ErrorIs(t, err, errRunList)
 			assert.Equal(t, []time.Duration{retryDelay, retryDelay}, fake.slept)
+		})
+
+		t.Run("読み直しを待つと期限を過ぎるなら落ちる", func(t *testing.T) {
+			t.Parallel()
+			c, fake := newTestClient(t, pullsHandler(`{"total_count":1,"workflow_runs":[]}`))
+			c.deadline = testStart.Add(retryDelay - time.Second)
+			_, err := c.workflowRuns(t.Context(), headSHA)
+			require.ErrorIs(t, err, errRateLimit)
+			assert.Empty(t, fake.slept)
 		})
 	})
 }
@@ -254,6 +265,13 @@ func Test_inspectRuns(t *testing.T) {
 			run := passed("a.yaml")
 			run.CreatedAt = time.Time{}
 			require.ErrorIs(t, inspectRuns([]workflowRun{run}, 1), errRunList)
+		})
+
+		t.Run("総数より多い", func(t *testing.T) {
+			t.Parallel()
+			err := inspectRuns([]workflowRun{passed("a.yaml"), passed("b.yaml")}, 1)
+			require.ErrorIs(t, err, errRunList)
+			require.ErrorContains(t, err, "総数 1、読めた件数 2")
 		})
 	})
 }

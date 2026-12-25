@@ -166,6 +166,13 @@ func Test_changedFiles(t *testing.T) {
 			_, _, err := changedFiles(t.Context(), fakeTree{failOn: "diff"}.run)
 			require.ErrorIs(t, err, errFakeGit)
 		})
+
+		t.Run("状態だけでパスが無い", func(t *testing.T) {
+			t.Parallel()
+			git := func(context.Context, ...string) (string, error) { return "M" + nul, nil }
+			_, _, err := changedFiles(t.Context(), git)
+			require.ErrorIs(t, err, errGit)
+		})
 	})
 }
 
