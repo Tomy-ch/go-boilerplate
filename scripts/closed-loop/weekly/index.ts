@@ -24,6 +24,7 @@ import {
 } from "../integration";
 import { parseObservation, parseSections, IMPROVEMENT_SECTION } from "../issue";
 import { viewOrigin } from "../origin";
+import { gitCommonDirectory, loopDirectory } from "../records";
 import { formatJstDay, resolveWeeklyPeriod, withinPeriod } from "../report";
 import {
   clusterIssues,
@@ -63,8 +64,7 @@ function repositoryContext() {
 function consolidationContext() {
   const { repository, slug } = repositoryContext();
   const repoFlag = ["--repo", `${repository.host}/${slug}`];
-  const gitDir = git(["rev-parse", "--path-format=absolute", "--git-common-dir"]);
-  return { repository, slug, repoFlag, directory: path.join(gitDir, "gbp-closed-loop") };
+  return { repository, slug, repoFlag, directory: loopDirectory(gitCommonDirectory(git)) };
 }
 
 type IntegrationIssue = {
@@ -291,8 +291,7 @@ if (clusters.length > 0) {
       `  [${c.score.toString().padStart(4)}] ${c.key}  件数${c.frequency} 影響${c.impact} 介入${c.humanIntervention}${c.key === UNCLASSIFIED ? "" : recurrence}`,
     );
     console.log(`         ${c.issues.map((n) => `#${n}`).join(" ")}`);
-    // 順位だけでなく提案そのものを並べる。GitHub を開かずにレトロの議題が読めるようにする
-    // （scripts/README.md）。
+    // 提案そのものも並べる（scripts/README.md）。
     for (const n of c.issues) {
       const proposal = byNumber.get(n)?.sections?.[IMPROVEMENT_SECTION];
       if (!hasFinding(proposal)) continue;

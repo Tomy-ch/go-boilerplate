@@ -42,19 +42,24 @@ function regularTranscript(file: string): string | undefined {
   }
 }
 
-function belongsToCheckout(cwd: unknown, checkout: string): boolean {
-  if (typeof cwd !== "string" || !path.isAbsolute(cwd)) return false;
-  try {
-    const canonical = fs.realpathSync(cwd);
-    if (canonical === checkout) return true;
-    if (!inside(checkout, canonical)) return false;
-    const top = execFileSync("git", ["-C", canonical, "rev-parse", "--show-toplevel"], {
-      encoding: "utf8", stdio: ["ignore", "pipe", "ignore"],
-    }).trim();
-    return fs.realpathSync(top) === checkout;
-  } catch {
-    return false;
-  }
+function cloneMembership(commonDirectory: string): (cwd: unknown) => boolean {
+  const verified = new Map<unknown, boolean>();
+  const verify = (cwd: unknown): boolean => {
+    if (typeof cwd !== "string" || !path.isAbsolute(cwd)) return false;
+    try {
+      const own = execFileSync("git", ["-C", cwd, "rev-parse", "--path-format=absolute", "--git-common-dir"], {
+        encoding: "utf8", stdio: ["ignore", "pipe", "ignore"],
+      }).trim();
+      return fs.realpathSync(own) === fs.realpathSync(commonDirectory);
+    } catch {
+      return false;
+    }
+  };
+  return (cwd) => {
+    const known = verified.get(cwd) ?? verify(cwd);
+    verified.set(cwd, known);
+    return known;
+  };
 }
 
 function codexTranscript(file: string, home: string): string | undefined {
@@ -73,50 +78,60 @@ function codexTranscript(file: string, home: string): string | undefined {
   }
 }
 
-function readCodex(window: Window, checkout: string, codexHome: string, period: Period): WindowEvents | undefined {
+function readCodex(window: Window, inClone: (cwd: unknown) => boolean, codexHome: string, period: Period): WindowEvents | undefined {
   const contents = codexTranscript(window.codexTranscript ?? "", codexHome);
   if (contents === undefined) return undefined;
   const [first, ...lines] = contents.split("\n");
   const header = rolloutRecord(first);
   const session = header?.payload?.id;
   if (header?.type !== "session_meta" || typeof session !== "string" || !SESSION_ID.test(session)
-      || (window.codexSessionId !== undefined && session !== window.codexSessionId)
-      || !belongsToCheckout(header.payload?.cwd, checkout)) return undefined;
-  const verified = new Map<unknown, boolean>([[header.payload?.cwd, true]]);
-  const belongs = (cwd: unknown) => {
-    if (!verified.has(cwd)) verified.set(cwd, belongsToCheckout(cwd, checkout));
-    return verified.get(cwd) === true;
-  };
-  let inCheckout = true;
-  const owned = lines.filter((line) => {
+      || (window.codexSessionId !== undefined && session !== window.codexSessionId)) return undefined;
+  let working = inClone(header.payload?.cwd);
+  const readable = lines.filter((line) => {
     const record = rolloutRecord(line);
     if (record?.type === "turn_context") {
-      inCheckout = belongs(record.payload?.cwd);
+      working = inClone(record.payload?.cwd);
       return false;
     }
-    return inCheckout && (record?.payload?.cwd === undefined || belongs(record.payload.cwd));
+    return working && (record?.payload?.cwd === undefined || inClone(record.payload.cwd));
   });
-  return foldWindowEvents([owned.join("\n")], period, "codex");
+  return {
+    ...foldWindowEvents([lines.join("\n")], period, "codex"),
+    events: foldWindowEvents([readable.join("\n")], period, "codex").events,
+  };
 }
 
-function readClaude(window: Window, checkout: string, dir: string | undefined, period: Period): WindowEvents | undefined {
+function claudeTranscript(projects: string, sessionId: string): string | undefined {
+  const root = fs.realpathSync(projects);
+  const files = fs.readdirSync(root, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => path.join(root, entry.name, `${sessionId}.jsonl`))
+    .filter((file) => fs.existsSync(file));
+  const contents = files.map(regularTranscript);
+  if (contents.length === 0 || contents.includes(undefined)) return undefined;
+  // 別の checkout で再開したセッションは、同じ行を写した 2 つ目のファイルを持つことがある。
+  return [...new Set(contents.flatMap((content) => content?.split("\n") ?? []))].join("\n");
+}
+
+function readClaude(window: Window, inClone: (cwd: unknown) => boolean, projects: string | undefined, period: Period): WindowEvents | undefined {
   const sessionId = window.claudeSessionId;
-  if (dir === undefined || sessionId === undefined || !SESSION_ID.test(sessionId)) return undefined;
-  const contents = regularTranscript(path.resolve(dir, `${sessionId}.jsonl`));
+  if (projects === undefined || sessionId === undefined || !SESSION_ID.test(sessionId)) return undefined;
+  const contents = claudeTranscript(projects, sessionId);
   if (contents === undefined) return undefined;
-
-  const verified = new Map<string, boolean>();
-  return foldWindowEvents([contents], period, "claude", (event) => {
-    if (event.sessionId !== sessionId || event.cwd === undefined) return false;
-    if (!verified.has(event.cwd)) verified.set(event.cwd, belongsToCheckout(event.cwd, checkout));
-    return verified.get(event.cwd) === true;
-  });
+  const folded = foldWindowEvents([contents], period, "claude", (event) => event.sessionId === sessionId);
+  return { ...folded, events: folded.events.filter(({ cwd }) => inClone(cwd)) };
 }
 
+/**
+ * 窓のセッションの記録を、窓の期間だけ読む。
+ *
+ * @returns `facts` は、どこで作業した分も数えます。`events` は要約に渡り、公開の issue に載り得るので、
+ * この clone の中の作業だけを返します。
+ */
 export function sessionFactsFor(
   window: Window,
-  checkout: string,
-  claudeDir: string | undefined,
+  commonDirectory: string,
+  claudeProjects: string | undefined,
   codexHome: string,
   openedAt: number | undefined,
   closedAt: number | undefined,
@@ -124,11 +139,11 @@ export function sessionFactsFor(
   if (openedAt === undefined || closedAt === undefined || closedAt - openedAt < 2) return undefined;
   const period = { from: openedAt + 1, to: closedAt - 1 };
   try {
-    const canonical = fs.realpathSync(checkout);
+    const inClone = cloneMembership(commonDirectory);
     const result = windowClient(window) === "claude"
-      ? readClaude(window, canonical, claudeDir, period)
-      : readCodex(window, canonical, codexHome, period);
-    return result && result.events.length > 0 ? result : undefined;
+      ? readClaude(window, inClone, claudeProjects, period)
+      : readCodex(window, inClone, codexHome, period);
+    return result && result.sessions > 0 ? result : undefined;
   } catch {
     return undefined;
   }

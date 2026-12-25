@@ -5,9 +5,8 @@
 # A phase boundary exists nowhere but in the workflow that crosses it, so the workflow stamps it
 # here. Why marks and not the transcript: docs/design/closed-loop.md (What is observed, and by whom).
 #
-# A window is one unit of work, not one session, so marks are filed per window rather than per
-# checkout. Why the session is the wrong unit, with the measurements behind it, is
-# docs/adr/0010-development-window-as-feedback-unit.md.
+# A window is one unit of work, so marks are filed per window rather than per checkout. What
+# identifies a window is docs/adr/0010-development-window-as-feedback-unit.md.
 #
 # Every mark is an EVENT STREAM: one file, one epoch per line, always appended. The reader takes
 # the first line, the last, or the count, whichever the question needs — "when did implementation
@@ -15,13 +14,15 @@
 # decide up front which marks may repeat.
 #
 #   separate files  Marks are appended from more than one process — a git hook fires while a
-#                   session is mid-turn, and two sessions can share one checkout — so appending to
+#                   session is mid-turn, and every worktree writes to one place — so appending to
 #                   one shared file would interleave writes. Separate files cannot collide. Note
 #                   that this protects the MARKS only: each current-window pointer needs the lock
 #                   below.
 #   epoch per line  Comparable without parsing, in any language, with no timezone to get wrong.
 #
-# Marks live under the checkout's ignored `tmp/` (docs/design/closed-loop.md, Where each thing lives).
+# Marks live in the git common directory (docs/design/closed-loop.md, Where each thing lives). A
+# sandbox that cannot write there leaves the mark in this checkout's ignored `tmp/`, and the next
+# stamp or send that can write files it under the window that was open at that time.
 #
 # The set of names is closed. An unknown name is refused rather than silently creating a file,
 # because the failure it prevents is a typo becoming a mark nothing ever reads — invisible until
@@ -35,9 +36,12 @@
 set -eu
 
 SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
-REPO_ROOT=$(CDPATH='' cd -- "${SCRIPT_DIR}/../.." && pwd)
-LOOP_DIR="${REPO_ROOT}/tmp/closed-loop"
-CURRENT_FILE="${LOOP_DIR}/current"
+REPO_ROOT=$(CDPATH='' cd -- "${SCRIPT_DIR}/../.." && pwd -P)
+# A git hook exports these for its own repository, and they would override `git -C`.
+unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE
+GIT_COMMON=$(git -C "${REPO_ROOT}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || GIT_COMMON=""
+LOOP_DIR="${GIT_COMMON}/gbp-closed-loop"
+STAGED_ROOT="${REPO_ROOT}/tmp/closed-loop/staged"
 client="codex"
 session_id=${CODEX_SESSION_ID:-${CODEX_THREAD_ID:-}}
 if [ -z "${session_id}" ] && [ -n "${GBP_CLAUDE_SESSION_ID:-}" ]; then
@@ -58,8 +62,6 @@ ROTATING_SOURCES='clear'
 # delete the file: a process still holding the old one and a new one would both believe they hold
 # the lock. The wait is a poll because BusyBox `flock` has no timeout, and it is bounded because
 # losing a rotation degrades the data, while hanging the hook degrades the work.
-LOCK_FILE="${LOOP_DIR}/.rotate.flock"
-
 try_lock() {
   if command -v flock >/dev/null 2>&1; then
     flock -n 9 2>/dev/null
@@ -98,27 +100,42 @@ Usage:
   marks.sh --list     Print the current window's marks as `<name> <epoch>` lines
   marks.sh --window   Print the current window id (opening one if none exists)
   marks.sh --names    Print the writable mark names
-  marks.sh --checkout Record a checkout in open windows with a work stamp
+  marks.sh --checkout Record a branch switch in the open windows working in this checkout
+  marks.sh --collect  File the marks a sandbox left in this checkout
   marks.sh --hook <event>
                       Called from a hook. <event> is one of:
                         session-start  rotate when `source` ends a window, else continue
                         pre-compact    rotate when `trigger` is manual, else continue
                         session-end    close the current window
 
-Marks are written under tmp/closed-loop/marks/<window-id>/ in this checkout.
+Marks are written under gbp-closed-loop/marks/<window-id>/ in the git common directory.
 USAGE
 }
 
+use_key() {
+  key=$1
+  CURRENT_FILE="${LOOP_DIR}/current${key}"
+  LOCK_FILE="${LOOP_DIR}/.rotate${key}.flock"
+  STAGED_DIR="${STAGED_ROOT}/session${key}"
+}
+
+# Without a session, the checkout is all that tells one piece of work from another.
 select_current_file() {
-  CURRENT_FILE="${LOOP_DIR}/current"
-  LOCK_FILE="${LOOP_DIR}/.rotate.flock"
   case "${session_id}" in
-    ''|*[!a-zA-Z0-9_-]*) session_id="" ;;
-    *)
-      CURRENT_FILE="${LOOP_DIR}/current.${client}.${session_id}"
-      LOCK_FILE="${LOOP_DIR}/.rotate.${client}.${session_id}.flock"
+    ''|*[!a-zA-Z0-9_-]*)
+      session_id=""
+      git_dir=$(git -C "${REPO_ROOT}" rev-parse --absolute-git-dir 2>/dev/null) || git_dir=""
+      case "${git_dir}" in
+        */worktrees/*) use_key ".worktree.${git_dir##*/}" ;;
+        *) use_key "" ;;
+      esac
       ;;
+    *) use_key ".${client}.${session_id}" ;;
   esac
+}
+
+writable() {
+  mkdir -p "${LOOP_DIR}/marks" 2>/dev/null && (: >>"${LOCK_FILE}") 2>/dev/null
 }
 
 record_codex_transcript() {
@@ -151,78 +168,92 @@ new_window_id() {
 }
 
 open_window() {
-  mkdir -p "${LOOP_DIR}"
-  acquire_lock || {
+  if ! writable || ! acquire_lock; then
     # ロックを取れなければローテーションしない。ここで重ねて開くと窓が二重になる。
     current_window_unsafe || :
     return 0
-  }
-  open_window_locked
+  fi
+  open_window_locked "$(date +%s)"
   release_lock
   printf '%s' "${id}"
 }
 
 open_window_locked() {
-  close_window
-  id=$(new_window_id)
-  mkdir -p "${LOOP_DIR}/marks/${id}"
-  date +%s >>"${LOOP_DIR}/marks/${id}/openedAt"
-  if [ -n "${session_id}" ]; then
-    printf '%s\n' "${session_id}" >"${LOOP_DIR}/marks/${id}/${client}SessionId"
-  fi
-  record_codex_transcript "${id}"
+  opening_at=$1
+  close_window "${opening_at}"
+  create_window "${opening_at}"
   # ポインタは最後に、一時ファイル経由で差し替える。窓の中身が揃う前にポインタだけが
   # 新窓を指す瞬間を作らないため。同一ディレクトリ内の mv は原子的に置き換わる。
   printf '%s\n' "${id}" >"${CURRENT_FILE}.tmp.$$"
   mv "${CURRENT_FILE}.tmp.$$" "${CURRENT_FILE}"
 }
 
+create_window() {
+  id=$(new_window_id)
+  mkdir -p "${LOOP_DIR}/marks/${id}"
+  printf '%s\n' "$1" >>"${LOOP_DIR}/marks/${id}/openedAt"
+  if [ -n "${session_id}" ]; then
+    printf '%s\n' "${session_id}" >"${LOOP_DIR}/marks/${id}/${client}SessionId"
+  fi
+  record_codex_transcript "${id}"
+}
+
 # Stamping the outgoing window is what makes a window a closed interval. Without it the last
 # phase of every window would run to infinity, and no duration could be computed for it.
 close_window() {
-  id=${1:-}
-  if [ -z "${id}" ]; then
-    id=$(current_window_unsafe) || return 0
-  fi
+  id=$(current_window_unsafe) || return 0
   dir="${LOOP_DIR}/marks/${id}"
   [ -d "${dir}" ] || return 0
   [ -f "${dir}/closedAt" ] && return 0
   if [ -f "${dir}/branchObservations" ]; then
-    append_branch_observation "${dir}" closedAt
+    # A hook runs from the checkout the session started in, which need not be where it worked.
+    worked_in=$(last_checkout "${dir}")
+    if [ -d "${worked_in}" ]; then
+      read_branch "${worked_in}" closedAt
+      append_branch_observation "${dir}"
+    fi
   fi
-  date +%s >>"${dir}/closedAt"
+  printf '%s\n' "$1" >>"${dir}/closedAt"
+}
+
+last_checkout() {
+  tail -n 1 "$1/checkouts" 2>/dev/null || :
+}
+
+read_branch() {
+  branch=$(git -C "$1" symbolic-ref --quiet HEAD 2>/dev/null) || branch=-
+  commit=-
+  if [ "$2" = commitAt ]; then
+    commit=$(git -C "$1" rev-parse --verify HEAD 2>/dev/null) || commit=-
+  fi
 }
 
 append_branch_observation() {
-  dir=$1
-  observation_mark=$2
-  branch=$(git -C "${REPO_ROOT}" symbolic-ref --quiet HEAD 2>/dev/null) || branch=-
-  commit=-
-  if [ "${observation_mark}" = commitAt ]; then
-    commit=$(git -C "${REPO_ROOT}" rev-parse --verify HEAD 2>/dev/null) || commit=-
-  fi
-  printf '%s\t%s\n' "${branch}" "${commit}" 2>/dev/null >>"${dir}/branchObservations" || :
+  printf '%s\t%s\n' "${branch}" "${commit}" 2>/dev/null >>"$1/branchObservations" || :
 }
 
+# Each open window is checked before its lock is taken: the pointers of every past session in the
+# clone are here, and a branch switch must not wait on them.
 observe_checkout() {
-  for pointer in "${LOOP_DIR}/current" "${LOOP_DIR}"/current.codex.* "${LOOP_DIR}"/current.claude.*; do
+  for pointer in "${LOOP_DIR}"/current*; do
+    case "${pointer##*/}" in *.tmp.*) continue ;; esac
     [ -f "${pointer}" ] || continue
-    case "${pointer##*/}" in
-      current) session_id="" ;;
-      current.codex.*) client=codex session_id=${pointer##*/current.codex.} ;;
-      current.claude.*) client=claude session_id=${pointer##*/current.claude.} ;;
-      *) continue ;;
-    esac
-    select_current_file
-    [ "${CURRENT_FILE}" = "${pointer}" ] || continue
+    use_key "${pointer##*/current}"
+    works_here || continue
     acquire_lock 1 || continue
-    id=$(current_window_unsafe) || id=""
-    dir="${LOOP_DIR}/marks/${id}"
-    if [ -n "${id}" ] && [ -f "${dir}/branchObservations" ] && ! is_window_closed "${id}"; then
-      append_branch_observation "${dir}" checkout
+    if works_here; then
+      read_branch "${REPO_ROOT}" checkout
+      append_branch_observation "${LOOP_DIR}/marks/${id}"
     fi
     release_lock
   done
+}
+
+works_here() {
+  id=""
+  IFS= read -r id <"${CURRENT_FILE}" || :
+  [ -n "${id}" ] && [ -f "${LOOP_DIR}/marks/${id}/branchObservations" ] && ! is_window_closed "${id}" &&
+    [ "$(last_checkout "${LOOP_DIR}/marks/${id}")" = "${REPO_ROOT}" ]
 }
 
 # 現在の窓を読むだけで、無ければ開かない。診断や一覧のように「見るだけ」の経路が
@@ -257,9 +288,14 @@ is_window_closed() {
 # stamping it would record the open twice.
 stamp_mark() {
   name=$1
-  mkdir -p "${LOOP_DIR}"
+  if ! writable; then
+    stage_mark "${name}"
+    return 0
+  fi
   acquire_lock || return 0
-  id=$(current_window_unsafe) || open_window_locked
+  collect_staged
+  now=$(date +%s)
+  id=$(current_window_unsafe) || open_window_locked "${now}"
   if is_window_closed "${id}"; then
     case "${name}" in
       closedAt)
@@ -267,25 +303,160 @@ stamp_mark() {
         return 0
         ;;
       openedAt)
-        open_window_locked
+        open_window_locked "${now}"
         release_lock
         return 0
         ;;
-      *) open_window_locked ;;
+      *) open_window_locked "${now}" ;;
     esac
   fi
-  dir="${LOOP_DIR}/marks/${id}"
-  mkdir -p "${dir}"
-  if [ "${name}" = closedAt ]; then
-    close_window "${id}"
-  else
-    if [ "${name}" != openedAt ]; then
-      append_branch_observation "${dir}" "${name}"
-    fi
-    date +%s >>"${dir}/${name}"
-  fi
+  case "${name}" in
+    closedAt) close_window "${now}" ;;
+    openedAt) printf '%s\n' "${now}" >>"${LOOP_DIR}/marks/${id}/openedAt" ;;
+    *)
+      read_branch "${REPO_ROOT}" "${name}"
+      write_work_mark "${name}" "${now}"
+      ;;
+  esac
   release_lock
 }
+
+write_work_mark() {
+  dir="${LOOP_DIR}/marks/${id}"
+  mkdir -p "${dir}"
+  [ "$(last_checkout "${dir}")" = "${REPO_ROOT}" ] || printf '%s\n' "${REPO_ROOT}" >>"${dir}/checkouts"
+  append_branch_observation "${dir}"
+  printf '%s\n' "$2" >>"${dir}/$1"
+}
+
+# One file per mark, renamed into place, so writing needs no lock and a reader never sees half.
+stage_mark() {
+  read_branch "${REPO_ROOT}" "$1"
+  mkdir -p "${STAGED_DIR}" 2>/dev/null &&
+    { printf '%s\t%s\n%s\n' "${branch}" "${commit}" "${transcript}" >"${STAGED_DIR}/.$$"; } 2>/dev/null &&
+    mv "${STAGED_DIR}/.$$" "${STAGED_DIR}/$(date +%s).$1.$$" ||
+    echo "打刻の置き場にも一時置き場にも書けないため、打刻しません。" >&2
+}
+
+# The caller holds the lock.
+collect_staged() {
+  [ -d "${STAGED_DIR}" ] || return 0
+  hook_transcript=${transcript}
+  for entry in "${STAGED_DIR}"/*; do
+    [ -f "${entry}" ] && [ ! -L "${entry}" ] || continue
+    staged=${entry##*/}
+    staged_at=${staged%%.*}
+    staged=${staged#*.}
+    staged_name=${staged%%.*}
+    case "${staged_at}" in ''|*[!0-9]*) continue ;; esac
+    is_known "${staged_name}" || continue
+    staged_branch=- staged_commit=- transcript=""
+    {
+      IFS='	' read -r staged_branch staged_commit || :
+      IFS= read -r transcript || :
+    } <"${entry}"
+    file_staged_mark
+    rm -f "${entry}"
+  done
+  transcript=${hook_transcript}
+  rmdir "${STAGED_DIR}" 2>/dev/null || :
+}
+
+file_staged_mark() {
+  current=$(current_window_unsafe) || current=""
+  find_window_at "${staged_at}"
+  case "${staged_name}" in
+    openedAt)
+      if [ -z "${id}" ] || [ "${closed}" = "${staged_at}" ] || { [ "${id}" = "${current}" ] && [ -z "${closed}" ]; }; then
+        open_staged_window
+      fi
+      ;;
+    closedAt)
+      if [ -n "${id}" ] && [ "${id}" = "${current}" ]; then close_window "${staged_at}"; fi
+      ;;
+    *)
+      [ -n "${id}" ] || open_staged_window
+      # A run killed between filing and deleting leaves the entry for the next one.
+      if ! grep -qx "${staged_at}" "${LOOP_DIR}/marks/${id}/${staged_name}" 2>/dev/null; then
+        branch=${staged_branch} commit=${staged_commit}
+        write_work_mark "${staged_name}" "${staged_at}"
+      fi
+      ;;
+  esac
+}
+
+# Sets `id` and `closed` for the window of this session open at $1, and `next_open` for the
+# earliest one opened after it.
+find_window_at() {
+  found="" found_opened=0 found_closed="" next_open=""
+  for opened_file in "${LOOP_DIR}"/marks/*/openedAt; do
+    [ -f "${opened_file}" ] || continue
+    candidate=${opened_file%/openedAt}
+    if [ -n "${session_id}" ]; then
+      owner=""
+      IFS= read -r owner 2>/dev/null <"${candidate}/${client}SessionId" || :
+      [ "${owner}" = "${session_id}" ] || continue
+    else
+      [ "${candidate##*/}" = "${current}" ] || continue
+    fi
+    opened="" closed=""
+    IFS= read -r opened <"${opened_file}" || :
+    [ ! -f "${candidate}/closedAt" ] || IFS= read -r closed <"${candidate}/closedAt" || :
+    if [ "${opened}" -gt "$1" ]; then
+      if [ -z "${next_open}" ] || [ "${opened}" -lt "${next_open}" ]; then next_open=${opened}; fi
+    elif [ "${opened}" -ge "${found_opened}" ] && { [ -z "${closed}" ] || [ "${closed}" -ge "$1" ]; }; then
+      found=${candidate##*/} found_opened=${opened} found_closed=${closed}
+    fi
+  done
+  id=${found} closed=${found_closed}
+}
+
+# A window that a later one already follows must not become the current one again.
+open_staged_window() {
+  if [ -z "${next_open}" ]; then
+    open_window_locked "${staged_at}"
+  else
+    create_window "${staged_at}"
+    printf '%s\n' "${next_open}" >>"${LOOP_DIR}/marks/${id}/closedAt"
+  fi
+}
+
+collect_all() {
+  for STAGED_DIR in "${STAGED_ROOT}"/session*; do
+    [ -d "${STAGED_DIR}" ] || continue
+    staged_key=${STAGED_DIR##*/session}
+    client=codex session_id=""
+    case "${staged_key}" in
+      .codex.*) session_id=${staged_key#.codex.} ;;
+      .claude.*) client=claude session_id=${staged_key#.claude.} ;;
+    esac
+    use_key "${staged_key}"
+    if ! writable || ! acquire_lock; then continue; fi
+    collect_staged
+    release_lock
+  done
+}
+
+last_staged_name() {
+  last=""
+  for entry in "${STAGED_DIR}"/*; do
+    [ -f "${entry}" ] || continue
+    last=${entry##*/}
+    last=${last#*.}
+    last=${last%%.*}
+  done
+  printf '%s' "${last}"
+}
+
+case "${1:-}" in
+  '' | -h | --help | --names) ;;
+  *)
+    [ -n "${GIT_COMMON}" ] || {
+      echo "git のリポジトリを確認できないため、打刻しません。" >&2
+      exit 0
+    }
+    ;;
+esac
 
 select_current_file
 
@@ -303,16 +474,23 @@ case "${1:-}" in
   --checkout)
     observe_checkout
     ;;
+  --collect)
+    collect_all
+    ;;
   --list)
-    id=$(current_window_unsafe) || exit 0
-    dir="${LOOP_DIR}/marks/${id}"
-    [ -d "${dir}" ] || exit 0
+    id=$(current_window_unsafe) || id=""
     for known in ${KNOWN_MARKS}; do
-      file="${dir}/${known}"
-      [ -f "${file}" ] || continue
+      file="${LOOP_DIR}/marks/${id}/${known}"
+      [ -n "${id}" ] && [ -f "${file}" ] || continue
       while IFS= read -r epoch; do
         [ -n "${epoch}" ] && printf '%s %s\n' "${known}" "${epoch}"
       done <"${file}"
+    done
+    for entry in "${STAGED_DIR}"/*; do
+      [ -f "${entry}" ] || continue
+      staged=${entry##*/}
+      name=${staged#*.}
+      printf '%s %s\n' "${name%%.*}" "${staged%%.*}"
     done
     ;;
   --hook)
@@ -348,13 +526,23 @@ case "${1:-}" in
       printf 'export GBP_CLAUDE_SESSION_ID=%s\n' "${session_id}" >>"${CLAUDE_ENV_FILE}" 2>/dev/null || :
     fi
 
+    can_write=0
+    if writable; then
+      can_write=1
+      if [ -d "${STAGED_DIR}" ] && acquire_lock; then
+        collect_staged
+        release_lock
+      fi
+    fi
     id=$(current_window_unsafe) || id=""
-    if [ -n "${id}" ] && ! is_window_closed "${id}"; then
+    if [ "${can_write}" -eq 1 ] && [ -n "${id}" ] && ! is_window_closed "${id}"; then
       record_codex_transcript "${id}"
     fi
     if [ "${2}" = "session-end" ]; then
-      if [ -n "${id}" ] && acquire_lock && [ "$(current_window_unsafe || :)" = "${id}" ]; then
-        close_window
+      if [ "${can_write}" -eq 0 ]; then
+        stage_mark closedAt
+      elif [ -n "${id}" ] && acquire_lock && [ "$(current_window_unsafe || :)" = "${id}" ]; then
+        close_window "$(date +%s)"
       fi
       exit 0
     fi
@@ -379,6 +567,15 @@ case "${1:-}" in
         ;;
     esac
 
+    if [ "${can_write}" -eq 0 ]; then
+      case "$(last_staged_name)" in
+        '') [ -f "${CURRENT_FILE}" ] || [ "${2}" != "session-start" ] || rotate=1 ;;
+        closedAt) [ "${2}" != "session-start" ] || rotate=1 ;;
+        *) [ "${2}" != "session-start" ] || [ "${value}" = clear ] || rotate=0 ;;
+      esac
+      [ "${rotate}" -eq 0 ] || stage_mark openedAt
+      exit 0
+    fi
     if [ "${rotate}" -eq 1 ] || { [ "${2}" = "session-start" ] && [ ! -f "${CURRENT_FILE}" ]; }; then
       open_window >/dev/null
     fi

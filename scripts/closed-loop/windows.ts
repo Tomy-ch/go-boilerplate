@@ -196,7 +196,7 @@ export function substantiveMarks(window: Window): string[] {
  * 実質的な打刻があるか、期間内に活動があれば送ります。活動が観測できないとき
  * （トランスクリプトを渡されない手動実行）は打刻だけで判断し、送らない側へ倒します。
  * 空の窓は公開 issue に恒久的なノイズを残して手作業でしか消せず、送り損ねた窓は
- * 打刻が `tmp/` に残って `closed-loop-report` から見えるからです。
+ * 打刻が置き場に残って `closed-loop-report` から見えるからです。
  */
 export function isSubstantive(
   window: Window,
@@ -215,7 +215,7 @@ export function totalDurationSec(window: Window): number | undefined {
   return closed - opened;
 }
 
-/** 打刻ディレクトリを読む継ぎ目。実体は入口が `fs` から作って渡す。 */
+/** 打刻ディレクトリを読む継ぎ目。`fs` による実体は records.ts の marksReader。 */
 export type MarksReader = {
   readonly listWindowIds: () => readonly string[];
   readonly listFiles: (windowId: string) => readonly string[];
