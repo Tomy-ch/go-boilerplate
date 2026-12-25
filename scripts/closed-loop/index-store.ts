@@ -3,7 +3,7 @@
  *
  * @remarks
  * 索引であって正本ではありません（`docs/design/closed-loop.md`「Where each thing lives」）。
- * 答えるのは 2 つだけ。同じ checkout 内で「この作業は既にどの Feedback Issue に属するか」と、
+ * 答えるのは 2 つだけ。同じ clone の中で「この作業は既にどの Feedback Issue に属するか」と、
  * 送出を再試行できる窓はどれか。
  *
  * 窓を開く／閉じる処理はネットワークの成否に関わらず成功しなければならないので、送出でき

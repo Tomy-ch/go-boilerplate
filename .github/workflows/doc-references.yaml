@@ -16,7 +16,7 @@ jobs:
   doc-references:
     uses: ./.github/workflows/md-lint.yaml
     with:
-      check: ${{ github.event_name == 'pull_request' && 'pull-request' || 'references' }}
+      check: pull-request
     permissions:
       contents: read
       pull-requests: write

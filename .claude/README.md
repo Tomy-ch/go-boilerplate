@@ -88,9 +88,9 @@ read access and writes to the ignored shared-output directory. Check the resolve
 commits as described in [the Graphify Make targets](../.makefiles/README.md#makefilesgraphify-group).
 Pass `--graph graphify-out/shared/graph.json` when querying the downloaded graph.
 The affected wrapper uses the downloaded graph when a local graph is absent. It reports the
-selected graph's `built_at_commit` and the worktree's HEAD on stderr. Matching commits are current.
-A graph built from an ancestor of HEAD is stale. If either commit or its relation is unavailable,
-the wrapper reports unknown. A direct Graphify CLI user can read `built_at_commit` in the selected
+selected graph's `built_at_commit` and the worktree's HEAD on stderr, with one of the five freshness
+values defined in [the Graphify Make targets](../.makefiles/README.md#makefilesgraphify-group).
+A direct Graphify CLI user can read `built_at_commit` in the selected
 graph JSON and compare it to the same HEAD.
 
 To refresh the local structural graph, use `update`. It and the query commands need no API key;

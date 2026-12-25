@@ -19,8 +19,9 @@ import { findByWindow, needsSend, parseIndex, parseWritableIndex, retireCandidat
 import { issueTitle, renderBody, renderObservation, type Observation } from "../issue";
 import { OriginError, readOrigin, viewOrigin } from "../origin";
 import { tryFileLock } from "../lock";
+import { checkoutRecords, cloneRecords, gitCommonDirectory, marksReader, type Records } from "../records";
 import { kindLabels } from "../score";
-import { collectWindows, isSubstantive, phasesOf, representativeAt, windowClient, type MarksReader, type Window } from "../windows";
+import { collectWindows, isSubstantive, phasesOf, representativeAt, windowClient, type Window } from "../windows";
 import { isWindowId, parseSendMode, previewClient, publicSkillCounts } from "./policy";
 import { createdIssue, indexCandidates, matchCandidate, parseAttempt, parseCandidates, parseRepository, type Attempt, type Repository } from "./recovery";
 import { resolveWindowPullRequest } from "./provenance";
@@ -29,25 +30,9 @@ import { sessionFactsFor } from "./transcripts";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 const CODEX_HOME = path.resolve(process.env.CODEX_HOME || path.join(os.homedir(), ".codex"));
-const MARKS_DIR = path.join(REPO_ROOT, "tmp", "closed-loop", "marks");
-const LOCK_FILE = path.join(path.dirname(MARKS_DIR), "send.flock");
-const ATTEMPTS_DIR = path.join(path.dirname(MARKS_DIR), "send-attempts");
-const INDEX_FILE = path.join(REPO_ROOT, ".agents", "private", "closed_loop_index.json");
 const SUMMARY_TIMEOUT_MS = 180_000;
 const SENT_SUMMARY_CLIENTS: ReadonlySet<Client> = new Set(["claude"]);
 const PREVIEW_SUMMARY_CLIENTS: ReadonlySet<Client> = new Set(["claude", "codex"]);
-
-const marksReader: MarksReader = {
-  listWindowIds: () =>
-    fs.existsSync(MARKS_DIR)
-      ? fs
-          .readdirSync(MARKS_DIR, { withFileTypes: true })
-          .filter((e) => e.isDirectory())
-          .map((e) => e.name)
-      : [],
-  listFiles: (id) => fs.readdirSync(path.join(MARKS_DIR, id)),
-  readFile: (id, file) => fs.readFileSync(path.join(MARKS_DIR, id, file), "utf8"),
-};
 
 function missing(error: unknown): boolean {
   return (error as NodeJS.ErrnoException).code === "ENOENT";
@@ -62,17 +47,17 @@ function statOptional(file: string): fs.Stats | undefined {
   }
 }
 
-function checkedDirectory(directory: string): boolean {
-  if (directory === REPO_ROOT) return true;
-  if (!checkedDirectory(path.dirname(directory))) return false;
+function checkedDirectory(base: string, directory: string): boolean {
+  if (directory === base) return true;
+  if (!checkedDirectory(base, path.dirname(directory))) return false;
   const stat = statOptional(directory);
   if (stat === undefined) return false;
   if (!stat.isDirectory()) throw new Error("送出状態のディレクトリが不正です");
   return true;
 }
 
-function readState(file: string): string | undefined {
-  if (!checkedDirectory(path.dirname(file))) return undefined;
+function readState(base: string, file: string): string | undefined {
+  if (!checkedDirectory(base, path.dirname(file))) return undefined;
   const stat = statOptional(file);
   if (stat === undefined) return undefined;
   if (!stat.isFile()) throw new Error("送出状態が通常ファイルではありません");
@@ -85,8 +70,8 @@ function readState(file: string): string | undefined {
   }
 }
 
-function readIndex(): IndexStore {
-  const raw = readState(INDEX_FILE);
+function readIndex({ base, index }: Records): IndexStore {
+  const raw = readState(base, index);
   return raw === undefined ? parseIndex(undefined) : parseWritableIndex(JSON.parse(raw));
 }
 
@@ -103,28 +88,29 @@ function writeState(target: string, value: unknown): void {
   }
 }
 
-function readAttempts(): Map<string, Attempt> {
-  if (!checkedDirectory(ATTEMPTS_DIR)) return new Map();
+function readAttempts(records: Records): Map<string, Attempt> {
+  if (!checkedDirectory(records.base, records.attempts)) return new Map();
   const attempts = new Map<string, Attempt>();
-  for (const file of fs.readdirSync(ATTEMPTS_DIR)) {
+  for (const file of fs.readdirSync(records.attempts)) {
     if (!file.endsWith(".json")) continue;
     const windowId = file.slice(0, -5);
-    const content = readState(path.join(ATTEMPTS_DIR, file));
+    const content = readState(records.base, path.join(records.attempts, file));
     if (content === undefined) throw new Error("送出試行記録を読めません");
     attempts.set(windowId, parseAttempt(content, windowId));
   }
   return attempts;
 }
 
-function attemptPath(id: string): string {
+function attemptPath({ attempts }: Records, id: string): string {
   if (!isWindowId(id)) throw new Error("窓 ID が不正です");
-  return path.join(ATTEMPTS_DIR, `${id}.json`);
+  return path.join(attempts, `${id}.json`);
 }
 
-function acquireSendLock(): number | undefined {
-  checkedDirectory(path.dirname(LOCK_FILE));
-  fs.mkdirSync(path.dirname(LOCK_FILE), { recursive: true });
-  const lock = tryFileLock(LOCK_FILE);
+function acquireSendLock(records: Records): number | undefined {
+  const directory = path.dirname(records.lock);
+  checkedDirectory(records.base, directory);
+  fs.mkdirSync(directory, { recursive: true });
+  const lock = tryFileLock(records.lock);
   if (lock.state === "acquired") return lock.fd;
   if (lock.state === "busy") {
     console.error("別の送出が動いています。完了を待ってください。");
@@ -156,15 +142,17 @@ function runModel(prompt: string): string {
 }
 
 function previewWork(windowId: string, sessionId: string): SendWork | string {
-  const window = collectWindows(marksReader).find(({ id }) => id === windowId);
+  const commonDirectory = gitCommonDirectory(git);
+  const window = [cloneRecords(commonDirectory), checkoutRecords(REPO_ROOT)]
+    .flatMap((records) => collectWindows(marksReader(records))).find(({ id }) => id === windowId);
   const client = previewClient(window, sessionId);
   if (window === undefined || client === undefined) return "指定した窓とセッションが一致しません。";
   const closedAt = representativeAt(window, "closedAt");
   if (closedAt === undefined) return "窓が閉じていません。";
   const transcriptsDir = client === "claude"
-    ? path.join(fs.realpathSync(os.homedir()), ".claude", "projects", REPO_ROOT.replace(/[^a-zA-Z0-9-]/g, "-"))
+    ? path.join(os.homedir(), ".claude", "projects")
     : undefined;
-  return windowWork(window, closedAt, { transcriptsDir, skills: new Set() }) ?? "窓に読める記録がありません。";
+  return windowWork(window, closedAt, { transcriptsDir, commonDirectory, skills: new Set() }) ?? "窓に読める記録がありません。";
 }
 
 function runPreview(windowId: string, sessionId: string): void {
@@ -209,12 +197,13 @@ function declaredSkills(): ReadonlySet<string> {
 
 type SendContext = {
   transcriptsDir?: string;
+  commonDirectory: string;
   skills: ReadonlySet<string>;
 };
 
 function windowWork(window: Window, closedAt: number, context: SendContext): SendWork | undefined {
   const openedAt = representativeAt(window, "openedAt");
-  const transcripts = sessionFactsFor(window, REPO_ROOT, context.transcriptsDir, CODEX_HOME, openedAt, closedAt);
+  const transcripts = sessionFactsFor(window, context.commonDirectory, context.transcriptsDir, CODEX_HOME, openedAt, closedAt);
   if (!isSubstantive(window, transcripts?.facts)) return undefined;
 
   const observation: SendWork["observation"] = {
@@ -261,18 +250,18 @@ function createFeedbackIssue(
   }
 }
 
-function printSendResult(dryRun: boolean, sent: number, pending: number, retired: number, uncertain: number, skipped: number): void {
+function printSendResult(place: string, dryRun: boolean, sent: number, pending: number, retired: number, uncertain: number, skipped: number): void {
   const counts = [`${dryRun ? "送出予定" : "送出"} ${sent} 件`];
   if (pending > 0) counts.push(`作成結果未確定 ${pending} 件`);
   if (retired > 0) counts.push(`旧コメント経路の廃止 ${retired} 件`);
   if (uncertain > 0) counts.push(`Issue 番号不明 ${uncertain} 件（要確認）`);
   if (skipped > 0) counts.push(`中身が無く送らなかった窓 ${skipped} 件`);
-  console.log(counts.join(" / "));
+  console.log(place + counts.join(" / "));
 }
 
-function workWindows(only: string | undefined): Map<string, { window: Window; closedAt: number }> {
+function workWindows(records: Records, only: string | undefined): Map<string, { window: Window; closedAt: number }> {
   const windows = new Map<string, { window: Window; closedAt: number }>();
-  for (const window of collectWindows(marksReader)) {
+  for (const window of collectWindows(marksReader(records))) {
     const closedAt = representativeAt(window, "closedAt");
     if (closedAt !== undefined && (only === undefined || window.id === only)) windows.set(window.id, { window, closedAt });
   }
@@ -285,8 +274,8 @@ type SendWork = {
   events?: readonly Event[];
 };
 
-function collectWork(store: IndexStore, attempts: ReadonlyMap<string, Attempt>, context: SendContext, only?: string) {
-  const windows = workWindows(only);
+function collectWork(records: Records, store: IndexStore, attempts: ReadonlyMap<string, Attempt>, context: SendContext, only?: string) {
+  const windows = workWindows(records, only);
   const work = new Map<string, SendWork | undefined>();
   for (const id of attempts.keys()) {
     if (only === undefined || id === only) work.set(id, undefined);
@@ -326,6 +315,7 @@ function runDrySend(store: IndexStore, work: ReadonlyMap<string, SendWork | unde
 }
 
 type Delivery = {
+  records: Records;
   repository: Repository;
   repo: string;
   candidates: ReturnType<typeof indexCandidates>;
@@ -352,7 +342,7 @@ function startAttempt(id: string, { window, observation, events }: SendWork, sto
     pendingWindow(id, "分類ラベルの一覧を取得できません。次回の送出で作成します。");
     return undefined;
   }
-  const journal = attemptPath(id);
+  const journal = attemptPath(delivery.records, id);
   writeState(journal, { windowId: id, repository: delivery.repository.origin + "/" + delivery.repository.slug });
   const pullRequest = resolveWindowPullRequest(window, observation.closedAt, (args) => gh([...args, "--repo", delivery.repo]));
   const issue = createFeedbackIssue(
@@ -375,7 +365,7 @@ function resumeOrCreate(
 ): IndexStore | undefined {
   const previous = findByWindow(store, id);
   const attempt = attempts.get(id);
-  const file = attempt === undefined ? undefined : attemptPath(id);
+  const file = attempt === undefined ? undefined : attemptPath(delivery.records, id);
   if (attempt !== undefined && attempt.repository !== delivery.repository.origin + "/" + delivery.repository.slug) {
     pendingWindow(id, "試行時と現在の送出先を照合してください。");
     return undefined;
@@ -402,12 +392,12 @@ function resumeOrCreate(
 }
 
 function saveDelivery(store: IndexStore, attempt: string | undefined, issue: number, delivery: Delivery): void {
-  writeState(INDEX_FILE, store);
+  writeState(delivery.records.index, store);
   delivery.claimed.add(issue);
   if (attempt !== undefined) fs.unlinkSync(attempt);
 }
 
-function deliver(store: IndexStore, work: ReadonlyMap<string, SendWork | undefined>, attempts: ReadonlyMap<string, Attempt>,
+function deliver(records: Records, store: IndexStore, work: ReadonlyMap<string, SendWork | undefined>, attempts: ReadonlyMap<string, Attempt>,
   retry: boolean, summarize: boolean, lock: number): [number, number] {
   if (work.size === 0) return [0, 0];
   const repository = parseRepository(viewOrigin(git, gh));
@@ -417,7 +407,7 @@ function deliver(store: IndexStore, work: ReadonlyMap<string, SendWork | undefin
     `repos/${repository.slug}/issues?state=all&per_page=100`,
   ])));
   const claimed = new Set(store.entries.flatMap(({ feedbackIssue }) => feedbackIssue === undefined ? [] : [feedbackIssue]));
-  const delivery: Delivery = { repository, repo, candidates, claimed, summarize, lock };
+  const delivery: Delivery = { records, repository, repo, candidates, claimed, summarize, lock };
   let sent = 0;
   let pending = 0;
   for (const [id, item] of work) {
@@ -431,24 +421,36 @@ function deliver(store: IndexStore, work: ReadonlyMap<string, SendWork | undefin
   return [sent, pending];
 }
 
-function send(lock: number | undefined, summarize: boolean, transcriptsDir?: string, only?: string): void {
+type SendOptions = { summarize: boolean; commonDirectory: string; transcripts?: string; only?: string };
+
+function send(records: Records, lock: number | undefined, { summarize, commonDirectory, transcripts, only }: SendOptions): void {
   const dryRun = lock === undefined;
-  const previous = readIndex();
-  const attempts = readAttempts();
+  const previous = readIndex(records);
+  const attempts = readAttempts(records);
   const store = only === undefined ? retireCandidateComments(previous) : previous;
-  const context: SendContext = { transcriptsDir, skills: declaredSkills() };
-  const { work, skipped } = collectWork(store, attempts, context, only);
+  const context: SendContext = { transcriptsDir: transcripts, commonDirectory, skills: declaredSkills() };
+  const { work, skipped } = collectWork(records, store, attempts, context, only);
   if (only !== undefined && (!work.has(only) || !needsSend(findByWindow(store, only)))) {
     throw new Error("再試行できる未確定の窓を指定してください");
   }
-  if (!dryRun && store !== previous) writeState(INDEX_FILE, store);
+  if (!dryRun && store !== previous) writeState(records.index, store);
   const retired = store.entries.filter((entry) => entry.candidateComment === "retired");
   const uncertain = retired.filter((entry) => entry.feedbackIssue === undefined).length;
   if (dryRun) console.log(`送出先 ${readOrigin(git)}`);
   const [sent, pending] = dryRun
     ? runDrySend(store, work, attempts)
-    : deliver(store, work, attempts, only !== undefined, summarize, lock);
-  printSendResult(dryRun, sent, pending, retired.length, uncertain, skipped);
+    : deliver(records, store, work, attempts, only !== undefined, summarize, lock);
+  printSendResult(records.base === REPO_ROOT ? "以前の置き場: " : "", dryRun, sent, pending, retired.length, uncertain, skipped);
+}
+
+function recordsToSend(commonDirectory: string, only: string | undefined): Records[] {
+  const clone = cloneRecords(commonDirectory);
+  const checkout = checkoutRecords(REPO_ROOT);
+  if (only !== undefined) {
+    const holds = (records: Records) => fs.existsSync(attemptPath(records, only)) || fs.existsSync(path.join(records.marks, only));
+    return [!holds(clone) && holds(checkout) ? checkout : clone];
+  }
+  return fs.existsSync(checkout.marks) || fs.existsSync(checkout.attempts) ? [clone, checkout] : [clone];
 }
 
 function main(): void {
@@ -463,10 +465,13 @@ function main(): void {
     return;
   }
   try {
-    if (mode.mode === "dry-run") return send(undefined, mode.summarize, mode.transcripts);
-    const lock = acquireSendLock();
-    if (lock === undefined) return;
-    send(lock, mode.summarize, mode.transcripts, mode.mode === "retry" ? mode.windowId : undefined);
+    const commonDirectory = gitCommonDirectory(git);
+    const only = mode.mode === "retry" ? mode.windowId : undefined;
+    const options = { summarize: mode.summarize, commonDirectory, transcripts: mode.transcripts, only };
+    for (const records of recordsToSend(commonDirectory, only)) {
+      const lock = mode.mode === "dry-run" ? undefined : acquireSendLock(records);
+      if (mode.mode === "dry-run" || lock !== undefined) send(records, lock, options);
+    }
   } catch (error) {
     if (error instanceof OriginError) console.error(error.message);
     console.error("送出を中断しました。ローカル索引・試行記録の形式と権限、GitHub の接続・一覧を確認してください。");

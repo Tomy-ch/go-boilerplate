@@ -1338,7 +1338,7 @@ func Test_runGate(t *testing.T) {
 			t.Parallel()
 			getenv, c, r := setup(t, scenario{runs: always(), state: steady(openState())}, payload)
 			require.ErrorIs(t, runGate(t.Context(), getenv, tree.run, c), errNotSucceeded)
-			assert.Contains(t, readReport(t, r.summary), "| `go.yaml` | ❌ 起動していません |")
+			assert.Contains(t, readReport(t, r.summary), "| `Go` | ❌ 起動していません |")
 		})
 
 		t.Run("検査が失敗すれば落ちたジョブを要約に書く", func(t *testing.T) {

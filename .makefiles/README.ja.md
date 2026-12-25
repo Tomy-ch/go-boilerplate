@@ -488,15 +488,14 @@ Trivy スキャン）は放置します。ループで回すものではない�
 
 アプリケーションではなく AI 支援開発そのものに奉仕するターゲット群です。Closed Loop のフィードバックサイクルと、[命名規約](#命名規約)で述べた `ai-` ターゲットが書き込むログディレクトリを扱います。
 
-打刻は `.agents/closed-loop/marks.sh` が hook / スキル / git フックから行い、ここのターゲットは読む側と送る側です。コンテナ実行なのは `closed-loop-report` だけで、理由はそれぞれの見に行く先が違うことにあります。report が読む打刻はリポジトリ内にあり既にマウントされていますが、`send` が読むトランスクリプトは利用者のホーム配下にあり、`weekly` が叩く `gh` は利用者の認証を要します。どちらもコンテナからは届きません。
+打刻は `.agents/closed-loop/marks.sh` が hook / スキル / git フックから行い、ここのターゲットは読む側と送る側です。どれもホストで実行します。読むものにコンテナから届かないためです。打刻は Git の共通ディレクトリにあり、linked worktree の外です。トランスクリプトは利用者のホーム配下にあり、`gh` は利用者の認証を要します。実行には、その checkout に `scripts/` の依存が入っている必要があります。
 
 | コマンド | 説明 | 備考 |
 | --- | --- | --- |
-| `make closed-loop-report` | 打刻された開発の窓について、フェーズ区間と異常を報告します。 | `node_tool_runner` コンテナ内で `make closed-loop-report-ci` を呼びます。 |
+| `make closed-loop-report` | 打刻された開発の窓について、フェーズ区間と異常を報告します。 | ホスト上で `scripts/closed-loop` を実行します。 |
 | `make closed-loop-send` | 閉じたが未送出の窓を Feedback Issue へ送ります。 | ホスト上で `.agents/closed-loop/send.sh` を実行します。 |
 | `make closed-loop-send-dry` | 送出せず、送る内容だけを表示します。 | `send.sh --dry-run`。 |
 | `make closed-loop-weekly` | 期間内の Feedback Issue を集計し、そこから挙がる検討課題を並べます。既定の期間は JST で直近に完了した月曜から日曜で、`FROM=` / `TO=` で指定できます。 | ホスト実行。利用者の認証で `gh` を叩くためです。 |
-| `make closed-loop-report-ci` | `tsx scripts/closed-loop` を直接実行します。 | CI 用ターゲット |
 | `make clean-ai-logs` | `tmp/ai-logs/` を削除します。`make ai-<target>` がコンソールへ出さずに退避した出力の置き場です。 | このディレクトリは gitignore 済みで worktree ごとに独立するため、影響は実行したチェックアウトに限られます。 |
 
 ## `.makefiles/graphify` 系
@@ -514,9 +513,23 @@ make graphify-source-branch
 make graphify-fetch
 ```
 
-`GRAPHIFY_BRANCH` が最優先です。指定がなければ、現在の公開ブランチを使い、worktree から同一リポジトリの open PR のベースをたどり、PR がなければその worktree の公開 `origin` upstream を使います。detached HEAD、PR が一意に決まらない場合、循環、照会失敗のときは、ブランチの明示が必要です。通常のソースターゲットはブランチを標準出力へ出します。`ai-` ラッパーはそれを `tmp/ai-logs/graphify-source-branch.txt` に保存します。
+`GRAPHIFY_BRANCH` が最優先です。指定がなければ、現在の公開ブランチを使い、worktree から同一リポジトリの open PR のベースをたどり、PR がなければその worktree の公開 `origin` upstream を使います。detached HEAD、PR が一意に決まらない場合、循環、照会失敗のときは、ブランチの明示が必要です。明示するブランチは、上の公開対象のどれかでなければなりません。それ以外の値は、GitHub へ照会する前に失敗します。通常のソースターゲットはブランチを標準出力へ出します。`ai-` ラッパーはそれを `tmp/ai-logs/graphify-source-branch.txt` に保存します。
 
-グラフを照会する前に、fetch が表示したブランチが worktree のベースと一致することを確認してください。`graphify-out/shared/provenance.json` は、検証済みのソースコミット、実際にグラフを生成したコミット、確認できた場合はセマンティックコミットを記録します。鮮度はこれらのコミットを worktree のベースと比べて判断します。ダウンロードは Actions の run ID を表示し、無視対象の `graphify-out/shared/` 配下へグラフを書き込みます。ダウンロードに失敗しても以前のコピーは残ります。成果物が残っていなければ、公開ブランチに対して Graphify Sync をディスパッチし、モデルなしで構造を再生成してください。直近の run の照会が使える seed なしに上限へ達したとき、手動の Sync は構造から始められます。push で起動した Sync はその場合は停止するので、古い run にある使える seed が黙って捨てられることはありません。Graphify Extract にはこの例外がないため、照会が上限に達したときは先に Sync をディスパッチしてください。セマンティック情報を更新する手動の経路は引き続き Extract です。
+グラフを照会する前に、fetch が表示したブランチが worktree のベースと一致することを確認してください。`graphify-out/shared/provenance.json` は、検証済みのソースコミット、実際にグラフを生成したコミット、確認できた場合はセマンティックコミットを記録します。ダウンロードは Actions の run ID と HEAD に対するグラフの鮮度を表示し、無視対象の `graphify-out/shared/` 配下へグラフを書き込みます。新しい run に使える成果物がなければ、飛ばした run とその理由を表示します。ダウンロードに失敗しても以前のコピーは残ります。
+
+鮮度は、グラフを生成したコミットを HEAD と比べた結果です。
+
+| 値 | 意味 |
+| --- | --- |
+| `一致` | グラフは HEAD から作られています。 |
+| `古い` | グラフは HEAD の祖先から作られています。 |
+| `先行` | グラフは HEAD の子孫から作られています。 |
+| `分岐` | どちらのコミットも、もう一方の祖先ではありません。 |
+| `不明` | コミットが手元にない、Git が 2 つを比べられない、または浅い clone でどちらも祖先と確かめられません。 |
+
+`provenance.json` は `version` を持ちます。version 2 では、グラフを作ったツールの版 `graphifyVersion` と、生成元の情報を書いた UTC の時刻 `generatedAt` が加わりました。この時刻は表示用で、鮮度には使いません。version 1 の成果物も引き続き読めます。その version より前のチェックアウトは成果物を拒否しますが、ベースブランチを取り込めば解決します。プロジェクトがセマンティック層を持たない場合、`promptPin`、`semanticCommit`、`semanticDiffBaseCommit` は null です。この層を外すには、ピンのファイルを削除し、どのモードでもピンを必須とする `graphify-check` を変更します。
+
+成果物が残っていなければ、公開ブランチに対して Graphify Sync をディスパッチし、モデルなしで構造を再生成してください。直近の run の照会が使える seed なしに上限へ達したとき、手動の Sync は構造から始められます。push で起動した Sync はその場合は停止するので、古い run にある使える seed が黙って捨てられることはありません。Graphify Extract にはこの例外がないため、照会が上限に達したときは先に Sync をディスパッチしてください。セマンティック情報を更新する手動の経路は引き続き Extract です。
 
 ローカルで走らせるのは既定ではなく逃げ道です。抽出の実体は自分のアシスタントセッションでの `/graphify --update` であり、プロジェクトではなく*あなたの*プラン枠を消費します。make はアシスタントのコマンドを呼び出せないので、そのための make ターゲットは意図的に存在しません。ローカル実行が更新するのは自分の作業コピーです。マニフェストがファイルごとに `ast_hash` と `semantic_hash` を持つのはまさにこのためで、決定的な側は何度走ってもセマンティック側に判を押しません。保留中のドキュメント作業は隠されるのではなく積み上がります。`make graphify-pending` はその蓄積を読み、ファイル数ではなく変更行数で報告します。誤字修正と書き直された ADR とでは、再抽出の手間が同じではないからです。
 

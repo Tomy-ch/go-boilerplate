@@ -1,18 +1,18 @@
 #!/usr/bin/env -S tsx
 // 開発の窓とセッションを読み、期間ぶんの決定論的な事実を報告する。
 //
-// トランスクリプトは利用者のホーム配下にあり、tool-runner コンテナからは見えない。だから
-// 読み先は既定を持たせず --transcripts で明示的に渡す。窓を閉じるときに送出する経路は
-// ホストで動くのでそこから渡し、渡されなければ窓の報告だけを出す。
+// セッションの記録は、--transcripts / --codex を渡したときだけ読む。渡さなければ窓の報告だけを出す。
 //
 // 使い方:
 //   tsx scripts/closed-loop [--from YYYY-MM-DD] [--to YYYY-MM-DD]
 //                           [--transcripts <dir>] [--codex <dir>] [--json]
 
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { checkoutRecords, cloneRecords, gitCommonDirectory, marksReader } from "./records";
 import { resolvePeriod } from "./report";
 import { sessionReport } from "./session-report";
 import {
@@ -22,11 +22,9 @@ import {
   stampCount,
   totalDurationSec,
   MARK_ORDER,
-  type MarksReader,
 } from "./windows";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
-const MARKS_DIR = path.join(REPO_ROOT, "tmp", "closed-loop", "marks");
 const SKILLS_DIR = path.join(REPO_ROOT, ".claude", "skills");
 
 function flag(name: string): string | undefined {
@@ -34,17 +32,7 @@ function flag(name: string): string | undefined {
   return i >= 0 ? process.argv[i + 1] : undefined;
 }
 
-const marksReader: MarksReader = {
-  listWindowIds: () =>
-    fs.existsSync(MARKS_DIR)
-      ? fs
-          .readdirSync(MARKS_DIR, { withFileTypes: true })
-          .filter((e) => e.isDirectory())
-          .map((e) => e.name)
-      : [],
-  listFiles: (id) => fs.readdirSync(path.join(MARKS_DIR, id)),
-  readFile: (id, file) => fs.readFileSync(path.join(MARKS_DIR, id, file), "utf8"),
-};
+const git = (args: string[]) => execFileSync("git", args, { cwd: REPO_ROOT, encoding: "utf8" });
 
 const declaredSkills = fs.existsSync(SKILLS_DIR)
   ? fs
@@ -55,7 +43,8 @@ const declaredSkills = fs.existsSync(SKILLS_DIR)
   : [];
 
 const period = resolvePeriod(flag("from"), flag("to"), Math.floor(Date.now() / 1000));
-const windows = collectWindows(marksReader);
+const windows = [cloneRecords(gitCommonDirectory(git)), checkoutRecords(REPO_ROOT)]
+  .flatMap((records) => collectWindows(marksReader(records)));
 const report = sessionReport(flag("transcripts"), flag("codex"), period, declaredSkills);
 const { summary, inputs, uncalledSkills: uncalled } = report;
 
