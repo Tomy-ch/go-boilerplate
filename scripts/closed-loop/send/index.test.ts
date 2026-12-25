@@ -77,6 +77,10 @@ const context = name === "claude" ? {
 fs.appendFileSync(process.env.CALLS, JSON.stringify({ name, args, ...context }) + "\\n");
 if (name === "git") {
   if (args[0] === "ls-tree") process.stdout.write(".claude/skills/known/SKILL.md\\0");
+  else if (args.join(" ") === "remote get-url origin") {
+    if (process.env.SCENARIO === "no-origin") process.exit(2);
+    console.log(process.env.SCENARIO === "ssh-alias" ? "git@github-work:team/fixture.git" : "git@example.invalid:team/fixture.git");
+  }
   else console.log("feature/later");
 }
 if (name === "gh") {
@@ -85,6 +89,7 @@ if (name === "gh") {
   const scenario = process.env.SCENARIO;
   const issueUrl = "https://example.invalid/team/fixture";
   if (process.cwd() !== process.env.FIXTURE_ROOT) process.exit(8);
+  if (args[0] === "repo" && args[2] !== "example.invalid/team/fixture") process.exit(9);
   if (args[0] === "repo") console.log(JSON.stringify({ url: issueUrl }));
   if (args[0] === "pr") console.log(JSON.stringify([
     { number: 17, headRefName: "feature/fixture", isCrossRepository: false, createdAt: new Date(170000).toISOString(), closedAt: null },
@@ -243,7 +248,7 @@ describe("Closed-loop 送出 CLI", () => {
     expect(JSON.parse(fs.readFileSync(index, "utf8")).entries[0].feedbackIssue).toBe(321);
     expect(fs.existsSync(lock)).toBe(false);
     expect(recordedCalls().map(({ name, args }) => [name, ...args.slice(0, 2)]))
-      .toEqual([["git", "ls-tree", "-rz"], ["gh", "repo", "view"], ["gh", "api", "--hostname"], ["claude", "-p", "--model"], ["gh", "label", "list"], ["gh", "pr", "list"], ["gh", "issue", "create"]]);
+      .toEqual([["git", "ls-tree", "-rz"], ["git", "remote", "get-url"], ["gh", "repo", "view"], ["gh", "api", "--hostname"], ["claude", "-p", "--model"], ["gh", "label", "list"], ["gh", "pr", "list"], ["gh", "issue", "create"]]);
   });
 
   it("既定は手元の要約と分類を計測値に添え、会話の原文を載せない", () => {
@@ -306,9 +311,9 @@ describe("Closed-loop 送出 CLI", () => {
     expect(invoke(["--transcripts", transcripts, "--no-summary"]).status).toBe(0);
     const calls = recordedCalls();
     expect(calls.map(({ name, args: argv }) => [name, ...argv.slice(0, 2)]))
-      .toEqual([["git", "ls-tree", "-rz"], ["gh", "repo", "view"], ["gh", "api", "--hostname"], ["gh", "pr", "list"], ["gh", "issue", "create"]]);
-    expect(calls[3].args).toEqual(expect.arrayContaining(["--head=feature/fixture", "--repo", "example.invalid/team/fixture"]));
-    const write = calls[4];
+      .toEqual([["git", "ls-tree", "-rz"], ["git", "remote", "get-url"], ["gh", "repo", "view"], ["gh", "api", "--hostname"], ["gh", "pr", "list"], ["gh", "issue", "create"]]);
+    expect(calls[4].args).toEqual(expect.arrayContaining(["--head=feature/fixture", "--repo", "example.invalid/team/fixture"]));
+    const write = calls[5];
     const body = write.args[7];
     expect(calls[2].args).toEqual([
       "api", "--hostname", "example.invalid", "--paginate", "--slurp", "repos/team/fixture/issues?state=all&per_page=100",
@@ -361,9 +366,24 @@ describe("Closed-loop 送出 CLI", () => {
   it("送出予定はモデルにも GitHub にも接続せず索引を書かない", () => {
     const result = invoke(["--transcripts", transcripts, "--dry-run"]);
     expect(result.status).toBe(0);
+    expect(result.stdout).toContain("送出先 example.invalid/team/fixture");
     expect(result.stdout).toContain("送出予定 1 件");
-    expect(recordedCalls().map(({ name }) => name)).toEqual(["git"]);
+    expect(recordedCalls().map(({ name }) => name)).toEqual(["git", "git"]);
     expect(fs.existsSync(index)).toBe(false);
+  });
+
+  it.each([
+    { scenario: "no-origin", reason: "origin がありません" },
+    { scenario: "ssh-alias", reason: "SSH の別名" },
+  ])("送出先を origin から決められなければ理由を出し GitHub に接続しない ($scenario)", ({ scenario, reason }) => {
+    for (const args of [["--dry-run"], ["--no-summary"]]) {
+      const result = invoke(args, false, scenario);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(reason);
+    }
+    expect(recordedCalls().some(({ name }) => name === "gh")).toBe(false);
+    expect(fs.existsSync(index)).toBe(false);
+    expect(fs.existsSync(attempts)).toBe(false);
   });
 
   it("同じ checkout で並行した別の Claude セッションを送出に含めない", () => {
@@ -686,7 +706,7 @@ describe("Closed-loop 送出 CLI", () => {
     const result = invoke(["--transcripts", transcripts, "--dry-run"]);
     expect(result.status).toBe(0);
     expect(result.stdout).toContain("送出予定 2 件");
-    expect(recordedCalls().map(({ name }) => name)).toEqual(["git"]);
+    expect(recordedCalls().map(({ name }) => name)).toEqual(["git", "git"]);
     expectNoWrites();
   });
 

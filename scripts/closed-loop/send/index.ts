@@ -17,6 +17,7 @@ import { fileURLToPath } from "node:url";
 import type { Client, Event } from "../events";
 import { findByWindow, needsSend, parseIndex, parseWritableIndex, retireCandidateComments, upsert, type IndexStore } from "../index-store";
 import { issueTitle, renderBody, renderObservation, type Observation } from "../issue";
+import { OriginError, readOrigin, viewOrigin } from "../origin";
 import { kindLabels } from "../score";
 import { collectWindows, isSubstantive, phasesOf, representativeAt, windowClient, type MarksReader, type Window } from "../windows";
 import { isWindowId, parseSendMode, previewClient, publicSkillCounts } from "./policy";
@@ -183,6 +184,10 @@ function acquireSendLock(): boolean {
 
 function gh(args: string[]): string {
   return execFileSync("gh", args, { cwd: REPO_ROOT, encoding: "utf8", maxBuffer: 32 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"] }).trim();
+}
+
+function git(args: string[]): string {
+  return execFileSync("git", args, { cwd: REPO_ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
 }
 
 function runModel(prompt: string): string {
@@ -450,7 +455,7 @@ function saveDelivery(store: IndexStore, attempt: string | undefined, issue: num
 function deliver(store: IndexStore, work: ReadonlyMap<string, SendWork | undefined>, attempts: ReadonlyMap<string, Attempt>,
   retry: boolean, summarize: boolean): [number, number] {
   if (work.size === 0) return [0, 0];
-  const repository = parseRepository(gh(["repo", "view", "--json", "url"]));
+  const repository = parseRepository(viewOrigin(git, gh));
   const repo = repository.host + "/" + repository.slug;
   const candidates = indexCandidates(parseCandidates(gh([
     "api", "--hostname", repository.host, "--paginate", "--slurp",
@@ -483,6 +488,7 @@ function send(dryRun: boolean, summarize: boolean, transcriptsDir?: string, only
   if (!dryRun && store !== previous) writeState(INDEX_FILE, store);
   const retired = store.entries.filter((entry) => entry.candidateComment === "retired");
   const uncertain = retired.filter((entry) => entry.feedbackIssue === undefined).length;
+  if (dryRun) console.log(`送出先 ${readOrigin(git)}`);
   const [sent, pending] = dryRun
     ? runDrySend(store, work, attempts)
     : deliver(store, work, attempts, only !== undefined, summarize);
@@ -512,7 +518,8 @@ function main(): void {
         fs.rmdirSync(LOCK_DIR);
       }
     }
-  } catch {
+  } catch (error) {
+    if (error instanceof OriginError) console.error(error.message);
     console.error("送出を中断しました。ローカル索引・試行記録の形式と権限、GitHub の接続・一覧を確認してください。");
     process.exitCode = 1;
   }

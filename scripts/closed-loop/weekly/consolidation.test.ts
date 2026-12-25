@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { renderIntegrationBody } from "../integration";
-import { renderObservation } from "../issue";
+import { IMPROVEMENT_SECTION, renderBody, renderObservation } from "../issue";
 import { consolidationStatus, runConsolidation } from "./consolidation";
 
 const repository = "https://github.com/example/feedback";
@@ -37,14 +37,18 @@ let directory: string;
 beforeEach(() => { directory = mkdtempSync(path.join(os.tmpdir(), "closed-loop-test-")); });
 afterEach(() => { rmSync(directory, { recursive: true, force: true }); });
 
-function weeklyCommand(args: string[], destinations?: object[][], feedback: object[][] | "failed" = [[]]) {
+const claudeInput = () => path.join(directory, "claude-input");
+const ghCalls = () => readFileSync(path.join(directory, "gh-calls"), "utf8").trim().split("\n");
+
+function weeklyCommand(args: string[], destinations?: object[][], feedback: object[][] | "failed" = [[]],
+  origin = "https://github.com/example/feedback.git") {
   const calls = path.join(directory, "gh-calls");
   const feedbackFile = path.join(directory, "feedback.json");
   writeFileSync(feedbackFile, JSON.stringify(feedback === "failed" ? [[]] : feedback));
   writeFileSync(path.join(directory, "gh"), `#!/bin/sh
 printf '%s %s\\n' "$1" "$2" >> "$FAKE_GH_CALLS"
 case "$1 $2" in
-  'repo view') printf '%s\\n' '{"url":"https://github.com/example/feedback"}' ;;
+  'repo view') test "$3" = 'github.com/example/feedback' && printf '%s\\n' '{"url":"https://github.com/example/feedback"}' ;;
   'api --hostname')
     test "$3 $4 $5" = 'github.com --paginate --slurp' || exit 1
     case "$6" in
@@ -58,12 +62,20 @@ case "$1 $2" in
   'issue view') test "$3 $4 $5" = '--repo github.com/example/feedback 7' && printf '%s\\n' '{"state":"OPEN","comments":[]}' ;;
   'issue comment') test "$3 $4 $5 $6" = '--repo github.com/example/feedback 7 --body' ;;
   'issue close') test "$3 $4 $5 $6 $7" = '--repo github.com/example/feedback 7 --reason duplicate' ;;
-  'issue list') test -n "$FAKE_GH_FEEDBACK" && printf '%s\\n' "$FAKE_GH_FEEDBACK" ;;
   *) exit 1 ;;
 esac
 `, { mode: 0o700 });
   writeFileSync(path.join(directory, "git"), `#!/bin/sh
-test "$*" = 'rev-parse --path-format=absolute --git-common-dir' && printf '%s\\n' "$FAKE_GIT_DIR"
+test "$(pwd -P)" = "$FAKE_REPO_ROOT" || exit 1
+case "$*" in
+  'rev-parse --path-format=absolute --git-common-dir') printf '%s\\n' "$FAKE_GIT_DIR" ;;
+  'remote get-url origin') test -n "$FAKE_GIT_ORIGIN" && printf '%s\\n' "$FAKE_GIT_ORIGIN" ;;
+  *) exit 1 ;;
+esac
+`, { mode: 0o700 });
+  writeFileSync(path.join(directory, "claude"), `#!/bin/sh
+cat > "$FAKE_CLAUDE_INPUT"
+exit 1
 `, { mode: 0o700 });
   const entry = fileURLToPath(new URL("./index.ts", import.meta.url));
   const output = execFileSync(process.execPath, ["--import", import.meta.resolve("tsx"), entry, ...args], {
@@ -77,9 +89,12 @@ test "$*" = 'rev-parse --path-format=absolute --git-common-dir' && printf '%s\\n
       FAKE_GH_FEEDBACK: feedbackFile,
       FAKE_GH_FAILED: feedback === "failed" ? "yes" : "no",
       FAKE_GIT_DIR: directory,
+      FAKE_GIT_ORIGIN: origin,
+      FAKE_REPO_ROOT: realpathSync(fileURLToPath(new URL("../../..", import.meta.url))),
+      FAKE_CLAUDE_INPUT: claudeInput(),
     },
   });
-  return { output, calls: readFileSync(calls, "utf8").trim().split("\n") };
+  return { output, calls: ghCalls() };
 }
 
 describe("runConsolidation", () => {
@@ -432,7 +447,7 @@ describe("consolidationStatus", () => {
       const { output, calls } = weeklyCommand([]);
 
       expect(output).toContain("Feedback Issue 0 件");
-      expect(calls).toEqual(["repo view", "api --hostname", "repo view", "api --hostname"]);
+      expect(calls).toEqual(["repo view", "api --hostname", "api --hostname"]);
     });
 
     it("統合先の完了日を使い、再開中と重複クローズを着地から除く", () => {
@@ -462,7 +477,7 @@ describe("consolidationStatus", () => {
         issues: 1,
         reevaluations: [{ key: "skill", landedIssue: 100, recurred: [8], due: true }],
       });
-      expect(calls).toEqual(["repo view", "api --hostname", "repo view", "api --hostname"]);
+      expect(calls).toEqual(["repo view", "api --hostname", "api --hostname"]);
     });
 
     it("201件目を含む全ページを集計し、範囲外と PR を混ぜない", () => {
@@ -486,6 +501,33 @@ describe("consolidationStatus", () => {
 
     it("ページの取得に失敗した場合は正常な集計を返さない", () => {
       expect(() => weeklyCommand(["--json"], undefined, "failed")).toThrow("page failed");
+    });
+
+    it("統合は201件目の開いた Issue も材料にする", () => {
+      const issue = (number: number, closed_at: string | null) => ({
+        number, title: "feedback", closed_at, created_at: "2026-01-01T00:00:00Z", state_reason: null, labels: [],
+        body: renderBody({ windowId: `w${number}`, client: "claude", phases: [] }, { [IMPROVEMENT_SECTION]: "手順を直す" }),
+      });
+      const rows = Array.from({ length: 200 }, (_, index) => issue(index + 1, "2026-01-02T00:00:00Z"));
+
+      expect(() => weeklyCommand(["--consolidate"], [[]], [rows.slice(0, 100), rows.slice(100), [issue(201, null)]])).toThrow();
+
+      expect(readFileSync(claudeInput(), "utf8").match(/^## Feedback #\d+$/gm)).toEqual(["## Feedback #201"]);
+    });
+
+    it("統合の材料を読み切れなければモデルにも書き込みにも進まない", () => {
+      expect(() => weeklyCommand(["--consolidate"], [[]], "failed")).toThrow("page failed");
+
+      expect(readdirSync(directory)).not.toContain("claude-input");
+      expect(ghCalls().filter((call) => call.startsWith("issue "))).toEqual([]);
+    });
+
+    it.each(["", "git@github-work:example/feedback.git"])("origin から宛先を決められなければ統合も集計も始めない (%j)", (origin) => {
+      for (const args of [["--consolidate"], []]) {
+        expect(() => weeklyCommand(args, [[]], [[]], origin)).toThrow("origin");
+      }
+
+      expect(readdirSync(directory)).not.toContain("gh-calls");
     });
 
     it("ステータス表示は統合の指定が併記されても保存計画を作らない", () => {
