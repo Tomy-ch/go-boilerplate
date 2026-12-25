@@ -160,6 +160,7 @@ Exclusion ADR（意図的な「X はしない」）は、リポジトリセッ�
 | [0113](0113-outbox-payload-kinds-and-parity-declaration.ja.md) | outbox payload の種別を宣言させ、snapshot は集約とのフィールド対応を検査する | accepted |
 | [0114](0114-predicate-defined-set-writes-on-commandservice.ja.md) | 対象行が述語でしか名指しできない書き込みを CommandService に認める | accepted |
 | [0115](0115-isolate-release-image-signing.ja.md) | リリースイメージの署名を特権ビルドから分離する | accepted |
+| [0116](0116-declared-ci-gate.ja.md) | pull request に必要な検査を宣言から決める | accepted |
 
 フロントマターフィールド: `status`、`date`、`deciders`、`supersedes` / `superseded-by`、`tags`。
 Consequences は MADR 標準に従う（`Positive` / `Negative`; 任意で `Neutral`）。

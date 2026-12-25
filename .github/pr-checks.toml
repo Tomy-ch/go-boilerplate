@@ -53,6 +53,7 @@ paths = [
 ]
 
 [check."bearer.yaml"]
+removable = "ライセンスの条件が合わない利用先は、手順に沿って手で外す"
 paths = [
   ".github/actions/setup-mise/**",
   "mise.toml",
@@ -84,6 +85,7 @@ paths = [
 ]
 
 [check."code-ql.yaml"]
+removable = "make setup-remove-licensed-scanners が外す"
 paths = [
   ".github/workflows/code-ql.yaml",
   ".github/codeql/**",
@@ -151,6 +153,7 @@ paths = [
 always = "どの言語のファイルも 1 つの規則で読むので、どの変更でも結果が変わり得る"
 
 [check."doc-language-removal-check.yaml"]
+removable = "文書の言語を選ぶ道具が、自分の検査ごと外す"
 paths = [
   ".github/actions/setup-mise/**",
   "mise.toml",
@@ -305,6 +308,7 @@ paths = [
 ]
 
 [check."graphify-check.yaml"]
+removable = "Graphify を使わない利用先は、グラフごと外す"
 paths = [
   "graphify-out",
   "graphify-out/**",
@@ -349,6 +353,7 @@ paths = [
 ]
 
 [check."licensed-scanners-removal-check.yaml"]
+removable = "make setup-remove-licensed-scanners が、自分の検査ごと外す"
 paths = [
   ".github/actions/setup-mise/**",
   ".github/workflows/licensed-scanners-removal-check.yaml",
@@ -516,6 +521,7 @@ paths = [
 
 # sample-api:begin
 [check."sample-removal-check.yaml"]
+removable = "make setup-remove-sample-api が、自分の検査ごと外す"
 paths = [
   ".github/workflows/sample-removal-check.yaml",
   "scripts/app-boot-check.sh",
@@ -577,9 +583,11 @@ paths = [
 always = "秘密情報はどのファイルにも混ざり得る"
 
 [check."setup-scripts-check.yaml"]
+removable = "初期化の道具が、自分の検査ごと外す"
 always = "初期化の道具はリポジトリ全体を書き換えるので、どのファイルの変更でも壊れ得る"
 
 [check."sonarqube.yaml"]
+removable = "make setup-remove-licensed-scanners が外す"
 paths = [
   ".github/workflows/sonarqube.yaml",
   "sonar-project.properties",
@@ -679,6 +687,7 @@ paths = [
 
 # sample-api:begin
 [check."withdrawal-archive-journey.yaml"]
+removable = "make setup-remove-sample-api が、サンプルの API ごと外す"
 paths = [
   ".github/workflows/withdrawal-archive-journey.yaml",
   ".github/egress.toml",
@@ -718,6 +727,7 @@ paths = [
 ]
 
 [check."zap-api-scan.yaml"]
+removable = "DAST を使わない利用先は、手順に沿って手で外す"
 paths = [
   ".github/workflows/zap-api-scan.yaml",
   ".github/zap/**",
