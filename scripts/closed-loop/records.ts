@@ -23,24 +23,15 @@ export function loopDirectory(commonDirectory: string): string {
   return path.join(commonDirectory, "gbp-closed-loop");
 }
 
-function recordsIn(base: string, directory: string, index: string): Records {
+export function cloneRecords(commonDirectory: string): Records {
+  const directory = loopDirectory(commonDirectory);
   return {
-    base, index,
+    base: commonDirectory,
     marks: path.join(directory, "marks"),
     attempts: path.join(directory, "send-attempts"),
     lock: path.join(directory, "send.flock"),
+    index: path.join(directory, "index.json"),
   };
-}
-
-export function cloneRecords(commonDirectory: string): Records {
-  const directory = loopDirectory(commonDirectory);
-  return recordsIn(commonDirectory, directory, path.join(directory, "index.json"));
-}
-
-/** checkout ごとに記録していたときの置き場。新しい打刻は入らず、残った窓を読むためだけにある。 */
-export function checkoutRecords(checkout: string): Records {
-  return recordsIn(checkout, path.join(checkout, "tmp", "closed-loop"),
-    path.join(checkout, ".agents", "private", "closed_loop_index.json"));
 }
 
 export function marksReader({ marks }: Records): MarksReader {

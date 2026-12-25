@@ -12,7 +12,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { checkoutRecords, cloneRecords, gitCommonDirectory, marksReader } from "./records";
+import { cloneRecords, gitCommonDirectory, marksReader } from "./records";
 import { resolvePeriod } from "./report";
 import { sessionReport } from "./session-report";
 import {
@@ -43,8 +43,7 @@ const declaredSkills = fs.existsSync(SKILLS_DIR)
   : [];
 
 const period = resolvePeriod(flag("from"), flag("to"), Math.floor(Date.now() / 1000));
-const windows = [cloneRecords(gitCommonDirectory(git)), checkoutRecords(REPO_ROOT)]
-  .flatMap((records) => collectWindows(marksReader(records)));
+const windows = collectWindows(marksReader(cloneRecords(gitCommonDirectory(git))));
 const report = sessionReport(flag("transcripts"), flag("codex"), period, declaredSkills);
 const { summary, inputs, uncalledSkills: uncalled } = report;
 
