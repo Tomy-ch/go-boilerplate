@@ -551,7 +551,10 @@ and [`.github/zap`](../../.github/zap), then drop the scanner action's entry fro
 [`.github/actions-pin.toml`](../../.github/actions-pin.toml) and the `zap-api-scan.yaml:dast` job
 section from [`.github/egress.toml`](../../.github/egress.toml) — `make pin-actions-check` and
 `make egress-check` both fail on an entry no workflow claims, so neither one can be forgotten
-silently. There is no enable / disable switch and there will not be one: keeping it means keeping
+silently. Also remove the two `DAST` entries from
+[`scan-issue-report.yaml`](../../.github/workflows/scan-issue-report.yaml), the `workflow_run` list and
+`targets`; `licensed-scanners-removal-check.yaml` fails on a leftover, but only while you keep that
+check. There is no enable / disable switch and there will not be one: keeping it means keeping
 it, and a scanner left configured-but-off is one nobody reads and nobody maintains.
 
 The `dast` environment profile is not part of that deletion. It names an execution context rather

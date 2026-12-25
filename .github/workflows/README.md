@@ -168,7 +168,7 @@ All three rules live in one check rather than three, because they are not three 
 |App Boot Check|`app-di-startup-check.yaml`|Verify the application server starts successfully with DB|
 |Job Boot Check|`job-boot-check.yaml`|Verify the job entrypoint boots and rejects an unknown job|
 |Worker Boot Check|`worker-boot-check.yaml`|Verify the worker entrypoint boots (DI / DB) and rejects an unknown worker|
-|Outbox Relay Boot Check|`outbox-relay-boot-check.yaml`|Verify the outbox relay boots (DI / DB) on the realtime channel and shuts down cleanly|
+|Outbox Relay Boot Check|`outbox-relay-boot-check.yaml`|Verify the outbox relay boots (DI / DB) on each channel (`realtime` / `http`) and shuts down cleanly|
 |Dockerfile Lint|`docker-lint.yaml`|Run hadolint on Dockerfiles (via go_tool_runner)|
 |Markdown and Document References|`doc-references.yaml`, `md-lint.yaml`|Run reference and skill checks on every PR. On Markdown or formatting-tool changes, use the same job for markdownlint and Mermaid validation.|
 |Commitlint|`commitlint.yaml`|Lint every commit message the PR adds to the base branch — the route the `commit-msg` hook cannot cover|
@@ -336,6 +336,7 @@ Being outside the OSI definition is not what makes Bearer unusual here — CodeQ
 | the `aqua:Bearer/bearer` line in [`mise.toml`](../../mise.toml) | `make tool-cooldown-gate` reads the pin from here |
 | the `[job."bearer.yaml:bearer"]` section in [`.github/egress.toml`](../egress.toml) | `make egress-check` fails on a job section with no matching workflow |
 | the `[check."bearer.yaml"]` section in [`.github/pr-checks.toml`](../pr-checks.toml) | `make pr-checks-check` fails on a section with no matching workflow |
+| the two `Bearer Scan` entries in [`scan-issue-report.yaml`](scan-issue-report.yaml) — the `workflow_run` list and `targets` | `licensed-scanners-removal-check.yaml` fails on a registered name no workflow has. If that check is already gone, nothing notices a leftover |
 | the `bearer.yaml` rows in this file and its `README.ja.md` translation — timeout table, Security table, trigger matrix, weekly rotation, overlapping surfaces — and this section | `make md-lint` checks the pair, not the rows |
 
 `make pin-actions-check` needs nothing done to it as long as every action `bearer.yaml` used is still referenced elsewhere; it fails on a lockfile entry nothing references, so check that first if it goes red. The `level` defaulting in the summary step goes with the workflow: it exists because Bearer omits `level` from every result, and jq raises a runtime error on the sort key rather than falling through to `//`.
@@ -359,6 +360,7 @@ What the script takes with each product, and what has to survive:
 | the lockfile entries in [`.github/actions-pin.toml`](../actions-pin.toml) that nothing else references | `github/codeql-action` — every other workflow that uploads SARIF references it |
 | the rows and prose in this file and its `README.ja.md` translation | the rows of every scanner that stays |
 | `.github/codeql/**` for CodeQL | — |
+| the two `CodeQL Scan` entries in [`scan-issue-report.yaml`](scan-issue-report.yaml) | the entries of every scanner that stays |
 
 The lockfile rule is not a list of exceptions: the script counts references in the workflows that remain and deletes an entry only when the count reaches zero. The `github/codeql-action` entry is the case that shows why counting beats a list — it is registered with CodeQL, but every scanner that publishes SARIF calls `upload-sarif` from that same action, so removing CodeQL leaves the entry in place where a fixed list would have taken it. `actions/download-artifact` stays for the same reason: Sonar's report job uses it, and so does the `open-pr` job of `auto-generate-docs.yaml`. `make pin-actions-check`, `make egress-check` and `make pr-checks-check` all fail on an orphan, which is what turns a missed entry into a red run rather than a silent leftover.
 
