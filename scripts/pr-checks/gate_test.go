@@ -509,8 +509,8 @@ func Test_gate_judge(t *testing.T) {
 
 		t.Run("取り消された検査は成功に数えない", func(t *testing.T) {
 			t.Parallel()
-			cancelled := testRun("a.yaml", statusCompleted, "cancelled") //nolint:misspell // GitHub API の値
-			got := g.judge([]workflowRun{cancelled}, openState())
+			stopped := testRun("a.yaml", statusCompleted, "cancelled") //nolint:misspell // GitHub API の値
+			got := g.judge([]workflowRun{stopped}, openState())
 			assert.Len(t, got.failed, 1)
 		})
 
