@@ -11,7 +11,7 @@ import (
 )
 
 func TestNew(t *testing.T) {
-	t.Run("正常系", func(t *testing.T) { //nolint:paralleltest // t.Setenv/t.Chdir使用のため並列化不可
+	t.Run("正常系", func(t *testing.T) {
 		t.Run("configに必要な環境変数が全て設定されている場合", func(t *testing.T) { //nolint:paralleltest // t.Setenv/t.Chdir使用のため並列化不可
 			setEnvVarsForTesting(t)
 			//nolint:dupl // Config の全フィールドを網羅比較するための構造体リテラルであり、mock 側期待値との重複は不可避
@@ -172,7 +172,7 @@ func TestNew(t *testing.T) {
 			assert.Equal(t, expected, actual)
 		})
 
-		t.Run("DB_DRIVERの有無と値によらずDB設定が変わらないこと", func(t *testing.T) { //nolint:paralleltest // t.Setenv使用のため並列化不可
+		t.Run("DB_DRIVERの有無と値によらずDB設定が変わらないこと", func(t *testing.T) {
 			setEnvVarsForTesting(t)
 			restoreEnvAfterTest(t)
 			require.NoError(t, os.Unsetenv("DB_DRIVER"))
@@ -180,7 +180,7 @@ func TestNew(t *testing.T) {
 			unset, err := New()
 			require.NoError(t, err)
 
-			t.Run("DB_DRIVERがpgxの場合", func(t *testing.T) { //nolint:paralleltest // t.Setenv使用のため並列化不可
+			t.Run("DB_DRIVERがpgxの場合", func(t *testing.T) {
 				t.Setenv("DB_DRIVER", "pgx")
 
 				actual, err := New()
@@ -189,7 +189,7 @@ func TestNew(t *testing.T) {
 				assert.Equal(t, unset.database, actual.database)
 			})
 
-			t.Run("DB_DRIVERが未対応のmysqlの場合", func(t *testing.T) { //nolint:paralleltest // t.Setenv使用のため並列化不可
+			t.Run("DB_DRIVERが未対応のmysqlの場合", func(t *testing.T) {
 				t.Setenv("DB_DRIVER", "mysql")
 
 				actual, err := New()
@@ -198,7 +198,7 @@ func TestNew(t *testing.T) {
 				assert.Equal(t, unset.database, actual.database)
 			})
 
-			t.Run("DB_DRIVERが空文字の場合", func(t *testing.T) { //nolint:paralleltest // t.Setenv使用のため並列化不可
+			t.Run("DB_DRIVERが空文字の場合", func(t *testing.T) {
 				t.Setenv("DB_DRIVER", "")
 
 				actual, err := New()
@@ -207,7 +207,7 @@ func TestNew(t *testing.T) {
 				assert.Equal(t, unset.database, actual.database)
 			})
 
-			t.Run("DB_DRIVERが大文字のPGXの場合", func(t *testing.T) { //nolint:paralleltest // t.Setenv使用のため並列化不可
+			t.Run("DB_DRIVERが大文字のPGXの場合", func(t *testing.T) {
 				t.Setenv("DB_DRIVER", "PGX")
 
 				actual, err := New()
@@ -216,7 +216,7 @@ func TestNew(t *testing.T) {
 				assert.Equal(t, unset.database, actual.database)
 			})
 
-			t.Run("DB_DRIVERが前後に空白を含むpgxの場合", func(t *testing.T) { //nolint:paralleltest // t.Setenv使用のため並列化不可
+			t.Run("DB_DRIVERが前後に空白を含むpgxの場合", func(t *testing.T) {
 				t.Setenv("DB_DRIVER", " pgx ")
 
 				actual, err := New()
