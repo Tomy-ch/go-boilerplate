@@ -103,6 +103,20 @@ func Test_workflowSet_inspect(t *testing.T) {
 			assert.Contains(t, problems[0].Error(), "b.yaml: scan")
 		})
 
+		t.Run("何も待たずに pull request の外でだけ動く job は、呼び出し先にあっても、理由では通さない", func(t *testing.T) {
+			t.Parallel()
+			w := withJobs("a.yaml", "  scan:\n"+scheduled)
+			problems := setOf(w).inspect(w, reason)
+			require.Len(t, problems, 1)
+			require.ErrorIs(t, problems[0], errJobElsewhere)
+			assert.Contains(t, problems[0].Error(), "a.yaml: scan")
+			w = withJobs("a.yaml", "  scan:\n    uses: ./.github/workflows/b.yaml\n")
+			problems = setOf(w, withJobs("b.yaml", "  deep:\n"+scheduled)).inspect(w, reason)
+			require.Len(t, problems, 1)
+			require.ErrorIs(t, problems[0], errJobElsewhere)
+			assert.Contains(t, problems[0].Error(), "b.yaml: deep")
+		})
+
 		t.Run("必ず走る job と無い job に書いた理由を、名前の順に弾く", func(t *testing.T) {
 			t.Parallel()
 			w := withJobs("a.yaml", "  scan:\n    runs-on: x\n")
@@ -263,13 +277,6 @@ func Test_jobGraph_skip(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
-
-		t.Run("何も待たない定期実行の job は、主の検査が飛ばされたものと数える", func(t *testing.T) {
-			t.Parallel()
-			skip := newJobGraph([]job{{name: "a", condition: scheduleOnly}}).skip("a")
-			assert.False(t, skip.elsewhere)
-			assert.NotEmpty(t, skip.cause)
-		})
 
 		t.Run("飛ばされうる job を間接に待つ job も、飛ばされうると数える", func(t *testing.T) {
 			t.Parallel()

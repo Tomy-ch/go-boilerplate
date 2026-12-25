@@ -44,6 +44,7 @@ const (
 	errPathGone          checkError = "宣言の path が実在しません"
 	errJobForm           checkError = "job の書き方を読み取れません（字下げは 2 と 4 にし、if は 1 行で書いてください）"
 	errJobSkipped        checkError = "pull request で飛ばされうる job があります"
+	errJobElsewhere      checkError = "pull request で決して走らない job が、ほかの job を待っていません"
 	errJobTolerant       checkError = "失敗しても成功になる job があります"
 	errSkipUnused        checkError = "要らない skippableJobs があります"
 	errConcurrency       checkError = "古い run を取り消す concurrency がありません"

@@ -64,7 +64,8 @@ To add a check, write the workflow with an empty `pull_request:` key, add its en
 
 - a `paths` list that does not match the workflow's own file, or that misses the mise configuration when the workflow uses `setup-mise`
 - an entry of `paths` that does not exist, unless `absentPaths` gives the reason. A path without a wildcard must name a file, and a pattern must start in an existing directory
-- a job that a pull request can skip, unless `skippableJobs` gives the reason. A job is also skipped when one it waits for through `needs` is, and the jobs of a called workflow are checked too, under the name of the job that calls it. A job that runs only on other events, such as a notification, needs no reason when it waits for another job
+- a job that a pull request can skip, unless `skippableJobs` gives the reason. A job is also skipped when one it waits for through `needs` is, and the jobs of a called workflow are checked too, under the name of the job that calls it.
+- a job that runs only on other events, unless it waits for another job, as a notification does. No reason excuses it
 - a job with `continue-on-error`, because its failure leaves the run successful.
 - a `jobs` block in a form the check cannot read, such as an `if:` over several lines
 - any other key under `pull_request`, such as `types` or `paths-ignore`

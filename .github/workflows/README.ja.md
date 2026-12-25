@@ -41,7 +41,8 @@
 
 - workflow 自身のファイルに当たらない `paths`、または `setup-mise` を使うのに mise の設定に当たらない `paths`
 - `paths` のうち実在しないもの。`absentPaths` に理由があれば通す。記号の無い path はファイルを指し、パターンは実在するディレクトリから始まらなければならない
-- pull request で飛ばされうる job。`skippableJobs` に理由があれば通す。`needs` で待つ job が飛ばされると、待つ側も飛ばされる。呼び出す workflow の job も、呼び出す側の job の名前で調べる。通知のようにほかの event でだけ走る job は、別の job を待っていれば理由が要らない
+- pull request で飛ばされうる job。`skippableJobs` に理由があれば通す。`needs` で待つ job が飛ばされると、待つ側も飛ばされる。呼び出す workflow の job も、呼び出す側の job の名前で調べる。
+- ほかの event でだけ走る job。通知のように別の job を待っていれば通す。理由を書いても通らない
 - `continue-on-error` を付けた job。失敗しても run が成功のままになるため
 - 複数行の `if:` など、この検査が読めない形で書いた `jobs`
 - `types` や `paths-ignore` など、`pull_request` の下のほかのキー

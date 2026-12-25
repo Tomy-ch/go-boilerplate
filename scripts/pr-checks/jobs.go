@@ -98,6 +98,9 @@ func (s workflowSet) examine(w workflow, callers []string) ([]skippableJob, []er
 		}
 		skip := graph.skip(j.name)
 		switch {
+		case skip.elsewhere && len(j.needs) == 0:
+			problems = append(problems, &detailError{errJobElsewhere, w.name + ": " + j.name + ": " + skip.cause +
+				"（pull request でも走るように直すか、検査の job を needs で待ってください）"})
 		case skip.elsewhere:
 		case skip.cause != "":
 			skippable = append(skippable, skippableJob{job: j.name, cause: skip.cause})
@@ -145,7 +148,6 @@ func (g *jobGraph) skip(name string) jobSkip {
 	}
 	g.skips[name] = jobSkip{cause: "needs が循環しています"}
 	v := classify(j.condition)
-	v.elsewhere = v.elsewhere && len(j.needs) > 0
 	for _, need := range j.needs {
 		if v.cause == "" && g.skip(need).cause != "" {
 			v.cause = "needs の " + need + " が pull request で走らないことがあります"
