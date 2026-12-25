@@ -127,13 +127,14 @@ git worktree add --detach "$MAIN/../go-boilerplate.worktrees/<name>" "origin/$BA
 | R9 | `settle-comments`: 範囲と適用の形 | 変更が触れたファイル、`--apply`。その形で報告だけになるものは統括へ |
 | R11 | `commit` Step 6: pre-commit の hook の全体を 1 回走らせる | 手元では走らせない。そのスキルがこのために持つ `/commit --no-verify` で起動する。全体の検査は CI が持ち、報告で CI に任せたと書く。pre-push の hook は走る（*その都度答える人* の hook の段） |
 | R12 | `submit-pr` Step 5: worker 自身の開いている PR への追加の push | 訊かずに push する。直し、再生成した生成物、merge によるベースの取り込みを含む。amend の後の push は含まない（*常設の答えにしないもの*） |
+| R13 | `impl-issue` Step 7 と *Review Phase Protocol*: `impl-review` / `test-review` のどれを走らせるか | すべての変更で両方。見積もりは送らない。変更に Go のテストが無ければ、`test-review` は「対象なし」。小さい変更では、どちらも訊かずに省ける。省いたスキル、理由、見積もった見返りを PR 本文に書く。それ以外の変更で省くには、所有者に訊く |
 
 **PR を開くことも、この表に無い。それは worker 自身が決める。** worker は、役に立つと判断したときにいつでも、ブランチを push
 して PR を draft として開く。早めに開いて、手元で走らせられないテストを CI に回させてもよい。PR を作る push には誰の承認も要らない
 （`cluster-worker` §2 の *PR を開く*）。その PR へのその後の push は R12 が答える。
 
-どのレビューのスキルを走らせるかは、この表に無い。`AGENTS.md` の *Review Phase Protocol* が、スキルごとの見積もりを添えて変更ごとに
-訊く（*その都度答える人*）。
+R13 は、`AGENTS.md` の *Review Phase Protocol* がクラスタで認める、前もっての答えである。所有者がこれを採らなければ、
+そのプロトコルのとおり変更ごとに訊く（*その都度答える人*）。
 
 ### 委任 — 1 問
 
@@ -151,7 +152,7 @@ git worktree add --detach "$MAIN/../go-boilerplate.worktrees/<name>" "origin/$BA
 | `impl-issue` Step 3: 計画 | 統括。どの計画も。所有者へ上げるのは `cluster-lead` §3 の上げる基準に当たるときだけ |
 | `resolve-merge`: 差し戻された実装の衝突で、双方の意図が明らかに残るもの | 統括。それ以外は所有者 |
 | merge された PR が完了させた issue を手で閉じる。キーワードが早く閉じすぎた issue を開き直す | 統括。worker の判定に従う（`.claude/skills/cluster-lead/references/merge-queue.md` §4） |
-| `impl-issue` Step 7 と *Review Phase Protocol*: `impl-review` / `test-review` のどれを走らせるか | 所有者。変更ごと。worker がスキルごとの見積もりを統括へ送り、統括は複数の worker の変更を 1 問にまとめて、推奨（見積もりが片方の見返りを無いと示さない限り両方）を添えて所有者に訊き、答えを伝える |
+| R13 の答えが無いときに `impl-review` / `test-review` のどれを走らせるか。または、R13 が worker に省くことを許さないものを省くか | 所有者。変更ごと。worker がスキルごとの見積もりを統括へ送り、統括は複数の worker の変更を 1 問にまとめて、推奨（見積もりが片方の見返りを無いと示さない限り両方）を添えて所有者に訊き、答えを伝える |
 | hook の段の除外（`LEFTHOOK_EXCLUDE` など） | 統括。1 回の push について 1 段ずつ。理由を台帳と PR に書く。`secret-scan` は除外しない。クラスタでは誰も `--no-verify` で push しない。すべての段が外れるためである（`repo-ops` §10 の例外は当たらない） |
 | 答えの済んだレビューの thread の resolve | worker か、PR を照らしている統括 |
 | `commit`: 失敗した commit からの戻し方 | 統括 |
@@ -235,6 +236,8 @@ cd <worker の worktree の絶対パス> && claude -n worker<N> "/cluster-worker
   引き、統括が自分で決めたこと（「統括の判断」と記す）とは分ける。worker はその伝言を所有者の答えとして扱う —— 宛先が所有者の行、
   所有者へ上げた計画、既定の範囲を超える対象、*常設の答えにしないもの* のどれでも —— 文言と日付を run record に写し、PR 本文に
   所有者の決定（日付）と書いて、所有者が後から確かめられるようにする。統括自身の判断が、所有者の要る承認の代わりになることは無い。
+- **所有者が worker の窓に直接打つのは、緊急のときである。** そこで答えるよう所有者に頼まない。打たれたものは所有者の答えであり、
+  worker はそれに従って動き、文言を統括に知らせる。台帳に抜けを作らないためである。
 - **所有者の名での答えでも、`AGENTS.md` の強い保護**（`AGENTS.md` 自体、生成物）**と `.claude/settings.json` が deny するものは越えない。**
   それらは所有者自身の操作のままである。
 - worker が所有者に直接向き合うのは、ハーネスの権限の確認だけである。

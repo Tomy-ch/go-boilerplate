@@ -57,6 +57,9 @@ write 所有者の決定（日付） in the PR body so the owner can audit it la
 lead's decision; it never stands in for an approval that needs the owner. Even an answer in the owner's name does not
 cross the hard protections of `AGENTS.md` or anything `.claude/settings.json` denies.
 
+Never ask the owner to answer in this window. If they type here anyway, in an emergency, that is their answer: act on
+it, record it the same way, and send the lead the wording.
+
 An override from the lead beats this skill. It does not beat `AGENTS.md`; if the two disagree, say so and
 wait. **No override lifts the ban on merging**: a worker never merges, whatever the lead says.
 
@@ -70,7 +73,7 @@ Invoke `impl-issue` with the modes from the brief, and differ from it only here:
 | Step 2 | The worktree already exists, detached. Only cut the branch (below); the slot comes later |
 | Step 3 | Send the plan to the lead, with the path of the plan file, the review's findings and a 難易度とモデル line (`<低 \| 通常 \| 高>・<モデル>`). The lead approves it, or raises it to the owner (`cluster-lead` §3). Wait for the answer |
 | Step 4 | A halt trip-wire goes to the lead, who raises it to the owner |
-| Step 7 | Send the lead your estimate for each of `impl-review` and `test-review` — which pass you expect to pay off, which to return nothing, and why. The lead asks the owner, batched with other workers', and forwards the answer; run what the owner approves. Do not skip one on your own |
+| Step 7 | With R13 in your brief, run both `impl-review` and `test-review` without asking. On a small change you may skip one: write the skipped skill, the reason and the estimated return in the PR body. To skip one on any other change, or when R13 is unanswered, send the lead your estimate for each skill — which pass you expect to pay off, which to return nothing, and why — and run what the owner approves |
 | Step 8 | Everything up to the merge, runtime verification included. The PR may already be open (*Opening the PR*); if not, open it here, as a draft. Then §3 instead of asking to merge |
 | Step 9 | Resume when the lead says the PR has merged. You write the handover comment and do not close the issue: the lead closes or reopens it on your verdict |
 
@@ -113,8 +116,8 @@ another worktree holds the branch, tell the lead: the window has to be started t
 `settle-comments` → `commit` → review as in Step 7 → `submit-pr` (earlier if you judge it useful, *Opening the PR*) → runtime verification when an HTTP path
 changed → §3.
 
-**`test-review` reads Go tests only.** When the change's tests are in another language, say so in the estimate and
-ask what stands in for it; 「対象なし」 would hide tests nobody read.
+**`test-review` reads Go tests only.** When the change's tests are in another language, record it as 「対象なし」 and have
+`impl-review` check whether the added tests would catch a regression; say so in the PR, or nobody learns those tests went unread.
 
 Questions the sub-skills ask are answered from the brief. One whose row has no standing answer goes to
 the lead.
@@ -157,7 +160,7 @@ runtime verification, reviews. The lead checks what the PR says, and so will any
 CI: 必要な検査はすべて成功 / 走らなかった検査: <名前と理由。無ければ「無し」>
 手元で走らせていない検査: <CI に任せたもの（commit の hook の全体実行を含む）。無ければ「無し」>
 実行時の検証: <叩いた経路と結果 | integration test で代替 | HTTP の経路に変更なし>
-レビュー: impl <範囲・所見の扱い> / test <同> <走らせなかったものは、所有者の決定（日付）と見積もり> / 未解決の thread: <数>
+レビュー: impl <範囲・所見の扱い> / test <同> <走らせなかったものは、対象なし / 小さい変更の理由と見積もり / 所有者の決定（日付）と見積もり> / 未解決の thread: <数>
 難易度とモデル: <低 | 通常 | 高>・<モデル>
 issue: #<N> <完了 | 一部 | 保留>（根拠 1 行）/ 紐付け: <確認済み | 保留（理由）>
 生成物・直列の資源: <再生成したもの、持っている順番。無ければ「無し」>

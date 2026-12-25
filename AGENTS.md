@@ -107,6 +107,12 @@ only place its subject is audited: `/impl-review` owns no test lens and no comme
 *asking*, not in the skills. **This holds inside a pipeline too** — a skill that drives an issue to a
 merged PR asks these two questions at its review phase rather than choosing for the user, and has
 already run the comment pass as part of implementing.
+
+**In an agent cluster, the user may answer these questions in advance.** An advance answer that runs
+both skills on every change counts as the per-change answer, and no estimate is asked for. The cluster
+skills carry this answer as the default; the user may give a different answer for a cluster. On a small
+change, either one may be skipped without asking: record the skipped skill, the reason and the estimated
+return in the pull request body. To skip one on any other change, ask the user.
 <!-- boilerplate-only:end -->
 
 ## Layer Rules
