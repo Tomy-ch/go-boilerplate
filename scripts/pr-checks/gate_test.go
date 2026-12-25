@@ -878,6 +878,24 @@ func Test_reporter_verdict(t *testing.T) {
 			r := reporter{summary: filepath.Join(t.TempDir(), "missing", "summary")}
 			require.ErrorIs(t, r.verdict(verdict{}, selection{}, ""), os.ErrNotExist)
 		})
+
+		t.Run("失敗した検査のファイル名の改行で注釈を増やさせない", func(t *testing.T) {
+			r := newTestReporter(t)
+			logged := captureLog(t)
+			run := testRun("a.yaml", statusCompleted, "failure")
+			run.Path = workflowDir + "/a\n::error::b.yaml"
+			require.ErrorIs(t, r.verdict(verdict{failed: []workflowRun{run}}, selection{}, ""), errNotSucceeded)
+			assert.Equal(t, "::error::a ::error::b.yaml concluded failure: https://example.com/a.yaml\n", logged.String())
+		})
+
+		t.Run("終わらない検査のファイル名の改行で注釈を増やさせない", func(t *testing.T) {
+			r := newTestReporter(t)
+			logged := captureLog(t)
+			run := testRun("a.yaml", "queued", "")
+			run.Path = workflowDir + "/a\n::error::b.yaml"
+			require.ErrorIs(t, r.verdict(verdict{unfinished: []workflowRun{run}}, selection{}, ""), errNotSucceeded)
+			assert.Equal(t, "::error::a ::error::b.yaml has not finished: https://example.com/a.yaml\n", logged.String())
+		})
 	})
 }
 
@@ -940,6 +958,13 @@ func Test_verdict_waiting(t *testing.T) {
 			t.Parallel()
 			assert.Empty(t, verdict{succeeded: []workflowRun{passed("a.yaml")}}.waiting())
 		})
+
+		t.Run("ファイル名の改行でログの行を増やさせない", func(t *testing.T) {
+			t.Parallel()
+			run := testRun("a.yaml", "queued", "")
+			run.Path = workflowDir + "/a\n::error::b.yaml"
+			assert.Equal(t, "a ::error::b.yaml", verdict{unfinished: []workflowRun{run}}.waiting())
+		})
 	})
 }
 
@@ -986,6 +1011,14 @@ func Test_gate_failureDetails(t *testing.T) {
 			t.Parallel()
 			g, _ := newTestGate(t, scenario{})
 			assert.Empty(t, g.failureDetails(t.Context(), nil))
+		})
+
+		t.Run("ファイル名で見出しを崩させない", func(t *testing.T) {
+			t.Parallel()
+			g, _ := newTestGate(t, scenario{})
+			run := failed[0]
+			run.Path = workflowDir + "/a`\nb.yaml"
+			assert.Contains(t, g.failureDetails(t.Context(), []workflowRun{run}), "### [`a' b.yaml`](https://example.com/a.yaml)\n")
 		})
 	})
 
