@@ -38,6 +38,12 @@ check. It gives no result, passing or failing, in its first two minutes, because
 appearing. A required check with no run five minutes after the gate starts fails by name. The gate
 reads workflow runs only, because anyone who can push can write a commit status or a check run.
 
+**Which runs belong to a pull request.** Every declared check names its runs after the pull request
+number, the base and the action that started them. The gate counts only the runs on its head commit
+that carry its own number and its base, and takes the latest one of each workflow, identified by its
+file. A run whose name it cannot read does not count, so a check with no matching run fails as one
+that never started.
+
 **Removing a check.** A pull request cannot delete the workflow of a check that its base declares,
 even when the check would not start for that pull request. The exception is a check the base
 already marks `removable`; the gate then names it in a warning. The checks that a project is
@@ -50,9 +56,9 @@ they entered that branch, and the mark may not have reached the promotion target
 therefore names a deleted check in a warning instead of failing. Every check that remains is
 judged as in any other pull request.
 
-**Changing the base.** Changing the base by hand invalidates the runs created before the change.
-When GitHub changes the base automatically, because the parent of a stacked pull request was
-merged, the earlier runs still count.
+**Changing the base.** Changing the base by hand invalidates the runs created before the change, even
+when the base is later changed back. When GitHub changes the base automatically, because the parent
+of a stacked pull request was merged, the runs named after the earlier base still count.
 
 ## Consequences
 
@@ -71,6 +77,7 @@ merged, the earlier runs still count.
   split. Only when it cannot be split does an administrator lift the `ci-gate` requirement to merge
   it, because every other pull request can merge without the gate until the requirement is restored.
 - The gate reports the first failure it sees. A check that fails later shows only in its own result.
+- The Actions list shows the pull request number and the base instead of the pull request title.
 - The gate needs a checkout and a Go toolchain.
 
 ### What the gate does not catch
@@ -87,9 +94,9 @@ merged, the earlier runs still count.
 - **The moments after a manual base change.** A gate already running can pass before GitHub lists
   the change. The gate started by the change decides again and normally cancels the earlier one.
   A run whose creation was delayed past the change is counted as well.
-- **Several open pull requests on one head commit.** A run does not reliably say which pull
-  request it belongs to. The gate requires every run on that head to succeed, but does not notice
-  when only its own pull request's run is missing.
+- **A pull request that forges a run name.** The workflow comes from the pull request, so its runs
+  can claim another number and base. This matters when both pull requests share a head commit.
+- **Pull requests from forks.** The run names have not been tried on one.
 
 ## Alternatives Considered
 
@@ -101,6 +108,16 @@ This needs no declaration. It cannot see a check that did not start.
 
 One result would then name every failure. The gate would also hold a runner until the slowest check
 finished, although its result could no longer change.
+
+### Read the pull request from the run
+
+GitHub lists pull requests on each run. With several open on one head commit, every run lists all of
+them, so the list does not say which one started it.
+
+### Require every run on the head commit to succeed
+
+No run name would be needed. A pull request would then fail for a check that another one started,
+and would not notice that its own run was missing.
 
 ### Let a pull request state that it removes a check
 
