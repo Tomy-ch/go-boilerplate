@@ -18,6 +18,7 @@ import type { Client, Event } from "../events";
 import { findByWindow, needsSend, parseIndex, parseWritableIndex, retireCandidateComments, upsert, type IndexStore } from "../index-store";
 import { issueTitle, renderBody, renderObservation, type Observation } from "../issue";
 import { OriginError, readOrigin, viewOrigin } from "../origin";
+import { tryFileLock } from "../lock";
 import { kindLabels } from "../score";
 import { collectWindows, isSubstantive, phasesOf, representativeAt, windowClient, type MarksReader, type Window } from "../windows";
 import { isWindowId, parseSendMode, previewClient, publicSkillCounts } from "./policy";
@@ -29,11 +30,10 @@ import { sessionFactsFor } from "./transcripts";
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 const CODEX_HOME = path.resolve(process.env.CODEX_HOME || path.join(os.homedir(), ".codex"));
 const MARKS_DIR = path.join(REPO_ROOT, "tmp", "closed-loop", "marks");
-const LOCK_DIR = path.join(path.dirname(MARKS_DIR), "send.lock");
+const LOCK_FILE = path.join(path.dirname(MARKS_DIR), "send.flock");
 const ATTEMPTS_DIR = path.join(path.dirname(MARKS_DIR), "send-attempts");
 const INDEX_FILE = path.join(REPO_ROOT, ".agents", "private", "closed_loop_index.json");
 const SUMMARY_TIMEOUT_MS = 180_000;
-const STALE_LOCK_MS = 30 * 60 * 1000;
 const SENT_SUMMARY_CLIENTS: ReadonlySet<Client> = new Set(["claude"]);
 const PREVIEW_SUMMARY_CLIENTS: ReadonlySet<Client> = new Set(["claude", "codex"]);
 
@@ -121,65 +121,16 @@ function attemptPath(id: string): string {
   return path.join(ATTEMPTS_DIR, `${id}.json`);
 }
 
-function trySendLock(): boolean {
-  try {
-    fs.mkdirSync(LOCK_DIR);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-    return false;
-  }
-  try {
-    fs.writeFileSync(path.join(LOCK_DIR, "pid"), String(process.pid), { flag: "wx", mode: 0o600 });
-    return true;
-  } catch (error) {
-    fs.rmdirSync(LOCK_DIR);
-    throw error;
-  }
-}
-
-function lockOwner(): { pid?: number; state: "alive" | "dead" | "unknown" } {
-  const pid = Number(readState(path.join(LOCK_DIR, "pid")));
-  if (!Number.isSafeInteger(pid) || pid <= 0) return { state: "unknown" };
-  try {
-    process.kill(pid, 0);
-    return { pid, state: "alive" };
-  } catch (error) {
-    return { pid, state: (error as NodeJS.ErrnoException).code === "ESRCH" ? "dead" : "unknown" };
-  }
-}
-
 function acquireSendLock(): boolean {
-  checkedDirectory(path.dirname(LOCK_DIR));
-  fs.mkdirSync(path.dirname(LOCK_DIR), { recursive: true });
-  const recovery = `${LOCK_DIR}.recovery`;
-  if (statOptional(recovery) === undefined && trySendLock()) return true;
-  const lock = statOptional(LOCK_DIR);
-  if (lock?.isDirectory() && Date.now() - lock.mtimeMs <= STALE_LOCK_MS) return false;
-  try {
-    fs.mkdirSync(recovery);
-  } catch {
-    console.error("送出回復ロックを確認してください。送出と gh が停止していることを確認してから残留ロックを退避してください。");
-    return false;
+  checkedDirectory(path.dirname(LOCK_FILE));
+  fs.mkdirSync(path.dirname(LOCK_FILE), { recursive: true });
+  const state = tryFileLock(LOCK_FILE);
+  if (state === "busy") console.error("別の送出が動いています。完了を待ってください。");
+  if (state === "unavailable") {
+    console.error("flock も lockf も使えないため、送出しません。");
+    process.exitCode = 1;
   }
-  try {
-    const current = statOptional(LOCK_DIR);
-    if (current === undefined) return trySendLock();
-    const owner = current.isDirectory() ? lockOwner() : { state: "unknown" as const };
-    if (owner.state === "alive") {
-      console.error(`送出ロックの所有者 (pid ${owner.pid}) が動作中です。送出であれば完了を待ち、別のプロセスであれば残留ロックを退避してください。`);
-      return false;
-    }
-    if (current.ino !== lock?.ino || !current.isDirectory() || Date.now() - current.mtimeMs <= STALE_LOCK_MS
-      || owner.state !== "dead") {
-      console.error("送出ロックの所有者を確認してください。送出と gh が停止していることを確認してから残留ロックを退避してください。");
-      return false;
-    }
-    fs.unlinkSync(path.join(LOCK_DIR, "pid"));
-    fs.rmdirSync(LOCK_DIR);
-    return trySendLock();
-  } finally {
-    fs.rmdirSync(recovery);
-  }
+  return state === "acquired";
 }
 
 function gh(args: string[]): string {
@@ -509,15 +460,7 @@ function main(): void {
   try {
     if (mode.mode === "dry-run") return send(true, mode.summarize, mode.transcripts);
     if (!acquireSendLock()) return;
-    try {
-      send(false, mode.summarize, mode.transcripts, mode.mode === "retry" ? mode.windowId : undefined);
-    } finally {
-      const owner = path.join(LOCK_DIR, "pid");
-      if (readState(owner) === String(process.pid)) {
-        fs.unlinkSync(owner);
-        fs.rmdirSync(LOCK_DIR);
-      }
-    }
+    send(false, mode.summarize, mode.transcripts, mode.mode === "retry" ? mode.windowId : undefined);
   } catch (error) {
     if (error instanceof OriginError) console.error(error.message);
     console.error("送出を中断しました。ローカル索引・試行記録の形式と権限、GitHub の接続・一覧を確認してください。");
