@@ -49,7 +49,7 @@ const (
 	errMergeCommit       checkError = "merge commit の第 2 の親が PR の head と違います"
 	errNoDeclaration     checkError = "base にも PR にも宣言がありません"
 	errNotRemovable      checkError = "base の宣言に removable の無い検査の workflow が消えています"
-	errBaseChangeUnknown checkError = "base の付け替えが手動か自動かを判別できませんでした（この job を再実行してください）"
+	errBaseChangeUnknown checkError = "base の変更を PR の履歴で確かめられませんでした（この job を再実行してください）"
 	errPullRequestMoved  checkError = "判定の間に PR の head か base が変わりました"
 	errNotFinished       checkError = "期限までに判定できませんでした"
 	errNotSucceeded      checkError = "成功を確認できない検査があります"

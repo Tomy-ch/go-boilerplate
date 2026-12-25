@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -18,16 +19,14 @@ import (
 const (
 	testRunID      = 900
 	testHeadRepoID = 42
-	automatic      = "AutomaticBaseChangeSucceededEvent"
 	testNumber     = 7
 )
 
 // scenario は、gate を始めてからの経過時間ごとに GitHub が返す内容です。
 type scenario struct {
-	runs   func(elapsed time.Duration) []workflowRun
-	state  func(elapsed time.Duration) pullRequestState
-	jobs   []workflowJob
-	shared bool
+	runs  func(elapsed time.Duration) []workflowRun
+	state func(elapsed time.Duration) pullRequestState
+	jobs  []workflowJob
 }
 
 func testEvent() event {
@@ -37,7 +36,6 @@ func testEvent() event {
 	e.PullRequest.Head.SHA = headSHA
 	e.PullRequest.Head.Ref = "feature"
 	e.PullRequest.Head.Repo.ID = testHeadRepoID
-	e.PullRequest.Head.Repo.Owner.Login = "owner"
 	e.PullRequest.Base.Ref = mainLine
 	return e
 }
@@ -51,9 +49,13 @@ func retargetEvent() event {
 	return e
 }
 
+func testTitle(number int, base string) string {
+	return strings.NewReplacer("{0}", strconv.Itoa(number), "{1}", base, "{2}", "opened").Replace(titleFormat)
+}
+
 func testRun(file, status, conclusion string) workflowRun {
 	run := workflowRun{
-		ID: int64(file[0]), RunNumber: 3, RunAttempt: 2, Path: workflowDir + "/" + file,
+		ID: int64(file[0]), RunNumber: 3, RunAttempt: 2, Title: testTitle(testNumber, mainLine), Path: workflowDir + "/" + file,
 		Status: status, Conclusion: conclusion, HeadBranch: "feature", CreatedAt: testStart,
 		HTMLURL: "https://example.com/" + file,
 	}
@@ -93,12 +95,6 @@ func newTestGate(t *testing.T, s scenario, required ...string) (*gate, *fakeCloc
 			writeJSON(w, map[string]any{"data": map[string]any{"repository": map[string]any{
 				"pullRequest": s.state(elapsed),
 			}}})
-		case "/repos/" + testRepository + "/pulls":
-			number := testNumber
-			if s.shared {
-				number++
-			}
-			writeJSON(w, []map[string]any{{"number": number, "head": map[string]string{"sha": headSHA}}})
 		case "/repos/" + testRepository + "/actions/runs":
 			runs := s.runs(elapsed)
 			writeJSON(w, map[string]any{"total_count": len(runs), "workflow_runs": runs})
@@ -193,15 +189,18 @@ func Test_gate_wait(t *testing.T) {
 			assert.Equal(t, 10*time.Minute, fake.current.Sub(testStart))
 		})
 
-		t.Run("同じ head の別の PR があってもすべての run が成功していれば緑を返す", func(t *testing.T) {
+		t.Run("同じ head の別の PR の失敗では落ちない", func(t *testing.T) {
 			t.Parallel()
-			g, fake := newTestGate(t, scenario{
-				runs: always(passed("a.yaml")), state: steady(openState()), shared: true,
+			other := testRun("a.yaml", statusCompleted, "failure")
+			other.ID++
+			other.RunNumber++
+			other.Title = testTitle(testNumber+1, "develop")
+			g, _ := newTestGate(t, scenario{
+				runs: always(passed("a.yaml"), other), state: steady(openState()),
 			}, "a.yaml")
 			got, err := g.wait(t.Context())
 			require.NoError(t, err)
 			assert.True(t, got.passed())
-			assert.Equal(t, earliestVerdict+pollInterval, fake.current.Sub(testStart))
 		})
 
 		t.Run("待つ検査が無くても緑を返す", func(t *testing.T) {
@@ -238,12 +237,12 @@ func Test_gate_wait(t *testing.T) {
 			assert.Equal(t, "b.yaml", got.failed[0].file())
 		})
 
-		t.Run("手動で付け替える前の成功は数えない", func(t *testing.T) {
+		t.Run("base が変わる前の成功は数えない", func(t *testing.T) {
 			t.Parallel()
 			g, _ := newTestGate(t, scenario{
 				runs: always(passed("a.yaml")),
 				state: steady(openState(
-					baseChange{Type: manualChange, CreatedAt: testStart, From: "parent", To: mainLine},
+					baseChange{CreatedAt: testStart, From: "parent", To: mainLine},
 				)),
 			}, "a.yaml")
 			g.event = retargetEvent()
@@ -289,32 +288,27 @@ func Test_gate_wait(t *testing.T) {
 			require.ErrorIs(t, err, errNotFinished)
 		})
 
-		t.Run("判定の間に手動で付け替えられたら落ちる", func(t *testing.T) {
+		t.Run("判定の間に base が変わったら落ちる", func(t *testing.T) {
 			t.Parallel()
 			state := func(elapsed time.Duration) pullRequestState {
 				if elapsed <= firstPoll {
 					return openState()
 				}
-				return openState(baseChange{Type: manualChange, CreatedAt: testStart.Add(time.Second)})
+				return openState(baseChange{CreatedAt: testStart.Add(time.Second)})
 			}
 			g, _ := newTestGate(t, scenario{runs: always(passed("a.yaml")), state: state}, "a.yaml")
 			_, err := g.wait(t.Context())
 			require.ErrorIs(t, err, errPullRequestMoved)
 		})
 
-		t.Run("同じ head の別の PR があれば古い run の失敗でも落ちる", func(t *testing.T) {
+		t.Run("同じ head の別の PR の成功で自分の未着を埋めない", func(t *testing.T) {
 			t.Parallel()
-			older := testRun("a.yaml", statusCompleted, "failure")
-			newer := passed("a.yaml")
-			newer.ID++
-			newer.RunNumber++
-			g, _ := newTestGate(t, scenario{
-				runs: always(older, newer), state: steady(openState()), shared: true,
-			}, "a.yaml")
+			other := passed("a.yaml")
+			other.Title = testTitle(testNumber+1, "develop")
+			g, _ := newTestGate(t, scenario{runs: always(other), state: steady(openState())}, "a.yaml")
 			got, err := g.wait(t.Context())
 			require.NoError(t, err)
-			require.Len(t, got.failed, 1)
-			assert.Equal(t, older.RunNumber, got.failed[0].RunNumber)
+			assert.Equal(t, []string{"a.yaml"}, got.missing)
 		})
 
 		t.Run("run の一覧を確かめられなければ判定しない", func(t *testing.T) {
@@ -401,9 +395,9 @@ func Test_gate_settledState(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("付け替えが一覧に出るまで待つ", func(t *testing.T) {
+		t.Run("base の変更が履歴に出るまで待つ", func(t *testing.T) {
 			t.Parallel()
-			change := baseChange{Type: automatic, CreatedAt: testStart, From: "parent", To: mainLine}
+			change := baseChange{CreatedAt: testStart, From: "parent", To: mainLine}
 			state := func(elapsed time.Duration) pullRequestState {
 				if elapsed < 2*pollInterval {
 					return openState()
@@ -422,7 +416,7 @@ func Test_gate_settledState(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("5 分たっても出なければ種類を決めつけずに落ちる", func(t *testing.T) {
+		t.Run("5 分たっても出なければ落ちる", func(t *testing.T) {
 			t.Parallel()
 			g, fake := newTestGate(t, scenario{state: steady(openState())})
 			g.event = retargetEvent()
@@ -444,30 +438,30 @@ func Test_gate_recorded(t *testing.T) {
 	t.Parallel()
 
 	change := func(from, to string, at time.Time) pullRequestState {
-		return openState(baseChange{Type: manualChange, CreatedAt: at, From: from, To: to})
+		return openState(baseChange{CreatedAt: at, From: from, To: to})
 	}
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("付け替えで起動していなければ待たない", func(t *testing.T) {
+		t.Run("base の変更で起動していなければ待たない", func(t *testing.T) {
 			t.Parallel()
 			assert.True(t, (&gate{event: testEvent()}).recorded(openState()))
 		})
 
-		t.Run("起動のもとになった付け替えが出ていれば true", func(t *testing.T) {
+		t.Run("起動のもとになった変更が出ていれば true", func(t *testing.T) {
 			t.Parallel()
 			g := &gate{event: retargetEvent()}
 			assert.True(t, g.recorded(change("parent", mainLine, testStart.Add(-eventTolerance))))
 		})
 
-		t.Run("以前の同じ付け替えとは取り違えない", func(t *testing.T) {
+		t.Run("以前の同じ変更とは取り違えない", func(t *testing.T) {
 			t.Parallel()
 			g := &gate{event: retargetEvent()}
 			assert.False(t, g.recorded(change("parent", mainLine, testStart.Add(-eventTolerance-time.Second))))
 		})
 
-		t.Run("別の付け替えとは取り違えない", func(t *testing.T) {
+		t.Run("別の変更とは取り違えない", func(t *testing.T) {
 			t.Parallel()
 			g := &gate{event: retargetEvent()}
 			assert.False(t, g.recorded(change("other", mainLine, testStart)))
@@ -485,38 +479,15 @@ func Test_gate_confirm(t *testing.T) {
 		t.Run("変わっていなければ確定する", func(t *testing.T) {
 			t.Parallel()
 			g, _ := newTestGate(t, scenario{state: steady(openState())})
-			settled, err := g.confirm(t.Context(), testStart)
-			require.NoError(t, err)
-			assert.True(t, settled)
+			require.NoError(t, g.confirm(t.Context(), testStart))
 		})
 
-		t.Run("手動の付け替えと同じ秒に作られた gate は落とさない", func(t *testing.T) {
+		t.Run("base の変更と同じ秒に作られた gate は落とさない", func(t *testing.T) {
 			t.Parallel()
 			g, _ := newTestGate(t, scenario{state: steady(openState(
-				baseChange{Type: manualChange, CreatedAt: testStart},
+				baseChange{CreatedAt: testStart},
 			))})
-			settled, err := g.confirm(t.Context(), testStart)
-			require.NoError(t, err)
-			assert.True(t, settled)
-		})
-
-		t.Run("自動の付け替えでは落とさない", func(t *testing.T) {
-			t.Parallel()
-			g, _ := newTestGate(t, scenario{state: steady(openState(
-				baseChange{Type: automatic, CreatedAt: testStart.Add(time.Second)},
-			))})
-			settled, err := g.confirm(t.Context(), testStart)
-			require.NoError(t, err)
-			assert.True(t, settled)
-		})
-
-		t.Run("同じ head の別の PR が見つかれば判定をやり直させる", func(t *testing.T) {
-			t.Parallel()
-			g, _ := newTestGate(t, scenario{state: steady(openState()), shared: true})
-			settled, err := g.confirm(t.Context(), testStart)
-			require.NoError(t, err)
-			assert.False(t, settled)
-			assert.True(t, g.shared)
+			require.NoError(t, g.confirm(t.Context(), testStart))
 		})
 	})
 
@@ -528,57 +499,44 @@ func Test_gate_confirm(t *testing.T) {
 			state := openState()
 			state.HeadSHA = otherSHA
 			g, _ := newTestGate(t, scenario{state: steady(state)})
-			_, err := g.confirm(t.Context(), testStart)
-			require.ErrorIs(t, err, errPullRequestMoved)
+			require.ErrorIs(t, g.confirm(t.Context(), testStart), errPullRequestMoved)
 		})
 
-		t.Run("手動の付け替えの前に作られた gate を再実行しても緑を返さない", func(t *testing.T) {
+		t.Run("base の変更の前に作られた gate を再実行しても緑を返さない", func(t *testing.T) {
 			t.Parallel()
 			g, _ := newTestGate(t, scenario{state: steady(openState(
-				baseChange{Type: manualChange, CreatedAt: testStart.Add(time.Second)},
+				baseChange{CreatedAt: testStart.Add(time.Second)},
 			))})
-			_, err := g.confirm(t.Context(), testStart)
-			require.ErrorIs(t, err, errPullRequestMoved)
+			require.ErrorIs(t, g.confirm(t.Context(), testStart), errPullRequestMoved)
 		})
 
 		t.Run("PR の状態を読めなければ緑を返さない", func(t *testing.T) {
 			t.Parallel()
 			c, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNotFound) })
-			_, err := (&gate{client: c, event: testEvent()}).confirm(t.Context(), testStart)
-			require.ErrorIs(t, err, errAPI)
-		})
-
-		t.Run("同じ head の PR を調べられなければ緑を返さない", func(t *testing.T) {
-			t.Parallel()
-			g, _ := newTestGate(t, scenario{state: steady(openState())})
-			broken, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNotFound) })
-			g.client.apiURL = broken.apiURL
-			_, err := g.confirm(t.Context(), testStart)
-			require.ErrorIs(t, err, errAPI)
+			require.ErrorIs(t, (&gate{client: c, event: testEvent()}).confirm(t.Context(), testStart), errAPI)
 		})
 	})
 }
 
-func Test_pullRequestState_manuallyRetargeted(t *testing.T) {
+func Test_pullRequestState_retargeted(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("最後の手動の付け替えの時刻を返す", func(t *testing.T) {
+		t.Run("最後の変更の時刻を返す", func(t *testing.T) {
 			t.Parallel()
 			got := openState(
-				baseChange{Type: manualChange, CreatedAt: testStart.Add(time.Minute)},
-				baseChange{Type: manualChange, CreatedAt: testStart},
-				baseChange{Type: automatic, CreatedAt: testStart.Add(time.Hour)},
-			).manuallyRetargeted()
+				baseChange{CreatedAt: testStart},
+				baseChange{CreatedAt: testStart.Add(time.Minute)},
+				baseChange{CreatedAt: testStart.Add(time.Second)},
+			).retargeted()
 			assert.Equal(t, testStart.Add(time.Minute), got)
 		})
 
-		t.Run("自動の付け替えだけならゼロ値を返す", func(t *testing.T) {
+		t.Run("変更が無ければゼロ値を返す", func(t *testing.T) {
 			t.Parallel()
-			got := openState(baseChange{Type: automatic, CreatedAt: testStart}).manuallyRetargeted()
-			assert.True(t, got.IsZero())
+			assert.True(t, openState().retargeted().IsZero())
 		})
 	})
 }
@@ -667,14 +625,22 @@ func Test_gate_currentRuns(t *testing.T) {
 			assert.Equal(t, newer.RunNumber, got[0].RunNumber)
 		})
 
-		t.Run("同じ head の別の PR があればすべて残す", func(t *testing.T) {
+		t.Run("別の PR の新しい run があっても自分の run を残す", func(t *testing.T) {
 			t.Parallel()
-			newer := passed("a.yaml")
-			newer.RunNumber++
-			got := (&gate{event: testEvent(), shared: true}).currentRuns(
-				[]workflowRun{passed("a.yaml"), newer}, openState(),
+			other := passed("a.yaml")
+			other.RunNumber++
+			other.Title = testTitle(testNumber+1, mainLine)
+			assert.Equal(t, []workflowRun{passed("a.yaml")},
+				(&gate{event: testEvent()}).currentRuns([]workflowRun{other, passed("a.yaml")}, openState()))
+		})
+
+		t.Run("元に戻した base でも、変わる前の run は数えない", func(t *testing.T) {
+			t.Parallel()
+			state := openState(
+				baseChange{CreatedAt: testStart.Add(time.Minute), From: mainLine, To: "develop"},
+				baseChange{CreatedAt: testStart.Add(2 * time.Minute), From: "develop", To: mainLine},
 			)
-			assert.Len(t, got, 2)
+			assert.Empty(t, (&gate{event: testEvent()}).currentRuns([]workflowRun{createdAt(testStart)}, state))
 		})
 
 		t.Run("gate 自身は数えない", func(t *testing.T) {
@@ -700,19 +666,55 @@ func Test_gate_currentRuns(t *testing.T) {
 			assert.Len(t, g.currentRuns([]workflowRun{createdAt(state.CreatedAt)}, state), 1)
 		})
 
-		t.Run("手動の付け替えと同じ秒までの run は数えない", func(t *testing.T) {
+		t.Run("base の変更と同じ秒までの run は数えない", func(t *testing.T) {
 			t.Parallel()
-			state := openState(baseChange{Type: manualChange, CreatedAt: testStart})
+			state := openState(baseChange{CreatedAt: testStart})
 			g := &gate{event: testEvent()}
 			assert.Empty(t, g.currentRuns([]workflowRun{createdAt(testStart.Add(-time.Second))}, state))
 			assert.Empty(t, g.currentRuns([]workflowRun{createdAt(testStart)}, state))
 			assert.Len(t, g.currentRuns([]workflowRun{createdAt(testStart.Add(time.Second))}, state), 1)
 		})
 
-		t.Run("自動の付け替えの前の run は数える", func(t *testing.T) {
+		t.Run("題から PR を読めない run は数えない", func(t *testing.T) {
 			t.Parallel()
-			state := openState(baseChange{Type: automatic, CreatedAt: testStart.Add(time.Hour)})
-			assert.Len(t, (&gate{event: testEvent()}).currentRuns([]workflowRun{createdAt(testStart)}, state), 1)
+			run := passed("a.yaml")
+			run.Title = "Go Test"
+			assert.Empty(t, (&gate{event: testEvent()}).currentRuns([]workflowRun{run}, openState()))
+		})
+	})
+}
+
+func Test_workflowRun_startedFor(t *testing.T) {
+	t.Parallel()
+
+	started := func(title string) bool {
+		return workflowRun{Title: title}.startedFor(testNumber, mainLine)
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("番号と base が合えば true", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, started(testTitle(testNumber, mainLine)))
+		})
+
+		t.Run("番号が違えば false", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, started(testTitle(testNumber*10, mainLine)))
+		})
+
+		t.Run("base が違えば false", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, started(testTitle(testNumber, "develop")))
+		})
+
+		t.Run("決めた形でない題は false", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, started(""))
+			assert.False(t, started("Go Test"))
+			assert.False(t, started("題 "+testTitle(testNumber, mainLine)))
+			assert.False(t, started(testTitle(testNumber, mainLine)+" 題"))
 		})
 	})
 }
@@ -845,7 +847,7 @@ func Test_reporter_verdict(t *testing.T) {
 			summary := readReport(t, r.summary)
 			assert.Contains(t, summary, "| `a.yaml` | ❌ 起動していません |")
 			assert.Contains(t, summary, "| [`b.yaml`](https://example.com/b.yaml) | ⏳ 終わっていません |")
-			assert.Contains(t, summary, "閉じて開き直す")
+			assert.Contains(t, summary, "PR を閉じて開き直してください")
 		})
 
 		t.Run("失敗があれば、待たなかった検査は注釈にせず要約だけに書く", func(t *testing.T) {
@@ -1201,16 +1203,21 @@ func Test_selection_advice(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("付け替えた PR の直し方を書く", func(t *testing.T) {
+		t.Run("base が変わった PR の直し方を書く", func(t *testing.T) {
 			t.Parallel()
 			got := selection{}.advice()
-			assert.Contains(t, got, "閉じて開き直す")
+			assert.Contains(t, got, "自動の変更でも、それより前の実行は数えません。push するか、PR を閉じて開き直してください")
 			assert.NotContains(t, got, setupGuide)
 		})
 
 		t.Run("上限を超えた PR には手順の場所を足す", func(t *testing.T) {
 			t.Parallel()
 			assert.Contains(t, selection{changedFiles: maxFilteredFiles + 1}.advice(), setupGuide)
+		})
+
+		t.Run("題に番号と base の無い古い実行の直し方を書く", func(t *testing.T) {
+			t.Parallel()
+			assert.Contains(t, selection{}.advice(), "古い実行は数えません。push するか、PR を閉じて開き直してください")
 		})
 	})
 }
@@ -1257,7 +1264,7 @@ func Test_runGate(t *testing.T) {
 		return func(key string) string { return env[key] }, fake.clock(), r
 	}
 	payload := `{"pull_request":{"number":7,"updated_at":"2026-01-01T00:00:00Z",
-		"head":{"sha":"` + headSHA + `","ref":"feature","repo":{"id":42,"owner":{"login":"owner"}}},
+		"head":{"sha":"` + headSHA + `","ref":"feature","repo":{"id":42}},
 		"base":{"ref":"` + mainLine + `"}}}`
 	tree := fakeTree{
 		secondParent: headSHA, files: []string{"main.go"}, base: goOnly, merged: goOnly, workflows: []string{"go.yaml"},
@@ -1284,7 +1291,7 @@ func Test_runGate(t *testing.T) {
 		t.Run("昇格の PR では印の無い検査の workflow が消えていても待たずに要約へ残す", func(t *testing.T) {
 			t.Parallel()
 			promotion := `{"pull_request":{"number":7,"updated_at":"2026-01-01T00:00:00Z",
-				"head":{"sha":"` + headSHA + `","ref":"release/v1.0.0","repo":{"id":42,"owner":{"login":"owner"}}},
+				"head":{"sha":"` + headSHA + `","ref":"release/v1.0.0","repo":{"id":42}},
 				"base":{"ref":"develop","repo":{"id":42}}}}`
 			getenv, c, r := setup(t, scenario{runs: always(), state: steady(openState())}, promotion)
 			removed := tree
