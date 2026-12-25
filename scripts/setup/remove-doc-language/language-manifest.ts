@@ -38,21 +38,6 @@ export const SELF_DESTRUCT_PATHS: readonly string[] = [
   "scripts/setup/remove-doc-language",
 ];
 
-/** egress SSOT のパス。自消滅する workflow の宣言はここから落とす。 */
-export const EGRESS_FILE = ".github/egress.toml";
-
-/**
- * 自消滅する workflow が egress SSOT に持つジョブ宣言。
- *
- * @remarks
- * 落とす契機は言語の選択ではなく workflow の消滅なので、`both` を含む 3 モードで落とします。
- * マーカーでは表せません —— `both` はマーカーの中身を残す向きに解決するため、宣言だけが
- * 対応する workflow を失い、`make egress-check` が孤児として鳴きます。
- */
-export const SELF_EGRESS_JOBS: readonly string[] = [
-  "doc-language-removal-check.yaml:doc-language-removal-check",
-];
-
 /** 行は残したまま、文字列だけを差し替える宣言。 */
 export type DocReplacement = {
   file: string;
@@ -419,7 +404,7 @@ export const DOC_REPLACEMENTS: readonly DocReplacement[] = [
     ["      {\n        file: README_JA,\n        block:\n          \"|CodeQL Scan|`code-ql.yaml`|`security-extended` スイートでの CodeQL 解析。言語ごとに matrix を分け、`go` / `javascript-typescript`（scripts）/ `actions`（ワークフロー定義そのもの）を対象とする|\\n\",\n      },\n"],
     ["      {\n        file: README_JA,\n        block:\n          \"| CodeQL | Go / TypeScript / Actions 定義の変更 PR | 同上 | 週次 |\\n\",\n      },\n"],
     ["      {\n        file: README_JA,\n        block:\n          \"| `code-ql.yaml` `codeql` | 30 | 上限は matrix の最も遅い leg に掛かるが、`go` 以外の leg には完了実行が無く実測できない。加えて `security-extended` は従前の値を測ったスイートより大きい |\\n\",\n      },\n"],
-    ["      {\n        file: README_JA,\n        block:\n          \"|Licensed Scanners Removal Check|`licensed-scanners-removal-check.yaml`|ライセンス条件付きのスキャナを撤去し、その後も `make pin-actions-check` / `make egress-check` / Markdown lint が緑であることを検証する。いずれも「どの workflow も参照しないエントリ」で落ちるため、取りこぼしは撤去を走らせたリポジトリでしか現れない|\\n\",\n      },\n"],
+    ["      {\n        file: README_JA,\n        block:\n          \"|Licensed Scanners Removal Check|`licensed-scanners-removal-check.yaml`|ライセンス条件付きのスキャナを撤去し、その後も `make pin-actions-check` / `make egress-check` / `make pr-checks-check` / Markdown lint が緑であることを検証する。いずれも「どの workflow も参照しないエントリ」で落ちるため、取りこぼしは撤去を走らせたリポジトリでしか現れない|\\n\",\n      },\n"],
     ["      {\n        file: README_JA,\n        block:\n          \"\\n`自前の Go ソース` と `自前の TypeScript ソース` の行にはベンダーホスト型のスキャナも乗っています。Sonar はこの表で唯一「ルール単位で担当 1 つ」から意図的に外れています。品質ゲートは静的解析・重複と Sonar 自身の issue 分類をまとめて判定し、カバレッジの閾値は Go / TypeScript のテストワークフローがそれぞれ担います。両者が認識する検出で PR が 2 回赤くなり得ますが、それを受け入れているのは、ベンダーの判定を捨てると「スキャンは報告するが run はそのままマージされる」状態になるためです。\\n\",\n      },\n"],
     ["      { file: README_JA, fragment: \"、`01:15` CodeQL\" },\n"],
     ["      { file: README_JA, fragment: \"`code-ql.yaml`（`javascript-typescript` レグ）+ \" },\n"],
@@ -436,7 +421,7 @@ export const DOC_REPLACEMENTS: readonly DocReplacement[] = [
     ["      {\n        file: README_EN,\n        fragment:\n          \" SonarQube Cloud is unconnected for a plainer one: it has no scheduled run to notify from.\",\n      },\n"],
     ["      {\n        file: README_EN,\n        block:\n          \"|CodeQL Scan|`code-ql.yaml`|CodeQL analysis on the `security-extended` suite, one matrix leg per language: `go`, `javascript-typescript` (scripts) and `actions` (the workflow definitions themselves)|\\n\",\n      },\n"],
     ["      {\n        file: README_EN,\n        block:\n          \"| CodeQL | Go / TypeScript / Actions-definition-change PRs | same as above | weekly |\\n\",\n      },\n"],
-    ["      {\n        file: README_EN,\n        block:\n          \"|Licensed Scanners Removal Check|`licensed-scanners-removal-check.yaml`|Remove the licence-conditional scanners and verify `make pin-actions-check` / `make egress-check` / Markdown lint stay green afterwards — each of those fails on an entry no workflow references, so a missed one surfaces only in the repository that ran the removal|\\n\",\n      },\n"],
+    ["      {\n        file: README_EN,\n        block:\n          \"|Licensed Scanners Removal Check|`licensed-scanners-removal-check.yaml`|Remove the licence-conditional scanners and verify `make pin-actions-check` / `make egress-check` / `make pr-checks-check` / Markdown lint stay green afterwards — each of those fails on an entry no workflow references, so a missed one surfaces only in the repository that ran the removal|\\n\",\n      },\n"],
     ["      {\n        file: README_EN,\n        block:\n          \"| `code-ql.yaml` `codeql` | 30 | the limit covers whichever matrix leg is slowest, and no leg but `go` has a completed run to measure; `security-extended` is also a larger suite than the one the previous value was measured against |\\n\",\n      },\n"],
     ["      {\n        file: README_EN,\n        block:\n          \"\\nThe `First-party Go source` and `First-party TypeScript source` rows carry the vendor-hosted scanner as well. Sonar is the one deliberate departure from \\\"one owner per rule\\\" in this table. Its quality gate judges static analysis and duplication alongside its own issue taxonomy, while the Go and TypeScript test workflows own coverage thresholds. A finding both engines recognize can still turn a pull request red twice; that is accepted because discarding the vendor's verdict entirely would leave the scan reporting into a run that merged regardless.\\n\",\n      },\n"],
     ["      { file: README_EN, fragment: \", `01:15` CodeQL\" },\n"],

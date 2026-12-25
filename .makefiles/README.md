@@ -617,7 +617,7 @@ and a rewritten ADR are not the same amount of work to re-extract.
 
 | Command | Description | Notes |
 | --- | --- | --- |
-| `make actions-lint` | Lints workflow definitions with actionlint, shellchecks the `run:` scripts of every composite action, then runs the three node checks: no job posting a PR comment receives a secret, no comment body is wrapped in a fixed-length fence, and every job defines what happens when it is cut off. | The one lint group whose stages span two tool-runners: it invokes `make actions-actionlint-ci` and `make actions-shellcheck-ci` in `go_tool_runner` and `make actions-node-lint-ci` in `node_tool_runner`, rather than one `-ci` target in one container, because actionlint / the shellcheck runner are Go tools and the rest node scripts. The three node checks are bundled behind one target so they cost one container start, the same shape `md-lint` uses. |
+| `make actions-lint` | Lints workflow definitions with actionlint, shellchecks the `run:` scripts of every composite action, compares the pull request triggers with their declaration, then runs the three node checks: no job posting a PR comment receives a secret, no comment body is wrapped in a fixed-length fence, and every job defines what happens when it is cut off. | The one lint group whose stages span two tool-runners: it invokes `make actions-actionlint-ci`, `make actions-shellcheck-ci`, `make shell-lint-ci` and `make pr-checks-check` in `go_tool_runner` and `make actions-node-lint-ci` in `node_tool_runner`, rather than one `-ci` target in one container, because actionlint / the shellcheck runner are Go tools and the rest node scripts. The three node checks are bundled behind one target so they cost one container start, the same shape `md-lint` uses. |
 | `make actions-comment-secret-lint` | Runs the PR-comment secret check alone. | Invokes `make actions-comment-secret-lint-ci` inside the `node_tool_runner` container. |
 | `make actions-comment-fence-lint` | Runs the PR-comment fence check alone. | Invokes `make actions-comment-fence-lint-ci` inside the `node_tool_runner` container. |
 | `make actions-cutoff-lint` | Runs the job cut-off check alone. | Invokes `make actions-cutoff-lint-ci` inside the `node_tool_runner` container. |
@@ -625,7 +625,7 @@ and a rewritten ADR are not the same amount of work to re-extract.
 | `make shell-lint` | Checks every `*.sh` in the repository with shellcheck. | Invokes `make shell-lint-ci` inside the `go_tool_runner` container. |
 | `make actions-mise-pin-lint` | Checks that `setup-mise`'s version, digest and cache key agree with each other. | Invokes `make actions-mise-pin-lint-ci` inside the `node_tool_runner` container. |
 | `make required-check-lint` | Checks the jobs that report the ruleset's required contexts, and the `pull_request` conditions that start them. | Invokes `make required-check-lint-ci` inside the `node_tool_runner` container. |
-| `make actions-lint-ci` | Runs actionlint, the composite-action shellcheck, then the bundled node checks directly. | CI target. actionlint runs first on purpose: the node checks read workflow structure by column and rely on the file parsing as YAML at all. |
+| `make actions-lint-ci` | Runs actionlint, the composite-action shellcheck, the shell lint, the pull request trigger check, then the bundled node checks directly. | CI target. actionlint runs first on purpose: the node checks read workflow structure by column and rely on the file parsing as YAML at all. |
 | `make actions-node-lint-ci` | Runs the three node checks (secret / fence / cut-off) directly. | CI target. |
 | `make actions-actionlint-ci` | Runs `actionlint` directly. | CI target. |
 | `make actions-shellcheck-ci` | Runs `scripts/actions-shellcheck` directly. | CI target. |
@@ -640,6 +640,8 @@ and a rewritten ADR are not the same amount of work to re-extract.
 | `make pin-actions-check` | Verifies `uses:` are pinned per the lockfile (no write). | CI / pre-commit gate. |
 | `make egress-apply` | Writes `.github/egress.toml` into the `with:` block of every job's bullfrog step. | The classes and how to add a host: [`.github/workflows/README.md`](../.github/workflows/README.md) § Runner Hardening. |
 | `make egress-check` | Verifies every bullfrog step's `with:` block matches the SSOT (no write). | CI / pre-commit gate. |
+| `make pr-checks-apply` | Writes `.github/pr-checks.toml` into the `on.pull_request` block of each workflow it names. | How to declare a check: [`.github/workflows/README.md`](../.github/workflows/README.md) § Pull Request Triggers. |
+| `make pr-checks-check` | Verifies every workflow's `on.pull_request` block matches the SSOT (no write). | CI / pre-commit gate. |
 
 ### Commit message lint related
 

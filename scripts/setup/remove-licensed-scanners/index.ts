@@ -1,7 +1,7 @@
 #!/usr/bin/env -S tsx
 import fs from "node:fs";
 
-import { removeEgressSections } from "../lib/egress";
+import { dropWorkflowDeclarations } from "../lib/workflow-declarations";
 import { listFilesRecursive, toAbsolutePath, toRelativePath, updateFile } from "../lib/file-utils";
 import { type SetupOptions, newSetupCommand } from "../lib/runtime";
 import { assertCleanWorktree, commitPaths } from "../lib/git-commit";
@@ -14,7 +14,6 @@ import {
 } from "./scanner-removal";
 
 const PIN_FILE = ".github/actions-pin.toml";
-const EGRESS_FILE = ".github/egress.toml";
 const SCANNED_DIRS = [".github/workflows", ".github/actions"];
 const DOCS_COMMIT_SUBJECT = "Docs: 撤去したスキャナの記述を workflows の README から落とす";
 
@@ -51,15 +50,21 @@ function editSsot(
   removedPaths: ReadonlySet<string>,
   dryRun: boolean,
 ): string[] {
-  const changed: string[] = [];
-  const egressResult = updateFile(
-    EGRESS_FILE,
-    (content) => removeEgressSections(content, domain.egressJobs),
-    dryRun,
-  );
+  const changed = dropWorkflowDeclarations(domain.paths, dryRun);
 
-  if (egressResult) {
-    changed.push(egressResult);
+  for (const file of new Set(domain.workflowBlocks.map((entry) => entry.file))) {
+    const result = updateFile(
+      file,
+      (content) =>
+        domain.workflowBlocks
+          .filter((entry) => entry.file === file)
+          .reduce((next, entry) => removeExact(next, entry.block, file, "行"), content),
+      dryRun,
+    );
+
+    if (result) {
+      changed.push(result);
+    }
   }
 
   const remaining = survivingContents(removedPaths);

@@ -10,9 +10,8 @@ name: Doc Language Removal Check
 # ペア検査・skill-lint の SKILL.ja.md 必須）はマーカーで落としており、落とし損ねは撤去した人の
 # 手元で初めて赤くなる。ここで先に踏んでおく。
 #
-# `ja` にはもう 1 つ、この経路でしか現れない退行がある。対訳は本文しか持たないので、正本の
-# フロントマターを移植し損ねると、日本語を選んだだけでスキルが 1 本残らず読み込まれなくなる。
-# ファイルは全て在るので、検査を書かない限り誰も気づけない。
+# `ja` 経路でしか出ない退行（フロントマターの移植漏れ）は、ステップ
+# `Every skill still carries its frontmatter` が検査する。
 
 on:
   push:
@@ -45,6 +44,8 @@ on:
       - 'makefile'
       - 'docs/portal/manifest.yaml'
       - '**/*.md'
+      - '.github/pr-checks.toml'
+      - 'scripts/pr-checks/**'
   workflow_dispatch:
 
 permissions:
@@ -134,6 +135,12 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+          cache: false
 
       - name: Setup mise and required tools
         uses: ./.github/actions/setup-mise
@@ -281,6 +288,7 @@ jobs:
       - name: The folded repository is green
         run: |
           set -euo pipefail
+          make pr-checks-check
           make md-markdownlint-ci
           pnpm --dir scripts run tsx scripts/skill-lint
           pnpm --dir scripts run tsx scripts/doc-ref-lint

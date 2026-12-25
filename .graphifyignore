@@ -22,3 +22,7 @@ database/gen/
 
 # 依存のベンダリング。
 vendor/
+
+# uv が生成する lockfile。版とハッシュだけで、グラフにする意味を持たない。
+python/graphify.txt
+python/sqlfluff.txt

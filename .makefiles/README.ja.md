@@ -564,7 +564,7 @@ make graphify-fetch
 
 | コマンド | 説明 | 補足 |
 | --- | --- | --- |
-| `make actions-lint` | ワークフロー定義を actionlint で lint し、全 composite action の `run:` スクリプトを shellcheck で検査したうえで、node による 3 つの検査（PR コメントを投稿するジョブへの secret 混入、コメント本文の固定長フェンス、ジョブ打ち切り時の振る舞いが定義されているか）を実行します。 | 各段が 2 つの tool-runner に跨る唯一の lint グループ。actionlint と shellcheck ランナーは Go ツール、残りは node スクリプトのため、単一コンテナ内で 1 つの `-ci` を呼ぶのではなく `go_tool_runner` で `make actions-actionlint-ci` と `make actions-shellcheck-ci`、`node_tool_runner` で `make actions-node-lint-ci` を呼び出します。node の 3 検査は 1 ターゲットに束ねてコンテナ起動 1 回に収めており、これは `md-lint` と同じ形です。 |
+| `make actions-lint` | ワークフロー定義を actionlint で lint し、全 composite action の `run:` スクリプトを shellcheck で検査し、pull request の起動条件を宣言と照合したうえで、node による 3 つの検査（PR コメントを投稿するジョブへの secret 混入、コメント本文の固定長フェンス、ジョブ打ち切り時の振る舞いが定義されているか）を実行します。 | 各段が 2 つの tool-runner に跨る唯一の lint グループ。actionlint と shellcheck ランナーは Go ツール、残りは node スクリプトのため、単一コンテナ内で 1 つの `-ci` を呼ぶのではなく `go_tool_runner` で `make actions-actionlint-ci` / `make actions-shellcheck-ci` / `make shell-lint-ci` / `make pr-checks-check`、`node_tool_runner` で `make actions-node-lint-ci` を呼び出します。node の 3 検査は 1 ターゲットに束ねてコンテナ起動 1 回に収めており、これは `md-lint` と同じ形です。 |
 | `make actions-comment-secret-lint` | PR コメント本文への secret 混入検査のみを実行します。 | `node_tool_runner` コンテナ内で `make actions-comment-secret-lint-ci` を呼び出します。 |
 | `make actions-comment-fence-lint` | PR コメント本文の固定長フェンス検査のみを実行します。 | `node_tool_runner` コンテナ内で `make actions-comment-fence-lint-ci` を呼び出します。 |
 | `make actions-cutoff-lint` | ジョブ打ち切り時の振る舞い検査のみを実行します。 | `node_tool_runner` コンテナ内で `make actions-cutoff-lint-ci` を呼び出します。 |
@@ -572,7 +572,7 @@ make graphify-fetch
 | `make shell-lint` | リポジトリ内のすべての `*.sh` を shellcheck で検査します。 | `go_tool_runner` コンテナ内で `make shell-lint-ci` を呼びます。 |
 | `make actions-mise-pin-lint` | `setup-mise` の版 / digest / キャッシュキーが互いに整合しているかを検査します。 | `node_tool_runner` コンテナ内で `make actions-mise-pin-lint-ci` を呼びます。 |
 | `make required-check-lint` | Ruleset の required context を報告する job と、それを起動する `pull_request` の条件を検査します。 | `node_tool_runner` コンテナ内で `make required-check-lint-ci` を呼びます。 |
-| `make actions-lint-ci` | actionlint、composite action の shellcheck、束ねた node 検査をこの順で直接実行します。 | CI 用ターゲット。actionlint を先に置くのは意図的で、node 側の検査はワークフロー構造を桁で読むため、入力がそもそも YAML としてパースできることに依存します。 |
+| `make actions-lint-ci` | actionlint、composite action の shellcheck、シェルの lint、pull request の起動条件の照合、束ねた node 検査をこの順で直接実行します。 | CI 用ターゲット。actionlint を先に置くのは意図的で、node 側の検査はワークフロー構造を桁で読むため、入力がそもそも YAML としてパースできることに依存します。 |
 | `make actions-node-lint-ci` | node の 3 検査（secret / フェンス / 打ち切り）を直接実行します。 | CI 用ターゲット。 |
 | `make actions-actionlint-ci` | `actionlint` を直接実行します。 | CI 用ターゲット。 |
 | `make actions-shellcheck-ci` | `scripts/actions-shellcheck` を直接実行します。 | CI 用ターゲット。 |
@@ -587,6 +587,8 @@ make graphify-fetch
 | `make pin-actions-check` | `uses:` が lockfile 通り固定済みか検証します（書き換えなし）。 | CI / pre-commit ゲート。 |
 | `make egress-apply` | `.github/egress.toml` を各ジョブの bullfrog ステップの `with:` ブロックへ反映します。 | クラスの意味と追加手順は [`.github/workflows/README.ja.md`](../.github/workflows/README.ja.md) の「ランナーのハードニング」節。 |
 | `make egress-check` | 各 bullfrog ステップの `with:` ブロックが SSOT 通りか検証します（書き換えなし）。 | CI / pre-commit ゲート。 |
+| `make pr-checks-apply` | `.github/pr-checks.toml` を、名指しした各 workflow の `on.pull_request` ブロックへ反映します。 | 検査の宣言の書き方は [`.github/workflows/README.ja.md`](../.github/workflows/README.ja.md) の「pull request の起動条件」節。 |
+| `make pr-checks-check` | 各 workflow の `on.pull_request` ブロックが SSOT 通りか検証します（書き換えなし）。 | CI / pre-commit ゲート。 |
 
 ### コミットメッセージ Lint 関連
 

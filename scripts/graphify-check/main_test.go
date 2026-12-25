@@ -243,6 +243,20 @@ func Test_listArtifact(t *testing.T) {
 			require.NoError(t, err)
 			assert.ElementsMatch(t, []string{"graph.json", "metadata.json", "provenance.json", "manifest.json", name}, got)
 		})
+
+		t.Run("ハッシュ先頭2文字のシャード配下の seed を含めて列挙する", func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			name := semanticCache + "/p" + pinnedFingerprint + "/aa/" + strings.Repeat("a", 64) + ".json"
+			writeArtifactFixture(t, dir, map[string]string{
+				"graph.json": "{}", "metadata.json": "{}", "provenance.json": "{}", name: "{}",
+			})
+
+			got, err := listArtifact(dir, pinnedFingerprint)
+
+			require.NoError(t, err)
+			assert.ElementsMatch(t, []string{"graph.json", "metadata.json", "provenance.json", name}, got)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -301,6 +315,10 @@ func Test_allowedArtifactEntry(t *testing.T) {
 		"ファイルは通常のファイルに限る":          {"graph.json", fs.ModeSymlink, false},
 		"キャッシュ直下の未検証ファイル":          {semanticCache + "/" + cacheFile, 0, false},
 		"セマンティックキャッシュ内の追加ディレクトリ":   {cachePrefix + "/other", fs.ModeDir, false},
+		"ハッシュ先頭2文字のシャード":           {cachePrefix + "/aa", fs.ModeDir, true},
+		"シャード配下のセマンティックキャッシュ":      {cachePrefix + "/aa/" + cacheFile, 0, true},
+		"シャード名と一致しないキャッシュ":         {cachePrefix + "/ab/" + cacheFile, 0, false},
+		"シャード配下の追加ディレクトリ":          {cachePrefix + "/aa/bb", fs.ModeDir, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -308,6 +326,50 @@ func Test_allowedArtifactEntry(t *testing.T) {
 			assert.Equal(t, tc.want, allowedArtifactEntry(tc.path, pinnedFingerprint, tc.mode))
 		})
 	}
+}
+
+func Test_semanticCacheFile(t *testing.T) {
+	t.Parallel()
+
+	hash := "ab" + strings.Repeat("c", 62)
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("名前空間直下のキャッシュを受け付ける", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, semanticCacheFile(hash+".json"))
+		})
+
+		t.Run("ハッシュ先頭2文字のシャード配下のキャッシュを受け付ける", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, semanticCacheFile("ab/"+hash+".json"))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("ハッシュ先頭と一致しないシャードを拒否する", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, semanticCacheFile("cd/"+hash+".json"))
+		})
+
+		t.Run("ハッシュ名でないファイルを拒否する", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, semanticCacheFile("ab/local.json"))
+		})
+
+		t.Run("2段以上の階層を拒否する", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, semanticCacheFile("ab/ab/"+hash+".json"))
+		})
+	})
 }
 
 func Test_listTracked(t *testing.T) {

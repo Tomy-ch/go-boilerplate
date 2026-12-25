@@ -49,6 +49,7 @@ var homePrefixes = []string{"/Users/", "/home/", "/root/", `C:\Users\`}
 var (
 	pinLine              = regexp.MustCompile(`^([A-Za-z_][A-Za-z0-9_]*)\s*=\s*"([^"]*)"$`)
 	semanticArtifactName = regexp.MustCompile(`^[0-9a-f]{64}\.json$`)
+	semanticShardName    = regexp.MustCompile(`^[0-9a-f]{2}$`)
 )
 
 var (
@@ -211,6 +212,10 @@ func listArtifact(dir, fingerprint string) ([]string, error) {
 func allowedArtifactEntry(name, fingerprint string, mode fs.FileMode) bool {
 	namespace := semanticCache + "/p" + fingerprint
 	if mode.IsDir() {
+		if shard, inNamespace := strings.CutPrefix(name, namespace+"/"); inNamespace {
+			return semanticShardName.MatchString(shard)
+		}
+
 		return name == "." || name == "cache" || name == semanticCache || name == namespace
 	}
 	if !mode.IsRegular() {
@@ -222,7 +227,17 @@ func allowedArtifactEntry(name, fingerprint string, mode fs.FileMode) bool {
 
 	filename, cached := strings.CutPrefix(name, namespace+"/")
 
-	return cached && semanticArtifactName.MatchString(filename)
+	return cached && semanticCacheFile(filename)
+}
+
+func semanticCacheFile(name string) bool {
+	shard, filename, sharded := strings.Cut(name, "/")
+	if !sharded {
+		return semanticArtifactName.MatchString(name)
+	}
+
+	return semanticArtifactName.MatchString(filename) && strings.HasPrefix(filename, shard) &&
+		semanticShardName.MatchString(shard)
 }
 
 // verifySpec は、これから抽出に使うプロンプトが pin と同じものかを照合します。

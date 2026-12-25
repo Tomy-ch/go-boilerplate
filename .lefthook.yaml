@@ -61,6 +61,13 @@ pre-commit:
         - "scripts/egress/*.go"
         - ".makefiles/github/egress.mk"
       run: make egress-check
+    pr-checks:
+      glob:
+        - ".github/workflows/*.{yml,yaml}"
+        - ".github/pr-checks.toml"
+        - "scripts/pr-checks/*.go"
+        - ".makefiles/github/pr-checks.mk"
+      run: make pr-checks-check
     pin-images:
       glob:
         - "docker/**/Dockerfile"
@@ -112,7 +119,7 @@ pre-push:
         - run: make -s gate-heavy-skip
       run: make scripts-test-cached
     # 生成物の再生成は docker のツールランナーを起こすため、窓が多いときは CI の
-    # generate-go-check に委ねる（差分検出は CI でも等価に効く）。
+    # gen-go-artifacts-check に委ねる（差分検出は CI でも等価に効く）。
     gen-go-check:
       glob:
         - "*.go"

@@ -305,6 +305,26 @@ make setup-repo
 make branch-minor
 ```
 
+### When a pull request changes more than 3,000 files
+
+GitHub evaluates `paths` against a limited number of changed files, so a pull request this large can
+be left with checks that never start. `ci-gate` then fails and names them. Split the pull request if
+you can. If you cannot, an administrator merges it without the gate:
+
+1. Confirm that every check that did start has succeeded, and review what the missing ones would
+   have covered.
+2. In **Settings → Rules → Rulesets**, open the ruleset that covers the base branch and remove
+   `ci-gate` from its required status checks. **Until step 4, every other pull request into the
+   branches this ruleset covers can also merge without the gate.**
+3. Merge the pull request.
+4. Add `ci-gate` back at once.
+5. Confirm that it is back. This prints `ci-gate` when it is required:
+
+   ```sh
+   gh api "repos/{owner}/{repo}/rules/branches/<base-branch>" \
+     --jq '.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context'
+   ```
+
 ## Phase 10: Create Deployment Configuration
 
 This boilerplate adopts a configuration that does not depend on a specific cloud provider or deployment method, allowing flexible deployment to various cloud or on-premise environments.
@@ -548,10 +568,14 @@ have either.** Until you do, DAST is running but not testing what it exists to t
 
 If you do not want it, delete [`.github/workflows/zap-api-scan.yaml`](../../.github/workflows/zap-api-scan.yaml)
 and [`.github/zap`](../../.github/zap), then drop the scanner action's entry from
-[`.github/actions-pin.toml`](../../.github/actions-pin.toml) and the `zap-api-scan.yaml:dast` job
-section from [`.github/egress.toml`](../../.github/egress.toml) — `make pin-actions-check` and
-`make egress-check` both fail on an entry no workflow claims, so neither one can be forgotten
-silently. There is no enable / disable switch and there will not be one: keeping it means keeping
+[`.github/actions-pin.toml`](../../.github/actions-pin.toml), the `zap-api-scan.yaml:dast` job
+section from [`.github/egress.toml`](../../.github/egress.toml) and the `zap-api-scan.yaml` section
+from [`.github/pr-checks.toml`](../../.github/pr-checks.toml) — `make pin-actions-check`,
+`make egress-check` and `make pr-checks-check` each fail on an entry no workflow claims, so none of
+them can be forgotten silently. Also remove the two `DAST` entries from
+[`scan-issue-report.yaml`](../../.github/workflows/scan-issue-report.yaml), the `workflow_run` list and
+`targets`; `licensed-scanners-removal-check.yaml` fails on a leftover, but only while you keep that
+check. There is no enable / disable switch and there will not be one: keeping it means keeping
 it, and a scanner left configured-but-off is one nobody reads and nobody maintains.
 
 The `dast` environment profile is not part of that deletion. It names an execution context rather
