@@ -164,8 +164,11 @@ function report(
     console.log(`  - ${item.relativePath} (${item.removedLines} 行)`);
   }
 
-  for (const relativePath of undeclared) {
-    console.log(`  - ${relativePath}（消した workflow の宣言）`);
+  if (undeclared.length > 0) {
+    console.log(`\n${dryRun ? "【Dry Run】宣言の除去対象" : "宣言の除去完了"}: ${undeclared.length} ファイル`);
+    for (const relativePath of undeclared) {
+      console.log(`  - ${relativePath}`);
+    }
   }
 }
 
@@ -221,14 +224,14 @@ function run({ dryRun }: SetupOptions): void {
     console.log("   モード: dry-run（ファイルは変更しません）");
   }
 
-  // マーカー除去を先に行う。マーカー不整合があればここで throw し、
-  // ファイル削除前に中断できる（削除済み・マーカー未除去の半端な状態を避ける）。
+  // マーカーと宣言の除去を先に行う。マーカー不整合や読めない宣言があればここで throw し、
+  // ファイル削除前に中断できる（削除済み・未除去の半端な状態を避ける）。
   const stripped = stripMarkerFiles(dryRun);
-  const deletion = deletePaths(dryRun);
   const undeclared = dropWorkflowDeclarations(
     Object.values(SAMPLE_DOMAINS).flatMap((def) => def.paths),
     dryRun,
-  );
+  ).filter((file) => !dryRun || stripped.every((item) => item.relativePath !== file));
+  const deletion = deletePaths(dryRun);
   report(deletion, stripped, undeclared, dryRun);
 
   const buildHint = `make ${BUILD_STEPS.join(" ")}`;

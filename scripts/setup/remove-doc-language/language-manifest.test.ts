@@ -72,6 +72,17 @@ describe("DOC_REPLACEMENTS", () => {
       }
     });
 
+    it("差し替えた後も、検査の宣言を JSON として読める", () => {
+      const file = ".github/settings/checks.json";
+      const replaced = DOC_REPLACEMENTS.filter((entry) => entry.file === file).reduce(
+        (content, { from, to }) => content.replace(from, to),
+        readRepoFile(file) ?? "",
+      );
+
+      expect(replaced).not.toContain(".ja.md");
+      expect(() => JSON.parse(replaced)).not.toThrow();
+    });
+
     it("差し替え先は対訳へ触れない", () => {
       for (const { file, to } of DOC_REPLACEMENTS) {
         expect(to, file).not.toContain(".ja.md");

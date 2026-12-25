@@ -152,13 +152,10 @@ describe("removeCheckDeclarations", () => {
       ).toBe(format(always));
     });
 
-    it("現物から 1 件を落としても、ほかの行の整形を変えない", () => {
+    it("現物の整形は、書き戻したときの整形と一致する", () => {
       const actual = read(".github/settings/checks.json");
-      const result = removeCheckDeclarations(actual, [".github/workflows/sql-lint.yaml"]);
-      const kept = new Set(actual.split("\n"));
 
-      expect(result).not.toBe(actual);
-      expect(result.split("\n").filter((line) => !kept.has(line))).toEqual([]);
+      expect(actual).toBe(`${JSON.stringify(JSON.parse(actual), null, 2)}\n`);
     });
   });
 
