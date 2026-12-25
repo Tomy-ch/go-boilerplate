@@ -1,4 +1,7 @@
 import { looksSecret, type Candidate } from "../candidates";
+import { SUMMARY_STATES } from "../issue";
+import { FINDING_KINDS } from "../score";
+import { MARK_ORDER } from "../windows";
 
 const MIN_QUOTE = 10;
 const MAX_QUOTE = 40;
@@ -13,6 +16,32 @@ const MENTION = /(?<![A-Za-z0-9])@(?=[A-Za-z0-9])/g;
 const FENCE_LINE = /^[ \t>]*(?:```|~~~).*/gm;
 const HTML_BLOCK = /^([ \t>*+-]*)<(?=[A-Za-z/!?])/gm;
 const FILE_PATH = /(?<![\w.-])[\w.-]+(?:\/[\w.-]+)+/g;
+
+const KIND = `(?:${FINDING_KINDS.join("|")})`;
+const MARK = `(?:${MARK_ORDER.join("|")})`;
+const OBSERVATION_LINES: readonly RegExp[] = [
+  /^(?:phases|skills):$/,
+  /^window_id: [A-Za-z0-9][\w-]*$/,
+  /^client: (?:claude|codex)$/,
+  /^branch: [A-Za-z0-9][\w./-]*$/,
+  /^(?:branch_state|pr_state): (?:missing|ambiguous)$/,
+  /^(?:pr|parent_issue|opened_at|closed_at|sessions|prompts|tool_calls|tool_failures|interrupts|dropped_sections): \d+$/,
+  new RegExp(`^summary_state: (?:${SUMMARY_STATES.join("|")})$`),
+  new RegExp(`^model_kinds: (?:none|${KIND}(?:,${KIND})*)$`),
+  new RegExp(String.raw`^  - \{from: ${MARK}, to: ${MARK}, sec: -?\d+\}$`),
+  /^ {2}[A-Za-z0-9][\w-]*: \d+$/,
+];
+
+// 鍵の検査は `pk-` などで始まる並びを鍵とみなす。英字だけの短い語と短い数字をつないだものだけを、枝やスキルの名前として外す。
+const WORDED_NAME = /\b[spr]k(?:[-_](?:[a-z]{1,15}|\d{1,4}))+(?![\w-])/g;
+
+/** 観測ブロックが決めた形の行だけででき、秘密情報らしき形を含まないか。1 行でも外れたら公開しない。 */
+export function publishableObservation(block: string): boolean {
+  const lines = block.split("\n");
+  return lines[0] === "```yaml closed-loop" && lines.length > 2 && lines.at(-1) === "```"
+    && lines.slice(1, -1).every((line) => OBSERVATION_LINES.some((form) => form.test(line)))
+    && !looksSecret(block.replace(WORDED_NAME, ""));
+}
 
 function neutralize(text: string): string {
   return text

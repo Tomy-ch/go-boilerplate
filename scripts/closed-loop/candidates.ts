@@ -81,6 +81,12 @@ export function isInjected(text: string): boolean {
     INJECTED_MARKERS.some((marker) => text.includes(marker));
 }
 
+/** 本文が、ハーネスの注入かコマンドの目印で始まるか。 */
+export function startsInjected(text: string): boolean {
+  const start = text.trimStart();
+  return [...INJECTED_MARKERS, ...INJECTED_PREFIXES, "<command-message>"].some((mark) => start.startsWith(mark));
+}
+
 /**
  * 人の発話か。
  *
@@ -91,9 +97,7 @@ export function isInjected(text: string): boolean {
 export function isHumanPrompt(event: Event): boolean {
   if (event.kind !== "prompt" || event.human === false) return false;
   const text = event.text ?? "";
-  if (event.human === undefined) return !isInjected(text);
-  const start = text.trimStart();
-  return ![...INJECTED_MARKERS, ...INJECTED_PREFIXES, "<command-message>"].some((mark) => start.startsWith(mark));
+  return event.human === undefined ? !isInjected(text) : !startsInjected(text);
 }
 
 /**

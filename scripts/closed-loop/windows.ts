@@ -202,11 +202,13 @@ export function substantiveMarks(window: Window): string[] {
  */
 export function isSubstantive(
   window: Window,
-  activity?: { readonly prompts?: number; readonly toolCalls: number },
+  activity?: {
+    readonly prompts?: number; readonly toolCalls: number; readonly toolFailures?: number; readonly interrupts: number;
+  },
 ): boolean {
   if (substantiveMarks(window).length > 0) return true;
   if (activity === undefined) return false;
-  return (activity.prompts ?? 0) > 0 || activity.toolCalls > 0;
+  return [activity.prompts, activity.toolCalls, activity.toolFailures, activity.interrupts].some((count) => (count ?? 0) > 0);
 }
 
 /** 窓全体の所要時間（秒）。開始か終了が欠けていれば `undefined`。 */
