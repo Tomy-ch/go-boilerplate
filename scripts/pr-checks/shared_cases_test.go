@@ -210,7 +210,8 @@ func Test_sharedCases_removals(t *testing.T) {
 			}
 
 			got, err := resolveChecks(
-				sharedDeclarations(t, tc.Base), sharedDeclarations(t, merged), workflows, destination{branch: mainLine}, nil)
+				sharedDeclarations(t, tc.Base), sharedDeclarations(t, merged), workflows, destination{branch: mainLine}, nil,
+			)
 
 			assert.ElementsMatch(t, sharedWorkflows(tc.Want.Warned), got.released)
 			assert.Empty(t, got.promoted)
