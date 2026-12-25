@@ -2,11 +2,14 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -41,9 +44,10 @@ func Test_queryGraph(t *testing.T) {
 			local := filepath.Join(graphOutput, graphArtifactFile)
 			testShareFile(t, ".", lockFilename, queryTestLock)
 			testShareFile(t, ".", local, `{"built_at_commit":"`+testArtifactGraph+`"}`)
-			question := `$(touch x) "引用" $HOME`
+			question := " $(touch x) \"引用\" $HOME\n"
 			run := resolveTestRunner(t, queryTestVersion("graphify 0.9.130\n", nil),
-				resolveTestStep{argv: []string{"git", "rev-parse", "--verify", "HEAD"}, out: testArtifactGraph + "\n"})
+				resolveTestStep{argv: []string{"git", "rev-parse", "--verify", "HEAD"}, out: testArtifactCommit + "\n"},
+				resolveTestStep{argv: []string{"git", "merge-base", "--is-ancestor", testArtifactGraph, testArtifactCommit}})
 			var asked []string
 			ask := func(out, notes io.Writer, args ...string) error {
 				asked = args
@@ -56,8 +60,8 @@ func Test_queryGraph(t *testing.T) {
 			require.NoError(t, queryGraph(queryTestEnv(question, ""), run, ask, &out, &notes))
 			assert.Equal(t, []string{"query", question, "--budget", "8000", "--graph", local}, asked)
 			assert.Equal(t, "答え\n", out.String())
-			assert.Equal(t, "グラフ: "+local+" / 生成元: "+testArtifactGraph+" / 比較先 HEAD: "+testArtifactGraph+
-				" / 鮮度: 一致\n道具の注記\n", notes.String())
+			assert.Equal(t, "グラフ: "+local+" / 生成元: "+testArtifactGraph+" / 比較先 HEAD: "+testArtifactCommit+
+				" / 鮮度: 古い\n道具の注記\n", notes.String())
 		})
 	})
 	t.Run("異常系", func(t *testing.T) {
@@ -80,7 +84,7 @@ func Test_queryGraph(t *testing.T) {
 
 			err := queryGraph(queryTestEnv("問い", "graph.json"), run, queryTestNoAsk(t), &out, io.Discard)
 			require.ErrorIs(t, err, errGraphifyVersion)
-			require.ErrorContains(t, err, "bootstrap-external-skills.sh")
+			require.ErrorContains(t, err, "make graphify-install")
 			assert.Empty(t, out.String())
 		})
 		t.Run("Graphifyが入っていなければ直し方を示し問わない", func(t *testing.T) {
@@ -91,7 +95,7 @@ func Test_queryGraph(t *testing.T) {
 
 			err := queryGraph(queryTestEnv("問い", "graph.json"), run, queryTestNoAsk(t), io.Discard, io.Discard)
 			require.ErrorIs(t, err, errGraphifyVersion)
-			require.ErrorContains(t, err, "bootstrap-external-skills.sh")
+			require.ErrorContains(t, err, "make graphify-install")
 			require.ErrorContains(t, err, "executable file not found")
 		})
 		t.Run("グラフがJSONでなければ問わない", func(t *testing.T) {
@@ -101,7 +105,21 @@ func Test_queryGraph(t *testing.T) {
 			run := resolveTestRunner(t, queryTestVersion("graphify 0.9.130\n", nil))
 
 			err := queryGraph(queryTestEnv("問い", "graph.json"), run, queryTestNoAsk(t), io.Discard, io.Discard)
+			var syntaxErr *json.SyntaxError
+			require.ErrorAs(t, err, &syntaxErr)
 			require.ErrorContains(t, err, "グラフを JSON として読めません")
+		})
+		t.Run("鮮度を注記へ書けなければ問わない", func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			testShareFile(t, ".", lockFilename, queryTestLock)
+			testShareFile(t, ".", "graph.json", "{}")
+			run := resolveTestRunner(t, queryTestVersion("graphify 0.9.130\n", nil),
+				resolveTestStep{argv: []string{"git", "rev-parse", "--verify", "HEAD"}, out: testArtifactGraph + "\n"})
+			reader, notes := io.Pipe()
+			require.NoError(t, reader.Close())
+
+			err := queryGraph(queryTestEnv("問い", "graph.json"), run, queryTestNoAsk(t), io.Discard, notes)
+			require.ErrorIs(t, err, io.ErrClosedPipe)
 		})
 		t.Run("Graphifyが0以外で終わっても出した答えを残して失敗する", func(t *testing.T) {
 			t.Chdir(t.TempDir())
@@ -169,7 +187,7 @@ func Test_selectGraph(t *testing.T) {
 			t.Chdir(t.TempDir())
 			testShareFile(t, ".", "other.json", "{}")
 			_, err := selectGraph(filepath.Join("other.json", graphArtifactFile))
-			require.Error(t, err)
+			require.ErrorIs(t, err, syscall.ENOTDIR)
 			require.NotErrorIs(t, err, errQueryNoGraph)
 		})
 	})
@@ -210,12 +228,13 @@ func Test_graphSource(t *testing.T) {
 		t.Run("JSONでなければ不明とせず失敗する", func(t *testing.T) {
 			t.Parallel()
 			_, err := source(t, "{")
-			require.Error(t, err)
+			var syntaxErr *json.SyntaxError
+			require.ErrorAs(t, err, &syntaxErr)
 		})
 		t.Run("ファイルが無ければ失敗する", func(t *testing.T) {
 			t.Parallel()
 			_, err := graphSource(filepath.Join(t.TempDir(), "graph.json"))
-			require.Error(t, err)
+			require.ErrorIs(t, err, os.ErrNotExist)
 		})
 	})
 }
@@ -237,13 +256,22 @@ func Test_askGraphify(t *testing.T) {
 			assert.Equal(t, "query\n$(echo x) \"y\"\n", out.String())
 			assert.Equal(t, "note\n", notes.String())
 		})
+		t.Run("ホームのスキルの自動更新を止めて呼ぶ", func(t *testing.T) {
+			stub(t, "#!/bin/sh\necho \"$GRAPHIFY_NO_AUTO_REFRESH\"\n")
+			t.Setenv("GRAPHIFY_NO_AUTO_REFRESH", "0")
+			var out bytes.Buffer
+			require.NoError(t, askGraphify(&out, io.Discard, "query", "x"))
+			assert.Equal(t, "1\n", out.String())
+		})
 	})
 	t.Run("異常系", func(t *testing.T) {
 		t.Run("0以外で終わればエラーを返し出力は残す", func(t *testing.T) {
 			stub(t, "#!/bin/sh\necho partial\nexit 4\n")
 			var out bytes.Buffer
 			err := askGraphify(&out, io.Discard, "query", "x")
-			require.ErrorContains(t, err, "exit status 4")
+			var exitErr *exec.ExitError
+			require.ErrorAs(t, err, &exitErr)
+			assert.Equal(t, 4, exitErr.ExitCode())
 			assert.Equal(t, "partial", strings.TrimSpace(out.String()))
 		})
 	})

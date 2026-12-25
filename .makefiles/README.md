@@ -587,8 +587,9 @@ make graphify-query Q="transaction boundary" GRAPH=graphify-out/shared/graph.jso
 ```
 
 It reads the local graph and falls back to the shared one, unless `GRAPH` names a file. It runs the
-Graphify installed by `bootstrap-external-skills.sh` on this machine, and fails with the command that
-installs the pinned version when that build is missing or differs from `python/graphify.txt`. The
+Graphify installed on this machine by `make graphify-install`, and fails naming that command when the
+build is missing or differs from `python/graphify.txt`. `make graphify-fetch` downloads only the
+graph data, so asking a question needs this local install as well. The
 answer goes to stdout. The graph, its generation commit, and the freshness go to stderr. `Q` and
 `GRAPH` are passed through the environment as written, so neither make nor the shell expands a `$` in
 them; quote the question for your own shell as usual. Call it without the `ai-` prefix, because the
@@ -614,6 +615,7 @@ and a rewritten ADR are not the same amount of work to re-extract.
 | --- | --- | --- |
 | `make graphify-source-branch` | Prints the public source branch for the worktree. | Accepts `GRAPHIFY_BRANCH` for an explicit source. |
 | `make graphify-fetch` | Fetches the latest valid successful shared graph and matching metadata. | Uses the host Git and GitHub CLI. Saves to `graphify-out/shared/`. |
+| `make graphify-install` | Installs the pinned Graphify on this machine, or replaces another version. | Runs `.claude/scripts/bootstrap-external-skills.sh`, which downloads packages from PyPI. The install is shared by every checkout on the machine and is unavailable while it is being rebuilt. Also writes the ignored `graphify` skill directories of this checkout. |
 | `make graphify-query Q="<question>"` | Asks the graph with the pinned Graphify, using a budget of 8000 tokens. | Runs on the host and calls no model. `GRAPH=<path>` selects another graph. |
 | `make graphify-update` | Re-extracts the code files whose content changed into `graph.json`. Deterministic and needs no model. | Invokes `make graphify-update-ci` inside the `python_tool_runner` container. The graph is updated on the release line by `graphify-sync.yaml`; locally this keeps your own working copy current. |
 | `make graphify-export` | Converts `graphify-out/graph.json` into the deterministic `nodes.json` / `edges.json` / `metadata.json` triple. | Invokes `make graphify-export-ci` inside the `go_tool_runner` container. |

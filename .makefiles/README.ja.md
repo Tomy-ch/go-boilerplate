@@ -537,7 +537,7 @@ make graphify-query Q="transaction boundary"
 make graphify-query Q="transaction boundary" GRAPH=graphify-out/shared/graph.json
 ```
 
-`GRAPH` でファイルを指定しない限り、ローカルのグラフを読み、なければ共有グラフを使います。実行するのは `bootstrap-external-skills.sh` がこのマシンへ入れた Graphify です。それがない場合や `python/graphify.txt` と版が違う場合は、固定版を入れるコマンドを示して失敗します。答えは stdout へ、使ったグラフ・その生成コミット・鮮度は stderr へ出ます。`Q` と `GRAPH` は書かれたまま環境変数で渡すので、make もシェルも中の `$` を展開しません。自分のシェルに対する引用は通常どおり必要です。出力そのものが答えなので、`ai-` 接頭辞を付けずに呼びます。何にも一致しない問いは、その旨を出力してから 0 以外で終了します。
+`GRAPH` でファイルを指定しない限り、ローカルのグラフを読み、なければ共有グラフを使います。実行するのは `make graphify-install` がこのマシンへ入れた Graphify です。それがない場合や `python/graphify.txt` と版が違う場合は、そのコマンドを示して失敗します。`make graphify-fetch` が取得するのはグラフのデータだけなので、問うにはこのローカルの導入も必要です。答えは stdout へ、使ったグラフ・その生成コミット・鮮度は stderr へ出ます。`Q` と `GRAPH` は書かれたまま環境変数で渡すので、make もシェルも中の `$` を展開しません。自分のシェルに対する引用は通常どおり必要です。出力そのものが答えなので、`ai-` 接頭辞を付けずに呼びます。何にも一致しない問いは、その旨を出力してから 0 以外で終了します。
 
 成果物が残っていなければ、公開ブランチに対して Graphify Sync をディスパッチし、モデルなしで構造を再生成してください。直近の run の照会が使える seed なしに上限へ達したとき、手動の Sync は構造から始められます。push で起動した Sync はその場合は停止するので、古い run にある使える seed が黙って捨てられることはありません。Graphify Extract にはこの例外がないため、照会が上限に達したときは先に Sync をディスパッチしてください。セマンティック情報を更新する手動の経路は引き続き Extract です。
 
@@ -547,6 +547,7 @@ make graphify-query Q="transaction boundary" GRAPH=graphify-out/shared/graph.jso
 | --- | --- | --- |
 | `make graphify-source-branch` | worktree の公開ソースブランチを表示します。 | ソースを明示するには `GRAPHIFY_BRANCH` を渡します。 |
 | `make graphify-fetch` | 最新の有効な成功済み共有グラフと、対応するメタデータを取得します。 | ホストの Git と GitHub CLI を使います。`graphify-out/shared/` に保存します。 |
+| `make graphify-install` | 固定版の Graphify をこのマシンへ入れます。別の版が入っていれば置き換えます。 | `.claude/scripts/bootstrap-external-skills.sh` を実行し、PyPI からパッケージを取得します。導入先はこのマシンの全チェックアウトで共用で、作り直す間は使えません。このチェックアウトの、無視対象の `graphify` スキルのディレクトリにも書き込みます。 |
 | `make graphify-query Q="<question>"` | 固定版の Graphify で、8000 トークンの budget を使ってグラフに問います。 | ホストで動き、モデルは呼びません。`GRAPH=<path>` で別のグラフを選びます。 |
 | `make graphify-update` | 内容が変わったコードファイルを `graph.json` へ再抽出します。決定的でモデルを必要としません。 | `python_tool_runner` コンテナ内で `make graphify-update-ci` を呼びます。リリースライン上のグラフは `graphify-sync.yaml` が更新するため、ローカル実行は自分の作業コピーを最新に保つためのものです。 |
 | `make graphify-export` | `graphify-out/graph.json` を決定的な `nodes.json` / `edges.json` / `metadata.json` の 3 点へ変換します。 | `go_tool_runner` コンテナ内で `make graphify-export-ci` を呼びます。 |

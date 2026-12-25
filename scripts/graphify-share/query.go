@@ -34,7 +34,7 @@ func queryGraph(env func(string) string, run commandRunner, ask graphAsker, out,
 		return err
 	}
 	if _, err := graphifyVersion(run, lockFilename); err != nil {
-		return xerrors.Wrap(err, "手元の Graphify を使えません。`bash .claude/scripts/bootstrap-external-skills.sh` が固定版を入れます")
+		return xerrors.Wrap(err, "手元の Graphify を使えません。`make graphify-install` が固定版を入れます")
 	}
 	commit, err := graphSource(graph)
 	if err != nil {
@@ -86,6 +86,8 @@ func graphSource(graph string) (string, error) {
 
 func askGraphify(out, notes io.Writer, args ...string) error {
 	command := exec.CommandContext(context.Background(), "graphify", args...) //nolint:gosec // 問いはシェルに渡さず、1 つの引数として渡します。
+	// 既定では、query を実行するだけでホームにある版の古いスキルを書き換える。
+	command.Env = append(os.Environ(), "GRAPHIFY_NO_AUTO_REFRESH=1")
 	command.Stdout, command.Stderr = out, notes
 	return command.Run()
 }
