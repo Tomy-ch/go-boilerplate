@@ -129,21 +129,7 @@ func resolveChecks(
 	var selected selection
 	var problems problemsError
 	if base != nil {
-		for _, name := range base.names {
-			check := base.checks[name]
-			switch {
-			case workflows[name]:
-				if check.applies(to.branch, files) {
-					selected.required = append(selected.required, name)
-				}
-			case check.removable != "":
-				selected.released = append(selected.released, name)
-			case to.promotion:
-				selected.promoted = append(selected.promoted, name)
-			default:
-				problems = append(problems, &detailError{errNotRemovable, name})
-			}
-		}
+		selected, problems = base.resolve(workflows, to, files)
 	}
 	if proposed != nil {
 		decided := slices.Concat(selected.required, selected.released, selected.promoted)
@@ -157,6 +143,29 @@ func resolveChecks(
 		return selected, problems
 	}
 	return selected, nil
+}
+
+func (d *declarations) resolve(
+	workflows map[string]bool, to destination, files []string,
+) (selection, problemsError) {
+	var selected selection
+	var problems problemsError
+	for _, name := range d.names {
+		check := d.checks[name]
+		switch {
+		case workflows[name]:
+			if check.applies(to.branch, files) {
+				selected.required = append(selected.required, name)
+			}
+		case check.removable != "":
+			selected.released = append(selected.released, name)
+		case to.promotion:
+			selected.promoted = append(selected.promoted, name)
+		default:
+			problems = append(problems, &detailError{errNotRemovable, name})
+		}
+	}
+	return selected, problems
 }
 
 func (c *prCheck) applies(baseBranch string, files []string) bool {
