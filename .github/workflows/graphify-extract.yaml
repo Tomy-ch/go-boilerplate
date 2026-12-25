@@ -156,6 +156,7 @@ jobs:
           set -euo pipefail
           mkdir -p tmp/graphify-coverage
           "${XDG_CACHE_HOME:-$HOME/.cache}/go-boilerplate/graphify/bin/python" -I - <<'PY'
+          import unicodedata
           from pathlib import Path
 
           from graphify.cache import check_semantic_cache
@@ -173,7 +174,8 @@ jobs:
           *_, uncached = check_semantic_cache(changed["document"], root=root, prompt_file=spec)
           targets = [Path(name).relative_to(root).as_posix() for name in uncached]
           # The names are printed to the public log and the job summary one per line.
-          if any(not name.isprintable() or "`" in name for name in targets):
+          unsafe = {"Cc", "Cf", "Cs", "Zl", "Zp"}
+          if any(c == "`" or unicodedata.category(c) in unsafe for name in targets for c in name):
               raise SystemExit("a document name contains a control character or a backtick")
           Path("tmp/graphify-coverage/targets.txt").write_text(
               "".join(f"{name}\n" for name in targets), encoding="utf-8",
@@ -229,13 +231,20 @@ jobs:
         if: ${{ !cancelled() && steps.config.outputs.configured == 'true' && steps.extraction.outcome != 'skipped' }}
         env:
           EXECUTION_FILE: ${{ steps.extraction.outputs.execution_file }}
-        run: go run ./scripts/graphify-coverage -trace "$EXECUTION_FILE" -targets tmp/graphify-coverage/targets.txt
+        run: |
+          go run ./scripts/graphify-coverage -trace "$EXECUTION_FILE" \
+            -targets tmp/graphify-coverage/targets.txt -exclude .claude/skills/graphify,graphify-out
 
       # The reading check compares against the files as they are now, so a document emptied after it
       # was read would pass.
       - name: Verify that the extraction changed no tracked file
         if: steps.config.outputs.configured == 'true'
-        run: git diff --exit-code --name-only "$GITHUB_SHA"
+        run: |
+          set -euo pipefail
+          # A fresh index carries no staged change and no skip-worktree flag.
+          export GIT_INDEX_FILE="$RUNNER_TEMP/graphify-clean-index"
+          git read-tree "$GITHUB_SHA"
+          git diff --exit-code --name-only
 
       - name: Check that Graphify output is untracked
         if: steps.config.outputs.configured == 'true'

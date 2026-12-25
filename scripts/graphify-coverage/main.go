@@ -3,6 +3,7 @@
 //	-trace:   claude-code-action が書く実行の記録（execution_file）
 //	-targets: 対象文書の一覧（-root からの相対パスを 1 行に 1 つ）
 //	-root:    対象文書の起点（既定はカレントディレクトリ）
+//	-exclude: 文書として数えないファイルかディレクトリ（-root からの相対パスをカンマで区切る）
 //
 // 抽出を行うサブエージェントは、読んだ範囲を自分で申告する。途中までしか読んでいなくても全行を
 // 読んだと申告できるので、申告ではなく Read の結果を根拠にする。
@@ -39,6 +40,7 @@ var numberedLine = regexp.MustCompile(`^\s*(\d+)\t(.*)$`)
 var (
 	errTraceUnreadable = xerrors.New("cannot read the execution trace")
 	errUnread          = xerrors.New("documents were not read to the end")
+	errEmptyTargets    = xerrors.New("documents were read although the target list is empty")
 )
 
 // event は実行の記録の 1 件のうち、この用途で読む面だけ。
@@ -97,6 +99,7 @@ func run(args []string, summary string) error {
 	tracePath := fs.String("trace", "", "実行の記録")
 	targetsPath := fs.String("targets", "", "対象文書の一覧")
 	root := fs.String("root", ".", "対象文書の起点")
+	exclude := fs.String("exclude", "", "文書として数えないファイルかディレクトリ")
 
 	if err := fs.Parse(args); err != nil {
 		if xerrors.Is(err, flag.ErrHelp) {
@@ -123,6 +126,9 @@ func run(args []string, summary string) error {
 	}
 	if len(gaps) > 0 {
 		return xerrors.Wrap(errUnread, fmt.Sprintf("%d of %d", len(gaps), len(targets)))
+	}
+	if read := countRead(*root, recorded.readings, strings.Split(*exclude, ",")); len(targets) == 0 && read > 0 {
+		return xerrors.Wrap(errEmptyTargets, strconv.Itoa(read))
 	}
 
 	return nil
@@ -279,6 +285,40 @@ func findGaps(root string, targets []string, readings map[string]map[string]read
 	}
 
 	return gaps
+}
+
+// countRead は、行を受け取ったファイルのうち、excluded とその配下を除いた数を返します。
+// 画像のように行の無い結果は数えません。
+func countRead(root string, readings map[string]map[string]reading, excluded []string) int {
+	count := 0
+	for file, agents := range readings {
+		if isExcluded(root, file, excluded) {
+			continue
+		}
+		for _, r := range agents {
+			if len(r) > 0 {
+				count++
+
+				break
+			}
+		}
+	}
+
+	return count
+}
+
+func isExcluded(root, file string, excluded []string) bool {
+	for _, name := range excluded {
+		if name == "" {
+			continue
+		}
+		base := resolve(root, name)
+		if file == base || strings.HasPrefix(file, base+string(filepath.Separator)) {
+			return true
+		}
+	}
+
+	return false
 }
 
 func splitLines(body string) []string {

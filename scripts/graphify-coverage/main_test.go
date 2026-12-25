@@ -91,6 +91,21 @@ func Test_run(t *testing.T) {
 			assert.Contains(t, string(body), "0 / 0")
 		})
 
+		t.Run("対象が 0 件で、除外したファイルと画像だけが読まれていれば成功する", func(t *testing.T) {
+			dir := t.TempDir()
+			log.SetOutput(&strings.Builder{})
+			spec := writeFile(t, dir, "skill/spec.md", "一\n")
+			image := writeFile(t, dir, "a.png", "")
+			targets := writeFile(t, dir, "targets.txt", "")
+			events := append(
+				readEvents(t, "r1", "agent-1", spec, "1\t一", false),
+				readEvents(t, "r2", "agent-1", image, "", false)...,
+			)
+			trace := writeTrace(t, dir, append(events, cost)...)
+
+			require.NoError(t, run([]string{"-trace", trace, "-targets", targets, "-root", dir, "-exclude", "skill,out"}, ""))
+		})
+
 		t.Run("使い方の表示は失敗にしない", func(t *testing.T) {
 			require.NoError(t, run([]string{"-h"}, ""))
 		})
@@ -159,6 +174,18 @@ func Test_run(t *testing.T) {
 			require.NoError(t, err)
 			assert.Contains(t, string(body), "1.23 USD")
 			assert.Contains(t, string(body), "`docs/a.md` (1-2)")
+		})
+
+		t.Run("対象が 0 件なのに文書が読まれていれば、一覧の誤りとして失敗する", func(t *testing.T) {
+			dir := t.TempDir()
+			log.SetOutput(&strings.Builder{})
+			doc := writeFile(t, dir, "docs/a.md", "一\n")
+			targets := writeFile(t, dir, "targets.txt", "")
+			trace := writeTrace(t, dir, append(readEvents(t, "r1", "agent-1", doc, "1\t一", false), cost)...)
+
+			err := run([]string{"-trace", trace, "-targets", targets, "-root", dir, "-exclude", "skill"}, "")
+
+			require.ErrorIs(t, err, errEmptyTargets)
 		})
 
 		t.Run("報告を書けなければ失敗する", func(t *testing.T) {
@@ -506,6 +533,55 @@ func Test_findGaps(t *testing.T) {
 			got := findGaps(dir, []string{"none.md", "a.md"}, nil)
 
 			assert.Equal(t, []gap{{path: "none.md", lines: "照合できません"}, {path: "a.md", lines: "1"}}, got)
+		})
+	})
+}
+
+func Test_countRead(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("複数のサブエージェントが読んだファイルも 1 件と数える", func(t *testing.T) {
+			t.Parallel()
+			readings := map[string]map[string]reading{"/r/a.md": {"agent-1": {1: "一"}, "agent-2": {1: "一"}}}
+
+			assert.Equal(t, 1, countRead("/r", readings, nil))
+		})
+
+		t.Run("行の無い結果と、除外したファイルは数えない", func(t *testing.T) {
+			t.Parallel()
+			readings := map[string]map[string]reading{
+				"/r/a.png":      {"agent-1": {}},
+				"/r/skill/a.md": {"agent-1": {1: "一"}},
+			}
+
+			assert.Zero(t, countRead("/r", readings, []string{"skill"}))
+		})
+	})
+}
+
+func Test_isExcluded(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("除外したファイル自身と、ディレクトリの配下を除外する", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, isExcluded("/r", "/r/a.md", []string{"a.md"}))
+			assert.True(t, isExcluded("/r", "/r/skill/deep/a.md", []string{"out", "skill"}))
+		})
+
+		t.Run("名前の先頭が同じだけの別のファイルは除外しない", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, isExcluded("/r", "/r/skill-notes/a.md", []string{"skill"}))
+		})
+
+		t.Run("空の指定は何も除外しない", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, isExcluded("/r", "/r/a.md", []string{""}))
 		})
 	})
 }
