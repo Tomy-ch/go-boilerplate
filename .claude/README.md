@@ -54,7 +54,7 @@ Install it for every assistant this repo supports (Claude Code + Codex CLI) with
 bootstrap. This is part of setup, not a decision to weigh:
 
 ```bash
-bash .claude/scripts/bootstrap-external-skills.sh
+make graphify-install
 ```
 
 Three properties differ from the plugins above and are worth knowing before running it:
@@ -86,10 +86,10 @@ reading `graphify --help` surfaces them for a human decision instead of running 
 Fetch the shared graph for the current worktree with `make graphify-fetch`. It requires GitHub
 read access and writes to the ignored shared-output directory. Check the resolved branch and generation
 commits as described in [the Graphify Make targets](../.makefiles/README.md#makefilesgraphify-group).
-Pass `--graph graphify-out/shared/graph.json` when querying the downloaded graph.
-The affected wrapper uses the downloaded graph when a local graph is absent. It reports the
-selected graph's `built_at_commit` and the worktree's HEAD on stderr, with one of the five freshness
-values defined in [the Graphify Make targets](../.makefiles/README.md#makefilesgraphify-group).
+`make graphify-query` and the affected wrapper use the downloaded graph when a local graph is absent.
+Both report the selected graph's `built_at_commit` and the worktree's HEAD on stderr, with one of the
+five freshness values defined in [the Graphify Make targets](../.makefiles/README.md#makefilesgraphify-group).
+For any other command, pass `--graph graphify-out/shared/graph.json` to query the downloaded graph.
 A direct Graphify CLI user can read `built_at_commit` in the selected
 graph JSON and compare it to the same HEAD.
 
@@ -106,7 +106,10 @@ make graphify-update
 hands back rather than going through `python/graphify.txt`, so it drifts from the lock. The two
 pinned installs are the `python_tool_runner` image (what the make target above uses) and the
 bootstrap's venv at `${XDG_CACHE_HOME:-$HOME/.cache}/go-boilerplate/graphify/bin/graphify`, which is
-what `graph-affected.ts` invokes. `AGENTS.md` carries the commands and the rest of the discipline.
+what `make graphify-query` and `graph-affected.ts` invoke. The bootstrap installs that venv once per
+machine, so it stays behind when the pin moves; `make graphify-query` refuses a version that differs.
+Run `make graphify-install` again to replace it.
+`AGENTS.md` carries the commands and the rest of the discipline.
 
 What the graph excludes (committed generated artifacts, Japanese mirrors, vendored code) is
 declared in `.graphifyignore`. Changing it requires a full re-extraction — an incremental `update`
