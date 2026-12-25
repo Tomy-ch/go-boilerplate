@@ -101,7 +101,7 @@ function claudeBase(raw: Record<string, unknown>): EventBase | undefined {
   };
 }
 
-const TYPED_SOURCES: readonly unknown[] = ["typed", "suggestion_accepted", "queued"];
+const TYPED_SOURCES: ReadonlySet<string> = new Set(["typed", "suggestion_accepted", "queued"]);
 
 function originKind(raw: Record<string, unknown>): string | undefined {
   const kind = isRecord(raw.origin) ? raw.origin.kind : undefined;
@@ -112,7 +112,7 @@ function recordedAsHuman(raw: Record<string, unknown>): boolean | undefined {
   const kind = originKind(raw);
   if (kind !== undefined) return kind === "human";
   if (raw.isMeta === true || raw.isCompactSummary === true) return false;
-  return typeof raw.promptSource === "string" ? TYPED_SOURCES.includes(raw.promptSource) : undefined;
+  return typeof raw.promptSource === "string" ? TYPED_SOURCES.has(raw.promptSource) : undefined;
 }
 
 const INTERRUPT_MARK = "Request interrupted by user";

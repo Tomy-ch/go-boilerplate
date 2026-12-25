@@ -28,7 +28,7 @@ const OBSERVATION_LINES: readonly RegExp[] = [
   /^(?:pr|parent_issue|opened_at|closed_at|sessions|prompts|tool_calls|tool_failures|interrupts|dropped_sections): \d+$/,
   new RegExp(`^summary_state: (?:${SUMMARY_STATES.join("|")})$`),
   new RegExp(`^model_kinds: (?:none|${KIND}(?:,${KIND})*)$`),
-  new RegExp(`^  - \\{from: ${MARK}, to: ${MARK}, sec: -?\\d+\\}$`),
+  new RegExp(String.raw`^  - \{from: ${MARK}, to: ${MARK}, sec: -?\d+\}$`),
   /^ {2}[A-Za-z0-9][\w-]*: \d+$/,
 ];
 
@@ -38,7 +38,7 @@ const WORDED_NAME = /\b[spr]k(?:[-_](?:[a-z]{1,15}|\d{1,4}))+(?![\w-])/g;
 /** 観測ブロックが決めた形の行だけででき、秘密情報らしき形を含まないか。1 行でも外れたら公開しない。 */
 export function publishableObservation(block: string): boolean {
   const lines = block.split("\n");
-  return lines[0] === "```yaml closed-loop" && lines.length > 2 && lines[lines.length - 1] === "```"
+  return lines[0] === "```yaml closed-loop" && lines.length > 2 && lines.at(-1) === "```"
     && lines.slice(1, -1).every((line) => OBSERVATION_LINES.some((form) => form.test(line)))
     && !looksSecret(block.replace(WORDED_NAME, ""));
 }
