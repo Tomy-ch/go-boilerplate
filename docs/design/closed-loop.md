@@ -54,9 +54,11 @@ where they belong: the script is what a later reader will open when they wonder 
 
 Claude hooks associate each window with a session ID. Codex windows use the recorded rollout from
 the configured Codex home and verify its session metadata against the checkout. If a rollout was
-archived, the reader can use the same filename in the archive. Transcript totals exclude the
-opening and closing seconds because the marks record whole seconds. A missing or unverified session
-leaves transcript metrics unavailable. Recorded phase marks remain usable.
+archived, the reader can use the same filename in the archive. If Codex compressed it, the reader
+uses the same filename with a `.zst` suffix, preferring the uncompressed file when both exist.
+Transcript totals exclude the opening and closing seconds because the marks record whole seconds.
+A missing or unverified session leaves transcript metrics unavailable. Recorded phase marks remain
+usable.
 
 ### Branch and pull request attribution
 
