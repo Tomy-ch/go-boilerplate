@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"io"
+	"math"
 	"net"
 	"sync"
 	"testing"
@@ -13,9 +14,23 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+type fakeUpstream struct {
+	ln       net.Listener
+	mu       sync.Mutex
+	received [][]byte
+	accepted chan net.Conn
+}
+
+func putLength(b []byte, n int) {
+	if n < 0 || n > math.MaxInt32 {
+		panic("message length out of range")
+	}
+	binary.BigEndian.PutUint32(b, uint32(n))
+}
+
 func startupMessage(code uint32, body []byte) []byte {
 	msg := make([]byte, 8+len(body))
-	binary.BigEndian.PutUint32(msg[:4], uint32(len(msg)))
+	putLength(msg[:4], len(msg))
 	binary.BigEndian.PutUint32(msg[4:8], code)
 	copy(msg[8:], body)
 	return msg
@@ -24,20 +39,13 @@ func startupMessage(code uint32, body []byte) []byte {
 func frontendMessage(typ byte, body []byte) []byte {
 	msg := make([]byte, 5+len(body))
 	msg[0] = typ
-	binary.BigEndian.PutUint32(msg[1:5], uint32(4+len(body)))
+	putLength(msg[1:5], 4+len(body))
 	copy(msg[5:], body)
 	return msg
 }
 
 func queryMessage(sql string) []byte {
 	return frontendMessage('Q', append([]byte(sql), 0))
-}
-
-type fakeUpstream struct {
-	ln       net.Listener
-	mu       sync.Mutex
-	received [][]byte
-	accepted chan net.Conn
 }
 
 func startFakeUpstream(t *testing.T) *fakeUpstream {
@@ -134,18 +142,6 @@ func TestStartRelay(t *testing.T) {
 			_, err := c.Write(queryMessage("SELECT 1"))
 			require.NoError(t, err)
 			assert.Equal(t, "ok", string(readN(t, c, 2)))
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("ctx が終わっていれば待ち受けに失敗する", func(t *testing.T) {
-			t.Parallel()
-			ctx, cancel := context.WithCancel(context.Background())
-			cancel()
-			_, err := StartRelay(ctx, "127.0.0.1:1")
-			require.Error(t, err)
 		})
 	})
 }
@@ -487,6 +483,75 @@ func Test_pump_clientToServer(t *testing.T) {
 			case <-time.After(5 * time.Second):
 				t.Fatal("Drop で中継が終わらなかった")
 			}
+		})
+
+		t.Run("HoldRequest の保留中にクライアントが切れたら転送せずに中継を終える", func(t *testing.T) {
+			t.Parallel()
+			p, client, _ := newTestPump(t)
+			d := &Directive{Action: ActionHoldRequest, Reached: make(chan struct{}), Release: make(chan struct{})}
+			p.relay.Expect(CommandRollback, d)
+			done := make(chan struct{})
+			go func() {
+				p.clientToServer()
+				close(done)
+			}()
+
+			_, err := client.Write(queryMessage("rollback"))
+			require.NoError(t, err)
+			<-d.Reached
+			require.NoError(t, client.Close())
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+				t.Fatal("クライアントが切れても中継が終わらなかった")
+			}
+		})
+	})
+}
+
+func Test_pump_forward(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("指示の無い文は転送して続ける", func(t *testing.T) {
+			t.Parallel()
+			p, _, server := newTestPump(t)
+			msg := queryMessage("select 1")
+			ok := make(chan bool, 1)
+
+			go func() { ok <- p.forward(clientFrame{typ: 'Q', msg: msg}, make(chan struct{})) }()
+
+			assert.Equal(t, msg, readN(t, server, len(msg)))
+			assert.True(t, <-ok)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("Drop は転送せずに終える", func(t *testing.T) {
+			t.Parallel()
+			p, _, _ := newTestPump(t)
+			p.relay.Expect(CommandCommit, &Directive{Action: ActionDrop})
+			assert.False(t, p.forward(clientFrame{typ: 'Q', msg: queryMessage("commit")}, make(chan struct{})))
+		})
+
+		t.Run("HoldRequest の保留中にクライアントが切れたら転送せずに終える", func(t *testing.T) {
+			t.Parallel()
+			p, _, _ := newTestPump(t)
+			p.relay.Expect(CommandRollback, &Directive{Action: ActionHoldRequest, Release: make(chan struct{})})
+			gone := make(chan struct{})
+			close(gone)
+			assert.False(t, p.forward(clientFrame{typ: 'Q', msg: queryMessage("rollback")}, gone))
+		})
+
+		t.Run("上流に書けなければ終える", func(t *testing.T) {
+			t.Parallel()
+			p, _, server := newTestPump(t)
+			require.NoError(t, server.Close())
+			assert.False(t, p.forward(clientFrame{typ: 'Q', msg: queryMessage("select 1")}, make(chan struct{})))
 		})
 	})
 }

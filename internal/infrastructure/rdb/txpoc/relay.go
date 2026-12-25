@@ -12,9 +12,6 @@ import (
 	"go-boilerplate/pkg/xerrors"
 )
 
-// Command は、中継が見分ける文の種類です。
-type Command int
-
 // 中継が見分ける文の種類の値です。CommandExecute は拡張問合せの Execute を表します。
 const (
 	CommandOther Command = iota
@@ -24,9 +21,6 @@ const (
 	CommandSavepoint
 	CommandExecute
 )
-
-// Action は、中継が指示を受けた文をどう扱うかです。
-type Action int
 
 // 中継の扱いの値です。HoldResponse は文を転送して応答を、HoldRequest は文そのものを Release まで保留し、
 // Drop は文を転送せずに両方の接続を切ります。
@@ -42,10 +36,19 @@ const (
 	sslRequestCode    = 80877103
 	gssEncRequestCode = 80877104
 	maxStartupLength  = 10000
+	startupHeaderLen  = 8
+	messageHeaderLen  = 5
 	relayBufferSize   = 32 * 1024
+	clientFrameBuffer = 64
 )
 
 var errStartupTooLong = xerrors.New("startup message too long")
+
+// Command は、中継が見分ける文の種類です。
+type Command int
+
+// Action は、中継が指示を受けた文をどう扱うかです。
+type Action int
 
 // Directive は、次に現れた 1 つの文への指示です。Reached は文が届いたとき、Delivered は保留した応答を
 // 渡し終えたときに閉じられます。nil のチャネルは閉じません。
@@ -90,6 +93,19 @@ type Relay struct {
 	conns          map[net.Conn]struct{}
 
 	wg sync.WaitGroup
+}
+
+type clientFrame struct {
+	typ byte
+	msg []byte
+}
+
+type pump struct {
+	relay  *Relay
+	connID int
+	client net.Conn
+	server net.Conn
+	hold   chan *Directive
 }
 
 // StartRelay は、ループバックの空きポートで待ち受け、upstream へ中継する Relay を起動します。
@@ -185,11 +201,9 @@ func (r *Relay) acceptLoop() {
 			return
 		}
 		r.track(client)
-		r.wg.Add(1)
-		go func() {
-			defer r.wg.Done()
+		r.wg.Go(func() {
 			r.serve(client)
-		}()
+		})
 	}
 }
 
@@ -277,41 +291,66 @@ func (r *Relay) record(connID int, cmd Command, sql string) *Directive {
 	return queue[0]
 }
 
-type pump struct {
-	relay  *Relay
-	connID int
-	client net.Conn
-	server net.Conn
-	hold   chan *Directive
-}
-
 func (p *pump) clientToServer() {
-	for {
-		typ, msg, err := readMessage(p.client)
-		if err != nil {
-			return
-		}
-		cmd, sql, track := classifyMessage(typ, msg)
-		var d *Directive
-		if track {
-			d = p.relay.record(p.connID, cmd, sql)
-		}
-		if d != nil {
-			signal(d.Reached)
-			switch d.Action {
-			case ActionDrop:
+	frames := make(chan clientFrame, clientFrameBuffer)
+	gone := make(chan struct{})
+	stop := make(chan struct{})
+	defer close(stop)
+	go func() {
+		defer close(gone)
+		for {
+			typ, msg, err := readMessage(p.client)
+			if err != nil {
 				return
-			case ActionHoldRequest:
-				<-d.Release
-			case ActionHoldResponse:
-				p.hold <- d
-			case ActionForward:
+			}
+			select {
+			case frames <- clientFrame{typ: typ, msg: msg}:
+			case <-stop:
+				return
 			}
 		}
-		if _, err := p.server.Write(msg); err != nil {
+	}()
+	for {
+		var f clientFrame
+		select {
+		case f = <-frames:
+		case <-gone:
+			select {
+			case f = <-frames:
+			default:
+				return
+			}
+		}
+		if !p.forward(f, gone) {
 			return
 		}
 	}
+}
+
+func (p *pump) forward(f clientFrame, gone <-chan struct{}) bool {
+	cmd, sql, track := classifyMessage(f.typ, f.msg)
+	var d *Directive
+	if track {
+		d = p.relay.record(p.connID, cmd, sql)
+	}
+	if d != nil {
+		signal(d.Reached)
+		switch d.Action {
+		case ActionDrop:
+			return false
+		case ActionHoldRequest:
+			select {
+			case <-d.Release:
+			case <-gone:
+				return false
+			}
+		case ActionHoldResponse:
+			p.hold <- d
+		case ActionForward:
+		}
+	}
+	_, err := p.server.Write(f.msg)
+	return err == nil
 }
 
 func (p *pump) serverToClient() {
@@ -345,31 +384,31 @@ func signal(ch chan struct{}) {
 }
 
 func readStartup(c net.Conn) ([]byte, uint32, error) {
-	head := make([]byte, 8)
+	head := make([]byte, startupHeaderLen)
 	if _, err := io.ReadFull(c, head); err != nil {
 		return nil, 0, err
 	}
 	length := binary.BigEndian.Uint32(head[:4])
-	if length < 8 || length > maxStartupLength {
+	if length < startupHeaderLen || length > maxStartupLength {
 		return nil, 0, errStartupTooLong
 	}
 	msg := make([]byte, length)
 	copy(msg, head)
-	if _, err := io.ReadFull(c, msg[8:]); err != nil {
+	if _, err := io.ReadFull(c, msg[startupHeaderLen:]); err != nil {
 		return nil, 0, err
 	}
 	return msg, binary.BigEndian.Uint32(head[4:8]), nil
 }
 
 func readMessage(c net.Conn) (byte, []byte, error) {
-	head := make([]byte, 5)
+	head := make([]byte, messageHeaderLen)
 	if _, err := io.ReadFull(c, head); err != nil {
 		return 0, nil, err
 	}
 	length := binary.BigEndian.Uint32(head[1:5])
 	msg := make([]byte, 1+int(length))
 	copy(msg, head)
-	if _, err := io.ReadFull(c, msg[5:]); err != nil {
+	if _, err := io.ReadFull(c, msg[messageHeaderLen:]); err != nil {
 		return 0, nil, err
 	}
 	return head[0], msg, nil
