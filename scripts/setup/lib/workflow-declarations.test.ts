@@ -6,7 +6,7 @@ import {
   WORKFLOW_DECLARATION_FILES,
   dropWorkflowDeclarations,
   removeWorkflowDeclarations,
-} from "./egress";
+} from "./workflow-declarations";
 import { toAbsolutePath } from "./file-utils";
 
 const read = (file: string): string => fs.readFileSync(toAbsolutePath(file), "utf8");

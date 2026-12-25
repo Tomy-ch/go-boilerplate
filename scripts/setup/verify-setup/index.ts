@@ -8,7 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { dropWorkflowDeclarations } from "../lib/egress";
+import { dropWorkflowDeclarations } from "../lib/workflow-declarations";
 import { listFilesRecursive } from "../lib/file-utils";
 import { stripMarkers } from "../lib/markers";
 import { EXCLUDED_DIRECTORIES, isReplacementTarget } from "../replace-module/module-replace";

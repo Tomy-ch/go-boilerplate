@@ -8,7 +8,7 @@
 import fs from "node:fs";
 
 import { BASELINE_PATH, scanRepository } from "../../marker-baseline/scan";
-import { dropWorkflowDeclarations } from "../lib/egress";
+import { dropWorkflowDeclarations } from "../lib/workflow-declarations";
 import { toAbsolutePath } from "../lib/file-utils";
 import { assertCleanWorktree, commitPaths, trackedFiles } from "../lib/git-commit";
 import { newSetupCommand } from "../lib/runtime";

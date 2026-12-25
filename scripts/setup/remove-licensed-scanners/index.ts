@@ -1,7 +1,7 @@
 #!/usr/bin/env -S tsx
 import fs from "node:fs";
 
-import { dropWorkflowDeclarations } from "../lib/egress";
+import { dropWorkflowDeclarations } from "../lib/workflow-declarations";
 import { listFilesRecursive, toAbsolutePath, toRelativePath, updateFile } from "../lib/file-utils";
 import { type SetupOptions, newSetupCommand } from "../lib/runtime";
 import { assertCleanWorktree, commitPaths } from "../lib/git-commit";

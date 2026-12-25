@@ -14,7 +14,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { dropWorkflowDeclarations } from "../lib/egress";
+import { dropWorkflowDeclarations } from "../lib/workflow-declarations";
 import { listFilesRecursive, toAbsolutePath, toRelativePath } from "../lib/file-utils";
 import { stripMarkers } from "../lib/markers";
 import { ROOT_DIR, type SetupOptions, newSetupCommand } from "../lib/runtime";
