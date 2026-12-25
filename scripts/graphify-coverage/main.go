@@ -106,14 +106,15 @@ func run(args []string, summary string) error {
 		return xerrors.Wrap(err, "failed to parse flags")
 	}
 
-	targets, err := loadTargets(*targetsPath)
-	if err != nil {
-		return err
-	}
-
 	recorded, err := loadTrace(*tracePath, *root)
 	if err != nil {
 		return xerrors.Join(err, publish(summary, "実行の記録を読めないため、費用と読み取りの範囲を確認できません。\n"))
+	}
+
+	targets, err := loadTargets(*targetsPath)
+	if err != nil {
+		return xerrors.Join(err, publish(summary,
+			renderCost(recorded.costUSD)+"\n対象文書の一覧を読めないため、読み取りの範囲を確認できません。\n"))
 	}
 
 	gaps := findGaps(*root, targets, recorded.readings)
@@ -322,13 +323,8 @@ func ranges(numbers []int) string {
 }
 
 func render(total int, gaps []gap, costUSD *float64) string {
-	cost := "記録なし"
-	if costUSD != nil {
-		cost = fmt.Sprintf("%.2f USD（ツールによる見積もり）", *costUSD)
-	}
-
 	var body strings.Builder
-	fmt.Fprintf(&body, "- 費用: %s\n", cost)
+	body.WriteString(renderCost(costUSD))
 	fmt.Fprintf(&body, "- 最後まで読まれた文書: %d / %d\n", total-len(gaps), total)
 	if len(gaps) > 0 {
 		body.WriteString("\n最後まで読まれたことを確認できない文書（確認できない行）:\n\n")
@@ -338,6 +334,14 @@ func render(total int, gaps []gap, costUSD *float64) string {
 	}
 
 	return body.String()
+}
+
+func renderCost(costUSD *float64) string {
+	if costUSD == nil {
+		return "- 費用: 記録なし\n"
+	}
+
+	return fmt.Sprintf("- 費用: %.2f USD（ツールによる見積もり）\n", *costUSD)
 }
 
 // publish は、報告をログへ出し、destination があればそこへも追記します。

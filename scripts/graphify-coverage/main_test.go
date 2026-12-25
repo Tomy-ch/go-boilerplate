@@ -131,8 +131,18 @@ func Test_run(t *testing.T) {
 			assert.Contains(t, string(body), "確認できません")
 		})
 
-		t.Run("対象の一覧が無ければ失敗する", func(t *testing.T) {
-			require.ErrorIs(t, run([]string{"-targets", filepath.Join(t.TempDir(), "none.txt")}, ""), os.ErrNotExist)
+		t.Run("対象の一覧が無ければ、費用を残して失敗する", func(t *testing.T) {
+			dir := t.TempDir()
+			log.SetOutput(&strings.Builder{})
+			summary := filepath.Join(dir, "summary.md")
+
+			err := run([]string{"-trace", writeTrace(t, dir, cost), "-targets", filepath.Join(dir, "none.txt"), "-root", dir}, summary)
+
+			require.ErrorIs(t, err, os.ErrNotExist)
+			body, err := os.ReadFile(summary) //nolint:gosec // テストが作ったパス
+			require.NoError(t, err)
+			assert.Contains(t, string(body), "1.23 USD")
+			assert.Contains(t, string(body), "確認できません")
 		})
 
 		t.Run("Read が 1 件も記録されていなければ、費用を残して失敗する", func(t *testing.T) {
@@ -435,8 +445,9 @@ func Test_findGaps(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
 			file := writeFile(t, dir, "a.md", "一\n二\n三\n")
+			readings := map[string]reading{"agent-1": {1: "一"}, "agent-2": {1: "一", 2: "二"}}
 
-			got := findGaps(dir, []string{"a.md"}, map[string]map[string]reading{resolve(dir, file): {"agent-1": {1: "一"}, "agent-2": {1: "一", 2: "二"}}})
+			got := findGaps(dir, []string{"a.md"}, map[string]map[string]reading{resolve(dir, file): readings})
 
 			assert.Equal(t, []gap{{path: "a.md", lines: "3"}}, got)
 		})
@@ -445,8 +456,9 @@ func Test_findGaps(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
 			file := writeFile(t, dir, "a.md", "一\n二\n三\n")
+			readings := map[string]reading{"agent-1": {1: "一", 2: "二"}, "agent-2": {3: "三"}}
 
-			got := findGaps(dir, []string{"a.md"}, map[string]map[string]reading{resolve(dir, file): {"agent-1": {1: "一", 2: "二"}, "agent-2": {3: "三"}}})
+			got := findGaps(dir, []string{"a.md"}, map[string]map[string]reading{resolve(dir, file): readings})
 
 			assert.Equal(t, []gap{{path: "a.md", lines: "3"}}, got)
 		})
@@ -595,6 +607,26 @@ func Test_render(t *testing.T) {
 
 			assert.Contains(t, got, "費用: 記録なし")
 			assert.NotContains(t, got, "確認できない文書")
+		})
+	})
+}
+
+func Test_renderCost(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("費用を小数第 2 位までの見積もりとして書く", func(t *testing.T) {
+			t.Parallel()
+			cost := 18.484
+
+			assert.Equal(t, "- 費用: 18.48 USD（ツールによる見積もり）\n", renderCost(&cost))
+		})
+
+		t.Run("費用の記録が無ければ、無いと書く", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, "- 費用: 記録なし\n", renderCost(nil))
 		})
 	})
 }
