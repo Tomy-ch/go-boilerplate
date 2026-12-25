@@ -32,7 +32,7 @@
 | `absentPaths` | `paths` のうちリポジトリに実在しないものと、それぞれの理由 |
 | `branches` | ベースがこれらのブランチのときだけ起動する。`paths` と併用できる |
 | `always` | すべての pull request で起動する。値はその理由で、`paths` や `branches` とは併用できない |
-| `skippableJobs` | pull request で飛ばされうる job と、それぞれの理由。認める理由は、プロジェクトが設定していないことのある資格情報だけ |
+| `skippableJobs` | pull request で飛ばされうる job と、それぞれの理由。認める理由は、プロジェクトが設定していないことのある資格情報と、この検査が読めない別のリポジトリの workflow の呼び出しだけ |
 | `removable` | workflow の削除を pull request 1 本で済ませてよい。値はその理由。base ブランチに入ってから効力を持つ |
 
 検査を足すときは、空の `pull_request:` キーを持つ workflow を書き、エントリを足して `make pr-checks-apply` を実行します。外すときは workflow とエントリを一緒に消します。ただし CI Gate は、base がその検査にすでに `removable` の印を付けていない限り、その pull request を落とします。そのため、ほかの検査の削除と改名には 2 本要ります。1 本目で `removable` を足し、2 本目で workflow を消します。`release/*` か `hotfix/*` から `develop`、`staging`、`production` への昇格では、落とさずに警告します。新しいプロジェクトが初期設定で外すと見込まれる検査には、最初から印が付いています。
@@ -41,7 +41,7 @@
 
 - workflow 自身のファイルに当たらない `paths`、または `setup-mise` を使うのに mise の設定に当たらない `paths`
 - `paths` のうち実在しないもの。`absentPaths` に理由があれば通す。記号の無い path はファイルを指し、パターンは実在するディレクトリから始まらなければならない
-- pull request で飛ばされうる job。`skippableJobs` に理由があれば通す。`needs` で待つ job が飛ばされると、待つ側も飛ばされる。呼び出す workflow の job も、呼び出す側の job の名前で調べる。
+- pull request で飛ばされうる job。`skippableJobs` に理由があれば通す。`needs` で待つ job が飛ばされると、待つ側も飛ばされる。呼び出す workflow の job も、呼び出す側の job の名前で調べる
 - ほかの event でだけ走る job。通知のように別の job を待っていれば通す。理由を書いても通らない
 - `continue-on-error` を付けた job。失敗しても run が成功のままになるため
 - 複数行の `if:` など、この検査が読めない形で書いた `jobs`

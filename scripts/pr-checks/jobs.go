@@ -97,14 +97,17 @@ func (s workflowSet) examine(w workflow, callers []string) ([]skippableJob, []er
 			problems = append(problems, &detailError{errJobTolerant, w.name + ": " + j.name + "（continue-on-error を外してください）"})
 		}
 		skip := graph.skip(j.name)
-		switch {
-		case skip.elsewhere && len(j.needs) == 0:
-			problems = append(problems, &detailError{errJobElsewhere, w.name + ": " + j.name + ": " + skip.cause +
-				"（pull request でも走るように直すか、検査の job を needs で待ってください）"})
-		case skip.elsewhere:
-		case skip.cause != "":
+		if skip.elsewhere {
+			if len(j.needs) == 0 {
+				problems = append(problems, &detailError{errJobElsewhere, w.name + ": " + j.name + ": " + skip.cause +
+					"（pull request でも走るように直すか、検査の job を needs で待ってください）"})
+			}
+			continue
+		}
+		if skip.cause != "" {
 			skippable = append(skippable, skippableJob{job: j.name, cause: skip.cause})
-		case j.calls != "":
+		}
+		if j.calls != "" {
 			inner, broken := s.examineCall(w, j, callers)
 			skippable = append(skippable, inner...)
 			problems = append(problems, broken...)
