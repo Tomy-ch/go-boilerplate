@@ -242,6 +242,42 @@ jobs:
           echo "exit_code=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
           exit 0
 
+      # Transaction-ownership PoC (#1830). The raw `-json` stream and the raw evidence stay on the
+      # runner; only the allowlisted copy written by the verifier is uploaded.
+      - name: Run tx ownership PoC tests
+        id: txpoc-test
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          make go-test-txpoc-ci
+          code=$?
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+          if [ "$code" -ne 0 ] && [ -f tmp/txpoc/go-test.json ]; then
+            jq -r 'select(.Action == "fail" and .Test != null) | "FAIL \(.Package) \(.Test)"' tmp/txpoc/go-test.json || true
+          fi
+          exit 0
+
+      - name: Verify tx ownership PoC evidence
+        id: txpoc-verify
+        if: always() && steps.txpoc-test.outputs.exit_code == '0'
+        shell: bash
+        run: |
+          set +e
+          make txpoc-evidence-verify-ci
+          echo "exit_code=$?" >> "$GITHUB_OUTPUT"
+          exit 0
+
+      - name: Upload verified tx ownership PoC evidence
+        id: txpoc-upload
+        if: always() && steps.txpoc-verify.outputs.exit_code == '0'
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: txpoc-evidence
+          path: tmp/txpoc/verified.json
+          if-no-files-found: error
+
       # always() rather than the implicit `success() &&`: the DB setup steps sit between the two
       # test runs, so an earlier step failing outright is an ordinary path here, not only a
       # cut-off. Skipping would answer it with the action's cut-off notice, which names no cause
@@ -379,6 +415,31 @@ jobs:
           title: "${{ steps.comment.outputs.title || '## ⚠️ Go Test: CUT OFF (no result produced)' }}"
           body-file: /tmp/go-test-comment.md
           details-summary: 'go test log'
+
+      - name: Fail if tx ownership PoC failed
+        if: always()
+        shell: bash
+        env:
+          TEST_CODE: ${{ steps.txpoc-test.outputs.exit_code }}
+          VERIFY_CODE: ${{ steps.txpoc-verify.outputs.exit_code }}
+          UPLOAD_OUTCOME: ${{ steps.txpoc-upload.outcome }}
+        run: |
+          failed=0
+          if [ "${TEST_CODE-}" != "0" ]; then
+            echo "tx ownership PoC tests: failed (exit '${TEST_CODE-}')"
+            failed=1
+          fi
+          case "${VERIFY_CODE-}" in
+            0) ;;
+            2) echo "tx ownership PoC evidence: incomplete (a required case left no evidence)"; failed=1 ;;
+            3) echo "tx ownership PoC evidence: a raw file carried a secret"; failed=1 ;;
+            *) echo "tx ownership PoC evidence: not verified (exit '${VERIFY_CODE-}')"; failed=1 ;;
+          esac
+          if [ "${UPLOAD_OUTCOME-}" != "success" ]; then
+            echo "tx ownership PoC evidence: not stored (outcome '${UPLOAD_OUTCOME-}')"
+            failed=1
+          fi
+          exit "$failed"
 
       # The verdict is re-derived from the exit codes rather than read off the comment step, which
       # only runs for a pull request and could not carry the check on any other trigger.
