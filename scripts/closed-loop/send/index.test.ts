@@ -310,7 +310,7 @@ describe("Closed-loop 送出 CLI", () => {
     fs.writeFileSync(path.join(transcripts, "s1.jsonl"), JSON.stringify({
       cwd: root, timestamp: new Date(140_000).toISOString(), sessionId: "s1", type: "user", message: { content },
     }));
-    expect(invoke(["--no-summary"]).status).toBe(0);
+    expect(invoke(["--transcripts", transcripts, "--no-summary"]).status).toBe(0);
     expect(createCalls()).toHaveLength(created);
   });
 
