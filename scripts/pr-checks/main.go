@@ -56,9 +56,11 @@ const (
 	errNotFinished       checkError = "期限までに判定できませんでした"
 	errNotSucceeded      checkError = "成功を確認できない検査があります"
 	errToken             checkError = "GitHub の認証を読めません（gh auth login をしてください）"
-	errRepository        checkError = "origin の URL からリポジトリ名を読めません"
+	errRepository        checkError = "origin の URL を github.com のリポジトリとして読めません"
 	errNotAtTip          checkError = "手元の HEAD が origin の同じ名前のブランチの先端と違います"
 	errNotDispatchable   checkError = "workflow_dispatch の無い検査があります（足すか、宣言の skipUnfilteredRun に外す理由を書いてください）"
+	errNoLineCheck       checkError = "起こす対象の検査が 1 本もありません"
+	errNotStarted        checkError = "途中で止めたので、まだ起こしていない検査があります（少し待って make line-checks-start をやり直してください）"
 	errLineNotReady      checkError = "この先端で成功していない検査があります"
 )
 
@@ -119,15 +121,8 @@ func run(args []string, wd func() (string, error)) error {
 		return applyOrCheck(root, true)
 	case "gate":
 		return runGate(ctx, os.Getenv, runGit, wall)
-	case "line-start", "line-status":
-		l, err := openLine(ctx, runGit, ghToken, wall, defaultAPIURL)
-		if err != nil {
-			return err
-		}
-		if args[0] == "line-start" {
-			return l.start(ctx)
-		}
-		return l.status(ctx)
+	case lineStart, lineStatus:
+		return runLine(ctx, args[0], runGit, ghToken, wall, defaultAPIURL)
 	default:
 		return errUsage
 	}

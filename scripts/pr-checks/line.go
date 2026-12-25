@@ -19,13 +19,17 @@ const (
 	dispatchEvent    = "workflow_dispatch"
 	dispatchInterval = time.Second
 	lineLimit        = 5 * time.Minute
-	defaultAPIURL    = "https://api.github.com"
+	githubHost       = "github.com"
+	defaultAPIURL    = "https://api." + githubHost
 	branchRefPrefix  = "refs/heads/"
+	lineStart        = "line-start"
+	lineStatus       = "line-status"
 )
 
 var (
 	dispatchTriggerRe = regexp.MustCompile(`^ {2}workflow_dispatch:`)
-	repositoryRe      = regexp.MustCompile(`[:/]([^/:\s]+/[^/:\s]+?)(?:\.git)?/?$`)
+	repositoryRe      = regexp.MustCompile(
+		`^(?:https://(?:[^/@]+@)?|(?:ssh://)?git@)(?:ssh\.)?github\.com(?::\d+)?[:/]([\w.-]+/[\w.-]+?)(?:\.git)?/?$`)
 )
 
 type tokenSource func(ctx context.Context) (string, error)
@@ -43,8 +47,21 @@ type lineCheck struct {
 	run  *workflowRun
 }
 
+func runLine(
+	ctx context.Context, command string, git gitRunner, token tokenSource, c clock, apiURL string,
+) error {
+	l, err := openLine(ctx, git, token, c, apiURL)
+	if err != nil {
+		return err
+	}
+	if command == lineStart {
+		return l.start(ctx)
+	}
+	return l.status(ctx)
+}
+
 func ghToken(ctx context.Context) (string, error) {
-	out, err := exec.CommandContext(ctx, "gh", "auth", "token").Output()
+	out, err := exec.CommandContext(ctx, "gh", "auth", "token", "--hostname", githubHost).Output()
 	if err != nil {
 		return "", &detailError{errToken, err.Error()}
 	}
@@ -69,7 +86,7 @@ func openLine(ctx context.Context, git gitRunner, token tokenSource, c clock, ap
 	}
 	repository := repositoryRe.FindStringSubmatch(strings.TrimSpace(remote))
 	if repository == nil {
-		return nil, &detailError{errRepository, strings.TrimSpace(remote)}
+		return nil, errRepository
 	}
 	secret, err := token(ctx)
 	if err != nil {
@@ -85,21 +102,27 @@ func openLine(ctx context.Context, git gitRunner, token tokenSource, c clock, ap
 }
 
 func lineTip(ctx context.Context, git gitRunner) (string, string, error) {
-	branch, err := git(ctx, "symbolic-ref", "--short", "HEAD")
+	ref, err := git(ctx, "symbolic-ref", "HEAD")
 	if err != nil {
 		return "", "", err
 	}
-	branch = strings.TrimSpace(branch)
+	ref = strings.TrimSpace(ref)
+	branch := strings.TrimPrefix(ref, branchRefPrefix)
 	head, err := git(ctx, "rev-parse", "HEAD")
 	if err != nil {
 		return "", "", err
 	}
 	head = strings.TrimSpace(head)
-	listed, err := git(ctx, "ls-remote", "origin", branchRefPrefix+branch)
+	listed, err := git(ctx, "ls-remote", "origin", ref)
 	if err != nil {
 		return "", "", err
 	}
-	tip, _, _ := strings.Cut(listed, "\t")
+	tip := ""
+	for row := range strings.Lines(listed) {
+		if sha, name, _ := strings.Cut(strings.TrimSpace(row), "\t"); name == ref {
+			tip = sha
+		}
+	}
 	if tip != head {
 		return "", "", &detailError{errNotAtTip, branch + ": " + head + " != " + cmp.Or(tip, "origin に無し")}
 	}
@@ -111,26 +134,46 @@ func (l *line) start(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	var problems problemsError
-	started := 0
+	var pending []lineCheck
 	for _, check := range checks {
 		if check.settled() {
 			log.Printf("%s", check.row())
 			continue
 		}
-		if err := l.client.dispatch(ctx, check.file, l.branch); err != nil {
-			problems = append(problems, &detailError{err, check.name})
-		} else {
-			started++
-			log.Printf("🚀 %s: 起こしました", check.name)
-		}
-		l.client.clock.sleep(dispatchInterval)
+		pending = append(pending, check)
 	}
+	started, problems := l.dispatch(ctx, pending)
 	log.Printf("%s の %s で %d 本を起こしました。結果は make line-checks で見ます", l.branch, l.sha, started)
 	if len(problems) > 0 {
 		return problems
 	}
 	return nil
+}
+
+// dispatch は検査を順に起こし、起こせた数を返します。
+// 回数の制限のように、待てば通る失敗に当たると、残りを起こさずに名指しして返します。
+func (l *line) dispatch(ctx context.Context, pending []lineCheck) (int, problemsError) {
+	var problems problemsError
+	started := 0
+	for i, check := range pending {
+		rest := pending[i+1:]
+		wait, err := l.client.dispatch(ctx, check.file, l.branch)
+		if err == nil {
+			started++
+			log.Printf("🚀 %s: 起こしました", label(check.name))
+			if len(rest) > 0 {
+				err = l.client.pause(wait)
+			}
+		}
+		if err != nil {
+			problems = append(problems, &detailError{err, label(check.name)})
+		}
+		if err != nil && wait >= 0 && len(rest) > 0 {
+			return started, append(problems, &detailError{errNotStarted, joinNames(rest)})
+		}
+		l.client.clock.sleep(dispatchInterval)
+	}
+	return started, problems
 }
 
 func (l *line) status(ctx context.Context) error {
@@ -139,18 +182,31 @@ func (l *line) status(ctx context.Context) error {
 		return err
 	}
 	log.Printf("%s の %s", l.branch, l.sha)
-	var unready []string
+	for _, file := range l.decls.names {
+		if check := l.decls.checks[file]; check.skipUnfilteredRun != "" {
+			log.Printf("⏭️ %s: 対象外（%s）", label(check.name), label(check.skipUnfilteredRun))
+		}
+	}
+	var unready []lineCheck
 	for _, check := range checks {
 		log.Printf("%s", check.row())
 		if !check.succeeded() {
-			unready = append(unready, check.name)
+			unready = append(unready, check)
 		}
 	}
 	if len(unready) > 0 {
-		return &detailError{errLineNotReady, strings.Join(unready, ", ")}
+		return &detailError{errLineNotReady, joinNames(unready)}
 	}
 	log.Printf("✅ 検査 %d 本の成功を確認しました", len(checks))
 	return nil
+}
+
+func joinNames(checks []lineCheck) string {
+	names := make([]string, 0, len(checks))
+	for _, check := range checks {
+		names = append(names, label(check.name))
+	}
+	return strings.Join(names, ", ")
 }
 
 func (l *line) checks(ctx context.Context) ([]lineCheck, error) {
@@ -170,6 +226,9 @@ func (l *line) checks(ctx context.Context) ([]lineCheck, error) {
 			checks = append(checks, lineCheck{file: file, name: check.name, run: latest[file]})
 		}
 	}
+	if len(checks) == 0 {
+		return nil, errNoLineCheck
+	}
 	return checks, nil
 }
 
@@ -182,15 +241,16 @@ func (c lineCheck) settled() bool {
 }
 
 func (c lineCheck) row() string {
+	name := label(c.name)
 	switch {
 	case c.run == nil:
-		return "➖ " + c.name + ": まだ起こしていません"
+		return "➖ " + name + ": まだ起こしていません"
 	case c.run.Status != statusCompleted:
-		return "⏳ " + c.name + ": 終わっていません " + c.run.HTMLURL
+		return "⏳ " + name + ": 終わっていません " + c.run.HTMLURL
 	case c.succeeded():
-		return "✅ " + c.name + ": 成功 " + c.run.HTMLURL
+		return "✅ " + name + ": 成功 " + c.run.HTMLURL
 	default:
-		return "❌ " + c.name + ": " + c.run.Conclusion + " " + c.run.HTMLURL
+		return "❌ " + name + ": " + c.run.Conclusion + " " + c.run.HTMLURL
 	}
 }
 
@@ -209,13 +269,13 @@ func (w workflow) dispatchable() bool {
 	return found && slices.ContainsFunc(w.lines[on.start:on.end], dispatchTriggerRe.MatchString)
 }
 
-// dispatch は workflow を 1 回だけ起こします。応答を受け取れなくても起動していることがあるため、やり直しません。
-func (c *client) dispatch(ctx context.Context, file, branch string) error {
+// dispatch は workflow を 1 回だけ起こし、attempt と同じ待ち時間を返します。
+// 応答を受け取れなくても起動していることがあるため、やり直しません。
+func (c *client) dispatch(ctx context.Context, file, branch string) (time.Duration, error) {
 	payload, err := json.Marshal(map[string]string{"ref": branch})
 	if err != nil {
-		return err
+		return -1, err
 	}
 	endpoint := fmt.Sprintf("%s/repos/%s/actions/workflows/%s/dispatches", c.apiURL, c.repository, url.PathEscape(file))
-	_, err = c.attempt(ctx, http.MethodPost, endpoint, payload, &struct{}{})
-	return err
+	return c.attempt(ctx, http.MethodPost, endpoint, payload, nil)
 }

@@ -94,6 +94,45 @@ func Test_client_workflowRuns(t *testing.T) {
 			require.NoError(t, err)
 			assert.Len(t, got, 1)
 		})
+	})
+}
+
+func Test_client_dispatchedRuns(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("手動の run を head で絞って問い合わせる", func(t *testing.T) {
+			t.Parallel()
+			c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, "workflow_dispatch", r.URL.Query().Get("event"))
+				assert.Equal(t, headSHA, r.URL.Query().Get("head_sha"))
+				pagedRuns(1)(w, r)
+			})
+			got, err := c.dispatchedRuns(t.Context(), headSHA)
+			require.NoError(t, err)
+			assert.Len(t, got, 1)
+		})
+	})
+}
+
+func Test_client_settledRuns(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("渡したイベントで問い合わせる", func(t *testing.T) {
+			t.Parallel()
+			c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, "push", r.URL.Query().Get("event"))
+				pagedRuns(1)(w, r)
+			})
+			got, err := c.settledRuns(t.Context(), "push", headSHA)
+			require.NoError(t, err)
+			assert.Len(t, got, 1)
+		})
 
 		t.Run("GitHub が返す項目名で読む", func(t *testing.T) {
 			t.Parallel()
@@ -103,7 +142,7 @@ func Test_client_workflowRuns(t *testing.T) {
 				"created_at":"2026-01-01T00:00:00Z","head_repository":{"id":42}}]}`))
 			want := passed("go.yaml")
 			want.ID = 11
-			got, err := c.workflowRuns(t.Context(), headSHA)
+			got, err := c.settledRuns(t.Context(), "push", headSHA)
 			require.NoError(t, err)
 			assert.Equal(t, []workflowRun{want}, got)
 		})
@@ -111,7 +150,7 @@ func Test_client_workflowRuns(t *testing.T) {
 		t.Run("1 ページちょうどの件数を取りこぼさない", func(t *testing.T) {
 			t.Parallel()
 			c, _ := newTestClient(t, pagedRuns(pageSize))
-			got, err := c.workflowRuns(t.Context(), headSHA)
+			got, err := c.settledRuns(t.Context(), "push", headSHA)
 			require.NoError(t, err)
 			assert.Len(t, got, pageSize)
 		})
@@ -129,7 +168,7 @@ func Test_client_workflowRuns(t *testing.T) {
 				}
 				pagedRuns(pageSize+1)(w, r)
 			})
-			got, err := c.workflowRuns(t.Context(), headSHA)
+			got, err := c.settledRuns(t.Context(), "push", headSHA)
 			require.NoError(t, err)
 			assert.Len(t, got, pageSize+1)
 			assert.Equal(t, []time.Duration{retryDelay}, fake.slept)
@@ -138,7 +177,7 @@ func Test_client_workflowRuns(t *testing.T) {
 		t.Run("2 ページ目まで読む", func(t *testing.T) {
 			t.Parallel()
 			c, _ := newTestClient(t, pagedRuns(pageSize+1))
-			got, err := c.workflowRuns(t.Context(), headSHA)
+			got, err := c.settledRuns(t.Context(), "push", headSHA)
 			require.NoError(t, err)
 			require.Len(t, got, pageSize+1)
 			assert.Equal(t, int64(pageSize+1), got[pageSize].ID)
@@ -153,14 +192,14 @@ func Test_client_workflowRuns(t *testing.T) {
 			c, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
 				w.WriteHeader(http.StatusNotFound)
 			})
-			_, err := c.workflowRuns(t.Context(), headSHA)
+			_, err := c.settledRuns(t.Context(), "push", headSHA)
 			require.ErrorIs(t, err, errAPI)
 		})
 
 		t.Run("読み直しても一覧がそろわなければ落ちる", func(t *testing.T) {
 			t.Parallel()
 			c, fake := newTestClient(t, pullsHandler(`{"total_count":1,"workflow_runs":[]}`))
-			_, err := c.workflowRuns(t.Context(), headSHA)
+			_, err := c.settledRuns(t.Context(), "push", headSHA)
 			require.ErrorIs(t, err, errRunList)
 			assert.Equal(t, []time.Duration{retryDelay, retryDelay}, fake.slept)
 		})
@@ -169,7 +208,7 @@ func Test_client_workflowRuns(t *testing.T) {
 			t.Parallel()
 			c, fake := newTestClient(t, pullsHandler(`{"total_count":1,"workflow_runs":[]}`))
 			c.deadline = testStart.Add(retryDelay - time.Second)
-			_, err := c.workflowRuns(t.Context(), headSHA)
+			_, err := c.settledRuns(t.Context(), "push", headSHA)
 			require.ErrorIs(t, err, errRateLimit)
 			assert.Empty(t, fake.slept)
 		})
@@ -506,7 +545,7 @@ func Test_client_attempt(t *testing.T) {
 		t.Run("本文の無い成功を失敗と扱わない", func(t *testing.T) {
 			t.Parallel()
 			c, _ := newTestClient(t, respond(http.StatusNoContent, "", nil))
-			wait, err := c.attempt(t.Context(), http.MethodPost, c.apiURL, nil, &struct{}{})
+			wait, err := c.attempt(t.Context(), http.MethodPost, c.apiURL, nil, nil)
 			require.NoError(t, err)
 			assert.Zero(t, wait)
 		})
@@ -514,6 +553,13 @@ func Test_client_attempt(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("本文を求めた呼び出しは、本文の無い成功を受け入れない", func(t *testing.T) {
+			t.Parallel()
+			c, _ := newTestClient(t, respond(http.StatusNoContent, "", nil))
+			_, err := c.attempt(t.Context(), http.MethodGet, c.apiURL, nil, &struct{}{})
+			require.ErrorIs(t, err, errAPI)
+		})
 
 		t.Run("Retry-After のある失敗はその時間を返す", func(t *testing.T) {
 			t.Parallel()

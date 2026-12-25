@@ -228,6 +228,7 @@ func (c *client) call(ctx context.Context, method, endpoint string, payload []by
 
 // attempt は 1 回だけ問い合わせ、次の問い合わせまでに空ける時間を返します。
 // 失敗と負の時間を同時に返したときは、やり直しても結果が変わりません。
+// target が nil なら応答の本文を解釈せず、本文の無い成功も受け入れます。
 func (c *client) attempt(
 	ctx context.Context, method, endpoint string, payload []byte, target any,
 ) (time.Duration, error) {
@@ -248,7 +249,7 @@ func (c *client) attempt(
 	}
 
 	wait := c.requiredWait(res.Header)
-	if res.StatusCode == http.StatusNoContent {
+	if target == nil && (res.StatusCode == http.StatusOK || res.StatusCode == http.StatusNoContent) {
 		return wait, nil
 	}
 	if res.StatusCode == http.StatusOK {

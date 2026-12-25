@@ -172,6 +172,15 @@ func Test_applyOrCheck(t *testing.T) {
 			assert.Equal(t, driftedWorkflow, readWorkflow(t, root))
 		})
 
+		t.Run("起動口も外す理由も無い検査は check も apply も弾き、何も書かない", func(t *testing.T) {
+			t.Parallel()
+			prOnly := strings.Replace(driftedWorkflow, "  workflow_dispatch:\n", "", 1)
+			root := newTestRepo(t, testDeclaration, map[string]string{"a.yaml": prOnly})
+			require.ErrorIs(t, applyOrCheck(root, true), errNotDispatchable)
+			require.ErrorIs(t, applyOrCheck(root, false), errNotDispatchable)
+			assert.Equal(t, prOnly, readWorkflow(t, root))
+		})
+
 		t.Run("ほかに違反があれば apply は何も書かない", func(t *testing.T) {
 			t.Parallel()
 			root := newTestRepo(t, testDeclaration, map[string]string{
