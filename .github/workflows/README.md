@@ -424,16 +424,20 @@ OSV promotion scans run based on the destination branch, regardless of the diff.
 The required `ci-gate` job applies [`.github/pr-checks.toml`](../pr-checks.toml) to the
 files the PR changes, and waits for every check that should run. It uses the base's
 declaration together with the one in the merged tree. It reads the `pull_request` runs of
-the PR's head commit only, not push, scheduled or manually dispatched runs.
+the PR's head commit only, not push, scheduled or manually dispatched runs. A renamed file is
+matched under both its old and its new path, as GitHub does.
 
 | Situation | Result |
 | --- | --- |
 | The latest run of every required check succeeded, and so did any other check that started | Passes, no earlier than two minutes after the gate starts |
 | A required check has no run after five minutes | Fails and names the check |
-| A run ends as anything but `success`, including `skipped` and `cancelled` | Fails |
+| A run ends as anything but `success`, including `skipped` and `cancelled` | Fails without waiting for the rest, no earlier than two minutes after the gate starts |
 | A run has not finished after 60 minutes | Fails and names the check |
 | The workflow of a check the base declares is gone from the merged tree | Fails, unless the base marks it `removable` or the PR is a promotion; then a warning names it |
 | A declaration cannot be read | Fails |
+
+The job summary lists the state of every check, and the jobs and steps that failed. A check that
+was still running when the gate failed shows its result only in its own run.
 
 When the gate is red for a reason other than a failed check:
 

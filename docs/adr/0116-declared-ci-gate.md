@@ -32,9 +32,11 @@ the base has no declaration, it uses the merged tree alone. A declaration that c
 fails the gate.
 
 **What counts as passing.** The latest workflow run of every required check must have concluded
-`success`. A check that started without being required must also succeed. A required check with no
-run five minutes after the gate starts fails by name. The gate reads workflow runs only, because
-anyone who can push can write a commit status or a check run.
+`success`. A check that started without being required must also succeed. The gate fails as soon as
+one of them has failed, without waiting for the rest, and its summary shows the state of every
+check. It gives no result, passing or failing, in its first two minutes, because runs may still be
+appearing. A required check with no run five minutes after the gate starts fails by name. The gate
+reads workflow runs only, because anyone who can push can write a commit status or a check run.
 
 **Removing a check.** A pull request cannot delete the workflow of a check that its base declares,
 even when the check would not start for that pull request. The exception is a check the base
@@ -65,9 +67,10 @@ merged, the earlier runs still count.
 - After its base is changed by hand, a pull request has to be closed and reopened, or pushed to,
   before the gate can pass.
 - GitHub evaluates `paths` against a limited number of changed files. A pull request above 3,000
-  files can be left with checks that never start, and the gate fails it. An administrator then
-  lifts the `ci-gate` requirement to merge it, and every other pull request can merge without the
-  gate until the requirement is restored.
+  files can be left with checks that never start, and the gate fails it. Such a pull request is
+  split. Only when it cannot be split does an administrator lift the `ci-gate` requirement to merge
+  it, because every other pull request can merge without the gate until the requirement is restored.
+- The gate reports the first failure it sees. A check that fails later shows only in its own result.
 - The gate needs a checkout and a Go toolchain.
 
 ### What the gate does not catch
@@ -93,6 +96,11 @@ merged, the earlier runs still count.
 ### Wait for the runs that appear
 
 This needs no declaration. It cannot see a check that did not start.
+
+### Wait for every check before reporting a failure
+
+One result would then name every failure. The gate would also hold a runner until the slowest check
+finished, although its result could no longer change.
 
 ### Let a pull request state that it removes a check
 

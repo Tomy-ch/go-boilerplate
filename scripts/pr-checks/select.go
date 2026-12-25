@@ -43,11 +43,10 @@ func selectChecks(ctx context.Context, git gitRunner, headSHA string, to destina
 	if strings.TrimSpace(head) != headSHA {
 		return selection{}, &detailError{errMergeCommit, strings.TrimSpace(head) + " != " + headSHA}
 	}
-	diff, err := git(ctx, "diff", nameOnly, "-z", "-M", "-l0", "HEAD^1...HEAD^2")
+	files, changed, err := changedFiles(ctx, git)
 	if err != nil {
 		return selection{}, err
 	}
-	files := strings.FieldsFunc(diff, func(r rune) bool { return r == 0 })
 
 	base, err := declarationsAt(ctx, git, "HEAD^1")
 	if err != nil {
@@ -66,8 +65,34 @@ func selectChecks(ctx context.Context, git gitRunner, headSHA string, to destina
 		return selection{}, err
 	}
 	selected, err := resolveChecks(base, proposed, workflows, to, files)
-	selected.changedFiles = len(files)
+	selected.changedFiles = changed
 	return selected, err
+}
+
+// changedFiles は、paths に当てるパスと、変更したファイルの数を返します。
+// GitHub は名前を変えたファイルを移動元と移動先の両方で paths に当てるため、パスは 1 件につき 2 つになります。
+func changedFiles(ctx context.Context, git gitRunner) ([]string, int, error) {
+	diff, err := git(ctx, "diff", "--name-status", "-z", "-M", "-l0", "HEAD^1...HEAD^2")
+	if err != nil {
+		return nil, 0, err
+	}
+	if diff == "" {
+		return nil, 0, nil
+	}
+	var paths []string
+	changed := 0
+	for fields := strings.Split(strings.TrimSuffix(diff, "\x00"), "\x00"); len(fields) > 0; changed++ {
+		width := 1
+		if strings.HasPrefix(fields[0], "R") {
+			width = 2
+		}
+		if len(fields) <= width {
+			return nil, 0, &detailError{errGit, "git diff --name-status: " + fields[0] + " に続くパスがありません"}
+		}
+		paths = append(paths, fields[1:1+width]...)
+		fields = fields[1+width:]
+	}
+	return paths, changed, nil
 }
 
 func declarationsAt(ctx context.Context, git gitRunner, rev string) (*declarations, error) {
@@ -107,21 +132,7 @@ func resolveChecks(
 	var selected selection
 	var problems problemsError
 	if base != nil {
-		for _, name := range base.names {
-			check := base.checks[name]
-			switch {
-			case workflows[name]:
-				if check.applies(to.branch, files) {
-					selected.required = append(selected.required, name)
-				}
-			case check.removable != "":
-				selected.released = append(selected.released, name)
-			case to.promotion:
-				selected.promoted = append(selected.promoted, name)
-			default:
-				problems = append(problems, &detailError{errNotRemovable, name})
-			}
-		}
+		selected, problems = base.resolve(workflows, to, files)
 	}
 	if proposed != nil {
 		decided := slices.Concat(selected.required, selected.released, selected.promoted)
@@ -135,6 +146,29 @@ func resolveChecks(
 		return selected, problems
 	}
 	return selected, nil
+}
+
+func (d *declarations) resolve(
+	workflows map[string]bool, to destination, files []string,
+) (selection, problemsError) {
+	var selected selection
+	var problems problemsError
+	for _, name := range d.names {
+		check := d.checks[name]
+		switch {
+		case workflows[name]:
+			if check.applies(to.branch, files) {
+				selected.required = append(selected.required, name)
+			}
+		case check.removable != "":
+			selected.released = append(selected.released, name)
+		case to.promotion:
+			selected.promoted = append(selected.promoted, name)
+		default:
+			problems = append(problems, &detailError{errNotRemovable, name})
+		}
+	}
+	return selected, problems
 }
 
 func (c *prCheck) applies(baseBranch string, files []string) bool {

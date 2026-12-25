@@ -67,9 +67,11 @@ func pagedRuns(total int) http.HandlerFunc {
 		}
 		runs := []workflowRun{}
 		for i := (page - 1) * pageSize; i < min(page*pageSize, total); i++ {
-			runs = append(runs, workflowRun{ID: int64(i + 1)})
+			run := passed("a.yaml")
+			run.ID = int64(i + 1)
+			runs = append(runs, run)
 		}
-		writeJSON(w, map[string]any{"workflow_runs": runs})
+		writeJSON(w, map[string]any{"total_count": total, "workflow_runs": runs})
 	}
 }
 
@@ -95,12 +97,12 @@ func Test_client_workflowRuns(t *testing.T) {
 
 		t.Run("GitHub が返す項目名で読む", func(t *testing.T) {
 			t.Parallel()
-			c, _ := newTestClient(t, pullsHandler(`{"workflow_runs":[{"id":11,"run_number":3,"run_attempt":2,
-				"name":"Go","path":".github/workflows/go.yaml","status":"completed","conclusion":"success",
+			c, _ := newTestClient(t, pullsHandler(`{"total_count":1,"workflow_runs":[{"id":11,"run_number":3,"run_attempt":2,
+				"path":".github/workflows/go.yaml","status":"completed","conclusion":"success",
 				"html_url":"https://example.com/go.yaml","head_branch":"feature",
 				"created_at":"2026-01-01T00:00:00Z","head_repository":{"id":42}}]}`))
 			want := passed("go.yaml")
-			want.Name = "Go"
+			want.ID = 11
 			got, err := c.workflowRuns(t.Context(), headSHA)
 			require.NoError(t, err)
 			assert.Equal(t, []workflowRun{want}, got)
@@ -112,6 +114,25 @@ func Test_client_workflowRuns(t *testing.T) {
 			got, err := c.workflowRuns(t.Context(), headSHA)
 			require.NoError(t, err)
 			assert.Len(t, got, pageSize)
+		})
+
+		t.Run("ページの間に run がずれて重なれば読み直す", func(t *testing.T) {
+			t.Parallel()
+			calls := 0
+			c, fake := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+				calls++
+				if calls == 2 {
+					repeated := passed("a.yaml")
+					repeated.ID = pageSize
+					writeJSON(w, map[string]any{"total_count": pageSize + 1, "workflow_runs": []workflowRun{repeated}})
+					return
+				}
+				pagedRuns(pageSize+1)(w, r)
+			})
+			got, err := c.workflowRuns(t.Context(), headSHA)
+			require.NoError(t, err)
+			assert.Len(t, got, pageSize+1)
+			assert.Equal(t, []time.Duration{retryDelay}, fake.slept)
 		})
 
 		t.Run("2 ページ目まで読む", func(t *testing.T) {
@@ -133,6 +154,173 @@ func Test_client_workflowRuns(t *testing.T) {
 				w.WriteHeader(http.StatusNotFound)
 			})
 			_, err := c.workflowRuns(t.Context(), headSHA)
+			require.ErrorIs(t, err, errAPI)
+		})
+
+		t.Run("読み直しても一覧がそろわなければ落ちる", func(t *testing.T) {
+			t.Parallel()
+			c, fake := newTestClient(t, pullsHandler(`{"total_count":1,"workflow_runs":[]}`))
+			_, err := c.workflowRuns(t.Context(), headSHA)
+			require.ErrorIs(t, err, errRunList)
+			assert.Equal(t, []time.Duration{retryDelay, retryDelay}, fake.slept)
+		})
+
+		t.Run("読み直しを待つと期限を過ぎるなら落ちる", func(t *testing.T) {
+			t.Parallel()
+			c, fake := newTestClient(t, pullsHandler(`{"total_count":1,"workflow_runs":[]}`))
+			c.deadline = testStart.Add(retryDelay - time.Second)
+			_, err := c.workflowRuns(t.Context(), headSHA)
+			require.ErrorIs(t, err, errRateLimit)
+			assert.Empty(t, fake.slept)
+		})
+	})
+}
+
+func Test_client_listRuns(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("読めた run と GitHub の言う総数を返す", func(t *testing.T) {
+			t.Parallel()
+			c, _ := newTestClient(t, pullsHandler(`{"total_count":5,"workflow_runs":[{"id":11}]}`))
+			runs, total, err := c.listRuns(t.Context(), headSHA)
+			require.NoError(t, err)
+			assert.Len(t, runs, 1)
+			assert.Equal(t, 5, total)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("2 ページ目の失敗を途中までの一覧と扱わない", func(t *testing.T) {
+			t.Parallel()
+			c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Query().Get("page") == "2" {
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				pagedRuns(pageSize+1)(w, r)
+			})
+			_, _, err := c.listRuns(t.Context(), headSHA)
+			require.ErrorIs(t, err, errAPI)
+		})
+	})
+}
+
+func Test_inspectRuns(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("総数と合い重複も無い", func(t *testing.T) {
+			t.Parallel()
+			require.NoError(t, inspectRuns([]workflowRun{passed("a.yaml"), passed("b.yaml")}, 2))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("総数より少ない", func(t *testing.T) {
+			t.Parallel()
+			err := inspectRuns([]workflowRun{passed("a.yaml")}, 2)
+			require.ErrorIs(t, err, errRunList)
+			require.ErrorContains(t, err, "総数 2、読めた件数 1")
+		})
+
+		t.Run("総数は合うが同じ run が重なっている", func(t *testing.T) {
+			t.Parallel()
+			err := inspectRuns([]workflowRun{passed("a.yaml"), passed("a.yaml")}, 2)
+			require.ErrorIs(t, err, errRunList)
+			require.ErrorContains(t, err, "重複")
+		})
+
+		t.Run("ID が無い", func(t *testing.T) {
+			t.Parallel()
+			run := passed("a.yaml")
+			run.ID = 0
+			require.ErrorIs(t, inspectRuns([]workflowRun{run}, 1), errRunList)
+		})
+
+		t.Run("path が無い", func(t *testing.T) {
+			t.Parallel()
+			run := passed("a.yaml")
+			run.Path = ""
+			require.ErrorIs(t, inspectRuns([]workflowRun{run}, 1), errRunList)
+		})
+
+		t.Run("status が無い", func(t *testing.T) {
+			t.Parallel()
+			run := passed("a.yaml")
+			run.Status = ""
+			require.ErrorIs(t, inspectRuns([]workflowRun{run}, 1), errRunList)
+		})
+
+		t.Run("作成時刻が無い", func(t *testing.T) {
+			t.Parallel()
+			run := passed("a.yaml")
+			run.CreatedAt = time.Time{}
+			require.ErrorIs(t, inspectRuns([]workflowRun{run}, 1), errRunList)
+		})
+
+		t.Run("総数より多い", func(t *testing.T) {
+			t.Parallel()
+			err := inspectRuns([]workflowRun{passed("a.yaml"), passed("b.yaml")}, 1)
+			require.ErrorIs(t, err, errRunList)
+			require.ErrorContains(t, err, "総数 1、読めた件数 2")
+		})
+	})
+}
+
+func Test_client_jobs(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("判定した attempt のジョブと step を読む", func(t *testing.T) {
+			t.Parallel()
+			run := passed("a.yaml")
+			c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, "/repos/owner/repo/actions/runs/"+strconv.FormatInt(run.ID, 10)+"/attempts/2/jobs", r.URL.Path)
+				pullsHandler(`{"jobs":[{"name":"test","conclusion":"failure",
+					"steps":[{"name":"run","conclusion":"failure"}]}]}`)(w, r)
+			})
+			got, err := c.jobs(t.Context(), run)
+			require.NoError(t, err)
+			assert.Equal(t, []workflowJob{{
+				Name: "test", Conclusion: "failure", Steps: []workflowStep{{Name: "run", Conclusion: "failure"}},
+			}}, got)
+		})
+
+		t.Run("2 ページ目まで読む", func(t *testing.T) {
+			t.Parallel()
+			c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+				count := pageSize
+				if r.URL.Query().Get("page") == "2" {
+					count = 1
+				}
+				writeJSON(w, map[string]any{"jobs": make([]workflowJob, count)})
+			})
+			got, err := c.jobs(t.Context(), passed("a.yaml"))
+			require.NoError(t, err)
+			assert.Len(t, got, pageSize+1)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("取得の失敗を空の一覧と扱わない", func(t *testing.T) {
+			t.Parallel()
+			c, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusNotFound)
+			})
+			_, err := c.jobs(t.Context(), passed("a.yaml"))
 			require.ErrorIs(t, err, errAPI)
 		})
 	})

@@ -11,7 +11,7 @@ permissions:
   pull-requests: read
 
 concurrency:
-  group: ci-gate-${{ github.event.pull_request.number }}
+  group: ci-gate-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -79,66 +79,7 @@ jobs:
           cache: false
 
       - name: Wait for the declared checks
-        id: wait
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: go run ./scripts/pr-checks gate
-
-      - name: Show the unsuccessful workflow runs
-        if: failure() && steps.wait.outputs.failed_runs != ''
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          FAILED_RUNS: ${{ steps.wait.outputs.failed_runs }}
-        run: |
-          set -euo pipefail
-
-          runs=$(jq -r '
-            .[] | [.id, .run_attempt, (.name | gsub("[[:cntrl:]]"; " ") | .[0:200] | @html),
-              (.conclusion // "unknown" | @html),
-              ((.path // "") | gsub("[[:cntrl:]]"; " "))] | join("\t")
-          ' <<< "$FAILED_RUNS")
-
-          {
-            printf '## CI Gate で成功を確認できなかったワークフロー\n\n'
-            while IFS=$'\t' read -r run_id attempt name conclusion workflow_path; do
-              run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run_id/attempts/$attempt"
-              printf '<h3><a href="%s">%s</a> (%s)</h3>\n\n' "$run_url" "$name" "$conclusion"
-
-              if ! jobs=$(gh api --paginate --slurp \
-                "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/attempts/$attempt/jobs?per_page=100"); then
-                printf 'ジョブ情報を取得できませんでした。リンク先の実行ログを参照してください。\n\n'
-                continue
-              fi
-
-              details=$(jq -r --arg path "$workflow_path" '
-                def artifact_check_job:
-                  {
-                    ".github/workflows/gen-db-artifacts-check.yaml": "generate-db-check",
-                    ".github/workflows/gen-go-artifacts-check.yaml": "generate-go-check",
-                    ".github/workflows/gen-oapi-artifacts-check.yaml": "generate-oapi-check"
-                  }[$path];
-                def detected_artifact_diff:
-                  .name == artifact_check_job
-                  and any(.steps[]?; .name == "Fail if diff exists" and .conclusion == "failure");
-                def summary_text: gsub("[[:cntrl:]]"; " ") | .[0:200] | @html;
-                def unsuccessful: .conclusion as $result
-                  | [null, "success", "skipped", "neutral"] | index($result) | not;
-                [.[].jobs[] | select(unsuccessful)] as $jobs
-                | (if any($jobs[]; detected_artifact_diff)
-                    then "  再生成した成果物に差分があります。"
-                    else empty end),
-                  ($jobs[:20][] | "  \(.name | summary_text) (\(.conclusion | summary_text))",
-                    ([.steps[]? | select(unsuccessful)] | .[:10][] |
-                      "    - \(.name | summary_text) (\(.conclusion | summary_text))")),
-                  (if ($jobs | length) > 20 then "  以降のジョブは実行ログを参照" else empty end)
-              ' <<< "$jobs")
-              if [[ -n "$details" ]]; then
-                printf '<pre>%s</pre>\n\n' "$details"
-              else
-                printf 'GitHub のジョブ情報に失敗箇所が記録されていません。\n\n'
-              fi
-            done <<< "$runs"
-            printf '表示内容は GitHub Actions が記録した実行結果です。失敗原因の調査には各実行ログを参照してください。\n'
-          } >> "$GITHUB_STEP_SUMMARY"

@@ -308,8 +308,8 @@ make branch-minor
 ### When a pull request changes more than 3,000 files
 
 GitHub evaluates `paths` against a limited number of changed files, so a pull request this large can
-be left with checks that never start. `ci-gate` then fails and names them. Split the pull request if
-you can. If you cannot, an administrator merges it without the gate:
+be left with checks that never start. `ci-gate` then fails and names them. Split the pull request.
+Only when it cannot be split does an administrator merge it without the gate:
 
 1. Confirm that every check that did start has succeeded, and review what the missing ones would
    have covered.

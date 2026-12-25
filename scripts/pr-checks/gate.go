@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"html"
 	"log"
 	"net/http"
 	"os"
@@ -13,17 +14,23 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 )
 
 const (
 	firstPoll        = 60 * time.Second
 	pollInterval     = 20 * time.Second
-	earliestSuccess  = 120 * time.Second
+	earliestVerdict  = 120 * time.Second
 	arrivalLimit     = 5 * time.Minute
 	completionLimit  = 60 * time.Minute
+	progressInterval = 5 * time.Minute
 	requestTimeout   = 30 * time.Second
 	eventTolerance   = time.Minute
 	maxFilteredFiles = 3000
+	maxListedJobs    = 20
+	maxListedSteps   = 10
+	maxNameLength    = 200
+	artifactDiffStep = "Fail if diff exists"
 	setupGuide       = "docs/get-started/setup-repository.md"
 	manualChange     = "BaseRefChangedEvent"
 )
@@ -74,21 +81,16 @@ type verdict struct {
 	missing    []string
 	unfinished []workflowRun
 	failed     []workflowRun
+	succeeded  []workflowRun
 }
 
-type failedRun struct {
-	ID         int64  `json:"id"`
-	RunAttempt int    `json:"run_attempt"` //nolint:tagliatelle // GitHub API の項目名
-	Name       string `json:"name"`
-	Status     string `json:"status"`
-	Conclusion string `json:"conclusion"`
-	HTMLURL    string `json:"html_url"` //nolint:tagliatelle // GitHub API の項目名
-	Path       string `json:"path"`
+type progress struct {
+	waiting  string
+	reported time.Duration
 }
 
 type reporter struct {
 	summary string
-	output  string
 }
 
 func (e event) destination() destination {
@@ -122,7 +124,7 @@ func runGate(ctx context.Context, getenv func(string) string, git gitRunner, c c
 		apiURL: getenv("GITHUB_API_URL"), graphqlURL: getenv("GITHUB_GRAPHQL_URL"),
 		repository: getenv("GITHUB_REPOSITORY"), token: getenv("GH_TOKEN"),
 	}
-	r := reporter{summary: getenv("GITHUB_STEP_SUMMARY"), output: getenv("GITHUB_OUTPUT")}
+	r := reporter{summary: getenv("GITHUB_STEP_SUMMARY")}
 
 	g.selected, err = selectChecks(ctx, git, e.PullRequest.Head.SHA, e.destination())
 	if err != nil {
@@ -137,7 +139,7 @@ func runGate(ctx context.Context, getenv func(string) string, git gitRunner, c c
 	if err != nil {
 		return r.failure(err, g.selected)
 	}
-	return r.verdict(result, g.selected)
+	return r.verdict(result, g.selected, g.failureDetails(ctx, result.failed))
 }
 
 func (g *gate) wait(ctx context.Context) (verdict, error) {
@@ -146,6 +148,7 @@ func (g *gate) wait(ctx context.Context) (verdict, error) {
 	if err != nil {
 		return verdict{}, err
 	}
+	var seen progress
 	for ; ; g.clock.sleep(pollInterval) {
 		elapsed := g.clock.now().Sub(g.started)
 		runs, err := g.client.workflowRuns(ctx, g.event.PullRequest.Head.SHA)
@@ -157,22 +160,23 @@ func (g *gate) wait(ctx context.Context) (verdict, error) {
 		if err != nil || done {
 			return result, err
 		}
+		seen.report(result.waiting(), elapsed)
 	}
 }
 
 func (g *gate) decided(ctx context.Context, result verdict, runs []workflowRun, elapsed time.Duration) (bool, error) {
 	switch {
-	case len(result.missing) > 0 && elapsed >= arrivalLimit:
+	case elapsed < earliestVerdict:
+		return false, nil
+	case len(result.failed) > 0, len(result.missing) > 0 && elapsed >= arrivalLimit:
 		return true, nil
 	case elapsed >= completionLimit:
-		if len(result.unfinished) == 0 && len(result.failed) == 0 {
+		if len(result.unfinished) == 0 {
 			return false, errNotFinished
 		}
 		return true, nil
-	case len(result.missing) > 0 || len(result.unfinished) > 0 || elapsed < earliestSuccess:
+	case len(result.missing) > 0, len(result.unfinished) > 0:
 		return false, nil
-	case len(result.failed) > 0:
-		return true, nil
 	}
 	self := slices.IndexFunc(runs, func(run workflowRun) bool { return run.ID == g.runID })
 	if self < 0 {
@@ -244,6 +248,8 @@ func (g *gate) judge(runs []workflowRun, state pullRequestState) verdict {
 			result.unfinished = append(result.unfinished, run)
 		case run.Conclusion != conclusionSuccess:
 			result.failed = append(result.failed, run)
+		default:
+			result.succeeded = append(result.succeeded, run)
 		}
 	}
 	for _, name := range g.selected.required {
@@ -301,51 +307,127 @@ func (r reporter) failure(cause error, selected selection) error {
 	return cause
 }
 
-func (r reporter) verdict(result verdict, selected selection) error {
-	if len(result.missing)+len(result.unfinished)+len(result.failed) == 0 {
-		log.Printf("✅ 検査 %d 本の成功を確認しました", len(selected.required))
-		return nil
-	}
-	var lines []string
+func (r reporter) verdict(result verdict, selected selection, details string) error {
+	rows := make([]string, 0, len(result.missing)+len(result.failed)+len(result.unfinished)+len(result.succeeded))
 	for _, name := range result.missing {
-		log.Printf("::error::%s should run for this change but no run was created", name)
-		lines = append(lines, "- `"+name+"`: 起動していません")
-	}
-	for _, run := range result.unfinished {
-		log.Printf("::error::%s has not finished: %s", run.file(), run.HTMLURL)
-		lines = append(lines, fmt.Sprintf("- [`%s`](%s): 終わっていません", run.file(), run.HTMLURL))
+		log.Printf("::error::%s should run for this change but no run was created", label(name))
+		rows = append(rows, "| `"+label(name)+"` | ❌ 起動していません |")
 	}
 	for _, run := range result.failed {
-		log.Printf("::error::%s concluded %s: %s", run.file(), run.Conclusion, run.HTMLURL)
+		log.Printf("::error::%s concluded %s: %s", label(run.file()), run.Conclusion, run.HTMLURL)
+		rows = append(rows, run.row("❌ "+run.Conclusion))
 	}
-	if len(lines) > 0 {
-		text := "## CI Gate で成功を確認できなかった検査\n\n" + strings.Join(lines, "\n") + "\n"
-		if err := appendTo(r.summary, text+selected.advice()); err != nil {
-			return err
+	for _, run := range result.unfinished {
+		if len(result.failed) == 0 {
+			log.Printf("::error::%s has not finished: %s", label(run.file()), run.HTMLURL)
 		}
+		rows = append(rows, run.row("⏳ 終わっていません"))
 	}
-	if err := r.failedRuns(result.failed); err != nil {
+	for _, run := range result.succeeded {
+		rows = append(rows, run.row("✅ 成功"))
+	}
+	text := "## CI Gate の判定\n\n| 検査 | 状態 |\n| --- | --- |\n" + strings.Join(rows, "\n") + "\n" + details
+	if result.passed() {
+		log.Printf("✅ 検査 %d 本の成功を確認しました", len(selected.required))
+		return appendTo(r.summary, text)
+	}
+	if err := appendTo(r.summary, text+selected.advice()); err != nil {
 		return err
 	}
 	return errNotSucceeded
 }
 
-func (r reporter) failedRuns(runs []workflowRun) error {
-	if len(runs) == 0 {
-		return nil
+func (r workflowRun) row(state string) string {
+	return fmt.Sprintf("| [`%s`](%s) | %s |", label(r.file()), r.HTMLURL, state)
+}
+
+func (v verdict) passed() bool {
+	return len(v.missing)+len(v.unfinished)+len(v.failed) == 0
+}
+
+func (v verdict) waiting() string {
+	names := slices.Clone(v.missing)
+	for _, run := range v.unfinished {
+		names = append(names, run.file())
 	}
-	rows := make([]failedRun, 0, len(runs))
-	for _, run := range runs {
-		rows = append(rows, failedRun{
-			ID: run.ID, RunAttempt: run.RunAttempt, Name: run.Name, Status: run.Status,
-			Conclusion: run.Conclusion, HTMLURL: run.HTMLURL, Path: run.Path,
-		})
+	for i, name := range names {
+		names[i] = label(name)
 	}
-	raw, err := json.Marshal(rows)
-	if err != nil {
-		return err
+	slices.Sort(names)
+	return strings.Join(names, ", ")
+}
+
+// report は、待っている検査が前回から変わったときと、変わらないまま progressInterval がたったときに書きます。
+func (p *progress) report(waiting string, elapsed time.Duration) {
+	if waiting == "" || waiting == p.waiting && elapsed-p.reported < progressInterval {
+		return
 	}
-	return appendTo(r.output, "failed_runs="+string(raw)+"\n")
+	p.waiting, p.reported = waiting, elapsed
+	log.Printf("%s 経過。待っている検査: %s", elapsed.Round(time.Second), waiting)
+}
+
+func (g *gate) failureDetails(ctx context.Context, failed []workflowRun) string {
+	var text strings.Builder
+	for _, run := range failed {
+		fmt.Fprintf(&text, "\n### [`%s`](%s)\n\n", label(run.file()), run.HTMLURL)
+		jobs, err := g.client.jobs(ctx, run)
+		if err != nil {
+			log.Printf("%s のジョブを読めませんでした: %v", label(run.file()), err)
+			text.WriteString("ジョブの情報を取得できませんでした。リンク先のログを見てください。\n")
+			continue
+		}
+		text.WriteString(describeJobs(jobs))
+	}
+	return text.String()
+}
+
+func describeJobs(jobs []workflowJob) string {
+	failed := slices.DeleteFunc(slices.Clone(jobs), func(job workflowJob) bool { return !unsuccessful(job.Conclusion) })
+	if len(failed) == 0 {
+		return "失敗したジョブは記録されていません。\n"
+	}
+	var lines []string
+	for _, job := range failed[:min(len(failed), maxListedJobs)] {
+		lines = append(lines, plainText(job.Name)+" ("+plainText(job.Conclusion)+")")
+		steps := slices.DeleteFunc(slices.Clone(job.Steps), func(step workflowStep) bool { return !unsuccessful(step.Conclusion) })
+		for _, step := range steps[:min(len(steps), maxListedSteps)] {
+			lines = append(lines, "  - "+plainText(step.Name)+" ("+plainText(step.Conclusion)+")")
+			if step.Name == artifactDiffStep {
+				lines = append(lines, "    再生成した成果物に差分があります。")
+			}
+		}
+	}
+	if len(failed) > maxListedJobs {
+		lines = append(lines, "ほかのジョブはリンク先を見てください。")
+	}
+	return "<pre>" + strings.Join(lines, "\n") + "</pre>\n"
+}
+
+func unsuccessful(conclusion string) bool {
+	return !slices.Contains([]string{"", conclusionSuccess, "skipped", "neutral"}, conclusion)
+}
+
+// plainText は、PR が決められる名前を、要約の HTML を崩さない 1 行の文字列にします。
+func plainText(name string) string {
+	line := visible(name)
+	if runes := []rune(line); len(runes) > maxNameLength {
+		line = string(runes[:maxNameLength])
+	}
+	return html.EscapeString(line)
+}
+
+// label は、PR が決められるファイル名を、Markdown のコードと表を崩さない 1 行の文字列にします。
+func label(name string) string {
+	return strings.NewReplacer("`", "'", "|", "/").Replace(visible(name))
+}
+
+func visible(name string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsGraphic(r) {
+			return r
+		}
+		return ' '
+	}, name)
 }
 
 func (s selection) advice() string {
