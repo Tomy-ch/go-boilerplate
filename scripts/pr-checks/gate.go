@@ -43,7 +43,10 @@ type event struct {
 			} `json:"repo"`
 		} `json:"head"`
 		Base struct {
-			Ref string `json:"ref"`
+			Ref  string `json:"ref"`
+			Repo struct {
+				ID int64 `json:"id"`
+			} `json:"repo"`
 		} `json:"base"`
 	} `json:"pull_request"` //nolint:tagliatelle // GitHub API の項目名
 	Changes struct {
@@ -53,6 +56,16 @@ type event struct {
 			} `json:"ref"`
 		} `json:"base"`
 	} `json:"changes"`
+}
+
+func (e event) destination() destination {
+	head, base := e.PullRequest.Head, e.PullRequest.Base
+	fromLine := strings.HasPrefix(head.Ref, "release/") || strings.HasPrefix(head.Ref, "hotfix/")
+	return destination{
+		branch: base.Ref,
+		promotion: fromLine && head.Repo.ID == base.Repo.ID &&
+			slices.Contains([]string{"develop", "staging", "production"}, base.Ref),
+	}
 }
 
 type gate struct {
@@ -111,11 +124,11 @@ func runGate(ctx context.Context, getenv func(string) string, git gitRunner, c c
 	}
 	r := reporter{summary: getenv("GITHUB_STEP_SUMMARY"), output: getenv("GITHUB_OUTPUT")}
 
-	g.selected, err = selectChecks(ctx, git, e.PullRequest.Head.SHA, e.PullRequest.Base.Ref)
+	g.selected, err = selectChecks(ctx, git, e.PullRequest.Head.SHA, e.destination())
 	if err != nil {
 		return r.failure(err, g.selected)
 	}
-	if err := r.released(g.selected.released); err != nil {
+	if err := r.released(g.selected); err != nil {
 		return err
 	}
 	log.Printf("待つ検査 %d 本: %s", len(g.selected.required), strings.Join(g.selected.required, ", "))
@@ -262,16 +275,20 @@ func (r workflowRun) file() string {
 	return path.Base(file)
 }
 
-func (r reporter) released(names []string) error {
-	if len(names) == 0 {
+func (r reporter) released(selected selection) error {
+	if len(selected.released) == 0 && len(selected.promoted) == 0 {
 		return nil
 	}
-	lines := make([]string, 0, len(names))
-	for _, name := range names {
+	lines := make([]string, 0, len(selected.released)+len(selected.promoted))
+	for _, name := range selected.released {
 		log.Printf("::warning::%s was not waited for: its workflow is gone and the base marks it removable", name)
-		lines = append(lines, "- `"+name+"`")
+		lines = append(lines, "- `"+name+"`: base の宣言に `removable` があります")
 	}
-	return appendTo(r.summary, "## 待たなかった検査\n\nbase の宣言に `removable` があり、workflow が消えています。\n\n"+
+	for _, name := range selected.promoted {
+		log.Printf("::warning::%s was not waited for: its workflow is gone and this pull request is a promotion", name)
+		lines = append(lines, "- `"+name+"`: 昇格の PR です。base の宣言に `removable` はありません")
+	}
+	return appendTo(r.summary, "## 待たなかった検査\n\n次の検査は workflow が消えています。\n\n"+
 		strings.Join(lines, "\n")+"\n")
 }
 

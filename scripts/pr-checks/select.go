@@ -12,10 +12,18 @@ const nameOnly = "--name-only"
 
 type gitRunner func(ctx context.Context, args ...string) (string, error)
 
-// selection は、gate が待つ検査と、base の印によって待たずに済ませた検査を表します。
+// destination は、pull request の宛先と、それが環境ブランチへの昇格かどうかを表します。
+type destination struct {
+	branch    string
+	promotion bool
+}
+
+// selection は、gate が待つ検査と、workflow が消えていて待たない検査を表します。
+// released は base の印による検査、promoted は印が無く昇格のために待たない検査です。
 type selection struct {
 	required     []string
 	released     []string
+	promoted     []string
 	changedFiles int
 }
 
@@ -27,7 +35,7 @@ func runGit(ctx context.Context, args ...string) (string, error) {
 	return string(out), nil
 }
 
-func selectChecks(ctx context.Context, git gitRunner, headSHA, baseBranch string) (selection, error) {
+func selectChecks(ctx context.Context, git gitRunner, headSHA string, to destination) (selection, error) {
 	head, err := git(ctx, "rev-parse", "--verify", "HEAD^2")
 	if err != nil {
 		return selection{}, err
@@ -57,7 +65,7 @@ func selectChecks(ctx context.Context, git gitRunner, headSHA, baseBranch string
 	if err != nil {
 		return selection{}, err
 	}
-	selected, err := resolveChecks(base, proposed, workflows, baseBranch, files)
+	selected, err := resolveChecks(base, proposed, workflows, to, files)
 	selected.changedFiles = len(files)
 	return selected, err
 }
@@ -94,7 +102,7 @@ func workflowsAt(ctx context.Context, git gitRunner, rev string) (map[string]boo
 }
 
 func resolveChecks(
-	base, proposed *declarations, workflows map[string]bool, baseBranch string, files []string,
+	base, proposed *declarations, workflows map[string]bool, to destination, files []string,
 ) (selection, error) {
 	var selected selection
 	var problems problemsError
@@ -102,11 +110,14 @@ func resolveChecks(
 		for _, name := range base.names {
 			check := base.checks[name]
 			switch {
-			case !check.applies(baseBranch, files):
 			case workflows[name]:
-				selected.required = append(selected.required, name)
+				if check.applies(to.branch, files) {
+					selected.required = append(selected.required, name)
+				}
 			case check.removable != "":
 				selected.released = append(selected.released, name)
+			case to.promotion:
+				selected.promoted = append(selected.promoted, name)
 			default:
 				problems = append(problems, &detailError{errNotRemovable, name})
 			}
@@ -114,7 +125,7 @@ func resolveChecks(
 	}
 	if proposed != nil {
 		for _, name := range proposed.names {
-			if proposed.checks[name].applies(baseBranch, files) && !slices.Contains(selected.required, name) {
+			if proposed.checks[name].applies(to.branch, files) && !slices.Contains(selected.required, name) {
 				selected.required = append(selected.required, name)
 			}
 		}
