@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { zstdCompressSync } from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 let root: string;
@@ -567,6 +568,20 @@ describe("Closed-loop 送出 CLI", () => {
     expect(request.input).not.toMatch(/開始前の合成発話|終了後の合成発話|別の checkout の合成発話/);
     expect(request.cwd).not.toBe(root);
     expect(request.args).toEqual(expect.arrayContaining(["--safe-mode", "--tools", "", "--strict-mcp-config", "--no-session-persistence"]));
+    expectNoWrites();
+  });
+
+  it("圧縮済みの rollout だけが残った Codex の窓も明示要約で読む", () => {
+    const rollout = codexWindow();
+    fs.writeFileSync(rollout + ".zst", zstdCompressSync(fs.readFileSync(rollout)));
+    fs.rmSync(rollout);
+    const result = invoke(["--preview-summary", "wc", "c1"]);
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain("要約できました");
+    const [request, ...rest] = recordedCalls() as Array<{ name: string; input: string }>;
+    expect(rest).toEqual([]);
+    expect(request.input).toContain("Codex の合成発話");
+    expect(request.input).not.toMatch(/開始前の合成発話|終了後の合成発話|別の checkout の合成発話/);
     expectNoWrites();
   });
 

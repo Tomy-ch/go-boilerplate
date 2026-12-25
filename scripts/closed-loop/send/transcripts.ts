@@ -1,6 +1,8 @@
+import { constants as bufferConstants } from "node:buffer";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import zlib from "node:zlib";
 
 import { foldWindowEvents, type Period, type WindowEvents } from "../report";
 import { windowClient, type Window } from "../windows";
@@ -32,7 +34,10 @@ function regularTranscript(file: string): string | undefined {
       if (!opened.isFile() || fs.realpathSync(file) !== file) return undefined;
       const named = fs.lstatSync(file);
       if (opened.dev !== named.dev || opened.ino !== named.ino) return undefined;
-      return fs.readFileSync(descriptor, "utf8");
+      const bytes = fs.readFileSync(descriptor);
+      return (path.extname(file) === ".zst"
+        ? zlib.zstdDecompressSync(bytes, { maxOutputLength: bufferConstants.MAX_STRING_LENGTH })
+        : bytes).toString("utf8");
     } finally {
       fs.closeSync(descriptor);
     }
@@ -57,6 +62,16 @@ function belongsToCheckout(cwd: unknown, checkout: string): boolean {
   }
 }
 
+function firstTranscript(candidates: readonly string[]): string | undefined {
+  const [candidate, ...rest] = candidates;
+  if (candidate === undefined) return undefined;
+  try {
+    return regularTranscript(candidate);
+  } catch {
+    return firstTranscript(rest);
+  }
+}
+
 function codexTranscript(file: string, home: string): string | undefined {
   if (!path.isAbsolute(file) || path.extname(file) !== ".jsonl") return undefined;
   const resolvedHome = fs.realpathSync(home);
@@ -65,12 +80,8 @@ function codexTranscript(file: string, home: string): string | undefined {
   const active = path.join(resolvedHome, "sessions");
   const archived = path.join(resolvedHome, "archived_sessions");
   if (!inside(active, selected) && !inside(archived, selected)) return undefined;
-  try {
-    return regularTranscript(selected);
-  } catch {
-    if (!inside(active, selected)) return undefined;
-    return regularTranscript(path.join(archived, path.basename(selected)));
-  }
+  const named = inside(active, selected) ? [selected, path.join(archived, path.basename(selected))] : [selected];
+  return firstTranscript(named.flatMap((file) => [file, file + ".zst"]));
 }
 
 function readCodex(window: Window, checkout: string, codexHome: string, period: Period): WindowEvents | undefined {
