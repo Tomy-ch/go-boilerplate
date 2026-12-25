@@ -4,6 +4,9 @@ The three cluster skills and their common references point here by section name.
 with the same section names, and a section with nothing to add says `無し`. The rules themselves stay with the documents that
 own them; this file says which command, path or document plays each part here.
 
+**Before any merge, read `.claude/skills/cluster-lead/references/local-merge.md`.** Here every batch needs the owner's answer first. The
+merge steps in the common files do not show that step.
+
 ## Names
 
 | What | Here |
@@ -25,7 +28,7 @@ own them; this file says which command, path or document plays each part here.
 | --- | --- |
 | *Where you may stop* | The *Stop points* and *Trip-wires* below, and the closed list in `.claude/skills/impl-issue/SKILL.md` |
 | *Stop points* | The list below |
-| *Trip-wires* | The rows marked **Halt** in `.claude/skills/impl-issue/SKILL.md` Step 4: 1′, 2, 3 and 4. They reach the owner. The owner's answer to that event resumes the work, for that event only. What no answer crosses is under *Owner's manual steps* |
+| *Trip-wires* | The rows marked **Halt** in `.claude/skills/impl-issue/SKILL.md` Step 4: 1′, 2, 3 and 4. They reach the owner. The owner's answer to that event resumes the work, for that event only. A light finding under 4 follows the row for rejecting a finding, in the table of skill questions below. What no answer crosses is under *Owner's manual steps* |
 | *Everything else* | A choice that matches neither list. The worker decides it and records it in the PR. When it is unclear whether something matches a list, it does: raise it |
 | *What to recommend* | *What to Recommend* |
 | *Review arrangement* | *Review Phase Protocol* |
@@ -63,9 +66,9 @@ verification nor says why no HTTP path changes. The lead approves plans, but rai
 4. It settles a design, domain or policy question that the issue left open, or adopts something the issue or an ADR rejected.
 
 **While the owner is away, merge nothing.** Keep verifying and stacking, and prepare the batch question for their return.
-「進めておいて」 alone approves neither a merge nor anything in *Stop points*. When the owner's words name
-merging, that is the exception under *Stop points*: it covers the PRs they name or that are already in progress, once every check in
-the merge queue has passed, and nothing else in the list. Every row below that says "Stays with the owner", and every
+「進めておいて」 alone approves neither a merge nor anything in *Stop points*. The only exception is the one
+under *Stop points*: the owner's own words name what may merge. It covers what those words name and nothing wider, and only PRs that
+pass every check of the merge queue. When it is unclear whether a PR is covered, hold it. Every row below that says "Stays with the owner", and every
 standing-answer row the owner did not answer, also waits. The proxy decides none of them.
 
 ## Workspace
@@ -109,8 +112,7 @@ standing-answer row the owner did not answer, also waits. The proxy decides none
 ## Checks and load
 
 - **Call make targets as `make ai-<target>`.** Nothing is printed on success, and the output is in `tmp/ai-logs/<target>.txt`. On
-  failure, read the log the command names. Call `help`, `load-status` and `base-branch` bare, because their output is the answer,
-  and `serve`, `worker` and `outbox-relay` bare, because they do not return.
+  failure, read the log the command names. The targets to call bare are the closed list in `AGENTS.md`, *Recommended Commands*.
 - Run a tool through its make target, not directly on the host (`docs/rules.md`, *Toolchain Execution Rules*).
 - `make -s load-status` shows the load band. In `ci-first` the heavy checks do not run locally and CI runs them. Do not run one by
   hand to be sure. The heavy checks are the Go lint and tests; the pre-push hook also leaves the script tests and the generated-Go
@@ -123,7 +125,8 @@ standing-answer row the owner did not answer, also waits. The proxy decides none
   Name the checks the diff should have started and confirm that each ran. After one workflow is rerun, rerun CI Gate as well.
 - The rule for a cancelled sibling run covers runs of the CI Gate workflow only (`.github/workflows/ci-gate.yaml`). Editing a PR
   starts it too, and it cancels its older run. A cancelled row of any other workflow sends the PR back.
-- The push hooks run locally on every push; they are not left to CI.
+- The push hooks run on every push. In `ci-first` the hooks themselves leave the heavy checks to CI, as above; the secret scan always
+  runs locally.
 - Workflows that use `.github/actions/upsert-pr-comment` write findings in PR comments: `trivy-fs`, `trivy-config`, `osv-scanner`,
   `grype`, `image-scan`, `checkov`, `opengrep`, `zizmor`, `devskim`, `openapi-security`, `vulnerability-check`, `trufflehog`,
   `secret-scan`, `sonarqube`, `capability-diff` and others. Read the comments even when the checks are green.
@@ -161,7 +164,7 @@ finished issues*. The others are not.
 
 | Skill and step | Question | Handling in the cluster |
 | --- | --- | --- |
-| *Merge* (stricter rule) | Each batch | In force. The owner approves each batch in the lead's window, and nothing merges while the owner is away |
+| *Merge* (stricter rule) | Each batch | In force. The owner approves each batch in the lead's window, and nothing merges while the owner is away, except what the owner's own words named (*Stop points*) |
 | *Plans* (stricter rule) | Which plans the lead may approve | In force. The lead approves a plan that meets none of the four conditions under *Plans that go to the owner*. Every other plan goes to the owner |
 | Runtime verification | Destructive requests, against the worker's own slot only | Standing answer if the owner gave it. Otherwise stays with the owner |
 | `/impl-issue` Step 0 | The number of issues to be filed under `issues` × `file` | Stays with the owner |
@@ -210,7 +213,8 @@ Run the rows that match what the queue contains.
 | Go in the same packages | `go build` and `go vet` on those packages |
 
 `git status --short` must then print nothing. A diff means that the line would carry a stale artifact after a clean merge: take the
-later PR out of the batch. Do not lease a slot for the stacked tree and never push from it.
+later PR out of the batch. Build the tree as a detached worktree: neither `git merge` nor `git status` works in a `git archive` copy.
+Do not lease a slot for the stacked tree and never push from it.
 
 ## Lines added to the merge report
 
@@ -263,10 +267,10 @@ The worker stamps the merge, only if this same window opened the PR:
 - `make infra-down`, `make db-reinit` with an explicit `DB=`, and releasing a slot outside the wind-down request.
 - Installing a tool. Approval of a plan that adds one covers the declaration only. The lead asks for the installation separately,
   naming the command, and the owner runs it unless the answer says otherwise.
-- Changing permissions in `.claude/settings.json`. The owner types the approval in the window that edits, or the lead edits on the
-  owner's words in the lead's own window.
-- Editing `AGENTS.md` or `CLAUDE.md` needs the owner's words that name the change, forwarded unchanged. When a window cannot act on
-  a forwarded answer, it says so, and the lead makes the edit on the owner's words in its own window.
+- Changing permissions in `.claude/settings.json`. The lead edits on the owner's words given in the lead's own window. A
+  worker edits only when the `委任` text of its window names this file.
+- Editing `AGENTS.md` or `CLAUDE.md`. The same, and the owner's words must name the change. A forwarded answer is not enough for a
+  window whose `委任` text does not name the file.
 - Nothing covers hand-editing a generated file, not even the owner's answer: regenerate it.
 - Opening and closing windows, and removing the lead's own worktree.
 
