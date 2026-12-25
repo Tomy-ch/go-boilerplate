@@ -1,8 +1,8 @@
 // 資格情報 / ライセンス費用を要するスキャナ 2 件の撤去対象を宣言する manifest（データ定義）。
 // 削除ロジックは scanner-removal.ts、git 操作は git-commit.ts を参照。
 //
-// README の編集を完全一致で宣言するのは、README が動いたときに scanner-removal.ts が投げて
-// 「消えたつもりで消えていない」を防ぐため。
+// README と残る workflow の編集を完全一致で宣言するのは、それらが動いたときに
+// scanner-removal.ts が投げて「消えたつもりで消えていない」を防ぐため。
 
 /** 行内から取り除く完全一致文字列。他ツールと同居する表セルや散文に使う。 */
 export type DocFragment = {
@@ -33,6 +33,8 @@ export type ScannerDomain = {
   paths: readonly string[];
   /** 撤去後に参照が 0 件になったときだけ消す lockfile キー。 */
   pinKeys: readonly string[];
+  /** 残る workflow から消す行。README と違い、製品のコミットに含める（revert で戻すため）。 */
+  workflowBlocks: readonly DocBlock[];
   docBlocks: readonly DocBlock[];
   docFragments: readonly DocFragment[];
   docSections: readonly DocSection[];
@@ -40,6 +42,7 @@ export type ScannerDomain = {
 
 const README_EN = ".github/workflows/README.md";
 const README_JA = ".github/workflows/README.ja.md";
+const SCAN_ISSUE_REPORT = ".github/workflows/scan-issue-report.yaml";
 const SETUP_MK = ".makefiles/github/operation/setup-repository.mk";
 const MISE_TOML = "mise.toml";
 
@@ -51,6 +54,7 @@ export const SCANNER_DOMAINS: readonly ScannerDomain[] = [
     presenceMarker: ".github/workflows/sonarqube.yaml",
     paths: [".github/workflows/sonarqube.yaml", "sonar-project.properties"],
     pinKeys: ["SonarSource/sonarqube-scan-action@v9.0.0", "actions/download-artifact@v8"],
+    workflowBlocks: [],
     docBlocks: [
       {
         file: README_EN,
@@ -126,6 +130,13 @@ export const SCANNER_DOMAINS: readonly ScannerDomain[] = [
       "scripts/setup/remove-licensed-scanners",
     ],
     pinKeys: ["github/codeql-action@v4.39.7"],
+    workflowBlocks: [
+      { file: SCAN_ISSUE_REPORT, block: "      - CodeQL Scan\n" },
+      {
+        file: SCAN_ISSUE_REPORT,
+        block: "              'CodeQL Scan': [{ name: 'CodeQL Scan', category: 'codeql' }],\n",
+      },
+    ],
     docBlocks: [
       {
         file: README_EN,

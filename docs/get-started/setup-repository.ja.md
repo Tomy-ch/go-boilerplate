@@ -505,7 +505,7 @@ DAST のセットアップだけ済ませてあります。[`.github/workflows/z
 
 `/health` は資格情報なしで応答します。保護されたオペレーションがまだ 1 つも無い状態でもワークフローを動かせる代わりに、**何も証明しません。スキャンが未認証面しか見ていなくても実行は緑のままです。** ステップは黙って通さず毎回 warning を出しますが、読まれない warning は無いのと同じです。**保護されたオペレーションができ次第 `PROBE_PATH` をそこへ、シードに実在するアイデンティティへ `SCAN_SUBJECT` を向けてください。** それまでの DAST は、動いてはいても、存在意義である検査をしていません。
 
-要らなければ、[`.github/workflows/zap-api-scan.yaml`](../../.github/workflows/zap-api-scan.yaml) と [`.github/zap`](../../.github/zap) を削除し、[`.github/actions-pin.toml`](../../.github/actions-pin.toml) からスキャナ用 action のエントリを、[`.github/egress.toml`](../../.github/egress.toml) から `zap-api-scan.yaml:dast` のジョブセクションを落としてください。`make pin-actions-check` と `make egress-check` はどちらも「どの workflow からも参照されないエントリ」で落ちるため、片方だけ忘れて黙って通ることはありません。有効/無効を切り替えるスイッチはありませんし、今後も設けません。残すとは残すことであり、設定されたまま無効なスキャナは、誰も読まず誰も保守しないものになります。
+要らなければ、[`.github/workflows/zap-api-scan.yaml`](../../.github/workflows/zap-api-scan.yaml) と [`.github/zap`](../../.github/zap) を削除し、[`.github/actions-pin.toml`](../../.github/actions-pin.toml) からスキャナ用 action のエントリを、[`.github/egress.toml`](../../.github/egress.toml) から `zap-api-scan.yaml:dast` のジョブセクションを落としてください。`make pin-actions-check` と `make egress-check` はどちらも「どの workflow からも参照されないエントリ」で落ちるため、片方だけ忘れて黙って通ることはありません。[`scan-issue-report.yaml`](../../.github/workflows/scan-issue-report.yaml) の `DAST` の登録 2 か所（`workflow_run` の一覧と `targets`）も消してください。残っていると `licensed-scanners-removal-check.yaml` が落ちますが、その検査を撤去した後は気づくものがありません。有効/無効を切り替えるスイッチはありませんし、今後も設けません。残すとは残すことであり、設定されたまま無効なスキャナは、誰も読まず誰も保守しないものになります。
 
 `dast` の環境プロファイルはこの削除の対象ではありません。スキャナではなく実行文脈を指す名前なので、mock された provider に対して実 authenticator を通したい他の用途にも `env/.env.dast` と `EnvDast` の分岐はそのまま使えます。
 

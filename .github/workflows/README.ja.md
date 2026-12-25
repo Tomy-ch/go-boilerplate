@@ -144,7 +144,7 @@ PR 会話のコメントとインラインレビューのスレッドは別々�
 |App Boot Check|`app-di-startup-check.yaml`|DB 付きでアプリケーションサーバが正常に起動するか検証|
 |Job Boot Check|`job-boot-check.yaml`|ジョブのエントリポイントが起動し、未知のジョブを拒否するか検証|
 |Worker Boot Check|`worker-boot-check.yaml`|worker のエントリポイントが起動（DI / DB）し、未知の worker を拒否するか検証|
-|Outbox Relay Boot Check|`outbox-relay-boot-check.yaml`|outbox relay が realtime チャネルで起動（DI / DB）し、正常にシャットダウンするか検証|
+|Outbox Relay Boot Check|`outbox-relay-boot-check.yaml`|outbox relay が各チャネル（`realtime` / `http`）で起動（DI / DB）し、正常にシャットダウンするか検証|
 |Dockerfile Lint|`docker-lint.yaml`|hadolint による Dockerfile の検証（go_tool_runner 経由）|
 |Markdown Lint|`md-lint.yaml`|markdownlint による Markdown 体裁の検証、実 mermaid パーサによる ` ```mermaid ` フェンスの構文検証、`.claude/**` のスキル / エージェント定義の実態一致と `.codex/**` との存在対応の検証|
 |Commitlint|`commitlint.yaml`|PR が base ブランチへ加えるコミットのメッセージを検証（`commit-msg` フックが覆えない経路を担う）|
@@ -309,6 +309,7 @@ OSI の定義の外にあること自体は Bearer に固有ではありませ�
 | [`mise.toml`](../../mise.toml) の `aqua:Bearer/bearer` 行 | `make tool-cooldown-gate` はこの固定値を読む |
 | [`.github/egress.toml`](../egress.toml) の `[job."bearer.yaml:bearer"]` セクション | `make egress-check` が「対応する workflow の無いジョブセクション」で落ちる |
 | [`.github/pr-checks.toml`](../pr-checks.toml) の `[check."bearer.yaml"]` セクション | `make pr-checks-check` が「対応する workflow の無いセクション」で落ちる |
+| [`scan-issue-report.yaml`](scan-issue-report.yaml) の `Bearer Scan` の登録 2 か所（`workflow_run` の一覧と `targets`） | `licensed-scanners-removal-check.yaml` が「対応する workflow の無い登録名」で落ちる。この検査を撤去済みなら、残っても気づくものは無い |
 | このファイルと対訳の `README.md` にある `bearer.yaml` の行 — timeout 表 / Security 表 / トリガーマトリクス / 週次のずらし方 / 検知が重なる面 — およびこの節 | `make md-lint` が見るのは対訳ペアであって行ではない |
 
 `make pin-actions-check` は、`bearer.yaml` が使っていた Action がすべて他所からも参照されている限り何もする必要がありません。参照されないエントリが lockfile に残ると落ちるため、赤くなったらそこを先に見てください。summary ステップの `level` 補完はワークフローと一緒に消えます。Bearer は全ての結果に `level` を持たず、jq がソートキーで `//` へ落ちずにランタイムエラーになるために置いてあるものです。
@@ -332,6 +333,7 @@ OSI の定義の外にあること自体は Bearer に固有ではありませ�
 | [`.github/actions-pin.toml`](../actions-pin.toml) のうち他から参照されなくなったエントリ | `github/codeql-action` — SARIF をアップロードする他のすべてのワークフローが参照する |
 | このファイルと `README.ja.md` の行および散文 | 残るスキャナの行 |
 | CodeQL の `.github/codeql/**` | — |
+| [`scan-issue-report.yaml`](scan-issue-report.yaml) の `CodeQL Scan` の登録 2 か所 | 残るスキャナの登録 |
 
 lockfile の規則は例外リストではありません。スクリプトは残るワークフロー側の参照数を数え、0 になったエントリだけを削除します。`github/codeql-action` のエントリは数えることがリストに勝つ理由を示す例です。CodeQL に紐づいて登録されたエントリですが、SARIF を publish するスキャナはいずれも同じアクションの `upload-sarif` を呼ぶため、CodeQL を撤去してもエントリは残ります。固定のリストなら消していたところです。`actions/download-artifact` も同じ理由で残ります。Sonar の report ジョブが使い、`auto-generate-docs.yaml` の `open-pr` ジョブも使うからです。`make pin-actions-check`、`make egress-check`、`make pr-checks-check` はいずれも孤児で落ちるため、消し忘れは静かな残骸ではなく赤い run になります。
 
