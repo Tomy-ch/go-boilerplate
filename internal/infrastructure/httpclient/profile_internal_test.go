@@ -75,6 +75,17 @@ func Test_BreakerConfig_validate(t *testing.T) {
 			require.ErrorContains(t, err, "FailureThreshold")
 		})
 
+		t.Run("負の閾値はErrInvalidBreakerConfigを返す", func(t *testing.T) {
+			t.Parallel()
+
+			config := BreakerConfig{FailureThreshold: -0.5, MinRequests: 1}
+
+			err := config.validate()
+
+			require.ErrorIs(t, err, ErrInvalidBreakerConfig)
+			require.ErrorContains(t, err, "FailureThreshold")
+		})
+
 		t.Run("1.0を超える閾値はErrInvalidBreakerConfigを返す", func(t *testing.T) {
 			t.Parallel()
 
@@ -101,6 +112,17 @@ func Test_BreakerConfig_validate(t *testing.T) {
 			t.Parallel()
 
 			config := BreakerConfig{FailureThreshold: 0.5, MinRequests: 0}
+
+			err := config.validate()
+
+			require.ErrorIs(t, err, ErrInvalidBreakerConfig)
+			require.ErrorContains(t, err, "MinRequests")
+		})
+
+		t.Run("負の件数はErrInvalidBreakerConfigを返す", func(t *testing.T) {
+			t.Parallel()
+
+			config := BreakerConfig{FailureThreshold: 0.5, MinRequests: -1}
 
 			err := config.validate()
 

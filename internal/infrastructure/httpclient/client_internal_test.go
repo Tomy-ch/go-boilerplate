@@ -177,6 +177,11 @@ func Test_isValidIdempotencyKey(t *testing.T) {
 			assert.False(t, isValidIdempotencyKey("a\nb"))
 		})
 
+		t.Run("制御文字の下限のNULを含むと無効", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, isValidIdempotencyKey("a\x00b"))
+		})
+
 		t.Run("制御文字の上限の0x1Fを含むと無効", func(t *testing.T) {
 			t.Parallel()
 			assert.False(t, isValidIdempotencyKey("a\x1fb"))
