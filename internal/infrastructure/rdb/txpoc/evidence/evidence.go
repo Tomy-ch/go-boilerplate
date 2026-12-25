@@ -6,19 +6,38 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
-	"os"
 	"path"
+	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 
+	pkgfs "go-boilerplate/pkg/fs"
 	"go-boilerplate/pkg/xerrors"
 )
 
-// Raw は、テストが書き出した 1 ケースの生の証跡です。
+// Run の終了コードです。
+const (
+	ExitOK         = 0
+	ExitFailure    = 1
+	ExitIncomplete = 2
+	ExitSecret     = 3
+	ExitUsage      = 64
+	filePerm       = 0o600
+	runArgs        = 3
+)
+
+// ErrInvalidCaseID は、ケース ID がファイル名に使えない形であることを示します。
+var ErrInvalidCaseID = xerrors.New("invalid case id")
+
+var caseIDPattern = regexp.MustCompile(`^[A-Za-z0-9-]+$`)
+
+// Raw は、テストが書き出した 1 ケースの生の証跡です。Source は、LoadRaw が読んだ元のバイト列です。
 type Raw struct {
 	CaseID   string         `json:"caseId"`
 	TestName string         `json:"testName"`
 	Observed map[string]any `json:"observed"`
+	Source   []byte         `json:"-"`
 }
 
 // Verified は、Sanitize を通した 1 ケースの証跡です。
@@ -40,6 +59,14 @@ type Report struct {
 	Unexpected []string   `json:"unexpected"`
 	SecretHits []string   `json:"secretHits"`
 	Cases      []Verified `json:"cases"`
+}
+
+// Env は、Run が使う外部の入出力です。
+type Env struct {
+	Getenv func(string) string
+	Files  pkgfs.FS
+	DirFS  func(string) fs.FS
+	Stderr io.Writer
 }
 
 // Complete は、必須のケースがすべてそろい、一覧に無いケースが無いかを返します。
@@ -69,34 +96,33 @@ func LoadSpec(expectations []byte) (Spec, error) {
 	return spec, nil
 }
 
-// LoadRaw は、fsys の直下の .json を生の証跡として読み、解析した値と元のバイト列を返します。
-func LoadRaw(fsys fs.FS) ([]Raw, [][]byte, error) {
+// LoadRaw は、fsys の直下の .json を生の証跡として読みます。
+func LoadRaw(fsys fs.FS) ([]Raw, error) {
 	entries, err := fs.ReadDir(fsys, ".")
 	if err != nil {
-		return nil, nil, xerrors.Wrap(err, "failed to read evidence directory")
+		return nil, xerrors.Wrap(err, "failed to read evidence directory")
 	}
 	var raws []Raw
-	var blobs [][]byte
 	for _, e := range entries {
 		if e.IsDir() || path.Ext(e.Name()) != ".json" {
 			continue
 		}
 		b, err := fs.ReadFile(fsys, e.Name())
 		if err != nil {
-			return nil, nil, xerrors.Wrap(err, "failed to read "+e.Name())
+			return nil, xerrors.Wrap(err, "failed to read "+e.Name())
 		}
 		var r Raw
 		if err := json.Unmarshal(b, &r); err != nil {
-			return nil, nil, xerrors.Wrap(err, "failed to parse "+e.Name())
+			return nil, xerrors.Wrap(err, "failed to parse "+e.Name())
 		}
+		r.Source = b
 		raws = append(raws, r)
-		blobs = append(blobs, b)
 	}
-	return raws, blobs, nil
+	return raws, nil
 }
 
-// Verify は、生の証跡を spec と照合し、秘匿の文字列を元のバイト列から探します。
-func Verify(spec Spec, raws []Raw, blobs [][]byte, secrets []string) Report {
+// Verify は、生の証跡を spec と照合し、秘匿の文字列を各証跡の Source から探します。
+func Verify(spec Spec, raws []Raw, secrets []string) Report {
 	var rep Report
 	required := map[string]bool{}
 	for _, id := range spec.Required {
@@ -116,7 +142,7 @@ func Verify(spec Spec, raws []Raw, blobs [][]byte, secrets []string) Report {
 			rep.Missing = append(rep.Missing, id)
 		}
 	}
-	rep.SecretHits = scanSecrets(raws, blobs, secrets)
+	rep.SecretHits = scanSecrets(raws, secrets)
 	sort.Slice(rep.Cases, func(i, j int) bool { return rep.Cases[i].CaseID < rep.Cases[j].CaseID })
 	return rep
 }
@@ -151,13 +177,13 @@ func sanitizeValue(key string, v any, stringFields map[string]bool) (any, bool) 
 	}
 }
 
-func scanSecrets(raws []Raw, blobs [][]byte, secrets []string) []string {
+func scanSecrets(raws []Raw, secrets []string) []string {
 	var hits []string
-	for i, b := range blobs {
-		text := string(b)
+	for _, r := range raws {
+		text := string(r.Source)
 		for _, s := range secrets {
 			if s != "" && strings.Contains(text, s) {
-				hits = append(hits, raws[i].CaseID)
+				hits = append(hits, r.CaseID)
 				break
 			}
 		}
@@ -165,23 +191,27 @@ func scanSecrets(raws []Raw, blobs [][]byte, secrets []string) []string {
 	return hits
 }
 
-// Run の終了コードです。
-const (
-	ExitOK         = 0
-	ExitFailure    = 1
-	ExitIncomplete = 2
-	ExitSecret     = 3
-	ExitUsage      = 64
-	verifiedPerm   = 0o600
-)
+// Write は、1 ケースの生の証跡を dir/<CaseID>.json に書きます。CaseID が英数字とハイフン以外を含めば
+// ErrInvalidCaseID を返し、何も書きません。
+func Write(files pkgfs.FS, dir string, r Raw) error {
+	if !caseIDPattern.MatchString(r.CaseID) {
+		return xerrors.Wrap(ErrInvalidCaseID, r.CaseID)
+	}
+	b, err := json.Marshal(r)
+	if err != nil {
+		return xerrors.Wrap(err, "failed to marshal evidence")
+	}
+	return files.WriteFile(filepath.Join(dir, r.CaseID+".json"), b, filePerm)
+}
 
 // Run は、txpocverify の本体です。照合が完全で秘匿が無いときだけ、検査済みの写しを args[2] に書きます。
-func Run(args []string, getenv func(string) string, stderr io.Writer) int {
-	if len(args) != 3 {
+func Run(args []string, env Env) int {
+	stderr := env.Stderr
+	if len(args) != runArgs {
 		_, _ = fmt.Fprintln(stderr, "usage: txpocverify <expectations.json> <raw-dir> <verified.json>")
 		return ExitUsage
 	}
-	expectations, err := os.ReadFile(args[0])
+	expectations, err := env.Files.ReadFile(args[0])
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return ExitFailure
@@ -191,12 +221,12 @@ func Run(args []string, getenv func(string) string, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, err)
 		return ExitFailure
 	}
-	raws, blobs, err := LoadRaw(os.DirFS(args[1]))
+	raws, err := LoadRaw(env.DirFS(args[1]))
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return ExitFailure
 	}
-	rep := Verify(spec, raws, blobs, []string{getenv("DB_PASSWORD"), "postgres://", "postgresql://"})
+	rep := Verify(spec, raws, []string{env.Getenv("DB_PASSWORD"), "postgres://", "postgresql://"})
 	_, _ = fmt.Fprintf(stderr, "missing=%v unexpected=%v secretHits=%v\n", rep.Missing, rep.Unexpected, rep.SecretHits)
 	if !rep.Clean() {
 		return ExitSecret
@@ -209,7 +239,7 @@ func Run(args []string, getenv func(string) string, stderr io.Writer) int {
 		_, _ = fmt.Fprintln(stderr, err)
 		return ExitFailure
 	}
-	if err := os.WriteFile(args[2], out, verifiedPerm); err != nil {
+	if err := env.Files.WriteFile(args[2], out, filePerm); err != nil {
 		_, _ = fmt.Fprintln(stderr, err)
 		return ExitFailure
 	}

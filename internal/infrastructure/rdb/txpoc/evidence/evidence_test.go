@@ -3,10 +3,12 @@ package evidence
 import (
 	"bytes"
 	"encoding/json"
-	"os"
-	"path/filepath"
+	"io/fs"
 	"testing"
 	"testing/fstest"
+
+	pkgfs "go-boilerplate/pkg/fs"
+	"go-boilerplate/pkg/xerrors"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -14,25 +16,57 @@ import (
 
 const specJSON = `{"requiredCases":[{"id":"B-01"},{"id":"C-3b"}],"evidenceAllowlist":["resultClass","testName"]}`
 
-func rawFile(id string, observed map[string]any) []byte {
-	b, _ := json.Marshal(map[string]any{"caseId": id, "testName": "T/" + id, "observed": observed})
+var errWrite = xerrors.New("write failed")
+
+var _ pkgfs.FS = (*memFiles)(nil)
+
+type memFiles struct {
+	files    map[string][]byte
+	failPath string
+}
+
+type missingFS struct{}
+
+func newMemFiles() *memFiles {
+	return &memFiles{files: map[string][]byte{"expectations.json": []byte(specJSON)}}
+}
+
+func (m *memFiles) ReadFile(name string) ([]byte, error) {
+	b, ok := m.files[name]
+	if !ok {
+		return nil, fs.ErrNotExist
+	}
+	return b, nil
+}
+
+func (m *memFiles) WriteFile(name string, data []byte, _ fs.FileMode) error {
+	if name == m.failPath {
+		return errWrite
+	}
+	m.files[name] = data
+	return nil
+}
+
+func (*memFiles) Glob(string) ([]string, error) { return nil, nil }
+
+func (*memFiles) MkdirAll(string, fs.FileMode) error { return nil }
+
+func (missingFS) Open(string) (fs.File, error) { return nil, fs.ErrNotExist }
+
+func rawFile(t *testing.T, id string, observed map[string]any) []byte {
+	t.Helper()
+	b, err := json.Marshal(Raw{CaseID: id, TestName: "T/" + id, Observed: observed})
+	require.NoError(t, err)
 	return b
 }
 
-func writeRawDir(t *testing.T, files map[string][]byte) string {
-	t.Helper()
-	dir := t.TempDir()
-	for name, b := range files {
-		require.NoError(t, os.WriteFile(filepath.Join(dir, name), b, 0o600))
+func runEnv(files *memFiles, raw fs.FS, getenv func(string) string) Env {
+	return Env{
+		Getenv: getenv,
+		Files:  files,
+		DirFS:  func(string) fs.FS { return raw },
+		Stderr: &bytes.Buffer{},
 	}
-	return dir
-}
-
-func writeSpec(t *testing.T) string {
-	t.Helper()
-	p := filepath.Join(t.TempDir(), "expectations.json")
-	require.NoError(t, os.WriteFile(p, []byte(specJSON), 0o600))
-	return p
 }
 
 func TestReport_Complete(t *testing.T) {
@@ -118,15 +152,15 @@ func TestLoadRaw(t *testing.T) {
 
 		t.Run("JSON ファイルだけを読む", func(t *testing.T) {
 			t.Parallel()
-			raws, blobs, err := LoadRaw(fstest.MapFS{
-				"B-01.json":  {Data: rawFile("B-01", nil)},
+			raws, err := LoadRaw(fstest.MapFS{
+				"B-01.json":  {Data: rawFile(t, "B-01", nil)},
 				"notes.txt":  {Data: []byte("x")},
-				"sub/x.json": {Data: rawFile("X", nil)},
+				"sub/x.json": {Data: rawFile(t, "X", nil)},
 			})
 			require.NoError(t, err)
 			require.Len(t, raws, 1)
 			assert.Equal(t, "B-01", raws[0].CaseID)
-			assert.Len(t, blobs, 1)
+			assert.Equal(t, rawFile(t, "B-01", nil), raws[0].Source)
 		})
 	})
 
@@ -135,13 +169,13 @@ func TestLoadRaw(t *testing.T) {
 
 		t.Run("壊れた JSON は失敗する", func(t *testing.T) {
 			t.Parallel()
-			_, _, err := LoadRaw(fstest.MapFS{"a.json": {Data: []byte("{")}})
+			_, err := LoadRaw(fstest.MapFS{"a.json": {Data: []byte("{")}})
 			require.Error(t, err)
 		})
 
 		t.Run("フォルダが読めなければ失敗する", func(t *testing.T) {
 			t.Parallel()
-			_, _, err := LoadRaw(os.DirFS(filepath.Join(t.TempDir(), "missing")))
+			_, err := LoadRaw(missingFS{})
 			require.Error(t, err)
 		})
 	})
@@ -158,7 +192,7 @@ func TestVerify(t *testing.T) {
 		t.Run("必須のケースがそろえば完全で、検査済みの写しを ID 順に返す", func(t *testing.T) {
 			t.Parallel()
 			raws := []Raw{{CaseID: "C-3b", Observed: map[string]any{"resultClass": "outcomeUnknown"}}, {CaseID: "B-01"}}
-			rep := Verify(spec, raws, [][]byte{[]byte("{}"), []byte("{}")}, nil)
+			rep := Verify(spec, raws, nil)
 			assert.True(t, rep.Complete())
 			assert.True(t, rep.Clean())
 			require.Len(t, rep.Cases, 2)
@@ -172,14 +206,14 @@ func TestVerify(t *testing.T) {
 
 		t.Run("欠けたケースと一覧に無いケースを分けて返す", func(t *testing.T) {
 			t.Parallel()
-			rep := Verify(spec, []Raw{{CaseID: "B-01"}, {CaseID: "Z-9"}}, [][]byte{[]byte("{}"), []byte("{}")}, nil)
+			rep := Verify(spec, []Raw{{CaseID: "B-01"}, {CaseID: "Z-9"}}, nil)
 			assert.Equal(t, []string{"C-3b"}, rep.Missing)
 			assert.Equal(t, []string{"Z-9"}, rep.Unexpected)
 		})
 
 		t.Run("秘匿の文字列を含むケースを検出する", func(t *testing.T) {
 			t.Parallel()
-			rep := Verify(spec, []Raw{{CaseID: "B-01"}}, [][]byte{[]byte(`{"x":"postgres://u:p@h"}`)}, []string{"postgres://"})
+			rep := Verify(spec, []Raw{{CaseID: "B-01", Source: []byte(`{"x":"postgres://u:p@h"}`)}}, []string{"postgres://"})
 			assert.Equal(t, []string{"B-01"}, rep.SecretHits)
 		})
 	})
@@ -247,7 +281,7 @@ func Test_scanSecrets(t *testing.T) {
 
 		t.Run("空の秘匿語は無視する", func(t *testing.T) {
 			t.Parallel()
-			assert.Empty(t, scanSecrets([]Raw{{CaseID: "B-01"}}, [][]byte{[]byte("anything")}, []string{""}))
+			assert.Empty(t, scanSecrets([]Raw{{CaseID: "B-01", Source: []byte("anything")}}, []string{""}))
 		})
 	})
 
@@ -256,8 +290,53 @@ func Test_scanSecrets(t *testing.T) {
 
 		t.Run("1 ケースに複数の語が当たっても 1 回だけ数える", func(t *testing.T) {
 			t.Parallel()
-			got := scanSecrets([]Raw{{CaseID: "B-01"}}, [][]byte{[]byte("pw postgres://")}, []string{"pw", "postgres://"})
+			got := scanSecrets([]Raw{{CaseID: "B-01", Source: []byte("pw postgres://")}}, []string{"pw", "postgres://"})
 			assert.Equal(t, []string{"B-01"}, got)
+		})
+	})
+}
+
+func TestWrite(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("ケース ID の名前の JSON に書く", func(t *testing.T) {
+			t.Parallel()
+			files := newMemFiles()
+
+			require.NoError(t, Write(files, "raw", Raw{CaseID: "C-3b", TestName: "T", Observed: map[string]any{"pass": true}}))
+
+			var got Raw
+			require.NoError(t, json.Unmarshal(files.files["raw/C-3b.json"], &got))
+			assert.Equal(t, Raw{CaseID: "C-3b", TestName: "T", Observed: map[string]any{"pass": true}}, got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("パス区切りを含むケース ID は書かずに拒む", func(t *testing.T) {
+			t.Parallel()
+			files := newMemFiles()
+
+			err := Write(files, "raw", Raw{CaseID: "../x"})
+
+			require.ErrorIs(t, err, ErrInvalidCaseID)
+			assert.Len(t, files.files, 1)
+		})
+
+		t.Run("JSON にできない値は失敗する", func(t *testing.T) {
+			t.Parallel()
+			require.Error(t, Write(newMemFiles(), "raw", Raw{CaseID: "B-01", Observed: map[string]any{"x": func() {}}}))
+		})
+
+		t.Run("書き込みの失敗を返す", func(t *testing.T) {
+			t.Parallel()
+			files := newMemFiles()
+			files.failPath = "raw/B-01.json"
+			require.ErrorIs(t, Write(files, "raw", Raw{CaseID: "B-01"}), errWrite)
 		})
 	})
 }
@@ -266,52 +345,60 @@ func TestRun(t *testing.T) {
 	t.Parallel()
 
 	noEnv := func(string) string { return "" }
+	args := []string{"expectations.json", "raw", "verified.json"}
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
 		t.Run("完全で秘匿が無ければ検査済みの JSON を書く", func(t *testing.T) {
 			t.Parallel()
-			dir := writeRawDir(t, map[string][]byte{
-				"B-01.json": rawFile("B-01", map[string]any{"sql": "SELECT 1", "pass": true}),
-				"C-3b.json": rawFile("C-3b", map[string]any{"resultClass": "outcomeUnknown"}),
-			})
-			out := filepath.Join(t.TempDir(), "verified.json")
+			files := newMemFiles()
+			raw := fstest.MapFS{
+				"B-01.json": {Data: rawFile(t, "B-01", map[string]any{"sql": "SELECT 1", "pass": true})},
+				"C-3b.json": {Data: rawFile(t, "C-3b", map[string]any{"resultClass": "outcomeUnknown"})},
+			}
 
-			code := Run([]string{writeSpec(t), dir, out}, noEnv, &bytes.Buffer{})
+			code := Run(args, runEnv(files, raw, noEnv))
 
 			require.Equal(t, ExitOK, code)
-			b, err := os.ReadFile(out)
-			require.NoError(t, err)
-			assert.NotContains(t, string(b), "SELECT 1")
-			assert.Contains(t, string(b), "outcomeUnknown")
+			out := string(files.files["verified.json"])
+			assert.NotContains(t, out, "SELECT 1")
+			assert.Contains(t, out, "outcomeUnknown")
 		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
+		complete := func(t *testing.T) fstest.MapFS {
+			t.Helper()
+			return fstest.MapFS{
+				"B-01.json": {Data: rawFile(t, "B-01", nil)},
+				"C-3b.json": {Data: rawFile(t, "C-3b", nil)},
+			}
+		}
+
 		t.Run("引数が足りなければ使い方を示す", func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, ExitUsage, Run(nil, noEnv, &bytes.Buffer{}))
+			assert.Equal(t, ExitUsage, Run(nil, runEnv(newMemFiles(), fstest.MapFS{}, noEnv)))
 		})
 
 		t.Run("欠けたケースがあれば書かずに不完全で終える", func(t *testing.T) {
 			t.Parallel()
-			dir := writeRawDir(t, map[string][]byte{"B-01.json": rawFile("B-01", nil)})
-			out := filepath.Join(t.TempDir(), "verified.json")
+			files := newMemFiles()
+			raw := fstest.MapFS{"B-01.json": {Data: rawFile(t, "B-01", nil)}}
 
-			assert.Equal(t, ExitIncomplete, Run([]string{writeSpec(t), dir, out}, noEnv, &bytes.Buffer{}))
-			assert.NoFileExists(t, out)
+			assert.Equal(t, ExitIncomplete, Run(args, runEnv(files, raw, noEnv)))
+			assert.NotContains(t, files.files, "verified.json")
 		})
 
 		t.Run("パスワードを含む生の値があれば書かずに秘匿の失敗で終える", func(t *testing.T) {
 			t.Parallel()
-			dir := writeRawDir(t, map[string][]byte{
-				"B-01.json": rawFile("B-01", map[string]any{"sql": "pw-123"}),
-				"C-3b.json": rawFile("C-3b", nil),
-			})
-			out := filepath.Join(t.TempDir(), "verified.json")
+			files := newMemFiles()
+			raw := fstest.MapFS{
+				"B-01.json": {Data: rawFile(t, "B-01", map[string]any{"sql": "pw-123"})},
+				"C-3b.json": {Data: rawFile(t, "C-3b", nil)},
+			}
 			env := func(k string) string {
 				if k == "DB_PASSWORD" {
 					return "pw-123"
@@ -319,32 +406,34 @@ func TestRun(t *testing.T) {
 				return ""
 			}
 
-			assert.Equal(t, ExitSecret, Run([]string{writeSpec(t), dir, out}, env, &bytes.Buffer{}))
-			assert.NoFileExists(t, out)
+			assert.Equal(t, ExitSecret, Run(args, runEnv(files, raw, env)))
+			assert.NotContains(t, files.files, "verified.json")
 		})
 
 		t.Run("期待値のファイルが無ければ失敗する", func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, ExitFailure, Run([]string{"missing.json", t.TempDir(), "x"}, noEnv, &bytes.Buffer{}))
+			files := newMemFiles()
+			delete(files.files, "expectations.json")
+			assert.Equal(t, ExitFailure, Run(args, runEnv(files, complete(t), noEnv)))
 		})
 
 		t.Run("期待値が JSON でなければ失敗する", func(t *testing.T) {
 			t.Parallel()
-			p := filepath.Join(t.TempDir(), "e.json")
-			require.NoError(t, os.WriteFile(p, []byte("{"), 0o600))
-			assert.Equal(t, ExitFailure, Run([]string{p, t.TempDir(), "x"}, noEnv, &bytes.Buffer{}))
+			files := newMemFiles()
+			files.files["expectations.json"] = []byte("{")
+			assert.Equal(t, ExitFailure, Run(args, runEnv(files, complete(t), noEnv)))
 		})
 
 		t.Run("生の証跡のフォルダが無ければ失敗する", func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, ExitFailure, Run([]string{writeSpec(t), filepath.Join(t.TempDir(), "none"), "x"}, noEnv, &bytes.Buffer{}))
+			assert.Equal(t, ExitFailure, Run(args, runEnv(newMemFiles(), missingFS{}, noEnv)))
 		})
 
 		t.Run("書き出し先に書けなければ失敗する", func(t *testing.T) {
 			t.Parallel()
-			dir := writeRawDir(t, map[string][]byte{"B-01.json": rawFile("B-01", nil), "C-3b.json": rawFile("C-3b", nil)})
-			out := filepath.Join(t.TempDir(), "no-such-dir", "verified.json")
-			assert.Equal(t, ExitFailure, Run([]string{writeSpec(t), dir, out}, noEnv, &bytes.Buffer{}))
+			files := newMemFiles()
+			files.failPath = "verified.json"
+			assert.Equal(t, ExitFailure, Run(args, runEnv(files, complete(t), noEnv)))
 		})
 	})
 }

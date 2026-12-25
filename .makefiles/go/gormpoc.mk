@@ -8,8 +8,9 @@ TXPOC_EXPECTATIONS := internal/infrastructure/rdb/txpoc/testdata/expectations.js
 
 go-test-txpoc-ci:
 	@rm -rf $(TXPOC_RAW_DIR) && mkdir -p $(TXPOC_RAW_DIR)
-	TXPOC_EVIDENCE_DIR=$(abspath $(TXPOC_RAW_DIR)) go test -race -count=1 -json -run '^TestTxPoC' \
-		./internal/infrastructure/rdb/txpoc/... ./internal/di/module/ > $(TXPOC_RAW_DIR)/../go-test.json
+	go test -race -count=1 -json -run '^TestTxPoC' \
+		./internal/infrastructure/rdb/txpoc/ ./internal/di/module/ \
+		-args -txpoc.evidence-dir=$(abspath $(TXPOC_RAW_DIR)) > $(TXPOC_RAW_DIR)/../go-test.json
 	go test -race -count=1 ./internal/apperror/... ./internal/infrastructure/rdb/gormpoc/dbguard/...
 
 txpoc-evidence-verify-ci:

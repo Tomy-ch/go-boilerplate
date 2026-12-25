@@ -5,8 +5,14 @@ import (
 	"os"
 
 	"go-boilerplate/internal/infrastructure/rdb/txpoc/evidence"
+	pkgfs "go-boilerplate/pkg/fs"
 )
 
 func main() {
-	os.Exit(evidence.Run(os.Args[1:], os.Getenv, os.Stderr))
+	os.Exit(evidence.Run(os.Args[1:], evidence.Env{
+		Getenv: os.Getenv,
+		Files:  pkgfs.OS{},
+		DirFS:  os.DirFS,
+		Stderr: os.Stderr,
+	}))
 }
