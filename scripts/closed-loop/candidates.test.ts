@@ -8,7 +8,7 @@ import {
   DEFAULT_LIMIT,
   excerpt,
   isCorrective,
-  isInjected,
+  isHumanPrompt, isInjected,
   looksSecret,
   SECRET_PATTERNS,
   selectCandidates, selectMaterial,
@@ -337,6 +337,12 @@ describe("selectCandidates", () => {
       expect(selectCandidates([{ client: "claude", kind: "prompt", at: 100 }])).toEqual([]);
     });
 
+    it("人のものでないと記録された文は、是正の語を含んでも候補にしない", () => {
+      const events = [{ ...prompt(100, "違う、付随の文です"), human: false }];
+      expect(selectCandidates(events)).toEqual([]);
+      expect(selectMaterial(events, 12, 300)).toEqual([]);
+    });
+
     it("本文が空の発話は選ばない", () => {
       expect(selectCandidates([prompt(100, "")])).toEqual([]);
     });
@@ -436,6 +442,45 @@ describe("selectMaterial", () => {
 
     it("上限が 0 以下なら何も返さない", () => {
       expect(selectMaterial([prompt(100, "調べて")], -1, 300)).toEqual([]);
+    });
+  });
+});
+
+describe("isHumanPrompt", () => {
+  describe("正常系", () => {
+    it.each([true, undefined])("人の記録と、出所の分からない古い記録を人の発話とする (%s)", (human) => {
+      expect(isHumanPrompt({ ...prompt(100, "やって"), human })).toBe(true);
+    });
+
+    it.each(["<system-reminder>", "<command-name>", "This session is being continued from a previous conversation"])("人の記録なら、途中に目印を引用しても人の発話とする (%s)", (mark) => {
+      expect(isHumanPrompt({ ...prompt(100, `これは何ですか: ${mark}`), human: true })).toBe(true);
+    });
+
+    it("本文の無い発話の記録も人の発話とする", () => {
+      expect(isHumanPrompt({ client: "codex", kind: "prompt", at: 100 })).toBe(true);
+    });
+  });
+
+  describe("異常系", () => {
+    it("人のものでないと記録された文を除く", () => {
+      expect(isHumanPrompt({ ...prompt(100, "違う、付随の文です"), human: false })).toBe(false);
+    });
+
+    it.each([
+      "<command-name>/clear</command-name>",
+      "<command-message>known</command-message>\n<command-name>/known</command-name>",
+      "<bash-input>ls</bash-input>",
+      "\n<task-notification>完了</task-notification>",
+    ])("人の記録でも、コマンドや通知で始まれば除く (%j)", (text) => {
+      expect(isHumanPrompt({ ...prompt(100, text), human: true })).toBe(false);
+    });
+
+    it("出所の分からない記録は、途中に目印があっても除く", () => {
+      expect(isHumanPrompt(prompt(100, "前置き <system-reminder>注入</system-reminder>"))).toBe(false);
+    });
+
+    it("発話でないイベントを除く", () => {
+      expect(isHumanPrompt(interrupt(100))).toBe(false);
     });
   });
 });

@@ -1,4 +1,5 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -107,5 +108,69 @@ describe("窓のブランチ打刻", () => {
     marks(linked, ["implStartedAt"]);
     expect(fs.readFileSync(file(repository, work, "branchObservations"), "utf8")).toBe("refs/heads/base\t-\n");
     expect(fs.readFileSync(file(linked, other, "branchObservations"), "utf8")).toBe("refs/heads/feature/a\t-\n");
+  });
+});
+
+describe("窓のロック", () => {
+  const held = `exec 9>>"$1"
+if command -v flock >/dev/null 2>&1; then flock -n 9; else lockf -s -t 0 9; fi && echo ready
+exec sleep 60`;
+
+  async function hold(name: string) {
+    const holder = spawn("sh", ["-c", held, "sh", path.join(repository, loop, name)], { stdio: ["ignore", "pipe", "ignore"] });
+    const exited = once(holder, "exit");
+    expect(String((await once(holder.stdout, "data"))[0]).trim()).toBe("ready");
+    return async () => {
+      holder.kill("SIGKILL");
+      await exited;
+    };
+  }
+
+  it("保持されている間の打刻は諦めて 0 で終わり、保持側が強制終了すれば打刻できる", async () => {
+    const work = marks(repository, ["--window"]);
+    const kill = await hold(".rotate.flock");
+    try {
+      marks(repository, ["commitAt"]);
+      expect(fs.existsSync(file(repository, work, "commitAt"))).toBe(false);
+    } finally {
+      await kill();
+    }
+    marks(repository, ["commitAt"]);
+    expect(fs.existsSync(file(repository, work, "commitAt"))).toBe(true);
+  }, 20_000);
+
+  it("別のセッションの窓のロックには妨げられない", async () => {
+    const session = { claude: "fixture-session" };
+    const work = marks(repository, ["--window"], session);
+    const kill = await hold(".rotate.flock");
+    try {
+      marks(repository, ["commitAt"], session);
+    } finally {
+      await kill();
+    }
+    expect(fs.existsSync(file(repository, work, "commitAt"))).toBe(true);
+  });
+
+  it("以前の形のロックが残っていても打刻する", () => {
+    const work = marks(repository, ["--window"]);
+    fs.mkdirSync(path.join(repository, loop, ".rotate.lock"));
+    marks(repository, ["commitAt"]);
+    expect(fs.existsSync(file(repository, work, "commitAt"))).toBe(true);
+  });
+
+  it("ロックのコマンドが無ければ、フックは理由を出して 0 で終わる", () => {
+    const bin = path.join(root, "bin");
+    fs.mkdirSync(bin);
+    for (const name of ["sh", "dirname", "mkdir", "cat", "date", "git", "jq"]) {
+      const found = (process.env.PATH ?? "").split(path.delimiter).map((dir) => path.join(dir, name)).find((entry) => fs.existsSync(entry));
+      if (found !== undefined) fs.symlinkSync(found, path.join(bin, name));
+    }
+    const result = spawnSync("sh", [path.join(repository, script), "--hook", "session-start"], {
+      cwd: repository, encoding: "utf8", env: { ...isolated, PATH: bin },
+      input: JSON.stringify({ session_id: "fixture-session", source: "startup" }),
+    });
+    expect(result.status).toBe(0);
+    expect(result.stderr).toContain("flock も lockf も無い");
+    expect(fs.existsSync(path.join(repository, loop, "marks"))).toBe(false);
   });
 });

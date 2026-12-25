@@ -54,34 +54,42 @@ KNOWN_MARKS='openedAt planApprovedAt implStartedAt commitAt reviewStartedAt prOp
 # is why it is caught at `PreCompact` instead, whose payload carries `trigger`.
 ROTATING_SOURCES='clear'
 
-# `mkdir` is the lock because it is atomic on every POSIX filesystem and needs no `flock`, which
-# macOS does not ship. A stale lock from a killed process would wedge every later run, so the wait
-# is bounded and gives up rather than blocking a session — losing a rotation degrades the data,
-# while hanging the hook degrades the work.
-LOCK_DIR="${LOOP_DIR}/.rotate.lock"
-LOCK_HELD=0
+# The OS drops this lock when its holder dies, so a killed process cannot wedge later runs. Never
+# delete the file: a process still holding the old one and a new one would both believe they hold
+# the lock. The wait is a poll because BusyBox `flock` has no timeout, and it is bounded because
+# losing a rotation degrades the data, while hanging the hook degrades the work.
+LOCK_FILE="${LOOP_DIR}/.rotate.flock"
+
+try_lock() {
+  if command -v flock >/dev/null 2>&1; then
+    flock -n 9 2>/dev/null
+  else
+    lockf -s -t 0 9 2>/dev/null
+  fi
+}
 
 acquire_lock() {
   attempts=${1:-50}
   attempt=0
+  command -v flock >/dev/null 2>&1 || command -v lockf >/dev/null 2>&1 || {
+    echo "flock も lockf も無いため、打刻しません。" >&2
+    return 1
+  }
+  # A failed redirection on `exec` ends the whole script, so try the file in a subshell first.
+  (: >>"${LOCK_FILE}") 2>/dev/null || return 1
+  exec 9>>"${LOCK_FILE}"
   while [ "${attempt}" -lt "${attempts}" ]; do
-    if mkdir "${LOCK_DIR}" 2>/dev/null; then
-      LOCK_HELD=1
-      return 0
-    fi
+    try_lock && return 0
     attempt=$((attempt + 1))
     [ "${attempt}" -ge "${attempts}" ] || sleep 0.1
   done
+  release_lock
   return 1
 }
 
 release_lock() {
-  [ "${LOCK_HELD}" -eq 1 ] || return 0
-  rmdir "${LOCK_DIR}" 2>/dev/null || :
-  LOCK_HELD=0
+  exec 9>&-
 }
-
-trap release_lock EXIT INT TERM
 
 usage() {
   cat <<'USAGE'
@@ -103,12 +111,12 @@ USAGE
 
 select_current_file() {
   CURRENT_FILE="${LOOP_DIR}/current"
-  LOCK_DIR="${LOOP_DIR}/.rotate.lock"
+  LOCK_FILE="${LOOP_DIR}/.rotate.flock"
   case "${session_id}" in
     ''|*[!a-zA-Z0-9_-]*) session_id="" ;;
     *)
       CURRENT_FILE="${LOOP_DIR}/current.${client}.${session_id}"
-      LOCK_DIR="${LOOP_DIR}/.rotate.${client}.${session_id}.lock"
+      LOCK_FILE="${LOOP_DIR}/.rotate.${client}.${session_id}.flock"
       ;;
   esac
 }
@@ -146,7 +154,7 @@ open_window() {
   mkdir -p "${LOOP_DIR}"
   acquire_lock || {
     # ロックを取れなければローテーションしない。ここで重ねて開くと窓が二重になる。
-    current_window_unsafe
+    current_window_unsafe || :
     return 0
   }
   open_window_locked

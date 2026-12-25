@@ -82,6 +82,21 @@ export function isInjected(text: string): boolean {
 }
 
 /**
+ * 人の発話か。
+ *
+ * @remarks
+ * 人の記録（`human` が `true`）は、通知の文を引用していても数え、本文が目印で始まるときだけ除きます。
+ * 記録に欄が無ければ、目印を含まない本文を人の発話とみなします。
+ */
+export function isHumanPrompt(event: Event): boolean {
+  if (event.kind !== "prompt" || event.human === false) return false;
+  const text = event.text ?? "";
+  if (event.human === undefined) return !isInjected(text);
+  const start = text.trimStart();
+  return ![...INJECTED_MARKERS, ...INJECTED_PREFIXES, "<command-message>"].some((mark) => start.startsWith(mark));
+}
+
+/**
  * 秘密情報らしき形。
  *
  * @remarks
@@ -134,7 +149,7 @@ type Prompt = Event & { readonly text: string };
 
 function readablePrompts(ordered: readonly Event[]): Prompt[] {
   return ordered.filter((e): e is Prompt =>
-    e.kind === "prompt" && e.text !== undefined && e.text !== "" && !isInjected(e.text) && !looksSecret(e.text));
+    isHumanPrompt(e) && e.text !== undefined && e.text !== "" && !looksSecret(e.text));
 }
 
 /**

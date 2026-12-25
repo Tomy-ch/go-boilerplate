@@ -70,9 +70,21 @@ export function resolvePeriod(from: string | undefined, to: string | undefined, 
   return { from: startDay, to: end };
 }
 
-/** JST の完了済み日付を両端込みで解決する。既定は直近7日間。 */
+/**
+ * 週次集計の期間を、JST の完了済み日付で両端込みに解決する。
+ *
+ * @param from `YYYY-MM-DD`。`to` だけを指定した場合は `to` を含む 7 日間の初日。
+ * @param to `YYYY-MM-DD`。`from` だけを指定した場合は `now` の前日。
+ * @param now 基準時刻（epoch 秒）。
+ * @returns 解決された期間。どちらも省略した場合は、直近に完了した月曜から日曜。
+ * @throws 日付として解釈できない、終了日が完了していない、または期間が逆転している場合。
+ */
 export function resolveWeeklyPeriod(from: string | undefined, to: string | undefined, now: number): Period {
   const today = startOfDay(now);
+  if (from === undefined && to === undefined) {
+    const thisMonday = startOfWeek(today);
+    return { from: thisMonday - 7 * DAY_SEC, to: thisMonday - 1 };
+  }
   const lastDay = to === undefined ? today - DAY_SEC : parseDay(to);
   if (lastDay >= today) throw new Error("週次集計の終了日は完了済みの日を指定してください");
   const firstDay = from === undefined ? lastDay - 6 * DAY_SEC : parseDay(from);
@@ -97,6 +109,11 @@ function parseDay(day: string): number {
 function startOfDay(epochSec: number): number {
   const shifted = epochSec + DAY_BOUNDARY_OFFSET_SEC;
   return shifted - (shifted % DAY_SEC) - DAY_BOUNDARY_OFFSET_SEC;
+}
+
+function startOfWeek(dayStart: number): number {
+  const weekday = new Date((dayStart + DAY_BOUNDARY_OFFSET_SEC) * 1000).getUTCDay();
+  return dayStart - ((weekday + 6) % 7) * DAY_SEC;
 }
 
 /**

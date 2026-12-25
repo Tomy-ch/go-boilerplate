@@ -199,8 +199,8 @@ why, rather than presenting three unpriced options.
 This pipeline is told to record things: a trip-wire it continued past, a gate it skipped, a reviewer
 finding it rejected, a judgment it deferred. Step 9 owes all of them to a PR comment at the end.
 
-**They go in a file, appended as they happen** — beside the plan, under the gitignored `tmp/`, named
-for the issue. Not into the conversation.
+**They go in a file, appended as they happen** — beside the plan, under the worktree's gitignored `tmp/`,
+named for the issue. Not into the conversation.
 
 A long run outlives its own context. Whatever is only remembered gets summarized away somewhere in
 the middle, and the failure is silent in both directions: Step 9 still writes a confident PR comment,
@@ -429,8 +429,9 @@ It owes an answer to **every** 3a question — either how it decided, or that th
 apply here.
 
 The plan is a written artifact, not a chat message, because Step 5 compares against it mechanically.
-Write it under the repo's gitignored `tmp/` (it may be a symlink to a directory outside the repo if
-the operator prefers). It must contain:
+Write it under the worktree's gitignored `tmp/`: a real directory inside the working directory, never a
+symlink to one outside it — writing outside the session's working directories stops on a permission
+prompt, and a run that waits on one stalls with nobody to answer. It must contain:
 
 | Section | Why it is required |
 | --- | --- |
