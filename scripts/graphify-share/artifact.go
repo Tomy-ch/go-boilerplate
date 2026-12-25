@@ -31,6 +31,7 @@ var (
 	artifactWorkflows      = [...]string{"graphify-sync.yaml", "graphify-extract.yaml"}
 	artifactPromptPin      = regexp.MustCompile(`^[0-9a-f]{12}$`)
 	artifactCacheFile      = regexp.MustCompile(`^[0-9a-f]{64}\.json$`)
+	artifactCacheShard     = regexp.MustCompile(`^[0-9a-f]{2}$`)
 	errNoArtifact          = xerrors.New("取得できる共有グラフの成果物がありません")
 	errArtifactRunLimit    = xerrors.New("直近の成功 run に使える成果物が無く、それより古い run は照会していません")
 	errArtifactRunList     = xerrors.New("GitHub Actions の成功 run を照会できません")
@@ -264,10 +265,19 @@ func validateArtifactFiles(root *os.Root, artifactName string, provenance shareP
 
 func isSeedCacheEntry(name, cacheDir string, entry fs.DirEntry) bool {
 	if entry.IsDir() {
-		return name == "cache" || name == "cache/semantic" || name == cacheDir
+		return name == "cache" || name == "cache/semantic" || name == cacheDir ||
+			path.Dir(name) == cacheDir && artifactCacheShard.MatchString(path.Base(name))
+	}
+	if !entry.Type().IsRegular() || !artifactCacheFile.MatchString(path.Base(name)) {
+		return false
+	}
+	parent := path.Dir(name)
+	if parent == cacheDir {
+		return true
 	}
 
-	return entry.Type().IsRegular() && path.Dir(name) == cacheDir && artifactCacheFile.MatchString(path.Base(name))
+	return path.Dir(parent) == cacheDir && artifactCacheShard.MatchString(path.Base(parent)) &&
+		strings.HasPrefix(path.Base(name), path.Base(parent))
 }
 
 func validateArtifactJSON(root *os.Root, artifactName string, provenance shareProvenance) error {
