@@ -328,6 +328,50 @@ func Test_allowedArtifactEntry(t *testing.T) {
 	}
 }
 
+func Test_semanticCacheFile(t *testing.T) {
+	t.Parallel()
+
+	hash := "ab" + strings.Repeat("c", 62)
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("名前空間直下のキャッシュを受け付ける", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, semanticCacheFile(hash+".json"))
+		})
+
+		t.Run("ハッシュ先頭2文字のシャード配下のキャッシュを受け付ける", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, semanticCacheFile("ab/"+hash+".json"))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("ハッシュ先頭と一致しないシャードを拒否する", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, semanticCacheFile("cd/"+hash+".json"))
+		})
+
+		t.Run("ハッシュ名でないファイルを拒否する", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, semanticCacheFile("ab/local.json"))
+		})
+
+		t.Run("2段以上の階層を拒否する", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, semanticCacheFile("ab/ab/"+hash+".json"))
+		})
+	})
+}
+
 func Test_listTracked(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Run("コミット前でもindexに載っていれば昇順で返す", func(t *testing.T) {
