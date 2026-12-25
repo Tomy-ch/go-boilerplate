@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   md-lint:
-    name: ${{ inputs.check == 'pull-request' && 'Markdown and Document References' || inputs.check == 'references' && 'Document References' || 'Markdown Format' }}
+    name: ${{ inputs.check == 'pull-request' && 'Markdown and Document References' || 'Markdown Format' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -108,7 +108,6 @@ jobs:
 
           case "$CHECK" in
             format) check format md-format-lint-ci ;;
-            references) check references md-reference-lint-ci ;;
             pull-request)
               if decision=$(sh scripts/markdown-format-needed.sh "$PR_HEAD") && [ "$decision" = skip ]; then
                 echo 'format_status=skipped' >> "$GITHUB_OUTPUT"
@@ -159,7 +158,6 @@ jobs:
         run: |
           case "$CHECK" in
             format) [ "$FORMAT" = success ] ;;
-            references) [ "$REFERENCES" = success ] ;;
             pull-request)
               [ "$REFERENCES" = success ] && { [ "$FORMAT" = success ] || [ "$FORMAT" = skipped ]; }
               ;;
