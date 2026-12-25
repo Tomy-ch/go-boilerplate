@@ -16,7 +16,6 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
-      id-token: write
 
     steps:
       - name: Harden the runner
@@ -65,10 +64,6 @@ jobs:
             claude.ai
             downloads.claude.ai
             api.anthropic.com
-            *.anthropic.com
-            statsig.anthropic.com
-            sentry.io
-            *.ingest.sentry.io
 
       - name: Require Claude configuration
         env:
@@ -110,8 +105,11 @@ jobs:
             "Write(./tmp/graphify-smoke/chunk.json)"
             --disallowedTools "mcp__*" --max-turns 10
           prompt: |
+        env:
+          CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
             Use only the two input files named below. Read the extraction subagent prompt at
             ${{ github.workspace }}/tmp/graphify-smoke/extraction-spec.md.
+          github_token: ${{ github.token }}
             Dispatch one general-purpose Agent with that prompt and make these substitutions:
             FILE_LIST = ${{ github.workspace }}/tmp/graphify-smoke/corpus/reading-lamp.md
             CHUNK_NUM = 1

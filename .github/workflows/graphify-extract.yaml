@@ -22,11 +22,6 @@ jobs:
     permissions:
       actions: read
       contents: read
-      # `claude-code-action` reaches GitHub through a token it mints itself, by exchanging this
-      # workflow's OIDC identity with the Claude GitHub App. Without the permission the exchange
-      # fails and the action stops before the model runs. It grants no repository access of its
-      # own — only the right to request a JWT that names this workflow.
-      id-token: write
 
     steps:
       - name: Harden the runner
@@ -75,10 +70,6 @@ jobs:
             claude.ai
             downloads.claude.ai
             api.anthropic.com
-            *.anthropic.com
-            statsig.anthropic.com
-            sentry.io
-            *.ingest.sentry.io
 
       # The secrets context is unavailable in `if:`, hence the detour through a run step output.
       - name: Check configuration
@@ -200,8 +191,11 @@ jobs:
           fi
           make graphify-pending GRAPHIFY_PENDING_ARGS="$args"
 
+          CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
       - name: Verify semantic progress
         if: steps.config.outputs.configured == 'true'
+          # Without a token the action mints one through OIDC, which would need `id-token: write`.
+          github_token: ${{ github.token }}
         id: progress
         env:
           BEFORE: ${{ steps.before.outputs.stamp }}
