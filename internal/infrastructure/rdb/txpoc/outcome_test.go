@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 type safeToRetryError struct{}
@@ -71,7 +72,7 @@ func Test_markNotSent(t *testing.T) {
 		t.Run("未送信の印と原因の両方をたどれる", func(t *testing.T) {
 			t.Parallel()
 			err := markNotSent(context.Canceled)
-			assert.ErrorIs(t, err, errNotSent)
+			require.ErrorIs(t, err, errNotSent)
 			assert.ErrorIs(t, err, context.Canceled)
 		})
 	})
@@ -106,7 +107,7 @@ func Test_classifyCommit(t *testing.T) {
 			t.Parallel()
 			cause := &pgconn.PgError{Code: "40001"}
 			err := classifyCommit(cause)
-			assert.ErrorIs(t, err, apperror.ErrOutcomeUnknown)
+			require.ErrorIs(t, err, apperror.ErrOutcomeUnknown)
 			assert.ErrorIs(t, err, cause)
 		})
 	})
@@ -167,7 +168,7 @@ func Test_finalize(t *testing.T) {
 		t.Run("不明は正規化に再投入しない", func(t *testing.T) {
 			t.Parallel()
 			got := finalize(xerrors.Join(apperror.ErrOutcomeUnknown, &pgconn.PgError{Code: "23505"}))
-			assert.ErrorIs(t, got, apperror.ErrOutcomeUnknown)
+			require.ErrorIs(t, got, apperror.ErrOutcomeUnknown)
 			assert.NotErrorIs(t, got, apperror.ErrConflict)
 		})
 

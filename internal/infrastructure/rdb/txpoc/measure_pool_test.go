@@ -18,86 +18,90 @@ func TestTxPoCPool(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("P-01 接続 1 本の pool で入れ子と並行する 2 要求が自己デッドロックしない", func(t *testing.T) {
-			t.Parallel()
-			env := newPocEnv(t, envOptions{maxConns: 1})
-			var wg sync.WaitGroup
-			errs := make([]error, 2)
-
-			for i := range errs {
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
-					errs[i] = env.mgr.Do(context.Background(), func(ctx context.Context) error {
-						return env.mgr.Do(ctx, func(ctx context.Context) error {
-							return insertOutbox(ctx, txOf(t, ctx), uniqueKey(t))
-						})
-					})
-				}()
-			}
-			wg.Wait()
-
-			for _, err := range errs {
-				require.NoError(t, err)
-			}
-			assert.Equal(t, int32(0), env.acquiredConns())
-			recordEvidence(t, "P-01", map[string]any{"selfDeadlock": false})
-		})
-
-		t.Run("P-02 専有中の接続を切断されても次の要求は成功する", func(t *testing.T) {
-			t.Parallel()
-			env := newPocEnv(t, envOptions{})
-			var pid int32
-
-			err := env.mgr.Do(context.Background(), func(ctx context.Context) error {
-				if err := txOf(t, ctx).QueryRowContext(ctx, "SELECT pg_backend_pid()").Scan(&pid); err != nil {
-					return err
-				}
-				var terminated bool
-				if err := admin(t).QueryRow(context.Background(), "SELECT pg_terminate_backend($1)", pid).Scan(&terminated); err != nil {
-					return err
-				}
-				_, err := txOf(t, ctx).ExecContext(ctx, "SELECT 1")
-				return err
-			})
-			require.Error(t, err)
-
-			require.NoError(t, env.mgr.Do(context.Background(), func(ctx context.Context) error {
-				return insertOutbox(ctx, txOf(t, ctx), uniqueKey(t))
-			}))
-			assert.Eventually(t, func() bool {
-				var n int
-				require.NoError(t, admin(t).QueryRow(context.Background(),
-					"SELECT count(*) FROM pg_stat_activity WHERE pid = $1", pid).Scan(&n))
-				return n == 0
-			}, 5*time.Second, 50*time.Millisecond)
-			recordEvidence(t, "P-02", map[string]any{"nextRequestSucceeds": true})
-		})
-
-		t.Run("P-06 測定用の接続の TimeZone と期限の設定は設定値どおり", func(t *testing.T) {
-			t.Parallel()
-			env := newPocEnv(t, envOptions{})
-			dbCfg, osCfg, _ := testConfigs(t)
-			var tz string
-			var stmtMs, lockMs int64
-
-			require.NoError(t, env.mgr.Do(context.Background(), func(ctx context.Context) error {
-				tx := txOf(t, ctx)
-				if err := tx.QueryRowContext(ctx, "SHOW TimeZone").Scan(&tz); err != nil {
-					return err
-				}
-				if err := tx.QueryRowContext(ctx, "SELECT (EXTRACT(EPOCH FROM current_setting('statement_timeout')::interval) * 1000)::bigint").Scan(&stmtMs); err != nil {
-					return err
-				}
-				return tx.QueryRowContext(ctx, "SELECT (EXTRACT(EPOCH FROM current_setting('lock_timeout')::interval) * 1000)::bigint").Scan(&lockMs)
-			}))
-
-			assert.Equal(t, osCfg.TimeZone(), tz)
-			assert.Equal(t, dbCfg.StatementTimeout().Milliseconds(), stmtMs)
-			assert.Equal(t, dbCfg.LockTimeout().Milliseconds(), lockMs)
-			recordEvidence(t, "P-06", map[string]any{"matchesConfig": true})
-		})
+		t.Run("P-01 接続 1 本の pool で入れ子と並行する 2 要求が自己デッドロックしない", measurePoolP01)
+		t.Run("P-02 専有中の接続を切断されても次の要求は成功する", measurePoolP02)
+		t.Run("P-06 測定用の接続の TimeZone と期限の設定は設定値どおり", measurePoolP06)
 	})
+}
+
+func measurePoolP01(t *testing.T) {
+	t.Parallel()
+	env := newPocEnv(t, envOptions{maxConns: 1})
+	var wg sync.WaitGroup
+	errs := make([]error, 2)
+	keys := []string{uniqueKey(t), uniqueKey(t)}
+
+	for i := range errs {
+		wg.Go(func() {
+			errs[i] = env.mgr.Do(context.Background(), func(ctx context.Context) error {
+				return env.mgr.Do(ctx, func(ctx context.Context) error {
+					return insertOutboxInTx(ctx, keys[i])
+				})
+			})
+		})
+	}
+	wg.Wait()
+
+	for _, err := range errs {
+		require.NoError(t, err)
+	}
+	assert.Equal(t, int32(0), env.acquiredConns())
+	recordEvidence(t, "P-01", map[string]any{"selfDeadlock": false})
+}
+
+func measurePoolP02(t *testing.T) {
+	t.Parallel()
+	env := newPocEnv(t, envOptions{})
+	var pid int32
+
+	err := env.mgr.Do(context.Background(), func(ctx context.Context) error {
+		if err := txOf(t, ctx).QueryRowContext(ctx, "SELECT pg_backend_pid()").Scan(&pid); err != nil {
+			return err
+		}
+		var terminated bool
+		if err := env.admin.QueryRow(context.WithoutCancel(ctx), "SELECT pg_terminate_backend($1)", pid).Scan(&terminated); err != nil {
+			return err
+		}
+		_, err := txOf(t, ctx).ExecContext(ctx, "SELECT 1")
+		return err
+	})
+	require.Error(t, err)
+
+	require.NoError(t, env.mgr.Do(context.Background(), func(ctx context.Context) error {
+		return insertOutbox(ctx, txOf(t, ctx), uniqueKey(t))
+	}))
+	assert.Eventually(t, func() bool {
+		var n int
+		require.NoError(t, admin(t).QueryRow(context.Background(),
+			"SELECT count(*) FROM pg_stat_activity WHERE pid = $1", pid).Scan(&n))
+		return n == 0
+	}, 5*time.Second, 50*time.Millisecond)
+	recordEvidence(t, "P-02", map[string]any{"nextRequestSucceeds": true})
+}
+
+func measurePoolP06(t *testing.T) {
+	t.Parallel()
+	env := newPocEnv(t, envOptions{})
+	dbCfg, osCfg, _ := testConfigs(t)
+	var tz string
+	var stmtMs, lockMs int64
+
+	require.NoError(t, env.mgr.Do(context.Background(), func(ctx context.Context) error {
+		tx := txOf(t, ctx)
+		if err := tx.QueryRowContext(ctx, "SHOW TimeZone").Scan(&tz); err != nil {
+			return err
+		}
+		if err := tx.QueryRowContext(ctx, "SELECT (EXTRACT(EPOCH FROM current_setting('statement_timeout')::interval) * 1000)::bigint").
+			Scan(&stmtMs); err != nil {
+			return err
+		}
+		return tx.QueryRowContext(ctx, "SELECT (EXTRACT(EPOCH FROM current_setting('lock_timeout')::interval) * 1000)::bigint").Scan(&lockMs)
+	}))
+
+	assert.Equal(t, osCfg.TimeZone(), tz)
+	assert.Equal(t, dbCfg.StatementTimeout().Milliseconds(), stmtMs)
+	assert.Equal(t, dbCfg.LockTimeout().Milliseconds(), lockMs)
+	recordEvidence(t, "P-06", map[string]any{"matchesConfig": true})
 }
 
 func TestTxPoCIsolation(t *testing.T) {
@@ -114,11 +118,13 @@ func TestTxPoCIsolation(t *testing.T) {
 
 			require.NoError(t, env.measured.QueryRow(context.Background(), "SELECT current_schemas(false)").Scan(&schemas))
 			require.NoError(t, env.measured.QueryRow(context.Background(),
-				"SELECT to_regclass('outbox')::regclass::text, to_regclass('idempotency_keys')::regclass::text").Scan(&outboxNS, &idemNS))
+				"SELECT (SELECT relnamespace::regnamespace::text FROM pg_class WHERE oid = to_regclass('outbox')), "+
+					"(SELECT relnamespace::regnamespace::text FROM pg_class WHERE oid = to_regclass('idempotency_keys'))").
+				Scan(&outboxNS, &idemNS))
 
 			assert.Equal(t, []string{env.schema}, schemas)
-			assert.Equal(t, env.schema+".outbox", outboxNS)
-			assert.Equal(t, env.schema+".idempotency_keys", idemNS)
+			assert.Equal(t, env.schema, outboxNS)
+			assert.Equal(t, env.schema, idemNS)
 			recordEvidence(t, "I-01", map[string]any{"equalsDedicatedSchemaOnly": true})
 		})
 

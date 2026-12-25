@@ -2,12 +2,12 @@ package txpoc
 
 import (
 	"context"
-	"encoding/json"
-	"os"
-	"path/filepath"
+	"flag"
 	"testing"
 
 	"go-boilerplate/internal/apperror"
+	"go-boilerplate/internal/infrastructure/rdb/txpoc/evidence"
+	pkgfs "go-boilerplate/pkg/fs"
 	"go-boilerplate/pkg/xerrors"
 
 	"github.com/jackc/pgx/v5"
@@ -16,18 +16,19 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func writeDecisionEvidence(t *testing.T, caseID, class string, retry bool) {
+var EvidenceDir = flag.String("txpoc.evidence-dir", "", "directory to write raw PoC evidence into")
+
+func WriteEvidence(t *testing.T, caseID string, observed map[string]any) {
 	t.Helper()
-	dir := os.Getenv("TXPOC_EVIDENCE_DIR")
-	if dir == "" {
+	if *EvidenceDir == "" {
 		return
 	}
-	raw, err := json.Marshal(map[string]any{
-		"caseId": caseID, "testName": t.Name(),
-		"observed": map[string]any{"resultClass": class, "retry": retry, "pass": true},
-	})
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(filepath.Join(dir, caseID+".json"), raw, 0o600))
+	require.NoError(t, evidence.Write(pkgfs.OS{}, *EvidenceDir, evidence.Raw{CaseID: caseID, TestName: t.Name(), Observed: observed}))
+}
+
+func writeDecisionEvidence(t *testing.T, caseID, class string, retry bool) {
+	t.Helper()
+	WriteEvidence(t, caseID, map[string]any{"resultClass": class, "retry": retry, "pass": true})
 }
 
 func outcomeName(o Outcome) string {
@@ -91,7 +92,7 @@ func TestTxPoCDecision(t *testing.T) {
 			err := xerrors.Join(apperror.ErrOutcomeUnknown, &pgconn.PgError{Code: "40001"})
 			retry := isRetryable(err)
 			assert.False(t, retry)
-			assert.ErrorIs(t, finalize(err), apperror.ErrOutcomeUnknown)
+			require.ErrorIs(t, finalize(err), apperror.ErrOutcomeUnknown)
 			writeDecisionEvidence(t, "U-08", "outcomeUnknown", retry)
 		})
 	})

@@ -20,22 +20,23 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func (e *pocEnv) backendState(t *testing.T, pid int32) (string, bool) {
+type acquireCounter struct{ acquires atomic.Int32 }
+
+func (e *pocEnv) backendAlive(ctx context.Context, t *testing.T, pid int32) bool {
 	t.Helper()
-	var state string
-	err := admin(t).QueryRow(context.Background(),
-		"SELECT coalesce(state, '') FROM pg_stat_activity WHERE pid = $1", pid).Scan(&state)
+	var one int
+	err := e.admin.QueryRow(ctx, "SELECT 1 FROM pg_stat_activity WHERE pid = $1", pid).Scan(&one)
 	if xerrors.Is(err, pgx.ErrNoRows) {
-		return "", false
+		return false
 	}
 	require.NoError(t, err)
-	return state, true
+	return true
 }
 
 func (e *pocEnv) sleepingBackend(t *testing.T) (int32, bool) {
 	t.Helper()
 	var pid int32
-	err := admin(t).QueryRow(context.Background(),
+	err := e.admin.QueryRow(context.Background(),
 		"SELECT pid FROM pg_stat_activity WHERE application_name = $1 AND state = 'active' AND query LIKE 'SELECT pg_sleep%'",
 		e.schema).Scan(&pid)
 	if xerrors.Is(err, pgx.ErrNoRows) {
@@ -45,9 +46,12 @@ func (e *pocEnv) sleepingBackend(t *testing.T) (int32, bool) {
 	return pid, true
 }
 
-func backendPID(ctx context.Context, t *testing.T, pid *int32) error {
-	t.Helper()
-	return txOf(t, ctx).QueryRowContext(ctx, "SELECT pg_backend_pid()").Scan(pid)
+func backendPID(ctx context.Context, pid *int32) error {
+	tx, err := ctxTx(ctx)
+	if err != nil {
+		return err
+	}
+	return tx.QueryRowContext(ctx, "SELECT pg_backend_pid()").Scan(pid)
 }
 
 func TestTxPoCCancelEdges(t *testing.T) {
@@ -97,7 +101,7 @@ func TestTxPoCCancelEdges(t *testing.T) {
 			go func() {
 				done <- env.mgr.Do(ctx, func(ctx context.Context) error {
 					reached.Add(1)
-					err := insertOutbox(ctx, txOf(t, ctx), key)
+					err := insertOutboxInTx(ctx, key)
 					if err != nil {
 						stmtErr.Store(err)
 					}
@@ -128,8 +132,7 @@ func TestTxPoCCancelEdges(t *testing.T) {
 			done := make(chan error, 1)
 			go func() {
 				done <- env.mgr.Do(ctx, func(ctx context.Context) error {
-					_, err := txOf(t, ctx).ExecContext(ctx, "SELECT pg_sleep(30)")
-					return err
+					return execInTx(ctx, "SELECT pg_sleep(30)")
 				})
 			}()
 			var pid int32
@@ -146,7 +149,11 @@ func TestTxPoCCancelEdges(t *testing.T) {
 				_, sleeping := env.sleepingBackend(t)
 				return !sleeping
 			}, 5*time.Second, 20*time.Millisecond)
-			recordEvidence(t, "C-1", map[string]any{"cancelRequestForwarded": env.relay.Counts().CancelRequests >= 1, "serverSleepStopped": true, "pid": pid})
+			recordEvidence(
+				t,
+				"C-1",
+				map[string]any{"cancelRequestForwarded": env.relay.Counts().CancelRequests >= 1, "serverSleepStopped": true, "pid": pid},
+			)
 		})
 	})
 
@@ -161,14 +168,15 @@ func TestTxPoCCancelEdges(t *testing.T) {
 			env.relay.Expect(commandCommit, d)
 			t.Cleanup(func() { closeOnce(d.Release) })
 			var pid int32
+			key := uniqueKey(t)
 
 			done := make(chan error, 1)
 			go func() {
 				done <- env.mgr.Do(context.Background(), func(ctx context.Context) error {
-					if err := backendPID(ctx, t, &pid); err != nil {
+					if err := backendPID(ctx, &pid); err != nil {
 						return err
 					}
-					return insertOutbox(ctx, txOf(t, ctx), uniqueKey(t))
+					return insertOutboxInTx(ctx, key)
 				})
 			}()
 			waitClosed(t, d.Reached, "COMMIT")
@@ -176,8 +184,7 @@ func TestTxPoCCancelEdges(t *testing.T) {
 			require.NoError(t, admin(t).QueryRow(context.Background(), "SELECT pg_terminate_backend($1)", pid).Scan(&terminated))
 			require.True(t, terminated)
 			require.Eventually(t, func() bool {
-				_, alive := env.backendState(t, pid)
-				return !alive
+				return !env.backendAlive(context.Background(), t, pid)
 			}, 5*time.Second, 20*time.Millisecond)
 			close(d.Release)
 
@@ -197,7 +204,7 @@ func TestTxPoCCancelEdges(t *testing.T) {
 
 			start := time.Now()
 			err := env.mgr.Do(context.Background(), func(ctx context.Context) error {
-				if err := backendPID(ctx, t, &pid); err != nil {
+				if err := backendPID(ctx, &pid); err != nil {
 					return err
 				}
 				return errBusiness
@@ -207,8 +214,7 @@ func TestTxPoCCancelEdges(t *testing.T) {
 			require.ErrorIs(t, err, errBusiness)
 			assert.Less(t, elapsed, testCleanupTimeout+returnTolerance)
 			assert.Eventually(t, func() bool {
-				_, alive := env.backendState(t, pid)
-				return !alive
+				return !env.backendAlive(context.Background(), t, pid)
 			}, 20*time.Second, 50*time.Millisecond)
 			recordEvidence(t, "C-4b", map[string]any{"durationsMs": elapsed.Milliseconds(), "goneAfterDisconnect": true})
 		})
@@ -223,8 +229,7 @@ func TestTxPoCCancelEdges(t *testing.T) {
 			done := make(chan error, 1)
 			go func() {
 				done <- env.mgr.Do(ctx, func(ctx context.Context) error {
-					_, err := txOf(t, ctx).ExecContext(ctx, "SELECT pg_sleep(3)")
-					return err
+					return execInTx(ctx, "SELECT pg_sleep(3)")
 				})
 			}()
 			require.Eventually(t, func() bool {
@@ -245,8 +250,6 @@ func TestTxPoCCancelEdges(t *testing.T) {
 		})
 	})
 }
-
-type acquireCounter struct{ acquires atomic.Int32 }
 
 func (a *acquireCounter) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceQueryStartData) context.Context {
 	return ctx
@@ -307,7 +310,11 @@ func TestTxPoCPoolEdges(t *testing.T) {
 
 			assert.Equal(t, txpoc.Counters{Attempts: 1, ConnCalls: 1}, mgr.Counters())
 			assert.GreaterOrEqual(t, counter.acquires.Load(), int32(2))
-			recordEvidence(t, "P-04", map[string]any{"counts": map[string]any{"acquire": counter.acquires.Load()}, "attempt": mgr.Counters().Attempts})
+			recordEvidence(
+				t,
+				"P-04",
+				map[string]any{"counts": map[string]any{"acquire": counter.acquires.Load()}, "attempt": mgr.Counters().Attempts},
+			)
 		})
 
 		t.Run("P-07 試行の後は接続の占有が残らない", func(t *testing.T) {
@@ -348,15 +355,14 @@ func TestTxPoCPoolEdges(t *testing.T) {
 
 			err := env.mgr.Do(context.Background(), func(ctx context.Context) error {
 				var pid int32
-				if err := backendPID(ctx, t, &pid); err != nil {
+				if err := backendPID(ctx, &pid); err != nil {
 					return err
 				}
-				if _, err := admin(t).Exec(context.Background(), "SELECT pg_terminate_backend($1)", pid); err != nil {
+				if _, err := env.admin.Exec(context.WithoutCancel(ctx), "SELECT pg_terminate_backend($1)", pid); err != nil {
 					return err
 				}
 				require.Eventually(t, func() bool {
-					_, alive := env.backendState(t, pid)
-					return !alive
+					return !env.backendAlive(context.WithoutCancel(ctx), t, pid)
 				}, 5*time.Second, 20*time.Millisecond)
 				_, _ = txOf(t, ctx).ExecContext(ctx, "SELECT 1")
 				before := len(env.relay.Events())

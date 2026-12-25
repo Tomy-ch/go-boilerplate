@@ -171,7 +171,7 @@ func Test_measuredPoolConfig(t *testing.T) {
 			poolCfg, err := measuredPoolConfig(dbCfg, osCfg, MeasurementOptions{Schema: "txpoc_cfg"})
 			require.NoError(t, err)
 			assert.Equal(t, dbCfg.Host(), poolCfg.ConnConfig.Host)
-			assert.Equal(t, uint16(dbCfg.Port()), poolCfg.ConnConfig.Port)
+			assert.Equal(t, dbCfg.Port(), int(poolCfg.ConnConfig.Port))
 			assert.NotContains(t, poolCfg.ConnConfig.RuntimeParams, "application_name")
 		})
 	})

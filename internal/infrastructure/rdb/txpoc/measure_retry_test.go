@@ -81,7 +81,7 @@ func TestTxPoCRetry(t *testing.T) {
 			})
 
 			require.ErrorIs(t, err, apperror.ErrUnavailable)
-			assert.NotErrorIs(t, err, apperror.ErrOutcomeUnknown)
+			require.NotErrorIs(t, err, apperror.ErrOutcomeUnknown)
 			assert.Equal(t, int64(3), env.mgr.Counters().Attempts)
 			assert.Equal(t, 0, env.relay.Counts().Commit)
 			recordEvidence(t, "R-03", map[string]any{"attempt": env.mgr.Counters().Attempts, "counts": env.relay.Counts()})
@@ -137,7 +137,7 @@ func TestTxPoCRetry(t *testing.T) {
 			})
 
 			require.ErrorIs(t, err, apperror.ErrOutcomeUnknown)
-			assert.NotErrorIs(t, err, apperror.ErrUnavailable)
+			require.NotErrorIs(t, err, apperror.ErrUnavailable)
 			assert.Equal(t, int64(1), env.mgr.Counters().Attempts)
 			assert.Equal(t, 1, env.relay.Counts().Commit)
 			recordEvidence(t, "R-06", map[string]any{"attempt": env.mgr.Counters().Attempts, "resultClass": "outcomeUnknown"})
@@ -158,7 +158,7 @@ func TestTxPoCRetry(t *testing.T) {
 			})
 
 			require.Error(t, err)
-			assert.NotErrorIs(t, err, apperror.ErrOutcomeUnknown)
+			require.NotErrorIs(t, err, apperror.ErrOutcomeUnknown)
 			assert.Equal(t, int64(1), env.mgr.Counters().Attempts)
 			assert.Equal(t, 0, env.outboxRows(t, key))
 			recordEvidence(t, "R-07", map[string]any{"resultClass": "rollbackConfirmed"})
@@ -184,7 +184,7 @@ func TestTxPoCCancel(t *testing.T) {
 			done := make(chan error, 1)
 			go func() {
 				done <- env.mgr.Do(ctx, func(ctx context.Context) error {
-					return insertOutbox(ctx, txOf(t, ctx), key)
+					return insertOutboxInTx(ctx, key)
 				})
 			}()
 			waitClosed(t, d.Reached, "COMMIT")

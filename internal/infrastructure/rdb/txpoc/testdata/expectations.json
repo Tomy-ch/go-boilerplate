@@ -1,5 +1,5 @@
 {
-  "baseSha": "f06daf655b0eddb297fc8e7d38d92e50c928aa4f",
+  "baseCommit": "f06daf655b0eddb297fc8e7d38d92e50c928aa4f",
   "fixedVersions": {
     "go": "1.27.5",
     "pgx": "v5.13.0",
@@ -912,7 +912,7 @@
     "testName"
   ],
   "businessPaths": {
-    "baseSha": "f06daf655b0eddb297fc8e7d38d92e50c928aa4f",
+    "baseCommit": "f06daf655b0eddb297fc8e7d38d92e50c928aa4f",
     "derivation": "static from usecase and DML",
     "conventions": {
       "txManager": "最外 Do は begin->fn->commit/rollback を pkg/retry で包み、fn または commit が 40001/40P01 を返した場合のみ fn 全体を再実行（最大 TX_MAX_RETRIES 回=既定3、初回込み）。ctx に tx があれば nested として fn を1回だけ実行（外側 tx を共有、リトライは外側のみ）。evidence: internal/infrastructure/rdb/driver/transaction.go:75-86, :111-145; pkg/retry/retry.go:28,58; internal/config/envspec.go:214",

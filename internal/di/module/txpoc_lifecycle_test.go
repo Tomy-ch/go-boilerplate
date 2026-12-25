@@ -4,9 +4,6 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
-	"encoding/json"
-	"os"
-	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -25,6 +22,12 @@ type stopLog struct {
 	steps []string
 }
 
+type txpocLifecycle struct {
+	mgr      *txpoc.Manager
+	measured driver.DatabaseDriver
+	sqlDB    *sql.DB
+}
+
 func (l *stopLog) add(step string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -35,12 +38,6 @@ func (l *stopLog) snapshot() []string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return append([]string(nil), l.steps...)
-}
-
-type txpocLifecycle struct {
-	mgr      *txpoc.Manager
-	measured driver.DatabaseDriver
-	sqlDB    *sql.DB
 }
 
 func newTxpocLifecycleApp(t *testing.T, log *stopLog) (*fx.App, *txpocLifecycle) {
@@ -109,13 +106,7 @@ func newTxpocLifecycleApp(t *testing.T, log *stopLog) (*fx.App, *txpocLifecycle)
 
 func recordTxpocLifecycle(t *testing.T, caseID string, observed map[string]any) {
 	t.Helper()
-	dir := os.Getenv("TXPOC_EVIDENCE_DIR")
-	if dir == "" {
-		return
-	}
-	raw, err := json.Marshal(map[string]any{"caseId": caseID, "testName": t.Name(), "observed": observed})
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(filepath.Join(dir, caseID+".json"), raw, 0o600))
+	writeTxpocEvidence(t, caseID, observed)
 }
 
 func TestTxPoCLifecycle(t *testing.T) {
@@ -158,7 +149,11 @@ func TestTxPoCLifecycle(t *testing.T) {
 			elapsed := time.Since(start)
 			log.add("di-stopped")
 
-			assert.Equal(t, []string{"stop-accepting", "running-finished", "conns-returned", "sqldb-close", "pool-close", "di-stopped"}, log.snapshot())
+			assert.Equal(
+				t,
+				[]string{"stop-accepting", "running-finished", "conns-returned", "sqldb-close", "pool-close", "di-stopped"},
+				log.snapshot(),
+			)
 			assert.Less(t, elapsed, 500*time.Millisecond+time.Second)
 			recordTxpocLifecycle(t, "L-01", map[string]any{"durationsMs": elapsed.Milliseconds(), "orderMatches": true})
 		})

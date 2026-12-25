@@ -3,10 +3,8 @@ package module
 import (
 	"context"
 	"crypto/rand"
-	"encoding/json"
+	"flag"
 	"net"
-	"os"
-	"path/filepath"
 	"strconv"
 	"testing"
 	"time"
@@ -17,17 +15,42 @@ import (
 	controllerworker "go-boilerplate/internal/controller/worker"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/txpoc"
+	"go-boilerplate/internal/infrastructure/rdb/txpoc/evidence"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
 	bw "go-boilerplate/internal/usecase/boundary/worker"
 	"go-boilerplate/internal/usecase/boundary/worker/testkit"
+	pkgfs "go-boilerplate/pkg/fs"
 	"go-boilerplate/pkg/xerrors"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
+var txpocEvidenceDir = flag.String("txpoc.evidence-dir", "", "directory to write raw PoC evidence into")
+
 type txpocSleeper struct{}
+
+type txpocHandler func(context.Context, bw.Message) error
+
+type txpocWorker struct {
+	cons    bw.Consumer
+	handler bw.Handler
+}
+
+type txpocAdapterEnv struct {
+	relay *txpoc.Relay
+	mgr   *txpoc.Manager
+}
+
+type adapterObservation struct {
+	attempts    int64
+	outcome     bool
+	httpStatus  int
+	nacked      bool
+	nackBackoff bool
+	acked       bool
+}
 
 func (txpocSleeper) Sleep(ctx context.Context, d time.Duration) error {
 	timer := time.NewTimer(d)
@@ -40,24 +63,15 @@ func (txpocSleeper) Sleep(ctx context.Context, d time.Duration) error {
 	}
 }
 
-type txpocHandler func(context.Context, bw.Message) error
-
 func (h txpocHandler) Handle(ctx context.Context, m bw.Message) error { return h(ctx, m) }
 
-type txpocWorker struct {
-	cons    bw.Consumer
-	handler bw.Handler
-}
+func (w txpocWorker) Name() string { return "txpoc" }
 
-func (w txpocWorker) Name() string                      { return "txpoc" }
-func (w txpocWorker) Consumer() bw.Consumer             { return w.cons }
-func (w txpocWorker) Handler() bw.Handler               { return w.handler }
+func (w txpocWorker) Consumer() bw.Consumer { return w.cons }
+
+func (w txpocWorker) Handler() bw.Handler { return w.handler }
+
 func (w txpocWorker) FailureHandler() bw.FailureHandler { return nil }
-
-type txpocAdapterEnv struct {
-	relay *txpoc.Relay
-	mgr   *txpoc.Manager
-}
 
 func newTxpocAdapterEnv(t *testing.T) *txpocAdapterEnv {
 	t.Helper()
@@ -99,8 +113,10 @@ func newTxpocAdapterEnv(t *testing.T) *txpocAdapterEnv {
 
 func txpocInsert(ctx context.Context) error {
 	tx, _ := txpoc.TxFromContext(ctx)
-	_, err := tx.ExecContext(ctx,
-		`INSERT INTO outbox (aggregate_type, aggregate_id, event_type, payload) VALUES ('txpoc', 'adapter', 'txpoc.v1', '{}')`)
+	_, err := tx.ExecContext(
+		ctx,
+		`INSERT INTO outbox (aggregate_type, aggregate_id, event_type, payload, delivery_channel) VALUES ('txpoc', 'adapter', 'txpoc.v1', '{}', 'http')`,
+	)
 	return err
 }
 
@@ -108,15 +124,6 @@ func txpocRaise(ctx context.Context, code string) error {
 	tx, _ := txpoc.TxFromContext(ctx)
 	_, err := tx.ExecContext(ctx, "DO $$ BEGIN RAISE EXCEPTION 'txpoc' USING ERRCODE = '"+code+"'; END $$")
 	return err
-}
-
-type adapterObservation struct {
-	attempts    int64
-	outcome     bool
-	httpStatus  int
-	nacked      bool
-	nackBackoff bool
-	acked       bool
 }
 
 func observeAdapters(t *testing.T, env *txpocAdapterEnv, err error) adapterObservation {
@@ -141,7 +148,7 @@ func observeAdapters(t *testing.T, env *txpocAdapterEnv, err error) adapterObser
 		return len(f.NackedIDs())+len(f.AckedIDs()) > 0
 	}, 5*time.Second, 10*time.Millisecond)
 	cancel()
-	<-done
+	require.NoError(t, <-done)
 
 	obs.nacked = len(f.NackedIDs()) > 0
 	obs.nackBackoff = f.NackBackoffApplied("m")
@@ -151,16 +158,18 @@ func observeAdapters(t *testing.T, env *txpocAdapterEnv, err error) adapterObser
 
 func recordTxpocAdapter(t *testing.T, caseID string, obs adapterObservation) {
 	t.Helper()
-	dir := os.Getenv("TXPOC_EVIDENCE_DIR")
-	if dir == "" {
-		return
-	}
-	raw, err := json.Marshal(map[string]any{"caseId": caseID, "testName": t.Name(), "observed": map[string]any{
+	writeTxpocEvidence(t, caseID, map[string]any{
 		"attempt": obs.attempts, "outcomeUnknown": obs.outcome, "httpStatus": obs.httpStatus,
 		"workerNacked": obs.nacked, "workerNackWithBackoff": obs.nackBackoff, "workerAcked": obs.acked,
-	}})
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(filepath.Join(dir, caseID+".json"), raw, 0o600))
+	})
+}
+
+func writeTxpocEvidence(t *testing.T, caseID string, observed map[string]any) {
+	t.Helper()
+	if *txpocEvidenceDir == "" {
+		return
+	}
+	require.NoError(t, evidence.Write(pkgfs.OS{}, *txpocEvidenceDir, evidence.Raw{CaseID: caseID, TestName: t.Name(), Observed: observed}))
 }
 
 func TestTxPoCAdapter(t *testing.T) {

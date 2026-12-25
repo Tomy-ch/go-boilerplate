@@ -192,8 +192,8 @@ func TestManager_Close(t *testing.T) {
 			closed := make(chan error, 1)
 			go func() { closed <- m.Close(context.Background()) }()
 			select {
-			case <-closed:
-				t.Fatal("実行中の tx を待たずに返った")
+			case err := <-closed:
+				t.Fatalf("実行中の tx を待たずに返った: %v", err)
 			case <-time.After(100 * time.Millisecond):
 			}
 			close(release)
@@ -276,7 +276,7 @@ func TestManager_doOnce(t *testing.T) {
 				return nil
 			})
 			assert.Equal(t, OutcomeNotSent, ClassifyCommitError(err))
-			assert.ErrorIs(t, err, context.Canceled)
+			require.ErrorIs(t, err, context.Canceled)
 		})
 
 		t.Run("接続を取れなければ失敗する", func(t *testing.T) {
@@ -329,7 +329,7 @@ func TestManager_begin(t *testing.T) {
 
 			tx, err := m.begin(ctx, mctx, mcancel, conn)
 			assert.Nil(t, tx)
-			assert.ErrorIs(t, err, context.Canceled)
+			require.ErrorIs(t, err, context.Canceled)
 			assert.Equal(t, OutcomeNotSent, ClassifyCommitError(err))
 		})
 	})
