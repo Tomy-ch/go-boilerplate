@@ -41,7 +41,6 @@ func TestConfigConstructors_WithProvidedConfig(t *testing.T) {
 
 			app := fx.New(
 				fx.Provide(func() testing.TB { return t }),
-				// テスト対象: 実装側のモジュール
 				ConfigModule(),
 				fx.Populate(&osCfg, &appCfg, &serverCfg, &dbCfg, &dbConnCfg, &metricsCfg, &obsCfg, &secCfg,
 					&secCookie, &workerCfg, &queueCfg, &outboxCfg, &loc),
@@ -51,13 +50,12 @@ func TestConfigConstructors_WithProvidedConfig(t *testing.T) {
 			require.NoError(t, app.Start(context.Background()))
 			defer func() { require.NoError(t, app.Stop(context.Background())) }()
 
-			// fx で注入された結果が SetUpConfig を通して得られる値と一致することを確認
 			assert.Equal(t, config.NewOperatingSystemConfig(cfg).TimeZone(), osCfg.TimeZone())
 			assert.Equal(t, config.NewApplicationConfig(cfg).Env(), appCfg.Env())
 			assert.Equal(t, config.NewServerConfig(cfg).Port(), serverCfg.Port())
 			assert.Equal(t, config.NewMetricsConfig(cfg).Port(), metricsCfg.Port())
 			assert.Equal(t, config.NewObservabilityConfig(cfg).Enabled(), obsCfg.Enabled())
-			assert.Equal(t, config.NewDatabaseConfig(cfg).Driver(), dbCfg.Driver())
+			assert.Equal(t, config.NewDatabaseConfig(cfg).Host(), dbCfg.Host())
 			assert.Equal(t, config.NewDBConnectionConfig(cfg).MaxConns(), dbConnCfg.MaxConns())
 			assert.Equal(t, config.NewSecurityConfig(cfg).AllowedOrigins(), secCfg.AllowedOrigins())
 			assert.Equal(t, config.NewSecureCookieConfig(cfg).Domain(), secCookie.Domain())

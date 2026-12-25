@@ -295,18 +295,6 @@ func TestApplicationConfig_ShutdownTimeout(t *testing.T) {
 	})
 }
 
-func TestDatabaseConfig_Driver(t *testing.T) {
-	t.Parallel()
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-		t.Run("ドライバーを取得できる", func(t *testing.T) {
-			t.Parallel()
-			database := MockConfigForTest(t).database
-			assert.Equal(t, expectedDBDriver, database.Driver())
-		})
-	})
-}
-
 func TestDatabaseConfig_Host(t *testing.T) {
 	t.Parallel()
 	t.Run("正常系", func(t *testing.T) {

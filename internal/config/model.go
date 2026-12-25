@@ -80,7 +80,6 @@ type ObservabilityConfig struct {
 
 // DatabaseConfig は、データベースの接続情報とタイムアウト閾値を保持します。
 type DatabaseConfig struct {
-	driver                 string
 	host                   string
 	port                   int
 	user                   string
@@ -322,9 +321,6 @@ func (o *ObservabilityConfig) TargetStatusCodeSet() map[int]bool { return o.targ
 
 // NewDatabaseConfig は、データベースの設定を返します。
 func NewDatabaseConfig(cfg *Config) *DatabaseConfig { return &cfg.database }
-
-// Driver は、データベースのドライバー名を返します。
-func (d *DatabaseConfig) Driver() string { return d.driver }
 
 // Host は、データベースのホスト名を返します。
 func (d *DatabaseConfig) Host() string { return d.host }

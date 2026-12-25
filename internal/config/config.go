@@ -31,7 +31,6 @@ func New() (*Config, error) {
 		return nil, err
 	}
 
-	// CIDR の検証は parseCIDR が兼ねる。
 	cidr, err := parseCIDR(cfg.Security.CIDR)
 	if err != nil {
 		return nil, err
@@ -74,7 +73,6 @@ func New() (*Config, error) {
 			targetStatusCodeSet: buildStatusCodeSet(cfg.Observability.TargetStatusCodes),
 		},
 		database: DatabaseConfig{
-			driver:                 cfg.Database.Driver,
 			host:                   cfg.Database.Host,
 			port:                   cfg.Database.Port,
 			user:                   cfg.Database.User,
@@ -351,7 +349,6 @@ func validateDBConnectionConfig(dbConnCfg DBConnection) error {
 }
 
 // validateSecurityConfig は、セキュリティ設定を検証します。
-// CIDR は parseCIDR に委ねる。
 //
 // ワイルドカードの許可オリジンを production モードで拒否するのは、url.Parse がこれを scheme 無しの
 // 相対参照として受理し、下の HTTP 判定にも掛からないためです（env/README.md「Notes」の

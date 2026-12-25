@@ -1,6 +1,7 @@
 package config
 
 import (
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -50,7 +51,6 @@ func TestNew(t *testing.T) {
 					targetStatusCodeSet: expectedObservabilityTargetStatusCodeSet,
 				},
 				database: DatabaseConfig{
-					driver:                 expectedDBDriver,
 					host:                   expectedDBHost,
 					port:                   expectedDBPort,
 					user:                   expectedDBUser,
@@ -170,6 +170,60 @@ func TestNew(t *testing.T) {
 
 			require.NoError(t, err)
 			assert.Equal(t, expected, actual)
+		})
+
+		t.Run("DB_DRIVERの有無と値によらずDB設定が変わらないこと", func(t *testing.T) { //nolint:paralleltest // t.Setenv使用のため並列化不可
+			setEnvVarsForTesting(t)
+			restoreEnvAfterTest(t)
+			require.NoError(t, os.Unsetenv("DB_DRIVER"))
+
+			unset, err := New()
+			require.NoError(t, err)
+
+			t.Run("DB_DRIVERがpgxの場合", func(t *testing.T) { //nolint:paralleltest // t.Setenv使用のため並列化不可
+				t.Setenv("DB_DRIVER", "pgx")
+
+				actual, err := New()
+
+				require.NoError(t, err)
+				assert.Equal(t, unset.database, actual.database)
+			})
+
+			t.Run("DB_DRIVERが未対応のmysqlの場合", func(t *testing.T) { //nolint:paralleltest // t.Setenv使用のため並列化不可
+				t.Setenv("DB_DRIVER", "mysql")
+
+				actual, err := New()
+
+				require.NoError(t, err)
+				assert.Equal(t, unset.database, actual.database)
+			})
+
+			t.Run("DB_DRIVERが空文字の場合", func(t *testing.T) { //nolint:paralleltest // t.Setenv使用のため並列化不可
+				t.Setenv("DB_DRIVER", "")
+
+				actual, err := New()
+
+				require.NoError(t, err)
+				assert.Equal(t, unset.database, actual.database)
+			})
+
+			t.Run("DB_DRIVERが大文字のPGXの場合", func(t *testing.T) { //nolint:paralleltest // t.Setenv使用のため並列化不可
+				t.Setenv("DB_DRIVER", "PGX")
+
+				actual, err := New()
+
+				require.NoError(t, err)
+				assert.Equal(t, unset.database, actual.database)
+			})
+
+			t.Run("DB_DRIVERが前後に空白を含むpgxの場合", func(t *testing.T) { //nolint:paralleltest // t.Setenv使用のため並列化不可
+				t.Setenv("DB_DRIVER", " pgx ")
+
+				actual, err := New()
+
+				require.NoError(t, err)
+				assert.Equal(t, unset.database, actual.database)
+			})
 		})
 	})
 
