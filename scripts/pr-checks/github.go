@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"time"
 )
@@ -193,6 +194,9 @@ func (c *client) pullRequest(ctx context.Context, owner, name string, number int
 	}
 	if body.Data.Repository.PullRequest == nil {
 		return pullRequestState{}, &detailError{errAPI, "pull request がありません"}
+	}
+	if slices.ContainsFunc(body.Data.Repository.PullRequest.Timeline.Changes, func(change baseChange) bool { return change.CreatedAt.IsZero() }) {
+		return pullRequestState{}, &detailError{errAPI, "base の変更の時刻がありません"}
 	}
 	return *body.Data.Repository.PullRequest, nil
 }

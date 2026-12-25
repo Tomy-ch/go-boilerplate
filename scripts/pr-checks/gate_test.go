@@ -527,8 +527,9 @@ func Test_pullRequestState_retargeted(t *testing.T) {
 		t.Run("最後の変更の時刻を返す", func(t *testing.T) {
 			t.Parallel()
 			got := openState(
-				baseChange{CreatedAt: testStart.Add(time.Minute)},
 				baseChange{CreatedAt: testStart},
+				baseChange{CreatedAt: testStart.Add(time.Minute)},
+				baseChange{CreatedAt: testStart.Add(time.Second)},
 			).retargeted()
 			assert.Equal(t, testStart.Add(time.Minute), got)
 		})

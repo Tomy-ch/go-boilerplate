@@ -386,6 +386,15 @@ func Test_client_pullRequest(t *testing.T) {
 			require.ErrorIs(t, err, errAPI)
 		})
 
+		t.Run("時刻を読めない base の変更を見落とさない", func(t *testing.T) {
+			t.Parallel()
+			c, _ := newTestClient(t, pullsHandler(`{"data":{"repository":{"pullRequest":{"headRefOid":"`+headSHA+`",
+				"createdAt":"2026-01-01T00:00:00Z","timelineItems":{"nodes":[{}]}}}}}`))
+			_, err := c.pullRequest(t.Context(), "owner", "repo", 7)
+			require.ErrorIs(t, err, errAPI)
+			require.ErrorContains(t, err, "base の変更の時刻がありません")
+		})
+
 		t.Run("取得に失敗する", func(t *testing.T) {
 			t.Parallel()
 			c, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
