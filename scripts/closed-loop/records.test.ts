@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { checkoutRecords, cloneRecords, gitCommonDirectory, loopDirectory, marksReader } from "./records";
+import { cloneRecords, gitCommonDirectory, loopDirectory, marksReader } from "./records";
 
 let root: string;
 
@@ -45,20 +45,6 @@ describe("cloneRecords", () => {
         attempts: "/clone/.git/gbp-closed-loop/send-attempts",
         lock: "/clone/.git/gbp-closed-loop/send.flock",
         index: "/clone/.git/gbp-closed-loop/index.json",
-      });
-    });
-  });
-});
-
-describe("checkoutRecords", () => {
-  describe("正常系", () => {
-    it("以前の置き場と索引を返す", () => {
-      expect(checkoutRecords("/checkout")).toEqual({
-        base: "/checkout",
-        marks: "/checkout/tmp/closed-loop/marks",
-        attempts: "/checkout/tmp/closed-loop/send-attempts",
-        lock: "/checkout/tmp/closed-loop/send.flock",
-        index: "/checkout/.agents/private/closed_loop_index.json",
       });
     });
   });

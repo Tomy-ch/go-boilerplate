@@ -19,7 +19,7 @@ import { findByWindow, needsSend, parseIndex, parseWritableIndex, retireCandidat
 import { issueTitle, renderBody, renderObservation, type Observation } from "../issue";
 import { OriginError, readOrigin, viewOrigin } from "../origin";
 import { tryFileLock } from "../lock";
-import { checkoutRecords, cloneRecords, gitCommonDirectory, marksReader, type Records } from "../records";
+import { cloneRecords, gitCommonDirectory, marksReader, type Records } from "../records";
 import { kindLabels } from "../score";
 import { collectWindows, isSubstantive, phasesOf, representativeAt, windowClient, type Window } from "../windows";
 import { isWindowId, parseSendMode, previewClient, publicSkillCounts } from "./policy";
@@ -143,8 +143,7 @@ function runModel(prompt: string): string {
 
 function previewWork(windowId: string, sessionId: string): SendWork | string {
   const commonDirectory = gitCommonDirectory(git);
-  const window = [cloneRecords(commonDirectory), checkoutRecords(REPO_ROOT)]
-    .flatMap((records) => collectWindows(marksReader(records))).find(({ id }) => id === windowId);
+  const window = collectWindows(marksReader(cloneRecords(commonDirectory))).find(({ id }) => id === windowId);
   const client = previewClient(window, sessionId);
   if (window === undefined || client === undefined) return "指定した窓とセッションが一致しません。";
   const closedAt = representativeAt(window, "closedAt");
@@ -250,13 +249,13 @@ function createFeedbackIssue(
   }
 }
 
-function printSendResult(place: string, dryRun: boolean, sent: number, pending: number, retired: number, uncertain: number, skipped: number): void {
+function printSendResult(dryRun: boolean, sent: number, pending: number, retired: number, uncertain: number, skipped: number): void {
   const counts = [`${dryRun ? "送出予定" : "送出"} ${sent} 件`];
   if (pending > 0) counts.push(`作成結果未確定 ${pending} 件`);
   if (retired > 0) counts.push(`旧コメント経路の廃止 ${retired} 件`);
   if (uncertain > 0) counts.push(`Issue 番号不明 ${uncertain} 件（要確認）`);
   if (skipped > 0) counts.push(`中身が無く送らなかった窓 ${skipped} 件`);
-  console.log(place + counts.join(" / "));
+  console.log(counts.join(" / "));
 }
 
 function workWindows(records: Records, only: string | undefined): Map<string, { window: Window; closedAt: number }> {
@@ -440,17 +439,7 @@ function send(records: Records, lock: number | undefined, { summarize, commonDir
   const [sent, pending] = dryRun
     ? runDrySend(store, work, attempts)
     : deliver(records, store, work, attempts, only !== undefined, summarize, lock);
-  printSendResult(records.base === REPO_ROOT ? "以前の置き場: " : "", dryRun, sent, pending, retired.length, uncertain, skipped);
-}
-
-function recordsToSend(commonDirectory: string, only: string | undefined): Records[] {
-  const clone = cloneRecords(commonDirectory);
-  const checkout = checkoutRecords(REPO_ROOT);
-  if (only !== undefined) {
-    const holds = (records: Records) => fs.existsSync(attemptPath(records, only)) || fs.existsSync(path.join(records.marks, only));
-    return [!holds(clone) && holds(checkout) ? checkout : clone];
-  }
-  return fs.existsSync(checkout.marks) || fs.existsSync(checkout.attempts) ? [clone, checkout] : [clone];
+  printSendResult(dryRun, sent, pending, retired.length, uncertain, skipped);
 }
 
 function main(): void {
@@ -468,10 +457,9 @@ function main(): void {
     const commonDirectory = gitCommonDirectory(git);
     const only = mode.mode === "retry" ? mode.windowId : undefined;
     const options = { summarize: mode.summarize, commonDirectory, transcripts: mode.transcripts, only };
-    for (const records of recordsToSend(commonDirectory, only)) {
-      const lock = mode.mode === "dry-run" ? undefined : acquireSendLock(records);
-      if (mode.mode === "dry-run" || lock !== undefined) send(records, lock, options);
-    }
+    const records = cloneRecords(commonDirectory);
+    const lock = mode.mode === "dry-run" ? undefined : acquireSendLock(records);
+    if (mode.mode === "dry-run" || lock !== undefined) send(records, lock, options);
   } catch (error) {
     if (error instanceof OriginError) console.error(error.message);
     console.error("送出を中断しました。ローカル索引・試行記録の形式と権限、GitHub の接続・一覧を確認してください。");
