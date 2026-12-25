@@ -9,9 +9,16 @@ import { z } from "zod";
 import {
   integrationSourceNumbers, renderIntegrationBody, renderRollupComment, rollupDestinations, type Concern,
 } from "../integration";
+import { FINDING_KINDS, type FindingKind } from "../score";
 
 const issueNumber = z.number().int().positive();
-const concern = z.object({ title: z.string().min(1), body: z.string(), sources: z.array(issueNumber).min(1) });
+const concern = z.object({
+  title: z.string().min(1),
+  body: z.string(),
+  sources: z.array(issueNumber).min(1),
+  // 分類を持たない版が保存した計画も読めるようにする。
+  kinds: z.array(z.enum(FINDING_KINDS)).default([]),
+});
 const destination = z.object({
   concern,
   marker: z.uuid(),
@@ -40,7 +47,7 @@ type Plan = z.infer<typeof planSchema>;
 
 export type ConsolidationGitHub = {
   listDestinations(): readonly { readonly number: number; readonly title: string; readonly body: string }[];
-  createDestination(title: string, body: string): number;
+  createDestination(title: string, body: string, kinds: readonly FindingKind[]): number;
   readSource(issue: number): { readonly closed: boolean; readonly comments: readonly string[] };
   commentSource(issue: number, body: string): void;
   closeSource(issue: number): void;
@@ -89,7 +96,7 @@ function buildPlan(repository: string, concerns: readonly Concern[]): Plan {
     version: 1,
     repository,
     destinations: concerns.map((item) => ({
-      concern: { ...item, sources: [...new Set(item.sources)] },
+      concern: { ...item, sources: [...new Set(item.sources)], kinds: [...item.kinds] },
       marker: randomUUID(),
       progress: { stage: "pending" },
     })),
@@ -192,9 +199,10 @@ function advanceDestinations(plan: Plan, directory: string, github: Consolidatio
         existing ??= github.listDestinations();
         issue = reconcileDestination(item, marker, body, existing);
       } else {
+        if (item.concern.kinds.length === 0) throw new Error(`保存済みの計画に分類がありません。${PLAN_FILE} の concern.kinds に足してください`);
         item.progress = { stage: "creating" };
         savePlan(directory, plan);
-        issue = github.createDestination(item.concern.title, body);
+        issue = github.createDestination(item.concern.title, body, item.concern.kinds);
       }
       item.progress = { stage: "created", issue: issueNumber.parse(issue) };
       savePlan(directory, plan);

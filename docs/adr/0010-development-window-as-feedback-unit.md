@@ -58,6 +58,12 @@ a time back needs the branch-to-pull-request join, measured at 64 %, and it need
 which the loop is required to work without. A recorded disagreement between the two is a finding,
 not noise, so every value carries which source produced it.
 
+The wait between opening a pull request and merging it is the exception. Both moments are events on
+GitHub, and the merge usually happens after the window has closed, when no workflow is left to stamp
+it. When the window's pull request is known, that wait is computed from GitHub's creation and merge
+times, both ends from the same source. The local marks remain the record of when a workflow reached
+each phase.
+
 ## Consequences
 
 ### Positive Consequences
