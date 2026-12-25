@@ -302,6 +302,18 @@ describe("Closed-loop 送出 CLI", () => {
     expect(createCalls()).toHaveLength(1);
   });
 
+  it.each([
+    { content: "<command-name>/clear</command-name>", created: 0 },
+    { content: "やって", created: 1 },
+  ])("作業の打刻が無い窓は、人の発話があるときだけ送る ($content)", ({ content, created }) => {
+    fs.rmSync(path.join(root, "tmp/closed-loop/marks/w1/commitAt"));
+    fs.writeFileSync(path.join(transcripts, "s1.jsonl"), JSON.stringify({
+      cwd: root, timestamp: new Date(140_000).toISOString(), sessionId: "s1", type: "user", message: { content },
+    }));
+    expect(invoke(["--no-summary"]).status).toBe(0);
+    expect(createCalls()).toHaveLength(created);
+  });
+
   it("要約の無効指定はモデルを呼ばず計測値と既知スキルだけを送る", () => {
     expect(invoke(["--transcripts", transcripts, "--no-summary"]).status).toBe(0);
     const calls = recordedCalls();

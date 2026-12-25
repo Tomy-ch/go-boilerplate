@@ -81,6 +81,11 @@ export function isInjected(text: string): boolean {
     INJECTED_MARKERS.some((marker) => text.includes(marker));
 }
 
+/** 人の発話か。人のものでないという記録と、注入された本文を除く。`human` が `undefined` なら人とみなす。 */
+export function isHumanPrompt(event: Event): boolean {
+  return event.kind === "prompt" && event.human !== false && !isInjected(event.text ?? "");
+}
+
 /**
  * 秘密情報らしき形。
  *
@@ -134,7 +139,7 @@ type Prompt = Event & { readonly text: string };
 
 function readablePrompts(ordered: readonly Event[]): Prompt[] {
   return ordered.filter((e): e is Prompt =>
-    e.kind === "prompt" && e.text !== undefined && e.text !== "" && !isInjected(e.text) && !looksSecret(e.text));
+    isHumanPrompt(e) && e.text !== undefined && e.text !== "" && !looksSecret(e.text));
 }
 
 /**

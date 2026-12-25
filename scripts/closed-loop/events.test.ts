@@ -13,6 +13,20 @@ describe("parseClaudeLine", () => {
       expect(e).toMatchObject({ client: "claude", kind: "prompt", sessionId: "s1", text: "やって" });
     });
 
+    it.each([
+      { name: "人の出所", fields: { origin: { kind: "human" } }, human: true },
+      { name: "人の出所は付随の印より優先する", fields: { origin: { kind: "human" }, isMeta: true }, human: true },
+      { name: "人でない出所", fields: { origin: { kind: "task-notification" } }, human: false },
+      { name: "出所の無い付随の行", fields: { isMeta: true }, human: false },
+      { name: "出所の無い圧縮の要約", fields: { isCompactSummary: true }, human: false },
+      { name: "出所も印も無い古い記録", fields: {}, human: undefined },
+      { name: "種別の無い出所", fields: { origin: {} }, human: undefined },
+    ])("人が打ったかを記録の欄から読む ($name)", ({ fields, human }) => {
+      const [e] = parseClaudeLine(claude({ type: "user", message: { content: "やって" }, ...fields }));
+      expect(e?.kind).toBe("prompt");
+      expect(e?.human).toBe(human);
+    });
+
     it("Skill の tool_use から skill 名を取る", () => {
       const [e] = parseClaudeLine(
         claude({ type: "assistant", message: { content: [{ type: "tool_use", name: "Skill", input: { skill: "commit" } }] } }),
@@ -309,6 +323,21 @@ describe("summarizeSession", () => {
       expect(facts).toMatchObject({ prompts: 1, toolCalls: 1, interrupts: 1, compactions: 1 });
     });
 
+    it("人が打っていない文を発話に数えない", () => {
+      const facts = summarizeSession("claude", [
+        ev({ kind: "prompt", text: "やって" }),
+        ev({ kind: "prompt", text: "<task-notification>完了</task-notification>", human: true }),
+        ev({ kind: "prompt", text: "<command-name>/clear</command-name>" }),
+        ev({ kind: "prompt", text: "付随の文", human: false }),
+      ]);
+      expect(facts.prompts).toBe(1);
+    });
+
+    it("Codex の発話の記録がすべて人のものでなければ、未観測ではなく 0 にする", () => {
+      const facts = summarizeSession("codex", [ev({ client: "codex", kind: "prompt", text: "<system-reminder>注入</system-reminder>" })]);
+      expect(facts.prompts).toBe(0);
+    });
+
     it("スキル呼出をツール呼出にも数える", () => {
       const facts = summarizeSession("claude", [ev({ kind: "skill_invoke", skill: "commit" })]);
       expect(facts.toolCalls).toBe(1);
@@ -355,6 +384,10 @@ describe("summarizeSession", () => {
     it("Codex ではスキル呼出を観測できないので undefined になる", () => {
       const facts = summarizeSession("codex", [ev({ client: "codex", kind: "tool_call" })]);
       expect(facts.skillCalls).toBeUndefined();
+    });
+
+    it("Codex に発話の記録が無ければ発話数は undefined になる", () => {
+      expect(summarizeSession("codex", [ev({ client: "codex", kind: "tool_call" })]).prompts).toBeUndefined();
     });
 
     it("成否が 1 件も観測できなければ失敗数は undefined になる", () => {
