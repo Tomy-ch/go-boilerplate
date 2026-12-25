@@ -51,6 +51,22 @@ function editSsot(
   dryRun: boolean,
 ): string[] {
   const changed = dropWorkflowDeclarations(domain.paths, dryRun);
+
+  for (const file of new Set(domain.workflowBlocks.map((entry) => entry.file))) {
+    const result = updateFile(
+      file,
+      (content) =>
+        domain.workflowBlocks
+          .filter((entry) => entry.file === file)
+          .reduce((next, entry) => removeExact(next, entry.block, file, "行"), content),
+      dryRun,
+    );
+
+    if (result) {
+      changed.push(result);
+    }
+  }
+
   const remaining = survivingContents(removedPaths);
   const orphans = domain.pinKeys.filter(
     (key) => !isPinKeyReferenced({ key, survivingContents: remaining }),

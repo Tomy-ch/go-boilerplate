@@ -363,6 +363,7 @@ paths = [
   ".github/egress.toml",
   ".github/workflows/sonarqube.yaml",
   ".github/workflows/code-ql.yaml",
+  ".github/workflows/scan-issue-report.yaml",
   "mise.toml",
   "mise.tool.toml",
   ".github/pr-checks.toml",

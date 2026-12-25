@@ -31,6 +31,15 @@ describe("SCANNER_DOMAINS", () => {
     );
 
     it.each(SCANNER_DOMAINS.map((domain) => [domain.key, domain] as const))(
+      "%s: 残る workflow から消す行が現物に 1 回だけ存在する",
+      (_key, domain) => {
+        for (const entry of domain.workflowBlocks) {
+          expect(read(entry.file).split(entry.block), entry.block.trim()).toHaveLength(2);
+        }
+      },
+    );
+
+    it.each(SCANNER_DOMAINS.map((domain) => [domain.key, domain] as const))(
       "%s: 宣言した README の語句が現物に完全一致で存在する",
       (_key, domain) => {
         for (const entry of domain.docFragments) {

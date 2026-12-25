@@ -5,8 +5,8 @@ name: Licensed Scanners Removal Check
 # 撤去は template の利用者側で一度きり走るもので、失敗しても壊れるのは利用者のリポジトリであり
 # こちらでは何も赤くならない。だからここで走らせる。検証するのは 4 点で、どれも撤去した側でしか
 # 現れないものである。dry run が何も書かないこと、実行が製品ごとのコミットを積むこと、撤去済みの
-# リポジトリで再実行しても何も起きないこと、そして撤去後のリポジトリで pin / egress / markdown の
-# 検査が緑であること。
+# リポジトリで再実行しても何も起きないこと、そして撤去後のリポジトリで pin / egress /
+# 起動条件 / markdown の検査が緑であり、scan-issue-report が消えた workflow を指していないこと。
 #
 # 最後のひとつが本命である。`make pin-actions-check` と `make egress-check` は「どの workflow も
 # 参照しないエントリ」で落ちるので、撤去の取りこぼしは撤去した人の手元で初めて赤くなる。ここで
@@ -49,6 +49,7 @@ on:
       - '.github/egress.toml'
       - '.github/workflows/sonarqube.yaml'
       - '.github/workflows/code-ql.yaml'
+      - '.github/workflows/scan-issue-report.yaml'
       - 'mise.toml'
       - 'mise.tool.toml'
       - '.github/pr-checks.toml'
@@ -213,6 +214,42 @@ jobs:
           make egress-check
           make pr-checks-check
           make md-markdownlint-ci
+        shell: bash
+
+      # The removal script is already gone here, so the comparison is written inline.
+      - name: The scan report names only workflows that remain
+        working-directory: scripts
+        run: |
+          node - <<'EOF'
+          const fs = require("node:fs");
+          const yaml = require("js-yaml");
+
+          const dir = "../.github/workflows";
+          const load = (file) => yaml.load(fs.readFileSync(`${dir}/${file}`, "utf8"));
+          const existing = new Set(
+            fs.readdirSync(dir).filter((file) => /\.ya?ml$/.test(file)).map((file) => load(file).name),
+          );
+          const report = load("scan-issue-report.yaml");
+          const watched = report.on.workflow_run.workflows;
+          const script = report.jobs.report.steps.find((step) => step.with?.script).with.script;
+          const targets = [...script.matchAll(/^  '([^']+)': \[/gm)].map((match) => match[1]);
+
+          if (watched.length === 0 || targets.length === 0) {
+            console.log("::error::no registration could be read from scan-issue-report.yaml");
+            process.exit(1);
+          }
+
+          const problems = [
+            ...watched.filter((name) => !existing.has(name)).map((name) => `"${name}" is watched but no workflow has that name`),
+            ...targets.filter((name) => !watched.includes(name)).map((name) => `"${name}" has a target but is not watched`),
+            ...watched.filter((name) => !targets.includes(name)).map((name) => `"${name}" is watched but has no target`),
+          ];
+          for (const problem of problems) {
+            console.log(`::error file=.github/workflows/scan-issue-report.yaml::${problem}`);
+          }
+          if (problems.length > 0) process.exit(1);
+          console.log(`scan report: all ${watched.length} watched workflows exist`);
+          EOF
         shell: bash
 
       # 撤去はスクリプト自身と make ターゲットも道連れにするので、撤去し終えたリポジトリでは
