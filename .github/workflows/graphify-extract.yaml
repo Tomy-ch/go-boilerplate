@@ -22,11 +22,6 @@ jobs:
     permissions:
       actions: read
       contents: read
-      # `claude-code-action` reaches GitHub through a token it mints itself, by exchanging this
-      # workflow's OIDC identity with the Claude GitHub App. Without the permission the exchange
-      # fails and the action stops before the model runs. It grants no repository access of its
-      # own — only the right to request a JWT that names this workflow.
-      id-token: write
 
     steps:
       - name: Harden the runner
@@ -75,10 +70,6 @@ jobs:
             claude.ai
             downloads.claude.ai
             api.anthropic.com
-            *.anthropic.com
-            statsig.anthropic.com
-            sentry.io
-            *.ingest.sentry.io
 
       # The secrets context is unavailable in `if:`, hence the detour through a run step output.
       - name: Check configuration
@@ -157,7 +148,49 @@ jobs:
           stamp=$(go run ./scripts/graphify-share semantic-stamp)
           echo "stamp=$stamp" >> "$GITHUB_OUTPUT"
 
+      # The list is fixed before the model runs, from the same detection and cache lookup the skill
+      # uses, so the run cannot decide for itself which documents it was supposed to read.
+      - name: List the documents to extract
+        if: steps.config.outputs.configured == 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p tmp/graphify-coverage
+          "${XDG_CACHE_HOME:-$HOME/.cache}/go-boilerplate/graphify/bin/python" -I - <<'PY'
+          import unicodedata
+          from pathlib import Path
+
+          from graphify.cache import check_semantic_cache
+          from graphify.detect import DOC_EXTENSIONS, detect_incremental
+          from graphify.paths import out_path
+          from graphify.watch import _read_build_excludes, _read_build_gitignore
+
+          root = Path.cwd()
+          changed = detect_incremental(
+              root,
+              extra_excludes=_read_build_excludes(out_path()),
+              gitignore=_read_build_gitignore(out_path()),
+          )["new_files"]
+          spec = Path(".claude/skills/graphify/references/extraction-spec.md")
+          # Graphify files a text document that reads like an academic paper under "paper", with the PDFs.
+          papers = [name for name in changed["paper"] if Path(name).suffix.lower() in DOC_EXTENSIONS]
+          documents = changed["document"] + papers
+          *_, uncached = check_semantic_cache(documents, root=root, prompt_file=spec)
+          targets = [Path(name).relative_to(root).as_posix() for name in uncached]
+          # The names are printed to the public log and the job summary one per line.
+          unsafe = {"Cc", "Cf", "Cs", "Zl", "Zp"}
+          if any(c == "`" or unicodedata.category(c) in unsafe for name in targets for c in name):
+              raise SystemExit("a document name contains a control character or a backtick")
+          Path("tmp/graphify-coverage/targets.txt").write_text(
+              "".join(f"{name}\n" for name in targets), encoding="utf-8",
+          )
+          print(f"documents to extract: {len(targets)}")
+          other = sum(len(changed[kind]) for kind in ("paper", "image", "video")) - len(papers)
+          if other:
+              print(f"::warning::{other} non-text file(s) have no lines to compare and are not covered by the reading check")
+          PY
+
       - name: Run semantic extraction
+        id: extraction
         if: steps.config.outputs.configured == 'true'
         uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
         env:
@@ -166,24 +199,55 @@ jobs:
           # A non-interactive session ends without waiting for background subagents, discarding
           # their extraction; run them in the foreground so the session waits for each result.
           CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1"
+          CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_TOKEN }}
+          # Without a token the action mints one through OIDC, which would need `id-token: write`.
+          github_token: ${{ github.token }}
           # Nothing here is interactive, so a tool outside the allowed set is refused rather than
           # asked about, and the assistant finishes cleanly having written nothing. The repository's
           # own `deny` list in `.claude/settings.json` still applies on top of this.
           # `Agent` is load-bearing: the skill extracts documents by dispatching one subagent per
           # chunk, so without it only the structural half runs and the semantic cache never grows.
-          claude_args: --allowedTools Agent,Bash,Read,Write,Edit,Glob,Grep
+          # The extracting subagent has no Bash, because a shell can print part of a file and the
+          # trace would not show which lines the model saw.
+          claude_args: |
+            --allowedTools Agent,Bash,Read,Write,Edit,Glob,Grep
+            --disallowedTools "Agent(general-purpose)"
+            --agents '{"document-extractor": {"description": "Extracts a knowledge graph fragment from the documents it is given.", "prompt": "Follow the task prompt exactly. Read every listed file to its last line with the Read tool, paging with offset and limit when one call does not reach the end.", "tools": ["Read", "Write"]}}'
           prompt: |
             Run `/graphify --update` on this repository, then stop.
             This run explicitly opts in to semantic extraction of documents; it exists to perform it.
             Follow the skill's `--update` runbook (`references/update.md`): detect changed files with
             `detect_incremental`, which treats a file without a semantic hash as changed, and extract
             every such document by dispatching subagents with the Agent tool.
+            Use `subagent_type="document-extractor"` wherever the skill says `general-purpose`: it has
+            the Read and Write tools the extraction needs, and `general-purpose` is not available here.
+            Every listed document has to be read to its last line; the workflow verifies it afterwards.
             Do not substitute `graphify update .`: it refreshes structure only and has already run.
             No Gemini or other external API key is needed; the subagents perform the extraction.
             Do not commit, push, or open a pull request.
             Do not edit any file outside `graphify-out/`.
+
+      # Runs after a failed extraction too, so that the cost and the unread documents are on record.
+      - name: Verify that every document was read to the end
+        if: ${{ !cancelled() && steps.config.outputs.configured == 'true' && steps.extraction.outcome != 'skipped' }}
+        env:
+          EXECUTION_FILE: ${{ steps.extraction.outputs.execution_file }}
+        run: |
+          go run ./scripts/graphify-coverage -trace "$EXECUTION_FILE" \
+            -targets tmp/graphify-coverage/targets.txt -exclude .claude/skills/graphify,graphify-out
+
+      # The reading check compares against the files as they are now, so a document emptied after it
+      # was read would pass.
+      - name: Verify that the extraction changed no tracked file
+        if: steps.config.outputs.configured == 'true'
+        run: |
+          set -euo pipefail
+          # A fresh index carries no staged change and no skip-worktree flag.
+          export GIT_INDEX_FILE="$RUNNER_TEMP/graphify-clean-index"
+          git read-tree "$GITHUB_SHA"
+          git diff --exit-code --name-only
 
       - name: Check that Graphify output is untracked
         if: steps.config.outputs.configured == 'true'

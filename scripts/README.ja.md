@@ -99,6 +99,16 @@ make ターゲットやパスと違い、採番し直された節は参照を構
 
 詳細は [genctxkey/README.ja.md](genctxkey/README.ja.md) を参照。
 
+### 知識グラフ（`graphify-*`）
+
+|スクリプト|説明|実行元|
+|---|---|---|
+|`graphify-share/`|worktree が使う公開済み Graphify の取得元ブランチを解決する。互換性のある最新の成功したグラフまたは再生成用の seed を取得し、グラフを Actions の出所情報とともにまとめる。利用側は、ダウンロードしたものをローカルで生成したファイルと分けて保存する。|`make graphify-source-branch` / `make graphify-fetch` / Graphify Sync と Extract|
+|`graphify-export/`|`graphify-out/graph.json` の node-link グラフを、決定的な `nodes.json` / `edges.json` / `metadata.json` の 3 点へ変換する。ノードとエッジは安定したキーで並べ、各文書にスキーマのバージョンを付け、上流の形式が持つ属性は落とさずに残す。利用側は上流の形ではなくこの 3 点を読むので、上流の形式が変わっても直す場所は 1 か所で済む。|`make graphify-export`|
+|`graphify-pending/`|各文書の現在のハッシュをマニフェストの `semantic_hash` と比べ、未処理の意味抽出を報告する。共有ワークフローは、成果物の出所情報に記録された意味抽出の基準から変更行数を測る。基準が不明なときは、変更行数を不明と報告する。除外は `.graphifyignore` に従う。|Graphify Sync と Extract / `make graphify-pending`|
+|`graphify-check/`|Git に追跡された Graphify の出力を拒否する。成果物モードでは、JSON、公開するファイルの一覧、セマンティックキャッシュの名前空間、マシン固有のパスを検査する。任意の spec 検査は、抽出プロンプトをピンと比べる。|Graphify Check と Graphify の公開ワークフロー|
+|`graphify-coverage/`|抽出する各サブエージェントが Read の呼び出しで受け取った行を対象の文書と比べ、1 つのサブエージェントが全行を受け取っていない文書があれば失敗する。入力は `claude-code-action` が書く実行の記録。記録には文書の本文とモデルの出力が含まれるため、出力はパス、行番号、件数、費用に限る。|`graphify-extract.yaml` / `graphify-smoke.yaml`|
+
 ### CI / サプライチェーン
 
 |スクリプト|説明|実行元|
