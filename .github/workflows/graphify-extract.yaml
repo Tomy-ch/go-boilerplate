@@ -160,7 +160,7 @@ jobs:
           from pathlib import Path
 
           from graphify.cache import check_semantic_cache
-          from graphify.detect import detect_incremental
+          from graphify.detect import DOC_EXTENSIONS, detect_incremental
           from graphify.paths import out_path
           from graphify.watch import _read_build_excludes, _read_build_gitignore
 
@@ -171,7 +171,10 @@ jobs:
               gitignore=_read_build_gitignore(out_path()),
           )["new_files"]
           spec = Path(".claude/skills/graphify/references/extraction-spec.md")
-          *_, uncached = check_semantic_cache(changed["document"], root=root, prompt_file=spec)
+          # Graphify files a text document that reads like an academic paper under "paper", with the PDFs.
+          papers = [name for name in changed["paper"] if Path(name).suffix.lower() in DOC_EXTENSIONS]
+          documents = changed["document"] + papers
+          *_, uncached = check_semantic_cache(documents, root=root, prompt_file=spec)
           targets = [Path(name).relative_to(root).as_posix() for name in uncached]
           # The names are printed to the public log and the job summary one per line.
           unsafe = {"Cc", "Cf", "Cs", "Zl", "Zp"}
@@ -181,7 +184,7 @@ jobs:
               "".join(f"{name}\n" for name in targets), encoding="utf-8",
           )
           print(f"documents to extract: {len(targets)}")
-          other = sum(len(changed[kind]) for kind in ("paper", "image", "video"))
+          other = sum(len(changed[kind]) for kind in ("paper", "image", "video")) - len(papers)
           if other:
               print(f"::warning::{other} non-text file(s) have no lines to compare and are not covered by the reading check")
           PY
