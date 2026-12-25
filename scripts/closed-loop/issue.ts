@@ -12,7 +12,7 @@
 
 export type SummaryState = "disabled" | "unsupported" | "missing" | "no-candidates" | "failed";
 
-const SUMMARY_STATES: readonly SummaryState[] = [
+export const SUMMARY_STATES: readonly SummaryState[] = [
   "disabled", "unsupported", "missing", "no-candidates", "failed",
 ];
 

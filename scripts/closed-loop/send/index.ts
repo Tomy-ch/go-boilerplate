@@ -153,7 +153,9 @@ function previewWork(windowId: string, sessionId: string): SendWork | string {
   const transcriptsDir = client === "claude"
     ? path.join(os.homedir(), ".claude", "projects")
     : undefined;
-  return windowWork(window, closedAt, { transcriptsDir, commonDirectory, skills: new Set() }) ?? "窓に読める記録がありません。";
+  const work = windowWork(window, closedAt, { transcriptsDir, commonDirectory, skills: new Set() });
+  if (work === undefined) return "窓に読める記録がありません。";
+  return publishableObservation(renderObservation(work.observation)) ? work : "計測値に決めた形でない行があるため、要約しません。";
 }
 
 function runPreview(windowId: string, sessionId: string): void {
@@ -296,7 +298,7 @@ function collectWork(records: Records, store: IndexStore, attempts: ReadonlyMap<
 }
 
 function pendingWindow(windowId: string, reason: string): void {
-  console.error(`${windowId} は保留です。${reason}`);
+  console.error(`${windowId.replace(/[^ -~]/g, "?")} は保留です。${reason}`);
 }
 
 function malformed(windowId: string, observation: Observation): boolean {

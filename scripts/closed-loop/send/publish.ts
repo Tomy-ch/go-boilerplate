@@ -1,4 +1,5 @@
 import { looksSecret, type Candidate } from "../candidates";
+import { SUMMARY_STATES } from "../issue";
 import { FINDING_KINDS } from "../score";
 import { MARK_ORDER } from "../windows";
 
@@ -20,22 +21,23 @@ const KIND = `(?:${FINDING_KINDS.join("|")})`;
 const MARK = `(?:${MARK_ORDER.join("|")})`;
 const OBSERVATION_LINES: readonly RegExp[] = [
   /^(?:phases|skills):$/,
-  /^window_id: [A-Za-z0-9][\w-]{0,79}$/,
+  /^window_id: [A-Za-z0-9][\w-]*$/,
   /^client: (?:claude|codex)$/,
-  /^branch: [A-Za-z0-9][\w./-]{0,199}$/,
+  /^branch: [A-Za-z0-9][\w./-]*$/,
   /^(?:branch_state|pr_state): (?:missing|ambiguous)$/,
-  /^(?:pr|parent_issue|opened_at|closed_at|sessions|prompts|tool_calls|tool_failures|interrupts|dropped_sections): \d{1,12}$/,
-  /^summary_state: (?:disabled|unsupported|missing|no-candidates|failed)$/,
+  /^(?:pr|parent_issue|opened_at|closed_at|sessions|prompts|tool_calls|tool_failures|interrupts|dropped_sections): \d+$/,
+  new RegExp(`^summary_state: (?:${SUMMARY_STATES.join("|")})$`),
   new RegExp(`^model_kinds: (?:none|${KIND}(?:,${KIND})*)$`),
-  new RegExp(`^  - \\{from: ${MARK}, to: ${MARK}, sec: -?\\d{1,12}\\}$`),
-  /^ {2}[A-Za-z0-9][\w-]{0,79}: \d{1,12}$/,
+  new RegExp(`^  - \\{from: ${MARK}, to: ${MARK}, sec: -?\\d+\\}$`),
+  /^ {2}[A-Za-z0-9][\w-]*: \d+$/,
 ];
 
-/** 観測ブロックが決めた形の行だけでできているか。1 行でも外れたら公開しない。 */
+/** 観測ブロックが決めた形の行だけででき、秘密情報らしき形を含まないか。1 行でも外れたら公開しない。 */
 export function publishableObservation(block: string): boolean {
   const lines = block.split("\n");
   return lines[0] === "```yaml closed-loop" && lines.length > 2 && lines[lines.length - 1] === "```"
-    && lines.slice(1, -1).every((line) => OBSERVATION_LINES.some((form) => form.test(line)));
+    && lines.slice(1, -1).every((line) => OBSERVATION_LINES.some((form) => form.test(line)))
+    && !looksSecret(block);
 }
 
 function neutralize(text: string): string {

@@ -41,6 +41,24 @@ describe("parseClaudeLine", () => {
       })]);
     });
 
+    it("人の出所の行に混ざるツールの結果も数える", () => {
+      const content = [{ type: "text", text: "これも" }, { type: "tool_result", is_error: true }];
+      const events = parseClaudeLine(claude({ type: "user", origin: { kind: "human" }, message: { content } }));
+      expect(events).toMatchObject([{ kind: "prompt", text: "これも" }, { kind: "tool_result", ok: false }]);
+    });
+
+    it("人の出所の行に混ざる注入の文は、発話の本文に含めない", () => {
+      const content = [{ type: "text", text: "これも" }, { type: "text", text: "<system-reminder>注入</system-reminder>" }];
+      const events = parseClaudeLine(claude({ type: "user", origin: { kind: "human" }, message: { content } }));
+      expect(events).toMatchObject([{ kind: "prompt", text: "これも" }]);
+    });
+
+    it("コマンドの目印で始まる行は、後のブロックだけを発話にしない", () => {
+      const content = [{ type: "text", text: "<command-message>known</command-message>" }, { type: "text", text: "引数" }];
+      const events = parseClaudeLine(claude({ type: "user", origin: { kind: "human" }, message: { content } }));
+      expect(events).toMatchObject([{ kind: "prompt", text: "<command-message>known</command-message>\n引数" }]);
+    });
+
     it("Skill の tool_use から skill 名を取る", () => {
       const [e] = parseClaudeLine(
         claude({ type: "assistant", message: { content: [{ type: "tool_use", name: "Skill", input: { skill: "commit" } }] } }),
@@ -119,6 +137,12 @@ describe("parseClaudeLine", () => {
         claude({ type: "user", message: { content: [{ type: "text", text: "[Request interrupted by user]" }] } }),
       );
       expect(e?.kind).toBe("interrupt");
+    });
+
+    it("中断の印で始まる行は、人の出所でも中断として読む", () => {
+      const content = [{ type: "text", text: "[Request interrupted by user for tool use]" }];
+      const events = parseClaudeLine(claude({ type: "user", origin: { kind: "human" }, message: { content } }));
+      expect(events.map((e) => e.kind)).toEqual(["interrupt"]);
     });
 
     it("中断を含まない本文は取り込まない", () => {

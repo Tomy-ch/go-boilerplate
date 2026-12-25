@@ -9,6 +9,7 @@ import {
   parseSections,
   renderBody,
   renderObservation,
+  SUMMARY_STATES,
   type Observation,
 } from "./issue";
 
@@ -156,7 +157,7 @@ describe("parseObservation", () => {
       expect(parseObservation(renderBody(original))).toEqual(original);
     });
 
-    it.each(["disabled", "unsupported", "missing", "no-candidates", "failed"] as const)("要約が無い理由を往復できる (%s)", (summaryState) => {
+    it.each(SUMMARY_STATES)("要約が無い理由を往復できる (%s)", (summaryState) => {
       const original = obs({ summaryState });
       expect(parseObservation(renderObservation(original))).toEqual(original);
     });
