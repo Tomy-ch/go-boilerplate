@@ -92,6 +92,27 @@ describe("removeWorkflowDeclarations", () => {
       );
     });
 
+    it("節の途中にある行頭のコメントは、続く値と一緒に落とす", () => {
+      const commented = [
+        '[job."sonarqube.yaml:sonarqube"]',
+        "classes = []",
+        "# reason",
+        "",
+        "extra = [",
+        '  "sonarcloud.io",',
+        "]",
+        "",
+        "# next",
+        '[job."sql-lint.yaml:sql-lint"]',
+        "classes = []",
+        "",
+      ].join("\n");
+
+      expect(removeWorkflowDeclarations(commented, [".github/workflows/sonarqube.yaml"])).toBe(
+        ["# next", '[job."sql-lint.yaml:sql-lint"]', "classes = []", ""].join("\n"),
+      );
+    });
+
     it("複数の workflow を渡すと該当する宣言をすべて落とす", () => {
       const result = removeWorkflowDeclarations(egress, [
         ".github/workflows/sonarqube.yaml",

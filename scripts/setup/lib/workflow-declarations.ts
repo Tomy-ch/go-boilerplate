@@ -25,7 +25,7 @@ const SECTION = /^\[(?:job|check)\."([^":]+)(?::[^"]+)?"\]$/;
  * 消すパスのうち workflow に当たるものの節を、本文ごと落とす。
  *
  * @remarks
- * 節は次の見出しか、行頭の `#` までとします。後ろに続く撤去マーカーを巻き込むと、対の片方が
+ * 節の最後の値より後ろにある行頭のコメントは残します。撤去マーカーを巻き込むと、対の片方が
  * 失われて後続の撤去が止まります。
  */
 export function removeWorkflowDeclarations(
@@ -38,21 +38,26 @@ export function removeWorkflowDeclarations(
       .map((removed) => path.posix.basename(removed)),
   );
   const kept: string[] = [];
+  let trailing: string[] = [];
   let dropping = false;
 
   for (const line of content.split("\n")) {
     if (line.startsWith("[")) {
+      kept.push(...trailing);
+      trailing = [];
       dropping = workflows.has(SECTION.exec(line.trim())?.[1] ?? "");
-    } else if (line.startsWith("#")) {
-      dropping = false;
     }
 
     if (!dropping) {
       kept.push(line);
+    } else if (line.startsWith("#") || (line === "" && trailing.length > 0)) {
+      trailing.push(line);
+    } else {
+      trailing = [];
     }
   }
 
-  return kept.join("\n");
+  return [...kept, ...trailing].join("\n");
 }
 
 /** 消すパスの宣言を SSOT から落とし、書き換えたファイルの相対パスを返す。 */
