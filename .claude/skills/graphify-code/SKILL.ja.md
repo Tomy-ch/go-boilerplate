@@ -31,10 +31,10 @@ sed -n 's/^graphifyy.*==//p' python/graphify.in
 何も知らせてくれない。
 
 - **同じ** — 続ける。
-- **違う** — Step 4 の命令で続け、両方の版を報告する。グラフは新しいほうの版で書かれているかもしれない。
-  同じグラフで 0.9.40 と 0.9.130 を比べたところ、`affected` が返すノードは同じだったが、`query` は始点の
-  ノードが違い、結果は半分ほどしか重ならなかった。版が違うときの `query` は手がかりを探すために使い、
-  「無い」と結論するためには使わない。
+- **違う** — 両方の版を報告し、固定版を入れる命令として `bash .claude/scripts/bootstrap-external-skills.sh`
+  を示し、Step 4 のほかの命令で続ける。`make graphify-query` は実行を拒む。古い版を直接呼んでも代わりには
+  ならない。同じグラフで 0.9.40 と 0.9.130 を比べたところ、`affected` が返すノードは同じだったが、`query` の
+  結果は半分ほどしか重ならなかった。
 - **無い** — そう報告し、入れるための命令として `bash .claude/scripts/bootstrap-external-skills.sh` を示して止まる。
   実行するのはユーザーが頼んだときだけ: `AGENTS.md` の *Installing Things*。
 
@@ -65,8 +65,8 @@ make ai-graphify-fetch GRAPHIFY_BRANCH="$(make -s base-branch)"
 指定するのは、この作業を切り出したブランチである。最新のリリース線とは限らない。`ai-` の形は成功すると何も
 出さないので、取得したブランチは `jq -r .branch graphify-out/shared/provenance.json` で読む。
 
-**すべての命令に `--graph "$GRAPH"` を渡す。** 渡さないと、CLI は手元のパスを読み、ラッパーは共有のほうへ
-切り替わる。1 つの調査の中で、2 つの命令が別々のグラフから答えることになる。
+**すべての命令にグラフを渡す。** `make graphify-query` には `GRAPH="$GRAPH"`、ほかには `--graph "$GRAPH"` で
+渡す。渡さないと、CLI は手元のパスを読み、make の target とラッパーは共有のほうへ切り替わる。1 つの調査の中で、2 つの命令が別々のグラフから答えることになる。
 
 ## Step 3 — 鮮度を述べる
 
@@ -87,14 +87,13 @@ else echo 分岐; fi
 | 分岐 | どちらも相手を含まない | 両側が違う。手元で作り直す |
 | 不明 | グラフに commit が書かれていない、またはその commit がこの clone に無い | `$built` に値があれば `git fetch origin` を実行して、もう一度確かめる。空なら、別のグラフを使うか手元で作り直す |
 
-この値からは分からないことが 3 つある:
+この値からは分からないことが 2 つある:
 
 - **未 commit の作業は、比較に決して入らない。** 小さな差分なら、作り直すより `rg` のほうが安い。そうでなければ
   `make ai-graphify-update` を実行する。これはコンテナを起動する。
 - **文書は別に古くなる。** 共有グラフでは、`graphify-out/shared/provenance.json` の `semanticCommit` が、文書を
   抽出した commit である。たいてい `built_at_commit` より古い。文書のノードから答えに着いたときに確かめる。
   `null` は、文書の抽出を確認できていないことを表す。
-- `graph-affected.ts` も自分で鮮度を出すが、先行 と 分岐 を 不明 と報告する。
 
 ## Step 4 — 問う
 
@@ -102,7 +101,7 @@ else echo 分岐; fi
 | --- | --- |
 | 誰が呼んでいるか、変えると何が壊れるか | `node .claude/scripts/graph-affected.ts <symbol> --depth 2 --graph "$GRAPH"` |
 | 同じことを、ノードの id で | `"$GRAPHIFY" affected <id> --depth 2 --graph "$GRAPH"` |
-| この概念の近くに何があるか | `"$GRAPHIFY" query "<terms>" --budget 8000 --graph "$GRAPH"` |
+| この概念の近くに何があるか | `make graphify-query Q='<terms>' GRAPH="$GRAPH"` |
 | 2 つのノードがどう繋がるか | `"$GRAPHIFY" path "<A>" "<B>" --graph "$GRAPH"` |
 | 1 つのノードが何か | `"$GRAPHIFY" explain "<node>" --graph "$GRAPH"` |
 
@@ -117,10 +116,13 @@ else echo 分岐; fi
 
 - **名前が複数に当たったら、id の形に移る。** ラッパーは候補の id を並べるが、照合するのは label だけなので、
   その id をラッパーに渡しても何も見つからない。
+- **`make graphify-query` は `ai-` を付けずに呼ぶ。** 出力そのものが答えで、付けると見えなくなる。何にも一致
+  しない問いは 0 以外で終わるが、道具が壊れたわけではない。
 - **`query` には文でなく語を渡す。** 名前が語に一致したノードから始まるためである。文にすると、ありふれた語が
   無関係な見出しに当たる。まず出力の `Start:` を読む。そのノードが問いと関係なければ、先を読まない。具体的な語
   2〜4 個で 1 回だけ言い換える。それも外れたら、`rg` で識別子を 1 つ見つけ、それを `affected` に問う。
-- **切り詰めの警告を読む。** この規模のリポジトリでは、既定の budget だと、範囲の広い結果は切られる。
+- **切り詰めの警告を読む。** この規模のリポジトリでは、範囲の広い結果は budget で切られる。
+  `make graphify-query` に budget を増やす指定は無いので、語を絞る。
 - **`path` はエッジの向きに従う。** 何も見つからないときは、`--undirected` を付けてやり直してから、
   2 つが繋がっていないと言う。
 - **一致があいまいだと警告した `path` を信用しない。** 候補の 1 つを勝手に選んでいる。id でやり直す。

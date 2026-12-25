@@ -38,11 +38,11 @@ Compare the two versions. The build is installed per machine and nothing updates
 moves, so a mismatch is common and silent.
 
 - **Same** — continue.
-- **Different** — continue with the commands in Step 4, and report both versions. The graph may have
-  been written by the newer one. Compared on one graph, 0.9.40 and 0.9.130 returned the same nodes
-  from `affected`, but `query` started from different nodes and only about half of its results
-  overlapped. With a mismatch, use `query` to find leads and never to conclude that something is
-  missing.
+- **Different** — report both versions, name `bash .claude/scripts/bootstrap-external-skills.sh` as
+  the command that installs the pinned one, and continue with the other commands in Step 4.
+  `make graphify-query` refuses to run, and calling the old build directly is not a substitute:
+  compared on one graph, 0.9.40 and 0.9.130 returned the same nodes from `affected`, but only about
+  half of the results of `query` overlapped.
 - **Missing** — report it, name `bash .claude/scripts/bootstrap-external-skills.sh` as the command
   that installs it, and stop. Run it only when the user asks: `AGENTS.md`, *Installing Things*.
 
@@ -75,8 +75,9 @@ Use the branch this work was cut from, which is not always the latest release li
 prints nothing on success, so read the branch that was fetched with
 `jq -r .branch graphify-out/shared/provenance.json`.
 
-**Pass `--graph "$GRAPH"` to every command.** Without it the CLI reads the local path, while the
-wrapper falls back to the shared one, so two commands in one investigation can answer from different
+**Pass the graph to every command**, as `GRAPH="$GRAPH"` to `make graphify-query` and as
+`--graph "$GRAPH"` to the others. Without it the CLI reads the local path, while the make target and
+the wrapper fall back to the shared one, so two commands in one investigation can answer from different
 graphs.
 
 ## Step 3 — State the freshness
@@ -98,7 +99,7 @@ else echo 分岐; fi
 | 分岐 | neither contains the other | both sides differ; rebuild locally |
 | 不明 | the graph names no commit, or this clone does not have it | if `$built` is set, run `git fetch origin` and check again; if it is empty, use another graph or rebuild locally |
 
-Three things this value does not tell you:
+Two things this value does not tell you:
 
 - **Uncommitted work is never in the comparison.** For a small diff `rg` is cheaper than rebuilding;
   otherwise run `make ai-graphify-update`, which starts a container.
@@ -106,7 +107,6 @@ Three things this value does not tell you:
   `graphify-out/shared/provenance.json` is the commit whose documents were extracted, and it is
   usually older than `built_at_commit`. Check it when a document node led you to the answer. `null`
   means that no document extraction is confirmed.
-- `graph-affected.ts` prints a freshness of its own, but reports 先行 and 分岐 as 不明.
 
 ## Step 4 — Ask
 
@@ -114,7 +114,7 @@ Three things this value does not tell you:
 | --- | --- |
 | Who calls this, what breaks if it changes | `node .claude/scripts/graph-affected.ts <symbol> --depth 2 --graph "$GRAPH"` |
 | The same, for a node id | `"$GRAPHIFY" affected <id> --depth 2 --graph "$GRAPH"` |
-| What sits near this concept | `"$GRAPHIFY" query "<terms>" --budget 8000 --graph "$GRAPH"` |
+| What sits near this concept | `make graphify-query Q='<terms>' GRAPH="$GRAPH"` |
 | How two nodes connect | `"$GRAPHIFY" path "<A>" "<B>" --graph "$GRAPH"` |
 | What one node is | `"$GRAPHIFY" explain "<node>" --graph "$GRAPH"` |
 
@@ -130,11 +130,14 @@ Three things this value does not tell you:
 
 - **When a name is ambiguous, move to the id form.** The wrapper lists the candidate ids but matches
   labels only, so passing one back to it finds nothing.
+- **Call `make graphify-query` without the `ai-` prefix.** Its output is the answer, and the prefix
+  hides it. A question that matches nothing exits non-zero, which is not a broken tool.
 - **Give `query` terms, not a sentence.** It starts from the nodes whose names match your words. A
   sentence contributes common words that match unrelated headings. Read `Start:` in the output first: if
   those nodes are not about your question, do not read on. Rephrase once with two to four specific
   words. If it misses again, find one identifier with `rg` and ask `affected` about that.
-- **Read the truncation warning.** The default budget cuts any broad result on a repository this size.
+- **Read the truncation warning.** The budget cuts any broad result on a repository this
+  size. `make graphify-query` has no option to raise it, so narrow the terms instead.
 - **`path` follows the direction of the edges.** When it finds nothing, repeat it with `--undirected`
   before you say the two are not connected.
 - **Distrust a `path` that warns about an ambiguous match.** It picked one candidate for you. Repeat

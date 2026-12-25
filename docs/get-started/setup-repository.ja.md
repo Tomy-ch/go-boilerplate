@@ -217,9 +217,9 @@ context を GitHub が待ち続けるとマージが止まります。
 
 ### required status check を入れる前に auto-PR 用の App を登録する
 
-自分で pull request を開く workflow が 3 本ある（[`auto-generate-docs.yaml`](../../.github/workflows/auto-generate-docs.yaml) /
-[`graphify-sync.yaml`](../../.github/workflows/graphify-sync.yaml) /
-[`graphify-extract.yaml`](../../.github/workflows/graphify-extract.yaml)）。workflow が自分の
+[`auto-generate-docs.yaml`](../../.github/workflows/auto-generate-docs.yaml) は自分で pull request を開く。
+[`pinned-dependency-updates.yaml`](../../.github/workflows/pinned-dependency-updates.yaml) も開くが、
+使うのは別の App で、この手順の対象ではない。workflow が自分の
 `GITHUB_TOKEN` で起こしたイベントに対して GitHub は run を作らない。workflow が自分自身を呼び続ける
 のを止めるための仕組みで、無効化できない。そのトークンで開いた pull request は check を 1 件も報告
 せず、報告されない required context は上の警告そのものになる。待つ対象が無いままマージが止まり、
@@ -271,10 +271,28 @@ gh secret set AUTO_PR_APP_PRIVATE_KEY < ~/Downloads/<ダウンロードした>.p
 gh secret list   # AUTO_PR_APP_ID / AUTO_PR_APP_PRIVATE_KEY が並ぶ
 ```
 
-App が無い間も壊れない。各 workflow は警告を出して `GITHUB_TOKEN` へフォールバックするので pull
+App が無い間も壊れない。workflow は警告を出して `GITHUB_TOKEN` へフォールバックするので pull
 request は開く。ただし check が付かないため、required がある限りマージできない。その状態で開いて
 しまった pull request は、後から App を登録しても救済できない。イベントは head コミットに対して
 起こるもので、それが起きなかったという事実は変わらないからである。close して workflow に開き直させる。
+
+### 文書をモデルの提供元へ送ってよいかを決める
+
+[`graphify-extract.yaml`](../../.github/workflows/graphify-extract.yaml) は、知識グラフのために、この
+リポジトリの文書の意味を抽出する。**そのとき、文書の本文をモデルの提供元である Anthropic へ送る。**
+読むのは、[`.graphifyignore`](../../.graphifyignore) が除外していないすべての文書である。動くのは誰かが
+ディスパッチしたときだけで、`CLAUDE_CODE_TOKEN` が未登録の間はスキップする。
+
+トークンを登録する前に、これらの文書を GitHub の外へ出してよいかを自分の組織で確認し、出してはいけない
+パスを `.graphifyignore` に足す。同じトークンは、pull request の `@claude` に答える
+[`claude.yaml`](../../.github/workflows/claude.yaml) も有効にする。
+
+```bash
+gh secret set CLAUDE_CODE_TOKEN   # プロンプトにトークンを貼る
+```
+
+トークンが無くても、[`graphify-sync.yaml`](../../.github/workflows/graphify-sync.yaml) はコードの構造の
+グラフを公開し、モデルは呼ばない。
 
 ### GitHubテンプレートから始めた場合
 

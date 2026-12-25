@@ -80,11 +80,12 @@ bootstrap は捨て `HOME` に対してインストールを実行し、skill �
 現在の worktree の共有グラフは `make graphify-fetch` で取得します。GitHub の読み取り権限が要り、
 gitignore 済みの共有出力ディレクトリへ書き込みます。解決されたブランチと生成コミットは、
 [Graphify の Make ターゲット](../.makefiles/README.ja.md#makefilesgraphify-系)の説明に沿って
-確認してください。取得したグラフを照会するときは `--graph graphify-out/shared/graph.json` を渡します。
-affected のラッパーは、ローカルのグラフがなければ取得済みのグラフを使います。選んだグラフの
+確認してください。`make graphify-query` と affected のラッパーは、ローカルのグラフがなければ
+取得済みのグラフを使います。どちらも、選んだグラフの
 `built_at_commit` と worktree の HEAD を、
 [Graphify の Make ターゲット](../.makefiles/README.ja.md#makefilesgraphify-系)が定める 5 つの鮮度の
-値のどれかとともに stderr へ出します。Graphify の CLI を直接使う場合は、選んだグラフの JSON の
+値のどれかとともに stderr へ出します。ほかのコマンドで取得したグラフを照会するときは
+`--graph graphify-out/shared/graph.json` を渡します。Graphify の CLI を直接使う場合は、選んだグラフの JSON の
 `built_at_commit` を読み、同じ HEAD と比べます。
 
 グラフは派生物なので gitignore してあり、手元で生成します。`update` と問い合わせ系のコマンドは
@@ -98,7 +99,9 @@ make graphify-update
 **`mise exec "pipx:graphifyy[sql]"` ではなく固定版を走らせること。** あの形は `python/graphify.txt` を
 経由せず pipx が返したものを使うので、ロックからずれる。固定版が入るのは 2 箇所 —— `python_tool_runner`
 イメージ（上の make target が使う先）と、bootstrap の venv
-`${XDG_CACHE_HOME:-$HOME/.cache}/go-boilerplate/graphify/bin/graphify`（`graph-affected.ts` が呼ぶ先）。
+`${XDG_CACHE_HOME:-$HOME/.cache}/go-boilerplate/graphify/bin/graphify`（`make graphify-query` と
+`graph-affected.ts` が呼ぶ先）。bootstrap がこの venv を入れるのはマシンごとに 1 回なので、固定版が動いても
+古いまま残る。`make graphify-query` は、版が違えば実行を拒む。
 コマンドと残りの規律は `AGENTS.md` が持つ。
 
 グラフから除外する対象（追跡下の生成物、日本語ミラー、ベンダリング）は `.graphifyignore` で

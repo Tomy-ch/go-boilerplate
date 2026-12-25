@@ -223,11 +223,11 @@ a pull request; otherwise GitHub can block merges while waiting for a context it
 
 ### Register the auto-PR app before you require any status check
 
-Three workflows open a pull request of their own — [`auto-generate-docs.yaml`](../../.github/workflows/auto-generate-docs.yaml),
-[`graphify-sync.yaml`](../../.github/workflows/graphify-sync.yaml) and
-[`graphify-extract.yaml`](../../.github/workflows/graphify-extract.yaml). GitHub does not start a
-workflow run for an event a workflow raised with its own `GITHUB_TOKEN`, which is what stops a
-workflow from triggering itself. A pull request opened with that token therefore reports no check at
+[`auto-generate-docs.yaml`](../../.github/workflows/auto-generate-docs.yaml) opens a pull request of its
+own. [`pinned-dependency-updates.yaml`](../../.github/workflows/pinned-dependency-updates.yaml) does
+too, but through a separate app that this step does not cover. GitHub does not start a workflow run
+for an event a workflow raised with its own `GITHUB_TOKEN`, which is what stops a workflow from
+triggering itself. A pull request opened with that token therefore reports no check at
 all, and a required context that never reports is the case the warning above describes: the merge
 waits with nothing to wait for, and re-running fixes nothing. An app token is a separate identity, so
 the events it raises are ordinary ones.
@@ -278,11 +278,30 @@ in a directory nothing protects.
 gh secret list   # AUTO_PR_APP_ID / AUTO_PR_APP_PRIVATE_KEY are listed
 ```
 
-Nothing breaks while the app is missing. Each workflow warns and falls back to `GITHUB_TOKEN`, so the
+Nothing breaks while the app is missing. The workflow warns and falls back to `GITHUB_TOKEN`, so the
 pull request still opens — it just carries no checks, which means it cannot be merged while any check
 is required. A pull request already opened that way cannot be rescued by registering the app
 afterwards: an event is raised for a head commit, and none was. Close it and let the workflow open a
 fresh one.
+
+### Decide whether documents may be sent to the model provider
+
+[`graphify-extract.yaml`](../../.github/workflows/graphify-extract.yaml) extracts the meaning of this
+repository's documents for the knowledge graph. **It sends the text of those documents to the model
+provider, Anthropic.** What it reads is every document that
+[`.graphifyignore`](../../.graphifyignore) does not exclude. It runs only when someone dispatches it,
+and it skips while `CLAUDE_CODE_TOKEN` is not registered.
+
+Before registering the token, confirm that your organization allows these documents to leave GitHub,
+and add the paths that must stay to `.graphifyignore`. The same token also enables
+[`claude.yaml`](../../.github/workflows/claude.yaml), which answers `@claude` in a pull request.
+
+```bash
+gh secret set CLAUDE_CODE_TOKEN   # paste the token at the prompt
+```
+
+Without the token, [`graphify-sync.yaml`](../../.github/workflows/graphify-sync.yaml) still publishes
+a graph of the code structure and calls no model.
 
 ### When starting from a GitHub template
 
