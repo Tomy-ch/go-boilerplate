@@ -20,10 +20,12 @@ type destination struct {
 
 // selection は、gate が待つ検査と、workflow が消えていて待たない検査を表します。
 // released は base の印による検査、promoted は印が無く昇格のために待たない検査です。
+// names は、workflow のファイル名から宣言の name を引きます。
 type selection struct {
 	required     []string
 	released     []string
 	promoted     []string
+	names        map[string]string
 	changedFiles int
 }
 
@@ -66,6 +68,7 @@ func selectChecks(ctx context.Context, git gitRunner, headSHA string, to destina
 	}
 	selected, err := resolveChecks(base, proposed, workflows, to, files)
 	selected.changedFiles = changed
+	selected.names = checkNames(proposed, base)
 	return selected, err
 }
 
@@ -146,6 +149,19 @@ func resolveChecks(
 		return selected, problems
 	}
 	return selected, nil
+}
+
+func checkNames(sources ...*declarations) map[string]string {
+	names := map[string]string{}
+	for _, source := range sources {
+		if source == nil {
+			continue
+		}
+		for workflow, check := range source.checks {
+			names[workflow] = check.name
+		}
+	}
+	return names
 }
 
 func (d *declarations) resolve(

@@ -169,7 +169,7 @@ describe("BOILERPLATE_DELETE_PATHS", () => {
 
       expect(BOILERPLATE_DELETE_PATHS).toContain(".github/workflows/setup-scripts-check.yaml");
       expect(read(".github/egress.toml")).toContain('[job."setup-scripts-check.yaml:');
-      expect(read(".github/pr-checks.toml")).toContain('[check."setup-scripts-check.yaml"]');
+      expect(read(".github/settings/checks.json")).toContain('"workflow": "setup-scripts-check.yaml"');
     });
   });
 });

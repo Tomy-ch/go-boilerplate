@@ -64,7 +64,7 @@ pre-commit:
     pr-checks:
       glob:
         - ".github/workflows/*.{yml,yaml}"
-        - ".github/pr-checks.toml"
+        - ".github/settings/checks.json"
         - "scripts/pr-checks/*.go"
         - ".makefiles/github/pr-checks.mk"
       run: make pr-checks-check

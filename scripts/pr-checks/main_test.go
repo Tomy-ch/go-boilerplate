@@ -13,7 +13,7 @@ import (
 const (
 	errWD checkError = "getwd failed"
 
-	testDeclaration = "[check.\"a.yaml\"]\npaths = [\".github/workflows/a.yaml\"]\n"
+	testDeclaration = `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [".github/workflows/a.yaml"]}]}`
 	syncedWorkflow  = runNameLine + "\non:\n  pull_request:\n    paths:\n      - '.github/workflows/a.yaml'\n\n" + testConcurrency
 	driftedWorkflow = "on:\n  pull_request:\n    paths:\n      - 'go.mod'\n\n" + testConcurrency
 )
@@ -22,6 +22,7 @@ func newTestRepo(t *testing.T, declaration string, workflows map[string]string) 
 	t.Helper()
 	root := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(root, workflowDir), 0o750))
+	require.NoError(t, os.MkdirAll(filepath.Join(root, filepath.Dir(declarationFile)), 0o750))
 	require.NoError(t, os.WriteFile(filepath.Join(root, declarationFile), []byte(declaration), filePerm))
 	for name, body := range workflows {
 		require.NoError(t, os.WriteFile(filepath.Join(root, workflowDir, name), []byte(body), filePerm))

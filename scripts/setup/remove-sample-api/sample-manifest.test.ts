@@ -34,6 +34,19 @@ describe("SAMPLE_DOMAINS", () => {
         expect(fs.existsSync(path.join(ROOT_DIR, relativePath)), relativePath).toBe(true);
       }
     });
+
+    it("消す workflow の検査の宣言が現物に存在する", () => {
+      const declarations = fs.readFileSync(path.join(ROOT_DIR, ".github/settings/checks.json"), "utf8");
+      const workflows = registeredPaths
+        .filter((relativePath) => path.posix.dirname(relativePath) === ".github/workflows")
+        .map((relativePath) => path.posix.basename(relativePath));
+
+      expect(workflows).not.toHaveLength(0);
+
+      for (const workflow of workflows) {
+        expect(declarations, workflow).toContain(`"workflow": "${workflow}"`);
+      }
+    });
   });
 
   describe("異常系", () => {

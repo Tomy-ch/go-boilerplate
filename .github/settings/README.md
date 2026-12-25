@@ -1,18 +1,19 @@
 # Repository Settings
 
 This directory holds the GitHub branch rulesets and label set as JSON so repositories derived
-from this boilerplate can apply the same settings.
+from this boilerplate can apply the same settings. It also holds `checks.json`, which is never sent
+to GitHub.
 
-## These files declare intent, they do not reflect state
+## The rulesets and labels declare intent, they do not reflect state
 
-The JSON is the input to a one-directional apply, not a mirror of what GitHub currently enforces.
+`branch-protection.json` and `labels.json` are the input to a one-directional apply, not a mirror of what GitHub currently enforces.
 
 - `make apply-branch-protection` creates or updates each ruleset in `branch-protection.json`
   by name. `make create-default-labels` sends `labels.json`. Both run once during
   `make setup-repo` in a derived repository.
 - Nothing runs them again, and nothing compares them against the live state afterwards. A rule removed through the web UI, or a JSON change that was never followed by an apply, leaves declaration and reality out of step with no signal.
 
-So this directory answers "what this repository intends to enforce", never "what this repository enforces". For the latter, ask GitHub:
+So these two files answer "what this repository intends to enforce", never "what this repository enforces". For the latter, ask GitHub:
 
 ```sh
 gh api /repos/{owner}/{repo}/rulesets
@@ -66,6 +67,14 @@ ruleset would still require the old check names.
 
 The [workflow reference](../workflows/README.md#required-checks-report-on-every-pull-request)
 describes which checks the gate accepts and how it handles skips.
+
+## checks.json
+
+The declaration of when each pull request check starts. `ci-gate` reads it to decide which checks
+to wait for, and `make pr-checks-apply` generates the triggers of the workflows from it. Unlike the
+other two files, it is checked against what it describes: `make pr-checks-check` compares it with
+the workflows.
+[Pull Request Triggers](../workflows/README.md#pull-request-triggers) describes the keys.
 
 ## labels.json
 
