@@ -200,7 +200,7 @@ function reportMissingGraph(graphPath: string): void {
 /** 固定版が入っていないときの案内。ここで `mise exec` へ退避すると版のずれが黙って戻る。 */
 function reportMissingGraphify(): void {
   console.error(`✘ 固定版の graphify がありません: ${PINNED_GRAPHIFY}`);
-  console.error("    対処: `bash .claude/scripts/bootstrap-external-skills.sh` を実行する。");
+  console.error("    対処: `make graphify-install` を実行する。");
 }
 
 function reportNoMatch(symbol: string, nodeCount: number): void {
@@ -263,6 +263,8 @@ function main(argv: readonly string[]): number {
 
   const run = spawnSync(PINNED_GRAPHIFY, buildGraphifyArgs(target.id, graphPath, options, passThrough), {
     stdio: "inherit",
+    // 既定では、呼び出すだけでホームにある版の古いスキルを書き換える。
+    env: { ...process.env, GRAPHIFY_NO_AUTO_REFRESH: "1" },
   });
 
   return run.status ?? EXIT_UNRESOLVED;

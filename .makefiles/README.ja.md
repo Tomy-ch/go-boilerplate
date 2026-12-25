@@ -27,7 +27,7 @@ Make ターゲットは主に以下の単位で整理されています。
 - ターゲットは 2 種類:
   - **通常ターゲット**: 開発者がローカルで呼ぶ。再現性のため Docker コンテナ経由で実行。ただし一部はホスト上のツールを解決する（`lint` / `fix` の `golangci-lint`、`actions-zizmor` の `zizmor`、`go-cooldown-gate` / `go-cooldown-audit`、`tool-cooldown-gate` / `tool-cooldown-audit`、`pnpm-cooldown-check`）。tool-runner が Alpine であり、上流が musl ビルドを配布していないためである。これは規約の例外ではなく [ツールチェイン実行ルール](../docs/rules.ja.md#ツールチェイン実行ルール) が定める最終手段であり、供給は `make install-tools` が担い、イメージが担うはずだった再現性は `mise.toml` のピンが引き受ける
   - **`-ci` ターゲット**: CI ランナー、またはツールをローカルインストール済みの開発者向け低レベルコマンド
-  - **`ai-` ターゲット**: 上記のいずれをも包む `ai-%` パターンルール。`make ai-<target>` は `<target>` を実行し、出力をすべて `tmp/ai-logs/<target>.txt` へ退避する。成功時は何も表示せず、終了コードはそのまま返し、失敗したときだけログの場所を 1 行で示す。AI エージェントがコマンドの出力を全文コンテキストへ読み込むうえ、ハーネスは*失敗した*コマンドを保存せず抜粋するため、ノイズは毎回支払われ、切り落とされるのは診断そのものになる。`ai-` が前に付くのには理由がある。接尾辞 `%-ai` は基底が既にパターンルールのターゲットだと一致先が割れ（`new-migrate-add-ai` は `new-migrate-%` にも `%-ai` にも当たる）、どちらが勝つかは競合ルールの前提条件が満たせるかで変わり、外れたほうはエラーにならず黙って別のことをする。出力そのものが成果物のターゲット（`help` / `load-status` / `base-branch`）や、完了しないターゲット（`serve` / `worker` / `outbox-relay`）には使わない。また新規ターゲット名に `ai-` 接頭辞を付けないこと
+  - **`ai-` ターゲット**: 上記のいずれをも包む `ai-%` パターンルール。`make ai-<target>` は `<target>` を実行し、出力をすべて `tmp/ai-logs/<target>.txt` へ退避する。成功時は何も表示せず、終了コードはそのまま返し、失敗したときだけログの場所を 1 行で示す。AI エージェントがコマンドの出力を全文コンテキストへ読み込むうえ、ハーネスは*失敗した*コマンドを保存せず抜粋するため、ノイズは毎回支払われ、切り落とされるのは診断そのものになる。`ai-` が前に付くのには理由がある。接尾辞 `%-ai` は基底が既にパターンルールのターゲットだと一致先が割れ（`new-migrate-add-ai` は `new-migrate-%` にも `%-ai` にも当たる）、どちらが勝つかは競合ルールの前提条件が満たせるかで変わり、外れたほうはエラーにならず黙って別のことをする。出力そのものが成果物のターゲット（`help` / `load-status` / `base-branch` / `graphify-query`）や、完了しないターゲット（`serve` / `worker` / `outbox-relay`）には使わない。また新規ターゲット名に `ai-` 接頭辞を付けないこと
 - すべて `.PHONY` 指定し、末尾 `##` コメントで `make help` 出力に載せること
 
 ## 補足
@@ -529,6 +529,15 @@ make graphify-fetch
 
 `provenance.json` は `version` を持ちます。version 2 では、グラフを作ったツールの版 `graphifyVersion` と、生成元の情報を書いた UTC の時刻 `generatedAt` が加わりました。この時刻は表示用で、鮮度には使いません。version 1 の成果物も引き続き読めます。その version より前のチェックアウトは成果物を拒否しますが、ベースブランチを取り込めば解決します。プロジェクトがセマンティック層を持たない場合、`promptPin`、`semanticCommit`、`semanticDiffBaseCommit` は null です。この層を外すには、ピンのファイルを削除し、どのモードでもピンを必須とする `graphify-check` を変更します。
 
+グラフへの問い合わせは `make graphify-query` で行います:
+
+```sh
+make graphify-query Q="transaction boundary"
+make graphify-query Q="transaction boundary" GRAPH=graphify-out/shared/graph.json
+```
+
+`GRAPH` でファイルを指定しない限り、ローカルのグラフを読み、なければ共有グラフを使います。実行するのは `make graphify-install` がこのマシンへ入れた Graphify です。それがない場合や `python/graphify.txt` と版が違う場合は、そのコマンドを示して失敗します。`make graphify-fetch` が取得するのはグラフのデータだけなので、問うにはこのローカルの導入も必要です。答えは stdout へ、使ったグラフ・その生成コミット・鮮度は stderr へ出ます。`Q` と `GRAPH` は書かれたまま環境変数で渡すので、make もシェルも中の `$` を展開しません。自分のシェルに対する引用は通常どおり必要です。出力そのものが答えなので、`ai-` 接頭辞を付けずに呼びます。何にも一致しない問いは、その旨を出力してから 0 以外で終了します。
+
 成果物が残っていなければ、公開ブランチに対して Graphify Sync をディスパッチし、モデルなしで構造を再生成してください。直近の run の照会が使える seed なしに上限へ達したとき、手動の Sync は構造から始められます。push で起動した Sync はその場合は停止するので、古い run にある使える seed が黙って捨てられることはありません。Graphify Extract にはこの例外がないため、照会が上限に達したときは先に Sync をディスパッチしてください。セマンティック情報を更新する手動の経路は引き続き Extract です。
 
 ローカルで走らせるのは既定ではなく逃げ道です。抽出の実体は自分のアシスタントセッションでの `/graphify --update` であり、プロジェクトではなく*あなたの*プラン枠を消費します。make はアシスタントのコマンドを呼び出せないので、そのための make ターゲットは意図的に存在しません。ローカル実行が更新するのは自分の作業コピーです。マニフェストがファイルごとに `ast_hash` と `semantic_hash` を持つのはまさにこのためで、決定的な側は何度走ってもセマンティック側に判を押しません。保留中のドキュメント作業は隠されるのではなく積み上がります。`make graphify-pending` はその蓄積を読み、ファイル数ではなく変更行数で報告します。誤字修正と書き直された ADR とでは、再抽出の手間が同じではないからです。
@@ -537,6 +546,8 @@ make graphify-fetch
 | --- | --- | --- |
 | `make graphify-source-branch` | worktree の公開ソースブランチを表示します。 | ソースを明示するには `GRAPHIFY_BRANCH` を渡します。 |
 | `make graphify-fetch` | 最新の有効な成功済み共有グラフと、対応するメタデータを取得します。 | ホストの Git と GitHub CLI を使います。`graphify-out/shared/` に保存します。 |
+| `make graphify-install` | 固定版の Graphify をこのマシンへ入れます。別の版が入っていれば置き換えます。 | `.claude/scripts/bootstrap-external-skills.sh` を実行し、PyPI からパッケージを取得します。導入先はこのマシンの全チェックアウトで共用で、作り直す間は使えません。このチェックアウトの、無視対象の `graphify` スキルのディレクトリにも書き込みます。 |
+| `make graphify-query Q="<question>"` | 固定版の Graphify で、8000 トークンの budget を使ってグラフに問います。 | ホストで動き、モデルは呼びません。`GRAPH=<path>` で別のグラフを選びます。 |
 | `make graphify-update` | 内容が変わったコードファイルを `graph.json` へ再抽出します。決定的でモデルを必要としません。 | `python_tool_runner` コンテナ内で `make graphify-update-ci` を呼びます。リリースライン上のグラフは `graphify-sync.yaml` が更新するため、ローカル実行は自分の作業コピーを最新に保つためのものです。 |
 | `make graphify-export` | `graphify-out/graph.json` を決定的な `nodes.json` / `edges.json` / `metadata.json` の 3 点へ変換します。 | `go_tool_runner` コンテナ内で `make graphify-export-ci` を呼びます。 |
 | `make graphify-check` | Git が Graphify の出力を追跡していないことを検証します。 | ホストで実行します。対象がツールチェインではなく git インデックスだからです。`pre-commit` フックと `Graphify Check` ワークフローから呼ばれます。 |
@@ -602,6 +613,8 @@ make graphify-fetch
 | `make egress-check` | 各 bullfrog ステップの `with:` ブロックが SSOT 通りか検証します（書き換えなし）。 | CI / pre-commit ゲート。 |
 | `make pr-checks-apply` | `.github/settings/checks.json` を、名指しした各 workflow の `on.pull_request` ブロックへ反映します。 | 検査の宣言の書き方は [`.github/workflows/README.ja.md`](../.github/workflows/README.ja.md) の「pull request の起動条件」節。 |
 | `make pr-checks-check` | 各 workflow の `on.pull_request` ブロックが SSOT 通りか検証します（書き換えなし）。 | CI / pre-commit ゲート。 |
+| `make line-checks-start` | checkout しているブランチの先端で、`.github/settings/checks.json` が絞らない実行から外していない検査をすべて起こします。そのコミットで成功した検査と実行中の検査は飛ばします。 | 自分の `gh` の認証を使います。いつ使うか: [`.github/workflows/README.ja.md`](../.github/workflows/README.ja.md) の「昇格の前の絞らない実行」。 |
+| `make line-checks` | 同じコミットでのそれらの検査の結果を並べ、すべてが成功していなければ失敗します。 | 読み取りだけです。 |
 
 ### コミットメッセージ Lint 関連
 

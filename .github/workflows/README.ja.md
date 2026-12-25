@@ -34,6 +34,7 @@
 | `always` | すべての pull request で起動する。値はその理由で、`paths` や `branches` とは併用できない |
 | `skippableJobs` | pull request で飛ばされうる job と、それぞれの理由。認める理由は、プロジェクトが設定していないことのある資格情報と、この検査が読めない別のリポジトリの workflow の呼び出しだけ |
 | `removable` | workflow の削除を pull request 1 本で済ませてよい。値はその理由。base ブランチに入ってから効力を持つ |
+| `skipUnfilteredRun` | [昇格の前の絞らない実行](#昇格の前の絞らない実行)から外す。値はその理由 |
 
 検査を足すときは、空の `pull_request:` キーを持つ workflow を書き、エントリを足して `make pr-checks-apply` を実行します。外すときは workflow とエントリを一緒に消します。ただし CI Gate は、base がその検査にすでに `removable` の印を付けていない限り、その pull request を落とします。そのため、ほかの検査の削除と改名には 2 本要ります。1 本目で `removable` を足し、2 本目で workflow を消します。`release/*` か `hotfix/*` から `develop`、`staging`、`production` への昇格では、落とさずに警告します。新しいプロジェクトが初期設定で外すと見込まれる検査には、最初から印が付いています。
 
@@ -47,6 +48,7 @@
 - 複数行の `if:` など、この検査が読めない形で書いた `jobs`
 - `types` や `paths-ignore` など、`pull_request` の下のほかのキー
 - 同じ pull request の古い run を取り消さない `concurrency`
+- `workflow_dispatch` の無い workflow。エントリに `skipUnfilteredRun` があれば除く
 - 知らないキー、重複したキー、空の配列、空の理由
 - `paths` に無い `absentPaths` と、飛ばされることの無い job に書いた `skippableJobs`
 
@@ -407,6 +409,19 @@ mise はそれ自体には届きます（`dotnet:` バックエンドが NuGet �
 
 OSV ゲートの深刻度は advisory 自身の評価を使い、無ければ osv-scanner がグループ単位で集約する CVSS スコアへフォールバックします。Go 脆弱性データベース由来の advisory はそのどちらも公開しないため HIGH 閾値では測れず、修正版が存在する場合にのみゲート対象とします。評価もできず更新もできない advisory が、昇格のたびに恒久的な赤を生むのを避けるためです。両ゲートとも意図的に `paths` フィルタを持ちません。昇格 PR はマニフェストを一切変更しないことが多く、required check はまず実行されなければブロックできないからです。
 
+#### 昇格の前の絞らない実行
+
+CI Gate が待つのは `paths` に当たった検査だけです。`paths` が狭すぎると、壊れた検査が気づかれないまま通ります。昇格の前に、リリース線の先端で、検査をこの絞り込みなしで走らせます。
+
+1. 線への merge を止めます。結果が有効なのは、走らせたコミットだけです。
+2. 線（`release/*` か `hotfix/*`）を `origin` と同じコミットで checkout し、`make line-checks-start` を実行します。[`checks.json`](../settings/checks.json) で `skipUnfilteredRun` の無い検査を、`workflow_dispatch` と自分の `gh` の認証で、すべて起こします。
+3. 約 20 分後に `make line-checks` を実行します。検査ごとの結果と、外した検査の理由を並べます。対象の検査がそのコミットですべて成功していなければ失敗します。
+4. ダウンロードの失敗のように欠陥ではない失敗なら、`make line-checks-start` をもう一度実行します。成功した検査と実行中の検査は飛ばします。GitHub の回数の制限で途中で止まったときは、起こしていない検査を名指しするので、少し待ってからもう一度実行します。
+
+この実行を必須にする仕組みは無く、結果が merge を止めることもありません。線を昇格させる人が判断します。検査は一度に起こすので、同じアカウントのほかの CI が、runner の空きを 5〜10 分ほど待つことがあります。
+
+次のどれかに当たる検査には、`skipUnfilteredRun` を付けます。結果がリポジトリの中身だけでは決まらない検査（脆弱性のデータベースなど外の情報を読むか、pull request と base の差分を見る）、所見が出ても失敗しない検査、手で起こすと別のことをする検査です。`trivy-config` は例外です。実行のたびに規則を取得するので、ここを何も変えていなくても上流の規則で赤くなり得ますが、Dockerfile の設定の不備を止める検査なので対象に残します。GitHub は、一部の job や step が飛んでも run を成功と報告します。そのため、`workflow_dispatch` では本体の step が飛ぶ検査を新しく足すときも、このキーが要ります。
+
 #### required check は全 pull request で報告される
 
 [CI Gate](ci-gate.yaml) は全 PR で起動し、個別の CI を起動しません。各ワークフローが
@@ -562,7 +577,7 @@ Claude は `CLAUDE_CODE_TOKEN` が無ければ静かにスキップする。派�
 
 |ワークフロー|ファイル|トリガー|説明|
 |---|---|---|---|
-|Closed Loop Weekly|`closed-loop-weekly.yaml`|週次、または期間を指定した手動実行|期間内の Feedback Issue を集め、分類ラベルでまとめ、クラスタごとにスコアを付けて run summary へ出す。モデルを呼ばず、セッションの記録も読まない — 数字は Issue が既に持つ観測ブロックとラベルから数える。ラベルと、表示する改善案は、送出時にモデルが書いたものである場合がある|
+|Closed Loop Weekly|`closed-loop-weekly.yaml`|週次、または期間を指定した手動実行|期間内の Feedback Issue を集め、分類ラベルでまとめ、クラスタごとにスコアを付けて run summary へ出す。モデルを呼ばず、セッションの記録も読まない — 数字は Issue が既に持つ観測ブロック、ラベル、閉じた理由から数え、merge 待ちは PR の作成と merge の時刻から求める。job が PR も読むのはこのためである。PR の時刻を読めなければ、待ちを表示せず、読めなかったと報告する。ラベルと、表示する改善案は、送出時か統合時にモデルが書いたものである場合がある|
 
 `make closed-loop-weekly` に委ねず定期実行にしているのは、効果の測り直しが
 [ADR-0008](../../docs/adr/0008-agent-environment-alignment.ja.md) がループの条件として置いた段であり、

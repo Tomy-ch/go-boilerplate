@@ -14,9 +14,9 @@ const (
 	errWD checkError = "getwd failed"
 
 	testDeclaration = `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [".github/workflows/a.yaml"]}]}`
-	syncedWorkflow  = runNameLine + "\non:\n  pull_request:\n    paths:\n      - '.github/workflows/a.yaml'\n\n" + testConcurrency + testJobs
+	syncedWorkflow  = runNameLine + "\non:\n  pull_request:\n    paths:\n      - '.github/workflows/a.yaml'\n  workflow_dispatch:\n\n" + testConcurrency + testJobs
 	testJobs        = "jobs:\n  a:\n    runs-on: ubuntu-latest\n"
-	driftedWorkflow = "on:\n  pull_request:\n    paths:\n      - 'go.mod'\n\n" + testConcurrency + testJobs
+	driftedWorkflow = "on:\n  pull_request:\n    paths:\n      - 'go.mod'\n  workflow_dispatch:\n\n" + testConcurrency + testJobs
 )
 
 func newTestRepo(t *testing.T, declaration string, workflows map[string]string) string {
@@ -178,12 +178,22 @@ func Test_applyOrCheck(t *testing.T) {
 			root := newTestRepo(t, strings.Replace(testDeclaration, `a.yaml"]`, `a.yaml", "gone.txt"]`, 1), map[string]string{
 				"a.yaml": driftedWorkflow + "    if: github.actor == 'x'\n",
 			})
-			for _, dryRun := range []bool{true, false} {
-				err := applyOrCheck(root, dryRun)
-				require.ErrorIs(t, err, errPathGone)
-				require.ErrorIs(t, err, errJobSkipped)
-			}
+			err := applyOrCheck(root, true)
+			require.ErrorIs(t, err, errPathGone)
+			require.ErrorIs(t, err, errJobSkipped)
+			err = applyOrCheck(root, false)
+			require.ErrorIs(t, err, errPathGone)
+			require.ErrorIs(t, err, errJobSkipped)
 			assert.Equal(t, driftedWorkflow+"    if: github.actor == 'x'\n", readWorkflow(t, root))
+		})
+
+		t.Run("起動口も外す理由も無い検査は check も apply も弾き、何も書かない", func(t *testing.T) {
+			t.Parallel()
+			prOnly := strings.Replace(driftedWorkflow, "  workflow_dispatch:\n", "", 1)
+			root := newTestRepo(t, testDeclaration, map[string]string{"a.yaml": prOnly})
+			require.ErrorIs(t, applyOrCheck(root, true), errNotDispatchable)
+			require.ErrorIs(t, applyOrCheck(root, false), errNotDispatchable)
+			assert.Equal(t, prOnly, readWorkflow(t, root))
 		})
 
 		t.Run("ほかに違反があれば apply は何も書かない", func(t *testing.T) {

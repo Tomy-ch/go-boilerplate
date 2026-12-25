@@ -14,26 +14,28 @@ import (
 var workflowFileRe = regexp.MustCompile(`^[A-Za-z0-9._-]+\.ya?ml$`)
 
 type declaredCheck struct {
-	Name          string            `json:"name"`
-	Workflow      string            `json:"workflow"`
-	Paths         []string          `json:"paths"`
-	AbsentPaths   map[string]string `json:"absentPaths"`
-	Branches      []string          `json:"branches"`
-	Always        *string           `json:"always"`
-	SkippableJobs map[string]string `json:"skippableJobs"`
-	Removable     *string           `json:"removable"`
+	Name              string            `json:"name"`
+	Workflow          string            `json:"workflow"`
+	Paths             []string          `json:"paths"`
+	AbsentPaths       map[string]string `json:"absentPaths"`
+	Branches          []string          `json:"branches"`
+	Always            *string           `json:"always"`
+	SkippableJobs     map[string]string `json:"skippableJobs"`
+	Removable         *string           `json:"removable"`
+	SkipUnfilteredRun *string           `json:"skipUnfilteredRun"`
 }
 
 type prCheck struct {
-	name          string
-	paths         []string
-	absentPaths   map[string]string
-	branches      []string
-	always        string
-	skippableJobs map[string]string
-	removable     string
-	watched       filter
-	targets       filter
+	name              string
+	paths             []string
+	absentPaths       map[string]string
+	branches          []string
+	always            string
+	skippableJobs     map[string]string
+	removable         string
+	watched           filter
+	targets           filter
+	skipUnfilteredRun string
 }
 
 type declarations struct {
@@ -83,6 +85,10 @@ func (d declaredCheck) read() (*prCheck, error) {
 	if err != nil {
 		return nil, err
 	}
+	skipUnfilteredRun, err := readReason("skipUnfilteredRun", d.SkipUnfilteredRun)
+	if err != nil {
+		return nil, err
+	}
 	if err := inspectList("paths", d.Paths); err != nil {
 		return nil, err
 	}
@@ -103,6 +109,7 @@ func (d declaredCheck) read() (*prCheck, error) {
 	return &prCheck{
 		name: d.Name, paths: d.Paths, absentPaths: d.AbsentPaths, branches: d.Branches, always: always,
 		skippableJobs: d.SkippableJobs, removable: removable,
+		skipUnfilteredRun: skipUnfilteredRun,
 	}, nil
 }
 

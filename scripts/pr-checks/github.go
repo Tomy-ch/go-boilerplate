@@ -93,11 +93,19 @@ type pullRequestState struct {
 	} `json:"timelineItems"`
 }
 
-// workflowRuns は、head の pull_request の run をすべて返します。
-// ページを読む間に run が増えると一覧がずれるため、総数と合い、重複が無くなるまで読み直します。
 func (c *client) workflowRuns(ctx context.Context, headSHA string) ([]workflowRun, error) {
+	return c.settledRuns(ctx, "pull_request", headSHA)
+}
+
+func (c *client) dispatchedRuns(ctx context.Context, headSHA string) ([]workflowRun, error) {
+	return c.settledRuns(ctx, dispatchEvent, headSHA)
+}
+
+// settledRuns は、head の、指定したイベントの run をすべて返します。
+// ページを読む間に run が増えると一覧がずれるため読み直し、maxAttempts 回でそろわなければエラーを返します。
+func (c *client) settledRuns(ctx context.Context, event, headSHA string) ([]workflowRun, error) {
 	for attempt := 1; ; attempt++ {
-		runs, total, err := c.listRuns(ctx, headSHA)
+		runs, total, err := c.listRuns(ctx, event, headSHA)
 		if err != nil {
 			return nil, err
 		}
@@ -111,11 +119,11 @@ func (c *client) workflowRuns(ctx context.Context, headSHA string) ([]workflowRu
 	}
 }
 
-func (c *client) listRuns(ctx context.Context, headSHA string) ([]workflowRun, int, error) {
+func (c *client) listRuns(ctx context.Context, event, headSHA string) ([]workflowRun, int, error) {
 	var runs []workflowRun
 	for page := 1; ; page++ {
 		query := url.Values{
-			"event": {"pull_request"}, "head_sha": {headSHA},
+			"event": {event}, "head_sha": {headSHA},
 			"per_page": {strconv.Itoa(pageSize)}, "page": {strconv.Itoa(page)},
 		}
 		var body struct {
@@ -220,6 +228,7 @@ func (c *client) call(ctx context.Context, method, endpoint string, payload []by
 
 // attempt は 1 回だけ問い合わせ、次の問い合わせまでに空ける時間を返します。
 // 失敗と負の時間を同時に返したときは、やり直しても結果が変わりません。
+// target が nil なら応答の本文を解釈せず、本文の無い成功も受け入れます。
 func (c *client) attempt(
 	ctx context.Context, method, endpoint string, payload []byte, target any,
 ) (time.Duration, error) {
@@ -240,6 +249,9 @@ func (c *client) attempt(
 	}
 
 	wait := c.requiredWait(res.Header)
+	if target == nil && (res.StatusCode == http.StatusOK || res.StatusCode == http.StatusNoContent) {
+		return wait, nil
+	}
 	if res.StatusCode == http.StatusOK {
 		if err := json.Unmarshal(raw, target); err != nil {
 			return -1, err

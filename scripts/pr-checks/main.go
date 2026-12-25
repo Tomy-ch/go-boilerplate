@@ -1,8 +1,10 @@
-// Package main は pull request で起動する検査の起動条件を SSOT から生成・検証するツール。
+// Package main は pull request で起動する検査の起動条件を SSOT から生成・検証し、その結果を確かめるツール。
 //
-//	apply: .github/settings/checks.json を元に各 workflow の on.pull_request を書き換える。
-//	gate:  PR で走るべき検査がすべて成功するまで待つ（ci-gate.yaml 用）。
-//	check: apply と同じ判定を書き換えなしで行い、ドリフトがあれば非ゼロ終了する（CI / hook 用）。
+//	apply:       .github/settings/checks.json を元に各 workflow の on.pull_request を書き換える。
+//	gate:        PR で走るべき検査がすべて成功するまで待つ（ci-gate.yaml 用）。
+//	line-start:  いまのブランチの先端で、入力で絞らない検査を手動で起こす。
+//	line-status: 同じ先端での結果を表に出し、成功していない検査があれば非ゼロ終了する。
+//	check:       apply と同じ判定を書き換えなしで行い、ドリフトがあれば非ゼロ終了する（CI / hook 用）。
 //
 // 外部 module を取得できないときも動くよう、標準ライブラリだけで書いています。pkg/xerrors は外部 module に
 // 依存するため使いません。
@@ -28,7 +30,7 @@ const (
 )
 
 const (
-	errUsage             checkError = "usage: pr-checks <apply|check|gate>"
+	errUsage             checkError = "usage: pr-checks <apply|check|gate|line-start|line-status>"
 	errNoWorkflow        checkError = "workflow が 1 本も見つかりません"
 	errDrift             checkError = "起動条件が宣言からずれています"
 	errNotDeclared       checkError = "宣言の無い検査があります"
@@ -59,6 +61,13 @@ const (
 	errPullRequestMoved  checkError = "判定の間に PR の head か base が変わりました"
 	errNotFinished       checkError = "期限までに判定できませんでした"
 	errNotSucceeded      checkError = "成功を確認できない検査があります"
+	errLogin             checkError = "GitHub の認証を読めません（gh auth login をしてください）"
+	errRepository        checkError = "origin の URL を github.com のリポジトリとして読めません"
+	errNotAtTip          checkError = "手元の HEAD が origin の同じ名前のブランチの先端と違います"
+	errNotDispatchable   checkError = "workflow_dispatch の無い検査があります（足すか、宣言の skipUnfilteredRun に外す理由を書いてください）"
+	errNoLineCheck       checkError = "起こす対象の検査が 1 本もありません"
+	errNotStarted        checkError = "途中で止めたので、まだ起こしていない検査があります（少し待って make line-checks-start をやり直してください）"
+	errLineNotReady      checkError = "この先端で成功していない検査があります"
 )
 
 type checkError string
@@ -110,13 +119,16 @@ func run(args []string, wd func() (string, error)) error {
 	if err != nil {
 		return err
 	}
+	ctx, wall := context.Background(), clock{now: time.Now, sleep: time.Sleep}
 	switch args[0] {
 	case "apply":
 		return applyOrCheck(root, false)
 	case "check":
 		return applyOrCheck(root, true)
 	case "gate":
-		return runGate(context.Background(), os.Getenv, runGit, clock{now: time.Now, sleep: time.Sleep})
+		return runGate(ctx, os.Getenv, runGit, wall)
+	case lineStart, lineStatus:
+		return runLine(ctx, args[0], runGit, ghToken, wall, defaultAPIURL)
 	default:
 		return errUsage
 	}
@@ -137,7 +149,8 @@ func applyOrCheck(root string, dryRun bool) error {
 	}
 
 	changed, problems := decls.plan(workflows)
-	problems = slices.Concat(problems, decls.inspectPaths(os.DirFS(root)), decls.inspectJobs(workflows))
+	problems = slices.Concat(problems, decls.undispatchable(workflows),
+		decls.inspectPaths(os.DirFS(root)), decls.inspectJobs(workflows))
 	if dryRun {
 		for _, w := range changed {
 			problems = append(problems, &detailError{errDrift, w.name + "（make pr-checks-apply してコミットしてください）"})

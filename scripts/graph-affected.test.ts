@@ -51,6 +51,17 @@ afterEach(() => {
   rmSync(fixture, { recursive: true, force: true });
 });
 
+describe("固定版 CLI の呼び出し", () => {
+  it("環境を引き継ぎ、ホームのスキルの自動更新を止める", () => {
+    writeGraph(localGraph, head);
+    const bin = join(fixture, "cache", "go-boilerplate", "graphify", "bin");
+    writeFileSync(join(bin, "graphify"), '#!/bin/sh\necho "$GRAPHIFY_NO_AUTO_REFRESH:$XDG_CACHE_HOME"\n', { mode: 0o700 });
+    const result = run();
+    expect(result.status).toBe(0);
+    expect(result.stdout).toBe(`1:${join(fixture, "cache")}\n`);
+  });
+});
+
 describe("Graphify の生成元と鮮度", () => {
   it("ローカルを優先し、stdout は固定版 CLI の結果だけを返す", () => {
     writeGraph(localGraph, head);
