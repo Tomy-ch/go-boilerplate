@@ -335,6 +335,7 @@ branches = ["production", "staging", "develop"]
 [check."job-boot-check.yaml"]
 paths = [
   ".github/workflows/job-boot-check.yaml",
+  "scripts/entrypoint-boot-check.sh",
   "cmd/**.go",
   "internal/**.go",
   "pkg/**.go",
@@ -557,6 +558,7 @@ paths = [
   "scripts/pnpm-lock.yaml",
   "scripts/pnpm-workspace.yaml",
   "scripts/markdown-format-needed.sh",
+  "scripts/entrypoint-boot-check.sh",
   ".makefiles/node/**",
   ".makefiles/docs/gen.mk",
   ".makefiles/agents/quiet.mk",
@@ -701,6 +703,7 @@ paths = [
 [check."worker-boot-check.yaml"]
 paths = [
   ".github/workflows/worker-boot-check.yaml",
+  "scripts/entrypoint-boot-check.sh",
   "cmd/**.go",
   "internal/**.go",
   "pkg/**.go",

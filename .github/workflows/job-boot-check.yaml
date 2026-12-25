@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - '.github/workflows/job-boot-check.yaml'
+      - 'scripts/entrypoint-boot-check.sh'
       - 'cmd/**.go'
       - 'internal/**.go'
       - 'pkg/**.go'
@@ -115,25 +116,4 @@ jobs:
 
       # Boot with a non-existent job name so this check does not depend on any sample job name.
       - name: Boot job entrypoint and expect "unknown job"
-        run: |
-          set -uo pipefail
-          set +e
-          output="$(go run ./cmd/ job __ci_boot_check_no_such_job__ 2>&1)"
-          code=$?
-          set -e
-
-          echo "----- job output -----"
-          echo "${output}"
-          echo "----------------------"
-
-          if [ "${code}" -eq 0 ]; then
-            echo "FAIL: exit 0 returned for an unknown job (dispatch may not be working)"
-            exit 1
-          fi
-
-          if ! grep -q "unknown job" <<< "$output"; then
-            echo "FAIL: non-zero exit but not via the 'unknown job' path (boot / DI / DB connection may have failed)"
-            exit 1
-          fi
-
-          echo "OK: the job entrypoint booted (DI / DB constructed) and correctly rejected an unknown job"
+        run: bash scripts/entrypoint-boot-check.sh job
