@@ -37,6 +37,21 @@ type testWorker struct {
 	failure bw.FailureHandler
 }
 
+// receiveStep は、scriptedConsumer の Receive 1 回ぶんの結果です。
+type receiveStep struct {
+	msgs []bw.Message
+	err  error
+}
+
+// scriptedConsumer は、steps を順に返し、尽きたら最後の step を返し続ける Consumer です。
+type scriptedConsumer struct {
+	bw.Consumer
+
+	steps []receiveStep
+	start time.Time
+	calls []time.Duration
+}
+
 func (h handlerFunc) Handle(ctx context.Context, m bw.Message) error { return h(ctx, m) }
 
 func (w testWorker) Name() string { return w.name }
@@ -46,6 +61,16 @@ func (w testWorker) Consumer() bw.Consumer { return w.cons }
 func (w testWorker) Handler() bw.Handler { return w.handler }
 
 func (w testWorker) FailureHandler() bw.FailureHandler { return w.failure }
+
+func (c *scriptedConsumer) Receive(context.Context, int) ([]bw.Message, error) {
+	c.calls = append(c.calls, time.Since(c.start))
+	step := c.steps[min(len(c.calls), len(c.steps))-1]
+	return step.msgs, step.err
+}
+
+func (c *scriptedConsumer) NackWithBackoff(context.Context, bw.Message, time.Duration) error {
+	return nil
+}
 
 func baseSettings() Settings {
 	return Settings{Concurrency: 4, MaxInFlight: 8, BatchSize: 4, DrainTimeout: 2 * time.Second}

@@ -48,3 +48,39 @@ func TestSettings_nackBackoff(t *testing.T) {
 		})
 	})
 }
+
+func TestSettings_receiveBackoff(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("既定の設定では100msから倍々に伸び1秒で頭打ちになる", func(t *testing.T) {
+			t.Parallel()
+
+			s := Settings{}
+			s.normalize()
+
+			var got []time.Duration
+			for attempt := range 6 {
+				got = append(got, s.receiveBackoff().Duration(attempt))
+			}
+
+			assert.Equal(t, []time.Duration{
+				100 * time.Millisecond, 200 * time.Millisecond, 400 * time.Millisecond, 800 * time.Millisecond, time.Second, time.Second,
+			}, got)
+		})
+
+		t.Run("受信エラー後の待機の設定と既定倍率を持つ算出器を返す", func(t *testing.T) {
+			t.Parallel()
+
+			s := Settings{ReceiveBackoffInitial: 3 * time.Millisecond, ReceiveBackoffMax: 30 * time.Millisecond}
+
+			assert.Equal(t, backoff.Exponential{
+				Initial:    3 * time.Millisecond,
+				Max:        30 * time.Millisecond,
+				Multiplier: receiveBackoffMultiplier,
+			}, s.receiveBackoff())
+		})
+	})
+}

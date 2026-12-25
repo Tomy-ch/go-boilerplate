@@ -70,6 +70,10 @@ stateDiagram-v2
 
 - **Signals**: `onFailure` = handler Retryable failure + poll error + FailureHandler failure / `onSuccess` = handler success + Permanent routed or deferred to broker redrive.
 - AIMD is not used. cooldown is the exponential backoff from `pkg/backoff` (default 1s → 30s cap).
+- **Wait after a `Receive` error** (`run.waitReceiveBackoff`): the poll loop waits before the next `Receive`, whether or not the circuit is enabled — 100ms, doubling to a 1s cap, without jitter.
+  - It resets when `Receive` returns without an error, including an empty result. The count is independent of the circuit's `failures`.
+  - When the error opens the circuit, this wait is skipped and only the cooldown applies.
+  - ctx done (stop or Fatal) ends the wait immediately. Progress is marked on every iteration, so the wait alone does not turn readiness stale unless `ProgressStaleAfter` is about 1s or less.
 
 ### 2.3 message processing (`run.process` / `run.handleResult`, A1/A2/A5/A6)
 
