@@ -341,7 +341,7 @@ write_work_mark() {
 stage_mark() {
   read_branch "${REPO_ROOT}" "$1"
   mkdir -p "${STAGED_DIR}" 2>/dev/null &&
-    { printf '%s\t%s\n%s\n' "${branch}" "${commit}" "${transcript}" >"${STAGED_DIR}/.$$"; } 2>/dev/null &&
+    { printf '%s\t%s\n%s\n%s\n' "${branch}" "${commit}" "${transcript}" "${REPO_ROOT}" >"${STAGED_DIR}/.$$"; } 2>/dev/null &&
     mv "${STAGED_DIR}/.$$" "${STAGED_DIR}/$(date +%s).$1.$$" ||
     echo "打刻の置き場にも一時置き場にも書けないため、打刻しません。" >&2
 }
@@ -358,11 +358,14 @@ collect_staged() {
     staged_name=${staged%%.*}
     case "${staged_at}" in ''|*[!0-9]*) continue ;; esac
     is_known "${staged_name}" || continue
-    staged_branch=- staged_commit=- transcript=""
+    staged_branch=- staged_commit=- staged_from="" transcript=""
     {
       IFS='	' read -r staged_branch staged_commit || :
       IFS= read -r transcript || :
+      IFS= read -r staged_from || :
     } <"${entry}"
+    # `tmp` can be a link that another repository shares, and its marks must not enter this clone.
+    [ "${staged_from}" = "${REPO_ROOT}" ] || continue
     file_staged_mark
     rm -f "${entry}"
   done

@@ -531,7 +531,7 @@ describe("Closed-loop 送出 CLI", () => {
     fs.chmodSync(script, 0o755);
     const staged = path.join(root, "tmp", "closed-loop", "staged", "session.claude.s1");
     fs.mkdirSync(staged, { recursive: true });
-    fs.writeFileSync(path.join(staged, "160.reviewStartedAt.1"), "refs/heads/feature/fixture\t-\n\n");
+    fs.writeFileSync(path.join(staged, "160.reviewStartedAt.1"), `refs/heads/feature/fixture\t-\n\n${fs.realpathSync(root)}\n`);
     const mark = path.join(root, ".git/gbp-closed-loop/marks/w1/reviewStartedAt");
 
     expect(invokeShell(["--dry-run"]).status).toBe(0);

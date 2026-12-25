@@ -151,9 +151,10 @@ describe("置き場に書けないときの一時置き", () => {
   });
   const staged = () => path.join(repository, "tmp/closed-loop/staged/session.codex.fixture-session");
 
-  function stage(at: number, name: string) {
+  function stage(at: number, name: string, from = repository) {
     fs.mkdirSync(staged(), { recursive: true });
-    fs.writeFileSync(path.join(staged(), `${at}.${name}.1`), "refs/heads/base\t-\n/fixture/sessions/a.jsonl\n");
+    fs.writeFileSync(path.join(staged(), `${at}.${name}.1`),
+      `refs/heads/base\t-\n/fixture/sessions/a.jsonl\n${fs.realpathSync(from)}\n`);
   }
 
   function windows() {
@@ -246,13 +247,23 @@ describe("置き場に書けないときの一時置き", () => {
 
   it("一時置き場がリンクなら、リンク先を読まず消さない", () => {
     stage(100, "openedAt");
-    const root = path.dirname(staged());
+    const area = path.dirname(staged());
     const outside = path.join(repository, "outside");
-    fs.renameSync(root, outside);
-    fs.symlinkSync(outside, root);
+    fs.renameSync(area, outside);
+    fs.symlinkSync(outside, area);
     marks(repository, ["--collect"]);
     expect(windows()).toEqual([]);
     expect(fs.readdirSync(path.join(outside, path.basename(staged())))).toEqual(["100.openedAt.1"]);
+  });
+
+  it("tmp を共有する別の checkout が置いた打刻は移さない", () => {
+    const other = path.join(root, "other-repository");
+    fs.mkdirSync(other);
+    stage(100, "openedAt");
+    stage(120, "implStartedAt", other);
+    marks(repository, ["--collect"]);
+    expect(windows()).toEqual([{ opened: "100" }]);
+    expect(fs.readdirSync(staged())).toEqual(["120.implStartedAt.1"]);
   });
 
   it("セッション ID として読めない一時置きは移さない", () => {
