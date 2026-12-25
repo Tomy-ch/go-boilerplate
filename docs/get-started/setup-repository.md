@@ -46,10 +46,10 @@ The AI-assist layer ships as configuration: project-scoped official plugins, thi
 
 ```sh
 bash .claude/scripts/bootstrap-plugins.sh          # official plugins (project scope)
-bash .claude/scripts/bootstrap-external-skills.sh  # external skills (user scope: Claude Code + Codex)
+make graphify-install                              # external skills (user scope: Claude Code + Codex)
 ```
 
-`graphify` is pinned separately from the rest of the toolchain: the version is declared in [`python/graphify.in`](../../python/graphify.in) and locked with hashes in `python/graphify.txt`, **not in `mise.toml`**. The bootstrap installs it from that lockfile into a machine-local venv under `${XDG_CACHE_HOME:-$HOME/.cache}/go-boilerplate/graphify`, then uses that binary to write the skill into each assistant's config directory. The same lockfile installs it into the `python_tool_runner` image, which is what `make graphify-*` runs. Which of its commands stay local and which reach an LLM API is stated in [AGENTS.md](../../AGENTS.md); what pays off on this repository specifically, and what does not, is measured in [`.claude/README.md`](../../.claude/README.md).
+`graphify` is pinned separately from the rest of the toolchain: the version is declared in [`python/graphify.in`](../../python/graphify.in) and locked with hashes in `python/graphify.txt`, **not in `mise.toml`**. The bootstrap installs it from that lockfile into a machine-local venv under `${XDG_CACHE_HOME:-$HOME/.cache}/go-boilerplate/graphify`, then uses that binary to write the skill into each assistant's config directory. The same lockfile installs it into the `python_tool_runner` image, which is what `make graphify-update` runs. Which of its commands stay local and which reach an LLM API is stated in [AGENTS.md](../../AGENTS.md); what pays off on this repository specifically, and what does not, is measured in [`.claude/README.md`](../../.claude/README.md).
 
 **This phase is the standard path, not an extra.** AI-assisted development is how this template expects a change to be made, and the skills under `.claude/` / `.codex/` are the executable form of the flows in [docs/development-flow.md](../development-flow.md). Rationale: [ADR-0007 (agents-md-operational-contract)](../adr/0007-agents-md-operational-contract.md).
 
@@ -287,14 +287,16 @@ fresh one.
 ### Decide whether documents may be sent to the model provider
 
 [`graphify-extract.yaml`](../../.github/workflows/graphify-extract.yaml) extracts the meaning of this
-repository's documents for the knowledge graph. **It sends the text of those documents to the model
-provider, Anthropic.** What it reads is every document that
+repository's documents for the knowledge graph. **It sends the contents of those documents to the
+model provider, Anthropic.** It extracts every document that
 [`.graphifyignore`](../../.graphifyignore) does not exclude. It runs only when someone dispatches it,
-and it skips while `CLAUDE_CODE_TOKEN` is not registered.
-
-Before registering the token, confirm that your organization allows these documents to leave GitHub,
-and add the paths that must stay to `.graphifyignore`. The same token also enables
+and it skips while `CLAUDE_CODE_TOKEN` is not registered. The same token also enables
 [`claude.yaml`](../../.github/workflows/claude.yaml), which answers `@claude` in a pull request.
+
+Before registering the token, confirm that your organization allows the contents of this repository
+to leave GitHub. **`.graphifyignore` is not an access control.** It narrows what the extraction
+targets, but the assistant in both workflows can read any file in the checkout, and `claude.yaml` does
+not consult it. If anything in the repository must not be sent, do not register the token.
 
 ```bash
 gh secret set CLAUDE_CODE_TOKEN   # paste the token at the prompt

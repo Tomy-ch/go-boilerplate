@@ -31,11 +31,10 @@ sed -n 's/^graphifyy.*==//p' python/graphify.in
 何も知らせてくれない。
 
 - **同じ** — 続ける。
-- **違う** — 両方の版を報告し、固定版を入れる命令として `bash .claude/scripts/bootstrap-external-skills.sh`
-  を示し、Step 4 のほかの命令で続ける。`make graphify-query` は実行を拒む。古い版を直接呼んでも代わりには
+- **違う** — 両方の版を報告し、固定版を入れる命令として `make graphify-install` を示し、Step 4 のほかの命令で続ける。入れるのはユーザーが頼んだときだけ。`make graphify-query` は実行を拒む。古い版を直接呼んでも代わりには
   ならない。同じグラフで 0.9.40 と 0.9.130 を比べたところ、`affected` が返すノードは同じだったが、`query` の
   結果は半分ほどしか重ならなかった。
-- **無い** — そう報告し、入れるための命令として `bash .claude/scripts/bootstrap-external-skills.sh` を示して止まる。
+- **無い** — そう報告し、入れるための命令として `make graphify-install` を示して止まる。
   実行するのはユーザーが頼んだときだけ: `AGENTS.md` の *Installing Things*。
 
 ## Step 2 — グラフを選ぶ

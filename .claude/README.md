@@ -54,7 +54,7 @@ Install it for every assistant this repo supports (Claude Code + Codex CLI) with
 bootstrap. This is part of setup, not a decision to weigh:
 
 ```bash
-bash .claude/scripts/bootstrap-external-skills.sh
+make graphify-install
 ```
 
 Three properties differ from the plugins above and are worth knowing before running it:
@@ -108,6 +108,7 @@ pinned installs are the `python_tool_runner` image (what the make target above u
 bootstrap's venv at `${XDG_CACHE_HOME:-$HOME/.cache}/go-boilerplate/graphify/bin/graphify`, which is
 what `make graphify-query` and `graph-affected.ts` invoke. The bootstrap installs that venv once per
 machine, so it stays behind when the pin moves; `make graphify-query` refuses a version that differs.
+Run `make graphify-install` again to replace it.
 `AGENTS.md` carries the commands and the rest of the discipline.
 
 What the graph excludes (committed generated artifacts, Japanese mirrors, vendored code) is

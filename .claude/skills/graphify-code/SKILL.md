@@ -38,13 +38,13 @@ Compare the two versions. The build is installed per machine and nothing updates
 moves, so a mismatch is common and silent.
 
 - **Same** — continue.
-- **Different** — report both versions, name `bash .claude/scripts/bootstrap-external-skills.sh` as
-  the command that installs the pinned one, and continue with the other commands in Step 4.
+- **Different** — report both versions, name `make graphify-install` as the command that installs the
+  pinned one, and continue with the other commands in Step 4. Run it only when the user asks.
   `make graphify-query` refuses to run, and calling the old build directly is not a substitute:
   compared on one graph, 0.9.40 and 0.9.130 returned the same nodes from `affected`, but only about
   half of the results of `query` overlapped.
-- **Missing** — report it, name `bash .claude/scripts/bootstrap-external-skills.sh` as the command
-  that installs it, and stop. Run it only when the user asks: `AGENTS.md`, *Installing Things*.
+- **Missing** — report it, name `make graphify-install` as the command that installs it, and stop.
+  Run it only when the user asks: `AGENTS.md`, *Installing Things*.
 
 ## Step 2 — Choose the graph
 

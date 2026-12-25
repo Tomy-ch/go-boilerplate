@@ -50,7 +50,7 @@ bash .claude/scripts/bootstrap-plugins.sh
 本リポジトリが対象とするアシスタント（Claude Code + Codex CLI）の両方へ、冪等な bootstrap で入れます:
 
 ```bash
-bash .claude/scripts/bootstrap-external-skills.sh
+make graphify-install
 ```
 
 上のプラグインと異なる性質が 3 つあり、実行前に知っておく価値があります:
@@ -101,7 +101,7 @@ make graphify-update
 イメージ（上の make target が使う先）と、bootstrap の venv
 `${XDG_CACHE_HOME:-$HOME/.cache}/go-boilerplate/graphify/bin/graphify`（`make graphify-query` と
 `graph-affected.ts` が呼ぶ先）。bootstrap がこの venv を入れるのはマシンごとに 1 回なので、固定版が動いても
-古いまま残る。`make graphify-query` は、版が違えば実行を拒む。
+古いまま残る。`make graphify-query` は、版が違えば実行を拒む。置き換えるには `make graphify-install` をもう一度実行する。
 コマンドと残りの規律は `AGENTS.md` が持つ。
 
 グラフから除外する対象（追跡下の生成物、日本語ミラー、ベンダリング）は `.graphifyignore` で

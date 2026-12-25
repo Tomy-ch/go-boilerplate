@@ -46,10 +46,10 @@ AI 支援レイヤは設定として同梱しています。project スコープ
 
 ```sh
 bash .claude/scripts/bootstrap-plugins.sh          # 公式プラグイン（project スコープ）
-bash .claude/scripts/bootstrap-external-skills.sh  # 外部スキル（user スコープ: Claude Code + Codex）
+make graphify-install                              # 外部スキル（user スコープ: Claude Code + Codex）
 ```
 
-`graphify` はツールチェーンの他とは別に pin しています。版は [`python/graphify.in`](../../python/graphify.in) が宣言し `python/graphify.txt` が sha256 でロックします —— **`mise.toml` ではありません**。bootstrap はその lockfile から `${XDG_CACHE_HOME:-$HOME/.cache}/go-boilerplate/graphify` 配下のマシンローカル venv へ入れ、そのバイナリを使って各アシスタントの設定ディレクトリへ skill を書きます。同じ lockfile が `python_tool_runner` イメージにも入り、`make graphify-*` はそちらを走らせます。どのコマンドがローカル完結で、どれが LLM API へ出るかは [AGENTS.md](../../AGENTS.md) に、このリポジトリで実際に元が取れるもの・取れないものは [`.claude/README.md`](../../.claude/README.md) に記載しています。
+`graphify` はツールチェーンの他とは別に pin しています。版は [`python/graphify.in`](../../python/graphify.in) が宣言し `python/graphify.txt` が sha256 でロックします —— **`mise.toml` ではありません**。bootstrap はその lockfile から `${XDG_CACHE_HOME:-$HOME/.cache}/go-boilerplate/graphify` 配下のマシンローカル venv へ入れ、そのバイナリを使って各アシスタントの設定ディレクトリへ skill を書きます。同じ lockfile が `python_tool_runner` イメージにも入り、`make graphify-update` はそちらを走らせます。どのコマンドがローカル完結で、どれが LLM API へ出るかは [AGENTS.md](../../AGENTS.md) に、このリポジトリで実際に元が取れるもの・取れないものは [`.claude/README.md`](../../.claude/README.md) に記載しています。
 
 **この Phase は追加オプションではなく標準経路です。** 本テンプレートは AI 支援開発で変更が行われることを前提としており、`.claude/` / `.codex/` のスキルは [docs/development-flow.md](../development-flow.md) のフローの実行形態そのものです。根拠: [ADR-0007 (agents-md-operational-contract)](../adr/0007-agents-md-operational-contract.ja.md)。
 
@@ -279,13 +279,15 @@ request は開く。ただし check が付かないため、required がある�
 ### 文書をモデルの提供元へ送ってよいかを決める
 
 [`graphify-extract.yaml`](../../.github/workflows/graphify-extract.yaml) は、知識グラフのために、この
-リポジトリの文書の意味を抽出する。**そのとき、文書の本文をモデルの提供元である Anthropic へ送る。**
-読むのは、[`.graphifyignore`](../../.graphifyignore) が除外していないすべての文書である。動くのは誰かが
-ディスパッチしたときだけで、`CLAUDE_CODE_TOKEN` が未登録の間はスキップする。
+リポジトリの文書の意味を抽出する。**そのとき、文書の内容をモデルの提供元である Anthropic へ送る。**
+抽出するのは、[`.graphifyignore`](../../.graphifyignore) が除外していないすべての文書である。動くのは
+誰かがディスパッチしたときだけで、`CLAUDE_CODE_TOKEN` が未登録の間はスキップする。同じトークンは、
+pull request の `@claude` に答える [`claude.yaml`](../../.github/workflows/claude.yaml) も有効にする。
 
-トークンを登録する前に、これらの文書を GitHub の外へ出してよいかを自分の組織で確認し、出してはいけない
-パスを `.graphifyignore` に足す。同じトークンは、pull request の `@claude` に答える
-[`claude.yaml`](../../.github/workflows/claude.yaml) も有効にする。
+トークンを登録する前に、このリポジトリの内容を GitHub の外へ出してよいかを自分の組織で確認する。
+**`.graphifyignore` はアクセス制限ではない。** 抽出の対象を絞るだけで、どちらの workflow のアシスタントも
+チェックアウトにあるファイルをすべて読める。`claude.yaml` はこのファイルを参照しない。送ってはいけない
+ものがリポジトリにあるなら、トークンを登録しない。
 
 ```bash
 gh secret set CLAUDE_CODE_TOKEN   # プロンプトにトークンを貼る
