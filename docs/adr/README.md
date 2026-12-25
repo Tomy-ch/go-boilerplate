@@ -171,6 +171,7 @@ can enumerate them. The tag has no reader once setup is done.
 | [0113](0113-outbox-payload-kinds-and-parity-declaration.md) | Declare each outbox payload's kind; check a snapshot's field correspondence against its aggregate | accepted |
 | [0114](0114-predicate-defined-set-writes-on-commandservice.md) | Admit a write whose target rows are named only by a predicate to CommandService | accepted |
 | [0115](0115-isolate-release-image-signing.md) | Isolate release-image signing from the privileged build | accepted |
+| [0116](0116-declared-ci-gate.md) | Decide the required pull request checks from a declaration | accepted |
 
 Frontmatter fields: `status`, `date`, `deciders`, `supersedes` / `superseded-by`, `tags`.
 Consequences follow the MADR standard (`Positive` / `Negative`; optional `Neutral`).
