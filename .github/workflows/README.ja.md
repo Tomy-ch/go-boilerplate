@@ -31,7 +31,7 @@
 | `always` | すべての pull request で起動する。値はその理由で、`paths` や `branches` とは併用できない |
 | `removable` | workflow の削除を pull request 1 本で済ませてよい。値はその理由。base ブランチに入ってから効力を持つ |
 
-検査を足すときは、空の `pull_request:` キーを持つ workflow を書き、節を足して `make pr-checks-apply` を実行します。外すときは workflow と節を一緒に消します。ただし CI Gate は、base がその検査にすでに `removable` の印を付けていない限り、その pull request を落とします。そのため、ほかの検査の削除と改名には 2 本要ります。1 本目で `removable` を足し、2 本目で workflow を消します。新しいプロジェクトが初期設定で外すと見込まれる検査には、最初から印が付いています。
+検査を足すときは、空の `pull_request:` キーを持つ workflow を書き、節を足して `make pr-checks-apply` を実行します。外すときは workflow と節を一緒に消します。ただし CI Gate は、base がその検査にすでに `removable` の印を付けていない限り、その pull request を落とします。そのため、ほかの検査の削除と改名には 2 本要ります。1 本目で `removable` を足し、2 本目で workflow を消します。`release/*` か `hotfix/*` から `develop`、`staging`、`production` への昇格では、落とさずに警告します。新しいプロジェクトが初期設定で外すと見込まれる検査には、最初から印が付いています。
 
 `make pr-checks-check` は次のものも落とします。
 
@@ -404,7 +404,7 @@ OSV ゲートの深刻度は advisory 自身の評価を使い、無ければ os
 | 必要な検査の実行が 5 分たっても無い | 失敗。その検査を名指しする |
 | `success` 以外で終わった実行がある（`skipped` と `cancelled` を含む） | 失敗 |
 | 60 分たっても終わらない実行がある | 失敗。その検査を名指しする |
-| 必要な検査の workflow が merge 後の木に無い | 失敗。base が `removable` の印を付けていれば、警告で名指しする |
+| base が宣言している検査の workflow が merge 後の木に無い | 失敗。base が `removable` の印を付けているか、PR が昇格なら、警告で名指しする |
 | 宣言を読めない | 失敗 |
 
 検査の失敗以外の理由で gate が赤いときは、次を確かめます。
