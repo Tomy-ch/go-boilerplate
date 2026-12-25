@@ -54,8 +54,9 @@ type client struct {
 
 type workflowRun struct {
 	ID             int64     `json:"id"`
-	RunNumber      int64     `json:"run_number"`  //nolint:tagliatelle // GitHub API の項目名
-	RunAttempt     int       `json:"run_attempt"` //nolint:tagliatelle // GitHub API の項目名
+	RunNumber      int64     `json:"run_number"`    //nolint:tagliatelle // GitHub API の項目名
+	RunAttempt     int       `json:"run_attempt"`   //nolint:tagliatelle // GitHub API の項目名
+	Title          string    `json:"display_title"` //nolint:tagliatelle // GitHub API の項目名
 	Path           string    `json:"path"`
 	Status         string    `json:"status"`
 	Conclusion     string    `json:"conclusion"`
@@ -166,29 +167,6 @@ func (c *client) jobs(ctx context.Context, run workflowRun) ([]workflowJob, erro
 			return jobs, nil
 		}
 	}
-}
-
-func (c *client) sharesHead(ctx context.Context, e event) (bool, error) {
-	query := url.Values{
-		"state": {"open"}, "head": {e.PullRequest.Head.Repo.Owner.Login + ":" + e.PullRequest.Head.Ref},
-		"per_page": {strconv.Itoa(pageSize)},
-	}
-	var pulls []struct {
-		Number int `json:"number"`
-		Head   struct {
-			SHA string `json:"sha"`
-		} `json:"head"`
-	}
-	endpoint := c.apiURL + "/repos/" + c.repository + "/pulls?" + query.Encode()
-	if err := c.call(ctx, http.MethodGet, endpoint, nil, &pulls); err != nil {
-		return false, err
-	}
-	for _, pull := range pulls {
-		if pull.Number != e.PullRequest.Number && pull.Head.SHA == e.PullRequest.Head.SHA {
-			return true, nil
-		}
-	}
-	return false, nil
 }
 
 func (c *client) pullRequest(ctx context.Context, owner, name string, number int) (pullRequestState, error) {

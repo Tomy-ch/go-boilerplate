@@ -98,7 +98,7 @@ func Test_client_workflowRuns(t *testing.T) {
 		t.Run("GitHub が返す項目名で読む", func(t *testing.T) {
 			t.Parallel()
 			c, _ := newTestClient(t, pullsHandler(`{"total_count":1,"workflow_runs":[{"id":11,"run_number":3,"run_attempt":2,
-				"path":".github/workflows/go.yaml","status":"completed","conclusion":"success",
+				"display_title":"pr=7 base=release/v1.0.0 action=opened","path":".github/workflows/go.yaml","status":"completed","conclusion":"success",
 				"html_url":"https://example.com/go.yaml","head_branch":"feature",
 				"created_at":"2026-01-01T00:00:00Z","head_repository":{"id":42}}]}`))
 			want := passed("go.yaml")
@@ -310,55 +310,6 @@ func Test_client_jobs(t *testing.T) {
 
 func pullsHandler(body string) http.HandlerFunc {
 	return func(w http.ResponseWriter, _ *http.Request) { _, _ = fmt.Fprint(w, body) }
-}
-
-func Test_client_sharesHead(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("同じ head の別の PR があれば true", func(t *testing.T) {
-			t.Parallel()
-			c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
-				assert.Equal(t, "open", r.URL.Query().Get("state"))
-				assert.Equal(t, "owner:feature", r.URL.Query().Get("head"))
-				pullsHandler(`[{"number":7,"head":{"sha":"`+headSHA+`"}},{"number":8,"head":{"sha":"`+headSHA+`"}}]`)(w, r)
-			})
-			got, err := c.sharesHead(t.Context(), testEvent())
-			require.NoError(t, err)
-			assert.True(t, got)
-		})
-
-		t.Run("自分の PR だけなら false", func(t *testing.T) {
-			t.Parallel()
-			c, _ := newTestClient(t, pullsHandler(`[{"number":7,"head":{"sha":"`+headSHA+`"}}]`))
-			got, err := c.sharesHead(t.Context(), testEvent())
-			require.NoError(t, err)
-			assert.False(t, got)
-		})
-
-		t.Run("別の PR でも head の commit が違えば false", func(t *testing.T) {
-			t.Parallel()
-			c, _ := newTestClient(t, pullsHandler(`[{"number":8,"head":{"sha":"`+otherSHA+`"}}]`))
-			got, err := c.sharesHead(t.Context(), testEvent())
-			require.NoError(t, err)
-			assert.False(t, got)
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("取得の失敗を共有なしと扱わない", func(t *testing.T) {
-			t.Parallel()
-			c, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
-				w.WriteHeader(http.StatusForbidden)
-			})
-			_, err := c.sharesHead(t.Context(), testEvent())
-			require.ErrorIs(t, err, errAPI)
-		})
-	})
 }
 
 func Test_client_pullRequest(t *testing.T) {
