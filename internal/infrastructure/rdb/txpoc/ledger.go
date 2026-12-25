@@ -10,6 +10,10 @@ import (
 	"go-boilerplate/pkg/xerrors"
 )
 
+const systemCQRSArea = "system_cqrs"
+
+var namedQueryPattern = regexp.MustCompile(`^-- name: (\S+) (:\S+)`)
+
 // LedgerEntry は、移行台帳の 1 行（名前付き SQL 1 件）です。
 type LedgerEntry struct {
 	File     string `json:"file"`
@@ -38,10 +42,6 @@ type LedgerDiff struct {
 func (d LedgerDiff) Empty() bool {
 	return len(d.Missing) == 0 && len(d.Extra) == 0 && len(d.Duplicates) == 0 && len(d.Mismatched) == 0
 }
-
-var namedQueryPattern = regexp.MustCompile(`^-- name: (\S+) (:\S+)`)
-
-const systemCQRSArea = "system_cqrs"
 
 // ExtractNamedQueries は、fsys の下の .sql から名前付き SQL を抜き出します。File は prefix を付けた経路で、
 // system_cqrs の下は M2、それ以外は M1 に区分します。

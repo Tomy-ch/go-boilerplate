@@ -20,6 +20,8 @@ import (
 // ErrManagerClosed は、Close の後に Do が呼ばれたことを示します。
 var ErrManagerClosed = xerrors.New("transaction manager is closed")
 
+var _ tx.Manager = (*Manager)(nil)
+
 type txKey struct{}
 
 // Options は、Manager の再試行と期限の構成です。CommitTimeout は COMMIT を送ってから、CleanupTimeout は
@@ -52,8 +54,6 @@ type Manager struct {
 	closed  bool
 	running sync.WaitGroup
 }
-
-var _ tx.Manager = (*Manager)(nil)
 
 // NewManager は、Manager を作ります。
 func NewManager(db *sql.DB, opts Options) *Manager {

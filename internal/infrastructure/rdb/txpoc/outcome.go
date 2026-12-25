@@ -8,9 +8,6 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// Outcome は、COMMIT の結果の判定です。
-type Outcome int
-
 // COMMIT の結果の判定の値です。
 const (
 	OutcomeSuccess Outcome = iota + 1
@@ -20,6 +17,9 @@ const (
 )
 
 var errNotSent = xerrors.New("commit not sent")
+
+// Outcome は、COMMIT の結果の判定です。
+type Outcome int
 
 func markNotSent(err error) error {
 	return xerrors.Join(errNotSent, err)

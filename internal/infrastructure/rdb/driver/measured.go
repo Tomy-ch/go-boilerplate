@@ -13,14 +13,14 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 )
 
+const maxIdentifierBytes = 63
+
 // 測定用の構築経路が返すエラーです。
 var (
 	ErrUnsupportedDriver        = xerrors.New("unsupported database driver")
 	ErrInvalidMeasurementSchema = xerrors.New("invalid measurement schema")
 	ErrUnexpectedSearchPath     = xerrors.New("unexpected effective search path")
 )
-
-const maxIdentifierBytes = 63
 
 var measurementSchemaPattern = regexp.MustCompile(`^txpoc_[a-z0-9_]+$`)
 
