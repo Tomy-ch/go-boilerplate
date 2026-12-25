@@ -26,6 +26,10 @@ describe("publishableObservation", () => {
       expect(publishableObservation(renderObservation({ ...minimal, summaryState, modelKinds: [] }))).toBe(true);
     });
 
+    it.each(["fix/pk-collision-on-insert", "feature/sk-learn-upgrade-2024"])("鍵の接頭辞と同じ綴りの、小文字の枝の名前を通す (%s)", (branch) => {
+      expect(publishableObservation(renderObservation({ ...minimal, branch }))).toBe(true);
+    });
+
     it("長い枝の名前とスキル名を通す", () => {
       const long: Observation = { ...minimal, branch: `feature/${"a".repeat(240)}`, skills: { ["b".repeat(100)]: 1 } };
       expect(publishableObservation(renderObservation(long))).toBe(true);
@@ -37,6 +41,7 @@ describe("publishableObservation", () => {
       ["窓の名前の空白", { windowId: "w1 memo" }],
       ["知らないクライアント", { client: "other" }],
       ["パス", { branch: "/home/fixture/work" }],
+      ["接頭辞に続く鍵の形", { branch: `feature/sk-proj-${"aB3".repeat(8)}` }],
       ["鍵の形の枝の名前", { branch: `feature/ghp_${"a".repeat(20)}` }],
       ["引用", { branch: "「違う、合成の発話です」" }],
       ["改行で足した行", { branch: "feature/a\nnote: 合成の発話" }],

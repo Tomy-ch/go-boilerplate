@@ -32,12 +32,15 @@ const OBSERVATION_LINES: readonly RegExp[] = [
   /^ {2}[A-Za-z0-9][\w-]*: \d+$/,
 ];
 
+// 鍵の検査は `pk-` などで始まる長い語を鍵とみなす。鍵は大文字を含むので、小文字だけの語は枝やスキルの名前として外す。
+const LOWERCASE_NAME = /\b[spr]k-[a-z0-9-]+(?![\w-])/g;
+
 /** 観測ブロックが決めた形の行だけででき、秘密情報らしき形を含まないか。1 行でも外れたら公開しない。 */
 export function publishableObservation(block: string): boolean {
   const lines = block.split("\n");
   return lines[0] === "```yaml closed-loop" && lines.length > 2 && lines[lines.length - 1] === "```"
     && lines.slice(1, -1).every((line) => OBSERVATION_LINES.some((form) => form.test(line)))
-    && !looksSecret(block);
+    && !looksSecret(block.replace(LOWERCASE_NAME, ""));
 }
 
 function neutralize(text: string): string {
