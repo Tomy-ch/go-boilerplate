@@ -7,13 +7,14 @@
  * そこへ寄せ直します。ADR-0010 が「several windows may belong to one issue」と言う "issue" は
  * この単位です。
  *
- * 畳んだ大元は閉じますが、**着地とは区別します**。`reevaluations` は「クローズ＝改善が着地した」
+ * 畳んだ大元は閉じますが、**着地とは区別します**。`reevaluations` は「`completed` のクローズ＝改善が着地した」
  * を合図に使っており、集計しただけの Issue が着地に見えると測り直しが空振りするためです。
  * 区別は GitHub の close reason で付けます——畳んだ側は `duplicate`、人が片付けたと宣言した
  * 側だけが `completed`。
  */
 
 import { BODY_SECTIONS, IMPROVEMENT_SECTION, type Observation } from "./issue";
+import type { FindingKind } from "./score";
 
 /** 統合 Issue に付けるラベル。`feedback` と混ざらないよう別名にする。 */
 export const INTEGRATION_LABEL = "feedback-integration";
@@ -24,6 +25,7 @@ export const ROLLED_UP_REASON = "duplicate";
 /** 畳む対象になった 1 件。 */
 export type RollupSource = {
   readonly number: number;
+  readonly kinds: readonly FindingKind[];
   readonly observation: Observation;
   readonly sections: Readonly<Record<string, string>>;
 };
@@ -34,18 +36,28 @@ export type Concern = {
   readonly body: string;
   /** この関心の根拠になった Feedback Issue の番号。 */
   readonly sources: readonly number[];
+  /** この関心の分類。根拠の Feedback Issue のどれかが持つものに限る。 */
+  readonly kinds: readonly FindingKind[];
 };
 
 const SOURCES_LINE = /^sources:\s*(.*)$/;
+const KINDS_LINE = /^kinds:\s*(.*)$/;
 const EVIDENCE_HEADING = "## 根拠";
 
 export function hasFinding(text: string | undefined): text is string {
   return text !== undefined && text !== "" && !text.startsWith("該当なし");
 }
 
-/** 改善提案があり、空文字でも「該当なし」で始まる文でもない Feedback Issue を選ぶ。 */
-export function rollupTargets(sources: readonly RollupSource[]): RollupSource[] {
-  return sources.filter((s) => hasFinding(s.sections[IMPROVEMENT_SECTION]));
+/** 改善提案があり、空文字でも「該当なし」で始まる文でもない Feedback Issue を、分類の有無で分ける。 */
+export function rollupTargets(sources: readonly RollupSource[]): {
+  readonly targets: RollupSource[];
+  readonly unclassified: RollupSource[];
+} {
+  const found = sources.filter((s) => hasFinding(s.sections[IMPROVEMENT_SECTION]));
+  return {
+    targets: found.filter((s) => s.kinds.length > 0),
+    unclassified: found.filter((s) => s.kinds.length === 0),
+  };
 }
 
 /**
@@ -65,7 +77,7 @@ export function buildConcernPrompt(targets: readonly RollupSource[]): string {
     "",
   ];
   for (const t of targets) {
-    lines.push(`## Feedback #${t.number}`);
+    lines.push(`## Feedback #${t.number}`, `分類: ${t.kinds.join(", ")}`);
     if (t.observation.branch !== undefined) lines.push(`ブランチ: ${t.observation.branch}`);
     for (const name of BODY_SECTIONS) {
       const text = t.sections[name];
@@ -82,6 +94,7 @@ export function buildConcernPrompt(targets: readonly RollupSource[]): string {
     "",
     "## <関心を一行で言い表した見出し>",
     "sources: <根拠にした Feedback Issue の番号をカンマ区切りで>",
+    "kinds: <その関心の分類をカンマ区切りで。根拠にした Issue の「分類」にあるものから 1 つ以上>",
     "<その関心の説明と、取りうる対応。日本語で>",
     "",
     "書き方:",
@@ -98,20 +111,30 @@ export function buildConcernPrompt(targets: readonly RollupSource[]): string {
  * @remarks
  * `sources` を持たない見出しは捨てます。根拠の無い関心は、後から「なぜこれが挙がったか」を
  * 辿れず、大元を閉じる根拠にもなりません。既知の番号だけを残すのも同じ理由です。
+ *
+ * 根拠が裏付ける分類の無い関心は、捨てずに全体を失敗させます。捨てると、根拠を共有する別の関心が
+ * その大元を閉じ、捨てた関心がどこにも残らないためです。
  */
-export function parseConcerns(output: string, known: readonly number[]): Concern[] {
-  const valid = new Set(known);
+export function parseConcerns(output: string, known: readonly Pick<RollupSource, "number" | "kinds">[]): Concern[] {
+  const valid = new Set(known.map(({ number }) => number));
   const concerns: Concern[] = [];
   let title: string | undefined;
   let sources: number[] = [];
+  let named: string[] = [];
   let buffer: string[] = [];
 
   const flush = () => {
     const body = buffer.join("\n").trim();
     const kept = sources.filter((n) => valid.has(n));
-    if (title !== undefined && kept.length > 0) concerns.push({ title, body, sources: kept });
+    if (title !== undefined && kept.length > 0) {
+      const supported = known.filter(({ number }) => kept.includes(number)).flatMap(({ kinds }) => kinds);
+      const kinds = [...new Set(supported)].filter((kind) => named.includes(kind));
+      if (kinds.length === 0) throw new Error(`統合: 根拠が裏付ける分類の無い関心があります: ${title}`);
+      concerns.push({ title, body, sources: kept, kinds });
+    }
     title = undefined;
     sources = [];
+    named = [];
     buffer = [];
   };
 
@@ -129,6 +152,11 @@ export function parseConcerns(output: string, known: readonly number[]): Concern
         .split(",")
         .map((s) => Number(s.trim().replace(/^#/, "")))
         .filter((n) => Number.isInteger(n));
+      continue;
+    }
+    const kind = KINDS_LINE.exec(line.trim());
+    if (kind !== null && title !== undefined) {
+      named = (kind[1] as string).split(",").map((s) => s.trim());
       continue;
     }
     if (title !== undefined) buffer.push(line);

@@ -22,25 +22,32 @@ export type FindingKind =
   | "ci"
   | "developer-experience";
 
+/**
+ * Issue のクローズ。開いたままなら、どちらも `undefined`。
+ *
+ * @remarks
+ * 着地に数えるのは close reason が `completed` のものだけです。週次の統合が畳んだ Issue（`duplicate`）を
+ * 含め、ほかの理由で閉じたものは着地ではありません。
+ */
+type Closure = {
+  /** Issue が閉じられた epoch(秒)。 */
+  readonly resolvedAt?: number;
+  /** GitHub の close reason。 */
+  readonly closeReason?: string;
+};
+
+/** PR の作成と merge の epoch(秒)。merge されていなければ `mergedAt` は `undefined`。 */
+export type PullRequestTimes = { readonly createdAt: number; readonly mergedAt?: number };
+
 /** 集計に載せる 1 件の Feedback Issue。 */
-export type FeedbackIssue = {
+export type FeedbackIssue = Closure & {
   readonly number: number;
   readonly kinds: readonly FindingKind[];
   readonly observation: Observation;
   /** Issue が作られた epoch(秒)。窓の `openedAt` とは別物で、こちらは所見が記録された時刻。 */
   readonly createdAt?: number;
-  /** Issue が閉じられた epoch(秒)。開いたままなら `undefined`。 */
-  readonly resolvedAt?: number;
-  /**
-   * 「片付いた」として閉じられたか。
-   *
-   * @remarks
-   * クローズには 2 つの意味があります。人が「この所見は片付いた」と宣言した場合と、週次の
-   * 統合が関心へ畳んだ場合です。後者を着地に数えると、集計しただけの Issue が全部「効果を
-   * 測るべき改善」に見え、測り直しが空振りします。GitHub の close reason で区別し、
-   * `completed` だけを着地として扱います。
-   */
-  readonly completed?: boolean;
+  /** この窓の PR の、GitHub 上の時刻。PR が 1 つに定まらなければ `undefined`。 */
+  readonly pullRequest?: PullRequestTimes;
   /** 本文の H2 節。読解が無ければ空。 */
   readonly sections?: Readonly<Record<string, string>>;
 };
@@ -106,10 +113,10 @@ export type Cluster = {
   readonly impact: number;
   /** 人間の介入。中断の合計。 */
   readonly humanIntervention: number;
-  /** 同じ分類で 2 件以上に跨って現れたかを表す 0/1。 */
+  /** {@link Cluster.isRecurring} を 0/1 にした、スコアの要素。 */
   readonly recurrence: number;
   readonly score: number;
-  /** 分類済みの同じクラスタに複数の Issue があれば反復事象。 */
+  /** 分類済みのクラスタに Issue が 2 件以上あれば反復事象。 */
   readonly isRecurring: boolean;
 };
 
@@ -131,23 +138,23 @@ export function failureRate(observation: Observation): number | undefined {
  * PR が開いてからマージされるまでの秒。観測できなければ `undefined`。
  *
  * @remarks
- * 実装が速くてもマージが遅ければリードタイムは縮みません。実装時間と並べて出すために、
- * フェーズから待ち時間だけを取り出します。
+ * 両端とも GitHub の時刻から取ります（ADR-0010 (development-window-as-feedback-unit)）。
+ * 実装時間との比較は {@link waitDominated}。
  */
-export function mergeWaitSec(observation: Observation): number | undefined {
-  return observation.phases.find((p) => p.from === "prOpenedAt" && p.to === "mergedAt")?.sec;
+export function mergeWaitSec({ pullRequest }: Pick<FeedbackIssue, "pullRequest">): number | undefined {
+  return pullRequest?.mergedAt === undefined ? undefined : pullRequest.mergedAt - pullRequest.createdAt;
 }
 
 /**
- * クラスタリングの鍵。
+ * クラスタリングの鍵。分類が複数あれば、そのすべてに属する。
  *
  * @remarks
  * 分類ラベルが付いていればそれを鍵にし、無ければ `unclassified` にまとめます。意味による
  * クラスタリングはここでは行いません（`docs/design/closed-loop.md`
  * 「Deterministic first, model second」）。
  */
-export function clusterKey(issue: Pick<FeedbackIssue, "kinds">): string {
-  return issue.kinds.length === 0 ? UNCLASSIFIED : [...issue.kinds].sort((a, b) => a.localeCompare(b)).join("+");
+export function clusterKeys(issue: Pick<FeedbackIssue, "kinds">): readonly string[] {
+  return issue.kinds.length === 0 ? [UNCLASSIFIED] : issue.kinds;
 }
 
 /**
@@ -160,8 +167,7 @@ export function clusterKey(issue: Pick<FeedbackIssue, "kinds">): string {
 export function clusterIssues(issues: readonly FeedbackIssue[], weights: Weights = DEFAULT_WEIGHTS): Cluster[] {
   const groups = new Map<string, FeedbackIssue[]>();
   for (const issue of issues) {
-    const key = clusterKey(issue);
-    groups.set(key, [...(groups.get(key) ?? []), issue]);
+    for (const key of clusterKeys(issue)) groups.set(key, [...(groups.get(key) ?? []), issue]);
   }
 
   const clusters: Cluster[] = [];
@@ -201,7 +207,7 @@ export function waitDominated(issues: readonly FeedbackIssue[]): number[] {
   const prOpened = MARK_ORDER.indexOf("prOpenedAt");
   return issues
     .filter((i) => {
-      const wait = mergeWaitSec(i.observation);
+      const wait = mergeWaitSec(i);
       if (wait === undefined) return false;
       const work = i.observation.phases.filter((p) => {
         const from = MARK_ORDER.indexOf(p.from);
@@ -226,112 +232,131 @@ export const REEVALUATION_DAYS = 14;
 
 /** 着地した改善 1 件と、その後の再発。 */
 export type Reevaluation = {
-  /** 対象のクラスタ鍵。 */
-  readonly key: string;
-  /** 着地の合図になった Issue。同じ鍵のうち最後に閉じられたもの。 */
+  /** 対象の分類。 */
+  readonly key: FindingKind;
+  /** 着地の合図になった Issue。同じ分類のうち最後に完了したもの。 */
   readonly landedIssue: number;
   /** その Issue が閉じられた epoch(秒)。 */
   readonly landedAt: number;
-  /** 着地後に同じ鍵で新しく作られた Issue。 */
+  /** 着地から {@link REEVALUATION_DAYS} 日の間に、同じ分類で新しく作られた Issue。 */
   readonly recurred: readonly number[];
+  /** その期間より後に、同じ分類で新しく作られた Issue。 */
+  readonly recurredLater: readonly number[];
   /** 測り直しの時期が来ているか。来ていなければ、再発が無くても判定材料にならない。 */
   readonly due: boolean;
 };
 
-export type IntegrationCompletion = {
+/** 統合 Issue 1 件。 */
+export type IntegrationIssue = Closure & {
   readonly number: number;
   readonly sources: readonly number[];
   readonly kinds: readonly FindingKind[];
-  readonly createdAt: number;
-  readonly completedAt?: number;
 };
 
-type Landing = { number: number; at: number };
+type RawClosure = { readonly state: string; readonly closedAt?: number; readonly stateReason: string | null };
 
-function integrationLandings(
-  issues: readonly FeedbackIssue[], integrations: readonly IntegrationCompletion[], asOf: number,
-): Map<string, Landing> {
+export function closureOf({ state, closedAt, stateReason }: RawClosure): Closure {
+  return state === "closed" ? { resolvedAt: closedAt, closeReason: stateReason ?? undefined } : {};
+}
+
+export function requireCloseReasons(issues: readonly (RawClosure & { readonly number: number })[]): void {
+  const unknown = issues.filter(({ state, stateReason }) => state === "closed" && !stateReason);
+  if (unknown.length > 0) {
+    throw new Error(`閉じた理由の無い Issue があります: ${unknown.map(({ number }) => `#${number}`).join(" ")}`);
+  }
+}
+
+/** 集計終端までに閉じられた Issue の内訳。 */
+export type ClosureSummary = {
+  /** 完了として閉じられた件数。 */
+  readonly completed: number;
+  /** 完了のうち、分類から着地を決められず、再発と比べられないもの。 */
+  readonly incomparable: readonly number[];
+  /** 完了のほかの理由で閉じられた件数。鍵は close reason。 */
+  readonly otherwise: Readonly<Record<string, number>>;
+};
+
+type Completion = { readonly number: number; readonly at: number; readonly kinds: readonly FindingKind[] };
+
+function completedAt({ resolvedAt, closeReason }: Closure, asOf: number): number | undefined {
+  return closeReason === "completed" && resolvedAt !== undefined && resolvedAt <= asOf ? resolvedAt : undefined;
+}
+
+function completions(
+  issues: readonly FeedbackIssue[], integrations: readonly IntegrationIssue[], asOf: number,
+): Completion[] {
   const byNumber = new Map(issues.map((issue) => [issue.number, issue]));
-  const eligible = integrations.filter(({ createdAt }) => createdAt <= asOf);
-  const destinationCount = new Map<number, number>();
-  for (const { sources } of eligible) {
-    for (const source of new Set(sources)) {
-      destinationCount.set(source, (destinationCount.get(source) ?? 0) + 1);
-    }
-  }
-
-  const landings = new Map<string, Landing>();
-  for (const { number, sources, kinds, completedAt } of eligible) {
-    if (completedAt === undefined || completedAt > asOf) continue;
-    const evidence = sources.map((source) => {
+  const direct = issues.flatMap((issue) => {
+    const at = completedAt(issue, asOf);
+    return at === undefined ? [] : [{ number: issue.number, at, kinds: issue.kinds }];
+  });
+  const integrated = integrations.flatMap((integration) => {
+    const at = completedAt(integration, asOf);
+    if (at === undefined) return [];
+    const supported = new Set(integration.sources.flatMap((source) => {
       const issue = byNumber.get(source);
-      return issue?.createdAt !== undefined && issue.createdAt <= completedAt ? issue : undefined;
-    });
-    const marked = clusterKey({ kinds });
-    let key = marked;
-    if (marked === UNCLASSIFIED) {
-      const kind = evidence[0]?.kinds[0];
-      if (kind === undefined || !evidence.every((issue) => issue?.kinds.length === 1 && issue.kinds[0] === kind) ||
-          sources.some((source) => destinationCount.get(source) !== 1)) continue;
-      key = kind;
-    } else if (!evidence.some((issue) => issue !== undefined && clusterKey(issue) === marked)) continue;
+      return issue?.createdAt !== undefined && issue.createdAt <= at ? issue.kinds : [];
+    }));
+    return [{ number: integration.number, at, kinds: integration.kinds.filter((kind) => supported.has(kind)) }];
+  });
+  return [...direct, ...integrated];
+}
 
-    const previous = landings.get(key);
-    if (previous === undefined || completedAt > previous.at ||
-        (completedAt === previous.at && number < previous.number)) {
-      landings.set(key, { number, at: completedAt });
-    }
+export function closureSummary(
+  issues: readonly FeedbackIssue[], asOf: number, integrations: readonly IntegrationIssue[] = [],
+): ClosureSummary {
+  const completed = completions(issues, integrations, asOf);
+  const otherwise: Record<string, number> = {};
+  for (const { resolvedAt, closeReason } of [...issues, ...integrations]) {
+    if (resolvedAt === undefined || resolvedAt > asOf || closeReason === undefined || closeReason === "completed") continue;
+    otherwise[closeReason] = (otherwise[closeReason] ?? 0) + 1;
   }
-  return landings;
+  return {
+    completed: completed.length,
+    incomparable: completed.filter(({ kinds }) => kinds.length === 0).map(({ number }) => number).sort((a, b) => a - b),
+    otherwise,
+  };
 }
 
 /**
- * 着地した改善を、その後の再発と並べて返す。
+ * 着地した改善を、その後の再発と並べて返す。分類が複数ある Issue は、そのすべてで数える。
  *
  * @remarks
- * 「着地」の合図は Feedback Issue のクローズです（`docs/design/closed-loop.md`
+ * 「着地」の合図は Feedback Issue か統合 Issue の完了です（`docs/design/closed-loop.md`
  * 「What the loop may not do」）。
  *
- * `unclassified` は除きます。何についての所見か分かっていない以上、「同じものが再発したか」に
+ * 分類の無い Issue は除きます。何についての所見か分かっていない以上、「同じものが再発したか」に
  * 答えられないためです。
  *
  * 判定はしません。再発の件数と、測り直しの時期が来たかを並べるだけです。
  */
 export function reevaluations(
-  issues: readonly FeedbackIssue[], asOf: number, integrations: readonly IntegrationCompletion[] = [],
+  issues: readonly FeedbackIssue[], asOf: number, integrations: readonly IntegrationIssue[] = [],
 ): Reevaluation[] {
-  const byKey = new Map<string, FeedbackIssue[]>();
-  for (const issue of issues) {
-    const key = clusterKey(issue);
-    if (key === UNCLASSIFIED || (issue.createdAt !== undefined && issue.createdAt > asOf)) continue;
-    byKey.set(key, [...(byKey.get(key) ?? []), issue]);
+  const landings = new Map<FindingKind, Completion>();
+  for (const completion of completions(issues, integrations, asOf)) {
+    for (const kind of completion.kinds) {
+      const latest = landings.get(kind);
+      if (latest === undefined || completion.at > latest.at ||
+          (completion.at === latest.at && completion.number < latest.number)) landings.set(kind, completion);
+    }
   }
 
-  const rollups = integrationLandings(issues, integrations, asOf);
-  const out: Reevaluation[] = [];
-  for (const [key, group] of byKey) {
-    const direct = group
-      .filter((i): i is FeedbackIssue & { resolvedAt: number } =>
-        i.resolvedAt !== undefined && i.resolvedAt <= asOf && i.completed === true)
-      .sort((a, b) => b.resolvedAt - a.resolvedAt)[0];
-    const rollup = rollups.get(key);
-    const landed = direct !== undefined && (rollup === undefined || direct.resolvedAt >= rollup.at)
-      ? { number: direct.number, at: direct.resolvedAt } : rollup;
-    if (landed === undefined) continue;
-
-    const recurred = group
-      .filter((i) => i.createdAt !== undefined && i.createdAt > landed.at)
+  const out = [...landings].map(([key, { number, at }]): Reevaluation => {
+    const end = at + REEVALUATION_DAYS * 86_400;
+    const createdWithin = (from: number, to: number) => issues
+      .filter((i) => i.kinds.includes(key) && i.createdAt !== undefined && i.createdAt > from && i.createdAt <= to)
       .map((i) => i.number)
       .sort((a, b) => a - b);
-
-    out.push({
+    return {
       key,
-      landedIssue: landed.number,
-      landedAt: landed.at,
-      recurred,
-      due: asOf >= landed.at + REEVALUATION_DAYS * 86_400,
-    });
-  }
+      landedIssue: number,
+      landedAt: at,
+      recurred: createdWithin(at, Math.min(end, asOf)),
+      recurredLater: createdWithin(end, asOf),
+      due: asOf >= end,
+    };
+  });
 
   return out.sort((a, b) => b.recurred.length - a.recurred.length || a.key.localeCompare(b.key));
 }
