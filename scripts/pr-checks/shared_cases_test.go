@@ -1,8 +1,10 @@
 package main
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json/jsontext"
 	"encoding/json/v2"
-	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -13,9 +15,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// sharedCasesDigest は、shared-cases.json を jq -S -c . で整えた出力の sha256 です。
+// 例を直すときは revision を上げ、共有するすべてのリポジトリで、例とこの値を同じにします。
+const sharedCasesDigest = "053da6921f3065a7d3e576912324df73bb88fa2e8b9f0b1feaecf3c2738eb6c7"
+
 // sharedCases は、同じ判定の gate を持つほかのリポジトリと共有するテスト例です。時刻は gate の起動からの秒数です。
-// 直すときは revision を上げ、共有するすべてのリポジトリで同じ内容にします。写しのずれはこのテストでは見つからないため、
-// jq -S -c . の出力の sha256 で比べます。
 type sharedCases struct {
 	Revision int             `json:"revision"`
 	Titles   []sharedTitle   `json:"titles"`
@@ -77,8 +81,13 @@ func readSharedCases(t *testing.T) sharedCases {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join("testdata", "shared-cases.json"))
 	require.NoError(t, err)
+	canonical := jsontext.Value(raw)
+	require.NoError(t, canonical.Canonicalize())
+	digest := sha256.Sum256(append(canonical, '\n'))
+	require.Equal(t, sharedCasesDigest, hex.EncodeToString(digest[:]))
+
 	var cases sharedCases
-	require.NoError(t, json.Unmarshal(raw, &cases, json.RejectUnknownMembers(true)))
+	require.NoError(t, json.Unmarshal(canonical, &cases, json.RejectUnknownMembers(true)))
 	return cases
 }
 
@@ -108,7 +117,7 @@ func sharedDeclarations(t *testing.T, checks []declaredCheck) *declarations {
 func (s sharedGate) state(elapsed time.Duration) pullRequestState {
 	state := openState()
 	state.HeadSHA = s.Pull.Head
-	if elapsed > firstPoll {
+	if elapsed >= firstPoll+pollInterval {
 		state.HeadSHA = s.PullBeforePass.Head
 	}
 	for _, change := range s.BaseChanges {
@@ -134,6 +143,7 @@ func (s sharedGate) runsFor(head string) []workflowRun {
 }
 
 // verdict は、gate を実際の間隔で問い合わせさせ、起動から Elapsed 秒までに出た判定を共有する語で返します。
+// 問い合わせが Elapsed 秒ちょうどにも来るように、最初の待ちを始める時刻をずらします。
 // それより後に出た判定は、その時点では決まっていないので pending です。
 func (s sharedGate) verdict(t *testing.T) string {
 	t.Helper()
@@ -161,15 +171,17 @@ func (s sharedGate) verdict(t *testing.T) string {
 		}
 	}
 
+	limit := time.Duration(s.Elapsed) * time.Second
+	fake.current = testStart.Add((limit - firstPoll) % pollInterval)
 	got, err := g.wait(t.Context())
-	switch {
-	case fake.current.Sub(testStart) > time.Duration(s.Elapsed)*time.Second:
-		return "pending"
-	case errors.Is(err, errPullRequestMoved):
-		return "moved"
+	if err != nil {
+		require.ErrorIs(t, err, errPullRequestMoved)
 	}
-	require.NoError(t, err)
 	switch {
+	case fake.current.Sub(testStart) > limit:
+		return "pending"
+	case err != nil:
+		return "moved"
 	case len(got.failed) > 0:
 		return "failed"
 	case len(got.missing) > 0:
