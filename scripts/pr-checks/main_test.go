@@ -14,8 +14,8 @@ const (
 	errWD checkError = "getwd failed"
 
 	testDeclaration = `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [".github/workflows/a.yaml"]}]}`
-	syncedWorkflow  = runNameLine + "\non:\n  pull_request:\n    paths:\n      - '.github/workflows/a.yaml'\n\n" + testConcurrency
-	driftedWorkflow = "on:\n  pull_request:\n    paths:\n      - 'go.mod'\n\n" + testConcurrency
+	syncedWorkflow  = runNameLine + "\non:\n  pull_request:\n    paths:\n      - '.github/workflows/a.yaml'\n  workflow_dispatch:\n\n" + testConcurrency
+	driftedWorkflow = "on:\n  pull_request:\n    paths:\n      - 'go.mod'\n  workflow_dispatch:\n\n" + testConcurrency
 )
 
 func newTestRepo(t *testing.T, declaration string, workflows map[string]string) string {

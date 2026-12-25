@@ -185,7 +185,7 @@ func Test_client_listRuns(t *testing.T) {
 		t.Run("読めた run と GitHub の言う総数を返す", func(t *testing.T) {
 			t.Parallel()
 			c, _ := newTestClient(t, pullsHandler(`{"total_count":5,"workflow_runs":[{"id":11}]}`))
-			runs, total, err := c.listRuns(t.Context(), headSHA)
+			runs, total, err := c.listRuns(t.Context(), "pull_request", headSHA)
 			require.NoError(t, err)
 			assert.Len(t, runs, 1)
 			assert.Equal(t, 5, total)
@@ -204,7 +204,7 @@ func Test_client_listRuns(t *testing.T) {
 				}
 				pagedRuns(pageSize+1)(w, r)
 			})
-			_, _, err := c.listRuns(t.Context(), headSHA)
+			_, _, err := c.listRuns(t.Context(), "pull_request", headSHA)
 			require.ErrorIs(t, err, errAPI)
 		})
 	})
@@ -501,6 +501,14 @@ func Test_client_attempt(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, 3*time.Second, wait)
 			assert.Equal(t, 1, got["value"])
+		})
+
+		t.Run("本文の無い成功を失敗と扱わない", func(t *testing.T) {
+			t.Parallel()
+			c, _ := newTestClient(t, respond(http.StatusNoContent, "", nil))
+			wait, err := c.attempt(t.Context(), http.MethodPost, c.apiURL, nil, &struct{}{})
+			require.NoError(t, err)
+			assert.Zero(t, wait)
 		})
 	})
 
