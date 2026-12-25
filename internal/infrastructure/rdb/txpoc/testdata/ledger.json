@@ -1,5 +1,5 @@
 {
-  "baseCommit": "f06daf655b0eddb297fc8e7d38d92e50c928aa4f",
+  "baseCommit": "f06daf655b0e",
   "source": "database/dml/**/*.sql",
   "extraction": "行頭の '-- name: <名前> <種別>'。照合のキーは (file, name)",
   "categoryRule": "database/dml/system_cqrs/** は M2、それ以外は M1",
