@@ -169,7 +169,7 @@ describe("sessionFactsFor", () => {
       expect(read({ codexTranscript: active })).toBeUndefined();
     });
 
-    it("圧縮済みの記録は文字列の上限までしか展開しない", () => {
+    it("圧縮済みの記録は文字列の上限を指定して展開する", () => {
       compress(writeCodex(active, checkout));
       const decompress = vi.spyOn(zlib, "zstdDecompressSync");
       expect(read({ codexTranscript: active })?.facts.prompts).toBe(1);
