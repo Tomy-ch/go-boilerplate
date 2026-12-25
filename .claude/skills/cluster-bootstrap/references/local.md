@@ -25,8 +25,8 @@ own them; this file says which command, path or document plays each part here.
 | --- | --- |
 | *Where you may stop* | The *Stop points* and *Trip-wires* below, and the closed list in `.claude/skills/impl-issue/SKILL.md` |
 | *Stop points* | The list below |
-| *Trip-wires* | The rows marked **Halt** in `.claude/skills/impl-issue/SKILL.md` Step 4: 1′, 2, 3 and 4. They reach the owner The owner's answer to that event resumes the work, for that event only. What no answer crosses is under *Owner's manual steps* |
-| *Everything else* | A choice that matches neither list. The worker decides it and records it in the PR When it is unclear whether something matches a list, it does: raise it |
+| *Trip-wires* | The rows marked **Halt** in `.claude/skills/impl-issue/SKILL.md` Step 4: 1′, 2, 3 and 4. They reach the owner. The owner's answer to that event resumes the work, for that event only. What no answer crosses is under *Owner's manual steps* |
+| *Everything else* | A choice that matches neither list. The worker decides it and records it in the PR. When it is unclear whether something matches a list, it does: raise it |
 | *What to recommend* | *What to Recommend* |
 | *Review arrangement* | *Review Phase Protocol* |
 | *A response to review is itself unreviewed* | No section in `AGENTS.md`. The rule is in the common `references/review.md` of `/cluster-worker` |
@@ -63,7 +63,9 @@ verification nor says why no HTTP path changes. The lead approves plans, but rai
 4. It settles a design, domain or policy question that the issue left open, or adopts something the issue or an ADR rejected.
 
 **While the owner is away, merge nothing.** Keep verifying and stacking, and prepare the batch question for their return.
-「進めておいて」 approves neither a merge nor anything in *Stop points*. Every row below that says "Stays with the owner", and every
+「進めておいて」 alone approves neither a merge nor anything in *Stop points*. When the owner's words name
+merging, that is the exception under *Stop points*: it covers the PRs they name or that are already in progress, once every check in
+the merge queue has passed, and nothing else in the list. Every row below that says "Stays with the owner", and every
 standing-answer row the owner did not answer, also waits. The proxy decides none of them.
 
 ## Workspace
@@ -167,7 +169,7 @@ finished issues*. The others are not.
 | `/impl-issue` Step 8 | Runtime verification cannot run | The lead chooses between the two alternatives of that step |
 | `/impl-issue` Step 8 | Runtime verification failed | The worker fixes it. If the fix changes the plan, it stays with the owner. Nothing waives the check |
 | Review | Skipping a review on a change that is not small | Stays with the owner, with the estimated return of each skill |
-| Review | Rejecting a finding, or fixing it another way than proposed | Stays with the owner (trip-wire 4) |
+| Review | Rejecting a finding, or fixing it another way than proposed | Stays with the owner (trip-wire 4), unless the owner left light findings to the lead for this cluster. A finding of medium weight or above, and any security finding, always stays with the owner |
 | `/impl-review` | Inline comments on the PR | Standing answer: post them |
 | `/settle-comments` | A move that writes to a document | Stays with the owner |
 | `/resolve-merge` | A conflict in implementation code it hands back | The lead, when both sides' intent plainly survives. Otherwise stays with the owner |
@@ -190,7 +192,7 @@ finished issues*. The others are not.
   into the ledger as the approved plan.
 - The option to see the full text first applies to every governing document, not only to ADRs.
 - The test policy is `docs/testing-conventions.md` and the Test Strategy of the README nearest to the code.
-- `/test-review` reads Go tests only. When the changed tests are in another language, write 「対象なし」, have `/impl-review` check
+- `/test-review` reads Go tests only. When the changed tests are in another language, write 「対象なし（Go のテストの変更が無い）」, have `/impl-review` check
   whether they would catch a regression, and say so in the PR.
 - The check `/manage-skill` owns is `make ai-md-skill-lint`. The Markdown and reference checks are `make ai-md-lint` and
   `make ai-md-doc-ref-lint`.
@@ -226,16 +228,17 @@ issue の紐付け: <確認済み | 保留（理由）>
 
 The worker, before its report:
 
-1. Close and send this checkout's observations. The command can exit 0 with nothing sent, so read its log. If it did not send, copy
-   `tmp/closed-loop/` beside the other records and say so in the report. Do not install a missing runner.
+1. Close this session's window and send the observations. Closed windows sit in the clone's git common directory, so another checkout
+   can still send them. What goes with this worktree is its own `tmp/closed-loop/`, the marks a sandbox left there. The command can
+   exit 0 with nothing sent, so judge by that directory and not by the log. Do not install a missing runner.
 
    ```sh
    .agents/closed-loop/marks.sh closedAt
    make ai-closed-loop-send
    ```
 
-Judge by the directory, not by the log: if `tmp/closed-loop/` still holds an unsent window or a staged mark after the send, copy it
-beside the other records and confirm the copy with `diff -r`. It is a record, not a tool workspace, so `保存対象なし` may not be
+If `tmp/closed-loop/` still holds staged marks after the send, copy it beside the other records, confirm the copy with `diff -r`, and
+say so in the report. It is a record, not a tool workspace, so `保存対象なし` may not be
 reported while it is there.
 
 The lead follows *Workspace* to remove the worktree. Before the owner removes the lead's own worktree, the lead copies the ledger

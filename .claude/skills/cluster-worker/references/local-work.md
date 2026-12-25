@@ -26,8 +26,8 @@ unless the owner approved more. The order is: a written plan if the first instru
 ## 4. When to open the PR
 
 Once the branch has a commit worth showing, the worker may push it and open the draft early, so that CI runs the tests that do not
-run locally. Write the PR into the run record as soon as it exists, and tell the lead its number. The reviews still come before
-`merge 可`.
+run locally. Write the PR into the run record as soon as it exists, and tell the lead its number. The reviews, and
+runtime verification when an HTTP path changed, still come before `merge 可`.
 
 ## 5. What an override cannot do
 
