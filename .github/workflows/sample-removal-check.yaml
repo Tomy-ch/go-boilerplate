@@ -30,7 +30,7 @@ on:
       - 'mise.tool.toml'
       - 'env/.env'
       - 'env/.env.ci'
-      - '.github/pr-checks.toml'
+      - '.github/settings/checks.json'
 
 permissions:
   contents: read

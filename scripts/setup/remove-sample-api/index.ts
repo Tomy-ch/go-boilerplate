@@ -8,6 +8,7 @@ import path from "node:path";
 import { BASELINE_PATH, scanRepository } from "../../marker-baseline/scan";
 import { listFilesRecursive, toAbsolutePath, toRelativePath, updateFile } from "../lib/file-utils";
 import { ROOT_DIR, type SetupOptions, newSetupCommand } from "../lib/runtime";
+import { dropWorkflowDeclarations } from "../lib/workflow-declarations";
 import {
   emptyDirectoryCandidates,
   isScanTarget,
@@ -129,7 +130,12 @@ function stripMarkerFiles(dryRun: boolean): StrippedFile[] {
   return changed;
 }
 
-function report({ deleted, missing }: DeletionResult, stripped: StrippedFile[], dryRun: boolean): void {
+function report(
+  { deleted, missing }: DeletionResult,
+  stripped: StrippedFile[],
+  undeclared: readonly string[],
+  dryRun: boolean,
+): void {
   const label = dryRun ? "【Dry Run】削除対象" : "削除完了";
 
   console.log(`\n${label}: ${deleted.length} パス`);
@@ -156,6 +162,10 @@ function report({ deleted, missing }: DeletionResult, stripped: StrippedFile[], 
   );
   for (const item of stripped) {
     console.log(`  - ${item.relativePath} (${item.removedLines} 行)`);
+  }
+
+  for (const relativePath of undeclared) {
+    console.log(`  - ${relativePath}（消した workflow の宣言）`);
   }
 }
 
@@ -215,7 +225,11 @@ function run({ dryRun }: SetupOptions): void {
   // ファイル削除前に中断できる（削除済み・マーカー未除去の半端な状態を避ける）。
   const stripped = stripMarkerFiles(dryRun);
   const deletion = deletePaths(dryRun);
-  report(deletion, stripped, dryRun);
+  const undeclared = dropWorkflowDeclarations(
+    Object.values(SAMPLE_DOMAINS).flatMap((def) => def.paths),
+    dryRun,
+  );
+  report(deletion, stripped, undeclared, dryRun);
 
   const buildHint = `make ${BUILD_STEPS.join(" ")}`;
   if (dryRun) {
@@ -252,6 +266,7 @@ program
 動作:
   1. manifest（scripts/setup/remove-sample-api/sample-manifest.ts）の宣言パスを丸ごと削除
   2. 共有ファイル（DI 4 ファイル + openapi.yaml）の sample-api マーカー行を除去
+  3. 削除した workflow の宣言を除去
 
 削除後は ${BUILD_STEPS.map((s) => `make ${s}`).join(" → ")} で再生成・整形・検証してください
 （このスクリプトは Go ツールチェーンを持たない node_tool_runner で動くため再生成は行いません。

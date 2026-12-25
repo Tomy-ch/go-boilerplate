@@ -59,7 +59,7 @@ describe("SELF_DESTRUCT_PATHS", () => {
     it("消す workflow の宣言が現物に存在する", () => {
       expect(SELF_DESTRUCT_PATHS).toContain(".github/workflows/doc-language-removal-check.yaml");
       expect(readRepoFile(".github/egress.toml")).toContain('[job."doc-language-removal-check.yaml:');
-      expect(readRepoFile(".github/pr-checks.toml")).toContain('[check."doc-language-removal-check.yaml"]');
+      expect(readRepoFile(".github/settings/checks.json")).toContain('"workflow": "doc-language-removal-check.yaml"');
     });
   });
 });

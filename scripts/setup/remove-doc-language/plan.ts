@@ -61,6 +61,7 @@ const MARKED_EXTENSIONS: readonly string[] = [
  * 誰も直さないまま作成先へ渡る。
  */
 const MARKED_FILES: ReadonlySet<string> = new Set([
+  ".github/settings/checks.json",
   ".gitleaksignore",
   ".graphifyignore",
   "sonar-project.properties",

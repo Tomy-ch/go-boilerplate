@@ -45,7 +45,7 @@ on:
       - 'makefile'
       - 'docs/portal/manifest.yaml'
       - '**/*.md'
-      - '.github/pr-checks.toml'
+      - '.github/settings/checks.json'
       - 'scripts/pr-checks/**'
   workflow_dispatch:
 
