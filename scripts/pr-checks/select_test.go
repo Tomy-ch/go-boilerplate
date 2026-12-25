@@ -386,6 +386,33 @@ func Test_resolveChecks(t *testing.T) {
 			assert.Equal(t, selection{released: []string{"go.yaml"}}, got)
 		})
 
+		t.Run("PR の側に宣言が残っていても、待たないと決めた検査は待たない", func(t *testing.T) {
+			t.Parallel()
+			marked, err := resolveChecks(
+				mustParse(t, goRemovable), mustParse(t, goRemovable), map[string]bool{},
+				destination{branch: mainLine}, files,
+			)
+			require.NoError(t, err)
+			assert.Equal(t, selection{released: []string{"go.yaml"}}, marked)
+
+			promoted, err := resolveChecks(
+				mustParse(t, goOnly), mustParse(t, goOnly), map[string]bool{},
+				destination{branch: "develop", promotion: true}, files,
+			)
+			require.NoError(t, err)
+			assert.Equal(t, selection{promoted: []string{"go.yaml"}}, promoted)
+		})
+
+		t.Run("昇格でも、PR が足した検査は workflow が無くても待つ", func(t *testing.T) {
+			t.Parallel()
+			got, err := resolveChecks(
+				mustParse(t, docsOnly), mustParse(t, docsOnly+goOnly), map[string]bool{"docs.yaml": true},
+				destination{branch: "develop", promotion: true}, files,
+			)
+			require.NoError(t, err)
+			assert.Equal(t, selection{required: []string{"go.yaml"}}, got)
+		})
+
 		t.Run("昇格でも workflow が残っている検査は待つ", func(t *testing.T) {
 			t.Parallel()
 			got, err := resolveChecks(

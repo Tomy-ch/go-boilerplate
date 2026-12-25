@@ -124,8 +124,9 @@ func resolveChecks(
 		}
 	}
 	if proposed != nil {
+		decided := slices.Concat(selected.required, selected.released, selected.promoted)
 		for _, name := range proposed.names {
-			if proposed.checks[name].applies(to.branch, files) && !slices.Contains(selected.required, name) {
+			if proposed.checks[name].applies(to.branch, files) && !slices.Contains(decided, name) {
 				selected.required = append(selected.required, name)
 			}
 		}
