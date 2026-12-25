@@ -60,9 +60,6 @@ blockExoticSubdeps: true
 trustPolicy: no-downgrade
 # 公開から180日を過ぎた版は provenance 情報不足だけでは拒否しない。
 trustPolicyIgnoreAfter: 259200
-# provenance の後退も特定バージョンだけを一時的に例外化する（package@version 必須。パッケージ名だけの例外は禁止）。
-trustPolicyExclude:
-  - rollup@2.80.0 # 2026-08-21 以降に削除する。spectral が引く v2 系の保守リリースで、npm 時代の lockfile が解決していた版と同一。
 
 # ----- 依存の差し替え -----
 # pnpm は親子の直接辺しか指せないため、親ではなく「解決結果がこの版域に落ちたら」で書く。
@@ -111,3 +108,10 @@ overrides:
   # mermaid の宣言は ^0.16 だが、0.18 系の破壊的変更は CSS クラスの接頭辞化と内部 API だけで、
   # mermaid が呼ぶ renderToString には及ばない。
   "katex@<0.18.2": ">=0.18.2 <0.19"
+  # 深い入れ子や大量のノードによる CPU の浪費とスタックの枯渇（GHSA-42h4-gpjh-8xhf / 67qx-9g9r-35qr /
+  # qx47-vpjg-465w / f3vc-4w2g-4762 / 5pwf-qwq7-cwxj / pvqx-4ghw-x6gp）。htmlparser2 と css-select が引く。
+  # htmlparser2 の宣言は 3 系だが、修正版は 4 系にしか無い。4 系で消えた公開関数 findOneChild は、
+  # htmlparser2 からも、それを使う linkedom からも呼ばれない。
+  "domutils@<4.1.0": ">=4.1.0 <5"
+  # compat の template に渡すオプションからのコード実行（GHSA-mc5p-3gj7-h877）。mermaid が引く。
+  "es-toolkit@<1.53.1": ">=1.53.1 <2"
