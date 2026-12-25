@@ -151,16 +151,6 @@ func TestSettings_normalize(t *testing.T) {
 			assert.Equal(t, defaultReceiveBackoffMax, s.ReceiveBackoffMax)
 		})
 
-		t.Run("ReceiveBackoffInitial と ReceiveBackoffMax が負の場合は既定値に補完する", func(t *testing.T) {
-			t.Parallel()
-
-			s := Settings{ReceiveBackoffInitial: -1, ReceiveBackoffMax: -1}
-			s.normalize()
-
-			assert.Equal(t, defaultReceiveBackoffInitial, s.ReceiveBackoffInitial)
-			assert.Equal(t, defaultReceiveBackoffMax, s.ReceiveBackoffMax)
-		})
-
 		t.Run("MaxInFlight が Concurrency 未満の場合は Concurrency まで引き上げる", func(t *testing.T) {
 			t.Parallel()
 
@@ -240,6 +230,24 @@ func TestSettings_normalize(t *testing.T) {
 			s.normalize()
 
 			assert.Equal(t, defaultCircuitOpenBackoffMax, s.CircuitOpenBackoffMax)
+		})
+
+		t.Run("ReceiveBackoffInitial が 0 以下の場合は既定値に補完する", func(t *testing.T) {
+			t.Parallel()
+
+			s := Settings{ReceiveBackoffInitial: -1}
+			s.normalize()
+
+			assert.Equal(t, defaultReceiveBackoffInitial, s.ReceiveBackoffInitial)
+		})
+
+		t.Run("ReceiveBackoffMax が 0 以下の場合は既定値に補完する", func(t *testing.T) {
+			t.Parallel()
+
+			s := Settings{ReceiveBackoffMax: -1}
+			s.normalize()
+
+			assert.Equal(t, defaultReceiveBackoffMax, s.ReceiveBackoffMax)
 		})
 
 		t.Run("有効な値が指定されている場合はそのまま保持する", func(t *testing.T) {
@@ -1166,12 +1174,56 @@ func Test_run_triggerFatal(t *testing.T) {
 func Test_run_loop(t *testing.T) {
 	t.Parallel()
 
-	// Fake は空スライスを返せないため、「Half-open の probe Receive が 0 件 → abortProbe → 次周で再 probe」の
-	// 配線を生成 mock で固定する（abortProbe を外すと probing が解除されず、成功メッセージが永久に届かない
-	// 半開デッドロックになる）。
+	const ms = time.Millisecond
+	type receiveStep struct {
+		msgs []bw.Message
+		err  error
+	}
+	fail := receiveStep{err: xerrors.New("broker unreachable")}
+	message := receiveStep{msgs: []bw.Message{{ID: "a"}}}
+	retryable := handlerFunc(func(context.Context, bw.Message) error { return apperror.ErrRetryable })
+
+	// newLoop の Consumer は、steps を順に返し、尽きたら最後の step を返し続けます。2 つ目の返り値は Receive が呼ばれた時刻です。
+	newLoop := func(t *testing.T, set Settings, h bw.Handler, steps ...receiveStep) (*run, *[]time.Duration) {
+		t.Helper()
+		start := time.Now()
+		var calls []time.Duration
+		mc := mock_worker.NewMockConsumer(gomock.NewController(t))
+		mc.EXPECT().Receive(gomock.Any(), gomock.Any()).AnyTimes().DoAndReturn(
+			func(context.Context, int) ([]bw.Message, error) {
+				calls = append(calls, time.Since(start))
+				step := steps[min(len(calls), len(steps))-1]
+				return step.msgs, step.err
+			},
+		)
+		mc.EXPECT().NackWithBackoff(gomock.Any(), gomock.Any(), gomock.Any()).AnyTimes().Return(nil)
+		w := testWorker{name: "w", cons: mc, handler: h}
+		return newRun(newTestEngine(t, set, w), w), &calls
+	}
+
+	assertReceivedAt := func(t *testing.T, threshold int, runFor time.Duration, want []time.Duration, steps ...receiveStep) {
+		t.Helper()
+		synctest.Test(t, func(t *testing.T) {
+			set := baseSettings()
+			set.CircuitFailureThreshold = threshold
+			set.CircuitOpenBackoffInitial = 10 * time.Second
+			set.CircuitOpenBackoffMax = 10 * time.Second
+			r, calls := newLoop(t, set, retryable, steps...)
+			ctx, cancel := context.WithTimeout(context.Background(), runFor)
+			defer cancel()
+
+			require.NoError(t, r.loop(ctx))
+
+			assert.Equal(t, want, *calls)
+		})
+	}
+
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
+		// Fake は空スライスを返せないため、「Half-open の probe Receive が 0 件 → abortProbe → 次周で再 probe」の
+		// 配線を生成 mock で固定する（abortProbe を外すと probing が解除されず、成功メッセージが永久に届かない
+		// 半開デッドロックになる）。
 		t.Run("Half-openのprobeが0件でも再probeして成功メッセージをAckする", func(t *testing.T) {
 			t.Parallel()
 
@@ -1241,43 +1293,6 @@ func Test_run_loop(t *testing.T) {
 				t.Fatal("ctx キャンセルで loop が終了しなかった")
 			}
 		})
-	})
-}
-
-func Test_run_loop_ReceiveBackoff(t *testing.T) {
-	t.Parallel()
-
-	const ms = time.Millisecond
-	fail := receiveStep{err: xerrors.New("broker unreachable")}
-	message := receiveStep{msgs: []bw.Message{{ID: "a"}}}
-	retryable := handlerFunc(func(context.Context, bw.Message) error { return apperror.ErrRetryable })
-
-	newLoop := func(t *testing.T, set Settings, h bw.Handler, steps ...receiveStep) (*run, *scriptedConsumer) {
-		t.Helper()
-		cons := &scriptedConsumer{steps: steps, start: time.Now()}
-		w := testWorker{name: "w", cons: cons, handler: h}
-		return newRun(newTestEngine(t, set, w), w), cons
-	}
-
-	assertReceivedAt := func(t *testing.T, threshold int, runFor time.Duration, want []time.Duration, steps ...receiveStep) {
-		t.Helper()
-		synctest.Test(t, func(t *testing.T) {
-			set := baseSettings()
-			set.CircuitFailureThreshold = threshold
-			set.CircuitOpenBackoffInitial = 10 * time.Second
-			set.CircuitOpenBackoffMax = 10 * time.Second
-			r, cons := newLoop(t, set, retryable, steps...)
-			ctx, cancel := context.WithTimeout(context.Background(), runFor)
-			defer cancel()
-
-			require.NoError(t, r.loop(ctx))
-
-			assert.Equal(t, want, cons.calls)
-		})
-	}
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
 
 		t.Run("遮断が無効なら待機を倍々に伸ばし1秒間隔で頭打ちになる", func(t *testing.T) {
 			t.Parallel()
@@ -1314,13 +1329,14 @@ func Test_run_loop_ReceiveBackoff(t *testing.T) {
 		t.Run("待機の途中で停止を要求されるとすぐに終わる", func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
-				r, cons := newLoop(t, baseSettings(), retryable, fail)
+				start := time.Now()
+				r, _ := newLoop(t, baseSettings(), retryable, fail)
 				ctx, cancel := context.WithTimeout(context.Background(), 1600*ms)
 				defer cancel()
 
 				require.NoError(t, r.loop(ctx))
 
-				assert.Equal(t, 1600*ms, time.Since(cons.start))
+				assert.Equal(t, 1600*ms, time.Since(start))
 			})
 		})
 
@@ -1357,12 +1373,13 @@ func Test_run_loop_ReceiveBackoff(t *testing.T) {
 					time.Sleep(50 * ms)
 					return apperror.ErrFatal
 				})
-				r, cons := newLoop(t, baseSettings(), fatal, message, fail)
+				start := time.Now()
+				r, calls := newLoop(t, baseSettings(), fatal, message, fail)
 
 				require.ErrorIs(t, r.loop(context.Background()), apperror.ErrFatal)
 
-				assert.Equal(t, 50*ms, time.Since(cons.start))
-				assert.Len(t, cons.calls, 2)
+				assert.Equal(t, 50*ms, time.Since(start))
+				assert.Len(t, *calls, 2)
 			})
 		})
 	})
