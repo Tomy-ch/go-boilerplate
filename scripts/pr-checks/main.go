@@ -55,7 +55,7 @@ const (
 	errPullRequestMoved  checkError = "判定の間に PR の head か base が変わりました"
 	errNotFinished       checkError = "期限までに判定できませんでした"
 	errNotSucceeded      checkError = "成功を確認できない検査があります"
-	errToken             checkError = "GitHub の認証を読めません（gh auth login をしてください）"
+	errLogin             checkError = "GitHub の認証を読めません（gh auth login をしてください）"
 	errRepository        checkError = "origin の URL を github.com のリポジトリとして読めません"
 	errNotAtTip          checkError = "手元の HEAD が origin の同じ名前のブランチの先端と違います"
 	errNotDispatchable   checkError = "workflow_dispatch の無い検査があります（足すか、宣言の skipUnfilteredRun に外す理由を書いてください）"

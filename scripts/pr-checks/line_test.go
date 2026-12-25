@@ -15,7 +15,7 @@ import (
 )
 
 const (
-	errFakeToken checkError = "fake token failed"
+	errFakeLogin checkError = "fake token failed"
 
 	docsSkipped = `{"name": "Docs", "workflow": "docs.yaml", "always": "x", "skipUnfilteredRun": "理由"}`
 	sqlOnly     = `{"name": "SQL", "workflow": "sql.yaml", "paths": ["**.sql"]}`
@@ -27,6 +27,16 @@ type fakeLine struct {
 	remote      string
 	declaration string
 	failOn      string
+}
+
+// lineServer は、手動の run の一覧を返し、起動の要求を記録する GitHub の代わりです。
+type lineServer struct {
+	runs       []workflowRun
+	refuse     string
+	limit      string
+	drained    string
+	dispatched []string
+	refs       []string
 }
 
 func (f fakeLine) run(_ context.Context, args ...string) (string, error) {
@@ -65,16 +75,6 @@ func syncedLine() fakeLine {
 }
 
 func fixedToken(context.Context) (string, error) { return testToken, nil }
-
-// lineServer は、手動の run の一覧を返し、起動の要求を記録する GitHub の代わりです。
-type lineServer struct {
-	runs       []workflowRun
-	refuse     string
-	limit      string
-	drained    string
-	dispatched []string
-	refs       []string
-}
 
 func (s *lineServer) serve(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
@@ -176,7 +176,7 @@ func Test_ghToken(t *testing.T) {
 		t.Run("gh の失敗を認証の失敗として返す", func(t *testing.T) {
 			fakeGH(t, "exit 1")
 			_, err := ghToken(t.Context())
-			require.ErrorIs(t, err, errToken)
+			require.ErrorIs(t, err, errLogin)
 		})
 	})
 }
@@ -288,8 +288,8 @@ func Test_openLine(t *testing.T) {
 
 		t.Run("認証の失敗を伝播する", func(t *testing.T) {
 			t.Parallel()
-			_, err := open(t, syncedLine(), func(context.Context) (string, error) { return "", errFakeToken })
-			require.ErrorIs(t, err, errFakeToken)
+			_, err := open(t, syncedLine(), func(context.Context) (string, error) { return "", errFakeLogin })
+			require.ErrorIs(t, err, errFakeLogin)
 		})
 	})
 }
@@ -512,7 +512,8 @@ func Test_line_status(t *testing.T) {
 
 		t.Run("取り消された検査を成功と数えない", func(t *testing.T) {
 			captureLog(t)
-			l, _ := newTestLine(t, &lineServer{runs: []workflowRun{passed("go.yaml"), testRun("sql.yaml", statusCompleted, "cancelled")}})
+			stopped := testRun("sql.yaml", statusCompleted, "cancelled") //nolint:misspell // GitHub API の値
+			l, _ := newTestLine(t, &lineServer{runs: []workflowRun{passed("go.yaml"), stopped}})
 			require.ErrorIs(t, l.status(t.Context()), errLineNotReady)
 		})
 

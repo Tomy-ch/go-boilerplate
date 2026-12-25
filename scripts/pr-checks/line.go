@@ -24,12 +24,13 @@ const (
 	branchRefPrefix  = "refs/heads/"
 	lineStart        = "line-start"
 	lineStatus       = "line-status"
+
+	repositoryPattern = `^(?:https://(?:[^/@]+@)?|(?:ssh://)?git@)(?:ssh\.)?github\.com(?::\d+)?[:/]([\w.-]+/[\w.-]+?)(?:\.git)?/?$`
 )
 
 var (
 	dispatchTriggerRe = regexp.MustCompile(`^ {2}workflow_dispatch:`)
-	repositoryRe      = regexp.MustCompile(
-		`^(?:https://(?:[^/@]+@)?|(?:ssh://)?git@)(?:ssh\.)?github\.com(?::\d+)?[:/]([\w.-]+/[\w.-]+?)(?:\.git)?/?$`)
+	repositoryRe      = regexp.MustCompile(repositoryPattern)
 )
 
 type tokenSource func(ctx context.Context) (string, error)
@@ -63,7 +64,7 @@ func runLine(
 func ghToken(ctx context.Context) (string, error) {
 	out, err := exec.CommandContext(ctx, "gh", "auth", "token", "--hostname", githubHost).Output()
 	if err != nil {
-		return "", &detailError{errToken, err.Error()}
+		return "", &detailError{errLogin, err.Error()}
 	}
 	return strings.TrimSpace(string(out)), nil
 }
