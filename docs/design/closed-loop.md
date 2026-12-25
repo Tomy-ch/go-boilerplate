@@ -194,7 +194,8 @@ separately. If a closed Issue has no close reason, the report fails instead of g
 Consolidation gives every integration Issue at least one classification that its sources support,
 and creates none without one. Recurrence is compared per classification, so an Issue with two
 classifications counts under both. Older completed integration Issues without a classification
-cannot be compared until a person adds one, and the report shows how many there are.
+cannot be compared until a person adds one, and the report shows how many there are. An added
+classification counts only when at least one of the original Issues has the same classification.
 
 The report compares the fourteen days after landing. Until they have passed, the result is
 undetermined. Original observations with the same classification count as recurrences in that period

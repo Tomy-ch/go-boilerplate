@@ -7,8 +7,9 @@
 # left to a `make` target somebody remembers on a Monday.
 #
 # Nothing here calls a model. The tally, the clustering key and the score are counted from the
-# observation blocks and labels the issues already carry; a model may have chosen those labels when
-# the window was sent.
+# observation blocks and labels the issues already carry, and the merge wait from pull request
+# times; a model may have chosen those labels when the window was sent or when issues were
+# consolidated.
 #
 # Manual dispatch accepts absolute JST dates so a failed week's interval can be selected again.
 name: Closed Loop Weekly
