@@ -16,14 +16,14 @@ gh pr diff <PR> --name-only
 
 | Check | Send it back when |
 | --- | --- |
-| Whose it is | It is not in the ledger's 担当. **Do not queue it**; ask the owner. The author does not tell you, since every window uses the same account |
-| Files | It touches a path the approved plan does not list, or one outside the default *AI Modification Scope* of `AGENTS.md` under a plan the owner did not approve themselves |
+| Whose it is | It is not in the ledger's 担当 (the lead's own know-how PR included). **Do not queue it**; ask the owner. The author does not tell you, since every window uses the same account. Automated PRs: below |
+| Files | It touches a path the approved plan does not list, or one outside the default *AI Modification Scope* of `AGENTS.md` under a plan whose approval 担当 does not record as 所有者の決定（日付）. For the lead's know-how PR, the plan is the owner's approval of the items and file list (`knowhow-loop.md` §3) |
 | State | It is a draft, or conflicts with its base |
 | Merge state | `mergeStateStatus` is `BLOCKED`. Find out why before queueing: a failed or missing check is the CI row, an unresolved review thread is below |
 | Head | The SHA differs from the report: something was pushed afterwards |
 | Base | It is not the line the cluster is working on. Do not retarget it; that is the owner's call |
 | CI | An expected check failed, is still running, was cancelled, or never appeared. Judge by the checks the diff should have triggered (compare the changed files with each workflow's `paths`), not by the count of green ones: `ci-gate` aggregates only the runs that started, so a missing one does not turn it red. After one workflow is rerun, CI Gate has to be rerun too |
-| Review | The PR does not say what `impl-review` and `test-review` covered, or which was declined and by whom |
+| Review | The PR does not say what `impl-review` and `test-review` covered, or, for one not run, the owner's answer (所有者の決定（日付）) and the estimate it was given |
 | Commits after the last review | They change behaviour, a test's meaning, or how a conflict was resolved, and nobody reviewed them |
 | Runtime verification | The PR says none of these: which requests were made, which of the two alternatives in `impl-issue` Step 8 was taken, or that no HTTP path changed — and in the last case the file list agrees |
 | Issue links | An issue reported as 完了 is absent from `closingIssuesReferences`, and the link is not reported as pending |
@@ -33,18 +33,38 @@ gh pr diff <PR> --name-only
 
 `mergeStateStatus` often reads `UNKNOWN` just after a push. Wait briefly and read again.
 
+**Automated PRs** (Dependabot and the like) have no 担当, plan or worker report. Accept these in their place, and
+keep every other row — CI, files, head, state, base, bot comments, open threads:
+
+| Row | Evidence instead |
+| --- | --- |
+| Whose it is | `gh pr view <PR> --json author` names the automation's app account, and the head branch is the one it creates |
+| Files | Only the manifests and lockfiles that ecosystem's update touches (`go.mod` / `go.sum`, a package lockfile, a workflow or image pin). Anything else goes to the owner as it is |
+| Head | The SHA the lead read during this check. It is the one pinned in the command |
+| Review | Not required. Instead state the version change, whether it crosses a major, and what the changelog says breaks |
+| Runtime verification, local gates | Not required; CI is the evidence |
+
+An automated PR has no worker to send it back to. Wherever this file says "back to the worker" — a failed
+check, an unanswered thread, a conflict in the stack, `DIRTY` after a refusal — ask the bot to regenerate it
+(for Dependabot, a `@dependabot rebase` or `@dependabot recreate` comment). If that does not clear it, close
+the PR and report it to the owner. The lead still does not fix it itself.
+
 **An unresolved review thread blocks the merge even after someone has answered it**, for the owner too, where the
 ruleset declared in `.github/settings/branch-protection.json` is applied. Those files declare intent, not the live
 state, so do not rely on GitHub to refuse a bad merge either: this reading may be the only guard. List the open
 threads:
 
 ```bash
-gh api graphql -f query='{repository(owner:"<owner>",name:"<repo>"){pullRequest(number:<PR>){reviewThreads(first:100){pageInfo{hasNextPage} nodes{isResolved path comments(first:1){totalCount nodes{url}}}}}}}' \
-  --jq '.data.repository.pullRequest.reviewThreads|{more:.pageInfo.hasNextPage,open:[.nodes[]|select(.isResolved|not)|"\(.path) replies=\(.comments.totalCount-1) \(.comments.nodes[0].url)"]}'
+gh api graphql -f query='{repository(owner:"<owner>",name:"<repo>"){pullRequest(number:<PR>){reviewThreads(first:100){pageInfo{hasNextPage} nodes{id isResolved path comments(first:1){totalCount nodes{url}}}}}}}' \
+  --jq '.data.repository.pullRequest.reviewThreads|{more:.pageInfo.hasNextPage,open:[.nodes[]|select(.isResolved|not)|"\(.id) \(.path) replies=\(.comments.totalCount-1) \(.comments.nodes[0].url)"]}'
 ```
 
-An unanswered thread goes back to the worker. For answered ones, list the links under 所有者の段: resolving them
-is the owner's, and the PR is queued once none is open.
+An unanswered thread goes back to the worker (an automated PR's, to its bot, above). An answered one is resolved by the worker, or by the lead while
+verifying, once the answer settles it; the PR is queued once none is open:
+
+```bash
+gh api graphql -f query='mutation{resolveReviewThread(input:{threadId:"<id>"}){thread{isResolved}}}'
+```
 
 ## 2. Stack the queue
 
@@ -55,7 +75,7 @@ combination failures without that.
 1. Create a disposable detached worktree at the tip of the release line. Never push from it, and do not
    lease a slot for it.
 2. Merge each queued head in order. On a conflict, `git merge --abort`, drop that PR from the queue, and
-   ask its worker to run `resolve-merge`. The push that follows needs the owner's confirmation.
+   ask its worker to run `resolve-merge` (an automated PR: its bot, §1). The push that follows needs the owner's confirmation.
 3. Run what matches the queue's contents:
 
    | The queue contains | Run |
@@ -101,16 +121,17 @@ Send a batch when it unblocks someone or when several PRs are ready, not one mes
 ## 4. After each merge
 
 - **Read the state of every issue the PR claimed.** Closing keywords act only when the base is the
-  default branch. Close by hand only under D5 and on a 完了 verdict, and comment the evidence. On 一部 or 保留, leave it
-  open; if a keyword closed it anyway, reopen it under D5 and say why. Without D5, report either to the owner.
+  default branch. Close by hand on a 完了 verdict, and comment the evidence. On 一部 or 保留, leave it
+  open; if a keyword closed it anyway, reopen it and say why.
 - Tell the worker, who then writes the handover comment (`impl-issue` Step 9).
 - Release the serialized resource the PR held, and notify the next holder. A worker that was waiting to
   add a migration takes the base in first, then picks its number.
 - When a definition of the shared infrastructure changed — an image pin, a mounted configuration file —
   it does not take effect by itself. Restarting it interrupts every checkout, so propose a time to the
   owner.
-- Automated PRs against the release line are not a worker's. Mention them to the owner; queue them only when
-  the owner asks.
+- Automated PRs against the release line (Dependabot and the like) are not a worker's. Check each under §1,
+  *Automated PRs*, first, then ask the owner to approve it, with the result, and hand it over in the next batch
+  once they do.
 
 ## 5. Releases
 

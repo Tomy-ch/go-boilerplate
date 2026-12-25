@@ -45,5 +45,5 @@ and list in the PR the forms it deliberately does not cover.
 ## 4. What to record in the PR
 
 Separately for the change and for the tests: the range, the reviewer's model, the number of findings and what
-was done with them, and what was left unfixed and why. If a review was not run, say who decided that and what
-the estimate was.
+was done with them, and what was left unfixed and why. If one was not run, write the owner's answer as
+所有者の決定（日付） and the estimate it was given (`cluster-bootstrap` §3).
