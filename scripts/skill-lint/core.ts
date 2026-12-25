@@ -19,7 +19,7 @@ const DECLARATION_LINE_RE = /^"([^"\\]+)"\s*=\s*"([0-9a-f]{64})"$/;
 /** 共通の本文に数える文書か。訳と、このリポジトリに固有の `local.md` / `local-*.md` は数えない。 */
 export function isCoreDocument(file: string): boolean {
   const name = path.posix.basename(file);
-  if (name.endsWith(".ja.md")) return false; // doc-pair:line
+  if (name.endsWith(".ja.md")) return false;
 
   return name.endsWith(".md") && name !== "local.md" && !name.startsWith("local-");
 }
@@ -32,7 +32,6 @@ export function isCoreDocument(file: string): boolean {
  * リポジトリごとに違うためです。
  */
 export function coreHash(file: string, content: Buffer): string {
-  // latin1 は 1 バイトを 1 文字に写す。utf8 で読むと、壊れたバイト列の違いが同じ置換文字に潰れる。
   const text = content.toString("latin1").replaceAll("\r\n", "\n");
   const lines = text.split("\n");
   const isEntry = CORE_SKILLS.some((skill) => file.endsWith(`/skills/${skill}/SKILL.md`));
@@ -47,7 +46,7 @@ export function coreHash(file: string, content: Buffer): string {
  *
  * @remarks
  * 読むのは、空行・`#` で始まる行・`"パス" = "ハッシュ"` の行だけです。TOML として正しくても、
- * ほかの形の行は違反にします。読み飛ばすと、そこに書いた宣言が照らされないまま緑になります。
+ * ほかの形の行と、同じパスの 2 回目の宣言は違反にします。
  */
 export function parseCoreDeclaration(content: string): { declared: Map<string, string>; findings: Finding[] } {
   const declared = new Map<string, string>();
@@ -78,7 +77,7 @@ export function parseCoreDeclaration(content: string): { declared: Map<string, s
  * 共通の本文を宣言と照らす。
  *
  * @remarks
- * 本文か宣言が 0 件でも違反にします。置き場所の綴りが動いた日に、何も照らさずに緑になるためです。
+ * 本文か宣言が 0 件でも違反にします。
  *
  * @param documents 共通の本文の、リポジトリ相対パスから内容への対応。
  * @param declaration 宣言の内容。無ければ `null`。

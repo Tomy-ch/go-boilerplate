@@ -25,12 +25,10 @@ describe("isCoreDocument", () => {
     it.each(["references/local.md", "references/local-checks.md", "scripts/run.sh"])("%s を数えない", (file) => {
       expect(isCoreDocument(file)).toBe(false);
     });
-// doc-pair:begin
 
     it("訳を数えない", () => {
       expect(isCoreDocument("SKILL.ja.md")).toBe(false);
     });
-// doc-pair:end
   });
 });
 

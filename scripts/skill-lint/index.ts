@@ -3,7 +3,7 @@
 // 検査範囲と機構（判断を含めず機械的に導けるものだけを見る）は scripts/README.md の
 // Skill Lint 節が持つ。1 件でも違反があれば非 0 で終了する。
 //
-// この入口はファイル入出力と終了コードだけを担う。個々の検査は rules.ts、字句の切り出しは
+// この入口はファイル入出力と終了コードだけを担う。個々の検査は rules.ts と core.ts、字句の切り出しは
 // checks.ts にある。
 
 import fs from "node:fs";
@@ -25,6 +25,7 @@ import {
   placeholderToRegExp,
   extractNumberedSections,
 } from "./checks";
+import { CORE_DECLARATION, CORE_SKILLS, checkCore, isCoreDocument } from "./core"; // doc-pair:line
 import {
   type EnvLayout,
   type Finding,
@@ -315,6 +316,19 @@ for (const rel of markdownFiles) {
   findings.push(...checkReferences(rel, readFile(rel), resolvers));
 }
 
+// doc-pair:begin
+// 言語を 1 つに畳むと、この検査も外れる（理由は scripts/README.md の Skill Lint 節）。
+const coreFiles = markdownFiles.filter(
+  (rel) => isCoreDocument(rel) && CORE_SKILLS.some((name) => rel.startsWith(path.join(LAYOUT.claudeSkills, name) + path.sep)),
+);
+findings.push(
+  ...checkCore(
+    new Map(coreFiles.map((rel) => [rel, fs.readFileSync(path.join(REPO_ROOT, rel))])),
+    readIfPresent(CORE_DECLARATION),
+  ),
+);
+
+// doc-pair:end
 const claudeSections = buildSectionIndex(LAYOUT.claudeSkills, skillDirs);
 const codexSections = buildSectionIndex(LAYOUT.codexSkills, codexSkillDirs);
 const codexMarkdownFiles = collectMarkdown(CODEX_DIR);

@@ -42,6 +42,11 @@ Gemini なら `.gemini/`。中身の指示が 1 つのツールの契約に対�
   所有は `.claude/skills/ddd-audit/SKILL.md`。
 - `glossary-drift/` — glossary ドリフト検出器が尊重する除外の宣言。`docs/spec/` の外に業務語が
   現れていても、まだ指摘としない箇所を記録します。所有は `.claude/agents/drift-detector-glossary.md`。
+  <!-- doc-pair:begin -->
+- `cluster/` — クラスタの 3 つのスキルがほかのリポジトリと共有する本文の、宣言したハッシュ。文書の言語を
+  両方残している間、`skill-lint` がファイルと照らします
+  （[`scripts/README.ja.md`](../scripts/README.ja.md#skill-lint)）。
+  <!-- doc-pair:end -->
 - `closed-loop/` — AI フィードバックの閉じたループが読む設定。スキルごとの Usage Class と
   Opportunity 述語、およびどのコメント投稿者が機械かを持ちます。ループの*データ*はここにはありません。
   [ADR-0009](../docs/adr/0009-long-running-agent-state.ja.md) のとおり issue tracker にあります。
