@@ -192,11 +192,13 @@ after landing, the weekly report lists later original observations with the same
 Whether the improvement worked, and whether to keep, simplify or revert it, stays with the people in
 the retrospective.
 
-The weekly report covers the seven completed JST dates before the run by default. Explicit dates
-are inclusive and must be completed days. The end of the last date is the cutoff for completion
-and recurrence. The report reads all Feedback Issue pages, so older improvements remain eligible
-for re-measurement. It uses the issue details available at the time of the run, including current
-classification labels and closure status.
+By default, the weekly report covers the latest completed Monday-to-Sunday week in JST. A scheduled
+run that starts late, or a manual run later in the week, therefore covers the same week. With only a
+start date, the period ends on the day before the run. With only an end date, it covers the seven
+days up to and including that date. Explicit dates are inclusive and must be completed days. The end
+of the last date is the cutoff for completion and recurrence. The report reads all Feedback Issue
+pages, so older improvements remain eligible for re-measurement. It uses the issue details available
+at the time of the run, including current classification labels and closure status.
 
 ## Keeping this interpretation current
 
