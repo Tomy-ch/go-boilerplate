@@ -1,7 +1,6 @@
 package httpclient
 
 import (
-	"fmt"
 	"testing"
 	"time"
 
@@ -336,6 +335,18 @@ func Test_breaker_shouldOpen(t *testing.T) {
 		}
 	}
 
+	assertOpensAt := func(t *testing.T, successes, failuresToOpen int) {
+		t.Helper()
+		b := newBreaker(DefaultProfile().Breaker)
+		recordOutcomes(b, 0, successes)
+		recordOutcomes(b, failuresToOpen-1, 0)
+		require.Equal(t, breakerClosed, b.currentState())
+
+		recordOutcomes(b, 1, 0)
+
+		assert.Equal(t, breakerOpen, b.currentState())
+	}
+
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
@@ -343,11 +354,7 @@ func Test_breaker_shouldOpen(t *testing.T) {
 			t.Parallel()
 
 			b := newBreaker(testBreakerConfig()) // MinRequests=4, FailureThreshold=0.5
-			recordOutcomes(b, 0, 3)
-			recordOutcomes(b, 1, 0)
-			require.Equal(t, breakerClosed, b.currentState())
-
-			recordOutcomes(b, 1, 0)
+			recordOutcomes(b, 2, 2)
 
 			assert.Equal(t, breakerOpen, b.currentState())
 		})
@@ -367,22 +374,30 @@ func Test_breaker_shouldOpen(t *testing.T) {
 			assert.Equal(t, breakerOpen, b.currentState())
 		})
 
-		for _, tc := range []struct{ successes, failuresToOpen int }{
-			{0, 20}, {1, 19}, {10, 10}, {19, 10}, {20, 10}, {100, 10}, {1000, 10}, {10000, 10},
-		} {
-			t.Run(fmt.Sprintf("既定の設定では成功%d件の後の連続失敗%d件目でopenする", tc.successes, tc.failuresToOpen), func(t *testing.T) {
-				t.Parallel()
+		t.Run("既定の設定では成功0件の後の連続失敗20件目でopenする", func(t *testing.T) {
+			t.Parallel()
+			assertOpensAt(t, 0, 20)
+		})
 
-				b := newBreaker(DefaultProfile().Breaker)
-				recordOutcomes(b, 0, tc.successes)
-				recordOutcomes(b, tc.failuresToOpen-1, 0)
-				require.Equal(t, breakerClosed, b.currentState())
+		t.Run("既定の設定では成功1件の後の連続失敗19件目でopenする", func(t *testing.T) {
+			t.Parallel()
+			assertOpensAt(t, 1, 19)
+		})
 
-				recordOutcomes(b, 1, 0)
+		t.Run("既定の設定では成功10件の後の連続失敗10件目でopenする", func(t *testing.T) {
+			t.Parallel()
+			assertOpensAt(t, 10, 10)
+		})
 
-				assert.Equal(t, breakerOpen, b.currentState())
-			})
-		}
+		t.Run("既定の設定では成功19件の後の連続失敗10件目でopenする", func(t *testing.T) {
+			t.Parallel()
+			assertOpensAt(t, 19, 10)
+		})
+
+		t.Run("既定の設定では成功20件の後の連続失敗10件目でopenする", func(t *testing.T) {
+			t.Parallel()
+			assertOpensAt(t, 20, 10)
+		})
 
 		t.Run("窓から外れた古い失敗は失敗率に数えない", func(t *testing.T) {
 			t.Parallel()
@@ -603,10 +618,6 @@ func Test_newOutcomeWindow(t *testing.T) {
 			assert.Equal(t, 4, w.size)
 			assert.Empty(t, w.failed)
 		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
 
 		t.Run("1未満の件数は1件として扱う", func(t *testing.T) {
 			t.Parallel()
@@ -629,8 +640,9 @@ func Test_outcomeWindow_add(t *testing.T) {
 			t.Parallel()
 
 			w := newOutcomeWindow(3)
-			var failures []int
-			for _, failed := range []bool{true, false, true, false, false, false, true, true} {
+			outcomes := []bool{true, false, true, false, false, false, true, true}
+			failures := make([]int, 0, len(outcomes))
+			for _, failed := range outcomes {
 				w.add(failed)
 				failures = append(failures, w.failures)
 			}

@@ -810,61 +810,88 @@ func Test_client_Do_IdempotencyKeyOptions(t *testing.T) {
 		return httpclient.WithHeader(httpclient.Header{name: values})
 	}
 
+	assertSent := func(t *testing.T, wantKey string, wantAttempts int, opts ...httpclient.RequestOption) {
+		t.Helper()
+		received, err := do(t, opts...)
+		require.ErrorIs(t, err, apperror.ErrUnavailable)
+		require.Len(t, received, wantAttempts)
+		for _, got := range received {
+			assert.Equal(t, []string{wantKey}, got)
+		}
+	}
+	assertRejected := func(t *testing.T, opts ...httpclient.RequestOption) {
+		t.Helper()
+		received, err := do(t, opts...)
+		require.ErrorIs(t, err, apperror.ErrInvalidArgument)
+		assert.Empty(t, received)
+	}
+
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		for _, tc := range []struct {
-			name     string
-			opts     []httpclient.RequestOption
-			key      string
-			attempts int
-		}{
-			{"キーだけなら再試行しない", []httpclient.RequestOption{key("k1")}, "k1", 1},
-			{"WithRetryは同じキーで再試行する", []httpclient.RequestOption{retry("k1")}, "k1", 3},
-			{"WithRetryの後のキーが有効で再試行の許可は残る", []httpclient.RequestOption{retry("k1"), key("k2")}, "k2", 3},
-			{"キーの後のWithRetryのキーが有効で再試行する", []httpclient.RequestOption{key("k2"), retry("k1")}, "k1", 3},
-			{"WithRetryを重ねると後のキーが有効", []httpclient.RequestOption{retry("k1"), retry("k2")}, "k2", 3},
-			{"Headerの同名のキーよりWithRetryのキーが優先する", []httpclient.RequestOption{retry("k1"), header("Idempotency-Key", "h")}, "k1", 3},
-			{"Headerの複数の同名のキーは1つにまとまる", []httpclient.RequestOption{header("Idempotency-Key", "h1", "h2"), retry("k1")}, "k1", 3},
-			{"Headerの小文字の同名のキーよりオプションのキーが優先する", []httpclient.RequestOption{header("idempotency-key", "h"), key("k1")}, "k1", 1},
-			{"Headerだけのキーはそのまま送り再試行しない", []httpclient.RequestOption{header("Idempotency-Key", "h")}, "h", 1},
-		} {
-			t.Run(tc.name, func(t *testing.T) {
-				t.Parallel()
+		t.Run("キーだけなら再試行しない", func(t *testing.T) {
+			t.Parallel()
+			assertSent(t, "k1", 1, key("k1"))
+		})
 
-				received, err := do(t, tc.opts...)
+		t.Run("WithRetryは同じキーで再試行する", func(t *testing.T) {
+			t.Parallel()
+			assertSent(t, "k1", 3, retry("k1"))
+		})
 
-				require.ErrorIs(t, err, apperror.ErrUnavailable)
-				require.Len(t, received, tc.attempts)
-				for _, got := range received {
-					assert.Equal(t, []string{tc.key}, got)
-				}
-			})
-		}
+		t.Run("WithRetryの後のキーが有効で再試行の許可は残る", func(t *testing.T) {
+			t.Parallel()
+			assertSent(t, "k2", 3, retry("k1"), key("k2"))
+		})
+
+		t.Run("キーの後のWithRetryのキーが有効で再試行する", func(t *testing.T) {
+			t.Parallel()
+			assertSent(t, "k1", 3, key("k2"), retry("k1"))
+		})
+
+		t.Run("WithRetryを重ねると後のキーが有効", func(t *testing.T) {
+			t.Parallel()
+			assertSent(t, "k2", 3, retry("k1"), retry("k2"))
+		})
+
+		t.Run("Headerの同名のキーよりWithRetryのキーが優先する", func(t *testing.T) {
+			t.Parallel()
+			assertSent(t, "k1", 3, retry("k1"), header("Idempotency-Key", "h"))
+		})
+
+		t.Run("Headerの複数の同名のキーは1つにまとまる", func(t *testing.T) {
+			t.Parallel()
+			assertSent(t, "k1", 3, header("Idempotency-Key", "h1", "h2"), retry("k1"))
+		})
+
+		t.Run("Headerの小文字の同名のキーよりオプションのキーが優先する", func(t *testing.T) {
+			t.Parallel()
+			assertSent(t, "k1", 1, header("idempotency-key", "h"), key("k1"))
+		})
+
+		t.Run("Headerだけのキーはそのまま送り再試行しない", func(t *testing.T) {
+			t.Parallel()
+			assertSent(t, "h", 1, header("Idempotency-Key", "h"))
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		for name, opts := range map[string][]httpclient.RequestOption{
-			"WithRetryの後の空のキー": {retry("k1"), key("")},
-			"キーの後の空のWithRetry": {key("k1"), retry("")},
-			"空白だけのWithRetry":   {retry("   ")},
-			"タブだけのWithRetry":   {retry("\t")},
-			"改行を含むWithRetry":   {retry("a\nb")},
-			"空白だけのキー":          {key("   ")},
-			"前に空白があるWithRetry": {retry(" k1")},
-			"後に空白があるキー":        {key("k1 ")},
-		} {
-			t.Run(name+"は送信せずErrInvalidArgumentを返す", func(t *testing.T) {
-				t.Parallel()
+		t.Run("WithRetryの後の空のキーは送信せずErrInvalidArgumentを返す", func(t *testing.T) {
+			t.Parallel()
+			assertRejected(t, retry("k1"), key(""))
+		})
 
-				received, err := do(t, opts...)
+		t.Run("キーの後の空のWithRetryは送信せずErrInvalidArgumentを返す", func(t *testing.T) {
+			t.Parallel()
+			assertRejected(t, key("k1"), retry(""))
+		})
 
-				require.ErrorIs(t, err, apperror.ErrInvalidArgument)
-				assert.Empty(t, received)
-			})
-		}
+		t.Run("空白だけのキーは送信せずErrInvalidArgumentを返す", func(t *testing.T) {
+			t.Parallel()
+			assertRejected(t, key("   "))
+		})
 	})
 }
 

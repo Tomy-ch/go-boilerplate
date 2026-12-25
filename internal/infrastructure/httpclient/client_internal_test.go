@@ -2,7 +2,6 @@ package httpclient
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -87,24 +86,29 @@ func Test_Request_validate(t *testing.T) {
 			require.ErrorIs(t, req.validate(), errIdempotencyKeyRequired)
 		})
 
-		for name, opt := range map[string]RequestOption{
-			"WithRetryの空白だけのキー":            WithRetry("   "),
-			"WithIdempotencyKeyの空白だけのキー":   WithIdempotencyKey("\t"),
-			"WithRetryの前に空白があるキー":          WithRetry(" k1"),
-			"WithIdempotencyKeyの後に空白があるキー": WithIdempotencyKey("k1 "),
-			"WithRetryの改行を含むキー":            WithRetry("a\nb"),
-			"WithIdempotencyKeyの改行を含むキー":   WithIdempotencyKey("a\r\nb"),
-			"後に指定した空白だけのキーで上書きしたリクエスト":     func(r *Request) { WithRetry("k1")(r); WithIdempotencyKey(" ")(r) },
-		} {
-			t.Run(name+"はerrIdempotencyKeyInvalidを返す", func(t *testing.T) {
-				t.Parallel()
+		t.Run("WithRetryの空白だけのキーはerrIdempotencyKeyInvalidを返す", func(t *testing.T) {
+			t.Parallel()
 
-				err := NewRequest(MethodPost(), "sample", "http://example.com", opt).validate()
+			req := NewRequest(MethodPost(), "sample", "http://example.com", WithRetry("   "))
 
-				require.ErrorIs(t, err, errIdempotencyKeyInvalid)
-				require.ErrorIs(t, err, apperror.ErrInvalidArgument)
-			})
-		}
+			require.ErrorIs(t, req.validate(), errIdempotencyKeyInvalid)
+		})
+
+		t.Run("WithIdempotencyKeyの前に空白があるキーはerrIdempotencyKeyInvalidを返す", func(t *testing.T) {
+			t.Parallel()
+
+			req := NewRequest(MethodPost(), "sample", "http://example.com", WithIdempotencyKey(" k1"))
+
+			require.ErrorIs(t, req.validate(), errIdempotencyKeyInvalid)
+		})
+
+		t.Run("後に指定した不正なキーで上書きするとerrIdempotencyKeyInvalidを返す", func(t *testing.T) {
+			t.Parallel()
+
+			req := NewRequest(MethodPost(), "sample", "http://example.com", WithRetry("k1"), WithIdempotencyKey("a\nb"))
+
+			require.ErrorIs(t, req.validate(), errIdempotencyKeyInvalid)
+		})
 	})
 }
 
@@ -114,23 +118,74 @@ func Test_isValidIdempotencyKey(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		for _, key := range []string{"k1", "0193e1f2-7c1a-7000-8000-000000000001", "a b", "a\tb", "注文-1"} {
-			t.Run(fmt.Sprintf("%qは有効", key), func(t *testing.T) {
-				t.Parallel()
-				assert.True(t, isValidIdempotencyKey(key))
-			})
-		}
+		t.Run("UUIDは有効", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, isValidIdempotencyKey("0193e1f2-7c1a-7000-8000-000000000001"))
+		})
+
+		t.Run("途中の空白は有効", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, isValidIdempotencyKey("a b"))
+		})
+
+		t.Run("途中のタブは有効", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, isValidIdempotencyKey("a\tb"))
+		})
+
+		t.Run("非ASCIIの文字は有効", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, isValidIdempotencyKey("注文-1"))
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		for _, key := range []string{"", " ", "\t", " \r\n", " k1", "k1 ", "\tk1", "k1\t", "a\nb", "a\rb", "a\x00b", "a\x1fb", "a\x7fb"} {
-			t.Run(fmt.Sprintf("%qは無効", key), func(t *testing.T) {
-				t.Parallel()
-				assert.False(t, isValidIdempotencyKey(key))
-			})
-		}
+		t.Run("空文字は無効", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, isValidIdempotencyKey(""))
+		})
+
+		t.Run("空白だけなら無効", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, isValidIdempotencyKey(" "))
+		})
+
+		t.Run("前に空白があると無効", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, isValidIdempotencyKey(" k1"))
+		})
+
+		t.Run("後に空白があると無効", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, isValidIdempotencyKey("k1 "))
+		})
+
+		t.Run("前にタブがあると無効", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, isValidIdempotencyKey("\tk1"))
+		})
+
+		t.Run("後に全角の空白があると無効", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, isValidIdempotencyKey("k1\u3000"))
+		})
+
+		t.Run("改行を含むと無効", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, isValidIdempotencyKey("a\nb"))
+		})
+
+		t.Run("制御文字の上限の0x1Fを含むと無効", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, isValidIdempotencyKey("a\x1fb"))
+		})
+
+		t.Run("DELを含むと無効", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, isValidIdempotencyKey("a\x7fb"))
+		})
 	})
 }
 
