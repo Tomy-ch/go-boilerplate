@@ -74,11 +74,22 @@ func Test_resolveSourceBranch(t *testing.T) {
 	t.Run("明示指定をそのまま返す", func(t *testing.T) {
 		t.Parallel()
 
-		run := resolveTestRunner(t, resolveTestCheck("feature/manual"))
-		branch, err := resolveSourceBranch("feature/manual", run)
+		run := resolveTestRunner(t, resolveTestCheck(resolveTestRelease))
+		branch, err := resolveSourceBranch(resolveTestRelease, run)
 
 		require.NoError(t, err)
-		assert.Equal(t, "feature/manual", branch)
+		assert.Equal(t, resolveTestRelease, branch)
+	})
+
+	t.Run("公開ブランチでない明示指定はGitHubに照会せず値と許す形を示して失敗する", func(t *testing.T) {
+		t.Parallel()
+
+		branch, err := resolveSourceBranch("feature/x", resolveTestRunner(t, resolveTestCheck("feature/x")))
+
+		require.ErrorIs(t, err, errGraphifyOverride)
+		assert.Empty(t, branch)
+		require.ErrorContains(t, err, `"feature/x"`)
+		require.ErrorContains(t, err, "production、release/*、hotfix/*")
 	})
 
 	t.Run("失敗時に明示指定を案内してCLIの内部診断は出さない", func(t *testing.T) {

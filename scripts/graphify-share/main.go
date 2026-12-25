@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"go-boilerplate/pkg/xerrors"
 )
@@ -26,6 +27,8 @@ const (
 	publishedOutput = "tmp/graphify-share/publish"
 	semanticCache   = "cache/semantic"
 	pinFilename     = ".agents/graphify/spec-pin.toml"
+	lockFilename    = "python/graphify.txt"
+	generatedAtForm = "2006-01-02T15:04:05Z"
 	shareDirMode    = 0o750
 	shareFileMode   = 0o600
 )
@@ -33,6 +36,7 @@ const (
 var (
 	commitPattern       = regexp.MustCompile(`^[a-f0-9]{40}$`)
 	pinPattern          = regexp.MustCompile(`(?m)^spec_fingerprint = "([a-f0-9]{12})"$`)
+	lockedVersion       = regexp.MustCompile(`(?m)^graphifyy(?:\[[^\]]*\])?==([0-9]+(?:\.[0-9]+)+)(?:\s|$)`)
 	errShareUsage       = xerrors.New("使い方: graphify-share resolve|fetch|seed|semantic-stamp|bundle")
 	errShareCommand     = xerrors.New("Graphify 共有操作で扱えないコマンドです")
 	errSeedContext      = xerrors.New("seed の取得には Actions のリポジトリとブランチが必要です")
@@ -44,6 +48,8 @@ var (
 	errBundleSource     = xerrors.New("Actions の成果物生成元を確認できません")
 	errGraphCommit      = xerrors.New("graph.json の生成元コミットを確認できません")
 	errPromptPin        = xerrors.New("抽出仕様の fingerprint を確認できません")
+	errPromptPinMissing = xerrors.New("抽出仕様の pin が無いのに意味キャッシュがあります")
+	errGraphifyVersion  = xerrors.New("グラフを作った Graphify の版を確認できません")
 	errUnsafeBundleFile = xerrors.New("共有対象に通常ファイル以外が含まれています")
 )
 
@@ -58,9 +64,19 @@ type shareProvenance struct {
 	RunAttempt             int     `json:"runAttempt"`
 	SourceCommit           string  `json:"sourceCommit"`
 	GraphCommit            string  `json:"graphCommit"`
-	PromptPin              string  `json:"promptPin"`
+	PromptPin              *string `json:"promptPin"`
 	SemanticCommit         *string `json:"semanticCommit"`
 	SemanticDiffBaseCommit *string `json:"semanticDiffBaseCommit"`
+	GraphifyVersion        string  `json:"graphifyVersion"`
+	GeneratedAt            string  `json:"generatedAt"`
+}
+
+type bundleSource struct {
+	graphDir string
+	seedDir  string
+	pinPath  string
+	lockPath string
+	now      time.Time
 }
 
 func main() {
@@ -92,14 +108,11 @@ func runShare(args []string, env func(string) string, run commandRunner, out io.
 		if err != nil {
 			return err
 		}
-		result, err := fetchArtifact(run, "github.com/"+repository, branch, userGraphArtifact, consumerOutput, nil)
+		result, err := fetchArtifact(run, "github.com/"+repository, branch, userGraphArtifact, consumerOutput, nil, out)
 		if err != nil {
 			return err
 		}
-		_, err = fmt.Fprintf(out, "共有グラフ: ブランチ %s / run %d / %s/graph.json\n"+
-			"検証対象: %s / グラフ生成元: %s / 意味抽出元: %s\n",
-			branch, result.RunID, consumerOutput, result.Provenance.SourceCommit,
-			result.Provenance.GraphCommit, describeCommit(result.Provenance.SemanticCommit))
+		_, err = fmt.Fprint(out, describeFetched(run, branch, result))
 		return err
 	case "seed":
 		return restoreSeed(env, run, out)
@@ -119,7 +132,9 @@ func runShare(args []string, env func(string) string, run commandRunner, out io.
 		_, err = fmt.Fprintln(out, hex.EncodeToString(digest.Sum(nil)))
 		return err
 	case "bundle":
-		provenance, err := buildProvenance(env, run, graphOutput, startingSeed, pinFilename)
+		provenance, err := buildProvenance(env, run, bundleSource{
+			graphDir: graphOutput, seedDir: startingSeed, pinPath: pinFilename, lockPath: lockFilename, now: time.Now(),
+		})
 		if err != nil {
 			return err
 		}
@@ -127,6 +142,15 @@ func runShare(args []string, env func(string) string, run commandRunner, out io.
 	default:
 		return errShareUsage
 	}
+}
+
+func describeFetched(run commandRunner, branch string, result artifactResult) string {
+	p := result.Provenance
+	head, freshness := graphFreshness(run, p.GraphCommit)
+	return fmt.Sprintf("共有グラフ: ブランチ %s / run %d / %s/graph.json\n"+
+		"検証対象: %s / グラフ生成元: %s / 意味抽出元: %s\n"+
+		"比較先 HEAD: %s / 鮮度: %s\n",
+		branch, result.RunID, consumerOutput, p.SourceCommit, p.GraphCommit, describeCommit(p.SemanticCommit), head, freshness)
 }
 
 func restoreSeed(env func(string) string, run commandRunner, out io.Writer) error {
@@ -137,7 +161,7 @@ func restoreSeed(env func(string) string, run commandRunner, out io.Writer) erro
 	compatible := func(p shareProvenance) error {
 		return checkSeedCompatibility(p, env("GITHUB_SHA"), pinFilename, run)
 	}
-	result, err := fetchArtifact(run, "github.com/"+repository, branch, seedGraphArtifact, startingSeed, compatible)
+	result, err := fetchArtifact(run, "github.com/"+repository, branch, seedGraphArtifact, startingSeed, compatible, out)
 	if message, proceed := seedFallback(err, env("GRAPHIFY_ALLOW_COLD_START") == "true"); proceed {
 		_, err = fmt.Fprintln(out, message)
 		return err
@@ -167,9 +191,9 @@ func checkSeedCompatibility(p shareProvenance, source, pinPath string, run comma
 		}
 		return errSeedAncestry
 	}
-	if p.PromptPin != pin {
+	if !samePromptPin(p.PromptPin, pin) {
 		return xerrors.Wrap(errSeedPinChanged,
-			fmt.Sprintf("run %d の seed は pin %s、現在の pin は %s", p.RunID, p.PromptPin, pin))
+			fmt.Sprintf("run %d の seed は pin %s、現在の pin は %s", p.RunID, describePromptPin(p.PromptPin), describePromptPin(pin)))
 	}
 	return nil
 }
@@ -209,6 +233,20 @@ func describeCommit(commit *string) string {
 	return *commit
 }
 
+func samePromptPin(left, right *string) bool {
+	if left == nil || right == nil {
+		return left == right
+	}
+	return *left == *right
+}
+
+func describePromptPin(pin *string) string {
+	if pin == nil {
+		return "なし"
+	}
+	return *pin
+}
+
 func commandOutput(name string, args ...string) (string, error) {
 	ctx := context.Background()
 	var command *exec.Cmd
@@ -217,6 +255,8 @@ func commandOutput(name string, args ...string) (string, error) {
 		command = exec.CommandContext(ctx, "git", args...) //nolint:gosec // Git の操作と引数は呼び出し元で組み立て、シェルには渡しません。
 	case "gh":
 		command = exec.CommandContext(ctx, "gh", args...) //nolint:gosec // gh の読み取り操作とリポジトリ・ref は呼び出し元で検査します。
+	case "graphify":
+		command = exec.CommandContext(ctx, "graphify", args...) //nolint:gosec // 引数は呼び出し元の固定値だけで、シェルには渡しません。
 	default:
 		return "", errShareCommand
 	}
@@ -228,14 +268,15 @@ func commandOutput(name string, args ...string) (string, error) {
 	return string(output), err
 }
 
-func buildProvenance(env func(string) string, run commandRunner, source, seed, pinPath string) (shareProvenance, error) {
+func buildProvenance(env func(string) string, run commandRunner, source bundleSource) (shareProvenance, error) {
 	runID, runErr := strconv.ParseInt(env("GITHUB_RUN_ID"), 10, 64)
 	attempt, attemptErr := strconv.Atoi(env("GITHUB_RUN_ATTEMPT"))
 	workflowRef, _, _ := strings.Cut(env("GITHUB_WORKFLOW_REF"), "@")
 	p := shareProvenance{
-		Version: 1, Repository: env("GITHUB_REPOSITORY"), Branch: env("GITHUB_REF_NAME"),
+		Version: provenanceVersion, Repository: env("GITHUB_REPOSITORY"), Branch: env("GITHUB_REF_NAME"),
 		Workflow: filepath.Base(workflowRef),
 		RunID:    runID, RunAttempt: attempt, SourceCommit: env("GITHUB_SHA"),
+		GeneratedAt: source.now.UTC().Format(generatedAtForm),
 	}
 	if runErr != nil || attemptErr != nil || runID <= 0 || attempt <= 0 ||
 		p.Repository == "" || p.Branch == "" || !commitPattern.MatchString(p.SourceCommit) ||
@@ -247,7 +288,7 @@ func buildProvenance(env func(string) string, run commandRunner, source, seed, p
 		return p, xerrors.Wrap(errBundleSource, "checkout HEAD と Actions SHA が一致しません")
 	}
 
-	graph, err := readShareFile(source, graphArtifactFile)
+	graph, err := readShareFile(source.graphDir, graphArtifactFile)
 	if err != nil {
 		return p, xerrors.Wrap(err, "graph.json を読み込めません")
 	}
@@ -259,29 +300,65 @@ func buildProvenance(env func(string) string, run commandRunner, source, seed, p
 	}
 	p.GraphCommit = info.BuiltAtCommit
 
-	pin, err := readPromptPin(pinPath)
+	p.GraphifyVersion, err = graphifyVersion(run, source.lockPath)
 	if err != nil {
 		return p, err
 	}
-	p.PromptPin = pin
+	p.PromptPin, err = readPromptPin(source.pinPath)
+	if err != nil {
+		return p, err
+	}
 
-	err = applySemanticProvenance(&p, env("GRAPHIFY_SEMANTIC_UPDATED") == "true", run, source, seed)
+	err = applySemanticProvenance(&p, env("GRAPHIFY_SEMANTIC_UPDATED") == "true", run, source.graphDir, source.seedDir)
 	return p, err
 }
 
-func readPromptPin(path string) (string, error) {
-	data, err := readShareFile(filepath.Dir(path), filepath.Base(path))
+func graphifyVersion(run commandRunner, lockPath string) (string, error) {
+	lock, err := readShareFile(filepath.Dir(lockPath), filepath.Base(lockPath))
 	if err != nil {
-		return "", xerrors.Wrap(err, "抽出仕様の pin を読み込めません")
+		return "", xerrors.Wrap(err, "Graphify の lock を読み込めません")
 	}
-	match := pinPattern.FindSubmatch(data)
+	match := lockedVersion.FindSubmatch(lock)
 	if match == nil {
-		return "", errPromptPin
+		return "", xerrors.Wrap(errGraphifyVersion, lockPath+" に版の固定がありません")
 	}
-	return string(match[1]), nil
+	locked := string(match[1])
+	out, err := run("graphify", "--version")
+	if err != nil {
+		return "", xerrors.Wrap(errGraphifyVersion, "graphify --version を実行できません")
+	}
+	installed, found := strings.CutPrefix(strings.TrimSpace(out), "graphify ")
+	if !found || installed != locked {
+		return "", xerrors.Wrap(errGraphifyVersion, fmt.Sprintf("実物は %q、lock は %q", strings.TrimSpace(out), locked))
+	}
+	return locked, nil
+}
+
+func readPromptPin(path string) (*string, error) {
+	var pin *string
+	data, err := readShareFile(filepath.Dir(path), filepath.Base(path))
+	switch {
+	case err == nil:
+		match := pinPattern.FindSubmatch(data)
+		if match == nil {
+			return nil, errPromptPin
+		}
+		value := string(match[1])
+		pin = &value
+	case !xerrors.Is(err, fs.ErrNotExist):
+		return nil, xerrors.Wrap(err, "抽出仕様の pin を読み込めません")
+	}
+	return pin, nil
 }
 
 func applySemanticProvenance(p *shareProvenance, updated bool, run commandRunner, source, seed string) error {
+	if p.PromptPin == nil {
+		files, err := semanticFiles(source)
+		if err == nil && len(files) > 0 {
+			return errPromptPinMissing
+		}
+		return err
+	}
 	if updated && p.Workflow == "graphify-extract.yaml" {
 		p.SemanticCommit, p.SemanticDiffBaseCommit = &p.SourceCommit, &p.SourceCommit
 		return nil
@@ -290,7 +367,7 @@ func applySemanticProvenance(p *shareProvenance, updated bool, run commandRunner
 	data, err := readShareFile(seed, provenanceArtifactFile)
 	if err == nil {
 		var previous shareProvenance
-		if json.Unmarshal(data, &previous) != nil || previous.PromptPin != p.PromptPin {
+		if json.Unmarshal(data, &previous) != nil || !samePromptPin(previous.PromptPin, p.PromptPin) {
 			return errSeedPrompt
 		}
 		p.SemanticCommit, p.SemanticDiffBaseCommit = previous.SemanticCommit, previous.SemanticDiffBaseCommit

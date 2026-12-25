@@ -3,6 +3,8 @@ package main
 import (
 	"cmp"
 	"encoding/json"
+	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path"
@@ -21,6 +23,7 @@ const (
 	userGraphArtifact      = "graphify"
 	seedGraphArtifact      = "graphify-seed"
 	artifactRunLimit       = 100
+	provenanceVersion      = 2
 	graphArtifactFile      = "graph.json"
 	metadataArtifactFile   = "metadata.json"
 	provenanceArtifactFile = "provenance.json"
@@ -32,12 +35,14 @@ var (
 	artifactPromptPin      = regexp.MustCompile(`^[0-9a-f]{12}$`)
 	artifactCacheFile      = regexp.MustCompile(`^[0-9a-f]{64}\.json$`)
 	artifactCacheShard     = regexp.MustCompile(`^[0-9a-f]{2}$`)
+	artifactVersion        = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+)+$`)
 	errNoArtifact          = xerrors.New("取得できる共有グラフの成果物がありません")
 	errArtifactRunLimit    = xerrors.New("直近の成功 run に使える成果物が無く、それより古い run は照会していません")
 	errArtifactRunList     = xerrors.New("GitHub Actions の成功 run を照会できません")
 	errArtifactRunResponse = xerrors.New("GitHub Actions の run 一覧の形式が不正です")
 	errArtifactDownload    = xerrors.New("GitHub Actions の成果物をダウンロードできません")
 	errArtifactInvalid     = xerrors.New("共有グラフの成果物の形式または生成元が不正です")
+	errArtifactVersion     = xerrors.New("この道具が知らない version の共有グラフです。base を取り込んでください")
 	errArtifactDestination = xerrors.New("共有グラフの保存先が空のディレクトリまたは以前の取得先ではありません")
 	errArtifactName        = xerrors.New("共有グラフの成果物名が不正です")
 )
@@ -62,6 +67,7 @@ func fetchArtifact(
 	run commandRunner,
 	repo, branch, artifactName, destination string,
 	compatible func(shareProvenance) error,
+	out io.Writer,
 ) (artifactResult, error) {
 	if artifactName != userGraphArtifact && artifactName != seedGraphArtifact {
 		return artifactResult{}, errArtifactName
@@ -86,6 +92,9 @@ func fetchArtifact(
 	for _, candidate := range runs {
 		result, err := fetchArtifactRun(run, candidate, repo, artifactName, destination, compatible)
 		if xerrors.Is(err, errNoArtifact) || xerrors.Is(err, errSeedIncompatible) {
+			if _, err := fmt.Fprintf(out, "飛ばした run %d (%s): %s\n", candidate.ID, candidate.Workflow, skipReason(err)); err != nil {
+				return artifactResult{}, err
+			}
 			continue
 		}
 
@@ -96,6 +105,13 @@ func fetchArtifact(
 	}
 
 	return artifactResult{}, errNoArtifact
+}
+
+func skipReason(err error) string {
+	if xerrors.Is(err, errNoArtifact) {
+		return "成果物が無いか、保存期限を過ぎています"
+	}
+	return err.Error()
 }
 
 func listArtifactRuns(run commandRunner, repo, branch string) ([]artifactRun, bool, error) {
@@ -193,6 +209,15 @@ func validateDownloadedArtifact(dir, artifactName, repo string, candidate artifa
 	if err != nil || !provenanceInfo.Mode().IsRegular() {
 		return shareProvenance{}, xerrors.Wrap(errArtifactInvalid, provenanceArtifactFile)
 	}
+	var format struct {
+		Version int `json:"version"`
+	}
+	if err := decodeArtifactFile(root, provenanceArtifactFile, &format); err != nil {
+		return shareProvenance{}, err
+	}
+	if format.Version > provenanceVersion {
+		return shareProvenance{}, xerrors.Wrap(errArtifactVersion, "version "+strconv.Itoa(format.Version))
+	}
 	var provenance shareProvenance
 	if err := decodeArtifactFile(root, provenanceArtifactFile, &provenance); err != nil {
 		return shareProvenance{}, err
@@ -201,12 +226,10 @@ func validateDownloadedArtifact(dir, artifactName, repo string, candidate artifa
 	if _, remainder, ok := strings.Cut(repo, "/"); ok && strings.Contains(remainder, "/") {
 		ownerRepo = remainder
 	}
-	if provenance.Version != 1 || !strings.EqualFold(provenance.Repository, ownerRepo) || provenance.Branch != candidate.Branch ||
+	if !validProvenanceFormat(provenance) || !strings.EqualFold(provenance.Repository, ownerRepo) || provenance.Branch != candidate.Branch ||
 		provenance.RunID != candidate.ID || provenance.RunAttempt != candidate.Attempt || provenance.Workflow != candidate.Workflow ||
 		provenance.SourceCommit != candidate.Commit || !commitPattern.MatchString(provenance.GraphCommit) ||
-		!artifactPromptPin.MatchString(provenance.PromptPin) ||
-		(provenance.SemanticCommit != nil && !commitPattern.MatchString(*provenance.SemanticCommit)) ||
-		(provenance.SemanticDiffBaseCommit != nil && !commitPattern.MatchString(*provenance.SemanticDiffBaseCommit)) {
+		!validSemanticProvenance(provenance) {
 		return shareProvenance{}, xerrors.Wrap(errArtifactInvalid, provenanceArtifactFile)
 	}
 	if err := validateArtifactFiles(root, artifactName, provenance); err != nil {
@@ -219,6 +242,27 @@ func validateDownloadedArtifact(dir, artifactName, repo string, candidate artifa
 	return provenance, nil
 }
 
+func validProvenanceFormat(p shareProvenance) bool {
+	switch p.Version {
+	case 1:
+		return p.PromptPin != nil && p.GraphifyVersion == "" && p.GeneratedAt == ""
+	case provenanceVersion:
+		generated, err := time.Parse(generatedAtForm, p.GeneratedAt)
+		return err == nil && generated.Format(generatedAtForm) == p.GeneratedAt && artifactVersion.MatchString(p.GraphifyVersion)
+	default:
+		return false
+	}
+}
+
+func validSemanticProvenance(p shareProvenance) bool {
+	if p.PromptPin == nil {
+		return p.SemanticCommit == nil && p.SemanticDiffBaseCommit == nil
+	}
+	return artifactPromptPin.MatchString(*p.PromptPin) &&
+		(p.SemanticCommit == nil || commitPattern.MatchString(*p.SemanticCommit)) &&
+		(p.SemanticDiffBaseCommit == nil || commitPattern.MatchString(*p.SemanticDiffBaseCommit))
+}
+
 func validateArtifactFiles(root *os.Root, artifactName string, provenance shareProvenance) error {
 	required := map[string]bool{
 		graphArtifactFile: false, metadataArtifactFile: false, provenanceArtifactFile: false,
@@ -226,7 +270,10 @@ func validateArtifactFiles(root *os.Root, artifactName string, provenance shareP
 	if artifactName == seedGraphArtifact {
 		required[manifestArtifactFile] = false
 	}
-	cacheDir := "cache/semantic/p" + provenance.PromptPin
+	cacheDir := ""
+	if artifactName == seedGraphArtifact && provenance.PromptPin != nil {
+		cacheDir = "cache/semantic/p" + *provenance.PromptPin
+	}
 	containsSemanticCache := false
 	err := fs.WalkDir(root.FS(), ".", func(name string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
@@ -240,7 +287,7 @@ func validateArtifactFiles(root *os.Root, artifactName string, provenance shareP
 
 			return nil
 		}
-		if artifactName == seedGraphArtifact && isSeedCacheEntry(name, cacheDir, entry) {
+		if cacheDir != "" && isSeedCacheEntry(name, cacheDir, entry) {
 			containsSemanticCache = containsSemanticCache || !entry.IsDir()
 
 			return nil

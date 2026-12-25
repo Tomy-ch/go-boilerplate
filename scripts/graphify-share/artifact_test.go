@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -21,17 +23,19 @@ const (
 	testArtifactCommit = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	testArtifactGraph  = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	testArtifactPin    = "abcdef012345"
+	testArtifactTime   = "2026-12-25T17:43:00Z"
+	testArtifactTool   = "0.9.130"
 )
 
 func Test_fetchArtifact(t *testing.T) {
 	t.Parallel()
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
-		t.Run("互換性のない seed は設置せず一つ前へ進む", func(t *testing.T) {
+		t.Run("互換性のない seed は飛ばした理由を出力して一つ前へ進む", func(t *testing.T) {
 			t.Parallel()
 			checkIncompatibleSeedFallback(t)
 		})
-		t.Run("最新成功成果物が期限切れなら有効な旧成果物を選ぶ", func(t *testing.T) {
+		t.Run("最新成功成果物が期限切れなら飛ばしたrunを出力して有効な旧成果物を選ぶ", func(t *testing.T) {
 			t.Parallel()
 			checkExpiredArtifactFallback(t)
 		})
@@ -90,9 +94,11 @@ func checkIncompatibleSeedFallback(t *testing.T) {
 		return nil
 	}
 
-	got, err := fetchArtifact(run, testArtifactRepo, testArtifactBranch, seedGraphArtifact, destination, compatible)
+	var out bytes.Buffer
+	got, err := fetchArtifact(run, testArtifactRepo, testArtifactBranch, seedGraphArtifact, destination, compatible, &out)
 	require.NoError(t, err)
 	assert.Equal(t, old.ID, got.RunID)
+	assert.Equal(t, "飛ばした run 13 (graphify-sync.yaml): seed の生成元が現在のコミット履歴に含まれません\n", out.String())
 }
 
 func checkPinChangedSeedStopsScan(t *testing.T) {
@@ -119,7 +125,7 @@ func checkPinChangedSeedStopsScan(t *testing.T) {
 	}
 	compatible := func(shareProvenance) error { return errSeedPinChanged }
 
-	_, err = fetchArtifact(run, testArtifactRepo, testArtifactBranch, seedGraphArtifact, destination, compatible)
+	_, err = fetchArtifact(run, testArtifactRepo, testArtifactBranch, seedGraphArtifact, destination, compatible, io.Discard)
 	require.ErrorIs(t, err, errSeedPinChanged)
 	assert.Equal(t, []string{"13"}, downloads)
 	after, err := testArtifactRoot(t, destination).ReadFile(provenanceArtifactFile)
@@ -151,9 +157,11 @@ func checkExpiredArtifactFallback(t *testing.T) {
 		return "", nil
 	}
 
-	got, err := fetchArtifact(run, testArtifactRepo, testArtifactBranch, userGraphArtifact, destination, nil)
+	var out bytes.Buffer
+	got, err := fetchArtifact(run, testArtifactRepo, testArtifactBranch, userGraphArtifact, destination, nil, &out)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"13", "12"}, downloaded)
+	assert.Equal(t, "飛ばした run 13 (graphify-extract.yaml): 成果物が無いか、保存期限を過ぎています\n", out.String())
 	assert.Equal(t, oldRun.ID, got.RunID)
 	assert.FileExists(t, filepath.Join(destination, graphArtifactFile))
 }
@@ -163,7 +171,7 @@ func checkNoArtifactDestination(t *testing.T) {
 	destination := filepath.Join(t.TempDir(), "shared")
 	run := func(_ string, _ ...string) (string, error) { return "[]", nil }
 
-	_, err := fetchArtifact(run, testArtifactRepo, testArtifactBranch, userGraphArtifact, destination, nil)
+	_, err := fetchArtifact(run, testArtifactRepo, testArtifactBranch, userGraphArtifact, destination, nil, io.Discard)
 	require.ErrorIs(t, err, errNoArtifact)
 	assert.NoDirExists(t, destination)
 }
@@ -183,7 +191,7 @@ func checkArtifactRunLimit(t *testing.T) {
 		return "no valid artifacts found to download", xerrors.New("gh failed")
 	}
 
-	_, err := fetchArtifact(run, testArtifactRepo, testArtifactBranch, userGraphArtifact, filepath.Join(t.TempDir(), "shared"), nil)
+	_, err := fetchArtifact(run, testArtifactRepo, testArtifactBranch, userGraphArtifact, filepath.Join(t.TempDir(), "shared"), nil, io.Discard)
 	require.ErrorIs(t, err, errArtifactRunLimit)
 }
 
@@ -209,7 +217,7 @@ func checkUnauthorizedArtifactFallback(t *testing.T) {
 		return "HTTP 403 with private details", xerrors.New("gh failed")
 	}
 
-	_, err = fetchArtifact(run, testArtifactRepo, testArtifactBranch, userGraphArtifact, destination, nil)
+	_, err = fetchArtifact(run, testArtifactRepo, testArtifactBranch, userGraphArtifact, destination, nil, io.Discard)
 	require.ErrorIs(t, err, errArtifactDownload)
 	assert.NotContains(t, err.Error(), "private details")
 	assert.Equal(t, []string{"13"}, downloads)
@@ -220,7 +228,7 @@ func checkUnauthorizedArtifactFallback(t *testing.T) {
 
 func checkUnknownArtifactName(t *testing.T) {
 	t.Helper()
-	_, err := fetchArtifact(nil, testArtifactRepo, testArtifactBranch, "unknown", t.TempDir(), nil)
+	_, err := fetchArtifact(nil, testArtifactRepo, testArtifactBranch, "unknown", t.TempDir(), nil, io.Discard)
 	require.ErrorIs(t, err, errArtifactName)
 }
 
@@ -393,6 +401,20 @@ func Test_validateDownloadedArtifact(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, testArtifactGraph, got.GraphCommit)
 		})
+		t.Run("配布済みのversion1をそのまま受け付ける", func(t *testing.T) {
+			t.Parallel()
+			got, err := validateRewrittenProvenance(t, func(map[string]any) {}, publishedProvenance)
+			require.NoError(t, err)
+			assert.Equal(t, 1, got.Version)
+			require.NotNil(t, got.SemanticCommit)
+			assert.Equal(t, "1b29f120b6a15917baa8945151d241b57755a6d2", *got.SemanticCommit)
+		})
+		t.Run("意味の層を持たないversion2を受け付ける", func(t *testing.T) {
+			t.Parallel()
+			got, err := validateRewrittenProvenance(t, func(p map[string]any) { p["promptPin"] = nil }, currentProvenance)
+			require.NoError(t, err)
+			assert.Nil(t, got.PromptPin)
+		})
 	})
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
@@ -405,12 +427,212 @@ func Test_validateDownloadedArtifact(t *testing.T) {
 			_, err := validateDownloadedArtifact(dir, userGraphArtifact, testArtifactRepo, item)
 			require.ErrorIs(t, err, errArtifactInvalid)
 		})
+		t.Run("リポジトリが異なれば拒否する", func(t *testing.T) {
+			t.Parallel()
+			_, err := validateRewrittenProvenance(t, func(p map[string]any) { p["repository"] = "Owner/Other" }, currentProvenance)
+			require.ErrorIs(t, err, errArtifactInvalid)
+		})
+		t.Run("ブランチが異なれば拒否する", func(t *testing.T) {
+			t.Parallel()
+			_, err := validateRewrittenProvenance(t, func(p map[string]any) { p["branch"] = "production" }, currentProvenance)
+			require.ErrorIs(t, err, errArtifactInvalid)
+		})
+		t.Run("Workflowが異なれば拒否する", func(t *testing.T) {
+			t.Parallel()
+			_, err := validateRewrittenProvenance(t, func(p map[string]any) { p["workflow"] = "graphify-extract.yaml" }, currentProvenance)
+			require.ErrorIs(t, err, errArtifactInvalid)
+		})
+		t.Run("runIdが異なれば拒否する", func(t *testing.T) {
+			t.Parallel()
+			_, err := validateRewrittenProvenance(t, func(p map[string]any) { p["runId"] = 13 }, currentProvenance)
+			require.ErrorIs(t, err, errArtifactInvalid)
+		})
+		t.Run("runIdが文字列なら拒否する", func(t *testing.T) {
+			t.Parallel()
+			_, err := validateRewrittenProvenance(t, func(p map[string]any) { p["runId"] = "12" }, currentProvenance)
+			require.ErrorIs(t, err, errArtifactInvalid)
+		})
+		t.Run("検証したコミットが異なれば拒否する", func(t *testing.T) {
+			t.Parallel()
+			_, err := validateRewrittenProvenance(t, func(p map[string]any) { p["sourceCommit"] = strings.Repeat("c", 40) }, currentProvenance)
+			require.ErrorIs(t, err, errArtifactInvalid)
+		})
+		t.Run("グラフの生成元が実体と異なれば拒否する", func(t *testing.T) {
+			t.Parallel()
+			_, err := validateRewrittenProvenance(t, func(p map[string]any) { p["graphCommit"] = strings.Repeat("c", 40) }, currentProvenance)
+			require.ErrorIs(t, err, errArtifactInvalid)
+		})
+		t.Run("グラフの生成元がコミットでなければ拒否する", func(t *testing.T) {
+			t.Parallel()
+			_, err := validateRewrittenProvenance(t, func(p map[string]any) { p["graphCommit"] = "main" }, currentProvenance)
+			require.ErrorIs(t, err, errArtifactInvalid)
+		})
+		t.Run("pinの形式が不正なら拒否する", func(t *testing.T) {
+			t.Parallel()
+			_, err := validateRewrittenProvenance(t, func(p map[string]any) { p["promptPin"] = "invalid" }, currentProvenance)
+			require.ErrorIs(t, err, errArtifactInvalid)
+		})
+		t.Run("意味抽出元がコミットでなければ拒否する", func(t *testing.T) {
+			t.Parallel()
+			_, err := validateRewrittenProvenance(t, func(p map[string]any) { p["semanticCommit"] = "main" }, currentProvenance)
+			require.ErrorIs(t, err, errArtifactInvalid)
+		})
+		t.Run("意味抽出の差分基準がコミットでなければ拒否する", func(t *testing.T) {
+			t.Parallel()
+			_, err := validateRewrittenProvenance(t, func(p map[string]any) { p["semanticDiffBaseCommit"] = "main" }, currentProvenance)
+			require.ErrorIs(t, err, errArtifactInvalid)
+		})
+		t.Run("version2でGraphifyの版が無ければ拒否する", func(t *testing.T) {
+			t.Parallel()
+			_, err := validateRewrittenProvenance(t, func(p map[string]any) { p["graphifyVersion"] = nil }, currentProvenance)
+			require.ErrorIs(t, err, errArtifactInvalid)
+		})
+		t.Run("version2で生成時刻が無ければ拒否する", func(t *testing.T) {
+			t.Parallel()
+			_, err := validateRewrittenProvenance(t, func(p map[string]any) { p["generatedAt"] = nil }, currentProvenance)
+			require.ErrorIs(t, err, errArtifactInvalid)
+		})
+		t.Run("versionが無ければ拒否する", func(t *testing.T) {
+			t.Parallel()
+			_, err := validateRewrittenProvenance(t, func(p map[string]any) { p["version"] = nil }, currentProvenance)
+			require.ErrorIs(t, err, errArtifactInvalid)
+		})
+		t.Run("version1でpinがnullなら拒否する", func(t *testing.T) {
+			t.Parallel()
+			_, err := validateRewrittenProvenance(t, func(p map[string]any) { p["promptPin"] = nil }, publishedProvenance)
+			require.ErrorIs(t, err, errArtifactInvalid)
+		})
+		t.Run("知らないversionは形が変わっていてもbaseの取り込みを案内して拒否する", func(t *testing.T) {
+			t.Parallel()
+			_, err := validateRewrittenProvenance(t, func(p map[string]any) { p["version"], p["runId"] = 3, "12" }, currentProvenance)
+			require.ErrorIs(t, err, errArtifactVersion)
+			require.ErrorContains(t, err, "base を取り込んでください")
+			assert.NotErrorIs(t, err, errArtifactInvalid)
+		})
 		t.Run("生成元のシンボリックリンクを読まない", func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
 			require.NoError(t, os.Symlink(filepath.Join(t.TempDir(), "outside.json"), filepath.Join(dir, provenanceArtifactFile)))
 			_, err := validateDownloadedArtifact(dir, userGraphArtifact, testArtifactRepo, sampleArtifactRun())
 			require.ErrorIs(t, err, errArtifactInvalid)
+		})
+	})
+}
+
+const (
+	currentProvenance = `{"version":2,"repository":"Owner/Repo","branch":"release/v2.3.0","workflow":"graphify-sync.yaml",
+"runId":12,"runAttempt":1,"sourceCommit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+"graphCommit":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","promptPin":"abcdef012345","semanticCommit":null,
+"semanticDiffBaseCommit":null,"graphifyVersion":"0.9.130","generatedAt":"2026-12-25T17:43:00Z"}`
+	publishedProvenance = `{"version":1,"repository":"Owner/Repo","branch":"release/v2.3.0","workflow":"graphify-sync.yaml",
+"runId":12,"runAttempt":1,"sourceCommit":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+"graphCommit":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","promptPin":"138b3f7aa743",
+"semanticCommit":"1b29f120b6a15917baa8945151d241b57755a6d2",
+"semanticDiffBaseCommit":"1b29f120b6a15917baa8945151d241b57755a6d2"}`
+)
+
+func validateRewrittenProvenance(t *testing.T, rewrite func(map[string]any), base string) (shareProvenance, error) {
+	t.Helper()
+	item, dir := sampleArtifactRun(), t.TempDir()
+	writeArtifactFixture(t, dir, item, userGraphArtifact)
+	var fields map[string]any
+	require.NoError(t, json.Unmarshal([]byte(base), &fields))
+	rewrite(fields)
+	writeArtifactTestFile(t, dir, provenanceArtifactFile, artifactJSON(t, fields))
+
+	return validateDownloadedArtifact(dir, userGraphArtifact, testArtifactRepo, item)
+}
+
+func Test_skipReason(t *testing.T) {
+	t.Parallel()
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("成果物が無いrunは欠落か期限切れと説明する", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, "成果物が無いか、保存期限を過ぎています", skipReason(errNoArtifact))
+		})
+		t.Run("履歴外のseedは非互換の理由を説明する", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, errSeedIncompatible.Error(), skipReason(errSeedIncompatible))
+		})
+	})
+}
+
+func Test_validProvenanceFormat(t *testing.T) {
+	t.Parallel()
+	current := func(change func(*shareProvenance)) shareProvenance {
+		p := shareProvenance{Version: 2, GraphifyVersion: testArtifactTool, GeneratedAt: testArtifactTime}
+		change(&p)
+		return p
+	}
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("version2は版とUTCの秒までの時刻があれば受け付ける", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, validProvenanceFormat(current(func(*shareProvenance) {})))
+		})
+		t.Run("version1は版と時刻が無くても受け付ける", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, validProvenanceFormat(shareProvenance{Version: 1, PromptPin: new(testArtifactPin)}))
+		})
+	})
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("時差の表記を持つ時刻を拒否する", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, validProvenanceFormat(current(func(p *shareProvenance) { p.GeneratedAt = "2026-12-26T02:43:00+09:00" })))
+		})
+		t.Run("小数秒を持つ時刻を拒否する", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, validProvenanceFormat(current(func(p *shareProvenance) { p.GeneratedAt = "2026-12-25T17:43:00.5Z" })))
+		})
+		t.Run("実在しない日付を拒否する", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, validProvenanceFormat(current(func(p *shareProvenance) { p.GeneratedAt = "2026-02-30T00:00:00Z" })))
+		})
+		t.Run("要求の行のままの版を拒否する", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, validProvenanceFormat(current(func(p *shareProvenance) { p.GraphifyVersion = "graphifyy==0.9.130" })))
+		})
+		t.Run("version2の欄を持つversion1を拒否する", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, validProvenanceFormat(current(func(p *shareProvenance) {
+				p.Version, p.PromptPin = 1, new(testArtifactPin)
+			})))
+		})
+		t.Run("versionが0なら拒否する", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, validProvenanceFormat(current(func(p *shareProvenance) { p.Version = 0 })))
+		})
+	})
+}
+
+func Test_validSemanticProvenance(t *testing.T) {
+	t.Parallel()
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("意味の欄がすべてnullなら受け付ける", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, validSemanticProvenance(shareProvenance{}))
+		})
+		t.Run("pinだけがあれば未抽出として受け付ける", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, validSemanticProvenance(shareProvenance{PromptPin: new(testArtifactPin)}))
+		})
+	})
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("pinが無いのに意味抽出元があれば拒否する", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, validSemanticProvenance(shareProvenance{SemanticCommit: new(testArtifactCommit)}))
+		})
+		t.Run("pinが無いのに差分基準があれば拒否する", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, validSemanticProvenance(shareProvenance{SemanticDiffBaseCommit: new(testArtifactCommit)}))
+		})
+		t.Run("空文字のpinをnullと同じに扱わない", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, validSemanticProvenance(shareProvenance{PromptPin: new("")}))
 		})
 	})
 }
@@ -424,7 +646,7 @@ func Test_validateArtifactFiles(t *testing.T) {
 			item, dir := sampleArtifactRun(), t.TempDir()
 			writeArtifactFixture(t, dir, item, seedGraphArtifact)
 			commit := item.Commit
-			provenance := shareProvenance{PromptPin: testArtifactPin, SemanticCommit: &commit}
+			provenance := shareProvenance{PromptPin: new(testArtifactPin), SemanticCommit: &commit}
 			writeArtifactTestFile(t, dir, "cache/semantic/p"+testArtifactPin+"/"+strings.Repeat("a", 64)+".json", "{}")
 			require.NoError(t, validateArtifactFiles(testArtifactRoot(t, dir), seedGraphArtifact, provenance))
 		})
@@ -436,8 +658,15 @@ func Test_validateArtifactFiles(t *testing.T) {
 			item, dir := sampleArtifactRun(), t.TempDir()
 			writeArtifactFixture(t, dir, item, seedGraphArtifact)
 			commit := item.Commit
-			provenance := shareProvenance{PromptPin: testArtifactPin, SemanticCommit: &commit}
+			provenance := shareProvenance{PromptPin: new(testArtifactPin), SemanticCommit: &commit}
 			require.ErrorIs(t, validateArtifactFiles(testArtifactRoot(t, dir), seedGraphArtifact, provenance), errArtifactInvalid)
+		})
+		t.Run("pinの無いseedに意味キャッシュがあれば拒否する", func(t *testing.T) {
+			t.Parallel()
+			item, dir := sampleArtifactRun(), t.TempDir()
+			writeArtifactFixture(t, dir, item, seedGraphArtifact)
+			writeArtifactTestFile(t, dir, "cache/semantic/p"+testArtifactPin+"/"+strings.Repeat("a", 64)+".json", "{}")
+			require.ErrorIs(t, validateArtifactFiles(testArtifactRoot(t, dir), seedGraphArtifact, shareProvenance{}), errArtifactInvalid)
 		})
 		t.Run("共有対象外のローカル設定に似たファイルがあれば拒否する", func(t *testing.T) {
 			t.Parallel()
@@ -791,8 +1020,9 @@ func artifactJSON(t *testing.T, value any) string {
 func writeArtifactFixture(t *testing.T, dir string, item artifactRun, kind string) {
 	t.Helper()
 	p := shareProvenance{
-		Version: 1, Repository: testArtifactRepo, Branch: item.Branch, Workflow: item.Workflow, RunID: item.ID,
-		RunAttempt: item.Attempt, SourceCommit: item.Commit, GraphCommit: testArtifactGraph, PromptPin: testArtifactPin,
+		Version: 2, Repository: testArtifactRepo, Branch: item.Branch, Workflow: item.Workflow, RunID: item.ID,
+		RunAttempt: item.Attempt, SourceCommit: item.Commit, GraphCommit: testArtifactGraph, PromptPin: new(testArtifactPin),
+		GraphifyVersion: testArtifactTool, GeneratedAt: testArtifactTime,
 	}
 	writeArtifactTestFile(t, dir, provenanceArtifactFile, artifactJSON(t, p))
 	writeArtifactTestFile(t, dir, graphArtifactFile, `{"built_at_commit":"`+testArtifactGraph+`","nodes":[],"links":[]}`)

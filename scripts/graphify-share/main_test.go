@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -44,6 +45,27 @@ func Test_runShare(t *testing.T) {
 	})
 }
 
+func Test_describeFetched(t *testing.T) {
+	t.Parallel()
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("検証対象ではなくグラフの生成元とHEADを比べた鮮度を示す", func(t *testing.T) {
+			t.Parallel()
+			head := strings.Repeat("a", 40)
+			run := resolveTestRunner(t,
+				resolveTestStep{argv: []string{"git", "rev-parse", "--verify", "HEAD"}, out: head + "\n"},
+				resolveTestStep{argv: []string{"git", "merge-base", "--is-ancestor", testArtifactGraph, head}},
+			)
+			result := artifactResult{RunID: 12, Provenance: shareProvenance{SourceCommit: head, GraphCommit: testArtifactGraph}}
+
+			got := describeFetched(run, testArtifactBranch, result)
+			assert.Contains(t, got, "ブランチ release/v2.3.0 / run 12 /")
+			assert.Contains(t, got, "グラフ生成元: "+testArtifactGraph)
+			assert.Contains(t, got, "比較先 HEAD: "+head+" / 鮮度: 古い\n")
+		})
+	})
+}
+
 func Test_restoreSeed(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Run("成果物が無ければ構造生成から開始すると出力して続行する", func(t *testing.T) {
@@ -77,13 +99,14 @@ func Test_restoreSeed(t *testing.T) {
 		})
 	})
 	t.Run("異常系", func(t *testing.T) {
-		t.Run("照会上限に達して許可が無ければ何も出力せず停止する", func(t *testing.T) {
+		t.Run("照会上限に達して許可が無ければ飛ばしたrunだけを出力して停止する", func(t *testing.T) {
 			t.Chdir(t.TempDir())
 			var out bytes.Buffer
 
 			err := restoreSeed(seedEnv("false"), runLimitRunner(t), &out)
 			require.ErrorIs(t, err, errArtifactRunLimit)
-			assert.Empty(t, out.String())
+			assert.Contains(t, out.String(), "飛ばした run 12 ")
+			assert.NotContains(t, out.String(), "構造生成から開始")
 		})
 	})
 }
@@ -199,22 +222,30 @@ func Test_commandOutput(t *testing.T) {
 
 func Test_buildProvenance(t *testing.T) {
 	t.Parallel()
-	setup := func(t *testing.T) (string, string, string, func(string) string) {
+	generated := time.Date(2026, time.December, 26, 2, 43, 0, 987, time.FixedZone("JST", 9*60*60))
+	setup := func(t *testing.T) (bundleSource, func(string) string) {
 		t.Helper()
 		source, seed := t.TempDir(), t.TempDir()
 		testShareFile(t, source, "graph.json", `{"built_at_commit":"`+strings.Repeat("b", 40)+`"}`)
 		testShareFile(t, source, "spec-pin.toml", "spec_fingerprint = \"d5fd89c46bb5\"\n")
+		testShareFile(t, source, "graphify.txt", "graphifyy==0.9.130 \\\n    --hash=sha256:00\n")
 		values := map[string]string{
 			"GITHUB_RUN_ID": "15", "GITHUB_RUN_ATTEMPT": "2",
 			"GITHUB_REPOSITORY": "Tomy-ch/go-boilerplate", "GITHUB_REF_NAME": "release/v2.3.0",
 			"GITHUB_SHA":          strings.Repeat("a", 40),
 			"GITHUB_WORKFLOW_REF": "Tomy-ch/go-boilerplate/.github/workflows/graphify-sync.yaml@refs/heads/release/v2.3.0",
 		}
-		return source, seed, filepath.Join(source, "spec-pin.toml"), func(key string) string { return values[key] }
+		return bundleSource{
+			graphDir: source, seedDir: seed, now: generated,
+			pinPath: filepath.Join(source, "spec-pin.toml"), lockPath: filepath.Join(source, "graphify.txt"),
+		}, func(key string) string { return values[key] }
 	}
 	head := func(t *testing.T, sha string) commandRunner {
 		t.Helper()
 		return func(name string, args ...string) (string, error) {
+			if name == "graphify" {
+				return "graphify 0.9.130\n", nil
+			}
 			require.Equal(t, "git", name)
 			require.Equal(t, []string{"rev-parse", "HEAD"}, args)
 			return sha + "\n", nil
@@ -225,24 +256,146 @@ func Test_buildProvenance(t *testing.T) {
 		t.Parallel()
 		t.Run("実行元とグラフのコミットを記録し意味情報は未収録とする", func(t *testing.T) {
 			t.Parallel()
-			source, seed, pinPath, env := setup(t)
+			source, env := setup(t)
 
-			got, err := buildProvenance(env, head(t, strings.Repeat("a", 40)), source, seed, pinPath)
+			got, err := buildProvenance(env, head(t, strings.Repeat("a", 40)), source)
 			require.NoError(t, err)
 			assert.Equal(t, strings.Repeat("a", 40), got.SourceCommit)
 			assert.Equal(t, strings.Repeat("b", 40), got.GraphCommit)
 			assert.Equal(t, 2, got.RunAttempt)
 			assert.Nil(t, got.SemanticCommit)
 		})
+		t.Run("version2として版の値とUTCの秒までの生成時刻を記録する", func(t *testing.T) {
+			t.Parallel()
+			source, env := setup(t)
+
+			got, err := buildProvenance(env, head(t, strings.Repeat("a", 40)), source)
+			require.NoError(t, err)
+			assert.Equal(t, 2, got.Version)
+			assert.Equal(t, "0.9.130", got.GraphifyVersion)
+			assert.Equal(t, "2026-12-25T17:43:00Z", got.GeneratedAt)
+			assert.True(t, validProvenanceFormat(got))
+		})
+		t.Run("pinのファイルが無ければ意味の欄をnullで書き出す", func(t *testing.T) {
+			t.Parallel()
+			source, env := setup(t)
+			source.pinPath = filepath.Join(source.graphDir, "missing.toml")
+
+			got, err := buildProvenance(env, head(t, strings.Repeat("a", 40)), source)
+			require.NoError(t, err)
+			raw := artifactJSON(t, got)
+			assert.Contains(t, raw, `"promptPin":null`)
+			assert.Contains(t, raw, `"semanticCommit":null`)
+			assert.Contains(t, raw, `"semanticDiffBaseCommit":null`)
+		})
 	})
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 		t.Run("作業ツリーのHEADが実行元と異なればエラーを返す", func(t *testing.T) {
 			t.Parallel()
-			source, seed, pinPath, env := setup(t)
+			source, env := setup(t)
 
-			_, err := buildProvenance(env, head(t, strings.Repeat("b", 40)), source, seed, pinPath)
+			_, err := buildProvenance(env, head(t, strings.Repeat("b", 40)), source)
 			require.ErrorIs(t, err, errBundleSource)
+		})
+	})
+}
+
+func Test_graphifyVersion(t *testing.T) {
+	t.Parallel()
+	lock := func(t *testing.T, contents string) string {
+		t.Helper()
+		dir := t.TempDir()
+		testShareFile(t, dir, "graphify.txt", contents)
+		return filepath.Join(dir, "graphify.txt")
+	}
+	tool := func(t *testing.T, out string, err error) commandRunner {
+		t.Helper()
+		return func(name string, args ...string) (string, error) {
+			require.Equal(t, "graphify", name)
+			require.Equal(t, []string{"--version"}, args)
+			return out, err
+		}
+	}
+	const pinned = "numpy==2.4.0 \\\n    --hash=sha256:00\ngraphifyy==0.9.130 \\\n    --hash=sha256:00\n"
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("実物とlockが一致すれば版の値だけを返す", func(t *testing.T) {
+			t.Parallel()
+			got, err := graphifyVersion(tool(t, "graphify 0.9.130\n", nil), lock(t, pinned))
+			require.NoError(t, err)
+			assert.Equal(t, "0.9.130", got)
+		})
+		t.Run("extraを付けた固定からも版の値だけを返す", func(t *testing.T) {
+			t.Parallel()
+			got, err := graphifyVersion(tool(t, "graphify 0.9.130\n", nil), lock(t, "graphifyy[sql]==0.9.130\n"))
+			require.NoError(t, err)
+			assert.Equal(t, "0.9.130", got)
+		})
+	})
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("実物の版がlockと異なれば両方の版を示して失敗する", func(t *testing.T) {
+			t.Parallel()
+			_, err := graphifyVersion(tool(t, "graphify 0.9.13\n", nil), lock(t, pinned))
+			require.ErrorIs(t, err, errGraphifyVersion)
+			require.ErrorContains(t, err, "graphify 0.9.13")
+			require.ErrorContains(t, err, "0.9.130")
+		})
+		t.Run("graphifyを実行できなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+			_, err := graphifyVersion(tool(t, "", xerrors.New("not found")), lock(t, pinned))
+			require.ErrorIs(t, err, errGraphifyVersion)
+		})
+		t.Run("lockに版の固定が無ければ実物に訊かず失敗する", func(t *testing.T) {
+			t.Parallel()
+			_, err := graphifyVersion(nil, lock(t, "graphifyy>=0.9.130\n"))
+			require.ErrorIs(t, err, errGraphifyVersion)
+		})
+		t.Run("lockが無ければ失敗する", func(t *testing.T) {
+			t.Parallel()
+			_, err := graphifyVersion(nil, filepath.Join(t.TempDir(), "graphify.txt"))
+			require.ErrorIs(t, err, os.ErrNotExist)
+		})
+	})
+}
+
+func Test_samePromptPin(t *testing.T) {
+	t.Parallel()
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("別の変数でも値が同じなら一致とする", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, samePromptPin(new("d5fd89c46bb5"), new("d5fd89c46bb5")))
+		})
+		t.Run("値が異なれば不一致とする", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, samePromptPin(new("d5fd89c46bb5"), new("0123456789ab")))
+		})
+		t.Run("どちらも無ければ一致とする", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, samePromptPin(nil, nil))
+		})
+		t.Run("片方だけ無ければ不一致とする", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, samePromptPin(nil, new("d5fd89c46bb5")))
+			assert.False(t, samePromptPin(new("d5fd89c46bb5"), nil))
+		})
+	})
+}
+
+func Test_describePromptPin(t *testing.T) {
+	t.Parallel()
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("pinがあればその値を返す", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, "d5fd89c46bb5", describePromptPin(new("d5fd89c46bb5")))
+		})
+		t.Run("pinが無ければなしと返す", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, "なし", describePromptPin(nil))
 		})
 	})
 }
@@ -266,7 +419,7 @@ func Test_checkSeedCompatibility(t *testing.T) {
 		t.Parallel()
 		t.Run("履歴上にありpinが一致するseedを受け付ける", func(t *testing.T) {
 			t.Parallel()
-			seed := shareProvenance{SourceCommit: previous, PromptPin: "d5fd89c46bb5"}
+			seed := shareProvenance{SourceCommit: previous, PromptPin: new("d5fd89c46bb5")}
 			require.NoError(t, checkSeedCompatibility(seed, source, pinPath, ancestry(nil)))
 		})
 	})
@@ -274,7 +427,7 @@ func Test_checkSeedCompatibility(t *testing.T) {
 		t.Parallel()
 		t.Run("履歴上にあるseedのpinが異なれば旧pinと現在のpinを添えてpin変更を返す", func(t *testing.T) {
 			t.Parallel()
-			seed := shareProvenance{SourceCommit: previous, PromptPin: "0123456789ab", RunID: 42}
+			seed := shareProvenance{SourceCommit: previous, PromptPin: new("0123456789ab"), RunID: 42}
 			err := checkSeedCompatibility(seed, source, pinPath, ancestry(nil))
 			require.ErrorIs(t, err, errSeedPinChanged)
 			assert.Contains(t, err.Error(), "run 42")
@@ -283,26 +436,26 @@ func Test_checkSeedCompatibility(t *testing.T) {
 		})
 		t.Run("履歴外のseedはpinが異なってもpin変更ではなく非互換として飛ばす", func(t *testing.T) {
 			t.Parallel()
-			seed := shareProvenance{SourceCommit: previous, PromptPin: "0123456789ab"}
+			seed := shareProvenance{SourceCommit: previous, PromptPin: new("0123456789ab")}
 			err := checkSeedCompatibility(seed, source, pinPath, ancestry(exitError(t, 1)))
 			require.ErrorIs(t, err, errSeedIncompatible)
 			assert.NotErrorIs(t, err, errSeedPinChanged)
 		})
 		t.Run("履歴に無いcommitを指すseedはgitが128で終わっても非互換として飛ばす", func(t *testing.T) {
 			t.Parallel()
-			seed := shareProvenance{SourceCommit: previous, PromptPin: "d5fd89c46bb5"}
+			seed := shareProvenance{SourceCommit: previous, PromptPin: new("d5fd89c46bb5")}
 			err := checkSeedCompatibility(seed, source, pinPath, ancestry(exitError(t, 128)))
 			require.ErrorIs(t, err, errSeedIncompatible)
 		})
 		t.Run("照合するActionsのコミットが不正ならgitを呼ばずに停止する", func(t *testing.T) {
 			t.Parallel()
-			seed := shareProvenance{SourceCommit: previous, PromptPin: "d5fd89c46bb5"}
+			seed := shareProvenance{SourceCommit: previous, PromptPin: new("d5fd89c46bb5")}
 			err := checkSeedCompatibility(seed, "invalid", pinPath, nil)
 			require.ErrorIs(t, err, errSeedSource)
 		})
 		t.Run("履歴の照合自体が失敗すればseedを飛ばさず停止する", func(t *testing.T) {
 			t.Parallel()
-			seed := shareProvenance{SourceCommit: previous, PromptPin: "d5fd89c46bb5"}
+			seed := shareProvenance{SourceCommit: previous, PromptPin: new("d5fd89c46bb5")}
 			err := checkSeedCompatibility(seed, source, pinPath, ancestry(exitError(t, 2)))
 			require.ErrorIs(t, err, errSeedAncestry)
 		})
@@ -387,7 +540,14 @@ func Test_readPromptPin(t *testing.T) {
 
 			got, err := readPromptPin(filepath.Join(dir, "valid.toml"))
 			require.NoError(t, err)
-			assert.Equal(t, "d5fd89c46bb5", got)
+			require.NotNil(t, got)
+			assert.Equal(t, "d5fd89c46bb5", *got)
+		})
+		t.Run("ファイルが無ければ意味の層が無いものとしてnilを返す", func(t *testing.T) {
+			t.Parallel()
+			got, err := readPromptPin(filepath.Join(t.TempDir(), "missing.toml"))
+			require.NoError(t, err)
+			assert.Nil(t, got)
 		})
 	})
 	t.Run("異常系", func(t *testing.T) {
@@ -399,6 +559,12 @@ func Test_readPromptPin(t *testing.T) {
 
 			_, err := readPromptPin(filepath.Join(dir, "invalid.toml"))
 			require.ErrorIs(t, err, errPromptPin)
+		})
+		t.Run("ファイルとして読めなければpin無しに落とさずエラーを返す", func(t *testing.T) {
+			t.Parallel()
+			got, err := readPromptPin(filepath.Join(t.TempDir(), "."))
+			require.Error(t, err)
+			assert.Nil(t, got)
 		})
 	})
 }
@@ -432,7 +598,7 @@ func Test_applySemanticProvenance(t *testing.T) {
 					return "", xerrors.New("unexpected Git command")
 				}
 			}
-			p := shareProvenance{Workflow: "graphify-sync.yaml", SourceCommit: sourceSHA, PromptPin: "d5fd89c46bb5"}
+			p := shareProvenance{Workflow: "graphify-sync.yaml", SourceCommit: sourceSHA, PromptPin: new("d5fd89c46bb5")}
 
 			require.NoError(t, applySemanticProvenance(&p, false, run, source, t.TempDir()))
 			assert.Nil(t, p.SemanticCommit)
@@ -441,7 +607,7 @@ func Test_applySemanticProvenance(t *testing.T) {
 		})
 		t.Run("Syncはseedの意味情報コミットと差分基準を引き継ぐ", func(t *testing.T) {
 			t.Parallel()
-			p := shareProvenance{Workflow: "graphify-sync.yaml", SourceCommit: sourceSHA, PromptPin: "d5fd89c46bb5"}
+			p := shareProvenance{Workflow: "graphify-sync.yaml", SourceCommit: sourceSHA, PromptPin: new("d5fd89c46bb5")}
 
 			require.NoError(t, applySemanticProvenance(&p, true, nil, t.TempDir(), seedWithSemantic(t)))
 			require.NotNil(t, p.SemanticCommit)
@@ -449,15 +615,34 @@ func Test_applySemanticProvenance(t *testing.T) {
 			require.NotNil(t, p.SemanticDiffBaseCommit)
 			assert.Equal(t, baseline, *p.SemanticDiffBaseCommit)
 		})
+		t.Run("pinもキャッシュも無ければ意味の欄を付けずseedも読まない", func(t *testing.T) {
+			t.Parallel()
+			p := shareProvenance{Workflow: "graphify-extract.yaml", SourceCommit: sourceSHA}
+
+			require.NoError(t, applySemanticProvenance(&p, true, nil, t.TempDir(), seedWithSemantic(t)))
+			assert.Nil(t, p.SemanticCommit)
+			assert.Nil(t, p.SemanticDiffBaseCommit)
+		})
 		t.Run("Extractは実行元のコミットを意味情報コミットと差分基準にする", func(t *testing.T) {
 			t.Parallel()
-			p := shareProvenance{Workflow: "graphify-extract.yaml", SourceCommit: sourceSHA, PromptPin: "d5fd89c46bb5"}
+			p := shareProvenance{Workflow: "graphify-extract.yaml", SourceCommit: sourceSHA, PromptPin: new("d5fd89c46bb5")}
 
 			require.NoError(t, applySemanticProvenance(&p, true, nil, t.TempDir(), seedWithSemantic(t)))
 			require.NotNil(t, p.SemanticCommit)
 			assert.Equal(t, sourceSHA, *p.SemanticCommit)
 			require.NotNil(t, p.SemanticDiffBaseCommit)
 			assert.Equal(t, sourceSHA, *p.SemanticDiffBaseCommit)
+		})
+	})
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("pinが無いのに意味キャッシュがあれば配布物を作らず失敗する", func(t *testing.T) {
+			t.Parallel()
+			source := t.TempDir()
+			testShareFile(t, source, "cache/semantic/entry.json", "semantic cache")
+			p := shareProvenance{Workflow: "graphify-sync.yaml", SourceCommit: sourceSHA}
+
+			require.ErrorIs(t, applySemanticProvenance(&p, false, nil, source, t.TempDir()), errPromptPinMissing)
 		})
 	})
 }
