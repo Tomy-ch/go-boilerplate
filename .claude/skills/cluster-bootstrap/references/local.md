@@ -260,9 +260,10 @@ The worker stamps the merge, only if this same window opened the PR:
 - `make infra-down`, `make db-reinit` with an explicit `DB=`, and releasing a slot outside the wind-down request.
 - Installing a tool. Approval of a plan that adds one covers the declaration only. The lead asks for the installation separately,
   naming the command, and the owner runs it unless the answer says otherwise.
-- Editing `AGENTS.md`, `CLAUDE.md` or `.claude/settings.json` on a relayed answer. The owner types the approval in the window that
-  edits, or the lead edits on the owner's words in the lead's own window. Use the edit tool, so that the confirmation in
-  `.claude/settings.json` appears.
+- Changing permissions in `.claude/settings.json`. The owner types the approval in the window that edits, or the lead edits on the
+  owner's words in the lead's own window.
+- Editing `AGENTS.md` or `CLAUDE.md` needs the owner's words that name the change, forwarded unchanged. When a window cannot act on
+  a forwarded answer, it says so, and the lead makes the edit on the owner's words in its own window.
 - Nothing covers hand-editing a generated file, not even the owner's answer: regenerate it.
 - Opening and closing windows, and removing the lead's own worktree.
 

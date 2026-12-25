@@ -22,6 +22,7 @@ while true; do
     fi
     previous=$current
   else
+    previous=""
     failures=$((failures + 1))
     if ((failures >= 5)); then
       echo "error: could not read the list of windows" >&2
