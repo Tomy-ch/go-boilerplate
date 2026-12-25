@@ -590,8 +590,8 @@ have either.** Until you do, DAST is running but not testing what it exists to t
 If you do not want it, delete [`.github/workflows/zap-api-scan.yaml`](../../.github/workflows/zap-api-scan.yaml)
 and [`.github/zap`](../../.github/zap), then drop the scanner action's entry from
 [`.github/actions-pin.toml`](../../.github/actions-pin.toml), the `zap-api-scan.yaml:dast` job
-section from [`.github/egress.toml`](../../.github/egress.toml) and the `zap-api-scan.yaml` section
-from [`.github/pr-checks.toml`](../../.github/pr-checks.toml) — `make pin-actions-check`,
+section from [`.github/egress.toml`](../../.github/egress.toml) and the `zap-api-scan.yaml` entry
+from [`.github/settings/checks.json`](../../.github/settings/checks.json) — `make pin-actions-check`,
 `make egress-check` and `make pr-checks-check` each fail on an entry no workflow claims, so none of
 them can be forgotten silently. Also remove the two `DAST` entries from
 [`scan-issue-report.yaml`](../../.github/workflows/scan-issue-report.yaml), the `workflow_run` list and

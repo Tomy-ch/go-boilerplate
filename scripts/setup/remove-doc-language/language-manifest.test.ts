@@ -59,7 +59,7 @@ describe("SELF_DESTRUCT_PATHS", () => {
     it("消す workflow の宣言が現物に存在する", () => {
       expect(SELF_DESTRUCT_PATHS).toContain(".github/workflows/doc-language-removal-check.yaml");
       expect(readRepoFile(".github/egress.toml")).toContain('[job."doc-language-removal-check.yaml:');
-      expect(readRepoFile(".github/pr-checks.toml")).toContain('[check."doc-language-removal-check.yaml"]');
+      expect(readRepoFile(".github/settings/checks.json")).toContain('"workflow": "doc-language-removal-check.yaml"');
     });
   });
 });
@@ -70,6 +70,17 @@ describe("DOC_REPLACEMENTS", () => {
       for (const { file, from } of DOC_REPLACEMENTS) {
         expect(readRepoFile(file) ?? "", `${file}: ${from}`).toContain(from);
       }
+    });
+
+    it("差し替えた後も、検査の宣言を JSON として読める", () => {
+      const file = ".github/settings/checks.json";
+      const replaced = DOC_REPLACEMENTS.filter((entry) => entry.file === file).reduce(
+        (content, { from, to }) => content.replace(from, to),
+        readRepoFile(file) ?? "",
+      );
+
+      expect(replaced).not.toContain(".ja.md");
+      expect(() => JSON.parse(replaced)).not.toThrow();
     });
 
     it("差し替え先は対訳へ触れない", () => {

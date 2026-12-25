@@ -81,7 +81,7 @@ describe("SCANNER_DOMAINS", () => {
 
         for (const workflow of workflows) {
           expect(read(".github/egress.toml"), workflow).toContain(`[job."${workflow}:`);
-          expect(read(".github/pr-checks.toml"), workflow).toContain(`[check."${workflow}"]`);
+          expect(read(".github/settings/checks.json"), workflow).toContain(`"workflow": "${workflow}"`);
         }
       },
     );

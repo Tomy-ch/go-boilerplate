@@ -27,7 +27,7 @@ on:
       - 'scripts/pnpm-workspace.yaml'
       - 'scripts/actions-shellcheck/**'
       - '**/*.sh'
-      - '.github/pr-checks.toml'
+      - '.github/settings/checks.json'
       - 'scripts/pr-checks/**'
       - '.makefiles/github/pr-checks.mk'
       - 'go.mod'

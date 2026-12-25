@@ -499,18 +499,17 @@ feedback cycle, and the log directory the `ai-` targets described under [Convent
 write into.
 
 Marks are written by `.agents/closed-loop/marks.sh` from hooks, skills and git hooks; the targets
-here are the reading and the sending half. Only `closed-loop-report` runs in a container, because of
-where each one looks: the marks it reads are inside the repository and already mounted, while the
-transcripts `send` reads live under the user's home directory and the `gh` that `weekly` calls needs
-the user's credentials. A container reaches neither.
+here are the reading and the sending half. All of them run on the host, because a container does not
+reach what they read: the marks live in the Git common directory, which is outside a linked worktree,
+the transcripts are under the user's home directory, and `gh` needs the user's credentials. They need
+the `scripts/` dependencies installed in the checkout.
 
 | Command | Description | Notes |
 | --- | --- | --- |
-| `make closed-loop-report` | Reports the phase spans and the anomalies of the marked development windows. | Invokes `make closed-loop-report-ci` inside the `node_tool_runner` container. |
+| `make closed-loop-report` | Reports the phase spans and the anomalies of the marked development windows. | Runs `scripts/closed-loop` on the host. |
 | `make closed-loop-send` | Sends the windows that have closed but have not been sent yet to the Feedback Issue. | Runs `.agents/closed-loop/send.sh` on the host. |
 | `make closed-loop-send-dry` | Prints what would be sent without sending it. | `send.sh --dry-run`. |
 | `make closed-loop-weekly` | Aggregates the Feedback Issues in a period and lists the questions they raise. Covers the latest completed Monday-to-Sunday week in JST by default; `FROM=` / `TO=` set the period. | Runs on the host: it calls `gh` with the user's credentials. |
-| `make closed-loop-report-ci` | Runs `tsx scripts/closed-loop` directly. | CI target |
 | `make clean-ai-logs` | Removes `tmp/ai-logs/`, where `make ai-<target>` leaves the output it kept out of the console. | The directory is git-ignored and per-worktree, so this affects only the checkout it runs in. |
 
 ## `.makefiles/graphify` group
@@ -680,7 +679,7 @@ and a rewritten ADR are not the same amount of work to re-extract.
 | `make pin-actions-check` | Verifies `uses:` are pinned per the lockfile (no write). | CI / pre-commit gate. |
 | `make egress-apply` | Writes `.github/egress.toml` into the `with:` block of every job's bullfrog step. | The classes and how to add a host: [`.github/workflows/README.md`](../.github/workflows/README.md) § Runner Hardening. |
 | `make egress-check` | Verifies every bullfrog step's `with:` block matches the SSOT (no write). | CI / pre-commit gate. |
-| `make pr-checks-apply` | Writes `.github/pr-checks.toml` into the `on.pull_request` block of each workflow it names. | How to declare a check: [`.github/workflows/README.md`](../.github/workflows/README.md) § Pull Request Triggers. |
+| `make pr-checks-apply` | Writes `.github/settings/checks.json` into the `on.pull_request` block of each workflow it names. | How to declare a check: [`.github/workflows/README.md`](../.github/workflows/README.md) § Pull Request Triggers. |
 | `make pr-checks-check` | Verifies every workflow's `on.pull_request` block matches the SSOT (no write). | CI / pre-commit gate. |
 
 ### Commit message lint related
