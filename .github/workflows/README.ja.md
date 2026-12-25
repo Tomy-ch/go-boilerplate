@@ -8,7 +8,7 @@
 
 | グループ | 発火タイミング | 目的 |
 | --- | --- | --- |
-| CI チェック | 各ワークフローの PR 条件に従う | 実際に起動した検証の結果を CI Gate に集約 |
+| CI チェック | 各ワークフローの PR 条件に従う | 宣言から割り出した必要な検査と、ほかに起動した検査を CI Gate が待つ |
 | セキュリティ | ツールごとのマトリクス（後述） | コード / 依存 / イメージ / ワークフロー定義 / コミット済みシークレットの問題を surface |
 | デプロイ | `production` / `staging` / `develop` への push | 成果物ビルド、マイグレーション実行、アプリ / docs portal をデプロイ |
 | ドキュメント | `release/*` への push | OpenAPI / ER / portal ドキュメントを再生成し auto-sync PR を作成 |
@@ -22,19 +22,24 @@
 
 [`.github/pr-checks.toml`](../pr-checks.toml) は、各検査が pull request でいつ起動するかを宣言します。`make pr-checks-apply` は宣言を、名指しした workflow の `on.pull_request` ブロックへ書き込みます。`make pr-checks-check` は両者が食い違うと失敗します。編集するのは宣言の側で、生成されたブロックではありません。`push` の絞り込みは workflow に置いたままです。
 
-`pull_request` のトリガーを持つ workflow は、それぞれ `[check."<file>"]` の節を 1 つ持ちます。ほかの検査を待つ `ci-gate.yaml` だけは例外です。
+`pull_request` のトリガーを持つ workflow は、それぞれ `[check."<file>"]` の節を 1 つ持ちます。[ほかの検査を待つ](#required-check-は全-pull-request-で報告される) `ci-gate.yaml` だけは例外です。
 
 | キー | 意味 |
 | --- | --- |
 | `paths` | 変更したファイルが当たれば起動する。書き方は GitHub の `paths` フィルタと同じで、順序に依存する `!` も使える |
 | `branches` | ベースがこれらのブランチのときだけ起動する。`paths` と併用できる |
-| `always` | すべての pull request で起動する。値はその理由で、ほかの 2 つのキーとは併用できない |
+| `always` | すべての pull request で起動する。値はその理由で、`paths` や `branches` とは併用できない |
+| `removable` | workflow の削除を pull request 1 本で済ませてよい。値はその理由。base ブランチに入ってから効力を持つ |
 
-検査を足すときは、空の `pull_request:` キーを持つ workflow を書き、節を足して `make pr-checks-apply` を実行します。外すときは workflow と節を一緒に消します。次のものも検査で落ちます。
+検査を足すときは、空の `pull_request:` キーを持つ workflow を書き、節を足して `make pr-checks-apply` を実行します。外すときは workflow と節を一緒に消します。ただし CI Gate は、base がその検査にすでに `removable` の印を付けていない限り、その pull request を落とします。そのため、ほかの検査の削除と改名には 2 本要ります。1 本目で `removable` を足し、2 本目で workflow を消します。`release/*` か `hotfix/*` から `develop`、`staging`、`production` への昇格では、落とさずに警告します。新しいプロジェクトが初期設定で外すと見込まれる検査には、最初から印が付いています。
+
+`make pr-checks-check` は次のものも落とします。
 
 - workflow 自身のファイルに当たらない `paths`、または `setup-mise` を使うのに mise の設定に当たらない `paths`
 - `types` や `paths-ignore` など、`pull_request` の下のほかのキー
 - 同じ pull request の古い run を取り消さない `concurrency`
+
+pull request のために資格情報を受け取る job を新しく足すときは、`workflow_call` だけで起動する workflow に置き、呼び手を 1 つにします。`pinned-dependency-updates.yaml` も pull request で起動しますが、`prepare` と `publish` の job は `if:` で pull request を除いています。
 
 ## 結果コメント
 
@@ -144,7 +149,7 @@ PR 会話のコメントとインラインレビューのスレッドは別々�
 |App Boot Check|`app-di-startup-check.yaml`|DB 付きでアプリケーションサーバが正常に起動するか検証|
 |Job Boot Check|`job-boot-check.yaml`|ジョブのエントリポイントが起動し、未知のジョブを拒否するか検証|
 |Worker Boot Check|`worker-boot-check.yaml`|worker のエントリポイントが起動（DI / DB）し、未知の worker を拒否するか検証|
-|Outbox Relay Boot Check|`outbox-relay-boot-check.yaml`|outbox relay が realtime チャネルで起動（DI / DB）し、正常にシャットダウンするか検証|
+|Outbox Relay Boot Check|`outbox-relay-boot-check.yaml`|outbox relay が各チャネル（`realtime` / `http`）で起動（DI / DB）し、正常にシャットダウンするか検証|
 |Dockerfile Lint|`docker-lint.yaml`|hadolint による Dockerfile の検証（go_tool_runner 経由）|
 |Markdown Lint|`md-lint.yaml`|markdownlint による Markdown 体裁の検証、実 mermaid パーサによる ` ```mermaid ` フェンスの構文検証、`.claude/**` のスキル / エージェント定義の実態一致と `.codex/**` との存在対応の検証|
 |Commitlint|`commitlint.yaml`|PR が base ブランチへ加えるコミットのメッセージを検証（`commit-msg` フックが覆えない経路を担う）|
@@ -309,6 +314,7 @@ OSI の定義の外にあること自体は Bearer に固有ではありませ�
 | [`mise.toml`](../../mise.toml) の `aqua:Bearer/bearer` 行 | `make tool-cooldown-gate` はこの固定値を読む |
 | [`.github/egress.toml`](../egress.toml) の `[job."bearer.yaml:bearer"]` セクション | `make egress-check` が「対応する workflow の無いジョブセクション」で落ちる |
 | [`.github/pr-checks.toml`](../pr-checks.toml) の `[check."bearer.yaml"]` セクション | `make pr-checks-check` が「対応する workflow の無いセクション」で落ちる |
+| [`scan-issue-report.yaml`](scan-issue-report.yaml) の `Bearer Scan` の登録 2 か所（`workflow_run` の一覧と `targets`） | `licensed-scanners-removal-check.yaml` が「対応する workflow の無い登録名」で落ちる。この検査を撤去済みなら、残っても気づくものは無い |
 | このファイルと対訳の `README.md` にある `bearer.yaml` の行 — timeout 表 / Security 表 / トリガーマトリクス / 週次のずらし方 / 検知が重なる面 — およびこの節 | `make md-lint` が見るのは対訳ペアであって行ではない |
 
 `make pin-actions-check` は、`bearer.yaml` が使っていた Action がすべて他所からも参照されている限り何もする必要がありません。参照されないエントリが lockfile に残ると落ちるため、赤くなったらそこを先に見てください。summary ステップの `level` 補完はワークフローと一緒に消えます。Bearer は全ての結果に `level` を持たず、jq がソートキーで `//` へ落ちずにランタイムエラーになるために置いてあるものです。
@@ -332,6 +338,7 @@ OSI の定義の外にあること自体は Bearer に固有ではありませ�
 | [`.github/actions-pin.toml`](../actions-pin.toml) のうち他から参照されなくなったエントリ | `github/codeql-action` — SARIF をアップロードする他のすべてのワークフローが参照する |
 | このファイルと `README.ja.md` の行および散文 | 残るスキャナの行 |
 | CodeQL の `.github/codeql/**` | — |
+| [`scan-issue-report.yaml`](scan-issue-report.yaml) の `CodeQL Scan` の登録 2 か所 | 残るスキャナの登録 |
 
 lockfile の規則は例外リストではありません。スクリプトは残るワークフロー側の参照数を数え、0 になったエントリだけを削除します。`github/codeql-action` のエントリは数えることがリストに勝つ理由を示す例です。CodeQL に紐づいて登録されたエントリですが、SARIF を publish するスキャナはいずれも同じアクションの `upload-sarif` を呼ぶため、CodeQL を撤去してもエントリは残ります。固定のリストなら消していたところです。`actions/download-artifact` も同じ理由で残ります。Sonar の report ジョブが使い、`auto-generate-docs.yaml` の `open-pr` ジョブも使うからです。`make pin-actions-check`、`make egress-check`、`make pr-checks-check` はいずれも孤児で落ちるため、消し忘れは静かな残骸ではなく赤い run になります。
 
@@ -386,12 +393,37 @@ OSV ゲートの深刻度は advisory 自身の評価を使い、無ければ os
 検査を起動しません。[参照検査](doc-references.yaml) は別で、コード中の ADR 参照や参照先の
 削除・移動も検査します。Trivy と OSV の昇格スキャンは差分ではなく昇格先で起動します。
 
-最終ジョブ `ci-gate` は、GitHub Actions がその PR の同じコミットに登録した
-`pull_request` 実行を読みます。自分自身、push・定期・手動実行は判定に混ぜません。
-各ワークフローの最新実行がすべて成功すると合格します。対象を列挙しないため、起動しなかった
-ワークフローの期待値は持ちません。初回登録時の競合を避けるため、確認した実行一覧と結果が
-60 秒間変わらないことを待ちます。これは登録が完了したことを GitHub が保証するものではありません。
-後から個別 CI を再実行した場合は、集約結果の更新に CI Gate の再実行も必要です。
+必須の `ci-gate` ジョブは、[`.github/pr-checks.toml`](../pr-checks.toml) を PR が変更した
+ファイルに当てはめ、起動すべき検査をすべて待ちます。使うのは、base の宣言と merge 後の木の宣言を
+合わせたものです。読むのは PR の head commit の `pull_request` 実行だけで、push・定期・手動実行は
+読みません。名前を変えたファイルは、GitHub と同じく、元のパスと新しいパスの両方で照らします。
+
+| 状況 | 結果 |
+| --- | --- |
+| 必要な検査それぞれの最新の実行が成功し、ほかに起動した検査も成功した | 合格。gate の開始から 2 分たつまでは合格にしない |
+| 必要な検査の実行が 5 分たっても無い | 失敗。その検査を名指しする |
+| `success` 以外で終わった実行がある（`skipped` と `cancelled` を含む） | 残りを待たずに失敗。gate の開始から 2 分たつまでは失敗にもしない |
+| 60 分たっても終わらない実行がある | 失敗。その検査を名指しする |
+| base が宣言している検査の workflow が merge 後の木に無い | 失敗。base が `removable` の印を付けているか、PR が昇格なら、警告で名指しする |
+| 宣言を読めない | 失敗 |
+
+ジョブの要約に、すべての検査の状態と、失敗したジョブと step が出ます。gate が失敗した時点でまだ
+走っていた検査の結果は、その検査の実行だけに出ます。
+
+検査の失敗以外の理由で gate が赤いときは、次を確かめます。
+
+- **base を手動で変えた。** 変更より前の実行は数えません。PR を閉じて開き直すか、push します。
+  積み重ねた PR の親が merge されて自動で変わったときは、前の実行を引き続き数えます。
+- **後から個別の workflow を再実行した。** CI Gate を再実行すると判定が更新されます。
+- **タイトルか説明だけを編集した。** gate はもう一度走り、その時点の base の宣言を読みます。
+  その間に base に足された検査も必要になります。
+- **同じ head commit を持つ PR がほかにも開いている。** 相手の PR の実行も含めて、その commit の
+  すべての実行に成功を求めます。
+- **PR の変更が 3,000 ファイルを超える。** GitHub が起動しなかった検査があるかもしれません。
+  [手順](../../docs/get-started/setup-repository.ja.md#pull-request-の変更が-3000-ファイルを超えるとき)を参照してください。
+
+gate が捕まえないものと、この仕組みにした理由は
+[ADR-0116 (declared-ci-gate)](../../docs/adr/0116-declared-ci-gate.ja.md) にあります。
 
 `make required-check-lint` は、各 ruleset の必須チェックが、フィルタのない
 `pull_request` ワークフロー内のちょうど1つのジョブから報告されることを検査します。

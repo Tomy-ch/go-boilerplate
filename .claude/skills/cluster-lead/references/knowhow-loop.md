@@ -39,10 +39,14 @@ Search the skills and the owning documents with `rg --hidden` before adding anyt
 
 ## 3. Write it back
 
-Only when the owner asked for it or agreed to the collection. The lead does not edit: hand it to a free worker as
-an assignment with no issue (`cluster-worker` §2) and record it under 担当. `.claude/` is outside the default
-scope, so the owner approves the plan, pasting the approval into that worker's window. The worker edits through `manage-skill`, in one PR, and the owner sees it
-before it merges. When a reference file grows past about 200 lines, propose a split rather
+Only when the owner asked for it or agreed to the collection — that request is the explicit instruction
+`AGENTS.md` requires for editing `.claude/`. Agreeing to a collection is not approving its edits: **before
+editing, show the owner the items to take in and the list of files to change, and get their approval.** Record
+it under 担当 as 所有者の決定（日付）; that record is the plan the owner approved, which `merge-queue.md` §1 reads in
+its *Files* row. **The lead then writes it back itself**, through `manage-skill`, on a branch of its own cut from
+the release line, in one PR. The owner sees that PR before it merges; no standing answer and no owner-away
+decision covers it. The checks are the ones `manage-skill` and
+`cluster-worker` §6 already name. When a reference file grows past about 200 lines, propose a split rather
 than reorganizing it unasked.
 
 ## 4. Report

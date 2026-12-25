@@ -10,6 +10,7 @@
 import { execFileSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import {
   buildConcernPrompt,
@@ -22,6 +23,7 @@ import {
   hasFinding,
 } from "../integration";
 import { parseObservation, parseSections, IMPROVEMENT_SECTION } from "../issue";
+import { viewOrigin } from "../origin";
 import { formatJstDay, resolveWeeklyPeriod, withinPeriod } from "../report";
 import {
   clusterIssues,
@@ -42,12 +44,18 @@ import { consolidationStatus, runConsolidation, type ConsolidationGitHub } from 
 const CONSOLIDATE_DENIED_TOOLS = "Read Bash Glob Grep Edit Write NotebookEdit WebFetch WebSearch Task";
 const CONSOLIDATE_TIMEOUT_MS = 180_000;
 
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
+
+function git(args: string[]): string {
+  return execFileSync("git", args, { cwd: REPO_ROOT, encoding: "utf8" }).trim();
+}
+
 function gh(args: string[]): string {
   return execFileSync("gh", args, { encoding: "utf8", maxBuffer: 32 * 1024 * 1024 }).trim();
 }
 
 function repositoryContext() {
-  const repository = new URL(JSON.parse(gh(["repo", "view", "--json", "url"])).url);
+  const repository = new URL(JSON.parse(viewOrigin(git, gh)).url);
   const slug = repository.pathname.slice(1);
   return { repository, slug };
 }
@@ -55,7 +63,7 @@ function repositoryContext() {
 function consolidationContext() {
   const { repository, slug } = repositoryContext();
   const repoFlag = ["--repo", `${repository.host}/${slug}`];
-  const gitDir = execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { encoding: "utf8" }).trim();
+  const gitDir = git(["rev-parse", "--path-format=absolute", "--git-common-dir"]);
   return { repository, slug, repoFlag, directory: path.join(gitDir, "gbp-closed-loop") };
 }
 
@@ -144,18 +152,7 @@ const epoch = (iso: string | null): number | undefined => {
   return Number.isFinite(n) ? n : undefined;
 };
 
-function readConsolidationSources(repoFlag: string[]): RawIssue[] {
-  return JSON.parse(gh([
-    "issue", "list", ...repoFlag,
-    "--label", "feedback",
-    "--state", "all",
-    "--limit", "200",
-    "--json", "number,title,body,createdAt,closedAt,stateReason,labels",
-  ]));
-}
-
-function readWeeklyFeedback(): RawIssue[] {
-  const { repository, slug } = repositoryContext();
+function readFeedbackIssues({ repository, slug }: ReturnType<typeof repositoryContext>): RawIssue[] {
   const pages: unknown = JSON.parse(gh([
     "api", "--hostname", repository.host, "--paginate", "--slurp",
     `repos/${slug}/issues?state=all&labels=feedback&sort=created&direction=asc&per_page=100`,
@@ -196,7 +193,7 @@ if (process.argv.includes("--consolidate") && !process.argv.includes("--json")) 
   const context = consolidationContext();
   const result = runConsolidation(context.directory, context.repository.href, consolidationGitHub(context), () => {
     const sources: RollupSource[] = [];
-    for (const issue of readConsolidationSources(context.repoFlag)) {
+    for (const issue of readFeedbackIssues(context)) {
       if (issue.closedAt !== null) continue;
       const observation = parseObservation(issue.body);
       if (observation !== undefined) {
@@ -223,7 +220,8 @@ if (process.argv.includes("--consolidate") && !process.argv.includes("--json")) 
 }
 
 const period = resolveWeeklyPeriod(flag("from"), flag("to"), Math.floor(Date.now() / 1000));
-const raw = readWeeklyFeedback();
+const weeklyRepository = repositoryContext();
+const raw = readFeedbackIssues(weeklyRepository);
 
 // 検討課題は期間内の観測から、再計測は着地から集計終端までの観測から作る。
 const issues: FeedbackIssue[] = [];
@@ -254,7 +252,7 @@ for (const r of raw) {
 
 const clusters = clusterIssues(issues);
 const waiting = waitDominated(issues);
-const integrations: IntegrationCompletion[] = readIntegrationIssues(repositoryContext()).flatMap((issue) => {
+const integrations: IntegrationCompletion[] = readIntegrationIssues(weeklyRepository).flatMap((issue) => {
   const createdAt = epoch(issue.created_at);
   if (createdAt === undefined) return [];
   const closedAt = epoch(issue.closed_at);

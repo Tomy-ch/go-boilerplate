@@ -10,6 +10,8 @@
  * 「Codex ではスキル呼出を観測できない」を同じ数字で表すと、棚卸しの判断を誤ります。
  */
 
+import { isHumanPrompt } from "./candidates";
+
 /** どちらのクライアントの記録か。 */
 export type Client = "claude" | "codex";
 
@@ -40,10 +42,11 @@ export type Event = {
    * `prompt` のみ。候補抽出が本文を必要とするため持ちます。
    * Codex の発話は、利用者の発話の記録（`UserMessage` の完了、または `kind` が `plain` の `user_message`）だけが持ちます。
    *
-   * 集計はこれを読みません。数える処理に本文が要らないのは意図的で、
-   * 本文が要るのは「どのターンを AI に読ませるか」を選ぶときだけです。
+   * 集計はこれを、注入された本文を発話から除くためにだけ読みます（`isHumanPrompt`）。
    */
   readonly text?: string;
+  /** `prompt` のみ。人が打ったかを記録の欄から読んだ値。欄が無ければ `undefined`。 */
+  readonly human?: boolean;
 };
 
 /** どのイベントにも共通する属性。種別ごとの項目を足す前の土台。 */
@@ -98,6 +101,12 @@ function claudeBase(raw: Record<string, unknown>): EventBase | undefined {
   };
 }
 
+function recordedAsHuman(raw: Record<string, unknown>): boolean | undefined {
+  const kind = isRecord(raw.origin) ? raw.origin.kind : undefined;
+  if (typeof kind === "string") return kind === "human";
+  return raw.isMeta === true || raw.isCompactSummary === true ? false : undefined;
+}
+
 /** assistant の content ブロック 1 つをイベントにする。該当しなければ `undefined`。 */
 function claudeBlockEvent(base: EventBase, block: unknown): Event | undefined {
   if (!isRecord(block)) return undefined;
@@ -128,13 +137,13 @@ export function parseClaudeLine(line: string): Event[] {
   const base = claudeBase(raw);
   if (base === undefined) return [];
 
-  // 人の発話は `user` エントリのうち content が素の文字列のもの。`last-prompt` は使わない。
+  // 発話の記録として読むのは `user` エントリのうち content が素の文字列のもの。`last-prompt` は使わない。
   // あれは「直近の入力」を再開のために書き戻すチェックポイントであり、発話ごとではなく
   // 何度も上書きされる。
   // 加えて timestamp を持たないため、そもそも期間で絞れない。
   if (raw.type === "user" && typeof (isRecord(raw.message) ? raw.message.content : undefined) === "string") {
     const text = (raw.message as { content: string }).content;
-    return [{ ...base, kind: "prompt", text }];
+    return [{ ...base, kind: "prompt", text, human: recordedAsHuman(raw) }];
   }
   if (raw.subtype === "compact_boundary") return [{ ...base, kind: "compact" }];
 
@@ -237,6 +246,7 @@ type Tally = {
   failures: number;
   /** 成否を 1 度でも観測できたか。観測できなければ失敗数は 0 ではなく `undefined` になる。 */
   sawResultStatus: boolean;
+  sawPrompt: boolean;
 };
 
 /** イベントを種別ごとに数える。`skill_invoke` はツール呼び出しでもあるので両方に入る。 */
@@ -249,10 +259,13 @@ function tally(events: readonly Event[]): Tally {
     compactions: 0,
     failures: 0,
     sawResultStatus: false,
+    sawPrompt: false,
   };
   for (const e of events) {
-    if (e.kind === "prompt") t.prompts += 1;
-    else if (e.kind === "tool_call") t.toolCalls += 1;
+    if (e.kind === "prompt") {
+      t.sawPrompt = true;
+      if (isHumanPrompt(e)) t.prompts += 1;
+    } else if (e.kind === "tool_call") t.toolCalls += 1;
     else if (e.kind === "interrupt") t.interrupts += 1;
     else if (e.kind === "compact") t.compactions += 1;
     else if (e.kind === "skill_invoke") {
@@ -271,12 +284,13 @@ function tally(events: readonly Event[]): Tally {
  *
  * @remarks
  * Codex のログには `user_message` がない形式もあり、ユーザー役の項目には環境情報も含まれます。
- * Codex で発話イベントが記録されていない場合、`prompts` は `undefined` です。
+ * `prompts` は人の発話だけを数えます。Codex で発話イベントが 1 件も記録されていなければ `undefined`、
+ * 記録があって人のものが無ければ 0 です。
  */
 export function summarizeSession(client: Client, events: readonly Event[]): SessionFacts {
   const times = events.map((e) => e.at);
   const branches = [...new Set(events.map((e) => e.branch).filter((b): b is string => b !== undefined))].sort((a, b) => a.localeCompare(b));
-  const { skillCalls, prompts, toolCalls, interrupts, compactions, failures, sawResultStatus } = tally(events);
+  const { skillCalls, prompts, toolCalls, interrupts, compactions, failures, sawResultStatus, sawPrompt } = tally(events);
 
   return {
     client,
@@ -284,7 +298,7 @@ export function summarizeSession(client: Client, events: readonly Event[]): Sess
     startedAt: times.length > 0 ? Math.min(...times) : undefined,
     endedAt: times.length > 0 ? Math.max(...times) : undefined,
     branches,
-    prompts: client === "codex" && prompts === 0 ? undefined : prompts,
+    prompts: client === "codex" && !sawPrompt ? undefined : prompts,
     toolCalls,
     interrupts,
     compactions,

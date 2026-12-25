@@ -509,7 +509,7 @@ the user's credentials. A container reaches neither.
 | `make closed-loop-report` | Reports the phase spans and the anomalies of the marked development windows. | Invokes `make closed-loop-report-ci` inside the `node_tool_runner` container. |
 | `make closed-loop-send` | Sends the windows that have closed but have not been sent yet to the Feedback Issue. | Runs `.agents/closed-loop/send.sh` on the host. |
 | `make closed-loop-send-dry` | Prints what would be sent without sending it. | `send.sh --dry-run`. |
-| `make closed-loop-weekly` | Aggregates the Feedback Issues in a period and lists the questions they raise. `FROM=` / `TO=` set the period. | Runs on the host: it calls `gh` with the user's credentials. |
+| `make closed-loop-weekly` | Aggregates the Feedback Issues in a period and lists the questions they raise. Covers the latest completed Monday-to-Sunday week in JST by default; `FROM=` / `TO=` set the period. | Runs on the host: it calls `gh` with the user's credentials. |
 | `make closed-loop-report-ci` | Runs `tsx scripts/closed-loop` directly. | CI target |
 | `make clean-ai-logs` | Removes `tmp/ai-logs/`, where `make ai-<target>` leaves the output it kept out of the console. | The directory is git-ignored and per-worktree, so this affects only the checkout it runs in. |
 

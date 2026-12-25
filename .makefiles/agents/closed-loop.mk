@@ -10,7 +10,7 @@
 # -----ホストで実行するコマンド群-----
 .PHONY: closed-loop-send ## 閉じたが未送出の窓を Feedback Issue へ送る
 .PHONY: closed-loop-send-dry ## 送出せずに、送る内容だけを表示する
-.PHONY: closed-loop-weekly ## 期間内の Feedback Issue を集計し検討課題を並べる（FROM= TO= で期間指定）
+.PHONY: closed-loop-weekly ## 期間内の Feedback Issue を集計し検討課題を並べる（既定は直近に完了した月曜〜日曜。FROM= TO= で期間指定）
 # -----CI内で実行するコマンド群-----
 .PHONY: closed-loop-report-ci ## 開発の窓を報告する（CI用）
 

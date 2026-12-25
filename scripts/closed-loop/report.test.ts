@@ -95,12 +95,45 @@ describe("resolvePeriod", () => {
 
 describe("resolveWeeklyPeriod", () => {
   describe("正常系", () => {
-    it("月をまたぐ連続した週を重複や欠落なく区切る", () => {
-      const first = resolveWeeklyPeriod(undefined, undefined, day("2026-09-04") + 3600);
-      const next = resolveWeeklyPeriod(undefined, undefined, day("2026-09-11") + 3600);
-      expect(first).toEqual({ from: day("2026-08-28"), to: day("2026-09-04") - 1 });
+    it("月曜 0 時ちょうどから、前日の日曜までの週を対象にする", () => {
+      expect(resolveWeeklyPeriod(undefined, undefined, day("2026-12-21"))).toEqual({
+        from: day("2026-12-14"),
+        to: day("2026-12-21") - 1,
+      });
+    });
+
+    it("日曜の最後の秒では、終わっていないその週を対象にしない", () => {
+      expect(resolveWeeklyPeriod(undefined, undefined, day("2026-12-21") - 1)).toEqual({
+        from: day("2026-12-07"),
+        to: day("2026-12-14") - 1,
+      });
+    });
+
+    it("月曜の予定が火曜に遅れて始まっても同じ週を対象にする", () => {
+      const scheduled = resolveWeeklyPeriod(undefined, undefined, day("2026-12-21") + 14 * 3600 + 15 * 60);
+      const delayed = resolveWeeklyPeriod(undefined, undefined, day("2026-12-22") + 3600);
+      expect(delayed).toEqual(scheduled);
+    });
+
+    it("週の途中の手動実行でも、直近に完了した月曜から日曜を対象にする", () => {
+      expect(resolveWeeklyPeriod(undefined, undefined, day("2026-12-24") + 12 * 3600)).toEqual({
+        from: day("2026-12-14"),
+        to: day("2026-12-21") - 1,
+      });
+    });
+
+    it("年をまたぐ連続した週を重複や欠落なく区切る", () => {
+      const first = resolveWeeklyPeriod(undefined, undefined, day("2026-12-28"));
+      const next = resolveWeeklyPeriod(undefined, undefined, day("2027-01-05"));
       expect(first.to + 1).toBe(next.from);
-      expect(next.to - next.from + 1).toBe(7 * DAY);
+      expect(next).toEqual({ from: day("2026-12-28"), to: day("2027-01-04") - 1 });
+    });
+
+    it("開始日だけを指定すると、曜日に関わらず前日までを対象にする", () => {
+      expect(resolveWeeklyPeriod("2026-12-16", undefined, day("2026-12-24") + 3600)).toEqual({
+        from: day("2026-12-16"),
+        to: day("2026-12-24") - 1,
+      });
     });
 
     it("終了日から両端込みの7日間を再現し、明示した単日も扱える", () => {
@@ -118,6 +151,7 @@ describe("resolveWeeklyPeriod", () => {
       expect(() => resolveWeeklyPeriod(undefined, "2026-10-02", now)).toThrow("完了済み");
       expect(() => resolveWeeklyPeriod(undefined, "2026-02-30", now)).toThrow("解釈できない");
       expect(() => resolveWeeklyPeriod("2026-09-04", "2026-09-03", now)).toThrow("逆転");
+      expect(() => resolveWeeklyPeriod("2026-10-01", undefined, now)).toThrow("逆転");
     });
   });
 });

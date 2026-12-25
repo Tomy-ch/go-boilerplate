@@ -6,7 +6,7 @@ This directory contains GitHub Actions workflow definitions for CI/CD. Workflows
 
 | Group | When it runs | What it does |
 | --- | --- | --- |
-| CI Checks | each workflow declares its PR trigger | CI Gate aggregates the runs that actually started |
+| CI Checks | each workflow declares its PR trigger | CI Gate waits for the checks the declaration requires, and for any other that started |
 | Security | per-tool matrix (see below) | Surface vulnerabilities in code, dependencies, images, workflow definitions, and committed secrets |
 | Deployment | push to `production` / `staging` / `develop` | Build artifacts, run migration, deploy app or docs portal |
 | Documentation | push to `release/*` | Regenerate OpenAPI / ER / portal docs and open an auto-sync PR |
@@ -45,19 +45,24 @@ in the runner usage total.
 
 [`.github/pr-checks.toml`](../pr-checks.toml) declares when each check starts on a pull request. `make pr-checks-apply` writes a declaration into the `on.pull_request` block of the workflow it names, and `make pr-checks-check` fails when the two differ. Edit the declaration, not the generated block. The `push` filters stay in the workflow.
 
-Every workflow with a `pull_request` trigger has one `[check."<file>"]` section, except `ci-gate.yaml`, which waits for the others.
+Every workflow with a `pull_request` trigger has one `[check."<file>"]` section, except `ci-gate.yaml`, which [waits for the others](#required-checks-report-on-every-pull-request).
 
 | Key | Meaning |
 | --- | --- |
 | `paths` | Start when a changed file matches. The syntax is that of GitHub's `paths` filter, including the order-dependent `!` |
 | `branches` | Start only for these base branches. Can be combined with `paths` |
-| `always` | Start on every pull request. The value is the reason, and it excludes the other two keys |
+| `always` | Start on every pull request. The value is the reason, and it excludes `paths` and `branches` |
+| `removable` | One pull request may delete the workflow. The value is the reason. It has an effect only once it is on the base branch |
 
-To add a check, write the workflow with an empty `pull_request:` key, add its section, and run `make pr-checks-apply`. To remove one, delete the workflow and its section together. The check also rejects:
+To add a check, write the workflow with an empty `pull_request:` key, add its section, and run `make pr-checks-apply`. To remove one, delete the workflow and its section together. CI Gate rejects that pull request unless the base already marks the check `removable`, so removing or renaming any other check takes two: the first adds `removable`, the second deletes the workflow. A promotion, from `release/*` or `hotfix/*` into `develop`, `staging` or `production`, gets a warning instead of a rejection. The checks a new project is expected to remove during setup carry the mark from the start.
+
+`make pr-checks-check` also rejects:
 
 - a `paths` list that does not match the workflow's own file, or that misses the mise configuration when the workflow uses `setup-mise`
 - any other key under `pull_request`, such as `types` or `paths-ignore`
 - a workflow whose `concurrency` does not cancel the superseded run of the same pull request
+
+A new job that takes a credential for a pull request goes in a workflow triggered only by `workflow_call`, with one caller. `pinned-dependency-updates.yaml` also starts on pull requests, but the `if:` of its `prepare` and `publish` jobs excludes them.
 
 ## Result Comments
 
@@ -168,7 +173,7 @@ All three rules live in one check rather than three, because they are not three 
 |App Boot Check|`app-di-startup-check.yaml`|Verify the application server starts successfully with DB|
 |Job Boot Check|`job-boot-check.yaml`|Verify the job entrypoint boots and rejects an unknown job|
 |Worker Boot Check|`worker-boot-check.yaml`|Verify the worker entrypoint boots (DI / DB) and rejects an unknown worker|
-|Outbox Relay Boot Check|`outbox-relay-boot-check.yaml`|Verify the outbox relay boots (DI / DB) on the realtime channel and shuts down cleanly|
+|Outbox Relay Boot Check|`outbox-relay-boot-check.yaml`|Verify the outbox relay boots (DI / DB) on each channel (`realtime` / `http`) and shuts down cleanly|
 |Dockerfile Lint|`docker-lint.yaml`|Run hadolint on Dockerfiles (via go_tool_runner)|
 |Markdown and Document References|`doc-references.yaml`, `md-lint.yaml`|Run reference and skill checks on every PR. On Markdown or formatting-tool changes, use the same job for markdownlint and Mermaid validation.|
 |Commitlint|`commitlint.yaml`|Lint every commit message the PR adds to the base branch — the route the `commit-msg` hook cannot cover|
@@ -336,6 +341,7 @@ Being outside the OSI definition is not what makes Bearer unusual here — CodeQ
 | the `aqua:Bearer/bearer` line in [`mise.toml`](../../mise.toml) | `make tool-cooldown-gate` reads the pin from here |
 | the `[job."bearer.yaml:bearer"]` section in [`.github/egress.toml`](../egress.toml) | `make egress-check` fails on a job section with no matching workflow |
 | the `[check."bearer.yaml"]` section in [`.github/pr-checks.toml`](../pr-checks.toml) | `make pr-checks-check` fails on a section with no matching workflow |
+| the two `Bearer Scan` entries in [`scan-issue-report.yaml`](scan-issue-report.yaml) — the `workflow_run` list and `targets` | `licensed-scanners-removal-check.yaml` fails on a registered name no workflow has. If that check is already gone, nothing notices a leftover |
 | the `bearer.yaml` rows in this file and its `README.ja.md` translation — timeout table, Security table, trigger matrix, weekly rotation, overlapping surfaces — and this section | `make md-lint` checks the pair, not the rows |
 
 `make pin-actions-check` needs nothing done to it as long as every action `bearer.yaml` used is still referenced elsewhere; it fails on a lockfile entry nothing references, so check that first if it goes red. The `level` defaulting in the summary step goes with the workflow: it exists because Bearer omits `level` from every result, and jq raises a runtime error on the sort key rather than falling through to `//`.
@@ -359,6 +365,7 @@ What the script takes with each product, and what has to survive:
 | the lockfile entries in [`.github/actions-pin.toml`](../actions-pin.toml) that nothing else references | `github/codeql-action` — every other workflow that uploads SARIF references it |
 | the rows and prose in this file and its `README.ja.md` translation | the rows of every scanner that stays |
 | `.github/codeql/**` for CodeQL | — |
+| the two `CodeQL Scan` entries in [`scan-issue-report.yaml`](scan-issue-report.yaml) | the entries of every scanner that stays |
 
 The lockfile rule is not a list of exceptions: the script counts references in the workflows that remain and deletes an entry only when the count reaches zero. The `github/codeql-action` entry is the case that shows why counting beats a list — it is registered with CodeQL, but every scanner that publishes SARIF calls `upload-sarif` from that same action, so removing CodeQL leaves the entry in place where a fixed list would have taken it. `actions/download-artifact` stays for the same reason: Sonar's report job uses it, and so does the `open-pr` job of `auto-generate-docs.yaml`. `make pin-actions-check`, `make egress-check` and `make pr-checks-check` all fail on an orphan, which is what turns a missed entry into a red run rather than a silent leftover.
 
@@ -414,13 +421,39 @@ Markdown formatting or Mermaid lint. [Reference checks](doc-references.yaml) run
 because code can cite ADRs and a file deletion or rename can break a reference. Trivy and
 OSV promotion scans run based on the destination branch, regardless of the diff.
 
-The required `ci-gate` job reads the GitHub Actions `pull_request` runs for the same PR
-and commit. It excludes itself and push, scheduled and manually dispatched runs. It
-passes when the latest run of every observed workflow succeeds. It has no expected
-workflow list and does not infer which workflows failed to start. It waits for the
-observed run list and outcomes to stay unchanged for 60 seconds to reduce the initial
-registration race. GitHub does not guarantee that registration is complete at that
-point. Rerun CI Gate to refresh its verdict if an individual workflow is rerun later.
+The required `ci-gate` job applies [`.github/pr-checks.toml`](../pr-checks.toml) to the
+files the PR changes, and waits for every check that should run. It uses the base's
+declaration together with the one in the merged tree. It reads the `pull_request` runs of
+the PR's head commit only, not push, scheduled or manually dispatched runs. A renamed file is
+matched under both its old and its new path, as GitHub does.
+
+| Situation | Result |
+| --- | --- |
+| The latest run of every required check succeeded, and so did any other check that started | Passes, no earlier than two minutes after the gate starts |
+| A required check has no run after five minutes | Fails and names the check |
+| A run ends as anything but `success`, including `skipped` and `cancelled` | Fails without waiting for the rest, no earlier than two minutes after the gate starts |
+| A run has not finished after 60 minutes | Fails and names the check |
+| The workflow of a check the base declares is gone from the merged tree | Fails, unless the base marks it `removable` or the PR is a promotion; then a warning names it |
+| A declaration cannot be read | Fails |
+
+The job summary lists the state of every check, and the jobs and steps that failed. A check that
+was still running when the gate failed shows its result only in its own run.
+
+When the gate is red for a reason other than a failed check:
+
+- **The base was changed by hand.** Runs from before the change no longer count. Close and
+  reopen the PR, or push to it. An automatic change, made when the parent of a stacked PR
+  merges, keeps the earlier runs.
+- **An individual workflow was rerun later.** Rerun CI Gate to refresh its verdict.
+- **Only the title or the description was edited.** The gate runs again, and reads the
+  declaration of the base as it is now. A check added there since then is required too.
+- **Another open PR has the same head commit.** Every run on that commit has to succeed,
+  including the other PR's.
+- **The PR changes more than 3,000 files.** GitHub may not have started some checks. See
+  [the procedure](../../docs/get-started/setup-repository.md#when-a-pull-request-changes-more-than-3000-files).
+
+What the gate does not catch, and why it works this way:
+[ADR-0116 (declared-ci-gate)](../../docs/adr/0116-declared-ci-gate.md).
 
 `make required-check-lint` checks that every ruleset-required context is reported by
 exactly one job in a workflow whose `pull_request` trigger is unfiltered.

@@ -47,10 +47,10 @@ export function removePinEntries(content: string, keys: readonly string[]): stri
     .join("\n");
 }
 
-/** 宣言した文字列が本文に無い（README が動いた）ことを表す。 */
+/** 宣言した文字列が対象のファイルに無いことを表す。 */
 export class MissingDeclarationError extends Error {
   constructor(file: string, kind: string, needle: string) {
-    super(`${file}: 宣言した${kind}が見つかりません（README が動いた可能性があります）: ${needle}`);
+    super(`${file}: 宣言した${kind}が見つかりません（このファイルが変更された可能性があります）: ${needle}`);
     this.name = "MissingDeclarationError";
   }
 }

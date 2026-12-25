@@ -1,7 +1,6 @@
 # Review rounds
 
-Detail for `cluster-worker` §2 (Step 7) and §3. Which skills run is settled by the *Review Phase Protocol*
-in `AGENTS.md`, and each review skill owns its own procedure. This file covers what comes after the first
+Detail for `cluster-worker` §2 (Step 7) and §3. Which skills run is settled by R13 (`cluster-bootstrap` §3), and each review skill owns its own procedure. This file covers what comes after the first
 round: the fixes made in response to a review are themselves unreviewed.
 
 ## 1. Scope of a later round
@@ -14,7 +13,8 @@ round: the fixes made in response to a review are themselves unreviewed.
 
 ## 2. Whether to run another round
 
-Decide by content, not by count.
+Decide by content, not by count. The count only decides who decides: **before a fourth round of fixes to review
+findings on the same PR, stop and send the lead** what each round found, what is still open, and your proposal.
 
 | Since the last review | Another round |
 | --- | --- |
@@ -45,5 +45,6 @@ and list in the PR the forms it deliberately does not cover.
 ## 4. What to record in the PR
 
 Separately for the change and for the tests: the range, the reviewer's model, the number of findings and what
-was done with them, and what was left unfixed and why. If a review was not run, say who decided that and what
-the estimate was.
+was done with them, and what was left unfixed and why. If one was not run, write why: 「対象なし」, the
+reason and the estimated return for a small change, or the owner's answer as 所有者の決定（日付） with the estimate it
+was given (`cluster-bootstrap` §3).

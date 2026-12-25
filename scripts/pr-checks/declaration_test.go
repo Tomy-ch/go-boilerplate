@@ -204,7 +204,10 @@ func Test_prCheck_assign(t *testing.T) {
 			require.NoError(t, c.assign("paths", `["a"]`))
 			require.NoError(t, c.assign("branches", `["b"]`))
 			require.NoError(t, c.assign("always", `"c"`))
-			assert.Equal(t, &prCheck{paths: []string{"a"}, branches: []string{"b"}, always: "c"}, c)
+			require.NoError(t, c.assign("removable", `"d"`))
+			assert.Equal(t, &prCheck{
+				paths: []string{"a"}, branches: []string{"b"}, always: "c", removable: "d",
+			}, c)
 		})
 	})
 
@@ -225,6 +228,46 @@ func Test_prCheck_assign(t *testing.T) {
 		t.Run("知らないキーを弾く", func(t *testing.T) {
 			t.Parallel()
 			require.ErrorIs(t, (&prCheck{}).assign("path", `["a"]`), errSyntax)
+		})
+	})
+}
+
+func Test_assignReason(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("引用符を外した理由を載せる", func(t *testing.T) {
+			t.Parallel()
+			got := ""
+			require.NoError(t, assignReason(&got, "removable", `"撤去の対象"`))
+			assert.Equal(t, "撤去の対象", got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("空の理由をキーの名前つきで弾く", func(t *testing.T) {
+			t.Parallel()
+			got := ""
+			err := assignReason(&got, "removable", `" "`)
+			require.ErrorIs(t, err, errSyntax)
+			require.ErrorContains(t, err, "removable")
+		})
+
+		t.Run("引用符の無い値を弾く", func(t *testing.T) {
+			t.Parallel()
+			got := ""
+			require.ErrorIs(t, assignReason(&got, "removable", "true"), errSyntax)
+		})
+
+		t.Run("2 つ目の理由で上書きしない", func(t *testing.T) {
+			t.Parallel()
+			got := "先の理由"
+			require.ErrorIs(t, assignReason(&got, "removable", `"後の理由"`), errDuplicate)
+			assert.Equal(t, "先の理由", got)
 		})
 	})
 }

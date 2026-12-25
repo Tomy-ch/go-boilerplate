@@ -52,12 +52,13 @@ Same pattern as the worker check but for the job entrypoint: pass
 
 **Outbox relay boot check** (`outbox-relay-boot-check.yaml`):
 The relay is a daemon, so it has no unknown-name path to exit through. Start
-`outbox-relay --channel=realtime`, poll its output for the fx event logger's
+`outbox-relay --channel=<channel>`, poll its output for the fx event logger's
 `"Application started"`, then send SIGTERM and require `"Application stopped"` and a zero
 exit. Booting and draining are both part of the contract, so a relay that starts but cannot
-shut down fails the check. The `realtime` channel is the one under test because it is the
-one wired in CI; the `http` channel needs `ENDPOINT_OUTBOX`, which `env/.env.ci` leaves
-empty deliberately.
+shut down fails the check. Each channel builds its own graph, so `realtime` and `http`
+both run, as separate matrix legs in which one channel's failure does not hide the other's.
+The `http` channel needs `ENDPOINT_OUTBOX`, which `env/.env.ci` leaves empty deliberately; its
+leg supplies an unroutable URL, which is enough because startup only parses it.
 
 All four jobs spin up a real Postgres 18 container via the `services:` block and run
 `make materialize-env` to embed the CI environment configuration before executing.
