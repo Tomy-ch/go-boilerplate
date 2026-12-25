@@ -570,14 +570,14 @@ Freshness compares the graph's generation commit with HEAD:
 | `古い` | The graph was built from an ancestor of HEAD. |
 | `先行` | The graph was built from a descendant of HEAD. |
 | `分岐` | Neither commit is an ancestor of the other. |
-| `不明` | A commit is missing or Git cannot compare the two. |
+| `不明` | A commit is missing, the clone is shallow, or Git cannot compare the two. |
 
 `provenance.json` carries a `version`. Version 2 adds `graphifyVersion`, the version of the tool that
 built the graph, and `generatedAt`, the UTC time at which the provenance was written. That time is for
 display and does not enter the freshness. Version 1 artifacts stay readable. A checkout that predates
 a version rejects it, and taking in the base branch resolves that. `promptPin`, `semanticCommit`, and
-`semanticDiffBaseCommit` are null when the project keeps no semantic layer. To drop that layer, delete
-the pin file and the checks that read it.
+`semanticDiffBaseCommit` are null when the project keeps no semantic layer. To drop that layer,
+delete the pin file and change `graphify-check`, which requires the pin in every mode.
 
 If no artifact remains, dispatch Graphify Sync against the public branch to regenerate
 structure without a model. A manual Sync can start from structure

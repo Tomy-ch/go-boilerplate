@@ -526,9 +526,9 @@ make graphify-fetch
 | `古い` | グラフは HEAD の祖先から作られています。 |
 | `先行` | グラフは HEAD の子孫から作られています。 |
 | `分岐` | どちらのコミットも、もう一方の祖先ではありません。 |
-| `不明` | コミットが手元にないか、Git が 2 つを比べられません。 |
+| `不明` | コミットが手元にないか、浅い clone であるか、Git が 2 つを比べられません。 |
 
-`provenance.json` は `version` を持ちます。version 2 では、グラフを作ったツールの版 `graphifyVersion` と、生成元の情報を書いた UTC の時刻 `generatedAt` が加わりました。この時刻は表示用で、鮮度には使いません。version 1 の成果物も引き続き読めます。その version より前のチェックアウトは成果物を拒否しますが、ベースブランチを取り込めば解決します。プロジェクトがセマンティック層を持たない場合、`promptPin`、`semanticCommit`、`semanticDiffBaseCommit` は null です。この層を外すには、ピンのファイルと、それを読む検査を削除します。
+`provenance.json` は `version` を持ちます。version 2 では、グラフを作ったツールの版 `graphifyVersion` と、生成元の情報を書いた UTC の時刻 `generatedAt` が加わりました。この時刻は表示用で、鮮度には使いません。version 1 の成果物も引き続き読めます。その version より前のチェックアウトは成果物を拒否しますが、ベースブランチを取り込めば解決します。プロジェクトがセマンティック層を持たない場合、`promptPin`、`semanticCommit`、`semanticDiffBaseCommit` は null です。この層を外すには、ピンのファイルを削除し、どのモードでもピンを必須とする `graphify-check` を変更します。
 
 成果物が残っていなければ、公開ブランチに対して Graphify Sync をディスパッチし、モデルなしで構造を再生成してください。直近の run の照会が使える seed なしに上限へ達したとき、手動の Sync は構造から始められます。push で起動した Sync はその場合は停止するので、古い run にある使える seed が黙って捨てられることはありません。Graphify Extract にはこの例外がないため、照会が上限に達したときは先に Sync をディスパッチしてください。セマンティック情報を更新する手動の経路は引き続き Extract です。
 
