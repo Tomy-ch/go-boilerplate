@@ -77,6 +77,16 @@ bootstrap は捨て `HOME` に対してインストールを実行し、skill �
 これらのサブコマンドは加えて `settings.json` の `ask` に振ってあり、`graphify --help` を読んだ
 エージェントが実行するのではなく、人の判断を仰ぐ形で表に出ます。
 
+現在の worktree の共有グラフは `make graphify-fetch` で取得します。GitHub の読み取り権限が要り、
+gitignore 済みの共有出力ディレクトリへ書き込みます。解決されたブランチと生成コミットは、
+[Graphify の Make ターゲット](../.makefiles/README.ja.md#makefilesgraphify-系)の説明に沿って
+確認してください。取得したグラフを照会するときは `--graph graphify-out/shared/graph.json` を渡します。
+affected のラッパーは、ローカルのグラフがなければ取得済みのグラフを使います。選んだグラフの
+`built_at_commit` と worktree の HEAD を、
+[Graphify の Make ターゲット](../.makefiles/README.ja.md#makefilesgraphify-系)が定める 5 つの鮮度の
+値のどれかとともに stderr へ出します。Graphify の CLI を直接使う場合は、選んだグラフの JSON の
+`built_at_commit` を読み、同じ HEAD と比べます。
+
 グラフは派生物なので gitignore してあり、手元で生成します。`update` と問い合わせ系のコマンドは
 AST のみで API キーを要しません。docs / PDF / 画像の抽出、`--mode deep` の推論、`--wiki`、
 コミュニティの**命名**は LLM API を呼び、内容がマシン外へ出るため opt-in に留めます。
