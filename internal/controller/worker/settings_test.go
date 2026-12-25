@@ -61,9 +61,9 @@ func TestSettings_receiveBackoff(t *testing.T) {
 			s := Settings{}
 			s.normalize()
 
-			var got []time.Duration
-			for attempt := range 6 {
-				got = append(got, s.receiveBackoff().Duration(attempt))
+			got := make([]time.Duration, 6)
+			for attempt := range got {
+				got[attempt] = s.receiveBackoff().Duration(attempt)
 			}
 
 			assert.Equal(t, []time.Duration{

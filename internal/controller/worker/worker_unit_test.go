@@ -1259,50 +1259,57 @@ func Test_run_loop_ReceiveBackoff(t *testing.T) {
 		return newRun(newTestEngine(t, set, w), w), cons
 	}
 
+	assertReceivedAt := func(t *testing.T, threshold int, runFor time.Duration, want []time.Duration, steps ...receiveStep) {
+		t.Helper()
+		synctest.Test(t, func(t *testing.T) {
+			set := baseSettings()
+			set.CircuitFailureThreshold = threshold
+			set.CircuitOpenBackoffInitial = 10 * time.Second
+			set.CircuitOpenBackoffMax = 10 * time.Second
+			r, cons := newLoop(t, set, retryable, steps...)
+			ctx, cancel := context.WithTimeout(context.Background(), runFor)
+			defer cancel()
+
+			require.NoError(t, r.loop(ctx))
+
+			assert.Equal(t, want, cons.calls)
+		})
+	}
+
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		for _, tc := range []struct {
-			name      string
-			threshold int
-			steps     []receiveStep
-			runFor    time.Duration
-			want      []time.Duration
-		}{
-			{
-				"遮断が無効なら待機を倍々に伸ばし1秒間隔で頭打ちになる", 0, []receiveStep{fail},
-				5 * time.Second, []time.Duration{0, 100 * ms, 300 * ms, 700 * ms, 1500 * ms, 2500 * ms, 3500 * ms, 4500 * ms},
-			},
-			{
-				"受信エラーでOpenになった回はcooldownだけを待つ", 3, []receiveStep{fail},
-				25 * time.Second, []time.Duration{0, 100 * ms, 300 * ms, 10300 * ms, 20300 * ms},
-			},
-			{
-				"空の受信で待機が初回の長さに戻る", 0, []receiveStep{fail, fail, {}, fail},
-				550 * ms, []time.Duration{0, 100 * ms, 300 * ms, 300 * ms, 400 * ms},
-			},
-			{
-				"処理に失敗するメッセージの受信でも待機が初回の長さに戻る", 0, []receiveStep{fail, fail, message, fail},
-				550 * ms, []time.Duration{0, 100 * ms, 300 * ms, 300 * ms, 400 * ms},
-			},
-		} {
-			t.Run(tc.name, func(t *testing.T) {
-				t.Parallel()
-				synctest.Test(t, func(t *testing.T) {
-					set := baseSettings()
-					set.CircuitFailureThreshold = tc.threshold
-					set.CircuitOpenBackoffInitial = 10 * time.Second
-					set.CircuitOpenBackoffMax = 10 * time.Second
-					r, cons := newLoop(t, set, retryable, tc.steps...)
-					ctx, cancel := context.WithTimeout(context.Background(), tc.runFor)
-					defer cancel()
+		t.Run("遮断が無効なら待機を倍々に伸ばし1秒間隔で頭打ちになる", func(t *testing.T) {
+			t.Parallel()
 
-					require.NoError(t, r.loop(ctx))
+			want := []time.Duration{0, 100 * ms, 300 * ms, 700 * ms, 1500 * ms, 2500 * ms, 3500 * ms, 4500 * ms}
 
-					assert.Equal(t, tc.want, cons.calls)
-				})
-			})
-		}
+			assertReceivedAt(t, 0, 5*time.Second, want, fail)
+		})
+
+		t.Run("受信エラーでOpenになった回はcooldownだけを待つ", func(t *testing.T) {
+			t.Parallel()
+
+			want := []time.Duration{0, 100 * ms, 300 * ms, 10300 * ms, 20300 * ms}
+
+			assertReceivedAt(t, 3, 25*time.Second, want, fail)
+		})
+
+		t.Run("空の受信で待機が初回の長さに戻る", func(t *testing.T) {
+			t.Parallel()
+
+			want := []time.Duration{0, 100 * ms, 300 * ms, 300 * ms, 400 * ms}
+
+			assertReceivedAt(t, 0, 550*ms, want, fail, fail, receiveStep{}, fail)
+		})
+
+		t.Run("処理に失敗するメッセージの受信でも待機が初回の長さに戻る", func(t *testing.T) {
+			t.Parallel()
+
+			want := []time.Duration{0, 100 * ms, 300 * ms, 300 * ms, 400 * ms}
+
+			assertReceivedAt(t, 0, 550*ms, want, fail, fail, message, fail)
+		})
 
 		t.Run("待機の途中で停止を要求されるとすぐに終わる", func(t *testing.T) {
 			t.Parallel()
