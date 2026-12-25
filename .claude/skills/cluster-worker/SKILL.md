@@ -58,7 +58,7 @@ lead's decision; it never stands in for an approval that needs the owner. Even a
 cross the hard protections of `AGENTS.md` or anything `.claude/settings.json` denies.
 
 An override from the lead beats this skill. It does not beat `AGENTS.md`; if the two disagree, say so and
-wait.
+wait. **No override lifts the ban on merging**: a worker never merges, whatever the lead says.
 
 ## 2. The run
 
@@ -149,12 +149,12 @@ issue: #<N> <完了 | 一部 | 保留>（根拠 1 行）/ 紐付け: <確認済�
 順: <「#N の merge の後」など。無ければ「無し」>
 ```
 
-**After sending it, do not push to that branch** until the lead answers 差し戻し or merge 済. 受領 does not
-lift this. The owner is given a command pinned to the head that was checked, and a late push makes it fail. If
-you must change something, withdraw the report and wait for 差し戻し: until then the PR can still be merged at the
-reported head.
+**The lead merges pinned to the head you reported**, so a push after the report makes that merge fail. If you
+push after sending it, report again at the new head. Until the push reaches GitHub, the PR can still be merged at
+the reported head; once it has, the pin makes that merge fail.
+To stop a merge, withdraw the report.
 
-**差し戻し ends the freeze and nothing else.** Every push to an existing PR — a fix, a regenerated artifact, the
+**A 差し戻し permits no push.** Every push to an existing PR — a fix, a regenerated artifact, the
 base taken in — needs the owner's confirmation for that push (`cluster-bootstrap` §3). Gather the fixes, commit
 and review them, then ask through the lead, naming the commits, and push when the lead forwards the
 owner's yes. A later push asks again.
@@ -280,6 +280,6 @@ When the lead announces that your worktree will be retired:
 ## Definition of Done (one assignment)
 
 - `impl-issue` is complete through Step 8 except for the merge, with every departure in the run record.
-- 「merge 可」 was sent for the head that was checked, and nothing was pushed after it.
+- 「merge 可」 was sent for the head that was checked, and any later push was reported again at its new head.
 - Every question that needed the owner went through the lead, and none was answered by assumption.
 - After the merge, the handover comment is on the issue.

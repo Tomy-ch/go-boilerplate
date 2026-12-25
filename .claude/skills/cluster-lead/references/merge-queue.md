@@ -9,7 +9,7 @@ merged together.
 Read it again yourself; the worker's report is a claim.
 
 ```bash
-gh pr view <PR> --json state,isDraft,headRefOid,baseRefName,mergeable,mergeStateStatus,statusCheckRollup,closingIssuesReferences,body
+gh pr view <PR> --json state,isDraft,headRefOid,headRefName,baseRefName,mergeable,mergeStateStatus,statusCheckRollup,closingIssuesReferences,body
 gh pr view <PR> --json comments,reviews
 gh pr diff <PR> --name-only
 ```
@@ -21,7 +21,7 @@ gh pr diff <PR> --name-only
 | State | It is a draft, or conflicts with its base |
 | Merge state | `mergeStateStatus` is `BLOCKED`. Find out why before queueing: a failed or missing check is the CI row, an unresolved review thread is below |
 | Head | The SHA differs from the report: something was pushed afterwards |
-| Base | It is not the line the cluster is working on. Do not retarget it; that is the owner's call |
+| Base | It is not the `release/*` line the cluster is working on. Do not retarget it; that is the owner's call |
 | CI | An expected check failed, is still running, was cancelled, or never appeared. Judge by the checks the diff should have triggered (compare the changed files with each workflow's `paths`), not by the count of green ones: `ci-gate` aggregates only the runs that started, so a missing one does not turn it red. After one workflow is rerun, CI Gate has to be rerun too |
 | Review | The PR does not say what `impl-review` and `test-review` covered, or, for one not run, the owner's answer (所有者の決定（日付）) and the estimate it was given |
 | Commits after the last review | They change behaviour, a test's meaning, or how a conflict was resolved, and nobody reviewed them |
@@ -87,7 +87,7 @@ combination failures without that.
    | Go in the same packages | `go build` and `go vet` on those packages |
 
 4. `git status --short` must be empty. **A diff here means the release line would carry a stale artifact
-   after a clean merge**: take the later PR out and hand the earlier one to the owner (§3). Once it has
+   after a clean merge**: take the later PR out and merge the earlier one (§3). Once it has
    merged, the later worker takes the base in and regenerates; that push needs the owner's confirmation.
 5. `git restore .`, then `git worktree remove` it from the lead's worktree. If git refuses because untracked
    files remain, put it under 所有者の段. An abandoned one counts as a window in the load band.
@@ -98,25 +98,37 @@ after a failed check. A single queued PR whose base has not moved needs no stack
 Stacking does not run the full lint and test suite. After the batch, read the release line's own CI, and
 treat a failure there as the first item in the queue.
 
-## 3. Hand the batch to the owner
+## 3. Merge the batch
 
-Agents do not merge: `gh pr merge` is denied. Do not run it through a script, `gh api` or another session either;
-that is the same action by another path.
+**The lead merges; no other window does.** A worker never runs `gh pr merge`, nor gets it run through a script,
+`gh api` or another session — that is the same action by another path.
 
-1. Read each `headRefOid` again. If one moved, go back to §1 for that PR. Drop any whose report was withdrawn.
-2. Give the owner the batch in merge order. For each PR: one line on what it changes, anything they should look at
-   first — files outside that default scope, a decision marked 不在中の判断（要確認）, a check that did not
-   run — and its command, pinned to the SHA that was checked:
+**Never merge, and raise to the owner instead,** a PR that:
+
+- needed a decision from the owner that is not recorded — a plan that met the escalation test (`cluster-lead`
+  §3) without 所有者の決定（日付） under 担当, or anything under *Never a standing answer* without the owner's
+  forwarded answer;
+- targets anything but a `release/*` line, or is itself a release line, a tag or an environment branch.
+
+A plan the owner approved does not move the merge to the owner: the lead merges it like any other.
+
+1. Immediately before each merge, read `gh pr view <PR> --json headRefOid,headRefName,baseRefName` again and
+   re-apply the list above to what it returns: a base or head branch that now falls under it is not merged. If
+   `baseRefName` or `headRefName` differs from what §1 checked — another `release/*` line included — go back to
+   §1 for that PR, since the stacked tree was built on the old base. If `headRefOid` moved, the worker pushed after its report: have it report again at the new head, and go back to
+   §1 for that PR. Drop any whose report was withdrawn.
+2. Merge in the order the PRs state, each pinned to the SHA that was checked:
 
    ```bash
    gh pr merge <PR> --merge --match-head-commit <照らした SHA>
    ```
 
-   The pin makes GitHub refuse the merge if the branch has moved since. Order the PRs as they state.
-3. When the owner says they are done, confirm each with `gh pr view <PR> --json state,mergeCommit`. For a refused one,
-   read the reason `gh` printed before going back to §1; the same head passes the same checks again. One that has become `DIRTY` goes back to its worker for the next batch.
-
-Send a batch when it unblocks someone or when several PRs are ready, not one message per PR.
+   The pin makes GitHub refuse the merge if the branch has moved since.
+3. Confirm each with `gh pr view <PR> --json state,mergeCommit`. For a refused one, read the reason `gh` printed
+   before going back to §1; the same head passes the same checks again. One that has become `DIRTY` goes back to
+   its worker for the next batch.
+4. Report the batch to the owner: what merged, in what order, and anything they should look at — files outside
+   the default scope, a decision marked 不在中の判断（要確認）, a check that did not run.
 
 ## 4. After each merge
 
@@ -130,15 +142,15 @@ Send a batch when it unblocks someone or when several PRs are ready, not one mes
   it does not take effect by itself. Restarting it interrupts every checkout, so propose a time to the
   owner.
 - Automated PRs against the release line (Dependabot and the like) are not a worker's. Check each under §1,
-  *Automated PRs*, first, then ask the owner to approve it, with the result, and hand it over in the next batch
-  once they do.
+  *Automated PRs*, first, then ask the owner to approve it, with the result, and merge it in the next batch once
+  they do.
 
 ## 5. Releases
 
 Tags, new release lines, release notes and promotion to environment branches are the owner's. The lead
 can report what has merged since the last tag and what is open. Once the owner starts a release:
 
-- Hand over no more PRs until the owner says it is done and the next line exists; `make base-branch` then names it. A change merged after the notes were written
+- Merge no more PRs until the owner says it is done and the next line exists; `make base-branch` then names it. A change merged after the notes were written
   ships unannounced.
 - When a new line opens, list the open PRs still pointing at the old one and ask which move. After the
   owner decides, each worker merges the new line into its branch; changing the base alone does not
@@ -149,4 +161,4 @@ can report what has merged since the last tag and what is open. Once the owner s
 - Wait for CI in a background command, tied to a head SHA. When the head moves, start a new wait.
   Do not detach with `&` inside a background command: its completion is then never reported.
 - Keep one chain of waits. Before replacing it, stop the old one and check whether it has already reported.
-- Before handing over a PR that waited, repeat §1: what was true when the wait started may not be now.
+- Before merging a PR that waited, repeat §1: what was true when the wait started may not be now.

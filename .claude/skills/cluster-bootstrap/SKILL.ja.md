@@ -19,9 +19,9 @@
 
 | 役割 | 持つもの |
 | --- | --- |
-| 所有者（利用者） | すべての merge、アーキテクチャ・ドメイン・方針の決定、常設の答え（§3）、リリースと環境ブランチ、`.claude/settings.json` が deny する操作のすべて |
-| 統括 | 割り当て、計画の承認、判断の一次の仕分け、所有者の答えの中継、merge の列、合図の台帳、記録、ノウハウの回収、畳むときの worktree の取り外し |
-| worker | 担当を 1 つずつ、ブランチの作成から merge できる PR まで |
+| 所有者（利用者） | アーキテクチャ・ドメイン・方針の決定、常設の答え（§3）、リリースと環境ブランチ、`.claude/settings.json` が deny する操作のすべて |
+| 統括 | 割り当て、計画の承認、判断の一次の仕分け、所有者の答えの中継、merge の列とすべての merge、合図の台帳、記録、ノウハウの回収、畳むときの worktree の取り外し |
+| worker | 担当を 1 つずつ、ブランチの作成から merge できる PR まで。merge はしない。すべての PR を統括が merge する（`cluster-lead` §4）。これは常設の答えではなく固定の役割である |
 
 **クラスタが変えるのは、誰がいつ問いに答えるかである。規則は何も変えない。** `AGENTS.md` の人間の関門は、単独の
 セッションとまったく同じように立っている。所有者は統括の窓で答え、統括がその答えを worker へ運ぶ（§5）。統括自身の判断は、
@@ -170,7 +170,8 @@ git worktree add --detach "$MAIN/../go-boilerplate.worktrees/<name>" "origin/$BA
 - hotfix の間のベースと、既存の PR を別のベースへ移すこと。
 - 別のリポジトリの issue や PR への素のリンク。
 - あらゆる install。
-- あらゆる PR の merge。タグ、リリース線、リリースノート。
+- 要った所有者の判断を得ていない PR と、`release/*` 以外を base にした PR の merge
+  （`.claude/skills/cluster-lead/references/merge-queue.md` §3）。タグ、リリース線、環境ブランチ、リリースノート。
 - `make infra-down`、`DB=` を明示した `make db-reinit`、スロットの解放。他の窓に届くか、状態を壊す。
 - `.claude/settings.json` が deny するもの。統括は所有者にコマンドを渡す。別の走らせ方を探さない。
 
@@ -188,6 +189,9 @@ git worktree add --detach "$MAIN/../go-boilerplate.worktrees/<name>" "origin/$BA
 ```text
 cd <worker の worktree の絶対パス> && claude "/cluster-worker 統括: <統括の窓の名前>"
 ```
+
+その行で起動した窓が `cluster-worker` を読み込まなかったとき —— ハーネスは初期プロンプトを打鍵と同じに扱うとは約束していない ——
+は、所有者がその窓の中で `/cluster-worker 統括: <統括の窓の名前>` を打つ。
 
 統括自身の窓は `cd <統括の worktree の絶対パス> && claude` で起動する。
 

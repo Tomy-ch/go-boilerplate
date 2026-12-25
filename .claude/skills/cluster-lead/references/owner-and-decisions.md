@@ -61,8 +61,8 @@ Some steps are the owner's: denied commands, GitHub settings, the Development si
 unanswered R and D row an open assignment is about to reach, the plans waiting for approval, and whether the
 harness will prompt for `git fetch`, `gh pr comment`, `gh pr ready`, `gh issue close` or `git worktree remove`. Collect the
 review estimates of every assignment about to reach review and ask them now, or every worker ends up parked at
-review. Say that until they return nothing will be
-merged and nothing further pushed to an open PR, and assign work that depends on neither.
+review. Say that merging continues, but that until they
+return nothing further is pushed to an open PR, and assign work that does not depend on such a push.
 
 「進めておいて」 answers none of these by itself. It is not the owner approving recommendations they have not
 seen, so 所有者の指示 in §2 does not apply.
@@ -73,16 +73,17 @@ seen, so 所有者の指示 in §2 does not apply.
    leaves to the lead, plus every question `AGENTS.md` leaves to an agent's judgment that the tables route to
    the owner for convenience — the premises of a plan, a runtime-verification fix that changes the plan within
    scope, a `settle-comments` move into a non-governing document. Mark each 不在中の判断（要確認） in the PR so the
-   owner can reverse it. Point it out again when handing the PR over; after a merge it can only be reversed with
-   a revert.
+   owner can reverse it. Point it out again in the merge report; after a merge it can only be reversed with a
+   revert.
 3. When the options are close or the evidence is weak, get an opinion from a subagent on a different
    model, giving it the material but not your leaning. It informs the decision; it does not authorize it.
 4. **Put everything behind a human gate on a waiting list** — everything under *Never a standing answer*
-   (merging and every push to an existing PR among them), design, domain and policy decisions, the wording of a
+   (every push to an existing PR among them), design, domain and policy decisions, the wording of a
    governing document, trip-wires — 未決 in the ledger, with the options and a recommendation, and
    continue with the rest. A draft of the wording may be prepared, but not committed. A parked
    plan leaves nothing to prepare, so give that worker other work.
-5. Keep verified PRs queued, and have the batch ready for their return.
+5. Keep merging verified PRs under `merge-queue.md` §3, which still holds back any PR missing an owner's
+   decision; report the merges on their return.
 6. Do not end the turn on a dialog while other work remains: an unanswered one stops the window until
    the owner is back. A permission prompt does the same, so stop short of the step, list it, and move on.
    Never work around it.

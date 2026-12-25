@@ -27,9 +27,9 @@ not loaded as a skill).
 
 | Role | Holds |
 | --- | --- |
-| Owner (the user) | Every merge, architecture, domain and policy decisions, the standing answers (§3), releases and environment branches, everything `.claude/settings.json` denies |
-| Lead (統括) | Assignment, plan approval, first-pass triage of decisions, relaying the owner's answers, the merge queue, the signal ledger, records, collecting know-how, removing worktrees at wind-down |
-| Worker | One assignment at a time, from branch to a PR that is ready to merge |
+| Owner (the user) | Architecture, domain and policy decisions, the standing answers (§3), releases and environment branches, everything `.claude/settings.json` denies |
+| Lead (統括) | Assignment, plan approval, first-pass triage of decisions, relaying the owner's answers, the merge queue and every merge, the signal ledger, records, collecting know-how, removing worktrees at wind-down |
+| Worker | One assignment at a time, from branch to a PR that is ready to merge. It never merges; the lead merges every PR (`cluster-lead` §4), as a fixed role rather than a standing answer |
 
 **The cluster changes who answers a question and when. It changes no rule.** Every human gate in
 `AGENTS.md` stands exactly as it does for a single session. The owner answers in the lead's window and
@@ -187,7 +187,9 @@ granted once is not an authorization to invoke it again.
 - The base during a hotfix, and moving an existing PR to another base.
 - A plain link to another repository's issue or PR.
 - Installing anything.
-- Merging any PR. Tags, release lines, and release notes.
+- Merging a PR that lacks an owner's decision it needed, or one not based on a `release/*` line
+  (`.claude/skills/cluster-lead/references/merge-queue.md` §3). Tags, release lines, environment branches, and
+  release notes.
 - `make infra-down`, `make db-reinit` with an explicit `DB=`, and releasing a slot — they reach other windows or destroy state.
 - Anything `.claude/settings.json` denies. The lead hands the owner the command; it does not look for another way to run it.
 
@@ -208,6 +210,9 @@ window name, so the owner — not a message — tells the worker who its lead is
 ```text
 cd <worker の worktree の絶対パス> && claude "/cluster-worker 統括: <統括の窓の名前>"
 ```
+
+If a window started with that line did not load `cluster-worker` — the harness does not promise to treat the
+initial prompt as typed input — the owner types `/cluster-worker 統括: <統括の窓の名前>` in that window instead.
 
 The lead's own window starts with `cd <統括の worktree の絶対パス> && claude`.
 

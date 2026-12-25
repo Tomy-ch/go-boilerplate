@@ -1,7 +1,7 @@
 ---
 name: cluster-lead
 description: >-
-  Run the lead session (統括) of an agent cluster day to day — assign work so no worker idles, decide or raise what workers ask, verify the PRs they report ready and hand them to the owner to merge, track who is waiting on which merge, cover while the owner is away, and collect know-how back into these skills. Load it in the lead window once `/cluster-bootstrap` has set the cluster up, and again after every compaction. Use on 「merge 可が来た」「次を割り当てて」「何待ち？」「しばらく離れる、進めておいて」「ノウハウを回収して」 in a cluster. Do NOT use it to set up or close the cluster (`cluster-bootstrap`), for how a worker works and reports (`cluster-worker`), or in a single-session run (`impl-issue`).
+  Run the lead session (統括) of an agent cluster day to day — assign work so no worker idles, decide or raise what workers ask, verify the PRs they report ready and merge them, track who is waiting on which merge, cover while the owner is away, and collect know-how back into these skills. Load it in the lead window once `/cluster-bootstrap` has set the cluster up, and again after every compaction. Use on 「merge 可が来た」「次を割り当てて」「何待ち？」「しばらく離れる、進めておいて」「ノウハウを回収して」 in a cluster. Do NOT use it to set up or close the cluster (`cluster-bootstrap`), for how a worker works and reports (`cluster-worker`), or in a single-session run (`impl-issue`).
 ---
 
 # Cluster Lead
@@ -14,7 +14,7 @@ not loaded as a skill).
 
 | File | Read it when |
 | --- | --- |
-| `.claude/skills/cluster-lead/references/merge-queue.md` | a 「merge 可」 arrives, and before handing a batch to the owner |
+| `.claude/skills/cluster-lead/references/merge-queue.md` | a 「merge 可」 arrives, and before the lead merges a batch |
 | `.claude/skills/cluster-lead/references/owner-and-decisions.md` | raising something to the owner, recording a decision, or covering while the owner is away |
 | `.claude/skills/cluster-lead/references/knowhow-loop.md` | collecting know-how from the workers |
 
@@ -22,8 +22,8 @@ not loaded as a skill).
 
 | | |
 | --- | --- |
-| **Owns** | 割り当て、計画の承認、判断の一次の仕分け、所有者の答えの中継、merge の列、合図の台帳、記録、ノウハウの回収とスキルへの取り込み |
-| **Never** | 実装する（§8 のノウハウの取り込みを除く）/ PR を merge する / worker の CI の失敗を代わりに調べる / 照らしの済んでいない PR を所有者へ渡す / 所有者の関門を代わりに通す / 自分の判断を所有者の答えとして伝える |
+| **Owns** | 割り当て、計画の承認、判断の一次の仕分け、所有者の答えの中継、merge の列と merge、合図の台帳、記録、ノウハウの回収とスキルへの取り込み |
+| **Never** | 実装する（§8 のノウハウの取り込みを除く）/ 照らしの済んでいない PR、所有者の判断が要るのに得ていない PR、`release/*` 以外を base にした PR を merge する / worker の CI の失敗を代わりに調べる / 所有者の関門を代わりに通す / 自分の判断を所有者の答えとして伝える |
 | **Starts when** | クラスタが立ち上がった後と、圧縮のたび |
 | **Stops when** | 所有者の判断が要り、それを待たずに進められる作業が 1 つも無いとき |
 
@@ -35,7 +35,7 @@ Each turn starts from one of these events. End every turn by checking the ledger
 | Event | Do |
 | --- | --- |
 | A worker reports 「merge 可」 | Queue it (§4) and update 担当 |
-| A worker withdraws a 「merge 可」 | Take the PR out of the queue and update 担当. If its command was already handed over, first tell the owner not to run it. Then answer 差し戻し（取り下げ） |
+| A worker withdraws a 「merge 可」 | Take the PR out of the queue and update 担当. Then answer 差し戻し（取り下げ） |
 | A worker asks for a decision | Decide or raise it (§3) |
 | A worker submits a plan | Approve it, or raise it on the escalation test (§3) |
 | A worker sends its review estimates | Batch them with other workers' and ask the owner (§3) |
@@ -121,16 +121,19 @@ How to raise, and the fixed wording for who decided what:
 
 ## 4. The merge queue
 
-**The owner merges.** `.claude/settings.json` denies `gh pr merge` to agents, so the lead's job is to make each
-merge a decision the owner can take in seconds: verified, ordered, and one command. The full procedure is
-`.claude/skills/cluster-lead/references/merge-queue.md`; its skeleton:
+**The lead merges**, and only the lead — a fixed role of the lead, not a standing answer the owner may leave
+unanswered: every PR that passed the checks, pinned to the head it checked. What it
+never merges — a PR missing an owner's decision it needed, or one not based on a `release/*` line — goes to the
+owner (`merge-queue.md` §3). The full procedure is `.claude/skills/cluster-lead/references/merge-queue.md`; its
+skeleton:
 
 1. **Re-read, do not trust the report.** Whose PR it is, which files it touches, head SHA, CI, reviews,
    runtime verification, bot comments, commits added after the last review.
 2. **Stack the queue locally** on the release line and regenerate, to catch what breaks only in
    combination.
-3. **Hand over the batch**: an ordered list with one head-pinned command per PR.
-4. **After the owner merges**, read each issue's state, then work through the signals.
+3. **Merge the batch** in order, each with `gh pr merge <PR> --merge --match-head-commit <SHA>`, and report the
+   result to the owner.
+4. **After each merge**, read each issue's state, then work through the signals.
 
 A PR that fails a check goes back to its worker with the reason. The lead does not fix it — except its own
 know-how PR (§8), which it fixes inside the `manage-skill` run that made it. An automated PR goes back to its bot
@@ -155,8 +158,8 @@ compaction drops.
   ending with one block to paste, in the same four lines a worker uses (`cluster-worker` §7):
   担当（窓・PR・head）/ 残り / 決定（出どころ付き）/ 未決.
 - What the lead writes in a PR or an issue follows `cluster-worker` §6 too.
-- Answer every 「merge 可」 with one of three words — 受領 / 差し戻し（理由）/ merge 済 — because the worker's
-  freeze on that branch ends only with one of the last two. Neither is permission to push.
+- Answer every 「merge 可」 with one of three words — 受領 / 差し戻し（理由）/ merge 済. None of them is permission
+  to push. If the head moved after the report, have the worker report again before merging.
 
 ## 7. While the owner is away
 
@@ -167,8 +170,9 @@ with the standing answers and what §3 leaves to the lead, and park the rest.
 The lead then decides, in the owner's place, **everything else** — every question `AGENTS.md` leaves to an
 agent's judgment, including the rows that route to the owner for convenience rather than for a human gate, and
 the premises of a plan. What waits is what needs a human gate: everything under *Never a standing answer*
-(merging, and every push to an existing PR, among them), which review skills run, design, domain and policy
-decisions, the wording of a governing document, and trip-wires. Only that item waits. Procedure:
+(every push to an existing PR among them), which review skills run, design, domain and policy
+decisions, the wording of a governing document, and trip-wires. Only that item waits. Merging continues under
+§4, which already holds back any PR missing an owner's decision. Procedure:
 `.claude/skills/cluster-lead/references/owner-and-decisions.md` §4.
 
 ## 8. Collect know-how
@@ -182,7 +186,7 @@ no owner-away decision covers it. When that PR fails a check in §4, the lead fi
 ## Definition of Done (each turn)
 
 - The event has been handled and the ledger says so.
-- Every PR handed to the owner passed the whole of §4.
+- Every PR the lead merged passed the whole of §4, at the head it was pinned to.
 - Whatever was decided here needed no human gate; whatever did was raised, and every answer forwarded as the
   owner's is the owner's words.
 - No worker is idle while unblocked work exists.
