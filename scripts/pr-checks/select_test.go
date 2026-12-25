@@ -406,36 +406,6 @@ func Test_resolveChecks(t *testing.T) {
 			assert.Equal(t, []string{"go.yaml"}, got.released)
 		})
 
-		t.Run("base に印があれば、この PR で走らない検査が消えたことも名指しする", func(t *testing.T) {
-			t.Parallel()
-			got, err := resolveChecks(
-				mustParse(t, goRemovable), mustParse(t, docsOnly), map[string]bool{},
-				destination{branch: mainLine}, []string{"README.md"},
-			)
-			require.NoError(t, err)
-			assert.Equal(t, selection{released: []string{"go.yaml"}}, got)
-		})
-
-		t.Run("昇格では base に印が無くても待たずに名指しする", func(t *testing.T) {
-			t.Parallel()
-			got, err := resolveChecks(
-				mustParse(t, goOnly), mustParse(t, docsOnly), map[string]bool{},
-				destination{branch: "develop", promotion: true}, files,
-			)
-			require.NoError(t, err)
-			assert.Equal(t, selection{promoted: []string{"go.yaml"}}, got)
-		})
-
-		t.Run("昇格でも base に印があれば印による検査として名指しする", func(t *testing.T) {
-			t.Parallel()
-			got, err := resolveChecks(
-				mustParse(t, goRemovable), mustParse(t, docsOnly), map[string]bool{},
-				destination{branch: "develop", promotion: true}, files,
-			)
-			require.NoError(t, err)
-			assert.Equal(t, selection{released: []string{"go.yaml"}}, got)
-		})
-
 		t.Run("PR の側に宣言が残っていても、待たないと決めた検査は待たない", func(t *testing.T) {
 			t.Parallel()
 			marked, err := resolveChecks(
@@ -496,17 +466,6 @@ func Test_resolveChecks(t *testing.T) {
 			require.ErrorContains(t, err, "go.yaml")
 		})
 
-		t.Run("この PR で走らない検査でも base に印が無ければ落ちる", func(t *testing.T) {
-			t.Parallel()
-			promotionOnly := "[check.\"scan.yaml\"]\nbranches = [\"production\"]\n"
-			_, err := resolveChecks(
-				mustParse(t, promotionOnly), mustParse(t, docsOnly), map[string]bool{},
-				destination{branch: mainLine}, files,
-			)
-			require.ErrorIs(t, err, errNotRemovable)
-			require.ErrorContains(t, err, "scan.yaml")
-		})
-
 		t.Run("PR の側だけで付けた印は効かない", func(t *testing.T) {
 			t.Parallel()
 			_, err := resolveChecks(
@@ -521,6 +480,47 @@ func Test_resolveChecks(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, []string{"go.yaml"}, got.required)
 			assert.Empty(t, got.released)
+		})
+	})
+}
+
+func Test_declarations_resolve(t *testing.T) {
+	t.Parallel()
+
+	files := []string{"main.go"}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("base に印があれば、この PR で走らない検査が消えたことも名指しする", func(t *testing.T) {
+			t.Parallel()
+			got, problems := mustParse(t, goRemovable).resolve(map[string]bool{}, destination{branch: mainLine}, []string{"README.md"})
+			require.Empty(t, problems)
+			assert.Equal(t, selection{released: []string{"go.yaml"}}, got)
+		})
+		t.Run("昇格では base に印が無くても待たずに名指しする", func(t *testing.T) {
+			t.Parallel()
+			got, problems := mustParse(t, goOnly).resolve(map[string]bool{}, destination{branch: "develop", promotion: true}, files)
+			require.Empty(t, problems)
+			assert.Equal(t, selection{promoted: []string{"go.yaml"}}, got)
+		})
+		t.Run("昇格でも base に印があれば印による検査として名指しする", func(t *testing.T) {
+			t.Parallel()
+			got, problems := mustParse(t, goRemovable).resolve(map[string]bool{}, destination{branch: "develop", promotion: true}, files)
+			require.Empty(t, problems)
+			assert.Equal(t, selection{released: []string{"go.yaml"}}, got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("この PR で走らない検査でも base に印が無ければ落ちる", func(t *testing.T) {
+			t.Parallel()
+			promotionOnly := "[check.\"scan.yaml\"]\nbranches = [\"production\"]\n"
+			_, problems := mustParse(t, promotionOnly).resolve(map[string]bool{}, destination{branch: mainLine}, files)
+			require.ErrorIs(t, problems, errNotRemovable)
+			require.ErrorContains(t, problems, "scan.yaml")
 		})
 	})
 }
