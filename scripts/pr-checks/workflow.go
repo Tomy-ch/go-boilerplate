@@ -1,6 +1,7 @@
 package main
 
 import (
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -60,7 +61,7 @@ func (d *declarations) plan(workflows []workflow) ([]workflow, []error) {
 		used[w.name] = true
 		check := d.checks[w.name]
 		if check == nil {
-			problems = append(problems, &detailError{errNotDeclared, w.name + "\n" + exampleSection(w.name)})
+			problems = append(problems, &detailError{errNotDeclared, w.name + "\n" + exampleCheck(w.name)})
 			continue
 		}
 		problems = append(problems, w.inspect(check, trigger)...)
@@ -70,16 +71,16 @@ func (d *declarations) plan(workflows []workflow) ([]workflow, []error) {
 	}
 	for _, name := range d.names {
 		if !used[name] {
-			problems = append(problems, &detailError{errWorkflowGone, name + "（" + declarationFile + " の節を消してください）"})
+			problems = append(problems, &detailError{errWorkflowGone, name + "（" + declarationFile + " から消してください）"})
 		}
 	}
 	return changed, problems
 }
 
-func exampleSection(name string) string {
-	return declarationFile + " へ次の形の節を足してください:\n" +
-		"[check.\"" + name + "\"]\n" +
-		"paths = [\"" + workflowDir + "/" + name + "\"]"
+func exampleCheck(name string) string {
+	return declarationFile + " の checks へ次の形の検査を足してください:\n" +
+		"{\"name\": \"" + strings.TrimSuffix(name, filepath.Ext(name)) + "\", \"workflow\": \"" + name + "\", " +
+		"\"paths\": [\"" + workflowDir + "/" + name + "\"]}"
 }
 
 func (w workflow) trigger() (span, bool, error) {

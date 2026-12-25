@@ -850,6 +850,23 @@ func Test_reporter_verdict(t *testing.T) {
 			assert.Contains(t, summary, "PR を閉じて開き直してください")
 		})
 
+		t.Run("表には宣言の name を、注釈には workflow のファイル名を書く", func(t *testing.T) {
+			r := newTestReporter(t)
+			logged := captureLog(t)
+			require.ErrorIs(t, r.verdict(verdict{
+				missing: []string{"a.yaml"}, failed: []workflowRun{testRun("b.yaml", statusCompleted, "failure")},
+				unfinished: []workflowRun{testRun("c.yaml", "queued", "")}, succeeded: []workflowRun{passed("d.yaml")},
+			}, selection{names: map[string]string{"a.yaml": "検査A", "b.yaml": "検査B", "c.yaml": "検査C", "d.yaml": "検査D"}}, ""),
+				errNotSucceeded)
+			summary := readReport(t, r.summary)
+			assert.Contains(t, summary, "| `検査A` | ❌ 起動していません |")
+			assert.Contains(t, summary, "| [`検査B`](https://example.com/b.yaml) | ❌ failure |")
+			assert.Contains(t, summary, "| [`検査C`](https://example.com/c.yaml) | ⏳ 終わっていません |")
+			assert.Contains(t, summary, "| [`検査D`](https://example.com/d.yaml) | ✅ 成功 |")
+			assert.Contains(t, logged.String(), "::error::a.yaml should run")
+			assert.Contains(t, logged.String(), "::error::b.yaml concluded failure")
+		})
+
 		t.Run("失敗があれば、待たなかった検査は注釈にせず要約だけに書く", func(t *testing.T) {
 			r := newTestReporter(t)
 			logged := captureLog(t)
@@ -909,14 +926,27 @@ func Test_workflowRun_row(t *testing.T) {
 
 		t.Run("検査の名前から run へリンクする", func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, "| [`a.yaml`](https://example.com/a.yaml) | 状態 |", passed("a.yaml").row("状態"))
+			assert.Equal(t, "| [`a.yaml`](https://example.com/a.yaml) | 状態 |", passed("a.yaml").row("a.yaml", "状態"))
 		})
 
-		t.Run("ファイル名で表を崩させない", func(t *testing.T) {
+		t.Run("名前で表を崩させない", func(t *testing.T) {
 			t.Parallel()
-			run := passed("a.yaml")
-			run.Path = workflowDir + "/a`|b.yaml"
-			assert.Equal(t, "| [`a'/b.yaml`](https://example.com/a.yaml) | 状態 |", run.row("状態"))
+			assert.Equal(t, "| [`a'/b`](https://example.com/a.yaml) | 状態 |", passed("a.yaml").row("a`|b", "状態"))
+		})
+	})
+}
+
+func Test_selection_name(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("宣言の name を返し、宣言に無ければファイル名のまま返す", func(t *testing.T) {
+			t.Parallel()
+			s := selection{names: map[string]string{"a.yaml": "検査A"}}
+			assert.Equal(t, "検査A", s.name("a.yaml"))
+			assert.Equal(t, "b.yaml", s.name("b.yaml"))
 		})
 	})
 }
@@ -1267,7 +1297,7 @@ func Test_runGate(t *testing.T) {
 		"head":{"sha":"` + headSHA + `","ref":"feature","repo":{"id":42}},
 		"base":{"ref":"` + mainLine + `"}}}`
 	tree := fakeTree{
-		secondParent: headSHA, files: []string{"main.go"}, base: goOnly, merged: goOnly, workflows: []string{"go.yaml"},
+		secondParent: headSHA, files: []string{"main.go"}, base: declare(goOnly), merged: declare(goOnly), workflows: []string{"go.yaml"},
 	}
 
 	t.Run("正常系", func(t *testing.T) {
@@ -1283,7 +1313,7 @@ func Test_runGate(t *testing.T) {
 			t.Parallel()
 			getenv, c, r := setup(t, scenario{runs: always(), state: steady(openState())}, payload)
 			removed := tree
-			removed.base, removed.merged, removed.workflows = goRemovable, docsOnly, nil
+			removed.base, removed.merged, removed.workflows = declare(goRemovable), declare(docsOnly), nil
 			require.NoError(t, runGate(t.Context(), getenv, removed.run, c))
 			assert.Contains(t, readReport(t, r.summary), "- `go.yaml`")
 		})
@@ -1295,7 +1325,7 @@ func Test_runGate(t *testing.T) {
 				"base":{"ref":"develop","repo":{"id":42}}}}`
 			getenv, c, r := setup(t, scenario{runs: always(), state: steady(openState())}, promotion)
 			removed := tree
-			removed.merged, removed.workflows = docsOnly, nil
+			removed.merged, removed.workflows = declare(docsOnly), nil
 			require.NoError(t, runGate(t.Context(), getenv, removed.run, c))
 			assert.Contains(t, readReport(t, r.summary), "- `go.yaml`: 昇格の PR です")
 		})
@@ -1308,7 +1338,7 @@ func Test_runGate(t *testing.T) {
 			t.Parallel()
 			getenv, c, r := setup(t, scenario{runs: always(), state: steady(openState())}, payload)
 			require.ErrorIs(t, runGate(t.Context(), getenv, tree.run, c), errNotSucceeded)
-			assert.Contains(t, readReport(t, r.summary), "| `go.yaml` | ❌ 起動していません |")
+			assert.Contains(t, readReport(t, r.summary), "| `Go` | ❌ 起動していません |")
 		})
 
 		t.Run("検査が失敗すれば落ちたジョブを要約に書く", func(t *testing.T) {
@@ -1325,7 +1355,7 @@ func Test_runGate(t *testing.T) {
 			t.Parallel()
 			getenv, c, _ := setup(t, scenario{runs: always(), state: steady(openState())}, payload)
 			removed := tree
-			removed.merged, removed.workflows = docsOnly, nil
+			removed.merged, removed.workflows = declare(docsOnly), nil
 			require.ErrorIs(t, runGate(t.Context(), getenv, removed.run, c), errNotRemovable)
 		})
 
@@ -1333,7 +1363,7 @@ func Test_runGate(t *testing.T) {
 			t.Parallel()
 			getenv, c, _ := setup(t, scenario{runs: always(), state: steady(openState())}, payload)
 			targeted := tree
-			targeted.base = "[check.\"go.yaml\"]\nbranches = [\"" + mainLine + "\"]\n"
+			targeted.base = declare(`{"name": "Go", "workflow": "go.yaml", "branches": ["` + mainLine + `"]}`)
 			targeted.merged = targeted.base
 			require.ErrorIs(t, runGate(t.Context(), getenv, targeted.run, c), errNotSucceeded)
 		})

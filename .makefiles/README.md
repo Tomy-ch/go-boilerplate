@@ -661,7 +661,7 @@ and a rewritten ADR are not the same amount of work to re-extract.
 | `make pin-actions-check` | Verifies `uses:` are pinned per the lockfile (no write). | CI / pre-commit gate. |
 | `make egress-apply` | Writes `.github/egress.toml` into the `with:` block of every job's bullfrog step. | The classes and how to add a host: [`.github/workflows/README.md`](../.github/workflows/README.md) § Runner Hardening. |
 | `make egress-check` | Verifies every bullfrog step's `with:` block matches the SSOT (no write). | CI / pre-commit gate. |
-| `make pr-checks-apply` | Writes `.github/pr-checks.toml` into the `on.pull_request` block of each workflow it names. | How to declare a check: [`.github/workflows/README.md`](../.github/workflows/README.md) § Pull Request Triggers. |
+| `make pr-checks-apply` | Writes `.github/settings/checks.json` into the `on.pull_request` block of each workflow it names. | How to declare a check: [`.github/workflows/README.md`](../.github/workflows/README.md) § Pull Request Triggers. |
 | `make pr-checks-check` | Verifies every workflow's `on.pull_request` block matches the SSOT (no write). | CI / pre-commit gate. |
 
 ### Commit message lint related

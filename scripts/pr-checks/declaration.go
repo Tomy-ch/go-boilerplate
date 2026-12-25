@@ -1,17 +1,25 @@
 package main
 
 import (
+	"encoding/json/v2"
 	"regexp"
 	"strconv"
 	"strings"
 )
 
-var (
-	sectionRe = regexp.MustCompile(`^\[check\."([A-Za-z0-9._-]+\.ya?ml)"\]$`)
-	stringRe  = regexp.MustCompile(`^"([^"\\]*)"$`)
-)
+var workflowFileRe = regexp.MustCompile(`^[A-Za-z0-9._-]+\.ya?ml$`)
+
+type declaredCheck struct {
+	Name      string   `json:"name"`
+	Workflow  string   `json:"workflow"`
+	Paths     []string `json:"paths"`
+	Branches  []string `json:"branches"`
+	Always    *string  `json:"always"`
+	Removable *string  `json:"removable"`
+}
 
 type prCheck struct {
+	name      string
 	paths     []string
 	branches  []string
 	always    string
@@ -26,128 +34,77 @@ type declarations struct {
 }
 
 func parseDeclarations(data string) (*declarations, error) {
+	var file struct {
+		Checks []declaredCheck `json:"checks"`
+	}
+	if err := json.Unmarshal([]byte(data), &file, json.RejectUnknownMembers(true)); err != nil {
+		return nil, &detailError{errSyntax, err.Error()}
+	}
 	decls := &declarations{checks: map[string]*prCheck{}}
-	var current *prCheck
-
-	lines := strings.Split(data, "\n")
-	for i := 0; i < len(lines); i++ {
-		line := stripDeclarationComment(lines[i])
-		if line == "" {
-			continue
+	labels := map[string]bool{}
+	for i, declared := range file.Checks {
+		check, err := declared.read()
+		if err != nil {
+			return nil, &detailError{err, strconv.Itoa(i+1) + " 件目の検査 " + strconv.Quote(declared.Workflow)}
 		}
-		at := strconv.Itoa(i+1) + " 行目: " + line
-		if m := sectionRe.FindStringSubmatch(line); m != nil {
-			if decls.checks[m[1]] != nil {
-				return nil, &detailError{errDuplicate, at}
-			}
-			current = &prCheck{}
-			decls.names = append(decls.names, m[1])
-			decls.checks[m[1]] = current
-			continue
+		if decls.checks[declared.Workflow] != nil {
+			return nil, &detailError{errDuplicate, "workflow " + declared.Workflow}
 		}
-		key, value, ok := strings.Cut(line, "=")
-		if !ok || current == nil {
-			return nil, &detailError{errSyntax, at}
+		if labels[declared.Name] {
+			return nil, &detailError{errDuplicate, "name " + declared.Name}
 		}
-		value, last := joinArray(lines, i, strings.TrimSpace(value))
-		if err := current.assign(strings.TrimSpace(key), value); err != nil {
-			return nil, &detailError{err, at}
-		}
-		i = last
+		labels[declared.Name] = true
+		decls.names = append(decls.names, declared.Workflow)
+		decls.checks[declared.Workflow] = check
 	}
 	return decls, decls.validate()
 }
 
-func stripDeclarationComment(line string) string {
-	quoted := false
-	for i, r := range line {
-		if r == '"' {
-			quoted = !quoted
-		}
-		if r == '#' && !quoted {
-			return strings.TrimSpace(line[:i])
-		}
+func (d declaredCheck) read() (*prCheck, error) {
+	if !workflowFileRe.MatchString(d.Workflow) {
+		return nil, &detailError{errSyntax, "workflow には workflow のファイル名を書いてください"}
 	}
-	return strings.TrimSpace(line)
+	if strings.TrimSpace(d.Name) == "" {
+		return nil, &detailError{errSyntax, "name には検査の名前を書いてください"}
+	}
+	always, err := readReason("always", d.Always)
+	if err != nil {
+		return nil, err
+	}
+	removable, err := readReason("removable", d.Removable)
+	if err != nil {
+		return nil, err
+	}
+	if err := inspectList("paths", d.Paths); err != nil {
+		return nil, err
+	}
+	if err := inspectList("branches", d.Branches); err != nil {
+		return nil, err
+	}
+	return &prCheck{name: d.Name, paths: d.Paths, branches: d.Branches, always: always, removable: removable}, nil
 }
 
-func joinArray(lines []string, i int, value string) (string, int) {
-	if !strings.HasPrefix(value, "[") {
-		return value, i
+func readReason(key string, value *string) (string, error) {
+	if value == nil {
+		return "", nil
 	}
-	for !strings.HasSuffix(value, "]") && i+1 < len(lines) {
-		i++
-		value += " " + stripDeclarationComment(lines[i])
-		value = strings.TrimSpace(value)
+	if strings.TrimSpace(*value) == "" {
+		return "", &detailError{errSyntax, key + " には理由を書いてください"}
 	}
-	return value, i
+	return *value, nil
 }
 
-func parseArray(value string) ([]string, bool) {
-	rest, opened := strings.CutPrefix(value, "[")
-	rest, closed := strings.CutSuffix(rest, "]")
-	if !opened || !closed {
-		return nil, false
-	}
-	var items []string
-	for rest = strings.TrimSpace(rest); rest != ""; {
-		item, tail, more := strings.Cut(rest, ",")
-		m := stringRe.FindStringSubmatch(strings.TrimSpace(item))
-		if m == nil {
-			return nil, false
-		}
-		items = append(items, m[1])
-		rest = strings.TrimSpace(tail)
-		if !more {
-			break
-		}
-	}
-	return items, len(items) > 0
-}
-
-func (c *prCheck) assign(key, value string) error {
-	switch key {
-	case "paths":
-		return assignList(&c.paths, value)
-	case "branches":
-		return assignList(&c.branches, value)
-	case "always":
-		return assignReason(&c.always, key, value)
-	case "removable":
-		return assignReason(&c.removable, key, value)
-	default:
-		return &detailError{errSyntax, "知らないキー " + key}
-	}
-}
-
-func assignReason(target *string, key, value string) error {
-	m := stringRe.FindStringSubmatch(value)
-	if m == nil || strings.TrimSpace(m[1]) == "" {
-		return &detailError{errSyntax, key + " には理由を書いてください"}
-	}
-	if *target != "" {
-		return &detailError{errDuplicate, key}
-	}
-	*target = m[1]
-	return nil
-}
-
-func assignList(target *[]string, value string) error {
-	if *target != nil {
-		return &detailError{errDuplicate, "同じキー"}
-	}
-	items, ok := parseArray(value)
-	if !ok {
-		return &detailError{errSyntax, "空でない文字列の配列が要ります"}
+func inspectList(key string, items []string) error {
+	if items != nil && len(items) == 0 {
+		return &detailError{errSyntax, key + " が空です"}
 	}
 	seen := map[string]bool{}
 	for _, item := range items {
 		if seen[item] {
-			return &detailError{errDuplicate, item}
+			return &detailError{errDuplicate, key + " の " + item}
 		}
 		seen[item] = true
 	}
-	*target = items
 	return nil
 }
 

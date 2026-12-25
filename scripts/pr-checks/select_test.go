@@ -19,10 +19,10 @@ const (
 	mainLine = "release/v1.0.0"
 	nul      = "\x00"
 
-	goOnly        = "[check.\"go.yaml\"]\npaths = [\"**.go\"]\n"
-	goRemovable   = "[check.\"go.yaml\"]\npaths = [\"**.go\"]\nremovable = \"撤去の対象\"\n"
-	docsOnly      = "[check.\"docs.yaml\"]\npaths = [\"docs/**\"]\n"
-	brokenDeclare = "[check.\"go.yaml\"\n"
+	goOnly        = `{"name": "Go", "workflow": "go.yaml", "paths": ["**.go"]}`
+	goRemovable   = `{"name": "Go", "workflow": "go.yaml", "paths": ["**.go"], "removable": "撤去の対象"}`
+	docsOnly      = `{"name": "Docs", "workflow": "docs.yaml", "paths": ["docs/**"]}`
+	brokenDeclare = `{"checks": [`
 )
 
 // fakeTree は、merge commit の中身を文字列で表した git の代わりです。空の宣言はファイルが無いことを表します。
@@ -70,7 +70,7 @@ func (f fakeTree) run(_ context.Context, args ...string) (string, error) {
 // mergedRepo は、base と PR の両方が進んだあとの merge commit を実際の git で作り、そのパスと PR の head を返します。
 func mergedRepo(t *testing.T) (string, string) {
 	t.Helper()
-	dir := newTestRepo(t, goOnly+docsOnly, map[string]string{"go.yaml": "", "docs.yaml": ""})
+	dir := newTestRepo(t, declare(goOnly, docsOnly), map[string]string{"go.yaml": "", "docs.yaml": ""})
 	git := func(args ...string) string {
 		out, err := runGit(t.Context(), append([]string{"-C", dir}, args...)...)
 		require.NoError(t, err)
@@ -186,11 +186,14 @@ func Test_selectChecks(t *testing.T) {
 			t.Parallel()
 			tree := fakeTree{
 				secondParent: headSHA, files: []string{"main.go", "README.md"},
-				base: goOnly + docsOnly, merged: goOnly + docsOnly, workflows: []string{"go.yaml", "docs.yaml"},
+				base: declare(goOnly, docsOnly), merged: declare(goOnly, docsOnly), workflows: []string{"go.yaml", "docs.yaml"},
 			}
 			got, err := selectChecks(t.Context(), tree.run, headSHA, destination{branch: mainLine})
 			require.NoError(t, err)
-			assert.Equal(t, selection{required: []string{"go.yaml"}, changedFiles: 2}, got)
+			assert.Equal(t, selection{
+				required: []string{"go.yaml"}, changedFiles: 2,
+				names: map[string]string{"go.yaml": "Go", "docs.yaml": "Docs"},
+			}, got)
 		})
 
 		t.Run("実際の merge commit では PR の側の変更だけを数える", func(t *testing.T) {
@@ -201,25 +204,40 @@ func Test_selectChecks(t *testing.T) {
 			}
 			got, err := selectChecks(t.Context(), git, head, destination{branch: mainLine})
 			require.NoError(t, err)
-			assert.Equal(t, selection{required: []string{"go.yaml"}, changedFiles: 2}, got)
+			assert.Equal(t, selection{
+				required: []string{"go.yaml"}, changedFiles: 2,
+				names: map[string]string{"go.yaml": "Go", "docs.yaml": "Docs"},
+			}, got)
 		})
 
 		t.Run("base に宣言が無ければ PR の側の宣言で決める", func(t *testing.T) {
 			t.Parallel()
 			tree := fakeTree{
 				secondParent: headSHA, files: []string{"main.go"},
-				merged: goOnly, workflows: []string{"go.yaml"},
+				merged: declare(goOnly), workflows: []string{"go.yaml"},
 			}
 			got, err := selectChecks(t.Context(), tree.run, headSHA, destination{branch: mainLine})
 			require.NoError(t, err)
 			assert.Equal(t, []string{"go.yaml"}, got.required)
 		})
 
+		t.Run("PR が name を変えても、base にある検査は base の name で示す", func(t *testing.T) {
+			t.Parallel()
+			renamed := strings.Replace(goOnly, `"Go"`, `"Renamed"`, 1)
+			tree := fakeTree{
+				secondParent: headSHA, files: []string{"main.go"},
+				base: declare(goOnly), merged: declare(renamed, docsOnly), workflows: []string{"go.yaml", "docs.yaml"},
+			}
+			got, err := selectChecks(t.Context(), tree.run, headSHA, destination{branch: mainLine})
+			require.NoError(t, err)
+			assert.Equal(t, map[string]string{"go.yaml": "Go", "docs.yaml": "Docs"}, got.names)
+		})
+
 		t.Run("PR が宣言を消しても base の宣言で待つ", func(t *testing.T) {
 			t.Parallel()
 			tree := fakeTree{
 				secondParent: headSHA, files: []string{"main.go"},
-				base: goOnly, workflows: []string{"go.yaml"},
+				base: declare(goOnly), workflows: []string{"go.yaml"},
 			}
 			got, err := selectChecks(t.Context(), tree.run, headSHA, destination{branch: mainLine})
 			require.NoError(t, err)
@@ -232,7 +250,7 @@ func Test_selectChecks(t *testing.T) {
 
 		t.Run("第 2 の親が PR の head と違う", func(t *testing.T) {
 			t.Parallel()
-			tree := fakeTree{secondParent: otherSHA, base: goOnly, merged: goOnly}
+			tree := fakeTree{secondParent: otherSHA, base: declare(goOnly), merged: declare(goOnly)}
 			_, err := selectChecks(t.Context(), tree.run, headSHA, destination{branch: mainLine})
 			require.ErrorIs(t, err, errMergeCommit)
 		})
@@ -248,18 +266,39 @@ func Test_selectChecks(t *testing.T) {
 			t.Parallel()
 			tree := fakeTree{
 				secondParent: headSHA, files: []string{"main.go"},
-				base: brokenDeclare, merged: goOnly, workflows: []string{"go.yaml"},
+				base: brokenDeclare, merged: declare(goOnly), workflows: []string{"go.yaml"},
 			}
 			_, err := selectChecks(t.Context(), tree.run, headSHA, destination{branch: mainLine})
 			require.ErrorIs(t, err, errSyntax)
 			require.ErrorContains(t, err, "HEAD^1")
 		})
 
+		t.Run("base の宣言が空のファイルなら、無いと扱わずに落ちる", func(t *testing.T) {
+			t.Parallel()
+			tree := fakeTree{
+				secondParent: headSHA, files: []string{"main.go"},
+				base: "\n", merged: declare(goOnly), workflows: []string{"go.yaml"},
+			}
+			_, err := selectChecks(t.Context(), tree.run, headSHA, destination{branch: mainLine})
+			require.ErrorIs(t, err, errSyntax)
+			require.ErrorContains(t, err, "HEAD^1")
+		})
+
+		t.Run("base の宣言の中身を取れなければ、PR の側で決めずに落ちる", func(t *testing.T) {
+			t.Parallel()
+			tree := fakeTree{
+				secondParent: headSHA, files: []string{"main.go"},
+				base: declare(goOnly), merged: declare(goOnly), workflows: []string{"go.yaml"}, failOn: "show HEAD^1",
+			}
+			_, err := selectChecks(t.Context(), tree.run, headSHA, destination{branch: mainLine})
+			require.ErrorIs(t, err, errFakeGit)
+		})
+
 		t.Run("PR の側の宣言が壊れていれば base が正しくても落ちる", func(t *testing.T) {
 			t.Parallel()
 			tree := fakeTree{
 				secondParent: headSHA, files: []string{"main.go"},
-				base: goOnly, merged: brokenDeclare, workflows: []string{"go.yaml"},
+				base: declare(goOnly), merged: brokenDeclare, workflows: []string{"go.yaml"},
 			}
 			_, err := selectChecks(t.Context(), tree.run, headSHA, destination{branch: mainLine})
 			require.ErrorIs(t, err, errSyntax)
@@ -268,7 +307,7 @@ func Test_selectChecks(t *testing.T) {
 		t.Run("消せない検査を消した PR でも変更の件数を返す", func(t *testing.T) {
 			t.Parallel()
 			tree := fakeTree{
-				secondParent: headSHA, files: []string{"main.go", "README.md"}, base: goOnly, merged: docsOnly,
+				secondParent: headSHA, files: []string{"main.go", "README.md"}, base: declare(goOnly), merged: declare(docsOnly),
 			}
 			got, err := selectChecks(t.Context(), tree.run, headSHA, destination{branch: mainLine})
 			require.ErrorIs(t, err, errNotRemovable)
@@ -277,14 +316,14 @@ func Test_selectChecks(t *testing.T) {
 
 		t.Run("merge commit の親を読めない", func(t *testing.T) {
 			t.Parallel()
-			tree := fakeTree{secondParent: headSHA, base: goOnly, merged: goOnly, failOn: "rev-parse"}
+			tree := fakeTree{secondParent: headSHA, base: declare(goOnly), merged: declare(goOnly), failOn: "rev-parse"}
 			_, err := selectChecks(t.Context(), tree.run, headSHA, destination{branch: mainLine})
 			require.ErrorIs(t, err, errFakeGit)
 		})
 
 		t.Run("差分を取れない", func(t *testing.T) {
 			t.Parallel()
-			tree := fakeTree{secondParent: headSHA, base: goOnly, merged: goOnly, failOn: "diff"}
+			tree := fakeTree{secondParent: headSHA, base: declare(goOnly), merged: declare(goOnly), failOn: "diff"}
 			_, err := selectChecks(t.Context(), tree.run, headSHA, destination{branch: mainLine})
 			require.ErrorIs(t, err, errFakeGit)
 		})
@@ -292,7 +331,7 @@ func Test_selectChecks(t *testing.T) {
 		t.Run("workflow の一覧を取れない", func(t *testing.T) {
 			t.Parallel()
 			tree := fakeTree{
-				secondParent: headSHA, base: goOnly, merged: goOnly,
+				secondParent: headSHA, base: declare(goOnly), merged: declare(goOnly),
 				failOn: "ls-tree --name-only -z",
 			}
 			_, err := selectChecks(t.Context(), tree.run, headSHA, destination{branch: mainLine})
@@ -309,7 +348,7 @@ func Test_declarationsAt(t *testing.T) {
 
 		t.Run("宣言を読む", func(t *testing.T) {
 			t.Parallel()
-			got, err := declarationsAt(t.Context(), fakeTree{base: goOnly}.run, "HEAD^1")
+			got, err := declarationsAt(t.Context(), fakeTree{base: declare(goOnly)}.run, "HEAD^1")
 			require.NoError(t, err)
 			require.NotNil(t, got)
 			assert.Equal(t, []string{"go.yaml"}, got.names)
@@ -334,7 +373,7 @@ func Test_declarationsAt(t *testing.T) {
 
 		t.Run("中身を取れないときは無いと扱わない", func(t *testing.T) {
 			t.Parallel()
-			_, err := declarationsAt(t.Context(), fakeTree{base: goOnly, failOn: "show"}.run, "HEAD^1")
+			_, err := declarationsAt(t.Context(), fakeTree{base: declare(goOnly), failOn: "show"}.run, "HEAD^1")
 			require.ErrorIs(t, err, errFakeGit)
 		})
 	})
@@ -363,6 +402,21 @@ func Test_workflowsAt(t *testing.T) {
 			t.Parallel()
 			_, err := workflowsAt(t.Context(), fakeTree{failOn: "ls-tree"}.run, "HEAD")
 			require.ErrorIs(t, err, errFakeGit)
+		})
+	})
+}
+
+func Test_checkNames(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("同じ workflow の name は後に渡した宣言を採り、無い宣言は飛ばす", func(t *testing.T) {
+			t.Parallel()
+			renamed := `{"name": "PR が変えた名前", "workflow": "go.yaml", "paths": ["**.go"]}`
+			got := checkNames(mustParse(t, renamed, docsOnly), nil, mustParse(t, goOnly))
+			assert.Equal(t, map[string]string{"go.yaml": "Go", "docs.yaml": "Docs"}, got)
 		})
 	})
 }
@@ -433,7 +487,7 @@ func Test_resolveChecks(t *testing.T) {
 		t.Run("昇格でも、PR が足した検査は workflow が無くても待つ", func(t *testing.T) {
 			t.Parallel()
 			got, err := resolveChecks(
-				mustParse(t, docsOnly), mustParse(t, docsOnly+goOnly), map[string]bool{"docs.yaml": true},
+				mustParse(t, docsOnly), mustParse(t, docsOnly, goOnly), map[string]bool{"docs.yaml": true},
 				destination{branch: "develop", promotion: true}, files,
 			)
 			require.NoError(t, err)
@@ -524,7 +578,7 @@ func Test_declarations_resolve(t *testing.T) {
 
 		t.Run("この PR で走らない検査でも base に印が無ければ落ちる", func(t *testing.T) {
 			t.Parallel()
-			promotionOnly := "[check.\"scan.yaml\"]\nbranches = [\"production\"]\n"
+			promotionOnly := `{"name": "scan", "workflow": "scan.yaml", "branches": ["production"]}`
 			_, problems := mustParse(t, promotionOnly).resolve(map[string]bool{}, destination{branch: mainLine}, files)
 			require.ErrorIs(t, problems, errNotRemovable)
 			require.ErrorContains(t, problems, "scan.yaml")
@@ -548,7 +602,7 @@ func Test_prCheck_applies(t *testing.T) {
 		t.Run("宛先が違えば paths に当たっても当たらない", func(t *testing.T) {
 			t.Parallel()
 			check := mustParse(t,
-				"[check.\"a.yaml\"]\nbranches = [\"production\"]\npaths = [\"**.go\"]\n").checks["a.yaml"]
+				`{"name": "a", "workflow": "a.yaml", "branches": ["production"], "paths": ["**.go"]}`).checks["a.yaml"]
 			assert.True(t, check.applies("production", []string{"main.go"}))
 			assert.False(t, check.applies(mainLine, []string{"main.go"}))
 			assert.False(t, check.applies("production", []string{"README.md"}))
@@ -556,14 +610,14 @@ func Test_prCheck_applies(t *testing.T) {
 
 		t.Run("branches だけの宣言は変更にかかわらず宛先で決まる", func(t *testing.T) {
 			t.Parallel()
-			check := mustParse(t, "[check.\"a.yaml\"]\nbranches = [\"production\"]\n").checks["a.yaml"]
+			check := mustParse(t, `{"name": "a", "workflow": "a.yaml", "branches": ["production"]}`).checks["a.yaml"]
 			assert.True(t, check.applies("production", nil))
 			assert.False(t, check.applies(mainLine, nil))
 		})
 
 		t.Run("always は変更にかかわらず当たる", func(t *testing.T) {
 			t.Parallel()
-			check := mustParse(t, "[check.\"a.yaml\"]\nalways = \"全体を見る\"\n").checks["a.yaml"]
+			check := mustParse(t, `{"name": "a", "workflow": "a.yaml", "always": "全体を見る"}`).checks["a.yaml"]
 			assert.True(t, check.applies(mainLine, nil))
 		})
 	})

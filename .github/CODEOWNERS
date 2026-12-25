@@ -35,4 +35,4 @@ mise.tool.toml                        @Tomy-ch
 
 # The pull request check SSOT (which paths and base branches start each check) —
 # `make pr-checks-apply` writes each entry out to the workflow it names.
-.github/pr-checks.toml                @Tomy-ch
+.github/settings/checks.json          @Tomy-ch
