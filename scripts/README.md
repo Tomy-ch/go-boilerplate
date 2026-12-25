@@ -206,9 +206,9 @@ Each integration issue gets at least one classification its sources carry. Obser
 classification stay open and are listed; add a `feedback/*` label and run the command again. If the
 model proposes a concern without a supported classification, the run stops before writing anything.
 Run the same command again to resume an incomplete plan. A plan saved before classifications were
-recorded stops at every destination it has not created yet: add the classification to that
-destination's `concern.kinds` in `consolidation-v1.json`, then run the command again. The regular
-weekly report stays read-only.
+recorded stops at every destination still marked `pending`: add the classification, without the
+`feedback/` prefix, to that destination's `concern.kinds` in `consolidation-v1.json`, then run the
+command again. The regular weekly report stays read-only.
 
 Run `scripts/node_modules/.bin/tsx scripts/closed-loop/weekly --consolidation-status` to see the saved
 progress without writing to GitHub. The plan and lock live under `gbp-closed-loop/` in the Git common

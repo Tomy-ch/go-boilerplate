@@ -543,7 +543,8 @@ describe("consolidationStatus", () => {
 
     it("統合は201件目の開いた Issue も材料にする", () => {
       const issue = (number: number, closed_at: string | null) => ({
-        number, title: "feedback", closed_at, created_at: "2026-01-01T00:00:00Z", state_reason: null,
+        number, title: "feedback", closed_at, created_at: "2026-01-01T00:00:00Z",
+        state: closed_at === null ? "open" : "closed", state_reason: null,
         labels: [{ name: "feedback/skill" }],
         body: renderBody({ windowId: `w${number}`, client: "claude", phases: [] }, { [IMPROVEMENT_SECTION]: "手順を直す" }),
       });
@@ -571,7 +572,7 @@ describe("consolidationStatus", () => {
 
     it("分類の無い観測は、統合の材料にせず開いたまま残す", () => {
       const row = {
-        number: 5, title: "feedback", closed_at: null, created_at: "2026-01-01T00:00:00Z", state_reason: null, labels: [],
+        number: 5, title: "feedback", closed_at: null, created_at: "2026-01-01T00:00:00Z", state: "open", state_reason: null, labels: [],
         body: renderBody({ windowId: "w5", client: "claude", phases: [] }, { [IMPROVEMENT_SECTION]: "手順を直す" }),
       };
 
