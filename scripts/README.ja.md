@@ -103,7 +103,7 @@ make ターゲットやパスと違い、採番し直された節は参照を構
 
 |スクリプト|説明|実行元|
 |---|---|---|
-|`graphify-share/`|worktree が使う公開済み Graphify の取得元ブランチを解決する。互換性のある最新の成功したグラフまたは再生成用の seed を取得し、グラフを Actions の出所情報と、グラフを作った Graphify の版とともにまとめる。ダウンロードは、飛ばした run と HEAD に対する鮮度を表示する。利用側は、ダウンロードしたものをローカルで生成したファイルと分けて保存する。|`make graphify-source-branch` / `make graphify-fetch` / Graphify Sync と Extract|
+|`graphify-share/`|worktree が使う公開済み Graphify の取得元ブランチを解決する。互換性のある最新の成功したグラフまたは再生成用の seed を取得し、グラフを Actions の出所情報と、グラフを作った Graphify の版とともにまとめる。ダウンロードは、飛ばした run と HEAD に対する鮮度を表示する。利用側は、ダウンロードしたものをローカルで生成したファイルと分けて保存する。固定版の Graphify でグラフに問う。|`make graphify-source-branch` / `make graphify-fetch` / `make graphify-query` / Graphify Sync と Extract|
 |`graphify-export/`|`graphify-out/graph.json` の node-link グラフを、決定的な `nodes.json` / `edges.json` / `metadata.json` の 3 点へ変換する。ノードとエッジは安定したキーで並べ、各文書にスキーマのバージョンを付け、上流の形式が持つ属性は落とさずに残す。利用側は上流の形ではなくこの 3 点を読むので、上流の形式が変わっても直す場所は 1 か所で済む。|`make graphify-export`|
 |`graphify-pending/`|各文書の現在のハッシュをマニフェストの `semantic_hash` と比べ、未処理の意味抽出を報告する。共有ワークフローは、成果物の出所情報に記録された意味抽出の基準から変更行数を測る。基準が不明なときは、変更行数を不明と報告する。除外は `.graphifyignore` に従う。|Graphify Sync と Extract / `make graphify-pending`|
 |`graphify-check/`|Git に追跡された Graphify の出力を拒否する。成果物モードでは、JSON、公開するファイルの一覧、セマンティックキャッシュの名前空間、マシン固有のパスを検査する。任意の spec 検査は、抽出プロンプトをピンと比べる。|Graphify Check と Graphify の公開ワークフロー|
