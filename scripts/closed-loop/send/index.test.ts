@@ -316,7 +316,7 @@ describe("Closed-loop 送出 CLI", () => {
     expect(calls[4].args).toEqual(expect.arrayContaining(["--head=feature/fixture", "--repo", "example.invalid/team/fixture"]));
     const write = calls[5];
     const body = write.args[7];
-    expect(calls[2].args).toEqual([
+    expect(calls[3].args).toEqual([
       "api", "--hostname", "example.invalid", "--paginate", "--slurp", "repos/team/fixture/issues?state=all&per_page=100",
     ]);
     expect(write.args).toEqual([
