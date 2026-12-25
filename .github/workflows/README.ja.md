@@ -18,6 +18,24 @@
 
 これらのワークフローは生成器のバージョンを `mise.toml` で固定しているため、同ファイルは多くの検査にとって入力です。`paths` フィルタはファイル単位でしか判定できないので、この共有ロックファイル内の無関係なツールを更新しただけでも検査が起動します（Postgres を伴う `gen-db` ジョブを含む）。この過剰起動は意図的に受け入れています。生成器のバージョン更新こそ再検証すべき変更であり、トリガを絞るために `mise.toml` を分割するコストの方が、たまの余分な実行より大きいためです。
 
+## pull request の起動条件
+
+[`.github/pr-checks.toml`](../pr-checks.toml) は、各検査が pull request でいつ起動するかを宣言します。`make pr-checks-apply` は宣言を、名指しした workflow の `on.pull_request` ブロックへ書き込みます。`make pr-checks-check` は両者が食い違うと失敗します。編集するのは宣言の側で、生成されたブロックではありません。`push` の絞り込みは workflow に置いたままです。
+
+`pull_request` のトリガーを持つ workflow は、それぞれ `[check."<file>"]` の節を 1 つ持ちます。ほかの検査を待つ `ci-gate.yaml` だけは例外です。
+
+| キー | 意味 |
+| --- | --- |
+| `paths` | 変更したファイルが当たれば起動する。書き方は GitHub の `paths` フィルタと同じで、順序に依存する `!` も使える |
+| `branches` | ベースがこれらのブランチのときだけ起動する。`paths` と併用できる |
+| `always` | すべての pull request で起動する。値はその理由で、ほかの 2 つのキーとは併用できない |
+
+検査を足すときは、空の `pull_request:` キーを持つ workflow を書き、節を足して `make pr-checks-apply` を実行します。外すときは workflow と節を一緒に消します。次のものも検査で落ちます。
+
+- workflow 自身のファイルに当たらない `paths`、または `setup-mise` を使うのに mise の設定に当たらない `paths`
+- `types` や `paths-ignore` など、`pull_request` の下のほかのキー
+- 同じ pull request の古い run を取り消さない `concurrency`
+
 ## 結果コメント
 
 このリポジトリの PR では 30 件ほどの検査が走り、そのほとんどがコメントを投稿しえます。通過した検査ごとのコメントは誰も尋ねていないことを述べるだけで、言うべきことがある唯一のコメントを埋もれさせます。したがって結果コメントは**その検査に報告すべきことがあるときにだけ作成します**。この判定を運ぶのが `upsert-pr-comment` の `status` 入力で、コメントを抑止する値はリテラル `success` ただ 1 つです。それ以外の値は、打ち切られたジョブが残す空文字も含めて、すべて投稿します。
@@ -115,7 +133,7 @@ PR 会話のコメントとインラインレビューのスレッドは別々�
 |Go Test|`go-test.yaml`|Go テスト実行とカバレッジレポート、およびカバレッジゲート対象外の `scripts/` ツールテスト|
 |Module Tidy Check|`tidy-check.yaml`|go.mod / go.sum の整合性検証|
 |SQL Lint|`sql-lint.yaml`|sqlfluff による migration / DML / seed SQL の検証|
-|Actions Lint|`actions-lint.yaml`|actionlint によるワークフロー定義の検証、composite action の `run:` スクリプトの shellcheck 検査、PR コメント本文への secret 混入・固定長フェンスの検査、ジョブ打ち切り時の振る舞いの検査|
+|Actions Lint|`actions-lint.yaml`|actionlint によるワークフロー定義の検証、composite action の `run:` スクリプトの shellcheck 検査、PR コメント本文への secret 混入・固定長フェンスの検査、ジョブ打ち切り時の振る舞いの検査、宣言した pull request の起動条件との照合（[pull request の起動条件](#pull-request-の起動条件)を参照）|
 |Migration Check|`migration-check.yaml`|マイグレーションファイルの検証（重複、欠番、up/down ペア）|
 |Sync Versions Check|`sync-versions-check.yaml`|mise.toml のバージョンが go.mod / 各 Dockerfile / README へ伝播済みか検証|
 |Generated Go Artifacts Check|`gen-go-artifacts-check.yaml`|生成済み Go コードとコミット済み成果物の一致検証|
@@ -136,7 +154,7 @@ PR 会話のコメントとインラインレビューのスレッドは別々�
 |Graphify Check|`graphify-check.yaml`|Graphify 出力ディレクトリ配下の Git 追跡ファイルを拒否する|
 |Setup Scripts Check|`setup-scripts-check.yaml`|文書化されたローカライズ手順を実際に走らせ、結果を検証する。dry run が何も書かないこと、再実行で何も起きないこと、ツールとその `make` ターゲットが揃って自爆すること、サンプル撤去がまだ必要とする共有モジュールは残ること<!-- boilerplate-only:line -->|
 |Sample Removal Check|`sample-removal-check.yaml`|テンプレートをローカライズし、同じ checkout でサンプル API を撤去して、縮んだ spec から再生成する。build / lint / test / migrate に通り、参照の取りこぼしがなく、`GET /ready` に応答することを検証する。ローカライズ済みのプロジェクトではローカライズ手順だけが消え、サンプル撤去の検証は残る。<!-- sample-api:line -->|
-|Licensed Scanners Removal Check|`licensed-scanners-removal-check.yaml`|ライセンス条件付きのスキャナを撤去し、その後も `make pin-actions-check` / `make egress-check` / Markdown lint が緑であることを検証する。いずれも「どの workflow も参照しないエントリ」で落ちるため、取りこぼしは撤去を走らせたリポジトリでしか現れない|
+|Licensed Scanners Removal Check|`licensed-scanners-removal-check.yaml`|ライセンス条件付きのスキャナを撤去し、その後も `make pin-actions-check` / `make egress-check` / `make pr-checks-check` / Markdown lint が緑であることを検証する。いずれも「どの workflow も参照しないエントリ」で落ちるため、取りこぼしは撤去を走らせたリポジトリでしか現れない|
 |Doc Language Removal Check|`doc-language-removal-check.yaml`|ドキュメントを 1 言語へ畳み、畳んだ後のリポジトリが緑であることを検証する。`ja` 経路では正本のフロントマターが移植されたことも含む — 失えばスキルが 1 本も読み込まれなくなるが、ファイルは全て在るため他の何も報告しない<!-- lang-choice:line -->|
 
 <!-- boilerplate-only:begin -->
@@ -290,6 +308,7 @@ OSI の定義の外にあること自体は Bearer に固有ではありませ�
 | `.github/workflows/bearer.yaml` | — |
 | [`mise.toml`](../../mise.toml) の `aqua:Bearer/bearer` 行 | `make tool-cooldown-gate` はこの固定値を読む |
 | [`.github/egress.toml`](../egress.toml) の `[job."bearer.yaml:bearer"]` セクション | `make egress-check` が「対応する workflow の無いジョブセクション」で落ちる |
+| [`.github/pr-checks.toml`](../pr-checks.toml) の `[check."bearer.yaml"]` セクション | `make pr-checks-check` が「対応する workflow の無いセクション」で落ちる |
 | このファイルと対訳の `README.md` にある `bearer.yaml` の行 — timeout 表 / Security 表 / トリガーマトリクス / 週次のずらし方 / 検知が重なる面 — およびこの節 | `make md-lint` が見るのは対訳ペアであって行ではない |
 
 `make pin-actions-check` は、`bearer.yaml` が使っていた Action がすべて他所からも参照されている限り何もする必要がありません。参照されないエントリが lockfile に残ると落ちるため、赤くなったらそこを先に見てください。summary ステップの `level` 補完はワークフローと一緒に消えます。Bearer は全ての結果に `level` を持たず、jq がソートキーで `//` へ落ちずにランタイムエラーになるために置いてあるものです。
@@ -309,12 +328,12 @@ OSI の定義の外にあること自体は Bearer に固有ではありませ�
 | 製品と一緒に消えるもの | 残さなければならないもの |
 | --- | --- |
 | ワークフローファイル。Sonar は `sonar-project.properties` も | — |
-| [`.github/egress.toml`](../egress.toml) の `[job."<workflow>:<job>"]` セクション | — |
+| [`.github/egress.toml`](../egress.toml) の `[job."<workflow>:<job>"]` セクションと、[`.github/pr-checks.toml`](../pr-checks.toml) の `[check."<workflow>"]` セクション | — |
 | [`.github/actions-pin.toml`](../actions-pin.toml) のうち他から参照されなくなったエントリ | `github/codeql-action` — SARIF をアップロードする他のすべてのワークフローが参照する |
 | このファイルと `README.ja.md` の行および散文 | 残るスキャナの行 |
 | CodeQL の `.github/codeql/**` | — |
 
-lockfile の規則は例外リストではありません。スクリプトは残るワークフロー側の参照数を数え、0 になったエントリだけを削除します。`github/codeql-action` のエントリは数えることがリストに勝つ理由を示す例です。CodeQL に紐づいて登録されたエントリですが、SARIF を publish するスキャナはいずれも同じアクションの `upload-sarif` を呼ぶため、CodeQL を撤去してもエントリは残ります。固定のリストなら消していたところです。`actions/download-artifact` も同じ理由で残ります。Sonar の report ジョブが使い、`auto-generate-docs.yaml` の `open-pr` ジョブも使うからです。`make pin-actions-check` と `make egress-check` はどちらも孤児で落ちるため、消し忘れは静かな残骸ではなく赤い run になります。
+lockfile の規則は例外リストではありません。スクリプトは残るワークフロー側の参照数を数え、0 になったエントリだけを削除します。`github/codeql-action` のエントリは数えることがリストに勝つ理由を示す例です。CodeQL に紐づいて登録されたエントリですが、SARIF を publish するスキャナはいずれも同じアクションの `upload-sarif` を呼ぶため、CodeQL を撤去してもエントリは残ります。固定のリストなら消していたところです。`actions/download-artifact` も同じ理由で残ります。Sonar の report ジョブが使い、`auto-generate-docs.yaml` の `open-pr` ジョブも使うからです。`make pin-actions-check`、`make egress-check`、`make pr-checks-check` はいずれも孤児で落ちるため、消し忘れは静かな残骸ではなく赤い run になります。
 
 この参照数の数え方は、1 つのスキャナを revert したときに `make pin-actions-check` が孤児ではなく**未登録の参照**で赤くなる理由でもあります。撤去対象どうしで共有するエントリは「最後の利用者を消したコミット」が削除するため、より前のスキャナを戻すと、後のコミットが既に消したエントリを参照する `uses:` が復活します。いまの 2 件は共有するエントリを持たないため、この形で赤くなることは現状ありません。3 つ目が加わった時点で戻ります。`make pin-actions-resolve` で戻せますし、どのエントリかは検査が名指しします。
 

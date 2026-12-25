@@ -51,6 +51,8 @@ on:
       - '.github/workflows/code-ql.yaml'
       - 'mise.toml'
       - 'mise.tool.toml'
+      - '.github/pr-checks.toml'
+      - 'scripts/pr-checks/**'
   workflow_dispatch:
 
 permissions:
@@ -194,7 +196,6 @@ jobs:
         shell: bash
 
       # SARIF をアップロードする他のワークフローが使うので、CodeQL を消してもこの pin は残る。
-      # 消えていれば残った workflow が実行時に壊れる。
       - name: The shared codeql-action pin survived
         run: |
           set -euo pipefail
@@ -210,6 +211,7 @@ jobs:
           set -euo pipefail
           make pin-actions-check
           make egress-check
+          make pr-checks-check
           make md-markdownlint-ci
         shell: bash
 

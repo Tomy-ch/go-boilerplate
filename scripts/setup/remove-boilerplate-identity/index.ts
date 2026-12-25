@@ -14,6 +14,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { dropWorkflowDeclarations } from "../lib/workflow-declarations";
 import { listFilesRecursive, toAbsolutePath, toRelativePath } from "../lib/file-utils";
 import { stripMarkers } from "../lib/markers";
 import { ROOT_DIR, type SetupOptions, newSetupCommand } from "../lib/runtime";
@@ -34,8 +35,7 @@ type StrippedFile = {
  *
  * @remarks
  * 対象を列挙せずリポジトリを走査するのは、列挙が「マーカーを書いたのに一覧へ足し忘れる」を
- * 静かに通すためです。列挙side の取りこぼしは何も出力せず成功するので、作成先で前提が
- * 残っていることに誰も気づけません。
+ * 何も出力せず成功のまま通すためです。
  */
 function stripFiles(dryRun: boolean): StrippedFile[] {
   const stripped: StrippedFile[] = [];
@@ -93,8 +93,9 @@ function run({ dryRun }: SetupOptions): void {
 
   const stripped = stripFiles(dryRun);
   const deleted = deletePaths(dryRun);
+  const undeclared = dropWorkflowDeclarations(BOILERPLATE_DELETE_PATHS, dryRun);
 
-  if (stripped.length === 0 && deleted.length === 0) {
+  if (stripped.length === 0 && deleted.length === 0 && undeclared.length === 0) {
     console.log("除去対象は見つかりませんでした（既に実行済みの可能性があります）。");
     return;
   }
@@ -107,6 +108,13 @@ function run({ dryRun }: SetupOptions): void {
   if (deleted.length > 0) {
     console.log(`\n${dryRun ? "【Dry Run】削除対象" : "削除完了"}: ${deleted.length} ファイル`);
     for (const relativePath of deleted) {
+      console.log(`  - ${relativePath}`);
+    }
+  }
+
+  if (undeclared.length > 0) {
+    console.log(`\n${dryRun ? "【Dry Run】宣言の除去対象" : "宣言の除去完了"}: ${undeclared.length} ファイル`);
+    for (const relativePath of undeclared) {
       console.log(`  - ${relativePath}`);
     }
   }

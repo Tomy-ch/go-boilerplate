@@ -17,7 +17,6 @@ on:
       - 'scripts/actions-cutoff-lint/index.ts'
       - 'scripts/actions-mise-pin-lint/**'
       - 'scripts/required-check-lint/**'
-      # The decision logic lives in lib/; filtering on the entry points alone would miss it.
       - 'scripts/lib/workflow.ts'
       - 'scripts/pr-comment-secret-lint/secret.ts'
       - 'scripts/pr-comment-fence-lint/fence.ts'
@@ -27,6 +26,12 @@ on:
       - 'scripts/pnpm-workspace.yaml'
       - 'scripts/actions-shellcheck/**'
       - '**/*.sh'
+      - '.github/pr-checks.toml'
+      - 'scripts/pr-checks/**'
+      - '.makefiles/github/pr-checks.mk'
+      - 'go.mod'
+      - 'go.sum'
+      - 'pkg/xerrors/**'
   workflow_dispatch:
 
 permissions:
@@ -105,8 +110,6 @@ jobs:
         with:
           tools: actionlint shellcheck node npm:pnpm
           github-token: ${{ secrets.GITHUB_TOKEN }}
-
-      # actionlint で表現できない Node 検査群は TypeScript で実行するため、pnpm も導入する。
 
       # The tree is the one `scripts/pnpm-lock.yaml` pins, so CI and the container resolve the
       # same versions.

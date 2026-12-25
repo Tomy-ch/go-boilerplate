@@ -29,6 +29,7 @@ on:
       - 'mise.tool.toml'
       - 'env/.env'
       - 'env/.env.ci'
+      - '.github/pr-checks.toml'
 
 permissions:
   contents: read
@@ -233,6 +234,9 @@ jobs:
       - name: Verify the skills still resolve their references
         run: make md-skill-lint-ci
 
+      - name: Verify the remaining checks still match their declaration
+        run: make pr-checks-check
+
       - name: Migrate & seed core-only schema
         run: |
           go run ./cmd/ migrate-up --database "${DB}"
@@ -253,8 +257,7 @@ jobs:
       - name: Verify sample removal (exact deletion + no dangling refs)
         run: pnpm --dir scripts run tsx scripts/setup/verify-sample-removal/index.ts
 
-      # The verifier removes its own directory and the snapshot; the remover's directory and
-      # this workflow go with the sample itself. Checking directories rather than files is what
+      # Checking directories rather than files is what
       # keeps this honest: a module added later is covered without editing this list, and a path
       # left out here would pass silently forever. This file is named explicitly because it is
       # the one piece of the tooling that lives outside `scripts/setup/` — left behind, it would

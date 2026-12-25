@@ -25,7 +25,6 @@ function scanTargets(): string[] {
   });
 }
 
-/** 宣言したファイルの実際の中身。 */
 function read(relativePath: string): string {
   return fs.readFileSync(path.join(ROOT_DIR, relativePath), "utf8");
 }
@@ -55,21 +54,16 @@ describe("isScanTarget", () => {
       }
     });
 
-    // 接頭辞一致なので、名前が途中まで同じ別ディレクトリを巻き込まないことを確かめる。
     it("接頭辞が途中まで一致するだけのパスは外さない", () => {
       expect(isScanTarget("docs/portal/manifest.yaml")).toBe(true);
       expect(isScanTarget("docs/coverage-policy.md")).toBe(true);
     });
 
-    // 撤去の最後に丸ごと消えるうえ、宣言もテストもマーカーの形を本文に持つ。走査すると
-    // 対応の取れない片割れとして除去全体が止まる。
     it("自分自身のディレクトリを対象から外す", () => {
       expect(isScanTarget(`${SELF_DIR}/targets.ts`)).toBe(false);
       expect(isScanTarget(`${SELF_DIR}/targets.test.ts`)).toBe(false);
     });
 
-    // 除去は削除より先に走る。外さないと、丸ごと消えるはずのファイルを先に書き換えることになり、
-    // そこがマーカーの形を入力として持つテストなら、対応の取れない片割れとして除去全体が止まる。
     it("丸ごと消えるパスの配下を対象から外す", () => {
       for (const target of BOILERPLATE_DELETE_PATHS) {
         expect(isScanTarget(target), target).toBe(false);
@@ -90,7 +84,6 @@ describe("EXCLUDED_DIRECTORIES", () => {
   });
 
   describe("異常系", () => {
-    // マーカーを持つ本文が実際に居るディレクトリを外すと、除去が静かに素通りする。
     it("本文の居るディレクトリを外していない", () => {
       expect(EXCLUDED_DIRECTORIES.has("docs")).toBe(false);
       expect(EXCLUDED_DIRECTORIES.has("internal")).toBe(false);
@@ -166,11 +159,17 @@ describe("BOILERPLATE_DELETE_PATHS", () => {
       expect(BOILERPLATE_DELETE_PATHS).not.toContain("docs/ja/plan");
     });
 
-    // premise-lint が守る規則は作成先が継承するが、検査が探す言い回しは上流固有の実例でしかない。
-    // 残すと永久に緑のままの検査が増えるだけなので、撤去と一緒に消す。
     it("上流でのみ意味を持つ検査を挙げている", () => {
       expect(BOILERPLATE_DELETE_PATHS).toContain("scripts/premise-lint");
       expect(BOILERPLATE_DELETE_PATHS).toContain("scripts/marker-baseline");
+    });
+
+    it("消す workflow の宣言が現物に存在する", () => {
+      const read = (file: string): string => fs.readFileSync(path.join(ROOT_DIR, file), "utf8");
+
+      expect(BOILERPLATE_DELETE_PATHS).toContain(".github/workflows/setup-scripts-check.yaml");
+      expect(read(".github/egress.toml")).toContain('[job."setup-scripts-check.yaml:');
+      expect(read(".github/pr-checks.toml")).toContain('[check."setup-scripts-check.yaml"]');
     });
   });
 });

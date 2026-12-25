@@ -1,12 +1,8 @@
 // 資格情報 / ライセンス費用を要するスキャナ 2 件の撤去対象を宣言する manifest（データ定義）。
 // 削除ロジックは scanner-removal.ts、git 操作は git-commit.ts を参照。
 //
-// 対象は 2 分類の和集合である。ベンダーのトークンを要する SonarQube Cloud と、
-// private リポジトリで課金されるもの（CodeQL）。Bearer は Elastic License 2.0 で CI 実行その
-// ものは無償無制限のため、どちらにも当たらず対象外である。
-//
 // README の編集を完全一致で宣言するのは、README が動いたときに scanner-removal.ts が投げて
-// 「消えたつもりで消えていない」を防ぐため。宣言の重さはその引き換えである。
+// 「消えたつもりで消えていない」を防ぐため。
 
 /** 行内から取り除く完全一致文字列。他ツールと同居する表セルや散文に使う。 */
 export type DocFragment = {
@@ -37,7 +33,6 @@ export type ScannerDomain = {
   paths: readonly string[];
   /** 撤去後に参照が 0 件になったときだけ消す lockfile キー。 */
   pinKeys: readonly string[];
-  egressJobs: readonly string[];
   docBlocks: readonly DocBlock[];
   docFragments: readonly DocFragment[];
   docSections: readonly DocSection[];
@@ -56,12 +51,6 @@ export const SCANNER_DOMAINS: readonly ScannerDomain[] = [
     presenceMarker: ".github/workflows/sonarqube.yaml",
     paths: [".github/workflows/sonarqube.yaml", "sonar-project.properties"],
     pinKeys: ["SonarSource/sonarqube-scan-action@v9.0.0", "actions/download-artifact@v8"],
-    egressJobs: [
-      'sonarqube.yaml:preflight',
-      'sonarqube.yaml:report',
-      'sonarqube.yaml:sonarqube',
-      'sonarqube.yaml:unconfigured-notice',
-    ],
     docBlocks: [
       {
         file: README_EN,
@@ -123,7 +112,6 @@ export const SCANNER_DOMAINS: readonly ScannerDomain[] = [
     docSections: [],
   },
   {
-    // 2 件をまとめて説明する散文はこのドメインが持つため、最後に置く。
     key: "code-ql",
     label: "CodeQL",
     commitSubject: "CI: CodeQL のワークフローを撤去する",
@@ -138,10 +126,6 @@ export const SCANNER_DOMAINS: readonly ScannerDomain[] = [
       "scripts/setup/remove-licensed-scanners",
     ],
     pinKeys: ["github/codeql-action@v4.39.7"],
-    egressJobs: [
-      'code-ql.yaml:codeql',
-      'licensed-scanners-removal-check.yaml:licensed-scanners-removal-check',
-    ],
     docBlocks: [
       {
         file: README_EN,
@@ -156,7 +140,7 @@ export const SCANNER_DOMAINS: readonly ScannerDomain[] = [
       {
         file: README_EN,
         block:
-          "|Licensed Scanners Removal Check|`licensed-scanners-removal-check.yaml`|Remove the licence-conditional scanners and verify `make pin-actions-check` / `make egress-check` / Markdown lint stay green afterwards — each of those fails on an entry no workflow references, so a missed one surfaces only in the repository that ran the removal|\n",
+          "|Licensed Scanners Removal Check|`licensed-scanners-removal-check.yaml`|Remove the licence-conditional scanners and verify `make pin-actions-check` / `make egress-check` / `make pr-checks-check` / Markdown lint stay green afterwards — each of those fails on an entry no workflow references, so a missed one surfaces only in the repository that ran the removal|\n",
       },
       {
         file: README_EN,
@@ -186,7 +170,7 @@ export const SCANNER_DOMAINS: readonly ScannerDomain[] = [
       {
         file: README_JA,
         block:
-          "|Licensed Scanners Removal Check|`licensed-scanners-removal-check.yaml`|ライセンス条件付きのスキャナを撤去し、その後も `make pin-actions-check` / `make egress-check` / Markdown lint が緑であることを検証する。いずれも「どの workflow も参照しないエントリ」で落ちるため、取りこぼしは撤去を走らせたリポジトリでしか現れない|\n",
+          "|Licensed Scanners Removal Check|`licensed-scanners-removal-check.yaml`|ライセンス条件付きのスキャナを撤去し、その後も `make pin-actions-check` / `make egress-check` / `make pr-checks-check` / Markdown lint が緑であることを検証する。いずれも「どの workflow も参照しないエントリ」で落ちるため、取りこぼしは撤去を走らせたリポジトリでしか現れない|\n",
       },
       {
         file: README_JA,

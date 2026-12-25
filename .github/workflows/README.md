@@ -41,6 +41,24 @@ and commit statuses alone are insufficient. Keep execution as the fallback whene
 incomplete. Historical runs without active jobs can stay as operational records and do not belong
 in the runner usage total.
 
+## Pull Request Triggers
+
+[`.github/pr-checks.toml`](../pr-checks.toml) declares when each check starts on a pull request. `make pr-checks-apply` writes a declaration into the `on.pull_request` block of the workflow it names, and `make pr-checks-check` fails when the two differ. Edit the declaration, not the generated block. The `push` filters stay in the workflow.
+
+Every workflow with a `pull_request` trigger has one `[check."<file>"]` section, except `ci-gate.yaml`, which waits for the others.
+
+| Key | Meaning |
+| --- | --- |
+| `paths` | Start when a changed file matches. The syntax is that of GitHub's `paths` filter, including the order-dependent `!` |
+| `branches` | Start only for these base branches. Can be combined with `paths` |
+| `always` | Start on every pull request. The value is the reason, and it excludes the other two keys |
+
+To add a check, write the workflow with an empty `pull_request:` key, add its section, and run `make pr-checks-apply`. To remove one, delete the workflow and its section together. The check also rejects:
+
+- a `paths` list that does not match the workflow's own file, or that misses the mise configuration when the workflow uses `setup-mise`
+- any other key under `pull_request`, such as `types` or `paths-ignore`
+- a workflow whose `concurrency` does not cancel the superseded run of the same pull request
+
 ## Result Comments
 
 A pull request here runs some thirty checks and nearly every one of them can comment. A comment per passing check states what no one asked and buries the one comment that has something to say, so a result comment is **created only when the check has something to report**. The `status` input on `upsert-pr-comment` carries that verdict: the literal `success` is the only value that suppresses a comment, and every other value — including the empty string a cut-off job leaves behind — posts one.
@@ -139,7 +157,7 @@ All three rules live in one check rather than three, because they are not three 
 |Go Test|`go-test.yaml`|Run Go tests with coverage reporting, plus the `scripts/` tool tests outside the coverage gate|
 |Module Tidy Check|`tidy-check.yaml`|Verify go.mod / go.sum are tidied|
 |SQL Lint|`sql-lint.yaml`|Run sqlfluff on migration / DML / seed SQL files|
-|Actions Lint|`actions-lint.yaml`|Run actionlint on workflow definitions, shellcheck the `run:` scripts of composite actions, and run the Node checks for PR comments, job cut-off behavior, and the setup-mise pin|
+|Actions Lint|`actions-lint.yaml`|Run actionlint on workflow definitions, shellcheck the `run:` scripts of composite actions, and run the Node checks for PR comments, job cut-off behavior, the setup-mise pin, and the declared pull request triggers (see [Pull Request Triggers](#pull-request-triggers))|
 |Migration Check|`migration-check.yaml`|Validate migration files (duplicates, gaps, up/down pairing)|
 |Sync Versions Check|`sync-versions-check.yaml`|Verify mise.toml versions are propagated to go.mod / Dockerfiles / READMEs|
 |Generated Go Artifacts Check|`gen-go-artifacts-check.yaml`|Verify generated Go code matches committed artifacts|
@@ -160,7 +178,7 @@ All three rules live in one check rather than three, because they are not three 
 |Graphify Check|`graphify-check.yaml`|Reject Git-tracked files under the Graphify output directory|
 |Setup Scripts Check|`setup-scripts-check.yaml`|Run the documented localization sequence for real, then verify the result: a dry run writes nothing, a second run changes nothing, the tools and their `make` targets self-destruct together, and the modules the sample remover still needs survive<!-- boilerplate-only:line -->|
 |Sample Removal Check|`sample-removal-check.yaml`|Localize the template, remove the sample API from the same checkout, and regenerate from the reduced spec. Verify that the result builds, lints, tests, migrates, has no dangling references, and serves `GET /ready`. On an already localized project the localization step is removed, while the sample removal check remains.<!-- sample-api:line -->|
-|Licensed Scanners Removal Check|`licensed-scanners-removal-check.yaml`|Remove the licence-conditional scanners and verify `make pin-actions-check` / `make egress-check` / Markdown lint stay green afterwards — each of those fails on an entry no workflow references, so a missed one surfaces only in the repository that ran the removal|
+|Licensed Scanners Removal Check|`licensed-scanners-removal-check.yaml`|Remove the licence-conditional scanners and verify `make pin-actions-check` / `make egress-check` / `make pr-checks-check` / Markdown lint stay green afterwards — each of those fails on an entry no workflow references, so a missed one surfaces only in the repository that ran the removal|
 |Doc Language Removal Check|`doc-language-removal-check.yaml`|Fold the documentation to one language and verify the resulting repository is green, including that the canonical front matter survived the `ja` path — lose it and no skill loads at all, while every file is still present, so nothing else would report it<!-- lang-choice:line -->|
 
 <!-- boilerplate-only:begin -->
@@ -317,6 +335,7 @@ Being outside the OSI definition is not what makes Bearer unusual here — CodeQ
 | `.github/workflows/bearer.yaml` | — |
 | the `aqua:Bearer/bearer` line in [`mise.toml`](../../mise.toml) | `make tool-cooldown-gate` reads the pin from here |
 | the `[job."bearer.yaml:bearer"]` section in [`.github/egress.toml`](../egress.toml) | `make egress-check` fails on a job section with no matching workflow |
+| the `[check."bearer.yaml"]` section in [`.github/pr-checks.toml`](../pr-checks.toml) | `make pr-checks-check` fails on a section with no matching workflow |
 | the `bearer.yaml` rows in this file and its `README.ja.md` translation — timeout table, Security table, trigger matrix, weekly rotation, overlapping surfaces — and this section | `make md-lint` checks the pair, not the rows |
 
 `make pin-actions-check` needs nothing done to it as long as every action `bearer.yaml` used is still referenced elsewhere; it fails on a lockfile entry nothing references, so check that first if it goes red. The `level` defaulting in the summary step goes with the workflow: it exists because Bearer omits `level` from every result, and jq raises a runtime error on the sort key rather than falling through to `//`.
@@ -336,12 +355,12 @@ What the script takes with each product, and what has to survive:
 | Removed with the product | Must survive |
 | --- | --- |
 | the workflow file, and `sonar-project.properties` for Sonar | — |
-| the `[job."<workflow>:<job>"]` sections in [`.github/egress.toml`](../egress.toml) | — |
+| the `[job."<workflow>:<job>"]` sections in [`.github/egress.toml`](../egress.toml) and the `[check."<workflow>"]` section in [`.github/pr-checks.toml`](../pr-checks.toml) | — |
 | the lockfile entries in [`.github/actions-pin.toml`](../actions-pin.toml) that nothing else references | `github/codeql-action` — every other workflow that uploads SARIF references it |
 | the rows and prose in this file and its `README.ja.md` translation | the rows of every scanner that stays |
 | `.github/codeql/**` for CodeQL | — |
 
-The lockfile rule is not a list of exceptions: the script counts references in the workflows that remain and deletes an entry only when the count reaches zero. The `github/codeql-action` entry is the case that shows why counting beats a list — it is registered with CodeQL, but every scanner that publishes SARIF calls `upload-sarif` from that same action, so removing CodeQL leaves the entry in place where a fixed list would have taken it. `actions/download-artifact` stays for the same reason: Sonar's report job uses it, and so does the `open-pr` job of `auto-generate-docs.yaml`. `make pin-actions-check` and `make egress-check` both fail on an orphan, which is what turns a missed entry into a red run rather than a silent leftover.
+The lockfile rule is not a list of exceptions: the script counts references in the workflows that remain and deletes an entry only when the count reaches zero. The `github/codeql-action` entry is the case that shows why counting beats a list — it is registered with CodeQL, but every scanner that publishes SARIF calls `upload-sarif` from that same action, so removing CodeQL leaves the entry in place where a fixed list would have taken it. `actions/download-artifact` stays for the same reason: Sonar's report job uses it, and so does the `open-pr` job of `auto-generate-docs.yaml`. `make pin-actions-check`, `make egress-check` and `make pr-checks-check` all fail on an orphan, which is what turns a missed entry into a red run rather than a silent leftover.
 
 The same counting is why reverting one scanner can leave `make pin-actions-check` red on an *unregistered* reference rather than an orphan: where two scanners in the removal set share an entry, it is deleted by whichever commit removed its last user, so restoring the earlier one brings back a `uses:` whose entry a later commit already took. The present set of two shares no such entry, so no revert hits this today — it returns the moment a third scanner joins. `make pin-actions-resolve` puts it back, and the check names the entry.
 
