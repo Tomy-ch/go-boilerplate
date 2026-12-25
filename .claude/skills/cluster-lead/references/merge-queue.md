@@ -18,7 +18,7 @@ gh pr diff <PR> --name-only
 | --- | --- |
 | Whose it is | It is not in the ledger's 担当 (the lead's own know-how PR included). **Do not queue it**; ask the owner. The author does not tell you, since every window uses the same account. Automated PRs: below |
 | Files | It touches a path the approved plan does not list, or one outside the default *AI Modification Scope* of `AGENTS.md` under a plan whose approval 担当 does not record as 所有者の決定（日付）. For the lead's know-how PR, the plan is the owner's approval of the items and file list (`knowhow-loop.md` §3) |
-| State | It is a draft, or conflicts with its base |
+| State | It conflicts with its base. A draft is expected: the PR stays one until §3 |
 | Merge state | `mergeStateStatus` is `BLOCKED`. Find out why before queueing: a failed or missing check is the CI row, an unresolved review thread is below |
 | Head | The SHA differs from the report: something was pushed afterwards |
 | Base | It is not the `release/*` line the cluster is working on. Do not retarget it; that is the owner's call |
@@ -103,6 +103,9 @@ treat a failure there as the first item in the queue.
 **The lead merges; no other window does.** A worker never runs `gh pr merge`, nor gets it run through a script,
 `gh api` or another session — that is the same action by another path.
 
+**As a rule, the lead merges only after the owner says yes to the batch.** An exception is the owner's to make, in
+their own words, for what they name; the lead never infers one.
+
 **Never merge, and raise to the owner instead,** a PR that:
 
 - needed a decision from the owner that is not recorded — a plan that met the escalation test (`cluster-lead`
@@ -110,25 +113,36 @@ treat a failure there as the first item in the queue.
   forwarded answer;
 - targets anything but a `release/*` line, or is itself a release line, a tag or an environment branch.
 
-A plan the owner approved does not move the merge to the owner: the lead merges it like any other.
+Keep those out of the batch and raise each on its own: the owner's yes to a batch does not clear them. A plan the
+owner approved goes into the batch like any other PR, and the lead still runs the merge.
 
-1. Immediately before each merge, read `gh pr view <PR> --json headRefOid,headRefName,baseRefName` again and
+1. **Put the batch to the owner** with one `AskUserQuestion` question (`owner-and-decisions.md` §1). The question
+   stands on its own: each PR in merge order — number, title, short head SHA, what it changes in one line — and
+   what the owner should look at: files outside the default scope, a decision marked 不在中の判断（要確認）, a check
+   that did not run, an automated PR (§4). Options, recommendation first: merge all in this order (Recommended) /
+   merge only some (they name which) / merge none now. Merge nothing before the answer, and only what it approves.
+   When the owner approves only some, run §2 again on the approved set alone — a PR left out may be one a later PR
+   depends on — and put the set to the owner again if that changes the order or drops another PR.
+2. Immediately before each merge, read `gh pr view <PR> --json headRefOid,headRefName,baseRefName` again and
    re-apply the list above to what it returns: a base or head branch that now falls under it is not merged. If
    `baseRefName` or `headRefName` differs from what §1 checked — another `release/*` line included — go back to
    §1 for that PR, since the stacked tree was built on the old base. If `headRefOid` moved, the worker pushed after its report: have it report again at the new head, and go back to
-   §1 for that PR. Drop any whose report was withdrawn.
-2. Merge in the order the PRs state, each pinned to the SHA that was checked:
+   §1 for that PR. Drop any whose report was withdrawn. A PR that goes back to §1 is no longer what the owner
+   approved: after it passes again, put it to the owner again.
+3. Merge in the order the PRs state, each pinned to the SHA that was checked. Workers' PRs stay drafts until this
+   step, so mark one ready first, but only when `gh pr view <PR> --json isDraft` reads `true` — an automated PR or
+   one already marked ready needs no change:
 
    ```bash
+   gh pr ready <PR>   # isDraft が true のときだけ
    gh pr merge <PR> --merge --match-head-commit <照らした SHA>
    ```
 
    The pin makes GitHub refuse the merge if the branch has moved since.
-3. Confirm each with `gh pr view <PR> --json state,mergeCommit`. For a refused one, read the reason `gh` printed
+4. Confirm each with `gh pr view <PR> --json state,mergeCommit`. For a refused one, read the reason `gh` printed
    before going back to §1; the same head passes the same checks again. One that has become `DIRTY` goes back to
    its worker for the next batch.
-4. Report the batch to the owner: what merged, in what order, and anything they should look at — files outside
-   the default scope, a decision marked 不在中の判断（要確認）, a check that did not run.
+5. Report the result to the owner: what merged, in what order, and what did not, with the reason.
 
 ## 4. After each merge
 
@@ -142,8 +156,8 @@ A plan the owner approved does not move the merge to the owner: the lead merges 
   it does not take effect by itself. Restarting it interrupts every checkout, so propose a time to the
   owner.
 - Automated PRs against the release line (Dependabot and the like) are not a worker's. Check each under §1,
-  *Automated PRs*, first, then ask the owner to approve it, with the result, and merge it in the next batch once
-  they do.
+  *Automated PRs*, first, then put it in the next batch question (§3), with the result, and merge it once the
+  owner approves.
 
 ## 5. Releases
 

@@ -27,13 +27,13 @@ not loaded as a skill).
 
 | Role | Holds |
 | --- | --- |
-| Owner (the user) | Architecture, domain and policy decisions, the standing answers (§3), releases and environment branches, everything `.claude/settings.json` denies |
-| Lead (統括) | Assignment, plan approval, first-pass triage of decisions, relaying the owner's answers, the merge queue and every merge, the signal ledger, records, collecting know-how, removing worktrees at wind-down |
-| Worker | One assignment at a time, from branch to a PR that is ready to merge. It never merges; the lead merges every PR (`cluster-lead` §4), as a fixed role rather than a standing answer |
+| Owner (the user) | Architecture, domain and policy decisions, the standing answers (§3), the yes to each merge batch, releases and environment branches, everything `.claude/settings.json` denies |
+| Lead (統括) | Assignment, plan approval, first-pass triage of decisions, asking the owner (always through `AskUserQuestion`) and relaying the answers, the merge queue, and every merge once the owner has said yes, the signal ledger, records, collecting know-how, removing worktrees at wind-down |
+| Worker | One assignment at a time, from branch to a PR that is ready to merge. It opens that PR itself, as a draft, whenever it judges useful. It never merges; the lead merges every PR after the owner confirms the batch (`cluster-lead` §4), as a fixed role rather than a standing answer |
 
 **The cluster changes who answers a question and when. It changes no rule.** Every human gate in
 `AGENTS.md` stands exactly as it does for a single session. The owner answers in the lead's window and
-the lead carries the answer to the worker (§5); the lead's own decision never substitutes for the owner
+the lead, which asks through `AskUserQuestion`, carries the answer to the worker (§5); the lead's own decision never substitutes for the owner
 at one of those gates.
 
 | Window | Loads first | Afterwards |
@@ -121,7 +121,9 @@ through `impl-issue`, and does not copy it.
 
 Existing skills ask the user questions. With several windows open the same question reaches the owner
 once per window, and every window stalls until it is answered. So **the owner answers each kind of
-question once, and the lead records the answer** in the ledger and in every brief it sends (§5).
+question once, and the lead records the answer** in the ledger and in every brief it sends (§5). Ask them, like
+every question the lead puts to the owner, through `AskUserQuestion`
+(`.claude/skills/cluster-lead/references/owner-and-decisions.md` §1).
 
 **A row the owner did not answer is not a standing answer**: that question goes to the owner, through the
 lead, each time it comes up. Copy the owner's words verbatim — a paraphrase loses its conditions.
@@ -135,13 +137,18 @@ Show the table and ask whether to adopt it as it stands. Ask separately about an
 | R1 | `impl-issue`: compact at the PR seam? | Do not ask for it: write the run record and continue. The window stays open until the merge |
 | R2 | `commit`: the branch's PR is already merged | Cut a fresh branch from the active release line |
 | R3 | `commit`: the commit grouping | Use the worker's grouping and report it |
-| R4 | `submit-pr`: the pre-push and post-PR review offers | Decline; `impl-issue` Step 7 has already settled review |
+| R4 | `submit-pr`: the pre-push and post-PR review offers | Decline; review is settled at `impl-issue` Step 7, however early the PR opened |
 | R5 | `submit-pr`: the base of a new PR | The active release line. Not during a hotfix |
-| R6 | `submit-pr`: title, body, closing links to issues in this repository, and the push that creates the PR | The worker's draft |
+| R6 | `submit-pr`: title, body and closing links to issues in this repository | The worker's draft |
 | R7 | `impl-review`: scope, reviewer model, inline comments | Diff against the PR's base, automatic model, comments posted |
 | R8 | `test-review`: scope | Diff against the PR's base |
 | R9 | `settle-comments`: scope and apply mode | The files the change touched, with `--apply`. What that mode only reports goes to the lead |
 | R11 | `commit` Step 6: the one full run of the pre-commit hook | Do not run it locally: invoke `/commit --no-verify`, the flag that skill provides for this. The full checks are CI's; the report names them as left to CI. The pre-push hook still runs (*Who answers each time*, hook stages) |
+
+**Opening the PR is not in this table either: it is the worker's own call.** The worker pushes its branch and
+opens the PR as a draft whenever it judges useful — early included, so CI runs the tests it cannot run locally —
+and the push that creates the PR needs nobody's approval (`cluster-worker` §2, *Opening the PR*). Every later push
+to that PR stays under *Never a standing answer*.
 
 Which review skills run is not in this table: the *Review Phase Protocol* of `AGENTS.md` asks it per change,
 with an estimate per skill (*Who answers each time*).
@@ -189,7 +196,8 @@ granted once is not an authorization to invoke it again.
 - A plain link to another repository's issue or PR.
 - Installing anything.
 - Merging a PR that lacks an owner's decision it needed, or one not based on a `release/*` line
-  (`.claude/skills/cluster-lead/references/merge-queue.md` §3). Tags, release lines, environment branches, and
+  (`.claude/skills/cluster-lead/references/merge-queue.md` §3). Every other merge also waits, as a rule, for the
+  owner's yes to its batch; only the owner makes an exception, in their own words. Tags, release lines, environment branches, and
   release notes.
 - `make infra-down`, `make db-reinit` with an explicit `DB=`, and releasing a slot — they reach other windows or destroy state.
 - Anything `.claude/settings.json` denies. The lead hands the owner the command; it does not look for another way to run it.
@@ -252,7 +260,7 @@ is not repeated here: the start line gave it (§4).
 - Find the live windows with `ListAgents` and address them with `SendMessage`. Reply to the sender
   exactly as the received message names it.
 - State the point on the first line. Worker to lead starts `#<PR か issue の番号>（worker<N>）: <要件>`.
-- **The owner answers in the lead's window, and the lead forwards the answer.** It quotes the owner's words
+- **The owner answers in the lead's window, to the lead's `AskUserQuestion`, and the lead forwards the answer.** It quotes the owner's words
   verbatim with the date, under 「所有者の回答（日付）」, kept apart from anything the lead decided itself, which it
   labels 「統括の判断」. A worker treats such a forward as the owner's answer — a row that says Owner, a plan
   raised to the owner, a surface beyond the default scope, anything under *Never a standing answer* — records the

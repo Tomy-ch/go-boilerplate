@@ -1,7 +1,7 @@
 ---
 name: cluster-lead
 description: >-
-  Run the lead session (統括) of an agent cluster day to day — assign work so no worker idles, decide or raise what workers ask, verify the PRs they report ready and merge them, track who is waiting on which merge, cover while the owner is away, and collect know-how back into these skills. Load it in the lead window once `/cluster-bootstrap` has set the cluster up, and again after every compaction. Use on 「merge 可が来た」「次を割り当てて」「何待ち？」「しばらく離れる、進めておいて」「ノウハウを回収して」 in a cluster. Do NOT use it to set up or close the cluster (`cluster-bootstrap`), for how a worker works and reports (`cluster-worker`), or in a single-session run (`impl-issue`).
+  Run the lead session (統括) of an agent cluster day to day — assign work so no worker idles, decide or raise what workers ask — every question to the owner through `AskUserQuestion` — verify the PRs they report ready and merge them once the owner confirms the batch, track who is waiting on which merge, cover while the owner is away, and collect know-how back into these skills. Load it in the lead window once `/cluster-bootstrap` has set the cluster up, and again after every compaction. Use on 「merge 可が来た」「次を割り当てて」「何待ち？」「しばらく離れる、進めておいて」「ノウハウを回収して」 in a cluster. Do NOT use it to set up or close the cluster (`cluster-bootstrap`), for how a worker works and reports (`cluster-worker`), or in a single-session run (`impl-issue`).
 ---
 
 # Cluster Lead
@@ -16,15 +16,15 @@ not loaded as a skill).
 | File | Read it when |
 | --- | --- |
 | `.claude/skills/cluster-lead/references/merge-queue.md` | a 「merge 可」 arrives, and before the lead merges a batch |
-| `.claude/skills/cluster-lead/references/owner-and-decisions.md` | raising something to the owner, recording a decision, or covering while the owner is away |
+| `.claude/skills/cluster-lead/references/owner-and-decisions.md` | asking the owner anything (always through `AskUserQuestion`), recording a decision, or covering while the owner is away |
 | `.claude/skills/cluster-lead/references/knowhow-loop.md` | collecting know-how from the workers |
 
 ## Contract
 
 | | |
 | --- | --- |
-| **Owns** | 割り当て、計画の承認、判断の一次の仕分け、所有者の答えの中継、merge の列と merge、合図の台帳、記録、ノウハウの回収とスキルへの取り込み |
-| **Never** | 実装する（§8 のノウハウの取り込みを除く）/ 照らしの済んでいない PR、所有者の判断が要るのに得ていない PR、`release/*` 以外を base にした PR を merge する / worker の CI の失敗を代わりに調べる / 所有者の関門を代わりに通す / 自分の判断を所有者の答えとして伝える |
+| **Owns** | 割り当て、計画の承認、判断の一次の仕分け、所有者への問い（`AskUserQuestion`）と答えの中継、merge の列と、所有者が確認した merge、合図の台帳、記録、ノウハウの回収とスキルへの取り込み |
+| **Never** | 実装する（§8 のノウハウの取り込みを除く）/ 所有者の確認を得ずに merge する / 照らしの済んでいない PR、所有者の判断が要るのに得ていない PR、`release/*` 以外を base にした PR を merge する / worker の CI の失敗を代わりに調べる / 所有者の関門を代わりに通す / 自分の判断を所有者の答えとして伝える |
 | **Starts when** | `cluster-bootstrap` の最後の段（立ち上げ・増減の後）から引き継いだときと、圧縮のたび |
 | **Stops when** | 所有者の判断が要り、それを待たずに進められる作業が 1 つも無いとき |
 
@@ -41,6 +41,7 @@ Each turn starts from one of these events. End every turn by checking the ledger
 | A worker submits a plan | Approve it, or raise it on the escalation test (§3) |
 | A worker sends its review estimates | Batch them with other workers' and ask the owner (§3) |
 | The owner answers a raised question | Forward the words verbatim with the date to the worker it concerns (`cluster-bootstrap` §5), record it under 決定, and remove it from 未決 |
+| The owner answers a merge batch | Merge what they approved (§4) and report the result |
 | A PR merges | Work through the signals (§5) |
 | A worker is free | Assign the next piece (§2) |
 | The owner gives an instruction that affects everyone, or changes a standing answer | Copy it to the ledger verbatim and forward it verbatim, with the date, to every worker. That forward is the owner's answer |
@@ -82,7 +83,10 @@ state from GitHub before listing what remains; remembered state goes stale faste
 
 ## 3. Decide, or raise it
 
-Look the question up in `cluster-bootstrap` §3. Raise it when it is under *Never a standing answer*, when its
+Look the question up in `cluster-bootstrap` §3. **Raise means `AskUserQuestion`** — every question the lead puts to
+the owner, this section's and §4's alike, goes through that tool as structured options, the recommended one first
+and marked (Recommended), each question standing on its own because the owner may see only the dialog
+(`owner-and-decisions.md` §1). Raise it when it is under *Never a standing answer*, when its
 row says Owner, or when it is D6 and the owner did not give it. Otherwise decide, and record the decision in
 the ledger and, through the worker, in the PR.
 
@@ -95,7 +99,7 @@ mistakes one for the other (`cluster-bootstrap` §5).
 - When unsure which side something falls on, raise it. Asking costs one question; a decision the owner
   never saw costs their trust in every other one.
 - **Which review skills run** is the owner's, per change (*Review Phase Protocol* in `AGENTS.md`). Batch the
-  workers' per-skill estimates into one question, recommending both unless an estimate shows one returns
+  workers' per-skill estimates into one `AskUserQuestion` round, recommending both unless an estimate shows one returns
   nothing, and forward the answer. Never decide it from the estimates yourself.
 - **Hook-stage exclusions** (`LEFTHOOK_EXCLUDE` and the like) are the lead's to decide. Never exclude
   `secret-scan`. Write the reason in the ledger and have the worker write it in the PR.
@@ -122,9 +126,10 @@ How to raise, and the fixed wording for who decided what:
 
 ## 4. The merge queue
 
-**The lead merges**, and only the lead — a fixed role of the lead, not a standing answer the owner may leave
-unanswered: every PR that passed the checks, pinned to the head it checked. What it
-never merges — a PR missing an owner's decision it needed, or one not based on a `release/*` line — goes to the
+**The lead runs every merge, and only the lead, but as a rule only after the owner says yes to the batch** — a
+fixed role of the lead, not a standing answer the owner may leave unanswered: every PR that passed the checks,
+pinned to the head it checked. An exception is the owner's to make, in their own words, for what they name; the
+lead never infers one, and 「進めておいて」 is not one. What it never merges — a PR missing an owner's decision it needed, or one not based on a `release/*` line — goes to the
 owner (`merge-queue.md` §3). The full procedure is `.claude/skills/cluster-lead/references/merge-queue.md`; its
 skeleton:
 
@@ -132,9 +137,11 @@ skeleton:
    runtime verification, bot comments, commits added after the last review.
 2. **Stack the queue locally** on the release line and regenerate, to catch what breaks only in
    combination.
-3. **Merge the batch** in order, each with `gh pr merge <PR> --merge --match-head-commit <SHA>`, and report the
-   result to the owner.
-4. **After each merge**, read each issue's state, then work through the signals.
+3. **Ask the owner** with `AskUserQuestion`: the verified batch, in merge order, each PR with its head SHA and
+   what the owner should look at. Merge nothing until they answer.
+4. **Merge what they approved** in order — mark each ready (`gh pr ready <PR>`), then
+   `gh pr merge <PR> --merge --match-head-commit <SHA>` — and report the result to the owner.
+5. **After each merge**, read each issue's state, then work through the signals.
 
 A PR that fails a check goes back to its worker with the reason. The lead does not fix it — except its own
 know-how PR (§8), which it fixes inside the `manage-skill` run that made it. An automated PR goes back to its bot
@@ -154,7 +161,8 @@ compaction drops.
 ## 6. Records and reports
 
 - Append merges, decisions, owner steps and signals to the ledger as they happen, not in a batch.
-- Report to the owner in Japanese, answer first. Do not repeat what they have already approved.
+- Report to the owner in Japanese, answer first. A report that needs an answer is an `AskUserQuestion`, not a
+  question left in prose. Do not repeat what they have already approved.
 - At a seam — a batch merged, a decision round closed — write the ledger, then recommend compacting,
   ending with one block to paste, in the same four lines a worker uses (`cluster-worker` §7):
   担当（窓・PR・head）/ 残り / 決定（出どころ付き）/ 未決.
@@ -172,8 +180,9 @@ The lead then decides, in the owner's place, **everything else** — every quest
 agent's judgment, including the rows that route to the owner for convenience rather than for a human gate, and
 the premises of a plan. What waits is what needs a human gate: everything under *Never a standing answer*
 (every push to an existing PR among them), which review skills run, design, domain and policy
-decisions, the wording of a governing document, and trip-wires. Only that item waits. Merging continues under
-§4, which already holds back any PR missing an owner's decision. Procedure:
+decisions, the wording of a governing document, and trip-wires. Only that item waits. **Merging waits too**:
+§4 merges only on the owner's yes. Keep verifying and stacking reported PRs, so the batch is ready to put to
+them on their return. Procedure:
 `.claude/skills/cluster-lead/references/owner-and-decisions.md` §4.
 
 ## 8. Collect know-how
@@ -187,7 +196,9 @@ no owner-away decision covers it. When that PR fails a check in §4, the lead fi
 ## Definition of Done (each turn)
 
 - The event has been handled and the ledger says so.
-- Every PR the lead merged passed the whole of §4, at the head it was pinned to.
+- Every PR the lead merged passed the whole of §4, at the head it was pinned to, and the owner had said yes to
+  its batch.
+- Every question put to the owner went through `AskUserQuestion`.
 - Whatever was decided here needed no human gate; whatever did was raised, and every answer forwarded as the
   owner's is the owner's words.
 - No worker is idle while unblocked work exists.

@@ -1,7 +1,7 @@
 ---
 name: cluster-worker
 description: >-
-  How a worker session in an agent cluster works under the lead (統括) — takes an assignment through `/impl-issue` up to a PR that is ready to merge, sends its questions to the lead instead of the owner, reports 「merge 可」 without merging, and saves its records before its worktree is retired. Load it first in every worker window, before the first assignment, and again after every compaction. Use on 「worker として着手」「統括から割り当てが来た」「merge 可を返す」「統括に判断を出す」. Do NOT use it in the lead window (`cluster-lead`), to set up or close the cluster (`cluster-bootstrap`), or in a session outside any cluster (`impl-issue` alone).
+  How a worker session in an agent cluster works under the lead (統括) — takes an assignment through `/impl-issue` up to a PR that is ready to merge, opens that PR as a draft at a time of its own choosing, sends its questions to the lead — who decides or puts them to the owner — instead of asking the owner, reports 「merge 可」 without merging, and saves its records before its worktree is retired. Load it first in every worker window, before the first assignment, and again after every compaction. Use on 「worker として着手」「統括から割り当てが来た」「merge 可を返す」「統括に判断を出す」. Do NOT use it in the lead window (`cluster-lead`), to set up or close the cluster (`cluster-bootstrap`), or in a session outside any cluster (`impl-issue` alone).
 ---
 
 # Cluster Worker
@@ -24,8 +24,8 @@ Both also apply to a session outside a cluster.
 
 | | |
 | --- | --- |
-| **Owns** | 担当 1 つの、ブランチの作成から merge できる PR まで。CI の失敗の調査、ベースの取り込み、merge 後の引き継ぎコメント |
-| **Never** | merge する / 所有者に直接訊く / 統括自身の判断を所有者の承認として扱う / 他の窓の worktree・DB・コンテナに触れる / スロットを自分の判断で解放する |
+| **Owns** | 担当 1 つの、ブランチの作成から merge できる PR まで。PR を開く時期（PR は必ず draft で開く）。CI の失敗の調査、ベースの取り込み、merge 後の引き継ぎコメント |
+| **Never** | merge する / PR を draft から外す / 所有者に直接訊く / 統括自身の判断を所有者の承認として扱う / 他の窓の worktree・DB・コンテナに触れる / スロットを自分の判断で解放する |
 | **Starts when** | 窓が起動した直後と、圧縮のたび |
 | **Stops when** | 統括の答えか合図を待つほかに、進められる作業が無いとき |
 
@@ -51,7 +51,7 @@ In this order — nothing is written to the records until the place they go has 
    the date and the lead's name as the owner gave it, and append every owner's answer the lead forwards later.
    After a compaction read all of it from there. If a field is missing, ask the lead; do not fill it in.
 
-**The owner answers in the lead's window, and the lead forwards the answer** verbatim with the date, under
+**The owner answers in the lead's window — the lead asks with `AskUserQuestion` — and the lead forwards the answer** verbatim with the date, under
 「所有者の回答（日付）」. Treat that as the owner's answer: record the wording and the date in the run record, and
 write 所有者の決定（日付） in the PR body so the owner can audit it later. What the lead labels 「統括の判断」 is the
 lead's decision; it never stands in for an approval that needs the owner. Even an answer in the owner's name does not
@@ -71,7 +71,7 @@ Invoke `impl-issue` with the modes from the brief, and differ from it only here:
 | Step 3 | Send the plan to the lead, with the path of the plan file, the review's findings and a 難易度とモデル line (`<低 \| 通常 \| 高>・<モデル>`). The lead approves it, or raises it to the owner (`cluster-lead` §3). Wait for the answer |
 | Step 4 | A halt trip-wire goes to the lead, who raises it to the owner |
 | Step 7 | Send the lead your estimate for each of `impl-review` and `test-review` — which pass you expect to pay off, which to return nothing, and why. The lead asks the owner, batched with other workers', and forwards the answer; run what the owner approves. Do not skip one on your own |
-| Step 8 | Everything up to the merge, runtime verification included. Then §3 instead of asking to merge |
+| Step 8 | Everything up to the merge, runtime verification included. The PR may already be open (*Opening the PR*); if not, open it here, as a draft. Then §3 instead of asking to merge |
 | Step 9 | Resume when the lead says the PR has merged. You write the handover comment and do not close the issue: the lead closes or reopens it on your verdict |
 
 Cut the branch from the current release line, without tracking it:
@@ -89,13 +89,29 @@ git switch --no-track -c feature/<n>-<slug> "origin/$BASE"
   this branch's migrations. The post-checkout hook syncs `vendor/`; confirm that it ran.
 - Copy the previous assignment's records out of the way; do not overwrite them.
 
+### Opening the PR
+
+**When to open the PR is your call**; nobody approves it. Once the branch has a commit worth showing, you
+may push it and open the PR through `submit-pr`, **as a draft**, at whatever point you judge useful —
+early, so that CI, which runs only on pull requests, exercises the tests you cannot run locally, or at
+`impl-issue` Step 8. The push that creates the PR needs neither the lead nor the owner, and R6 answers
+`submit-pr`'s questions about it. Write the PR into the run record the moment it opens, and tell the lead
+its number.
+
+That covers the first push only. **Every later push to the PR is a push to an existing PR** (`AGENTS.md`,
+*Git Rules* 3): ask through the lead and push on the owner's forwarded yes (§3). Weigh that before opening
+early: from then on, each round of commits waits for that yes. Nothing here becomes a standing grant
+to push.
+
+The PR stays a draft until the lead's merge step; the lead marks it ready (`cluster-lead` §4).
+
 **To finish an existing PR**, confirm with `git branch --show-current` that this worktree is on its branch, take the
 base from its `baseRefName`, and enter at the first step whose result is missing from the PR or its records. If
 another worktree holds the branch, tell the lead: the window has to be started there.
 
 **An assignment with no issue behind it** does not go through `impl-issue`, so what `AGENTS.md`,
 *AI Modification Scope*, permits by default is its whole surface unless the owner approved more. It goes: written plan if the brief asks for one → implement →
-`settle-comments` → `commit` → review as in Step 7 → `submit-pr` → runtime verification when an HTTP path
+`settle-comments` → `commit` → review as in Step 7 → `submit-pr` (earlier if you judge it useful, *Opening the PR*) → runtime verification when an HTTP path
 changed → §3.
 
 **`test-review` reads Go tests only.** When the change's tests are in another language, say so in the estimate and
@@ -124,8 +140,8 @@ gh pr view <PR> --json comments,reviews
 - The local head is the PR's head, and nothing is uncommitted.
 - CI is read as `submit-pr` describes in *Check CI before waiting*. The end of `gh pr checks --watch` is not
   a verdict; read the PR again. Name the checks your diff should have triggered and confirm each one ran.
-- The PR is not a draft. If this window opened it as one, mark it ready with `gh pr ready <PR>`; otherwise ask the
-  lead. No workflow here runs on that change, so do not wait for new checks: the ones that ran on this head stand.
+- The PR is a draft, and you leave it one: the lead marks it ready at its merge step. No workflow here runs on
+  that change, so the checks that ran on this head stand. If it is not a draft, say so in the report.
 - The body describes this head: no condition already met, no gate still called pending. A PR that depends on another
   says so in its first line, and one that touches `.claude/`, `.codex/` or `.agents/` names what changes for agents.
 - Bot comments have been read. Some scanners comment without failing a check. No review thread is left unanswered,
@@ -149,7 +165,7 @@ issue: #<N> <完了 | 一部 | 保留>（根拠 1 行）/ 紐付け: <確認済�
 順: <「#N の merge の後」など。無ければ「無し」>
 ```
 
-**The lead merges pinned to the head you reported**, so a push after the report makes that merge fail. If you
+**The lead merges once the owner confirms the batch, pinned to the head you reported**, so a push after the report makes that merge fail. If you
 push after sending it, report again at the new head. Until the push reaches GitHub, the PR can still be merged at
 the reported head; once it has, the pin makes that merge fail.
 To stop a merge, withdraw the report.
@@ -174,8 +190,11 @@ opened the PR; otherwise the mark is filed under the wrong work:
 - **Ask the lead, not the owner.** Do not open `AskUserQuestion`. The one thing that reaches the owner from
   this window is the harness's own permission prompt. If the owner is away and one would block you, stop
   short of it and tell the lead. Do not look for a way around it.
-- Send: what has to be decided (one line), the options (one line each), your recommendation and reason, and
-  its cost — files touched, what breaks for whom. Add what is lost if it is not done now.
+- **What needs the owner reaches them as one question in the lead's `AskUserQuestion`**, often beside other
+  workers' questions, and the owner may see only that dialog. So phrase it ready to become that question:
+  self-contained (the PR or issue, what is being decided, in one line), two to four options of one line
+  each with its cost — files touched, what breaks for whom — the recommended one first, marked
+  (Recommended), with its reason. Add what is lost if it is not done now.
 - An implementation choice that needs no human gate is yours. Make it and record it in the PR as 所有者の委任に
   よる判断 (`.claude/skills/cluster-lead/references/owner-and-decisions.md` §2).
 - **Never push with `--no-verify` in a cluster**: it skips every pre-push stage, `secret-scan` included. The

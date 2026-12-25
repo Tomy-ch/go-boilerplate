@@ -19,12 +19,12 @@
 
 | 役割 | 持つもの |
 | --- | --- |
-| 所有者（利用者） | アーキテクチャ・ドメイン・方針の決定、常設の答え（§3）、リリースと環境ブランチ、`.claude/settings.json` が deny する操作のすべて |
-| 統括 | 割り当て、計画の承認、判断の一次の仕分け、所有者の答えの中継、merge の列とすべての merge、合図の台帳、記録、ノウハウの回収、畳むときの worktree の取り外し |
-| worker | 担当を 1 つずつ、ブランチの作成から merge できる PR まで。merge はしない。すべての PR を統括が merge する（`cluster-lead` §4）。これは常設の答えではなく固定の役割である |
+| 所有者（利用者） | アーキテクチャ・ドメイン・方針の決定、常設の答え（§3）、merge のまとまりごとの諾、リリースと環境ブランチ、`.claude/settings.json` が deny する操作のすべて |
+| 統括 | 割り当て、計画の承認、判断の一次の仕分け、所有者への問い（必ず `AskUserQuestion` で）と答えの中継、merge の列と、所有者が諾と答えた後のすべての merge、合図の台帳、記録、ノウハウの回収、畳むときの worktree の取り外し |
+| worker | 担当を 1 つずつ、ブランチの作成から merge できる PR まで。その PR は、役に立つと判断したときに自分で draft として開く。merge はしない。所有者がまとまりを確認した後、すべての PR を統括が merge する（`cluster-lead` §4）。これは常設の答えではなく固定の役割である |
 
 **クラスタが変えるのは、誰がいつ問いに答えるかである。規則は何も変えない。** `AGENTS.md` の人間の関門は、単独の
-セッションとまったく同じように立っている。所有者は統括の窓で答え、統括がその答えを worker へ運ぶ（§5）。統括自身の判断は、
+セッションとまったく同じように立っている。所有者は統括の窓で答え、`AskUserQuestion` で訊いた統括がその答えを worker へ運ぶ（§5）。統括自身の判断は、
 その関門で所有者の代わりにはならない。
 
 | 窓 | 最初に読む | その後 |
@@ -104,7 +104,8 @@ git worktree add --detach "$MAIN/../go-boilerplate.worktrees/<name>" "origin/$BA
 ## 3. 常設の答えを集める
 
 既存のスキルは利用者に訊く。窓が何枚も開いていれば、同じ問いが窓の数だけ所有者に届き、答えが出るまで窓が止まる。
-そこで、**所有者は問いの種類ごとに 1 度だけ答え、統括がそれを台帳と、自分が送るすべての指示に記録する**（§5）。
+そこで、**所有者は問いの種類ごとに 1 度だけ答え、統括がそれを台帳と、自分が送るすべての指示に記録する**（§5）。統括が所有者に出すほかの問いと同じく、
+`AskUserQuestion` で訊く（`.claude/skills/cluster-lead/references/owner-and-decisions.md` §1）。
 
 **所有者が答えなかった行は、常設の答えではない。** その問いは、出るたびに統括を通して所有者へ上げる。所有者の言葉は
 原文のまま写す。言い換えると条件が落ちる。
@@ -118,13 +119,17 @@ git worktree add --detach "$MAIN/../go-boilerplate.worktrees/<name>" "origin/$BA
 | R1 | `impl-issue`: PR の seam で圧縮するか | 頼まない。run record を書いて続ける。窓は merge まで開いたままにする |
 | R2 | `commit`: ブランチの PR が merge 済み | 活きたリリース線から新しいブランチを切る |
 | R3 | `commit`: commit の分け方 | worker の分け方で進め、報告する |
-| R4 | `submit-pr`: push の前と PR の後のレビューの申し出 | 断る。レビューは `impl-issue` の Step 7 で決着している |
+| R4 | `submit-pr`: push の前と PR の後のレビューの申し出 | 断る。PR をどれほど早く開いても、レビューは `impl-issue` の Step 7 で決着する |
 | R5 | `submit-pr`: 新しい PR のベース | 活きたリリース線。hotfix の間は除く |
-| R6 | `submit-pr`: 題・本文・このリポジトリの issue を閉じるリンク・PR を作るときの push | worker の案 |
+| R6 | `submit-pr`: 題・本文・このリポジトリの issue を閉じるリンク | worker の案 |
 | R7 | `impl-review`: 範囲・reviewer のモデル・インラインコメント | PR のベースとの差分、モデルは自動、コメントは投稿する |
 | R8 | `test-review`: 範囲 | PR のベースとの差分 |
 | R9 | `settle-comments`: 範囲と適用の形 | 変更が触れたファイル、`--apply`。その形で報告だけになるものは統括へ |
 | R11 | `commit` Step 6: pre-commit の hook の全体を 1 回走らせる | 手元では走らせない。そのスキルがこのために持つ `/commit --no-verify` で起動する。全体の検査は CI が持ち、報告で CI に任せたと書く。pre-push の hook は走る（*その都度答える人* の hook の段） |
+
+**PR を開くことも、この表に無い。それは worker 自身が決める。** worker は、役に立つと判断したときにいつでも、ブランチを push
+して PR を draft として開く。早めに開いて、手元で走らせられないテストを CI に回させてもよい。PR を作る push には誰の承認も要らない
+（`cluster-worker` §2 の *PR を開く*）。その PR へのその後の push は、すべて *常設の答えにしないもの* に残る。
 
 どのレビューのスキルを走らせるかは、この表に無い。`AGENTS.md` の *Review Phase Protocol* が、スキルごとの見積もりを添えて変更ごとに
 訊く（*その都度答える人*）。
@@ -171,7 +176,8 @@ git worktree add --detach "$MAIN/../go-boilerplate.worktrees/<name>" "origin/$BA
 - 別のリポジトリの issue や PR への素のリンク。
 - あらゆる install。
 - 要った所有者の判断を得ていない PR と、`release/*` 以外を base にした PR の merge
-  （`.claude/skills/cluster-lead/references/merge-queue.md` §3）。タグ、リリース線、環境ブランチ、リリースノート。
+  （`.claude/skills/cluster-lead/references/merge-queue.md` §3）。それ以外の merge も、原則として、そのまとまりへの所有者の
+  諾を待つ。例外を作るのは所有者だけで、所有者自身の言葉による。タグ、リリース線、環境ブランチ、リリースノート。
 - `make infra-down`、`DB=` を明示した `make db-reinit`、スロットの解放。他の窓に届くか、状態を壊す。
 - `.claude/settings.json` が deny するもの。統括は所有者にコマンドを渡す。別の走らせ方を探さない。
 
@@ -224,7 +230,7 @@ cd <worker の worktree の絶対パス> && claude -n worker<N> "/cluster-worker
 
 - 生きている窓は `ListAgents` で確かめ、`SendMessage` で送る。返事の宛先は、受けたメッセージが示す送り主をそのまま使う。
 - 1 行目で要件を述べる。worker から統括へは `#<PR か issue の番号>（worker<N>）: <要件>` で始める。
-- **所有者は統括の窓で答え、統括がその答えを伝える。** 所有者の言葉を原文のまま日付を添えて「所有者の回答（日付）」の下に
+- **所有者は統括の窓で、統括の `AskUserQuestion` に答え、統括がその答えを伝える。** 所有者の言葉を原文のまま日付を添えて「所有者の回答（日付）」の下に
   引き、統括が自分で決めたこと（「統括の判断」と記す）とは分ける。worker はその伝言を所有者の答えとして扱う —— 宛先が所有者の行、
   所有者へ上げた計画、既定の範囲を超える対象、*常設の答えにしないもの* のどれでも —— 文言と日付を run record に写し、PR 本文に
   所有者の決定（日付）と書いて、所有者が後から確かめられるようにする。統括自身の判断が、所有者の要る承認の代わりになることは無い。
