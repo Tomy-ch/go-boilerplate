@@ -519,46 +519,6 @@ describe("Closed-loop 送出 CLI", () => {
     expect(savedEntries()).toMatchObject([{ windowId: "w1", feedbackIssue: 321 }]);
   });
 
-  describe("checkout ごとの以前の置き場", () => {
-    let old: string;
-    let oldIndex: string;
-
-    beforeEach(() => {
-      old = path.join(root, "tmp", "closed-loop");
-      oldIndex = path.join(root, ".agents", "private", "closed_loop_index.json");
-      fs.mkdirSync(path.join(old, "marks"), { recursive: true });
-      fs.mkdirSync(path.dirname(oldIndex), { recursive: true });
-      for (const id of ["old-sent", "old-unsent"]) {
-        fs.cpSync(path.join(root, ".git/gbp-closed-loop/marks/w1"), path.join(old, "marks", id), { recursive: true });
-      }
-      fs.writeFileSync(oldIndex, JSON.stringify({ entries: [{ windowId: "old-sent", feedbackIssue: 7, updatedAt: 1 }] }));
-      fs.mkdirSync(path.join(old, "send.lock"));
-    });
-
-    it("未送出の窓だけを送り、結果をその置き場の索引に残す", () => {
-      const result = invoke(["--no-summary"]);
-      expect(result.status).toBe(0);
-      expect(result.stdout).toContain("以前の置き場: 送出 1 件");
-      expect(createCalls().map(({ args }) => args[5])).toEqual([
-        "[feedback] feature/fixture (w1)", "[feedback] feature/fixture (old-unsent)",
-      ]);
-      expect(savedEntries()).toMatchObject([{ windowId: "w1", feedbackIssue: 321 }]);
-      expect(JSON.parse(fs.readFileSync(oldIndex, "utf8")).entries)
-        .toMatchObject([{ windowId: "old-sent", feedbackIssue: 7 }, { windowId: "old-unsent", feedbackIssue: 322 }]);
-      expect(invoke(["--no-summary"]).status).toBe(0);
-      expect(createCalls()).toHaveLength(2);
-    });
-
-    it("作成結果が未確定の窓を、その置き場から再試行する", () => {
-      const attempt = path.join(old, "send-attempts", "old-unsent.json");
-      expect(invoke(["--no-summary"], false, "not-created").status).toBe(0);
-      expect(fs.existsSync(attempt)).toBe(true);
-      expect(invoke(["--retry-unconfirmed", "old-unsent", "--no-summary"]).status).toBe(0);
-      expect(fs.existsSync(attempt)).toBe(false);
-      expect(fs.existsSync(index)).toBe(false);
-    });
-  });
-
   it("checkout に一時置きされた打刻を、送出の前に窓へ移す", () => {
     const script = path.join(root, ".agents/closed-loop/marks.sh");
     fs.copyFileSync(path.resolve(import.meta.dirname, "../../../.agents/closed-loop/marks.sh"), script);

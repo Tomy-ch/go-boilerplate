@@ -86,6 +86,9 @@ wait-to-work comparison uses only observed work intervals ending at or before PR
 zero for a negative work interval. Observations require both a pre-PR work interval and a merge
 wait to enter the comparison. A negative merge wait cannot qualify as longer than the work.
 
+The merge wait comes from the pull request's creation and merge times on GitHub. A window without a
+single matching pull request, or whose pull request has not merged, has no merge wait.
+
 The order can differ in a valid workflow. A review of uncommitted changes may start before the
 first commit. An implementation review may also start after the pull request opens. Either case
 can produce a negative interval under the declared order.
@@ -185,14 +188,19 @@ to prevent: an environment that only grows.
 
 **A completed Feedback Issue marks an improvement as landed.** That can be the original Issue or a
 completed integration Issue with references to the original observations. The integration close date
-is the landing date. Duplicate closures and reopened Issues provide no landing date.
+is the landing date. Issues closed for any other reason are not landings; the report counts them
+separately. If a closed Issue has no close reason, the report fails instead of guessing.
 
-An explicit classification on the integration Issue counts when a referenced observation supports the
-same classification. Older integration Issues can inherit a single classification when every source
-has it and each source belongs to only one integration Issue in the reporting scope. Fourteen days
-after landing, the weekly report lists later original observations with the same classification.
-Whether the improvement worked, and whether to keep, simplify or revert it, stays with the people in
-the retrospective.
+Consolidation gives every integration Issue at least one classification that its sources support,
+and creates none without one. Recurrence is compared per classification, so an Issue with two
+classifications counts under both. Older completed integration Issues without a classification
+cannot be compared until a person adds one, and the report shows how many there are. An added
+classification counts only when at least one of the original Issues has the same classification.
+
+The report compares the fourteen days after landing. Until they have passed, the result is
+undetermined. Original observations with the same classification count as recurrences in that period
+however they were closed. Later ones appear in a separate column. Whether the improvement worked,
+and whether to keep, simplify or revert it, stays with the people in the retrospective.
 
 By default, the weekly report covers the latest completed Monday-to-Sunday week in JST. A scheduled
 run that starts late, or a manual run later in the week, therefore covers the same week. With only a

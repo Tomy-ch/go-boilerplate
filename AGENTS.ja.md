@@ -364,7 +364,7 @@ URLs" 参照）。commit / compare / blob / release の URL はクロスリフ�
 これは「ノイズが多そうか」を判断する話ではなく既定です。そうしなければコマンドの出力が全文
 あなたのコンテキストへ読み込まれ、しかも*失敗した*コマンドは残りを取り戻すファイルを渡されない
 まま抜粋されます。切り落とされるのは、まさにそれを実行した目的である診断です。**例外は閉じた
-一覧です。** 出力そのものが答えであるターゲット（`help` / `load-status` / `base-branch`）と、
+一覧です。** 出力そのものが答えであるターゲット（`help` / `load-status` / `base-branch` / `graphify-query`）と、
 完了しないためバッファに吸われて呼び出し側が待ち続けるターゲット（`serve` / `worker` /
 `outbox-relay`）だけです。規約と `make clean-ai-logs` は `.makefiles/README.md` にあります。
 
@@ -413,7 +413,7 @@ Git:
 ```bash
 GRAPHIFY="${XDG_CACHE_HOME:-$HOME/.cache}/go-boilerplate/graphify/bin/graphify"   # 固定版。bootstrap が作る venv
 node .claude/scripts/graph-affected.ts <symbol> --depth 2   # 影響範囲・呼び出し元の逆引き
-"$GRAPHIFY" query "<question>" --budget 8000
+make graphify-query Q="<question>"        # 固定版で問う。鮮度は stderr
 "$GRAPHIFY" path "<A>" "<B>"      # 2 ノード間の最短経路
 "$GRAPHIFY" explain "<node>"      # ノードと隣接の平易な説明
 make graphify-update              # グラフを現在のコードへ更新（コンテナ内、固定版）

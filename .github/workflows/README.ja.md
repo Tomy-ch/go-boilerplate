@@ -552,7 +552,7 @@ Claude は `CLAUDE_CODE_TOKEN` が無ければ静かにスキップする。派�
 
 |ワークフロー|ファイル|トリガー|説明|
 |---|---|---|---|
-|Closed Loop Weekly|`closed-loop-weekly.yaml`|週次、または期間を指定した手動実行|期間内の Feedback Issue を集め、分類ラベルでまとめ、クラスタごとにスコアを付けて run summary へ出す。モデルを呼ばず、セッションの記録も読まない — 数字は Issue が既に持つ観測ブロックとラベルから数える。ラベルと、表示する改善案は、送出時にモデルが書いたものである場合がある|
+|Closed Loop Weekly|`closed-loop-weekly.yaml`|週次、または期間を指定した手動実行|期間内の Feedback Issue を集め、分類ラベルでまとめ、クラスタごとにスコアを付けて run summary へ出す。モデルを呼ばず、セッションの記録も読まない — 数字は Issue が既に持つ観測ブロック、ラベル、閉じた理由から数え、merge 待ちは PR の作成と merge の時刻から求める。job が PR も読むのはこのためである。PR の時刻を読めなければ、待ちを表示せず、読めなかったと報告する。ラベルと、表示する改善案は、送出時か統合時にモデルが書いたものである場合がある|
 
 `make closed-loop-weekly` に委ねず定期実行にしているのは、効果の測り直しが
 [ADR-0008](../../docs/adr/0008-agent-environment-alignment.ja.md) がループの条件として置いた段であり、
