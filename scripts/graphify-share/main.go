@@ -325,7 +325,7 @@ func graphifyVersion(run commandRunner, lockPath string) (string, error) {
 	locked := string(match[1])
 	out, err := run("graphify", "--version")
 	if err != nil {
-		return "", xerrors.Wrap(errGraphifyVersion, "graphify --version を実行できません")
+		return "", xerrors.Wrap(errGraphifyVersion, fmt.Sprintf("graphify --version を実行できません: %v: %s", err, strings.TrimSpace(out)))
 	}
 	installed, found := strings.CutPrefix(strings.TrimSpace(out), "graphify ")
 	if !found || installed != locked {

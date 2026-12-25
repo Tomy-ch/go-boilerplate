@@ -209,14 +209,8 @@ func validateDownloadedArtifact(dir, artifactName, repo string, candidate artifa
 	if err != nil || !provenanceInfo.Mode().IsRegular() {
 		return shareProvenance{}, xerrors.Wrap(errArtifactInvalid, provenanceArtifactFile)
 	}
-	var format struct {
-		Version int `json:"version"`
-	}
-	if err := decodeArtifactFile(root, provenanceArtifactFile, &format); err != nil {
+	if err := checkProvenanceKeys(root); err != nil {
 		return shareProvenance{}, err
-	}
-	if format.Version > provenanceVersion {
-		return shareProvenance{}, xerrors.Wrap(errArtifactVersion, "version "+strconv.Itoa(format.Version))
 	}
 	var provenance shareProvenance
 	if err := decodeArtifactFile(root, provenanceArtifactFile, &provenance); err != nil {
@@ -240,6 +234,25 @@ func validateDownloadedArtifact(dir, artifactName, repo string, candidate artifa
 	}
 
 	return provenance, nil
+}
+
+func checkProvenanceKeys(root *os.Root) error {
+	var keys struct {
+		Version                int             `json:"version"`
+		PromptPin              json.RawMessage `json:"promptPin"`
+		SemanticCommit         json.RawMessage `json:"semanticCommit"`
+		SemanticDiffBaseCommit json.RawMessage `json:"semanticDiffBaseCommit"`
+	}
+	if err := decodeArtifactFile(root, provenanceArtifactFile, &keys); err != nil {
+		return err
+	}
+	if keys.Version > provenanceVersion {
+		return xerrors.Wrap(errArtifactVersion, "version "+strconv.Itoa(keys.Version))
+	}
+	if keys.Version == provenanceVersion && (keys.PromptPin == nil || keys.SemanticCommit == nil || keys.SemanticDiffBaseCommit == nil) {
+		return xerrors.Wrap(errArtifactInvalid, "意味の層の欄がありません")
+	}
+	return nil
 }
 
 func validProvenanceFormat(p shareProvenance) bool {

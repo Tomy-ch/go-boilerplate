@@ -165,6 +165,12 @@ function isAncestor(ancestor: string, descendant: string): boolean | undefined {
   return status === 1 ? false : undefined;
 }
 
+function hasFullHistory(): boolean {
+  const { status, stdout } = spawnSync("git", ["rev-parse", "--is-shallow-repository"], { encoding: "utf8" });
+
+  return status === 0 && stdout.trim() === "false";
+}
+
 function compareWithHead(source: string | undefined, head: string): string {
   if (source === undefined || !COMMIT_ID.test(head)) return "不明";
   if (source === head) return "一致";
@@ -175,7 +181,8 @@ function compareWithHead(source: string | undefined, head: string): string {
 
   const ahead = isAncestor(head, source);
   if (ahead === undefined) return "不明";
-  return ahead ? "先行" : "分岐";
+  if (ahead) return "先行";
+  return hasFullHistory() ? "分岐" : "不明";
 }
 
 function reportFreshness(source: string | undefined): void {

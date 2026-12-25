@@ -40,9 +40,16 @@ func graphFreshness(run commandRunner, graphCommit string) (string, string) {
 		return head, freshnessUnknown
 	case ahead:
 		return head, freshnessAhead
+	case !hasFullHistory(run):
+		return head, freshnessUnknown
 	default:
 		return head, freshnessDiverged
 	}
+}
+
+func hasFullHistory(run commandRunner) bool {
+	out, err := run("git", "rev-parse", "--is-shallow-repository")
+	return err == nil && strings.TrimSpace(out) == "false"
 }
 
 func isAncestor(run commandRunner, ancestor, descendant string) (bool, bool) {
