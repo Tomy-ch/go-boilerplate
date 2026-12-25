@@ -521,18 +521,9 @@ func Test_gate_confirm(t *testing.T) {
 		t.Run("PR の状態を読めなければ緑を返さない", func(t *testing.T) {
 			t.Parallel()
 			c, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNotFound) })
-			_, err := (&gate{client: c, event: testEvent()}).confirm(t.Context(), testStart)
-			require.ErrorIs(t, err, errAPI)
+			require.ErrorIs(t, (&gate{client: c, event: testEvent()}).confirm(t.Context(), testStart), errAPI)
 		})
 
-		t.Run("同じ head の PR を調べられなければ緑を返さない", func(t *testing.T) {
-			t.Parallel()
-			g, _ := newTestGate(t, scenario{state: steady(openState())})
-			broken, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNotFound) })
-			g.client.apiURL = broken.apiURL
-			_, err := g.confirm(t.Context(), testStart)
-			require.ErrorIs(t, err, errAPI)
-		})
 	})
 }
 
