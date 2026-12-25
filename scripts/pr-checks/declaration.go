@@ -10,22 +10,24 @@ import (
 var workflowFileRe = regexp.MustCompile(`^[A-Za-z0-9._-]+\.ya?ml$`)
 
 type declaredCheck struct {
-	Name      string   `json:"name"`
-	Workflow  string   `json:"workflow"`
-	Paths     []string `json:"paths"`
-	Branches  []string `json:"branches"`
-	Always    *string  `json:"always"`
-	Removable *string  `json:"removable"`
+	Name              string   `json:"name"`
+	Workflow          string   `json:"workflow"`
+	Paths             []string `json:"paths"`
+	Branches          []string `json:"branches"`
+	Always            *string  `json:"always"`
+	Removable         *string  `json:"removable"`
+	SkipUnfilteredRun *string  `json:"skipUnfilteredRun"`
 }
 
 type prCheck struct {
-	name      string
-	paths     []string
-	branches  []string
-	always    string
-	removable string
-	watched   filter
-	targets   filter
+	name              string
+	paths             []string
+	branches          []string
+	always            string
+	removable         string
+	watched           filter
+	targets           filter
+	skipUnfilteredRun string
 }
 
 type declarations struct {
@@ -75,13 +77,20 @@ func (d declaredCheck) read() (*prCheck, error) {
 	if err != nil {
 		return nil, err
 	}
+	skipUnfilteredRun, err := readReason("skipUnfilteredRun", d.SkipUnfilteredRun)
+	if err != nil {
+		return nil, err
+	}
 	if err := inspectList("paths", d.Paths); err != nil {
 		return nil, err
 	}
 	if err := inspectList("branches", d.Branches); err != nil {
 		return nil, err
 	}
-	return &prCheck{name: d.Name, paths: d.Paths, branches: d.Branches, always: always, removable: removable}, nil
+	return &prCheck{
+		name: d.Name, paths: d.Paths, branches: d.Branches, always: always, removable: removable,
+		skipUnfilteredRun: skipUnfilteredRun,
+	}, nil
 }
 
 func readReason(key string, value *string) (string, error) {

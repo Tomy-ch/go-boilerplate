@@ -43,7 +43,7 @@ func Test_parseDeclarations(t *testing.T) {
 
 		t.Run("値が null のキーは、書いていないのと同じに読む", func(t *testing.T) {
 			t.Parallel()
-			withNull := `{"name": "a", "workflow": "a.yaml", "always": "x", "paths": null, "branches": null, "removable": null}`
+			withNull := `{"name": "a", "workflow": "a.yaml", "always": "x", "paths": null, "branches": null, "removable": null, "skipUnfilteredRun": null}`
 			got, err := parseDeclarations(declare(withNull))
 			require.NoError(t, err)
 			assert.Equal(t, mustParse(t, alwaysA), got)
@@ -137,6 +137,7 @@ func Test_declaredCheck_read(t *testing.T) {
 	t.Parallel()
 
 	reason := "理由"
+	skipReason := "外す理由"
 	blank := " "
 
 	t.Run("正常系", func(t *testing.T) {
@@ -146,10 +147,12 @@ func Test_declaredCheck_read(t *testing.T) {
 			t.Parallel()
 			got, err := declaredCheck{
 				Name: "検査", Workflow: "a.yaml", Paths: []string{"a"}, Branches: []string{"b"}, Removable: &reason,
+				SkipUnfilteredRun: &skipReason,
 			}.read()
 			require.NoError(t, err)
 			assert.Equal(t, &prCheck{
 				name: "検査", paths: []string{"a"}, branches: []string{"b"}, removable: "理由",
+				skipUnfilteredRun: "外す理由",
 			}, got)
 		})
 	})
@@ -174,7 +177,7 @@ func Test_declaredCheck_read(t *testing.T) {
 			assert.Contains(t, err.Error(), "name")
 		})
 
-		t.Run("理由の無い always と removable を弾く", func(t *testing.T) {
+		t.Run("理由の無い always と removable と skipUnfilteredRun を弾く", func(t *testing.T) {
 			t.Parallel()
 			_, err := declaredCheck{Name: "a", Workflow: "a.yaml", Always: &blank}.read()
 			require.ErrorIs(t, err, errSyntax)
@@ -182,6 +185,9 @@ func Test_declaredCheck_read(t *testing.T) {
 			_, err = declaredCheck{Name: "a", Workflow: "a.yaml", Always: &reason, Removable: &blank}.read()
 			require.ErrorIs(t, err, errSyntax)
 			assert.Contains(t, err.Error(), "removable")
+			_, err = declaredCheck{Name: "a", Workflow: "a.yaml", Always: &reason, SkipUnfilteredRun: &blank}.read()
+			require.ErrorIs(t, err, errSyntax)
+			assert.Contains(t, err.Error(), "skipUnfilteredRun")
 		})
 
 		t.Run("空の paths と branches を弾く", func(t *testing.T) {

@@ -32,6 +32,7 @@
 | `branches` | ベースがこれらのブランチのときだけ起動する。`paths` と併用できる |
 | `always` | すべての pull request で起動する。値はその理由で、`paths` や `branches` とは併用できない |
 | `removable` | workflow の削除を pull request 1 本で済ませてよい。値はその理由。base ブランチに入ってから効力を持つ |
+| `skipUnfilteredRun` | [昇格の前の絞らない実行](#昇格の前の絞らない実行)から外す。値はその理由 |
 
 検査を足すときは、空の `pull_request:` キーを持つ workflow を書き、エントリを足して `make pr-checks-apply` を実行します。外すときは workflow とエントリを一緒に消します。ただし CI Gate は、base がその検査にすでに `removable` の印を付けていない限り、その pull request を落とします。そのため、ほかの検査の削除と改名には 2 本要ります。1 本目で `removable` を足し、2 本目で workflow を消します。`release/*` か `hotfix/*` から `develop`、`staging`、`production` への昇格では、落とさずに警告します。新しいプロジェクトが初期設定で外すと見込まれる検査には、最初から印が付いています。
 
@@ -40,6 +41,7 @@
 - workflow 自身のファイルに当たらない `paths`、または `setup-mise` を使うのに mise の設定に当たらない `paths`
 - `types` や `paths-ignore` など、`pull_request` の下のほかのキー
 - 同じ pull request の古い run を取り消さない `concurrency`
+- `workflow_dispatch` の無い workflow。エントリに `skipUnfilteredRun` があれば除く
 - 知らないキー、重複したキー、空の配列、空の理由
 
 検査の入口のファイルと判定の本体が分かれているとき（`scripts/lib/` など）は、両方を `paths` に入れます。入れないと、本体を変えても検査が起動しません。
@@ -396,6 +398,19 @@ mise はそれ自体には届きます（`dotnet:` バックエンドが NuGet �
 | `osv-release-gate.yaml` | HIGH / CRITICAL 判定の OSV finding（修正版の有無を問わない）と、判定を持たないが修正版が存在する finding |
 
 OSV ゲートの深刻度は advisory 自身の評価を使い、無ければ osv-scanner がグループ単位で集約する CVSS スコアへフォールバックします。Go 脆弱性データベース由来の advisory はそのどちらも公開しないため HIGH 閾値では測れず、修正版が存在する場合にのみゲート対象とします。評価もできず更新もできない advisory が、昇格のたびに恒久的な赤を生むのを避けるためです。両ゲートとも意図的に `paths` フィルタを持ちません。昇格 PR はマニフェストを一切変更しないことが多く、required check はまず実行されなければブロックできないからです。
+
+#### 昇格の前の絞らない実行
+
+CI Gate が待つのは `paths` に当たった検査だけです。`paths` が狭すぎると、壊れた検査が気づかれないまま通ります。昇格の前に、リリース線の先端で、検査をこの絞り込みなしで走らせます。
+
+1. 線への merge を止めます。結果が有効なのは、走らせたコミットだけです。
+2. 線（`release/*` か `hotfix/*`）を `origin` と同じコミットで checkout し、`make line-checks-start` を実行します。[`checks.json`](../settings/checks.json) で `skipUnfilteredRun` の無い検査を、`workflow_dispatch` と自分の `gh` の認証で、すべて起こします。
+3. 約 20 分後に `make line-checks` を実行します。検査ごとの結果と、外した検査の理由を並べます。対象の検査がそのコミットですべて成功していなければ失敗します。
+4. ダウンロードの失敗のように欠陥ではない失敗なら、`make line-checks-start` をもう一度実行します。成功した検査と実行中の検査は飛ばします。GitHub の回数の制限で途中で止まったときは、起こしていない検査を名指しするので、少し待ってからもう一度実行します。
+
+この実行を必須にする仕組みは無く、結果が merge を止めることもありません。線を昇格させる人が判断します。検査は一度に起こすので、同じアカウントのほかの CI が、runner の空きを 5〜10 分ほど待つことがあります。
+
+次のどれかに当たる検査には、`skipUnfilteredRun` を付けます。結果がリポジトリの中身だけでは決まらない検査（脆弱性のデータベースなど外の情報を読むか、pull request と base の差分を見る）、所見が出ても失敗しない検査、手で起こすと別のことをする検査です。`trivy-config` は例外です。実行のたびに規則を取得するので、ここを何も変えていなくても上流の規則で赤くなり得ますが、Dockerfile の設定の不備を止める検査なので対象に残します。GitHub は、一部の job や step が飛んでも run を成功と報告します。そのため、`workflow_dispatch` では本体の step が飛ぶ検査を新しく足すときも、このキーが要ります。
 
 #### required check は全 pull request で報告される
 

@@ -14,8 +14,8 @@ const (
 	errWD checkError = "getwd failed"
 
 	testDeclaration = `{"checks": [{"name": "a", "workflow": "a.yaml", "paths": [".github/workflows/a.yaml"]}]}`
-	syncedWorkflow  = runNameLine + "\non:\n  pull_request:\n    paths:\n      - '.github/workflows/a.yaml'\n\n" + testConcurrency
-	driftedWorkflow = "on:\n  pull_request:\n    paths:\n      - 'go.mod'\n\n" + testConcurrency
+	syncedWorkflow  = runNameLine + "\non:\n  pull_request:\n    paths:\n      - '.github/workflows/a.yaml'\n  workflow_dispatch:\n\n" + testConcurrency
+	driftedWorkflow = "on:\n  pull_request:\n    paths:\n      - 'go.mod'\n  workflow_dispatch:\n\n" + testConcurrency
 )
 
 func newTestRepo(t *testing.T, declaration string, workflows map[string]string) string {
@@ -170,6 +170,15 @@ func Test_applyOrCheck(t *testing.T) {
 			require.ErrorIs(t, err, errDrift)
 			assert.Contains(t, err.Error(), "a.yaml")
 			assert.Equal(t, driftedWorkflow, readWorkflow(t, root))
+		})
+
+		t.Run("起動口も外す理由も無い検査は check も apply も弾き、何も書かない", func(t *testing.T) {
+			t.Parallel()
+			prOnly := strings.Replace(driftedWorkflow, "  workflow_dispatch:\n", "", 1)
+			root := newTestRepo(t, testDeclaration, map[string]string{"a.yaml": prOnly})
+			require.ErrorIs(t, applyOrCheck(root, true), errNotDispatchable)
+			require.ErrorIs(t, applyOrCheck(root, false), errNotDispatchable)
+			assert.Equal(t, prOnly, readWorkflow(t, root))
 		})
 
 		t.Run("ほかに違反があれば apply は何も書かない", func(t *testing.T) {

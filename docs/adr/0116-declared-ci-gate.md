@@ -83,8 +83,9 @@ which changes the base when the branch of a merged parent is deleted.
 
 ### What the gate does not catch
 
-- **A declaration that is too narrow.** The gate waits for what is declared, and nothing runs
-  every check against the release line afterwards.
+- **A declaration that is too narrow.** The gate waits for what is declared. The checks whose
+  result depends only on the tree can be run without the path filter by hand before a promotion,
+  but nothing requires that run.
 - **A pull request that changes the gate.** The workflow and its code come from the pull request.
 - **A removal that reached a release branch without the gate.** A direct push, or a merge made
   while the `ci-gate` requirement was lifted, is not stopped at the promotion either. The warning

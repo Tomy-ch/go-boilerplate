@@ -57,6 +57,7 @@
       "name": "bearer",
       "workflow": "bearer.yaml",
       "removable": "ライセンスの条件が合わない利用先は、手順に沿って手で外す",
+      "skipUnfilteredRun": "所見が出ても失敗しない",
       "paths": [
         ".github/actions/setup-mise/**",
         "mise.toml",
@@ -70,6 +71,7 @@
     {
       "name": "capability-diff",
       "workflow": "capability-diff.yaml",
+      "skipUnfilteredRun": "pull request の base との差分を見る",
       "paths": [
         ".github/actions/setup-mise/**",
         "mise.toml",
@@ -82,6 +84,7 @@
     {
       "name": "checkov",
       "workflow": "checkov.yaml",
+      "skipUnfilteredRun": "所見が出ても失敗しない",
       "paths": [
         ".github/workflows/*.yaml",
         ".github/workflows/*.yml",
@@ -95,6 +98,7 @@
       "name": "code-ql",
       "workflow": "code-ql.yaml",
       "removable": "make setup-remove-licensed-scanners が外す",
+      "skipUnfilteredRun": "所見が出ても失敗しない",
       "paths": [
         ".github/workflows/code-ql.yaml",
         ".github/codeql/**",
@@ -114,7 +118,8 @@
     {
       "name": "commitlint",
       "workflow": "commitlint.yaml",
-      "always": "検査の対象はコミットの文面で、どのパスの変更にも付いてくる"
+      "always": "検査の対象はコミットの文面で、どのパスの変更にも付いてくる",
+      "skipUnfilteredRun": "pull request のコミットの範囲を見る"
     },
     {
       "name": "compose-lint",
@@ -130,6 +135,7 @@
     {
       "name": "dependency-review",
       "workflow": "dependency-review.yaml",
+      "skipUnfilteredRun": "pull request の差分だけを見る",
       "paths": [
         ".github/workflows/*.yaml",
         ".github/workflows/*.yml",
@@ -169,7 +175,8 @@
     {
       "name": "devskim",
       "workflow": "devskim.yaml",
-      "always": "どの言語のファイルも 1 つの規則で読むので、どの変更でも結果が変わり得る"
+      "always": "どの言語のファイルも 1 つの規則で読むので、どの変更でも結果が変わり得る",
+      "skipUnfilteredRun": "所見が出ても失敗しない"
     },
     {
       "name": "doc-language-removal-check",
@@ -226,6 +233,7 @@
     {
       "name": "eslint",
       "workflow": "eslint.yaml",
+      "skipUnfilteredRun": "所見が出ても失敗しない",
       "paths": [
         ".github/actions/setup-mise/**",
         "mise.toml",
@@ -296,6 +304,7 @@
     {
       "name": "go-cooldown",
       "workflow": "go-cooldown.yaml",
+      "skipUnfilteredRun": "公開からの日数で結果が変わる",
       "paths": [
         "go.mod",
         "go.sum",
@@ -366,6 +375,7 @@
     {
       "name": "grype",
       "workflow": "grype.yaml",
+      "skipUnfilteredRun": "脆弱性のデータベースが変わると結果も変わる",
       "paths": [
         ".github/actions/setup-mise/**",
         "mise.toml",
@@ -381,6 +391,7 @@
     {
       "name": "image-scan",
       "workflow": "image-scan.yaml",
+      "skipUnfilteredRun": "手動で起こすと、合否を決める step が飛ぶ",
       "branches": [
         "production",
         "staging",
@@ -489,6 +500,7 @@
     {
       "name": "opengrep",
       "workflow": "opengrep.yaml",
+      "skipUnfilteredRun": "実行のたびに外から取る規則で結果が変わる",
       "paths": [
         ".github/actions/setup-mise/**",
         ".github/workflows/opengrep.yaml",
@@ -514,6 +526,7 @@
     {
       "name": "osv-release-gate",
       "workflow": "osv-release-gate.yaml",
+      "skipUnfilteredRun": "脆弱性のデータベースが変わると結果も変わる",
       "branches": [
         "develop",
         "staging",
@@ -523,6 +536,7 @@
     {
       "name": "osv-scanner",
       "workflow": "osv-scanner.yaml",
+      "skipUnfilteredRun": "脆弱性のデータベースが変わると結果も変わる",
       "paths": [
         ".github/actions/setup-mise/**",
         "mise.toml",
@@ -584,6 +598,7 @@
     {
       "name": "pinned-dependency-updates",
       "workflow": "pinned-dependency-updates.yaml",
+      "skipUnfilteredRun": "手動で起こすと、更新の候補を調べる別の処理になる",
       "paths": [
         ".github/workflows/pinned-dependency-updates.yaml",
         "scripts/pinned-updates/**"
@@ -592,6 +607,7 @@
     {
       "name": "pnpm-cooldown",
       "workflow": "pnpm-cooldown.yaml",
+      "skipUnfilteredRun": "公開からの日数で結果が変わる",
       "paths": [
         "**/pnpm-workspace.yaml",
         "**/pnpm-lock.yaml",
@@ -668,7 +684,8 @@
     {
       "name": "secret-scan",
       "workflow": "secret-scan.yaml",
-      "always": "秘密情報はどのファイルにも混ざり得る"
+      "always": "秘密情報はどのファイルにも混ざり得る",
+      "skipUnfilteredRun": "手動で起こすと、全ブランチの履歴を見る別の検査になる"
     },
     {
       "name": "setup-scripts-check",
@@ -680,6 +697,7 @@
       "name": "sonarqube",
       "workflow": "sonarqube.yaml",
       "removable": "make setup-remove-licensed-scanners が外す",
+      "skipUnfilteredRun": "外の解析サービスと pull request の番号に依る",
       "paths": [
         ".github/workflows/sonarqube.yaml",
         "sonar-project.properties",
@@ -734,6 +752,7 @@
     {
       "name": "tool-cooldown",
       "workflow": "tool-cooldown.yaml",
+      "skipUnfilteredRun": "公開からの日数で結果が変わる",
       "paths": [
         ".github/actions/setup-mise/**",
         "mise.toml",
@@ -761,6 +780,7 @@
     {
       "name": "trivy-fs",
       "workflow": "trivy-fs.yaml",
+      "skipUnfilteredRun": "脆弱性のデータベースが変わると結果も変わる",
       "paths": [
         ".github/actions/setup-mise/**",
         "mise.toml",
@@ -775,6 +795,7 @@
     {
       "name": "trivy-release-gate",
       "workflow": "trivy-release-gate.yaml",
+      "skipUnfilteredRun": "脆弱性のデータベースが変わると結果も変わる",
       "branches": [
         "develop",
         "staging",
@@ -784,11 +805,13 @@
     {
       "name": "trufflehog",
       "workflow": "trufflehog.yaml",
-      "always": "秘密情報はどのファイルにも混ざり得る"
+      "always": "秘密情報はどのファイルにも混ざり得る",
+      "skipUnfilteredRun": "秘密情報の発行元への問い合わせで結果が変わる"
     },
     {
       "name": "vulnerability-check",
       "workflow": "vulnerability-check.yaml",
+      "skipUnfilteredRun": "脆弱性のデータベースが変わると結果も変わる",
       "paths": [
         ".github/actions/setup-mise/**",
         "mise.toml",
@@ -846,6 +869,7 @@
       "name": "zap-api-scan",
       "workflow": "zap-api-scan.yaml",
       "removable": "DAST を使わない利用先は、手順に沿って手で外す",
+      "skipUnfilteredRun": "所見が出ても失敗しない",
       "paths": [
         ".github/workflows/zap-api-scan.yaml",
         ".github/zap/**"
@@ -854,6 +878,7 @@
     {
       "name": "zizmor",
       "workflow": "zizmor.yaml",
+      "skipUnfilteredRun": "オンラインの監査を含み、外の状態で結果が変わる",
       "paths": [
         ".github/workflows/*.yaml",
         ".github/workflows/*.yml",
