@@ -45,6 +45,7 @@ jobs:
     permissions:
       contents: read
       issues: read
+      pull-requests: read
 
     steps:
       - name: Harden the runner
