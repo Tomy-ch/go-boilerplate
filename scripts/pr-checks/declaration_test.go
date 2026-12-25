@@ -11,7 +11,6 @@ import (
 
 const alwaysA = `{"name": "a", "workflow": "a.yaml", "always": "x"}`
 
-// declare は、検査の宣言を並べた checks.json の中身を作ります。
 func declare(checks ...string) string {
 	return `{"checks": [` + strings.Join(checks, ", ") + `]}`
 }
@@ -147,12 +146,12 @@ func Test_declaredCheck_read(t *testing.T) {
 			t.Parallel()
 			got, err := declaredCheck{
 				Name: "検査", Workflow: "a.yaml", Paths: []string{"a"}, Branches: []string{"b"}, Removable: &reason,
-				Absent: map[string]string{"a": reason}, Skips: map[string]string{"scan": reason},
+				AbsentPaths: map[string]string{"a": reason}, SkippableJobs: map[string]string{"scan": reason},
 			}.read()
 			require.NoError(t, err)
 			assert.Equal(t, &prCheck{
 				name: "検査", paths: []string{"a"}, branches: []string{"b"}, removable: "理由",
-				absent: map[string]string{"a": "理由"}, skips: map[string]string{"scan": "理由"},
+				absentPaths: map[string]string{"a": "理由"}, skippableJobs: map[string]string{"scan": "理由"},
 			}, got)
 		})
 	})
@@ -200,11 +199,11 @@ func Test_declaredCheck_read(t *testing.T) {
 		t.Run("理由の無い absentPaths と skippableJobs を弾く", func(t *testing.T) {
 			t.Parallel()
 			_, err := declaredCheck{
-				Name: "a", Workflow: "a.yaml", Paths: []string{"a"}, Absent: map[string]string{"a": blank},
+				Name: "a", Workflow: "a.yaml", Paths: []string{"a"}, AbsentPaths: map[string]string{"a": blank},
 			}.read()
 			require.ErrorIs(t, err, errSyntax)
 			assert.Contains(t, err.Error(), "absentPaths")
-			_, err = declaredCheck{Name: "a", Workflow: "a.yaml", Always: &reason, Skips: map[string]string{"scan": blank}}.read()
+			_, err = declaredCheck{Name: "a", Workflow: "a.yaml", Always: &reason, SkippableJobs: map[string]string{"scan": blank}}.read()
 			require.ErrorIs(t, err, errSyntax)
 			assert.Contains(t, err.Error(), "skippableJobs")
 		})
@@ -212,7 +211,7 @@ func Test_declaredCheck_read(t *testing.T) {
 		t.Run("paths に無い absentPaths を名指しで弾く", func(t *testing.T) {
 			t.Parallel()
 			_, err := declaredCheck{
-				Name: "a", Workflow: "a.yaml", Paths: []string{"a"}, Absent: map[string]string{"b.txt": reason},
+				Name: "a", Workflow: "a.yaml", Paths: []string{"a"}, AbsentPaths: map[string]string{"b.txt": reason},
 			}.read()
 			require.ErrorIs(t, err, errSyntax)
 			assert.Contains(t, err.Error(), "b.txt")
@@ -351,7 +350,7 @@ func Test_declarations_inspectPaths(t *testing.T) {
 	})
 }
 
-func Test_startsInTree(t *testing.T) {
+func Test_missingFrom(t *testing.T) {
 	t.Parallel()
 
 	root := fstest.MapFS{"docs/a.md": {}, "docs/adr/b.md": {}, "go.mod": {}}
@@ -361,17 +360,23 @@ func Test_startsInTree(t *testing.T) {
 
 		t.Run("記号の無い path は、その名前のファイルがあれば認める", func(t *testing.T) {
 			t.Parallel()
-			assert.True(t, startsInTree(root, "docs/a.md"))
-			assert.True(t, startsInTree(root, "go.mod"))
+			assert.Empty(t, missingFrom(root, "docs/a.md"))
+			assert.Empty(t, missingFrom(root, "go.mod"))
 		})
 
 		t.Run("パターンは、最初の記号より前のディレクトリがあれば認める", func(t *testing.T) {
 			t.Parallel()
-			assert.True(t, startsInTree(root, "docs/**"))
-			assert.True(t, startsInTree(root, "docs/adr/00*.md"))
-			assert.True(t, startsInTree(root, "docs/[ab].md"))
-			assert.True(t, startsInTree(root, "**.go"))
-			assert.True(t, startsInTree(root, "go*"))
+			assert.Empty(t, missingFrom(root, "docs/**"))
+			assert.Empty(t, missingFrom(root, "docs/adr/00*.md"))
+			assert.Empty(t, missingFrom(root, "docs/[ab].md"))
+			assert.Empty(t, missingFrom(root, "docs/a?.md"))
+			assert.Empty(t, missingFrom(root, "docs/a+.md"))
+		})
+
+		t.Run("ディレクトリの無いパターンは確かめられないので、認める", func(t *testing.T) {
+			t.Parallel()
+			assert.Empty(t, missingFrom(root, "**.go"))
+			assert.Empty(t, missingFrom(root, "gone*"))
 		})
 	})
 
@@ -380,16 +385,16 @@ func Test_startsInTree(t *testing.T) {
 
 		t.Run("無いファイルと、ファイルでなくディレクトリを指す path を認めない", func(t *testing.T) {
 			t.Parallel()
-			assert.False(t, startsInTree(root, "docs/gone.md"))
-			assert.False(t, startsInTree(root, "docs"))
-			assert.False(t, startsInTree(root, "/go.mod"))
+			assert.NotEmpty(t, missingFrom(root, "docs/gone.md"))
+			assert.NotEmpty(t, missingFrom(root, "docs"))
+			assert.NotEmpty(t, missingFrom(root, "/go.mod"))
 		})
 
 		t.Run("無いディレクトリと、ファイルの下から始まるパターンを認めない", func(t *testing.T) {
 			t.Parallel()
-			assert.False(t, startsInTree(root, "doc/**"))
-			assert.False(t, startsInTree(root, "docs/gone/*.md"))
-			assert.False(t, startsInTree(root, "go.mod/**"))
+			assert.NotEmpty(t, missingFrom(root, "doc/**"))
+			assert.Contains(t, missingFrom(root, "docs/gone/*.md"), "docs/gone")
+			assert.NotEmpty(t, missingFrom(root, "go.mod/**"))
 		})
 	})
 }

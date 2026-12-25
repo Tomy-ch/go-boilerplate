@@ -63,147 +63,162 @@ func Test_workflowSet_inspect(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("必ず走る job と、ほかの job の後にだけ動く定期実行の job を通す", func(t *testing.T) {
+		t.Run("必ず走る job だけの workflow を通す", func(t *testing.T) {
 			t.Parallel()
-			w := withJobs("a.yaml", "  scan:\n    runs-on: x\n  notify:\n    needs: scan\n"+scheduled)
-			assert.Empty(t, setOf(w).inspect(w, nil, nil))
+			w := withJobs("a.yaml", "  scan:\n    runs-on: x\n")
+			assert.Empty(t, setOf(w).inspect(w, nil))
 		})
 
-		t.Run("必ず走る job だけの workflow の呼び出しを通す", func(t *testing.T) {
-			t.Parallel()
-			w := withJobs("a.yaml", "  call:\n    uses: ./.github/workflows/b.yaml\n")
-			assert.Empty(t, setOf(w, withJobs("b.yaml", "  scan:\n    runs-on: x\n")).inspect(w, nil, nil))
-		})
-
-		t.Run("呼び出す workflow の飛ばされうる job は、呼び出す側の理由で通す", func(t *testing.T) {
+		t.Run("呼び出す workflow の飛ばされうる job は、呼び出す側の job の理由で通す", func(t *testing.T) {
 			t.Parallel()
 			w := withJobs("a.yaml", "  scan:\n    uses: ./.github/workflows/b.yaml\n")
-			assert.Empty(t, setOf(w, withJobs("b.yaml", "  deep:\n"+sometimes)).inspect(w, reason, nil))
+			assert.Empty(t, setOf(w, withJobs("b.yaml", "  deep:\n"+sometimes)).inspect(w, reason))
 		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("読めない workflow を弾く", func(t *testing.T) {
+		t.Run("飛ばされうる job を、原因と理由を書く場所を添えて返す", func(t *testing.T) {
 			t.Parallel()
-			w := newWorkflow("a.yaml", "on:\n  pull_request:\n")
-			problems := setOf(w).inspect(w, nil, nil)
+			w := withJobs("a.yaml", "  scan:\n"+sometimes)
+			problems := setOf(w).inspect(w, nil)
 			require.Len(t, problems, 1)
-			require.ErrorIs(t, problems[0], errJobForm)
+			require.ErrorIs(t, problems[0], errJobSkipped)
+			assert.Contains(t, problems[0].Error(), "a.yaml: scan: if: github.actor == 'x'")
+			assert.Contains(t, problems[0].Error(), "a.yaml の skippableJobs に scan の理由")
 		})
 
-		t.Run("失敗しても成功になる job は、skippableJobs に理由があっても弾く", func(t *testing.T) {
+		t.Run("失敗しても成功になる job は、呼び出し先にあっても、理由では通さない", func(t *testing.T) {
 			t.Parallel()
-			w := withJobs("a.yaml", "  scan:\n    continue-on-error: true\n"+sometimes)
-			problems := setOf(w).inspect(w, reason, nil)
+			tolerant := "  scan:\n    continue-on-error: true\n" + sometimes
+			w := withJobs("a.yaml", tolerant)
+			problems := setOf(w).inspect(w, reason)
 			require.Len(t, problems, 1)
 			require.ErrorIs(t, problems[0], errJobTolerant)
-			assert.Contains(t, problems[0].Error(), "a.yaml: scan")
+			w = withJobs("a.yaml", "  scan:\n    uses: ./.github/workflows/b.yaml\n")
+			problems = setOf(w, withJobs("b.yaml", tolerant)).inspect(w, reason)
+			require.Len(t, problems, 1)
+			require.ErrorIs(t, problems[0], errJobTolerant)
+			assert.Contains(t, problems[0].Error(), "b.yaml: scan")
 		})
 
-		t.Run("必ず走る job に残った skippableJobs を弾く", func(t *testing.T) {
+		t.Run("必ず走る job と無い job に書いた理由を、名前の順に弾く", func(t *testing.T) {
 			t.Parallel()
 			w := withJobs("a.yaml", "  scan:\n    runs-on: x\n")
-			problems := setOf(w).inspect(w, reason, nil)
-			require.Len(t, problems, 1)
+			problems := setOf(w).inspect(w, map[string]string{"scan": "x", "gone": "x"})
+			require.Len(t, problems, 2)
 			require.ErrorIs(t, problems[0], errSkipUnused)
+			assert.Contains(t, problems[0].Error(), "a.yaml: gone")
+			assert.Contains(t, problems[1].Error(), "a.yaml: scan")
 		})
 
-		t.Run("無い job を指す skippableJobs を弾く", func(t *testing.T) {
+		t.Run("読めない workflow では、理由が余っているとは言わない", func(t *testing.T) {
 			t.Parallel()
-			w := withJobs("a.yaml", "  build:\n    runs-on: x\n")
-			problems := setOf(w).inspect(w, reason, nil)
+			w := newWorkflow("a.yaml", "on:\n  pull_request:\n")
+			problems := setOf(w).inspect(w, reason)
 			require.Len(t, problems, 1)
-			require.ErrorIs(t, problems[0], errSkipUnused)
-			assert.Contains(t, problems[0].Error(), "scan")
+			require.ErrorIs(t, problems[0], errJobForm)
 		})
 	})
 }
 
-func Test_workflowSet_skipProblems(t *testing.T) {
+func Test_workflowSet_examine(t *testing.T) {
 	t.Parallel()
 
-	w := withJobs("a.yaml", "")
+	const callB = "    uses: ./.github/workflows/b.yaml\n"
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("飛ばされうる job だけを、原因とともに返す", func(t *testing.T) {
+			t.Parallel()
+			w := withJobs("a.yaml", "  build:\n    runs-on: x\n  scan:\n"+sometimes)
+			skippable, problems := setOf(w).examine(w, nil)
+			assert.Empty(t, problems)
+			assert.Equal(t, []skippableJob{{job: "scan", cause: "if: github.actor == 'x'"}}, skippable)
+		})
+
+		t.Run("pull request の外でだけ動く job は、呼び出し先も見ない", func(t *testing.T) {
+			t.Parallel()
+			w := withJobs("a.yaml", "  scan:\n    runs-on: x\n  notify:\n    needs: scan\n"+scheduled+callB)
+			skippable, problems := setOf(w, withJobs("b.yaml", "  deep:\n"+sometimes)).examine(w, nil)
+			assert.Empty(t, problems)
+			assert.Empty(t, skippable)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("互いに呼び出す workflow と、自分を呼び出す workflow を弾く", func(t *testing.T) {
+			t.Parallel()
+			w := withJobs("a.yaml", "  call:\n"+callB)
+			b := withJobs("b.yaml", "  back:\n    uses: ./.github/workflows/a.yaml\n")
+			_, problems := setOf(w, b).examine(w, nil)
+			require.Len(t, problems, 1)
+			require.ErrorIs(t, problems[0], errJobForm)
+			assert.Contains(t, problems[0].Error(), "b.yaml: back")
+			self := withJobs("b.yaml", "  call:\n"+callB)
+			_, problems = setOf(self).examine(self, nil)
+			require.Len(t, problems, 1)
+			require.ErrorIs(t, problems[0], errJobForm)
+		})
+	})
+}
+
+func Test_workflowSet_examineCall(t *testing.T) {
+	t.Parallel()
+
+	w := workflow{name: "a.yaml"}
 	callB := job{name: "call", calls: "./.github/workflows/b.yaml"}
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("pull request の外でだけ動く job は、呼び出し先も見ない", func(t *testing.T) {
+		t.Run("呼び出し先の job が必ず走るなら、何も返さない", func(t *testing.T) {
 			t.Parallel()
-			assert.Empty(t, setOf(w).skipProblems(w, callB, jobSkip{cause: "x", elsewhere: true}, nil))
+			skippable, problems := setOf(withJobs("b.yaml", "  deep:\n    runs-on: x\n")).examineCall(w, callB, nil)
+			assert.Empty(t, problems)
+			assert.Empty(t, skippable)
+		})
+
+		t.Run("呼び出し先の飛ばされうる job を、呼び出す側の job の名前で返す", func(t *testing.T) {
+			t.Parallel()
+			skippable, problems := setOf(withJobs("b.yaml", "  deep:\n"+sometimes)).examineCall(w, callB, nil)
+			assert.Empty(t, problems)
+			require.Len(t, skippable, 1)
+			assert.Equal(t, "call", skippable[0].job)
+			assert.Contains(t, skippable[0].cause, "b.yaml の deep: if:")
+		})
+
+		t.Run("別のリポジトリの workflow の呼び出しは、飛ばされうると数える", func(t *testing.T) {
+			t.Parallel()
+			call := job{name: "call", calls: "o/r/.github/workflows/b.yaml@v1"}
+			skippable, problems := setOf().examineCall(w, call, nil)
+			assert.Empty(t, problems)
+			require.Len(t, skippable, 1)
+			assert.Contains(t, skippable[0].cause, "o/r/")
 		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("飛ばされうる job を、原因と直し方を添えて返す", func(t *testing.T) {
+		t.Run("無い workflow の呼び出しを弾く", func(t *testing.T) {
 			t.Parallel()
-			problems := setOf(w).skipProblems(w, job{name: "scan"}, jobSkip{cause: "原因"}, nil)
-			require.Len(t, problems, 1)
-			require.ErrorIs(t, problems[0], errJobSkipped)
-			assert.Contains(t, problems[0].Error(), "a.yaml: scan: 原因")
-			assert.Contains(t, problems[0].Error(), "skippableJobs")
-		})
-
-		t.Run("呼び出し先の問題を、呼び出し先の名前で返す", func(t *testing.T) {
-			t.Parallel()
-			b := withJobs("b.yaml", "  deep:\n"+sometimes)
-			problems := setOf(w, b).skipProblems(w, callB, jobSkip{}, []string{"a.yaml"})
-			require.Len(t, problems, 1)
-			require.ErrorIs(t, problems[0], errJobSkipped)
-			assert.Contains(t, problems[0].Error(), "b.yaml: deep")
-		})
-
-		t.Run("別のリポジトリの workflow の呼び出しには理由を求める", func(t *testing.T) {
-			t.Parallel()
-			problems := setOf(w).skipProblems(w, job{name: "call", calls: "o/r/.github/workflows/b.yaml@v1"}, jobSkip{}, nil)
-			require.Len(t, problems, 1)
-			require.ErrorIs(t, problems[0], errJobSkipped)
-		})
-
-		t.Run("無い workflow の呼び出しと、呼び出しの循環を弾く", func(t *testing.T) {
-			t.Parallel()
-			problems := setOf(w).skipProblems(w, callB, jobSkip{}, nil)
+			_, problems := setOf().examineCall(w, callB, nil)
 			require.Len(t, problems, 1)
 			require.ErrorIs(t, problems[0], errJobForm)
-			problems = setOf(w, withJobs("b.yaml", "")).skipProblems(w, callB, jobSkip{}, []string{"b.yaml", "a.yaml"})
+			assert.Contains(t, problems[0].Error(), "a.yaml: call")
+		})
+
+		t.Run("呼び出しの途中にある workflow へ戻る呼び出しを弾く", func(t *testing.T) {
+			t.Parallel()
+			set := setOf(withJobs("b.yaml", "  deep:\n    runs-on: x\n"))
+			_, problems := set.examineCall(w, callB, []string{"b.yaml", "a.yaml"})
 			require.Len(t, problems, 1)
 			require.ErrorIs(t, problems[0], errJobForm)
-		})
-	})
-}
-
-func Test_skippedJob(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("workflow と job と原因、理由を書く場所を伝える", func(t *testing.T) {
-			t.Parallel()
-			err := skippedJob(workflow{name: "a.yaml"}, job{name: "scan"}, "原因")
-			require.ErrorIs(t, err, errJobSkipped)
-			assert.Contains(t, err.Error(), "a.yaml: scan: 原因")
-			assert.Contains(t, err.Error(), declarationFile)
-		})
-	})
-}
-
-func Test_unusedSkip(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("workflow と job と原因、消す場所を伝える", func(t *testing.T) {
-			t.Parallel()
-			err := unusedSkip(workflow{name: "a.yaml"}, "scan", "原因")
-			require.ErrorIs(t, err, errSkipUnused)
-			assert.Contains(t, err.Error(), "a.yaml: scan: 原因")
-			assert.Contains(t, err.Error(), declarationFile)
 		})
 	})
 }
@@ -443,6 +458,8 @@ func Test_workflow_jobFields(t *testing.T) {
 			require.ErrorIs(t, err, errJobForm)
 			_, _, err = withJobs("a.yaml", "  scan:\n    runs-on: x\n    \"if\": false\n").jobFields()
 			require.ErrorIs(t, err, errJobForm)
+			_, _, err = withJobs("a.yaml", "  build:\n    runs-on: x\n  scan:\n      if: false\n").jobFields()
+			require.ErrorIs(t, err, errJobForm)
 		})
 
 		t.Run("job の無い jobs を弾く", func(t *testing.T) {
@@ -560,6 +577,10 @@ func Test_jobFields_needs(t *testing.T) {
 			_, err := jobFields{"needs": {""}}.needs()
 			require.ErrorIs(t, err, errJobForm)
 			_, err = jobFields{"needs": {"[a,", "b]"}}.needs()
+			require.ErrorIs(t, err, errJobForm)
+			_, err = jobFields{"needs": {"[a"}}.needs()
+			require.ErrorIs(t, err, errJobForm)
+			_, err = jobFields{"needs": {"[]"}}.needs()
 			require.ErrorIs(t, err, errJobForm)
 			_, err = jobFields{"needs": {"*anchor"}}.needs()
 			require.ErrorIs(t, err, errJobForm)

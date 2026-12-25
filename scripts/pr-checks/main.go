@@ -42,7 +42,7 @@ const (
 	errSelfUnwatched     checkError = "paths が自分の workflow に当たりません"
 	errMiseUnwatched     checkError = "setup-mise を使う検査の paths が mise の設定に当たりません"
 	errPathGone          checkError = "宣言の path が実在しません"
-	errJobForm           checkError = "job の書き方を読み取れません"
+	errJobForm           checkError = "job の書き方を読み取れません（字下げは 2 と 4 にし、if は 1 行で書いてください）"
 	errJobSkipped        checkError = "pull request で飛ばされうる job があります"
 	errJobTolerant       checkError = "失敗しても成功になる job があります"
 	errSkipUnused        checkError = "要らない skippableJobs があります"

@@ -37,6 +37,11 @@ type jobSkip struct {
 	elsewhere bool
 }
 
+type skippableJob struct {
+	job   string
+	cause string
+}
+
 type jobGraph struct {
 	jobs  map[string]job
 	skips map[string]jobSkip
@@ -52,69 +57,74 @@ func (d *declarations) inspectJobs(workflows []workflow) []error {
 	var problems []error
 	for _, name := range d.names {
 		if w, found := set[name]; found {
-			problems = append(problems, set.inspect(w, d.checks[name].skips, nil)...)
+			problems = append(problems, set.inspect(w, d.checks[name].skippableJobs)...)
 		}
 	}
 	return problems
 }
 
-func (s workflowSet) inspect(w workflow, skips map[string]string, callers []string) []error {
+func (s workflowSet) inspect(w workflow, reasons map[string]string) []error {
+	skippable, problems := s.examine(w, nil)
+	readable := len(problems) == 0
+	skipped := map[string]bool{}
+	for _, found := range skippable {
+		skipped[found.job] = true
+		if _, excused := reasons[found.job]; !excused {
+			problems = append(problems, &detailError{errJobSkipped, w.name + ": " + found.job + ": " + found.cause +
+				"（必ず走るように直すか、" + declarationFile + " の " + w.name + " の skippableJobs に " + found.job + " の理由を書いてください）"})
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(reasons)) {
+		if readable && !skipped[name] {
+			problems = append(problems, &detailError{errSkipUnused, w.name + ": " + name +
+				"（飛ばされうる job ではないので、" + declarationFile + " の skippableJobs から消してください）"})
+		}
+	}
+	return problems
+}
+
+func (s workflowSet) examine(w workflow, callers []string) ([]skippableJob, []error) {
 	jobs, err := w.jobs()
 	if err != nil {
-		return []error{err}
+		return nil, []error{err}
 	}
 	graph := newJobGraph(jobs)
 	callers = append(slices.Clone(callers), w.name)
+	var skippable []skippableJob
 	var problems []error
 	for _, j := range jobs {
 		if j.tolerates {
 			problems = append(problems, &detailError{errJobTolerant, w.name + ": " + j.name + "（continue-on-error を外してください）"})
 		}
-		skipped := s.skipProblems(w, j, graph.skip(j.name), callers)
-		_, excused := skips[j.name]
+		skip := graph.skip(j.name)
 		switch {
-		case !excused:
-			problems = append(problems, skipped...)
-		case len(skipped) == 0:
-			problems = append(problems, unusedSkip(w, j.name, "飛ばされない job です"))
+		case skip.elsewhere:
+		case skip.cause != "":
+			skippable = append(skippable, skippableJob{job: j.name, cause: skip.cause})
+		case j.calls != "":
+			inner, broken := s.examineCall(w, j, callers)
+			skippable = append(skippable, inner...)
+			problems = append(problems, broken...)
 		}
 	}
-	for _, name := range slices.Sorted(maps.Keys(skips)) {
-		if _, found := graph.jobs[name]; !found {
-			problems = append(problems, unusedSkip(w, name, "この名前の job はありません"))
-		}
-	}
-	return problems
+	return skippable, problems
 }
 
-func (s workflowSet) skipProblems(w workflow, j job, v jobSkip, callers []string) []error {
-	switch {
-	case v.elsewhere:
-		return nil
-	case v.cause != "":
-		return []error{skippedJob(w, j, v.cause)}
-	case j.calls == "":
-		return nil
-	}
+func (s workflowSet) examineCall(w workflow, j job, callers []string) ([]skippableJob, []error) {
 	name, local := strings.CutPrefix(j.calls, localCallPrefix)
-	called, found := s[name]
-	switch {
-	case !local:
-		return []error{skippedJob(w, j, "読めない workflow を呼び出しています: "+j.calls)}
-	case !found || slices.Contains(callers, name):
-		return []error{&detailError{errJobForm, w.name + ": " + j.name + ": uses: " + j.calls}}
+	if !local {
+		return []skippableJob{{job: j.name, cause: "読めない workflow を呼び出しています: " + j.calls}}, nil
 	}
-	return s.inspect(called, nil, callers)
-}
-
-func skippedJob(w workflow, j job, cause string) error {
-	return &detailError{errJobSkipped, w.name + ": " + j.name + ": " + cause +
-		"（必ず走るように直すか、" + declarationFile + " のこの検査の skippableJobs に理由を書いてください）"}
-}
-
-func unusedSkip(w workflow, name, cause string) error {
-	return &detailError{errSkipUnused, w.name + ": " + name + ": " + cause +
-		"（" + declarationFile + " の skippableJobs から消してください）"}
+	called, found := s[name]
+	if !found || slices.Contains(callers, name) {
+		return nil, []error{&detailError{errJobForm, w.name + ": " + j.name + ": 無いか循環している呼び出しです: " + j.calls}}
+	}
+	inner, problems := s.examine(called, callers)
+	skippable := make([]skippableJob, 0, len(inner))
+	for _, deep := range inner {
+		skippable = append(skippable, skippableJob{job: j.name, cause: "呼び出す " + name + " の " + deep.job + ": " + deep.cause})
+	}
+	return skippable, problems
 }
 
 func newJobGraph(jobs []job) *jobGraph {
