@@ -488,15 +488,14 @@ Trivy スキャン）は放置します。ループで回すものではない�
 
 アプリケーションではなく AI 支援開発そのものに奉仕するターゲット群です。Closed Loop のフィードバックサイクルと、[命名規約](#命名規約)で述べた `ai-` ターゲットが書き込むログディレクトリを扱います。
 
-打刻は `.agents/closed-loop/marks.sh` が hook / スキル / git フックから行い、ここのターゲットは読む側と送る側です。コンテナ実行なのは `closed-loop-report` だけで、理由はそれぞれの見に行く先が違うことにあります。report が読む打刻はリポジトリ内にあり既にマウントされていますが、`send` が読むトランスクリプトは利用者のホーム配下にあり、`weekly` が叩く `gh` は利用者の認証を要します。どちらもコンテナからは届きません。
+打刻は `.agents/closed-loop/marks.sh` が hook / スキル / git フックから行い、ここのターゲットは読む側と送る側です。どれもホストで実行します。読むものにコンテナから届かないためです。打刻は Git の共通ディレクトリにあり、linked worktree の外です。トランスクリプトは利用者のホーム配下にあり、`gh` は利用者の認証を要します。実行には、その checkout に `scripts/` の依存が入っている必要があります。
 
 | コマンド | 説明 | 備考 |
 | --- | --- | --- |
-| `make closed-loop-report` | 打刻された開発の窓について、フェーズ区間と異常を報告します。 | `node_tool_runner` コンテナ内で `make closed-loop-report-ci` を呼びます。 |
+| `make closed-loop-report` | 打刻された開発の窓について、フェーズ区間と異常を報告します。 | ホスト上で `scripts/closed-loop` を実行します。 |
 | `make closed-loop-send` | 閉じたが未送出の窓を Feedback Issue へ送ります。 | ホスト上で `.agents/closed-loop/send.sh` を実行します。 |
 | `make closed-loop-send-dry` | 送出せず、送る内容だけを表示します。 | `send.sh --dry-run`。 |
 | `make closed-loop-weekly` | 期間内の Feedback Issue を集計し、そこから挙がる検討課題を並べます。既定の期間は JST で直近に完了した月曜から日曜で、`FROM=` / `TO=` で指定できます。 | ホスト実行。利用者の認証で `gh` を叩くためです。 |
-| `make closed-loop-report-ci` | `tsx scripts/closed-loop` を直接実行します。 | CI 用ターゲット |
 | `make clean-ai-logs` | `tmp/ai-logs/` を削除します。`make ai-<target>` がコンソールへ出さずに退避した出力の置き場です。 | このディレクトリは gitignore 済みで worktree ごとに独立するため、影響は実行したチェックアウトに限られます。 |
 
 ## `.makefiles/graphify` 系

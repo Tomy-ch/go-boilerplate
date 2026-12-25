@@ -12,11 +12,11 @@
 #
 # Everything here degrades to doing nothing. A missing runner, an unauthenticated `gh`, no network
 # — each leaves the index untouched and the window pending, which is the state the next run reads.
-# It must never block or fail a session, so it exits 0 unconditionally and runs
-# the actual send in the background.
+# It must never block or fail a session, so `--hook` ignores every failure and runs the actual
+# send in the background.
 #
-# Transcripts live under the user's home, which the tool-runner container cannot see; the path is
-# therefore computed here by `transcripts_dir` and passed explicitly.
+# Transcripts live under the user's home, one directory per checkout a session started in. The root is
+# passed, not this checkout's directory, because a window can belong to a session that started elsewhere.
 
 set -eu
 
@@ -46,23 +46,19 @@ Summary preview uses the configured Claude CLI and does not use gh.
 USAGE
 }
 
-# Claude Code names a project directory after the checkout path, with every character that cannot
-# appear in the name replaced: `/Users/x/repo` -> `-Users-x-repo`, and `/Users/x/repo/.claude/wt`
-# -> `-Users-x-repo--claude-wt`. Replacing only the separator silently misses any checkout whose
-# path contains a dot, which is where a worktree parked under a dot-directory lives — and a missed
-# directory reads as "no transcripts", not as an error. Resolving the name from this checkout
-# rather than from a fixed one is what gives a worktree its own directory.
-transcripts_dir() {
-  printf '%s/.claude/projects/%s' "${HOME}" "$(printf '%s' "${REPO_ROOT}" | tr -c 'A-Za-z0-9-' '-')"
-}
+TRANSCRIPTS="${HOME}/.claude/projects"
 
 run() {
-  dir=$(transcripts_dir)
-  if [ -d "${dir}" ]; then
-    "${RUNNER}" "${ENTRY}" --transcripts "${dir}" "$@"
+  if [ -d "${TRANSCRIPTS}" ]; then
+    "${RUNNER}" "${ENTRY}" "$@" --transcripts "${TRANSCRIPTS}"
   else
     "${RUNNER}" "${ENTRY}" "$@"
   fi
+}
+
+# Marks a sandbox left in this checkout belong to windows that may be about to be sent.
+collect() {
+  "${SCRIPT_DIR}/marks.sh" --collect >/dev/null 2>&1 || :
 }
 
 case "${1:-}" in
@@ -72,16 +68,16 @@ case "${1:-}" in
     ;;
   --hook)
     [ "$#" -eq 1 ] || exit 2
-    # Detached: SessionStart must not wait on the network. Failures are invisible by design —
-    # the index keeps the window pending, and the next start tries again.
+    # Detached: SessionStart must not wait on the network.
     [ -x "${RUNNER}" ] || exit 0
     command -v gh >/dev/null 2>&1 || exit 0
-    (run >/dev/null 2>&1 &) || :
+    ( (collect; run) >/dev/null 2>&1 &) || :
     exit 0
     ;;
   --dry-run | --no-summary)
     [ "$#" -eq 1 ] || exit 2
     [ -x "${RUNNER}" ] || { echo "tsx が見つかりません: ${RUNNER}" >&2; exit 1; }
+    [ "$1" = "--dry-run" ] || collect
     run "$1"
     ;;
   --preview-summary)
@@ -92,16 +88,13 @@ case "${1:-}" in
   --retry-unconfirmed)
     [ "$#" -eq 2 ] || { [ "$#" -eq 3 ] && [ "$3" = "--no-summary" ]; } || exit 2
     [ -x "${RUNNER}" ] || { echo "tsx が見つかりません: ${RUNNER}" >&2; exit 1; }
-    dir=$(transcripts_dir)
-    if [ -d "${dir}" ]; then
-      "${RUNNER}" "${ENTRY}" "$@" --transcripts "${dir}"
-    else
-      "${RUNNER}" "${ENTRY}" "$@"
-    fi
+    collect
+    run "$@"
     ;;
   '')
     [ "$#" -eq 0 ] || exit 2
     [ -x "${RUNNER}" ] || { echo "tsx が見つかりません: ${RUNNER}" >&2; exit 1; }
+    collect
     run
     ;;
   *)

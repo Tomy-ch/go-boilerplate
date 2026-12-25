@@ -55,6 +55,10 @@ describe("parseMarkFile", () => {
       expect(parseMarkFile("100\n200\n300\n")).toEqual([100, 200, 300]);
     });
 
+    it("後から追記された古い打刻を、時刻順に並べる", () => {
+      expect(parseMarkFile("300\n100\n200\n")).toEqual([100, 200, 300]);
+    });
+
     it("末尾に改行が無くても読む", () => {
       expect(parseMarkFile("100")).toEqual([100]);
     });
