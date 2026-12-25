@@ -1183,7 +1183,7 @@ func Test_run_loop(t *testing.T) {
 	message := receiveStep{msgs: []bw.Message{{ID: "a"}}}
 	retryable := handlerFunc(func(context.Context, bw.Message) error { return apperror.ErrRetryable })
 
-	// newLoop の Consumer は、steps を順に返し、尽きたら最後の step を返し続けます。2 つ目の返り値は Receive が呼ばれた時刻です。
+	// newLoop の Consumer は、steps を順に返し、尽きたら最後の step を返し続けます。2 つ目の返り値は、newLoop を呼んでから各 Receive までの経過時間です。
 	newLoop := func(t *testing.T, set Settings, h bw.Handler, steps ...receiveStep) (*run, *[]time.Duration) {
 		t.Helper()
 		start := time.Now()
@@ -1221,9 +1221,7 @@ func Test_run_loop(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		// Fake は空スライスを返せないため、「Half-open の probe Receive が 0 件 → abortProbe → 次周で再 probe」の
-		// 配線を生成 mock で固定する（abortProbe を外すと probing が解除されず、成功メッセージが永久に届かない
-		// 半開デッドロックになる）。
+		// Fake は空スライスを返せないため、このケースは生成 mock で Receive の 0 件を作る。
 		t.Run("Half-openのprobeが0件でも再probeして成功メッセージをAckする", func(t *testing.T) {
 			t.Parallel()
 
