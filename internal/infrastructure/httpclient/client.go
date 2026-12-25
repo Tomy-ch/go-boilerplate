@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"go-boilerplate/internal/apperror"
@@ -16,6 +17,8 @@ import (
 
 // idempotencyHeader は、冪等性キーを伝搬する HTTP ヘッダ名です。
 const idempotencyHeader = "Idempotency-Key"
+
+const asciiDEL = 0x7f
 
 // client は、Client の実装です。
 type client struct {
@@ -58,7 +61,7 @@ func noFollowRedirect(_ *http.Request, _ []*http.Request) error {
 }
 
 // validate は、型で防げない Request の precondition を検査します。
-// 空 Downstream / ゼロ値 Method / AllowRetry の空 key はいずれも ErrInvalidArgument で弾きます。
+// 空 Downstream / ゼロ値 Method / AllowRetry の空 key / ヘッダ値にできない key はいずれも ErrInvalidArgument で弾きます。
 func (r *Request) validate() error {
 	switch {
 	case r.downstream == "":
@@ -67,8 +70,22 @@ func (r *Request) validate() error {
 		return errMethodRequired
 	case r.allowRetry && r.idempotencyKey == "":
 		return errIdempotencyKeyRequired
+	case r.idempotencyKey != "" && !isValidIdempotencyKey(r.idempotencyKey):
+		return errIdempotencyKeyInvalid
 	}
 	return nil
+}
+
+func isValidIdempotencyKey(key string) bool {
+	if strings.TrimSpace(key) == "" {
+		return false
+	}
+	for _, c := range []byte(key) {
+		if (c < ' ' && c != '\t') || c == asciiDEL {
+			return false
+		}
+	}
+	return true
 }
 
 // Do は、req を送信し Response を返します。retry / backoff / deadline 規律を含みます。

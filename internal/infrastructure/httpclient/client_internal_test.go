@@ -2,6 +2,7 @@ package httpclient
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -85,6 +86,49 @@ func Test_Request_validate(t *testing.T) {
 
 			require.ErrorIs(t, req.validate(), errIdempotencyKeyRequired)
 		})
+
+		for name, opt := range map[string]RequestOption{
+			"WithRetryの空白だけのキー":          WithRetry("   "),
+			"WithIdempotencyKeyの空白だけのキー": WithIdempotencyKey("\t"),
+			"WithRetryの改行を含むキー":          WithRetry("a\nb"),
+			"WithIdempotencyKeyの改行を含むキー": WithIdempotencyKey("a\r\nb"),
+			"後に指定した空白だけのキーで上書きしたリクエスト":   func(r *Request) { WithRetry("k1")(r); WithIdempotencyKey(" ")(r) },
+		} {
+			t.Run(name+"はerrIdempotencyKeyInvalidを返す", func(t *testing.T) {
+				t.Parallel()
+
+				err := NewRequest(MethodPost(), "sample", "http://example.com", opt).validate()
+
+				require.ErrorIs(t, err, errIdempotencyKeyInvalid)
+				require.ErrorIs(t, err, apperror.ErrInvalidArgument)
+			})
+		}
+	})
+}
+
+func Test_isValidIdempotencyKey(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		for _, key := range []string{"k1", "0193e1f2-7c1a-7000-8000-000000000001", "a b", "a\tb", "注文-1"} {
+			t.Run(fmt.Sprintf("%qは有効", key), func(t *testing.T) {
+				t.Parallel()
+				assert.True(t, isValidIdempotencyKey(key))
+			})
+		}
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		for _, key := range []string{"", " ", "\t", " \r\n", "a\nb", "a\rb", "a\x00b", "a\x1fb", "a\x7fb"} {
+			t.Run(fmt.Sprintf("%qは無効", key), func(t *testing.T) {
+				t.Parallel()
+				assert.False(t, isValidIdempotencyKey(key))
+			})
+		}
 	})
 }
 
