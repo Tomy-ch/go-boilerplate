@@ -39,7 +39,7 @@ Each turn starts from one of these events. End every turn by checking the ledger
 | A worker withdraws a 「merge 可」 | Take the PR out of the queue and update 担当. Then answer 差し戻し（取り下げ） |
 | A worker asks for a decision | Decide or raise it (§3) |
 | A worker submits a plan | Approve it, or raise it on the escalation test (§3) |
-| A worker sends its review estimates | Batch them with other workers' and ask the owner (§3) |
+| A worker asks to skip a review, or sends estimates because R13 is unanswered | Batch them with other workers' and ask the owner (§3) |
 | The owner answers a raised question | Forward the words verbatim with the date to the worker it concerns (`cluster-bootstrap` §5), record it under 決定, and remove it from 未決 |
 | The owner answers a merge batch | Merge what they approved (§4) and report the result |
 | A PR merges | Work through the signals (§5) |
@@ -98,9 +98,13 @@ mistakes one for the other (`cluster-bootstrap` §5).
   the authority on that, not the tables.
 - When unsure which side something falls on, raise it. Asking costs one question; a decision the owner
   never saw costs their trust in every other one.
-- **Which review skills run** is the owner's, per change (*Review Phase Protocol* in `AGENTS.md`). Batch the
-  workers' per-skill estimates into one `AskUserQuestion` round, recommending both unless an estimate shows one returns
-  nothing, and forward the answer. Never decide it from the estimates yourself.
+- **Which review skills run** is answered by R13: both, on every change. Check that a skip a worker made on its own
+  was a small change with the reason in the PR. Any other skip, and every change when R13 is unanswered, is the
+  owner's: batch the workers' per-skill estimates into one `AskUserQuestion` round, recommending both unless an
+  estimate shows one returns nothing, and forward the answer. Never decide it from the estimates yourself.
+- **A fourth round of fixes to review findings on one PR** reaches the lead before it starts
+  (`.claude/skills/cluster-worker/references/review-rounds.md` §2). Decide whether to continue, change the
+  approach, split the PR or stop; a change of design goes to the owner.
 - **Hook-stage exclusions** (`LEFTHOOK_EXCLUDE` and the like) are the lead's to decide. Never exclude
   `secret-scan`. Write the reason in the ledger and have the worker write it in the PR.
 
@@ -179,7 +183,7 @@ with the standing answers and what §3 leaves to the lead, and park the rest.
 The lead then decides, in the owner's place, **everything else** — every question `AGENTS.md` leaves to an
 agent's judgment, including the rows that route to the owner for convenience rather than for a human gate, and
 the premises of a plan. What waits is what needs a human gate: everything under *Never a standing answer*
-(a push after an amend among them), every push when R12 is unanswered, which review skills run, design,
+(a push after an amend among them), every push when R12 is unanswered, skipping a review that R13 does not let a worker skip, design,
 domain and policy decisions, the wording of a governing document, and trip-wires. Only that item waits.
 **Merging waits too**:
 §4 merges only on the owner's yes. Keep verifying and stacking reported PRs, so the batch is ready to put to

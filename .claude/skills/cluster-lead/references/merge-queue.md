@@ -23,7 +23,7 @@ gh pr diff <PR> --name-only
 | Head | The SHA differs from the report: something was pushed afterwards |
 | Base | It is not the `release/*` line the cluster is working on. Do not retarget it; that is the owner's call |
 | CI | An expected check failed, is still running, was cancelled, or never appeared. Judge by the checks the diff should have triggered (compare the changed files with each workflow's `paths`), not by the count of green ones: `ci-gate` aggregates only the runs that started, so a missing one does not turn it red. After one workflow is rerun, CI Gate has to be rerun too |
-| Review | The PR does not say what `impl-review` and `test-review` covered, or, for one not run, the owner's answer (所有者の決定（日付）) and the estimate it was given |
+| Review | The PR does not say what `impl-review` and `test-review` covered, or, for one not run, why: 「対象なし」, a small change with its reason and estimated return, or the owner's answer (所有者の決定（日付）) and the estimate it was given |
 | Commits after the last review | They change behaviour, a test's meaning, or how a conflict was resolved, and nobody reviewed them |
 | Runtime verification | The PR says none of these: which requests were made, which of the two alternatives in `impl-issue` Step 8 was taken, or that no HTTP path changed — and in the last case the file list agrees |
 | Issue links | An issue reported as 完了 is absent from `closingIssuesReferences`, and the link is not reported as pending |

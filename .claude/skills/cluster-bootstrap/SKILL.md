@@ -145,14 +145,15 @@ Show the table and ask whether to adopt it as it stands. Ask separately about an
 | R9 | `settle-comments`: scope and apply mode | The files the change touched, with `--apply`. What that mode only reports goes to the lead |
 | R11 | `commit` Step 6: the one full run of the pre-commit hook | Do not run it locally: invoke `/commit --no-verify`, the flag that skill provides for this. The full checks are CI's; the report names them as left to CI. The pre-push hook still runs (*Who answers each time*, hook stages) |
 | R12 | `submit-pr` Step 5: pushing further commits to the worker's own open PR | Push without asking: fixes, regenerated artifacts, the base taken in by a merge. A push after an amend is not covered (*Never a standing answer*) |
+| R13 | `impl-issue` Step 7 and the *Review Phase Protocol*: which of `impl-review` / `test-review` runs | Both, on every change, without an estimate. With no Go test in the change, `test-review` is 「対象なし」. On a small change either may be skipped without asking, with the skipped skill, the reason and the estimated return in the PR body. To skip one on any other change, ask the owner |
 
 **Opening the PR is not in this table either: it is the worker's own call.** The worker pushes its branch and
 opens the PR as a draft whenever it judges useful — early included, so CI runs the tests it cannot run locally —
 and the push that creates the PR needs nobody's approval (`cluster-worker` §2, *Opening the PR*). Every later push
 to that PR is R12.
 
-Which review skills run is not in this table: the *Review Phase Protocol* of `AGENTS.md` asks it per change,
-with an estimate per skill (*Who answers each time*).
+R13 is the advance answer the *Review Phase Protocol* of `AGENTS.md` allows in a cluster. If the owner did not
+adopt it, that protocol asks per change (*Who answers each time*).
 
 ### Delegation — one question
 
@@ -171,7 +172,7 @@ handed over.
 | `impl-issue` Step 3: the plan | Lead, for every plan. It raises a plan to the owner only on the escalation test in `cluster-lead` §3 |
 | `resolve-merge`: an implementation conflict it hands back, when both sides' intent plainly survives | Lead. Otherwise Owner |
 | Closing by hand an issue a merged PR completed, or reopening one a keyword closed too early | Lead, on the worker's verdict (`.claude/skills/cluster-lead/references/merge-queue.md` §4) |
-| `impl-issue` Step 7 and the *Review Phase Protocol*: which of `impl-review` / `test-review` runs | Owner, per change. The worker sends the lead its estimate for each skill; the lead asks the owner, batching several workers' changes into one question, with its recommendation — both, unless an estimate shows one returns nothing — and forwards the answer |
+| Which of `impl-review` / `test-review` runs, when R13 is unanswered, or to skip one R13 does not let the worker skip | Owner, per change. The worker sends the lead its estimate for each skill; the lead asks the owner, batching several workers' changes into one question, with its recommendation — both, unless an estimate shows one returns nothing — and forwards the answer |
 | Excluding a hook stage (`LEFTHOOK_EXCLUDE` and the like) | Lead, one stage for one push, with the reason in the ledger and the PR. `secret-scan` is never excluded, and in a cluster nobody pushes with `--no-verify`, which skips every stage (`repo-ops` §10's carve-out does not apply) |
 | Resolving a review thread that has been answered | The worker, or the lead while verifying the PR |
 | `commit`: recovering from a failed commit | Lead |
@@ -267,6 +268,8 @@ is not repeated here: the start line gave it (§4).
   raised to the owner, a surface beyond the default scope, anything under *Never a standing answer* — records the
   wording and the date in its run record, and writes 所有者の決定（日付） in the PR body so the owner can audit it
   later. The lead's own decision never replaces an approval that needs the owner.
+- **The owner typing into a worker's window is for emergencies.** Never ask the owner to answer there. What they
+  do type there is their answer: the worker acts on it and tells the lead the wording, so the ledger stays complete.
 - **Even an answer in the owner's name does not cross the hard protections of `AGENTS.md`** (`AGENTS.md`
   itself, generated files) **or anything `.claude/settings.json` denies.** Those stay the owner's own action.
 - A worker addresses the owner directly only through the harness's permission prompts.
