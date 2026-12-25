@@ -1,9 +1,12 @@
 import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+const LOCKERS = ["flock", "lockf"];
 
 let root: string;
 let home: string;
@@ -103,6 +106,11 @@ if (name === "gh") {
   }
   if (args[0] === "issue") {
     if (scenario === "not-created") process.exit(1);
+    if (scenario === "orphan") {
+      process.kill(process.ppid, "SIGKILL");
+      for (let n = 0; n < 300 && !fs.existsSync(process.env.FIXTURE_ROOT + "/release"); n += 1)
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    }
     const number = 321 + rows.length;
     rows.push({ number, title: args[args.indexOf("--title") + 1], body: args[args.indexOf("--body") + 1], labels: [{ name: "feedback" }] });
     fs.writeFileSync(remote, JSON.stringify(rows));
@@ -117,6 +125,10 @@ if (name === "claude") {
   console.log("## Outcome\\n要約できました\\n\\nkinds: skill");
 }
 `, { mode: 0o755 });
+  }
+  for (const name of LOCKERS) {
+    const found = (process.env.PATH ?? "").split(path.delimiter).map((dir) => path.join(dir, name)).find((file) => fs.existsSync(file));
+    if (found !== undefined) fs.symlinkSync(found, path.join(bin, name));
   }
   fs.writeFileSync(faultPath, `
 const fs = require("node:fs");
@@ -190,11 +202,6 @@ function savedEntries() {
   return JSON.parse(fs.readFileSync(index, "utf8")).entries;
 }
 
-function expireLock() {
-  const lock = path.join(root, "tmp/closed-loop/send.lock");
-  if (fs.existsSync(lock)) fs.utimesSync(lock, new Date(0), new Date(0));
-}
-
 function codexWindow(options: { marks?: Record<string, string>; header?: Record<string, unknown>; lines?: readonly object[] } = {}) {
   const rollout = path.join(home, ".codex/sessions/2026/12/24/rollout-c1.jsonl");
   const at = (sec: number) => new Date(sec * 1000).toISOString();
@@ -232,7 +239,7 @@ function expectNoWrites() {
   expect(recordedCalls().some(({ name }) => name === "gh")).toBe(false);
   expect(fs.existsSync(index)).toBe(false);
   expect(fs.existsSync(attempts)).toBe(false);
-  expect(fs.existsSync(path.join(root, "tmp/closed-loop/send.lock"))).toBe(false);
+  expect(fs.existsSync(path.join(root, "tmp/closed-loop/send.flock"))).toBe(false);
 }
 
 describe("Closed-loop 送出 CLI", () => {
@@ -240,14 +247,14 @@ describe("Closed-loop 送出 CLI", () => {
     expect(invokeShell(["--hook", "--dry-run"]).status).toBe(2);
     expect(recordedCalls()).toEqual([]);
     expect(invokeShell(["--hook"]).status).toBe(0);
-    const lock = path.join(root, "tmp/closed-loop/send.lock");
+    const attempt = path.join(attempts, "w1.json");
     for (let elapsed = 0; elapsed < 8000; elapsed += 50) {
-      if (fs.existsSync(index) && !fs.existsSync(lock)) break;
+      if (fs.existsSync(index) && !fs.existsSync(attempt)) break;
       await delay(50);
     }
 
     expect(JSON.parse(fs.readFileSync(index, "utf8")).entries[0].feedbackIssue).toBe(321);
-    expect(fs.existsSync(lock)).toBe(false);
+    expect(fs.existsSync(attempt)).toBe(false);
     expect(recordedCalls().map(({ name, args }) => [name, ...args.slice(0, 2)]))
       .toEqual([["git", "ls-tree", "-rz"], ["git", "remote", "get-url"], ["gh", "repo", "view"], ["gh", "api", "--hostname"], ["claude", "-p", "--model"], ["gh", "label", "list"], ["gh", "pr", "list"], ["gh", "issue", "create"]]);
   });
@@ -442,22 +449,61 @@ describe("Closed-loop 送出 CLI", () => {
     expect(invoke(["--preview-summary", "w1", "s1"]).stdout).toContain("要約できました");
   });
 
-  it("別の送出がロックを保持しているときは直接実行からも書き込まない", () => {
-    fs.mkdirSync(path.join(root, "tmp/closed-loop/send.lock"));
+  it("別の送出が動いている間は書き込まず、その送出が強制終了すれば次が送る", async () => {
+    const holder = spawn(process.execPath, [launcher, "-e", `
+      import { tryFileLock } from ${JSON.stringify(path.join(root, "scripts/closed-loop/lock.ts"))};
+      console.log(process.pid, tryFileLock(${JSON.stringify(path.join(root, "tmp/closed-loop/send.flock"))}).state);
+      setInterval(() => {}, 1000);
+    `], { cwd: root, env: fixtureEnv(), stdio: ["ignore", "pipe", "ignore"] });
+    const exited = once(holder, "exit");
+    const [pid, state] = String((await once(holder.stdout, "data"))[0]).trim().split(" ");
+    try {
+      expect(state).toBe("acquired");
+      const blocked = invoke(["--no-summary"]);
+      expect(blocked.status).toBe(0);
+      expect(blocked.stderr).toContain("別の送出が動いています");
+      expect(recordedCalls()).toEqual([]);
+      expect(fs.existsSync(index)).toBe(false);
+    } finally {
+      process.kill(Number(pid), "SIGKILL");
+      await exited;
+    }
     expect(invoke(["--no-summary"]).status).toBe(0);
-    expect(recordedCalls()).toEqual([]);
-    expect(fs.existsSync(index)).toBe(false);
+    expect(savedEntries()).toMatchObject([{ windowId: "w1", feedbackIssue: 321 }]);
   });
 
-  it("期限切れのロックから復旧して送出する", () => {
-    const lock = path.join(root, "tmp/closed-loop/send.lock");
-    fs.mkdirSync(lock);
-    fs.writeFileSync(path.join(lock, "pid"), "2147483647");
-    fs.utimesSync(lock, new Date(0), new Date(0));
+  it("以前の形のロックが残っていても送出する", () => {
+    fs.mkdirSync(path.join(root, "tmp/closed-loop/send.lock"));
+    fs.mkdirSync(path.join(root, "tmp/closed-loop/send.lock.recovery"));
     expect(invoke(["--no-summary"]).status).toBe(0);
-    expect(JSON.parse(fs.readFileSync(index, "utf8")).entries[0].feedbackIssue).toBe(321);
-    expect(fs.existsSync(lock)).toBe(false);
+    expect(savedEntries()).toMatchObject([{ windowId: "w1", feedbackIssue: 321 }]);
   });
+
+  it("ロックのコマンドが無ければ、理由を出して送らない", () => {
+    for (const name of LOCKERS) fs.rmSync(path.join(bin, name), { force: true });
+    const result = invoke(["--no-summary"]);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("flock も lockf も使えない");
+    expect(recordedCalls()).toEqual([]);
+  });
+
+  it.each([["--no-summary"], ["--retry-unconfirmed", "w1", "--no-summary"]])("送出だけが落ちて gh が作成を続けている間は、次の送出を始めない (%s)", async (...args) => {
+    seedIndex();
+    const child = spawn(process.execPath, [launcher, path.join(root, "scripts/closed-loop/send/index.ts"), "--no-summary"],
+      { cwd: root, env: fixtureEnv("orphan"), stdio: "ignore" });
+    await once(child, "exit");
+    expect(fs.existsSync(remote)).toBe(false);
+    expect(invoke(args).stderr).toContain("別の送出が動いています");
+    fs.writeFileSync(path.join(root, "release"), "");
+    let next = invoke(["--no-summary"]);
+    for (let n = 0; n < 40 && next.stderr.includes("別の送出が動いています"); n += 1) {
+      await delay(50);
+      next = invoke(["--no-summary"]);
+    }
+    expect(next.status).toBe(0);
+    expect(createCalls()).toHaveLength(1);
+    expect(savedEntries()).toMatchObject([{ windowId: "other" }, { windowId: "w1", feedbackIssue: 321 }]);
+  }, 30_000);
 
   it.each(["broken", "read-fails", "list-error"])("障害時は索引を上書きしない (%s)", (scenario) => {
     const { original } = seedIndex();
@@ -482,7 +528,6 @@ describe("Closed-loop 送出 CLI", () => {
     expect(fs.readFileSync(index, "utf8")).toBe(original);
     expect(createCalls()).toHaveLength(1);
     expect(fs.existsSync(path.join(attempts, "w1.json"))).toBe(true);
-    expireLock();
     expect(invoke([], false, "hidden").status).toBe(0);
     expect(fs.readFileSync(index, "utf8")).toBe(original);
     expect(createCalls()).toHaveLength(1);
@@ -503,7 +548,6 @@ describe("Closed-loop 送出 CLI", () => {
   it.each(["before-create", "not-created"])("未確定0件は窓を明示したときだけ再試行する (%s)", (scenario) => {
     const { other } = seedIndex();
     invoke([], false, scenario);
-    expireLock();
     const mark = path.join(root, "tmp/closed-loop/marks");
     fs.cpSync(path.join(mark, "w1"), path.join(mark, "w2"), { recursive: true });
     expect(invoke(["--retry-unconfirmed", "w2"]).status).toBe(1);
@@ -556,17 +600,6 @@ describe("Closed-loop 送出 CLI", () => {
     expect(fs.existsSync(journal)).toBe(true);
     expect(createCalls()).toEqual([]);
     expect(fs.existsSync(index)).toBe(false);
-  });
-
-  it.each(["unknown", "live", "recovery"])("危険なロック引き継ぎを行わない (%s)", (mode) => {
-    const lock = path.join(root, "tmp/closed-loop/send.lock");
-    fs.mkdirSync(lock);
-    if (mode === "live") fs.writeFileSync(path.join(lock, "pid"), String(process.pid));
-    if (mode === "recovery") fs.mkdirSync(lock + ".recovery");
-    expireLock();
-    expect(invoke([]).stderr).toContain(mode === "live" ? "動作中" : "残留ロック");
-    expect(fs.existsSync(lock)).toBe(true);
-    expect(createCalls()).toEqual([]);
   });
 
   it("明示再試行中のフックは同じ窓を起票しない", async () => {
