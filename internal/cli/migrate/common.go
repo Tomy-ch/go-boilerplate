@@ -1,7 +1,14 @@
 // Package migrate は、データベースマイグレーションのコアロジック（適用段数の分岐・無変更許容・dirty 復旧）を提供します。
 package migrate
 
-import "go-boilerplate/pkg/xerrors"
+import (
+	"context"
+
+	"go-boilerplate/internal/logging"
+	"go-boilerplate/pkg/xerrors"
+
+	"github.com/golang-migrate/migrate/v4"
+)
 
 //go:generate mockgen -source=$GOFILE -destination=mock/mock_$GOFILE.gen.go -package=mock_$GOPACKAGE
 
@@ -15,7 +22,31 @@ type Migrator interface {
 	Steps(n int) error
 	Version() (version uint, dirty bool, err error)
 	Force(version int) error
+	Close() (source error, database error)
 }
 
 // MigratorFactory は、対象 DB 名から Migrator を生成する関数型です。
 type MigratorFactory func(database string) (Migrator, error)
+
+func closeMigrator(ctx context.Context, logger logging.Logger, m Migrator, runErr error) {
+	if xerrors.Is(runErr, migrate.ErrLockTimeout) {
+		logger.Warn(ctx, "skipped closing migrate resources after lock timeout",
+			logging.Error(logging.ErrorKey, runErr),
+		)
+		return
+	}
+
+	srcErr, dbErr := m.Close()
+	if srcErr == nil && dbErr == nil {
+		return
+	}
+
+	fields := make([]*logging.Field, 0, 2)
+	if srcErr != nil {
+		fields = append(fields, logging.Error("source_error", srcErr))
+	}
+	if dbErr != nil {
+		fields = append(fields, logging.Error("database_error", dbErr))
+	}
+	logger.Error(ctx, "failed to close migrate resources", fields...)
+}

@@ -31,22 +31,25 @@ func MigrateDownRun(steps int, database string, logger logging.Logger, newMigrat
 		return err
 	}
 
+	var (
+		runErr     error
+		failedName string
+		failedMsg  string
+	)
 	if steps == 0 {
 		logger.Named("migrateDownRun").Info(ctx, "running full migration down")
-		if err := executeMigrateFullDown(m); err != nil {
-			logger.Named("migrateDownRun.executeMigrateFullDown").Error(ctx, "down migration failed",
-				logging.Error(logging.ErrorKey, err),
-			)
-			return err
-		}
+		runErr = executeMigrateFullDown(m)
+		failedName, failedMsg = "migrateDownRun.executeMigrateFullDown", "down migration failed"
 	} else {
 		logger.Named("migrateDownRun").Info(ctx, "running migration down steps", logging.Int("steps", steps))
-		if err := executeMigrateDownSteps(m, steps); err != nil {
-			logger.Named("migrateDownRun.executeMigrateDownSteps").Error(ctx, "down migration steps failed",
-				logging.Error(logging.ErrorKey, err),
-			)
-			return err
-		}
+		runErr = executeMigrateDownSteps(m, steps)
+		failedName, failedMsg = "migrateDownRun.executeMigrateDownSteps", "down migration steps failed"
+	}
+
+	closeMigrator(ctx, logger.Named("migrateDownRun.closeMigrator"), m, runErr)
+	if runErr != nil {
+		logger.Named(failedName).Error(ctx, failedMsg, logging.Error(logging.ErrorKey, runErr))
+		return runErr
 	}
 
 	logger.Named("migrateDownRun").Info(ctx, "✅ migration down completed")

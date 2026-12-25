@@ -34,11 +34,13 @@ func MigrateUpRun(steps int, database string, logger logging.Logger, newMigrator
 	} else {
 		logger.Named("migrateUpRun").Info(ctx, "running migration up steps", logging.Int("steps", steps))
 	}
-	if err := executeMigrateUp(m, steps); err != nil {
+	runErr := executeMigrateUp(m, steps)
+	closeMigrator(ctx, logger.Named("migrateUpRun.closeMigrator"), m, runErr)
+	if runErr != nil {
 		logger.Named("migrateUpRun.executeMigrateUp").Error(ctx, "migration failed",
-			logging.Error(logging.ErrorKey, err),
+			logging.Error(logging.ErrorKey, runErr),
 		)
-		return err
+		return runErr
 	}
 	logger.Named("migrateUpRun").Info(ctx, "✅ migration completed")
 
