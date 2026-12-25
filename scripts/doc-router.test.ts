@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -51,8 +51,12 @@ function patch(cwd: string, ...records: string[]): string {
   });
 }
 
-function launch(cwd: string, input: string): string {
-  return execFileSync("/bin/sh", ["-c", command], { cwd, input, encoding: "utf8" });
+function launch(cwd: string, input: string, env: NodeJS.ProcessEnv = process.env): string {
+  const { error, status, stdout, stderr } = spawnSync("/bin/sh", ["-c", command], { cwd, input, env, encoding: "utf8" });
+  // 対象外と分かったコマンドは、入力を読まずに終わってよい。
+  if (error !== undefined && (error as NodeJS.ErrnoException).code !== "EPIPE") throw error;
+  expect(status, stderr).toBe(0);
+  return stdout;
 }
 
 function context(output: string): string {
@@ -129,6 +133,13 @@ describe("Codex の doc-router", () => {
     expect(launch(repo, "{invalid")).toBe("");
   });
 
+  it("入力を読み切らずに終わっても黙って通す", () => {
+    const foreign = join(fixture, "foreign");
+    mkdirSync(foreign);
+    git(foreign, "init", "--quiet");
+    expect(launch(foreign, patch(foreign, `*** Update File: ${"a".repeat(1 << 20)}`))).toBe("");
+  });
+
   it("入れ子の別リポジトリは案内せず、混在する通常の対象は残す", () => {
     const nested = join(repo, "src", "nested");
     mkdirSync(nested);
@@ -164,12 +175,7 @@ describe("Codex の doc-router", () => {
       const executable = execFileSync("/bin/sh", ["-c", 'command -v "$1"', "lookup", tool], { encoding: "utf8" }).trim();
       symlinkSync(executable, join(tools, tool));
     }
-    expect(execFileSync("/bin/sh", ["-c", command], {
-      cwd: repo,
-      input: patch(repo, "*** Add File: src/file.ts"),
-      encoding: "utf8",
-      env: { PATH: tools },
-    })).toBe("");
+    expect(launch(repo, patch(repo, "*** Add File: src/file.ts"), { PATH: tools })).toBe("");
   });
 });
 
