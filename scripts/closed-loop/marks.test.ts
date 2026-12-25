@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
@@ -156,5 +156,21 @@ exec sleep 60`;
     fs.mkdirSync(path.join(repository, loop, ".rotate.lock"));
     marks(repository, ["commitAt"]);
     expect(fs.existsSync(file(repository, work, "commitAt"))).toBe(true);
+  });
+
+  it("ロックのコマンドが無ければ、フックは理由を出して 0 で終わる", () => {
+    const bin = path.join(root, "bin");
+    fs.mkdirSync(bin);
+    for (const name of ["sh", "dirname", "mkdir", "cat", "date", "git", "jq"]) {
+      const found = (process.env.PATH ?? "").split(path.delimiter).map((dir) => path.join(dir, name)).find((entry) => fs.existsSync(entry));
+      if (found !== undefined) fs.symlinkSync(found, path.join(bin, name));
+    }
+    const result = spawnSync("sh", [path.join(repository, script), "--hook", "session-start"], {
+      cwd: repository, encoding: "utf8", env: { ...isolated, PATH: bin },
+      input: JSON.stringify({ session_id: "fixture-session", source: "startup" }),
+    });
+    expect(result.status).toBe(0);
+    expect(result.stderr).toContain("flock も lockf も無い");
+    expect(fs.existsSync(path.join(repository, loop, "marks"))).toBe(false);
   });
 });

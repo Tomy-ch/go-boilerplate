@@ -71,7 +71,10 @@ try_lock() {
 acquire_lock() {
   attempts=${1:-50}
   attempt=0
-  command -v flock >/dev/null 2>&1 || command -v lockf >/dev/null 2>&1 || return 1
+  command -v flock >/dev/null 2>&1 || command -v lockf >/dev/null 2>&1 || {
+    echo "flock も lockf も無いため、打刻しません。" >&2
+    return 1
+  }
   # A failed redirection on `exec` ends the whole script, so try the file in a subshell first.
   (: >>"${LOCK_FILE}") 2>/dev/null || return 1
   exec 9>>"${LOCK_FILE}"
@@ -151,7 +154,7 @@ open_window() {
   mkdir -p "${LOOP_DIR}"
   acquire_lock || {
     # ロックを取れなければローテーションしない。ここで重ねて開くと窓が二重になる。
-    current_window_unsafe
+    current_window_unsafe || :
     return 0
   }
   open_window_locked

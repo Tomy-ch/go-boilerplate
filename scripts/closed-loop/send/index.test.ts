@@ -452,7 +452,7 @@ describe("Closed-loop 送出 CLI", () => {
   it("別の送出が動いている間は書き込まず、その送出が強制終了すれば次が送る", async () => {
     const holder = spawn(process.execPath, [launcher, "-e", `
       import { tryFileLock } from ${JSON.stringify(path.join(root, "scripts/closed-loop/lock.ts"))};
-      console.log(process.pid, tryFileLock(${JSON.stringify(path.join(root, "tmp/closed-loop/send.flock"))}));
+      console.log(process.pid, tryFileLock(${JSON.stringify(path.join(root, "tmp/closed-loop/send.flock"))}).state);
       setInterval(() => {}, 1000);
     `], { cwd: root, env: fixtureEnv(), stdio: ["ignore", "pipe", "ignore"] });
     const exited = once(holder, "exit");
@@ -487,20 +487,23 @@ describe("Closed-loop 送出 CLI", () => {
     expect(recordedCalls()).toEqual([]);
   });
 
-  it("送出だけが落ちて gh が作成を続けている間に、次の送出が 2 件目を作らない", async () => {
+  it.each([["--no-summary"], ["--retry-unconfirmed", "w1", "--no-summary"]])("送出だけが落ちて gh が作成を続けている間は、次の送出を始めない (%s)", async (...args) => {
     seedIndex();
     const child = spawn(process.execPath, [launcher, path.join(root, "scripts/closed-loop/send/index.ts"), "--no-summary"],
       { cwd: root, env: fixtureEnv("orphan"), stdio: "ignore" });
     await once(child, "exit");
     expect(fs.existsSync(remote)).toBe(false);
-    expect(invoke(["--no-summary"]).status).toBe(0);
-    expect(createCalls()).toHaveLength(1);
+    expect(invoke(args).stderr).toContain("別の送出が動いています");
     fs.writeFileSync(path.join(root, "release"), "");
-    for (let elapsed = 0; elapsed < 5000 && !fs.existsSync(remote); elapsed += 50) await delay(50);
-    expect(invoke(["--no-summary"]).status).toBe(0);
+    let next = invoke(["--no-summary"]);
+    for (let n = 0; n < 40 && next.stderr.includes("別の送出が動いています"); n += 1) {
+      await delay(50);
+      next = invoke(["--no-summary"]);
+    }
+    expect(next.status).toBe(0);
     expect(createCalls()).toHaveLength(1);
     expect(savedEntries()).toMatchObject([{ windowId: "other" }, { windowId: "w1", feedbackIssue: 321 }]);
-  }, 20_000);
+  }, 30_000);
 
   it.each(["broken", "read-fails", "list-error"])("障害時は索引を上書きしない (%s)", (scenario) => {
     const { original } = seedIndex();
