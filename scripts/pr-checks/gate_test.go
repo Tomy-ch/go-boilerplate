@@ -693,6 +693,13 @@ func Test_gate_currentRuns(t *testing.T) {
 			run.Title = testTitle(testNumber, "parent")
 			assert.Len(t, (&gate{event: testEvent()}).currentRuns([]workflowRun{run}, state), 1)
 		})
+
+		t.Run("題から PR を読めない run は数えない", func(t *testing.T) {
+			t.Parallel()
+			run := passed("a.yaml")
+			run.Title = "Go Test"
+			assert.Empty(t, (&gate{event: testEvent()}).currentRuns([]workflowRun{run}, openState()))
+		})
 	})
 }
 
@@ -736,9 +743,13 @@ func Test_workflowRun_startedFor(t *testing.T) {
 			assert.True(t, started(testTitle(testNumber, "parent")))
 		})
 
-		t.Run("番号か base が違えば false", func(t *testing.T) {
+		t.Run("番号が違えば false", func(t *testing.T) {
 			t.Parallel()
 			assert.False(t, started(testTitle(testNumber*10, mainLine)))
+		})
+
+		t.Run("base が違えば false", func(t *testing.T) {
+			t.Parallel()
 			assert.False(t, started(testTitle(testNumber, "develop")))
 		})
 
@@ -1246,6 +1257,11 @@ func Test_selection_advice(t *testing.T) {
 		t.Run("上限を超えた PR には手順の場所を足す", func(t *testing.T) {
 			t.Parallel()
 			assert.Contains(t, selection{changedFiles: maxFilteredFiles + 1}.advice(), setupGuide)
+		})
+
+		t.Run("題に番号と base の無い古い実行の直し方を書く", func(t *testing.T) {
+			t.Parallel()
+			assert.Contains(t, selection{}.advice(), "古い実行は数えません。push するか、PR を閉じて開き直してください")
 		})
 	})
 }

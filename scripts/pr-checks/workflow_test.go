@@ -67,6 +67,15 @@ func Test_declarations_plan(t *testing.T) {
 			})
 			assert.Empty(t, problems)
 		})
+
+		t.Run("paths が宣言どおりでも、run-name の無い workflow は直して返す", func(t *testing.T) {
+			t.Parallel()
+			untitled := inSync
+			untitled.lines = slices.DeleteFunc(slices.Clone(inSync.lines), func(line string) bool { return line == runNameLine })
+			changed, problems := mustParse(t, declared).plan([]workflow{untitled})
+			assert.Empty(t, problems)
+			assert.Equal(t, []workflow{inSync}, changed)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -509,6 +518,22 @@ func Test_workflow_titled(t *testing.T) {
 			t.Parallel()
 			assert.Equal(t, "name: A\n"+runNameLine+"\n\n# 説明\non:",
 				titled("name: A\nrun-name: >-\n  a\n  b\n\n# 説明\non:"))
+		})
+
+		t.Run("題の書式へ番号・base・起動の種類をこの順に渡し、PR 以外では workflow の名前にする", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, "run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', "+
+				"github.event.pull_request.number, github.base_ref, github.event.action) || github.workflow }}\non:", titled("on:"))
+		})
+
+		t.Run("name より前の run-name は name の直後へ移す", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, "name: A\n"+runNameLine+"\non:", titled("run-name: x\nname: A\non:"))
+		})
+
+		t.Run("最後の行の run-name も置き換える", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, "name: A\n"+runNameLine, titled("name: A\nrun-name: x"))
 		})
 	})
 }

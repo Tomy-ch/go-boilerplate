@@ -448,9 +448,9 @@ When the gate is red for a reason other than a failed check:
 - **An individual workflow was rerun later.** Rerun CI Gate to refresh its verdict.
 - **Only the title or the description was edited.** The gate runs again, and reads the
   declaration of the base as it is now. A check added there since then is required too.
-- **The checks ran before their workflows had a `run-name`.** Those runs do not count, and
-  editing the title or the description is enough to start the gate again. Close and reopen the
-  PR, or push to it. Taking in the base first is the surest way.
+- **The checks ran before their workflows had a `run-name`.** Those runs do not count.
+  Editing the title or the description reruns only the gate, so it stays red. Close and reopen
+  the PR, or push to it. Taking in the base first is the surest way.
 - **The PR changes more than 3,000 files.** GitHub may not have started some checks. See
   [the procedure](../../docs/get-started/setup-repository.md#when-a-pull-request-changes-more-than-3000-files).
 
