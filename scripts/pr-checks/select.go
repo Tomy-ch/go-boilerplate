@@ -43,11 +43,10 @@ func selectChecks(ctx context.Context, git gitRunner, headSHA string, to destina
 	if strings.TrimSpace(head) != headSHA {
 		return selection{}, &detailError{errMergeCommit, strings.TrimSpace(head) + " != " + headSHA}
 	}
-	diff, err := git(ctx, "diff", nameOnly, "-z", "-M", "-l0", "HEAD^1...HEAD^2")
+	files, changed, err := changedFiles(ctx, git)
 	if err != nil {
 		return selection{}, err
 	}
-	files := strings.FieldsFunc(diff, func(r rune) bool { return r == 0 })
 
 	base, err := declarationsAt(ctx, git, "HEAD^1")
 	if err != nil {
@@ -66,8 +65,31 @@ func selectChecks(ctx context.Context, git gitRunner, headSHA string, to destina
 		return selection{}, err
 	}
 	selected, err := resolveChecks(base, proposed, workflows, to, files)
-	selected.changedFiles = len(files)
+	selected.changedFiles = changed
 	return selected, err
+}
+
+// changedFiles は、paths に当てるパスと、変更したファイルの数を返します。
+// GitHub は名前を変えたファイルを移動元と移動先の両方で paths に当てるため、パスは 1 件につき 2 つになります。
+func changedFiles(ctx context.Context, git gitRunner) ([]string, int, error) {
+	diff, err := git(ctx, "diff", "--name-status", "-z", "-M", "-l0", "HEAD^1...HEAD^2")
+	if err != nil {
+		return nil, 0, err
+	}
+	var paths []string
+	changed := 0
+	for fields := strings.Split(strings.TrimSuffix(diff, "\x00"), "\x00"); len(fields) > 1; changed++ {
+		width := 1
+		if strings.HasPrefix(fields[0], "R") {
+			width = 2
+		}
+		if len(fields) <= width {
+			return nil, 0, &detailError{errGit, "git diff --name-status: " + strings.Join(fields, " ")}
+		}
+		paths = append(paths, fields[1:1+width]...)
+		fields = fields[1+width:]
+	}
+	return paths, changed, nil
 }
 
 func declarationsAt(ctx context.Context, git gitRunner, rev string) (*declarations, error) {

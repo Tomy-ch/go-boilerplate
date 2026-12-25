@@ -45,7 +45,11 @@ func (f fakeTree) run(_ context.Context, args ...string) (string, error) {
 	case args[0] == "rev-parse":
 		return f.secondParent + "\n", nil
 	case args[0] == "diff":
-		return strings.Join(f.files, nul) + nul, nil
+		var diff strings.Builder
+		for _, file := range f.files {
+			diff.WriteString("M" + nul + file + nul)
+		}
+		return diff.String(), nil
 	case args[0] == "show":
 		rev, _, _ := strings.Cut(args[1], ":")
 		return declarations[rev], nil
@@ -116,6 +120,51 @@ func Test_runGit(t *testing.T) {
 			_, err := runGit(t.Context(), "no-such-command")
 			require.ErrorIs(t, err, errGit)
 			require.ErrorContains(t, err, "git no-such-command")
+		})
+	})
+}
+
+func Test_changedFiles(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("名前を変えたファイルは元と先の両方を返し 1 件に数える", func(t *testing.T) {
+			t.Parallel()
+			dir, _ := mergedRepo(t)
+			git := func(ctx context.Context, args ...string) (string, error) {
+				return runGit(ctx, append([]string{"-C", dir}, args...)...)
+			}
+			paths, changed, err := changedFiles(t.Context(), git)
+			require.NoError(t, err)
+			assert.ElementsMatch(t, []string{"old.txt", "new.txt", "空白 を含む.go"}, paths)
+			assert.Equal(t, 2, changed)
+		})
+
+		t.Run("変更が無ければ何も返さない", func(t *testing.T) {
+			t.Parallel()
+			paths, changed, err := changedFiles(t.Context(), fakeTree{}.run)
+			require.NoError(t, err)
+			assert.Empty(t, paths)
+			assert.Zero(t, changed)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("名前の変更に移動先が無い", func(t *testing.T) {
+			t.Parallel()
+			git := func(context.Context, ...string) (string, error) { return "R100" + nul + "old.txt" + nul, nil }
+			_, _, err := changedFiles(t.Context(), git)
+			require.ErrorIs(t, err, errGit)
+		})
+
+		t.Run("差分を取れない", func(t *testing.T) {
+			t.Parallel()
+			_, _, err := changedFiles(t.Context(), fakeTree{failOn: "diff"}.run)
+			require.ErrorIs(t, err, errFakeGit)
 		})
 	})
 }
