@@ -40,6 +40,16 @@
 - workflow 自身のファイルに当たらない `paths`、または `setup-mise` を使うのに mise の設定に当たらない `paths`
 - `types` や `paths-ignore` など、`pull_request` の下のほかのキー
 - 同じ pull request の古い run を取り消さない `concurrency`
+- 知らないキー、重複したキー、空の配列、空の理由
+
+検査の入口のファイルと判定の本体が分かれているとき（`scripts/lib/` など）は、両方を `paths` に入れます。入れないと、本体を変えても検査が起動しません。
+
+CI Gate は、pull request を base に merge した状態のコードを動かし、両方の側の宣言をそのコードで読みます。書式の変更を base へ入れる手順は、変更の向きで変わります。
+
+- **省略できるキーを足す**ときは、pull request 1 本で済みます。新しい読み手は、そのキーの無い base の宣言も読めます。
+- **キーを消す、必須にする、規則を厳しくする**ときは、base の宣言が新しい読み手に合わないと失敗します。先に宣言を変え、読み手は 2 本目の pull request で変えます。新しいキーを必須にするなら、1 本目では省略できるキーとして足し、すべての検査に書きます。昇格の pull request の base は 1 リリース分古いことがあるので、宣言が `develop`、`staging`、`production` に届いてから読み手を変えます。
+
+2 本目を省くために、知らないキーを読み飛ばす形にはしません。綴りを誤ったキーが通ってしまいます。
 
 pull request のために資格情報を受け取る job を新しく足すときは、`workflow_call` だけで起動する workflow に置き、呼び手を 1 つにします。`pinned-dependency-updates.yaml` も pull request で起動しますが、`prepare` と `publish` の job は `if:` で pull request を除いています。
 

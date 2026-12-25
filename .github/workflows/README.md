@@ -67,6 +67,13 @@ To add a check, write the workflow with an empty `pull_request:` key, add its en
 
 When a check runs through an entry file and keeps its logic elsewhere, such as `scripts/lib/`, list both in `paths`. A change to the logic would not start the check otherwise.
 
+CI Gate runs the code of the pull request merged into its base, and reads the declarations of both sides with it. How a change to the format reaches the base depends on its direction:
+
+- **Adding an optional key** takes one pull request. Its reader accepts the base declaration, which lacks the key.
+- **Removing a key, requiring one, or tightening a rule** fails when the base declaration does not satisfy the new reader. Change the declaration first, and the reader in a second pull request. To require a new key, the first one adds it as optional and fills it in everywhere. The base of a promotion can be a whole release behind, so change the reader only after the declaration has reached `develop`, `staging` and `production`.
+
+Do not make the reader ignore unknown keys to avoid the second pull request. A misspelled key would then pass.
+
 A new job that takes a credential for a pull request goes in a workflow triggered only by `workflow_call`, with one caller. `pinned-dependency-updates.yaml` also starts on pull requests, but the `if:` of its `prepare` and `publish` jobs excludes them.
 
 ## Result Comments
