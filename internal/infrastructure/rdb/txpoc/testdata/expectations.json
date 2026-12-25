@@ -1,0 +1,3632 @@
+{
+  "baseSha": "f06daf655b0eddb297fc8e7d38d92e50c928aa4f",
+  "fixedVersions": {
+    "go": "1.27.5",
+    "pgx": "v5.13.0",
+    "otelpgx": "v0.14.0",
+    "puddle": "v2.2.4",
+    "postgresql": "18.4",
+    "gorm": "v1.31.2",
+    "gen": "v0.3.29",
+    "gormPostgres": "v1.6.3",
+    "dbresolver": "v1.6.2"
+  },
+  "conditions": {
+    "fixture": "テストごとに専用スキーマ txpoc_<乱数> を作り、public.idempotency_keys と public.outbox を LIKE ... INCLUDING ALL で複製。行はケースごとの一意キーで作る",
+    "distribution": "該当なし（データの分布に依存するケースを置かない）",
+    "parallelism": "テストごとにスキーマ・pool・application_name・中継のポートを分けて t.Parallel()。共有の状態を持つケースだけ直列",
+    "cache": "go test -count=1。GORM の PrepareStmt は false",
+    "gormConfig": {
+      "SkipDefaultTransaction": true,
+      "DisableNestedTransaction": true,
+      "TranslateError": false,
+      "PrepareStmt": false,
+      "logger": "Silent"
+    },
+    "timeouts": {
+      "commitTimeoutBaseline": "5s",
+      "cleanupTimeoutBaseline": "5s",
+      "commitTimeoutInTests": "500ms",
+      "cleanupTimeoutInTests": "500ms",
+      "managerReturnTolerance": "1s"
+    },
+    "decisionRule": "U6-strict",
+    "ctxOwnership": "c1″",
+    "binding": "CP-open"
+  },
+  "passRules": {
+    "adopted": "expect のすべての項目が一致すること。完成の定義 8 の不成立条件と D18 の tx の合格条件は、この区分にだけ当てる",
+    "negative": "禁止した構成を検出できたこと（AtLeast の項目が満たされること）。不成立条件の数に入れない",
+    "observation": "値を記録すること。値そのものは合否に使わない（記録が欠けたら失敗）"
+  },
+  "requiredCases": [
+    {
+      "id": "B-01",
+      "group": "boundary",
+      "kind": "adopted",
+      "injection": "なし（Do の中で単発の書込み 1 文）",
+      "reach": "fn の到達カウンタ 1",
+      "expect": {
+        "result": "success",
+        "attempts": 1,
+        "dbConnCalls": 1,
+        "relay": {
+          "begin": 1,
+          "commit": 1,
+          "rollback": 0,
+          "savepoint": 0
+        },
+        "outsideManagerBegin": 0,
+        "rowVisibleAfter": true
+      }
+    },
+    {
+      "id": "B-02",
+      "group": "boundary",
+      "kind": "adopted",
+      "injection": "なし（Do の中で idempotency_keys と outbox に 1 行ずつ）",
+      "reach": "fn の到達カウンタ 1",
+      "expect": {
+        "result": "success",
+        "attempts": 1,
+        "dbConnCalls": 1,
+        "relay": {
+          "begin": 1,
+          "commit": 1,
+          "rollback": 0,
+          "savepoint": 0
+        },
+        "outsideManagerBegin": 0,
+        "rowsVisibleAfter": {
+          "idempotency_keys": 1,
+          "outbox": 1
+        }
+      }
+    },
+    {
+      "id": "B-03",
+      "group": "boundary",
+      "kind": "adopted",
+      "injection": "なし（Do の中で Do を入れ子に呼ぶ）",
+      "reach": "内側の fn の到達カウンタ 1",
+      "expect": {
+        "result": "success",
+        "attempts": 1,
+        "dbConnCalls": 1,
+        "relay": {
+          "begin": 1,
+          "commit": 1,
+          "rollback": 0,
+          "savepoint": 0
+        },
+        "innerSameTx": true
+      }
+    },
+    {
+      "id": "B-04",
+      "group": "boundary",
+      "kind": "adopted",
+      "injection": "なし（同じ tx で Gen と Raw から pg_backend_pid と pg_current_xact_id を読む）",
+      "reach": "Gen と Raw の両方の到達",
+      "expect": {
+        "result": "success",
+        "sameTx": {
+          "pidEqual": true,
+          "xactIdEqual": true
+        }
+      }
+    },
+    {
+      "id": "B-05",
+      "group": "boundary",
+      "kind": "adopted",
+      "injection": "fn が書き込んだ後に業務エラーを返す",
+      "reach": "fn の到達カウンタ 1",
+      "expect": {
+        "result": "fnError",
+        "attempts": 1,
+        "relay": {
+          "begin": 1,
+          "commit": 0,
+          "rollback": 1,
+          "savepoint": 0
+        },
+        "rowVisibleAfter": false
+      }
+    },
+    {
+      "id": "B-06",
+      "group": "boundary",
+      "kind": "adopted",
+      "injection": "fn が書き込んだ後に panic する",
+      "reach": "fn の到達カウンタ 1",
+      "expect": {
+        "result": "panicPropagated",
+        "relay": {
+          "begin": 1,
+          "commit": 0,
+          "rollback": 1
+        },
+        "rowVisibleAfter": false,
+        "acquiredConnsAfter": 0
+      }
+    },
+    {
+      "id": "B-07",
+      "group": "boundary",
+      "kind": "observation",
+      "injection": "Do の外で採用候補の設定の *gorm.DB から 2 文書き込み、2 文目で失敗させる",
+      "reach": "2 文目の失敗の到達",
+      "expect": {
+        "outsideManagerBegin": 0,
+        "savepoint": 0,
+        "firstRowVisibleAfter": true
+      },
+      "note": "SkipDefaultTransaction: true の帰結（文ごとに確定）。部分確定の防止は Usecase の規則で、機械検査は B2 へ引き継ぐ"
+    },
+    {
+      "id": "B-08",
+      "group": "boundary",
+      "kind": "adopted",
+      "injection": "tx の終了後に、その tx の *gorm.DB と DAO を使う",
+      "reach": "終了後の呼び出しの到達",
+      "expect": {
+        "error": "sql.ErrTxDone",
+        "relay": {
+          "statementsAfterEnd": 0
+        }
+      }
+    },
+    {
+      "id": "B-09",
+      "group": "boundary",
+      "kind": "adopted",
+      "injection": "並行する 2 要求が同時に Do を実行する",
+      "reach": "両方の fn の到達",
+      "expect": {
+        "txMixCount": 0,
+        "eachPidXactConsistent": true
+      }
+    },
+    {
+      "id": "B-10",
+      "group": "boundary",
+      "kind": "observation",
+      "injection": "tx ごとの gorm.Open の初期化",
+      "reach": "gorm.Open の到達",
+      "expect": {
+        "newPhysicalConnections": 0,
+        "initStatements": "記録する（値は期待値にしない）",
+        "pingStatements": "記録する"
+      }
+    },
+    {
+      "id": "B-11",
+      "group": "carryover",
+      "kind": "negative",
+      "injection": "Do の中で SET（LOCAL なし）を発行し、次の Do で同じ接続の設定を読む",
+      "reach": "同じ PID の再利用",
+      "expect": {
+        "carriedOver": true
+      },
+      "note": "持ち越されることを観測し、B2 への引き継ぎとして記録する"
+    },
+    {
+      "id": "B-12",
+      "group": "carryover",
+      "kind": "adopted",
+      "injection": "Do の中で SET LOCAL を発行し、次の Do で同じ接続の設定を読む",
+      "reach": "同じ PID の再利用",
+      "expect": {
+        "carriedOver": false
+      }
+    },
+    {
+      "id": "B-13",
+      "group": "carryover",
+      "kind": "negative",
+      "injection": "連鎖した *gorm.DB を試行のあいだで使い回す／Manager が tx ごとに新しい *gorm.DB を渡す",
+      "reach": "両方の経路の到達",
+      "expect": {
+        "reusedChainAccumulates": true,
+        "freshPerTxAccumulates": false
+      }
+    },
+    {
+      "id": "B-14",
+      "group": "carryover",
+      "kind": "adopted",
+      "injection": "冪等性の Claim と同じ形: SET LOCAL lock_timeout → Claim 成功 → SET LOCAL lock_timeout TO DEFAULT",
+      "reach": "Claim 成功の分岐の到達",
+      "expect": {
+        "lockTimeoutInsideTxAfterReset": "既定値",
+        "result": "success"
+      }
+    },
+    {
+      "id": "B-15",
+      "group": "carryover",
+      "kind": "adopted",
+      "injection": "同上で既存キーを検出する分岐",
+      "reach": "既存キーの分岐の到達",
+      "expect": {
+        "lockTimeoutInsideTxAfterReset": "既定値",
+        "result": "既存キーの検出"
+      }
+    },
+    {
+      "id": "B-16",
+      "group": "carryover",
+      "kind": "adopted",
+      "injection": "同上でロック競合（55P03）により abort する分岐",
+      "reach": "55P03 の到達",
+      "expect": {
+        "resetStatementSent": false,
+        "relay": {
+          "rollback": 1
+        },
+        "lockTimeoutOnNextUseOfSameConn": "既定値"
+      }
+    },
+    {
+      "id": "N-01",
+      "group": "implicitTx",
+      "kind": "negative",
+      "injection": "SkipDefaultTransaction: false。Do の外で共有の *sql.DB で開いた *gorm.DB から Gen の Create",
+      "reach": "Create の到達",
+      "expect": {
+        "outsideManagerBeginAtLeast": 1,
+        "savepoint": "ケースごとに固定: 0"
+      }
+    },
+    {
+      "id": "N-02",
+      "group": "implicitTx",
+      "kind": "negative",
+      "injection": "SkipDefaultTransaction: false。Do の外で Manager が使っていない *sql.Conn で開いた *gorm.DB から Gen の Create",
+      "reach": "Create の到達",
+      "expect": {
+        "outsideManagerBeginAtLeast": 1,
+        "savepoint": "ケースごとに固定: 0"
+      }
+    },
+    {
+      "id": "N-03",
+      "group": "savepoint",
+      "kind": "negative",
+      "injection": "DisableNestedTransaction: false。Do の中の *gorm.DB で GORM の Transaction を入れ子にする",
+      "reach": "入れ子の Transaction の到達",
+      "expect": {
+        "savepointAtLeast": 1,
+        "outsideManagerBegin": "ケースごとに固定: 0"
+      }
+    },
+    {
+      "id": "R-01",
+      "group": "retry",
+      "kind": "adopted",
+      "injection": "1 回目に idempotency_keys と outbox に書いてから fn の中の文で 40001（RAISE）、2 回目は成功",
+      "reach": "試行番号ごとの到達",
+      "expect": {
+        "result": "success",
+        "attempts": 2,
+        "relay": {
+          "begin": 2,
+          "commit": 1,
+          "rollback": 1
+        },
+        "rowsVisibleAfter": {
+          "idempotency_keys": 1,
+          "outbox": 1
+        },
+        "firstAttemptResidue": 0
+      }
+    },
+    {
+      "id": "R-02",
+      "group": "retry",
+      "kind": "adopted",
+      "injection": "2 本の tx の実際のロック競合で 40P01",
+      "reach": "両方の tx のロック取得の到達",
+      "expect": {
+        "victimRetried": true,
+        "finalResult": "両方 success",
+        "residue": 0
+      }
+    },
+    {
+      "id": "R-03",
+      "group": "retry",
+      "kind": "adopted",
+      "injection": "fn の中の文で毎回 40001",
+      "reach": "試行番号ごとの到達",
+      "expect": {
+        "attempts": "設定の上限",
+        "result": "既存の分類（ErrUnavailable）",
+        "relay": {
+          "commit": 0
+        }
+      }
+    },
+    {
+      "id": "R-04",
+      "group": "retry",
+      "kind": "adopted",
+      "injection": "1 回目に 40001、backoff の待機中に要求をキャンセル",
+      "reach": "backoff の待機の到達",
+      "expect": {
+        "attempts": 1,
+        "result": "canceled",
+        "noFurtherAttempt": true
+      }
+    },
+    {
+      "id": "R-05a",
+      "group": "retry",
+      "kind": "adopted",
+      "injection": "fn の中の文で 55P03",
+      "reach": "55P03 の到達",
+      "expect": {
+        "attempts": 1,
+        "result": "既存の分類（ErrUnavailable）",
+        "retried": false
+      }
+    },
+    {
+      "id": "R-05b",
+      "group": "retry",
+      "kind": "adopted",
+      "injection": "fn の中の文で 57014",
+      "reach": "57014 の到達",
+      "expect": {
+        "attempts": 1,
+        "result": "既存の分類（ErrUnavailable）",
+        "retried": false
+      }
+    },
+    {
+      "id": "R-05c",
+      "group": "retry",
+      "kind": "adopted",
+      "injection": "fn の中の文で 23505",
+      "reach": "23505 の到達",
+      "expect": {
+        "attempts": 1,
+        "result": "既存の分類（ErrConflict）",
+        "retried": false
+      }
+    },
+    {
+      "id": "R-06",
+      "group": "retry",
+      "kind": "adopted",
+      "injection": "SERIALIZABLE の競合で COMMIT が 40001 を返す",
+      "reach": "COMMIT の応答の到達",
+      "expect": {
+        "result": "outcomeUnknown",
+        "attempts": 1,
+        "retried": false,
+        "errorIs": "apperror.ErrOutcomeUnknown"
+      },
+      "note": "U6-strict。現行の Manager（COMMIT の 40001 を再試行する）からの変更"
+    },
+    {
+      "id": "R-07",
+      "group": "retry",
+      "kind": "adopted",
+      "injection": "ErrTxCommitRollback を起こす（失敗した文を fn が握りつぶして nil を返す）",
+      "reach": "COMMIT の応答の到達",
+      "expect": {
+        "result": "rollbackConfirmed",
+        "retried": false,
+        "rowVisibleAfter": false
+      }
+    },
+    {
+      "id": "U-01",
+      "group": "decision",
+      "kind": "adopted",
+      "injection": "判定関数に Commit の nil",
+      "reach": "判定関数の呼び出し",
+      "expect": {
+        "class": "success"
+      }
+    },
+    {
+      "id": "U-02",
+      "group": "decision",
+      "kind": "adopted",
+      "injection": "判定関数に Manager が commit 前に止めた印",
+      "reach": "判定関数の呼び出し",
+      "expect": {
+        "class": "notSent"
+      }
+    },
+    {
+      "id": "U-03",
+      "group": "decision",
+      "kind": "adopted",
+      "injection": "判定関数に SafeToRetry が真のエラー（ctx エラーを包むものを含む）",
+      "reach": "判定関数の呼び出し",
+      "expect": {
+        "class": "notSent"
+      }
+    },
+    {
+      "id": "U-04",
+      "group": "decision",
+      "kind": "adopted",
+      "injection": "判定関数に pgx.ErrTxCommitRollback",
+      "reach": "判定関数の呼び出し",
+      "expect": {
+        "class": "rollbackConfirmed",
+        "retry": false
+      }
+    },
+    {
+      "id": "U-05",
+      "group": "decision",
+      "kind": "adopted",
+      "injection": "判定関数に COMMIT への ERROR の 40001 / 23 クラスの PgError",
+      "reach": "判定関数の呼び出し",
+      "expect": {
+        "class": "outcomeUnknown",
+        "retry": false
+      }
+    },
+    {
+      "id": "U-06",
+      "group": "decision",
+      "kind": "adopted",
+      "injection": "判定関数に FATAL を含む PgError（許可リストの SQLSTATE を持つ FATAL を含む）",
+      "reach": "判定関数の呼び出し",
+      "expect": {
+        "class": "outcomeUnknown",
+        "retry": false
+      }
+    },
+    {
+      "id": "U-07",
+      "group": "decision",
+      "kind": "adopted",
+      "injection": "判定関数に SafeToRetry が偽の ctx エラー（送信の後）",
+      "reach": "判定関数の呼び出し",
+      "expect": {
+        "class": "outcomeUnknown",
+        "retry": false
+      }
+    },
+    {
+      "id": "U-08",
+      "group": "decision",
+      "kind": "adopted",
+      "injection": "ErrOutcomeUnknown と 40001 が同じ連鎖にあるエラーを再試行の判定に渡す",
+      "reach": "判定関数の呼び出し",
+      "expect": {
+        "retry": false,
+        "errorIs": "apperror.ErrOutcomeUnknown"
+      }
+    },
+    {
+      "id": "C-0a",
+      "group": "cancel",
+      "kind": "adopted",
+      "injection": "中継が BEGIN を転送して応答を保留し、要求をキャンセル",
+      "reach": "BEGIN の保留の到達",
+      "expect": {
+        "managerReturnsWithin": "許容時間",
+        "businessStatements": 0,
+        "result": "canceled"
+      }
+    },
+    {
+      "id": "C-0b",
+      "group": "cancel",
+      "kind": "adopted",
+      "injection": "中継が BEGIN の応答を渡す直前に要求をキャンセル",
+      "reach": "直前の同期点の到達",
+      "expect": {
+        "businessStatements": 0,
+        "txDiscardedMidBusiness": false
+      }
+    },
+    {
+      "id": "C-0c",
+      "group": "cancel",
+      "kind": "adopted",
+      "injection": "中継が BEGIN の応答を渡した直後に要求をキャンセル",
+      "reach": "直後の同期点の到達",
+      "expect": {
+        "businessStatementsIfCancelWon": 0,
+        "businessFailsWithRequestCtxIfCancelLost": true,
+        "txDiscardedMidBusiness": false
+      }
+    },
+    {
+      "id": "C-1",
+      "group": "cancel",
+      "kind": "adopted",
+      "injection": "pg_sleep の実行中に要求をキャンセル",
+      "reach": "監視接続で sleep 中を確認",
+      "expect": {
+        "cancelRequestForwarded": true,
+        "serverSleepStopped": true,
+        "result": "canceled"
+      }
+    },
+    {
+      "id": "C-2",
+      "group": "cancel",
+      "kind": "adopted",
+      "injection": "fn が書き込んだ後に要求をキャンセルして nil を返す",
+      "reach": "fn の到達カウンタ",
+      "expect": {
+        "relay": {
+          "commit": 0,
+          "rollback": 1
+        },
+        "result": "canceled",
+        "rowVisibleAfter": false
+      }
+    },
+    {
+      "id": "C-3a1",
+      "group": "cancel",
+      "kind": "adopted",
+      "injection": "中継が COMMIT を転送して応答を保留し、要求をキャンセルしてから応答を渡す",
+      "reach": "COMMIT の保留の到達",
+      "expect": {
+        "result": "success",
+        "rowVisibleAfter": true
+      }
+    },
+    {
+      "id": "C-3a2",
+      "group": "cancel",
+      "kind": "adopted",
+      "injection": "中継が COMMIT を転送して応答を保留し、commit の期限を過ぎさせる",
+      "reach": "COMMIT の保留の到達",
+      "expect": {
+        "result": "outcomeUnknown",
+        "rowVisibleAfter": true,
+        "managerReturnsWithin": "commit の期限 + 許容時間"
+      }
+    },
+    {
+      "id": "C-3b",
+      "group": "cancel",
+      "kind": "adopted",
+      "injection": "中継が COMMIT を転送せずに破棄して切断",
+      "reach": "COMMIT の検出",
+      "expect": {
+        "result": "outcomeUnknown",
+        "rowVisibleAfter": false
+      }
+    },
+    {
+      "id": "C-3c2",
+      "group": "cancel",
+      "kind": "adopted",
+      "injection": "COMMIT を転送前か応答待ちの間に監視接続から pg_terminate_backend",
+      "reach": "対象 pid 1 件の確認",
+      "expect": {
+        "result": "outcomeUnknown"
+      }
+    },
+    {
+      "id": "C-4a",
+      "group": "cancel",
+      "kind": "adopted",
+      "injection": "中継が ROLLBACK を転送して応答を保留",
+      "reach": "ROLLBACK の保留の到達",
+      "expect": {
+        "rollbackForwarded": true,
+        "managerReturnsWithin": "後始末の期限 + 許容時間"
+      }
+    },
+    {
+      "id": "C-4b",
+      "group": "cancel",
+      "kind": "adopted",
+      "injection": "中継が ROLLBACK を転送せずに保留",
+      "reach": "ROLLBACK の保留の到達",
+      "expect": {
+        "rollbackReachedServer": false,
+        "txAndLocksRemainUntilDisconnect": true,
+        "goneAfterDisconnect": true
+      }
+    },
+    {
+      "id": "C-6",
+      "group": "cancel",
+      "kind": "observation",
+      "injection": "中継が CancelRequest の接続を転送しない",
+      "reach": "CancelRequest の検出",
+      "expect": {
+        "recorded": "Manager の復帰・サーバーの文の停止の有無と時刻"
+      }
+    },
+    {
+      "id": "P-01",
+      "group": "pool",
+      "kind": "adopted",
+      "injection": "MaxConns 1・MinConns 0 で、Do の中の入れ子と、並行する 2 要求",
+      "reach": "両方の要求の到達",
+      "expect": {
+        "selfDeadlock": false,
+        "secondRequestWaitsThenSucceeds": true,
+        "acquiredConnsMax": 1
+      }
+    },
+    {
+      "id": "P-02",
+      "group": "pool",
+      "kind": "adopted",
+      "injection": "Manager が専有中の接続を pg_terminate_backend で切断した後、次の要求",
+      "reach": "対象 pid 1 件の確認",
+      "expect": {
+        "nextRequestSucceeds": true,
+        "originalPidGone": true,
+        "originalTxAndLocksGone": true
+      }
+    },
+    {
+      "id": "P-03",
+      "group": "pool",
+      "kind": "adopted",
+      "injection": "監視接続は測定用の pool の外",
+      "reach": "監視接続の到達",
+      "expect": {
+        "monitorNotCountedInAcquired": true
+      }
+    },
+    {
+      "id": "P-04",
+      "group": "pool",
+      "kind": "adopted",
+      "injection": "試験の中だけの pool で PrepareConn が初回だけ (false, ErrBadConn) を返す",
+      "reach": "PrepareConn の 2 回の到達",
+      "expect": {
+        "dbConnCalls": 1,
+        "acquireCallsAtLeast": 2,
+        "managerAttempts": 1
+      },
+      "note": "stdlib と database/sql の振る舞いの確認。driver の pool の挙動そのものではない"
+    },
+    {
+      "id": "P-05",
+      "group": "pool",
+      "kind": "adopted",
+      "injection": "専有した sql.Conn / sql.Tx の上で ErrBadConn を起こす",
+      "reach": "ErrBadConn の到達",
+      "expect": {
+        "targetStatementRelayCount": 0,
+        "driverCalls": 1,
+        "additionalSends": 0
+      }
+    },
+    {
+      "id": "P-06",
+      "group": "pool",
+      "kind": "adopted",
+      "injection": "測定用の pool の接続で TimeZone・statement_timeout・lock_timeout を SHOW",
+      "reach": "SHOW の到達",
+      "expect": {
+        "matchesConfig": true
+      }
+    },
+    {
+      "id": "P-07",
+      "group": "pool",
+      "kind": "adopted",
+      "injection": "すべての試行の後の占有数",
+      "reach": "Stats の読み取り",
+      "expect": {
+        "acquiredConnsAfter": 0
+      }
+    },
+    {
+      "id": "I-01",
+      "group": "isolation",
+      "kind": "adopted",
+      "injection": "新しい接続と再利用した接続で current_schemas(false)",
+      "reach": "両方の接続の到達",
+      "expect": {
+        "equalsDedicatedSchemaOnly": true
+      }
+    },
+    {
+      "id": "I-02",
+      "group": "isolation",
+      "kind": "adopted",
+      "injection": "to_regclass('outbox') と to_regclass('idempotency_keys')",
+      "reach": "解決の到達",
+      "expect": {
+        "resolvesToDedicatedSchema": true
+      }
+    },
+    {
+      "id": "I-03",
+      "group": "isolation",
+      "kind": "negative",
+      "injection": "存在しないスキーマ名で測定用の構築経路を使う",
+      "reach": "AfterConnect の到達",
+      "expect": {
+        "connectionRejectedByAfterConnect": true
+      }
+    },
+    {
+      "id": "I-04",
+      "group": "isolation",
+      "kind": "adopted",
+      "injection": "Gen と Raw が発行した文",
+      "reach": "中継の文の記録",
+      "expect": {
+        "publicQualifiedStatements": 0
+      }
+    },
+    {
+      "id": "I-05",
+      "group": "isolation",
+      "kind": "adopted",
+      "injection": "outbox.id の IDENTITY のシーケンスと idempotency_keys.id の既定値",
+      "reach": "カタログの読み取り",
+      "expect": {
+        "sequenceSchemaIsDedicated": true,
+        "uuidDefault": "gen_random_uuid()"
+      }
+    },
+    {
+      "id": "I-06",
+      "group": "isolation",
+      "kind": "adopted",
+      "injection": "複製した制約・インデックス・既定値",
+      "reach": "23505 の到達",
+      "expect": {
+        "uniqueViolationWorks": true,
+        "primaryKeyPresent": true
+      }
+    },
+    {
+      "id": "I-07",
+      "group": "isolation",
+      "kind": "adopted",
+      "injection": "cleanup",
+      "reach": "cleanup の到達",
+      "expect": {
+        "dropsOnlyExactOwnSchema": true
+      }
+    },
+    {
+      "id": "L-01",
+      "group": "lifecycle",
+      "kind": "adopted",
+      "injection": "PoC Manager が接続を専有している間に fx の Stop",
+      "reach": "各段の到達",
+      "expect": {
+        "order": [
+          "受付の停止",
+          "実行中の tx の終了か期限切れ",
+          "専有接続の返却（AcquiredConns 0）",
+          "sql.DB の Close",
+          "pgxpool の Close",
+          "DI の停止完了"
+        ],
+        "stopReturnsWithin": "後始末の期限 + 許容時間",
+        "leakedGoroutines": 0
+      }
+    },
+    {
+      "id": "L-02",
+      "group": "lifecycle",
+      "kind": "adopted",
+      "injection": "停止の後に Do を呼ぶ",
+      "reach": "Do の到達",
+      "expect": {
+        "returnsErrorImmediately": true
+      }
+    },
+    {
+      "id": "A-01",
+      "group": "adapter",
+      "kind": "adopted",
+      "injection": "C-3b で得た結果不明 のエラーを NewHTTPErrorFromAppError と worker.New の経路に渡す",
+      "reach": "両アダプターの到達",
+      "expect": {
+        "retry": false,
+        "finalClass": "apperror.ErrOutcomeUnknown",
+        "notRenormalized": true,
+        "httpStatus": "記録する（見込み 500）",
+        "workerNackWithBackoff": "記録する（見込み 真）"
+      }
+    },
+    {
+      "id": "A-02",
+      "group": "adapter",
+      "kind": "observation",
+      "injection": "fn の中の文の 40001 で上限到達 のエラーを NewHTTPErrorFromAppError と worker.New の経路に渡す",
+      "reach": "両アダプターの到達",
+      "expect": {
+        "retry": "記録する",
+        "finalClass": "記録する",
+        "httpStatus": "記録する（観測）",
+        "workerNackWithBackoff": "記録する（観測）"
+      }
+    },
+    {
+      "id": "A-03",
+      "group": "adapter",
+      "kind": "observation",
+      "injection": "fn の中の文の 23505 のエラーを NewHTTPErrorFromAppError と worker.New の経路に渡す",
+      "reach": "両アダプターの到達",
+      "expect": {
+        "retry": "記録する",
+        "finalClass": "記録する",
+        "httpStatus": "記録する（観測）",
+        "workerNackWithBackoff": "記録する（観測）"
+      }
+    },
+    {
+      "id": "A-04",
+      "group": "adapter",
+      "kind": "observation",
+      "injection": "要求のキャンセル のエラーを NewHTTPErrorFromAppError と worker.New の経路に渡す",
+      "reach": "両アダプターの到達",
+      "expect": {
+        "retry": "記録する",
+        "finalClass": "記録する",
+        "httpStatus": "記録する（観測）",
+        "workerNackWithBackoff": "記録する（観測）"
+      }
+    },
+    {
+      "id": "A-05",
+      "group": "adapter",
+      "kind": "observation",
+      "injection": "期限切れ のエラーを NewHTTPErrorFromAppError と worker.New の経路に渡す",
+      "reach": "両アダプターの到達",
+      "expect": {
+        "retry": "記録する",
+        "finalClass": "記録する",
+        "httpStatus": "記録する（観測）",
+        "workerNackWithBackoff": "記録する（観測）"
+      }
+    }
+  ],
+  "evidenceAllowlist": [
+    "caseId",
+    "group",
+    "kind",
+    "reached",
+    "expected",
+    "observed",
+    "pass",
+    "attempt",
+    "counts",
+    "timings",
+    "durationsMs",
+    "resultClass",
+    "sha",
+    "versions",
+    "dbVersion",
+    "testName"
+  ],
+  "businessPaths": {
+    "baseSha": "f06daf655b0eddb297fc8e7d38d92e50c928aa4f",
+    "derivation": "static from usecase and DML",
+    "conventions": {
+      "txManager": "最外 Do は begin->fn->commit/rollback を pkg/retry で包み、fn または commit が 40001/40P01 を返した場合のみ fn 全体を再実行（最大 TX_MAX_RETRIES 回=既定3、初回込み）。ctx に tx があれば nested として fn を1回だけ実行（外側 tx を共有、リトライは外側のみ）。evidence: internal/infrastructure/rdb/driver/transaction.go:75-86, :111-145; pkg/retry/retry.go:28,58; internal/config/envspec.go:214",
+      "txConnection": "repository/query/command service は driver.New(ctx, db) で ctx の tx を拾い、無ければ pool で autocommit 実行する。evidence: internal/infrastructure/rdb/driver/connection.go:22-28",
+      "isolation": "Begin は pool.Begin(ctx) の既定分離レベル（明示指定なし）。evidence: internal/infrastructure/rdb/driver/driver.go:122-124",
+      "errorMapping": "pgerror.NormalizeError: no rows->ErrNotFound, 23505->ErrConflict, 23503/23502/23514/22001/22021/22P02->ErrInvalidArgument, 40001/40P01/55P03/57014->ErrUnavailable, 接続断->ErrUnavailable, その他->ErrInternal。evidence: internal/infrastructure/rdb/pgerror/*.go (map L18-29, NormalizeError L34-62)",
+      "attemptsField": "attempts は期待試行回数。tx 内の分岐は通常1、ただし 40001/40P01 発生時は fn 全体（tx 内の全 statement）が再実行される（retry フィールドに明記）。tx 外の分岐はリトライなし",
+      "statementCounting": "statementUpperBound.value は tx 内で送る SQL 文数（BEGIN/COMMIT/ROLLBACK を除く、SET LOCAL を含む）。tx を持たない経路は autocommit で送る総文数。認可の文（下記 authzExtra）は value に含めない",
+      "authzExtra": "authz.Authorizer の実装は環境依存: CI/Test は allowall（0文）、Local/Dast/Development/Staging/Production は userrole で GetUserRolesByUserID :many（database/dml/repository/user/select_roles_by_user_id.sql）を1文。usecase の Authorize は Do の外で呼ばれるため autocommit だが、idempotency.Run 経由（Idempotency-Key あり）では Run の tx 内で実行される。evidence: internal/di/module/authz.go:51-83; internal/infrastructure/authz/userrole/authz_userrole.go:43; internal/infrastructure/rdb/repository/user/user_role_repository.go:36",
+      "idempotencyOverhead": "handler が idempotency.Run で包む usecase（DiscontinueProduct / IssuePromotionalCoupons / AppendMessage / Reply）は、Idempotency-Key ヘッダが無ければ素通し、あれば Run の Do が最外 tx となり usecase の Do は nested。新規 claim: SET LOCAL lock_timeout(Exec) + ClaimIdempotencyKey :one + SET LOCAL lock_timeout TO DEFAULT(Exec) + [業務] + CompleteIdempotencyKey :execrows = 業務+4。replay: 上記3文 + GetIdempotencyKey :one = 4（業務なし）。fingerprint 不一致(ErrKeyReused->ErrValidation)/処理中(ErrKeyInProgress->ErrConflict): 4文で rollback。claim のロック待ちタイムアウト(55P03): SET LOCAL + Claim = 2文で ErrKeyInProgress(ErrConflict)。業務エラー時は claim 行ごと rollback（idempotency_keys 差分なし）。evidence: internal/usecase/idempotency/run.go:60-128,131-162; internal/infrastructure/rdb/system_cqrs/idempotency/idempotency_system_cqrs.go:42-82,85-107,110-130; database/dml/system_cqrs/idempotency/claim_idempotency_key.sql:1,13; database/dml/system_cqrs/idempotency/get_idempotency_key.sql:1; database/dml/system_cqrs/idempotency/complete_idempotency_key.sql:1",
+      "productBuild": "product repository の読み取りは buildProducts で ListProductImagesByProductIDs :many を追加1文発行（行が0件なら発行しない）。単一取得（FindByID/LockByID/FindPublishedByID）は行があれば必ず計2文。evidence: internal/infrastructure/rdb/repository/product/product_repository.go:564-576,591-621"
+    },
+    "paths": [
+      {
+        "id": "product-crud-search",
+        "title": "商品 CRUD・検索",
+        "usecases": [
+          {
+            "usecase": "internal/usecase/product.(*usecase).ListProducts",
+            "file": "internal/usecase/product/product_usecase.go:296",
+            "txBoundary": {
+              "inDo": false,
+              "doCalls": 0,
+              "nested": false,
+              "note": "tx なし。各文 autocommit"
+            },
+            "branches": [
+              {
+                "id": "invalid-input",
+                "condition": "Cursor nil / 価格・在庫範囲の不正 / ID とコードの二重指定",
+                "operations": [],
+                "attempts": 1,
+                "retry": "なし",
+                "atomicity": "書き込みなし",
+                "result": "ErrInvalidArgument",
+                "dbDiff": [],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "0",
+                  "derivation": "DB 前に返る product_usecase.go:299-306, :260-294"
+                }
+              },
+              {
+                "id": "unauthorized-unpublished",
+                "condition": "IncludeUnpublished=true かつ authn nil / 非 admin",
+                "operations": [],
+                "attempts": 1,
+                "retry": "なし",
+                "atomicity": "書き込みなし",
+                "result": "ErrUnauthenticated / ErrPermissionDenied(authz.ErrForbidden)",
+                "dbDiff": [],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "0 (+authzExtra)",
+                  "derivation": "authorizeUnpublishedRead product_usecase.go:437-448"
+                }
+              },
+              {
+                "id": "invalid-cursor",
+                "condition": "カーソルのデコード失敗",
+                "operations": [],
+                "attempts": 1,
+                "retry": "なし",
+                "atomicity": "書き込みなし",
+                "result": "ErrInvalidArgument（product_cursor.go のデコード）",
+                "dbDiff": [],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "0 (+authzExtra)",
+                  "derivation": "decodeProductCursor/decodeAllProductCursor が repo 呼び出し前 product_usecase.go:454-457, :487-490"
+                }
+              },
+              {
+                "id": "success-published",
+                "condition": "IncludeUnpublished=false。Ascending と after 有無で4クエリのいずれか1つ",
+                "operations": [
+                  {
+                    "query": "ListPublishedProductsDescFirst | ListPublishedProductsDescAfter | ListPublishedProductsAscFirst | ListPublishedProductsAscAfter",
+                    "dml": "database/dml/repository/product/select_products.sql",
+                    "kind": ":many"
+                  },
+                  {
+                    "query": "ListProductImagesByProductIDs",
+                    "dml": "database/dml/repository/product/select_product_images.sql",
+                    "kind": ":many",
+                    "condition": "行が1件以上のときのみ"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "なし",
+                "atomicity": "読み取りのみ（2文は別 snapshot）",
+                "result": "ProductListView（limit+1 取得で NextCursor 判定）。ensurePublished 不一致時のみ ErrInternal(errUnpublishedInPublishedRead)",
+                "dbDiff": [],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "2",
+                  "derivation": "FindPublishedList の switch で1文 product_repository.go:54-139 + buildProducts の画像1文（0件なら0）:591-599,568-570"
+                }
+              },
+              {
+                "id": "success-all",
+                "condition": "IncludeUnpublished=true かつ admin",
+                "operations": [
+                  {
+                    "query": "ListAllProductsDescFirst | ListAllProductsDescAfter | ListAllProductsAscFirst | ListAllProductsAscAfter",
+                    "dml": "database/dml/repository/product/select_all_products.sql",
+                    "kind": ":many"
+                  },
+                  {
+                    "query": "ListProductImagesByProductIDs",
+                    "dml": "database/dml/repository/product/select_product_images.sql",
+                    "kind": ":many",
+                    "condition": "行が1件以上のときのみ"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "なし",
+                "atomicity": "読み取りのみ",
+                "result": "ProductListView",
+                "dbDiff": [],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "2 (+authzExtra)",
+                  "derivation": "FindAllList product_repository.go:177-262 + 画像1文"
+                }
+              }
+            ],
+            "evidence": [
+              "internal/usecase/product/product_usecase.go:296-351",
+              "internal/usecase/product/product_usecase.go:451-505",
+              "internal/infrastructure/rdb/repository/product/product_repository.go:43-140,166-263,591-611"
+            ]
+          },
+          {
+            "usecase": "internal/usecase/product.(*usecase).CountProducts",
+            "file": "internal/usecase/product/product_usecase.go:353",
+            "txBoundary": {
+              "inDo": false,
+              "doCalls": 0,
+              "nested": false,
+              "note": "tx なし"
+            },
+            "branches": [
+              {
+                "id": "invalid-input",
+                "condition": "範囲フィルタ不正",
+                "operations": [],
+                "attempts": 1,
+                "retry": "なし",
+                "atomicity": "書き込みなし",
+                "result": "ErrInvalidArgument",
+                "dbDiff": [],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "0",
+                  "derivation": "product_usecase.go:356-359"
+                }
+              },
+              {
+                "id": "unauthorized-unpublished",
+                "condition": "IncludeUnpublished=true かつ未認証/非 admin",
+                "operations": [],
+                "attempts": 1,
+                "retry": "なし",
+                "atomicity": "書き込みなし",
+                "result": "ErrUnauthenticated / ErrPermissionDenied",
+                "dbDiff": [],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "0 (+authzExtra)",
+                  "derivation": "product_usecase.go:364-366"
+                }
+              },
+              {
+                "id": "success",
+                "condition": "公開のみ / 全件",
+                "operations": [
+                  {
+                    "query": "CountPublishedProductsByFilter | CountAllProductsByFilter",
+                    "dml": "database/dml/repository/product/count_product.sql",
+                    "kind": ":one"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "なし",
+                "atomicity": "読み取りのみ",
+                "result": "ProductCountView",
+                "dbDiff": [],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "1",
+                  "derivation": "product_usecase.go:371-375; product_repository.go:147,270"
+                }
+              }
+            ],
+            "evidence": [
+              "internal/usecase/product/product_usecase.go:353-381",
+              "internal/infrastructure/rdb/repository/product/product_repository.go:142-163,265-286"
+            ]
+          },
+          {
+            "usecase": "internal/usecase/product.(*usecase).GetProduct",
+            "file": "internal/usecase/product/product_usecase.go:404",
+            "txBoundary": {
+              "inDo": false,
+              "doCalls": 0,
+              "nested": false,
+              "note": "tx なし"
+            },
+            "branches": [
+              {
+                "id": "unauthorized-unpublished",
+                "condition": "IncludeUnpublished=true かつ未認証/非 admin（存在確認前に判定）",
+                "operations": [],
+                "attempts": 1,
+                "retry": "なし",
+                "atomicity": "書き込みなし",
+                "result": "ErrUnauthenticated / ErrPermissionDenied",
+                "dbDiff": [],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "0 (+authzExtra)",
+                  "derivation": "product_usecase.go:410-412"
+                }
+              },
+              {
+                "id": "not-found",
+                "condition": "未存在、または既定モードで未公開（存在秘匿）",
+                "operations": [
+                  {
+                    "query": "GetPublishedProductByID | GetProductByID",
+                    "dml": "database/dml/repository/product/select_published_product_by_id.sql | database/dml/repository/product/select_product_by_id.sql",
+                    "kind": ":one"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "なし",
+                "atomicity": "読み取りのみ",
+                "result": "ErrNotFound（pgx.ErrNoRows を NormalizeError）",
+                "dbDiff": [],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "1",
+                  "derivation": "product_repository.go:309-312 / :322-325"
+                }
+              },
+              {
+                "id": "success",
+                "condition": "存在（既定は published_at 非 NULL）",
+                "operations": [
+                  {
+                    "query": "GetPublishedProductByID | GetProductByID",
+                    "dml": "database/dml/repository/product/select_published_product_by_id.sql | database/dml/repository/product/select_product_by_id.sql",
+                    "kind": ":one"
+                  },
+                  {
+                    "query": "ListProductImagesByProductIDs",
+                    "dml": "database/dml/repository/product/select_product_images.sql",
+                    "kind": ":many"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "なし",
+                "atomicity": "読み取りのみ",
+                "result": "ProductView（既定モードで IsPublished 不一致なら ErrInternal）",
+                "dbDiff": [],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "2",
+                  "derivation": "buildProduct -> buildProducts で画像1文 product_repository.go:314,327,614-621"
+                }
+              }
+            ],
+            "evidence": [
+              "internal/usecase/product/product_usecase.go:404-432",
+              "internal/infrastructure/rdb/repository/product/product_repository.go:304-328"
+            ]
+          },
+          {
+            "usecase": "internal/usecase/product.(*usecase).CreateProduct",
+            "file": "internal/usecase/product/product_create_usecase.go:44",
+            "txBoundary": {
+              "inDo": true,
+              "doCall": "internal/usecase/product/product_create_usecase.go:74",
+              "doCalls": 1,
+              "nested": false,
+              "note": "handler は idempotency.Run を使わない（v1/products ハンドラに Run 呼び出しなし）ため常に最外"
+            },
+            "branches": [
+              {
+                "id": "pre-tx-reject",
+                "condition": "authn nil / 非 admin / price 非数値 / 負価格",
+                "operations": [],
+                "attempts": 1,
+                "retry": "なし",
+                "atomicity": "tx 未開始",
+                "result": "ErrUnauthenticated / ErrPermissionDenied / ErrInvalidArgument / ErrValidation(money.NewPrice, details=price)",
+                "dbDiff": [],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "0 (+authzExtra)",
+                  "derivation": "product_create_usecase.go:48-71"
+                }
+              },
+              {
+                "id": "missing-master",
+                "condition": "status または category がマスタに無い / 名称が参照不変条件違反",
+                "operations": [
+                  {
+                    "query": "GetProductStatusByID",
+                    "dml": "database/dml/repository/product_status/select_product_status_by_id.sql",
+                    "kind": ":one"
+                  },
+                  {
+                    "query": "GetProductCategoryByID",
+                    "dml": "database/dml/repository/product_category/select_product_category_by_id.sql",
+                    "kind": ":one",
+                    "condition": "status が解決できた場合のみ"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "40001/40P01 時 fn 全体再実行（最大3）",
+                "atomicity": "書き込み前に rollback",
+                "result": "ErrInternal（errMissingStatus / errMissingCategory）",
+                "dbDiff": [],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "2",
+                  "derivation": "resolveRefs product_create_usecase.go:123-151"
+                }
+              },
+              {
+                "id": "domain-validation",
+                "condition": "product.New の不変条件違反（名称長・負在庫・画像枚数>20・表示順重複 等）",
+                "operations": [
+                  {
+                    "query": "GetProductStatusByID",
+                    "dml": "database/dml/repository/product_status/select_product_status_by_id.sql",
+                    "kind": ":one"
+                  },
+                  {
+                    "query": "GetProductCategoryByID",
+                    "dml": "database/dml/repository/product_category/select_product_category_by_id.sql",
+                    "kind": ":one"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "同上",
+                "atomicity": "書き込み前に rollback",
+                "result": "ErrValidation（internal/domain/product/error.go:9）",
+                "dbDiff": [],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "2",
+                  "derivation": "product_create_usecase.go:75-93"
+                }
+              },
+              {
+                "id": "success",
+                "condition": "正常。M = 画像数（0..20、internal/domain/product/constant.go:18）",
+                "operations": [
+                  {
+                    "query": "GetProductStatusByID",
+                    "dml": "database/dml/repository/product_status/select_product_status_by_id.sql",
+                    "kind": ":one"
+                  },
+                  {
+                    "query": "GetProductCategoryByID",
+                    "dml": "database/dml/repository/product_category/select_product_category_by_id.sql",
+                    "kind": ":one"
+                  },
+                  {
+                    "query": "CreateProduct",
+                    "dml": "database/dml/repository/product/insert_product.sql",
+                    "kind": ":exec"
+                  },
+                  {
+                    "query": "CreateProductImage",
+                    "dml": "database/dml/repository/product/insert_product_image.sql",
+                    "kind": ":exec",
+                    "condition": "画像ごとに1回（M回）"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "同上（再実行時も id は tx 外で採番済みのため同一 id で再 INSERT）",
+                "atomicity": "products 1行と product_images M行は同一 tx で commit/rollback",
+                "result": "ProductView",
+                "dbDiff": [
+                  "products +1",
+                  "product_images +M"
+                ],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "3 + M (最大 23)",
+                  "derivation": "resolveRefs 2文 + repo.Create: CreateProduct 1文 product_repository.go:422 + insertImages ループ M文 :504-521"
+                }
+              },
+              {
+                "id": "insert-constraint-violation",
+                "condition": "INSERT 時の制約違反（例: 画像 display_sort 重複は domain で弾くため通常到達しない）",
+                "operations": [
+                  {
+                    "query": "CreateProduct / CreateProductImage",
+                    "dml": "database/dml/repository/product/insert_product.sql / insert_product_image.sql",
+                    "kind": ":exec"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "同上",
+                "atomicity": "全体 rollback",
+                "result": "NormalizeError による（23505->ErrConflict, 23503 等->ErrInvalidArgument）。到達条件は静的には unknown",
+                "dbDiff": [],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "3 + M",
+                  "derivation": "失敗した文まで"
+                }
+              }
+            ],
+            "evidence": [
+              "internal/usecase/product/product_create_usecase.go:44-102,106-151",
+              "internal/infrastructure/rdb/repository/product/product_repository.go:408-440,503-522",
+              "internal/infrastructure/rdb/repository/productstatus/productstatus_repository.go:60",
+              "internal/infrastructure/rdb/repository/product_category/product_category_repository.go:60"
+            ]
+          },
+          {
+            "usecase": "internal/usecase/product.(*usecase).UpdateProduct",
+            "file": "internal/usecase/product/product_update_usecase.go:49",
+            "txBoundary": {
+              "inDo": true,
+              "doCall": "internal/usecase/product/product_update_usecase.go:74",
+              "doCalls": 1,
+              "nested": false,
+              "note": "読み込みは FOR UPDATE ではなく楽観ロック（lock_version 条件付き UPDATE）"
+            },
+            "branches": [
+              {
+                "id": "pre-tx-reject",
+                "condition": "authn nil / 非 admin / price 非数値(400) / 負価格(422)",
+                "operations": [],
+                "attempts": 1,
+                "retry": "なし",
+                "atomicity": "tx 未開始",
+                "result": "ErrUnauthenticated / ErrPermissionDenied / ErrInvalidArgument / ErrValidation",
+                "dbDiff": [],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "0 (+authzExtra)",
+                  "derivation": "product_update_usecase.go:55-70"
+                }
+              },
+              {
+                "id": "not-found",
+                "condition": "商品が無い",
+                "operations": [
+                  {
+                    "query": "GetProductByID",
+                    "dml": "database/dml/repository/product/select_product_by_id.sql",
+                    "kind": ":one"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "40001/40P01 時 fn 全体再実行（最大3）",
+                "atomicity": "書き込みなし",
+                "result": "ErrNotFound",
+                "dbDiff": [],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "1",
+                  "derivation": "product_repository.go:322-325"
+                }
+              },
+              {
+                "id": "version-mismatch-on-read",
+                "condition": "params.Version != 読み込んだ lock_version",
+                "operations": [
+                  {
+                    "query": "GetProductByID",
+                    "dml": "database/dml/repository/product/select_product_by_id.sql",
+                    "kind": ":one"
+                  },
+                  {
+                    "query": "ListProductImagesByProductIDs",
+                    "dml": "database/dml/repository/product/select_product_images.sql",
+                    "kind": ":many"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "同上（409 自体はリトライ対象外）",
+                "atomicity": "書き込みなし",
+                "result": "ErrConflict（product.ErrVersionConflict, product_domain.go:231-239）",
+                "dbDiff": [],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "2",
+                  "derivation": "product_update_usecase.go:75-83"
+                }
+              },
+              {
+                "id": "missing-master",
+                "condition": "StatusID または CategoryID を指定し、マスタに無い",
+                "operations": [
+                  {
+                    "query": "GetProductByID",
+                    "dml": "database/dml/repository/product/select_product_by_id.sql",
+                    "kind": ":one"
+                  },
+                  {
+                    "query": "ListProductImagesByProductIDs",
+                    "dml": "database/dml/repository/product/select_product_images.sql",
+                    "kind": ":many"
+                  },
+                  {
+                    "query": "GetProductStatusByID",
+                    "dml": "database/dml/repository/product_status/select_product_status_by_id.sql",
+                    "kind": ":one"
+                  },
+                  {
+                    "query": "GetProductCategoryByID",
+                    "dml": "database/dml/repository/product_category/select_product_category_by_id.sql",
+                    "kind": ":one",
+                    "condition": "status 解決後"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "同上",
+                "atomicity": "書き込みなし",
+                "result": "ErrInternal（errMissingStatus / errMissingCategory）",
+                "dbDiff": [],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "4",
+                  "derivation": "resolveUpdatedRefs は片方でも指定時のみ両方引く product_update_usecase.go:124-141"
+                }
+              },
+              {
+                "id": "domain-validation",
+                "condition": "entity.Update の不変条件違反（廃番商品の公開等含む）",
+                "operations": [
+                  {
+                    "query": "GetProductByID",
+                    "dml": "database/dml/repository/product/select_product_by_id.sql",
+                    "kind": ":one"
+                  },
+                  {
+                    "query": "ListProductImagesByProductIDs",
+                    "dml": "database/dml/repository/product/select_product_images.sql",
+                    "kind": ":many"
+                  },
+                  {
+                    "query": "GetProductStatusByID + GetProductCategoryByID",
+                    "dml": "database/dml/repository/product_status/select_product_status_by_id.sql + database/dml/repository/product_category/select_product_category_by_id.sql",
+                    "kind": ":one",
+                    "condition": "status/category 指定時のみ"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "同上",
+                "atomicity": "書き込みなし",
+                "result": "ErrValidation",
+                "dbDiff": [],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "4",
+                  "derivation": "product_update_usecase.go:90-104"
+                }
+              },
+              {
+                "id": "concurrent-update",
+                "condition": "読み込み後に他 tx が lock_version を進めた（UPDATE ... WHERE lock_version=? が0行）",
+                "operations": [
+                  {
+                    "query": "GetProductByID",
+                    "dml": "database/dml/repository/product/select_product_by_id.sql",
+                    "kind": ":one"
+                  },
+                  {
+                    "query": "ListProductImagesByProductIDs",
+                    "dml": "database/dml/repository/product/select_product_images.sql",
+                    "kind": ":many"
+                  },
+                  {
+                    "query": "UpdateProduct",
+                    "dml": "database/dml/repository/product/update_product.sql",
+                    "kind": ":one"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "同上",
+                "atomicity": "全体 rollback",
+                "result": "ErrConflict（ErrVersionConflict、no rows を写像 product_repository.go:477-479）",
+                "dbDiff": [],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "5",
+                  "derivation": "2 + マスタ 0|2 + UpdateProduct 1"
+                }
+              },
+              {
+                "id": "success",
+                "condition": "正常（画像の指定有無に関わらず syncImages の2文は常に実行）",
+                "operations": [
+                  {
+                    "query": "GetProductByID",
+                    "dml": "database/dml/repository/product/select_product_by_id.sql",
+                    "kind": ":one"
+                  },
+                  {
+                    "query": "ListProductImagesByProductIDs",
+                    "dml": "database/dml/repository/product/select_product_images.sql",
+                    "kind": ":many"
+                  },
+                  {
+                    "query": "GetProductStatusByID",
+                    "dml": "database/dml/repository/product_status/select_product_status_by_id.sql",
+                    "kind": ":one",
+                    "condition": "StatusID/CategoryID いずれか指定時"
+                  },
+                  {
+                    "query": "GetProductCategoryByID",
+                    "dml": "database/dml/repository/product_category/select_product_category_by_id.sql",
+                    "kind": ":one",
+                    "condition": "同上"
+                  },
+                  {
+                    "query": "UpdateProduct",
+                    "dml": "database/dml/repository/product/update_product.sql",
+                    "kind": ":one"
+                  },
+                  {
+                    "query": "SoftDeleteProductImagesNotIn",
+                    "dml": "database/dml/repository/product/sync_product_images.sql",
+                    "kind": ":exec"
+                  },
+                  {
+                    "query": "CreateProductImagesIfAbsent",
+                    "dml": "database/dml/repository/product/sync_product_images.sql",
+                    "kind": ":exec"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "同上",
+                "atomicity": "products の更新と product_images の論理削除・追加は同一 tx",
+                "result": "ProductView（Version は UPDATE が返した新 lock_version）",
+                "dbDiff": [
+                  "products ~1（lock_version+1）",
+                  "product_images ~d（集合外の生存行に deleted_at を設定、d>=0）",
+                  "product_images +a（新規 ID の行、a>=0、最大20）"
+                ],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "7",
+                  "derivation": "読込2 + マスタ0|2（resolveUpdatedRefs product_update_usecase.go:127-129）+ Update: UpdateProduct 1 + syncImages 2（product_repository.go:461,543,550）。画像数に依存しない（配列一括）"
+                }
+              },
+              {
+                "id": "image-sort-conflict",
+                "condition": "syncImages の INSERT で生存行の (product_id, display_sort) が重複",
+                "operations": [
+                  {
+                    "query": "CreateProductImagesIfAbsent",
+                    "dml": "database/dml/repository/product/sync_product_images.sql",
+                    "kind": ":exec"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "同上",
+                "atomicity": "全体 rollback",
+                "result": "ErrConflict（23505）。到達可否は domain 検証との関係で静的には unknown",
+                "dbDiff": [],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "7",
+                  "derivation": "最終文で失敗"
+                }
+              }
+            ],
+            "evidence": [
+              "internal/usecase/product/product_update_usecase.go:49-119,124-141",
+              "internal/infrastructure/rdb/repository/product/product_repository.go:317-328,443-488,527-560",
+              "database/dml/repository/product/update_product.sql:15-19"
+            ]
+          },
+          {
+            "usecase": "internal/usecase/product.(*usecase).UpdateProductStock",
+            "file": "internal/usecase/product/product_stock_usecase.go:24",
+            "txBoundary": {
+              "inDo": true,
+              "doCall": "internal/usecase/product/product_stock_usecase.go:41",
+              "doCalls": 1,
+              "nested": false,
+              "note": "悲観ロック（FOR UPDATE OF p）"
+            },
+            "branches": [
+              {
+                "id": "pre-tx-reject",
+                "condition": "authn nil / 非 admin",
+                "operations": [],
+                "attempts": 1,
+                "retry": "なし",
+                "atomicity": "tx 未開始",
+                "result": "ErrUnauthenticated / ErrPermissionDenied",
+                "dbDiff": [],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "0 (+authzExtra)",
+                  "derivation": "product_stock_usecase.go:30-37"
+                }
+              },
+              {
+                "id": "not-found",
+                "condition": "商品が無い",
+                "operations": [
+                  {
+                    "query": "GetProductByIDForUpdate",
+                    "dml": "database/dml/repository/product/select_product_by_id_for_update.sql",
+                    "kind": ":one"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "40001/40P01 時 fn 全体再実行（最大3）。ロック待ち超過 55P03 は ErrUnavailable でリトライ対象外",
+                "atomicity": "書き込みなし",
+                "result": "ErrNotFound",
+                "dbDiff": [],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "1",
+                  "derivation": "product_repository.go:352-355"
+                }
+              },
+              {
+                "id": "stock-out-of-range",
+                "condition": "AdjustStock(delta) 後の在庫が範囲外",
+                "operations": [
+                  {
+                    "query": "GetProductByIDForUpdate",
+                    "dml": "database/dml/repository/product/select_product_by_id_for_update.sql",
+                    "kind": ":one"
+                  },
+                  {
+                    "query": "ListProductImagesByProductIDs",
+                    "dml": "database/dml/repository/product/select_product_images.sql",
+                    "kind": ":many"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "同上",
+                "atomicity": "書き込みなし",
+                "result": "ErrValidation（details=delta）",
+                "dbDiff": [],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "2",
+                  "derivation": "product_stock_usecase.go:48-50"
+                }
+              },
+              {
+                "id": "version-conflict",
+                "condition": "UpdateProductStock が0行（ロック無し呼び出し時の二重防御。通常到達しない）",
+                "operations": [
+                  {
+                    "query": "GetProductByIDForUpdate",
+                    "dml": "database/dml/repository/product/select_product_by_id_for_update.sql",
+                    "kind": ":one"
+                  },
+                  {
+                    "query": "ListProductImagesByProductIDs",
+                    "dml": "database/dml/repository/product/select_product_images.sql",
+                    "kind": ":many"
+                  },
+                  {
+                    "query": "UpdateProductStock",
+                    "dml": "database/dml/repository/product/update_product_stock.sql",
+                    "kind": ":one"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "同上",
+                "atomicity": "全体 rollback",
+                "result": "ErrConflict（ErrVersionConflict）",
+                "dbDiff": [],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "3",
+                  "derivation": "product_repository.go:391-403"
+                }
+              },
+              {
+                "id": "success",
+                "condition": "正常",
+                "operations": [
+                  {
+                    "query": "GetProductByIDForUpdate",
+                    "dml": "database/dml/repository/product/select_product_by_id_for_update.sql",
+                    "kind": ":one"
+                  },
+                  {
+                    "query": "ListProductImagesByProductIDs",
+                    "dml": "database/dml/repository/product/select_product_images.sql",
+                    "kind": ":many"
+                  },
+                  {
+                    "query": "UpdateProductStock",
+                    "dml": "database/dml/repository/product/update_product_stock.sql",
+                    "kind": ":one"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "同上",
+                "atomicity": "ロック取得と在庫更新が同一 tx",
+                "result": "ProductView（Version=新 lock_version）",
+                "dbDiff": [
+                  "products ~1（quantity, lock_version+1）"
+                ],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "3",
+                  "derivation": "LockByID 2文 product_repository.go:352,357 + UpdateStock 1文 :391"
+                }
+              }
+            ],
+            "evidence": [
+              "internal/usecase/product/product_stock_usecase.go:24-64",
+              "internal/infrastructure/rdb/repository/product/product_repository.go:347-358,377-406",
+              "database/dml/repository/product/select_product_by_id_for_update.sql:15"
+            ]
+          },
+          {
+            "usecase": "internal/usecase/product.(*usecase).DiscontinueProduct",
+            "file": "internal/usecase/product/product_discontinue_usecase.go:51",
+            "txBoundary": {
+              "inDo": true,
+              "doCall": "internal/usecase/product/product_discontinue_usecase.go:72",
+              "doCalls": 1,
+              "nested": "Idempotency-Key ありなら idempotency.Run の Do（internal/usecase/idempotency/run.go:74）の中で nested（handler internal/controller/handler/v1/products/detail/v1_products_detail_handler.go:262）",
+              "note": "物理削除の usecase は存在しない（Delete に相当するのは廃番＝非公開化 + 代替クーポン一括発行）"
+            },
+            "branches": [
+              {
+                "id": "pre-tx-reject",
+                "condition": "非 admin（authn nil 含む）/ 値引き率が (0,1] 外",
+                "operations": [],
+                "attempts": 1,
+                "retry": "なし",
+                "atomicity": "tx 未開始",
+                "result": "ErrPermissionDenied（userrole は authn nil で ErrForbidden）/ ErrValidation（coupon.ErrInvalidDiscountValue）",
+                "dbDiff": [],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "0 (+authzExtra)",
+                  "derivation": "product_discontinue_usecase.go:60-67"
+                }
+              },
+              {
+                "id": "not-found",
+                "condition": "商品が無い",
+                "operations": [
+                  {
+                    "query": "GetProductByIDForUpdate",
+                    "dml": "database/dml/repository/product/select_product_by_id_for_update.sql",
+                    "kind": ":one"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "40001/40P01 時 fn 全体再実行（最大3）",
+                "atomicity": "書き込みなし",
+                "result": "ErrNotFound",
+                "dbDiff": [],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "1",
+                  "derivation": "product_discontinue_usecase.go:73-76"
+                }
+              },
+              {
+                "id": "already-discontinued",
+                "condition": "既に廃番（再実行）",
+                "operations": [
+                  {
+                    "query": "GetProductByIDForUpdate",
+                    "dml": "database/dml/repository/product/select_product_by_id_for_update.sql",
+                    "kind": ":one"
+                  },
+                  {
+                    "query": "ListProductImagesByProductIDs",
+                    "dml": "database/dml/repository/product/select_product_images.sql",
+                    "kind": ":many"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "同上",
+                "atomicity": "書き込みなし（commit）",
+                "result": "成功: DiscontinueProductView{DiscontinuedAt=既存値, 件数はすべて0}",
+                "dbDiff": [],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "2",
+                  "derivation": "product_discontinue_usecase.go:78-83"
+                }
+              },
+              {
+                "id": "in-progress-purchase",
+                "condition": "対象商品を含む進行中購入がある",
+                "operations": [
+                  {
+                    "query": "GetProductByIDForUpdate",
+                    "dml": "database/dml/repository/product/select_product_by_id_for_update.sql",
+                    "kind": ":one"
+                  },
+                  {
+                    "query": "ListProductImagesByProductIDs",
+                    "dml": "database/dml/repository/product/select_product_images.sql",
+                    "kind": ":many"
+                  },
+                  {
+                    "query": "SelectPurchaseStatusCodesByProductID",
+                    "dml": "database/dml/repository/purchase/select_purchase_status_codes_by_product_id.sql",
+                    "kind": ":many"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "同上",
+                "atomicity": "書き込みなし",
+                "result": "ErrConflict（discontinuation.ErrInProgressPurchaseExists）",
+                "dbDiff": [],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "3",
+                  "derivation": "product_discontinue_usecase.go:85-91; internal/infrastructure/rdb/repository/purchase/purchase_statuses_by_product.go:20"
+                }
+              },
+              {
+                "id": "success-no-recipients",
+                "condition": "受給者0人（対象商品を明細に持つカートの確定ユーザーが居ない）",
+                "operations": [
+                  {
+                    "query": "GetProductByIDForUpdate",
+                    "dml": "database/dml/repository/product/select_product_by_id_for_update.sql",
+                    "kind": ":one"
+                  },
+                  {
+                    "query": "ListProductImagesByProductIDs",
+                    "dml": "database/dml/repository/product/select_product_images.sql",
+                    "kind": ":many"
+                  },
+                  {
+                    "query": "SelectPurchaseStatusCodesByProductID",
+                    "dml": "database/dml/repository/purchase/select_purchase_status_codes_by_product_id.sql",
+                    "kind": ":many"
+                  },
+                  {
+                    "query": "UpdateProduct",
+                    "dml": "database/dml/repository/product/update_product.sql",
+                    "kind": ":one"
+                  },
+                  {
+                    "query": "SoftDeleteProductImagesNotIn",
+                    "dml": "database/dml/repository/product/sync_product_images.sql",
+                    "kind": ":exec"
+                  },
+                  {
+                    "query": "CreateProductImagesIfAbsent",
+                    "dml": "database/dml/repository/product/sync_product_images.sql",
+                    "kind": ":exec"
+                  },
+                  {
+                    "query": "CountDiscontinueAffectedCarts",
+                    "dml": "database/dml/command_service/product/count_discontinue_affected_carts.sql",
+                    "kind": ":one"
+                  },
+                  {
+                    "query": "SelectDiscontinueCouponRecipients",
+                    "dml": "database/dml/command_service/product/select_discontinue_coupon_recipients.sql",
+                    "kind": ":many"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "同上",
+                "atomicity": "廃番化（products 更新）と発行（0件）が同一 tx",
+                "result": "DiscontinueProductView{DiscontinuedAt=now, AffectedCartCount=c, AffectedUserCount=0, IssuedCouponCount=0}",
+                "dbDiff": [
+                  "products ~1（discontinued_at, lock_version+1）",
+                  "product_images ~0（集合不変のため同期は0行の見込み）"
+                ],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "8",
+                  "derivation": "Lock2 + Statuses1 + repo.Update 3 + Count1 + Select1、受給者0で早期 return internal/infrastructure/rdb/command_service/product/product_discontinue_command_service.go:57-59"
+                }
+              },
+              {
+                "id": "coupon-validation",
+                "condition": "受給者>=1 かつ CouponValidity<=0（expiresAt が issuedAt より後でない）",
+                "operations": [
+                  {
+                    "query": "（success-no-recipients と同じ8文）",
+                    "dml": "-",
+                    "kind": "-"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "同上",
+                "atomicity": "products 更新ごと rollback",
+                "result": "ErrValidation（coupon.ErrInvalidExpiresAt, internal/domain/coupon/coupon_domain.go:79-80）",
+                "dbDiff": [],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "8",
+                  "derivation": "coupon.New はループ内・INSERT 前 product_discontinue_command_service.go:63-78"
+                }
+              },
+              {
+                "id": "success",
+                "condition": "受給者 R>=1",
+                "operations": [
+                  {
+                    "query": "GetProductByIDForUpdate",
+                    "dml": "database/dml/repository/product/select_product_by_id_for_update.sql",
+                    "kind": ":one"
+                  },
+                  {
+                    "query": "ListProductImagesByProductIDs",
+                    "dml": "database/dml/repository/product/select_product_images.sql",
+                    "kind": ":many"
+                  },
+                  {
+                    "query": "SelectPurchaseStatusCodesByProductID",
+                    "dml": "database/dml/repository/purchase/select_purchase_status_codes_by_product_id.sql",
+                    "kind": ":many"
+                  },
+                  {
+                    "query": "UpdateProduct",
+                    "dml": "database/dml/repository/product/update_product.sql",
+                    "kind": ":one"
+                  },
+                  {
+                    "query": "SoftDeleteProductImagesNotIn",
+                    "dml": "database/dml/repository/product/sync_product_images.sql",
+                    "kind": ":exec"
+                  },
+                  {
+                    "query": "CreateProductImagesIfAbsent",
+                    "dml": "database/dml/repository/product/sync_product_images.sql",
+                    "kind": ":exec"
+                  },
+                  {
+                    "query": "CountDiscontinueAffectedCarts",
+                    "dml": "database/dml/command_service/product/count_discontinue_affected_carts.sql",
+                    "kind": ":one"
+                  },
+                  {
+                    "query": "SelectDiscontinueCouponRecipients",
+                    "dml": "database/dml/command_service/product/select_discontinue_coupon_recipients.sql",
+                    "kind": ":many"
+                  },
+                  {
+                    "query": "InsertCoupons",
+                    "dml": "database/dml/command_service/coupon/insert_coupons.sql",
+                    "kind": ":execrows"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "同上（再実行時は coupon id を fn 内で再採番）",
+                "atomicity": "products 廃番化と coupons R 行の一括 INSERT が同一 tx（片方だけ commit されない）",
+                "result": "DiscontinueProductView{DiscontinuedAt=now, AffectedCartCount, AffectedUserCount=R, IssuedCouponCount=InsertCoupons の影響行数}",
+                "dbDiff": [
+                  "products ~1",
+                  "product_images ~0",
+                  "coupons +R"
+                ],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "9",
+                  "derivation": "R に依存しない（unnest 一括 INSERT）。product_discontinue_usecase.go:73-116; product_discontinue_command_service.go:48,53,97"
+                }
+              },
+              {
+                "id": "idem-new",
+                "condition": "Idempotency-Key あり・新規 claim",
+                "operations": [
+                  {
+                    "query": "SET LOCAL lock_timeout (Exec) / ClaimIdempotencyKey / SET LOCAL lock_timeout TO DEFAULT (Exec)",
+                    "dml": "database/dml/system_cqrs/idempotency/claim_idempotency_key.sql",
+                    "kind": ":one"
+                  },
+                  {
+                    "query": "（業務分岐のいずれか）",
+                    "dml": "-",
+                    "kind": "-"
+                  },
+                  {
+                    "query": "CompleteIdempotencyKey",
+                    "dml": "database/dml/system_cqrs/idempotency/complete_idempotency_key.sql",
+                    "kind": ":execrows",
+                    "condition": "業務成功時のみ"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "Run の Do が最外。40001/40P01 時は claim から全体再実行",
+                "atomicity": "idempotency_keys の claim/complete と業務書き込みが同一 tx。業務エラー時は claim も rollback",
+                "result": "業務分岐と同じ",
+                "dbDiff": [
+                  "業務分岐の差分",
+                  "idempotency_keys +1（業務成功時のみ、status=completed）"
+                ],
+                "sideEffects": [
+                  "保存済み応答（response_payload）"
+                ],
+                "statementUpperBound": {
+                  "value": "13 (+authzExtra が tx 内に入る)",
+                  "derivation": "業務 9 + 4（idempotency_system_cqrs.go:47,52,66,116）"
+                }
+              },
+              {
+                "id": "idem-replay",
+                "condition": "同一キー・同一 fingerprint・completed",
+                "operations": [
+                  {
+                    "query": "SET LOCAL / ClaimIdempotencyKey(0行) / SET LOCAL TO DEFAULT",
+                    "dml": "database/dml/system_cqrs/idempotency/claim_idempotency_key.sql",
+                    "kind": ":one"
+                  },
+                  {
+                    "query": "GetIdempotencyKey",
+                    "dml": "database/dml/system_cqrs/idempotency/get_idempotency_key.sql",
+                    "kind": ":one"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "同上",
+                "atomicity": "書き込みなし",
+                "result": "保存済み DiscontinueProductView を復元（usecase は呼ばれない）",
+                "dbDiff": [],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "4",
+                  "derivation": "run.go:92-98,135; idempotency_system_cqrs.go:47,52,66,90"
+                }
+              },
+              {
+                "id": "idem-reject",
+                "condition": "fingerprint 不一致 / 未完了（処理中）/ claim ロック待ち超過",
+                "operations": [
+                  {
+                    "query": "SET LOCAL / ClaimIdempotencyKey / (SET LOCAL TO DEFAULT / GetIdempotencyKey)",
+                    "dml": "database/dml/system_cqrs/idempotency/claim_idempotency_key.sql, get_idempotency_key.sql",
+                    "kind": ":one"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "同上",
+                "atomicity": "rollback",
+                "result": "ErrValidation(ErrKeyReused) / ErrConflict(ErrKeyInProgress)",
+                "dbDiff": [],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "4（ロック待ち超過は 2）",
+                  "derivation": "run.go:84-87,145-153"
+                }
+              }
+            ],
+            "evidence": [
+              "internal/usecase/product/product_discontinue_usecase.go:51-132",
+              "internal/infrastructure/rdb/command_service/product/product_discontinue_command_service.go:39-116",
+              "internal/infrastructure/rdb/repository/product/product_repository.go:347-358,443-488",
+              "internal/infrastructure/rdb/repository/purchase/purchase_statuses_by_product.go:15-35",
+              "internal/domain/service/discontinuation/discontinuation_service.go:19,29",
+              "internal/controller/handler/v1/products/detail/v1_products_detail_handler.go:262"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "purchase-history",
+        "title": "購入履歴",
+        "usecases": [
+          {
+            "usecase": "internal/usecase/purchase.(*usecase).GetPurchases",
+            "file": "internal/usecase/purchase/purchase_feed_usecase.go:70",
+            "txBoundary": {
+              "inDo": false,
+              "doCalls": 0,
+              "nested": false,
+              "note": "tx なし。単一クエリ（購入・ステータス・明細要約を1文で投影）"
+            },
+            "branches": [
+              {
+                "id": "invalid-input",
+                "condition": "Cursor nil / カーソルのキー数・型不正",
+                "operations": [],
+                "attempts": 1,
+                "retry": "なし",
+                "atomicity": "書き込みなし",
+                "result": "ErrInvalidArgument",
+                "dbDiff": [],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "0",
+                  "derivation": "purchase_feed_usecase.go:73-75,84-87,161-182"
+                }
+              },
+              {
+                "id": "unauthenticated",
+                "condition": "authn nil",
+                "operations": [],
+                "attempts": 1,
+                "retry": "なし",
+                "atomicity": "書き込みなし",
+                "result": "ErrUnauthenticated",
+                "dbDiff": [],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "0",
+                  "derivation": "purchase_feed_usecase.go:76-78"
+                }
+              },
+              {
+                "id": "success-own",
+                "condition": "IncludeOtherUsers=false（自分の購入のみ）。after 有無で First/After",
+                "operations": [
+                  {
+                    "query": "ListPurchasesFeedFirst | ListPurchasesFeedAfter",
+                    "dml": "database/dml/query_service/purchase/select_purchases_feed.sql",
+                    "kind": ":many"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "なし",
+                "atomicity": "読み取りのみ",
+                "result": "PurchaseListView（limit+1 取得で NextCursor 判定。0件は空一覧）。authn.UserID 失敗時は wrap したエラー（分類は authn 実装依存で unknown）",
+                "dbDiff": [],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "1",
+                  "derivation": "findFeedPage purchase_feed_usecase.go:142-148; internal/infrastructure/rdb/query_service/purchase/feed/purchase_feed_query_service.go:56,76"
+                }
+              },
+              {
+                "id": "forbidden-all",
+                "condition": "IncludeOtherUsers=true かつ非 admin",
+                "operations": [],
+                "attempts": 1,
+                "retry": "なし",
+                "atomicity": "書き込みなし",
+                "result": "ErrPermissionDenied",
+                "dbDiff": [],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "0 (+authzExtra)",
+                  "derivation": "purchase_feed_usecase.go:150-154"
+                }
+              },
+              {
+                "id": "success-all",
+                "condition": "IncludeOtherUsers=true かつ admin",
+                "operations": [
+                  {
+                    "query": "ListAllPurchasesFeedFirst | ListAllPurchasesFeedAfter",
+                    "dml": "database/dml/query_service/purchase/select_all_purchases_feed.sql",
+                    "kind": ":many"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "なし",
+                "atomicity": "読み取りのみ",
+                "result": "PurchaseListView",
+                "dbDiff": [],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "1 (+authzExtra)",
+                  "derivation": "purchase_feed_usecase.go:156; purchase_feed_query_service.go:108,127"
+                }
+              }
+            ],
+            "evidence": [
+              "internal/usecase/purchase/purchase_feed_usecase.go:70-157",
+              "internal/infrastructure/rdb/query_service/purchase/feed/purchase_feed_query_service.go:48-146"
+            ]
+          },
+          {
+            "usecase": "internal/usecase/purchase.(*usecase).GetPurchaseDetail",
+            "file": "internal/usecase/purchase/purchase_detail_usecase.go:47",
+            "txBoundary": {
+              "inDo": false,
+              "doCalls": 0,
+              "nested": false,
+              "note": "tx なし。ヘッダと明細の2文は別 snapshot"
+            },
+            "branches": [
+              {
+                "id": "unauthenticated",
+                "condition": "authn nil",
+                "operations": [],
+                "attempts": 1,
+                "retry": "なし",
+                "atomicity": "書き込みなし",
+                "result": "ErrUnauthenticated",
+                "dbDiff": [],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "0",
+                  "derivation": "purchase_detail_usecase.go:51-53"
+                }
+              },
+              {
+                "id": "not-found",
+                "condition": "コードが無い、または他人の購入（所有権は SQL で絞る）",
+                "operations": [
+                  {
+                    "query": "GetPurchaseDetailForUser",
+                    "dml": "database/dml/query_service/purchase/select_purchase_detail_by_code.sql",
+                    "kind": ":one"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "なし",
+                "atomicity": "読み取りのみ",
+                "result": "ErrNotFound",
+                "dbDiff": [],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "1",
+                  "derivation": "internal/infrastructure/rdb/query_service/purchase/purchase_detail_query_service.go:40-45"
+                }
+              },
+              {
+                "id": "success",
+                "condition": "自分の購入",
+                "operations": [
+                  {
+                    "query": "GetPurchaseDetailForUser",
+                    "dml": "database/dml/query_service/purchase/select_purchase_detail_by_code.sql",
+                    "kind": ":one"
+                  },
+                  {
+                    "query": "ListPurchaseDetailItemsForUser",
+                    "dml": "database/dml/query_service/purchase/select_purchase_detail_by_code.sql",
+                    "kind": ":many"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "なし",
+                "atomicity": "読み取りのみ",
+                "result": "PurchaseGetDetailView（明細の単価再構築失敗は ErrInternal）",
+                "dbDiff": [],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "2",
+                  "derivation": "purchase_detail_query_service.go:40,48"
+                }
+              }
+            ],
+            "evidence": [
+              "internal/usecase/purchase/purchase_detail_usecase.go:47-65",
+              "internal/infrastructure/rdb/query_service/purchase/purchase_detail_query_service.go:34-110"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "bulk-issuance",
+        "title": "集合発行",
+        "usecases": [
+          {
+            "usecase": "internal/usecase/coupon.(*usecase).IssuePromotionalCoupons",
+            "file": "internal/usecase/coupon/coupon_bulk_issue_usecase.go:71",
+            "txBoundary": {
+              "inDo": true,
+              "doCall": "internal/usecase/coupon/coupon_bulk_issue_usecase.go:101",
+              "doCalls": 1,
+              "nested": "Idempotency-Key ありなら idempotency.Run の Do の中で nested（handler internal/controller/handler/v1/coupons/bulkissue/v1_coupons_bulk_issue_handler.go:64）",
+              "note": "受給者は述語（退会していない全利用者）で決まり、CommandService が SELECT + unnest 一括 INSERT の2文で書く"
+            },
+            "branches": [
+              {
+                "id": "pre-tx-reject",
+                "condition": "非 admin / 値引き種別・値の不正 / 定額 > 100000 / 適用範囲種別・対象 ID の不整合",
+                "operations": [],
+                "attempts": 1,
+                "retry": "なし",
+                "atomicity": "tx 未開始",
+                "result": "ErrPermissionDenied / ErrValidation（coupon 系 / ErrFlatDiscountTooLarge）",
+                "dbDiff": [],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "0 (+authzExtra)",
+                  "derivation": "coupon_bulk_issue_usecase.go:79-96"
+                }
+              },
+              {
+                "id": "scope-target-not-found",
+                "condition": "scope=category/product で対象が無い",
+                "operations": [
+                  {
+                    "query": "GetProductCategoryByID | GetProductByID",
+                    "dml": "database/dml/repository/product_category/select_product_category_by_id.sql | database/dml/repository/product/select_product_by_id.sql",
+                    "kind": ":one"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "40001/40P01 時 fn 全体再実行（最大3）",
+                "atomicity": "書き込みなし",
+                "result": "ErrNotFound",
+                "dbDiff": [],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "1",
+                  "derivation": "ensureScopeTargetExists coupon_bulk_issue_usecase.go:190-207"
+                }
+              },
+              {
+                "id": "too-many-recipients-precheck",
+                "condition": "CountActiveUsers > 10000",
+                "operations": [
+                  {
+                    "query": "GetProductCategoryByID | (GetProductByID + ListProductImagesByProductIDs)",
+                    "dml": "database/dml/repository/product_category/select_product_category_by_id.sql | database/dml/repository/product/select_product_by_id.sql + select_product_images.sql",
+                    "kind": ":one/:many",
+                    "condition": "scope=all なら0文、category 1文、product 2文"
+                  },
+                  {
+                    "query": "CountActiveUsers",
+                    "dml": "database/dml/repository/user/count_user.sql",
+                    "kind": ":one"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "同上",
+                "atomicity": "書き込みなし",
+                "result": "ErrConflict（ErrTooManyRecipients）",
+                "dbDiff": [],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "3",
+                  "derivation": "scope 0..2 + count 1（coupon_bulk_issue_usecase.go:110-116; internal/infrastructure/rdb/repository/user/user_repository.go:289）"
+                }
+              },
+              {
+                "id": "success-no-recipients",
+                "condition": "退会していない利用者が0人",
+                "operations": [
+                  {
+                    "query": "（scope 確認 0..2 文）",
+                    "dml": "-",
+                    "kind": "-"
+                  },
+                  {
+                    "query": "CountActiveUsers",
+                    "dml": "database/dml/repository/user/count_user.sql",
+                    "kind": ":one"
+                  },
+                  {
+                    "query": "SelectBulkIssueRecipients",
+                    "dml": "database/dml/command_service/coupon/select_bulk_issue_recipients.sql",
+                    "kind": ":many"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "同上",
+                "atomicity": "書き込みなし",
+                "result": "IssuePromotionalCouponsView{RecipientCount=0, IssuedCouponCount=0}（ExpiresAt 検証はクーポン組み立て時のみなので過去日時でも成功）",
+                "dbDiff": [],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "4",
+                  "derivation": "internal/infrastructure/rdb/command_service/coupon/coupon_bulk_issue_command_service.go:49-55"
+                }
+              },
+              {
+                "id": "coupon-validation",
+                "condition": "受給者>=1 かつ ExpiresAt <= now",
+                "operations": [
+                  {
+                    "query": "（success-no-recipients と同じ文）",
+                    "dml": "-",
+                    "kind": "-"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "同上",
+                "atomicity": "書き込みなし（rollback）",
+                "result": "ErrValidation（coupon.ErrInvalidExpiresAt）",
+                "dbDiff": [],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "4",
+                  "derivation": "coupon.New がループ内 coupon_bulk_issue_command_service.go:59-78"
+                }
+              },
+              {
+                "id": "too-many-recipients-postcheck",
+                "condition": "事前 count 後に母集団が増え InsertCoupons の影響行数 > 10000",
+                "operations": [
+                  {
+                    "query": "（success と同じ文）",
+                    "dml": "-",
+                    "kind": "-"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "同上",
+                "atomicity": "INSERT 済みの coupons を含め全体 rollback",
+                "result": "ErrConflict（ErrTooManyRecipients）",
+                "dbDiff": [],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "5",
+                  "derivation": "coupon_bulk_issue_usecase.go:130-132"
+                }
+              },
+              {
+                "id": "success",
+                "condition": "受給者 R（1..10000）",
+                "operations": [
+                  {
+                    "query": "GetProductCategoryByID | (GetProductByID + ListProductImagesByProductIDs)",
+                    "dml": "database/dml/repository/product_category/select_product_category_by_id.sql | database/dml/repository/product/select_product_by_id.sql + select_product_images.sql",
+                    "kind": ":one/:many",
+                    "condition": "scope 依存 0..2 文"
+                  },
+                  {
+                    "query": "CountActiveUsers",
+                    "dml": "database/dml/repository/user/count_user.sql",
+                    "kind": ":one"
+                  },
+                  {
+                    "query": "SelectBulkIssueRecipients",
+                    "dml": "database/dml/command_service/coupon/select_bulk_issue_recipients.sql",
+                    "kind": ":many"
+                  },
+                  {
+                    "query": "InsertCoupons",
+                    "dml": "database/dml/command_service/coupon/insert_coupons.sql",
+                    "kind": ":execrows"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "同上（再実行で recipients を再 SELECT、coupon id を再採番）",
+                "atomicity": "R 枚の coupons は1文の INSERT で同一 tx（全件 or 0件）",
+                "result": "IssuePromotionalCouponsView{IssuedAt=now, ExpiresAt, RecipientCount=R, IssuedCouponCount=影響行数}",
+                "dbDiff": [
+                  "coupons +R"
+                ],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "5（scope=all は 3、category は 4、product は 5）",
+                  "derivation": "R に依存しない。scope 0..2 + CountActiveUsers 1 + Select 1 + InsertCoupons 1（coupon_bulk_issue_command_service.go:49,93）"
+                }
+              },
+              {
+                "id": "idem-new / idem-replay / idem-reject",
+                "condition": "Idempotency-Key あり",
+                "operations": [
+                  {
+                    "query": "conventions.idempotencyOverhead 参照",
+                    "dml": "database/dml/system_cqrs/idempotency/*.sql",
+                    "kind": ":one/:execrows"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "Run の Do が最外",
+                "atomicity": "claim/complete と coupons INSERT が同一 tx",
+                "result": "新規=業務と同じ / replay=保存済み view / reject=ErrValidation or ErrConflict",
+                "dbDiff": [
+                  "新規成功時: coupons +R, idempotency_keys +1"
+                ],
+                "sideEffects": [
+                  "保存済み応答"
+                ],
+                "statementUpperBound": {
+                  "value": "新規 9 / replay 4 / reject 4（ロック超過 2）(+authzExtra が tx 内)",
+                  "derivation": "業務 5 + 4"
+                }
+              }
+            ],
+            "evidence": [
+              "internal/usecase/coupon/coupon_bulk_issue_usecase.go:71-148,190-208",
+              "internal/infrastructure/rdb/command_service/coupon/coupon_bulk_issue_command_service.go:40-111",
+              "internal/infrastructure/rdb/repository/user/user_repository.go:274-295",
+              "internal/controller/handler/v1/coupons/bulkissue/v1_coupons_bulk_issue_handler.go:64-65"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "inquiry",
+        "title": "問い合わせ",
+        "usecases": [
+          {
+            "usecase": "internal/usecase/inquiry.(*usecase).AppendMessage",
+            "file": "internal/usecase/inquiry/inquiry_append_message_usecase.go:18",
+            "txBoundary": {
+              "inDo": true,
+              "doCall": "internal/usecase/inquiry/inquiry_append_message_usecase.go:22 (tx.DoWithResult -> Manager.Do, internal/usecase/boundary/tx/tx_manager.go:20-32)",
+              "doCalls": 1,
+              "nested": "Idempotency-Key ありなら idempotency.Run の Do 内で nested（handler internal/controller/handler/v1/inquiries/me/messages/v1_inquiries_me_messages_handler.go:81）",
+              "note": "認可なし（本人の UserID で動く）"
+            },
+            "branches": [
+              {
+                "id": "author-invalid",
+                "condition": "UserID がゼロ値（NewAuthor 失敗）",
+                "operations": [
+                  {
+                    "query": "GetInquiryByUserID",
+                    "dml": "database/dml/repository/inquiry/select_inquiry_by_user_id.sql",
+                    "kind": ":one"
+                  },
+                  {
+                    "query": "CreateInquiryIfAbsent",
+                    "dml": "database/dml/repository/inquiry/insert_inquiry.sql",
+                    "kind": ":one",
+                    "condition": "inquiry.New が通った場合のみ（ゼロ値 UserID は inquiry.New で先に失敗する可能性が高い）"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "40001/40P01 時 fn 全体再実行（最大3）",
+                "atomicity": "rollback",
+                "result": "ErrValidation（inquiry 系）",
+                "dbDiff": [],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "2",
+                  "derivation": "inquiry_append_message_usecase.go:28-36,41-62"
+                }
+              },
+              {
+                "id": "body-invalid",
+                "condition": "本文が空 / 長すぎる / 時刻順序違反（domain AppendMessage）",
+                "operations": [
+                  {
+                    "query": "GetInquiryByUserID",
+                    "dml": "database/dml/repository/inquiry/select_inquiry_by_user_id.sql",
+                    "kind": ":one"
+                  },
+                  {
+                    "query": "CreateInquiryIfAbsent",
+                    "dml": "database/dml/repository/inquiry/insert_inquiry.sql",
+                    "kind": ":one",
+                    "condition": "問い合わせ未作成時のみ"
+                  },
+                  {
+                    "query": "AllocateStreamSequence",
+                    "dml": "database/dml/system_cqrs/realtime/allocate_stream_sequence.sql",
+                    "kind": ":one"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "同上",
+                "atomicity": "採番・問い合わせ作成ごと rollback",
+                "result": "ErrValidation（details=body）",
+                "dbDiff": [],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "3",
+                  "derivation": "本文検証は会話 stream の採番後 internal/usecase/inquiry/inquiry_append_usecase.go:21-38; internal/domain/inquiry/inquiry_domain.go:112-127"
+                }
+              },
+              {
+                "id": "readback-missing",
+                "condition": "書いたメッセージを読み直せない（基盤不整合）",
+                "operations": [
+                  {
+                    "query": "（success の先頭7文、ListInquiryMessages が0件）",
+                    "dml": "-",
+                    "kind": "-"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "同上",
+                "atomicity": "全体 rollback",
+                "result": "ErrInternal（errMessageNotStored）",
+                "dbDiff": [],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "7",
+                  "derivation": "inquiry_append_usecase.go:54-57,81-83"
+                }
+              },
+              {
+                "id": "success-existing-inquiry",
+                "condition": "既存の問い合わせへ追加",
+                "operations": [
+                  {
+                    "query": "GetInquiryByUserID",
+                    "dml": "database/dml/repository/inquiry/select_inquiry_by_user_id.sql",
+                    "kind": ":one"
+                  },
+                  {
+                    "query": "AllocateStreamSequence",
+                    "dml": "database/dml/system_cqrs/realtime/allocate_stream_sequence.sql",
+                    "kind": ":one",
+                    "condition": "会話 stream"
+                  },
+                  {
+                    "query": "CreateInquiryMessage",
+                    "dml": "database/dml/repository/inquiry_message/insert_inquiry_message.sql",
+                    "kind": ":exec"
+                  },
+                  {
+                    "query": "TouchInquiry",
+                    "dml": "database/dml/repository/inquiry/update_inquiry.sql",
+                    "kind": ":exec"
+                  },
+                  {
+                    "query": "AllocateStreamSequence",
+                    "dml": "database/dml/system_cqrs/realtime/allocate_stream_sequence.sql",
+                    "kind": ":one",
+                    "condition": "feed stream（inquiry-feed）"
+                  },
+                  {
+                    "query": "ListInquiryMessages",
+                    "dml": "database/dml/repository/inquiry_message/select_inquiry_messages.sql",
+                    "kind": ":many",
+                    "condition": "読み直し（Limit 1）"
+                  },
+                  {
+                    "query": "InsertOutbox",
+                    "dml": "database/dml/system_cqrs/outbox/insert_outbox.sql",
+                    "kind": ":one",
+                    "condition": "message.created（realtime チャネル）"
+                  },
+                  {
+                    "query": "InsertOutbox",
+                    "dml": "database/dml/system_cqrs/outbox/insert_outbox.sql",
+                    "kind": ":one",
+                    "condition": "thread.updated（realtime チャネル）"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "同上（外部副作用なし、本体は DB のみ）",
+                "atomicity": "メッセージ INSERT・問い合わせ更新・2 stream の採番・outbox 2行が同一 tx",
+                "result": "MessageView（CreatedAt は DB 既定値を読み直した値）",
+                "dbDiff": [
+                  "inquiry_messages +1",
+                  "inquiries ~1（updated_at）",
+                  "realtime_stream_sequences ~2（各 stream の初回は +1）",
+                  "outbox +2"
+                ],
+                "sideEffects": [
+                  "outbox 2行（channel=realtime、ordering_key=会話 stream / inquiry-feed）"
+                ],
+                "statementUpperBound": {
+                  "value": "8",
+                  "derivation": "resolve 1 + appendMessage 7（inquiry_append_usecase.go:21,39,42,46,54 + realtime_adapter.go:49,80）"
+                }
+              },
+              {
+                "id": "success-new-inquiry",
+                "condition": "問い合わせ未作成（GetInquiryByUserID が NotFound）",
+                "operations": [
+                  {
+                    "query": "GetInquiryByUserID",
+                    "dml": "database/dml/repository/inquiry/select_inquiry_by_user_id.sql",
+                    "kind": ":one"
+                  },
+                  {
+                    "query": "CreateInquiryIfAbsent",
+                    "dml": "database/dml/repository/inquiry/insert_inquiry.sql",
+                    "kind": ":one",
+                    "condition": "ON CONFLICT DO UPDATE で並行作成でも衝突しない"
+                  },
+                  {
+                    "query": "（以降 success-existing-inquiry の2〜8文目と同じ7文）",
+                    "dml": "-",
+                    "kind": "-"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "同上",
+                "atomicity": "問い合わせ作成も同一 tx",
+                "result": "MessageView",
+                "dbDiff": [
+                  "inquiries +1（並行作成負けの場合 ~1）",
+                  "inquiry_messages +1",
+                  "realtime_stream_sequences +1（会話）, ~1 または +1（feed）",
+                  "outbox +2"
+                ],
+                "sideEffects": [
+                  "outbox 2行"
+                ],
+                "statementUpperBound": {
+                  "value": "9",
+                  "derivation": "resolveOrCreateInquiry 2文 inquiry_append_message_usecase.go:45,61 + appendMessage 7"
+                }
+              },
+              {
+                "id": "idem-new / idem-replay / idem-reject",
+                "condition": "Idempotency-Key あり",
+                "operations": [
+                  {
+                    "query": "conventions.idempotencyOverhead 参照",
+                    "dml": "database/dml/system_cqrs/idempotency/*.sql",
+                    "kind": ":one/:execrows"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "Run の Do が最外",
+                "atomicity": "claim/complete と業務・outbox が同一 tx",
+                "result": "新規=業務と同じ / replay=保存済み MessageView / reject=ErrValidation or ErrConflict",
+                "dbDiff": [
+                  "新規成功時: 業務差分 + idempotency_keys +1"
+                ],
+                "sideEffects": [
+                  "保存済み応答"
+                ],
+                "statementUpperBound": {
+                  "value": "新規 13 / replay 4 / reject 4（ロック超過 2）",
+                  "derivation": "業務最大 9 + 4"
+                }
+              }
+            ],
+            "evidence": [
+              "internal/usecase/inquiry/inquiry_append_message_usecase.go:18-62",
+              "internal/usecase/inquiry/inquiry_append_usecase.go:15-85",
+              "internal/usecase/inquiry/realtime_adapter.go:24-93",
+              "internal/usecase/outbox/emit.go:61-99",
+              "internal/infrastructure/rdb/repository/inquiry/inquiry_repository.go:48-90,127-176",
+              "internal/infrastructure/rdb/system_cqrs/realtime/realtime_system_cqrs.go:36-46",
+              "internal/infrastructure/rdb/system_cqrs/outbox/outbox_system_cqrs.go:37-68"
+            ]
+          },
+          {
+            "usecase": "internal/usecase/inquiry.(*usecase).Reply",
+            "file": "internal/usecase/inquiry/inquiry_operator_usecase.go:90",
+            "txBoundary": {
+              "inDo": true,
+              "doCall": "internal/usecase/inquiry/inquiry_operator_usecase.go:107",
+              "doCalls": 1,
+              "nested": "Idempotency-Key ありなら Run の Do 内で nested（internal/controller/handler/v1/inquiries/detail/messages/v1_inquiries_detail_messages_handler.go:82）",
+              "note": "認可は Do の外"
+            },
+            "branches": [
+              {
+                "id": "pre-tx-reject",
+                "condition": "authn nil / 非 admin / OperatorID ゼロ値",
+                "operations": [],
+                "attempts": 1,
+                "retry": "なし",
+                "atomicity": "tx 未開始",
+                "result": "ErrUnauthenticated / ErrPermissionDenied / ErrValidation",
+                "dbDiff": [],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "0 (+authzExtra)",
+                  "derivation": "inquiry_operator_usecase.go:98-105,118-123"
+                }
+              },
+              {
+                "id": "not-found",
+                "condition": "問い合わせ ID が無い",
+                "operations": [
+                  {
+                    "query": "GetInquiryByID",
+                    "dml": "database/dml/repository/inquiry/select_inquiry_by_id.sql",
+                    "kind": ":one"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "40001/40P01 時 fn 全体再実行（最大3）",
+                "atomicity": "書き込みなし",
+                "result": "ErrNotFound",
+                "dbDiff": [],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "1",
+                  "derivation": "inquiry_operator_usecase.go:108-111"
+                }
+              },
+              {
+                "id": "body-invalid",
+                "condition": "本文が空 / 長すぎる",
+                "operations": [
+                  {
+                    "query": "GetInquiryByID",
+                    "dml": "database/dml/repository/inquiry/select_inquiry_by_id.sql",
+                    "kind": ":one"
+                  },
+                  {
+                    "query": "AllocateStreamSequence",
+                    "dml": "database/dml/system_cqrs/realtime/allocate_stream_sequence.sql",
+                    "kind": ":one"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "同上",
+                "atomicity": "採番ごと rollback",
+                "result": "ErrValidation（details=body）",
+                "dbDiff": [],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "2",
+                  "derivation": "inquiry_append_usecase.go:21-38"
+                }
+              },
+              {
+                "id": "success",
+                "condition": "正常",
+                "operations": [
+                  {
+                    "query": "GetInquiryByID",
+                    "dml": "database/dml/repository/inquiry/select_inquiry_by_id.sql",
+                    "kind": ":one"
+                  },
+                  {
+                    "query": "AllocateStreamSequence (会話) / CreateInquiryMessage / TouchInquiry / AllocateStreamSequence (feed) / ListInquiryMessages / InsertOutbox x2",
+                    "dml": "allocate_stream_sequence.sql / inquiry_message/insert_inquiry_message.sql / inquiry/update_inquiry.sql / inquiry_message/select_inquiry_messages.sql / outbox/insert_outbox.sql",
+                    "kind": ":one/:exec/:exec/:one/:many/:one"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "同上",
+                "atomicity": "AppendMessage と同じ（メッセージ・問い合わせ更新・採番・outbox 2行が同一 tx）",
+                "result": "MessageView（AuthorKind=operator）",
+                "dbDiff": [
+                  "inquiry_messages +1",
+                  "inquiries ~1",
+                  "realtime_stream_sequences ~2",
+                  "outbox +2"
+                ],
+                "sideEffects": [
+                  "outbox 2行（realtime）"
+                ],
+                "statementUpperBound": {
+                  "value": "8",
+                  "derivation": "GetInquiryByID 1 + appendMessage 7"
+                }
+              },
+              {
+                "id": "readback-missing",
+                "condition": "読み直し0件",
+                "operations": [
+                  {
+                    "query": "（success の先頭7文）",
+                    "dml": "-",
+                    "kind": "-"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "同上",
+                "atomicity": "全体 rollback",
+                "result": "ErrInternal",
+                "dbDiff": [],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "7",
+                  "derivation": "inquiry_append_usecase.go:54-57"
+                }
+              },
+              {
+                "id": "idem-new / idem-replay / idem-reject",
+                "condition": "Idempotency-Key あり",
+                "operations": [
+                  {
+                    "query": "conventions.idempotencyOverhead 参照",
+                    "dml": "database/dml/system_cqrs/idempotency/*.sql",
+                    "kind": ":one/:execrows"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "Run の Do が最外",
+                "atomicity": "claim/complete と業務が同一 tx",
+                "result": "新規=業務と同じ / replay=保存済み / reject=ErrValidation or ErrConflict",
+                "dbDiff": [
+                  "新規成功時: 業務差分 + idempotency_keys +1"
+                ],
+                "sideEffects": [
+                  "保存済み応答"
+                ],
+                "statementUpperBound": {
+                  "value": "新規 12 / replay 4 / reject 4（ロック超過 2）(+authzExtra が tx 内)",
+                  "derivation": "業務 8 + 4"
+                }
+              }
+            ],
+            "evidence": [
+              "internal/usecase/inquiry/inquiry_operator_usecase.go:90-123",
+              "internal/usecase/inquiry/inquiry_append_usecase.go:15-85",
+              "internal/infrastructure/rdb/repository/inquiry/inquiry_repository.go:34-46"
+            ]
+          },
+          {
+            "usecase": "internal/usecase/inquiry.(*usecase).GetHistory",
+            "file": "internal/usecase/inquiry/inquiry_history_usecase.go:26",
+            "txBoundary": {
+              "inDo": true,
+              "doCall": "internal/usecase/inquiry/inquiry_history_usecase.go:30",
+              "doCalls": 1,
+              "nested": false,
+              "note": "読み取り専用 tx（現在位置とメッセージを同一 tx で読む）"
+            },
+            "branches": [
+              {
+                "id": "no-inquiry",
+                "condition": "問い合わせ未作成",
+                "operations": [
+                  {
+                    "query": "GetInquiryByUserID",
+                    "dml": "database/dml/repository/inquiry/select_inquiry_by_user_id.sql",
+                    "kind": ":one"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "40001/40P01 時再実行",
+                "atomicity": "読み取りのみ",
+                "result": "成功: 空の HistoryView（InquiryID ゼロ値）",
+                "dbDiff": [],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "1",
+                  "derivation": "inquiry_history_usecase.go:31-35"
+                }
+              },
+              {
+                "id": "no-sequence",
+                "condition": "問い合わせはあるが会話 stream の採番行が無い",
+                "operations": [
+                  {
+                    "query": "GetInquiryByUserID",
+                    "dml": "database/dml/repository/inquiry/select_inquiry_by_user_id.sql",
+                    "kind": ":one"
+                  },
+                  {
+                    "query": "CurrentStreamSequence",
+                    "dml": "database/dml/system_cqrs/realtime/current_stream_sequence.sql",
+                    "kind": ":one"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "同上",
+                "atomicity": "読み取りのみ",
+                "result": "成功: InquiryID 付き空 HistoryView",
+                "dbDiff": [],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "2",
+                  "derivation": "inquiry_history_usecase.go:55-61; realtime_system_cqrs.go:54-57"
+                }
+              },
+              {
+                "id": "success",
+                "condition": "通常",
+                "operations": [
+                  {
+                    "query": "GetInquiryByUserID",
+                    "dml": "database/dml/repository/inquiry/select_inquiry_by_user_id.sql",
+                    "kind": ":one"
+                  },
+                  {
+                    "query": "CurrentStreamSequence",
+                    "dml": "database/dml/system_cqrs/realtime/current_stream_sequence.sql",
+                    "kind": ":one"
+                  },
+                  {
+                    "query": "ListInquiryMessages",
+                    "dml": "database/dml/repository/inquiry_message/select_inquiry_messages.sql",
+                    "kind": ":many"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "同上",
+                "atomicity": "読み取りのみ（同一 tx）",
+                "result": "HistoryView（limit 既定50/最大200、+1 件で次ページ判定）",
+                "dbDiff": [],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "3",
+                  "derivation": "inquiry_history_usecase.go:31,55,63"
+                }
+              }
+            ],
+            "evidence": [
+              "internal/usecase/inquiry/inquiry_history_usecase.go:26-95",
+              "internal/infrastructure/rdb/system_cqrs/realtime/realtime_system_cqrs.go:49-62"
+            ]
+          },
+          {
+            "usecase": "internal/usecase/inquiry.(*usecase).GetInquiryHistory",
+            "file": "internal/usecase/inquiry/inquiry_operator_usecase.go:67",
+            "txBoundary": {
+              "inDo": true,
+              "doCall": "internal/usecase/inquiry/inquiry_operator_usecase.go:79",
+              "doCalls": 1,
+              "nested": false,
+              "note": "認可は Do の外"
+            },
+            "branches": [
+              {
+                "id": "pre-tx-reject",
+                "condition": "authn nil / 非 admin",
+                "operations": [],
+                "attempts": 1,
+                "retry": "なし",
+                "atomicity": "-",
+                "result": "ErrUnauthenticated / ErrPermissionDenied",
+                "dbDiff": [],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "0 (+authzExtra)",
+                  "derivation": "inquiry_operator_usecase.go:75-77"
+                }
+              },
+              {
+                "id": "not-found",
+                "condition": "問い合わせ ID が無い",
+                "operations": [
+                  {
+                    "query": "GetInquiryByID",
+                    "dml": "database/dml/repository/inquiry/select_inquiry_by_id.sql",
+                    "kind": ":one"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "40001/40P01 時再実行",
+                "atomicity": "読み取りのみ",
+                "result": "ErrNotFound",
+                "dbDiff": [],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "1",
+                  "derivation": "inquiry_operator_usecase.go:80-83"
+                }
+              },
+              {
+                "id": "success",
+                "condition": "通常（採番行なしは2文で空）",
+                "operations": [
+                  {
+                    "query": "GetInquiryByID",
+                    "dml": "database/dml/repository/inquiry/select_inquiry_by_id.sql",
+                    "kind": ":one"
+                  },
+                  {
+                    "query": "CurrentStreamSequence",
+                    "dml": "database/dml/system_cqrs/realtime/current_stream_sequence.sql",
+                    "kind": ":one"
+                  },
+                  {
+                    "query": "ListInquiryMessages",
+                    "dml": "database/dml/repository/inquiry_message/select_inquiry_messages.sql",
+                    "kind": ":many"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "同上",
+                "atomicity": "読み取りのみ",
+                "result": "HistoryView",
+                "dbDiff": [],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "3",
+                  "derivation": "inquiry_operator_usecase.go:80,84 -> historyOf"
+                }
+              }
+            ],
+            "evidence": [
+              "internal/usecase/inquiry/inquiry_operator_usecase.go:67-86"
+            ]
+          },
+          {
+            "usecase": "internal/usecase/inquiry.(*usecase).ListInquiries",
+            "file": "internal/usecase/inquiry/inquiry_operator_usecase.go:22",
+            "txBoundary": {
+              "inDo": false,
+              "doCalls": 0,
+              "nested": false,
+              "note": "tx なし"
+            },
+            "branches": [
+              {
+                "id": "pre-db-reject",
+                "condition": "authn nil / 非 admin / カーソル不正",
+                "operations": [],
+                "attempts": 1,
+                "retry": "なし",
+                "atomicity": "-",
+                "result": "ErrUnauthenticated / ErrPermissionDenied / ErrInvalidArgument",
+                "dbDiff": [],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "0 (+authzExtra)",
+                  "derivation": "inquiry_operator_usecase.go:30-37"
+                }
+              },
+              {
+                "id": "success",
+                "condition": "先頭ページ / 続きページ",
+                "operations": [
+                  {
+                    "query": "ListInquiriesForOperatorFirst | ListInquiriesForOperatorAfter",
+                    "dml": "database/dml/repository/inquiry/select_inquiries_for_operator.sql",
+                    "kind": ":many"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "なし",
+                "atomicity": "読み取りのみ",
+                "result": "InquiryListView（limit+1 で NextCursor）",
+                "dbDiff": [],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "1 (+authzExtra)",
+                  "derivation": "inquiry_operator_usecase.go:40; inquiry_repository.go:197,206"
+                }
+              }
+            ],
+            "evidence": [
+              "internal/usecase/inquiry/inquiry_operator_usecase.go:22-63",
+              "internal/infrastructure/rdb/repository/inquiry/inquiry_repository.go:95-125,190-218"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "outbox",
+        "title": "Outbox",
+        "usecases": [
+          {
+            "usecase": "internal/usecase/outbox.(*emitUsecase).Emit",
+            "file": "internal/usecase/outbox/emit.go:61",
+            "txBoundary": {
+              "inDo": "呼び出し側の Do に参加（自身は Do を持たない）",
+              "doCalls": 0,
+              "nested": "常に呼び出し側 tx 内で呼ばれる（呼び出し箇所: inquiry realtime_adapter.go:49,80 / purchase_usecase.go:422,489,556,812,890 / user_usecase.go:488）",
+              "note": "tx 外で呼ばれた場合は autocommit で1行入る（現行呼び出し元には無い）"
+            },
+            "branches": [
+              {
+                "id": "invalid",
+                "condition": "未知の Channel / ordering_key と sequence が対になっていない",
+                "operations": [],
+                "attempts": 1,
+                "retry": "呼び出し側 tx に従う",
+                "atomicity": "呼び出し側 tx が rollback",
+                "result": "ErrInvalidArgument（ErrInvalidOrdering / ParseChannel のエラー）",
+                "dbDiff": [],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "0",
+                  "derivation": "validateEmit emit.go:104-117"
+                }
+              },
+              {
+                "id": "success",
+                "condition": "正常",
+                "operations": [
+                  {
+                    "query": "InsertOutbox",
+                    "dml": "database/dml/system_cqrs/outbox/insert_outbox.sql",
+                    "kind": ":one"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "呼び出し側 tx の再実行で再 INSERT（rollback 済みなので重複しない）",
+                "atomicity": "業務変更と同一 tx（lost event 排除）",
+                "result": "message_id（DB 採番）",
+                "dbDiff": [
+                  "outbox +1（status=pending）"
+                ],
+                "sideEffects": [
+                  "headers に traceparent 等を注入、機微ヘッダ除去"
+                ],
+                "statementUpperBound": {
+                  "value": "1",
+                  "derivation": "outbox_system_cqrs.go:54"
+                }
+              }
+            ],
+            "evidence": [
+              "internal/usecase/outbox/emit.go:44-117",
+              "internal/infrastructure/rdb/system_cqrs/outbox/outbox_system_cqrs.go:37-68"
+            ]
+          },
+          {
+            "usecase": "internal/usecase/purchase.(*usecase).PayPurchase（業務変更 + outbox の代表例）",
+            "file": "internal/usecase/purchase/purchase_usecase.go:385",
+            "txBoundary": {
+              "inDo": true,
+              "doCall": "internal/usecase/purchase/purchase_usecase.go:394",
+              "doCalls": 1,
+              "nested": false,
+              "note": "Idempotency-Key を配線しない最外 tx（同 L392 のコメント、handler internal/controller/handler/v1/purchases/detail/pay/v1_purchases_pay_handler.go:49 は Run を使わない）"
+            },
+            "branches": [
+              {
+                "id": "not-found",
+                "condition": "コードが無い",
+                "operations": [
+                  {
+                    "query": "LockPurchaseByCode",
+                    "dml": "database/dml/repository/purchase/lock_purchase_by_code.sql",
+                    "kind": ":one"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "40001/40P01 時 fn 全体再実行（最大3）",
+                "atomicity": "書き込みなし",
+                "result": "ErrNotFound",
+                "dbDiff": [],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "1",
+                  "derivation": "internal/infrastructure/rdb/repository/purchase/purchase_repository.go:121-124"
+                }
+              },
+              {
+                "id": "not-owner",
+                "condition": "他人の購入（存在秘匿で NotFound）",
+                "operations": [
+                  {
+                    "query": "LockPurchaseByCode",
+                    "dml": "database/dml/repository/purchase/lock_purchase_by_code.sql",
+                    "kind": ":one"
+                  },
+                  {
+                    "query": "ListPurchaseDetailsByPurchaseID",
+                    "dml": "database/dml/repository/purchase/select_purchase_by_id.sql",
+                    "kind": ":many"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "同上",
+                "atomicity": "書き込みなし",
+                "result": "ErrNotFound",
+                "dbDiff": [],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "2",
+                  "derivation": "purchase_usecase.go:401-403"
+                }
+              },
+              {
+                "id": "state-conflict",
+                "condition": "既に支払済み / 支払不可状態",
+                "operations": [
+                  {
+                    "query": "LockPurchaseByCode",
+                    "dml": "database/dml/repository/purchase/lock_purchase_by_code.sql",
+                    "kind": ":one"
+                  },
+                  {
+                    "query": "ListPurchaseDetailsByPurchaseID",
+                    "dml": "database/dml/repository/purchase/select_purchase_by_id.sql",
+                    "kind": ":many"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "同上",
+                "atomicity": "書き込みなし",
+                "result": "ErrConflict（purchase.ErrAlreadyPaid / ErrPayNotAllowed, internal/domain/purchase/error.go:42,45）",
+                "dbDiff": [],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "2",
+                  "derivation": "purchase_usecase.go:405-408"
+                }
+              },
+              {
+                "id": "success",
+                "condition": "正常",
+                "operations": [
+                  {
+                    "query": "LockPurchaseByCode",
+                    "dml": "database/dml/repository/purchase/lock_purchase_by_code.sql",
+                    "kind": ":one"
+                  },
+                  {
+                    "query": "ListPurchaseDetailsByPurchaseID",
+                    "dml": "database/dml/repository/purchase/select_purchase_by_id.sql",
+                    "kind": ":many"
+                  },
+                  {
+                    "query": "UpdatePurchasePaid",
+                    "dml": "database/dml/repository/purchase/update_purchase_paid.sql",
+                    "kind": ":exec"
+                  },
+                  {
+                    "query": "InsertOutbox",
+                    "dml": "database/dml/system_cqrs/outbox/insert_outbox.sql",
+                    "kind": ":one"
+                  },
+                  {
+                    "query": "GetPurchaseDetailByID",
+                    "dml": "database/dml/repository/purchase/select_purchase_by_id.sql",
+                    "kind": ":one"
+                  },
+                  {
+                    "query": "ListPurchaseDetailsByPurchaseID",
+                    "dml": "database/dml/repository/purchase/select_purchase_by_id.sql",
+                    "kind": ":many"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "同上（本体は DB のみで再実行安全）",
+                "atomicity": "purchases の支払遷移と outbox 1行が同一 tx",
+                "result": "PayPurchaseView（再読込した Detail から）",
+                "dbDiff": [
+                  "purchases ~1（status=paid, paid_at）",
+                  "outbox +1（channel=http, ordering なし）"
+                ],
+                "sideEffects": [
+                  "outbox 1行（purchase paid イベント）"
+                ],
+                "statementUpperBound": {
+                  "value": "6",
+                  "derivation": "purchase_repository.go:121,126,172 + outbox 1 + purchase_repository.go:342,347"
+                }
+              }
+            ],
+            "evidence": [
+              "internal/usecase/purchase/purchase_usecase.go:385-443",
+              "internal/infrastructure/rdb/repository/purchase/purchase_repository.go:115-135,162-184,336-352"
+            ]
+          },
+          {
+            "usecase": "internal/usecase/outbox.(*relayUsecase).RelayBatch",
+            "file": "internal/usecase/outbox/relay.go:150",
+            "txBoundary": {
+              "inDo": true,
+              "doCall": "internal/usecase/outbox/relay.go:158",
+              "doCalls": 1,
+              "nested": false,
+              "note": "relay engine（internal/controller/outbox/relay.go:66）が周期的に呼ぶ。publish（外部 I/O: HTTP / realtime は DynamoDB+fanout）を tx 内で行う"
+            },
+            "branches": [
+              {
+                "id": "empty",
+                "condition": "claim 可能な pending が無い",
+                "operations": [
+                  {
+                    "query": "ClaimPendingOutbox",
+                    "dml": "database/dml/system_cqrs/outbox/claim_pending_outbox.sql",
+                    "kind": ":many"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "40001/40P01 時再実行（最大3）",
+                "atomicity": "書き込みなし",
+                "result": "RelayResult{Claimed:0, Published:0}",
+                "dbDiff": [],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "1",
+                  "derivation": "relay.go:159"
+                }
+              },
+              {
+                "id": "all-published",
+                "condition": "N 件 claim し全件 publish 成功（N<=batchSize, 既定100）",
+                "operations": [
+                  {
+                    "query": "ClaimPendingOutbox",
+                    "dml": "database/dml/system_cqrs/outbox/claim_pending_outbox.sql",
+                    "kind": ":many",
+                    "condition": "FOR UPDATE OF o SKIP LOCKED、head-of-line 規則"
+                  },
+                  {
+                    "query": "MarkOutboxPublished",
+                    "dml": "database/dml/system_cqrs/outbox/mark_outbox_published.sql",
+                    "kind": ":execrows",
+                    "condition": "1件ごと（N回）"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "40001/40P01 で fn 全体を再実行すると publish も再送される（at-least-once）",
+                "atomicity": "N 件の状態遷移は同一 tx。DB エラー時は全件 rollback（publish 済みでも pending に戻り再送）",
+                "result": "RelayResult{Claimed:N, Published:N}",
+                "dbDiff": [
+                  "outbox ~N（status=published, published_at）"
+                ],
+                "sideEffects": [
+                  "N 件の publish"
+                ],
+                "statementUpperBound": {
+                  "value": "1 + N",
+                  "derivation": "relay.go:159,164-172,188"
+                }
+              },
+              {
+                "id": "transient-failure",
+                "condition": "publish が一時失敗（ErrPermanent 以外）",
+                "operations": [
+                  {
+                    "query": "MarkOutboxFailed",
+                    "dml": "database/dml/system_cqrs/outbox/mark_outbox_failed.sql",
+                    "kind": ":execrows",
+                    "condition": "該当1件につき1回"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "同上",
+                "atomicity": "同上",
+                "result": "Published に計上しない、tx は commit",
+                "dbDiff": [
+                  "outbox ~1/件（attempts+1, last_error, next_attempt_at=now+指数backoff+jitter）"
+                ],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "1文/件",
+                  "derivation": "relay.go:192-202"
+                }
+              },
+              {
+                "id": "permanent-failure",
+                "condition": "publish が ErrPermanent",
+                "operations": [
+                  {
+                    "query": "MarkOutboxFailed",
+                    "dml": "database/dml/system_cqrs/outbox/mark_outbox_failed.sql",
+                    "kind": ":execrows"
+                  },
+                  {
+                    "query": "MarkOutboxDead",
+                    "dml": "database/dml/system_cqrs/outbox/mark_outbox_dead.sql",
+                    "kind": ":execrows"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "同上",
+                "atomicity": "同上",
+                "result": "Published に計上しない、dead メトリクス+1、warn ログ",
+                "dbDiff": [
+                  "outbox ~1/件（last_error 記録後 status=dead）"
+                ],
+                "sideEffects": [
+                  "IncDead メトリクス",
+                  "warn ログ"
+                ],
+                "statementUpperBound": {
+                  "value": "2文/件",
+                  "derivation": "relay.go:197-215"
+                }
+              },
+              {
+                "id": "db-error",
+                "condition": "claim / mark のいずれかが DB エラー",
+                "operations": [
+                  {
+                    "query": "（失敗した文まで）",
+                    "dml": "-",
+                    "kind": "-"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "40001/40P01 のみ再実行、他は即エラー",
+                "atomicity": "当該バッチの全 mark を rollback",
+                "result": "NormalizeError による分類（ErrUnavailable / ErrInternal 等）",
+                "dbDiff": [],
+                "sideEffects": [
+                  "失敗前に publish 済みのメッセージは外部に送出済み（再 claim で再送）"
+                ],
+                "statementUpperBound": {
+                  "value": "<= 1 + 2N",
+                  "derivation": "relay.go:165-168"
+                }
+              },
+              {
+                "id": "upper-bound-overall",
+                "condition": "混在ケースの上限",
+                "operations": [],
+                "attempts": 1,
+                "retry": "-",
+                "atomicity": "-",
+                "result": "-",
+                "dbDiff": [],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "1 + 2N（N<=batchSize、既定 batchSize=100 で最大 201）",
+                  "derivation": "ClaimPendingOutbox 1 + 各件最大2（permanent: MarkFailed+MarkDead）relay.go:24,154-156,179-216"
+                }
+              }
+            ],
+            "evidence": [
+              "internal/usecase/outbox/relay.go:150-228",
+              "internal/infrastructure/rdb/system_cqrs/outbox/outbox_system_cqrs.go:72-146",
+              "database/dml/system_cqrs/outbox/claim_pending_outbox.sql:29",
+              "internal/di/module/outboxrelay.go:67-81",
+              "internal/di/module/realtime.go:299-305"
+            ]
+          },
+          {
+            "usecase": "internal/usecase/outbox.(*replayUsecase).ReplayDead",
+            "file": "internal/usecase/outbox/replay.go:30",
+            "txBoundary": {
+              "inDo": false,
+              "doCalls": 0,
+              "nested": false,
+              "note": "tx なし（単文 autocommit）"
+            },
+            "branches": [
+              {
+                "id": "success",
+                "condition": "messageID 指定 or nil（全 dead）",
+                "operations": [
+                  {
+                    "query": "ReplayDeadOutbox",
+                    "dml": "database/dml/system_cqrs/outbox/replay_dead_outbox.sql",
+                    "kind": ":execrows"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "なし",
+                "atomicity": "単文",
+                "result": "更新件数 k（0 でもエラーにしない）",
+                "dbDiff": [
+                  "outbox ~k（dead->pending, attempts=0, last_error=NULL, next_attempt_at=NOW()）"
+                ],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "1",
+                  "derivation": "outbox_system_cqrs.go:153"
+                }
+              }
+            ],
+            "evidence": [
+              "internal/usecase/outbox/replay.go:30-35",
+              "internal/infrastructure/rdb/system_cqrs/outbox/outbox_system_cqrs.go:148-158"
+            ]
+          },
+          {
+            "usecase": "internal/usecase/outbox.(*gcUsecase).SweepPublished",
+            "file": "internal/usecase/outbox/gc.go:38",
+            "txBoundary": {
+              "inDo": false,
+              "doCalls": 0,
+              "nested": false,
+              "note": "tx なし。バッチごとに autocommit"
+            },
+            "branches": [
+              {
+                "id": "success",
+                "condition": "retention(7日) より古い published が P 行、batchSize B（既定10000）",
+                "operations": [
+                  {
+                    "query": "DeletePublishedOutbox",
+                    "dml": "database/dml/system_cqrs/outbox/delete_published_outbox.sql",
+                    "kind": ":execrows",
+                    "condition": "削除件数 < B になるまで繰り返し"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "なし",
+                "atomicity": "バッチ単位（途中失敗時はそれまでの削除は確定）",
+                "result": "合計削除件数 P",
+                "dbDiff": [
+                  "outbox -P"
+                ],
+                "sideEffects": [],
+                "statementUpperBound": {
+                  "value": "floor(P/B) + 1",
+                  "derivation": "gc.go:45-54"
+                }
+              }
+            ],
+            "evidence": [
+              "internal/usecase/outbox/gc.go:38-55",
+              "internal/infrastructure/rdb/system_cqrs/outbox/outbox_system_cqrs.go:162-176"
+            ]
+          },
+          {
+            "usecase": "internal/usecase/outbox.(*relayUsecase).RecordLag / RecordBlockedStreams",
+            "file": "internal/usecase/outbox/relay.go:119",
+            "txBoundary": {
+              "inDo": false,
+              "doCalls": 0,
+              "nested": false,
+              "note": "tx なし。relay engine が周期的に呼ぶ（internal/controller/outbox/relay.go:100,103）"
+            },
+            "branches": [
+              {
+                "id": "success",
+                "condition": "各1回",
+                "operations": [
+                  {
+                    "query": "OldestPendingOutbox",
+                    "dml": "database/dml/system_cqrs/outbox/oldest_pending_outbox.sql",
+                    "kind": ":one"
+                  },
+                  {
+                    "query": "CountBlockedStreamsOutbox",
+                    "dml": "database/dml/system_cqrs/outbox/count_blocked_streams_outbox.sql",
+                    "kind": ":one"
+                  }
+                ],
+                "attempts": 1,
+                "retry": "なし",
+                "atomicity": "読み取りのみ",
+                "result": "メトリクス記録（pending 無しは lag=0）",
+                "dbDiff": [],
+                "sideEffects": [
+                  "SetLagSeconds / SetBlockedStreams メトリクス"
+                ],
+                "statementUpperBound": {
+                  "value": "各 1",
+                  "derivation": "relay.go:123,142; outbox_system_cqrs.go:187,204"
+                }
+              }
+            ],
+            "evidence": [
+              "internal/usecase/outbox/relay.go:119-148"
+            ]
+          }
+        ]
+      }
+    ],
+    "mappingNotes": [
+      "集合発行は coupon の IssuePromotionalCoupons に対応付けた（ファイル名 coupon_bulk_issue）。廃番時の代替クーポン一括発行は商品経路の DiscontinueProduct に収録",
+      "物理削除の usecase は無いので、商品の削除は DiscontinueProduct（廃番）で代える",
+      "認可の文数は環境で変わる（CI と Test は 0 文、それ以外は 1 文）。上限値に含めず (+authzExtra) と書いた",
+      "Idempotency-Key の有無で最外 tx が変わる usecase が 4 つある（DiscontinueProduct・IssuePromotionalCoupons・AppendMessage・Reply）",
+      "RelayBatch は tx の中で publish するので、40001/40P01 の再試行で publish が重複し得る（at-least-once）",
+      "静的に決められないものは unknown と理由を書いた。計測の後に期待値を合わせない"
+    ],
+    "referencedByCode": false
+  }
+}
