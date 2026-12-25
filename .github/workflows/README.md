@@ -55,7 +55,7 @@ Every workflow with a `pull_request` trigger has one entry in `checks`, except `
 | `absentPaths` | The entries of `paths` that do not exist in the repository, each with the reason |
 | `branches` | Start only for these base branches. Can be combined with `paths` |
 | `always` | Start on every pull request. The value is the reason, and it excludes `paths` and `branches` |
-| `skippableJobs` | The jobs that a pull request can skip, each with the reason |
+| `skippableJobs` | The jobs that a pull request can skip, each with the reason. The only accepted reason is a credential the project may not have configured |
 | `removable` | One pull request may delete the workflow. The value is the reason. It has an effect only once it is on the base branch |
 
 To add a check, write the workflow with an empty `pull_request:` key, add its entry, and run `make pr-checks-apply`. To remove one, delete the workflow and its entry together. CI Gate rejects that pull request unless the base already marks the check `removable`, so removing or renaming any other check takes two: the first adds `removable`, the second deletes the workflow. A promotion, from `release/*` or `hotfix/*` into `develop`, `staging` or `production`, gets a warning instead of a rejection. The checks a new project is expected to remove during setup carry the mark from the start.
@@ -64,14 +64,15 @@ To add a check, write the workflow with an empty `pull_request:` key, add its en
 
 - a `paths` list that does not match the workflow's own file, or that misses the mise configuration when the workflow uses `setup-mise`
 - an entry of `paths` that does not exist, unless `absentPaths` gives the reason. A path without a wildcard must name a file, and a pattern must start in an existing directory
-- a job that a pull request can skip, unless `skippableJobs` gives the reason. A job is also skipped when one it waits for through `needs` is, and the jobs of a called workflow are checked too. A job that runs only on other events, such as a notification, needs no reason when it waits for another job
-- a job with `continue-on-error`, because its failure leaves the run successful. Steps are not checked
+- a job that a pull request can skip, unless `skippableJobs` gives the reason. A job is also skipped when one it waits for through `needs` is, and the jobs of a called workflow are checked too, under the name of the job that calls it. A job that runs only on other events, such as a notification, needs no reason when it waits for another job
+- a job with `continue-on-error`, because its failure leaves the run successful.
 - a `jobs` block in a form the check cannot read, such as an `if:` over several lines
 - any other key under `pull_request`, such as `types` or `paths-ignore`
 - a workflow whose `concurrency` does not cancel the superseded run of the same pull request
 - an unknown or repeated key, an empty list, and an empty reason
+- an entry of `absentPaths` that is not in `paths`, and an entry of `skippableJobs` that a pull request cannot skip
 
-CI Gate runs the same check before it waits, because renaming a file can break a declaration without starting any check that reads it. A typing mistake after the directory part of a pattern is not found. A pattern that starts with a wildcard, such as `**.go`, has no directory to check.
+CI Gate runs the same check before it waits, because renaming a file can break a declaration without starting any check that reads it. A typing mistake after the directory part of a pattern is not found. A pattern that starts with a wildcard, such as `**.go`, has no directory to check. The conditions of single steps are not read either. An `absentPaths` reason stays valid after the path appears, because generated files exist on some machines only.
 
 When a check runs through an entry file and keeps its logic elsewhere, such as `scripts/lib/`, list both in `paths`. A change to the logic would not start the check otherwise.
 
