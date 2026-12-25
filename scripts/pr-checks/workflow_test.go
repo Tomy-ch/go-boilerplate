@@ -15,7 +15,7 @@ func newWorkflow(name, body string) workflow {
 }
 
 func aWorkflow(paths ...string) workflow {
-	return newWorkflow("a.yaml", "name: A\n\non:\n  pull_request:\n    paths:\n"+strings.Join(paths, "")+"  workflow_dispatch:\n\n"+testConcurrency)
+	return newWorkflow("a.yaml", "name: A\n"+runNameLine+"\n\non:\n  pull_request:\n    paths:\n"+strings.Join(paths, "")+"  workflow_dispatch:\n\n"+testConcurrency)
 }
 
 func newCheck(t *testing.T, paths ...string) *prCheck {
@@ -44,7 +44,7 @@ func Test_declarations_plan(t *testing.T) {
 		t.Run("ずれた workflow だけを宣言どおりに直して返す", func(t *testing.T) {
 			t.Parallel()
 			decls := mustParse(t, declared+"[check.\"b.yaml\"]\nalways = \"x\"\n")
-			b := newWorkflow("b.yaml", "on:\n  pull_request:\n\n"+testConcurrency)
+			b := newWorkflow("b.yaml", runNameLine+"\non:\n  pull_request:\n\n"+testConcurrency)
 			changed, problems := decls.plan([]workflow{aWorkflow("      - 'go.sum'\n"), b})
 			assert.Empty(t, problems)
 			assert.Equal(t, []workflow{inSync}, changed)
@@ -55,7 +55,7 @@ func Test_declarations_plan(t *testing.T) {
 			decls := mustParse(t, "[check.\"a.yaml\"]\nalways = \"x\"\n")
 			changed, problems := decls.plan([]workflow{inSync})
 			assert.Empty(t, problems)
-			assert.Equal(t, []workflow{newWorkflow("a.yaml", "name: A\n\non:\n  pull_request:\n  workflow_dispatch:\n\n"+testConcurrency)}, changed)
+			assert.Equal(t, []workflow{newWorkflow("a.yaml", "name: A\n"+runNameLine+"\n\non:\n  pull_request:\n  workflow_dispatch:\n\n"+testConcurrency)}, changed)
 		})
 
 		t.Run("gate と、pull request で起動しない workflow には宣言を求めない", func(t *testing.T) {
@@ -475,8 +475,40 @@ func Test_workflow_rewrite(t *testing.T) {
 			w := newWorkflow("a.yaml", "on:\n  pull_request:\n    paths:\n      - \"old\"\n  push:")
 			before := strings.Join(w.lines, "\n")
 			got := w.rewrite(&prCheck{paths: []string{"new"}}, span{start: 2, end: 4})
-			assert.Equal(t, "on:\n  pull_request:\n    paths:\n      - 'new'\n  push:", strings.Join(got.lines, "\n"))
+			assert.Equal(t, runNameLine+"\non:\n  pull_request:\n    paths:\n      - 'new'\n  push:", strings.Join(got.lines, "\n"))
 			assert.Equal(t, before, strings.Join(w.lines, "\n"))
+		})
+	})
+}
+
+func Test_workflow_titled(t *testing.T) {
+	t.Parallel()
+
+	titled := func(body string) string { return strings.Join(newWorkflow("a.yaml", body).titled().lines, "\n") }
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("name のすぐ後に足す", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, "# 説明\nname: A\n"+runNameLine+"\n\non:", titled("# 説明\nname: A\n\non:"))
+		})
+
+		t.Run("name が無ければ先頭に足す", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, runNameLine+"\non:", titled("on:"))
+		})
+
+		t.Run("足した後の workflow は変えない", func(t *testing.T) {
+			t.Parallel()
+			once := titled("name: A\n\non:")
+			assert.Equal(t, once, titled(once))
+		})
+
+		t.Run("複数行の別の run-name を置き換え、続く空行とコメントは残す", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, "name: A\n"+runNameLine+"\n\n# 説明\non:",
+				titled("name: A\nrun-name: >-\n  a\n  b\n\n# 説明\non:"))
 		})
 	})
 }

@@ -6,7 +6,12 @@ import (
 	"strings"
 )
 
-const triggerIndent = 2
+const (
+	triggerIndent = 2
+	titleFormat   = "pr={0} base={1} action={2}"
+	runNameLine   = "run-name: ${{ github.event.pull_request && format('" + titleFormat + "', " +
+		"github.event.pull_request.number, github.base_ref, github.event.action) || github.workflow }}"
+)
 
 var (
 	commentRe        = regexp.MustCompile(`(^|\s)#.*$`)
@@ -182,6 +187,21 @@ func (w workflow) cancelsStaleRuns() bool {
 
 func (w workflow) rewrite(check *prCheck, trigger span) workflow {
 	w.lines = slices.Concat(w.lines[:trigger.start], check.render(), w.lines[trigger.end:])
+	return w.titled()
+}
+
+// titled は、gate が起動元の PR を見分けるための run-name を、name のすぐ後の 1 行にそろえます。
+func (w workflow) titled() workflow {
+	lines := slices.Clone(w.lines)
+	if block, found := w.block("run-name"); found {
+		end := block.start + 1
+		for end < block.end && strings.HasPrefix(lines[end], " ") {
+			end++
+		}
+		lines = slices.Delete(lines, block.start, end)
+	}
+	name := slices.IndexFunc(lines, func(line string) bool { return strings.HasPrefix(line, "name:") })
+	w.lines = slices.Insert(lines, name+1, runNameLine)
 	return w
 }
 

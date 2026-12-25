@@ -14,7 +14,7 @@ const (
 	errWD checkError = "getwd failed"
 
 	testDeclaration = "[check.\"a.yaml\"]\npaths = [\".github/workflows/a.yaml\"]\n"
-	syncedWorkflow  = "on:\n  pull_request:\n    paths:\n      - '.github/workflows/a.yaml'\n\n" + testConcurrency
+	syncedWorkflow  = runNameLine + "\non:\n  pull_request:\n    paths:\n      - '.github/workflows/a.yaml'\n\n" + testConcurrency
 	driftedWorkflow = "on:\n  pull_request:\n    paths:\n      - 'go.mod'\n\n" + testConcurrency
 )
 

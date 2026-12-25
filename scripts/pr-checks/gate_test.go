@@ -50,7 +50,7 @@ func retargetEvent() event {
 }
 
 func testTitle(number int, base string) string {
-	return "pr=" + strconv.Itoa(number) + " base=" + base + " action=opened"
+	return strings.NewReplacer("{0}", strconv.Itoa(number), "{1}", base, "{2}", "opened").Replace(titleFormat)
 }
 
 func testRun(file, status, conclusion string) workflowRun {
