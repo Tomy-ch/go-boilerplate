@@ -1,4 +1,5 @@
 name: Egress Check
+run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', github.event.pull_request.number, github.base_ref, github.event.action) || github.workflow }}
 
 on:
   pull_request:

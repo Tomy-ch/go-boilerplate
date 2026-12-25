@@ -98,7 +98,7 @@ func Test_client_workflowRuns(t *testing.T) {
 		t.Run("GitHub が返す項目名で読む", func(t *testing.T) {
 			t.Parallel()
 			c, _ := newTestClient(t, pullsHandler(`{"total_count":1,"workflow_runs":[{"id":11,"run_number":3,"run_attempt":2,
-				"path":".github/workflows/go.yaml","status":"completed","conclusion":"success",
+				"display_title":"pr=7 base=release/v1.0.0 action=opened","path":".github/workflows/go.yaml","status":"completed","conclusion":"success",
 				"html_url":"https://example.com/go.yaml","head_branch":"feature",
 				"created_at":"2026-01-01T00:00:00Z","head_repository":{"id":42}}]}`))
 			want := passed("go.yaml")
@@ -330,85 +330,41 @@ func pullsHandler(body string) http.HandlerFunc {
 	return func(w http.ResponseWriter, _ *http.Request) { _, _ = fmt.Fprint(w, body) }
 }
 
-func Test_client_sharesHead(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("同じ head の別の PR があれば true", func(t *testing.T) {
-			t.Parallel()
-			c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
-				assert.Equal(t, "open", r.URL.Query().Get("state"))
-				assert.Equal(t, "owner:feature", r.URL.Query().Get("head"))
-				pullsHandler(`[{"number":7,"head":{"sha":"`+headSHA+`"}},{"number":8,"head":{"sha":"`+headSHA+`"}}]`)(w, r)
-			})
-			got, err := c.sharesHead(t.Context(), testEvent())
-			require.NoError(t, err)
-			assert.True(t, got)
-		})
-
-		t.Run("自分の PR だけなら false", func(t *testing.T) {
-			t.Parallel()
-			c, _ := newTestClient(t, pullsHandler(`[{"number":7,"head":{"sha":"`+headSHA+`"}}]`))
-			got, err := c.sharesHead(t.Context(), testEvent())
-			require.NoError(t, err)
-			assert.False(t, got)
-		})
-
-		t.Run("別の PR でも head の commit が違えば false", func(t *testing.T) {
-			t.Parallel()
-			c, _ := newTestClient(t, pullsHandler(`[{"number":8,"head":{"sha":"`+otherSHA+`"}}]`))
-			got, err := c.sharesHead(t.Context(), testEvent())
-			require.NoError(t, err)
-			assert.False(t, got)
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("取得の失敗を共有なしと扱わない", func(t *testing.T) {
-			t.Parallel()
-			c, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
-				w.WriteHeader(http.StatusForbidden)
-			})
-			_, err := c.sharesHead(t.Context(), testEvent())
-			require.ErrorIs(t, err, errAPI)
-		})
-	})
-}
-
 func Test_client_pullRequest(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("手動と自動の付け替えを読み分ける", func(t *testing.T) {
+		t.Run("手動と自動の base の変更をどちらも読む", func(t *testing.T) {
 			t.Parallel()
 			c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
 				assert.Equal(t, http.MethodPost, r.Method)
 				var sent struct {
+					Query     string         `json:"query"`
 					Variables map[string]any `json:"variables"`
 				}
 				if err := json.NewDecoder(r.Body).Decode(&sent); err != nil {
 					panic(err)
 				}
+				assert.Contains(t, sent.Query, "[BASE_REF_CHANGED_EVENT, AUTOMATIC_BASE_CHANGE_SUCCEEDED_EVENT]")
+				assert.Contains(t, sent.Query, "on BaseRefChangedEvent { createdAt from: previousRefName to: currentRefName }")
+				assert.Contains(t, sent.Query, "on AutomaticBaseChangeSucceededEvent { createdAt from: oldBase to: newBase }")
 				assert.Equal(t, map[string]any{"owner": "owner", "name": "repo", "number": 7.0}, sent.Variables)
 				_, _ = fmt.Fprint(w, `{"data":{"repository":{"pullRequest":{"headRefOid":"`+headSHA+`",
 					"createdAt":"2026-01-01T00:00:00Z","timelineItems":{"nodes":[
-					{"__typename":"BaseRefChangedEvent","createdAt":"2026-01-01T00:01:00Z","from":"a","to":"b"},
-					{"__typename":"AutomaticBaseChangeSucceededEvent","createdAt":"2026-01-01T00:02:00Z","from":"b","to":"c"}
+					{"createdAt":"2026-01-01T00:01:00Z","from":"a","to":"b"},
+					{"createdAt":"2026-01-01T00:02:00Z","from":"b","to":"c"}
 					]}}}}}`)
 			})
 			got, err := c.pullRequest(t.Context(), "owner", "repo", 7)
 			require.NoError(t, err)
 			assert.Equal(t, headSHA, got.HeadSHA)
 			assert.Equal(t, testStart, got.CreatedAt)
-			require.Len(t, got.Timeline.Changes, 2)
-			assert.Equal(t, baseChange{manualChange, testStart.Add(time.Minute), "a", "b"}, got.Timeline.Changes[0])
-			assert.Equal(t, "c", got.Timeline.Changes[1].To)
+			assert.Equal(t, []baseChange{
+				{CreatedAt: testStart.Add(time.Minute), From: "a", To: "b"},
+				{CreatedAt: testStart.Add(2 * time.Minute), From: "b", To: "c"},
+			}, got.Timeline.Changes)
 		})
 	})
 
@@ -428,6 +384,15 @@ func Test_client_pullRequest(t *testing.T) {
 			c, _ := newTestClient(t, pullsHandler(`{"data":{"repository":{"pullRequest":null}}}`))
 			_, err := c.pullRequest(t.Context(), "owner", "repo", 7)
 			require.ErrorIs(t, err, errAPI)
+		})
+
+		t.Run("時刻を読めない base の変更を見落とさない", func(t *testing.T) {
+			t.Parallel()
+			c, _ := newTestClient(t, pullsHandler(`{"data":{"repository":{"pullRequest":{"headRefOid":"`+headSHA+`",
+				"createdAt":"2026-01-01T00:00:00Z","timelineItems":{"nodes":[{}]}}}}}`))
+			_, err := c.pullRequest(t.Context(), "owner", "repo", 7)
+			require.ErrorIs(t, err, errAPI)
+			require.ErrorContains(t, err, "base の変更の時刻がありません")
 		})
 
 		t.Run("取得に失敗する", func(t *testing.T) {

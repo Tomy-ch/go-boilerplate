@@ -43,7 +43,7 @@ in the runner usage total.
 
 ## Pull Request Triggers
 
-[`.github/pr-checks.toml`](../pr-checks.toml) declares when each check starts on a pull request. `make pr-checks-apply` writes a declaration into the `on.pull_request` block of the workflow it names, and `make pr-checks-check` fails when the two differ. Edit the declaration, not the generated block. The `push` filters stay in the workflow.
+[`.github/pr-checks.toml`](../pr-checks.toml) declares when each check starts on a pull request. `make pr-checks-apply` writes a declaration into the `on.pull_request` block of the workflow it names, and `make pr-checks-check` fails when the two differ. It also writes the `run-name` that CI Gate reads to tell which pull request started a run. Edit the declaration, not the generated parts. The `push` filters stay in the workflow.
 
 Every workflow with a `pull_request` trigger has one `[check."<file>"]` section, except `ci-gate.yaml`, which [waits for the others](#required-checks-report-on-every-pull-request).
 
@@ -424,7 +424,8 @@ OSV promotion scans run based on the destination branch, regardless of the diff.
 The required `ci-gate` job applies [`.github/pr-checks.toml`](../pr-checks.toml) to the
 files the PR changes, and waits for every check that should run. It uses the base's
 declaration together with the one in the merged tree. It reads the `pull_request` runs of
-the PR's head commit only, not push, scheduled or manually dispatched runs. A renamed file is
+the PR's head commit only, not push, scheduled or manually dispatched runs. Of those it
+counts the runs whose name carries this PR's number and base. A renamed file is
 matched under both its old and its new path, as GitHub does.
 
 | Situation | Result |
@@ -441,14 +442,15 @@ was still running when the gate failed shows its result only in its own run.
 
 When the gate is red for a reason other than a failed check:
 
-- **The base was changed by hand.** Runs from before the change no longer count. Close and
-  reopen the PR, or push to it. An automatic change, made when the parent of a stacked PR
-  merges, keeps the earlier runs.
+- **The base changed.** Runs from before the change no longer count, whether it was made by hand
+  or by GitHub when the branch of a merged parent was deleted. Close and reopen the PR, or push
+  to it.
 - **An individual workflow was rerun later.** Rerun CI Gate to refresh its verdict.
 - **Only the title or the description was edited.** The gate runs again, and reads the
   declaration of the base as it is now. A check added there since then is required too.
-- **Another open PR has the same head commit.** Every run on that commit has to succeed,
-  including the other PR's.
+- **The checks ran before their workflows had a `run-name`.** Those runs do not count.
+  Editing the title or the description reruns only the gate, so it stays red. Close and reopen
+  the PR, or push to it. Taking in the base first is the surest way.
 - **The PR changes more than 3,000 files.** GitHub may not have started some checks. See
   [the procedure](../../docs/get-started/setup-repository.md#when-a-pull-request-changes-more-than-3000-files).
 

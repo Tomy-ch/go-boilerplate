@@ -20,7 +20,7 @@
 
 ## pull request の起動条件
 
-[`.github/pr-checks.toml`](../pr-checks.toml) は、各検査が pull request でいつ起動するかを宣言します。`make pr-checks-apply` は宣言を、名指しした workflow の `on.pull_request` ブロックへ書き込みます。`make pr-checks-check` は両者が食い違うと失敗します。編集するのは宣言の側で、生成されたブロックではありません。`push` の絞り込みは workflow に置いたままです。
+[`.github/pr-checks.toml`](../pr-checks.toml) は、各検査が pull request でいつ起動するかを宣言します。`make pr-checks-apply` は宣言を、名指しした workflow の `on.pull_request` ブロックへ書き込みます。`make pr-checks-check` は両者が食い違うと失敗します。CI Gate が、どの pull request が起動した実行かを見分けるための `run-name` も書き込みます。編集するのは宣言の側で、生成された部分ではありません。`push` の絞り込みは workflow に置いたままです。
 
 `pull_request` のトリガーを持つ workflow は、それぞれ `[check."<file>"]` の節を 1 つ持ちます。[ほかの検査を待つ](#required-check-は全-pull-request-で報告される) `ci-gate.yaml` だけは例外です。
 
@@ -396,7 +396,7 @@ OSV ゲートの深刻度は advisory 自身の評価を使い、無ければ os
 必須の `ci-gate` ジョブは、[`.github/pr-checks.toml`](../pr-checks.toml) を PR が変更した
 ファイルに当てはめ、起動すべき検査をすべて待ちます。使うのは、base の宣言と merge 後の木の宣言を
 合わせたものです。読むのは PR の head commit の `pull_request` 実行だけで、push・定期・手動実行は
-読みません。名前を変えたファイルは、GitHub と同じく、元のパスと新しいパスの両方で照らします。
+読みません。そのうち、この PR の番号と base を名前に持つ実行を数えます。名前を変えたファイルは、GitHub と同じく、元のパスと新しいパスの両方で照らします。
 
 | 状況 | 結果 |
 | --- | --- |
@@ -412,13 +412,14 @@ OSV ゲートの深刻度は advisory 自身の評価を使い、無ければ os
 
 検査の失敗以外の理由で gate が赤いときは、次を確かめます。
 
-- **base を手動で変えた。** 変更より前の実行は数えません。PR を閉じて開き直すか、push します。
-  積み重ねた PR の親が merge されて自動で変わったときは、前の実行を引き続き数えます。
+- **base が変わった。** 手動でも、merge された親のブランチが消えて GitHub が変えたときでも、変更より
+  前の実行は数えません。PR を閉じて開き直すか、push します。
 - **後から個別の workflow を再実行した。** CI Gate を再実行すると判定が更新されます。
 - **タイトルか説明だけを編集した。** gate はもう一度走り、その時点の base の宣言を読みます。
   その間に base に足された検査も必要になります。
-- **同じ head commit を持つ PR がほかにも開いている。** 相手の PR の実行も含めて、その commit の
-  すべての実行に成功を求めます。
+- **workflow に `run-name` が付く前に検査が走っていた。** その実行は数えません。タイトルか説明を
+  編集しても gate だけが走り直すので、赤のままです。PR を閉じて開き直すか、push します。先に
+  base を取り込むのが最も確実です。
 - **PR の変更が 3,000 ファイルを超える。** GitHub が起動しなかった検査があるかもしれません。
   [手順](../../docs/get-started/setup-repository.ja.md#pull-request-の変更が-3000-ファイルを超えるとき)を参照してください。
 
