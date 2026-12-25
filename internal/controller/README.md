@@ -90,7 +90,7 @@ Boundary-level HTTP wiring (Router → Middleware → Handler → Presenter) is 
 
 These adapters are driven by a poll / consume loop rather than a request, so nothing above about Echo, binding, or HTTP status applies to them. The usecase and the boundary ports (`usecase/boundary/clock`, `usecase/boundary/worker`, `usecase/boundary/realtime`) are mocked, the logger is `logging.NewTestLogger`, the tracer is `observability.NewNoopTracerFactory`, and the in-memory fakes under `usecase/boundary/worker/testkit` stand in for a real broker. The loop is what is under test, so exercise it as a loop:
 
-- **One iteration's effect** — a poll that finds work dispatches it; a poll that finds none backs off by the configured interval. Assert through the mocked sleeper, never by sleeping in the test.
+- **One iteration's effect** — a poll that finds work dispatches it; a poll that finds none backs off by the configured interval. Never wait in real time in the test: assert a loop that takes a sleeper through the mocked sleeper, and a loop that takes none through the virtual time of `testing/synctest`.
 - **Stop semantics** — cancelling the context ends the loop and returns, and an in-flight item finishes or is abandoned according to the drain contract the package documents. This is the branch a `SupervisedRunner`-driven shutdown depends on.
 - **Error handling per iteration** — a usecase error backs off and continues rather than killing the loop; the failure path documented by the package (retry / circuit / failure handler) is asserted by its distinctive outcome, not just by "no panic".
 - **Settings clamping** — a value outside the accepted range is clamped to the documented bound, and the clamp is visible (logged / reflected in the effective setting), not silent.
