@@ -427,7 +427,7 @@ func visible(name string) string {
 }
 
 func (s selection) advice() string {
-	text := "\n- base が変わると、親の PR の merge による自動の変更でも、それより前の実行は数えません。push するか、PR を閉じて開き直してください。\n" +
+	text := "\n- base が変わると、merge された親のブランチが消えたときの自動の変更でも、それより前の実行は数えません。push するか、PR を閉じて開き直してください。\n" +
 		"- 本文の編集だけでも、この gate は進んだ base の宣言で判定し直します。base に検査が増えていれば、待つ検査も増えます。\n" +
 		"- 題に PR の番号と base が残っていない古い実行は数えません。push するか、PR を閉じて開き直してください。\n"
 	if note := s.note(); note != "" {

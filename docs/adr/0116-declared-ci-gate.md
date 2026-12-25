@@ -56,9 +56,9 @@ they entered that branch, and the mark may not have reached the promotion target
 therefore names a deleted check in a warning instead of failing. Every check that remains is
 judged as in any other pull request.
 
-**Changing the base.** Changing the base by hand invalidates the runs created before the change, even
-when the base is later changed back. When GitHub changes the base automatically, because the parent
-of a stacked pull request was merged, the runs named after the earlier base still count.
+**Changing the base.** Changing the base invalidates the runs created before the change, even when
+the base is later changed back. It does not matter whether the change was made by hand or by GitHub,
+which changes the base when the branch of a merged parent is deleted.
 
 ## Consequences
 
@@ -70,8 +70,9 @@ of a stacked pull request was merged, the runs named after the earlier base stil
 
 ### Negative Consequences
 
-- After its base is changed by hand, a pull request has to be closed and reopened, or pushed to,
-  before the gate can pass.
+- After its base changes, a pull request has to be closed and reopened, or pushed to, before the
+  gate can pass. A stacked pull request needs this every time a parent is merged and its branch is
+  deleted.
 - GitHub evaluates `paths` against a limited number of changed files. A pull request above 3,000
   files can be left with checks that never start, and the gate fails it. Such a pull request is
   split. Only when it cannot be split does an administrator lift the `ci-gate` requirement to merge
@@ -88,12 +89,9 @@ of a stacked pull request was merged, the runs named after the earlier base stil
 - **A removal that reached a release branch without the gate.** A direct push, or a merge made
   while the `ci-gate` requirement was lifted, is not stopped at the promotion either. The warning
   still names the check.
-- **An automatic base change.** The earlier results did not test the combination with the new
-  base. This matters when the parent was squash-merged and resolving a conflict changed its
-  content. A gate result decided from the old base's declaration also remains.
-- **The moments after a manual base change.** A gate already running can pass before GitHub lists
-  the change. The gate started by the change decides again and normally cancels the earlier one.
-  A run whose creation was delayed past the change is counted as well.
+- **The moments after a base change.** A gate already running can pass before GitHub lists the
+  change. The gate started by the change decides again and normally cancels the earlier one. A run
+  whose creation was delayed past the change is counted as well, if its name carries the new base.
 - **A pull request that forges a run name.** The workflow comes from the pull request, so its runs
   can claim another number and base. This matters when both pull requests share a head commit.
 - **Pull requests from forks.** The run names have not been tried on one.
@@ -134,10 +132,11 @@ Adding `edited` to every workflow would discard the old results. The same event 
 title or a description is edited, which is far more common than a base change, and each edit would
 cancel and restart every check.
 
-### Invalidate results on an automatic base change too
+### Keep the results after an automatic base change
 
-This closes the gap described above. Every stacked pull request would then have to be closed and
-reopened after its parent merges.
+A stacked pull request would not have to be pushed to or reopened after its parent merges. The
+earlier results did not test the combination with the new base, which matters when the parent was
+squash-merged and resolving a conflict changed its content.
 
 ### Run the gate from the base with `pull_request_target`
 
