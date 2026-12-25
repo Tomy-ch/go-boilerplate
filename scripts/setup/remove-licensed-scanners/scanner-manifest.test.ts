@@ -62,12 +62,17 @@ describe("SCANNER_DOMAINS", () => {
     );
 
     it.each(SCANNER_DOMAINS.map((domain) => [domain.key, domain] as const))(
-      "%s: 宣言した egress セクションが現物に存在する",
+      "%s: 消す workflow の宣言が現物に存在する",
       (_key, domain) => {
-        const ssot = read(".github/egress.toml");
+        const workflows = domain.paths
+          .filter((relativePath) => relativePath.startsWith(".github/workflows/"))
+          .map((relativePath) => path.basename(relativePath));
 
-        for (const job of domain.egressJobs) {
-          expect(ssot, job).toContain(`[job."${job}"]`);
+        expect(workflows).not.toHaveLength(0);
+
+        for (const workflow of workflows) {
+          expect(read(".github/egress.toml"), workflow).toContain(`[job."${workflow}:`);
+          expect(read(".github/pr-checks.toml"), workflow).toContain(`[check."${workflow}"]`);
         }
       },
     );
