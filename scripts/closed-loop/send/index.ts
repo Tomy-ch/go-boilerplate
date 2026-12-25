@@ -450,13 +450,7 @@ function recordsToSend(commonDirectory: string, only: string | undefined): Recor
     const holds = (records: Records) => fs.existsSync(attemptPath(records, only)) || fs.existsSync(path.join(records.marks, only));
     return [!holds(clone) && holds(checkout) ? checkout : clone];
   }
-  return [clone, checkout];
-}
-
-function hasUnsent(records: Records): boolean {
-  const { entries } = readIndex(records);
-  return readAttempts(records).size > 0 || entries.some(needsSend)
-    || [...workWindows(records, undefined).keys()].some((id) => needsSend(findByWindow({ entries }, id)));
+  return fs.existsSync(checkout.marks) || fs.existsSync(checkout.attempts) ? [clone, checkout] : [clone];
 }
 
 function main(): void {
@@ -475,7 +469,6 @@ function main(): void {
     const only = mode.mode === "retry" ? mode.windowId : undefined;
     const options = { summarize: mode.summarize, commonDirectory, transcripts: mode.transcripts, only };
     for (const records of recordsToSend(commonDirectory, only)) {
-      if (records.base === REPO_ROOT && !hasUnsent(records)) continue;
       const lock = mode.mode === "dry-run" ? undefined : acquireSendLock(records);
       if (mode.mode === "dry-run" || lock !== undefined) send(records, lock, options);
     }

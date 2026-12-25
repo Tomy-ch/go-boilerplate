@@ -113,9 +113,19 @@ describe("sessionFactsFor", () => {
         { at: 135, cwd: path.join(fixture, "removed"), id: "s1" },
         { at: 140, cwd: checkout, id: "s2" },
       ]);
+      const created = path.join(common, "worktrees", "linked", "commondir");
+      fs.utimesSync(created, 125, 125);
       const result = read({ claudeSessionId: "s1" });
       expect(result?.facts.prompts).toBe(4);
       expect(result?.events.map(({ at }) => at)).toEqual([120, 125]);
+
+      fs.utimesSync(created, 126, 126);
+      expect(read({ claudeSessionId: "s1" })?.events.map(({ at }) => at)).toEqual([120]);
+      writeCodex(active, linked);
+      expect(read({ codexTranscript: active })?.facts.prompts).toBe(1);
+      expect(read({ codexTranscript: active })?.events).toEqual([]);
+      fs.utimesSync(created, 120, 120);
+      expect(read({ codexTranscript: active })?.events).toHaveLength(1);
     });
 
     it("呼び出し元の GIT_DIR と、この clone を指す .git ファイルに惑わされない", () => {

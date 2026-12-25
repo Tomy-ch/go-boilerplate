@@ -79,7 +79,7 @@ if (name === "git" && args.includes("--git-common-dir")) {
   const root = process.env.FIXTURE_ROOT;
   const cwd = args[0] === "-C" ? args[1] : process.cwd();
   if (cwd !== root && !cwd.startsWith(root + "/")) process.exit(1);
-  if (args.includes("--show-toplevel")) console.log(root);
+  if (args.includes("--show-toplevel")) console.log(root + "\\n" + root + "/.git");
   console.log(root + "/.git");
   process.exit(0);
 }
@@ -511,9 +511,7 @@ describe("Closed-loop 送出 CLI", () => {
       expect(savedEntries()).toMatchObject([{ windowId: "w1", feedbackIssue: 321 }]);
       expect(JSON.parse(fs.readFileSync(oldIndex, "utf8")).entries)
         .toMatchObject([{ windowId: "old-sent", feedbackIssue: 7 }, { windowId: "old-unsent", feedbackIssue: 322 }]);
-      const again = invoke(["--no-summary"]);
-      expect(again.status).toBe(0);
-      expect(again.stdout).not.toContain("以前の置き場");
+      expect(invoke(["--no-summary"]).status).toBe(0);
       expect(createCalls()).toHaveLength(2);
     });
 

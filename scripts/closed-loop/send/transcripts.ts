@@ -7,7 +7,7 @@ import { windowClient, type Window } from "../windows";
 
 const SESSION_ID = /^[a-zA-Z0-9_-]+$/u;
 
-type RolloutRecord = { type?: unknown; payload?: { id?: unknown; cwd?: unknown } };
+type RolloutRecord = { type?: unknown; timestamp?: unknown; payload?: { id?: unknown; cwd?: unknown } };
 
 function rolloutRecord(line: string): RolloutRecord | undefined {
   try {
@@ -42,29 +42,34 @@ function regularTranscript(file: string): string | undefined {
   }
 }
 
-function cloneMembership(commonDirectory: string): (cwd: unknown) => boolean {
-  const verified = new Map<unknown, boolean>();
+/** `at`（epoch ミリ秒）に `cwd` でした作業が、この clone の中の作業か。 */
+type Membership = (cwd: unknown, at: number) => boolean;
+
+function cloneMembership(commonDirectory: string): Membership {
+  const since = new Map<unknown, number>();
   // 呼び出し元の GIT_DIR などは `-C` より優先され、どの作業場所もこの clone に見せる。
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")));
   const git = (...args: string[]) => execFileSync("git", args, { encoding: "utf8", env, stdio: ["ignore", "pipe", "ignore"] })
     .trimEnd().split("\n");
   let worktrees: string[] | undefined;
-  const verify = (cwd: unknown): boolean => {
-    if (typeof cwd !== "string" || !path.isAbsolute(cwd)) return false;
+  const joinedAt = (cwd: unknown): number => {
+    if (typeof cwd !== "string" || !path.isAbsolute(cwd)) return Infinity;
     try {
-      const [top, own] = git("-C", cwd, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-common-dir");
+      const [top, admin, own] = git("-C", cwd, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-dir", "--git-common-dir");
       // 別の場所の `.git` ファイルもこの clone を指せるので、登録済みの worktree であることも確かめる。
       worktrees ??= git("--git-dir", commonDirectory, "worktree", "list", "--porcelain")
         .filter((line) => line.startsWith("worktree ")).map((line) => line.slice("worktree ".length));
-      return worktrees.includes(top) && fs.realpathSync(own) === fs.realpathSync(commonDirectory);
+      if (!worktrees.includes(top) || fs.realpathSync(own) !== fs.realpathSync(commonDirectory)) return Infinity;
+      // 同じパスに前にあった別の作業場所の分を含めない。`commondir` は worktree の作成時にだけ書かれる。
+      return admin === own ? 0 : fs.statSync(path.join(admin, "commondir")).mtimeMs;
     } catch {
-      return false;
+      return Infinity;
     }
   };
-  return (cwd) => {
-    const known = verified.get(cwd) ?? verify(cwd);
-    verified.set(cwd, known);
-    return known;
+  return (cwd, at) => {
+    const known = since.get(cwd) ?? joinedAt(cwd);
+    since.set(cwd, known);
+    return at >= known;
   };
 }
 
@@ -84,7 +89,7 @@ function codexTranscript(file: string, home: string): string | undefined {
   }
 }
 
-function readCodex(window: Window, inClone: (cwd: unknown) => boolean, codexHome: string, period: Period): WindowEvents | undefined {
+function readCodex(window: Window, inClone: Membership, codexHome: string, period: Period): WindowEvents | undefined {
   const contents = codexTranscript(window.codexTranscript ?? "", codexHome);
   if (contents === undefined) return undefined;
   const [first, ...lines] = contents.split("\n");
@@ -92,14 +97,15 @@ function readCodex(window: Window, inClone: (cwd: unknown) => boolean, codexHome
   const session = header?.payload?.id;
   if (header?.type !== "session_meta" || typeof session !== "string" || !SESSION_ID.test(session)
       || session !== window.codexSessionId) return undefined;
-  let working = inClone(header.payload?.cwd);
+  let working = header.payload?.cwd;
   const readable = lines.filter((line) => {
     const record = rolloutRecord(line);
     if (record?.type === "turn_context") {
-      working = inClone(record.payload?.cwd);
+      working = record.payload?.cwd;
       return false;
     }
-    return working && (record?.payload?.cwd === undefined || inClone(record.payload.cwd));
+    const at = Date.parse(String(record?.timestamp));
+    return inClone(working, at) && (record?.payload?.cwd === undefined || inClone(record.payload.cwd, at));
   });
   return {
     ...foldWindowEvents([lines.join("\n")], period, "codex"),
@@ -119,13 +125,13 @@ function claudeTranscript(projects: string, sessionId: string): string | undefin
   return [...new Set(contents.flatMap((content) => content?.split("\n") ?? []))].join("\n");
 }
 
-function readClaude(window: Window, inClone: (cwd: unknown) => boolean, projects: string | undefined, period: Period): WindowEvents | undefined {
+function readClaude(window: Window, inClone: Membership, projects: string | undefined, period: Period): WindowEvents | undefined {
   const sessionId = window.claudeSessionId;
   if (projects === undefined || sessionId === undefined || !SESSION_ID.test(sessionId)) return undefined;
   const contents = claudeTranscript(projects, sessionId);
   if (contents === undefined) return undefined;
   const folded = foldWindowEvents([contents], period, "claude", (event) => event.sessionId === sessionId);
-  return { ...folded, events: folded.events.filter(({ cwd }) => inClone(cwd)) };
+  return { ...folded, events: folded.events.filter(({ cwd, at }) => inClone(cwd, at * 1000)) };
 }
 
 /**
