@@ -12,10 +12,12 @@ var (
 )
 
 type prCheck struct {
-	paths    []string
-	branches []string
-	always   string
-	watched  filter
+	paths     []string
+	branches  []string
+	always    string
+	removable string
+	watched   filter
+	targets   filter
 }
 
 type declarations struct {
@@ -110,18 +112,24 @@ func (c *prCheck) assign(key, value string) error {
 	case "branches":
 		return assignList(&c.branches, value)
 	case "always":
-		m := stringRe.FindStringSubmatch(value)
-		if m == nil || strings.TrimSpace(m[1]) == "" {
-			return &detailError{errSyntax, "always には理由を書いてください"}
-		}
-		if c.always != "" {
-			return &detailError{errDuplicate, key}
-		}
-		c.always = m[1]
-		return nil
+		return assignReason(&c.always, key, value)
+	case "removable":
+		return assignReason(&c.removable, key, value)
 	default:
 		return &detailError{errSyntax, "知らないキー " + key}
 	}
+}
+
+func assignReason(target *string, key, value string) error {
+	m := stringRe.FindStringSubmatch(value)
+	if m == nil || strings.TrimSpace(m[1]) == "" {
+		return &detailError{errSyntax, key + " には理由を書いてください"}
+	}
+	if *target != "" {
+		return &detailError{errDuplicate, key}
+	}
+	*target = m[1]
+	return nil
 }
 
 func assignList(target *[]string, value string) error {
@@ -161,9 +169,11 @@ func (c *prCheck) validate() error {
 		return &detailError{errCondition, "paths / branches か always のどちらか一方が要ります"}
 	}
 	if c.branches != nil {
-		if _, err := compileFilter(c.branches); err != nil {
+		targets, err := compileFilter(c.branches)
+		if err != nil {
 			return err
 		}
+		c.targets = targets
 	}
 	if c.paths != nil {
 		watched, err := compileFilter(c.paths)

@@ -186,7 +186,7 @@ extra = [
 classes = ["mise"]
 
 [job."ci-gate.yaml:ci-gate"]
-classes = []
+classes = ["mise"]
 
 [job."docker-lint.yaml:docker-lint"]
 classes = ["mise"]

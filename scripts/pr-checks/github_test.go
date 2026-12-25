@@ -1,0 +1,454 @@
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+const (
+	testRepository = "owner/repo"
+	testToken      = "test-token"
+)
+
+var testStart = time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)
+
+// fakeClock は、待った分だけ時刻が進む時計です。
+type fakeClock struct {
+	current time.Time
+	slept   []time.Duration
+}
+
+func (f *fakeClock) clock() clock {
+	return clock{
+		now: func() time.Time { return f.current },
+		sleep: func(d time.Duration) {
+			f.current = f.current.Add(d)
+			f.slept = append(f.slept, d)
+		},
+	}
+}
+
+func newTestClient(t *testing.T, handler http.HandlerFunc) (*client, *fakeClock) {
+	t.Helper()
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+	fake := &fakeClock{current: testStart}
+	return &client{
+		http: server.Client(), clock: fake.clock(), deadline: testStart.Add(completionLimit),
+		apiURL: server.URL, graphqlURL: server.URL + "/graphql", repository: testRepository, token: testToken,
+	}, fake
+}
+
+func writeJSON(w http.ResponseWriter, value any) {
+	if err := json.NewEncoder(w).Encode(value); err != nil {
+		panic(err)
+	}
+}
+
+func pagedRuns(total int) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		page, err := strconv.Atoi(r.URL.Query().Get("page"))
+		if err != nil {
+			panic(err)
+		}
+		runs := []workflowRun{}
+		for i := (page - 1) * pageSize; i < min(page*pageSize, total); i++ {
+			runs = append(runs, workflowRun{ID: int64(i + 1)})
+		}
+		writeJSON(w, map[string]any{"workflow_runs": runs})
+	}
+}
+
+func Test_client_workflowRuns(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("PR のイベントと head で絞って問い合わせる", func(t *testing.T) {
+			t.Parallel()
+			c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, "/repos/owner/repo/actions/runs", r.URL.Path)
+				assert.Equal(t, "pull_request", r.URL.Query().Get("event"))
+				assert.Equal(t, headSHA, r.URL.Query().Get("head_sha"))
+				assert.Equal(t, "Bearer "+testToken, r.Header.Get("Authorization"))
+				pagedRuns(1)(w, r)
+			})
+			got, err := c.workflowRuns(t.Context(), headSHA)
+			require.NoError(t, err)
+			assert.Len(t, got, 1)
+		})
+
+		t.Run("1 ページちょうどの件数を取りこぼさない", func(t *testing.T) {
+			t.Parallel()
+			c, _ := newTestClient(t, pagedRuns(pageSize))
+			got, err := c.workflowRuns(t.Context(), headSHA)
+			require.NoError(t, err)
+			assert.Len(t, got, pageSize)
+		})
+
+		t.Run("2 ページ目まで読む", func(t *testing.T) {
+			t.Parallel()
+			c, _ := newTestClient(t, pagedRuns(pageSize+1))
+			got, err := c.workflowRuns(t.Context(), headSHA)
+			require.NoError(t, err)
+			require.Len(t, got, pageSize+1)
+			assert.Equal(t, int64(pageSize+1), got[pageSize].ID)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("取得の失敗を空の一覧と扱わない", func(t *testing.T) {
+			t.Parallel()
+			c, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusNotFound)
+			})
+			_, err := c.workflowRuns(t.Context(), headSHA)
+			require.ErrorIs(t, err, errAPI)
+		})
+	})
+}
+
+func pullsHandler(body string) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) { _, _ = fmt.Fprint(w, body) }
+}
+
+func Test_client_sharesHead(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("同じ head の別の PR があれば true", func(t *testing.T) {
+			t.Parallel()
+			c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, "open", r.URL.Query().Get("state"))
+				assert.Equal(t, "owner:feature", r.URL.Query().Get("head"))
+				pullsHandler(`[{"number":7,"head":{"sha":"`+headSHA+`"}},{"number":8,"head":{"sha":"`+headSHA+`"}}]`)(w, r)
+			})
+			got, err := c.sharesHead(t.Context(), testEvent())
+			require.NoError(t, err)
+			assert.True(t, got)
+		})
+
+		t.Run("自分の PR だけなら false", func(t *testing.T) {
+			t.Parallel()
+			c, _ := newTestClient(t, pullsHandler(`[{"number":7,"head":{"sha":"`+headSHA+`"}}]`))
+			got, err := c.sharesHead(t.Context(), testEvent())
+			require.NoError(t, err)
+			assert.False(t, got)
+		})
+
+		t.Run("別の PR でも head の commit が違えば false", func(t *testing.T) {
+			t.Parallel()
+			c, _ := newTestClient(t, pullsHandler(`[{"number":8,"head":{"sha":"`+otherSHA+`"}}]`))
+			got, err := c.sharesHead(t.Context(), testEvent())
+			require.NoError(t, err)
+			assert.False(t, got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("取得の失敗を共有なしと扱わない", func(t *testing.T) {
+			t.Parallel()
+			c, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusForbidden)
+			})
+			_, err := c.sharesHead(t.Context(), testEvent())
+			require.ErrorIs(t, err, errAPI)
+		})
+	})
+}
+
+func Test_client_pullRequest(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("手動と自動の付け替えを読み分ける", func(t *testing.T) {
+			t.Parallel()
+			c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, http.MethodPost, r.Method)
+				_, _ = fmt.Fprint(w, `{"data":{"repository":{"pullRequest":{"headRefOid":"`+headSHA+`",
+					"createdAt":"2026-01-01T00:00:00Z","timelineItems":{"nodes":[
+					{"__typename":"BaseRefChangedEvent","createdAt":"2026-01-01T00:01:00Z","from":"a","to":"b"},
+					{"__typename":"AutomaticBaseChangeSucceededEvent","createdAt":"2026-01-01T00:02:00Z","from":"b","to":"c"}
+					]}}}}}`)
+			})
+			got, err := c.pullRequest(t.Context(), "owner", "repo", 7)
+			require.NoError(t, err)
+			assert.Equal(t, headSHA, got.HeadSHA)
+			assert.Equal(t, testStart, got.CreatedAt)
+			require.Len(t, got.Timeline.Changes, 2)
+			assert.Equal(t, baseChange{manualChange, testStart.Add(time.Minute), "a", "b"}, got.Timeline.Changes[0])
+			assert.Equal(t, "c", got.Timeline.Changes[1].To)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("200 で返るエラーを見落とさない", func(t *testing.T) {
+			t.Parallel()
+			c, _ := newTestClient(t, pullsHandler(`{"errors":[{"message":"rate limited"}]}`))
+			_, err := c.pullRequest(t.Context(), "owner", "repo", 7)
+			require.ErrorIs(t, err, errAPI)
+			require.ErrorContains(t, err, "rate limited")
+		})
+
+		t.Run("PR が無い", func(t *testing.T) {
+			t.Parallel()
+			c, _ := newTestClient(t, pullsHandler(`{"data":{"repository":{"pullRequest":null}}}`))
+			_, err := c.pullRequest(t.Context(), "owner", "repo", 7)
+			require.ErrorIs(t, err, errAPI)
+		})
+
+		t.Run("取得に失敗する", func(t *testing.T) {
+			t.Parallel()
+			c, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusUnauthorized)
+			})
+			_, err := c.pullRequest(t.Context(), "owner", "repo", 7)
+			require.ErrorIs(t, err, errAPI)
+		})
+	})
+}
+
+func failFirst(failures, status int, calls *int) http.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) {
+		*calls++
+		if *calls <= failures {
+			w.WriteHeader(status)
+			return
+		}
+		writeJSON(w, map[string]int{"value": 1})
+	}
+}
+
+func Test_client_call(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("一時的な失敗は間を空けてやり直す", func(t *testing.T) {
+			t.Parallel()
+			calls := 0
+			c, fake := newTestClient(t, failFirst(maxAttempts-1, http.StatusBadGateway, &calls))
+			var got map[string]int
+			require.NoError(t, c.call(t.Context(), http.MethodGet, c.apiURL, nil, &got))
+			assert.Equal(t, 1, got["value"])
+			assert.Equal(t, []time.Duration{retryDelay, retryDelay}, fake.slept)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("決めた回数で諦める", func(t *testing.T) {
+			t.Parallel()
+			calls := 0
+			c, _ := newTestClient(t, failFirst(maxAttempts, http.StatusBadGateway, &calls))
+			err := c.call(t.Context(), http.MethodGet, c.apiURL, nil, &struct{}{})
+			require.ErrorIs(t, err, errAPI)
+			assert.Equal(t, maxAttempts, calls)
+		})
+
+		t.Run("やり直しても変わらない失敗は 1 回で返す", func(t *testing.T) {
+			t.Parallel()
+			calls := 0
+			c, _ := newTestClient(t, failFirst(1, http.StatusNotFound, &calls))
+			err := c.call(t.Context(), http.MethodGet, c.apiURL, nil, &struct{}{})
+			require.ErrorIs(t, err, errAPI)
+			assert.Equal(t, 1, calls)
+		})
+
+		t.Run("待つと期限を過ぎるならやり直さない", func(t *testing.T) {
+			t.Parallel()
+			calls := 0
+			c, _ := newTestClient(t, failFirst(1, http.StatusBadGateway, &calls))
+			c.deadline = testStart
+			err := c.call(t.Context(), http.MethodGet, c.apiURL, nil, &struct{}{})
+			require.ErrorIs(t, err, errRateLimit)
+			assert.Equal(t, 1, calls)
+		})
+	})
+}
+
+func Test_client_attempt(t *testing.T) {
+	t.Parallel()
+
+	respond := func(status int, body string, header map[string]string) http.HandlerFunc {
+		return func(w http.ResponseWriter, _ *http.Request) {
+			for key, value := range header {
+				w.Header().Set(key, value)
+			}
+			w.WriteHeader(status)
+			_, _ = fmt.Fprint(w, body)
+		}
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("応答を読み取り待ち時間を返す", func(t *testing.T) {
+			t.Parallel()
+			c, _ := newTestClient(t, respond(http.StatusOK, `{"value":1}`, map[string]string{"Retry-After": "3"}))
+			var got map[string]int
+			wait, err := c.attempt(t.Context(), http.MethodGet, c.apiURL, nil, &got)
+			require.NoError(t, err)
+			assert.Equal(t, 3*time.Second, wait)
+			assert.Equal(t, 1, got["value"])
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("Retry-After のある失敗はその時間を返す", func(t *testing.T) {
+			t.Parallel()
+			c, _ := newTestClient(t, respond(http.StatusForbidden, "", map[string]string{"Retry-After": "7"}))
+			wait, err := c.attempt(t.Context(), http.MethodGet, c.apiURL, nil, &struct{}{})
+			require.ErrorIs(t, err, errAPI)
+			assert.Equal(t, 7*time.Second, wait)
+		})
+
+		t.Run("429 は既定の間隔でやり直せる", func(t *testing.T) {
+			t.Parallel()
+			c, _ := newTestClient(t, respond(http.StatusTooManyRequests, "", nil))
+			wait, err := c.attempt(t.Context(), http.MethodGet, c.apiURL, nil, &struct{}{})
+			require.ErrorIs(t, err, errAPI)
+			assert.Equal(t, retryDelay, wait)
+		})
+
+		t.Run("権限の失敗はやり直さない", func(t *testing.T) {
+			t.Parallel()
+			c, _ := newTestClient(t, respond(http.StatusForbidden, "", nil))
+			wait, err := c.attempt(t.Context(), http.MethodGet, c.apiURL, nil, &struct{}{})
+			require.ErrorIs(t, err, errAPI)
+			assert.Negative(t, wait)
+		})
+
+		t.Run("JSON でない応答はやり直さない", func(t *testing.T) {
+			t.Parallel()
+			c, _ := newTestClient(t, respond(http.StatusOK, "<html>", nil))
+			wait, err := c.attempt(t.Context(), http.MethodGet, c.apiURL, nil, &struct{}{})
+			var syntax *json.SyntaxError
+			require.ErrorAs(t, err, &syntax)
+			assert.Negative(t, wait)
+		})
+
+		t.Run("接続できないときはやり直せる", func(t *testing.T) {
+			t.Parallel()
+			c, _ := newTestClient(t, respond(http.StatusOK, "{}", nil))
+			c.http = &http.Client{Transport: refusingTransport{}}
+			wait, err := c.attempt(t.Context(), http.MethodGet, c.apiURL, nil, &struct{}{})
+			require.ErrorIs(t, err, errFakeNetwork)
+			assert.Equal(t, retryDelay, wait)
+		})
+	})
+}
+
+const errFakeNetwork checkError = "fake network failed"
+
+type refusingTransport struct{}
+
+func (refusingTransport) RoundTrip(*http.Request) (*http.Response, error) { return nil, errFakeNetwork }
+
+func Test_client_requiredWait(t *testing.T) {
+	t.Parallel()
+
+	reset := strconv.FormatInt(testStart.Add(time.Minute).Unix(), 10)
+	c := &client{clock: (&fakeClock{current: testStart}).clock()}
+	headers := func(remaining, resetAt string) http.Header {
+		h := http.Header{}
+		h.Set("X-RateLimit-Remaining", remaining)
+		h.Set("X-RateLimit-Reset", resetAt)
+		return h
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("残りが下限ちょうどなら待たない", func(t *testing.T) {
+			t.Parallel()
+			assert.Zero(t, c.requiredWait(headers("100", reset)))
+		})
+
+		t.Run("残りが下限を切ると回復まで待つ", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, time.Minute, c.requiredWait(headers("99", reset)))
+		})
+
+		t.Run("回復の時刻を過ぎていれば待たない", func(t *testing.T) {
+			t.Parallel()
+			assert.Zero(t, c.requiredWait(headers("0", strconv.FormatInt(testStart.Add(-time.Minute).Unix(), 10))))
+		})
+
+		t.Run("Retry-After を優先する", func(t *testing.T) {
+			t.Parallel()
+			h := headers("99", reset)
+			h.Set("Retry-After", "5")
+			assert.Equal(t, 5*time.Second, c.requiredWait(h))
+		})
+
+		t.Run("ヘッダーが無ければ待たない", func(t *testing.T) {
+			t.Parallel()
+			assert.Zero(t, c.requiredWait(http.Header{}))
+		})
+
+		t.Run("回復の時刻が読めなければ待たない", func(t *testing.T) {
+			t.Parallel()
+			assert.Zero(t, c.requiredWait(headers("0", "soon")))
+		})
+	})
+}
+
+func Test_client_pause(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("期限ちょうどまでは待つ", func(t *testing.T) {
+			t.Parallel()
+			fake := &fakeClock{current: testStart}
+			c := &client{clock: fake.clock(), deadline: testStart.Add(time.Minute)}
+			require.NoError(t, c.pause(time.Minute))
+			assert.Equal(t, []time.Duration{time.Minute}, fake.slept)
+		})
+
+		t.Run("0 なら時計を動かさない", func(t *testing.T) {
+			t.Parallel()
+			fake := &fakeClock{current: testStart}
+			c := &client{clock: fake.clock(), deadline: testStart.Add(-time.Minute)}
+			require.NoError(t, c.pause(0))
+			assert.Empty(t, fake.slept)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("期限を過ぎる待ちは待たずに落ちる", func(t *testing.T) {
+			t.Parallel()
+			fake := &fakeClock{current: testStart}
+			c := &client{clock: fake.clock(), deadline: testStart.Add(time.Minute)}
+			require.ErrorIs(t, c.pause(time.Minute+time.Second), errRateLimit)
+			assert.Empty(t, fake.slept)
+		})
+	})
+}
