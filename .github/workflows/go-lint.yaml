@@ -112,7 +112,6 @@ jobs:
           set +e
 
           # Go through make so the timeout budget lives in one place (see timeout-minutes above).
-          # print-issued-lines / print-linter-name default to true in golangci-lint v2.
           make go-lint GOLANGCI_LINT_TIMEOUT=0 2>&1 | tee /tmp/golangci-lint.log
 
           code=${PIPESTATUS[0]}
@@ -130,8 +129,6 @@ jobs:
           exit 0
 
       - name: Comment Go lint result on PR
-        # always() is needed for the timeout case: a plain `if:` is implicitly `success() &&`,
-        # so a cut-off job would skip this step and leave the partial log unreachable.
         if: always() && github.event_name == 'pull_request'
         continue-on-error: true
         uses: ./.github/actions/upsert-pr-comment
