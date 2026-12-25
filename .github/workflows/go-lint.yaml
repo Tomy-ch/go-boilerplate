@@ -16,6 +16,7 @@ on:
       - '.makefiles/load.mk'
       - 'mise.toml'
       - 'mise.tool.toml'
+  workflow_dispatch:
 
 permissions:
   contents: read

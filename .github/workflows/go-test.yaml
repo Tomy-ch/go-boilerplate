@@ -22,6 +22,7 @@ on:
       - '.octocov.yaml'
       - '.makefiles/**.mk'
       - 'makefile'
+  workflow_dispatch:
 
 permissions:
   contents: read
