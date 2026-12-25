@@ -9,9 +9,20 @@ import (
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/pkg/xerrors"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+type deadlockSide struct {
+	own        string
+	peer       string
+	written    string
+	locked     chan struct{}
+	peerLocked chan struct{}
+	attempts   atomic.Int32
+	deadlocks  atomic.Int32
+}
 
 func (e *pocEnv) installDeferredFailure(t *testing.T, sqlstate string) {
 	t.Helper()
@@ -67,6 +78,8 @@ func TestTxPoCRetry(t *testing.T) {
 			assert.Equal(t, 1, env.outboxRows(t, key))
 			recordEvidence(t, "R-01", map[string]any{"counts": c, "attempt": attempt.Load()})
 		})
+
+		t.Run("R-02 実際のデッドロックの被害側は tx 全体を再試行し、両方が確定する", measureRetryR02)
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -164,6 +177,77 @@ func TestTxPoCRetry(t *testing.T) {
 			recordEvidence(t, "R-07", map[string]any{"resultClass": "rollbackConfirmed"})
 		})
 	})
+}
+
+func lockKeyRow(ctx context.Context, key string) error {
+	tx, err := ctxTx(ctx)
+	if err != nil {
+		return err
+	}
+	var got string
+	return tx.QueryRowContext(ctx,
+		"SELECT idempotency_key FROM idempotency_keys WHERE scope = 'txpoc' AND idempotency_key = $1 FOR UPDATE", key).Scan(&got)
+}
+
+func (s *deadlockSide) run(ctx context.Context) error {
+	first := s.attempts.Add(1) == 1
+	if err := insertOutboxInTx(ctx, s.written); err != nil {
+		return err
+	}
+	if err := lockKeyRow(ctx, s.own); err != nil {
+		return err
+	}
+	if first {
+		close(s.locked)
+		select {
+		case <-s.peerLocked:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	err := lockKeyRow(ctx, s.peer)
+	var pgErr *pgconn.PgError
+	if xerrors.As(err, &pgErr) && pgErr.Code == "40P01" {
+		s.deadlocks.Add(1)
+	}
+	return err
+}
+
+func measureRetryR02(t *testing.T) {
+	t.Parallel()
+	env := newPocEnv(t, envOptions{})
+	a, b := uniqueKey(t), uniqueKey(t)
+	require.NoError(t, env.mgr.Do(context.Background(), func(ctx context.Context) error {
+		tx := txOf(t, ctx)
+		if err := insertIdempotencyKey(ctx, tx, a); err != nil {
+			return err
+		}
+		return insertIdempotencyKey(ctx, tx, b)
+	}))
+	before := env.relay.Counts()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	aLocked, bLocked := make(chan struct{}), make(chan struct{})
+	left := &deadlockSide{own: a, peer: b, written: uniqueKey(t), locked: aLocked, peerLocked: bLocked}
+	right := &deadlockSide{own: b, peer: a, written: uniqueKey(t), locked: bLocked, peerLocked: aLocked}
+	results := make(chan error, 2)
+	for _, side := range []*deadlockSide{left, right} {
+		go func() { results <- env.mgr.Do(ctx, side.run) }()
+	}
+
+	require.NoError(t, <-results)
+	require.NoError(t, <-results)
+	c := env.relay.Counts()
+	attempts := left.attempts.Load() + right.attempts.Load()
+	deadlocks := left.deadlocks.Load() + right.deadlocks.Load()
+	assert.Equal(t, int32(1), deadlocks)
+	assert.Equal(t, int32(3), attempts)
+	assert.Equal(t, 2, c.Commit-before.Commit)
+	assert.Equal(t, 1, c.Rollback-before.Rollback)
+	assert.Equal(t, 1, env.outboxRows(t, left.written))
+	assert.Equal(t, 1, env.outboxRows(t, right.written))
+	recordEvidence(t, "R-02", map[string]any{"deadlocks": deadlocks, "attempt": attempts, "counts": c})
 }
 
 func TestTxPoCCancel(t *testing.T) {
