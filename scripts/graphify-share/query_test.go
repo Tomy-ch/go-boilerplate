@@ -256,12 +256,13 @@ func Test_askGraphify(t *testing.T) {
 			assert.Equal(t, "query\n$(echo x) \"y\"\n", out.String())
 			assert.Equal(t, "note\n", notes.String())
 		})
-		t.Run("ホームのスキルの自動更新を止めて呼ぶ", func(t *testing.T) {
-			stub(t, "#!/bin/sh\necho \"$GRAPHIFY_NO_AUTO_REFRESH\"\n")
+		t.Run("環境を引き継ぎホームのスキルの自動更新を止めて呼ぶ", func(t *testing.T) {
+			stub(t, "#!/bin/sh\necho \"$GRAPHIFY_NO_AUTO_REFRESH:$GRAPHIFY_TEST_INHERITED\"\n")
+			t.Setenv("GRAPHIFY_TEST_INHERITED", "kept")
 			t.Setenv("GRAPHIFY_NO_AUTO_REFRESH", "0")
 			var out bytes.Buffer
 			require.NoError(t, askGraphify(&out, io.Discard, "query", "x"))
-			assert.Equal(t, "1\n", out.String())
+			assert.Equal(t, "1:kept\n", out.String())
 		})
 	})
 	t.Run("異常系", func(t *testing.T) {

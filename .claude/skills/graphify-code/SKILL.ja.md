@@ -44,12 +44,14 @@ sed -n 's/^graphifyy.*==//p' python/graphify.in
 | 手元 | `graphify-out/graph.json` | 存在し、問いの対象の変更を含んでいるとき |
 | 共有 | `graphify-out/shared/graph.json` | 手元のグラフが無いとき、または文書の意味が要るとき。ここで抽出を実行していない限り、抽出した意味を持つのは共有のほうだけ |
 
-次の 2 つの変数を設定する。`GRAPH` には選んだパスを入れる。**使うシェル呼び出しのたびに、先頭でこの 2 行を
+次の変数を設定する。`GRAPH` には選んだパスを入れる。最後の 1 つは、ホームにある版の古い `graphify` スキルを
+CLI が書き換えるのを止める。**使うシェル呼び出しのたびに、先頭でこの 3 行を
 繰り返す。** 変数は次の呼び出しへ引き継がれない。`GRAPH` が空だと、問題の無いグラフでも Step 3 は 不明 と答える。
 
 ```bash
 GRAPHIFY="${XDG_CACHE_HOME:-$HOME/.cache}/go-boilerplate/graphify/bin/graphify"
 GRAPH=graphify-out/shared/graph.json
+export GRAPHIFY_NO_AUTO_REFRESH=1
 ```
 
 共有グラフは、無いとき、または Step 3 が 一致 以外を示したときに 1 回だけ、`make ai-graphify-fetch` で取得する。
@@ -157,7 +159,7 @@ rg での照合: <範囲と結果。「無い」「だけ」と言うときは�
 ## チェックリスト
 
 - [ ] 版を比べた。違いや欠けは報告し、何も入れていない。
-- [ ] `GRAPHIFY` と `GRAPH` をシェル呼び出しのたびに設定した。グラフを 1 つ選び、無いとき、または 一致 でないとき（1 回だけ）取得し、すべての命令に渡した。
+- [ ] `GRAPHIFY`、`GRAPH`、`GRAPHIFY_NO_AUTO_REFRESH` をシェル呼び出しのたびに設定した。グラフを 1 つ選び、無いとき、または 一致 でないとき（1 回だけ）取得し、すべての命令に渡した。
 - [ ] 鮮度を 5 つの値のどれかで述べた。
 - [ ] シンボルがメソッドなら、interface と実装の両方に問うた。
 - [ ] 引用したファイルはすべて開いた。「無い」という主張はすべて `rg` で確かめた。

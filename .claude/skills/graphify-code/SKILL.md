@@ -53,13 +53,15 @@ moves, so a mismatch is common and silent.
 | Local | `graphify-out/graph.json` | it exists and covers the change you are asking about |
 | Shared | `graphify-out/shared/graph.json` | there is no local graph, or you need the documents' meaning: only the shared one carries the extracted semantics unless you ran an extraction here |
 
-Set both variables, with `GRAPH` as the path you chose. **Repeat these two lines at the top of every
+Set the variables, with `GRAPH` as the path you chose. The last one stops the CLI from rewriting an
+outdated `graphify` skill in the home directory. **Repeat these three lines at the top of every
 shell call that uses them**: variables do not survive from one call to the next, and an empty `GRAPH`
 makes Step 3 answer 不明 for a graph that is fine.
 
 ```bash
 GRAPHIFY="${XDG_CACHE_HOME:-$HOME/.cache}/go-boilerplate/graphify/bin/graphify"
 GRAPH=graphify-out/shared/graph.json
+export GRAPHIFY_NO_AUTO_REFRESH=1
 ```
 
 Fetch the shared graph with `make ai-graphify-fetch` when it is missing, or once when Step 3 reports
@@ -177,7 +179,7 @@ When another skill called this one, return the same facts to it and let it write
 ## Checklist
 
 - [ ] Versions compared; a mismatch or a missing build reported, nothing installed.
-- [ ] `GRAPHIFY` and `GRAPH` set in every shell call. One graph chosen, fetched if missing or (once) if not 一致, and passed to every command.
+- [ ] `GRAPHIFY`, `GRAPH` and `GRAPHIFY_NO_AUTO_REFRESH` set in every shell call. One graph chosen, fetched if missing or (once) if not 一致, and passed to every command.
 - [ ] Freshness stated as one of the five values.
 - [ ] Interface and implementation both asked when the symbol is a method.
 - [ ] Every cited file opened; every claim of absence checked with `rg`.

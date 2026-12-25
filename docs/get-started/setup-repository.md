@@ -46,7 +46,7 @@ The AI-assist layer ships as configuration: project-scoped official plugins, thi
 
 ```sh
 bash .claude/scripts/bootstrap-plugins.sh          # official plugins (project scope)
-make graphify-install                              # external skills (user scope: Claude Code + Codex)
+make graphify-install                              # Graphify (per-machine tool, skills in this checkout: Claude Code + Codex)
 ```
 
 `graphify` is pinned separately from the rest of the toolchain: the version is declared in [`python/graphify.in`](../../python/graphify.in) and locked with hashes in `python/graphify.txt`, **not in `mise.toml`**. The bootstrap installs it from that lockfile into a machine-local venv under `${XDG_CACHE_HOME:-$HOME/.cache}/go-boilerplate/graphify`, then uses that binary to write the skill into each assistant's config directory. The same lockfile installs it into the `python_tool_runner` image, which is what `make graphify-update` runs. Which of its commands stay local and which reach an LLM API is stated in [AGENTS.md](../../AGENTS.md); what pays off on this repository specifically, and what does not, is measured in [`.claude/README.md`](../../.claude/README.md).

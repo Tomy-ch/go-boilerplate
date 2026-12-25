@@ -902,7 +902,12 @@ func TestGraphifyMakefileOrder(t *testing.T) {
 			before, _, found := strings.Cut(string(raw), "\ninclude .makefiles/graphify/export.mk\n")
 			require.True(t, found)
 			assert.NotRegexp(t, `(?m)^[ \t]*-?s?include\b`, before)
-			assert.NotRegexp(t, `(?m)^[^#\n]*\$\(shell`, before)
+			raw, err = os.ReadFile(filepath.Join("..", "..", ".makefiles", "graphify", "export.mk"))
+			require.NoError(t, err)
+			beforePin, _, found := strings.Cut(string(raw), "\noverride Q := $(value Q)\n")
+			require.True(t, found)
+			assert.NotRegexp(t, `(?m)^[^#\n]*\$[({]shell`, beforePin)
+			assert.NotRegexp(t, `(?m)^[^#\n]*\$[({]shell`, before)
 		})
 	})
 }
@@ -910,21 +915,35 @@ func TestGraphifyMakefileOrder(t *testing.T) {
 func TestGraphifyInstallMake(t *testing.T) {
 	t.Parallel()
 
+	makefile, err := filepath.Abs(filepath.Join("..", "..", ".makefiles", "graphify", "export.mk"))
+	require.NoError(t, err)
+	install := func(t *testing.T, script string) (string, error) {
+		t.Helper()
+		dir := t.TempDir()
+		testShareFile(t, dir, ".claude/scripts/bootstrap-external-skills.sh", script)
+		//nolint:gosec // このリポジトリの固定 Makefile と固定ターゲットをテストします。
+		cmd := exec.CommandContext(t.Context(), "make", "--no-print-directory", "-f", makefile, "graphify-install")
+		cmd.Dir = dir
+		out, err := cmd.Output()
+		return string(out), err
+	}
+
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
-		t.Run("固定版を入れるスクリプトを引数なしで呼ぶ", func(t *testing.T) {
+		t.Run("固定版を入れるスクリプトをbashで引数なしで呼ぶ", func(t *testing.T) {
 			t.Parallel()
-			makefile, err := filepath.Abs(filepath.Join("..", "..", ".makefiles", "graphify", "export.mk"))
+			out, err := install(t, "case $BASH in */bash) echo \"bash $#\" ;; esac\n")
 			require.NoError(t, err)
-			dir := t.TempDir()
-			testShareFile(t, dir, ".claude/scripts/bootstrap-external-skills.sh", "echo \"installed $#\"\n")
-			//nolint:gosec // このリポジトリの固定 Makefile と固定ターゲットをテストします。
-			cmd := exec.CommandContext(t.Context(), "make", "--no-print-directory", "-f", makefile, "graphify-install")
-			cmd.Dir = dir
-
-			out, err := cmd.Output()
-			require.NoError(t, err)
-			assert.Equal(t, "installed 0\n", string(out))
+			assert.Equal(t, "bash 0\n", out)
+		})
+	})
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("スクリプトが失敗すれば失敗する", func(t *testing.T) {
+			t.Parallel()
+			_, err := install(t, "exit 3\n")
+			var exitErr *exec.ExitError
+			require.ErrorAs(t, err, &exitErr)
 		})
 	})
 }
@@ -995,6 +1014,15 @@ func TestGraphifyQueryMake(t *testing.T) {
 	})
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+		t.Run("後に読むファイルが読み込み時にシェルを呼んでも問いを実行しない", func(t *testing.T) {
+			t.Parallel()
+			cmd := command(t, []string{"Q=" + question, "GRAPH=graph $x.json", "-n"}, nil)
+			testShareFile(t, cmd.Dir, "root.mk", "include "+makefile+"\nLATER := $(shell true)\n")
+			cmd.Args[3] = "root.mk"
+
+			require.NoError(t, cmd.Run())
+			assert.NoFileExists(t, filepath.Join(cmd.Dir, "expanded"))
+		})
 		t.Run("固定版が無ければPATHの別のGraphifyを使わず入れ方を示す", func(t *testing.T) {
 			t.Parallel()
 			cmd := command(t, []string{"Q=x"}, []string{"XDG_CACHE_HOME=" + t.TempDir()})

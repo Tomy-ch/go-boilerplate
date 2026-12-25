@@ -46,7 +46,7 @@ AI 支援レイヤは設定として同梱しています。project スコープ
 
 ```sh
 bash .claude/scripts/bootstrap-plugins.sh          # 公式プラグイン（project スコープ）
-make graphify-install                              # 外部スキル（user スコープ: Claude Code + Codex）
+make graphify-install                              # Graphify（本体はマシンごと、スキルはこのチェックアウト: Claude Code + Codex）
 ```
 
 `graphify` はツールチェーンの他とは別に pin しています。版は [`python/graphify.in`](../../python/graphify.in) が宣言し `python/graphify.txt` が sha256 でロックします —— **`mise.toml` ではありません**。bootstrap はその lockfile から `${XDG_CACHE_HOME:-$HOME/.cache}/go-boilerplate/graphify` 配下のマシンローカル venv へ入れ、そのバイナリを使って各アシスタントの設定ディレクトリへ skill を書きます。同じ lockfile が `python_tool_runner` イメージにも入り、`make graphify-update` はそちらを走らせます。どのコマンドがローカル完結で、どれが LLM API へ出るかは [AGENTS.md](../../AGENTS.md) に、このリポジトリで実際に元が取れるもの・取れないものは [`.claude/README.md`](../../.claude/README.md) に記載しています。

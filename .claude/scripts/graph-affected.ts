@@ -263,6 +263,8 @@ function main(argv: readonly string[]): number {
 
   const run = spawnSync(PINNED_GRAPHIFY, buildGraphifyArgs(target.id, graphPath, options, passThrough), {
     stdio: "inherit",
+    // 既定では、呼び出すだけでホームにある版の古いスキルを書き換える。
+    env: { ...process.env, GRAPHIFY_NO_AUTO_REFRESH: "1" },
   });
 
   return run.status ?? EXIT_UNRESOLVED;
