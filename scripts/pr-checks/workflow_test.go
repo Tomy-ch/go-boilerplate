@@ -33,7 +33,10 @@ func newCheck(t *testing.T, paths ...string) *prCheck {
 func Test_declarations_plan(t *testing.T) {
 	t.Parallel()
 
-	const declared = "[check.\"a.yaml\"]\npaths = [\".github/workflows/a.yaml\", \"go.mod\"]\n"
+	const (
+		declared = `{"name": "a", "workflow": "a.yaml", "paths": [".github/workflows/a.yaml", "go.mod"]}`
+		alwaysB  = `{"name": "b", "workflow": "b.yaml", "always": "x"}`
+	)
 	inSync := aWorkflow("      - '.github/workflows/a.yaml'\n", "      - 'go.mod'\n")
 
 	t.Run("正常系", func(t *testing.T) {
@@ -48,7 +51,7 @@ func Test_declarations_plan(t *testing.T) {
 
 		t.Run("ずれた workflow だけを宣言どおりに直して返す", func(t *testing.T) {
 			t.Parallel()
-			decls := mustParse(t, declared+"[check.\"b.yaml\"]\nalways = \"x\"\n")
+			decls := mustParse(t, declared, alwaysB)
 			b := newWorkflow("b.yaml", runNameLine+"\non:\n  pull_request:\n\n"+testConcurrency)
 			changed, problems := decls.plan([]workflow{aWorkflow("      - 'go.sum'\n"), b})
 			assert.Empty(t, problems)
@@ -57,7 +60,7 @@ func Test_declarations_plan(t *testing.T) {
 
 		t.Run("always の検査に残った paths を消して返す", func(t *testing.T) {
 			t.Parallel()
-			decls := mustParse(t, "[check.\"a.yaml\"]\nalways = \"x\"\n")
+			decls := mustParse(t, alwaysA)
 			changed, problems := decls.plan([]workflow{inSync})
 			assert.Empty(t, problems)
 			assert.Equal(t, []workflow{triggeredBy("  pull_request:\n  workflow_dispatch:\n")}, changed)
@@ -86,12 +89,12 @@ func Test_declarations_plan(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("宣言の無い検査を、足す節の例つきで報告する", func(t *testing.T) {
+		t.Run("宣言の無い検査を、足す検査の例つきで報告する", func(t *testing.T) {
 			t.Parallel()
 			_, problems := mustParse(t, declared).plan([]workflow{inSync, newWorkflow("b.yaml", "on:\n  pull_request:\n")})
 			require.Len(t, problems, 1)
 			require.ErrorIs(t, problems[0], errNotDeclared)
-			assert.Contains(t, problems[0].Error(), `[check."b.yaml"]`)
+			assert.Contains(t, problems[0].Error(), `"workflow": "b.yaml"`)
 		})
 
 		t.Run("workflow の無い宣言を報告する", func(t *testing.T) {
@@ -109,9 +112,9 @@ func Test_declarations_plan(t *testing.T) {
 			assert.ErrorIs(t, problems[0], errWorkflowGone)
 		})
 
-		t.Run("gate の節は workflow の無い宣言として報告する", func(t *testing.T) {
+		t.Run("gate の宣言は workflow の無い宣言として報告する", func(t *testing.T) {
 			t.Parallel()
-			decls := mustParse(t, "[check.\"ci-gate.yaml\"]\nalways = \"x\"\n")
+			decls := mustParse(t, `{"name": "gate", "workflow": "ci-gate.yaml", "always": "x"}`)
 			_, problems := decls.plan([]workflow{newWorkflow(gateFile, "on:\n  pull_request:\n")})
 			require.Len(t, problems, 1)
 			require.ErrorIs(t, problems[0], errWorkflowGone)
@@ -127,7 +130,7 @@ func Test_declarations_plan(t *testing.T) {
 
 		t.Run("複数の workflow の違反をまとめて報告する", func(t *testing.T) {
 			t.Parallel()
-			decls := mustParse(t, declared+"[check.\"b.yaml\"]\nalways = \"x\"\n")
+			decls := mustParse(t, declared, alwaysB)
 			_, problems := decls.plan([]workflow{
 				newWorkflow("a.yaml", "on:\n  pull_request:\n"),
 				newWorkflow("b.yaml", "on:\n  pull_request:\n"),
@@ -141,7 +144,7 @@ func Test_declarations_plan(t *testing.T) {
 	})
 }
 
-func Test_exampleSection(t *testing.T) {
+func Test_exampleCheck(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
@@ -149,9 +152,9 @@ func Test_exampleSection(t *testing.T) {
 
 		t.Run("そのまま貼れば自分の workflow に当たる宣言になる", func(t *testing.T) {
 			t.Parallel()
-			_, section, ok := strings.Cut(exampleSection("b.yaml"), "\n")
+			_, check, ok := strings.Cut(exampleCheck("b.yaml"), "\n")
 			require.True(t, ok)
-			assert.True(t, mustParse(t, section).checks["b.yaml"].watched.matches(".github/workflows/b.yaml"))
+			assert.True(t, mustParse(t, check).checks["b.yaml"].watched.matches(".github/workflows/b.yaml"))
 		})
 	})
 }

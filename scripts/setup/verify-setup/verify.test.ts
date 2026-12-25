@@ -243,7 +243,7 @@ describe("LOCALIZATION_CI_PATHS", () => {
         const workflow = path.basename(relativePath);
 
         expect(read(".github/egress.toml"), workflow).toContain(`[job."${workflow}:`);
-        expect(read(".github/pr-checks.toml"), workflow).toContain(`[check."${workflow}"]`);
+        expect(read(".github/settings/checks.json"), workflow).toContain(`"workflow": "${workflow}"`);
       }
     });
   });

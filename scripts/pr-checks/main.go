@@ -1,6 +1,6 @@
 // Package main は pull request で起動する検査の起動条件を SSOT から生成・検証するツール。
 //
-//	apply: .github/pr-checks.toml を元に各 workflow の on.pull_request を書き換える。
+//	apply: .github/settings/checks.json を元に各 workflow の on.pull_request を書き換える。
 //	gate:  PR で走るべき検査がすべて成功するまで待つ（ci-gate.yaml 用）。
 //	check: apply と同じ判定を書き換えなしで行い、ドリフトがあれば非ゼロ終了する（CI / hook 用）。
 //
@@ -21,7 +21,7 @@ import (
 )
 
 const (
-	declarationFile = ".github/pr-checks.toml"
+	declarationFile = ".github/settings/checks.json"
 	workflowDir     = ".github/workflows"
 	gateFile        = "ci-gate.yaml"
 	filePerm        = 0o644
@@ -33,7 +33,7 @@ const (
 	errDrift             checkError = "起動条件が宣言からずれています"
 	errNotDeclared       checkError = "宣言の無い検査があります"
 	errWorkflowGone      checkError = "対応する workflow の無い宣言があります"
-	errSyntax            checkError = "宣言に解釈できない行があります"
+	errSyntax            checkError = "宣言を解釈できません"
 	errDuplicate         checkError = "宣言に重複があります"
 	errCondition         checkError = "宣言の起動条件が不正です"
 	errPattern           checkError = "解釈できないパターンです"

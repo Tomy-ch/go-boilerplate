@@ -17,7 +17,7 @@ head commit に現れた run を待つだけの gate は、不要だった検査
 
 ## 決定
 
-各検査がいつ起動するかを `.github/pr-checks.toml` に宣言します。各 workflow の `on.pull_request` を
+各検査がいつ起動するかを `.github/settings/checks.json` に宣言します。各 workflow の `on.pull_request` を
 そこから生成し、`ci-gate` も同じ宣言から、待つべき検査を割り出します。
 
 **必要な検査。** gate は merge commit を読みます。base の宣言に、merge 後の木が宣言する検査を足し、
@@ -133,6 +133,11 @@ pull request は 2 本ではなく 1 本で済みます。その代わり、ど�
 pull request は自分の gate を変えられなくなります。ただし GitHub は、公開リポジトリでこの起動条件を
 既定で制限しています。このリポジトリから作るどのプロジェクトも、Actions の方針を緩めなければならなく
 なります。
+
+### 検査を TOML で宣言する
+
+TOML にはコメントを書けます。ただし Go と Node.js の標準ライブラリは TOML を読まないので、gate に専用の
+読み手か依存が要ります。残すべき理由は、コメントではなく宣言の値として書きます。
 
 ### すべての検査を 1 つの workflow から呼ぶ
 

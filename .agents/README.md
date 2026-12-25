@@ -59,7 +59,7 @@ One subdirectory per artifact domain, named after the skill family that owns it.
   opportunity predicate, and which comment authors are machines. The loop's *data* is not here — it
   lives in the issue tracker, per [ADR-0009](../docs/adr/0009-long-running-agent-state.md).
 - `private/` — **the one machine-local subtree, and the only one that is gitignored.** It holds
-  caches that can be regenerated from GitHub, such as the closed loop's branch-to-work-item index.
+  caches that can be regenerated from GitHub.
   Nothing here is shared, so nothing here may be the source of truth for anything: a second machine
   and a colleague picking up the work both see an empty directory.
 

@@ -53,7 +53,7 @@ on:
       - '.github/workflows/scan-issue-report.yaml'
       - 'mise.toml'
       - 'mise.tool.toml'
-      - '.github/pr-checks.toml'
+      - '.github/settings/checks.json'
       - 'scripts/pr-checks/**'
   workflow_dispatch:
 

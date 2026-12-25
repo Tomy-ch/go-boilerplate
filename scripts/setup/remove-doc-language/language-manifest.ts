@@ -349,6 +349,10 @@ export const DOC_REPLACEMENTS: readonly DocReplacement[] = [
   ...forFile(".agents/closed-loop/skill-meta.yaml", [
     ["    opportunity_predicate: \"対訳ペアの片側だけが変更された（`X.md` と `X.ja.md` の一方のみ）\"\n"],
   ]),
+  ...forFile(".github/settings/checks.json", [
+    ['        ".github/workflows/README.ja.md",\n'],
+    ['        "docker/**/README.ja.md",\n'],
+  ]),
   ...forFile(".github/workflows/licensed-scanners-removal-check.yaml", [
     ["      - '.github/workflows/README.ja.md'\n"],
   ]),

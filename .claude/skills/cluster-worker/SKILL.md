@@ -278,10 +278,12 @@ When the lead announces that your worktree will be retired:
    git status --short --ignored
    ```
 
-3. Close and send this checkout's observations. They sit in its `tmp/closed-loop/`, and the next session here, which
-   would normally send them, will never start. The command can exit 0 with nothing sent, so read its log. If it did not send, copy that
-   directory beside the other records as an archive, which nothing sends later, and say so in the report. A missing
-   runner (`tsx`) is a common cause in a worktree; do not install it:
+3. Close this session's window and send the observations. Closed windows sit in the clone's git common directory, so
+   another checkout can still send them. What this worktree would take with it is its `tmp/closed-loop/`: marks a sandbox
+   left there, and windows from before the shared store. The command can exit 0 with nothing sent, so read its log. If
+   that directory still holds unsent windows or staged marks, copy it beside the other records as an archive, which
+   nothing sends later, and say so in the report. A missing runner (`tsx`) is a common cause in a worktree; do not
+   install it:
 
    ```bash
    .agents/closed-loop/marks.sh closedAt
