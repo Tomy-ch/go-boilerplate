@@ -589,6 +589,8 @@ make graphify-fetch
 | `make egress-check` | 各 bullfrog ステップの `with:` ブロックが SSOT 通りか検証します（書き換えなし）。 | CI / pre-commit ゲート。 |
 | `make pr-checks-apply` | `.github/settings/checks.json` を、名指しした各 workflow の `on.pull_request` ブロックへ反映します。 | 検査の宣言の書き方は [`.github/workflows/README.ja.md`](../.github/workflows/README.ja.md) の「pull request の起動条件」節。 |
 | `make pr-checks-check` | 各 workflow の `on.pull_request` ブロックが SSOT 通りか検証します（書き換えなし）。 | CI / pre-commit ゲート。 |
+| `make line-checks-start` | checkout しているブランチの先端で、`.github/settings/checks.json` が絞らない実行から外していない検査をすべて起こします。そのコミットで成功した検査と実行中の検査は飛ばします。 | 自分の `gh` の認証を使います。いつ使うか: [`.github/workflows/README.ja.md`](../.github/workflows/README.ja.md) の「昇格の前の絞らない実行」。 |
+| `make line-checks` | 同じコミットでのそれらの検査の結果を並べ、すべてが成功していなければ失敗します。 | 読み取りだけです。 |
 
 ### コミットメッセージ Lint 関連
 

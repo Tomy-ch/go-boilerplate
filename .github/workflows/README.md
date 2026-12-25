@@ -55,6 +55,7 @@ Every workflow with a `pull_request` trigger has one entry in `checks`, except `
 | `branches` | Start only for these base branches. Can be combined with `paths` |
 | `always` | Start on every pull request. The value is the reason, and it excludes `paths` and `branches` |
 | `removable` | One pull request may delete the workflow. The value is the reason. It has an effect only once it is on the base branch |
+| `skipUnfilteredRun` | Leave the check out of the [unfiltered run before a promotion](#unfiltered-run-before-a-promotion). The value is the reason |
 
 To add a check, write the workflow with an empty `pull_request:` key, add its entry, and run `make pr-checks-apply`. To remove one, delete the workflow and its entry together. CI Gate rejects that pull request unless the base already marks the check `removable`, so removing or renaming any other check takes two: the first adds `removable`, the second deletes the workflow. A promotion, from `release/*` or `hotfix/*` into `develop`, `staging` or `production`, gets a warning instead of a rejection. The checks a new project is expected to remove during setup carry the mark from the start.
 
@@ -63,6 +64,7 @@ To add a check, write the workflow with an empty `pull_request:` key, add its en
 - a `paths` list that does not match the workflow's own file, or that misses the mise configuration when the workflow uses `setup-mise`
 - any other key under `pull_request`, such as `types` or `paths-ignore`
 - a workflow whose `concurrency` does not cancel the superseded run of the same pull request
+- a workflow without `workflow_dispatch`, unless its entry has `skipUnfilteredRun`
 - an unknown or repeated key, an empty list, and an empty reason
 
 When a check runs through an entry file and keeps its logic elsewhere, such as `scripts/lib/`, list both in `paths`. A change to the logic would not start the check otherwise.
@@ -423,6 +425,19 @@ The dependency scanners are a double gate. On an ordinary PR they report only: a
 | `osv-release-gate.yaml` | any OSV finding rated HIGH or CRITICAL, fixed or not, plus an unrated finding that has a fixed version |
 
 Severity for the OSV gate comes from the advisory's own rating and falls back to the CVSS score osv-scanner aggregates per group. Advisories from the Go vulnerability database publish neither, so they cannot be measured against the HIGH threshold at all; those gate only when a fixed version exists, which keeps an advisory that can be neither rated nor updated away from turning every promotion permanently red. Both gates deliberately carry no `paths` filter — a promotion PR often changes no manifest, and a required check has to run to be able to block.
+
+#### Unfiltered Run Before a Promotion
+
+CI Gate waits only for the checks whose `paths` match, so a list that is too narrow lets a broken check pass unnoticed. Before a promotion, run the checks without that filter on the tip of the line:
+
+1. Stop merging into the line. The results count only for the commit they ran on.
+2. Check out the line, `release/*` or `hotfix/*`, at the same commit as `origin`, and run `make line-checks-start`. It starts every check in [`checks.json`](../settings/checks.json) that has no `skipUnfilteredRun`, through `workflow_dispatch` and your own `gh` login.
+3. About 20 minutes later, run `make line-checks`. It lists the result of each check, and fails unless every one succeeded on that commit.
+4. For a failure that is not a defect, such as a failed download, run `make line-checks-start` again. It skips the checks that succeeded or are still running.
+
+Nothing enforces this run, and its result blocks no merge: whoever promotes the line decides. All the checks start at once, so other CI in the same account can wait for a runner for 5 to 10 minutes.
+
+A check carries `skipUnfilteredRun` when its result does not depend on the tree alone: it reads a vulnerability database or another outside source, compares a pull request with its base, never fails on a finding, or does something else when started by hand. GitHub reports a run as successful even when some of its jobs or steps were skipped, so a new check whose main step is skipped under `workflow_dispatch` needs the key too.
 
 #### Required checks report on every pull request
 
