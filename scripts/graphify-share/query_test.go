@@ -249,7 +249,7 @@ func Test_askGraphify(t *testing.T) {
 	}
 
 	t.Run("正常系", func(t *testing.T) {
-		t.Run("引数をシェルに解釈させず答えと注記を別々に流す", func(t *testing.T) {
+		t.Run("引数をシェルに解釈させず答えと注記を別々に流す", func(t *testing.T) { //nolint:paralleltest // stub が t.Setenv を使うため並列化できません。
 			stub(t, "#!/bin/sh\nprintf '%s\\n' \"$@\"\necho note >&2\n")
 			var out, notes bytes.Buffer
 			require.NoError(t, askGraphify(&out, &notes, "query", `$(echo x) "y"`))
@@ -265,8 +265,8 @@ func Test_askGraphify(t *testing.T) {
 			assert.Equal(t, "1:kept\n", out.String())
 		})
 	})
-	t.Run("異常系", func(t *testing.T) {
-		t.Run("0以外で終わればエラーを返し出力は残す", func(t *testing.T) {
+	t.Run("異常系", func(t *testing.T) { //nolint:paralleltest // stub が t.Setenv を使うため並列化できません。
+		t.Run("0以外で終わればエラーを返し出力は残す", func(t *testing.T) { //nolint:paralleltest // stub が t.Setenv を使うため並列化できません。
 			stub(t, "#!/bin/sh\necho partial\nexit 4\n")
 			var out bytes.Buffer
 			err := askGraphify(&out, io.Discard, "query", "x")
