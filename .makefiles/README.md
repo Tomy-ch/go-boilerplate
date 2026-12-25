@@ -27,7 +27,7 @@ Make targets are mainly organized into the following units.
 - Targets are split into two flavors:
   - **Normal targets**: invoked by developers locally; run inside Docker containers for reproducibility. A few resolve their tool on the host instead — `lint` / `fix` (`golangci-lint`), `actions-zizmor` (`zizmor`), `go-cooldown-gate` / `go-cooldown-audit`, `tool-cooldown-gate` / `tool-cooldown-audit`, `pnpm-cooldown-check` — because the tool-runners are Alpine and upstream publishes no musl build. That is the documented last resort in [Toolchain Execution Rules](../docs/rules.md#toolchain-execution-rules), not an exception to the convention: `make install-tools` provisions those tools, and the `mise.toml` pin carries the reproducibility the image otherwise would.
   - **`-ci` targets**: low-level commands intended to run on bare metal (CI runners, or developers who already have the tool installed).
-  - **`ai-` targets**: an `ai-%` pattern rule wrapping any of the above. `make ai-<target>` runs `<target>` with stdout and stderr captured to a separate file for each invocation under `tmp/ai-logs/`. Successful invocations print nothing. A failure names that invocation’s log and the child Make exit status in one line. It exists because an AI agent reads a command's whole output into its context, and the harness excerpts a *failing* command without saving it — so the noise is paid for on every run and the diagnosis is the part that gets cut. The `ai-` goes in front for a reason: a `%-ai` suffix is ambiguous wherever the base target is itself a pattern rule (`new-migrate-add-ai` matches both `new-migrate-%` and `%-ai`), which rule wins depends on whether the competing rule's prerequisites are satisfiable, and the loser fails silently rather than erroring. Not for targets whose output is the deliverable (`help`, `load-status`, `base-branch`) or that never return (`serve`, `worker`, `outbox-relay`), and do not name a new target with an `ai-` prefix.
+  - **`ai-` targets**: an `ai-%` pattern rule wrapping any of the above. `make ai-<target>` runs `<target>` with stdout and stderr captured to a separate file for each invocation under `tmp/ai-logs/`. Successful invocations print nothing. A failure names that invocation’s log and the child Make exit status in one line. It exists because an AI agent reads a command's whole output into its context, and the harness excerpts a *failing* command without saving it — so the noise is paid for on every run and the diagnosis is the part that gets cut. The `ai-` goes in front for a reason: a `%-ai` suffix is ambiguous wherever the base target is itself a pattern rule (`new-migrate-add-ai` matches both `new-migrate-%` and `%-ai`), which rule wins depends on whether the competing rule's prerequisites are satisfiable, and the loser fails silently rather than erroring. Not for targets whose output is the deliverable (`help`, `load-status`, `base-branch`, `graphify-query`) or that never return (`serve`, `worker`, `outbox-relay`), and do not name a new target with an `ai-` prefix.
 - Every target should be `.PHONY` and self-documenting via a trailing `##` comment so `make help` can pick it up.
 
 ## Notes
@@ -579,6 +579,21 @@ a version rejects it, and taking in the base branch resolves that. `promptPin`, 
 `semanticDiffBaseCommit` are null when the project keeps no semantic layer. To drop that layer,
 delete the pin file and change `graphify-check`, which requires the pin in every mode.
 
+Ask the graph through `make graphify-query`:
+
+```sh
+make graphify-query Q="transaction boundary"
+make graphify-query Q="transaction boundary" GRAPH=graphify-out/shared/graph.json
+```
+
+It reads the local graph and falls back to the shared one, unless `GRAPH` names a file. It runs the
+Graphify installed by `bootstrap-external-skills.sh` on this machine, and fails with the command that
+installs the pinned version when that build is missing or differs from `python/graphify.txt`. The
+answer goes to stdout. The graph, its generation commit, and the freshness go to stderr. `Q` and
+`GRAPH` are passed through the environment as written, so neither make nor the shell expands a `$` in
+them; quote the question for your own shell as usual. Call it without the `ai-` prefix, because the
+answer is the output. A question that matches nothing exits non-zero after printing that it did.
+
 If no artifact remains, dispatch Graphify Sync against the public branch to regenerate
 structure without a model. A manual Sync can start from structure
 when the recent run search reaches its limit without a usable seed. A push-triggered Sync stops in
@@ -599,6 +614,7 @@ and a rewritten ADR are not the same amount of work to re-extract.
 | --- | --- | --- |
 | `make graphify-source-branch` | Prints the public source branch for the worktree. | Accepts `GRAPHIFY_BRANCH` for an explicit source. |
 | `make graphify-fetch` | Fetches the latest valid successful shared graph and matching metadata. | Uses the host Git and GitHub CLI. Saves to `graphify-out/shared/`. |
+| `make graphify-query Q="<question>"` | Asks the graph with the pinned Graphify, using a budget of 8000 tokens. | Runs on the host and calls no model. `GRAPH=<path>` selects another graph. |
 | `make graphify-update` | Re-extracts the code files whose content changed into `graph.json`. Deterministic and needs no model. | Invokes `make graphify-update-ci` inside the `python_tool_runner` container. The graph is updated on the release line by `graphify-sync.yaml`; locally this keeps your own working copy current. |
 | `make graphify-export` | Converts `graphify-out/graph.json` into the deterministic `nodes.json` / `edges.json` / `metadata.json` triple. | Invokes `make graphify-export-ci` inside the `go_tool_runner` container. |
 | `make graphify-check` | Verifies that Git tracks no Graphify output. | Runs on the host: the subject is the git index, not a toolchain. Called from the `pre-commit` hook and the `Graphify Check` workflow. |

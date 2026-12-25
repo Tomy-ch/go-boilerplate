@@ -869,6 +869,44 @@ func TestGraphifySourceMake(t *testing.T) {
 	assert.Equal(t, "release/v2.3.0\n", string(out))
 }
 
+func TestGraphifyQueryMake(t *testing.T) {
+	t.Parallel()
+
+	makefile, err := filepath.Abs(filepath.Join("..", "..", ".makefiles", "graphify", "export.mk"))
+	require.NoError(t, err)
+	question := `$(shell touch expanded) $(touch expanded) "引用" 'x' \ $HOME $$ #c`
+	run := func(t *testing.T, args, env []string) string {
+		t.Helper()
+		dir := t.TempDir()
+		require.NoError(t, os.Symlink("/bin/sh", filepath.Join(dir, "go")))
+		testShareFile(t, dir, "run", "[ \"$*\" = './scripts/graphify-share query' ] || exit 2\n"+
+			"printf '%s\\n%s\\n%s\\n' \"$Q\" \"$GRAPH\" \"${PATH%%:*}\"\n")
+		//nolint:gosec // このリポジトリの固定 Makefile と固定ターゲットをテストします。
+		cmd := exec.CommandContext(t.Context(), "make",
+			append([]string{"--no-print-directory", "-f", makefile, "graphify-query"}, args...)...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), append(env, "XDG_CACHE_HOME=/cache",
+			"PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))...)
+		out, err := cmd.Output()
+		require.NoError(t, err)
+		assert.NoFileExists(t, filepath.Join(dir, "expanded"))
+		return string(out)
+	}
+	want := question + "\ngraph $x.json\n/cache/go-boilerplate/graphify/bin\n"
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("引数の問いとグラフを展開せず固定版のPATHとともに渡す", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, want, run(t, []string{"Q=" + question, "GRAPH=graph $x.json"}, nil))
+		})
+		t.Run("環境変数の問いとグラフを展開せず固定版のPATHとともに渡す", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, want, run(t, nil, []string{"Q=" + question, "GRAPH=graph $x.json"}))
+		})
+	})
+}
+
 func testShareFile(t *testing.T, dir, name, content string) {
 	t.Helper()
 

@@ -37,7 +37,7 @@ var (
 	commitPattern       = regexp.MustCompile(`^[a-f0-9]{40}$`)
 	pinPattern          = regexp.MustCompile(`(?m)^spec_fingerprint = "([a-f0-9]{12})"$`)
 	lockedVersion       = regexp.MustCompile(`(?m)^graphifyy(?:\[[^\]]*\])?==([0-9]+(?:\.[0-9]+)+)(?:\s|$)`)
-	errShareUsage       = xerrors.New("使い方: graphify-share resolve|fetch|seed|semantic-stamp|bundle")
+	errShareUsage       = xerrors.New("使い方: graphify-share resolve|fetch|query|seed|semantic-stamp|bundle")
 	errShareCommand     = xerrors.New("Graphify 共有操作で扱えないコマンドです")
 	errSeedContext      = xerrors.New("seed の取得には Actions のリポジトリとブランチが必要です")
 	errSeedSource       = xerrors.New("seed を照合する Actions のコミットが不正です")
@@ -49,7 +49,7 @@ var (
 	errGraphCommit      = xerrors.New("graph.json の生成元コミットを確認できません")
 	errPromptPin        = xerrors.New("抽出仕様の fingerprint を確認できません")
 	errPromptPinMissing = xerrors.New("抽出仕様の pin が無いのに意味キャッシュがあります")
-	errGraphifyVersion  = xerrors.New("グラフを作った Graphify の版を確認できません")
+	errGraphifyVersion  = xerrors.New("Graphify の版が固定と一致することを確認できません")
 	errUnsafeBundleFile = xerrors.New("共有対象に通常ファイル以外が含まれています")
 )
 
@@ -114,6 +114,8 @@ func runShare(args []string, env func(string) string, run commandRunner, out io.
 		}
 		_, err = fmt.Fprint(out, describeFetched(run, branch, result))
 		return err
+	case "query":
+		return queryGraph(env, run, askGraphify, out, os.Stderr)
 	case "seed":
 		return restoreSeed(env, run, out)
 	case "semantic-stamp":
