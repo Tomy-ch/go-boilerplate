@@ -58,3 +58,15 @@ If the owner is still answering, ask one round with `AskUserQuestion` on what wo
 assignment is about to need, plans that wait for approval, and whether the harness will prompt for `git fetch`, `gh pr comment`,
 `gh pr ready`, `gh issue close` or `git worktree remove`. Say that nothing merges until they return, and give the workers work
 that does not depend on a merge. Have the verified batch ready as one question for their return.
+
+## 5. Noticing a window that waits for a person
+
+A window stopped on a permission prompt or a question sends nothing. Keep this running as one background command, so that nothing
+is spent until a window has waited for about a minute:
+
+```sh
+.claude/skills/cluster-lead/scripts/watch-waiting.sh <略称>-worker
+```
+
+When it ends, tell the owner which window waits and for what, in one line. The lead does not answer the prompt. Start the command
+again once that window runs; started earlier, it reports the same wait again. Do not poll the windows by hand as well.
