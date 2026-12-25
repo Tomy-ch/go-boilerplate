@@ -15,8 +15,12 @@ func newWorkflow(name, body string) workflow {
 	return workflow{name: name, path: name, lines: strings.Split(body, "\n")}
 }
 
+func triggeredBy(events string) workflow {
+	return newWorkflow("a.yaml", "name: A\n"+runNameLine+"\n\non:\n"+events+"\n"+testConcurrency)
+}
+
 func aWorkflow(paths ...string) workflow {
-	return newWorkflow("a.yaml", "name: A\n"+runNameLine+"\n\non:\n  pull_request:\n    paths:\n"+strings.Join(paths, "")+"  workflow_dispatch:\n\n"+testConcurrency)
+	return triggeredBy("  pull_request:\n    paths:\n" + strings.Join(paths, "") + "  workflow_dispatch:\n")
 }
 
 func newCheck(t *testing.T, paths ...string) *prCheck {
@@ -56,7 +60,7 @@ func Test_declarations_plan(t *testing.T) {
 			decls := mustParse(t, "[check.\"a.yaml\"]\nalways = \"x\"\n")
 			changed, problems := decls.plan([]workflow{inSync})
 			assert.Empty(t, problems)
-			assert.Equal(t, []workflow{newWorkflow("a.yaml", "name: A\n"+runNameLine+"\n\non:\n  pull_request:\n  workflow_dispatch:\n\n"+testConcurrency)}, changed)
+			assert.Equal(t, []workflow{triggeredBy("  pull_request:\n  workflow_dispatch:\n")}, changed)
 		})
 
 		t.Run("gate と、pull request で起動しない workflow には宣言を求めない", func(t *testing.T) {

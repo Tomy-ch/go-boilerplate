@@ -847,7 +847,7 @@ func Test_reporter_verdict(t *testing.T) {
 			summary := readReport(t, r.summary)
 			assert.Contains(t, summary, "| `a.yaml` | ❌ 起動していません |")
 			assert.Contains(t, summary, "| [`b.yaml`](https://example.com/b.yaml) | ⏳ 終わっていません |")
-			assert.Contains(t, summary, "閉じて開き直す")
+			assert.Contains(t, summary, "PR を閉じて開き直してください")
 		})
 
 		t.Run("失敗があれば、待たなかった検査は注釈にせず要約だけに書く", func(t *testing.T) {
