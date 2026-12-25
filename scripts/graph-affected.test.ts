@@ -17,7 +17,7 @@ function git(...args: string[]): string {
 }
 
 function commit(message: string): string {
-  git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.com", "-c", "commit.gpgsign=false", "commit", "--quiet", "--allow-empty", "-m", message);
+  git("-c", "commit.gpgsign=false", "commit", "--quiet", "--allow-empty", "-m", message);
   return git("rev-parse", "HEAD");
 }
 
@@ -38,6 +38,8 @@ function run(...args: string[]) {
 beforeEach(() => {
   fixture = mkdtempSync(join(tmpdir(), "graph-affected-"));
   git("init", "--quiet", "--object-format=sha1");
+  git("config", "user.name", "Fixture");
+  git("config", "user.email", "fixture@example.com");
   initial = commit("initial");
   head = commit("head");
   const bin = join(fixture, "cache", "go-boilerplate", "graphify", "bin");
@@ -89,7 +91,26 @@ describe("Graphify の生成元と鮮度", () => {
     expect(result.stderr).toContain(`生成元 ${initial} / 比較先 HEAD ${head} / 鮮度 古い`);
   });
 
-  it("Git で生成元を比較できない場合は古いと断定しない", () => {
+  it("生成元が HEAD の子孫なら先行と報告する", () => {
+    writeGraph(localGraph, head);
+    git("switch", "--quiet", "--detach", initial);
+    expect(run().stderr).toContain(`生成元 ${head} / 比較先 HEAD ${initial} / 鮮度 先行`);
+  });
+
+  it("生成元と HEAD が枝分かれしていれば分岐と報告する", () => {
+    writeGraph(localGraph, head);
+    git("switch", "--quiet", "--detach", initial);
+    const other = commit("other");
+    expect(run().stderr).toContain(`生成元 ${head} / 比較先 HEAD ${other} / 鮮度 分岐`);
+  });
+
+  it("浅い clone でつながりが切れていれば分岐と断定しない", () => {
+    writeFileSync(join(fixture, ".git", "shallow"), `${head}\n`);
+    writeGraph(localGraph, initial);
+    expect(run().stderr).toContain(`生成元 ${initial} / 比較先 HEAD ${head} / 鮮度 不明`);
+  });
+
+  it("Git で生成元を比較できない場合は古いとも分岐とも断定しない", () => {
     writeGraph(localGraph, "a".repeat(40));
     expect(run().stderr).toContain("鮮度 不明");
   });

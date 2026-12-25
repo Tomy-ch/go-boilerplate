@@ -291,7 +291,7 @@ jobs:
         run: |
           set -euo pipefail
           make graphify-export-ci
-          go run ./scripts/graphify-share bundle
+          PATH="${XDG_CACHE_HOME:-$HOME/.cache}/go-boilerplate/graphify/bin:$PATH" go run ./scripts/graphify-share bundle
           go run ./scripts/graphify-check -artifact -dir tmp/graphify-share/publish/graphify
           go run ./scripts/graphify-check -artifact -dir tmp/graphify-share/publish/graphify-seed
 

@@ -549,15 +549,37 @@ make graphify-fetch
 `GRAPHIFY_BRANCH` takes precedence. Otherwise the tool uses the current public branch, follows open
 same-repository PR bases from the worktree, or uses that worktree's public `origin` upstream when no
 PR exists. Detached HEAD, ambiguous PRs, cycles, and lookup failures require an explicit branch.
+An explicit branch must be one of the publish targets above. Any other value fails before GitHub is
+queried.
 The normal source target emits the branch on stdout. The `ai-` wrapper captures it in
 `tmp/ai-logs/graphify-source-branch.txt`.
 
 Check that the branch printed by the fetch matches the worktree base before querying the graph.
 `graphify-out/shared/provenance.json` records the verified source commit, the actual graph
-generation commit, and the confirmed semantic commit when available. Compare those commits with
-the worktree base to judge freshness. The download prints the Actions run ID and writes the graph
-under `graphify-out/shared/`, which is already ignored. A failed download preserves the previous
-copy. If no artifact remains, dispatch Graphify Sync against the public branch to regenerate
+generation commit, and the confirmed semantic commit when available. The download prints the Actions
+run ID and the freshness of the graph against HEAD, and writes the graph
+under `graphify-out/shared/`, which is already ignored. When a newer run has no usable artifact, the
+download names each run it skipped and the reason. A failed download preserves the previous
+copy.
+
+Freshness compares the graph's generation commit with HEAD:
+
+| Value | Meaning |
+| --- | --- |
+| `一致` | The graph was built from HEAD. |
+| `古い` | The graph was built from an ancestor of HEAD. |
+| `先行` | The graph was built from a descendant of HEAD. |
+| `分岐` | Neither commit is an ancestor of the other. |
+| `不明` | A commit is missing, Git cannot compare the two, or a shallow clone shows neither as an ancestor of the other. |
+
+`provenance.json` carries a `version`. Version 2 adds `graphifyVersion`, the version of the tool that
+built the graph, and `generatedAt`, the UTC time at which the provenance was written. That time is for
+display and does not enter the freshness. Version 1 artifacts stay readable. A checkout that predates
+a version rejects it, and taking in the base branch resolves that. `promptPin`, `semanticCommit`, and
+`semanticDiffBaseCommit` are null when the project keeps no semantic layer. To drop that layer,
+delete the pin file and change `graphify-check`, which requires the pin in every mode.
+
+If no artifact remains, dispatch Graphify Sync against the public branch to regenerate
 structure without a model. A manual Sync can start from structure
 when the recent run search reaches its limit without a usable seed. A push-triggered Sync stops in
 that case instead, so a usable seed in an older run is never discarded silently. Graphify Extract
