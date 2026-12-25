@@ -32,8 +32,8 @@ const OBSERVATION_LINES: readonly RegExp[] = [
   /^ {2}[A-Za-z0-9][\w-]*: \d+$/,
 ];
 
-// 鍵の検査は `pk-` などで始まる並びを鍵とみなす。短い小文字の語をつないだものだけを、枝やスキルの名前として外す。
-const WORDED_NAME = /\b[spr]k(?:[-_][a-z0-9]{1,15})+(?![\w-])/g;
+// 鍵の検査は `pk-` などで始まる並びを鍵とみなす。英字だけの短い語と短い数字をつないだものだけを、枝やスキルの名前として外す。
+const WORDED_NAME = /\b[spr]k(?:[-_](?:[a-z]{1,15}|\d{1,4}))+(?![\w-])/g;
 
 /** 観測ブロックが決めた形の行だけででき、秘密情報らしき形を含まないか。1 行でも外れたら公開しない。 */
 export function publishableObservation(block: string): boolean {

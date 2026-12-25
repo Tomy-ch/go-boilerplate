@@ -26,7 +26,7 @@ describe("publishableObservation", () => {
       expect(publishableObservation(renderObservation({ ...minimal, summaryState, modelKinds: [] }))).toBe(true);
     });
 
-    it.each(["fix/pk-collision-on-insert", "feature/sk-learn-upgrade-2024", "fix/pk-collision_on_insert"])("鍵の接頭辞と同じ綴りの、小文字の枝の名前を通す (%s)", (branch) => {
+    it.each(["fix/pk-collision-on-insert", "feature/sk-learn-upgrade-2024", "fix/pk-collision_on_insert", `feature/sk-${"a".repeat(15)}-2024`])("鍵の接頭辞と同じ綴りの、小文字の枝の名前を通す (%s)", (branch) => {
       expect(publishableObservation(renderObservation({ ...minimal, branch }))).toBe(true);
     });
 
@@ -43,6 +43,9 @@ describe("publishableObservation", () => {
       ["パス", { branch: "/home/fixture/work" }],
       ["接頭辞に続く鍵の形", { branch: `feature/sk-proj-${"aB3".repeat(8)}` }],
       ["接頭辞に続く、小文字と数字だけの鍵の形", { branch: `feature/sk-${"0a1b2c3d".repeat(4)}` }],
+      ["短く区切った、英字と数字が混ざる鍵の形", { branch: `feature/sk-${["0a1b2c3d", "0a1b", "0a1b", "0a1b", "0a1b2c3d4e5f"].join("-")}` }],
+      ["接頭辞に続く 16 文字の英字", { branch: `feature/sk-${"a".repeat(16)}` }],
+      ["接頭辞に続く 5 桁の区切り", { branch: `feature/sk-${["12345", "12345", "12345"].join("-")}` }],
       ["区切りの後の鍵の形", { branch: `feature/sk-proj_${"0a1b2c3d".repeat(2)}` }],
       ["鍵の形の枝の名前", { branch: `feature/ghp_${"a".repeat(20)}` }],
       ["引用", { branch: "「違う、合成の発話です」" }],
