@@ -221,6 +221,18 @@ func Test_selectChecks(t *testing.T) {
 			assert.Equal(t, []string{"go.yaml"}, got.required)
 		})
 
+		t.Run("PR が name を変えても、base にある検査は base の name で示す", func(t *testing.T) {
+			t.Parallel()
+			renamed := strings.Replace(goOnly, `"Go"`, `"Renamed"`, 1)
+			tree := fakeTree{
+				secondParent: headSHA, files: []string{"main.go"},
+				base: declare(goOnly), merged: declare(renamed, docsOnly), workflows: []string{"go.yaml", "docs.yaml"},
+			}
+			got, err := selectChecks(t.Context(), tree.run, headSHA, destination{branch: mainLine})
+			require.NoError(t, err)
+			assert.Equal(t, map[string]string{"go.yaml": "Go", "docs.yaml": "Docs"}, got.names)
+		})
+
 		t.Run("PR が宣言を消しても base の宣言で待つ", func(t *testing.T) {
 			t.Parallel()
 			tree := fakeTree{

@@ -40,6 +40,14 @@ func Test_parseDeclarations(t *testing.T) {
 			assert.Equal(t, []string{"develop", "production"}, decls.checks["b.yml"].branches)
 			assert.Equal(t, "every # change matters", decls.checks["c.yaml"].always)
 		})
+
+		t.Run("値が null のキーは、書いていないのと同じに読む", func(t *testing.T) {
+			t.Parallel()
+			withNull := `{"name": "a", "workflow": "a.yaml", "always": "x", "paths": null, "branches": null, "removable": null}`
+			got, err := parseDeclarations(declare(withNull))
+			require.NoError(t, err)
+			assert.Equal(t, mustParse(t, alwaysA), got)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -90,6 +98,16 @@ func Test_parseDeclarations(t *testing.T) {
 			t.Parallel()
 			_, err := parseDeclarations(declare(`{"name": "a", "workflow": "a.yaml", "paths": "a"}`))
 			require.ErrorIs(t, err, errSyntax)
+		})
+
+		t.Run("空の配列の paths と branches を、always があっても弾く", func(t *testing.T) {
+			t.Parallel()
+			_, err := parseDeclarations(declare(`{"name": "a", "workflow": "a.yaml", "always": "x", "paths": []}`))
+			require.ErrorIs(t, err, errSyntax)
+			assert.Contains(t, err.Error(), "paths")
+			_, err = parseDeclarations(declare(`{"name": "a", "workflow": "a.yaml", "always": "x", "branches": []}`))
+			require.ErrorIs(t, err, errSyntax)
+			assert.Contains(t, err.Error(), "branches")
 		})
 
 		t.Run("同じ workflow の検査が 2 つあれば弾く", func(t *testing.T) {
