@@ -14,7 +14,10 @@ reported=$(printf '%s\n' "$@" | sort -u)
 previous=""
 failures=0
 
-both() { comm -12 <(printf '%s\n' "$1") <(printf '%s\n' "$2") | sed '/^$/d'; }
+both() {
+  local first=$1 second=$2
+  comm -12 <(printf '%s\n' "$first") <(printf '%s\n' "$second") | sed '/^$/d'
+}
 
 while true; do
   if current=$(claude agents --json 2>/dev/null | jq -r --arg prefix "$prefix" '
