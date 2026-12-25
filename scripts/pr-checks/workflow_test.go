@@ -192,7 +192,6 @@ func Test_workflow_trigger(t *testing.T) {
 			require.NoError(t, err)
 			assert.False(t, found)
 		})
-
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -245,7 +244,6 @@ func Test_workflow_trigger(t *testing.T) {
 			_, _, err := newWorkflow("a.yaml", "on:\r\n  pull_request:\r\n").trigger()
 			require.ErrorIs(t, err, errTriggerForm)
 		})
-
 	})
 }
 
@@ -412,7 +410,6 @@ func Test_workflow_usesMise(t *testing.T) {
 			assert.True(t, newWorkflow("a.yaml", "      - uses: './.github/actions/setup-mise'").usesMise())
 			assert.True(t, newWorkflow("a.yaml", "      - uses: \"./.github/actions/setup-mise/\"").usesMise())
 		})
-
 	})
 
 	t.Run("異常系", func(t *testing.T) {
