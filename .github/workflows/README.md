@@ -442,9 +442,8 @@ was still running when the gate failed shows its result only in its own run.
 
 When the gate is red for a reason other than a failed check:
 
-- **The base was changed by hand.** Runs from before the change no longer count. Close and
-  reopen the PR, or push to it. An automatic change, made when the parent of a stacked PR
-  merges, keeps the earlier runs.
+- **The base changed.** Runs from before the change no longer count, whether it was made by hand
+  or by GitHub when the parent of a stacked PR merged. Close and reopen the PR, or push to it.
 - **An individual workflow was rerun later.** Rerun CI Gate to refresh its verdict.
 - **Only the title or the description was edited.** The gate runs again, and reads the
   declaration of the base as it is now. A check added there since then is required too.

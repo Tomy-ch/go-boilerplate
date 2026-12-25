@@ -28,7 +28,6 @@ const pullRequestQuery = `query($owner: String!, $name: String!, $number: Int!) 
       createdAt
       timelineItems(last: 100, itemTypes: [BASE_REF_CHANGED_EVENT, AUTOMATIC_BASE_CHANGE_SUCCEEDED_EVENT]) {
         nodes {
-          __typename
           ... on BaseRefChangedEvent { createdAt from: previousRefName to: currentRefName }
           ... on AutomaticBaseChangeSucceededEvent { createdAt from: oldBase to: newBase }
         }
@@ -80,7 +79,6 @@ type workflowStep struct {
 }
 
 type baseChange struct {
-	Type      string    `json:"__typename"` //nolint:tagliatelle // GitHub API の項目名
 	CreatedAt time.Time `json:"createdAt"`
 	From      string    `json:"from"`
 	To        string    `json:"to"`

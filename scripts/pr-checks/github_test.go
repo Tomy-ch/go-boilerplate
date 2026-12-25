@@ -336,30 +336,35 @@ func Test_client_pullRequest(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("手動と自動の付け替えを読み分ける", func(t *testing.T) {
+		t.Run("手動と自動の base の変更をどちらも読む", func(t *testing.T) {
 			t.Parallel()
 			c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
 				assert.Equal(t, http.MethodPost, r.Method)
 				var sent struct {
+					Query     string         `json:"query"`
 					Variables map[string]any `json:"variables"`
 				}
 				if err := json.NewDecoder(r.Body).Decode(&sent); err != nil {
 					panic(err)
 				}
+				assert.Contains(t, sent.Query, "[BASE_REF_CHANGED_EVENT, AUTOMATIC_BASE_CHANGE_SUCCEEDED_EVENT]")
+				assert.Contains(t, sent.Query, "on BaseRefChangedEvent { createdAt from: previousRefName to: currentRefName }")
+				assert.Contains(t, sent.Query, "on AutomaticBaseChangeSucceededEvent { createdAt from: oldBase to: newBase }")
 				assert.Equal(t, map[string]any{"owner": "owner", "name": "repo", "number": 7.0}, sent.Variables)
 				_, _ = fmt.Fprint(w, `{"data":{"repository":{"pullRequest":{"headRefOid":"`+headSHA+`",
 					"createdAt":"2026-01-01T00:00:00Z","timelineItems":{"nodes":[
-					{"__typename":"BaseRefChangedEvent","createdAt":"2026-01-01T00:01:00Z","from":"a","to":"b"},
-					{"__typename":"AutomaticBaseChangeSucceededEvent","createdAt":"2026-01-01T00:02:00Z","from":"b","to":"c"}
+					{"createdAt":"2026-01-01T00:01:00Z","from":"a","to":"b"},
+					{"createdAt":"2026-01-01T00:02:00Z","from":"b","to":"c"}
 					]}}}}}`)
 			})
 			got, err := c.pullRequest(t.Context(), "owner", "repo", 7)
 			require.NoError(t, err)
 			assert.Equal(t, headSHA, got.HeadSHA)
 			assert.Equal(t, testStart, got.CreatedAt)
-			require.Len(t, got.Timeline.Changes, 2)
-			assert.Equal(t, baseChange{manualChange, testStart.Add(time.Minute), "a", "b"}, got.Timeline.Changes[0])
-			assert.Equal(t, "c", got.Timeline.Changes[1].To)
+			assert.Equal(t, []baseChange{
+				{CreatedAt: testStart.Add(time.Minute), From: "a", To: "b"},
+				{CreatedAt: testStart.Add(2 * time.Minute), From: "b", To: "c"},
+			}, got.Timeline.Changes)
 		})
 	})
 

@@ -33,8 +33,6 @@ const (
 	maxNameLength    = 200
 	artifactDiffStep = "Fail if diff exists"
 	setupGuide       = "docs/get-started/setup-repository.md"
-	manualChange     = "BaseRefChangedEvent"
-	automaticChange  = "AutomaticBaseChangeSucceededEvent"
 )
 
 var runTitleRe = regexp.MustCompile(`^pr=([0-9]+) base=(\S+) action=\S+$`)
@@ -185,7 +183,7 @@ func (g *gate) decided(ctx context.Context, result verdict, runs []workflowRun, 
 	return true, g.confirm(ctx, runs[self].CreatedAt)
 }
 
-// settledState は、この gate を起動した base の付け替えが、手動か自動かを判別できるまで待ちます。
+// settledState は、この gate を起動した base の変更が、PR の履歴に出るまで待ちます。
 func (g *gate) settledState(ctx context.Context) (pullRequestState, error) {
 	for {
 		state, err := g.client.pullRequest(ctx, g.owner, g.repo, g.event.PullRequest.Number)
@@ -216,31 +214,20 @@ func (g *gate) confirm(ctx context.Context, created time.Time) error {
 	if err != nil {
 		return err
 	}
-	if state.HeadSHA != g.event.PullRequest.Head.SHA || state.manuallyRetargeted().After(created) {
+	if state.HeadSHA != g.event.PullRequest.Head.SHA || state.retargeted().After(created) {
 		return errPullRequestMoved
 	}
 	return nil
 }
 
-func (s pullRequestState) manuallyRetargeted() time.Time {
+func (s pullRequestState) retargeted() time.Time {
 	var last time.Time
 	for _, change := range s.Timeline.Changes {
-		if change.Type == manualChange && change.CreatedAt.After(last) {
+		if change.CreatedAt.After(last) {
 			last = change.CreatedAt
 		}
 	}
 	return last
-}
-
-func (s pullRequestState) automaticallyLeft() []string {
-	retargeted := s.manuallyRetargeted()
-	var left []string
-	for _, change := range s.Timeline.Changes {
-		if change.Type == automaticChange && change.CreatedAt.After(retargeted) {
-			left = append(left, change.From)
-		}
-	}
-	return left
 }
 
 func (g *gate) judge(runs []workflowRun, state pullRequestState) verdict {
@@ -267,13 +254,12 @@ func (g *gate) judge(runs []workflowRun, state pullRequestState) verdict {
 }
 
 func (g *gate) currentRuns(runs []workflowRun, state pullRequestState) []workflowRun {
-	retargeted := state.manuallyRetargeted()
-	bases := append(state.automaticallyLeft(), g.event.PullRequest.Base.Ref)
-	head := g.event.PullRequest.Head
+	retargeted := state.retargeted()
+	head, base := g.event.PullRequest.Head, g.event.PullRequest.Base.Ref
 	counted := slices.DeleteFunc(slices.Clone(runs), func(run workflowRun) bool {
 		return run.file() == gateFile || run.HeadRepository.ID != head.Repo.ID || run.HeadBranch != head.Ref ||
 			run.CreatedAt.Before(state.CreatedAt) || !run.CreatedAt.After(retargeted) ||
-			!run.startedFor(g.event.PullRequest.Number, bases)
+			!run.startedFor(g.event.PullRequest.Number, base)
 	})
 	slices.SortFunc(counted, func(a, b workflowRun) int {
 		return cmp.Or(cmp.Compare(a.file(), b.file()), cmp.Compare(b.RunNumber, a.RunNumber))
@@ -342,9 +328,9 @@ func (r reporter) verdict(result verdict, selected selection, details string) er
 	return errNotSucceeded
 }
 
-func (r workflowRun) startedFor(number int, bases []string) bool {
+func (r workflowRun) startedFor(number int, base string) bool {
 	title := runTitleRe.FindStringSubmatch(r.Title)
-	return title != nil && title[1] == strconv.Itoa(number) && slices.Contains(bases, title[2])
+	return title != nil && title[1] == strconv.Itoa(number) && title[2] == base
 }
 
 func (r workflowRun) row(state string) string {
@@ -441,7 +427,7 @@ func visible(name string) string {
 }
 
 func (s selection) advice() string {
-	text := "\n- base を手動で付け替えた PR は、閉じて開き直すと検査が走り直します。\n" +
+	text := "\n- base が変わると、親の PR の merge による自動の変更でも、それより前の実行は数えません。push するか、PR を閉じて開き直してください。\n" +
 		"- 本文の編集だけでも、この gate は進んだ base の宣言で判定し直します。base に検査が増えていれば、待つ検査も増えます。\n" +
 		"- 題に PR の番号と base が残っていない古い実行は数えません。push するか、PR を閉じて開き直してください。\n"
 	if note := s.note(); note != "" {

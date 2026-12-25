@@ -237,12 +237,12 @@ func Test_gate_wait(t *testing.T) {
 			assert.Equal(t, "b.yaml", got.failed[0].file())
 		})
 
-		t.Run("手動で付け替える前の成功は数えない", func(t *testing.T) {
+		t.Run("base が変わる前の成功は数えない", func(t *testing.T) {
 			t.Parallel()
 			g, _ := newTestGate(t, scenario{
 				runs: always(passed("a.yaml")),
 				state: steady(openState(
-					baseChange{Type: manualChange, CreatedAt: testStart, From: "parent", To: mainLine},
+					baseChange{CreatedAt: testStart, From: "parent", To: mainLine},
 				)),
 			}, "a.yaml")
 			g.event = retargetEvent()
@@ -288,13 +288,13 @@ func Test_gate_wait(t *testing.T) {
 			require.ErrorIs(t, err, errNotFinished)
 		})
 
-		t.Run("判定の間に手動で付け替えられたら落ちる", func(t *testing.T) {
+		t.Run("判定の間に base が変わったら落ちる", func(t *testing.T) {
 			t.Parallel()
 			state := func(elapsed time.Duration) pullRequestState {
 				if elapsed <= firstPoll {
 					return openState()
 				}
-				return openState(baseChange{Type: manualChange, CreatedAt: testStart.Add(time.Second)})
+				return openState(baseChange{CreatedAt: testStart.Add(time.Second)})
 			}
 			g, _ := newTestGate(t, scenario{runs: always(passed("a.yaml")), state: state}, "a.yaml")
 			_, err := g.wait(t.Context())
@@ -395,9 +395,9 @@ func Test_gate_settledState(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("付け替えが一覧に出るまで待つ", func(t *testing.T) {
+		t.Run("base の変更が履歴に出るまで待つ", func(t *testing.T) {
 			t.Parallel()
-			change := baseChange{Type: automaticChange, CreatedAt: testStart, From: "parent", To: mainLine}
+			change := baseChange{CreatedAt: testStart, From: "parent", To: mainLine}
 			state := func(elapsed time.Duration) pullRequestState {
 				if elapsed < 2*pollInterval {
 					return openState()
@@ -416,7 +416,7 @@ func Test_gate_settledState(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("5 分たっても出なければ種類を決めつけずに落ちる", func(t *testing.T) {
+		t.Run("5 分たっても出なければ落ちる", func(t *testing.T) {
 			t.Parallel()
 			g, fake := newTestGate(t, scenario{state: steady(openState())})
 			g.event = retargetEvent()
@@ -438,30 +438,30 @@ func Test_gate_recorded(t *testing.T) {
 	t.Parallel()
 
 	change := func(from, to string, at time.Time) pullRequestState {
-		return openState(baseChange{Type: manualChange, CreatedAt: at, From: from, To: to})
+		return openState(baseChange{CreatedAt: at, From: from, To: to})
 	}
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("付け替えで起動していなければ待たない", func(t *testing.T) {
+		t.Run("base の変更で起動していなければ待たない", func(t *testing.T) {
 			t.Parallel()
 			assert.True(t, (&gate{event: testEvent()}).recorded(openState()))
 		})
 
-		t.Run("起動のもとになった付け替えが出ていれば true", func(t *testing.T) {
+		t.Run("起動のもとになった変更が出ていれば true", func(t *testing.T) {
 			t.Parallel()
 			g := &gate{event: retargetEvent()}
 			assert.True(t, g.recorded(change("parent", mainLine, testStart.Add(-eventTolerance))))
 		})
 
-		t.Run("以前の同じ付け替えとは取り違えない", func(t *testing.T) {
+		t.Run("以前の同じ変更とは取り違えない", func(t *testing.T) {
 			t.Parallel()
 			g := &gate{event: retargetEvent()}
 			assert.False(t, g.recorded(change("parent", mainLine, testStart.Add(-eventTolerance-time.Second))))
 		})
 
-		t.Run("別の付け替えとは取り違えない", func(t *testing.T) {
+		t.Run("別の変更とは取り違えない", func(t *testing.T) {
 			t.Parallel()
 			g := &gate{event: retargetEvent()}
 			assert.False(t, g.recorded(change("other", mainLine, testStart)))
@@ -482,18 +482,10 @@ func Test_gate_confirm(t *testing.T) {
 			require.NoError(t, g.confirm(t.Context(), testStart))
 		})
 
-		t.Run("手動の付け替えと同じ秒に作られた gate は落とさない", func(t *testing.T) {
+		t.Run("base の変更と同じ秒に作られた gate は落とさない", func(t *testing.T) {
 			t.Parallel()
 			g, _ := newTestGate(t, scenario{state: steady(openState(
-				baseChange{Type: manualChange, CreatedAt: testStart},
-			))})
-			require.NoError(t, g.confirm(t.Context(), testStart))
-		})
-
-		t.Run("自動の付け替えでは落とさない", func(t *testing.T) {
-			t.Parallel()
-			g, _ := newTestGate(t, scenario{state: steady(openState(
-				baseChange{Type: automaticChange, CreatedAt: testStart.Add(time.Second)},
+				baseChange{CreatedAt: testStart},
 			))})
 			require.NoError(t, g.confirm(t.Context(), testStart))
 		})
@@ -510,10 +502,10 @@ func Test_gate_confirm(t *testing.T) {
 			require.ErrorIs(t, g.confirm(t.Context(), testStart), errPullRequestMoved)
 		})
 
-		t.Run("手動の付け替えの前に作られた gate を再実行しても緑を返さない", func(t *testing.T) {
+		t.Run("base の変更の前に作られた gate を再実行しても緑を返さない", func(t *testing.T) {
 			t.Parallel()
 			g, _ := newTestGate(t, scenario{state: steady(openState(
-				baseChange{Type: manualChange, CreatedAt: testStart.Add(time.Second)},
+				baseChange{CreatedAt: testStart.Add(time.Second)},
 			))})
 			require.ErrorIs(t, g.confirm(t.Context(), testStart), errPullRequestMoved)
 		})
@@ -526,26 +518,24 @@ func Test_gate_confirm(t *testing.T) {
 	})
 }
 
-func Test_pullRequestState_manuallyRetargeted(t *testing.T) {
+func Test_pullRequestState_retargeted(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("最後の手動の付け替えの時刻を返す", func(t *testing.T) {
+		t.Run("最後の変更の時刻を返す", func(t *testing.T) {
 			t.Parallel()
 			got := openState(
-				baseChange{Type: manualChange, CreatedAt: testStart.Add(time.Minute)},
-				baseChange{Type: manualChange, CreatedAt: testStart},
-				baseChange{Type: automaticChange, CreatedAt: testStart.Add(time.Hour)},
-			).manuallyRetargeted()
+				baseChange{CreatedAt: testStart.Add(time.Minute)},
+				baseChange{CreatedAt: testStart},
+			).retargeted()
 			assert.Equal(t, testStart.Add(time.Minute), got)
 		})
 
-		t.Run("自動の付け替えだけならゼロ値を返す", func(t *testing.T) {
+		t.Run("変更が無ければゼロ値を返す", func(t *testing.T) {
 			t.Parallel()
-			got := openState(baseChange{Type: automaticChange, CreatedAt: testStart}).manuallyRetargeted()
-			assert.True(t, got.IsZero())
+			assert.True(t, openState().retargeted().IsZero())
 		})
 	})
 }
@@ -643,11 +633,11 @@ func Test_gate_currentRuns(t *testing.T) {
 				(&gate{event: testEvent()}).currentRuns([]workflowRun{other, passed("a.yaml")}, openState()))
 		})
 
-		t.Run("手動で戻した base でも、付け替える前の run は数えない", func(t *testing.T) {
+		t.Run("元に戻した base でも、変わる前の run は数えない", func(t *testing.T) {
 			t.Parallel()
 			state := openState(
-				baseChange{Type: manualChange, CreatedAt: testStart.Add(time.Minute), From: mainLine, To: "develop"},
-				baseChange{Type: manualChange, CreatedAt: testStart.Add(2 * time.Minute), From: "develop", To: mainLine},
+				baseChange{CreatedAt: testStart.Add(time.Minute), From: mainLine, To: "develop"},
+				baseChange{CreatedAt: testStart.Add(2 * time.Minute), From: "develop", To: mainLine},
 			)
 			assert.Empty(t, (&gate{event: testEvent()}).currentRuns([]workflowRun{createdAt(testStart)}, state))
 		})
@@ -675,23 +665,13 @@ func Test_gate_currentRuns(t *testing.T) {
 			assert.Len(t, g.currentRuns([]workflowRun{createdAt(state.CreatedAt)}, state), 1)
 		})
 
-		t.Run("手動の付け替えと同じ秒までの run は数えない", func(t *testing.T) {
+		t.Run("base の変更と同じ秒までの run は数えない", func(t *testing.T) {
 			t.Parallel()
-			state := openState(baseChange{Type: manualChange, CreatedAt: testStart})
+			state := openState(baseChange{CreatedAt: testStart})
 			g := &gate{event: testEvent()}
 			assert.Empty(t, g.currentRuns([]workflowRun{createdAt(testStart.Add(-time.Second))}, state))
 			assert.Empty(t, g.currentRuns([]workflowRun{createdAt(testStart)}, state))
 			assert.Len(t, g.currentRuns([]workflowRun{createdAt(testStart.Add(time.Second))}, state), 1)
-		})
-
-		t.Run("自動の付け替えの前の run は数える", func(t *testing.T) {
-			t.Parallel()
-			state := openState(
-				baseChange{Type: automaticChange, CreatedAt: testStart.Add(time.Hour), From: "parent", To: mainLine},
-			)
-			run := createdAt(testStart)
-			run.Title = testTitle(testNumber, "parent")
-			assert.Len(t, (&gate{event: testEvent()}).currentRuns([]workflowRun{run}, state), 1)
 		})
 
 		t.Run("題から PR を読めない run は数えない", func(t *testing.T) {
@@ -703,35 +683,11 @@ func Test_gate_currentRuns(t *testing.T) {
 	})
 }
 
-func Test_pullRequestState_automaticallyLeft(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("続けて自動で変わった base をすべて返す", func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, []string{"first", "second"}, openState(
-				baseChange{Type: automaticChange, CreatedAt: testStart, From: "first", To: "second"},
-				baseChange{Type: automaticChange, CreatedAt: testStart.Add(time.Second), From: "second", To: mainLine},
-			).automaticallyLeft())
-		})
-
-		t.Run("手動の付け替えより前の自動の変更は返さない", func(t *testing.T) {
-			t.Parallel()
-			assert.Empty(t, openState(
-				baseChange{Type: automaticChange, CreatedAt: testStart, From: "parent", To: "develop"},
-				baseChange{Type: manualChange, CreatedAt: testStart.Add(time.Second), From: "develop", To: mainLine},
-			).automaticallyLeft())
-		})
-	})
-}
-
 func Test_workflowRun_startedFor(t *testing.T) {
 	t.Parallel()
 
 	started := func(title string) bool {
-		return workflowRun{Title: title}.startedFor(testNumber, []string{mainLine, "parent"})
+		return workflowRun{Title: title}.startedFor(testNumber, mainLine)
 	}
 
 	t.Run("正常系", func(t *testing.T) {
@@ -740,7 +696,6 @@ func Test_workflowRun_startedFor(t *testing.T) {
 		t.Run("番号と base が合えば true", func(t *testing.T) {
 			t.Parallel()
 			assert.True(t, started(testTitle(testNumber, mainLine)))
-			assert.True(t, started(testTitle(testNumber, "parent")))
 		})
 
 		t.Run("番号が違えば false", func(t *testing.T) {
@@ -1247,10 +1202,10 @@ func Test_selection_advice(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("付け替えた PR の直し方を書く", func(t *testing.T) {
+		t.Run("base が変わった PR の直し方を書く", func(t *testing.T) {
 			t.Parallel()
 			got := selection{}.advice()
-			assert.Contains(t, got, "閉じて開き直す")
+			assert.Contains(t, got, "自動の変更でも、それより前の実行は数えません。push するか、PR を閉じて開き直してください")
 			assert.NotContains(t, got, setupGuide)
 		})
 
