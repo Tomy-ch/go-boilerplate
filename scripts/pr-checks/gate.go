@@ -302,20 +302,20 @@ func (r reporter) verdict(result verdict, selected selection, details string) er
 	rows := make([]string, 0, len(result.missing)+len(result.failed)+len(result.unfinished)+len(result.succeeded))
 	for _, name := range result.missing {
 		log.Printf("::error::%s should run for this change but no run was created", label(name))
-		rows = append(rows, "| `"+label(name)+"` | ❌ 起動していません |")
+		rows = append(rows, "| `"+label(selected.name(name))+"` | ❌ 起動していません |")
 	}
 	for _, run := range result.failed {
 		log.Printf("::error::%s concluded %s: %s", label(run.file()), run.Conclusion, run.HTMLURL)
-		rows = append(rows, run.row("❌ "+run.Conclusion))
+		rows = append(rows, run.row(selected.name(run.file()), "❌ "+run.Conclusion))
 	}
 	for _, run := range result.unfinished {
 		if len(result.failed) == 0 {
 			log.Printf("::error::%s has not finished: %s", label(run.file()), run.HTMLURL)
 		}
-		rows = append(rows, run.row("⏳ 終わっていません"))
+		rows = append(rows, run.row(selected.name(run.file()), "⏳ 終わっていません"))
 	}
 	for _, run := range result.succeeded {
-		rows = append(rows, run.row("✅ 成功"))
+		rows = append(rows, run.row(selected.name(run.file()), "✅ 成功"))
 	}
 	text := "## CI Gate の判定\n\n| 検査 | 状態 |\n| --- | --- |\n" + strings.Join(rows, "\n") + "\n" + details
 	if result.passed() {
@@ -333,8 +333,8 @@ func (r workflowRun) startedFor(number int, base string) bool {
 	return title != nil && title[1] == strconv.Itoa(number) && title[2] == base
 }
 
-func (r workflowRun) row(state string) string {
-	return fmt.Sprintf("| [`%s`](%s) | %s |", label(r.file()), r.HTMLURL, state)
+func (r workflowRun) row(name, state string) string {
+	return fmt.Sprintf("| [`%s`](%s) | %s |", label(name), r.HTMLURL, state)
 }
 
 func (v verdict) passed() bool {
@@ -424,6 +424,10 @@ func visible(name string) string {
 		}
 		return ' '
 	}, name)
+}
+
+func (s selection) name(workflow string) string {
+	return cmp.Or(s.names[workflow], workflow)
 }
 
 func (s selection) advice() string {

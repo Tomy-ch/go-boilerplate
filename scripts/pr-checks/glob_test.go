@@ -20,21 +20,21 @@ func Test_compileFilter(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("書いた順のまま、除外かどうかを区別して読む", func(t *testing.T) {
+		t.Run("書いた順のまま読む", func(t *testing.T) {
 			t.Parallel()
-			f := mustFilter(t, "docs/**", "!docs/a.md")
+			f := mustFilter(t, "docs/**", "go.mod")
 			require.Len(t, f, 2)
-			assert.False(t, f[0].negated)
-			assert.True(t, f[1].negated)
+			assert.True(t, f[0].MatchString("docs/a.md"))
+			assert.True(t, f[1].MatchString("go.mod"))
 		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("除外だけの一覧を弾く", func(t *testing.T) {
+		t.Run("除外の混ざった一覧を弾く", func(t *testing.T) {
 			t.Parallel()
-			_, err := compileFilter([]string{"!docs/**"})
+			_, err := compileFilter([]string{"docs/**", "!docs/a.md"})
 			require.ErrorIs(t, err, errPattern)
 		})
 
@@ -56,20 +56,6 @@ func Test_filter_matches(t *testing.T) {
 			t.Parallel()
 			assert.True(t, mustFilter(t, "go.mod", "go.sum").matches("go.sum"))
 		})
-
-		t.Run("後ろの除外は前の一致を取り消す", func(t *testing.T) {
-			t.Parallel()
-			f := mustFilter(t, "docs/**", "!docs/a.md")
-			assert.False(t, f.matches("docs/a.md"))
-			assert.True(t, f.matches("docs/b.md"))
-		})
-
-		t.Run("除外の後ろの一致は選び直す", func(t *testing.T) {
-			t.Parallel()
-			f := mustFilter(t, "docs/**", "!docs/adr/**", "docs/adr/README.md")
-			assert.True(t, f.matches("docs/adr/README.md"))
-			assert.False(t, f.matches("docs/adr/0001.md"))
-		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -89,7 +75,7 @@ func Test_compilePattern(t *testing.T) {
 		t.Helper()
 		p, err := compilePattern(raw)
 		require.NoError(t, err)
-		return p.re.MatchString(name)
+		return p.MatchString(name)
 	}
 
 	t.Run("正常系", func(t *testing.T) {
@@ -159,8 +145,15 @@ func Test_compilePattern(t *testing.T) {
 
 		t.Run("空のパターンを弾く", func(t *testing.T) {
 			t.Parallel()
-			_, err := compilePattern("!")
+			_, err := compilePattern("")
 			require.ErrorIs(t, err, errPattern)
+		})
+
+		t.Run("除外は使えないと伝えて弾く", func(t *testing.T) {
+			t.Parallel()
+			_, err := compilePattern("!docs/**")
+			require.ErrorIs(t, err, errPattern)
+			assert.Contains(t, err.Error(), "除外の ! は使えません")
 		})
 
 		t.Run("逆順の範囲を弾く", func(t *testing.T) {

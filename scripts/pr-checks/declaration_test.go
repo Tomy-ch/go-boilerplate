@@ -1,30 +1,23 @@
 package main
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-const testDeclarations = `# comment
-[check."a.yaml"]
-paths = [
-  ".github/workflows/a.yaml", # trailing
-  # reason
-  "**.go",
-]
+const alwaysA = `{"name": "a", "workflow": "a.yaml", "always": "x"}`
 
-[check."b.yml"]
-branches = ["develop", "production"]
+// declare は、検査の宣言を並べた checks.json の中身を作ります。
+func declare(checks ...string) string {
+	return `{"checks": [` + strings.Join(checks, ", ") + `]}`
+}
 
-[check."c.yaml"]
-always = "every # change matters"
-`
-
-func mustParse(t *testing.T, body string) *declarations {
+func mustParse(t *testing.T, checks ...string) *declarations {
 	t.Helper()
-	decls, err := parseDeclarations(body)
+	decls, err := parseDeclarations(declare(checks...))
 	require.NoError(t, err)
 	return decls
 }
@@ -37,212 +30,187 @@ func Test_parseDeclarations(t *testing.T) {
 
 		t.Run("3 種類の条件を宣言順に読む", func(t *testing.T) {
 			t.Parallel()
-			decls := mustParse(t, testDeclarations)
-			assert.Equal(t, []string{"a.yaml", "b.yml", "c.yaml"}, decls.names)
-			assert.Equal(t, []string{".github/workflows/a.yaml", "**.go"}, decls.checks["a.yaml"].paths)
+			decls := mustParse(t,
+				`{"name": "z", "workflow": "z.yaml", "paths": [".github/workflows/z.yaml", "**.go"]}`,
+				`{"name": "b", "workflow": "b.yml", "branches": ["develop", "production"]}`,
+				`{"name": "c", "workflow": "c.yaml", "always": "every # change matters"}`,
+			)
+			assert.Equal(t, []string{"z.yaml", "b.yml", "c.yaml"}, decls.names)
+			assert.Equal(t, []string{".github/workflows/z.yaml", "**.go"}, decls.checks["z.yaml"].paths)
 			assert.Equal(t, []string{"develop", "production"}, decls.checks["b.yml"].branches)
 			assert.Equal(t, "every # change matters", decls.checks["c.yaml"].always)
 		})
+
+		t.Run("値が null のキーは、書いていないのと同じに読む", func(t *testing.T) {
+			t.Parallel()
+			withNull := `{"name": "a", "workflow": "a.yaml", "always": "x", "paths": null, "branches": null, "removable": null}`
+			got, err := parseDeclarations(declare(withNull))
+			require.NoError(t, err)
+			assert.Equal(t, mustParse(t, alwaysA), got)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("空の宣言を弾く", func(t *testing.T) {
+		t.Run("検査の無い宣言を弾く", func(t *testing.T) {
 			t.Parallel()
-			_, err := parseDeclarations("# only a comment\n")
+			_, err := parseDeclarations(declare())
+			require.ErrorIs(t, err, errSyntax)
+			_, err = parseDeclarations("{}")
 			require.ErrorIs(t, err, errSyntax)
 		})
 
-		t.Run("同じ検査の節が 2 つあれば弾く", func(t *testing.T) {
+		t.Run("空のファイルと途中で切れた宣言を弾く", func(t *testing.T) {
 			t.Parallel()
-			_, err := parseDeclarations(testDeclarations + "[check.\"a.yaml\"]\nalways = \"x\"\n")
-			require.ErrorIs(t, err, errDuplicate)
-		})
-
-		t.Run("節の外の値を行番号つきで弾く", func(t *testing.T) {
-			t.Parallel()
-			_, err := parseDeclarations("\nalways = \"x\"\n")
+			_, err := parseDeclarations("")
 			require.ErrorIs(t, err, errSyntax)
-			assert.Contains(t, err.Error(), "2 行目")
-		})
-
-		t.Run("形の違う見出しを弾く", func(t *testing.T) {
-			t.Parallel()
-			_, err := parseDeclarations("[check.\"a.toml\"]\nalways = \"x\"\n")
+			_, err = parseDeclarations(`{"checks": [` + alwaysA)
 			require.ErrorIs(t, err, errSyntax)
 		})
 
-		t.Run("知らないキーを弾く", func(t *testing.T) {
+		t.Run("宣言の後ろの余分な値を弾く", func(t *testing.T) {
 			t.Parallel()
-			_, err := parseDeclarations("[check.\"a.yaml\"]\ntypes = [\"edited\"]\n")
+			_, err := parseDeclarations(declare(alwaysA) + "{}")
+			require.ErrorIs(t, err, errSyntax)
+		})
+
+		t.Run("知らないキーを名指しして弾く", func(t *testing.T) {
+			t.Parallel()
+			_, err := parseDeclarations(declare(`{"name": "a", "workflow": "a.yaml", "always": "x", "types": ["edited"]}`))
 			require.ErrorIs(t, err, errSyntax)
 			assert.Contains(t, err.Error(), "types")
-			assert.Contains(t, err.Error(), "2 行目")
 		})
 
-		t.Run("閉じない配列を、始まりの行番号つきで弾く", func(t *testing.T) {
+		t.Run("大文字と小文字の違うキーを弾く", func(t *testing.T) {
 			t.Parallel()
-			_, err := parseDeclarations("[check.\"a.yaml\"]\npaths = [\n  \"a\",\n\n[check.\"b.yaml\"]\nalways = \"x\"\n")
+			_, err := parseDeclarations(declare(`{"name": "a", "workflow": "a.yaml", "always": "x", "Removable": "y"}`))
 			require.ErrorIs(t, err, errSyntax)
-			assert.Contains(t, err.Error(), "2 行目")
+		})
+
+		t.Run("同じキーの 2 つ目で上書きせずに弾く", func(t *testing.T) {
+			t.Parallel()
+			_, err := parseDeclarations(declare(`{"name": "a", "workflow": "a.yaml", "paths": ["a"], "paths": ["b"]}`))
+			require.ErrorIs(t, err, errSyntax)
+		})
+
+		t.Run("配列でない paths を弾く", func(t *testing.T) {
+			t.Parallel()
+			_, err := parseDeclarations(declare(`{"name": "a", "workflow": "a.yaml", "paths": "a"}`))
+			require.ErrorIs(t, err, errSyntax)
+		})
+
+		t.Run("空の配列の paths と branches を、always があっても弾く", func(t *testing.T) {
+			t.Parallel()
+			_, err := parseDeclarations(declare(`{"name": "a", "workflow": "a.yaml", "always": "x", "paths": []}`))
+			require.ErrorIs(t, err, errSyntax)
+			assert.Contains(t, err.Error(), "paths")
+			_, err = parseDeclarations(declare(`{"name": "a", "workflow": "a.yaml", "always": "x", "branches": []}`))
+			require.ErrorIs(t, err, errSyntax)
+			assert.Contains(t, err.Error(), "branches")
+		})
+
+		t.Run("同じ workflow の検査が 2 つあれば弾く", func(t *testing.T) {
+			t.Parallel()
+			_, err := parseDeclarations(declare(alwaysA, `{"name": "b", "workflow": "a.yaml", "always": "x"}`))
+			require.ErrorIs(t, err, errDuplicate)
+			assert.Contains(t, err.Error(), "workflow a.yaml")
+		})
+
+		t.Run("同じ name の検査が 2 つあれば弾く", func(t *testing.T) {
+			t.Parallel()
+			_, err := parseDeclarations(declare(alwaysA, `{"name": "a", "workflow": "b.yaml", "always": "x"}`))
+			require.ErrorIs(t, err, errDuplicate)
+			assert.Contains(t, err.Error(), "name a")
+		})
+
+		t.Run("読めない検査を、何件目かと workflow を添えて弾く", func(t *testing.T) {
+			t.Parallel()
+			_, err := parseDeclarations(declare(alwaysA, `{"name": "", "workflow": "b.yaml", "always": "x"}`))
+			require.ErrorIs(t, err, errSyntax)
+			assert.Contains(t, err.Error(), `2 件目の検査 "b.yaml"`)
 		})
 	})
 }
 
-func Test_stripDeclarationComment(t *testing.T) {
+func Test_declaredCheck_read(t *testing.T) {
 	t.Parallel()
 
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("行末のコメントと前後の空白を落とす", func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, `"a",`, stripDeclarationComment(`  "a", # note`))
-			assert.Empty(t, stripDeclarationComment("  # note"))
-		})
-
-		t.Run("引用符の中の # は残す", func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, `always = "see #1"`, stripDeclarationComment(`always = "see #1" # note`))
-		})
-	})
-}
-
-func Test_joinArray(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("閉じ括弧の行までを 1 つにつなぎ、その行番号を返す", func(t *testing.T) {
-			t.Parallel()
-			value, last := joinArray([]string{"paths = [", `  "a[1]", # note`, "]", "next"}, 0, "[")
-			assert.Equal(t, `[ "a[1]", ]`, value)
-			assert.Equal(t, 2, last)
-		})
-
-		t.Run("配列でない値はそのまま返す", func(t *testing.T) {
-			t.Parallel()
-			value, last := joinArray([]string{`always = "x"`, "next"}, 0, `"x"`)
-			assert.Equal(t, `"x"`, value)
-			assert.Equal(t, 0, last)
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("閉じないまま終わればそこまでを返す", func(t *testing.T) {
-			t.Parallel()
-			value, last := joinArray([]string{"paths = [", `  "a",`}, 0, "[")
-			assert.Equal(t, `[ "a",`, value)
-			assert.Equal(t, 1, last)
-		})
-	})
-}
-
-func Test_parseArray(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("末尾のカンマの有無によらず読む", func(t *testing.T) {
-			t.Parallel()
-			items, ok := parseArray(`["a", "b"]`)
-			require.True(t, ok)
-			assert.Equal(t, []string{"a", "b"}, items)
-			items, ok = parseArray(`[ "a", "b", ]`)
-			require.True(t, ok)
-			assert.Equal(t, []string{"a", "b"}, items)
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("空の配列を弾く", func(t *testing.T) {
-			t.Parallel()
-			_, ok := parseArray("[]")
-			assert.False(t, ok)
-		})
-
-		t.Run("開き括弧か閉じ括弧の無い値を弾く", func(t *testing.T) {
-			t.Parallel()
-			_, ok := parseArray(`"a"]`)
-			assert.False(t, ok)
-			_, ok = parseArray(`["a"`)
-			assert.False(t, ok)
-		})
-
-		t.Run("区切りの無い要素と空の要素を弾く", func(t *testing.T) {
-			t.Parallel()
-			_, ok := parseArray(`["a" "b"]`)
-			assert.False(t, ok)
-			_, ok = parseArray(`["a",, "b"]`)
-			assert.False(t, ok)
-		})
-
-		t.Run("引用符の無い要素を弾く", func(t *testing.T) {
-			t.Parallel()
-			_, ok := parseArray(`[a]`)
-			assert.False(t, ok)
-		})
-	})
-}
-
-func Test_prCheck_assign(t *testing.T) {
-	t.Parallel()
+	reason := "理由"
+	blank := " "
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
 		t.Run("キーごとの欄へ載せる", func(t *testing.T) {
 			t.Parallel()
-			c := &prCheck{}
-			require.NoError(t, c.assign("paths", `["a"]`))
-			require.NoError(t, c.assign("branches", `["b"]`))
-			require.NoError(t, c.assign("always", `"c"`))
-			require.NoError(t, c.assign("removable", `"d"`))
+			got, err := declaredCheck{
+				Name: "検査", Workflow: "a.yaml", Paths: []string{"a"}, Branches: []string{"b"}, Removable: &reason,
+			}.read()
+			require.NoError(t, err)
 			assert.Equal(t, &prCheck{
-				paths: []string{"a"}, branches: []string{"b"}, always: "c", removable: "d",
-			}, c)
+				name: "検査", paths: []string{"a"}, branches: []string{"b"}, removable: "理由",
+			}, got)
 		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("理由の無い always を弾く", func(t *testing.T) {
+		t.Run("workflow のファイル名でない値を弾く", func(t *testing.T) {
 			t.Parallel()
-			require.ErrorIs(t, (&prCheck{}).assign("always", `" "`), errSyntax)
-			require.ErrorIs(t, (&prCheck{}).assign("always", "true"), errSyntax)
+			_, err := declaredCheck{Name: "a", Workflow: "a.toml", Always: &reason}.read()
+			require.ErrorIs(t, err, errSyntax)
+			_, err = declaredCheck{Name: "a", Workflow: "../a.yaml", Always: &reason}.read()
+			require.ErrorIs(t, err, errSyntax)
+			_, err = declaredCheck{Name: "a", Always: &reason}.read()
+			require.ErrorIs(t, err, errSyntax)
 		})
 
-		t.Run("2 つ目の always を弾く", func(t *testing.T) {
+		t.Run("空の name を弾く", func(t *testing.T) {
 			t.Parallel()
-			require.ErrorIs(t, (&prCheck{always: "x"}).assign("always", `"y"`), errDuplicate)
+			_, err := declaredCheck{Name: blank, Workflow: "a.yaml", Always: &reason}.read()
+			require.ErrorIs(t, err, errSyntax)
+			assert.Contains(t, err.Error(), "name")
 		})
 
-		t.Run("知らないキーを弾く", func(t *testing.T) {
+		t.Run("理由の無い always と removable を弾く", func(t *testing.T) {
 			t.Parallel()
-			require.ErrorIs(t, (&prCheck{}).assign("path", `["a"]`), errSyntax)
+			_, err := declaredCheck{Name: "a", Workflow: "a.yaml", Always: &blank}.read()
+			require.ErrorIs(t, err, errSyntax)
+			assert.Contains(t, err.Error(), "always")
+			_, err = declaredCheck{Name: "a", Workflow: "a.yaml", Always: &reason, Removable: &blank}.read()
+			require.ErrorIs(t, err, errSyntax)
+			assert.Contains(t, err.Error(), "removable")
+		})
+
+		t.Run("空の paths と branches を弾く", func(t *testing.T) {
+			t.Parallel()
+			_, err := declaredCheck{Name: "a", Workflow: "a.yaml", Paths: []string{}, Always: &reason}.read()
+			require.ErrorIs(t, err, errSyntax)
+			assert.Contains(t, err.Error(), "paths")
+			_, err = declaredCheck{Name: "a", Workflow: "a.yaml", Branches: []string{}, Always: &reason}.read()
+			require.ErrorIs(t, err, errSyntax)
+			assert.Contains(t, err.Error(), "branches")
 		})
 	})
 }
 
-func Test_assignReason(t *testing.T) {
+func Test_readReason(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("引用符を外した理由を載せる", func(t *testing.T) {
+		t.Run("書いた理由を返し、キーが無ければ空にする", func(t *testing.T) {
 			t.Parallel()
-			got := ""
-			require.NoError(t, assignReason(&got, "removable", `"撤去の対象"`))
+			value := "撤去の対象"
+			got, err := readReason("removable", &value)
+			require.NoError(t, err)
 			assert.Equal(t, "撤去の対象", got)
+			got, err = readReason("removable", nil)
+			require.NoError(t, err)
+			assert.Empty(t, got)
 		})
 	})
 
@@ -251,60 +219,40 @@ func Test_assignReason(t *testing.T) {
 
 		t.Run("空の理由をキーの名前つきで弾く", func(t *testing.T) {
 			t.Parallel()
-			got := ""
-			err := assignReason(&got, "removable", `" "`)
+			value := ""
+			_, err := readReason("removable", &value)
 			require.ErrorIs(t, err, errSyntax)
-			require.ErrorContains(t, err, "removable")
-		})
-
-		t.Run("引用符の無い値を弾く", func(t *testing.T) {
-			t.Parallel()
-			got := ""
-			require.ErrorIs(t, assignReason(&got, "removable", "true"), errSyntax)
-		})
-
-		t.Run("2 つ目の理由で上書きしない", func(t *testing.T) {
-			t.Parallel()
-			got := "先の理由"
-			require.ErrorIs(t, assignReason(&got, "removable", `"後の理由"`), errDuplicate)
-			assert.Equal(t, "先の理由", got)
+			assert.Contains(t, err.Error(), "removable")
 		})
 	})
 }
 
-func Test_assignList(t *testing.T) {
+func Test_inspectList(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("書いた順のまま載せる", func(t *testing.T) {
+		t.Run("キーの無い一覧と、重複の無い一覧を通す", func(t *testing.T) {
 			t.Parallel()
-			var target []string
-			require.NoError(t, assignList(&target, `["b", "a"]`))
-			assert.Equal(t, []string{"b", "a"}, target)
+			require.NoError(t, inspectList("paths", nil))
+			assert.NoError(t, inspectList("paths", []string{"b", "a"}))
 		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("既に値のあるキーを弾く", func(t *testing.T) {
+		t.Run("空の一覧を弾く", func(t *testing.T) {
 			t.Parallel()
-			target := []string{"a"}
-			require.ErrorIs(t, assignList(&target, `["b"]`), errDuplicate)
+			require.ErrorIs(t, inspectList("paths", []string{}), errSyntax)
 		})
 
-		t.Run("配列でない値を弾く", func(t *testing.T) {
+		t.Run("同じ値の重複を、キーと値を添えて弾く", func(t *testing.T) {
 			t.Parallel()
-			var target []string
-			require.ErrorIs(t, assignList(&target, `"a"`), errSyntax)
-		})
-
-		t.Run("同じ値の重複を弾く", func(t *testing.T) {
-			t.Parallel()
-			var target []string
-			require.ErrorIs(t, assignList(&target, `["a", "a"]`), errDuplicate)
+			err := inspectList("paths", []string{"a", "b", "a"})
+			require.ErrorIs(t, err, errDuplicate)
+			assert.Contains(t, err.Error(), "paths の a")
 		})
 	})
 }
