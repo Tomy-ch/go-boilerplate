@@ -22,7 +22,7 @@
 - `internal/config/envspec.go` — Loader サブシステム一覧（envPrefix → struct 対応）
 - `internal/config/model.go` — Config サブシステム一覧（private フィールド命名）
 - `internal/config/config.go` — `New()` 本体（マッピングパターン）、既存 getter（命名規約）
-- `internal/config/config_testing_mock.go` — `expected*` 変数ブロックと mock のフィールド初期化
+- `internal/config/config_testing_fixtures.go` — `expected*` 変数ブロックと mock のフィールド初期化
 - `env/.env`（local 既定）, `.env.ci`, `.env.dev`, `.env.stg`, `.env.prd`, `.env.dast` — 環境別値の配置
 - `env/README.md`, `env/README.ja.md` — テーブル形式とサブシステム節名
 
@@ -93,7 +93,7 @@
 
 - 質問: 「テストヘルパーをどこまで追加しますか？」
 - 選択肢:
-  - 「mock のみ（config_testing_mock.go の expected 値）」（推奨）
+  - 「mock のみ（config_testing_fixtures.go の expected 値）」（推奨）
   - 「mock + setter（config_testing_setter.go にも追加）」 — 明確なテスト需要があるときのみ
   - 「テストヘルパーは追加しない」
 
@@ -121,7 +121,7 @@
 1. `New()` 内で該当サブシステムブロックを見つけ、フィールドマッピング追加（`fieldName: cfg.Sub.FieldName,`）
 2. 子構造体に getter メソッド追加: `func (a *ApplicationConfig) FeatureX() T { return a.featureX }`。同じ子構造体の既存 getter をフォーマット template にする（単行 / 複数行、doc コメントスタイル）
 
-### `config_testing_mock.go`
+### `config_testing_fixtures.go`
 
 1. `expected*` ブロックに expected 値変数を追加（`expectedApplicationFeatureX = ...`）
 2. `MockConfigForTest` が組み立てる子構造体リテラルに、その変数を使ってフィールドを追加
@@ -135,11 +135,11 @@ opt-in されたときだけ。
 
 | テストファイル | 更新内容 |
 | --- | --- |
-| `internal/config/config_test.go` | `TestNew` の期待値 `&Config{...}` リテラルに該当 sub-struct で 1 行追加。値は `config_testing_mock.go` で定義した `expected*` 変数を使用 |
+| `internal/config/config_test.go` | `TestNew` の期待値 `&Config{...}` リテラルに該当 sub-struct で 1 行追加。値は `config_testing_fixtures.go` で定義した `expected*` 変数を使用 |
 | `internal/config/model_test.go` | getter 1 つにつき `Test<SubStruct>_<Field>` 関数を 1 つ追加（厳格に 1:1）。sibling 関数に倣う（各段で `t.Parallel()`、`正常系` グループ、`MockConfigForTest(t).<sub>`、`assert.Equal(t, expected<...>, sub.<Field>())`）。既存テストに束ねない |
-| `internal/config/config_testing_mock_test.go` | `TestMockConfigForTest` の期待値 `&Config{...}` リテラルに該当 sub-struct で 1 行追加 |
+| `internal/config/config_testing_fixtures_test.go` | `TestMockConfigForTest` の期待値 `&Config{...}` リテラルに該当 sub-struct で 1 行追加 |
 
-`expected*` 変数は Question 5 の mock スコープで追加された `config_testing_mock.go` 由来。mock を opt-out した場合はテスト更新も skip となるため、Step 2 のプランで明示する: "テストヘルパー追加なし → カバレッジ維持テストもスキップ。100% から下がる可能性あり"。
+`expected*` 変数は Question 5 の mock スコープで追加された `config_testing_fixtures.go` 由来。mock を opt-out した場合はテスト更新も skip となるため、Step 2 のプランで明示する: "テストヘルパー追加なし → カバレッジ維持テストもスキップ。100% から下がる可能性あり"。
 
 ### env ファイル
 
@@ -178,10 +178,10 @@ opt-in されたときだけ。
   - internal/config/envspec.go (Application 構造体に 1 行追加)
   - internal/config/model.go (ApplicationConfig 構造体に 1 行追加)
   - internal/config/config.go (New() マッピング + Getter 追加)
-  - internal/config/config_testing_mock.go (expected 値 + setter 追加)
+  - internal/config/config_testing_fixtures.go (expected 値 + setter 追加)
   - internal/config/config_test.go (TestNew 期待値構造体に 1 行追加)
   - internal/config/model_test.go (Test<SubStruct>_<Field> を 1 つ追加)
-  - internal/config/config_testing_mock_test.go (TestMockConfigForTest 期待値構造体に 1 行追加)
+  - internal/config/config_testing_fixtures_test.go (TestMockConfigForTest 期待値構造体に 1 行追加)
   - env/.env, .env.ci, .env.dev, .env.stg, .env.prd, .env.dast (各 1 行追加)
   - env/README.md, env/README.ja.md (Application 表に行追加)
 
@@ -202,10 +202,10 @@ opt-in されたときだけ。
 1. `envspec.go`
 2. `model.go`
 3. `config.go`（マッピング + getter）
-4. `config_testing_mock.go`（expected 値変数 + mock リテラル）
+4. `config_testing_fixtures.go`（expected 値変数 + mock リテラル）
 5. `config_test.go`（TestNew リテラル — カバレッジ維持）
 6. `model_test.go`（getter ごとの `Test<SubStruct>_<Field>` — カバレッジ維持）
-7. `config_testing_mock_test.go`（TestMockConfigForTest リテラル — カバレッジ維持）
+7. `config_testing_fixtures_test.go`（TestMockConfigForTest リテラル — カバレッジ維持）
 8. env ファイル（各 1 Edit: `env/.env`（local 既定）, `.env.ci`, `.env.dev`, `.env.stg`, `.env.prd`, `.env.dast`）
 9. `env/README.md` → `env/README.ja.md`
 
@@ -227,7 +227,7 @@ make go-test   # config ロード + getter のコンパイル、テスト通過�
 `make go-test` 成功後、テスト出力内の `internal/config` パッケージのカバレッジ行を確認。期待値: `go-boilerplate/internal/config <時間>  coverage: 100.0% of statements`。100% を下回った場合:
 
 1. テスト未到達の新コードパスを特定（典型的には新 getter または `New()` 内の新マッピング行）
-2. Step 3 のテスト更新（`config_test.go`, `model_test.go`, `config_testing_mock_test.go`）が全て新フィールドを含むか確認
+2. Step 3 のテスト更新（`config_test.go`, `model_test.go`, `config_testing_fixtures_test.go`）が全て新フィールドを含むか確認
 3. 漏れがあれば追加して `make go-test` 再実行
 
 mock + テスト更新を opt-out した場合を除き、カバレッジ低下のままスキル完了報告をしない。
@@ -273,8 +273,8 @@ CLAUDE.md / AGENTS.md の "Exception: Skill Execution" により、本スキル�
 - [ ] mock ヘルパースコープを確認
 - [ ] プラン全体を表示してユーザーが承認
 - [ ] `envspec.go`, `model.go`, `config.go` を該当サブシステムで 1 箇所挿入で更新
-- [ ] `config_testing_mock.go` を更新（スキップ選択時を除く）
-- [ ] `config_test.go`, `model_test.go`, `config_testing_mock_test.go` を新フィールドカバー用に更新（mock スコープ skip 時は明示記録）
+- [ ] `config_testing_fixtures.go` を更新（スキップ選択時を除く）
+- [ ] `config_test.go`, `model_test.go`, `config_testing_fixtures_test.go` を新フィールドカバー用に更新（mock スコープ skip 時は明示記録）
 - [ ] 6 env ファイル全てを該当サブシステムコメント配下に追加
 - [ ] `env/README.md`, `env/README.ja.md` にテーブル行追加
 - [ ] `config_testing_setter.go` は明示要求時のみ更新
