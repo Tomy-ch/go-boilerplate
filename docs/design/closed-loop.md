@@ -24,8 +24,8 @@ flowchart TB
 | Concern | Home | Why there |
 | --- | --- | --- |
 | Configuration — usage classes, opportunity predicates, which comment authors are machines | `.agents/closed-loop/` | Committed and reviewed like any other declaration |
-| The branch-to-work-item index | `.agents/private/` (ignored) | Machine-local cache. Regenerable, so losing it costs nothing |
-| A window's marks and buffered events | `tmp/closed-loop/` (ignored) | Per-run, per-checkout. [ADR-0009](../adr/0009-long-running-agent-state.md) puts it there |
+| The index of sent windows | `gbp-closed-loop/` in the git common directory | Local to the clone. Without it, the sender has to find each window's issue again |
+| A window's marks and buffered events | `gbp-closed-loop/` in the git common directory | Per-session, shared by every worktree of the clone. [ADR-0009](../adr/0009-long-running-agent-state.md) puts it there |
 | The findings themselves | The issue tracker | Editable and deletable without a git operation, and visible to a colleague picking the work up |
 
 Nothing in the repository is the source of truth for a finding. That is deliberate: a store whose
@@ -53,15 +53,17 @@ The moments themselves and the reasoning for each are in `.agents/closed-loop/ma
 where they belong: the script is what a later reader will open when they wonder why a mark exists.
 
 Claude hooks associate each window with a session ID. Codex windows use the recorded rollout from
-the configured Codex home and verify its session metadata against the checkout. If a rollout was
-archived, the reader can use the same filename in the archive. Transcript totals exclude the
+the configured Codex home and verify its session ID. If a rollout was archived, the reader can use
+the same filename in the archive. The totals count everything the window's session did, in whichever
+checkout it worked. The turns offered to the model come only from work inside this clone, because
+their summary is published in this repository's issue. Transcript totals exclude the
 opening and closing seconds because the marks record whole seconds. A missing or unverified session
 leaves transcript metrics unavailable. Recorded phase marks remain usable.
 
 ### Branch and pull request attribution
 
 The first work stamp starts branch attribution. Later stamps and the checkout hook record which
-branch is active in the same checkout. Switching branches before the first work stamp is part of
+branch is active in the checkout the session is working in. Switching branches before the first work stamp is part of
 preparing the checkout. Changes between stamps are visible only when the checkout hook runs.
 
 The sender uses the branch recorded for the window. A window with conflicting branch samples
@@ -73,7 +75,7 @@ that closed before the first work stamp are excluded. A pull request created aft
 closed needs a commit recorded by `commitAt` in that window. Multiple eligible pull requests leave
 `pr_state: ambiguous`. An unavailable lookup or the absence of an eligible pull request leaves
 `pr_state: missing`. The observation still carries the window's metrics. The sampled commit IDs
-stay in the checkout.
+stay in the clone.
 
 ### Reading negative phase intervals
 
