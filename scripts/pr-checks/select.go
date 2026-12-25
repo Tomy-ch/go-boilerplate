@@ -8,6 +8,8 @@ import (
 	"strings"
 )
 
+const nameOnly = "--name-only"
+
 type gitRunner func(ctx context.Context, args ...string) (string, error)
 
 // selection は、gate が待つ検査と、base の印によって待たずに済ませた検査を表します。
@@ -18,7 +20,7 @@ type selection struct {
 }
 
 func runGit(ctx context.Context, args ...string) (string, error) {
-	out, err := exec.CommandContext(ctx, "git", args...).Output()
+	out, err := exec.CommandContext(ctx, "git", args...).Output() //nolint:gosec // 引数はこのファイルの定数だけ
 	if err != nil {
 		return "", &detailError{errGit, "git " + strings.Join(args, " ") + ": " + err.Error()}
 	}
@@ -33,7 +35,7 @@ func selectChecks(ctx context.Context, git gitRunner, headSHA, baseBranch string
 	if strings.TrimSpace(head) != headSHA {
 		return selection{}, &detailError{errMergeCommit, strings.TrimSpace(head) + " != " + headSHA}
 	}
-	diff, err := git(ctx, "diff", "--name-only", "-z", "-M", "-l0", "HEAD^1...HEAD^2")
+	diff, err := git(ctx, "diff", nameOnly, "-z", "-M", "-l0", "HEAD^1...HEAD^2")
 	if err != nil {
 		return selection{}, err
 	}
@@ -61,7 +63,7 @@ func selectChecks(ctx context.Context, git gitRunner, headSHA, baseBranch string
 }
 
 func declarationsAt(ctx context.Context, git gitRunner, rev string) (*declarations, error) {
-	listed, err := git(ctx, "ls-tree", "--name-only", rev, "--", declarationFile)
+	listed, err := git(ctx, "ls-tree", nameOnly, rev, "--", declarationFile)
 	if err != nil {
 		return nil, err
 	}
@@ -80,7 +82,7 @@ func declarationsAt(ctx context.Context, git gitRunner, rev string) (*declaratio
 }
 
 func workflowsAt(ctx context.Context, git gitRunner, rev string) (map[string]bool, error) {
-	listed, err := git(ctx, "ls-tree", "--name-only", "-z", rev, "--", workflowDir+"/")
+	listed, err := git(ctx, "ls-tree", nameOnly, "-z", rev, "--", workflowDir+"/")
 	if err != nil {
 		return nil, err
 	}

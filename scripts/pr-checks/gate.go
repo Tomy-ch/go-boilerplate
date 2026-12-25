@@ -29,10 +29,9 @@ const (
 )
 
 type event struct {
-	Number      int `json:"number"`
 	PullRequest struct {
 		Number    int       `json:"number"`
-		UpdatedAt time.Time `json:"updated_at"`
+		UpdatedAt time.Time `json:"updated_at"` //nolint:tagliatelle // GitHub API の項目名
 		Head      struct {
 			SHA  string `json:"sha"`
 			Ref  string `json:"ref"`
@@ -46,7 +45,7 @@ type event struct {
 		Base struct {
 			Ref string `json:"ref"`
 		} `json:"base"`
-	} `json:"pull_request"`
+	} `json:"pull_request"` //nolint:tagliatelle // GitHub API の項目名
 	Changes struct {
 		Base *struct {
 			Ref struct {
@@ -76,12 +75,17 @@ type verdict struct {
 
 type failedRun struct {
 	ID         int64  `json:"id"`
-	RunAttempt int    `json:"run_attempt"`
+	RunAttempt int    `json:"run_attempt"` //nolint:tagliatelle // GitHub API の項目名
 	Name       string `json:"name"`
 	Status     string `json:"status"`
 	Conclusion string `json:"conclusion"`
-	HTMLURL    string `json:"html_url"`
+	HTMLURL    string `json:"html_url"` //nolint:tagliatelle // GitHub API の項目名
 	Path       string `json:"path"`
+}
+
+type reporter struct {
+	summary string
+	output  string
 }
 
 func runGate(ctx context.Context, getenv func(string) string, git gitRunner, c clock) error {
@@ -136,30 +140,32 @@ func (g *gate) wait(ctx context.Context) (verdict, error) {
 			return verdict{}, err
 		}
 		result := g.judge(runs, state)
-		if len(result.missing) > 0 && elapsed >= arrivalLimit {
-			return result, nil
-		}
-		if elapsed >= completionLimit {
-			if len(result.unfinished) == 0 && len(result.failed) == 0 {
-				return result, errNotFinished
-			}
-			return result, nil
-		}
-		if len(result.missing) > 0 || len(result.unfinished) > 0 || elapsed < earliestSuccess {
-			continue
-		}
-		if len(result.failed) > 0 {
-			return result, nil
-		}
-		self := slices.IndexFunc(runs, func(run workflowRun) bool { return run.ID == g.runID })
-		if self < 0 {
-			continue
-		}
-		settled, err := g.confirm(ctx, runs[self].CreatedAt)
-		if err != nil || settled {
+		done, err := g.decided(ctx, result, runs, elapsed)
+		if err != nil || done {
 			return result, err
 		}
 	}
+}
+
+func (g *gate) decided(ctx context.Context, result verdict, runs []workflowRun, elapsed time.Duration) (bool, error) {
+	switch {
+	case len(result.missing) > 0 && elapsed >= arrivalLimit:
+		return true, nil
+	case elapsed >= completionLimit:
+		if len(result.unfinished) == 0 && len(result.failed) == 0 {
+			return false, errNotFinished
+		}
+		return true, nil
+	case len(result.missing) > 0 || len(result.unfinished) > 0 || elapsed < earliestSuccess:
+		return false, nil
+	case len(result.failed) > 0:
+		return true, nil
+	}
+	self := slices.IndexFunc(runs, func(run workflowRun) bool { return run.ID == g.runID })
+	if self < 0 {
+		return false, nil
+	}
+	return g.confirm(ctx, runs[self].CreatedAt)
 }
 
 // settledState は、この gate を起動した base の付け替えが、手動か自動かを判別できるまで待ちます。
@@ -252,13 +258,8 @@ func (g *gate) currentRuns(runs []workflowRun, state pullRequestState) []workflo
 }
 
 func (r workflowRun) file() string {
-	file, _, _ := strings.Cut(path.Base(r.Path), "@")
-	return file
-}
-
-type reporter struct {
-	summary string
-	output  string
+	file, _, _ := strings.Cut(r.Path, "@")
+	return path.Base(file)
 }
 
 func (r reporter) released(names []string) error {

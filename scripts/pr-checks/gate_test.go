@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -38,9 +40,9 @@ func testEvent() event {
 	return e
 }
 
-func retargetEvent(from string) event {
+func retargetEvent() event {
 	e := testEvent()
-	payload := `{"changes":{"base":{"ref":{"from":"` + from + `"}}}}`
+	payload := `{"changes":{"base":{"ref":{"from":"parent"}}}}`
 	if err := json.Unmarshal([]byte(payload), &e); err != nil {
 		panic(err)
 	}
@@ -49,7 +51,7 @@ func retargetEvent(from string) event {
 
 func testRun(file, status, conclusion string) workflowRun {
 	run := workflowRun{
-		ID: 1, RunNumber: 1, RunAttempt: 1, Name: file, Path: workflowDir + "/" + file,
+		ID: 11, RunNumber: 3, RunAttempt: 2, Name: file, Path: workflowDir + "/" + file,
 		Status: status, Conclusion: conclusion, HeadBranch: "feature", CreatedAt: testStart,
 		HTMLURL: "https://example.com/" + file,
 	}
@@ -135,6 +137,17 @@ func Test_gate_wait(t *testing.T) {
 			assert.Equal(t, 10*time.Minute, fake.current.Sub(testStart))
 		})
 
+		t.Run("同じ head の別の PR があってもすべての run が成功していれば緑を返す", func(t *testing.T) {
+			t.Parallel()
+			g, fake := newTestGate(t, scenario{
+				runs: always(passed("a.yaml")), state: steady(openState()), shared: true,
+			}, "a.yaml")
+			got, err := g.wait(t.Context())
+			require.NoError(t, err)
+			assert.Equal(t, verdict{}, got)
+			assert.Equal(t, earliestSuccess+pollInterval, fake.current.Sub(testStart))
+		})
+
 		t.Run("待つ検査が無くても緑を返す", func(t *testing.T) {
 			t.Parallel()
 			g, _ := newTestGate(t, scenario{runs: always(), state: steady(openState())})
@@ -169,6 +182,36 @@ func Test_gate_wait(t *testing.T) {
 			assert.Equal(t, "b.yaml", got.failed[0].file())
 		})
 
+		t.Run("手動で付け替える前の成功は数えない", func(t *testing.T) {
+			t.Parallel()
+			g, _ := newTestGate(t, scenario{
+				runs: always(passed("a.yaml")),
+				state: steady(openState(
+					baseChange{Type: manualChange, CreatedAt: testStart, From: "parent", To: mainLine},
+				)),
+			}, "a.yaml")
+			g.event = retargetEvent()
+			got, err := g.wait(t.Context())
+			require.NoError(t, err)
+			assert.Equal(t, []string{"a.yaml"}, got.missing)
+		})
+
+		t.Run("失敗があっても残りの検査が終わるまで待つ", func(t *testing.T) {
+			t.Parallel()
+			failed := testRun("a.yaml", statusCompleted, "failure")
+			runs := func(elapsed time.Duration) []workflowRun {
+				if elapsed < 10*time.Minute {
+					return []workflowRun{gateRun(), failed, testRun("b.yaml", "in_progress", "")}
+				}
+				return []workflowRun{gateRun(), failed, passed("b.yaml")}
+			}
+			g, fake := newTestGate(t, scenario{runs: runs, state: steady(openState())}, "a.yaml", "b.yaml")
+			got, err := g.wait(t.Context())
+			require.NoError(t, err)
+			assert.Len(t, got.failed, 1)
+			assert.Equal(t, 10*time.Minute, fake.current.Sub(testStart))
+		})
+
 		t.Run("60 分たっても終わらなければ未完の検査を返す", func(t *testing.T) {
 			t.Parallel()
 			g, fake := newTestGate(t, scenario{
@@ -177,7 +220,7 @@ func Test_gate_wait(t *testing.T) {
 			got, err := g.wait(t.Context())
 			require.NoError(t, err)
 			assert.Empty(t, got.missing)
-			require.Len(t, got.unfinished, 1)
+			assert.Len(t, got.unfinished, 1)
 			assert.Equal(t, completionLimit, fake.current.Sub(testStart))
 		})
 
@@ -208,14 +251,58 @@ func Test_gate_wait(t *testing.T) {
 			t.Parallel()
 			older := testRun("a.yaml", statusCompleted, "failure")
 			newer := passed("a.yaml")
-			newer.RunNumber = 2
+			newer.RunNumber++
 			g, _ := newTestGate(t, scenario{
 				runs: always(older, newer), state: steady(openState()), shared: true,
 			}, "a.yaml")
 			got, err := g.wait(t.Context())
 			require.NoError(t, err)
 			require.Len(t, got.failed, 1)
-			assert.Equal(t, int64(1), got.failed[0].RunNumber)
+			assert.Equal(t, older.RunNumber, got.failed[0].RunNumber)
+		})
+	})
+}
+
+func Test_gate_decided(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("未着の検査は 5 分ちょうどで打ち切る", func(t *testing.T) {
+			t.Parallel()
+			missing := verdict{missing: []string{"a.yaml"}}
+			early, err := (&gate{}).decided(t.Context(), missing, nil, arrivalLimit-time.Second)
+			require.NoError(t, err)
+			assert.False(t, early)
+			due, err := (&gate{}).decided(t.Context(), missing, nil, arrivalLimit)
+			require.NoError(t, err)
+			assert.True(t, due)
+		})
+
+		t.Run("自分の run が一覧に無ければ決めない", func(t *testing.T) {
+			t.Parallel()
+			done, err := (&gate{runID: testRunID}).decided(t.Context(), verdict{}, nil, earliestSuccess)
+			require.NoError(t, err)
+			assert.False(t, done)
+		})
+
+		t.Run("緑は PR の状態を確かめてから決める", func(t *testing.T) {
+			t.Parallel()
+			g, _ := newTestGate(t, scenario{state: steady(openState())})
+			done, err := g.decided(t.Context(), verdict{}, []workflowRun{gateRun()}, earliestSuccess)
+			require.NoError(t, err)
+			assert.True(t, done)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("何も残っていないのに 60 分で決まらなければ落ちる", func(t *testing.T) {
+			t.Parallel()
+			_, err := (&gate{}).decided(t.Context(), verdict{}, nil, completionLimit)
+			require.ErrorIs(t, err, errNotFinished)
 		})
 	})
 }
@@ -236,7 +323,7 @@ func Test_gate_settledState(t *testing.T) {
 				return openState(change)
 			}
 			g, fake := newTestGate(t, scenario{state: state})
-			g.event = retargetEvent("parent")
+			g.event = retargetEvent()
 			got, err := g.settledState(t.Context())
 			require.NoError(t, err)
 			assert.Equal(t, []baseChange{change}, got.Timeline.Changes)
@@ -250,7 +337,7 @@ func Test_gate_settledState(t *testing.T) {
 		t.Run("5 分たっても出なければ種類を決めつけずに落ちる", func(t *testing.T) {
 			t.Parallel()
 			g, fake := newTestGate(t, scenario{state: steady(openState())})
-			g.event = retargetEvent("parent")
+			g.event = retargetEvent()
 			_, err := g.settledState(t.Context())
 			require.ErrorIs(t, err, errBaseChangeUnknown)
 			assert.Equal(t, arrivalLimit, fake.current.Sub(testStart))
@@ -275,19 +362,19 @@ func Test_gate_recorded(t *testing.T) {
 
 		t.Run("起動のもとになった付け替えが出ていれば true", func(t *testing.T) {
 			t.Parallel()
-			g := &gate{event: retargetEvent("parent")}
+			g := &gate{event: retargetEvent()}
 			assert.True(t, g.recorded(change("parent", mainLine, testStart.Add(-eventTolerance))))
 		})
 
 		t.Run("以前の同じ付け替えとは取り違えない", func(t *testing.T) {
 			t.Parallel()
-			g := &gate{event: retargetEvent("parent")}
+			g := &gate{event: retargetEvent()}
 			assert.False(t, g.recorded(change("parent", mainLine, testStart.Add(-eventTolerance-time.Second))))
 		})
 
 		t.Run("別の付け替えとは取り違えない", func(t *testing.T) {
 			t.Parallel()
-			g := &gate{event: retargetEvent("parent")}
+			g := &gate{event: retargetEvent()}
 			assert.False(t, g.recorded(change("other", mainLine, testStart)))
 			assert.False(t, g.recorded(change("parent", "other", testStart)))
 		})
@@ -303,6 +390,16 @@ func Test_gate_confirm(t *testing.T) {
 		t.Run("変わっていなければ確定する", func(t *testing.T) {
 			t.Parallel()
 			g, _ := newTestGate(t, scenario{state: steady(openState())})
+			settled, err := g.confirm(t.Context(), testStart)
+			require.NoError(t, err)
+			assert.True(t, settled)
+		})
+
+		t.Run("手動の付け替えと同じ秒に作られた gate は落とさない", func(t *testing.T) {
+			t.Parallel()
+			g, _ := newTestGate(t, scenario{state: steady(openState(
+				baseChange{Type: manualChange, CreatedAt: testStart},
+			))})
 			settled, err := g.confirm(t.Context(), testStart)
 			require.NoError(t, err)
 			assert.True(t, settled)
@@ -410,9 +507,10 @@ func Test_gate_judge(t *testing.T) {
 			assert.Len(t, got.failed, 1)
 		})
 
-		t.Run("cancelled は成功に数えない", func(t *testing.T) {
+		t.Run("取り消された検査は成功に数えない", func(t *testing.T) {
 			t.Parallel()
-			got := g.judge([]workflowRun{testRun("a.yaml", statusCompleted, "cancelled")}, openState())
+			cancelled := testRun("a.yaml", statusCompleted, "cancelled") //nolint:misspell // GitHub API の値
+			got := g.judge([]workflowRun{cancelled}, openState())
 			assert.Len(t, got.failed, 1)
 		})
 
@@ -451,18 +549,19 @@ func Test_gate_currentRuns(t *testing.T) {
 		t.Run("検査ごとに最新の run だけを残す", func(t *testing.T) {
 			t.Parallel()
 			newer := passed("a.yaml")
-			newer.RunNumber = 2
+			newer.RunNumber++
 			got := (&gate{event: testEvent()}).currentRuns([]workflowRun{passed("a.yaml"), newer}, openState())
 			require.Len(t, got, 1)
-			assert.Equal(t, int64(2), got[0].RunNumber)
+			assert.Equal(t, newer.RunNumber, got[0].RunNumber)
 		})
 
 		t.Run("同じ head の別の PR があればすべて残す", func(t *testing.T) {
 			t.Parallel()
 			newer := passed("a.yaml")
-			newer.RunNumber = 2
+			newer.RunNumber++
 			got := (&gate{event: testEvent(), shared: true}).currentRuns(
-				[]workflowRun{passed("a.yaml"), newer}, openState())
+				[]workflowRun{passed("a.yaml"), newer}, openState(),
+			)
 			assert.Len(t, got, 2)
 		})
 
@@ -477,7 +576,8 @@ func Test_gate_currentRuns(t *testing.T) {
 			otherRepo.HeadRepository.ID++
 			otherBranch.HeadBranch = "other"
 			assert.Empty(t, (&gate{event: testEvent()}).currentRuns(
-				[]workflowRun{otherRepo, otherBranch}, openState()))
+				[]workflowRun{otherRepo, otherBranch}, openState(),
+			))
 		})
 
 		t.Run("PR を作る前の run は数えない", func(t *testing.T) {
@@ -519,6 +619,19 @@ func Test_workflowRun_file(t *testing.T) {
 	})
 }
 
+func captureLog(t *testing.T) *bytes.Buffer {
+	t.Helper()
+	buffer := &bytes.Buffer{}
+	previous, flags := log.Writer(), log.Flags()
+	log.SetOutput(buffer)
+	log.SetFlags(0)
+	t.Cleanup(func() {
+		log.SetOutput(previous)
+		log.SetFlags(flags)
+	})
+	return buffer
+}
+
 func newTestReporter(t *testing.T) reporter {
 	t.Helper()
 	dir := t.TempDir()
@@ -535,21 +648,18 @@ func readReport(t *testing.T, path string) string {
 	return string(data)
 }
 
+//nolint:paralleltest // 標準ロガーを捕まえるため並列化できない
 func Test_reporter_released(t *testing.T) {
-	t.Parallel()
-
 	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
 		t.Run("待たなかった検査を名指しする", func(t *testing.T) {
-			t.Parallel()
 			r := newTestReporter(t)
+			logged := captureLog(t)
 			require.NoError(t, r.released([]string{"a.yaml"}))
+			assert.Contains(t, logged.String(), "::warning::a.yaml was not waited for")
 			assert.Contains(t, readReport(t, r.summary), "- `a.yaml`")
 		})
 
 		t.Run("無ければ何も書かない", func(t *testing.T) {
-			t.Parallel()
 			r := newTestReporter(t)
 			require.NoError(t, r.released(nil))
 			assert.Empty(t, readReport(t, r.summary))
@@ -557,29 +667,29 @@ func Test_reporter_released(t *testing.T) {
 	})
 }
 
+//nolint:paralleltest // 標準ロガーを捕まえるため並列化できない
 func Test_reporter_failure(t *testing.T) {
-	t.Parallel()
-
 	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
 		t.Run("原因を要約に書き同じエラーを返す", func(t *testing.T) {
-			t.Parallel()
 			r := newTestReporter(t)
 			require.ErrorIs(t, r.failure(errNotRemovable, selection{}), errNotRemovable)
 			assert.Contains(t, readReport(t, r.summary), errNotRemovable.Error())
 		})
+
+		t.Run("複数行の原因を 1 つの注釈にまとめる", func(t *testing.T) {
+			r := newTestReporter(t)
+			logged := captureLog(t)
+			require.ErrorIs(t, r.failure(problemsError{errNotRemovable, errSyntax}, selection{}), errSyntax)
+			assert.Equal(t, "::error::CI Gate could not decide: "+errNotRemovable.Error()+"%0A"+errSyntax.Error()+"\n",
+				logged.String())
+		})
 	})
 }
 
+//nolint:paralleltest // 標準ロガーを捕まえるため並列化できない
 func Test_reporter_verdict(t *testing.T) {
-	t.Parallel()
-
 	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
 		t.Run("何も残っていなければ成功する", func(t *testing.T) {
-			t.Parallel()
 			r := newTestReporter(t)
 			require.NoError(t, r.verdict(verdict{}, selection{}))
 			assert.Empty(t, readReport(t, r.summary))
@@ -587,15 +697,15 @@ func Test_reporter_verdict(t *testing.T) {
 	})
 
 	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
 		t.Run("未着と未完を分けて名指しする", func(t *testing.T) {
-			t.Parallel()
 			r := newTestReporter(t)
+			logged := captureLog(t)
 			err := r.verdict(verdict{
 				missing: []string{"a.yaml"}, unfinished: []workflowRun{testRun("b.yaml", "queued", "")},
 			}, selection{})
 			require.ErrorIs(t, err, errNotSucceeded)
+			assert.Equal(t, "::error::a.yaml should run for this change but no run was created\n"+
+				"::error::b.yaml has not finished: https://example.com/b.yaml\n", logged.String())
 			summary := readReport(t, r.summary)
 			assert.Contains(t, summary, "- `a.yaml`: 起動していません")
 			assert.Contains(t, summary, "- [`b.yaml`](https://example.com/b.yaml): 終わっていません")
@@ -603,10 +713,11 @@ func Test_reporter_verdict(t *testing.T) {
 		})
 
 		t.Run("失敗した run は後続の step へ渡す", func(t *testing.T) {
-			t.Parallel()
 			r := newTestReporter(t)
+			logged := captureLog(t)
 			err := r.verdict(verdict{failed: []workflowRun{testRun("a.yaml", statusCompleted, "failure")}}, selection{})
 			require.ErrorIs(t, err, errNotSucceeded)
+			assert.Equal(t, "::error::a.yaml concluded failure: https://example.com/a.yaml\n", logged.String())
 			assert.Contains(t, readReport(t, r.output), "failed_runs=")
 		})
 	})
@@ -622,7 +733,7 @@ func Test_reporter_failedRuns(t *testing.T) {
 			t.Parallel()
 			r := newTestReporter(t)
 			require.NoError(t, r.failedRuns([]workflowRun{testRun("a.yaml", statusCompleted, "failure")}))
-			assert.Equal(t, `failed_runs=[{"id":1,"run_attempt":1,"name":"a.yaml","status":"completed",`+
+			assert.Equal(t, `failed_runs=[{"id":11,"run_attempt":2,"name":"a.yaml","status":"completed",`+
 				`"conclusion":"failure","html_url":"https://example.com/a.yaml","path":".github/workflows/a.yaml"}]`+"\n",
 				readReport(t, r.output))
 		})
@@ -712,6 +823,15 @@ func Test_runGate(t *testing.T) {
 			getenv, c, _ := setup(t, scenario{runs: always(passed("go.yaml")), state: steady(openState())}, payload)
 			require.NoError(t, runGate(t.Context(), getenv, tree.run, c))
 		})
+
+		t.Run("印のある検査の workflow が消えていれば待たずに要約へ残す", func(t *testing.T) {
+			t.Parallel()
+			getenv, c, r := setup(t, scenario{runs: always(), state: steady(openState())}, payload)
+			removed := tree
+			removed.base, removed.merged, removed.workflows = goRemovable, docsOnly, nil
+			require.NoError(t, runGate(t.Context(), getenv, removed.run, c))
+			assert.Contains(t, readReport(t, r.summary), "- `go.yaml`")
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -722,6 +842,24 @@ func Test_runGate(t *testing.T) {
 			getenv, c, r := setup(t, scenario{runs: always(), state: steady(openState())}, payload)
 			require.ErrorIs(t, runGate(t.Context(), getenv, tree.run, c), errNotSucceeded)
 			assert.Contains(t, readReport(t, r.summary), "- `go.yaml`: 起動していません")
+		})
+
+		t.Run("宛先のブランチで決まる検査が起動していなければ落ちる", func(t *testing.T) {
+			t.Parallel()
+			getenv, c, _ := setup(t, scenario{runs: always(), state: steady(openState())}, payload)
+			targeted := tree
+			targeted.base = "[check.\"go.yaml\"]\nbranches = [\"" + mainLine + "\"]\n"
+			targeted.merged = targeted.base
+			require.ErrorIs(t, runGate(t.Context(), getenv, targeted.run, c), errNotSucceeded)
+		})
+
+		t.Run("待つ間に PR が変われば原因を要約に書く", func(t *testing.T) {
+			t.Parallel()
+			moved := openState()
+			moved.HeadSHA = otherSHA
+			getenv, c, r := setup(t, scenario{runs: always(passed("go.yaml")), state: steady(moved)}, payload)
+			require.ErrorIs(t, runGate(t.Context(), getenv, tree.run, c), errPullRequestMoved)
+			assert.Contains(t, readReport(t, r.summary), errPullRequestMoved.Error())
 		})
 
 		t.Run("走るべき検査を決められなければ落ちる", func(t *testing.T) {

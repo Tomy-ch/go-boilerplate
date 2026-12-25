@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -61,6 +63,37 @@ func (f fakeTree) run(_ context.Context, args ...string) (string, error) {
 	}
 }
 
+// mergedRepo は、base と PR の両方が進んだあとの merge commit を実際の git で作り、そのパスと PR の head を返します。
+func mergedRepo(t *testing.T) (string, string) {
+	t.Helper()
+	dir := newTestRepo(t, goOnly+docsOnly, map[string]string{"go.yaml": "", "docs.yaml": ""})
+	git := func(args ...string) string {
+		out, err := runGit(t.Context(), append([]string{"-C", dir}, args...)...)
+		require.NoError(t, err)
+		return strings.TrimSpace(out)
+	}
+	commit := func(name string) {
+		file := filepath.Join(dir, name)
+		require.NoError(t, os.MkdirAll(filepath.Dir(file), 0o750))
+		require.NoError(t, os.WriteFile(file, []byte(name), filePerm))
+		git("add", "--all")
+		git("commit", "--quiet", "--message", name)
+	}
+	git("init", "--quiet", "--initial-branch", "main")
+	git("config", "user.email", "pr-checks-test@example.com")
+	git("config", "user.name", "pr-checks-test")
+	git("config", "commit.gpgsign", "false")
+	commit("old.txt")
+	git("switch", "--quiet", "--create", "feature")
+	git("mv", "old.txt", "new.txt")
+	commit("空白 を含む.go")
+	head := git("rev-parse", "HEAD")
+	git("switch", "--quiet", "main")
+	commit("docs/base.md")
+	git("merge", "--quiet", "--no-ff", "--no-edit", "feature")
+	return dir, head
+}
+
 func Test_runGit(t *testing.T) {
 	t.Parallel()
 
@@ -100,6 +133,17 @@ func Test_selectChecks(t *testing.T) {
 				base: goOnly + docsOnly, merged: goOnly + docsOnly, workflows: []string{"go.yaml", "docs.yaml"},
 			}
 			got, err := selectChecks(t.Context(), tree.run, headSHA, mainLine)
+			require.NoError(t, err)
+			assert.Equal(t, selection{required: []string{"go.yaml"}, changedFiles: 2}, got)
+		})
+
+		t.Run("実際の merge commit では PR の側の変更だけを数える", func(t *testing.T) {
+			t.Parallel()
+			dir, head := mergedRepo(t)
+			git := func(ctx context.Context, args ...string) (string, error) {
+				return runGit(ctx, append([]string{"-C", dir}, args...)...)
+			}
+			got, err := selectChecks(t.Context(), git, head, mainLine)
 			require.NoError(t, err)
 			assert.Equal(t, selection{required: []string{"go.yaml"}, changedFiles: 2}, got)
 		})
@@ -163,6 +207,16 @@ func Test_selectChecks(t *testing.T) {
 			}
 			_, err := selectChecks(t.Context(), tree.run, headSHA, mainLine)
 			require.ErrorIs(t, err, errSyntax)
+		})
+
+		t.Run("消せない検査を消した PR でも変更の件数を返す", func(t *testing.T) {
+			t.Parallel()
+			tree := fakeTree{
+				secondParent: headSHA, files: []string{"main.go", "README.md"}, base: goOnly, merged: docsOnly,
+			}
+			got, err := selectChecks(t.Context(), tree.run, headSHA, mainLine)
+			require.ErrorIs(t, err, errNotRemovable)
+			assert.Equal(t, 2, got.changedFiles)
 		})
 
 		t.Run("merge commit の親を読めない", func(t *testing.T) {
@@ -362,6 +416,14 @@ func Test_prCheck_applies(t *testing.T) {
 				"[check.\"a.yaml\"]\nbranches = [\"production\"]\npaths = [\"**.go\"]\n").checks["a.yaml"]
 			assert.True(t, check.applies("production", []string{"main.go"}))
 			assert.False(t, check.applies(mainLine, []string{"main.go"}))
+			assert.False(t, check.applies("production", []string{"README.md"}))
+		})
+
+		t.Run("branches だけの宣言は変更にかかわらず宛先で決まる", func(t *testing.T) {
+			t.Parallel()
+			check := mustParse(t, "[check.\"a.yaml\"]\nbranches = [\"production\"]\n").checks["a.yaml"]
+			assert.True(t, check.applies("production", nil))
+			assert.False(t, check.applies(mainLine, nil))
 		})
 
 		t.Run("always は変更にかかわらず当たる", func(t *testing.T) {

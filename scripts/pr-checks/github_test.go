@@ -16,6 +16,8 @@ import (
 const (
 	testRepository = "owner/repo"
 	testToken      = "test-token"
+
+	errFakeNetwork checkError = "fake network failed"
 )
 
 var testStart = time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)
@@ -25,6 +27,10 @@ type fakeClock struct {
 	current time.Time
 	slept   []time.Duration
 }
+
+type refusingTransport struct{}
+
+func (refusingTransport) RoundTrip(*http.Request) (*http.Response, error) { return nil, errFakeNetwork }
 
 func (f *fakeClock) clock() clock {
 	return clock{
@@ -85,6 +91,19 @@ func Test_client_workflowRuns(t *testing.T) {
 			got, err := c.workflowRuns(t.Context(), headSHA)
 			require.NoError(t, err)
 			assert.Len(t, got, 1)
+		})
+
+		t.Run("GitHub が返す項目名で読む", func(t *testing.T) {
+			t.Parallel()
+			c, _ := newTestClient(t, pullsHandler(`{"workflow_runs":[{"id":11,"run_number":3,"run_attempt":2,
+				"name":"Go","path":".github/workflows/go.yaml","status":"completed","conclusion":"success",
+				"html_url":"https://example.com/go.yaml","head_branch":"feature",
+				"created_at":"2026-01-01T00:00:00Z","head_repository":{"id":42}}]}`))
+			want := passed("go.yaml")
+			want.Name = "Go"
+			got, err := c.workflowRuns(t.Context(), headSHA)
+			require.NoError(t, err)
+			assert.Equal(t, []workflowRun{want}, got)
 		})
 
 		t.Run("1 ページちょうどの件数を取りこぼさない", func(t *testing.T) {
@@ -182,6 +201,13 @@ func Test_client_pullRequest(t *testing.T) {
 			t.Parallel()
 			c, _ := newTestClient(t, func(w http.ResponseWriter, r *http.Request) {
 				assert.Equal(t, http.MethodPost, r.Method)
+				var sent struct {
+					Variables map[string]any `json:"variables"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&sent); err != nil {
+					panic(err)
+				}
+				assert.Equal(t, map[string]any{"owner": "owner", "name": "repo", "number": 7.0}, sent.Variables)
 				_, _ = fmt.Fprint(w, `{"data":{"repository":{"pullRequest":{"headRefOid":"`+headSHA+`",
 					"createdAt":"2026-01-01T00:00:00Z","timelineItems":{"nodes":[
 					{"__typename":"BaseRefChangedEvent","createdAt":"2026-01-01T00:01:00Z","from":"a","to":"b"},
@@ -252,6 +278,16 @@ func Test_client_call(t *testing.T) {
 			require.NoError(t, c.call(t.Context(), http.MethodGet, c.apiURL, nil, &got))
 			assert.Equal(t, 1, got["value"])
 			assert.Equal(t, []time.Duration{retryDelay, retryDelay}, fake.slept)
+		})
+
+		t.Run("成功した応答が求める待ち時間も守る", func(t *testing.T) {
+			t.Parallel()
+			c, fake := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Retry-After", "5")
+				writeJSON(w, map[string]int{"value": 1})
+			})
+			require.NoError(t, c.call(t.Context(), http.MethodGet, c.apiURL, nil, &struct{}{}))
+			assert.Equal(t, []time.Duration{5 * time.Second}, fake.slept)
 		})
 	})
 
@@ -362,12 +398,6 @@ func Test_client_attempt(t *testing.T) {
 	})
 }
 
-const errFakeNetwork checkError = "fake network failed"
-
-type refusingTransport struct{}
-
-func (refusingTransport) RoundTrip(*http.Request) (*http.Response, error) { return nil, errFakeNetwork }
-
 func Test_client_requiredWait(t *testing.T) {
 	t.Parallel()
 
@@ -375,8 +405,8 @@ func Test_client_requiredWait(t *testing.T) {
 	c := &client{clock: (&fakeClock{current: testStart}).clock()}
 	headers := func(remaining, resetAt string) http.Header {
 		h := http.Header{}
-		h.Set("X-RateLimit-Remaining", remaining)
-		h.Set("X-RateLimit-Reset", resetAt)
+		h.Set("X-Ratelimit-Remaining", remaining)
+		h.Set("X-Ratelimit-Reset", resetAt)
 		return h
 	}
 

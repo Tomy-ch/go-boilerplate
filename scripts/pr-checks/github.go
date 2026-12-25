@@ -53,22 +53,22 @@ type client struct {
 
 type workflowRun struct {
 	ID             int64     `json:"id"`
-	RunNumber      int64     `json:"run_number"`
-	RunAttempt     int       `json:"run_attempt"`
+	RunNumber      int64     `json:"run_number"`  //nolint:tagliatelle // GitHub API の項目名
+	RunAttempt     int       `json:"run_attempt"` //nolint:tagliatelle // GitHub API の項目名
 	Name           string    `json:"name"`
 	Path           string    `json:"path"`
 	Status         string    `json:"status"`
 	Conclusion     string    `json:"conclusion"`
-	HTMLURL        string    `json:"html_url"`
-	HeadBranch     string    `json:"head_branch"`
-	CreatedAt      time.Time `json:"created_at"`
+	HTMLURL        string    `json:"html_url"`    //nolint:tagliatelle // GitHub API の項目名
+	HeadBranch     string    `json:"head_branch"` //nolint:tagliatelle // GitHub API の項目名
+	CreatedAt      time.Time `json:"created_at"`  //nolint:tagliatelle // GitHub API の項目名
 	HeadRepository struct {
 		ID int64 `json:"id"`
-	} `json:"head_repository"`
+	} `json:"head_repository"` //nolint:tagliatelle // GitHub API の項目名
 }
 
 type baseChange struct {
-	Type      string    `json:"__typename"`
+	Type      string    `json:"__typename"` //nolint:tagliatelle // GitHub API の項目名
 	CreatedAt time.Time `json:"createdAt"`
 	From      string    `json:"from"`
 	To        string    `json:"to"`
@@ -90,7 +90,7 @@ func (c *client) workflowRuns(ctx context.Context, headSHA string) ([]workflowRu
 			"per_page": {strconv.Itoa(pageSize)}, "page": {strconv.Itoa(page)},
 		}
 		var body struct {
-			Runs []workflowRun `json:"workflow_runs"`
+			Runs []workflowRun `json:"workflow_runs"` //nolint:tagliatelle // GitHub API の項目名
 		}
 		endpoint := c.apiURL + "/repos/" + c.repository + "/actions/runs?" + query.Encode()
 		if err := c.call(ctx, http.MethodGet, endpoint, nil, &body); err != nil {
@@ -216,11 +216,11 @@ func (c *client) requiredWait(header http.Header) time.Duration {
 	if seconds, err := strconv.Atoi(header.Get("Retry-After")); err == nil {
 		return time.Duration(seconds) * time.Second
 	}
-	remaining, err := strconv.Atoi(header.Get("X-RateLimit-Remaining"))
+	remaining, err := strconv.Atoi(header.Get("X-Ratelimit-Remaining"))
 	if err != nil || remaining >= rateLimitReserve {
 		return 0
 	}
-	reset, err := strconv.ParseInt(header.Get("X-RateLimit-Reset"), 10, 64)
+	reset, err := strconv.ParseInt(header.Get("X-Ratelimit-Reset"), 10, 64)
 	if err != nil {
 		return 0
 	}
