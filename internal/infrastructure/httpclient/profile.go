@@ -31,6 +31,9 @@ const (
 // ErrDuplicateProfile は、同一 Downstream の Profile が重複登録されたことを示すエラーです。
 var ErrDuplicateProfile = xerrors.New("duplicate httpclient profile for downstream")
 
+// ErrInvalidBreakerConfig は、BreakerConfig の値が範囲外であることを示すエラーです。
+var ErrInvalidBreakerConfig = xerrors.New("invalid httpclient breaker config")
+
 // Profile は、Downstream ごとの resilient な振る舞いの設定です（infra 内部・port に漏らしません）。
 type Profile struct {
 	fixedURL  string
@@ -62,10 +65,9 @@ type Profile struct {
 
 // BreakerConfig は、circuit breaker の設定です。
 type BreakerConfig struct {
-	// FailureThreshold は、open に倒す失敗率の境界です（0.0〜1.0）。失敗率がこの値を超えたときだけ open にするため、
-	// 1.0 では open になりません。
+	// FailureThreshold は、open に倒す失敗率です（0 より大きく 1.0 以下）。失敗率がこの値以上で open にします。
 	FailureThreshold float64
-	// MinRequests は、失敗率を評価する直近の試行の件数です。この件数がそろうまで open になりません（1 未満は 1 として扱います）。
+	// MinRequests は、失敗率を評価する直近の試行の件数です。この件数がそろうまで open になりません（1 以上）。
 	MinRequests int
 	// OpenDuration は、open から half-open へ遷移するまでの待機時間です。
 	OpenDuration time.Duration
@@ -115,6 +117,7 @@ func DefaultProfile() Profile {
 }
 
 // NewRegistry は、profiles を保持する Registry を生成します。未登録キーは DefaultProfile に fallback します。
+// BreakerConfig の範囲は検査しません（検査するのは NewRegistryFromProfiles）。
 func NewRegistry(profiles map[Downstream]Profile) Registry {
 	return &staticRegistry{
 		profiles: profiles,
@@ -125,11 +128,15 @@ func NewRegistry(profiles map[Downstream]Profile) Registry {
 // NewRegistryFromProfiles は、各 gateway が寄与した DownstreamProfile 群から Registry を生成します。
 // 未登録の Downstream には DefaultProfile が適用されます。
 // 同一 Name が重複した場合は、silent な last-wins 上書きを避けるためエラーを返します。
+// Breaker の FailureThreshold / MinRequests が範囲外の Profile があるときもエラーを返します。
 func NewRegistryFromProfiles(profiles []DownstreamProfile) (Registry, error) {
 	m := make(map[Downstream]Profile, len(profiles))
 	for _, p := range profiles {
 		if _, dup := m[p.Name]; dup {
 			return nil, xerrors.Wrap(ErrDuplicateProfile, fmt.Sprintf("%q", p.Name))
+		}
+		if err := p.Profile.Breaker.validate(); err != nil {
+			return nil, xerrors.Wrap(err, fmt.Sprintf("%q", p.Name))
 		}
 		m[p.Name] = p.Profile
 	}
@@ -160,6 +167,17 @@ func (p Profile) WithFixedAuthority(endpoint, authority string) Profile {
 	p.fixedURL = endpoint
 	p.authority = authority
 	return p
+}
+
+func (c BreakerConfig) validate() error {
+	thresholdInRange := c.FailureThreshold > 0 && c.FailureThreshold <= 1
+	if !thresholdInRange {
+		return xerrors.Wrap(ErrInvalidBreakerConfig, fmt.Sprintf("FailureThreshold must be in (0, 1]: %v", c.FailureThreshold))
+	}
+	if c.MinRequests < 1 {
+		return xerrors.Wrap(ErrInvalidBreakerConfig, fmt.Sprintf("MinRequests must be at least 1: %d", c.MinRequests))
+	}
+	return nil
 }
 
 // Profile は、d に対応する Profile を返します。未登録なら fallback を返します。

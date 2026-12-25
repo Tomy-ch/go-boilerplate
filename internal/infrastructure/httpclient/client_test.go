@@ -746,7 +746,7 @@ func Test_client_Do_BreakerAfterHealthyPeriod(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("成功が続いた後でも既定の設定では連続失敗11件でopenし以降はサーバへ到達しない", func(t *testing.T) {
+		t.Run("成功が続いた後でも既定の設定では連続失敗10件でopenし以降はサーバへ到達しない", func(t *testing.T) {
 			t.Parallel()
 
 			var hits, failing atomic.Int32
@@ -764,7 +764,7 @@ func Test_client_Do_BreakerAfterHealthyPeriod(t *testing.T) {
 			client := newClient(t, httpclient.NewRegistry(map[httpclient.Downstream]httpclient.Profile{"brk": profile}))
 			req := httpclient.NewRequest(httpclient.MethodGet(), "brk", srv.URL)
 
-			const successes, failuresToOpen = 100, 11
+			const successes, failuresToOpen = 100, 10
 			for range successes {
 				_, err := client.Do(context.Background(), req)
 				require.NoError(t, err)

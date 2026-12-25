@@ -114,7 +114,7 @@ func (b *breaker) currentState() breakerState {
 }
 
 func (b *breaker) shouldOpen() bool {
-	return b.window.full() && b.window.failureRate() > b.config.FailureThreshold
+	return b.window.full() && b.window.failureRate() >= b.config.FailureThreshold
 }
 
 func (b *breaker) toOpen(now time.Time) {

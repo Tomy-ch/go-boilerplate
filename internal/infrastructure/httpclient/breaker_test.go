@@ -44,7 +44,7 @@ func Test_breaker_allow_record(t *testing.T) {
 			assert.True(t, allowed)
 		})
 
-		t.Run("MinRequests件がそろい失敗率が閾値を超えるとopenに倒れfail-fastする", func(t *testing.T) {
+		t.Run("MinRequests以上かつ失敗率が閾値以上でopenに倒れfail-fastする", func(t *testing.T) {
 			t.Parallel()
 
 			b := newBreaker(testBreakerConfig())
@@ -265,7 +265,7 @@ func Test_breaker_record(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("closedの成功失敗を集計し閾値を超えるとopenへ倒す", func(t *testing.T) {
+		t.Run("closedの成功失敗を集計し閾値到達でopenへ倒す", func(t *testing.T) {
 			t.Parallel()
 
 			b := newBreaker(testBreakerConfig()) // MinRequests=4, FailureThreshold=0.5
@@ -339,12 +339,12 @@ func Test_breaker_shouldOpen(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("失敗率が閾値ちょうど_2失敗2成功_0.5_ではclosedのままで次に超えるとopenする", func(t *testing.T) {
+		t.Run("失敗率が閾値ちょうど_2失敗2成功_0.5_でopenする", func(t *testing.T) {
 			t.Parallel()
 
 			b := newBreaker(testBreakerConfig()) // MinRequests=4, FailureThreshold=0.5
-			recordOutcomes(b, 0, 2)
-			recordOutcomes(b, 2, 0)
+			recordOutcomes(b, 0, 3)
+			recordOutcomes(b, 1, 0)
 			require.Equal(t, breakerClosed, b.currentState())
 
 			recordOutcomes(b, 1, 0)
@@ -352,19 +352,23 @@ func Test_breaker_shouldOpen(t *testing.T) {
 			assert.Equal(t, breakerOpen, b.currentState())
 		})
 
-		t.Run("閾値1.0では全件失敗してもopenしない", func(t *testing.T) {
+		t.Run("閾値1.0では19/20の失敗でclosedのまま20/20でopenする", func(t *testing.T) {
 			t.Parallel()
 
-			config := testBreakerConfig()
+			config := DefaultProfile().Breaker // MinRequests=20
 			config.FailureThreshold = 1
 			b := newBreaker(config)
-			recordOutcomes(b, 100, 0)
+			recordOutcomes(b, 0, 1)
+			recordOutcomes(b, 19, 0)
+			require.Equal(t, breakerClosed, b.currentState())
 
-			assert.Equal(t, breakerClosed, b.currentState())
+			recordOutcomes(b, 1, 0)
+
+			assert.Equal(t, breakerOpen, b.currentState())
 		})
 
 		for _, tc := range []struct{ successes, failuresToOpen int }{
-			{0, 20}, {1, 19}, {10, 11}, {19, 11}, {20, 11}, {100, 11}, {1000, 11}, {10000, 11},
+			{0, 20}, {1, 19}, {10, 10}, {19, 10}, {20, 10}, {100, 10}, {1000, 10}, {10000, 10},
 		} {
 			t.Run(fmt.Sprintf("既定の設定では成功%d件の後の連続失敗%d件目でopenする", tc.successes, tc.failuresToOpen), func(t *testing.T) {
 				t.Parallel()
@@ -383,9 +387,11 @@ func Test_breaker_shouldOpen(t *testing.T) {
 		t.Run("窓から外れた古い失敗は失敗率に数えない", func(t *testing.T) {
 			t.Parallel()
 
-			b := newBreaker(testBreakerConfig()) // MinRequests=4
-			recordOutcomes(b, 2, 2)              // 累積なら次の 2 件で 4/6 になり open する
-			recordOutcomes(b, 2, 0)
+			config := testBreakerConfig() // MinRequests=4
+			config.FailureThreshold = 0.3
+			b := newBreaker(config)
+			recordOutcomes(b, 1, 3)
+			recordOutcomes(b, 1, 0) // 累積なら 2/5 で open する
 
 			assert.Equal(t, breakerClosed, b.currentState())
 		})
