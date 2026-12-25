@@ -174,34 +174,14 @@ Keyword search fails on exactly the questions this section opened with — a gov
 for its concern, a caller that shares no vocabulary with the callee. Graphify indexes **structure**,
 so it reaches what text search cannot. Use it; do not merely guard against it.
 
-Two commands pay off here (measured on this repository in `.claude/README.md`, not inherited from
-upstream's claims — read that section before reaching for anything else):
+**Follow `.claude/skills/graphify-code/SKILL.md` for how to ask it.** It owns choosing the graph,
+checking the build and the freshness, which command answers which question, and how a result
+misleads. Ask it for the callers behind any "only X does this" claim.
 
-```bash
-# Impact radius / callers — the answer to any "only X does this" claim.
-# Takes a node id, so go through the wrapper: it resolves the symbol name and lists candidates.
-node .claude/scripts/graph-affected.ts <symbol> --depth 2
+Two rules belong to this skill, because they decide what the answer may say:
 
-# Structural lookup. The default budget (~2000 tokens) truncates on a repo this size and says so —
-# raise it, or read the truncation warning, because the answer may be in the cut part.
-GRAPHIFY="${XDG_CACHE_HOME:-$HOME/.cache}/go-boilerplate/graphify/bin/graphify"
-"$GRAPHIFY" query "<question>" --budget 8000
-```
-
-`affected` is the paying command: reverse traversal returns each call site with a relation label and
-`file:line`, which is precisely the exhaustive-search evidence a scope claim needs. Ignore
-`god-nodes` — it ranks by edge count, and this repo's 1:1 test-mapping rule puts test scaffolding
-above production code, so it answers a question nobody asked.
-
-Then the guardrails, which do not shrink any of the above:
-
-- **A node, an edge, or a generated summary is never the evidence.** It is how you reached the file;
-  open that file and cite it. A graph answer that was not confirmed in source stays Interpretation.
-- **State freshness whenever you used it.** Compare the `Built from commit:` line in
-  `graphify-out/GRAPH_REPORT.md` against `git rev-parse HEAD`, and say which commit the graph is at.
-  For a question about uncommitted work the graph is blind — rebuild
-  (`make graphify-update`, which runs the pinned build) or use `grep`, which for a
-  small diff is the cheaper of the two.
+- **A graph result that was not confirmed in source stays Interpretation.** Open the file it points
+  at and cite that. State the freshness it reported whenever you used it.
 - **Its absence is normal.** It is gitignored and installed per machine, so fall back to index
   reading, search, `git log`, and direct reading — and record the frontier accordingly, because a
   structural sweep you could not run is part of what was left uncovered.
