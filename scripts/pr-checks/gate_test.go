@@ -523,7 +523,6 @@ func Test_gate_confirm(t *testing.T) {
 			c, _ := newTestClient(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNotFound) })
 			require.ErrorIs(t, (&gate{client: c, event: testEvent()}).confirm(t.Context(), testStart), errAPI)
 		})
-
 	})
 }
 
