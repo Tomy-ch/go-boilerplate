@@ -340,7 +340,7 @@ exit code passes through, and a failure names the log in one line so you read on
 This is the default, not a judgment call about which targets look noisy — a command's output is
 otherwise read into your context in full, and a *failing* command is excerpted with no file to
 recover the rest, which cuts exactly the diagnosis you ran it for. **The exceptions are a closed
-list**: targets whose output is itself the answer (`help`, `load-status`, `base-branch`), and
+list**: targets whose output is itself the answer (`help`, `load-status`, `base-branch`, `graphify-query`), and
 targets that never return, where buffering would hang the caller (`serve`, `worker`,
 `outbox-relay`). Convention and `make clean-ai-logs`: `.makefiles/README.md`.
 
@@ -389,7 +389,7 @@ named for the concern it owns rather than for the words in your question.
 ```bash
 GRAPHIFY="${XDG_CACHE_HOME:-$HOME/.cache}/go-boilerplate/graphify/bin/graphify"   # 固定版。bootstrap が作る venv
 node .claude/scripts/graph-affected.ts <symbol> --depth 2   # 影響範囲・呼び出し元の逆引き
-"$GRAPHIFY" query "<question>" --budget 8000
+make graphify-query Q="<question>"        # 固定版で問う。鮮度は stderr
 "$GRAPHIFY" path "<A>" "<B>"      # 2 ノード間の最短経路
 "$GRAPHIFY" explain "<node>"      # ノードと隣接の平易な説明
 make graphify-update              # グラフを現在のコードへ更新（コンテナ内、固定版）

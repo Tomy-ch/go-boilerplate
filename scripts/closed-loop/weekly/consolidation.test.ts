@@ -12,8 +12,8 @@ import { consolidationStatus, runConsolidation } from "./consolidation";
 
 const repository = "https://github.com/example/feedback";
 const concerns = [
-  { title: "タイムアウト", body: "上限を確認する", sources: [7] },
-  { title: "進捗表示", body: "処理状況を表示する", sources: [7] },
+  { title: "タイムアウト", body: "上限を確認する", sources: [7], kinds: ["tooling" as const] },
+  { title: "進捗表示", body: "処理状況を表示する", sources: [7], kinds: ["skill" as const, "ci" as const] },
 ];
 
 function fakeGitHub() {
@@ -41,7 +41,7 @@ const claudeInput = () => path.join(directory, "claude-input");
 const ghCalls = () => readFileSync(path.join(directory, "gh-calls"), "utf8").trim().split("\n");
 
 function weeklyCommand(args: string[], destinations?: object[][], feedback: object[][] | "failed" = [[]],
-  origin = "https://github.com/example/feedback.git") {
+  origin = "https://github.com/example/feedback.git", pulls: [number, string, string | null][] | "failed" = [], claudeOutput = "") {
   const calls = path.join(directory, "gh-calls");
   const feedbackFile = path.join(directory, "feedback.json");
   writeFileSync(feedbackFile, JSON.stringify(feedback === "failed" ? [[]] : feedback));
@@ -50,14 +50,23 @@ printf '%s %s\\n' "$1" "$2" >> "$FAKE_GH_CALLS"
 case "$1 $2" in
   'repo view') test "$3" = 'github.com/example/feedback' && printf '%s\\n' '{"url":"https://github.com/example/feedback"}' ;;
   'api --hostname')
-    test "$3 $4 $5" = 'github.com --paginate --slurp' || exit 1
-    case "$6" in
-      'repos/example/feedback/issues?state=all&labels=feedback&sort=created&direction=asc&per_page=100')
+    test "$3 $4" = 'github.com --paginate' || exit 1
+    case "$5 $6 $7" in
+      '--slurp repos/example/feedback/issues?state=all&labels=feedback&sort=created&direction=asc&per_page=100 ')
         cat "$FAKE_GH_FEEDBACK"
         if [ "$FAKE_GH_FAILED" = yes ]; then echo 'page failed' >&2; exit 1; fi
         ;;
-      *) test -n "$FAKE_GH_DESTINATIONS" && printf '%s\\n' "$FAKE_GH_DESTINATIONS" ;;
+      '--jq '*' repos/example/feedback/pulls?state=all&per_page=100')
+        if [ "$FAKE_GH_PULLS" = failed ]; then echo 'pulls failed' >&2; exit 1; fi
+        printf '%s\\n' "$FAKE_GH_PULLS"
+        ;;
+      '--slurp '*) test -n "$FAKE_GH_DESTINATIONS" && printf '%s\\n' "$FAKE_GH_DESTINATIONS" ;;
+      *) exit 1 ;;
     esac
+    ;;
+  'issue create')
+    shift 8
+    test "$*" = '--label feedback-integration --label feedback/skill' && printf '%s\\n' 'https://github.com/example/feedback/issues/900'
     ;;
   'issue view') test "$3 $4 $5" = '--repo github.com/example/feedback 7' && printf '%s\\n' '{"state":"OPEN","comments":[]}' ;;
   'issue comment') test "$3 $4 $5 $6" = '--repo github.com/example/feedback 7 --body' ;;
@@ -75,7 +84,7 @@ esac
 `, { mode: 0o700 });
   writeFileSync(path.join(directory, "claude"), `#!/bin/sh
 cat > "$FAKE_CLAUDE_INPUT"
-exit 1
+test -n "$FAKE_CLAUDE_OUTPUT" && printf '%s\\n' "$FAKE_CLAUDE_OUTPUT"
 `, { mode: 0o700 });
   const entry = fileURLToPath(new URL("./index.ts", import.meta.url));
   const output = execFileSync(process.execPath, ["--import", import.meta.resolve("tsx"), entry, ...args], {
@@ -87,11 +96,13 @@ exit 1
       FAKE_GH_CALLS: calls,
       FAKE_GH_DESTINATIONS: JSON.stringify(destinations ?? []),
       FAKE_GH_FEEDBACK: feedbackFile,
+      FAKE_GH_PULLS: pulls === "failed" ? pulls : pulls.map((pull) => JSON.stringify(pull)).join("\n"),
       FAKE_GH_FAILED: feedback === "failed" ? "yes" : "no",
       FAKE_GIT_DIR: directory,
       FAKE_GIT_ORIGIN: origin,
       FAKE_REPO_ROOT: realpathSync(fileURLToPath(new URL("../../..", import.meta.url))),
       FAKE_CLAUDE_INPUT: claudeInput(),
+      FAKE_CLAUDE_OUTPUT: claudeOutput,
     },
   });
   return { output, calls: ghCalls() };
@@ -125,6 +136,14 @@ describe("runConsolidation", () => {
       expect(source.comments[0]).toContain("#101");
       expect(github.commentSource.mock.invocationCallOrder[0]).toBeLessThan(github.closeSource.mock.invocationCallOrder[0]);
       expect(source.closed).toBe(true);
+    });
+
+    it("関心の分類を渡して統合先を作る", () => {
+      const { github } = fakeGitHub();
+
+      runConsolidation(directory, repository, github, () => concerns);
+
+      expect(github.createDestination.mock.calls.map((call: unknown[]) => call[2])).toEqual([["tooling"], ["skill", "ci"]]);
     });
 
     it("作成直後に応答を失った統合先を再利用し、残りの統合先が揃うまで元 Issue は閉じない", () => {
@@ -381,6 +400,23 @@ describe("runConsolidation", () => {
       expect(readdirSync(directory)).toEqual([]);
     });
 
+    it("分類を持たない版が保存した途中の計画からは、統合先を作らない", () => {
+      const { github } = fakeGitHub();
+      github.createDestination.mockImplementationOnce(() => { throw new Error("応答が失われた"); });
+      runConsolidation(directory, repository, github, () => [concerns[0]]);
+      const file = path.join(directory, "consolidation-v1.json");
+      const plan = JSON.parse(readFileSync(file, "utf8"));
+      delete plan.destinations[0].concern.kinds;
+      plan.destinations[0].progress = { stage: "pending" };
+      writeFileSync(file, JSON.stringify(plan));
+
+      const { blocked } = runConsolidation(directory, repository, github, () => concerns);
+
+      expect(blocked[0]).toContain("保存済みの計画に分類がありません");
+      expect(github.createDestination).toHaveBeenCalledTimes(1);
+      expect(github.closeSource).not.toHaveBeenCalled();
+    });
+
     it("別リポジトリで保存済みの計画を実行できない", () => {
       const { github } = fakeGitHub();
       runConsolidation(directory, repository, github, () => concerns);
@@ -456,6 +492,7 @@ describe("consolidationStatus", () => {
         title: "feedback",
         body: renderObservation({ windowId: "w" + number, client: "claude", phases: [] }),
         created_at: number === 7 ? "2026-01-01T00:00:00Z" : "2026-01-20T00:00:00Z",
+        state: number === 7 ? "closed" : "open",
         closed_at: number === 7 ? "2026-01-02T00:00:00Z" : null,
         state_reason: number === 7 ? "duplicate" : null,
         labels: [{ name: "feedback/skill" }],
@@ -475,7 +512,8 @@ describe("consolidationStatus", () => {
       ], feedback);
       expect(JSON.parse(output)).toMatchObject({
         issues: 1,
-        reevaluations: [{ key: "skill", landedIssue: 100, recurred: [8], due: true }],
+        closures: { completed: 1, incomparable: [], otherwise: { duplicate: 2 }, unparsed: 0 },
+        reevaluations: [{ key: "skill", landedIssue: 100, recurred: [], recurredLater: [8], due: true }],
       });
       expect(calls).toEqual(["repo view", "api --hostname", "api --hostname"]);
     });
@@ -505,7 +543,9 @@ describe("consolidationStatus", () => {
 
     it("統合は201件目の開いた Issue も材料にする", () => {
       const issue = (number: number, closed_at: string | null) => ({
-        number, title: "feedback", closed_at, created_at: "2026-01-01T00:00:00Z", state_reason: null, labels: [],
+        number, title: "feedback", closed_at, created_at: "2026-01-01T00:00:00Z",
+        state: closed_at === null ? "open" : "closed", state_reason: null,
+        labels: [{ name: "feedback/skill" }],
         body: renderBody({ windowId: `w${number}`, client: "claude", phases: [] }, { [IMPROVEMENT_SECTION]: "手順を直す" }),
       });
       const rows = Array.from({ length: 200 }, (_, index) => issue(index + 1, "2026-01-02T00:00:00Z"));
@@ -513,6 +553,100 @@ describe("consolidationStatus", () => {
       expect(() => weeklyCommand(["--consolidate"], [[]], [rows.slice(0, 100), rows.slice(100), [issue(201, null)]])).toThrow();
 
       expect(readFileSync(claudeInput(), "utf8").match(/^## Feedback #\d+$/gm)).toEqual(["## Feedback #201"]);
+    });
+
+    it("関心の分類を統合 Issue のラベルに付ける", () => {
+      const row = {
+        number: 7, title: "feedback", closed_at: null, created_at: "2026-01-01T00:00:00Z", state: "open", state_reason: null,
+        labels: [{ name: "feedback/skill" }],
+        body: renderBody({ windowId: "w7", client: "claude", phases: [] }, { [IMPROVEMENT_SECTION]: "手順を直す" }),
+      };
+
+      const { calls } = weeklyCommand(["--consolidate"], [[]], [[row]], undefined, [],
+        "## 手順\nsources: 7\nkinds: skill\n手順を直す");
+
+      expect(calls).toEqual([
+        "repo view", "api --hostname", "api --hostname", "issue create", "issue view", "issue comment", "issue close",
+      ]);
+    });
+
+    it("分類の無い観測は、統合の材料にせず開いたまま残す", () => {
+      const row = {
+        number: 5, title: "feedback", closed_at: null, created_at: "2026-01-01T00:00:00Z", state: "open", state_reason: null, labels: [],
+        body: renderBody({ windowId: "w5", client: "claude", phases: [] }, { [IMPROVEMENT_SECTION]: "手順を直す" }),
+      };
+
+      const { output, calls } = weeklyCommand(["--consolidate"], [[]], [[row]]);
+
+      expect(output).toContain("分類が無いので開いたまま残す 1 件 #5");
+      expect(output).toContain("新しい統合先がありません");
+      expect(readdirSync(directory)).not.toContain("claude-input");
+      expect(calls).toEqual(["repo view", "api --hostname"]);
+    });
+
+    it("merge 待ちを、窓の PR の GitHub の時刻から出す", () => {
+      const row = (number: number, pr: number | undefined) => ({
+        number, title: "feedback", created_at: "2026-01-20T00:00:00Z", state: "open", closed_at: null, state_reason: null, labels: [],
+        body: renderObservation({
+          windowId: `w${number}`, client: "claude", pr,
+          phases: [{ from: "openedAt", to: "prOpenedAt", sec: 600 }, { from: "prOpenedAt", to: "mergedAt", sec: 60 }],
+        }),
+      });
+      const { output } = weeklyCommand(["--from", "2026-01-19", "--to", "2026-01-25"], [[]],
+        [[row(1, 11), row(2, 12), row(3, 13), row(4, undefined)]], undefined,
+        [[11, "2026-01-20T00:00:00Z", "2026-01-20T01:00:00Z"], [12, "2026-01-20T00:00:00Z", null]]);
+
+      expect(output).toContain("待ち時間が実装時間を上回る窓: #1\n");
+      expect(output.match(/^ {2}#\d .* 待ち.*$/gm)?.map((line) => line.replace(/^ {2}(#\d).* (待ち.*)$/, "$1 $2")))
+        .toEqual(["#1 待ち60分", "#2 待ち—", "#3 待ち—", "#4 待ち—"]);
+    });
+
+    it("PR の時刻を読めなければ、ほかの集計は出し、待ちは読めなかったと示す", () => {
+      const row = {
+        number: 1, title: "feedback", created_at: "2026-01-20T00:00:00Z", state: "open", closed_at: null, state_reason: null, labels: [],
+        body: renderObservation({ windowId: "w1", client: "claude", pr: 11, phases: [] }),
+      };
+      const read = (...args: string[]) =>
+        weeklyCommand(["--from", "2026-01-19", "--to", "2026-01-25", ...args], [[]], [[row]], undefined, "failed").output;
+
+      expect(read()).toContain("PR の時刻を読めなかったので、merge 待ちは分からない");
+      expect(read()).toMatch(/^ {2}#1 .* 待ち読めず$/m);
+      expect(JSON.parse(read("--json"))).toMatchObject({ issues: 1, pullRequestsUnreadable: true, waitDominated: null });
+    });
+
+    it("解析できない閉じた Issue を、内訳とは別に数える", () => {
+      const row = {
+        number: 9, title: "feedback", body: "手書き", created_at: "2026-01-01T00:00:00Z",
+        state: "closed", closed_at: "2026-01-02T00:00:00Z", state_reason: "completed", labels: [],
+      };
+      const { output } = weeklyCommand(["--from", "2026-01-19", "--to", "2026-01-25"], [[]], [[row]]);
+
+      expect(output).toContain("  完了 0 件\n");
+      expect(output).toContain("解析できず、上の内訳に入れていない 1 件");
+    });
+
+    it.each(["観測", "統合"])("閉じた理由の無い%sの Issue があれば集計を失敗させる", (side) => {
+      const row = {
+        number: 9, title: "feedback", body: "", created_at: "2026-01-01T00:00:00Z",
+        state: "closed", closed_at: "2026-01-02T00:00:00Z", state_reason: null, labels: [],
+      };
+      expect(() => weeklyCommand(["--json"], [side === "統合" ? [row] : []], [side === "観測" ? [row] : []]))
+        .toThrow("閉じた理由の無い Issue があります: #9");
+    });
+
+    it("期間の途中は判定できないと示し、改善案は最初の行にだけ出す", () => {
+      const row = (number: number, created_at: string, closed_at: string | null) => ({
+        number, title: "feedback", created_at, state: closed_at === null ? "open" : "closed", closed_at,
+        state_reason: closed_at === null ? null : "completed", labels: [{ name: "feedback/skill" }, { name: "feedback/ci" }],
+        body: renderBody({ windowId: `w${number}`, client: "claude", phases: [] }, { [IMPROVEMENT_SECTION]: "手順を直す" }),
+      });
+      const { output } = weeklyCommand(["--from", "2026-01-19", "--to", "2026-01-25"], [[]],
+        [[row(1, "2026-01-02T00:00:00Z", "2026-01-15T00:00:00Z"), row(2, "2026-01-20T00:00:00Z", null)]]);
+
+      for (const kind of ["ci", "skill"]) {
+        expect(output).toContain(`${kind}  #1 を 2026-01-15 に完了 → 判定できない（期間の途中） 14 日の間の再発 #2 / その後 なし`);
+      }
+      expect(output.match(/#2 手順を直す/g)).toHaveLength(1);
     });
 
     it("統合の材料を読み切れなければモデルにも書き込みにも進まない", () => {

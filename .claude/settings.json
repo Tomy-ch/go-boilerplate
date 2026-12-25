@@ -154,7 +154,9 @@
 
       "Bash(graphify * install*)",
       "Bash(graphify * uninstall*)",
-      "Bash(graphify uninstall*)"
+      "Bash(graphify uninstall*)",
+      "Bash(make graphify-install*)",
+      "Bash(make ai-graphify-install*)"
     ],
     "deny": [
       "Bash(rm -rf *)",
