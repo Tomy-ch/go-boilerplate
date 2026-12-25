@@ -452,6 +452,10 @@ describe("isHumanPrompt", () => {
       expect(isHumanPrompt({ ...prompt(100, "やって"), human })).toBe(true);
     });
 
+    it.each(["<system-reminder>", "<command-name>", "This session is being continued from a previous conversation"])("人の記録なら、途中に目印を引用しても人の発話とする (%s)", (mark) => {
+      expect(isHumanPrompt({ ...prompt(100, `これは何ですか: ${mark}`), human: true })).toBe(true);
+    });
+
     it("本文の無い発話の記録も人の発話とする", () => {
       expect(isHumanPrompt({ client: "codex", kind: "prompt", at: 100 })).toBe(true);
     });
@@ -462,8 +466,17 @@ describe("isHumanPrompt", () => {
       expect(isHumanPrompt({ ...prompt(100, "違う、付随の文です"), human: false })).toBe(false);
     });
 
-    it("人の記録でも、中身がコマンドや通知なら除く", () => {
-      expect(isHumanPrompt({ ...prompt(100, "<command-name>/clear</command-name>"), human: true })).toBe(false);
+    it.each([
+      "<command-name>/clear</command-name>",
+      "<command-message>known</command-message>\n<command-name>/known</command-name>",
+      "<bash-input>ls</bash-input>",
+      "\n<task-notification>完了</task-notification>",
+    ])("人の記録でも、コマンドや通知で始まれば除く (%j)", (text) => {
+      expect(isHumanPrompt({ ...prompt(100, text), human: true })).toBe(false);
+    });
+
+    it("出所の分からない記録は、途中に目印があっても除く", () => {
+      expect(isHumanPrompt(prompt(100, "前置き <system-reminder>注入</system-reminder>"))).toBe(false);
     });
 
     it("発話でないイベントを除く", () => {

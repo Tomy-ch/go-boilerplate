@@ -81,9 +81,19 @@ export function isInjected(text: string): boolean {
     INJECTED_MARKERS.some((marker) => text.includes(marker));
 }
 
-/** 人の発話か。人のものでないという記録と、注入された本文を除く。`human` が `undefined` なら人とみなす。 */
+/**
+ * 人の発話か。
+ *
+ * @remarks
+ * 人の記録（`human` が `true`）は、通知の文を引用していても数え、本文が目印で始まるときだけ除きます。
+ * 記録に欄が無ければ、目印を含まない本文を人の発話とみなします。
+ */
 export function isHumanPrompt(event: Event): boolean {
-  return event.kind === "prompt" && event.human !== false && !isInjected(event.text ?? "");
+  if (event.kind !== "prompt" || event.human === false) return false;
+  const text = event.text ?? "";
+  if (event.human === undefined) return !isInjected(text);
+  const start = text.trimStart();
+  return ![...INJECTED_MARKERS, ...INJECTED_PREFIXES, "<command-message>"].some((mark) => start.startsWith(mark));
 }
 
 /**
