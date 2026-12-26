@@ -23,6 +23,7 @@ var (
 	// markedFiles は、拡張子では拾えない対象。消えたパスを指したまま残っても、検査が失敗しないものを含む。
 	markedFiles = []string{
 		".github/settings/checks.json",
+		".gitignore",
 		".gitleaksignore",
 		".graphifyignore",
 		"sonar-project.properties",
@@ -133,7 +134,12 @@ func planFold(mode language, source contents, rules foldRules) (foldPlan, error)
 
 	remaining := source.without(rules.removed)
 
-	resolved, err := remaining.resolve(applicable, pairMarker)
+	kept := remaining
+	if mode == english {
+		kept = remaining.without(translationsIn(remaining.files()))
+	}
+
+	resolved, err := kept.resolve(applicable, pairMarker)
 	if err != nil {
 		return foldPlan{}, err
 	}
@@ -191,7 +197,7 @@ func foldToEnglish(original, resolved contents, declared []string) ([]operation,
 		unresolved []prose
 	)
 
-	translations := translationsIn(resolved.files())
+	translations := translationsIn(original.files())
 	for _, file := range translations {
 		operations = append(operations, operation{remove: file})
 	}

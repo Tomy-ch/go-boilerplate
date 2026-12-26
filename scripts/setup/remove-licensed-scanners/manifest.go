@@ -30,7 +30,7 @@ type scanner struct {
 	paths          []string
 	// pinKeys は、撤去した後にどこからも参照されなくなったときだけ取り除く pin のキー。
 	pinKeys []string
-	// workflowEdits は、残るワークフローの書き換え。製品のコミットに含めるので、revert で一緒に戻る。
+	// workflowEdits は、文書のほかに、残るファイルの書き換え。製品のコミットに含めるので、revert で一緒に戻る。
 	workflowEdits []edits
 	docEdits      []edits
 }
@@ -109,6 +109,7 @@ func scanners() []scanner {
 						"              'CodeQL Scan': [{ name: 'CodeQL Scan', category: 'codeql' }],\n",
 					},
 				},
+				{file: ".gitignore", blocks: []string{"/remove-licensed-scanners\n"}},
 			},
 			docEdits: []edits{
 				{

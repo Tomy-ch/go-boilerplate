@@ -38,6 +38,9 @@ on:
       - '.github/egress.toml'
       - '.github/workflows/sonarqube.yaml'
       - '.github/workflows/code-ql.yaml'
+      - '.github/codeql/**'
+      - 'sonar-project.properties'
+      - '.gitignore'
       - 'mise.toml'
       - 'mise.tool.toml'
   pull_request:
@@ -60,6 +63,9 @@ on:
       - '.github/egress.toml'
       - '.github/workflows/sonarqube.yaml'
       - '.github/workflows/code-ql.yaml'
+      - '.github/codeql/**'
+      - 'sonar-project.properties'
+      - '.gitignore'
       - '.github/workflows/scan-issue-report.yaml'
       - 'mise.toml'
       - 'mise.tool.toml'
@@ -197,7 +203,9 @@ jobs:
             .github/workflows/sonarqube.yaml \
             .github/workflows/code-ql.yaml \
             .github/codeql \
-            sonar-project.properties
+            sonar-project.properties \
+            .github/workflows/licensed-scanners-removal-check.yaml \
+            scripts/setup/remove-licensed-scanners
           do
             if [ -e "${path}" ]; then
               echo "::error::${path} survived the removal"
