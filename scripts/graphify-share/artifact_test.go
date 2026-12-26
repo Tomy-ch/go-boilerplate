@@ -877,6 +877,8 @@ func Test_artifactFiles_accept(t *testing.T) {
 			cache := files.cacheDir + "/" + strings.Repeat("a", 64) + ".json"
 			require.NoError(t, files.accept(cache, entryOf(t, cache)))
 			assert.True(t, files.hasCache)
+			require.NoError(t, files.accept(files.cacheDir, fs.FileInfoToDirEntry(info)))
+			assert.True(t, files.hasCache)
 		})
 	})
 	t.Run("異常系", func(t *testing.T) {
