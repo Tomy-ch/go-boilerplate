@@ -44,7 +44,6 @@ Do NOT use this skill for:
 **Triggers (via `make`)**:
 
 - `make gen-api` — regenerates Repository mock under `internal/domain/<aggregate>/mock/`.
-- `make go-fix` + `make go-test` — final verification.
 
 **Never touches**:
 
@@ -137,14 +136,11 @@ This processes the `//go:generate mockgen` directive in `<aggregate>_repository.
 
 ## Step 7. Verify
 
-```sh
-make go-fix    # absorb formatting
-make go-test   # compile + tests + coverage
-```
+Do not run tests or lint as a step of this skill: `AGENTS.md`, *Recommended Commands*, says when a local run is worth it, and `/commit` applies the formatting. CI decides whether the tests pass and what they cover.
 
-Check the coverage line for `internal/domain/<aggregate>`. Domain tests must reach 100% per the project's testing convention. If coverage dropped, identify untested branches (likely an invariant or VO factory path) and request a follow-up test addition.
+Domain tests must reach 100% per the project's testing convention. Read the generated code against its tests, and add a test for any branch they miss (likely an invariant or VO factory path).
 
-If `make go-test` fails:
+If a test you ran locally fails:
 
 - Surface the failure to the user.
 - Write a TODO comment in the failing file at the relevant location.
@@ -155,9 +151,12 @@ If `make go-test` fails:
 Print a one-line summary:
 
 ```text
-<Aggregate> domain 層を生成しました。<N> ファイル作成、make go-test OK、coverage 100%。
+<Aggregate> domain 層を生成しました。<N> ファイル作成。
+テストと lint は手元で走らせていません。合否と coverage は CI で確かめます。
 次は scaffold-infra-db で repository 実装、または scaffold-endpoint で残層を続行できます。
 ```
+
+If you did run some of them locally, replace the sentence about tests and lint with the scope you ran and its result.
 
 Do NOT commit. Do NOT trigger the next scaffold skill.
 
@@ -186,7 +185,7 @@ Remains protected:
 - ❌ Auto-rollback on failure (use TODO + FB instead)
 - ✅ Japanese user-facing output and Japanese test case names (per CLAUDE.md output rule)
 - ✅ Apply auto-derivation rules (Step 3) so the spec stays minimal
-- ✅ Reach 100% coverage for the domain package (per project convention)
+- ✅ Write tests for every branch of the domain package (100% per project convention; CI measures it)
 - ✅ Run `make gen-api` to regenerate the mock
 
 ## Checklist
@@ -202,6 +201,7 @@ Before reporting completion, confirm:
 - [ ] Plan displayed and confirmed via `AskUserQuestion`
 - [ ] Files written in dependency order (constant → error → entity → repository → VO → tests)
 - [ ] `make gen-api` executed; mock file present
-- [ ] `make go-fix` + `make go-test` run; coverage 100% confirmed (or failure surfaced with TODO + FB)
+- [ ] Every branch has a test
+- [ ] Tests and lint not run as a step; the final summary says what was not run locally
 - [ ] No commits / pushes
 - [ ] Final summary in Japanese

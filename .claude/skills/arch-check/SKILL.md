@@ -138,15 +138,11 @@ For "specific layer" mode: ask user which layer(s), then fan out only those.
 
 If no layers detected (changed-files mode with no Go changes) → exit cleanly with message.
 
-## Step 2. Run `make go-lint` ONCE (shared baseline)
+## Step 2. Take a lint result if one already exists
 
-`make go-lint` covers the whole repo, so run it a single time and share the output with every auditor — never let each auditor re-run it (that would be N concurrent full-repo lints):
+Do not run lint as a step of this skill: `AGENTS.md`, *Recommended Commands*, says when a local run is worth it. The layer boundaries that lint enforces (`depguard`, `forbidigo`) are decided by CI.
 
-```sh
-make go-lint 2>&1 | tee /tmp/arch-check-lint.out
-```
-
-If lint fails for reasons unrelated to the audited layers, surface the verbatim failure and stop (do not fan out auditors against a broken baseline).
+If a lint result for this same code already exists (the caller hands one over, or it was run earlier in this session), pass its path to the auditors as `lintOutput`. If none exists, omit `lintOutput` and report lint as 未確認. Never report a missing result as OK. If the result shows that lint itself did not complete, treat it as missing and say so.
 
 ## Step 3. Fan Out Auditor Subagents IN PARALLEL
 
@@ -155,7 +151,7 @@ For each layer in scope, spawn its auditor with the **Agent tool**, all in **a s
 - `scope` — `changed` or `full`
 - `files` — the pre-resolved newline list of in-scope `.go` files for that layer (from Step 1)
 - `baseRef` — the base branch (fallback if the auditor must resolve files itself)
-- `lintOutput` — `/tmp/arch-check-lint.out` (the shared run from Step 2 — auditors filter this instead of re-running lint)
+- `lintOutput` — path of the lint result from Step 2, only when one exists (auditors filter it and never run lint themselves)
 
 Example (conceptual — adjust the touched set to the resolved layers):
 
@@ -188,7 +184,7 @@ Combine all auditor findings into a single Japanese report:
 arch-check 統合結果（スコープ: <scope>）
 
 [lint baseline]
-  make go-lint: OK / FAIL (<n>件)
+  <OK / FAIL (<n>件)（渡された結果） | 未確認。層の境界（depguard など）は CI が判定>
 
 [domain] violations: N, suggestions: K
   internal/domain/foo/bar.go:12 ...
@@ -220,6 +216,7 @@ If all clean:
 ```text
 arch-check 統合結果（スコープ: <scope>）
 全 layer で違反は検出されませんでした（チェック済み: <layer list>）。
+lint: <OK（渡された結果） | 未確認。層の境界（depguard など）は CI が判定>
 ```
 
 ## Step 5. TODO Hand-off Insertion (integrator-side, opt-in)
@@ -249,13 +246,14 @@ If the user opted "TODO 追加なし", skip this step entirely (strictly read-on
 
 ## AI Modification Scope
 
-- 読み込み: 各 layer の README + 関連ファイル（auditor subagent が実施）、`make go-lint`（integrator が1回実行、`/tmp/arch-check-lint.out`）
+- 読み込み: 各 layer の README + 関連ファイル（auditor subagent が実施）、lint の結果（既にある場合だけ）
 - 書き込み: user opt 時のみ、`internal/{domain,controller,infrastructure}/**/*.go` の suggestion 位置への `// TODO:` hand-off コメント追加（**integrator が単一スレッドで実施**）。auditor subagent は一切書き込まない。
 
 ## Constraints
 
 - ❌ auditor を逐次起動する（必ず1メッセージ内で複数 Agent 呼び出し＝並列）
-- ❌ 各 auditor に `make go-lint` を再実行させる（共有 `lintOutput` を渡す）
+- ❌ `make go-lint` を手順として走らせる / auditor に走らせる
+- ❌ lint の結果が無いことを「問題なし」と報告する（「未確認」と書く）
 - ❌ Skip scope + TODO opt `AskUserQuestion`
 - ❌ Heuristic findings (handler bloat 等) を hard violation 扱い（auditor が `suggestion` ラベル付け、integrator は respect）
 - ❌ `[ddd-origin]` の差異を violation に合算する / TODO hand-off の対象にする（裁定しない検出なので defer 先も無い）
@@ -272,8 +270,8 @@ If the user opted "TODO 追加なし", skip this step entirely (strictly read-on
 
 - [ ] Scope + TODO opt confirmed via `AskUserQuestion`
 - [ ] Layer detection + per-layer file list resolved from changed files / full repo
-- [ ] `make go-lint` を1回だけ実行し `/tmp/arch-check-lint.out` に保存
-- [ ] Touched layers の `arch-auditor-*` を **1メッセージ内で並列起動**（scope / files / baseRef / lintOutput を渡す）
+- [ ] lint の結果があれば渡し、無ければレポートに「未確認」と書いた
+- [ ] Touched layers の `arch-auditor-*` を **1メッセージ内で並列起動**（scope / files / baseRef と、あれば lintOutput を渡す）
 - [ ] domain / ADR / README が touched なら `ddd-origin-auditor` を同じメッセージで並列起動（`quick`、選択パターンごとに1つ）
 - [ ] 各 auditor が自身の README + lean A 規則を適用（read-only）
 - [ ] Aggregated Japanese report 出力

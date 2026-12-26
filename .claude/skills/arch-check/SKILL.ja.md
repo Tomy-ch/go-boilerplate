@@ -132,15 +132,11 @@ git diff --name-only "origin/${BASE}...HEAD" -- 'docs/adr/*.md' 'docs/rules.md' 
 
 layer 検出なし（changed-files で Go 変更無し） → 明示メッセージで exit。
 
-## Step 2. `make go-lint` を1回だけ実行（共有ベースライン）
+## Step 2. lint の結果が既にあれば受け取る
 
-`make go-lint` はリポジトリ全体を対象とするため1回だけ実行し、出力を全 auditor で共有する。各 auditor に再実行させない（N 並列で full-repo lint が重複するため）:
+lint は、この skill の手順としては走らせない。手元で走らせてよい場合は `AGENTS.md` の「推奨コマンド」が決める。lint が強制する層の境界（`depguard`、`forbidigo`）は CI が判定する。
 
-```sh
-make go-lint 2>&1 | tee /tmp/arch-check-lint.out
-```
-
-監査対象 layer と無関係な理由で lint が失敗したら、verbatim 出力を提示して停止（壊れたベースラインに対して auditor を fan-out しない）。
+同じコードに対する lint の結果が既にあるなら（呼び出し元から渡された、またはこのセッションで先に走らせた）、そのパスを `lintOutput` として auditor に渡す。無ければ `lintOutput` を省き、lint は「未確認」と報告する。結果が無いことを OK と報告しない。lint 自体が最後まで走っていない結果は、無いものとして扱い、そう書く。
 
 ## Step 3. auditor サブエージェントを並列 fan-out
 
@@ -149,7 +145,7 @@ scope 内の各 layer について、その auditor を **Agent tool** で起動
 - `scope` — `changed` or `full`
 - `files` — その layer の in-scope `.go` ファイル改行リスト（Step 1 で解決済み）
 - `baseRef` — base ブランチ（auditor が自前解決する場合の fallback）
-- `lintOutput` — `/tmp/arch-check-lint.out`（Step 2 の共有実行 — auditor はこれを filter、lint 再実行しない）
+- `lintOutput` — Step 2 の lint の結果のパス。ある場合だけ渡す（auditor はこれを filter し、自分では lint を走らせない）
 
 例（概念 — 解決された layer 集合に合わせて調整）:
 
@@ -182,7 +178,7 @@ Agent(subagent_type="ddd-modeling-reviewer",   prompt=<scope/files for domain>) 
 arch-check 統合結果（スコープ: <scope>）
 
 [lint baseline]
-  make go-lint: OK / FAIL (<n>件)
+  <OK / FAIL (<n>件)（渡された結果） | 未確認。層の境界（depguard など）は CI が判定>
 
 [domain] violations: N, suggestions: K
   internal/domain/foo/bar.go:12 ...
@@ -214,6 +210,7 @@ arch-check 統合結果（スコープ: <scope>）
 ```text
 arch-check 統合結果（スコープ: <scope>）
 全 layer で違反は検出されませんでした（チェック済み: <layer list>）。
+lint: <OK（渡された結果） | 未確認。層の境界（depguard など）は CI が判定>
 ```
 
 ## Step 5. TODO hand-off 挿入（integrator 側、opt-in）
@@ -243,13 +240,14 @@ TODO hand-off: 追加 <sum> 件, スキップ <sum> 件（既存コメント）
 
 ## AI 修正スコープ
 
-- 読み込み: 各 layer の README + 関連ファイル（auditor サブエージェントが実施）、`make go-lint`（integrator が1回実行、`/tmp/arch-check-lint.out`）
+- 読み込み: 各 layer の README + 関連ファイル（auditor サブエージェントが実施）、lint の結果（既にある場合だけ）
 - 書き込み: user opt 時のみ、`internal/{domain,controller,infrastructure}/**/*.go` の suggestion 位置への `// TODO:` hand-off コメント追加（**integrator が単一スレッドで実施**）。auditor サブエージェントは一切書き込まない。
 
 ## 制約事項
 
 - ❌ auditor を逐次起動（必ず1メッセージ内で複数 Agent 呼び出し＝並列）
-- ❌ 各 auditor に `make go-lint` を再実行させる（共有 `lintOutput` を渡す）
+- ❌ `make go-lint` を手順として走らせる / auditor に走らせる
+- ❌ lint の結果が無いことを「問題なし」と報告する（「未確認」と書く）
 - ❌ scope + TODO opt `AskUserQuestion` をスキップ
 - ❌ heuristic findings (handler bloat 等) を hard violation 扱い（auditor が `suggestion` ラベル付け、integrator は respect）
 - ❌ `[ddd-origin]` の差異を violation に合算する / TODO hand-off の対象にする（裁定しない検出なので defer 先も無い）
@@ -266,8 +264,8 @@ TODO hand-off: 追加 <sum> 件, スキップ <sum> 件（既存コメント）
 
 - [ ] scope + TODO opt を `AskUserQuestion` で確認
 - [ ] 変更ファイル or full repo で layer + per-layer ファイルリスト解決
-- [ ] `make go-lint` を1回だけ実行し `/tmp/arch-check-lint.out` に保存
-- [ ] touched layer の `arch-auditor-*` を **1メッセージ内で並列起動**（scope / files / baseRef / lintOutput を渡す）
+- [ ] lint の結果があれば渡し、無ければレポートに「未確認」と書いた
+- [ ] touched layer の `arch-auditor-*` を **1メッセージ内で並列起動**（scope / files / baseRef と、あれば lintOutput を渡す）
 - [ ] domain / ADR / README が touched なら `ddd-origin-auditor` を同じメッセージで並列起動（`quick`、選択パターンごとに1つ）
 - [ ] 各 auditor が自身の README + lean A 規則を適用（read-only）
 - [ ] 集約日本語レポート出力

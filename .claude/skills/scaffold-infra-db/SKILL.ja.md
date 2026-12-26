@@ -36,7 +36,7 @@
 
 **Triggers (via `make`)**:
 
-- `make go-fix` + `make go-test` — 最終検証
+- なし。テストと lint は CI に任せる（「検証」を参照）
 
 **触らない**:
 
@@ -54,9 +54,9 @@ skill が書き込み前に検証:
 
 前提未充足時は明示メッセージで中断（`/scaffold-domain`、`make gen-query`、手動 cleanup 等の案内付き）。
 
-> **環境に関する注記:** `make gen-query` は `pg_dump` で稼働中の DB スキーマをダンプするため、先に DB が起動している必要がある。準備は**生 `docker compose` ではなく専用 make ターゲット**で行うこと: `make serve`（development プロファイル、`database` サービス含む）→ **`make db-init`** → `make gen-query`。`make db-init` は local/test 両 DB を一括で migrate **かつ seed** する。本 skill が書く integration テスト（`make go-test`）も稼働中かつ **seed 済み**の test DB を要するため、`db-*-migrate-up` 単体ではなく `db-init` が正しい準備手順。
+> **環境に関する注記:** `make gen-query` は `pg_dump` で稼働中の DB スキーマをダンプするため、先に DB が起動している必要がある。準備は**生 `docker compose` ではなく専用 make ターゲット**で行うこと: `make serve`（development プロファイル、`database` サービス含む）→ **`make db-init`** → `make gen-query`。`make db-init` は local/test 両 DB を一括で migrate **かつ seed** する。本 skill が書く integration テストも、走らせるときは稼働中かつ **seed 済み**の test DB を要するため、`db-*-migrate-up` 単体ではなく `db-init` が正しい準備手順。
 >
-> **ツールチェーンに関する注記:** 最終の `make go-fix` / `make go-test`（または `make go-lint`）がツールのバージョン不整合（例: `golangci-lint` の v1/v2 config エラー）で失敗した場合は、`PATH` の手動書き換えではなく `make install-tools` でローカルのツールを揃えてから再実行する（`mise.toml` を変更した場合は先に `make sync-versions`）。
+> **ツールチェーンに関する注記:** 手元で走らせたターゲットがツールのバージョン不整合（例: `golangci-lint` の v1/v2 config エラー）で失敗した場合は、`PATH` の手動書き換えではなく `make install-tools` でローカルのツールを揃えてから再実行する（`mise.toml` を変更した場合は先に `make sync-versions`）。
 
 ## 最初のステップ: identity 確認
 
@@ -160,12 +160,9 @@ Agent tool を起動して infra 層 test 観点を実装前に列挙:
 
 ## Step 6. 検証
 
-```sh
-make go-fix
-make go-test
-```
+テストと lint は、この skill の手順としては走らせない。手元で走らせてよい場合は `AGENTS.md` の「推奨コマンド」が決め、フォーマットは `/commit` が当てる。テストの合否とカバレッジは CI が決める。
 
-Repository package coverage 確認。infra 層は ≥85% target。失敗時は TODO + FB、自動 rollback なし。
+infra 層の目標は ≥85%。mapped メソッドをテストと突き合わせて読み、漏れている経路にテストを足す。手元で走らせたテストが失敗したときは TODO + FB、自動 rollback なし。
 
 > **DI 検証（runtime）:** `go build` / `make go-test` は Fx グラフを構築しない — provider 欠落・`New` の未登録・コンストラクタのシグネチャ不整合は、コンパイル/テストではなく**アプリ起動時**に初めて失敗する。DI 登録（`fx.Provide(<aggregate>.New)`）後はアプリが実際に起動するか確認する: `make serve` 稼働中なら保存で `air` が再ビルドするので、`api_server` のログが `[Fx] RUNNING`（"http server started"）に到達し、Fx の `provide` / `invoke` エラーが無いことを確認する。新規環境の注意: コンテナは **vendor モード**でビルドするため先に `make tidy-lib`（`vendor/` 生成）を実行する — 未生成だと Fx 実行前に `inconsistent vendoring` で失敗する。
 
@@ -175,9 +172,11 @@ Repository package coverage 確認。infra 層は ≥85% target。失敗時は T
 <Aggregate> infra-db 層を生成しました。<N> ファイル作成 + DI 1 行追加。
   mapped: <X> methods (sqlc gen 経由)
   unmapped: <Y> methods (TODO stub、SQL 追加 + make gen-query 後に再 scaffold or 手動実装)
-make go-test OK、coverage <Z>%。
+テストと lint は手元で走らせていません。合否と coverage は CI で確かめます。
 次は scaffold-usecase で application service、または scaffold-endpoint で残層を続行できます。
 ```
+
+手元で一部を走らせたときは、テストと lint の文を、走らせた範囲と結果に置き換える。
 
 commit しない。
 
@@ -225,6 +224,6 @@ commit しない。
 - [ ] 実装ファイル書き込み; mapped method は sqlc gen 呼び出し、unmapped method は TODO stub
 - [ ] テストファイル書き込み; mapped method のみテスト
 - [ ] `internal/di/module/persistence.go` 更新（新 `fx.Provide`）
-- [ ] `make go-fix` + `make go-test` 実行; coverage 報告（or 失敗 surface）
+- [ ] テストと lint を手順として走らせていない。手元で走らせていないものを最終サマリに書いた
 - [ ] 最終サマリで mapped count + unmapped count + 次手順案内を明示
 - [ ] commit / push なし

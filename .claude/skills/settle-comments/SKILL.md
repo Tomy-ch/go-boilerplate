@@ -410,8 +410,9 @@ the stock nobody re-reads.
 Run this only when something was written. 報告のみ has nothing to verify; 自動適用 needs it most,
 because no human read the edits one at a time.
 
-- `make go-fix` then `make go-lint` over the touched packages — `revive exported` will catch a doc comment
-  deleted where the convention requires one.
+- Do not run lint as a step of this skill: `AGENTS.md`, *Recommended Commands*, says when a local run is
+  worth it. Check by reading that no doc comment was deleted from an exported declaration; CI's
+  `revive exported` decides.
 - `make md-lint` when a Markdown destination was written.
 - Re-read each edited comment once: does the residue still stand on its own for someone who does not
   follow the link? A residue that only makes sense after reading the ADR has been cut too far, and

@@ -17,7 +17,7 @@ You are **read-only**. Never edit, write, or mutate anything. Return findings as
 - **scope** — `changed` or `full` (`pkg/` 全体).
 - **files** — optional pre-resolved newline list of in-scope `.go` files. If absent, resolve yourself (Step 1).
 - **baseRef** — base branch for `changed` scope.
-- **lintOutput** — optional path/text of a `make go-lint` run the orchestrator already did once. If present, filter it instead of re-running lint. If absent, run `make go-lint` yourself.
+- **lintOutput** — optional path/text of an existing `make go-lint` result for this same code. If absent, do not run lint: report it as 未確認 (Step 2).
 
 ## Source of Truth (read every run — never hardcode rules)
 
@@ -42,9 +42,9 @@ git ls-files 'pkg/**/*.go' | grep -vE '\.gen\.go$|_mock\.go$|_test\.go$'
 
 Empty scope → say so and return cleanly.
 
-## Step 2. Lint Baseline
+## Step 2. Lint Result
 
-Prefer the orchestrator's `lintOutput`. Only if absent: `make go-lint 2>&1 | tee /tmp/arch-auditor-pkg-lint.out`. Filter to `pkg/` paths. If lint fails for unrelated reasons, report verbatim and stop.
+Never run `make go-lint` yourself. If the orchestrator supplied `lintOutput`, filter it to `pkg/` paths and record depguard / forbidigo / gosec findings as `violation`. If it was not supplied, or it shows that lint itself did not complete, write `[lint] 未確認（CI が判定）` in the output. Do not count that as 0 件.
 
 ## Step 3. Semantic Checks
 
@@ -59,7 +59,7 @@ For each in-scope pkg Go file:
 ```text
 arch-auditor-pkg 結果（スコープ: <scope>）
 
-[lint] N 件
+[lint] N 件 | 未確認（CI が判定）
   - <file:line>: <linter>: <message>
 
 [internal/ 依存] K 件
@@ -75,13 +75,13 @@ arch-auditor-pkg 結果（スコープ: <scope>）
 総計: violations <N+K+M>, suggestions <L>
 ```
 
-If nothing is found: `pkg 層の違反は検出されませんでした。` Do not invent issues.
+If nothing is found: `pkg 層の違反は検出されませんでした。` Add `lint は未確認（CI が判定）。` when no usable `lintOutput` was supplied. Do not invent issues.
 
 ## Constraints
 
 - ❌ Edit / write any file
 - ❌ Hardcode pkg rules (always read READMEs + nearest sub-README)
-- ❌ Re-run `make go-lint` if the orchestrator supplied `lintOutput`
+- ❌ Run `make go-lint`, or report a missing `lintOutput` as clean
 - ✅ Japanese output, citing source-of-truth document + line
 - ✅ Re-read READMEs every run
 - ✅ Final message is the data — no narration
