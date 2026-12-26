@@ -2,11 +2,17 @@ package main
 
 import (
 	"bytes"
+	"io"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// failingWriter は、何も書けない出力先。
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
 
 func Test_run(t *testing.T) {
 	t.Parallel()
@@ -31,6 +37,15 @@ func Test_run(t *testing.T) {
 			require.NoError(t, run([]string{"1.2.3", "patch"}, &out))
 			assert.Equal(t, "v1.2.4\n", out.String())
 		})
+
+		t.Run("受け付ける最大の桁を、丸めずに繰り上げる", func(t *testing.T) {
+			t.Parallel()
+
+			var out bytes.Buffer
+
+			require.NoError(t, run([]string{"1.2.9223372036854775807", "patch"}, &out))
+			assert.Equal(t, "v1.2.9223372036854775808\n", out.String())
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -41,7 +56,7 @@ func Test_run(t *testing.T) {
 
 			var out bytes.Buffer
 
-			require.ErrorIs(t, run([]string{"1.2.3"}, &out), errBumpType)
+			require.EqualError(t, run([]string{"1.2.3"}, &out), "type must be patch | minor | major")
 			assert.Empty(t, out.String())
 		})
 
@@ -50,8 +65,20 @@ func Test_run(t *testing.T) {
 
 			var out bytes.Buffer
 
-			require.ErrorIs(t, run([]string{"latest", "patch"}, &out), errVersionFormat)
+			require.EqualError(t, run([]string{"latest", "patch"}, &out), "version must be in the format X.Y.Z (optional leading 'v')")
 			assert.Empty(t, out.String())
+		})
+
+		t.Run("版が無ければ、版の不足を伝えるエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			require.EqualError(t, run(nil, io.Discard), "version is required")
+		})
+
+		t.Run("書き出せなければ、そのエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, run([]string{"1.2.3", "patch"}, failingWriter{}), io.ErrClosedPipe)
 		})
 	})
 }
@@ -242,6 +269,19 @@ func Test_parseVersion(t *testing.T) {
 
 			_, err := parseVersion("1.2.18446744073709551615")
 
+			require.ErrorIs(t, err, errVersionFormat)
+		})
+
+		t.Run("受け付ける最大より 1 大きい桁を、どの位置でも拒否する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := parseVersion("9223372036854775808.0.0")
+			require.ErrorIs(t, err, errVersionFormat)
+
+			_, err = parseVersion("0.9223372036854775808.0")
+			require.ErrorIs(t, err, errVersionFormat)
+
+			_, err = parseVersion("0.0.9223372036854775808")
 			require.ErrorIs(t, err, errVersionFormat)
 		})
 	})
