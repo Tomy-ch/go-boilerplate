@@ -7,10 +7,15 @@
 
 import fs from "node:fs";
 
-import { BASELINE_PATH, scanRepository } from "../../marker-baseline/scan";
 import { dropWorkflowDeclarations } from "../lib/workflow-declarations";
 import { toAbsolutePath } from "../lib/file-utils";
 import { assertCleanWorktree, commitPaths, trackedFiles } from "../lib/git-commit";
+import {
+  BASELINE_FILE,
+  readBaseline,
+  scanRepository,
+  writeBaseline,
+} from "../lib/marker-baseline";
 import { newSetupCommand } from "../lib/runtime";
 import { type Mode } from "./doc-language";
 import {
@@ -134,18 +139,14 @@ function removeDeclaredPaths(dryRun: boolean): string[] {
  * マーカー行の分布のベースラインを、撤去後のツリーで引き直す。
  *
  * @remarks
- * ベースラインはマーカー行が増えていないかを見張る固定値なので、正当に減るこの撤去の後は
- * 引き直さない限り `scripts/marker-baseline/scan.test.ts` が鳴り続けます。
+ * ベースラインはマーカー行の分布の固定値で、減っても落ちるため、この撤去の後に引き直さないと
+ * `scripts/marker-baseline/rules.test.ts` が鳴り続けます。
  * 呼ぶ順序の制約は `run` の呼び出し箇所に書いてあります。
  */
-function rewriteMarkerBaseline(dryRun: boolean): string[] {
-  if (dryRun) {
-    return [];
-  }
+function rewriteMarkerBaseline(): string[] {
+  writeBaseline(scanRepository());
 
-  fs.writeFileSync(BASELINE_PATH, `${JSON.stringify(scanRepository(), null, 2)}\n`);
-
-  return ["scripts/marker-baseline/baseline.json"];
+  return [BASELINE_FILE];
 }
 
 /** 畳む 2 モードの計画。宣言と食い違ったら、1 バイトも書かずに投げる。 */
@@ -179,6 +180,9 @@ function run(choice: LanguageChoice, dryRun: boolean): void {
   if (!dryRun) {
     assertCleanWorktree();
   }
+
+  // 書き換えを始める前に読む。ベースラインが壊れていれば、ここで中断できる。
+  const hasBaseline = readBaseline() !== null;
 
   const files = realFiles();
   // ツールの痕跡は言語の選択より先に落とす。`doc-pair` の走査より後だと、撤去されるはずの
@@ -239,7 +243,7 @@ function run(choice: LanguageChoice, dryRun: boolean): void {
   // ベースラインは最後（自消滅の後）に引く。このツール自身のテストがマーカーの形を入力として
   // 持つので、先に引くと消える予定のファイルまで数え、消えた後に食い違って
   // 「在るはずのマーカーが無くなった」と鳴り続ける。
-  const baseline = rewriteMarkerBaseline(dryRun);
+  const baseline = hasBaseline ? rewriteMarkerBaseline() : [];
 
   if (commitPaths([...touched, ...declared, ...declarations, ...baseline, ...selfDestruct], subject)) {
     console.log(`  → コミットしました: ${subject}`);
