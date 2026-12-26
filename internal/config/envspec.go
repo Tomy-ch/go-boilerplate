@@ -197,10 +197,9 @@ type Observability struct {
 	TargetStatusCodes []int  `env:"TARGET_STATUS_CODES,required"                             envSeparator:","`
 }
 
-// Database はデータベースへの接続先情報（ドライバ・ホスト・認証情報・SSL）および
+// Database はデータベースへの接続先情報（ホスト・認証情報・SSL）および
 // 接続確認タイムアウトやスロークエリ警告閾値を保持する。
 type Database struct {
-	Driver                 string        `env:"DRIVER"                    envDefault:"pgx"`
 	Host                   string        `env:"HOST,required"`
 	Port                   int           `env:"PORT,required"`
 	User                   string        `env:"USER,required"`
