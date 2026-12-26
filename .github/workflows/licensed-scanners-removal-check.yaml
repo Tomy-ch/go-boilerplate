@@ -200,7 +200,7 @@ jobs:
       - name: No make definition points at a removed tool
         run: |
           set -euo pipefail
-          tools="$(grep -rhoE 'scripts/setup/[a-z-]+' .makefiles --include='*.mk' | sort -u)"
+          tools="$(grep -rhoE 'scripts/setup/[^[:space:]]+' .makefiles --include='*.mk' | sort -u)"
           while read -r tool; do
             if [ ! -e "$tool" ]; then
               echo "::error::.makefiles still points at $tool"
