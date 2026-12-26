@@ -48,7 +48,7 @@ func TestPgxAdmin_connect(t *testing.T) {
 		t.Run("到達不能なホストではエラーを返す", func(t *testing.T) {
 			t.Parallel()
 
-			a := NewPgxAdmin("localhost", 1, "postgres", "x", "postgres")
+			a := NewPgxAdmin("127.0.0.1", 1, "postgres", "x", "postgres")
 			_, err := a.connect(context.Background(), a.maintenanceDB)
 			require.Error(t, err)
 		})
@@ -80,7 +80,7 @@ func TestPgxAdmin_EnsureDatabase(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) { //nolint:paralleltest // 実 DB 依存
 		t.Run("接続不能ならエラーを返す", func(t *testing.T) { //nolint:paralleltest // 実 DB 依存
-			bad := NewPgxAdmin("localhost", 1, "postgres", "x", "postgres")
+			bad := NewPgxAdmin("127.0.0.1", 1, "postgres", "x", "postgres")
 			require.Error(t, bad.EnsureDatabase(ctx, name))
 		})
 	})
@@ -112,7 +112,7 @@ func TestPgxAdmin_SetupDatabase(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) { //nolint:paralleltest // 実 DB 依存
 		t.Run("接続不能ならエラーを返す", func(t *testing.T) { //nolint:paralleltest // 実 DB 依存
-			bad := NewPgxAdmin("localhost", 1, "postgres", "x", "postgres")
+			bad := NewPgxAdmin("127.0.0.1", 1, "postgres", "x", "postgres")
 			require.Error(t, bad.SetupDatabase(ctx, name))
 		})
 	})
@@ -152,7 +152,7 @@ func TestPgxAdmin_ActiveConnections(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) { //nolint:paralleltest // 実 DB 依存
 		t.Run("接続不能ならエラーを返す", func(t *testing.T) { //nolint:paralleltest // 実 DB 依存
-			bad := NewPgxAdmin("localhost", 1, "postgres", "x", "postgres")
+			bad := NewPgxAdmin("127.0.0.1", 1, "postgres", "x", "postgres")
 			_, err := bad.ActiveConnections(ctx, name)
 			require.Error(t, err)
 		})
