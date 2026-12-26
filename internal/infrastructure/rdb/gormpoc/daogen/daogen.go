@@ -98,6 +98,7 @@ func closeDB(db *gorm.DB) {
 func generate(db *gorm.DB, outDir string) {
 	g := gen.NewGenerator(gen.Config{
 		OutPath:       filepath.Join(outDir, queryPackage),
+		OutFile:       "query.gen.go",
 		ModelPkgPath:  modelPackage,
 		FieldNullable: true,
 		UseAny:        true,
