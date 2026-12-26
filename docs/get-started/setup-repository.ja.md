@@ -58,7 +58,7 @@ make graphify-install                              # Graphify（本体はマシ�
 採らないプロジェクトは、中途半端に設定を残さず意図的に外してください。
 
 - bootstrap 2 本を実行しない（以降のどの Phase もこれらに依存しません）
-- 保持しないものを削除する: `.claude/`、`.codex/`、`python/graphify.in` と `python/graphify.txt`、`docker/tools/Dockerfile` の graphify レイヤ、`.graphifyignore`、`.gitignore` / `.markdownlint-cli2.yaml` / `scripts/mermaid-lint/index.ts` の `graphify-out/` 記述。この一覧は網羅ではありません —— 網羅なのは checkout 全体への `grep -ril graphify` で、`.makefiles/graphify/`・`scripts/graphify-*`・`.github/workflows/graphify-*.yaml`・`.agents/graphify/` にも及びます
+- 保持しないものを削除する: `.claude/`、`.codex/`、`python/graphify.in` と `python/graphify.txt`、`docker/tools/Dockerfile` の graphify レイヤ、`.graphifyignore`、`.gitignore` / `.markdownlint-cli2.yaml` / `scripts/lint/mermaid-lint/index.ts` の `graphify-out/` 記述。この一覧は網羅ではありません —— 網羅なのは checkout 全体への `grep -ril graphify` で、`.makefiles/graphify/`・`scripts/graphify-*`・`.github/workflows/graphify-*.yaml`・`.agents/graphify/` にも及びます
 
 後から外すコストは今外すコストと同じなので、まず標準構成で入れて後から判断する順序でも安全です。
 

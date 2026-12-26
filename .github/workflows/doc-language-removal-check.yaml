@@ -24,6 +24,7 @@ on:
     paths:
       - '.github/workflows/doc-language-removal-check.yaml'
       - 'scripts/setup/remove-doc-language/**'
+      - 'scripts/lint/**'
       - 'scripts/setup/lib/**'
       - 'scripts/package.json'
       - 'scripts/pnpm-lock.yaml'
@@ -43,6 +44,7 @@ on:
       - 'mise.tool.toml'
       - '.github/workflows/doc-language-removal-check.yaml'
       - 'scripts/setup/remove-doc-language/**'
+      - 'scripts/lint/**'
       - 'scripts/setup/lib/**'
       - 'scripts/package.json'
       - 'scripts/pnpm-lock.yaml'
@@ -302,8 +304,9 @@ jobs:
           make pr-checks-check
           make md-markdownlint-ci
           pnpm --dir scripts run tsx scripts/skill-lint
-          pnpm --dir scripts run tsx scripts/doc-ref-lint
-          pnpm --dir scripts run tsx scripts/premise-lint
+          go run ./scripts/lint/doc-ref-lint
+          go run ./scripts/lint/premise-lint
+          go test ./scripts/lint/...
           pnpm --dir scripts run typecheck
           pnpm --dir scripts test
           REQUIRE_NODE=1 go test ./scripts/docs/portal/

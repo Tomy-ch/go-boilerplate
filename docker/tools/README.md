@@ -46,8 +46,8 @@ Tools for OpenAPI document processing, linting and the TypeScript scripts:
 |`tsx`|Run the repository's TypeScript helper scripts (`scripts/**/*.ts`) without a build step|
 |`typescript`|Type check those scripts (`make scripts-typecheck`)|
 |`vitest`|Unit tests for the scripts' decision logic (`make scripts-test`)|
-|`mermaid`|Lets `scripts/mermaid-lint/index.ts` validate ` ```mermaid ` fences with the real parser (`make md-lint`)|
-|`linkedom`|Headless DOM that lets `mermaid.parse` run in Node for the Markdown mermaid syntax lint (`scripts/mermaid-lint/index.ts`)|
+|`mermaid`|Lets `scripts/lint/mermaid-lint/index.ts` validate ` ```mermaid ` fences with the real parser (`make md-lint`)|
+|`linkedom`|Headless DOM that lets `mermaid.parse` run in Node for the Markdown mermaid syntax lint (`scripts/lint/mermaid-lint/index.ts`)|
 
 ## python_tools
 
