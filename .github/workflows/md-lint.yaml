@@ -75,6 +75,12 @@ jobs:
           persist-credentials: false
           fetch-depth: 2
 
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+          cache: false
+
       - name: Setup mise and required tools
         uses: ./.github/actions/setup-mise
         with:
@@ -109,7 +115,7 @@ jobs:
           case "$CHECK" in
             format) check format md-format-lint-ci ;;
             pull-request)
-              if decision=$(sh scripts/markdown-format-needed.sh "$PR_HEAD") && [ "$decision" = skip ]; then
+              if decision=$(go run ./scripts/lint/markdown-format-needed "$PR_HEAD") && [ "$decision" = skip ]; then
                 echo 'format_status=skipped' >> "$GITHUB_OUTPUT"
               else
                 check format md-format-lint-ci

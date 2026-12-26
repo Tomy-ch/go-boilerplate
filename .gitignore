@@ -55,6 +55,7 @@ docs/portal/index.html
 /actions-shellcheck
 /base-branch
 /cover-gate
+/doc-ref-lint
 /egress
 /genctxkey
 /go-cooldown
@@ -62,12 +63,14 @@ docs/portal/index.html
 /graphify-export
 /load-band
 /make-help
+/markdown-format-needed
 /migration-lint
 /pin-actions
 /pin-images
 /pnpm-cooldown
 /pr-comment-fence-lint
 /pr-comment-secret-lint
+/premise-lint
 /release
 /repo-setup
 /required-check-lint
