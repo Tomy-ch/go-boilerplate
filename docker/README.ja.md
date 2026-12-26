@@ -64,7 +64,7 @@ DB スロットでずれるのは app 層のホスト公開ポート（`8080+N` 
 |サービス|Dockerfile / Image|説明|
 |---|---|---|
 |`go_tool_runner`|`docker/tools/Dockerfile` (target: `go_tools`)|Go のコード生成 / lint / セキュリティ / ドキュメント生成ツール（[一覧](tools/README.ja.md#go_tools)）|
-|`node_tool_runner`|`docker/tools/Dockerfile` (target: `node_tools`)|OpenAPI バンドル、Markdown / コミットの lint、ポータルのビルド（[一覧](tools/README.ja.md#node_tools)）|
+|`node_tool_runner`|`docker/tools/Dockerfile` (target: `node_tools`)|OpenAPI バンドル、Markdown / コミットの lint、スクリプトのテスト（[一覧](tools/README.ja.md#node_tools)）|
 |`python_tool_runner`|`docker/tools/Dockerfile` (target: `python_tools`)|SQL の lint（[一覧](tools/README.ja.md#python_tools)）|
 |`er_diagram_generator`|`schemaspy/schemaspy`|ER図生成（SchemaSpy）|
 

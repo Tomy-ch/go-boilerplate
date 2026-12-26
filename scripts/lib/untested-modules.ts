@@ -17,9 +17,9 @@
  * 判定モジュールへ切り出してある。Go 側の `cmd/<command>.go` ↔ `internal/cli/<command>/` と同じ扱い。
  *
  * `*&#47;index.ts` は `scripts/<tool>/index.ts`、`*&#47;*&#47;index.ts` は `scripts/setup/<tool>/index.ts` に
- * 当たる。`portal/` だけは入口の命名が揃っていないため別に挙げる。
+ * 当たる。
  */
-export const ENTRYPOINT_PATTERNS = ["*/index.ts", "*/*/index.ts", "portal/gen-*.ts"] as const;
+export const ENTRYPOINT_PATTERNS = ["*/index.ts", "*/*/index.ts"] as const;
 
 /**
  * 判定を持たないモジュール。

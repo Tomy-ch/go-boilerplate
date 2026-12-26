@@ -31,6 +31,11 @@ on:
       - '.makefiles/**'
       - 'makefile'
       - 'docs/portal/manifest.yaml'
+      - 'scripts/docs/portal/**'
+      - 'pkg/exec/**'
+      - 'pkg/xerrors/**'
+      - 'go.mod'
+      - 'go.sum'
       - '**/*.md'
   pull_request:
     paths:
@@ -46,6 +51,11 @@ on:
       - '.makefiles/**'
       - 'makefile'
       - 'docs/portal/manifest.yaml'
+      - 'scripts/docs/portal/**'
+      - 'pkg/exec/**'
+      - 'pkg/xerrors/**'
+      - 'go.mod'
+      - 'go.sum'
       - '**/*.md'
       - '.github/settings/checks.json'
       - 'scripts/pr-checks/**'
@@ -299,6 +309,27 @@ jobs:
           go test ./scripts/lint/...
           pnpm --dir scripts run typecheck
           pnpm --dir scripts test
+          REQUIRE_NODE=1 go test ./scripts/docs/portal/
+        shell: bash
+
+      # The unit tests use fixtures, so only this step shows that the manifest left by the removal
+      # still builds, and builds in the chosen language.
+      - name: The portal still builds in the chosen language
+        env:
+          PORTAL_DOCS_DIR: ${{ runner.temp }}/lang-fold-portal
+          EXPECTED: ${{ matrix.lang == 'ja' && 'ja' || 'en' }}
+          JAPANESE_SECTIONS: ${{ matrix.lang == 'en' && '0' || '1' }}
+        run: |
+          set -euo pipefail
+          cp -R docs "${PORTAL_DOCS_DIR}"
+          make gen-portal-docs-ci
+          make gen-portal-build-ci
+          grep -F "<html lang=\"${EXPECTED}\">" "${PORTAL_DOCS_DIR}/portal/index.html"
+          FOUND=$({ grep -oF '<section id="ja" lang="ja">' "${PORTAL_DOCS_DIR}/portal/index.html" || true; } | wc -l | tr -d ' ')
+          if [ "${FOUND}" != "${JAPANESE_SECTIONS}" ]; then
+            echo "::error::expected ${JAPANESE_SECTIONS} Japanese section(s) in the index, found ${FOUND}"
+            exit 1
+          fi
         shell: bash
 
       # `both` folds nothing, so it can still run after the identity removal, which takes the marker

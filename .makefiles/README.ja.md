@@ -549,12 +549,12 @@ make graphify-query Q="transaction boundary" GRAPH=graphify-out/shared/graph.jso
 
 | コマンド | 説明 | 補足 |
 | --- | --- | --- |
-| `make gen-portal-docs` | Portal 用ドキュメントを生成します。 | なし |
+| `make gen-portal-docs` | Portal 用ドキュメントを生成します。 | コンテナを使わず、ホストの Go で動きます。下の 2 つのターゲットも同じです。 |
 | `make gen-docs-json` | Portal 用ドキュメントリンク JSON を生成します。 | なし |
 | `make gen-portal-build` | `docs/portal/` に静的目次を生成します。 | なし |
-| `make gen-portal-docs-ci` | Node.js スクリプトで Portal 用ドキュメントを直接生成します。 | CI 用ターゲットです。 |
-| `make gen-docs-json-ci` | Node.js スクリプトで Portal 用 JSON を直接生成します。 | CI 用ターゲットです。 |
-| `make gen-portal-build-ci` | TypeScript スクリプトを直接実行して静的目次を生成します。 | CI 用ターゲットです。 |
+| `make gen-portal-docs-ci` | `go run ./scripts/docs/portal guides` を直接実行します。 | CI 用ターゲットです。 |
+| `make gen-docs-json-ci` | `go run ./scripts/docs/portal docs-json` を直接実行します。 | CI 用ターゲットです。 |
+| `make gen-portal-build-ci` | `go run ./scripts/docs/portal docs-json` と `index` を続けて直接実行します。 | CI 用ターゲットです。 |
 | `make gen-godoc` | godoc の静的 HTML を `docs/godoc/` に生成します。 | なし |
 | `make gen-godoc-ci` | godoc-static を直接実行して静的 HTML を生成します。 | CI 用ターゲットです。 |
 

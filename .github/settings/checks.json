@@ -167,7 +167,9 @@
         ".makefiles/database/gen.mk",
         ".makefiles/database/migrate.mk",
         ".makefiles/docs/gen.mk",
-        "scripts/portal/**",
+        "scripts/docs/portal/**",
+        "pkg/exec/**",
+        "pkg/xerrors/**",
         "docs/portal/manifest.yaml"
       ]
     },
@@ -194,6 +196,11 @@
         ".makefiles/**",
         "makefile",
         "docs/portal/manifest.yaml",
+        "scripts/docs/portal/**",
+        "pkg/exec/**",
+        "pkg/xerrors/**",
+        "go.mod",
+        "go.sum",
         "**/*.md",
         ".github/settings/checks.json",
         "scripts/pr-checks/**"
