@@ -1,11 +1,5 @@
 package main
 
-type sampleDomain struct {
-	name        string
-	description string
-	paths       []string
-}
-
 var (
 	// 撤去の対象。足すドメインは、ここにブロックを足す。idempotency_keys と outbox、internal/usecase/tools の
 	// 汎用の道具は、サンプルに固有ではないので含めない。

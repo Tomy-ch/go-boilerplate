@@ -12,8 +12,7 @@ import (
 	"strings"
 
 	"go-boilerplate/pkg/xerrors"
-	"go-boilerplate/scripts/setup/lib/files"
-	"go-boilerplate/scripts/setup/lib/markers"
+	"go-boilerplate/scripts/setup/lib/markertree"
 )
 
 const (
@@ -25,23 +24,20 @@ const (
 	snapshotPerm = 0o600
 )
 
-var (
-	excludedDirectories = []string{".git", "node_modules", "vendor"}
+// 生成物は、印を落としても作り直すと戻る。
+var excludedPaths = []string{
+	"docs/portal/guides",
+	"docs/coverage",
+	"docs/db-schema",
+	"docs/godoc",
+	"graphify-out",
+	"tmp",
+}
 
-	// 生成物は、印を落としても作り直すと戻る。
-	excludedPaths = []string{
-		"docs/portal/guides",
-		"docs/coverage",
-		"docs/db-schema",
-		"docs/godoc",
-		"graphify-out",
-		"tmp",
-	}
-)
-
-type strippedFile struct {
-	rel     string
-	removed int
+type sampleDomain struct {
+	name        string
+	description string
+	paths       []string
 }
 
 func registeredPaths() []string {
@@ -54,35 +50,8 @@ func registeredPaths() []string {
 	return paths
 }
 
-func stripFiles(root string, dryRun bool) ([]strippedFile, error) {
-	targets, err := files.List(root, func(rel string) bool {
-		return slices.Contains(excludedDirectories, path.Base(rel))
-	}, isScanTarget)
-	if err != nil {
-		return nil, err
-	}
-
-	var stripped []strippedFile
-
-	for _, rel := range targets {
-		removed := 0
-
-		changed, err := files.Update(root, rel, func(content string) (string, error) {
-			result, err := markers.Strip(content, marker)
-			removed = result.Removed
-
-			return result.Content, err
-		}, dryRun)
-		if err != nil {
-			return nil, err
-		}
-
-		if changed {
-			stripped = append(stripped, strippedFile{rel: rel, removed: removed})
-		}
-	}
-
-	return stripped, nil
+func stripFiles(root string, dryRun bool) ([]markertree.File, error) {
+	return markertree.Strip(root, marker, isScanTarget, dryRun)
 }
 
 // isScanTarget は、rel の印を落とすかを返す。丸ごと消すものは、dry-run でも本番と同じ結果になるように外す。

@@ -4,13 +4,15 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"go-boilerplate/scripts/setup/lib/markertree"
 )
 
 const buildHint = "make gen-api gen-query fix lint"
 
 type removal struct {
 	deleted    []string
-	stripped   []strippedFile
+	stripped   []markertree.File
 	undeclared []string
 }
 
@@ -35,9 +37,12 @@ func describeRemoval(result removal, dryRun bool) string {
 }
 
 func describeDeleted(label string, deleted []string) string {
-	text := fmt.Sprintf("\n%s: %d パス\n", label, len(deleted))
+	var (
+		text    strings.Builder
+		missing []string
+	)
 
-	var missing []string
+	fmt.Fprintf(&text, "\n%s: %d パス\n", label, len(deleted))
 
 	for _, domain := range sampleDomains {
 		var items []string
@@ -51,21 +56,21 @@ func describeDeleted(label string, deleted []string) string {
 		}
 
 		if len(items) > 0 {
-			text += fmt.Sprintf("\n[%s] %s\n", domain.name, domain.description) + bullets(items)
+			fmt.Fprintf(&text, "\n[%s] %s\n%s", domain.name, domain.description, bullets(items))
 		}
 	}
 
 	if len(missing) > 0 {
-		text += fmt.Sprintf("\n🟡 既に存在しない（スキップ）: %d パス\n", len(missing)) + bullets(missing)
+		fmt.Fprintf(&text, "\n🟡 既に存在しない（スキップ）: %d パス\n%s", len(missing), bullets(missing))
 	}
 
-	return text
+	return text.String()
 }
 
-func describeStripped(label string, stripped []strippedFile) string {
+func describeStripped(label string, stripped []markertree.File) string {
 	items := make([]string, 0, len(stripped))
 	for _, item := range stripped {
-		items = append(items, fmt.Sprintf("%s (%d 行)", item.rel, item.removed))
+		items = append(items, fmt.Sprintf("%s (%d 行)", item.Path, item.Removed))
 	}
 
 	return fmt.Sprintf("\n%s: %d ファイル\n", label, len(stripped)) + bullets(items)
@@ -74,7 +79,7 @@ func describeStripped(label string, stripped []strippedFile) string {
 func describeUndeclared(label string, result removal, dryRun bool) string {
 	items := slices.DeleteFunc(slices.Clone(result.undeclared), func(rel string) bool {
 		// dry-run では印を落とした結果が書かれないので、同じファイルが 2 つの一覧に出る。
-		return dryRun && slices.ContainsFunc(result.stripped, func(item strippedFile) bool { return item.rel == rel })
+		return dryRun && slices.ContainsFunc(result.stripped, func(item markertree.File) bool { return item.Path == rel })
 	})
 	if len(items) == 0 {
 		return ""

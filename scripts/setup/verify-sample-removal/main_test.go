@@ -156,8 +156,7 @@ func Test_run(t *testing.T) {
 
 			root := removedTree(t)
 			locked := filepath.Join(root, "scripts/setup")
-			require.NoError(t, os.Chmod(locked, 0o500))
-			t.Cleanup(func() { require.NoError(t, os.Chmod(locked, 0o700)) })
+			lock(t, locked, 0o500)
 
 			var out bytes.Buffer
 
@@ -227,8 +226,8 @@ func Test_collect(t *testing.T) {
 
 			root := removedTree(t)
 			locked := filepath.Join(root, "internal/domain")
-			require.NoError(t, os.Mkdir(locked, 0o000))
-			t.Cleanup(func() { require.NoError(t, os.Chmod(locked, 0o700)) })
+			require.NoError(t, os.Mkdir(locked, 0o750))
+			lock(t, locked, 0o000)
 
 			got, err := collect(t.Context(), root, output)
 
@@ -494,8 +493,7 @@ func Test_listComponents(t *testing.T) {
 			root := t.TempDir()
 			writeFile(t, root, componentsDir+"/b/c.yml", "")
 			locked := filepath.Join(root, componentsDir, "b")
-			require.NoError(t, os.Chmod(locked, 0o000))
-			t.Cleanup(func() { require.NoError(t, os.Chmod(locked, 0o700)) })
+			lock(t, locked, 0o000)
 
 			_, err := listComponents(root)
 
@@ -515,6 +513,33 @@ func Test_readRefs(t *testing.T) {
 
 			root := t.TempDir()
 			writeFile(t, root, "a.yaml", "$ref: ./b.yaml")
+
+			got, err := readRefs(root, "a.yaml")
+
+			require.NoError(t, err)
+			assert.Equal(t, []string{"./b.yaml"}, got)
+		})
+
+		t.Run("リポジトリの外を指す参照も読む", func(t *testing.T) {
+			t.Parallel()
+
+			parent := t.TempDir()
+			writeFile(t, parent, "shared.yaml", "$ref: ./b.yaml")
+
+			got, err := readRefs(filepath.Join(parent, "repository"), "../shared.yaml")
+
+			require.NoError(t, err)
+			assert.Equal(t, []string{"./b.yaml"}, got)
+		})
+
+		t.Run("リンクは、リンク先を読む", func(t *testing.T) {
+			t.Parallel()
+
+			parent := t.TempDir()
+			root := filepath.Join(parent, "repository")
+			writeFile(t, parent, "shared.yaml", "$ref: ./b.yaml")
+			require.NoError(t, os.Mkdir(root, 0o750))
+			require.NoError(t, os.Symlink("../shared.yaml", filepath.Join(root, "a.yaml")))
 
 			got, err := readRefs(root, "a.yaml")
 
@@ -577,8 +602,7 @@ func Test_selfDestruct(t *testing.T) {
 
 			root := removedTree(t)
 			locked := filepath.Join(root, "scripts/setup")
-			require.NoError(t, os.Chmod(locked, 0o500))
-			t.Cleanup(func() { require.NoError(t, os.Chmod(locked, 0o700)) })
+			lock(t, locked, 0o500)
 
 			err := selfDestruct(root)
 

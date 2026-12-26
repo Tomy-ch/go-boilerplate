@@ -1,6 +1,7 @@
 package main
 
 import (
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -25,9 +26,9 @@ func writeFile(t *testing.T, root, rel, content string) {
 func git(t *testing.T, root string, args ...string) {
 	t.Helper()
 
-	cmd := exec.CommandContext(t.Context(), "git", append([]string{
-		"-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null",
-	}, args...)...)
+	cmd := exec.CommandContext(t.Context(), "git",
+		"-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null")
+	cmd.Args = append(cmd.Args, args...)
 	cmd.Dir = root
 	cmd.Env = withoutGitVariables(os.Environ())
 	out, err := cmd.CombinedOutput()
@@ -53,6 +54,18 @@ func removedTree(t *testing.T) string {
 	require.NoError(t, os.RemoveAll(filepath.Join(root, "internal/domain")))
 
 	return root
+}
+
+// lock は、ディレクトリ name の権限を mode にし、テストの後に消せる権限へ戻す。
+func lock(t *testing.T, name string, mode fs.FileMode) {
+	t.Helper()
+
+	parent, err := os.OpenRoot(filepath.Dir(name))
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, parent.Close()) })
+
+	require.NoError(t, parent.Chmod(filepath.Base(name), mode))
+	t.Cleanup(func() { require.NoError(t, parent.Chmod(filepath.Base(name), 0o700)) })
 }
 
 func at(dir string) func() (string, error) {

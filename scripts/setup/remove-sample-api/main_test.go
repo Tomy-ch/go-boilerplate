@@ -268,8 +268,7 @@ func Test_remove(t *testing.T) {
 
 			root := sampleTree(t)
 			locked := filepath.Join(root, "internal/domain")
-			require.NoError(t, os.Chmod(locked, 0o500))
-			t.Cleanup(func() { require.NoError(t, os.Chmod(locked, 0o700)) })
+			lock(t, locked, 0o500)
 
 			err := remove(root, false, &strings.Builder{})
 
@@ -413,8 +412,7 @@ func Test_finish(t *testing.T) {
 
 			root := newTree(t, map[string]string{"scripts/setup/lib/a.go": ""})
 			locked := filepath.Join(root, "scripts/setup/lib")
-			require.NoError(t, os.Chmod(locked, 0o500))
-			t.Cleanup(func() { require.NoError(t, os.Chmod(locked, 0o700)) })
+			lock(t, locked, 0o500)
 
 			err := finish(root, false, nil, &strings.Builder{})
 
