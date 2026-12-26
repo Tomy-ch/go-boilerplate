@@ -531,8 +531,9 @@ grep -rn "撤去後にこの箇所へ自分の例を置くための指針" docs/
         - [database/dml/repository](../../database/dml/repository) の配下のディレクトリを削除してください。
         - [database/dml/query_service](../../database/dml/query_service) の配下のディレクトリを削除してください。
         - [database/dml/command_service](../../database/dml/command_service) の配下のディレクトリを削除してください。
-    3. `make gen-query` を実行して、SQLCのコードとスキーマのページを再生成して、サンプル用のSQLCコードを削除する。
-    4. サンプル用のInfraコードがエラーになるので、そのコードとそのテストコードを削除する。
+    3. [database/migrations](../../database/migrations) にあるサンプル用のマイグレーションを削除する。残したマイグレーションの分は、サンプルの表が生成コードとスキーマのページに戻ります。
+    4. `make gen-query` を実行して、SQLCのコードとスキーマのページを再生成して、サンプル用のSQLCコードを削除する。
+    5. サンプル用のInfraコードがエラーになるので、そのコードとそのテストコードを削除する。
 4. サンプルAPIのドメインコードの削除。
     - [internal/domain/](../../internal/domain) の配下のサンプルAPIで使っているコードとそのテストコードを削除してください。このディレクトリの配下のディレクトリはサンプルAPIのドメインコードのみなので、配下のディレクトリごと削除しても構いません。
 

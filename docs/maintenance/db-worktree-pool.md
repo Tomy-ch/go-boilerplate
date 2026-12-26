@@ -114,7 +114,8 @@ That is the point — before this guard it quietly ran against the shared `test`
   *this* branch's migrations, and read that. Deterministic output needs an unconditional
   drop → migrate immediately before it, which cannot be aimed at a working database — it would wipe
   the seed on every `gen-query` and pull the tables out from under a running `make serve`. Because
-  the throwaway database is per-owner like every other one, two checkouts running `make gen-query`
+  the throwaway database is per-owner like every other one, and its name comes from the held lease
+  rather than from a `make` variable, two checkouts running `make gen-query`
   at the same time no longer rebuild the same database underneath each other. This is a local-only
   guard: CI migrates a fresh postgres service and calls `dump-schema-ci` and
   `gen-db-schema-pages-ci` directly, so it never takes this path.

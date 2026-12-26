@@ -100,7 +100,7 @@ o11y は共有が利点になる（全 checkout のトレース / メトリク�
   `gen_schema`）を drop し、当該ブランチの migration から作り直して読む。決定的な出力には
   その直前の無条件な drop → migrate が要るが、それは作業用データベースへは打てない（`gen-query` の
   たびに seed が消え、起動中の `make serve` の足元からテーブルが消える）。使い捨てデータベースも他と
-  同じく所有者ごとに持つため、2 つの checkout が同時に `make gen-query` を走らせても同じデータベースを
+  同じく所有者ごとに持ち、名前も `make` の変数ではなく保持中のリースから決まるため、2 つの checkout が同時に `make gen-query` を走らせても同じデータベースを
   互いに作り直すことは無くなった。ローカル専用のガードで、CI は fresh な postgres service を migrate 済みに
   して `dump-schema-ci` と `gen-db-schema-pages-ci` を直接呼ぶため本経路は通らない。
 - **解放**: `slot-free` は、このスロットの app プロジェクト（`gobp-wt-N`）のコンテナを停止して

@@ -9,7 +9,7 @@ This directory contains GitHub Actions workflow definitions for CI/CD. Workflows
 | CI Checks | each workflow declares its PR trigger | CI Gate waits for the checks the declaration requires, and for any other that started |
 | Security | per-tool matrix (see below) | Surface vulnerabilities in code, dependencies, images, workflow definitions, and committed secrets |
 | Deployment | push to `production` / `staging` / `develop` | Build artifacts, run migration, deploy app or docs portal |
-| Documentation | push to `release/*` | Regenerate OpenAPI / ER / portal docs and open an auto-sync PR |
+| Documentation | push to `release/*` | Regenerate OpenAPI docs and open an auto-sync PR |
 | Assistant | `@claude` mentioned on a pull request | Answer or investigate on demand, restricted to accounts with write access |
 
 The `gen-*-artifacts-check` workflows protect the invariant "the committed generated output is reproducible from the generator". That invariant breaks in two directions — the generator inputs change without the output being regenerated, and the output is edited directly — so each workflow's `pull_request.paths` must list **both the inputs and the generated output**. Watching only the inputs makes the check structurally blind to a PR that touches the output alone, which lets the broken artifact reach the base branch and turns the next unrelated PR red instead.
