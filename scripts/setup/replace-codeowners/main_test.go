@@ -30,7 +30,7 @@ func write(t *testing.T, root, content string) {
 func read(t *testing.T, root string) string {
 	t.Helper()
 
-	content, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(codeownersFile)))
+	content, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(codeownersFile))) //nolint:gosec // テスト内で組み立てたパス
 	require.NoError(t, err)
 
 	return string(content)

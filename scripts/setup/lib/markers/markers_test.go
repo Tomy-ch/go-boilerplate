@@ -276,7 +276,7 @@ func Test_Strip(t *testing.T) {
 
 			got, err := Strip(doc("# m:replace-end"), "m")
 			require.ErrorIs(t, err, ErrReplaceNotBegun)
-			require.ErrorContains(t, err, "m:replace-end に対応する m:replace-begin がありません")
+			require.ErrorContains(t, err, "m:replace-end に対応する m:replace-begin が見つかりません")
 			assert.Zero(t, got)
 		})
 
@@ -285,7 +285,7 @@ func Test_Strip(t *testing.T) {
 
 			got, err := Strip(doc("# m:replace-with"), "m")
 			require.ErrorIs(t, err, ErrReplaceNotBegun)
-			require.ErrorContains(t, err, "m:replace-with に対応する m:replace-begin がありません")
+			require.ErrorContains(t, err, "m:replace-with に対応する m:replace-begin が見つかりません")
 			assert.Zero(t, got)
 		})
 

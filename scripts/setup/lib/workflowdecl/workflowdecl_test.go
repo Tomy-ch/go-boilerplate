@@ -54,7 +54,7 @@ func write(t *testing.T, root, rel, content string) string {
 func read(t *testing.T, name string) string {
 	t.Helper()
 
-	content, err := os.ReadFile(name) //nolint:gosec // テストが作ったか、このリポジトリに在るファイル
+	content, err := os.ReadFile(name) //nolint:gosec // テスト内で組み立てたパス
 	require.NoError(t, err)
 
 	return string(content)
@@ -152,6 +152,43 @@ func Test_Drop(t *testing.T) {
 			require.ErrorContains(t, err, checksFile+" を書き換えられません")
 			assert.Equal(t, "{", read(t, name))
 			assert.Equal(t, egress, read(t, declared))
+		})
+	})
+}
+
+func Test_update(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("変わる正本だけを書き換えて返す", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			egressName := write(t, root, egressFile, egress)
+			checks := `{"checks":[` + checkAlways + `]}`
+			checksName := write(t, root, checksFile, checks)
+
+			changed, err := update(root, []string{"sonarqube.yaml"}, false)
+			require.NoError(t, err)
+			assert.Equal(t, []string{egressFile}, changed)
+			assert.NotContains(t, read(t, egressName), "sonarqube.yaml")
+			assert.Equal(t, checks, read(t, checksName))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("検査の正本を読み解けなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			write(t, root, checksFile, "{")
+
+			_, err := update(root, []string{"sonarqube.yaml"}, true)
+			require.ErrorContains(t, err, unreadableChecks)
 		})
 	})
 }

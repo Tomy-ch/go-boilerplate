@@ -15,7 +15,7 @@ type Line struct {
 	Text   string
 }
 
-// Contains は、content に text とちょうど同じ行があるかを返す。行の区切りは Replace と同じ。
+// Contains は、content に text とちょうど同じ行があるかを返す。行の区切りは Replace と同じ。空の行は数えない。
 func Contains(content, text string) bool {
 	return slices.Contains(strings.FieldsFunc(content, func(r rune) bool { return strings.ContainsRune(terminators, r) }), text)
 }
