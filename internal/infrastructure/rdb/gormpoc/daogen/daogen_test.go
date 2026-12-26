@@ -17,6 +17,7 @@ const (
 	committedDir     = "../gen"
 	committedFromTop = "internal/infrastructure/rdb/gormpoc/gen"
 	oldOutput        = "package query\n"
+	otherOutput      = "package query // generator does not produce this file\n"
 )
 
 func testDBConfig(t *testing.T) *config.DatabaseConfig {
@@ -33,6 +34,7 @@ func newOutputModule(t *testing.T) string {
 	require.NoError(t, files.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.test/dao\n\ngo 1.27\n"), 0o600))
 	require.NoError(t, files.MkdirAll(filepath.Join(dir, queryPackage), 0o750))
 	require.NoError(t, files.WriteFile(filepath.Join(dir, queryPackage, "outbox.gen.go"), []byte(oldOutput), 0o600))
+	require.NoError(t, files.WriteFile(filepath.Join(dir, queryPackage, "other.gen.go"), []byte(otherOutput), 0o600))
 	return dir
 }
 
@@ -59,12 +61,16 @@ func requireRegenerated(t *testing.T, committed, dir string) {
 	for name, code := range want {
 		want[name] = strings.ReplaceAll(code, "go-boilerplate/internal/infrastructure/rdb/gormpoc/gen/", "example.test/dao/")
 	}
+	want[filepath.Join(queryPackage, "other.gen.go")] = otherOutput
 	assert.Equal(t, want, outputs(t, dir))
 }
 
 func requireUntouched(t *testing.T, dir string) {
 	t.Helper()
-	assert.Equal(t, map[string]string{filepath.Join(queryPackage, "outbox.gen.go"): oldOutput}, outputs(t, dir))
+	assert.Equal(t, map[string]string{
+		filepath.Join(queryPackage, "outbox.gen.go"): oldOutput,
+		filepath.Join(queryPackage, "other.gen.go"):  otherOutput,
+	}, outputs(t, dir))
 }
 
 func targetEnv(dbTest, dbNameTest string) func(string) string {

@@ -1,4 +1,4 @@
-// Command txpocverify は、tx 所有権 PoC の生の証跡を照合し、検査済みの写しを書きます。
+// Txpocverify は、tx 所有権 PoC の生の証跡を照合し、検査済みの写しを書きます。
 package main
 
 import (
