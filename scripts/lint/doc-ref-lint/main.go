@@ -16,7 +16,7 @@ import (
 )
 
 var (
-	skippedDirectories = []string{".git", "node_modules", "vendor", "tmp"}
+	skippedDirectories = []string{".git", "node_modules", "vendor", "tmp", "worktrees"}
 
 	errNoTargets = xerrors.New("no files to check")
 )
