@@ -12,7 +12,7 @@ Scripts for configuring the boilerplate when creating a new project from this te
 |`replace-repository-reference/`|Replace GitHub repository references in READMEs and OpenAPI <!-- setup-localize:line -->|
 |`replace-codeowners/`|Replace the owner of every rule in `.github/CODEOWNERS`. Comment lines keep their example owner, and a rule whose owner field is unrecognizable is reported instead of rewritten. <!-- setup-localize:line -->|
 |`remove-sample-api/`|Remove the sample API (`user`/`prefecture`/`product`/`order`): deletes paths declared in `sample-manifest.ts` and strips `sample-api` marker blocks from the shared DI modules and `openapi.yaml`. Run via `make setup-remove-sample-api` to also regenerate/format/lint. <!-- sample-api:line -->|
-|`remove-doc-language/`|Fold the documentation / skill translation pairs into a single language (`--lang en\|ja\|both`). `en` deletes every `*.ja.md`; `ja` renames each translation onto the canonical name and transplants the canonical's frontmatter, so `SKILL.md` stays loadable; `both` keeps the pairs and only resolves the markers, because a declaration left in a tree that has chosen reads as a choice still open. Prose that explains the pairing convention is not folded mechanically — it is carried by `doc-pair` markers, or declared in `language-manifest.ts`, and an undeclared line stops the run before anything is written. <!-- lang-choice:line -->|
+|`remove-doc-language/`|Fold the documentation / skill translation pairs into a single language (`--lang en\|ja\|both`). `en` deletes every `*.ja.md`; `ja` renames each translation onto the canonical name and transplants the canonical's frontmatter, so `SKILL.md` stays loadable; `both` keeps the pairs and only resolves the markers, because a declaration left in a tree that has chosen reads as a choice still open. Prose that explains the pairing convention is not folded mechanically — it is carried by `doc-pair` markers, or declared in `manifest.go`, and an undeclared line stops the run before anything is written. <!-- lang-choice:line -->|
 
 All setup scripts support `--dry-run` for preview.
 <!-- sample-api:begin -->
@@ -53,8 +53,8 @@ A whole construct that cannot hold a marker — a `sql` or `text` fence, a table
 — is wrapped from the outside with `replace`, substituting the entire construct rather than a line
 inside it.
 
-Adding or removing a marker line moves the count `scripts/marker-baseline/baseline.json` pins, so
-regenerate it (`tsx scripts/marker-baseline --write`) in the same change. A file that carries the
+Adding or removing a marker line moves the count `scripts/lint/marker-baseline/baseline.json` pins, so
+regenerate it (`go run ./scripts/lint/marker-baseline --write`) in the same change. A file that carries the
 marker form as *data* rather than as an instruction goes in `MARKER_LITERAL_FILES` instead — but only
 a file with no real markers of its own, since that declaration removes it from the scan entirely.
 

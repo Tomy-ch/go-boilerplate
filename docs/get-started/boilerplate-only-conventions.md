@@ -49,7 +49,7 @@ The removal **scans the repository** rather than working from a list of files. A
 marker can be written outside of, and the failure is silent: the pass reports success, and the
 premise reaches the created repository with nothing to announce it. The only files exempt are dependency
 checkouts and generated output, declared in
-[`scripts/setup/remove-boilerplate-identity/targets.ts`](../../scripts/setup/remove-boilerplate-identity/targets.ts).
+[`scripts/setup/remove-boilerplate-identity/main.go`](../../scripts/setup/remove-boilerplate-identity/main.go).
 
 ## The premise
 

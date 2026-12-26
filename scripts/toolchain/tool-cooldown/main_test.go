@@ -70,6 +70,7 @@ var errRoundTrip = xerrors.New("round trip failed")
 type upstreamRedirect struct {
 	scheme string
 	host   string
+	next   http.RoundTripper
 }
 
 // unreachableUpstream は、上流へ到達できない状況を再現する RoundTripper。実ネットワークへ出ないことも
@@ -80,7 +81,7 @@ func (u upstreamRedirect) RoundTrip(req *http.Request) (*http.Response, error) {
 	clone := req.Clone(req.Context())
 	clone.URL.Scheme = u.scheme
 	clone.URL.Host = u.host
-	return http.DefaultTransport.RoundTrip(clone)
+	return u.next.RoundTrip(clone)
 }
 
 func (unreachableUpstream) RoundTrip(*http.Request) (*http.Response, error) { return nil, errRoundTrip }
@@ -89,6 +90,7 @@ func (unreachableUpstream) RoundTrip(*http.Request) (*http.Response, error) { re
 func offlineClient() *http.Client { return &http.Client{Transport: unreachableUpstream{}} }
 
 // fakeUpstream は、上流宛のリクエストを handler が受け取るようにした HTTP クライアントを返します。
+// 接続はサーバごとに分けます。既定の接続はプロセスで共有され、並列のテストがサーバを閉じると一緒に閉じられます。
 func fakeUpstream(t *testing.T, handler http.HandlerFunc) *http.Client {
 	t.Helper()
 	srv := httptest.NewServer(handler)
@@ -96,7 +98,7 @@ func fakeUpstream(t *testing.T, handler http.HandlerFunc) *http.Client {
 
 	base, err := url.Parse(srv.URL)
 	require.NoError(t, err)
-	return &http.Client{Transport: upstreamRedirect{scheme: base.Scheme, host: base.Host}}
+	return &http.Client{Transport: upstreamRedirect{scheme: base.Scheme, host: base.Host, next: srv.Client().Transport}}
 }
 
 // respondJSON は、path に一致したときだけ body を返し、それ以外は 404 を返すハンドラを組みます。

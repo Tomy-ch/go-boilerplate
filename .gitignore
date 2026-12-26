@@ -72,6 +72,7 @@ docs/portal/index.html
 /load-band
 /make-help
 /markdown-format-needed
+/marker-baseline
 /migration-lint
 /pin-actions
 /pin-images
@@ -85,6 +86,14 @@ docs/portal/index.html
 /realtime-reset
 /realtime-smoke
 /release
+/remove-boilerplate-identity
+/remove-doc-language
+/remove-licensed-scanners
+/replace-app-metadata
+/replace-codeowners
+/replace-license-copyright
+/replace-module
+/replace-repository-reference
 /repo-setup
 /required-check-lint
 /semver
@@ -92,4 +101,5 @@ docs/portal/index.html
 /stamp-openapi-version
 /sync-versions
 /tool-cooldown
+/verify-setup
 /withdrawal-archive-journey
