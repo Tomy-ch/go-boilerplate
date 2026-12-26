@@ -14,7 +14,7 @@
 
 - 設定は初期化時にまとめて読み取り、ランタイム中に値を変更しない（イミュータブルに扱う）。
 - 必須値の欠落は `validateConfig()` で検出し、起動失敗（明示的なエラー返却）させることで不正な状態で稼働しないようにしています。
-- テスト用のヘルパーやモック（`config_testing_mock.go`, `config_testing_setter.go`）を用意しており、テスト環境で環境変数を差し替えて `New()` の挙動を検証できます。
+- テスト用のヘルパーやモック（`config_testing_fixtures.go`, `config_testing_setter.go`）を用意しており、テスト環境で環境変数を差し替えて `New()` の挙動を検証できます。
 
 ## Config Loading フロー
 
@@ -258,7 +258,7 @@ func NewAWSConfig(cfg *Config) *AWSConfig {
 
 |関数|ファイル|説明|
 |---|---|---|
-|`MockConfigForTest(t)`|`config_testing_mock.go`|全項目にデフォルト値を設定したテスト用 `*Config` を生成|
+|`MockConfigForTest(t)`|`config_testing_fixtures.go`|全項目にデフォルト値を設定したテスト用 `*Config` を生成|
 |`NewTestLocation(t)`|`test_kit.go`|テスト用タイムゾーン `*time.Location` を生成|
 |`ResolvedAuthIssuer(t)`|`test_kit.go`|この実行環境の `AUTH_ISSUER` を解決（実行時 env が先、無ければ埋め込み `env/.env`）|
 |`EnsureRepoRootAndEnv(t, env)`|`test_kit.go`|リポジトリルートに移動し、ENV 環境変数を設定|
@@ -332,6 +332,6 @@ config はプロセスの環境変数とファイルシステムを読む唯一�
 - **環境変数 / CWD の変更は必然的に直列** — `t.Setenv` / `t.Chdir` を呼ぶ対象（config のロード処理と `EnsureRepoRootAndEnv` 等のテスト支援ヘルパ）は `t.Parallel()` を呼べない。`docs/testing-conventions.md` §3 に従い `//nolint:paralleltest` と一行の理由を付す。`os.Environ` を直接いじって回避しないこと。
 - **ロードの優先順位** — 値の供給元が複数あり得る場合、値が生成されたことではなく **どちらが勝つか** を検証する。
 - **埋め込み env ファイルは `envspec.go` と突き合わせる。写経しない** — `.env` は何もコンパイルされないデータであり、`envDefault` 無しで宣言されたのにファイルに無い変数と、改名で取り残されたキーは、いずれも振る舞いのテストからは見えない。`TestEmbeddedEnvConsistency` は `Loader` の構造体タグから reflect でキー集合を導出し、パース結果と **キーの存在** を双方向に突き合わせる。集合は必ず導出すること — 手書きのキー一覧は検証対象のファイルの複製でしかなく、一緒に乖離する。
-- **値の乖離はキー単位で塞ぐ。一括では塞げない** — `config_testing_mock.go` の期待値は「どのキーを読んだか」をテストが証明できるよう意図的に別の番兵値になっている（`APP_NAME` は埋め込みファイルが持つ値ではなく番兵の `TestApp`）ため、値を一括比較することはできない。よって値はキー単位で、しかも期待値がファイルを写すことを意図しているものについてのみ固定する — 現状は `OBS_TARGET_STATUS_CODES` だけであり、他のキーの値は依然として無検出で乖離しうる。対象は埋め込みファイルだけ、すなわちローカルでは `env/.env`、`make materialize-env` 下の CI では `env/.env.ci` である。deploy 系（`dev` / `stg` / `prd`）は設計上異なる値を持ち、テスト時の埋め込みファイルになることはない。その差異が設計なのか伝播漏れなのかは本パッケージの問いではなく、`env/README.md` が文書化する環境別ポリシーに対して `internal/architest` の `TestEnvTargetStatusCodesPolicy` が env ファイル群を横断して決着させる。
+- **値の乖離はキー単位で塞ぐ。一括では塞げない** — `config_testing_fixtures.go` の期待値は「どのキーを読んだか」をテストが証明できるよう意図的に別の番兵値になっている（`APP_NAME` は埋め込みファイルが持つ値ではなく番兵の `TestApp`）ため、値を一括比較することはできない。よって値はキー単位で、しかも期待値がファイルを写すことを意図しているものについてのみ固定する — 現状は `OBS_TARGET_STATUS_CODES` だけであり、他のキーの値は依然として無検出で乖離しうる。対象は埋め込みファイルだけ、すなわちローカルでは `env/.env`、`make materialize-env` 下の CI では `env/.env.ci` である。deploy 系（`dev` / `stg` / `prd`）は設計上異なる値を持ち、テスト時の埋め込みファイルになることはない。その差異が設計なのか伝播漏れなのかは本パッケージの問いではなく、`env/README.md` が文書化する環境別ポリシーに対して `internal/architest` の `TestEnvTargetStatusCodesPolicy` が env ファイル群を横断して決着させる。
 - **埋め込み env は読み込むだけでなく素性を捕捉する** — `Load` は実行時 env のマージ**前**に埋め込みの `APP_ENV` を `embeddedAppEnv` へ記録し、production モードの素性ガードは実効値ではなくこの捕捉値を読む。よって検証は、実行時 `APP_ENV` に別値を置いた状態で、期待値を埋め込みファイルから導出して行う。読み込み後の値を読み返すテストでは、焼き込まれた素性と注入された値を区別できず、ガードが唯一区別しようとしているものを検証できない。
 - **テストダブルは本パッケージが提供するもの** — 他層は `Config` を手で組まず `MockConfigForTest(t)` と `Set*(t, …)` セッタを使う。セッタは `t.Cleanup` で復元し、その復元自体も検証すべき契約である。一覧は [テストサポート](#テストサポート) を参照し、ここに再掲しないこと。

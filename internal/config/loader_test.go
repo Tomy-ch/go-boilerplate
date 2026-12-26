@@ -100,6 +100,12 @@ func TestEmbeddedEnvConsistency(t *testing.T) {
 			assert.Equal(t, expectedObservabilityTargetStatusCodesStr,
 				parseEmbeddedEnv(t)["OBS_TARGET_STATUS_CODES"])
 		})
+
+		t.Run("接続ドライバーを選ぶキー DB_DRIVER を宣言していない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.NotContains(t, declaredEnvKeys(t), "DB_DRIVER")
+		})
 	})
 }
 
