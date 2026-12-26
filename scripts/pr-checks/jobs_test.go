@@ -117,6 +117,14 @@ func Test_workflowSet_inspect(t *testing.T) {
 			assert.Contains(t, problems[0].Error(), "b.yaml: deep")
 		})
 
+		t.Run("別のリポジトリの workflow の呼び出しは、理由では通さない", func(t *testing.T) {
+			t.Parallel()
+			w := withJobs("a.yaml", "  scan:\n    uses: o/r/.github/workflows/b.yaml@v1\n")
+			problems := setOf(w).inspect(w, reason)
+			require.Len(t, problems, 1)
+			require.ErrorIs(t, problems[0], errJobUnread)
+		})
+
 		t.Run("必ず走る job と無い job に書いた理由を、名前の順に弾く", func(t *testing.T) {
 			t.Parallel()
 			w := withJobs("a.yaml", "  scan:\n    runs-on: x\n")
@@ -233,19 +241,20 @@ func Test_workflowSet_examineCall(t *testing.T) {
 			assert.Equal(t, "call", skippable[0].job)
 			assert.Contains(t, skippable[0].cause, "b.yaml の deep: if:")
 		})
-
-		t.Run("別のリポジトリの workflow の呼び出しは、飛ばされうると数える", func(t *testing.T) {
-			t.Parallel()
-			call := job{name: "call", calls: "o/r/.github/workflows/b.yaml@v1"}
-			skippable, problems := setOf().examineCall(w, call, nil)
-			assert.Empty(t, problems)
-			require.Len(t, skippable, 1)
-			assert.Contains(t, skippable[0].cause, "o/r/")
-		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("別のリポジトリの workflow の呼び出しを弾く", func(t *testing.T) {
+			t.Parallel()
+			call := job{name: "call", calls: "o/r/.github/workflows/b.yaml@v1"}
+			skippable, problems := setOf().examineCall(w, call, nil)
+			assert.Empty(t, skippable)
+			require.Len(t, problems, 1)
+			require.ErrorIs(t, problems[0], errJobUnread)
+			assert.Contains(t, problems[0].Error(), "a.yaml: call: o/r/")
+		})
 
 		t.Run("無い workflow の呼び出しを弾く", func(t *testing.T) {
 			t.Parallel()

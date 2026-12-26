@@ -119,7 +119,7 @@ func (s workflowSet) examine(w workflow, callers []string) ([]skippableJob, []er
 func (s workflowSet) examineCall(w workflow, j job, callers []string) ([]skippableJob, []error) {
 	name, local := strings.CutPrefix(j.calls, localCallPrefix)
 	if !local {
-		return []skippableJob{{job: j.name, cause: "読めない workflow を呼び出しています: " + j.calls}}, nil
+		return nil, []error{&detailError{errJobUnread, w.name + ": " + j.name + ": " + j.calls + "（このリポジトリの workflow にしてください）"}}
 	}
 	called, found := s[name]
 	if !found || slices.Contains(callers, name) {

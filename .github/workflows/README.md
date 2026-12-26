@@ -55,7 +55,7 @@ Every workflow with a `pull_request` trigger has one entry in `checks`, except `
 | `absentPaths` | The entries of `paths` that do not exist in the repository, each with the reason |
 | `branches` | Start only for these base branches. Can be combined with `paths` |
 | `always` | Start on every pull request. The value is the reason, and it excludes `paths` and `branches` |
-| `skippableJobs` | The jobs that a pull request can skip, each with the reason. The reason is a credential the project may not have configured, or a call to a workflow in another repository, which the check cannot read |
+| `skippableJobs` | The jobs that a pull request can skip, each with the reason. The only accepted reason is a credential the project may not have configured |
 | `removable` | One pull request may delete the workflow. The value is the reason. It has an effect only once it is on the base branch |
 | `skipUnfilteredRun` | Leave the check out of the [unfiltered run before a promotion](#unfiltered-run-before-a-promotion). The value is the reason |
 
@@ -67,6 +67,7 @@ To add a check, write the workflow with an empty `pull_request:` key, add its en
 - an entry of `paths` that does not exist, unless `absentPaths` gives the reason. A path without a wildcard must name a file, and a pattern must start in an existing directory
 - a job that a pull request can skip, unless `skippableJobs` gives the reason. A job is also skipped when one it waits for through `needs` is, and the jobs of a called workflow are checked too, under the name of the job that calls it
 - a job that runs only on other events, unless it waits for another job, as a notification does. No reason excuses it
+- a call to a workflow in another repository, whose jobs the check cannot read. No reason excuses it
 - a job with `continue-on-error`, because its failure leaves the run successful.
 - a `jobs` block in a form the check cannot read, such as an `if:` over several lines
 - any other key under `pull_request`, such as `types` or `paths-ignore`
