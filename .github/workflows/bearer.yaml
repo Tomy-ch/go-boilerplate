@@ -137,6 +137,35 @@ jobs:
 
       # The version is pinned in mise.toml (SSOT) — never duplicated here.
 
+      # Bearer's own download asks GitHub for the latest release without a token, and a refused
+      # request surfaces only as "0 rules found". The release is not pinned: the weekly run is
+      # there to pick up new rules.
+      - name: Fetch the Bearer rules
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RULES_REPOSITORY: Bearer/bearer-rules
+        run: |
+          set -euo pipefail
+
+          archives="${RUNNER_TEMP}/bearer-rule-archives"
+          tag=$(gh release view --repo "$RULES_REPOSITORY" --json tagName --jq '.tagName')
+          test -n "$tag"
+          echo "Bearer rules: ${tag}" | tee -a "$GITHUB_STEP_SUMMARY"
+          gh release download "$tag" --repo "$RULES_REPOSITORY" --pattern '*.tar.gz' --dir "$archives"
+
+          for language in go java javascript php python ruby; do
+            rules="${RUNNER_TEMP}/bearer-rules/${language}"
+            mkdir -p "$rules"
+            tar -xzf "${archives}/${language}.tar.gz" -C "$rules"
+            count=$(find "$rules" -type f -name '*.yml' | wc -l)
+            if [ "$count" -eq 0 ]; then
+              echo "::error::Bearer rules ${tag} contain no rule for ${language}"
+              exit 1
+            fi
+            echo "${language}: ${count} rule files"
+          done
+        shell: bash
+
       # `.claude/**` joins the skipped paths for the same reason `/scripts/**` is already
       # there: it is developer tooling that never ships, and the rules that fire in it are
       # about an application's runtime. Its whole finding set was `console.error` calls
@@ -167,6 +196,8 @@ jobs:
             --output bearer.sarif \
             --exit-code 0 \
             --disable-version-check \
+            --disable-default-rules \
+            --external-rule-dir "${RUNNER_TEMP}/bearer-rules" \
             --hide-progress-bar \
             --no-color \
             --skip-rule 'go_gosec_filesystem_filereadtaint,javascript_react_dangerously_set_inner_html,javascript_lang_observable_timing' \
