@@ -8,11 +8,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func Test_validateLocalSignIn(t *testing.T) {
-	t.Parallel()
-
+func localSignInLoader() Loader {
 	issuerKeysEndpoint := url.URL{Scheme: "http", Host: "mock_auth_server:4000", Path: "/default/jwks"}
-	local := Loader{
+	return Loader{
 		App:      Application{Env: EnvLocal, Mode: DevelopmentMode},
 		Auth:     Auth{Issuer: "http://localhost:2014/default", Audience: "go-boilerplate-api", AllowedAlgorithms: []string{"RS256"}},
 		Endpoint: Endpoint{JWKS: issuerKeysEndpoint.String()},
@@ -21,16 +19,20 @@ func Test_validateLocalSignIn(t *testing.T) {
 			BFFPublicKey: "bff-public.pem", MockIssuerPort: 2014, FixtureInput: "test-input",
 		},
 	}
+}
+
+func Test_validateLocalSignIn(t *testing.T) {
+	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
 		t.Run("埋め込みと実効環境とスロットが一致する場合は受け入れる", func(t *testing.T) {
 			t.Parallel()
-			require.NoError(t, validateLocalSignIn(local, EnvLocal))
+			require.NoError(t, validateLocalSignIn(localSignInLoader(), EnvLocal))
 		})
 
-		t.Run("未設定なら環境を問わず受け入れる", func(t *testing.T) {
+		t.Run("未設定なら、埋め込み環境がlocalでなくても受け入れる", func(t *testing.T) {
 			t.Parallel()
 			require.NoError(t, validateLocalSignIn(Loader{}, EnvDevelopment))
 		})
@@ -41,55 +43,43 @@ func Test_validateLocalSignIn(t *testing.T) {
 
 		t.Run("クラウド向けビルドの環境変数を上書きしても有効化できない", func(t *testing.T) {
 			t.Parallel()
-			err := validateLocalSignIn(local, EnvDevelopment)
-			require.ErrorIs(t, err, ErrFailedToParseConfig)
+			require.ErrorIs(t, validateLocalSignIn(localSignInLoader(), EnvDevelopment), ErrFailedToParseConfig)
 		})
 
-		t.Run("クラウドおよびCIやテストでの起動を拒否する", func(t *testing.T) {
-			t.Parallel()
-			check := func(name, environment string) {
-				t.Run(name, func(t *testing.T) {
-					t.Parallel()
-					cfg := local
-					cfg.App.Env = environment
-					err := validateLocalSignIn(cfg, EnvLocal)
-					require.ErrorIs(t, err, ErrFailedToParseConfig)
-				})
-			}
-			check("dev", EnvDevelopment)
-			check("stg", "stg")
-			check("prd", "prd")
-			check("ci", EnvCI)
-			check("test", EnvTest)
-			check("dast", EnvDast)
-			check("空の環境", "")
-			check("未知の環境", "unknown")
+		reject := func(name string, edit func(*Loader)) {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				in := localSignInLoader()
+				edit(&in)
+				require.ErrorIs(t, validateLocalSignIn(in, EnvLocal), ErrFailedToParseConfig)
+			})
+		}
+
+		reject("実効環境がdevなら拒否する", func(in *Loader) { in.App.Env = EnvDevelopment })
+		reject("実効環境がstgなら拒否する", func(in *Loader) { in.App.Env = "stg" })
+		reject("実効環境がprdなら拒否する", func(in *Loader) { in.App.Env = "prd" })
+		reject("実効環境がciなら拒否する", func(in *Loader) { in.App.Env = EnvCI })
+		reject("実効環境がtestなら拒否する", func(in *Loader) { in.App.Env = EnvTest })
+		reject("実効環境がdastなら拒否する", func(in *Loader) { in.App.Env = EnvDast })
+		reject("実効環境が空なら拒否する", func(in *Loader) { in.App.Env = "" })
+		reject("実効環境が未知なら拒否する", func(in *Loader) { in.App.Env = "unknown" })
+		reject("productionモードなら拒否する", func(in *Loader) { in.App.Mode = ProductionMode })
+
+		reject("他の項目があっても有効化の指定が無ければ拒否する", func(in *Loader) { in.LocalSignIn.Enabled = false })
+		reject("TLS証明書が無ければ拒否する", func(in *Loader) { in.LocalSignIn.TLSCertificate = "" })
+		reject("TLS秘密鍵が無ければ拒否する", func(in *Loader) { in.LocalSignIn.TLSKey = "" })
+		reject("BFFの検証鍵が無ければ拒否する", func(in *Loader) { in.LocalSignIn.BFFPublicKey = "" })
+		reject("開発用の入力が無ければ拒否する", func(in *Loader) { in.LocalSignIn.FixtureInput = "" })
+		reject("issuerのポートが0なら、issuerが同じポートでも拒否する", func(in *Loader) {
+			in.LocalSignIn.MockIssuerPort = 0
+			in.Auth.Issuer = "http://localhost:0/default"
 		})
 
-		t.Run("誤ったポートやJWKSを有効化しない", func(t *testing.T) {
-			t.Parallel()
-			cfg := local
-			cfg.LocalSignIn.MockIssuerPort = 2015
-			err := validateLocalSignIn(cfg, EnvLocal)
-			require.ErrorIs(t, err, ErrFailedToParseConfig)
-
-			cfg = local
-			cfg.Endpoint.JWKS = ""
-			err = validateLocalSignIn(cfg, EnvLocal)
-			require.ErrorIs(t, err, ErrFailedToParseConfig)
-		})
-
-		t.Run("鍵の指定漏れやproductionモードで有効化しない", func(t *testing.T) {
-			t.Parallel()
-			cfg := local
-			cfg.LocalSignIn.BFFPublicKey = ""
-			err := validateLocalSignIn(cfg, EnvLocal)
-			require.ErrorIs(t, err, ErrFailedToParseConfig)
-
-			cfg = local
-			cfg.App.Mode = ProductionMode
-			err = validateLocalSignIn(cfg, EnvLocal)
-			require.ErrorIs(t, err, ErrFailedToParseConfig)
+		reject("issuerのポートがスロットと違えば拒否する", func(in *Loader) { in.LocalSignIn.MockIssuerPort = 2015 })
+		reject("JWKSの取得先が違えば拒否する", func(in *Loader) { in.Endpoint.JWKS = "" })
+		reject("audienceが違えば拒否する", func(in *Loader) { in.Auth.Audience = "another-api" })
+		reject("RS256以外の署名アルゴリズムも許可していれば拒否する", func(in *Loader) {
+			in.Auth.AllowedAlgorithms = []string{"RS256", "HS256"}
 		})
 	})
 }
@@ -100,13 +90,16 @@ func Test_buildLocalSignInConfig(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("入力を保持し、ポートから issuer のホストとトークンの取得先を組み立てる", func(t *testing.T) {
+		t.Run("入力の各項目を保持し、issuer のホストと固定のトークン取得先を返す", func(t *testing.T) {
 			t.Parallel()
-			opt := localSignInEnv{Enabled: true, TLSCertificate: "server.pem", MockIssuerPort: 2014}
 
-			cfg := buildLocalSignInConfig(opt)
+			cfg := buildLocalSignInConfig(localSignInLoader().LocalSignIn)
 
-			assert.Equal(t, opt, cfg.env)
+			assert.True(t, cfg.Enabled())
+			assert.Equal(t, "server.pem", cfg.TLSCertificate())
+			assert.Equal(t, "server-key.pem", cfg.TLSKey())
+			assert.Equal(t, "bff-public.pem", cfg.BFFPublicKey())
+			assert.Equal(t, "test-input", cfg.FixtureInput())
 			assert.Equal(t, "localhost:2014", cfg.IssuerHost())
 			parsed, err := url.Parse(cfg.TokenURL())
 			require.NoError(t, err)

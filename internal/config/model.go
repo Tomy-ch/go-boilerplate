@@ -392,15 +392,7 @@ func (s *SecurityConfig) AllowedOrigins() []string {
 }
 
 // CIDR は、セキュリティ設定で使用されるCIDRを返します。
-func (s *SecurityConfig) CIDR() *net.IPNet {
-	if s.cidr == nil {
-		return nil
-	}
-	return &net.IPNet{
-		IP:   append(net.IP(nil), s.cidr.IP...),
-		Mask: append(net.IPMask(nil), s.cidr.Mask...),
-	}
-}
+func (s *SecurityConfig) CIDR() *net.IPNet { return cloneIPNet(s.cidr) }
 
 // ContentTypeNosniff は、X-Content-Type-Optionsヘッダーの値を返します。
 func (s *SecurityConfig) ContentTypeNosniff() string { return s.contentTypeNosniff }

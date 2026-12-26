@@ -166,10 +166,19 @@ The following describes importance and expected impact in real-world operations.
             return nil, err
         }
 
-        return buildConfig(cfg), nil
+        if err := validateLocalSignIn(cfg, embeddedAppEnv); err != nil {
+            return nil, err
+        }
+
+        cidr, err := parseCIDR(cfg.Security.CIDR)
+        if err != nil {
+            return nil, err
+        }
+
+        return buildConfig(cfg, cidr), nil
     }
 
-    func buildConfig(cfg Loader) *Config {
+    func buildConfig(cfg Loader, cidr *net.IPNet) *Config {
         return &Config{
             server: ServerConfig{
                 host: cfg.Server.Host,
@@ -266,7 +275,7 @@ Points:
 |`ResolvedAuthIssuer(t)`|`test_kit.go`|Resolve `AUTH_ISSUER` for this run (runtime env first, embedded `env/.env` as fallback)|
 |`EnsureRepoRootAndEnv(t, env)`|`test_kit.go`|Move to repo root and set ENV environment variable|
 
-Give a test its own values through `edits`. Every call builds an independent `*Config`, and the input is not validated, so an out-of-range value can be given as well:
+Give a test its own values through `edits`. Every call builds an independent `*Config`, and the startup validation is not applied, so an out-of-range value can be given as well. Only a CIDR that cannot be parsed fails the test on the spot:
 
 ```go
 cfg := config.MockConfigForTest(t, func(in *config.Loader) {

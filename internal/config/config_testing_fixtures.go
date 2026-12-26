@@ -212,7 +212,8 @@ var (
 )
 
 // MockConfigForTest は、テスト用のConfigを返します。edits は、既定値の入った入力を渡された順に書き換えます。
-// 呼び出しごとに独立した Config を返します。入力の検証はしないため、範囲外の値も与えられます。
+// 呼び出しごとに独立した Config を返します。本番の検証は通さないため範囲外の値も与えられますが、
+// 解析できない CIDR を与えたテストはその場で失敗します。
 func MockConfigForTest(tb testing.TB, edits ...func(*Loader)) *Config {
 	tb.Helper()
 

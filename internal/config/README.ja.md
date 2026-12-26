@@ -166,10 +166,19 @@ flowchart TB
             return nil, err
         }
 
-        return buildConfig(cfg), nil
+        if err := validateLocalSignIn(cfg, embeddedAppEnv); err != nil {
+            return nil, err
+        }
+
+        cidr, err := parseCIDR(cfg.Security.CIDR)
+        if err != nil {
+            return nil, err
+        }
+
+        return buildConfig(cfg, cidr), nil
     }
 
-    func buildConfig(cfg Loader) *Config {
+    func buildConfig(cfg Loader, cidr *net.IPNet) *Config {
         return &Config{
             server: ServerConfig{
                 host: cfg.Server.Host,
@@ -267,7 +276,7 @@ func NewAWSConfig(cfg *Config) *AWSConfig {
 |`ResolvedAuthIssuer(t)`|`test_kit.go`|この実行環境の `AUTH_ISSUER` を解決（実行時 env が先、無ければ埋め込み `env/.env`）|
 |`EnsureRepoRootAndEnv(t, env)`|`test_kit.go`|リポジトリルートに移動し、ENV 環境変数を設定|
 
-テストごとの値は `edits` で与えます。呼び出しごとに独立した `*Config` を組み立て、入力は検証しないため、範囲外の値も与えられます。
+テストごとの値は `edits` で与えます。呼び出しごとに独立した `*Config` を組み立て、起動時の検証は通さないため、範囲外の値も与えられます。解析できない CIDR だけは、その場でテストが失敗します。
 
 ```go
 cfg := config.MockConfigForTest(t, func(in *config.Loader) {

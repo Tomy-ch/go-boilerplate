@@ -16,7 +16,7 @@ import (
 // exporterNone は、送出を明示的に無効化する exporter 値。
 const exporterNone = "none"
 
-// New は、環境変数から設定を読み込み、検証したうえで Config を構築して返します。
+// New は、環境変数から設定を読み込み、埋め込まれた env との組み合わせも含めて検証したうえで Config を構築して返します。
 // 型変換の失敗、値の範囲・相互整合性の違反、CIDR の解析失敗のいずれでもエラーを返します。
 func New() (*Config, error) {
 	cfg, err := env.ParseAs[Loader]()
@@ -41,7 +41,7 @@ func New() (*Config, error) {
 }
 
 // buildConfig は、入力から Config を組み立てます。入力の検証はしません。
-// 入力が持つスライスとポインタは複製するため、組み立てた後に入力を書き換えても Config は変わりません。
+// 引数が持つスライスとポインタは複製するため、組み立てた後に引数を書き換えても Config は変わりません。
 func buildConfig(cfg Loader, cidr *net.IPNet) *Config {
 	var secure *bool
 	if cfg.SecureCookie.Secure != nil {
@@ -107,7 +107,7 @@ func buildConfig(cfg Loader, cidr *net.IPNet) *Config {
 		},
 		security: SecurityConfig{
 			allowedOrigins:            slices.Clone(cfg.Security.AllowedOrigins),
-			cidr:                      cidr,
+			cidr:                      cloneIPNet(cidr),
 			contentTypeNosniff:        cfg.Security.ContentTypeNosniff,
 			xFrameOptions:             cfg.Security.XFrameOptions,
 			hstsMaxAge:                cfg.Security.HSTSMaxAge,
@@ -400,6 +400,13 @@ func parseCIDR(s string) (*net.IPNet, error) {
 		return nil, xerrors.Join(ErrFailedToParseCIDR, err)
 	}
 	return cidr, nil
+}
+
+func cloneIPNet(n *net.IPNet) *net.IPNet {
+	if n == nil {
+		return nil
+	}
+	return &net.IPNet{IP: slices.Clone(n.IP), Mask: slices.Clone(n.Mask)}
 }
 
 // buildStatusCodeSet は、HTTPステータスコードのセットを構築します。
