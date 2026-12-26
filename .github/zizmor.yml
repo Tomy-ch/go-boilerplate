@@ -2,7 +2,8 @@
 # Consumed by .github/workflows/zizmor.yaml.
 #
 # Policy for this file:
-#   - No audit is disabled. Every entry below is either a documented false
+#   - No audit is disabled, with one exception: `self-repository`, whose entry says
+#     why and when to remove it. Every other entry below is either a documented false
 #     positive or an explicitly accepted baseline for a pre-existing finding.
 #   - `ignore` is file-scoped, so a NEW workflow hitting the same audit still
 #     fails CI. Remove an entry once its finding is actually fixed.
@@ -24,3 +25,10 @@ rules:
   dangerous-triggers:
     ignore:
       - claude.yaml
+
+  # Asks for `uses: $/...` in place of `uses: ./...`. No actionlint release up to the pinned
+  # 1.7.12 accepts `$/`, and GitHub Enterprise Server does not support it, so a project
+  # built from this template could not run its workflows there. Remove this entry once both
+  # have changed.
+  self-repository:
+    disable: true
