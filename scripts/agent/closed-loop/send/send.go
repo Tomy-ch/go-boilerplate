@@ -196,9 +196,8 @@ func (s Sender) plan(only string) (plan, error) {
 	}
 
 	if only != "" {
-		p.jobs = slices.DeleteFunc(p.jobs, func(j job) bool { return j.windowID != only })
-		if len(p.jobs) == 0 || !needsSend(p.store.find(only)) {
-			return plan{}, errNotRetryable
+		if err := p.restrict(only); err != nil {
+			return plan{}, err
 		}
 
 		windows = slices.DeleteFunc(windows, func(w window.Window) bool { return w.ID != only })
@@ -221,6 +220,16 @@ func (p *plan) add(windowID string) int {
 	}
 
 	return i
+}
+
+// restrict は、送るものを only の窓だけに絞ります。送り直せる窓でなければ失敗します。
+func (p *plan) restrict(only string) error {
+	p.jobs = slices.DeleteFunc(p.jobs, func(j job) bool { return j.windowID != only })
+	if len(p.jobs) == 0 || !needsSend(p.store.find(only)) {
+		return errNotRetryable
+	}
+
+	return nil
 }
 
 func (p *plan) observe(w window.Window, observer Observer) {

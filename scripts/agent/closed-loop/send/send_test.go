@@ -430,6 +430,39 @@ func Test_plan_add(t *testing.T) {
 	})
 }
 
+func Test_plan_restrict(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("指定した窓だけを残す", func(t *testing.T) {
+			t.Parallel()
+
+			p := plan{jobs: []job{{windowID: "w1"}, {windowID: "w2"}}}
+
+			require.NoError(t, p.restrict("w2"))
+			assert.Equal(t, []string{"w2"}, jobIDs(p))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("送るものに無いか、送り終えた窓なら失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			p := plan{
+				jobs:  []job{{windowID: "w1"}},
+				store: index{Entries: []entry{{WindowID: "w1", FeedbackIssue: new(7), UpdatedAt: 1}}},
+			}
+
+			require.ErrorIs(t, p.restrict("w1"), errNotRetryable)
+			require.ErrorIs(t, p.restrict("w2"), errNotRetryable)
+		})
+	})
+}
+
 func Test_plan_observe(t *testing.T) {
 	t.Parallel()
 

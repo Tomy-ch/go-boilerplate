@@ -180,6 +180,22 @@ func Test_identify(t *testing.T) {
 	})
 }
 
+func Test_recordedIDs(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("すべてのブロックから書かれた順に集め、空白を含む値は除く", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, []string{"w1", "w2", "w1"}, recordedIDs([][]string{
+				{"window_id: w1", "client: claude", "window_id: w 3"}, {"window_id:  w2 ", "window_id: w1", "window_id: "},
+			}))
+		})
+	})
+}
+
 func Test_observationBlocks(t *testing.T) {
 	t.Parallel()
 

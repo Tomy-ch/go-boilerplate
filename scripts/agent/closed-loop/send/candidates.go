@@ -60,37 +60,31 @@ func parseCandidates(output string) (candidates, error) {
 		return nil, xerrors.Wrap(errIssueList, err.Error())
 	}
 
-	if len(pages) == 0 {
+	if len(pages) == 0 || slices.ContainsFunc(pages, func(page []json.RawMessage) bool { return page == nil }) {
 		return nil, errIssueList
 	}
 
 	indexed, seen := candidates{}, map[int]bool{}
 
-	for _, page := range pages {
-		if page == nil {
-			return nil, errIssueList
+	for _, row := range slices.Concat(pages...) {
+		item, isIssue, err := parseListed(row)
+		if err != nil {
+			return nil, err
 		}
 
-		for _, row := range page {
-			item, isIssue, err := parseListed(row)
-			if err != nil {
-				return nil, err
-			}
+		if !isIssue {
+			continue
+		}
 
-			if !isIssue {
-				continue
-			}
+		if seen[item.number] {
+			return nil, xerrors.Wrap(errIssueList, "重複があります")
+		}
 
-			if seen[item.number] {
-				return nil, xerrors.Wrap(errIssueList, "重複があります")
-			}
+		seen[item.number] = true
+		ids, observation := identify(item)
 
-			seen[item.number] = true
-			ids, observation := identify(item)
-
-			for _, id := range ids {
-				indexed[id] = append(indexed[id], existing{number: item.number, observation: observation})
-			}
+		for _, id := range ids {
+			indexed[id] = append(indexed[id], existing{number: item.number, observation: observation})
 		}
 	}
 
@@ -136,27 +130,17 @@ func parseListed(row json.RawMessage) (listed, bool, error) {
 // identify は、Issue の件名と観測ブロックに書かれた窓の ID と、読み返せた観測を返します。観測は、ブロックが 1 つで、
 // 送出が書いた形のままで、ID が 1 つに揃い、件名かラベルが Feedback Issue のものであるときだけ返します。
 func identify(item listed) ([]string, *issue.Observation) {
-	var ids []string
+	title := titlePattern.FindStringSubmatch(item.title)
+	blocks := observationBlocks(item.body)
 
-	add := func(id string) {
+	var ids []string
+	if title != nil {
+		ids = title[1:2]
+	}
+
+	for _, id := range recordedIDs(blocks) {
 		if !slices.Contains(ids, id) {
 			ids = append(ids, id)
-		}
-	}
-
-	title := titlePattern.FindStringSubmatch(item.title)
-	if title != nil {
-		add(title[1])
-	}
-
-	blocks := observationBlocks(item.body)
-	for _, lines := range blocks {
-		for _, line := range lines {
-			if value, ok := strings.CutPrefix(line, windowIDPrefix); ok {
-				if words := strings.Fields(value); len(words) == 1 {
-					add(words[0])
-				}
-			}
 		}
 	}
 
@@ -172,6 +156,20 @@ func identify(item listed) ([]string, *issue.Observation) {
 	}
 
 	return ids, observation
+}
+
+// recordedIDs は、観測ブロックに書かれた窓の ID を、書かれた順に返します。空白を含む値は ID とみなしません。
+func recordedIDs(blocks [][]string) []string {
+	var ids []string
+
+	for _, line := range slices.Concat(blocks...) {
+		value, found := strings.CutPrefix(line, windowIDPrefix)
+		if words := strings.Fields(value); found && len(words) == 1 {
+			ids = append(ids, words[0])
+		}
+	}
+
+	return ids
 }
 
 // observationBlocks は、本文の観測ブロックを、囲みも含めた行で返します。閉じていないブロックは、本文の終わりまでです。

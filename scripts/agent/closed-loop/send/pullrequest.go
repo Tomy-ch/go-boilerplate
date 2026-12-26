@@ -28,6 +28,15 @@ type pullRequest struct {
 	closedAt *time.Time
 }
 
+// pullRequestRow は、gh の PR の一覧の 1 行です。
+type pullRequestRow struct {
+	Number            int             `json:"number"`
+	HeadRefName       *string         `json:"headRefName"`
+	IsCrossRepository *bool           `json:"isCrossRepository"`
+	CreatedAt         *time.Time      `json:"createdAt"`
+	ClosedAt          json.RawMessage `json:"closedAt"`
+}
+
 // attribute は、窓の作業のブランチの PR を 1 つに決めます。決められなければ nil と理由です。照会の失敗は、理由を
 // Missing にするだけで、送出を止めません。
 func attribute(w window.Window, closedAt int64, gh origin.Command) (*int, issue.Attribution) {
@@ -44,22 +53,14 @@ func attribute(w window.Window, closedAt int64, gh origin.Command) (*int, issue.
 	var matched []int
 
 	for _, pull := range pulls {
-		if pull.closedAt != nil && pull.closedAt.Before(time.Unix(started, 0)) {
-			continue
+		belongs, err := pull.belongs(time.Unix(started, 0), time.Unix(closedAt, 0), w.WorkCommits, gh)
+		if err != nil {
+			return nil, issue.Missing
 		}
 
-		if pull.createdAt.After(time.Unix(closedAt, 0)) {
-			included, err := includesAny(pull.number, w.WorkCommits, gh)
-			if err != nil {
-				return nil, issue.Missing
-			}
-
-			if !included {
-				continue
-			}
+		if belongs {
+			matched = append(matched, pull.number)
 		}
-
-		matched = append(matched, pull.number)
 	}
 
 	switch len(matched) {
@@ -70,6 +71,20 @@ func attribute(w window.Window, closedAt int64, gh origin.Command) (*int, issue.
 	default:
 		return nil, issue.Ambiguous
 	}
+}
+
+// belongs は、started から closed まで作業した窓の PR とみなすかどうかを返します。窓を閉じた後に作られた PR は、
+// commits のどれかを含むときだけ窓のものとします。
+func (p pullRequest) belongs(started, closed time.Time, commits []string, gh origin.Command) (bool, error) {
+	if p.closedAt != nil && p.closedAt.Before(started) {
+		return false, nil
+	}
+
+	if p.createdAt.After(closed) {
+		return includesAny(p.number, commits, gh)
+	}
+
+	return true, nil
 }
 
 // workStarted は、開始と終了のほかの、最初の打刻です。
@@ -97,13 +112,7 @@ func pullRequests(branch string, gh origin.Command) ([]pullRequest, error) {
 		return nil, err
 	}
 
-	var rows []struct {
-		Number            int             `json:"number"`
-		HeadRefName       *string         `json:"headRefName"`
-		IsCrossRepository *bool           `json:"isCrossRepository"`
-		CreatedAt         *time.Time      `json:"createdAt"`
-		ClosedAt          json.RawMessage `json:"closedAt"`
-	}
+	var rows []pullRequestRow
 
 	if err := json.Unmarshal([]byte(out), &rows); err != nil {
 		return nil, xerrors.Wrap(errPullRequests, err.Error())
@@ -128,20 +137,29 @@ func pullRequests(branch string, gh origin.Command) ([]pullRequest, error) {
 			continue
 		}
 
-		var closedAt *time.Time
-
-		if err := json.Unmarshal(row.ClosedAt, &closedAt); err != nil {
-			return nil, xerrors.Wrap(errPullRequests, err.Error())
+		pull, err := row.pullRequest()
+		if err != nil {
+			return nil, err
 		}
 
-		if !validNumber(row.Number) || row.CreatedAt == nil || (closedAt != nil && closedAt.Before(*row.CreatedAt)) {
-			return nil, errPullRequests
-		}
-
-		pulls = append(pulls, pullRequest{number: row.Number, createdAt: *row.CreatedAt, closedAt: closedAt})
+		pulls = append(pulls, pull)
 	}
 
 	return pulls, nil
+}
+
+func (r pullRequestRow) pullRequest() (pullRequest, error) {
+	var closedAt *time.Time
+
+	if err := json.Unmarshal(r.ClosedAt, &closedAt); err != nil {
+		return pullRequest{}, xerrors.Wrap(errPullRequests, err.Error())
+	}
+
+	if !validNumber(r.Number) || r.CreatedAt == nil || (closedAt != nil && closedAt.Before(*r.CreatedAt)) {
+		return pullRequest{}, errPullRequests
+	}
+
+	return pullRequest{number: r.Number, createdAt: *r.CreatedAt, closedAt: closedAt}, nil
 }
 
 // includesAny は、PR が commits のどれかを含むかどうかを返します。
