@@ -107,11 +107,11 @@ The following describes importance and expected impact in real-world operations.
 
 ### How to Add a New Category (e.g., AWS or GCP)
 
-1. Add a new struct for the category in `model.go` (e.g., `AWS` or `GCP`).  
+1. Add a new exported struct with unexported fields for the category in `model.go` (e.g., `AWSConfig` or `GCPConfig`).  
     - Example:
 
     ```go
-    type aws struct {
+    type AWSConfig struct {
         accessKey string
         secretKey string
         region    string
@@ -123,14 +123,14 @@ The following describes importance and expected impact in real-world operations.
 
     ```go
     type Config struct {
-        server server
-        aws    aws // add new category
+        server ServerConfig
+        aws    AWSConfig // add new category
     }
     ```
 
 3. Define the new category struct in `envspec.go`.
     - Add `env` tags to each field and specify `required`, `envSeparator`, etc. as needed.
-    - Also add the public struct defined in `model.go` to `envspec.go`.
+    - This struct is for loading and is separate from the one in `model.go`. Its fields are exported so that the environment parser can write them.
     - Example:
 
     ```go
@@ -196,22 +196,16 @@ The following describes importance and expected impact in real-world operations.
     }
     ```
 
-6. Implement getter methods for each category as needed to allow external access to values.
+6. Implement getter methods for each category as needed to allow external access to values. Return a copy of a slice, map or pointer.
     - Creating setter methods is prohibited. The purpose of config.go is limited to retrieving and binding values from environment variables, and modifying configuration values is not intended.
     - Example:
 
     ```go
-    func (c *Config) AWSAccessKey() string {
-        return c.aws.accessKey
-    }
+    func (a *AWSConfig) AccessKey() string { return a.accessKey }
 
-    func (c *Config) AWSSecretKey() string {
-        return c.aws.secretKey
-    }
+    func (a *AWSConfig) SecretKey() string { return a.secretKey }
 
-    func (c *Config) AWSRegion() string {
-        return c.aws.region
-    }
+    func (a *AWSConfig) Region() string { return a.region }
     ```
 
 7. Add test cases for the added category in `config_test.go`.
@@ -242,23 +236,8 @@ The following describes importance and expected impact in real-world operations.
 8. Similar to existing `NewHogehogeConfig`, ensure the signature where DI receives `*config.Config` and returns a public type (`*config.AWSConfig`).
 
 ```go
-// internal/config/aws_config.go (example)
-package config
-
-type AWSConfig struct {
-    AccessKey string
-    SecretKey string
-    Region    string
-}
-
-// NewAWSConfig receives *config.Config from DI and returns a public type *config.AWSConfig used by services
-func NewAWSConfig(cfg *Config) *AWSConfig {
-    return &AWSConfig{
-        AccessKey: cfg.aws.accessKey,
-        SecretKey: cfg.aws.secretKey,
-        Region:    cfg.aws.region,
-    }
-}
+// NewAWSConfig receives *config.Config from DI and returns the *config.AWSConfig used by services.
+func NewAWSConfig(cfg *Config) *AWSConfig { return &cfg.aws }
 ```
 
 Points:

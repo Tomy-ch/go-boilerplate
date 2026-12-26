@@ -107,11 +107,11 @@ flowchart TB
 
 ### 新たなカテゴリ(例: AWSやGCPなど)を追加する方法
 
-1. `model.go`に新しいカテゴリ用の公開構造体（例: `AWS`や`GCP`など）を追加してください。  
+1. `model.go`に新しいカテゴリ用の公開構造体（例: `AWSConfig`や`GCPConfig`など）を、非公開のフィールドで追加してください。  
     - 例:
 
     ```go
-    type aws struct {
+    type AWSConfig struct {
         accessKey string
         secretKey string
         region    string
@@ -123,14 +123,14 @@ flowchart TB
 
     ```go
     type Config struct {
-        server server
-        aws    aws // 新しいカテゴリの追加
+        server ServerConfig
+        aws    AWSConfig // 新しいカテゴリの追加
     }
     ```
 
 3. `envspec.go` に新しいカテゴリの構造体を定義してください。
     - 各フィールドには `env` タグを付与し、必要に応じて `required` や `envSeparator` なども指定してください。
-    - `model.go` で定義した構造体の公開構造体を `envspec.go` にも追加してください。
+    - これは読み込み用の構造体で、`model.go` の構造体とは別です。フィールドは、環境変数を読む側が書き込めるように公開します。
     - 例:
 
     ```go
@@ -196,22 +196,16 @@ flowchart TB
     }
     ```
 
-6. 必要に応じて、カテゴリごとのgetterメソッドを実装し、外部から値を取得できるようにしてください。
+6. 必要に応じて、カテゴリごとのgetterメソッドを実装し、外部から値を取得できるようにしてください。スライス・map・ポインタは、複製して返します。
     - setterメソッドの作成は禁止です。config.goの目的は、環境変数からの値の取得とバインドに限定されているため、設定値を変更することは想定されていません。
     - 例:
 
     ```go
-    func (c *Config) AWSAccessKey() string {
-        return c.aws.accessKey
-    }
+    func (a *AWSConfig) AccessKey() string { return a.accessKey }
 
-    func (c *Config) AWSSecretKey() string {
-        return c.aws.secretKey
-    }
+    func (a *AWSConfig) SecretKey() string { return a.secretKey }
 
-    func (c *Config) AWSRegion() string {
-        return c.aws.region
-    }
+    func (a *AWSConfig) Region() string { return a.region }
     ```
 
 7. `config_test.go` に追加したカテゴリのテストケースを追加してください。
@@ -242,24 +236,8 @@ flowchart TB
 8. 既存の `NewHogehogeConfig` と同様に、DI が `*config.Config` を受け取り、公開型（`*config.AWSConfig`）を返すシグネチャにしてください。
 
 ```go
-// internal/config/aws_config.go (例)
-package config
-
-type AWSConfig struct {
-    AccessKey string
-    SecretKey string
-    Region    string
-}
-
-// NewAWSConfig は DI から渡された *config.Config を受け取り、
-// サービスで使う公開型 *config.AWSConfig を返します。
-func NewAWSConfig(cfg *Config) *AWSConfig {
-    return &AWSConfig{
-        AccessKey: cfg.aws.accessKey,
-        SecretKey: cfg.aws.secretKey,
-        Region:    cfg.aws.region,
-    }
-}
+// NewAWSConfig は、*config.Config を受け取り、サービスで使う *config.AWSConfig を返します。
+func NewAWSConfig(cfg *Config) *AWSConfig { return &cfg.aws }
 ```
 
 ポイント:

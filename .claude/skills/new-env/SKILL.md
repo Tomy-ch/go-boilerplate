@@ -51,8 +51,8 @@ This skill **MUST call `AskUserQuestion` immediately after invocation**. Ask in 
 
 - Question: 「環境変数名（`{PREFIX}_{NAME}` 形式）を入力してください。例: `APP_FEATURE_X` / `DB_READ_REPLICA_HOST`」
 - Free-text input. The skill then:
-  1. Splits at the first `_` to get the prefix.
-  2. Looks up the prefix in the live `envspec.go` (each subsystem struct has `envPrefix:"XXX_"`).
+  1. Lists every `envPrefix:"XXX_"` of `Loader` in the live `envspec.go`.
+  2. Picks the longest one the variable name starts with (`CONSUMER_QUEUE_URL` belongs to `CONSUMER_QUEUE_`). The rest of the name is the `env` tag. Follow the field type to its definition, which may be in another file of the package.
   3. If matched: shows "推定サブシステム: `Application` (envPrefix `APP_`)" and asks for confirmation.
   4. If not matched: surfaces the candidates and asks the user to either pick a different prefix, or stop and add a new subsystem manually first.
 
@@ -122,17 +122,19 @@ Field type matches the Go type (`string` / `int` / `bool` / `time.Duration` / `[
 
 In the matching Config sub-struct (e.g., `ApplicationConfig`), append the private field with the camelCase name corresponding to the env name (e.g., `APP_FEATURE_X` → `featureX`).
 
+Then add the getter next to the existing getters of the same sub-struct: `func (a *ApplicationConfig) FeatureX() T { return a.featureX }`. Use them as the formatting template (single-line or multi-line, doc comment style). A slice, map or pointer is returned as a copy; otherwise the caller can change the finished `Config` through it.
+
 ### `config.go`
 
-Two changes:
-
-1. In `buildConfig()`, find the matching subsystem block and append the field mapping (`fieldName: cfg.Sub.FieldName,`). Copy a slice or a pointer the way the neighbouring fields do (`slices.Clone`, a nil check with a new pointer); otherwise the input can still change the finished `Config`.
-2. Append a getter method on the sub-struct: `func (a *ApplicationConfig) FeatureX() T { return a.featureX }`. Use the existing getters in the same sub-struct as the formatting template (single-line or multi-line, doc comment style).
+In `buildConfig()`, find the matching subsystem block and append the field mapping (`fieldName: cfg.Sub.FieldName,`). Copy a slice or a pointer the way the neighbouring fields do (`slices.Clone`, a nil check with a new pointer); otherwise the input can still change the finished `Config`.
 
 ### `config_testing_fixtures.go`
 
 1. Append an expected value variable to the `expected*` block (`expectedApplicationFeatureX = ...`).
 2. Add the field to the sub-struct literal in `mockLoader()`, using that variable. Clone it when it is a slice or a pointer, because the variable is shared by every test.
+3. Set the variable in `setEnvVarsForTesting()` with `t.Setenv`, using the same expected value. `TestNew` reads its input from there.
+
+When Question 5 was 「追加しない」, skip only 2. `TestNew` compares the whole `Config`, so it still needs 1 and 3.
 
 ### Test updates (mandatory — coverage must not regress)
 
@@ -142,9 +144,9 @@ The `internal/config` package is currently 100% covered. Adding a field without 
 | --- | --- |
 | `internal/config/config_test.go` | In `TestNew`, add the new field to the expected `&Config{...}` literal under the matching sub-struct, using the `expected*` variable defined in `config_testing_fixtures.go`. |
 | `internal/config/model_test.go` | Add a new `Test<SubStruct>_<Field>` function — one per getter, strictly 1:1, following the sibling functions (`t.Parallel()` at every level, `正常系` group, `MockConfigForTest(t).<sub>`, `assert.Equal(t, expected<...>, sub.<Field>())`). Do NOT bundle it into an existing test. |
-| `internal/config/config_testing_fixtures_test.go` | In `TestMockConfigForTest`, add the new field to the expected `&Config{...}` literal under the matching sub-struct. |
+| `internal/config/config_testing_fixtures_test.go` | Add the new field to the expected literals of `TestMockConfigForTest` (`&Config{...}`) and `Test_mockLoader` (`Loader{...}`), and one assertion to `Test_setEnvVarsForTesting`. |
 
-The `expected*` variable comes from the `config_testing_fixtures.go` addition (Question-5 mock scope). If the user opted out of mock additions, the test updates also must be skipped — surface this trade-off explicitly in Step 2 plan: "テストヘルパー追加なし → カバレッジ維持テストもスキップ。100% から下がる可能性あり".
+Opting out of the mock default in Question 5 does not drop the tests. `internal/architest` fails when a getter has no test of its own, so give the value through the edit function (`MockConfigForTest(t, func(in *Loader) { in.App.FeatureX = ... })`) in the getter test, and leave out only the expected literals of `TestMockConfigForTest` and `Test_mockLoader`. For a getter that returns a copy, also test that changing the returned value does not change what the next call returns.
 
 ### env files
 
@@ -181,12 +183,12 @@ Display the full set of proposed changes as a Japanese summary:
 
 修正対象:
   - internal/config/envspec.go (Application 構造体に 1 行追加)
-  - internal/config/model.go (ApplicationConfig 構造体に 1 行追加)
-  - internal/config/config.go (buildConfig() マッピング + Getter 追加)
-  - internal/config/config_testing_fixtures.go (expected 値 + mockLoader に 1 行追加)
+  - internal/config/model.go (ApplicationConfig 構造体に 1 行 + Getter 追加)
+  - internal/config/config.go (buildConfig() のマッピングに 1 行追加)
+  - internal/config/config_testing_fixtures.go (expected 値 + mockLoader + setEnvVarsForTesting に 1 行ずつ追加)
   - internal/config/config_test.go (TestNew 期待値構造体に 1 行追加)
   - internal/config/model_test.go (Test<SubStruct>_<Field> を 1 つ追加)
-  - internal/config/config_testing_fixtures_test.go (TestMockConfigForTest 期待値構造体に 1 行追加)
+  - internal/config/config_testing_fixtures_test.go (TestMockConfigForTest・Test_mockLoader の期待値と Test_setEnvVarsForTesting に 1 行ずつ追加)
   - env/.env, .env.ci, .env.dev, .env.stg, .env.prd, .env.dast (各 1 行追加)
   - env/README.md, env/README.ja.md (Application 表に行追加)
 
@@ -205,12 +207,12 @@ Confirm with `AskUserQuestion`:
 For each file, use the `Edit` tool with exact anchor strings derived from the read context (the last existing field in the target struct / section). Stage changes in this order:
 
 1. `envspec.go`
-2. `model.go`
-3. `config.go` (mapping + getter)
-4. `config_testing_fixtures.go` (expected value variable + `mockLoader()` literal)
+2. `model.go` (field + getter)
+3. `config.go` (mapping)
+4. `config_testing_fixtures.go` (expected value variable + `mockLoader()` literal + `setEnvVarsForTesting()`)
 5. `config_test.go` (TestNew literal — coverage maintenance)
 6. `model_test.go` (getter ごとの `Test<SubStruct>_<Field>` — coverage maintenance)
-7. `config_testing_fixtures_test.go` (TestMockConfigForTest literal — coverage maintenance)
+7. `config_testing_fixtures_test.go` (TestMockConfigForTest and Test_mockLoader literals, Test_setEnvVarsForTesting — coverage maintenance)
 8. env files (one Edit per file: `env/.env` (the local default), `.env.ci`, `.env.dev`, `.env.stg`, `.env.prd`, `.env.dast`)
 9. `env/README.md` then `env/README.ja.md`
 
@@ -237,7 +239,7 @@ If a test you ran locally fails, surface the failure and stop. Do NOT roll back 
 2. The Step-3 test updates (`config_test.go`, `model_test.go`, `config_testing_fixtures_test.go`) all include the new field.
 3. If any was missed, add it.
 
-Do NOT mark the skill complete with an untested new path unless the user explicitly opted out of mock + test updates (Question 5).
+Do NOT mark the skill complete with an untested new path, whatever the answer to Question 5 was.
 
 ## Step 5. Closing
 
@@ -280,14 +282,14 @@ Before reporting completion, confirm:
 - [ ] Per-environment values resolved (single default or per-env override)
 - [ ] Mock-helper scope confirmed
 - [ ] Full plan was displayed and the user approved it
-- [ ] `envspec.go`, `model.go`, `config.go` each updated with one insertion in the matching subsystem
-- [ ] `config_testing_fixtures.go` updated (unless skipped)
-- [ ] `config_test.go`, `model_test.go`, `config_testing_fixtures_test.go` each updated to cover the new field (unless mock scope was skipped — in which case this is noted explicitly)
+- [ ] `envspec.go`, `model.go`, `config.go` each updated in the matching subsystem (`model.go`: field and getter)
+- [ ] `config_testing_fixtures.go` updated (`mockLoader()` only when Question 5 was 「追加する」)
+- [ ] `config_test.go`, `model_test.go`, `config_testing_fixtures_test.go` each updated to cover the new field
 - [ ] All 6 env files updated with the new var under the matching subsystem comment
 - [ ] `env/README.md` and `env/README.ja.md` updated with a new table row
 - [ ] No `Set*` method was added to a config type
 - [ ] `go build` and `go vet` passed over the touched packages
 - [ ] Tests and lint not run as a step; the final summary says what was not run locally
-- [ ] Every new code path in `internal/config` has a test (or the gap is explicitly noted if mock scope skipped)
+- [ ] Every new code path in `internal/config` has a test
 - [ ] No commits / pushes were performed
 - [ ] Final summary is in Japanese
