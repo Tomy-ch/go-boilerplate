@@ -169,6 +169,15 @@ func Test_pubSubSmoke_queueTimings(t *testing.T) {
 			_, err := (&pubSubSmoke{}).queueTimings(t.Context())
 			assert.Equal(t, VerdictIncompatible, classify(err))
 		})
+		t.Run("属性の拒否はそのまま返す", func(t *testing.T) {
+			t.Parallel()
+
+			s, f, _ := prepared(t, 1)
+			f.on("SetQueueAttributes", refuseJSON)
+
+			_, err := s.queueTimings(t.Context())
+			assertRefused(t, err)
+		})
 	})
 }
 
@@ -223,6 +232,24 @@ func Test_pubSubSmoke_redrive(t *testing.T) {
 			_, err := s.redrive(t.Context())
 			assert.Equal(t, VerdictIncompatible, classify(err))
 		})
+		t.Run("DLQ の ARN を引けなければそのまま返す", func(t *testing.T) {
+			t.Parallel()
+
+			s, f, _ := prepared(t, 1)
+			f.on("GetQueueAttributes", refuseJSON)
+
+			_, err := s.redrive(t.Context())
+			assertRefused(t, err)
+		})
+		t.Run("RedrivePolicy の拒否はそのまま返す", func(t *testing.T) {
+			t.Parallel()
+
+			s, f, _ := prepared(t, 1)
+			f.on("SetQueueAttributes", refuseJSON)
+
+			_, err := s.redrive(t.Context())
+			assertRefused(t, err)
+		})
 	})
 }
 
@@ -252,6 +279,15 @@ func Test_pubSubSmoke_managedSSE(t *testing.T) {
 			_, err := (&pubSubSmoke{}).managedSSE(t.Context())
 			assert.Equal(t, VerdictIncompatible, classify(err))
 		})
+		t.Run("属性の拒否はそのまま返す", func(t *testing.T) {
+			t.Parallel()
+
+			s, f, _ := prepared(t, 1)
+			f.on("SetQueueAttributes", refuseJSON)
+
+			_, err := s.managedSSE(t.Context())
+			assertRefused(t, err)
+		})
 	})
 }
 
@@ -280,6 +316,15 @@ func Test_pubSubSmoke_kmsKey(t *testing.T) {
 
 			_, err := (&pubSubSmoke{}).kmsKey(t.Context())
 			assert.Equal(t, VerdictIncompatible, classify(err))
+		})
+		t.Run("属性の拒否はそのまま返す", func(t *testing.T) {
+			t.Parallel()
+
+			s, f, _ := prepared(t, 1)
+			f.on("SetQueueAttributes", refuseJSON)
+
+			_, err := s.kmsKey(t.Context())
+			assertRefused(t, err)
 		})
 	})
 }
@@ -419,6 +464,15 @@ func Test_pubSubSmoke_notificationTypes(t *testing.T) {
 			var inc *incompatibleError
 			assert.False(t, xerrors.As(err, &inc), "事後条件の不成立としては扱わない")
 		})
+		t.Run("受信の拒否は未着とせずそのまま返す", func(t *testing.T) {
+			t.Parallel()
+
+			s, f, _ := prepared(t, 1)
+			f.on("ReceiveMessage", refuseJSON)
+
+			_, err := s.notificationTypes(t.Context())
+			assertRefused(t, err)
+		})
 	})
 }
 
@@ -498,6 +552,15 @@ func Test_pubSubSmoke_receiveAfterAttributes(t *testing.T) {
 
 			_, err := (&pubSubSmoke{}).receiveAfterAttributes(t.Context())
 			assert.Equal(t, VerdictIncompatible, classify(err))
+		})
+		t.Run("受信の拒否は配送停止とせずそのまま返す", func(t *testing.T) {
+			t.Parallel()
+
+			s, f, _ := prepared(t, 1)
+			f.on("ReceiveMessage", refuseJSON)
+
+			_, err := s.receiveAfterAttributes(t.Context())
+			assertRefused(t, err)
 		})
 	})
 }

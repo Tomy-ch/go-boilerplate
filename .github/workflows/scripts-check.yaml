@@ -152,8 +152,7 @@ jobs:
           REQUIRE_NODE: '1'
         run: make go-test-scripts
 
-      # Coverage here only warns. Why: .makefiles/README.md, make cover-scripts.
-      - name: Report Go tool coverage
+      - name: Go tool coverage gate
         env:
           REQUIRE_SHELLCHECK: '1'
           REQUIRE_NODE: '1'

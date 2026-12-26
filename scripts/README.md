@@ -82,8 +82,8 @@ alike: the runner differs (`make go-test-scripts` vs. `make scripts-test`), the 
 
 ## Notes
 
-- The Go tools' unit tests run through `make go-test-scripts` —
-  `make go-test` excludes `scripts/`. How they are wired is in
+- The Go tools' unit tests run through `make go-test-scripts`, and again with coverage through
+  `make cover-scripts` — `make go-test` excludes `scripts/`. How they are wired is in
   [`.makefiles/README.md`](../.makefiles/README.md)
 - `actions-shellcheck`'s tests shell out to the real `shellcheck` and skip themselves when it is
   absent. `REQUIRE_SHELLCHECK` turns those skips into failures, because a skip is invisible in the

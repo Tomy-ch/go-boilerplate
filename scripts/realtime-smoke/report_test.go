@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"io"
 	"net"
 	"strings"
 	"testing"
@@ -14,6 +15,8 @@ import (
 	"go-boilerplate/pkg/xerrors"
 )
 
+var errBrokenWriter = xerrors.New("broken writer")
+
 // fakeAPIError は、SDK のサービスエラーと同じ形（ErrorCode / ErrorMessage）を持つテスト用エラーです。
 type fakeAPIError struct {
 	code string
@@ -23,6 +26,9 @@ type fakeAPIError struct {
 // fakeNetError は、応答前に失敗した transport エラーです。
 type fakeNetError struct{}
 
+// brokenWriter は、failAt 回目の書き込みだけが失敗する出力先です。0 なら失敗しません。
+type brokenWriter struct{ failAt, calls int }
+
 func (e *fakeAPIError) Error() string        { return e.code + ": " + e.msg }
 func (e *fakeAPIError) ErrorCode() string    { return e.code }
 func (e *fakeAPIError) ErrorMessage() string { return e.msg }
@@ -30,6 +36,28 @@ func (e *fakeAPIError) ErrorMessage() string { return e.msg }
 func (fakeNetError) Error() string   { return "dial tcp: connection refused" }
 func (fakeNetError) Timeout() bool   { return false }
 func (fakeNetError) Temporary() bool { return false }
+
+func (w *brokenWriter) Write(p []byte) (int, error) {
+	w.calls++
+	if w.calls == w.failAt {
+		return 0, errBrokenWriter
+	}
+
+	return len(p), nil
+}
+
+// assertEveryWriteChecked は、write が n 回の書き込みのどれに失敗してもエラーを返すことを確かめます。
+func assertEveryWriteChecked(t *testing.T, n int, write func(io.Writer) error) {
+	t.Helper()
+
+	for i := range n {
+		require.ErrorIs(t, write(&brokenWriter{failAt: i + 1}), errBrokenWriter, "%d 回目の書き込み", i+1)
+	}
+
+	w := &brokenWriter{}
+	require.NoError(t, write(w))
+	assert.Equal(t, n, w.calls)
+}
 
 func Test_classify(t *testing.T) {
 	t.Parallel()
@@ -305,6 +333,12 @@ func Test_writeMarkdown(t *testing.T) {
 	assert.Contains(t, out, "互換 1 / 非互換 1 / 未対応 0 / 検証不能 1")
 	assert.Contains(t, out, "- G4 Policy: 非互換 — silent drop")
 	assert.NotContains(t, out, "- G9", "検証不能は compatibility implementation 候補に載せない")
+
+	t.Run("途中で書けなくなれば欠けた表を成功としない", func(t *testing.T) {
+		t.Parallel()
+
+		assertEveryWriteChecked(t, 6, func(w io.Writer) error { return writeMarkdown(w, []Result{{ID: "G4", Verdict: VerdictIncompatible}}) })
+	})
 }
 
 func Test_writeSummary(t *testing.T) {
@@ -325,6 +359,12 @@ func Test_writeSummary(t *testing.T) {
 		require.NoError(t, writeSummary(&buf, []Result{{ID: "G0", Check: "probe", Verdict: VerdictUnsupported, Detail: "404"}}))
 		assert.Contains(t, buf.String(), "- G0 probe: 未対応 — 404")
 	})
+
+	t.Run("候補が無いことを書けなければ成功としない", func(t *testing.T) {
+		t.Parallel()
+
+		assertEveryWriteChecked(t, 3, func(w io.Writer) error { return writeSummary(w, nil) })
+	})
 }
 
 func Test_writeText(t *testing.T) {
@@ -335,6 +375,12 @@ func Test_writeText(t *testing.T) {
 
 	assert.True(t, strings.HasPrefix(buf.String(), "D1 "))
 	assert.Contains(t, buf.String(), "互換 1 / 非互換 0 / 未対応 0 / 検証不能 0")
+
+	t.Run("途中で書けなくなれば欠けた結果を成功としない", func(t *testing.T) {
+		t.Parallel()
+
+		assertEveryWriteChecked(t, 4, func(w io.Writer) error { return writeText(w, []Result{{ID: "G4", Verdict: VerdictIncompatible}}) })
+	})
 }
 
 func Test_escapeCell(t *testing.T) {

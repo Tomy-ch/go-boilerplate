@@ -101,6 +101,13 @@ func Test_hostPort(t *testing.T) {
 		_, err := hostPort("ftp://localhost:8000")
 		require.ErrorIs(t, err, errEndpoint)
 	})
+
+	t.Run("URL として読めない endpoint は拒否", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := hostPort("http://[::1")
+		require.ErrorContains(t, err, "parse endpoint")
+	})
 }
 
 func Test_waitTCP(t *testing.T) {
@@ -289,5 +296,20 @@ func Test_run(t *testing.T) {
 		assert.Equal(t, 1, code)
 		assert.Contains(t, out.String(), "- G4 ")
 		assert.Contains(t, out.String(), "- G4b ")
+	})
+
+	t.Run("結果を書き出せなければ 1", func(t *testing.T) {
+		t.Parallel()
+
+		f := newAWSFake(t)
+		installDynamoDB(f)
+		installGoAWS(f)
+
+		code, err := run(t.Context(), []string{
+			"-dynamodb-endpoint", f.server.URL, "-goaws-endpoint", f.server.URL, "-subscribers", "1",
+		}, &brokenWriter{failAt: 1}, rand.Reader, realDial)
+
+		require.ErrorIs(t, err, errBrokenWriter)
+		assert.Equal(t, 1, code)
 	})
 }
