@@ -36,8 +36,7 @@ var (
 )
 
 var (
-	jobsKeyRe = regexp.MustCompile(`^jobs:` + trailing)
-	// 引用符や行末コメントといった書き方の差で外れると、検査がそのジョブを黙って見なくなる。
+	jobsKeyRe    = regexp.MustCompile(`^jobs:` + trailing)
 	jobHeaderRe  = regexp.MustCompile(`^ {2}(?:"([A-Za-z0-9_-]+)"|'([A-Za-z0-9_-]+)'|([A-Za-z0-9_-]+)):` + trailing)
 	stepsKeyRe   = regexp.MustCompile(`^ {4}steps:` + trailing)
 	stepItemRe   = regexp.MustCompile(`^ {6}- `)
@@ -144,7 +143,6 @@ func SplitJobs(source string) (Split, error) {
 	}
 
 	body := lines[start+1:]
-	// 桁 0 のコメントはトップレベルのキーではない。ここで打ち切ると、以降のジョブが検査から外れる。
 	end := slices.IndexFunc(body, func(line Line) bool { return topLevelRe.MatchString(line.Text) })
 	if end == -1 {
 		end = len(body)
