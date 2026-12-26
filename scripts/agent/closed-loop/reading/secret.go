@@ -10,7 +10,7 @@ import (
 const (
 	assigned   = `[` + spaces + `]*[:=][` + spaces + `]*["']?`
 	credential = `[^` + spaces + `:@/]+`
-	// maxArgument は、1 つの引数として読むバイト数です。
+	// maxArgument は、引用符を外した 1 つの引数として読むバイト数です。
 	maxArgument = 1024
 )
 
@@ -38,7 +38,9 @@ var secretPatterns = []*regexp.Regexp{
 
 var (
 	// credentialOption は、利用者名とパスワードを渡す引数の名前です。-u は、値を続けて書けます。
-	credentialOption  = regexp.MustCompile(`(?:^|[^A-Za-z0-9_-])(?:-u[` + spaces + `]*=?|--user(?:[` + spaces + `]+|=))`)
+	credentialOption = regexp.MustCompile(`(?:^|[^A-Za-z0-9_-])(?:-u[` + spaces + `]*=?|--user(?:[` + spaces + `]+|=))`)
+	// continuedLine は、行の終わりの \ で次の行に続く所です。
+	continuedLine     = regexp.MustCompile(`\\\r?\n`)
 	argumentWithLogin = regexp.MustCompile(`(?s)^[^:/]+:.{6}`)
 )
 
@@ -51,13 +53,15 @@ func LooksSecret(text string) bool {
 
 // passesLogin は、利用者名とパスワードを渡す引数を含むかどうかを返します。
 func passesLogin(text string) bool {
+	text = continuedLine.ReplaceAllString(text, "")
+
 	for {
 		option := credentialOption.FindStringIndex(text)
 		if option == nil {
 			return false
 		}
 
-		if argumentWithLogin.MatchString(argument(head(text[option[1]:], maxArgument))) {
+		if argumentWithLogin.MatchString(argument(text[option[1]:])) {
 			return true
 		}
 
@@ -66,30 +70,65 @@ func passesLogin(text string) bool {
 	}
 }
 
-// argument は、text の先頭にある 1 つの引数を、シェルと同じように引用符を外して返します。同じ行で閉じない引用符は、
-// 引数の外のものとみなして読み飛ばします。
+// argument は、text の先頭にある 1 つの引数を、シェルと同じように引用符と \ を外して返します。同じ行で閉じない引用符は、
+// 引数の外のものとみなして読み飛ばします。maxArgument を超えた所で、読むのをやめます。
 func argument(text string) string {
-	var b strings.Builder
+	var (
+		b     strings.Builder
+		quote rune
+	)
 
-	for text != "" {
+	for text != "" && b.Len() < maxArgument {
 		r, size := utf8.DecodeRuneInString(text)
-		if isSpace(r) {
-			break
-		}
-
 		text = text[size:]
 
-		if r != '"' && r != '\'' {
+		switch {
+		case quote == 0 && isSpace(r):
+			return b.String()
+		case r == quote:
+			quote = 0
+		case quote == 0 && (r == '"' || r == '\''):
+			if closes(text, r) {
+				quote = r
+			}
+		case r == '\\' && escapes(quote, text):
+			_, size = utf8.DecodeRuneInString(text)
+			b.WriteString(text[:size])
+			text = text[size:]
+		default:
 			b.WriteRune(r)
-
-			continue
-		}
-
-		if end := strings.IndexAny(text, "\n\r"+string(r)); end >= 0 && text[end] == byte(r) {
-			b.WriteString(text[:end])
-			text = text[end+1:]
 		}
 	}
 
 	return b.String()
+}
+
+// closes は、quote が同じ行で閉じるかどうかを返します。
+func closes(text string, quote rune) bool {
+	for i := 0; i < len(text); i++ {
+		switch rune(text[i]) {
+		case quote:
+			return true
+		case '\n', '\r':
+			return false
+		case '\\':
+			if escapes(quote, text[i+1:]) {
+				i++
+			}
+		}
+	}
+
+	return false
+}
+
+// escapes は、quote の中の \ が、続く rest の先頭の文字を逃がすかどうかを返します。quote は、引用符の外なら 0 です。
+func escapes(quote rune, rest string) bool {
+	switch quote {
+	case 0:
+		return rest != ""
+	case '"':
+		return rest != "" && strings.Contains("\"\\$`", rest[:1])
+	default:
+		return false
+	}
 }

@@ -194,6 +194,23 @@ func Test_passesLogin(t *testing.T) {
 			assert.True(t, passesLogin("git push -u origin && curl -u "+"alice:hunter2secret"))
 			assert.True(t, passesLogin("-u -u "+"alice:hunter2secret"))
 		})
+
+		t.Run("次の行に続く引数も見る", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, passesLogin("curl -u \\\n  "+"alice:hunter2secret"))
+		})
+
+		t.Run("別の引数やJSONの中に書いた引数も見る", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, passesLogin("sh -c 'curl -u "+"alice:hunter2secret'"))
+			assert.True(t, passesLogin(`{"command":"curl -u \"`+`alice:hunter2secret\""}`))
+		})
+
+		t.Run("引用符の中が長くても見る", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, passesLogin(`-u alice:"a `+strings.Repeat("x", maxArgument)+`"`))
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -218,6 +235,19 @@ func Test_argument(t *testing.T) {
 			t.Parallel()
 			assert.Equal(t, `a b"cd`, argument(`"a b"'"c'd e`))
 		})
+
+		t.Run("逃がした文字は、区切りや引用符とみなさない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, `a b"c`, argument(`a\ b\"c d`))
+			assert.Equal(t, `a"\b`, argument(`"a\"\b" c`))
+			assert.Equal(t, `a\b`, argument(`'a\'b c`))
+		})
+
+		t.Run("上限を超えた所でやめる", func(t *testing.T) {
+			t.Parallel()
+			assert.Len(t, argument(strings.Repeat("a", maxArgument+1)), maxArgument)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -228,6 +258,61 @@ func Test_argument(t *testing.T) {
 
 			assert.Equal(t, "ab", argument(`a'b`))
 			assert.Equal(t, "ab", argument("a'b\nc'"))
+		})
+	})
+}
+
+func Test_closes(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("同じ行にある、逃がしていない引用符で閉じる", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, closes(`a\"b" c`, '"'))
+			assert.True(t, closes(`a\' b`, '\''))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("逃がした引用符と、次の行の引用符では閉じない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, closes(`a\"`, '"'))
+			assert.False(t, closes("a\nb'", '\''))
+			assert.False(t, closes("a\rb'", '\''))
+		})
+	})
+}
+
+func Test_escapes(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("引用符の外ではどの文字も、二重引用符の中では決まった文字だけを逃がす", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, escapes(0, "a"))
+			assert.True(t, escapes('"', "$a"))
+			assert.False(t, escapes('"', "a"))
+			assert.False(t, escapes('\'', "'"))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("続く文字が無ければ逃がさない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, escapes(0, ""))
+			assert.False(t, escapes('"', ""))
 		})
 	})
 }

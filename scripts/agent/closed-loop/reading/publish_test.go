@@ -94,12 +94,12 @@ func TestPublishable(t *testing.T) {
 
 			got, refusal := Publishable("postgres://admin:hunter2secret@db.internal/app")
 
-			assert.Equal(t, RefusedSecret, refusal)
+			assert.Equal(t, RefusedSensitive, refusal)
 			assert.Empty(t, got)
 
 			got, refusal = Publishable("pwd:\n```\nhunter2secret\n```")
 
-			assert.Equal(t, RefusedSecret, refusal)
+			assert.Equal(t, RefusedSensitive, refusal)
 			assert.Empty(t, got)
 		})
 	})
@@ -311,44 +311,7 @@ func Test_quotable(t *testing.T) {
 			t.Parallel()
 
 			assert.Equal(t, []string{"go 手順を 直す", "手順を 直す"}, quotable("```go 手順を 直す"))
-			assert.Equal(t, []string{"手順を 直す", "直す"}, quotable("> ~~~~ 手順を 直す ~~~~"))
-			assert.Equal(t, []string{"A~~~Bのまま", ""}, quotable("~~~ A~~~Bのまま ~~~"))
-			assert.Equal(t, []string{"記号 ~~~ は残す", "~~~ は残す"}, quotable("~~~~ 記号 ~~~ は残す ~~~~"))
-		})
-	})
-}
-
-func Test_withoutTildeCloser(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("開いた記号と同じ長さ以上の並びだけを外す", func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, "a ~~~ b", withoutTildeCloser("a ~~~ b ~~~~~", 4))
-		})
-
-		t.Run("チルダで開いていなければ、何も外さない", func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, "a ~~~", withoutTildeCloser(" a ~~~ ", 0))
-		})
-	})
-}
-
-func Test_startsInNameLetter(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("ひらがなでない文字だけを名前の続きとする", func(t *testing.T) {
-			t.Parallel()
-
-			assert.True(t, startsInNameLetter("顧客"))
-			assert.False(t, startsInNameLetter("を"))
-			assert.False(t, startsInNameLetter(":12"))
-			assert.False(t, startsInNameLetter(""))
+			assert.Equal(t, []string{"手順を 直す ~~~~", "直す ~~~~"}, quotable("> ~~~~ 手順を 直す ~~~~"))
 		})
 	})
 }
@@ -616,7 +579,9 @@ func Test_nameLength(t *testing.T) {
 			t.Parallel()
 			assert.Equal(t, len("configひな形.yaml"), nameLength("configひな形.yamlを直した"))
 			assert.Equal(t, len("config.v2顧客.yaml"), nameLength("config.v2顧客.yamlを直した"))
+			assert.Equal(t, len("config.v2・顧客.yaml"), nameLength("config.v2・顧客.yamlを直した"))
 			assert.Equal(t, len("a.go"), nameLength("a.go修正"))
+			assert.Equal(t, len("a.go"), nameLength("a.go:12でb.mdを直した"))
 		})
 
 		t.Run("拡張子の無い日本語は、名前とみなさない", func(t *testing.T) {
@@ -660,6 +625,13 @@ func Test_quotedLength(t *testing.T) {
 		t.Run("同じ引用符の手前までを数える", func(t *testing.T) {
 			t.Parallel()
 			assert.Equal(t, len("a' b"), quotedLength(`前"`, `a' b" 後`))
+		})
+
+		t.Run("シェルの引用符の中は、引数に見えても分けない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, len("a.txt -draft=B.txt"), quotedLength("'", "a.txt -draft=B.txt'"))
+			assert.Equal(t, len("a.txt -draft=B.txt"), quotedLength(`"`, `a.txt -draft=B.txt"`))
 		})
 	})
 
@@ -775,6 +747,9 @@ func Test_foreignURL(t *testing.T) {
 
 			length, _ = foreignURL("", "手順を直した")
 			assert.Zero(t, length)
+
+			length, _ = foreignURL("a-", "https://example.com")
+			assert.Zero(t, length)
 		})
 	})
 }
@@ -799,6 +774,14 @@ func Test_shortReference(t *testing.T) {
 
 			assert.Equal(t, len("team/app#3/a?b=c"), length)
 			assert.Equal(t, omittedURL, got)
+		})
+
+		t.Run("前の+とつながらないように離す", func(t *testing.T) {
+			t.Parallel()
+
+			_, got := shortReference("x+", "team/app#3")
+
+			assert.Equal(t, " https://redirect.github.com/team/app/issues/3", got)
 		})
 
 		t.Run("逆リンクを残さないURLに直す", func(t *testing.T) {
@@ -896,6 +879,54 @@ func Test_startsInName(t *testing.T) {
 	})
 }
 
+func Test_insideScheme(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("前の位置で試した並びの途中なら真を返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, insideScheme("前a1-"))
+			assert.True(t, insideScheme("1a-b+"))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("並びに、頭として試した英字が無ければ偽を返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, insideScheme(""))
+			assert.False(t, insideScheme("a -"))
+			assert.False(t, insideScheme("1a-"))
+			assert.False(t, insideScheme("_a-"))
+		})
+	})
+}
+
+func Test_isLetter(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("ASCIIの英字だけを英字とする", func(t *testing.T) {
+			t.Parallel()
+
+			for _, r := range "AZaz" {
+				assert.True(t, isLetter(r), "%c", r)
+			}
+
+			for _, r := range "09_@[`{é" {
+				assert.False(t, isLetter(r), "%c", r)
+			}
+		})
+	})
+}
+
 func Test_isWord(t *testing.T) {
 	t.Parallel()
 
@@ -933,7 +964,7 @@ func Test_comparison(t *testing.T) {
 		t.Run("URLとパス、空白と引用の記号を除く", func(t *testing.T) {
 			t.Parallel()
 
-			got := comparison("（URL 省略）> `手順` を\u3000docs/a.md と https://github.com/team/app/pull/3 で直した")
+			got := comparison("（URL 省略）> `手順` ~~~ を\u3000docs/a.md と https://github.com/team/app/pull/3 で直した")
 			assert.Equal(t, "手順をとで直した", got)
 		})
 	})

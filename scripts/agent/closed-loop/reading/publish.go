@@ -14,8 +14,8 @@ import (
 const (
 	// Accepted は、公開できることを表します。
 	Accepted Refusal = ""
-	// RefusedSecret は、秘密情報らしき形を含むことを表します。
-	RefusedSecret Refusal = "秘密に見える"
+	// RefusedSensitive は、秘密情報らしき形を含むことを表します。
+	RefusedSensitive Refusal = "秘密に見える"
 	// RefusedEmpty は、文が空であることを表します。
 	RefusedEmpty Refusal = "空"
 	// RefusedMarkup は、公開できる形に直すと何も残らないことを表します。
@@ -63,15 +63,14 @@ var (
 	threadStart = regexp.MustCompile(`^(?:` + foldASCII("www") + `\.)?` + githubHost + `(/[\w.-]+/[\w.-]+/(?:` +
 		foldASCII("issues") + `|` + foldASCII("pull") + `|` + foldASCII("discussions") + `)/[0-9])`)
 	githubURLStart = regexp.MustCompile(`^` + githubURL)
-	// 名前の長さに上限が無いと、- でつながった長い文に、位置ごとに末尾まで当て直す。
-	urlStart       = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]{0,255}://` + urlTail + `+`)
+	urlStart       = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*://` + urlTail + `+`)
 	localRootStart = regexp.MustCompile(`^(?:file://|~/|\$(?:HOME|\{HOME\})/|/(?:Users|home|root|private|tmp|var/folders|Volumes)/|` +
 		`(?:[A-Za-z]:\\|\\\\)(?:[^\\` + "`" + `"'<>|:、。` + lineBreaks + `]+\\)*|[A-Za-z]:/)`)
 	pathRestStart  = regexp.MustCompile(`^(?:\\ |[^` + pathEnd + `])*`)
 	plainNameStart = regexp.MustCompile(`^(?:\\ |[A-Za-z0-9._~@%+=#$&-])+`)
 	// namedFileStart は、拡張子のある名前です。
 	namedFileStart = regexp.MustCompile(`^.*?\.[A-Za-z][A-Za-z0-9._~@%+=#$&-]*`)
-	// optionAfter は、引用符の中で、拡張子のある名前の後に続く引数です。
+	// optionAfter は、` の中で、拡張子のある名前の後に続く引数です。
 	optionAfter    = regexp.MustCompile(`\.[A-Za-z][A-Za-z0-9]*( --?[A-Za-z][^/\\.=]*(?:=[^/\\]*)?)$`)
 	queryAfter     = regexp.MustCompile(`^[\w./#-]+\?` + urlTail + `*`)
 	referenceStart = regexp.MustCompile(`^([\w-]+/[\w.-]+)#([0-9]+)`)
@@ -101,7 +100,7 @@ func Publishable(text string) (string, Refusal) {
 
 	// 直すと秘密の形が消えることも、現れることもあるので、前後の両方を見る。
 	if LooksSecret(text) {
-		return "", RefusedSecret
+		return "", RefusedSensitive
 	}
 
 	published := neutralize(rewrite(text, localPath))
@@ -110,7 +109,7 @@ func Publishable(text string) (string, Refusal) {
 	case published == "":
 		return "", RefusedMarkup
 	case LooksSecret(published):
-		return "", RefusedSecret
+		return "", RefusedSensitive
 	default:
 		return published, Accepted
 	}
@@ -176,21 +175,10 @@ func quotable(excerpt string) []string {
 		return []string{disarm(excerpt)}
 	}
 
-	said := withoutTildeCloser(excerpt[len(fence):], strings.Count(fence, "~"))
+	said := trim(excerpt[len(fence):])
 	_, rest, _ := strings.Cut(said, " ")
 
 	return []string{disarm(said), disarm(rest)}
-}
-
-// withoutTildeCloser は、開いた記号と同じ長さ以上の、空白に挟まれた ~ の並びを外します。ほかの ~ は発話の一部とみなします。
-func withoutTildeCloser(said string, opened int) string {
-	if opened == 0 {
-		return trim(said)
-	}
-
-	return trim(strings.Join(slices.DeleteFunc(strings.Split(said, " "), func(word string) bool {
-		return len(word) >= opened && strings.Trim(word, "~") == ""
-	}), " "))
 }
 
 // disarm は、囲みの行のほかを直します。
@@ -241,11 +229,28 @@ func foreignURL(before, rest string) (int, string) {
 		return 0, ""
 	}
 
-	if endsInName(before, "") {
+	// 前の位置で当たらなかった並びに当て直すと、- でつながった長い文で、時間が長さの 2 乗になる。
+	if first, _ := utf8.DecodeRuneInString(rest); !isLetter(first) || endsInName(before, "") || insideScheme(before) {
 		return 0, ""
 	}
 
 	return len(urlStart.FindString(rest)), omittedURL
+}
+
+// insideScheme は、before の終わりが、前の位置で URL のスキームの頭として試した並びの途中かどうかを返します。
+func insideScheme(before string) bool {
+	for i := len(before) - 1; i >= 0; i-- {
+		r := rune(before[i])
+		if !strings.ContainsRune("+.-", r) && (!isWord(r) || r == '_') {
+			return false
+		}
+
+		if isLetter(r) && !endsInName(before[:i], "") {
+			return true
+		}
+	}
+
+	return false
 }
 
 // shortReference は、owner/name#番号 を、逆リンクを残さない URL に直します。ファイル名に続く番号は直しません。
@@ -272,6 +277,11 @@ func shortReference(before, rest string) (int, string) {
 
 	if strings.HasPrefix(after, "?") {
 		link += " "
+	}
+
+	// + は URL のスキームに使えるので、離さないと、前の語までが 1 つの URL になる。
+	if strings.HasSuffix(before, "+") {
+		link = " " + link
 	}
 
 	return len(m[0]), link
@@ -329,8 +339,8 @@ func pathLength(tail string) int {
 func nameLength(text string) int {
 	length := len(namedFileStart.FindString(text))
 
-	// v2 のような版の番号も拡張子に見えるので、かなでない文字が続く間は、次の拡張子まで進む。
-	for startsInNameLetter(text[length:]) {
+	// v2 のような版の番号も拡張子に見えるので、ひらがなか行番号の : が来るまでは、次の拡張子まで進む。
+	for !startsInHiragana(text[length:]) && !strings.HasPrefix(text[length:], ":") {
 		next := len(namedFileStart.FindString(text[length:]))
 		if next == 0 {
 			break
@@ -340,12 +350,6 @@ func nameLength(text string) int {
 	}
 
 	return max(length, len(plainNameStart.FindString(text)))
-}
-
-func startsInNameLetter(text string) bool {
-	r, _ := utf8.DecodeRuneInString(text)
-
-	return unicode.IsLetter(r) && !unicode.Is(unicode.Hiragana, r)
 }
 
 func startsInHiragana(text string) bool {
@@ -366,8 +370,11 @@ func quotedLength(before, rest string) int {
 		return 0
 	}
 
-	if option := optionAfter.FindStringSubmatchIndex(rest[:end]); option != nil {
-		return option[2]
+	// ほかの引用符は、シェルでは 1 つの引数を囲むので、中を分けない。
+	if quote == '`' {
+		if option := optionAfter.FindStringSubmatchIndex(rest[:end]); option != nil {
+			return option[2]
+		}
 	}
 
 	return end
@@ -407,7 +414,11 @@ func startsInName(text string) bool {
 }
 
 func isWord(r rune) bool {
-	return r == '_' || (r >= '0' && r <= '9') || (r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z')
+	return r == '_' || (r >= '0' && r <= '9') || isLetter(r)
+}
+
+func isLetter(r rune) bool {
+	return (r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z')
 }
 
 // comparison は、URL とパス、空白と引用の記号を除き、引用かどうかを比べる形にします。
@@ -417,7 +428,7 @@ func comparison(published string) string {
 	published = filePathPattern.ReplaceAllString(published, "")
 
 	return units(strings.Map(func(r rune) rune {
-		if isSpace(r) || r == '>' || r == '`' {
+		if isSpace(r) || strings.ContainsRune(">`~", r) {
 			return -1
 		}
 

@@ -356,6 +356,11 @@ func Test_concernTitle(t *testing.T) {
 			assert.True(t, ok)
 			assert.Equal(t, "手順", title)
 
+			title, ok = concernTitle("  ##\t手順")
+
+			assert.True(t, ok)
+			assert.Equal(t, "手順", title)
+
 			title, ok = concernTitle("##手順")
 
 			assert.True(t, ok)
@@ -379,6 +384,9 @@ func Test_concernTitle(t *testing.T) {
 			t.Parallel()
 
 			_, ok := concernTitle("    ## 手順")
+			assert.False(t, ok)
+
+			_, ok = concernTitle("    ##")
 			assert.False(t, ok)
 
 			_, ok = concernTitle("### 手順")

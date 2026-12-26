@@ -240,16 +240,22 @@ func concernTitle(line string) (string, bool) {
 	text := strings.TrimLeft(line, " ")
 	indent := len(line) - len(text)
 
-	mark, title, spaced := strings.Cut(strings.TrimRightFunc(text, unicode.IsSpace), " ")
-	if indent > 0 {
-		return strings.TrimSpace(title), indent <= 3 && mark == "##"
+	rest, marked := strings.CutPrefix(text, "##")
+	title := strings.TrimSpace(rest)
+
+	if marked && title == "" {
+		return "", indent <= 3
 	}
 
-	if mark == "##" && !spaced {
-		return "", true
+	if indent == 0 {
+		return issue.Heading(line)
 	}
 
-	return issue.Heading(line)
+	if indent > 3 || !marked || strings.TrimLeft(rest, " \t") == rest {
+		return "", false
+	}
+
+	return title, true
 }
 
 func numbersIn(list string) []int {
