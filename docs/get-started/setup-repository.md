@@ -185,7 +185,7 @@ curl http://localhost:8080/ready
    the repository-specific branch-rule exception in the maintainer-policy section.
 2. If your project keeps its documentation in a single language, you may collapse the pair — for
    example by replacing README.md with the contents of README.ja.md.
-    - [gen-docs-json.ts](../../scripts/portal/gen-docs-json.ts) and the
+    - [scripts/docs/portal](../../scripts/docs/portal/) and the
       [manifest.yaml](../../docs/portal/manifest.yaml) it generates from both reference README.md,
       so a full replacement has to rewrite those scripts as well.
     - The portal UI carries an En / Jp switch of its own, so it needs the same treatment.

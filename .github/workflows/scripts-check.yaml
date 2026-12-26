@@ -149,10 +149,12 @@ jobs:
       - name: Run Go tool tests
         env:
           REQUIRE_SHELLCHECK: '1'
+          REQUIRE_NODE: '1'
         run: make go-test-scripts
 
       # Coverage here only warns. Why: .makefiles/README.md, make cover-scripts.
       - name: Report Go tool coverage
         env:
           REQUIRE_SHELLCHECK: '1'
+          REQUIRE_NODE: '1'
         run: make cover-scripts

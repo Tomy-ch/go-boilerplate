@@ -83,14 +83,15 @@ Node の設定とパッケージ横断のゲートは直下に置く。
   [`.makefiles/README.md`](../.makefiles/README.md) を参照
 - `actions-shellcheck` のテストは実物の `shellcheck` を呼び、無い環境では自分で skip する。
   `REQUIRE_SHELLCHECK` を立てるとその skip を失敗に変える。skip は既定の出力に現れないため、
-  そのままでは「緑だが報告より少なくしか検査していない」状態が残る
+  そのままでは「緑だが報告より少なくしか検査していない」状態が残る。目次の script を `node` で
+  動かす `docs/portal` のテストには、同じ働きの `REQUIRE_NODE` がある
 - TypeScript のスクリプトは `tsx` で実行し `tsc` で型検査する。依存はここが宣言し
   （`package.json` + `pnpm-lock.yaml` + `pnpm-workspace.yaml`）、`node_tool_runner` のイメージ
   ビルドと、必要とする CI ジョブが `scripts/node_modules` へ展開する
 - 入口はいずれも `node_modules/.bin` ではなく `pnpm --dir scripts <script>` で起動する。
   `pnpm-workspace.yaml` の `verifyDepsBeforeRun` は pnpm を通った実行しか検査しないため。
   `tsx` の入口は先にリポジトリルートへ戻る。スクリプトはそこを基点に相対パスを解決する
-- 判定ロジックは CLI の入口から切り離して `scripts/lib/**` と `scripts/portal/*.ts` に置く。
+- 判定ロジックは CLI の入口から切り離して `scripts/lib/**` に置く。
   これらのうち 5 本はゲートであり、検査をやめたときエラーではなく「違反なし」を報告する向きに
   倒れる。`make scripts-test` / `make scripts-typecheck` が、その沈黙を合格と取り違えないための
   歯止めで、CI では `scripts-check.yaml` が回す

@@ -620,9 +620,9 @@ and a rewritten ADR are not the same amount of work to re-extract.
 | `make gen-portal-docs` | Generates Portal documentation. | None |
 | `make gen-docs-json` | Generates Portal documentation link JSON. | None |
 | `make gen-portal-build` | Generates the static Portal index under `docs/portal/`. | Set `GITHUB_REPOSITORY=owner/repo` if `origin` uses a GitHub SSH host alias. |
-| `make gen-portal-docs-ci` | Generates Portal documentation directly via Node.js script. | CI target |
-| `make gen-docs-json-ci` | Generates Portal JSON directly via Node.js script. | CI target |
-| `make gen-portal-build-ci` | Generates the static Portal index directly with the TypeScript script. | CI target |
+| `make gen-portal-docs-ci` | Runs `go run ./scripts/docs/portal guides` directly. | CI target |
+| `make gen-docs-json-ci` | Runs `go run ./scripts/docs/portal docs-json` directly. | CI target |
+| `make gen-portal-build-ci` | Runs `go run ./scripts/docs/portal docs-json`, then `index`, directly. | CI target |
 | `make gen-godoc` | Generates static godoc HTML into `docs/godoc/`. | None |
 | `make gen-godoc-ci` | Runs godoc-static directly to generate static HTML. | CI target |
 

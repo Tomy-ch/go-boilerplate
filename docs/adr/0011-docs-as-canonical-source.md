@@ -36,14 +36,14 @@ Structural concerns arise:
    generation failures block documentation access and the portal format becomes a constraint
    on content.
 3. If documentation is scattered without a stable directory convention, generators
-   (`scripts/portal/gen-docs-json.ts`) and agent harnesses (`AGENTS.md`) cannot reliably locate
+   (`scripts/docs/portal`) and agent harnesses (`AGENTS.md`) cannot reliably locate
    canonical content.
 <!-- doc-pair:replace-with -->
 <!-- = 1. If the portal is the primary documentation surface rather than the source files, portal -->
 <!-- =    generation failures block documentation access and the portal format becomes a constraint -->
 <!-- =    on content. -->
 <!-- = 2. If documentation is scattered without a stable directory convention, generators -->
-<!-- =    (`scripts/portal/gen-docs-json.ts`) and agent harnesses (`AGENTS.md`) cannot reliably locate -->
+<!-- =    (`scripts/docs/portal`) and agent harnesses (`AGENTS.md`) cannot reliably locate -->
 <!-- =    canonical content. -->
 <!-- doc-pair:replace-end -->
 
@@ -68,7 +68,7 @@ Adopt a three-layer documentation strategy:
    the same co-located form every other translation pair in this repository takes
    (`README.ja.md`, `SKILL.ja.md`).
 3. **Generated portal** — `docs/portal/docs.json` and `docs/portal/guides/**` are generated
-   by `scripts/portal/gen-docs-json.ts` from the canonical sources, driven by
+   by `scripts/docs/portal` from the canonical sources, driven by
    `docs/portal/manifest.yaml`. Portal content must not be edited manually.
 <!-- doc-pair:replace-with -->
 <!-- = Adopt a two-layer documentation strategy: -->
@@ -77,7 +77,7 @@ Adopt a three-layer documentation strategy:
 <!-- =    source. These are what agents read, what rules reference, and what the portal links to. -->
 <!-- =    The documentation is maintained in a single language. -->
 <!-- = 2. **Generated portal** — `docs/portal/docs.json` and `docs/portal/guides/**` are generated -->
-<!-- =    by `scripts/portal/gen-docs-json.ts` from the canonical sources, driven by -->
+<!-- =    by `scripts/docs/portal` from the canonical sources, driven by -->
 <!-- =    `docs/portal/manifest.yaml`. Portal content must not be edited manually. -->
 <!-- doc-pair:replace-end -->
 

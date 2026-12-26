@@ -4,7 +4,7 @@ The documentation portal at `docs/portal/` is driven by an explicit **contract**
 
 ```txt
 manifest.yaml   ← structure   (what goes where, how it is labeled)
-scripts/portal/*.ts ← construction (how it gets assembled)
+scripts/docs/portal ← construction (how it gets assembled)
 ```
 
 This document is the single reference for that contract. When you add, move, rename, or remove documentation, the change you actually need to make almost always lives in `manifest.yaml`.
@@ -14,12 +14,12 @@ This document is the single reference for that contract. When you add, move, ren
 | File | Role |
 | --- | --- |
 | `docs/portal/manifest.yaml` | Single source of truth for portal structure |
-| `scripts/portal/static-index.ts` | Renders the static index from `docs.json` |
+| `scripts/docs/portal` (`index`) | Renders the static index from `docs.json` |
 | `docs/portal/index.html` | **Generated.** Output of `make gen-portal-build`; gitignored and rebuilt on deploy |
-| `docs/portal/docs.json` | **Generated.** Do not edit. Output of `gen-docs-json.ts` |
-| `docs/portal/guides/**` | **Generated.** Do not edit. Output of `gen-portal-docs.ts` (flat copies of source READMEs) |
-| `scripts/portal/gen-portal-docs.ts` | Copies each manifest entry's `src` to `dst` under `docs/portal/guides/` |
-| `scripts/portal/gen-docs-json.ts` | Reads manifest + scans `docs/` and writes `docs/portal/docs.json` |
+| `docs/portal/docs.json` | **Generated.** Do not edit. Output of `scripts/docs/portal` |
+| `docs/portal/guides/**` | **Generated.** Do not edit. Output of `scripts/docs/portal` (flat copies of source READMEs) |
+| `scripts/docs/portal` (`guides`) | Copies each manifest entry's `src` to `dst` under `docs/portal/guides/` |
+| `scripts/docs/portal` (`docs-json`) | Reads manifest + scans `docs/` and writes `docs/portal/docs.json` |
 
 ## 2. Manifest schema
 
@@ -80,9 +80,9 @@ Every key at the top level **other than `meta`** is a section id. The value is a
 
 **Naming rule for `dst`**: the basename (without `.md` / `.ja.md`) is the **guide id** that `meta.subgroups` references. Keep guide ids unique within the portal.
 
-## 3. Filesystem auto-discovery (TypeScript construction side)
+## 3. Filesystem auto-discovery (construction side)
 
-For documentation that lives under `docs/` directly (rather than as `**/README.md` in a code package), `gen-docs-json.ts` discovers files by scanning the filesystem. The placement and titles for these discovered sections still come from `meta:` — only the **enumeration of files** is TypeScript-side.
+For documentation that lives under `docs/` directly (rather than as `**/README.md` in a code package), `scripts/docs/portal` discovers files by scanning the filesystem. The placement and titles for these discovered sections still come from `meta:` — only the **enumeration of files** is on the construction side.
 
 | Filesystem location | Becomes section | Notes |
 | --- | --- | --- |
@@ -166,7 +166,7 @@ The HTML is **not copied** into `docs/portal/guides/` — the link points direct
 | `make gen-docs-json` | Reads `manifest.yaml` + scans `docs/`, writes `docs/portal/docs.json`. |
 | `make gen-docs` | Copies guides and generates `docs.json`. Use `make gen-portal-build` for the static index. |
 
-The `*-ci` variants (`make gen-portal-docs-ci`, `make gen-docs-json-ci`) call the Node scripts directly without the Docker tool runner — used by CI.
+The `*-ci` variants (`make gen-portal-docs-ci`, `make gen-docs-json-ci`) run the Go tool directly — used by CI.
 
 ## 6. Local preview
 
@@ -179,12 +179,12 @@ python3 -m http.server 8082 -d docs
 open http://localhost:8082/portal/
 ```
 
-The portal index is generated from `docs.json` by `scripts/portal/gen-static-index.ts`. Run `make gen-portal-build` to update the local preview. For publication, `deploy-docs.yaml` generates `db-schema/index.html`, the portal index, and the legacy guide copies in its staging directory. The index consumes `docs.json` during the build, so that file is not published. None of these outputs is tracked in Git.
+The portal index is generated from `docs.json` by `scripts/docs/portal` (`index`). Run `make gen-portal-build` to update the local preview. For publication, `deploy-docs.yaml` generates `db-schema/index.html`, the portal index, and the legacy guide copies in its staging directory. The index consumes `docs.json` during the build, so that file is not published. None of these outputs is tracked in Git.
 
 ## 7. Anti-patterns
 
 - **Do not hand-edit `docs/portal/docs.json` or `docs/portal/guides/**`.** They are regenerated wholesale; your edits will vanish.
-- **Do not bypass the manifest** by adding sections directly inside `gen-docs-json.ts`. Anything structural belongs in `meta:`.
+- **Do not bypass the manifest** by adding sections directly inside `scripts/docs/portal`. Anything structural belongs in `meta:`.
 - **Do not introduce a third level of grouping** inside subgroups. If a subgroup is getting too dense, split the section instead.
 - **Do not give two manifest items the same `dst`.** Guide ids must be unique.
 
@@ -199,8 +199,8 @@ The portal index is generated from `docs.json` by `scripts/portal/gen-static-ind
 | Section heading override | `manifest.yaml` → `meta.section_titles` |
 | References section links | `manifest.yaml` → `meta.reference_links` |
 | Which source files are copied to `guides/` | `manifest.yaml` flat entries |
-| File enumeration under `docs/<dir>/` and `docs/*.md` | `scripts/portal/gen-docs-json.ts` (FS scan) |
-| Filename → link text (`autoTitle`) | `scripts/portal/gen-docs-json.ts` (deterministic) |
-| EN / JA item ordering and slugification | `scripts/portal/gen-docs-json.ts` (deterministic) |
+| File enumeration under `docs/<dir>/` and `docs/*.md` | `scripts/docs/portal` (`docs-json`) (FS scan) |
+| Filename → link text (`autoTitle`) | `scripts/docs/portal` (`docs-json`) (deterministic) |
+| EN / JA item ordering and slugification | `scripts/docs/portal` (`docs-json`) (deterministic) |
 
 If a change touches anything in the upper half of the table, the change is **in the manifest**. If a change touches the lower half, the change is **in the script**. Splitting the responsibility this way keeps the manifest small enough to scan in one sitting while letting the build stay self-maintaining for the long tail of READMEs.

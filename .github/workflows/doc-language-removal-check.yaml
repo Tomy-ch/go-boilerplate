@@ -30,6 +30,7 @@ on:
       - '.makefiles/**'
       - 'makefile'
       - 'docs/portal/manifest.yaml'
+      - 'scripts/docs/portal/**'
       - '**/*.md'
   pull_request:
     paths:
@@ -44,6 +45,7 @@ on:
       - '.makefiles/**'
       - 'makefile'
       - 'docs/portal/manifest.yaml'
+      - 'scripts/docs/portal/**'
       - '**/*.md'
       - '.github/settings/checks.json'
       - 'scripts/pr-checks/**'
@@ -296,6 +298,7 @@ jobs:
           pnpm --dir scripts run tsx scripts/premise-lint
           pnpm --dir scripts run typecheck
           pnpm --dir scripts test
+          REQUIRE_NODE=1 go test ./scripts/docs/portal/
         shell: bash
 
       # `both` folds nothing, so it can still run after the identity removal, which takes the marker

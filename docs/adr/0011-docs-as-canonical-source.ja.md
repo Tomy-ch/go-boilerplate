@@ -27,10 +27,10 @@ accepted
 <!-- doc-pair:replace-begin -->
 1. 2 つの言語が明確な優先順位規則なしに並行して保守されると、乖離する。乖離した翻訳はそれを読んだ読者を誤解させる。
 2. ポータルがソースファイルではなく主要なドキュメントサーフェスである場合、ポータル生成の失敗がドキュメントへのアクセスをブロックし、ポータル形式がコンテンツの制約になる。
-3. 安定したディレクトリ規約なしにドキュメントが散在すると、ジェネレーター（`scripts/portal/gen-docs-json.ts`）やエージェントハーネス（`AGENTS.md`）が正典コンテンツを確実に特定できない。
+3. 安定したディレクトリ規約なしにドキュメントが散在すると、ジェネレーター（`scripts/docs/portal`）やエージェントハーネス（`AGENTS.md`）が正典コンテンツを確実に特定できない。
 <!-- doc-pair:replace-with -->
 <!-- = 1. ポータルがソースファイルではなく主要なドキュメントサーフェスである場合、ポータル生成の失敗がドキュメントへのアクセスをブロックし、ポータル形式がコンテンツの制約になる。 -->
-<!-- = 2. 安定したディレクトリ規約なしにドキュメントが散在すると、ジェネレーター（`scripts/portal/gen-docs-json.ts`）やエージェントハーネス（`AGENTS.md`）が正典コンテンツを確実に特定できない。 -->
+<!-- = 2. 安定したディレクトリ規約なしにドキュメントが散在すると、ジェネレーター（`scripts/docs/portal`）やエージェントハーネス（`AGENTS.md`）が正典コンテンツを確実に特定できない。 -->
 <!-- doc-pair:replace-end -->
 
 <!-- boilerplate-only:begin -->
@@ -44,12 +44,12 @@ accepted
 
 1. **英語正典** — `docs/**/*.md`（`*.ja.md` と `docs/portal/**` を除く）が権威あるソースである。エージェントが読むもの、ルールが参照するもの、ポータルがリンクするものである。
 2. **日本語訳** — 正典 `<name>.md` の隣に置く `<name>.ja.md` で、人間が保守する。エージェントはこれを読まない（`AGENTS.md` に従い、エージェントは `*.ja.md` ファイルを読んではならない）。**除外しているのは接尾辞であって置き場所ではない**ため、並列ディレクトリは必要なく、置いていない。リポジトリの他のすべての対訳（`README.ja.md` / `SKILL.ja.md`）と同じ形である。
-3. **生成ポータル** — `docs/portal/docs.json` と `docs/portal/guides/**` は、`docs/portal/manifest.yaml` に駆動されて `scripts/portal/gen-docs-json.ts` が正典ソースから生成する。ポータルコンテンツは手動で編集してはならない。
+3. **生成ポータル** — `docs/portal/docs.json` と `docs/portal/guides/**` は、`docs/portal/manifest.yaml` に駆動されて `scripts/docs/portal` が正典ソースから生成する。ポータルコンテンツは手動で編集してはならない。
 <!-- doc-pair:replace-with -->
 <!-- = 2 層のドキュメント戦略を採用する： -->
 <!-- =  -->
 <!-- = 1. **正典 Markdown** — `docs/**/*.md`（`docs/portal/**` を除く）が権威あるソースである。エージェントが読むもの、ルールが参照するもの、ポータルがリンクするものである。ドキュメントは単一の言語で保守する。 -->
-<!-- = 2. **生成ポータル** — `docs/portal/docs.json` と `docs/portal/guides/**` は、`docs/portal/manifest.yaml` に駆動されて `scripts/portal/gen-docs-json.ts` が正典ソースから生成する。ポータルコンテンツは手動で編集してはならない。 -->
+<!-- = 2. **生成ポータル** — `docs/portal/docs.json` と `docs/portal/guides/**` は、`docs/portal/manifest.yaml` に駆動されて `scripts/docs/portal` が正典ソースから生成する。ポータルコンテンツは手動で編集してはならない。 -->
 <!-- doc-pair:replace-end -->
 
 <!-- doc-pair:begin -->
