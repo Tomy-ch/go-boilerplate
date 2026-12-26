@@ -128,7 +128,7 @@ def report_discovery(checked, updates, failures):
             for failure in failures:
                 stream.write(f"\n- {failure}")
             stream.write("\n")
-    if not checked and failures:
+    if not checked:
         raise ValueError("固定依存の参照を1件も取得できませんでした")
     for failure in failures:
         print(failure, file=sys.stderr)

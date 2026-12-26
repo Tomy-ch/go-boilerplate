@@ -735,6 +735,49 @@ func Test_collectKeys(t *testing.T) {
 	})
 }
 
+func Test_requireKeys(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("固定対象の参照を返す", func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			writeFile(t, filepath.Join(root, "docker", "app", "Dockerfile"), "FROM alpine:3.24\n")
+
+			keys, err := requireKeys(root, testTargets(t, root))
+
+			require.NoError(t, err)
+			assert.Equal(t, map[string]imageRef{"alpine:3.24": {image: "alpine", tag: "3.24"}}, keys)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("解釈できない参照があれば失敗する", func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			writeFile(t, filepath.Join(root, ".github", "workflows", "ci.yaml"), "      - uses: docker://alpine\n")
+
+			_, err := requireKeys(root, testTargets(t, root))
+
+			require.ErrorIs(t, err, errLooseRef)
+		})
+
+		t.Run("固定対象の参照が 1 つも無ければ失敗する", func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			writeFile(t, filepath.Join(root, "docker", "app", "Dockerfile"), "FROM scratch\n")
+
+			_, err := requireKeys(root, testTargets(t, root))
+
+			require.ErrorIs(t, err, errNoReferences)
+		})
+	})
+}
+
 func Test_uniq(t *testing.T) {
 	t.Parallel()
 
@@ -1546,6 +1589,18 @@ func Test_resolveApproved(t *testing.T) { //nolint:tparallel // useDockerStub �
 	})
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+		t.Run("固定対象の参照が 1 つも無ければ、lockfile を書き換えずに失敗する", func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			writeFile(t, filepath.Join(root, "docker", "app", "Dockerfile"), "FROM scratch\n")
+			require.NoError(t, writeLock(filepath.Join(root, lockFile), testLock()))
+
+			require.ErrorIs(t, resolveApproved(root, testTargets(t, root), 0, nil, nil), errNoReferences)
+
+			lock, err := readLock(filepath.Join(root, lockFile))
+			require.NoError(t, err)
+			assert.Equal(t, testLock(), lock)
+		})
 		t.Run("期待 digest がない選択を拒否する", func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
@@ -1682,6 +1737,15 @@ func Test_applyOrCheck(t *testing.T) {
 			assert.Equal(t, "  db:\n    image: busybox:1.36\n", readAll(t, cf))
 		})
 
+		t.Run("ファイルが在っても固定対象の参照が 1 つも無ければ失敗する", func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			writeFile(t, filepath.Join(root, "docker", "app", "Dockerfile"), "FROM scratch\n")
+			require.NoError(t, writeLock(filepath.Join(root, lockFile), testLock()))
+
+			require.ErrorIs(t, applyOrCheck(root, testTargets(t, root), true), errNoReferences)
+		})
+
 		t.Run("lockfile を読めなければ resolve を促すエラーを返す", func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
@@ -1799,18 +1863,6 @@ func Test_run(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("resolve は走査結果で lockfile を書き直す", func(t *testing.T) {
-			t.Parallel()
-			root := t.TempDir()
-			writeFile(t, filepath.Join(root, lockFile), lockBody)
-
-			require.NoError(t, run([]string{"resolve"}, stubWD(root)))
-
-			lock, err := readLock(filepath.Join(root, lockFile))
-			require.NoError(t, err)
-			assert.Empty(t, lock, "resolve 以外へ振り分けると lockfile が据え置かれる")
-		})
-
 		t.Run("apply は lockfile の digest でファイルを固定する", func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
@@ -1867,6 +1919,14 @@ func Test_run(t *testing.T) {
 			err := run([]string{"bogus"}, stubWD(t.TempDir()))
 
 			require.ErrorIs(t, err, errUsage)
+		})
+
+		t.Run("resolve は lockfile より先に固定対象の参照を求める", func(t *testing.T) {
+			t.Parallel()
+
+			err := run([]string{"resolve"}, stubWD(t.TempDir()))
+
+			require.ErrorIs(t, err, errNoReferences, "resolve 以外へ振り分けると lockfile の不在で失敗する")
 		})
 
 		t.Run("作業ディレクトリを取得できなければ失敗する", func(t *testing.T) {
