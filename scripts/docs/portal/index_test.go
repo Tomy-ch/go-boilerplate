@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"regexp"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -29,13 +30,20 @@ const (
 	requireNodeEnv = "REQUIRE_NODE"
 
 	// routeScript は、目次の script を、id の一覧だけを持つ文書の上で動かし、表示した id を書き出す。
-	routeScript = `const [script, hash, ids] = process.argv.slice(1);
+	// 1 つ目の hash でページを開き、残りの hash へ順に移る。
+	routeScript = `const [script, ids, ...hashes] = process.argv.slice(1);
 const visited = [];
+const listeners = {};
+const location = { hash: hashes.shift() };
 require("node:vm").runInNewContext(script, {
-  location: { hash },
-  addEventListener: () => undefined,
+  location,
+  addEventListener: (type, listener) => { listeners[type] = listener; },
   document: { getElementById: (id) => JSON.parse(ids).includes(id) ? { scrollIntoView: () => visited.push(id) } : null },
 });
+for (const hash of hashes) {
+  location.hash = hash;
+  listeners.hashchange();
+}
 console.log(JSON.stringify(visited));`
 )
 
@@ -60,8 +68,8 @@ func navigationOf(items ...docItem) navigation {
 	}}}
 }
 
-// visitedBy は、html の script が hash を受けて表示した id を返す。node が無ければ、そのテストを飛ばす。
-func visitedBy(t *testing.T, html, hash string) []string {
+// visitedBy は、html の script が hashes を順に受けて表示した id を返す。node が無ければ、そのテストを飛ばす。
+func visitedBy(t *testing.T, html string, hashes ...string) []string {
 	t.Helper()
 
 	node, err := exec.LookPath("node")
@@ -82,9 +90,8 @@ func visitedBy(t *testing.T, html, hash string) []string {
 	encoded, err := json.Marshal(ids)
 	require.NoError(t, err)
 
-	out, err := exec.CommandContext(context.Background(), node, "-e", routeScript, "--", script, hash, string(encoded)).
-		Output()
-		//nolint:gosec // G204: 引数はテストの中で決めた値のみ
+	args := append([]string{"-e", routeScript, "--", script, string(encoded)}, hashes...)
+	out, err := exec.CommandContext(context.Background(), node, args...).Output() //nolint:gosec // G204: 引数はテストの中で決めた値のみ
 	require.NoError(t, err)
 
 	var visited []string
@@ -135,15 +142,19 @@ func Test_tool_generateIndex(t *testing.T) {
 
 			tl := newTool(t, map[string]string{"docs/portal/docs.json": "{"}, githubEnv)
 
-			require.ErrorContains(t, tl.generateIndex(context.Background()), "parse docs/portal/docs.json")
+			err := tl.generateIndex(context.Background())
+
+			var syntax *json.SyntaxError
+			require.ErrorAs(t, err, &syntax)
+			require.ErrorContains(t, err, "parse docs/portal/docs.json")
 		})
 
-		t.Run("group が 0 件なら、書かずに失敗する", func(t *testing.T) {
+		t.Run("載せる文書が 0 件なら、書かずに失敗する", func(t *testing.T) {
 			t.Parallel()
 
 			tl := newTool(t, map[string]string{"docs/portal/docs.json": "{}"}, githubEnv)
 
-			require.ErrorIs(t, tl.generateIndex(context.Background()), errNoGroups)
+			require.ErrorIs(t, tl.generateIndex(context.Background()), errNoDocuments)
 			assert.NoFileExists(t, tl.path("docs/portal/index.html"))
 		})
 
@@ -163,6 +174,35 @@ func Test_tool_generateIndex(t *testing.T) {
 
 			require.ErrorIs(t, tl.generateIndex(context.Background()), errInvalidSource)
 			assert.NoFileExists(t, tl.path("docs/portal/index.html"))
+		})
+
+		t.Run("group があっても見せる文書が 0 件なら、書かずに失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			body := `{"groups": [{"slug": "g", "sections": [{"slug": "a", "items": []}]}]}`
+			tl := newTool(t, map[string]string{"docs/portal/docs.json": body}, githubEnv)
+
+			require.ErrorIs(t, tl.generateIndex(context.Background()), errNoDocuments)
+			assert.NoFileExists(t, tl.path("docs/portal/index.html"))
+		})
+
+		t.Run("言語が en でも ja でもなければ、前の目次を残して失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			body := strings.Replace(navigationJSON, `"title"`, `"language": "en\"><script>", "title"`, 1)
+			tl := newTool(t, map[string]string{"docs/portal/docs.json": body, "docs/portal/index.html": "old"}, githubEnv)
+
+			require.ErrorIs(t, tl.generateIndex(context.Background()), errInvalidLanguage)
+			assert.Equal(t, "old", contentOf(t, tl, "docs/portal/index.html"))
+		})
+
+		t.Run("目次を書けなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			tl := newTool(t, map[string]string{"docs/portal/docs.json": navigationJSON}, githubEnv)
+			makeDir(t, tl, "docs/portal/index.html")
+
+			require.ErrorIs(t, tl.generateIndex(context.Background()), syscall.EISDIR)
 		})
 	})
 }
@@ -322,7 +362,7 @@ func Test_tool_git(t *testing.T) {
 			_, err := newGitTool(t, nil, []string{"rev-parse", "HEAD"}, "", errGit).git(context.Background(), "rev-parse", "HEAD")
 
 			require.ErrorIs(t, err, errGit)
-			assert.ErrorContains(t, err, "git rev-parse HEAD")
+			require.ErrorContains(t, err, "git rev-parse HEAD")
 		})
 	})
 }
@@ -337,14 +377,14 @@ func Test_indexRenderer_page(t *testing.T) {
 			t.Parallel()
 
 			html, err := testRenderer.page(
-				navigationOf(docItem{Name: "Guide", Lang: "en", Source: "README.md"}, docItem{Name: "案内", Lang: "ja", Source: "README.md"}),
+				navigationOf(docItem{Name: "Guide", Lang: "en", Source: "README.md"}, docItem{Name: "案内", Lang: "ja", Source: "docs/annai.md"}),
 			)
 
 			require.NoError(t, err)
 			assert.True(t, strings.HasPrefix(html, "<!doctype html>\n<html lang=\"en\">"))
 			assert.Contains(t, html, `<nav aria-label="Language"><a href="#en">English</a><a href="#ja">日本語</a></nav>`)
-			assert.Contains(t, html, `id="section-en-start-guide"`)
-			assert.Contains(t, html, `id="section-ja-start-guide"`)
+			assert.Contains(t, html, `<section id="section-en-start-guide"><h3>Guide</h3><ul><li><a href="`+blobURL+`README.md">Guide</a>`)
+			assert.Contains(t, html, `<section id="section-ja-start-guide"><h3>Guide</h3><ul><li><a href="`+blobURL+`docs/annai.md">案内</a>`)
 		})
 
 		t.Run("言語メタデータのない文書も単一の目次へ表示する", func(t *testing.T) {
@@ -404,6 +444,24 @@ func Test_indexRenderer_page(t *testing.T) {
 			require.NoError(t, err)
 
 			assert.Equal(t, []string{"group-en-start"}, visitedBy(t, html, "#start"))
+		})
+
+		t.Run("開いた後に hash が変わっても、その場所に移動する", func(t *testing.T) {
+			t.Parallel()
+
+			html, err := testRenderer.page(navigationOf(guideItem()))
+			require.NoError(t, err)
+
+			assert.Equal(t, []string{"section-en-start-guide", "group-en-start"}, visitedBy(t, html, "", "#/start/guide", "#start"))
+		})
+
+		t.Run("形の違う hash や、該当する場所の無い hash では移動しない", func(t *testing.T) {
+			t.Parallel()
+
+			html, err := testRenderer.page(navigationOf(guideItem()))
+			require.NoError(t, err)
+
+			assert.Empty(t, visitedBy(t, html, "#/start/guide/more", "#START", "#missing"))
 		})
 	})
 
@@ -716,10 +774,6 @@ func Test_isUnsafePart(t *testing.T) {
 			assert.False(t, isUnsafePart("設計.md"))
 			assert.False(t, isUnsafePart("...md"))
 		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
 
 		t.Run("別の場所を指すか、URL に書けない文字を含めば拒む", func(t *testing.T) {
 			t.Parallel()
@@ -792,6 +846,42 @@ func Test_languagesOf(t *testing.T) {
 			t.Parallel()
 
 			assert.Equal(t, []string{"en"}, languagesOf(navigationOf(guideItem())))
+		})
+	})
+}
+
+func Test_hasVisibleItems(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("見せる項目があれば true を返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, hasVisibleItems(navigationOf(guideItem())))
+		})
+
+		t.Run("日本語の項目だけでも true を返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, hasVisibleItems(navigationOf(docItem{Lang: "ja"})))
+		})
+
+		t.Run("group が無いか、section が空なら false を返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, hasVisibleItems(navigation{}))
+			assert.False(t, hasVisibleItems(navigationOf()))
+		})
+
+		t.Run("目次を作る言語の項目が無ければ false を返す", func(t *testing.T) {
+			t.Parallel()
+
+			nav := navigationOf(docItem{Lang: "ja"})
+			nav.Language = "en"
+
+			assert.False(t, hasVisibleItems(nav))
 		})
 	})
 }

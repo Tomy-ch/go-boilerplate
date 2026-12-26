@@ -42,7 +42,7 @@ func Test_decodeDocument(t *testing.T) {
 			_, err := decodeDocument(nil)
 
 			require.ErrorIs(t, err, errManifestShape)
-			assert.ErrorContains(t, err, "中身がありません")
+			require.ErrorContains(t, err, "中身がありません")
 		})
 
 		t.Run("YAML として読めなければ失敗する", func(t *testing.T) {
@@ -59,7 +59,16 @@ func Test_decodeDocument(t *testing.T) {
 			_, err := decodeDocument([]byte("a: 1\n---\nb: 2\n"))
 
 			require.ErrorIs(t, err, errManifestShape)
-			assert.ErrorContains(t, err, "2 つ以上")
+			require.ErrorContains(t, err, "2 つ以上")
+		})
+
+		t.Run("2 つ目の文書が壊れていれば、文書の数でなく構文の誤りとして失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := decodeDocument([]byte("a: 1\n---\nb: [\n"))
+
+			require.ErrorContains(t, err, "parse manifest")
+			require.NotErrorIs(t, err, errManifestShape)
 		})
 	})
 }
@@ -101,7 +110,7 @@ func Test_shapeError(t *testing.T) {
 			err := shapeError(&yaml.Node{Line: 3}, "adr[0]", "は配列である必要があります")
 
 			require.ErrorIs(t, err, errManifestShape)
-			assert.ErrorContains(t, err, "adr[0]（3 行目）は配列である必要があります")
+			require.ErrorContains(t, err, "adr[0]（3 行目）は配列である必要があります")
 		})
 	})
 }
@@ -132,7 +141,7 @@ func Test_mappingOf(t *testing.T) {
 			_, err := mappingOf(nodeOf(t, "[a]\n"), "m")
 
 			require.ErrorIs(t, err, errManifestShape)
-			assert.ErrorContains(t, err, "m（1 行目）はマップ")
+			require.ErrorContains(t, err, "m（1 行目）はマップ")
 		})
 
 		t.Run("キーがマップなら失敗する", func(t *testing.T) {
@@ -141,7 +150,7 @@ func Test_mappingOf(t *testing.T) {
 			_, err := mappingOf(nodeOf(t, "{a: 1}: b\n"), "m")
 
 			require.ErrorIs(t, err, errManifestShape)
-			assert.ErrorContains(t, err, "キーは文字列")
+			require.ErrorContains(t, err, "キーは文字列")
 		})
 
 		t.Run("取り込みのキーは、黙って捨てずに失敗する", func(t *testing.T) {
@@ -150,7 +159,7 @@ func Test_mappingOf(t *testing.T) {
 			_, err := mappingOf(nodeOf(t, "a: &x {k: 1}\nb:\n  <<: *x\n").Content[3], "m")
 
 			require.ErrorIs(t, err, errManifestShape)
-			assert.ErrorContains(t, err, "キーは文字列")
+			require.ErrorContains(t, err, "キーは文字列")
 		})
 
 		t.Run("同じキーが 2 つあれば失敗する", func(t *testing.T) {
@@ -159,7 +168,7 @@ func Test_mappingOf(t *testing.T) {
 			_, err := mappingOf(nodeOf(t, "a: 1\na: 2\n"), "m")
 
 			require.ErrorIs(t, err, errManifestShape)
-			assert.ErrorContains(t, err, "同じキーが 2 つあります: a")
+			require.ErrorContains(t, err, "同じキーが 2 つあります: a")
 		})
 	})
 }
@@ -199,7 +208,7 @@ func Test_sequenceOf(t *testing.T) {
 
 			require.NoError(t, err)
 			require.Len(t, items, 2)
-			assert.Equal(t, "b", items[1].Value)
+			assert.Equal(t, []string{"a", "b"}, []string{items[0].Value, items[1].Value})
 		})
 	})
 
@@ -212,7 +221,7 @@ func Test_sequenceOf(t *testing.T) {
 			_, err := sequenceOf(nodeOf(t, "a\n"), "list")
 
 			require.ErrorIs(t, err, errManifestShape)
-			assert.ErrorContains(t, err, "list（1 行目）は配列")
+			require.ErrorContains(t, err, "list（1 行目）は配列")
 		})
 	})
 }
@@ -251,7 +260,7 @@ func Test_stringOf(t *testing.T) {
 			_, err := stringOf(nodeOf(t, "1\n"), "title")
 
 			require.ErrorIs(t, err, errManifestShape)
-			assert.ErrorContains(t, err, "title（1 行目）は文字列")
+			require.ErrorContains(t, err, "title（1 行目）は文字列")
 		})
 
 		t.Run("配列なら失敗する", func(t *testing.T) {
@@ -260,7 +269,7 @@ func Test_stringOf(t *testing.T) {
 			_, err := stringOf(nodeOf(t, "[a]\n"), "title")
 
 			require.ErrorIs(t, err, errManifestShape)
-			assert.ErrorContains(t, err, "は文字列")
+			require.ErrorContains(t, err, "は文字列")
 		})
 	})
 }
@@ -293,7 +302,7 @@ func Test_boolOf(t *testing.T) {
 			_, err := boolOf(nodeOf(t, "'true'\n"), "flag")
 
 			require.ErrorIs(t, err, errManifestShape)
-			assert.ErrorContains(t, err, "flag（1 行目）は true か false")
+			require.ErrorContains(t, err, "flag（1 行目）は true か false")
 		})
 	})
 }
@@ -323,7 +332,7 @@ func Test_stringsOf(t *testing.T) {
 			_, err := stringsOf(nodeOf(t, "a\n"), "ids")
 
 			require.ErrorIs(t, err, errManifestShape)
-			assert.ErrorContains(t, err, "は配列")
+			require.ErrorContains(t, err, "は配列")
 		})
 
 		t.Run("要素が文字列でなければ、何番目かを添えて失敗する", func(t *testing.T) {
@@ -332,7 +341,7 @@ func Test_stringsOf(t *testing.T) {
 			_, err := stringsOf(nodeOf(t, "[a, 1]\n"), "ids")
 
 			require.ErrorIs(t, err, errManifestShape)
-			assert.ErrorContains(t, err, "ids[1]")
+			require.ErrorContains(t, err, "ids[1]")
 		})
 	})
 }
@@ -366,7 +375,7 @@ func Test_requiredString(t *testing.T) {
 			_, err := requiredString(&yaml.Node{Line: 2}, nil, "src", "adr[0]")
 
 			require.ErrorIs(t, err, errManifestShape)
-			assert.ErrorContains(t, err, "adr[0]（2 行目）に src がありません")
+			require.ErrorContains(t, err, "adr[0]（2 行目）に src がありません")
 		})
 
 		t.Run("文字列でなければ、項目の名前を添えて失敗する", func(t *testing.T) {
@@ -375,7 +384,7 @@ func Test_requiredString(t *testing.T) {
 			_, err := requiredString(&yaml.Node{}, []field{{key: "src", value: nodeOf(t, "1\n")}}, "src", "adr[0]")
 
 			require.ErrorIs(t, err, errManifestShape)
-			assert.ErrorContains(t, err, "adr[0].src")
+			require.ErrorContains(t, err, "adr[0].src")
 		})
 	})
 }

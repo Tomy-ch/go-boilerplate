@@ -34,6 +34,7 @@ const pageTemplate = `<!doctype html>
 `
 
 var (
+	errInvalidLanguage   = xerrors.New("言語が en でも ja でもありません")
 	errInvalidRepository = xerrors.New("リポジトリの名前が owner/name の形ではありません")
 	errInvalidRevision   = xerrors.New("コミット ID が 40 桁の 16 進数ではありません")
 	errInvalidSource     = xerrors.New("文書のパスが不正です")
@@ -69,8 +70,11 @@ func (t tool) generateIndex(ctx context.Context) error {
 	if err := json.Unmarshal(body, &nav); err != nil {
 		return xerrors.Wrap(err, "parse "+source)
 	}
-	if len(nav.Groups) == 0 {
-		return errNoGroups
+	if !slices.Contains([]string{"", languageEnglish, languageJapanese}, nav.Language) {
+		return xerrors.Wrap(errInvalidLanguage, source+": "+nav.Language)
+	}
+	if !hasVisibleItems(nav) {
+		return errNoDocuments
 	}
 
 	renderer, err := t.newIndexRenderer(ctx)
@@ -309,6 +313,21 @@ func languagesOf(nav navigation) []string {
 	}
 
 	return []string{languageEnglish}
+}
+
+// hasVisibleItems は、目次を作る言語のどれかで見せる項目が、group の中に 1 つでもあるかを返す。
+func hasVisibleItems(nav navigation) bool {
+	for _, language := range languagesOf(nav) {
+		for _, group := range nav.Groups {
+			if slices.ContainsFunc(group.Sections, func(section docSection) bool {
+				return len(visibleItems(section.Items, language)) > 0
+			}) {
+				return true
+			}
+		}
+	}
+
+	return false
 }
 
 func languageTitle(language string) string {

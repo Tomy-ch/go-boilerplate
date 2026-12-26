@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -195,7 +196,7 @@ func Test_tool_read(t *testing.T) {
 			_, err := newTool(t, nil, nil).read("a.md")
 
 			require.ErrorIs(t, err, os.ErrNotExist)
-			assert.ErrorContains(t, err, "read a.md")
+			require.ErrorContains(t, err, "read a.md")
 		})
 	})
 }
@@ -228,7 +229,7 @@ func Test_tool_write(t *testing.T) {
 			err := newTool(t, nil, nil).write("missing/a.md", nil)
 
 			require.ErrorIs(t, err, os.ErrNotExist)
-			assert.ErrorContains(t, err, "write missing/a.md")
+			require.ErrorContains(t, err, "write missing/a.md")
 		})
 	})
 }
@@ -266,8 +267,7 @@ func Test_tool_exists(t *testing.T) {
 
 			_, err := newTool(t, nil, nil).exists(invalidName)
 
-			require.Error(t, err)
-			assert.NotErrorIs(t, err, os.ErrNotExist)
+			require.ErrorIs(t, err, syscall.EINVAL)
 		})
 	})
 }

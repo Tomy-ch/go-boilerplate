@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"os"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -92,7 +94,10 @@ func Test_tool_generateNavigation(t *testing.T) {
 		t.Run("docs を走査できなければ失敗する", func(t *testing.T) {
 			t.Parallel()
 
-			require.ErrorContains(t, newTool(t, nil, nil).generateNavigation(), "read docs")
+			err := newTool(t, nil, nil).generateNavigation()
+
+			require.ErrorIs(t, err, os.ErrNotExist)
+			require.ErrorContains(t, err, "read docs")
 		})
 
 		t.Run("meta を読めなければ失敗する", func(t *testing.T) {
@@ -112,19 +117,22 @@ func Test_tool_generateNavigation(t *testing.T) {
 			require.ErrorIs(t, tl.generateNavigation(), errWrite)
 		})
 
-		t.Run("載せる group が 0 件なら、書かずに失敗する", func(t *testing.T) {
+		t.Run("載せる文書が 0 件なら、書かずに失敗する", func(t *testing.T) {
 			t.Parallel()
 
 			tl := newTool(t, map[string]string{manifestFile: "{}\n"}, nil)
 
-			require.ErrorIs(t, tl.generateNavigation(), errNoGroups)
+			require.ErrorIs(t, tl.generateNavigation(), errNoDocuments)
 			assert.NoFileExists(t, tl.path("docs/portal/docs.json"))
 		})
 
 		t.Run("書く場所が無ければ失敗する", func(t *testing.T) {
 			t.Parallel()
 
-			require.ErrorContains(t, newTool(t, map[string]string{"docs/adr/a.md": ""}, nil).generateNavigation(), "write docs/portal/docs.json")
+			err := newTool(t, map[string]string{"docs/adr/a.md": ""}, nil).generateNavigation()
+
+			require.ErrorIs(t, err, os.ErrNotExist)
+			require.ErrorContains(t, err, "write docs/portal/docs.json")
 		})
 
 		t.Run("生成を報告できなければ失敗する", func(t *testing.T) {
@@ -134,6 +142,15 @@ func Test_tool_generateNavigation(t *testing.T) {
 			tl.stdout = &limitedWriter{}
 
 			require.ErrorIs(t, tl.generateNavigation(), errWrite)
+		})
+
+		t.Run("group があっても中の文書が 0 件なら、書かずに失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			tl := newTool(t, map[string]string{manifestFile: adrListed + "adr: []\n"}, nil)
+
+			require.ErrorIs(t, tl.generateNavigation(), errNoDocuments)
+			assert.NoFileExists(t, tl.path("docs/portal/docs.json"))
 		})
 	})
 }
@@ -150,7 +167,7 @@ func Test_tool_loadManifest(t *testing.T) {
 			parsed, err := newTool(t, map[string]string{"m.yaml": "adr: []\n"}, nil).loadManifest("m.yaml")
 
 			require.NoError(t, err)
-			assert.Len(t, parsed.sections, 1)
+			assert.Equal(t, []manifestSection{{name: "adr", entries: []copyEntry{}, listed: true}}, parsed.sections)
 		})
 
 		t.Run("無ければ空を返す", func(t *testing.T) {
@@ -171,7 +188,7 @@ func Test_tool_loadManifest(t *testing.T) {
 
 			_, err := newTool(t, nil, nil).loadManifest(invalidName)
 
-			require.ErrorContains(t, err, "stat ")
+			require.ErrorIs(t, err, syscall.EINVAL)
 		})
 
 		t.Run("読めなければ失敗する", func(t *testing.T) {
@@ -182,6 +199,7 @@ func Test_tool_loadManifest(t *testing.T) {
 
 			_, err := tl.loadManifest("m.yaml")
 
+			require.ErrorIs(t, err, syscall.EISDIR)
 			require.ErrorContains(t, err, "read m.yaml")
 		})
 	})
@@ -324,18 +342,6 @@ func Test_buildNavigation(t *testing.T) {
 			assert.Equal(t, "Specs", nav.Groups[0].Title)
 			assert.Empty(t, warnings)
 		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("meta を読めなければ失敗する", func(t *testing.T) {
-			t.Parallel()
-
-			_, _, err := buildNavigation(manifestOf(t, "meta: [a]\n"), discoveredDocs{})
-
-			require.ErrorIs(t, err, errManifestShape)
-		})
 
 		t.Run("未配置の section を Uncategorized へ集約して警告する", func(t *testing.T) {
 			t.Parallel()
@@ -374,6 +380,51 @@ func Test_buildNavigation(t *testing.T) {
 			assert.Equal(t, []string{"Other"}, subgroupTitles(nav.Groups[0].Sections[0]))
 			require.Len(t, warnings, 1)
 			assert.Contains(t, warnings[0], `guide id "" は存在しない`)
+		})
+
+		// doc-pair:begin
+		t.Run("index.html のカードを英語と日本語の後ろへ置く", func(t *testing.T) {
+			t.Parallel()
+
+			nav, _ := build(t, "meta: {groups: [{title: G, sections: [godoc]}]}\n", discoveredDocs{
+				directories: []discoveredDirectory{{name: "godoc", hasIndexHTML: true, files: []string{"b.ja.md", "a.md"}}},
+			})
+
+			assert.Equal(t, []string{"A", "B", "Godoc"}, itemNames(nav.Groups[0].Sections[0].Items))
+		})
+		// doc-pair:end
+
+		// doc-pair:begin
+		t.Run("docs 直下に対訳しか無くても architecture セクションへ集約する", func(t *testing.T) {
+			t.Parallel()
+
+			nav, _ := build(t, "meta: {groups: [{title: G, sections: [architecture]}]}\n", discoveredDocs{rootFiles: []string{"rules.ja.md"}})
+
+			assert.Equal(t, []docItem{{
+				Name: "Rules", Path: "../ja/rules.ja.md", Lang: "ja", Source: "docs/rules.ja.md", GuideID: "rules",
+			}}, nav.Groups[0].Sections[0].Items)
+		})
+		// doc-pair:end
+
+		t.Run("小見出しが 1 つも成立しない section には、subgroups を書かない", func(t *testing.T) {
+			t.Parallel()
+
+			nav, _ := build(t, "meta: {groups: [{title: G, sections: [adr]}], subgroups: {adr: [{title: T}]}}\nadr: []\n", discoveredDocs{})
+
+			require.Len(t, nav.Groups, 1)
+			assert.NotContains(t, string(encodeNavigation(nav)), "subgroups")
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("meta を読めなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, _, err := buildNavigation(manifestOf(t, "meta: {language: fr}\n"), discoveredDocs{})
+
+			require.ErrorIs(t, err, errManifestShape)
 		})
 	})
 }
@@ -445,10 +496,6 @@ func Test_navigationBuilder_add(t *testing.T) {
 
 			assert.Equal(t, "Decisions", b.sections[0].Title)
 		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
 
 		t.Run("同じ path のカードを 2 枚出さずに警告する", func(t *testing.T) {
 			t.Parallel()
@@ -480,10 +527,6 @@ func Test_navigationBuilder_applySubgroups(t *testing.T) {
 			assert.Equal(t, []string{"T"}, subgroupTitles(*b.sections[0]))
 			assert.Empty(t, b.sections[1].Subgroups)
 		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
 
 		t.Run("存在しない subgroups の section id を無視して警告する", func(t *testing.T) {
 			t.Parallel()
@@ -525,10 +568,6 @@ func Test_navigationBuilder_resolveSubgroups(t *testing.T) {
 			require.Len(t, subgroups, 1)
 			assert.Equal(t, "T", subgroups[0].Title)
 		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
 
 		t.Run("存在しない guide id を小見出しから外して警告する", func(t *testing.T) {
 			t.Parallel()
@@ -571,10 +610,6 @@ func Test_navigationBuilder_groups(t *testing.T) {
 			}, b.groups())
 			assert.Equal(t, map[string]bool{"a": true, "b": true}, b.placed)
 		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
 
 		t.Run("存在しない section id を無視して警告し、空の group は作らない", func(t *testing.T) {
 			t.Parallel()
@@ -669,10 +704,6 @@ func Test_navigationBuilder_referenceLinks(t *testing.T) {
 			require.Len(t, links, 1)
 			assert.Equal(t, "a.md", links[0].Path)
 		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
 
 		t.Run("存在しない reference_links の section id を無視して警告する", func(t *testing.T) {
 			t.Parallel()

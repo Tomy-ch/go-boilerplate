@@ -20,6 +20,7 @@ var (
 		"make のターゲットからこの生成を外してください）")
 	errDuplicateDestination = xerrors.New("dst がほかの文書と衝突しています")
 	errOutsideOutput        = xerrors.New("dst が出力ディレクトリ（" + guidesRoot + "）の外を指しています")
+	errNestedDestination    = xerrors.New("dst がほかの文書を置くフォルダになっています")
 	errOutsideRepository    = xerrors.New("src がリポジトリの外を指しています")
 	errMissingSources       = xerrors.New("manifest が参照する src のファイルが見つかりません（manifest の陳腐化を解消してください）")
 )
@@ -93,7 +94,7 @@ func (t tool) loadCopyEntries() ([]copyEntry, error) {
 }
 
 func (t tool) copyDocument(entry copyEntry, published string) error {
-	body, err := t.read(entry.src)
+	body, err := t.readSource(entry.src)
 	if err != nil {
 		return err
 	}
@@ -125,9 +126,41 @@ func (t tool) missingSources(entries []copyEntry) ([]copyEntry, error) {
 	return missing, nil
 }
 
+// readSource は name を読む。リポジトリの外を指すシンボリックリンクなら、辿らずにエラーを返す。
+func (t tool) readSource(name string) ([]byte, error) {
+	root, err := t.openRoot()
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = root.Close() }()
+
+	body, err := root.ReadFile(name)
+	if err != nil {
+		return nil, xerrors.Wrap(err, "read "+name)
+	}
+
+	return body, nil
+}
+
+func (t tool) openRoot() (*os.Root, error) {
+	root, err := os.OpenRoot(t.root)
+	if err != nil {
+		return nil, xerrors.Wrap(err, "open the repository root")
+	}
+
+	return root, nil
+}
+
 // isFile は name がファイルかを返す。無いときとフォルダのときは false を返す。
+// リポジトリの外を指すシンボリックリンクなら、辿らずにエラーを返す。
 func (t tool) isFile(name string) (bool, error) {
-	info, err := os.Stat(t.path(name))
+	root, err := t.openRoot()
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = root.Close() }()
+
+	info, err := root.Stat(name)
 	if err == nil {
 		return info.Mode().IsRegular(), nil
 	}
@@ -139,24 +172,40 @@ func (t tool) isFile(name string) (bool, error) {
 }
 
 // checkEntries は、複製先の重なりと、リポジトリや出力ディレクトリの外を指すパスを拒む。
+// 大文字と小文字だけが違う複製先は、区別しないファイルシステムで上書きになるので、重なりとして扱う。
 func checkEntries(entries []copyEntry) error {
 	owners := make(map[string]copyEntry, len(entries))
 
 	for _, entry := range entries {
 		dst := path.Clean(entry.dst)
 
-		if owner, taken := owners[dst]; taken {
+		if owner, taken := owners[strings.ToLower(dst)]; taken {
 			return xerrors.Wrap(
 				errDuplicateDestination, "["+entry.section+"] "+entry.dst+"（先に使っているのは ["+owner.section+"] の "+owner.src+"）",
 			)
 		}
-		owners[dst] = entry
+		owners[strings.ToLower(dst)] = entry
 
 		if !strings.HasPrefix(dst, guidesRoot+"/") {
 			return xerrors.Wrap(errOutsideOutput, "["+entry.section+"] "+entry.dst)
 		}
 		if !filepath.IsLocal(entry.src) || path.Clean(entry.src) == "." {
 			return xerrors.Wrap(errOutsideRepository, "["+entry.section+"] "+entry.src)
+		}
+	}
+
+	return checkNesting(entries, owners)
+}
+
+// checkNesting は、owners にある複製先の下へ、別の文書を複製する対を拒む。owners のキーは小文字の複製先。
+func checkNesting(entries []copyEntry, owners map[string]copyEntry) error {
+	for _, entry := range entries {
+		for parent := path.Dir(strings.ToLower(path.Clean(entry.dst))); parent != guidesRoot; parent = path.Dir(parent) {
+			if owner, taken := owners[parent]; taken {
+				return xerrors.Wrap(
+					errNestedDestination, "["+owner.section+"] "+owner.dst+"（下に置くのは ["+entry.section+"] の "+entry.dst+"）",
+				)
+			}
 		}
 	}
 

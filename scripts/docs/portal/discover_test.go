@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -79,6 +80,7 @@ func Test_tool_discover(t *testing.T) {
 
 			_, err := newTool(t, map[string]string{"docs/spec": ""}, nil).discover()
 
+			require.ErrorIs(t, err, syscall.ENOTDIR)
 			require.ErrorContains(t, err, "stat docs/spec/domain")
 		})
 
@@ -87,6 +89,7 @@ func Test_tool_discover(t *testing.T) {
 
 			_, err := newTool(t, map[string]string{"docs/spec/domain": ""}, nil).discover()
 
+			require.ErrorIs(t, err, syscall.ENOTDIR)
 			require.ErrorContains(t, err, "stat docs/spec/domain/index.html")
 		})
 	})
@@ -129,6 +132,7 @@ func Test_tool_discoverDirectory(t *testing.T) {
 
 			_, err := newTool(t, map[string]string{"docs/adr": ""}, nil).discoverDirectory("adr")
 
+			require.ErrorIs(t, err, syscall.ENOTDIR)
 			require.ErrorContains(t, err, "stat docs/adr/index.html")
 		})
 
@@ -209,7 +213,8 @@ func Test_tool_list(t *testing.T) {
 			entries, err := newTool(t, map[string]string{"d/a.md": "", "d/b.md": ""}, nil).list("d")
 
 			require.NoError(t, err)
-			assert.Len(t, entries, 2)
+			require.Len(t, entries, 2)
+			assert.Equal(t, []string{"a.md", "b.md"}, []string{entries[0].Name(), entries[1].Name()})
 		})
 	})
 
@@ -222,7 +227,7 @@ func Test_tool_list(t *testing.T) {
 			_, err := newTool(t, nil, nil).list("d")
 
 			require.ErrorIs(t, err, os.ErrNotExist)
-			assert.ErrorContains(t, err, "read d")
+			require.ErrorContains(t, err, "read d")
 		})
 	})
 }

@@ -66,7 +66,7 @@ func Test_parseManifest(t *testing.T) {
 			_, err := parseManifest([]byte("[a]\n"))
 
 			require.ErrorIs(t, err, errManifestShape)
-			assert.ErrorContains(t, err, "manifest（1 行目）はマップ")
+			require.ErrorContains(t, err, "manifest（1 行目）はマップ")
 		})
 
 		t.Run("section を読めなければ失敗する", func(t *testing.T) {
@@ -75,7 +75,16 @@ func Test_parseManifest(t *testing.T) {
 			_, err := parseManifest([]byte("adr: 1\n"))
 
 			require.ErrorIs(t, err, errManifestShape)
-			assert.ErrorContains(t, err, "adr（1 行目）は配列")
+			require.ErrorContains(t, err, "adr（1 行目）は配列")
+		})
+
+		t.Run("meta がマップでなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := parseManifest([]byte("meta: true\nadr: []\n"))
+
+			require.ErrorIs(t, err, errManifestShape)
+			require.ErrorContains(t, err, "meta（1 行目）はマップ")
 		})
 	})
 }
@@ -116,7 +125,7 @@ func Test_parseSection(t *testing.T) {
 			_, err := parseSection(field{key: "adr", value: nodeOf(t, "a\n")})
 
 			require.ErrorIs(t, err, errManifestShape)
-			assert.ErrorContains(t, err, "adr（1 行目）は配列")
+			require.ErrorContains(t, err, "adr（1 行目）は配列")
 		})
 
 		t.Run("コピー対を読めなければ、何番目かを添えて失敗する", func(t *testing.T) {
@@ -125,7 +134,7 @@ func Test_parseSection(t *testing.T) {
 			_, err := parseSection(field{key: "adr", value: nodeOf(t, "[{src: a, dst: b}, {src: a}]\n")})
 
 			require.ErrorIs(t, err, errManifestShape)
-			assert.ErrorContains(t, err, "adr[1]")
+			require.ErrorContains(t, err, "adr[1]")
 		})
 	})
 }
@@ -155,7 +164,7 @@ func Test_parseCopyEntry(t *testing.T) {
 			_, err := parseCopyEntry(nodeOf(t, "a\n"), "adr", "adr[0]")
 
 			require.ErrorIs(t, err, errManifestShape)
-			assert.ErrorContains(t, err, "はマップ")
+			require.ErrorContains(t, err, "はマップ")
 		})
 
 		t.Run("dst を欠いたコピー対を、欠けた項目が分かる形で拒否する", func(t *testing.T) {
@@ -164,7 +173,7 @@ func Test_parseCopyEntry(t *testing.T) {
 			_, err := parseCopyEntry(nodeOf(t, "{src: a.md}\n"), "adr", "adr[0]")
 
 			require.ErrorIs(t, err, errManifestShape)
-			assert.ErrorContains(t, err, "に dst がありません")
+			require.ErrorContains(t, err, "に dst がありません")
 		})
 
 		t.Run("src を欠いたコピー対を、欠けた項目が分かる形で拒否する", func(t *testing.T) {
@@ -173,7 +182,7 @@ func Test_parseCopyEntry(t *testing.T) {
 			_, err := parseCopyEntry(nodeOf(t, "{dst: a.md}\n"), "adr", "adr[0]")
 
 			require.ErrorIs(t, err, errManifestShape)
-			assert.ErrorContains(t, err, "に src がありません")
+			require.ErrorContains(t, err, "に src がありません")
 		})
 	})
 }
@@ -212,7 +221,7 @@ func Test_parseMeta(t *testing.T) {
 			_, err := parseMeta(nodeOf(t, "[a]\n"))
 
 			require.ErrorIs(t, err, errManifestShape)
-			assert.ErrorContains(t, err, "meta（1 行目）はマップ")
+			require.ErrorContains(t, err, "meta（1 行目）はマップ")
 		})
 
 		t.Run("項目を読めなければ失敗する", func(t *testing.T) {
@@ -221,7 +230,7 @@ func Test_parseMeta(t *testing.T) {
 			_, err := parseMeta(nodeOf(t, "language: 1\n"))
 
 			require.ErrorIs(t, err, errManifestShape)
-			assert.ErrorContains(t, err, "meta.language")
+			require.ErrorContains(t, err, "meta.language")
 		})
 	})
 }
@@ -272,7 +281,7 @@ func Test_portalMeta_set(t *testing.T) {
 			err := new(portalMeta).set(field{key: "include_unlisted", value: nodeOf(t, "1\n")})
 
 			require.ErrorIs(t, err, errManifestShape)
-			assert.ErrorContains(t, err, "meta.include_unlisted")
+			require.ErrorContains(t, err, "meta.include_unlisted")
 		})
 	})
 }
@@ -305,7 +314,7 @@ func Test_languageNameOf(t *testing.T) {
 			_, err := languageNameOf(nodeOf(t, "fr\n"), "meta.language")
 
 			require.ErrorIs(t, err, errManifestShape)
-			assert.ErrorContains(t, err, "en か ja である必要があります: fr")
+			require.ErrorContains(t, err, "en か ja である必要があります: fr")
 		})
 
 		t.Run("文字列でなければ失敗する", func(t *testing.T) {
@@ -314,7 +323,7 @@ func Test_languageNameOf(t *testing.T) {
 			_, err := languageNameOf(nodeOf(t, "1\n"), "meta.language")
 
 			require.ErrorIs(t, err, errManifestShape)
-			assert.ErrorContains(t, err, "は文字列")
+			require.ErrorContains(t, err, "は文字列")
 		})
 	})
 }
@@ -344,7 +353,7 @@ func Test_titledListsOf(t *testing.T) {
 			_, err := titledListsOf(nodeOf(t, "a\n"), "at", "items")
 
 			require.ErrorIs(t, err, errManifestShape)
-			assert.ErrorContains(t, err, "は配列")
+			require.ErrorContains(t, err, "は配列")
 		})
 
 		t.Run("要素を読めなければ、何番目かを添えて失敗する", func(t *testing.T) {
@@ -353,7 +362,7 @@ func Test_titledListsOf(t *testing.T) {
 			_, err := titledListsOf(nodeOf(t, "[{title: A}, {}]\n"), "at", "items")
 
 			require.ErrorIs(t, err, errManifestShape)
-			assert.ErrorContains(t, err, "at[1]")
+			require.ErrorContains(t, err, "at[1]")
 		})
 	})
 }
@@ -392,7 +401,7 @@ func Test_titledListOf(t *testing.T) {
 			_, err := titledListOf(nodeOf(t, "a\n"), "at", "items")
 
 			require.ErrorIs(t, err, errManifestShape)
-			assert.ErrorContains(t, err, "はマップ")
+			require.ErrorContains(t, err, "はマップ")
 		})
 
 		t.Run("見出しが無ければ失敗する", func(t *testing.T) {
@@ -401,7 +410,7 @@ func Test_titledListOf(t *testing.T) {
 			_, err := titledListOf(nodeOf(t, "{items: [a]}\n"), "at", "items")
 
 			require.ErrorIs(t, err, errManifestShape)
-			assert.ErrorContains(t, err, "に title がありません")
+			require.ErrorContains(t, err, "に title がありません")
 		})
 
 		t.Run("id の列を読めなければ失敗する", func(t *testing.T) {
@@ -410,7 +419,7 @@ func Test_titledListOf(t *testing.T) {
 			_, err := titledListOf(nodeOf(t, "{title: G, items: [1]}\n"), "at", "items")
 
 			require.ErrorIs(t, err, errManifestShape)
-			assert.ErrorContains(t, err, "at.items[0]")
+			require.ErrorContains(t, err, "at.items[0]")
 		})
 	})
 }
@@ -440,7 +449,7 @@ func Test_titlesOf(t *testing.T) {
 			_, err := titlesOf(nodeOf(t, "a\n"), "at")
 
 			require.ErrorIs(t, err, errManifestShape)
-			assert.ErrorContains(t, err, "はマップ")
+			require.ErrorContains(t, err, "はマップ")
 		})
 
 		t.Run("見出しが文字列でなければ失敗する", func(t *testing.T) {
@@ -449,7 +458,7 @@ func Test_titlesOf(t *testing.T) {
 			_, err := titlesOf(nodeOf(t, "{adr: 1}\n"), "at")
 
 			require.ErrorIs(t, err, errManifestShape)
-			assert.ErrorContains(t, err, "at.adr")
+			require.ErrorContains(t, err, "at.adr")
 		})
 	})
 }
@@ -482,7 +491,7 @@ func Test_subgroupsOf(t *testing.T) {
 			_, err := subgroupsOf(nodeOf(t, "a\n"), "at")
 
 			require.ErrorIs(t, err, errManifestShape)
-			assert.ErrorContains(t, err, "はマップ")
+			require.ErrorContains(t, err, "はマップ")
 		})
 
 		t.Run("小見出しを読めなければ、section の名前を添えて失敗する", func(t *testing.T) {
@@ -491,7 +500,7 @@ func Test_subgroupsOf(t *testing.T) {
 			_, err := subgroupsOf(nodeOf(t, "{adr: 1}\n"), "at")
 
 			require.ErrorIs(t, err, errManifestShape)
-			assert.ErrorContains(t, err, "at.adr")
+			require.ErrorContains(t, err, "at.adr")
 		})
 	})
 }
@@ -548,7 +557,7 @@ func Test_copyEntries(t *testing.T) {
 			_, err := copyEntries(manifestOf(t, "adr: {src: a.md}\n"))
 
 			require.ErrorIs(t, err, errSectionNotListed)
-			assert.ErrorContains(t, err, "adr")
+			require.ErrorContains(t, err, "adr")
 		})
 	})
 }

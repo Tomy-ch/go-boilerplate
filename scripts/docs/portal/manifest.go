@@ -25,7 +25,7 @@ type manifestSection struct {
 	listed  bool
 }
 
-// manifest は manifest.yaml の中身。meta は検証せずに持つ。書かれていなければ nil になる。
+// manifest は manifest.yaml の中身。meta は、マップであることだけを確かめて持つ。書かれていなければ nil になる。
 type manifest struct {
 	meta     *yaml.Node
 	sections []manifestSection
@@ -65,6 +65,9 @@ func parseManifest(body []byte) (manifest, error) {
 	var parsed manifest
 	for _, f := range fields {
 		if f.key == metaKey {
+			if _, err := mappingOf(f.value, metaKey); err != nil {
+				return manifest{}, err
+			}
 			parsed.meta = f.value
 
 			continue

@@ -41,8 +41,11 @@ func decodeDocument(body []byte) (*yaml.Node, error) {
 	}
 
 	var rest yaml.Node
-	if err := decoder.Decode(&rest); !xerrors.Is(err, io.EOF) {
+	switch err := decoder.Decode(&rest); {
+	case err == nil:
 		return nil, xerrors.Wrap(errManifestShape, "YAML の文書が 2 つ以上あります")
+	case !xerrors.Is(err, io.EOF):
+		return nil, xerrors.Wrap(err, "parse manifest")
 	}
 
 	return document.Content[0], nil

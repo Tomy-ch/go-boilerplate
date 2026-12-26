@@ -30,7 +30,7 @@ const (
 )
 
 var (
-	errNoGroups = xerrors.New("目次に載せる group が 0 件です（" + manifestFile + " の meta.groups に、実在する section を書いてください）")
+	errNoDocuments = xerrors.New("目次に載せる文書が 0 件です（" + manifestFile + " の meta.groups に、文書のある section を書いてください）")
 
 	wordStart    = regexp.MustCompile(`\b\w`)
 	nonSlugChars = regexp.MustCompile(`[^a-z0-9]+`)
@@ -120,8 +120,8 @@ func (t tool) generateNavigation() error {
 			return err
 		}
 	}
-	if len(nav.Groups) == 0 {
-		return errNoGroups
+	if !hasVisibleItems(nav) {
+		return errNoDocuments
 	}
 
 	output := filepath.Join(portal, navigationFile)
