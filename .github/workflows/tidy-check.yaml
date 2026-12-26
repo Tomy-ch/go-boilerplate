@@ -109,7 +109,7 @@ jobs:
           mkdir -p /tmp
 
           go mod tidy
-          git diff --no-color -- go.mod go.sum > /tmp/go-mod-tidy.diff
+          git diff --exit-code --no-color -- go.mod go.sum > /tmp/go-mod-tidy.diff
           code=$?
 
           echo "exit_code=$code" >> "$GITHUB_OUTPUT"
