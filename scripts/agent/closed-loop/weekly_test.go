@@ -282,6 +282,20 @@ func Test_runWeekly(t *testing.T) {
 			assert.Empty(t, out.String())
 		})
 
+		t.Run("統合するものが無くても、中断していれば書かずに失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			env, answers := weeklyEnvironment(t)
+			answers.out["feedback"] = strings.Replace(answers.out["feedback"], "feedback/skill", "other", 1)
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+
+			var out bytes.Buffer
+
+			require.ErrorIs(t, runWeekly(ctx, weeklyOptions{consolidate: true}, env, &out), context.Canceled)
+			assert.Empty(t, out.String())
+		})
+
 		t.Run("残す番号を出力できなければ、統合を終えてから失敗する", func(t *testing.T) {
 			t.Parallel()
 
