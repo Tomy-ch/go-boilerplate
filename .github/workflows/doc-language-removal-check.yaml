@@ -303,9 +303,9 @@ jobs:
           set -euo pipefail
           make pr-checks-check
           make md-markdownlint-ci
-          pnpm --dir scripts run tsx scripts/skill-lint
+          go run ./scripts/lint/skill-lint
           go run ./scripts/lint/doc-ref-lint
-          go run ./scripts/lint/premise-lint
+          go run ./scripts/lint/premise-lint # boilerplate-only:line
           go test ./scripts/lint/...
           pnpm --dir scripts run typecheck
           pnpm --dir scripts test

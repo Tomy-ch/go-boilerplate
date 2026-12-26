@@ -783,6 +783,15 @@ func Test_validateArtifactFiles(t *testing.T) {
 			provenance := shareProvenance{PromptPin: new(testArtifactPin), SemanticCommit: &commit}
 			require.ErrorIs(t, validateArtifactFiles(testArtifactRoot(t, dir), seedGraphArtifact, provenance), errArtifactInvalid)
 		})
+		t.Run("意味抽出済みseedのキャッシュの置き場にファイルが無ければ拒否する", func(t *testing.T) {
+			t.Parallel()
+			item, dir := sampleArtifactRun(), t.TempDir()
+			writeArtifactFixture(t, dir, item, seedGraphArtifact)
+			require.NoError(t, os.MkdirAll(filepath.Join(dir, "cache", "semantic", "p"+testArtifactPin), 0o750))
+			commit := item.Commit
+			p := shareProvenance{PromptPin: new(testArtifactPin), SemanticCommit: &commit}
+			require.ErrorContains(t, validateArtifactFiles(testArtifactRoot(t, dir), seedGraphArtifact, p), "キャッシュがありません")
+		})
 		t.Run("利用者用の成果物に意味キャッシュがあれば拒否する", func(t *testing.T) {
 			t.Parallel()
 			item, dir := sampleArtifactRun(), t.TempDir()

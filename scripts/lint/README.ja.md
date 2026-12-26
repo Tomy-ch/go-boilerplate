@@ -12,7 +12,7 @@
 |`marker-baseline/`|撤去マーカー（`boilerplate-only` / `sample-api`）の行数をファイルごとに `baseline.json` へ固定し、動いたら落とす。発火する本物のマーカーと、規約を説明する例示とは同じ形をしているため、除去側は後者を `MARKER_LITERAL_FILES` で宣言する。宣言し忘れると、除去が中断する（声が出る）か、例示した区域が黙って消える（空フェンスは valid な Markdown なので誰も鳴らない）。どちらの経路でも唯一の手がかりは「マーカー行が増えたこと」なので、そこを判断の場にする——ベースラインを更新するか、ファイルを宣言するか。再生成は `tsx scripts/marker-baseline --write`。|`make go-test`（vitest） <!-- boilerplate-only:line -->|
 |`migration-lint/`|`database/migrations` の連番について、重複（`-check duplicate`）と欠番（`-check gap`）を検査する。読むのは `<連番>_<名前>.<kind>.sql` の最初の `_` より前で、up / down は `-kind` で切り替える。判定がシェルのレシピではなく Go に在るのは、この検査の壊れ方が「何も検査しなくなる」方向に出るためで、そこはテストで固定できるがシェルのパイプラインでは固定できない。|`make check-migration-up-version` / `check-migration-down-version` / `check-migration-up-gap` / `check-migration-down-gap`|
 |`compose-lint/`|`docker-compose.yaml` のサービス宣言を、compose 自身のスキーマではなくこのリポジトリが守りたい規則に照らして検査する。規則は今のところ 1 つで、app 層として起動されるサービスは `healthcheck` を宣言していること。その一覧はここに書き写さず [`.makefiles/docker/compose.mk`](../../.makefiles/docker/compose.mk) の `APP_SERVICES` から読むので、両者がずれようがない。これらのファイルを判定するものが何も無かった穴を埋める —— `shell-lint` は `*.sh` しか読まず、`trivy config` は compose のチェックを持たず（[`trivy-config.yaml`](../../.github/workflows/trivy-config.yaml) 自身がそう述べている）、`pin-images-check` が見るのは image の digest 固定だけで、app 層を起動する CI ジョブは無い。`APP_SERVICES` に挙がっているのに compose に無いサービスは合格ではなくエラーにする。読めないファイルとサービスを 1 つも宣言しないファイルも同じで、何も見ていない実行がクリーンに読めてはならない。構文と補間は docker compose 自身の担当。|`make compose-lint` / CI `compose-lint.yaml`|
-|`cover-gate/`|`go tool cover -func` が報告する総カバレッジを `-threshold` の値と比較し、下回れば非 0 で終了する。`total:` 行の抽出と判定を別々の純粋関数に分けてあるため双方をテストで固定できる。置き換え前の `awk` パイプラインは数値でないパーセント表記を `t+0` で `0` に丸めていたため、壊れたプロファイルを「ツールの失敗」ではなく「カバレッジ不足」として報告していた。|`make cover-gate` / `make cover-scripts`|
+|`cover-gate/`|プロファイルの文の数から総カバレッジを計算し、`-threshold` の値を下回れば非 0 で終了する。比べるのは丸める前の値である。`go tool cover -func` の `total:` 行は小数第 1 位に丸めてあり、下限が 95 でも 94.95% を通してしまう。重複して載るブロックは、`go tool cover` と同じく 1 回だけ数える。プロファイルに載る文はすべて数えるので、`go tool cover -func` が合計に入れない、パッケージ直下の関数リテラルの文も入る。壊れたプロファイル、空のプロファイル、文の数が 2,147,483,647 を超えるプロファイルは、カバレッジ不足ではなくツールの失敗として落ちる。|`make cover-gate` / `make cover-scripts`|
 
 ## Skill Lint
 
@@ -37,16 +37,12 @@ make ターゲットやパスと違い、採番し直された節は参照を構
 いないスキル（別の見出し規約かもしれない）。スキル名が code span に入っていることを要求しているのが、
 `RFC 7235 section 3` を巻き込まない仕掛けである。
 
-2 つの AI 環境をまたぐ検査は**存在のみ**に限る: `.claude/skills/<name>/` には `.codex/skills/<name>/` があり（逆も同様）、`.claude/agents/<name>.md` には `.codex/agents/<name>.toml` があり（逆も同様）、Codex の各スキルは README が定める `SKILL.md` + `agents/openai.yaml` を持つこと。Codex 側の `SKILL.ja.md` は任意なので、存在するときだけ対訳ペアとして検査する。
+2 つの AI 環境をまたぐ検査は**存在のみ**に限る: `.claude/skills/<name>/` には `.codex/skills/<name>/` があり（逆も同様）、`.claude/agents/<name>.md` には `.codex/agents/<name>.toml` があり（逆も同様）、Codex の各スキルは README が定める `SKILL.md` + `agents/openai.yaml` を持つこと。Codex のスキルには `SKILL.ja.md` も必須で、対訳ペアとして検査する。
 
 本文の追随は意図的に検査しない。`sync-ai` は逐語コピーではなく意味ポートであり、`CLAUDE.md` ↔ `AGENTS.md` の言い換え・Claude 固有機構の適応・凝縮スタイルへの書き下ろしといった意図的な差分が恒久的に残る（共通スキルのうち少なからぬ数は、見出し集合がまったく重ならない）。存在の対応であれば例外は宣言可能な件数に収まり、それでいて肝心の事故 — 片側の環境にだけマージされた skill — は捕まえられる。
 
-意図的に片側の環境だけへ置く skill は、`skill-lint/checks.ts` の `PLATFORM_ONLY_SKILLS` へ**理由付きで**登録する。理由が空の登録は落ち、両環境に揃った（あるいはどちらにも無くなった）skill の登録も落ちるので、例外リストが例外より長生きすることはない。**この仕組みの正典はここで、他のドキュメントは再掲せずここへリンクする。**
-
-<!-- doc-pair:begin -->
-クラスタの 3 つの skill は、正本の本文をほかのリポジトリと共有する。`.agents/cluster/core.toml` が共有する各ファイルの SHA-256 を宣言し、ファイルと宣言が食い違うとき、どちらか一方しか無いとき、宣言に決めた形でない行があるときに落ちる。ハッシュは、改行を LF に揃え、skill 直下の `SKILL.md` は frontmatter を除いた本文から取る。`local.md`・`local-*.md` と訳はこのリポジトリのもので、宣言しない。文書の言語を 1 つに選ぶと、訳が共有するファイルの名前を引き継ぎうるので、この検査も外れる。
-<!-- doc-pair:end -->
+意図的に片側の環境だけへ置く skill は、`skill-lint/allowlist.go` の `platformOnlySkills` へ**理由付きで**登録する。理由が空の登録は落ち、両環境に揃った（あるいはどちらにも無くなった）skill の登録も落ちるので、例外リストが例外より長生きすることはない。**この仕組みの正典はここで、他のドキュメントは再掲せずここへリンクする。**
 
 エージェント役割にはこの逃げ道が無く、対応は無条件に要求される。意図的に片側だけへ置いたエージェントはこれまで無く、例外の表を用意してもエントリが 0 件になる — 例外機構は実際の事例が出てから足す。
 
-本リポジトリが書いていない skill は、`skill-lint/checks.ts` の `EXTERNAL_SKILLS` へやはり理由付きで登録して、上の全検査から外す。それらは [`.claude/scripts/bootstrap-external-skills.sh`](../../.claude/README.ja.md) が pin 済みのパッケージから展開するもので gitignore されており、frontmatter も対訳も参照するパスも upstream が決める — 参照先の多くは実行後にしか存在しない成果物である。検査してもここでは誰も対応できない指摘が出るだけで、対応できない指摘を出すゲートは読まれなくなる。チェックアウトに存在しないことがこれらの登録では正常なので、腐り検査は持たせない。着地先ディレクトリ*への*パス参照は、存在しないではなく存在するものとして解決する — この仕組みを説明する文書はいずれもそのディレクトリ名を書くことになり、実在を要求する検査はどれも通せないため。解決するのは宣言済みの名前だけなので、綴り違いは従来どおり落ちる。
+本リポジトリが書いていない skill は、`skill-lint/allowlist.go` の `externalSkills` へやはり理由付きで登録して、上の全検査から外す。それらは [`.claude/scripts/bootstrap-external-skills.sh`](../../.claude/README.ja.md) が pin 済みのパッケージから展開するもので gitignore されており、frontmatter も対訳も参照するパスも upstream が決める — 参照先の多くは実行後にしか存在しない成果物である。検査してもここでは誰も対応できない指摘が出るだけで、対応できない指摘を出すゲートは読まれなくなる。チェックアウトに存在しないことがこれらの登録では正常なので、腐り検査は持たせない。着地先ディレクトリ*への*パス参照は、存在しないではなく存在するものとして解決する — この仕組みを説明する文書はいずれもそのディレクトリ名を書くことになり、実在を要求する検査はどれも通せないため。解決するのは宣言済みの名前だけなので、綴り違いは従来どおり落ちる。
