@@ -10,4 +10,4 @@
 
 ## errorhandler との連携
 
-パニックをログ出力した後、ミドルウェアは `ctxhelper.SetRecoveredToEcho(c, true)` を呼びます。下流の `errorhandler` パッケージは `ctxhelper.GetRecoveredFromEcho(c)` でログ済みであることを検出し、ログの二重出力を抑止します（500 レスポンス自体は返します）。このフラグは Echo の内部ストアではなく request の `context.Context` 上に保持され、`scripts/genctxkey` が生成する typed sentinel です。
+パニックをログ出力した後、ミドルウェアは `ctxhelper.SetRecoveredToEcho(c, true)` を呼びます。下流の `errorhandler` パッケージは `ctxhelper.GetRecoveredFromEcho(c)` でログ済みであることを検出し、ログの二重出力を抑止します（500 レスポンス自体は返します）。このフラグは Echo の内部ストアではなく request の `context.Context` 上に保持され、`scripts/codegen/genctxkey` が生成する typed sentinel です。

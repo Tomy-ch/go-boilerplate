@@ -122,8 +122,8 @@ make outbox-relay ARGS="replay --message-id=<id>"
 | コマンド | 説明 | 主な用途 |
 | --- | --- | --- |
 | `make realtime-init` | 共有インフラを起動し、app コンテナ内から Realtime Delivery の table（EventLog / StreamTicket / InstanceLease）を DynamoDB Local に、fan-out の topic を GoAWS に作ります（`go run ./cmd/ realtime-init`）。冪等 — 何度実行しても同じ状態に収束します。 | app を起動せずに資源だけ用意したいとき。`make serve` は同じ one-shot（`realtime-provision`）を自分で走らせるので、通常の経路では個別に呼ぶ必要はありません |
-| `make realtime-reset` | `dynamodb_local` を起動し、host から `scripts/realtime-reset` を実行してこの checkout の 3 つの table を削除し、消え切るまで待ちます。作成は `realtime-provision` の担当のままです。データベースの所有者であることを要求し、host を持たない `-endpoint` と AWS の host を拒否します（ダミー署名鍵が第 2 の制御なので、この deny だけが防御ではありません）。 | local データベースを作り直す経路すべて（`slot-acquire` / `db-local-reinit` / `db-init-local`）から呼ばれ、採番と EventLog を一緒に作り直すため（[db-worktree-pool.md](../docs/maintenance/db-worktree-pool.ja.md) を参照）。古い採番で stream が詰まったときに手で叩くのにも使えます |
-| `make realtime-smoke` | 共有インフラを起動し、`scripts/realtime-smoke` を AWS SDK Go v2 で DynamoDB Local / GoAWS に対して実行して、呼び出しごとの判定（互換 / 非互換 / 未対応 / 検証不能）を表にします。resource は実行ごとの乱数名で作り終了時に削除します。`ARGS` で flag を渡します（`-format markdown` / `-subscribers N` / `-keep` / `-strict`）。 | Realtime Delivery が行う呼び出しをエミュレータが今も受け付けるかの確認（image を上げたときなど） |
+| `make realtime-reset` | `dynamodb_local` を起動し、host から `scripts/app/realtime-reset` を実行してこの checkout の 3 つの table を削除し、消え切るまで待ちます。作成は `realtime-provision` の担当のままです。データベースの所有者であることを要求し、host を持たない `-endpoint` と AWS の host を拒否します（ダミー署名鍵が第 2 の制御なので、この deny だけが防御ではありません）。 | local データベースを作り直す経路すべて（`slot-acquire` / `db-local-reinit` / `db-init-local`）から呼ばれ、採番と EventLog を一緒に作り直すため（[db-worktree-pool.md](../docs/maintenance/db-worktree-pool.ja.md) を参照）。古い採番で stream が詰まったときに手で叩くのにも使えます |
+| `make realtime-smoke` | 共有インフラを起動し、`scripts/app/realtime-smoke` を AWS SDK Go v2 で DynamoDB Local / GoAWS に対して実行して、呼び出しごとの判定（互換 / 非互換 / 未対応 / 検証不能）を表にします。resource は実行ごとの乱数名で作り終了時に削除します。`ARGS` で flag を渡します（`-format markdown` / `-subscribers N` / `-keep` / `-strict`）。 | Realtime Delivery が行う呼び出しをエミュレータが今も受け付けるかの確認（image を上げたときなど） |
 | `make realtime-provision` | 共有インフラが起動済みであることを前提に、Realtime Delivery の資源だけを用意します。 | 内部用。`serve` が呼びます。`api_server` コンテナで `go run ./cmd/ realtime-init` を実行し、その出力は捨てます。データベースの所有を必要とします。 |
 | `make realtime-contract-test` | Realtime Delivery の contract test を実行します。 | ホスト上で `go test` を走らせます。既定の接続先は DynamoDB Local / GoAWS で、`REALTIME_TEST_*` を指定すると実 AWS へ向け直します。`ARGS` でフラグを渡せます。 |
 
@@ -150,10 +150,10 @@ DB 操作全般を扱うターゲット群です。
 | コマンド | 説明 | 補足 |
 | --- | --- | --- |
 | `make new-migrate-<name>` | 新しいマイグレーションファイルを生成します。 | `database/migrations` 配下に連番付きの `.up.sql` / `.down.sql` を作成します。 |
-| `make check-migration-up-version` | `up` 側マイグレーションのバージョン重複をチェックします。 | `scripts/migration-lint` を実行します。連番の判定規則はシェル片ではなくそちらにテスト付きで置いています。 |
-| `make check-migration-down-version` | `down` 側マイグレーションのバージョン重複をチェックします。 | `scripts/migration-lint` を実行します。 |
-| `make check-migration-up-gap` | `up` 側マイグレーションの連番ギャップをチェックします。 | `scripts/migration-lint` を実行します。マイグレーションが 1 件も無い場合は通過するため、マイグレーション集合が空でもゲートは落ちません。 |
-| `make check-migration-down-gap` | `down` 側マイグレーションの連番ギャップをチェックします。 | `scripts/migration-lint` を実行します。 |
+| `make check-migration-up-version` | `up` 側マイグレーションのバージョン重複をチェックします。 | `scripts/lint/migration-lint` を実行します。連番の判定規則はシェル片ではなくそちらにテスト付きで置いています。 |
+| `make check-migration-down-version` | `down` 側マイグレーションのバージョン重複をチェックします。 | `scripts/lint/migration-lint` を実行します。 |
+| `make check-migration-up-gap` | `up` 側マイグレーションの連番ギャップをチェックします。 | `scripts/lint/migration-lint` を実行します。マイグレーションが 1 件も無い場合は通過するため、マイグレーション集合が空でもゲートは落ちません。 |
+| `make check-migration-down-gap` | `down` 側マイグレーションの連番ギャップをチェックします。 | `scripts/lint/migration-lint` を実行します。 |
 | `make db-migrate-up DB=<database>` | 指定した DB に対して、全マイグレーションを最新まで適用します。 | 例: `make db-migrate-up DB=local` |
 | `make db-migrate-up-<steps> DB=<database>` | 指定した DB に対して、現在位置から指定段数だけマイグレーションを適用します。 | 例: `make db-migrate-up-2 DB=local` |
 | `make db-migrate-down DB=<database>` | 指定した DB に対して、全マイグレーションを初期状態までダウングレードします。 | なし |
@@ -350,7 +350,7 @@ hadolint により Dockerfile を lint し、`FROM` の base image を不変の 
 | --- | --- | --- |
 | `make docker-lint` | `docker/*/Dockerfile` を hadolint で lint します。 | `go_tool_runner` コンテナ内で `make docker-lint-ci` を呼び出します。 |
 | `make docker-lint-ci` | `hadolint docker/*/Dockerfile` を直接実行します。 | CI 用ターゲット。無効化ルールは `.hadolint.yaml`。 |
-| `make compose-lint` | compose のサービス宣言を [`scripts/compose-lint`](../scripts/lint/README.md) の規則に照らして検査します。現在の規則は「`APP_SERVICES` の各サービスが `healthcheck` を宣言していること」。 | 判定が導入した linter ではなく自前ツールなので、`migration-lint` と同じくホストで実行します（`go run`）。CI でも走ります（`compose-lint.yaml`）。 |
+| `make compose-lint` | compose のサービス宣言を [`scripts/lint/compose-lint`](../scripts/lint/README.md) の規則に照らして検査します。現在の規則は「`APP_SERVICES` の各サービスが `healthcheck` を宣言していること」。 | 判定が導入した linter ではなく自前ツールなので、`migration-lint` と同じくホストで実行します（`go run`）。CI でも走ります（`compose-lint.yaml`）。 |
 | `make pin-images-resolve` | registry を指す参照すべて——`FROM`、`docker-compose*.yaml` の `image:`、workflow の `uses: docker://` と `services.*.image`——を現在の digest へ解決し `docker/images-pin.toml` lockfile を更新します。 | `PIN_IMAGES_MIN_AGE_DAYS`（既定 14、0 で無効）より新しい digest は quarantine します。`PIN_IMAGES_ONLY` はカンマ区切りの `image:tag` だけを解決してその他の既存 pin を維持し、apply にも同じ対象限定を適用します。`PIN_IMAGES_EXPECT` は選択対象すべての正確な digest を照合します。`PIN_IMAGES_ALLOW_FRESH` にはカンマ区切りで正確な `image:tag=sha256:<64-hex>` の例外を指定できます。registry への到達（`docker`）が要ります。 |
 | `make pin-images-apply` | 同じ 4 種の参照を lockfile を元に `image:tag@sha256:...` へ固定します（quarantine 中の image は tag のまま）。 | なし |
 | `make pin-images-check` | 同じ 4 種の参照が lockfile 通り固定済みか検証します（書き換えなし）。`${{ }}` で組み立てた `image:` は固定できる参照ではないので対象外です。 | CI ゲート。 |
@@ -396,7 +396,7 @@ git フックはどの帯でも同じです。持つのは push の後では直�
 
 帯は `GOBP_LOAD=full|low|ci-first` で明示的に上書きできます（例: 帯は `ci-first` のまま重いゲートを 1 つだけ
 手で回すなら `make go-lint GOBP_LOAD=low`）。閾値は `GOBP_LOW_THRESHOLD` と `GOBP_CI_FIRST_THRESHOLD` です。
-これらの既定値と帯の解決そのものは `scripts/load-band` にあり、make のパース時ではなくゲートのレシピ実行時に評価されます。
+これらの既定値と帯の解決そのものは `scripts/agent/load-band` にあり、make のパース時ではなくゲートのレシピ実行時に評価されます。
 
 絞る対象は Go の lint・フォーマット・テストのターゲットだけです。単発の重い処理（イメージビルド・コード生成・
 Trivy スキャン）は放置します。ループで回すものではない以上、ホストを飽和させる原因にならないためです。
@@ -543,7 +543,7 @@ make graphify-query Q="transaction boundary" GRAPH=graphify-out/shared/graph.jso
 | `make graphify-check SPEC=<path>` | 指定された `extraction-spec.md` のフィンガープリントも取り、ピンと異なれば失敗します。 | 抽出の前に実行します。プロンプトはアシスタントのスキルディレクトリにあり、`bootstrap-external-skills.sh` がチェックアウトへ書き込むため、抽出ワークフローもそこで検証します。 |
 | `make graphify-pending` | セマンティック抽出がどれだけ待っているかを報告します。前回の抽出以降に変更されたドキュメントと、その変更行数です。 | 報告のみで、失敗させることはありません。しきい値は `GRAPHIFY_PENDING_THRESHOLD`（既定 3000 変更行。約 92,500 行のドキュメント群に対しておよそ 3%）で、モデルを必要とする `/graphify --update` を走らせる判断のために存在します。件数とファイル別の内訳は毎回必ず表示されるため、小さくとも重要な書き換えはしきい値以下でも見えます。 |
 | `make graphify-update-ci` | `graphify update .` を直接実行します。 | CI 用ターゲット。スキャンのルートを明示的に渡しているのは、渡さないと graphify が `graphify-out/.graphify_root` から復元してしまうためです。これはホストのパスを保持しており、追跡対象ではありません。 |
-| `make graphify-export-ci` | `go run ./scripts/graphify-export` でエクスポートを直接実行します。 | CI 用ターゲット |
+| `make graphify-export-ci` | `go run ./scripts/agent/graphify-export` でエクスポートを直接実行します。 | CI 用ターゲット |
 
 ## `.makefiles/docs` 系
 
@@ -623,7 +623,7 @@ make graphify-query Q="transaction boundary" GRAPH=graphify-out/shared/graph.jso
 | `make gh-login` | `gh` コマンドで GitHub にログインします。 | ブラウザ認証方式でログインを行います。 |
 | `make delete-all-labels` | GitHub リポジトリ上の既存ラベルをすべて削除します。 | なし |
 | `make create-default-labels` | `.github/settings/labels.json` をもとに、デフォルトラベルを作成します。 | なし |
-| `make apply-branch-protection` | `.github/settings/branch-protection.json` の各ルールセットを名前で作成・更新します。 | 別名の ruleset は維持します。CI Gate への移行は `.github/settings/README.ja.md` を参照してください。 |
+| `make apply-branch-protection` | `.github/settings/branch-protection.json` の各ルールセットを名前で作成・更新します。 | 別名の ruleset は維持します。適用の前に確認することは `.github/settings/README.ja.md` を参照してください。 |
 | `make enable-workflows` | `disabled_fork` 状態のワークフローを一括で有効化します。 | 冪等です。新規に作成されたリポジトリは全ワークフローが無効の状態で始まります。 |
 
 ### GitHub リポジトリ初期化関連

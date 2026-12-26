@@ -3,20 +3,20 @@
 # 帯の設計（full / low / ci-first の意味と閾値、絞る対象の線引き）は .makefiles/README.md の
 # `.makefiles/load` group が持つ。
 #
-# 判定そのものは scripts/load-band が持ち、ここは設定値を渡して結果を受け取るだけにする。
-# 判定をシェルへ書き戻さないこと（理由は scripts/load-band の package doc）。
+# 判定そのものは scripts/agent/load-band が持ち、ここは設定値を渡して結果を受け取るだけにする。
+# 判定をシェルへ書き戻さないこと（理由は scripts/agent/load-band の package doc）。
 #
 # 呼び出しはレシピ時に限る。パース時（$(shell ...)）に置くと解決のためのプロセス起動が
 # make の全呼び出しに乗り、ゲート自身の起動を遅らせる（実測で `make -n help` のパースが
 # 倍になる）。消費側は全てレシピ内なので、レシピの先頭で 1 回解決して eval すれば足りる。
 
 # 帯の設定（GOBP_LOAD は auto / full / low / ci-first、閾値は窓の数）。
-# 既定値は scripts/load-band が持つため、ここでは上書き値だけを素通しする。
+# 既定値は scripts/agent/load-band が持つため、ここでは上書き値だけを素通しする。
 GOBP_LOAD ?=
 GOBP_LOW_THRESHOLD ?=
 GOBP_CI_FIRST_THRESHOLD ?=
 
-LOAD_BAND_TOOL = go run ./scripts/load-band
+LOAD_BAND_TOOL = go run ./scripts/agent/load-band
 LOAD_BAND_ARGS = $(if $(GOBP_LOAD),--load='$(GOBP_LOAD)',) \
 	$(if $(GOBP_LOW_THRESHOLD),--low='$(GOBP_LOW_THRESHOLD)',) \
 	$(if $(GOBP_CI_FIRST_THRESHOLD),--ci-first='$(GOBP_CI_FIRST_THRESHOLD)',)

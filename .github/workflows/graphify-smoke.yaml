@@ -82,7 +82,7 @@ jobs:
           cache: false
 
       - name: Unpack Graphify from the checked lockfile
-        run: bash scripts/graphify-check/unpack-locked-wheel.sh tmp/graphify-smoke
+        run: bash scripts/agent/graphify-check/unpack-locked-wheel.sh tmp/graphify-smoke
 
       - name: Prepare one synthetic document
         run: |
@@ -134,7 +134,7 @@ jobs:
         if: ${{ !cancelled() && steps.extraction.outcome != 'skipped' }}
         env:
           EXECUTION_FILE: ${{ steps.extraction.outputs.execution_file }}
-        run: go run ./scripts/graphify-coverage -trace "$EXECUTION_FILE" -targets tmp/graphify-smoke/targets.txt
+        run: go run ./scripts/agent/graphify-coverage -trace "$EXECUTION_FILE" -targets tmp/graphify-smoke/targets.txt
 
       - name: Verify cache save and reload
         env:

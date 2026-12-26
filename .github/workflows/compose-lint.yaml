@@ -7,7 +7,10 @@ on:
       - 'docker-compose*.yaml'
       - '.makefiles/docker/compose.mk'
       - '.makefiles/docker/lint.mk'
-      - 'scripts/compose-lint/**'
+      - 'scripts/lint/compose-lint/**'
+      - 'pkg/xerrors/**'
+      - 'go.mod'
+      - 'go.sum'
       - '.github/workflows/compose-lint.yaml'
   workflow_dispatch:
 

@@ -358,13 +358,13 @@ context-helper:
   # English
   - src: internal/controller/ctxhelper/README.md
     dst: docs/portal/guides/how-to-use-context-helper.md
-  - src: scripts/genctxkey/README.md
+  - src: scripts/codegen/genctxkey/README.md
     dst: docs/portal/guides/how-to-generate-ctxhelper.md
 # doc-pair:begin
   # Japanese
   - src: internal/controller/ctxhelper/README.ja.md
     dst: docs/portal/guides/ja/how-to-use-context-helper.ja.md
-  - src: scripts/genctxkey/README.ja.md
+  - src: scripts/codegen/genctxkey/README.ja.md
     dst: docs/portal/guides/ja/how-to-generate-ctxhelper.ja.md
 # doc-pair:end
 
