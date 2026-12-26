@@ -196,6 +196,32 @@ func Test_allowedMentions(t *testing.T) {
 	})
 }
 
+// documentLines は、dirs の下の Markdown に在る行を、前後の空白を除いて返します。
+func documentLines(t *testing.T, dirs []string) map[string]bool {
+	t.Helper()
+
+	lines := map[string]bool{}
+
+	for _, dir := range dirs {
+		root := filepath.Join(repositoryRoot(t), filepath.FromSlash(dir))
+
+		require.NoError(t, filepath.WalkDir(root, func(name string, entry os.DirEntry, err error) error {
+			if err != nil || entry.IsDir() || filepath.Ext(name) != ".md" {
+				return err
+			}
+
+			content, err := os.ReadFile(name) //nolint:gosec // 宣言したフォルダの中のファイル
+			for line := range strings.SplitSeq(string(content), "\n") {
+				lines[strings.TrimSpace(line)] = true
+			}
+
+			return err
+		}))
+	}
+
+	return lines
+}
+
 func Test_declaredLines(t *testing.T) {
 	t.Parallel()
 
@@ -205,24 +231,7 @@ func Test_declaredLines(t *testing.T) {
 		t.Run("どれも、対訳と一緒に消えるフォルダの文書に、行として在る", func(t *testing.T) {
 			t.Parallel()
 
-			lines := map[string]bool{}
-
-			for _, removed := range removedPaths() {
-				root := filepath.Join(repositoryRoot(t), filepath.FromSlash(removed))
-
-				require.NoError(t, filepath.WalkDir(root, func(name string, entry os.DirEntry, err error) error {
-					if err != nil || entry.IsDir() || filepath.Ext(name) != ".md" {
-						return err
-					}
-
-					content, err := os.ReadFile(name) //nolint:gosec // 宣言したフォルダの中のファイル
-					for line := range strings.SplitSeq(string(content), "\n") {
-						lines[strings.TrimSpace(line)] = true
-					}
-
-					return err
-				}))
-			}
+			lines := documentLines(t, removedPaths())
 
 			require.NotEmpty(t, declaredLines())
 

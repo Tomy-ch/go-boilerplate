@@ -114,6 +114,18 @@ func assertPaths(t *testing.T, target scanner) {
 	}
 }
 
+func assertPinKeys(t *testing.T, target scanner) {
+	t.Helper()
+
+	lockfile := readRepository(t, pinFile)
+
+	require.NotEmpty(t, target.pinKeys, target.label)
+
+	for _, key := range target.pinKeys {
+		assert.Contains(t, lockfile, `"`+key+`"`)
+	}
+}
+
 func Test_scanners(t *testing.T) {
 	t.Parallel()
 
@@ -135,14 +147,8 @@ func Test_scanners(t *testing.T) {
 		t.Run("宣言した pin のキーが lockfile に在る", func(t *testing.T) {
 			t.Parallel()
 
-			lockfile := readRepository(t, pinFile)
-
 			for _, target := range scanners() {
-				require.NotEmpty(t, target.pinKeys, target.label)
-
-				for _, key := range target.pinKeys {
-					assert.Contains(t, lockfile, `"`+key+`"`)
-				}
+				assertPinKeys(t, target)
 			}
 		})
 

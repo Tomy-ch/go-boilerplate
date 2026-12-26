@@ -115,6 +115,17 @@ func toolReplacements() []replacement {
 //
 //nolint:misspell // 本文の綴りのまま宣言する
 func docReplacements() []replacement {
+	const gitleaksIgnore = ".gitleaksignore"
+
+	rootReadme := drop(" / `README.ja.md`")
+	dockerReadme := drop(" / `docker/README.ja.md`")
+	serverReadme := drop(" / `docker/server/README.ja.md`")
+	toolsReadme := drop(" / `docker/tools/README.ja.md`")
+	dockerReadmes := drop(", `docker/**/README.ja.md`")
+	envReadme := drop(", `env/README.ja.md`")
+	envReadmePath := drop(", env/README.ja.md")
+	excludeGlob := drop("-g '!**/*.ja.md' ")
+
 	return slices.Concat(
 		forFile("docs/portal/manifest.yaml", japanese,
 			swap(
@@ -167,21 +178,21 @@ func docReplacements() []replacement {
 				"headings."),
 		),
 		forFile(".claude/skills/go-upgrade/SKILL.md", anyLanguage,
-			drop(" / `README.ja.md`"),
-			drop(" / `docker/README.ja.md`"),
-			drop(" / `docker/server/README.ja.md`"),
-			drop(" / `docker/tools/README.ja.md`"),
+			rootReadme,
+			dockerReadme,
+			serverReadme,
+			toolsReadme,
 		),
 		forFile(".codex/skills/go-upgrade/SKILL.md", anyLanguage,
-			drop(" / `README.ja.md`"),
-			drop(" / `docker/README.ja.md`"),
-			drop(" / `docker/server/README.ja.md`"),
-			drop(" / `docker/tools/README.ja.md`"),
+			rootReadme,
+			dockerReadme,
+			serverReadme,
+			toolsReadme,
 		),
 		forFile(".claude/skills/new-env/SKILL.md", anyLanguage,
-			drop(", `env/README.ja.md`"),
+			envReadme,
 			drop(" and `README.ja.md`"),
-			drop(", env/README.ja.md"),
+			envReadmePath,
 			drop(" then `env/README.ja.md`"),
 			drop(" and `env/README.ja.md`"),
 			drop("; the skill translates for the other"),
@@ -197,9 +208,9 @@ func docReplacements() []replacement {
 				"summary for user review before writing.\n"),
 		),
 		forFile(".codex/skills/new-env/SKILL.md", anyLanguage,
-			drop(", `env/README.ja.md`"),
+			envReadme,
 			drop(" and `README.ja.md`"),
-			drop(", env/README.ja.md"),
+			envReadmePath,
 			drop(" then `env/README.ja.md`"),
 			drop(" and `env/README.ja.md`"),
 			drop("; the skill translates for the other"),
@@ -215,7 +226,7 @@ func docReplacements() []replacement {
 				"summary for user review before writing.\n"),
 		),
 		forFile(".claude/skills/portal-manifest-sync/SKILL.md", anyLanguage,
-			drop(" / `README.ja.md`"),
+			rootReadme,
 			drop("\n"+
 				"- Japanese: `docs/portal/guides/ja/<flat-hyphenated-name>.ja.md` <!-- skill-lint-ignore -->"),
 			drop("\n"+
@@ -227,7 +238,7 @@ func docReplacements() []replacement {
 			),
 		),
 		forFile(".codex/skills/portal-manifest-sync/SKILL.md", anyLanguage,
-			drop(" / `README.ja.md`"),
+			rootReadme,
 			drop("\n"+
 				"- Japanese: `docs/portal/guides/ja/<flat-hyphenated-name>.ja.md` <!-- skill-lint-ignore -->"),
 			drop("\n"+
@@ -247,17 +258,15 @@ func docReplacements() []replacement {
 				"- Cross-reference to translation (`README.ja.md`) — its existence and sync convention compliance"),
 		),
 		forFile(".claude/skills/repo-ops/SKILL.md", anyLanguage,
-			drop("-g '!**/*.ja.md' "),
+			excludeGlob,
 			swap(
 				"Most of the Markdown in this tree is either a Japanese mirror you must not read or generated output\n"+
 					"that lags the code, so a naive repo-wide search buries the one file that actually decides the answer.\n"+
 					"Of roughly 1,000 tracked `*.md`, **over 40% are `*.ja.md` translations** and **72 are generated\n"+
-					"`docs/portal/guides/**` copies of READMEs**; `docs/godoc/**` adds ~1,800 files and\n"+
-					"`docs/db-schema/**` ~400.",
+					"`docs/portal/guides/**` copies of READMEs**; `docs/godoc/**` adds ~1,800 files and\n`docs/db-schema/**` ~400.",
 				"Much of the Markdown in this tree is generated output that lags the code, so a naive repo-wide\n"+
 					"search buries the one file that actually decides the answer. Of the tracked `*.md`, **72 are\n"+
-					"generated `docs/portal/guides/**` copies of READMEs**; `docs/godoc/**` adds ~1,800 files and\n"+
-					"`docs/db-schema/**` ~400.",
+					"generated `docs/portal/guides/**` copies of READMEs**; `docs/godoc/**` adds ~1,800 files and\n`docs/db-schema/**` ~400.",
 			),
 			swap(
 				"are *tracked*, so they need these explicit globs. Hitting a `*.ja.md` is still useful as a\n"+
@@ -267,17 +276,15 @@ func docReplacements() []replacement {
 			),
 		),
 		forFile(".codex/skills/repo-ops/SKILL.md", anyLanguage,
-			drop("-g '!**/*.ja.md' "),
+			excludeGlob,
 			swap(
 				"Most of the Markdown in this tree is either a Japanese mirror you must not read or generated output\n"+
 					"that lags the code, so a naive repo-wide search buries the one file that actually decides the answer.\n"+
 					"Of roughly 1,000 tracked `*.md`, **over 40% are `*.ja.md` translations** and **72 are generated\n"+
-					"`docs/portal/guides/**` copies of READMEs**; `docs/godoc/**` adds ~1,800 files and\n"+
-					"`docs/db-schema/**` ~400.",
+					"`docs/portal/guides/**` copies of READMEs**; `docs/godoc/**` adds ~1,800 files and\n`docs/db-schema/**` ~400.",
 				"Much of the Markdown in this tree is generated output that lags the code, so a naive repo-wide\n"+
 					"search buries the one file that actually decides the answer. Of the tracked `*.md`, **72 are\n"+
-					"generated `docs/portal/guides/**` copies of READMEs**; `docs/godoc/**` adds ~1,800 files and\n"+
-					"`docs/db-schema/**` ~400.",
+					"generated `docs/portal/guides/**` copies of READMEs**; `docs/godoc/**` adds ~1,800 files and\n`docs/db-schema/**` ~400.",
 			),
 			swap(
 				"are *tracked*, so they need these explicit globs. Hitting a `*.ja.md` is still useful as a\n"+
@@ -389,10 +396,10 @@ func docReplacements() []replacement {
 			),
 		),
 		forFile(".claude/skills/tools-upgrade/SKILL.md", anyLanguage,
-			drop(", `docker/**/README.ja.md`"),
+			dockerReadmes,
 		),
 		forFile(".codex/skills/tools-upgrade/SKILL.md", anyLanguage,
-			drop(", `docker/**/README.ja.md`"),
+			dockerReadmes,
 		),
 		forFile("docs/adr/0000-record-architecture-decisions.md", anyLanguage,
 			drop(" (each ADR also needs its `.ja.md` translation)"),
@@ -426,16 +433,11 @@ func docReplacements() []replacement {
 					"\n"+
 					"Also ignore the documentation-portal UI assets:\n"+
 					"\n"+
-					"```txt\n"+
-					"**/*.ja.md\n"+
-					"docs/portal/**\n"+
-					"```",
+					"```txt\n**/*.ja.md\ndocs/portal/**\n```",
 				"**Documentation scope for agents** — the canonical sources are `README.md` and `docs/**/*.md`.\n"+
 					"Ignore the documentation-portal UI assets:\n"+
 					"\n"+
-					"```txt\n"+
-					"docs/portal/**\n"+
-					"```",
+					"```txt\ndocs/portal/**\n```",
 			),
 		),
 		forFile("docs/get-started/setup-repository.md", anyLanguage,
@@ -470,9 +472,7 @@ func docReplacements() []replacement {
 					"A section's Japanese documents live in that same section directory, as `<name>.ja.md`. Nothing else\n"+
 					"is needed — the generator finds them by suffix and files them under:\n"+
 					"\n"+
-					"```txt\n"+
-					"Project (Japanese)\n"+
-					"```\n"+
+					"```txt\nProject (Japanese)\n```\n"+
 					"\n"+
 					"## 5. Reserved Directories",
 				"## 3. Reserved Directories",
@@ -538,22 +538,22 @@ func docReplacements() []replacement {
 			drop("、`*.ja.md`"),
 		),
 		forFile(".claude/skills/go-upgrade/SKILL.ja.md", anyLanguage,
-			drop(" / `docker/README.ja.md`"),
-			drop(" / `docker/server/README.ja.md`"),
-			drop(" / `docker/tools/README.ja.md`"),
+			dockerReadme,
+			serverReadme,
+			toolsReadme,
 		),
 		forFile(".claude/skills/manage-skill/SKILL.ja.md", anyLanguage,
 			drop(" / `SKILL.ja.md`"),
 		),
 		forFile(".claude/skills/new-env/SKILL.ja.md", anyLanguage,
-			drop(", `env/README.ja.md`"),
+			envReadme,
 			drop("\n"+
 				"- 日本語のみ供与 → `env/README.ja.md` に日本語そのまま、`env/README.md` に英訳を記入"),
-			drop(", env/README.ja.md"),
+			envReadmePath,
 			drop(" → `env/README.ja.md`"),
 		),
 		forFile(".claude/skills/portal-manifest-sync/SKILL.ja.md", anyLanguage,
-			drop(" / `README.ja.md`"),
+			rootReadme,
 			drop("\n"+
 				"- 日本語: `docs/portal/guides/ja/<flat-hyphenated-name>.ja.md` <!-- skill-lint-ignore -->"),
 			swap(
@@ -562,32 +562,32 @@ func docReplacements() []replacement {
 			),
 		),
 		forFile(".claude/skills/repo-ops/SKILL.ja.md", anyLanguage,
-			drop("-g '!**/*.ja.md' "),
+			excludeGlob,
 		),
 		forFile(".claude/skills/tool-map/SKILL.ja.md", anyLanguage,
 			drop("\n"+
 				"- [ ] skills スキャンから `*.ja.md` を除外した"),
 		),
 		forFile(".claude/skills/tools-upgrade/SKILL.ja.md", anyLanguage,
-			drop(", `docker/**/README.ja.md`"),
+			dockerReadmes,
 		),
 		forFile(".codex/skills/go-upgrade/SKILL.ja.md", anyLanguage,
-			drop(" / `docker/README.ja.md`"),
-			drop(" / `docker/server/README.ja.md`"),
-			drop(" / `docker/tools/README.ja.md`"),
+			dockerReadme,
+			serverReadme,
+			toolsReadme,
 		),
 		forFile(".codex/skills/manage-skill/SKILL.ja.md", anyLanguage,
 			drop(" / `SKILL.ja.md`"),
 		),
 		forFile(".codex/skills/new-env/SKILL.ja.md", anyLanguage,
-			drop(", `env/README.ja.md`"),
+			envReadme,
 			drop("\n"+
 				"- 日本語のみ供与 → `env/README.ja.md` に日本語そのまま、`env/README.md` に英訳を記入"),
-			drop(", env/README.ja.md"),
+			envReadmePath,
 			drop(" → `env/README.ja.md`"),
 		),
 		forFile(".codex/skills/portal-manifest-sync/SKILL.ja.md", anyLanguage,
-			drop(" / `README.ja.md`"),
+			rootReadme,
 			drop("\n"+
 				"- 日本語: `docs/portal/guides/ja/<flat-hyphenated-name>.ja.md` <!-- skill-lint-ignore -->"),
 			swap(
@@ -596,14 +596,14 @@ func docReplacements() []replacement {
 			),
 		),
 		forFile(".codex/skills/repo-ops/SKILL.ja.md", anyLanguage,
-			drop("-g '!**/*.ja.md' "),
+			excludeGlob,
 		),
 		forFile(".codex/skills/tool-map/SKILL.ja.md", anyLanguage,
 			drop("\n"+
 				"- [ ] skills スキャンから `*.ja.md` を除外した"),
 		),
 		forFile(".codex/skills/tools-upgrade/SKILL.ja.md", anyLanguage,
-			drop(", `docker/**/README.ja.md`"),
+			dockerReadmes,
 		),
 		forFile(".claude/skills/sync-ai/SKILL.ja.md", anyLanguage,
 			swap(
@@ -661,13 +661,13 @@ func docReplacements() []replacement {
 				"'boilerplate|ボイラープレート' README.md",
 			),
 		),
-		forFile(".gitleaksignore", anyLanguage,
+		forFile(gitleaksIgnore, anyLanguage,
 			drop("env/README.ja.md:generic-api-key:258\n"),
 			drop("env/README.ja.md:generic-api-key:217\n"),
 			drop("env/README.ja.md:generic-api-key:219\n"),
 			drop("env/README.ja.md:generic-api-key:245\n"),
 		),
-		forFile(".gitleaksignore", english,
+		forFile(gitleaksIgnore, english,
 			swap(
 				"env/README.md:generic-api-key:260",
 				"env/README.md:generic-api-key:259",
@@ -677,7 +677,7 @@ func docReplacements() []replacement {
 				"env/README.md:generic-api-key:218",
 			),
 		),
-		forFile(".gitleaksignore", japanese,
+		forFile(gitleaksIgnore, japanese,
 			swap(
 				"env/README.md:generic-api-key:260",
 				"env/README.md:generic-api-key:257",
@@ -688,8 +688,7 @@ func docReplacements() []replacement {
 			),
 		),
 		forFile(".graphifyignore", anyLanguage,
-			drop("*.ja.md\n"+
-				"**/*.ja.md\n"),
+			drop("*.ja.md\n**/*.ja.md\n"),
 		),
 		forFile("scripts/agent/graphify-pending/main.go", anyLanguage,
 			swap(
@@ -731,46 +730,32 @@ func docReplacements() []replacement {
 					"**`*.ja.md` ファイルは決して読まないでください。これらは正典の人間向け日本語訳であり、\n"+
 					"正典である英語の原文を読んでください。** ドキュメントポータルの UI アセットも無視します:\n"+
 					"\n"+
-					"```txt\n"+
-					"**/*.ja.md\n"+
-					"docs/portal/**\n"+
-					"```",
+					"```txt\n**/*.ja.md\ndocs/portal/**\n```",
 				"**エージェントにとってのドキュメント範囲** —— 正典は `README.md` と `docs/**/*.md` です。\n"+
 					"ドキュメントポータルの UI アセットは無視します:\n"+
 					"\n"+
-					"```txt\n"+
-					"docs/portal/**\n"+
-					"```",
+					"```txt\ndocs/portal/**\n```",
 			),
 		),
 		forFile("scripts/setup/remove-licensed-scanners/manifest.go", english,
 			drop("const readmeJA = \".github/workflows/README.ja.md\"\n"+
 				"\n"),
-			drop("\t\t\t\t{\n"+
-				"\t\t\t\t\tfile: readmeJA,\n"+
-				"\t\t\t\t\tblocks: []string{\n"+
+			drop("\t\t\t\t{\n\t\t\t\t\tfile: readmeJA,\n\t\t\t\t\tblocks: []string{\n"+
 				"\t\t\t\t\t\t\"|SonarQube Cloud Scan|`sonarqube.yaml`|SonarQube Cloud による一次ソースの解析。結果は Web API から読み戻して SARIF "+
 				"へ変換する（**Sonar \" +\n"+
 				"\t\t\t\t\t\t\t\"の品質ゲートでブロックする**。issue の一覧は報告専用。`SONAR_TOKEN` が必要。[資格情報を要するスキャナの撤去](#資格情報を要するスキャナの撤去)を参照）|\\n\",\n"+
 				"\t\t\t\t\t\t\"| SonarQube Cloud | Go / JavaScript / TypeScript、スキャナ設定、ワークフローの変更 | \\u2014 | \\u2014 （下記参照） |\\n\",\n"+
 				"\t\t\t\t\t\t\"| `sonarqube.yaml` `sonarqube` | 15 | ベンダー側の解析キューが最大 10 分待つため。テストとカバレッジのゲートはそれぞれの所有ワークフローで実行する |\\n\",\n"+
-				"\t\t\t\t\t\t\"\\n\" +\n"+
-				"\t\t\t\t\t\t\t\"SonarQube Cloud は pull request でのみ実行し、対象 PR の所見を取得します。release ブランチは Sonar プロジェクトの main "+
+				"\t\t\t\t\t\t\"\\n\" +\n\t\t\t\t\t\t\t\"SonarQube Cloud は pull request でのみ実行し、"+
+				"対象 PR の所見を取得します。release ブランチは Sonar プロジェクトの main "+
 				"ブランチではないため、SonarQube \" +\n"+
 				"\t\t\t\t\t\t\t\"Cloud API は解析結果へのアクセスを拒否しました。保護ブランチにある既存の SonarQube Cloud アラートは、同じ ref の解析で更新されるまで残ることがあります。\\n\",\n"+
-				"\t\t\t\t\t},\n"+
-				"\t\t\t\t\tfragments: []string{\n"+
+				"\t\t\t\t\t},\n\t\t\t\t\tfragments: []string{\n\t\t\t\t\t\t\" + `sonarqube.yaml`（SonarQube Cloud） **(gate, 品質ゲート)**\",\n"+
 				"\t\t\t\t\t\t\" + `sonarqube.yaml`（SonarQube Cloud） **(gate, 品質ゲート)**\",\n"+
-				"\t\t\t\t\t\t\" + `sonarqube.yaml`（SonarQube Cloud） **(gate, 品質ゲート)**\",\n"+
-				"\t\t\t\t\t\t\"SonarQube Cloud はもっと単純な理由で未接続です。通知の元になる定期実行を持っていません。\",\n"+
-				"\t\t\t\t\t},\n"+
-				"\t\t\t\t},\n"),
-			drop("\t\t\t\t{\n"+
-				"\t\t\t\t\tfile: readmeJA,\n"+
-				"\t\t\t\t\theadings: []string{\n"+
+				"\t\t\t\t\t\t\"SonarQube Cloud はもっと単純な理由で未接続です。通知の元になる定期実行を持っていません。\",\n\t\t\t\t\t},\n\t\t\t\t},\n"),
+			drop("\t\t\t\t{\n\t\t\t\t\tfile: readmeJA,\n\t\t\t\t\theadings: []string{\n"+
 				"\t\t\t\t\t\t\"#### 資格情報を要するスキャナの撤去\",\n"+
-				"\t\t\t\t\t},\n"+
-				"\t\t\t\t\tblocks: []string{\n"+
+				"\t\t\t\t\t},\n\t\t\t\t\tblocks: []string{\n"+
 				"\t\t\t\t\t\t\"|CodeQL Scan|`code-ql.yaml`|`security-extended` スイートでの CodeQL 解析。言語ごとに matrix を分け、`go` / \" +\n"+
 				"\t\t\t\t\t\t\t\"`javascript-typescript`（scripts）/ `actions`（ワークフロー定義そのもの）を対象とする|\\n\",\n"+
 				"\t\t\t\t\t\t\"| CodeQL | Go / TypeScript / Actions 定義の変更 PR | 同上 | 週次 |\\n\",\n"+
@@ -781,25 +766,19 @@ func docReplacements() []replacement {
 				"\t\t\t\t\t\t\t\"pin-actions-check` / `make egress-check` / `make pr-checks-check` / Markdown lint "+
 				"が緑であることを検証する。いずれも「どの \" +\n"+
 				"\t\t\t\t\t\t\t\"workflow も参照しないエントリ」で落ちるため、取りこぼしは撤去を走らせたリポジトリでしか現れない|\\n\",\n"+
-				"\t\t\t\t\t\t\"\\n\" +\n"+
-				"\t\t\t\t\t\t\t\"`自前の Go ソース` と `自前の TypeScript ソース` の行にはベンダーホスト型のスキャナも乗っています。Sonar はこの表で唯一「ルール単位で担当 1 \" +\n"+
+				"\t\t\t\t\t\t\"\\n\" +\n\t\t\t\t\t\t\t\"`自前の Go ソース` と `自前の TypeScript ソース` の行には"+
+				"ベンダーホスト型のスキャナも乗っています。Sonar はこの表で唯一「ルール単位で担当 1 \" +\n"+
 				"\t\t\t\t\t\t\t\"つ」から意図的に外れています。品質ゲートは静的解析・重複と Sonar 自身の issue 分類をまとめて判定し、カバレッジの閾値は Go / TypeScript \" +\n"+
 				"\t\t\t\t\t\t\t\"のテストワークフローがそれぞれ担います。両者が認識する検出で PR が 2 回赤くなり得ますが、それを受け入れているのは、ベンダーの判定を捨てると「スキャンは報告するが run \" +\n"+
 				"\t\t\t\t\t\t\t\"はそのままマージされる」状態になるためです。\\n\",\n"+
-				"\t\t\t\t\t},\n"+
-				"\t\t\t\t\tfragments: []string{\n"+
-				"\t\t\t\t\t\t\"、`01:15` CodeQL\",\n"+
+				"\t\t\t\t\t},\n\t\t\t\t\tfragments: []string{\n\t\t\t\t\t\t\"、`01:15` CodeQL\",\n"+
 				"\t\t\t\t\t\t\"`code-ql.yaml`（`javascript-typescript` レグ）+ \",\n"+
-				"\t\t\t\t\t\t\"+ `code-ql.yaml`（`actions` レグ）\",\n"+
-				"\t\t\t\t\t},\n"+
-				"\t\t\t\t},\n"),
+				"\t\t\t\t\t\t\"+ `code-ql.yaml`（`actions` レグ）\",\n\t\t\t\t\t},\n\t\t\t\t},\n"),
 		),
 		forFile("scripts/setup/remove-licensed-scanners/manifest.go", japanese,
 			drop("const readmeEN = \".github/workflows/README.md\"\n"+
 				"\n"),
-			drop("\t\t\t\t{\n"+
-				"\t\t\t\t\tfile: readmeEN,\n"+
-				"\t\t\t\t\tblocks: []string{\n"+
+			drop("\t\t\t\t{\n\t\t\t\t\tfile: readmeEN,\n\t\t\t\t\tblocks: []string{\n"+
 				"\t\t\t\t\t\t\"|SonarQube Cloud Scan|`sonarqube.yaml`|SonarQube Cloud analysis of first-party source, read back "+
 				"over the Web \" +\n"+
 				"\t\t\t\t\t\t\t\"API and converted to SARIF (**gates on Sonar's quality gate**, issue list report-only; needs "+
@@ -810,26 +789,20 @@ func docReplacements() []replacement {
 				"\t\t\t\t\t\t\"| `sonarqube.yaml` `sonarqube` | 15 | vendor-side analysis can queue for up to 10 minutes; test and "+
 				"coverage \" +\n"+
 				"\t\t\t\t\t\t\t\"gates run in their owning workflows |\\n\",\n"+
-				"\t\t\t\t\t\t\"\\n\" +\n"+
-				"\t\t\t\t\t\t\t\"SonarQube Cloud runs only for pull requests and fetches findings for the PR being analyzed. The "+
+				"\t\t\t\t\t\t\"\\n\" +\n\t\t\t\t\t\t\t\"SonarQube Cloud runs only for pull requests and "+
+				"fetches findings for the PR being analyzed. The "+
 				"SonarQube \" +\n"+
 				"\t\t\t\t\t\t\t\"Cloud API refused access to the release branch analysis under its restrictions on non-main "+
 				"branches. Existing \" +\n"+
 				"\t\t\t\t\t\t\t\"SonarQube Cloud alerts on protected branches may stay open until an analysis of the same ref "+
 				"updates them.\\n\",\n"+
-				"\t\t\t\t\t},\n"+
-				"\t\t\t\t\tfragments: []string{\n"+
+				"\t\t\t\t\t},\n\t\t\t\t\tfragments: []string{\n\t\t\t\t\t\t\" + `sonarqube.yaml` (SonarQube Cloud) **(gate, quality gate)**\",\n"+
 				"\t\t\t\t\t\t\" + `sonarqube.yaml` (SonarQube Cloud) **(gate, quality gate)**\",\n"+
-				"\t\t\t\t\t\t\" + `sonarqube.yaml` (SonarQube Cloud) **(gate, quality gate)**\",\n"+
-				"\t\t\t\t\t\t\" SonarQube Cloud is unconnected for a plainer one: it has no scheduled run to notify from.\",\n"+
-				"\t\t\t\t\t},\n"+
-				"\t\t\t\t},\n"),
-			drop("\t\t\t\t{\n"+
-				"\t\t\t\t\tfile: readmeEN,\n"+
-				"\t\t\t\t\theadings: []string{\n"+
+				"\t\t\t\t\t\t\" SonarQube Cloud is unconnected for a plainer one: "+
+				"it has no scheduled run to notify from.\",\n\t\t\t\t\t},\n\t\t\t\t},\n"),
+			drop("\t\t\t\t{\n\t\t\t\t\tfile: readmeEN,\n\t\t\t\t\theadings: []string{\n"+
 				"\t\t\t\t\t\t\"#### Removing the credential-bearing scanners\",\n"+
-				"\t\t\t\t\t},\n"+
-				"\t\t\t\t\tblocks: []string{\n"+
+				"\t\t\t\t\t},\n\t\t\t\t\tblocks: []string{\n"+
 				"\t\t\t\t\t\t\"|CodeQL Scan|`code-ql.yaml`|CodeQL analysis on the `security-extended` suite, one matrix leg per "+
 				"language: \" +\n"+
 				"\t\t\t\t\t\t\t\"`go`, `javascript-typescript` (scripts) and `actions` (the workflow definitions themselves)|\\n\",\n"+
@@ -846,8 +819,8 @@ func docReplacements() []replacement {
 				"\t\t\t\t\t\t\t\"completed run to measure; `security-extended` is also a larger suite than the one the previous "+
 				"value was \" +\n"+
 				"\t\t\t\t\t\t\t\"measured against |\\n\",\n"+
-				"\t\t\t\t\t\t\"\\n\" +\n"+
-				"\t\t\t\t\t\t\t\"The `First-party Go source` and `First-party TypeScript source` rows carry the vendor-hosted "+
+				"\t\t\t\t\t\t\"\\n\" +\n\t\t\t\t\t\t\t\"The `First-party Go source` and "+
+				"`First-party TypeScript source` rows carry the vendor-hosted "+
 				"scanner as well. \" +\n"+
 				"\t\t\t\t\t\t\t\"Sonar is the one deliberate departure from \\\"one owner per rule\\\" in this table. Its quality gate "+
 				"judges static \" +\n"+
@@ -858,13 +831,9 @@ func docReplacements() []replacement {
 				"\t\t\t\t\t\t\t\"accepted because discarding the vendor's verdict entirely would leave the scan reporting into a run "+
 				"that \" +\n"+
 				"\t\t\t\t\t\t\t\"merged regardless.\\n\",\n"+
-				"\t\t\t\t\t},\n"+
-				"\t\t\t\t\tfragments: []string{\n"+
-				"\t\t\t\t\t\t\", `01:15` CodeQL\",\n"+
+				"\t\t\t\t\t},\n\t\t\t\t\tfragments: []string{\n\t\t\t\t\t\t\", `01:15` CodeQL\",\n"+
 				"\t\t\t\t\t\t\"`code-ql.yaml` (`javascript-typescript` leg) + \",\n"+
-				"\t\t\t\t\t\t\" + `code-ql.yaml` (`actions` leg)\",\n"+
-				"\t\t\t\t\t},\n"+
-				"\t\t\t\t},\n"),
+				"\t\t\t\t\t\t\" + `code-ql.yaml` (`actions` leg)\",\n\t\t\t\t\t},\n\t\t\t\t},\n"),
 			swap(
 				"const readmeJA = \".github/workflows/README.ja.md\"",
 				"const readmeJA = \".github/workflows/README.md\"",
