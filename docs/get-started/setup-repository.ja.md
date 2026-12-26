@@ -468,28 +468,26 @@ AI駆動開発を活用する場合は、サンプルAPIを残しておくと、
 
 自動コマンドを使用します。`scripts/setup/remove-sample-api/manifest.go`（削除がこのファイル自身を持って行くため、手順が成功した瞬間にリンクが切れる。だからリンクにせず名前だけ挙げる）に宣言されたサンプルAPI（`user` / `product` / `order`）を削除し、共有ファイル（DI 4 モジュール＋ `openapi.yaml`）の `sample-api` マーカーブロックを除去したうえで、再生成・整形・Lint まで実行します。
 
-> 実行前に **DB コンテナが起動している必要があります** — 末尾の `gen-query` は `pg_dump` で**ライブ**スキーマをダンプするため、DB 停止状態では `connection refused` で失敗します。
+> 実行前に **DB コンテナが起動している必要があります** — コマンドは DB を作り直し、`pg_dump` でスキーマをダンプするため、DB 停止状態では `connection refused` で失敗します。
+>
+> **ローカルとテストの DB の `public` スキーマに在るテーブルは、自分で足したものも含めてすべて削除されます。** 戻るのは、残ったマイグレーションとシードの分だけです。
 
 ```bash
-# 0. DB コンテナを起動（gen-query がライブスキーマをダンプするため）
+# 0. DB コンテナを起動
 docker compose up -d database
 
 # 削除内容のプレビュー（変更は行いません）
 DRY_RUN=1 make setup-remove-sample-api
 
-# サンプル削除（ファイル削除＋マーカー除去 → gen-api → gen-query → fix → lint）
+# サンプル削除（ファイル削除＋マーカー除去 → ローカルとテストの DB の再構築
+# → gen-api → gen-query → tidy-lib → go-fix → go-lint → 撤去の検証）
 make setup-remove-sample-api
-
-# サンプル削除後のマイグレーション集合で DB を再構築しスキーマを再ダンプ
-# （削除済みの users テーブルが models.gen.go に残らないようにする）
-make db-init-local db-init-test
-make gen-query
 ```
 
 補足:
 
 - core の `idempotency_keys`（マイグレーション `000001`）と `outbox`（`000002`）は**残します**。それ以外のマイグレーションは、`prefecture` を含めて所属するサンプルと一緒に消えます。
-- `gen-query` は**ライブ** DB の `pg_dump` から Go モデルを再生成します。上記の DB 再構築を省くと、残存する `users` テーブルが再ダンプされ `models.gen.go` に古い `Users` 型が再生成されます。再構築＋再 `gen-query` が実際に型を消す手順です。
+- `gen-query` は、残ったマイグレーションから生成専用の DB を作ってダンプします。削除したテーブルは `models.gen.go` に戻りません。
 - 共有生成物（`*.gen.go` / `openapi.gen.yaml` など）は再生成で更新されます。Pages は公開対象のチェックアウトから DB レポートとポータルを生成します。コードグラフ（`graphify-out/**`）はサンプル撤去では更新されません。
 - サンプルは複数のフルスタックドメインからなり、それぞれが `manifest.go` の 1 ブロックとして宣言されています。拡張したら該当ブロックへ新しいパスを追記し、共有ファイル内に混在するサンプル行を `// sample-api:begin` … `// sample-api:end`（行末なら `// sample-api:line`、mermaid フェンス内は `%%`、Markdown 散文は `<!-- -->`）で囲んでください。同じコマンドで自動的に削除対象に含まれます。
 
