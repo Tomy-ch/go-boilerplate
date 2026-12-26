@@ -27,14 +27,14 @@ repository's checks and hooks is in `local.md` *Checks and load* (`local.md` is
 
 ## 2. Commits
 
-- `/commit` creates each commit with `--no-verify` and runs the whole hook set once at the end (its verification step). In a cluster,
-  when the owner has a standing answer, do not run that step (`/cluster-bootstrap` §2). In a single window, run it as the
-  `/commit` procedure says.
+- **`local.md` *Checks and load* sets whether commits run the hooks**, merge commits included. Use `--no-verify` on a
+  commit only where that section says so. Where it says nothing, commit without `--no-verify`. In a cluster, do not run a verification step at
+  the end of `/commit`, where it has one (`/cluster-worker` §6). In a single window, follow the `/commit` procedure. None of this touches the push (§3).
 - **Do not put an issue number right after the subject prefix.** `Fix: #N` is read as a closing keyword, and the issue
   closes on merge into the default branch. Move the number to the end ("Fix: …の…（#N）"). Do not write `Closes #N` in
   the commit body either; write `Refs #N`. Only `Closes` in the PR body closes an issue.
 - Keep the default subject for a merge commit that merges in the release line
-  (`git commit --no-verify --no-edit`). The commit message check rejects a home-made subject such as `Merge: …` as a type. Put extra
+  (`git commit --no-edit`). The commit message check rejects a home-made subject such as `Merge: …` as a type. Put extra
   fixes made inside the merge in the body, or in a separate typed commit.
 - **`git mv` puts the move in the index, and a plain `git commit` takes the whole index.** If you `git add` another path and
   commit while a move is staged, the move goes into that commit too. When you split commits by path, use
