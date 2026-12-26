@@ -67,9 +67,15 @@ matching new ruleset is relaxed.
 
 1. Verify that the migration PR reports `ci-gate` on its current commit with the intended
    base branch and that the GitHub Code Quality integration reports results if required.
-2. Apply the new rulesets and inspect the effective protections for each branch type.
-3. Disable every legacy ruleset when the replacement gate is reporting and the new
-   protections are active. Refresh any open PRs that still use the old workflows.
+2. Read each legacy ruleset from GitHub, and copy every setting you still want, such as relaxed
+   review requirements or `bypass_actors`, into the matching entries of `branch-protection.json`.
+   The apply target creates the new rulesets from the file alone.
+3. Apply the new rulesets, then compare each one on GitHub with its entry in the file: targets,
+   enforcement, rules, and bypass actors. Do not judge by the effective protections yet, because
+   an active legacy ruleset hides a new one that is missing.
+4. Disable every legacy ruleset when the replacement gate is reporting and the new
+   rulesets match the file, then inspect the effective protections for each branch type. Refresh
+   any open PRs that still use the old workflows.
 
 The [workflow reference](../workflows/README.md#required-checks-report-on-every-pull-request)
 describes which checks the gate accepts and how it handles skips.
