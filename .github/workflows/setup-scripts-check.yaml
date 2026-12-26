@@ -24,9 +24,10 @@ jobs:
     permissions:
       contents: read
     env:
-      MODULE: example-api
-      REPOSITORY: example-org/example-api
-      APP_NAME: example-api
+      # Each name differs, so a value taken from the wrong one is caught.
+      MODULE: example-module
+      REPOSITORY: example-org/example-repo
+      APP_NAME: example-app
       OPENAPI_TITLE: Example API
       COPILOT_TITLE: Example API
       COPYRIGHT_HOLDER: Example Org
@@ -91,7 +92,7 @@ jobs:
       - name: Setup mise and required tools
         uses: ./.github/actions/setup-mise
         with:
-          tools: node npm:pnpm npm:markdownlint-cli2
+          tools: node npm:pnpm npm:markdownlint-cli2 shellcheck
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Install script node deps
@@ -120,20 +121,18 @@ jobs:
       - name: Localize the repository
         run: bash scripts/setup/verify-setup/localize-ci.sh
 
+      - name: Verify no old name is left and paired values agree
+        run: bash scripts/setup/verify-setup/check-localized.sh
+
       # Re-running must be a no-op. If it is not, a user who runs the documented sequence twice
       # gets a doubly-replaced tree, and the scripts cannot be used to fix a typo.
       - name: Second run changes nothing
         run: |
           set -euo pipefail
-          git status --porcelain > /tmp/after-first-run.txt
-          pnpm --dir scripts run tsx scripts/setup/replace-repository-reference "$REPOSITORY"
-          pnpm --dir scripts run tsx scripts/setup/replace-app-metadata \
-            --app-name "$APP_NAME" --openapi-title "$OPENAPI_TITLE" --copilot-title "$COPILOT_TITLE"
-          pnpm --dir scripts run tsx scripts/setup/replace-license-copyright \
-            --holder "$COPYRIGHT_HOLDER" --year "$COPYRIGHT_YEAR"
-          pnpm --dir scripts run tsx scripts/setup/replace-codeowners --owners "$CODE_OWNERS"
-          git status --porcelain > /tmp/after-second-run.txt
-          diff -u /tmp/after-first-run.txt /tmp/after-second-run.txt
+          git diff --binary > /tmp/after-first-run.diff
+          bash scripts/setup/verify-setup/localize-ci.sh
+          git diff --binary > /tmp/after-second-run.diff
+          cmp /tmp/after-first-run.diff /tmp/after-second-run.diff
           echo "second run: no further changes"
 
       # 置換対象のコメントや文字列も検証する。生成物を含むビルドは撤去側の CI が担う。
@@ -180,6 +179,20 @@ jobs:
             exit 1
           fi
           echo "make targets removed: OK"
+
+      - name: Run the graph-affected tests under the new module name
+        run: pnpm --dir scripts exec vitest run graph-affected.test.ts --no-cache
+
+      # The Go tools embed env/.env, so it is materialized for the tests and then put back.
+      - name: Run the Go tool tests under the new module name
+        env:
+          REQUIRE_SHELLCHECK: '1'
+        run: |
+          set -euo pipefail
+          cp env/.env "${RUNNER_TEMP}/localized.env"
+          make materialize-env
+          make go-test-scripts
+          cp "${RUNNER_TEMP}/localized.env" env/.env
 
       # sample-api:begin
       # サンプルを残した派生先で撤去できることを確かめる。撤去後はその前提がなくなる。
