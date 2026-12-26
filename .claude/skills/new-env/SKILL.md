@@ -52,7 +52,7 @@ This skill **MUST call `AskUserQuestion` immediately after invocation**. Ask in 
 - Question: 「環境変数名（`{PREFIX}_{NAME}` 形式）を入力してください。例: `APP_FEATURE_X` / `DB_READ_REPLICA_HOST`」
 - Free-text input. The skill then:
   1. Lists every `envPrefix:"XXX_"` of `Loader` in the live `envspec.go`.
-  2. Picks the longest one the variable name starts with (`CONSUMER_QUEUE_URL` belongs to `CONSUMER_QUEUE_`). The rest of the name is the `env` tag. Follow the field type to its definition, which may be in another file of the package.
+  2. Picks the longest one the variable name starts with (`CONSUMER_QUEUE_URL` belongs to `CONSUMER_QUEUE_`). The rest of the name is the `env` tag. Follow the field type to its definition, which may be in another file of the package. Stop when it is `LOCAL_SIGN_IN_`: that group is read, checked and built in `local_signin.go` and is rejected outside local, so its variables are added by hand there.
   3. If matched: shows "推定サブシステム: `Application` (envPrefix `APP_`)" and asks for confirmation.
   4. If not matched: surfaces the candidates and asks the user to either pick a different prefix, or stop and add a new subsystem manually first.
 
@@ -185,10 +185,10 @@ Display the full set of proposed changes as a Japanese summary:
   - internal/config/envspec.go (Application 構造体に 1 行追加)
   - internal/config/model.go (ApplicationConfig 構造体に 1 行 + Getter 追加)
   - internal/config/config.go (buildConfig() のマッピングに 1 行追加)
-  - internal/config/config_testing_fixtures.go (expected 値 + mockLoader + setEnvVarsForTesting に 1 行ずつ追加)
+  - internal/config/config_testing_fixtures.go (expected 値 + setEnvVarsForTesting に 1 行ずつ追加。既定値を追加するなら mockLoader にも)
   - internal/config/config_test.go (TestNew 期待値構造体に 1 行追加)
   - internal/config/model_test.go (Test<SubStruct>_<Field> を 1 つ追加)
-  - internal/config/config_testing_fixtures_test.go (TestMockConfigForTest・Test_mockLoader の期待値と Test_setEnvVarsForTesting に 1 行ずつ追加)
+  - internal/config/config_testing_fixtures_test.go (Test_setEnvVarsForTesting に 1 行追加。既定値を追加するなら TestMockConfigForTest・Test_mockLoader の期待値にも)
   - env/.env, .env.ci, .env.dev, .env.stg, .env.prd, .env.dast (各 1 行追加)
   - env/README.md, env/README.ja.md (Application 表に行追加)
 
@@ -209,10 +209,10 @@ For each file, use the `Edit` tool with exact anchor strings derived from the re
 1. `envspec.go`
 2. `model.go` (field + getter)
 3. `config.go` (mapping)
-4. `config_testing_fixtures.go` (expected value variable + `mockLoader()` literal + `setEnvVarsForTesting()`)
+4. `config_testing_fixtures.go` (expected value variable + `setEnvVarsForTesting()`; the `mockLoader()` literal only when the mock default is added)
 5. `config_test.go` (TestNew literal — coverage maintenance)
 6. `model_test.go` (getter ごとの `Test<SubStruct>_<Field>` — coverage maintenance)
-7. `config_testing_fixtures_test.go` (TestMockConfigForTest and Test_mockLoader literals, Test_setEnvVarsForTesting — coverage maintenance)
+7. `config_testing_fixtures_test.go` (Test_setEnvVarsForTesting; the TestMockConfigForTest and Test_mockLoader literals only when the mock default is added — coverage maintenance)
 8. env files (one Edit per file: `env/.env` (the local default), `.env.ci`, `.env.dev`, `.env.stg`, `.env.prd`, `.env.dast`)
 9. `env/README.md` then `env/README.ja.md`
 
@@ -236,7 +236,7 @@ If a test you ran locally fails, surface the failure and stop. Do NOT roll back 
 `internal/config` is expected to stay at 100.0% coverage. CI measures it; read the edits to make sure nothing new is left without a test:
 
 1. Every new code path has a test (typically the new getter and the new `buildConfig()` mapping line).
-2. The Step-3 test updates (`config_test.go`, `model_test.go`, `config_testing_fixtures_test.go`) all include the new field.
+2. The Step-3 test updates (`config_test.go`, `model_test.go`, `config_testing_fixtures_test.go`) include the new field, except the literals that Question 5 leaves out.
 3. If any was missed, add it.
 
 Do NOT mark the skill complete with an untested new path, whatever the answer to Question 5 was.

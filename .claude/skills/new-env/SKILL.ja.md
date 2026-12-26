@@ -44,7 +44,7 @@
 - 質問: 「環境変数名（`{PREFIX}_{NAME}` 形式）を入力してください。例: `APP_FEATURE_X` / `DB_READ_REPLICA_HOST`」
 - フリーテキスト入力。スキルは:
   1. live `envspec.go` の `Loader` にある `envPrefix:"XXX_"` をすべて挙げる
-  2. 変数名の先頭に一致する最も長いものを選ぶ（`CONSUMER_QUEUE_URL` は `CONSUMER_QUEUE_`）。残りが `env` タグの名前。フィールドの型は定義先まで追う（package の別のファイルにあることがある）
+  2. 変数名の先頭に一致する最も長いものを選ぶ（`CONSUMER_QUEUE_URL` は `CONSUMER_QUEUE_`）。残りが `env` タグの名前。フィールドの型は定義先まで追う（package の別のファイルにあることがある）。`LOCAL_SIGN_IN_` なら止まる。この組は `local_signin.go` で読み込み・検証・組み立てを行い、local 以外では拒否されるため、変数はそこへ手で足す
   3. ヒット時: 「推定サブシステム: `Application` (envPrefix `APP_`)」を表示して確認
   4. ヒットなし: 候補を提示して prefix 変更を促す、または新規サブシステムは手動追加後に再実行を案内
 
@@ -177,10 +177,10 @@ Question 5 でモックの既定値を断っても、テストは省かない。
   - internal/config/envspec.go (Application 構造体に 1 行追加)
   - internal/config/model.go (ApplicationConfig 構造体に 1 行 + Getter 追加)
   - internal/config/config.go (buildConfig() のマッピングに 1 行追加)
-  - internal/config/config_testing_fixtures.go (expected 値 + mockLoader + setEnvVarsForTesting に 1 行ずつ追加)
+  - internal/config/config_testing_fixtures.go (expected 値 + setEnvVarsForTesting に 1 行ずつ追加。既定値を追加するなら mockLoader にも)
   - internal/config/config_test.go (TestNew 期待値構造体に 1 行追加)
   - internal/config/model_test.go (Test<SubStruct>_<Field> を 1 つ追加)
-  - internal/config/config_testing_fixtures_test.go (TestMockConfigForTest・Test_mockLoader の期待値と Test_setEnvVarsForTesting に 1 行ずつ追加)
+  - internal/config/config_testing_fixtures_test.go (Test_setEnvVarsForTesting に 1 行追加。既定値を追加するなら TestMockConfigForTest・Test_mockLoader の期待値にも)
   - env/.env, .env.ci, .env.dev, .env.stg, .env.prd, .env.dast (各 1 行追加)
   - env/README.md, env/README.ja.md (Application 表に行追加)
 
@@ -201,10 +201,10 @@ Question 5 でモックの既定値を断っても、テストは省かない。
 1. `envspec.go`
 2. `model.go`（フィールド + getter）
 3. `config.go`（マッピング）
-4. `config_testing_fixtures.go`（expected 値変数 + `mockLoader()` のリテラル + `setEnvVarsForTesting()`）
+4. `config_testing_fixtures.go`（expected 値変数 + `setEnvVarsForTesting()`。`mockLoader()` のリテラルは、モックの既定値を追加するときだけ）
 5. `config_test.go`（TestNew リテラル — カバレッジ維持）
 6. `model_test.go`（getter ごとの `Test<SubStruct>_<Field>` — カバレッジ維持）
-7. `config_testing_fixtures_test.go`（TestMockConfigForTest と Test_mockLoader のリテラル、Test_setEnvVarsForTesting — カバレッジ維持）
+7. `config_testing_fixtures_test.go`（Test_setEnvVarsForTesting。TestMockConfigForTest と Test_mockLoader のリテラルは、モックの既定値を追加するときだけ — カバレッジ維持）
 8. env ファイル（各 1 Edit: `env/.env`（local 既定）, `.env.ci`, `.env.dev`, `.env.stg`, `.env.prd`, `.env.dast`）
 9. `env/README.md` → `env/README.ja.md`
 
@@ -228,7 +228,7 @@ go vet ./path/to/pkg/...
 `internal/config` のカバレッジは 100.0% を保つ。測るのは CI。新しいコードにテストの漏れが無いかは、編集を読んで確かめる:
 
 1. 新しいコードパス（典型的には新 getter と `buildConfig()` 内の新マッピング行）のすべてにテストがある
-2. Step 3 のテスト更新（`config_test.go`, `model_test.go`, `config_testing_fixtures_test.go`）が全て新フィールドを含む
+2. Step 3 のテスト更新（`config_test.go`, `model_test.go`, `config_testing_fixtures_test.go`）が新フィールドを含む（Question 5 で省いたリテラルを除く）
 3. 漏れがあれば追加する
 
 Question 5 の答えにかかわらず、テストの無い新しいコードパスを残したままスキル完了報告をしない。

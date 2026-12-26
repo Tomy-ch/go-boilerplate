@@ -208,26 +208,22 @@ flowchart TB
     func (a *AWSConfig) Region() string { return a.region }
     ```
 
-7. `config_test.go` に追加したカテゴリのテストケースを追加してください。
-    - テストケースでは、環境変数を設定し、`New()` 関数を呼び出して値が正しくバインドされていることを確認します。
-    - 例:
+7. 追加したカテゴリのテストを追加してください。
+    - `config_testing_fixtures.go` に expected 値を置き、`setEnvVarsForTesting()` と `mockLoader()` の両方に加えます。
+    - `TestNew`、`TestMockConfigForTest`、`Test_mockLoader` の期待値にカテゴリを加え、`Test_setEnvVarsForTesting` に環境変数の確認を加えます。
+    - `NewAWSConfig` と各 getter に、それぞれ専用のテストを書きます。例:
 
     ```go
-    func TestNewAWSConfig(t *testing.T) {
-        expectedAccessKey := "test_access_key"
-        expectedSecretKey := "test_secret_key"
-        expectedRegion := "us-west-2"
-
-        t.Setenv("AWS_ACCESS_KEY", expectedAccessKey)
-        t.Setenv("AWS_SECRET_KEY", expectedSecretKey)
-        t.Setenv("AWS_REGION", expectedRegion)
-
-        cfg, err := New()
-        require.NoError(t, err)
-
-        require.Equal(t, expectedAccessKey, cfg.aws.accessKey)
-        require.Equal(t, expectedSecretKey, cfg.aws.secretKey)
-        require.Equal(t, expectedRegion, cfg.aws.region)
+    func TestAWSConfig_AccessKey(t *testing.T) {
+        t.Parallel()
+        t.Run("正常系", func(t *testing.T) {
+            t.Parallel()
+            t.Run("アクセスキーを取得できる", func(t *testing.T) {
+                t.Parallel()
+                aws := NewAWSConfig(MockConfigForTest(t))
+                assert.Equal(t, expectedAWSAccessKey, aws.AccessKey())
+            })
+        })
     }
     ```
 

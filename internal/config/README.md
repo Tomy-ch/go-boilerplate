@@ -208,26 +208,22 @@ The following describes importance and expected impact in real-world operations.
     func (a *AWSConfig) Region() string { return a.region }
     ```
 
-7. Add test cases for the added category in `config_test.go`.
-    - In test cases, set environment variables and call `New()` to verify that values are correctly bound.
-    - Example:
+7. Add tests for the added category.
+    - Put the expected values in `config_testing_fixtures.go`, and add them to both `setEnvVarsForTesting()` and `mockLoader()`.
+    - Add the category to the expected values of `TestNew`, `TestMockConfigForTest` and `Test_mockLoader`, and the environment variables to `Test_setEnvVarsForTesting`.
+    - Give `NewAWSConfig` and each getter a test of its own. Example:
 
     ```go
-    func TestNewAWSConfig(t *testing.T) {
-        expectedAccessKey := "test_access_key"
-        expectedSecretKey := "test_secret_key"
-        expectedRegion := "us-west-2"
-
-        t.Setenv("AWS_ACCESS_KEY", expectedAccessKey)
-        t.Setenv("AWS_SECRET_KEY", expectedSecretKey)
-        t.Setenv("AWS_REGION", expectedRegion)
-
-        cfg, err := New()
-        require.NoError(t, err)
-
-        require.Equal(t, expectedAccessKey, cfg.aws.accessKey)
-        require.Equal(t, expectedSecretKey, cfg.aws.secretKey)
-        require.Equal(t, expectedRegion, cfg.aws.region)
+    func TestAWSConfig_AccessKey(t *testing.T) {
+        t.Parallel()
+        t.Run("正常系", func(t *testing.T) {
+            t.Parallel()
+            t.Run("アクセスキーを取得できる", func(t *testing.T) {
+                t.Parallel()
+                aws := NewAWSConfig(MockConfigForTest(t))
+                assert.Equal(t, expectedAWSAccessKey, aws.AccessKey())
+            })
+        })
     }
     ```
 
