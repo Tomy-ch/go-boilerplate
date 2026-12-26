@@ -7,8 +7,11 @@ commit-msg:
 pre-push:
   parallel: true
   commands:
+    # lefthook は、正味の差分が無い push（空の commit、削除だけ、足して消した変更）で項目を飛ばす。
+    # 必ず在るファイルを files で渡し、run の中で {files} を使うと飛ばさない。どちらか一方では効かない。
     secret-scan:
-      run: make secret-scan
+      files: echo .lefthook.yaml
+      run: "make secret-scan # {files}"
     pin-actions:
       glob:
         - ".github/workflows/*.{yml,yaml}"
