@@ -324,6 +324,7 @@ esac`
 	})
 	t.Run("異常系", func(t *testing.T) {
 		t.Run("API が準備できなければ最後の応答を添えて失敗する", func(t *testing.T) {
+			t.Parallel()
 			api := &process{name: "api", done: make(chan struct{})}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.WriteHeader(http.StatusServiceUnavailable)
@@ -602,6 +603,7 @@ printf '["%s"]' "$JOURNEY_TEST_KEY"`))
 			require.ErrorContains(t, (&journey{dir: dir}).verifyArchive(t.Context(), "second", "payload"), "s3api get-object")
 		})
 		t.Run("worker のログを読めなければ完了を待ち続けない", func(t *testing.T) {
+			t.Parallel()
 			j := &journey{dir: t.TempDir()}
 			require.ErrorIs(t, j.verifyArchive(t.Context(), "first", "payload"), fs.ErrNotExist)
 		})
@@ -611,7 +613,8 @@ printf '["%s"]' "$JOURNEY_TEST_KEY"`))
 func Test_journey_check(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Run("初回と再投入の両方で同じ証跡を確かめる", func(t *testing.T) {
-			j, calls := stubJourney(t, "payload")
+			t.Setenv("JOURNEY_TEST_BODY", "payload")
+			j, calls := stubJourney(t)
 			require.NoError(t, j.check(journeyContext(t, j)))
 			assert.Equal(t, []string{"api", "relay", "worker"}, processNames(j))
 			assert.Equal(t, []string{
@@ -623,18 +626,21 @@ func Test_journey_check(t *testing.T) {
 	})
 	t.Run("異常系", func(t *testing.T) {
 		t.Run("退会を確かめられなければ relay を起動しない", func(t *testing.T) {
-			j, _ := stubJourney(t, "payload")
+			t.Setenv("JOURNEY_TEST_BODY", "payload")
+			j, _ := stubJourney(t)
 			j.baseURL = withdrawalAPI(t, http.StatusNoContent, http.StatusNoContent)
 			require.ErrorIs(t, j.check(journeyContext(t, j)), errUnexpectedHTTPStatus)
 			assert.Equal(t, []string{"api"}, processNames(j))
 		})
 		t.Run("初回配送が outbox と違えば worker を起動しない", func(t *testing.T) {
-			j, _ := stubJourney(t, "other")
+			t.Setenv("JOURNEY_TEST_BODY", "other")
+			j, _ := stubJourney(t)
 			require.ErrorIs(t, j.check(journeyContext(t, j)), errDeliveryMismatch)
 			assert.Equal(t, []string{"api", "relay"}, processNames(j))
 		})
 		t.Run("再投入した配送を worker が読み飛ばしたら初回の完了で合格にしない", func(t *testing.T) {
-			j, _ := stubJourney(t, "payload")
+			t.Setenv("JOURNEY_TEST_BODY", "payload")
+			j, _ := stubJourney(t)
 			j.binary = stubCommand(t, "app", `
 if [ "$1" = worker ]; then
   printf 'time\tDEBUG\tworker.process\trun.go\tmessage processed\t{"worker_name":"withdrawal-archive","message_id":"delivery"}\n'
@@ -685,11 +691,11 @@ func withdrawalAPI(t *testing.T, anonymous, authenticated int) string {
 	return server.URL
 }
 
-func stubJourney(t *testing.T, deliveredBody string) (*journey, string) {
+// stubJourney は、配送の本文を環境変数 JOURNEY_TEST_BODY から受け取ります。
+func stubJourney(t *testing.T) (*journey, string) {
 	t.Helper()
 	calls := filepath.Join(t.TempDir(), "calls")
 	t.Setenv("JOURNEY_TEST_CALLS", calls)
-	t.Setenv("JOURNEY_TEST_BODY", deliveredBody)
 	t.Setenv("PATH", commandStubPath(t, "docker", `
 case "$*" in
   *json_build_object*) printf '%s' '{"id":"event","body":"payload"}' ;;
@@ -744,7 +750,7 @@ func processNames(j *journey) []string {
 
 func recordedLines(t *testing.T, path string) []string {
 	t.Helper()
-	data, err := os.ReadFile(path)
+	data, err := os.ReadFile(path) //nolint:gosec // テスト内で組み立てた一時パス
 	require.NoError(t, err)
 	return strings.Split(strings.TrimSpace(string(data)), "\n")
 }
