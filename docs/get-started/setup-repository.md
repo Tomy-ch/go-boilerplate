@@ -623,10 +623,9 @@ Register the secret on the repository, and create the matching project on the ve
 | --- | --- |
 | `SONAR_TOKEN` | Create the organization and project on [SonarQube Cloud](https://sonarcloud.io), then turn **Automatic Analysis off** — leaving it on makes the server analyse the repository itself and collide with the CI analysis |
 
-`sonar-project.properties` identifies a project on SonarQube Cloud, so it is boilerplate identity
-rather than configuration. Phase 5's `make setup-replace-repository-reference` rewrites it along with
-the README and OpenAPI references; if you skipped that phase, rewrite `sonar.projectKey` and
-`sonar.organization` by hand before the first scan, or the analysis is sent to the template's project.
+`sonar-project.properties` names the project on SonarQube Cloud that receives the analysis. Before the
+first scan, check that `sonar.projectKey` and `sonar.organization` name your own project; if they do
+not, the analysis is sent to someone else's.
 
 ### To remove them
 

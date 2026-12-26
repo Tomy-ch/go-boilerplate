@@ -558,7 +558,7 @@ DAST のセットアップだけ済ませてあります。[`.github/workflows/z
 | --- | --- |
 | `SONAR_TOKEN` | [SonarQube Cloud](https://sonarcloud.io) で組織とプロジェクトを作成し、**Automatic Analysis を off** にする — on のままだとサーバー側がリポジトリを自分で解析し、CI の解析と衝突する |
 
-`sonar-project.properties` は SonarQube Cloud 上のプロジェクトを identify するものなので、設定というよりボイラープレート由来のアイデンティティです。Phase 5 の `make setup-replace-repository-reference` が README や OpenAPI の参照と併せて書き換えます。その Phase を飛ばした場合は、最初のスキャンの前に `sonar.projectKey` と `sonar.organization` を手で書き換えてください。さもないと解析結果が雛形側のプロジェクトへ送られます。
+`sonar-project.properties` は、解析結果を受け取る SonarQube Cloud のプロジェクトを指します。最初のスキャンの前に、`sonar.projectKey` と `sonar.organization` が自分のプロジェクトを指していることを確かめてください。違っていると、解析結果がほかの人のプロジェクトへ送られます。
 
 ### 撤去する場合
 
