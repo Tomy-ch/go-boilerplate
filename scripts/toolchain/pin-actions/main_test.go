@@ -1619,6 +1619,14 @@ func Test_applyOrCheck(t *testing.T) {
 			require.ErrorIs(t, applyOrCheck(root, []string{path}, true), errPinDrift)
 		})
 
+		t.Run("固定対象の参照が 1 つも無ければ、固定済みと報告せずに失敗する", func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			writeLockAt(t, root, nil)
+
+			require.ErrorIs(t, applyOrCheck(root, nil, true), errNoReferences)
+		})
+
 		t.Run("lockfile を読めなければ固定を試みずに失敗する", func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()

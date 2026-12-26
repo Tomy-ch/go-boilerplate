@@ -53,6 +53,8 @@ var (
 	errUsage = xerrors.New("invalid usage")
 	// errBlocking は、gate を通せない違反が残っていることを表すエラー。
 	errBlocking = xerrors.New("blocking violations")
+	// errNoRequirements は、go.mod から依存を 1 件も読み取れなかったことを表すエラー。
+	errNoRequirements = xerrors.New("no requirements found")
 	// errProxyStatus は、module proxy が 200 / 404 以外のステータスを返した場合のエラー。
 	errProxyStatus = xerrors.New("unexpected module proxy status")
 	// errProxyNotFound は、proxy がそのバージョンを知らない場合のエラー。
@@ -138,6 +140,9 @@ func run(args []string, now time.Time) error {
 	current, err := parseGoMod(goMod)
 	if err != nil {
 		return xerrors.Wrap(err, "❌ go.mod")
+	}
+	if len(current) == 0 {
+		return xerrors.Wrap(errNoRequirements, "❌ go.mod")
 	}
 
 	bypasses, err := readBypasses(bypassFile)

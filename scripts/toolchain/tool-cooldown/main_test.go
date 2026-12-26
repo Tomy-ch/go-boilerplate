@@ -2056,6 +2056,16 @@ func Test_run(t *testing.T) {
 			assert.Contains(t, err.Error(), "宣言ファイルの読み取り: "+miseToolFile)
 		})
 
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("宣言ファイルからツールを 1 件も読み取れなければ失敗にする", func(t *testing.T) {
+			useMiseWorkTree(t, "[tools]\n")
+
+			out, err := runCaptured(t, []string{"audit"}, offlineClient(), now)
+
+			require.ErrorIs(t, err, errNoTools)
+			assert.NotContains(t, out, "違反なし")
+		})
+
 		// 読み切れなかった宣言を空として扱うと、そのツールは検査されないまま通る。
 		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
 		t.Run("mise.toml を読み切れなければ失敗にする", func(t *testing.T) {

@@ -1682,6 +1682,15 @@ func Test_applyOrCheck(t *testing.T) {
 			assert.Equal(t, "  db:\n    image: busybox:1.36\n", readAll(t, cf))
 		})
 
+		t.Run("固定対象の参照が 1 つも無ければ、固定済みと報告せずに失敗する", func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			require.NoError(t, os.MkdirAll(filepath.Join(root, "docker"), 0o750))
+			require.NoError(t, writeLock(filepath.Join(root, lockFile), testLock()))
+
+			require.ErrorIs(t, applyOrCheck(root, nil, true), errNoReferences)
+		})
+
 		t.Run("lockfile を読めなければ resolve を促すエラーを返す", func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()

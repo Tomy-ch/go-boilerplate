@@ -782,6 +782,16 @@ func Test_run(t *testing.T) {
 			assert.NotContains(t, out.String(), "違反なし")
 		})
 
+		t.Run("宣言ファイルが 1 つも無ければエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			var out bytes.Buffer
+			err := run(t.TempDir(), &out, today)
+
+			require.ErrorIs(t, err, errNoWorkspaces)
+			assert.NotContains(t, out.String(), "違反なし")
+		})
+
 		t.Run("宣言ファイルが壊れていればエラーを返す", func(t *testing.T) {
 			t.Parallel()
 

@@ -80,6 +80,8 @@ var (
 	errLockOrphanKey = xerrors.New("lockfile に参照されていないエントリがあります")
 	// errLockMissingKey は、uses: の参照が lockfile に登録されていない場合のエラー。
 	errLockMissingKey = xerrors.New("lockfile に未登録の参照があります")
+	// errNoReferences は、走査したファイルに固定対象の uses: が 1 つも無かった場合のエラー。
+	errNoReferences = xerrors.New("固定対象の uses: が 1 つも見つかりません")
 	// errPinDrift は、check で未固定・古い参照を検出した場合のエラー。
 	errPinDrift   = xerrors.New("未固定/古い参照があります")
 	errAllowFresh = pinselection.ErrAllowFresh
@@ -630,6 +632,9 @@ func applyOrCheck(root string, files []string, dryRun bool, rawOnly ...string) e
 	}
 	if err := plan.validate(lock); err != nil {
 		return err
+	}
+	if len(plan.used) == 0 {
+		return xerrors.Wrap(errNoReferences, fmt.Sprintf("走査したファイル %d 件", len(files)))
 	}
 
 	paths := sortedChangePaths(plan.changes)

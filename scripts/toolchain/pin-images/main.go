@@ -110,6 +110,8 @@ var (
 	errLockDuplicateKey = xerrors.New("lockfile にキーの重複があります")
 	// errLockMissingImage は、参照されている image が lockfile に登録されていない場合のエラー。
 	errLockMissingImage = xerrors.New("lockfile に未登録の base image があります")
+	// errNoReferences は、走査したファイルに固定対象の image 参照が 1 つも無かった場合のエラー。
+	errNoReferences = xerrors.New("固定対象の image 参照が 1 つも見つかりません")
 	// errPinDrift は、check で未固定・lockfile 不一致の image 参照を検出した場合のエラー。
 	errPinDrift = xerrors.New("image 参照が未固定か lockfile と不一致です")
 	// errNoStepBack は、退行先の無い出来立て digest しか無く採用を見送った場合のエラー。
@@ -667,6 +669,9 @@ func applyOrCheck(root string, targets []target, dryRun bool, rawOnly ...string)
 
 	if err := validateMissing(plan.missing); err != nil {
 		return err
+	}
+	if len(plan.seen) == 0 {
+		return xerrors.Wrap(errNoReferences, fmt.Sprintf("走査したファイル %d 件", len(targets)))
 	}
 
 	for _, path := range plan.pending {

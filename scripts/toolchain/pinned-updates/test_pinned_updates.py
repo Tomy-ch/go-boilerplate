@@ -40,6 +40,11 @@ class PinnedUpdatesTest(unittest.TestCase):
         self.assertEqual(run.call_args.args[-1], "example:1.0")
         self.assertEqual(len(failures), 1)
 
+    def test_discovery_fails_when_there_is_nothing_to_check(self):
+        self.locks.update(actions={}, images={})
+        with self.assertRaisesRegex(ValueError, "1件も"):
+            updates.discover()
+
     def test_plan_requires_exact_existing_identity_and_source(self):
         for item in [ACTION | {"before": AFTER_SHA},
                      ACTION | {"new": "other/action@v2.2.0"},

@@ -69,6 +69,8 @@ var (
 	errUsage = xerrors.New("invalid usage")
 	// errBlocking は、gate を通せない違反が残っていることを表すエラー。
 	errBlocking = xerrors.New("blocking violations")
+	// errNoTools は、宣言ファイルからツールを 1 件も読み取れなかったことを表すエラー。
+	errNoTools = xerrors.New("no tools declared")
 	// errUnsupportedBackend は、公開時刻の取得経路を持たない backend を指すエラー。
 	errUnsupportedBackend = xerrors.New("no publish-time source for this backend")
 	// errNotFound は、上流がそのバージョンを知らない場合のエラー。
@@ -186,6 +188,9 @@ func run(args []string, client *http.Client, now time.Time) error {
 	declared, err := parseDeclarations(decls)
 	if err != nil {
 		return xerrors.Wrap(err, "❌ 宣言ファイルの解析")
+	}
+	if len(declared) == 0 {
+		return xerrors.Wrap(errNoTools, "❌ "+strings.Join(paths, ", "))
 	}
 
 	if sub == "outdated" {

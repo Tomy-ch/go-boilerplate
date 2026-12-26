@@ -1136,6 +1136,15 @@ func Test_run(t *testing.T) {
 		})
 
 		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("gate は base との差分が無ければ対象 0 件と報告して通す", func(t *testing.T) {
+			out := captureLog(t)
+			useGateRepo(t, goModOneRequire, goModOneRequire)
+
+			require.NoError(t, run([]string{"gate", "--base=HEAD"}, now))
+			assert.Contains(t, out.String(), "対象 0 件")
+		})
+
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
 		t.Run("github 指定のときだけアノテーションを出す", func(t *testing.T) {
 			out := captureLog(t)
 			useWorkTree(t, goModOneRequire)
@@ -1226,6 +1235,15 @@ func Test_run(t *testing.T) {
 
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "go.mod")
+		})
+
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("go.mod から依存を 1 件も読み取れなければ失敗にする", func(t *testing.T) {
+			out := captureLog(t)
+			useWorkTree(t, "module m\n")
+
+			require.ErrorIs(t, run([]string{"audit"}, now), errNoRequirements)
+			assert.NotContains(t, out.String(), "違反なし")
 		})
 
 		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
