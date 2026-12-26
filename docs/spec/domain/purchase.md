@@ -108,7 +108,7 @@ fields:
 - 各明細の `quantity >= 1`（違反は `ErrInvalidQuantity` → 422）。
 - 各明細の `productID` に対応するロック済み商品が存在すること（欠落は `ErrProductNotFound` → 422）。
 - 各明細の `quantity <= ロック済み在庫`（超過は `ErrInsufficientStock` → 409）。
-- 明細に廃番の商品を含まない（含む場合は `ErrProductDiscontinued` → 409）。同じ明細で在庫も不足していれば廃番を返す。
+- 明細に廃番の商品を含まない（含む場合は `ErrProductDiscontinued` → 409）。同じ明細で在庫も不足していれば廃番を返す。先の明細に別の違反があれば、そちらを返す。
 - `unitPrice` は対応するロック済み商品の `price` スナップショット。
 - `subtotal = Σ unitPrice × quantity` / `tax = subtotal × taxRatePercent / 100`（切り捨て）/ `total = subtotal + tax + shippingFee`。
 - `subtotal` は決済スケールの整数幅に収まり、かつ **税と送料を加えても収まる**こと（超過は `ErrInvalidAmount`）。

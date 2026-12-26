@@ -59,7 +59,6 @@ func Test_buildDetails(t *testing.T) {
 			require.Len(t, details, 2)
 			assert.Equal(t, inputs[0].ProductID, details[0].ProductID())
 			assert.Equal(t, inputs[1].ProductID, details[1].ProductID())
-			// 小計は 800*2 + 15*1 = 1615。
 			assert.Equal(t, "800", details[0].UnitPrice().Decimal().String())
 			assert.Equal(t, "15", details[1].UnitPrice().Decimal().String())
 			assert.Equal(t, "1615", subtotal.String())
