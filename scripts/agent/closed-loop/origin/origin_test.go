@@ -1,0 +1,436 @@
+package origin
+
+import (
+	"net/url"
+	"testing"
+
+	"go-boilerplate/pkg/xerrors"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestParse(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("httpsのURLを読む", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := Parse("https://github.com/example/project.git\n")
+
+			require.NoError(t, err)
+			assert.Equal(t, target, got)
+		})
+
+		t.Run(".gitの無いURLを読む", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := Parse("https://github.com/example/project")
+
+			require.NoError(t, err)
+			assert.Equal(t, target, got)
+		})
+
+		t.Run("末尾の区切りを除く", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := Parse("https://github.com/example/project/")
+
+			require.NoError(t, err)
+			assert.Equal(t, target, got)
+		})
+
+		t.Run("既定のポートを書いたURLを読む", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := Parse("https://github.com:443/example/project")
+
+			require.NoError(t, err)
+			assert.Equal(t, target, got)
+		})
+
+		t.Run("資格情報のあるURLから宛先だけを読む", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := Parse("https://token@github.com/example/project.git")
+
+			require.NoError(t, err)
+			assert.Equal(t, target, got)
+		})
+
+		t.Run("scpの書き方を読む", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := Parse("git@github.com:example/project.git")
+
+			require.NoError(t, err)
+			assert.Equal(t, target, got)
+		})
+
+		t.Run("scpの書き方で区切りから始まるパスを読む", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := Parse("git@github.com:/example/project.git")
+
+			require.NoError(t, err)
+			assert.Equal(t, target, got)
+		})
+
+		t.Run("利用者の無いscpの書き方を読む", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := Parse("github.com:example/project")
+
+			require.NoError(t, err)
+			assert.Equal(t, target, got)
+		})
+
+		t.Run("sshのURLを読む", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := Parse("ssh://git@github.com:22/example/project.git")
+
+			require.NoError(t, err)
+			assert.Equal(t, target, got)
+		})
+
+		t.Run("443番のsshのホストをgithub.comに直す", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := Parse("ssh://git@ssh.github.com:443/example/project.git")
+
+			require.NoError(t, err)
+			assert.Equal(t, target, got)
+		})
+
+		t.Run("github.com以外のホストと、点を含む名前を保つ", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := Parse("git@ghe.example.com:team/project.js.git")
+
+			require.NoError(t, err)
+			assert.Equal(t, "ghe.example.com/team/project.js", got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("空文字を拒む", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := Parse("")
+
+			require.ErrorIs(t, err, errRepository)
+		})
+
+		t.Run("絶対パスを拒む", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := Parse("/srv/git/example/project.git")
+
+			require.ErrorIs(t, err, errRepository)
+		})
+
+		t.Run("相対パスを拒む", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := Parse("../project.git")
+
+			require.ErrorIs(t, err, errRepository)
+		})
+
+		t.Run("ファイルのURLを拒む", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := Parse("file:///srv/example/project.git")
+
+			require.ErrorIs(t, err, errRepository)
+		})
+
+		t.Run("httpを拒む", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := Parse("http://github.com/example/project.git")
+
+			require.ErrorIs(t, err, errRepository)
+		})
+
+		t.Run("既定でないポートを拒む", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := Parse("https://github.com:8443/example/project.git")
+
+			require.ErrorIs(t, err, errRepository)
+		})
+
+		t.Run("名前の無いパスを拒む", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := Parse("https://github.com/example")
+
+			require.ErrorIs(t, err, errRepository)
+		})
+
+		t.Run(".gitだけの名前を拒む", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := Parse("https://github.com/example/.git")
+
+			require.ErrorIs(t, err, errRepository)
+		})
+
+		t.Run("親を指す名前を拒む", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := Parse("https://github.com/example/..")
+
+			require.ErrorIs(t, err, errRepository)
+		})
+
+		t.Run("余分なパスを拒む", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := Parse("https://github.com/example/project/extra")
+
+			require.ErrorIs(t, err, errRepository)
+		})
+
+		t.Run("問い合わせのあるURLを拒む", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := Parse("https://github.com/example/project?q=1")
+
+			require.ErrorIs(t, err, errRepository)
+		})
+
+		t.Run("断片のあるURLを拒む", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := Parse("https://github.com/example/project#main")
+
+			require.ErrorIs(t, err, errRepository)
+		})
+
+		t.Run("ハイフンで始まるホストを拒む", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := Parse("ssh://-bexample.com/example/project")
+
+			require.ErrorIs(t, err, errHost)
+		})
+
+		t.Run("scpの書き方でハイフンで始まるホストを拒む", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := Parse("-bexample.com:example/project")
+
+			require.ErrorIs(t, err, errHost)
+		})
+
+		t.Run("SSHの別名は、理由を分けて拒む", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := Parse("git@github-work:example/project.git")
+
+			require.ErrorIs(t, err, errAlias)
+		})
+
+		t.Run("拒んだURLの資格情報をエラーに含めない", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := Parse("https://user:secret@github.com/example")
+
+			require.Error(t, err)
+			assert.NotContains(t, err.Error(), "secret")
+		})
+
+		t.Run("URLとして読めないときも、資格情報をエラーに含めない", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := Parse("https://user:secret@github.com/%zz")
+
+			require.ErrorIs(t, err, errRepository)
+			assert.NotContains(t, err.Error(), "secret")
+		})
+	})
+}
+
+func TestRead(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("originだけを照会する", func(t *testing.T) {
+			t.Parallel()
+
+			var asked []string
+
+			got, err := Read(func(args ...string) (string, error) {
+				asked = args
+
+				return "git@github.com:example/project.git\n", nil
+			})
+
+			require.NoError(t, err)
+			assert.Equal(t, target, got)
+			assert.Equal(t, []string{"remote", "get-url", "origin"}, asked)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("originが無ければ理由を示す", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := Read(answering("", xerrors.New("no such remote")))
+
+			require.ErrorIs(t, err, errMissing)
+		})
+	})
+}
+
+func TestView(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("originを明示して照会し、いまのURLを返す", func(t *testing.T) {
+			t.Parallel()
+
+			var asked []string
+
+			got, err := View(answering("git@github.com:example/project.git", nil), func(args ...string) (string, error) {
+				asked = args
+
+				return `{"url":"https://github.com/example/renamed"}`, nil
+			})
+
+			require.NoError(t, err)
+			assert.Equal(t, "https://github.com/example/renamed", got.String())
+			assert.Equal(t, []string{"repo", "view", target, "--json", "url"}, asked)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("originをghで確認できなければ、宛先を示して失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := View(answering("git@github.com:example/project.git", nil), answering("", xerrors.New("not found")))
+
+			require.ErrorIs(t, err, errUnverified)
+			assert.Contains(t, err.Error(), target)
+		})
+
+		t.Run("originが無ければ、ghを呼ばない", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := View(answering("", xerrors.New("no such remote")), func(...string) (string, error) {
+				t.Error("gh を呼んだ")
+
+				return "", nil
+			})
+
+			require.ErrorIs(t, err, errMissing)
+		})
+
+		t.Run("答えがJSONでなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := View(answering("git@github.com:example/project.git", nil), answering("{", nil))
+
+			require.ErrorIs(t, err, errView)
+		})
+
+		t.Run("答えにURLが無ければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := View(answering("git@github.com:example/project.git", nil), answering("{}", nil))
+
+			require.ErrorIs(t, err, errView)
+		})
+	})
+}
+
+func Test_parseURL(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("scpの書き方をsshのURLに直す", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := parseURL("git@github.com:/a/b")
+
+			require.NoError(t, err)
+			assert.Equal(t, "ssh://github.com/a/b", got.String())
+		})
+
+		t.Run("スキームのあるURLは、scpの書き方とみなさない", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := parseURL("https://github.com/a/b")
+
+			require.NoError(t, err)
+			assert.Equal(t, "https://github.com/a/b", got.String())
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("URLとして読めなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := parseURL("https://%zz")
+
+			require.Error(t, err)
+		})
+	})
+}
+
+func Test_isWebOrSSH(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("sshはポートを問わない", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, isWebOrSSH(&url.URL{Scheme: "ssh", Host: "h:2222"}))
+		})
+
+		t.Run("httpsは既定のポートだけを通す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, isWebOrSSH(&url.URL{Scheme: "https", Host: "h"}))
+			assert.True(t, isWebOrSSH(&url.URL{Scheme: "https", Host: "h:443"}))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("httpと、既定でないポートのhttpsを通さない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, isWebOrSSH(&url.URL{Scheme: "http", Host: "h"}))
+			assert.False(t, isWebOrSSH(&url.URL{Scheme: "https", Host: "h:8443"}))
+		})
+	})
+}
+
+const target = "github.com/example/project"
+
+func answering(out string, err error) Command {
+	return func(...string) (string, error) { return out, err }
+}

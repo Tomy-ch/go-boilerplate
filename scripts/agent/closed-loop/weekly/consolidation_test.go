@@ -1,0 +1,1110 @@
+package weekly
+
+import (
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
+)
+
+func TestNewConsolidator(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("渡された置き場を使う", func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+			require.NoError(t, testPlan(t, about("A", 1)).save(dir))
+
+			got, err := NewConsolidator(dir, GitHub{url: testURL}).Status()
+
+			require.NoError(t, err)
+			assert.Equal(t, "統合計画 "+filepath.Join(dir, planFile), got[0])
+		})
+	})
+}
+
+func TestConsolidator_Status(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("計画が無くても、何も書かずにその旨を返す", func(t *testing.T) {
+			t.Parallel()
+
+			c, h := newConsolidator(t)
+			c.directory = filepath.Join(c.directory, "none")
+
+			got, err := c.Status()
+
+			require.NoError(t, err)
+			assert.Equal(t, []string{"統合: 保存済みの計画がありません"}, got)
+			assert.NoDirExists(t, c.directory)
+			assert.Empty(t, h.calls)
+		})
+
+		t.Run("残っているロックを、持ち主の番号と一緒に示す", func(t *testing.T) {
+			t.Parallel()
+
+			c, _ := newConsolidator(t)
+			lock := filepath.Join(c.directory, lockFile)
+			require.NoError(t, os.WriteFile(lock, []byte("123\n"), 0o600))
+
+			got, err := c.Status()
+
+			require.NoError(t, err)
+			assert.Equal(t, "統合ロック "+lock+" (PID 123)", got[len(got)-1])
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("ロックの持ち主が書かれていなければ、不明とする", func(t *testing.T) {
+			t.Parallel()
+
+			c, _ := newConsolidator(t)
+			require.NoError(t, os.WriteFile(filepath.Join(c.directory, lockFile), nil, 0o600))
+
+			got, err := c.Status()
+
+			require.NoError(t, err)
+			assert.Contains(t, got[len(got)-1], "(PID 不明)")
+		})
+
+		t.Run("計画を読めなければ、計画が無いことにせず失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			c, _ := newConsolidator(t)
+			require.NoError(t, os.WriteFile(filepath.Join(c.directory, planFile), []byte("{"), 0o600))
+
+			_, err := c.Status()
+
+			require.ErrorIs(t, err, errPlanShape)
+		})
+
+		t.Run("ロックを読めなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			c, _ := newConsolidator(t)
+			require.NoError(t, os.Mkdir(filepath.Join(c.directory, lockFile), 0o750))
+
+			_, err := c.Status()
+
+			require.ErrorContains(t, err, "統合ロックを読めません")
+		})
+	})
+}
+
+func TestConsolidator_Run(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("置き場を作り、すべての統合先を参照するコメントの後で元Issueを閉じ、ロックを外す", func(t *testing.T) {
+			t.Parallel()
+
+			c, h := newConsolidator(t, 1)
+			c.directory = filepath.Join(c.directory, "new")
+
+			got, err := c.Run(t.Context(), returning(about("A", 1), about("B", 1)))
+
+			require.NoError(t, err)
+			assert.Empty(t, got.Blocked)
+			assert.Equal(t, []string{"list", "create A", "create B", "view 1", "comment 1", "close 1"}, h.calls)
+			assert.True(t, h.issues[1].closed)
+			require.Len(t, h.issues[1].comments, 1)
+			assert.Contains(t, h.issues[1].comments[0], "#900 #901")
+			assert.Equal(t, "  元 Issue #1: クローズ済み", got.Status[2])
+			assert.NoFileExists(t, filepath.Join(c.directory, lockFile))
+		})
+
+		t.Run("動いている間は、自分の番号を書いたロックを置く", func(t *testing.T) {
+			t.Parallel()
+
+			c, _ := newConsolidator(t)
+
+			_, err := c.Run(t.Context(), func() ([]Concern, error) {
+				owner, err := os.ReadFile(filepath.Join(c.directory, lockFile))
+				require.NoError(t, err)
+				assert.Equal(t, strconv.Itoa(os.Getpid())+"\n", string(owner))
+
+				return nil, nil
+			})
+
+			require.NoError(t, err)
+		})
+
+		t.Run("作成の応答を失ったら、残りの統合先が揃うまで閉じず、再開した時に作り直さない", func(t *testing.T) {
+			t.Parallel()
+
+			c, h := newConsolidator(t, 1)
+			h.faults["create A"] = afterDelivery
+
+			got, err := c.Run(t.Context(), returning(about("A", 1), about("B", 1)))
+
+			require.NoError(t, err)
+			assert.Len(t, got.Blocked, 1)
+			assert.Equal(t, []string{"list", "create A", "create B"}, h.calls)
+
+			h.calls = nil
+			got, err = c.Run(t.Context(), neverAsked(t))
+
+			require.NoError(t, err)
+			assert.Empty(t, got.Blocked)
+			assert.Equal(t, []string{"list", "view 1", "comment 1", "close 1"}, h.calls)
+			assert.Len(t, h.integrations, 2)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("ロックが残っていれば、GitHubにも関心にも触れず、ロックも消さない", func(t *testing.T) {
+			t.Parallel()
+
+			c, h := newConsolidator(t, 1)
+			lock := filepath.Join(c.directory, lockFile)
+			require.NoError(t, os.WriteFile(lock, []byte("123\n"), 0o600))
+
+			_, err := c.Run(t.Context(), neverAsked(t))
+
+			require.ErrorIs(t, err, errLocked)
+			assert.Empty(t, h.calls)
+			assert.FileExists(t, lock)
+		})
+
+		t.Run("置き場を作れなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			c, _ := newConsolidator(t)
+			file := filepath.Join(c.directory, "file")
+			require.NoError(t, os.WriteFile(file, nil, 0o600))
+			c.directory = filepath.Join(file, "sub")
+
+			_, err := c.Run(t.Context(), neverAsked(t))
+
+			require.ErrorContains(t, err, "置き場を作れません")
+		})
+
+		t.Run("失敗してもロックを外す", func(t *testing.T) {
+			t.Parallel()
+
+			c, _ := newConsolidator(t)
+
+			_, err := c.Run(t.Context(), func() ([]Concern, error) { return nil, errGH })
+
+			require.ErrorIs(t, err, errGH)
+			assert.NoFileExists(t, filepath.Join(c.directory, lockFile))
+		})
+	})
+}
+
+func TestConsolidator_advance(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("保存した計画があれば、関心を求めずに続きを進める", func(t *testing.T) {
+			t.Parallel()
+
+			c, h := newConsolidator(t, 1)
+			require.NoError(t, testPlan(t, about("A", 1)).save(c.directory))
+
+			got, err := c.advance(t.Context(), neverAsked(t))
+
+			require.NoError(t, err)
+			assert.Empty(t, got.Blocked)
+			assert.Equal(t, []string{"create A", "view 1", "comment 1", "close 1"}, h.calls)
+		})
+
+		t.Run("前の計画が終わっていれば、新しい計画を始める", func(t *testing.T) {
+			t.Parallel()
+
+			c, h := newConsolidator(t, 1, 2)
+			require.NoError(t, finished(testPlan(t, about("A", 1))).save(c.directory))
+
+			_, err := c.advance(t.Context(), returning(about("B", 2)))
+
+			require.NoError(t, err)
+			assert.Equal(t, []string{"list", "create B", "view 2", "comment 2", "close 2"}, h.calls)
+		})
+
+		t.Run("関心が無ければ、計画を作らずにその旨を返す", func(t *testing.T) {
+			t.Parallel()
+
+			c, h := newConsolidator(t)
+
+			got, err := c.advance(t.Context(), returning())
+
+			require.NoError(t, err)
+			assert.Equal(t, Outcome{Status: []string{"統合: 新しい統合先がありません"}}, got)
+			assert.Empty(t, h.calls)
+			assert.NoFileExists(t, filepath.Join(c.directory, planFile))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("計画を読めなければ、何も書き込まない", func(t *testing.T) {
+			t.Parallel()
+
+			c, h := newConsolidator(t, 1)
+			p := testPlan(t, about("A", 1))
+			p.Repository = "https://github.com/example/other"
+			require.NoError(t, p.save(c.directory))
+
+			_, err := c.advance(t.Context(), neverAsked(t))
+
+			require.ErrorIs(t, err, errPlanRepository)
+			assert.Empty(t, h.calls)
+		})
+
+		t.Run("形式に合わない関心からは、何も書き込まない", func(t *testing.T) {
+			t.Parallel()
+
+			c, h := newConsolidator(t, 1)
+
+			_, err := c.advance(t.Context(), returning(about("", 1)))
+
+			require.ErrorIs(t, err, errPlanShape)
+			assert.Empty(t, h.calls)
+		})
+
+		t.Run("同じ元Issueを参照する統合先が既にあれば、計画を作らずに人へ渡す", func(t *testing.T) {
+			t.Parallel()
+
+			c, h := newConsolidator(t, 1)
+			h.integrate(800, "旧", integrationBody(about("旧", 1)))
+
+			got, err := c.advance(t.Context(), returning(about("A", 1)))
+
+			require.NoError(t, err)
+			assert.Equal(t, []string{"元 Issue を参照する統合先が既にあります: #800"}, got.Blocked)
+			assert.Equal(t, []string{"list"}, h.calls)
+			assert.NoFileExists(t, filepath.Join(c.directory, planFile))
+		})
+
+		t.Run("既にある統合先を読み切れなければ、何も書き込まない", func(t *testing.T) {
+			t.Parallel()
+
+			c, h := newConsolidator(t, 1)
+			h.faults["list"] = beforeDelivery
+
+			_, err := c.advance(t.Context(), returning(about("A", 1)))
+
+			require.ErrorIs(t, err, errGH)
+			assert.Equal(t, []string{"list"}, h.calls)
+		})
+
+		t.Run("計画を保存できなければ、統合先を作らない", func(t *testing.T) {
+			t.Parallel()
+
+			c, h := newConsolidator(t, 1)
+			h.before = func(string) { breakPlan(t, c.directory) }
+
+			_, err := c.advance(t.Context(), returning(about("A", 1)))
+
+			require.ErrorIs(t, err, errPlanWrite)
+			assert.Equal(t, []string{"list"}, h.calls)
+		})
+
+		t.Run("作成の後に保存できなければ、後の統合先も元Issueも進めない", func(t *testing.T) {
+			t.Parallel()
+
+			c, h := newConsolidator(t, 1)
+			require.NoError(t, testPlan(t, about("A", 1), about("B", 1)).save(c.directory))
+			h.before = func(string) { breakPlan(t, c.directory) }
+
+			_, err := c.advance(t.Context(), neverAsked(t))
+
+			require.ErrorIs(t, err, errPlanWrite)
+			assert.Equal(t, []string{"create A"}, h.calls)
+		})
+
+		t.Run("参照コメントの後に保存できなければ、閉じない", func(t *testing.T) {
+			t.Parallel()
+
+			c, h := newConsolidator(t, 1)
+			require.NoError(t, testPlan(t, about("A", 1)).save(c.directory))
+			h.before = func(call string) {
+				if call == "comment 1" {
+					breakPlan(t, c.directory)
+				}
+			}
+
+			_, err := c.advance(t.Context(), neverAsked(t))
+
+			require.ErrorIs(t, err, errPlanWrite)
+			assert.Equal(t, []string{"create A", "view 1", "comment 1"}, h.calls)
+			assert.False(t, h.issues[1].closed)
+		})
+	})
+}
+
+func TestConsolidator_previous(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("番号のどれかを根拠にした統合先だけを返す", func(t *testing.T) {
+			t.Parallel()
+
+			c, h := newConsolidator(t)
+			h.integrate(800, "A", integrationBody(about("A", 1, 2)))
+			h.integrate(801, "B", integrationBody(about("B", 3)))
+
+			got, err := c.previous(t.Context(), []int{2, 9})
+
+			require.NoError(t, err)
+			assert.Equal(t, []int{800}, got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("一覧を読めなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			c, h := newConsolidator(t)
+			h.faults["list"] = beforeDelivery
+
+			_, err := c.previous(t.Context(), []int{1})
+
+			require.ErrorIs(t, err, errGH)
+		})
+	})
+}
+
+func TestConsolidator_advanceDestinations(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("作成済みを飛ばし、未確定が複数あっても一覧は一度だけ読む", func(t *testing.T) {
+			t.Parallel()
+
+			c, h := newConsolidator(t)
+			p := testPlan(t, about("A", 1), about("B", 1), about("C", 1))
+			p.Destinations[0].Progress = progress{Stage: stageCreated, Issue: 900}
+
+			for i, d := range p.Destinations[1:] {
+				d.Progress = progress{Stage: stageCreating}
+				h.integrate(901+i, d.Concern.Title, d.body())
+			}
+
+			blocked, err := c.advanceDestinations(t.Context(), p)
+
+			require.NoError(t, err)
+			assert.Empty(t, blocked)
+			assert.Equal(t, []string{"list"}, h.calls)
+			assert.Equal(t, progress{Stage: stageCreated, Issue: 902}, p.Destinations[2].Progress)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("進めなかった統合先を理由の1行目と一緒に挙げ、残りは進める", func(t *testing.T) {
+			t.Parallel()
+
+			c, h := newConsolidator(t)
+			h.faults["create A"] = beforeDelivery
+			p := testPlan(t, about("A", 1), about("B", 1))
+
+			blocked, err := c.advanceDestinations(t.Context(), p)
+
+			require.NoError(t, err)
+			require.Len(t, blocked, 1)
+			assert.Contains(t, blocked[0], "統合先 1 を確認できません: ")
+			assert.NotContains(t, blocked[0], "\n")
+			assert.Equal(t, stageCreating, p.Destinations[0].Progress.Stage)
+			assert.Equal(t, stageCreated, p.Destinations[1].Progress.Stage)
+		})
+
+		t.Run("未確定の統合先を一覧で確かめられなければ、作り直さない", func(t *testing.T) {
+			t.Parallel()
+
+			c, h := newConsolidator(t)
+			h.faults["list"] = beforeDelivery
+			p := testPlan(t, about("A", 1))
+			p.Destinations[0].Progress = progress{Stage: stageCreating}
+
+			blocked, err := c.advanceDestinations(t.Context(), p)
+
+			require.NoError(t, err)
+			assert.Len(t, blocked, 1)
+			assert.Equal(t, []string{"list"}, h.calls)
+		})
+	})
+}
+
+func TestConsolidator_createDestination(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("作成中と保存してから、印と分類を付けて作る", func(t *testing.T) {
+			t.Parallel()
+
+			c, h := newConsolidator(t)
+			p := testPlan(t, about("A", 1))
+			h.before = func(string) {
+				saved, err := loadPlan(c.directory, testURL)
+				require.NoError(t, err)
+				assert.Equal(t, progress{Stage: stageCreating}, saved.Destinations[0].Progress)
+			}
+
+			require.NoError(t, c.createDestination(t.Context(), p, p.Destinations[0]))
+
+			require.Len(t, h.integrations, 1)
+			assert.Equal(t, p.Destinations[0].body(), h.integrations[0]["body"])
+			assert.Equal(t, []row{{"name": "feedback-integration"}, {"name": "feedback/skill"}}, h.integrations[0]["labels"])
+			saved, err := loadPlan(c.directory, testURL)
+			require.NoError(t, err)
+			assert.Equal(t, progress{Stage: stageCreated, Issue: 900}, saved.Destinations[0].Progress)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("分類の無い関心からは作らない", func(t *testing.T) {
+			t.Parallel()
+
+			c, h := newConsolidator(t)
+			p := testPlan(t, Concern{Title: "A", Sources: []int{1}})
+
+			require.ErrorIs(t, c.createDestination(t.Context(), p, p.Destinations[0]), errNoKind)
+			assert.Empty(t, h.calls)
+			assert.Equal(t, stagePending, p.Destinations[0].Progress.Stage)
+		})
+
+		t.Run("作成中と保存できなければ作らない", func(t *testing.T) {
+			t.Parallel()
+
+			c, h := newConsolidator(t)
+			breakPlan(t, c.directory)
+			p := testPlan(t, about("A", 1))
+
+			require.ErrorIs(t, c.createDestination(t.Context(), p, p.Destinations[0]), errPlanWrite)
+			assert.Empty(t, h.calls)
+		})
+	})
+}
+
+func TestConsolidator_confirmDestination(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("印、件名、本文の合う統合先を採る", func(t *testing.T) {
+			t.Parallel()
+
+			c, h := newConsolidator(t)
+			p := testPlan(t, about("A", 1))
+			d := p.Destinations[0]
+			h.integrate(900, "A", strings.ReplaceAll(d.body(), "\n", "\r\n")+"\n")
+			h.integrate(901, "A", integrationBody(d.Concern))
+
+			require.NoError(t, c.confirmDestination(p, d, h.listed(t)))
+
+			assert.Equal(t, progress{Stage: stageCreated, Issue: 900}, d.Progress)
+			assert.FileExists(t, filepath.Join(c.directory, planFile))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("印の合うものが無ければ決めない", func(t *testing.T) {
+			t.Parallel()
+
+			c, h := newConsolidator(t)
+			p := testPlan(t, about("A", 1))
+			d := p.Destinations[0]
+			d.Progress = progress{Stage: stageCreating}
+			h.integrate(900, "A", integrationBody(d.Concern))
+
+			require.ErrorIs(t, c.confirmDestination(p, d, h.listed(t)), errMatches)
+			assert.Equal(t, stageCreating, d.Progress.Stage)
+		})
+
+		t.Run("印の合うものが2つあれば決めない", func(t *testing.T) {
+			t.Parallel()
+
+			c, h := newConsolidator(t)
+			p := testPlan(t, about("A", 1))
+			d := p.Destinations[0]
+			d.Progress = progress{Stage: stageCreating}
+			h.integrate(900, "A", d.body())
+			h.integrate(901, "A", d.body())
+
+			require.ErrorIs(t, c.confirmDestination(p, d, h.listed(t)), errMatches)
+			assert.Equal(t, stageCreating, d.Progress.Stage)
+		})
+
+		t.Run("件名が違えば採らない", func(t *testing.T) {
+			t.Parallel()
+
+			c, h := newConsolidator(t)
+			p := testPlan(t, about("A", 1))
+			d := p.Destinations[0]
+			d.Progress = progress{Stage: stageCreating}
+			h.integrate(900, "B", d.body())
+
+			require.ErrorIs(t, c.confirmDestination(p, d, h.listed(t)), errMismatch)
+			assert.Equal(t, stageCreating, d.Progress.Stage)
+		})
+
+		t.Run("本文が違えば採らない", func(t *testing.T) {
+			t.Parallel()
+
+			c, h := newConsolidator(t)
+			p := testPlan(t, about("A", 1))
+			d := p.Destinations[0]
+			d.Progress = progress{Stage: stageCreating}
+			h.integrate(900, "A", d.body()+"\n追記")
+
+			require.ErrorIs(t, c.confirmDestination(p, d, h.listed(t)), errMismatch)
+			assert.Equal(t, stageCreating, d.Progress.Stage)
+		})
+	})
+}
+
+func TestConsolidator_advanceSources(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("閉じたものと、統合先が揃わないものを飛ばす", func(t *testing.T) {
+			t.Parallel()
+
+			c, h := newConsolidator(t, 1, 2, 3)
+			p := finished(testPlan(t, about("A", 1, 2), about("B", 3)))
+			p.Destinations[1].Progress = progress{Stage: stageCreating}
+			p.Sources[1].Stage, p.Sources[2].Stage = stagePending, stagePending
+
+			blocked, err := c.advanceSources(t.Context(), p)
+
+			require.NoError(t, err)
+			assert.Empty(t, blocked)
+			assert.Equal(t, []string{"view 2", "comment 2", "close 2"}, h.calls)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("進めなかった元Issueを挙げ、残りは進める", func(t *testing.T) {
+			t.Parallel()
+
+			c, h := newConsolidator(t, 1, 2)
+			h.faults["view 1"] = beforeDelivery
+			p := finished(testPlan(t, about("A", 1, 2)))
+			p.Sources[0].Stage, p.Sources[1].Stage = stagePending, stagePending
+
+			blocked, err := c.advanceSources(t.Context(), p)
+
+			require.NoError(t, err)
+			require.Len(t, blocked, 1)
+			assert.Contains(t, blocked[0], "元 Issue #1 を確認できません: ")
+			assert.True(t, h.issues[2].closed)
+		})
+
+		t.Run("計画を保存できなければ、そこで止める", func(t *testing.T) {
+			t.Parallel()
+
+			c, h := newConsolidator(t, 1, 2)
+			breakPlan(t, c.directory)
+			p := finished(testPlan(t, about("A", 1, 2)))
+			p.Sources[0].Stage, p.Sources[1].Stage = stagePending, stagePending
+
+			_, err := c.advanceSources(t.Context(), p)
+
+			require.ErrorIs(t, err, errPlanWrite)
+			assert.Equal(t, []string{"view 1"}, h.calls)
+		})
+	})
+}
+
+func TestConsolidator_closeSource(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("コメントの応答を失っていても、届いていれば投稿し直さずに閉じる", func(t *testing.T) {
+			t.Parallel()
+
+			c, h := newConsolidator(t, 1)
+			p := finished(testPlan(t, about("A", 1)))
+			source := p.Sources[0]
+			source.Stage = stageCommenting
+			h.issues[1].comments = []string{markerLine(source.Marker) + "\n" + rollupComment([]int{900})}
+
+			require.NoError(t, c.closeSource(t.Context(), p, source, []int{900}))
+			assert.Equal(t, []string{"view 1", "close 1"}, h.calls)
+			assert.Equal(t, stageClosed, source.Stage)
+		})
+
+		t.Run("閉じる応答を失っていても、閉じていれば閉じ直さない", func(t *testing.T) {
+			t.Parallel()
+
+			c, h := newConsolidator(t, 1)
+			p := finished(testPlan(t, about("A", 1)))
+			source := p.Sources[0]
+			source.Stage = stageClosing
+			h.issues[1].closed = true
+			h.issues[1].comments = []string{markerLine(source.Marker) + "\n" + rollupComment([]int{900})}
+
+			require.NoError(t, c.closeSource(t.Context(), p, source, []int{900}))
+			assert.Equal(t, []string{"view 1"}, h.calls)
+			assert.Equal(t, stageClosed, source.Stage)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("応答を失ったコメントが見つからなければ、投稿も閉じる操作もしない", func(t *testing.T) {
+			t.Parallel()
+
+			c, h := newConsolidator(t, 1)
+			p := finished(testPlan(t, about("A", 1)))
+			source := p.Sources[0]
+			source.Stage = stageCommenting
+
+			err := c.closeSource(t.Context(), p, source, []int{900})
+
+			require.ErrorIs(t, err, errCommentLost)
+			assert.Equal(t, []string{"view 1"}, h.calls)
+		})
+
+		t.Run("閉じる応答を失って開いたままなら、閉じ直さない", func(t *testing.T) {
+			t.Parallel()
+
+			c, h := newConsolidator(t, 1)
+			p := finished(testPlan(t, about("A", 1)))
+			source := p.Sources[0]
+			source.Stage = stageClosing
+			h.issues[1].comments = []string{markerLine(source.Marker) + "\n" + rollupComment([]int{900})}
+
+			err := c.closeSource(t.Context(), p, source, []int{900})
+
+			require.ErrorIs(t, err, errCloseLost)
+			assert.Equal(t, []string{"view 1"}, h.calls)
+		})
+
+		t.Run("ほかの人が閉じていて参照コメントが無ければ、完了にしない", func(t *testing.T) {
+			t.Parallel()
+
+			c, h := newConsolidator(t, 1)
+			p := finished(testPlan(t, about("A", 1)))
+			source := p.Sources[0]
+			source.Stage = stagePending
+			h.issues[1].closed = true
+
+			err := c.closeSource(t.Context(), p, source, []int{900})
+
+			require.ErrorIs(t, err, errClosedElsewhere)
+			assert.Equal(t, []string{"view 1"}, h.calls)
+		})
+
+		t.Run("印のあるコメントの内容が違えば進めない", func(t *testing.T) {
+			t.Parallel()
+
+			c, h := newConsolidator(t, 1)
+			p := finished(testPlan(t, about("A", 1)))
+			source := p.Sources[0]
+			source.Stage = stageCommenting
+			h.issues[1].comments = []string{markerLine(source.Marker) + "\n別の内容"}
+
+			err := c.closeSource(t.Context(), p, source, []int{900})
+
+			require.ErrorIs(t, err, errAmbiguous)
+			assert.Equal(t, []string{"view 1"}, h.calls)
+		})
+
+		t.Run("元Issueを読めなければ、何も書き込まない", func(t *testing.T) {
+			t.Parallel()
+
+			c, h := newConsolidator(t, 1)
+			p := finished(testPlan(t, about("A", 1)))
+			source := p.Sources[0]
+			source.Stage = stagePending
+			h.faults["view 1"] = beforeDelivery
+
+			err := c.closeSource(t.Context(), p, source, []int{900})
+
+			require.ErrorIs(t, err, errGH)
+			assert.Equal(t, []string{"view 1"}, h.calls)
+		})
+
+		t.Run("コメントを付けられなければ閉じない", func(t *testing.T) {
+			t.Parallel()
+
+			c, h := newConsolidator(t, 1)
+			p := finished(testPlan(t, about("A", 1)))
+			source := p.Sources[0]
+			source.Stage = stagePending
+			h.faults["comment 1"] = beforeDelivery
+
+			err := c.closeSource(t.Context(), p, source, []int{900})
+
+			require.ErrorIs(t, err, errGH)
+			assert.Equal(t, []string{"view 1", "comment 1"}, h.calls)
+		})
+
+		t.Run("閉じられなければ、閉じたことにしない", func(t *testing.T) {
+			t.Parallel()
+
+			c, h := newConsolidator(t, 1)
+			p := finished(testPlan(t, about("A", 1)))
+			source := p.Sources[0]
+			source.Stage = stagePending
+			h.faults["close 1"] = beforeDelivery
+
+			err := c.closeSource(t.Context(), p, source, []int{900})
+
+			require.ErrorIs(t, err, errGH)
+			assert.Equal(t, []string{"view 1", "comment 1", "close 1"}, h.calls)
+		})
+
+		t.Run("コメントを確かめた後に保存できなければ閉じない", func(t *testing.T) {
+			t.Parallel()
+
+			c, h := newConsolidator(t, 1)
+			breakPlan(t, c.directory)
+			p := finished(testPlan(t, about("A", 1)))
+			source := p.Sources[0]
+			source.Stage = stageCommented
+			h.issues[1].comments = []string{markerLine(source.Marker) + "\n" + rollupComment([]int{900})}
+
+			require.ErrorIs(t, c.closeSource(t.Context(), p, source, []int{900}), errPlanWrite)
+			assert.Equal(t, []string{"view 1"}, h.calls)
+		})
+	})
+}
+
+func TestConsolidator_move(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("進み具合を変えて保存する", func(t *testing.T) {
+			t.Parallel()
+
+			c, _ := newConsolidator(t)
+			p := finished(testPlan(t, about("A", 1)))
+
+			require.NoError(t, c.move(p, p.Sources[0], stageCommented))
+
+			saved, err := loadPlan(c.directory, testURL)
+			require.NoError(t, err)
+			assert.Equal(t, stageCommented, saved.Sources[0].Stage)
+		})
+	})
+}
+
+func Test_planDestination_body(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("印を1行目に置く", func(t *testing.T) {
+			t.Parallel()
+
+			d := planDestination{Marker: "m", Concern: about("A", 1)}
+
+			assert.Equal(t, markerLine("m")+"\n"+integrationBody(about("A", 1)), d.body())
+		})
+	})
+}
+
+func Test_findComment(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("ほかのコメントに混ざっていても見つける", func(t *testing.T) {
+			t.Parallel()
+
+			found, err := findComment([]string{"人のコメント", markerLine("m") + "\r\n本文\r\n"}, "m", markerLine("m")+"\n本文")
+
+			require.NoError(t, err)
+			assert.True(t, found)
+		})
+
+		t.Run("印のあるコメントが無ければ偽を返す", func(t *testing.T) {
+			t.Parallel()
+
+			found, err := findComment([]string{"人のコメント", markerLine("x")}, "m", "本文")
+
+			require.NoError(t, err)
+			assert.False(t, found)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("同じ印のコメントが2つあれば失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			body := markerLine("m") + "\n本文"
+
+			_, err := findComment([]string{body, body}, "m", body)
+
+			require.ErrorIs(t, err, errAmbiguous)
+		})
+	})
+}
+
+func Test_hasMarker(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("改行の形によらず、1行目の印を見つける", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, hasMarker(markerLine("m")+"\r\n本文", "m"))
+			assert.True(t, hasMarker(markerLine("m"), "m"))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("1行目に無い印は数えない", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, hasMarker("> 引用\n"+markerLine("m"), "m"))
+		})
+	})
+}
+
+func Test_sameBody(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("改行の形と末尾の空白の違いを無視する", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, sameBody("a\r\nb\r\n", "a\nb"))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("行の中の違いは無視しない", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, sameBody("a \nb", "a\nb"))
+		})
+	})
+}
+
+func Test_firstLine(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("最初の改行までを返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, "a", firstLine("a\nb"))
+			assert.Equal(t, "a", firstLine("a"))
+		})
+	})
+}
+
+const (
+	// beforeDelivery は GitHub に届く前の失敗、afterDelivery は届いた後に応答だけを失う失敗です。
+	beforeDelivery = "before"
+	afterDelivery  = "after"
+)
+
+type hubIssue struct {
+	comments []string
+	closed   bool
+}
+
+// hub は、書き込みを覚えている合成の GitHub です。faults は、calls に残る呼び出しの名前で失敗を指定します。
+type hub struct {
+	issues       map[int]*hubIssue
+	integrations []row
+	faults       map[string]string
+	before       func(call string)
+	calls        []string
+}
+
+// newConsolidator は、numbers の開いた Issue がある合成の GitHub につながった Consolidator です。
+func newConsolidator(t *testing.T, numbers ...int) (Consolidator, *hub) {
+	t.Helper()
+
+	h := &hub{issues: map[int]*hubIssue{}, faults: map[string]string{}, before: func(string) {}}
+	for _, number := range numbers {
+		h.issues[number] = &hubIssue{}
+	}
+
+	github, runner := newGitHub(t)
+	runner.EXPECT().Output(gomock.Any(), "/clone", nil, "gh", gomock.Any()).AnyTimes().DoAndReturn(
+		func(_ context.Context, _ string, _ []string, _ string, args []string) ([]byte, error) {
+			call := callName(args)
+			h.calls = append(h.calls, call)
+			h.before(call)
+
+			if h.faults[call] == beforeDelivery {
+				return nil, errGH
+			}
+
+			out := h.deliver(t, args)
+			if h.faults[call] == afterDelivery {
+				return nil, errGH
+			}
+
+			return []byte(out), nil
+		})
+
+	return NewConsolidator(t.TempDir(), github), h
+}
+
+// callName は、呼び出しを「create 件名」「view 番号」「list」の形にします。
+func callName(args []string) string {
+	switch {
+	case args[0] == "api":
+		return "list"
+	case args[1] == "create":
+		return "create " + valueOf(args, "--title")
+	default:
+		return args[1] + " " + args[4]
+	}
+}
+
+func valueOf(args []string, name string) string {
+	return args[slices.Index(args, name)+1]
+}
+
+func (h *hub) deliver(t *testing.T, args []string) string {
+	t.Helper()
+
+	if args[0] == "api" {
+		return pagesJSON(t, append([]row{}, h.integrations...))
+	}
+
+	if args[1] == "create" {
+		number := 900 + len(h.integrations)
+
+		var labels []string
+
+		for i, arg := range args {
+			if arg == "--label" {
+				labels = append(labels, args[i+1])
+			}
+		}
+
+		h.integrate(number, valueOf(args, "--title"), valueOf(args, "--body"), labels...)
+
+		return testURL + "/issues/" + strconv.Itoa(number) + "\n"
+	}
+
+	number, err := strconv.Atoi(args[4])
+	require.NoError(t, err)
+
+	item := h.issues[number]
+
+	switch args[1] {
+	case "view":
+		state := "OPEN"
+		if item.closed {
+			state = "CLOSED"
+		}
+
+		comments := []row{}
+		for _, comment := range item.comments {
+			comments = append(comments, row{"body": comment})
+		}
+
+		out, err := json.Marshal(row{"state": state, "comments": comments})
+		require.NoError(t, err)
+
+		return string(out)
+	case "comment":
+		item.comments = append(item.comments, valueOf(args, "--body"))
+	case "close":
+		item.closed = true
+	}
+
+	return ""
+}
+
+func (h *hub) integrate(number int, title, body string, labels ...string) {
+	item := newRow(number, labels...)
+	item["title"], item["body"] = title, body
+	h.integrations = append(h.integrations, item)
+}
+
+func (h *hub) listed(t *testing.T) []Issue {
+	t.Helper()
+
+	issues := make([]Issue, 0, len(h.integrations))
+	for _, item := range h.integrations {
+		issues = append(issues, issueOf(t, item))
+	}
+
+	return issues
+}
+
+func returning(concerns ...Concern) func() ([]Concern, error) {
+	return func() ([]Concern, error) { return concerns, nil }
+}
+
+func neverAsked(t *testing.T) func() ([]Concern, error) {
+	t.Helper()
+
+	return func() ([]Concern, error) {
+		t.Error("保存した計画があるか、進めない状態なのに、関心を求めた")
+
+		return nil, nil
+	}
+}
+
+// breakPlan は、計画を保存できないようにします。
+func breakPlan(t *testing.T, directory string) {
+	t.Helper()
+
+	file := filepath.Join(directory, planFile)
+	if info, err := os.Stat(file); err == nil && !info.IsDir() {
+		require.NoError(t, os.Remove(file))
+	}
+
+	require.NoError(t, os.MkdirAll(filepath.Join(file, "sub"), 0o750))
+}

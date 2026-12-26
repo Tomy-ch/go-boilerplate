@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"flag"
 	"testing"
 
 	mock_exec "go-boilerplate/pkg/exec/mock"
@@ -60,6 +61,17 @@ func Test_run(t *testing.T) {
 			require.NoError(t, run(t.Context(), []string{"report", "--from", testDay, "--to", testDay}, newEnvironment(t), &out))
 			assert.Contains(t, out.String(), "セッション記録は渡されていません")
 		})
+
+		t.Run("weeklyは集計を出す", func(t *testing.T) {
+			t.Parallel()
+
+			env, _ := weeklyEnvironment(t)
+
+			var out bytes.Buffer
+
+			require.NoError(t, run(t.Context(), []string{"weekly"}, env, &out))
+			assert.Contains(t, out.String(), "Feedback Issue 1 件")
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -78,6 +90,7 @@ func Test_run(t *testing.T) {
 		t.Run("引数の誤りを返す", func(t *testing.T) {
 			t.Parallel()
 			require.ErrorIs(t, run(t.Context(), []string{"report", "--unknown"}, environment{}, &bytes.Buffer{}), errUsage)
+			require.ErrorIs(t, run(t.Context(), []string{"weekly", "--unknown"}, environment{}, &bytes.Buffer{}), errUsage)
 		})
 	})
 }
@@ -125,6 +138,60 @@ func Test_parseReportOptions(t *testing.T) {
 
 			require.ErrorIs(t, err, errUsage)
 			require.ErrorContains(t, err, "extra")
+		})
+	})
+}
+
+func Test_optionalString(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("渡されたときだけ値を入れ、空文字も渡されたものとする", func(t *testing.T) {
+			t.Parallel()
+
+			var given, omitted *string
+
+			flags := flag.NewFlagSet("test", flag.ContinueOnError)
+			optionalString(flags, "given", &given)
+			optionalString(flags, "omitted", &omitted)
+
+			require.NoError(t, flags.Parse([]string{"--given", ""}))
+			assert.Equal(t, new(""), given)
+			assert.Nil(t, omitted)
+		})
+	})
+}
+
+func Test_parseFlags(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("宣言した引数を読む", func(t *testing.T) {
+			t.Parallel()
+
+			flags := flag.NewFlagSet("test", flag.ContinueOnError)
+			value := flags.Bool("json", false, "")
+
+			require.NoError(t, parseFlags(flags, []string{"--json"}))
+			assert.True(t, *value)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("知らない引数は使い方の誤りとする", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, parseFlags(flag.NewFlagSet("test", flag.ContinueOnError), []string{"--x"}), errUsage)
+		})
+
+		t.Run("余分な引数は使い方の誤りとする", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, parseFlags(flag.NewFlagSet("test", flag.ContinueOnError), []string{"x"}), errUsage)
 		})
 	})
 }
