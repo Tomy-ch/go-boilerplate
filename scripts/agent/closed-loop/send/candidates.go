@@ -60,35 +60,46 @@ func parseCandidates(output string) (candidates, error) {
 		return nil, xerrors.Wrap(errIssueList, err.Error())
 	}
 
-	if len(pages) == 0 || slices.ContainsFunc(pages, func(page []json.RawMessage) bool { return page == nil }) {
+	if len(pages) == 0 {
 		return nil, errIssueList
 	}
 
 	indexed, seen := candidates{}, map[int]bool{}
 
-	for _, row := range slices.Concat(pages...) {
-		item, isIssue, err := parseListed(row)
-		if err != nil {
-			return nil, err
+	for _, page := range pages {
+		if page == nil {
+			return nil, errIssueList
 		}
 
-		if !isIssue {
-			continue
-		}
-
-		if seen[item.number] {
-			return nil, xerrors.Wrap(errIssueList, "重複があります")
-		}
-
-		seen[item.number] = true
-		ids, observation := identify(item)
-
-		for _, id := range ids {
-			indexed[id] = append(indexed[id], existing{number: item.number, observation: observation})
+		for _, row := range page {
+			if err := indexed.add(row, seen); err != nil {
+				return nil, err
+			}
 		}
 	}
 
 	return indexed, nil
+}
+
+// add は、一覧の 1 行を加えます。PR の行は加えません。seen は、これまでに加えた Issue の番号です。
+func (c candidates) add(row json.RawMessage, seen map[int]bool) error {
+	item, isIssue, err := parseListed(row)
+	if err != nil || !isIssue {
+		return err
+	}
+
+	if seen[item.number] {
+		return xerrors.Wrap(errIssueList, "重複があります")
+	}
+
+	seen[item.number] = true
+	ids, observation := identify(item)
+
+	for _, id := range ids {
+		c[id] = append(c[id], existing{number: item.number, observation: observation})
+	}
+
+	return nil
 }
 
 // parseListed は、一覧の 1 行を読みます。2 つ目の戻り値は、PR でなく Issue かどうかです。
@@ -158,14 +169,16 @@ func identify(item listed) ([]string, *issue.Observation) {
 	return ids, observation
 }
 
-// recordedIDs は、観測ブロックに書かれた窓の ID を、書かれた順に返します。空白を含む値は ID とみなしません。
+// recordedIDs は、観測ブロックに書かれた窓の ID を、書かれた順に返します。複数の語からなる値は ID とみなしません。
 func recordedIDs(blocks [][]string) []string {
 	var ids []string
 
-	for _, line := range slices.Concat(blocks...) {
-		value, found := strings.CutPrefix(line, windowIDPrefix)
-		if words := strings.Fields(value); found && len(words) == 1 {
-			ids = append(ids, words[0])
+	for _, block := range blocks {
+		for _, line := range block {
+			value, found := strings.CutPrefix(line, windowIDPrefix)
+			if words := strings.Fields(value); found && len(words) == 1 {
+				ids = append(ids, words[0])
+			}
 		}
 	}
 

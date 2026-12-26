@@ -98,7 +98,7 @@ func Test_pullRequest_belongs(t *testing.T) {
 
 			p := pullRequest{number: 7, createdAt: time.Unix(50, 0), closedAt: new(time.Unix(100, 0))}
 
-			got, err := p.belongs(time.Unix(100, 0), time.Unix(200, 0), nil, answering(t))
+			got, err := p.belongs(time.Unix(100, 0), time.Unix(200, 0), []string{sha}, answering(t))
 
 			require.NoError(t, err)
 			assert.True(t, got)
@@ -109,23 +109,46 @@ func Test_pullRequest_belongs(t *testing.T) {
 
 			p := pullRequest{number: 7, createdAt: time.Unix(50, 0), closedAt: new(time.Unix(99, 0))}
 
-			got, err := p.belongs(time.Unix(100, 0), time.Unix(200, 0), nil, answering(t))
+			got, err := p.belongs(time.Unix(100, 0), time.Unix(200, 0), []string{sha}, answering(t))
 
 			require.NoError(t, err)
 			assert.False(t, got)
 		})
 
-		t.Run("閉じた後に作られたPRは、窓のコミットを含むときだけ窓のものとする", func(t *testing.T) {
+		t.Run("閉じた後に作られたPRは、窓のコミットを含めば窓のものとする", func(t *testing.T) {
 			t.Parallel()
 
 			p := pullRequest{number: 7, createdAt: time.Unix(201, 0)}
 
 			got, err := p.belongs(time.Unix(100, 0), time.Unix(200, 0), []string{sha}, answering(t, row{"commits": []row{{"oid": sha}}}))
+
 			require.NoError(t, err)
 			assert.True(t, got)
+		})
 
-			got, err = p.belongs(time.Unix(100, 0), time.Unix(200, 0), []string{sha}, answering(t, row{"commits": []row{{"oid": "other"}}}))
+		t.Run("閉じた後に作られたPRは、窓のコミットを含まなければ窓のものとしない", func(t *testing.T) {
+			t.Parallel()
+
+			p := pullRequest{number: 7, createdAt: time.Unix(201, 0)}
+
+			got, err := p.belongs(time.Unix(100, 0), time.Unix(200, 0), []string{sha}, answering(t, row{"commits": []row{{"oid": "other"}}}))
+
 			require.NoError(t, err)
+			assert.False(t, got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("コミットを照会できなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			p := pullRequest{number: 7, createdAt: time.Unix(201, 0)}
+
+			got, err := p.belongs(time.Unix(100, 0), time.Unix(200, 0), []string{sha}, answering(t, nil))
+
+			require.ErrorIs(t, err, errCommand)
 			assert.False(t, got)
 		})
 	})
@@ -256,16 +279,35 @@ func Test_pullRequestRow_pullRequest(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("番号か作成時刻が無いか、作成より前に閉じていれば失敗する", func(t *testing.T) {
+		t.Run("番号が無ければ失敗する", func(t *testing.T) {
 			t.Parallel()
 
 			_, err := pullRequestRow{CreatedAt: new(time.Unix(50, 0)), ClosedAt: []byte("null")}.pullRequest()
-			require.ErrorIs(t, err, errPullRequests)
 
-			_, err = pullRequestRow{Number: 7, ClosedAt: []byte("null")}.pullRequest()
 			require.ErrorIs(t, err, errPullRequests)
+		})
 
-			_, err = pullRequestRow{Number: 7, CreatedAt: new(time.Unix(50, 0)), ClosedAt: []byte(`"1970-01-01T00:00:49Z"`)}.pullRequest()
+		t.Run("作成時刻が無ければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := pullRequestRow{Number: 7, ClosedAt: []byte("null")}.pullRequest()
+
+			require.ErrorIs(t, err, errPullRequests)
+		})
+
+		t.Run("終了時刻の欄が無ければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := pullRequestRow{Number: 7, CreatedAt: new(time.Unix(50, 0))}.pullRequest()
+
+			require.ErrorIs(t, err, errPullRequests)
+		})
+
+		t.Run("作成より前に閉じていれば失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := pullRequestRow{Number: 7, CreatedAt: new(time.Unix(50, 0)), ClosedAt: []byte(`"1970-01-01T00:00:49Z"`)}.pullRequest()
+
 			require.ErrorIs(t, err, errPullRequests)
 		})
 	})

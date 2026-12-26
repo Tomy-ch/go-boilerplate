@@ -52,11 +52,67 @@ func Test_parseCandidates(t *testing.T) {
 			}
 		})
 
+		t.Run("壊れたものがいくつもあれば、先に書かれたほうの理由で失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := parseCandidates(`[[{"number":1,"title":"t","body":"","labels":[null]}],null]`)
+
+			require.ErrorIs(t, err, errIssueList)
+			assert.ErrorContains(t, err, "ラベルが不正です")
+		})
+
 		t.Run("同じ番号が2度あれば失敗する", func(t *testing.T) {
 			t.Parallel()
 
 			_, err := parseCandidates(pagesOf(t, []row{feedbackRow(23, "w1")}, []row{feedbackRow(23, "w1")}))
 			require.ErrorIs(t, err, errIssueList)
+		})
+	})
+}
+
+func Test_candidates_add(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("Issueを窓のIDごとに加え、番号を覚える", func(t *testing.T) {
+			t.Parallel()
+
+			c, seen := candidates{}, map[int]bool{}
+
+			require.NoError(t, c.add(rawRow(t, feedbackRow(23, "w1")), seen))
+			assert.Equal(t, candidates{"w1": {{number: 23, observation: feedbackOf("w1")}}}, c)
+			assert.Equal(t, map[int]bool{23: true}, seen)
+		})
+
+		t.Run("PRは加えず、番号も覚えない", func(t *testing.T) {
+			t.Parallel()
+
+			c, seen := candidates{}, map[int]bool{}
+
+			require.NoError(t, c.add(rawRow(t, row{"number": 5, "pull_request": row{}}), seen))
+			assert.Empty(t, c)
+			assert.Empty(t, seen)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("覚えた番号なら、加えずに失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			c := candidates{}
+
+			require.ErrorIs(t, c.add(rawRow(t, feedbackRow(23, "w1")), map[int]bool{23: true}), errIssueList)
+			assert.Empty(t, c)
+		})
+
+		t.Run("読めない行なら失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, candidates{}.add(json.RawMessage(`{}`), map[int]bool{}), errIssueList)
 		})
 	})
 }
@@ -186,7 +242,7 @@ func Test_recordedIDs(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("すべてのブロックから書かれた順に集め、空白を含む値は除く", func(t *testing.T) {
+		t.Run("すべてのブロックから書かれた順に集め、複数の語からなる値は除く", func(t *testing.T) {
 			t.Parallel()
 
 			assert.Equal(t, []string{"w1", "w2", "w1"}, recordedIDs([][]string{
@@ -325,4 +381,14 @@ func matched(t *testing.T, rows ...row) matchKind {
 	kind, _ := listing(t, rows...).match("w1", nil)
 
 	return kind
+}
+
+// rawRow は、r を JSON にした一覧の 1 行です。
+func rawRow(t *testing.T, r row) json.RawMessage {
+	t.Helper()
+
+	raw, err := json.Marshal(r)
+	require.NoError(t, err)
+
+	return raw
 }

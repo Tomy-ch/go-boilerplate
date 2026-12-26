@@ -449,7 +449,7 @@ func Test_plan_restrict(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("送るものに無いか、送り終えた窓なら失敗する", func(t *testing.T) {
+		t.Run("送り終えた窓なら失敗する", func(t *testing.T) {
 			t.Parallel()
 
 			p := plan{
@@ -458,6 +458,13 @@ func Test_plan_restrict(t *testing.T) {
 			}
 
 			require.ErrorIs(t, p.restrict("w1"), errNotRetryable)
+		})
+
+		t.Run("送るものに無い窓なら失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			p := plan{jobs: []job{{windowID: "w1"}}}
+
 			require.ErrorIs(t, p.restrict("w2"), errNotRetryable)
 		})
 	})
