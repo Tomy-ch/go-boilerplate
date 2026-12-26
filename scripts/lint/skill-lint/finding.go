@@ -2,9 +2,10 @@ package main
 
 import (
 	"cmp"
-	"fmt"
 	"slices"
 	"strings"
+
+	"go-boilerplate/scripts/lib/lintreport"
 )
 
 type finding struct {
@@ -20,23 +21,10 @@ func formatFindings(findings []finding) string {
 		return cmp.Or(strings.Compare(a.file, b.file), cmp.Compare(a.line, b.line))
 	})
 
-	var (
-		lines   []string
-		current string
-	)
-
-	for i, f := range sorted {
-		if i == 0 || f.file != current {
-			if i > 0 {
-				lines = append(lines, "")
-			}
-
-			lines = append(lines, "  "+f.file)
-			current = f.file
-		}
-
-		lines = append(lines, fmt.Sprintf("    :%d  [%s] %s", f.line, f.rule, f.message))
+	reported := make([]lintreport.Finding, 0, len(sorted))
+	for _, f := range sorted {
+		reported = append(reported, lintreport.Finding{File: f.file, Line: f.line, Message: "[" + f.rule + "] " + f.message})
 	}
 
-	return strings.Join(lines, "\n")
+	return lintreport.Format(reported)
 }
