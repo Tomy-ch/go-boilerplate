@@ -319,13 +319,13 @@ make branch-minor
 
 ### pull request の変更が 3,000 ファイルを超えるとき
 
-GitHub が `paths` を評価する変更ファイルの数には上限があるため、ここまで大きい pull request では、起動しないままの検査が残ることがあります。そのとき `ci-gate` は、その検査を名指しして失敗します。pull request を分けてください。どうしても分けられないときに限り、管理者が gate なしで merge します。
+GitHub が `paths` を評価する変更ファイルの数には上限があるため、ここまで大きい pull request では、起動しないままの検査が残ることがあります。そのとき `gate` は、その検査を名指しして失敗します。pull request を分けてください。どうしても分けられないときに限り、管理者が gate なしで merge します。
 
 1. 起動した検査がすべて成功していることを確かめ、起動しなかった検査が見るはずだった内容をレビューします。
-2. **Settings → Rules → Rulesets** で、base ブランチを対象にする ruleset を開き、必須のステータスチェックから `ci-gate` を外します。**手順 4 までの間は、この ruleset が対象にするブランチへのほかのすべての pull request も、gate なしで merge できます。**
+2. **Settings → Rules → Rulesets** で、base ブランチを対象にする ruleset を開き、必須のステータスチェックから `gate` を外します。**手順 4 までの間は、この ruleset が対象にするブランチへのほかのすべての pull request も、gate なしで merge できます。**
 3. pull request を merge します。
-4. すぐに `ci-gate` を戻します。
-5. 戻ったことを確かめます。必須になっていれば、次のコマンドは `ci-gate` を表示します。
+4. すぐに `gate` を戻します。
+5. 戻ったことを確かめます。必須になっていれば、次のコマンドは `gate` を表示します。
 
    ```sh
    gh api "repos/{owner}/{repo}/rules/branches/<base-branch>" \

@@ -538,7 +538,7 @@ maintenance commitments are **not guaranteed**.
 
 ### GitHub branch protections
 
-The template declares code-owner review and the `ci-gate` check for release and environment
+The template declares code-owner review and the `gate` check for release and environment
 branches. See [repository settings](.github/settings/README.md) for single-maintainer setup
 and how to verify the rules currently enforced by GitHub.
 

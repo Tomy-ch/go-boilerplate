@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  ci-gate:
+  gate:
     runs-on: ubuntu-latest
     # Above completionLimit in scripts/pr-checks/gate.go, so the gate reports before the runner stops it.
     timeout-minutes: 70

@@ -459,7 +459,7 @@ Markdown formatting or Mermaid lint. [Reference checks](doc-references.yaml) run
 because code can cite ADRs and a file deletion or rename can break a reference. Trivy and
 OSV promotion scans run based on the destination branch, regardless of the diff.
 
-The required `ci-gate` job applies [`.github/settings/checks.json`](../settings/checks.json) to the
+The required `gate` job applies [`.github/settings/checks.json`](../settings/checks.json) to the
 files the PR changes, and waits for every check that should run. It uses the base's
 declaration together with the one in the merged tree. It reads the `pull_request` runs of
 the PR's head commit only, not push, scheduled or manually dispatched runs. Of those it

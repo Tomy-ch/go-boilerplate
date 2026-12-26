@@ -329,17 +329,17 @@ make branch-minor
 ### When a pull request changes more than 3,000 files
 
 GitHub evaluates `paths` against a limited number of changed files, so a pull request this large can
-be left with checks that never start. `ci-gate` then fails and names them. Split the pull request.
+be left with checks that never start. `gate` then fails and names them. Split the pull request.
 Only when it cannot be split does an administrator merge it without the gate:
 
 1. Confirm that every check that did start has succeeded, and review what the missing ones would
    have covered.
 2. In **Settings → Rules → Rulesets**, open the ruleset that covers the base branch and remove
-   `ci-gate` from its required status checks. **Until step 4, every other pull request into the
+   `gate` from its required status checks. **Until step 4, every other pull request into the
    branches this ruleset covers can also merge without the gate.**
 3. Merge the pull request.
-4. Add `ci-gate` back at once.
-5. Confirm that it is back. This prints `ci-gate` when it is required:
+4. Add `gate` back at once.
+5. Confirm that it is back. This prints `gate` when it is required:
 
    ```sh
    gh api "repos/{owner}/{repo}/rules/branches/<base-branch>" \

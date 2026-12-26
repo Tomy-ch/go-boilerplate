@@ -30,8 +30,8 @@ base branch.
 | Ruleset | Targets | Protection |
 | --- | --- | --- |
 | `work-branches` | `feature/**/*`, `fix/**/*` | Blocks force-push. Ordinary pushes and branch cleanup are allowed. |
-| `release-branches` | `release/**/*`, `hotfix/**/*` | Review requirements and `ci-gate`. |
-| `environment-branches` | `develop`, `staging`, `production` | Review requirements and `ci-gate`, which also checks both promotion scans. |
+| `release-branches` | `release/**/*`, `hotfix/**/*` | Review requirements and `gate`. |
+| `environment-branches` | `develop`, `staging`, `production` | Review requirements and `gate`, which also checks both promotion scans. |
 
 The release and environment rulesets declare the following rules.
 
@@ -42,7 +42,7 @@ The release and environment rulesets declare the following rules.
 | `pull_request` | Changes reach a targeted branch only through a pull request: one approving review, approvals dismissed on push, re-approval required after the last push, every review thread resolved, code-owner review, and merge restricted to merge commit or squash (rebase merge excluded). |
 | `copilot_code_review` | Copilot reviews each pull request automatically, on every push and on drafts as well. |
 | `code_quality` | GitHub's code quality rule blocks at `errors` severity. |
-| `required_status_checks` | The `ci-gate` job must report success before merging. |
+| `required_status_checks` | The `gate` job must report success before merging. |
 
 ### Applying `pull_request` to a single-maintainer repository
 
@@ -58,7 +58,7 @@ The apply target leaves rulesets with other names in place, including the old
 `branch-protection` ruleset. GitHub combines overlapping rulesets, so an active legacy
 ruleset would still require the old check names.
 
-1. Verify that the migration PR reports `ci-gate` on its current commit with the intended
+1. Verify that the migration PR reports `gate` on its current commit with the intended
    base branch and that the GitHub Code Quality integration reports results if required.
 2. Apply the new rulesets and inspect the effective protections for work, release, and
    environment branches.
@@ -70,7 +70,7 @@ describes which checks the gate accepts and how it handles skips.
 
 ## checks.json
 
-The declaration of when each pull request check starts. `ci-gate` reads it to decide which checks
+The declaration of when each pull request check starts. `gate` reads it to decide which checks
 to wait for, and `make pr-checks-apply` generates the triggers of the workflows from it. Unlike the
 other two files, it is checked against what it describes: `make pr-checks-check` compares it with
 the workflows.

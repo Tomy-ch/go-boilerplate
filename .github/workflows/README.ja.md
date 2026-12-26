@@ -431,7 +431,7 @@ CI Gate が待つのは `paths` に当たった検査だけです。`paths` が�
 検査を起動しません。[参照検査](doc-references.yaml) は別で、コード中の ADR 参照や参照先の
 削除・移動も検査します。Trivy と OSV の昇格スキャンは差分ではなく昇格先で起動します。
 
-必須の `ci-gate` ジョブは、[`.github/settings/checks.json`](../settings/checks.json) を PR が変更した
+必須の `gate` ジョブは、[`.github/settings/checks.json`](../settings/checks.json) を PR が変更した
 ファイルに当てはめ、起動すべき検査をすべて待ちます。使うのは、base の宣言と merge 後の木の宣言を
 合わせたものです。読むのは PR の head commit の `pull_request` 実行だけで、push・定期・手動実行は
 読みません。そのうち、この PR の番号と base を名前に持つ実行を数えます。名前を変えたファイルは、GitHub と同じく、元のパスと新しいパスの両方で照らします。

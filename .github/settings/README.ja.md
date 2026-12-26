@@ -27,8 +27,8 @@ JSON 配列の ruleset は PR のマージ先に適用されます。
 | Ruleset | 対象 | 保護 |
 | --- | --- | --- |
 | `work-branches` | `feature/**/*`、`fix/**/*` | 強制 push を拒否します。通常の push とブランチ削除は許可します。 |
-| `release-branches` | `release/**/*`、`hotfix/**/*` | レビュー要件と `ci-gate` を適用します。 |
-| `environment-branches` | `develop`、`staging`、`production` | レビュー要件と `ci-gate` を適用し、昇格時の2つのスキャンも確認します。 |
+| `release-branches` | `release/**/*`、`hotfix/**/*` | レビュー要件と `gate` を適用します。 |
+| `environment-branches` | `develop`、`staging`、`production` | レビュー要件と `gate` を適用し、昇格時の2つのスキャンも確認します。 |
 
 リリースと環境の ruleset は次のルールを宣言します。
 
@@ -39,7 +39,7 @@ JSON 配列の ruleset は PR のマージ先に適用されます。
 | `pull_request` | 対象ブランチへの変更は PR 経由に限る。承認 1 件、push 時に既存の承認を破棄、最終 push 後の再承認、全レビュースレッドの解決、CODEOWNERS レビュー、マージ方法は merge commit か squash に限定（rebase merge を除外）。 |
 | `copilot_code_review` | Copilot が各 PR を自動レビューする。push のたび、および draft に対しても実行する。 |
 | `code_quality` | GitHub の code quality ルールを `errors` 深刻度でブロックする。 |
-| `required_status_checks` | `ci-gate` の成功をマージの条件とする。 |
+| `required_status_checks` | `gate` の成功をマージの条件とする。 |
 
 ### 単独メンテナのリポジトリに `pull_request` を適用する場合
 
@@ -54,7 +54,7 @@ GitHub の案内は、ruleset に Code Quality の閾値を宣言する**前に*
 適用コマンドは、旧 `branch-protection` など別名の ruleset を残します。GitHub は同じ
 ブランチを対象とするルールを重ねるため、旧 ruleset が有効な間は旧チェック名も必須のままです。
 
-1. 移行 PR の現在のコミットと対象ブランチで `ci-gate` が報告され、必須にする場合は
+1. 移行 PR の現在のコミットと対象ブランチで `gate` が報告され、必須にする場合は
    GitHub Code Quality も結果を報告していることを確認します。
 2. 新 ruleset を適用し、作業・リリース・環境ブランチに効いている保護を確認します。
 3. 新ゲートの報告と保護の有効化を確認してから、旧 ruleset を無効にします。
@@ -64,7 +64,7 @@ GitHub の案内は、ruleset に Code Quality の閾値を宣言する**前に*
 
 ## checks.json
 
-pull request の各検査がいつ起動するかの宣言です。`ci-gate` はこれを読んで待つ検査を決め、`make pr-checks-apply` は
+pull request の各検査がいつ起動するかの宣言です。`gate` はこれを読んで待つ検査を決め、`make pr-checks-apply` は
 ここから各 workflow のトリガーを生成します。ほかの 2 つと違い、宣言した相手との照合があります。
 `make pr-checks-check` が各 workflow と比べます。キーの意味は
 [pull request の起動条件](../workflows/README.ja.md#pull-request-の起動条件)にあります。

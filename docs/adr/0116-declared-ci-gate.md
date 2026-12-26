@@ -13,7 +13,7 @@ accepted
 
 ## Context
 
-Branch protection requires one check, `ci-gate`, which reports for all the others. Most checks
+Branch protection requires one check, `gate`, which reports for all the others. Most checks
 start only when a pull request changes a path they read, so a check that did not start is
 usually correct.
 
@@ -24,7 +24,7 @@ reported as failed.
 ## Decision
 
 Declare when each check starts in `.github/settings/checks.json`. Generate `on.pull_request` of each
-workflow from it, and have `ci-gate` work out from the same declaration which checks to wait for.
+workflow from it, and have `gate` work out from the same declaration which checks to wait for.
 
 **Which checks are required.** The gate reads the merge commit. It takes the declaration of the
 base, adds the checks that the merged tree declares, and applies both to the changed files. When
@@ -82,7 +82,7 @@ starting any check that reads it.
   deleted.
 - GitHub evaluates `paths` against a limited number of changed files. A pull request above 3,000
   files can be left with checks that never start, and the gate fails it. Such a pull request is
-  split. Only when it cannot be split does an administrator lift the `ci-gate` requirement to merge
+  split. Only when it cannot be split does an administrator lift the `gate` requirement to merge
   it, because every other pull request can merge without the gate until the requirement is restored.
 - The gate reports the first failure it sees. A check that fails later shows only in its own result.
 - The Actions list shows the pull request number and the base instead of the pull request title.
@@ -95,7 +95,7 @@ starting any check that reads it.
   but nothing requires that run.
 - **A pull request that changes the gate.** The workflow and its code come from the pull request.
 - **A removal that reached a release branch without the gate.** A direct push, or a merge made
-  while the `ci-gate` requirement was lifted, is not stopped at the promotion either. The warning
+  while the `gate` requirement was lifted, is not stopped at the promotion either. The warning
   still names the check.
 - **The moments after a base change.** A gate already running can pass before GitHub lists the
   change. The gate started by the change decides again and normally cancels the earlier one. A run
