@@ -28,7 +28,7 @@ func newOutboxRelayCommand() *cobra.Command {
 	// （internal/cli/outbox/README.md の --channel を参照）。
 	cmd.Flags().StringVar(&channel, "channel", "", "担当する配送チャネル（http / realtime）")
 	_ = cmd.MarkFlagRequired("channel")
-	cmd.AddCommand(newOutboxReplayCommand())
+	cmd.AddCommand(newOutboxReplayCommand(di.RunOutboxReplay))
 	return cmd
 }
 
@@ -55,16 +55,21 @@ func outboxRelayRun(channel string) error {
 }
 
 // newOutboxReplayCommand は、dead 行を pending へ戻す replay サブコマンドを生成します。
-func newOutboxReplayCommand() *cobra.Command {
+func newOutboxReplayCommand(replay outboxcli.ReplayFunc) *cobra.Command {
 	var messageID string
 
 	cmd := &cobra.Command{
 		Use:   "replay",
 		Short: "dead 状態の outbox 行を pending へ戻します。",
 		Long: "replay コマンドは、dead 状態の outbox 行を pending へ戻し再 publish 対象に復帰させます。\n" +
-			"--message-id 指定時は当該行のみ、未指定なら全 dead 行が対象です。",
+			"--message-id 指定時は当該行のみ、未指定なら全 dead 行が対象です。空の値と位置引数は受け付けません。",
+		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			count, err := outboxcli.RunReplayWith(cmd.Context(), messageID, di.RunOutboxReplay)
+			var rawMessageID *string
+			if cmd.Flags().Changed("message-id") {
+				rawMessageID = &messageID
+			}
+			count, err := outboxcli.RunReplayWith(cmd.Context(), rawMessageID, replay)
 			if err != nil {
 				return err
 			}
