@@ -19,6 +19,8 @@ on:
       - 'cmd/dump_schema.go'
       - 'cmd/merge_dml.go'
       - 'cmd/migrate.go'
+      - 'go.mod'
+      - 'go.sum'
       - 'internal/cli/migrate/**'
       - 'embed.go'
       - 'docker/schemacrawler/**'
@@ -214,19 +216,18 @@ jobs:
           set -euo pipefail
           base_sha="${BASE_SHA-}"
           head_sha="${HEAD_SHA-}"
-          # Warn on a diff failure: with the empty list it falls back to, the report below blames a
-          # cause outside this PR.
           # Three dots, so that what the base gained since the branch was cut is not counted.
           if ! changed="$(git diff --name-only "${base_sha}...${head_sha}")"; then
             echo "::warning::failed to diff ${base_sha}...${head_sha}; cause classification skipped"
-            changed=""
+            echo "undetermined=true" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
           if grep -E '^(database|docker/database)/.*\.sql$' <<< "$changed" | grep -vE '^database/gen/' > /dev/null; then
             echo "source_modified=true" >> "$GITHUB_OUTPUT"
           else
             echo "source_modified=false" >> "$GITHUB_OUTPUT"
           fi
-          if grep -qE '^(docker/schemacrawler/|\.github/actions/setup-(mise|postgres)/|\.github/workflows/gen-db-artifacts-check\.yaml$|env/\.env(\.ci)?$|\.makefiles/|makefile$|sqlc\.yaml$|mise(\.tool)?\.toml$|embed\.go$|cmd/(dump_schema|merge_dml|migrate)\.go$|internal/cli/(dumpschema|mergedml|migrate)/)' <<< "$changed"; then
+          if grep -qE '^(docker/schemacrawler/|\.github/actions/setup-(mise|postgres)/|\.github/workflows/gen-db-artifacts-check\.yaml$|env/\.env(\.ci)?$|\.makefiles/.*\.mk$|makefile$|go\.(mod|sum)$|sqlc\.yaml$|mise(\.tool)?\.toml$|embed\.go$|cmd/(dump_schema|merge_dml|migrate)\.go$|internal/cli/(dumpschema|mergedml|migrate)/)' <<< "$changed"; then
             echo "generator_modified=true" >> "$GITHUB_OUTPUT"
           else
             echo "generator_modified=false" >> "$GITHUB_OUTPUT"
@@ -242,6 +243,7 @@ jobs:
         shell: bash
         env:
           HAS_DIFF: ${{ steps.gen_diff.outputs.has_diff }}
+          UNDETERMINED: ${{ steps.source_mod.outputs.undetermined }}
           SOURCE_MODIFIED: ${{ steps.source_mod.outputs.source_modified }}
           GENERATOR_MODIFIED: ${{ steps.source_mod.outputs.generator_modified }}
           ARTIFACT_MODIFIED: ${{ steps.source_mod.outputs.artifact_modified }}
@@ -255,7 +257,10 @@ jobs:
           fi
           # Disable SC2016: `make ...` in the notification message is shown literally (must not expand)
           # shellcheck disable=SC2016
-          if [ "${SOURCE_MODIFIED-}" = "true" ]; then
+          if [ "${UNDETERMINED-}" = "true" ]; then
+            echo "title=## 🧾 Differences in database output have been detected" >> "$GITHUB_OUTPUT"
+            printf '%s\n' "The committed DB output does not match what the generator produces. What this PR changed could not be read, so the cause is unknown. Run \`make gen-query\` locally and commit the changes." > "$out"
+          elif [ "${SOURCE_MODIFIED-}" = "true" ]; then
             echo "title=## 🧾 Differences in database output have been detected" >> "$GITHUB_OUTPUT"
             printf '%s\n' "This PR changes the SQL source, but the committed output does not match it. Run \`make gen-query\` locally and commit the changes. If only \`docs/db-schema/\` is listed below, \`make gen-db-schema\` is enough." > "$out"
           elif [ "${GENERATOR_MODIFIED-}" = "true" ]; then
