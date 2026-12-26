@@ -212,6 +212,7 @@ func inspectRuns(runs []workflowRun, total int) error {
 	seen := map[int64]bool{}
 	for _, run := range runs {
 		if run.ID == 0 || run.Event != pullRequestEvent || run.Path == "" || run.Status == "" || run.Attempt == 0 || run.Number == 0 ||
+			run.PullRequests == nil ||
 			run.CreatedAt.IsZero() {
 			return xerrors.Wrap(errRunList, fmt.Sprintf("実行 %d の値が欠けています", run.ID))
 		}

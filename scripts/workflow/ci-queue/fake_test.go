@@ -147,7 +147,7 @@ func page(total int, runs ...workflowRun) []byte {
 func checkRun(id int64, name, outcome string) workflowRun {
 	run := workflowRun{
 		ID: id, Event: pullRequestEvent, Path: ".github/workflows/" + name + ".yaml", Title: "pr=7 base=main action=opened",
-		Status: outcome, Number: int(id), Attempt: 1, CreatedAt: started.Add(time.Duration(id) * time.Minute),
+		Status: outcome, Number: int(id), Attempt: 1, PullRequests: []linkedPullRequest{}, CreatedAt: started.Add(time.Duration(id) * time.Minute),
 	}
 	if outcome != "queued" && outcome != statusInProgress {
 		run.Status, run.Conclusion = statusCompleted, outcome

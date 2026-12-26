@@ -621,6 +621,15 @@ func Test_inspectRuns(t *testing.T) {
 
 			require.ErrorIs(t, inspectRuns([]workflowRun{run}, 1), errRunList)
 		})
+
+		t.Run("つながる pull request の列が無ければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			run := checkRun(1, "a", "queued")
+			run.PullRequests = nil
+
+			require.ErrorIs(t, inspectRuns([]workflowRun{run}, 1), errRunList)
+		})
 	})
 }
 
@@ -662,6 +671,7 @@ func Test_github_waiting(t *testing.T) {
 
 			require.NoError(t, err)
 			assert.Equal(t, 1111, got)
+			assert.Len(t, gh.calls, len(totals))
 		})
 	})
 
