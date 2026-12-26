@@ -9,14 +9,12 @@ import (
 	"io/fs"
 	"os"
 	"path"
-	"reflect"
 	"slices"
 	"strings"
 
 	"go-boilerplate/pkg/xerrors"
 	"go-boilerplate/scripts/setup/lib/cliargs"
 	"go-boilerplate/scripts/setup/lib/gitcommit"
-	"go-boilerplate/scripts/setup/lib/validate"
 )
 
 const (
@@ -62,10 +60,6 @@ func newTool(getenv func(name string) string) cliargs.Tool {
 		want := identity{module: getenv("MODULE"), repository: getenv("REPOSITORY"), app: getenv("APP_NAME")}
 		if slices.Contains([]string{want.module, want.repository, want.app}, "") {
 			return xerrors.Wrap(errNoEnv, "MODULE、REPOSITORY、APP_NAME")
-		}
-
-		if err := validate.Repository(want.repository); err != nil {
-			return err
 		}
 
 		failures, err := check(context.Background(), root, want)
@@ -163,7 +157,7 @@ func (c *checker) checkMockProvider() {
 	api, client := c.want.module+"-api", c.want.module+"-client"
 
 	for _, claim := range claims {
-		if !reflect.DeepEqual(claim["aud"], []any{api, client}) {
+		if aud, ok := claim["aud"].([]any); !ok || !slices.Equal(aud, []any{api, client}) {
 			c.failures = append(c.failures, fmt.Sprintf("mock provider aud: want [%s %s], got %v", api, client, claim["aud"]))
 		}
 
@@ -184,9 +178,11 @@ func (c *checker) checkSonar() {
 		return
 	}
 
-	owner, name, _ := strings.Cut(c.want.repository, "/")
+	key := strings.Replace(c.want.repository, "/", "_", 1)
+	owner, _, _ := strings.Cut(c.want.repository, "/")
+	name := strings.TrimPrefix(c.want.repository, owner+"/")
 
-	c.expect(sonarProperties, "sonar.projectKey", owner+"_"+name, values("sonar.projectKey="))
+	c.expect(sonarProperties, "sonar.projectKey", key, values("sonar.projectKey="))
 	c.expect(sonarProperties, "sonar.organization", strings.ToLower(owner), values("sonar.organization="))
 	c.expect(sonarProperties, "sonar.projectName", name, values("sonar.projectName="))
 }

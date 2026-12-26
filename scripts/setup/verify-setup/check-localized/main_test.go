@@ -9,7 +9,6 @@ import (
 	"testing"
 
 	"go-boilerplate/scripts/setup/lib/cliargs"
-	"go-boilerplate/scripts/setup/lib/validate"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -168,13 +167,6 @@ func Test_newTool(t *testing.T) {
 			require.ErrorIs(t, err, errNoEnv)
 		})
 
-		t.Run("リポジトリの参照の形が違えば拒む", func(t *testing.T) {
-			t.Parallel()
-
-			err := newTool(func(string) string { return module })(t.TempDir(), nil, io.Discard, io.Discard)
-			require.ErrorIs(t, err, validate.ErrRepository)
-		})
-
 		t.Run("引数を拒む", func(t *testing.T) {
 			t.Parallel()
 
@@ -321,6 +313,18 @@ func Test_checker_checkMockProvider(t *testing.T) {
 			t.Parallel()
 
 			rejects(t, mockConfig, mockProvider(`{"claims":{"aud":["`+client+`"],"azp":"`+client+`"}}`), "mock provider aud")
+		})
+
+		t.Run("発行者の aud が並びでなければ拒む", func(t *testing.T) {
+			t.Parallel()
+
+			rejects(t, mockConfig, mockProvider(`{"claims":{"aud":"`+api+`","azp":"`+client+`"}}`), "mock provider aud")
+		})
+
+		t.Run("発行者の aud の要素が並びなら拒む", func(t *testing.T) {
+			t.Parallel()
+
+			rejects(t, mockConfig, mockProvider(`{"claims":{"aud":[["`+api+`"],"`+client+`"],"azp":"`+client+`"}}`), "mock provider aud")
 		})
 
 		t.Run("発行者の azp の違いを示して拒む", func(t *testing.T) {
