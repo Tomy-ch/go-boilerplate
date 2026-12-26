@@ -74,7 +74,7 @@ func Test_run(t *testing.T) {
 			tree["docs/rules.md"] = knownADR + " を見る\n"
 			root := writeTree(t, tree)
 			require.NoError(t, run([]string{"-write"}, root))
-			content, err := os.ReadFile(filepath.Join(root, "docs/rules.md"))
+			content, err := os.ReadFile(filepath.Join(root, "docs/rules.md")) //nolint:gosec // テスト内で組み立てた一時パス
 			require.NoError(t, err)
 			assert.Equal(t, knownADR+" ("+knownSlug+") を見る\n", string(content))
 		})
@@ -158,7 +158,7 @@ func Test_inspect(t *testing.T) {
 			findings, err := inspect(root, files, false)
 			require.NoError(t, err)
 			assert.Empty(t, findings)
-			content, err := os.ReadFile(filepath.Join(root, "docs/rules.md"))
+			content, err := os.ReadFile(filepath.Join(root, "docs/rules.md")) //nolint:gosec // テスト内で組み立てた一時パス
 			require.NoError(t, err)
 			assert.Equal(t, knownADR, string(content))
 		})
@@ -229,7 +229,7 @@ func Test_overwrite(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "a.sh")
 			require.NoError(t, os.WriteFile(path, []byte("old"), 0o700))
 			require.NoError(t, overwrite(path, "new"))
-			content, err := os.ReadFile(path)
+			content, err := os.ReadFile(path) //nolint:gosec // テスト内で組み立てた一時パス
 			require.NoError(t, err)
 			info, err := os.Stat(path)
 			require.NoError(t, err)

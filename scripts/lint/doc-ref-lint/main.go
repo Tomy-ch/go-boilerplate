@@ -109,7 +109,7 @@ func inspect(root string, files []string, write bool) ([]finding, error) {
 			continue
 		}
 
-		content, err := os.ReadFile(filepath.Join(root, file))
+		content, err := os.ReadFile(filepath.Join(root, file)) //nolint:gosec // 走査で見つけたリポジトリ内のファイルだけを読む
 		if err != nil {
 			return nil, xerrors.Wrap(err, "failed to read file")
 		}

@@ -6,6 +6,12 @@ import (
 	"unicode"
 )
 
+const (
+	sideNone replaceSide = iota
+	sideUpstream
+	sideEscrow
+)
+
 var (
 	blockBegin   = markerPattern("begin")
 	blockEnd     = markerPattern("end")
@@ -19,19 +25,13 @@ var (
 
 type replaceSide int
 
-const (
-	sideNone replaceSide = iota
-	sideUpstream
-	sideEscrow
-)
-
-func markerPattern(suffix string) *regexp.Regexp {
-	return regexp.MustCompile(`(?://|#|%%|<!--)[\s\p{Z}]*(?:boilerplate-only|sample-api):` + suffix + `\b`)
-}
-
 type markerStripper struct {
 	depth int
 	side  replaceSide
+}
+
+func markerPattern(suffix string) *regexp.Regexp {
+	return regexp.MustCompile(`(?://|#|%%|<!--)[\s\p{Z}]*(?:boilerplate-only|sample-api):` + suffix + `\b`)
 }
 
 func survivingText(content string) string {

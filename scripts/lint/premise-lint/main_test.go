@@ -20,9 +20,9 @@ var errWrite = xerrors.New("write failed")
 
 type failingWriter struct{}
 
-func (failingWriter) Write([]byte) (int, error) { return 0, errWrite }
-
 type unreadableFS struct{ fstest.MapFS }
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errWrite }
 
 func (unreadableFS) ReadFile(string) ([]byte, error) { return nil, fs.ErrPermission }
 

@@ -19,9 +19,9 @@ var errWrite = xerrors.New("write failed")
 
 type failingWriter struct{}
 
-func (failingWriter) Write([]byte) (int, error) { return 0, errWrite }
-
 type fixture struct{ dir string }
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errWrite }
 
 func (f fixture) Output(ctx context.Context, _ string, _ []string, name string, args []string) ([]byte, error) {
 	env := []string{

@@ -37,9 +37,9 @@ type finding struct {
 	message string
 }
 
-func (f finding) String() string { return f.file + ": " + f.message }
-
 type adrIndex map[string]string
+
+func (f finding) String() string { return f.file + ": " + f.message }
 
 func newADRIndex(files []string) adrIndex {
 	index := adrIndex{}
