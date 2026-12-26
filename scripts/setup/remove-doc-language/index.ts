@@ -140,7 +140,7 @@ function removeDeclaredPaths(dryRun: boolean): string[] {
  *
  * @remarks
  * ベースラインはマーカー行の分布の固定値で、減っても落ちるため、この撤去の後に引き直さないと
- * `scripts/marker-baseline/rules.test.ts` が鳴り続けます。
+ * `scripts/lint/marker-baseline/` の照合が鳴り続けます。
  * 呼ぶ順序の制約は `run` の呼び出し箇所に書いてあります。
  */
 function rewriteMarkerBaseline(): string[] {

@@ -71,6 +71,7 @@ docs/portal/index.html
 /graphify-share
 /load-band
 /make-help
+/marker-baseline
 /markdown-format-needed
 /migration-lint
 /pin-actions
@@ -85,6 +86,12 @@ docs/portal/index.html
 /realtime-reset
 /realtime-smoke
 /release
+/remove-boilerplate-identity
+/replace-app-metadata
+/replace-codeowners
+/replace-license-copyright
+/replace-module
+/replace-repository-reference
 /repo-setup
 /required-check-lint
 /semver
@@ -92,4 +99,5 @@ docs/portal/index.html
 /stamp-openapi-version
 /sync-versions
 /tool-cooldown
+/verify-setup
 /withdrawal-archive-journey

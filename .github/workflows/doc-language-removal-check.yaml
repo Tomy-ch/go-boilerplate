@@ -23,9 +23,8 @@ on:
       - production
     paths:
       - '.github/workflows/doc-language-removal-check.yaml'
-      - 'scripts/setup/remove-doc-language/**'
+      - 'scripts/setup/**'
       - 'scripts/lint/**'
-      - 'scripts/setup/lib/**'
       - 'scripts/package.json'
       - 'scripts/pnpm-lock.yaml'
       - '.makefiles/**'
@@ -43,9 +42,8 @@ on:
       - 'mise.toml'
       - 'mise.tool.toml'
       - '.github/workflows/doc-language-removal-check.yaml'
-      - 'scripts/setup/remove-doc-language/**'
+      - 'scripts/setup/**'
       - 'scripts/lint/**'
-      - 'scripts/setup/lib/**'
       - 'scripts/package.json'
       - 'scripts/pnpm-lock.yaml'
       - '.makefiles/**'
@@ -306,7 +304,10 @@ jobs:
           go run ./scripts/lint/skill-lint
           go run ./scripts/lint/doc-ref-lint
           go run ./scripts/lint/premise-lint # boilerplate-only:line
-          go test ./scripts/lint/...
+          go test ./scripts/lint/... ./scripts/setup/...
+          if git cat-file -e "${GITHUB_SHA}:scripts/setup/remove-boilerplate-identity" 2>/dev/null; then
+            make setup-remove-boilerplate-identity DRY_RUN=1
+          fi
           pnpm --dir scripts run typecheck
           pnpm --dir scripts test
           REQUIRE_NODE=1 go test ./scripts/docs/portal/
@@ -336,15 +337,16 @@ jobs:
       # baseline away. Every step above starts from a tree that has it. Skipped where the identity
       # removal has already run.
       - name: Both languages also resolve after the identity removal
-        if: matrix.lang == 'both' && hashFiles('scripts/setup/remove-boilerplate-identity/index.ts') != ''
+        if: matrix.lang == 'both' && hashFiles('scripts/setup/remove-boilerplate-identity/main.go') != ''
         run: |
           set -euo pipefail
           git switch --quiet --detach "${GITHUB_SHA}"
-          pnpm --dir scripts run tsx scripts/setup/remove-boilerplate-identity
+          make setup-remove-boilerplate-identity
           git add -A
           git commit --quiet -m 'identity removed'
           make setup-remove-doc-language LANG_CHOICE=both
-          for gone in scripts/setup/remove-doc-language scripts/marker-baseline; do
+          go vet ./scripts/...
+          for gone in scripts/setup/remove-doc-language scripts/lint/marker-baseline; do
             if [ -e "${gone}" ]; then
               echo "::error::${gone} exists after both removals"
               exit 1

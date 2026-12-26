@@ -48,7 +48,7 @@ function writeSnapshot(): void {
  *
  * @remarks
  * ベースラインはマーカー行の分布の固定値で、減っても落ちるため、この撤去の後に引き直さないと
- * `scripts/marker-baseline/rules.test.ts` が鳴り続けます。
+ * `scripts/lint/marker-baseline/` の照合が鳴り続けます。
  *
  * マーカー除去とファイル削除の後に呼びます。この後に走る再生成・整形はマーカー行を動かしません。
  */
