@@ -91,7 +91,7 @@ Node の設定とパッケージ横断のゲートは直下に置く。
 - 入口はいずれも `node_modules/.bin` ではなく `pnpm --dir scripts <script>` で起動する。
   `pnpm-workspace.yaml` の `verifyDepsBeforeRun` は pnpm を通った実行しか検査しないため。
   `tsx` の入口は先にリポジトリルートへ戻る。スクリプトはそこを基点に相対パスを解決する
-- 判定ロジックは CLI の入口から切り離して `scripts/lib/**` に置く。
+- 判定ロジックは CLI の入口から切り離し、それぞれの入口の隣（`scripts/<tool>/*.ts`）に置く。
   これらの一部はゲートであり、検査をやめたときエラーではなく「違反なし」を報告する向きに
   倒れる。`make scripts-test` / `make scripts-typecheck` が、その沈黙を合格と取り違えないための
   歯止めで、CI では `scripts-check.yaml` が回す
