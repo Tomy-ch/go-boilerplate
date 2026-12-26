@@ -150,10 +150,10 @@ Provides migration, seed insertion, DML merge, schema generation, DB initializat
 | Command | Description | Notes |
 | --- | --- | --- |
 | `make new-migrate-<name>` | Generates a new migration file. | Creates numbered `.up.sql` / `.down.sql` under `database/migrations`. |
-| `make check-migration-up-version` | Checks duplicate versions in `up` migrations. | Runs `scripts/migration-lint`; the numbering rules live there with tests, not in a shell snippet. |
-| `make check-migration-down-version` | Checks duplicate versions in `down` migrations. | Runs `scripts/migration-lint`. |
-| `make check-migration-up-gap` | Checks sequence gaps in `up` migrations. | Runs `scripts/migration-lint`. Passes when there are no migrations at all, so an empty migration set does not trip the gate. |
-| `make check-migration-down-gap` | Checks sequence gaps in `down` migrations. | Runs `scripts/migration-lint`. |
+| `make check-migration-up-version` | Checks duplicate versions in `up` migrations. | Runs `scripts/lint/migration-lint`; the numbering rules live there with tests, not in a shell snippet. |
+| `make check-migration-down-version` | Checks duplicate versions in `down` migrations. | Runs `scripts/lint/migration-lint`. |
+| `make check-migration-up-gap` | Checks sequence gaps in `up` migrations. | Runs `scripts/lint/migration-lint`. Passes when there are no migrations at all, so an empty migration set does not trip the gate. |
+| `make check-migration-down-gap` | Checks sequence gaps in `down` migrations. | Runs `scripts/lint/migration-lint`. |
 | `make db-migrate-up DB=<database>` | Applies all migrations to the specified DB up to the latest. | Example: `make db-migrate-up DB=local` |
 | `make db-migrate-up-<steps> DB=<database>` | Applies the given number of migrations relative to the current position. | Example: `make db-migrate-up-2 DB=local` |
 | `make db-migrate-down DB=<database>` | Downgrades all migrations to the initial state. | None |
@@ -354,7 +354,7 @@ overridden by `.gobp-db-slot` when a DB slot is held (see `internal/cli/dbslot/R
 | --- | --- | --- |
 | `make docker-lint` | Lints `docker/*/Dockerfile` with hadolint. | Invokes `make docker-lint-ci` inside the `go_tool_runner` container. |
 | `make docker-lint-ci` | Runs `hadolint docker/*/Dockerfile` directly. | CI target. Ignored rules are in `.hadolint.yaml`. |
-| `make compose-lint` | Checks the compose service declarations against the rules in [`scripts/compose-lint`](../scripts/lint/README.md) — currently that every `APP_SERVICES` member declares a `healthcheck`. | Runs on the host (`go run`), like `migration-lint`, because the decision is our own tool rather than an installed linter. Also runs in CI (`compose-lint.yaml`). |
+| `make compose-lint` | Checks the compose service declarations against the rules in [`scripts/lint/compose-lint`](../scripts/lint/README.md) — currently that every `APP_SERVICES` member declares a `healthcheck`. | Runs on the host (`go run`), like `migration-lint`, because the decision is our own tool rather than an installed linter. Also runs in CI (`compose-lint.yaml`). |
 | `make pin-images-resolve` | Resolves every registry reference — `FROM`, `docker-compose*.yaml` `image:`, and a workflow's `uses: docker://` and `services.*.image` — to its current digest and updates the `docker/images-pin.toml` lockfile. | Quarantines digests younger than `PIN_IMAGES_MIN_AGE_DAYS` (default 14; 0 disables). `PIN_IMAGES_ONLY` limits resolution to comma-separated `image:tag` keys and retains other existing pins; apply uses the same selection. `PIN_IMAGES_EXPECT` requires exact digests for every selected key. `PIN_IMAGES_ALLOW_FRESH` accepts comma-separated exact `image:tag=sha256:<64-hex>` exceptions. Needs registry access (`docker`). |
 | `make pin-images-apply` | Pins those same four reference forms to `image:tag@sha256:...` from the lockfile (quarantined images stay tag-only). | None |
 | `make pin-images-check` | Verifies those same four reference forms are pinned per the lockfile (no write). An `image:` built from a `${{ }}` expression is not a fixable reference and is skipped. | CI gate. |

@@ -7,7 +7,7 @@ on:
       - 'docker-compose*.yaml'
       - '.makefiles/docker/compose.mk'
       - '.makefiles/docker/lint.mk'
-      - 'scripts/compose-lint/**'
+      - 'scripts/lint/compose-lint/**'
       - '.github/workflows/compose-lint.yaml'
   workflow_dispatch:
 

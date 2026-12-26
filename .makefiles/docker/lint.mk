@@ -10,9 +10,9 @@ docker-lint:
 	@docker compose run --rm go_tool_runner make docker-lint-ci
 
 # hadolint と違い判定が自前ツールなので、ツールランナーを経由せずホストで実行する
-# （scripts/migration-lint と同じ扱い）。何を検査するかは scripts/compose-lint が持つ。
+# （scripts/lint/migration-lint と同じ扱い）。何を検査するかは scripts/lint/compose-lint が持つ。
 compose-lint:
-	@go run ./scripts/compose-lint
+	@go run ./scripts/lint/compose-lint
 
 # -----CI内で実行するコマンド群-----
 docker-lint-ci:

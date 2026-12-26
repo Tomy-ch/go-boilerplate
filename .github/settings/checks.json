@@ -128,7 +128,7 @@
         "docker-compose*.yaml",
         ".makefiles/docker/compose.mk",
         ".makefiles/docker/lint.mk",
-        "scripts/compose-lint/**",
+        "scripts/lint/compose-lint/**",
         ".github/workflows/compose-lint.yaml"
       ]
     },
@@ -458,7 +458,7 @@
       "workflow": "migration-check.yaml",
       "paths": [
         "database/migrations/**",
-        "scripts/migration-lint/**",
+        "scripts/lint/migration-lint/**",
         "go.mod",
         "go.sum",
         "pkg/xerrors/**",

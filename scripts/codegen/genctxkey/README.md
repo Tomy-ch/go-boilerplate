@@ -28,7 +28,7 @@ This tool automatically generates helper functions to solve these problems.
 ```go
 package ctxhelper
 
-//go:generate go run ../../../scripts/genctxkey --name ErrorHandled --type bool --out .
+//go:generate go run ../../../scripts/codegen/genctxkey --name ErrorHandled --type bool --out .
 ```
 
 ### 2. Generate code
