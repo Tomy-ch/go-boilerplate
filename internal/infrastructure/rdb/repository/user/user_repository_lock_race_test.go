@@ -74,6 +74,30 @@ func runWhileHolderLocks(
 ) (error, error) {
 	t.Helper()
 
+	var locked *user.User
+	return runWhileHolderHolds(ctx, t, testDB,
+		func(txCtx context.Context) error {
+			var err error
+			locked, err = lockRepo.LockByID(txCtx, id)
+			return err
+		},
+		func(txCtx context.Context) error { return write(txCtx, locked) },
+		waiter,
+	)
+}
+
+// runWhileHolderHolds は、先行役が hold で取ったロックを waiter が待つのを確かめてから、
+// 先行役に write を実行させて確定し、それぞれの tx の結果を返します。
+func runWhileHolderHolds(
+	ctx context.Context,
+	t *testing.T,
+	testDB driver.DatabaseDriver,
+	hold func(txCtx context.Context) error,
+	write func(txCtx context.Context) error,
+	waiter func(txCtx context.Context) error,
+) (error, error) {
+	t.Helper()
+
 	newTxManager := func() tx.Manager {
 		return driver.NewTransactionManager(
 			testDB,
@@ -104,15 +128,14 @@ func runWhileHolderLocks(
 	}()
 
 	holderErr := holderTx.Do(ctx, func(txCtx context.Context) error {
-		locked, err := lockRepo.LockByID(txCtx, id)
-		if err != nil {
+		if err := hold(txCtx); err != nil {
 			return err
 		}
 		signalLockHeld()
-		if err = testkit.WaitUntilBlocked(txCtx, driver.New(txCtx, testDB), waiterPID, waiterEnd); err != nil {
+		if err := testkit.WaitUntilBlocked(txCtx, driver.New(txCtx, testDB), waiterPID, waiterEnd); err != nil {
 			return err
 		}
-		return write(txCtx, locked)
+		return write(txCtx)
 	})
 	signalLockHeld()
 	<-waiterEnd
@@ -283,4 +306,62 @@ func Test_lockByIDSerializesConcurrentUserWrites(t *testing.T) {
 			require.ErrorIs(t, updateErr, apperror.ErrNotFound)
 		})
 	})
+}
+
+func Test_purgeByIDsLocksCartsInIDOrder(t *testing.T) {
+	t.Parallel()
+
+	testDB := testkit.NewTestDB(t)
+	repo := &repository{tracer: observability.NewMockInfraLayerTracer(t), db: testDB}
+
+	ctx, cancel := context.WithTimeout(context.Background(), raceTestTimeout)
+	defer cancel()
+	testkit.HoldSuiteSerialization(t, testDB)
+	db := driver.New(ctx, testDB)
+
+	const (
+		smallerCartID = "eeeeeeee-4444-4000-8000-0000000000f1"
+		largerCartID  = "eeeeeeee-4444-4000-8000-0000000000f2"
+	)
+	firstID := createRaceUser(ctx, t, testDB, repo, "race-purge-user-1", "race.purge1@example.com")
+	secondID := createRaceUser(ctx, t, testDB, repo, "race-purge-user-2", "race.purge2@example.com")
+	ids := []uuid.UUID{firstID, secondID}
+	t.Cleanup(func() {
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.WithoutCancel(ctx), raceTestTimeout)
+		defer cleanupCancel()
+		_, err := driver.New(cleanupCtx, testDB).Exec(cleanupCtx, "DELETE FROM carts WHERE user_id = ANY($1)", ids)
+		require.NoError(t, err)
+	})
+	_, err := db.Exec(ctx, "UPDATE users SET deleted_at = NOW() WHERE id = ANY($1)", ids)
+	require.NoError(t, err)
+	// 挿入順と ID の順を逆にし、並べ替えずに読むと大きい ID から先にロックされるようにする。
+	_, err = db.Exec(ctx,
+		"INSERT INTO carts (id, user_id, expires_at) VALUES "+
+			"($1, $2, NOW() + INTERVAL '30 days'), ($3, $4, NOW() + INTERVAL '30 days')",
+		largerCartID, firstID, smallerCartID, secondID,
+	)
+	require.NoError(t, err)
+
+	lockCart := func(txCtx context.Context, query, cartID string) error {
+		var locked uuid.UUID
+		return driver.New(txCtx, testDB).QueryRow(txCtx, query, cartID).Scan(&locked)
+	}
+	var purged int64
+	holderErr, purgeErr := runWhileHolderHolds(ctx, t, testDB,
+		func(txCtx context.Context) error {
+			return lockCart(txCtx, "SELECT id FROM carts WHERE id = $1 FOR UPDATE", smallerCartID)
+		},
+		func(txCtx context.Context) error {
+			return lockCart(txCtx, "SELECT id FROM carts WHERE id = $1 FOR UPDATE NOWAIT", largerCartID)
+		},
+		func(txCtx context.Context) error {
+			var purgeByIDsErr error
+			purged, purgeByIDsErr = repo.PurgeByIDs(txCtx, ids)
+			return purgeByIDsErr
+		},
+	)
+
+	require.NoError(t, holderErr, "小さい ID のカートを待つ間に、大きい ID のカートをロックしている")
+	require.NoError(t, purgeErr)
+	assert.Equal(t, int64(2), purged)
 }
