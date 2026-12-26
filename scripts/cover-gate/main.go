@@ -2,12 +2,9 @@
 //
 //	-profile:   `go test -coverprofile` が出力したプロファイル（既定 coverage.out）
 //	-threshold: 下回ってはならない総カバレッジのパーセント（既定 90）
-//	-warn:      下限割れを失敗させず警告に留める（scripts/ 配下の計測で使う）
-//	-github:    警告を GitHub Actions の ::warning:: アノテーションで出す
 //
-// 守る対象の違う 2 つの計測がこのツールを共有する。boilerplate 本体（internal / pkg）は
-// 下限割れを失敗にするが、scripts/ 配下の開発ツールは警告に留める。後者の劣化が前者の
-// ゲートを止めてしまうと、出荷物と無関係な理由でマージがブロックされるためである。
+// boilerplate 本体（internal / pkg）と scripts/ 配下の開発ツールが、別々のプロファイルと
+// しきい値でこのツールを共有する。どちらも下限割れは失敗になる。
 //
 // 総カバレッジは `go tool cover -func` の `total:` 行から取る。プロファイルの
 // 集計規則（-covermode ごとの重み付けなど）を写し取らずに済ませるためで、
@@ -56,8 +53,6 @@ func run(args []string, total func(profile string) (float64, error)) error {
 	fs := flag.NewFlagSet("cover-gate", flag.ContinueOnError)
 	profile := fs.String("profile", "coverage.out", "検査するカバレッジプロファイル")
 	threshold := fs.Int("threshold", defaultThreshold, "総カバレッジの下限（パーセント）")
-	warn := fs.Bool("warn", false, "下限を割っても失敗させず警告に留める")
-	github := fs.Bool("github", false, "GitHub Actions の ::warning:: アノテーションを出力する")
 
 	if err := fs.Parse(args); err != nil {
 		// ヘルプ要求は失敗ではないので 0 で終える。usage は flag が既に出力している。
@@ -78,20 +73,13 @@ func run(args []string, total func(profile string) (float64, error)) error {
 	}
 
 	message, ok := judge(value, *threshold)
-	if ok {
-		log.Print(message)
-
-		return nil
+	if !ok {
+		return xerrors.Wrap(errBelowThreshold, message)
 	}
 
-	// 下限割れを失敗にするか警告に留めるかの理由は package doc を参照。ここはフラグの指示に従う。
-	if *warn {
-		log.Print(annotate(message, *github))
+	log.Print(message)
 
-		return nil
-	}
-
-	return xerrors.Wrap(errBelowThreshold, message)
+	return nil
 }
 
 // coverTotal は、`go tool cover -func` を起動して総カバレッジを取り出します。
@@ -104,16 +92,6 @@ func coverTotal(profile string) (float64, error) {
 	}
 
 	return parseTotal(string(out))
-}
-
-// annotate は、GitHub Actions で読ませる場合に警告アノテーションの接頭辞を付けます。
-// 付けないときは元の文言をそのまま返します。
-func annotate(message string, github bool) string {
-	if !github {
-		return message
-	}
-
-	return "::warning::" + message
 }
 
 // parseTotal は、`go tool cover -func` の出力から総カバレッジのパーセント値を取り出します。

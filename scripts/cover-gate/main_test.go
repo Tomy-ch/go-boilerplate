@@ -1,8 +1,6 @@
 package main
 
 import (
-	"bytes"
-	"log"
 	"os"
 	"path/filepath"
 	"testing"
@@ -130,30 +128,6 @@ func Test_judge(t *testing.T) {
 	})
 }
 
-func Test_annotate(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("GitHub Actions では警告アノテーションとして出す", func(t *testing.T) {
-			t.Parallel()
-
-			got := annotate("❌ 総カバレッジ 46.9% がしきい値 70% を下回っています", true)
-
-			assert.Equal(t, "::warning::❌ 総カバレッジ 46.9% がしきい値 70% を下回っています", got)
-		})
-
-		t.Run("GitHub Actions でなければ文言をそのまま返す", func(t *testing.T) {
-			t.Parallel()
-
-			got := annotate("❌ 総カバレッジ 46.9% がしきい値 70% を下回っています", false)
-
-			assert.Equal(t, "❌ 総カバレッジ 46.9% がしきい値 70% を下回っています", got)
-		})
-	})
-}
-
 // stubTotal は、固定の総カバレッジを返す取得手段です。
 func stubTotal(value float64) func(string) (float64, error) {
 	return func(string) (float64, error) { return value, nil }
@@ -167,19 +141,6 @@ func writeProfile(t *testing.T) string {
 	require.NoError(t, os.WriteFile(path, []byte("mode: set\n"), 0o600))
 
 	return path
-}
-
-// captureLog は、標準ロガーの出力先をバッファへ差し替え、その内容を読む関数を返します。
-// 出力先はプロセス共通のため、使うテストは並列化できません。
-func captureLog(t *testing.T) func() string {
-	t.Helper()
-
-	var buf bytes.Buffer
-
-	log.SetOutput(&buf)
-	t.Cleanup(func() { log.SetOutput(os.Stderr) })
-
-	return buf.String
 }
 
 func Test_run(t *testing.T) {
@@ -196,36 +157,6 @@ func Test_run(t *testing.T) {
 			require.NoError(t, err)
 		})
 
-		//nolint:paralleltest // 標準ロガーの出力先を差し替えるため並列化できない
-		t.Run("警告モードは下限を割っても失敗させない", func(t *testing.T) {
-			logged := captureLog(t)
-
-			err := run([]string{"-profile", writeProfile(t), "-threshold", "90", "-warn"}, stubTotal(46.9))
-
-			require.NoError(t, err)
-			assert.NotContains(t, logged(), "::warning::")
-		})
-
-		//nolint:paralleltest // 標準ロガーの出力先を差し替えるため並列化できない
-		t.Run("github 指定の警告は ::warning:: アノテーションで出す", func(t *testing.T) {
-			logged := captureLog(t)
-
-			err := run([]string{"-profile", writeProfile(t), "-threshold", "90", "-warn", "-github"}, stubTotal(46.9))
-
-			require.NoError(t, err)
-			assert.Contains(t, logged(), "::warning::")
-		})
-
-		//nolint:paralleltest // 標準ロガーの出力先を差し替えるため並列化できない
-		t.Run("合格時は github 指定でもアノテーションを付けない", func(t *testing.T) {
-			logged := captureLog(t)
-
-			err := run([]string{"-profile", writeProfile(t), "-threshold", "90", "-warn", "-github"}, stubTotal(90))
-
-			require.NoError(t, err)
-			assert.NotContains(t, logged(), "::warning::")
-		})
-
 		t.Run("ヘルプ要求は失敗にしない", func(t *testing.T) {
 			t.Parallel()
 
@@ -236,7 +167,7 @@ func Test_run(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("警告モードでなければ下限割れを失敗にする", func(t *testing.T) {
+		t.Run("下限割れは失敗にする", func(t *testing.T) {
 			t.Parallel()
 
 			err := run([]string{"-profile", writeProfile(t), "-threshold", "90"}, stubTotal(89.9))
@@ -285,7 +216,7 @@ func Test_coverTotal(t *testing.T) {
 			// `go tool cover` はプロファイルが指すソースを実際に開くため、実在する
 			// パッケージの実在する範囲を指す必要がある。テストの cwd は自パッケージ。
 			path := filepath.Join(t.TempDir(), "coverage.out")
-			body := "mode: set\ngo-boilerplate/scripts/cover-gate/main.go:97.44,99.2 1 1\n"
+			body := "mode: set\ngo-boilerplate/scripts/cover-gate/main.go:42.13,48.2 1 1\n"
 			require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
 
 			got, err := coverTotal(path)

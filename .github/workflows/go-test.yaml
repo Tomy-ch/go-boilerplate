@@ -186,12 +186,18 @@ jobs:
           echo "exit_code=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
           exit 0
 
-      # Coverage here only warns; the shipped code keeps its hard gate below.
+      # Its own profile and threshold, apart from the shipped code's gate below.
       # Why: .makefiles/README.md, make cover-scripts.
-      - name: Report scripts tool coverage
+      - name: Scripts coverage gate
+        id: scripts-cover
+        shell: bash
         env:
           REQUIRE_SHELLCHECK: '1'
-        run: make cover-scripts
+        run: |
+          set +e
+          make cover-scripts 2>&1 | tee /tmp/go-cover-scripts.log
+          echo "exit_code=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
+          exit 0
 
       - name: Initialize Database Table
         run: go run ./cmd/ migrate-up --database "$DB"
@@ -250,10 +256,11 @@ jobs:
         id: comment
         if: always() && github.event_name == 'pull_request'
         shell: bash
-        # Read as variables rather than interpolated: these four values look safe today, but that is
+        # Read as variables rather than interpolated: these five values look safe today, but that is
         # a property of their producers, not of this step. README.md § Notes.
         env:
           SCRIPTS_CODE: ${{ steps.scripts-test.outputs.exit_code }}
+          SCRIPTS_COVER_CODE: ${{ steps.scripts-cover.outputs.exit_code }}
           COVER_CODE: ${{ steps.cover-test.outputs.exit_code }}
           GATE_CODE: ${{ steps.cover-gate.outputs.exit_code }}
           JOB_STATUS: ${{ job.status }}
@@ -263,10 +270,11 @@ jobs:
           # A step that never ran leaves its output empty, which arrives here as an unset variable
           # rather than an empty one, so every read carries the fallback.
           scripts_code="${SCRIPTS_CODE-}"
+          scripts_cover_code="${SCRIPTS_COVER_CODE-}"
           cover_code="${COVER_CODE-}"
           gate_code="${GATE_CODE-}"
 
-          # The three steps above no longer fail the job themselves and every other step that can
+          # The four steps above no longer fail the job themselves and every other step that can
           # sits before this one, so `success` here means nothing else went wrong — octocov, the
           # database setup, a `mise install`. Reading it keeps the verdict from claiming a pass on
           # a job that is already red, without enumerating steps whose only report is having failed.
@@ -274,8 +282,8 @@ jobs:
 
           # Derived from the clean signal, so a step that never ran leaves an empty value that is
           # not `0` and therefore reports, rather than reading as a pass.
-          if [ "$scripts_code" = "0" ] && [ "$cover_code" = "0" ] && [ "$gate_code" = "0" ] \
-            && [ "$job_status" = "success" ]; then
+          if [ "$scripts_code" = "0" ] && [ "$scripts_cover_code" = "0" ] && [ "$cover_code" = "0" ] \
+            && [ "$gate_code" = "0" ] && [ "$job_status" = "success" ]; then
             status=success
           else
             status=failure
@@ -298,9 +306,11 @@ jobs:
           # say "not run" read as the comment having lost them. In the ordinary case what was left
           # out is stated here rather than only in the fold label, so a reader who finds nothing
           # about a package knows it passed instead of wondering whether the comment dropped it.
-          if [ -z "$scripts_code" ] && [ -z "$cover_code" ] && [ -z "$gate_code" ]; then
+          if [ -z "$scripts_code" ] && [ -z "$scripts_cover_code" ] && [ -z "$cover_code" ] \
+            && [ -z "$gate_code" ]; then
             echo 'No test run was reached: the job failed before it got there — see the run log.' > "$out"
-          elif [ "$scripts_code" = "0" ] && [ "$cover_code" = "0" ] && [ "$gate_code" = "0" ]; then
+          elif [ "$scripts_code" = "0" ] && [ "$scripts_cover_code" = "0" ] && [ "$cover_code" = "0" ] \
+            && [ "$gate_code" = "0" ]; then
             echo 'Every run captured below came back clean, so the failure is in a step this comment does not capture — see the run log.' > "$out"
           else
             echo 'Passing packages are omitted; the full output is in the run log.' > "$out"
@@ -364,6 +374,7 @@ jobs:
           }
 
           write_section 'make go-test-scripts' /tmp/go-test-scripts.log "$scripts_code"
+          write_section 'make cover-scripts' /tmp/go-cover-scripts.log "$scripts_cover_code"
           write_section 'make go-test-cover-ci' /tmp/go-test-cover.log "$cover_code"
           write_section 'make cover-gate' /tmp/go-test-gate.log "$gate_code"
 
@@ -387,21 +398,27 @@ jobs:
         # Read as environment for the same reason as the step above.
         env:
           SCRIPTS_CODE: ${{ steps.scripts-test.outputs.exit_code }}
+          SCRIPTS_COVER_CODE: ${{ steps.scripts-cover.outputs.exit_code }}
           COVER_CODE: ${{ steps.cover-test.outputs.exit_code }}
           GATE_CODE: ${{ steps.cover-gate.outputs.exit_code }}
         run: |
           scripts_code="${SCRIPTS_CODE-}"
+          scripts_cover_code="${SCRIPTS_COVER_CODE-}"
           cover_code="${COVER_CODE-}"
           gate_code="${GATE_CODE-}"
 
           # Empty means the run never reached its own exit: the job was cut off, or a step before
           # it failed outright.
-          if [ -z "$scripts_code" ] || [ -z "$cover_code" ] || [ -z "$gate_code" ]; then
+          if [ -z "$scripts_code" ] || [ -z "$scripts_cover_code" ] || [ -z "$cover_code" ] \
+            || [ -z "$gate_code" ]; then
             echo "a test step produced no exit code; see the steps above for how far the job got"
             exit 1
           fi
           if [ "$scripts_code" != "0" ]; then
             echo "make go-test-scripts failed with exit code $scripts_code"
+          fi
+          if [ "$scripts_cover_code" != "0" ]; then
+            echo "make cover-scripts failed with exit code $scripts_cover_code"
           fi
           if [ "$cover_code" != "0" ]; then
             echo "make go-test-cover-ci failed with exit code $cover_code"
@@ -409,6 +426,7 @@ jobs:
           if [ "$gate_code" != "0" ]; then
             echo "make cover-gate failed with exit code $gate_code"
           fi
-          if [ "$scripts_code" != "0" ] || [ "$cover_code" != "0" ] || [ "$gate_code" != "0" ]; then
+          if [ "$scripts_code" != "0" ] || [ "$scripts_cover_code" != "0" ] || [ "$cover_code" != "0" ] \
+            || [ "$gate_code" != "0" ]; then
             exit 1
           fi
