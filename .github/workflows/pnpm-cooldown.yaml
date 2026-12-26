@@ -16,7 +16,7 @@ on:
       - '**/pnpm-workspace.yaml'
       - '**/pnpm-lock.yaml'
       - '.github/pnpm-cooldown-bypass.toml'
-      - 'scripts/pnpm-cooldown/**'
+      - 'scripts/toolchain/pnpm-cooldown/**'
       - '.github/workflows/pnpm-cooldown.yaml'
       - '.makefiles/**/*.mk'
       - 'makefile'

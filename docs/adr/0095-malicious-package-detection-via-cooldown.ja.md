@@ -31,11 +31,11 @@ accepted
 | 対象 | 窓 | 機構 |
 | --- | --- | --- |
 | Node パッケージ | 7 日 | 各 `pnpm-workspace.yaml` の `minimumReleaseAge`。依存解決の時点で拒否される（[ADR-0112](0112-pnpm-as-the-only-node-resolver.ja.md)） |
-| Go モジュール | 7 日 | `scripts/go-cooldown`。変更が追加 / 更新した direct requirement を対象にする |
-| mise が解決する CLI ツール | 14 日（GitHub リリース） / 7 日（パッケージレジストリ） | `scripts/tool-cooldown` が `mise.toml` を読む |
-| PyPI から入れる CLI ツール | 7 日 | `scripts/tool-cooldown` が `python/*.in` の宣言を読む（[ADR-0084](0084-mise-ssot-drift-gate.ja.md)） |
-| GitHub Actions | 14 日 | `PIN_ACTIONS_MIN_AGE_DAYS`（`scripts/pin-actions` が強制） |
-| コンテナイメージ | 14 日 | `PIN_IMAGES_MIN_AGE_DAYS`（`scripts/pin-images` が強制） |
+| Go モジュール | 7 日 | `scripts/toolchain/go-cooldown`。変更が追加 / 更新した direct requirement を対象にする |
+| mise が解決する CLI ツール | 14 日（GitHub リリース） / 7 日（パッケージレジストリ） | `scripts/toolchain/tool-cooldown` が `mise.toml` を読む |
+| PyPI から入れる CLI ツール | 7 日 | `scripts/toolchain/tool-cooldown` が `python/*.in` の宣言を読む（[ADR-0084](0084-mise-ssot-drift-gate.ja.md)） |
+| GitHub Actions | 14 日 | `PIN_ACTIONS_MIN_AGE_DAYS`（`scripts/toolchain/pin-actions` が強制） |
+| コンテナイメージ | 14 日 | `PIN_IMAGES_MIN_AGE_DAYS`（`scripts/toolchain/pin-images` が強制） |
 | Dependabot | Go と npm は 7 日（メジャー更新は 30 日）、Docker と GitHub Actions は 14 日 | `.github/dependabot.yml` の cooldown |
 
 mise の行が 2 段になっているのは、ツールではなく backend の性質で決まるためである。GitHub リリース経由の版は tag を別 commit へ付け替えられるため `pin-actions` / `pin-images` と同じ窓を採り、パッケージレジストリ経由の版は公開が immutable なので短いほうの窓を採る。

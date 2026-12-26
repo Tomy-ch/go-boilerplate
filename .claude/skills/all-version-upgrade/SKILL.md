@@ -46,8 +46,8 @@ upstream:
 | Docker | every managed Dockerfile `FROM`, Compose `image:`, workflow `docker://` / service image — tag and digest recorded separately | the tag's owner, then `/images-pin` for the digest |
 | Actions | every external `uses:` — tag comment and lockfile SHA recorded separately | `/actions-pin` |
 
-Discover locations from the current tree and the pinners' own scanners (`scripts/pin-images`,
-`scripts/pin-actions`), not from a fixed path list. `vendor/`, `pnpm-lock.yaml` package / snapshot
+Discover locations from the current tree and the pinners' own scanners (`scripts/toolchain/pin-images`,
+`scripts/toolchain/pin-actions`), not from a fixed path list. `vendor/`, `pnpm-lock.yaml` package / snapshot
 entries, and transitive entries of a Python hash lock are not approval candidates; they are the
 resolved result audited in step 5. Keep intentionally pinned non-semver tags as they are. An
 unparseable or unverified version is `unresolved`, never `current`.
