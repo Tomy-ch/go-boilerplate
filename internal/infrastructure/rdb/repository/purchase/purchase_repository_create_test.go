@@ -29,16 +29,24 @@ func insertProductRow(ctx context.Context, t *testing.T, db driver.DBTX, id uuid
 	require.NoError(t, err)
 }
 
+// purchaseRow は、insertPurchaseRow が挿入する行の値です。
+type purchaseRow struct {
+	ID       uuid.UUID
+	Code     string
+	UserID   uuid.UUID
+	Subtotal int
+	Tax      int
+	Shipping int
+	Total    int
+}
+
 // insertPurchaseRow は、purchases へ 1 行挿入します。列構成を持つのはこの 1 箇所だけです。
-func insertPurchaseRow(
-	ctx context.Context, t *testing.T, db driver.DBTX,
-	id uuid.UUID, code string, userID uuid.UUID, subtotal, tax, shipping, total int,
-) {
+func insertPurchaseRow(ctx context.Context, t *testing.T, db driver.DBTX, row purchaseRow) {
 	t.Helper()
 	_, err := db.Exec(ctx,
 		"INSERT INTO purchases (id, code, user_id, status_id, subtotal_amount, tax_amount, shipping_fee, total_amount) "+
 			"VALUES ($1,$2,$3,$4,$5,$6,$7,$8)",
-		id, code, userID, mustParse(t, seedUnprocessedSID), subtotal, tax, shipping, total,
+		row.ID, row.Code, row.UserID, mustParse(t, seedUnprocessedSID), row.Subtotal, row.Tax, row.Shipping, row.Total,
 	)
 	require.NoError(t, err)
 }
@@ -56,10 +64,15 @@ func insertPurchasableProduct(ctx context.Context, t *testing.T, db driver.DBTX,
 // insertPurchaseOnly は、明細を伴わずに購入本体だけを挿入します（明細登録の単体検証で使います）。
 func insertPurchaseOnly(ctx context.Context, t *testing.T, db driver.DBTX, p *domainpurchase.Purchase) {
 	t.Helper()
-	insertPurchaseRow(
-		ctx, t, db, p.ID(), p.Code(), p.UserID(),
-		p.SubtotalAmount(), p.TaxAmount(), p.ShippingFee(), p.TotalAmount(),
-	)
+	insertPurchaseRow(ctx, t, db, purchaseRow{
+		ID:       p.ID(),
+		Code:     p.Code(),
+		UserID:   p.UserID(),
+		Subtotal: p.SubtotalAmount(),
+		Tax:      p.TaxAmount(),
+		Shipping: p.ShippingFee(),
+		Total:    p.TotalAmount(),
+	})
 }
 
 // newPurchaseToCreate は、Create へ渡す購入集約を明細 1 件つきで組み立てます。
