@@ -31,13 +31,11 @@ type manifest struct {
 	sections []manifestSection
 }
 
-// titledList は、見出しと、その下に並べる id の列。
 type titledList struct {
 	title string
 	ids   []string
 }
 
-// sectionSubgroups は、section 1 つに付ける小見出しの列。
 type sectionSubgroups struct {
 	sectionID string
 	subgroups []titledList

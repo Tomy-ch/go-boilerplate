@@ -11,14 +11,12 @@ import (
 	"go-boilerplate/pkg/xerrors"
 )
 
-// discoveredDirectory は、docs/ の下で見つけたディレクトリ 1 つ。
 type discoveredDirectory struct {
 	name         string
 	hasIndexHTML bool
 	files        []string
 }
 
-// discoveredDocs は docs/ を走査して得た内容。
 type discoveredDocs struct {
 	directories []discoveredDirectory
 	rootFiles   []string

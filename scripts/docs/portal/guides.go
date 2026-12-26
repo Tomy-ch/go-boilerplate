@@ -21,7 +21,7 @@ var (
 	errDuplicateDestination = xerrors.New("dst がほかの文書と衝突しています")
 	errOutsideOutput        = xerrors.New("dst が出力ディレクトリ（" + guidesRoot + "）の外を指しています")
 	errOutsideRepository    = xerrors.New("src がリポジトリの外を指しています")
-	errMissingSources       = xerrors.New("manifest が参照する src が見つかりません（manifest の陳腐化を解消してください）")
+	errMissingSources       = xerrors.New("manifest が参照する src のファイルが見つかりません（manifest の陳腐化を解消してください）")
 )
 
 // generateGuides は、manifest に書かれた文書を guides へ複製する。
@@ -113,7 +113,7 @@ func (t tool) missingSources(entries []copyEntry) ([]copyEntry, error) {
 	var missing []copyEntry
 
 	for _, entry := range entries {
-		found, err := t.exists(entry.src)
+		found, err := t.isFile(entry.src)
 		if err != nil {
 			return nil, err
 		}
@@ -123,6 +123,19 @@ func (t tool) missingSources(entries []copyEntry) ([]copyEntry, error) {
 	}
 
 	return missing, nil
+}
+
+// isFile は name がファイルかを返す。無いときとフォルダのときは false を返す。
+func (t tool) isFile(name string) (bool, error) {
+	info, err := os.Stat(t.path(name))
+	if err == nil {
+		return info.Mode().IsRegular(), nil
+	}
+	if xerrors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+
+	return false, xerrors.Wrap(err, "stat "+name)
 }
 
 // checkEntries は、複製先の重なりと、リポジトリや出力ディレクトリの外を指すパスを拒む。

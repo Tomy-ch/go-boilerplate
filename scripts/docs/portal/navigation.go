@@ -451,8 +451,8 @@ func compareItems(left, right docItem) int {
 	if left.Lang != right.Lang {
 		return languageOrder(left.Lang) - languageOrder(right.Lang)
 	}
-	// doc-pair:end
 
+	// doc-pair:end
 	return strings.Compare(left.Name, right.Name)
 }
 

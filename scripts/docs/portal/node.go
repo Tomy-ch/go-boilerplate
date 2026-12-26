@@ -22,7 +22,6 @@ const (
 
 var errManifestShape = xerrors.New("manifest の形が違います")
 
-// field は、マップの 1 項目。
 type field struct {
 	key   string
 	value *yaml.Node
