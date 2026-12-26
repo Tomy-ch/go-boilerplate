@@ -490,7 +490,7 @@ Applies to standalone **documentation prose** — `README*` / `docs/**` / guides
 
 > The concrete *how* of writing tests (structure, `正常系` / `異常系` naming, `t.Parallel()`, `require` vs `assert`, no table-driven `for` loops, mock policy, coverage-exception governance) lives in [`testing-conventions.md`](testing-conventions.md). This section defines only the non-negotiable *definition of done*.
 
-- Co-locate tests with each layer's implementation and verify them **per layer** — write that layer's tests and run `make go-test` (with coverage) before moving on. Do not batch all testing into a final step; deferred tests hide coverage gaps until late.
+- Co-locate tests with each layer's implementation and write them **per layer**, before moving on to the next. Do not leave writing tests to a final step; deferred tests hide coverage gaps until late. CI runs them and measures coverage; `AGENTS.md`, *Recommended Commands*, says when to run them locally.
 - A change is "done" only when it is **tested and meets the coverage bar** (new / modified packages > 90%, handlers ~100%), not when it merely compiles. `go build` success is **not** a completion signal.
 - "Compiles ≠ done" also applies to wiring: verify the DI graph at **runtime** (the app boots and reaches `[Fx] RUNNING`), not by build / unit tests alone.
 - Intentionally unreachable defensive branches (an impossible `switch` default, a `panic` guarding a precondition that cannot fail, a hard-to-force infrastructure error path) are acceptable as uncovered lines — keep them as assertions instead of contorting tests to reach them.
@@ -566,6 +566,12 @@ installed from PyPI are declared in `python/*.in` and locked with per-package ha
   last resort, admitted only where upstream packaging leaves no container path, and never a shortcut
   around container startup latency. Such a target must fail with an install hint rather than a bare
   `command not found`.
+- **This repository's own Go tools under `scripts/` run on the host with `go run`.** Their version is
+  the checkout itself, and Go is pinned in `mise.toml`, so a container adds nothing to
+  reproducibility. A Go tool that drives a pinned external tool, such as `shellcheck`, still runs
+  where that tool is provided. Git hooks and skills call either kind through its `make` target; a CI
+  step may also call `go run` directly.
+  ([ADR-0086 (scripts-in-go)](adr/0086-scripts-in-go.md))
 
 ## Summary
 

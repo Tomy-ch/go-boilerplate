@@ -17,48 +17,7 @@
 // 見張るのは「マーカー行が増えたこと」だけでよい。例示を書けば必ず増えるからである。行数は
 // マーカーを足した / 消した瞬間にしか動かないので、区域内の散文を直しても差分は出ない。
 
-/** 撤去マーカーの行。全名前空間・全接尾辞を 1 本で見る。 */
-const MARKER_LINE =
-  /(?:\/\/|#|%%|<!--)\s*(?:boilerplate-only|sample-api|doc-pair|lang-choice):(?:begin|end|line|replace-begin|replace-with|replace-end)\b/;
-
-/** 走査から外すディレクトリ名。依存の取得物と VCS の内部。 */
-export const EXCLUDED_DIRECTORIES: ReadonlySet<string> = new Set([
-  ".git",
-  "node_modules",
-  "vendor",
-]);
-
-/**
- * 走査から外す相対パス接頭辞。
- *
- * @remarks
- * 生成物は再生成で戻るので、固定しても差分が出るだけです。この判定自身のディレクトリを外すのは、
- * 宣言とテストがマーカーの形を入力として持つためです——外さないと、自分を数えて自分と食い違います。
- */
-export const EXCLUDED_PATH_PREFIXES: readonly string[] = [
-  "docs/portal/guides/",
-  "docs/coverage/",
-  "docs/db-schema/",
-  "docs/godoc/",
-  "graphify-out/",
-  "tmp/",
-  "scripts/marker-baseline/",
-];
-
-/** ファイルごとのマーカー行数。値が 0 の項目は持たない（持つと「無い」の表現が 2 通りになる）。 */
-export type Baseline = Readonly<Record<string, number>>;
-
-/** 走査対象か。ディレクトリ名の除外は列挙側が行うため、ここは接頭辞だけを見る。 */
-export function isBaselineTarget(relativePath: string): boolean {
-  const normalized = relativePath.replaceAll("\\", "/");
-
-  return !EXCLUDED_PATH_PREFIXES.some((prefix) => normalized.startsWith(prefix));
-}
-
-/** 本文が含むマーカー行の数。 */
-export function countMarkerLines(content: string): number {
-  return content.split("\n").filter((line) => MARKER_LINE.test(line)).length;
-}
+import type { Baseline } from "../setup/lib/marker-baseline";
 
 /**
  * 実際とベースラインの食い違い。人が読んで判断できる文にする。

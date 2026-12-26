@@ -6,7 +6,7 @@
 // どちらも `git tag` の最新セマンティックバージョンを起点に次バージョンを決める。
 //
 // 取り消しの効かない操作（タグの push / Release の作成 / デフォルトブランチの切り替え）を
-// 含むため、make のレシピではなくここに在る。理由は scripts/README.md の release 行。
+// 含むため、make のレシピではなくここに在る。理由は scripts/release/README.md の release 行。
 //
 // git / gh はホストの認証情報を使うため、ツールランナーではなくホストで実行する
 // （cmd/db-slot と同じ扱い）。

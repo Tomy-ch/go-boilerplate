@@ -1,5 +1,5 @@
 // サンプルAPI削除の対象を宣言する manifest（データ定義）。マーカー除去ロジックは sample-api.ts を参照。
-// 拡張手順は scripts/README.md（sample-api マーカーブロック）を参照。
+// 拡張手順は scripts/setup/README.md（sample-api マーカーブロック）を参照。
 // core 基盤の idempotency_keys（migration 000001）と outbox（migration 000002）はこのマニフェストの削除対象に含まれない。
 // internal/usecase/tools/ 配下の汎用 usecase ツール（paging / search / money / timewindow）もサンプル固有ではなく対象に含まれない。
 
@@ -662,7 +662,7 @@ export const EXCLUDED_PATH_PREFIXES: readonly string[] = [
  *
  * @remarks
  * 宣言し忘れたファイルは内容が壊れます。逆向きの除外宣言である理由は
- * scripts/README.md の sample-api ブロックを参照してください。
+ * scripts/setup/README.md の sample-api ブロックを参照してください。
  */
 export const MARKER_LITERAL_FILES: readonly string[] = [
   // マーカー除去そのもののテスト。入力として `# sample-api:begin` を持つ。
@@ -670,8 +670,6 @@ export const MARKER_LITERAL_FILES: readonly string[] = [
   // 前提検査もマーカー除去を行うため、両名前空間を入力として持つ。あちらは撤去の契機が違う
   // （ボイラープレート撤去で丸ごと消える）ので、こちらからは通常のファイルとして見える。
   "scripts/premise-lint/rules.test.ts",
-  // マーカー行の分布を数える判定のテスト。全接尾辞を入力の配列リテラルとして持つ。
-  "scripts/marker-baseline/rules.test.ts",
   // Go の文字列リテラルとして `// sample-api:line` を組み立て、走査器の挙動を検査している。
   "internal/architest/bindhandler_di_parity_test.go",
   // マーカーの書き方を説明している散文。1 行に begin と end が同居するため、

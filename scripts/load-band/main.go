@@ -6,7 +6,7 @@
 // 帯の意味と閾値の意図は .makefiles/README.md の `.makefiles/load` group が持つ。ここが持つのは
 // 「窓の数と CPU 数から帯・シェア・フラグを導く」計算だけ。
 //
-// このツールはコミット毎・push 毎に走るゲートの並列度を決める。壊れ方が「黙って
+// このツールは手元で走らせる Go の lint・テストの並列度を決める。壊れ方が「黙って
 // 既定の帯へ縮退し、ホストを飽和させる／検査を飛ばす」方向に出るため、判定ロジックは
 // シェルの中ではなくテストの当たる Go 側に置く。窓の数え方も同じ理由でここが持つ。
 package main
@@ -72,8 +72,8 @@ type band struct {
 	ciFirstThreshold int
 }
 
-// throttled は、絞る側の帯（low / ci-first）かを返します。ci-first でもローカルに残す軽い
-// ゲートは走るため、絞り自体は両方に効かせます。
+// throttled は、絞る側の帯（low / ci-first）かを返します。ci-first でも手で呼ばれた
+// 重いゲートは走るため、絞り自体は両方に効かせます。
 func (b band) throttled() bool {
 	return b.resolved == bandLow || b.resolved == bandCIFirst
 }
@@ -307,13 +307,12 @@ func renderStatus(b band) string {
 func advice(b band) string {
 	switch b.resolved {
 	case bandCIFirst:
-		return "💡 窓が多いため CI-first です。重いゲート（lint / test）はローカルで走らせず、\n" +
-			"   push して CI で検証します。手元に残るのは commitlint / secret-scan / pin 検査など、\n" +
-			"   push 後では手遅れになる軽いゲートだけです。\n" +
+		return "💡 窓が多いため CI-first です。gate-fix は何もせず、整形のずれは CI の lint が指摘します。\n" +
+			"   重いゲート（lint / test）は手で回さず、push して CI で検証してください。\n" +
 			"   一時的に手元で回すなら: make go-lint GOBP_LOAD=low\n"
 	case bandLow:
 		return fmt.Sprintf(
-			"💡 窓が多いため低負荷モードです。重いゲートは CPU share %d に絞り、逐次で走ります。\n"+
+			"💡 窓が多いため低負荷モードです。重いゲートは CPU share %d に絞ります。\n"+
 				"   さらに窓を増やすなら CI へ委ねる方が速く確実です: GOBP_LOAD=ci-first\n", b.share,
 		)
 	default:

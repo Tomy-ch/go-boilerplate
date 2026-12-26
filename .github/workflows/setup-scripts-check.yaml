@@ -173,8 +173,8 @@ jobs:
       - name: Verify the make targets went with the tools
         run: |
           set -euo pipefail
-          remaining="$(pnpm --dir scripts run --silent tsx scripts/make-help \
-            | grep -c -E 'setup-replace|setup-verify' || true)"
+          targets="$(make help)"
+          remaining="$(grep -c -E 'setup-replace|setup-verify' <<< "$targets" || true)"
           if [ "$remaining" != "0" ]; then
             echo "FAIL: $remaining localization target(s) still listed by make help"
             exit 1
@@ -186,7 +186,7 @@ jobs:
       - name: Verify the sample removal target survived
         run: |
           set -euo pipefail
-          pnpm --dir scripts run --silent tsx scripts/make-help | grep 'setup-remove-sample-api' > /dev/null
+          make help | grep 'setup-remove-sample-api' > /dev/null
           echo "sample removal target retained: OK"
 
       - name: Verify the sample removal CI survived without localization calls
@@ -240,7 +240,7 @@ jobs:
             echo "FAIL: the tool did not remove itself"
             exit 1
           fi
-          targets="$(pnpm --dir scripts run --silent tsx scripts/make-help)"
+          targets="$(make help)"
           if grep -q 'setup-remove-boilerplate-identity' <<< "$targets"; then
             echo "FAIL: the make target outlived the tool"
             exit 1
@@ -270,4 +270,17 @@ jobs:
             fi
           done
           echo "shared modules retained: OK"
+
+      # The guide removes the sample after the identity, and no other job runs the two in that
+      # order: Sample Removal Check starts from a tree that still has the identity. A module the
+      # identity removal deletes but the sample remover still imports only fails here.
+      - name: Remove the sample after the identity removal
+        run: |
+          set -euo pipefail
+          pnpm --dir scripts run tsx scripts/setup/remove-sample-api
+          if [ -e scripts/setup/remove-sample-api ]; then
+            echo "FAIL: the sample remover did not remove itself"
+            exit 1
+          fi
+          echo "sample removal after the identity removal: OK"
       # sample-api:end

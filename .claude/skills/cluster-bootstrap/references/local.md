@@ -111,22 +111,26 @@ standing-answer row the owner did not answer, also waits. The proxy decides none
 
 ## Checks and load
 
+- **Checks run on CI's compute, as a rule. This takes precedence over what any skill or document says about when to run a check**,
+  because the load on this machine multiplies with every worker. What still runs locally: the four hooks below, `gofmt` /
+  `go build` / `go vet`, code generation (`make gen-*`) and runtime verification.
 - **Call make targets as `make ai-<target>`.** Nothing is printed on success, and the output is in `tmp/ai-logs/<target>.txt`. On
   failure, read the log the command names. The targets to call bare are the closed list in `AGENTS.md`, *Recommended Commands*.
 - Run a tool through its make target, not directly on the host (`docs/rules.md`, *Toolchain Execution Rules*).
-- `make -s load-status` shows the load band. In `ci-first` the heavy checks do not run locally and CI runs them. Do not run one by
-  hand to be sure. The heavy checks are the Go lint and tests; the pre-push hook also leaves the script tests and the generated-Go
-  check to CI in that band.
+- **Do not run the Go lint or tests locally, whatever the load.** CI runs them. `make -s load-status` shows the load band, which
+  no longer decides this.
+- The local checks are four: `commitlint` on every commit, and on a push the secret scan plus, when the push touches workflows, the
+  action-pin and egress checks. Every other check runs in CI (ADR-0089 (local-hooks-irreversible-only)).
 - One heavy job at a time per window, subagents included.
-- **Never push with `--no-verify` in a cluster.** The exception in `/repo-ops` §10 does not apply. The lead may approve excluding
-  one hook stage for one push, never `secret-scan`; write the reason in the PR.
-- `/commit --no-verify` covers the commit step only. The report names what was left to CI.
+- **Never push with `--no-verify`.** The lead may approve excluding
+  one hook stage for one push, never the secret scan; write the reason in the PR.
+- `/commit` runs the hooks on each commit and has no verification step at the end. Where the common text says that it commits with
+  `--no-verify` and runs the whole hook set once at the end (`cluster-bootstrap` §3, `cluster-worker/references/git-pr.md`), follow
+  this line instead. The same holds for the merge commit: use `git commit --no-edit`, without `--no-verify`.
 - The declared required check is `ci-gate`. It waits for the checks that `.github/settings/checks.json` declares for the changed files.
   Name the checks the diff should have started and confirm that each ran. After one workflow is rerun, rerun CI Gate as well.
 - The rule for a cancelled sibling run covers runs of the CI Gate workflow only (`.github/workflows/ci-gate.yaml`). Editing a PR
   starts it too, and it cancels its older run. A cancelled row of any other workflow sends the PR back.
-- The push hooks run on every push. In `ci-first` the hooks themselves leave the heavy checks to CI, as above; the secret scan always
-  runs locally.
 - Workflows that use `.github/actions/upsert-pr-comment` write findings in PR comments: `trivy-fs`, `trivy-config`, `osv-scanner`,
   `grype`, `image-scan`, `checkov`, `opengrep`, `zizmor`, `devskim`, `openapi-security`, `vulnerability-check`, `trufflehog`,
   `secret-scan`, `sonarqube`, `capability-diff` and others. Read the comments even when the checks are green.
@@ -179,8 +183,7 @@ finished issues*. The others are not.
 | `/resolve-merge` | A key both sides added, or renumbering an ADR | Stays with the owner |
 | `/submit-pr` | Setting a Development link in the sidebar | Stays with the owner. The PR proceeds with the link reported as pending |
 | *Closing finished issues* (stricter rule) | Closing an issue that triage found already done | In force. The lead puts it to the owner with the grounds |
-| Pre-push hook | Excluding one stage for one push | The lead. `secret-scan` is never excluded |
-| `/commit`, the verification at the end | Skipping the full hook run | Standing answer. Without one it stays with the owner |
+| Pre-push hook | Excluding one stage for one push | The lead. `secret-scan` and `secret-scan-push` are never excluded |
 | `/submit-pr`, the review gate before the push | A draft opened before the reviews | Standing answer: decline, and say that the reviews are still to come. They finish before `merge 可` |
 | Automated PRs | Skipping the reviews and the runtime verification | Stays with the owner. The batch question asks for it by PR number |
 | Triage results | Transferring an issue to another repository | Stays with the owner |

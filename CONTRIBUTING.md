@@ -64,8 +64,9 @@ Japanese; the enforced part is language-independent, so a project created from t
 
 ## Before pushing
 
-The gates that run on `pre-commit` and `pre-push` are the same ones CI runs, so the fastest review
-is one where you ran them first:
+The git hooks stop only what is too late to fix after a push: the commit message format, secrets,
+unpinned actions and jobs without an egress limit. Everything else runs in CI on the pull request.
+To see a failure sooner, run the same gates by hand:
 
 ```sh
 make go-fix     # format + lint auto-fix
@@ -74,8 +75,7 @@ make go-test    # tests with coverage (run `make db-init` first)
 make gen     # only when you changed OpenAPI, SQL, or anything else generated
 ```
 
-How much of this actually runs on your machine is sized from the number of open worktrees — past a
-threshold the heavy gates are deferred to CI and re-run there identically. `make load-status` says
+These commands take a smaller share of the CPU as more worktrees are open. `make load-status` says
 which band you are in.
 
 A change is done when it is **tested**, not when it compiles. The coverage bar, the layer-by-layer
