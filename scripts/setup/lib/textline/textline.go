@@ -1,7 +1,8 @@
-// Package textline は、行の先頭の形で決まる 1 行を差し替える。
+// Package textline は、決まった形の 1 行を探し、差し替える。
 package textline
 
 import (
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -12,6 +13,11 @@ const terminators = "\n\r\u2028\u2029"
 type Line struct {
 	Prefix string
 	Text   string
+}
+
+// Contains は、content に text とちょうど同じ行があるかを返す。行の区切りは Replace と同じ。
+func Contains(content, text string) bool {
+	return slices.Contains(strings.FieldsFunc(content, func(r rune) bool { return strings.ContainsRune(terminators, r) }), text)
 }
 
 // Replace は、content のうち line.Prefix で始まる最初の行を line.Text に差し替え、差し替えたかを返す。

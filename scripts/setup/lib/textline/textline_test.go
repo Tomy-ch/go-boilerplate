@@ -6,6 +6,33 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
+func Test_Contains(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("どの行の区切りでも、同じ行を見つける", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, Contains("a\nb\nc", "b"))
+			assert.True(t, Contains("a\r\nb\r\nc", "b"))
+			assert.True(t, Contains("a\rb\rc", "b"))
+			assert.True(t, Contains("a\u2028b\u2029c", "b"))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("行の一部だけが同じなら見つけない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, Contains("ab\nbc\n", "b"))
+		})
+	})
+}
+
 func Test_Replace(t *testing.T) {
 	t.Parallel()
 
