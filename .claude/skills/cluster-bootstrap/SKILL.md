@@ -128,7 +128,7 @@ git -C "$ROOT" worktree add --detach "<worktree の絶対パス>" "origin/$BASE"
   again in each window.
 - **A window already running without the lead's name or the `委任` field gets them at its next restart or /compact.** The
   owner puts the one line `統括: <統括の窓の名前> / 委任: <起動の行と同じ文>` in the startup line or in the /compact arguments.
-  Do not stop a running window just for this.
+  Do not stop a running window for this, unless its work is stuck on a relayed answer.
 - A window started before a tool version upgrade is pinned to the old PATH. Leave that window's local verification to
   CI.
 
@@ -137,8 +137,9 @@ git -C "$ROOT" worktree add --detach "<worktree の絶対パス>" "origin/$BASE"
 Before sending the first brief, the lead asks the owner once for each row of the §2 table whose handling is
 "standing answer" (do not ask about the "cluster default", "the lead answers" or "stays with the owner" rows. Never make a stop-point or
 trip-wire row a standing answer) (you may batch them into AskUserQuestion). Copy the owner's answer text as is into
-the standing-answers section of the ledger. A row with no answer does not become a standing answer — every time that
-question comes up, raise it to the owner through the lead (`/cluster-lead` §3).
+the standing-answers section of the ledger. The lead decides a row with no answer as `/cluster-lead` §3 allows,
+and puts what it decided in line 5 of the first brief. The push, the PR and the merge are the exception:
+without an answer, raise them to the owner every time.
 
 ### 1.5 The first brief
 
@@ -150,7 +151,7 @@ The lead sends one message to each worker it has started.
 2. 担当: <issue か作業> / worktree: <パス> / 分岐元: <線>
 3. 進め方: <impl-issue の4つのモードと Codex のモデル | 計画の承認の要否 | トリアージだけ>
 4. 所有者の回答（<日付>）— 常設の答え: <§2 の表のうち、所有者がこのクラスタで答えた行。無ければ「無し」>
-5. 統括の判断 — 上書き: <モデルの割り当て、この回だけの制約。無ければ「無し」>
+5. 統括の判断 — 上書き: <モデルの割り当て、この回だけの制約、答えの無い行について決めたこと。無ければ「無し」>
 6. 報告は /cluster-worker の形で統括へ。
 ```
 
@@ -220,15 +221,15 @@ change — only who answers, and when, changes.
 | `/commit`, the pre-flight checks | The current branch's PR is already merged | Standing answer: cut a new branch from the release line |
 | `/commit`, proposing the grouping | Approval of the grouping | Standing answer: commit on the worker's proposal and write the grouping in the report |
 | `/commit`, executing each commit | How to back out of a failure | The lead answers |
-| `/commit`, the verification at the end | (Not a question) running the whole hook suite at once | Not run, by the owner's standing instruction. Each commit is made with `--no-verify` as `/commit`'s own mechanism does, and the full checks live in CI. Locally, only the changed parts (`/cluster-worker` §6) |
+| `/commit`, the verification at the end, where it has one | (Not a question) running the whole hook suite at once | Cluster default: not run; CI runs the checks (`/cluster-worker` §6). `local.md` *Checks and load* sets whether each commit runs the hooks (`.claude/skills/cluster-worker/references/git-pr.md` §2) |
 | `/impl-review`, confirming the scope | Scope, reviewer model, Codex model | Standing answer: the scope is the diff against the release line (for a response round, `<last-reviewed-commit>...HEAD`), the model follows `.claude/skills/cluster-worker/references/review.md` §2, and the Codex model is passed with `--codex-model` |
 | `/test-review`, resolving the scope | Scope, Codex model (there is no reviewer-model question) | Standing answer: the scope is the diff against the release line (same as above for a response round), and the Codex model is passed with `--codex-model` |
-| `/submit-pr`, the review gate before the push | The offer of a pre-push review | Standing answer: the review is done before push (`/cluster-worker` §2), so proceed |
+| `/submit-pr`, the review gate before the push | The offer of a pre-push review | Standing answer: the review is done before push (`/cluster-worker` §2), so proceed. `local.md` *Reviews* may instead have the draft PR opened before the review; then proceed without it. Where that section sets no time, the review comes first. Either way both reviews are finished before `merge 可` |
 | `/submit-pr`, detecting the PR and its base | The base of a new PR | Standing answer: the live release line |
 | `/submit-pr`, detecting the PR and its base | This branch's PR is MERGED or CLOSED | The lead answers |
 | `/submit-pr`, confirming with the user | Approval of the title, body and push (both when opening a new PR and when pushing a CI fix or similar to an existing PR) | Standing answer: the worker pushes to its own feature branch and opens or updates the PR |
 | `/submit-pr`, confirming with the user | Whether to open the PR as a draft | Standing answer: always open it as a draft. The lead turns it ready right before the merge (`.claude/skills/cluster-lead/references/merge-queue.md` §2.3) |
-| `/submit-pr`, the review after the PR | The offer of a post-PR review | Standing answer: do not run it (the review is done and recorded in the body) |
+| `/submit-pr`, the review after the PR | The offer of a post-PR review | Standing answer: do not run it (the review is done and recorded in the body). When `local.md` *Reviews* has the draft PR opened first, the worker runs both reviews at this point (`/cluster-worker` §5) and records them in the body |
 | `/impl-issue`, closing out | The hand-off comment after merge and closing the issue | The lead answers: when the lead reports the merge, the worker writes the hand-off comment. The lead closes the issue, following the verdict in the `merge 可` report (complete, partial, on hold) (`.claude/skills/cluster-lead/references/merge-queue.md` §3) |
 | `/settle-comments`, confirming the scope | Scope and form of applying | Standing answer: pass `--apply` and the scope (files changed in the diff against the release line) as arguments |
 | `AGENTS.md` *Stop points* | Pushing to an existing PR after amend, and every other stop point | Stays with the owner |
@@ -242,8 +243,8 @@ change — only who answers, and when, changes.
 - **During a hotfix, the base of a new branch or a new PR stays with the owner**, whatever the rows above say. The lead gives the
   answer as the 分岐元 of the assignment, and the worker uses that base for the branch, the PR and what it takes in,
   in place of the base that the called skills resolve by themselves (`/resolve-merge` takes it as `--base`).
-- **A standing answer is effective only inside the cluster where the owner gave it.** Any standing-answer row not listed in line 4 of
-  the first brief goes to the lead.
+- **A standing answer is effective only inside the cluster where the owner gave it.** Any standing-answer row that lines 4 and 5 of
+  the first brief do not list goes to the lead.
 - **A single window outside any cluster asks as the original skill's procedure says.** Do not carry standing answers or
   cluster defaults
   into a single window.
@@ -261,15 +262,19 @@ change — only who answers, and when, changes.
 Removing a worktree also deletes the gitignored `tmp/` inside it (plans, review records, Codex output), and it cannot
 be restored. Even a merged, long-unchanged worktree may be the record store for some other work.
 
+**After a merge, one finished assignment is cleaned up by steps 3 and 4 alone**, and `merge 済` stands for the instruction of step 3. The
+report of the window that used the worktree is enough. When another window's records are in it, or it is not known whose they are, do
+step 1 first. A wind-down takes every step.
+
 1. **Query every live window** (busy and idle alike). Show the list to be removed and ask "is there any record you
-   want to keep here?". **Remove nothing until every window has answered.**
+   want to keep here?". **Remove nothing until every window has answered
+   and each record it wants kept is copied and checked (`/cluster-worker` §10 step 1).**
 2. In the same round, ask for know-how collection (`/cluster-lead` §9). When a window closes, the know-how in its
    context is lost.
-3. **Instruct each worker to do the pre-cleanup steps.** `/cluster-worker` §10 owns the procedure (copy the records to
-   `tmp/worktree-records/<worker-name>-<worktree-name>/` in the main checkout, confirm it is safe to remove, do the
-   steps of `local.md` *Steps added to the cleanup*, report). The worker does not invoke this skill.
-4. On receiving the report, the lead removes that worker's worktree from its own worktree. A worker is
-   inside its own worktree, so it cannot remove it itself. Remove only on one of these two reports:
+3. **Instruct each worker to do the pre-cleanup steps.** `/cluster-worker` §10 owns the procedure. The worker does not invoke this skill.
+4. On receiving the report, the lead removes that worker's worktree from its own worktree. Keep it while its PR is open, while it
+   holds a commit that is not on the line or an uncommitted change, or while a window or a terminal is in it: a window leaves by moving to its next
+   worktree, or the owner closes it. Remove only on one of these two reports:
    - `退避完了（<写した先>）`: **first look at the copy with `ls -A <写した先>`. If it is empty or missing, do not remove the
      worktree**; return it to the worker.
    - `保存対象なし`: there is no copy to look at.
@@ -281,8 +286,7 @@ be restored. Even a merged, long-unchanged worktree may be the record store for 
    as those in `local.md` *Steps added to the cleanup*) and a `tmp/` that passed the check above (its copy is there, or it was
    reported as `保存対象なし`). If anything else remains, do not remove the worktree; return it to the worker. When that section gives no command, keep the
    worktree and ask the owner; step 5 waits until the worktree is gone.
-5. Remove the row from the assignments section of the ledger and write the time it was wound down. The owner closes
-   the window.
+5. Remove the row from the assignments section of the ledger and write the time it was wound down.
 
 ## Definition of Done
 

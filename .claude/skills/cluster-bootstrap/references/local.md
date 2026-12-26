@@ -29,7 +29,7 @@ merge steps in the common files do not show that step.
 | *Where you may stop* | The *Stop points* and *Trip-wires* below, and the closed list in `.claude/skills/impl-issue/SKILL.md` |
 | *Stop points* | The list below |
 | *Trip-wires* | The rows marked **Halt** in `.claude/skills/impl-issue/SKILL.md` Step 4: 1′, 2, 3 and 4. They reach the owner. The owner's answer to that event resumes the work, for that event only. A light finding under 4 follows the row for rejecting a finding, in the table of skill questions below. What no answer crosses is under *Owner's manual steps* |
-| *Everything else* | A choice that matches neither list. The worker decides it and records it in the PR. When it is unclear whether something matches a list, it does: raise it |
+| *Everything else* | A choice that matches neither list. The worker decides it and records it in the PR; a question with no answer that reaches the lead is the lead's to decide and show, only within this row and `/cluster-lead` §3. When it is unclear whether something matches a list, it does: raise it |
 | *What to recommend* | *What to Recommend* |
 | *Review arrangement* | *Review Phase Protocol* |
 | *A response to review is itself unreviewed* | No section in `AGENTS.md`. The rule is in the common `references/review.md` of `/cluster-worker` |
@@ -89,8 +89,12 @@ standing-answer row the owner did not answer, also waits. The proxy decides none
 - If `make ai-slot-acquire` fails, read the log of `make ai-slot-status` before retrying; the lease often succeeded.
 - By default another worktree can reclaim a lease 1800 seconds after its last heartbeat. `make serve` renews it. After a long wait, compare
   `.gobp-db-slot` with the log of `make ai-slot-status`.
-- **Removing a worktree** (step 4 of `/cluster-bootstrap` §4). Only a worktree the owner named in the wind-down request, because
-  this also releases its slot. When the request leaves the targets unclear, settle them with the owner first.
+- **A worker here keeps one worktree across its assignments**, so `merge 済` normally says that the next assignment goes on in the same
+  one, and the cleanup waits until no assignment is left for that window.
+- **Removing a worktree** (step 4 of `/cluster-bootstrap` §4). After a merge, the lead removes a finished worktree that holds no slot
+  (no `.gobp-db-slot`) without asking, once the PR reads `MERGED` and `git -C "<worktree>" log --oneline "origin/<line>..HEAD"`, after a
+  fetch, prints nothing. One that holds a slot is removed only when the owner named it, because the removal releases the
+  slot. When a wind-down request leaves the targets unclear, settle them with the owner first.
 
   ```sh
   git -C "<worktree>" status --short
@@ -112,21 +116,20 @@ standing-answer row the owner did not answer, also waits. The proxy decides none
 ## Checks and load
 
 - **Checks run on CI's compute, as a rule. This takes precedence over what any skill or document says about when to run a check**,
-  because the load on this machine multiplies with every worker. What still runs locally: the four hooks below, `gofmt` /
-  `go build` / `go vet`, code generation (`make gen-*`) and runtime verification.
+  because the load on this machine multiplies with every worker. What still runs locally is the list of `/cluster-worker` §6. Its forms
+  here: the four hooks below, code generation (`make gen-*`), runtime verification, `gofmt` or the pinned `gofumpt` on the files you
+  changed, and `go build` / `go vet` on the packages you changed.
 - **Call make targets as `make ai-<target>`.** Nothing is printed on success, and the output is in `tmp/ai-logs/<target>.txt`. On
   failure, read the log the command names. The targets to call bare are the closed list in `AGENTS.md`, *Recommended Commands*.
 - Run a tool through its make target, not directly on the host (`docs/rules.md`, *Toolchain Execution Rules*).
-- **Do not run the Go lint or tests locally, whatever the load.** CI runs them. `make -s load-status` shows the load band, which
-  no longer decides this.
+- **Do not run the Go lint or tests locally, whatever the load**, not even the one run that `/cluster-worker` §6 allows for a failure
+  CI reported. CI runs them. `make -s load-status` shows the load band, which no longer decides this.
 - The local checks are four: `commitlint` on every commit, and on a push the secret scan plus, when the push touches workflows, the
   action-pin and egress checks. Every other check runs in CI (ADR-0089 (local-hooks-irreversible-only)).
 - One heavy job at a time per window, subagents included.
 - **Never push with `--no-verify`.** The lead may approve excluding
   one hook stage for one push, never the secret scan; write the reason in the PR.
-- `/commit` runs the hooks on each commit and has no verification step at the end. Where the common text says that it commits with
-  `--no-verify` and runs the whole hook set once at the end (`cluster-bootstrap` §3, `cluster-worker/references/git-pr.md`), follow
-  this line instead. The same holds for the merge commit: use `git commit --no-edit`, without `--no-verify`.
+- Commits run the hooks. Do not put `--no-verify` on any commit, merge commits included. `/commit` has no verification step at the end.
 - The declared required check is `ci-gate`. It waits for the checks that `.github/settings/checks.json` declares for the changed files.
   Name the checks the diff should have started and confirm that each ran. After one workflow is rerun, rerun CI Gate as well.
 - The rule for a cancelled sibling run covers runs of the CI Gate workflow only (`.github/workflows/ci-gate.yaml`). Editing a PR
@@ -192,6 +195,8 @@ finished issues*. The others are not.
 
 - Codex: 無し. Skip the text about Codex and its flags. Where the common text asks another company's model for an opinion, ask a
   subagent on a different model instead, and give it the material without your leaning.
+- The draft PR may be opened before the reviews (`.claude/skills/cluster-worker/references/local-work.md` §4). Both reviews are finished
+  before `merge 可`.
 - The boundaries that make a change `高` are layer boundaries, aggregate boundaries, authentication and authorization, and the public
   API contract.
 - Before editing a skill to take in know-how, the lead shows the owner the items and the list of files, and gets approval. It goes
@@ -247,6 +252,11 @@ The worker, before its report:
 If `tmp/closed-loop/` still holds staged marks after the send, copy it beside the other records, confirm the copy with `diff -r`, and
 say so in the report. It is a record, not a tool workspace, so `保存対象なし` may not be
 reported while it is there.
+
+The docker resources are those of the app's compose project: `gobp-wt-<slot>`, or `gobp-app-<worktree>` without a slot. Run `make
+ai-serve-stop` when the runtime verification is over, while the slot is still leased and at the latest before `merge 可`: it
+removes the containers and the network. `make ai-slot-release`, which the lead runs, removes the images built for that project. Do
+not delete a volume, and leave everything of `gobp-shared`.
 
 The lead follows *Workspace* to remove the worktree. Before the owner removes the lead's own worktree, the lead copies the ledger
 to `tmp/worktree-records/` in the main checkout and confirms the copy with `diff`.

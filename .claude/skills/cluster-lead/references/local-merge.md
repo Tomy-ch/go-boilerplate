@@ -21,7 +21,7 @@ in the ledger's assignments, and raise anything else with the owner.
 **Right before each merge, read `ci-gate` again for that head**, and merge only when its latest run succeeded. UNSTABLE is not
 enough: GitHub may not require `ci-gate`, and an edit of the title or the body starts it again without moving the head.
 
-Ask the batch question with `AskUserQuestion`, like every question to the owner. Give each PR in merge order with its number, title, short head SHA and one line on what it changes. Name
+Ask the batch question in the form `.claude/skills/cluster-lead/references/decisions-and-owner.md` §1 sets for that moment: `AskUserQuestion` when the owner has just written or nothing else can move, otherwise one question at the end of the reply. While the owner is away, open no dialog. Give each PR in merge order with its number, title, short head SHA, one line on what it changes, and the issues that the merge or the lead will close. The yes covers closing only the issues it was shown. Name
 what the owner should look at: files outside the default scope, a `代理の判断`, a check that did not run, an automated PR. When
 the owner approves only some, build the stacked tree again from those alone.
 
@@ -40,7 +40,8 @@ Dependabot's PRs and the like have no holder, plan or report. Read this evidence
 Where the common text returns a PR to its worker, follow the Dependabot line of `local.md` *Files to regenerate*. The lead does
 not fix the PR.
 
-- Such a PR may enter the queue without review records; it merges only on the owner's answer above.
+- A small one (`/cluster-worker` §5) may enter the queue on the record that `merge-queue.md` §1 describes. Any other needs, before it is queued, the owner's
+  answer that names the PR and its head, or both reviews. Either way it merges only on the owner's answer above.
 - Read each open thread. When it needs no change, the lead answers with the reason and resolves it. When it needs one, raise it to
   the owner.
 - While the owner is away, leave a PR that the bot cannot fix open, and list it instead of closing it.
