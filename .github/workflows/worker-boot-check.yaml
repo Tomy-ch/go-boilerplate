@@ -5,7 +5,7 @@ on:
   pull_request:
     paths:
       - '.github/workflows/worker-boot-check.yaml'
-      - 'scripts/entrypoint-boot-check.sh'
+      - 'scripts/app/entrypoint-boot-check/**'
       - 'cmd/**.go'
       - 'internal/**.go'
       - 'pkg/**.go'
@@ -125,4 +125,4 @@ jobs:
       # Pass a non-existent worker name and verify it exits with an "unknown worker" error
       # (confirms the boot path including DI construction and DB connection works; a DB / DI failure would not produce this output).
       - name: Boot worker entrypoint and expect "unknown worker"
-        run: bash scripts/entrypoint-boot-check.sh worker
+        run: go run ./scripts/app/entrypoint-boot-check worker

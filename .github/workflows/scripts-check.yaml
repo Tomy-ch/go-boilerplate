@@ -37,7 +37,7 @@ on:
       - 'scripts/pnpm-lock.yaml'
       - 'scripts/pnpm-workspace.yaml'
       - 'scripts/markdown-format-needed.sh'
-      - 'scripts/entrypoint-boot-check.sh'
+      - 'scripts/agent/rtk-diagnose.sh'
       - '.makefiles/node/**'
       - '.makefiles/**.mk'
       - '.codex/scripts/make-ai.sh'

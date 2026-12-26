@@ -673,7 +673,7 @@ Reusable composite actions live under [`.github/actions/`](../actions/):
   extraction. A run with pending documents remaining cannot publish a new shared artifact.
 - **Graphify Extract verifies that every document was read, not that the model says so.** A subagent
   reports its own coverage and can claim a file it read only in part. The workflow lists the
-  documents before the model starts, and afterwards `scripts/graphify-coverage` compares the lines
+  documents before the model starts, and afterwards `scripts/agent/graphify-coverage` compares the lines
   each subagent received from its Read calls with the files. One subagent has to have received every
   line of a document. A single unread line fails the run before anything is published, and the job
   summary names the cost, the documents, and the missing lines, never their content. Only the results

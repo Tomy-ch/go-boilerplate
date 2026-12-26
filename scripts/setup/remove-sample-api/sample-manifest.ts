@@ -23,7 +23,7 @@ export const SAMPLE_DOMAINS: Readonly<Record<string, SampleDomain>> = {
       // （理由は internal/controller/worker/withdrawalarchive/README.md 参照）。
       "internal/controller/worker/withdrawalarchive",
       ".github/workflows/withdrawal-archive-journey.yaml",
-      "scripts/withdrawal-archive-journey",
+      "scripts/app/withdrawal-archive-journey",
       "internal/di/module/withdrawalarchive.go",
       "internal/di/module/withdrawalarchive_test.go",
       "internal/integration/v1_users_test.go",

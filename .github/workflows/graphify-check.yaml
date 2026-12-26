@@ -9,7 +9,7 @@ on:
       - '.gitignore'
       - '.agents/graphify/spec-pin.toml'
       - 'python/graphify.*'
-      - 'scripts/graphify-check/**'
+      - 'scripts/agent/graphify-check/**'
       - '.makefiles/graphify/export.mk'
       - '.github/workflows/graphify-check.yaml'
   workflow_dispatch:
@@ -94,7 +94,7 @@ jobs:
           (
             set -e
             scratch=tmp/graphify-check
-            bash scripts/graphify-check/unpack-locked-wheel.sh "$scratch"
+            bash scripts/agent/graphify-check/unpack-locked-wheel.sh "$scratch"
             make graphify-check SPEC="$scratch/package/graphify/skills/claude/references/extraction-spec.md"
           ) 2>&1 | tee /tmp/graphify-check.log
 

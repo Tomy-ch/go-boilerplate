@@ -1153,7 +1153,7 @@ func TestGraphifySourceMake(t *testing.T) {
 	makefile, err := filepath.Abs(filepath.Join("..", "..", ".makefiles", "graphify", "export.mk"))
 	require.NoError(t, err)
 	require.NoError(t, os.Symlink("/bin/sh", filepath.Join(dir, "go")))
-	stub := "[ \"$*\" = './scripts/graphify-share resolve' ] || exit 2\n" +
+	stub := "[ \"$*\" = './scripts/agent/graphify-share resolve' ] || exit 2\n" +
 		"printf '%s\\n' \"$GRAPHIFY_BRANCH\"\n"
 	testShareFile(t, dir, "run", stub)
 
@@ -1242,7 +1242,7 @@ func TestGraphifyQueryMake(t *testing.T) {
 		t.Helper()
 		dir := t.TempDir()
 		require.NoError(t, os.Symlink("/bin/sh", filepath.Join(dir, "go")))
-		testShareFile(t, dir, "run", "[ \"$*\" = './scripts/graphify-share query' ] || exit 2\n"+
+		testShareFile(t, dir, "run", "[ \"$*\" = './scripts/agent/graphify-share query' ] || exit 2\n"+
 			"printf '%s\\n%s\\n%s\\n' \"$Q\" \"$GRAPH\" \"${PATH%%:*}\"\n")
 		//nolint:gosec // このリポジトリの固定 Makefile と固定ターゲットをテストします。
 		cmd := exec.CommandContext(t.Context(), "make",

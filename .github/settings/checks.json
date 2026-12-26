@@ -40,7 +40,7 @@
       "workflow": "app-di-startup-check.yaml",
       "paths": [
         ".github/workflows/app-di-startup-check.yaml",
-        "scripts/app-boot-check.sh",
+        "scripts/app/app-boot-check/**",
         "cmd/**.go",
         "internal/**.go",
         "pkg/**.go",
@@ -367,7 +367,7 @@
         ".gitignore",
         ".agents/graphify/spec-pin.toml",
         "python/graphify.*",
-        "scripts/graphify-check/**",
+        "scripts/agent/graphify-check/**",
         ".makefiles/graphify/export.mk",
         ".github/workflows/graphify-check.yaml"
       ],
@@ -407,7 +407,7 @@
       "workflow": "job-boot-check.yaml",
       "paths": [
         ".github/workflows/job-boot-check.yaml",
-        "scripts/entrypoint-boot-check.sh",
+        "scripts/app/entrypoint-boot-check/**",
         "cmd/**.go",
         "internal/**.go",
         "pkg/**.go",
@@ -631,7 +631,7 @@
       "removable": "make setup-remove-sample-api が、自分の検査ごと外す",
       "paths": [
         ".github/workflows/sample-removal-check.yaml",
-        "scripts/app-boot-check.sh",
+        "scripts/app/app-boot-check/**",
         ".github/actions/setup-mise/action.yaml",
         ".github/actions/setup-postgres/action.yaml",
         "cmd/**.go",
@@ -682,7 +682,7 @@
         "scripts/pnpm-lock.yaml",
         "scripts/pnpm-workspace.yaml",
         "scripts/markdown-format-needed.sh",
-        "scripts/entrypoint-boot-check.sh",
+        "scripts/agent/rtk-diagnose.sh",
         ".makefiles/node/**",
         ".makefiles/**.mk",
         ".codex/scripts/make-ai.sh",
@@ -849,7 +849,7 @@
         ".makefiles/app/worker.mk",
         ".makefiles/app/env.mk",
         "makefile",
-        "scripts/withdrawal-archive-journey/**",
+        "scripts/app/withdrawal-archive-journey/**",
         "scripts/setup/remove-sample-api/sample-manifest.ts",
         "cmd/**",
         "internal/**",
@@ -869,7 +869,7 @@
       "workflow": "worker-boot-check.yaml",
       "paths": [
         ".github/workflows/worker-boot-check.yaml",
-        "scripts/entrypoint-boot-check.sh",
+        "scripts/app/entrypoint-boot-check/**",
         "cmd/**.go",
         "internal/**.go",
         "pkg/**.go",
