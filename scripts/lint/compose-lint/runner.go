@@ -98,7 +98,7 @@ func checkBuild(svc service) string {
 
 	secrets, ok := declared.Others["secrets"]
 	if ok && (secrets.Kind != yaml.SequenceNode || slices.ContainsFunc(secrets.Content, isOtherSecret)) {
-		return "build の secrets は github_token だけを並べてください（ほかの値の変化は、イメージの名前に出ません）"
+		return "build の secrets は、別名や source を使わず「- github_token」とだけ書いてください（ほかの値の変化は、イメージの名前に出ません）"
 	}
 
 	return ""
