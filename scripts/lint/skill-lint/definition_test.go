@@ -52,7 +52,10 @@ func Test_checkFrontmatter(t *testing.T) {
 		t.Run("欠けたキーと名前の食い違いを、両方とも指摘する", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Len(t, checkFrontmatter("a/SKILL.md", "---\nname: other\n---\n", "demo"), 2)
+			assert.Equal(t, []string{
+				"frontmatter に `description` がありません（または空です）",
+				"frontmatter の `name: other` が配置名 `demo` と一致しません",
+			}, messages(checkFrontmatter("a/SKILL.md", "---\nname: other\n---\n", "demo")))
 		})
 
 		t.Run("名前の食い違いを、両方の名前を挙げて指摘する", func(t *testing.T) {

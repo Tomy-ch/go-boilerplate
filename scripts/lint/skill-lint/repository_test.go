@@ -450,6 +450,13 @@ func Test_repository_filesUnder(t *testing.T) {
 			_, err = brokenRepository(t, "docs").filesUnder("docs", ".md", func(string) bool { return false })
 			require.ErrorIs(t, err, fs.ErrPermission)
 		})
+
+		t.Run("置き場がファイルなら、空とせずに失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := soundRepository(t).filesUnder("docs/rules.md", ".md", func(string) bool { return false })
+			require.Error(t, err)
+		})
 	})
 }
 

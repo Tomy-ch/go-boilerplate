@@ -584,12 +584,14 @@ func Test_inspectCodexSkills(t *testing.T) {
 			t.Parallel()
 
 			files := soundFiles()
-			files[".codex/skills/demo/SKILL.ja.md"] = &fstest.MapFile{Data: []byte("# 題\n")}
+			files[".codex/skills/demo/SKILL.ja.md"] = &fstest.MapFile{Data: []byte("> `SKILL.md` の翻訳\n\n## 節\n")}
 			env := environment{skills: []string{"demo"}}
 			findings, err := inspectCodexSkills(openFiles(t, files), env)
 			require.NoError(t, err)
 			require.Len(t, findings, 1)
 			assert.Equal(t, ".codex/skills/demo/SKILL.ja.md", findings[0].file)
+			assert.Equal(t, 3, findings[0].line)
+			assert.Contains(t, findings[0].message, "見出し構造が canonical とずれています")
 			delete(files, ".codex/skills/demo/SKILL.md")
 			findings, err = inspectCodexSkills(openFiles(t, files), env)
 			require.NoError(t, err)

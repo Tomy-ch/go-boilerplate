@@ -149,8 +149,10 @@ func (r *repository) markdown(root string) ([]string, error) {
 }
 
 func (r *repository) filesUnder(root, suffix string, skips func(string) bool) ([]string, error) {
-	if !r.exists(root) {
+	if _, err := fs.ReadDir(r.files, root); xerrors.Is(err, fs.ErrNotExist) {
 		return nil, nil
+	} else if err != nil {
+		return nil, xerrors.Wrap(err, "failed to read directory")
 	}
 
 	var files []string
