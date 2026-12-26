@@ -2,6 +2,8 @@ package main
 
 import (
 	"io/fs"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -451,11 +453,23 @@ func Test_repository_filesUnder(t *testing.T) {
 			require.ErrorIs(t, err, fs.ErrPermission)
 		})
 
+		t.Run("自分を指すリンクの置き場は、無いものとして扱う", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			require.NoError(t, os.Symlink("loop", filepath.Join(root, "loop")))
+			repo := openFiles(t, os.DirFS(root))
+			files, err := repo.filesUnder("loop", ".md", func(string) bool { return false })
+			require.NoError(t, err)
+			assert.Empty(t, files)
+		})
+
 		t.Run("置き場がファイルなら、空とせずに失敗する", func(t *testing.T) {
 			t.Parallel()
 
 			_, err := soundRepository(t).filesUnder("docs/rules.md", ".md", func(string) bool { return false })
-			require.Error(t, err)
+			require.ErrorContains(t, err, "failed to read directory")
+			require.ErrorContains(t, err, "docs/rules.md")
 		})
 	})
 }
