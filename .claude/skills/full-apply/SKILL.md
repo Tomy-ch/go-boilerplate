@@ -185,7 +185,7 @@ fix that does not go green, and if the cause requires judgment, roll it back to 
 
 ### 6. Commit
 
-The commit mechanism (prefix convention, `--no-verify` during splitting, the `Co-Authored-By` footer,
+The commit mechanism (prefix convention, the `Co-Authored-By` footer,
 the protected-branch prohibition, pre-push confirmation, base = latest release/*, git identity) is
 **canonical in the `commit` skill**. Do not restate it here; follow `commit`'s conventions. Only the
 full-apply-specific points:

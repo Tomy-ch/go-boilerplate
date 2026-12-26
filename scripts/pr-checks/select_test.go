@@ -583,6 +583,15 @@ func Test_declarations_resolve(t *testing.T) {
 			require.ErrorIs(t, problems, errNotRemovable)
 			require.ErrorContains(t, problems, "scan.yaml")
 		})
+
+		t.Run("印のある検査と一緒に消えても、印の無い検査だけを名指しして落ちる", func(t *testing.T) {
+			t.Parallel()
+			got, problems := mustParse(t, goRemovable, docsOnly).resolve(map[string]bool{}, destination{branch: mainLine}, files)
+			require.ErrorIs(t, problems, errNotRemovable)
+			require.ErrorContains(t, problems, "docs.yaml")
+			assert.NotContains(t, problems.Error(), "go.yaml")
+			assert.Equal(t, selection{released: []string{"go.yaml"}}, got)
+		})
 	})
 }
 

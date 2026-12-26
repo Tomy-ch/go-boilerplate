@@ -242,7 +242,7 @@ resume:
 - If the remote contains the intended HEAD and the local state is unchanged, recheck whether a PR
   already exists and continue at Step 7 when required checks from the push were satisfied or
   deferred to CI. Resolve any reported hook failure through the hook's existing procedure (see
-  [the pre-push hook section](#the-pre-push-hook-sizes-itself--do-not-pre-empt-it)).
+  [the pre-push hook section](#the-pre-push-hook-checks-only-what-cannot-be-undone)).
 - If the remote is still absent or still at its pre-push SHA, and the local state and authorized
   destination are unchanged, retry the same ordinary push approved in Step 5 once after resolving a
   transient transport error. Keep the first push's explicit refspec if the upstream was never set.
@@ -255,13 +255,13 @@ resume:
 Report to the user in Japanese what failed, what was observed locally and remotely, and whether the
 push was retried or the PR step resumed.
 
-### The pre-push hook sizes itself — do not pre-empt it
+### The pre-push hook checks only what cannot be undone
 
-`pre-push` runs the heavy Go gates through `make gate-go-push`, and `.makefiles/load.mk` decides from the number of open worktrees whether they run at full speed, throttled, or are deferred to CI (`repo-ops` §19; `make load-status` reports the band). Let the hook make that call.
+`pre-push` runs the secret scan, and the action-pin and egress checks when the push touches workflows. Lint, tests and every other check run in CI (`repo-ops` §10).
 
-Do **not** run `make go-lint` / `make go-test` by hand before pushing to "make sure" — with several windows open that is minutes of saturated host to rediscover what CI runs identically, and the saturation itself makes unrelated gates fail. Pushing *is* the verification step in the `ci-first` band. If the hook fails for a reason outside this change, `repo-ops` §10 covers the `--no-verify` carve-out.
+Do **not** run `make go-lint` / `make go-test` by hand before pushing to "make sure" — with several windows open that is minutes of saturated host to rediscover what CI runs identically. Never push with `--no-verify`: a red hook means something would become irreversible, so fix it first.
 
-When the band deferred gates to CI, say so in Step 8's report and treat the PR as unverified until its checks land — do not describe it as passing local verification it never ran.
+Treat the PR as unverified until its checks land — do not describe it as passing local verification it never ran.
 
 ## Step 7. Create or Update the PR
 
@@ -311,7 +311,7 @@ For a link deferred on pending checks, re-enter this step once the final accepta
 
 ## Step 8. Report
 
-Print the PR URL, each verified or pending Development link (with the issue URL), and a brief summary in Japanese. Run `make -s load-status`. Wait for CI when its resolved band is `ci-first` (the push hook delegated the heavy gates), or when CI is needed to complete this run's acceptance checks, using [Check CI before waiting](#check-ci-before-waiting); otherwise do not wait. If CI supplies the last acceptance evidence, return to [Verify the Development link](#verify-the-development-link) before reporting. Include the CI result or the reason it remains unverified. If checks fail, report the failure, keep the link pending, and do not describe the PR as verified.
+Print the PR URL, each verified or pending Development link (with the issue URL), and a brief summary in Japanese. Wait for CI, using [Check CI before waiting](#check-ci-before-waiting): lint and tests run nowhere else. If CI supplies the last acceptance evidence, return to [Verify the Development link](#verify-the-development-link) before reporting. Include the CI result or the reason it remains unverified. If checks fail, report the failure, keep the link pending, and do not describe the PR as verified.
 
 ### Check CI before waiting
 
@@ -336,7 +336,7 @@ PR を作成しました: <url>
 ベース: <base-branch>
 タイトル: <title>
 コミット数: N
-CI 委譲: <なし / ci-first。gh pr checks の最終結果>
+CI: <gh pr checks の最終結果 / 未確認（理由）>
 Issue 紐付け: <issue URL — 確認済み（Closes / Development） / 保留（理由）>
 ```
 
@@ -345,7 +345,7 @@ For the update path (a link-only update reports 追加コミット数: 0):
 ```text
 PR を更新しました: <url>
 追加コミット数: N
-CI 委譲: <なし / ci-first。gh pr checks の最終結果>
+CI: <gh pr checks の最終結果 / 未確認（理由）>
 Issue 紐付け: <issue URL — 確認済み（Closes / Development） / 保留（理由）>
 ```
 
