@@ -127,6 +127,9 @@
         ".makefiles/docker/compose.mk",
         ".makefiles/docker/lint.mk",
         "scripts/lint/compose-lint/**",
+        "pkg/xerrors/**",
+        "go.mod",
+        "go.sum",
         ".github/workflows/compose-lint.yaml"
       ]
     },
@@ -376,6 +379,9 @@
         "python/graphify.*",
         "scripts/agent/graphify-check/**",
         ".makefiles/graphify/export.mk",
+        "pkg/xerrors/**",
+        "go.mod",
+        "go.sum",
         ".github/workflows/graphify-check.yaml"
       ],
       "absentPaths": {

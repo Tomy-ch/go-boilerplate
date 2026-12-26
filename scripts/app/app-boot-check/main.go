@@ -9,7 +9,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"os/exec"
@@ -24,7 +23,7 @@ import (
 const (
 	// readyAttempts は、応答を確かめる回数の上限。
 	readyAttempts = 30
-	// retryInterval は、応答が無かったときに次の確認まで待つ時間。
+	// retryInterval は、応答を確かめられなかった後に待つ時間。
 	retryInterval = 2 * time.Second
 	// probeTimeout は、1 回の確認にかける時間の上限。
 	probeTimeout = 2 * time.Second
@@ -32,8 +31,12 @@ const (
 	stopGrace = 2 * time.Second
 )
 
-// errNotReady は、サーバが応答できる状態にならなかったことを表す。
-var errNotReady = xerrors.New("Readiness check failed")
+var (
+	// errNotReady は、サーバが応答できる状態にならなかったことを表す。
+	errNotReady = xerrors.New("Readiness check failed")
+	// errPortInUse は、サーバを起動する前から、別のプロセスが応えていることを表す。
+	errPortInUse = xerrors.New("another process already answers /ready on the port")
+)
 
 // bootCheck は、起動の確認 1 回分の設定。
 type bootCheck struct {
@@ -45,7 +48,8 @@ type bootCheck struct {
 
 // server は、起動したサーバのプロセス。
 type server struct {
-	exited chan struct{}
+	process *os.Process
+	exited  chan struct{}
 }
 
 func main() {
@@ -61,7 +65,7 @@ func (c bootCheck) run(ctx context.Context) int {
 
 	dir, err := os.MkdirTemp("", "app-boot-check-")
 	if err != nil {
-		fmt.Fprintln(c.stderr, err)
+		_, _ = fmt.Fprintln(c.stderr, err)
 
 		return 1
 	}
@@ -69,13 +73,13 @@ func (c bootCheck) run(ctx context.Context) int {
 	binary := filepath.Join(dir, "server")
 
 	if err := c.build(ctx, binary); err != nil {
-		fmt.Fprintln(c.stderr, err)
+		_, _ = fmt.Fprintln(c.stderr, err)
 
 		return 1
 	}
 
 	if err := c.boot(ctx, filepath.Join(dir, "server.log"), binary, "serve"); err != nil {
-		fmt.Fprintln(c.stderr, err)
+		_, _ = fmt.Fprintln(c.stderr, err)
 
 		return 1
 	}
@@ -94,13 +98,17 @@ func (c bootCheck) build(ctx context.Context, binary string) error {
 }
 
 // boot は、command を起動して応答できる状態になるまで待ち、結果によらず止めてから返ります。
-// 応答できる状態にならなければ、logPath に溜めた出力を標準出力へ出してエラーを返します。
+// 応答できる状態にならなければ、サーバの出力を c.stdout へ出してエラーを返します。
 func (c bootCheck) boot(ctx context.Context, logPath string, command ...string) error {
+	if probeReady(ctx, c.port) {
+		return errPortInUse
+	}
+
 	log, err := os.Create(logPath) //nolint:gosec // logPath はこのツールが作る一時フォルダの中
 	if err != nil {
 		return xerrors.Wrap(err, "create server log")
 	}
-	defer log.Close()
+	defer func() { _ = log.Close() }()
 
 	serverCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -135,7 +143,7 @@ func (c bootCheck) boot(ctx context.Context, logPath string, command ...string) 
 // startServer は、command を dir で起動し、標準出力と標準エラー出力を log へ書かせます。
 // ctx が終わると終了を求め、stopGrace を過ぎても残っていれば強制終了します。
 func startServer(ctx context.Context, dir string, log *os.File, command ...string) (*server, error) {
-	cmd := exec.CommandContext(ctx, command[0], command[1:]...) //nolint:gosec // ビルドした実行ファイルだけを走らせる
+	cmd := exec.CommandContext(ctx, command[0], command[1:]...) //nolint:gosec // 走らせるコマンドは、このツールかテストが決める
 	cmd.Dir = dir
 	cmd.Stdout = log
 	cmd.Stderr = log
@@ -146,7 +154,7 @@ func startServer(ctx context.Context, dir string, log *os.File, command ...strin
 		return nil, xerrors.Wrap(err, "start server")
 	}
 
-	srv := &server{exited: make(chan struct{})}
+	srv := &server{process: cmd.Process, exited: make(chan struct{})}
 
 	go func() {
 		defer close(srv.exited)
@@ -157,19 +165,13 @@ func startServer(ctx context.Context, dir string, log *os.File, command ...strin
 	return srv, nil
 }
 
-// alive は、プロセスがまだ終わっていないかを返します。
+// alive は、プロセスがまだ終わっていないかを返します。exited は終了から少し遅れて閉じるため、プロセスに直接確かめます。
 func (s *server) alive() bool {
-	select {
-	case <-s.exited:
-		return false
-	default:
-		return true
-	}
+	return s.process.Signal(syscall.Signal(0)) == nil
 }
 
-// waitReady は、probe が成功するまで readyAttempts 回まで確かめ、応答できる状態になったかを返します。
-// alive が false を返したら残りの回数を待たずに諦めます。probe に応えたのが別のプロセスのこともあるため、
-// 成功と見なすのは、その後も alive が true のときだけです。
+// waitReady は、応答できる状態になったかを返します。alive が false を返したら、残りの回数を待たずに諦めます。
+// probe に応えたのが別のプロセスのこともあるため、成功と見なすのは、その後も alive が true のときだけです。
 func waitReady(ctx context.Context, alive func() bool, probe func(context.Context) bool, out io.Writer) bool {
 	for attempt := 1; attempt <= readyAttempts; attempt++ {
 		if ctx.Err() != nil || !alive() {
@@ -177,12 +179,12 @@ func waitReady(ctx context.Context, alive func() bool, probe func(context.Contex
 		}
 
 		if probe(ctx) && alive() {
-			fmt.Fprintln(out, "Readiness check OK (HTTP 200)")
+			_, _ = fmt.Fprintln(out, "Readiness check OK (HTTP 200)")
 
 			return true
 		}
 
-		fmt.Fprintf(out, "Waiting for server (%d/%d)\n", attempt, readyAttempts)
+		_, _ = fmt.Fprintf(out, "Waiting for server (%d/%d)\n", attempt, readyAttempts)
 
 		select {
 		case <-ctx.Done():
@@ -200,26 +202,29 @@ func probeReady(ctx context.Context, port string) bool {
 		return false
 	}
 
-	client := &http.Client{
-		Timeout:       probeTimeout,
-		Transport:     &http.Transport{DisableKeepAlives: true},
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
-
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+net.JoinHostPort("127.0.0.1", port)+"/ready", http.NoBody)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://127.0.0.1:"+port+"/ready", http.NoBody)
 	if err != nil {
 		return false
 	}
 
-	res, err := client.Do(req)
+	res, err := newProbeClient().Do(req)
 	if err != nil {
 		return false
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 
 	if _, err := io.Copy(io.Discard, res.Body); err != nil {
 		return false
 	}
 
 	return res.StatusCode == http.StatusOK
+}
+
+// newProbeClient は、probeTimeout で諦め、リダイレクトを追わない HTTP のクライアントを返します。
+func newProbeClient() *http.Client {
+	return &http.Client{
+		Timeout:       probeTimeout,
+		Transport:     &http.Transport{DisableKeepAlives: true},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
 }

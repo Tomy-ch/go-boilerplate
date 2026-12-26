@@ -12,13 +12,13 @@ import (
 // fakeMise は、版の宣言をリポジトリの直下の mise.toml から、実行ファイルを同じ直下から求められたときだけ答える mise。
 const fakeMise = `#!/bin/sh
 case "$1" in
-  config) [ "$3 $4" = "--file $RTK_TEST_ROOT/mise.toml" ] && printf '%s\n' '0.51.0' ;;
-  which) [ "$(pwd -P)" = "$RTK_TEST_ROOT" ] && printf '%s\n' "$RTK_TEST_MISE_BIN" ;;
+  config) [ "$#:$*" = "5:config get --file $RTK_TEST_ROOT/mise.toml tools.rtk" ] && printf '%s\n' '0.51.0' ;;
+  which) [ "$#:$* $(pwd -P)" = "2:which rtk $RTK_TEST_ROOT" ] && printf '%s\n' "$RTK_TEST_MISE_BIN" ;;
   *) exit 1 ;;
 esac
 `
 
-// rtkFixture は、偽の mise と rtk を置いたフォルダ。
+// rtkFixture は、偽の mise と rtk を置くフォルダのパス。
 type rtkFixture struct {
 	root      string
 	tools     string
@@ -135,6 +135,37 @@ func TestRTKDiagnose(t *testing.T) {
 
 			assert.Contains(t, f.report(t, f.tools, "--hook-path", f.hookTools), "ホームフックの PATH: 実効版不明")
 		})
+
+		t.Run("0 で終わっても rtk の版の形でなければ、不明とする", func(t *testing.T) {
+			t.Parallel()
+
+			f := newRTKFixture(t)
+			writeExecutable(t, filepath.Join(f.hookTools, "rtk"), "#!/bin/sh\nprintf '%s\\n' '0.51.0'\n")
+
+			assert.Contains(t, f.report(t, f.tools, "--hook-path", f.hookTools), "ホームフックの PATH: 実効版不明")
+		})
+
+		t.Run("mise も rtk も無ければ、固定版は不明、どちらも未導入とする", func(t *testing.T) {
+			t.Parallel()
+
+			f := newRTKFixture(t)
+			report := f.report(t, f.hookTools)
+
+			assert.Contains(t, report, "リポジトリ固定版: 不明\n")
+			assert.Contains(t, report, "mise の解決結果: 未導入または解決できません\n")
+			assert.Contains(t, report, "現在の PATH: 未導入または解決できません\n")
+		})
+
+		t.Run("固定版を読めなければ、解決した版を比較不可とする", func(t *testing.T) {
+			t.Parallel()
+
+			f := newRTKFixture(t)
+			writeExecutable(t, filepath.Join(f.tools, "mise"), "#!/bin/sh\n[ \"$1\" = which ] && printf '%s\\n' \"$RTK_TEST_MISE_BIN\"\n")
+			report := f.report(t, f.tools)
+
+			assert.Contains(t, report, "リポジトリ固定版: 不明\n")
+			assert.Contains(t, report, "mise の解決結果: 0.51.0 ("+f.rtk()+"、比較不可)")
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -148,6 +179,26 @@ func TestRTKDiagnose(t *testing.T) {
 
 			assert.Equal(t, 2, got.code)
 			assert.Empty(t, got.stdout)
+			assert.Contains(t, got.stderr, "使い方:")
+		})
+
+		t.Run("--hook-path に値が無ければ、使い方を出して 2 を返す", func(t *testing.T) {
+			t.Parallel()
+
+			f := newRTKFixture(t)
+			got := f.diagnose(t, f.tools, "--hook-path")
+
+			assert.Equal(t, 2, got.code)
+			assert.Contains(t, got.stderr, "使い方:")
+		})
+
+		t.Run("--hook-path の値が 2 つあれば、使い方を出して 2 を返す", func(t *testing.T) {
+			t.Parallel()
+
+			f := newRTKFixture(t)
+			got := f.diagnose(t, f.tools, "--hook-path", f.hookTools, f.tools)
+
+			assert.Equal(t, 2, got.code)
 			assert.Contains(t, got.stderr, "使い方:")
 		})
 	})

@@ -11,6 +11,9 @@ on:
       - 'python/graphify.*'
       - 'scripts/agent/graphify-check/**'
       - '.makefiles/graphify/export.mk'
+      - 'pkg/xerrors/**'
+      - 'go.mod'
+      - 'go.sum'
       - '.github/workflows/graphify-check.yaml'
   workflow_dispatch:
 

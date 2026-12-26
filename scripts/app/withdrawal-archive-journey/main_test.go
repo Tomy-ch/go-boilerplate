@@ -667,6 +667,9 @@ func commandStubPath(t *testing.T, name, body string) string {
 func stubCommand(t *testing.T, name, body string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), name)
+	// 書き込み用に開いている間に別のテストが fork すると、子が記述子を持ち続け、実行が ETXTBSY で失敗する。
+	syscall.ForkLock.RLock()
+	defer syscall.ForkLock.RUnlock()
 	require.NoError(t, os.WriteFile(path, []byte("#!/bin/sh\nset -eu\n"+body+"\n"), 0o700)) //nolint:gosec // 一時ディレクトリ内でテスト用コマンドを実行する。
 	return path
 }

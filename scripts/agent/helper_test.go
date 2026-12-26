@@ -33,7 +33,7 @@ type result struct {
 	stderr string
 }
 
-// execute は、コマンドを最後まで走らせます。0 以外の終了はエラーにせず、起動できないか、時間切れのときだけエラーを返します。
+// execute は、コマンドの出力と終了コードを返します。起動できないか、ctx が終わったか、時間切れのときだけエラーを返します。
 func (i invocation) execute(ctx context.Context) (result, error) {
 	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
@@ -88,22 +88,4 @@ func writeExecutable(t *testing.T, path, content string) {
 	defer syscall.ForkLock.RUnlock()
 
 	require.NoError(t, os.WriteFile(path, []byte(content), 0o700)) //nolint:gosec // 実行するためのファイル
-}
-
-// writeFile は、親フォルダごとファイルを作ります。
-func writeFile(t *testing.T, path, content string) {
-	t.Helper()
-
-	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
-	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
-}
-
-// readFile は、ファイルの内容を返します。
-func readFile(t *testing.T, path string) string {
-	t.Helper()
-
-	content, err := os.ReadFile(path) //nolint:gosec // テストの中で組み立てたパスだけ
-	require.NoError(t, err)
-
-	return string(content)
 }

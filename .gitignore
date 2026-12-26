@@ -56,6 +56,8 @@ docs/portal/index.html
 /app-boot-check
 /base-branch
 /ci-queue
+/closed-loop
+/compose-lint
 /cover-gate
 /doc-ref-lint
 /egress
@@ -63,7 +65,10 @@ docs/portal/index.html
 /genctxkey
 /go-cooldown
 /graphify-check
+/graphify-coverage
 /graphify-export
+/graphify-pending
+/graphify-share
 /load-band
 /make-help
 /marker-baseline
@@ -73,9 +78,13 @@ docs/portal/index.html
 /pin-images
 /pnpm-cooldown
 /portal
+/pr-checks
 /pr-comment-fence-lint
 /pr-comment-secret-lint
 /premise-lint
+/push-additions
+/realtime-reset
+/realtime-smoke
 /release
 /remove-boilerplate-identity
 /remove-sample-api
@@ -93,3 +102,4 @@ docs/portal/index.html
 /tool-cooldown
 /verify-sample-removal
 /verify-setup
+/withdrawal-archive-journey

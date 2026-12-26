@@ -311,13 +311,21 @@ func validateArtifactFiles(root *os.Root, artifactName string, provenance shareP
 	if err != nil {
 		return xerrors.Wrap(err, "共有対象ファイルを検証")
 	}
+	if err := requireArtifactFiles(required); err != nil {
+		return err
+	}
+	if artifactName == seedGraphArtifact && provenance.SemanticCommit != nil && !containsSemanticCache {
+		return xerrors.Wrap(errArtifactInvalid, "意味抽出元に対応するキャッシュがありません")
+	}
+
+	return nil
+}
+
+func requireArtifactFiles(required map[string]bool) error {
 	for name, present := range required {
 		if !present {
 			return xerrors.Wrap(errArtifactInvalid, name+" がありません")
 		}
-	}
-	if artifactName == seedGraphArtifact && provenance.SemanticCommit != nil && !containsSemanticCache {
-		return xerrors.Wrap(errArtifactInvalid, "意味抽出元に対応するキャッシュがありません")
 	}
 
 	return nil

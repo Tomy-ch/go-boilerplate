@@ -3,10 +3,12 @@ package main
 import (
 	"bytes"
 	"context"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -18,20 +20,29 @@ import (
 )
 
 const (
-	// healthyServer は、PORT で待ち受けて /ready に 200 を返すサーバ。
+	// healthyServer は、空いているポートで待ち受け、その番号を TEST_PORT_FILE に書いて /ready に 200 を返すサーバ。
 	healthyServer = `package main
 
 import (
+	"net"
 	"net/http"
 	"os"
 )
 
 func main() {
-	if len(os.Args) != 2 || os.Args[1] != "serve" {
+	if len(os.Args) != 2 || os.Args[1] != "serve" || os.Getenv("PORT") != os.Getenv("TEST_WANT_PORT") {
 		os.Exit(3)
 	}
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		os.Exit(4)
+	}
+	_, port, _ := net.SplitHostPort(listener.Addr().String())
+	if os.WriteFile(os.Getenv("TEST_PORT_FILE"), []byte(port), 0o600) != nil {
+		os.Exit(5)
+	}
 	http.HandleFunc("/ready", func(http.ResponseWriter, *http.Request) {})
-	_ = http.ListenAndServe("127.0.0.1:"+os.Getenv("PORT"), nil)
+	_ = http.Serve(listener, nil)
 }
 `
 	// brokenServer は、理由を書いてすぐに終わるサーバ。
@@ -46,6 +57,11 @@ func main() {
 `
 )
 
+// failingWriter は、何も書けない出力先。
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+
 // checkout は、cmd/ に source だけを持つモジュールを作り、そのパスを返します。
 func checkout(t *testing.T, source string) string {
 	t.Helper()
@@ -56,20 +72,6 @@ func checkout(t *testing.T, source string) string {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "cmd", "main.go"), []byte(source), 0o600))
 
 	return dir
-}
-
-// freePort は、いま誰も待ち受けていないポートを返します。
-func freePort(t *testing.T) string {
-	t.Helper()
-
-	var config net.ListenConfig
-
-	listener, err := config.Listen(t.Context(), "tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-
-	defer listener.Close()
-
-	return portOf(t, listener.Addr())
 }
 
 // portOf は、addr のポートを返します。
@@ -113,12 +115,20 @@ func readLog(t *testing.T, log *os.File) string {
 	return string(content)
 }
 
-//nolint:paralleltest // PORT と TMPDIR をプロセスの環境で渡すため並列にできない
 func Test_bootCheck_run(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Run("ビルドしたサーバが応答すれば、0 を返してサーバを止める", func(t *testing.T) {
-			port := freePort(t)
+			portFile := filepath.Join(t.TempDir(), "port")
+			// 空きポートを先に選ぶと、サーバが使うまでに別のプロセスに取られる。確認にはテストが応え、実際のポートへ取り次ぐ。
+			port := respond(t, func(w http.ResponseWriter, r *http.Request) {
+				actual, err := os.ReadFile(portFile) //nolint:gosec // テストが作った一時ファイル
+				if err != nil || !probeReady(r.Context(), string(actual)) {
+					w.WriteHeader(http.StatusServiceUnavailable)
+				}
+			})
 			t.Setenv("PORT", port)
+			t.Setenv("TEST_WANT_PORT", port)
+			t.Setenv("TEST_PORT_FILE", portFile)
 			t.Setenv("TMPDIR", t.TempDir())
 
 			var stdout, stderr bytes.Buffer
@@ -127,7 +137,10 @@ func Test_bootCheck_run(t *testing.T) {
 
 			assert.Equal(t, 0, code, stderr.String())
 			assert.Contains(t, stdout.String(), "Readiness check OK (HTTP 200)")
-			assert.False(t, probeReady(t.Context(), port))
+
+			actual, err := os.ReadFile(portFile) //nolint:gosec // テストが作った一時ファイル
+			require.NoError(t, err)
+			assert.False(t, probeReady(t.Context(), string(actual)))
 		})
 	})
 
@@ -137,7 +150,7 @@ func Test_bootCheck_run(t *testing.T) {
 
 			var stdout, stderr bytes.Buffer
 
-			code := bootCheck{root: checkout(t, brokenServer), port: freePort(t), stdout: &stdout, stderr: &stderr}.run(t.Context())
+			code := bootCheck{root: checkout(t, brokenServer), stdout: &stdout, stderr: &stderr}.run(t.Context())
 
 			assert.Equal(t, 1, code)
 			assert.Contains(t, stdout.String(), "failed to ping DB\n")
@@ -149,7 +162,7 @@ func Test_bootCheck_run(t *testing.T) {
 
 			var stdout, stderr bytes.Buffer
 
-			code := bootCheck{root: checkout(t, "package main\n"), port: freePort(t), stdout: &stdout, stderr: &stderr}.run(t.Context())
+			code := bootCheck{root: checkout(t, "package main\n"), stdout: &stdout, stderr: &stderr}.run(t.Context())
 
 			assert.Equal(t, 1, code)
 			assert.NotContains(t, stdout.String(), "Waiting for server")
@@ -209,8 +222,6 @@ func Test_bootCheck_build(t *testing.T) {
 func Test_bootCheck_boot(t *testing.T) {
 	t.Parallel()
 
-	ready := func(http.ResponseWriter, *http.Request) {}
-
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
@@ -219,11 +230,18 @@ func Test_bootCheck_boot(t *testing.T) {
 
 			var stdout bytes.Buffer
 
+			started := filepath.Join(t.TempDir(), "started")
+			port := respond(t, func(w http.ResponseWriter, _ *http.Request) {
+				if _, err := os.Stat(started); err != nil {
+					w.WriteHeader(http.StatusServiceUnavailable)
+				}
+			})
 			logPath := filepath.Join(t.TempDir(), "server.log")
-			check := bootCheck{root: t.TempDir(), port: respond(t, ready), stdout: &stdout}
+			check := bootCheck{root: t.TempDir(), port: port, stdout: &stdout}
 
-			require.NoError(t, check.boot(t.Context(), logPath, "sh", "-c", "echo started; exec sleep 60"))
-			assert.Equal(t, "Readiness check OK (HTTP 200)\n", stdout.String())
+			require.NoError(t, check.boot(t.Context(), logPath, "sh", "-c", `echo started; : > "$0"; exec sleep 60`, started))
+			assert.True(t, strings.HasSuffix(stdout.String(), "Readiness check OK (HTTP 200)\n"), stdout.String())
+			assert.NotContains(t, stdout.String(), "started")
 		})
 	})
 
@@ -236,7 +254,7 @@ func Test_bootCheck_boot(t *testing.T) {
 			var stdout bytes.Buffer
 
 			logPath := filepath.Join(t.TempDir(), "server.log")
-			check := bootCheck{root: t.TempDir(), port: freePort(t), stdout: &stdout}
+			check := bootCheck{root: t.TempDir(), stdout: &stdout}
 
 			err := check.boot(t.Context(), logPath, "sh", "-c", "echo to-stdout; echo to-stderr >&2; exit 1")
 
@@ -250,10 +268,56 @@ func Test_bootCheck_boot(t *testing.T) {
 			var stdout bytes.Buffer
 
 			logPath := filepath.Join(t.TempDir(), "server.log")
-			check := bootCheck{root: t.TempDir(), port: freePort(t), stdout: &stdout}
+			check := bootCheck{root: t.TempDir(), stdout: &stdout}
 
 			require.ErrorIs(t, check.boot(t.Context(), logPath, filepath.Join(t.TempDir(), "missing")), os.ErrNotExist)
 			assert.Empty(t, stdout.String())
+		})
+
+		t.Run("起動する前から別のプロセスが応えていれば、起動せずに失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			started := filepath.Join(t.TempDir(), "started")
+			port := respond(t, func(http.ResponseWriter, *http.Request) {})
+			check := bootCheck{root: t.TempDir(), port: port, stdout: io.Discard}
+
+			require.ErrorIs(t, check.boot(t.Context(), filepath.Join(t.TempDir(), "server.log"), "touch", started), errPortInUse)
+			assert.NoFileExists(t, started)
+		})
+
+		t.Run("サーバを root で起動する", func(t *testing.T) {
+			t.Parallel()
+
+			var stdout bytes.Buffer
+
+			root, err := filepath.EvalSymlinks(t.TempDir())
+			require.NoError(t, err)
+
+			check := bootCheck{root: root, stdout: &stdout}
+
+			require.ErrorIs(t, check.boot(t.Context(), filepath.Join(t.TempDir(), "server.log"), "sh", "-c", "pwd -P; exit 1"), errNotReady)
+			assert.True(t, strings.HasSuffix(stdout.String(), root+"\n"), stdout.String())
+		})
+
+		t.Run("サーバの出力を読めなければ、そのエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			var stdout bytes.Buffer
+
+			logPath := filepath.Join(t.TempDir(), "server.log")
+			err := bootCheck{root: t.TempDir(), stdout: &stdout}.boot(t.Context(), logPath, "rm", logPath)
+
+			require.ErrorIs(t, err, os.ErrNotExist)
+			require.ErrorContains(t, err, "read server log")
+		})
+
+		t.Run("サーバの出力を見せられなければ、そのエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			logPath := filepath.Join(t.TempDir(), "server.log")
+			err := bootCheck{root: t.TempDir(), stdout: failingWriter{}}.boot(t.Context(), logPath, "sh", "-c", "echo x; exit 1")
+
+			require.ErrorIs(t, err, io.ErrClosedPipe)
 		})
 
 		t.Run("出力の置き場を作れなければ、エラーを返す", func(t *testing.T) {
@@ -333,10 +397,27 @@ func Test_server_alive(t *testing.T) {
 		t.Run("終わるまでは true、終わった後は false を返す", func(t *testing.T) {
 			t.Parallel()
 
-			srv := &server{exited: make(chan struct{})}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+
+			srv, err := startServer(ctx, t.TempDir(), openLog(t), "sleep", "60")
+			require.NoError(t, err)
 			assert.True(t, srv.alive())
 
-			close(srv.exited)
+			cancel()
+			<-srv.exited
+
+			assert.False(t, srv.alive())
+		})
+
+		t.Run("exited が閉じる前でも、終わっていれば false を返す", func(t *testing.T) {
+			t.Parallel()
+
+			cmd := exec.CommandContext(t.Context(), "true")
+			require.NoError(t, cmd.Run())
+
+			srv := &server{process: cmd.Process, exited: make(chan struct{})}
+
 			assert.False(t, srv.alive())
 		})
 	})
@@ -439,9 +520,16 @@ func Test_waitReady(t *testing.T) {
 				ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 				defer cancel()
 
+				calls := 0
+				probe := func(context.Context) bool {
+					calls++
+
+					return false
+				}
 				start := time.Now()
 
-				assert.False(t, waitReady(ctx, alive, func(context.Context) bool { return false }, &out))
+				assert.False(t, waitReady(ctx, alive, probe, &out))
+				assert.Equal(t, 1, calls)
 				assert.Equal(t, time.Second, time.Since(start))
 			})
 		})
@@ -519,7 +607,8 @@ func Test_probeReady(t *testing.T) {
 		t.Run("誰も待ち受けていなければ false を返す", func(t *testing.T) {
 			t.Parallel()
 
-			assert.False(t, probeReady(t.Context(), freePort(t)))
+			// 1 番は特権ポートで、使うサービスも無い。空きポートを選ぶと、別のテストに取られることがある。
+			assert.False(t, probeReady(t.Context(), "1"))
 		})
 
 		t.Run("ポートが空なら false を返す", func(t *testing.T) {
@@ -532,6 +621,20 @@ func Test_probeReady(t *testing.T) {
 			t.Parallel()
 
 			assert.False(t, probeReady(t.Context(), "not a port"))
+		})
+	})
+}
+
+func Test_newProbeClient(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("2 秒で諦めるクライアントを返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, 2*time.Second, newProbeClient().Timeout)
 		})
 	})
 }
