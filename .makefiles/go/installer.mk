@@ -30,4 +30,4 @@ activate-tools:
 	@$(shell mise which lefthook 2>/dev/null || command -v lefthook 2>/dev/null || echo lefthook) install
 
 sync-versions:
-	@go run ./scripts/sync-versions
+	@go run ./scripts/toolchain/sync-versions

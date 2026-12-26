@@ -455,7 +455,7 @@ generation, Trivy scans) is left alone — it is not what saturates a host, beca
 | `make go-update` | Installs the Go runtime pinned in `mise.toml` via mise. See `docs/maintenance/go-upgrade.md`. | mise required |
 | `make install-tools` | Installs the host tools pinned in [`mise.toml`](../mise.toml). | Uses the default mise environment. Docker and CI load the extra tools in [`mise.tool.toml`](../mise.tool.toml) with the `tool` environment. |
 | `make activate-tools` | Executes `lefthook install` to set up Git hooks. | None |
-| `make sync-versions` | Propagates the `mise.toml` go / node / python versions into `go.mod` and the Dockerfile `FROM` lines. | Referenced by the `docs/maintenance/go-upgrade.md` procedure. Runs `scripts/sync-versions`. |
+| `make sync-versions` | Propagates the `mise.toml` go / node / python versions into `go.mod` and the Dockerfile `FROM` lines. | Referenced by the `docs/maintenance/go-upgrade.md` procedure. Runs `scripts/toolchain/sync-versions`. |
 
 ## `.makefiles/node` group
 
