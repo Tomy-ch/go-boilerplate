@@ -26,6 +26,7 @@
   ".github/workflows/README.md": 5,
   ".github/workflows/setup-scripts-check.yaml": 4,
   ".github/workflows/zap-api-scan.yaml": 8,
+  ".gitignore": 8,
   ".gitleaksignore": 2,
   ".makefiles/README.ja.md": 4,
   ".makefiles/README.md": 4,

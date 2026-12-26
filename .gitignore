@@ -86,15 +86,21 @@ docs/portal/index.html
 /realtime-reset
 /realtime-smoke
 /release
+# boilerplate-only:begin
 /remove-boilerplate-identity
+# boilerplate-only:end
 /remove-doc-language
 /remove-licensed-scanners
+# sample-api:begin
 /remove-sample-api
+# sample-api:end
+# setup-localize:begin
 /replace-app-metadata
 /replace-codeowners
 /replace-license-copyright
 /replace-module
 /replace-repository-reference
+# setup-localize:end
 /repo-setup
 /required-check-lint
 /semver
@@ -102,6 +108,12 @@ docs/portal/index.html
 /stamp-openapi-version
 /sync-versions
 /tool-cooldown
+# sample-api:begin
 /verify-sample-removal
+# sample-api:end
+# setup-localize:begin
 /verify-setup
+# setup-localize:end
+# sample-api:begin
 /withdrawal-archive-journey
+# sample-api:end
