@@ -209,6 +209,12 @@ describe("sessionFactsFor", () => {
       expect(read({ codexTranscript: active })).toBeUndefined();
     });
 
+    it("Codex home や Claude の記録の置き場が無ければ欠測にする", () => {
+      const missing = path.join(fixture, "missing");
+      expect(sessionFactsFor({ id: "w", marks: {}, codexTranscript: active, codexSessionId: "c1" }, common, projects, missing, 100, 200)).toBeUndefined();
+      expect(sessionFactsFor({ id: "w", marks: {}, claudeSessionId: "s1" }, common, missing, home, 100, 200)).toBeUndefined();
+    });
+
     it("圧縮済みの記録を直接指す打刻は欠測にする", () => {
       const compressed = compress(writeCodex(active, checkout));
       expect(read({ codexTranscript: compressed })).toBeUndefined();
