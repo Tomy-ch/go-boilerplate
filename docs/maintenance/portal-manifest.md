@@ -179,7 +179,7 @@ python3 -m http.server 8082 -d docs
 open http://localhost:8082/portal/
 ```
 
-The portal index is generated from `docs.json` by `scripts/docs/portal` (`index`). Run `make gen-portal-build` to update the local preview. For publication, `deploy-docs.yaml` generates `db-schema/index.html`, the portal index, and the legacy guide copies in its staging directory. The index consumes `docs.json` during the build, so that file is not published. None of these outputs is tracked in Git.
+The portal index is generated from `docs.json` by `scripts/docs/portal` (`index`). Run `make gen-portal-build` to update the local preview. For publication, `deploy-docs.yaml` generates `db-schema/index.html`, the portal index, and the legacy guide copies in its staging directory. The index consumes `docs.json` during the build, so that file is not published. Of these outputs, only `docs/db-schema/index.html` is also tracked in Git; Pages publishes the copy it generates.
 
 ## 7. Anti-patterns
 
