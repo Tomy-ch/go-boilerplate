@@ -192,7 +192,7 @@ make db-migrate-up-10 DB=local
 
 | Command | Description | Notes |
 | --- | --- | --- |
-| `make gen-db-schema` | Generates a local ER diagram with the Compose tool. | Not used by Pages. |
+| `make gen-db-schema` | Generates SchemaCrawler HTML from the owned local database into the untracked `docs/db-schema/`. | Runs `gen-db-schema-pages-ci` against the shared PostgreSQL, which must be up (`make infra-up`). Reads `DB=$(DB_LOCAL)` (`local`, or `wt<N>_local` while a slot is held). |
 | `make gen-db-schema-pages-ci` | Generates SchemaCrawler HTML from migrated PostgreSQL. | Pages CI target. Set the absolute output path in `SCHEMA_DOCS_DIR` and the PostgreSQL service network in `SCHEMA_DOCS_NETWORK`. |
 | `make dump-schema` | Executes schema dump. | Used as preprocessing for SQLC generation and DML merge. Rebuilds the owner's throwaway database (`gen_schema`, or `gen_schema_wt<N>` while a slot is held) from this branch's migrations and dumps that. |
 | `make dump-schema-ci` | Executes `cmd/main.go dump-schema` directly without Docker. | CI target |

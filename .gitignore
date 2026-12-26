@@ -35,6 +35,9 @@ scripts/bin/
 # パッケージごとに列挙する。
 scripts/coverage/
 
+# make gen-db-schema の出力。公開用は deploy-docs.yaml が別に生成する。
+docs/db-schema/
+
 docs/portal/dist/**
 # 生成した静的目次。deploy-docs.yaml が公開前に再生成する。
 docs/portal/index.html

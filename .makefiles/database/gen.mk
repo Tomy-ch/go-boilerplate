@@ -1,5 +1,5 @@
 ## DBに対する生成コマンド群
-.PHONY: gen-db-schema ## ローカルのER図を生成する
+.PHONY: gen-db-schema ## DBスキーマHTMLをdocs/db-schemaに生成する
 # -----Dockerコンテナ内で実行するターゲット-----
 .PHONY: dump-schema ## スキーマのダンプを実行
 .PHONY: db-ensure ## 指定DBを無ければ作成し、拡張(pg_trgm)を初期化する
@@ -7,10 +7,12 @@
 .PHONY: gen-db-schema-pages-ci ## 公開用のDBスキーマHTMLを一時出力先に生成する
 .PHONY: dump-schema-ci ## スキーマのダンプを実行（CI用）
 
-gen-db-schema:
-	@echo "🔄 スキーマの更新を実行します..."
-	docker compose run --rm er_diagram_generator
-	@echo "✅ スキーマの更新が完了しました。"
+gen-db-schema: require-db-owner
+	@echo "🔄 $(DB) のスキーマHTMLを生成します..."
+	@password="$$(docker compose exec -T database printenv POSTGRES_PASSWORD)" || exit 1; \
+		SCHEMA_DOCS_DIR="$(CURDIR)/docs/db-schema" SCHEMA_DOCS_NETWORK="$(COMPOSE_PROJECT_NAME)_default" \
+		DB="$(DB)" DB_USER=postgres DB_PASSWORD="$$password" $(MAKE) gen-db-schema-pages-ci
+	@echo "✅ docs/db-schema/index.html に生成しました。"
 
 gen-db-schema-pages-ci:
 	@set -eu; \
