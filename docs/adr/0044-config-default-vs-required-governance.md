@@ -1,6 +1,6 @@
 ---
 status: accepted
-date: 2026-07-04
+date: 2026-12-25
 deciders: [maintainers]
 tags: [config, governance]
 ---
@@ -17,7 +17,7 @@ Config fields in `internal/config/envspec.go` are backed by environment variable
 each field, a decision must be made about whether the value is:
 
 - **a universal framework constant** — a sensible default that is not expected to be
-  changed (e.g., a database driver name, a timeout that works for most workloads), or
+  changed (e.g., a timeout that works for most workloads), or
 - **a project-specific or per-environment value** — something that differs between
   projects, environments, or deployment targets and must therefore be set explicitly
   (e.g., database host, allowed CORS origins, authentication credentials).
@@ -28,6 +28,16 @@ some values that should be fixed constants are moved to env files, creating unne
 operator burden.
 
 ## Decision
+
+**Admission comes before category.** A value is exposed as an environment variable only
+when it must be supplied per deployment, or when it controls behavior that actually changes
+with the value. An implementation choice fixed by how the dependencies are composed — which
+library or adapter is used — is not a config field. Decide in this order:
+
+1. Does supplying the value from outside mean anything at all?
+2. Does a component actually consume the value?
+3. Can a sensible behavior be defined when the value is omitted?
+4. Is the field `required`, or a Code default?
 
 Two distinct categories govern how a config value is supplied:
 
@@ -57,9 +67,15 @@ Env  string `env:"ENV,required"`
 Host string `env:"HOST,required"`
 
 // code default: universal constant, rarely overridden
-ShutdownTimeout time.Duration `env:"SHUTDOWN_TIMEOUT" envDefault:"45s"`
-Driver          string        `env:"DRIVER"           envDefault:"pgx"`
+ShutdownTimeout        time.Duration `env:"SHUTDOWN_TIMEOUT"          envDefault:"65s"`
+SlowQueryWarnThreshold time.Duration `env:"SLOW_QUERY_WARN_THRESHOLD" envDefault:"500ms"`
 ```
+
+A Code default holds only where a component consumes the value and changing it changes
+behavior. `DB_SLOW_QUERY_WARN_THRESHOLD` qualifies: the query tracer logs a query that runs
+longer than the threshold as a warning, the default works out of the box, and an operator
+can tune it to their own requirements. The default is a starting point, not a claim that
+`500ms` is right for every workload.
 
 ## Consequences
 
