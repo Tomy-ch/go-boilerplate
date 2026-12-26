@@ -251,6 +251,17 @@ func Test_usecase_UpdateUser(t *testing.T) {
 			lockedAt := now.Add(time.Minute)
 			dto := newUpdateDTO(prefName)
 			dto.Building = nil
+			expected := user.Profile{
+				FirstName:    dto.FirstName,
+				LastName:     dto.LastName,
+				Email:        dto.Email,
+				Phone:        dto.Phone,
+				PrefectureID: prefID,
+				City:         dto.City,
+				Street:       dto.Street,
+				Building:     nil,
+				PostalCode:   dto.PostalCode,
+			}
 
 			markedTx, inTx := newMarkedTxManager(ctrl)
 			clock := mock_clock.NewMockClock(ctrl)
@@ -275,17 +286,7 @@ func Test_usecase_UpdateUser(t *testing.T) {
 			_, err := uc.UpdateUser(ctx, authn, id, dto)
 			require.NoError(t, err)
 			assert.Equal(t, lockedAt, saved.UpdatedAt())
-			assert.Equal(t, user.Profile{
-				FirstName:    dto.FirstName,
-				LastName:     dto.LastName,
-				Email:        dto.Email,
-				Phone:        dto.Phone,
-				PrefectureID: prefID,
-				City:         dto.City,
-				Street:       dto.Street,
-				Building:     nil,
-				PostalCode:   dto.PostalCode,
-			}, profileOf(&saved))
+			assert.Equal(t, expected, profileOf(&saved))
 		})
 	})
 

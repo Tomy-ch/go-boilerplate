@@ -2,6 +2,7 @@ package testkit
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -13,6 +14,19 @@ import (
 )
 
 const lockWaitTestTimeout = time.Minute
+
+// queryHook は、QueryRow を実行するたびに afterQuery を呼ぶ DBTX です。
+type queryHook struct {
+	driver.DBTX
+	afterQuery func()
+}
+
+func (q queryHook) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	row := q.DBTX.QueryRow(ctx, sql, args...)
+	q.afterQuery()
+
+	return row
+}
 
 func beginForLockWait(ctx context.Context, t *testing.T, db driver.DatabaseDriver) pgx.Tx {
 	t.Helper()
@@ -141,20 +155,13 @@ func TestWaitUntilBlocked(t *testing.T) {
 			defer cancel()
 			holder, waiter := beginForLockWait(ctx, t, db), beginForLockWait(ctx, t, db)
 			idle := beginForLockWait(ctx, t, db)
-			pids := []int{backendPID(ctx, t, idle), backendPID(ctx, t, waiter)}
-			waiterPID := make(chan int)
-			go func() {
-				for _, pid := range pids {
-					select {
-					case waiterPID <- pid:
-					case <-ctx.Done():
-						return
-					}
-				}
-			}()
+			replacementPID := backendPID(ctx, t, waiter)
+			waiterPID := make(chan int, 1)
+			waiterPID <- backendPID(ctx, t, idle)
 			waiterEnd := contendAdvisoryLock(ctx, t, holder, waiter, switchedKey)
+			observed := queryHook{DBTX: holder, afterQuery: sync.OnceFunc(func() { waiterPID <- replacementPID })}
 
-			require.NoError(t, WaitUntilBlocked(ctx, holder, waiterPID, waiterEnd))
+			require.NoError(t, WaitUntilBlocked(ctx, observed, waiterPID, waiterEnd))
 		})
 	})
 
