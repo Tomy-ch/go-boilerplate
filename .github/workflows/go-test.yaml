@@ -214,7 +214,30 @@ jobs:
           echo "exit_code=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
           exit 0
 
-      # Transaction-ownership PoC (#1830). The raw `-json` stream and the raw evidence stay on the
+      # Transaction-ownership PoC (#1830). `git status` rather than `git diff`, so an output the
+      # generator adds or stops producing counts as a difference too.
+      - name: Regenerate tx ownership PoC DAO
+        id: txpoc-gen
+        if: always()
+        shell: bash
+        env:
+          GORMPOC_DB_TEST: ${{ env.DB }}
+          GORMPOC_DB_NAME_TEST: ${{ env.DB }}
+        run: |
+          set +e
+          make gen-gormpoc-ci
+          code=$?
+          if [ "$code" -eq 0 ]; then
+            drift="$(git status --porcelain --untracked-files=all -- internal/infrastructure/rdb/gormpoc/gen)" || code=1
+            if [ -n "$drift" ]; then
+              echo "$drift"
+              code=1
+            fi
+          fi
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+          exit 0
+
+      # The raw `-json` stream and the raw evidence stay on the
       # runner; only the allowlisted copy written by the verifier is uploaded.
       - name: Run tx ownership PoC tests
         id: txpoc-test
@@ -386,11 +409,16 @@ jobs:
         if: always()
         shell: bash
         env:
+          GEN_CODE: ${{ steps.txpoc-gen.outputs.exit_code }}
           TEST_CODE: ${{ steps.txpoc-test.outputs.exit_code }}
           VERIFY_CODE: ${{ steps.txpoc-verify.outputs.exit_code }}
           UPLOAD_OUTCOME: ${{ steps.txpoc-upload.outcome }}
         run: |
           failed=0
+          if [ "${GEN_CODE-}" != "0" ]; then
+            echo "tx ownership PoC DAO: not reproducible from the migrations (exit '${GEN_CODE-}')"
+            failed=1
+          fi
           if [ "${TEST_CODE-}" != "0" ]; then
             echo "tx ownership PoC tests: failed (exit '${TEST_CODE-}')"
             failed=1
