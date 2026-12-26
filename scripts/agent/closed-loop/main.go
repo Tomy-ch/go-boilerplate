@@ -56,7 +56,6 @@ var (
 	errMissingValue = xerrors.New("値がありません（- で始まる値は指定できません）")
 )
 
-// environment は、実行ごとに変わる外側の値です。
 type environment struct {
 	root   string
 	now    time.Time
@@ -129,8 +128,7 @@ func homes(userHome func() (string, error), codexHome string) (string, string, e
 	return home, codexHome, err
 }
 
-// git は、リポジトリの直下で git を実行し、標準出力を返す関数を作ります。別のリポジトリや設定を指す GIT_ の環境変数は
-// 渡しません。
+// git は、リポジトリの直下で git を実行し、標準出力を返す関数を作ります。
 func (e environment) git(ctx context.Context) origin.Command {
 	return e.command(ctx, e.launch(withoutGit(e.environ), nil), "git")
 }
@@ -194,7 +192,6 @@ func optionalString(flags *flag.FlagSet, name string, value **string) {
 	})
 }
 
-// parseFlags は、引数を読みます。知らない引数と余分な引数は errUsage です。
 func parseFlags(flags *flag.FlagSet, args []string) error {
 	flags.SetOutput(io.Discard)
 

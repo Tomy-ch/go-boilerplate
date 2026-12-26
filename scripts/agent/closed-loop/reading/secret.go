@@ -14,8 +14,7 @@ const (
 	maxArgument = 1024
 )
 
-// secretPatterns は、秘密情報らしき形です。モデルに渡す材料と、公開する文の両方に使います
-// （docs/design/security.md「Secrets」）。
+// secretPatterns は、秘密情報らしき形です（docs/design/security.md「Secrets」）。
 var secretPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`\b(?:sk|pk|rk)-[A-Za-z0-9_-]{16,}`),
 	regexp.MustCompile(`\bgh[pousr]_[A-Za-z0-9]{16,}`),
@@ -37,9 +36,7 @@ var secretPatterns = []*regexp.Regexp{
 }
 
 var (
-	// credentialOption は、利用者名とパスワードを渡す引数の名前です。-u は、値を続けて書けます。
-	credentialOption = regexp.MustCompile(`(?:^|[^A-Za-z0-9_-])(?:-u[` + spaces + `]*=?|--user(?:[` + spaces + `]+|=))`)
-	// continuedLine は、行の終わりの \ で次の行に続く所です。
+	credentialOption  = regexp.MustCompile(`(?:^|[^A-Za-z0-9_-])(?:-u[` + spaces + `]*=?|--user(?:[` + spaces + `]+|=))`)
 	continuedLine     = regexp.MustCompile(`\\\r?\n`)
 	argumentWithLogin = regexp.MustCompile(`(?s)^[^:/]+:.{6}`)
 )
@@ -70,8 +67,8 @@ func passesLogin(text string) bool {
 	}
 }
 
-// argument は、text の先頭にある 1 つの引数を、シェルと同じように引用符と \ を外して返します。同じ行で閉じない引用符は、
-// 引数の外のものとみなして読み飛ばします。maxArgument を超えた所で、読むのをやめます。
+// argument は、text の先頭の引数を返します。同じ行で閉じない引用符は無視し、結果が maxArgument バイトに達した後は
+// 読み進めません。
 func argument(text string) string {
 	var (
 		b     strings.Builder
@@ -103,7 +100,6 @@ func argument(text string) string {
 	return b.String()
 }
 
-// closes は、quote が同じ行で閉じるかどうかを返します。
 func closes(text string, quote rune) bool {
 	for i := 0; i < len(text); i++ {
 		switch rune(text[i]) {

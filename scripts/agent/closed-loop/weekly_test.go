@@ -652,7 +652,6 @@ func Test_writeLines(t *testing.T) {
 }
 
 // weeklyEnvironment は、直近の週に作られた、分類と改善案のある Issue #1 だけを持つ合成の GitHub につながります。
-// claude を呼べばテストを失敗させます。
 func weeklyEnvironment(t *testing.T) (environment, *answers) {
 	t.Helper()
 

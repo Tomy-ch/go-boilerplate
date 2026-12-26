@@ -150,10 +150,9 @@ func Prompt(targets []Source) string {
 	return b.String()
 }
 
-// ParseConcerns は、モデルの答えを関心に分けます。targets に無い根拠の番号は除き、根拠の残らない関心は落とします。
-// 関心が 1 つも残らなければ失敗します。根拠が裏付ける分類の無い関心があっても、全体を失敗させます。落とすと、
-// 同じ根拠を持つ別の関心が元 Issue を閉じ、どこにも残りません。題か説明を公開できない関心も同じです。失敗には、答えの
-// 中の順番と根拠の番号を示し、題と説明は含めません。
+// ParseConcerns は、モデルの答えから、targets に根拠がある関心を返します。ほかの根拠は除き、根拠の残る関心が無ければ
+// 失敗します。残った関心に、根拠が裏付ける分類が無いか、公開できない題か説明があれば、全体を失敗させます。
+// 関心ごとの失敗には、答えの中の順番と根拠の番号を示し、題と説明は含めません。
 func ParseConcerns(output string, targets []Source) ([]Concern, error) {
 	var (
 		concerns             []Concern
@@ -234,8 +233,6 @@ func splitConcerns(output string) []concernBlock {
 	return blocks
 }
 
-// concernTitle は、行が H2 の見出しなら、その題を返します。題は空のことがあります。行の頭の空白は 3 つまで
-// 許しますが、そのときは ## の後にも空白が要ります。
 func concernTitle(line string) (string, bool) {
 	text := strings.TrimLeft(line, " ")
 	indent := len(line) - len(text)
@@ -298,7 +295,6 @@ func supportedKinds(named []string, sources []int, targets []Source) []issue.Kin
 	return kinds
 }
 
-// integrationBody は、統合 Issue の本文です。末尾の根拠の一覧は sourcesIn が読み返します。
 func integrationBody(c Concern) string {
 	var b strings.Builder
 

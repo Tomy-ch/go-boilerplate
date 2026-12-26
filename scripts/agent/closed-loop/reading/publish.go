@@ -33,7 +33,7 @@ const (
 	omittedURL = "（URL 省略）"
 	// omittedPath は、手元のファイルの場所の代わりに置く文です。
 	omittedPath = "（パス省略）"
-	// pathEnd は、手元のファイルの場所を区切る文字です。正規表現の文字クラスの中に置きます。
+	// pathEnd は、手元のファイルの場所を区切る文字です。
 	pathEnd    = spaces + "`" + `"'<>|、。，．「」『』（）【】`
 	githubHost = `[Gg][Ii][Tt][Hh][Uu][Bb]\.[Cc][Oo][Mm]`
 )
@@ -92,13 +92,13 @@ var observationLines = []*regexp.Regexp{
 // Refusal は、公開できない理由です。
 type Refusal string
 
-// Publishable は、text を公開できる形に直して返します。公開できなければ、空の文と理由を返します。
+// Publishable は、text を公開できる形に直し、Accepted とともに返します。直す前か後の文に秘密情報らしき形があれば拒みます。
+// 公開できなければ、空の文と理由を返します。
 func Publishable(text string) (string, Refusal) {
 	if trim(text) == "" {
 		return "", RefusedEmpty
 	}
 
-	// 直すと秘密の形が消えることも、現れることもあるので、前後の両方を見る。
 	if LooksSecret(text) {
 		return "", RefusedSensitive
 	}
@@ -115,7 +115,8 @@ func Publishable(text string) (string, Refusal) {
 	}
 }
 
-// PublishableObservation は、観測ブロックが決めた形の行だけででき、秘密情報らしき形を含まないかどうかを返します。
+// PublishableObservation は、block が決めた囲みと項目だけでできた観測ブロックで、秘密情報らしき形を含まないかどうかを
+// 返します。枝やスキルの名前によくある形は、秘密情報とみなしません。
 func PublishableObservation(block string) bool {
 	lines := strings.Split(block, "\n")
 	last := len(lines) - 1
@@ -148,7 +149,6 @@ func publishableSections(sections map[string]string, candidates []candidate) map
 			continue
 		}
 
-		// 場所を伏せると、続く引用まで消えることがあるので、伏せる前の文で比べる。
 		compared := comparison(neutralize(text))
 		if !slices.ContainsFunc(excerpts, func(e string) bool { return quotes(compared, e) }) {
 			kept[name] = published
@@ -167,8 +167,7 @@ func neutralize(text string) string {
 	return disarm(fenceLinePattern.ReplaceAllString(text, "$1"))
 }
 
-// quotable は、抜粋を、節と比べる形に直します。抜粋は 1 行なので、囲みで始まるものは、行ごと消さずに記号だけを外します。
-// 記号の次の 1 語は、囲みの言語の名前のことも発話のこともあるので、残した形と外した形の両方を返します。
+// quotable は、1 行の抜粋を、節と比べる形に直します。形は 1 つとは限りません。
 func quotable(excerpt string) []string {
 	fence := fenceStartPattern.FindString(excerpt)
 	if fence == "" {
@@ -181,7 +180,6 @@ func quotable(excerpt string) []string {
 	return []string{disarm(said), disarm(rest)}
 }
 
-// disarm は、囲みの行のほかを直します。
 func disarm(text string) string {
 	text = strings.ReplaceAll(text, "<!--", "&lt;!--")
 	text = htmlBlockPattern.ReplaceAllString(text, "$1$2&lt;$3")
@@ -193,8 +191,8 @@ func disarm(text string) string {
 	return trim(text)
 }
 
-// rewrite は、text の各位置で find を試し、当たった長さを置き換えます。find は、その位置の前と後ろの文を受け取り、
-// 当たらなければ長さ 0 を返します。
+// rewrite は、find が当たった範囲を置き換えます。find は、rest の先頭から置き換えるバイト数と、代わりの文を返します。
+// 当たらなければ、長さ 0 を返します。
 func rewrite(text string, find func(before, rest string) (int, string)) string {
 	var b strings.Builder
 
@@ -223,7 +221,6 @@ func githubThread(before, rest string) (int, string) {
 	return len(m[0]) - len(m[1]), "redirect.github.com"
 }
 
-// foreignURL は、GitHub のクエリの無い URL を除いて、URL を伏せます。
 func foreignURL(before, rest string) (int, string) {
 	if known := githubURLStart.FindString(rest); known != "" && !strings.HasPrefix(rest[len(known):], "?") {
 		return 0, ""
@@ -335,11 +332,9 @@ func pathLength(tail string) int {
 	}
 }
 
-// nameLength は、場所の最後の名前の長さです。日本語の文が続くことがあるので、ASCII の並びか、拡張子までとします。
 func nameLength(text string) int {
 	length := len(namedFileStart.FindString(text))
 
-	// v2 のような版の番号も拡張子に見えるので、ひらがなか行番号の : が来るまでは、次の拡張子まで進む。
 	for !startsInHiragana(text[length:]) && !strings.HasPrefix(text[length:], ":") {
 		next := len(namedFileStart.FindString(text[length:]))
 		if next == 0 {
@@ -370,7 +365,6 @@ func quotedLength(before, rest string) int {
 		return 0
 	}
 
-	// ほかの引用符は、シェルでは 1 つの引数を囲むので、中を分けない。
 	if quote == '`' {
 		if option := optionAfter.FindStringSubmatchIndex(rest[:end]); option != nil {
 			return option[2]
@@ -421,7 +415,6 @@ func isLetter(r rune) bool {
 	return (r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z')
 }
 
-// comparison は、URL とパス、空白と引用の記号を除き、引用かどうかを比べる形にします。
 func comparison(published string) string {
 	published = strings.ReplaceAll(published, omittedURL, "")
 	published = githubURLPattern.ReplaceAllString(published, "")

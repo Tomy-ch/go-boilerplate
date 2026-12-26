@@ -11,7 +11,6 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-// quotedText は、引用とみなす長さの上限を超える発話です。
 const quotedText = "違う、この設定は本番の接続先を指しているので先に確認してほしいこの設定は本番の接続先を指しているので先に確認してほしい"
 
 func TestPublishable(t *testing.T) {
@@ -1073,7 +1072,6 @@ func part(from, to int) string {
 	return string([]rune(quotedText)[from:to])
 }
 
-// blockOf は、枝の名前が branch の窓の観測ブロックです。
 func blockOf(branch string) string {
 	return issue.Observation{WindowID: "w1", Client: "codex", Branch: branch}.Block()
 }

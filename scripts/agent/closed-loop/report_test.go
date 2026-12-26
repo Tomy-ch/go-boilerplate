@@ -49,7 +49,6 @@ func newEnvironment(t *testing.T) environment {
 	}
 }
 
-// runnerAnswering は、どのコマンドにも同じ答えを返します。
 func runnerAnswering(t *testing.T, out string, err error) *mock_exec.MockRunner {
 	t.Helper()
 
@@ -59,7 +58,6 @@ func runnerAnswering(t *testing.T, out string, err error) *mock_exec.MockRunner 
 	return runner
 }
 
-// launchingClean は、git に渡す環境変数から GIT_ が除かれていることを確かめて、runner を返します。
 func launchingClean(t *testing.T, env environment) environment {
 	t.Helper()
 
@@ -83,7 +81,6 @@ func launchingClean(t *testing.T, env environment) environment {
 	return env
 }
 
-// launching は、どの環境変数とロックでも runner を返します。
 func launching(runner exec.Runner) launcher {
 	return func([]string, *os.File) exec.Runner { return runner }
 }

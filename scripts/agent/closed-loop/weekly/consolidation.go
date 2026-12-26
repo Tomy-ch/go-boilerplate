@@ -81,9 +81,9 @@ func (c Consolidator) Status() ([]string, error) {
 	return append(status, fmt.Sprintf("統合ロック %s (PID %s)", lock, pid)), nil
 }
 
-// Run は、保存した計画の続きを進めます。計画が無いか終わっていれば concerns を呼び、関心があれば新しい計画を作ります。
-// 個々の統合先や元 Issue を進められなければ Outcome.Blocked に挙げ、計画を保存できないか、保存した計画に公開できない文があるか、ctx が終わればエラーを返します。
-// 同じ directory で動いている統合があるか、中断した統合のロックが残っていれば失敗します。
+// Run は、保存した計画の続きを進めます。終わっていない計画が無ければ concerns を呼び、関心があれば新しい計画を作ります。
+// 個々の統合先や元 Issue を進められなかった理由は、Outcome.Blocked に返します。ロックを取れないか、計画を読み書き
+// できないか、計画に公開できない文があるか、concerns が失敗するか、ctx が終われば、エラーを返します。
 func (c Consolidator) Run(ctx context.Context, concerns func() ([]Concern, error)) (Outcome, error) {
 	if err := os.MkdirAll(c.directory, privateDirectory); err != nil {
 		return Outcome{}, xerrors.Wrap(err, "統合計画の置き場を作れません")
@@ -188,7 +188,7 @@ func (c Consolidator) previous(ctx context.Context, numbers []int) ([]int, error
 	return previous, nil
 }
 
-// advanceDestinations は、まだ無い統合 Issue を作り、進めなかった理由を返します。計画を保存できないか ctx が終われば、そこで止めます。
+// advanceDestinations は、統合先の作成と照合を進め、進めなかった理由を返します。
 func (c Consolidator) advanceDestinations(ctx context.Context, p *plan) ([]string, error) {
 	var (
 		blocked  []string
@@ -244,7 +244,8 @@ func (c Consolidator) createDestination(ctx context.Context, p *plan, d *planDes
 	return p.save(c.directory)
 }
 
-// confirmDestination は、届いたか分からない統合 Issue を、existing の中から印で探します。
+// confirmDestination は、existing に同じ印の統合 Issue が 1 件だけあり、題と本文が計画と同じなら、作れたものとして
+// 記録します。
 func (c Consolidator) confirmDestination(p *plan, d *planDestination, existing []Issue) error {
 	var matches []Issue
 
@@ -267,7 +268,7 @@ func (c Consolidator) confirmDestination(p *plan, d *planDestination, existing [
 	return p.save(c.directory)
 }
 
-// advanceSources は、統合先が揃った元 Issue を閉じ、進めなかった理由を返します。計画を保存できないか ctx が終われば、そこで止めます。
+// advanceSources は、統合先が揃った元 Issue を閉じ、進めなかった理由を返します。
 func (c Consolidator) advanceSources(ctx context.Context, p *plan) ([]string, error) {
 	var blocked []string
 
@@ -290,7 +291,8 @@ func (c Consolidator) advanceSources(ctx context.Context, p *plan) ([]string, er
 	return blocked, nil
 }
 
-// closeSource は、畳んだ先を示すコメントを確かめてから、元 Issue を閉じます。
+// closeSource は、畳んだ先を示すコメントがある状態にしてから、元 Issue を閉じます。コメントがあって既に閉じていれば、
+// 終わったものとして記録します。
 func (c Consolidator) closeSource(ctx context.Context, p *plan, source *planSource, destinations []int) error {
 	body := markerLine(source.Marker) + "\n" + rollupComment(destinations)
 
@@ -339,8 +341,6 @@ func (c Consolidator) closeSource(ctx context.Context, p *plan, source *planSour
 	return c.move(p, source, stageClosed)
 }
 
-// stopped は、続きを進めてはならない失敗を返します。中断の後に進めると、送っていない書き込みまで、届いたかどうか
-// 分からない状態で計画に残ります。
 func stopped(ctx context.Context, err error) error {
 	if xerrors.Is(err, errPlanWrite) {
 		return err
@@ -349,8 +349,7 @@ func stopped(ctx context.Context, err error) error {
 	return ctx.Err()
 }
 
-// begin は、書き込みを送る前に、届いたか分からない段階 sending を保存します。保存の間に ctx が終われば、
-// 何も送っていないので、元の段階に戻して失敗します。
+// begin は、書き込みを送ってよい状態を保存します。保存の間に ctx が終われば、元の段階に戻すことを試みて失敗します。
 func (c Consolidator) begin(ctx context.Context, p *plan, current *stage, sending stage) error {
 	if err := ctx.Err(); err != nil {
 		return err

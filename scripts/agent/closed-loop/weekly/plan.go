@@ -76,7 +76,6 @@ type planSource struct {
 	Stage  stage  `json:"stage"`
 }
 
-// newPlan は、concerns をまだ何も書き込んでいない計画にします。
 func newPlan(repository string, concerns []Concern, newID func() (uuid.UUID, error)) (*plan, error) {
 	p := &plan{Version: planVersion, Repository: repository}
 
@@ -104,7 +103,7 @@ func newPlan(repository string, concerns []Concern, newID func() (uuid.UUID, err
 	return p, p.validate()
 }
 
-// loadPlan は、保存した計画を読みます。計画が無ければ nil です。
+// loadPlan は、repository の保存した計画を読みます。計画が無ければ nil, nil を返し、別のリポジトリの計画は拒みます。
 func loadPlan(directory, repository string) (*plan, error) {
 	content, err := os.ReadFile(filepath.Join(directory, planFile)) //nolint:gosec // 起動した checkout の記録の置き場
 	if xerrors.Is(err, fs.ErrNotExist) {
@@ -217,7 +216,6 @@ func (p *plan) validate() error {
 	return nil
 }
 
-// referenced は、関心が根拠にした元 Issue の番号を、重ならないように返します。
 func (p *plan) referenced() []int {
 	var numbers []int
 	for _, destination := range p.Destinations {
@@ -232,7 +230,8 @@ func (p *plan) complete() bool {
 		!slices.ContainsFunc(p.Sources, func(s *planSource) bool { return s.Stage != stageClosed })
 }
 
-// destinationsOf は、元 Issue を畳んだ統合 Issue の番号です。まだ作れていない統合 Issue があれば偽です。
+// destinationsOf は、source を根拠にする統合 Issue の番号を返します。まだ作れたと分からないものがその中にあれば
+// nil, false、根拠にするものが無ければ nil, true です。
 func (p *plan) destinationsOf(source int) ([]int, bool) {
 	var numbers []int
 
@@ -251,8 +250,8 @@ func (p *plan) destinationsOf(source int) ([]int, bool) {
 	return numbers, true
 }
 
-// publishable は、まだ作っていない統合先の題と説明を、公開できる形に直します。1 つでも公開できなければ、何も変えずに
-// 失敗します。作成を送ったものは、届いた文と照合するので変えません。
+// publishable は、作成に着手していない統合先の題と説明を、公開できる形に直します。公開できない文があれば、どの統合先も
+// 変えずに失敗します。
 func (p *plan) publishable() error {
 	concerns := make([]Concern, len(p.Destinations))
 

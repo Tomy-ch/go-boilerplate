@@ -31,7 +31,7 @@ var (
 	errCreatedURL  = xerrors.New("統合 Issue の URL が現在のリポジトリの Issue を指していません")
 )
 
-// GitHub は、origin のリポジトリの Issue と PR を gh で読み書きします。
+// GitHub は、origin のリポジトリの Issue を読み書きし、PR の時刻を読みます。
 type GitHub struct {
 	runner exec.Runner
 	dir    string
@@ -127,7 +127,6 @@ func (g GitHub) PullRequests(ctx context.Context) (map[int]PullRequest, error) {
 	}
 }
 
-// issues は、一覧のすべてのページを読みます。PR は除き、ページの間で重なった Issue は後のものを残します。
 func (g GitHub) issues(ctx context.Context, query string) ([]Issue, error) {
 	out, err := g.api(ctx, "--slurp", "repos/"+g.slug+"/issues?state=all&"+query+"&per_page=100")
 	if err != nil {
@@ -159,7 +158,7 @@ func (g GitHub) issues(ctx context.Context, query string) ([]Issue, error) {
 	return issues, nil
 }
 
-// parseRows は、gh の --slurp の出力のすべての行を、PR も含めて返します。
+// parseRows は、gh の --slurp の出力を受け取ります。
 func parseRows(output string) ([]Issue, error) {
 	var pages [][]Issue
 	if err := json.Unmarshal([]byte(output), &pages); err != nil {

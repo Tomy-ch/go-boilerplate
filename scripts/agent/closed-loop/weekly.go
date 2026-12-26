@@ -40,7 +40,6 @@ func parseWeeklyOptions(args []string) (weeklyOptions, error) {
 	return opts, parseFlags(flags, args)
 }
 
-// runWeekly は、週次の集計を出すか、統合を進めるか、統合の進み具合を出します。
 func runWeekly(ctx context.Context, opts weeklyOptions, env environment, out io.Writer) error {
 	github, err := weekly.Connect(ctx, env.git(ctx), env.runner, env.root)
 	if err != nil {
