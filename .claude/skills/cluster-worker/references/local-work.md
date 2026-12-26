@@ -29,6 +29,17 @@ Once the branch has a commit worth showing, the worker may push it and open the 
 run locally. Write the PR into the run record as soon as it exists, and tell the lead its number. The reviews, and
 runtime verification when an HTTP path changed, still come before `merge 可`.
 
+**Report every start of CI at once**, a new PR and each push alike, because the lead limits how many PRs run CI (`local.md` *Checks and
+load*):
+
+```text
+#<PR>（worker<N>）: CI 開始 head <SHA>
+```
+
+- The lead may stop the checks of your PR and resume them later. Stopped checks show as cancelled, and `ci-gate` does not turn green. That is
+  not a failure: do not run them again yourself, and do not push to start them.
+- Put the fixes you have into one push. When you know that you will push again, tell the lead, who can stop the current run.
+
 ## 5. What an override cannot do
 
 No override from the lead lets a worker merge a PR or mark it ready, and none beats `AGENTS.md` or `local.md`. When they conflict,

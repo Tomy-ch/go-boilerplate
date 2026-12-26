@@ -70,7 +70,7 @@ The app layer host ports are the ones a DB slot shifts (`8080+N` / `2010+N` / `2
 |Service|Dockerfile / Image|Description|
 |---|---|---|
 |`go_tool_runner`|`docker/tools/Dockerfile` (target: `go_tools`)|Go code generation / linting / security / documentation tools ([list](tools/README.md#go_tools))|
-|`node_tool_runner`|`docker/tools/Dockerfile` (target: `node_tools`)|OpenAPI bundling, Markdown / commit linting, portal build ([list](tools/README.md#node_tools))|
+|`node_tool_runner`|`docker/tools/Dockerfile` (target: `node_tools`)|OpenAPI bundling, Markdown / commit linting, script tests ([list](tools/README.md#node_tools))|
 |`python_tool_runner`|`docker/tools/Dockerfile` (target: `python_tools`)|SQL linting ([list](tools/README.md#python_tools))|
 |`er_diagram_generator`|`schemaspy/schemaspy`|ER diagram generation (SchemaSpy)|
 

@@ -148,9 +148,11 @@ jobs:
       - name: Run Go tool tests
         env:
           REQUIRE_SHELLCHECK: '1'
+          REQUIRE_NODE: '1'
         run: make go-test-scripts
 
       - name: Go tool coverage gate
         env:
           REQUIRE_SHELLCHECK: '1'
+          REQUIRE_NODE: '1'
         run: make cover-scripts
