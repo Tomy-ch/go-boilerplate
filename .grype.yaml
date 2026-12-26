@@ -1,6 +1,6 @@
 # Grype ignore policy.
 #
-# Same rule as .trivyignore.yaml and .github/zizmor.yml: nothing is switched off wholesale.
+# Same rule as .trivyignore.yaml: nothing is switched off wholesale.
 # Every entry names the vulnerability or the package it excuses, carries the evidence that
 # makes it a false positive here, and says what would have to be re-checked for it to stop
 # being one. Remove an entry once the underlying condition changes rather than keeping it

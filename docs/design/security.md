@@ -56,7 +56,7 @@ Where each mechanism sits:
 | Release gates (`trivy-release-gate` / `osv-release-gate`) | Enforcement | Only on PRs into a deploy branch |
 | `dependency-review` | Enforcement | Evaluates only what the PR *adds* |
 | Secret scans (gitleaks / TruffleHog) | Enforcement | A committed secret is never an acceptable trade |
-| `zizmor` | Enforcement | High severity only; exceptions are file-scoped in `.github/zizmor.yml`. |
+| `zizmor` | Enforcement | High severity only; exceptions live in `.github/zizmor.yml`, file-scoped except for one audit disabled as a whole. |
 | Reporting scanners (`trivy-fs` / `osv-scanner` / `govulncheck` / CodeQL) | Detection | Findings reach code scanning and the PR, but do not block |
 | `bullfrog` (`egress-policy: block`, `enable-sudo: false`) | Enforcement | Refuses runner-host egress outside the job's allowed domains and IPs, and without sudo refuses privileged containers and host-path mounts; [custom Docker bridges bypassed the host filter in a hosted-runner probe](../../.github/workflows/README.md#runner-hardening). `trufflehog` alone stays on `audit`, and the jobs declared in the SSOT keep sudo |
 | `CODEOWNERS` | Enforcement | The review requirement behind "this decision belongs to a role" |
