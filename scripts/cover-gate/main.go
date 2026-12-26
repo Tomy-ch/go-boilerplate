@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -25,20 +26,30 @@ import (
 // 実際の値は呼び出し側の make が -threshold で渡す。
 const defaultThreshold = 90
 
-const blockFields = 3
+const maxThreshold = 100
 
 var (
-	errInvalidProfile = xerrors.New("invalid coverage profile")
+	modePattern  = regexp.MustCompile(`^mode: (?:set|count|atomic)$`)
+	blockPattern = regexp.MustCompile(`^(.+):(\d+)\.(\d+),(\d+)\.(\d+) (\d+) (\d+)$`)
+
+	errInvalidThreshold = xerrors.New("threshold out of range")
+	errInvalidProfile   = xerrors.New("invalid coverage profile")
 	// errBelowThreshold は、総カバレッジが下限を割ったことを表す。
 	errBelowThreshold = xerrors.New("coverage below threshold")
 )
 
 type statements struct {
-	covered int
-	total   int
+	covered int64
+	total   int64
+}
+
+type position struct {
+	file                                 string
+	startLine, startCol, endLine, endCol int
 }
 
 type block struct {
+	at         position
 	statements int
 	covered    bool
 }
@@ -66,6 +77,10 @@ func run(args []string) error {
 		return xerrors.Wrap(err, "failed to parse flags")
 	}
 
+	if *threshold < 0 || *threshold > maxThreshold {
+		return xerrors.Wrap(errInvalidThreshold, strconv.Itoa(*threshold))
+	}
+
 	content, err := os.ReadFile(*profile)
 	if err != nil {
 		return xerrors.Wrap(err, "❌ "+*profile+" を読めません（先にカバレッジ付きのテストを実行してください）")
@@ -88,35 +103,35 @@ func run(args []string) error {
 
 func countStatements(profile string) (statements, error) {
 	mode, body, _ := strings.Cut(profile, "\n")
-	if !strings.HasPrefix(mode, "mode: ") {
+	if !modePattern.MatchString(strings.TrimRight(mode, "\r")) {
 		return statements{}, xerrors.Wrap(errInvalidProfile, "no mode line")
 	}
 
-	blocks := map[string]block{}
+	blocks := map[position]block{}
 
 	for line := range strings.Lines(body) {
-		position, parsed, err := parseBlock(strings.TrimRight(line, "\r\n"))
+		parsed, err := parseBlock(strings.TrimRight(line, "\r\n"))
 		if err != nil {
 			return statements{}, err
 		}
 
-		if known, ok := blocks[position]; ok {
+		if known, ok := blocks[parsed.at]; ok {
 			if known.statements != parsed.statements {
-				return statements{}, xerrors.Wrap(errInvalidProfile, "inconsistent statements: "+position)
+				return statements{}, xerrors.Wrap(errInvalidProfile, "inconsistent statements: "+line)
 			}
 
 			parsed.covered = parsed.covered || known.covered
 		}
 
-		blocks[position] = parsed
+		blocks[parsed.at] = parsed
 	}
 
 	var measured statements
 
 	for _, b := range blocks {
-		measured.total += b.statements
+		measured.total += int64(b.statements)
 		if b.covered {
-			measured.covered += b.statements
+			measured.covered += int64(b.statements)
 		}
 	}
 
@@ -127,25 +142,28 @@ func countStatements(profile string) (statements, error) {
 	return measured, nil
 }
 
-func parseBlock(line string) (string, block, error) {
-	fields := strings.Fields(line)
-	if len(fields) < blockFields {
-		return "", block{}, xerrors.Wrap(errInvalidProfile, line)
+func parseBlock(line string) (block, error) {
+	matched := blockPattern.FindStringSubmatch(line)
+	if matched == nil {
+		return block{}, xerrors.Wrap(errInvalidProfile, line)
 	}
 
-	last := len(fields) - 1
+	var numbers [6]int
 
-	count, err := strconv.ParseUint(fields[last], 10, 64)
-	if err != nil {
-		return "", block{}, xerrors.Wrap(errInvalidProfile, line)
+	for i, text := range matched[2:] {
+		number, err := strconv.Atoi(text)
+		if err != nil {
+			return block{}, xerrors.Wrap(errInvalidProfile, line)
+		}
+
+		numbers[i] = number
 	}
 
-	number, err := strconv.ParseUint(fields[last-1], 10, 31)
-	if err != nil {
-		return "", block{}, xerrors.Wrap(errInvalidProfile, line)
-	}
-
-	return strings.Join(fields[:last-1], " "), block{statements: int(number), covered: count > 0}, nil
+	return block{
+		at:         position{matched[1], numbers[0], numbers[1], numbers[2], numbers[3]},
+		statements: numbers[4],
+		covered:    numbers[5] > 0,
+	}, nil
 }
 
 // judge は、総カバレッジがしきい値以上かを判定し、表示する報告文と合否を返します。
@@ -154,7 +172,7 @@ func judge(measured statements, threshold int) (string, bool) {
 	hundredths := measured.covered * 10_000 / measured.total
 	percent := fmt.Sprintf("%d.%02d%%", hundredths/100, hundredths%100)
 
-	if measured.covered*100 < threshold*measured.total {
+	if measured.covered*100 < int64(threshold)*measured.total {
 		return fmt.Sprintf("❌ 総カバレッジ %s がしきい値 %d%% を下回っています", percent, threshold), false
 	}
 

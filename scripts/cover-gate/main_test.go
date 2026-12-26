@@ -34,6 +34,12 @@ func Test_run(t *testing.T) {
 			require.NoError(t, run([]string{"-profile", writeProfile(t, 95, 5), "-threshold", "95"}))
 		})
 
+		t.Run("しきい値を渡さなければ、90% ちょうどを合格にする", func(t *testing.T) {
+			t.Parallel()
+
+			require.NoError(t, run([]string{"-profile", writeProfile(t, 9, 1)}))
+		})
+
 		t.Run("ヘルプ要求は失敗にしない", func(t *testing.T) {
 			t.Parallel()
 
@@ -50,7 +56,7 @@ func Test_run(t *testing.T) {
 			err := run([]string{"-profile", writeProfile(t, 9499, 501), "-threshold", "95"})
 
 			require.ErrorIs(t, err, errBelowThreshold)
-			assert.ErrorContains(t, err, "94.99%")
+			require.ErrorContains(t, err, "94.99%")
 		})
 
 		t.Run("しきい値を渡さなければ、既定の下限で判定する", func(t *testing.T) {
@@ -68,7 +74,7 @@ func Test_run(t *testing.T) {
 
 			require.ErrorIs(t, err, os.ErrNotExist)
 			require.ErrorContains(t, err, profile)
-			assert.ErrorContains(t, err, "先にカバレッジ付きのテストを実行してください")
+			require.ErrorContains(t, err, "先にカバレッジ付きのテストを実行してください")
 		})
 
 		t.Run("プロファイルとして読めなければ失敗する", func(t *testing.T) {
@@ -80,7 +86,16 @@ func Test_run(t *testing.T) {
 			err := run([]string{"-profile", path})
 
 			require.ErrorIs(t, err, errInvalidProfile)
-			assert.ErrorContains(t, err, "総カバレッジを取得できません")
+			require.ErrorContains(t, err, "総カバレッジを取得できません")
+		})
+
+		t.Run("0 から 100 の外のしきい値は、比べずに失敗にする", func(t *testing.T) {
+			t.Parallel()
+
+			profile := writeProfile(t, 1, 1)
+
+			require.ErrorIs(t, run([]string{"-profile", profile, "-threshold", "101"}), errInvalidThreshold)
+			require.ErrorIs(t, run([]string{"-profile", profile, "-threshold", "-1"}), errInvalidThreshold)
 		})
 
 		t.Run("未知のフラグは失敗にする", func(t *testing.T) {
@@ -113,6 +128,15 @@ func Test_countStatements(t *testing.T) {
 
 			require.NoError(t, err)
 			assert.Equal(t, statements{covered: 3, total: 4}, got)
+		})
+
+		t.Run("位置の数の書き方が違っても、同じブロックとみなす", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := countStatements("mode: set\na.go:1.1,2.2 3 0\na.go:01.1,2.02 3 1\n")
+
+			require.NoError(t, err)
+			assert.Equal(t, statements{covered: 3, total: 3}, got)
 		})
 
 		t.Run("go tool cover の合計と、丸めた値が一致する", func(t *testing.T) {
@@ -153,7 +177,15 @@ func Test_countStatements(t *testing.T) {
 			_, err := countStatements("a.go:1.1,2.2 1 1\n")
 
 			require.ErrorIs(t, err, errInvalidProfile)
-			assert.ErrorContains(t, err, "no mode line")
+			require.ErrorContains(t, err, "no mode line")
+		})
+
+		t.Run("知らない mode を拒否する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := countStatements("mode: other\na.go:1.1,2.2 1 1\n")
+
+			require.ErrorIs(t, err, errInvalidProfile)
 		})
 
 		t.Run("文が 1 つも無ければ、合格にも 0% にもせず拒否する", func(t *testing.T) {
@@ -162,7 +194,7 @@ func Test_countStatements(t *testing.T) {
 			_, err := countStatements("mode: set\n")
 
 			require.ErrorIs(t, err, errInvalidProfile)
-			assert.ErrorContains(t, err, "no statements")
+			require.ErrorContains(t, err, "no statements")
 		})
 
 		t.Run("壊れた行があれば拒否する", func(t *testing.T) {
@@ -171,7 +203,7 @@ func Test_countStatements(t *testing.T) {
 			_, err := countStatements("mode: set\na.go:1.1,2.2 1 1\nbroken\n")
 
 			require.ErrorIs(t, err, errInvalidProfile)
-			assert.ErrorContains(t, err, "broken")
+			require.ErrorContains(t, err, "broken")
 		})
 
 		t.Run("同じブロックの文の数が食い違えば拒否する", func(t *testing.T) {
@@ -180,7 +212,7 @@ func Test_countStatements(t *testing.T) {
 			_, err := countStatements("mode: set\na.go:1.1,2.2 1 1\na.go:1.1,2.2 2 1\n")
 
 			require.ErrorIs(t, err, errInvalidProfile)
-			assert.ErrorContains(t, err, "inconsistent statements")
+			require.ErrorContains(t, err, "inconsistent statements")
 		})
 	})
 }
@@ -194,38 +226,29 @@ func Test_parseBlock(t *testing.T) {
 		t.Run("位置、文の数、通ったかを取り出す", func(t *testing.T) {
 			t.Parallel()
 
-			position, got, err := parseBlock("a b.go:1.1,2.2 3 18446744073709551615")
+			got, err := parseBlock("a b:c.go:1.2,3.4 5 9000000000")
 
 			require.NoError(t, err)
-			assert.Equal(t, "a b.go:1.1,2.2", position)
-			assert.Equal(t, block{statements: 3, covered: true}, got)
+			assert.Equal(t, block{at: position{"a b:c.go", 1, 2, 3, 4}, statements: 5, covered: true}, got)
 		})
 
 		t.Run("回数が 0 なら通っていないとする", func(t *testing.T) {
 			t.Parallel()
 
-			_, got, err := parseBlock("a.go:1.1,2.2 3 0")
+			got, err := parseBlock("a.go:1.1,2.2 3 0")
 
 			require.NoError(t, err)
-			assert.Equal(t, block{statements: 3, covered: false}, got)
+			assert.False(t, got.covered)
 		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("欄が足りなければ拒否する", func(t *testing.T) {
+		t.Run("位置の形でなければ、数が正しくても拒否する", func(t *testing.T) {
 			t.Parallel()
 
-			_, _, err := parseBlock("a.go:1.1,2.2 3")
-
-			require.ErrorIs(t, err, errInvalidProfile)
-		})
-
-		t.Run("回数が数でなければ拒否する", func(t *testing.T) {
-			t.Parallel()
-
-			_, _, err := parseBlock("a.go:1.1,2.2 3 x")
+			_, err := parseBlock("broken 1 1")
 
 			require.ErrorIs(t, err, errInvalidProfile)
 		})
@@ -233,7 +256,15 @@ func Test_parseBlock(t *testing.T) {
 		t.Run("文の数が負なら拒否する", func(t *testing.T) {
 			t.Parallel()
 
-			_, _, err := parseBlock("a.go:1.1,2.2 -3 1")
+			_, err := parseBlock("a.go:1.1,2.2 -3 1")
+
+			require.ErrorIs(t, err, errInvalidProfile)
+		})
+
+		t.Run("数が大きすぎれば拒否する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := parseBlock("a.go:1.1,2.2 1 99999999999999999999")
 
 			require.ErrorIs(t, err, errInvalidProfile)
 		})
