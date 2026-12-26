@@ -595,6 +595,20 @@ func Test_controller_start(t *testing.T) {
 
 			require.ErrorIs(t, controller{github: gh.github()}.start(t.Context(), gh.pr, nil, nil), errGh)
 		})
+
+		t.Run("起こした後に、前に見えた実行が一覧から消えれば失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			gh := newFakeGh(checkRun(1, "a", conclusionCancelled))
+			gh.ignore[1] = true
+			gh.onPost = func(int64) { gh.runs = nil }
+			before := slices.Clone(gh.runs)
+
+			err := controller{github: gh.github()}.start(t.Context(), gh.pr, before, before)
+
+			require.ErrorIs(t, err, errRunList)
+			require.ErrorContains(t, err, "a が一覧から消えました")
+		})
 	})
 }
 

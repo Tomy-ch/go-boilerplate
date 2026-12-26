@@ -53,25 +53,6 @@ func newFakeGh(runs ...workflowRun) *fakeGh {
 	}
 }
 
-// beforeSecondView は、pull request を 2 回目に読む直前に change を呼ぶ。
-func (f *fakeGh) beforeSecondView(change func()) {
-	views := 0
-	f.answer = func(call string) ([]byte, bool, error) {
-		if strings.Contains(call, "pr view") {
-			views++
-			if views == 2 {
-				change()
-			}
-		}
-
-		return nil, false, nil
-	}
-}
-
-func (f *fakeGh) github() github {
-	return github{runner: f, sleep: f.sleep}
-}
-
 func (f *fakeGh) Output(_ context.Context, _ string, _ []string, name string, args []string) ([]byte, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -98,6 +79,25 @@ func (f *fakeGh) Output(_ context.Context, _ string, _ []string, name string, ar
 	}
 
 	return nil, xerrors.Wrap(errGh, call)
+}
+
+// beforeSecondView は、pull request を 2 回目に読む直前に change を呼ぶ。
+func (f *fakeGh) beforeSecondView(change func()) {
+	views := 0
+	f.answer = func(call string) ([]byte, bool, error) {
+		if strings.Contains(call, "pr view") {
+			views++
+			if views == 2 {
+				change()
+			}
+		}
+
+		return nil, false, nil
+	}
+}
+
+func (f *fakeGh) github() github {
+	return github{runner: f, sleep: f.sleep}
 }
 
 func (f *fakeGh) post(endpoint string) error {
