@@ -1,0 +1,66 @@
+# GORM Gen の PoC（`internal/infrastructure/rdb/gormpoc`）
+
+> このファイルは [README.md](README.md)（英語・正本）の日本語訳です。
+
+## 目的
+
+tx 所有権の PoC（#1830）のために生成した、GORM Gen の model と DAO です。接続と tx を所有する Manager が、
+その tx を Gen と Raw SQL に貸せるかを測ります。ここにあるものはアプリケーションに結線しておらず、`cmd/` から
+作るバイナリはどれも import しません。
+
+|パス|内容|
+|---|---|
+|`cmd/gormgen/`|生成器の `main`|
+|`daogen/`|生成器|
+|`dbguard/`|生成器が、指定された DB に接続しているかの照合|
+|`gen/model/`、`gen/query/`|生成器の出力。手では編集しない|
+
+Manager、束縛（`OpenGorm`、`GormFromContext`）、実測は、隣の `txpoc` パッケージにあります。
+
+## 生成
+
+```bash
+make slot-acquire
+make gen-gormpoc
+make slot-free
+```
+
+生成器が `gen/` を上書きするのは、接続先の照合と 2 つのテーブルの読み取りが済んだ後だけです。ファイルは削除しません。
+テーブルを生成の対象から外すときは、そのテーブルのファイルを手で消してください。
+
+出力は次の入力で決まります。
+
+- `database/migrations/` が作るスキーマ（テーブル `idempotency_keys` と `outbox`）
+- 生成器のソース（`gen.Config` を含む）
+- Go の版と、`go.mod` にある `gorm.io/gorm`、`gorm.io/gen`、`gorm.io/driver/postgres` の版
+
+`gorm.io/plugin/dbresolver` を明示的に require しているのは、`gorm.io/gen` が要求する版が、この版の
+`gorm.io/gorm` とはコンパイルできないためです。
+
+CI は `gen/` を空にし、マイグレーションを適用した後に生成し直します。コミットした内容と違えば、ファイルの増減も含めて
+失敗にします。
+
+## 制約
+
+- 読み書きの分離は使わない。`Query.ReadDB` と `Query.WriteDB` は呼ばない。
+- `Query.Transaction` と `Query.Begin` は呼ばない。tx の所有者は Manager だけ。GORM に tx を開かせる実測は負の
+  ケースで、名前にそう書いてある。
+- Manager から受け取った `*gorm.DB` は、それを渡した `Do` の試行の中でだけ有効。
+- 実測はそれぞれ専用のスキーマ `txpoc_<乱数>` を作り、そのスキーマだけを削除する。途中で強制終了した試験はスキーマを
+  残す。名前は乱数なので、後の実行とは衝突しない。残ったものは
+  `SELECT nspname FROM pg_namespace WHERE nspname LIKE 'txpoc\_%'` で一覧し、試験が動いていないことを確かめてから
+  手で削除する。
+
+## リポジトリの規則の例外
+
+`internal/infrastructure/README.md` と `internal/infrastructure/rdb/README.md` は、データアクセスに sqlc を求めています。
+GORM Gen、Raw SQL、PoC 独自の tx の Manager を許すのは、`gormpoc/`、`txpoc/`、`internal/di/module` の
+`txpoc_*_test.go`、`driver` の測定用の経路（`NewMeasuredDB`）だけです。所有者がこの PoC に限って承認した例外で（#1830）、
+規則そのものは変えていません。Repository や ORM が tx の境界を選ぶこと、GORM の型が Domain 層や Usecase 層に
+届くことは、この例外に含みません。
+
+## 撤去
+
+GORM を採用しないとき、または採用した結線がこの PoC を置き換えるときは、このディレクトリを、`txpoc/`、
+`txpoc_*_test.go`、`driver` の測定用の経路、`gormpoc.mk` のターゲット、`go-test.yaml` の PoC のステップ、`go.mod` の
+GORM のモジュールと一緒に削除します。
