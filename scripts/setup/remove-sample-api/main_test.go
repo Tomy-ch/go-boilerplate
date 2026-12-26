@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"go-boilerplate/scripts/setup/lib/cliargs"
+	"go-boilerplate/scripts/setup/lib/files"
 	"go-boilerplate/scripts/setup/lib/markerbaseline"
 	"go-boilerplate/scripts/setup/lib/markers"
 
@@ -90,7 +91,7 @@ func Test_run(t *testing.T) {
 		t.Run("撤去に失敗したら、そこまでの出力と理由を返す", func(t *testing.T) {
 			t.Parallel()
 
-			root := newTree(t, map[string]string{"a.go": "// " + marker + ":begin\n"})
+			root := newTree(t, map[string]string{"a.go": "// " + marker + ":begin\n", "scripts/setup/README.md": ""})
 			var out bytes.Buffer
 
 			require.ErrorIs(t, run(root, nil, &out, io.Discard), markers.ErrBlockNotEnded)
@@ -180,26 +181,54 @@ func Test_remove(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("印の対応が取れなければ、ファイルを消さない", func(t *testing.T) {
+		t.Run("印の対応が取れなければ、何も書かない", func(t *testing.T) {
 			t.Parallel()
 
 			root := sampleTree(t)
 			require.NoError(t, os.WriteFile(filepath.Join(root, "z.go"), []byte("// "+marker+":end\n"), 0o600))
+			before := readTree(t, root)
 
 			require.ErrorIs(t, remove(root, false, &strings.Builder{}), markers.ErrBlockNotBegun)
 
-			assert.FileExists(t, filepath.Join(root, "internal/domain/user/user.go"))
+			assert.Equal(t, before, readTree(t, root))
 		})
 
-		t.Run("workflow の宣言を読めなければ、ファイルを消さない", func(t *testing.T) {
+		t.Run("リンクを通ってルートの外を消すことになるなら、何も書かない", func(t *testing.T) {
+			t.Parallel()
+
+			root := sampleTree(t)
+			outside := newTree(t, map[string]string{"user/keep.txt": "残す"})
+			require.NoError(t, os.RemoveAll(filepath.Join(root, "internal/domain")))
+			require.NoError(t, os.Symlink(outside, filepath.Join(root, "internal/domain")))
+			before := readTree(t, root)
+
+			require.ErrorIs(t, remove(root, false, &strings.Builder{}), files.ErrOutsideRoot)
+
+			assert.Equal(t, before, readTree(t, root))
+			assert.Equal(t, "残す", read(t, outside, "user/keep.txt"))
+		})
+
+		t.Run("道具の置き場が無い木では、何も書かない", func(t *testing.T) {
+			t.Parallel()
+
+			root := newTree(t, map[string]string{"internal/domain/user/user.go": "", "a.go": "x // " + marker + ":line\n"})
+			before := readTree(t, root)
+
+			require.ErrorIs(t, remove(root, false, &strings.Builder{}), os.ErrNotExist)
+
+			assert.Equal(t, before, readTree(t, root))
+		})
+
+		t.Run("workflow の宣言を読めなければ、何も書かない", func(t *testing.T) {
 			t.Parallel()
 
 			root := sampleTree(t)
 			require.NoError(t, os.WriteFile(filepath.Join(root, ".github/settings/checks.json"), []byte("{"), 0o600))
+			before := readTree(t, root)
 
-			require.Error(t, remove(root, false, &strings.Builder{}))
+			require.ErrorContains(t, remove(root, false, &strings.Builder{}), "検査の宣言を読めません")
 
-			assert.FileExists(t, filepath.Join(root, "internal/domain/user/user.go"))
+			assert.Equal(t, before, readTree(t, root))
 		})
 
 		t.Run("基準値が壊れていれば、何も書かない", func(t *testing.T) {
@@ -217,15 +246,79 @@ func Test_remove(t *testing.T) {
 		t.Run("消せないものがあれば失敗し、撤去の記録も基準値も書かない", func(t *testing.T) {
 			t.Parallel()
 
+			if os.Geteuid() == 0 {
+				t.Skip("root は権限を無視するため、失敗を作れない")
+			}
+
 			root := sampleTree(t)
 			locked := filepath.Join(root, "internal/domain")
 			require.NoError(t, os.Chmod(locked, 0o500))
-			t.Cleanup(func() { assert.NoError(t, os.Chmod(locked, 0o700)) })
+			t.Cleanup(func() { require.NoError(t, os.Chmod(locked, 0o700)) })
 
-			require.ErrorContains(t, remove(root, false, &strings.Builder{}), "internal/domain/user を消せません")
+			err := remove(root, false, &strings.Builder{})
+
+			require.ErrorIs(t, err, os.ErrPermission)
+			require.ErrorContains(t, err, "internal/domain/user を消せません")
 
 			assert.NoFileExists(t, filepath.Join(root, snapshotFile))
 			assert.JSONEq(t, `{"internal/app.go": 2}`, read(t, root, markerbaseline.File))
+		})
+	})
+}
+
+func Test_apply(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("印と宣言を落としたファイルと、消したパスを返す", func(t *testing.T) {
+			t.Parallel()
+
+			root := sampleTree(t)
+
+			got, err := apply(root, false)
+
+			require.NoError(t, err)
+			assert.Equal(t, removal{
+				deleted:    []string{"internal/domain/user", "scripts/setup/remove-sample-api"},
+				stripped:   []strippedFile{{rel: "internal/app.go", removed: 3}},
+				undeclared: []string{".github/settings/checks.json"},
+			}, got)
+			assert.NoDirExists(t, filepath.Join(root, "internal/domain/user"))
+		})
+
+		t.Run("dry-run では、同じ結果を返して書かない", func(t *testing.T) {
+			t.Parallel()
+
+			root := sampleTree(t)
+			before := readTree(t, root)
+
+			got, err := apply(root, true)
+
+			require.NoError(t, err)
+			assert.Len(t, got.deleted, 2)
+			assert.Len(t, got.stripped, 1)
+			assert.Len(t, got.undeclared, 1)
+			assert.Equal(t, before, readTree(t, root))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("リンクを通ってルートの外を指すパスは、消さない", func(t *testing.T) {
+			t.Parallel()
+
+			root := sampleTree(t)
+			outside := newTree(t, map[string]string{"user/keep.txt": "残す"})
+			require.NoError(t, os.RemoveAll(filepath.Join(root, "internal/domain")))
+			require.NoError(t, os.Symlink(outside, filepath.Join(root, "internal/domain")))
+
+			_, err := apply(root, false)
+
+			require.ErrorIs(t, err, files.ErrOutsideRoot)
+			assert.Equal(t, "残す", read(t, outside, "user/keep.txt"))
 		})
 	})
 }
@@ -240,6 +333,7 @@ func Test_finish(t *testing.T) {
 			t.Parallel()
 
 			root := sampleTree(t)
+			require.NoError(t, os.WriteFile(filepath.Join(root, markerbaseline.File), []byte(`{"gone.go": 5}`), 0o600))
 			var report strings.Builder
 
 			require.NoError(t, finish(root, true, nil, &report))
@@ -282,7 +376,7 @@ func Test_finish(t *testing.T) {
 		t.Run("道具の置き場を読めなければ失敗する", func(t *testing.T) {
 			t.Parallel()
 
-			require.ErrorContains(t, finish(t.TempDir(), false, nil, &strings.Builder{}), "scripts/setup を読めません")
+			require.ErrorIs(t, finish(t.TempDir(), false, nil, &strings.Builder{}), os.ErrNotExist)
 		})
 
 		t.Run("撤去の記録を書けなければ、共有の部品を消さない", func(t *testing.T) {
@@ -298,12 +392,19 @@ func Test_finish(t *testing.T) {
 		t.Run("共有の部品を消せなければ失敗する", func(t *testing.T) {
 			t.Parallel()
 
+			if os.Geteuid() == 0 {
+				t.Skip("root は権限を無視するため、失敗を作れない")
+			}
+
 			root := newTree(t, map[string]string{"scripts/setup/lib/a.go": ""})
 			locked := filepath.Join(root, "scripts/setup/lib")
 			require.NoError(t, os.Chmod(locked, 0o500))
-			t.Cleanup(func() { assert.NoError(t, os.Chmod(locked, 0o700)) })
+			t.Cleanup(func() { require.NoError(t, os.Chmod(locked, 0o700)) })
 
-			require.ErrorContains(t, finish(root, false, nil, &strings.Builder{}), "scripts/setup/lib を消せません")
+			err := finish(root, false, nil, &strings.Builder{})
+
+			require.ErrorIs(t, err, os.ErrPermission)
+			require.ErrorContains(t, err, "scripts/setup/lib を消せません")
 		})
 
 		t.Run("基準値を書けなければ失敗する", func(t *testing.T) {

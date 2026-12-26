@@ -23,9 +23,13 @@ func Test_registeredPaths(t *testing.T) {
 
 			got := registeredPaths()
 
-			assert.Equal(t, sampleDomains[0].paths[0], got[0])
-			assert.Equal(t, "scripts/setup/remove-sample-api", got[len(got)-2])
-			assert.Contains(t, got, "internal/domain/cart")
+			for _, domain := range sampleDomains {
+				require.GreaterOrEqual(t, len(got), len(domain.paths), domain.name)
+				assert.Equal(t, domain.paths, got[:len(domain.paths)], domain.name)
+				got = got[len(domain.paths):]
+			}
+
+			assert.Empty(t, got)
 		})
 	})
 }
@@ -108,6 +112,7 @@ func Test_isScanTarget(t *testing.T) {
 
 			assert.True(t, isScanTarget("internal/di/module/job.go"))
 			assert.True(t, isScanTarget("docs/portal/manifest.yaml"))
+			assert.True(t, isScanTarget("docs/rules.md"))
 		})
 	})
 
@@ -118,6 +123,9 @@ func Test_isScanTarget(t *testing.T) {
 			t.Parallel()
 
 			assert.False(t, isScanTarget("docs/portal/guides/a.md"))
+			assert.False(t, isScanTarget("docs/coverage/a"))
+			assert.False(t, isScanTarget("docs/db-schema/a"))
+			assert.False(t, isScanTarget("docs/godoc/a"))
 			assert.False(t, isScanTarget("graphify-out/graph.json"))
 			assert.False(t, isScanTarget("tmp/a"))
 		})
@@ -139,7 +147,9 @@ func Test_isScanTarget(t *testing.T) {
 		t.Run("印の形を説明として持つファイルは対象にしない", func(t *testing.T) {
 			t.Parallel()
 
-			assert.False(t, isScanTarget("docs/get-started/setup-repository.md"))
+			for _, rel := range markerLiteralFiles {
+				assert.False(t, isScanTarget(rel), rel)
+			}
 		})
 	})
 }
@@ -166,10 +176,22 @@ func Test_writeSnapshot(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("記録がルートの外を指すリンクなら、リンク先を書き換えない", func(t *testing.T) {
+			t.Parallel()
+
+			root := newTree(t, map[string]string{"scripts/setup/README.md": ""})
+			outside := newTree(t, map[string]string{"keep.json": "残す"})
+			require.NoError(t, os.Symlink(filepath.Join(outside, "keep.json"), filepath.Join(root, snapshotFile)))
+
+			require.ErrorContains(t, writeSnapshot(root, nil), "撤去の記録を書き込めません")
+
+			assert.Equal(t, "残す", read(t, outside, "keep.json"))
+		})
+
 		t.Run("書けなければ失敗する", func(t *testing.T) {
 			t.Parallel()
 
-			require.ErrorContains(t, writeSnapshot(t.TempDir(), nil), "撤去の記録を書き込めません")
+			require.ErrorIs(t, writeSnapshot(t.TempDir(), nil), os.ErrNotExist)
 		})
 	})
 }
@@ -248,7 +270,7 @@ func Test_unusedSharedPaths(t *testing.T) {
 		t.Run("ほかの道具が残っていれば、何も返さない", func(t *testing.T) {
 			t.Parallel()
 
-			got, err := unusedSharedPaths(newTree(t, map[string]string{"scripts/setup/lib/a": "", "scripts/setup/remove-doc-language/a": ""}))
+			got, err := unusedSharedPaths(newTree(t, map[string]string{"scripts/setup/lib/a": "", "scripts/setup/other-tool/a": ""}))
 
 			require.NoError(t, err)
 			assert.Empty(t, got)

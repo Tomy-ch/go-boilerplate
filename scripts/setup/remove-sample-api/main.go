@@ -42,36 +42,54 @@ func run(root string, args []string, stdout, stderr io.Writer) error {
 func remove(root string, dryRun bool, report *strings.Builder) error {
 	report.WriteString(describeStart(root, dryRun))
 
+	if _, err := unusedSharedPaths(root); err != nil {
+		return err
+	}
+
 	hasBaseline, err := baselineExists(root)
 	if err != nil {
 		return err
 	}
 
-	// 印の誤りと読めない宣言は、ファイルを消す前に見つける。
-	stripped, err := stripFiles(root, dryRun)
+	// 止まる理由は、書き始める前に見つける。
+	result, err := apply(root, true)
 	if err != nil {
 		return err
 	}
-
-	undeclared, err := workflowdecl.Drop(root, registeredPaths(), dryRun)
-	if err != nil {
-		return err
-	}
-
-	deleted, err := files.Remove(root, registeredPaths(), dryRun)
-	if err != nil {
-		return err
-	}
-
-	report.WriteString(describeRemoval(removal{deleted: deleted, stripped: stripped, undeclared: undeclared}, dryRun))
 
 	if dryRun {
-		report.WriteString(describeDryRunEnd())
+		report.WriteString(describeRemoval(result, true) + describeDryRunEnd())
 
 		return nil
 	}
 
-	return finish(root, hasBaseline, deleted, report)
+	result, err = apply(root, false)
+	if err != nil {
+		return err
+	}
+
+	report.WriteString(describeRemoval(result, false))
+
+	return finish(root, hasBaseline, result.deleted, report)
+}
+
+func apply(root string, dryRun bool) (removal, error) {
+	stripped, err := stripFiles(root, dryRun)
+	if err != nil {
+		return removal{}, err
+	}
+
+	undeclared, err := workflowdecl.Drop(root, registeredPaths(), dryRun)
+	if err != nil {
+		return removal{}, err
+	}
+
+	deleted, err := files.Remove(root, registeredPaths(), dryRun)
+	if err != nil {
+		return removal{}, err
+	}
+
+	return removal{deleted: deleted, stripped: stripped, undeclared: undeclared}, nil
 }
 
 // finish は、撤去した後の木に合わせて記録を書き、空になった置き場と、使う道具の無くなった部品を片付ける。
@@ -85,14 +103,6 @@ func finish(root string, hasBaseline bool, deleted []string, report *strings.Bui
 		return err
 	}
 
-	if hasBaseline {
-		if err := rewriteBaseline(root); err != nil {
-			return err
-		}
-
-		report.WriteString("🧹 マーカー行のベースラインを撤去後のツリーで引き直しました。\n")
-	}
-
 	report.WriteString(describeEmptied(removeEmptyDirectories(root, deleted)))
 
 	removed, err := files.Remove(root, shared, false)
@@ -101,6 +111,15 @@ func finish(root string, hasBaseline bool, deleted []string, report *strings.Bui
 	}
 
 	report.WriteString(describeShared(removed))
+
+	if hasBaseline {
+		if err := rewriteBaseline(root); err != nil {
+			return err
+		}
+
+		report.WriteString("🧹 マーカー行のベースラインを撤去後のツリーで引き直しました。\n")
+	}
+
 	report.WriteString(describeEnd())
 
 	return nil

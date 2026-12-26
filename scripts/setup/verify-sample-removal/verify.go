@@ -12,6 +12,7 @@ import (
 
 const (
 	sampleMakeTarget = "setup-remove-sample-api"
+	snapshotKey      = "registeredPaths"
 
 	// 生成物とテストは除く。CI は、撤去した後にすべてを作り直すわけではない。
 	danglingPattern = "usercount|userpurge|productimagegc|withdrawalarchive|user_roles|prefecture|inquiry"
@@ -24,7 +25,7 @@ const (
 )
 
 var (
-	errSnapshot = xerrors.New("スナップショットの registeredPaths が空です")
+	errSnapshot = xerrors.New("撤去の記録の registeredPaths が空か、空のパスを含みます")
 
 	fileRef = regexp.MustCompile(`\$ref:[` + blank + `]*["']?([^"'` + blank + `]+)`)
 
@@ -39,6 +40,11 @@ var (
 	}
 )
 
+type deletions struct {
+	registered []string
+	actual     []string
+}
+
 type evidence struct {
 	registered []string
 	exists     func(rel string) bool
@@ -52,7 +58,7 @@ type evidence struct {
 func findFailures(found evidence) []string {
 	return slices.Concat(
 		findUnremoved(found.registered, found.exists),
-		findUnregisteredDeletions(found.registered, parseDeletedPaths(found.gitStatus)),
+		findUnregisteredDeletions(deletions{registered: found.registered, actual: parseDeletedPaths(found.gitStatus)}),
 		findLeftoverMakeTarget(found.makeHelp),
 		findDanglingReferences(found.dangling),
 		findOrphans(found.components, found.reachable),
@@ -61,18 +67,17 @@ func findFailures(found evidence) []string {
 
 // parseSnapshot は、撤去の記録から消したはずのパスを取り出す。空を通すと、何も照合せずに合格してしまう。
 func parseSnapshot(content []byte) ([]string, error) {
-	var snapshot struct {
-		RegisteredPaths []string `json:"registeredPaths"`
-	}
+	var snapshot map[string][]string
 	if err := json.Unmarshal(content, &snapshot); err != nil {
 		return nil, xerrors.Wrap(err, "撤去の記録を読めません")
 	}
 
-	if len(snapshot.RegisteredPaths) == 0 {
+	registered := snapshot[snapshotKey]
+	if len(registered) == 0 || slices.Contains(registered, "") {
 		return nil, errSnapshot
 	}
 
-	return snapshot.RegisteredPaths, nil
+	return registered, nil
 }
 
 func parseDeletedPaths(status string) []string {
@@ -99,11 +104,11 @@ func findUnremoved(registered []string, exists func(rel string) bool) []string {
 	return failures
 }
 
-func findUnregisteredDeletions(registered, deleted []string) []string {
+func findUnregisteredDeletions(found deletions) []string {
 	var failures []string
 
-	for _, rel := range deleted {
-		if !slices.ContainsFunc(registered, func(known string) bool {
+	for _, rel := range found.actual {
+		if !slices.ContainsFunc(found.registered, func(known string) bool {
 			return rel == known || strings.HasPrefix(rel, known+"/")
 		}) {
 			failures = append(failures, "登録外の削除を検出: "+rel)

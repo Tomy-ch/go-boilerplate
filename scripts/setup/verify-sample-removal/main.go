@@ -29,10 +29,19 @@ const (
 
 var (
 	errArguments   = xerrors.New("引数は受け取りません")
+	errOutside     = xerrors.New("仕様の参照がリポジトリの外を指しています")
 	errNoSnapshot  = xerrors.New("撤去の記録が見つかりません（remove-sample-api 未実行の可能性）")
 	yamlFile       = regexp.MustCompile(`\.ya?ml$`)
 	danglingSearch = `grep -rniE '` + danglingPattern + `' internal/ cmd/ --include='*.go' | grep -vE '` + danglingExclude + `' || true`
+	// git のフックが渡す、対象のリポジトリを替える変数。
+	gitLocationVariables = []string{
+		"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX", "GIT_COMMON_DIR",
+		"GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE",
+	}
 )
+
+// command は、root で外部のコマンドを走らせ、標準出力を返す。
+type command func(ctx context.Context, root, name string, args ...string) (string, error)
 
 type incompleteError struct {
 	failures []string
@@ -50,7 +59,7 @@ func main() {
 func execute(ctx context.Context, getwd func() (string, error), args []string, stdout, stderr io.Writer) int {
 	root, err := currentRoot(getwd)
 	if err == nil {
-		err = run(ctx, root, args, stdout)
+		err = run(ctx, root, output, args, stdout)
 	}
 
 	if err == nil {
@@ -76,14 +85,16 @@ func currentRoot(getwd func() (string, error)) (string, error) {
 	return reporoot.From(dir)
 }
 
-func run(ctx context.Context, root string, args []string, stdout io.Writer) error {
+func run(ctx context.Context, root string, start command, args []string, stdout io.Writer) error {
 	if len(args) > 0 {
 		return xerrors.Wrap(errArguments, strings.Join(args, " "))
 	}
 
-	_, _ = io.WriteString(stdout, "🔍 サンプル削除の検証を開始します（過不足・残留参照・定義の孤立・ツール自消滅）。\n")
+	if _, err := io.WriteString(stdout, "🔍 サンプル削除の検証を開始します（過不足・残留参照・定義の孤立・ツール自消滅）。\n"); err != nil {
+		return xerrors.Wrap(err, "結果を書き出せません")
+	}
 
-	found, err := collect(ctx, root)
+	found, err := collect(ctx, root, start)
 	if err != nil {
 		return err
 	}
@@ -96,23 +107,23 @@ func run(ctx context.Context, root string, args []string, stdout io.Writer) erro
 		return err
 	}
 
-	_, _ = io.WriteString(stdout, "✅ 過不足なく削除・残留なしを確認し、削除確認スクリプトも自消滅しました。\n")
+	_, err = io.WriteString(stdout, "✅ 過不足なく削除・残留なしを確認し、削除確認スクリプトも自消滅しました。\n")
 
-	return nil
+	return xerrors.Wrap(err, "結果を書き出せません")
 }
 
-func collect(ctx context.Context, root string) (evidence, error) {
+func collect(ctx context.Context, root string, start command) (evidence, error) {
 	registered, err := readSnapshot(root)
 	if err != nil {
 		return evidence{}, err
 	}
 
-	status, err := output(ctx, root, "git", "status", "--porcelain")
+	status, err := start(ctx, root, "git", "status", "--porcelain")
 	if err != nil {
 		return evidence{}, err
 	}
 
-	dangling, err := output(ctx, root, "bash", "-c", danglingSearch)
+	dangling, err := start(ctx, root, "bash", "-c", danglingSearch)
 	if err != nil {
 		return evidence{}, err
 	}
@@ -132,10 +143,10 @@ func collect(ctx context.Context, root string) (evidence, error) {
 		exists: func(rel string) bool {
 			_, err := os.Lstat(filepath.Join(root, filepath.FromSlash(rel)))
 
-			return err == nil
+			return !xerrors.Is(err, fs.ErrNotExist)
 		},
 		gitStatus:  status,
-		makeHelp:   readMakeHelp(ctx, root),
+		makeHelp:   readMakeHelp(ctx, root, start),
 		dangling:   dangling,
 		components: components,
 		reachable:  reachable,
@@ -156,8 +167,8 @@ func readSnapshot(root string) ([]string, error) {
 }
 
 // readMakeHelp は、make help の標準出力を返す。ターゲットが消えた後は 0 以外で終わることがあるので、終わり方は見ない。
-func readMakeHelp(ctx context.Context, root string) string {
-	help, _ := output(ctx, root, "make", "help")
+func readMakeHelp(ctx context.Context, root string, start command) string {
+	help, _ := start(ctx, root, "make", "help")
 
 	return help
 }
@@ -178,9 +189,13 @@ func output(ctx context.Context, root, name string, args ...string) (string, err
 	return stdout.String(), nil
 }
 
-// withoutGitVariables は、git のフックが渡す、別のリポジトリを見させる変数を外す。
+// withoutGitVariables は、git のフックが渡す、別のリポジトリを見させる変数を外す。git の設定を渡す変数は残す。
 func withoutGitVariables(environ []string) []string {
-	return slices.DeleteFunc(slices.Clone(environ), func(entry string) bool { return strings.HasPrefix(entry, "GIT_") })
+	return slices.DeleteFunc(slices.Clone(environ), func(entry string) bool {
+		name, _, _ := strings.Cut(entry, "=")
+
+		return slices.Contains(gitLocationVariables, name)
+	})
 }
 
 func listComponents(root string) ([]string, error) {
@@ -206,6 +221,10 @@ func listComponents(root string) ([]string, error) {
 }
 
 func readRefs(root, rel string) ([]string, error) {
+	if !filepath.IsLocal(filepath.FromSlash(rel)) {
+		return nil, xerrors.Wrap(errOutside, rel)
+	}
+
 	content, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel))) //nolint:gosec // 仕様の参照先
 	if xerrors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -218,8 +237,9 @@ func readRefs(root, rel string) ([]string, error) {
 	return extractFileRefs(string(content)), nil
 }
 
+// selfDestruct は、記録を最後に消す。道具を消せなかったときに、検証をやり直せるようにするため。
 func selfDestruct(root string) error {
-	for _, rel := range []string{snapshotFile, selfDir} {
+	for _, rel := range []string{selfDir, snapshotFile} {
 		if err := os.RemoveAll(filepath.Join(root, filepath.FromSlash(rel))); err != nil {
 			return xerrors.Wrap(err, rel+" を消せません")
 		}

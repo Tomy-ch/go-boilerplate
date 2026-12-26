@@ -59,7 +59,7 @@ func Test_sampleDomains(t *testing.T) {
 
 			require.Contains(t, paths, "scripts/setup/remove-sample-api")
 			require.Contains(t, paths, ".github/workflows/sample-removal-check.yaml")
-			assert.FileExists(t, filepath.Join(root, "scripts/setup/remove-sample-api/manifest.go"))
+			assert.FileExists(t, filepath.Join(root, "scripts/setup/remove-sample-api/main.go"))
 		})
 	})
 
@@ -71,7 +71,7 @@ func Test_sampleDomains(t *testing.T) {
 
 			for _, rel := range registeredPaths() {
 				assert.True(t, filepath.IsLocal(filepath.FromSlash(rel)), rel)
-				assert.NotEqual(t, ".", path.Clean(rel))
+				assert.Equal(t, path.Clean(rel), rel)
 			}
 		})
 

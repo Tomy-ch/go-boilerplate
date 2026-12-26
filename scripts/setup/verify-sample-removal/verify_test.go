@@ -82,6 +82,22 @@ func Test_parseSnapshot(t *testing.T) {
 			require.ErrorIs(t, err, errSnapshot)
 		})
 
+		t.Run("名前の大文字と小文字が違う一覧は、記録と認めない", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := parseSnapshot([]byte(`{"REGISTEREDPATHS":["a"]}`))
+
+			require.ErrorIs(t, err, errSnapshot)
+		})
+
+		t.Run("空のパスを含めば失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := parseSnapshot([]byte(`{"registeredPaths":["a",null]}`))
+
+			require.ErrorIs(t, err, errSnapshot)
+		})
+
 		t.Run("一覧が配列でなければ失敗する", func(t *testing.T) {
 			t.Parallel()
 
@@ -157,7 +173,7 @@ func Test_findUnregisteredDeletions(t *testing.T) {
 		t.Run("登録したパスとその配下は、想定どおりとする", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Empty(t, findUnregisteredDeletions([]string{"a/user"}, []string{"a/user", "a/user/user.go"}))
+			assert.Empty(t, findUnregisteredDeletions(deletions{registered: []string{"a/user"}, actual: []string{"a/user", "a/user/user.go"}}))
 		})
 	})
 
@@ -167,13 +183,21 @@ func Test_findUnregisteredDeletions(t *testing.T) {
 		t.Run("登録していない削除を返す", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, []string{"登録外の削除を検出: a/order.go"}, findUnregisteredDeletions([]string{"a/user"}, []string{"a/order.go"}))
+			assert.Equal(
+				t,
+				[]string{"登録外の削除を検出: a/order.go"},
+				findUnregisteredDeletions(deletions{registered: []string{"a/user"}, actual: []string{"a/order.go"}}),
+			)
 		})
 
 		t.Run("名前の先頭が同じだけの別のパスを、登録済みとしない", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, []string{"登録外の削除を検出: a/userrole/r.go"}, findUnregisteredDeletions([]string{"a/user"}, []string{"a/userrole/r.go"}))
+			assert.Equal(
+				t,
+				[]string{"登録外の削除を検出: a/userrole/r.go"},
+				findUnregisteredDeletions(deletions{registered: []string{"a/user"}, actual: []string{"a/userrole/r.go"}}),
+			)
 		})
 	})
 }
@@ -243,6 +267,7 @@ func Test_findOrphans(t *testing.T) {
 
 			assert.Empty(t, findOrphans([]string{
 				"openapi/components/schemas/errors/BadRequest400.yaml", "openapi/components/schemas/PaginationMetadataResponse.yaml",
+				"openapi/components/schemas/CursorPaginationMetadataResponse.yaml",
 			}, nil))
 		})
 	})
