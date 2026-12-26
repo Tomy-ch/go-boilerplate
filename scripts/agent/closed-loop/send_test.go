@@ -300,7 +300,9 @@ func Test_deliver(t *testing.T) {
 
 			var lock *os.File
 
-			require.NoError(t, retryWhileBusy(t, func() (err error) {
+			require.NoError(t, retryWhileBusy(t, func() error {
+				var err error
+
 				lock, err = send.Lock(recordsOf(env))
 
 				return err

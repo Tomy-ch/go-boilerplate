@@ -610,8 +610,8 @@ func lockReleased(t *testing.T, records window.Records) *os.File {
 
 	file, err := Lock(records)
 	for xerrors.Is(err, ErrBusy) {
-		require.True(t, time.Now().Before(deadline), "放したはずのロックが使用中のまま")
 		time.Sleep(10 * time.Millisecond)
+		require.True(t, time.Now().Before(deadline), "放したはずのロックが使用中のまま")
 
 		file, err = Lock(records)
 	}

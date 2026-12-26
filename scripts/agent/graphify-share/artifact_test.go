@@ -1141,8 +1141,8 @@ func Test_lockArtifactDestination(t *testing.T) {
 			deadline := time.Now().Add(20 * time.Second)
 			second, err := lockArtifactDestination(destination)
 			for xerrors.Is(err, syscall.EWOULDBLOCK) {
-				require.True(t, time.Now().Before(deadline), "放したはずのロックが使用中のまま")
 				time.Sleep(10 * time.Millisecond)
+				require.True(t, time.Now().Before(deadline), "放したはずのロックが使用中のまま")
 				second, err = lockArtifactDestination(destination)
 			}
 			require.NoError(t, err)
