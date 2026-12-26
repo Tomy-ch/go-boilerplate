@@ -19,7 +19,7 @@ const (
 
 var (
 	errGh   = xerrors.New("gh が失敗しました")
-	started = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	started = time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)
 )
 
 type brokenWriter struct{}
@@ -93,6 +93,15 @@ func (f *fakeGh) beforeSecondView(change func()) {
 		}
 
 		return nil, false, nil
+	}
+}
+
+// afterPost は、id への操作を受け付けたら、次の sleep で change を呼ぶ。
+func (f *fakeGh) afterPost(id int64, change func()) {
+	f.onPost = func(posted int64) {
+		if posted == id {
+			f.effects = append(f.effects, change)
+		}
 	}
 }
 

@@ -21,11 +21,8 @@ func Test_controller_hold(t *testing.T) {
 
 			gh := newFakeGh(checkRun(1, "a", "queued"), gateRun(2, statusInProgress), gateRun(3, "queued"), checkRun(4, "b", conclusionSuccess),
 				checkRun(5, "c", statusInProgress))
-			gh.onPost = func(id int64) {
-				if id == 1 || id == 5 {
-					assert.False(t, slices.ContainsFunc(unfinished(gh.runs), workflowRun.isGate))
-				}
-			}
+			gateLeft := map[int64]bool{}
+			gh.onPost = func(id int64) { gateLeft[id] = slices.ContainsFunc(unfinished(gh.runs), workflowRun.isGate) }
 			var out bytes.Buffer
 
 			require.NoError(t, controller{github: gh.github()}.hold(t.Context(), prNumber, &out))
@@ -33,6 +30,7 @@ func Test_controller_hold(t *testing.T) {
 			require.Len(t, gh.posted, 4)
 			assert.ElementsMatch(t, []string{"cancel 2", "cancel 3"}, gh.posted[:2])
 			assert.ElementsMatch(t, []string{"cancel 1", "cancel 5"}, gh.posted[2:])
+			assert.Equal(t, map[int64]bool{1: false, 2: true, 3: true, 5: false}, gateLeft)
 			assert.Contains(t, out.String(), "4 本のうち、4 本が取り消しで止まり、0 本は先に終わりました")
 		})
 
@@ -64,11 +62,7 @@ func Test_controller_hold(t *testing.T) {
 			t.Parallel()
 
 			gh := newFakeGh(checkRun(1, "a", "queued"), gateRun(2, statusInProgress))
-			gh.onPost = func(id int64) {
-				if id == 1 {
-					gh.effects = append(gh.effects, func() { gh.runs = append(gh.runs, gateRun(3, "queued")) })
-				}
-			}
+			gh.afterPost(1, func() { gh.runs = append(gh.runs, gateRun(3, "queued")) })
 
 			var out bytes.Buffer
 
@@ -82,11 +76,7 @@ func Test_controller_hold(t *testing.T) {
 			t.Parallel()
 
 			gh := newFakeGh(checkRun(1, "a", "queued"), gateRun(2, statusInProgress))
-			gh.onPost = func(id int64) {
-				if id == 2 {
-					gh.effects = append(gh.effects, func() { gh.runs = append(gh.runs, gateRun(3, "queued")) })
-				}
-			}
+			gh.afterPost(2, func() { gh.runs = append(gh.runs, gateRun(3, "queued")) })
 
 			require.NoError(t, controller{github: gh.github()}.hold(t.Context(), prNumber, io.Discard))
 
@@ -437,11 +427,7 @@ func Test_controller_stop(t *testing.T) {
 			t.Parallel()
 
 			gh := newFakeGh(checkRun(1, "a", "queued"))
-			gh.onPost = func(id int64) {
-				if id == 1 {
-					gh.effects = append(gh.effects, func() { gh.runs = append(gh.runs, checkRun(2, "b", statusInProgress)) })
-				}
-			}
+			gh.afterPost(1, func() { gh.runs = append(gh.runs, checkRun(2, "b", statusInProgress)) })
 
 			done, err := controller{github: gh.github()}.stop(t.Context(), gh.pr, slices.Clone(gh.runs))
 

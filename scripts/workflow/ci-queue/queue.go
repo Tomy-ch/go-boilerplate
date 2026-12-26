@@ -14,7 +14,7 @@ import (
 
 const (
 	conclusionSuccess   = "success"
-	conclusionCancelled = "cancelled"
+	conclusionCancelled = "cancelled" //nolint:misspell // GitHub API の値
 	statusInProgress    = "in_progress"
 	shortHead           = 9
 	minSlots            = 3
@@ -79,13 +79,13 @@ func newRow(pr pullRequest, runs []workflowRun) row {
 		}
 	}
 	for _, run := range latestRuns(runs) {
-		r.counts.add(run)
+		r.counts = r.counts.add(run)
 	}
 
 	return r
 }
 
-func (c *counts) add(run workflowRun) {
+func (c counts) add(run workflowRun) counts {
 	switch {
 	case run.Status == statusInProgress:
 		c.running++
@@ -98,6 +98,8 @@ func (c *counts) add(run workflowRun) {
 	default:
 		c.failed++
 	}
+
+	return c
 }
 
 func (c counts) active() bool {
