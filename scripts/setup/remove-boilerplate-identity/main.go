@@ -5,14 +5,13 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path"
 	"slices"
 	"strings"
 
 	"go-boilerplate/pkg/xerrors"
 	"go-boilerplate/scripts/setup/lib/cliargs"
 	"go-boilerplate/scripts/setup/lib/files"
-	"go-boilerplate/scripts/setup/lib/markers"
+	"go-boilerplate/scripts/setup/lib/markertree"
 	"go-boilerplate/scripts/setup/lib/workflowdecl"
 )
 
@@ -22,8 +21,6 @@ const (
 )
 
 var (
-	excludedDirectories = []string{".git", "node_modules", "vendor"}
-
 	// 生成物は、印を落としても作り直すと戻る。
 	excludedPaths = []string{
 		"docs/portal/guides",
@@ -47,14 +44,9 @@ var (
 )
 
 type removal struct {
-	stripped   []strippedFile
+	stripped   []markertree.File
 	deleted    []string
 	undeclared []string
-}
-
-type strippedFile struct {
-	rel     string
-	removed int
 }
 
 func main() {
@@ -123,35 +115,8 @@ func apply(root string, dryRun bool) (removal, error) {
 	return removal{stripped: stripped, deleted: deleted, undeclared: undeclared}, nil
 }
 
-func stripFiles(root string, dryRun bool) ([]strippedFile, error) {
-	targets, err := files.List(root, func(rel string) bool {
-		return slices.Contains(excludedDirectories, path.Base(rel))
-	}, isScanTarget)
-	if err != nil {
-		return nil, err
-	}
-
-	var stripped []strippedFile
-
-	for _, rel := range targets {
-		removed := 0
-
-		changed, err := files.Update(root, rel, func(content string) (string, error) {
-			result, err := markers.Strip(content, marker)
-			removed = result.Removed
-
-			return result.Content, err
-		}, dryRun)
-		if err != nil {
-			return nil, err
-		}
-
-		if changed {
-			stripped = append(stripped, strippedFile{rel: rel, removed: removed})
-		}
-	}
-
-	return stripped, nil
+func stripFiles(root string, dryRun bool) ([]markertree.File, error) {
+	return markertree.Strip(root, marker, isScanTarget, dryRun)
 }
 
 // isScanTarget は、rel の印を落とすかを返す。丸ごと消すものは、印の形をテストの入力に持つことがあるので読まない。
@@ -179,7 +144,7 @@ func describe(result removal, dryRun bool) string {
 
 	lines := make([]string, 0, len(result.stripped))
 	for _, item := range result.stripped {
-		lines = append(lines, fmt.Sprintf("%s (%d 行)", item.rel, item.removed))
+		lines = append(lines, fmt.Sprintf("%s (%d 行)", item.Path, item.Removed))
 	}
 
 	for i, items := range [][]string{lines, result.deleted, result.undeclared} {

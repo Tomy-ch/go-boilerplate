@@ -3,6 +3,8 @@ package main
 import (
 	"testing"
 
+	"go-boilerplate/scripts/setup/lib/markertree"
+
 	"github.com/stretchr/testify/assert"
 )
 
@@ -35,7 +37,7 @@ func Test_describeRemoval(t *testing.T) {
 		t.Run("消したもの、印、宣言の順に並べる", func(t *testing.T) {
 			t.Parallel()
 
-			got := describeRemoval(removal{stripped: []strippedFile{{rel: "a.go", removed: 2}}, undeclared: []string{"c.json"}}, false)
+			got := describeRemoval(removal{stripped: []markertree.File{{Path: "a.go", Removed: 2}}, undeclared: []string{"c.json"}}, false)
 
 			assert.Regexp(t, `(?s)削除完了: 0 パス.*マーカー除去完了: 1 ファイル\n  - a.go \(2 行\).*宣言の除去完了: 1 ファイル\n  - c.json\n$`, got)
 		})
@@ -86,7 +88,7 @@ func Test_describeStripped(t *testing.T) {
 		t.Run("ファイルごとの行数を出す", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, "\n除去: 1 ファイル\n  - a (3 行)\n", describeStripped("除去", []strippedFile{{rel: "a", removed: 3}}))
+			assert.Equal(t, "\n除去: 1 ファイル\n  - a (3 行)\n", describeStripped("除去", []markertree.File{{Path: "a", Removed: 3}}))
 		})
 	})
 }
@@ -106,7 +108,7 @@ func Test_describeUndeclared(t *testing.T) {
 		t.Run("dry-run では、印の一覧に出たファイルを重ねて出さない", func(t *testing.T) {
 			t.Parallel()
 
-			result := removal{stripped: []strippedFile{{rel: "a"}}, undeclared: []string{"a", "b"}}
+			result := removal{stripped: []markertree.File{{Path: "a"}}, undeclared: []string{"a", "b"}}
 
 			assert.Equal(t, "\n宣言: 1 ファイル\n  - b\n", describeUndeclared("宣言", result, true))
 			assert.Equal(t, "\n宣言: 2 ファイル\n  - a\n  - b\n", describeUndeclared("宣言", result, false))

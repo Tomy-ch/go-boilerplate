@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"go-boilerplate/scripts/setup/lib/markers"
+	"go-boilerplate/scripts/setup/lib/markertree"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -56,7 +57,7 @@ func Test_stripFiles(t *testing.T) {
 			got, err := stripFiles(root, false)
 
 			require.NoError(t, err)
-			assert.Equal(t, []strippedFile{{rel: "a.go", removed: 1}}, got)
+			assert.Equal(t, []markertree.File{{Path: "a.go", Removed: 1}}, got)
 			assert.Equal(t, "keep\n", read(t, root, "a.go"))
 			assert.Contains(t, read(t, root, "vendor/v.go"), marker)
 			assert.Contains(t, read(t, root, ".git/v"), marker)
@@ -74,7 +75,7 @@ func Test_stripFiles(t *testing.T) {
 			got, err := stripFiles(root, true)
 
 			require.NoError(t, err)
-			assert.Equal(t, []strippedFile{{rel: "a.go", removed: 1}}, got)
+			assert.Equal(t, []markertree.File{{Path: "a.go", Removed: 1}}, got)
 			assert.Equal(t, before, readTree(t, root))
 		})
 	})
@@ -290,7 +291,10 @@ func Test_unusedSharedPaths(t *testing.T) {
 			t.Parallel()
 
 			got, err := unusedSharedPaths(newTree(t, map[string]string{
-				"scripts/setup/lib/a": "", "scripts/setup/remove-sample-api/a": "", "scripts/setup/verify-sample-removal/a": "", "scripts/setup/README.md": "",
+				"scripts/setup/lib/a":                   "",
+				"scripts/setup/remove-sample-api/a":     "",
+				"scripts/setup/verify-sample-removal/a": "",
+				"scripts/setup/README.md":               "",
 			}))
 
 			require.NoError(t, err)

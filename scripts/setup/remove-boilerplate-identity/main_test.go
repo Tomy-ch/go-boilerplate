@@ -15,6 +15,7 @@ import (
 	"go-boilerplate/scripts/setup/lib/cliargs"
 	"go-boilerplate/scripts/setup/lib/files"
 	"go-boilerplate/scripts/setup/lib/markers"
+	"go-boilerplate/scripts/setup/lib/markertree"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -300,7 +301,7 @@ func Test_stripFiles(t *testing.T) {
 
 			got, err := stripFiles(root, false)
 			require.NoError(t, err)
-			assert.Equal(t, []strippedFile{{rel: "README.md", removed: 3}}, got)
+			assert.Equal(t, []markertree.File{{Path: "README.md", Removed: 3}}, got)
 			assert.Equal(t, enclosed(marker, ""), read(t, root, "vendor/a.md"))
 			assert.Equal(t, enclosed(marker, ""), read(t, root, "node_modules/a.md"))
 			assert.Equal(t, enclosed(marker, ""), read(t, root, ".git/a.md"))
@@ -396,7 +397,7 @@ func Test_describe(t *testing.T) {
 			t.Parallel()
 
 			got := describe(removal{
-				stripped: []strippedFile{{rel: "a.md", removed: 2}}, deleted: []string{"b"}, undeclared: []string{"c"},
+				stripped: []markertree.File{{Path: "a.md", Removed: 2}}, deleted: []string{"b"}, undeclared: []string{"c"},
 			}, true)
 			assert.Contains(t, got, "モード: dry-run")
 			assert.Contains(t, got, "  - a.md (2 行)\n")

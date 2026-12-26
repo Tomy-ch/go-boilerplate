@@ -1,6 +1,7 @@
 package main
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -8,6 +9,7 @@ import (
 	"go-boilerplate/pkg/xerrors"
 	"go-boilerplate/scripts/lib/reporoot"
 	"go-boilerplate/scripts/setup/lib/files"
+	"go-boilerplate/scripts/setup/lib/markertree"
 
 	"github.com/stretchr/testify/require"
 )
@@ -19,7 +21,7 @@ var errWrite = xerrors.New("書けません")
 // sampleRemoval は、sampleTree を撤去した結果。
 var sampleRemoval = removal{
 	deleted:    []string{"internal/domain/user", "scripts/setup/remove-sample-api"},
-	stripped:   []strippedFile{{rel: "internal/app.go", removed: 3}},
+	stripped:   []markertree.File{{Path: "internal/app.go", Removed: 3}},
 	undeclared: []string{".github/settings/checks.json"},
 }
 
@@ -76,10 +78,23 @@ func readTree(t *testing.T, root string) map[string]string {
 func read(t *testing.T, root, rel string) string {
 	t.Helper()
 
-	content, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel))) //nolint:gosec // テスト内で組み立てたパス
+	content, err := fs.ReadFile(os.DirFS(root), rel)
 	require.NoError(t, err)
 
 	return string(content)
+}
+
+// lock は、ディレクトリ name の権限を mode にし、テストの後に消せる権限へ戻す。
+func lock(t *testing.T, name string, mode fs.FileMode) {
+	t.Helper()
+
+	parent, err := os.OpenRoot(filepath.Dir(name))
+	require.NoError(t, err)
+	require.NoError(t, parent.Chmod(filepath.Base(name), mode))
+	t.Cleanup(func() {
+		require.NoError(t, parent.Chmod(filepath.Base(name), 0o700))
+		require.NoError(t, parent.Close())
+	})
 }
 
 func repository(t *testing.T) string {
