@@ -71,3 +71,30 @@ func TestVerifyConnected(t *testing.T) {
 		})
 	})
 }
+
+func TestVerifyHost(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("compose の DB を許す", func(t *testing.T) {
+			t.Parallel()
+			require.NoError(t, dbguard.VerifyHost("database"))
+		})
+
+		t.Run("CI のサービスコンテナを許す", func(t *testing.T) {
+			t.Parallel()
+			require.NoError(t, dbguard.VerifyHost("localhost"))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("それ以外のホストは拒む", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, dbguard.VerifyHost("db.example.test"), dbguard.ErrTargetHost)
+		})
+	})
+}

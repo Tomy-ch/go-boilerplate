@@ -1,14 +1,12 @@
 ## tx 所有権 PoC（#1830）の検査
 .PHONY: gen-gormpoc ## PoC の DAO を、所有しているスロットの test データベースから逆生成する
-.PHONY: gen-gormpoc-ci ## CI用: PoC の DAO の生成先を空にしてから逆生成する（接続先は GORMPOC_DB_TEST / GORMPOC_DB_NAME_TEST）
+.PHONY: gen-gormpoc-ci ## CI用: PoC の DAO を作り直す（接続先は GORMPOC_DB_TEST / GORMPOC_DB_NAME_TEST）
 .PHONY: go-test-txpoc-ci ## CI用: PoC の実測テスト、通常のカバレッジ対象から外れる apperror のテスト、dbguard のテストを実行
 .PHONY: txpoc-evidence-verify-ci ## CI用: PoC の生の証跡を期待値と照合し、許可した項目だけを検査済みの JSON に写す
 
 TXPOC_RAW_DIR ?= tmp/txpoc/raw
 TXPOC_VERIFIED ?= tmp/txpoc/verified.json
 TXPOC_EXPECTATIONS := internal/infrastructure/rdb/txpoc/testdata/expectations.json
-
-GORMPOC_GEN_DIR := internal/infrastructure/rdb/gormpoc/gen
 
 # コンテナの中の make は DB_TEST を導き直すため、ホストで照合した値は専用の名前で渡す。
 gen-gormpoc: require-db-owner
@@ -20,7 +18,6 @@ gen-gormpoc: require-db-owner
 			go_tool_runner make gen-gormpoc-ci
 
 gen-gormpoc-ci:
-	@rm -f $(GORMPOC_GEN_DIR)/model/*.go $(GORMPOC_GEN_DIR)/query/*.go
 	go run ./internal/infrastructure/rdb/gormpoc/cmd/gormgen
 
 go-test-txpoc-ci:
