@@ -14,7 +14,7 @@
 
 - 設定は初期化時にまとめて読み取り、ランタイム中に値を変更しない（イミュータブルに扱う）。
 - 必須値の欠落は環境変数の解析（`env.ParseAs`）で、値の不整合はその後の検証で検出し、どちらも起動失敗（明示的なエラー返却）させることで不正な状態で稼働しないようにしています。
-- テスト用のヘルパーやモック（`config_testing_fixtures.go`, `config_testing_setter.go`）を用意しており、テスト環境で環境変数を差し替えて `New()` の挙動を検証できます。
+- テスト用のヘルパーやモック（`config_testing_fixtures.go`, `test_kit.go`）を用意しており、テスト環境で環境変数を差し替えて `New()` の挙動を検証できます。
 
 ## Config Loading フロー
 
@@ -96,7 +96,7 @@ flowchart TB
 
 - 必須度: 高（ただしデフォルトやモックで代替可能）
   - 理由: テストでは特定の ENV をセットして挙動を検証するため、環境変数の管理が重要です。プロジェクト内にテスト用ヘルパーがあるため、CI やローカルテストでは `t.Setenv` と組み合わせて再現可能にします。
-  - 例: `config_testing_setter.go` を使ってテスト用の設定を注入し、`New()` が正しくバインドすることを確認します。
+  - 例: `t.Setenv` で変数を与え、`New()` が正しくバインドすることを確認します。
 
 ### 無効化した場合の影響
 
@@ -287,45 +287,9 @@ cfg := config.MockConfigForTest(t, func(in *config.Loader) {
 })
 ```
 
-### テスト用 Setter
-
-`config_testing_setter.go` に定義されたメソッドで、テスト中に SubConfig の値を一時的に変更できます。`t.Cleanup` で自動的に元の値に戻ります。
-
-**本番コードでは使用しないでください。**
-
-|メソッド|対象 SubConfig|
-|---|---|
-|`SetApplicationMode`|`ApplicationConfig`|
-|`SetApplicationEnv`|`ApplicationConfig`|
-|`SetApplicationLogLevel`|`ApplicationConfig`|
-|`SetServerPort`|`ServerConfig`|
-|`SetObservabilityMaskedDBQueryArgs`|`ObservabilityConfig`|
-|`SetObservabilityTracesExporter`|`ObservabilityConfig`|
-|`SetObservabilityMetricsExporter`|`ObservabilityConfig`|
-|`SetObservabilityLogsExporter`|`ObservabilityConfig`|
-|`SetObservabilityOTLPProtocol`|`ObservabilityConfig`|
-|`SetObservabilityOTLPEndpoint`|`ObservabilityConfig`|
-|`SetDatabaseHost`|`DatabaseConfig`|
-|`SetDatabaseName`|`DatabaseConfig`|
-|`SetMetricsPort`|`MetricsConfig`|
-|`SetHealthListenAddr`|`WorkerConfig`|
-|`SetMaxConns`|`DBConnectionConfig`|
-|`SetCIDR`|`SecurityConfig`|
-|`SetOutboxBatchSize`|`OutboxConfig`|
-|`SetOutboxEndpoint`|`OutboxConfig`|
-|`SetOutboxPollInterval`|`OutboxConfig`|
-|`SetOutboxErrorBackoff`|`OutboxConfig`|
-|`SetOutboxPublisher`|`OutboxConfig`|
-|`SetOutboxQueue`|`OutboxConfig`|
-|`SetConsumerQueue`|`ConsumerQueueConfig`|
-|`SetAuthIssuer`|`AuthConfig`|
-|`SetAuthAudience`|`AuthConfig`|
-|`SetSameSite`|`SecureCookieConfig`|
-|`SetDomain`|`SecureCookieConfig`|
-
 ### テスト例外（ユニットで完全被覆を求めないファイル）
 
-本パッケージの大半（SubConfig の getter・`New()` のバインド・テストセッター）はユニットで
+本パッケージの大半（SubConfig の getter・`New()` のバインド・`MockConfigForTest`）はユニットで
 ほぼ 100% 被覆を維持する想定です。以下は**意図的な例外**で、未被覆部分は読み込み /
 composition 境界のエラー分岐であり、失敗注入なしには通せません。実経路は boot-check CI
 （`app-di-startup-check` / `worker-boot-check` / `job-boot-check` /
@@ -358,4 +322,4 @@ config はプロセスの環境変数とファイルシステムを読む唯一�
 - **埋め込み env ファイルは `envspec.go` と突き合わせる。写経しない** — `.env` は何もコンパイルされないデータであり、`envDefault` 無しで宣言されたのにファイルに無い変数と、改名で取り残されたキーは、いずれも振る舞いのテストからは見えない。`TestEmbeddedEnvConsistency` は `Loader` の構造体タグから reflect でキー集合を導出し、パース結果と **キーの存在** を双方向に突き合わせる。集合は必ず導出すること — 手書きのキー一覧は検証対象のファイルの複製でしかなく、一緒に乖離する。
 - **値の乖離はキー単位で塞ぐ。一括では塞げない** — `config_testing_fixtures.go` の期待値は「どのキーを読んだか」をテストが証明できるよう意図的に別の番兵値になっている（`APP_NAME` は埋め込みファイルが持つ値ではなく番兵の `TestApp`）ため、値を一括比較することはできない。よって値はキー単位で、しかも期待値がファイルを写すことを意図しているものについてのみ固定する — 現状は `OBS_TARGET_STATUS_CODES` だけであり、他のキーの値は依然として無検出で乖離しうる。対象は埋め込みファイルだけ、すなわちローカルでは `env/.env`、`make materialize-env` 下の CI では `env/.env.ci` である。deploy 系（`dev` / `stg` / `prd`）は設計上異なる値を持ち、テスト時の埋め込みファイルになることはない。その差異が設計なのか伝播漏れなのかは本パッケージの問いではなく、`env/README.md` が文書化する環境別ポリシーに対して `internal/architest` の `TestEnvTargetStatusCodesPolicy` が env ファイル群を横断して決着させる。
 - **埋め込み env は読み込むだけでなく素性を捕捉する** — `Load` は実行時 env のマージ**前**に埋め込みの `APP_ENV` を `embeddedAppEnv` へ記録し、production モードの素性ガードは実効値ではなくこの捕捉値を読む。よって検証は、実行時 `APP_ENV` に別値を置いた状態で、期待値を埋め込みファイルから導出して行う。読み込み後の値を読み返すテストでは、焼き込まれた素性と注入された値を区別できず、ガードが唯一区別しようとしているものを検証できない。
-- **テストダブルは本パッケージが提供するもの** — 他層は `Config` を手で組まず `MockConfigForTest(t, edits...)` と `Set*(t, …)` セッタを使う。セッタは `t.Cleanup` で復元し、その復元自体も検証すべき契約である。一覧は [テストサポート](#テストサポート) を参照し、ここに再掲しないこと。
+- **テストダブルは本パッケージが提供するもの** — 他層は `Config` を手で組まず `MockConfigForTest(t, edits...)` を使う。値は `Config` を組み立てる前に与え、組み立てた後に書き換えるものは無い。setter が戻らないことは `internal/architest` の `TestConfigHasNoSetter` が、補助が production code へ入らないことは `TestMockConfigIsConfinedToTestSupport` が保つ。一覧は [テストサポート](#テストサポート) を参照し、ここに再掲しないこと。
