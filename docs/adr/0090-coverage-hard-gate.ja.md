@@ -33,7 +33,7 @@ accepted
   生成済み、DI ワイヤリング、または単独ではユニットテストが意味をなさないユーティリティのパッケージ。
 - `make go-test-cover-ci` は同じフィルタされたパッケージリストに対して `-coverpkg` を設定してテストを実行し
   `coverage.out` を書き込む。
-- `make cover-gate` は `coverage.out` を読み込み、`go tool cover -func` から合計行を抽出し、
+- `make cover-gate` は `coverage.out` を読み込み、文の数から合計を丸めずに計算し、
   合計がしきい値を下回った場合に非ゼロで終了する（`cover-gate` ターゲット）。
 
 CI ワークフロー（`go-test.yaml` の `Coverage gate` ステップ）では、ゲートはカバレッジレポートが octocov に
