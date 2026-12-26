@@ -26,6 +26,9 @@ type fakeAPIError struct {
 // fakeNetError は、応答前に失敗した transport エラーです。
 type fakeNetError struct{}
 
+// brokenWriter は、failAt 回目の書き込みだけが失敗する出力先です。0 なら失敗しません。
+type brokenWriter struct{ failAt, calls int }
+
 func (e *fakeAPIError) Error() string        { return e.code + ": " + e.msg }
 func (e *fakeAPIError) ErrorCode() string    { return e.code }
 func (e *fakeAPIError) ErrorMessage() string { return e.msg }
@@ -33,9 +36,6 @@ func (e *fakeAPIError) ErrorMessage() string { return e.msg }
 func (fakeNetError) Error() string   { return "dial tcp: connection refused" }
 func (fakeNetError) Timeout() bool   { return false }
 func (fakeNetError) Temporary() bool { return false }
-
-// brokenWriter は、failAt 回目の書き込みだけが失敗する出力先です。0 なら失敗しません。
-type brokenWriter struct{ failAt, calls int }
 
 func (w *brokenWriter) Write(p []byte) (int, error) {
 	w.calls++

@@ -26,25 +26,8 @@ func Test_runShare(t *testing.T) {
 			expired := old
 			expired.ID++
 			expired.CreatedAt = expired.CreatedAt.Add(time.Hour)
-			run := func(name string, args ...string) (string, error) {
-				switch {
-				case name == "gh" && args[1] == "list" && args[5] == old.Workflow:
-					return artifactJSON(t, []artifactRun{expired, old}), nil
-				case name == "gh" && args[1] == "list":
-					return "[]", nil
-				case name == "gh" && args[2] == "13":
-					return "no valid artifacts found to download\n", xerrors.New("gh failed")
-				case name == "gh":
-					writeArtifactFixture(t, args[8], old, userGraphArtifact)
-					return "", nil
-				case args[0] == "remote":
-					return "https://github.com/" + testArtifactRepo + ".git\n", nil
-				case args[0] == "rev-parse":
-					return testArtifactGraph + "\n", nil
-				default:
-					return "", nil
-				}
-			}
+			run := expiredThenValidRunner(t, expired, old)
+
 			var out bytes.Buffer
 
 			require.NoError(t, runShare([]string{"fetch"}, func(string) string { return testArtifactBranch }, run, &out))
@@ -62,12 +45,7 @@ func Test_runShare(t *testing.T) {
 			require.NoError(t, os.WriteFile(filepath.Join(bin, "graphify"), script, 0o700))
 			t.Setenv("PATH", bin+":/usr/bin:/bin")
 			values := map[string]string{"Q": "問い", "GRAPH": "graph.json"}
-			run := func(name string, _ ...string) (string, error) {
-				if name == "graphify" {
-					return "graphify 0.9.130\n", nil
-				}
-				return testArtifactGraph + "\n", nil
-			}
+			run := versionRunner(testArtifactGraph)
 			var out bytes.Buffer
 
 			require.NoError(t, runShare([]string{"query"}, func(key string) string { return values[key] }, run, &out))
@@ -84,12 +62,7 @@ func Test_runShare(t *testing.T) {
 				"GITHUB_RUN_ID": "12", "GITHUB_RUN_ATTEMPT": "1",
 				"GITHUB_WORKFLOW_REF": testArtifactRepo + "/.github/workflows/graphify-sync.yaml@refs/heads/" + testArtifactBranch,
 			}
-			run := func(name string, _ ...string) (string, error) {
-				if name == "graphify" {
-					return "graphify 0.9.130\n", nil
-				}
-				return testArtifactCommit + "\n", nil
-			}
+			run := versionRunner(testArtifactCommit)
 			before := time.Now().Add(-time.Second)
 
 			require.NoError(t, runShare([]string{"bundle"}, func(key string) string { return values[key] }, run, &bytes.Buffer{}))
@@ -152,10 +125,12 @@ func Test_runShare(t *testing.T) {
 	})
 	t.Run("異常系", func(t *testing.T) {
 		t.Run("操作の指定が1つでなければ使い方を返す", func(t *testing.T) {
+			t.Parallel()
 			require.ErrorIs(t, runShare(nil, nil, nil, &bytes.Buffer{}), errShareUsage)
 			require.ErrorIs(t, runShare([]string{"fetch", "seed"}, nil, nil, &bytes.Buffer{}), errShareUsage)
 		})
 		t.Run("取得元のブランチを特定できなければresolveもfetchも出力せず失敗する", func(t *testing.T) {
+			t.Parallel()
 			run := func(string, ...string) (string, error) { return "", nil }
 			env := func(string) string { return "feature/x" }
 			var out bytes.Buffer
@@ -165,6 +140,7 @@ func Test_runShare(t *testing.T) {
 			assert.Empty(t, out.String())
 		})
 		t.Run("fetchはoriginがGitHubでなければ成果物を照会しない", func(t *testing.T) {
+			t.Parallel()
 			run := func(name string, args ...string) (string, error) {
 				require.Equal(t, "git", name)
 				if args[0] == "remote" {
@@ -211,6 +187,39 @@ func Test_runShare(t *testing.T) {
 			assert.NoDirExists(t, publishedOutput)
 		})
 	})
+}
+
+// expiredThenValidRunner は、新しい方の run の成果物が期限切れで、次の run から取得できる状況を再現します。
+func expiredThenValidRunner(t *testing.T, expired, valid artifactRun) commandRunner {
+	t.Helper()
+	return func(name string, args ...string) (string, error) {
+		switch {
+		case name == "gh" && args[1] == "list" && args[5] == valid.Workflow:
+			return artifactJSON(t, []artifactRun{expired, valid}), nil
+		case name == "gh" && args[1] == "list":
+			return "[]", nil
+		case name == "gh" && args[2] == "13":
+			return "no valid artifacts found to download\n", xerrors.New("gh failed")
+		case name == "gh":
+			writeArtifactFixture(t, args[8], valid, userGraphArtifact)
+			return "", nil
+		case args[0] == "remote":
+			return "https://github.com/" + testArtifactRepo + ".git\n", nil
+		case args[0] == "rev-parse":
+			return testArtifactGraph + "\n", nil
+		default:
+			return "", nil
+		}
+	}
+}
+
+func versionRunner(commit string) commandRunner {
+	return func(name string, _ ...string) (string, error) {
+		if name == "graphify" {
+			return "graphify 0.9.130\n", nil
+		}
+		return commit + "\n", nil
+	}
 }
 
 func Test_describeFetched(t *testing.T) {
@@ -280,9 +289,11 @@ func Test_restoreSeed(t *testing.T) {
 			assert.NotContains(t, out.String(), "構造生成から開始")
 		})
 		t.Run("Actionsのリポジトリが無ければ照会せず失敗する", func(t *testing.T) {
+			t.Parallel()
 			require.ErrorIs(t, restoreSeed(seedEnvWithout("GITHUB_REPOSITORY"), nil, &bytes.Buffer{}), errSeedContext)
 		})
 		t.Run("Actionsのブランチが無ければ照会せず失敗する", func(t *testing.T) {
+			t.Parallel()
 			require.ErrorIs(t, restoreSeed(seedEnvWithout("GITHUB_REF_NAME"), nil, &bytes.Buffer{}), errSeedContext)
 		})
 	})
