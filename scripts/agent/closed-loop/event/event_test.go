@@ -35,7 +35,6 @@ func lineOf(t *testing.T, fields object) string {
 	return string(line)
 }
 
-// stamped は、fields に時刻を足した 1 行を返します。
 func stamped(t *testing.T, fields object) string {
 	t.Helper()
 

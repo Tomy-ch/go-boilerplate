@@ -138,7 +138,6 @@ func Collect(marks fs.FS) ([]Window, error) {
 	return windows, nil
 }
 
-// fromFiles は、ファイル名から内容への対応を 1 つの窓にします。
 func fromFiles(id string, files map[string]string) Window {
 	w := Window{
 		ID:              id,

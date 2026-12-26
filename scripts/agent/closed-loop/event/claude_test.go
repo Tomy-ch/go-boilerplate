@@ -8,7 +8,6 @@ import (
 
 func textBlock(text string) object { return object{"type": "text", "text": text} }
 
-// humanLine は、人の出所を持つ、content が配列の発話の行です。
 func humanLine(blocks ...any) object {
 	return object{"type": "user", "origin": object{"kind": "human"}, "message": object{"content": blocks}}
 }

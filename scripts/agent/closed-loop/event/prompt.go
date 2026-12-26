@@ -30,8 +30,9 @@ var (
 	}
 )
 
-// IsHumanPrompt は、人の発話かどうかを返します。人が打ったという記録があれば、本文が注入かコマンドの目印で
-// 始まるときだけ除きます。記録に欄が無ければ、isInjected が真になる本文を除きます。本文の無い発話は除きません。
+// IsHumanPrompt は、発話を人の発話として数えるかを返します。人の入力でないと記録された発話は除きます。人の入力と
+// 記録されていれば、本文が注入かコマンドの目印で始まるときだけ除きます。どちらとも記録が無ければ、isInjected が真に
+// なる本文を除きます。本文の無い発話は、記録だけで決めます。
 func (e Event) IsHumanPrompt() bool {
 	if e.Kind != KindPrompt || (e.Human != nil && !*e.Human) {
 		return false

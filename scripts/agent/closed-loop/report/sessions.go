@@ -48,7 +48,6 @@ type Sessions struct {
 	Inputs  Inputs  `json:"inputs"`
 	// UncalledSkills は、宣言されていて期間内に呼ばれなかったスキルです。Claude の記録を読み切って活動が
 	// あり、Codex の記録に欠けも活動も無いときだけ決まり、それ以外は nil です。
-	// 削除の根拠にはなりません（docs/design/closed-loop.md「Skills are judged against their class」）。
 	UncalledSkills []string `json:"uncalledSkills"`
 }
 
@@ -82,7 +81,7 @@ func uncalledSkills(declared []string, calls event.SkillCalls) []string {
 	return uncalled
 }
 
-// readInput は、置き場 dir の記録を read で 1 件ずつ読み、読めた範囲と、期間に活動のあったセッションを返します。
+// readInput は、置き場 dir の記録を読めた範囲と、期間に活動のあったセッションを返します。
 func readInput(
 	dir *string, client event.Client, period Period, read func(file string) (string, error),
 ) (Coverage, []event.Facts) {

@@ -1,4 +1,4 @@
-// closed-loop は、開発の窓とセッションの記録、Feedback Issue を読んで報告し、指定されれば Issue を統合します。
+// closed-loop は、打刻された開発の窓と期間内のセッションの活動、Feedback Issue を報告し、指定されれば Issue を統合します。
 //
 //	closed-loop report [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--transcripts <dir>] [--codex <dir>] [--json]
 //	    打刻されたすべての窓のフェーズ区間と異常を、セッションの集計と併せて標準出力に出す。セッションの記録は、
@@ -115,7 +115,7 @@ func run(ctx context.Context, args []string, env environment, out io.Writer) err
 	}
 }
 
-// reportOptions は、report の引数です。渡されなかった値は nil です。
+// reportOptions は、report の引数です。渡されなかった日付と置き場は nil です。
 type reportOptions struct {
 	from, to, transcripts, codex *string
 	json                         bool
