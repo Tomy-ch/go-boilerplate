@@ -11,7 +11,11 @@ import (
 	"go-boilerplate/scripts/setup/lib/files"
 )
 
-const setupDir = "scripts/setup/"
+const (
+	setupDir = "scripts/setup/"
+	// 作り直しに DB が要り、置換の直後には作り直せないもの。
+	gormDAODir = "internal/infrastructure/rdb/gormpoc/gen/"
+)
 
 var (
 	extensions = []string{
@@ -35,7 +39,7 @@ func List(root string) ([]string, error) {
 
 // Is は、ルートからの相対パス rel が置換の対象かを返す。
 //
-// 生成物は置換の後に作り直すので外す。`scripts/setup/` は旧名を説明する文と引数の例を持つので外すが、
+// 生成物は置換の後に作り直すので、GORM の DAO を除いて外す。`scripts/setup/` は旧名を説明する文と引数の例を持つので外すが、
 // Go だけは、import が古いままだと残った道具がコンパイルできなくなるので対象にする。
 func Is(rel string) bool {
 	base := path.Base(rel)
@@ -53,6 +57,9 @@ func Is(rel string) bool {
 }
 
 func isGenerated(rel string) bool {
+	if strings.HasPrefix(rel, gormDAODir) {
+		return false
+	}
 	base := path.Base(rel)
 
 	return strings.HasPrefix(base, "mock_") && strings.HasSuffix(base, ".go") ||

@@ -19,7 +19,7 @@ import (
 const usage = `使い方: replace-module [--dry-run] <旧モジュール名> <新モジュール名>
 
 モジュール名は example-api のような単純なプロジェクト名を想定しています。
-docs 配下、scripts/setup の Go 以外、生成物は対象外です。
+docs 配下、scripts/setup の Go 以外、生成物は対象外です（GORM の DAO は置換します）。
 生成物は置換の後に make gen-api と make gen-sqlc で作り直してください。
 `
 

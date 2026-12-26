@@ -61,5 +61,6 @@ Usecase layer.
 ## Removal
 
 Remove this directory together with `txpoc/`, the `txpoc_*_test.go` files, `driver`'s measurement path, the
-`gormpoc.mk` targets, the PoC steps of `go-test.yaml` and the GORM modules in `go.mod` when GORM is rejected,
-or when the adopted wiring replaces the PoC.
+`gormpoc.mk` targets, the PoC steps of `go-test.yaml`, the `gormDAODir` exception in
+`scripts/setup/replace-module` and the GORM modules in `go.mod` when GORM is rejected, or when the adopted
+wiring replaces the PoC.
