@@ -70,6 +70,7 @@ var errRoundTrip = xerrors.New("round trip failed")
 type upstreamRedirect struct {
 	scheme string
 	host   string
+	next   http.RoundTripper
 }
 
 // unreachableUpstream は、上流へ到達できない状況を再現する RoundTripper。実ネットワークへ出ないことも
@@ -80,7 +81,7 @@ func (u upstreamRedirect) RoundTrip(req *http.Request) (*http.Response, error) {
 	clone := req.Clone(req.Context())
 	clone.URL.Scheme = u.scheme
 	clone.URL.Host = u.host
-	return http.DefaultTransport.RoundTrip(clone)
+	return u.next.RoundTrip(clone)
 }
 
 func (unreachableUpstream) RoundTrip(*http.Request) (*http.Response, error) { return nil, errRoundTrip }
@@ -89,6 +90,7 @@ func (unreachableUpstream) RoundTrip(*http.Request) (*http.Response, error) { re
 func offlineClient() *http.Client { return &http.Client{Transport: unreachableUpstream{}} }
 
 // fakeUpstream は、上流宛のリクエストを handler が受け取るようにした HTTP クライアントを返します。
+// 接続はサーバごとに分けます。既定の接続はプロセスで共有され、並列のテストがサーバを閉じると一緒に閉じられます。
 func fakeUpstream(t *testing.T, handler http.HandlerFunc) *http.Client {
 	t.Helper()
 	srv := httptest.NewServer(handler)
@@ -96,7 +98,7 @@ func fakeUpstream(t *testing.T, handler http.HandlerFunc) *http.Client {
 
 	base, err := url.Parse(srv.URL)
 	require.NoError(t, err)
-	return &http.Client{Transport: upstreamRedirect{scheme: base.Scheme, host: base.Host}}
+	return &http.Client{Transport: upstreamRedirect{scheme: base.Scheme, host: base.Host, next: srv.Client().Transport}}
 }
 
 // respondJSON は、path に一致したときだけ body を返し、それ以外は 404 を返すハンドラを組みます。
@@ -422,20 +424,20 @@ func Test_parsePyRequirements(t *testing.T) {
 			assert.Equal(t, "pypi:graphifyy[sql]@0.9.25", got[0].id())
 		})
 
-		t.Run("== で固定されていない行は読まない", func(t *testing.T) {
+		t.Run("行末のコメントが付いた固定を読む", func(t *testing.T) {
 			t.Parallel()
-			got, err := parsePyRequirements([]byte("sqlfluff>=4.0\n-r other.in\n"))
+			got, err := parsePyRequirements([]byte("sqlfluff == 4.6.0 # 理由\n"))
 			require.NoError(t, err)
-			assert.Empty(t, got)
+			require.Len(t, got, 1)
+			assert.Equal(t, "pypi:sqlfluff@4.6.0", got[0].id())
 		})
 
-		t.Run("継続行を持つ lockfile の形でも宣言の行だけを読む", func(t *testing.T) {
+		t.Run("1 文字の版を読む", func(t *testing.T) {
 			t.Parallel()
-			got, err := parsePyRequirements([]byte(pyLockFixture))
+			got, err := parsePyRequirements([]byte("sqlfluff==4\n"))
 			require.NoError(t, err)
-			require.Len(t, got, 2)
-			assert.Equal(t, "pypi:graphifyy@0.9.25", got[0].id())
-			assert.Equal(t, "pypi:networkx@3.6.1", got[1].id())
+			require.Len(t, got, 1)
+			assert.Equal(t, "pypi:sqlfluff@4", got[0].id())
 		})
 	})
 
@@ -447,6 +449,48 @@ func Test_parsePyRequirements(t *testing.T) {
 			t.Parallel()
 			_, err := parsePyRequirements([]byte(strings.Repeat("a", bufio.MaxScanTokenSize+1) + "\n"))
 			require.Error(t, err)
+		})
+
+		t.Run("範囲の指定は、最初の行を示し、読めた宣言とともにエラーにする", func(t *testing.T) {
+			t.Parallel()
+			got, err := parsePyRequirements([]byte("# 直接宣言\nsqlfluff>=4.0\ngraphifyy==0.9.25\nnetworkx>=3\n"))
+			require.ErrorIs(t, err, errUnreadableLine)
+			assert.Contains(t, err.Error(), `2 行目: "sqlfluff>=4.0"`)
+			assert.NotContains(t, err.Error(), "環境マーカー")
+			require.Len(t, got, 1)
+			assert.Equal(t, "pypi:graphifyy@0.9.25", got[0].id())
+		})
+
+		t.Run("版を 1 つに決めない == もエラーにする", func(t *testing.T) {
+			t.Parallel()
+			_, err := parsePyRequirements([]byte("sqlfluff==4.6.*\n"))
+			require.ErrorIs(t, err, errUnreadableLine)
+		})
+
+		t.Run("ほかのファイルの取り込みはエラーにする", func(t *testing.T) {
+			t.Parallel()
+			_, err := parsePyRequirements([]byte("-r other.in\n"))
+			require.ErrorIs(t, err, errUnreadableLine)
+		})
+
+		t.Run("書きかけの版はエラーにする", func(t *testing.T) {
+			t.Parallel()
+			_, err := parsePyRequirements([]byte("sqlfluff==4.6.\n"))
+			require.ErrorIs(t, err, errUnreadableLine)
+		})
+
+		t.Run("環境によって外れる固定はエラーにする", func(t *testing.T) {
+			t.Parallel()
+			_, err := parsePyRequirements([]byte("sqlfluff==4.6.0 ; python_version >= '3.12'\n"))
+			require.ErrorIs(t, err, errUnreadableLine)
+			assert.Contains(t, err.Error(), "1 行目")
+			assert.Contains(t, err.Error(), "環境マーカーは扱えません")
+		})
+
+		t.Run("空白を挟まない # は版の一部とみなしてエラーにする", func(t *testing.T) {
+			t.Parallel()
+			_, err := parsePyRequirements([]byte("sqlfluff==4.6.0#理由\n"))
+			require.ErrorIs(t, err, errUnreadableLine)
 		})
 	})
 }
@@ -1344,6 +1388,15 @@ func Test_addedFrom(t *testing.T) {
 			require.Len(t, got, 1)
 			assert.Equal(t, "sqlc@1.31.1", got[0].id())
 		})
+
+		t.Run("base の Python 宣言を読めなければ、同じ版の固定も追加として返す", func(t *testing.T) {
+			t.Parallel()
+			got, err := addedFrom([]declaration{{path: "python/sqlfluff.in", content: []byte("sqlfluff==4.6.0 ; python_version >= '3.12'\n")}},
+				[]tool{{key: "pypi:sqlfluff", version: "4.6.0"}})
+			require.NoError(t, err)
+			require.Len(t, got, 1)
+			assert.Equal(t, "pypi:sqlfluff@4.6.0", got[0].id())
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -1711,6 +1764,20 @@ func Test_goModuleAt(t *testing.T) {
 			require.ErrorIs(t, err, errNotFound)
 		})
 
+		t.Run("モジュールの有無を確かめられなければ、遡らずにエラーを返す", func(t *testing.T) {
+			t.Parallel()
+			client := fakeUpstream(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/golang.org/x/tools/cmd/godoc/@v/v0.1.0.info" {
+					w.WriteHeader(http.StatusBadGateway)
+					return
+				}
+				_, _ = io.WriteString(w, `{"Time":"2020-01-01T00:00:00Z"}`)
+			})
+
+			_, err := goModuleAt(t.Context(), client, "golang.org/x/tools/cmd/godoc", "0.1.0")
+			require.ErrorIs(t, err, errUpstreamStatus)
+		})
+
 		t.Run("遡れるモジュールパスが無ければ問い合わせずにエラーを返す", func(t *testing.T) {
 			t.Parallel()
 			client := fakeUpstream(t, respondStatus(http.StatusNotFound))
@@ -1718,6 +1785,43 @@ func Test_goModuleAt(t *testing.T) {
 			at, err := goModuleAt(t.Context(), client, "mockgen", "0.6.0")
 			require.ErrorIs(t, err, errNotFound)
 			assert.True(t, at.IsZero())
+		})
+	})
+}
+
+func Test_goModuleInfo(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("版の公開時刻を返す", func(t *testing.T) {
+			t.Parallel()
+			client := fakeUpstream(t, respondJSON("/go.uber.org/mock/@v/v0.6.0.info", `{"Time":"2026-07-20T00:00:00Z"}`))
+
+			at, err := goModuleInfo(t.Context(), client, "go.uber.org/mock", "0.6.0")
+			require.NoError(t, err)
+			assert.Equal(t, "2026-07-20T00:00:00Z", at.Format(time.RFC3339))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("版が無ければ、親のモジュールに在ってもエラーを返す", func(t *testing.T) {
+			t.Parallel()
+			client := fakeUpstream(t, respondJSON("/go.uber.org/mock/@v/v0.6.0.info", `{"Time":"2026-07-20T00:00:00Z"}`))
+
+			_, err := goModuleInfo(t.Context(), client, "go.uber.org/mock/mockgen", "0.6.0")
+			require.ErrorIs(t, err, errNotFound)
+		})
+
+		t.Run("応答に公開時刻が無ければエラーを返す", func(t *testing.T) {
+			t.Parallel()
+			client := fakeUpstream(t, respondJSON("/go.uber.org/mock/@v/v0.6.0.info", `{}`))
+
+			_, err := goModuleInfo(t.Context(), client, "go.uber.org/mock", "0.6.0")
+			require.ErrorIs(t, err, errNoPublishTime)
 		})
 	})
 }
@@ -2359,6 +2463,22 @@ func Test_run(t *testing.T) {
 		})
 
 		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("outdated は、一部の上流を確認できず更新も無ければ、件数を渡さずに失敗にする", func(t *testing.T) {
+			useMiseWorkTree(t, miseOneAquaTool+"\"aqua:owner/missing\" = \"1.0.0\"\n")
+			output := filepath.Join(t.TempDir(), "output")
+			t.Setenv("GITHUB_OUTPUT", output)
+			client := fakeUpstream(t, respondJSON("/repos/owner/repo/releases",
+				`[{"tag_name":"v1.2.3","published_at":"`+aged+`T00:00:00Z"}]`))
+
+			_, err := runCaptured(t, []string{"outdated"}, client, now)
+
+			require.ErrorIs(t, err, errInconclusive)
+			assert.Contains(t, err.Error(), "aqua:owner/missing@1.0.0")
+			assert.NotContains(t, err.Error(), "aqua:owner/repo")
+			assert.NoFileExists(t, output)
+		})
+
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
 		t.Run("解釈できない宣言があれば、ほかのツールを読めても失敗にする", func(t *testing.T) {
 			useMiseWorkTree(t, miseOneAquaTool+"node = '24.11.0'\n")
 
@@ -2497,7 +2617,13 @@ func Test_getText(t *testing.T) {
 
 //nolint:paralleltest // t.Chdir がプロセス共有の状態を差し替えるため並列化不可
 func Test_readTools(t *testing.T) {
+	const pyDeclaration = "python/sqlfluff.in"
 	paths := []string{miseFile, miseToolFile}
+	writePyDeclaration := func(t *testing.T, content string) {
+		t.Helper()
+		require.NoError(t, os.MkdirAll(filepath.Dir(pyDeclaration), 0o750))
+		require.NoError(t, os.WriteFile(pyDeclaration, []byte(content), 0o600))
+	}
 
 	//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
 	t.Run("正常系", func(t *testing.T) {
@@ -2531,6 +2657,28 @@ func Test_readTools(t *testing.T) {
 			_, err := readTools(paths)
 
 			require.ErrorIs(t, err, errNoTools)
+		})
+
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("Python の宣言が 1 件も無ければ、ほかのツールを読めても失敗する", func(t *testing.T) {
+			useMiseWorkTree(t, miseOneAquaTool)
+			writePyDeclaration(t, "# sqlfluff==4.6.0\n")
+
+			_, err := readTools(append(slices.Clone(paths), pyDeclaration))
+
+			require.ErrorIs(t, err, errNoTools)
+			assert.Contains(t, err.Error(), pyDeclaration)
+		})
+
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("Python の宣言が版を決めていなければ、ほかのツールを読めても失敗する", func(t *testing.T) {
+			useMiseWorkTree(t, miseOneAquaTool)
+			writePyDeclaration(t, "sqlfluff>=4.6\n")
+
+			_, err := readTools(append(slices.Clone(paths), pyDeclaration))
+
+			require.ErrorIs(t, err, errUnreadableLine)
+			assert.Contains(t, err.Error(), pyDeclaration)
 		})
 	})
 }

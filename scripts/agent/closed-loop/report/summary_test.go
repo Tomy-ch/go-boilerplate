@@ -2,7 +2,6 @@ package report
 
 import (
 	"encoding/json"
-	"iter"
 	"slices"
 	"strings"
 	"testing"
@@ -193,16 +192,15 @@ func Test_parse(t *testing.T) {
 		t.Run("受け取る側が止めれば、続きを渡さない", func(t *testing.T) {
 			t.Parallel()
 
-			next, stop := iter.Pull(parse(event.Claude, claudePrompt(t, 300, "s1")+"\n"+claudePrompt(t, 100, "s1")))
+			var got []int64
 
-			first, ok := next()
-			require.True(t, ok)
-			assert.Equal(t, int64(300), first.At)
+			parse(event.Claude, claudePrompt(t, 300, "s1")+"\n"+claudePrompt(t, 100, "s1"))(func(e event.Event) bool {
+				got = append(got, e.At)
 
-			stop()
+				return false
+			})
 
-			_, ok = next()
-			assert.False(t, ok)
+			assert.Equal(t, []int64{300}, got)
 		})
 	})
 }

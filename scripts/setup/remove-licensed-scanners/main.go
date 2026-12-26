@@ -1,0 +1,371 @@
+// Package main は、資格情報かライセンス費用が要るスキャナを撤去し、製品ごとにコミットするツール。
+//
+//	remove-licensed-scanners [--dry-run]    dry-run では、書き込みもコミットもせず、撤去する内容だけを出す
+package main
+
+import (
+	"context"
+	"flag"
+	"io"
+	"io/fs"
+	"log"
+	"maps"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"go-boilerplate/pkg/xerrors"
+	"go-boilerplate/scripts/lib/reporoot"
+	"go-boilerplate/scripts/setup/lib/cliargs"
+	"go-boilerplate/scripts/setup/lib/files"
+	"go-boilerplate/scripts/setup/lib/gitcommit"
+	"go-boilerplate/scripts/setup/lib/markerbaseline"
+	"go-boilerplate/scripts/setup/lib/workflowdecl"
+)
+
+const (
+	pinFile           = ".github/actions-pin.toml"
+	docsCommitSubject = "Docs: 撤去したスキャナの記述を workflows の README から落とす"
+)
+
+type remover struct {
+	root   string
+	dryRun bool
+	out    *log.Logger
+	// gone は、撤去した製品のパス。dry-run では、まだファイルが残っている。
+	gone []string
+}
+
+func main() {
+	log.SetFlags(0)
+
+	dir, err := os.Getwd()
+	if err != nil {
+		log.Fatal(err)
+	}
+
+	if err := run(context.Background(), dir, os.Args[1:], os.Stdout, os.Stderr); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func run(ctx context.Context, dir string, args []string, stdout, stderr io.Writer) error {
+	flags, dryRun := cliargs.New("remove-licensed-scanners", stderr)
+	if _, err := cliargs.Parse(flags, args, 0); xerrors.Is(err, flag.ErrHelp) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+
+	root, err := reporoot.From(dir)
+	if err != nil {
+		return err
+	}
+
+	r := &remover{root: root, dryRun: *dryRun, out: log.New(stdout, "", 0)}
+
+	return r.removeAll(ctx, scanners())
+}
+
+func (r *remover) removeAll(ctx context.Context, targets []scanner) error {
+	if err := gitcommit.EnsureClean(ctx, r.root); err != nil {
+		return err
+	}
+
+	var removed []scanner
+
+	for _, target := range targets {
+		done, err := r.remove(ctx, target)
+		if err != nil {
+			return err
+		}
+
+		if done {
+			removed = append(removed, target)
+		}
+	}
+
+	if len(removed) > 0 {
+		if err := r.removeDocs(ctx, removed); err != nil {
+			return err
+		}
+	}
+
+	if r.dryRun {
+		r.out.Print("\nドライラン: 書き込みもコミットもしていません。")
+	} else {
+		r.out.Print("\n撤去完了: 製品ごとにコミットを積みました。" +
+			"1 つだけ戻すには該当コミットを git revert してください（README の記述は戻りません）。")
+	}
+
+	r.out.Print("SONAR_TOKEN を登録済みの場合は、併せて削除してください（スクリプトからは操作できません）。")
+
+	return nil
+}
+
+// remove は、target を撤去してコミットし、撤去の対象だったかを返す。撤去済みなら何もせず、false を返す。
+func (r *remover) remove(ctx context.Context, target scanner) (bool, error) {
+	r.out.Printf("\n▶ %s", target.label)
+
+	present, err := r.exists(target.presenceMarker)
+	if err != nil {
+		return false, err
+	}
+
+	if !present {
+		r.out.Print("  - 撤去済みのため変更はありません")
+
+		return false, nil
+	}
+
+	if err := r.checkEdits(target); err != nil {
+		return false, err
+	}
+
+	baseline, err := r.prunedBaseline(target.paths)
+	if err != nil {
+		return false, err
+	}
+
+	touched, err := files.Remove(r.root, target.paths, r.dryRun)
+	if err != nil {
+		return false, err
+	}
+
+	r.gone = append(r.gone, target.paths...)
+
+	changed, err := r.edit(target)
+	if err != nil {
+		return false, err
+	}
+
+	touched = append(touched, changed...)
+
+	if baseline != nil {
+		touched = append(touched, markerbaseline.File)
+
+		if err := r.writeBaseline(baseline); err != nil {
+			return false, err
+		}
+	}
+
+	return true, r.commit(ctx, touched, target.commitSubject)
+}
+
+// checkEdits は、何かを消す前に、target の workflowEdits がいまの本文に当たることを確かめる。
+func (r *remover) checkEdits(target scanner) error {
+	for _, declared := range target.workflowEdits {
+		if _, err := files.Update(r.root, declared.file, declared.apply, true); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// prunedBaseline は、印の行数の基準値から、paths とその下に在るファイルの項目だけを除いて返す。
+// 先に消えていたファイルの項目などの食い違いは、照合が見つけられるように残す。基準値が無いか、除く項目が無ければ nil を返す。
+func (r *remover) prunedBaseline(paths []string) (markerbaseline.Baseline, error) {
+	name := filepath.Join(r.root, filepath.FromSlash(markerbaseline.File))
+
+	baseline, err := markerbaseline.Read(name)
+	if xerrors.Is(err, fs.ErrNotExist) {
+		return nil, nil //nolint:nilnil // 直すものが無いことを表す
+	}
+
+	if err != nil {
+		return nil, err
+	}
+
+	before := len(baseline)
+
+	for _, rel := range slices.Collect(maps.Keys(baseline)) {
+		if !slices.ContainsFunc(paths, func(gone string) bool { return rel == gone || strings.HasPrefix(rel, gone+"/") }) {
+			continue
+		}
+
+		present, err := r.exists(rel)
+		if err != nil {
+			return nil, err
+		}
+
+		if present {
+			delete(baseline, rel)
+		}
+	}
+
+	if len(baseline) == before {
+		return nil, nil //nolint:nilnil // 直すものが無いことを表す
+	}
+
+	return baseline, files.EnsureWritable(name)
+}
+
+func (r *remover) writeBaseline(baseline markerbaseline.Baseline) error {
+	if r.dryRun {
+		return nil
+	}
+
+	return markerbaseline.Write(filepath.Join(r.root, filepath.FromSlash(markerbaseline.File)), baseline)
+}
+
+// edit は、残るファイルから target の宣言を取り除き、変わったファイルを返す。
+func (r *remover) edit(target scanner) ([]string, error) {
+	changed, err := workflowdecl.Drop(r.root, target.paths, r.dryRun)
+	if err != nil {
+		return nil, err
+	}
+
+	for _, declared := range target.workflowEdits {
+		updated, err := files.Update(r.root, declared.file, declared.apply, r.dryRun)
+		if err != nil {
+			return nil, err
+		}
+
+		if updated {
+			changed = append(changed, declared.file)
+		}
+	}
+
+	surviving, err := r.survivingContents()
+	if err != nil {
+		return nil, err
+	}
+
+	var orphans, kept []string
+
+	for _, key := range target.pinKeys {
+		if isPinReferenced(key, surviving) {
+			kept = append(kept, key)
+		} else {
+			orphans = append(orphans, key)
+		}
+	}
+
+	updated, err := files.Update(r.root, pinFile, func(content string) (string, error) {
+		return removePins(content, orphans), nil
+	}, r.dryRun)
+	if err != nil {
+		return nil, err
+	}
+
+	if updated {
+		changed = append(changed, pinFile)
+	}
+
+	for _, key := range kept {
+		r.out.Printf("  - lockfile の %s は他から参照が残っているため保持しました", key)
+	}
+
+	return changed, nil
+}
+
+// survivingContents は、撤去した後に残るワークフローとアクションの本文を返す。
+func (r *remover) survivingContents() ([]string, error) {
+	var contents []string
+
+	for _, dir := range []string{".github/workflows", ".github/actions"} {
+		present, err := r.exists(dir)
+		if err != nil {
+			return nil, err
+		}
+
+		if !present {
+			continue
+		}
+
+		base := filepath.Join(r.root, filepath.FromSlash(dir))
+
+		names, err := files.List(base, func(string) bool { return false }, func(rel string) bool {
+			return !slices.Contains(r.gone, dir+"/"+rel)
+		})
+		if err != nil {
+			return nil, err
+		}
+
+		for _, name := range names {
+			content, err := os.ReadFile(filepath.Join(base, filepath.FromSlash(name))) //nolint:gosec // 走査で見つけたリポジトリ内のファイル
+			if err != nil {
+				return nil, xerrors.Wrap(err, dir+"/"+name+" を読めません")
+			}
+
+			contents = append(contents, string(content))
+		}
+	}
+
+	return contents, nil
+}
+
+// removeDocs は、removed の記述を文書から取り除き、全部を 1 度の commit に渡す。
+func (r *remover) removeDocs(ctx context.Context, removed []scanner) error {
+	r.out.Print("\n▶ ドキュメント")
+
+	var order []string
+
+	byFile := map[string][]edits{}
+
+	for _, target := range removed {
+		for _, declared := range target.docEdits {
+			if _, seen := byFile[declared.file]; !seen {
+				order = append(order, declared.file)
+			}
+
+			byFile[declared.file] = append(byFile[declared.file], declared)
+		}
+	}
+
+	var changed []string
+
+	for _, file := range order {
+		updated, err := files.Update(r.root, file, func(content string) (string, error) {
+			return applyAll(content, byFile[file])
+		}, r.dryRun)
+		if err != nil {
+			return err
+		}
+
+		if updated {
+			changed = append(changed, file)
+		}
+	}
+
+	return r.commit(ctx, changed, docsCommitSubject)
+}
+
+// commit は、touched を出力してコミットする。dry-run では、コミットする代わりに題を出す。
+func (r *remover) commit(ctx context.Context, touched []string, subject string) error {
+	for _, file := range touched {
+		r.out.Printf("  - %s", file)
+	}
+
+	if r.dryRun {
+		r.out.Printf("  → コミット予定: %s", subject)
+
+		return nil
+	}
+
+	committed, err := gitcommit.Commit(ctx, r.root, touched, subject)
+	if err != nil {
+		return err
+	}
+
+	if committed {
+		r.out.Printf("  → コミットしました: %s", subject)
+	}
+
+	return nil
+}
+
+func (r *remover) exists(rel string) (bool, error) {
+	_, err := os.Stat(filepath.Join(r.root, filepath.FromSlash(rel)))
+	if xerrors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+
+	if err != nil {
+		return false, xerrors.Wrap(err, rel+" の有無を確かめられません")
+	}
+
+	return true, nil
+}

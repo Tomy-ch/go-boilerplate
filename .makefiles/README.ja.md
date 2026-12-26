@@ -122,8 +122,8 @@ make outbox-relay ARGS="replay --message-id=<id>"
 | コマンド | 説明 | 主な用途 |
 | --- | --- | --- |
 | `make realtime-init` | 共有インフラを起動し、app コンテナ内から Realtime Delivery の table（EventLog / StreamTicket / InstanceLease）を DynamoDB Local に、fan-out の topic を GoAWS に作ります（`go run ./cmd/ realtime-init`）。冪等 — 何度実行しても同じ状態に収束します。 | app を起動せずに資源だけ用意したいとき。`make serve` は同じ one-shot（`realtime-provision`）を自分で走らせるので、通常の経路では個別に呼ぶ必要はありません |
-| `make realtime-reset` | `dynamodb_local` を起動し、host から `scripts/realtime-reset` を実行してこの checkout の 3 つの table を削除し、消え切るまで待ちます。作成は `realtime-provision` の担当のままです。データベースの所有者であることを要求し、host を持たない `-endpoint` と AWS の host を拒否します（ダミー署名鍵が第 2 の制御なので、この deny だけが防御ではありません）。 | local データベースを作り直す経路すべて（`slot-acquire` / `db-local-reinit` / `db-init-local`）から呼ばれ、採番と EventLog を一緒に作り直すため（[db-worktree-pool.md](../docs/maintenance/db-worktree-pool.ja.md) を参照）。古い採番で stream が詰まったときに手で叩くのにも使えます |
-| `make realtime-smoke` | 共有インフラを起動し、`scripts/realtime-smoke` を AWS SDK Go v2 で DynamoDB Local / GoAWS に対して実行して、呼び出しごとの判定（互換 / 非互換 / 未対応 / 検証不能）を表にします。resource は実行ごとの乱数名で作り終了時に削除します。`ARGS` で flag を渡します（`-format markdown` / `-subscribers N` / `-keep` / `-strict`）。 | Realtime Delivery が行う呼び出しをエミュレータが今も受け付けるかの確認（image を上げたときなど） |
+| `make realtime-reset` | `dynamodb_local` を起動し、host から `scripts/app/realtime-reset` を実行してこの checkout の 3 つの table を削除し、消え切るまで待ちます。作成は `realtime-provision` の担当のままです。データベースの所有者であることを要求し、host を持たない `-endpoint` と AWS の host を拒否します（ダミー署名鍵が第 2 の制御なので、この deny だけが防御ではありません）。 | local データベースを作り直す経路すべて（`slot-acquire` / `db-local-reinit` / `db-init-local`）から呼ばれ、採番と EventLog を一緒に作り直すため（[db-worktree-pool.md](../docs/maintenance/db-worktree-pool.ja.md) を参照）。古い採番で stream が詰まったときに手で叩くのにも使えます |
+| `make realtime-smoke` | 共有インフラを起動し、`scripts/app/realtime-smoke` を AWS SDK Go v2 で DynamoDB Local / GoAWS に対して実行して、呼び出しごとの判定（互換 / 非互換 / 未対応 / 検証不能）を表にします。resource は実行ごとの乱数名で作り終了時に削除します。`ARGS` で flag を渡します（`-format markdown` / `-subscribers N` / `-keep` / `-strict`）。 | Realtime Delivery が行う呼び出しをエミュレータが今も受け付けるかの確認（image を上げたときなど） |
 | `make realtime-provision` | 共有インフラが起動済みであることを前提に、Realtime Delivery の資源だけを用意します。 | 内部用。`serve` が呼びます。`api_server` コンテナで `go run ./cmd/ realtime-init` を実行し、その出力は捨てます。データベースの所有を必要とします。 |
 | `make realtime-contract-test` | Realtime Delivery の contract test を実行します。 | ホスト上で `go test` を走らせます。既定の接続先は DynamoDB Local / GoAWS で、`REALTIME_TEST_*` を指定すると実 AWS へ向け直します。`ARGS` でフラグを渡せます。 |
 
@@ -150,10 +150,10 @@ DB 操作全般を扱うターゲット群です。
 | コマンド | 説明 | 補足 |
 | --- | --- | --- |
 | `make new-migrate-<name>` | 新しいマイグレーションファイルを生成します。 | `database/migrations` 配下に連番付きの `.up.sql` / `.down.sql` を作成します。 |
-| `make check-migration-up-version` | `up` 側マイグレーションのバージョン重複をチェックします。 | `scripts/migration-lint` を実行します。連番の判定規則はシェル片ではなくそちらにテスト付きで置いています。 |
-| `make check-migration-down-version` | `down` 側マイグレーションのバージョン重複をチェックします。 | `scripts/migration-lint` を実行します。 |
-| `make check-migration-up-gap` | `up` 側マイグレーションの連番ギャップをチェックします。 | `scripts/migration-lint` を実行します。マイグレーションが 1 件も無い場合は通過するため、マイグレーション集合が空でもゲートは落ちません。 |
-| `make check-migration-down-gap` | `down` 側マイグレーションの連番ギャップをチェックします。 | `scripts/migration-lint` を実行します。 |
+| `make check-migration-up-version` | `up` 側マイグレーションのバージョン重複をチェックします。 | `scripts/lint/migration-lint` を実行します。連番の判定規則はシェル片ではなくそちらにテスト付きで置いています。 |
+| `make check-migration-down-version` | `down` 側マイグレーションのバージョン重複をチェックします。 | `scripts/lint/migration-lint` を実行します。 |
+| `make check-migration-up-gap` | `up` 側マイグレーションの連番ギャップをチェックします。 | `scripts/lint/migration-lint` を実行します。マイグレーションが 1 件も無い場合は通過するため、マイグレーション集合が空でもゲートは落ちません。 |
+| `make check-migration-down-gap` | `down` 側マイグレーションの連番ギャップをチェックします。 | `scripts/lint/migration-lint` を実行します。 |
 | `make db-migrate-up DB=<database>` | 指定した DB に対して、全マイグレーションを最新まで適用します。 | 例: `make db-migrate-up DB=local` |
 | `make db-migrate-up-<steps> DB=<database>` | 指定した DB に対して、現在位置から指定段数だけマイグレーションを適用します。 | 例: `make db-migrate-up-2 DB=local` |
 | `make db-migrate-down DB=<database>` | 指定した DB に対して、全マイグレーションを初期状態までダウングレードします。 | なし |
@@ -192,7 +192,7 @@ make db-migrate-up-10 DB=local
 
 | コマンド | 説明 | 補足 |
 | --- | --- | --- |
-| `make gen-db-schema` | Compose ツールでローカル用の ER 図を生成します。 | Pages では使用しません。 |
+| `make gen-db-schema` | 所有している local データベースから、SchemaCrawler の HTML を Git で追跡しない `docs/db-schema/` に生成します。 | 共有 PostgreSQL に対して `gen-db-schema-pages-ci` を実行します。起動している必要があります（`make infra-up`）。読み取るのは常に `local`（スロット保持中は `wt<N>_local`）で、`DB=` は無視します。スロットの無い worktree では止まります。 |
 | `make gen-db-schema-pages-ci` | マイグレーション済みの PostgreSQL から SchemaCrawler の HTML を生成します。 | Pages CI 用。`SCHEMA_DOCS_DIR` に出力先の絶対パス、`SCHEMA_DOCS_NETWORK` に PostgreSQL のサービスネットワークを指定します。 |
 | `make dump-schema` | スキーマダンプを実行します。 | SQLC 生成や DML マージの前処理として利用します。所有者ごとの使い捨てデータベース（`gen_schema`、スロット保持中は `gen_schema_wt<N>`）を当該ブランチの migration から作り直してダンプします。 |
 | `make dump-schema-ci` | Docker を介さず、直接 `cmd/main.go dump-schema` を実行します。 | CI 用ターゲットです。 |
@@ -274,7 +274,7 @@ Markdown ファイルに対する Lint と自動修正を扱うターゲット�
 | `make md-lint` | Markdown の Lint を実行します（markdownlint + mermaid 構文 + スキル定義の意味検査 + 文書の参照の検査）。 | Node の検査は `node_tool_runner` コンテナ内で、Go の検査はホストで走らせます。 |
 | `make md-fix` | Markdown ファイルの Lint 自動修正を実行します。 | `node_tool_runner` コンテナ内で `make md-fix-ci` を呼び出します。 |
 | `make md-mermaid-lint` | ` ```mermaid ` フェンスのみを構文検証します。 | `node_tool_runner` コンテナ内で `make md-mermaid-lint-ci` を呼び出します。 |
-| `make md-skill-lint` | `.claude/**` のスキル / エージェント定義と、その `.codex/**` 対応のみを検証します。 | `node_tool_runner` コンテナ内で `make md-skill-lint-ci` を呼び出します。 |
+| `make md-skill-lint` | `scripts/lint/skill-lint` で `.claude/**` の定義（frontmatter / 対訳ペアの構造 / 参照の実在性）と、`.codex/**` との対応（skill / agent の存在対応、Codex skill の構造）を検証します。範囲: [Skill Lint](../scripts/lint/README.ja.md#skill-lint)。 | ホストで `go run` により実行します。markdownlint は記述と実態の一致を見ず、片側の環境にだけ入った skill も他の誰も気づきません。 |
 | `make md-premise-lint` | [docs/rules.md](../docs/rules.md) の *No premise the document will outlive* を `scripts/lint/premise-lint` で機械化したものです。テンプレート作成後も残る文書に、そこでは真でなくなる自己参照があると落ちます。探す言い回しは `scripts/lint/premise-lint/rules.go` が宣言します。 | ホストで `go run` により実行します。前提を書いてよいのは、セットアップが書き換え・削除する `README*` / `docs/get-started/**` と、`boilerplate-only` / `sample-api` マーカーで囲った領域だけです。同じ語の別語義は `scripts/lint/premise-lint/allowances.go` へ理由付きで宣言します。  <!-- boilerplate-only:line --> |
 | `make md-doc-ref-lint` | ADR 参照と対訳ペアが実在するかを検査します。 | ホストで `go run` により `scripts/lint/doc-ref-lint` を実行します。 |
 | `make md-doc-ref-fix` | ADR 参照に canonical slug を補います。 | ホストで `go run` により `scripts/lint/doc-ref-lint -write` を実行します。 |
@@ -283,7 +283,6 @@ Markdown ファイルに対する Lint と自動修正を扱うターゲット�
 | `make md-reference-lint-ci` | スキルと文書の参照・文書の前提を検証します。 | 書式とは別に判定され、参照先のファイルを削除・移動した場合も対象にします。 |
 | `make md-markdownlint-ci` | `MD_GLOBS` に対して `markdownlint-cli2` を直接実行します。 | CI 用ターゲット |
 | `make md-mermaid-lint-ci` | `scripts/lint/mermaid-lint/index.ts`（実 `mermaid.parse`）で ` ```mermaid ` フェンスを検証します。 | CI 用ターゲット。markdownlint は図の文法を見ません。 |
-| `make md-skill-lint-ci` | `scripts/skill-lint/index.ts` で `.claude/**` の定義（frontmatter / 対訳ペアの構造 / 参照の実在性）と、`.codex/**` との対応（skill / agent の存在対応、Codex skill の構造）を検証します。範囲: [Skill Lint](../scripts/lint/README.ja.md#skill-lint)。 | CI 用ターゲット。markdownlint は記述と実態の一致を見ず、片側の環境にだけ入った skill も他の誰も気づきません。 |
 | `make md-fix-ci` | `markdownlint-cli2 --fix` で `**/*.md` を直接修正します。 | CI 用ターゲットです。`vendor/`、`node_modules/`、`.git/` を除外します。 |
 
 ## `.makefiles/security` 系
@@ -350,7 +349,7 @@ hadolint により Dockerfile を lint し、`FROM` の base image を不変の 
 | --- | --- | --- |
 | `make docker-lint` | `docker/*/Dockerfile` を hadolint で lint します。 | `go_tool_runner` コンテナ内で `make docker-lint-ci` を呼び出します。 |
 | `make docker-lint-ci` | `hadolint docker/*/Dockerfile` を直接実行します。 | CI 用ターゲット。無効化ルールは `.hadolint.yaml`。 |
-| `make compose-lint` | compose のサービス宣言を [`scripts/compose-lint`](../scripts/lint/README.md) の規則に照らして検査します。現在の規則は「`APP_SERVICES` の各サービスが `healthcheck` を宣言していること」。 | 判定が導入した linter ではなく自前ツールなので、`migration-lint` と同じくホストで実行します（`go run`）。CI でも走ります（`compose-lint.yaml`）。 |
+| `make compose-lint` | compose のサービス宣言を [`scripts/lint/compose-lint`](../scripts/lint/README.md) の規則に照らして検査します。現在の規則は「`APP_SERVICES` の各サービスが `healthcheck` を宣言していること」。 | 判定が導入した linter ではなく自前ツールなので、`migration-lint` と同じくホストで実行します（`go run`）。CI でも走ります（`compose-lint.yaml`）。 |
 | `make pin-images-resolve` | registry を指す参照すべて——`FROM`、`docker-compose*.yaml` の `image:`、workflow の `uses: docker://` と `services.*.image`——を現在の digest へ解決し `docker/images-pin.toml` lockfile を更新します。 | `PIN_IMAGES_MIN_AGE_DAYS`（既定 14、0 で無効）より新しい digest は quarantine します。`PIN_IMAGES_ONLY` はカンマ区切りの `image:tag` だけを解決してその他の既存 pin を維持し、apply にも同じ対象限定を適用します。`PIN_IMAGES_EXPECT` は選択対象すべての正確な digest を照合します。`PIN_IMAGES_ALLOW_FRESH` にはカンマ区切りで正確な `image:tag=sha256:<64-hex>` の例外を指定できます。registry への到達（`docker`）が要ります。 |
 | `make pin-images-apply` | 同じ 4 種の参照を lockfile を元に `image:tag@sha256:...` へ固定します（quarantine 中の image は tag のまま）。 | なし |
 | `make pin-images-check` | 同じ 4 種の参照が lockfile 通り固定済みか検証します（書き換えなし）。`${{ }}` で組み立てた `image:` は固定できる参照ではないので対象外です。 | CI ゲート。 |
@@ -396,7 +395,7 @@ git フックはどの帯でも同じです。持つのは push の後では直�
 
 帯は `GOBP_LOAD=full|low|ci-first` で明示的に上書きできます（例: 帯は `ci-first` のまま重いゲートを 1 つだけ
 手で回すなら `make go-lint GOBP_LOAD=low`）。閾値は `GOBP_LOW_THRESHOLD` と `GOBP_CI_FIRST_THRESHOLD` です。
-これらの既定値と帯の解決そのものは `scripts/load-band` にあり、make のパース時ではなくゲートのレシピ実行時に評価されます。
+これらの既定値と帯の解決そのものは `scripts/agent/load-band` にあり、make のパース時ではなくゲートのレシピ実行時に評価されます。
 
 絞る対象は Go の lint・フォーマット・テストのターゲットだけです。単発の重い処理（イメージビルド・コード生成・
 Trivy スキャン）は放置します。ループで回すものではない以上、ホストを飽和させる原因にならないためです。
@@ -453,9 +452,9 @@ Trivy スキャン）は放置します。ループで回すものではない�
 
 ## `.makefiles/node` 系
 
-リポジトリの補助スクリプトは TypeScript で、`scripts/node_modules/.bin` の `tsx` 経由で実行します。
-判定ロジックを `scripts/lib/**` に置いてあるのは、検査対象のリポジトリ無しでテストできるようにするためです。
-これらの一部はゲートであり、壊れたときはエラーではなく「違反なし」を報告する向きに倒れます。
+補助スクリプトのうち `mermaid-lint` と `openapi-client-check` の 2 つは、JavaScript にしか無いライブラリを動かすため TypeScript です。`scripts/node_modules/.bin` の `tsx` 経由で実行します。
+判定ロジックを入口の隣に置いてあるのは、検査対象のリポジトリ無しでテストできるようにするためです。
+どちらもゲートであり、壊れたときはエラーではなく「違反なし」を報告する向きに倒れます。
 
 | コマンド | 説明 | 補足 |
 | --- | --- | --- |
@@ -477,7 +476,7 @@ Trivy スキャン）は放置します。ループで回すものではない�
 
 アプリケーションではなく AI 支援開発そのものに奉仕するターゲット群です。Closed Loop のフィードバックサイクルと、[命名規約](#命名規約)で述べた `ai-` ターゲットが書き込むログディレクトリを扱います。
 
-打刻は `.agents/closed-loop/marks.sh` が hook / スキル / git フックから行い、ここのターゲットは読む側と送る側です。どれもホストで実行します。読むものにコンテナから届かないためです。打刻は Git の共通ディレクトリにあり、linked worktree の外です。トランスクリプトは利用者のホーム配下にあり、`gh` は利用者の認証を要します。送る側と週次のターゲットの実行には、その checkout に `scripts/` の依存が入っている必要があります。
+打刻は `.agents/closed-loop/marks.sh` が hook / スキル / git フックから行い、ここのターゲットは読む側と送る側です。どれもホストで実行します。読むものにコンテナから届かないためです。打刻は Git の共通ディレクトリにあり、linked worktree の外です。トランスクリプトは利用者のホーム配下にあり、`gh` は利用者の認証を要します。
 
 | コマンド | 説明 | 備考 |
 | --- | --- | --- |
@@ -543,7 +542,7 @@ make graphify-query Q="transaction boundary" GRAPH=graphify-out/shared/graph.jso
 | `make graphify-check SPEC=<path>` | 指定された `extraction-spec.md` のフィンガープリントも取り、ピンと異なれば失敗します。 | 抽出の前に実行します。プロンプトはアシスタントのスキルディレクトリにあり、`bootstrap-external-skills.sh` がチェックアウトへ書き込むため、抽出ワークフローもそこで検証します。 |
 | `make graphify-pending` | セマンティック抽出がどれだけ待っているかを報告します。前回の抽出以降に変更されたドキュメントと、その変更行数です。 | 報告のみで、失敗させることはありません。しきい値は `GRAPHIFY_PENDING_THRESHOLD`（既定 3000 変更行。約 92,500 行のドキュメント群に対しておよそ 3%）で、モデルを必要とする `/graphify --update` を走らせる判断のために存在します。件数とファイル別の内訳は毎回必ず表示されるため、小さくとも重要な書き換えはしきい値以下でも見えます。 |
 | `make graphify-update-ci` | `graphify update .` を直接実行します。 | CI 用ターゲット。スキャンのルートを明示的に渡しているのは、渡さないと graphify が `graphify-out/.graphify_root` から復元してしまうためです。これはホストのパスを保持しており、追跡対象ではありません。 |
-| `make graphify-export-ci` | `go run ./scripts/graphify-export` でエクスポートを直接実行します。 | CI 用ターゲット |
+| `make graphify-export-ci` | `go run ./scripts/agent/graphify-export` でエクスポートを直接実行します。 | CI 用ターゲット |
 
 ## `.makefiles/docs` 系
 
@@ -565,7 +564,7 @@ make graphify-query Q="transaction boundary" GRAPH=graphify-out/shared/graph.jso
 | `make gen` | 各種コード・ドキュメント生成をまとめて実行します。 | `gen-api` → `gen-query` → `gen-docs` を順に実行します。 |
 | `make gen-api` | API 関連の生成処理をまとめて実行します。 | `gen-bundle-oapi` →  `gen-api-docs` → `gen-go-code` を実行します。 |
 | `make gen-docs` | ドキュメント関連の生成処理をまとめて実行します。 | `gen-portal-docs`、`gen-docs-json`、`gen-portal-build` を実行します。 |
-| `make gen-all-docs` | ローカルの表示用ドキュメントを生成します。 | `gen-api-docs`、`gen-docs`、`gen-db-schema`、`gen-test-repo` を実行します。公開用 DB レポートは Pages CI が生成します。 |
+| `make gen-all-docs` | ローカルの表示用ドキュメントを生成します。 | `gen-api-docs`、`gen-db-schema`、`gen-docs`、`gen-test-repo` をこの順に実行します（ポータルの目次は、DB レポートが既に在るときだけリンクを作ります）。公開用 DB レポートは Pages CI が生成します。 |
 | `make gen-query` | SQLC コード生成をまとめて実行します。 | `dump-schema` → `merge-dml` → `gen-sqlc` → `fmt` を順に実行します。 |
 | `make gen-query-repo` | Repository 用 SQLC コード生成を実行します。 | `dump-schema` → `merge-dml-repo` → `gen-sqlc` を実行します。 |
 | `make gen-query-qs` | Query Service 用 SQLC コード生成を実行します。 | `dump-schema` → `merge-dml-qs` → `gen-sqlc` を実行します。 |
@@ -650,15 +649,15 @@ make graphify-query Q="transaction boundary" GRAPH=graphify-out/shared/graph.jso
 
 | コマンド | 説明 | 補足 |
 | --- | --- | --- |
-| `make setup-replace-module OLD_MODULE=<old> NEW_MODULE=<new>` | Go モジュール名を一括置換します。 | `node_tool_runner` を使用して `go.mod` や import パスを更新します。  <!-- setup-localize:line --> |
+| `make setup-replace-module OLD_MODULE=<old> NEW_MODULE=<new>` | Go モジュール名を一括置換します。 | `go.mod` や import パスを更新します。  <!-- setup-localize:line --> |
 | `make setup-replace-app-metadata APP_NAME=<name> OPENAPI_TITLE=<title> COPILOT_TITLE=<title>` | アプリケーション名や OpenAPI タイトルなどのメタデータを一括置換します。 | README や OpenAPI 定義などに反映されます。  <!-- setup-localize:line --> |
 | `make setup-replace-repository-reference REPOSITORY=<org/repo>` | リポジトリ参照（GitHub URL など）を一括置換します。 | README やドキュメント内のリンクを更新します。  <!-- setup-localize:line --> |
 | `make setup-replace-license-copyright COPYRIGHT_HOLDER=<name> [COPYRIGHT_YEAR=<year>]` | LICENSE の著作権表記を更新します。 | 年は省略可能です。  <!-- setup-localize:line --> |
 | `make setup-replace-codeowners OWNERS='<owners>'` | `.github/CODEOWNERS` の全ルールの所有者を一括置換します。 | `@user` / `@org/team` / メールアドレスを指定でき、空白区切りで複数指定できます。コメント行は対象外なので、ヘッダーの記載例は書き換わりません。  <!-- setup-localize:line --> |
-| `make setup-verify` | 初期化が当たったことを検証し、通れば初期化ツールを撤去します。 | `node_tool_runner` で `scripts/setup/verify-setup` を実行します。Phase 5 の値を環境変数で渡します。  <!-- setup-localize:line --> |
-| `make setup-remove-boilerplate-identity` | ボイラープレートである間だけ成り立つ記述を削除します。 | `node_tool_runner` でリポジトリを走査して `boilerplate-only` マーカーをすべて解決し、ボイラープレート限定の規約ドキュメントを削除したうえで、ツール自身も撤去します。`DRY_RUN=1` でプレビューできます。 <!-- boilerplate-only:line --> |
-| `make setup-remove-sample-api` | サンプルAPI(`user`/`product`/`order`)を一括削除します。 | `node_tool_runner` で削除後、`db-local-reinit` / `db-test-reinit` → `gen-api` → `gen-query` → `tidy-lib` → `fix` → `lint` を実行します。DB 再構築により削除済みテーブルが生成モデルに残らず、`tidy-lib` によりサンプルAPIだけが使っていた直接依存が go.mod から落ちます。**DB コンテナ(`database`)の起動が必要**（`gen-query` がライブスキーマをダンプ）。`DRY_RUN=1` で変更せずプレビューできます（`0` を含む空でない値はすべてプレビュー扱いになるため、実行時は変数自体を付けません）。 <!-- sample-api:line --> |
-| `make setup-remove-doc-language` | ドキュメント / スキルの対訳ペアを `LANG_CHOICE` で解決します。`en` / `ja` はその 1 言語へ畳み、`both` は対訳を残してマーカーだけを解決します。 | ツールランナーを経由せずホストで実行します（撤去を 1 コミットに畳むためホストの git が要る）。他のすべての撤去より**先**に実行してください。各撤去ツールは正本と対訳の対で宣言を持ち、畳みが解決した時点で自分の対の宣言を刈ります。逆に Phase 12 はこのツールが文字列を宣言している workflow を削除するため、その後に畳もうとすると中止します。`DRY_RUN=1` でプレビューできます（作業ツリーが汚れていても動作し、実行時はクリーンが必要）。 <!-- lang-choice:line --> |
+| `make setup-verify` | 初期化が当たったことを検証し、通れば初期化ツールを撤去します。 | `scripts/setup/verify-setup` を実行します。Phase 5 の値を環境変数で渡します。  <!-- setup-localize:line --> |
+| `make setup-remove-boilerplate-identity` | ボイラープレートである間だけ成り立つ記述を削除します。 | リポジトリを走査して `boilerplate-only` マーカーをすべて解決し、ボイラープレート限定の規約ドキュメントを削除したうえで、ツール自身も撤去します。`DRY_RUN=1` でプレビューできます。 <!-- boilerplate-only:line --> |
+| `make setup-remove-sample-api` | サンプルAPI(`user`/`product`/`order`)を一括削除します。 | 削除後、`db-local-reinit` / `db-test-reinit` → `gen-api` → `gen-query` → `tidy-lib` → `fix` → `lint` を実行し、撤去を検証します。DB 再構築はローカルとテストの DB の `public` スキーマのテーブルをすべて削除し、`tidy-lib` によりサンプルAPIだけが使っていた直接依存が go.mod から落ちます。**DB コンテナ(`database`)の起動が必要**です。`DRY_RUN=1` で変更せずプレビューできます（`0` を含む空でない値はすべてプレビュー扱いになるため、実行時は変数自体を付けません）。 <!-- sample-api:line --> |
+| `make setup-remove-doc-language` | ドキュメント / スキルの対訳ペアを `LANG_CHOICE` で解決します。`en` / `ja` はその 1 言語へ畳み、`both` は対訳を残してマーカーだけを解決します。 | ツールランナーを経由せずホストで実行します（撤去を 1 コミットに畳むためホストの git が要る）。他のすべての撤去より**先**に実行してください。各撤去ツールは正本と対訳の対で宣言を持ち、畳みが解決した時点で自分の対の宣言を刈ります。逆に `make setup-verify` はこのツールが文字列を宣言している workflow を削除するため、その後に 1 つの言語へ畳もうとすると中止します。`DRY_RUN=1` でプレビューできます（作業ツリーが汚れていても動作し、実行時はクリーンが必要）。 <!-- lang-choice:line --> |
 | `make setup-remove-licensed-scanners` | 資格情報または課金を要するスキャナ 2 件を撤去し、製品ごとにコミットします。 | `SETUP_DRY_RUN_FLAG` を渡すと、書き込まずに撤去内容だけを報告します。 |
 
 ### ベースブランチ解決関連

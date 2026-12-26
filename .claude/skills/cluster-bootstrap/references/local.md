@@ -122,6 +122,9 @@ standing-answer row the owner did not answer, also waits. The proxy decides none
 - **The number of PRs that run CI at the same time is limited to the number of workers, but never below 3 or above 5.** The runners are shared, so more PRs only make every one of them wait longer. The PR
   whose CI started first keeps its place, and the lead stops the later ones with a command until a place is free. Only the lead
   stops and resumes. The procedure is in `.claude/skills/cluster-lead/references/local-merge.md` §6.
+- **That limit is per cluster, and it limits running CI, not PRs.** Clusters in other repositories have their own limit and are not
+  counted here. Any number of draft PRs may be open: a worker opens one or pushes without waiting for a free place, and the lead stops
+  its CI at once when it exceeds the limit.
 - **Call make targets as `make ai-<target>`.** Nothing is printed on success, and the output is in `tmp/ai-logs/<target>.txt`. On
   failure, read the log the command names. The targets to call bare are the closed list in `AGENTS.md`, *Recommended Commands*.
 - Run a tool through its make target, not directly on the host (`docs/rules.md`, *Toolchain Execution Rules*).

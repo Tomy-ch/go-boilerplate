@@ -267,7 +267,7 @@ not passed. Run by mistake in the main checkout, it exits with an error without 
   paired store, so its rebuild does not carry the reset. Only streams with a fixed identifier can
   collide at all (a per-subject stream gets a fresh UUID from the reseed), which is what makes the
   failure rare enough to be confusing rather than obvious.
-- `sql_editor` / `docs_server` / `er_diagram_generator` / `mock_auth_server` sit in the `2000` range
+- `sql_editor` / `docs_server` / `mock_auth_server` sit in the `2000` range
   because none of them has a de-facto port of its own. The rule, and why that range is safe, are in
   [`local-environment.md`](local-environment.md).
 - The wiring spans `docker/`, `internal/cli/dbslot`, and `.makefiles/`, so update this document

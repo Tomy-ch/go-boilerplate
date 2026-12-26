@@ -3,7 +3,7 @@
   "type": "module",
   "private": true,
   "scripts": {
-    "test": "vitest run one-to-one.gate.test.ts --no-cache && vitest run --coverage --no-cache --exclude one-to-one.gate.test.ts",
+    "test": "vitest run --coverage --no-cache",
     "typecheck": "node node_modules/typescript-compiler/bin/tsc --noEmit",
     "tsx": "cd .. && tsx",
     "lint:security": "eslint .",
@@ -14,15 +14,12 @@
   "dependencies": {
     "@stoplight/spectral-cli": "6.17.1",
     "@stoplight/spectral-owasp-ruleset": "2.0.1",
-    "commander": "15.1.0",
     "js-yaml": "4.3.2",
     "linkedom": "0.18.15",
     "mermaid": "12.4.1",
-    "orval": "8.53.0",
-    "zod": "4.6.7"
+    "orval": "8.53.0"
   },
   "devDependencies": {
-    "@types/js-yaml": "4.0.9",
     "@vitest/coverage-v8": "5.1.2",
     "@types/node": "24.19.2",
     "eslint": "10.17.0",

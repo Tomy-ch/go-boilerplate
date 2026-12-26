@@ -23,7 +23,6 @@ graph TB
     gar["garage (+ garage_init)<br/>S3-compatible storage<br/>:3900 / :3902"]
     docs["docs_server :2001"]
     sql["sql_editor :2000"]
-    er["er_diagram_generator :2002"]
     subgraph runners["tool-runner (profile: generate / user: root)"]
       go["go_tool_runner"]
       node["node_tool_runner"]
@@ -72,7 +71,7 @@ worktrees can `make serve` at the same time. The variables below are defined in
 - DB tooling (`make db-migrate-*` / `db-seed` / `db-drop-tables` / `gen-query`, i.e. the
   `docker compose run --rm *_tool_runner` and `docker compose exec database` calls) leaves the project name
   implicit; `compose.mk` defaults `COMPOSE_PROJECT_NAME` to `gobp-shared` so those containers join the infra
-  network. The auxiliary services (`docs_server` / `sql_editor` / `er_diagram_generator`) live in the same
+  network. The auxiliary services (`docs_server` / `sql_editor`) live in the same
   project.
 
 ## Containers
@@ -91,7 +90,6 @@ worktrees can `make serve` at the same time. The variables below are defined in
 | `goaws` | infra | `admiralpiett/goaws` (config: `docker/goaws/goaws.yaml`) | `4100` (SNS / SQS API) | SNS / SQS emulator for Realtime Delivery's instance fan-out; the worker-side outbox queue stays on `elasticmq`. `make realtime-smoke` verifies both emulators against the calls Realtime Delivery makes — see [`docker/README.md`](../../docker/README.md) |
 | `docs_server` | infra | build `docker/document/Dockerfile` | `2001:80` | Serves `docs/` for local development |
 | `sql_editor` | infra | `sosedoff/pgweb` | `2000:8081` | Browser DB client |
-| `er_diagram_generator` | infra | `schemaspy/schemaspy` | `2002:3000` | ER diagram generation |
 | `go_tool_runner` / `node_tool_runner` / `python_tool_runner` | infra | build `docker/tools/Dockerfile` (per target) | none (run/exec) | Toolboxes for code generation / lint. **`user: root`**, profile: `generate`, repo bind-mounted at `.:/app` |
 
 The Realtime Delivery tables and the fan-out topic are created by neither the emulator nor the
@@ -114,16 +112,16 @@ A host port is chosen by one rule:
 `9324` / `8000` / `4100` are the upstream defaults of PostgreSQL, Delve, Go pprof, OpenTelemetry,
 Grafana, Tempo, garage, elasticmq, DynamoDB Local and GoAWS, so they stay where a reader already
 expects them. `sql_editor`,
-`docs_server`, `er_diagram_generator` and `mock_auth_server` have no such number — pgweb, nginx and
-schemaspy only fix their *container-internal* ports (8081 / 80 / 3000), and pgweb's 8081 falls inside
-the API slot band (`8080+N`) anyway — so they occupy `2000`, `2001`, `2002` and `2010+N`.
+`docs_server` and `mock_auth_server` have no such number — pgweb and nginx only fix their
+*container-internal* ports (8081 / 80), and pgweb's 8081 falls inside the API slot band (`8080+N`)
+anyway — so they occupy `2000`, `2001` and `2010+N`.
 
 The `2000` range was picked because nothing actually listens there on macOS or Windows. The names
 registered in it (`callbook`, `dectalk`, `troff`, `xinupageserver` …) are dead protocols with no
 implementation on any current OS, unlike `5000` and `7000`, which the macOS AirPlay receiver holds
 for real. **Do not go past `2048`: `2049` is NFS.**
 
-Adding a service: `2003`–`2009` for a fixed port, `2030+` for one that needs a per-slot range.
+Adding a service: `2002`–`2009` for a fixed port, `2030+` for one that needs a per-slot range.
 
 DynamoDB Local keeps `8000` because it is the upstream default that every external snippet assumes,
 and Grafana keeps `3000` for the same reason — which between them are the two ports a frontend dev

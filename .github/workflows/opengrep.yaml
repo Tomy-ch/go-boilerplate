@@ -11,7 +11,7 @@ run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', 
 #   - Only hand-written source is scanned: internal / pkg / cmd / database / openapi
 #     on the Go side, and scripts on the TypeScript
 #     side. A whole-repo run returned 347 findings, 335 of which were plaintext-HTTP
-#     links inside the generated SchemaSpy HTML under docs/db-schema/.
+#     links inside the generated DB documentation then tracked under docs/db-schema/.
 #   - Dockerfiles are NOT scanned here even though the rulesets cover them. Every
 #     Dockerfile finding duplicated a Trivy DS-0002 result, and trivy-config.yaml
 #     already owns that surface with its own gate and its own documented

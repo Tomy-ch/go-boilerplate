@@ -66,7 +66,6 @@ DB スロットでずれるのは app 層のホスト公開ポート（`8080+N` 
 |`go_tool_runner`|`docker/tools/Dockerfile` (target: `go_tools`)|Go のコード生成 / lint / セキュリティ / ドキュメント生成ツール（[一覧](tools/README.ja.md#go_tools)）|
 |`node_tool_runner`|`docker/tools/Dockerfile` (target: `node_tools`)|OpenAPI バンドル、Markdown / コミットの lint、スクリプトのテスト（[一覧](tools/README.ja.md#node_tools)）|
 |`python_tool_runner`|`docker/tools/Dockerfile` (target: `python_tools`)|SQL の lint（[一覧](tools/README.ja.md#python_tools)）|
-|`er_diagram_generator`|`schemaspy/schemaspy`|ER図生成（SchemaSpy）|
 
 ## server
 
@@ -123,6 +122,10 @@ Web API（`3902`、Garage の `[s3_web]`）はバケットのオブジェクト�
 - issuer はトークンを取得したリクエストの `Host` から導出されるため、ここで宣言する必要はありません——ホスト公開ポート経由で取ったトークンは `AUTH_ISSUER` と一致する `iss` を持ちます。`docker-compose.attach.yaml` は `db-slot env` がスロットのポートから解決した `AUTH_ISSUER` を API へ渡すだけで済みます
 - 署名鍵は起動時に生成され、コミットしません。したがってトークンは再起動をまたいで再現しません。再現性に依存しているものはありません——リソースサーバーは実行時に JWKS から鍵を解決し、JWKS ローテーションテストが必要とする固定鍵はそのテスト自身が持ちます（`internal/integration/testdata/`）
 
+## schemacrawler
+
+データベースのスキーマを 1 枚の HTML にするイメージです。compose のサービスではなく、`make gen-db-schema`（ローカル。Git で追跡しない `docs/db-schema/` へ出力）と `make gen-db-schema-pages-ci`（GitHub Pages 用）が組み立て、読み取るデータベースのネットワークで実行します。
+
 ## database
 
 ### sql
@@ -132,15 +135,6 @@ DB初期化用のSQLファイルを格納します。
 - PostgreSQL コンテナ起動時に `docker-entrypoint-initdb.d` 経由で実行
 - ファイル名の連番プレフィックス順に実行（例: `001-...`, `002-...`）
 - DDL（テーブル定義）はここに置かず、`database/migrations/` で管理
-
-### schemaspy
-
-ER図生成ツール（SchemaSpy）の接続設定です。
-
-|ファイル|用途|
-|---|---|
-|`schemaspy.properties`|ローカル環境用（host: `database`）|
-|`schemaspy-ci.properties`|CI環境用（host: `localhost`）|
 
 ### sqlfluff
 

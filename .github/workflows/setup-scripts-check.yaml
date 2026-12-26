@@ -104,13 +104,7 @@ jobs:
       - name: Dry run writes nothing
         run: |
           set -euo pipefail
-          pnpm --dir scripts run tsx scripts/setup/replace-module --dry-run go-boilerplate "$MODULE"
-          pnpm --dir scripts run tsx scripts/setup/replace-repository-reference --dry-run "$REPOSITORY"
-          pnpm --dir scripts run tsx scripts/setup/replace-app-metadata --dry-run \
-            --app-name "$APP_NAME" --openapi-title "$OPENAPI_TITLE" --copilot-title "$COPILOT_TITLE"
-          pnpm --dir scripts run tsx scripts/setup/replace-license-copyright --dry-run \
-            --holder "$COPYRIGHT_HOLDER" --year "$COPYRIGHT_YEAR"
-          pnpm --dir scripts run tsx scripts/setup/replace-codeowners --dry-run --owners "$CODE_OWNERS"
+          DRY_RUN=1 bash scripts/setup/verify-setup/localize-ci.sh
           if [ -n "$(git status --porcelain)" ]; then
             echo "FAIL: --dry-run modified the working tree"
             git status --porcelain
@@ -122,7 +116,7 @@ jobs:
         run: bash scripts/setup/verify-setup/localize-ci.sh
 
       - name: Verify no old name is left and paired values agree
-        run: bash scripts/setup/verify-setup/check-localized.sh
+        run: go run ./scripts/setup/verify-setup/check-localized
 
       # Re-running must be a no-op. If it is not, a user who runs the documented sequence twice
       # gets a doubly-replaced tree, and the scripts cannot be used to fix a typo.
@@ -136,9 +130,17 @@ jobs:
           cmp /tmp/after-first-run.txt /tmp/after-second-run.txt
           echo "second run: no further changes"
 
+      - name: Dry run of the verification keeps the tools
+        run: |
+          set -euo pipefail
+          make setup-verify DRY_RUN=1
+          snapshot() { git add --intent-to-add . && git diff --binary HEAD; }
+          snapshot > /tmp/after-verify-preview.txt
+          cmp /tmp/after-second-run.txt /tmp/after-verify-preview.txt
+
       # 置換対象のコメントや文字列も検証する。生成物を含むビルドは撤去側の CI が担う。
       - name: Verify localization and self-destruct
-        run: pnpm --dir scripts run tsx scripts/setup/verify-setup
+        run: make setup-verify
 
       # The localization tools are one-shot: re-applying them to an already-localized repository
       # is wrong (replace-codeowners rewrites every rule's owner to one value). Leaving them
@@ -207,7 +209,7 @@ jobs:
         shell: bash
         run: |
           workflow=$(<.github/workflows/sample-removal-check.yaml)
-          grep -Eq '^[[:space:]]+run: pnpm --dir scripts run tsx scripts/setup/remove-sample-api/index\.ts$' <<< "$workflow"
+          grep -Eq '^[[:space:]]+run: go run \./scripts/setup/remove-sample-api$' <<< "$workflow"
           [[ "$workflow" != *scripts/setup/verify-setup* ]]
       # sample-api:end
 
@@ -217,16 +219,15 @@ jobs:
       - name: Dry run of the identity removal writes nothing
         run: |
           set -euo pipefail
-          before="$(git status --porcelain)"
-          pnpm --dir scripts run tsx scripts/setup/remove-boilerplate-identity --dry-run
-          if [ "$(git status --porcelain)" != "$before" ]; then
-            echo "FAIL: --dry-run modified the working tree"
-            exit 1
-          fi
+          snapshot() { git add --intent-to-add . && git diff --binary HEAD; }
+          snapshot > /tmp/before-preview.txt
+          make setup-remove-boilerplate-identity DRY_RUN=1
+          snapshot > /tmp/after-preview.txt
+          cmp /tmp/before-preview.txt /tmp/after-preview.txt
           echo "identity removal dry run: no writes"
 
       - name: Remove the boilerplate identity
-        run: pnpm --dir scripts run tsx scripts/setup/remove-boilerplate-identity
+        run: make setup-remove-boilerplate-identity
 
       - name: Verify no make definition points at a removed tool
         run: |
@@ -246,12 +247,33 @@ jobs:
       - name: Verify the stripped Markdown is still valid
         run: make md-markdownlint-ci
 
+      # The premise check leaves with the identity, and its line sits next to checks that must stay.
+      # Read the recipes before running them: a dropped check would otherwise pass unnoticed.
+      - name: Verify the document reference checks survived
+        run: |
+          set -euo pipefail
+          for target in md-lint md-reference-lint-ci; do
+            recipe="$(make -n "$target")"
+            for tool in skill-lint doc-ref-lint; do
+              if ! grep -q "go run ./scripts/lint/$tool" <<< "$recipe"; then
+                echo "FAIL: make $target no longer runs $tool"
+                exit 1
+              fi
+            done
+            if grep -q 'premise-lint' <<< "$recipe"; then
+              echo "FAIL: make $target still calls the removed premise-lint"
+              exit 1
+            fi
+          done
+          make md-reference-lint-ci
+          echo "document reference checks: OK"
+
       - name: Verify no boilerplate prose survived
         run: |
           set -euo pipefail
           # `-l` で当たったファイル名を出す。`-c` の件数は、対象が 1 ファイルのときだけ
           # `<file>:` の前置きが付かず、`:0$` を外す条件がすり抜けて 0 件が失敗に化ける。
-          remaining="$(grep -ril 'boilerplate' README.md README.ja.md || true)"
+          remaining="$(grep -rilE 'boilerplate|ボイラープレート' README.md README.ja.md || true)"
           if [ -n "$remaining" ]; then
             echo "FAIL: the READMEs still call this a boilerplate"
             echo "$remaining"
@@ -303,7 +325,7 @@ jobs:
       - name: Remove the sample after the identity removal
         run: |
           set -euo pipefail
-          pnpm --dir scripts run tsx scripts/setup/remove-sample-api
+          go run ./scripts/setup/remove-sample-api
           if [ -e scripts/setup/remove-sample-api ]; then
             echo "FAIL: the sample remover did not remove itself"
             exit 1

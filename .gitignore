@@ -35,6 +35,9 @@ scripts/bin/
 # パッケージごとに列挙する。
 scripts/coverage/
 
+# make gen-db-schema の出力。公開用は deploy-docs.yaml が別に生成する。
+docs/db-schema/
+
 docs/portal/dist/**
 # 生成した静的目次。deploy-docs.yaml が公開前に再生成する。
 docs/portal/index.html
@@ -53,30 +56,68 @@ docs/portal/index.html
 /actions-cutoff-lint
 /actions-mise-pin-lint
 /actions-shellcheck
+/app-boot-check
 /base-branch
 /ci-queue
+/closed-loop
+/compose-lint
 /cover-gate
 /doc-ref-lint
 /egress
+/entrypoint-boot-check
 /genctxkey
 /go-cooldown
 /graphify-check
+/graphify-coverage
 /graphify-export
+/graphify-pending
+/graphify-share
 /load-band
 /make-help
 /markdown-format-needed
+/marker-baseline
 /migration-lint
 /pin-actions
 /pin-images
 /pnpm-cooldown
 /portal
+/pr-checks
 /pr-comment-fence-lint
 /pr-comment-secret-lint
 /premise-lint
+/push-additions
+/realtime-reset
+/realtime-smoke
 /release
+# boilerplate-only:begin
+/remove-boilerplate-identity
+# boilerplate-only:end
+/remove-doc-language
+/remove-licensed-scanners
+# sample-api:begin
+/remove-sample-api
+# sample-api:end
+# setup-localize:begin
+/replace-app-metadata
+/replace-codeowners
+/replace-license-copyright
+/replace-module
+/replace-repository-reference
+# setup-localize:end
 /repo-setup
 /required-check-lint
+/semver
 /shell-lint
 /stamp-openapi-version
 /sync-versions
 /tool-cooldown
+# sample-api:begin
+/verify-sample-removal
+# sample-api:end
+# setup-localize:begin
+/check-localized
+/verify-setup
+# setup-localize:end
+# sample-api:begin
+/withdrawal-archive-journey
+# sample-api:end

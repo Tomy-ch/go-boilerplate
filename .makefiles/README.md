@@ -122,8 +122,8 @@ that step (and its undo for drift checks).
 | Command | Description | Main Use |
 | --- | --- | --- |
 | `make realtime-init` | Brings up the shared infra, then creates the Realtime Delivery tables (EventLog / StreamTicket / InstanceLease) in DynamoDB Local and the fan-out topic on GoAWS from inside the app container (`go run ./cmd/ realtime-init`). Idempotent — re-running converges on the same state. Requires a database owner, for the same reason `serve` does: a slot-less worktree would otherwise converge the main checkout's namespace. | Provisioning without starting the app. `make serve` runs the same one-shot itself (`realtime-provision`), so the ordinary path needs no separate call |
-| `make realtime-reset` | Brings up `dynamodb_local`, then runs `scripts/realtime-reset` from the host to delete this checkout's three tables and wait until each is gone. Creation stays with `realtime-provision`. Requires a database owner, and refuses a host-less `-endpoint` or an AWS host — the dummy signing credential is the second control, so the deny list is not the only guard. | Run by every path that rebuilds a local database — `slot-acquire`, `db-local-reinit`, `db-init-local` — so the sequence allocator and its EventLog are reset together; see [db-worktree-pool.md](../docs/maintenance/db-worktree-pool.md). Also useful by hand when a local stream is wedged behind a stale sequence |
-| `make realtime-smoke` | Brings up the shared infra, then runs `scripts/realtime-smoke` against DynamoDB Local and GoAWS with the AWS SDK Go v2 and prints one verdict per call (互換 / 非互換 / 未対応 / 検証不能). Resources are created under a per-run random name and deleted afterwards. `ARGS` passes flags through (`-format markdown` / `-subscribers N` / `-keep` / `-strict`). | Confirm the emulators still accept the calls Realtime Delivery makes — e.g. after bumping either image |
+| `make realtime-reset` | Brings up `dynamodb_local`, then runs `scripts/app/realtime-reset` from the host to delete this checkout's three tables and wait until each is gone. Creation stays with `realtime-provision`. Requires a database owner, and refuses a host-less `-endpoint` or an AWS host — the dummy signing credential is the second control, so the deny list is not the only guard. | Run by every path that rebuilds a local database — `slot-acquire`, `db-local-reinit`, `db-init-local` — so the sequence allocator and its EventLog are reset together; see [db-worktree-pool.md](../docs/maintenance/db-worktree-pool.md). Also useful by hand when a local stream is wedged behind a stale sequence |
+| `make realtime-smoke` | Brings up the shared infra, then runs `scripts/app/realtime-smoke` against DynamoDB Local and GoAWS with the AWS SDK Go v2 and prints one verdict per call (互換 / 非互換 / 未対応 / 検証不能). Resources are created under a per-run random name and deleted afterwards. `ARGS` passes flags through (`-format markdown` / `-subscribers N` / `-keep` / `-strict`). | Confirm the emulators still accept the calls Realtime Delivery makes — e.g. after bumping either image |
 | `make realtime-provision` | Creates only the Realtime Delivery resources, assuming the shared infra is already up. | Internal — `serve` calls it. Runs `go run ./cmd/ realtime-init` in the `api_server` container and discards its output. Requires a database owner. |
 | `make realtime-contract-test` | Runs the Realtime Delivery contract tests. | Runs `go test` on the host, against DynamoDB Local / GoAWS by default; `REALTIME_TEST_*` points them at real AWS instead. `ARGS` passes flags through. |
 
@@ -150,10 +150,10 @@ Provides migration, seed insertion, DML merge, schema generation, DB initializat
 | Command | Description | Notes |
 | --- | --- | --- |
 | `make new-migrate-<name>` | Generates a new migration file. | Creates numbered `.up.sql` / `.down.sql` under `database/migrations`. |
-| `make check-migration-up-version` | Checks duplicate versions in `up` migrations. | Runs `scripts/migration-lint`; the numbering rules live there with tests, not in a shell snippet. |
-| `make check-migration-down-version` | Checks duplicate versions in `down` migrations. | Runs `scripts/migration-lint`. |
-| `make check-migration-up-gap` | Checks sequence gaps in `up` migrations. | Runs `scripts/migration-lint`. Passes when there are no migrations at all, so an empty migration set does not trip the gate. |
-| `make check-migration-down-gap` | Checks sequence gaps in `down` migrations. | Runs `scripts/migration-lint`. |
+| `make check-migration-up-version` | Checks duplicate versions in `up` migrations. | Runs `scripts/lint/migration-lint`; the numbering rules live there with tests, not in a shell snippet. |
+| `make check-migration-down-version` | Checks duplicate versions in `down` migrations. | Runs `scripts/lint/migration-lint`. |
+| `make check-migration-up-gap` | Checks sequence gaps in `up` migrations. | Runs `scripts/lint/migration-lint`. Passes when there are no migrations at all, so an empty migration set does not trip the gate. |
+| `make check-migration-down-gap` | Checks sequence gaps in `down` migrations. | Runs `scripts/lint/migration-lint`. |
 | `make db-migrate-up DB=<database>` | Applies all migrations to the specified DB up to the latest. | Example: `make db-migrate-up DB=local` |
 | `make db-migrate-up-<steps> DB=<database>` | Applies the given number of migrations relative to the current position. | Example: `make db-migrate-up-2 DB=local` |
 | `make db-migrate-down DB=<database>` | Downgrades all migrations to the initial state. | None |
@@ -192,7 +192,7 @@ make db-migrate-up-10 DB=local
 
 | Command | Description | Notes |
 | --- | --- | --- |
-| `make gen-db-schema` | Generates a local ER diagram with the Compose tool. | Not used by Pages. |
+| `make gen-db-schema` | Generates SchemaCrawler HTML from the owned local database into the untracked `docs/db-schema/`. | Runs `gen-db-schema-pages-ci` against the shared PostgreSQL, which must be up (`make infra-up`). Always reads `local`, or `wt<N>_local` while a slot is held; `DB=` is ignored, and a worktree without a slot is refused. |
 | `make gen-db-schema-pages-ci` | Generates SchemaCrawler HTML from migrated PostgreSQL. | Pages CI target. Set the absolute output path in `SCHEMA_DOCS_DIR` and the PostgreSQL service network in `SCHEMA_DOCS_NETWORK`. |
 | `make dump-schema` | Executes schema dump. | Used as preprocessing for SQLC generation and DML merge. Rebuilds the owner's throwaway database (`gen_schema`, or `gen_schema_wt<N>` while a slot is held) from this branch's migrations and dumps that. |
 | `make dump-schema-ci` | Executes `cmd/main.go dump-schema` directly without Docker. | CI target |
@@ -277,7 +277,7 @@ This group handles linting and auto-fixing of Markdown files.
 | `make md-lint` | Lints Markdown (markdownlint + mermaid syntax + skill-definition lint + document references). | Runs the Node checks inside the `node_tool_runner` container and the Go ones on the host. |
 | `make md-fix` | Auto-fixes Markdown files. | Invokes `make md-fix-ci` inside the `node_tool_runner` container. |
 | `make md-mermaid-lint` | Validates only the ` ```mermaid ` fences. | Invokes `make md-mermaid-lint-ci` inside the `node_tool_runner` container. |
-| `make md-skill-lint` | Validates only the skill / agent definitions under `.claude/**` and their `.codex/**` counterparts. | Invokes `make md-skill-lint-ci` inside the `node_tool_runner` container. |
+| `make md-skill-lint` | Checks `.claude/**` definitions with `scripts/lint/skill-lint` (frontmatter / translation-pair structure / reference existence) and their `.codex/**` correspondence (skill / agent existence parity, Codex skill structure). Scope: [Skill Lint](../scripts/lint/README.md#skill-lint). | Runs on the host with `go run`. markdownlint never checks whether the prose matches reality, and nothing else notices a skill that landed on only one of the two environments. |
 | `make md-premise-lint` | Mechanises the *No premise the document will outlive* rule from [docs/rules.md](../docs/rules.md) with `scripts/lint/premise-lint`. Fails when a document that survives template instantiation carries a self-reference that stops being true there; the phrases it looks for are declared in `scripts/lint/premise-lint/rules.go`. | Runs on the host with `go run`. A premise may be stated in `README*` / `docs/get-started/**`, which the setup rewrites or deletes, or inside a `boilerplate-only` / `sample-api` marker. Other senses of the same words are declared with a reason in `scripts/lint/premise-lint/allowances.go`.  <!-- boilerplate-only:line --> |
 | `make md-doc-ref-lint` | Checks that ADR references and translation pairs actually resolve. | Runs `scripts/lint/doc-ref-lint` on the host with `go run`. |
 | `make md-doc-ref-fix` | Fills the canonical slug into ADR references. | Runs `scripts/lint/doc-ref-lint -write` on the host with `go run`. |
@@ -286,7 +286,6 @@ This group handles linting and auto-fixing of Markdown files.
 | `make md-reference-lint-ci` | Checks skill and documentation references and documentation premises. | Selected separately from formatting, including when referenced paths are removed or renamed. |
 | `make md-markdownlint-ci` | Runs `markdownlint-cli2` over `MD_GLOBS` directly. | CI target |
 | `make md-mermaid-lint-ci` | Validates ` ```mermaid ` fences with `scripts/lint/mermaid-lint/index.ts` (real `mermaid.parse`). | CI target. markdownlint never checks diagram grammar. |
-| `make md-skill-lint-ci` | Checks `.claude/**` definitions with `scripts/skill-lint/index.ts` (frontmatter / translation-pair structure / reference existence) and their `.codex/**` correspondence (skill / agent existence parity, Codex skill structure). Scope: [Skill Lint](../scripts/lint/README.md#skill-lint). | CI target. markdownlint never checks whether the prose matches reality, and nothing else notices a skill that landed on only one of the two environments. |
 | `make md-fix-ci` | Fixes `**/*.md` directly with `markdownlint-cli2 --fix`. | CI target. Excludes `vendor/`, `node_modules/`, `.git/`. |
 
 ## `.makefiles/security` group
@@ -353,7 +352,7 @@ overridden by `.gobp-db-slot` when a DB slot is held (see `internal/cli/dbslot/R
 | --- | --- | --- |
 | `make docker-lint` | Lints `docker/*/Dockerfile` with hadolint. | Invokes `make docker-lint-ci` inside the `go_tool_runner` container. |
 | `make docker-lint-ci` | Runs `hadolint docker/*/Dockerfile` directly. | CI target. Ignored rules are in `.hadolint.yaml`. |
-| `make compose-lint` | Checks the compose service declarations against the rules in [`scripts/compose-lint`](../scripts/lint/README.md) — currently that every `APP_SERVICES` member declares a `healthcheck`. | Runs on the host (`go run`), like `migration-lint`, because the decision is our own tool rather than an installed linter. Also runs in CI (`compose-lint.yaml`). |
+| `make compose-lint` | Checks the compose service declarations against the rules in [`scripts/lint/compose-lint`](../scripts/lint/README.md) — currently that every `APP_SERVICES` member declares a `healthcheck`. | Runs on the host (`go run`), like `migration-lint`, because the decision is our own tool rather than an installed linter. Also runs in CI (`compose-lint.yaml`). |
 | `make pin-images-resolve` | Resolves every registry reference — `FROM`, `docker-compose*.yaml` `image:`, and a workflow's `uses: docker://` and `services.*.image` — to its current digest and updates the `docker/images-pin.toml` lockfile. | Quarantines digests younger than `PIN_IMAGES_MIN_AGE_DAYS` (default 14; 0 disables). `PIN_IMAGES_ONLY` limits resolution to comma-separated `image:tag` keys and retains other existing pins; apply uses the same selection. `PIN_IMAGES_EXPECT` requires exact digests for every selected key. `PIN_IMAGES_ALLOW_FRESH` accepts comma-separated exact `image:tag=sha256:<64-hex>` exceptions. Needs registry access (`docker`). |
 | `make pin-images-apply` | Pins those same four reference forms to `image:tag@sha256:...` from the lockfile (quarantined images stay tag-only). | None |
 | `make pin-images-check` | Verifies those same four reference forms are pinned per the lockfile (no write). An `image:` built from a `${{ }}` expression is not a fixable reference and is skipped. | CI gate. |
@@ -401,7 +400,7 @@ The git hooks are the same in every band: they hold only the checks that are too
 Override the band explicitly with `GOBP_LOAD=full|low|ci-first` (e.g. `make go-lint GOBP_LOAD=low` to run
 one heavy gate by hand while the band stays `ci-first`). The thresholds are `GOBP_LOW_THRESHOLD` and
 `GOBP_CI_FIRST_THRESHOLD`. Their defaults, and the band resolution itself, live in
-`scripts/load-band` and are evaluated when a gate recipe runs rather than when make parses.
+`scripts/agent/load-band` and are evaluated when a gate recipe runs rather than when make parses.
 
 Only the Go lint, format and test targets are throttled. One-shot heavy work (image builds, code
 generation, Trivy scans) is left alone — it is not what saturates a host, because nobody runs it in a loop.
@@ -458,9 +457,10 @@ generation, Trivy scans) is left alone — it is not what saturates a host, beca
 
 ## `.makefiles/node` group
 
-The repository's helper scripts are TypeScript, run through `tsx` from `scripts/node_modules/.bin`.
-Their decision logic lives in `scripts/lib/**` so it can be tested without a repository to scan —
-several of these scripts are gates, and a broken gate reports a clean run rather than an error.
+Two helper scripts are TypeScript, because each runs a library that exists only in JavaScript:
+`mermaid-lint` and `openapi-client-check`. They run through `tsx` from `scripts/node_modules/.bin`.
+Their decision logic lives beside each entry point so it can be tested without a repository to scan —
+both are gates, and a broken gate reports a clean run rather than an error.
 
 | Command | Description | Notes |
 | --- | --- | --- |
@@ -489,8 +489,7 @@ write into.
 Marks are written by `.agents/closed-loop/marks.sh` from hooks, skills and git hooks; the targets
 here are the reading and the sending half. All of them run on the host, because a container does not
 reach what they read: the marks live in the Git common directory, which is outside a linked worktree,
-the transcripts are under the user's home directory, and `gh` needs the user's credentials. The
-sending and weekly targets need the `scripts/` dependencies installed in the checkout.
+the transcripts are under the user's home directory, and `gh` needs the user's credentials.
 
 | Command | Description | Notes |
 | --- | --- | --- |
@@ -610,7 +609,7 @@ and a rewritten ADR are not the same amount of work to re-extract.
 | `make graphify-check SPEC=<path>` | Also fingerprints the given `extraction-spec.md` and fails when it differs from the pin. | Run before an extraction. The prompt lives in the assistant's skill directory, which `bootstrap-external-skills.sh` writes into the checkout, so the extraction workflow verifies it there as well. |
 | `make graphify-pending` | Reports how much semantic extraction is waiting: which documents changed since the last extraction, and by how many lines. | Reports only, never fails. The threshold is `GRAPHIFY_PENDING_THRESHOLD` (default 3000 changed lines, about 3% of the ~92,500-line document corpus) and exists to inform the decision to run `/graphify --update`, which needs a model. The count and the per-file breakdown are printed on every run regardless, so a small but consequential rewrite is still visible below the threshold. |
 | `make graphify-update-ci` | Runs `graphify update .` directly. | CI target. The scan root is passed explicitly because graphify would otherwise recover it from `graphify-out/.graphify_root`, which holds a host path and is not tracked. |
-| `make graphify-export-ci` | Runs the export directly with `go run ./scripts/graphify-export`. | CI target |
+| `make graphify-export-ci` | Runs the export directly with `go run ./scripts/agent/graphify-export`. | CI target |
 
 ## `.makefiles/docs` group
 
@@ -632,7 +631,7 @@ and a rewritten ADR are not the same amount of work to re-extract.
 | `make gen` | Executes all code and documentation generation in batch. | Executes `gen-api` → `gen-query` → `gen-docs`. |
 | `make gen-api` | Executes API-related generation in batch. | Executes `gen-bundle-oapi` →  `gen-api-docs` → `gen-go-code`. |
 | `make gen-docs` | Executes documentation-related generation in batch. | Executes `gen-portal-docs` and `gen-docs-json`. Use `gen-portal-build` to preview the static index. |
-| `make gen-all-docs` | Generates local documentation previews. | Executes `gen-api-docs`, `gen-docs`, `gen-db-schema`, and `gen-test-repo`. Pages CI generates the DB report. |
+| `make gen-all-docs` | Generates local documentation previews. | Executes `gen-api-docs`, `gen-db-schema`, `gen-docs`, and `gen-test-repo`, in that order: the portal index links the DB report only when it already exists. Pages CI generates the DB report. |
 | `make gen-query` | Executes SQLC code generation in batch. | Executes `dump-schema` → `merge-dml` → `gen-sqlc` → `fmt`. |
 | `make gen-query-repo` | Executes SQLC code generation for Repository. | Executes `dump-schema` → `merge-dml-repo` → `gen-sqlc`. |
 | `make gen-query-qs` | Executes SQLC code generation for Query Service. | Executes `dump-schema` → `merge-dml-qs` → `gen-sqlc`. |
@@ -717,15 +716,15 @@ This is the initial setup command when launching a new repository.
 
 | Command | Description | Notes |
 | --- | --- | --- |
-| `make setup-replace-module OLD_MODULE=<old> NEW_MODULE=<new>` | Replaces Go module name in batch. | Updates `go.mod` and import paths using `node_tool_runner`.  <!-- setup-localize:line --> |
+| `make setup-replace-module OLD_MODULE=<old> NEW_MODULE=<new>` | Replaces Go module name in batch. | Updates `go.mod` and import paths.  <!-- setup-localize:line --> |
 | `make setup-replace-app-metadata APP_NAME=<name> OPENAPI_TITLE=<title> COPILOT_TITLE=<title>` | Replaces application name and OpenAPI title in batch. | Reflected in README and OpenAPI definitions.  <!-- setup-localize:line --> |
 | `make setup-replace-repository-reference REPOSITORY=<org/repo>` | Replaces repository references (GitHub URLs, etc.) in batch. | Updates links in README and documentation.  <!-- setup-localize:line --> |
 | `make setup-replace-license-copyright COPYRIGHT_HOLDER=<name> [COPYRIGHT_YEAR=<year>]` | Updates LICENSE copyright notation. | Year is optional.  <!-- setup-localize:line --> |
 | `make setup-replace-codeowners OWNERS='<owners>'` | Replaces the owner of every rule in `.github/CODEOWNERS` in batch. | Takes `@user` / `@org/team` / an email, space-separated for several. Comment lines are left untouched, so the header keeps its example.  <!-- setup-localize:line --> |
-| `make setup-verify` | Verifies the localization landed, then removes the localization tooling. | Runs `scripts/setup/verify-setup` in `node_tool_runner`; expects the Phase 5 values in the environment.  <!-- setup-localize:line --> |
-| `make setup-remove-boilerplate-identity` | Removes what only holds while this repository is a boilerplate. | Scans the repository for `boilerplate-only` markers and resolves each via `node_tool_runner`, deletes the boilerplate-only conventions doc, then removes itself. Preview with `DRY_RUN=1`. <!-- boilerplate-only:line --> |
-| `make setup-remove-sample-api` | Removes the sample API (`user`/`product`/`order`) in batch. | Deletes via `node_tool_runner`, then runs `db-local-reinit` / `db-test-reinit` → `gen-api` → `gen-query` → `tidy-lib` → `fix` → `lint`. The DB rebuild keeps dropped tables out of the generated models, and `tidy-lib` drops the direct dependencies the sample API was the only user of. **Requires the DB container (`database`) running** (`gen-query` dumps the live schema). Preview without changing anything with `DRY_RUN=1` (any non-empty value counts as preview, `0` included, so omit the variable entirely for a real run). <!-- sample-api:line --> |
-| `make setup-remove-doc-language` | Resolves the documentation / skill translation pairs against `LANG_CHOICE` — `en` / `ja` fold into that language, `both` keeps the pairs and resolves the markers. | Runs on the host, not through the tool runner: it commits the whole fold at once and needs the host's git. Run it **before** every other removal — each removal tool carries paired declarations and prunes its own pair when the fold resolves it, while Phase 12 deletes a workflow this tool declares a string in, so a fold attempted afterwards aborts. Preview with `DRY_RUN=1` (works on a dirty tree; the real run requires a clean one). <!-- lang-choice:line --> |
+| `make setup-verify` | Verifies the localization landed, then removes the localization tooling. | Runs `scripts/setup/verify-setup`; expects the Phase 5 values in the environment.  <!-- setup-localize:line --> |
+| `make setup-remove-boilerplate-identity` | Removes what only holds while this repository is a boilerplate. | Scans the repository for `boilerplate-only` markers and resolves each, deletes the boilerplate-only conventions doc, then removes itself. Preview with `DRY_RUN=1`. <!-- boilerplate-only:line --> |
+| `make setup-remove-sample-api` | Removes the sample API (`user`/`product`/`order`) in batch. | Deletes, then runs `db-local-reinit` / `db-test-reinit` → `gen-api` → `gen-query` → `tidy-lib` → `fix` → `lint`, and verifies the removal. The DB rebuild drops every table in the `public` schema of the local and test DBs, and `tidy-lib` drops the direct dependencies the sample API was the only user of. **Requires the DB container (`database`) running**. Preview without changing anything with `DRY_RUN=1` (any non-empty value counts as preview, `0` included, so omit the variable entirely for a real run). <!-- sample-api:line --> |
+| `make setup-remove-doc-language` | Resolves the documentation / skill translation pairs against `LANG_CHOICE` — `en` / `ja` fold into that language, `both` keeps the pairs and resolves the markers. | Runs on the host, not through the tool runner: it commits the whole fold at once and needs the host's git. Run it **before** every other removal — each removal tool carries paired declarations and prunes its own pair when the fold resolves it, while `make setup-verify` deletes a workflow this tool declares a string in, so a fold to one language attempted afterwards aborts. Preview with `DRY_RUN=1` (works on a dirty tree; the real run requires a clean one). <!-- lang-choice:line --> |
 | `make setup-remove-licensed-scanners` | Removes the two scanners that need credentials or billing, committing once per product. | `SETUP_DRY_RUN_FLAG` reports what it would remove without writing. |
 
 ### Base branch resolution related

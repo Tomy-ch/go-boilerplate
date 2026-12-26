@@ -170,7 +170,7 @@ PR 会話のコメントとインラインレビューのスレッドは別々�
 |Generated Go Artifacts Check|`gen-go-artifacts-check.yaml`|生成済み Go コードとコミット済み成果物の一致検証|
 |Generated Database Artifacts Check|`gen-db-artifacts-check.yaml`|生成済み sqlc コードとコミット済み成果物の一致検証|
 |Generated OpenAPI Artifacts Check|`gen-oapi-artifacts-check.yaml`|OpenAPI バンドルとドキュメントの一致検証|
-|Scripts Check|`scripts-check.yaml`|リポジトリの TypeScript 補助スクリプト（`scripts/**/*.ts`）の型検査、単体テスト、1:1 テスト対応ゲートを実行し、文書の静的目次を生成した後、Go ツールの単体テストとそのカバレッジゲートを実行します|
+|Scripts Check|`scripts-check.yaml`|リポジトリの TypeScript 補助スクリプト（`scripts/**/*.ts`）の型検査と単体テストを実行し、文書の静的目次を生成した後、Go ツールの単体テストとそのカバレッジゲートを実行します|
 |OpenAPI Lint|`oapi-lint.yaml`|OpenAPI 定義を `redocly lint` で検証（命名 / casing / description / 未使用コンポーネント）|
 |App Boot Check|`app-di-startup-check.yaml`|DB 付きでアプリケーションサーバが正常に起動するか検証|
 |Job Boot Check|`job-boot-check.yaml`|ジョブのエントリポイントが起動し、未知のジョブを拒否するか検証|
@@ -627,7 +627,7 @@ Claude は `CLAUDE_CODE_TOKEN` が無ければ静かにスキップする。派�
   残った実行は、新しい共有成果物を公開できない。
 - **Graphify Extract は、すべての文書が読まれたことを、モデルの申告によらずに検証する。** サブエージェントは読んだ範囲を
   自分で申告するので、一部しか読んでいないファイルも読んだと申告できる。ワークフローはモデルの開始前に対象の文書を列挙し、
-  終了後に `scripts/graphify-coverage` が、各サブエージェントが Read の呼び出しで受け取った行をファイルと比べる。
+  終了後に `scripts/agent/graphify-coverage` が、各サブエージェントが Read の呼び出しで受け取った行をファイルと比べる。
   1 つのサブエージェントが文書の全行を受け取っている必要がある。読まれていない行が 1 行でもあれば、何も公開せずに失敗する。
   job summary には費用、該当の文書、欠けた行を載せ、内容は載せない。数えるのは Read の結果だけなので、シェルや呼び出し元のエージェントが
   読んだ文書は未読と報告される。このためプロンプトは、Read と Write だけを持つサブエージェントへすべての文書を渡す。

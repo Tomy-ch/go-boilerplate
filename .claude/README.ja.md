@@ -62,7 +62,7 @@ make graphify-install
   実行します。pin は `python/graphify.in` で、スクリプトは自分で選ばずそれを読みます。
 - **`skill-lint` は検査しません。** 本リポジトリの skill 規約（frontmatter、`SKILL.ja.md` の対、
   解決できる参照）は、このリポジトリが書く skill を前提にしています。これは upstream が書いたもので、
-  実行後にしか存在しない成果物を参照するため、`EXTERNAL_SKILLS`（`scripts/skill-lint/checks.ts`）へ
+  実行後にしか存在しない成果物を参照するため、`externalSkills`（`scripts/lint/skill-lint/allowlist.go`）へ
   宣言して検査から外します。誰も満たせない規約を課しても、読者にゲートを無視することを教えるだけです。
 - **`graphify uninstall` は届きません。** アンインストーラが見るのはホームディレクトリです。上記
   2 つのディレクトリは手で削除します。`--purge` を付けると `graphify-out/` も削除されます。
