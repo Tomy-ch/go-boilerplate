@@ -620,7 +620,7 @@ make graphify-query Q="transaction boundary" GRAPH=graphify-out/shared/graph.jso
 | `make gh-login` | `gh` コマンドで GitHub にログインします。 | ブラウザ認証方式でログインを行います。 |
 | `make delete-all-labels` | GitHub リポジトリ上の既存ラベルをすべて削除します。 | なし |
 | `make create-default-labels` | `.github/settings/labels.json` をもとに、デフォルトラベルを作成します。 | なし |
-| `make apply-branch-protection` | `.github/settings/branch-protection.json` の各ルールセットを名前で作成・更新します。 | 別名の ruleset は維持します。CI Gate への移行は `.github/settings/README.ja.md` を参照してください。 |
+| `make apply-branch-protection` | `.github/settings/branch-protection.json` の各ルールセットを名前で作成・更新します。 | 別名の ruleset は維持します。適用の前に確認することは `.github/settings/README.ja.md` を参照してください。 |
 | `make enable-workflows` | `disabled_fork` 状態のワークフローを一括で有効化します。 | 冪等です。新規に作成されたリポジトリは全ワークフローが無効の状態で始まります。 |
 
 ### GitHub リポジトリ初期化関連

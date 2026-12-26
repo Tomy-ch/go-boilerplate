@@ -57,25 +57,11 @@ GitHub does not let an author approve their own pull request. With `required_app
 
 GitHub's own guidance is to confirm that the Code Quality workflow is running and reporting results back to pull requests **before** a ruleset declares a Code Quality threshold, because otherwise the rule can block every pull request from merging. Enabling the feature is a repository-level action outside this directory, so check it before applying rather than assuming the rule is inert where the feature is off.
 
-### Moving an existing repository to CI Gate
+### `ci-gate` must be reporting before it is required
 
-The apply target leaves rulesets with other names in place, including the old
-`branch-protection`, `work-branches`, `release-branches`, and `environment-branches` rulesets.
-GitHub combines overlapping rulesets, so an active legacy `branch-protection` ruleset would still
-require the old check names, and any other legacy ruleset would keep its rules in force after the
-matching new ruleset is relaxed.
-
-1. Verify that the migration PR reports `ci-gate` on its current commit with the intended
-   base branch and that the GitHub Code Quality integration reports results if required.
-2. Read each legacy ruleset from GitHub, and copy every setting you still want, such as relaxed
-   review requirements or `bypass_actors`, into the matching entries of `branch-protection.json`.
-   The apply target creates the new rulesets from the file alone.
-3. Apply the new rulesets, then compare each one on GitHub with its entry in the file: targets,
-   enforcement, rules, and bypass actors. Do not judge by the effective protections yet, because
-   an active legacy ruleset hides a new one that is missing.
-4. Disable every legacy ruleset when the replacement gate is reporting and the new
-   rulesets match the file, then inspect the effective protections for each branch type. Refresh
-   any open PRs that still use the old workflows.
+Before applying the rulesets, verify that a pull request reports `ci-gate` on its current commit
+with the intended base branch. GitHub otherwise waits for a check it has never seen, and blocks
+every pull request from merging.
 
 The [workflow reference](../workflows/README.md#required-checks-report-on-every-pull-request)
 describes which checks the gate accepts and how it handles skips.

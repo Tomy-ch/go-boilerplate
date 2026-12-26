@@ -56,24 +56,11 @@ GitHub では自分の PR を自分で承認できません。`required_approvin
 
 GitHub の案内は、ruleset に Code Quality の閾値を宣言する**前に** Code Quality のワークフローが動作し PR へ結果を報告していることを確認せよ、というものです。確認しないまま宣言すると、このルールが全 PR のマージをブロックし得ます。機能の有効化はこのディレクトリの外にあるリポジトリ単位の操作なので、機能が無効なら無害だと仮定せず、適用前に確認してください。
 
-### 既存リポジトリを CI Gate に移行する
+### `ci-gate` は必須にする前に報告されている必要がある
 
-適用コマンドは、別名の ruleset を残します。旧 `branch-protection`、`work-branches`、
-`release-branches`、`environment-branches` も残ります。GitHub は同じブランチを対象とする
-ruleset を重ねるため、旧 `branch-protection` が有効な間は旧チェック名も必須のままです。
-ほかの旧 ruleset も、対応する新しい ruleset を緩めた後まで、元のルールを効かせ続けます。
-
-1. 移行 PR の現在のコミットと対象ブランチで `ci-gate` が報告され、必須にする場合は
-   GitHub Code Quality も結果を報告していることを確認します。
-2. 旧 ruleset を GitHub から 1 つずつ読み、残したい設定（緩めたレビュー要件や `bypass_actors` など）を
-   `branch-protection.json` の対応する項目へ写します。適用コマンドは、このファイルだけを見て
-   新 ruleset を作ります。
-3. 新 ruleset を適用し、GitHub 上の 1 つずつを、ファイルの項目と比べます（対象、有効の状態、ルール、
-   bypass）。旧 ruleset が有効な間は、新 ruleset が欠けていても隠れるので、ブランチに効いている
-   保護ではまだ判断しません。
-4. 新ゲートの報告と、新 ruleset がファイルと一致することを確認してから、旧 ruleset をすべて
-   無効にし、ブランチの種類ごとに、効いている保護を確認します。旧ワークフローを使うオープン中の
-   PR は更新します。
+ruleset を適用する前に、PR の現在のコミットと想定したマージ先で `ci-gate` が報告されていることを
+確認してください。確認しないまま適用すると、GitHub は一度も報告されていないチェックを待ち続け、
+すべての PR のマージをブロックします。
 
 判定対象とスキップの扱いは[ワークフローの説明](../workflows/README.ja.md#required-check-は全-pull-request-で報告される)を参照してください。
 
