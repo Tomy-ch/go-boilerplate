@@ -140,7 +140,10 @@ func Test_listFiles(t *testing.T) {
 		t.Run("取得物と作業用の置き場、入れ子の worktree を除いて、相対パスで返す", func(t *testing.T) {
 			t.Parallel()
 
-			root := writeTree(t, map[string]string{"a.md": "", "b/c.go": "", "b/node_modules/x.js": "", "vendor/x.go": "", "tmp/x.md": "", ".git/x": "", ".claude/worktrees/x/AGENTS.md": ""})
+			root := writeTree(t, map[string]string{
+				"a.md": "", "b/c.go": "", "b/node_modules/x.js": "", "vendor/x.go": "", "tmp/x.md": "",
+				".git/x": "", ".claude/worktrees/x/AGENTS.md": "",
+			})
 			files, err := listFiles(root)
 			require.NoError(t, err)
 			assert.Equal(t, []string{"a.md", "b/c.go"}, files)
@@ -288,7 +291,7 @@ func Test_overwrite(t *testing.T) {
 			t.Parallel()
 
 			path := filepath.Join(t.TempDir(), "a.sh")
-			require.NoError(t, os.WriteFile(path, []byte("old"), 0o700))
+			require.NoError(t, os.WriteFile(path, []byte("old"), 0o700)) //nolint:gosec // 実行権限が書き戻しの後も残ることを見る
 			require.NoError(t, overwrite(path, "new"))
 			content, err := os.ReadFile(path) //nolint:gosec // テスト内で組み立てた一時パス
 			require.NoError(t, err)

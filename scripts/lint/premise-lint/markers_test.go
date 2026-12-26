@@ -60,7 +60,9 @@ func Test_survivingText(t *testing.T) {
 		t.Run("囲った領域を印ごと落とす", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, "keep\nkeep2", survivingText(lines("keep", html("boilerplate-only:begin"), "drop", html("boilerplate-only:end"), "keep2")))
+			assert.Equal(t, "keep\nkeep2", survivingText(lines(
+				"keep", html("boilerplate-only:begin"), "drop", html("boilerplate-only:end"), "keep2",
+			)))
 			assert.Equal(t, "keep", survivingText(lines("keep", "// "+"sample-api:begin", "drop", "// "+"sample-api:end")))
 		})
 
