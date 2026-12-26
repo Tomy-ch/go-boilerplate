@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"crypto/md5" //nolint:gosec // production 側と同じ選択で、テストは実装に合わせる
 	"fmt"
@@ -541,6 +542,15 @@ func Test_loadIgnore(t *testing.T) {
 			_, err := loadIgnore("ignore", func(string) ([]byte, error) { return nil, sentinel })
 
 			require.ErrorIs(t, err, sentinel)
+		})
+		t.Run("長すぎて走査できない行の先を宣言なしとして扱わない", func(t *testing.T) {
+			t.Parallel()
+			read := func(string) ([]byte, error) {
+				return []byte("docs/\n# " + strings.Repeat("x", bufio.MaxScanTokenSize)), nil
+			}
+
+			_, err := loadIgnore(".graphifyignore", read)
+			require.ErrorIs(t, err, bufio.ErrTooLong)
 		})
 	})
 }

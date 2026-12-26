@@ -117,6 +117,18 @@ func Test_run(t *testing.T) {
 
 			require.ErrorContains(t, err, "graphify-out への書き出し")
 		})
+		t.Run("正規化できないグラフなら既存の出力を書き換えない", func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			input := writeFixture(t, root, "graph.json", `{"nodes":[],"links":[]}`)
+			existing := writeFixture(t, root, "nodes.json", "existing")
+
+			require.ErrorIs(t, run(input, root), errNoNodes)
+
+			body, err := os.ReadFile(existing) //nolint:gosec // テスト内で組み立てた一時パス
+			require.NoError(t, err)
+			assert.Equal(t, "existing", string(body))
+		})
 	})
 }
 
@@ -230,6 +242,36 @@ func Test_normalize(t *testing.T) {
 			_, err := normalize(sourceGraph{})
 
 			require.ErrorContains(t, err, "node が1件もありません")
+		})
+		t.Run("参照元nodeが無いedgeを拒否する", func(t *testing.T) {
+			t.Parallel()
+			source := validSourceGraph()
+			source.Links[0]["source"] = "missing"
+
+			_, err := normalize(source)
+
+			require.ErrorIs(t, err, errDanglingEdge)
+			require.ErrorContains(t, err, `edge source "missing"`)
+		})
+
+		t.Run("属性が不正なnodeを読み飛ばさない", func(t *testing.T) {
+			t.Parallel()
+			source := validSourceGraph()
+			source.Nodes[0]["id"] = ""
+
+			_, err := normalize(source)
+
+			require.ErrorIs(t, err, errInvalidNode)
+		})
+
+		t.Run("属性が不正なedgeを読み飛ばさない", func(t *testing.T) {
+			t.Parallel()
+			source := validSourceGraph()
+			source.Links[0]["relation"] = ""
+
+			_, err := normalize(source)
+
+			require.ErrorIs(t, err, errInvalidEdge)
 		})
 	})
 }
@@ -591,6 +633,23 @@ func Test_marshalDocuments(t *testing.T) {
 
 			require.Error(t, err)
 		})
+		t.Run("marshal不能なedgeの属性を成功扱いしない", func(t *testing.T) {
+			t.Parallel()
+			model := semanticModel{Edges: []edge{{Attributes: map[string]any{"invalid": func() {}}}}}
+
+			_, err := marshalDocuments(model)
+
+			require.ErrorContains(t, err, "unsupported type")
+		})
+
+		t.Run("marshal不能な解析属性を成功扱いしない", func(t *testing.T) {
+			t.Parallel()
+			model := semanticModel{Metadata: metadata{SourceAttributes: map[string]any{"invalid": func() {}}}}
+
+			_, err := marshalDocuments(model)
+
+			require.ErrorContains(t, err, "unsupported type")
+		})
 	})
 }
 
@@ -638,6 +697,21 @@ func Test_writeDocuments(t *testing.T) {
 			err := writeDocuments(output, documents{})
 
 			require.Error(t, err)
+		})
+		t.Run("置き換えられない出力があれば失敗し一時ファイルを残さない", func(t *testing.T) {
+			t.Parallel()
+			output := t.TempDir()
+			require.NoError(t, os.Mkdir(filepath.Join(output, "edges.json"), 0o750))
+
+			require.Error(t, writeDocuments(output, documents{}))
+
+			entries, err := os.ReadDir(output)
+			require.NoError(t, err)
+			names := make([]string, 0, len(entries))
+			for _, entry := range entries {
+				names = append(names, entry.Name())
+			}
+			assert.Equal(t, []string{"edges.json", "nodes.json"}, names)
 		})
 	})
 }

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -168,6 +169,16 @@ func Test_pubSubSmoke_createTopic(t *testing.T) {
 		_, err := s.createTopic(t.Context())
 		assert.Equal(t, VerdictIncompatible, classify(err))
 	})
+
+	t.Run("CreateTopic の拒否はそのまま返す", func(t *testing.T) {
+		t.Parallel()
+
+		s, f, _ := newPubSub(t, 1)
+		f.on("CreateTopic", refuseXML)
+
+		_, err := s.createTopic(t.Context())
+		assertRefused(t, err)
+	})
 }
 
 func Test_pubSubSmoke_createQueues(t *testing.T) {
@@ -193,6 +204,16 @@ func Test_pubSubSmoke_createQueues(t *testing.T) {
 
 		_, err := s.createQueues(t.Context())
 		assert.Equal(t, VerdictIncompatible, classify(err))
+	})
+
+	t.Run("CreateQueue の拒否はそのまま返す", func(t *testing.T) {
+		t.Parallel()
+
+		s, f, _ := newPubSub(t, 1)
+		f.on("CreateQueue", refuseJSON)
+
+		_, err := s.createQueues(t.Context())
+		assertRefused(t, err)
 	})
 }
 
@@ -237,6 +258,16 @@ func Test_pubSubSmoke_queueArnsStep(t *testing.T) {
 
 		_, err = s.queueArnsStep(t.Context())
 		assert.Equal(t, VerdictIncompatible, classify(err))
+	})
+
+	t.Run("GetQueueAttributes の拒否はそのまま返す", func(t *testing.T) {
+		t.Parallel()
+
+		s, f, _ := prepared(t, 1)
+		f.on("GetQueueAttributes", refuseJSON)
+
+		_, err := s.queueArnsStep(t.Context())
+		assertRefused(t, err)
 	})
 }
 
@@ -317,6 +348,16 @@ func Test_pubSubSmoke_queuePolicy(t *testing.T) {
 		assert.Equal(t, VerdictIncompatible, classify(err))
 		assert.Contains(t, describe(err), "InvalidParameterValue")
 	})
+
+	t.Run("読み戻しの拒否は silent drop とせずそのまま返す", func(t *testing.T) {
+		t.Parallel()
+
+		s, f, _ := prepared(t, 1)
+		f.on("GetQueueAttributes", refuseJSON)
+
+		_, err := s.queuePolicy(t.Context())
+		assertRefused(t, err)
+	})
 }
 
 func Test_pubSubSmoke_createQueueWithPolicy(t *testing.T) {
@@ -353,6 +394,17 @@ func Test_pubSubSmoke_createQueueWithPolicy(t *testing.T) {
 		assert.Equal(t, VerdictIncompatible, classify(err))
 		assert.Contains(t, f.called(), "DeleteQueue")
 	})
+
+	t.Run("queue を削除できなければ互換とせず残った queue を示す", func(t *testing.T) {
+		t.Parallel()
+
+		s, f, _ := prepared(t, 1)
+		f.on("DeleteQueue", refuseJSON)
+
+		_, err := s.createQueueWithPolicy(t.Context())
+		assertRefused(t, err)
+		assert.Contains(t, err.Error(), s.names.queue(s.n))
+	})
 }
 
 func Test_pubSubSmoke_subscribe(t *testing.T) {
@@ -387,6 +439,36 @@ func Test_pubSubSmoke_subscribe(t *testing.T) {
 		_, err := s.subscribe(t.Context())
 		assert.Equal(t, VerdictIncompatible, classify(err))
 		assert.Contains(t, err.Error(), attrRawMessageDelivery)
+	})
+
+	t.Run("Subscribe の拒否はそのまま返す", func(t *testing.T) {
+		t.Parallel()
+
+		s, f, _ := prepared(t, 1)
+		f.on("Subscribe", refuseXML)
+
+		_, err := s.subscribe(t.Context())
+		assertRefused(t, err)
+	})
+
+	t.Run("SetSubscriptionAttributes の拒否はそのまま返す", func(t *testing.T) {
+		t.Parallel()
+
+		s, f, _ := prepared(t, 1)
+		f.on("SetSubscriptionAttributes", refuseXML)
+
+		_, err := s.subscribe(t.Context())
+		assertRefused(t, err)
+	})
+
+	t.Run("GetSubscriptionAttributes の拒否はそのまま返す", func(t *testing.T) {
+		t.Parallel()
+
+		s, f, _ := prepared(t, 1)
+		f.on("GetSubscriptionAttributes", refuseXML)
+
+		_, err := s.subscribe(t.Context())
+		assertRefused(t, err)
 	})
 }
 
@@ -428,6 +510,16 @@ func Test_pubSubSmoke_publishAndReceive(t *testing.T) {
 		var api apiError
 		require.ErrorAs(t, err, &api)
 		assert.Equal(t, "NotFound", api.ErrorCode())
+	})
+
+	t.Run("受信の拒否は未着とせずそのまま返す", func(t *testing.T) {
+		t.Parallel()
+
+		s, f, _ := prepared(t, 1)
+		f.on("ReceiveMessage", refuseJSON)
+
+		_, err := s.publishAndReceive(t.Context())
+		assertRefused(t, err)
 	})
 }
 
@@ -497,6 +589,23 @@ func Test_pubSubSmoke_receive(t *testing.T) {
 
 		var api apiError
 		require.ErrorAs(t, err, &api)
+	})
+
+	t.Run("重複を拾う 2 回目の poll の拒否を見逃さない", func(t *testing.T) {
+		t.Parallel()
+
+		s, f, _ := prepared(t, 1)
+		var polls atomic.Int32
+		f.on("ReceiveMessage", func(req fakeRequest) fakeResponse {
+			if polls.Add(1) > 1 {
+				return refuseJSON(req)
+			}
+
+			return jsonOK(map[string]any{"Messages": []map[string]any{{"MessageId": "1", "Body": "x"}}})
+		})
+
+		_, err := s.receive(t.Context(), s.queueURLs[0])
+		assertRefused(t, err)
 	})
 }
 
@@ -599,6 +708,18 @@ func Test_pubSubSmoke_deleteMessages(t *testing.T) {
 		_, err := s.deleteMessages(t.Context())
 		assert.Equal(t, VerdictIncompatible, classify(err))
 	})
+
+	t.Run("DeleteMessage の拒否はそのまま返す", func(t *testing.T) {
+		t.Parallel()
+
+		s, f, _ := prepared(t, 1)
+		_, err := s.publishAndReceive(t.Context())
+		require.NoError(t, err)
+		f.on("DeleteMessage", refuseJSON)
+
+		_, err = s.deleteMessages(t.Context())
+		assertRefused(t, err)
+	})
 }
 
 func Test_pubSubSmoke_cleanup(t *testing.T) {
@@ -697,6 +818,8 @@ func Test_sameJSON(t *testing.T) {
 	assert.False(t, sameJSON(`{"a":1}`, `{"a":2}`))
 	assert.False(t, sameJSON(`{"a":1}`, `not json`))
 	assert.False(t, sameJSON(`not json`, `{"a":1}`))
+
+	assert.False(t, sameJSON(`{}`, `broken`), "読み戻した値が壊れていれば同じとしない")
 }
 
 func Test_canonicalJSON(t *testing.T) {

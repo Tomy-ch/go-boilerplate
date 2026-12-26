@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"io/fs"
 	"log"
@@ -137,6 +138,20 @@ func Test_run(t *testing.T) {
 		err := run([]string{"-spec", spec}, staticList(), staticRead(map[string]string{spec: "hello"}))
 		require.ErrorIs(t, err, errSpecPinMismatch)
 	})
+	t.Run("ヘルプ要求は失敗にしない", func(t *testing.T) {
+		t.Parallel()
+		require.NoError(t, run([]string{"-h"}, nil, nil))
+	})
+	t.Run("未知のフラグは検査せずに失敗する", func(t *testing.T) {
+		t.Parallel()
+		require.ErrorContains(t, run([]string{"-bogus"}, nil, nil), "failed to parse flags")
+	})
+	t.Run("pinを読めなければ追跡状態を見ずに失敗する", func(t *testing.T) {
+		t.Parallel()
+		read := func(string) ([]byte, error) { return nil, os.ErrPermission }
+
+		require.ErrorIs(t, run(nil, nil, read), os.ErrPermission)
+	})
 }
 
 func writeArtifactFixture(t *testing.T, dir string, files map[string]string) {
@@ -184,6 +199,10 @@ func Test_verifyArtifact(t *testing.T) {
 			})
 
 			require.ErrorIs(t, verifyArtifact(dir, pinnedFingerprint, os.ReadFile), errMachineLocalPath)
+		})
+		t.Run("配布に要るファイルが欠けていれば中身を読まずに失敗する", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, verifyArtifact(t.TempDir(), "d5fd89c46bb5", nil), errMissingArtifactFile)
 		})
 	})
 }
@@ -561,6 +580,13 @@ func Test_readPinnedFingerprint(t *testing.T) {
 			_, err := readPinnedFingerprint("pin.toml", staticRead(map[string]string{"pin.toml": body}))
 
 			require.ErrorIs(t, err, errPinMissingKey)
+		})
+		t.Run("長すぎて走査できない行の先を無いものとして扱わない", func(t *testing.T) {
+			t.Parallel()
+			body := "spec_fingerprint = \"d5fd89c46bb5\"\n# " + strings.Repeat("x", bufio.MaxScanTokenSize)
+
+			_, err := readPinnedFingerprint("pin.toml", func(string) ([]byte, error) { return []byte(body), nil })
+			require.ErrorIs(t, err, bufio.ErrTooLong)
 		})
 	})
 }

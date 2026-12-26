@@ -72,6 +72,37 @@ func Test_fetchArtifact(t *testing.T) {
 			t.Parallel()
 			checkUnknownArtifactName(t)
 		})
+		t.Run("ほかの取得が実行中なら照会せずに失敗する", func(t *testing.T) {
+			t.Parallel()
+			destination := filepath.Join(t.TempDir(), "shared")
+			lock, err := lockArtifactDestination(destination)
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = lock.Close() })
+
+			_, err = fetchArtifact(nil, testArtifactRepo, testArtifactBranch, userGraphArtifact, destination, nil, io.Discard)
+			require.ErrorContains(t, err, "他の取得処理が実行中")
+		})
+		t.Run("保存先にできない場所は照会前に拒否する", func(t *testing.T) {
+			t.Parallel()
+			_, err := fetchArtifact(nil, testArtifactRepo, testArtifactBranch, userGraphArtifact, ".", nil, io.Discard)
+			require.ErrorIs(t, err, errArtifactDestination)
+		})
+		t.Run("中断した交換の退避先が不明なら照会せずに失敗する", func(t *testing.T) {
+			t.Parallel()
+			destination := filepath.Join(t.TempDir(), "shared")
+			writeArtifactTestFile(t, destination+".previous", "unrelated", "keep")
+
+			_, err := fetchArtifact(nil, testArtifactRepo, testArtifactBranch, userGraphArtifact, destination, nil, io.Discard)
+			require.ErrorIs(t, err, errArtifactDestination)
+		})
+		t.Run("runの一覧を照会できなければ成果物なしと扱わない", func(t *testing.T) {
+			t.Parallel()
+			run := func(string, ...string) (string, error) { return "", xerrors.New("gh failed") }
+
+			_, err := fetchArtifact(run, testArtifactRepo, testArtifactBranch, userGraphArtifact,
+				filepath.Join(t.TempDir(), "shared"), nil, io.Discard)
+			require.ErrorIs(t, err, errArtifactRunList)
+		})
 	})
 }
 
@@ -532,6 +563,20 @@ func Test_validateDownloadedArtifact(t *testing.T) {
 			_, err := validateDownloadedArtifact(dir, userGraphArtifact, testArtifactRepo, sampleArtifactRun())
 			require.ErrorIs(t, err, errArtifactInvalid)
 		})
+		t.Run("取得先のディレクトリが無ければ失敗する", func(t *testing.T) {
+			t.Parallel()
+			_, err := validateDownloadedArtifact(filepath.Join(t.TempDir(), "absent"), userGraphArtifact, testArtifactRepo, sampleArtifactRun())
+			require.ErrorIs(t, err, fs.ErrNotExist)
+		})
+		t.Run("生成元が正しくても共有対象外のファイルがあれば拒否する", func(t *testing.T) {
+			t.Parallel()
+			item, dir := sampleArtifactRun(), t.TempDir()
+			writeArtifactFixture(t, dir, item, userGraphArtifact)
+			writeArtifactTestFile(t, dir, "settings.json", "{}")
+
+			_, err := validateDownloadedArtifact(dir, userGraphArtifact, testArtifactRepo, item)
+			require.ErrorIs(t, err, errArtifactInvalid)
+		})
 	})
 }
 
@@ -799,6 +844,38 @@ func Test_validateArtifactJSON(t *testing.T) {
 			require.ErrorIs(t, validateArtifactJSON(testArtifactRoot(t, dir), seedGraphArtifact,
 				shareProvenance{GraphCommit: testArtifactGraph}), errArtifactInvalid)
 		})
+		t.Run("グラフにノードの一覧が無ければ拒否する", func(t *testing.T) {
+			t.Parallel()
+			item, dir := sampleArtifactRun(), t.TempDir()
+			writeArtifactFixture(t, dir, item, userGraphArtifact)
+			writeArtifactTestFile(t, dir, graphArtifactFile, `{"built_at_commit":"`+testArtifactGraph+`","nodes":{},"links":[]}`)
+			require.ErrorIs(t, validateArtifactJSON(testArtifactRoot(t, dir), userGraphArtifact,
+				shareProvenance{GraphCommit: testArtifactGraph}), errArtifactInvalid)
+		})
+		t.Run("グラフがJSONでなければ拒否する", func(t *testing.T) {
+			t.Parallel()
+			item, dir := sampleArtifactRun(), t.TempDir()
+			writeArtifactFixture(t, dir, item, userGraphArtifact)
+			writeArtifactTestFile(t, dir, graphArtifactFile, "{")
+			require.ErrorIs(t, validateArtifactJSON(testArtifactRoot(t, dir), userGraphArtifact,
+				shareProvenance{GraphCommit: testArtifactGraph}), errArtifactInvalid)
+		})
+		t.Run("交換形式の版が無いメタデータを拒否する", func(t *testing.T) {
+			t.Parallel()
+			item, dir := sampleArtifactRun(), t.TempDir()
+			writeArtifactFixture(t, dir, item, userGraphArtifact)
+			writeArtifactTestFile(t, dir, metadataArtifactFile, "{}")
+			require.ErrorIs(t, validateArtifactJSON(testArtifactRoot(t, dir), userGraphArtifact,
+				shareProvenance{GraphCommit: testArtifactGraph}), errArtifactInvalid)
+		})
+		t.Run("JSONでないmanifestをseedとして受け付けない", func(t *testing.T) {
+			t.Parallel()
+			item, dir := sampleArtifactRun(), t.TempDir()
+			writeArtifactFixture(t, dir, item, seedGraphArtifact)
+			writeArtifactTestFile(t, dir, manifestArtifactFile, "[")
+			require.ErrorIs(t, validateArtifactJSON(testArtifactRoot(t, dir), seedGraphArtifact,
+				shareProvenance{GraphCommit: testArtifactGraph}), errArtifactInvalid)
+		})
 	})
 }
 
@@ -919,6 +996,13 @@ func Test_artifactDestination(t *testing.T) {
 			_, err := artifactDestination(".")
 			require.ErrorIs(t, err, errArtifactDestination)
 		})
+		t.Run("親ディレクトリを作れなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			writeArtifactTestFile(t, dir, "output", "not a directory")
+			_, err := artifactDestination(filepath.Join(dir, "output", "shared"))
+			require.ErrorContains(t, err, "親ディレクトリを作成")
+		})
 	})
 }
 
@@ -946,6 +1030,14 @@ func Test_installArtifactDirectory(t *testing.T) {
 			raw, err := testArtifactRoot(t, dir).ReadFile(provenanceArtifactFile)
 			require.NoError(t, err)
 			assert.Equal(t, "new", string(raw))
+		})
+		t.Run("空の保存先には成果物一式を置く", func(t *testing.T) {
+			t.Parallel()
+			destination, staging := t.TempDir(), t.TempDir()
+			writeArtifactTestFile(t, staging, graphArtifactFile, "graph")
+
+			require.NoError(t, installArtifactDirectory(staging, destination))
+			assert.FileExists(t, filepath.Join(destination, graphArtifactFile))
 		})
 	})
 	t.Run("異常系", func(t *testing.T) {
@@ -994,6 +1086,20 @@ func Test_lockArtifactDestination(t *testing.T) {
 			_, err = lockArtifactDestination(destination)
 			require.Error(t, err)
 		})
+		t.Run("ロックの名前がシンボリックリンクなら辿らず失敗する", func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			require.NoError(t, os.Symlink("elsewhere", filepath.Join(dir, "shared.lock")))
+
+			_, err := lockArtifactDestination(filepath.Join(dir, "shared"))
+			require.ErrorContains(t, err, "ロックを開く")
+			assert.NoFileExists(t, filepath.Join(dir, "elsewhere"))
+		})
+		t.Run("保存先の親が無ければ失敗する", func(t *testing.T) {
+			t.Parallel()
+			_, err := lockArtifactDestination(filepath.Join(t.TempDir(), "absent", "shared"))
+			require.ErrorIs(t, err, fs.ErrNotExist)
+		})
 	})
 }
 
@@ -1021,6 +1127,19 @@ func Test_recoverArtifactDirectory(t *testing.T) {
 			assert.Equal(t, "old graph", string(graph))
 			assert.NoDirExists(t, previous)
 		})
+		t.Run("交換が済んでいれば保存先を残して退避先だけを消す", func(t *testing.T) {
+			t.Parallel()
+			destination := filepath.Join(t.TempDir(), "shared")
+			previous := destination + ".previous"
+			writeArtifactTestFile(t, previous, provenanceArtifactFile, "old")
+			writeArtifactTestFile(t, destination, provenanceArtifactFile, "new")
+
+			require.NoError(t, recoverArtifactDirectory(destination))
+			assert.NoDirExists(t, previous)
+			raw, err := testArtifactRoot(t, destination).ReadFile(provenanceArtifactFile)
+			require.NoError(t, err)
+			assert.Equal(t, "new", string(raw))
+		})
 	})
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
@@ -1032,6 +1151,14 @@ func Test_recoverArtifactDirectory(t *testing.T) {
 
 			require.ErrorIs(t, recoverArtifactDirectory(destination), errArtifactDestination)
 			assert.FileExists(t, filepath.Join(previous, "unrelated"))
+		})
+		t.Run("退避先がディレクトリでなければ触らずエラーを返す", func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			writeArtifactTestFile(t, dir, "shared.previous", "keep")
+
+			require.ErrorIs(t, recoverArtifactDirectory(filepath.Join(dir, "shared")), errArtifactDestination)
+			assert.FileExists(t, filepath.Join(dir, "shared.previous"))
 		})
 	})
 }
@@ -1059,6 +1186,12 @@ func Test_replaceArtifactDirectory(t *testing.T) {
 			err := replaceArtifactDirectory(filepath.Join(t.TempDir(), "missing"), dir)
 			require.ErrorIs(t, err, fs.ErrNotExist)
 			assert.FileExists(t, filepath.Join(dir, "old.json"))
+		})
+		t.Run("置き換える相手が無ければ新しい成果物を動かさない", func(t *testing.T) {
+			t.Parallel()
+			staging := t.TempDir()
+			require.ErrorIs(t, replaceArtifactDirectory(staging, filepath.Join(t.TempDir(), "absent")), fs.ErrNotExist)
+			assert.DirExists(t, staging)
 		})
 	})
 }

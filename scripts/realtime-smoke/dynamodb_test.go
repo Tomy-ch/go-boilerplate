@@ -129,6 +129,16 @@ func Test_ddbSmoke_createTable(t *testing.T) {
 		require.ErrorAs(t, err, &api)
 		assert.Equal(t, "ResourceInUseException", api.ErrorCode())
 	})
+
+	t.Run("作成後の状態を確かめられなければ作成済みとしない", func(t *testing.T) {
+		t.Parallel()
+
+		s, f := newDDB(t)
+		f.on("DescribeTable", refuseJSON)
+
+		_, err := s.createTable(t.Context())
+		assertRefused(t, err)
+	})
 }
 
 func Test_ddbSmoke_putSequence(t *testing.T) {
@@ -325,6 +335,26 @@ func Test_ddbSmoke_queryAfterCursor(t *testing.T) {
 		assert.Equal(t, VerdictIncompatible, classify(err))
 		assert.Contains(t, err.Error(), "[5 4 3]")
 	})
+
+	t.Run("seed の失敗は空の結果と比べずそのまま返す", func(t *testing.T) {
+		t.Parallel()
+
+		s, f := newDDB(t)
+		f.on("PutItem", refuseJSON)
+
+		_, err := s.queryAfterCursor(t.Context())
+		assertRefused(t, err)
+	})
+
+	t.Run("Query の拒否はそのまま返す", func(t *testing.T) {
+		t.Parallel()
+
+		s, f := newDDB(t)
+		f.on("Query", refuseJSON)
+
+		_, err := s.queryAfterCursor(t.Context())
+		assertRefused(t, err)
+	})
 }
 
 func Test_ddbSmoke_queryLatest(t *testing.T) {
@@ -348,6 +378,16 @@ func Test_ddbSmoke_queryLatest(t *testing.T) {
 
 		_, err := s.queryLatest(t.Context())
 		assert.Equal(t, VerdictIncompatible, classify(err))
+	})
+
+	t.Run("Query の拒否はそのまま返す", func(t *testing.T) {
+		t.Parallel()
+
+		s, f := newDDB(t)
+		f.on("Query", refuseJSON)
+
+		_, err := s.queryLatest(t.Context())
+		assertRefused(t, err)
 	})
 }
 
@@ -384,6 +424,16 @@ func Test_ddbSmoke_queryPaginated(t *testing.T) {
 		_, err := s.queryPaginated(t.Context())
 		assert.Equal(t, VerdictIncompatible, classify(err))
 	})
+
+	t.Run("Query の拒否はそのまま返す", func(t *testing.T) {
+		t.Parallel()
+
+		s, f := newDDB(t)
+		f.on("Query", refuseJSON)
+
+		_, err := s.queryPaginated(t.Context())
+		assertRefused(t, err)
+	})
 }
 
 func Test_ddbSmoke_timeToLive(t *testing.T) {
@@ -415,6 +465,26 @@ func Test_ddbSmoke_timeToLive(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("UpdateTimeToLive の拒否はそのまま返す", func(t *testing.T) {
+		t.Parallel()
+
+		s, f := newDDB(t)
+		f.on("UpdateTimeToLive", refuseJSON)
+
+		_, err := s.timeToLive(t.Context())
+		assertRefused(t, err)
+	})
+
+	t.Run("DescribeTimeToLive の拒否はそのまま返す", func(t *testing.T) {
+		t.Parallel()
+
+		s, f := newDDB(t)
+		f.on("DescribeTimeToLive", refuseJSON)
+
+		_, err := s.timeToLive(t.Context())
+		assertRefused(t, err)
+	})
 }
 
 func Test_ddbSmoke_cleanup(t *testing.T) {
