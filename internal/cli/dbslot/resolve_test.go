@@ -115,6 +115,7 @@ func TestResolver_Resolve(t *testing.T) {
 			got, err := r.Resolve(t.Context())
 			require.NoError(t, err)
 			assert.Equal(t, GitUnavailable, got.Git)
+			assert.Empty(t, got.SchemaGenDB, "主 checkout の生成用データベースを指させない")
 			assert.Empty(t, got.InfraNoRecreate)
 		})
 
@@ -146,6 +147,17 @@ func TestResolver_Resolve(t *testing.T) {
 			assert.Equal(t, "local", got.RealtimeTableSuffix, "スロットが無ければ埋め込み env の基底名のまま")
 			assert.Equal(t, "realtime-local", got.RealtimeQueuePrefix)
 			assert.Equal(t, "arn:aws:sns:us-east-1:000000000000:realtime-fanout-local", got.RealtimeTopic)
+		})
+
+		t.Run("スロット未取得のリンク worktree には生成用データベースを割り当てない", func(t *testing.T) {
+			t.Parallel()
+
+			r, _ := newResolver(t, t.TempDir(), probeStub{dirs: "/repo/.git/worktrees/wt3\n/repo/.git\n"})
+
+			got, err := r.Resolve(t.Context())
+			require.NoError(t, err)
+			assert.False(t, got.SlotHeld)
+			assert.Empty(t, got.SchemaGenDB, "主 checkout の生成用データベースを指させない")
 		})
 
 		t.Run("スロット取得済みならスロットの値を所有データベース・プロジェクトとする", func(t *testing.T) {
@@ -225,6 +237,7 @@ func TestResolver_Resolve(t *testing.T) {
 			require.NoError(t, err)
 			assert.False(t, got.SlotHeld)
 			assert.Equal(t, "local", got.DBLocal)
+			assert.Empty(t, got.SchemaGenDB, "主 checkout の生成用データベースを指させない")
 			assert.Equal(t, "gobp-app-go-boilerplate", got.AppProject)
 		})
 
@@ -381,6 +394,18 @@ func TestResolver_PrintEnv(t *testing.T) {
 			assert.Contains(t, out.String(), "AUTH_ISSUER='http://localhost:2013/default'\n")
 			assert.Contains(t, out.String(), "INFRA_NO_RECREATE='--no-recreate'\n")
 			assert.Contains(t, out.String(), "GOBP_GIT_CONTEXT='linked-worktree'\n")
+		})
+
+		t.Run("リースを回収されていれば生成用データベースを空で出力する", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			writeSlot(t, root, slotFileContent)
+			r, out := newResolverWithLease(t, root, probeStub{dirs: "/repo/.git/worktrees/wt3\n/repo/.git\n"},
+				&LeaseProbe{OwnedBySelf: func(int) bool { return false }})
+
+			require.NoError(t, r.PrintEnv(t.Context()))
+			assert.Contains(t, out.String(), "SCHEMA_GEN_DB=''\n")
 		})
 
 		t.Run("単一 checkout では --no-recreate を渡さない", func(t *testing.T) {
