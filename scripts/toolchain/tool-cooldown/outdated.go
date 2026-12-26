@@ -241,6 +241,10 @@ func npmReleases(ctx context.Context, client *http.Client, pkg string) ([]releas
 		return nil, err
 	}
 
+	if body.Time == nil {
+		return nil, xerrors.Wrap(errNoReleaseList, "time")
+	}
+
 	out := make([]release, 0, len(body.Time))
 	for v, at := range body.Time {
 		// created / modified は版ではなくパッケージ全体の時刻なので、版として数えない。
@@ -262,6 +266,10 @@ func pypiReleases(ctx context.Context, client *http.Client, pkg string) ([]relea
 	}
 	if err := getJSON(ctx, client, pypiBase+pkg+"/json", &body); err != nil {
 		return nil, err
+	}
+
+	if body.Releases == nil {
+		return nil, xerrors.Wrap(errNoReleaseList, "releases")
 	}
 
 	out := make([]release, 0, len(body.Releases))

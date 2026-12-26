@@ -84,7 +84,9 @@ var (
 	errUpstreamStatus = xerrors.New("unexpected upstream status")
 	// errNoPublishTime は、上流の応答に公開時刻が無かった場合のエラー。
 	errNoPublishTime = xerrors.New("no publish time in the upstream response")
-	// errUnreadableLine は、mise の宣言ファイルに解釈できない行があった場合のエラー。
+	// errNoReleaseList は、上流の応答に版の一覧の項目が無かった場合のエラー。
+	errNoReleaseList = xerrors.New("no release list in the upstream response")
+	// errUnreadableLine は、宣言ファイルに解釈できない行があった場合のエラー。
 	errUnreadableLine = xerrors.New("unreadable declaration line")
 	// errBypassInvalidLine は、バイパス lockfile に解釈できない行があった場合のエラー。
 	errBypassInvalidLine = xerrors.New("invalid bypass line")
@@ -108,8 +110,11 @@ var (
 	sectionRe = regexp.MustCompile(`^\s*\[\s*([^\[\]]+?)\s*\]\s*(?:#.*)?$`)
 	// extrasRe は extras 表記（`graphifyy[sql]` の `[sql]`）。
 	extrasRe = regexp.MustCompile(`\[[^\]]*\]$`)
-	// pyRequirementRe は requirements の 1 行を名前（extras 込み）と版へ割る。`==` で固定された
-	// 行だけを読む。範囲指定は宣言としては版を決めておらず、cooldown を測る対象にならない。
+	// pyDeclarationRe は、`==` で版を 1 つに決めた宣言の行全体に一致し、名前（extras 込み）と版へ割る。
+	pyDeclarationRe = regexp.MustCompile(
+		`^([A-Za-z0-9][A-Za-z0-9._\-]*(?:\[[^\]]*\])?)\s*==\s*([A-Za-z0-9][A-Za-z0-9.\-+!]*[A-Za-z0-9]|[A-Za-z0-9])(?:\s*;.*)?(?:\s+#.*)?$`,
+	)
+	// pyRequirementRe は、lockfile の固定の行を名前（extras 込み）と版へ割る。
 	pyRequirementRe = regexp.MustCompile(
 		`^([A-Za-z0-9][A-Za-z0-9._\-]*(?:\[[^\]]*\])?)\s*==\s*([A-Za-z0-9][A-Za-z0-9.\-+!]*)`,
 	)
@@ -359,21 +364,28 @@ func parseToolLine(section, line string) (tool, bool) {
 
 // parsePyRequirements は requirements の直接宣言を読む。キーは backend を明示した `pypi:` 付きに
 // 揃える。mise の宣言と同じ形にしておくと、窓の判定もバイパスのキーも経路で分かれずに済む。
+// `==` で版を 1 つに決めていない行があれば、読めた宣言とともに errUnreadableLine を返す。
 func parsePyRequirements(content []byte) ([]tool, error) {
-	var tools []tool
+	var (
+		tools      []tool
+		unreadable error
+	)
 	sc := bufio.NewScanner(strings.NewReader(string(content)))
-	for sc.Scan() {
+	for lineNo := 1; sc.Scan(); lineNo++ {
 		trimmed := strings.TrimSpace(sc.Text())
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
 			continue
 		}
-		m := pyRequirementRe.FindStringSubmatch(trimmed)
+		m := pyDeclarationRe.FindStringSubmatch(trimmed)
 		if m == nil {
+			unreadable = cmp.Or(unreadable, xerrors.Wrap(errUnreadableLine, fmt.Sprintf(
+				"%d 行目: %q（宣言は <name>==<version> の形で、版を 1 つに決めて書いてください）", lineNo, trimmed,
+			)))
 			continue
 		}
 		tools = append(tools, tool{key: "pypi:" + m[1], version: m[2]})
 	}
-	return tools, sc.Err()
+	return tools, cmp.Or(sc.Err(), unreadable)
 }
 
 // declarationPaths は宣言ファイルを列挙する。

@@ -422,20 +422,12 @@ func Test_parsePyRequirements(t *testing.T) {
 			assert.Equal(t, "pypi:graphifyy[sql]@0.9.25", got[0].id())
 		})
 
-		t.Run("== で固定されていない行は読まない", func(t *testing.T) {
+		t.Run("環境マーカーと行末のコメントが付いた固定を読む", func(t *testing.T) {
 			t.Parallel()
-			got, err := parsePyRequirements([]byte("sqlfluff>=4.0\n-r other.in\n"))
+			got, err := parsePyRequirements([]byte("sqlfluff == 4.6.0 ; python_version >= \"3.12\" # 理由\n"))
 			require.NoError(t, err)
-			assert.Empty(t, got)
-		})
-
-		t.Run("継続行を持つ lockfile の形でも宣言の行だけを読む", func(t *testing.T) {
-			t.Parallel()
-			got, err := parsePyRequirements([]byte(pyLockFixture))
-			require.NoError(t, err)
-			require.Len(t, got, 2)
-			assert.Equal(t, "pypi:graphifyy@0.9.25", got[0].id())
-			assert.Equal(t, "pypi:networkx@3.6.1", got[1].id())
+			require.Len(t, got, 1)
+			assert.Equal(t, "pypi:sqlfluff@4.6.0", got[0].id())
 		})
 	})
 
@@ -447,6 +439,27 @@ func Test_parsePyRequirements(t *testing.T) {
 			t.Parallel()
 			_, err := parsePyRequirements([]byte(strings.Repeat("a", bufio.MaxScanTokenSize+1) + "\n"))
 			require.Error(t, err)
+		})
+
+		t.Run("範囲の指定は、読めた宣言とともにエラーにする", func(t *testing.T) {
+			t.Parallel()
+			got, err := parsePyRequirements([]byte("# 直接宣言\nsqlfluff>=4.0\ngraphifyy==0.9.25\n"))
+			require.ErrorIs(t, err, errUnreadableLine)
+			assert.Contains(t, err.Error(), `2 行目: "sqlfluff>=4.0"`)
+			require.Len(t, got, 1)
+			assert.Equal(t, "pypi:graphifyy@0.9.25", got[0].id())
+		})
+
+		t.Run("版を 1 つに決めない == もエラーにする", func(t *testing.T) {
+			t.Parallel()
+			_, err := parsePyRequirements([]byte("sqlfluff==4.6.*\n"))
+			require.ErrorIs(t, err, errUnreadableLine)
+		})
+
+		t.Run("ほかのファイルの取り込みはエラーにする", func(t *testing.T) {
+			t.Parallel()
+			_, err := parsePyRequirements([]byte("-r other.in\n"))
+			require.ErrorIs(t, err, errUnreadableLine)
 		})
 	})
 }

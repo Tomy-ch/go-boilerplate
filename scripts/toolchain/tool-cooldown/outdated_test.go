@@ -507,6 +507,15 @@ func Test_npmReleases(t *testing.T) {
 			require.Len(t, releases, 1)
 			assert.Equal(t, "1.2.0", releases[0].version)
 		})
+
+		t.Run("安定版が無い一覧は、空の結果として返す", func(t *testing.T) {
+			t.Parallel()
+
+			releases, err := npmReleases(t.Context(), upstreamStub(t, map[string]string{"/pkg": `{"time":{}}`}), "pkg")
+
+			require.NoError(t, err)
+			assert.Empty(t, releases)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -518,6 +527,14 @@ func Test_npmReleases(t *testing.T) {
 			_, err := npmReleases(t.Context(), upstreamStub(t, map[string]string{}), "pkg")
 
 			require.Error(t, err)
+		})
+
+		t.Run("応答に版の一覧が無ければエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := npmReleases(t.Context(), upstreamStub(t, map[string]string{"/pkg": `{}`}), "pkg")
+
+			require.ErrorIs(t, err, errNoReleaseList)
 		})
 	})
 }
@@ -543,6 +560,15 @@ func Test_pypiReleases(t *testing.T) {
 			require.Len(t, releases, 1)
 			assert.Equal(t, "1.2.0", releases[0].version, "yank 済みの版は install できない")
 		})
+
+		t.Run("安定版が無い一覧は、空の結果として返す", func(t *testing.T) {
+			t.Parallel()
+
+			releases, err := pypiReleases(t.Context(), upstreamStub(t, map[string]string{"/pypi/pkg/json": `{"releases":{}}`}), "pkg")
+
+			require.NoError(t, err)
+			assert.Empty(t, releases)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -554,6 +580,14 @@ func Test_pypiReleases(t *testing.T) {
 			_, err := pypiReleases(t.Context(), upstreamStub(t, map[string]string{}), "pkg")
 
 			require.Error(t, err)
+		})
+
+		t.Run("応答に版の一覧が無ければエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := pypiReleases(t.Context(), upstreamStub(t, map[string]string{"/pypi/pkg/json": `{}`}), "pkg")
+
+			require.ErrorIs(t, err, errNoReleaseList)
 		})
 	})
 }
@@ -704,9 +738,8 @@ func Test_surveyOutdated(t *testing.T) {
 	})
 }
 
+//nolint:paralleltest // t.Setenv を使う小テストがあるため
 func Test_reportOutdated(t *testing.T) {
-	t.Parallel()
-
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
@@ -766,8 +799,22 @@ func Test_reportOutdated(t *testing.T) {
 		})
 	})
 
+	//nolint:paralleltest // t.Setenv を使う小テストがあるため
 	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
+		//nolint:paralleltest // t.Setenv を使うため
+		t.Run("版の一覧が無い応答ばかりなら、件数を渡さずにエラーを返す", func(t *testing.T) {
+			output := filepath.Join(t.TempDir(), "output")
+			t.Setenv("GITHUB_OUTPUT", output)
+			client := upstreamStub(t, map[string]string{"/pkg": `{}`, "/pypi/pkg/json": `{}`})
+
+			err := reportOutdated(client, []tool{
+				{key: "npm:pkg", version: "1.1.0", file: miseFile},
+				{key: "pypi:pkg", version: "1.1.0", file: "python/pkg.in"},
+			}, options{}, outdatedNow)
+
+			require.ErrorIs(t, err, errNoUpstream)
+			assert.NoFileExists(t, output, "0 件と渡すと、更新を知らせる issue が閉じる")
+		})
 
 		t.Run("すべての上流を確認できなければ、本文を残してエラーを返す", func(t *testing.T) {
 			t.Parallel()
