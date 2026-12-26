@@ -39,17 +39,6 @@ var (
 // pageLanguage は、目次を 1 つの言語だけで作るときの、その言語。空なら指定が無い。
 type pageLanguage string
 
-// UnmarshalJSON は、書かれた値が en でも ja でもないときと、2 回目の値のときに errInvalidLanguage を返す。
-func (l *pageLanguage) UnmarshalJSON(body []byte) error {
-	var name string
-	if json.Unmarshal(body, &name) != nil || *l != "" || !slices.Contains([]string{languageEnglish, languageJapanese}, name) {
-		return xerrors.Wrap(errInvalidLanguage, string(body))
-	}
-	*l = pageLanguage(name)
-
-	return nil
-}
-
 // navigation は docs.json の中身。
 type navigation struct {
 	Language       pageLanguage    `json:"language,omitempty"`
@@ -107,6 +96,17 @@ type navigationBuilder struct {
 	sections []*docSection
 	placed   map[string]bool
 	warnings []string
+}
+
+// UnmarshalJSON は、書かれた値が en でも ja でもないときと、2 回目の値のときに errInvalidLanguage を返す。
+func (l *pageLanguage) UnmarshalJSON(body []byte) error {
+	var name string
+	if json.Unmarshal(body, &name) != nil || *l != "" || !slices.Contains([]string{languageEnglish, languageJapanese}, name) {
+		return xerrors.Wrap(errInvalidLanguage, string(body))
+	}
+	*l = pageLanguage(name)
+
+	return nil
 }
 
 // generateNavigation は、docs/ の走査結果と manifest の meta から docs.json を作る。
