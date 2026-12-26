@@ -96,7 +96,10 @@ func newTestGate(t *testing.T, s scenario, required ...string) (*gate, *fakeCloc
 				"pullRequest": s.state(elapsed),
 			}}})
 		case "/repos/" + testRepository + "/actions/runs":
-			runs := s.runs(elapsed)
+			var runs []workflowRun
+			if r.URL.Query().Get("head_sha") == headSHA {
+				runs = s.runs(elapsed)
+			}
 			writeJSON(w, map[string]any{"total_count": len(runs), "workflow_runs": runs})
 		default:
 			writeJSON(w, map[string]any{"jobs": s.jobs})
@@ -203,12 +206,13 @@ func Test_gate_wait(t *testing.T) {
 			assert.True(t, got.passed())
 		})
 
-		t.Run("待つ検査が無くても緑を返す", func(t *testing.T) {
+		t.Run("待つ検査が無くても 2 分までは緑を返さない", func(t *testing.T) {
 			t.Parallel()
-			g, _ := newTestGate(t, scenario{runs: always(), state: steady(openState())})
+			g, fake := newTestGate(t, scenario{runs: always(), state: steady(openState())})
 			got, err := g.wait(t.Context())
 			require.NoError(t, err)
 			assert.True(t, got.passed())
+			assert.Equal(t, earliestVerdict, fake.current.Sub(testStart))
 		})
 	})
 
@@ -329,10 +333,10 @@ func Test_gate_decided(t *testing.T) {
 		t.Run("未着の検査は 5 分ちょうどで打ち切る", func(t *testing.T) {
 			t.Parallel()
 			missing := verdict{missing: []string{"a.yaml"}}
-			early, err := (&gate{}).decided(t.Context(), missing, nil, arrivalLimit-time.Second)
+			early, err := (&gate{}).decided(t.Context(), missing, nil, 299*time.Second)
 			require.NoError(t, err)
 			assert.False(t, early)
-			due, err := (&gate{}).decided(t.Context(), missing, nil, arrivalLimit)
+			due, err := (&gate{}).decided(t.Context(), missing, nil, 300*time.Second)
 			require.NoError(t, err)
 			assert.True(t, due)
 		})
@@ -343,10 +347,10 @@ func Test_gate_decided(t *testing.T) {
 				failed:  []workflowRun{testRun("a.yaml", statusCompleted, "failure")},
 				missing: []string{"b.yaml"},
 			}
-			early, err := (&gate{}).decided(t.Context(), failed, nil, earliestVerdict-time.Second)
+			early, err := (&gate{}).decided(t.Context(), failed, nil, 119*time.Second)
 			require.NoError(t, err)
 			assert.False(t, early)
-			due, err := (&gate{}).decided(t.Context(), failed, nil, earliestVerdict)
+			due, err := (&gate{}).decided(t.Context(), failed, nil, 120*time.Second)
 			require.NoError(t, err)
 			assert.True(t, due)
 		})
@@ -707,6 +711,36 @@ func Test_workflowRun_startedFor(t *testing.T) {
 		t.Run("base が違えば false", func(t *testing.T) {
 			t.Parallel()
 			assert.False(t, started(testTitle(testNumber, "develop")))
+		})
+
+		t.Run("action が _ を含む語でも true", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, started(strings.Replace(testTitle(testNumber, mainLine), "opened", "ready_for_review", 1)))
+		})
+
+		t.Run("番号の頭に 0 があれば false", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, started(strings.Replace(testTitle(testNumber, mainLine), "pr=7", "pr=07", 1)))
+		})
+
+		t.Run("base の前の部分だけが同じなら false", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, started(testTitle(testNumber, mainLine+"-next")))
+		})
+
+		t.Run("base の大文字と小文字が違えば false", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, started(testTitle(testNumber, strings.ToUpper(mainLine))))
+		})
+
+		t.Run("action の値が無ければ false", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, started(strings.TrimSuffix(testTitle(testNumber, mainLine), "opened")))
+		})
+
+		t.Run("action の項が無ければ false", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, started(strings.TrimSuffix(testTitle(testNumber, mainLine), " action=opened")))
 		})
 
 		t.Run("決めた形でない題は false", func(t *testing.T) {
