@@ -166,9 +166,9 @@ func TestFacts_observe(t *testing.T) {
 
 			var facts Facts
 
-			facts.observe(Event{At: 200, Branch: new("b")})
+			facts.observe(Event{At: 300, Branch: new("b")})
 			facts.observe(Event{At: 100, SessionID: new("s1"), Branch: new("a")})
-			facts.observe(Event{At: 300, SessionID: new("s2"), Branch: new("b")})
+			facts.observe(Event{At: 200, SessionID: new("s2"), Branch: new("b")})
 
 			assert.Equal(t, Facts{
 				SessionID: new("s1"), StartedAt: new(int64(100)), EndedAt: new(int64(300)), Branches: []string{"b", "a"},

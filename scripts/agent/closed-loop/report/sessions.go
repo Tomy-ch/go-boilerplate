@@ -54,8 +54,8 @@ type Sessions struct {
 
 // ReadSessions は、記録の置き場 claudeDir と codexDir を読み、期間の報告を返します。nil の置き場は読みません。
 func ReadSessions(claudeDir, codexDir *string, period Period, declaredSkills []string) Sessions {
-	claude, claudeSessions := readInput(claudeDir, event.Claude, period)
-	codex, codexSessions := readInput(codexDir, event.Codex, period)
+	claude, claudeSessions := readInput(claudeDir, event.Claude, period, readLog)
+	codex, codexSessions := readInput(codexDir, event.Codex, period, readLog)
 	summary := Summarize(slices.Concat(claudeSessions, codexSessions), period)
 
 	codexSilent := codex.Status == NotProvided || (codex.Status == Complete && len(codexSessions) == 0)
@@ -82,8 +82,10 @@ func uncalledSkills(declared []string, calls event.SkillCalls) []string {
 	return uncalled
 }
 
-// readInput は、置き場 dir の記録を読み、読めた範囲と、期間に活動のあったセッションを返します。
-func readInput(dir *string, client event.Client, period Period) (Coverage, []event.Facts) {
+// readInput は、置き場 dir の記録を read で 1 件ずつ読み、読めた範囲と、期間に活動のあったセッションを返します。
+func readInput(
+	dir *string, client event.Client, period Period, read func(file string) (string, error),
+) (Coverage, []event.Facts) {
 	if dir == nil {
 		return Coverage{Status: NotProvided}, nil
 	}
@@ -94,7 +96,7 @@ func readInput(dir *string, client event.Client, period Period) (Coverage, []eve
 	)
 
 	coverage.walk(*dir, func(file string) {
-		content, err := readLog(file)
+		content, err := read(file)
 		if err != nil {
 			coverage.FilesIncomplete++
 

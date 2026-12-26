@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -144,7 +145,7 @@ func Test_runReport(t *testing.T) {
 			env.root = t.TempDir()
 			put(t, env.root, ".claude/skills", "")
 
-			require.ErrorContains(t, runReport(t.Context(), reportOptions{}, env, &bytes.Buffer{}), "スキルの一覧")
+			require.ErrorIs(t, runReport(t.Context(), reportOptions{}, env, &bytes.Buffer{}), syscall.ENOTDIR)
 		})
 
 		t.Run("gitの共通ディレクトリが分からなければエラーを返す", func(t *testing.T) {
@@ -163,7 +164,10 @@ func Test_runReport(t *testing.T) {
 			env := newEnvironment(t)
 			put(t, env.root, ".git/gbp-closed-loop/marks", "")
 
-			require.ErrorContains(t, runReport(t.Context(), reportOptions{}, env, &bytes.Buffer{}), "打刻の置き場")
+			err := runReport(t.Context(), reportOptions{}, env, &bytes.Buffer{})
+
+			require.ErrorIs(t, err, syscall.ENOTDIR)
+			require.ErrorContains(t, err, "打刻の置き場")
 		})
 
 		t.Run("出力に書けなければエラーを返す", func(t *testing.T) {
@@ -215,7 +219,7 @@ func Test_declaredSkills(t *testing.T) {
 
 			_, err := declaredSkills(root)
 
-			require.Error(t, err)
+			require.ErrorIs(t, err, syscall.ENOTDIR)
 		})
 	})
 }

@@ -156,8 +156,8 @@ func Test_readInput(t *testing.T) {
 		t.Run("置き場の指定が無いことと、空の置き場を区別する", func(t *testing.T) {
 			t.Parallel()
 
-			missing, _ := readInput(nil, event.Claude, testPeriod)
-			empty, _ := readInput(new(t.TempDir()), event.Claude, testPeriod)
+			missing, _ := readInput(nil, event.Claude, testPeriod, readLog)
+			empty, _ := readInput(new(t.TempDir()), event.Claude, testPeriod, readLog)
 
 			assert.Equal(t, Coverage{Status: NotProvided}, missing)
 			assert.Equal(t, Coverage{Status: Complete}, empty)
@@ -170,15 +170,17 @@ func Test_readInput(t *testing.T) {
 		t.Run("一部のファイルを開けなければ、読めた分だけを返す", func(t *testing.T) {
 			t.Parallel()
 
-			if os.Geteuid() == 0 {
-				t.Skip("root は権限に関わらず読めるため、読めないファイルを作れない")
-			}
-
 			dir := t.TempDir()
 			writeLog(t, dir, "prompt.jsonl", claudePrompt(t, 150, "s1"))
-			require.NoError(t, os.Chmod(writeLog(t, dir, "skill.jsonl", skillRow(t, 150, object{"skill": "used"})), 0o000))
+			broken := writeLog(t, dir, "skill.jsonl", skillRow(t, 150, object{"skill": "used"}))
 
-			coverage, sessions := readInput(&dir, event.Claude, testPeriod)
+			coverage, sessions := readInput(&dir, event.Claude, testPeriod, func(file string) (string, error) {
+				if file == broken {
+					return "", fs.ErrPermission
+				}
+
+				return readLog(file)
+			})
 
 			assert.Equal(t, Coverage{Status: Partial, FilesRead: 1, FilesIncomplete: 1}, coverage)
 			require.Len(t, sessions, 1)
@@ -189,9 +191,11 @@ func Test_readInput(t *testing.T) {
 			t.Parallel()
 
 			dir := t.TempDir()
-			require.NoError(t, os.Symlink("missing", filepath.Join(dir, "link.jsonl")))
+			writeLog(t, dir, "prompt.jsonl", claudePrompt(t, 150, "s1"))
 
-			coverage, sessions := readInput(&dir, event.Claude, testPeriod)
+			coverage, sessions := readInput(&dir, event.Claude, testPeriod, func(string) (string, error) {
+				return "", fs.ErrPermission
+			})
 
 			assert.Equal(t, Coverage{Status: Failed, FilesIncomplete: 1}, coverage)
 			assert.Empty(t, sessions)

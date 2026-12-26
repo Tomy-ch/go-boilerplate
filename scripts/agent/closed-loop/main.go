@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 	"time"
 
 	"go-boilerplate/pkg/exec"
@@ -26,7 +27,10 @@ const (
 	exitUsage   = 2
 )
 
-var errUsage = xerrors.New("使い方が誤っています（closed-loop report [flags]）")
+var (
+	errUsage        = xerrors.New("使い方が誤っています（closed-loop report [flags]）")
+	errMissingValue = xerrors.New("値がありません（- で始まる値は指定できません）")
+)
 
 // environment は、実行ごとに変わる外側の値です。
 type environment struct {
@@ -99,6 +103,10 @@ func parseReportOptions(args []string) (reportOptions, error) {
 		"from": &opts.from, "to": &opts.to, "transcripts": &opts.transcripts, "codex": &opts.codex,
 	} {
 		flags.Func(name, "", func(v string) error {
+			if strings.HasPrefix(v, "-") {
+				return errMissingValue
+			}
+
 			*value = &v
 
 			return nil
