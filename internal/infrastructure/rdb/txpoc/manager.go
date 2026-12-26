@@ -15,6 +15,8 @@ import (
 	"go-boilerplate/pkg/backoff"
 	"go-boilerplate/pkg/retry"
 	"go-boilerplate/pkg/xerrors"
+
+	"gorm.io/gorm"
 )
 
 // ErrManagerClosed は、Close の後に Do が呼ばれたことを示します。
@@ -44,8 +46,9 @@ type Counters struct {
 // Manager は、*sql.DB から接続を専有して tx を開く tx.Manager の実装です。
 // COMMIT の結果を判定できないときは apperror.ErrOutcomeUnknown を含むエラーを返し、再試行しません。
 type Manager struct {
-	db   *sql.DB
-	opts Options
+	db       *sql.DB
+	opts     Options
+	openGorm func(gorm.ConnPool, *gorm.Config) (*gorm.DB, error)
 
 	attempts  atomic.Int64
 	connCalls atomic.Int64
@@ -57,7 +60,7 @@ type Manager struct {
 
 // NewManager は、Manager を作ります。
 func NewManager(db *sql.DB, opts Options) *Manager {
-	return &Manager{db: db, opts: opts}
+	return &Manager{db: db, opts: opts, openGorm: OpenGorm}
 }
 
 // TxFromContext は、Do が fn に渡す ctx から tx を取り出します。
@@ -147,7 +150,7 @@ func (m *Manager) doOnce(ctx context.Context, fn func(ctx context.Context) error
 		m.rollback(mcancel, sqlTx)
 	}()
 
-	gormDB, err := OpenGorm(sqlTx, GormConfig())
+	gormDB, err := m.openGorm(sqlTx, GormConfig())
 	if err != nil {
 		return err
 	}

@@ -12,7 +12,8 @@ import (
 
 type gormKey struct{}
 
-// GormConfig は、GORM が自分で tx も savepoint も開かない設定を、呼び出しごとに新しい値で返します。
+// GormConfig は、書込みごとの暗黙の tx と、入れ子の Transaction による savepoint を無効にした設定を、
+// 呼び出しごとに新しい値で返します。Begin と Transaction の明示的な呼び出しは防ぎません。
 func GormConfig() *gorm.Config {
 	return &gorm.Config{
 		SkipDefaultTransaction:   true,

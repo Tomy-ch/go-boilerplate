@@ -10,10 +10,12 @@ import (
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
+	"go-boilerplate/pkg/xerrors"
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 type immediateSleeper struct{}
@@ -277,6 +279,30 @@ func TestManager_doOnce(t *testing.T) {
 			})
 			assert.Equal(t, OutcomeNotSent, ClassifyCommitError(err))
 			require.ErrorIs(t, err, context.Canceled)
+		})
+
+		t.Run("GORM を開けなければ fn を呼ばずに rollback して接続を返す", func(t *testing.T) {
+			t.Parallel()
+			db := newInternalSQLDB(t)
+			m := NewManager(db, Options{CommitTimeout: time.Second, CleanupTimeout: time.Second})
+			errOpen := xerrors.New("open")
+			var opened gorm.ConnPool
+			m.openGorm = func(conn gorm.ConnPool, _ *gorm.Config) (*gorm.DB, error) {
+				opened = conn
+				return nil, errOpen
+			}
+			var reached atomic.Int32
+
+			err := m.doOnce(context.Background(), func(context.Context) error {
+				reached.Add(1)
+				return nil
+			})
+
+			require.ErrorIs(t, err, errOpen)
+			assert.Equal(t, int32(0), reached.Load())
+			_, execErr := opened.ExecContext(context.Background(), "SELECT 1")
+			require.ErrorIs(t, execErr, sql.ErrTxDone)
+			assert.Equal(t, 0, db.Stats().InUse)
 		})
 
 		t.Run("接続を取れなければ失敗する", func(t *testing.T) {
