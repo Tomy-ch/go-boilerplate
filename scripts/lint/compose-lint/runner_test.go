@@ -388,5 +388,14 @@ func Test_plainText(t *testing.T) {
 			assert.Empty(t, plainText(declared["reset"]))
 			assert.Empty(t, plainText(declared["absent"]))
 		})
+
+		t.Run("別名は、付けた名前を値と取り違えない", func(t *testing.T) {
+			t.Parallel()
+
+			declared := declare(t, "other: &github_token tool_config\nalias: *github_token\n")
+
+			assert.Equal(t, "tool_config", plainText(declared["other"]))
+			assert.Empty(t, plainText(declared["alias"]))
+		})
 	})
 }

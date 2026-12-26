@@ -133,7 +133,7 @@ func checkRunner(target string, declared map[string]yaml.Node) string {
 
 // plainText は、!reset のような指定が付いた値を空にします。compose がその値を捨てるためです。
 func plainText(node yaml.Node) string {
-	if node.ShortTag() != "!!str" {
+	if node.Kind != yaml.ScalarNode || node.ShortTag() != "!!str" {
 		return ""
 	}
 

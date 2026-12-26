@@ -35,6 +35,7 @@ func Test_secretScanPushRecipe(t *testing.T) {
 			recipe := string(output)
 			assert.Regexp(t, `^go run \./scripts/workflow/push-additions -remote 'origin' -- \\\n\s*sh -c '`, recipe)
 			assert.Contains(t, recipe, `tool-image go_tool_runner < /dev/null)" || exit 1;`)
+			assert.Contains(t, recipe, `export TOOL_IMAGE_TAG DOCKER_DEFAULT_PLATFORM="${DOCKER_DEFAULT_PLATFORM-}";`)
 			assert.Contains(t, recipe, "run --rm -T go_tool_runner make secret-scan-push-ci'")
 		})
 	})

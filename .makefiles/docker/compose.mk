@@ -31,7 +31,8 @@ TOOL_RUNNERS = go_tool_runner node_tool_runner python_tool_runner
 TOOL_COMPOSE = docker compose -f docker-compose.yaml -f docker/tools/compose.yaml
 
 # 標準入力を閉じるのは、secret-scan-push が渡す tar を、後のコマンドに残すため。
-tool_image = TOOL_IMAGE_TAG="$$(go run ./scripts/toolchain/tool-image $(1) < /dev/null)" || exit 1; export TOOL_IMAGE_TAG
+# platform を空でも渡すのは、組むときに使わない .env の値で、起動だけが別の platform を求めないため。
+tool_image = TOOL_IMAGE_TAG="$$(go run ./scripts/toolchain/tool-image $(1) < /dev/null)" || exit 1; export TOOL_IMAGE_TAG DOCKER_DEFAULT_PLATFORM="$${DOCKER_DEFAULT_PLATFORM-}"
 
 # $(1) のツールランナーを起動する。$(2) は docker compose run に足す指定。
 tool_run = $(call tool_image,$(1)); $(TOOL_COMPOSE) run --rm $(if $(2),$(2) )$(1)
