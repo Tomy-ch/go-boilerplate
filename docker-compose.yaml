@@ -267,18 +267,6 @@ services:
       - tools
       - database
 
-  er_diagram_generator: # ER図生成ツール
-    image: schemaspy/schemaspy:7.0.2@sha256:c8f98116a5cfe4b00b379eeb23b2022cdea4c9192cbccb843a75049e752479b7
-    user: "${UID:-1000}:${GID:-1000}"
-    ports:
-      # 採番は docs/maintenance/local-environment.md「Host port allocation」。
-      - "2002:3000"
-    volumes:
-      - ./docker/database/schemaspy/schemaspy.properties:/schemaspy.properties
-      - ./docs/er-diagram:/output
-    profiles:
-      - generate
-
 # -------------------------------------
 # ツールランナー
 # user: root は必須。mise を /root 配下に配置しており、非 root では mise/各ツールを解決できないため。

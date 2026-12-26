@@ -240,7 +240,7 @@ make slot-release    # app 停止+イメージ削除 → スロット解放 → 
   作り直す。test データベースには対になる store が無いため、その再作成に reset は付かない。
   衝突し得るのは固定の識別子を持つ stream だけで（subject ごとの stream は再 seed で新しい UUID に
   なる）、この失敗が当たり前ではなく紛らわしいものになっているのはそのためである。
-- `sql_editor` / `docs_server` / `er_diagram_generator` / `mock_auth_server` は、いずれも自前のデファクト
+- `sql_editor` / `docs_server` / `mock_auth_server` は、いずれも自前のデファクト
   ポートを持たないため `2000` 番台に置いている。規則とその帯が安全な理由は
   [`local-environment.ja.md`](local-environment.ja.md) にある。
 - `docker/`・`internal/cli/dbslot`・`.makefiles/` を含む配線のため、変更時はこのドキュメントも更新すること。
