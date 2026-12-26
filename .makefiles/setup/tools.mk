@@ -20,8 +20,8 @@ SETUP_VERIFY_SAMPLE_REMOVAL = go run ./scripts/setup/verify-sample-removal
 # sample-api:end
 
 # git commit を積むため、ツールランナーを経由せずホストで走らせる。
-SETUP_REMOVE_LICENSED_SCANNERS = $(TSX) scripts/setup/remove-licensed-scanners
+SETUP_REMOVE_LICENSED_SCANNERS = go run ./scripts/setup/remove-licensed-scanners
 # lang-choice:begin
 # git commit を積むため、ツールランナーを経由せずホストで走らせる。
-SETUP_REMOVE_DOC_LANGUAGE = $(TSX) scripts/setup/remove-doc-language
+SETUP_REMOVE_DOC_LANGUAGE = go run ./scripts/setup/remove-doc-language
 # lang-choice:end
