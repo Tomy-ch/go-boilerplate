@@ -24,7 +24,7 @@ import (
 const (
 	// readyAttempts は、応答を確かめる回数の上限。
 	readyAttempts = 30
-	// retryInterval は、応答が無かったときに次の確認まで待つ時間。
+	// retryInterval は、応答を確かめられなかった後に待つ時間。
 	retryInterval = 2 * time.Second
 	// probeTimeout は、1 回の確認にかける時間の上限。
 	probeTimeout = 2 * time.Second
@@ -45,7 +45,8 @@ type bootCheck struct {
 
 // server は、起動したサーバのプロセス。
 type server struct {
-	exited chan struct{}
+	process *os.Process
+	exited  chan struct{}
 }
 
 func main() {
@@ -94,7 +95,7 @@ func (c bootCheck) build(ctx context.Context, binary string) error {
 }
 
 // boot は、command を起動して応答できる状態になるまで待ち、結果によらず止めてから返ります。
-// 応答できる状態にならなければ、logPath に溜めた出力を標準出力へ出してエラーを返します。
+// 応答できる状態にならなければ、サーバの出力を c.stdout へ出してエラーを返します。
 func (c bootCheck) boot(ctx context.Context, logPath string, command ...string) error {
 	log, err := os.Create(logPath) //nolint:gosec // logPath はこのツールが作る一時フォルダの中
 	if err != nil {
@@ -135,7 +136,7 @@ func (c bootCheck) boot(ctx context.Context, logPath string, command ...string) 
 // startServer は、command を dir で起動し、標準出力と標準エラー出力を log へ書かせます。
 // ctx が終わると終了を求め、stopGrace を過ぎても残っていれば強制終了します。
 func startServer(ctx context.Context, dir string, log *os.File, command ...string) (*server, error) {
-	cmd := exec.CommandContext(ctx, command[0], command[1:]...) //nolint:gosec // ビルドした実行ファイルだけを走らせる
+	cmd := exec.CommandContext(ctx, command[0], command[1:]...) //nolint:gosec // 走らせるコマンドは、このツールかテストが決める
 	cmd.Dir = dir
 	cmd.Stdout = log
 	cmd.Stderr = log
@@ -146,7 +147,7 @@ func startServer(ctx context.Context, dir string, log *os.File, command ...strin
 		return nil, xerrors.Wrap(err, "start server")
 	}
 
-	srv := &server{exited: make(chan struct{})}
+	srv := &server{process: cmd.Process, exited: make(chan struct{})}
 
 	go func() {
 		defer close(srv.exited)
@@ -157,19 +158,13 @@ func startServer(ctx context.Context, dir string, log *os.File, command ...strin
 	return srv, nil
 }
 
-// alive は、プロセスがまだ終わっていないかを返します。
+// alive は、プロセスがまだ終わっていないかを返します。exited は終了から少し遅れて閉じるため、プロセスに直接確かめます。
 func (s *server) alive() bool {
-	select {
-	case <-s.exited:
-		return false
-	default:
-		return true
-	}
+	return s.process.Signal(syscall.Signal(0)) == nil
 }
 
-// waitReady は、probe が成功するまで readyAttempts 回まで確かめ、応答できる状態になったかを返します。
-// alive が false を返したら残りの回数を待たずに諦めます。probe に応えたのが別のプロセスのこともあるため、
-// 成功と見なすのは、その後も alive が true のときだけです。
+// waitReady は、応答できる状態になったかを返します。alive が false を返したら、残りの回数を待たずに諦めます。
+// probe に応えたのが別のプロセスのこともあるため、成功と見なすのは、その後も alive が true のときだけです。
 func waitReady(ctx context.Context, alive func() bool, probe func(context.Context) bool, out io.Writer) bool {
 	for attempt := 1; attempt <= readyAttempts; attempt++ {
 		if ctx.Err() != nil || !alive() {

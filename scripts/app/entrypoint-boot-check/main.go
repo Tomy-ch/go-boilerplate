@@ -64,7 +64,7 @@ func judge(entrypoint, output string, bootErr error) string {
 	}
 
 	if !strings.Contains(output, "unknown "+entrypoint) {
-		return "non-zero exit but not via the 'unknown " + entrypoint + "' path (boot / DI / DB connection may have failed)"
+		return "non-zero exit but not via the 'unknown " + entrypoint + "' path (boot / DI / DB connection may have failed): " + bootErr.Error()
 	}
 
 	return ""

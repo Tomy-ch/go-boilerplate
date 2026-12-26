@@ -16,6 +16,9 @@ import (
 // errExit は、起動したプロセスが 0 以外で終わったことの代わりに使う失敗。
 var errExit = xerrors.New("exit status 1")
 
+// calledFile は、checkout のアプリケーションが起動したときに残すファイルの名前。
+const calledFile = "called"
+
 // checkout は、受け取った引数と output を書いて status で終わるアプリケーションを作り、そのパスを返します。
 func checkout(t *testing.T, status int, output string) string {
 	t.Helper()
@@ -28,6 +31,7 @@ import (
 )
 
 func main() {
+	_ = os.WriteFile("` + calledFile + `", nil, 0o600)
 	_, _ = os.Stdout.WriteString("args: " + strings.Join(os.Args[1:], " ") + "\n")
 	_, _ = os.Stderr.WriteString(` + strconv.Quote(output+"\n") + `)
 	os.Exit(` + strconv.Itoa(status) + `)
@@ -53,13 +57,26 @@ func Test_run(t *testing.T) {
 
 			var stdout, stderr bytes.Buffer
 
-			code := run(t.Context(), checkout(t, 1, "unknown job: x"), []string{"job"}, &stdout, &stderr)
+			root := checkout(t, 1, "unknown job: x")
+			code := run(t.Context(), root, []string{"job"}, &stdout, &stderr)
 
 			assert.Equal(t, 0, code)
 			assert.Contains(t, stdout.String(), "----- job output -----\nargs: job __ci_boot_check_no_such_job__\nunknown job: x\n")
 			assert.Contains(t, stdout.String(),
 				"\n------------------------\nOK: the job entrypoint booted (DI / DB constructed) and correctly rejected an unknown job\n")
 			assert.Empty(t, stderr.String())
+			assert.FileExists(t, filepath.Join(root, calledFile))
+		})
+
+		t.Run("worker でも、知らない名前が拒まれたら 0 を返す", func(t *testing.T) {
+			t.Parallel()
+
+			var stdout, stderr bytes.Buffer
+
+			code := run(t.Context(), checkout(t, 1, "unknown worker: x"), []string{"worker"}, &stdout, &stderr)
+
+			assert.Equal(t, 0, code, stderr.String())
+			assert.Contains(t, stdout.String(), "OK: the worker entrypoint booted")
 		})
 	})
 
@@ -79,16 +96,65 @@ func Test_run(t *testing.T) {
 			assert.Contains(t, stderr.String(), "not via the 'unknown worker' path")
 		})
 
+		t.Run("job の拒否の文言があっても、0 で終わったら 1 を返す", func(t *testing.T) {
+			t.Parallel()
+
+			var stdout, stderr bytes.Buffer
+
+			code := run(t.Context(), checkout(t, 0, "unknown job: x"), []string{"job"}, &stdout, &stderr)
+
+			assert.Equal(t, 1, code)
+			assert.NotContains(t, stdout.String(), "OK:")
+			assert.Contains(t, stderr.String(), "exit 0 returned for an unknown job")
+		})
+
+		t.Run("worker の拒否の文言があっても、0 で終わったら 1 を返す", func(t *testing.T) {
+			t.Parallel()
+
+			var stdout, stderr bytes.Buffer
+
+			code := run(t.Context(), checkout(t, 0, "unknown worker: x"), []string{"worker"}, &stdout, &stderr)
+
+			assert.Equal(t, 1, code)
+			assert.NotContains(t, stdout.String(), "OK:")
+			assert.Contains(t, stderr.String(), "exit 0 returned for an unknown worker")
+		})
+
+		t.Run("job の確認で worker の拒否が出たら 1 を返す", func(t *testing.T) {
+			t.Parallel()
+
+			var stdout, stderr bytes.Buffer
+
+			code := run(t.Context(), checkout(t, 1, "unknown worker: x"), []string{"job"}, &stdout, &stderr)
+
+			assert.Equal(t, 1, code)
+			assert.NotContains(t, stdout.String(), "OK:")
+			assert.Contains(t, stderr.String(), "not via the 'unknown job' path")
+		})
+
+		t.Run("go を起動できなければ、その理由を出して 1 を返す", func(t *testing.T) {
+			t.Parallel()
+
+			var stdout, stderr bytes.Buffer
+
+			code := run(t.Context(), filepath.Join(t.TempDir(), "missing"), []string{"job"}, &stdout, &stderr)
+
+			assert.Equal(t, 1, code)
+			assert.Contains(t, stderr.String(), "no such file or directory")
+		})
+
 		t.Run("入口が無ければ、使い方を出し、起動せずに 2 を返す", func(t *testing.T) {
 			t.Parallel()
 
 			var stdout, stderr bytes.Buffer
 
-			code := run(t.Context(), t.TempDir(), nil, &stdout, &stderr)
+			root := checkout(t, 0, "")
+			code := run(t.Context(), root, nil, &stdout, &stderr)
 
 			assert.Equal(t, 2, code)
 			assert.Empty(t, stdout.String())
 			assert.Contains(t, stderr.String(), "usage:")
+			assert.NoFileExists(t, filepath.Join(root, calledFile))
 		})
 
 		t.Run("知らない入口なら、使い方を出し、起動せずに 2 を返す", func(t *testing.T) {
@@ -96,11 +162,13 @@ func Test_run(t *testing.T) {
 
 			var stdout, stderr bytes.Buffer
 
-			code := run(t.Context(), t.TempDir(), []string{"server"}, &stdout, &stderr)
+			root := checkout(t, 0, "")
+			code := run(t.Context(), root, []string{"server"}, &stdout, &stderr)
 
 			assert.Equal(t, 2, code)
 			assert.Empty(t, stdout.String())
 			assert.Contains(t, stderr.String(), "usage:")
+			assert.NoFileExists(t, filepath.Join(root, calledFile))
 		})
 	})
 }
