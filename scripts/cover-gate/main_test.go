@@ -166,6 +166,27 @@ func Test_countStatements(t *testing.T) {
 			require.Equal(t, statements{covered: 5, total: 7}, got)
 			assert.Regexp(t, `(?m)^total:\s+\(statements\)\s+`+fmt.Sprintf(`%.1f%%$`, 100*float64(got.covered)/float64(got.total)), string(out))
 		})
+
+		t.Run("go tool cover が合計に入れない、関数の外の関数リテラルの文も数える", func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+			source := filepath.Join(dir, "a.go")
+			require.NoError(t, os.WriteFile(source, []byte("package a\n\nfunc F() {\n\t_ = 1\n}\n\nvar G = func() {\n\t_ = 2\n}\n"), 0o600))
+
+			profile := "mode: set\n" + source + ":3.10,5.2 1 1\n" + source + ":7.16,9.2 1 0\n"
+			path := filepath.Join(dir, "coverage.out")
+			require.NoError(t, os.WriteFile(path, []byte(profile), 0o600))
+
+			out, err := exec.CommandContext(t.Context(), "go", "tool", "cover", "-func="+path).Output()
+			require.NoError(t, err)
+
+			got, err := countStatements(profile)
+
+			require.NoError(t, err)
+			assert.Equal(t, statements{covered: 1, total: 2}, got)
+			assert.Regexp(t, `(?m)^total:\s+\(statements\)\s+100\.0%$`, string(out))
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
