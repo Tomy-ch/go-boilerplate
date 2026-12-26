@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"io"
 	"io/fs"
+	"maps"
+	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -98,6 +100,24 @@ func Test_run(t *testing.T) {
 			assert.Empty(t, stdout.String())
 		})
 
+		t.Run("置き場がシンボリックリンクでも、その先の文書を調べる", func(t *testing.T) {
+			t.Parallel()
+
+			files := soundFiles()
+			for name, file := range maps.Clone(files) {
+				if rest, ok := strings.CutPrefix(name, codexDir+"/"); ok {
+					delete(files, name)
+					files["shared/"+rest] = file
+				}
+			}
+			files[codexDir] = &fstest.MapFile{Mode: fs.ModeSymlink, Data: []byte("shared")}
+			files["shared/extra.md"] = &fstest.MapFile{Data: []byte("`make ghost`")}
+			var findings findingsError
+			require.ErrorAs(t, run(files, io.Discard), &findings)
+			require.Len(t, findings.findings, 1)
+			assert.Equal(t, ".codex/extra.md", findings.findings[0].file)
+		})
+
 		t.Run("定義の置き場が無ければ失敗する", func(t *testing.T) {
 			t.Parallel()
 
@@ -156,7 +176,54 @@ func Test_inspect(t *testing.T) {
 			for _, f := range result.findings {
 				rules = append(rules, f.rule)
 			}
-			assert.Equal(t, []string{"cross-env", "structure", "frontmatter", "structure", "make-ref", "path-ref"}, rules)
+			assert.Equal(t, []string{"structure", "frontmatter", "structure", "cross-env", "make-ref", "path-ref"}, rules)
+		})
+
+		t.Run("片側だけに置く宣言が古びていれば指摘する", func(t *testing.T) {
+			t.Parallel()
+
+			files := soundFiles()
+			for name := range files {
+				if strings.HasPrefix(name, ".claude/skills/graphify-code/") {
+					delete(files, name)
+				}
+			}
+			result, err := inspect(openFiles(t, files))
+			require.NoError(t, err)
+			require.Len(t, result.findings, 1)
+			assert.Equal(t, allowlistFile, result.findings[0].file)
+		})
+
+		// doc-pair:begin
+		t.Run("共通の本文のずれを指摘する", func(t *testing.T) {
+			t.Parallel()
+
+			files := soundFiles()
+			files[workerEntry] = &fstest.MapFile{Data: append(bytes.Clone(files[workerEntry].Data), "足した行\n"...)}
+			result, err := inspect(openFiles(t, files))
+			require.NoError(t, err)
+			require.Len(t, result.findings, 1)
+			assert.Equal(t, workerEntry, result.findings[0].file)
+			assert.Equal(t, coreRule, result.findings[0].rule)
+		})
+		// doc-pair:end
+
+		t.Run("両方の環境で、静かに走らせる名前も実物の索引で解き、無いものだけを指摘する", func(t *testing.T) {
+			t.Parallel()
+
+			content := "`make ai-lint` `make ai-new-<name>`\n`make ai-absent`\n`docs/none.md`\n`make ghost` " + ignoreDirective
+			files := soundFiles()
+			files["makefile"] = &fstest.MapFile{Data: []byte("lint:\nnew-%:\nai-%:\n")}
+			files[".claude/a.md"] = &fstest.MapFile{Data: []byte(content)}
+			files[".codex/a.md"] = &fstest.MapFile{Data: []byte(content)}
+			result, err := inspect(openFiles(t, files))
+			require.NoError(t, err)
+			assert.Equal(t, []finding{
+				{".claude/a.md", 2, "make-ref", "存在しない make ターゲットを参照しています: `make ai-absent`"},
+				{".claude/a.md", 3, "path-ref", "存在しないパスを参照しています: `docs/none.md`"},
+				{".codex/a.md", 2, "make-ref", "存在しない make ターゲットを参照しています: `make ai-absent`"},
+				{".codex/a.md", 3, "path-ref", "存在しないパスを参照しています: `docs/none.md`"},
+			}, result.findings)
 		})
 
 		t.Run("どちらかの環境を読めなければ失敗する", func(t *testing.T) {
@@ -200,12 +267,14 @@ func Test_repository_environment(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("スキルかエージェントの置き場を読めなければ失敗する", func(t *testing.T) {
+		t.Run("スキル・エージェント・文書の置き場を読めなければ失敗する", func(t *testing.T) {
 			t.Parallel()
 
 			_, err := brokenRepository(t, claudeSkills).environment(claudeDir, isClaudeAgent)
 			require.ErrorIs(t, err, fs.ErrPermission)
 			_, err = brokenRepository(t, claudeAgents).environment(claudeDir, isClaudeAgent)
+			require.ErrorIs(t, err, fs.ErrPermission)
+			_, err = brokenRepository(t, claudeDir).environment(claudeDir, isClaudeAgent)
 			require.ErrorIs(t, err, fs.ErrPermission)
 		})
 	})
@@ -317,6 +386,18 @@ func Test_inspectClaudeMarkdown(t *testing.T) {
 			findings, err := inspectClaudeMarkdown(openFiles(t, files), environment{markdown: []string{".claude/a.md"}})
 			require.NoError(t, err)
 			assert.Len(t, findings, 1)
+		})
+
+		t.Run("節の番号は、Claude のスキルから読む", func(t *testing.T) {
+			t.Parallel()
+
+			files := soundFiles()
+			files[".claude/skills/demo/SKILL.md"] = &fstest.MapFile{Data: []byte("## 1. A\n")}
+			files[".claude/a.md"] = &fstest.MapFile{Data: []byte("`demo` §1 `demo` §2")}
+			env := environment{skills: []string{"demo"}, markdown: []string{".claude/a.md"}}
+			findings, err := inspectClaudeMarkdown(openFiles(t, files), env)
+			require.NoError(t, err)
+			assert.Equal(t, []string{"`demo` に存在しない節を参照しています: §2（実在するのは §1）"}, messages(findings))
 		})
 
 		// doc-pair:begin
@@ -489,6 +570,24 @@ func Test_inspectCodexSkills(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, checkCodexSkillFiles(".codex/skills/none", false, false), findings)
 		})
+
+		// doc-pair:begin
+		t.Run("訳の構造の崩れは、入口があるときだけ指摘する", func(t *testing.T) {
+			t.Parallel()
+
+			files := soundFiles()
+			files[".codex/skills/demo/SKILL.ja.md"] = &fstest.MapFile{Data: []byte("# 題\n")}
+			env := environment{skills: []string{"demo"}}
+			findings, err := inspectCodexSkills(openFiles(t, files), env)
+			require.NoError(t, err)
+			require.Len(t, findings, 1)
+			assert.Equal(t, ".codex/skills/demo/SKILL.ja.md", findings[0].file)
+			delete(files, ".codex/skills/demo/SKILL.md")
+			findings, err = inspectCodexSkills(openFiles(t, files), env)
+			require.NoError(t, err)
+			assert.Equal(t, []string{"`SKILL.md` がありません"}, messages(findings))
+		})
+		// doc-pair:end
 
 		// doc-pair:begin
 		t.Run("訳の無いスキルを指摘する", func(t *testing.T) {

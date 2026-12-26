@@ -9,7 +9,7 @@ import (
 
 const translationFile = "SKILL.ja.md"
 
-var headingPattern = regexp.MustCompile(`^(#{1,6})` + space + `+(.*?)` + space + `*$`)
+var headingPattern = regexp.MustCompile(`^(#{1,6})` + space + `+(` + lineChar + `*?)` + space + `*$`)
 
 type heading struct {
 	level  int

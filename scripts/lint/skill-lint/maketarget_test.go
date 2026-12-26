@@ -38,6 +38,12 @@ func Test_declaredTargets(t *testing.T) {
 			assert.Equal(t, []string{"a"}, declaredTargets("a:"))
 		})
 
+		t.Run("名前に使う記号を受け取る", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, []string{"a_1.%+/b-c"}, declaredTargets("a_1.%+/b-c: dep"))
+		})
+
 		t.Run("U+FEFF と全角の空白で名前を区切る", func(t *testing.T) {
 			t.Parallel()
 
@@ -196,6 +202,12 @@ func Test_makeTargetsIn(t *testing.T) {
 			t.Parallel()
 
 			assert.Equal(t, []string{"go-lint", "test"}, makeTargetsIn("make -s go-lint test"))
+		})
+
+		t.Run("名前に使う記号と、置き換える印を含む名前を取り出す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, []string{"a-<n>", "b-{c,d}", "e-*", "f_%.g/h1"}, makeTargetsIn("make a-<n> b-{c,d} e-* f_%.g/h1"))
 		})
 
 		t.Run("U+FEFF と全角の空白で名前を区切る", func(t *testing.T) {

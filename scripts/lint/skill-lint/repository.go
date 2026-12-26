@@ -73,13 +73,15 @@ func (r *repository) indexEntries() error {
 func (r *repository) makefileSources() ([]string, error) {
 	var sources []string
 
-	for _, entry := range r.entries {
-		inMakefiles := strings.HasPrefix(entry, ".makefiles/") && isMakefileFragment(entry)
-		if !inMakefiles && !isRootMakefile(entry) {
-			continue
-		}
+	fragments, err := r.filesUnder(".makefiles", ".mk", func(string) bool { return false })
+	if err != nil {
+		return nil, err
+	}
 
-		content, err := r.read(entry)
+	roots := slices.DeleteFunc(slices.Clone(r.entries), func(entry string) bool { return !isRootMakefile(entry) })
+
+	for _, file := range slices.Concat(fragments, roots) {
+		content, err := r.read(file)
 		if err != nil {
 			return nil, err
 		}
@@ -93,8 +95,6 @@ func (r *repository) makefileSources() ([]string, error) {
 func isRootMakefile(file string) bool {
 	return file == "makefile" || file == "Makefile" || file == "GNUmakefile"
 }
-
-func isMakefileFragment(file string) bool { return strings.HasSuffix(file, ".mk") }
 
 func (r *repository) read(file string) (string, error) {
 	content, err := fs.ReadFile(r.files, file)
@@ -116,9 +116,9 @@ func (r *repository) readIfPresent(file string) (*string, error) {
 }
 
 func (r *repository) exists(file string) bool {
-	_, err := fs.Stat(r.files, path.Clean(file))
+	info, err := fs.Stat(r.files, path.Clean(file))
 
-	return err == nil
+	return err == nil && (info.IsDir() || !strings.HasSuffix(file, "/"))
 }
 
 func (r *repository) list(dir string, accept func(fs.DirEntry) bool) ([]string, error) {
@@ -142,16 +142,33 @@ func (r *repository) list(dir string, accept func(fs.DirEntry) bool) ([]string, 
 	return names, nil
 }
 
-func (r *repository) markdown(root string) []string {
-	return slices.DeleteFunc(slices.Clone(r.entries), func(entry string) bool {
-		return !strings.HasPrefix(entry, root+"/") || !strings.HasSuffix(entry, ".md") || isExternalSkillPath(entry) || r.isDirectory(entry)
+func (r *repository) markdown(root string) ([]string, error) {
+	return r.filesUnder(root, ".md", func(dir string) bool {
+		return slices.Contains(excludedDirectories, path.Base(dir)) || isExternalSkillPath(dir)
 	})
 }
 
-func (r *repository) isDirectory(file string) bool {
-	info, err := fs.Lstat(r.files, file)
+func (r *repository) filesUnder(root, suffix string, skips func(string) bool) ([]string, error) {
+	if !r.exists(root) {
+		return nil, nil
+	}
 
-	return err == nil && info.IsDir()
+	var files []string
+
+	err := fs.WalkDir(r.files, root, func(file string, entry fs.DirEntry, err error) error {
+		switch {
+		case err != nil:
+			return err
+		case entry.IsDir() && skips(file):
+			return fs.SkipDir
+		case !entry.IsDir() && strings.HasSuffix(file, suffix):
+			files = append(files, file)
+		}
+
+		return nil
+	})
+
+	return files, xerrors.Wrap(err, "failed to walk directory")
 }
 
 func isExternalSkillPath(candidate string) bool {
@@ -187,7 +204,7 @@ func (r *repository) repoPathExists(candidate, fromDir string) bool {
 }
 
 func (r *repository) existsFromEither(file, fromDir string) bool {
-	return r.exists(file) || r.exists(path.Join(fromDir, file))
+	return r.exists(file) || r.exists(fromDir+"/"+file)
 }
 
 func (r *repository) asRepoPath(span string) (string, bool) {

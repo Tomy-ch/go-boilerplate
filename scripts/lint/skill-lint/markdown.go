@@ -30,7 +30,7 @@ type sourceLine struct {
 
 type sectionRef struct {
 	skill   string
-	section int
+	section float64
 }
 
 func isSpace(r rune) bool {
@@ -143,8 +143,8 @@ func foldScalar(following []string) string {
 	return trimSpace(strings.Join(folded, " "))
 }
 
-func numberedSections(content string) map[int]bool {
-	sections := map[int]bool{}
+func numberedSections(content string) map[float64]bool {
+	sections := map[float64]bool{}
 
 	for _, line := range linesOutsideFence(content) {
 		if matched := numberedHeading.FindStringSubmatch(line.text); matched != nil {
@@ -165,10 +165,10 @@ func sectionRefs(line string) []sectionRef {
 	return refs
 }
 
-func sectionNumber(digits string) int {
-	number, err := strconv.Atoi(digits)
+func sectionNumber(digits string) float64 {
+	number, err := strconv.ParseFloat(digits, 64)
 	if err != nil {
-		return math.MaxInt
+		return math.Inf(1)
 	}
 
 	return number

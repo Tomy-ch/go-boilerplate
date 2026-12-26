@@ -65,6 +65,7 @@ func Test_isCoreDocument(t *testing.T) {
 
 			assert.True(t, isCoreDocument(workerEntry))
 			assert.True(t, isCoreDocument(workerReference))
+			assert.True(t, isCoreDocument(".claude/skills/cluster-bootstrap/SKILL.md"))
 			assert.True(t, isCoreDocument(".claude/skills/cluster-lead/references/locale.md"))
 			assert.True(t, isCoreDocument(".claude/skills/cluster-lead/references/my-local.md"))
 		})
@@ -130,6 +131,12 @@ func Test_withoutFrontmatter(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("本文にある 2 つ目の区切りを残す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, "a\n---\nb", string(withoutFrontmatter([]byte("---\n---\na\n---\nb"))))
+		})
+
 		t.Run("前置きを除く", func(t *testing.T) {
 			t.Parallel()
 
@@ -172,6 +179,15 @@ func Test_parseCoreDeclaration(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("読めない行だけなら、その行だけを指摘する", func(t *testing.T) {
+			t.Parallel()
+
+			declared, findings := parseCoreDeclaration("壊れた行")
+			assert.Empty(t, declared)
+			require.Len(t, findings, 1)
+			assert.Equal(t, 1, findings[0].line)
+		})
 
 		t.Run("1 件も無ければ、それを指摘する", func(t *testing.T) {
 			t.Parallel()
@@ -260,8 +276,10 @@ func Test_checkCore(t *testing.T) {
 			t.Parallel()
 
 			findings := checkCore(nil, nil)
-			require.Len(t, findings, 2)
-			assert.Contains(t, findings[0].message, "共通の本文が 1 件もありません")
+			assert.Equal(t, []finding{
+				{coreDeclaration, 1, coreRule, "共通の本文が 1 件もありません（cluster-bootstrap / cluster-lead / cluster-worker）"},
+				{coreDeclaration, 1, coreRule, "共通の本文の宣言がありません"},
+			}, findings)
 		})
 
 		t.Run("読めない行があれば、それだけを指摘し、本文とは照らさない", func(t *testing.T) {

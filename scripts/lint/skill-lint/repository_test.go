@@ -2,6 +2,8 @@ package main
 
 import (
 	"io/fs"
+	"slices"
+	"strings"
 	"testing"
 	"testing/fstest"
 
@@ -148,6 +150,15 @@ func Test_repository_indexEntries(t *testing.T) {
 			assert.Empty(t, repo.rootEntries)
 		})
 
+		t.Run("除く置き場の中の名前を、索引に入れない", func(t *testing.T) {
+			t.Parallel()
+
+			files := fstest.MapFS{"node_modules/a.json": {}, "tmp/b.toml": {}, ".git/c.yaml": {}, "vendor/d.yml": {}}
+			repo := &repository{files: files, baseNames: map[string]bool{}, rootEntries: map[string]bool{}}
+			require.NoError(t, repo.indexEntries())
+			assert.Equal(t, map[string]bool{"node_modules": true, "tmp": true, ".git": true, "vendor": true}, repo.baseNames)
+		})
+
 		t.Run("走査できなければ失敗する", func(t *testing.T) {
 			t.Parallel()
 
@@ -175,10 +186,29 @@ func Test_repository_makefileSources(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("置き場の外の断片を読まない", func(t *testing.T) {
+			t.Parallel()
+
+			sources, err := openFiles(t, fstest.MapFS{"x/a.mk": {Data: []byte("a:\n")}}).makefileSources()
+			require.NoError(t, err)
+			assert.Empty(t, sources)
+		})
+
+		t.Run("取得物と同じ名前の置き場も読み、名前だけが断片のディレクトリを読まない", func(t *testing.T) {
+			t.Parallel()
+
+			files := fstest.MapFS{".makefiles/tmp/a.mk": {Data: []byte("a:\n")}, ".makefiles/b.mk/c.mk": {Data: []byte("c:\n")}}
+			sources, err := openFiles(t, files).makefileSources()
+			require.NoError(t, err)
+			assert.Equal(t, []string{"c:\n", "a:\n"}, sources)
+		})
+
 		t.Run("読めなければ失敗する", func(t *testing.T) {
 			t.Parallel()
 
 			_, err := brokenRepository(t, ".makefiles/go/test.mk").makefileSources()
+			require.ErrorIs(t, err, fs.ErrPermission)
+			_, err = brokenRepository(t, ".makefiles").makefileSources()
 			require.ErrorIs(t, err, fs.ErrPermission)
 		})
 	})
@@ -208,30 +238,6 @@ func Test_isRootMakefile(t *testing.T) {
 			assert.False(t, isRootMakefile("makefile.bak"))
 			assert.False(t, isRootMakefile("MAKEFILE"))
 			assert.False(t, isRootMakefile("a/makefile"))
-		})
-	})
-}
-
-func Test_isMakefileFragment(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("mk を断片として読む", func(t *testing.T) {
-			t.Parallel()
-
-			assert.True(t, isMakefileFragment(".makefiles/lint.mk"))
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("同じ置き場の README を読まない", func(t *testing.T) {
-			t.Parallel()
-
-			assert.False(t, isMakefileFragment(".makefiles/README.md"))
 		})
 	})
 }
@@ -324,6 +330,15 @@ func Test_repository_exists(t *testing.T) {
 			assert.False(t, repo.exists("docs/none.md"))
 			assert.False(t, repo.exists("../docs/rules.md"))
 		})
+
+		t.Run("ファイルを、ディレクトリの書き方では無いと答える", func(t *testing.T) {
+			t.Parallel()
+
+			repo := soundRepository(t)
+			assert.False(t, repo.exists("docs/rules.md/"))
+			assert.False(t, repo.existsFromEither("docs/rules.md/", "."))
+			assert.False(t, repo.existsFromEither("rules.md/", "docs"))
+		})
 	})
 }
 
@@ -372,44 +387,68 @@ func Test_repository_markdown(t *testing.T) {
 			t.Parallel()
 
 			repo := openFiles(t, fstest.MapFS{".claude/a.md": {}, ".claude/b/c.md": {}, ".claude/d.txt": {}, ".claudex/e.md": {}})
-			assert.Equal(t, []string{".claude/a.md", ".claude/b/c.md"}, repo.markdown(claudeDir))
+			files, err := repo.markdown(claudeDir)
+			require.NoError(t, err)
+			assert.Equal(t, []string{".claude/a.md", ".claude/b/c.md"}, files)
 		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("外から持ち込むスキルと、名前だけが Markdown のディレクトリを含めない", func(t *testing.T) {
+		t.Run("外から持ち込むスキル・取得物・名前だけが Markdown のディレクトリを含めない", func(t *testing.T) {
 			t.Parallel()
 
-			repo := openFiles(t, fstest.MapFS{".claude/skills/graphify/SKILL.md": {}, ".claude/x.md/y.txt": {}})
-			assert.Empty(t, repo.markdown(claudeDir))
+			repo := openFiles(t, fstest.MapFS{".claude/skills/graphify/SKILL.md": {}, ".claude/tmp/a.md": {}, ".claude/x.md/y.txt": {}})
+			files, err := repo.markdown(claudeDir)
+			require.NoError(t, err)
+			assert.Empty(t, files)
 		})
 	})
 }
 
-func Test_repository_isDirectory(t *testing.T) {
+func Test_repository_filesUnder(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("ディレクトリを見分ける", func(t *testing.T) {
+		t.Run("起点がシンボリックリンクなら先へ進み、途中のリンクはたどらない", func(t *testing.T) {
 			t.Parallel()
 
-			assert.True(t, soundRepository(t).isDirectory("docs"))
+			repo := openFiles(t, fstest.MapFS{
+				"real/a.md":   {},
+				"real/b.txt":  {},
+				"other/c.md":  {},
+				"link":        {Mode: fs.ModeSymlink, Data: []byte("real")},
+				"real/nested": {Mode: fs.ModeSymlink, Data: []byte("../other")},
+			})
+			files, err := repo.filesUnder("link", ".md", func(string) bool { return false })
+			require.NoError(t, err)
+			assert.Equal(t, []string{"link/a.md"}, files)
+		})
+
+		t.Run("選んだディレクトリの中へ進まない", func(t *testing.T) {
+			t.Parallel()
+
+			repo := openFiles(t, fstest.MapFS{"a/b/c.md": {}, "a/d/e.md": {}})
+			files, err := repo.filesUnder("a", ".md", func(dir string) bool { return dir == "a/b" })
+			require.NoError(t, err)
+			assert.Equal(t, []string{"a/d/e.md"}, files)
 		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("ファイルと、無いものを、ディレクトリとしない", func(t *testing.T) {
+		t.Run("置き場が無ければ何も返さず、読めなければ失敗する", func(t *testing.T) {
 			t.Parallel()
 
-			repo := soundRepository(t)
-			assert.False(t, repo.isDirectory("makefile"))
-			assert.False(t, repo.isDirectory("none"))
+			files, err := soundRepository(t).filesUnder("none", ".md", func(string) bool { return false })
+			require.NoError(t, err)
+			assert.Empty(t, files)
+			_, err = brokenRepository(t, "docs").filesUnder("docs", ".md", func(string) bool { return false })
+			require.ErrorIs(t, err, fs.ErrPermission)
 		})
 	})
 }
@@ -576,6 +615,15 @@ func Test_repository_asRepoPath(t *testing.T) {
 			assert.Equal(t, "internal/domain", directory)
 		})
 
+		t.Run("小文字の拡張子を、シンボルとみなさない", func(t *testing.T) {
+			t.Parallel()
+
+			repo := openFiles(t, fstest.MapFS{"docs/x/a.go": {}})
+			file, ok := repo.asRepoPath("docs/x.md")
+			assert.True(t, ok)
+			assert.Equal(t, "docs/x.md", file)
+		})
+
 		t.Run("シンボルの形でも、パッケージが無ければパスとして返す", func(t *testing.T) {
 			t.Parallel()
 
@@ -586,6 +634,17 @@ func Test_repository_asRepoPath(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("パスに使わない記号を含む語を対象にしない", func(t *testing.T) {
+			t.Parallel()
+
+			repo := soundRepository(t)
+			assert.Empty(t, slices.DeleteFunc(strings.Split("$\\#?!\"'()|`:;@", ""), func(symbol string) bool {
+				_, ok := repo.asRepoPath("docs/a.md" + symbol + "x.md")
+
+				return !ok
+			}))
+		})
 
 		t.Run("区切りの無い語と、ルートに無い名前で始まる語を対象にしない", func(t *testing.T) {
 			t.Parallel()

@@ -2,6 +2,7 @@ package main
 
 import (
 	"math"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -68,6 +69,13 @@ func Test_linesOutsideFence(t *testing.T) {
 			t.Parallel()
 
 			assert.Equal(t, []sourceLine{{"外", 1}, {"外2", 5}}, linesOutsideFence("外\n```sh\n中\n```\n外2"))
+		})
+
+		t.Run("字下げしたフェンスと、全角の空白で字下げしたフェンスも外す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, []string{"- a", "外"}, texts(linesOutsideFence("- a\n  ```\n中\n  ```\n外")))
+			assert.Equal(t, []string{"外"}, texts(linesOutsideFence("\u3000```\n中\n\u00A0```\n外")))
 		})
 
 		t.Run("内側の短いフェンスで閉じない", func(t *testing.T) {
@@ -204,6 +212,15 @@ func Test_parseFrontmatterKeys(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("どの折り畳みの印でも、続きが無ければ空にする", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, map[string]string{"description": "", "name": "x"}, parseFrontmatterKeys([]string{"description: >-", "name: x"}))
+			assert.Equal(t, map[string]string{"description": "", "name": "x"}, parseFrontmatterKeys([]string{"description: >", "name: x"}))
+			assert.Equal(t, map[string]string{"description": "", "name": "x"}, parseFrontmatterKeys([]string{"description: |", "name: x"}))
+			assert.Equal(t, map[string]string{"description": "", "name": "x"}, parseFrontmatterKeys([]string{"description: |-", "name: x"}))
+		})
+
 		t.Run("復帰文字で終わる行を、キーとみなさない", func(t *testing.T) {
 			t.Parallel()
 
@@ -248,15 +265,29 @@ func Test_numberedSections(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("全角の空白と、いちばん深い見出しを受け取る", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, map[float64]bool{3: true}, numberedSections("##\u30003.\u3000題"))
+			assert.Equal(t, map[float64]bool{4: true}, numberedSections("###### 4. 題"))
+			assert.Equal(t, map[float64]bool{5: true}, numberedSections("## 5."))
+		})
+
 		t.Run("番号の付いた 2 段目以下の見出しから、番号を集める", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, map[int]bool{0: true, 3: true, 99: true}, numberedSections("# 題\n## 0. 序\n### 3. 小節\n## 99."))
+			assert.Equal(t, map[float64]bool{0: true, 3: true, 99: true}, numberedSections("# 題\n## 0. 序\n### 3. 小節\n## 99."))
 		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("小数の付いた見出しを節とみなさない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Empty(t, numberedSections("### 1.2 題"))
+		})
 
 		t.Run("1 段目・番号の無い見出し・フェンスの中を数えない", func(t *testing.T) {
 			t.Parallel()
@@ -271,6 +302,14 @@ func Test_sectionRefs(t *testing.T) {
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("大文字の Section・数字を含む名前・全角の空白を受け取る", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, []sectionRef{{"a2", 3}}, sectionRefs("`a2` Section 3"))
+			assert.Equal(t, []sectionRef{{"a", 3}}, sectionRefs("`a`\u3000の\u00A0section\u30003"))
+			assert.Equal(t, []sectionRef{{"a", 77}}, sectionRefs("`a`\uFEFF§77"))
+		})
 
 		t.Run("3 つの書き方を拾う", func(t *testing.T) {
 			t.Parallel()
@@ -308,17 +347,18 @@ func Test_sectionNumber(t *testing.T) {
 		t.Run("先頭の 0 を無視して数にする", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, 7, sectionNumber("007"))
+			assert.InDelta(t, 7, sectionNumber("007"), 0)
 		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("桁のあふれた番号を、実在しない番号として残す", func(t *testing.T) {
+		t.Run("表せない桁の番号を、無限大として残す", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, math.MaxInt, sectionNumber("99999999999999999999"))
+			assert.True(t, math.IsInf(sectionNumber(strings.Repeat("9", 400)), 1))
+			assert.NotEqual(t, sectionNumber("10000000000000000000"), sectionNumber("20000000000000000000"))
 		})
 	})
 }

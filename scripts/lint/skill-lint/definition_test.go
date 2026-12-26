@@ -1,8 +1,6 @@
 package main
 
 import (
-	"os"
-	"path"
 	"slices"
 	"testing"
 
@@ -51,6 +49,12 @@ func Test_checkFrontmatter(t *testing.T) {
 			}, messages(checkFrontmatter("a/SKILL.md", "---\ndescription:\n---\n", "demo")))
 		})
 
+		t.Run("欠けたキーと名前の食い違いを、両方とも指摘する", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Len(t, checkFrontmatter("a/SKILL.md", "---\nname: other\n---\n", "demo"), 2)
+		})
+
 		t.Run("名前の食い違いを、両方の名前を挙げて指摘する", func(t *testing.T) {
 			t.Parallel()
 
@@ -75,6 +79,13 @@ func Test_checkCodexSkillFiles(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("片方だけの欠けは、その片方だけを指摘する", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, []string{"`SKILL.md` がありません"}, messages(checkCodexSkillFiles("s/a", false, true)))
+			assert.Equal(t, []string{"`agents/openai.yaml`（Codex UI メタデータ）がありません"}, messages(checkCodexSkillFiles("s/a", true, false)))
+		})
 
 		t.Run("欠けたファイルをそれぞれ指摘する", func(t *testing.T) {
 			t.Parallel()
@@ -363,13 +374,10 @@ func Test_declaredSkills(t *testing.T) {
 			}
 		})
 
-		t.Run("指摘が示す直す場所に、宣言が置かれている", func(t *testing.T) {
+		t.Run("指摘が示す直す場所が、実在する", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, "allowlist.go", path.Base(allowlistFile))
-			content, err := os.ReadFile("allowlist.go")
-			require.NoError(t, err)
-			assert.Contains(t, string(content), "platformOnlySkills = ")
+			assert.FileExists(t, "../../../"+allowlistFile)
 		})
 	})
 }

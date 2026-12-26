@@ -207,7 +207,7 @@
   "scripts/lint/README.md": 4,
   "scripts/lint/skill-lint/definition_test.go": 2,
   "scripts/lint/skill-lint/definition.go": 3,
-  "scripts/lint/skill-lint/main_test.go": 12,
+  "scripts/lint/skill-lint/main_test.go": 16,
   "scripts/lint/skill-lint/main.go": 8,
   "scripts/lint/skill-lint/repository_test.go": 1,
   "scripts/portal/docs-json.test.ts": 52,

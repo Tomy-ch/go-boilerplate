@@ -144,6 +144,19 @@ func Test_headings(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("行の途中に別の改行の文字があれば、見出しとみなさない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Empty(t, headings("## 前半\u2028後半"))
+			assert.Empty(t, headings("## 前半\r後半"))
+		})
+
+		t.Run("全角の空白で区切った見出しを受け取る", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, []heading{{level: 1, text: "A", number: 1}}, headings("#\u3000A"))
+		})
+
 		t.Run("フェンスの外の見出しを返す", func(t *testing.T) {
 			t.Parallel()
 

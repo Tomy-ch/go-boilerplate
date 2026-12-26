@@ -1,29 +1,11 @@
 package main
 
 import (
-	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/stretchr/testify/assert"
 )
-
-type fakeResolver struct {
-	targets map[string]bool
-	paths   map[string]bool
-	configs map[string]bool
-}
-
-func (f fakeResolver) makeTargetExists(target string) bool { return f.targets[target] }
-
-func (f fakeResolver) repoPathExists(candidate, fromDir string) bool {
-	return f.paths[candidate] || f.paths[fromDir+"/"+candidate]
-}
-
-func (f fakeResolver) configFileExists(name string) bool { return f.configs[name] }
-
-func (f fakeResolver) asRepoPath(span string) (string, bool) {
-	return span, strings.Contains(span, "/")
-}
 
 func sections() sectionIndex {
 	return sectionIndex{"repo-ops": {0: true, 19: true, 99: true}, "how-to": {}}
@@ -38,19 +20,15 @@ func Test_checkReferences(t *testing.T) {
 		t.Run("実在する参照を通す", func(t *testing.T) {
 			t.Parallel()
 
-			resolver := fakeResolver{
-				targets: map[string]bool{"lint": true},
-				paths:   map[string]bool{"docs/a.md": true},
-				configs: map[string]bool{"a.toml": true},
-			}
-			assert.Empty(t, checkReferences("a/SKILL.md", "`make lint` `docs/a.md` `a.toml` `name`", resolver))
+			content := "`make lint` `docs/rules.md` `mise.toml` `name`"
+			assert.Empty(t, checkReferences("a/SKILL.md", content, soundRepository(t)))
 		})
 
 		t.Run("参照を書いた文書の場所からも解く", func(t *testing.T) {
 			t.Parallel()
 
-			resolver := fakeResolver{paths: map[string]bool{".claude/skills/a/scripts/run.sh": true}}
-			assert.Empty(t, checkReferences(".claude/skills/a/SKILL.md", "`scripts/run.sh`", resolver))
+			repo := openFiles(t, fstest.MapFS{".claude/skills/a/scripts/run.sh": {}, "scripts/x.sh": {}})
+			assert.Empty(t, checkReferences(".claude/skills/a/SKILL.md", "`scripts/run.sh`", repo))
 		})
 	})
 
@@ -63,7 +41,7 @@ func Test_checkReferences(t *testing.T) {
 			assert.Equal(t, []finding{
 				{"a/SKILL.md", 3, "make-ref", "存在しない make ターゲットを参照しています: `make ghost`"},
 				{"a/SKILL.md", 4, "path-ref", "存在しないパスを参照しています: `docs/absent.md`"},
-			}, checkReferences("a/SKILL.md", "見出し\n\n`make ghost`\n`docs/absent.md`", fakeResolver{}))
+			}, checkReferences("a/SKILL.md", "見出し\n\n`make ghost`\n`docs/absent.md`", soundRepository(t)))
 		})
 	})
 }
@@ -101,10 +79,10 @@ func Test_missingPath(t *testing.T) {
 		t.Run("実在するパス・設定ファイルと、どちらでもない語を通す", func(t *testing.T) {
 			t.Parallel()
 
-			resolver := fakeResolver{paths: map[string]bool{"docs/a.md": true}, configs: map[string]bool{"a.toml": true}}
-			assert.Empty(t, missingPath("docs/a.md", ".", resolver))
-			assert.Empty(t, missingPath("a.toml", ".", resolver))
-			assert.Empty(t, missingPath("name", ".", resolver))
+			repo := soundRepository(t)
+			assert.Empty(t, missingPath("docs/rules.md", ".", repo))
+			assert.Empty(t, missingPath("mise.toml", ".", repo))
+			assert.Empty(t, missingPath("name", ".", repo))
 		})
 	})
 
@@ -114,13 +92,22 @@ func Test_missingPath(t *testing.T) {
 		t.Run("無いパスを、設定ファイルとしては二重に指摘しない", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, "存在しないパスを参照しています: `docs/a.yaml`", missingPath("docs/a.yaml", ".", fakeResolver{}))
+			assert.Equal(t, "存在しないパスを参照しています: `docs/a.yaml`", missingPath("docs/a.yaml", ".", soundRepository(t)))
+		})
+
+		t.Run("どの拡張子の設定ファイルも、点で始まる名前も指摘する", func(t *testing.T) {
+			t.Parallel()
+
+			assert.NotEmpty(t, missingPath("a.yml", ".", soundRepository(t)))
+			assert.NotEmpty(t, missingPath("a.json", ".", soundRepository(t)))
+			assert.NotEmpty(t, missingPath("a.toml", ".", soundRepository(t)))
+			assert.NotEmpty(t, missingPath(".a.yaml", ".", soundRepository(t)))
 		})
 
 		t.Run("無い設定ファイルを指摘する", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, "リポジトリに存在しない設定ファイルを参照しています: `absent.yaml`", missingPath("absent.yaml", ".", fakeResolver{}))
+			assert.Equal(t, "リポジトリに存在しない設定ファイルを参照しています: `absent.yaml`", missingPath("absent.yaml", ".", soundRepository(t)))
 		})
 	})
 }
@@ -173,7 +160,7 @@ func Test_describeSections(t *testing.T) {
 		t.Run("番号の小さい順に並べる", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, "§2 / §10", describeSections(map[int]bool{10: true, 2: true}))
+			assert.Equal(t, "§2 / §10", describeSections(map[float64]bool{10: true, 2: true}))
 		})
 	})
 }

@@ -90,6 +90,14 @@ func inspect(repo *repository) (inspection, error) {
 		return inspection{}, err
 	}
 
+	parity := func(*repository, environment) ([]finding, error) {
+		return slices.Concat(
+			checkSkillParity(claude.skills, codex.skills, platformOnlySkills),
+			checkAgentParity(claude.agents, codex.agents),
+			checkAllowlist(claude.skills, codex.skills, platformOnlySkills),
+		), nil
+	}
+
 	checks := []struct {
 		inspect func(*repository, environment) ([]finding, error)
 		target  environment
@@ -97,16 +105,13 @@ func inspect(repo *repository) (inspection, error) {
 		{inspectClaudeSkills, claude},
 		{inspectClaudeAgents, claude},
 		{inspectCodexSkills, codex},
+		{parity, claude},
 		{inspectClaudeMarkdown, claude},
 		{inspectCore, claude}, // doc-pair:line
 		{inspectCodexMarkdown, codex},
 	}
 
-	findings := slices.Concat(
-		checkSkillParity(claude.skills, codex.skills, platformOnlySkills),
-		checkAgentParity(claude.agents, codex.agents),
-		checkAllowlist(claude.skills, codex.skills, platformOnlySkills),
-	)
+	var findings []finding
 
 	for _, check := range checks {
 		found, err := check.inspect(repo, check.target)
@@ -131,6 +136,11 @@ func (r *repository) environment(dir string, isAgent func(string) bool) (environ
 		return environment{}, err
 	}
 
+	markdown, err := r.markdown(dir)
+	if err != nil {
+		return environment{}, err
+	}
+
 	for i, file := range agents {
 		agents[i] = agentName(file)
 	}
@@ -138,7 +148,7 @@ func (r *repository) environment(dir string, isAgent func(string) bool) (environ
 	return environment{
 		skills:   slices.DeleteFunc(skills, func(name string) bool { return isDeclared(externalSkills, name) }),
 		agents:   agents,
-		markdown: r.markdown(dir),
+		markdown: markdown,
 	}, nil
 }
 
