@@ -214,6 +214,18 @@ jobs:
       - name: Remove the boilerplate identity
         run: pnpm --dir scripts run tsx scripts/setup/remove-boilerplate-identity
 
+      - name: Verify no make definition points at a removed tool
+        run: |
+          set -euo pipefail
+          tools="$(grep -rhoE 'scripts/setup/[a-z-]+' .makefiles --include='*.mk' | sort -u)"
+          while read -r tool; do
+            if [ ! -e "$tool" ]; then
+              echo "FAIL: .makefiles still points at $tool"
+              exit 1
+            fi
+          done <<< "$tools"
+          echo "make definitions: every tool exists"
+
       # Stripping marker blocks edits Markdown structurally, and a block that swallows one line
       # too many leaves a broken table, an orphaned heading or an unclosed fence. Nothing else
       # lints the post-removal state: the repo-wide md-lint job only ever sees the template.

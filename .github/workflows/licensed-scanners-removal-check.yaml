@@ -197,6 +197,19 @@ jobs:
           echo "removal: every declared path is gone"
         shell: bash
 
+      - name: No make definition points at a removed tool
+        run: |
+          set -euo pipefail
+          tools="$(grep -rhoE 'scripts/setup/[a-z-]+' .makefiles --include='*.mk' | sort -u)"
+          while read -r tool; do
+            if [ ! -e "$tool" ]; then
+              echo "::error::.makefiles still points at $tool"
+              exit 1
+            fi
+          done <<< "$tools"
+          echo "make definitions: every tool exists"
+        shell: bash
+
       # SARIF をアップロードする他のワークフローが使うので、CodeQL を消してもこの pin は残る。
       - name: The shared codeql-action pin survived
         run: |

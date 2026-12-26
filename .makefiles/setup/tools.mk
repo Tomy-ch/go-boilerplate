@@ -3,9 +3,8 @@
 # 引数と連鎖は .makefiles/github/operation/setup-repository.mk のレシピが持つ。
 # 値を `=` で定義するのは、TSX を参照の時点で展開させるため。
 
-SETUP_TOOL_RUNNER = docker compose run --rm node_tool_runner $(TSX)
-
 # setup-localize:begin
+SETUP_TOOL_RUNNER = docker compose run --rm node_tool_runner $(TSX)
 SETUP_REPLACE_MODULE = $(SETUP_TOOL_RUNNER) scripts/setup/replace-module
 SETUP_REPLACE_APP_METADATA = $(SETUP_TOOL_RUNNER) scripts/setup/replace-app-metadata
 SETUP_REPLACE_REPOSITORY_REFERENCE = $(SETUP_TOOL_RUNNER) scripts/setup/replace-repository-reference
@@ -16,10 +15,10 @@ SETUP_VERIFY_SETUP = docker compose run --rm \
 	node_tool_runner $(TSX) scripts/setup/verify-setup
 # setup-localize:end
 # boilerplate-only:begin
-SETUP_REMOVE_BOILERPLATE_IDENTITY = $(SETUP_TOOL_RUNNER) scripts/setup/remove-boilerplate-identity
+SETUP_REMOVE_BOILERPLATE_IDENTITY = docker compose run --rm node_tool_runner $(TSX) scripts/setup/remove-boilerplate-identity
 # boilerplate-only:end
 # sample-api:begin
-SETUP_REMOVE_SAMPLE_API = $(SETUP_TOOL_RUNNER) scripts/setup/remove-sample-api
+SETUP_REMOVE_SAMPLE_API = docker compose run --rm node_tool_runner $(TSX) scripts/setup/remove-sample-api
 
 # git status と make help を読むため、ツールランナーを経由せずホストで走らせる（worktree では .git が
 # マウント外の実体を指すファイルで、コンテナ内から辿れない）。scripts の依存もホスト側に要る。無いと、
