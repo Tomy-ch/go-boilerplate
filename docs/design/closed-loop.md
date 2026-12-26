@@ -19,6 +19,10 @@ flowchart TB
     I --> A
 ```
 
+A window with no mark other than its opening and closing, and no observed activity, is not sent. An
+empty window sent to the issue tracker stays as noise that only a person can remove, while a window
+wrongly held back keeps its marks locally and still appears in the window report.
+
 ## Where each thing lives
 
 | Concern | Home | Why there |

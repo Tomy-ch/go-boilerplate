@@ -60,9 +60,15 @@ func runnerAnswering(t *testing.T, out string, err error) *mock_exec.MockRunner 
 func put(t *testing.T, root, name, content string) {
 	t.Helper()
 
-	file := filepath.Join(root, name)
-	require.NoError(t, os.MkdirAll(filepath.Dir(file), 0o750))
-	require.NoError(t, os.WriteFile(file, []byte(content), 0o600))
+	require.NoError(t, os.MkdirAll(root, 0o750))
+
+	dir, err := os.OpenRoot(root)
+	require.NoError(t, err)
+
+	defer func() { assert.NoError(t, dir.Close()) }()
+
+	require.NoError(t, dir.MkdirAll(filepath.Dir(name), 0o750))
+	require.NoError(t, dir.WriteFile(name, []byte(content), 0o600))
 }
 
 func reported(t *testing.T, env environment, opts reportOptions) string {
@@ -316,12 +322,25 @@ func Test_sessionsText(t *testing.T) {
 
 			got := sessionsText(report.Sessions{Inputs: inputs(report.NotProvided, report.NotProvided)}, 2)
 
-			assert.Equal(t, `期間 1970-01-01 〜 1970-01-01
+			assert.Equal(t, `期間 1970-01-01 〜 1970-01-01 (JST)
 claude: 指定なし（読取 0 件、欠測ファイル 0 件、読取不能ディレクトリ 0 件）
 codex: 指定なし（読取 0 件、欠測ファイル 0 件、読取不能ディレクトリ 0 件）
 セッション記録は渡されていません（--transcripts / --codex で指定する）
   未使用スキル: 判定できず
 `, got)
+		})
+
+		t.Run("期間の両端を、JSTの日付で出す", func(t *testing.T) {
+			t.Parallel()
+
+			period, err := report.Resolve(new("2026-09-04"), new("2026-09-10"), time.Unix(0, 0))
+			require.NoError(t, err)
+
+			got := sessionsText(report.Sessions{
+				Summary: report.Summary{Period: period}, Inputs: inputs(report.NotProvided, report.NotProvided),
+			}, 2)
+
+			assert.Contains(t, got, "期間 2026-09-04 〜 2026-09-10 (JST)\n")
 		})
 
 		t.Run("すべて読めて活動が無ければ、0件とする", func(t *testing.T) {
@@ -370,19 +389,6 @@ codex: 指定なし（読取 0 件、欠測ファイル 0 件、読取不能デ�
 
 			assert.NotContains(t, got, "未使用スキル")
 			assert.NotContains(t, got, "呼ばれなかったスキル")
-		})
-	})
-}
-
-func Test_utcDay(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("UTCの日付を返す", func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, "1970-01-02", utcDay(24*60*60))
 		})
 	})
 }
