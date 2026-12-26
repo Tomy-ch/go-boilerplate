@@ -5,6 +5,8 @@ package main
 
 import (
 	"flag"
+	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"os"
@@ -40,12 +42,12 @@ func (e findingsError) Error() string {
 func main() {
 	log.SetFlags(0)
 
-	if err := run(os.Args[1:], "."); err != nil {
+	if err := run(os.Args[1:], ".", os.Stdout); err != nil {
 		log.Fatalf("%v", err)
 	}
 }
 
-func run(args []string, root string) error {
+func run(args []string, root string, stdout io.Writer) error {
 	flags := flag.NewFlagSet("doc-ref-lint", flag.ContinueOnError)
 	write := flags.Bool("write", false, "番号だけの参照に題の綴りを補って書き戻す")
 
@@ -62,7 +64,7 @@ func run(args []string, root string) error {
 		return err
 	}
 
-	findings, err := inspect(root, files, *write)
+	findings, err := inspect(root, files, *write, stdout)
 	if err != nil {
 		return err
 	}
@@ -98,7 +100,7 @@ func listFiles(root string) ([]string, error) {
 	return files, xerrors.Wrap(err, "failed to list files")
 }
 
-func inspect(root string, files []string, write bool) ([]finding, error) {
+func inspect(root string, files []string, write bool, stdout io.Writer) ([]finding, error) {
 	adrs := newADRIndex(files)
 
 	var (
@@ -147,10 +149,8 @@ func inspect(root string, files []string, write bool) ([]finding, error) {
 		return nil, errNoTargets
 	}
 
-	for _, r := range rewrites {
-		if err := overwrite(r.path, r.content); err != nil {
-			return nil, err
-		}
+	if err := applyRewrites(rewrites, stdout); err != nil {
+		return nil, err
 	}
 
 	findings := slices.Concat(references, headings, routes)
@@ -159,18 +159,41 @@ func inspect(root string, files []string, write bool) ([]finding, error) {
 	return findings, nil
 }
 
-func overwrite(path, content string) error {
+func applyRewrites(rewrites []rewrite, stdout io.Writer) error {
+	for _, r := range rewrites {
+		written, err := overwrite(r.path, r.content)
+		if err != nil {
+			return err
+		}
+
+		if written {
+			continue
+		}
+
+		if _, err := fmt.Fprintf(stdout, "doc-ref-lint: %s はリンクなので書き戻しません\n", r.path); err != nil {
+			return xerrors.Wrap(err, "failed to write result")
+		}
+	}
+
+	return nil
+}
+
+func overwrite(path, content string) (bool, error) {
 	info, err := os.Lstat(path)
 	if err != nil {
-		return xerrors.Wrap(err, "failed to stat file")
+		return false, xerrors.Wrap(err, "failed to stat file")
 	}
 
 	// リンクをたどって書くと、検査から外した文書まで変えてしまう（CLAUDE.md の先は AGENTS.md）。
 	if info.Mode()&fs.ModeSymlink != 0 {
-		return nil
+		return false, nil
 	}
 
-	return xerrors.Wrap(os.WriteFile(path, []byte(content), info.Mode().Perm()), "failed to write file")
+	if err := os.WriteFile(path, []byte(content), info.Mode().Perm()); err != nil {
+		return false, xerrors.Wrap(err, "failed to write file")
+	}
+
+	return true, nil
 }
 
 func toSet(files []string) map[string]bool {
