@@ -283,7 +283,7 @@ Markdown ファイルに対する Lint と自動修正を扱うターゲット�
 | `make md-reference-lint-ci` | スキルと文書の参照・文書の前提を検証します。 | 書式とは別に判定され、参照先のファイルを削除・移動した場合も対象にします。 |
 | `make md-markdownlint-ci` | `MD_GLOBS` に対して `markdownlint-cli2` を直接実行します。 | CI 用ターゲット |
 | `make md-mermaid-lint-ci` | `scripts/mermaid-lint/index.ts`（実 `mermaid.parse`）で ` ```mermaid ` フェンスを検証します。 | CI 用ターゲット。markdownlint は図の文法を見ません。 |
-| `make md-skill-lint-ci` | `scripts/skill-lint/index.ts` で `.claude/**` の定義（frontmatter / 対訳ペアの構造 / 参照の実在性）と、`.codex/**` との対応（skill / agent の存在対応、Codex skill の構造）を検証します。範囲: [Skill Lint](../scripts/README.ja.md#skill-lint)。 | CI 用ターゲット。markdownlint は記述と実態の一致を見ず、片側の環境にだけ入った skill も他の誰も気づきません。 |
+| `make md-skill-lint-ci` | `scripts/skill-lint/index.ts` で `.claude/**` の定義（frontmatter / 対訳ペアの構造 / 参照の実在性）と、`.codex/**` との対応（skill / agent の存在対応、Codex skill の構造）を検証します。範囲: [Skill Lint](../scripts/lint/README.ja.md#skill-lint)。 | CI 用ターゲット。markdownlint は記述と実態の一致を見ず、片側の環境にだけ入った skill も他の誰も気づきません。 |
 | `make md-premise-lint-ci` | [docs/rules.md](../docs/rules.md) の *No premise the document will outlive* を `scripts/premise-lint/index.ts` で機械化したものです。テンプレート作成後も残る文書に、そこでは真でなくなる自己参照があると落ちます。探す言い回しは `scripts/premise-lint/rules.ts` が宣言します。 | CI 用ターゲット。前提を書いてよいのは、セットアップが書き換え・削除する `README*` / `docs/get-started/**` と、`boilerplate-only` / `sample-api` マーカーで囲った領域だけです。同じ語の別語義は `scripts/premise-lint/allowances.ts` へ理由付きで宣言します。  <!-- boilerplate-only:line --> |
 | `make md-fix-ci` | `markdownlint-cli2 --fix` で `**/*.md` を直接修正します。 | CI 用ターゲットです。`vendor/`、`node_modules/`、`.git/` を除外します。 |
 
@@ -351,7 +351,7 @@ hadolint により Dockerfile を lint し、`FROM` の base image を不変の 
 | --- | --- | --- |
 | `make docker-lint` | `docker/*/Dockerfile` を hadolint で lint します。 | `go_tool_runner` コンテナ内で `make docker-lint-ci` を呼び出します。 |
 | `make docker-lint-ci` | `hadolint docker/*/Dockerfile` を直接実行します。 | CI 用ターゲット。無効化ルールは `.hadolint.yaml`。 |
-| `make compose-lint` | compose のサービス宣言を [`scripts/compose-lint`](../scripts/README.md) の規則に照らして検査します。現在の規則は「`APP_SERVICES` の各サービスが `healthcheck` を宣言していること」。 | 判定が導入した linter ではなく自前ツールなので、`migration-lint` と同じくホストで実行します（`go run`）。CI でも走ります（`compose-lint.yaml`）。 |
+| `make compose-lint` | compose のサービス宣言を [`scripts/compose-lint`](../scripts/lint/README.md) の規則に照らして検査します。現在の規則は「`APP_SERVICES` の各サービスが `healthcheck` を宣言していること」。 | 判定が導入した linter ではなく自前ツールなので、`migration-lint` と同じくホストで実行します（`go run`）。CI でも走ります（`compose-lint.yaml`）。 |
 | `make pin-images-resolve` | registry を指す参照すべて——`FROM`、`docker-compose*.yaml` の `image:`、workflow の `uses: docker://` と `services.*.image`——を現在の digest へ解決し `docker/images-pin.toml` lockfile を更新します。 | `PIN_IMAGES_MIN_AGE_DAYS`（既定 14、0 で無効）より新しい digest は quarantine します。`PIN_IMAGES_ONLY` はカンマ区切りの `image:tag` だけを解決してその他の既存 pin を維持し、apply にも同じ対象限定を適用します。`PIN_IMAGES_EXPECT` は選択対象すべての正確な digest を照合します。`PIN_IMAGES_ALLOW_FRESH` にはカンマ区切りで正確な `image:tag=sha256:<64-hex>` の例外を指定できます。registry への到達（`docker`）が要ります。 |
 | `make pin-images-apply` | 同じ 4 種の参照を lockfile を元に `image:tag@sha256:...` へ固定します（quarantine 中の image は tag のまま）。 | なし |
 | `make pin-images-check` | 同じ 4 種の参照が lockfile 通り固定済みか検証します（書き換えなし）。`${{ }}` で組み立てた `image:` は固定できる参照ではないので対象外です。 | CI ゲート。 |
@@ -366,8 +366,7 @@ hadolint により Dockerfile を lint し、`FROM` の base image を不変の 
 | `make gen-bundle-oapi-ci` | `redocly bundle` により `openapi/openapi.gen.yaml` を生成します。 | CI 用ターゲットです。 |
 | `make gen-api-docs-ci` | `redocly build-docs` により `docs/openapi/index.html` を生成します。 | CI 用ターゲットです。 |
 | `make oapi-lint-ci` | `redocly lint openapi/openapi.yaml` を直接実行します。 | CI 用ターゲットです。 |
-| `make stamp-openapi-version` | リリースブランチ名から `info.version` を書き換えます。 | `node_tool_runner` コンテナ内で `make stamp-openapi-version-ci` を実行します。`REF=release/vX.Y.Z` を取り、未指定なら `GITHUB_REF_NAME` を使います。それ以外の ref は何もしません。 |
-| `make stamp-openapi-version-ci` | `scripts/stamp-openapi-version/index.ts` を直接実行します。 | CI 用ターゲットです。 |
+| `make stamp-openapi-version` | リリースブランチ名から `info.version` を書き換えます。 | ホストで `scripts/codegen/stamp-openapi-version` を実行します。`REF=release/vX.Y.Z` を取り、未指定なら `GITHUB_REF_NAME` を使います。それ以外の ref は何もしません。 |
 | `make oapi-security-lint-ci` | Spectral + OWASP API Security ルールセットで検証します。 | CI 用ターゲット。spec だけを見る検査のためにツールランナーのイメージを起こさないので、コンテナを介さず実行します。事前に `pnpm install --dir scripts --frozen-lockfile` が必要です。 |
 | `make openapi-client-check` | frontend generator（orval）が bundle 済み spec から SSE の契約型（`DeliveryEvent` / `ControlEvent` / `StreamCursor`）を生成できることを確認します。 | `node_tool_runner` コンテナ内で `make openapi-client-check-ci` を呼び出します。生成物は `tmp/openapi-client/` に出し、コミットしません。 |
 | `make openapi-client-check-ci` | `tsx scripts/openapi-client-check` を直接実行します。 | CI 用ターゲット。事前準備は `oapi-security-lint-ci` と同じです。 |
@@ -424,7 +423,7 @@ Trivy スキャン）は放置します。ループで回すものではない�
 | `make fmt` | Go コードをフォーマットします。 | `go fmt ./...` を実行します。 |
 | `make go-lint` | GolangCI-Lint による静的解析を実行します。 | なし |
 | `make go-lint-config-check` | golangci の 3 設定が構文として妥当か検証します（`golangci-lint config verify`）。 | CI が重い lint の前に実行します。ゲートが読むのは `.golangci.yaml` だけなので、残る 2 つが受ける唯一の検査です（ADR-0088）。 |
-| `make go-lint-fast` | `.golangci-fast.yaml` で静的解析を実行します（違反が波及する規則だけ）。 | ゲートではありません。可否は `go-lint` と CI が決めます。実装中は `go-test-arch` と対で使います（ADR-0088）。 |
+| `make go-lint-fast` | `.golangci-fast.yaml` で静的解析を実行します（違反が波及する規則だけ）。 | ゲートではありません。可否は `go-lint` と CI が決めます。`go-test-arch` と対の、手元の答えが要るときに使う軽い組です（ADR-0088）。 |
 | `make go-fix` | GolangCI-Lint の自動修正を実行します。 | なし |
 | `make tidy-lib` | Go モジュール依存関係を整理し、`vendor` を更新します。 | `go mod tidy` と `go mod vendor` を順に実行します。 |
 | `make vendor-sync` | `vendor` が `go.mod` からずれていれば再生成します。 | Go 自身の vendor 整合検査が失敗したときだけ `go mod vendor` を実行するため、通常は何もしません。`post-merge` / `post-checkout` フックから呼ばれます。`vendor` は gitignore されているため、他人の `go.mod` 変更を受け取っただけの checkout が壊れる側になります。 |
@@ -433,7 +432,7 @@ Trivy スキャン）は放置します。ループで回すものではない�
 
 | コマンド | 説明 | 補足 |
 | --- | --- | --- |
-| `make go-test-arch` | `internal/architest` だけを実行します。 | DB 不要・約 1 秒。depguard が表現できない検査（集約間 import の隔離、DI パリティ、route パリティ）を受け持ちます。実装中は `go-lint-fast` と対で使います。 |
+| `make go-test-arch` | `internal/architest` だけを実行します。 | DB 不要・約 1 秒。depguard が表現できない検査（集約間 import の隔離、DI パリティ、route パリティ）を受け持ちます。`go-lint-fast` と対の、手元の答えが要るときに使う軽い組です。 |
 | `make go-test` | CI 用のテストを実行します。 | `gen` / `cmd` / `mock` / `apperror` / `scripts` を除外したパッケージ群に対して `go test` を実行します（`internal/cli` コアは計測対象に含まれます）。 |
 | `make go-test-cached` | ローカル用にテストキャッシュを有効にしてテストを実行します。 | 手元で繰り返し走らせるとき向け。除外パッケージは `test` と同じですが、`-count=1` を付けずキャッシュ結果を再利用します。 |
 | `make gen-test-repo` | テストを実行し、HTML カバレッジレポートを生成します。 | 出力先は `docs/coverage/index.html` です。 |
@@ -664,7 +663,7 @@ make graphify-query Q="transaction boundary" GRAPH=graphify-out/shared/graph.jso
 
 | コマンド | 説明 | 補足 |
 | --- | --- | --- |
-| `make base-branch` | 最新のリリースライン(`release/vX.Y.Z`)のブランチ名を 1 行で出力します。 | `git ls-remote` で `origin` の実状態を読むため(`scripts/base-branch`)、`git fetch` では更新されないローカルの `refs/remotes/origin/HEAD` が古くても、GitHub のデフォルトブランチが前のリリースラインを指したままでも答えは変わりません。「最新」の定義はコミット日時ではなくバージョン番号の数値比較で、その理由はパッケージコメントにあります。出力は装飾を持たないので `$(make base-branch)` でそのまま受けられます。プルリクエストが既にある場合はその `baseRefName` が正で、これはその fallback です。 |
+| `make base-branch` | 最新のリリースライン(`release/vX.Y.Z`)のブランチ名を 1 行で出力します。 | `git ls-remote` で `origin` の実状態を読むため(`scripts/release/base-branch`)、`git fetch` では更新されないローカルの `refs/remotes/origin/HEAD` が古くても、GitHub のデフォルトブランチが前のリリースラインを指したままでも答えは変わりません。「最新」の定義はコミット日時ではなくバージョン番号の数値比較で、その理由はパッケージコメントにあります。出力は装飾を持たないので `$(make base-branch)` でそのまま受けられます。プルリクエストが既にある場合はその `baseRefName` が正で、これはその fallback です。 |
 
 ### リリースブランチ関連
 

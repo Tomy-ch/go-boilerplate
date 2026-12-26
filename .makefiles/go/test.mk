@@ -40,7 +40,7 @@ go-test-cached: require-db-owner
 	@$(GO_TEST_ENV) TGT_PKGS="$$(go list ./... | grep -Ev '$(GO_TEST_EXCLUDE)')"; \
 	$$GOBP_NICE go test $$TGT_PKGS -cover $$GO_TEST_P_FLAG
 
-# 実装中の反復用。DB を要さず約 1 秒で終わるので、go-lint-fast と対で checkpoint に回せる。
+# go-lint-fast と対の、手元の答えが要るときに使う軽い組。DB を要さず約 1 秒で終わる。
 # depguard が持てない検査（集約間 import の隔離など）はここが受け持つ。
 go-test-arch:
 	@$(LOAD_BAND); $$GOBP_NICE go test ./internal/architest/... -count=1

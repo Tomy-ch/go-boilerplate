@@ -2,7 +2,7 @@ name: Scripts Check
 run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', github.event.pull_request.number, github.base_ref, github.event.action) || github.workflow }}
 
 # Type check and unit tests for the repository's TypeScript helper scripts (`scripts/**/*.ts`),
-# plus the 1:1 test gate.
+# plus the 1:1 test gate, and the unit tests of its Go tools (`scripts/**/*.go`).
 #
 # Many of those scripts are gates, and they all fail in the same direction when broken: they stop
 # finding things and report a clean run. Nothing downstream notices, because a gate that inspects
@@ -10,8 +10,8 @@ run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', 
 # entry point, and in `scripts/lib/**` where it is shared, precisely so it can be exercised here
 # without a repository to scan; these tests are what keeps a silent no-op from passing for a pass.
 #
-# `make go-lint` does not cover this: golangci-lint reads Go, and the Markdown / Actions lint jobs
-# run these scripts rather than checking them.
+# No other job covers this: `go-test.yaml` excludes `scripts/`, and the Markdown / Actions lint
+# jobs run these scripts rather than checking them.
 
 on:
   pull_request:
@@ -22,6 +22,13 @@ on:
       - '.github/workflows/scripts-check.yaml'
       - '.github/settings/checks.json'
       - '.lefthook.yaml'
+      - '**.go'
+      - 'go.mod'
+      - 'go.sum'
+      - 'env/.env*'
+      - 'makefile'
+      - 'scripts/**/testdata/**'
+      - 'scripts/**.tpl'
       - 'scripts/*.ts'
       - 'scripts/**/*.ts'
       - 'scripts/**/*.mts'
@@ -32,9 +39,7 @@ on:
       - 'scripts/markdown-format-needed.sh'
       - 'scripts/entrypoint-boot-check.sh'
       - '.makefiles/node/**'
-      - '.makefiles/docs/gen.mk'
-      - '.makefiles/agents/quiet.mk'
-      - '.makefiles/go/test.mk'
+      - '.makefiles/**.mk'
       - '.codex/scripts/make-ai.sh'
       - '.agents/closed-loop/marks.sh'
       - '.claude/scripts/graph-affected.ts'
@@ -53,7 +58,7 @@ concurrency:
 jobs:
   scripts-check:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       contents: read
 
@@ -107,10 +112,18 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      # shellcheck: the Go tool tests that shell out to it are checked against the version pinned in
+      # mise.toml, so the runner's own build is not enough (.makefiles/README.md, make go-test-scripts).
       - name: Setup mise and required tools
         uses: ./.github/actions/setup-mise
         with:
-          tools: node npm:pnpm
+          tools: node npm:pnpm shellcheck
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Install the script tree for scripts/
@@ -128,3 +141,18 @@ jobs:
 
       - name: Generate the static index
         run: make gen-portal-build-ci
+
+      # The Go tools embed env/.env, so it is materialized before their tests.
+      - name: Materialize ci env for embedding
+        run: make materialize-env
+
+      - name: Run Go tool tests
+        env:
+          REQUIRE_SHELLCHECK: '1'
+        run: make go-test-scripts
+
+      # Coverage here only warns. Why: .makefiles/README.md, make cover-scripts.
+      - name: Report Go tool coverage
+        env:
+          REQUIRE_SHELLCHECK: '1'
+        run: make cover-scripts

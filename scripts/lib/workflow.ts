@@ -1,5 +1,5 @@
 // ワークフロー定義を「桁」で読むための共通の切り出し。YAML パーサを使わない前提は
-// scripts/README.md の actions-cutoff-lint 節が持つ。
+// scripts/workflow/README.md の actions-cutoff-lint 節が持つ。
 
 /** 行番号（1 始まり）付きの 1 行。 */
 export type WorkflowLine = {

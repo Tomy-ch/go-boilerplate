@@ -88,4 +88,4 @@ include .makefiles/gen/gen.mk
 
 .PHONY: help
 help:
-	@$(TSX) scripts/make-help
+	@go run ./scripts/docs/make-help
