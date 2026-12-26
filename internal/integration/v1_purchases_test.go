@@ -67,8 +67,6 @@ func availablePurchaseUser(t *testing.T, e *echo.Echo) http.Header {
 
 // TestV1PurchasesSpans は、OTel の global を差し替えるため直列に実行します。
 func TestV1PurchasesSpans(t *testing.T) {
-	t.Setenv("OTEL_TRACES_SAMPLER", "always_on")
-
 	post := func(t *testing.T, purchases int, key string) (int, string) {
 		t.Helper()
 
@@ -103,6 +101,7 @@ func TestV1PurchasesSpans(t *testing.T) {
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Run("冪等性キーがあればControllerのspanを1つ作る", func(t *testing.T) {
+			t.Setenv(tracesSamplerEnv, "always_on")
 			status, spans := post(t, 1, "integration-key-1")
 
 			require.Equal(t, http.StatusCreated, status)
@@ -110,6 +109,7 @@ func TestV1PurchasesSpans(t *testing.T) {
 		})
 
 		t.Run("冪等性キーが無くてもControllerのspanを1つ作る", func(t *testing.T) {
+			t.Setenv(tracesSamplerEnv, "always_on")
 			status, spans := post(t, 1, "")
 
 			require.Equal(t, http.StatusCreated, status)
@@ -119,6 +119,7 @@ func TestV1PurchasesSpans(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Run("冪等性キーの検証に落ちればControllerのspanを作らない", func(t *testing.T) {
+			t.Setenv(tracesSamplerEnv, "always_on")
 			status, spans := post(t, 0, "invalid key")
 
 			require.Equal(t, http.StatusBadRequest, status)

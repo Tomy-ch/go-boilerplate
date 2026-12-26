@@ -70,7 +70,6 @@ func (u *upstream) requests() []*http.Request {
 	return append([]*http.Request(nil), u.received...)
 }
 
-// render は、server.port と url.full の待受ポートを <port> に置き換えて rec を描画します。
 func (u *upstream) render(t *testing.T, rec *testkit.SpanRecorder) string {
 	t.Helper()
 
@@ -84,7 +83,9 @@ func (u *upstream) render(t *testing.T, rec *testkit.SpanRecorder) string {
 }
 
 // callOutbound は、応答が得られた場合、本文を読み切って閉じてから返します。
-func callOutbound(ctx context.Context, t *testing.T, rec *testkit.SpanRecorder, u *upstream) (*http.Response, error) {
+func callOutbound(
+	ctx context.Context, t *testing.T, rec *testkit.SpanRecorder, u *upstream, authorization string,
+) (*http.Response, error) {
 	t.Helper()
 
 	member, err := baggage.NewMember("tenant", "example")
@@ -96,7 +97,9 @@ func callOutbound(ctx context.Context, t *testing.T, rec *testkit.SpanRecorder, 
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.URL+"/start?"+outboundQuery, nil)
 	require.NoError(t, err)
-	req.Header.Set("Authorization", outboundHeader)
+	if authorization != "" {
+		req.Header.Set("Authorization", authorization)
+	}
 
 	client := NewOutboundHTTPClient(NewHTTPClientTransport(rec.TracerProvider(), NewTextMapPropagator()), true)
 	res, err := client.Do(req)
@@ -122,7 +125,7 @@ func TestOutboundHTTPClientOutput(t *testing.T) {
 			rec := testkit.NewSpanRecorder(t)
 			u := newUpstream(t, http.StatusTemporaryRedirect, "/next?"+outboundQuery)
 
-			res, err := callOutbound(context.Background(), t, rec, u)
+			res, err := callOutbound(context.Background(), t, rec, u, outboundHeader)
 
 			require.NoError(t, err)
 			assert.Equal(t, http.StatusOK, res.StatusCode)
@@ -143,7 +146,7 @@ func TestOutboundHTTPClientOutput(t *testing.T) {
 			rec := testkit.NewSpanRecorder(t)
 			u := newUpstream(t, http.StatusPermanentRedirect, "/next")
 
-			res, err := callOutbound(context.Background(), t, rec, u)
+			res, err := callOutbound(context.Background(), t, rec, u, outboundHeader)
 
 			require.NoError(t, err)
 			assert.Equal(t, http.StatusOK, res.StatusCode)
@@ -156,7 +159,7 @@ func TestOutboundHTTPClientOutput(t *testing.T) {
 			rec := testkit.NewSpanRecorder(t)
 			u := newUpstream(t, http.StatusFound, "/next")
 
-			res, err := callOutbound(context.Background(), t, rec, u)
+			res, err := callOutbound(context.Background(), t, rec, u, outboundHeader)
 
 			require.NoError(t, err)
 			assert.Equal(t, http.StatusFound, res.StatusCode)
@@ -170,7 +173,7 @@ func TestOutboundHTTPClientOutput(t *testing.T) {
 			rec := testkit.NewSpanRecorder(t)
 			u := newUpstream(t, http.StatusFound, "/next")
 
-			_, err := callOutbound(ContextWithTracePropagation(context.Background(), false), t, rec, u)
+			_, err := callOutbound(ContextWithTracePropagation(context.Background(), false), t, rec, u, outboundHeader)
 
 			require.NoError(t, err)
 			received := u.requests()
@@ -186,24 +189,30 @@ func TestOutboundHTTPClientOutput(t *testing.T) {
 			rec := testkit.NewSpanRecorder(t)
 			u := newUpstream(t, http.StatusServiceUnavailable, "")
 
-			res, err := callOutbound(context.Background(), t, rec, u)
+			res, err := callOutbound(context.Background(), t, rec, u, outboundHeader)
 
 			require.NoError(t, err)
 			assert.Equal(t, http.StatusServiceUnavailable, res.StatusCode)
 			assert.Equal(t, httpClientFailedGolden, u.render(t, rec))
 		})
 
-		t.Run("URLの資格情報をspanに載せない", func(t *testing.T) {
+		t.Run("URLの資格情報を送信先にだけ届けspanに載せない", func(t *testing.T) {
 			t.Parallel()
 
 			rec := testkit.NewSpanRecorder(t)
 			u := newUpstream(t, http.StatusFound, "/next")
 			u.URL = strings.Replace(u.URL, "http://", "http://user:synthetic-password@", 1)
 
-			_, err := callOutbound(context.Background(), t, rec, u)
+			_, err := callOutbound(context.Background(), t, rec, u, "")
 
 			require.NoError(t, err)
 			assert.Equal(t, httpClientNotFollowedGolden, u.render(t, rec))
+			received := u.requests()
+			require.Len(t, received, 1)
+			user, password, ok := received[0].BasicAuth()
+			assert.True(t, ok)
+			assert.Equal(t, "user", user)
+			assert.Equal(t, "synthetic-password", password)
 		})
 	})
 
@@ -216,7 +225,7 @@ func TestOutboundHTTPClientOutput(t *testing.T) {
 			rec := testkit.NewSpanRecorder(t)
 			u := newUpstream(t, http.StatusTemporaryRedirect, "http://169.254.169.254/latest?"+outboundQuery)
 
-			_, err := callOutbound(context.Background(), t, rec, u)
+			_, err := callOutbound(context.Background(), t, rec, u, outboundHeader)
 
 			require.ErrorIs(t, err, errSSRFBlockedAddress)
 			assert.Len(t, u.requests(), 1)

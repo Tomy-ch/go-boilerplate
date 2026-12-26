@@ -30,7 +30,7 @@ var (
 	transactionSpansGolden string
 
 	logLatency    = regexp.MustCompile(`(?m)^latency_ms=(.+)$`)
-	logEventAt    = regexp.MustCompile(`(?m)^event_at="(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?\+09:00)"$`)
+	logEventAt    = regexp.MustCompile(`(?m)^event_at="(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(Z|[+-]\d{2}:\d{2}))"$`)
 	logCallerLine = regexp.MustCompile(`logging/logger\.go:\d+`)
 	logQuery      = regexp.MustCompile(`(?s)\nspan_id="([^"]+)".*?\nraw_query="([^"]*)"`)
 	logStack      = regexp.MustCompile(`(?m)^stacktrace=\[".+"\]$`)
@@ -83,7 +83,11 @@ func hideMeasured(t *testing.T, logs string, began time.Time) string {
 		total += ms
 	}
 	assert.LessOrEqual(t, total, float64(ended.Sub(began))/float64(time.Millisecond))
-	for _, m := range logEventAt.FindAllStringSubmatch(logs, -1) {
+	events := logEventAt.FindAllStringSubmatch(logs, -1)
+	require.NotEmpty(t, events)
+	require.Len(t, events, strings.Count(logs, "\nevent_at="))
+	for _, m := range events {
+		assert.Equal(t, began.Format("Z07:00"), m[2])
 		at, err := time.Parse(time.RFC3339Nano, m[1])
 		require.NoError(t, err)
 		assert.WithinRange(t, at, began, ended)

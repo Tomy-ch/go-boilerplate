@@ -2,7 +2,6 @@ package integration
 
 import (
 	"context"
-	"crypto/rand"
 	_ "embed"
 	"io"
 	"net/http"
@@ -28,12 +27,9 @@ import (
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/observability/testkit"
 	authmock "go-boilerplate/internal/usecase/boundary/auth/mock"
-	clocktest "go-boilerplate/internal/usecase/boundary/clock/testkit"
-	idempotencymock "go-boilerplate/internal/usecase/boundary/idempotency/mock"
 	signinboundary "go-boilerplate/internal/usecase/boundary/signin"
-	providermock "go-boilerplate/internal/usecase/boundary/signin/mock"
-	txmock "go-boilerplate/internal/usecase/boundary/tx/mock"
 	signinusecase "go-boilerplate/internal/usecase/signin"
+	mock_signin "go-boilerplate/internal/usecase/signin/mock"
 
 	"github.com/labstack/echo/v5"
 	"github.com/stretchr/testify/assert"
@@ -42,6 +38,8 @@ import (
 )
 
 const (
+	tracesSamplerEnv = "OTEL_TRACES_SAMPLER"
+
 	outerTraceID   = "0102030405060708090a0b0c0d0e0f10"
 	outerSampled   = "00-" + outerTraceID + "-0102030405060708-01"
 	outerUnsampled = "00-" + outerTraceID + "-0102030405060708-00"
@@ -91,7 +89,7 @@ func tracedEcho(t *testing.T, extra ...extension.UseMiddleware) (*echo.Echo, *te
 }
 
 func tracedSignIns(
-	t *testing.T, provider signinboundary.Provider, configure ...func(*echo.Echo),
+	t *testing.T, uc signinusecase.Usecase, configure ...func(*echo.Echo),
 ) (*Server, *testkit.SpanRecorder) {
 	t.Helper()
 
@@ -108,16 +106,7 @@ func tracedSignIns(
 		apply(e)
 	}
 
-	store := idempotencymock.NewMockStore(ctrl)
-	store.EXPECT().Claim(gomock.Any(), gomock.Any()).Return(true, nil).AnyTimes()
-	manager := txmock.NewMockManager(ctrl)
-	manager.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(
-		func(ctx context.Context, fn func(context.Context) error) error { return fn(ctx) },
-	).AnyTimes()
-	signin.BindHandler(e, observability.NewTracerFactory(rec.TracerProvider()), signinusecase.New(
-		provider, clocktest.NewMockClock(t, time.Date(2030, time.January, 1, 0, 0, 0, 0, time.UTC)),
-		manager, store, rand.Text,
-	))
+	signin.BindHandler(e, observability.NewTracerFactory(rec.TracerProvider()), uc)
 
 	return StartServer(t, e), rec
 }
@@ -132,7 +121,6 @@ func postSignIn(srv *Server, body, traceparent string) *http.Response {
 	return srv.Do(http.MethodPost, signInsPath, strings.NewReader(body), echo.MIMEApplicationJSON, headers)
 }
 
-// renderBoundary は、srv の待受ポートと接続元のポートを取り違えていないことを確かめ、両方を伏せて rec を描画します。
 func renderBoundary(t *testing.T, srv *Server, rec *testkit.SpanRecorder) string {
 	t.Helper()
 
@@ -163,10 +151,9 @@ func responseText(t *testing.T, res *http.Response) string {
 
 // TestHealthSpans は、OTel の global を差し替えるため直列に実行します。
 func TestHealthSpans(t *testing.T) {
-	t.Setenv("OTEL_TRACES_SAMPLER", "always_on")
-
 	t.Run("正常系", func(t *testing.T) {
 		t.Run("要求ごとに別のtraceでHTTPのspanの下にControllerのspanを作る", func(t *testing.T) {
+			t.Setenv(tracesSamplerEnv, "always_on")
 			e, rec := tracedEcho(t)
 			health.BindHandler(e, observability.NewTracerFactory(rec.TracerProvider()))
 			srv := StartServer(t, e)
@@ -183,28 +170,27 @@ func TestHealthSpans(t *testing.T) {
 
 // TestSignInSpans は、OTel の global を差し替えるため直列に実行します。
 func TestSignInSpans(t *testing.T) {
-	t.Setenv("OTEL_TRACES_SAMPLER", "always_on")
-
-	authenticated := signinboundary.Step{Token: &signinboundary.Token{
+	authenticated := signinusecase.Result{Token: &signinboundary.Token{
 		Value: "synthetic-api-token", Issuer: "example", Subject: "subject",
 		ExpiresAt: time.Date(2030, time.January, 1, 1, 0, 0, 0, time.UTC),
 	}}
-	providerOf := func(
-		t *testing.T, calls int, start func(context.Context, signinboundary.Credentials) (signinboundary.Step, error),
-	) signinboundary.Provider {
+	usecaseOf := func(
+		t *testing.T, calls int, start func(context.Context, signinusecase.StartParams) (signinusecase.Result, error),
+	) signinusecase.Usecase {
 		t.Helper()
 
-		provider := providermock.NewMockProvider(gomock.NewController(t))
-		provider.EXPECT().Start(gomock.Any(), gomock.Any()).DoAndReturn(start).Times(calls)
+		uc := mock_signin.NewMockUsecase(gomock.NewController(t))
+		uc.EXPECT().Start(gomock.Any(), gomock.Any()).DoAndReturn(start).Times(calls)
 
-		return provider
+		return uc
 	}
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Run("外の親を継いだControllerのspanとBaggageをusecaseへ渡す", func(t *testing.T) {
+			t.Setenv(tracesSamplerEnv, "always_on")
 			received := make(chan context.Context, 1)
-			srv, rec := tracedSignIns(t, providerOf(t, 1,
-				func(ctx context.Context, _ signinboundary.Credentials) (signinboundary.Step, error) {
+			srv, rec := tracedSignIns(t, usecaseOf(t, 1,
+				func(ctx context.Context, _ signinusecase.StartParams) (signinusecase.Result, error) {
 					received <- ctx
 					assert.Equal(t, testkit.SpanState{Valid: true, Recording: true}, testkit.SpanStateOf(ctx))
 
@@ -224,9 +210,10 @@ func TestSignInSpans(t *testing.T) {
 		})
 
 		t.Run("採取しない外の親ならspanを記録せずtraceだけを継ぐ", func(t *testing.T) {
+			t.Setenv(tracesSamplerEnv, "always_on")
 			received := make(chan context.Context, 1)
-			srv, rec := tracedSignIns(t, providerOf(t, 1,
-				func(ctx context.Context, _ signinboundary.Credentials) (signinboundary.Step, error) {
+			srv, rec := tracedSignIns(t, usecaseOf(t, 1,
+				func(ctx context.Context, _ signinusecase.StartParams) (signinusecase.Result, error) {
 					received <- ctx
 
 					return authenticated, nil
@@ -246,8 +233,9 @@ func TestSignInSpans(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Run("入力の検証に失敗すればControllerのspanを作らない", func(t *testing.T) {
+			t.Setenv(tracesSamplerEnv, "always_on")
 			const invalid = `{"attemptId":"attempt-example-0001"}`
-			srv, rec := tracedSignIns(t, providerOf(t, 0, nil))
+			srv, rec := tracedSignIns(t, usecaseOf(t, 0, nil))
 
 			res := postSignIn(srv, invalid, "")
 
@@ -256,7 +244,8 @@ func TestSignInSpans(t *testing.T) {
 		})
 
 		t.Run("検証を通った本文のバインドに失敗してもControllerのspanを作らない", func(t *testing.T) {
-			srv, rec := tracedSignIns(t, providerOf(t, 0, nil), func(e *echo.Echo) { e.Binder = failingBinder{} })
+			t.Setenv(tracesSamplerEnv, "always_on")
+			srv, rec := tracedSignIns(t, usecaseOf(t, 0, nil), func(e *echo.Echo) { e.Binder = failingBinder{} })
 
 			res := postSignIn(srv, startFixture, "")
 
@@ -265,9 +254,10 @@ func TestSignInSpans(t *testing.T) {
 		})
 
 		t.Run("usecaseのエラーをHTTPのspanにだけ記録する", func(t *testing.T) {
-			srv, rec := tracedSignIns(t, providerOf(t, 1,
-				func(context.Context, signinboundary.Credentials) (signinboundary.Step, error) {
-					return signinboundary.Step{}, apperror.ErrUnavailable
+			t.Setenv(tracesSamplerEnv, "always_on")
+			srv, rec := tracedSignIns(t, usecaseOf(t, 1,
+				func(context.Context, signinusecase.StartParams) (signinusecase.Result, error) {
+					return signinusecase.Result{}, apperror.ErrUnavailable
 				}))
 
 			res := postSignIn(srv, startFixture, "")
@@ -277,8 +267,9 @@ func TestSignInSpans(t *testing.T) {
 		})
 
 		t.Run("panicしても両方のspanを終了する", func(t *testing.T) {
-			srv, rec := tracedSignIns(t, providerOf(t, 1,
-				func(context.Context, signinboundary.Credentials) (signinboundary.Step, error) {
+			t.Setenv(tracesSamplerEnv, "always_on")
+			srv, rec := tracedSignIns(t, usecaseOf(t, 1,
+				func(context.Context, signinusecase.StartParams) (signinusecase.Result, error) {
 					panic(apperror.ErrInternal)
 				}))
 

@@ -115,7 +115,7 @@ func (r *SpanRecorder) Render() string {
 }
 
 // Relabel は、text に現れる記録済みの TraceID と SpanID を、Render と同じ名前に置き換えます。
-// 複数の trace が共有する SpanID は、どの span を指すか決まらないため置き換えません。
+// 複数の記録済みの trace に現れる SpanID は置き換えません。
 func (r *SpanRecorder) Relabel(text string) string {
 	labels := labelSpans(r.snapshot())
 

@@ -24,6 +24,7 @@ func TestClientOutput(t *testing.T) {
 		ds           Downstream = "acct"
 		querySecret             = "synthetic-query-secret"
 		headerSecret            = "synthetic-header-secret"
+		receivable              = 16
 	)
 
 	call := func(t *testing.T, url string, attempts int) (*testkit.SpanRecorder, error) {
@@ -64,7 +65,7 @@ func TestClientOutput(t *testing.T) {
 		t.Run("再試行ごとに別のspanを作りそのspanを送信先へ伝える", func(t *testing.T) {
 			t.Parallel()
 
-			received := make(chan string, 2)
+			received := make(chan string, receivable)
 			var failed atomic.Bool
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				received <- r.Header.Get("Traceparent")
@@ -91,7 +92,7 @@ func TestClientOutput(t *testing.T) {
 		t.Run("送信先が失敗を返しても秘密は送信先にだけ届く", func(t *testing.T) {
 			t.Parallel()
 
-			received := make(chan *http.Request, 1)
+			received := make(chan *http.Request, receivable)
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				received <- r
 				w.WriteHeader(http.StatusServiceUnavailable)

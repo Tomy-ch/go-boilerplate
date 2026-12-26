@@ -21,9 +21,6 @@ import (
 	"go.uber.org/mock/gomock"
 )
 
-// poolConnLifetime は、待機切れの検査が寿命より先に済むよう、破棄の後の再検査までの 500ms より十分長くします。
-const poolConnLifetime = 3 * time.Second
-
 func TestNew(t *testing.T) {
 	t.Parallel()
 
@@ -74,8 +71,7 @@ func assertStatExported(t *testing.T, stat *pgxpool.Stat) {
 	}, unlabeledValues(t, reg))
 }
 
-// newRecyclingPool は、接続を張る直前に beforeConnect を呼ぶプールを返します。
-func newRecyclingPool(t *testing.T, beforeConnect func(context.Context) error) *pgxpool.Pool {
+func newRecyclingPool(t *testing.T, configure func(*pgxpool.Config)) *pgxpool.Pool {
 	t.Helper()
 
 	cfg := config.MockConfigForTest(t)
@@ -85,10 +81,8 @@ func newRecyclingPool(t *testing.T, beforeConnect func(context.Context) error) *
 	require.NoError(t, err)
 	poolCfg.MaxConns = 3
 	poolCfg.MinConns = 0
-	poolCfg.MaxConnLifetime = poolConnLifetime
-	poolCfg.MaxConnIdleTime = time.Millisecond
 	poolCfg.HealthCheckPeriod = 5 * time.Millisecond
-	poolCfg.BeforeConnect = func(ctx context.Context, _ *pgx.ConnConfig) error { return beforeConnect(ctx) }
+	configure(poolCfg)
 
 	pool, err := pgxpool.NewWithConfig(context.Background(), poolCfg)
 	require.NoError(t, err)
@@ -97,7 +91,6 @@ func newRecyclingPool(t *testing.T, beforeConnect func(context.Context) error) *
 	return pool
 }
 
-// holdConns は、接続を count 本同時に借り、hold だけ待ってから全て返します。
 func holdConns(t *testing.T, pool *pgxpool.Pool, count int, hold time.Duration) {
 	t.Helper()
 
@@ -205,26 +198,44 @@ func TestPoolStatsCollector_Collect(t *testing.T) {
 			assertStatExported(t, stat)
 		})
 
-		t.Run("構築中の接続と寿命切れと待機切れの破棄を取り違えずに出力する", func(t *testing.T) {
+		t.Run("待機切れの破棄を寿命切れと取り違えずに出力する", func(t *testing.T) {
 			t.Parallel()
 
-			var blocking atomic.Bool
-			entered, resume := make(chan struct{}), make(chan struct{})
-			pool := newRecyclingPool(t, func(ctx context.Context) error {
-				if !blocking.CompareAndSwap(true, false) {
-					return nil
-				}
-				close(entered)
-				select {
-				case <-resume:
-					return nil
-				case <-ctx.Done():
-					return ctx.Err()
-				}
+			pool := newRecyclingPool(t, func(cfg *pgxpool.Config) {
+				cfg.MaxConnLifetime = 0
+				cfg.MaxConnIdleTime = time.Millisecond
 			})
 			holdConns(t, pool, 3, 0)
-			require.Eventually(t, func() bool { return pool.Stat().TotalConns() == 0 }, 30*time.Second, time.Millisecond)
-			holdConns(t, pool, 2, poolConnLifetime+50*time.Millisecond)
+			require.Eventually(t, func() bool { return pool.Stat().MaxIdleDestroyCount() == 3 }, 30*time.Second, time.Millisecond)
+
+			stat := pool.Stat()
+			require.Zero(t, stat.MaxLifetimeDestroyCount())
+			assertStatExported(t, stat)
+		})
+
+		t.Run("寿命切れの破棄と構築中の接続を取り違えずに出力する", func(t *testing.T) {
+			t.Parallel()
+
+			const lifetime = 50 * time.Millisecond
+			var blocking atomic.Bool
+			entered, resume := make(chan struct{}), make(chan struct{})
+			pool := newRecyclingPool(t, func(cfg *pgxpool.Config) {
+				cfg.MaxConnLifetime = lifetime
+				cfg.MaxConnIdleTime = time.Hour
+				cfg.BeforeConnect = func(ctx context.Context, _ *pgx.ConnConfig) error {
+					if !blocking.CompareAndSwap(true, false) {
+						return nil
+					}
+					close(entered)
+					select {
+					case <-resume:
+						return nil
+					case <-ctx.Done():
+						return ctx.Err()
+					}
+				}
+			})
+			holdConns(t, pool, 2, 2*lifetime)
 
 			blocking.Store(true)
 			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
@@ -242,7 +253,7 @@ func TestPoolStatsCollector_Collect(t *testing.T) {
 
 			require.EqualValues(t, 1, stat.ConstructingConns())
 			require.EqualValues(t, 2, stat.MaxLifetimeDestroyCount())
-			require.EqualValues(t, 3, stat.MaxIdleDestroyCount())
+			require.Zero(t, stat.MaxIdleDestroyCount())
 			assertStatExported(t, stat)
 		})
 
