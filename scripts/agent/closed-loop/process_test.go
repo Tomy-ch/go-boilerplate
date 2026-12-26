@@ -155,7 +155,7 @@ func Test_silent_Output(t *testing.T) {
 			dir := t.TempDir()
 
 			_, err = silent{lock: lock}.Output(t.Context(), dir, nil, "sh", []string{
-				"-c", "(i=0; while [ ! -e release ] && [ $i -lt 200 ]; do i=$((i+1)); sleep 0.1; done) >/dev/null 2>&1 &",
+				"-c", "(i=0; while [ ! -e release ] && [ $i -lt 600 ]; do i=$((i+1)); sleep 0.1; done) >/dev/null 2>&1 &",
 			})
 			require.NoError(t, err)
 			require.NoError(t, lock.Close())
