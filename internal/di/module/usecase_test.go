@@ -150,6 +150,7 @@ func Test_provideCouponUsecase(t *testing.T) {
 				Tracer:       deps.Tracer,
 			})
 
+			requireNoZeroField(t, got)
 			assert.Equal(t, couponuc.New(deps), got)
 		})
 	})
@@ -188,6 +189,7 @@ func Test_provideInquiryUsecase(t *testing.T) {
 				Tracer:     deps.Tracer,
 			})
 
+			requireNoZeroField(t, got)
 			assert.Equal(t, inquiryuc.New(deps), got)
 		})
 	})

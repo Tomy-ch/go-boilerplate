@@ -141,7 +141,7 @@ func TestNewEngine(t *testing.T) {
 			assert.Equal(t, deps.Revocations, e.revocations)
 			assert.Equal(t, deps.Sleeper, e.sleeper)
 			assert.Equal(t, deps.Logging, e.logging)
-			assert.NotNil(t, e.tracer)
+			assert.NotZero(t, e.tracer)
 			assert.Same(t, deps.Metrics, e.metrics)
 		})
 

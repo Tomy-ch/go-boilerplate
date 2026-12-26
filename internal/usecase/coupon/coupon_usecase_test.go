@@ -232,7 +232,7 @@ func TestNew(t *testing.T) {
 			assert.Equal(t, txm, u.txm)
 			assert.Equal(t, authorizer, u.authorizer)
 			assert.Equal(t, bulkIssueCmd, u.bulkIssueCmd)
-			assert.NotNil(t, u.tracer)
+			assert.NotZero(t, u.tracer)
 		})
 	})
 }

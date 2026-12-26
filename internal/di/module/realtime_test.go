@@ -555,6 +555,7 @@ func Test_provideRealtimeConsumer(t *testing.T) {
 		Metrics:     deps.Metrics,
 	})
 
+	requireNoZeroField(t, engine)
 	assert.Equal(t, ctrlrealtime.NewEngine(deps, ctrlrealtime.Settings{}), engine)
 }
 

@@ -129,7 +129,7 @@ func TestNew(t *testing.T) {
 			assert.Equal(t, d.Emit, u.emit)
 			assert.Equal(t, d.Tickets, u.tickets)
 			assert.Equal(t, d.Authorizer, u.authorizer)
-			assert.NotNil(t, u.tracer)
+			assert.NotZero(t, u.tracer)
 		})
 	})
 }

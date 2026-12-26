@@ -18,17 +18,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// insertProductRow は、products へ 1 行挿入します。列構成を持つのはこの 1 箇所だけです。
-func insertProductRow(ctx context.Context, t *testing.T, db driver.DBTX, id uuid.UUID, name string, quantity int) {
-	t.Helper()
-	_, err := db.Exec(ctx,
-		"INSERT INTO products (id, name, description, price, quantity, stock_warning_threshold, status_id, category_id, published_at) "+
-			"VALUES ($1,$2,$3,$4,$5,$6,$7,$8,NOW())",
-		id, name, nil, 80000, quantity, nil, seedStatusInStock, seedCategory,
-	)
-	require.NoError(t, err)
-}
-
 // purchaseRow は、insertPurchaseRow が挿入する行の値です。
 type purchaseRow struct {
 	ID       uuid.UUID
@@ -38,6 +27,17 @@ type purchaseRow struct {
 	Tax      int
 	Shipping int
 	Total    int
+}
+
+// insertProductRow は、products へ 1 行挿入します。列構成を持つのはこの 1 箇所だけです。
+func insertProductRow(ctx context.Context, t *testing.T, db driver.DBTX, id uuid.UUID, name string, quantity int) {
+	t.Helper()
+	_, err := db.Exec(ctx,
+		"INSERT INTO products (id, name, description, price, quantity, stock_warning_threshold, status_id, category_id, published_at) "+
+			"VALUES ($1,$2,$3,$4,$5,$6,$7,$8,NOW())",
+		id, name, nil, 80000, quantity, nil, seedStatusInStock, seedCategory,
+	)
+	require.NoError(t, err)
 }
 
 // insertPurchaseRow は、purchases へ 1 行挿入します。列構成を持つのはこの 1 箇所だけです。
