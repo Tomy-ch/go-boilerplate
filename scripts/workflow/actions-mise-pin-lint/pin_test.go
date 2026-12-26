@@ -194,11 +194,10 @@ func Test_findViolations(t *testing.T) {
 		t.Run("キャッシュが複数あれば、2 つ目以降のずれも報告する", func(t *testing.T) {
 			t.Parallel()
 
-			got := findViolations(misePin{version: version, digest: digest, cacheKeys: []string{goodKey, "mise-2026.6.0-dad54e0b"}})
+			stale := strings.Replace(goodKey, version, "2026.6.0", 1)
+			got := findViolations(misePin{version: version, digest: digest, cacheKeys: []string{goodKey, stale}})
 
-			assert.Equal(t, []string{
-				"キャッシュキーが版を含んでいません（版 2026.7.12 / キー mise-2026.6.0-dad54e0b）",
-			}, got)
+			assert.Equal(t, []string{"キャッシュキーが版を含んでいません（版 2026.7.12 / キー " + stale + "）"}, got)
 		})
 	})
 }
