@@ -18,6 +18,7 @@ const lockWaitTestTimeout = time.Minute
 // queryHook は、QueryRow を実行するたびに afterQuery を呼ぶ DBTX です。
 type queryHook struct {
 	driver.DBTX
+
 	afterQuery func()
 }
 
