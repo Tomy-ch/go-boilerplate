@@ -7,13 +7,13 @@ This directory defines configuration files used across the entire application.
 This package is responsible for reading application settings from environment variables and providing them as typed structures across the entire application. The main implementation flow is as follows.
 
 - Environment variables are parsed into a `Loader` (including a test `Loader`) and values are loaded using `env.ParseAs[Loader]()` (implementation files: `loader.go` / `envspec.go`).
-- The loaded values in `Loader` are converted into a `Config` type, and validation (`validateConfig()`) is performed internally as needed (implementation files: `config.go`, `model.go`).
+- The loaded values in `Loader` are validated (`validateConfig()`) and then converted into a `Config` type by `buildConfig()`, which copies the slices and pointers so that the input can no longer reach the finished `Config` (implementation files: `config.go`, `model.go`).
 - The generated `*Config` is treated as immutable (no setters exposed) and is injected into the application via a setup function (`SetUpConfig`) for registering into the DI container (DI related: `internal/di/module/config.go`).
 
 Design points:
 
 - Configuration is loaded collectively at initialization and values are not changed during runtime (treated as immutable).
-- Missing required values are detected in `validateConfig()`, and startup failure (explicit error return) is triggered to prevent running in an invalid state.
+- Missing required values are detected while parsing the environment variables (`env.ParseAs`), and inconsistent values in the validation that follows; either way, startup failure (explicit error return) is triggered to prevent running in an invalid state.
 - Testing helpers and mocks (`config_testing_fixtures.go`, `config_testing_setter.go`) are provided to allow substituting environment variables and verifying the behavior of `New()` in test environments.
 
 ## Config Loading Flow
@@ -25,7 +25,7 @@ flowchart TB
     Env[".env files"]
     Load["Load (godotenv)"]
     Parse["env.ParseAs[Loader]()"]
-    Validate["validateConfig()"]
+    Validate["validateConfig() → validateLocalSignIn() → parseCIDR()"]
     Config["Config struct"]
     Sub["SubConfig Provider (NewServerConfig etc.)"]
     DI["DI (Uber Fx)"]
@@ -41,8 +41,8 @@ flowchart TB
 - **env.ParseAs[Loader]**
   - Maps environment variables into the `Loader` struct defined in `envspec.go`.
 
-- **validateConfig()**
-  - Validates port ranges, CIDR, timeout values, etc.
+- **validateConfig() → validateLocalSignIn() → parseCIDR()**
+  - Validates port ranges, timeout values, etc., then the development-only sign-in, and finally the CIDR by parsing it.
   - Returns an error at startup if there is invalid configuration.
 
 - **Config struct**
@@ -90,7 +90,7 @@ The following describes importance and expected impact in real-world operations.
 
 - Level: High
   - Reason: Values essential for operation such as database connection information, authentication information for external services, listening ports, CORS settings, and security settings (HSTS, etc.) are provided via environment variables, so failure to read them correctly leads to startup failure or critical issues.
-  - Countermeasure: Required fields should be validated by `validateConfig()` before startup, and an explicit error should be returned when missing.
+  - Countermeasure: Mark required fields with `required` (and `notEmpty` where an empty value is wrong) in `envspec.go`, so that they are checked before startup and an explicit error is returned when missing.
 
 ### Development / Test Importance
 
@@ -153,7 +153,7 @@ The following describes importance and expected impact in real-world operations.
 
 5. In the `New` function of `config.go`, call `env.ParseAs[Loader]()` to automatically bind values from environment variables into `Loader`.
     - Implement validation for the added category inside the `validateConfig()` function if necessary.
-    - Finally, convert from `Loader` to `Config` and return the `Config` struct.
+    - Finally, add the category to `buildConfig()`, which converts from `Loader` to `Config`. Copy a slice, map or pointer instead of assigning it (`slices.Clone`), so that the input and the `Config` share nothing.
 
     ```go
     func New() (*Config, error) {
@@ -166,17 +166,33 @@ The following describes importance and expected impact in real-world operations.
             return nil, err
         }
 
+        if err := validateLocalSignIn(cfg, embeddedAppEnv); err != nil {
+            return nil, err
+        }
+
+        cidr, err := parseCIDR(cfg.Security.CIDR)
+        if err != nil {
+            return nil, err
+        }
+
+        return buildConfig(cfg, cidr), nil
+    }
+
+    func buildConfig(cfg Loader, cidr *net.IPNet) *Config {
         return &Config{
             server: ServerConfig{
                 host: cfg.Server.Host,
                 port: cfg.Server.Port,
+            },
+            security: SecurityConfig{
+                cidr: cloneIPNet(cidr),
             },
             aws: AWSConfig{
                 accessKey: cfg.AWS.AccessKey,
                 secretKey: cfg.AWS.SecretKey,
                 region:    cfg.AWS.Region,
             },
-        }, nil
+        }
     }
     ```
 
@@ -257,10 +273,18 @@ Points:
 
 |Function|File|Description|
 |---|---|---|
-|`MockConfigForTest(t)`|`config_testing_fixtures.go`|Create a test `*Config` with default values for all fields|
+|`MockConfigForTest(t, edits...)`|`config_testing_fixtures.go`|Create a test `*Config` with default values for all fields. Each `edits` function changes the input before the `Config` is built|
 |`NewTestLocation(t)`|`test_kit.go`|Create a test timezone `*time.Location`|
 |`ResolvedAuthIssuer(t)`|`test_kit.go`|Resolve `AUTH_ISSUER` for this run (runtime env first, embedded `env/.env` as fallback)|
 |`EnsureRepoRootAndEnv(t, env)`|`test_kit.go`|Move to repo root and set ENV environment variable|
+
+Give a test its own values through `edits`. Every call builds an independent `*Config`, and the startup validation is not applied, so an out-of-range value can be given as well. Only a CIDR that cannot be parsed fails the test on the spot:
+
+```go
+cfg := config.MockConfigForTest(t, func(in *config.Loader) {
+    in.Outbox.BatchSize = 0
+})
+```
 
 ### Test Setters
 
@@ -333,4 +357,4 @@ Config is the one place that reads the process environment and the filesystem, s
 - **The embedded env file is checked against `envspec.go`, not transcribed** — an `.env` file is data that nothing compiles against, so a variable declared without an `envDefault` yet absent from the file and a key left stranded by a rename are both invisible to a behavior test. `TestEmbeddedEnvConsistency` derives the key set from `Loader`'s struct tags by reflection and asserts **key presence** against the parsed file in both directions. Derive that set — a hand-written key list is a copy of the file it is meant to check, and drifts along with it.
 - **Value drift is caught per key, not in bulk** — values cannot be compared wholesale, because the expectations in `config_testing_fixtures.go` are deliberately distinct sentinels (`APP_NAME` is the sentinel `TestApp`, never the value the embedded file carries) so that a test proves *which* key it read. Pin a value one key at a time, and only where the expectation is meant to mirror the file — `OBS_TARGET_STATUS_CODES` alone today; every other key can still drift undetected. The scope is the embedded file only, which is `env/.env` locally and `env/.env.ci` under `make materialize-env`; the deploy files (`dev` / `stg` / `prd`) hold different values by design and never become the embedded file under test. Whether such a difference is that design or a propagation miss is not this package's question — it is settled across the whole env file family by `TestEnvTargetStatusCodesPolicy` in `internal/architest`, against the per-environment policy documented in `env/README.md`.
 - **The embedded env's provenance is captured, not merely loaded** — `Load` records the embedded `APP_ENV` into `embeddedAppEnv` *before* the runtime-env merge, and the production-mode provenance guard reads that captured value rather than the effective one. Assert the capture with a conflicting runtime `APP_ENV` in place and derive the expectation from the embedded file; a test that reads back the loaded value cannot distinguish the baked-in provenance from the injected one, which is the only thing the guard exists to tell apart.
-- **Test doubles are the ones this package ships** — other layers consume `MockConfigForTest(t)` and the `Set*(t, …)` setters rather than constructing a `Config` by hand; the setters restore via `t.Cleanup`, and that restoration is itself part of the contract to assert. See [Test Support](#test-support) for the inventory — do not duplicate it here.
+- **Test doubles are the ones this package ships** — other layers consume `MockConfigForTest(t, edits...)` and the `Set*(t, …)` setters rather than constructing a `Config` by hand; the setters restore via `t.Cleanup`, and that restoration is itself part of the contract to assert. See [Test Support](#test-support) for the inventory — do not duplicate it here.
