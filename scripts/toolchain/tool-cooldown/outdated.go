@@ -75,6 +75,9 @@ func evaluate(ctx context.Context, client *http.Client, t tool, now time.Time) c
 	c := candidate{tool: t, window: windowFor(t.backend)}
 
 	releases, err := listReleases(ctx, client, t)
+	if err == nil {
+		releases, err = datedReleases(releases)
+	}
 	if err != nil {
 		c.err = err
 
@@ -104,6 +107,21 @@ func evaluate(ctx context.Context, client *http.Client, t tool, now time.Time) c
 	}
 
 	return c
+}
+
+// datedReleases は公開時刻の無い版を落とします。版が在るのに 1 件も残らなければ errNoPublishTime を返します。
+func datedReleases(releases []release) ([]release, error) {
+	dated := make([]release, 0, len(releases))
+	for _, r := range releases {
+		if !r.at.IsZero() {
+			dated = append(dated, r)
+		}
+	}
+	if len(dated) == 0 && len(releases) > 0 {
+		return nil, xerrors.Wrap(errNoPublishTime, fmt.Sprintf("版 %d 件", len(releases)))
+	}
+
+	return dated, nil
 }
 
 // listReleases は backend ごとの上流から安定版の一覧を取ります。
@@ -384,6 +402,7 @@ func reportOutdated(client *http.Client, declared []tool, opt options, now time.
 		switch {
 		case c.err != nil:
 			failed++
+			log.Printf("⚠️ %s（%s）の上流を確認できませんでした: %v", c.tool.id(), c.tool.backend, c.err)
 		case c.actionable():
 			actionable++
 		case c.heldByWindow():
@@ -401,7 +420,8 @@ func reportOutdated(client *http.Client, declared []tool, opt options, now time.
 		}
 	}
 	if len(cands) > 0 && failed == len(cands) {
-		return xerrors.Wrap(errNoUpstream, fmt.Sprintf("❌ tool-cooldown outdated: 対象 %d 件", failed))
+		return xerrors.Wrap(errNoUpstream, fmt.Sprintf(
+			"❌ tool-cooldown outdated: 対象 %d 件の上流を 1 件も確認できませんでした。上流に届くかを確かめて再実行してください", failed))
 	}
 	// 起票するかどうかは呼び出し側の判断なので、件数だけを渡す。
 	if out := os.Getenv("GITHUB_OUTPUT"); out != "" {

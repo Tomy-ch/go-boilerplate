@@ -13,6 +13,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"flag"
@@ -81,6 +82,10 @@ var (
 	errNotFound = xerrors.New("version not found upstream")
 	// errUpstreamStatus は、上流が想定外のステータスを返した場合のエラー。
 	errUpstreamStatus = xerrors.New("unexpected upstream status")
+	// errNoPublishTime は、上流の応答に公開時刻が無かった場合のエラー。
+	errNoPublishTime = xerrors.New("no publish time in the upstream response")
+	// errUnreadableLine は、mise の宣言ファイルに解釈できない行があった場合のエラー。
+	errUnreadableLine = xerrors.New("unreadable declaration line")
 	// errBypassInvalidLine は、バイパス lockfile に解釈できない行があった場合のエラー。
 	errBypassInvalidLine = xerrors.New("invalid bypass line")
 	// errBypassDuplicateKey は、バイパス lockfile にキーの重複があった場合のエラー。
@@ -93,8 +98,14 @@ var (
 	toolTableLineRe = regexp.MustCompile(
 		`^\s*(?:"([^"]+)"|([A-Za-z0-9_.\-]+))\s*=\s*\{.*?\bversion\s*=\s*"([^"]+)".*\}\s*(?:#.*)?$`,
 	)
+	// toolOptionsRe は 1 行の table 宣言。versionKeyRe に当たらなければ、版を持たない設定だけの行である。
+	toolOptionsRe = regexp.MustCompile(`^\s*(?:"[^"]+"|[A-Za-z0-9_.\-]+)\s*=\s*\{.*\}\s*(?:#.*)?$`)
+	// versionKeyRe は table の中の version キー。
+	versionKeyRe = regexp.MustCompile(`\bversion["']?\s*=`)
+	// rootToolsRe は `[tools]` の見出しを使わない宣言（`tools.node = "..."` / `tools = { ... }`）。
+	rootToolsRe = regexp.MustCompile(`^["']?tools["']?\s*[.=]`)
 	// sectionRe は TOML のセクション見出し。
-	sectionRe = regexp.MustCompile(`^\s*\[([^\]]+)\]\s*$`)
+	sectionRe = regexp.MustCompile(`^\s*\[\s*([^\[\]]+?)\s*\]\s*(?:#.*)?$`)
 	// extrasRe は extras 表記（`graphifyy[sql]` の `[sql]`）。
 	extrasRe = regexp.MustCompile(`\[[^\]]*\]$`)
 	// pyRequirementRe は requirements の 1 行を名前（extras 込み）と版へ割る。`==` で固定された
@@ -214,9 +225,6 @@ func run(args []string, client *http.Client, now time.Time) error {
 	}
 
 	findings, unresolved := inspect(ctx, client, resolved, now)
-	if err := requireVerified(sub, resolved, unresolved); err != nil {
-		return err
-	}
 
 	blocking := report(
 		sub,
@@ -242,6 +250,9 @@ func run(args []string, client *http.Client, now time.Time) error {
 		}
 	}
 
+	if err := requireVerified(sub, resolved, unresolved); err != nil {
+		return err
+	}
 	if blocking > 0 {
 		return xerrors.Wrap(errBlocking, fmt.Sprintf("❌ tool-cooldown %s: %d 件の違反が残っています", sub, blocking))
 	}
@@ -280,38 +291,70 @@ func parseArgs(args []string) (string, options, error) {
 }
 
 // parseTools は `[tools]` セクションの宣言だけを読む。`[settings]` の `pipx.uvx` や `[env]` の
-// バージョン値をツールとして拾わないよう、セクションを見て範囲を限る。
+// バージョン値をツールとして拾わないよう、セクションを見て範囲を限る。解釈できない見出しか宣言が
+// あれば、読めたツールとともに errUnreadableLine を返す。
 func parseTools(content []byte) ([]tool, error) {
-	var tools []tool
+	var (
+		tools      []tool
+		unreadable error
+	)
 	section := ""
 	sc := bufio.NewScanner(strings.NewReader(string(content)))
-	for sc.Scan() {
-		line := sc.Text()
-		trimmed := strings.TrimSpace(line)
+	for lineNo := 1; sc.Scan(); lineNo++ {
+		trimmed := strings.TrimSpace(sc.Text())
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
 			continue
 		}
-		if m := sectionRe.FindStringSubmatch(trimmed); m != nil {
-			section = m[1]
+		var (
+			t  tool
+			ok bool
+		)
+		if strings.HasPrefix(trimmed, "[") {
+			section, ok = sectionName(trimmed)
+		} else {
+			t, ok = parseToolLine(section, trimmed)
+		}
+		if !ok {
+			unreadable = cmp.Or(unreadable, xerrors.Wrap(errUnreadableLine, fmt.Sprintf(
+				`%d 行目: %q（見出しは [tools]、宣言は 1 行の <key> = "<version>" か <key> = { version = "<version>" } で書いてください）`,
+				lineNo, trimmed)))
 			continue
 		}
-		if section != "tools" {
-			continue
+		if t.key != "" {
+			tools = append(tools, t)
 		}
-		m := toolLineRe.FindStringSubmatch(trimmed)
-		if m == nil {
-			m = toolTableLineRe.FindStringSubmatch(trimmed)
-		}
-		if m == nil {
-			continue
-		}
-		key := m[1]
-		if key == "" {
-			key = m[2]
-		}
-		tools = append(tools, tool{key: key, version: m[3]})
 	}
-	return tools, sc.Err()
+	if err := sc.Err(); err != nil {
+		return nil, err
+	}
+	return tools, unreadable
+}
+
+// sectionName は見出しの行からセクション名を取り出す。解釈できない見出しと、ツールを 1 件ずつ
+// 分けて書く `[tools.<key>]` では false を返す。
+func sectionName(line string) (string, bool) {
+	m := sectionRe.FindStringSubmatch(line)
+	if m == nil {
+		return "", false
+	}
+	name := strings.Trim(m[1], `"'`)
+	return name, !strings.HasPrefix(name, "tools.")
+}
+
+// parseToolLine は section の中の 1 行を読む。読むべき宣言が無い行ではゼロ値と true を、宣言なのに
+// 版を読み取れない行では false を返す。
+func parseToolLine(section, line string) (tool, bool) {
+	if section != "tools" {
+		return tool{}, section != "" || !rootToolsRe.MatchString(line)
+	}
+	m := toolLineRe.FindStringSubmatch(line)
+	if m == nil {
+		m = toolTableLineRe.FindStringSubmatch(line)
+	}
+	if m == nil {
+		return tool{}, toolOptionsRe.MatchString(line) && !versionKeyRe.MatchString(line)
+	}
+	return tool{key: cmp.Or(m[1], m[2]), version: m[3]}, true
 }
 
 // parsePyRequirements は requirements の直接宣言を読む。キーは backend を明示した `pypi:` 付きに
@@ -367,7 +410,8 @@ func readTools(paths []string) ([]tool, error) {
 		return nil, xerrors.Wrap(err, "❌ 宣言ファイルの解析")
 	}
 	if len(declared) == 0 {
-		return nil, xerrors.Wrap(errNoTools, "❌ "+strings.Join(paths, ", "))
+		return nil, xerrors.Wrap(errNoTools,
+			"❌ "+strings.Join(paths, ", ")+" からツールを 1 件も読めません。[tools] の宣言が在るかを確かめてください")
 	}
 
 	return declared, nil
@@ -394,16 +438,26 @@ func selectTargets(sub, base string, paths []string, declared []tool) ([]tool, s
 
 // requireVerified は、audit で公開時刻を 1 件も取得できなかった場合に errNothingVerified を返す。
 func requireVerified(sub string, targets, unresolved []tool) error {
-	if sub != "audit" || len(targets) == 0 || len(unresolved) < len(targets) {
+	if sub != "audit" || !nothingVerified(targets, unresolved) {
 		return nil
 	}
 
-	return xerrors.Wrap(errNothingVerified, fmt.Sprintf("❌ tool-cooldown audit: 対象 %d 件", len(targets)))
+	return xerrors.Wrap(errNothingVerified, fmt.Sprintf(
+		"❌ tool-cooldown audit: 対象 %d 件の公開時刻を 1 件も確かめられませんでした。上流に届くかを確かめて再実行してください", len(targets)))
 }
 
-// parseDeclarations は宣言ファイル群をツールの一覧へ畳む。形式はパスで決まる。
+// nothingVerified は、対象が在るのに、公開時刻を 1 件も取得できなかったかどうかを返す。
+func nothingVerified(targets, unresolved []tool) bool {
+	return len(targets) > 0 && len(unresolved) >= len(targets)
+}
+
+// parseDeclarations は宣言ファイル群をツールの一覧へ畳む。形式はパスで決まる。解釈できない行が
+// あれば、読めたツールとともに errUnreadableLine を返す。
 func parseDeclarations(decls []declaration) ([]tool, error) {
-	var tools []tool
+	var (
+		tools      []tool
+		unreadable error
+	)
 	seenMiseTools := make(map[string]struct{})
 	for _, d := range decls {
 		var (
@@ -416,8 +470,11 @@ func parseDeclarations(decls []declaration) ([]tool, error) {
 		} else {
 			parsed, err = parsePyRequirements(d.content)
 		}
-		if err != nil {
+		if err != nil && !xerrors.Is(err, errUnreadableLine) {
 			return nil, xerrors.Wrap(err, d.path)
+		}
+		if err != nil {
+			unreadable = cmp.Or(unreadable, xerrors.Wrap(err, d.path))
 		}
 		for _, t := range parsed {
 			if isMise {
@@ -431,7 +488,7 @@ func parseDeclarations(decls []declaration) ([]tool, error) {
 			tools = append(tools, t)
 		}
 	}
-	return tools, nil
+	return tools, unreadable
 }
 
 // added は base 時点の宣言に無かった (key, version) の組を返す。
@@ -481,8 +538,9 @@ func verifyRef(ctx context.Context, base string) error {
 // addedFrom は base 時点の宣言と現在の宣言を突き合わせる。base を読めなかった場合に空の差分を
 // 返すと、gate は何も検査しないまま通る。解析の失敗はエラーとして表に出す。
 func addedFrom(baseDecls []declaration, current []tool) ([]tool, error) {
+	// base の読めない行は無かったものとして扱う。そのツールは差分に入り、検査される側へ倒れる。
 	before, err := parseDeclarations(baseDecls)
-	if err != nil {
+	if err != nil && !xerrors.Is(err, errUnreadableLine) {
 		return nil, xerrors.Wrap(err, "base の宣言")
 	}
 	return diffAdded(before, current), nil
@@ -651,6 +709,9 @@ func inspect(ctx context.Context, client *http.Client, targets []tool, now time.
 			defer func() { <-sem }()
 
 			at, err := publishedAt(ctx, client, t)
+			if err == nil && at.IsZero() {
+				err = xerrors.Wrap(errNoPublishTime, t.id())
+			}
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
@@ -991,7 +1052,8 @@ func report(
 
 	for _, t := range unresolved {
 		// 取得できないものを黙って通すと、検査が「見た結果 OK」と「見ていない」を区別できなくなる。
-		msg := fmt.Sprintf("%s（%s）の公開時刻を取得できませんでした", t.id(), t.backend)
+		msg := fmt.Sprintf("%s（%s）の公開時刻を取得できませんでした（上流に届かないか、応答にこの版か時刻がありません）。"+
+			"%s の版と backend を確かめてください", t.id(), t.backend, t.file)
 		if sub == "gate" {
 			blockingCount++
 			log.Printf("❌ %s", msg)
@@ -1003,7 +1065,7 @@ func report(
 		log.Printf("⚠️ %s", msg)
 	}
 
-	if blockingCount == 0 {
+	if blockingCount == 0 && !nothingVerified(targets, unresolved) {
 		//nolint:gosec // sub は gate / audit のいずれかに限定済み
 		log.Printf("✅ tool-cooldown %s: 違反なし（バイパス %d 件）", sub, len(bypasses))
 	}

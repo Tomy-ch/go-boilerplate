@@ -226,6 +226,20 @@ func Test_evaluate(t *testing.T) {
 			assert.False(t, c.actionable())
 			assert.False(t, c.heldByWindow())
 		})
+
+		t.Run("公開時刻の無い版しか無ければ err を持たせ候補にしない", func(t *testing.T) {
+			t.Parallel()
+			client := upstreamStub(t, map[string]string{
+				"/repos/owner/repo/releases?per_page=100": `[{"tag_name":"v1.2.0"}]`,
+			})
+
+			c := evaluate(t.Context(), client, tool{
+				key: "aqua:owner/repo", version: "1.1.0", backend: "aqua:owner/repo",
+			}, outdatedNow)
+
+			require.ErrorIs(t, c.err, errNoPublishTime)
+			assert.False(t, c.actionable())
+		})
 	})
 }
 
@@ -589,7 +603,8 @@ func Test_goModuleReleases(t *testing.T) {
 
 			_, err := goModuleReleases(t.Context(), client, "example.com/mod")
 
-			require.Error(t, err)
+			require.ErrorIs(t, err, errNotFound)
+			assert.Contains(t, err.Error(), ".info")
 		})
 
 		t.Run("モジュールが無ければエラーを返す", func(t *testing.T) {
@@ -806,6 +821,40 @@ func Test_appendOutdatedOutput(t *testing.T) {
 			err := appendOutdatedOutput(filepath.Join(t.TempDir(), "missing", "out"), 0, 0, 0)
 
 			require.Error(t, err)
+		})
+	})
+}
+
+func Test_datedReleases(t *testing.T) {
+	t.Parallel()
+
+	dated := release{version: "1.0.0", at: outdatedNow}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("公開時刻の無い版を落として残りを返す", func(t *testing.T) {
+			t.Parallel()
+			got, err := datedReleases([]release{{version: "1.1.0"}, dated})
+			require.NoError(t, err)
+			assert.Equal(t, []release{dated}, got)
+		})
+
+		t.Run("版が 1 つも無ければ空を返す", func(t *testing.T) {
+			t.Parallel()
+			got, err := datedReleases(nil)
+			require.NoError(t, err)
+			assert.Empty(t, got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("版が在るのに公開時刻が 1 件も無ければエラーにする", func(t *testing.T) {
+			t.Parallel()
+			_, err := datedReleases([]release{{version: "1.1.0"}})
+			require.ErrorIs(t, err, errNoPublishTime)
 		})
 	})
 }
