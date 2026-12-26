@@ -18,7 +18,7 @@ import (
 )
 
 var (
-	skippedDirectories = []string{".git", "node_modules", "vendor", "tmp", "worktrees"}
+	skippedDirectories = []string{".git", "node_modules", "vendor", "tmp"}
 
 	errNoTargets = xerrors.New("no files to check")
 )
@@ -79,13 +79,14 @@ func run(args []string, root string, stdout io.Writer) error {
 func listFiles(root string) ([]string, error) {
 	var files []string
 
-	err := fs.WalkDir(os.DirFS(root), ".", func(path string, entry fs.DirEntry, err error) error {
+	tree := os.DirFS(root)
+	err := fs.WalkDir(tree, ".", func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
 
 		if entry.IsDir() {
-			if slices.Contains(skippedDirectories, entry.Name()) {
+			if slices.Contains(skippedDirectories, entry.Name()) || isNestedCheckout(tree, path) {
 				return fs.SkipDir
 			}
 
@@ -98,6 +99,17 @@ func listFiles(root string) ([]string, error) {
 	})
 
 	return files, xerrors.Wrap(err, "failed to list files")
+}
+
+// isNestedCheckout は、調べる木の下に置かれた別の checkout（git worktree など）の根かを返します。
+func isNestedCheckout(tree fs.FS, dir string) bool {
+	if dir == "." {
+		return false
+	}
+
+	_, err := fs.Stat(tree, dir+"/.git")
+
+	return err == nil
 }
 
 func inspect(root string, files []string, write bool, stdout io.Writer) ([]finding, error) {
@@ -160,17 +172,21 @@ func inspect(root string, files []string, write bool, stdout io.Writer) ([]findi
 }
 
 func applyRewrites(rewrites []rewrite, stdout io.Writer) error {
+	var skipped []string
+
 	for _, r := range rewrites {
 		written, err := overwrite(r.path, r.content)
 		if err != nil {
 			return err
 		}
 
-		if written {
-			continue
+		if !written {
+			skipped = append(skipped, r.path)
 		}
+	}
 
-		if _, err := fmt.Fprintf(stdout, "doc-ref-lint: %s はリンクなので書き戻しません\n", r.path); err != nil {
+	for _, path := range skipped {
+		if _, err := fmt.Fprintf(stdout, "doc-ref-lint: %q はリンクなので書き戻しません\n", path); err != nil {
 			return xerrors.Wrap(err, "failed to write result")
 		}
 	}

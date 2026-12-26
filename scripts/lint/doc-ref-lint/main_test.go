@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"testing/fstest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -96,8 +97,14 @@ func Test_run(t *testing.T) {
 			tree := soundTree()
 			tree["AGENTS.md"] = knownADR + "\n"
 			root := writeTree(t, tree)
-			require.NoError(t, os.Symlink("AGENTS.md", filepath.Join(root, "CLAUDE.md")))
-			require.NoError(t, run([]string{"-write"}, root, io.Discard))
+			link := filepath.Join(root, "CLAUDE.md")
+			require.NoError(t, os.Symlink("AGENTS.md", link))
+
+			var checked, written bytes.Buffer
+			require.NoError(t, run(nil, root, &checked))
+			assert.Empty(t, checked.String())
+			require.NoError(t, run([]string{"-write"}, root, &written))
+			assert.Equal(t, "doc-ref-lint: \""+link+"\" はリンクなので書き戻しません\n", written.String())
 			content, err := os.ReadFile(filepath.Join(root, "AGENTS.md")) //nolint:gosec // テスト内で組み立てた一時パス
 			require.NoError(t, err)
 			assert.Equal(t, knownADR+"\n", string(content))
@@ -144,11 +151,11 @@ func Test_listFiles(t *testing.T) {
 
 			root := writeTree(t, map[string]string{
 				"a.md": "", "b/c.go": "", "b/node_modules/x.js": "", "vendor/x.go": "", "tmp/x.md": "",
-				".git/x": "", ".claude/worktrees/x/AGENTS.md": "",
+				".git/x": "", ".claude/worktrees/x/.git": "", ".claude/worktrees/x/AGENTS.md": "", "docs/worktrees/a.md": "",
 			})
 			files, err := listFiles(root)
 			require.NoError(t, err)
-			assert.Equal(t, []string{"a.md", "b/c.go"}, files)
+			assert.Equal(t, []string{"a.md", "b/c.go", "docs/worktrees/a.md"}, files)
 		})
 	})
 
@@ -160,6 +167,40 @@ func Test_listFiles(t *testing.T) {
 
 			_, err := listFiles(filepath.Join(t.TempDir(), "none"))
 			require.ErrorIs(t, err, fs.ErrNotExist)
+		})
+	})
+}
+
+func Test_isNestedCheckout(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		tree := fstest.MapFS{".git/HEAD": {}, "docs/a.md": {}, "wt/.git": {}, "clone/.git/HEAD": {}}
+
+		t.Run(".git のファイルがある worktree を見分ける", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, isNestedCheckout(tree, "wt"))
+		})
+
+		t.Run(".git のフォルダがある clone を見分ける", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, isNestedCheckout(tree, "clone"))
+		})
+
+		t.Run("調べる木の根は、.git があっても除かない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, isNestedCheckout(tree, "."))
+		})
+
+		t.Run(".git の無いフォルダは除かない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, isNestedCheckout(tree, "docs"))
 		})
 	})
 }
@@ -298,7 +339,7 @@ func Test_applyRewrites(t *testing.T) {
 
 			var stdout bytes.Buffer
 			require.NoError(t, applyRewrites([]rewrite{{link, "new"}, {file, "new"}}, &stdout))
-			assert.Equal(t, "doc-ref-lint: "+link+" はリンクなので書き戻しません\n", stdout.String())
+			assert.Equal(t, "doc-ref-lint: \""+link+"\" はリンクなので書き戻しません\n", stdout.String())
 			content, err := os.ReadFile(file) //nolint:gosec // テスト内で組み立てた一時パス
 			require.NoError(t, err)
 			assert.Equal(t, "new", string(content))
@@ -315,15 +356,19 @@ func Test_applyRewrites(t *testing.T) {
 			require.ErrorIs(t, applyRewrites([]rewrite{{missing, "new"}}, io.Discard), fs.ErrNotExist)
 		})
 
-		t.Run("知らせを書けなければ失敗する", func(t *testing.T) {
+		t.Run("知らせを書けなければ、書き戻しは済ませてから失敗する", func(t *testing.T) {
 			t.Parallel()
 
-			link := filepath.Join(t.TempDir(), "CLAUDE.md")
+			root := writeTree(t, map[string]string{"a.md": "old"})
+			file, link := filepath.Join(root, "a.md"), filepath.Join(root, "CLAUDE.md")
 			require.NoError(t, os.Symlink("AGENTS.md", link))
 
 			reader, writer := io.Pipe()
 			require.NoError(t, reader.Close())
-			require.ErrorIs(t, applyRewrites([]rewrite{{link, "new"}}, writer), io.ErrClosedPipe)
+			require.ErrorIs(t, applyRewrites([]rewrite{{link, "new"}, {file, "new"}}, writer), io.ErrClosedPipe)
+			content, err := os.ReadFile(file) //nolint:gosec // テスト内で組み立てた一時パス
+			require.NoError(t, err)
+			assert.Equal(t, "new", string(content))
 		})
 	})
 }
