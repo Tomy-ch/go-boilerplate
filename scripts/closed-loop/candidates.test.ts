@@ -209,7 +209,7 @@ describe("looksSecret", () => {
     });
 
     it("pwd に似た語では判定しない", () => {
-      expect(looksSecret("cwd=/Users/tomy/dev/src/go-boilerplate で実行した")).toBe(false);
+      expect(looksSecret("cwd=/work/src/example-project で実行した")).toBe(false);
     });
 
     it("値の短い組は判定しない", () => {
