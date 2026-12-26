@@ -111,7 +111,7 @@
   "internal/architest/bindhandler_di_parity_test.go": 2,
   "internal/config/config.go": 2,
   "internal/config/config_test.go": 2,
-  "internal/config/config_testing_fixtures.go": 8,
+  "internal/config/config_testing_fixtures.go": 6,
   "internal/config/config_testing_fixtures_test.go": 4,
   "internal/config/envspec.go": 2,
   "internal/config/model.go": 4,

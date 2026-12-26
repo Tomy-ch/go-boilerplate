@@ -315,9 +315,8 @@ func (o *ObservabilityConfig) OTLPProtocol() string { return o.otlpProtocol }
 // MaskedDBQueryArgs は、可観測モードでDBクエリの引数をマスクするかどうかを返します。
 func (o *ObservabilityConfig) MaskedDBQueryArgs() bool { return o.maskedDBQueryArgs }
 
-// TargetStatusCodeSet は、可観測モードで監視対象となるHTTPステータスコードのセットを返します。
-// 返り値はホットパスで参照される共有マップのため変更してはいけません（read-only）。
-func (o *ObservabilityConfig) TargetStatusCodeSet() map[int]bool { return o.targetStatusCodeSet }
+// IsTargetStatusCode は、HTTPステータスコードが可観測モードの監視対象かを返します。
+func (o *ObservabilityConfig) IsTargetStatusCode(code int) bool { return o.targetStatusCodeSet[code] }
 
 // NewDatabaseConfig は、データベースの設定を返します。
 func NewDatabaseConfig(cfg *Config) *DatabaseConfig { return &cfg.database }
@@ -393,15 +392,7 @@ func (s *SecurityConfig) AllowedOrigins() []string {
 }
 
 // CIDR は、セキュリティ設定で使用されるCIDRを返します。
-func (s *SecurityConfig) CIDR() *net.IPNet {
-	if s.cidr == nil {
-		return nil
-	}
-	return &net.IPNet{
-		IP:   append(net.IP(nil), s.cidr.IP...),
-		Mask: append(net.IPMask(nil), s.cidr.Mask...),
-	}
-}
+func (s *SecurityConfig) CIDR() *net.IPNet { return cloneIPNet(s.cidr) }
 
 // ContentTypeNosniff は、X-Content-Type-Optionsヘッダーの値を返します。
 func (s *SecurityConfig) ContentTypeNosniff() string { return s.contentTypeNosniff }
