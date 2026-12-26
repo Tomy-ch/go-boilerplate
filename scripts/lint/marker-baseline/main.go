@@ -74,7 +74,8 @@ func diff(actual, expected markerbaseline.Baseline) []string {
 		switch {
 		case !known:
 			moved = append(moved, fmt.Sprintf(
-				"マーカー行が現れました: %s（%d 行） — 本物のマーカーなら基準値へ、規約の例示なら撤去ツールの対象外の宣言へ", rel, actual[rel]))
+				"マーカー行が現れました: %s（%d 行） — 本物のマーカーなら基準値へ、規約の例示なら撤去ツールの対象外の宣言へ", rel, actual[rel],
+			))
 		case before != actual[rel]:
 			moved = append(moved, fmt.Sprintf("マーカー行数が変わりました: %s（%d → %d 行）", rel, before, actual[rel]))
 		}

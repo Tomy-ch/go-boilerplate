@@ -54,7 +54,7 @@ func write(t *testing.T, root, rel, content string) string {
 func read(t *testing.T, name string) string {
 	t.Helper()
 
-	content, err := os.ReadFile(name)
+	content, err := os.ReadFile(name) //nolint:gosec // テストが作ったか、このリポジトリに在るファイル
 	require.NoError(t, err)
 
 	return string(content)
@@ -77,7 +77,7 @@ func Test_Drop(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, []string{egressFile, checksFile}, changed)
 			assert.Empty(t, read(t, egressName))
-			assert.Equal(t, "{\n  \"checks\": []\n}\n", read(t, checksName))
+			assert.Equal(t, strings.Join([]string{`{`, `  "checks": []`, `}`, ``}, "\n"), read(t, checksName))
 		})
 
 		t.Run("ドライランでは書き込まず、同じファイルを返す", func(t *testing.T) {

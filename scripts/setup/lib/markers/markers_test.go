@@ -427,6 +427,16 @@ func Test_convert(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("印の無い本文は、改行も空行も変えずに返す", func(t *testing.T) {
+			t.Parallel()
+
+			content := "\n\na\r\n\n\n> b\n"
+
+			got, err := convert(content, scanner{marker: "m", patterns: compile("m")})
+			require.NoError(t, err)
+			assert.Equal(t, Result{Content: content}, got)
+		})
+
 		t.Run("渡した走査の向きに従う", func(t *testing.T) {
 			t.Parallel()
 

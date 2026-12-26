@@ -15,6 +15,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+type brokenWriter struct{}
+
+func (brokenWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+
 func write(t *testing.T, root, rel, content string) {
 	t.Helper()
 
@@ -31,10 +35,6 @@ func read(t *testing.T, root, rel string) string {
 
 	return string(content)
 }
-
-type brokenWriter struct{}
-
-func (brokenWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
 
 // 印をそのまま書くと、撤去の道具がこのファイルの行を本物として取り除く。
 func newTree(t *testing.T, baseline string) string {

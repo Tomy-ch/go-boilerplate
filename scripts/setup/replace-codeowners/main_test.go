@@ -15,26 +15,26 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func write(t *testing.T, root, rel, content string) {
+type brokenWriter struct{}
+
+func (brokenWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+
+func write(t *testing.T, root, content string) {
 	t.Helper()
 
-	name := filepath.Join(root, filepath.FromSlash(rel))
+	name := filepath.Join(root, filepath.FromSlash(codeownersFile))
 	require.NoError(t, os.MkdirAll(filepath.Dir(name), 0o750))
 	require.NoError(t, os.WriteFile(name, []byte(content), 0o600))
 }
 
-func read(t *testing.T, root, rel string) string {
+func read(t *testing.T, root string) string {
 	t.Helper()
 
-	content, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+	content, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(codeownersFile)))
 	require.NoError(t, err)
 
 	return string(content)
 }
-
-type brokenWriter struct{}
-
-func (brokenWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
 
 func Test_run(t *testing.T) {
 	t.Parallel()
@@ -46,12 +46,12 @@ func Test_run(t *testing.T) {
 			t.Parallel()
 
 			root := t.TempDir()
-			write(t, root, codeownersFile, "go.mod @a\n")
+			write(t, root, "go.mod @a\n")
 
 			var stdout bytes.Buffer
 
 			require.NoError(t, run(root, []string{"--owners", "  @org/team \t @org/security "}, &stdout, io.Discard))
-			assert.Equal(t, "go.mod @org/team @org/security\n", read(t, root, codeownersFile))
+			assert.Equal(t, "go.mod @org/team @org/security\n", read(t, root))
 			assert.Contains(t, stdout.String(), "置換完了: .github/CODEOWNERS\n- 所有者: @org/team @org/security\n")
 		})
 	})
@@ -87,7 +87,7 @@ func Test_run(t *testing.T) {
 			t.Parallel()
 
 			root := t.TempDir()
-			write(t, root, codeownersFile, "go.mod @a\n")
+			write(t, root, "go.mod @a\n")
 
 			require.ErrorIs(t, run(root, []string{"--owners", "@b"}, brokenWriter{}, io.Discard), io.ErrClosedPipe)
 		})
@@ -104,19 +104,19 @@ func Test_replace(t *testing.T) {
 			t.Parallel()
 
 			root := t.TempDir()
-			write(t, root, codeownersFile, "go.mod @a\n")
+			write(t, root, "go.mod @a\n")
 
 			report, err := replace(root, "@b", true)
 			require.NoError(t, err)
 			assert.Contains(t, report, "ドライラン: ")
-			assert.Equal(t, "go.mod @a\n", read(t, root, codeownersFile))
+			assert.Equal(t, "go.mod @a\n", read(t, root))
 		})
 
 		t.Run("見分けられなかった行の番号を出す", func(t *testing.T) {
 			t.Parallel()
 
 			root := t.TempDir()
-			write(t, root, codeownersFile, "[My Team]\ngo.mod @a\nfoo\\ bar.txt @a\n")
+			write(t, root, "[My Team]\ngo.mod @a\nfoo\\ bar.txt @a\n")
 
 			report, err := replace(root, "@b", false)
 			require.NoError(t, err)
@@ -127,7 +127,7 @@ func Test_replace(t *testing.T) {
 			t.Parallel()
 
 			root := t.TempDir()
-			write(t, root, codeownersFile, "[My Team]\ngo.mod @a\n")
+			write(t, root, "[My Team]\ngo.mod @a\n")
 
 			report, err := replace(root, "@a", false)
 			require.NoError(t, err)
@@ -139,7 +139,7 @@ func Test_replace(t *testing.T) {
 			t.Parallel()
 
 			root := t.TempDir()
-			write(t, root, codeownersFile, "go.mod @a\n")
+			write(t, root, "go.mod @a\n")
 
 			report, err := replace(root, "@a", false)
 			require.NoError(t, err)
@@ -154,7 +154,7 @@ func Test_replace(t *testing.T) {
 			t.Parallel()
 
 			root := t.TempDir()
-			write(t, root, codeownersFile, "# 見出しだけ\n\n/vendor/\n")
+			write(t, root, "# 見出しだけ\n\n/vendor/\n")
 
 			_, err := replace(root, "@a", false)
 			require.ErrorIs(t, err, errNoRules)

@@ -92,7 +92,7 @@ func Test_Sources(t *testing.T) {
 			const upstream = "go-" + "boilerplate"
 
 			for _, name := range sources(t, repository(t)) {
-				content, err := os.ReadFile(name)
+				content, err := os.ReadFile(name) //nolint:gosec // テストが作ったか、このリポジトリに在るファイル
 				require.NoError(t, err)
 
 				assert.NotContains(t, withoutImports(t, name, string(content)), upstream, name)

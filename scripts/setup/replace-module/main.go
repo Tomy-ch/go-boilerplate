@@ -82,7 +82,8 @@ func checkNames(given names) error {
 	case strings.Contains(given.to, given.from):
 		return xerrors.Wrap(errOverlap, fmt.Sprintf(
 			"新モジュール名 %s は旧モジュール名 %s を含みます。もう一度実行すると名前が重なって増え、置換し残しとも区別できません。"+
-				"example-api や my-service のような名前を指定してください", given.to, given.from))
+				"example-api や my-service のような名前を指定してください", given.to, given.from,
+		))
 	default:
 		return nil
 	}
