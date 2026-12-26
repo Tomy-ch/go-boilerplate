@@ -21,7 +21,7 @@ run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', 
 # The version does not live in mise.toml, and the reason is not that mise cannot reach
 # NuGet — its `dotnet:` backend can. It is that the backend needs the .NET runtime itself
 # to become a mise-managed tool, which puts a whole language runtime into the version SSOT
-# for one linter, and that `scripts/tool-cooldown` has no publish-time source for a
+# for one linter, and that `scripts/toolchain/tool-cooldown` has no publish-time source for a
 # `dotnet:` backend, so such an entry is reported as unresolved rather than gated. Either
 # way `make tool-cooldown-gate` does not cover this version, and the `env:` block below is
 # its only pin.

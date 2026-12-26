@@ -25,7 +25,7 @@ on:
       - 'mise.tool.toml'
       - 'python/*.in'
       - 'python/*.txt'
-      - 'scripts/tool-cooldown/**'
+      - 'scripts/toolchain/tool-cooldown/**'
       - '.github/tool-cooldown-bypass.toml'
       - '.github/workflows/tool-cooldown.yaml'
   schedule:
@@ -142,11 +142,11 @@ jobs:
           set -euo pipefail
 
           if [ -n "${GATE_BASE}" ]; then
-            go run ./scripts/tool-cooldown gate --base="${GATE_BASE}" --github \
+            go run ./scripts/toolchain/tool-cooldown gate --base="${GATE_BASE}" --github \
               --summary-out=tool-cooldown-summary.md \
               && status=0 || status=$?
           else
-            go run ./scripts/tool-cooldown audit --github \
+            go run ./scripts/toolchain/tool-cooldown audit --github \
               --summary-out=tool-cooldown-summary.md \
               && status=0 || status=$?
           fi

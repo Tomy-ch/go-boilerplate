@@ -39,7 +39,7 @@ Maintain a TOML lockfile (`.github/actions-pin.toml`) as the single source of tr
 all external GitHub Actions SHA pins. The lockfile maps each `owner/repo@tag` key to the
 resolved 40-character commit SHA.
 
-A Go tool (`scripts/pin-actions/main.go`) provides three subcommands:
+A Go tool (`scripts/toolchain/pin-actions/main.go`) provides three subcommands:
 
 - `resolve`: walks `.github/workflows/*.yaml` and `.github/actions/*/action.yaml`,
   collects all external `uses:` references, resolves each tag to a commit SHA via
@@ -108,7 +108,7 @@ with [ADR-0001](0001-avoid-lock-in.md).
 ## Notes
 
 - Sources: `.github/actions-pin.toml` (lockfile SSOT),
-  `scripts/pin-actions/main.go` (resolve / apply / check tool),
+  `scripts/toolchain/pin-actions/main.go` (resolve / apply / check tool),
   `.github/workflows/` (`uses:` lines use the `@sha # tag` format).
 - The pre-push enforcement is defined in `.lefthook.yaml` (`pin-actions` command).
 - Related: [ADR-0001](0001-avoid-lock-in.md) — the general lock-in avoidance principle
