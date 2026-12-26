@@ -48,7 +48,7 @@ OS シグナル / golang-migrate）を結線する composition root は `cmd/`�
 ならない操作である。ローカルの emulator しか相手にしない開発用ツールはそれに当たらず、
 [`scripts/`](../../scripts/README.md) に置く。両者は同じものの配置先を争っているのではない。
 
-それが見える対が `realtime-init` と `scripts/realtime-reset` で、この分割は意図的である。`realtime-init`
+それが見える対が `realtime-init` と `scripts/app/realtime-reset` で、この分割は意図的である。`realtime-init`
 は Realtime Delivery の table と topic を、local / CI と、IaC がそれらを用意しない環境のために作る。IaC が
 用意する環境では IaC が持ち主で、このコマンドは実行しない。サブコマンドである理由は runtime イメージに
 同梱されること（ADR-0101）で、IaC を持たない環境が `migrate-up` と同じく one-shot として実行できる。

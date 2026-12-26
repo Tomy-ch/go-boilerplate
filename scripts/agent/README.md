@@ -2,6 +2,8 @@
 
 Tools that support AI-assisted development.
 
+A test whose subject is a shell script or a configuration file, not a Go tool, sits directly in this folder.
+
 |Script|Description|Invoked By|
 |---|---|---|
 |`load-band/`|Resolve the host load band (`full` / `low` / `ci-first`) and the per-window CPU share from the number of `git worktree`s, emitting them as `KEY=VALUE` for a recipe to `eval` (`env`) or as a human-readable summary (`status`). Resolution happens inside the recipe rather than at make's parse time, so targets that run nothing heavy pay nothing for it. The shell it replaced counted windows with `git worktree list \| grep -c . \|\| echo 1`, which emits `0` *and* `1` when git cannot answer — the comparisons then failed with `integer expression expected` and the band silently degraded to `full`.|`make load-status` / `gate-fix` / the Go lint and test targets|

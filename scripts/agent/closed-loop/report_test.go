@@ -91,9 +91,15 @@ func launching(runner exec.Runner) launcher {
 func put(t *testing.T, root, name, content string) {
 	t.Helper()
 
-	file := filepath.Join(root, name)
-	require.NoError(t, os.MkdirAll(filepath.Dir(file), 0o750))
-	require.NoError(t, os.WriteFile(file, []byte(content), 0o600)) //nolint:gosec // テスト内で組み立てた一時パス
+	require.NoError(t, os.MkdirAll(root, 0o750))
+
+	dir, err := os.OpenRoot(root)
+	require.NoError(t, err)
+
+	defer func() { assert.NoError(t, dir.Close()) }()
+
+	require.NoError(t, dir.MkdirAll(filepath.Dir(name), 0o750))
+	require.NoError(t, dir.WriteFile(name, []byte(content), 0o600))
 }
 
 func reported(t *testing.T, env environment, opts reportOptions) string {

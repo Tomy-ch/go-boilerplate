@@ -450,7 +450,7 @@ func (c *checkout) signalBeforeChildIsKnown() {
 	require.Equal(c.t, 1, strings.Count(string(script), known))
 
 	wait := "  until case $(cat \"${CALLS}\") in *\"tool send\"*) true ;; *) false ;; esac; do sleep 0.1; done\n  kill -s TERM $$\n"
-	require.NoError(c.t, os.WriteFile(file, []byte(strings.Replace(string(script), known, wait+known, 1)), 0o600)) //nolint:gosec // テスト内で組み立てた一時パス
+	put(c.t, filepath.Dir(file), filepath.Base(file), strings.Replace(string(script), known, wait+known, 1))
 }
 
 // useRealTools は、偽の打刻と go を実物に替えます。gh と claude は偽物のままです。
