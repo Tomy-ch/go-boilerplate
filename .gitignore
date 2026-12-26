@@ -112,6 +112,7 @@ docs/portal/index.html
 /verify-sample-removal
 # sample-api:end
 # setup-localize:begin
+/check-localized
 /verify-setup
 # setup-localize:end
 # sample-api:begin
