@@ -50,7 +50,7 @@ func Test_allowances(t *testing.T) {
 			for _, entry := range allowances {
 				assert.NotEmpty(t, entry.file)
 				assert.NotEmpty(t, entry.reason, entry.file)
-				assert.True(t, hasPremisePhrase(entry.contains), entry.file)
+				assert.NotEmpty(t, premisePhrases(entry.contains), entry.file)
 			}
 		})
 	})
