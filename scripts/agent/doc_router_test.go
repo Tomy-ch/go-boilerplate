@@ -95,12 +95,13 @@ func (f routerFixture) git(t *testing.T, dir string, args ...string) {
 	require.Zero(t, got.code, got.stderr)
 }
 
-// foreign は、router と無関係なリポジトリを作ります。
+// foreign は、router の無い、src に README を持つリポジトリを作ります。
 func (f routerFixture) foreign(t *testing.T) string {
 	t.Helper()
 
 	dir := filepath.Join(f.root, "foreign")
-	require.NoError(t, os.Mkdir(dir, 0o750))
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "src"), 0o750))
+	writeText(t, filepath.Join(dir, "src", "README.md"), "foreign\n")
 	f.git(t, dir, "init", "--quiet")
 
 	return dir
@@ -273,7 +274,7 @@ func TestDocRouterApplyPatch(t *testing.T) {
 			f := newRouterFixture(t)
 			foreign := f.foreign(t)
 
-			assert.Empty(t, f.launch(t, foreign, patch(t, foreign, "*** Update File: file.ts")))
+			assert.Empty(t, f.launch(t, foreign, patch(t, foreign, "*** Update File: src/file.ts")))
 		})
 
 		t.Run("作業ディレクトリが無関係な checkout なら黙って通す", func(t *testing.T) {
@@ -281,7 +282,7 @@ func TestDocRouterApplyPatch(t *testing.T) {
 
 			f := newRouterFixture(t)
 
-			assert.Empty(t, f.launch(t, f.repo, patch(t, f.foreign(t), "*** Update File: file.ts")))
+			assert.Empty(t, f.launch(t, f.repo, patch(t, f.foreign(t), "*** Update File: src/file.ts")))
 		})
 
 		t.Run("対象が無関係な checkout のファイルなら黙って通す", func(t *testing.T) {
@@ -289,7 +290,7 @@ func TestDocRouterApplyPatch(t *testing.T) {
 
 			f := newRouterFixture(t)
 
-			assert.Empty(t, f.launch(t, f.repo, patch(t, f.repo, "*** Update File: "+filepath.Join(f.foreign(t), "file.ts"))))
+			assert.Empty(t, f.launch(t, f.repo, patch(t, f.repo, "*** Update File: "+filepath.Join(f.foreign(t), "src", "file.ts"))))
 		})
 
 		t.Run("壊れた入力を黙って通す", func(t *testing.T) {

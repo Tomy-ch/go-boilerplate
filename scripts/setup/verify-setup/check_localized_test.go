@@ -61,7 +61,7 @@ func checkLocalized(t *testing.T, root string) (int, string, string) {
 	}
 
 	for _, args := range [][]string{{"init", "--quiet"}, {"add", "--all", "--force"}} {
-		cmd := exec.CommandContext(t.Context(), "git", args...)
+		cmd := exec.CommandContext(t.Context(), "git", args...) //nolint:gosec // 引数はすぐ上の固定値
 		cmd.Dir, cmd.Env = root, env
 
 		output, err := cmd.CombinedOutput()
@@ -115,6 +115,7 @@ func TestCheckLocalized(t *testing.T) {
 			root := newLocalizedTree(t)
 			write(t, root, "docs/guide.md", upstreamName)
 			write(t, root, "scripts/setup/README.md", upstreamName)
+			write(t, root, "scripts/setup/tool.ts", upstreamName)
 			write(t, root, "internal/api.gen.go", upstreamName)
 			write(t, root, "openapi/openapi.gen.yaml", upstreamName)
 			write(t, root, ".codex/scripts/gh-pr-merge.sh", upstreamName)
@@ -239,8 +240,10 @@ func TestCheckLocalized(t *testing.T) {
 			root := newLocalizedTree(t)
 			require.NoError(t, os.Remove(filepath.Join(root, mockConfig)))
 
-			code, _, _ := checkLocalized(t, root)
+			code, stdout, stderr := checkLocalized(t, root)
 			assert.Positive(t, code)
+			assert.Empty(t, stdout)
+			assert.Contains(t, stderr, mockConfig)
 		})
 
 		t.Run("解析の設定が無ければ拒む", func(t *testing.T) {
@@ -249,8 +252,10 @@ func TestCheckLocalized(t *testing.T) {
 			root := newLocalizedTree(t)
 			require.NoError(t, os.Remove(filepath.Join(root, sonarProperties)))
 
-			code, _, _ := checkLocalized(t, root)
+			code, stdout, stderr := checkLocalized(t, root)
 			assert.Positive(t, code)
+			assert.Contains(t, stdout, "sonar.projectKey")
+			assert.Contains(t, stderr, sonarProperties)
 		})
 	})
 }

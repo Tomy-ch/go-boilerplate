@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -16,13 +17,13 @@ import (
 const (
 	quietLogDirectory = "logs with spaces"
 
-	// quietMakefile は、RUN を出力して FAIL なら失敗し、WAIT なら release-<RUN> が置かれるまで待つ。
+	// quietMakefile は、RUN を出力して ready-<RUN> を置く。WAIT なら release-<RUN> が置かれるまで待ち、FAIL なら失敗する。
 	quietMakefile = `AI_LOG_DIR := ` + quietLogDirectory + `
 include quiet.mk test.mk
 .PHONY: probe scripts-test
 probe scripts-test:
 	@printf '出力 %s\n' '$(RUN)'; printf '診断 %s\n' '$(RUN)' >&2
-	@if [ -n '$(WAIT)' ]; then touch 'ready-$(RUN)'; while [ ! -f 'release-$(RUN)' ]; do sleep 0.02; done; fi
+	@touch 'ready-$(RUN)'; while [ -n '$(WAIT)' ] && [ ! -f 'release-$(RUN)' ]; do sleep 0.02; done
 	@exit $(if $(FAIL),7,0)
 `
 )
@@ -110,12 +111,8 @@ func (f quietFixture) start(t *testing.T, name string) <-chan outcome {
 		close(done)
 	}()
 
-	// 途中で失敗しても、待っているシェルを残さない。
-	t.Cleanup(func() {
-		writeText(t, f.path("release-"+name), "")
-
-		<-done
-	})
+	// t.Context が終わるとコマンドが止まる。一時フォルダが消える前に、それを待つ。
+	t.Cleanup(func() { <-done })
 
 	require.Eventually(t, func() bool {
 		_, err := os.Stat(f.path("ready-" + name))
@@ -136,6 +133,14 @@ func (f quietFixture) finish(t *testing.T, name string, done <-chan outcome) res
 	require.NoError(t, got.err)
 
 	return got.result
+}
+
+// requireAbsent は、path にファイルもフォルダもリンクも無いことを確かめます。
+func requireAbsent(t *testing.T, path string) {
+	t.Helper()
+
+	_, err := os.Lstat(path)
+	require.ErrorIs(t, err, fs.ErrNotExist)
 }
 
 // failure は、got が code で失敗し、ログの場所だけを 1 行で案内したことを確かめ、そのログを返します。
@@ -168,12 +173,14 @@ func TestQuietMake(t *testing.T) {
 			f := newQuietFixture(t)
 			assert.Equal(t, result{}, f.runMake(t, "ai-probe", "RUN=成功"))
 
-			runs, err := filepath.Glob(f.path(quietLogDirectory, "probe.*"))
+			logs, err := os.ReadDir(f.path(quietLogDirectory))
 			require.NoError(t, err)
-			require.Len(t, runs, 2)
-			assert.Contains(t, runs, f.latest())
-			assert.Equal(t, "出力 成功\n診断 成功\n", readText(t, runs[0]))
-			assert.Equal(t, "出力 成功\n診断 成功\n", readText(t, runs[1]))
+			require.Len(t, logs, 2)
+			assert.Regexp(t, `^probe\.[A-Za-z0-9]+$`, logs[0].Name())
+			assert.Regexp(t, `^probe\.[A-Za-z0-9]+$`, logs[1].Name())
+			assert.Equal(t, "出力 成功\n診断 成功\n", readText(t, f.latest()))
+			assert.Equal(t, "出力 成功\n診断 成功\n", readText(t, f.path(quietLogDirectory, logs[0].Name())))
+			assert.Equal(t, "出力 成功\n診断 成功\n", readText(t, f.path(quietLogDirectory, logs[1].Name())))
 		})
 
 		t.Run("clean-ai-logs はログを削除して再作成しない", func(t *testing.T) {
@@ -184,7 +191,7 @@ func TestQuietMake(t *testing.T) {
 			require.FileExists(t, f.latest())
 
 			assert.Equal(t, result{}, f.runMake(t, "clean-ai-logs"))
-			assert.NoDirExists(t, f.path(quietLogDirectory))
+			requireAbsent(t, f.path(quietLogDirectory))
 		})
 
 		t.Run("ai-clean-ai-logs はログを削除して再作成しない", func(t *testing.T) {
@@ -195,7 +202,7 @@ func TestQuietMake(t *testing.T) {
 			require.FileExists(t, f.latest())
 
 			assert.Equal(t, result{}, f.runMake(t, "ai-clean-ai-logs"))
-			assert.NoDirExists(t, f.path(quietLogDirectory))
+			requireAbsent(t, f.path(quietLogDirectory))
 		})
 
 		t.Run("Codex ラッパー経由でも成功は無出力になる", func(t *testing.T) {
@@ -238,11 +245,11 @@ func TestQuietMake(t *testing.T) {
 			f := newQuietFixture(t)
 			writeText(t, f.path(quietLogDirectory), "通常ファイル\n")
 
-			got := f.runMake(t, "ai-probe", "RUN=起動しない", "WAIT=1")
+			got := f.runMake(t, "ai-probe", "RUN=起動しない")
 			assert.NotZero(t, got.code)
 			assert.Empty(t, got.stdout)
 			assert.NotEmpty(t, got.stderr)
-			assert.NoFileExists(t, f.path("ready-起動しない"))
+			requireAbsent(t, f.path("ready-起動しない"))
 		})
 
 		t.Run("固定パスを更新できなくても失敗した実行のログを残す", func(t *testing.T) {
