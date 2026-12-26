@@ -1,6 +1,7 @@
 package report
 
 import (
+	"iter"
 	"slices"
 	"strconv"
 	"strings"
@@ -100,16 +101,18 @@ func merge(total, calls event.SkillCalls) event.SkillCalls {
 	return total
 }
 
-// parse は、記録の中身から読めたイベントを、書かれた順に返します。
-func parse(client event.Client, content string) []event.Event {
-	var events []event.Event
-
-	for line := range strings.SplitSeq(content, "\n") {
-		parsed, _ := event.Parse(client, line)
-		events = append(events, parsed...)
+// parse は、記録の中身から読めたイベントを、書かれた順に 1 件ずつ渡します。
+func parse(client event.Client, content string) iter.Seq[event.Event] {
+	return func(yield func(event.Event) bool) {
+		for line := range strings.SplitSeq(content, "\n") {
+			parsed, _ := event.Parse(client, line)
+			for _, e := range parsed {
+				if !yield(e) {
+					return
+				}
+			}
+		}
 	}
-
-	return events
 }
 
 // Fold は、記録の中身 contents を、期間に入り belongs を満たすイベントだけに絞って畳みます。
@@ -119,7 +122,7 @@ func Fold(contents []string, period Period, client event.Client, belongs func(ev
 	sessions := map[string]struct{}{}
 
 	for i, content := range contents {
-		for _, e := range parse(client, content) {
+		for e := range parse(client, content) {
 			if !period.Contains(e.At) || (belongs != nil && !belongs(e)) {
 				continue
 			}
