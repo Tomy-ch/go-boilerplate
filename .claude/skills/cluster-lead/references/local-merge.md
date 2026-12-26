@@ -91,13 +91,17 @@ opens a draft PR or pushes. Let it go ahead, and stop what exceeds the limit at 
 | Event | What to do |
 | --- | --- |
 | A worker reports `CI 開始` (a new PR, or a push) | Run `make ci-queue` at once. While the PRs that run or wait are more than the limit, stop the one that started last: `make ci-hold PR=<PR>` |
-| A PR's CI finishes, or the PR is merged or closed | Resume the next stopped PR: `make ci-resume PR=<PR>` |
+| A PR's CI finishes, green or red, or the PR is merged or closed | Resume the next stopped PR: `make ci-resume PR=<PR>`. Do not wait for the merge: a PR whose CI has ended uses no place |
 | A merge makes a running PR conflict, or its worker is about to push a fix | Stop it. Its results would be thrown away. It takes its place again with the new push |
 
 - **How many.** The number of workers in the ledger's assignments, but never below 3 or above 5: up to 3 workers give 3, 4 give 4, and 5 or more
   give 5. Work it out again when the cluster grows or shrinks.
 - **Which one resumes first.** The one that other work waits for, then the one that started first. Record the order under 直列の資源 as
   `CI の枠`.
+- **Before you resume a PR, check whether it conflicts with its base now.** If it does, do not resume it: its worker takes the base in and pushes.
+  Resumed checks test the merge commit of the original run, so when the base has changed in a way that matters to the PR, have the worker
+  take it in and push instead of resuming.
+- Nothing resumes by itself. Run `make ci-queue` after each of these events, and resume a PR whenever a place is free.
 - Do not stop a PR that has only a few checks left, even when it started last: stop the next one instead. This chooses which PR to stop. It never
   allows more PRs than the limit.
 - Stop and resume only PRs in the ledger's assignments. Leave the runs of the release line, automated PRs and other people's PRs alone,
