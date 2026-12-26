@@ -460,6 +460,21 @@ func Test_baselineExists(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("書き込めなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			if os.Geteuid() == 0 {
+				t.Skip("root は権限を無視するため、失敗を作れない")
+			}
+
+			root := sampleTree(t)
+			require.NoError(t, os.Chmod(filepath.Join(root, markerbaseline.File), 0o400))
+
+			_, err := baselineExists(root)
+
+			require.ErrorIs(t, err, os.ErrPermission)
+		})
+
 		t.Run("壊れていれば、無いとは扱わずに失敗する", func(t *testing.T) {
 			t.Parallel()
 

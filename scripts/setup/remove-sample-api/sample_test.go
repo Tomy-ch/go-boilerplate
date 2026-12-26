@@ -176,6 +176,19 @@ func Test_writeSnapshot(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("前の記録がリンクなら、リンク先を残して置き換える", func(t *testing.T) {
+			t.Parallel()
+
+			root := newTree(t, map[string]string{"scripts/setup/README.md": ""})
+			outside := newTree(t, map[string]string{"keep.json": "残す"})
+			require.NoError(t, os.Symlink(filepath.Join(outside, "keep.json"), filepath.Join(root, snapshotFile)))
+
+			require.NoError(t, writeSnapshot(root, []string{"a"}))
+
+			assert.Equal(t, "残す", read(t, outside, "keep.json"))
+			assert.JSONEq(t, `{"registeredPaths":["a"]}`, read(t, root, snapshotFile))
+		})
+
 		t.Run("書けなければ失敗する", func(t *testing.T) {
 			t.Parallel()
 

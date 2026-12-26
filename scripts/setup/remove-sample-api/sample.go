@@ -103,9 +103,12 @@ func writeSnapshot(root string, paths []string) error {
 		return xerrors.Wrap(err, "撤去の記録を JSON にできません")
 	}
 
-	err := os.WriteFile(filepath.Join(root, filepath.FromSlash(snapshotFile)), content.Bytes(), snapshotPerm)
+	name := filepath.Join(root, filepath.FromSlash(snapshotFile))
 
-	return xerrors.Wrap(err, "撤去の記録を書き込めません")
+	// 先に消して、前の記録がリンクでもリンク先を書き換えないようにする。消せなければ書き込みが失敗する。
+	_ = os.Remove(name)
+
+	return xerrors.Wrap(os.WriteFile(name, content.Bytes(), snapshotPerm), "撤去の記録を書き込めません")
 }
 
 func removeEmptyDirectories(root string, deleted []string) []string {
