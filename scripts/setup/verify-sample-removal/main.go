@@ -13,6 +13,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"go-boilerplate/pkg/xerrors"
@@ -44,11 +45,11 @@ func (e *incompleteError) Error() string {
 }
 
 func main() {
-	os.Exit(execute(context.Background(), os.Args[1:], os.Stdout, os.Stderr))
+	os.Exit(execute(context.Background(), os.Getwd, os.Args[1:], os.Stdout, os.Stderr))
 }
 
-func execute(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	root, err := currentRoot()
+func execute(ctx context.Context, getwd func() (string, error), args []string, stdout, stderr io.Writer) int {
+	root, err := currentRoot(getwd)
 	if err == nil {
 		err = run(ctx, root, args, stdout)
 	}
@@ -67,8 +68,8 @@ func execute(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	return 1
 }
 
-func currentRoot() (string, error) {
-	dir, err := os.Getwd()
+func currentRoot(getwd func() (string, error)) (string, error) {
+	dir, err := getwd()
 	if err != nil {
 		return "", xerrors.Wrap(err, "作業ディレクトリが分かりません")
 	}
@@ -167,6 +168,7 @@ func output(ctx context.Context, root, name string, args ...string) (string, err
 
 	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // 引数はこのファイルの固定の文字列だけ
 	cmd.Dir = root
+	cmd.Env = withoutGitVariables(os.Environ())
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 
@@ -175,6 +177,11 @@ func output(ctx context.Context, root, name string, args ...string) (string, err
 	}
 
 	return stdout.String(), nil
+}
+
+// withoutGitVariables は、git のフックが渡す、別のリポジトリを見させる変数を外す。
+func withoutGitVariables(environ []string) []string {
+	return slices.DeleteFunc(slices.Clone(environ), func(entry string) bool { return strings.HasPrefix(entry, "GIT_") })
 }
 
 func listComponents(root string) ([]string, error) {

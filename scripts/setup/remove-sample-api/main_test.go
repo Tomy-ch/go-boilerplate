@@ -1,0 +1,334 @@
+package main
+
+import (
+	"bytes"
+	"flag"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"go-boilerplate/scripts/setup/lib/cliargs"
+	"go-boilerplate/scripts/setup/lib/markerbaseline"
+	"go-boilerplate/scripts/setup/lib/markers"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func Test_run(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("--dry-run では、何も書かずに一覧を出す", func(t *testing.T) {
+			t.Parallel()
+
+			root := sampleTree(t)
+			before := readTree(t, root)
+			var out bytes.Buffer
+
+			require.NoError(t, run(root, []string{"--dry-run"}, &out, io.Discard))
+
+			assert.Equal(t, before, readTree(t, root))
+			assert.Contains(t, out.String(), "【Dry Run】削除対象: ")
+			assert.Contains(t, out.String(), "次の手順:")
+		})
+
+		t.Run("引数が無ければ、撤去する", func(t *testing.T) {
+			t.Parallel()
+
+			root := sampleTree(t)
+			var out bytes.Buffer
+
+			require.NoError(t, run(root, nil, &out, io.Discard))
+
+			assert.NoDirExists(t, filepath.Join(root, "internal/domain/user"))
+			assert.Contains(t, out.String(), "✅ 削除とマーカー除去が完了しました。")
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("知らない引数では、何も書かずに失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			root := sampleTree(t)
+			before := readTree(t, root)
+
+			require.Error(t, run(root, []string{"--dryrun"}, io.Discard, io.Discard))
+
+			assert.Equal(t, before, readTree(t, root))
+		})
+
+		t.Run("余分な引数では、何も書かずに失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			root := sampleTree(t)
+			before := readTree(t, root)
+
+			require.ErrorIs(t, run(root, []string{"dry-run"}, io.Discard, io.Discard), cliargs.ErrCount)
+
+			assert.Equal(t, before, readTree(t, root))
+		})
+
+		t.Run("使い方を求められたら、撤去しない", func(t *testing.T) {
+			t.Parallel()
+
+			root := sampleTree(t)
+			before := readTree(t, root)
+
+			require.ErrorIs(t, run(root, []string{"-h"}, io.Discard, io.Discard), flag.ErrHelp)
+
+			assert.Equal(t, before, readTree(t, root))
+		})
+
+		t.Run("撤去に失敗したら、そこまでの出力と理由を返す", func(t *testing.T) {
+			t.Parallel()
+
+			root := newTree(t, map[string]string{"a.go": "// " + marker + ":begin\n"})
+			var out bytes.Buffer
+
+			require.ErrorIs(t, run(root, nil, &out, io.Discard), markers.ErrBlockNotEnded)
+
+			assert.Contains(t, out.String(), "削除を開始します")
+		})
+
+		t.Run("結果を書き出せなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, run(sampleTree(t), []string{"--dry-run"}, brokenWriter{}, io.Discard), errWrite)
+		})
+	})
+}
+
+func Test_remove(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("宣言したパスと印と workflow の宣言を落とし、ほかは残す", func(t *testing.T) {
+			t.Parallel()
+
+			root := sampleTree(t)
+
+			require.NoError(t, remove(root, false, &strings.Builder{}))
+
+			assert.Equal(t, "package app\n\nvar core = 2\n", read(t, root, "internal/app.go"))
+			assert.Equal(t, "規則\n", read(t, root, "docs/rules.md"))
+			assert.NoDirExists(t, filepath.Join(root, "internal/domain"))
+			assert.NoDirExists(t, filepath.Join(root, "scripts/setup/remove-sample-api"))
+			assert.FileExists(t, filepath.Join(root, "scripts/setup/verify-sample-removal/main.go"))
+			assert.NotContains(t, read(t, root, ".github/settings/checks.json"), "sample-removal-check.yaml")
+			assert.Contains(t, read(t, root, ".github/settings/checks.json"), "go-lint.yaml")
+		})
+
+		t.Run("もう一度走らせても、同じ木のまま成功する", func(t *testing.T) {
+			t.Parallel()
+
+			root := sampleTree(t)
+			require.NoError(t, remove(root, false, &strings.Builder{}))
+			before := readTree(t, root)
+			var report strings.Builder
+
+			require.NoError(t, remove(root, false, &report))
+
+			assert.Equal(t, before, readTree(t, root))
+			assert.Contains(t, report.String(), "\n削除完了: 0 パス\n")
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("印の対応が取れなければ、ファイルを消さない", func(t *testing.T) {
+			t.Parallel()
+
+			root := sampleTree(t)
+			require.NoError(t, os.WriteFile(filepath.Join(root, "z.go"), []byte("// "+marker+":end\n"), 0o600))
+
+			require.ErrorIs(t, remove(root, false, &strings.Builder{}), markers.ErrBlockNotBegun)
+
+			assert.FileExists(t, filepath.Join(root, "internal/domain/user/user.go"))
+		})
+
+		t.Run("workflow の宣言を読めなければ、ファイルを消さない", func(t *testing.T) {
+			t.Parallel()
+
+			root := sampleTree(t)
+			require.NoError(t, os.WriteFile(filepath.Join(root, ".github/settings/checks.json"), []byte("{"), 0o600))
+
+			require.Error(t, remove(root, false, &strings.Builder{}))
+
+			assert.FileExists(t, filepath.Join(root, "internal/domain/user/user.go"))
+		})
+
+		t.Run("基準値が壊れていれば、何も書かない", func(t *testing.T) {
+			t.Parallel()
+
+			root := sampleTree(t)
+			require.NoError(t, os.WriteFile(filepath.Join(root, markerbaseline.File), []byte("null"), 0o600))
+			before := readTree(t, root)
+
+			require.ErrorIs(t, remove(root, false, &strings.Builder{}), markerbaseline.ErrShape)
+
+			assert.Equal(t, before, readTree(t, root))
+		})
+
+		t.Run("消せないものがあれば失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			root := sampleTree(t)
+			locked := filepath.Join(root, "internal/domain")
+			require.NoError(t, os.Chmod(locked, 0o500))
+			t.Cleanup(func() { assert.NoError(t, os.Chmod(locked, 0o700)) })
+
+			require.ErrorContains(t, remove(root, false, &strings.Builder{}), "internal/domain/user を消せません")
+		})
+	})
+}
+
+func Test_finish(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("撤去の記録と基準値を、撤去した後の木に合わせる", func(t *testing.T) {
+			t.Parallel()
+
+			root := sampleTree(t)
+			var report strings.Builder
+
+			require.NoError(t, finish(root, true, nil, &report))
+
+			assert.JSONEq(t, `{"internal/app.go": 2}`, read(t, root, markerbaseline.File))
+			assert.Contains(t, read(t, root, snapshotFile), `"internal/domain/user"`)
+			assert.Contains(t, report.String(), "ベースラインを撤去後のツリーで引き直しました")
+			assert.DirExists(t, filepath.Join(root, "scripts/setup/lib"))
+		})
+
+		t.Run("基準値が無かったなら、作らない", func(t *testing.T) {
+			t.Parallel()
+
+			root := newTree(t, map[string]string{"scripts/setup/replace-module/main.go": ""})
+			var report strings.Builder
+
+			require.NoError(t, finish(root, false, nil, &report))
+
+			assert.NoFileExists(t, filepath.Join(root, markerbaseline.File))
+			assert.NotContains(t, report.String(), "ベースライン")
+		})
+
+		t.Run("ほかの道具が残っていなければ、共有の部品も消して記録に載せる", func(t *testing.T) {
+			t.Parallel()
+
+			root := newTree(t, map[string]string{"scripts/setup/lib/a.go": "", "scripts/setup/verify-sample-removal/main.go": ""})
+			var report strings.Builder
+
+			require.NoError(t, finish(root, false, nil, &report))
+
+			assert.NoDirExists(t, filepath.Join(root, "scripts/setup/lib"))
+			assert.Contains(t, read(t, root, snapshotFile), `"scripts/setup/lib"`)
+			assert.Contains(t, report.String(), "setup/lib も撤去しました")
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("道具の置き場を読めなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorContains(t, finish(t.TempDir(), false, nil, &strings.Builder{}), "scripts/setup を読めません")
+		})
+
+		t.Run("撤去の記録を書けなければ、共有の部品を消さない", func(t *testing.T) {
+			t.Parallel()
+
+			root := newTree(t, map[string]string{"scripts/setup/lib/a.go": "", snapshotFile + "/a": ""})
+
+			require.ErrorContains(t, finish(root, false, nil, &strings.Builder{}), "撤去の記録を書き込めません")
+
+			assert.FileExists(t, filepath.Join(root, "scripts/setup/lib/a.go"))
+		})
+
+		t.Run("基準値を書けなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			root := newTree(t, map[string]string{"scripts/setup/lib/a.go": ""})
+
+			require.ErrorContains(t, finish(root, true, nil, &strings.Builder{}), "基準値を書き込めません")
+		})
+	})
+}
+
+func Test_baselineExists(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("在れば真", func(t *testing.T) {
+			t.Parallel()
+
+			found, err := baselineExists(sampleTree(t))
+
+			require.NoError(t, err)
+			assert.True(t, found)
+		})
+
+		t.Run("無ければ偽", func(t *testing.T) {
+			t.Parallel()
+
+			found, err := baselineExists(t.TempDir())
+
+			require.NoError(t, err)
+			assert.False(t, found)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("壊れていれば、無いとは扱わずに失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := baselineExists(newTree(t, map[string]string{markerbaseline.File: "{"}))
+
+			require.Error(t, err)
+		})
+	})
+}
+
+func Test_rewriteBaseline(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("いまの木の印を数えて書く", func(t *testing.T) {
+			t.Parallel()
+
+			root := newTree(t, map[string]string{markerbaseline.File: "{}", "a.go": "x // " + marker + ":line\n"})
+
+			require.NoError(t, rewriteBaseline(root))
+
+			assert.JSONEq(t, `{"a.go": 1}`, read(t, root, markerbaseline.File))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("木を読めなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			require.Error(t, rewriteBaseline(filepath.Join(t.TempDir(), "missing")))
+		})
+	})
+}
