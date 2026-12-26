@@ -13,6 +13,12 @@ import (
 	sdklog "go.opentelemetry.io/otel/sdk/log"
 )
 
+// 属性の上限は SDK の既定値です。明示しないと実行環境の環境変数で変わります。
+const (
+	attributeCountLimit = 128
+	unlimitedLength     = -1
+)
+
 // LogRecorder は、OTLP へ渡る直前のログレコードを保持する記録器です。
 type LogRecorder struct {
 	provider *sdklog.LoggerProvider
@@ -26,7 +32,11 @@ func NewLogRecorder(t *testing.T) *LogRecorder {
 	t.Helper()
 
 	r := &LogRecorder{}
-	r.provider = sdklog.NewLoggerProvider(sdklog.WithProcessor(sdklog.NewSimpleProcessor(r)))
+	r.provider = sdklog.NewLoggerProvider(
+		sdklog.WithProcessor(sdklog.NewSimpleProcessor(r)),
+		sdklog.WithAttributeCountLimit(attributeCountLimit),
+		sdklog.WithAttributeValueLengthLimit(unlimitedLength),
+	)
 	t.Cleanup(func() { require.NoError(t, r.provider.Shutdown(context.Background())) })
 
 	return r
@@ -61,9 +71,9 @@ func (r *LogRecorder) Render() string {
 	var b strings.Builder
 	for i := range r.records {
 		rec := &r.records[i]
-		fmt.Fprintf(&b, "scope=%q severity=%d text=%q time=%s body=%q\n",
+		fmt.Fprintf(&b, "scope=%q severity=%d text=%q time=%s body=%s\n",
 			rec.InstrumentationScope().Name, rec.Severity(), rec.SeverityText(),
-			rec.Timestamp().Format(time.RFC3339Nano), rec.Body().String())
+			rec.Timestamp().Format(time.RFC3339Nano), renderValue(rec.Body()))
 		fmt.Fprintf(&b, "  trace_id=%s span_id=%s flags=%s\n", rec.TraceID(), rec.SpanID(), rec.TraceFlags())
 		rec.WalkAttributes(func(kv attribute.KeyValue) bool {
 			fmt.Fprintf(&b, "  %s\n", renderAttributes([]attribute.KeyValue{kv}))

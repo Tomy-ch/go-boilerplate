@@ -9,14 +9,13 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/log"
-	sdklog "go.opentelemetry.io/otel/sdk/log"
 	"go.opentelemetry.io/otel/trace"
 )
 
 // emit は、body と attrs を持つ 1 件のレコードを rec へ送ります。
 func emit(ctx context.Context, rec *LogRecorder, body string, attrs ...attribute.KeyValue) {
 	var r log.Record
-	r.SetTimestamp(time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC))
+	r.SetTimestamp(time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC))
 	r.SetSeverity(log.SeverityInfo)
 	r.SetSeverityText("info")
 	r.SetBody(attribute.StringValue(body))
@@ -50,7 +49,7 @@ func TestLogRecorder_LoggerProvider(t *testing.T) {
 			rec := NewLogRecorder(t)
 			emit(context.Background(), rec, "hello")
 
-			assert.Contains(t, rec.Render(), `body="hello"`)
+			assert.Contains(t, rec.Render(), `body=STRING:"hello"`)
 		})
 	})
 }
@@ -64,13 +63,18 @@ func TestLogRecorder_Export(t *testing.T) {
 		t.Run("渡されたレコードを後から書き換えられても受け取った時点の値を保つ", func(t *testing.T) {
 			t.Parallel()
 
-			rec := NewLogRecorder(t)
-			records := make([]sdklog.Record, 1)
-			records[0].SetSeverityText("before")
-			require.NoError(t, rec.Export(context.Background(), records))
-			records[0].SetSeverityText("after")
+			source := NewLogRecorder(t)
+			emit(context.Background(), source, "hello",
+				attribute.Int("a", 1), attribute.Int("b", 2), attribute.Int("c", 3),
+				attribute.Int("d", 4), attribute.Int("e", 5), attribute.String("f", "before"))
+			records := source.records
 
-			assert.Contains(t, rec.Render(), `text="before"`)
+			rec := NewLogRecorder(t)
+			require.NoError(t, rec.Export(context.Background(), records))
+			records[0].AddAttributes(attribute.String("f", "after"))
+
+			assert.Contains(t, source.Render(), `f=STRING:"after"`)
+			assert.Contains(t, rec.Render(), `f=STRING:"before"`)
 		})
 	})
 }
@@ -88,7 +92,7 @@ func TestLogRecorder_Shutdown(t *testing.T) {
 			emit(context.Background(), rec, "hello")
 			require.NoError(t, rec.Shutdown(context.Background()))
 
-			assert.Contains(t, rec.Render(), `body="hello"`)
+			assert.Contains(t, rec.Render(), `body=STRING:"hello"`)
 		})
 	})
 }
@@ -106,7 +110,7 @@ func TestLogRecorder_ForceFlush(t *testing.T) {
 			emit(context.Background(), rec, "hello")
 			require.NoError(t, rec.ForceFlush(context.Background()))
 
-			assert.Contains(t, rec.Render(), `body="hello"`)
+			assert.Contains(t, rec.Render(), `body=STRING:"hello"`)
 		})
 	})
 }
@@ -126,7 +130,7 @@ func TestLogRecorder_Render(t *testing.T) {
 			emit(context.Background(), rec, "first", attribute.String("b", "1"), attribute.Int("a", 2))
 			emit(context.Background(), rec, "second")
 
-			const head = `scope="scope" severity=9 text="info" time=2026-01-02T03:04:05Z body=`
+			const head = `scope="scope" severity=9 text="info" time=2026-01-02T03:04:05Z body=STRING:`
 			assert.Equal(t, head+"\"first\"\n"+zeroIDs+"  b=STRING:\"1\"\n  a=INT64:\"2\"\n"+
 				head+"\"second\"\n"+zeroIDs, rec.Render())
 		})

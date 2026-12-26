@@ -15,8 +15,12 @@ import (
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 )
 
-// measuredMark は、実測値の代わりに描画する文字列です。
-const measuredMark = "<measured>"
+const (
+	// measuredMark は、実測値の代わりに描画する文字列です。
+	measuredMark = "<measured>"
+	// invalidMark は、最小値が無いか負である実測値の代わりに描画する文字列です。
+	invalidMark = "<invalid>"
+)
 
 // MetricRecorder は、計上された OTel メトリクスを読み出せる記録器です。
 type MetricRecorder struct {
@@ -40,6 +44,7 @@ func (r *MetricRecorder) MeterProvider() *sdkmetric.MeterProvider { return r.pro
 
 // Render は、計上済みの全メトリクスを、スコープ・名前・ラベルの順に並べて描画します。
 // measured に名前を挙げた histogram は、実測値（合計・最小・最大・bucket ごとの件数）を伏せます。
+// 伏せる値が負なら、伏せた印ではなく不正の印を描画します。
 func (r *MetricRecorder) Render(t *testing.T, measured ...string) string {
 	t.Helper()
 
@@ -57,6 +62,35 @@ func (r *MetricRecorder) Render(t *testing.T, measured ...string) string {
 	slices.Sort(blocks)
 
 	return strings.Join(blocks, "")
+}
+
+// HistogramSum は、名前が name の float64 histogram について、全データポイントの合計を返します。
+// 該当する histogram が無ければテストを失敗させます。
+func (r *MetricRecorder) HistogramSum(t *testing.T, name string) float64 {
+	t.Helper()
+
+	var rm metricdata.ResourceMetrics
+	require.NoError(t, r.reader.Collect(context.Background(), &rm))
+
+	var (
+		total float64
+		found bool
+	)
+	for _, sm := range rm.ScopeMetrics {
+		for _, m := range sm.Metrics {
+			h, ok := m.Data.(metricdata.Histogram[float64])
+			if m.Name != name || !ok {
+				continue
+			}
+			found = true
+			for _, p := range h.DataPoints {
+				total += p.Sum
+			}
+		}
+	}
+	require.Truef(t, found, "float64 histogram が見つからない: %s", name)
+
+	return total
 }
 
 // renderMetric は、1 メトリクスの定義と全データポイントを描画します。対応しない種類なら ok=false を返します。
@@ -100,11 +134,16 @@ func renderValues(points []metricdata.DataPoint[int64]) []string {
 func renderHistogram[N int64 | float64](points []metricdata.HistogramDataPoint[N], measured bool) []string {
 	lines := make([]string, 0, len(points))
 	for _, p := range points {
-		values := measuredMark
-		if !measured {
-			minimum, _ := p.Min.Value()
-			maximum, _ := p.Max.Value()
-			values = fmt.Sprintf("sum=%v min=%v max=%v buckets=%v", p.Sum, minimum, maximum, p.BucketCounts)
+		var values string
+		minimum, ok := p.Min.Value()
+		switch {
+		case !measured:
+			values = fmt.Sprintf("sum=%v min=%s max=%s buckets=%v",
+				p.Sum, renderExtrema(p.Min), renderExtrema(p.Max), p.BucketCounts)
+		case !ok || minimum < 0:
+			values = invalidMark
+		default:
+			values = measuredMark
 		}
 		lines = append(lines, fmt.Sprintf("  {%s} count=%d bounds=%v %s\n",
 			renderAttributes(p.Attributes.ToSlice()), p.Count, p.Bounds, values))
@@ -113,12 +152,39 @@ func renderHistogram[N int64 | float64](points []metricdata.HistogramDataPoint[N
 	return lines
 }
 
+// renderExtrema は、最小または最大の値を描画します。値が設定されていなければ none を返します。
+func renderExtrema[N int64 | float64](e metricdata.Extrema[N]) string {
+	v, ok := e.Value()
+	if !ok {
+		return "none"
+	}
+
+	return fmt.Sprint(v)
+}
+
 // renderAttributes は、属性を与えられた順に、型の付いた形で描画します。
 func renderAttributes(attrs []attribute.KeyValue) string {
 	parts := make([]string, 0, len(attrs))
 	for _, a := range attrs {
-		parts = append(parts, fmt.Sprintf("%s=%s:%q", a.Key, a.Value.Type(), a.Value.String()))
+		parts = append(parts, fmt.Sprintf("%s=%s", a.Key, renderValue(a.Value)))
 	}
 
 	return strings.Join(parts, " ")
+}
+
+// renderValue は、値を型付きで描画します。入れ子の要素にも、それぞれの型を付けます。
+func renderValue(v attribute.Value) string {
+	switch v.Type() {
+	case attribute.SLICE:
+		parts := make([]string, 0, len(v.AsSlice()))
+		for _, e := range v.AsSlice() {
+			parts = append(parts, renderValue(e))
+		}
+
+		return "SLICE:[" + strings.Join(parts, " ") + "]"
+	case attribute.MAP:
+		return "MAP:{" + renderAttributes(v.AsMap()) + "}"
+	default:
+		return fmt.Sprintf("%s:%q", v.Type(), v.String())
+	}
 }

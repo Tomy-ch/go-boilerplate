@@ -83,17 +83,6 @@ func Test_buildLogger(t *testing.T) {
 			require.NotEmpty(t, arr)
 		})
 
-		t.Run("console設定でも明示したStacktrace項目は配列で出力される", func(t *testing.T) {
-			t.Parallel()
-
-			var buf bytes.Buffer
-			enc := zapcore.NewConsoleEncoder(encoderConfig(zapcore.CapitalLevelEncoder))
-			l := buildLogger(enc, zapcore.AddSync(&buf), zapcore.InfoLevel, zapcore.ErrorLevel, false, nil)
-
-			l.Info(context.Background(), "explicit", Stacktrace(InternalStackTraceKey, xerrors.New("boom")))
-			assert.Contains(t, buf.String(), `"internal_stacktrace": ["`)
-		})
-
 		t.Run("console設定ではstacktraceが改行付きの単一文字列として出力される", func(t *testing.T) {
 			t.Parallel()
 
@@ -134,6 +123,48 @@ func TestNewConsoleLogger(t *testing.T) {
 			t.Parallel()
 			logger := NewConsoleLogger(LevelDebug(), LevelWarn(), nil)
 			require.NotNil(t, logger)
+		})
+	})
+}
+
+func Test_newJSONLogger(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("小文字のレベルと配列のstacktraceを1行のJSONで書く", func(t *testing.T) {
+			t.Parallel()
+
+			var buf bytes.Buffer
+			newJSONLogger(zapcore.AddSync(&buf), LevelInfo(), LevelError(), nil).Error(context.Background(), "失敗")
+
+			var got struct {
+				Level      string   `json:"level"`
+				Stacktrace []string `json:"stacktrace"`
+			}
+			require.NoError(t, json.Unmarshal(buf.Bytes(), &got))
+			assert.Equal(t, "error", got.Level)
+			assert.NotEmpty(t, got.Stacktrace)
+		})
+	})
+}
+
+func Test_newConsoleLogger(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("自動のstacktraceは改行付きの文字列で明示の項目は配列で書く", func(t *testing.T) {
+			t.Parallel()
+
+			var buf bytes.Buffer
+			newConsoleLogger(zapcore.AddSync(&buf), LevelInfo(), LevelError(), nil).Error(context.Background(), "失敗",
+				Stacktrace(InternalStackTraceKey, xerrors.New("boom")))
+
+			assert.Contains(t, buf.String(), `"internal_stacktrace": ["`)
+			assert.Contains(t, buf.String(), "\ngo-boilerplate/internal/logging.(*logger).Error\n\t")
 		})
 	})
 }

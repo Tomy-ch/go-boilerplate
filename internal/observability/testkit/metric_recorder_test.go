@@ -80,7 +80,8 @@ func TestMetricRecorder_Render(t *testing.T) {
 		t.Run("同じ計上なら同じ描画になる", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, renderLatency(t, base), renderLatency(t, base))
+			first, second := renderLatency(t, base), renderLatency(t, base)
+			assert.Equal(t, first, second)
 		})
 
 		t.Run("実測値に指定したhistogramは件数と境界を残して値を伏せる", func(t *testing.T) {
@@ -121,6 +122,26 @@ func TestMetricRecorder_Render(t *testing.T) {
 			changed := base
 			changed.value = 12
 			assert.NotEqual(t, renderLatency(t, base), renderLatency(t, changed))
+		})
+	})
+}
+
+func TestMetricRecorder_HistogramSum(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("ラベルの異なるデータポイントを合わせた合計を返す", func(t *testing.T) {
+			t.Parallel()
+
+			rec := NewMetricRecorder(t)
+			h, err := rec.MeterProvider().Meter("scope").Float64Histogram("latency")
+			require.NoError(t, err)
+			h.Record(context.Background(), 1.5, metric.WithAttributes(attribute.String("k", "a")))
+			h.Record(context.Background(), 2.25, metric.WithAttributes(attribute.String("k", "b")))
+
+			assert.InDelta(t, 3.75, rec.HistogramSum(t, "latency"), 0)
 		})
 	})
 }
@@ -203,6 +224,42 @@ func Test_renderHistogram(t *testing.T) {
 				renderHistogram([]metricdata.HistogramDataPoint[int64]{point}, true))
 		})
 	})
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("負の実測値は伏せずに不正として示す", func(t *testing.T) {
+			t.Parallel()
+
+			negative := point
+			negative.Min = metricdata.NewExtrema[int64](-1)
+			assert.Equal(t, []string{"  {} count=2 bounds=[5] <invalid>\n"},
+				renderHistogram([]metricdata.HistogramDataPoint[int64]{negative}, true))
+		})
+
+		t.Run("最小値の無い実測値は不正として示す", func(t *testing.T) {
+			t.Parallel()
+
+			missing := point
+			missing.Min = metricdata.Extrema[int64]{}
+			assert.Equal(t, []string{"  {} count=2 bounds=[5] <invalid>\n"},
+				renderHistogram([]metricdata.HistogramDataPoint[int64]{missing}, true))
+		})
+	})
+}
+
+func Test_renderExtrema(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("0と未設定を区別して描画する", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, "0", renderExtrema(metricdata.NewExtrema(0.0)))
+			assert.Equal(t, "none", renderExtrema(metricdata.Extrema[float64]{}))
+		})
+	})
 }
 
 func Test_renderAttributes(t *testing.T) {
@@ -217,6 +274,29 @@ func Test_renderAttributes(t *testing.T) {
 			assert.Equal(t, `b=INT64:"1" a=STRING:"1" b=INT64:"2"`, renderAttributes([]attribute.KeyValue{
 				attribute.Int("b", 1), attribute.String("a", "1"), attribute.Int("b", 2),
 			}))
+		})
+	})
+}
+
+func Test_renderValue(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("入れ子の配列とmapの要素にも型を付ける", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, `SLICE:[INT64:"1" MAP:{k=FLOAT64:"1"}]`, renderValue(attribute.SliceValue(
+				attribute.IntValue(1), attribute.MapValue(attribute.Float64("k", 1)),
+			)))
+		})
+
+		t.Run("文字列と整数を区別する", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, `STRING:"1"`, renderValue(attribute.StringValue("1")))
+			assert.Equal(t, `INT64:"1"`, renderValue(attribute.IntValue(1)))
 		})
 	})
 }

@@ -1,5 +1,5 @@
 go-boilerplate/realtime realtime.catchup.lag_ms Histogram[float64] CumulativeTemporality unit="ms" desc="wakeup 受信から読み終わりまでの時間(ミリ秒)"
-  {} count=1 bounds=[0 5 10 25 50 75 100 250 500 750 1000 2500 5000 7500 10000] sum=30 min=30 max=30 buckets=[0 0 0 0 1 0 0 0 0 0 0 0 0 0 0 0]
+  {} count=1 bounds=[0 5 10 25 50 75 100 250 500 750 1000 2500 5000 7500 10000] sum=30.5 min=30.5 max=30.5 buckets=[0 0 0 0 1 0 0 0 0 0 0 0 0 0 0 0]
 go-boilerplate/realtime realtime.cleanup.executions Sum[int64] monotonic=true CumulativeTemporality unit="" desc="orphan cleanup ジョブの実行回数"
   {result=STRING:"ok"} value=1
 go-boilerplate/realtime realtime.cleanup.instances Sum[int64] monotonic=true CumulativeTemporality unit="" desc="orphan cleanup が扱った instance 数"
@@ -11,17 +11,17 @@ go-boilerplate/realtime realtime.connections.active Sum[int64] monotonic=false C
 go-boilerplate/realtime realtime.connections.closed Sum[int64] monotonic=true CumulativeTemporality unit="" desc="索引から外れた接続数"
   {reason=STRING:"client_gone"} value=1
 go-boilerplate/realtime realtime.connections.duration_ms Histogram[float64] CumulativeTemporality unit="ms" desc="接続が索引に居た時間(ミリ秒)"
-  {} count=1 bounds=[0 5 10 25 50 75 100 250 500 750 1000 2500 5000 7500 10000] sum=1500 min=1500 max=1500 buckets=[0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0]
+  {} count=1 bounds=[0 5 10 25 50 75 100 250 500 750 1000 2500 5000 7500 10000] sum=1500.5 min=1500.5 max=1500.5 buckets=[0 0 0 0 0 0 0 0 0 0 0 1 0 0 0 0]
 go-boilerplate/realtime realtime.connections.reconnects Sum[int64] monotonic=true CumulativeTemporality unit="" desc="cursor を伴って張り直された接続数"
   {} value=1
 go-boilerplate/realtime realtime.connections.rejected Sum[int64] monotonic=true CumulativeTemporality unit="" desc="確定せず 503 で断った接続数"
   {reason=STRING:"capacity"} value=1
 go-boilerplate/realtime realtime.delivery.latency_ms Histogram[float64] CumulativeTemporality unit="ms" desc="event の発生から SSE へ書き終わるまでの時間(ミリ秒)"
-  {} count=1 bounds=[0 5 10 25 50 75 100 250 500 750 1000 2500 5000 7500 10000] sum=80 min=80 max=80 buckets=[0 0 0 0 0 0 1 0 0 0 0 0 0 0 0 0]
+  {} count=1 bounds=[0 5 10 25 50 75 100 250 500 750 1000 2500 5000 7500 10000] sum=80.5 min=80.5 max=80.5 buckets=[0 0 0 0 0 0 1 0 0 0 0 0 0 0 0 0]
 go-boilerplate/realtime realtime.eventlog.appends Sum[int64] monotonic=true CumulativeTemporality unit="" desc="EventLog への追記回数"
   {result=STRING:"ok"} value=1
 go-boilerplate/realtime realtime.eventlog.lag_ms Histogram[float64] CumulativeTemporality unit="ms" desc="outbox 行の作成から EventLog 追記までの時間(ミリ秒)"
-  {} count=1 bounds=[0 5 10 25 50 75 100 250 500 750 1000 2500 5000 7500 10000] sum=5 min=5 max=5 buckets=[0 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0]
+  {} count=1 bounds=[0 5 10 25 50 75 100 250 500 750 1000 2500 5000 7500 10000] sum=4.5 min=4.5 max=4.5 buckets=[0 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0]
 go-boilerplate/realtime realtime.lease.heartbeat_failures Sum[int64] monotonic=true CumulativeTemporality unit="" desc="instance lease の heartbeat に失敗した回数"
   {} value=1
 go-boilerplate/realtime realtime.recovery.executions Sum[int64] monotonic=true CumulativeTemporality unit="" desc="消えた受信先を作り直した回数"

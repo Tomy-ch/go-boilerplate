@@ -5,10 +5,12 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/propagation"
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/trace"
 )
 
 func TestSpanStateOf(t *testing.T) {
@@ -45,31 +47,46 @@ func TestSpanStateOf(t *testing.T) {
 	})
 }
 
-func TestPreserveGlobalProviders(t *testing.T) {
+func TestSpanIDsOf(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("呼んだテストが終わるとglobalのproviderとpropagatorを元へ戻す", func(t *testing.T) {
+		t.Run("ctxのspanのIDを返す", func(t *testing.T) {
 			t.Parallel()
 
-			tp, mp := sdktrace.NewTracerProvider(), sdkmetric.NewMeterProvider()
-			otel.SetTracerProvider(tp)
-			otel.SetMeterProvider(mp)
-			otel.SetTextMapPropagator(propagation.Baggage{})
+			traceID, spanID := SpanIDsOf(trace.ContextWithSpanContext(context.Background(),
+				trace.NewSpanContext(trace.SpanContextConfig{TraceID: trace.TraceID{1}, SpanID: trace.SpanID{2}})))
+
+			assert.Equal(t, "01000000000000000000000000000000", traceID)
+			assert.Equal(t, "0200000000000000", spanID)
+		})
+	})
+}
+
+// TestPreserveGlobalProviders は、OTel の global を差し替えるため直列に実行します。
+func TestPreserveGlobalProviders(t *testing.T) {
+	t.Run("正常系", func(t *testing.T) {
+		t.Run("最初に差し替えたテストが終わっても既定値はテスト用の実装へ委譲しない", func(t *testing.T) {
+			tp, mp, propagator := otel.GetTracerProvider(), otel.GetMeterProvider(), otel.GetTextMapPropagator()
 
 			replaced := t.Run("差し替え", func(t *testing.T) {
+				t.Setenv("OTEL_TRACES_SAMPLER", "always_on")
 				PreserveGlobalProviders(t)
 				otel.SetTracerProvider(sdktrace.NewTracerProvider())
 				otel.SetMeterProvider(sdkmetric.NewMeterProvider())
 				otel.SetTextMapPropagator(propagation.TraceContext{})
 			})
 
-			assert.True(t, replaced)
+			require.True(t, replaced)
 			assert.Same(t, tp, otel.GetTracerProvider())
 			assert.Same(t, mp, otel.GetMeterProvider())
-			assert.Equal(t, propagation.Baggage{}, otel.GetTextMapPropagator())
+			assert.Same(t, propagator, otel.GetTextMapPropagator())
+			assert.Empty(t, propagator.Fields())
+			ctx, span := tp.Tracer("test").Start(context.Background(), "span")
+			defer span.End()
+			assert.Equal(t, SpanState{}, SpanStateOf(ctx))
 		})
 	})
 }

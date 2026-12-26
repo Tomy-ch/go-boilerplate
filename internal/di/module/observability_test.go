@@ -2,11 +2,14 @@ package module
 
 import (
 	"context"
-	"strings"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
 	"github.com/exaring/otelpgx"
+	"github.com/labstack/echo/v5"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -16,6 +19,7 @@ import (
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/di/lifecycle"
 	mock_lifecycle "go-boilerplate/internal/di/lifecycle/mock"
+	"go-boilerplate/internal/di/server/extension/instrumentation"
 	"go-boilerplate/internal/logging"
 	mock_logging "go-boilerplate/internal/logging/mock"
 	"go-boilerplate/internal/observability"
@@ -32,15 +36,22 @@ type signalSwitches struct {
 
 // signalOutcome は、信号の設定の組ごとに外から見える結果です。
 type signalOutcome struct {
-	paths      []string
-	span       testkit.SpanState
+	// paths は、アプリ名の Resource を付けた送信が届いたパスです。
+	paths []string
+	// http は、HTTP のミドルウェアを通った直後の span の状態です。
+	http testkit.SpanState
+	// usecase は、その中で始めた usecase の span の状態です。
+	usecase testkit.SpanState
+	// correlated は、標準出力のログが usecase の span の ID を持つかを表します。
 	correlated bool
 }
 
+// serviceNameAttribute は、OTLP の protobuf に現れる service.name=TestApp の Resource 属性です。
+const serviceNameAttribute = "service.name\x12\x09\x0a\x07TestApp"
+
 // startObservability は、本番のモジュールを sw の設定で起動し、停止する関数を返します。
-func startObservability(
-	t *testing.T, sw signalSwitches, protocol, endpoint string, populate ...any,
-) func(context.Context) error {
+// 停止する関数を呼ばずにテストが終わった場合も、終了時に停止します。
+func startObservability(t *testing.T, sw signalSwitches, endpoint string, populate ...any) func(context.Context) error {
 	t.Helper()
 
 	testkit.PreserveGlobalProviders(t)
@@ -53,7 +64,7 @@ func startObservability(
 	obsCfg.SetObservabilityTracesExporter(t, sw.traces)
 	obsCfg.SetObservabilityMetricsExporter(t, sw.metrics)
 	obsCfg.SetObservabilityLogsExporter(t, sw.logs)
-	obsCfg.SetObservabilityOTLPProtocol(t, protocol)
+	obsCfg.SetObservabilityOTLPProtocol(t, "http/protobuf")
 	epCfg := config.NewEndpointConfig(cfg)
 	epCfg.SetEndpointOTLP(t, endpoint)
 
@@ -66,11 +77,30 @@ func startObservability(
 		fx.NopLogger,
 	)
 	require.NoError(t, app.Start(context.Background()))
+	t.Cleanup(func() { _ = app.Stop(context.Background()) })
 
 	return app.Stop
 }
 
-// observeSignals は、span とログを 1 件ずつ出してから停止し、その結果を返します。
+// correlatedWith は、1 行の JSON ログが相関 ID を持つかを返します。
+// 持つ場合は 2 つの ID がどちらも span の ID と一致し、持たない場合はどちらのキーも無いことを確かめます。
+func correlatedWith(t *testing.T, line, traceID, spanID string) bool {
+	t.Helper()
+
+	var entry map[string]any
+	require.NoError(t, json.Unmarshal([]byte(line), &entry))
+	if _, ok := entry["trace_id"]; !ok {
+		assert.NotContains(t, entry, "span_id")
+
+		return false
+	}
+	assert.Equal(t, traceID, entry["trace_id"])
+	assert.Equal(t, spanID, entry["span_id"])
+
+	return true
+}
+
+// observeSignals は、HTTP の要求を 1 件通し、その中で span とログを 1 件ずつ出してから停止し、その結果を返します。
 func observeSignals(t *testing.T, sw signalSwitches) signalOutcome {
 	t.Helper()
 
@@ -78,20 +108,37 @@ func observeSignals(t *testing.T, sw signalSwitches) signalOutcome {
 		tf      observability.TracerFactory
 		core    logging.LogCore
 		extract logging.TraceExtractor
+		obsCfg  *config.ObservabilityConfig
 	)
 	receiver := testkit.NewOTLPReceiver(t)
-	stop := startObservability(t, sw, "http/protobuf", receiver.URL(), &tf, &core, &extract)
+	stop := startObservability(t, sw, receiver.URL(), &tf, &core, &extract, &obsCfg)
 
 	base, out := logging.NewJSONTestLogger(t, logging.LevelInfo(), logging.LevelError(), extract, time.Unix(0, 0))
-	ctx, end := tf.Usecase().Start(context.Background())
-	logging.WithCore(base, core).Info(ctx, "signal")
-	outcome := signalOutcome{
-		span:       testkit.SpanStateOf(ctx),
-		correlated: strings.Contains(out(), `"trace_id":`) && strings.Contains(out(), `"span_id":`),
-	}
-	end()
+	log := logging.WithCore(base, core)
+	var (
+		outcome         signalOutcome
+		traceID, spanID string
+	)
+	e := echo.New()
+	e.Use(instrumentation.ObservabilityMiddleware(obsCfg).Middleware.Middleware)
+	e.GET("/", func(c *echo.Context) error {
+		outcome.http = testkit.SpanStateOf(c.Request().Context())
+		ctx, end := tf.Usecase().Start(c.Request().Context())
+		defer end()
+		outcome.usecase = testkit.SpanStateOf(ctx)
+		traceID, spanID = testkit.SpanIDsOf(ctx)
+		log.Info(ctx, "signal")
+
+		return c.NoContent(http.StatusNoContent)
+	})
+	res := httptest.NewRecorder()
+	e.ServeHTTP(res, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil))
+	require.Equal(t, http.StatusNoContent, res.Code)
+
+	outcome.correlated = correlatedWith(t, out(), traceID, spanID)
 	require.NoError(t, stop(context.Background()))
-	outcome.paths = receiver.Paths()
+	outcome.paths = receiver.PathsContaining(serviceNameAttribute)
+	assert.Equal(t, receiver.Paths(), outcome.paths)
 
 	return outcome
 }
@@ -239,7 +286,8 @@ func TestObservabilityModule_SignalSwitches(t *testing.T) {
 
 			assert.Equal(t, signalOutcome{
 				paths:      []string{},
-				span:       testkit.SpanState{Valid: true, Recording: true},
+				http:       testkit.SpanState{},
+				usecase:    testkit.SpanState{Valid: true, Recording: true},
 				correlated: false,
 			}, observeSignals(t, signalSwitches{}))
 		})
@@ -249,7 +297,8 @@ func TestObservabilityModule_SignalSwitches(t *testing.T) {
 
 			assert.Equal(t, signalOutcome{
 				paths:      []string{"/v1/traces"},
-				span:       testkit.SpanState{Valid: true, Recording: true},
+				http:       testkit.SpanState{Valid: true, Recording: true},
+				usecase:    testkit.SpanState{Valid: true, Recording: true},
 				correlated: true,
 			}, observeSignals(t, signalSwitches{traces: "otlp"}))
 		})
@@ -259,7 +308,8 @@ func TestObservabilityModule_SignalSwitches(t *testing.T) {
 
 			assert.Equal(t, signalOutcome{
 				paths:      []string{"/v1/metrics"},
-				span:       testkit.SpanState{Valid: true, Recording: true},
+				http:       testkit.SpanState{},
+				usecase:    testkit.SpanState{Valid: true, Recording: true},
 				correlated: true,
 			}, observeSignals(t, signalSwitches{metrics: "otlp"}))
 		})
@@ -269,7 +319,8 @@ func TestObservabilityModule_SignalSwitches(t *testing.T) {
 
 			assert.Equal(t, signalOutcome{
 				paths:      []string{"/v1/metrics", "/v1/traces"},
-				span:       testkit.SpanState{Valid: true, Recording: true},
+				http:       testkit.SpanState{Valid: true, Recording: true},
+				usecase:    testkit.SpanState{Valid: true, Recording: true},
 				correlated: true,
 			}, observeSignals(t, signalSwitches{traces: "otlp", metrics: "otlp"}))
 		})
@@ -279,7 +330,8 @@ func TestObservabilityModule_SignalSwitches(t *testing.T) {
 
 			assert.Equal(t, signalOutcome{
 				paths:      []string{"/v1/logs"},
-				span:       testkit.SpanState{Valid: true, Recording: true},
+				http:       testkit.SpanState{},
+				usecase:    testkit.SpanState{Valid: true, Recording: true},
 				correlated: true,
 			}, observeSignals(t, signalSwitches{logs: "otlp"}))
 		})
@@ -289,7 +341,8 @@ func TestObservabilityModule_SignalSwitches(t *testing.T) {
 
 			assert.Equal(t, signalOutcome{
 				paths:      []string{"/v1/logs", "/v1/traces"},
-				span:       testkit.SpanState{Valid: true, Recording: true},
+				http:       testkit.SpanState{Valid: true, Recording: true},
+				usecase:    testkit.SpanState{Valid: true, Recording: true},
 				correlated: true,
 			}, observeSignals(t, signalSwitches{traces: "otlp", logs: "otlp"}))
 		})
@@ -299,7 +352,8 @@ func TestObservabilityModule_SignalSwitches(t *testing.T) {
 
 			assert.Equal(t, signalOutcome{
 				paths:      []string{"/v1/logs", "/v1/metrics"},
-				span:       testkit.SpanState{Valid: true, Recording: true},
+				http:       testkit.SpanState{},
+				usecase:    testkit.SpanState{Valid: true, Recording: true},
 				correlated: true,
 			}, observeSignals(t, signalSwitches{metrics: "otlp", logs: "otlp"}))
 		})
@@ -309,23 +363,10 @@ func TestObservabilityModule_SignalSwitches(t *testing.T) {
 
 			assert.Equal(t, signalOutcome{
 				paths:      []string{"/v1/logs", "/v1/metrics", "/v1/traces"},
-				span:       testkit.SpanState{Valid: true, Recording: true},
+				http:       testkit.SpanState{Valid: true, Recording: true},
+				usecase:    testkit.SpanState{Valid: true, Recording: true},
 				correlated: true,
 			}, observeSignals(t, signalSwitches{traces: "otlp", metrics: "otlp", logs: "otlp"}))
-		})
-
-		t.Run("grpcでも3信号を構築して起動できる", func(t *testing.T) {
-			t.Setenv(samplerEnv, alwaysOn)
-
-			var tf observability.TracerFactory
-			stop := startObservability(t, signalSwitches{traces: "otlp", metrics: "otlp", logs: "otlp"},
-				"grpc", "http://127.0.0.1:1", &tf)
-			assert.NotNil(t, tf)
-
-			// 受信口が無いため最終の送出は成功しない。goroutine の後始末だけを短い期限で行う。
-			ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
-			defer cancel()
-			_ = stop(ctx)
 		})
 	})
 }

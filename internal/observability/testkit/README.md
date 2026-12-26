@@ -12,16 +12,19 @@ can use it without an import cycle.
   `Render(t, measured...)`. Every metric appears with its scope, name, kind, temporality, unit and
   description, and every data point with its full label set. Name a histogram in `measured` when its
   values come from a real clock: the count and the bucket bounds stay, the measured values are hidden.
+  A negative value is shown as `<invalid>` instead. `HistogramSum(t, name)` returns the sum before it
+  is hidden, to check it against a time range measured by the test.
 - `NewLogRecorder(t) *LogRecorder` - pass `LoggerProvider()` to the log core, then read `Render()`.
   The standard correlation fields (`trace_id` / `span_id` / `flags`) are on their own line, so they
   cannot be confused with attributes of the same name.
 - `NewOTLPReceiver(t) *OTLPReceiver` - an OTLP/HTTP endpoint in the test process. `Paths()` returns
-  which signal paths were reached. It does not decode the payload.
+  which signal paths were reached, and `PathsContaining(part)` only those whose payload contains
+  `part`. It does not decode the payload.
 
 ## Helpers
 
 - `SpanStateOf(ctx) SpanState` - whether the span in `ctx` is valid and whether it is recording, for
-  packages that cannot import OTel.
+  packages that cannot import OTel. `SpanIDsOf(ctx)` returns its trace ID and span ID.
 - `PreserveGlobalProviders(t)` - restores the global providers and propagator when the test ends. The
   globals are shared by the whole process, so a test that uses it must not run in parallel with
   another test that reads or replaces them.

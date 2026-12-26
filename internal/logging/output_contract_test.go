@@ -3,6 +3,7 @@ package logging_test
 import (
 	"context"
 	_ "embed"
+	"fmt"
 	"math"
 	"regexp"
 	"runtime"
@@ -32,9 +33,18 @@ type plainError string
 // Error は、エラーの文字列を返します。
 func (e plainError) Error() string { return string(e) }
 
+// verboseError は、詳細表記が Error と異なるエラーです。
+type verboseError struct{}
+
+// Error は、要約を返します。
+func (verboseError) Error() string { return "要約" }
+
+// Format は、書式によらず詳細表記を書き出します。
+func (verboseError) Format(s fmt.State, _ rune) { _, _ = fmt.Fprint(s, "要約\n詳細") }
+
 // contractTime は、出力の時刻と時間帯を固定するための時刻です。
 func contractTime() time.Time {
-	return time.Date(2026, 1, 2, 3, 4, 5, 678_900_000, time.FixedZone("JST", 9*60*60))
+	return time.Date(2026, time.January, 2, 3, 4, 5, 678_900_000, time.FixedZone("JST", 9*60*60))
 }
 
 // correlate は、常に同じ相関 ID を返す TraceExtractor です。
@@ -80,6 +90,13 @@ func TestLoggerOutputContract(t *testing.T) {
 				logging.Any("any", map[string]any{"b": 1, "a": "x"}),
 				logging.Any("any_nil", nil),
 				pointer,
+				logging.Any("any_time", contractTime()),
+				logging.Any("any_duration", 1500*time.Millisecond),
+				logging.Any("any_stringer", time.January),
+				logging.Any("any_error", verboseError{}),
+				logging.Any("any_bytes", []byte("ab")),
+				logging.Error("error_rich", verboseError{}),
+				logging.Stacktrace("stacktrace_explicit", verboseError{}),
 				&logging.Field{},
 				logging.String("string", "重複"),
 			)

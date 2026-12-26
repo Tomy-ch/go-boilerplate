@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 	"strings"
 	"testing"
 	"time"
 
 	"go-boilerplate/internal/config"
+	"go-boilerplate/pkg/xerrors"
 
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
@@ -43,15 +45,14 @@ func NewObservedTestLoggerWithCaller(t *testing.T) (Logger, *observer.ObservedLo
 }
 
 // NewJSONTestLogger は、NewJSONLogger と同じ構成で書き先だけをバッファに替えた Logger と、書かれた全文を返す関数を返します。
-// 時刻は at に固定します。
+// 時刻は at に固定します。全文を返す関数は、書き込みがすべて終わってから呼びます。
 func NewJSONTestLogger(
 	t *testing.T, level, stacktraceLevel Level, extract TraceExtractor, at time.Time,
 ) (Logger, func() string) {
 	t.Helper()
 
 	buf := &bytes.Buffer{}
-	enc := zapcore.NewJSONEncoder(encoderConfig(zapcore.LowercaseLevelEncoder))
-	l, ok := buildLogger(enc, zapcore.AddSync(buf), level.zl, stacktraceLevel.zl, true, extract).(*logger)
+	l, ok := newJSONLogger(zapcore.Lock(zapcore.AddSync(buf)), level, stacktraceLevel, extract).(*logger)
 	require.True(t, ok)
 	l.log = l.log.WithOptions(zap.WithClock(fixedClock{at: at}))
 
@@ -65,20 +66,45 @@ func RenderJSONLog(t *testing.T, out string) string {
 
 	var b strings.Builder
 	for line := range strings.Lines(out) {
-		dec := json.NewDecoder(strings.NewReader(line))
-		_, err := dec.Token()
+		rendered, err := renderJSONLine(line)
 		require.NoError(t, err)
-		for dec.More() {
-			key, err := dec.Token()
-			require.NoError(t, err)
-			var value json.RawMessage
-			require.NoError(t, dec.Decode(&value))
-			fmt.Fprintf(&b, "%v=%s\n", key, value)
-		}
-		b.WriteString("---\n")
+		b.WriteString(rendered + "---\n")
 	}
 
 	return b.String()
+}
+
+// renderJSONLine は、1 行の JSON を描画します。行の全体が 1 つのオブジェクトでなければエラーを返します。
+func renderJSONLine(line string) (string, error) {
+	dec := json.NewDecoder(strings.NewReader(line))
+	begin, err := dec.Token()
+	if err != nil {
+		return "", err
+	}
+	if begin != json.Delim('{') {
+		return "", xerrors.New("オブジェクトで始まらない")
+	}
+
+	var b strings.Builder
+	for dec.More() {
+		key, err := dec.Token()
+		if err != nil {
+			return "", err
+		}
+		var value json.RawMessage
+		if err := dec.Decode(&value); err != nil {
+			return "", err
+		}
+		fmt.Fprintf(&b, "%v=%s\n", key, value)
+	}
+	if _, err := dec.Token(); err != nil {
+		return "", err
+	}
+	if _, err := dec.Token(); !xerrors.Is(err, io.EOF) {
+		return "", xerrors.New("オブジェクトの後に余分な内容がある")
+	}
+
+	return b.String(), nil
 }
 
 // Now は、固定した時刻を返します。

@@ -1,8 +1,10 @@
 package metrics
 
 import (
+	"context"
 	"testing"
 
+	mock_driver "go-boilerplate/internal/infrastructure/rdb/driver/mock"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/pkg/xerrors"
 
@@ -10,6 +12,7 @@ import (
 	dto "github.com/prometheus/client_model/go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
 )
 
 func TestNew(t *testing.T) {
@@ -90,6 +93,51 @@ func TestPoolStatsCollector_Collect(t *testing.T) {
 				"pgxpool_max_lifetime_destroy_count_total COUNTER Total number of connections destroyed due to max lifetime.",
 				"pgxpool_new_conns_count_total COUNTER Total number of new connections created.",
 				"pgxpool_total_conns GAUGE Total number of connections currently in the pool.",
+			}, got)
+		})
+
+		t.Run("全系列が同じ統計の対応する値をラベル無しで出力する", func(t *testing.T) {
+			t.Parallel()
+
+			db := testkit.NewTestDB(t)
+			tx, err := db.Begin(context.Background())
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, tx.Rollback(context.Background())) })
+			canceled, cancel := context.WithCancel(context.Background())
+			cancel()
+			require.Error(t, db.Ping(canceled))
+			stat := db.Stats()
+			require.Positive(t, stat.AcquiredConns())
+			require.Positive(t, stat.CanceledAcquireCount())
+
+			fixed := mock_driver.NewMockDatabaseDriver(gomock.NewController(t))
+			fixed.EXPECT().Stats().Return(stat)
+			reg := prometheus.NewRegistry()
+			require.NoError(t, reg.Register(New(fixed)))
+			families, err := reg.Gather()
+			require.NoError(t, err)
+
+			got := make(map[string]float64, len(families))
+			for _, mf := range families {
+				require.Len(t, mf.GetMetric(), 1)
+				m := mf.GetMetric()[0]
+				assert.Empty(t, m.GetLabel())
+				got[mf.GetName()] = m.GetGauge().GetValue() + m.GetCounter().GetValue()
+			}
+			assert.Equal(t, map[string]float64{
+				"pgxpool_acquired_conns":                        float64(stat.AcquiredConns()),
+				"pgxpool_idle_conns":                            float64(stat.IdleConns()),
+				"pgxpool_total_conns":                           float64(stat.TotalConns()),
+				"pgxpool_constructing_conns":                    float64(stat.ConstructingConns()),
+				"pgxpool_max_conns":                             float64(stat.MaxConns()),
+				"pgxpool_acquire_count_total":                   float64(stat.AcquireCount()),
+				"pgxpool_acquire_duration_seconds_total":        stat.AcquireDuration().Seconds(),
+				"pgxpool_canceled_acquire_count_total":          float64(stat.CanceledAcquireCount()),
+				"pgxpool_empty_acquire_count_total":             float64(stat.EmptyAcquireCount()),
+				"pgxpool_new_conns_count_total":                 float64(stat.NewConnsCount()),
+				"pgxpool_max_lifetime_destroy_count_total":      float64(stat.MaxLifetimeDestroyCount()),
+				"pgxpool_max_idle_destroy_count_total":          float64(stat.MaxIdleDestroyCount()),
+				"pgxpool_empty_acquire_wait_time_seconds_total": stat.EmptyAcquireWaitTime().Seconds(),
 			}, got)
 		})
 
