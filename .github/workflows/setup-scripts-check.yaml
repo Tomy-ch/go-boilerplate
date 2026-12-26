@@ -24,7 +24,7 @@ jobs:
     permissions:
       contents: read
     env:
-      # Each name differs, so a value taken from the wrong one is caught.
+      # Keep the three names different, so that a value taken from the wrong one shows.
       MODULE: example-module
       REPOSITORY: example-org/example-repo
       APP_NAME: example-app
@@ -129,10 +129,11 @@ jobs:
       - name: Second run changes nothing
         run: |
           set -euo pipefail
-          git diff --binary > /tmp/after-first-run.diff
+          snapshot() { git status --porcelain; git diff --binary HEAD; }
+          snapshot > /tmp/after-first-run.txt
           bash scripts/setup/verify-setup/localize-ci.sh
-          git diff --binary > /tmp/after-second-run.diff
-          cmp /tmp/after-first-run.diff /tmp/after-second-run.diff
+          snapshot > /tmp/after-second-run.txt
+          cmp /tmp/after-first-run.txt /tmp/after-second-run.txt
           echo "second run: no further changes"
 
       # 置換対象のコメントや文字列も検証する。生成物を含むビルドは撤去側の CI が担う。
@@ -183,7 +184,7 @@ jobs:
       - name: Run the graph-affected tests under the new module name
         run: pnpm --dir scripts exec vitest run graph-affected.test.ts --no-cache
 
-      # The Go tools embed env/.env, so it is materialized for the tests and then put back.
+      # The Go tools embed env/.env.
       - name: Run the Go tool tests under the new module name
         env:
           REQUIRE_SHELLCHECK: '1'

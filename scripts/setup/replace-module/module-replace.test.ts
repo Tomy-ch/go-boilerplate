@@ -35,6 +35,10 @@ describe("ensureModuleArguments", () => {
       expect(() => ensureModuleArguments("go-boilerplate", "example api")).toThrow("新モジュール名");
     });
 
+    it.each([".", "..", ".hidden", "-flag", "_private"])("英数字で始まらない %s を拒否する", (newModule) => {
+      expect(() => ensureModuleArguments("go-boilerplate", newModule)).toThrow("新モジュール名");
+    });
+
     it("空文字を拒否する", () => {
       expect(() => ensureModuleArguments("", "example-api")).toThrow("旧モジュール名");
     });
@@ -44,15 +48,16 @@ describe("ensureModuleArguments", () => {
       expect(() => ensureModuleArguments("go-boilerplate", "go-boilerplate")).toThrow("同一です");
     });
 
-    it("旧モジュール名を含む新モジュール名を、理由と使える名前の例を添えて拒否する", () => {
-      for (const newModule of ["my-go-boilerplate", "go-boilerplate-api", "my-go-boilerplate-api"]) {
-        expect(() => ensureModuleArguments("go-boilerplate", newModule)).toThrow(
-          `新モジュール名 ${newModule} は旧モジュール名 go-boilerplate を含むため使えません。` +
-            "もう一度実行すると名前が重なって増え、置換し残しとも区別できません。" +
-            "example-api や my-service のように、go-boilerplate を含まない名前を指定してください。",
-        );
-      }
-    });
+    it.each(["my-go-boilerplate", "go-boilerplate-api", "my-go-boilerplate-api"])(
+      "旧モジュール名を含む %s を、理由と使える名前の例を添えて拒否する",
+      (newModule) => {
+        const attempt = () => ensureModuleArguments("go-boilerplate", newModule);
+
+        expect(attempt).toThrow(`${newModule} は旧モジュール名 go-boilerplate を含むため使えません`);
+        expect(attempt).toThrow("もう一度実行すると名前が重なって増え");
+        expect(attempt).toThrow("example-api や my-service のように");
+      },
+    );
   });
 });
 
@@ -125,6 +130,7 @@ describe("isReplacementTarget", () => {
         "env/.env.prd",
         "env/.env.local",
         "other/env/.env",
+        "other/env/.env.dast",
       ]) {
         expect(isReplacementTarget(other)).toBe(false);
       }
