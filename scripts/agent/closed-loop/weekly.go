@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"flag"
@@ -81,12 +82,12 @@ func runWeekly(ctx context.Context, opts weeklyOptions, env environment, out io.
 
 	outcome, err := consolidator.Run(ctx, func() ([]weekly.Concern, error) { return askConcerns(ctx, env, github, &notice) })
 
-	interrupted := err != nil && ctx.Err() != nil
+	interrupted := ctx.Err()
 
 	stop()
 
-	if interrupted {
-		return err
+	if interrupted != nil {
+		return cmp.Or(err, interrupted)
 	}
 
 	_, writeErr := notice.WriteTo(out)
