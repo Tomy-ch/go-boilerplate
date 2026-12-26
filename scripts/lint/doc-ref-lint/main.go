@@ -1,0 +1,168 @@
+// Package main は、ADR への参照と、文書どうしの対応が実在するものを指しているかを検査するツール。
+//
+//	-write: 番号だけの ADR への参照に、題の綴りを補って書き戻す
+package main
+
+import (
+	"flag"
+	"io/fs"
+	"log"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"go-boilerplate/pkg/xerrors"
+)
+
+var (
+	skippedDirectories = []string{".git", "node_modules", "vendor", "tmp"}
+
+	errNoTargets = xerrors.New("no files to check")
+)
+
+type findingsError []finding
+
+func (e findingsError) Error() string {
+	lines := make([]string, 0, len(e))
+	for _, f := range e {
+		lines = append(lines, "✘ doc-ref-lint: "+f.String())
+	}
+
+	return strings.Join(lines, "\n")
+}
+
+func main() {
+	log.SetFlags(0)
+
+	if err := run(os.Args[1:], "."); err != nil {
+		log.Fatalf("%v", err)
+	}
+}
+
+func run(args []string, root string) error {
+	flags := flag.NewFlagSet("doc-ref-lint", flag.ContinueOnError)
+	write := flags.Bool("write", false, "番号だけの参照に題の綴りを補って書き戻す")
+
+	if err := flags.Parse(args); err != nil {
+		if xerrors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+
+		return xerrors.Wrap(err, "failed to parse flags")
+	}
+
+	files, err := listFiles(root)
+	if err != nil {
+		return err
+	}
+
+	findings, err := inspect(root, files, *write)
+	if err != nil {
+		return err
+	}
+
+	if len(findings) > 0 {
+		return findingsError(findings)
+	}
+
+	return nil
+}
+
+func listFiles(root string) ([]string, error) {
+	var files []string
+
+	err := fs.WalkDir(os.DirFS(root), ".", func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+
+		if entry.IsDir() {
+			if slices.Contains(skippedDirectories, entry.Name()) {
+				return fs.SkipDir
+			}
+
+			return nil
+		}
+
+		files = append(files, path)
+
+		return nil
+	})
+
+	return files, xerrors.Wrap(err, "failed to list files")
+}
+
+func inspect(root string, files []string, write bool) ([]finding, error) {
+	adrs := newADRIndex(files)
+
+	var (
+		references []finding
+		headings   []finding
+		routes     []finding
+		checked    int
+	)
+
+	for _, file := range files {
+		isADR := strings.HasPrefix(file, "docs/adr/")
+		if !isADR && !isEligible(file) && file != docRoutesFile {
+			continue
+		}
+
+		content, err := os.ReadFile(filepath.Join(root, file))
+		if err != nil {
+			return nil, xerrors.Wrap(err, "failed to read file")
+		}
+
+		source := string(content)
+
+		switch {
+		case file == docRoutesFile:
+			routes = checkDocRoutes(source, toSet(files))
+		case isADR:
+			headings = append(headings, checkHeading(file, source)...)
+		default:
+			checked++
+
+			normalized := normalizeReferences(source, adrs)
+			if write && normalized != source {
+				if err := overwrite(filepath.Join(root, file), normalized); err != nil {
+					return nil, err
+				}
+			}
+
+			references = append(references, slices.Concat(
+				checkReferences(file, normalized, adrs),
+				checkPathReferences(file, normalized, adrs),
+				checkStructuredReferences(file, normalized, adrs),
+			)...)
+		}
+	}
+
+	if checked == 0 {
+		return nil, errNoTargets
+	}
+
+	findings := slices.Concat(references, headings, routes)
+	findings = append(findings, checkTranslations(files)...) // doc-pair:line
+
+	return findings, nil
+}
+
+func overwrite(path, content string) error {
+	info, err := os.Stat(path)
+	if err != nil {
+		return xerrors.Wrap(err, "failed to stat file")
+	}
+
+	return xerrors.Wrap(os.WriteFile(path, []byte(content), info.Mode().Perm()), "failed to write file")
+}
+
+func toSet(files []string) map[string]bool {
+	set := make(map[string]bool, len(files))
+	for _, file := range files {
+		set[file] = true
+	}
+
+	return set
+}
