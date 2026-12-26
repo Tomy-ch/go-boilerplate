@@ -19,9 +19,6 @@ const (
 	maxIndent = 3
 )
 
-// codeFencePattern は、コードの囲みの行を、記号と、その後ろに分けます。
-var codeFencePattern = regexp.MustCompile("^\\s*(```+|~~~+)(.*)$")
-
 const promptIntro = `以下は、AI 開発セッションごとに記録された Feedback Issue です。
 これらを**関心ごと**にまとめ直してください。
 
@@ -45,6 +42,7 @@ kinds: <その関心の分類をカンマ区切りで。根拠にした Issue �
 - 無理にまとめない。関係の無いものを 1 つにすると、レトロがどちらにも着手できなくなる。`
 
 var (
+	errMisread     = xerrors.New("統合: 決めた形でない関心があるので、GitHub に書かずに止めました。もう一度動かすと答えを作り直します")
 	errUnsupported = xerrors.New("統合: 根拠が裏付ける分類の無い関心があります")
 	errRefused     = xerrors.New("統合: 公開できない文があるので、GitHub に書かずに止めました。もう一度動かすと答えを作り直します。同じ所で止まるなら、元 Issue の節を直してください")
 	errNoConcern   = xerrors.New("統合: 関心へ分解できませんでした")
@@ -76,6 +74,22 @@ type concernBlock struct {
 	sources []int
 	kinds   []string
 	lines   []string
+	// sourcesLines と kindsLines は、それぞれの行の数です。
+	sourcesLines int
+	kindsLines   int
+}
+
+// defect は、関心を取り違えて読んだおそれのある形なら、その理由を返します。説明の中の見出しで分けた残りや、説明の中の
+// 行で根拠を上書きした関心が当たります。
+func (b concernBlock) defect() string {
+	switch {
+	case b.sourcesLines == 0:
+		return "sources: の行が無い"
+	case b.sourcesLines > 1 || b.kindsLines > 1:
+		return "sources: か kinds: の行が 2 つ以上ある"
+	default:
+		return ""
+	}
 }
 
 // publishable は、題と説明を公開できる形に直した関心を返します。公開できないものがあれば、それぞれの理由を返します。
@@ -160,11 +174,19 @@ func Prompt(targets []Source) string {
 // 関心ごとの失敗には、答えの中の順番と根拠の番号を示し、題と説明は含めません。
 func ParseConcerns(output string, targets []Source) ([]Concern, error) {
 	var (
-		concerns             []Concern
-		unsupported, refused []string
+		concerns                      []Concern
+		misread, unsupported, refused []string
 	)
 
 	for i, block := range splitConcerns(output) {
+		position := "関心 " + strconv.Itoa(i+1)
+
+		if defect := block.defect(); defect != "" {
+			misread = append(misread, position+": "+defect)
+
+			continue
+		}
+
 		sources := slices.DeleteFunc(block.sources, func(number int) bool {
 			return !slices.ContainsFunc(targets, func(t Source) bool { return t.Number == number })
 		})
@@ -172,7 +194,7 @@ func ParseConcerns(output string, targets []Source) ([]Concern, error) {
 			continue
 		}
 
-		place := "関心 " + strconv.Itoa(i+1) + " (元 Issue " + References(sources) + ")"
+		place := position + " (元 Issue " + References(sources) + ")"
 
 		kinds := supportedKinds(block.kinds, sources, targets)
 		if len(kinds) == 0 {
@@ -190,6 +212,10 @@ func ParseConcerns(output string, targets []Source) ([]Concern, error) {
 	}
 
 	var failures []error
+	if len(misread) > 0 {
+		failures = append(failures, xerrors.Wrap(errMisread, strings.Join(misread, " / ")))
+	}
+
 	if len(refused) > 0 {
 		failures = append(failures, xerrors.Wrap(errRefused, strings.Join(refused, " / ")))
 	}
@@ -209,24 +235,11 @@ func ParseConcerns(output string, targets []Source) ([]Concern, error) {
 	return concerns, nil
 }
 
-// splitConcerns は、答えを H2 の見出しごとに分けます。題の無い見出しも 1 つに数えます。コードの囲みの中は、説明として
-// そのまま残します。
+// splitConcerns は、答えを H2 の見出しごとに分けます。題の無い見出しも 1 つに数えます。
 func splitConcerns(output string) []concernBlock {
 	var blocks []concernBlock
 
-	lines := strings.Split(output, "\n")
-
-	for i := 0; i < len(lines); i++ {
-		raw := lines[i]
-
-		if end := codeEnd(lines[i:]); end > 0 && len(blocks) > 0 {
-			block := &blocks[len(blocks)-1]
-			block.lines = append(block.lines, lines[i:i+end]...)
-			i += end - 1
-
-			continue
-		}
-
+	for raw := range strings.SplitSeq(output, "\n") {
 		if title, ok := concernTitle(raw); ok {
 			blocks = append(blocks, concernBlock{title: title})
 
@@ -241,31 +254,16 @@ func splitConcerns(output string) []concernBlock {
 
 		if list, ok := strings.CutPrefix(line, "sources:"); ok {
 			block.sources = numbersIn(list)
+			block.sourcesLines++
 		} else if list, ok := strings.CutPrefix(line, "kinds:"); ok {
 			block.kinds = namesIn(list)
+			block.kindsLines++
 		} else {
 			block.lines = append(block.lines, strings.TrimRightFunc(raw, unicode.IsSpace))
 		}
 	}
 
 	return blocks
-}
-
-// codeEnd は、lines の先頭から始まるコードの囲みの行の数です。囲みで始まらないか、囲みが閉じていなければ 0 です。
-func codeEnd(lines []string) int {
-	opening := codeFencePattern.FindStringSubmatch(lines[0])
-	if opening == nil || (opening[1][0] == '`' && strings.Contains(opening[2], "`")) {
-		return 0
-	}
-
-	for end := 1; end < len(lines); end++ {
-		closing := codeFencePattern.FindStringSubmatch(lines[end])
-		if closing != nil && strings.HasPrefix(closing[1], opening[1]) && strings.TrimSpace(closing[2]) == "" {
-			return end + 1
-		}
-	}
-
-	return 0
 }
 
 func concernTitle(line string) (string, bool) {

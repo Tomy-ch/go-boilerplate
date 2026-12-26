@@ -27,7 +27,7 @@ const (
 	maxQuote = 40
 	// proseWords は、ASCII だけの文を文章とみなす語の数です。
 	proseWords = 5
-	// maxPath は、引用符の無い場所として、根の後に読むバイト数です。
+	// maxPath は、引用符の無い場所として根の後に読むバイト数と、クエリとして読むバイト数です。
 	maxPath    = 4096
 	omittedURL = "（URL 省略）"
 	// omittedPath は、手元のファイルの場所の代わりに置く文です。
@@ -62,11 +62,11 @@ var (
 	threadStart = regexp.MustCompile(`^(?:` + foldASCII("www") + `\.)?` + githubHost + `(/[\w.-]+/[\w.-]+/(?:` +
 		foldASCII("issues") + `|` + foldASCII("pull") + `|` + foldASCII("discussions") + `)/[0-9])`)
 	githubURLStart = regexp.MustCompile(`^` + githubURL)
-	urlStart       = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*://` + urlTail + `+`)
+	schemeStart    = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*://`)
 	localRootStart = regexp.MustCompile(`^(?:file://|~/|\$(?:HOME|\{HOME\})/|/(?:Users|home|root|private|tmp|var/folders|Volumes)/|` +
 		`(?:[A-Za-z]:\\|\\\\)(?:[^\\` + "`" + `"'<>|:、。` + lineBreaks + `]+\\)*|[A-Za-z]:/)`)
+	queryRestStart = regexp.MustCompile(`^[^` + pathEnd + `]*`)
 	pathRestStart  = regexp.MustCompile(`^(?:\\ |[^` + pathEnd + `])*`)
-	plainNameStart = regexp.MustCompile(`^(?:\\ |[A-Za-z0-9._~@%+=#$&-])+`)
 	lineStart      = regexp.MustCompile(`^[^\n\r]*`)
 	lastExtension  = regexp.MustCompile(`^.*\.[A-Za-z][A-Za-z0-9._~@%+=#$&-]*`)
 	// optionAfter は、` の中で、拡張子のある名前の後に続く引数です。
@@ -224,15 +224,42 @@ func githubThread(before, rest string) (int, string) {
 }
 
 func foreignURL(before, rest string) (int, string) {
-	if known := githubURLStart.FindString(rest); known != "" && plainTail.MatchString(urlTailStart.FindString(rest[len(known):])) {
-		return 0, ""
+	if known := githubURLStart.FindString(rest); known != "" {
+		if _, plain := readTail(rest[len(known):]); plain {
+			return 0, ""
+		}
 	}
 
 	if first, _ := utf8.DecodeRuneInString(rest); !isLetter(first) || endsInName(before, "") || insideScheme(before) {
 		return 0, ""
 	}
 
-	return len(urlStart.FindString(rest)), omittedURL
+	scheme := schemeStart.FindString(rest)
+	if scheme == "" {
+		return 0, ""
+	}
+
+	length, _ := readTail(rest[len(scheme):])
+	if length == 0 {
+		return 0, ""
+	}
+
+	return len(scheme) + length, omittedURL
+}
+
+// readTail は、URL の続き rest の長さと、そのまま公開してよい GitHub の URL の続きかどうかを返します。? の後は、
+// ASCII でない文字もクエリとみなします。
+func readTail(rest string) (int, bool) {
+	tail := urlTailStart.FindString(rest)
+	after := rest[len(tail):]
+
+	if !strings.Contains(tail, "?") {
+		return len(tail), plainTail.MatchString(tail)
+	}
+
+	query := queryRestStart.FindString(head(after, maxPath))
+
+	return len(tail) + balanced(query), plainTail.MatchString(tail) && endsArgument(after)
 }
 
 // insideScheme は、before の終わりが、前の位置で URL のスキームの頭として試した並びの途中かどうかを返します。
@@ -268,8 +295,8 @@ func shortReference(before, rest string) (int, string) {
 
 	link := "https://redirect.github.com/" + m[1] + "/issues/" + m[2]
 
-	if after := urlTailStart.FindString(rest[len(m[0]):]); !plainTail.MatchString(after) {
-		return len(m[0]) + len(after), omittedURL
+	if length, plain := readTail(rest[len(m[0]):]); !plain {
+		return len(m[0]) + length, omittedURL
 	}
 
 	// 離さないと、+ の前の語はスキームに、# の前の URL はこのリンクまで続くものになる。
@@ -309,13 +336,17 @@ func head(text string, limit int) string {
 	return text[:limit]
 }
 
-// pathLength は、根に続く文のうち、場所とみなす長さです。拡張子があれば、最後の拡張子までとします。前にある拡張子で
-// 止めると、版の番号を含む名前の残りが出ます。無ければ、最後の区切りの後の ASCII の並びまでとします。
+// pathLength は、根に続く文のうち、場所とみなす長さです。最後の名前に拡張子があれば、そこまでとします。無ければ、文との
+// 境を決められないので、すべてとします。
 func pathLength(tail string) int {
 	// 逃がした空白の \ は、区切りではない。
-	last := strings.LastIndexAny(strings.ReplaceAll(tail, `\ `, "  "), `/\`) + 1
+	last := strings.LastIndexAny(strings.ReplaceAll(tail, `\ `, "  "), `/\`)
 
-	return max(len(lastExtension.FindString(tail)), last+len(plainNameStart.FindString(tail[last:])))
+	if end := len(lastExtension.FindString(tail)); end > max(last, 0) {
+		return end
+	}
+
+	return len(tail)
 }
 
 // quotedLength は、引用符で囲まれた場所の長さです。囲まれていなければ 0 です。閉じる所を決められなければ、行の終わりまで
@@ -328,7 +359,7 @@ func quotedLength(before, rest string) int {
 
 	end := strings.IndexAny(rest, "\n\r"+string(quote))
 	if end < 0 || !strings.HasPrefix(rest[end:], string(quote)) {
-		return 0
+		return len(lineStart.FindString(rest))
 	}
 
 	if quote != '`' {

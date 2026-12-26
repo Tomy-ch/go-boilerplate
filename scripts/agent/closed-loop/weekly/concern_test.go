@@ -182,11 +182,11 @@ func TestParseConcerns(t *testing.T) {
 			assert.Equal(t, "https://redirect.github.com/team/app/issues/4 と （パス省略） を見る", got[0].Body)
 		})
 
-		t.Run("根拠の無い関心だけを落とす", func(t *testing.T) {
+		t.Run("材料にある根拠の無い関心だけを落とす", func(t *testing.T) {
 			t.Parallel()
 
 			got, err := ParseConcerns(
-				"## A\n本文だけ\n## B\nsources: 999\nkinds: skill\n## C\nsources: 1\nkinds: skill\n本文\n",
+				"## B\nsources: 999\nkinds: skill\n## C\nsources: 1\nkinds: skill\n本文\n",
 				[]Source{material(1), material(2)},
 			)
 
@@ -249,7 +249,7 @@ func TestParseConcerns(t *testing.T) {
 		t.Run("根拠が無くて落とした関心も、順番に数える", func(t *testing.T) {
 			t.Parallel()
 
-			_, err := ParseConcerns("## A\n本文だけ\n## B\nsources: 1\nkinds: skill\nDB_PASS=hunter2secret\n", []Source{material(1)})
+			_, err := ParseConcerns("## A\nsources: 999\n本文だけ\n## B\nsources: 1\nkinds: skill\nDB_PASS=hunter2secret\n", []Source{material(1)})
 
 			require.ErrorContains(t, err, "関心 2 (元 Issue #1) 説明: 秘密に見える")
 		})
@@ -289,6 +289,29 @@ func TestParseConcerns(t *testing.T) {
 			require.ErrorContains(t, err, "関心 2 (元 Issue #2) 説明: 秘密に見える")
 			assert.NotContains(t, err.Error(), "関心 1")
 			assert.Nil(t, got)
+		})
+
+		t.Run("根拠の行が無い見出しがあれば全体を失敗させ、文は出さずに番号と理由を示す", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := ParseConcerns("## A\nsources: 1\nkinds: skill\n本文\n## まとめ\n公開できる説明\n", []Source{material(1)})
+
+			require.ErrorIs(t, err, errMisread)
+			require.ErrorContains(t, err, "関心 2: sources: の行が無い")
+			assert.NotContains(t, err.Error(), "まとめ")
+			assert.NotContains(t, err.Error(), "公開できる説明")
+			assert.Nil(t, got)
+		})
+
+		t.Run("説明の中の例が見出しか根拠の行に見えれば、関心を落とさずに全体を失敗させる", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := ParseConcerns("## A\nsources: 1\nkinds: skill\n```md\n## 例\n```\n", []Source{material(1)})
+			require.ErrorIs(t, err, errMisread)
+
+			_, err = ParseConcerns("## A\nsources: 1\nkinds: skill\n~~~\nsources: 99\n~~~\n", []Source{material(1)})
+			require.ErrorIs(t, err, errMisread)
+			require.ErrorContains(t, err, "関心 1: sources: か kinds: の行が 2 つ以上ある")
 		})
 
 		t.Run("関心が1つも残らなければ失敗する", func(t *testing.T) {
@@ -331,6 +354,33 @@ func TestConcern_publishable(t *testing.T) {
 	})
 }
 
+func Test_concernBlock_defect(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("根拠の行が1つで、分類の行が多くても1つなら空を返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Empty(t, concernBlock{sourcesLines: 1, kindsLines: 1}.defect())
+			assert.Empty(t, concernBlock{sourcesLines: 1}.defect())
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("根拠の行が無いか、どちらかの行が2つ以上あれば理由を返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, "sources: の行が無い", concernBlock{kindsLines: 2}.defect())
+			assert.Equal(t, "sources: か kinds: の行が 2 つ以上ある", concernBlock{sourcesLines: 2}.defect())
+			assert.Equal(t, "sources: か kinds: の行が 2 つ以上ある", concernBlock{sourcesLines: 1, kindsLines: 2}.defect())
+		})
+	})
+}
+
 func Test_splitConcerns(t *testing.T) {
 	t.Parallel()
 
@@ -342,17 +392,22 @@ func Test_splitConcerns(t *testing.T) {
 
 			got := splitConcerns("## A\n  sources: 1\nkinds: ci, skill\n本文  \n##B")
 
-			assert.Equal(t, []concernBlock{{title: "A", sources: []int{1}, kinds: []string{"ci", "skill"}, lines: []string{"本文"}}, {title: "B"}}, got)
+			assert.Equal(
+				t,
+				[]concernBlock{
+					{title: "A", sources: []int{1}, kinds: []string{"ci", "skill"}, lines: []string{"本文"}, sourcesLines: 1, kindsLines: 1},
+					{title: "B"},
+				},
+				got,
+			)
 		})
 
-		t.Run("コードの囲みの中の見出しでは分けない", func(t *testing.T) {
+		t.Run("根拠と分類の行を数え、後の行で上書きする", func(t *testing.T) {
 			t.Parallel()
 
-			got := splitConcerns("## A\nsources: 1\n~~~md\n  ##\t例\nsources: 2\n~~~\n続き")
+			got := splitConcerns("## A\nsources: 1\nkinds: ci\nsources: 2\nkinds: skill")
 
-			assert.Equal(t, []concernBlock{{
-				title: "A", sources: []int{1}, lines: []string{"~~~md", "  ##\t例", "sources: 2", "~~~", "続き"},
-			}}, got)
+			assert.Equal(t, []concernBlock{{title: "A", sources: []int{2}, kinds: []string{"skill"}, sourcesLines: 2, kindsLines: 2}}, got)
 		})
 
 		t.Run("答えの全体が囲まれていても、見出しで分ける", func(t *testing.T) {
@@ -367,38 +422,6 @@ func Test_splitConcerns(t *testing.T) {
 		t.Run("見出しより前の行は読まない", func(t *testing.T) {
 			t.Parallel()
 			assert.Empty(t, splitConcerns("sources: 1\nkinds: skill\n本文\n"))
-		})
-
-		t.Run("閉じていない囲みの後の見出しでも分ける", func(t *testing.T) {
-			t.Parallel()
-			assert.Len(t, splitConcerns("## A\n```\n## B"), 2)
-		})
-	})
-}
-
-func Test_codeEnd(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("同じ記号の、同じ長さ以上の行までを数える", func(t *testing.T) {
-			t.Parallel()
-
-			assert.Equal(t, 5, codeEnd([]string{"````md", "~~~~", "```", "```` a", "````` ", "後"}))
-			assert.Equal(t, 2, codeEnd([]string{"  ~~~ a`b", "~~~\r"}))
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("囲みで始まらないか、閉じていなければ0", func(t *testing.T) {
-			t.Parallel()
-
-			assert.Zero(t, codeEnd([]string{"本文", "```"}))
-			assert.Zero(t, codeEnd([]string{"```a```", "```"}))
-			assert.Zero(t, codeEnd([]string{"```", "本文"}))
 		})
 	})
 }

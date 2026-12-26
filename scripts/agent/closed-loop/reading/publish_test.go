@@ -449,7 +449,7 @@ func Test_localPath(t *testing.T) {
 			t.Parallel()
 
 			assert.Equal(t, "（パス省略）を直した", masked("/tmp/work/a.mdを直した"))
-			assert.Equal(t, "（パス省略）で動かした", masked("/tmp/work/buildで動かした"))
+			assert.Equal(t, "（パス省略）、次", masked("/tmp/work/build、次"))
 			assert.Equal(t, "（パス省略）:12 と（パス省略）", masked("/tmp/a.go:12 と~/b.go"))
 			assert.Equal(t, "（パス省略）、次", masked("/tmp/a.go、次"))
 		})
@@ -560,13 +560,14 @@ func Test_pathLength(t *testing.T) {
 			assert.Equal(t, len("config.v2ひな形.yaml"), pathLength("config.v2ひな形.yamlを直した"))
 			assert.Equal(t, len("手順(案).md"), pathLength("手順(案).mdを直した"))
 			assert.Equal(t, len("work/a.goからpkg/b.go"), pathLength("work/a.goからpkg/b.goへ"))
+			assert.Equal(t, len("a.go"), pathLength("a.goを直した"))
 		})
 
-		t.Run("拡張子が無ければ、最後の区切りの後のASCIIの並びまでを数える", func(t *testing.T) {
+		t.Run("最後の名前に拡張子が無ければ、すべてを数える", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, len("作業/build"), pathLength("作業/buildで動かす"))
-			assert.Equal(t, len("作業/"), pathLength("作業/手順を直した"))
+			assert.Equal(t, len("作業/buildで動かす"), pathLength("作業/buildで動かす"))
+			assert.Equal(t, len("a.b/手順を直した"), pathLength("a.b/手順を直した"))
 		})
 	})
 }
@@ -604,19 +605,19 @@ func Test_quotedLength(t *testing.T) {
 			assert.Equal(t, len(`a\"b\".md" を`), quotedLength(`"`, `a\"b\".md" を`))
 			assert.Equal(t, len(`it'\''s.md' を`), quotedLength("'", "it'\\''s.md' を\n次"))
 			assert.Equal(t, len(`a'"b".md を`), quotedLength("'", `a'"b".md を`))
+			assert.Equal(t, len("顧客名 資料"), quotedLength("`", "顧客名 資料"))
+			assert.Equal(t, len("a b"), quotedLength(`"`, "a b\nc\""))
 		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("引用符が前に無いか、同じ行で閉じていなければ0", func(t *testing.T) {
+		t.Run("引用符が前に無ければ0", func(t *testing.T) {
 			t.Parallel()
 
 			assert.Zero(t, quotedLength("", "a`"))
 			assert.Zero(t, quotedLength("前", "a`"))
-			assert.Zero(t, quotedLength("`", "a"))
-			assert.Zero(t, quotedLength("`", "a\nb`"))
 		})
 	})
 }
@@ -701,6 +702,9 @@ func Test_foreignURL(t *testing.T) {
 
 			length, _ = foreignURL("", "https://github.com/team/app/blob/main/a%20b.md?email=c")
 			assert.Equal(t, len("https://github.com/team/app/blob/main/a%20b.md?email=c"), length)
+
+			length, _ = foreignURL("", "https://github.com/team/app/issues/3?と聞いた 後")
+			assert.Equal(t, len("https://github.com/team/app/issues/3?と聞いた"), length)
 		})
 	})
 
@@ -728,6 +732,56 @@ func Test_foreignURL(t *testing.T) {
 
 			length, _ = foreignURL("a-", "https://example.com")
 			assert.Zero(t, length)
+		})
+	})
+}
+
+func Test_readTail(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("決めた文字だけなら、公開してよいとする", func(t *testing.T) {
+			t.Parallel()
+
+			length, plain := readTail("team/app/issues/3, と")
+			assert.Equal(t, len("team/app/issues/3,"), length)
+			assert.True(t, plain)
+
+			length, plain = readTail("team/appを見る")
+			assert.Equal(t, len("team/app"), length)
+			assert.True(t, plain)
+
+			_, plain = readTail("team/app? 次")
+			assert.True(t, plain)
+
+			_, plain = readTail("team/app?")
+			assert.True(t, plain)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("?の後に文字が続けば、ASCIIでなくても長さに含める", func(t *testing.T) {
+			t.Parallel()
+
+			length, plain := readTail("team/app?名前=値(仮)、次")
+			assert.Equal(t, len("team/app?名前=値(仮)"), length)
+			assert.False(t, plain)
+
+			length, plain = readTail("team/app?名前) 次")
+			assert.Equal(t, len("team/app?名前"), length)
+			assert.False(t, plain)
+		})
+
+		t.Run("決めた文字でないものを含めば、公開しない", func(t *testing.T) {
+			t.Parallel()
+
+			length, plain := readTail("team/a%20b 次")
+			assert.Equal(t, len("team/a%20b"), length)
+			assert.False(t, plain)
 		})
 	})
 }
