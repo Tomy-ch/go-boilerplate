@@ -311,7 +311,7 @@
       "paths": [
         "go.mod",
         "go.sum",
-        "scripts/go-cooldown/**",
+        "scripts/toolchain/go-cooldown/**",
         ".github/go-cooldown-bypass.toml",
         ".github/workflows/go-cooldown.yaml"
       ]
@@ -581,7 +581,7 @@
         ".github/workflows/*.yml",
         ".github/actions/**",
         ".github/actions-pin.toml",
-        "scripts/pin-actions/**",
+        "scripts/toolchain/pin-actions/**",
         "scripts/lib/ghfiles/**",
         "scripts/lib/yamlblock/**",
         "go.mod",
@@ -597,7 +597,7 @@
         "docker/*/Dockerfile",
         "docker-compose*.yaml",
         "docker/images-pin.toml",
-        "scripts/pin-images/**",
+        "scripts/toolchain/pin-images/**",
         ".makefiles/docker/pin.mk",
         ".github/workflows/pin-images-check.yaml"
       ]
@@ -608,7 +608,7 @@
       "skipUnfilteredRun": "手動で起こすと、更新の候補を調べる別の処理になる",
       "paths": [
         ".github/workflows/pinned-dependency-updates.yaml",
-        "scripts/pinned-updates/**"
+        "scripts/toolchain/pinned-updates/**"
       ]
     },
     {
@@ -619,7 +619,7 @@
         "**/pnpm-workspace.yaml",
         "**/pnpm-lock.yaml",
         ".github/pnpm-cooldown-bypass.toml",
-        "scripts/pnpm-cooldown/**",
+        "scripts/toolchain/pnpm-cooldown/**",
         ".github/workflows/pnpm-cooldown.yaml",
         ".makefiles/**/*.mk",
         "makefile"
@@ -750,7 +750,7 @@
         "docker/tools/Dockerfile",
         "docker/**/README.md",
         "docker/**/README.ja.md",
-        "scripts/sync-versions/**",
+        "scripts/toolchain/sync-versions/**",
         ".github/workflows/sync-versions-check.yaml",
         ".makefiles/**/*.mk",
         "makefile"
@@ -776,7 +776,7 @@
         "mise.tool.toml",
         "python/*.in",
         "python/*.txt",
-        "scripts/tool-cooldown/**",
+        "scripts/toolchain/tool-cooldown/**",
         ".github/tool-cooldown-bypass.toml",
         ".github/workflows/tool-cooldown.yaml"
       ]

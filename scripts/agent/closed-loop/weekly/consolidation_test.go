@@ -23,10 +23,11 @@ const (
 	afterDelivery  = "after"
 )
 
-// savedContext は、計画に stage が保存されると終わるコンテキストです。
+// savedContext は、計画に stage が保存されると、saved を呼んで終わるコンテキストです。
 type savedContext struct {
 	context.Context
 	cancel context.CancelFunc
+	saved  func()
 	file   string
 	stage  stage
 }
@@ -1116,6 +1117,34 @@ func TestConsolidator_begin(t *testing.T) {
 			assert.Equal(t, stageCommented, savedPlan(t, c).Sources[0].Stage)
 		})
 
+		t.Run("保存の前に中断していれば、計画に触れずに失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			c, _ := newConsolidator(t)
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+
+			p := testPlan(t, about("A", 1))
+
+			require.ErrorIs(t, c.begin(ctx, p, &p.Sources[0].Stage, stageCommenting), context.Canceled)
+			assert.Equal(t, stagePending, p.Sources[0].Stage)
+			assert.NoFileExists(t, filepath.Join(c.directory, planFile))
+		})
+
+		t.Run("中断した後に元の段階を保存できなければ、送っていないことを示して失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			c, _ := newConsolidator(t)
+			ctx := untilSaved(t, c, stageCommenting)
+			ctx.saved = func() { breakPlan(t, c.directory) }
+
+			p := testPlan(t, about("A", 1))
+			err := c.begin(ctx, p, &p.Sources[0].Stage, stageCommenting)
+
+			require.ErrorIs(t, err, errPlanWrite)
+			require.ErrorContains(t, err, "送る前に中断しました")
+		})
+
 		t.Run("保存できなければ失敗する", func(t *testing.T) {
 			t.Parallel()
 
@@ -1385,18 +1414,19 @@ func (h *hub) listed(t *testing.T) []Issue {
 	return issues
 }
 
-func untilSaved(t *testing.T, c Consolidator, s stage) context.Context {
+func untilSaved(t *testing.T, c Consolidator, s stage) savedContext {
 	t.Helper()
 
 	ctx, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
 
-	return savedContext{Context: ctx, cancel: cancel, file: filepath.Join(c.directory, planFile), stage: s}
+	return savedContext{Context: ctx, cancel: cancel, saved: func() {}, file: filepath.Join(c.directory, planFile), stage: s}
 }
 
 func (c savedContext) Err() error {
 	saved, err := os.ReadFile(c.file)
 	if err == nil && strings.Contains(string(saved), strconv.Quote(string(c.stage))) {
+		c.saved()
 		c.cancel()
 	}
 

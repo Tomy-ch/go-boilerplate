@@ -81,7 +81,13 @@ func runWeekly(ctx context.Context, opts weeklyOptions, env environment, out io.
 
 	outcome, err := consolidator.Run(ctx, func() ([]weekly.Concern, error) { return askConcerns(ctx, env, github, &notice) })
 
+	interrupted := err != nil && ctx.Err() != nil
+
 	stop()
+
+	if interrupted {
+		return err
+	}
 
 	_, writeErr := notice.WriteTo(out)
 	if err := xerrors.Join(err, writeErr); err != nil {

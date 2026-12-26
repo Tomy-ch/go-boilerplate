@@ -334,6 +334,10 @@ func stopped(ctx context.Context, err error) error {
 // begin は、書き込みを送る前に、届いたか分からない段階 sending を保存します。保存の間に ctx が終われば、
 // 何も送っていないので、元の段階に戻して失敗します。
 func (c Consolidator) begin(ctx context.Context, p *plan, current *stage, sending stage) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
 	before := *current
 
 	*current = sending
@@ -346,8 +350,11 @@ func (c Consolidator) begin(ctx context.Context, p *plan, current *stage, sendin
 	}
 
 	*current = before
+	if err := p.save(c.directory); err != nil {
+		return xerrors.Wrap(err, "送る前に中断しましたが、計画を元の段階に戻せません")
+	}
 
-	return xerrors.Join(ctx.Err(), p.save(c.directory))
+	return ctx.Err()
 }
 
 func (c Consolidator) move(p *plan, source *planSource, to stage) error {

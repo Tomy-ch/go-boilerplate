@@ -23,7 +23,7 @@ on:
     paths:
       - 'go.mod'
       - 'go.sum'
-      - 'scripts/go-cooldown/**'
+      - 'scripts/toolchain/go-cooldown/**'
       - '.github/go-cooldown-bypass.toml'
       - '.github/workflows/go-cooldown.yaml'
   schedule:
@@ -130,11 +130,11 @@ jobs:
           set -euo pipefail
 
           if [ -n "${GATE_BASE}" ]; then
-            go run ./scripts/go-cooldown gate --base="${GATE_BASE}" --github \
+            go run ./scripts/toolchain/go-cooldown gate --base="${GATE_BASE}" --github \
               --summary-out=go-cooldown-summary.md \
               && status=0 || status=$?
           else
-            go run ./scripts/go-cooldown audit --github \
+            go run ./scripts/toolchain/go-cooldown audit --github \
               --summary-out=go-cooldown-summary.md \
               && status=0 || status=$?
           fi

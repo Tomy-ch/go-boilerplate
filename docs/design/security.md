@@ -249,7 +249,7 @@ where that package runs, and the date it becomes deletable — and that date is 
 rather than prose, because a date only a human reads is a date nobody re-reads.
 It lives in [`.github/pnpm-cooldown-bypass.toml`](../../.github/pnpm-cooldown-bypass.toml), the same
 shape as the `go-cooldown` / `tool-cooldown` bypass files, and
-[`scripts/pnpm-cooldown`](../../scripts/pnpm-cooldown) (`make pnpm-cooldown-check`) fails on an
+[`scripts/toolchain/pnpm-cooldown`](../../scripts/toolchain/pnpm-cooldown) (`make pnpm-cooldown-check`) fails on an
 exclusion with no entry, an entry that has expired or reaches beyond three months, an entry matching
 no exclusion, and an exclusion naming a version the lockfile no longer resolves. The deadline is kept
 out of `pnpm-workspace.yaml` deliberately: it means nothing to pnpm, so it has no claim on the file
@@ -284,7 +284,7 @@ past the window, not the newest release; when a pin deliberately trails it says 
 `python/graphify.in` is the PyPI instance of that convention.
 
 Freshness has no resolver-side enforcement here — `uv pip compile` will resolve a version published
-minutes ago without complaint. What enforces it is a repository gate, `scripts/tool-cooldown`, and
+minutes ago without complaint. What enforces it is a repository gate, `scripts/toolchain/tool-cooldown`, and
 unlike npm's audit-only counterpart it **fails the build**.
 
 Verified behaviour, not inference:

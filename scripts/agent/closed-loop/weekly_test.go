@@ -139,9 +139,9 @@ func Test_runWeekly(t *testing.T) {
 			var out bytes.Buffer
 
 			checked := writerFunc(func(p []byte) (int, error) {
-				records, err := os.ReadDir(window.RecordsIn(answers.out["common-dir"]).Dir)
-				require.NoError(t, err)
-				assert.Len(t, records, 1)
+				records := window.RecordsIn(answers.out["common-dir"]).Dir
+				assert.NoFileExists(t, filepath.Join(records, "consolidation.lock"))
+				assert.FileExists(t, filepath.Join(records, "consolidation-v1.json"))
 
 				return out.Write(p)
 			})
@@ -262,6 +262,37 @@ func Test_runWeekly(t *testing.T) {
 
 			require.ErrorIs(t, runWeekly(t.Context(), weeklyOptions{consolidate: true}, env, &out), errAnswer)
 			assert.Contains(t, out.String(), "統合: 分類が無いので開いたまま残す 1 件 #2")
+		})
+
+		t.Run("中断したら、出力の読み手を待たずに終わる", func(t *testing.T) {
+			t.Parallel()
+
+			env, answers := weeklyEnvironment(t)
+			answers.out["feedback"] = withUnclassified(answers.out["feedback"])
+			ctx, cancel := context.WithCancel(t.Context())
+			env.feed = func(context.Context, string, string, string, ...string) (string, error) {
+				cancel()
+
+				return "", errAnswer
+			}
+
+			var out bytes.Buffer
+
+			require.ErrorIs(t, runWeekly(ctx, weeklyOptions{consolidate: true}, env, &out), errAnswer)
+			assert.Empty(t, out.String())
+		})
+
+		t.Run("残す番号を出力できなければ、統合を終えてから失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			env, answers := weeklyEnvironment(t)
+			answers.out["feedback"] = withUnclassified(answers.out["feedback"])
+			env.feed = func(context.Context, string, string, string, ...string) (string, error) {
+				return "## 手順\nsources: 1\nkinds: skill\n本文\n", nil
+			}
+
+			require.ErrorIs(t, runWeekly(t.Context(), weeklyOptions{consolidate: true}, env, brokenWriter{}), errBrokenWriter)
+			assert.Equal(t, "close", answers.calls[len(answers.calls)-1])
 		})
 
 		t.Run("統合の結果を出力できなければ失敗する", func(t *testing.T) {
