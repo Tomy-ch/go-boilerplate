@@ -192,6 +192,14 @@ func Test_silent_Output(t *testing.T) {
 			require.ErrorIs(t, err, osexec.ErrNotFound)
 			require.ErrorContains(t, err, "no-such-command に失敗しました")
 		})
+
+		t.Run("失敗しても、標準出力と標準エラーをエラーに載せない", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := silent{}.Output(t.Context(), t.TempDir(), nil, "sh", []string{"-c", "echo 子の出力; echo 子の誤り >&2; exit 3"})
+
+			require.EqualError(t, err, "sh に失敗しました: exit status 3")
+		})
 	})
 }
 

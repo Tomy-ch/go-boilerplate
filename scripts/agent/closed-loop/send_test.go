@@ -176,6 +176,8 @@ func Test_runSend(t *testing.T) {
 				env.errOut = &out
 
 				err := runSend(t.Context(), sendOptions{transcripts: projectsOf(env)}, env, &out)
+				require.Condition(t, func() bool { return failed == "" || slices.Contains(s.calls, failed) }, failed)
+
 				shown := fmt.Sprintf("%s%v", out.String(), err)
 
 				for _, hidden := range []string{"合成の原文", "要約できました", "子の出力", "子の誤り"} {

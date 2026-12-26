@@ -20,10 +20,14 @@ set -eu
 
 SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 REPO_ROOT=$(CDPATH='' cd -- "${SCRIPT_DIR}/../.." && pwd)
-# A git hook exports these for its own repository, and they would override `git -C`.
-unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE
+# A git hook exports its own repository through these, and an inherited configuration can rewrite the
+# URL of origin. Either would send this checkout's windows somewhere else.
+# shellcheck disable=SC2046 # one variable name per line
+unset $(git rev-parse --local-env-vars 2>/dev/null) || :
 LOG_LINES=200
 child=""
+starting=""
+requested=""
 
 usage() {
   cat <<'USAGE'
@@ -51,6 +55,10 @@ TRANSCRIPTS="${HOME:-}/.claude/projects"
 # The shell waits for the sender instead of running it in the foreground, so that a signal sent to
 # this process alone still stops the sender before the work directory goes.
 stop() {
+  if [ -n "${starting}" ]; then
+    requested=$1
+    return
+  fi
   if [ -n "${child}" ]; then
     kill -s TERM "${child}" 2>/dev/null || :
     wait "${child}" || :
@@ -74,15 +82,19 @@ compile() {
 build() {
   command -v go >/dev/null 2>&1 || { echo "go が見つかりません" >&2; return 1; }
   unset GOROOT
-  compile 2>/dev/null || compile -mod=readonly || {
+  compile -mod=vendor 2>/dev/null || compile -mod=readonly || {
     echo "送出の道具をビルドできません" >&2
     return 1
   }
 }
 
+# A signal that arrives before the sender's process ID is known waits until it is.
 send() {
+  starting=1
   (cd "${REPO_ROOT}" && exec "${WORK}/closed-loop" send "$@") &
   child=$!
+  starting=""
+  [ -z "${requested}" ] || stop "${requested}"
   wait "${child}"
 }
 
@@ -103,7 +115,7 @@ collect() {
 # build failed.
 attempt() {
   date '+%Y-%m-%dT%H:%M:%S%z'
-  if build 2>/dev/null; then
+  if build >/dev/null 2>&1; then
     collect
     run
   else
@@ -117,7 +129,7 @@ hooked() {
   common=$(git -C "${REPO_ROOT}" rev-parse --path-format=absolute --git-common-dir) || return 0
   dir="${common}/gbp-closed-loop"
   log="${dir}/send.log"
-  if [ -L "${dir}" ]; then return 0; fi
+  if [ -L "${dir}" ] || { [ -d "${log}" ] && [ ! -L "${log}" ]; }; then return 0; fi
   mkdir -p "${dir}" && workspace || return 0
   attempt >"${WORK}/entry" 2>&1 || :
   next=$(mktemp "${log}.XXXXXX") || return 0
@@ -125,6 +137,8 @@ hooked() {
     if [ -f "${log}" ] && [ ! -L "${log}" ]; then tail -n "${LOG_LINES}" "${log}"; fi
     cat "${WORK}/entry"
   } >"${next}"
+  # mv would move into the directory a link points to.
+  if [ -L "${log}" ]; then rm "${log}"; fi
   mv -f "${next}" "${log}"
 }
 

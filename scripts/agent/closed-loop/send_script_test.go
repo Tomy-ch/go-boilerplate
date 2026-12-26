@@ -22,13 +22,12 @@ const (
 
 	// fakeGo は、呼び出しを控え、ビルドの代わりに、引数を控えるだけの道具を置く go です。
 	fakeGo = `#!/bin/sh
-mode=vendor
-[ "$2" = -o ] || { mode=$2; shift; }
-echo "go build ${mode} $4 GOROOT=${GOROOT-unset} GIT_DIR=${GIT_DIR-unset}" >>"${CALLS}"
+echo "go $1 $2 $5 GOROOT=${GOROOT-unset} GIT=${GIT_DIR-}${GIT_CONFIG_COUNT-}" >>"${CALLS}"
+echo "合成のビルドの出力"
 while [ -e "${CALLS}.blocked" ]; do sleep 0.1; done
-[ ! -e "${CALLS}.stale" ] || [ "${mode}" != vendor ] || exit 1
+[ ! -e "${CALLS}.stale" ] || [ "$2" != -mod=vendor ] || exit 1
 [ ! -e "${CALLS}.broken" ] || { echo "合成のビルドの誤り" >&2; exit 1; }
-cat >"$3" <<'TOOL'
+cat >"$4" <<'TOOL'
 #!/bin/sh
 trap 'echo "tool stopped" >>"${CALLS}"; exit 1' TERM
 echo "tool $*" >>"${CALLS}"
@@ -36,7 +35,7 @@ while [ -e "${CALLS}.sending" ]; do sleep 0.1; done
 echo "合成の結果"
 [ ! -e "${CALLS}.failing" ] || exit 7
 TOOL
-chmod +x "$3"
+chmod +x "$4"
 `
 	fakeGitHub = `#!/bin/sh
 echo "gh $1 $2" >>"${CALLS}"
@@ -63,8 +62,8 @@ func Test_sendScript(t *testing.T) {
 	t.Parallel()
 
 	const (
-		built   = "go build vendor ./scripts/agent/closed-loop GOROOT=unset GIT_DIR=unset"
-		rebuilt = "go build -mod=readonly ./scripts/agent/closed-loop GOROOT=unset GIT_DIR=unset"
+		built   = "go build -mod=vendor ./scripts/agent/closed-loop GOROOT=unset GIT="
+		rebuilt = "go build -mod=readonly ./scripts/agent/closed-loop GOROOT=unset GIT="
 	)
 
 	t.Run("正常系", func(t *testing.T) {
@@ -78,7 +77,7 @@ func Test_sendScript(t *testing.T) {
 			out, code := c.send()
 
 			assert.Zero(t, code)
-			assert.Equal(t, "合成の結果\n", out)
+			assert.Equal(t, "合成のビルドの出力\n合成の結果\n", out)
 			assert.Equal(t, []string{built, "marks --collect", "tool send --transcripts " + c.projects()}, c.called())
 			assert.Empty(t, names(t, c.temp))
 		})
@@ -150,7 +149,10 @@ func Test_sendScript(t *testing.T) {
 			t.Parallel()
 
 			c, other := newCheckout(t), newCheckout(t)
-			c.environ = []string{"GIT_DIR=" + filepath.Join(other.dir, ".git")}
+			c.environ = []string{
+				"GIT_DIR=" + filepath.Join(other.dir, ".git"),
+				"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=url.https://github.com/other/.insteadOf", "GIT_CONFIG_VALUE_0=https://github.com/",
+			}
 
 			_, code := c.send("--hook")
 
@@ -165,6 +167,7 @@ func Test_sendScript(t *testing.T) {
 
 			c := newCheckout(t)
 			put(t, c.home, "calls.blocked", "")
+			t.Cleanup(func() { _ = os.Remove(c.calls + ".blocked") })
 
 			out, code := c.send("--hook")
 
@@ -196,6 +199,7 @@ func Test_sendScript(t *testing.T) {
 			assert.True(t, strings.HasPrefix(log, "前の行 100\n"))
 			assert.Contains(t, log, "前の行 299\n")
 			assert.Equal(t, 202, strings.Count(log, "\n"))
+			assert.NotContains(t, log, "合成のビルド")
 		})
 
 		t.Run("ログがリンクなら、リンク先に触れず、本人だけが読めるファイルに替える", func(t *testing.T) {
@@ -216,6 +220,26 @@ func Test_sendScript(t *testing.T) {
 			info, err := os.Lstat(c.logFile())
 			require.NoError(t, err)
 			assert.Equal(t, os.FileMode(0o600), info.Mode())
+		})
+
+		t.Run("ログがディレクトリへのリンクでも、リンク先に何も置かない", func(t *testing.T) {
+			t.Parallel()
+
+			c := newCheckout(t)
+			outside := t.TempDir()
+			put(t, c.dir, ".git/gbp-closed-loop/marks/w1/openedAt", "100\n")
+			require.NoError(t, os.Symlink(outside, c.logFile()))
+
+			_, code := c.send("--hook")
+			assert.Zero(t, code)
+			eventually(t, func() bool {
+				info, err := os.Lstat(c.logFile())
+
+				return err == nil && info.Mode().IsRegular()
+			}, "ログがファイルにならない")
+
+			assert.Contains(t, c.log(), "合成の結果\n")
+			assert.Empty(t, names(t, outside))
 		})
 
 		t.Run("実物の打刻と送出の道具をつなぎ、残した打刻から起票して索引に残す", func(t *testing.T) {
@@ -251,7 +275,7 @@ func Test_sendScript(t *testing.T) {
 			out, code := c.send()
 
 			assert.Equal(t, 1, code)
-			assert.Contains(t, out, "合成のビルドの誤り\n送出の道具をビルドできません\n")
+			assert.Contains(t, out, "合成のビルドの出力\n合成のビルドの誤り\n送出の道具をビルドできません\n")
 			assert.Equal(t, []string{built, rebuilt}, c.called())
 			assert.Empty(t, names(t, c.temp))
 		})
@@ -267,7 +291,7 @@ func Test_sendScript(t *testing.T) {
 			assert.Zero(t, code)
 			assert.Empty(t, out)
 			c.waitForLog("送出の道具を用意できません。make closed-loop-send で理由を確かめてください")
-			assert.NotContains(t, c.log(), "合成のビルドの誤り")
+			assert.NotContains(t, c.log(), "合成のビルド")
 			assert.Equal(t, []string{built, rebuilt}, c.called())
 		})
 
@@ -353,7 +377,8 @@ func (c *checkout) send(args ...string) (string, int) {
 
 	cmd := c.command(args...)
 
-	out, _ := cmd.CombinedOutput()
+	out, err := cmd.CombinedOutput()
+	require.NotErrorIs(c.t, err, osexec.ErrWaitDelay, "切り離した処理が出力の口を持ち続けている")
 	require.NotNil(c.t, cmd.ProcessState)
 
 	return string(out), cmd.ProcessState.ExitCode()
