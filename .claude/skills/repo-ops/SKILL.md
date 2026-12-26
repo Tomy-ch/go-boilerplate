@@ -58,7 +58,7 @@ Three facts explain almost everything below:
 | `pin-images-check` / `pin-actions-check` errors (未固定 / 未登録) | §11 → `images-pin` / `actions-pin` |
 | `tool-cooldown` / `go-cooldown` refuses a version you just declared | §20 → `supply-chain-triage` |
 | A runtime bump breaks a gate through a tool that cannot be upgraded yet | §20 → `tools-upgrade` |
-| "Migration version gap / duplicate" from pre-commit | §12 |
+| "Migration version gap / duplicate" from CI | §12 |
 | S3 calls return 503 locally | §13 |
 | Building an image for a specific environment | §14 |
 | `sync-versions` drift in CI | §15 → `go-upgrade` (Go version bumps) |
@@ -333,8 +333,8 @@ anything about it.** "Unrelated to my change" and "a pre-existing failure on the
 conclusions, and a stale image produces evidence for both. So spend the rebuild first: run
 `make tool-runners-build-clean`, restart whatever is already up (`make serve` and the tool stack, not
 only the runner that failed), then re-run the gate. It costs minutes and it is the cheapest way to
-eliminate the one explanation that mimics every other one. Reaching for `--no-verify` while the cause
-is unknown skips that check rather than passing it.
+eliminate the one explanation that mimics every other one. Calling the failure unrelated while the
+cause is unknown skips that check rather than passing it.
 
 The node runner also carries `/app/scripts/node_modules` as an anonymous volume (so the bind mount
 does not shadow it); helper scripts resolve their binaries from there, which
@@ -355,33 +355,31 @@ bump a pin in `mise.toml` to make this symptom go away.
 
 | Hook | Glob → command (abridged) |
 | --- | --- |
-| pre-commit | `*.go` → `make gate-go` (bundles `lint` + `go-test-cached`); `scripts/**/*.go` → `make go-test-scripts-cached`; `*.sql` → `make sql-lint`; `*.md` → `make md-lint`; `.github/workflows/**` → `make actions-lint`, `make pin-actions-check`; `openapi/**` → `make oapi-lint`; `docker/**/Dockerfile`, `docker-compose*.yaml` → `make docker-lint`, `make pin-images-check`; `database/migrations/*.sql` → migration version + gap checks |
 | commit-msg | `make commitlint COMMIT_MSG_FILE={1}` |
-| pre-push | `make secret-scan`; `*.go` → `make gate-go-push` (bundles `test` + `go-test-scripts`); `*.go` / `openapi/**` → regenerate and `git diff --exit-code` on `*.gen.go` / mocks / `openapi.gen.yaml`; `go.mod` / `go.sum` → `go mod tidy` + diff |
+| pre-push | `make secret-scan`; `.github/workflows/**`, `.github/actions/**`, `.github/actions-pin.toml` → `make pin-actions-check`; `.github/workflows/**`, `.github/egress.toml` and the egress tool → `make egress-check` |
 
-The Go gates are **bundled** into `gate-go` / `gate-go-push` rather than listed one per command,
-because lefthook runs a hook's commands in parallel and a per-gate entry multiplies host load by the
-number of gates on top of the number of open windows. How hard they run is decided by §19.
+The hooks hold only what is too late to fix once it is pushed; every other check runs in CI
+(ADR-0089 (local-hooks-irreversible-only)). To see a CI failure before pushing, run that check's `make`
+target by hand.
 
-The pre-push `gen-go-check` regenerates in Docker and fails on any diff — the fix is to commit the
-regenerated output (§2, §4), not to re-run it. When a hook is red for a reason unrelated to your
-change (a pre-existing failure on the base branch, an environment problem), push with `--no-verify`
-and fix the cause separately rather than reshaping your change around it. Rule out a stale
-tool-runner image (§9) before calling it pre-existing — the failure text alone does not tell the two
-apart.
+**Do not push with `--no-verify`.** All four hooks guard something a later commit cannot take back, so a
+red hook is fixed, not skipped. When the cause looks unrelated to your change, first rule out a stale
+tool-runner image (§9) and a file you did not add (§6). A CI check that is red for a reason outside your
+change does not block the push: fix the cause separately rather than reshaping your change around it.
 
 ## 11. `pin-images-check` / `pin-actions-check` — fail-closed lockfiles
 
 Both checks are fail-closed: every `FROM` in `docker/*/Dockerfile`, every `image:` in
 `docker-compose*.yaml`, and every `uses:` in `.github/workflows/**` must be pinned *and* registered in
 its lockfile (`docker/images-pin.toml`, `.github/actions-pin.toml`). Adding a new compose service or
-action therefore blocks the commit with 未登録 (not in lockfile) or 未固定 (tag-only).
+action therefore fails CI with 未登録 (not in lockfile) or 未固定 (tag-only); for an action, the pre-push
+hook stops the push first.
 
 Do not hand-edit the pinned digest or SHA. Use the dedicated skills — `images-pin` for images,
 `actions-pin` for actions — which own the supply-chain cooldown (a freshly published digest is
 refused, not adopted) and the `resolve` → `apply` → `check` sequence.
 
-## 12. "Migration version gap / duplicate" from pre-commit
+## 12. "Migration version gap / duplicate" from CI
 
 `make check-migration-{up,down}-{version,gap}` require the `database/migrations/**` sequence numbers
 to be unique and contiguous for both directions. The usual trigger is merging an advanced base branch
@@ -500,29 +498,25 @@ make load-status     # band, window count, CPU share, and the flags each tool wi
 | Band | Trigger (default) | What changes |
 | --- | --- | --- |
 | `full` | fewer than 3 worktrees | Nothing — tool defaults, whole host |
-| `low` | 3 or more | `CPU / windows` parallelism, `nice -n 10`, heavy gates run one at a time |
-| `ci-first` | 5 or more | Heavy gates do not run locally; the push carries them to CI |
+| `low` | 3 or more | `CPU / windows` parallelism, `nice -n 10` |
+| `ci-first` | 5 or more | Throttled like `low`; `gate-fix` does nothing, and the heavy gates are meant to be left to CI |
 
-`ci-first` keeps every gate that is cheap **and** unrecoverable after a push — `commitlint`,
-`secret-scan`, pin lockfile checks, migration numbering. It drops only what CI re-runs identically,
-so nothing goes unverified; the verification moves.
+The git hooks are the same in every band (§10).
 
-Override per invocation when you need one heavy gate by hand while the rest stays deferred:
+Override per invocation when you run one heavy gate by hand:
 
 ```bash
 make go-lint GOBP_LOAD=low       # run this one throttled
 make go-test GOBP_LOAD=full      # ignore the band entirely (single-window machines)
 ```
 
-Thresholds are `GOBP_LOW_THRESHOLD` / `GOBP_CI_FIRST_THRESHOLD`. Only gates that run on **every**
-commit and push are throttled — one-shot heavy work (image builds, codegen, Trivy) is left alone,
-because nobody runs it in a loop.
+Thresholds are `GOBP_LOW_THRESHOLD` / `GOBP_CI_FIRST_THRESHOLD`. Only the
+Go lint, format and test targets are throttled — one-shot heavy work (image builds, codegen, Trivy) is
+left alone, because nobody runs it in a loop.
 
 **Do not reach for `make go-lint` locally to reproduce a CI lint failure when windows are many.** Read the
 CI log and apply the single formatter or linter it named (§8 has the config choice); a full local run
 costs minutes of saturated host to rediscover what CI already printed.
-
-For a hook already red for an outside reason, §10 covers the `--no-verify` carve-out.
 
 ## 20. A cooldown gate refused a version you just declared
 

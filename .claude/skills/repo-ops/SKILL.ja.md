@@ -42,7 +42,7 @@
 | `pin-images-check` / `pin-actions-check` が未固定・未登録で落ちる | §11 → `images-pin` / `actions-pin` |
 | `tool-cooldown` / `go-cooldown` が宣言したばかりの版を弾く | §20 → `supply-chain-triage` |
 | ランタイムの昇格が、まだ上げられないツールを経由してゲートを壊す | §20 → `tools-upgrade` |
-| pre-commit の "Migration version gap / duplicate" | §12 |
+| CI の "Migration version gap / duplicate" | §12 |
 | ローカルの S3 呼び出しが 503 を返す | §13 |
 | 特定環境向けイメージのビルド | §14 |
 | CI で `sync-versions` のドリフト | §15 → `go-upgrade`（Go の版上げ） |
@@ -225,7 +225,7 @@ make tool-runners-build           # go / node / python ランナーを再ビル�
 make tool-runners-build-clean     # --no-cache --pull。キャッシュ層が原因のとき
 ```
 
-**コンテナ側の失敗の原因が特定できていないうちは、何かを結論づける前にクリーンビルドすること。** 「自分の変更と無関係」も「base ブランチに元からある失敗」も結論であり、古いイメージはそのどちらの証拠も作り出す。だから先に再ビルドを払う——`make tool-runners-build-clean` を回し、既に起動しているものは（落ちたランナーだけでなく `make serve` とツールスタックも）再起動し、そのうえでゲートを回し直す。数分で済み、他のあらゆる説明を模倣してしまう唯一の説明を消すには最も安い。原因不明のまま `--no-verify` に手を伸ばすのは、この確認を通過することではなく飛ばすこと。
+**コンテナ側の失敗の原因が特定できていないうちは、何かを結論づける前にクリーンビルドすること。** 「自分の変更と無関係」も「base ブランチに元からある失敗」も結論であり、古いイメージはそのどちらの証拠も作り出す。だから先に再ビルドを払う——`make tool-runners-build-clean` を回し、既に起動しているものは（落ちたランナーだけでなく `make serve` とツールスタックも）再起動し、そのうえでゲートを回し直す。数分で済み、他のあらゆる説明を模倣してしまう唯一の説明を消すには最も安い。原因不明のまま「無関係な失敗」と呼ぶのは、この確認を通過することではなく飛ばすこと。
 
 node ランナーは `/app/scripts/node_modules` を匿名ボリュームとして持つ（バインドマウントによる shadow を防ぐため）。補助スクリプトはここからバイナリを解決するので、イメージが古いとこれらが壊れる。
 
@@ -241,21 +241,20 @@ pin を上げてはならない。
 
 | フック | glob → コマンド（抜粋） |
 | --- | --- |
-| pre-commit | `*.go` → `make gate-go`（`lint` + `go-test-cached` を束ねる）／`scripts/**/*.go` → `make go-test-scripts-cached`／`*.sql` → `make sql-lint`／`*.md` → `make md-lint`／`.github/workflows/**` → `make actions-lint`・`make pin-actions-check`／`openapi/**` → `make oapi-lint`／`docker/**/Dockerfile`・`docker-compose*.yaml` → `make docker-lint`・`make pin-images-check`／`database/migrations/*.sql` → migration の重複・ギャップ検査 |
 | commit-msg | `make commitlint COMMIT_MSG_FILE={1}` |
-| pre-push | `make secret-scan`／`*.go` → `make gate-go-push`（`test` + `go-test-scripts` を束ねる）／`*.go`・`openapi/**` → 再生成して `*.gen.go`・mock・`openapi.gen.yaml` を `git diff --exit-code`／`go.mod`・`go.sum` → `go mod tidy` + diff |
+| pre-push | `make secret-scan`／`.github/workflows/**`・`.github/actions/**`・`.github/actions-pin.toml` → `make pin-actions-check`／`.github/workflows/**`・`.github/egress.toml`・egress のツール → `make egress-check` |
 
-Go のゲートは 1 コマンドずつ並べず `gate-go` / `gate-go-push` に**束ねてある**。lefthook はフック内の commands を並列に走らせるため、ゲートごとにエントリを置くと、開いている窓の数に**加えて**ゲートの数だけホスト負荷が乗算されるためである。どれだけ全力で走るかは §19 が決める。
+フックが持つのは、push した後では直すのが手遅れになるものだけで、ほかの検査はすべて CI で走る（ADR-0089 (local-hooks-irreversible-only)）。CI の失敗を push の前に知りたいときは、その検査の `make` ターゲットを手で走らせる。
 
-pre-push の `gen-go-check` は Docker で再生成して差分があれば落ちる。対処は再実行ではなく、再生成物をコミットすること（§2・§4）。自分の変更と無関係な理由で赤いとき（base ブランチに元からある失敗・環境要因）は `--no-verify` で push し、原因は別途つぶす。変更のほうを歪めない。ただし「元からある失敗」と断ずる前に、ツールランナーのイメージが古い線（§9）を消しておくこと。失敗メッセージだけでは両者を区別できない。
+**`--no-verify` で push しない。** 4 つのフックはどれも、後のコミットでは取り返せないものを守っている。だから赤いフックは直すのであって、飛ばさない。原因が自分の変更と無関係に見えるときは、まずツールランナーのイメージが古い線（§9）と、自分が追加していないファイルの線（§6）を消す。自分の変更と無関係な理由で赤い CI の検査は、push を止めない。原因は別途つぶし、変更のほうを歪めない。
 
 ## 11. `pin-images-check` / `pin-actions-check` — fail-closed な lockfile
 
-どちらも fail-closed。`docker/*/Dockerfile` の全 `FROM`、`docker-compose*.yaml` の全 `image:`、`.github/workflows/**` の全 `uses:` は、固定済みで**かつ** lockfile（`docker/images-pin.toml`・`.github/actions-pin.toml`）に登録済みでなければならない。compose サービスや action を新規追加すると、未登録（lockfile に無い）／未固定（tag のまま）でコミットがブロックされる。
+どちらも fail-closed。`docker/*/Dockerfile` の全 `FROM`、`docker-compose*.yaml` の全 `image:`、`.github/workflows/**` の全 `uses:` は、固定済みで**かつ** lockfile（`docker/images-pin.toml`・`.github/actions-pin.toml`）に登録済みでなければならない。compose サービスや action を新規追加すると、未登録（lockfile に無い）／未固定（tag のまま）で CI が落ちる。action の場合は、その前に pre-push フックが push を止める。
 
 固定済みの digest / SHA を手で書き換えないこと。専用スキル（images は `images-pin`、actions は `actions-pin`）を使う。サプライチェーンの cooldown（公開直後の digest は採用せず拒否する）と `resolve` → `apply` → `check` の手順はそちらが持っている。
 
-## 12. pre-commit の "Migration version gap / duplicate"
+## 12. CI の "Migration version gap / duplicate"
 
 `make check-migration-{up,down}-{version,gap}` は `database/migrations/**` の連番が up / down 双方で一意かつ連続であることを要求する。典型的な発火要因は、自分の番号を既に使っている base ブランチをマージしたとき。*自分の*新規ファイル側を採番し直す（`.up.sql` と `.down.sql` 両方）。コミット済みの既存 migration は `AGENTS.md` のとおり編集しない。新規作成は `make new-migrate-<name>` で行い、採番をツールに任せる。
 
@@ -334,23 +333,21 @@ make load-status     # 帯・窓数・CPU シェア・各ツールへ渡るフ�
 | 帯 | 発動条件（既定） | 変わること |
 | --- | --- | --- |
 | `full` | worktree が 3 未満 | 何も変わらない（ツール既定・ホスト全体） |
-| `low` | 3 以上 | `CPU / 窓数` の並列度・`nice -n 10`・重いゲートは 1 つずつ |
-| `ci-first` | 5 以上 | 重いゲートはローカルで走らせない。push が CI へ運ぶ |
+| `low` | 3 以上 | `CPU / 窓数` の並列度・`nice -n 10` |
+| `ci-first` | 5 以上 | `low` と同じように絞る。`gate-fix` は何もせず、重いゲートも CI に任せる想定 |
 
-`ci-first` が手元に残すのは、**軽く、かつ push 後では取り返しがつかない**ゲートだけである（`commitlint`・`secret-scan`・ピン lockfile 検査・マイグレーション番号）。落とすのは CI が同一に再実行するものだけなので、検証されないものは生じない。検証の場所が動くだけである。
+git フックはどの帯でも同じである（§10）。
 
-残りを委譲したまま重いゲートを 1 つだけ手で回したいときは、呼び出し単位で上書きする。
+重いゲートを 1 つだけ手で回すときは、呼び出し単位で上書きする。
 
 ```bash
 make go-lint GOBP_LOAD=low       # これだけ絞って走らせる
 make go-test GOBP_LOAD=full      # 帯を無視する（単一窓のマシン向け）
 ```
 
-閾値は `GOBP_LOW_THRESHOLD` / `GOBP_CI_FIRST_THRESHOLD`。絞る対象は**毎コミット・毎 push で走る**ゲートだけで、単発の重い処理（イメージビルド・コード生成・Trivy）は放置する。ループで回すものではないためである。
+閾値は `GOBP_LOW_THRESHOLD` / `GOBP_CI_FIRST_THRESHOLD`。絞る対象は Go の lint・フォーマット・テストのターゲットだけで、単発の重い処理（イメージビルド・コード生成・Trivy）は放置する。ループで回すものではないためである。
 
 **窓が多いときに、CI の lint 失敗を再現するため `make go-lint` をローカルで回さないこと。** CI のログを読み、そこに名指しされた formatter / linter だけを当てる（config の選択は §8）。フルのローカル実行は、CI が既に出力した内容を再発見するために飽和したホストを数分間占有するだけである。
-
-自分の変更と無関係な理由で既に赤いフックについては、§10 が `--no-verify` の例外を扱う。
 
 ## 20. 宣言したばかりの版を cooldown ゲートが弾いた
 

@@ -162,7 +162,7 @@ go test ./path/to/pkg/...
 
 ### 6. コミット
 
-コミットの機構（プレフィックス規約・分割中の `--no-verify`・`Co-Authored-By` footer・
+コミットの機構（プレフィックス規約・`Co-Authored-By` footer・
 保護ブランチ禁止・push 前確認・base=最新 release/*・git identity）は **`commit` スキルが正準**。
 ここでは再記述せず `commit` の規約に従う。full-apply 固有の点だけ:
 

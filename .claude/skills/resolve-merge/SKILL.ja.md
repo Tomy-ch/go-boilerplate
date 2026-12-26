@@ -187,11 +187,10 @@ make go-lint && make go-test
   ```bash
   test -z "$(git diff --name-only --diff-filter=U)" \
     && ! git diff --cached --check | grep 'leftover conflict marker' \
-    && git commit --no-verify --no-edit
+    && git commit --no-edit
   ```
 
-  未解決のパスも、ステージ済みのマーカーも無いときだけコミットする。`--no-edit` は git がマージ用に書いた文面を保つ。`--no-verify` は `commit` と揃えたもので、ゲートは Step 5 で回したか、CI へ
-  委ねたものを名指ししてある。
+  未解決のパスも、ステージ済みのマーカーも無いときだけコミットする。`--no-edit` は git がマージ用に書いた文面を保つ。`commit-msg` フックはその文面をそのまま受け付ける。
 - **ない** —— マージは衝突せず、git が既にコミットしている。Step 4 が変えたものは通常の変更なので `commit` へ委譲する。変更が
   無ければ、コミットするものは無い。
 

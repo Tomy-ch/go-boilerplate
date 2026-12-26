@@ -203,11 +203,11 @@ already has a pull request:
   ```bash
   test -z "$(git diff --name-only --diff-filter=U)" \
     && ! git diff --cached --check | grep 'leftover conflict marker' \
-    && git commit --no-verify --no-edit
+    && git commit --no-edit
   ```
 
-  It commits only when no path is unmerged and no staged marker is left. `--no-edit` keeps the message git wrote for the merge. `--no-verify` matches `commit`: Step 5 already ran the gates
-  or named the ones left to CI.
+  It commits only when no path is unmerged and no staged marker is left. `--no-edit` keeps the message git wrote for the merge. The `commit-msg`
+  hook accepts that message as it is.
 - **Not set** — the merge was clean and git has already committed it. What Step 4 changed is an ordinary change:
   delegate it to `commit`. With no change, there is nothing to commit.
 
