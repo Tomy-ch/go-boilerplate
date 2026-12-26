@@ -17,15 +17,15 @@ func TestKindsOf(t *testing.T) {
 			assert.Equal(t, []Kind{KindSkill, KindCI}, KindsOf([]string{"feedback/skill", "feedback/ci"}))
 		})
 
-		t.Run("付けたラベルから、すべての分類を読み返せる", func(t *testing.T) {
+		t.Run("7つの分類をすべて読み取る", func(t *testing.T) {
 			t.Parallel()
 
-			labels := make([]string, 0, len(Kinds))
-			for _, kind := range Kinds {
-				labels = append(labels, kind.Label())
-			}
-
-			assert.Equal(t, Kinds, KindsOf(labels))
+			assert.Equal(t,
+				[]Kind{"skill", "architecture", "documentation", "tooling", "ai-misread", "ci", "developer-experience"},
+				KindsOf([]string{
+					"feedback/skill", "feedback/architecture", "feedback/documentation", "feedback/tooling",
+					"feedback/ai-misread", "feedback/ci", "feedback/developer-experience",
+				}))
 		})
 	})
 

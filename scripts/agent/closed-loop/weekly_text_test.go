@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 
 	"go-boilerplate/scripts/agent/closed-loop/issue"
@@ -85,6 +86,7 @@ func Test_clustersText(t *testing.T) {
 				[]weekly.Window{{Number: 1, Improvement: "手順を\n直す"}, {Number: 2, Improvement: "該当なし"}},
 			)
 
+			assert.Equal(t, 1, strings.Count(got, "手順を"))
 			assert.Contains(t, got, `  [1234] ci  件数2 影響3 介入4 反復
          #1 #2
          #1 手順を
@@ -140,10 +142,6 @@ func Test_closuresText(t *testing.T) {
   ほかの理由 3 件（duplicate 2 / not_planned 1）
 `, closuresText(weekly.Closures{Completed: 3, Otherwise: map[string]int{"not_planned": 1, "duplicate": 2}}))
 		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
 
 		t.Run("比べられない完了と、解析できなかった件数を示す", func(t *testing.T) {
 			t.Parallel()
@@ -179,10 +177,6 @@ func Test_reevaluationsText(t *testing.T) {
 			t.Parallel()
 			assert.Empty(t, reevaluationsText(nil))
 		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
 
 		t.Run("期間の途中なら、判定できないと示す", func(t *testing.T) {
 			t.Parallel()
@@ -209,10 +203,6 @@ func Test_measuredText(t *testing.T) {
 
 			assert.Equal(t, "  #7 feature/x  失敗12.5% 中断0 待ち2分\n", got)
 		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
 
 		t.Run("観測できなかった項目は、0ではなく不明と示す", func(t *testing.T) {
 			t.Parallel()

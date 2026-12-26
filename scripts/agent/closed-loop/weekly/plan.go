@@ -122,6 +122,10 @@ func loadPlan(directory, repository string) (*plan, error) {
 		return nil, err
 	}
 
+	if !hasBodies(content) {
+		return nil, errPlanShape
+	}
+
 	if p.Repository != repository {
 		return nil, errPlanRepository
 	}
@@ -134,6 +138,29 @@ func loadPlan(directory, repository string) (*plan, error) {
 	}
 
 	return &p, nil
+}
+
+// hasBodies は、計画のすべての関心に説明の欄があるかどうかを返します。空の説明とは区別します。
+func hasBodies(content []byte) bool {
+	var p struct {
+		Destinations []struct {
+			Concern struct {
+				Body *string `json:"body"`
+			} `json:"concern"`
+		} `json:"destinations"`
+	}
+
+	if err := json.Unmarshal(content, &p); err != nil {
+		return false
+	}
+
+	for _, destination := range p.Destinations {
+		if destination.Concern.Body == nil {
+			return false
+		}
+	}
+
+	return true
 }
 
 func (p *plan) save(directory string) error {

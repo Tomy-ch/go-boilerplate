@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"go-boilerplate/pkg/xerrors"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
@@ -66,6 +68,25 @@ func TestConsolidator_Status(t *testing.T) {
 
 			require.NoError(t, err)
 			assert.Equal(t, "統合ロック "+lock+" (PID 123)", got[len(got)-1])
+		})
+
+		t.Run("ロックを示した後も、ロックはそのまま残り、次の統合は始まらない", func(t *testing.T) {
+			t.Parallel()
+
+			c, h := newConsolidator(t, 1)
+			lock := filepath.Join(c.directory, lockFile)
+			require.NoError(t, os.WriteFile(lock, []byte("123\n"), 0o600))
+
+			_, err := c.Status()
+			require.NoError(t, err)
+
+			owner, err := os.ReadFile(lock)
+			require.NoError(t, err)
+			assert.Equal(t, "123\n", string(owner))
+
+			_, err = c.Run(t.Context(), neverAsked(t))
+			require.ErrorIs(t, err, errLocked)
+			assert.Empty(t, h.calls)
 		})
 	})
 
@@ -168,6 +189,49 @@ func TestConsolidator_Run(t *testing.T) {
 			assert.Equal(t, []string{"list", "view 1", "comment 1", "close 1"}, h.calls)
 			assert.Len(t, h.integrations, 2)
 		})
+
+		t.Run("コメントの応答を失ったら閉じずに止まり、再開した時に、届いていれば投稿し直さない", func(t *testing.T) {
+			t.Parallel()
+
+			c, h := newConsolidator(t, 1)
+			h.faults["comment 1"] = afterDelivery
+
+			got, err := c.Run(t.Context(), returning(about("A", 1)))
+
+			require.NoError(t, err)
+			assert.Len(t, got.Blocked, 1)
+			assert.Equal(t, stageCommenting, savedPlan(t, c).Sources[0].Stage)
+			assert.False(t, h.issues[1].closed)
+
+			h.calls = nil
+			got, err = c.Run(t.Context(), neverAsked(t))
+
+			require.NoError(t, err)
+			assert.Empty(t, got.Blocked)
+			assert.Equal(t, []string{"view 1", "close 1"}, h.calls)
+			assert.Len(t, h.issues[1].comments, 1)
+		})
+
+		t.Run("閉じる応答を失っても、再開した時に、閉じていれば閉じ直さない", func(t *testing.T) {
+			t.Parallel()
+
+			c, h := newConsolidator(t, 1)
+			h.faults["close 1"] = afterDelivery
+
+			got, err := c.Run(t.Context(), returning(about("A", 1)))
+
+			require.NoError(t, err)
+			assert.Len(t, got.Blocked, 1)
+			assert.Equal(t, stageClosing, savedPlan(t, c).Sources[0].Stage)
+
+			h.calls = nil
+			got, err = c.Run(t.Context(), neverAsked(t))
+
+			require.NoError(t, err)
+			assert.Empty(t, got.Blocked)
+			assert.Equal(t, []string{"view 1"}, h.calls)
+			assert.Equal(t, stageClosed, savedPlan(t, c).Sources[0].Stage)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -208,6 +272,65 @@ func TestConsolidator_Run(t *testing.T) {
 			_, err := c.Run(t.Context(), func() ([]Concern, error) { return nil, errGH })
 
 			require.ErrorIs(t, err, errGH)
+			assert.NoFileExists(t, filepath.Join(c.directory, lockFile))
+		})
+
+		t.Run("最後の書き込みの間も、同じ置き場の2つ目の統合を始めない", func(t *testing.T) {
+			t.Parallel()
+
+			c, h := newConsolidator(t, 1)
+
+			var second error
+
+			h.before = func(call string) {
+				if call == "close 1" {
+					_, second = c.Run(t.Context(), neverAsked(t))
+				}
+			}
+
+			_, err := c.Run(t.Context(), returning(about("A", 1)))
+
+			require.NoError(t, err)
+			require.ErrorIs(t, second, errLocked)
+			assert.Equal(t, []string{"list", "create A", "view 1", "comment 1", "close 1"}, h.calls)
+			assert.NoFileExists(t, filepath.Join(c.directory, lockFile))
+		})
+
+		t.Run("コメントと閉じる操作が届かなければ、再開しても確かめられないまま止まる", func(t *testing.T) {
+			t.Parallel()
+
+			c, h := newConsolidator(t, 1, 2)
+			h.faults["comment 1"], h.faults["close 2"] = beforeDelivery, beforeDelivery
+
+			_, err := c.Run(t.Context(), returning(about("A", 1, 2)))
+			require.NoError(t, err)
+
+			h.calls = nil
+			got, err := c.Run(t.Context(), neverAsked(t))
+
+			require.NoError(t, err)
+			assert.Len(t, got.Blocked, 2)
+			assert.Equal(t, []string{"view 1", "view 2"}, h.calls)
+		})
+
+		t.Run("作成の途中で中断したら、残りの統合先を未着手のまま残し、ロックを外す", func(t *testing.T) {
+			t.Parallel()
+
+			c, h := newConsolidator(t, 1)
+			ctx, cancel := context.WithCancel(t.Context())
+			h.faults["create A"] = beforeDelivery
+			h.before = func(string) {
+				if slices.Contains(h.calls, "create A") {
+					cancel()
+				}
+			}
+
+			_, err := c.Run(ctx, returning(about("A", 1), about("B", 1)))
+
+			require.ErrorIs(t, err, context.Canceled)
+			assert.Equal(t, []string{"list", "create A"}, h.calls)
+			assert.Equal(t, stageCreating, savedPlan(t, c).Destinations[0].Progress.Stage)
+			assert.Equal(t, stagePending, savedPlan(t, c).Destinations[1].Progress.Stage)
 			assert.NoFileExists(t, filepath.Join(c.directory, lockFile))
 		})
 	})
@@ -646,6 +769,23 @@ func TestConsolidator_advanceSources(t *testing.T) {
 			require.ErrorIs(t, err, errPlanWrite)
 			assert.Equal(t, []string{"view 1"}, h.calls)
 		})
+
+		t.Run("途中で中断したら、残りの元Issueに触れない", func(t *testing.T) {
+			t.Parallel()
+
+			c, h := newConsolidator(t, 1, 2)
+			ctx, cancel := context.WithCancel(t.Context())
+			h.faults["view 1"] = beforeDelivery
+			h.before = func(string) { cancel() }
+			p := finished(testPlan(t, about("A", 1, 2)))
+			p.Sources[0].Stage, p.Sources[1].Stage = stagePending, stagePending
+
+			_, err := c.advanceSources(ctx, p)
+
+			require.ErrorIs(t, err, context.Canceled)
+			assert.Equal(t, []string{"view 1"}, h.calls)
+			assert.Equal(t, stagePending, p.Sources[1].Stage)
+		})
 	})
 }
 
@@ -804,6 +944,56 @@ func TestConsolidator_closeSource(t *testing.T) {
 
 			require.ErrorIs(t, c.closeSource(t.Context(), p, source, []int{900}), errPlanWrite)
 			assert.Equal(t, []string{"view 1"}, h.calls)
+		})
+
+		t.Run("コメントの後に中断したら、閉じる前の状態を保存して止まる", func(t *testing.T) {
+			t.Parallel()
+
+			c, h := newConsolidator(t, 1)
+			ctx, cancel := context.WithCancel(t.Context())
+			h.before = func(call string) {
+				if call == "comment 1" {
+					cancel()
+				}
+			}
+			p := finished(testPlan(t, about("A", 1)))
+			source := p.Sources[0]
+			source.Stage = stagePending
+
+			require.ErrorIs(t, c.closeSource(ctx, p, source, []int{900}), context.Canceled)
+			assert.Equal(t, []string{"view 1", "comment 1"}, h.calls)
+			assert.Equal(t, stageCommented, savedPlan(t, c).Sources[0].Stage)
+		})
+	})
+}
+
+func Test_stopped(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("個々の失敗では止めない", func(t *testing.T) {
+			t.Parallel()
+			require.NoError(t, stopped(t.Context(), errGH))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("計画を保存できなければ止める", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, stopped(t.Context(), xerrors.Wrap(errPlanWrite, "disk")), errPlanWrite)
+		})
+
+		t.Run("中断していれば、失敗が無くても止める", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+
+			require.ErrorIs(t, stopped(ctx, nil), context.Canceled)
 		})
 	})
 }
@@ -1081,6 +1271,16 @@ func (h *hub) listed(t *testing.T) []Issue {
 	}
 
 	return issues
+}
+
+func savedPlan(t *testing.T, c Consolidator) *plan {
+	t.Helper()
+
+	p, err := loadPlan(c.directory, testURL)
+	require.NoError(t, err)
+	require.NotNil(t, p)
+
+	return p
 }
 
 func returning(concerns ...Concern) func() ([]Concern, error) {

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"testing/fstest"
 
@@ -84,6 +85,20 @@ func TestCollect(t *testing.T) {
 				{ID: "w1", Marks: map[string][]int64{"openedAt": {100}}},
 				{ID: "w2", Marks: map[string][]int64{"openedAt": {200}}},
 			}, windows)
+		})
+
+		t.Run("FIFOがあっても、待たずに同じ窓の残りを取り込む", func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+			require.NoError(t, os.Mkdir(filepath.Join(dir, "w1"), 0o700))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "w1", "openedAt"), []byte("100\n"), 0o600))
+			require.NoError(t, syscall.Mkfifo(filepath.Join(dir, "w1", "commitAt"), 0o600))
+
+			windows, err := Collect(os.DirFS(dir))
+
+			require.NoError(t, err)
+			assert.Equal(t, []Window{{ID: "w1", Marks: map[string][]int64{"openedAt": {100}}}}, windows)
 		})
 
 		t.Run("置き場が無ければ0件とする", func(t *testing.T) {
@@ -261,6 +276,11 @@ func Test_observedBranch(t *testing.T) {
 			t.Parallel()
 			assertUndecided(t, BranchMissing, "refs/heads/a\t-\n不正な行\n")
 		})
+
+		t.Run("字下げされた行は、不正な行とする", func(t *testing.T) {
+			t.Parallel()
+			assertUndecided(t, BranchMissing, " refs/heads/a\t-\n")
+		})
 	})
 }
 
@@ -354,16 +374,20 @@ func TestWindow_Phases(t *testing.T) {
 		t.Run("すべての打刻が揃えば、開始から終了まで、同じ打刻を繰り返さずに区間を張る", func(t *testing.T) {
 			t.Parallel()
 
-			marks := map[string][]int64{}
-			for _, name := range MarkOrder {
-				marks[name] = []int64{100}
-			}
+			w := marked(map[string][]int64{
+				"openedAt": {100}, "planApprovedAt": {101}, "implStartedAt": {103}, "commitAt": {106},
+				"reviewStartedAt": {110}, "prOpenedAt": {115}, "mergedAt": {121}, "closedAt": {128},
+			})
 
-			phases := marked(marks).Phases()
-
-			require.Len(t, phases, len(marks)-1)
-			assert.Equal(t, "openedAt", phases[0].From)
-			assert.Equal(t, "closedAt", phases[len(phases)-1].To)
+			assert.Equal(t, []Phase{
+				{From: "openedAt", To: "planApprovedAt", StartedAt: 100, EndedAt: 101, DurationSec: 1},
+				{From: "planApprovedAt", To: "implStartedAt", StartedAt: 101, EndedAt: 103, DurationSec: 2},
+				{From: "implStartedAt", To: "commitAt", StartedAt: 103, EndedAt: 106, DurationSec: 3},
+				{From: "commitAt", To: "reviewStartedAt", StartedAt: 106, EndedAt: 110, DurationSec: 4},
+				{From: "reviewStartedAt", To: "prOpenedAt", StartedAt: 110, EndedAt: 115, DurationSec: 5},
+				{From: "prOpenedAt", To: "mergedAt", StartedAt: 115, EndedAt: 121, DurationSec: 6},
+				{From: "mergedAt", To: "closedAt", StartedAt: 121, EndedAt: 128, DurationSec: 7},
+			}, w.Phases())
 		})
 
 		t.Run("打刻が1つだけなら、nilでない空を返す", func(t *testing.T) {

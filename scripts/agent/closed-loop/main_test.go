@@ -2,7 +2,10 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"flag"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	mock_exec "go-boilerplate/pkg/exec/mock"
@@ -58,7 +61,7 @@ func Test_run(t *testing.T) {
 
 			var out bytes.Buffer
 
-			require.NoError(t, run(t.Context(), []string{"report", "--from", testDay, "--to", testDay}, newEnvironment(t), &out))
+			require.NoError(t, run(t.Context(), []string{"report"}, newEnvironment(t), &out))
 			assert.Contains(t, out.String(), "セッション記録は渡されていません")
 		})
 
@@ -71,6 +74,35 @@ func Test_run(t *testing.T) {
 
 			require.NoError(t, run(t.Context(), []string{"weekly"}, env, &out))
 			assert.Contains(t, out.String(), "Feedback Issue 1 件")
+		})
+
+		t.Run("reportに渡した期間と置き場と形式が、報告に効く", func(t *testing.T) {
+			t.Parallel()
+
+			env := newEnvironment(t)
+			put(t, env.root, "logs/inside.jsonl", usedSkill)
+			put(t, env.root, "logs/before.jsonl", strings.ReplaceAll(usedSkill, testDay, "2026-09-03"))
+			put(t, env.root, "logs/after.jsonl", strings.ReplaceAll(usedSkill, testDay, "2026-09-05"))
+
+			args := []string{"report", "--from", testDay, "--to", testDay, "--transcripts", filepath.Join(env.root, "logs"), "--json"}
+
+			var (
+				out bytes.Buffer
+				got struct {
+					Inputs  map[string]map[string]any `json:"inputs"`
+					Summary struct {
+						SkillCalls map[string]int `json:"skillCalls"`
+					} `json:"summary"`
+					UncalledSkills []string `json:"uncalledSkills"`
+				}
+			)
+
+			require.NoError(t, run(t.Context(), args, env, &out))
+			require.NoError(t, json.Unmarshal(out.Bytes(), &got))
+
+			assert.Equal(t, "complete", got.Inputs["claude"]["status"])
+			assert.Equal(t, map[string]int{"used": 1}, got.Summary.SkillCalls)
+			assert.Equal(t, []string{"unused"}, got.UncalledSkills)
 		})
 	})
 
@@ -127,6 +159,14 @@ func Test_parseReportOptions(t *testing.T) {
 			t.Parallel()
 
 			_, err := parseReportOptions([]string{"--from"})
+
+			require.ErrorIs(t, err, errUsage)
+		})
+
+		t.Run("値の代わりに次の引数が続けば、使い方の誤りとする", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := parseReportOptions([]string{"--transcripts", "--json"})
 
 			require.ErrorIs(t, err, errUsage)
 		})

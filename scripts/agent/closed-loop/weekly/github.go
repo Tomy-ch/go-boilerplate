@@ -206,17 +206,23 @@ func (g GitHub) read(ctx context.Context, number int) (remoteSource, error) {
 	var view struct {
 		State    string `json:"state"`
 		Comments []struct {
-			Body string `json:"body"`
+			Body *string `json:"body"`
 		} `json:"comments"`
 	}
 
-	if err := json.Unmarshal([]byte(out), &view); err != nil || view.State == "" {
+	err = json.Unmarshal([]byte(out), &view)
+	if err != nil || (view.State != "OPEN" && view.State != "CLOSED") || view.Comments == nil {
 		return remoteSource{}, errSource
 	}
 
 	source := remoteSource{closed: view.State == "CLOSED"}
+
 	for _, comment := range view.Comments {
-		source.comments = append(source.comments, comment.Body)
+		if comment.Body == nil {
+			return remoteSource{}, errSource
+		}
+
+		source.comments = append(source.comments, *comment.Body)
 	}
 
 	return source, nil

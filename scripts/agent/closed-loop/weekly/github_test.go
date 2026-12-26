@@ -139,7 +139,10 @@ func TestGitHub_PullRequests(t *testing.T) {
 			t.Parallel()
 
 			github, runner := newGitHub(t)
-			runner.EXPECT().Output(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return([]byte(`{"number":11,"created_at":"1970-01-01T00:01:40Z","merged_at":"1970-01-01T01:01:40Z"}
+			runner.EXPECT().Output(t.Context(), "/clone", nil, "gh", []string{
+				"api", "--hostname", "github.com", "--paginate",
+				"--jq", ".[] | {number, created_at, merged_at}", "repos/example/feedback/pulls?state=all&per_page=100",
+			}).Return([]byte(`{"number":11,"created_at":"1970-01-01T00:01:40Z","merged_at":"1970-01-01T01:01:40Z"}
 {"number":12,"created_at":"1970-01-01T00:01:40Z","merged_at":null}`), nil)
 
 			got, err := github.PullRequests(t.Context())
@@ -491,6 +494,50 @@ func TestGitHub_read(t *testing.T) {
 
 			github, runner := newGitHub(t)
 			runner.EXPECT().Output(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return([]byte(`{}`), nil)
+
+			_, err := github.read(t.Context(), 7)
+
+			require.ErrorIs(t, err, errSource)
+		})
+
+		t.Run("知らない状態なら失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			github, runner := newGitHub(t)
+			runner.EXPECT().Output(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return([]byte(`{"state":"MERGED","comments":[]}`), nil)
+
+			_, err := github.read(t.Context(), 7)
+
+			require.ErrorIs(t, err, errSource)
+		})
+
+		t.Run("コメントの一覧が無ければ、コメントが無いことにせず失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			github, runner := newGitHub(t)
+			runner.EXPECT().Output(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return([]byte(`{"state":"OPEN"}`), nil)
+
+			_, err := github.read(t.Context(), 7)
+
+			require.ErrorIs(t, err, errSource)
+		})
+
+		t.Run("コメントの一覧がnullなら失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			github, runner := newGitHub(t)
+			runner.EXPECT().Output(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return([]byte(`{"state":"OPEN","comments":null}`), nil)
+
+			_, err := github.read(t.Context(), 7)
+
+			require.ErrorIs(t, err, errSource)
+		})
+
+		t.Run("本文の無いコメントがあれば失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			github, runner := newGitHub(t)
+			runner.EXPECT().Output(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return([]byte(`{"state":"OPEN","comments":[{}]}`), nil)
 
 			_, err := github.read(t.Context(), 7)
 

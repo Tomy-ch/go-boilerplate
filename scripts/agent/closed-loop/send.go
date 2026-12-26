@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"go-boilerplate/pkg/exec"
@@ -66,7 +68,7 @@ func parseSendOptions(args []string) (sendOptions, error) {
 	}
 
 	if transcripts != nil {
-		if *transcripts == "" || strings.HasPrefix(*transcripts, "--") {
+		if *transcripts == "" {
 			return sendOptions{}, xerrors.Wrap(errUsage, "--transcripts")
 		}
 
@@ -86,6 +88,11 @@ func parseSendOptions(args []string) (sendOptions, error) {
 
 // runSend は、閉じた窓を送るか、送る内容を出すか、要約だけを見せます。別の送出が動いていれば、何もせずに成功します。
 func runSend(ctx context.Context, opts sendOptions, env environment, out io.Writer) error {
+	// 子プロセスには端末の中断が届かないので、信号を受けて止める。2 度目の信号では、記録を読んでいる途中でも終わる。
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	defer context.AfterFunc(ctx, stop)()
+
 	if opts.previewWindow != "" {
 		return preview(ctx, opts, env, out)
 	}

@@ -218,7 +218,7 @@ export const DOC_REPLACEMENTS: readonly DocReplacement[] = [
   ...forFile("docs/adr/0000-record-architecture-decisions.md", [
     [" (each ADR also needs its `.ja.md` translation)"],
   ]),
-  ...forFile("scripts/README.md", [
+  ...forFile("scripts/lint/README.md", [
     [", translation pairs (`SKILL.ja.md` exists, carries no frontmatter, opens with a sync note, and its heading-level sequence matches `SKILL.md`)"],
     [" Codex-side `SKILL.ja.md` is optional, so it is\nchecked as a translation pair only when present."],
   ]),

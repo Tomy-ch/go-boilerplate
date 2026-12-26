@@ -1,4 +1,4 @@
-// closed-loop は、開発の窓とセッションの記録を Feedback Issue として起票し、窓と Issue を読んで報告し、Issue を統合します。
+// closed-loop は、打刻された開発の窓とセッションの記録を Feedback Issue として起票し、窓と Issue を報告し、Issue を統合します。
 //
 //	closed-loop report [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--transcripts <dir>] [--codex <dir>] [--json]
 //	    打刻されたすべての窓のフェーズ区間と異常を、セッションの集計と併せて標準出力に出す。セッションの記録は、
@@ -36,9 +36,8 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/signal"
 	"path/filepath"
-	"syscall"
+	"strings"
 	"time"
 
 	"go-boilerplate/pkg/exec"
@@ -51,7 +50,10 @@ const (
 	exitUsage   = 2
 )
 
-var errUsage = xerrors.New("使い方が誤っています（closed-loop report|send|weekly [flags]）")
+var (
+	errUsage        = xerrors.New("使い方が誤っています（closed-loop report|send|weekly [flags]）")
+	errMissingValue = xerrors.New("値がありません（- で始まる値は指定できません）")
+)
 
 // environment は、実行ごとに変わる外側の値です。
 type environment struct {
@@ -86,16 +88,12 @@ func main() {
 		os.Exit(exitFailure)
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	env := environment{
 		root: root, now: time.Now(), runner: exec.OS{}, launch: launch, feed: feed, errOut: os.Stderr,
 		home: home, codexHome: codexHome,
 	}
-	err = run(ctx, os.Args[1:], env, os.Stdout)
 
-	stop()
-
-	if err != nil {
+	if err := run(context.Background(), os.Args[1:], env, os.Stdout); err != nil {
 		fmt.Fprintf(os.Stderr, "closed-loop: %v\n", err)
 
 		if xerrors.Is(err, errUsage) {
@@ -164,7 +162,7 @@ func run(ctx context.Context, args []string, env environment, out io.Writer) err
 	}
 }
 
-// reportOptions は、report の引数です。渡されなかった値は nil です。
+// reportOptions は、report の引数です。渡されなかった日付と置き場は nil です。
 type reportOptions struct {
 	from, to, transcripts, codex *string
 	json                         bool
@@ -183,9 +181,14 @@ func parseReportOptions(args []string) (reportOptions, error) {
 	return opts, parseFlags(flags, args)
 }
 
-// optionalString は、渡されなければ value を nil のままにする引数を足します。
+// optionalString は、渡されなければ value を nil のままにする引数を足します。- で始まる値は受け付けません。値を忘れると、
+// 書き込みを抑える --json などが値として消えるためです。
 func optionalString(flags *flag.FlagSet, name string, value **string) {
 	flags.Func(name, "", func(v string) error {
+		if strings.HasPrefix(v, "-") {
+			return errMissingValue
+		}
+
 		*value = &v
 
 		return nil

@@ -52,7 +52,7 @@ type Event struct {
 	OK *bool
 	// Text は、KindPrompt の本文です。Codex では、利用者の発話と確かめられる記録だけが持ちます。
 	Text *string
-	// Human は、KindPrompt を人が打ったと記録が示すかどうかです。
+	// Human は、KindPrompt が人の入力かどうかです。判定に使える記録が無ければ nil です。
 	Human *bool
 }
 
@@ -95,7 +95,6 @@ func stringOf(v any) *string {
 	return &s
 }
 
-// textBlocks は、content の text のブロックの本文を返します。
 func textBlocks(content any) []string {
 	var texts []string
 
@@ -109,7 +108,6 @@ func textBlocks(content any) []string {
 	return texts
 }
 
-// joined は、texts を改行でつなぎます。1 つも無ければ nil を返します。
 func joined(texts []string) *string {
 	if len(texts) == 0 {
 		return nil

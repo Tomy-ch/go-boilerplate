@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"go-boilerplate/pkg/xerrors"
 	"go-boilerplate/scripts/agent/closed-loop/event"
@@ -97,7 +98,7 @@ type Anomaly struct {
 }
 
 // Collect は、打刻の置き場 marks から、窓を ID の順に組み立てます。置き場が無ければ 0 件です。
-// 読めないファイルは無いものとして扱い、同じ窓の残りは取り込みます。
+// 読めないファイルと通常でないファイルは無いものとして扱い、同じ窓の残りは取り込みます。
 func Collect(marks fs.FS) ([]Window, error) {
 	entries, err := fs.ReadDir(marks, ".")
 	if xerrors.Is(err, fs.ErrNotExist) {
@@ -123,6 +124,11 @@ func Collect(marks fs.FS) ([]Window, error) {
 		files := map[string]string{}
 
 		for _, name := range names {
+			// FIFO は、書き手が現れるまで開けない。
+			if !name.Type().IsRegular() {
+				continue
+			}
+
 			if content, err := fs.ReadFile(marks, path.Join(entry.Name(), name.Name())); err == nil {
 				files[name.Name()] = string(content)
 			}
@@ -134,7 +140,6 @@ func Collect(marks fs.FS) ([]Window, error) {
 	return windows, nil
 }
 
-// fromFiles は、ファイル名から内容への対応を 1 つの窓にします。
 func fromFiles(id string, files map[string]string) Window {
 	w := Window{
 		ID:              id,
@@ -185,7 +190,7 @@ func parseMarks(content string) []int64 {
 func observedBranch(content string) (string, BranchState, []string) {
 	var branches, commits []string
 
-	for row := range strings.SplitSeq(strings.TrimSpace(content), "\n") {
+	for row := range strings.SplitSeq(strings.TrimRightFunc(content, unicode.IsSpace), "\n") {
 		parts := observationPattern.FindStringSubmatch(row)
 		if parts == nil {
 			return "", BranchMissing, nil

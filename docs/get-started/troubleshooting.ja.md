@@ -101,10 +101,9 @@ depguard ルールを持つのもこちらです。エディタが静かなこ�
 
 ### ローカルのゲートが動かなくなったように見える
 
-失われたのではなく、繰り延べられています。ローカルで何をどこまで走らせるかは開いている worktree の数
-から決まり、閾値を超えると重いゲートは CI へ委ねられ、そこで同一に再実行されます。`make load-status` が
-解決された帯域と各ツールへ渡る内容を表示します。帯域そのものの説明は
-[.makefiles/README.ja.md](../../.makefiles/README.ja.md)。
+意図した動作です。git フックが持つのは、push の後では直すのが手遅れになる検査だけで、残りはプルリクエストの
+CI が走らせます（[ADR-0089（local-hooks-irreversible-only）](../adr/0089-local-hooks-irreversible-only.ja.md)）。
+手で走らせるときは `make` ターゲットを呼んでください。CPU をどれだけ使うかは `make load-status` が表示します。
 
 ### ブランチを切り替えたあとに `vendor/` の不整合が出る
 

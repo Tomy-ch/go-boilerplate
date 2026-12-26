@@ -12,7 +12,7 @@
 
 # -----ホストで実行するコマンド群-----
 closed-loop-report:
-	@scripts/node_modules/.bin/tsx scripts/closed-loop
+	@go run ./scripts/agent/closed-loop report
 
 closed-loop-send:
 	@.agents/closed-loop/send.sh

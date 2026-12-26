@@ -1,6 +1,6 @@
 #!/usr/bin/env -S tsx
 // Mermaid のコードフェンス（```mermaid）を実際の mermaid パーサで構文検証する lint スクリプト
-//（塞いでいる穴は scripts/README.md の mermaid-lint の行）。
+//（塞いでいる穴は scripts/lint/README.md の mermaid-lint の行）。
 //
 // mermaid.parse は DOMPurify サニタイズで DOM を要求するため、mermaid のロードには DOM 環境が要る。
 // 1 つでも壊れた図があれば非 0 で終了する。
