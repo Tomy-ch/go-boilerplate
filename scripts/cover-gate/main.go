@@ -28,7 +28,7 @@ import (
 )
 
 // defaultThreshold は、総カバレッジの下限の既定値（docs/rules.md の 90% フロア）。
-// 実際の値は make 側（COVERAGE_THRESHOLD）が -threshold で渡す。
+// 実際の値は呼び出し側の make が -threshold で渡す。
 const defaultThreshold = 90
 
 var (

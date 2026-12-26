@@ -186,8 +186,7 @@ jobs:
           echo "exit_code=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
           exit 0
 
-      # Its own profile and threshold, apart from the shipped code's gate below.
-      # Why: .makefiles/README.md, make cover-scripts.
+      # Why this gate is apart from the shipped code's below: .makefiles/README.md, make cover-scripts.
       - name: Scripts coverage gate
         id: scripts-cover
         shell: bash
@@ -248,16 +247,16 @@ jobs:
           echo "exit_code=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
           exit 0
 
-      # always() rather than the implicit `success() &&`: the DB setup steps sit between the two
-      # test runs, so an earlier step failing outright is an ordinary path here, not only a
-      # cut-off. Skipping would answer it with the action's cut-off notice, which names no cause
-      # and would drop the scripts-test result that had already been captured.
+      # always() rather than the implicit `success() &&`: the DB setup steps sit between the
+      # scripts runs and the shipped code's run, so an earlier step failing outright is an ordinary
+      # path here, not only a cut-off. Skipping would answer it with the action's cut-off notice,
+      # which names no cause and would drop the scripts results already captured.
       - name: Build PR comment body
         id: comment
         if: always() && github.event_name == 'pull_request'
         shell: bash
-        # Read as variables rather than interpolated: these five values look safe today, but that is
-        # a property of their producers, not of this step. README.md § Notes.
+        # Read as variables rather than interpolated: these values look safe today, but that is a
+        # property of their producers, not of this step. README.md § Notes.
         env:
           SCRIPTS_CODE: ${{ steps.scripts-test.outputs.exit_code }}
           SCRIPTS_COVER_CODE: ${{ steps.scripts-cover.outputs.exit_code }}
@@ -274,10 +273,11 @@ jobs:
           cover_code="${COVER_CODE-}"
           gate_code="${GATE_CODE-}"
 
-          # The four steps above no longer fail the job themselves and every other step that can
-          # sits before this one, so `success` here means nothing else went wrong — octocov, the
-          # database setup, a `mise install`. Reading it keeps the verdict from claiming a pass on
-          # a job that is already red, without enumerating steps whose only report is having failed.
+          # The test and gate steps above record their exit code instead of failing the job, and
+          # every other step that can fail sits before this one, so `success` here means nothing
+          # else went wrong — octocov, the database setup, a `mise install`. Reading it keeps the
+          # verdict from claiming a pass on a job that is already red, without enumerating steps
+          # whose only report is having failed.
           job_status="${JOB_STATUS-}"
 
           # Derived from the clean signal, so a step that never ran leaves an empty value that is
@@ -317,10 +317,10 @@ jobs:
           fi
           echo "" >> "$out"
 
-          # Two sections share the action's 45000 character default, which it applies before
-          # building the fence on the details-summary path, so a trim here cannot leave the block
-          # unclosed. The cap keeps one runaway section from crowding the other out.
-          section_limit=18000
+          # The sections share the action's 45000 character default, which it applies before
+          # building the fence on the details-summary path, so a trim there cannot leave the block
+          # unclosed. The cap keeps every section inside that budget, so none crowds another out.
+          section_limit=11000
 
           write_section() {
             local label="$1" src="$2" code="$3"

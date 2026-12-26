@@ -160,7 +160,7 @@ PR 会話のコメントとインラインレビューのスレッドは別々�
 |ワークフロー|ファイル|説明|
 |---|---|---|
 |Go Lint|`go-lint.yaml`|golangci-lint による Go コードの静的解析|
-|Go Test|`go-test.yaml`|Go テスト実行とカバレッジレポート、およびカバレッジゲート対象外の `scripts/` ツールテスト|
+|Go Test|`go-test.yaml`|Go テスト実行とカバレッジレポート、および専用のカバレッジゲートを持つ `scripts/` ツールテスト|
 |Module Tidy Check|`tidy-check.yaml`|go.mod / go.sum の整合性検証|
 |SQL Lint|`sql-lint.yaml`|sqlfluff による migration / DML / seed SQL の検証|
 |Actions Lint|`actions-lint.yaml`|actionlint によるワークフロー定義の検証、composite action の `run:` スクリプトの shellcheck 検査、PR コメント本文への secret 混入・固定長フェンスの検査、ジョブ打ち切り時の振る舞いの検査、宣言した pull request の起動条件との照合（[pull request の起動条件](#pull-request-の起動条件)を参照）|

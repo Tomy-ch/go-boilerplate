@@ -184,7 +184,7 @@ All three rules live in one check rather than three, because they are not three 
 |Workflow|File|Description|
 |---|---|---|
 |Go Lint|`go-lint.yaml`|Run golangci-lint on Go code|
-|Go Test|`go-test.yaml`|Run Go tests with coverage reporting, plus the `scripts/` tool tests outside the coverage gate|
+|Go Test|`go-test.yaml`|Run Go tests with coverage reporting, plus the `scripts/` tool tests under their own coverage gate|
 |Module Tidy Check|`tidy-check.yaml`|Verify go.mod / go.sum are tidied|
 |SQL Lint|`sql-lint.yaml`|Run sqlfluff on migration / DML / seed SQL files|
 |Actions Lint|`actions-lint.yaml`|Run actionlint on workflow definitions, shellcheck the `run:` scripts of composite actions, and run the Node checks for PR comments, job cut-off behavior, the setup-mise pin, and the declared pull request triggers (see [Pull Request Triggers](#pull-request-triggers))|

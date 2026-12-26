@@ -22,7 +22,7 @@ GO_TEST_EXCLUDE := /(gen|cmd|mock|apperror|scripts|node_modules)(/|$$)
 # （internal / pkg）で、GO_TEST_EXCLUDE が scripts を母数から外している。
 COVERAGE_THRESHOLD := 90
 
-# scripts/ 配下の開発ツールの下限。本体とは別の数値を別のプロファイルに対して張る。
+# scripts/ 配下の開発ツールの下限（計測は cover-scripts）。
 SCRIPTS_COVERAGE_THRESHOLD := 95
 
 # DB を使うテストはテスト用 DB の seed を fixture として読む。その seed の issuer はスロットのポートに
@@ -94,13 +94,12 @@ cover-gate:
 # scripts 配下の計測は本体とはプロファイルを分ける。合流させると片方の劣化がもう片方の
 # 合否を動かし、片方の余裕がもう片方の下限割れを隠す。
 #
-# go test の出力は捨てないこと。-coverprofile はファイルへ書くため、標準出力に残るのは
-# サマリ行と、失敗したときのテスト名・差分だけで、後者はこのターゲットが落ちた理由を示す
-# 唯一の手掛かりになる。
+# go test の出力は捨てないこと。-coverprofile はファイルへ書くため、テストが失敗したときの
+# テスト名と差分は標準出力にしか残らない。
 cover-scripts:
-	@$(LOAD_BAND); $$GOBP_NICE go test ./scripts/... -coverprofile=coverage-scripts.out -covermode=atomic -count=1 $$GO_TEST_P_FLAG
-	@go run ./scripts/cover-gate -profile coverage-scripts.out -threshold $(SCRIPTS_COVERAGE_THRESHOLD); \
-	status=$$?; rm -f coverage-scripts.out; exit $$status
+	@trap 'rm -f coverage-scripts.out' EXIT; $(LOAD_BAND); \
+	$$GOBP_NICE go test ./scripts/... -coverprofile=coverage-scripts.out -covermode=atomic -count=1 $$GO_TEST_P_FLAG && \
+	go run ./scripts/cover-gate -profile coverage-scripts.out -threshold $(SCRIPTS_COVERAGE_THRESHOLD)
 
 # go test のログから、成功しか報告していない行を落とす。何を落とすか・なぜ捨てて安全かは
 # .makefiles/README.md の go-test-fails 行が所管する。ここに残すのは各段の前提だけ。
