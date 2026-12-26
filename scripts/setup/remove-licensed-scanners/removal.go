@@ -81,8 +81,7 @@ func applyAll(content string, declared []edits) (string, error) {
 	return content, nil
 }
 
-// isPinReferenced は、key の `owner/repo` を contents のどれかが使っているかを返す。
-// `uses:` はサブパスを付けて書けるので、版を外して探す。
+// isPinReferenced は、key の `owner/repo` を contents のどれかが使っているかを返す。サブパスを付けた参照も含む。
 func isPinReferenced(key string, contents []string) bool {
 	repo, _, _ := strings.CutLast(key, "@")
 
@@ -113,7 +112,7 @@ func removeExact(content, needle, file, kind string) (string, error) {
 }
 
 // removeSection は、見出し declared から、同じか上の段の次の見出しの手前までを取り除く。
-// 見出しの手前の空行は残す。前の段落との区切りなので、続く 2 節を取り除いても区切りが無くならない。
+// 見出しの手前の空行は残す。
 func removeSection(content, declared, file string) (string, error) {
 	level := headingLevel(declared)
 	if level == 0 {

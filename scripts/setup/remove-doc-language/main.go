@@ -78,7 +78,6 @@ func (f folder) fold(ctx context.Context, choice language) error {
 		}
 	}
 
-	// 基準値が壊れていれば、書き換えを始める前に止まる。
 	hasBaseline, err := f.hasBaseline()
 	if err != nil {
 		return err
@@ -167,7 +166,7 @@ func (f folder) load(ctx context.Context) (contents, error) {
 	return source, nil
 }
 
-// apply は、operations を順に行い、変わるパスを返す。
+// apply は、operations を順に行い、変わるパスを返す。dry-run では、パスだけを返す。
 func (f folder) apply(operations []operation) ([]string, error) {
 	var touched []string
 
@@ -226,7 +225,6 @@ func (f folder) removeItself(hasBaseline bool) ([]string, error) {
 		return changed, nil
 	}
 
-	// 基準値は、このツールを消した後に数え直す。先に数えると、このツールのテストが持つ印まで入る。
 	baseline, err := markerbaseline.Scan(f.root)
 	if err != nil {
 		return nil, err

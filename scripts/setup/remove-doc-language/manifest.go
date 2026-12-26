@@ -13,7 +13,7 @@ const (
 // language は、残す言語の選択。
 type language string
 
-// replacement は、行を残したまま、file の from をすべて to に差し替える宣言。
+// replacement は、file の from をすべて to に差し替える宣言。
 type replacement struct {
 	file string
 	// mode は、宣言が効く言語。日本語を残すと、同じパスの中身が日本語に変わるので、宣言も言語ごとに要ることがある。

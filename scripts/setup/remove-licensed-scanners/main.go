@@ -104,7 +104,7 @@ func (r *remover) removeAll(ctx context.Context, targets []scanner) error {
 	return nil
 }
 
-// remove は、target を撤去してコミットし、撤去したかを返す。撤去済みなら何もしない。
+// remove は、target を撤去してコミットし、撤去の対象だったかを返す。撤去済みなら何もせず、false を返す。
 func (r *remover) remove(ctx context.Context, target scanner) (bool, error) {
 	r.out.Printf("\n▶ %s", target.label)
 
@@ -271,7 +271,7 @@ func (r *remover) survivingContents() ([]string, error) {
 	return contents, nil
 }
 
-// removeDocs は、removed の記述を文書から取り除き、まとめて 1 つのコミットにする。
+// removeDocs は、removed の記述を文書から取り除き、全部を 1 度の commit に渡す。
 func (r *remover) removeDocs(ctx context.Context, removed []scanner) error {
 	r.out.Print("\n▶ ドキュメント")
 
@@ -307,7 +307,7 @@ func (r *remover) removeDocs(ctx context.Context, removed []scanner) error {
 	return r.commit(ctx, changed, docsCommitSubject)
 }
 
-// commit は、touched を出力してコミットする。dry-run では、コミットの題だけを出す。
+// commit は、touched を出力してコミットする。dry-run では、コミットする代わりに題を出す。
 func (r *remover) commit(ctx context.Context, touched []string, subject string) error {
 	for _, file := range touched {
 		r.out.Printf("  - %s", file)

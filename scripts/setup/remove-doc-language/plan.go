@@ -160,8 +160,7 @@ func planFold(mode language, source contents, rules foldRules) (foldPlan, error)
 	return foldPlan{
 		operations: operations,
 		unresolved: slices.DeleteFunc(unresolved, func(found prose) bool { return slices.Contains(rules.allowed, space.Trim(found.text)) }),
-		// 別の言語だけに効く宣言も、本文が動いたら直す必要があるので、全部を確かめる。
-		stale: source.stale(rules.replacements),
+		stale:      source.stale(rules.replacements),
 	}, nil
 }
 

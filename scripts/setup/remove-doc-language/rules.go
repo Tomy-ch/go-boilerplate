@@ -36,7 +36,6 @@ var excludedPrefixes = []string{
 }
 
 // labelPhrases は、参照を外した跡に残ってよい言語の名前。長い順に並べる。
-// `English` を先に外すと、`English canonical` の `canonical` だけが残る。
 var labelPhrases = []string{
 	"English canonical",
 	"English",
@@ -118,7 +117,6 @@ func (r redactor) redact(content string) (string, []prose) {
 			unresolved = append(unresolved, prose{file: r.file, line: i + 1, text: line})
 		}
 
-		// 落とした行の前後の空行が続かないように、片方だけを残す。
 		if justCut && isBlank(line) && (len(kept) == 0 || isBlank(kept[len(kept)-1])) {
 			continue
 		}
@@ -301,7 +299,6 @@ func isQuote(line string) bool {
 }
 
 // transplantFrontmatter は、正本のフロントマターを対訳の先頭へ移す。対訳が既に持っていれば、対訳のものを残す。
-// 移さないと、スキルの対訳を正本の名前にしたときに、スキルとして読み込まれなくなる。
 func transplantFrontmatter(canonical, translation string) string {
 	block := frontmatterOf(canonical)
 	if block == "" || frontmatterOf(translation) != "" {
