@@ -3,7 +3,6 @@ package main
 import (
 	"fmt"
 	"regexp"
-	"strings"
 
 	"go-boilerplate/scripts/lib/lintreport"
 	"go-boilerplate/scripts/lib/workflow"
@@ -12,6 +11,9 @@ import (
 // cutOffHeading は、投稿のアクションが打ち切りのコメントを見分ける文字列。正本はアクションの側
 // （.github/actions/upsert-pr-comment/action.yaml）で、違う文字列の見出しは、後で成功しても消されない。
 const cutOffHeading = "CUT OFF (no result produced)"
+
+// cutOffTitleRe は、`## ` で始まり cutOffHeading を含む、1 つの文字列に当たる。
+var cutOffTitleRe = regexp.MustCompile("(?:^|['\"])## [^'\"\n]*" + regexp.QuoteMeta(cutOffHeading))
 
 // GitHub Actions の関数名は大文字と小文字を区別しない。failure() は、打ち切られたとき false なので含めない。
 var reachesCutOffRe = regexp.MustCompile(
@@ -55,7 +57,6 @@ func scanWorkflow(file workflow.File) scan {
 	return result
 }
 
-// checkCommentStep は、コメントを投稿するステップ 1 つの `if:` と `title:` を調べる。
 func checkCommentStep(file, jobID string, step workflow.Step) []lintreport.Finding {
 	var findings []lintreport.Finding
 	add := func(line int, problem string) {
@@ -89,5 +90,5 @@ func reachesCutOff(condition string) bool {
 }
 
 func hasCutOffHeading(title string) bool {
-	return strings.Contains(title, cutOffHeading)
+	return cutOffTitleRe.MatchString(title)
 }

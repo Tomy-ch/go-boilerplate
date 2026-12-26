@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -26,7 +27,7 @@ type filter struct {
 	line int
 }
 
-// trigger は `pull_request` の起動条件。line は、types があればその行、無ければ `pull_request` の行。
+// trigger は `pull_request` の起動条件。line は `types`、`pull_request`、`on` のうち、行の分かる最も内側のもの。
 type trigger struct {
 	filters []filter
 	types   []string
@@ -40,29 +41,37 @@ func checkRequiredChecks(contexts []string, files []workflow.File) []lintreport.
 
 	for _, file := range files {
 		for _, job := range file.Jobs {
-			context, fixed := contextOf(job)
-			if !slices.Contains(contexts, context) {
+			name, fixed := reportedName(job)
+			// pull_request で起動しない workflow は、ほかから呼ばれるか、手で動かすもの。決まらない名前まで
+			// 疑うと、必須の検査と関わりのない job を拒んでしまう。
+			if _, onPullRequest := pullRequestTrigger(file); !fixed && !onPullRequest {
 				continue
 			}
-			reported[context]++
-			if !fixed {
-				findings = append(findings, lintreport.Finding{
-					File: file.Path,
-					Line: job.Line,
-					Message: fmt.Sprintf("required context `%s` の job が報告する名前を決められません"+
-						"（name: の式、matrix、再利用 workflow の呼び出しは、報告する名前を変えます）", context),
-				})
+			for _, context := range contexts {
+				if !name.MatchString(context) {
+					continue
+				}
+				reported[context]++
+				findings = append(findings, checkTrigger(context, file)...)
+				if !fixed {
+					findings = append(findings, lintreport.Finding{
+						File: file.Path,
+						Line: job.Line,
+						Message: fmt.Sprintf("required context `%s` と同じ名前で報告しうる job です（name: を、"+
+							"式・matrix・再利用 workflow に左右されない別の名前にしてください）", context),
+					})
+				}
 			}
-			findings = append(findings, checkTrigger(context, file)...)
 		}
 	}
 
 	for _, context := range contexts {
 		if count := reported[context]; count != 1 {
 			findings = append(findings, lintreport.Finding{
-				File:    rulesetFile,
-				Line:    1,
-				Message: fmt.Sprintf("required context `%s` を報告する job は 1 件必要です（実際: %d。job に name: があれば、id でなくその名前を報告します）", context, count),
+				File: rulesetFile,
+				Line: 1,
+				Message: fmt.Sprintf("required context `%s` を報告する job は 1 件必要です"+
+					"（実際: %d。name: のある job は、id でなくその名前で報告します）", context, count),
 			})
 		}
 	}
@@ -70,15 +79,22 @@ func checkRequiredChecks(contexts []string, files []workflow.File) []lintreport.
 	return findings
 }
 
-// contextOf は、job が検査の結果を報告する名前を返す。`name:` があればその値、無ければ id。
-// 実行するまで名前が決まらない書き方なら、id と false を返す。
-func contextOf(job workflow.Job) (string, bool) {
-	name := job.Field("name").Text()
-	if strings.Contains(name, "${{") || job.Field("strategy").Field("matrix").Exists() || job.Field("uses").Exists() {
-		return job.ID, false
+// reportedName は、job が検査の結果を報告する名前に当たる正規表現を返す。`name:` があればその値、無ければ id。
+// 実行するまで決まらない部分（式、matrix の値、再利用 workflow の中の job）は何にでも当たるものとし、false も返す。
+func reportedName(job workflow.Job) (*regexp.Regexp, bool) {
+	name := cmp.Or(job.Field("name").Text(), job.ID)
+	pattern, fixed := regexp.QuoteMeta(name), true
+	if start, end := strings.Index(name, "${{"), strings.LastIndex(name, "}}"); start != -1 && start < end {
+		pattern, fixed = regexp.QuoteMeta(name[:start])+".*"+regexp.QuoteMeta(name[end+len("}}"):]), false
+	}
+	if job.Field("strategy").Field("matrix").Exists() {
+		pattern, fixed = pattern+`(?: \(.*\))?`, false
+	}
+	if job.Field("uses").Exists() {
+		pattern, fixed = pattern+" / .*", false
 	}
 
-	return cmp.Or(name, job.ID), true
+	return regexp.MustCompile("(?s)^" + pattern + "$"), fixed
 }
 
 // checkTrigger は、必須の検査を報告する workflow が、PR の作成、更新、再開、base の変更のすべてで起動し、

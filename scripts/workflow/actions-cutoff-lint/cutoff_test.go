@@ -326,6 +326,24 @@ func Test_hasCutOffHeading(t *testing.T) {
 
 			assert.False(t, hasCutOffHeading("${{ steps.x.outputs.title || '## X: CUT OFF' }}"))
 		})
+
+		t.Run("式を使わずに書いた見出しも通す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, hasCutOffHeading("## X: CUT OFF (no result produced)"))
+		})
+
+		t.Run("## で始まらない文言は、アクションが見出しと見なさないので認めない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, hasCutOffHeading("CUT OFF (no result produced)"))
+		})
+
+		t.Run("別の文字列の ## を、打ち切りの見出しのものと見なさない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, hasCutOffHeading("${{ x && '## ok' || 'CUT OFF (no result produced)' }}"))
+		})
 	})
 }
 

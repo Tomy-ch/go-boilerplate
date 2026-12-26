@@ -66,7 +66,7 @@ func scanWorkflow(file workflow.File) scan {
 	return result
 }
 
-// findSecrets は、node の中の、許していない secret の参照ごとに違反を 1 件作る。message は、参照の呼び方から文を組む。
+// findSecrets は、node の中の、許していない secret の参照ごとに違反を 1 件作る。
 func findSecrets(file workflow.File, node workflow.Node, message func(secret string) string) []lintreport.Finding {
 	var findings []lintreport.Finding
 	for _, value := range node.Scalars() {
@@ -107,7 +107,6 @@ func secretReferences(text string) []reference {
 	return references
 }
 
-// secretName は、`secrets` の直後に続く rest から secret の名前を読む。名前が無ければ空文字列。
 func secretName(rest string) string {
 	for _, re := range secretNameRes {
 		if m := re.FindStringSubmatch(rest); m != nil {

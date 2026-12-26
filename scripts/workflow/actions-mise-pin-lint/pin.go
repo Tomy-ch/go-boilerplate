@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -19,7 +18,7 @@ const (
 	digestEnv  = "MISE_SHA256"
 )
 
-// cacheActionRe は、キャッシュを出し入れする公式のアクション（actions/cache と、その restore と save）に当たる。
+// cacheActionRe は、actions/cache と、その restore や save に当たる。
 var cacheActionRe = regexp.MustCompile(`^actions/cache(?:/[a-z]+)?@`)
 
 var errNoInstall = xerrors.New("mise を取得するステップ（env に " + versionEnv + " か " + digestEnv + " を持つもの）がありません" +
@@ -59,15 +58,11 @@ func readPin(steps []workflow.Step) (misePin, error) {
 	return pin, nil
 }
 
-// cachesBinary は、キャッシュの paths（1 行に 1 つ）が mise の実行ファイルを含むかを返す。
-// 実行ファイルの場所は binary のほかの式でも書けるので、ファイル名が mise のパスも含むものとする。
+// cachesBinary は、キャッシュの paths（1 行に 1 つ）に、実行ファイルの場所 binary と同じ書き方の行があるかを返す。
 func cachesBinary(paths, binary string) bool {
-	return slices.ContainsFunc(strings.Fields(paths), func(name string) bool {
-		return path.Base(name) == "mise"
-	}) || binary != "" && slices.Contains(strings.Split(strings.TrimSpace(paths), "\n"), binary)
+	return binary != "" && slices.Contains(strings.Split(paths, "\n"), binary)
 }
 
-// findViolations は、読み取れない値を先に報告する。すべて読めたときだけ、キーとの一致を調べる。
 func findViolations(pin misePin) []string {
 	var violations []string
 	if pin.version == "" {
@@ -77,7 +72,7 @@ func findViolations(pin misePin) []string {
 		violations = append(violations, "MISE_SHA256 を読み取れません")
 	}
 	if len(pin.cacheKeys) == 0 || slices.Contains(pin.cacheKeys, "") {
-		violations = append(violations, "キャッシュの key を読み取れません（取得のステップの BINARY か、mise という名前のファイルを path に持つキャッシュを探します）")
+		violations = append(violations, "キャッシュの key を読み取れません（取得のステップの BINARY と同じ書き方の path を持つ actions/cache に、key を書いてください）")
 	}
 	if len(violations) > 0 {
 		return violations

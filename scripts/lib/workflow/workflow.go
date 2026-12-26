@@ -20,8 +20,7 @@ const (
 	Dir = ".github/workflows"
 	// CommentAction は、PR コメントを投稿するローカルアクションの `uses:` の値。
 	CommentAction = "./.github/actions/upsert-pr-comment"
-	// Space は、正規表現の文字クラスの中に書く空白の集合。
-	// Go の `\s` は ASCII の空白しか含まないので、全角の空白や NBSP を足している。
+	// Space は、正規表現の文字クラスの中に書く空白の集合。全角の空白や NBSP も含む。
 	Space = `\s\v\x{00A0}\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}\x{FEFF}`
 )
 
@@ -97,7 +96,6 @@ func Load(root string) ([]File, error) {
 	return files, nil
 }
 
-// listNames は workflow の置き場にある名前を返す。置き場が無ければ空を返す。
 func listNames(root string) ([]string, error) {
 	dir, err := os.OpenInRoot(root, filepath.FromSlash(Dir))
 	if xerrors.Is(err, fs.ErrNotExist) {
@@ -194,7 +192,6 @@ func readJobs(root Node) ([]Job, error) {
 	return jobs, nil
 }
 
-// readSteps は owner の `steps:` を読む。`steps:` が無ければ空を返す。
 func readSteps(owner Node) ([]Step, error) {
 	list := owner.Field("steps")
 	if list.yaml == nil {

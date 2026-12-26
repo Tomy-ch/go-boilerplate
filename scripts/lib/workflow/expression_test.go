@@ -16,7 +16,7 @@ func Test_ExpressionCode(t *testing.T) {
 		t.Run("式の外を、同じ長さの空白にする", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, "      a     ", ExpressionCode("x ${{a}} y"))
+			assert.Equal(t, "     a    ", ExpressionCode("x ${{a}} y"))
 		})
 
 		t.Run("式の中の文字列を空白にする", func(t *testing.T) {

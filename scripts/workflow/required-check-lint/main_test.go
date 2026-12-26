@@ -74,7 +74,8 @@ func Test_run(t *testing.T) {
 			assert.Empty(t, stdout.String())
 			assert.Equal(t, "✘ required-check-lint: 1 件の不整合\n\n"+
 				"  .github/settings/branch-protection.json\n"+
-				"    :1  required context `scan` を報告する job は 1 件必要です（実際: 0）\n", stderr.String())
+				"    :1  required context `scan` を報告する job は 1 件必要です"+
+				"（実際: 0。name: のある job は、id でなくその名前で報告します）\n", stderr.String())
 		})
 
 		t.Run("ruleset を読めなければ失敗する", func(t *testing.T) {

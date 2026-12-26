@@ -14,7 +14,7 @@ const (
 	version = "2026.7.12"
 	digest  = "dad54e0b843908324282b8673f9c0ebc3a4da0c49ad2da309a49bfbc918ba180"
 	goodKey = "mise-${{ runner.os }}-${{ runner.arch }}-2026.7.12-dad54e0b"
-	noKey   = "キャッシュの key を読み取れません（取得のステップの BINARY か、mise という名前のファイルを path に持つキャッシュを探します）"
+	noKey   = "キャッシュの key を読み取れません（取得のステップの BINARY と同じ書き方の path を持つ actions/cache に、key を書いてください）"
 )
 
 // action は、mise の実行ファイルを cacheKey で出し入れし、取得する setup-mise の定義を返す。
@@ -145,10 +145,10 @@ func Test_cachesBinary(t *testing.T) {
 			assert.True(t, cachesBinary("~/x\n${{ steps.p.outputs.binary }}\n", "${{ steps.p.outputs.binary }}"))
 		})
 
-		t.Run("別の式で書いた、mise という名前のファイルも含む", func(t *testing.T) {
+		t.Run("mise という名前でも、場所の書き方が違えば含まない", func(t *testing.T) {
 			t.Parallel()
 
-			assert.True(t, cachesBinary("${{ steps.p.outputs.bin }}/mise", "${{ steps.p.outputs.binary }}"))
+			assert.False(t, cachesBinary("~/.cache/mise", "${{ steps.p.outputs.binary }}"))
 		})
 
 		t.Run("ほかのファイルなら含まない", func(t *testing.T) {

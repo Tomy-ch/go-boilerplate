@@ -102,7 +102,7 @@ func Test_run(t *testing.T) {
 
 			require.ErrorIs(t, err, lintreport.ErrViolation)
 			assert.Empty(t, stdout.String())
-			assert.Equal(t, "✗ .github/workflows/a.yaml:8: 固定長のフェンスを出力しています。本文がこのフェンスを閉じられます: echo '```'\n"+
+			assert.Equal(t, "✗ .github/workflows/a.yaml:8: 固定長のフェンスが書かれています。本文がこのフェンスを閉じられるので、長さを fence_for で決めてください: echo '```'\n"+
 				"✗ .github/workflows/b.yaml: fence_for の実装が .github/workflows/a.yaml と一致しません。"+
 				"フェンス長の計算は全複製で同一である必要があります\n\n"+
 				"✗ pr-comment-fence-lint: 2 件の違反があります\n", stderr.String())

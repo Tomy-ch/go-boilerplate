@@ -112,6 +112,14 @@ func Test_parseDocument(t *testing.T) {
 
 			require.ErrorContains(t, err, "contains itself")
 		})
+
+		t.Run("自分自身を含む別名と << が両方あれば、展開する前に << を拒む", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := parseDocument("a: {b: 1, <<: {b: &l [*l]}}\n")
+
+			require.ErrorIs(t, err, errMergeKey)
+		})
 	})
 }
 
@@ -394,6 +402,12 @@ func Test_Node_LineOf(t *testing.T) {
 			t.Parallel()
 
 			assert.Equal(t, 2, lineOf(t, 0, "hit: &hit x", "  hit"))
+		})
+
+		t.Run("別名の名前の後ろのコメントにある語を数えない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, 2, lineOf(t, 0, "hit: &x # hit", "  hit"))
 		})
 	})
 }

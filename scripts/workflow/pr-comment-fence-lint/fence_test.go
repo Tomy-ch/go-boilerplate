@@ -37,7 +37,6 @@ func step(t *testing.T, lines ...string) workflow.Step {
 	return parse(t, "w.yaml", source([]string{"          x"}, lines...)).Jobs[0].Steps[1]
 }
 
-// lines は、texts を 1 行目から並べたシェルの行にして返す。
 func lines(texts ...string) []workflow.TextLine {
 	result := make([]workflow.TextLine, 0, len(texts))
 	for i, text := range texts {
@@ -81,7 +80,7 @@ func Test_scanWorkflow(t *testing.T) {
 			got := scanWorkflow(parse(t, "w.yaml", source([]string{"          echo '```'"})), nil)
 
 			assert.Equal(t, []string{
-				"w.yaml:5: 固定長のフェンスを出力しています。本文がこのフェンスを閉じられます: echo '```'",
+				"w.yaml:5: 固定長のフェンスが書かれています。本文がこのフェンスを閉じられるので、長さを fence_for で決めてください: echo '```'",
 			}, got)
 		})
 
@@ -120,7 +119,7 @@ func Test_scanWorkflow(t *testing.T) {
 			got := scanWorkflow(file, nil)
 
 			require.Len(t, got, 1)
-			assert.Contains(t, got[0], "a.yaml:4: 固定長のフェンスを出力しています")
+			assert.Contains(t, got[0], "a.yaml:4: 固定長のフェンスが書かれています")
 		})
 
 		t.Run("名前の後ろに uses: を書いた素通し呼び出しのファイルも、span を検査する", func(t *testing.T) {
@@ -178,19 +177,12 @@ func Test_extractFenceFors(t *testing.T) {
 		t.Run("fence_for を呼ぶだけの行や、名前の続く関数を宣言と見なさない", func(t *testing.T) {
 			t.Parallel()
 
-			got, err := extractFenceFors(lines("  fence=\"$(fence_for \"$body\")\"", "  fence_for \"$body\"", "  fence_format() {", "  }", "function fence_format() {", "}"))
+			got, err := extractFenceFors(
+				lines("  fence=\"$(fence_for \"$body\")\"", "  fence_for \"$body\"", "  fence_format() {", "  }", "function fence_format() {", "}"),
+			)
 
 			require.NoError(t, err)
 			assert.Empty(t, got)
-		})
-
-		t.Run("中の } の後ろまで本体として読む", func(t *testing.T) {
-			t.Parallel()
-
-			got, err := extractFenceFors(lines("fence_for() {", "{", "a", "}", "b", "}"))
-
-			require.NoError(t, err)
-			assert.Equal(t, []string{"fence_for() {\n{\na\n}\nb\n}"}, got)
 		})
 	})
 
@@ -221,6 +213,15 @@ func Test_extractFenceFors(t *testing.T) {
 
 			require.ErrorIs(t, err, errFenceFor)
 		})
+
+		t.Run("中に行をまたぐ { } があれば、途中までを突き合わせずに失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := extractFenceFors(lines("fence_for() {", "{ # inner", "a", "}", "b", "}"))
+
+			require.ErrorIs(t, err, errFenceFor)
+			require.ErrorContains(t, err, "1 行目")
+		})
 	})
 }
 
@@ -230,25 +231,25 @@ func Test_functionBody(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("対になる } の手前までを、字下げを除いて返す", func(t *testing.T) {
+		t.Run("} だけの行の手前までを、前後の空白を除いて返す", func(t *testing.T) {
 			t.Parallel()
 
-			got, closed := functionBody(lines("  a", "}", "b"))
+			got, closed := functionBody(lines("  a", "  b='{ x }'", "}", "c"))
 
 			assert.True(t, closed)
-			assert.Equal(t, []string{"a"}, got)
+			assert.Equal(t, []string{"a", "b='{ x }'"}, got)
 		})
 
-		t.Run("中にある { と } の組では終わらない", func(t *testing.T) {
+		t.Run("行をまたぐ { } があれば、途中までを本体として返さない", func(t *testing.T) {
 			t.Parallel()
 
-			got, closed := functionBody(lines("if x; then {", "a", "}; fi", "b", "}"))
+			got, closed := functionBody(lines("{ # inner", "a", "}", "b", "}"))
 
-			assert.True(t, closed)
-			assert.Equal(t, []string{"if x; then {", "a", "}; fi", "b"}, got)
+			assert.False(t, closed)
+			assert.Nil(t, got)
 		})
 
-		t.Run("対になる } の後ろに続きがあれば、閉じたと見なさない", func(t *testing.T) {
+		t.Run("閉じの } の後ろに続きがあれば、閉じたと見なさない", func(t *testing.T) {
 			t.Parallel()
 
 			_, closed := functionBody(lines("a", "} >&2"))
@@ -256,7 +257,7 @@ func Test_functionBody(t *testing.T) {
 			assert.False(t, closed)
 		})
 
-		t.Run("対になる } が無ければ、閉じたと見なさない", func(t *testing.T) {
+		t.Run("} が無ければ、閉じたと見なさない", func(t *testing.T) {
 			t.Parallel()
 
 			_, closed := functionBody(lines("a"))
@@ -340,7 +341,7 @@ func Test_findFixedFences(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("固定長のフェンスを出す echo 行を行番号付きで返す", func(t *testing.T) {
+		t.Run("フェンスを書いた行を、行番号付きで返す", func(t *testing.T) {
 			t.Parallel()
 
 			assert.Equal(t, []workflow.TextLine{{Number: 1, Text: "echo '```'"}}, findFixedFences(lines("          echo '```'")))
@@ -349,55 +350,43 @@ func Test_findFixedFences(t *testing.T) {
 		t.Run("バッククォート 2 個は、フェンスにならないので拾わない", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Empty(t, findFixedFences(lines("          echo '``'")))
+			assert.Empty(t, findFixedFences(lines("echo '``'")))
 		})
 
-		t.Run("言語指定付きのフェンスも拾う", func(t *testing.T) {
-			t.Parallel()
-
-			assert.Len(t, findFixedFences(lines("          echo \"```log\"")), 1)
-		})
-
-		t.Run("全角の空白に続くフェンスも拾う", func(t *testing.T) {
-			t.Parallel()
-
-			assert.Len(t, findFixedFences(lines("          echo 結果\u3000```")), 1)
-		})
-
-		t.Run("変数でフェンス長を組む行は対象外にする", func(t *testing.T) {
-			t.Parallel()
-
-			assert.Empty(t, findFixedFences(lines("          echo \"${fence}log\"", "          echo \"${x} ```\"")))
-		})
-
-		t.Run("出力しない行は見ない", func(t *testing.T) {
-			t.Parallel()
-
-			assert.Empty(t, findFixedFences(lines("          fence='```'")))
-		})
-
-		t.Run("フェンスを出さない echo 行を違反にしない", func(t *testing.T) {
-			t.Parallel()
-
-			assert.Empty(t, findFixedFences(lines("          echo 'md-lint に違反はありません'")))
-		})
-
-		t.Run("リダイレクトの前にあるフェンスも拾う", func(t *testing.T) {
+		t.Run("言語指定とリダイレクトの付いたフェンスも拾う", func(t *testing.T) {
 			t.Parallel()
 
 			assert.Len(t, findFixedFences(lines("echo '```text' >> \"$body\"")), 1)
 		})
 
-		t.Run("printf で出すフェンスも拾う", func(t *testing.T) {
+		t.Run("二重引用符の中で \\ を付けて書いたフェンスも拾う", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Len(t, findFixedFences(lines("printf '```\\n'")), 1)
+			assert.Len(t, findFixedFences(lines("echo \"\\`\\`\\`\"")), 1)
 		})
 
-		t.Run("同じ行のほかのコマンドの後ろにある echo も拾う", func(t *testing.T) {
+		t.Run("先に変数を使う行のフェンスも拾う", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Len(t, findFixedFences(lines("{ echo '```'; cat x; }")), 1)
+			assert.Len(t, findFixedFences(lines(": \"${x}\"; echo '```'")), 1)
+		})
+
+		t.Run("変数やヒアドキュメントに入れたフェンスも拾う", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Len(t, findFixedFences(lines("fence='```'", "cat <<EOF", "```", "EOF")), 2)
+		})
+
+		t.Run("シェルのコメントに書いたフェンスは拾わない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Empty(t, findFixedFences(lines("  # echo '```'")))
+		})
+
+		t.Run("長さを変数で決めたフェンスは拾わない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Empty(t, findFixedFences(lines("echo \"${fence}log\"")))
 		})
 	})
 }

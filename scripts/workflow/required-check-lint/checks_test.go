@@ -34,7 +34,6 @@ func triggers(t *testing.T, lines ...string) workflow.File {
 	return file(t, "scan.yaml", append(lines, "jobs:", "  scan:", "    steps: []")...)
 }
 
-// job は、lines の設定を持つ scan という job を返す。
 func job(t *testing.T, lines ...string) workflow.Job {
 	t.Helper()
 
@@ -231,7 +230,7 @@ func Test_checkRequiredChecks(t *testing.T) {
 
 			require.Len(t, got, 1)
 			assert.Equal(t, 5, got[0].Line)
-			assert.Contains(t, got[0].Message, "job が報告する名前を決められません")
+			assert.Contains(t, got[0].Message, "と同じ名前で報告しうる job です")
 		})
 
 		t.Run("必須の検査が複数あれば、2 件目の未報告も挙げる", func(t *testing.T) {
@@ -242,56 +241,94 @@ func Test_checkRequiredChecks(t *testing.T) {
 			require.Len(t, got, 1)
 			assert.Contains(t, got[0].Message, "required context `build` を報告する job は 1 件必要です（実際: 0。")
 		})
+
+		t.Run("id が必須の検査と同じでも、報告する名前が違う job は数えない", func(t *testing.T) {
+			t.Parallel()
+
+			other := file(t, "other.yaml", "on: push", "jobs:", "  scan:", "    name: Other ${{ matrix.os }}",
+				"    strategy: {matrix: {os: [a]}}", "    steps: []")
+
+			assert.Empty(t, checkRequiredChecks([]string{"scan"}, []workflow.File{scanFile(t, "scan.yaml"), other}))
+		})
+
+		t.Run("式で同じ名前を報告しうる別の job を挙げる", func(t *testing.T) {
+			t.Parallel()
+
+			other := file(t, "other.yaml", "on:", "  pull_request:", allTypes, "jobs:", "  other:", "    name: ${{ 'scan' }}", "    steps: []")
+
+			got := checkRequiredChecks([]string{"scan"}, []workflow.File{scanFile(t, "scan.yaml"), other})
+
+			require.Len(t, got, 2)
+			assert.Equal(t, ".github/workflows/other.yaml", got[0].File)
+			assert.Contains(t, got[0].Message, "と同じ名前で報告しうる job です")
+			assert.Contains(t, got[1].Message, "（実際: 2。")
+		})
+
+		t.Run("呼び出されるだけの workflow にある、名前の決まらない job は疑わない", func(t *testing.T) {
+			t.Parallel()
+
+			called := file(t, "called.yaml", "on: workflow_call", "jobs:", "  other:", "    name: ${{ inputs.name }}", "    steps: []")
+
+			assert.Empty(t, checkRequiredChecks([]string{"scan"}, []workflow.File{scanFile(t, "scan.yaml"), called}))
+		})
 	})
 }
 
-func Test_contextOf(t *testing.T) {
+func Test_reportedName(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("name: が無ければ id を返す", func(t *testing.T) {
+		t.Run("name: が無ければ id だけに当たる", func(t *testing.T) {
 			t.Parallel()
 
-			name, fixed := contextOf(scanFile(t, "a.yaml").Jobs[0])
+			name, fixed := reportedName(scanFile(t, "a.yaml").Jobs[0])
 
-			assert.Equal(t, "scan", name)
 			assert.True(t, fixed)
+			assert.True(t, name.MatchString("scan"))
+			assert.False(t, name.MatchString("scan2"))
 		})
 
-		t.Run("name: があれば、id でなくその値を返す", func(t *testing.T) {
+		t.Run("name: があれば、id でなくその値だけに当たる", func(t *testing.T) {
 			t.Parallel()
 
-			name, fixed := contextOf(job(t, "    name: Scan all"))
+			name, fixed := reportedName(job(t, "    name: Scan (all)"))
 
-			assert.Equal(t, "Scan all", name)
 			assert.True(t, fixed)
+			assert.True(t, name.MatchString("Scan (all)"))
+			assert.False(t, name.MatchString("scan"))
 		})
 
-		t.Run("name: が式なら、決められないことを返す", func(t *testing.T) {
+		t.Run("name: の式は何にでも当たり、その前後の文字は変わらない", func(t *testing.T) {
 			t.Parallel()
 
-			name, fixed := contextOf(job(t, "    name: ${{ github.ref }}"))
+			name, fixed := reportedName(job(t, "    name: a ${{ x }}-${{ y }} b"))
 
-			assert.Equal(t, "scan", name)
 			assert.False(t, fixed)
+			assert.True(t, name.MatchString("a 1-2 b"))
+			assert.False(t, name.MatchString("c 1-2 b"))
 		})
 
-		t.Run("matrix があれば、決められないことを返す", func(t *testing.T) {
+		t.Run("matrix があれば、値の付いた名前と付かない名前に当たる", func(t *testing.T) {
 			t.Parallel()
 
-			_, fixed := contextOf(job(t, "    strategy: {matrix: {os: [a, b]}}"))
+			name, fixed := reportedName(job(t, "    strategy: {matrix: {os: [a, b]}}"))
 
 			assert.False(t, fixed)
+			assert.True(t, name.MatchString("scan"))
+			assert.True(t, name.MatchString("scan (a)"))
+			assert.False(t, name.MatchString("scanner"))
 		})
 
-		t.Run("再利用 workflow の呼び出しなら、決められないことを返す", func(t *testing.T) {
+		t.Run("再利用 workflow の呼び出しは、中の job の名前が付いた形に当たる", func(t *testing.T) {
 			t.Parallel()
 
-			_, fixed := contextOf(job(t, "    uses: ./.github/workflows/x.yaml"))
+			name, fixed := reportedName(job(t, "    uses: ./.github/workflows/x.yaml"))
 
 			assert.False(t, fixed)
+			assert.True(t, name.MatchString("scan / build"))
+			assert.False(t, name.MatchString("scan"))
 		})
 	})
 }

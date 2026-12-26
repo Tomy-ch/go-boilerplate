@@ -20,8 +20,8 @@ var (
 	errMergeKey     = xerrors.New("GitHub Actions が解釈しない `<<` が使われています")
 	errDuplicateKey = xerrors.New("同じキーが 2 つ以上あります")
 
-	// propertiesRe は、値の前に書ける別名の名前（&name）と型（!tag）に当たる。
-	propertiesRe   = regexp.MustCompile(`^(?:[&!]\S*\s+)*`)
+	// propertiesRe は、値の前に書ける別名の名前（&name）と型（!tag）、その後ろのコメントに当たる。
+	propertiesRe   = regexp.MustCompile(`^(?:[&!]\S*\s+(?:#[^\n]*\s+)*)*`)
 	doubleQuotedRe = regexp.MustCompile(`(?s)^"(?:[^"\\]|\\.)*"`)
 )
 
@@ -37,7 +37,6 @@ type TextLine struct {
 	Text   string
 }
 
-// parseDocument は、YAML の文書を 1 つだけ持つ source を読む。
 func parseDocument(source string) (Node, error) {
 	decoder := yaml.NewDecoder(strings.NewReader(source))
 
@@ -68,7 +67,6 @@ func parseDocument(source string) (Node, error) {
 	return newNode(document.Content[0]), nil
 }
 
-// newNode は、別名を指す先へ置き換えて Node にする。
 func newNode(n *yaml.Node) Node {
 	if n.Kind == yaml.AliasNode {
 		n = n.Alias
@@ -136,7 +134,8 @@ func (n Node) Scalars() []Node {
 }
 
 // LineOf は、値の中で nth 番目（0 始まり）に word へ当たる箇所が、元のファイルの何行目かを返す。
-// lines は元のファイルの全行。元の綴りから場所を決められなければ、値が始まる行を返す。
+// nth は値の中にある数より小さくする。lines は元のファイルの全行。エスケープを含む値で、元の綴りから
+// 場所を決められなければ、値が始まる行を返す。
 func (n Node) LineOf(lines []string, word *regexp.Regexp, nth int) int {
 	start := n.yaml.Line
 	source := strings.Join(lines[start-1:], "\n")
@@ -165,7 +164,7 @@ func (n Node) LineOf(lines []string, word *regexp.Regexp, nth int) int {
 	return start + strings.Count(source[:from+matches[nth][0]], "\n")
 }
 
-// TextLines は、値を行に分け、それぞれの元のファイルでの行と一緒に返す。
+// TextLines は、値を行に分け、元のファイルでの行を付けて返す。
 // `|` で書いた値のほかは、折り返しやエスケープで行がずれるので、値が始まる行を付ける。
 func (n Node) TextLines() []TextLine {
 	if n.Text() == "" {
@@ -216,7 +215,7 @@ func (n Node) items() []Node {
 	return items
 }
 
-// checkKeys は、n の中のすべてのマップから、GitHub が解釈しない `<<` と、同じキーの繰り返しを探す。
+// checkKeys は、n の中のすべてのマップから、GitHub が解釈しない `<<` と、同じ名前のキーの繰り返しを探す。
 // 別名の指す先は書かれた場所で見るので、たどるのはキーだけでよい。
 func checkKeys(n *yaml.Node) error {
 	if n.Kind == yaml.MappingNode {

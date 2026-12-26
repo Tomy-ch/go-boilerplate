@@ -55,7 +55,7 @@ func Printf(w io.Writer, format string, args ...any) error {
 	return nil
 }
 
-// Finish は、検査の結果 err を終了コードへ変える。nil は 0、ErrViolation は 1、それ以外は 2。
+// Finish は、検査の結果 err を終了コードへ変える。nil は 0、ErrViolation に当たるものは 1、それ以外は 2。
 // 違反は報告済みなので何も書かず、それ以外の err だけを prefix に続けて stderr へ書く。
 func Finish(stderr io.Writer, prefix string, err error) int {
 	if err == nil {
