@@ -76,6 +76,26 @@ python_tool_runner: # target: python_tools, profile: generate
 
 All tool runners mount the project root to `/app` and run as root.
 
+### Image names
+
+`make` starts the runners with [`compose.yaml`](compose.yaml) layered over `docker-compose.yaml`. The override
+names each image `localhost/gobp-tools/<target>:<hash>`. The hash comes from the files that decide what the
+image contains, so checkouts with the same inputs share an image and checkouts with different inputs do not
+replace each other's.
+
+[`scripts/toolchain/tool-image`](../../scripts/toolchain/README.md) computes the hash and builds the image when
+it is missing. The inputs are this Dockerfile, both compose files, `.dockerignore`, every file the Dockerfile
+copies from the repository, and `DOCKER_DEFAULT_PLATFORM`. All three runners use the same hash.
+
+- **Write each `COPY` on one line, with plain file paths.** The tool fails on a form it cannot read, such as
+  `ADD`, a glob, a variable, a directory, or `COPY --from` an external image. `make compose-lint` checks this.
+- **An image is trusted by its name.** A change outside the inputs, such as a newer distribution package, does
+  not cause a rebuild. Run `make tool-runners-build-clean` to pick one up.
+- **Old images stay.** Each change to the inputs leaves the previous image behind. List them with
+  `docker image ls 'localhost/gobp-tools/*'` and delete the ones no checkout uses with `docker image rm`.
+- **A bare `docker compose run go_tool_runner` does not use these images.** It uses the image of the Compose
+  project, which nothing rebuilds. Go through `make`.
+
 ## Execution
 
 ```bash
@@ -87,7 +107,7 @@ make gen-query  # sqlc code generation
 ## When Adding a New Tool
 
 1. Install the tool in the appropriate Dockerfile stage
-2. Add a new service in `docker-compose.yaml` with `profiles: [generate]`
+2. For a new stage, add a service in `docker-compose.yaml` with `profiles: [generate]`, its image name in [`compose.yaml`](compose.yaml), and the service to `TOOL_RUNNERS` in `.makefiles/docker/compose.mk`
 3. Add a Makefile target if needed
 
 ## Notes

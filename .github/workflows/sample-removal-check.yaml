@@ -17,6 +17,7 @@ on:
       - 'database/**'
       - 'docker-compose.yaml'
       - 'docker/tools/Dockerfile'
+      - 'docker/tools/compose.yaml'
       - 'docker/database/sql/004-init-extensions-test-db.sql'
       - 'openapi/**'
       - 'docs/**'

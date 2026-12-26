@@ -72,6 +72,25 @@ python_tool_runner: # target: python_tools, profile: generate
 
 すべてのツールランナーはプロジェクトルートを `/app` にマウントし、root で実行します。
 
+### イメージの名前
+
+`make` は、`docker-compose.yaml` に [`compose.yaml`](compose.yaml) を重ねてランナーを起動します。この override が、
+各イメージに `localhost/gobp-tools/<target>:<hash>` という名前を付けます。hash はイメージの中身を決めるファイルから作るので、
+入力が同じ checkout は 1 つのイメージを共有し、入力が違う checkout は互いのイメージを置き換えません。
+
+[`scripts/toolchain/tool-image`](../../scripts/toolchain/README.ja.md) が hash を計算し、イメージが無ければ組みます。
+入力は、この Dockerfile、2 つの compose ファイル、`.dockerignore`、Dockerfile がリポジトリから COPY するすべてのファイル、
+`DOCKER_DEFAULT_PLATFORM` です。3 つのランナーは同じ hash を使います。
+
+- **`COPY` は 1 行に、ファイルのパスをそのまま書いてください。** `ADD`、glob、変数、ディレクトリ、外部のイメージからの
+  `COPY --from` など、読み取れない書き方があると、道具は失敗します。`make compose-lint` がこれを検査します。
+- **イメージは名前で信用します。** ディストリビューションの新しいパッケージのような、入力の外の変化では組み直しません。
+  取り込むには `make tool-runners-build-clean` を実行します。
+- **古いイメージは残ります。** 入力を変えるたびに、前のイメージが残ります。`docker image ls 'localhost/gobp-tools/*'` で
+  一覧を出し、どの checkout も使わないものを `docker image rm` で消します。
+- **素の `docker compose run go_tool_runner` は、このイメージを使いません。** Compose のプロジェクトのイメージを使い、
+  それを組み直すものはありません。`make` から起動してください。
+
 ## 実行方法
 
 ```bash
@@ -83,7 +102,7 @@ make gen-query  # sqlc コード生成
 ## ツールを追加する場合
 
 1. 適切な Dockerfile ステージにツールをインストール
-2. `docker-compose.yaml` に `profiles: [generate]` で新しいサービスを追加
+2. ステージを増やす場合は、`docker-compose.yaml` に `profiles: [generate]` でサービスを、[`compose.yaml`](compose.yaml) にそのイメージの名前を、`.makefiles/docker/compose.mk` の `TOOL_RUNNERS` にそのサービスを追加
 3. 必要に応じて Makefile ターゲットを追加
 
 ## 注意点

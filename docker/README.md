@@ -74,6 +74,8 @@ The app layer host ports are the ones a DB slot shifts (`8080+N` / `2010+N` / `2
 |`python_tool_runner`|`docker/tools/Dockerfile` (target: `python_tools`)|SQL linting ([list](tools/README.md#python_tools))|
 |`er_diagram_generator`|`schemaspy/schemaspy`|ER diagram generation (SchemaSpy)|
 
+`make` names the images of the three `docker/tools` runners after their inputs, so checkouts do not replace each other's: [Image names](tools/README.md#image-names).
+
 ## server
 
 Application server images. One multi-stage Dockerfile produces three targets: `builder` (Go binary), `runtime` (production, non-root; migrations run from this same image via command override, so there is no dedicated migration image), and `tooling` (local hot-reload development). Base images and the tools each target carries: [`server/README.md`](server/README.md).
