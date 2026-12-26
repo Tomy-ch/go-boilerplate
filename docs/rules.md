@@ -569,7 +569,8 @@ installed from PyPI are declared in `python/*.in` and locked with per-package ha
 - **This repository's own Go tools under `scripts/` run on the host with `go run`.** Their version is
   the checkout itself, and Go is pinned in `mise.toml`, so a container adds nothing to
   reproducibility. A Go tool that drives a pinned external tool, such as `shellcheck`, still runs
-  where that tool is provided. Automation calls either kind through its `make` target.
+  where that tool is provided. Git hooks and skills call either kind through its `make` target; a CI
+  step may also call `go run` directly.
   ([ADR-0086 (scripts-in-go)](adr/0086-scripts-in-go.md))
 
 ## Summary
