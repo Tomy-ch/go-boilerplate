@@ -10,10 +10,10 @@ PIN_ACTIONS_ONLY ?=
 PIN_ACTIONS_EXPECT ?=
 
 pin-actions-resolve:
-	@go run ./scripts/pin-actions resolve --min-age-days=$(PIN_ACTIONS_MIN_AGE_DAYS) --allow-fresh='$(PIN_ACTIONS_ALLOW_FRESH)' --only='$(PIN_ACTIONS_ONLY)' --expect='$(PIN_ACTIONS_EXPECT)'
+	@go run ./scripts/toolchain/pin-actions resolve --min-age-days=$(PIN_ACTIONS_MIN_AGE_DAYS) --allow-fresh='$(PIN_ACTIONS_ALLOW_FRESH)' --only='$(PIN_ACTIONS_ONLY)' --expect='$(PIN_ACTIONS_EXPECT)'
 
 pin-actions-apply:
-	@go run ./scripts/pin-actions apply --only='$(PIN_ACTIONS_ONLY)'
+	@go run ./scripts/toolchain/pin-actions apply --only='$(PIN_ACTIONS_ONLY)'
 
 pin-actions-check:
-	@go run ./scripts/pin-actions check
+	@go run ./scripts/toolchain/pin-actions check

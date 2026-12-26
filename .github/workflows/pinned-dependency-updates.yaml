@@ -5,7 +5,7 @@ on:
   pull_request:
     paths:
       - '.github/workflows/pinned-dependency-updates.yaml'
-      - 'scripts/pinned-updates/**'
+      - 'scripts/toolchain/pinned-updates/**'
   schedule:
     - cron: '30 5 * * 1'
   #checkov:skip=CKV_GHA_7:配布用ビルドは行わない。入力はレビュー対象の更新差分に限り、固定値と冷却期間を検証してから PR を開く。
@@ -55,7 +55,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Test planning and pin preparation
-        run: python3 -m unittest discover -s scripts/pinned-updates
+        run: python3 -m unittest discover -s scripts/toolchain/pinned-updates
       - name: Validate dispatch
         if: github.event_name == 'workflow_dispatch'
         env:
@@ -158,7 +158,7 @@ jobs:
           test "$latest" = "$GITHUB_REF_NAME"
       - name: Discover pinned dependency updates
         if: inputs.plan == ''
-        run: python3 scripts/pinned-updates/pinned_updates.py discover > candidates.json
+        run: python3 scripts/toolchain/pinned-updates/pinned_updates.py discover > candidates.json
       - name: Upload candidates
         if: inputs.plan == ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -171,7 +171,7 @@ jobs:
         env:
           PIN_UPDATES_PLAN: ${{ inputs.plan }}
           GITHUB_TOKEN: ${{ github.token }}
-        run: python3 scripts/pinned-updates/pinned_updates.py prepare
+        run: python3 scripts/toolchain/pinned-updates/pinned_updates.py prepare
       - name: Save the verified diff
         id: patch
         if: inputs.plan != ''

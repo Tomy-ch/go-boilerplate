@@ -24,7 +24,7 @@ upstream に問い合わせる前に、すべての直接宣言の現行 exact �
 | Docker | 管理対象 Dockerfile の `FROM`、Compose の `image:`、workflow の `docker://` / service image——tag と digest を別々に記録 | tag の管掌、続いて digest は `/images-pin` |
 | Actions | 外部 `uses:` すべて——tag コメントと lockfile SHA を別々に記録 | `/actions-pin` |
 
-所在は固定のパス一覧ではなく、現在のツリーと pinner 自身のスキャナ（`scripts/pin-images`、`scripts/pin-actions`）から見つける。`vendor/`、`pnpm-lock.yaml` の package / snapshot エントリ、Python hash lock の推移依存は承認候補ではなく、手順 5 で監査する解決結果である。意図的に pin された非 semver tag はそのまま保つ。解析できない／検証できないバージョンは `current` ではなく `unresolved` とする。
+所在は固定のパス一覧ではなく、現在のツリーと pinner 自身のスキャナ（`scripts/toolchain/pin-images`、`scripts/toolchain/pin-actions`）から見つける。`vendor/`、`pnpm-lock.yaml` の package / snapshot エントリ、Python hash lock の推移依存は承認候補ではなく、手順 5 で監査する解決結果である。意図的に pin された非 semver tag はそのまま保つ。解析できない／検証できないバージョンは `current` ではなく `unresolved` とする。
 
 各直接 pin について (a) upstream 最新の安定候補とその公開時刻、(b) 適用される窓を既に通過した最新の安定候補を求める。prerelease は除外し、バージョンは数値で比較し、降格はしない。メタデータ欠落やレジストリ問い合わせ失敗は `unresolved` として保留する。Actions はリリース日と解決先 commit の日付を、マルチプラットフォーム image は pinner の最も保守的な config-created 日付を使う。exact な SHA / digest は解決後に記録する——可変 tag だけでは早期採用の承認に足りない。
 

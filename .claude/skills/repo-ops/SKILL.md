@@ -537,9 +537,9 @@ step-back into `resolve` and simply keep the old pin; these two gates have no su
 declaration is yours to correct.
 
 **The window is not one number.** It is chosen per backend, from how fast that ecosystem detects and
-revokes a bad publish — not from blast radius. `scripts/tool-cooldown/main.go` holds both constants
+revokes a bad publish — not from blast radius. `scripts/toolchain/tool-cooldown/main.go` holds both constants
 (`releaseWindowDays` for `aqua:` / `ubi:` / `github:`, `registryWindowDays` for `go:` / `npm:` /
-`pypi:` / `pipx:`), `scripts/go-cooldown/main.go` holds `defaultWindowDays`, and the reasoning is
+`pypi:` / `pipx:`), `scripts/toolchain/go-cooldown/main.go` holds `defaultWindowDays`, and the reasoning is
 [ADR-0094](../../../docs/adr/0095-malicious-package-detection-via-cooldown.md) plus the Dependencies
 section of `docs/design/security.md`. Read the constants rather than trusting a number quoted
 anywhere — including here. Language runtimes are outside every window by the same ADR.

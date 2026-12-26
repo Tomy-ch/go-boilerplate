@@ -65,6 +65,7 @@ docs/portal/index.html
 /migration-lint
 /pin-actions
 /pin-images
+/pnpm-cooldown
 /pr-comment-fence-lint
 /pr-comment-secret-lint
 /release
