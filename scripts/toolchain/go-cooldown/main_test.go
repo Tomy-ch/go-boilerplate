@@ -214,10 +214,49 @@ func Test_parseGoMod(t *testing.T) {
 			assert.Equal(t, "github.com/x/y@v1.2.3", got[0].key())
 			assert.False(t, got[0].indirect)
 		})
+
+		t.Run("理由を続けた indirect 注釈も間接の依存として読む", func(t *testing.T) {
+			t.Parallel()
+			got, err := parseGoMod([]byte("module m\n\nrequire (\n\n\tgithub.com/x/y v1.2.3 // indirect; 一時ピン\n)\n"))
+			require.NoError(t, err)
+			require.Len(t, got, 1)
+			assert.True(t, got[0].indirect)
+		})
+
+		t.Run("require 以外のブロックの行は読まない", func(t *testing.T) {
+			t.Parallel()
+			got, err := parseGoMod([]byte("module m\n\nreplace (\n\trequire.example.com/x => ../x\n)\n"))
+			require.NoError(t, err)
+			assert.Empty(t, got)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("ブロックの中に解釈できない行があれば、読めた依存とともにエラーを返す", func(t *testing.T) {
+			t.Parallel()
+			got, err := parseGoMod([]byte("module m\n\nrequire (\n\tgithub.com/x/y 1.2.3\n\tgithub.com/x/z v1.0.0\n)\n"))
+			require.ErrorIs(t, err, errUnreadableLine)
+			assert.Contains(t, err.Error(), "4 行目")
+			assert.Contains(t, err.Error(), "github.com/x/y 1.2.3")
+			assert.Equal(t, []string{"github.com/x/z@v1.0.0"}, keysOf(got))
+		})
+
+		// Go は、語の続かない `// indirect;` を間接の依存とみなさない。
+		t.Run("理由を書き忘れた indirect 注釈は、間接の依存とせずエラーにする", func(t *testing.T) {
+			t.Parallel()
+			got, err := parseGoMod([]byte("module m\n\nrequire github.com/x/y v1.2.3 // indirect;\n"))
+			require.ErrorIs(t, err, errUnreadableLine)
+			assert.Contains(t, err.Error(), "理由を書くか、; を消してください")
+			assert.Empty(t, got)
+		})
+
+		t.Run("単一行の require を解釈できなければエラーにする", func(t *testing.T) {
+			t.Parallel()
+			_, err := parseGoMod([]byte("module m\n\nrequire github.com/x/y\n"))
+			require.ErrorIs(t, err, errUnreadableLine)
+		})
 
 		// 走査に失敗した go.mod を「依存ゼロ」として返すと、gate は何も見ないまま通る。
 		t.Run("1 行が走査上限を超える go.mod はエラーにする", func(t *testing.T) {
@@ -770,6 +809,15 @@ func Test_publishedAt(t *testing.T) {
 			assert.Contains(t, err.Error(), "500")
 		})
 
+		// ゼロ値を公開時刻として扱うと、時刻が欠けた依存がクールダウン検査を通る。
+		t.Run("応答に公開時刻が無ければエラーにする", func(t *testing.T) {
+			t.Parallel()
+			_, err := publishedAt(t.Context(), client(func(*http.Request) (*http.Response, error) {
+				return proxyResponse(http.StatusOK, "{}"), nil
+			}), req)
+			require.ErrorIs(t, err, errNoPublishTime)
+		})
+
 		t.Run("壊れた JSON はエラーにする", func(t *testing.T) {
 			t.Parallel()
 			_, err := publishedAt(t.Context(), client(func(*http.Request) (*http.Response, error) {
@@ -985,6 +1033,16 @@ func Test_added(t *testing.T) {
 			require.NoError(t, err)
 			assert.ElementsMatch(t, []string{"github.com/x/y@v2.0.0", "github.com/new/one@v0.1.0"}, keysOf(got))
 		})
+
+		t.Run("base で解釈できなかった依存は、対象に含める", func(t *testing.T) {
+			dir := t.TempDir()
+			initGoModRepo(t, dir, "module m\n\nrequire (\n\tgithub.com/x/y 2.0.0\n\tgithub.com/kept/same v1.0.0\n)\n")
+			t.Chdir(dir)
+
+			got, err := added("HEAD", current)
+			require.NoError(t, err)
+			assert.ElementsMatch(t, []string{"github.com/x/y@v2.0.0", "github.com/new/one@v0.1.0"}, keysOf(got))
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -1136,6 +1194,22 @@ func Test_run(t *testing.T) {
 		})
 
 		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("gate は base との差分が無ければ、差分が無いことを報告して通す", func(t *testing.T) {
+			out := captureLog(t)
+			useGateRepo(t, goModOneRequire, goModOneRequire)
+
+			path := filepath.Join(t.TempDir(), "summary.md")
+
+			require.NoError(t, run([]string{"gate", "--base=HEAD", "--summary-out=" + path}, now))
+
+			const want = "追加・更新された依存はありません（go.mod の依存 1 件）"
+			assert.Contains(t, out.String(), want)
+			body, err := os.ReadFile(path) //nolint:gosec // テスト内の一時ファイル
+			require.NoError(t, err)
+			assert.Contains(t, string(body), want)
+		})
+
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
 		t.Run("github 指定のときだけアノテーションを出す", func(t *testing.T) {
 			out := captureLog(t)
 			useWorkTree(t, goModOneRequire)
@@ -1174,6 +1248,17 @@ func Test_run(t *testing.T) {
 			assert.Contains(t, string(body), "findings=1")
 			assert.Contains(t, string(body), "audited=1")
 			assert.Contains(t, string(body), "blocking=0")
+		})
+
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("gate の差分が間接だけで公開時刻を 1 件も取得できなければ、違反なしと書かずに通す", func(t *testing.T) {
+			out := captureLog(t)
+			useGateRepo(t, goModOneRequire, goModOneRequire+"require example.com/new v1.0.0 // indirect\n")
+			stubProxy(t, func(string) (int, string) { return http.StatusNotFound, "" })
+
+			require.NoError(t, run([]string{"gate", "--base=HEAD"}, now))
+			assert.NotContains(t, out.String(), "違反なし")
+			assert.Contains(t, out.String(), "直接の依存の変更はありません。間接の依存 1 件は公開時刻を確かめられませんでした")
 		})
 
 		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
@@ -1229,6 +1314,24 @@ func Test_run(t *testing.T) {
 		})
 
 		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("go.mod から依存を 1 件も読み取れなければ失敗にする", func(t *testing.T) {
+			out := captureLog(t)
+			useWorkTree(t, "module m\n")
+
+			require.ErrorIs(t, run([]string{"audit"}, now), errNoRequirements)
+			assert.NotContains(t, out.String(), "違反なし")
+		})
+
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("gate でも依存が 1 件も無ければ、差分が無い場合と区別して失敗にする", func(t *testing.T) {
+			out := captureLog(t)
+			useGateRepo(t, goModOneRequire, "module m\n")
+
+			require.ErrorIs(t, run([]string{"gate", "--base=HEAD"}, now), errNoRequirements)
+			assert.NotContains(t, out.String(), "追加・更新された依存はありません")
+		})
+
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
 		t.Run("バイパス lockfile を解釈できなければ失敗にする", func(t *testing.T) {
 			captureLog(t)
 			dir := useWorkTree(t, goModOneRequire)
@@ -1258,6 +1361,40 @@ func Test_run(t *testing.T) {
 
 			require.ErrorIs(t, err, errProxyStatus)
 			assert.Contains(t, err.Error(), "公開時刻の取得")
+		})
+
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("audit で公開時刻を 1 件も取得できなければ、違反なしと報告せずに失敗にする", func(t *testing.T) {
+			out := captureLog(t)
+			useWorkTree(t, goModOneRequire)
+			stubProxy(t, func(string) (int, string) { return http.StatusNotFound, "" })
+
+			summaryOut := filepath.Join(t.TempDir(), "summary.md")
+
+			require.ErrorIs(t, run([]string{"audit", "--summary-out=" + summaryOut}, now), errNothingVerified)
+			assert.NotContains(t, out.String(), "違反なし")
+			assert.Contains(t, out.String(), "example.com/mod@v1.0.0 の公開時刻を")
+			body, err := os.ReadFile(summaryOut) //nolint:gosec // テスト内の一時ファイル
+			require.NoError(t, err)
+			assert.Contains(t, string(body), "example.com/mod@v1.0.0")
+		})
+
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("応答に公開時刻が無いだけの依存も、確かめたことにしない", func(t *testing.T) {
+			out := captureLog(t)
+			useWorkTree(t, goModOneRequire)
+			stubProxy(t, func(string) (int, string) { return http.StatusOK, "{}" })
+
+			require.ErrorIs(t, run([]string{"audit"}, now), errNothingVerified)
+			assert.NotContains(t, out.String(), "違反なし")
+		})
+
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("go.mod に解釈できない require があれば失敗にする", func(t *testing.T) {
+			captureLog(t)
+			useWorkTree(t, goModOneRequire+"require example.com/other\n")
+
+			require.ErrorIs(t, run([]string{"audit"}, now), errUnreadableLine)
 		})
 
 		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
@@ -1311,6 +1448,189 @@ func Test_readWorkTreeGoMod(t *testing.T) {
 
 			require.ErrorIs(t, err, os.ErrNotExist)
 			assert.Nil(t, got)
+		})
+	})
+}
+
+//nolint:paralleltest // t.Chdir がプロセス共有の状態を差し替えるため並列化不可
+func Test_readRequirements(t *testing.T) {
+	//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+	t.Run("正常系", func(t *testing.T) {
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("go.mod の依存を返す", func(t *testing.T) {
+			useWorkTree(t, goModOneRequire)
+
+			got, err := readRequirements()
+
+			require.NoError(t, err)
+			require.Len(t, got, 1)
+			assert.Equal(t, "example.com/mod@v1.0.0", got[0].key())
+		})
+	})
+
+	//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+	t.Run("異常系", func(t *testing.T) {
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("go.mod が無ければ失敗する", func(t *testing.T) {
+			t.Chdir(t.TempDir())
+
+			_, err := readRequirements()
+
+			require.ErrorIs(t, err, os.ErrNotExist)
+		})
+
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("依存が 1 件も無ければ失敗する", func(t *testing.T) {
+			useWorkTree(t, "module m\n")
+
+			_, err := readRequirements()
+
+			require.ErrorIs(t, err, errNoRequirements)
+		})
+	})
+}
+
+//nolint:paralleltest // t.Chdir と captureLog がプロセス共有の状態を差し替えるため並列化不可
+func Test_selectTargets(t *testing.T) {
+	kept := requirement{module: "example.com/mod", version: "v1.0.0"}
+	fresh := requirement{module: "example.com/new", version: "v1.0.0"}
+
+	//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+	t.Run("正常系", func(t *testing.T) {
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("audit は全件を対象にする", func(t *testing.T) {
+			got, note, err := selectTargets("audit", "", []requirement{kept})
+
+			require.NoError(t, err)
+			assert.Equal(t, []requirement{kept}, got)
+			assert.Empty(t, note)
+		})
+
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("gate は base に無い依存だけを対象にする", func(t *testing.T) {
+			useGateRepo(t, goModOneRequire, goModOneRequire)
+
+			got, note, err := selectTargets("gate", "HEAD", []requirement{kept, fresh})
+
+			require.NoError(t, err)
+			assert.Equal(t, []requirement{fresh}, got)
+			assert.Empty(t, note)
+		})
+
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("gate で差分が無ければ、その旨を返す", func(t *testing.T) {
+			captureLog(t)
+			useGateRepo(t, goModOneRequire, goModOneRequire)
+
+			got, note, err := selectTargets("gate", "HEAD", []requirement{kept})
+
+			require.NoError(t, err)
+			assert.Empty(t, got)
+			assert.Contains(t, note, "go.mod の依存 1 件")
+		})
+	})
+
+	//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+	t.Run("異常系", func(t *testing.T) {
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("base を解決できなければ失敗する", func(t *testing.T) {
+			useWorkTree(t, goModOneRequire)
+
+			_, _, err := selectTargets("gate", "no-such-ref", []requirement{kept})
+
+			require.Error(t, err)
+		})
+	})
+}
+
+func Test_requireVerified(t *testing.T) {
+	t.Parallel()
+
+	a := requirement{module: "example.com/a", version: "v1.0.0"}
+	b := requirement{module: "example.com/b", version: "v1.0.0"}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("audit で一部だけ取得できなければ通す", func(t *testing.T) {
+			t.Parallel()
+			require.NoError(t, requireVerified("audit", []requirement{a, b}, []requirement{a}))
+		})
+
+		t.Run("gate は対象の扱いを報告に任せる", func(t *testing.T) {
+			t.Parallel()
+			require.NoError(t, requireVerified("gate", []requirement{a}, []requirement{a}))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("audit で 1 件も取得できなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, requireVerified("audit", []requirement{a}, []requirement{a}), errNothingVerified)
+		})
+	})
+}
+
+func Test_nothingVerified(t *testing.T) {
+	t.Parallel()
+
+	a := requirement{module: "example.com/a", version: "v1.0.0"}
+	b := requirement{module: "example.com/b", version: "v1.0.0"}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("全件を取得できなければ true を返す", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, nothingVerified([]requirement{a, b}, []requirement{a, b}))
+		})
+
+		t.Run("1 件でも取得できていれば false を返す", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, nothingVerified([]requirement{a, b}, []requirement{a}))
+		})
+
+		t.Run("対象が無ければ false を返す", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, nothingVerified(nil, nil))
+		})
+	})
+}
+
+//nolint:paralleltest // captureLog がプロセス共有の状態を差し替えるため並列化不可
+func Test_reportPass(t *testing.T) {
+	indirect := []requirement{{module: "example.com/a", version: "v1.0.0", indirect: true}}
+
+	//nolint:paralleltest // 子テストが共有のログ出力先を差し替えるため並列化不可
+	t.Run("正常系", func(t *testing.T) {
+		//nolint:paralleltest // captureLog が共有のログ出力先を差し替えるため並列化不可
+		t.Run("確かめられたものがあれば違反なしと書く", func(t *testing.T) {
+			out := captureLog(t)
+
+			reportPass("gate", indirect, nil, 2)
+
+			assert.Contains(t, out.String(), "go-cooldown gate: 違反なし（バイパス 2 件）")
+		})
+
+		//nolint:paralleltest // captureLog が共有のログ出力先を差し替えるため並列化不可
+		t.Run("gate で間接の依存を 1 件も確かめられなければ、その件数を書く", func(t *testing.T) {
+			out := captureLog(t)
+
+			reportPass("gate", indirect, indirect, 0)
+
+			assert.Contains(t, out.String(), "間接の依存 1 件は公開時刻を確かめられませんでした")
+			assert.NotContains(t, out.String(), "違反なし")
+		})
+
+		//nolint:paralleltest // captureLog が共有のログ出力先を差し替えるため並列化不可
+		t.Run("audit で 1 件も確かめられなければ何も書かない", func(t *testing.T) {
+			out := captureLog(t)
+
+			reportPass("audit", indirect, indirect, 0)
+
+			assert.Empty(t, out.String())
 		})
 	})
 }

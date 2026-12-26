@@ -110,6 +110,8 @@ var (
 	errLockDuplicateKey = xerrors.New("lockfile にキーの重複があります")
 	// errLockMissingImage は、参照されている image が lockfile に登録されていない場合のエラー。
 	errLockMissingImage = xerrors.New("lockfile に未登録の base image があります")
+	// errNoReferences は、走査したファイルに固定対象の image 参照が 1 つも無かった場合のエラー。
+	errNoReferences = xerrors.New("固定対象の image 参照が 1 つも見つかりません")
 	// errPinDrift は、check で未固定・lockfile 不一致の image 参照を検出した場合のエラー。
 	errPinDrift = xerrors.New("image 参照が未固定か lockfile と不一致です")
 	// errNoStepBack は、退行先の無い出来立て digest しか無く採用を見送った場合のエラー。
@@ -405,10 +407,7 @@ func resolveApproved(
 	only map[string]bool,
 	expected ...map[string]string,
 ) error {
-	if err := validateLoose(root, targets); err != nil {
-		return err
-	}
-	keys, err := collectKeys(targets)
+	keys, err := requireKeys(root, targets)
 	if err != nil {
 		return err
 	}
@@ -495,6 +494,23 @@ func resolveImage(
 		return "", "", false, xerrors.Wrap(err, "age "+key)
 	}
 	return use, note, use == "" || note != "" && len(selection.Only) > 0, nil
+}
+
+// requireKeys は固定対象の参照を集める。解釈できない参照があれば errLooseRef を、参照が 1 つも無ければ
+// errNoReferences を返す。
+func requireKeys(root string, targets []target) (map[string]imageRef, error) {
+	if err := validateLoose(root, targets); err != nil {
+		return nil, err
+	}
+	keys, err := collectKeys(targets)
+	if err != nil {
+		return nil, err
+	}
+	if len(keys) == 0 {
+		return nil, xerrors.Wrap(errNoReferences, fmt.Sprintf("走査対象 %d 件", len(targets)))
+	}
+
+	return keys, nil
 }
 
 func collectKeys(targets []target) (map[string]imageRef, error) {
@@ -667,6 +683,9 @@ func applyOrCheck(root string, targets []target, dryRun bool, rawOnly ...string)
 
 	if err := validateMissing(plan.missing); err != nil {
 		return err
+	}
+	if len(plan.seen) == 0 {
+		return xerrors.Wrap(errNoReferences, fmt.Sprintf("走査対象 %d 件", len(targets)))
 	}
 
 	for _, path := range plan.pending {
