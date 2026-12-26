@@ -226,6 +226,20 @@ func Test_evaluate(t *testing.T) {
 			assert.False(t, c.actionable())
 			assert.False(t, c.heldByWindow())
 		})
+
+		t.Run("公開時刻の無い版しか無ければ err を持たせ候補にしない", func(t *testing.T) {
+			t.Parallel()
+			client := upstreamStub(t, map[string]string{
+				"/repos/owner/repo/releases?per_page=100": `[{"tag_name":"v1.2.0"}]`,
+			})
+
+			c := evaluate(t.Context(), client, tool{
+				key: "aqua:owner/repo", version: "1.1.0", backend: "aqua:owner/repo",
+			}, outdatedNow)
+
+			require.ErrorIs(t, c.err, errNoPublishTime)
+			assert.False(t, c.actionable())
+		})
 	})
 }
 
@@ -273,6 +287,31 @@ func Test_goModuleVersions(t *testing.T) {
 			_, _, err := goModuleVersions(t.Context(), client, "example.com/nothing/here")
 
 			require.Error(t, err)
+		})
+
+		t.Run("モジュールの有無を確かめられなければ、遡らずにエラーを返す", func(t *testing.T) {
+			t.Parallel()
+			client := fakeUpstream(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/golang.org/x/tools/cmd/godoc/@v/list" {
+					w.WriteHeader(http.StatusBadGateway)
+
+					return
+				}
+				_, _ = w.Write([]byte("v0.49.0\n"))
+			})
+
+			_, _, err := goModuleVersions(t.Context(), client, "golang.org/x/tools/cmd/godoc")
+
+			require.ErrorIs(t, err, errUpstreamStatus)
+		})
+
+		t.Run("版の一覧でない本文はエラーにする", func(t *testing.T) {
+			t.Parallel()
+			client := upstreamStub(t, map[string]string{"/example.com/mod/@v/list": "v1.2.3-.\n"})
+
+			_, _, err := goModuleVersions(t.Context(), client, "example.com/mod")
+
+			require.ErrorIs(t, err, errNoReleaseList)
 		})
 	})
 }
@@ -456,6 +495,16 @@ func Test_githubReleases(t *testing.T) {
 			require.Len(t, releases, 1)
 			assert.Equal(t, "1.2.0", releases[0].version)
 		})
+
+		t.Run("Release が 1 件も無ければ、空の結果として返す", func(t *testing.T) {
+			t.Parallel()
+
+			releases, err := githubReleases(t.Context(),
+				upstreamStub(t, map[string]string{"/repos/owner/repo/releases?per_page=100": `[]`}), "owner/repo")
+
+			require.NoError(t, err)
+			assert.Empty(t, releases)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -467,6 +516,24 @@ func Test_githubReleases(t *testing.T) {
 			_, err := githubReleases(t.Context(), upstreamStub(t, map[string]string{}), "owner/repo")
 
 			require.Error(t, err)
+		})
+
+		t.Run("応答が一覧でなければエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := githubReleases(t.Context(),
+				upstreamStub(t, map[string]string{"/repos/owner/repo/releases?per_page=100": `null`}), "owner/repo")
+
+			require.ErrorIs(t, err, errNoReleaseList)
+		})
+
+		t.Run("タグの無い Release が在ればエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := githubReleases(t.Context(),
+				upstreamStub(t, map[string]string{"/repos/owner/repo/releases?per_page=100": `[{}]`}), "owner/repo")
+
+			require.ErrorIs(t, err, errNoReleaseList)
 		})
 	})
 }
@@ -493,6 +560,28 @@ func Test_npmReleases(t *testing.T) {
 			require.Len(t, releases, 1)
 			assert.Equal(t, "1.2.0", releases[0].version)
 		})
+
+		t.Run("版が 1 件も無い一覧は、空の結果として返す", func(t *testing.T) {
+			t.Parallel()
+
+			releases, err := npmReleases(t.Context(), upstreamStub(t, map[string]string{"/pkg": `{"time":{}}`}), "pkg")
+
+			require.NoError(t, err)
+			assert.Empty(t, releases)
+		})
+
+		t.Run("先行版だけの一覧は、空の結果として返す", func(t *testing.T) {
+			t.Parallel()
+
+			releases, err := npmReleases(
+				t.Context(),
+				upstreamStub(t, map[string]string{"/pkg": `{"time":{"2.0.0-rc.1":"` + daysAgo(20) + `"}}`}),
+				"pkg",
+			)
+
+			require.NoError(t, err)
+			assert.Empty(t, releases)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -504,6 +593,14 @@ func Test_npmReleases(t *testing.T) {
 			_, err := npmReleases(t.Context(), upstreamStub(t, map[string]string{}), "pkg")
 
 			require.Error(t, err)
+		})
+
+		t.Run("応答に版の一覧が無ければエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := npmReleases(t.Context(), upstreamStub(t, map[string]string{"/pkg": `{}`}), "pkg")
+
+			require.ErrorIs(t, err, errNoReleaseList)
 		})
 	})
 }
@@ -529,6 +626,28 @@ func Test_pypiReleases(t *testing.T) {
 			require.Len(t, releases, 1)
 			assert.Equal(t, "1.2.0", releases[0].version, "yank 済みの版は install できない")
 		})
+
+		t.Run("版が 1 件も無い一覧は、空の結果として返す", func(t *testing.T) {
+			t.Parallel()
+
+			releases, err := pypiReleases(t.Context(), upstreamStub(t, map[string]string{"/pypi/pkg/json": `{"releases":{}}`}), "pkg")
+
+			require.NoError(t, err)
+			assert.Empty(t, releases)
+		})
+
+		t.Run("先行版だけの一覧は、空の結果として返す", func(t *testing.T) {
+			t.Parallel()
+
+			releases, err := pypiReleases(
+				t.Context(),
+				upstreamStub(t, map[string]string{"/pypi/pkg/json": `{"releases":{"2.0.0rc1":[{"upload_time_iso_8601":"` + daysAgo(20) + `"}]}}`}),
+				"pkg",
+			)
+
+			require.NoError(t, err)
+			assert.Empty(t, releases)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -540,6 +659,14 @@ func Test_pypiReleases(t *testing.T) {
 			_, err := pypiReleases(t.Context(), upstreamStub(t, map[string]string{}), "pkg")
 
 			require.Error(t, err)
+		})
+
+		t.Run("応答に版の一覧が無ければエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := pypiReleases(t.Context(), upstreamStub(t, map[string]string{"/pypi/pkg/json": `{}`}), "pkg")
+
+			require.ErrorIs(t, err, errNoReleaseList)
 		})
 	})
 }
@@ -564,24 +691,67 @@ func Test_goModuleReleases(t *testing.T) {
 			require.Len(t, releases, 2)
 			assert.Equal(t, "1.2.0", releases[0].version, "新しい方から日付を引く")
 		})
+	})
 
-		t.Run("日付を引けない版は落として残りを返す", func(t *testing.T) {
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("一覧に在る版の日付を引けなければ、残りを引けてもエラーを返す", func(t *testing.T) {
 			t.Parallel()
 			client := upstreamStub(t, map[string]string{
 				"/example.com/mod/@v/list":        "v1.1.0\nv1.2.0\n",
 				"/example.com/mod/@v/v1.1.0.info": `{"Time":"` + daysAgo(40) + `"}`,
 			})
 
-			releases, err := goModuleReleases(t.Context(), client, "example.com/mod")
+			_, err := goModuleReleases(t.Context(), client, "example.com/mod")
 
-			require.NoError(t, err)
-			require.Len(t, releases, 1)
-			assert.Equal(t, "1.1.0", releases[0].version)
+			require.ErrorIs(t, err, errNotFound)
+			assert.Contains(t, err.Error(), "example.com/mod@v1.2.0")
+			assert.Contains(t, err.Error(), "取り下げられた版です")
 		})
-	})
 
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
+		t.Run("日付の有無を確かめられない版が在れば、残りを引けてもエラーを返す", func(t *testing.T) {
+			t.Parallel()
+			client := fakeUpstream(t, func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/example.com/mod/@v/list":
+					_, _ = w.Write([]byte("v1.1.0\nv1.2.0\n"))
+				case "/example.com/mod/@v/v1.1.0.info":
+					_, _ = w.Write([]byte(`{"Time":"` + daysAgo(40) + `"}`))
+				default:
+					w.WriteHeader(http.StatusBadGateway)
+				}
+			})
+
+			_, err := goModuleReleases(t.Context(), client, "example.com/mod")
+
+			require.ErrorIs(t, err, errUpstreamStatus)
+		})
+
+		t.Run("公開時刻の無い版が在れば、残りを引けてもエラーを返す", func(t *testing.T) {
+			t.Parallel()
+			client := upstreamStub(t, map[string]string{
+				"/example.com/mod/@v/list":        "v1.1.0\nv1.2.0\n",
+				"/example.com/mod/@v/v1.2.0.info": `{}`,
+				"/example.com/mod/@v/v1.1.0.info": `{"Time":"` + daysAgo(40) + `"}`,
+			})
+
+			_, err := goModuleReleases(t.Context(), client, "example.com/mod")
+
+			require.ErrorIs(t, err, errNoPublishTime)
+		})
+
+		t.Run("親のモジュールの日付を代わりに使わない", func(t *testing.T) {
+			t.Parallel()
+			client := upstreamStub(t, map[string]string{
+				"/example.com/parent/child/@v/list":  "v1.2.0\n",
+				"/example.com/parent/@v/v1.2.0.info": `{"Time":"` + daysAgo(40) + `"}`,
+			})
+
+			_, err := goModuleReleases(t.Context(), client, "example.com/parent/child")
+
+			require.ErrorIs(t, err, errNotFound)
+		})
 
 		t.Run("モジュールが無ければエラーを返す", func(t *testing.T) {
 			t.Parallel()
@@ -680,12 +850,10 @@ func Test_surveyOutdated(t *testing.T) {
 	})
 }
 
+//nolint:paralleltest // t.Setenv を使う小テストがあるため
 func Test_reportOutdated(t *testing.T) {
-	t.Parallel()
-
+	//nolint:paralleltest // t.Setenv を使う小テストがあるため
 	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
 		t.Run("summary-out を指定すれば本文を書き出す", func(t *testing.T) {
 			t.Parallel()
 			client := upstreamStub(t, map[string]string{
@@ -705,6 +873,32 @@ func Test_reportOutdated(t *testing.T) {
 			assert.Contains(t, string(body), "**1.2.0**")
 		})
 
+		//nolint:paralleltest // t.Setenv を使うため
+		t.Run("一部の上流だけ確認できなければ、残りの更新と件数を渡して通す", func(t *testing.T) {
+			output := filepath.Join(t.TempDir(), "output")
+			t.Setenv("GITHUB_OUTPUT", output)
+			client := upstreamStub(t, map[string]string{
+				"/repos/owner/repo/releases?per_page=100": `[{"tag_name":"v1.2.0","published_at":"` + daysAgo(
+					20,
+				) + `","prerelease":false,"draft":false}]`,
+			})
+			out := filepath.Join(t.TempDir(), "report.md")
+
+			err := reportOutdated(client, []tool{
+				{key: "aqua:owner/repo", version: "1.1.0", file: miseFile},
+				{key: "aqua:owner/missing", version: "1.0.0", file: miseFile},
+			}, options{summaryOut: out}, outdatedNow)
+
+			require.NoError(t, err)
+			body, readErr := os.ReadFile(out) //nolint:gosec // out は t.TempDir() 配下
+			require.NoError(t, readErr)
+			assert.Contains(t, string(body), "**1.2.0**")
+			assert.Contains(t, string(body), "aqua:owner/missing")
+			counts, readErr := os.ReadFile(output) //nolint:gosec // output は t.TempDir() 配下
+			require.NoError(t, readErr)
+			assert.Contains(t, string(counts), "actionable=1\n")
+		})
+
 		t.Run("summary-out が無ければ何も書き出さない", func(t *testing.T) {
 			t.Parallel()
 			client := upstreamStub(t, map[string]string{
@@ -721,8 +915,57 @@ func Test_reportOutdated(t *testing.T) {
 		})
 	})
 
+	//nolint:paralleltest // t.Setenv を使う小テストがあるため
 	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
+		//nolint:paralleltest // t.Setenv を使うため
+		t.Run("版の一覧が無い応答ばかりなら、件数を渡さずにエラーを返す", func(t *testing.T) {
+			output := filepath.Join(t.TempDir(), "output")
+			t.Setenv("GITHUB_OUTPUT", output)
+			client := upstreamStub(t, map[string]string{"/pkg": `{}`, "/pypi/pkg/json": `{}`})
+
+			err := reportOutdated(client, []tool{
+				{key: "npm:pkg", version: "1.1.0", file: miseFile},
+				{key: "pypi:pkg", version: "1.1.0", file: "python/pkg.in"},
+			}, options{}, outdatedNow)
+
+			require.ErrorIs(t, err, errInconclusive)
+			assert.NoFileExists(t, output, "0 件と渡すと、更新を知らせる issue が閉じる")
+		})
+
+		//nolint:paralleltest // t.Setenv を使うため
+		t.Run("一部の上流を確認できず、残りに更新が無ければ、件数を渡さずにエラーを返す", func(t *testing.T) {
+			output := filepath.Join(t.TempDir(), "output")
+			t.Setenv("GITHUB_OUTPUT", output)
+			client := upstreamStub(t, map[string]string{
+				"/pkg":           `{"time":{"1.1.0":"` + daysAgo(20) + `"}}`,
+				"/pypi/pkg/json": `{}`,
+			})
+
+			err := reportOutdated(client, []tool{
+				{key: "npm:pkg", version: "1.1.0", file: miseFile},
+				{key: "pypi:pkg", version: "1.1.0", file: "python/pkg.in"},
+			}, options{}, outdatedNow)
+
+			require.ErrorIs(t, err, errInconclusive)
+			assert.Contains(t, err.Error(), "pypi:pkg@1.1.0")
+			assert.NotContains(t, err.Error(), "npm:pkg")
+			assert.Contains(t, err.Error(), "再実行")
+			assert.NoFileExists(t, output, "0 件と渡すと、更新を知らせる issue が閉じる")
+		})
+
+		t.Run("すべての上流を確認できなければ、本文を残してエラーを返す", func(t *testing.T) {
+			t.Parallel()
+			out := filepath.Join(t.TempDir(), "report.md")
+
+			err := reportOutdated(offlineClient(), []tool{
+				{key: "aqua:owner/repo", version: "1.1.0", file: miseFile},
+			}, options{summaryOut: out}, outdatedNow)
+
+			require.ErrorIs(t, err, errInconclusive)
+			body, readErr := os.ReadFile(out) //nolint:gosec // out は t.TempDir() 配下
+			require.NoError(t, readErr)
+			assert.Contains(t, string(body), "aqua:owner/repo")
+		})
 
 		t.Run("書き出し先を作れなければエラーを返す", func(t *testing.T) {
 			t.Parallel()
@@ -762,6 +1005,40 @@ func Test_appendOutdatedOutput(t *testing.T) {
 			err := appendOutdatedOutput(filepath.Join(t.TempDir(), "missing", "out"), 0, 0, 0)
 
 			require.Error(t, err)
+		})
+	})
+}
+
+func Test_datedReleases(t *testing.T) {
+	t.Parallel()
+
+	dated := release{version: "1.0.0", at: outdatedNow}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("公開時刻の無い版を落として残りを返す", func(t *testing.T) {
+			t.Parallel()
+			got, err := datedReleases([]release{{version: "1.1.0"}, dated})
+			require.NoError(t, err)
+			assert.Equal(t, []release{dated}, got)
+		})
+
+		t.Run("版が 1 つも無ければ空を返す", func(t *testing.T) {
+			t.Parallel()
+			got, err := datedReleases(nil)
+			require.NoError(t, err)
+			assert.Empty(t, got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("版が在るのに公開時刻が 1 件も無ければエラーにする", func(t *testing.T) {
+			t.Parallel()
+			_, err := datedReleases([]release{{version: "1.1.0"}})
+			require.ErrorIs(t, err, errNoPublishTime)
 		})
 	})
 }

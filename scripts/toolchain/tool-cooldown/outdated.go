@@ -75,6 +75,9 @@ func evaluate(ctx context.Context, client *http.Client, t tool, now time.Time) c
 	c := candidate{tool: t, window: windowFor(t.backend)}
 
 	releases, err := listReleases(ctx, client, t)
+	if err == nil {
+		releases, err = datedReleases(releases)
+	}
 	if err != nil {
 		c.err = err
 
@@ -104,6 +107,21 @@ func evaluate(ctx context.Context, client *http.Client, t tool, now time.Time) c
 	}
 
 	return c
+}
+
+// datedReleases は公開時刻の無い版を落とします。版が在るのに 1 件も残らなければ errNoPublishTime を返します。
+func datedReleases(releases []release) ([]release, error) {
+	dated := make([]release, 0, len(releases))
+	for _, r := range releases {
+		if !r.at.IsZero() {
+			dated = append(dated, r)
+		}
+	}
+	if len(dated) == 0 && len(releases) > 0 {
+		return nil, xerrors.Wrap(errNoPublishTime, fmt.Sprintf("版 %d 件", len(releases)))
+	}
+
+	return dated, nil
 }
 
 // listReleases は backend ごとの上流から安定版の一覧を取ります。
@@ -136,8 +154,15 @@ func githubReleases(ctx context.Context, client *http.Client, repo string) ([]re
 		return nil, err
 	}
 
+	if body == nil {
+		return nil, xerrors.Wrap(errNoReleaseList, "releases")
+	}
+
 	out := make([]release, 0, len(body))
 	for _, r := range body {
+		if r.TagName == "" {
+			return nil, xerrors.Wrap(errNoReleaseList, "tag_name")
+		}
 		if r.Prerelease || r.Draft {
 			continue
 		}
@@ -153,6 +178,7 @@ func githubReleases(ctx context.Context, client *http.Client, repo string) ([]re
 
 // goModuleReleases は module proxy の版一覧を新しい方から maxGoProxyProbes 件だけ日付付きにします。
 // proxy の一覧に日付が無く 1 版ごとに .info が要るため、全件を引くと往復が跳ね上がります。
+// 日付を引けない版が 1 つでも在れば、エラーを返します。
 func goModuleReleases(ctx context.Context, client *http.Client, pkg string) ([]release, error) {
 	versions, base, err := goModuleVersions(ctx, client, pkg)
 	if err != nil {
@@ -165,9 +191,15 @@ func goModuleReleases(ctx context.Context, client *http.Client, pkg string) ([]r
 
 	out := make([]release, 0, len(versions))
 	for _, v := range versions {
-		at, atErr := goModuleAt(ctx, client, base, v)
+		at, atErr := goModuleInfo(ctx, client, base, v)
+		if xerrors.Is(atErr, errNotFound) {
+			return nil, xerrors.Wrap(atErr, fmt.Sprintf(
+				"%s@v%s は版の一覧に在りますが、公開時刻が在りません。再実行しても続くなら、取り下げられた版です。"+
+					"上流で新しい版の有無を確かめ、この版を除く処理を goModuleReleases に足してください", base, v,
+			))
+		}
 		if atErr != nil {
-			continue
+			return nil, atErr
 		}
 		out = append(out, release{version: v, at: at})
 	}
@@ -186,15 +218,20 @@ func goModuleVersions(ctx context.Context, client *http.Client, pkg string) ([]s
 	var lastErr error
 	for path := pkg; strings.Contains(path, "/"); path = path[:strings.LastIndex(path, "/")] {
 		body, err := getText(ctx, client, goProxyBase+escapeModulePath(path)+"/@v/list")
-		if err != nil {
+		if xerrors.Is(err, errNotFound) {
 			lastErr = err
 
 			continue
 		}
+		if err != nil {
+			return nil, "", err
+		}
 		var versions []string
 		for line := range strings.FieldsSeq(body) {
-			v := strings.TrimPrefix(line, "v")
-			if stableVersion(v) {
+			if !goVersionRe.MatchString(line) {
+				return nil, "", xerrors.Wrap(errNoReleaseList, path+"/@v/list")
+			}
+			if v := strings.TrimPrefix(line, "v"); stableVersion(v) {
 				versions = append(versions, v)
 			}
 		}
@@ -214,6 +251,10 @@ func npmReleases(ctx context.Context, client *http.Client, pkg string) ([]releas
 	}
 	if err := getJSON(ctx, client, npmBase+pkg, &body); err != nil {
 		return nil, err
+	}
+
+	if body.Time == nil {
+		return nil, xerrors.Wrap(errNoReleaseList, "time")
 	}
 
 	out := make([]release, 0, len(body.Time))
@@ -237,6 +278,10 @@ func pypiReleases(ctx context.Context, client *http.Client, pkg string) ([]relea
 	}
 	if err := getJSON(ctx, client, pypiBase+pkg+"/json", &body); err != nil {
 		return nil, err
+	}
+
+	if body.Releases == nil {
+		return nil, xerrors.Wrap(errNoReleaseList, "releases")
 	}
 
 	out := make([]release, 0, len(body.Releases))
@@ -372,11 +417,15 @@ func reportOutdated(client *http.Client, declared []tool, opt options, now time.
 	cands := surveyOutdated(ctx, client, resolved, now)
 	body := outdatedReport(cands, now)
 
-	var actionable, held, failed int
+	var (
+		actionable, held int
+		unchecked        []string
+	)
 	for _, c := range cands {
 		switch {
 		case c.err != nil:
-			failed++
+			unchecked = append(unchecked, c.tool.id())
+			log.Printf("⚠️ %s（%s）の上流を確認できませんでした: %v", c.tool.id(), c.tool.backend, c.err)
 		case c.actionable():
 			actionable++
 		case c.heldByWindow():
@@ -384,6 +433,7 @@ func reportOutdated(client *http.Client, declared []tool, opt options, now time.
 		}
 	}
 
+	failed := len(unchecked)
 	log.Printf("ℹ️ tool-cooldown outdated: 対象 %d 件 / ランタイム除外 %d 件 / 窓 GitHub %d 日・レジストリ %d 日",
 		len(resolved), len(skipped), releaseWindowDays, registryWindowDays)
 	log.Printf("ℹ️ 今すぐ上げられる %d 件 / 窓待ち %d 件 / 上流を確認できず %d 件", actionable, held, failed)
@@ -392,6 +442,12 @@ func reportOutdated(client *http.Client, declared []tool, opt options, now time.
 		if writeErr := os.WriteFile(opt.summaryOut, []byte(body), summaryPerm); writeErr != nil {
 			return xerrors.Wrap(writeErr, "❌ write summary")
 		}
+	}
+	if failed > 0 && actionable == 0 {
+		return xerrors.Wrap(errInconclusive, fmt.Sprintf(
+			"❌ tool-cooldown outdated: 更新できるものは見つかりませんでしたが、対象 %d 件のうち %d 件（%s）の上流を確認できていません。"+
+				"理由は上の ⚠️ の行に在ります。一時的な通信の失敗なら、再実行すれば通ります", len(cands), failed, strings.Join(unchecked, ", "),
+		))
 	}
 	// 起票するかどうかは呼び出し側の判断なので、件数だけを渡す。
 	if out := os.Getenv("GITHUB_OUTPUT"); out != "" {

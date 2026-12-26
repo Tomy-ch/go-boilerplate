@@ -391,11 +391,11 @@ export const DOC_REPLACEMENTS: readonly DocReplacement[] = [
   ...forFile(".graphifyignore", [
     ["*.ja.md\n**/*.ja.md\n"],
   ]),
-  ...forFile("scripts/graphify-pending/main.go", [
+  ...forFile("scripts/agent/graphify-pending/main.go", [
     ["//\t*.ja.md         ファイル名のパターン", "//\t*.gen.sql       ファイル名のパターン"],
     ["// matchesGlob は `*.ja.md` のような、", "// matchesGlob は `*.gen.sql` のような、"],
   ]),
-  ...forFile("scripts/graphify-pending/main_test.go", [
+  ...forFile("scripts/agent/graphify-pending/main_test.go", [
     ["\t\t\tfiles := manifest(`{\"docs/rules.ja.md\":{\"semantic_hash\":\"stale\"},\"docs/rules.md\":{\"semantic_hash\":\"stale\"}}`)\n\t\t\tfiles[\"docs/rules.ja.md\"] = body\n\t\t\tfiles[\"docs/rules.md\"] = body\n\t\t\tfiles[\"ignore\"] = \"*.ja.md\\n**/*.ja.md\\n\"", "\t\t\tfiles := manifest(`{\"docs/a.gen.sql\":{\"semantic_hash\":\"stale\"},\"docs/rules.md\":{\"semantic_hash\":\"stale\"}}`)\n\t\t\tfiles[\"docs/a.gen.sql\"] = body\n\t\t\tfiles[\"docs/rules.md\"] = body\n\t\t\tfiles[\"ignore\"] = \"*.gen.sql\\n**/*.gen.sql\\n\""],
     ["\t\t\"拡張子パターンは深い階層にも当たる\":       {\"docs/adr/0001.ja.md\", \"*.ja.md\", true},\n\t\t\"拡張子パターンは正本に当たらない\":        {\"docs/adr/0001.md\", \"*.ja.md\", false},", "\t\t\"拡張子パターンは深い階層にも当たる\":       {\"docs/adr/0001.gen.sql\", \"*.gen.sql\", true},\n\t\t\"拡張子パターンは他の綴りに当たらない\":      {\"docs/adr/0001.md\", \"*.gen.sql\", false},"],
     ["\t\t\tassert.True(t, matchesGlob(\"rules.ja.md\", \"*.ja.md\"))", "\t\t\tassert.True(t, matchesGlob(\"rules.gen.sql\", \"*.gen.sql\"))"],

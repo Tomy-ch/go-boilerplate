@@ -7,7 +7,7 @@ on:
   pull_request:
     paths:
       - '.github/workflows/sample-removal-check.yaml'
-      - 'scripts/app-boot-check.sh'
+      - 'scripts/app/app-boot-check/**'
       - '.github/actions/setup-mise/action.yaml'
       - '.github/actions/setup-postgres/action.yaml'
       - 'cmd/**.go'
@@ -248,7 +248,7 @@ jobs:
         run: go build ./...
 
       - name: Boot the sample-free server
-        run: bash scripts/app-boot-check.sh
+        run: go run ./scripts/app/app-boot-check
 
       - name: Verify lint
         run: make go-lint

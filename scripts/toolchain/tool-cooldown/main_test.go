@@ -268,6 +268,16 @@ func Test_parseTools(t *testing.T) {
 			}
 		})
 
+		t.Run("行末にコメントが付いた宣言も読む", func(t *testing.T) {
+			t.Parallel()
+			got, err := parseTools([]byte("[tools]\nshellcheck = \"0.12.0\" # 理由\n" +
+				`node = { version = "24.11.0" } # 前は { version = "22.0.0" }` + "\n"))
+			require.NoError(t, err)
+			require.Len(t, got, 2)
+			assert.Equal(t, "shellcheck@0.12.0", got[0].id())
+			assert.Equal(t, "node@24.11.0", got[1].id())
+		})
+
 		// mise は tool option 付きの table 形式も受け付ける。version を持つ宣言は形が違ってもゲートに載せ、
 		// version の無い行（option だけの table や別の構造）は拾わずに読み進める。
 		t.Run("version を持つ table 形式の宣言は読み、version の無い行は拾わずに読み進める", func(t *testing.T) {
@@ -284,6 +294,116 @@ func Test_parseTools(t *testing.T) {
 				ids = append(ids, tool.id())
 			}
 			assert.ElementsMatch(t, []string{"node@24.11.0", "npm:markdownlint-cli2@0.23.2", "sqlc@1.31.1"}, ids)
+		})
+
+		t.Run("行末にコメントが付いた見出しでも、セクションの範囲を取り違えない", func(t *testing.T) {
+			t.Parallel()
+			got, err := parseTools([]byte("[tools] # CI 用\nsqlc = \"1.31.1\"\n[env] # 環境変数\nLGTM = \"0.30.0\"\n"))
+			require.NoError(t, err)
+			require.Len(t, got, 1)
+			assert.Equal(t, "sqlc@1.31.1", got[0].id())
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("宣言を解釈できなければ、読めたツールとともにエラーを返す", func(t *testing.T) {
+			t.Parallel()
+			got, err := parseTools([]byte("[tools]\nnode = '24.11.0'\nsqlc = \"1.31.1\"\n"))
+			require.ErrorIs(t, err, errUnreadableLine)
+			assert.Contains(t, err.Error(), "2 行目")
+			assert.Contains(t, err.Error(), "node = '24.11.0'")
+			require.Len(t, got, 1)
+			assert.Equal(t, "sqlc@1.31.1", got[0].id())
+		})
+
+		t.Run("見出しを解釈できなければエラーにする", func(t *testing.T) {
+			t.Parallel()
+			_, err := parseTools([]byte("[tools.node]\nversion = \"24.11.0\"\n"))
+			require.ErrorIs(t, err, errUnreadableLine)
+		})
+	})
+}
+
+func Test_sectionName(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("空白、引用符、行末のコメントを除いた名前を返す", func(t *testing.T) {
+			t.Parallel()
+			name, ok := sectionName(`[ "tools" ] # CI 用`)
+			require.True(t, ok)
+			assert.Equal(t, "tools", name)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("ツールを 1 件ずつ分けた見出しは受け付けない", func(t *testing.T) {
+			t.Parallel()
+			_, ok := sectionName("[tools.node]")
+			assert.False(t, ok)
+		})
+
+		t.Run("閉じていない見出しは受け付けない", func(t *testing.T) {
+			t.Parallel()
+			_, ok := sectionName("[tools")
+			assert.False(t, ok)
+		})
+	})
+}
+
+func Test_parseToolLine(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("宣言から key と版を返す", func(t *testing.T) {
+			t.Parallel()
+			got, ok := parseToolLine("tools", `"npm:pnpm" = "12.0.0"`)
+			require.True(t, ok)
+			assert.Equal(t, tool{key: "npm:pnpm", version: "12.0.0"}, got)
+		})
+
+		t.Run("版を持たない設定だけの行はツールとして返さない", func(t *testing.T) {
+			t.Parallel()
+			got, ok := parseToolLine("tools", `"npm:some-tool" = { allow_builds = ["esbuild"] }`)
+			require.True(t, ok)
+			assert.Empty(t, got)
+		})
+
+		t.Run("tools 以外のセクションの行は読まない", func(t *testing.T) {
+			t.Parallel()
+			got, ok := parseToolLine("env", `VERSION = '1.0.0'`)
+			require.True(t, ok)
+			assert.Empty(t, got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("table の版を読み取れなければ受け付けない", func(t *testing.T) {
+			t.Parallel()
+			_, ok := parseToolLine("tools", `node = { version = '24.11.0' }`)
+			assert.False(t, ok)
+		})
+
+		t.Run("複数の行に分けた宣言は受け付けない", func(t *testing.T) {
+			t.Parallel()
+			_, ok := parseToolLine("tools", `node = [`)
+			assert.False(t, ok)
+		})
+
+		t.Run("見出しを使わない tools の宣言は受け付けない", func(t *testing.T) {
+			t.Parallel()
+			_, ok := parseToolLine("", `tools.node = "24.11.0"`)
+			assert.False(t, ok)
 		})
 	})
 }
@@ -302,20 +422,20 @@ func Test_parsePyRequirements(t *testing.T) {
 			assert.Equal(t, "pypi:graphifyy[sql]@0.9.25", got[0].id())
 		})
 
-		t.Run("== で固定されていない行は読まない", func(t *testing.T) {
+		t.Run("行末のコメントが付いた固定を読む", func(t *testing.T) {
 			t.Parallel()
-			got, err := parsePyRequirements([]byte("sqlfluff>=4.0\n-r other.in\n"))
+			got, err := parsePyRequirements([]byte("sqlfluff == 4.6.0 # 理由\n"))
 			require.NoError(t, err)
-			assert.Empty(t, got)
+			require.Len(t, got, 1)
+			assert.Equal(t, "pypi:sqlfluff@4.6.0", got[0].id())
 		})
 
-		t.Run("継続行を持つ lockfile の形でも宣言の行だけを読む", func(t *testing.T) {
+		t.Run("1 文字の版を読む", func(t *testing.T) {
 			t.Parallel()
-			got, err := parsePyRequirements([]byte(pyLockFixture))
+			got, err := parsePyRequirements([]byte("sqlfluff==4\n"))
 			require.NoError(t, err)
-			require.Len(t, got, 2)
-			assert.Equal(t, "pypi:graphifyy@0.9.25", got[0].id())
-			assert.Equal(t, "pypi:networkx@3.6.1", got[1].id())
+			require.Len(t, got, 1)
+			assert.Equal(t, "pypi:sqlfluff@4", got[0].id())
 		})
 	})
 
@@ -327,6 +447,96 @@ func Test_parsePyRequirements(t *testing.T) {
 			t.Parallel()
 			_, err := parsePyRequirements([]byte(strings.Repeat("a", bufio.MaxScanTokenSize+1) + "\n"))
 			require.Error(t, err)
+		})
+
+		t.Run("範囲の指定は、最初の行を示し、読めた宣言とともにエラーにする", func(t *testing.T) {
+			t.Parallel()
+			got, err := parsePyRequirements([]byte("# 直接宣言\nsqlfluff>=4.0\ngraphifyy==0.9.25\nnetworkx>=3\n"))
+			require.ErrorIs(t, err, errUnreadableLine)
+			assert.Contains(t, err.Error(), `2 行目: "sqlfluff>=4.0"`)
+			assert.NotContains(t, err.Error(), "環境マーカー")
+			require.Len(t, got, 1)
+			assert.Equal(t, "pypi:graphifyy@0.9.25", got[0].id())
+		})
+
+		t.Run("版を 1 つに決めない == もエラーにする", func(t *testing.T) {
+			t.Parallel()
+			_, err := parsePyRequirements([]byte("sqlfluff==4.6.*\n"))
+			require.ErrorIs(t, err, errUnreadableLine)
+		})
+
+		t.Run("ほかのファイルの取り込みはエラーにする", func(t *testing.T) {
+			t.Parallel()
+			_, err := parsePyRequirements([]byte("-r other.in\n"))
+			require.ErrorIs(t, err, errUnreadableLine)
+		})
+
+		t.Run("書きかけの版はエラーにする", func(t *testing.T) {
+			t.Parallel()
+			_, err := parsePyRequirements([]byte("sqlfluff==4.6.\n"))
+			require.ErrorIs(t, err, errUnreadableLine)
+		})
+
+		t.Run("環境によって外れる固定はエラーにする", func(t *testing.T) {
+			t.Parallel()
+			_, err := parsePyRequirements([]byte("sqlfluff==4.6.0 ; python_version >= '3.12'\n"))
+			require.ErrorIs(t, err, errUnreadableLine)
+			assert.Contains(t, err.Error(), "1 行目")
+			assert.Contains(t, err.Error(), "環境マーカーは扱えません")
+		})
+
+		t.Run("空白を挟まない # は版の一部とみなしてエラーにする", func(t *testing.T) {
+			t.Parallel()
+			_, err := parsePyRequirements([]byte("sqlfluff==4.6.0#理由\n"))
+			require.ErrorIs(t, err, errUnreadableLine)
+		})
+	})
+}
+
+func Test_declaration_isMise(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("mise の宣言ファイルだけを真とする", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, declaration{path: miseFile}.isMise())
+			assert.True(t, declaration{path: miseToolFile}.isMise())
+			assert.False(t, declaration{path: "python/sqlfluff.in"}.isMise())
+		})
+	})
+}
+
+func Test_parseDeclaration(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("パスで形式を選んで読む", func(t *testing.T) {
+			t.Parallel()
+			mise, err := parseDeclaration(declaration{path: miseToolFile, content: []byte(miseOneAquaTool)})
+			require.NoError(t, err)
+			require.Len(t, mise, 1)
+			assert.Equal(t, "aqua:owner/repo@1.2.3", mise[0].id())
+
+			python, err := parseDeclaration(declaration{path: "python/graphify.in", content: []byte(pyRequirementsFixture)})
+			require.NoError(t, err)
+			require.Len(t, python, 1)
+			assert.Equal(t, "pypi:graphifyy[sql]@0.9.25", python[0].id())
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("解釈できない行があれば、パスを添え、読めたツールとともにエラーにする", func(t *testing.T) {
+			t.Parallel()
+			got, err := parseDeclaration(declaration{path: miseFile, content: []byte(miseOneAquaTool + "node = '24.11.0'\n")})
+			require.ErrorIs(t, err, errUnreadableLine)
+			assert.Contains(t, err.Error(), miseFile)
+			assert.Len(t, got, 1)
 		})
 	})
 }
@@ -1167,6 +1377,24 @@ func Test_addedFrom(t *testing.T) {
 			require.NoError(t, err)
 			assert.Empty(t, got)
 		})
+
+		t.Run("base で解釈できなかったツールは、追加として返す", func(t *testing.T) {
+			t.Parallel()
+			got, err := addedFrom([]declaration{{path: miseFile, content: []byte("[tools]\nsqlc = '1.31.1'\nair = \"1.67.5\"\n")}},
+				[]tool{{key: "sqlc", version: "1.31.1"}, {key: "air", version: "1.67.5"}})
+			require.NoError(t, err)
+			require.Len(t, got, 1)
+			assert.Equal(t, "sqlc@1.31.1", got[0].id())
+		})
+
+		t.Run("base の Python 宣言を読めなければ、同じ版の固定も追加として返す", func(t *testing.T) {
+			t.Parallel()
+			got, err := addedFrom([]declaration{{path: "python/sqlfluff.in", content: []byte("sqlfluff==4.6.0 ; python_version >= '3.12'\n")}},
+				[]tool{{key: "pypi:sqlfluff", version: "4.6.0"}})
+			require.NoError(t, err)
+			require.Len(t, got, 1)
+			assert.Equal(t, "pypi:sqlfluff@4.6.0", got[0].id())
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -1534,6 +1762,20 @@ func Test_goModuleAt(t *testing.T) {
 			require.ErrorIs(t, err, errNotFound)
 		})
 
+		t.Run("モジュールの有無を確かめられなければ、遡らずにエラーを返す", func(t *testing.T) {
+			t.Parallel()
+			client := fakeUpstream(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/golang.org/x/tools/cmd/godoc/@v/v0.1.0.info" {
+					w.WriteHeader(http.StatusBadGateway)
+					return
+				}
+				_, _ = io.WriteString(w, `{"Time":"2020-01-01T00:00:00Z"}`)
+			})
+
+			_, err := goModuleAt(t.Context(), client, "golang.org/x/tools/cmd/godoc", "0.1.0")
+			require.ErrorIs(t, err, errUpstreamStatus)
+		})
+
 		t.Run("遡れるモジュールパスが無ければ問い合わせずにエラーを返す", func(t *testing.T) {
 			t.Parallel()
 			client := fakeUpstream(t, respondStatus(http.StatusNotFound))
@@ -1541,6 +1783,43 @@ func Test_goModuleAt(t *testing.T) {
 			at, err := goModuleAt(t.Context(), client, "mockgen", "0.6.0")
 			require.ErrorIs(t, err, errNotFound)
 			assert.True(t, at.IsZero())
+		})
+	})
+}
+
+func Test_goModuleInfo(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("版の公開時刻を返す", func(t *testing.T) {
+			t.Parallel()
+			client := fakeUpstream(t, respondJSON("/go.uber.org/mock/@v/v0.6.0.info", `{"Time":"2026-07-20T00:00:00Z"}`))
+
+			at, err := goModuleInfo(t.Context(), client, "go.uber.org/mock", "0.6.0")
+			require.NoError(t, err)
+			assert.Equal(t, "2026-07-20T00:00:00Z", at.Format(time.RFC3339))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("版が無ければ、親のモジュールに在ってもエラーを返す", func(t *testing.T) {
+			t.Parallel()
+			client := fakeUpstream(t, respondJSON("/go.uber.org/mock/@v/v0.6.0.info", `{"Time":"2026-07-20T00:00:00Z"}`))
+
+			_, err := goModuleInfo(t.Context(), client, "go.uber.org/mock/mockgen", "0.6.0")
+			require.ErrorIs(t, err, errNotFound)
+		})
+
+		t.Run("応答に公開時刻が無ければエラーを返す", func(t *testing.T) {
+			t.Parallel()
+			client := fakeUpstream(t, respondJSON("/go.uber.org/mock/@v/v0.6.0.info", `{}`))
+
+			_, err := goModuleInfo(t.Context(), client, "go.uber.org/mock", "0.6.0")
+			require.ErrorIs(t, err, errNoPublishTime)
 		})
 	})
 }
@@ -1843,6 +2122,26 @@ func Test_report(t *testing.T) {
 	})
 }
 
+//nolint:paralleltest // captureLog がプロセス共有の log 出力先を差し替えるため並列化不可
+func Test_logViolation(t *testing.T) {
+	//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+	t.Run("正常系", func(t *testing.T) {
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("GitHub 上なら、宣言したファイルへの注釈も出す", func(t *testing.T) {
+			out := captureLog(t, func() { logViolation(miseFile, "窓を満たしていません", true) })
+			assert.Contains(t, out, "❌ 窓を満たしていません")
+			assert.Contains(t, out, "::error file="+miseFile+"::窓を満たしていません")
+		})
+
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("GitHub 上でなければ、注釈を出さない", func(t *testing.T) {
+			out := captureLog(t, func() { logViolation(miseFile, "窓を満たしていません", false) })
+			assert.Contains(t, out, "❌ 窓を満たしていません")
+			assert.NotContains(t, out, "::error")
+		})
+	})
+}
+
 func Test_parseArgs(t *testing.T) {
 	t.Parallel()
 
@@ -1957,6 +2256,21 @@ func Test_run(t *testing.T) {
 		})
 
 		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("gate は base との差分が無ければ、差分が無いことを報告して通す", func(t *testing.T) {
+			useMiseGateRepo(t, miseOneAquaTool, miseOneAquaTool)
+			path := filepath.Join(t.TempDir(), "summary.md")
+
+			out, err := runCaptured(t, []string{"gate", "--base=HEAD", "--summary-out=" + path}, offlineClient(), now)
+
+			require.NoError(t, err)
+			const want = "追加・更新されたツールはありません（宣言 1 件）"
+			assert.Contains(t, out, want)
+			body, readErr := os.ReadFile(path) //nolint:gosec // テスト内の一時ファイル
+			require.NoError(t, readErr)
+			assert.Contains(t, string(body), want)
+		})
+
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
 		t.Run("summary-out 指定でサマリを書き出す", func(t *testing.T) {
 			dir := useMiseWorkTree(t, miseOneAquaTool)
 			path := filepath.Join(dir, "summary.md")
@@ -2056,6 +2370,26 @@ func Test_run(t *testing.T) {
 			assert.Contains(t, err.Error(), "宣言ファイルの読み取り: "+miseToolFile)
 		})
 
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("gate でもツールが 1 件も無ければ、差分が無い場合と区別して失敗にする", func(t *testing.T) {
+			useMiseGateRepo(t, miseOneAquaTool, "[tools]\n")
+
+			out, err := runCaptured(t, []string{"gate", "--base=HEAD"}, offlineClient(), now)
+
+			require.ErrorIs(t, err, errNoTools)
+			assert.NotContains(t, out, "追加・更新されたツールはありません")
+		})
+
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("宣言ファイルからツールを 1 件も読み取れなければ失敗にする", func(t *testing.T) {
+			useMiseWorkTree(t, "[tools]\n")
+
+			out, err := runCaptured(t, []string{"audit"}, offlineClient(), now)
+
+			require.ErrorIs(t, err, errNoTools)
+			assert.NotContains(t, out, "違反なし")
+		})
+
 		// 読み切れなかった宣言を空として扱うと、そのツールは検査されないまま通る。
 		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
 		t.Run("mise.toml を読み切れなければ失敗にする", func(t *testing.T) {
@@ -2096,6 +2430,60 @@ func Test_run(t *testing.T) {
 
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "backend の解決")
+		})
+
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("audit で公開時刻を 1 件も取得できなければ、違反なしと報告せずに失敗にする", func(t *testing.T) {
+			useMiseWorkTree(t, miseOneAquaTool)
+
+			summaryOut := filepath.Join(t.TempDir(), "summary.md")
+
+			out, err := runCaptured(t, []string{"audit", "--summary-out=" + summaryOut}, offlineClient(), now)
+
+			require.ErrorIs(t, err, errNothingVerified)
+			assert.NotContains(t, out, "違反なし")
+			assert.Contains(t, out, "aqua:owner/repo@1.2.3")
+			body, readErr := os.ReadFile(summaryOut) //nolint:gosec // テスト内の一時ファイル
+			require.NoError(t, readErr)
+			assert.Contains(t, string(body), "aqua:owner/repo@1.2.3")
+		})
+
+		// ゼロ値を公開時刻として扱うと、時刻が欠けたツールがクールダウン検査を通る。
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("gate は応答に公開時刻が無いツールを失敗にする", func(t *testing.T) {
+			useMiseGateRepo(t, "[tools]\n", miseOneAquaTool)
+
+			out, err := runCaptured(t, []string{"gate", "--base=HEAD"},
+				fakeUpstream(t, respondJSON("/repos/owner/repo/releases/tags/v1.2.3", "{}")), now)
+
+			require.ErrorIs(t, err, errBlocking)
+			assert.Contains(t, out, "aqua:owner/repo@1.2.3")
+		})
+
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("outdated は、一部の上流を確認できず更新も無ければ、件数を渡さずに失敗にする", func(t *testing.T) {
+			useMiseWorkTree(t, miseOneAquaTool+"\"aqua:owner/missing\" = \"1.0.0\"\n")
+			output := filepath.Join(t.TempDir(), "output")
+			t.Setenv("GITHUB_OUTPUT", output)
+			client := fakeUpstream(t, respondJSON("/repos/owner/repo/releases",
+				`[{"tag_name":"v1.2.3","published_at":"`+aged+`T00:00:00Z"}]`))
+
+			_, err := runCaptured(t, []string{"outdated"}, client, now)
+
+			require.ErrorIs(t, err, errInconclusive)
+			assert.Contains(t, err.Error(), "aqua:owner/missing@1.0.0")
+			assert.NotContains(t, err.Error(), "aqua:owner/repo")
+			assert.NoFileExists(t, output)
+		})
+
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("解釈できない宣言があれば、ほかのツールを読めても失敗にする", func(t *testing.T) {
+			useMiseWorkTree(t, miseOneAquaTool+"node = '24.11.0'\n")
+
+			_, err := runCaptured(t, []string{"audit"}, offlineClient(), now)
+
+			require.ErrorIs(t, err, errUnreadableLine)
+			assert.Contains(t, err.Error(), miseFile)
 		})
 
 		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
@@ -2221,6 +2609,193 @@ func Test_getText(t *testing.T) {
 			_, err := getText(t.Context(), offlineClient(), goProxyBase+"example.com/mod/@v/list")
 
 			require.Error(t, err)
+		})
+	})
+}
+
+//nolint:paralleltest // t.Chdir がプロセス共有の状態を差し替えるため並列化不可
+func Test_readTools(t *testing.T) {
+	const pyDeclaration = "python/sqlfluff.in"
+	paths := []string{miseFile, miseToolFile}
+	writePyDeclaration := func(t *testing.T, content string) {
+		t.Helper()
+		require.NoError(t, os.MkdirAll(filepath.Dir(pyDeclaration), 0o750))
+		require.NoError(t, os.WriteFile(pyDeclaration, []byte(content), 0o600))
+	}
+
+	//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+	t.Run("正常系", func(t *testing.T) {
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("宣言されたツールを返す", func(t *testing.T) {
+			useMiseWorkTree(t, miseOneAquaTool)
+
+			got, err := readTools(paths)
+
+			require.NoError(t, err)
+			require.Len(t, got, 1)
+			assert.Equal(t, "aqua:owner/repo@1.2.3", got[0].id())
+		})
+	})
+
+	//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+	t.Run("異常系", func(t *testing.T) {
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("宣言ファイルが無ければ失敗する", func(t *testing.T) {
+			t.Chdir(t.TempDir())
+
+			_, err := readTools(paths)
+
+			require.ErrorIs(t, err, os.ErrNotExist)
+		})
+
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("ツールが 1 件も無ければ失敗する", func(t *testing.T) {
+			useMiseWorkTree(t, "[tools]\n")
+
+			_, err := readTools(paths)
+
+			require.ErrorIs(t, err, errNoTools)
+		})
+
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("Python の宣言が 1 件も無ければ、ほかのツールを読めても失敗する", func(t *testing.T) {
+			useMiseWorkTree(t, miseOneAquaTool)
+			writePyDeclaration(t, "# sqlfluff==4.6.0\n")
+
+			_, err := readTools(append(slices.Clone(paths), pyDeclaration))
+
+			require.ErrorIs(t, err, errNoTools)
+			assert.Contains(t, err.Error(), pyDeclaration)
+		})
+
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("Python の宣言が版を決めていなければ、ほかのツールを読めても失敗する", func(t *testing.T) {
+			useMiseWorkTree(t, miseOneAquaTool)
+			writePyDeclaration(t, "sqlfluff>=4.6\n")
+
+			_, err := readTools(append(slices.Clone(paths), pyDeclaration))
+
+			require.ErrorIs(t, err, errUnreadableLine)
+			assert.Contains(t, err.Error(), pyDeclaration)
+		})
+	})
+}
+
+//nolint:paralleltest // t.Chdir と captureLog がプロセス共有の状態を差し替えるため並列化不可
+func Test_selectTargets(t *testing.T) {
+	paths := []string{miseFile}
+	kept := tool{key: "aqua:owner/repo", version: "1.2.3"}
+	fresh := tool{key: "aqua:owner/new", version: "1.0.0"}
+
+	//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+	t.Run("正常系", func(t *testing.T) {
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("audit は全件を対象にする", func(t *testing.T) {
+			got, note, err := selectTargets("audit", "", paths, []tool{kept})
+
+			require.NoError(t, err)
+			assert.Equal(t, []tool{kept}, got)
+			assert.Empty(t, note)
+		})
+
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("gate は base に無いツールだけを対象にする", func(t *testing.T) {
+			useMiseGateRepo(t, miseOneAquaTool, miseOneAquaTool)
+
+			got, note, err := selectTargets("gate", "HEAD", paths, []tool{kept, fresh})
+
+			require.NoError(t, err)
+			assert.Equal(t, []tool{fresh}, got)
+			assert.Empty(t, note)
+		})
+
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("gate で差分が無ければ、その旨を返す", func(t *testing.T) {
+			useMiseGateRepo(t, miseOneAquaTool, miseOneAquaTool)
+
+			var (
+				got  []tool
+				note string
+				err  error
+			)
+			captureLog(t, func() { got, note, err = selectTargets("gate", "HEAD", paths, []tool{kept}) })
+
+			require.NoError(t, err)
+			assert.Empty(t, got)
+			assert.Contains(t, note, "宣言 1 件")
+		})
+	})
+
+	//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+	t.Run("異常系", func(t *testing.T) {
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("base を解決できなければ失敗する", func(t *testing.T) {
+			useMiseWorkTree(t, miseOneAquaTool)
+
+			_, _, err := selectTargets("gate", "no-such-ref", paths, []tool{kept})
+
+			require.Error(t, err)
+		})
+	})
+}
+
+func Test_requireVerified(t *testing.T) {
+	t.Parallel()
+
+	a := tool{key: "aqua:owner/a", version: "1.0.0"}
+	b := tool{key: "aqua:owner/b", version: "1.0.0"}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("audit で一部だけ取得できなければ通す", func(t *testing.T) {
+			t.Parallel()
+			require.NoError(t, requireVerified("audit", []tool{a, b}, []tool{a}))
+		})
+
+		t.Run("問い合わせる対象が無ければ通す", func(t *testing.T) {
+			t.Parallel()
+			require.NoError(t, requireVerified("audit", nil, nil))
+		})
+
+		t.Run("gate は対象の扱いを報告に任せる", func(t *testing.T) {
+			t.Parallel()
+			require.NoError(t, requireVerified("gate", []tool{a}, []tool{a}))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("audit で 1 件も取得できなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, requireVerified("audit", []tool{a}, []tool{a}), errNothingVerified)
+		})
+	})
+}
+
+func Test_nothingVerified(t *testing.T) {
+	t.Parallel()
+
+	a := tool{key: "aqua:owner/a", version: "1.0.0"}
+	b := tool{key: "aqua:owner/b", version: "1.0.0"}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("全件を取得できなければ true を返す", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, nothingVerified([]tool{a, b}, []tool{a, b}))
+		})
+
+		t.Run("1 件でも取得できていれば false を返す", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, nothingVerified([]tool{a, b}, []tool{a}))
+		})
+
+		t.Run("対象が無ければ false を返す", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, nothingVerified(nil, nil))
 		})
 	})
 }

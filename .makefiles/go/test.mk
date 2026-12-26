@@ -82,10 +82,10 @@ build-scripts:
 	@go build -o scripts/bin/ ./scripts/...
 	@echo "✅ ビルドが完了しました（scripts/bin/）。"
 
-# 判定は scripts/cover-gate（テストの当たる Go 側）が持つ。ここが渡すのはしきい値だけで、
+# 判定は scripts/lint/cover-gate（テストの当たる Go 側）が持つ。ここが渡すのはしきい値だけで、
 # 下限値そのものは docs/rules.md に紐づく設定なので make 側に残す。
 cover-gate:
-	@go run ./scripts/cover-gate -profile coverage.out -threshold $(COVERAGE_THRESHOLD)
+	@go run ./scripts/lint/cover-gate -profile coverage.out -threshold $(COVERAGE_THRESHOLD)
 
 # scripts 配下の計測は本体とはプロファイルを分ける。合流させると片方の劣化がもう片方の
 # 合否を動かし、片方の余裕がもう片方の下限割れを隠す。
@@ -95,7 +95,7 @@ cover-gate:
 cover-scripts:
 	@trap 'rm -f coverage-scripts.out' EXIT; $(LOAD_BAND); \
 	$$GOBP_NICE go test ./scripts/... -coverprofile=coverage-scripts.out -covermode=atomic -count=1 $$GO_TEST_P_FLAG && \
-	go run ./scripts/cover-gate -profile coverage-scripts.out -threshold $(SCRIPTS_COVERAGE_THRESHOLD)
+	go run ./scripts/lint/cover-gate -profile coverage-scripts.out -threshold $(SCRIPTS_COVERAGE_THRESHOLD)
 
 # go test のログから、成功しか報告していない行を落とす。何を落とすか・なぜ捨てて安全かは
 # .makefiles/README.md の go-test-fails 行が所管する。ここに残すのは各段の前提だけ。

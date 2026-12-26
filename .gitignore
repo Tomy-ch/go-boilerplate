@@ -53,11 +53,13 @@ docs/portal/index.html
 /actions-cutoff-lint
 /actions-mise-pin-lint
 /actions-shellcheck
+/app-boot-check
 /base-branch
 /ci-queue
 /cover-gate
 /doc-ref-lint
 /egress
+/entrypoint-boot-check
 /genctxkey
 /go-cooldown
 /graphify-check
@@ -75,6 +77,7 @@ docs/portal/index.html
 /release
 /repo-setup
 /required-check-lint
+/semver
 /shell-lint
 /stamp-openapi-version
 /sync-versions

@@ -56,6 +56,8 @@ const (
 var (
 	// errViolations は、解消すべき違反が残っていることを表すエラー。
 	errViolations = xerrors.New("pnpm cooldown exclusion violations")
+	// errNoWorkspaces は、検査する宣言ファイルが 1 つも見つからなかったことを表すエラー。
+	errNoWorkspaces = xerrors.New("no pnpm-workspace.yaml found")
 	// errBypassInvalidLine は、バイパス lockfile に解釈できない行があったことを表すエラー。
 	errBypassInvalidLine = xerrors.New("unreadable line in the bypass lockfile")
 	// errBypassDuplicateKey は、バイパス lockfile に同じキーが 2 度現れたことを表すエラー。
@@ -111,6 +113,10 @@ func run(root string, out io.Writer, today time.Time) error {
 	files, err := findWorkspaces(root)
 	if err != nil {
 		return err
+	}
+
+	if len(files) == 0 {
+		return xerrors.Wrap(errNoWorkspaces, root)
 	}
 
 	var exclusions []exclusion
