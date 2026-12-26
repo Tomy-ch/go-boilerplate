@@ -312,70 +312,89 @@ func Test_purgeByIDsLocksCartsInIDOrder(t *testing.T) {
 	testDB := testkit.NewTestDB(t)
 	repo := &repository{tracer: observability.NewMockInfraLayerTracer(t), db: testDB}
 
-	testkit.HoldSuiteSerialization(t, testDB)
-	ctx, cancel := context.WithTimeout(context.Background(), raceTestTimeout)
-	defer cancel()
-	db := driver.New(ctx, testDB)
-
 	const (
 		smallestCartID = "eeeeeeee-4444-4000-8000-0000000000f1"
 		middleCartID   = "eeeeeeee-4444-4000-8000-0000000000f2"
 		largestCartID  = "eeeeeeee-4444-4000-8000-0000000000f3"
 	)
-	firstID := createRaceUser(ctx, t, testDB, repo, "race-purge-user-1", "race.purge1@example.com")
-	secondID := createRaceUser(ctx, t, testDB, repo, "race-purge-user-2", "race.purge2@example.com")
-	thirdID := createRaceUser(ctx, t, testDB, repo, "race-purge-user-3", "race.purge3@example.com")
-	ids := []uuid.UUID{firstID, secondID, thirdID}
-	t.Cleanup(func() {
-		cleanupCtx, cleanupCancel := context.WithTimeout(context.WithoutCancel(ctx), raceTestTimeout)
-		defer cleanupCancel()
-		_, err := driver.New(cleanupCtx, testDB).Exec(cleanupCtx, "DELETE FROM carts WHERE user_id = ANY($1)", ids)
+
+	assertLocksInOrder := func(t *testing.T, heldCartID string, notYetLockedCartIDs ...string) {
+		t.Helper()
+		testkit.HoldSuiteSerialization(t, testDB)
+		ctx, cancel := context.WithTimeout(context.Background(), raceTestTimeout)
+		defer cancel()
+		db := driver.New(ctx, testDB)
+
+		firstID := createRaceUser(ctx, t, testDB, repo, "race-purge-user-1", "race.purge1@example.com")
+		secondID := createRaceUser(ctx, t, testDB, repo, "race-purge-user-2", "race.purge2@example.com")
+		thirdID := createRaceUser(ctx, t, testDB, repo, "race-purge-user-3", "race.purge3@example.com")
+		ids := []uuid.UUID{firstID, secondID, thirdID}
+		t.Cleanup(func() {
+			cleanupCtx, cleanupCancel := context.WithTimeout(context.WithoutCancel(ctx), raceTestTimeout)
+			defer cleanupCancel()
+			_, err := driver.New(cleanupCtx, testDB).Exec(cleanupCtx, "DELETE FROM carts WHERE user_id = ANY($1)", ids)
+			require.NoError(t, err)
+		})
+		_, err := db.Exec(ctx, "UPDATE users SET deleted_at = NOW() WHERE id = ANY($1)", ids)
 		require.NoError(t, err)
-	})
-	_, err := db.Exec(ctx, "UPDATE users SET deleted_at = NOW() WHERE id = ANY($1)", ids)
-	require.NoError(t, err)
-	// 最小の ID を真ん中に置く。SQL が並べ替えないと、どちらの端から読んでも、大きい ID が先にロックされる。
-	_, err = db.Exec(ctx,
-		"INSERT INTO carts (id, user_id, expires_at) VALUES "+
-			"($1, $2, NOW() + INTERVAL '30 days'), "+
-			"($3, $4, NOW() + INTERVAL '30 days'), "+
-			"($5, $6, NOW() + INTERVAL '30 days')",
-		middleCartID, firstID, smallestCartID, secondID, largestCartID, thirdID,
-	)
-	require.NoError(t, err)
+		// 最小の ID を真ん中に置く。SQL が並べ替えないと、どちらの端から読んでも、大きい ID が先にロックされる。
+		_, err = db.Exec(ctx,
+			"INSERT INTO carts (id, user_id, expires_at) VALUES "+
+				"($1, $2, NOW() + INTERVAL '30 days'), "+
+				"($3, $4, NOW() + INTERVAL '30 days'), "+
+				"($5, $6, NOW() + INTERVAL '30 days')",
+			middleCartID, firstID, smallestCartID, secondID, largestCartID, thirdID,
+		)
+		require.NoError(t, err)
 
-	lockCart := func(txCtx context.Context, query, cartID string) error {
-		var locked uuid.UUID
-		return driver.New(txCtx, testDB).QueryRow(txCtx, query, cartID).Scan(&locked)
-	}
-	var purged int64
-	holderErr, purgeErr := runWhileHolderHolds(ctx, t, testDB,
-		func(txCtx context.Context) error {
-			return lockCart(txCtx, "SELECT id FROM carts WHERE id = $1 FOR UPDATE", smallestCartID)
-		},
-		func(txCtx context.Context) error {
-			const query = "SELECT id FROM carts WHERE id = $1 FOR UPDATE NOWAIT"
-			if err := lockCart(txCtx, query, middleCartID); err != nil {
-				return err
-			}
-			return lockCart(txCtx, query, largestCartID)
-		},
-		func(txCtx context.Context) error {
-			// 索引の順に読む計画だと、SQL が並べ替えなくても ID の順になり得るため、使わせない。
-			for _, name := range []string{
-				"enable_indexscan", "enable_indexonlyscan", "enable_bitmapscan", "enable_mergejoin",
-			} {
-				if _, setErr := driver.New(txCtx, testDB).Exec(txCtx, "SET LOCAL "+name+" = off"); setErr != nil {
-					return setErr
+		lockCart := func(txCtx context.Context, query, cartID string) error {
+			var locked uuid.UUID
+			return driver.New(txCtx, testDB).QueryRow(txCtx, query, cartID).Scan(&locked)
+		}
+		var purged int64
+		holderErr, purgeErr := runWhileHolderHolds(ctx, t, testDB,
+			func(txCtx context.Context) error {
+				return lockCart(txCtx, "SELECT id FROM carts WHERE id = $1 FOR UPDATE", heldCartID)
+			},
+			func(txCtx context.Context) error {
+				for _, cartID := range notYetLockedCartIDs {
+					if err := lockCart(txCtx, "SELECT id FROM carts WHERE id = $1 FOR UPDATE NOWAIT", cartID); err != nil {
+						return err
+					}
 				}
-			}
-			var purgeByIDsErr error
-			purged, purgeByIDsErr = repo.PurgeByIDs(txCtx, ids)
-			return purgeByIDsErr
-		},
-	)
+				return nil
+			},
+			func(txCtx context.Context) error {
+				// 索引の順に読む計画だと、SQL が並べ替えなくても ID の順になり得るため、使わせない。
+				for _, name := range []string{
+					"enable_indexscan", "enable_indexonlyscan", "enable_bitmapscan", "enable_mergejoin",
+				} {
+					if _, setErr := driver.New(txCtx, testDB).Exec(txCtx, "SET LOCAL "+name+" = off"); setErr != nil {
+						return setErr
+					}
+				}
+				var purgeByIDsErr error
+				purged, purgeByIDsErr = repo.PurgeByIDs(txCtx, ids)
+				return purgeByIDsErr
+			},
+		)
 
-	require.NoError(t, holderErr, "最小の ID のカートを待つ間に、大きい ID のカートをロックしている")
-	require.NoError(t, purgeErr)
-	assert.Equal(t, int64(3), purged)
+		require.NoError(t, holderErr, "先行役が握るカートを待つ間に、それより大きい ID のカートをロックしている")
+		require.NoError(t, purgeErr)
+		assert.Equal(t, int64(3), purged)
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("最小のIDのカートを待つ間は、中央と最大のIDのカートをロックしない", func(t *testing.T) {
+			t.Parallel()
+			assertLocksInOrder(t, smallestCartID, middleCartID, largestCartID)
+		})
+
+		t.Run("中央のIDのカートを待つ間は、最大のIDのカートをロックしない", func(t *testing.T) {
+			t.Parallel()
+			assertLocksInOrder(t, middleCartID, largestCartID)
+		})
+	})
 }
