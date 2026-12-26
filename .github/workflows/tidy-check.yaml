@@ -109,7 +109,7 @@ jobs:
           mkdir -p /tmp
 
           # A failed command writes no diff, so its own exit code has to be read before the diff's.
-          go mod tidy 2>&1 | tee /tmp/go-mod-tidy.log
+          go mod tidy 2>&1 | tee /tmp/go-mod-tidy.diff
           code="${PIPESTATUS[0]}"
           reason='the command failed'
 
@@ -119,7 +119,6 @@ jobs:
             reason='go.mod / go.sum differ'
           else
             echo "::error::\`go mod tidy\` itself failed with exit code $code"
-            mv /tmp/go-mod-tidy.log /tmp/go-mod-tidy.diff
           fi
 
           echo "exit_code=$code" >> "$GITHUB_OUTPUT"
