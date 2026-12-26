@@ -270,8 +270,8 @@ func Test_parseTools(t *testing.T) {
 
 		t.Run("行末にコメントが付いた宣言も読む", func(t *testing.T) {
 			t.Parallel()
-			got, err := parseTools([]byte("[tools]\nshellcheck = \"0.12.0\" # 理由\n"+
-				`node = { version = "24.11.0" } # 理由`+"\n"))
+			got, err := parseTools([]byte("[tools]\nshellcheck = \"0.12.0\" # 理由\n" +
+				`node = { version = "24.11.0" } # 理由` + "\n"))
 			require.NoError(t, err)
 			require.Len(t, got, 2)
 			assert.Equal(t, "shellcheck@0.12.0", got[0].id())
