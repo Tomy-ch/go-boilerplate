@@ -17,7 +17,7 @@
 
 ## 公開 API
 
-- `Engine` — 常駐 consumer。`NewEngine(sub, reprovision, fanout, wakeups, revocations, sleeper, log, tf, metrics, set)`。
+- `Engine` — 常駐 consumer。`NewEngine(deps EngineDeps, set Settings)`。
   `Run(ctx) error` が loop 本体。
 - `Settings` — `BatchSize`（既定 10。queue 自身の上限）と `ErrorBackoff`（既定 5 秒）。ゼロ値と負値は既定へ
   フォールバックする。receive が long poll であり、どちらの値もデプロイ先で変わらないため config は無い。
