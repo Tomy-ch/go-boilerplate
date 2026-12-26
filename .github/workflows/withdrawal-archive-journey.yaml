@@ -9,7 +9,7 @@ on:
       - '.makefiles/app/worker.mk'
       - '.makefiles/app/env.mk'
       - 'makefile'
-      - 'scripts/withdrawal-archive-journey/**'
+      - 'scripts/app/withdrawal-archive-journey/**'
       - 'scripts/setup/remove-sample-api/sample-manifest.ts'
       - 'cmd/**'
       - 'internal/**'

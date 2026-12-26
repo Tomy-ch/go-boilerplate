@@ -27,5 +27,5 @@ Realtime Delivery の table を `cmd/` のサブコマンドとして作り（[`
 |---|---|---|
 |`realtime-smoke/`|Realtime Delivery が production で行う呼び出し — DynamoDB の conditional put / `ConsistentRead` query / pagination / TTL、SNS topic → N 個の SQS queue への `RawMessageDelivery` 配送と queue policy — を AWS SDK Go v2 で DynamoDB Local と GoAWS に投げ、呼び出しごとに 互換（受理され事後条件も成立）/ 非互換（受理されたが事後条件が不成立、または拒否）/ 未対応（エミュレータが未実装を明示）/ 検証不能（transport 失敗、または先行検査の失敗）を表にする。local compatibility implementation の範囲になるのは 非互換 / 未対応 の行だけで、末尾の要約はそれだけを列挙する。resource は実行ごとの乱数名で作り終了時に削除する（`-keep` で残せる）。検証不能が 1 件でもあれば非 0 で終了し（何も見ていない実行がクリーンに読めてはならない）、`-strict` は CI 向けにそれを 非互換 / 未対応 へ広げる。wire protocol の probe（AWS JSON 1.0 での `ListQueues`）を最初に置くのは後続の全呼び出しがそれに依存するためで、先行検査の失敗は依存する行を落とさず 検証不能 として表に残す。|`make realtime-smoke`|
 |`withdrawal-archive-journey/`|退会イベントが配送され、再配信の後も証跡が正しいことを照合する|`make withdrawal-archive-journey-ci` <!-- sample-api:line -->|
-|`app-boot-check.sh`|サーバーをビルドして起動し、`GET /ready` が 200 を返すことを確かめる|`app-di-startup-check.yaml` / `sample-removal-check.yaml`|
-|`entrypoint-boot-check.sh`|`job` か `worker` の入口を存在しない名前で起動し、その名前を拒否する所まで進むことを確かめる|`job-boot-check.yaml` / `worker-boot-check.yaml`|
+|`app-boot-check/`|サーバーをビルドして起動し、`GET /ready` が 200 を返すことを確かめる|`app-di-startup-check.yaml` / `sample-removal-check.yaml`|
+|`entrypoint-boot-check/`|`job` か `worker` の入口を存在しない名前で起動し、その名前を拒否する所まで進むことを確かめる|`job-boot-check.yaml` / `worker-boot-check.yaml`|

@@ -120,7 +120,7 @@ jobs:
         if: steps.config.outputs.configured == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: go run ./scripts/graphify-share seed
+        run: go run ./scripts/agent/graphify-share seed
 
       - name: Refresh the structural manifest before measuring
         if: steps.config.outputs.configured == 'true'
@@ -145,7 +145,7 @@ jobs:
         id: before
         run: |
           set -euo pipefail
-          stamp=$(go run ./scripts/graphify-share semantic-stamp)
+          stamp=$(go run ./scripts/agent/graphify-share semantic-stamp)
           echo "stamp=$stamp" >> "$GITHUB_OUTPUT"
 
       # The list is fixed before the model runs, from the same detection and cache lookup the skill
@@ -235,7 +235,7 @@ jobs:
         env:
           EXECUTION_FILE: ${{ steps.extraction.outputs.execution_file }}
         run: |
-          go run ./scripts/graphify-coverage -trace "$EXECUTION_FILE" \
+          go run ./scripts/agent/graphify-coverage -trace "$EXECUTION_FILE" \
             -targets tmp/graphify-coverage/targets.txt -exclude .claude/skills/graphify,graphify-out
 
       # The reading check compares against the files as they are now, so a document emptied after it
@@ -273,7 +273,7 @@ jobs:
           REMAINING: ${{ steps.remaining.outputs.files }}
         run: |
           set -euo pipefail
-          after=$(go run ./scripts/graphify-share semantic-stamp)
+          after=$(go run ./scripts/agent/graphify-share semantic-stamp)
           if [ "$REMAINING" != 0 ]; then
             echo "::error::semantic extraction is incomplete (${WAITING} pending before, ${REMAINING} after)"
             exit 1
@@ -291,9 +291,9 @@ jobs:
         run: |
           set -euo pipefail
           make graphify-export-ci
-          PATH="${XDG_CACHE_HOME:-$HOME/.cache}/go-boilerplate/graphify/bin:$PATH" go run ./scripts/graphify-share bundle
-          go run ./scripts/graphify-check -artifact -dir tmp/graphify-share/publish/graphify
-          go run ./scripts/graphify-check -artifact -dir tmp/graphify-share/publish/graphify-seed
+          PATH="${XDG_CACHE_HOME:-$HOME/.cache}/go-boilerplate/graphify/bin:$PATH" go run ./scripts/agent/graphify-share bundle
+          go run ./scripts/agent/graphify-check -artifact -dir tmp/graphify-share/publish/graphify
+          go run ./scripts/agent/graphify-check -artifact -dir tmp/graphify-share/publish/graphify-seed
 
       - name: Publish the shared graph
         if: steps.config.outputs.configured == 'true'

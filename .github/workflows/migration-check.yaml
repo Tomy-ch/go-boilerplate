@@ -5,7 +5,7 @@ on:
   pull_request:
     paths:
       - 'database/migrations/**'
-      - 'scripts/migration-lint/**'
+      - 'scripts/lint/migration-lint/**'
       - 'go.mod'
       - 'go.sum'
       - 'pkg/xerrors/**'

@@ -182,9 +182,9 @@ outside the checkout root. A terminal's login-shell path may
 differ from the hook's. Use the explicit unknown mode when you cannot establish the hook's path.
 
 ```sh
-sh scripts/rtk-diagnose.sh
-sh scripts/rtk-diagnose.sh --hook-path "$HOOK_PATH"
-sh scripts/rtk-diagnose.sh --hook-path-unknown
+sh scripts/agent/rtk-diagnose.sh
+sh scripts/agent/rtk-diagnose.sh --hook-path "$HOOK_PATH"
+sh scripts/agent/rtk-diagnose.sh --hook-path-unknown
 ```
 
 The first command compares the RTK you invoke explicitly in the current shell environment. The

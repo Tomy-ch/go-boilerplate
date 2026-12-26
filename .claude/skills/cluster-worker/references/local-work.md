@@ -36,8 +36,10 @@ load*):
 #<PR>（worker<N>）: CI 開始 head <SHA>
 ```
 
+- **Do not wait for a free place before you open the draft or push.** The limit is on the PRs of this cluster that run CI at the same time, not on how
+  many PRs are open. The lead stops what exceeds it.
 - The lead may stop the checks of your PR and resume them later. Stopped checks show as cancelled, and `ci-gate` does not turn green. That is
-  not a failure: do not run them again yourself, and do not push to start them.
+  not a failure: do not run them again yourself, and do not push only to start them.
 - Put the fixes you have into one push. When you know that you will push again, tell the lead, who can stop the current run.
 
 ## 5. What an override cannot do
