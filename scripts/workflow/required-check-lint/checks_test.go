@@ -274,6 +274,47 @@ func Test_checkRequiredChecks(t *testing.T) {
 	})
 }
 
+func Test_reportableContexts(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("名前の決まった job は、同じ名前のものだけを返す", func(t *testing.T) {
+			t.Parallel()
+
+			scan := scanFile(t, "scan.yaml")
+
+			got, fixed := reportableContexts([]string{"build", "scan"}, scan, scan.Jobs[0])
+
+			assert.True(t, fixed)
+			assert.Equal(t, []string{"scan"}, got)
+		})
+
+		t.Run("名前の決まらない job は、なりうるものをすべて返す", func(t *testing.T) {
+			t.Parallel()
+
+			other := file(t, "a.yaml", "on: pull_request", "jobs:", "  a:", "    name: ${{ x }}", "    steps: []")
+
+			got, fixed := reportableContexts([]string{"build", "scan"}, other, other.Jobs[0])
+
+			assert.False(t, fixed)
+			assert.Equal(t, []string{"build", "scan"}, got)
+		})
+
+		t.Run("pull_request で起動しない workflow の、名前の決まらない job には空を返す", func(t *testing.T) {
+			t.Parallel()
+
+			called := file(t, "a.yaml", "on: workflow_call", "jobs:", "  a:", "    name: ${{ x }}", "    steps: []")
+
+			got, fixed := reportableContexts([]string{"scan"}, called, called.Jobs[0])
+
+			assert.False(t, fixed)
+			assert.Empty(t, got)
+		})
+	})
+}
+
 func Test_reportedName(t *testing.T) {
 	t.Parallel()
 

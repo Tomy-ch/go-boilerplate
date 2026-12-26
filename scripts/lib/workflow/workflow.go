@@ -186,7 +186,7 @@ func readJobs(root Node) ([]Job, error) {
 		if err != nil {
 			return nil, err
 		}
-		jobs = append(jobs, Job{Node: Node{Line: e.key.Line, yaml: e.value.yaml}, ID: e.key.Text(), Steps: steps})
+		jobs = append(jobs, Job{Line: e.key.Line, yaml: e.value.yaml, ID: e.key.Text(), Steps: steps})
 	}
 
 	return jobs, nil

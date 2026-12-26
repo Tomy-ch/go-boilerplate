@@ -25,12 +25,12 @@ var errWrite = xerrors.New("書けません")
 
 type brokenWriter struct{}
 
-func (brokenWriter) Write([]byte) (int, error) { return 0, errWrite }
-
 type failFirstWriter struct {
 	failed  bool
 	written strings.Builder
 }
+
+func (brokenWriter) Write([]byte) (int, error) { return 0, errWrite }
 
 func (w *failFirstWriter) Write(p []byte) (int, error) {
 	if !w.failed {

@@ -19,6 +19,8 @@ var (
 	defaultTypes = []string{"opened", "synchronize", "reopened"}
 	// requiredTypes のうち edited は、base の変更で起きる。起動しないと、変える前の base での成功が残る。
 	requiredTypes = []string{"opened", "synchronize", "reopened", "edited"}
+	// expressionRe は `${{ }}` の式 1 つに当たる。文字列の中の `}}` では終わらない。
+	expressionRe = regexp.MustCompile(`\$\{\{(?:'[^']*'|[^'])*?\}\}`)
 )
 
 // filter は `pull_request` に残った絞り込みのキーと、その行番号。
@@ -41,16 +43,8 @@ func checkRequiredChecks(contexts []string, files []workflow.File) []lintreport.
 
 	for _, file := range files {
 		for _, job := range file.Jobs {
-			name, fixed := reportedName(job)
-			// pull_request で起動しない workflow は、ほかから呼ばれるか、手で動かすもの。決まらない名前まで
-			// 疑うと、必須の検査と関わりのない job を拒んでしまう。
-			if _, onPullRequest := pullRequestTrigger(file); !fixed && !onPullRequest {
-				continue
-			}
-			for _, context := range contexts {
-				if !name.MatchString(context) {
-					continue
-				}
+			matched, fixed := reportableContexts(contexts, file, job)
+			for _, context := range matched {
 				reported[context]++
 				findings = append(findings, checkTrigger(context, file)...)
 				if !fixed {
@@ -79,8 +73,25 @@ func checkRequiredChecks(contexts []string, files []workflow.File) []lintreport.
 	return findings
 }
 
-// expressionRe は `${{ }}` の式 1 つに当たる。文字列の中の `}}` では終わらない。
-var expressionRe = regexp.MustCompile(`\$\{\{(?:'[^']*'|[^'])*?\}\}`)
+// reportableContexts は、contexts のうち job が報告しうるものと、報告する名前が決まっているかを返す。
+//
+// pull_request で起動しない workflow は、ほかから呼ばれるか、手で動かすもの。決まらない名前まで疑うと、
+// 必須の検査と関わりのない job を拒んでしまうので、空を返す。
+func reportableContexts(contexts []string, file workflow.File, job workflow.Job) ([]string, bool) {
+	name, fixed := reportedName(job)
+	if _, onPullRequest := pullRequestTrigger(file); !fixed && !onPullRequest {
+		return nil, false
+	}
+
+	var matched []string
+	for _, context := range contexts {
+		if name.MatchString(context) {
+			matched = append(matched, context)
+		}
+	}
+
+	return matched, fixed
+}
 
 // reportedName は、job が検査の結果を報告する名前に当たる正規表現を返す。`name:` があればその値、無ければ id。
 // 実行するまで決まらない部分（式、matrix の値、再利用 workflow の中の job）は何にでも当たるものとし、false も返す。

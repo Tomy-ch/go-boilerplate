@@ -37,6 +37,11 @@ type TextLine struct {
 	Text   string
 }
 
+type entry struct {
+	key   Node
+	value Node
+}
+
 func parseDocument(source string) (Node, error) {
 	decoder := yaml.NewDecoder(strings.NewReader(source))
 
@@ -144,11 +149,10 @@ func (n Node) LineOf(lines []string, word *regexp.Regexp, nth int) int {
 	from := len(string(runes[:min(n.yaml.Column-1, len(runes))]))
 	from += len(propertiesRe.FindString(source[from:]))
 
-	switch n.yaml.Style & (yaml.LiteralStyle | yaml.FoldedStyle | yaml.DoubleQuotedStyle) {
-	case yaml.LiteralStyle, yaml.FoldedStyle:
+	if n.yaml.Style&(yaml.LiteralStyle|yaml.FoldedStyle) != 0 {
 		// `|` と `>` の行には値が無く、行末コメントが書かれていることがある。
 		from += strings.Index(source[from:], "\n") + 1
-	case yaml.DoubleQuotedStyle:
+	} else if n.yaml.Style&yaml.DoubleQuotedStyle != 0 {
 		// エスケープで書いた語は元の綴りに現れないので、数が合わなければ、どれが nth 番目か分からない。
 		source = source[:from+len(doubleQuotedRe.FindString(source[from:]))]
 		if len(word.FindAllString(source[from:], -1)) != len(word.FindAllString(n.yaml.Value, -1)) {
@@ -182,11 +186,6 @@ func (n Node) TextLines() []TextLine {
 	}
 
 	return lines
-}
-
-type entry struct {
-	key   Node
-	value Node
 }
 
 func (n Node) entries() []entry {

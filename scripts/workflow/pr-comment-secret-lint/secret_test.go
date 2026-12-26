@@ -303,10 +303,10 @@ func Test_secretReferences(t *testing.T) {
 			assert.Equal(t, []reference{{name: "NPM_TOKEN", nth: 0}}, secretReferences("  x: ${{ secrets\n        .NPM_TOKEN }}"))
 		})
 
-		t.Run("閉じていない式は検査対象にしない（構文誤りは actionlint の担当）", func(t *testing.T) {
+		t.Run("閉じていない式の中の secret も返す", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Empty(t, secretReferences("  x: ${{ secrets.NPM_TOKEN"))
+			assert.Equal(t, []reference{{name: "NPM_TOKEN"}}, secretReferences("  x: ${{ secrets.NPM_TOKEN"))
 		})
 
 		t.Run("GITHUB_TOKEN と別 secret が同居しても別 secret だけを返す", func(t *testing.T) {

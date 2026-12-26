@@ -34,6 +34,13 @@ type scan struct {
 	jobs     int
 }
 
+// reference は `secrets` コンテキストへの参照 1 つ。name は secret の名前で、コンテキスト全体の参照なら空。
+// nth は、値の中で何番目（0 始まり）に現れる `secrets` か。
+type reference struct {
+	name string
+	nth  int
+}
+
 // scanWorkflow は workflow 1 本を調べ、渡してはいけない secret の参照を違反として返す。
 //
 // ジョブの外の参照も、コメントを投稿するジョブがあれば違反になる。トップレベルの `env:` はすべての
@@ -84,13 +91,6 @@ func findSecrets(file workflow.File, node workflow.Node, message func(secret str
 
 func usesCommentAction(job workflow.Job) bool {
 	return slices.ContainsFunc(job.Steps, func(step workflow.Step) bool { return step.Calls(workflow.CommentAction) })
-}
-
-// reference は `secrets` コンテキストへの参照 1 つ。name は secret の名前で、コンテキスト全体の参照なら空。
-// nth は、値の中で何番目（0 始まり）に現れる `secrets` か。
-type reference struct {
-	name string
-	nth  int
 }
 
 // secretReferences は、text の `${{ }}` の中にある、許していない secret の参照を返す。
