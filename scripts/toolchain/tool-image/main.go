@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -304,7 +305,7 @@ func (b builder) buildEnv(ctx context.Context) []string {
 		return env
 	}
 
-	return append(env, tokenVariable+"="+borrowed)
+	return slices.Concat(env, []string{tokenVariable + "=" + borrowed})
 }
 
 // cleanup は、外せないことを知らせるだけにします。残っても、誰も使わない名前です。
