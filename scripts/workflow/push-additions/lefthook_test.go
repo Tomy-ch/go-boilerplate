@@ -9,26 +9,37 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-const (
-	yamlString = "!!str"
-	yamlBool   = "!!bool"
-)
-
 // hookCommand は、.lefthook.yaml の項目 1 つ。
 type hookCommand map[string]yaml.Node
 
-// value は、key の値を返す。lefthook が違う型として読む書き方は通さない。
-func (c hookCommand) value(t *testing.T, key, tag string) string {
+// node は、key の値を返す。lefthook が違う型として読む書き方は通さない。
+func (c hookCommand) node(t *testing.T, key, tag string) *yaml.Node {
 	t.Helper()
 
 	node, ok := c[key]
 	require.True(t, ok, key)
 	require.Equal(t, tag, node.ShortTag(), key)
 
-	return node.Value
+	return &node
 }
 
-// prePush は、全部の項目が run を持つことを確かめて、.lefthook.yaml の pre-push から name の項目を返す。
+func (c hookCommand) text(t *testing.T, key string) string {
+	t.Helper()
+
+	return c.node(t, key, "!!str").Value
+}
+
+func (c hookCommand) usesStdin(t *testing.T) bool {
+	t.Helper()
+
+	var used bool
+
+	require.NoError(t, c.node(t, "use_stdin", "!!bool").Decode(&used))
+
+	return used
+}
+
+// prePush は、全部の項目の型を確かめて、.lefthook.yaml の pre-push から name の項目を返す。
 func prePush(t *testing.T, name string) hookCommand {
 	t.Helper()
 
@@ -47,7 +58,15 @@ func prePush(t *testing.T, name string) hookCommand {
 	require.NoError(t, node.Decode(&hook))
 
 	for _, command := range hook.Commands {
-		command.value(t, "run", yamlString)
+		command.text(t, "run")
+
+		if _, ok := command["files"]; ok {
+			command.text(t, "files")
+		}
+
+		if _, ok := command["use_stdin"]; ok {
+			command.usesStdin(t)
+		}
 	}
 
 	require.Contains(t, hook.Commands, name)
@@ -65,24 +84,24 @@ func TestPrePushSecretScan(t *testing.T) {
 			t.Parallel()
 
 			command := prePush(t, "secret-scan")
-			assert.Equal(t, "echo .lefthook.yaml", command.value(t, "files", yamlString))
-			assert.Contains(t, command.value(t, "run", yamlString), "{files}")
+			assert.Equal(t, "echo .lefthook.yaml", command.text(t, "files"))
+			assert.Contains(t, command.text(t, "run"), "{files}")
 		})
 
 		t.Run("secret-scan-push は、正味の差分が無い push でも飛ばされない形で定義されている", func(t *testing.T) {
 			t.Parallel()
 
 			command := prePush(t, "secret-scan-push")
-			assert.Equal(t, "echo .lefthook.yaml", command.value(t, "files", yamlString))
-			assert.Contains(t, command.value(t, "run", yamlString), "{files}")
+			assert.Equal(t, "echo .lefthook.yaml", command.text(t, "files"))
+			assert.Contains(t, command.text(t, "run"), "{files}")
 		})
 
 		t.Run("secret-scan-push は、push する参照の一覧を標準入力で、remote の名前を引用して受け取る", func(t *testing.T) {
 			t.Parallel()
 
 			command := prePush(t, "secret-scan-push")
-			assert.Equal(t, "true", command.value(t, "use_stdin", yamlBool))
-			assert.Contains(t, command.value(t, "run", yamlString), "REMOTE='{1}'")
+			assert.True(t, command.usesStdin(t))
+			assert.Contains(t, command.text(t, "run"), "REMOTE='{1}'")
 		})
 	})
 }

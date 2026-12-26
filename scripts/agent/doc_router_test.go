@@ -282,7 +282,7 @@ func TestDocRouterApplyPatch(t *testing.T) {
 
 			f := newRouterFixture(t)
 
-			assert.Empty(t, f.launch(t, f.repo, patch(t, f.foreign(t), "*** Update File: src/file.ts")))
+			assert.Empty(t, f.launch(t, f.repo, patch(t, f.foreign(t), "*** Update File: "+filepath.Join(f.repo, "src", "file.ts"))))
 		})
 
 		t.Run("対象が無関係な checkout のファイルなら黙って通す", func(t *testing.T) {
