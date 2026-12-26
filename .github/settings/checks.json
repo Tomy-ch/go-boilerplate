@@ -284,6 +284,11 @@
         "internal/cli/mergedml/**",
         "cmd/dump_schema.go",
         "cmd/merge_dml.go",
+        "cmd/migrate.go",
+        "internal/cli/migrate/**",
+        "embed.go",
+        "docker/schemacrawler/**",
+        "docs/db-schema/**",
         "internal/infrastructure/rdb/sqlc/gen/**",
         "env/.env",
         "env/.env.ci"

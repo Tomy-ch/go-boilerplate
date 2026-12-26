@@ -205,7 +205,7 @@ classes = ["mise"]
 classes = ["mise"]
 
 [job."gen-db-artifacts-check.yaml:generate-db-check"]
-classes = ["mise"]
+classes = ["image"]
 
 [job."gen-go-artifacts-check.yaml:generate-go-check"]
 classes = ["mise"]
