@@ -35,7 +35,7 @@
 | ローカル golangci-lint が CI と食い違う / `golangci-lint: not found` | §8 |
 | `commitlint: not found` / `orval: not found` / ツールが古い | §9 → `tools-upgrade`（版の更新） |
 | コンテナ経由のゲートが `ERR_PNPM_VERIFY_DEPS_BEFORE_RUN` で落ちる / Docker 内でだけ落ちる | §9 |
-| 触っていないパッケージの依存が無いとコンテナ側のゲートが言う / `make` では落ちるのに素の `docker compose run` では通る | §9 |
+| 触っていないパッケージの依存が無いとコンテナ側のゲートが言う / `make` では通るのに素の `docker compose run` では落ちる | §9 |
 | 自分の変更と無関係な理由でフックが落ちる | §10 |
 | 複数の worktree を開いている状態で、変更と無関係にゲートが落ちる／異常に遅い | §19 |
 | `make go-lint` がスキップ・低速化・CI 委譲された理由を知りたい | §19 |
@@ -218,7 +218,7 @@ CI の失敗を再現するときは必ず full 設定を使う。
 
 | 原因 | 見分け方 | 対処 |
 | --- | --- | --- |
-| 素の `docker compose run` | `make` では通り、素のコマンドでは落ちる | `make` から実行する。素のコマンドは Compose のプロジェクトのイメージを使い、それを組み直すものは無い |
+| 素の `docker compose run` | `make` では通り、素のコマンドでは落ちる | `make` から実行する。素のコマンドは Compose のプロジェクトのイメージを使い、それは入力が変わっても組み直されない |
 | ホスト側のツリーが古い | ホストで走らせた `-ci` ターゲットだけが落ちる | ホストの依存を入れ直す（`pnpm --dir scripts install --frozen-lockfile`） |
 | hash に入らないものが変わった、またはキャッシュ層が壊れている | 入力が同じどの checkout でも、同じイメージで落ちる | `make tool-runners-build-clean` |
 

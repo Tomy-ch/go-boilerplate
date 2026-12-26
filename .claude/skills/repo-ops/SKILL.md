@@ -51,7 +51,7 @@ Three facts explain almost everything below:
 | Local golangci-lint disagrees with CI, or `golangci-lint: not found` | §8 |
 | `commitlint: not found`, `orval: not found`, stale tool version | §9 → `tools-upgrade` (version bumps) |
 | `ERR_PNPM_VERIFY_DEPS_BEFORE_RUN` in a containerized gate, or one gate fails only inside Docker | §9 |
-| A containerized gate reports missing dependencies for a package you never touched, or `make` fails where a bare `docker compose run` passes | §9 |
+| A containerized gate reports missing dependencies for a package you never touched, or `make` passes where a bare `docker compose run` fails | §9 |
 | A hook fails for something outside your change | §10 |
 | A gate fails / crawls for reasons unrelated to the change while several worktrees are open | §19 |
 | Want to know why `make go-lint` skipped, throttled, or deferred itself to CI | §19 |
@@ -306,7 +306,7 @@ owns the details. Three causes remain:
 
 | Cause | How to tell | Fix |
 | --- | --- | --- |
-| A bare `docker compose run` | `make` passes and the bare command fails | Run it through `make`. A bare command uses the image of the Compose project, and nothing rebuilds that one |
+| A bare `docker compose run` | `make` passes and the bare command fails | Run it through `make`. A bare command uses the image of the Compose project, which is not rebuilt when the inputs change |
 | The host tree is stale | Only a `-ci` target run on the host fails | Reinstall the host dependencies (`pnpm --dir scripts install --frozen-lockfile`) |
 | Something outside the hashed files changed, or a cached layer is bad | The same image fails for every checkout with the same inputs | `make tool-runners-build-clean` |
 
