@@ -54,6 +54,21 @@ var (
 	hunkHeader = regexp.MustCompile(`^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@`)
 )
 
+// additionWriter は、git log の差分を読みながら、足された行を commit とパスごとに tar へ書きます。
+type additionWriter struct {
+	archive *tar.Writer
+	commits int
+	files   int
+
+	commit string
+	path   string
+	// oldLeft と newLeft は、いまの塊で残っている行数。どちらも 0 の間は見出しを読んでいる。
+	oldLeft, newLeft int
+	// line は、いまのファイルへ次に書く行の番号。
+	line int
+	body bytes.Buffer
+}
+
 // main は 1:1 テスト規約の対象外で分岐を検査できないため、判断は run に置きます。
 func main() {
 	log.SetFlags(0)
@@ -167,7 +182,7 @@ func pushedTips(r io.Reader) ([]string, error) {
 // archiveAdditions は、tips から辿れて remote にまだ無い commit の足した行を、tar にして out へ
 // 書きます。remote はあるのにその参照が手元に 1 つも無ければ、履歴のすべてが対象になります。
 func archiveAdditions(ctx context.Context, out io.Writer, dir, remote string, tips []string) (*additionWriter, error) {
-	lookup := exec.CommandContext(ctx, "git", "remote", "get-url", "--", remote)
+	lookup := exec.CommandContext(ctx, "git", "remote", "get-url", "--", remote) //nolint:gosec // シェルを通さず、-- の後ろに置くのでオプションとしては読まれない
 	lookup.Dir = dir
 
 	if err := lookup.Run(); err != nil {
@@ -215,21 +230,6 @@ func mergeArgs() [][]string {
 		{"--max-parents=2", "--diff-merges=remerge"},
 		{"--min-parents=3", "--diff-merges=first-parent"},
 	}
-}
-
-// additionWriter は、git log の差分を読みながら、足された行を commit とパスごとに tar へ書きます。
-type additionWriter struct {
-	archive *tar.Writer
-	commits int
-	files   int
-
-	commit string
-	path   string
-	// oldLeft と newLeft は、いまの塊で残っている行数。どちらも 0 の間は見出しを読んでいる。
-	oldLeft, newLeft int
-	// line は、いまのファイルへ次に書く行の番号。
-	line int
-	body bytes.Buffer
 }
 
 // readLog は、git を args で走らせ、その出力の足された行を書きます。
