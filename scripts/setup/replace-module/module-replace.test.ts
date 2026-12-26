@@ -13,6 +13,10 @@ describe("ensureModuleArguments", () => {
       expect(() => ensureModuleArguments("go-boilerplate", "example-api")).not.toThrow();
     });
 
+    it("旧モジュール名の一部だけを含む名前を通す", () => {
+      expect(() => ensureModuleArguments("go-boilerplate", "boilerplate")).not.toThrow();
+    });
+
     it("ドット・アンダースコアを含む名前を通す", () => {
       expect(() => ensureModuleArguments("go_boilerplate.v1", "example.api_v2")).not.toThrow();
     });
@@ -39,6 +43,16 @@ describe("ensureModuleArguments", () => {
     it("新旧が同一の指定を拒否する", () => {
       expect(() => ensureModuleArguments("go-boilerplate", "go-boilerplate")).toThrow("同一です");
     });
+
+    it("旧モジュール名を含む新モジュール名を、理由と使える名前の例を添えて拒否する", () => {
+      for (const newModule of ["my-go-boilerplate", "go-boilerplate-api", "my-go-boilerplate-api"]) {
+        expect(() => ensureModuleArguments("go-boilerplate", newModule)).toThrow(
+          `新モジュール名 ${newModule} は旧モジュール名 go-boilerplate を含むため使えません。` +
+            "もう一度実行すると名前が重なって増え、置換し残しとも区別できません。" +
+            "example-api や my-service のように、go-boilerplate を含まない名前を指定してください。",
+        );
+      }
+    });
   });
 });
 
@@ -56,7 +70,16 @@ describe("isReplacementTarget", () => {
         "scripts/tool.mjs",
         "package.json",
         "public/index.html",
+        ".makefiles/graphify/export.mk",
+        ".codex/scripts/runtime-check.sh",
+        ".claude/scripts/graph-affected.ts",
       ]) {
+        expect(isReplacementTarget(target)).toBe(true);
+      }
+    });
+
+    it("模擬の認証サーバと対になる env を対象にする", () => {
+      for (const target of ["env/.env", "env/.env.dast"]) {
         expect(isReplacementTarget(target)).toBe(true);
       }
     });
@@ -92,6 +115,23 @@ describe("isReplacementTarget", () => {
     it("接頭辞の部分一致で無関係なパスを除外しない", () => {
       expect(isReplacementTarget("docs-assets/src/main.html")).toBe(true);
       expect(isReplacementTarget("scripts/setup-notes.md")).toBe(true);
+    });
+
+    it("名指ししていない env を対象から外す", () => {
+      for (const other of [
+        "env/.env.ci",
+        "env/.env.dev",
+        "env/.env.stg",
+        "env/.env.prd",
+        "env/.env.local",
+        "other/env/.env",
+      ]) {
+        expect(isReplacementTarget(other)).toBe(false);
+      }
+    });
+
+    it("マージ先のリポジトリを確かめるスクリプトを対象から外す", () => {
+      expect(isReplacementTarget(".codex/scripts/gh-pr-merge.sh")).toBe(false);
     });
 
     it("対象外の拡張子を弾く", () => {
