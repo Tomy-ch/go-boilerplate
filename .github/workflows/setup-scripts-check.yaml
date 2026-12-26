@@ -104,13 +104,7 @@ jobs:
       - name: Dry run writes nothing
         run: |
           set -euo pipefail
-          pnpm --dir scripts run tsx scripts/setup/replace-module --dry-run go-boilerplate "$MODULE"
-          pnpm --dir scripts run tsx scripts/setup/replace-repository-reference --dry-run "$REPOSITORY"
-          pnpm --dir scripts run tsx scripts/setup/replace-app-metadata --dry-run \
-            --app-name "$APP_NAME" --openapi-title "$OPENAPI_TITLE" --copilot-title "$COPILOT_TITLE"
-          pnpm --dir scripts run tsx scripts/setup/replace-license-copyright --dry-run \
-            --holder "$COPYRIGHT_HOLDER" --year "$COPYRIGHT_YEAR"
-          pnpm --dir scripts run tsx scripts/setup/replace-codeowners --dry-run --owners "$CODE_OWNERS"
+          DRY_RUN=1 bash scripts/setup/verify-setup/localize-ci.sh
           if [ -n "$(git status --porcelain)" ]; then
             echo "FAIL: --dry-run modified the working tree"
             git status --porcelain
@@ -138,7 +132,7 @@ jobs:
 
       # 置換対象のコメントや文字列も検証する。生成物を含むビルドは撤去側の CI が担う。
       - name: Verify localization and self-destruct
-        run: pnpm --dir scripts run tsx scripts/setup/verify-setup
+        run: make setup-verify
 
       # The localization tools are one-shot: re-applying them to an already-localized repository
       # is wrong (replace-codeowners rewrites every rule's owner to one value). Leaving them
@@ -218,7 +212,7 @@ jobs:
         run: |
           set -euo pipefail
           before="$(git status --porcelain)"
-          pnpm --dir scripts run tsx scripts/setup/remove-boilerplate-identity --dry-run
+          make setup-remove-boilerplate-identity DRY_RUN=1
           if [ "$(git status --porcelain)" != "$before" ]; then
             echo "FAIL: --dry-run modified the working tree"
             exit 1
@@ -226,7 +220,7 @@ jobs:
           echo "identity removal dry run: no writes"
 
       - name: Remove the boilerplate identity
-        run: pnpm --dir scripts run tsx scripts/setup/remove-boilerplate-identity
+        run: make setup-remove-boilerplate-identity
 
       - name: Verify no make definition points at a removed tool
         run: |

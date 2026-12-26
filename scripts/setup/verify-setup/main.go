@@ -1,0 +1,256 @@
+// Package main は、初期化が過不足なく終わったことを確かめ、通ったら初期化の道具と自分を消す。
+package main
+
+import (
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"go-boilerplate/pkg/xerrors"
+	"go-boilerplate/scripts/setup/lib/cliargs"
+	"go-boilerplate/scripts/setup/lib/files"
+	"go-boilerplate/scripts/setup/lib/markerbaseline"
+	"go-boilerplate/scripts/setup/lib/markers"
+	"go-boilerplate/scripts/setup/lib/workflowdecl"
+	"go-boilerplate/scripts/setup/replace-module/moduletarget"
+)
+
+const (
+	setupDir           = "scripts/setup"
+	sharedDir          = "lib"
+	selfDir            = "verify-setup"
+	localizationMarker = "setup-localize"
+)
+
+var (
+	localizationTools = []string{
+		"replace-module",
+		"replace-app-metadata",
+		"replace-license-copyright",
+		"replace-repository-reference",
+		"replace-codeowners",
+	}
+
+	// 道具を呼ぶ make ターゲットと、その説明を持つファイル。
+	declarationFiles = []string{
+		".github/workflows/sample-removal-check.yaml",
+		".makefiles/github/operation/setup-repository.mk",
+		".makefiles/setup/tools.mk",
+		".makefiles/README.md",
+		".makefiles/README.ja.md", // doc-pair:line
+		"scripts/setup/README.md",
+		"scripts/setup/README.ja.md", // doc-pair:line
+	}
+
+	// 初期化の道具を走らせる CI。残すと、消えた道具を呼び続けて赤くなる。
+	// remove-boilerplate-identity も同じパスを消す。先に走った側が消し、後の側は何もしない。
+	workflows = []string{".github/workflows/setup-scripts-check.yaml"}
+
+	errIncomplete = xerrors.New("初期化の検証に失敗しました")
+	errNoEnv      = xerrors.New("環境変数が必要です")
+)
+
+func main() {
+	os.Exit(cliargs.Main(newTool(os.Getenv), os.Args[1:], os.Stdout, os.Stderr))
+}
+
+func newTool(getenv func(name string) string) cliargs.Tool {
+	return func(root string, args []string, stdout, stderr io.Writer) error {
+		flags, dryRun := cliargs.New(selfDir, stderr)
+		if _, err := cliargs.Parse(flags, args, 0); err != nil {
+			return err
+		}
+
+		want, err := expectedIdentity(getenv)
+		if err != nil {
+			return err
+		}
+
+		report, err := verify(root, want, *dryRun)
+		if err != nil {
+			return err
+		}
+
+		_, err = io.WriteString(stdout, report)
+
+		return xerrors.Wrap(err, "結果を書き出せません")
+	}
+}
+
+func expectedIdentity(getenv func(name string) string) (identity, error) {
+	want := identity{
+		module:     getenv("MODULE"),
+		repository: getenv("REPOSITORY"),
+		holder:     getenv("COPYRIGHT_HOLDER"),
+		year:       getenv("COPYRIGHT_YEAR"),
+		owners:     getenv("CODE_OWNERS"),
+	}
+
+	if slices.Contains([]string{want.module, want.repository, want.holder, want.year, want.owners}, "") {
+		return identity{}, xerrors.Wrap(errNoEnv, "MODULE、REPOSITORY、COPYRIGHT_HOLDER、COPYRIGHT_YEAR、CODE_OWNERS")
+	}
+
+	return want, nil
+}
+
+func verify(root string, want identity, dryRun bool) (string, error) {
+	got, err := readTree(root)
+	if err != nil {
+		return "", err
+	}
+
+	if failures := findFailures(got, want); len(failures) > 0 {
+		return "", xerrors.Wrap(errIncomplete, "\n  - "+strings.Join(failures, "\n  - ")+"\n")
+	}
+
+	if dryRun {
+		return "✅ 初期化の完了を確認しました（dry-run のため、初期化ツールは消していません）。\n", nil
+	}
+
+	return retire(root)
+}
+
+func readTree(root string) (tree, error) {
+	var got tree
+
+	for name, content := range map[string]*string{
+		"go.mod":               &got.goMod,
+		"LICENSE":              &got.license,
+		".github/CODEOWNERS":   &got.codeowners,
+		"README.md":            &got.readme,
+		"openapi/openapi.yaml": &got.openapi,
+	} {
+		read, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(name))) //nolint:gosec // 上に並べた固定のパス
+		if err != nil && !xerrors.Is(err, fs.ErrNotExist) {
+			return tree{}, xerrors.Wrap(err, name+" を読めません")
+		}
+
+		*content = string(read)
+	}
+
+	targets, err := moduletarget.List(root)
+	if err != nil {
+		return tree{}, err
+	}
+
+	for _, rel := range targets {
+		content, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel))) //nolint:gosec // 走査で見つけたリポジトリ内のファイル
+		if err != nil {
+			return tree{}, xerrors.Wrap(err, rel+" を読めません")
+		}
+
+		if strings.Contains(string(content), upstreamModule) {
+			got.leftovers = append(got.leftovers, rel)
+		}
+	}
+
+	return got, nil
+}
+
+// retire は、宣言の行を落としてから道具を消す。make は起動のときに全部の makefile を読み込むので、
+// 走っているレシピはこの書き換えの後も最後まで走る。
+func retire(root string) (string, error) {
+	baseline := filepath.Join(root, filepath.FromSlash(markerbaseline.File))
+
+	_, err := markerbaseline.Read(baseline)
+	hasBaseline := err == nil
+
+	if err != nil && !xerrors.Is(err, fs.ErrNotExist) {
+		return "", err
+	}
+
+	var report strings.Builder
+
+	report.WriteString("🧹 初期化ツールの宣言を除去しました。\n")
+
+	if err := stripDeclarations(root, &report); err != nil {
+		return "", err
+	}
+
+	doomed, err := retiredPaths(root)
+	if err != nil {
+		return "", err
+	}
+
+	if _, err := files.Remove(root, doomed, false); err != nil {
+		return "", err
+	}
+
+	dropped, err := workflowdecl.Drop(root, workflows, false)
+	if err != nil {
+		return "", err
+	}
+
+	for _, rel := range dropped {
+		fmt.Fprintf(&report, "  %s（消した workflow の宣言）\n", rel)
+	}
+
+	if hasBaseline {
+		if err := rewriteBaseline(root, baseline); err != nil {
+			return "", err
+		}
+	}
+
+	report.WriteString("✅ 初期化の完了を確認し、初期化ツールも撤去しました。\n")
+
+	return report.String(), nil
+}
+
+func stripDeclarations(root string, report *strings.Builder) error {
+	for _, rel := range declarationFiles {
+		removed := 0
+
+		changed, err := files.Update(root, rel, func(content string) (string, error) {
+			result, err := markers.Strip(content, localizationMarker)
+			removed = result.Removed
+
+			return result.Content, err
+		}, false)
+		if err != nil {
+			return err
+		}
+
+		if changed {
+			fmt.Fprintf(report, "  %s (%d 行)\n", rel, removed)
+		}
+	}
+
+	return nil
+}
+
+// retiredPaths は、消すパスを返す。共有の部品は、使う道具がほかに残らないときだけ含める。
+func retiredPaths(root string) ([]string, error) {
+	entries, err := os.ReadDir(filepath.Join(root, filepath.FromSlash(setupDir)))
+	if err != nil {
+		return nil, xerrors.Wrap(err, setupDir+" を読めません")
+	}
+
+	tools := append(slices.Clone(localizationTools), selfDir)
+
+	survives := slices.ContainsFunc(entries, func(entry fs.DirEntry) bool {
+		return entry.IsDir() && entry.Name() != sharedDir && !slices.Contains(tools, entry.Name())
+	})
+	if !survives {
+		tools = append(tools, sharedDir)
+	}
+
+	doomed := slices.Clone(workflows)
+	for _, tool := range tools {
+		doomed = append(doomed, setupDir+"/"+tool)
+	}
+
+	return doomed, nil
+}
+
+func rewriteBaseline(root, name string) error {
+	counted, err := markerbaseline.Scan(root)
+	if err != nil {
+		return err
+	}
+
+	return markerbaseline.Write(name, counted)
+}

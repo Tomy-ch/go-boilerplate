@@ -8,6 +8,9 @@ leftovers=$(git grep -l 'go-boilerplate' -- . \
   ':!docs/' ':!scripts/setup/' \
   ':!*.gen.go' ':!*.sql.go' ':!*_mock.go' ':(exclude,glob)**/mock_*.go' ':!*/openapi.gen.yaml' \
   ':!.codex/scripts/gh-pr-merge.sh' ':!.codex/rules/github.rules' || [[ $? -eq 1 ]])
+# 初期設定の道具は、Go だけが置換の対象になる。
+stale_tools=$(git grep -l 'go-boilerplate' -- 'scripts/setup/*.go' || [[ $? -eq 1 ]])
+leftovers=$(printf '%s\n' "$leftovers" "$stale_tools" | sed '/^$/d')
 if [[ -n "$leftovers" ]]; then
   echo "FAIL: go-boilerplate is left in:"
   echo "$leftovers"

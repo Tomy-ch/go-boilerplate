@@ -1,0 +1,169 @@
+// Package main は、上流のボイラープレートである間だけ成り立つ記述を落とし、終わったら自分を消す。
+package main
+
+import (
+	"fmt"
+	"io"
+	"os"
+	"path"
+	"slices"
+	"strings"
+
+	"go-boilerplate/pkg/xerrors"
+	"go-boilerplate/scripts/setup/lib/cliargs"
+	"go-boilerplate/scripts/setup/lib/files"
+	"go-boilerplate/scripts/setup/lib/markers"
+	"go-boilerplate/scripts/setup/lib/workflowdecl"
+)
+
+const (
+	marker  = "boilerplate-only"
+	selfDir = "scripts/setup/remove-boilerplate-identity"
+)
+
+var (
+	excludedDirectories = []string{".git", "node_modules", "vendor"}
+
+	// 生成物は、印を落としても作り直すと戻る。
+	excludedPaths = []string{
+		"docs/portal/guides",
+		"docs/coverage",
+		"docs/db-schema",
+		"docs/godoc",
+		"graphify-out",
+		"tmp",
+	}
+
+	// 全体が上流だけのもの。印で囲まずに丸ごと消す。
+	deletedPaths = []string{
+		"docs/get-started/boilerplate-only-conventions.md",
+		"docs/get-started/boilerplate-only-conventions.ja.md", // doc-pair:line
+		"docs/plan",
+		"scripts/lint/premise-lint",
+		"scripts/lint/marker-baseline",
+		// 初期化の道具を走らせる CI。verify-setup も同じパスを消す。先に走った側が消し、後の側は何もしない。
+		".github/workflows/setup-scripts-check.yaml",
+	}
+)
+
+type strippedFile struct {
+	rel     string
+	removed int
+}
+
+func main() {
+	os.Exit(cliargs.Main(run, os.Args[1:], os.Stdout, os.Stderr))
+}
+
+func run(root string, args []string, stdout, stderr io.Writer) error {
+	flags, dryRun := cliargs.New("remove-boilerplate-identity", stderr)
+	if _, err := cliargs.Parse(flags, args, 0); err != nil {
+		return err
+	}
+
+	report, err := remove(root, *dryRun)
+	if err != nil {
+		return err
+	}
+
+	_, err = io.WriteString(stdout, report)
+
+	return xerrors.Wrap(err, "結果を書き出せません")
+}
+
+func remove(root string, dryRun bool) (string, error) {
+	stripped, err := stripFiles(root, dryRun)
+	if err != nil {
+		return "", err
+	}
+
+	deleted, err := files.Remove(root, deletedPaths, dryRun)
+	if err != nil {
+		return "", err
+	}
+
+	undeclared, err := workflowdecl.Drop(root, deletedPaths, dryRun)
+	if err != nil {
+		return "", err
+	}
+
+	if !dryRun {
+		if _, err := files.Remove(root, []string{selfDir}, false); err != nil {
+			return "", err
+		}
+	}
+
+	return describe(stripped, deleted, undeclared, dryRun), nil
+}
+
+func stripFiles(root string, dryRun bool) ([]strippedFile, error) {
+	targets, err := files.List(root, func(rel string) bool {
+		return slices.Contains(excludedDirectories, path.Base(rel))
+	}, isScanTarget)
+	if err != nil {
+		return nil, err
+	}
+
+	var stripped []strippedFile
+
+	for _, rel := range targets {
+		removed := 0
+
+		changed, err := files.Update(root, rel, func(content string) (string, error) {
+			result, err := markers.Strip(content, marker)
+			removed = result.Removed
+
+			return result.Content, err
+		}, dryRun)
+		if err != nil {
+			return nil, err
+		}
+
+		if changed {
+			stripped = append(stripped, strippedFile{rel: rel, removed: removed})
+		}
+	}
+
+	return stripped, nil
+}
+
+// isScanTarget は、rel の印を落とすかを返す。丸ごと消すものは、印の形をテストの入力に持つことがあるので読まない。
+// 拡張子や名前では絞らない。絞ると、書いた印が何も出力されずに残る。
+func isScanTarget(rel string) bool {
+	return !slices.ContainsFunc(slices.Concat(excludedPaths, deletedPaths, []string{selfDir}), func(excluded string) bool {
+		return rel == excluded || strings.HasPrefix(rel, excluded+"/")
+	})
+}
+
+func describe(stripped []strippedFile, deleted, undeclared []string, dryRun bool) string {
+	var report strings.Builder
+
+	report.WriteString("🧹 ボイラープレート限定の記述を除去します。\n")
+
+	labels := []string{"除去完了", "削除完了", "宣言の除去完了"}
+	ending := "✅ 除去が完了し、このツールも撤去しました。"
+
+	if dryRun {
+		report.WriteString("   モード: dry-run（ファイルは変更しません）\n")
+
+		labels = []string{"【Dry Run】除去対象", "【Dry Run】削除対象", "【Dry Run】宣言の除去対象"}
+		ending = "次の手順: DRY_RUN を外して再実行"
+	}
+
+	lines := make([]string, 0, len(stripped))
+	for _, item := range stripped {
+		lines = append(lines, fmt.Sprintf("%s (%d 行)", item.rel, item.removed))
+	}
+
+	for i, items := range [][]string{lines, deleted, undeclared} {
+		fmt.Fprintf(&report, "\n%s: %d 件\n", labels[i], len(items))
+
+		for _, item := range items {
+			report.WriteString("  - " + item + "\n")
+		}
+	}
+
+	report.WriteString("\n" + ending + "\n")
+
+	return report.String()
+}
