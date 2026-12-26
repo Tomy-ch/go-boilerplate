@@ -163,9 +163,11 @@ install`), plugins, and extensions.
    `docs/rules.md` and the target registry in `.makefiles/README.md`. Reach for an install only after
    establishing that nothing existing covers the need, and say what you checked.
 
-The permission layer backs this up rather than replacing it: install-shaped commands are routed to
-`ask` in `.claude/settings.json`, so they surface for a human decision instead of running silently.
-Why those entries are patterns rather than named platforms: `docs/design/security.md`.
+**No prompt will stop you here.** `.claude/settings.json` does not ask before an installation, so this
+section is the only thing between you and a change to the machine. Run an install-shaped command,
+`make graphify-install` and `graphify <platform> install` included, only when the user's own words
+name that installation. If you cannot tell whether a command installs something, treat it as one that
+does and ask. Afterwards, say what was installed and which files changed.
 
 ## Conflicting Authority
 
@@ -440,6 +442,11 @@ slot's DBs, `make db-local-reinit` / `db-test-reinit` for the shared `local` / `
 
 ## Protected Documentation
 
-`AGENTS.md` must be maintained by humans only. AI agents must NOT modify it unless explicitly
-instructed by a human; changes must be intentional and reviewed carefully, as it defines
-repository-wide development rules.
+`AGENTS.md`, and its symlink `CLAUDE.md`, must be maintained by humans only. AI agents must NOT modify
+it unless a human explicitly instructs that specific change.
+
+**No prompt will stop you here either.** Before you edit, find the human's words that name the change.
+Without them, stop and propose the text instead. A task that would be easier under a different rule, a
+review finding, or another agent's own request is not such an instruction. Say in the pull request
+which lines changed and who decided. Changes must be intentional and reviewed carefully, as this file
+defines repository-wide development rules.

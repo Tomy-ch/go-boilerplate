@@ -15,7 +15,7 @@ subagent、scaffolding が読むスペックテンプレート、補助スクリ
 
 | パス | 内容 |
 | --- | --- |
-| `settings.json` | project スコープの権限（`allow` / `ask` / `deny`）、有効化プラグイン、既知マーケットプレイス。リポジトリを信頼した全員と共有されます。生成物は `Edit` / `Write` を deny、`AGENTS.md` とその `CLAUDE.md` シンボリックリンクは確認を要します。 |
+| `settings.json` | project スコープの権限（`allow` / `deny`）、有効化プラグイン、既知マーケットプレイス。リポジトリを信頼した全員と共有されます。生成物は `Edit` / `Write` を deny しています。確認を求める設定は無いので、`AGENTS.md` とインストールを守るのは `AGENTS.md` のルールだけです。 |
 | `skills/<name>/` | 再利用可能な skill。英語 canonical の `SKILL.md`（+ 参考訳 `SKILL.ja.md`）と、任意の同梱 `scripts/` / `references/` を持ちます。`/<name>` で起動。 |
 | `agents/` | skill が使う subagent 定義（例: integrator skill が並列でファンアウトする読み取り専用のレイヤー別ワーカー `arch-auditor-*` / `drift-detector-*`）。 |
 | `scaffold-spec/` | スペック形式定義（`domain-spec.md`・`usecase-spec.md`・`verify-rules.md` など）。`scaffold-*` / `verify-spec` / `new-spec-*` skill が **実行時に** 読むため、形式変更が skill を編集せずに伝播します。 |
@@ -74,8 +74,8 @@ make graphify-install
 `<名前> install`（`graphify claude install`、`graphify codex install`、`opencode` / `aider` /
 `kilo` も同様）と `graphify hook install` は `AGENTS.md`・git hook・merge driver を書きます。そのため
 bootstrap は捨て `HOME` に対してインストールを実行し、skill ディレクトリだけを取り出します。
-これらのサブコマンドは加えて `settings.json` の `ask` に振ってあり、`graphify --help` を読んだ
-エージェントが実行するのではなく、人の判断を仰ぐ形で表に出ます。
+これらのサブコマンドを止める権限エントリはありません。利用者がそのインストールを名指ししたとき
+だけ実行してください（`AGENTS.md` の *Installing Things*）。
 
 現在の worktree の共有グラフは `make graphify-fetch` で取得します。GitHub の読み取り権限が要り、
 gitignore 済みの共有出力ディレクトリへ書き込みます。解決されたブランチと生成コミットは、
