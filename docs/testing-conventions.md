@@ -91,7 +91,7 @@ Tests respect the same onion boundaries as production code:
 
 ## 8. Coverage
 
-- Read coverage from the CI result. Coverage **must not decrease** from the current baseline; new / modified packages exceed **90 %** and handlers approach ~100 %.
+- Read coverage from the CI result: its comment on the pull request lists every changed file, while the gate fails only on the overall total, so a green check does not show that a package meets the bar. Coverage **must not decrease** from the current baseline; new / modified packages exceed **90 %** and handlers approach ~100 %.
 - If a package is below the bar, add the missing branch tests — do not stop until met. (The "done" definition lives in [`rules.md` → Testing & Definition of Done](rules.md).)
 - **Coverage % is a proxy, not the goal.** A test's worth is the contract it locks against regression, not the number it moves. A meaningful test can add 0 % — an empty no-op default has zero coverable statements, so a whole-function `0.0%` on an `{}` body is a Go display artifact, not a gap. Do not chase those, and do not delete a test that verifies a real contract because it does not raise coverage. Conversely, code run only to reach lines with no meaningful assertion is coverage theater — that one *is* meaningless.
 
