@@ -53,7 +53,7 @@ type label struct {
 	Name *string `json:"name"`
 }
 
-// parseCandidates は、gh の --slurp の出力を読みます。1 件でも形が崩れていれば失敗します。
+// parseCandidates は、gh の --slurp の出力を読みます。
 func parseCandidates(output string) (candidates, error) {
 	var pages [][]json.RawMessage
 	if err := json.Unmarshal([]byte(output), &pages); err != nil {

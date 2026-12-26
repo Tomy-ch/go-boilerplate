@@ -18,7 +18,7 @@ const (
 	// drainLimit は、子プロセスが終わるか止められたあと、出力の口が閉じるのを待つ上限です。超えると失敗とします。
 	drainLimit = 5 * time.Second
 
-	// outputLimit は、子プロセスの標準出力の上限（バイト）です。超えると失敗とします。
+	// outputLimit は、子プロセスの標準出力の上限（バイト）です。
 	outputLimit = 32 << 20
 )
 
@@ -31,10 +31,11 @@ type feeder func(ctx context.Context, dir, input, name string, args ...string) (
 // このプロセスの環境変数を使い、lock が nil なら何も持たせません。
 type launcher func(environ []string, lock *os.File) exec.Runner
 
-// limited は、limit バイトまでを buffer にためます。超える書き込みは失敗し、err に残ります。
+// limited は、limit バイトまでを buffer にためます。超える書き込みは失敗し、err に残り、stop を呼びます。
 type limited struct {
 	buffer bytes.Buffer
 	limit  int
+	stop   func() error
 	err    error
 }
 
@@ -58,6 +59,7 @@ func feed(ctx context.Context, dir, input, name string, args ...string) (string,
 func (l *limited) Write(p []byte) (int, error) {
 	if l.buffer.Len()+len(p) > l.limit {
 		l.err = errOutputLimit
+		_ = l.stop()
 
 		return 0, l.err
 	}
@@ -90,11 +92,12 @@ func (s silent) Output(ctx context.Context, dir string, env []string, name strin
 // capture は、cmd を実行して標準出力を返します。ctx が終われば、孫プロセスも含めて止めます。子は別のプロセス
 // グループで動き、端末の中断が届かないので、呼び出し側は信号で ctx を終える必要があります。
 func capture(ctx context.Context, cmd *osexec.Cmd) ([]byte, error) {
-	out := limited{limit: outputLimit}
+	kill := func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	out := limited{limit: outputLimit, stop: kill}
 
 	cmd.Stdout = &out
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.Cancel = kill
 	cmd.WaitDelay = drainLimit
 
 	started, ran := ctx.Err(), cmd.Run()

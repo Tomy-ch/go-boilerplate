@@ -6,7 +6,6 @@ import (
 	"os"
 	osexec "os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -158,7 +157,7 @@ func Test_silent_Output(t *testing.T) {
 
 			go func() {
 				_, err := silent{lock: lock}.Output(t.Context(), dir, nil, "sh", []string{
-					"-c", "touch started; n=0; while [ ! -e release ] && [ $n -lt 200 ]; do sleep 0.1; n=$((n + 1)); done",
+					"-c", "touch started; while [ ! -e release ]; do sleep 0.1; done",
 				})
 				ended <- err
 			}()
@@ -220,13 +219,15 @@ func Test_limited_Write(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("上限を超える書き込みは失敗する", func(t *testing.T) {
+		t.Run("上限を超える書き込みは失敗し、書き手を止める", func(t *testing.T) {
 			t.Parallel()
 
-			l := limited{limit: 3}
+			stopped := 0
+			l := limited{limit: 3, stop: func() error { stopped++; return nil }}
 
 			_, err := l.Write([]byte("abcd"))
 			require.ErrorIs(t, err, errOutputLimit)
+			assert.Equal(t, 1, stopped)
 		})
 	})
 }
@@ -245,6 +246,15 @@ func Test_capture(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, "a\n", string(got))
 		})
+
+		t.Run("32MiBちょうどまでは返す", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := capture(t.Context(), osexec.CommandContext(t.Context(), "head", "-c", "33554432", "/dev/zero"))
+
+			require.NoError(t, err)
+			assert.Len(t, got, 33554432)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -259,12 +269,16 @@ func Test_capture(t *testing.T) {
 			assert.Nil(t, got)
 		})
 
-		t.Run("出力が上限を超えたら、失敗して何も返さない", func(t *testing.T) {
+		t.Run("出力が32MiBを超えたら、子プロセスが終わるのを待たずに失敗する", func(t *testing.T) {
 			t.Parallel()
 
-			got, err := capture(t.Context(), osexec.CommandContext(t.Context(), "head", "-c", strconv.Itoa(outputLimit+1), "/dev/zero"))
+			ctx, cancel := context.WithTimeout(t.Context(), waitLimit)
+			defer cancel()
+
+			got, err := capture(ctx, osexec.CommandContext(ctx, "sh", "-c", "head -c 33554433 /dev/zero; sleep 60"))
 
 			require.ErrorIs(t, err, errOutputLimit)
+			require.NotErrorIs(t, err, context.DeadlineExceeded)
 			assert.Nil(t, got)
 		})
 
@@ -293,11 +307,11 @@ func Test_capture(t *testing.T) {
 			ready := make([]byte, len("ready\n"))
 			_, err = io.ReadFull(alive, ready)
 			require.NoError(t, err)
+			// 読み取りの終わりで孫の終了を確かめるので、テストの側の書き込み口は先に閉じる。
 			require.NoError(t, writer.Close())
 
 			cancel()
 
-			// 書き手がすべて終わるまで、パイプの読み取りは終わらない。
 			_, err = io.Copy(io.Discard, alive)
 			require.NoError(t, err, "孫プロセスが残っている")
 

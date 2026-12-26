@@ -1,11 +1,13 @@
 package main
 
 import (
+	"context"
 	"os"
 	osexec "os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -20,15 +22,31 @@ const (
 
 	// fakeGo は、呼び出しを控え、ビルドの代わりに、引数を控えるだけの道具を置く go です。
 	fakeGo = `#!/bin/sh
-echo "go $1 $2 GOROOT=${GOROOT-unset}" >>"${CALLS}"
+mode=vendor
+[ "$2" = -o ] || { mode=$2; shift; }
+echo "go build ${mode} $4 GOROOT=${GOROOT-unset} GIT_DIR=${GIT_DIR-unset}" >>"${CALLS}"
+while [ -e "${CALLS}.blocked" ]; do sleep 0.1; done
+[ ! -e "${CALLS}.stale" ] || [ "${mode}" != vendor ] || exit 1
 [ ! -e "${CALLS}.broken" ] || { echo "合成のビルドの誤り" >&2; exit 1; }
-cat >"$4" <<'TOOL'
+cat >"$3" <<'TOOL'
 #!/bin/sh
+trap 'echo "tool stopped" >>"${CALLS}"; exit 1' TERM
 echo "tool $*" >>"${CALLS}"
+while [ -e "${CALLS}.sending" ]; do sleep 0.1; done
 echo "合成の結果"
 [ ! -e "${CALLS}.failing" ] || exit 7
 TOOL
-chmod +x "$4"
+chmod +x "$3"
+`
+	fakeGitHub = `#!/bin/sh
+echo "gh $1 $2" >>"${CALLS}"
+case "$1 $2" in
+"repo view") echo '{"url":"https://github.com/example/feedback"}' ;;
+"api "*) echo '[[]]' ;;
+"label list" | "pr list") echo '[]' ;;
+"issue create") echo 'https://github.com/example/feedback/issues/321' ;;
+*) exit 1 ;;
+esac
 `
 	fakeMarks = "#!/bin/sh\necho \"marks $*\" >>\"${CALLS}\"\n"
 )
@@ -38,12 +56,16 @@ type checkout struct {
 	t                    *testing.T
 	dir, home, temp, bin string
 	calls                string
+	environ              []string
 }
 
 func Test_sendScript(t *testing.T) {
 	t.Parallel()
 
-	const built = "go build -mod=readonly GOROOT=unset"
+	const (
+		built   = "go build vendor ./scripts/agent/closed-loop GOROOT=unset GIT_DIR=unset"
+		rebuilt = "go build -mod=readonly ./scripts/agent/closed-loop GOROOT=unset GIT_DIR=unset"
+	)
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
@@ -112,15 +134,44 @@ func Test_sendScript(t *testing.T) {
 			assert.Equal(t, []string{built, "tool send --preview-summary w1 s1"}, c.called())
 		})
 
-		t.Run("フックからは、何も出さずにすぐ終わり、送った結果をログに残す", func(t *testing.T) {
+		t.Run("vendorが古ければ、モジュールのキャッシュからビルドする", func(t *testing.T) {
 			t.Parallel()
 
 			c := newCheckout(t)
+			put(t, c.home, "calls.stale", "")
+
+			_, code := c.send("--dry-run")
+
+			assert.Zero(t, code)
+			assert.Equal(t, []string{built, rebuilt, "tool send --dry-run --transcripts " + c.projects()}, c.called())
+		})
+
+		t.Run("別のリポジトリを指すGitの環境変数があっても、このcheckoutを使う", func(t *testing.T) {
+			t.Parallel()
+
+			c, other := newCheckout(t), newCheckout(t)
+			c.environ = []string{"GIT_DIR=" + filepath.Join(other.dir, ".git")}
+
+			_, code := c.send("--hook")
+
+			assert.Zero(t, code)
+			c.waitForLog("合成の結果")
+			assert.Equal(t, built, c.called()[0])
+			assert.Empty(t, other.log())
+		})
+
+		t.Run("フックからは、ビルドも待たずに何も出さずに終わり、送った結果をログに残す", func(t *testing.T) {
+			t.Parallel()
+
+			c := newCheckout(t)
+			put(t, c.home, "calls.blocked", "")
 
 			out, code := c.send("--hook")
 
 			assert.Zero(t, code)
 			assert.Empty(t, out)
+			assert.Empty(t, c.log())
+			require.NoError(t, os.Remove(c.calls+".blocked"))
 			c.waitForLog("合成の結果")
 			assert.Equal(t, []string{built, "marks --collect", "tool send --transcripts " + c.projects()}, c.called())
 		})
@@ -146,6 +197,46 @@ func Test_sendScript(t *testing.T) {
 			assert.Contains(t, log, "前の行 299\n")
 			assert.Equal(t, 202, strings.Count(log, "\n"))
 		})
+
+		t.Run("ログがリンクなら、リンク先に触れず、本人だけが読めるファイルに替える", func(t *testing.T) {
+			t.Parallel()
+
+			c := newCheckout(t)
+			put(t, c.home, "outside", "前の行\n")
+			put(t, c.dir, ".git/gbp-closed-loop/marks/w1/openedAt", "100\n")
+			require.NoError(t, os.Symlink(filepath.Join(c.home, "outside"), c.logFile()))
+
+			_, code := c.send("--hook")
+			assert.Zero(t, code)
+			c.waitForLog("合成の結果")
+
+			assert.Equal(t, "前の行\n", c.optional(filepath.Join(c.home, "outside")))
+			assert.NotContains(t, c.log(), "前の行")
+
+			info, err := os.Lstat(c.logFile())
+			require.NoError(t, err)
+			assert.Equal(t, os.FileMode(0o600), info.Mode())
+		})
+
+		t.Run("実物の打刻と送出の道具をつなぎ、残した打刻から起票して索引に残す", func(t *testing.T) {
+			t.Parallel()
+
+			c := newCheckout(t)
+			c.useRealTools()
+
+			staged := "tmp/closed-loop/staged/session.codex." + sessionID
+			from := base + rollout + "\n" + c.dir + "\n"
+			put(t, c.dir, staged+"/100.openedAt.1", from)
+			put(t, c.dir, staged+"/120.implStartedAt.1", from)
+			put(t, c.dir, staged+"/200.closedAt.1", from)
+
+			_, code := c.send("--hook")
+			assert.Zero(t, code)
+			c.waitForLog("送出 1 件")
+
+			assert.Contains(t, c.called(), "gh issue create")
+			assert.Contains(t, c.optional(filepath.Join(filepath.Dir(c.logFile()), "index.json")), "321")
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -161,11 +252,11 @@ func Test_sendScript(t *testing.T) {
 
 			assert.Equal(t, 1, code)
 			assert.Contains(t, out, "合成のビルドの誤り\n送出の道具をビルドできません\n")
-			assert.Equal(t, []string{built}, c.called())
+			assert.Equal(t, []string{built, rebuilt}, c.called())
 			assert.Empty(t, names(t, c.temp))
 		})
 
-		t.Run("フックからビルドできなくても0で終わり、理由をログに残す", func(t *testing.T) {
+		t.Run("フックからビルドできなくても0で終わり、ログには、goの出力を載せずに失敗だけを残す", func(t *testing.T) {
 			t.Parallel()
 
 			c := newCheckout(t)
@@ -175,8 +266,9 @@ func Test_sendScript(t *testing.T) {
 
 			assert.Zero(t, code)
 			assert.Empty(t, out)
-			c.waitForLog("送出の道具をビルドできません")
-			assert.Equal(t, []string{built}, c.called())
+			c.waitForLog("送出の道具を用意できません。make closed-loop-send で理由を確かめてください")
+			assert.NotContains(t, c.log(), "合成のビルドの誤り")
+			assert.Equal(t, []string{built, rebuilt}, c.called())
 		})
 
 		t.Run("goが無ければ、そう示して失敗する", func(t *testing.T) {
@@ -201,7 +293,11 @@ func Test_sendScript(t *testing.T) {
 			_, code := c.send("--hook")
 
 			assert.Zero(t, code)
-			assert.Never(t, func() bool { return len(c.called()) > 0 }, 300*time.Millisecond, waitStep)
+			assert.Never(t, func() bool {
+				_, err := os.Stat(c.calls)
+
+				return err == nil
+			}, 300*time.Millisecond, waitStep)
 		})
 
 		t.Run("道具の終了コードをそのまま返す", func(t *testing.T) {
@@ -213,6 +309,23 @@ func Test_sendScript(t *testing.T) {
 			_, code := c.send()
 
 			assert.Equal(t, 7, code)
+			assert.Empty(t, names(t, c.temp))
+		})
+
+		t.Run("スクリプトだけに終了の信号が届いても、道具を止めてから、作業場所を片付けて終わる", func(t *testing.T) {
+			t.Parallel()
+
+			c := newCheckout(t)
+			put(t, c.home, "calls.sending", "")
+
+			cmd := c.command()
+			require.NoError(t, cmd.Start())
+			eventually(t, func() bool { return len(c.called()) == 3 }, "道具が動かない")
+			require.NoError(t, cmd.Process.Signal(syscall.SIGTERM))
+
+			require.Error(t, cmd.Wait())
+			assert.Equal(t, 143, cmd.ProcessState.ExitCode())
+			assert.Equal(t, "tool stopped", c.called()[3])
 			assert.Empty(t, names(t, c.temp))
 		})
 
@@ -238,15 +351,59 @@ func Test_sendScript(t *testing.T) {
 func (c *checkout) send(args ...string) (string, int) {
 	c.t.Helper()
 
-	cmd := osexec.CommandContext(c.t.Context(), "sh", append([]string{filepath.Join(c.dir, sendScript)}, args...)...)
-	cmd.Dir = c.dir
-	cmd.Env = append(isolatedGit(),
-		"PATH="+c.bin, "HOME="+c.home, "TMPDIR="+c.temp, "CALLS="+c.calls, "GOROOT=/another/go")
+	cmd := c.command(args...)
 
 	out, _ := cmd.CombinedOutput()
 	require.NotNil(c.t, cmd.ProcessState)
 
 	return string(out), cmd.ProcessState.ExitCode()
+}
+
+func (c *checkout) command(args ...string) *osexec.Cmd {
+	ctx, cancel := context.WithTimeout(c.t.Context(), waitLimit)
+	c.t.Cleanup(cancel)
+
+	cmd := osexec.CommandContext(ctx, "sh", append([]string{filepath.Join(c.dir, sendScript)}, args...)...)
+	cmd.Dir = c.dir
+	cmd.WaitDelay = time.Second
+	cmd.Env = append(isolatedGit(),
+		"PATH="+c.bin, "HOME="+c.home, "TMPDIR="+c.temp, "CALLS="+c.calls, "GOROOT=/another/go")
+	cmd.Env = append(cmd.Env, c.environ...)
+
+	return cmd
+}
+
+// useRealTools は、偽の打刻と go を実物に替えます。gh と claude は偽物のままです。
+func (c *checkout) useRealTools() {
+	c.t.Helper()
+
+	marks, err := os.ReadFile(filepath.Join("../../..", marksScript))
+	require.NoError(c.t, err)
+	executable(c.t, filepath.Join(c.dir, marksScript), string(marks))
+
+	compiler, err := osexec.LookPath("go")
+	require.NoError(c.t, err)
+
+	repository, err := filepath.Abs("../../..")
+	require.NoError(c.t, err)
+
+	settings, err := osexec.CommandContext(c.t.Context(), compiler, "env", "GOCACHE", "GOMODCACHE", "GOPROXY").Output()
+	require.NoError(c.t, err)
+
+	values := strings.Split(strings.TrimSpace(string(settings)), "\n")
+	require.Len(c.t, values, 3)
+
+	c.environ = []string{"GOCACHE=" + values[0], "GOMODCACHE=" + values[1], "GOPROXY=" + values[2], "CGO_ENABLED=0", "GOFLAGS=-buildvcs=false"}
+	c.environ = append(c.environ, "PATH="+c.bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	require.NoError(c.t, os.Remove(filepath.Join(c.bin, "go")))
+	executable(c.t, filepath.Join(c.bin, "go"), "#!/bin/sh\ncd '"+repository+"' && exec '"+compiler+"' \"$@\"\n")
+	executable(c.t, filepath.Join(c.bin, "claude"), "#!/bin/sh\nexit 1\n")
+	executable(c.t, filepath.Join(c.bin, "gh"), fakeGitHub)
+
+	remote := osexec.CommandContext(c.t.Context(), "git", "-C", c.dir, "remote", "add", "origin", "git@github.com:example/feedback.git")
+	remote.Env = gitEnvironment()
+	require.NoError(c.t, remote.Run())
 }
 
 func (c *checkout) projects() string { return filepath.Join(c.home, ".claude", "projects") }
@@ -261,15 +418,19 @@ func (c *checkout) called() []string {
 func (c *checkout) log() string {
 	c.t.Helper()
 
-	return c.optional(filepath.Join(c.dir, ".git", "gbp-closed-loop", "send.log"))
+	return c.optional(c.logFile())
+}
+
+func (c *checkout) logFile() string {
+	return filepath.Join(c.dir, ".git", "gbp-closed-loop", "send.log")
 }
 
 // waitForLog は、切り離されて動くフックがログに line を出し、作業場所を片付けるまで待ちます。
 func (c *checkout) waitForLog(line string) {
 	c.t.Helper()
 
-	require.Eventually(c.t, func() bool { return strings.Contains(c.log(), line+"\n") }, waitLimit, waitStep)
-	require.Eventually(c.t, func() bool { return len(names(c.t, c.temp)) == 0 }, waitLimit, waitStep, "作業場所が残っている")
+	eventually(c.t, func() bool { return strings.Contains(c.log(), line+"\n") }, "ログに出ない: "+line)
+	eventually(c.t, func() bool { return len(names(c.t, c.temp)) == 0 }, "作業場所が残っている")
 }
 
 func (c *checkout) optional(file string) string {
@@ -283,6 +444,15 @@ func (c *checkout) optional(file string) string {
 	return string(content)
 }
 
+// eventually は、met が真になるまで待ちます。met の中の失敗でテストを止められるよう、別の goroutine では呼びません。
+func eventually(t *testing.T, met func() bool, failure string) {
+	t.Helper()
+
+	for deadline := time.Now().Add(waitLimit); !met(); time.Sleep(waitStep) {
+		require.True(t, time.Now().Before(deadline), failure)
+	}
+}
+
 func newCheckout(t *testing.T) *checkout {
 	t.Helper()
 
@@ -294,7 +464,7 @@ func newCheckout(t *testing.T) *checkout {
 
 	c := &checkout{
 		t: t, dir: filepath.Join(root, "main"), home: filepath.Join(root, "home"), temp: filepath.Join(root, "temp"),
-		bin: toolbox(t, "sh", "cat", "chmod", "date", "dirname", "git", "mkdir", "mktemp", "rm", "tail", "wc"),
+		bin: toolbox(t, "sh", "cat", "chmod", "date", "dirname", "git", "mkdir", "mktemp", "mv", "rm", "sleep", "tail"),
 	}
 	c.calls = filepath.Join(c.home, "calls")
 

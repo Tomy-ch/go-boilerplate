@@ -494,6 +494,11 @@ func (s Sender) hold(windowID, reason string) outcome {
 
 		return r
 	}, windowID)
+
+	if reading.LooksSecret(windowID) {
+		printable = "ID を伏せた窓"
+	}
+
 	fmt.Fprintf(s.ErrOut, "%s は保留です。%s\n", printable, reason)
 
 	return pending

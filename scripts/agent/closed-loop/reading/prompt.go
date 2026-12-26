@@ -109,7 +109,7 @@ func parseAnswer(answer string) (map[string]string, []issue.Kind) {
 
 	sections := issue.ParseSections(strings.Join(lines, "\n"))
 	for name, text := range sections {
-		if looksSecret(text) {
+		if LooksSecret(text) {
 			delete(sections, name)
 		}
 	}

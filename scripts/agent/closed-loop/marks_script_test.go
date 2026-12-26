@@ -435,7 +435,7 @@ func (c *clone) read(window, name string) string {
 	return string(content)
 }
 
-// windows は、開いた順の窓の打刻です。
+// windows は、すべての窓の打刻です。
 func (c *clone) windows() []stamps {
 	c.t.Helper()
 

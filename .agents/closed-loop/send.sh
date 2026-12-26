@@ -10,11 +10,8 @@
 # It sends only CLOSED windows. The one still open is incomplete, and half a window is worse than
 # a late one.
 #
-# Everything here degrades to doing nothing. A missing Go, a failed build, an unauthenticated `gh`,
-# no network — each leaves the index untouched and the window pending, which is the state the next
-# run reads. It must never block or fail a session, so `--hook` ignores every failure and runs the
-# actual send in the background. What it printed is appended to `gbp-closed-loop/send.log` in the
-# git common directory, because nobody sees the terminal of a hook.
+# A failure here must never block or fail a session, so `--hook` ignores every one and does the work
+# in the background.
 #
 # Transcripts live under the user's home, one directory per checkout a session started in. The root is
 # passed, not this checkout's directory, because a window can belong to a session that started elsewhere.
@@ -23,7 +20,10 @@ set -eu
 
 SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 REPO_ROOT=$(CDPATH='' cd -- "${SCRIPT_DIR}/../.." && pwd)
+# A git hook exports these for its own repository, and they would override `git -C`.
+unset GIT_DIR GIT_WORK_TREE GIT_COMMON_DIR GIT_INDEX_FILE
 LOG_LINES=200
+child=""
 
 usage() {
   cat <<'USAGE'
@@ -46,26 +46,44 @@ Summary preview uses the configured Claude CLI and does not use gh.
 USAGE
 }
 
-TRANSCRIPTS="${HOME}/.claude/projects"
+TRANSCRIPTS="${HOME:-}/.claude/projects"
 
-# The sender is built first and then started, not started with `go run`, so that an interrupt and
-# the exit status reach it as they are.
-build() {
-  command -v go >/dev/null 2>&1 || { echo "go が見つかりません" >&2; return 1; }
+# The shell waits for the sender instead of running it in the foreground, so that a signal sent to
+# this process alone still stops the sender before the work directory goes.
+stop() {
+  if [ -n "${child}" ]; then
+    kill -s TERM "${child}" 2>/dev/null || :
+    wait "${child}" || :
+  fi
+  exit "$1"
+}
+
+workspace() {
   WORK=$(mktemp -d "${TMPDIR:-/tmp}/closed-loop.XXXXXX") || return 1
   trap 'rm -r "${WORK}"' EXIT
-  trap 'exit 130' INT
-  trap 'exit 143' TERM
-  # A GOROOT inherited from an older session breaks the build. A stale vendor/ does too, and a
-  # checkout can move on without refreshing it, so dependencies are read from the module cache.
-  (unset GOROOT; cd "${REPO_ROOT}" && go build -mod=readonly -o "${WORK}/closed-loop" ./scripts/agent/closed-loop) || {
+  trap 'stop 130' INT
+  trap 'stop 143' TERM
+}
+
+compile() {
+  (cd "${REPO_ROOT}" && go build "$@" -o "${WORK}/closed-loop" ./scripts/agent/closed-loop)
+}
+
+# A GOROOT inherited from an older session breaks the build. vendor/ is tried first because it needs no
+# network, but a checkout can move on without refreshing it, and then the module cache is what works.
+build() {
+  command -v go >/dev/null 2>&1 || { echo "go が見つかりません" >&2; return 1; }
+  unset GOROOT
+  compile 2>/dev/null || compile -mod=readonly || {
     echo "送出の道具をビルドできません" >&2
     return 1
   }
 }
 
 send() {
-  (cd "${REPO_ROOT}" && exec "${WORK}/closed-loop" send "$@")
+  (cd "${REPO_ROOT}" && exec "${WORK}/closed-loop" send "$@") &
+  child=$!
+  wait "${child}"
 }
 
 run() {
@@ -81,20 +99,33 @@ collect() {
   "${SCRIPT_DIR}/marks.sh" --collect >/dev/null 2>&1 || :
 }
 
-# The log is cut in place, because another hooked run may still be appending to it.
+# What the go command prints can carry the credentials of a module proxy, so the log only says that the
+# build failed.
+attempt() {
+  date '+%Y-%m-%dT%H:%M:%S%z'
+  if build 2>/dev/null; then
+    collect
+    run
+  else
+    echo "送出の道具を用意できません。make closed-loop-send で理由を確かめてください"
+  fi
+}
+
+# The log is replaced, never written in place, so a link left there is not followed. Two hooks that
+# finish at the same moment can lose one entry.
 hooked() {
   common=$(git -C "${REPO_ROOT}" rev-parse --path-format=absolute --git-common-dir) || return 0
-  log="${common}/gbp-closed-loop/send.log"
-  mkdir -p "${log%/*}" || return 0
-  (umask 077 && : >>"${log}") || return 0
-  if [ "$(wc -l <"${log}")" -gt "${LOG_LINES}" ]; then
-    kept=$(tail -n "${LOG_LINES}" "${log}")
-    printf '%s\n' "${kept}" >"${log}"
-  fi
+  dir="${common}/gbp-closed-loop"
+  log="${dir}/send.log"
+  if [ -L "${dir}" ]; then return 0; fi
+  mkdir -p "${dir}" && workspace || return 0
+  attempt >"${WORK}/entry" 2>&1 || :
+  next=$(mktemp "${log}.XXXXXX") || return 0
   {
-    date '+%Y-%m-%dT%H:%M:%S%z'
-    build && { collect; run; }
-  } >>"${log}" 2>&1
+    if [ -f "${log}" ] && [ ! -L "${log}" ]; then tail -n "${LOG_LINES}" "${log}"; fi
+    cat "${WORK}/entry"
+  } >"${next}"
+  mv -f "${next}" "${log}"
 }
 
 case "${1:-}" in
@@ -112,23 +143,27 @@ case "${1:-}" in
     ;;
   --dry-run | --no-summary)
     [ "$#" -eq 1 ] || exit 2
+    workspace
     build
     [ "$1" = "--dry-run" ] || collect
     run "$1"
     ;;
   --preview-summary)
     [ "$#" -eq 3 ] || exit 2
+    workspace
     build
     send "$@"
     ;;
   --retry-unconfirmed)
     [ "$#" -eq 2 ] || { [ "$#" -eq 3 ] && [ "$3" = "--no-summary" ]; } || exit 2
+    workspace
     build
     collect
     run "$@"
     ;;
   '')
     [ "$#" -eq 0 ] || exit 2
+    workspace
     build
     collect
     run

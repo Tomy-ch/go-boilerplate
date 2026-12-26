@@ -288,7 +288,7 @@ func TestSender_run(t *testing.T) {
 			assert.Empty(t, o.out.String())
 		})
 
-		t.Run("一覧を読めなければ、ほかの窓の索引を変えず、試行も残さない", func(t *testing.T) {
+		t.Run("一覧を読めなければ、送ったことにせず、試行も残さない", func(t *testing.T) {
 			t.Parallel()
 
 			s, o := newSender(t)
@@ -1045,6 +1045,15 @@ func TestSender_hold(t *testing.T) {
 
 			assert.Equal(t, pending, s.hold("w\x1b[2J\n窓 1", "理由"))
 			assert.Equal(t, "w?[2J?? 1 は保留です。理由\n", o.errOut.String())
+		})
+
+		t.Run("秘密情報らしき形を含むIDは、丸ごと伏せる", func(t *testing.T) {
+			t.Parallel()
+
+			s, o := newSender(t)
+
+			assert.Equal(t, pending, s.hold("sk-abcdefghijklmnop0123", "理由"))
+			assert.Equal(t, "ID を伏せた窓 は保留です。理由\n", o.errOut.String())
 		})
 	})
 }

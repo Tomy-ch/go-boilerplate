@@ -37,18 +37,19 @@ func TestPreview(t *testing.T) {
 			want := &reading.Summary{Sections: map[string]string{"Outcome": "要約できました"}, Kinds: []issue.Kind{issue.KindSkill}}
 
 			for windowID, sessionID := range map[string]string{"w1": "s1", "w2": "c1"} {
-				var asked string
+				var asked []string
 
 				got, err := Preview([]window.Window{owned(), codex}, windowID, sessionID, observer, func(prompt string) (string, error) {
-					asked = prompt
+					asked = append(asked, prompt)
 
 					return "## Outcome\n要約できました\n\nkinds: skill", nil
 				})
 
 				require.NoError(t, err)
 				assert.Equal(t, want, got)
-				assert.Contains(t, asked, "違う、"+windowID+" の合成の作業記録です")
-				assert.Equal(t, 1, strings.Count(asked, "の合成の作業記録です"))
+				require.Len(t, asked, 1)
+				assert.Contains(t, asked[0], "違う、"+windowID+" の合成の作業記録です")
+				assert.Equal(t, 1, strings.Count(asked[0], "の合成の作業記録です"))
 			}
 		})
 	})

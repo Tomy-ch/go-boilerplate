@@ -69,7 +69,7 @@ func readable(ordered []event.Event) []utterance {
 	var spoken []utterance
 
 	for _, e := range ordered {
-		if e.IsHumanPrompt() && e.Text != nil && *e.Text != "" && !looksSecret(*e.Text) {
+		if e.IsHumanPrompt() && e.Text != nil && *e.Text != "" && !LooksSecret(*e.Text) {
 			spoken = append(spoken, utterance{at: e.At, text: *e.Text})
 		}
 	}

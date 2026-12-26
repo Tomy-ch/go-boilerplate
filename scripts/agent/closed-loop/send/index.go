@@ -13,7 +13,7 @@ import (
 const (
 	retired = "retired"
 
-	// maxInteger は、JSON の番号と時刻に認める上限で、倍精度で正確に表せる最大の整数です。
+	// maxInteger は、JSON の番号と時刻に認める上限で、倍精度の最大安全整数です。
 	maxInteger = 1<<53 - 1
 )
 
@@ -139,8 +139,7 @@ func (s index) retire() (index, bool) {
 	return index{Entries: entries}, changed
 }
 
-// needsSend は、索引から見て窓を送る対象とするかを返します。e の nil は、索引に無い窓で、対象です。
-// 旧い経路の窓は、Issue の番号が分からなくても対象にしません。
+// needsSend は、索引から見て窓を送る対象とするかを返します。e の nil は、索引に無い窓です。
 func needsSend(e *entry) bool {
 	return e == nil || (e.FeedbackIssue == nil && e.CandidateComment != retired && !e.CommentPending)
 }

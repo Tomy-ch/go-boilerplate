@@ -34,8 +34,8 @@ var secretPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`\b` + foldASCII("bearer") + `[` + spaces + `]+[A-Za-z0-9_\-.=]{20,}`),
 }
 
-// looksSecret は、秘密情報らしき形を含むかどうかを返します。
-func looksSecret(text string) bool {
+// LooksSecret は、秘密情報らしき形を含むかどうかを返します。
+func LooksSecret(text string) bool {
 	text = units(text)
 
 	return slices.ContainsFunc(secretPatterns, func(p *regexp.Regexp) bool { return p.MatchString(text) })

@@ -72,7 +72,7 @@ func PublishableObservation(block string) bool {
 		}
 	}
 
-	return !looksSecret(wordedNamePattern.ReplaceAllString(block, "$1"))
+	return !LooksSecret(wordedNamePattern.ReplaceAllString(block, "$1"))
 }
 
 // publishableSections は、節を公開できる形に直し、空になった節、秘密情報らしき形を含む節、材料を引用した節を落とします。
@@ -86,7 +86,7 @@ func publishableSections(sections map[string]string, candidates []candidate) map
 
 	for name, text := range sections {
 		published := neutralize(text)
-		if published == "" || looksSecret(published) {
+		if published == "" || LooksSecret(published) {
 			continue
 		}
 
