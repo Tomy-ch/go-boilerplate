@@ -483,7 +483,7 @@ export function extractMakeTargets(span: string): string[] {
  * @remarks
  * 先頭セグメントが実在するルート直下エントリであるものだけを検査します。除外する記法
  *（Go の import パス / 省略記法 / パッケージパス + Go シンボル / 文脈依存のファイル名）と
- * その理由は scripts/README.md の Skill Lint 節が持ちます。
+ * その理由は scripts/lint/README.md の Skill Lint 節が持ちます。
  *
  * @param rootEntries - リポジトリルート直下に実在するエントリ名。
  * @param exists - リポジトリルート相対のパスが実在するかを返す関数。

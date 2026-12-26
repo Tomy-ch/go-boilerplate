@@ -7,7 +7,7 @@
 //
 // ラベル・ルールセット・ワークフローの初期化と全体の連鎖は setup-repository.mk が持ち、
 // ここが持つのは git / gh の手順だけ。取り消しの効かない操作（タグの一括削除 / デフォルト
-// ブランチの移動）を含むため make のレシピにしない。理由は scripts/README.md の repo-setup 行。
+// ブランチの移動）を含むため make のレシピにしない。理由は scripts/repo/README.md の repo-setup 行。
 //
 // git / gh はホストの認証情報を使うため、ツールランナーではなくホストで実行する
 // （cmd/db-slot と同じ扱い）。

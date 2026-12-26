@@ -98,7 +98,6 @@ jobs:
       - name: Tidy & Vendor
         run: make tidy-lib
 
-      # Run through the node tool runner, not bare node: `tsx` and the script's dependencies live in the container.
       - name: Stamp OpenAPI version from release branch
         run: make stamp-openapi-version REF="${GITHUB_REF_NAME}"
         env:

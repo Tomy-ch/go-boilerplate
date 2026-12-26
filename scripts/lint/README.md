@@ -1,0 +1,96 @@
+# scripts/lint
+
+Gates over documents, conventions, migrations, and coverage.
+
+|Script|Description|Invoked By|
+|---|---|---|
+|`mermaid-lint/`|Extract every ` ```mermaid ` fence from the repo's Markdown (same exclusions as `markdownlint-cli2`) and validate each with the real `mermaid.parse` (DOM provided by `linkedom`). Reports every broken diagram, then exits non-zero if there was any. Fills the gap that `markdownlint` only checks Markdown shape, never the diagram grammar.|`make md-lint` / `make md-mermaid-lint`|
+|`markdown-format-needed.sh`|Decide whether a pull request's merge commit changes anything the Markdown format check reads, and print `skip` when it does not|`md-lint.yaml`|
+|`skill-lint/`|Check frontmatter, translation pairs (`SKILL.ja.md` exists, carries no frontmatter, opens with a sync note, and its heading-level sequence matches `SKILL.md`), and parity between Claude and Codex. Resolve inline Make targets, paths, and cross-skill section references against the repository. See [Skill Lint](#skill-lint) for scope and the ignore directive.|`make md-lint` / `make md-skill-lint`|
+|`doc-ref-lint/`|Check ADR filename/H1/reference consistency and the existence of English/Japanese documentation pairs. Every ADR reference carries its filename slug with the number, so a renumbering cannot silently retarget it. `docs/spec/**` is intentionally excluded from translation existence checks until its Japanese specification set is introduced.|`make md-lint` / `make md-doc-ref-lint`|
+|`premise-lint/`|Mechanises the *No premise the document will outlive* rule from [docs/rules.md](../../docs/rules.md). Reads every Markdown file that survives template instantiation — `docs/adr/**`, `docs/design/**`, `docs/rules.md`, the layer READMEs, … — with the marked regions removed, and fails on a self-reference that stops being true once a repository is created from the template. A premise belongs in `README*` / `docs/get-started/**`, which the setup rewrites or deletes, or inside a `boilerplate-only` / `sample-api` marker. Other senses of the same words are declared with a reason in `allowances.ts`.|`make md-premise-lint` <!-- boilerplate-only:line -->|
+|`marker-baseline/`|Pin the number of removal-marker (`boilerplate-only` / `sample-api`) lines per file in `baseline.json`, and fail when the count moves. A marker that fires and a marker shown as an example look identical, so the removers carry a `MARKER_LITERAL_FILES` declaration for the latter; forgetting it either aborts the removal (loud) or silently deletes the illustrated passage (not loud — an emptied code fence is valid Markdown). An added marker line is the only signal either way, so it is made a decision: update the baseline, or declare the file. Regenerate with `tsx scripts/marker-baseline --write`.|`make go-test` (vitest) <!-- boilerplate-only:line -->|
+|`migration-lint/`|Check the sequence numbers under `database/migrations` for duplicates (`-check duplicate`) and gaps (`-check gap`), reading the number before the first `_` of `<seq>_<name>.<kind>.sql` and selecting up / down with `-kind`. The decision lives in Go rather than in the shell recipe because this check fails towards *inspecting nothing*, which a test can pin and a shell pipeline cannot.|`make check-migration-up-version` / `check-migration-down-version` / `check-migration-up-gap` / `check-migration-down-gap`|
+|`compose-lint/`|Check the service declarations in `docker-compose.yaml` against the rules this repository wants held, rather than against compose's own schema. The one rule so far: every service started as the app layer declares a `healthcheck`. The list of those services is read from `APP_SERVICES` in [`.makefiles/docker/compose.mk`](../../.makefiles/docker/compose.mk) rather than restated here, so the two cannot drift. Fills the gap that nothing judged these files at all — `shell-lint` reads only `*.sh`, `trivy config` ships no compose checks ([`trivy-config.yaml`](../../.github/workflows/trivy-config.yaml) says so itself), `pin-images-check` only verifies image digests, and no CI job starts the app layer. A service named in `APP_SERVICES` but absent from the compose file is an error rather than a pass, as are an unreadable file and one declaring no services — a run that looked at nothing must not read as clean. Syntax and interpolation stay with docker compose itself.|`make compose-lint` / CI `compose-lint.yaml`|
+|`cover-gate/`|Compare the total coverage `go tool cover -func` reports against the `-threshold` value and exit non-zero below it. Extracting the `total:` line and judging it are separate pure functions, so both are pinned by tests — the `awk` pipeline this replaced coerced any non-numeric percentage to `0` through `t+0`, which reported a malformed profile as a coverage failure rather than as the tooling failure it is.|`make cover-gate`|
+
+## Skill Lint
+
+`skill-lint/` only asserts what can be derived mechanically from the Makefile target list, the
+filesystem, and heading extraction. Reference checks read **inline code spans outside fenced
+blocks** in Claude Markdown and in Codex canonical Markdown.
+
+For Make references, an explicit target or a matching pattern takes precedence. The generic
+`ai-%` rule resolves one level of indirection to the target it wraps, including a pattern or
+placeholder reference. The Codex command wrapper owns the list of commands it permits.
+
+A path reference is checked only when it is unambiguously a path: its first segment is an existing
+repo-root entry, and it either ends with `/` or has a dotted basename. That deliberately leaves Go
+import paths (`database/sql`), package-qualified symbols (`pkg/ptr.Copy`), ellipses
+(`internal/controller/handler/...`), and context-relative filenames (`SKILL.md`) unchecked — none of
+them resolve to a unique path. `<placeholder>` / `*` / `**` / `{a,b}` are resolved as patterns, and a
+path is also tried relative to the referencing file so a skill can point at its own bundled
+`scripts/`.
+
+For a reference that is intentionally absent — a hypothetical example, an optional location, a file
+that lives in the counterpart AI tool's repository — put the ignore directive anywhere on that line:
+
+```markdown
+- `internal/controller/handler/debug/README.md` → `docs/portal/guides/controller-handler-debug.md` (if it were added) <!-- skill-lint-ignore -->
+```
+
+A **cross-skill section reference** — `` `repo-ops` §19 ``, `` `repo-ops` section 19 ``, or
+`` `repo-ops` の §19 `` — is resolved against the numbered `## N.` headings that skill's `SKILL.md`
+declares. Each tree has its own index so references resolve against the copy in the same
+environment while the two are mid-sync.
+
+Unlike a make target or a path, a renumbered section leaves the reference syntactically intact — it
+just points somewhere else, which surfaces as an agent executing the wrong step. Two cases are
+deliberately **not** judged: a name that is not an installed skill (it may be an unrelated word in a
+code span), and a skill that declares no numbered sections at all (it may use a different heading
+convention). Requiring the skill name to sit in a code span is what keeps `RFC 7235 section 3` out.
+
+Across the two AI environments the script checks **existence only**: every `.claude/skills/<name>/`
+has a `.codex/skills/<name>/` and vice versa, every `.claude/agents/<name>.md` has a
+`.codex/agents/<name>.toml` and vice versa, and every Codex skill carries the `SKILL.md` +
+`agents/openai.yaml` pair its README documents. Codex-side `SKILL.ja.md` is optional, so it is
+checked as a translation pair only when present.
+
+Body correspondence is deliberately **not** checked. `sync-ai` performs a semantic port, not a
+verbatim copy, so `CLAUDE.md` ↔ `AGENTS.md` rewording, adaptation of Claude-only mechanisms, and
+condensed rewrites leave permanent intentional differences — for a substantial minority of the
+shared skills the two heading sets do not overlap at all. Existence parity has few enough
+exceptions to declare, and still catches the failure that matters: a skill merged into one
+environment only.
+
+A skill that intentionally lives in one environment goes in the `PLATFORM_ONLY_SKILLS` map in
+`skill-lint/checks.ts` **with a reason**. An entry with an empty reason fails, and so does one whose skill
+has since appeared in both environments (or in neither) — so the exception list cannot outlive the
+exception. **This is the canonical description of the mechanism; other documents link here rather
+than restating it.**
+
+<!-- doc-pair:begin -->
+The three cluster skills share their canonical text with other repositories. `.agents/cluster/core.toml`
+declares the SHA-256 of each shared file, and the script fails when a file and its declaration
+disagree, when either side is missing, or when a line of the declaration has any other form. The hash
+covers the text with LF line endings, without the frontmatter of the skill's own `SKILL.md`.
+`local.md`, `local-*.md` and translations belong to this repository and are not declared. Choosing a
+single documentation language removes this check, because the translation may take over the shared
+file's name.
+<!-- doc-pair:end -->
+
+Agent roles have no such escape hatch: their parity is unconditional. No agent has ever been
+deliberately one-sided, so an exception map for them would carry no entries — add the mechanism
+when a real case appears, not before.
+
+A skill this repository does not write is excluded from every check above through the
+`EXTERNAL_SKILLS` map in `skill-lint/checks.ts`, also with a reason. Those skills are installed from
+a pinned package by [`.claude/scripts/bootstrap-external-skills.sh`](../../.claude/README.md) and are
+gitignored, so their frontmatter, their translation pair, and the paths they reference are all
+decided upstream — most of those paths are artifacts that exist only after a run. Checking them
+would produce findings nobody here can act on, and a gate that reports unfixable findings stops
+being read. Absence from a checkout is normal for these entries, which is why they carry no
+staleness check of their own. A path reference *to* one of those landing directories resolves as
+present rather than missing — every document describing the arrangement has to name the directory,
+and none of them could pass a check that requires it to exist. Only the declared names resolve this
+way, so a misspelling still fails.
