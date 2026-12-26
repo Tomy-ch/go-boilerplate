@@ -94,7 +94,7 @@ Each sub-package is tested **in isolation as a single unit** — as a single mid
 |`*echo.Echo` / router / `*echo.Context`|real (`echo.New()` + `httptest`)|
 |Downstream handler (`next`)|a test closure that records what it received / returns a fixed error|
 |`logging.Logger`|`logging.NewTestLogger` / `NewObservedTestLogger` — assert on observed entries (message, field), never on a formatted log string|
-|`config.*Config`|`config.MockConfigForTest` + the `Set*(t, …)` setters|
+|`config.*Config`|`config.MockConfigForTest`, with its edit functions (or the `Set*(t, …)` setters) for the values the case needs|
 |A collaborator interface the package declares (e.g. `redmetrics.Recorder`)|generated mock under `*/mock/`|
 
 Drive the middleware directly (`Middleware(...)(next)(c)`) when the assertion is about the returned error, and through `e.ServeHTTP` when it is about the response actually written (status / header / body) — the response is only committed on the real Echo path. A middleware that occupies the oapi-codegen `StrictMiddleware` slot (`idempotency`) is driven through that signature instead of `e.Use`.

@@ -7,7 +7,7 @@
 このパッケージは、環境変数からアプリケーション設定を読み取り、型付きの構造体としてアプリケーション全体に提供する責務を持ちます。主要な実装の流れは次のとおりです。
 
 - `Loader`（テスト用の `Loader` を含む）に環境変数をパースし、`env.ParseAs[Loader]()` によって値を読み込みます（実装ファイル: `loader.go` / `envspec.go`）。
-- 読み込んだ `Loader` の値を `Config` 型に変換し、内部で必要に応じたバリデーション（`validateConfig()`）を行います（実装ファイル: `config.go`, `model.go`）。
+- 読み込んだ `Loader` の値を検証（`validateConfig()`）し、`buildConfig()` で `Config` 型に変換します。スライスとポインタは複製するため、入力から確定後の `Config` へは届きません（実装ファイル: `config.go`, `model.go`）。
 - 生成された `*Config` は不変（setter を公開しない）として扱い、DI コンテナに登録するためのセットアップ関数（`SetUpConfig`）を通じてアプリケーションに注入されます（DI 関連: `internal/di/module/config.go`）。
 
 設計上のポイント:
@@ -153,7 +153,7 @@ flowchart TB
 
 5. `config.go` の `New` 関数で `env.ParseAs[Loader]()` を呼び出すことで、環境変数から`Loader`に自動的に値がバインドされます。
     - 必要に応じて、追加カテゴリのバリデーション処理を `validateConfig()` 関数内で実装してください。
-    - 最後に、`Loader` から `Config` への変換を行い、`Config` 構造体を返すようにしてください。
+    - 最後に、`Loader` から `Config` へ変換する `buildConfig()` にカテゴリを追加してください。スライス・map・ポインタは代入せずに複製し（`slices.Clone`）、入力と `Config` が何も共有しないようにします。
 
     ```go
     func New() (*Config, error) {
@@ -166,6 +166,10 @@ flowchart TB
             return nil, err
         }
 
+        return buildConfig(cfg), nil
+    }
+
+    func buildConfig(cfg Loader) *Config {
         return &Config{
             server: ServerConfig{
                 host: cfg.Server.Host,
@@ -176,7 +180,7 @@ flowchart TB
                 secretKey: cfg.AWS.SecretKey,
                 region:    cfg.AWS.Region,
             },
-        }, nil
+        }
     }
     ```
 
@@ -258,10 +262,18 @@ func NewAWSConfig(cfg *Config) *AWSConfig {
 
 |関数|ファイル|説明|
 |---|---|---|
-|`MockConfigForTest(t)`|`config_testing_fixtures.go`|全項目にデフォルト値を設定したテスト用 `*Config` を生成|
+|`MockConfigForTest(t, edits...)`|`config_testing_fixtures.go`|全項目にデフォルト値を設定したテスト用 `*Config` を生成。`edits` の各関数は、`Config` を組み立てる前の入力を書き換える|
 |`NewTestLocation(t)`|`test_kit.go`|テスト用タイムゾーン `*time.Location` を生成|
 |`ResolvedAuthIssuer(t)`|`test_kit.go`|この実行環境の `AUTH_ISSUER` を解決（実行時 env が先、無ければ埋め込み `env/.env`）|
 |`EnsureRepoRootAndEnv(t, env)`|`test_kit.go`|リポジトリルートに移動し、ENV 環境変数を設定|
+
+テストごとの値は `edits` で与えます。呼び出しごとに独立した `*Config` を組み立て、入力は検証しないため、範囲外の値も与えられます。
+
+```go
+cfg := config.MockConfigForTest(t, func(in *config.Loader) {
+    in.Outbox.BatchSize = 0
+})
+```
 
 ### テスト用 Setter
 
@@ -334,4 +346,4 @@ config はプロセスの環境変数とファイルシステムを読む唯一�
 - **埋め込み env ファイルは `envspec.go` と突き合わせる。写経しない** — `.env` は何もコンパイルされないデータであり、`envDefault` 無しで宣言されたのにファイルに無い変数と、改名で取り残されたキーは、いずれも振る舞いのテストからは見えない。`TestEmbeddedEnvConsistency` は `Loader` の構造体タグから reflect でキー集合を導出し、パース結果と **キーの存在** を双方向に突き合わせる。集合は必ず導出すること — 手書きのキー一覧は検証対象のファイルの複製でしかなく、一緒に乖離する。
 - **値の乖離はキー単位で塞ぐ。一括では塞げない** — `config_testing_fixtures.go` の期待値は「どのキーを読んだか」をテストが証明できるよう意図的に別の番兵値になっている（`APP_NAME` は埋め込みファイルが持つ値ではなく番兵の `TestApp`）ため、値を一括比較することはできない。よって値はキー単位で、しかも期待値がファイルを写すことを意図しているものについてのみ固定する — 現状は `OBS_TARGET_STATUS_CODES` だけであり、他のキーの値は依然として無検出で乖離しうる。対象は埋め込みファイルだけ、すなわちローカルでは `env/.env`、`make materialize-env` 下の CI では `env/.env.ci` である。deploy 系（`dev` / `stg` / `prd`）は設計上異なる値を持ち、テスト時の埋め込みファイルになることはない。その差異が設計なのか伝播漏れなのかは本パッケージの問いではなく、`env/README.md` が文書化する環境別ポリシーに対して `internal/architest` の `TestEnvTargetStatusCodesPolicy` が env ファイル群を横断して決着させる。
 - **埋め込み env は読み込むだけでなく素性を捕捉する** — `Load` は実行時 env のマージ**前**に埋め込みの `APP_ENV` を `embeddedAppEnv` へ記録し、production モードの素性ガードは実効値ではなくこの捕捉値を読む。よって検証は、実行時 `APP_ENV` に別値を置いた状態で、期待値を埋め込みファイルから導出して行う。読み込み後の値を読み返すテストでは、焼き込まれた素性と注入された値を区別できず、ガードが唯一区別しようとしているものを検証できない。
-- **テストダブルは本パッケージが提供するもの** — 他層は `Config` を手で組まず `MockConfigForTest(t)` と `Set*(t, …)` セッタを使う。セッタは `t.Cleanup` で復元し、その復元自体も検証すべき契約である。一覧は [テストサポート](#テストサポート) を参照し、ここに再掲しないこと。
+- **テストダブルは本パッケージが提供するもの** — 他層は `Config` を手で組まず `MockConfigForTest(t, edits...)` と `Set*(t, …)` セッタを使う。セッタは `t.Cleanup` で復元し、その復元自体も検証すべき契約である。一覧は [テストサポート](#テストサポート) を参照し、ここに再掲しないこと。
