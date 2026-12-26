@@ -9,6 +9,7 @@ import (
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/observability"
+	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 
 	"github.com/stretchr/testify/assert"
@@ -50,8 +51,8 @@ func insertPurgeUser(ctx context.Context, t *testing.T, db driver.DBTX, id strin
 	return parsed
 }
 
-// insertPurgeUserDependents は、ユーザーに従属する認証アイデンティティとロール割り当てを挿入するヘルパーです。
-func insertPurgeUserDependents(ctx context.Context, t *testing.T, db driver.DBTX, userID uuid.UUID, identityID string) {
+// insertPurgeUserDependents は、ユーザーに従属する行を種類ごとに 1 件ずつ挿入し、カートの ID を返すヘルパーです。
+func insertPurgeUserDependents(ctx context.Context, t *testing.T, db driver.DBTX, userID uuid.UUID, identityID string) uuid.UUID {
 	t.Helper()
 	_, err := db.Exec(ctx,
 		"INSERT INTO user_identities (id, user_id, issuer, subject) VALUES ($1,$2,$3,$4)",
@@ -65,7 +66,34 @@ func insertPurgeUserDependents(ctx context.Context, t *testing.T, db driver.DBTX
 	)
 	require.NoError(t, err)
 
-	insertPurgeUserCoupon(ctx, t, db, userID, "eeeeeeee-3333-4000-8000-"+identityID[len(identityID)-12:])
+	suffix := identityID[len(identityID)-12:]
+	insertPurgeUserCoupon(ctx, t, db, userID, "eeeeeeee-3333-4000-8000-"+suffix)
+	return insertPurgeCart(ctx, t, db, &userID, suffix)
+}
+
+// insertPurgeCart は、明細を 1 件持つカートを挿入し、その ID を返します。ownerID=nil でゲストのカートになります。
+func insertPurgeCart(ctx context.Context, t *testing.T, db driver.DBTX, ownerID *uuid.UUID, suffix string) uuid.UUID {
+	t.Helper()
+	cartID, err := uuid.Parse("eeeeeeee-4444-4000-8000-" + suffix)
+	require.NoError(t, err)
+
+	var sessionToken *string
+	if ownerID == nil {
+		sessionToken = ptr.To("purge-guest-" + suffix)
+	}
+	_, err = db.Exec(ctx,
+		"INSERT INTO carts (id, user_id, session_token, expires_at) VALUES ($1,$2,$3,NOW() + INTERVAL '30 days')",
+		cartID, ownerID, sessionToken,
+	)
+	require.NoError(t, err)
+
+	tag, err := db.Exec(ctx,
+		"INSERT INTO cart_items (id, cart_id, product_id, quantity) SELECT $1, $2, id, 1 FROM products ORDER BY id LIMIT 1",
+		"eeeeeeee-5555-4000-8000-"+suffix, cartID,
+	)
+	require.NoError(t, err)
+	require.Equal(t, int64(1), tag.RowsAffected(), "seed 済みの商品がありません")
+	return cartID
 }
 
 // insertPurgeUserCoupon は、指定ユーザーへ廃番の代替クーポンを 1 枚持たせます。
@@ -240,6 +268,8 @@ func Test_repository_PurgeByIDs(t *testing.T) {
 		countRoles      = "SELECT COUNT(*) FROM user_roles WHERE user_id = $1"
 		countUsers      = "SELECT COUNT(*) FROM users WHERE id = $1"
 		countCoupons    = "SELECT COUNT(*) FROM coupons WHERE user_id = $1"
+		countCarts      = "SELECT COUNT(*) FROM carts WHERE id = $1"
+		countCartItems  = "SELECT COUNT(*) FROM cart_items WHERE cart_id = $1"
 	)
 
 	target := "eeeeeeee-1111-4000-8000-000000000001"
@@ -256,7 +286,7 @@ func Test_repository_PurgeByIDs(t *testing.T) {
 			txm.WithinTx(func(ctx context.Context) {
 				drv := driver.New(ctx, testDB)
 				targetID := insertPurgeUser(ctx, t, drv, target, &deletedAt)
-				insertPurgeUserDependents(ctx, t, drv, targetID, "eeeeeeee-2222-4000-8000-000000000001")
+				cartID := insertPurgeUserDependents(ctx, t, drv, targetID, "eeeeeeee-2222-4000-8000-000000000001")
 
 				got, err := repo.PurgeByIDs(ctx, []uuid.UUID{targetID})
 				require.NoError(t, err)
@@ -265,11 +295,13 @@ func Test_repository_PurgeByIDs(t *testing.T) {
 				assert.Equal(t, int64(0), countPurgeRows(ctx, t, drv, countIdentities, targetID))
 				assert.Equal(t, int64(0), countPurgeRows(ctx, t, drv, countRoles, targetID))
 				assert.Equal(t, int64(0), countPurgeRows(ctx, t, drv, countCoupons, targetID))
+				assert.Equal(t, int64(0), countPurgeRows(ctx, t, drv, countCarts, cartID))
+				assert.Equal(t, int64(0), countPurgeRows(ctx, t, drv, countCartItems, cartID))
 				assert.Equal(t, int64(0), countPurgeRows(ctx, t, drv, countUsers, targetID))
 			})
 		})
 
-		t.Run("対象外のユーザーと従属データは残る", func(t *testing.T) {
+		t.Run("対象外のユーザーと従属データ、ゲストのカートは残る", func(t *testing.T) {
 			t.Parallel()
 
 			txm.WithinTx(func(ctx context.Context) {
@@ -277,7 +309,8 @@ func Test_repository_PurgeByIDs(t *testing.T) {
 				targetID := insertPurgeUser(ctx, t, drv, target, &deletedAt)
 				insertPurgeUserDependents(ctx, t, drv, targetID, "eeeeeeee-2222-4000-8000-000000000002")
 				survivorID := insertPurgeUser(ctx, t, drv, survivor, &deletedAt)
-				insertPurgeUserDependents(ctx, t, drv, survivorID, "eeeeeeee-2222-4000-8000-000000000003")
+				cartID := insertPurgeUserDependents(ctx, t, drv, survivorID, "eeeeeeee-2222-4000-8000-000000000003")
+				guestCartID := insertPurgeCart(ctx, t, drv, nil, "000000000006")
 
 				_, err := repo.PurgeByIDs(ctx, []uuid.UUID{targetID})
 				require.NoError(t, err)
@@ -285,6 +318,10 @@ func Test_repository_PurgeByIDs(t *testing.T) {
 				assert.Equal(t, int64(1), countPurgeRows(ctx, t, drv, countIdentities, survivorID))
 				assert.Equal(t, int64(1), countPurgeRows(ctx, t, drv, countRoles, survivorID))
 				assert.Equal(t, int64(1), countPurgeRows(ctx, t, drv, countCoupons, survivorID))
+				assert.Equal(t, int64(1), countPurgeRows(ctx, t, drv, countCarts, cartID))
+				assert.Equal(t, int64(1), countPurgeRows(ctx, t, drv, countCartItems, cartID))
+				assert.Equal(t, int64(1), countPurgeRows(ctx, t, drv, countCarts, guestCartID))
+				assert.Equal(t, int64(1), countPurgeRows(ctx, t, drv, countCartItems, guestCartID))
 				assert.Equal(t, int64(1), countPurgeRows(ctx, t, drv, countUsers, survivorID))
 			})
 		})
@@ -298,7 +335,7 @@ func Test_repository_PurgeByIDs(t *testing.T) {
 			txm.WithinTx(func(ctx context.Context) {
 				drv := driver.New(ctx, testDB)
 				aliveID := insertPurgeUser(ctx, t, drv, alive, nil)
-				insertPurgeUserDependents(ctx, t, drv, aliveID, "eeeeeeee-2222-4000-8000-000000000005")
+				cartID := insertPurgeUserDependents(ctx, t, drv, aliveID, "eeeeeeee-2222-4000-8000-000000000005")
 
 				got, err := repo.PurgeByIDs(ctx, []uuid.UUID{aliveID})
 				require.NoError(t, err)
@@ -306,6 +343,9 @@ func Test_repository_PurgeByIDs(t *testing.T) {
 				assert.Equal(t, int64(0), got)
 				assert.Equal(t, int64(1), countPurgeRows(ctx, t, drv, countIdentities, aliveID))
 				assert.Equal(t, int64(1), countPurgeRows(ctx, t, drv, countRoles, aliveID))
+				assert.Equal(t, int64(1), countPurgeRows(ctx, t, drv, countCoupons, aliveID))
+				assert.Equal(t, int64(1), countPurgeRows(ctx, t, drv, countCarts, cartID))
+				assert.Equal(t, int64(1), countPurgeRows(ctx, t, drv, countCartItems, cartID))
 				assert.Equal(t, int64(1), countPurgeRows(ctx, t, drv, countUsers, aliveID))
 			})
 		})
@@ -352,6 +392,31 @@ func Test_repository_PurgeByIDs(t *testing.T) {
 				_, err = repo.PurgeByIDs(ctx, []uuid.UUID{targetID})
 
 				require.ErrorIs(t, err, apperror.ErrInvalidArgument)
+			})
+		})
+
+		t.Run("ユーザーを削除できなければ、先に消した従属データも呼び出し元のトランザクションで戻せる", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				drv := driver.New(ctx, testDB)
+				targetID := insertPurgeUser(ctx, t, drv, target, &deletedAt)
+				cartID := insertPurgeUserDependents(ctx, t, drv, targetID, "eeeeeeee-2222-4000-8000-000000000007")
+				_, err := drv.Exec(ctx, "INSERT INTO inquiries (id, user_id) VALUES ($1,$2)",
+					"eeeeeeee-6666-4000-8000-000000000001", targetID)
+				require.NoError(t, err)
+				_, err = drv.Exec(ctx, "SAVEPOINT before_purge")
+				require.NoError(t, err)
+
+				_, err = repo.PurgeByIDs(ctx, []uuid.UUID{targetID})
+				require.ErrorIs(t, err, apperror.ErrInvalidArgument)
+
+				_, err = drv.Exec(ctx, "ROLLBACK TO SAVEPOINT before_purge")
+				require.NoError(t, err)
+				assert.Equal(t, int64(1), countPurgeRows(ctx, t, drv, countIdentities, targetID))
+				assert.Equal(t, int64(1), countPurgeRows(ctx, t, drv, countCoupons, targetID))
+				assert.Equal(t, int64(1), countPurgeRows(ctx, t, drv, countCarts, cartID))
+				assert.Equal(t, int64(1), countPurgeRows(ctx, t, drv, countCartItems, cartID))
 			})
 		})
 

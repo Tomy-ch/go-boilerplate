@@ -242,6 +242,37 @@ func (q *Queries) DeleteCampaignClaimsByUserIDs(ctx context.Context, userIds []u
 	return err
 }
 
+const deleteCartsByUserIDs = `-- name: DeleteCartsByUserIDs :exec
+DELETE FROM carts
+WHERE carts.id IN (
+        SELECT c.id
+        FROM carts AS c
+        INNER JOIN users AS u ON c.user_id = u.id
+        WHERE u.id = ANY($1::UUID[])
+            AND u.deleted_at IS NOT NULL
+        ORDER BY c.id
+        FOR UPDATE OF c
+    )
+`
+
+// 順序制約と論理削除条件の理由は DeleteUserIdentitiesByUserIDs を参照。明細は外部キーの連鎖削除で除かれる。
+// 副問い合わせの ORDER BY と FOR UPDATE を外さないこと（ADR-0036 (ordered-pessimistic-row-locks)）。
+//
+//	DELETE FROM carts
+//	WHERE carts.id IN (
+//	        SELECT c.id
+//	        FROM carts AS c
+//	        INNER JOIN users AS u ON c.user_id = u.id
+//	        WHERE u.id = ANY($1::UUID[])
+//	            AND u.deleted_at IS NOT NULL
+//	        ORDER BY c.id
+//	        FOR UPDATE OF c
+//	    )
+func (q *Queries) DeleteCartsByUserIDs(ctx context.Context, userIds []uuid.UUID) error {
+	_, err := q.db.Exec(ctx, deleteCartsByUserIDs, userIds)
+	return err
+}
+
 const deleteCouponsByUserIDs = `-- name: DeleteCouponsByUserIDs :exec
 DELETE FROM coupons
 WHERE user_id IN (
@@ -279,7 +310,8 @@ WHERE user_id IN (
 
 // === source: database/dml/repository/user/delete_purged_users.sql ===
 // users より先に呼ぶこと（FK 違反を避ける）。同じ順序制約は本ファイルの
-// DeleteUserRolesByUserIDs / DeleteCouponsByUserIDs / DeleteCampaignClaimsByUserIDs も持つ。
+// DeleteUserRolesByUserIDs / DeleteCouponsByUserIDs / DeleteCampaignClaimsByUserIDs /
+// DeleteCartsByUserIDs も持つ。
 // 論理削除済みに限る条件は DeleteUsersByIDs の WHERE と揃えること
 // — ずれると、削除されないユーザーの従属行だけが失われる。
 //

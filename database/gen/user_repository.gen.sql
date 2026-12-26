@@ -35,7 +35,8 @@ WHERE u.search_text ILIKE ANY(sqlc.arg('patterns_param')::TEXT[])
 -- === source: database/dml/repository/user/delete_purged_users.sql ===
 -- name: DeleteUserIdentitiesByUserIDs :exec
 -- users より先に呼ぶこと（FK 違反を避ける）。同じ順序制約は本ファイルの
--- DeleteUserRolesByUserIDs / DeleteCouponsByUserIDs / DeleteCampaignClaimsByUserIDs も持つ。
+-- DeleteUserRolesByUserIDs / DeleteCouponsByUserIDs / DeleteCampaignClaimsByUserIDs /
+-- DeleteCartsByUserIDs も持つ。
 -- 論理削除済みに限る条件は DeleteUsersByIDs の WHERE と揃えること
 -- — ずれると、削除されないユーザーの従属行だけが失われる。
 DELETE FROM user_identities
@@ -84,6 +85,20 @@ WHERE user_id IN (
         FROM users AS u
         WHERE u.id = ANY(sqlc.arg('user_ids')::UUID[])
             AND u.deleted_at IS NOT NULL
+    );
+
+-- name: DeleteCartsByUserIDs :exec
+-- 順序制約と論理削除条件の理由は DeleteUserIdentitiesByUserIDs を参照。明細は外部キーの連鎖削除で除かれる。
+-- 副問い合わせの ORDER BY と FOR UPDATE を外さないこと（ADR-0036 (ordered-pessimistic-row-locks)）。
+DELETE FROM carts
+WHERE carts.id IN (
+        SELECT c.id
+        FROM carts AS c
+        INNER JOIN users AS u ON c.user_id = u.id
+        WHERE u.id = ANY(sqlc.arg('user_ids')::UUID[])
+            AND u.deleted_at IS NOT NULL
+        ORDER BY c.id
+        FOR UPDATE OF c
     );
 
 -- === source: database/dml/repository/user/insert_user.sql ===

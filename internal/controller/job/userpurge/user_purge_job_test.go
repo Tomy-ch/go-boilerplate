@@ -212,7 +212,7 @@ func Test_jobImpl_Execute(t *testing.T) {
 			ctrl := gomock.NewController(t)
 			purge := mock_user.NewMockPurgeUsecase(ctrl)
 			purge.EXPECT().PurgeDeleted(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
-				Return(user.PurgeResult{Purged: 3, SkippedWithPurchases: 2}, nil)
+				Return(user.PurgeResult{Purged: 3, Skipped: 5, SkippedWithPurchases: 2, SkippedWithInquiries: 4}, nil)
 
 			log, logs := logging.NewObservedTestLogger(t)
 			job := &jobImpl{logging: log, tracer: tf.Controller(), purge: purge}
@@ -221,7 +221,9 @@ func Test_jobImpl_Execute(t *testing.T) {
 			entries := logs.All()
 			require.Len(t, entries, 1)
 			assert.Equal(t, int64(3), entries[0].ContextMap()[logging.JobResultKey])
-			assert.Equal(t, int64(2), entries[0].ContextMap()[logging.JobSkippedKey])
+			assert.Equal(t, int64(5), entries[0].ContextMap()[logging.JobSkippedKey])
+			assert.Equal(t, int64(2), entries[0].ContextMap()["job_skipped_with_purchases"])
+			assert.Equal(t, int64(4), entries[0].ContextMap()["job_skipped_with_inquiries"])
 		})
 	})
 
@@ -255,7 +257,7 @@ func Test_jobImpl_Execute(t *testing.T) {
 			ctrl := gomock.NewController(t)
 			purge := mock_user.NewMockPurgeUsecase(ctrl)
 			purge.EXPECT().PurgeDeleted(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
-				Return(user.PurgeResult{Purged: 5, SkippedWithPurchases: 1}, apperror.ErrUnavailable)
+				Return(user.PurgeResult{Purged: 5, Skipped: 3, SkippedWithPurchases: 1, SkippedWithInquiries: 2}, apperror.ErrUnavailable)
 
 			log, logs := logging.NewObservedTestLogger(t)
 			job := &jobImpl{logging: log, tracer: tf.Controller(), purge: purge}
@@ -264,7 +266,9 @@ func Test_jobImpl_Execute(t *testing.T) {
 			entries := logs.All()
 			require.Len(t, entries, 1)
 			assert.Equal(t, int64(5), entries[0].ContextMap()[logging.JobResultKey])
-			assert.Equal(t, int64(1), entries[0].ContextMap()[logging.JobSkippedKey])
+			assert.Equal(t, int64(3), entries[0].ContextMap()[logging.JobSkippedKey])
+			assert.Equal(t, int64(1), entries[0].ContextMap()["job_skipped_with_purchases"])
+			assert.Equal(t, int64(2), entries[0].ContextMap()["job_skipped_with_inquiries"])
 		})
 	})
 }

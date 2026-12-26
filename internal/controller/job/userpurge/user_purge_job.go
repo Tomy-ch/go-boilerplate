@@ -17,6 +17,12 @@ import (
 
 const jobName = "user-purge"
 
+// 削除しなかった理由ごとの件数を表すログフィールドのキーです。
+const (
+	skippedWithPurchasesKey = "job_skipped_with_purchases"
+	skippedWithInquiriesKey = "job_skipped_with_inquiries"
+)
+
 const (
 	olderThanFlagPrefix = "--older-than="
 	batchSizeFlagPrefix = "--batch-size="
@@ -82,7 +88,9 @@ func (j *jobImpl) Execute(ctx context.Context, args []string) error {
 	result, err := j.purge.PurgeDeleted(ctx, opts.retention, opts.batchSize, opts.dryRun)
 	fields := []*logging.Field{
 		logging.Int64(logging.JobResultKey, result.Purged),
-		logging.Int64(logging.JobSkippedKey, result.SkippedWithPurchases),
+		logging.Int64(logging.JobSkippedKey, result.Skipped),
+		logging.Int64(skippedWithPurchasesKey, result.SkippedWithPurchases),
+		logging.Int64(skippedWithInquiriesKey, result.SkippedWithInquiries),
 	}
 	if err != nil {
 		j.logging.Named(jobName).Warn(ctx, abortedMessage(opts.dryRun), fields...)

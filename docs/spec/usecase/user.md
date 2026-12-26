@@ -139,8 +139,12 @@ methods:
   fields:
     - name: Purged
       type: int64   # 物理削除したユーザー件数。dryRun では削除対象となった件数
+    - name: Skipped
+      type: int64   # 削除しなかったユーザー件数。複数の理由に当てはまるユーザーも 1 件と数える
     - name: SkippedWithPurchases
       type: int64   # 購入を保持しているため削除しなかったユーザー件数
+    - name: SkippedWithInquiries
+      type: int64   # 問い合わせの履歴があるため削除しなかったユーザー件数
 ```
 
 ## Dependencies
@@ -153,7 +157,8 @@ methods:
 - user_repository   # domain/user.Repository
 - user_lock_repository   # domain/user.LockRepository（退会時の対象行の排他ロック。[ADR-0036 (ordered-pessimistic-row-locks)]）
 - prefecture_repository  # domain/prefecture.Repository
-- purchase_repository    # domain/purchase.Repository（退会時の進行中購入の確認）
+- purchase_repository    # domain/purchase.Repository（退会時の進行中購入の確認、物理削除で残すかの判定）
+- inquiry_repository     # domain/inquiry.Repository（物理削除で残すかの判定）
 - coupon_repository      # domain/coupon.Repository（登録時のウェルカムクーポンの発行）
 - identity_registrar     # boundary/auth.IdentityRegistrar（外部アイデンティティと内部ユーザーの結び付け）
 - domain/service/membership        # EnsureWithdrawable（退会可否の判定）
@@ -398,7 +403,9 @@ steps:
   - 候補が尽きるまでバッチを反復（各バッチをトランザクション内で実行）
       - user_repository.FindDeletedBefore で cutoff より古い候補を ID 昇順の keyset で最大 batchSize 件取得
       - 候補が 0 件ならそのバッチは何もしない
-      - purchase_repository.FindUserIDsWithPurchases で購入を持つ候補を特定し、スキップ件数に計上
+      - purchase_repository.FindUserIDsWithPurchases で、購入を持つ候補を特定する
+      - inquiry_repository.FindUserIDsWithInquiries で、問い合わせの履歴がある候補を特定する（照会にはどちらも候補の全体を渡す）
+      - どちらかに当てはまる候補を対象から外し、理由別の件数と、重複を除いた合計をスキップ件数に計上
       - dryRun でなければ user_repository.PurgeByIDs で残りを物理削除し、削除件数を加算（dryRun では対象件数のみ加算）
       - 取得件数が batchSize に満たなければ終了。満ちていれば境界を「取得した候補の末尾 ID」へ進めて次バッチへ
   - 累計の PurgeResult を返す
@@ -407,14 +414,25 @@ calls:
   - tx_manager.Do
   - user_repository.FindDeletedBefore
   - purchase_repository.FindUserIDsWithPurchases
+  - inquiry_repository.FindUserIDsWithInquiries
   - user_repository.PurgeByIDs
 errors:
   - 各 Repository のエラーを伝播。失敗したバッチはロールバックされるが、それ以前にコミットされた
     バッチの物理削除は取り消せないため、エラー時もそこまでの累計を PurgeResult に含めて返す
 notes:
-  - 境界は削除可否によらず必ず候補の末尾まで進める。購入保持でスキップされた候補は削除されず残るため、
+  - 境界は削除可否によらず必ず候補の末尾まで進める。購入や問い合わせの履歴でスキップされた候補は削除されず残るため、
     境界を進めないと同じ候補を取り直し続け、先頭バッチが全件スキップ対象のときに無限ループする。
 ```
+
+**問い合わせの履歴がある退会者は、当面は物理削除しない。** 問い合わせを開始した人と、メッセージを送った人（運営として
+返信した人を含む）が当たる。購入の履歴がある退会者と同じ扱いで、何も失わず、後から方針を変えられる。その代わり、
+その人の行と個人情報は保持期間を過ぎても残り、同じ外部アカウントやメールアドレスでの再登録もできない。
+
+退会者のカートは、物理削除が決まったユーザーの分だけを、同じトランザクションで明細ごと消す。
+
+照会の後、削除の前に新しい参照が入る競合は塞がない。認証は毎回 `deleted_at` を見て退会者を拒むため、参照が増えるのは、
+退会の前に始まった要求が保持期間を過ぎてもまだ走っているときに限られる。起きた場合は参照制約でそのバッチが
+ロールバックされ、次の実行では履歴のある候補として除外されるか、カートごと消える。
 
 ## GET ロール（me）
 
