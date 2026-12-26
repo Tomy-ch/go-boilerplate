@@ -315,9 +315,8 @@ func (o *ObservabilityConfig) OTLPProtocol() string { return o.otlpProtocol }
 // MaskedDBQueryArgs は、可観測モードでDBクエリの引数をマスクするかどうかを返します。
 func (o *ObservabilityConfig) MaskedDBQueryArgs() bool { return o.maskedDBQueryArgs }
 
-// TargetStatusCodeSet は、可観測モードで監視対象となるHTTPステータスコードのセットを返します。
-// 返り値はホットパスで参照される共有マップのため変更してはいけません（read-only）。
-func (o *ObservabilityConfig) TargetStatusCodeSet() map[int]bool { return o.targetStatusCodeSet }
+// IsTargetStatusCode は、HTTPステータスコードが可観測モードの監視対象かを返します。
+func (o *ObservabilityConfig) IsTargetStatusCode(code int) bool { return o.targetStatusCodeSet[code] }
 
 // NewDatabaseConfig は、データベースの設定を返します。
 func NewDatabaseConfig(cfg *Config) *DatabaseConfig { return &cfg.database }

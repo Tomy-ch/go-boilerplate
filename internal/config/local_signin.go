@@ -57,28 +57,43 @@ func (c *LocalSignInConfig) ListenAddress() string {
 	return "127.0.0.1:8443"
 }
 
-func localSignInConfig(cfg Loader, embeddedEnv string) (LocalSignInConfig, error) {
+func validateLocalSignIn(cfg Loader, embeddedEnv string) error {
 	opt := cfg.LocalSignIn
 	if opt == (localSignInEnv{}) {
-		return LocalSignInConfig{}, nil
+		return nil
 	}
 	if embeddedEnv != EnvLocal || cfg.App.Env != EnvLocal || cfg.App.Mode != DevelopmentMode {
-		return LocalSignInConfig{}, xerrors.Wrap(
+		return xerrors.Wrap(
 			ErrFailedToParseConfig,
 			"local sign-in requires embedded and effective local development configuration",
 		)
 	}
 	if !opt.Enabled || opt.TLSCertificate == "" || opt.TLSKey == "" || opt.BFFPublicKey == "" ||
 		opt.MockIssuerPort == 0 || opt.FixtureInput == "" {
-		return LocalSignInConfig{}, xerrors.Wrap(ErrFailedToParseConfig, "incomplete local sign-in configuration")
+		return xerrors.Wrap(ErrFailedToParseConfig, "incomplete local sign-in configuration")
 	}
-	host := "localhost:" + strconv.Itoa(int(opt.MockIssuerPort))
-	issuer := url.URL{Scheme: "http", Host: host, Path: "/default"}
-	mockEndpoint := url.URL{Scheme: "http", Host: "mock_auth_server:4000", Path: "/default/jwks"}
-	if cfg.Auth.Issuer != issuer.String() || cfg.Endpoint.JWKS != mockEndpoint.String() ||
+	issuer := url.URL{Scheme: "http", Host: mockIssuerHost(opt.MockIssuerPort), Path: "/default"}
+	if cfg.Auth.Issuer != issuer.String() || cfg.Endpoint.JWKS != mockAuthServerURL("/default/jwks") ||
 		cfg.Auth.Audience != "go-boilerplate-api" || !slices.Equal(cfg.Auth.AllowedAlgorithms, []string{"RS256"}) {
-		return LocalSignInConfig{}, xerrors.Wrap(ErrFailedToParseConfig, "local sign-in mock issuer settings do not match the local slot")
+		return xerrors.Wrap(ErrFailedToParseConfig, "local sign-in mock issuer settings do not match the local slot")
 	}
-	mockEndpoint.Path = "/default/token"
-	return LocalSignInConfig{env: opt, issuerHost: host, tokenURL: mockEndpoint.String()}, nil
+	return nil
+}
+
+func buildLocalSignInConfig(opt localSignInEnv) LocalSignInConfig {
+	if opt == (localSignInEnv{}) {
+		return LocalSignInConfig{}
+	}
+	return LocalSignInConfig{
+		env:        opt,
+		issuerHost: mockIssuerHost(opt.MockIssuerPort),
+		tokenURL:   mockAuthServerURL("/default/token"),
+	}
+}
+
+func mockIssuerHost(port uint16) string { return "localhost:" + strconv.Itoa(int(port)) }
+
+func mockAuthServerURL(path string) string {
+	u := url.URL{Scheme: "http", Host: "mock_auth_server:4000", Path: path}
+	return u.String()
 }

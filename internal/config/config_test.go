@@ -866,6 +866,45 @@ func Test_validateSecurityConfig(t *testing.T) {
 	})
 }
 
+func Test_buildConfig(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("組み立てた後に入力を書き換えても、設定は変わらない", func(t *testing.T) {
+			t.Parallel()
+			in := Loader{
+				Observability: Observability{TargetStatusCodes: []int{500}},
+				Security:      Security{AllowedOrigins: []string{"https://example.com"}},
+				SecureCookie:  SecureCookie{Secure: new(true)},
+				Auth:          Auth{AllowedAlgorithms: []string{"RS256"}},
+			}
+
+			cfg := buildConfig(in, nil)
+			in.Observability.TargetStatusCodes[0] = 404
+			in.Security.AllowedOrigins[0] = "https://changed.example"
+			*in.SecureCookie.Secure = false
+			in.Auth.AllowedAlgorithms[0] = "none"
+
+			assert.True(t, NewObservabilityConfig(cfg).IsTargetStatusCode(500))
+			assert.False(t, NewObservabilityConfig(cfg).IsTargetStatusCode(404))
+			assert.Equal(t, []string{"https://example.com"}, NewSecurityConfig(cfg).AllowedOrigins())
+			assert.Equal(t, new(true), NewSecureCookieConfig(cfg).Secure())
+			assert.Equal(t, []string{"RS256"}, NewAuthConfig(cfg).AllowedAlgorithms())
+		})
+
+		t.Run("Secure 属性の未指定と false の指定を区別して保つ", func(t *testing.T) {
+			t.Parallel()
+			unset := buildConfig(Loader{}, nil)
+			disabled := buildConfig(Loader{SecureCookie: SecureCookie{Secure: new(false)}}, nil)
+
+			assert.Nil(t, NewSecureCookieConfig(unset).Secure())
+			assert.Equal(t, new(false), NewSecureCookieConfig(disabled).Secure())
+		})
+	})
+}
+
 func Test_buildStatusCodeSet(t *testing.T) {
 	t.Parallel()
 

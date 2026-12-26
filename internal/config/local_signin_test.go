@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func Test_localSignInConfig(t *testing.T) {
+func Test_validateLocalSignIn(t *testing.T) {
 	t.Parallel()
 
 	issuerKeysEndpoint := url.URL{Scheme: "http", Host: "mock_auth_server:4000", Path: "/default/jwks"}
@@ -25,23 +25,14 @@ func Test_localSignInConfig(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("埋め込みと実効環境とスロットが一致する場合だけ有効になる", func(t *testing.T) {
+		t.Run("埋め込みと実効環境とスロットが一致する場合は受け入れる", func(t *testing.T) {
 			t.Parallel()
-			cfg, err := localSignInConfig(local, EnvLocal)
-			require.NoError(t, err)
-			assert.True(t, cfg.Enabled())
-			assert.Equal(t, "localhost:2014", cfg.IssuerHost())
-			parsed, err := url.Parse(cfg.TokenURL())
-			require.NoError(t, err)
-			assert.Equal(t, issuerKeysEndpoint.Host, parsed.Host)
-			assert.Equal(t, "/default/token", parsed.Path)
+			require.NoError(t, validateLocalSignIn(local, EnvLocal))
 		})
 
-		t.Run("未設定では配線を有効化しない", func(t *testing.T) {
+		t.Run("未設定なら環境を問わず受け入れる", func(t *testing.T) {
 			t.Parallel()
-			cfg, err := localSignInConfig(Loader{}, EnvDevelopment)
-			require.NoError(t, err)
-			assert.False(t, cfg.Enabled())
+			require.NoError(t, validateLocalSignIn(Loader{}, EnvDevelopment))
 		})
 	})
 
@@ -50,7 +41,7 @@ func Test_localSignInConfig(t *testing.T) {
 
 		t.Run("クラウド向けビルドの環境変数を上書きしても有効化できない", func(t *testing.T) {
 			t.Parallel()
-			_, err := localSignInConfig(local, EnvDevelopment)
+			err := validateLocalSignIn(local, EnvDevelopment)
 			require.ErrorIs(t, err, ErrFailedToParseConfig)
 		})
 
@@ -61,7 +52,7 @@ func Test_localSignInConfig(t *testing.T) {
 					t.Parallel()
 					cfg := local
 					cfg.App.Env = environment
-					_, err := localSignInConfig(cfg, EnvLocal)
+					err := validateLocalSignIn(cfg, EnvLocal)
 					require.ErrorIs(t, err, ErrFailedToParseConfig)
 				})
 			}
@@ -79,12 +70,12 @@ func Test_localSignInConfig(t *testing.T) {
 			t.Parallel()
 			cfg := local
 			cfg.LocalSignIn.MockIssuerPort = 2015
-			_, err := localSignInConfig(cfg, EnvLocal)
+			err := validateLocalSignIn(cfg, EnvLocal)
 			require.ErrorIs(t, err, ErrFailedToParseConfig)
 
 			cfg = local
 			cfg.Endpoint.JWKS = ""
-			_, err = localSignInConfig(cfg, EnvLocal)
+			err = validateLocalSignIn(cfg, EnvLocal)
 			require.ErrorIs(t, err, ErrFailedToParseConfig)
 		})
 
@@ -92,13 +83,70 @@ func Test_localSignInConfig(t *testing.T) {
 			t.Parallel()
 			cfg := local
 			cfg.LocalSignIn.BFFPublicKey = ""
-			_, err := localSignInConfig(cfg, EnvLocal)
+			err := validateLocalSignIn(cfg, EnvLocal)
 			require.ErrorIs(t, err, ErrFailedToParseConfig)
 
 			cfg = local
 			cfg.App.Mode = ProductionMode
-			_, err = localSignInConfig(cfg, EnvLocal)
+			err = validateLocalSignIn(cfg, EnvLocal)
 			require.ErrorIs(t, err, ErrFailedToParseConfig)
+		})
+	})
+}
+
+func Test_buildLocalSignInConfig(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("入力を保持し、ポートから issuer のホストとトークンの取得先を組み立てる", func(t *testing.T) {
+			t.Parallel()
+			opt := localSignInEnv{Enabled: true, TLSCertificate: "server.pem", MockIssuerPort: 2014}
+
+			cfg := buildLocalSignInConfig(opt)
+
+			assert.Equal(t, opt, cfg.env)
+			assert.Equal(t, "localhost:2014", cfg.IssuerHost())
+			parsed, err := url.Parse(cfg.TokenURL())
+			require.NoError(t, err)
+			assert.Equal(t, "mock_auth_server:4000", parsed.Host)
+			assert.Equal(t, "/default/token", parsed.Path)
+		})
+
+		t.Run("未設定なら接続先も空のままにする", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, LocalSignInConfig{}, buildLocalSignInConfig(localSignInEnv{}))
+		})
+	})
+}
+
+func Test_mockIssuerHost(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("ポートを付けた localhost を返す", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, "localhost:2015", mockIssuerHost(2015))
+		})
+	})
+}
+
+func Test_mockAuthServerURL(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("コンテナ間の認証サーバーのホストに、渡したパスを付ける", func(t *testing.T) {
+			t.Parallel()
+			parsed, err := url.Parse(mockAuthServerURL("/default/jwks"))
+			require.NoError(t, err)
+			assert.Equal(t, "http", parsed.Scheme)
+			assert.Equal(t, "mock_auth_server:4000", parsed.Host)
+			assert.Equal(t, "/default/jwks", parsed.Path)
 		})
 	})
 }

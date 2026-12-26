@@ -4,10 +4,13 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
 )
 
 const (
@@ -208,161 +211,20 @@ var (
 	expectedRealtimeReplayConcurrency = 16
 )
 
-// MockConfigForTest は、テスト用のConfigを返します。
-//
-//nolint:dupl // Config の全フィールドを網羅比較するための構造体リテラルであり、テスト側期待値との重複は不可避
-func MockConfigForTest(tb testing.TB) *Config {
+// MockConfigForTest は、テスト用のConfigを返します。edits は、既定値の入った入力を渡された順に書き換えます。
+// 呼び出しごとに独立した Config を返します。入力の検証はしないため、範囲外の値も与えられます。
+func MockConfigForTest(tb testing.TB, edits ...func(*Loader)) *Config {
 	tb.Helper()
-	return &Config{
-		os: OperatingSystemConfig{
-			timezone: expectedOSTimeZone,
-		},
-		app: ApplicationConfig{
-			env:             expectedApplicationEnv,
-			name:            expectedApplicationName,
-			mode:            expectedApplicationMode,
-			logLevel:        expectedApplicationLogLevel,
-			shutdownTimeout: expectedAppShutdownTimeout,
-		},
-		server: ServerConfig{
-			host:              expectedServerHost,
-			port:              expectedServerPort,
-			readHeaderTimeout: expectedServerReadHeaderTimeout,
-			readTimeout:       expectedServerReadTimeout,
-			writeTimeout:      expectedServerWriteTimeout,
-			idleTimeout:       expectedServerIdleTimeout,
-			bodyLimitMB:       expectedServerBodyLimitMB,
-			requestTimeout:    expectedServerRequestTimeout,
-		},
-		metrics: MetricsConfig{
-			host:     expectedMetricsHost,
-			port:     expectedMetricsPort,
-			userName: expectedMetricsUserName,
-			password: expectedMetricsPassword,
-		},
-		observability: ObservabilityConfig{
-			tracesExporter:      expectedObservabilityTracesExporter,
-			metricsExporter:     expectedObservabilityMetricsExporter,
-			logsExporter:        expectedObservabilityLogsExporter,
-			otlpProtocol:        expectedObservabilityOTLPProtocol,
-			maskedDBQueryArgs:   expectedObservabilityMaskedDBQueryArgs,
-			targetStatusCodeSet: expectedObservabilityTargetStatusCodeSet,
-		},
-		database: DatabaseConfig{
-			host:                   expectedDBHost,
-			port:                   expectedDBPort,
-			user:                   expectedDBUser,
-			password:               expectedDBPassword,
-			name:                   expectedDBName,
-			sslMode:                expectedDBSSLMode,
-			pingTimeout:            expectedDBPingTimeout,
-			slowQueryWarnThreshold: expectedDBSlowQueryWarnThreshold,
-			statementTimeout:       expectedDBStatementTimeout,
-			lockTimeout:            expectedDBLockTimeout,
-			txMaxRetries:           expectedDBTxMaxRetries,
-			txRetryBaseBackoff:     expectedDBTxRetryBaseBackoff,
-			txRetryMaxBackoff:      expectedDBTxRetryMaxBackoff,
-		},
-		dbconnection: DBConnectionConfig{
-			maxConns:    expectedDBMaxConnsInt32,
-			minConns:    expectedDBMinConnsInt32,
-			maxLifetime: expectedDBMaxLifetime,
-			maxIdleTime: expectedDBMaxIdleTime,
-		},
-		security: SecurityConfig{
-			allowedOrigins:            strings.Split(expectedAllowedOrigins, ","),
-			cidr:                      expectedCIDR,
-			contentTypeNosniff:        expectedContentTypeNosniff,
-			xFrameOptions:             expectedXFrameOptions,
-			hstsMaxAge:                expectedHSTSMaxAge,
-			hstsExcludeSubdomains:     expectedHSTSExcludeSubdomains,
-			hstsPreloadEnabled:        expectedHSTSPreloadEnabled,
-			referrerPolicy:            expectedReferrerPolicy,
-			crossOriginResourcePolicy: expectedCrossOriginResourcePolicy,
-		},
-		secureCookie: SecureCookieConfig{
-			secure:   expectedSecureCookieSecure,
-			sameSite: expectedSecureCookieSameSite,
-			domain:   expectedSecureCookieDomain,
-		},
-		worker: WorkerConfig{
-			concurrency:               expectedWorkerConcurrency,
-			maxInFlight:               expectedWorkerMaxInFlight,
-			batchSize:                 expectedWorkerBatchSize,
-			extendInterval:            expectedWorkerExtendInterval,
-			drainTimeout:              expectedWorkerDrainTimeout,
-			receiveCountWarnThreshold: expectedWorkerReceiveCountWarnThreshold,
-			circuitFailureThreshold:   expectedWorkerCircuitFailureThreshold,
-			circuitOpenBackoffInitial: expectedWorkerCircuitOpenBackoffInitial,
-			circuitOpenBackoffMax:     expectedWorkerCircuitOpenBackoffMax,
-			circuitHalfOpenProbe:      expectedWorkerCircuitHalfOpenProbe,
-			healthListenAddr:          expectedWorkerHealthListenAddr,
-			progressStaleAfter:        expectedWorkerProgressStaleAfter,
-			nackBackoffInitial:        expectedWorkerNackBackoffInitial,
-			nackBackoffMax:            expectedWorkerNackBackoffMax,
-		},
-		consumerQueue: ConsumerQueueConfig{
-			region:            expectedConsumerQueueRegion,
-			url:               expectedConsumerQueueURL,
-			dlqURL:            expectedConsumerQueueDLQURL,
-			accessKeyID:       expectedConsumerQueueAccessKeyID,
-			secretAccessKey:   expectedConsumerQueueSecretAccessKey,
-			maxMessages:       expectedConsumerQueueMaxMessagesInt32,
-			waitTimeSeconds:   expectedConsumerQueueWaitTimeSecondsInt32,
-			visibilityTimeout: expectedConsumerQueueVisibilityTimeoutInt32,
-		},
-		outbox: OutboxConfig{
-			publisher:            expectedOutboxPublisher,
-			pollInterval:         expectedOutboxPollInterval,
-			errorBackoff:         expectedOutboxErrorBackoff,
-			batchSize:            expectedOutboxBatchSize,
-			queueRegion:          expectedOutboxQueueRegion,
-			queueURL:             expectedOutboxQueueURL,
-			queueAccessKeyID:     expectedOutboxQueueAccessKeyID,
-			queueSecretAccessKey: expectedOutboxQueueSecretAccessKey,
-		},
-		auth: AuthConfig{
-			issuer:             expectedAuthIssuer,
-			audience:           expectedAuthAudience,
-			allowedAlgorithms:  expectedAuthAllowedAlgorithms,
-			clockSkew:          expectedAuthClockSkew,
-			jwksCacheTTL:       expectedAuthJWKSCacheTTL,
-			discoveryTTL:       expectedAuthDiscoveryTTL,
-			unknownKidCooldown: expectedAuthUnknownKidCooldown,
-		},
-		objectStorage: ObjectStorageConfig{
-			region:          expectedObjectStorageRegion,
-			bucket:          expectedObjectStorageBucket,
-			accessKeyID:     expectedObjectStorageAccessKeyID,
-			secretAccessKey: expectedObjectStorageSecretAccessKey,
-			usePathStyle:    expectedObjectStorageUsePathStyle,
-			maxUploadBytes:  expectedObjectStorageMaxUploadBytes,
-		},
-		realtime: RealtimeConfig{
-			region:            expectedRealtimeRegion,
-			tableSuffix:       expectedRealtimeTableSuffix,
-			topic:             expectedRealtimeTopic,
-			queuePrefix:       expectedRealtimeQueuePrefix,
-			dlq:               expectedRealtimeDLQ,
-			accessKeyID:       expectedRealtimeAccessKeyID,
-			secretAccessKey:   expectedRealtimeSecretAccessKey,
-			maxConnections:    expectedRealtimeMaxConnections,
-			replayConcurrency: expectedRealtimeReplayConcurrency,
-		},
-		endpoint: EndpointConfig{
-			otlp:           expectedEndpointOTLP,
-			jwks:           expectedEndpointJWKS,
-			objectStorage:  expectedEndpointObjectStorage,
-			realtime:       expectedEndpointRealtime,
-			realtimePubSub: expectedEndpointRealtimePubSub,
-			outbox:         expectedEndpointOutbox,
-			outboxQueue:    expectedEndpointOutboxQueue,
-			consumerQueue:  expectedEndpointConsumerQueue,
-			// sample-api:begin
-			exchangeRate: expectedEndpointExchangeRate,
-			// sample-api:end
-		},
+
+	in := mockLoader(tb)
+	for _, edit := range edits {
+		edit(&in)
 	}
+
+	cidr, err := parseCIDR(in.Security.CIDR)
+	require.NoError(tb, err)
+
+	return buildConfig(in, cidr)
 }
 
 // mockLoader は、テスト用のLoaderを返します。
@@ -392,7 +254,7 @@ func mockLoader(tb testing.TB) Loader {
 			LogsExporter:      expectedObservabilityLogsExporter,
 			OTLPProtocol:      expectedObservabilityOTLPProtocol,
 			MaskedDBQueryArgs: expectedObservabilityMaskedDBQueryArgs,
-			TargetStatusCodes: expectedObservabilityTargetStatusCodes,
+			TargetStatusCodes: slices.Clone(expectedObservabilityTargetStatusCodes),
 		},
 		Realtime: Realtime{
 			Region:            expectedRealtimeRegion,
@@ -461,9 +323,62 @@ func mockLoader(tb testing.TB) Loader {
 			CrossOriginResourcePolicy: expectedCrossOriginResourcePolicy,
 		},
 		SecureCookie: SecureCookie{
-			Secure:   expectedSecureCookieSecure,
+			Secure:   new(*expectedSecureCookieSecure),
 			SameSite: expectedSecureCookieSameSite,
 			Domain:   expectedSecureCookieDomain,
+		},
+		Worker: Worker{
+			Concurrency:               expectedWorkerConcurrency,
+			MaxInFlight:               expectedWorkerMaxInFlight,
+			BatchSize:                 expectedWorkerBatchSize,
+			ExtendInterval:            expectedWorkerExtendInterval,
+			DrainTimeout:              expectedWorkerDrainTimeout,
+			ReceiveCountWarnThreshold: expectedWorkerReceiveCountWarnThreshold,
+			CircuitFailureThreshold:   expectedWorkerCircuitFailureThreshold,
+			CircuitOpenBackoffInitial: expectedWorkerCircuitOpenBackoffInitial,
+			CircuitOpenBackoffMax:     expectedWorkerCircuitOpenBackoffMax,
+			CircuitHalfOpenProbe:      expectedWorkerCircuitHalfOpenProbe,
+			HealthListenAddr:          expectedWorkerHealthListenAddr,
+			ProgressStaleAfter:        expectedWorkerProgressStaleAfter,
+			NackBackoffInitial:        expectedWorkerNackBackoffInitial,
+			NackBackoffMax:            expectedWorkerNackBackoffMax,
+		},
+		ConsumerQueue: ConsumerQueue{
+			Region:            expectedConsumerQueueRegion,
+			URL:               expectedConsumerQueueURL,
+			AccessKeyID:       expectedConsumerQueueAccessKeyID,
+			SecretAccessKey:   expectedConsumerQueueSecretAccessKey,
+			DLQURL:            expectedConsumerQueueDLQURL,
+			MaxMessages:       expectedConsumerQueueMaxMessagesInt32,
+			WaitTimeSeconds:   expectedConsumerQueueWaitTimeSecondsInt32,
+			VisibilityTimeout: expectedConsumerQueueVisibilityTimeoutInt32,
+		},
+		Outbox: Outbox{
+			Publisher:            expectedOutboxPublisher,
+			PollInterval:         expectedOutboxPollInterval,
+			ErrorBackoff:         expectedOutboxErrorBackoff,
+			BatchSize:            expectedOutboxBatchSize,
+			QueueRegion:          expectedOutboxQueueRegion,
+			QueueURL:             expectedOutboxQueueURL,
+			QueueAccessKeyID:     expectedOutboxQueueAccessKeyID,
+			QueueSecretAccessKey: expectedOutboxQueueSecretAccessKey,
+		},
+		Auth: Auth{
+			Issuer:                 expectedAuthIssuer,
+			Audience:               expectedAuthAudience,
+			AllowedAlgorithms:      slices.Clone(expectedAuthAllowedAlgorithms),
+			ClockSkew:              expectedAuthClockSkew,
+			JWKSCacheTTL:           expectedAuthJWKSCacheTTL,
+			JWKSDiscoveryTTL:       expectedAuthDiscoveryTTL,
+			JWKSUnknownKIDCooldown: expectedAuthUnknownKidCooldown,
+		},
+		ObjectStorage: ObjectStorage{
+			Region:          expectedObjectStorageRegion,
+			Bucket:          expectedObjectStorageBucket,
+			AccessKeyID:     expectedObjectStorageAccessKeyID,
+			SecretAccessKey: expectedObjectStorageSecretAccessKey,
+			UsePathStyle:    expectedObjectStorageUsePathStyle,
+			MaxUploadBytes:  expectedObjectStorageMaxUploadBytes,
 		},
 	}
 }

@@ -223,14 +223,25 @@ func TestObservabilityConfig_MaskedDBQueryArgs(t *testing.T) {
 	})
 }
 
-func TestObservabilityConfig_TargetStatusCodeSet(t *testing.T) {
+func TestObservabilityConfig_IsTargetStatusCode(t *testing.T) {
 	t.Parallel()
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
-		t.Run("対象ステータスコード集合を取得できる", func(t *testing.T) {
+		t.Run("設定に含まれるステータスコードは対象になる", func(t *testing.T) {
 			t.Parallel()
-			observability := MockConfigForTest(t).observability
-			assert.Equal(t, expectedObservabilityTargetStatusCodeSet, observability.TargetStatusCodeSet())
+			cfg := MockConfigForTest(t, func(in *Loader) { in.Observability.TargetStatusCodes = []int{404, 500} })
+			observability := NewObservabilityConfig(cfg)
+			assert.True(t, observability.IsTargetStatusCode(404))
+			assert.True(t, observability.IsTargetStatusCode(500))
+		})
+		t.Run("設定に含まれないステータスコードは対象にならない", func(t *testing.T) {
+			t.Parallel()
+			cfg := MockConfigForTest(t, func(in *Loader) { in.Observability.TargetStatusCodes = []int{404, 500} })
+			assert.False(t, NewObservabilityConfig(cfg).IsTargetStatusCode(503))
+		})
+		t.Run("対象が 1 つも無い設定では、どのステータスコードも対象にならない", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, (&ObservabilityConfig{}).IsTargetStatusCode(500))
 		})
 	})
 }

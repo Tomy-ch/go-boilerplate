@@ -191,7 +191,7 @@ func logHTTPError(
 	obsCfg *config.ObservabilityConfig,
 	he *response.HTTPErrorResponse,
 ) {
-	if !obsCfg.TargetStatusCodeSet()[he.HTTPStatus] {
+	if !obsCfg.IsTargetStatusCode(he.HTTPStatus) {
 		return
 	}
 	fields := httpErrorField(c, lf, red, he)
