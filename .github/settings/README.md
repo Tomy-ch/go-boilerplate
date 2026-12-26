@@ -24,16 +24,21 @@ Both are readable with the repository's ordinary read access — on a public rep
 
 ## branch-protection.json
 
-The JSON array contains three independent rulesets. GitHub applies PR requirements to the
-base branch.
+The JSON array contains one independent ruleset per branch type, named after the type. Several
+declare the same rules today; they stay separate so that one branch type can be adjusted, or a new
+one added, without affecting the others. GitHub applies PR requirements to the base branch.
 
 | Ruleset | Targets | Protection |
 | --- | --- | --- |
-| `work-branches` | `feature/**/*`, `fix/**/*` | Blocks force-push. Ordinary pushes and branch cleanup are allowed. |
-| `release-branches` | `release/**/*`, `hotfix/**/*` | Review requirements and `ci-gate`. |
-| `environment-branches` | `develop`, `staging`, `production` | Review requirements and `ci-gate`, which also checks both promotion scans. |
+| `feature` | `feature/**/*` | Blocks force-push. Ordinary pushes and branch cleanup are allowed. |
+| `fix` | `fix/**/*` | Blocks force-push. Ordinary pushes and branch cleanup are allowed. |
+| `release` | `release/**/*` | Review requirements and `ci-gate`. |
+| `hotfix` | `hotfix/**/*` | Review requirements and `ci-gate`. |
+| `develop` | `develop` | Review requirements and `ci-gate`, which also checks both promotion scans. |
+| `staging` | `staging` | Review requirements and `ci-gate`, which also checks both promotion scans. |
+| `production` | `production` | Review requirements and `ci-gate`, which also checks both promotion scans. |
 
-The release and environment rulesets declare the following rules.
+Every ruleset except `feature` and `fix` declares the following rules.
 
 | Rule | What it declares |
 | --- | --- |
@@ -55,14 +60,15 @@ GitHub's own guidance is to confirm that the Code Quality workflow is running an
 ### Moving an existing repository to CI Gate
 
 The apply target leaves rulesets with other names in place, including the old
-`branch-protection` ruleset. GitHub combines overlapping rulesets, so an active legacy
-ruleset would still require the old check names.
+`branch-protection`, `work-branches`, `release-branches`, and `environment-branches` rulesets.
+GitHub combines overlapping rulesets, so an active legacy `branch-protection` ruleset would still
+require the old check names, and any other legacy ruleset would keep its rules in force after the
+matching new ruleset is relaxed.
 
 1. Verify that the migration PR reports `ci-gate` on its current commit with the intended
    base branch and that the GitHub Code Quality integration reports results if required.
-2. Apply the new rulesets and inspect the effective protections for work, release, and
-   environment branches.
-3. Disable the legacy ruleset when the replacement gate is reporting and the new
+2. Apply the new rulesets and inspect the effective protections for each branch type.
+3. Disable every legacy ruleset when the replacement gate is reporting and the new
    protections are active. Refresh any open PRs that still use the old workflows.
 
 The [workflow reference](../workflows/README.md#required-checks-report-on-every-pull-request)

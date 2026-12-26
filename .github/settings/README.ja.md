@@ -22,15 +22,22 @@ gh api /repos/{owner}/{repo}/rulesets/{ruleset_id}
 
 ## branch-protection.json
 
-JSON 配列の ruleset は PR のマージ先に適用されます。
+JSON 配列には、ブランチの種類ごとに独立した ruleset が 1 つずつあり、名前は種類と同じです。
+いまは同じルールを宣言しているものもありますが、ほかの種類に影響を与えずに 1 つの種類だけを
+調整したり、新しい種類を足したりできるように分けています。GitHub は PR の要件をマージ先の
+ブランチに適用します。
 
 | Ruleset | 対象 | 保護 |
 | --- | --- | --- |
-| `work-branches` | `feature/**/*`、`fix/**/*` | 強制 push を拒否します。通常の push とブランチ削除は許可します。 |
-| `release-branches` | `release/**/*`、`hotfix/**/*` | レビュー要件と `ci-gate` を適用します。 |
-| `environment-branches` | `develop`、`staging`、`production` | レビュー要件と `ci-gate` を適用し、昇格時の2つのスキャンも確認します。 |
+| `feature` | `feature/**/*` | 強制 push を拒否します。通常の push とブランチ削除は許可します。 |
+| `fix` | `fix/**/*` | 強制 push を拒否します。通常の push とブランチ削除は許可します。 |
+| `release` | `release/**/*` | レビュー要件と `ci-gate` を適用します。 |
+| `hotfix` | `hotfix/**/*` | レビュー要件と `ci-gate` を適用します。 |
+| `develop` | `develop` | レビュー要件と `ci-gate` を適用し、昇格時の2つのスキャンも確認します。 |
+| `staging` | `staging` | レビュー要件と `ci-gate` を適用し、昇格時の2つのスキャンも確認します。 |
+| `production` | `production` | レビュー要件と `ci-gate` を適用し、昇格時の2つのスキャンも確認します。 |
 
-リリースと環境の ruleset は次のルールを宣言します。
+`feature` と `fix` を除くすべての ruleset は、次のルールを宣言します。
 
 | ルール | 宣言している内容 |
 | --- | --- |
@@ -51,13 +58,15 @@ GitHub の案内は、ruleset に Code Quality の閾値を宣言する**前に*
 
 ### 既存リポジトリを CI Gate に移行する
 
-適用コマンドは、旧 `branch-protection` など別名の ruleset を残します。GitHub は同じ
-ブランチを対象とするルールを重ねるため、旧 ruleset が有効な間は旧チェック名も必須のままです。
+適用コマンドは、別名の ruleset を残します。旧 `branch-protection`、`work-branches`、
+`release-branches`、`environment-branches` も残ります。GitHub は同じブランチを対象とする
+ruleset を重ねるため、旧 `branch-protection` が有効な間は旧チェック名も必須のままです。
+ほかの旧 ruleset も、対応する新しい ruleset を緩めた後まで、元のルールを効かせ続けます。
 
 1. 移行 PR の現在のコミットと対象ブランチで `ci-gate` が報告され、必須にする場合は
    GitHub Code Quality も結果を報告していることを確認します。
-2. 新 ruleset を適用し、作業・リリース・環境ブランチに効いている保護を確認します。
-3. 新ゲートの報告と保護の有効化を確認してから、旧 ruleset を無効にします。
+2. 新 ruleset を適用し、ブランチの種類ごとに、効いている保護を確認します。
+3. 新ゲートの報告と保護の有効化を確認してから、旧 ruleset をすべて無効にします。
    旧ワークフローを使うオープン中の PR は更新します。
 
 判定対象とスキップの扱いは[ワークフローの説明](../workflows/README.ja.md#required-check-は全-pull-request-で報告される)を参照してください。
