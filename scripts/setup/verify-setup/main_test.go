@@ -423,6 +423,21 @@ func Test_checkRetirable(t *testing.T) {
 			_, err := checkRetirable(root)
 			require.ErrorIs(t, err, markerbaseline.ErrShape)
 		})
+
+		t.Run("基準値へ書き込めなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			if os.Geteuid() == 0 {
+				t.Skip("root は権限を無視するため、失敗を作れない")
+			}
+
+			root := newTree(t)
+			write(t, root, markerbaseline.File, "{}")
+			require.NoError(t, os.Chmod(filepath.Join(root, markerbaseline.File), 0o400))
+
+			_, err := checkRetirable(root)
+			require.ErrorIs(t, err, fs.ErrPermission)
+		})
 	})
 }
 

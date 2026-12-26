@@ -167,6 +167,7 @@ func Test_replace(t *testing.T) {
 			require.NoError(t, err)
 			assert.Contains(t, report, "- "+openapiFile)
 			assert.NotContains(t, report, sonarFile)
+			assert.Contains(t, read(t, root, openapiFile), "org/api\n")
 		})
 
 		t.Run("README の全部の言語を対象に持つ", func(t *testing.T) {

@@ -208,12 +208,18 @@ func checkRetirable(root string) (bool, error) {
 		return false, err
 	}
 
-	_, err := markerbaseline.Read(filepath.Join(root, filepath.FromSlash(markerbaseline.File)))
+	baseline := filepath.Join(root, filepath.FromSlash(markerbaseline.File))
+
+	_, err := markerbaseline.Read(baseline)
 	if xerrors.Is(err, fs.ErrNotExist) {
 		return false, nil
 	}
 
 	if err != nil {
+		return false, err
+	}
+
+	if err := files.EnsureWritable(baseline); err != nil {
 		return false, err
 	}
 

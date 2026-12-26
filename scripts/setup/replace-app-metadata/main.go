@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path"
 	"path/filepath"
 	"strings"
 
@@ -102,26 +101,21 @@ func replace(root string, given metadata, dryRun bool) (string, error) {
 }
 
 func plan(root string, given metadata) ([]edit, error) {
-	if _, err := os.Stat(filepath.Join(root, envDir)); err != nil {
-		return nil, xerrors.Wrap(err, envDir+" を開けません")
-	}
-
-	envs, err := files.List(root, func(rel string) bool { return rel != envDir }, isEnvFile)
+	entries, err := os.ReadDir(filepath.Join(root, envDir))
 	if err != nil {
-		return nil, err
+		return nil, xerrors.Wrap(err, envDir+" を列挙できません")
 	}
 
-	edits := make([]edit, 0, len(envs)+2) //nolint:mnd // OpenAPI と Copilot の指示書
-	for _, env := range envs {
-		edits = append(edits, edit{file: env, prefix: "APP_NAME=", line: "APP_NAME=" + given.appName})
+	var edits []edit
+
+	for _, entry := range entries {
+		if !entry.IsDir() && strings.HasPrefix(entry.Name(), ".env") {
+			edits = append(edits, edit{file: envDir + "/" + entry.Name(), prefix: "APP_NAME=", line: "APP_NAME=" + given.appName})
+		}
 	}
 
 	return append(edits,
 		edit{file: openapiFile, prefix: "  title: ", line: "  title: " + given.openapiTitle},
 		edit{file: copilotFile, prefix: "# ", line: "# " + given.copilotTitle},
 	), nil
-}
-
-func isEnvFile(rel string) bool {
-	return path.Dir(rel) == envDir && strings.HasPrefix(path.Base(rel), ".env")
 }

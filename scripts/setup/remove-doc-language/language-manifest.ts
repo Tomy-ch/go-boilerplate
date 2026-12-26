@@ -362,7 +362,7 @@ export const DOC_REPLACEMENTS: readonly DocReplacement[] = [
     ["      - 'docker/**/README.ja.md'\n"],
   ]),
   ...forFile(".github/workflows/setup-scripts-check.yaml", [
-    ["grep -ril 'boilerplate' README.md README.ja.md", "grep -ril 'boilerplate' README.md"],
+    ["'boilerplate|ボイラープレート' README.md README.ja.md", "'boilerplate|ボイラープレート' README.md"],
   ]),
   ...forFile(".gitleaksignore", [
     ["env/README.ja.md:generic-api-key:258\n"],

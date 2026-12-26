@@ -97,6 +97,7 @@ func Test_run(t *testing.T) {
 
 			require.NoError(t, run(root, append(arguments(), "--dry-run"), &stdout, io.Discard))
 			assert.Equal(t, "APP_NAME=old\n", read(t, root, "env/.env.ci"))
+			assert.Contains(t, read(t, root, "env/.env"), "\nAPP_NAME=old\n")
 			assert.Contains(t, read(t, root, openapiFile), "  title: old\n")
 			assert.Contains(t, read(t, root, copilotFile), "# old\n")
 			assert.Contains(t, stdout.String(), "ドライラン: 4ファイル\n")
@@ -228,41 +229,6 @@ func Test_plan(t *testing.T) {
 
 			_, err := plan(t.TempDir(), metadata{})
 			require.ErrorIs(t, err, fs.ErrNotExist)
-		})
-
-		t.Run("走査できなければ失敗する", func(t *testing.T) {
-			t.Parallel()
-
-			_, err := plan(filepath.Join(t.TempDir(), "absent"), metadata{})
-			require.Error(t, err)
-		})
-	})
-}
-
-func Test_isEnvFile(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("env の直下の .env で始まる名前を対象にする", func(t *testing.T) {
-			t.Parallel()
-
-			assert.True(t, isEnvFile("env/.env"))
-			assert.True(t, isEnvFile("env/.env.dast"))
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("ほかの名前と、ほかの場所を外す", func(t *testing.T) {
-			t.Parallel()
-
-			assert.False(t, isEnvFile("env/README.md"))
-			assert.False(t, isEnvFile("env/sample.env"))
-			assert.False(t, isEnvFile("env/nested/.env"))
-			assert.False(t, isEnvFile(".env"))
 		})
 	})
 }

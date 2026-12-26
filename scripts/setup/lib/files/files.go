@@ -42,7 +42,7 @@ func List(root string, skipDir, include func(rel string) bool) ([]string, error)
 }
 
 // Update は、root からの相対パス rel の本文を transform の結果で上書きし、変わったかを返す。
-// ファイルが無ければ何もしない。dryRun では書き込みだけを飛ばす。
+// ファイルが無ければ何もしない。dryRun では、書き込めることだけを確かめて書かない。
 func Update(root, rel string, transform func(content string) (string, error), dryRun bool) (bool, error) {
 	path := filepath.Join(root, filepath.FromSlash(rel))
 
@@ -65,7 +65,7 @@ func Update(root, rel string, transform func(content string) (string, error), dr
 	}
 
 	if dryRun {
-		return true, nil
+		return true, EnsureWritable(path)
 	}
 
 	if err := Overwrite(path, updated); err != nil {
@@ -73,6 +73,16 @@ func Update(root, rel string, transform func(content string) (string, error), dr
 	}
 
 	return true, nil
+}
+
+// EnsureWritable は、既に在るファイルを、中身を変えずに書き込みで開けることを確かめる。
+func EnsureWritable(path string) error {
+	file, err := os.OpenFile(path, os.O_WRONLY, 0) //nolint:gosec // 道具が宣言したリポジトリ内のパス
+	if err != nil {
+		return xerrors.Wrap(err, "ファイルを書き込みで開けません")
+	}
+
+	return xerrors.Wrap(file.Close(), "ファイルを閉じられません")
 }
 
 // Overwrite は、既に在るファイルの中身をその場で入れ替える。権限と inode は変わらない。
@@ -98,19 +108,26 @@ func Remove(root string, rels []string, dryRun bool) ([]string, error) {
 		}
 	}
 
+	tree, err := os.OpenRoot(root)
+	if err != nil {
+		return nil, xerrors.Wrap(err, "ルートを開けません")
+	}
+
+	defer func() { _ = tree.Close() }()
+
 	var removed []string
 
 	for _, rel := range rels {
-		path := filepath.Join(root, filepath.FromSlash(rel))
+		local := filepath.FromSlash(rel)
 
-		if _, err := os.Lstat(path); xerrors.Is(err, fs.ErrNotExist) {
+		if _, err := tree.Lstat(local); xerrors.Is(err, fs.ErrNotExist) {
 			continue
 		} else if err != nil {
 			return removed, xerrors.Wrap(err, rel+" の有無を確かめられません")
 		}
 
 		if !dryRun {
-			if err := os.RemoveAll(path); err != nil {
+			if err := tree.RemoveAll(local); err != nil {
 				return removed, xerrors.Wrap(err, rel+" を消せません")
 			}
 		}

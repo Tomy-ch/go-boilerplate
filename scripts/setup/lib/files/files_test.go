@@ -352,6 +352,39 @@ func Test_Remove(t *testing.T) {
 	})
 }
 
+func Test_EnsureWritable(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("中身を変えない", func(t *testing.T) {
+			t.Parallel()
+
+			name := write(t, t.TempDir(), "a", "本文")
+
+			require.NoError(t, EnsureWritable(name))
+
+			content, err := os.ReadFile(name)
+			require.NoError(t, err)
+			assert.Equal(t, "本文", string(content))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("無いファイルを、作らずに拒む", func(t *testing.T) {
+			t.Parallel()
+
+			name := filepath.Join(t.TempDir(), "absent")
+
+			require.ErrorIs(t, EnsureWritable(name), fs.ErrNotExist)
+			assert.NoFileExists(t, name)
+		})
+	})
+}
+
 func Test_isInside(t *testing.T) {
 	t.Parallel()
 

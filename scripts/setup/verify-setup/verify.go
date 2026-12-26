@@ -1,6 +1,7 @@
 package main
 
 import (
+	"regexp"
 	"slices"
 	"strings"
 
@@ -65,11 +66,13 @@ func leftoverFailures(leftovers []string) []string {
 
 func licenseFailures(license string, expected identity) []string {
 	want := "Copyright (c) " + expected.year + " " + expected.holder
-	if strings.Contains(license, want) {
-		return nil
+	for line := range strings.SplitSeq(license, "\n") {
+		if strings.TrimSuffix(line, "\r") == want {
+			return nil
+		}
 	}
 
-	return []string{`LICENSE に "` + want + `" がありません`}
+	return []string{`LICENSE に "` + want + `" の行がありません`}
 }
 
 func codeownersFailures(codeowners, owners string) []string {
@@ -112,20 +115,25 @@ func isOwnedBy(rule string, owners []string) bool {
 		return false
 	}
 
-	// 空白をエスケープしたパターンは複数の語に分かれるので、1 つ目より後ろは所有者の形かどうかで見分ける。
-	return pattern == 1 || !strings.HasPrefix(fields[pattern-1], "@")
+	// 空白をエスケープしたパターンは複数の語に分かれる。エスケープで続いていない語は、余分な所有者。
+	return !slices.ContainsFunc(fields[:pattern-1], func(field string) bool { return !strings.HasSuffix(field, `\`) })
 }
 
 func repositoryFailures(got tree, repository string) []string {
 	var failures []string
 
-	if !strings.Contains(got.readme, repository) {
+	if !refersTo(got.readme, repository) {
 		failures = append(failures, "README に "+repository+" への参照がありません")
 	}
 
-	if !strings.Contains(got.openapi, repository) {
+	if !refersTo(got.openapi, repository) {
 		failures = append(failures, "openapi.yaml に "+repository+" への参照がありません")
 	}
 
 	return failures
+}
+
+// refersTo は、content が repository を指しているかを返す。名前がその先へ続くものは別のリポジトリとみなす。
+func refersTo(content, repository string) bool {
+	return regexp.MustCompile(regexp.QuoteMeta(repository) + `(?:\.git\b|[^0-9A-Za-z_.-]|$)`).MatchString(content)
 }

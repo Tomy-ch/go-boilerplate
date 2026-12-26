@@ -92,6 +92,22 @@ func Test_run(t *testing.T) {
 			require.ErrorIs(t, run(t.TempDir(), []string{"old-api"}, io.Discard, io.Discard), cliargs.ErrCount)
 		})
 
+		t.Run("書き込めないファイルがあれば、何も書く前に失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			if os.Geteuid() == 0 {
+				t.Skip("root は権限を無視するため、失敗を作れない")
+			}
+
+			root := t.TempDir()
+			write(t, root, "scripts/setup/a.go", "import \"old-api/a\"\n")
+			write(t, root, "scripts/setup/b.go", "import \"old-api/b\"\n")
+			require.NoError(t, os.Chmod(filepath.Join(root, "scripts/setup/b.go"), 0o400))
+
+			require.ErrorIs(t, run(root, []string{"old-api", "example"}, io.Discard, io.Discard), fs.ErrPermission)
+			assert.Equal(t, "import \"old-api/a\"\n", read(t, root, "scripts/setup/a.go"))
+		})
+
 		t.Run("使えない名前を拒む", func(t *testing.T) {
 			t.Parallel()
 

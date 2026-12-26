@@ -145,6 +145,7 @@ func Test_licenseFailures(t *testing.T) {
 
 			assert.Len(t, licenseFailures("Copyright (c) 2026 Someone\n", identity{holder: "Example Org", year: "2026"}), 1)
 			assert.Len(t, licenseFailures("Copyright (c) 2025 Example Org\n", identity{holder: "Example Org", year: "2026"}), 1)
+			assert.Len(t, licenseFailures("Copyright (c) 2026 Example Org Ltd\n", identity{holder: "Example Org", year: "2026"}), 1)
 			assert.Len(t, licenseFailures("MIT License\n", identity{holder: "Example Org", year: "2026"}), 1)
 		})
 	})
@@ -192,7 +193,7 @@ func Test_isOwnedBy(t *testing.T) {
 			t.Parallel()
 
 			assert.True(t, isOwnedBy("* @org/a @org/b # @org/old", []string{"@org/a", "@org/b"}))
-			assert.True(t, isOwnedBy(`foo\\ bar @org/a`, []string{"@org/a"}))
+			assert.True(t, isOwnedBy(`foo\ bar @org/a`, []string{"@org/a"}))
 		})
 	})
 
@@ -215,6 +216,7 @@ func Test_isOwnedBy(t *testing.T) {
 			t.Parallel()
 
 			assert.False(t, isOwnedBy("* @org/old @org/team", []string{"@org/team"}))
+			assert.False(t, isOwnedBy("* former@example.org @org/team", []string{"@org/team"}))
 		})
 
 		t.Run("所有者の無い行を拒む", func(t *testing.T) {
@@ -248,6 +250,33 @@ func Test_repositoryFailures(t *testing.T) {
 				repositoryFailures(tree{openapi: "org/repo"}, "org/repo"))
 			assert.Equal(t, []string{"openapi.yaml に org/repo への参照がありません"},
 				repositoryFailures(tree{readme: "org/repo"}, "org/repo"))
+		})
+	})
+}
+
+func Test_refersTo(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("URL の終わりと、clone の URL を参照とみなす", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, refersTo("https://github.com/org/api", "org/api"))
+			assert.True(t, refersTo("(https://github.com/org/api)\n", "org/api"))
+			assert.True(t, refersTo("https://github.com/org/api.git\n", "org/api"))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("名前の途中までが同じ、別のリポジトリを拒む", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, refersTo("https://github.com/org/api-old.git\n", "org/api"))
+			assert.False(t, refersTo("https://github.com/org/api.old\n", "org/api"))
 		})
 	})
 }

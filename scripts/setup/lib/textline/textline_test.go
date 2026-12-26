@@ -45,8 +45,10 @@ func Test_Replace(t *testing.T) {
 		t.Run("LF のほかの行の区切りの後ろも、行の先頭とみなす", func(t *testing.T) {
 			t.Parallel()
 
-			got, _ := Replace("a\r# b\u2028# c", Line{Prefix: "# ", Text: "# d"})
-			assert.Equal(t, "a\r# d\u2028# c", got)
+			for _, terminator := range []string{"\r", "\u2028", "\u2029"} {
+				got, _ := Replace("a"+terminator+"# b"+terminator+"# c", Line{Prefix: "# ", Text: "# d"})
+				assert.Equal(t, "a"+terminator+"# d"+terminator+"# c", got)
+			}
 		})
 
 		t.Run("置換の記号に見える値をそのまま書く", func(t *testing.T) {

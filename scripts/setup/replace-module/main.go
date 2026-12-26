@@ -56,7 +56,12 @@ func run(root string, args []string, stdout, stderr io.Writer) error {
 		return err
 	}
 
-	report, err := replace(root, given, *dryRun)
+	// 途中で止まると、道具の import と go.mod の名前がずれてビルドできなくなるので、書く前に全部を下見する。
+	report, err := replace(root, given, true)
+	if err == nil && !*dryRun {
+		report, err = replace(root, given, false)
+	}
+
 	if err != nil {
 		return err
 	}
