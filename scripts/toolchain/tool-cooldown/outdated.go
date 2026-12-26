@@ -75,6 +75,9 @@ func evaluate(ctx context.Context, client *http.Client, t tool, now time.Time) c
 	c := candidate{tool: t, window: windowFor(t.backend)}
 
 	releases, err := listReleases(ctx, client, t)
+	if err == nil {
+		releases, err = datedReleases(releases)
+	}
 	if err != nil {
 		c.err = err
 
@@ -104,6 +107,21 @@ func evaluate(ctx context.Context, client *http.Client, t tool, now time.Time) c
 	}
 
 	return c
+}
+
+// datedReleases は公開時刻の無い版を落とします。版が在るのに 1 件も残らなければ errNoPublishTime を返します。
+func datedReleases(releases []release) ([]release, error) {
+	dated := make([]release, 0, len(releases))
+	for _, r := range releases {
+		if !r.at.IsZero() {
+			dated = append(dated, r)
+		}
+	}
+	if len(dated) == 0 && len(releases) > 0 {
+		return nil, xerrors.Wrap(errNoPublishTime, fmt.Sprintf("版 %d 件", len(releases)))
+	}
+
+	return dated, nil
 }
 
 // listReleases は backend ごとの上流から安定版の一覧を取ります。
@@ -153,6 +171,7 @@ func githubReleases(ctx context.Context, client *http.Client, repo string) ([]re
 
 // goModuleReleases は module proxy の版一覧を新しい方から maxGoProxyProbes 件だけ日付付きにします。
 // proxy の一覧に日付が無く 1 版ごとに .info が要るため、全件を引くと往復が跳ね上がります。
+// 日付を引けない版は落としますが、1 件も引けなければ最後のエラーを返します。
 func goModuleReleases(ctx context.Context, client *http.Client, pkg string) ([]release, error) {
 	versions, base, err := goModuleVersions(ctx, client, pkg)
 	if err != nil {
@@ -164,12 +183,18 @@ func goModuleReleases(ctx context.Context, client *http.Client, pkg string) ([]r
 	}
 
 	out := make([]release, 0, len(versions))
+	var lastErr error
 	for _, v := range versions {
 		at, atErr := goModuleAt(ctx, client, base, v)
 		if atErr != nil {
+			lastErr = atErr
+
 			continue
 		}
 		out = append(out, release{version: v, at: at})
+	}
+	if len(out) == 0 && lastErr != nil {
+		return nil, lastErr
 	}
 
 	return out, nil
@@ -377,6 +402,7 @@ func reportOutdated(client *http.Client, declared []tool, opt options, now time.
 		switch {
 		case c.err != nil:
 			failed++
+			log.Printf("⚠️ %s（%s）の上流を確認できませんでした: %v", c.tool.id(), c.tool.backend, c.err)
 		case c.actionable():
 			actionable++
 		case c.heldByWindow():
@@ -392,6 +418,11 @@ func reportOutdated(client *http.Client, declared []tool, opt options, now time.
 		if writeErr := os.WriteFile(opt.summaryOut, []byte(body), summaryPerm); writeErr != nil {
 			return xerrors.Wrap(writeErr, "❌ write summary")
 		}
+	}
+	if len(cands) > 0 && failed == len(cands) {
+		return xerrors.Wrap(errNoUpstream, fmt.Sprintf(
+			"❌ tool-cooldown outdated: 対象 %d 件の上流を 1 件も確認できませんでした。上流に届くかを確かめて再実行してください", failed,
+		))
 	}
 	// 起票するかどうかは呼び出し側の判断なので、件数だけを渡す。
 	if out := os.Getenv("GITHUB_OUTPUT"); out != "" {
