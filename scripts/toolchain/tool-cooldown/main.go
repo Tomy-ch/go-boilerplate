@@ -210,6 +210,9 @@ func run(args []string, client *http.Client, now time.Time) error {
 		if err != nil {
 			return xerrors.Wrap(err, "❌ base との差分")
 		}
+		if len(targets) == 0 {
+			log.Printf("ℹ️ tool-cooldown gate: base との差分で追加・更新されたツールはありません（宣言 %d 件）", len(declared))
+		}
 	}
 
 	ctx := context.Background()

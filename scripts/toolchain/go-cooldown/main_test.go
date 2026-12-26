@@ -1136,12 +1136,12 @@ func Test_run(t *testing.T) {
 		})
 
 		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
-		t.Run("gate は base との差分が無ければ対象 0 件と報告して通す", func(t *testing.T) {
+		t.Run("gate は base との差分が無ければ、差分が無いことを報告して通す", func(t *testing.T) {
 			out := captureLog(t)
 			useGateRepo(t, goModOneRequire, goModOneRequire)
 
 			require.NoError(t, run([]string{"gate", "--base=HEAD"}, now))
-			assert.Contains(t, out.String(), "対象 0 件")
+			assert.Contains(t, out.String(), "追加・更新された依存はありません（go.mod の依存 1 件）")
 		})
 
 		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可

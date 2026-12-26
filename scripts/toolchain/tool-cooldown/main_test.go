@@ -1957,6 +1957,16 @@ func Test_run(t *testing.T) {
 		})
 
 		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("gate は base との差分が無ければ、差分が無いことを報告して通す", func(t *testing.T) {
+			useMiseGateRepo(t, miseOneAquaTool, miseOneAquaTool)
+
+			out, err := runCaptured(t, []string{"gate", "--base=HEAD"}, offlineClient(), now)
+
+			require.NoError(t, err)
+			assert.Contains(t, out, "追加・更新されたツールはありません（宣言 1 件）")
+		})
+
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
 		t.Run("summary-out 指定でサマリを書き出す", func(t *testing.T) {
 			dir := useMiseWorkTree(t, miseOneAquaTool)
 			path := filepath.Join(dir, "summary.md")

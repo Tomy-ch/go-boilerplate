@@ -158,6 +158,9 @@ func run(args []string, now time.Time) error {
 		if err != nil {
 			return xerrors.Wrap(err, "❌ base との差分")
 		}
+		if len(targets) == 0 {
+			log.Printf("ℹ️ go-cooldown gate: base との差分で追加・更新された依存はありません（go.mod の依存 %d 件）", len(current))
+		}
 	}
 
 	findings, unresolved, err := inspect(context.Background(), targets, opt.window, now)
