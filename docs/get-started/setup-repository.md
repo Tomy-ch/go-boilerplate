@@ -49,7 +49,11 @@ bash .claude/scripts/bootstrap-plugins.sh          # official plugins (project s
 make graphify-install                              # Graphify (per-machine tool, skills in this checkout: Claude Code + Codex)
 ```
 
-`graphify` is pinned separately from the rest of the toolchain: the version is declared in [`python/graphify.in`](../../python/graphify.in) and locked with hashes in `python/graphify.txt`, **not in `mise.toml`**. The bootstrap installs it from that lockfile into a machine-local venv under `${XDG_CACHE_HOME:-$HOME/.cache}/go-boilerplate/graphify`, then uses that binary to write the skill into each assistant's config directory. The same lockfile installs it into the `python_tool_runner` image, which is what `make graphify-update` runs. Which of its commands stay local and which reach an LLM API is stated in [AGENTS.md](../../AGENTS.md); what pays off on this repository specifically, and what does not, is measured in [`.claude/README.md`](../../.claude/README.md).
+<!-- boilerplate-only:begin -->
+**When you are creating a project from this template, run `make graphify-install` after Phase 5 instead.** Its install path contains the module name, which Phase 5 replaces.
+
+<!-- boilerplate-only:end -->
+`graphify` is pinned separately from the rest of the toolchain: the version is declared in [`python/graphify.in`](../../python/graphify.in) and locked with hashes in `python/graphify.txt`, **not in `mise.toml`**. The bootstrap installs it from that lockfile into a machine-local venv under `${XDG_CACHE_HOME:-$HOME/.cache}/<module>/graphify`, where `<module>` is the Go module name, then uses that binary to write the skill into each assistant's config directory. The same lockfile installs it into the `python_tool_runner` image, which is what `make graphify-update` runs. Which of its commands stay local and which reach an LLM API is stated in [AGENTS.md](../../AGENTS.md); what pays off on this repository specifically, and what does not, is measured in [`.claude/README.md`](../../.claude/README.md).
 
 **This phase is the standard path, not an extra.** AI-assisted development is how this template expects a change to be made, and the skills under `.claude/` / `.codex/` are the executable form of the flows in [docs/development-flow.md](../development-flow.md). Rationale: [ADR-0007 (agents-md-operational-contract)](../adr/0007-agents-md-operational-contract.md).
 
@@ -130,6 +134,8 @@ Run the following commands to execute the script that replaces the Go module nam
 
 Replace ORG, REPO, and CODE_OWNERS as appropriate. Only change derived settings if necessary.
 
+`MODULE` must not contain `go-boilerplate`: the script refuses a name such as `my-go-boilerplate`, because a second run would replace part of the new name again. Use a name such as `example-api`.
+
 ```sh
 export ORG=<your-org/git-user-name>
 export REPO=<your-repo>
@@ -166,6 +172,14 @@ passed. Only once it passes does it delete `scripts/setup/replace-*` and itself 
 them to an already-localized repository is wrong, since `replace-codeowners` rewrites *every*
 rule's owner to a single value. `scripts/setup/lib` goes with whichever of the two one-shot
 tools (this one and the sample remover) runs last.
+
+Then install Graphify, unless you declined the AI-assist layer in Phase 3:
+
+```sh
+make graphify-install
+```
+
+If you installed it before the replacement, run this again. The earlier install stays under the old name and is no longer used by this project.
 
 ## Phase 6: Localization Verification
 
@@ -205,6 +219,10 @@ Rewrite the files in the [env/](../../env/) directory according to your project.
 
 For the meaning of configuration values, refer to [env/README.md](../../env/README.md).
 
+<!-- boilerplate-only:begin -->
+Phase 5 already set `AUTH_AUDIENCE` in `env/.env` and `env/.env.dast` to match the mock provider's configuration. Set the audience of your real identity provider in the files of the deployed environments.
+
+<!-- boilerplate-only:end -->
 ### Review the clamped config values
 
 A few subsystems **clamp** out-of-range values to safe defaults instead of failing startup — a resilience choice so a misconfigured process still runs. A clamp only triggers when you explicitly set `0` / a negative / an invalid value (the shipped env vars carry sane `envDefault`s), but because the correction is applied silently at runtime, review these when you tune the corresponding `WORKER_*` / `OUTBOX_*` / `SECURE_COOKIE_*` values:
