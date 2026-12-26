@@ -40,8 +40,6 @@ var (
 	quotedValue      = regexp.MustCompile(`^(?:"([^"\\\n\r]*)"|'([^'\\\n\r]*)')`)
 	plainValue       = regexp.MustCompile(`^[^"'\\` + spaces + `]*`)
 	loginValue       = regexp.MustCompile(`^[^:/]+:.{6}`)
-	// gitRemote は、git push -u に渡す、SSH のリモートです。利用者名とパスワードと同じ形なので、全体を決めた文字に限ります。
-	gitRemote = regexp.MustCompile(`^git@[A-Za-z0-9.-]+:[A-Za-z0-9-]+/[A-Za-z0-9._-]+$`)
 )
 
 // LooksSecret は、秘密情報らしき形を含むかどうかを返します。
@@ -59,7 +57,7 @@ func passesLogin(text string) bool {
 			return false
 		}
 
-		if hidesLogin(text[option[0]:option[1]], text[option[1]:]) {
+		if hidesLogin(text, option[1]) {
 			return true
 		}
 
@@ -68,16 +66,16 @@ func passesLogin(text string) bool {
 	}
 }
 
-// hidesLogin は、引数の名前 name の後の rest が、利用者名とパスワードを渡すか、読み取れないかどうかを返します。
-func hidesLogin(name, rest string) bool {
-	last := name[len(name)-1:]
+// hidesLogin は、text の end までにある引数の名前の後が、利用者名とパスワードを渡すか、読み取れないかどうかを返します。
+func hidesLogin(text string, end int) bool {
+	last, rest := text[end-1:end], text[end:]
 
 	// 名前とくっついた引用符は、値を始めるものとは限らず、引数の全体を閉じることもある。
 	switch {
 	case last == `\`:
 		return true
 	case startsInQuote(last):
-		return quoteHidesValue(last + rest)
+		return quoteHidesValue(text[end-1:])
 	case last == "u" && startsInQuote(rest):
 		return quoteHidesValue(rest)
 	default:
@@ -89,7 +87,7 @@ func hidesLogin(name, rest string) bool {
 // 引用符も \ も無い、maxArgument までの 1 語と、中に \ も改行も無い 1 組の引用符だけです。
 func mayBeLogin(rest string) bool {
 	if pair := quotedValue.FindStringSubmatch(rest); pair != nil {
-		return !endsArgument(rest[len(pair[0]):]) || passesPassword(pair[1]+pair[2])
+		return !endsArgument(rest[len(pair[0]):]) || loginValue.MatchString(pair[1]+pair[2])
 	}
 
 	limited := head(rest, maxArgument)
@@ -103,7 +101,7 @@ func mayBeLogin(rest string) bool {
 
 	switch {
 	case endsArgument(after):
-		return passesPassword(value)
+		return loginValue.MatchString(value)
 	case value == "" || after[0] == '\\' || loginValue.MatchString(value):
 		return true
 	case strings.Contains(value, ":"):
@@ -111,10 +109,6 @@ func mayBeLogin(rest string) bool {
 	default:
 		return quoteHidesValue(after)
 	}
-}
-
-func passesPassword(value string) bool {
-	return loginValue.MatchString(value) && !gitRemote.MatchString(value)
 }
 
 // quoteHidesValue は、rest の先頭の引用符が、引数を閉じるのでなく、値の続きを囲むかもしれないかどうかを返します。

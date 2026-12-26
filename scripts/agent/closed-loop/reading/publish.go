@@ -224,14 +224,14 @@ func githubThread(before, rest string) (int, string) {
 }
 
 func foreignURL(before, rest string) (int, string) {
+	if first, _ := utf8.DecodeRuneInString(rest); !isLetter(first) || endsInName(before, "") || insideScheme(before) {
+		return 0, ""
+	}
+
 	if known := githubURLStart.FindString(rest); known != "" {
 		if _, plain := readTail(rest[len(known):]); plain {
 			return 0, ""
 		}
-	}
-
-	if first, _ := utf8.DecodeRuneInString(rest); !isLetter(first) || endsInName(before, "") || insideScheme(before) {
-		return 0, ""
 	}
 
 	scheme := schemeStart.FindString(rest)
@@ -336,13 +336,13 @@ func head(text string, limit int) string {
 	return text[:limit]
 }
 
-// pathLength は、根に続く文のうち、場所とみなす長さです。最後の名前に拡張子があれば、そこまでとします。無ければ、文との
-// 境を決められないので、すべてとします。
+// pathLength は、根に続く文のうち、場所とみなす長さです。最後の名前が拡張子で終われば、そこまでとします。ほかは、
+// 文との境を決められないので、すべてとします。
 func pathLength(tail string) int {
 	// 逃がした空白の \ は、区切りではない。
 	last := strings.LastIndexAny(strings.ReplaceAll(tail, `\ `, "  "), `/\`)
 
-	if end := len(lastExtension.FindString(tail)); end > max(last, 0) {
+	if end := len(lastExtension.FindString(tail)); end > max(last, 0) && !strings.HasPrefix(tail[end:], `\ `) {
 		return end
 	}
 

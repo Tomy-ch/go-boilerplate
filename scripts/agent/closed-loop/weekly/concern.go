@@ -169,9 +169,9 @@ func Prompt(targets []Source) string {
 	return b.String()
 }
 
-// ParseConcerns は、モデルの答えから、targets に根拠がある関心を返します。ほかの根拠は除き、根拠の残る関心が無ければ
-// 失敗します。残った関心に、根拠が裏付ける分類が無いか、公開できない題か説明があれば、全体を失敗させます。
-// 関心ごとの失敗には、答えの中の順番と根拠の番号を示し、題と説明は含めません。
+// ParseConcerns は、モデルの答えから、targets に根拠がある関心を返します。ほかの根拠は除きます。関心が無いか、
+// どれかの関心が、決めた形でないか、根拠が残らないか、根拠が裏付ける分類を持たないか、公開できなければ、全体を失敗させます。
+// 関心ごとの失敗には、答えの中の順番と、あれば根拠の番号を示し、題と説明は含めません。
 func ParseConcerns(output string, targets []Source) ([]Concern, error) {
 	var (
 		concerns                      []Concern
@@ -191,6 +191,8 @@ func ParseConcerns(output string, targets []Source) ([]Concern, error) {
 			return !slices.ContainsFunc(targets, func(t Source) bool { return t.Number == number })
 		})
 		if len(sources) == 0 {
+			misread = append(misread, position+": sources: に材料の番号が無い")
+
 			continue
 		}
 

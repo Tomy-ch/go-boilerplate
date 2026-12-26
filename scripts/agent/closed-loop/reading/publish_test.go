@@ -568,6 +568,7 @@ func Test_pathLength(t *testing.T) {
 
 			assert.Equal(t, len("作業/buildで動かす"), pathLength("作業/buildで動かす"))
 			assert.Equal(t, len("a.b/手順を直した"), pathLength("a.b/手順を直した"))
+			assert.Equal(t, len(`a.md\ 顧客名`), pathLength(`a.md\ 顧客名`))
 		})
 	})
 }

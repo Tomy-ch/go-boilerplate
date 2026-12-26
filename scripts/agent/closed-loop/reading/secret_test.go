@@ -209,6 +209,13 @@ func Test_passesLogin(t *testing.T) {
 			assert.True(t, passesLogin(`{"command":"curl -u \"`+`alice:hunter2secret\""}`))
 		})
 
+		t.Run("SSHのリモートも、同じ形なので拒む", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, passesLogin("git push -u git@github.com:team/app.git main"))
+			assert.True(t, passesLogin("curl --user 'git@example.com:team/sample'"))
+		})
+
 		t.Run("名前とくっついた引用符の中も見る", func(t *testing.T) {
 			t.Parallel()
 			assert.True(t, passesLogin(`curl -u"`+`alice:hunter2secret"`))
@@ -238,7 +245,6 @@ func Test_passesLogin(t *testing.T) {
 			assert.False(t, passesLogin(`"sort -u"を使う`))
 			assert.False(t, passesLogin(`{"command":"sort -u","description":"重複を除く"}`))
 			assert.False(t, passesLogin(`{"command":"git push -u origin main"}`))
-			assert.False(t, passesLogin("git push -u git@github.com:team/app.git main"))
 		})
 	})
 }
@@ -251,19 +257,19 @@ func Test_hidesLogin(t *testing.T) {
 
 		t.Run("名前のすぐ後が逃がしの記号なら、値を見ずに真を返す", func(t *testing.T) {
 			t.Parallel()
-			assert.True(t, hidesLogin(`--user\`, "\n"))
+			assert.True(t, hidesLogin("--user\\\n", len(`--user\`)))
 		})
 
 		t.Run("名前のすぐ後の引用符に、値が続くかもしれなければ真を返す", func(t *testing.T) {
 			t.Parallel()
 
-			assert.True(t, hidesLogin(`"--user"`, " alice:"+"sample123"))
-			assert.True(t, hidesLogin(" -u", `"alice:`+`sample123"`))
+			assert.True(t, hidesLogin(`"--user" alice:`+"sample123", len(`"--user"`)))
+			assert.True(t, hidesLogin(` -u"alice:`+`sample123"`, len(" -u")))
 		})
 
 		t.Run("名前から離れた値に、利用者名とパスワードがあれば真を返す", func(t *testing.T) {
 			t.Parallel()
-			assert.True(t, hidesLogin(" -u ", "alice:"+"sample123"))
+			assert.True(t, hidesLogin(" -u alice:"+"sample123", len(" -u ")))
 		})
 	})
 
@@ -273,13 +279,13 @@ func Test_hidesLogin(t *testing.T) {
 		t.Run("引用符が引数の全体を閉じるだけなら偽を返す", func(t *testing.T) {
 			t.Parallel()
 
-			assert.False(t, hidesLogin(`--user"`, `,"description":"x"}`))
-			assert.False(t, hidesLogin(" -u", `"を使う`))
+			assert.False(t, hidesLogin(`--user","description":"x"}`, len(`--user"`)))
+			assert.False(t, hidesLogin(` -u"を使う`, len(" -u")))
 		})
 
 		t.Run("値が利用者名とパスワードに見えなければ偽を返す", func(t *testing.T) {
 			t.Parallel()
-			assert.False(t, hidesLogin(" -u ", "origin main"))
+			assert.False(t, hidesLogin(" -u origin main", len(" -u ")))
 		})
 	})
 }
@@ -310,16 +316,6 @@ func Test_mayBeLogin(t *testing.T) {
 			assert.True(t, mayBeLogin("alice:' "+"sample123'"))
 			assert.True(t, mayBeLogin(strings.Repeat("a", maxArgument+1)))
 		})
-
-		t.Run("SSHのリモートに余分な文字があれば真を返す", func(t *testing.T) {
-			t.Parallel()
-
-			assert.True(t, mayBeLogin("git@github.com:team/app.git/x"))
-			assert.True(t, mayBeLogin("git@github.com:team/app?"))
-			assert.True(t, mayBeLogin("git@github.com:"+"hunter2secret"))
-			assert.True(t, mayBeLogin("agit@github.com:team/app"))
-			assert.True(t, mayBeLogin("'git@github.com:team/app/x'"))
-		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -334,30 +330,6 @@ func Test_mayBeLogin(t *testing.T) {
 			assert.False(t, mayBeLogin("alice:12345'"))
 			assert.False(t, mayBeLogin(`origin"}`))
 			assert.False(t, mayBeLogin(strings.Repeat("a", maxArgument)))
-		})
-
-		t.Run("SSHのリモートは偽を返す", func(t *testing.T) {
-			t.Parallel()
-
-			assert.False(t, mayBeLogin("git@github.com:team/app.git main"))
-			assert.False(t, mayBeLogin("git@github.com:team/app"))
-			assert.False(t, mayBeLogin("'git@github.com:team/app.git' main"))
-		})
-	})
-}
-
-func Test_passesPassword(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("利用者名とパスワードの形で、SSHのリモートでなければ真を返す", func(t *testing.T) {
-			t.Parallel()
-
-			assert.True(t, passesPassword("alice:"+"123456"))
-			assert.False(t, passesPassword("alice:12345"))
-			assert.False(t, passesPassword("git@github.com:team/app.git"))
 		})
 	})
 }

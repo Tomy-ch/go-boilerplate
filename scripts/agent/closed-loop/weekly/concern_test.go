@@ -181,19 +181,6 @@ func TestParseConcerns(t *testing.T) {
 			assert.Equal(t, "＠someone の手順", got[0].Title)
 			assert.Equal(t, "https://redirect.github.com/team/app/issues/4 と （パス省略） を見る", got[0].Body)
 		})
-
-		t.Run("材料にある根拠の無い関心だけを落とす", func(t *testing.T) {
-			t.Parallel()
-
-			got, err := ParseConcerns(
-				"## B\nsources: 999\nkinds: skill\n## C\nsources: 1\nkinds: skill\n本文\n",
-				[]Source{material(1), material(2)},
-			)
-
-			require.NoError(t, err)
-			require.Len(t, got, 1)
-			assert.Equal(t, "C", got[0].Title)
-		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -246,12 +233,14 @@ func TestParseConcerns(t *testing.T) {
 			assert.Nil(t, got)
 		})
 
-		t.Run("根拠が無くて落とした関心も、順番に数える", func(t *testing.T) {
+		t.Run("材料にある根拠の無い関心があれば、ほかの関心があっても全体を失敗させ、番号と理由を示す", func(t *testing.T) {
 			t.Parallel()
 
-			_, err := ParseConcerns("## A\nsources: 999\n本文だけ\n## B\nsources: 1\nkinds: skill\nDB_PASS=hunter2secret\n", []Source{material(1)})
+			got, err := ParseConcerns("## A\nsources: 999\n本文\n## B\nsources: 1\nkinds: skill\n本文\n## C\nsources:\n", []Source{material(1)})
 
-			require.ErrorContains(t, err, "関心 2 (元 Issue #1) 説明: 秘密に見える")
+			require.ErrorIs(t, err, errMisread)
+			require.ErrorContains(t, err, "関心 1: sources: に材料の番号が無い / 関心 3: sources: に材料の番号が無い")
+			assert.Nil(t, got)
 		})
 
 		t.Run("分類の行が無い関心も、全体を失敗させる", func(t *testing.T) {
