@@ -11,11 +11,14 @@ import (
 	"go-boilerplate/pkg/xerrors"
 )
 
+// remedy は、書き換えを通さないと読めない origin の直し方です。
+const remedy = "git remote set-url origin <URL> で、github.com などの実際のホスト名を使った URL にしてください。"
+
 var (
 	errMissing    = xerrors.New("この checkout に origin がありません。")
-	errRepository = xerrors.New("origin の URL から GitHub のリポジトリを読み取れません。")
+	errRepository = xerrors.New("origin の URL から GitHub のリポジトリを読み取れません。" + remedy)
 	errHost       = xerrors.New("origin のホスト名を読み取れません。")
-	errAlias      = xerrors.New("origin のホストが SSH の別名に見えます。github.com などの実際のホスト名で指定してください。")
+	errAlias      = xerrors.New("origin のホストが、SSH の別名か url.insteadOf の短縮形に見えます。" + remedy)
 	errUnverified = xerrors.New("origin を gh で確認できません。認証と接続、origin のホスト名が SSH の別名でないかを確認してください。")
 	errView       = xerrors.New("gh の答えから、リポジトリの URL を読み取れません。")
 )
@@ -57,12 +60,15 @@ func Parse(remote string) (string, error) {
 	return host + "/" + parts[1] + "/" + parts[2], nil
 }
 
-// Read は、origin を host/owner/name で返します。
+// Read は、origin を host/owner/name で返します。リポジトリ自身の設定に書かれた URL を読むので、ほかの設定にある
+// url.insteadOf の書き換えでは変わりません。URL が複数あれば、最初のものです。
 func Read(git Command) (string, error) {
-	remote, err := git("remote", "get-url", "origin")
+	remotes, err := git("config", "--local", "--get-all", "remote.origin.url")
 	if err != nil {
 		return "", errMissing
 	}
+
+	remote, _, _ := strings.Cut(remotes, "\n")
 
 	return Parse(remote)
 }

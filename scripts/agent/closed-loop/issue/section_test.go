@@ -81,7 +81,7 @@ func TestParseSections(t *testing.T) {
 
 		t.Run("最初の見出しより前の行は節に入れない", func(t *testing.T) {
 			t.Parallel()
-			assert.Empty(t, ParseSections(block("tool_calls: 3")))
+			assert.Empty(t, ParseSections(blockOf("tool_calls: 3")))
 		})
 
 		t.Run("節の中のサブ見出しは本文として残す", func(t *testing.T) {

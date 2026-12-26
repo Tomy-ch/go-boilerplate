@@ -29,7 +29,7 @@ func TestConnect(t *testing.T) {
 			t.Parallel()
 
 			runner := mock_exec.NewMockRunner(gomock.NewController(t))
-			runner.EXPECT().Output(t.Context(), "/clone", nil, "git", []string{"remote", "get-url", "origin"}).
+			runner.EXPECT().Output(t.Context(), "/clone", nil, "git", []string{"config", "--local", "--get-all", "remote.origin.url"}).
 				Return([]byte("git@github.com:example/feedback.git\n"), nil)
 			runner.EXPECT().Output(t.Context(), "/clone", nil, "gh", []string{"repo", "view", "github.com/example/feedback", "--json", "url"}).
 				Return([]byte(`{"url":"https://github.com/example/feedback"}`), nil)

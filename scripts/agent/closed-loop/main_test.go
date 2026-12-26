@@ -16,6 +16,48 @@ import (
 	"go.uber.org/mock/gomock"
 )
 
+func Test_homes(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("Codexの置き場は、指定が無ければホームの下とする", func(t *testing.T) {
+			t.Parallel()
+
+			home, codexHome, err := homes(func() (string, error) { return "/home", nil }, "")
+
+			require.NoError(t, err)
+			assert.Equal(t, "/home", home)
+			assert.Equal(t, "/home/.codex", codexHome)
+		})
+
+		t.Run("指定された置き場を絶対パスにする", func(t *testing.T) {
+			t.Parallel()
+
+			want, err := filepath.Abs("codex")
+			require.NoError(t, err)
+
+			_, codexHome, err := homes(func() (string, error) { return "/home", nil }, "codex")
+
+			require.NoError(t, err)
+			assert.Equal(t, want, codexHome)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("ホームが分からなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, _, err := homes(func() (string, error) { return "", errAnswer }, "/codex")
+
+			require.ErrorIs(t, err, errAnswer)
+		})
+	})
+}
+
 func Test_environment_git(t *testing.T) {
 	t.Parallel()
 
@@ -63,6 +105,17 @@ func Test_run(t *testing.T) {
 
 			require.NoError(t, run(t.Context(), []string{"report"}, newEnvironment(t), &out))
 			assert.Contains(t, out.String(), "セッション記録は渡されていません")
+		})
+
+		t.Run("sendは送る予定を出す", func(t *testing.T) {
+			t.Parallel()
+
+			env, _ := sendEnvironment(t)
+
+			var out bytes.Buffer
+
+			require.NoError(t, run(t.Context(), []string{"send", "--dry-run"}, env, &out))
+			assert.Contains(t, out.String(), "送出予定 1 件")
 		})
 
 		t.Run("weeklyは集計を出す", func(t *testing.T) {
@@ -122,6 +175,7 @@ func Test_run(t *testing.T) {
 		t.Run("引数の誤りを返す", func(t *testing.T) {
 			t.Parallel()
 			require.ErrorIs(t, run(t.Context(), []string{"report", "--unknown"}, environment{}, &bytes.Buffer{}), errUsage)
+			require.ErrorIs(t, run(t.Context(), []string{"send", "--unknown"}, environment{}, &bytes.Buffer{}), errUsage)
 			require.ErrorIs(t, run(t.Context(), []string{"weekly", "--unknown"}, environment{}, &bytes.Buffer{}), errUsage)
 		})
 	})
