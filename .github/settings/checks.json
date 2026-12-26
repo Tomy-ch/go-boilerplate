@@ -367,7 +367,7 @@
         ".gitignore",
         ".agents/graphify/spec-pin.toml",
         "python/graphify.*",
-        "scripts/graphify-check/**",
+        "scripts/agent/graphify-check/**",
         ".makefiles/graphify/export.mk",
         ".github/workflows/graphify-check.yaml"
       ],
@@ -849,7 +849,7 @@
         ".makefiles/app/worker.mk",
         ".makefiles/app/env.mk",
         "makefile",
-        "scripts/withdrawal-archive-journey/**",
+        "scripts/app/withdrawal-archive-journey/**",
         "scripts/setup/remove-sample-api/sample-manifest.ts",
         "cmd/**",
         "internal/**",

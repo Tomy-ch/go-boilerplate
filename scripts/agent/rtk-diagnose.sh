@@ -9,7 +9,7 @@ case "$#:${1-}" in
     hook_path=$2
     ;;
   *)
-    printf '%s\n' '使い方: sh scripts/rtk-diagnose.sh [--hook-path PATH | --hook-path-unknown]' >&2
+    printf '%s\n' '使い方: sh scripts/agent/rtk-diagnose.sh [--hook-path PATH | --hook-path-unknown]' >&2
     exit 2
     ;;
 esac

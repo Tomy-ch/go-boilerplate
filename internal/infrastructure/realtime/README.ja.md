@@ -65,7 +65,7 @@ subscription と notifier は、SDK の失敗を `apperror.ErrUnavailable` に�
 
 ## emulator 互換性（`local/`）
 
-GoAWS v0.5.4 に対する `make realtime-smoke`（`scripts/realtime-smoke`）で、fan-out・lifecycle API・
+GoAWS v0.5.4 に対する `make realtime-smoke`（`scripts/app/realtime-smoke`）で、fan-out・lifecycle API・
 `type` attribute・`ListSubscriptionsByTopic` は wire 互換であり、queue の 4 属性はそうでないことが
 分かりました: `Policy` は拒否され（`InvalidParameterValue`）、`RedrivePolicy` は受理されるものの以後
 受信したメッセージを削除できなくなり、`SqsManagedSseEnabled` / `KmsMasterKeyId` は受理されるが保存
