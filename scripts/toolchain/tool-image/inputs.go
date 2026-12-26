@@ -15,9 +15,15 @@ var (
 
 	parserDirective = regexp.MustCompile(`(?i)^#\s*(syntax|escape)\s*=`)
 	plainPath       = regexp.MustCompile(`^[\w@+][\w@+./-]*$`)
+	secretMount     = regexp.MustCompile(`^--mount=type=secret(,(id|target|env|required|mode|uid|gid)=[\w./-]+)*$`)
+
+	// 作業ツリーを読まない命令。ここに無い命令は、読み取れない書き方とする。
+	contextFree = []string{
+		"ARG", "CMD", "ENTRYPOINT", "ENV", "EXPOSE", "HEALTHCHECK", "LABEL", "SHELL", "STOPSIGNAL", "USER", "VOLUME", "WORKDIR",
+	}
 )
 
-// instruction は、Dockerfile の 1 つの命令です。continued は、2 行以上にわたることを表します。
+// instruction の continued は、命令が 2 行以上にわたることを表します。
 type instruction struct {
 	name      string
 	args      []string
@@ -49,10 +55,12 @@ func copiedFiles(dockerfile string) ([]string, error) {
 			}
 
 			files = append(files, sources...)
-		case "ADD", "ONBUILD":
-			return nil, unsupported(in)
 		case "RUN":
 			if !readsNoContext(in.args) {
+				return nil, unsupported(in)
+			}
+		default:
+			if !slices.Contains(contextFree, in.name) {
 				return nil, unsupported(in)
 			}
 		}
@@ -67,7 +75,7 @@ func copiedFiles(dockerfile string) ([]string, error) {
 	return slices.Compact(files), nil
 }
 
-// parse は、Dockerfile を命令に分けます。コメントと空の行は除きます。
+// parse は、Dockerfile を命令に分けます。語の途中で行を継ぐ書き方は、分け方が BuildKit とずれるので失敗します。
 func parse(dockerfile string) ([]instruction, error) {
 	var (
 		instructions []instruction
@@ -87,6 +95,10 @@ func parse(dockerfile string) ([]instruction, error) {
 		}
 
 		body, continues := strings.CutSuffix(line, `\`)
+		if continues && strings.TrimRight(body, " \t") == body && body != "" {
+			return nil, xerrors.Wrap(errUnsupported, "語の途中で行を継いでいます: "+line)
+		}
+
 		pending = append(pending, strings.Fields(body)...)
 		lines++
 
@@ -112,7 +124,6 @@ func parse(dockerfile string) ([]instruction, error) {
 	return instructions, nil
 }
 
-// stageName は、FROM の引数から段の名前を返します。
 func stageName(args []string) (string, bool) {
 	for i, arg := range args {
 		if strings.EqualFold(arg, "AS") && i+1 < len(args) {
@@ -156,8 +167,7 @@ func readsNoContext(args []string) bool {
 			return false
 		}
 
-		mount, ok := strings.CutPrefix(arg, "--mount=")
-		if ok && !slices.Contains(strings.Split(mount, ","), "type=secret") {
+		if strings.HasPrefix(arg, "--mount") && !secretMount.MatchString(arg) {
 			return false
 		}
 	}

@@ -5,7 +5,8 @@
 //	app 層として起動されるサービス（.makefiles/docker/compose.mk の APP_SERVICES）は
 //	healthcheck を宣言していなければならない。
 //
-//	ツールランナーの override（docker/tools/compose.yaml）は、手元で組むイメージの名前だけを決める。
+//	ツールランナー（同じファイルの TOOL_RUNNERS）は、リポジトリの直下から docker/tools/Dockerfile で組み、
+//	override（docker/tools/compose.yaml）は、手元で組んだイメージの名前だけを決める。
 //
 // 対象サービスの一覧を持たず compose.mk から読むのは、両方に置くと片方だけを直したときに黙って
 // ずれるため（同じ理由が compose.mk 自身のコメントにも書かれている）。
@@ -25,7 +26,6 @@ import (
 	"go-boilerplate/pkg/xerrors"
 )
 
-// main は 1:1 テスト規約の対象外で分岐を検査できないため、判断は run に置きます。
 func main() {
 	log.SetFlags(0)
 
@@ -38,7 +38,7 @@ func main() {
 func run(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("compose-lint", flag.ContinueOnError)
 	composePath := fs.String("compose", "docker-compose.yaml", "検査する compose ファイル")
-	makefilePath := fs.String("makefile", ".makefiles/docker/compose.mk", "APP_SERVICES を宣言する mk ファイル")
+	makefilePath := fs.String("makefile", ".makefiles/docker/compose.mk", "APP_SERVICES と TOOL_RUNNERS を宣言する mk ファイル")
 	runnersPath := fs.String("runners", "docker/tools/compose.yaml", "ツールランナーの override")
 
 	if err := fs.Parse(args); err != nil {
@@ -55,7 +55,12 @@ func run(args []string, out io.Writer) error {
 		return err
 	}
 
-	appServices, err := loadAppServices(*makefilePath)
+	appServices, err := loadNames(*makefilePath, appServicesKey)
+	if err != nil {
+		return err
+	}
+
+	toolRunners, err := loadNames(*makefilePath, toolRunnersKey)
 	if err != nil {
 		return err
 	}
@@ -70,12 +75,7 @@ func run(args []string, out io.Writer) error {
 		return err
 	}
 
-	runnerReport, err := checkRunners(services, override)
-	if err != nil {
-		return err
-	}
-
-	report := strings.TrimSpace(healthcheckReport + "\n" + runnerReport)
+	report := strings.TrimSpace(healthcheckReport + "\n" + checkRunners(toolRunners, services, override))
 	if report == "" {
 		const format = "✅ app 層の %d サービスすべてが healthcheck を宣言し、ツールランナーの override も規則に合います。\n"
 

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"io"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -14,29 +15,33 @@ import (
 	"go-boilerplate/pkg/xerrors"
 )
 
-const goImage = "localhost/gobp-tools/go_tools:"
+const (
+	goImage   = "localhost/gobp-tools/go_tools:"
+	nodeImage = "localhost/gobp-tools/node_tools:"
+	goBuilt   = "own-go_runner"
+)
 
 var (
 	errBuild  = xerrors.New("組み立ての失敗")
 	errDaemon = xerrors.New("daemon の失敗")
 	errRemove = xerrors.New("名前を外す失敗")
+	errTag    = xerrors.New("名前を付ける失敗")
 	errNoGh   = xerrors.New("gh が無い")
 )
 
-// fakeDocker は、docker と gh の代わりです。onBuild は、組み立ての間に起きることを表します。
+// fakeDocker は、docker と gh の代わりです。images は、名前から中身を引きます。onBuild と onTag は、その命令の間に起きることを表します。
 type fakeDocker struct {
-	images     map[string]bool
+	images     map[string]string
 	calls      []string
-	buildEnv   []string
-	onBuild    func(image string) error
+	onBuild    func() error
+	onTag      func() error
 	inspectErr error
 	removeErr  error
 	token      string
 }
 
-func (f *fakeDocker) run(_ context.Context, stdout, stderr io.Writer, env []string, name string, args ...string) error {
+func (f *fakeDocker) run(_ context.Context, stdout, stderr io.Writer, _ []string, name string, args ...string) error {
 	f.calls = append(f.calls, name+" "+strings.Join(args, " "))
-	last := args[len(args)-1]
 
 	switch {
 	case name == "gh":
@@ -48,47 +53,71 @@ func (f *fakeDocker) run(_ context.Context, stdout, stderr io.Writer, env []stri
 
 		return err
 	case args[0] == "compose":
-		f.buildEnv = env
-		_, _ = io.WriteString(stdout, "組み立ての記録\n")
-		image := "localhost/gobp-tools/" + strings.TrimSuffix(last, "_runner") + "_tools:" + strings.TrimPrefix(env[0], tagVariable+"=")
+		return f.build(stdout, args)
+	}
 
-		if f.onBuild != nil {
-			if err := f.onBuild(image); err != nil {
+	last := args[len(args)-1]
+	if _, ok := f.images[args[2]]; !ok && f.inspectErr == nil {
+		_, _ = io.WriteString(stderr, "Error response from daemon: No such image: "+args[2])
+
+		return errDaemon
+	}
+
+	switch args[1] {
+	case "tag":
+		if f.onTag != nil {
+			if err := f.onTag(); err != nil {
+				_, _ = io.WriteString(stderr, "already exists")
+
 				return err
 			}
 		}
 
-		f.images[image] = true
+		f.images[last] = f.images[args[2]]
+	case "rm":
+		if f.removeErr != nil {
+			return f.removeErr
+		}
 
-		return nil
-	case args[1] == "rm":
 		delete(f.images, last)
+	case "inspect":
+		if f.inspectErr != nil {
+			_, _ = io.WriteString(stderr, "Cannot connect to the Docker daemon")
 
-		return f.removeErr
-	case f.inspectErr != nil:
-		_, _ = io.WriteString(stderr, "Cannot connect to the Docker daemon")
-
-		return f.inspectErr
-	case !f.images[last]:
-		_, _ = io.WriteString(stderr, "Error response from daemon: No such image: "+last)
-
-		return errDaemon
+			return f.inspectErr
+		}
 	}
 
 	return nil
 }
 
-// builds は、組み立ての命令だけを返します。
+// build は、compose と同じく、プロジェクトと service の名前をつないだイメージを作ります。
+func (f *fakeDocker) build(stdout io.Writer, args []string) error {
+	_, _ = io.WriteString(stdout, "組み立ての記録\n")
+
+	for _, service := range args[slices.Index(args, "build")+1:] {
+		if !strings.HasPrefix(service, "--") {
+			f.images[args[2]+"-"+service] = "組んだ " + service
+		}
+	}
+
+	if f.onBuild != nil {
+		return f.onBuild()
+	}
+
+	return nil
+}
+
 func (f *fakeDocker) builds() []string {
 	return slices.DeleteFunc(slices.Clone(f.calls), func(call string) bool { return !strings.HasPrefix(call, "docker compose") })
 }
 
 func newBuilder(root string, docker *fakeDocker) builder {
 	if docker.images == nil {
-		docker.images = map[string]bool{}
+		docker.images = map[string]string{}
 	}
 
-	return builder{root: root, getenv: func(string) string { return "" }, run: docker.run, log: io.Discard}
+	return builder{root: root, project: "own", getenv: func(string) string { return "" }, run: docker.run, log: io.Discard}
 }
 
 func Test_run(t *testing.T) {
@@ -102,13 +131,37 @@ func Test_run(t *testing.T) {
 
 			root := newTree(t)
 			tag := key(t, root, "")
-			docker := &fakeDocker{images: map[string]bool{goImage + tag: true}}
+			docker := &fakeDocker{images: map[string]string{goImage + tag: "前から在る"}}
 
 			var out bytes.Buffer
 			require.NoError(t, run(t.Context(), []string{"go_runner", "node_runner"}, &out, newBuilder(root, docker)))
 
 			assert.Equal(t, tag+"\n", out.String())
-			assert.Equal(t, []string{"docker compose -f docker-compose.yaml -f docker/tools/compose.yaml build node_runner"}, docker.builds())
+			assert.Equal(t, []string{"docker compose -p own -f docker-compose.yaml build node_runner"}, docker.builds())
+			assert.Equal(t, map[string]string{goImage + tag: "前から在る", nodeImage + tag: "組んだ node_runner"}, docker.images)
+		})
+
+		t.Run("全部在れば組まない", func(t *testing.T) {
+			t.Parallel()
+
+			root := newTree(t)
+			docker := &fakeDocker{images: map[string]string{goImage + key(t, root, ""): "前から在る"}}
+
+			require.NoError(t, run(t.Context(), []string{"go_runner"}, io.Discard, newBuilder(root, docker)))
+			assert.Empty(t, docker.builds())
+		})
+
+		t.Run("組み直しの指定なら、在っても 1 回でまとめて組み、名前を付け替える", func(t *testing.T) {
+			t.Parallel()
+
+			root := newTree(t)
+			tag := key(t, root, "")
+			docker := &fakeDocker{images: map[string]string{goImage + tag: "前から在る"}}
+
+			require.NoError(t, run(t.Context(), []string{"-build", "go_runner", "node_runner"}, io.Discard, newBuilder(root, docker)))
+
+			assert.Equal(t, []string{"docker compose -p own -f docker-compose.yaml build go_runner node_runner"}, docker.builds())
+			assert.Equal(t, map[string]string{goImage + tag: "組んだ go_runner", nodeImage + tag: "組んだ node_runner"}, docker.images)
 		})
 
 		t.Run("確かめるだけなら、docker を呼ばない", func(t *testing.T) {
@@ -119,7 +172,7 @@ func Test_run(t *testing.T) {
 			var out bytes.Buffer
 			require.NoError(t, run(t.Context(), []string{"-check"}, &out, newBuilder(newTree(t), docker)))
 
-			assert.Contains(t, out.String(), "✅")
+			assert.NotEmpty(t, out.String())
 			assert.Empty(t, docker.calls)
 		})
 	})
@@ -152,10 +205,19 @@ func Test_run(t *testing.T) {
 			assert.Empty(t, docker.calls)
 		})
 
+		t.Run("有無を確かめられなければ、組まずに失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			docker := &fakeDocker{inspectErr: errDaemon}
+
+			require.ErrorIs(t, run(t.Context(), []string{"go_runner"}, io.Discard, newBuilder(newTree(t), docker)), errDaemon)
+			assert.Empty(t, docker.builds())
+		})
+
 		t.Run("組めなければ、タグを書かずに失敗する", func(t *testing.T) {
 			t.Parallel()
 
-			docker := &fakeDocker{onBuild: func(string) error { return errBuild }}
+			docker := &fakeDocker{onBuild: func() error { return errBuild }}
 
 			var out bytes.Buffer
 			require.ErrorIs(t, run(t.Context(), []string{"go_runner"}, &out, newBuilder(newTree(t), docker)), errBuild)
@@ -250,7 +312,7 @@ func Test_builder_key(t *testing.T) {
 	})
 }
 
-func Test_builder_images(t *testing.T) {
+func Test_builder_runners(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
@@ -259,41 +321,119 @@ func Test_builder_images(t *testing.T) {
 		t.Run("service の順に、タグを付けた名前を返す", func(t *testing.T) {
 			t.Parallel()
 
-			got, err := newBuilder(newTree(t), &fakeDocker{}).images([]string{"node_runner", "go_runner"}, "x")
+			got, err := newBuilder(newTree(t), &fakeDocker{}).runners([]string{"node_runner", "go_runner"}, "x")
 
 			require.NoError(t, err)
-			assert.Equal(t, []string{"localhost/gobp-tools/node_tools:x", goImage + "x"}, got)
+			assert.Equal(t, []runner{{service: "node_runner", image: nodeImage + "x"}, {service: "go_runner", image: goImage + "x"}}, got)
 		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("手元で組む名前でない service は失敗する", func(t *testing.T) {
+		t.Run("上流のイメージを名指す service は失敗する", func(t *testing.T) {
 			t.Parallel()
 
-			_, err := newBuilder(newTree(t), &fakeDocker{}).images([]string{"other"}, "x")
+			_, err := newBuilder(newTree(t), &fakeDocker{}).runners([]string{"other"}, "x")
 
 			require.ErrorIs(t, err, errUnknownService)
 		})
 
-		t.Run("YAML として読めなければ失敗する", func(t *testing.T) {
+		t.Run("タグの後ろに別の式が続く service は失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := newBuilder(newTree(t), &fakeDocker{}).runners([]string{"joined"}, "x")
+
+			require.ErrorIs(t, err, errUnknownService)
+		})
+
+		t.Run("文書が 2 つ在れば失敗する", func(t *testing.T) {
 			t.Parallel()
 
 			root := newTree(t)
-			write(t, root, overridePath, "services: [\n")
+			write(t, root, overridePath, override+"---\nservices: {}\n")
 
-			_, err := newBuilder(root, &fakeDocker{}).images([]string{"go_runner"}, "x")
+			_, err := newBuilder(root, &fakeDocker{}).runners([]string{"go_runner"}, "x")
 
-			require.ErrorContains(t, err, overridePath)
+			require.ErrorIs(t, err, errDocuments)
 		})
 
 		t.Run("ファイルが無ければ失敗する", func(t *testing.T) {
 			t.Parallel()
 
-			_, err := newBuilder(t.TempDir(), &fakeDocker{}).images([]string{"go_runner"}, "x")
+			_, err := newBuilder(t.TempDir(), &fakeDocker{}).runners([]string{"go_runner"}, "x")
+
+			require.ErrorIs(t, err, os.ErrNotExist)
+		})
+	})
+}
+
+func Test_decodeDocument(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("1 つの文書を読む", func(t *testing.T) {
+			t.Parallel()
+
+			var got map[string]int
+
+			require.NoError(t, decodeDocument([]byte("---\na: 1\n"), &got))
+			assert.Equal(t, map[string]int{"a": 1}, got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("YAML として読めなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			var got map[string]int
+			err := decodeDocument([]byte("a: [\n"), &got)
 
 			require.Error(t, err)
+			require.NotErrorIs(t, err, errDocuments)
+		})
+
+		t.Run("2 つ目の文書が在れば、捨てずに失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			var got map[string]int
+
+			require.ErrorIs(t, decodeDocument([]byte("a: 1\n---\na: 2\n"), &got), errDocuments)
+		})
+	})
+}
+
+func Test_builder_missing(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("無いものだけを、元の順で返す", func(t *testing.T) {
+			t.Parallel()
+
+			b := newBuilder(t.TempDir(), &fakeDocker{images: map[string]string{"b:1": ""}})
+
+			got, err := b.missing(t.Context(), []runner{{image: "c:1"}, {image: "b:1"}, {image: "a:1"}})
+
+			require.NoError(t, err)
+			assert.Equal(t, []runner{{image: "c:1"}, {image: "a:1"}}, got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("有無を確かめられなければ、無いとせずに失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := newBuilder(t.TempDir(), &fakeDocker{inspectErr: errDaemon}).missing(t.Context(), []runner{{image: "a:1"}})
+
+			require.ErrorIs(t, err, errDaemon)
 		})
 	})
 }
@@ -304,94 +444,171 @@ func Test_builder_prepare(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("在れば組まない", func(t *testing.T) {
-			t.Parallel()
-
-			docker := &fakeDocker{images: map[string]bool{goImage + "x": true}}
-
-			require.NoError(t, newBuilder(newTree(t), docker).prepare(t.Context(), "go_runner", goImage+"x", "x", options{}))
-			assert.Empty(t, docker.builds())
-		})
-
-		t.Run("組み直しの指定なら、在っても組む", func(t *testing.T) {
-			t.Parallel()
-
-			root := newTree(t)
-			tag := key(t, root, "")
-			docker := &fakeDocker{images: map[string]bool{goImage + tag: true}}
-
-			require.NoError(t, newBuilder(root, docker).prepare(t.Context(), "go_runner", goImage+tag, tag, options{build: true}))
-			assert.Len(t, docker.builds(), 1)
-		})
-
-		t.Run("別の窓が先に組み終えて失敗したときは、成功とする", func(t *testing.T) {
+		t.Run("組み終えるまで共有の名前を付けず、組み立ての名前は残さない", func(t *testing.T) {
 			t.Parallel()
 
 			root := newTree(t)
 			tag := key(t, root, "")
 			docker := &fakeDocker{}
-			docker.onBuild = func(image string) error {
-				docker.images[image] = true
+			docker.onBuild = func() error {
+				assert.NotContains(t, docker.images, goImage+tag)
 
-				return errBuild
+				return nil
 			}
 
-			require.NoError(t, newBuilder(root, docker).prepare(t.Context(), "go_runner", goImage+tag, tag, options{}))
+			require.NoError(t, newBuilder(root, docker).prepare(t.Context(), []runner{{service: "go_runner", image: goImage + tag}}, tag, options{}))
+			assert.Equal(t, map[string]string{goImage + tag: "組んだ go_runner"}, docker.images)
 		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("組み直しの失敗は、前からのイメージが在っても返す", func(t *testing.T) {
-			t.Parallel()
-
-			docker := &fakeDocker{images: map[string]bool{goImage + "x": true}, onBuild: func(string) error { return errBuild }}
-			err := newBuilder(newTree(t), docker).prepare(t.Context(), "go_runner", goImage+"x", "x", options{build: true})
-
-			require.ErrorIs(t, err, errBuild)
-		})
-
-		t.Run("有無を確かめられなければ、無いとせずに失敗する", func(t *testing.T) {
-			t.Parallel()
-
-			docker := &fakeDocker{inspectErr: errDaemon}
-			err := newBuilder(newTree(t), docker).prepare(t.Context(), "go_runner", goImage+"x", "x", options{})
-
-			require.ErrorIs(t, err, errDaemon)
-			assert.Empty(t, docker.builds())
-		})
-
-		t.Run("組む間に入力が変われば、名前を外して失敗する", func(t *testing.T) {
+		t.Run("組めなければ、共有の名前に触らずに失敗する", func(t *testing.T) {
 			t.Parallel()
 
 			root := newTree(t)
 			tag := key(t, root, "")
-			docker := &fakeDocker{onBuild: func(string) error {
+			docker := &fakeDocker{images: map[string]string{goImage + tag: "別の窓が組んだ"}}
+			docker.onBuild = func() error {
+				write(t, root, "mise.toml", "go = 2\n")
+
+				return errBuild
+			}
+
+			err := newBuilder(root, docker).prepare(t.Context(), []runner{{service: "go_runner", image: goImage + tag}}, tag, options{})
+
+			require.ErrorIs(t, err, errBuild)
+			assert.Equal(t, map[string]string{goImage + tag: "別の窓が組んだ"}, docker.images)
+		})
+
+		t.Run("組む間に入力が変われば、共有の名前に触らずに失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			root := newTree(t)
+			tag := key(t, root, "")
+			docker := &fakeDocker{images: map[string]string{goImage + tag: "別の窓が組んだ"}}
+			docker.onBuild = func() error {
 				write(t, root, "mise.toml", "go = 2\n")
 
 				return nil
-			}}
-			err := newBuilder(root, docker).prepare(t.Context(), "go_runner", goImage+tag, tag, options{})
+			}
+
+			err := newBuilder(root, docker).prepare(t.Context(), []runner{{service: "go_runner", image: goImage + tag}}, tag, options{})
 
 			require.ErrorIs(t, err, errInputsChanged)
-			assert.Empty(t, docker.images)
+			assert.Equal(t, map[string]string{goImage + tag: "別の窓が組んだ"}, docker.images)
 		})
 
-		t.Run("組んだ後に入力を読めなければ、名前を外して失敗する", func(t *testing.T) {
+		t.Run("組んだ後に入力を読めなければ、共有の名前に触らずに失敗する", func(t *testing.T) {
 			t.Parallel()
 
 			root := newTree(t)
 			tag := key(t, root, "")
-			docker := &fakeDocker{onBuild: func(string) error {
+			docker := &fakeDocker{images: map[string]string{goImage + tag: "別の窓が組んだ"}}
+			docker.onBuild = func() error {
 				write(t, root, dockerfilePath, "FROM a\n")
 
 				return nil
-			}}
-			err := newBuilder(root, docker).prepare(t.Context(), "go_runner", goImage+tag, tag, options{})
+			}
+
+			err := newBuilder(root, docker).prepare(t.Context(), []runner{{service: "go_runner", image: goImage + tag}}, tag, options{})
 
 			require.ErrorIs(t, err, errNoInput)
+			assert.Equal(t, map[string]string{goImage + tag: "別の窓が組んだ"}, docker.images)
+		})
+
+		t.Run("名前を付けられなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			root := newTree(t)
+			tag := key(t, root, "")
+			docker := &fakeDocker{onTag: func() error { return errTag }}
+
+			err := newBuilder(root, docker).prepare(t.Context(), []runner{{service: "go_runner", image: goImage + tag}}, tag, options{})
+
+			require.ErrorIs(t, err, errTag)
 			assert.Empty(t, docker.images)
+		})
+	})
+}
+
+func Test_builder_publish(t *testing.T) {
+	t.Parallel()
+
+	r := runner{service: "go_runner", image: "a:1"}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("在る名前は置き換えない", func(t *testing.T) {
+			t.Parallel()
+
+			docker := &fakeDocker{images: map[string]string{goBuilt: "自分", "a:1": "別の窓"}}
+
+			require.NoError(t, newBuilder(t.TempDir(), docker).publish(t.Context(), r, false))
+			assert.Equal(t, "別の窓", docker.images["a:1"])
+		})
+
+		t.Run("置き換える指定なら、在る名前を付け替える", func(t *testing.T) {
+			t.Parallel()
+
+			docker := &fakeDocker{images: map[string]string{goBuilt: "自分", "a:1": "別の窓"}}
+
+			require.NoError(t, newBuilder(t.TempDir(), docker).publish(t.Context(), r, true))
+			assert.Equal(t, "自分", docker.images["a:1"])
+		})
+
+		t.Run("別の窓が同時に付けて失敗したときは、その名前を使う", func(t *testing.T) {
+			t.Parallel()
+
+			docker := &fakeDocker{images: map[string]string{goBuilt: "自分"}}
+			docker.onTag = func() error {
+				docker.images["a:1"] = "別の窓"
+
+				return errTag
+			}
+
+			require.NoError(t, newBuilder(t.TempDir(), docker).publish(t.Context(), r, false))
+			assert.Equal(t, "別の窓", docker.images["a:1"])
+		})
+
+		t.Run("同時に付けて失敗し、名前も無ければ、付け直す", func(t *testing.T) {
+			t.Parallel()
+
+			docker := &fakeDocker{images: map[string]string{goBuilt: "自分"}}
+			docker.onTag = func() error {
+				docker.onTag = nil
+
+				return errTag
+			}
+
+			require.NoError(t, newBuilder(t.TempDir(), docker).publish(t.Context(), r, false))
+			assert.Equal(t, "自分", docker.images["a:1"])
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("失敗が続けば、docker の文面と一緒に返す", func(t *testing.T) {
+			t.Parallel()
+
+			docker := &fakeDocker{images: map[string]string{goBuilt: "自分"}, onTag: func() error { return errTag }}
+			err := newBuilder(t.TempDir(), docker).publish(t.Context(), r, true)
+
+			require.ErrorIs(t, err, errTag)
+			require.ErrorContains(t, err, "already exists")
+			assert.Len(t, docker.calls, publishAttempts)
+		})
+
+		t.Run("有無を確かめられなければ、付けずに失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			docker := &fakeDocker{inspectErr: errDaemon}
+
+			require.ErrorIs(t, newBuilder(t.TempDir(), docker).publish(t.Context(), r, false), errDaemon)
+			assert.Len(t, docker.calls, 1)
 		})
 	})
 }
@@ -405,7 +622,7 @@ func Test_builder_exists(t *testing.T) {
 		t.Run("在るかを返す", func(t *testing.T) {
 			t.Parallel()
 
-			b := newBuilder(t.TempDir(), &fakeDocker{images: map[string]bool{"a:1": true}})
+			b := newBuilder(t.TempDir(), &fakeDocker{images: map[string]string{"a:1": ""}})
 
 			found, err := b.exists(t.Context(), "a:1")
 			require.NoError(t, err)
@@ -426,7 +643,37 @@ func Test_builder_exists(t *testing.T) {
 			_, err := newBuilder(t.TempDir(), &fakeDocker{inspectErr: errDaemon}).exists(t.Context(), "a:1")
 
 			require.ErrorIs(t, err, errDaemon)
-			assert.ErrorContains(t, err, "Cannot connect")
+			require.ErrorContains(t, err, "Cannot connect")
+		})
+	})
+}
+
+func Test_isNoSuchImage(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("大文字と小文字の違いを問わず、無いという文面を見分ける", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, isNoSuchImage("Error: No such image: a"))
+			assert.True(t, isNoSuchImage("error: no such image: a"))
+			assert.False(t, isNoSuchImage("Cannot connect to the Docker daemon"))
+		})
+	})
+}
+
+func Test_builder_built(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("プロジェクトと service の名前をつなぐ", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, goBuilt, newBuilder(t.TempDir(), &fakeDocker{}).built(runner{service: "go_runner"}))
 		})
 	})
 }
@@ -444,7 +691,7 @@ func Test_builder_build(t *testing.T) {
 			b := newBuilder(t.TempDir(), &fakeDocker{})
 			b.log = &log
 
-			require.NoError(t, b.build(t.Context(), "go_runner", "x", false))
+			require.NoError(t, b.build(t.Context(), []runner{{service: "go_runner"}}, false))
 			assert.Contains(t, log.String(), "組み立ての記録")
 		})
 
@@ -453,7 +700,7 @@ func Test_builder_build(t *testing.T) {
 
 			docker := &fakeDocker{}
 
-			require.NoError(t, newBuilder(t.TempDir(), docker).build(t.Context(), "go_runner", "x", true))
+			require.NoError(t, newBuilder(t.TempDir(), docker).build(t.Context(), []runner{{service: "go_runner"}}, true))
 			require.Len(t, docker.builds(), 1)
 			assert.Contains(t, docker.builds()[0], "build --no-cache --pull go_runner")
 		})
@@ -462,14 +709,12 @@ func Test_builder_build(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("失敗した service を示す", func(t *testing.T) {
+		t.Run("組み立ての失敗を返す", func(t *testing.T) {
 			t.Parallel()
 
-			docker := &fakeDocker{onBuild: func(string) error { return errBuild }}
-			err := newBuilder(t.TempDir(), docker).build(t.Context(), "go_runner", "x", false)
+			docker := &fakeDocker{onBuild: func() error { return errBuild }}
 
-			require.ErrorIs(t, err, errBuild)
-			assert.ErrorContains(t, err, "go_runner")
+			require.ErrorIs(t, newBuilder(t.TempDir(), docker).build(t.Context(), []runner{{service: "go_runner"}}, false), errBuild)
 		})
 	})
 }
@@ -483,9 +728,9 @@ func Test_builder_buildEnv(t *testing.T) {
 		t.Run("token が無ければ gh から借りる", func(t *testing.T) {
 			t.Parallel()
 
-			got := newBuilder(t.TempDir(), &fakeDocker{token: "borrowed"}).buildEnv(t.Context(), "x")
+			got := newBuilder(t.TempDir(), &fakeDocker{token: "borrowed"}).buildEnv(t.Context())
 
-			assert.Equal(t, []string{"TOOL_IMAGE_TAG=x", "GITHUB_TOKEN=borrowed"}, got)
+			assert.Equal(t, []string{"GITHUB_TOKEN=borrowed"}, got)
 		})
 
 		t.Run("token が在れば gh を呼ばない", func(t *testing.T) {
@@ -495,43 +740,62 @@ func Test_builder_buildEnv(t *testing.T) {
 			b := newBuilder(t.TempDir(), docker)
 			b.getenv = func(string) string { return "own" }
 
-			assert.Equal(t, []string{"TOOL_IMAGE_TAG=x"}, b.buildEnv(t.Context(), "x"))
+			assert.Empty(t, b.buildEnv(t.Context()))
 			assert.Empty(t, docker.calls)
 		})
 
 		t.Run("借りられなければ、token なしで組む", func(t *testing.T) {
 			t.Parallel()
 
-			got := newBuilder(t.TempDir(), &fakeDocker{}).buildEnv(t.Context(), "x")
+			assert.Empty(t, newBuilder(t.TempDir(), &fakeDocker{}).buildEnv(t.Context()))
+		})
 
-			assert.Equal(t, []string{"TOOL_IMAGE_TAG=x"}, got)
+		t.Run("gh が空を返せば、token なしで組む", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Empty(t, newBuilder(t.TempDir(), &fakeDocker{token: "\n"}).buildEnv(t.Context()))
 		})
 	})
 }
 
-func Test_builder_discard(t *testing.T) {
+func Test_builder_cleanup(t *testing.T) {
 	t.Parallel()
 
-	t.Run("異常系", func(t *testing.T) {
+	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("名前を外し、元の理由を返す", func(t *testing.T) {
+		t.Run("組み立ての名前だけを外す", func(t *testing.T) {
 			t.Parallel()
 
-			docker := &fakeDocker{images: map[string]bool{"a:1": true}}
+			docker := &fakeDocker{images: map[string]string{goBuilt: "", "a:1": ""}}
 
-			require.ErrorIs(t, newBuilder(t.TempDir(), docker).discard(t.Context(), "a:1", errInputsChanged), errInputsChanged)
-			assert.Empty(t, docker.images)
+			newBuilder(t.TempDir(), docker).cleanup(t.Context(), []runner{{service: "go_runner", image: "a:1"}})
+
+			assert.Equal(t, map[string]string{"a:1": ""}, docker.images)
 		})
 
-		t.Run("外せなければ、残った名前も示す", func(t *testing.T) {
+		t.Run("外せなければ、残った名前を知らせる", func(t *testing.T) {
 			t.Parallel()
 
-			err := newBuilder(t.TempDir(), &fakeDocker{removeErr: errRemove}).discard(t.Context(), "a:1", errInputsChanged)
+			var log bytes.Buffer
+			b := newBuilder(t.TempDir(), &fakeDocker{images: map[string]string{goBuilt: ""}, removeErr: errRemove})
+			b.log = &log
 
-			require.ErrorIs(t, err, errInputsChanged)
-			require.ErrorIs(t, err, errRemove)
-			assert.ErrorContains(t, err, "a:1")
+			b.cleanup(t.Context(), []runner{{service: "go_runner"}})
+
+			assert.Contains(t, log.String(), goBuilt)
+		})
+
+		t.Run("初めから無ければ、何も知らせない", func(t *testing.T) {
+			t.Parallel()
+
+			var log bytes.Buffer
+			b := newBuilder(t.TempDir(), &fakeDocker{})
+			b.log = &log
+
+			b.cleanup(t.Context(), []runner{{service: "go_runner"}})
+
+			assert.Empty(t, log.String())
 		})
 	})
 }
@@ -551,6 +815,15 @@ func Test_execute(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, "x\n", stdout.String())
 			assert.Equal(t, "e\n", stderr.String())
+		})
+
+		t.Run("足した環境変数は、いまの同じ名前の値に勝つ", func(t *testing.T) {
+			t.Parallel()
+
+			var stdout bytes.Buffer
+
+			require.NoError(t, execute(t.Context(), &stdout, io.Discard, []string{"PATH=/added"}, "/bin/sh", "-c", `echo "$PATH"`))
+			assert.Equal(t, "/added\n", stdout.String())
 		})
 	})
 

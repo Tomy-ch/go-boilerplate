@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
+	"io"
 	"os"
 	"sort"
 	"strings"
@@ -11,16 +13,21 @@ import (
 	"go-boilerplate/pkg/xerrors"
 )
 
-// appServicesKey は、起動対象サービスを宣言する compose.mk の変数名です。
-const appServicesKey = "APP_SERVICES"
+// サービス名の一覧を宣言する compose.mk の変数名です。
+const (
+	appServicesKey = "APP_SERVICES"
+	toolRunnersKey = "TOOL_RUNNERS"
+)
 
 var (
 	// errViolation は、宣言された規則に反するサービスが見つかったことを表す。
 	errViolation = xerrors.New("compose service declaration check failed")
 	// errNoService は、compose ファイルがサービスを 1 つも宣言していないことを表す。
 	errNoService = xerrors.New("compose file declares no service")
-	// errNoAppServices = 起動対象の宣言が読めなかったことを表す。
-	errNoAppServices = xerrors.New("no " + appServicesKey + " assignment found in")
+	// errNoNames は、サービス名の一覧の宣言が読めなかったことを表す。
+	errNoNames = xerrors.New("no assignment found")
+	// errDocuments は、compose が重ねて読む 2 つ目以降の文書が在ることを表す。
+	errDocuments = xerrors.New("only one YAML document is allowed")
 	// errUnknownService は、起動対象に挙がっているサービスが compose に無いことを表す。
 	errUnknownService = xerrors.New("service is listed in " + appServicesKey + " but absent from the compose file")
 )
@@ -31,10 +38,12 @@ type service struct {
 	Healthcheck *healthcheck `yaml:"healthcheck"`
 }
 
-// build は、どの Dockerfile のどの段から組むかの宣言です。
+// build は、どの Dockerfile のどの段から組むかの宣言です。Others は、ここに無いキーです。
 type build struct {
-	Dockerfile string `yaml:"dockerfile"`
-	Target     string `yaml:"target"`
+	Context    string               `yaml:"context"`
+	Dockerfile string               `yaml:"dockerfile"`
+	Target     string               `yaml:"target"`
+	Others     map[string]yaml.Node `yaml:",inline"`
 }
 
 // healthcheck は、判定に使う healthcheck の宣言です。test が空なら宣言が無いのと変わりません。
@@ -58,7 +67,7 @@ func loadServices(path string) (map[string]service, error) {
 	}
 
 	var parsed composeFile
-	if err := yaml.Unmarshal(raw, &parsed); err != nil {
+	if err := decodeDocument(raw, &parsed); err != nil {
 		return nil, xerrors.Wrap(err, "failed to parse "+path)
 	}
 
@@ -69,39 +78,57 @@ func loadServices(path string) (map[string]service, error) {
 	return parsed.Services, nil
 }
 
-// loadAppServices は、compose.mk の APP_SERVICES 宣言から起動対象サービス名を読み出します。
+// decodeDocument は、文書が 1 つだけの YAML を読みます。中身の無いファイルは、何も読まずに成功します。
+func decodeDocument(raw []byte, out any) error {
+	decoder := yaml.NewDecoder(bytes.NewReader(raw))
+	if err := decoder.Decode(out); err != nil {
+		if xerrors.Is(err, io.EOF) {
+			return nil
+		}
+
+		return xerrors.Wrap(err, "invalid YAML")
+	}
+
+	if err := decoder.Decode(new(yaml.Node)); !xerrors.Is(err, io.EOF) {
+		return errDocuments
+	}
+
+	return nil
+}
+
+// loadNames は、compose.mk の変数の宣言からサービス名を読み出します。
 //
 // 対象の一覧をこのツールに持たないのは、両方に置くと片方だけを直したときに黙ってずれるためです。
 // 宣言が見つからなければエラーにします。空の一覧で走らせると、検査対象ゼロのまま成功します。
-func loadAppServices(path string) ([]string, error) {
+func loadNames(path, variable string) ([]string, error) {
 	raw, err := os.ReadFile(path) //nolint:gosec // path は -makefile フラグ。既定はリポジトリ内のリテラル
 	if err != nil {
 		return nil, xerrors.Wrap(err, "failed to read "+path)
 	}
 
 	for line := range strings.Lines(string(raw)) {
-		value, ok := appServicesValue(line)
+		value, ok := assignedValue(line, variable)
 		if !ok {
 			continue
 		}
 
 		names := strings.Fields(value)
 		if len(names) == 0 {
-			return nil, xerrors.Wrap(errNoAppServices, path)
+			return nil, xerrors.Wrap(errNoNames, variable+" in "+path)
 		}
 
 		return names, nil
 	}
 
-	return nil, xerrors.Wrap(errNoAppServices, path)
+	return nil, xerrors.Wrap(errNoNames, variable+" in "+path)
 }
 
-// appServicesValue は、行が APP_SERVICES の代入なら右辺を返します。
+// assignedValue は、行が variable の代入なら右辺を返します。
 // `?=` と `=` と `:=` を受けるのは、make のどの代入でも宣言としては同じ意味を持つためです。
-func appServicesValue(line string) (string, bool) {
+func assignedValue(line, variable string) (string, bool) {
 	trimmed := strings.TrimSpace(line)
 
-	rest, found := strings.CutPrefix(trimmed, appServicesKey)
+	rest, found := strings.CutPrefix(trimmed, variable)
 	if !found {
 		return "", false
 	}

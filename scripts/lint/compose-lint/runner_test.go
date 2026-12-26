@@ -10,15 +10,37 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// goRunner は、規則に合うツールランナーの override の本文です。
-const goRunner = "services:\n  go_runner:\n    image: localhost/gobp-tools/go_tools:${TOOL_IMAGE_TAG:?make から}\n    pull_policy: never\n"
+const (
+	runnerImage = "localhost/gobp-tools/go_tools:${TOOL_IMAGE_TAG:?make から}"
+	// goRunner は、規則に合うツールランナーの override の本文です。
+	goRunner = "services:\n  go_runner:\n    image: " + runnerImage + "\n    pull_policy: never\n    build: !reset null\n"
+)
 
 // runnerServices は、ツールランナー 1 つと、ほかの Dockerfile から組むサービス 1 つの宣言です。
 func runnerServices() map[string]service {
 	return map[string]service{
-		"go_runner": {Build: build{Dockerfile: runnerDockerfile, Target: "go_tools"}},
-		"api":       {Build: build{Dockerfile: "docker/server/Dockerfile", Target: "tooling"}},
+		"go_runner": {Build: build{Context: ".", Dockerfile: runnerDockerfile, Target: "go_tools"}},
+		"api":       {Build: build{Context: ".", Dockerfile: "docker/server/Dockerfile", Target: "tooling"}},
 	}
+}
+
+func parseOverride(t *testing.T, body string) runnersOverride {
+	t.Helper()
+
+	got, err := loadOverride(writeFile(t, "compose.yaml", body))
+	require.NoError(t, err)
+
+	return got
+}
+
+// declare は、override の 1 つのサービスの宣言を、YAML の本文から作ります。
+func declare(t *testing.T, body string) map[string]yaml.Node {
+	t.Helper()
+
+	var declared map[string]yaml.Node
+	require.NoError(t, yaml.Unmarshal([]byte(body), &declared))
+
+	return declared
 }
 
 func Test_loadOverride(t *testing.T) {
@@ -30,10 +52,11 @@ func Test_loadOverride(t *testing.T) {
 		t.Run("知らないキーも落とさずに読み出す", func(t *testing.T) {
 			t.Parallel()
 
-			got, err := loadOverride(writeFile(t, "compose.yaml", "services: {}\nextra: 1\n"))
+			got, err := loadOverride(writeFile(t, "compose.yaml", goRunner+"extra: 1\n"))
 
 			require.NoError(t, err)
-			assert.Equal(t, map[string]any{"services": map[string]any{}, "extra": 1}, got)
+			assert.Contains(t, got.Others, "extra")
+			assert.Equal(t, runnerImage, got.Services["go_runner"]["image"].Value)
 		})
 	})
 
@@ -55,6 +78,14 @@ func Test_loadOverride(t *testing.T) {
 
 			require.ErrorContains(t, err, "failed to parse")
 		})
+
+		t.Run("文書が 2 つ在れば失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := loadOverride(writeFile(t, "compose.yaml", goRunner+"---\nservices: {}\n"))
+
+			require.ErrorIs(t, err, errDocuments)
+		})
 	})
 }
 
@@ -64,61 +95,60 @@ func Test_checkRunners(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("名前と pull_policy だけを決めていれば問題なしとする", func(t *testing.T) {
+		t.Run("規則に合えば問題なしとする", func(t *testing.T) {
 			t.Parallel()
 
-			got, err := checkRunners(runnerServices(), parseOverride(t, goRunner))
-
-			require.NoError(t, err)
-			assert.Empty(t, got)
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("ツールランナーが compose に無ければ、問題なしと数えず失敗する", func(t *testing.T) {
-			t.Parallel()
-
-			_, err := checkRunners(map[string]service{"api": {}}, parseOverride(t, goRunner))
-
-			require.ErrorIs(t, err, errNoRunner)
+			assert.Empty(t, checkRunners([]string{"go_runner"}, runnerServices(), parseOverride(t, goRunner)))
 		})
 
-		t.Run("宣言の無いツールランナーを報告する", func(t *testing.T) {
+		t.Run("override に宣言の無いツールランナーを報告する", func(t *testing.T) {
 			t.Parallel()
 
-			got, err := checkRunners(runnerServices(), nil)
+			got := checkRunners([]string{"go_runner"}, runnerServices(), parseOverride(t, "services: {}\n"))
 
-			require.NoError(t, err)
 			assert.Contains(t, got, "go_runner: image は")
 		})
 
-		t.Run("ツールランナーでないサービスを報告する", func(t *testing.T) {
+		t.Run("compose に宣言の無いツールランナーを報告する", func(t *testing.T) {
 			t.Parallel()
 
-			got, err := checkRunners(runnerServices(), parseOverride(t, goRunner+"  api:\n    image: postgres:18\n"))
+			got := checkRunners([]string{"go_runner"}, nil, parseOverride(t, goRunner))
 
-			require.NoError(t, err)
-			assert.Contains(t, got, "api: ")
+			assert.Contains(t, got, "go_runner: build は")
+		})
+
+		t.Run("一覧に無い service の override を報告する", func(t *testing.T) {
+			t.Parallel()
+
+			got := checkRunners([]string{"go_runner"}, runnerServices(), parseOverride(t, goRunner+"  api:\n    image: postgres:18\n"))
+
+			assert.Contains(t, got, "api: override に在りますが")
 			assert.NotContains(t, got, "go_runner: ")
+		})
+
+		t.Run("一覧に無いのに同じ Dockerfile から組む service を報告する", func(t *testing.T) {
+			t.Parallel()
+
+			services := runnerServices()
+			services["extra"] = services["go_runner"]
+
+			got := checkRunners([]string{"go_runner"}, services, parseOverride(t, goRunner))
+
+			assert.Contains(t, got, "extra: "+runnerDockerfile)
 		})
 
 		t.Run("services のほかのキーを報告する", func(t *testing.T) {
 			t.Parallel()
 
-			got, err := checkRunners(runnerServices(), parseOverride(t, goRunner+"volumes: {}\n"))
+			got := checkRunners([]string{"go_runner"}, runnerServices(), parseOverride(t, goRunner+"volumes: {}\n"))
 
-			require.NoError(t, err)
 			assert.Contains(t, got, "volumes: ")
 		})
 	})
 }
 
-func Test_checkRunner(t *testing.T) {
+func Test_checkBuild(t *testing.T) {
 	t.Parallel()
-
-	const image = "localhost/gobp-tools/go_tools:${TOOL_IMAGE_TAG:?make から}"
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
@@ -126,55 +156,151 @@ func Test_checkRunner(t *testing.T) {
 		t.Run("決めた形なら空を返す", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Empty(t, checkRunner("go_tools", map[string]any{"image": image, "pull_policy": "never"}))
+			declared := runnerServices()["go_runner"].Build
+			declared.Others = map[string]yaml.Node{"secrets": {}}
+
+			assert.Empty(t, checkBuild(declared))
+		})
+
+		t.Run("別のディレクトリから組めば報告する", func(t *testing.T) {
+			t.Parallel()
+
+			declared := runnerServices()["go_runner"].Build
+			declared.Context = "./docker"
+
+			assert.Contains(t, checkBuild(declared), "context")
+		})
+
+		t.Run("別の Dockerfile から組めば報告する", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Contains(t, checkBuild(runnerServices()["api"].Build), "dockerfile")
+		})
+
+		t.Run("段を変数で選べば報告する", func(t *testing.T) {
+			t.Parallel()
+
+			declared := runnerServices()["go_runner"].Build
+			declared.Target = "${TARGET:-go_tools}"
+
+			assert.Contains(t, checkBuild(declared), "target")
+		})
+
+		t.Run("ほかの入力を足せば報告する", func(t *testing.T) {
+			t.Parallel()
+
+			declared := runnerServices()["go_runner"].Build
+			declared.Others = map[string]yaml.Node{"additional_contexts": {}}
+
+			assert.Contains(t, checkBuild(declared), "additional_contexts")
 		})
 	})
+}
 
-	t.Run("異常系", func(t *testing.T) {
+func Test_checkRunner(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("決めた形なら空を返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Empty(t, checkRunner("go_tools", declare(t, "image: "+runnerImage+"\npull_policy: never\nbuild: !reset null\n")))
+		})
 
 		t.Run("上流のイメージを名指せば報告する", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Contains(t, checkRunner("go_tools", map[string]any{"image": "golang:1", "pull_policy": "never"}), "image は")
+			assert.Contains(
+				t,
+				checkRunner("go_tools", declare(t, "image: golang:${TOOL_IMAGE_TAG:?make から}"+"\npull_policy: never\nbuild: !reset null\n")),
+				"image は",
+			)
 		})
 
 		t.Run("別の段の名前なら報告する", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Contains(t, checkRunner("node_tools", map[string]any{"image": image, "pull_policy": "never"}), "node_tools")
+			assert.Contains(
+				t,
+				checkRunner("node_tools", declare(t, "image: "+runnerImage+"\npull_policy: never\nbuild: !reset null\n")),
+				"node_tools",
+			)
 		})
 
 		t.Run("タグが無くても起動できる形なら報告する", func(t *testing.T) {
 			t.Parallel()
 
-			loose := "localhost/gobp-tools/go_tools:${TOOL_IMAGE_TAG:-latest}"
-
-			assert.Contains(t, checkRunner("go_tools", map[string]any{"image": loose, "pull_policy": "never"}), "image は")
+			assert.Contains(
+				t,
+				checkRunner(
+					"go_tools",
+					declare(t, "image: localhost/gobp-tools/go_tools:${TOOL_IMAGE_TAG:-latest}"+"\npull_policy: never\nbuild: !reset null\n"),
+				),
+				"image は",
+			)
 		})
 
-		t.Run("registry から取れる設定なら報告する", func(t *testing.T) {
+		t.Run("タグの後ろに別の式が続けば報告する", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Contains(t, checkRunner("go_tools", map[string]any{"image": image}), "pull_policy")
+			assert.Contains(
+				t,
+				checkRunner("go_tools", declare(t, "image: "+runnerImage+"${EXTRA:-x}"+"\npull_policy: never\nbuild: !reset null\n")),
+				"image は",
+			)
+		})
+
+		t.Run("タグの式が閉じていなければ報告する", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Contains(
+				t,
+				checkRunner(
+					"go_tools",
+					declare(t, "image: localhost/gobp-tools/go_tools:${TOOL_IMAGE_TAG:?make から"+"\npull_policy: never\nbuild: !reset null\n"),
+				),
+				"image は",
+			)
+		})
+
+		t.Run("pull_policy が無ければ報告する", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Contains(t, checkRunner("go_tools", declare(t, "image: "+runnerImage+"\nbuild: !reset null\n")), "pull_policy は")
+		})
+
+		t.Run("無いときに registry から取る設定なら報告する", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Contains(
+				t,
+				checkRunner("go_tools", declare(t, "image: "+runnerImage+"\npull_policy: missing\nbuild: !reset null\n")),
+				"pull_policy は",
+			)
+		})
+
+		t.Run("build を外していなければ報告する", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Contains(t, checkRunner("go_tools", declare(t, "image: "+runnerImage+"\npull_policy: never\n")), "build は")
+		})
+
+		t.Run("build を外さずに値だけを空にすれば報告する", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Contains(t, checkRunner("go_tools", declare(t, "image: "+runnerImage+"\npull_policy: never\nbuild: null\n")), "build は")
 		})
 
 		t.Run("ほかの指定が在れば報告する", func(t *testing.T) {
 			t.Parallel()
 
-			declared := map[string]any{"image": image, "pull_policy": "never", "user": "root"}
-
-			assert.Contains(t, checkRunner("go_tools", declared), "ほかは書けません")
+			assert.Contains(
+				t,
+				checkRunner("go_tools", declare(t, "image: "+runnerImage+"\npull_policy: never\nbuild: !reset null\n"+"user: root\n")),
+				"ほかは書けません",
+			)
 		})
 	})
-}
-
-// parseOverride は、override の本文を読み出します。
-func parseOverride(t *testing.T, body string) map[string]any {
-	t.Helper()
-
-	var override map[string]any
-	require.NoError(t, yaml.Unmarshal([]byte(body), &override))
-
-	return override
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,18 +13,20 @@ import (
 
 const override = "services:\n  go_runner:\n    image: localhost/gobp-tools/go_tools:${TOOL_IMAGE_TAG:?make から}\n" +
 	"  node_runner:\n    image: localhost/gobp-tools/node_tools:${TOOL_IMAGE_TAG:?make から}\n" +
-	"  other:\n    image: golang:1\n"
+	"  other:\n    image: golang:${TOOL_IMAGE_TAG:?make から}\n" +
+	"  joined:\n    image: localhost/gobp-tools/go_tools:${TOOL_IMAGE_TAG:?make から}${EXTRA:-x}\n"
 
 // newTree は、イメージの入力がそろった作業ツリーを作ります。
 func newTree(t *testing.T) string {
 	t.Helper()
 
 	root := t.TempDir()
-	write(t, root, dockerfilePath, "FROM a AS go_tools\nCOPY mise.toml ./\n")
+	write(t, root, dockerfilePath, "FROM a AS go_tools\nCOPY mise.toml mise.tool.toml ./\n")
 	write(t, root, composePath, "services: {}\n")
 	write(t, root, overridePath, override)
 	write(t, root, ignorePath, "docs/\n")
 	write(t, root, "mise.toml", "go = 1\n")
+	write(t, root, "mise.tool.toml", "sqlc = 1\n")
 
 	return root
 }
@@ -45,6 +48,28 @@ func key(t *testing.T, root, platform string) string {
 	return got
 }
 
+// requireOtherKey は、name の中身の変更だけで別のタグになることを確かめます。
+func requireOtherKey(t *testing.T, name string) {
+	t.Helper()
+
+	root := newTree(t)
+	before := key(t, root, "")
+	content, err := fs.ReadFile(os.DirFS(root), name)
+	require.NoError(t, err)
+	write(t, root, name, string(content)+"# x\n")
+
+	assert.NotEqual(t, before, key(t, root, ""))
+}
+
+func chmod(t *testing.T, root, name string, mode fs.FileMode) {
+	t.Helper()
+
+	dir, err := os.OpenRoot(root)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, dir.Close()) })
+	require.NoError(t, dir.Chmod(name, mode))
+}
+
 func Test_imageKey(t *testing.T) {
 	t.Parallel()
 
@@ -60,29 +85,59 @@ func Test_imageKey(t *testing.T) {
 			assert.Equal(t, key(t, first, ""), key(t, second, ""))
 		})
 
-		t.Run("どの入力の中身が変わっても、別のタグになる", func(t *testing.T) {
+		t.Run("Dockerfile が変われば、別のタグになる", func(t *testing.T) {
 			t.Parallel()
 
-			seen := map[string]string{key(t, newTree(t), ""): "変更なし"}
-
-			for _, name := range []string{composePath, overridePath, ignorePath, "mise.toml", dockerfilePath} {
-				root := newTree(t)
-				before, err := os.ReadFile(filepath.Join(root, name)) //nolint:gosec // テスト内で組み立てたパス
-				require.NoError(t, err)
-				write(t, root, name, string(before)+"# x\n")
-
-				got := key(t, root, "")
-				assert.NotContains(t, seen, got, name)
-				seen[got] = name
-			}
+			requireOtherKey(t, dockerfilePath)
 		})
 
-		t.Run("実行できるかが変われば、別のタグになる", func(t *testing.T) {
+		t.Run("docker-compose.yaml が変われば、別のタグになる", func(t *testing.T) {
+			t.Parallel()
+
+			requireOtherKey(t, composePath)
+		})
+
+		t.Run("override が変われば、別のタグになる", func(t *testing.T) {
+			t.Parallel()
+
+			requireOtherKey(t, overridePath)
+		})
+
+		t.Run(".dockerignore が変われば、別のタグになる", func(t *testing.T) {
+			t.Parallel()
+
+			requireOtherKey(t, ignorePath)
+		})
+
+		t.Run("最初の COPY の元 が変われば、別のタグになる", func(t *testing.T) {
+			t.Parallel()
+
+			requireOtherKey(t, "mise.toml")
+		})
+
+		t.Run("2 つ目の COPY の元 が変われば、別のタグになる", func(t *testing.T) {
+			t.Parallel()
+
+			requireOtherKey(t, "mise.tool.toml")
+		})
+
+		t.Run("2 つの入力の中身が入れ替われば、別のタグになる", func(t *testing.T) {
 			t.Parallel()
 
 			root := newTree(t)
 			before := key(t, root, "")
-			require.NoError(t, os.Chmod(filepath.Join(root, "mise.toml"), 0o700)) //nolint:gosec // 実行ビットを試す
+			write(t, root, "mise.toml", "sqlc = 1\n")
+			write(t, root, "mise.tool.toml", "go = 1\n")
+
+			assert.NotEqual(t, before, key(t, root, ""))
+		})
+
+		t.Run("COPY が写す権限が変われば、別のタグになる", func(t *testing.T) {
+			t.Parallel()
+
+			root := newTree(t)
+			before := key(t, root, "")
+			chmod(t, root, "mise.toml", 0o640)
 
 			assert.NotEqual(t, before, key(t, root, ""))
 		})
@@ -116,7 +171,18 @@ func Test_imageKey(t *testing.T) {
 			_, err := imageKey(root, "")
 
 			require.ErrorIs(t, err, os.ErrNotExist)
-			assert.ErrorContains(t, err, "absent.txt")
+			require.ErrorContains(t, err, "absent.txt")
+		})
+
+		t.Run("Dockerfile 専用の ignore が在れば失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			root := newTree(t)
+			write(t, root, ownIgnorePath, "mise.toml\n")
+
+			_, err := imageKey(root, "")
+
+			require.ErrorIs(t, err, errOwnIgnore)
 		})
 
 		t.Run("Dockerfile を読み取れなければ失敗する", func(t *testing.T) {
@@ -138,14 +204,14 @@ func Test_readInput(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("中身と、実行できるかを返す", func(t *testing.T) {
+		t.Run("中身と権限を返す", func(t *testing.T) {
 			t.Parallel()
 
-			content, executable, err := readInput(newTree(t), "mise.toml")
+			content, mode, err := readInput(newTree(t), "mise.toml")
 
 			require.NoError(t, err)
 			assert.Equal(t, "go = 1\n", string(content))
-			assert.False(t, executable)
+			assert.Equal(t, fs.FileMode(0o600), mode)
 		})
 	})
 
@@ -171,6 +237,18 @@ func Test_readInput(t *testing.T) {
 			require.ErrorIs(t, err, errNotRegular)
 		})
 
+		t.Run("途中のディレクトリがリンクなら失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			root := newTree(t)
+			write(t, root, "real/a.txt", "a\n")
+			require.NoError(t, os.Symlink("real", filepath.Join(root, "link")))
+
+			_, _, err := readInput(root, "link/a.txt")
+
+			require.ErrorIs(t, err, errNotRegular)
+		})
+
 		t.Run("読めないファイルは失敗する", func(t *testing.T) {
 			t.Parallel()
 
@@ -179,7 +257,7 @@ func Test_readInput(t *testing.T) {
 			}
 
 			root := newTree(t)
-			require.NoError(t, os.Chmod(filepath.Join(root, "mise.toml"), 0))
+			chmod(t, root, "mise.toml", 0)
 
 			_, _, err := readInput(root, "mise.toml")
 
@@ -198,8 +276,8 @@ func Test_writeField(t *testing.T) {
 			t.Parallel()
 
 			var first, second strings.Builder
-			writeField(&first, "a", []byte("b 1 c"))
-			writeField(&second, "a 5 b", []byte("c"))
+			writeField(&first, "a", []byte("bc"))
+			writeField(&second, "ab", []byte("c"))
 
 			assert.NotEqual(t, first.String(), second.String())
 		})

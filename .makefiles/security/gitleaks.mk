@@ -15,9 +15,8 @@ secret-scan:
 # push の一覧として読む。
 secret-scan-push: REMOTE ?= origin
 secret-scan-push:
-	@$(call tool_image,go_tool_runner); \
-	go run ./scripts/workflow/push-additions -remote '$(REMOTE)' -- \
-		$(TOOL_COMPOSE) run --rm -T go_tool_runner make secret-scan-push-ci
+	@go run ./scripts/workflow/push-additions -remote '$(REMOTE)' -- \
+		sh -c '$(call tool_run,go_tool_runner,-T) make secret-scan-push-ci'
 
 # -----CI内で実行するコマンド群-----
 # --redact: 検出値をログ/PRコメントに出さない（漏洩二次被害の防止）

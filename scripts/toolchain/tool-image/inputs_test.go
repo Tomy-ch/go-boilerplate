@@ -76,6 +76,18 @@ func Test_copiedFiles(t *testing.T) {
 			requireUnsupported(t, "FROM a\nCOPY a.txt ./\nCOPY *.txt ./\n")
 		})
 
+		t.Run("後で宣言される段からの COPY は失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			requireUnsupported(t, "FROM a\nCOPY a.txt ./\nCOPY --from=later /b /b\nFROM c AS later\n")
+		})
+
+		t.Run("知らない命令は失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			requireUnsupported(t, "FROM a\nCOPY a.txt ./\nCO b.txt ./\n")
+		})
+
 		t.Run("命令に分けられなければ失敗する", func(t *testing.T) {
 			t.Parallel()
 
@@ -111,6 +123,22 @@ func Test_parse(t *testing.T) {
 			t.Parallel()
 
 			_, err := parse("# escape=`\nFROM a\n")
+
+			require.ErrorIs(t, err, errUnsupported)
+		})
+
+		t.Run("大文字の構文の指定も失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := parse("#SYNTAX = docker/dockerfile:1\nFROM a\n")
+
+			require.ErrorIs(t, err, errUnsupported)
+		})
+
+		t.Run("語の途中で行を継げば失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := parse("FROM a\nCO\\\nPY a.txt ./\n")
 
 			require.ErrorIs(t, err, errUnsupported)
 		})
@@ -216,6 +244,13 @@ func Test_copySources(t *testing.T) {
 			requireBadCopy(t, "a/../../b", "./")
 		})
 
+		t.Run("別の書き方になるパスは失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			requireBadCopy(t, "a//b", "./")
+			requireBadCopy(t, "a/./b", "./")
+		})
+
 		t.Run("末尾に区切りが付くディレクトリは失敗する", func(t *testing.T) {
 			t.Parallel()
 
@@ -260,7 +295,8 @@ func Test_readsNoContext(t *testing.T) {
 			t.Parallel()
 
 			assert.True(t, readsNoContext([]string{"apk", "add"}))
-			assert.True(t, readsNoContext([]string{"--mount=type=secret,id=a", "b"}))
+			assert.True(t, readsNoContext([]string{"--mount=type=secret", "b"}))
+			assert.True(t, readsNoContext([]string{"--mount=type=secret,id=a,required=true", "b"}))
 		})
 
 		t.Run("ほかの mount は、読むとする", func(t *testing.T) {
@@ -268,6 +304,8 @@ func Test_readsNoContext(t *testing.T) {
 
 			assert.False(t, readsNoContext([]string{"--mount=type=cache,target=/a", "b"}))
 			assert.False(t, readsNoContext([]string{"--mount=target=/a", "b"}))
+			assert.False(t, readsNoContext([]string{"--mount=type=secret,type=bind,target=/a", "b"}))
+			assert.False(t, readsNoContext([]string{"--mount", "type=bind,target=/a", "b"}))
 		})
 
 		t.Run("heredoc は、行に分けて読めないので、読むとする", func(t *testing.T) {
@@ -290,7 +328,7 @@ func Test_unsupported(t *testing.T) {
 			err := unsupported(instruction{name: "ADD", args: []string{"a", "b"}})
 
 			require.ErrorIs(t, err, errUnsupported)
-			assert.ErrorContains(t, err, "ADD a b")
+			require.ErrorContains(t, err, "ADD a b")
 		})
 	})
 }

@@ -18,10 +18,10 @@ const composeWithHealthcheck = "services:\n  api_server:\n    healthcheck:\n    
 const composeWithoutHealthcheck = "services:\n  api_server:\n    image: x\n" + runnerService
 
 // runnerService は、ツールランナーの宣言です。
-const runnerService = "  go_runner:\n    build:\n      dockerfile: docker/tools/Dockerfile\n      target: go_tools\n"
+const runnerService = "  go_runner:\n    build:\n      context: .\n      dockerfile: docker/tools/Dockerfile\n      target: go_tools\n"
 
-// appServicesMk は、api_server だけを起動対象に挙げる compose.mk の本文です。
-const appServicesMk = "APP_SERVICES ?= api_server\n"
+// appServicesMk は、起動対象とツールランナーを 1 つずつ挙げる compose.mk の本文です。
+const appServicesMk = "APP_SERVICES ?= api_server\nTOOL_RUNNERS = go_runner\n"
 
 func Test_run(t *testing.T) {
 	t.Parallel()
@@ -79,7 +79,7 @@ func Test_run(t *testing.T) {
 			require.ErrorIs(t, err, errViolation)
 		})
 
-		t.Run("ツールランナーが compose に無ければ違反ゼロと報告せず失敗する", func(t *testing.T) {
+		t.Run("ツールランナーが compose に無ければ違反として返す", func(t *testing.T) {
 			t.Parallel()
 
 			err := run([]string{
@@ -88,7 +88,7 @@ func Test_run(t *testing.T) {
 				"-runners", writeFile(t, "compose.yaml", goRunner),
 			}, io.Discard)
 
-			require.ErrorIs(t, err, errNoRunner)
+			require.ErrorIs(t, err, errViolation)
 		})
 
 		t.Run("override が読めなければ違反ゼロと報告せず失敗する", func(t *testing.T) {
@@ -112,8 +112,7 @@ func Test_run(t *testing.T) {
 				"-runners", writeFile(t, "compose.yaml", goRunner),
 			}, io.Discard)
 
-			require.Error(t, err)
-			assert.NotErrorIs(t, err, errViolation)
+			require.ErrorIs(t, err, os.ErrNotExist)
 		})
 
 		t.Run("起動対象の宣言が読めなければ違反ゼロと報告せず失敗する", func(t *testing.T) {
@@ -125,7 +124,21 @@ func Test_run(t *testing.T) {
 				"-runners", writeFile(t, "compose.yaml", goRunner),
 			}, io.Discard)
 
-			require.ErrorIs(t, err, errNoAppServices)
+			require.ErrorIs(t, err, errNoNames)
+			require.ErrorContains(t, err, appServicesKey)
+		})
+
+		t.Run("ツールランナーの宣言が読めなければ違反ゼロと報告せず失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			err := run([]string{
+				"-compose", writeFile(t, "docker-compose.yaml", composeWithHealthcheck),
+				"-makefile", writeFile(t, "compose.mk", "APP_SERVICES ?= api_server\n"),
+				"-runners", writeFile(t, "compose.yaml", goRunner),
+			}, io.Discard)
+
+			require.ErrorIs(t, err, errNoNames)
+			require.ErrorContains(t, err, toolRunnersKey)
 		})
 
 		t.Run("未知のフラグはエラーにする", func(t *testing.T) {

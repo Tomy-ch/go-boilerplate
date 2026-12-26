@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -15,90 +16,107 @@ import (
 const (
 	runnerDockerfile = "docker/tools/Dockerfile"
 	runnerRepository = "localhost/gobp-tools/"
-	runnerTag        = ":${TOOL_IMAGE_TAG:?"
 )
 
-// errNoRunner は、ツールランナーの Dockerfile から組むサービスが compose に無いことを表す。
-var errNoRunner = xerrors.New("no service is built from " + runnerDockerfile)
+var (
+	runnerTag   = regexp.MustCompile(`^:\$\{TOOL_IMAGE_TAG:\?[^${}]+\}$`)
+	fixedTarget = regexp.MustCompile(`^\w+$`)
+)
 
-// loadOverride は、override の全体を、キーを取捨せずに読み出します。
-func loadOverride(path string) (map[string]any, error) {
+// runnersOverride は、ツールランナーの override です。Others は、services のほかのキーです。
+type runnersOverride struct {
+	Services map[string]map[string]yaml.Node `yaml:"services"`
+	Others   map[string]yaml.Node            `yaml:",inline"`
+}
+
+func loadOverride(path string) (runnersOverride, error) {
 	raw, err := os.ReadFile(path) //nolint:gosec // path は -runners フラグ。既定はリポジトリ内のリテラル
 	if err != nil {
-		return nil, xerrors.Wrap(err, "failed to read "+path)
+		return runnersOverride{}, xerrors.Wrap(err, "failed to read "+path)
 	}
 
-	var override map[string]any
-	if err := yaml.Unmarshal(raw, &override); err != nil {
-		return nil, xerrors.Wrap(err, "failed to parse "+path)
+	var override runnersOverride
+	if err := decodeDocument(raw, &override); err != nil {
+		return runnersOverride{}, xerrors.Wrap(err, "failed to parse "+path)
 	}
 
 	return override, nil
 }
 
-// checkRunners は、override がツールランナーのイメージの名前だけを決めているかを検査し、違反の報告文を返します
-// （違反が無ければ空文字）。
+// checkRunners は、ツールランナーの宣言を検査し、違反の報告文を返します（違反が無ければ空文字）。
 //
 // pin-images は override を走査しないので、上流のイメージや余分な指定が入ることをここで止めます。
-func checkRunners(services map[string]service, override map[string]any) (string, error) {
-	targets := map[string]string{}
-
-	for name, svc := range services {
-		if svc.Build.Dockerfile == runnerDockerfile {
-			targets[name] = svc.Build.Target
-		}
-	}
-
-	if len(targets) == 0 {
-		return "", errNoRunner
-	}
-
+func checkRunners(names []string, services map[string]service, override runnersOverride) string {
 	var problems []string
 
-	for _, key := range slices.Sorted(maps.Keys(override)) {
-		if key != "services" {
-			problems = append(problems, key+": services のほかは書けません")
+	for _, key := range slices.Sorted(maps.Keys(override.Others)) {
+		problems = append(problems, key+": services のほかは書けません")
+	}
+
+	for _, name := range slices.Sorted(maps.Keys(override.Services)) {
+		if !slices.Contains(names, name) {
+			problems = append(problems, name+": override に在りますが、"+toolRunnersKey+" に在りません")
 		}
 	}
 
-	declared, _ := override["services"].(map[string]any)
-
-	for _, name := range slices.Sorted(maps.Keys(declared)) {
-		if _, ok := targets[name]; !ok {
-			problems = append(problems, name+": "+runnerDockerfile+" から組むサービスではありません")
+	for _, name := range slices.Sorted(maps.Keys(services)) {
+		if services[name].Build.Dockerfile == runnerDockerfile && !slices.Contains(names, name) {
+			problems = append(problems, name+": "+runnerDockerfile+" から組みますが、"+toolRunnersKey+" に在りません")
 		}
 	}
 
-	for _, name := range slices.Sorted(maps.Keys(targets)) {
-		if problem := checkRunner(targets[name], declared[name]); problem != "" {
+	for _, name := range names {
+		if problem := checkBuild(services[name].Build); problem != "" {
+			problems = append(problems, name+": "+problem)
+		}
+
+		if problem := checkRunner(services[name].Build.Target, override.Services[name]); problem != "" {
 			problems = append(problems, name+": "+problem)
 		}
 	}
 
 	if len(problems) == 0 {
-		return "", nil
+		return ""
 	}
 
-	return "ツールランナーの override が規則に合いません:\n  " + strings.Join(problems, "\n  "), nil
+	return "ツールランナーの宣言が規則に合いません:\n  " + strings.Join(problems, "\n  ")
 }
 
-// checkRunner は、1 つのツールランナーの宣言の問題を返します（問題が無ければ空文字）。
-func checkRunner(target string, declared any) string {
-	const keys = 2
-
-	runner, _ := declared.(map[string]any)
-	image, _ := runner["image"].(string)
-
-	if !strings.HasPrefix(image, runnerRepository+target+runnerTag) || !strings.HasSuffix(image, "}") {
-		return fmt.Sprintf("image は %s%s%s<案内>} の形で書いてください", runnerRepository, target, runnerTag)
+// checkBuild は、イメージの名前を決める道具が読む入力と、実際の組み立ての入力がずれる宣言の問題を返します
+// （問題が無ければ空文字）。
+func checkBuild(declared build) string {
+	if declared.Context != "." || declared.Dockerfile != runnerDockerfile || !fixedTarget.MatchString(declared.Target) {
+		return "build は context: . と dockerfile: " + runnerDockerfile + " と固定の target で書いてください"
 	}
 
-	if runner["pull_policy"] != "never" {
+	for _, key := range slices.Sorted(maps.Keys(declared.Others)) {
+		if key != "secrets" {
+			return "build に " + key + " は書けません"
+		}
+	}
+
+	return ""
+}
+
+// checkRunner は、override の 1 つのツールランナーの問題を返します（問題が無ければ空文字）。
+func checkRunner(target string, declared map[string]yaml.Node) string {
+	const keys = 3
+
+	tag, ok := strings.CutPrefix(declared["image"].Value, runnerRepository+target)
+	if !ok || !runnerTag.MatchString(tag) {
+		return fmt.Sprintf("image は %s%s:${TOOL_IMAGE_TAG:?<案内>} の形で書いてください", runnerRepository, target)
+	}
+
+	if declared["pull_policy"].Value != "never" {
 		return "pull_policy は never にしてください"
 	}
 
-	if len(runner) != keys {
-		return "image と pull_policy のほかは書けません"
+	if declared["build"].Tag != "!reset" {
+		return "build は !reset null にしてください（在ると、無いイメージを run が黙って組みます）"
+	}
+
+	if len(declared) != keys {
+		return "image と pull_policy と build のほかは書けません"
 	}
 
 	return ""
