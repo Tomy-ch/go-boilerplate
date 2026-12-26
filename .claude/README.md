@@ -68,7 +68,7 @@ Three properties differ from the plugins above and are worth knowing before runn
 - **`skill-lint` does not check it.** The repository's skill conventions — frontmatter, the
   `SKILL.ja.md` pair, references that resolve — assume a skill this repository writes. This one is
   written upstream and refers to artifacts that only exist after a run, so it is declared in
-  `EXTERNAL_SKILLS` (`scripts/skill-lint/checks.ts`) and skipped. Holding it to rules nobody here
+  `externalSkills` (`scripts/lint/skill-lint/allowlist.go`) and skipped. Holding it to rules nobody here
   can satisfy would only teach readers to ignore the gate.
 - **`graphify uninstall` does not reach it.** The uninstaller looks in the home directory; remove
   the two directories above by hand. `--purge` additionally deletes the Graphify output directory.

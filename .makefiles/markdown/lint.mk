@@ -4,7 +4,7 @@
 .PHONY: md-fix ## MarkdownのLint自動修正を実行
 .PHONY: md-mermaid-lint ## Mermaid 図の構文Lintのみを実行
 .PHONY: md-skill-lint ## スキル/エージェント定義(.claude/** と .codex/** の対応)の意味検査のみを実行
-.PHONY: md-doc-ref-lint ## ADR 参照と対訳ペアの実在性を検査
+.PHONY: md-doc-ref-lint ## ADR 参照と、文書の対応を検査
 .PHONY: md-doc-ref-fix ## ADR 参照へ canonical slug を補う
 .PHONY: md-premise-lint ## テンプレート作成後も残る文書に失効予定の前提が書かれていないかのみを検査 # boilerplate-only:line
 # -----CI内で実行するコマンド群-----
@@ -14,12 +14,13 @@
 .PHONY: md-fix-ci ## MarkdownのLint自動修正を実行(CI用)
 .PHONY: md-markdownlint-ci ## markdownlint-cli2 で Markdown 体裁を Lint(CI用)
 .PHONY: md-mermaid-lint-ci ## Mermaid 図の構文Lintを実行(CI用)
-.PHONY: md-skill-lint-ci ## スキル/エージェント定義(.claude/** と .codex/** の対応)の意味検査を実行(CI用)
 
 # -----Dockerコンテナ内で実行するコマンド群-----
 md-lint:
-	@docker compose run --rm node_tool_runner make md-format-lint-ci md-skill-lint-ci
-	@$(MAKE) md-doc-ref-lint md-premise-lint # boilerplate-only:line
+	@docker compose run --rm node_tool_runner make md-format-lint-ci
+	@$(MAKE) md-skill-lint
+	@$(MAKE) md-doc-ref-lint
+	@$(MAKE) md-premise-lint # boilerplate-only:line
 
 md-fix:
 	@docker compose run --rm node_tool_runner make md-fix-ci
@@ -27,10 +28,12 @@ md-fix:
 md-mermaid-lint:
 	@docker compose run --rm node_tool_runner make md-mermaid-lint-ci
 
-md-skill-lint:
-	@docker compose run --rm node_tool_runner make md-skill-lint-ci
-
 # -----ホストで実行するコマンド群-----
+# スキル / エージェント定義の構造、参照する make ターゲット・パスの実在性、
+# および .claude/** と .codex/** の存在対応を検証する。
+md-skill-lint:
+	@go run ./scripts/lint/skill-lint
+
 md-doc-ref-lint:
 	@go run ./scripts/lint/doc-ref-lint
 
@@ -50,9 +53,9 @@ md-premise-lint:
 MD_GLOBS := "**/*.md"
 
 # boilerplate-only:replace-begin
-md-reference-lint-ci: md-skill-lint-ci md-doc-ref-lint md-premise-lint
+md-reference-lint-ci: md-skill-lint md-doc-ref-lint md-premise-lint
 # boilerplate-only:replace-with
-# = md-reference-lint-ci: md-skill-lint-ci
+# = md-reference-lint-ci: md-skill-lint md-doc-ref-lint
 # boilerplate-only:replace-end
 
 md-lint-ci: md-format-lint-ci md-reference-lint-ci
@@ -65,11 +68,6 @@ md-markdownlint-ci:
 # Markdown 内の ```mermaid フェンスを実 mermaid パーサで構文検証する（markdownlint は図の中身を見ない）。
 md-mermaid-lint-ci:
 	$(TSX) scripts/lint/mermaid-lint
-
-# スキル / エージェント定義が参照する make ターゲット・パスの実在性、対訳ペアの構造同期、
-# および .claude/** と .codex/** の存在対応を検証する。
-md-skill-lint-ci:
-	$(TSX) scripts/skill-lint
 
 md-fix-ci:
 	markdownlint-cli2 --fix $(MD_GLOBS)

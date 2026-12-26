@@ -29,7 +29,7 @@ func writeTree(t *testing.T, files map[string]string) string {
 func soundTree() map[string]string {
 	return map[string]string{
 		"docs/adr/" + knownNumber + "-" + knownSlug + ".md": "# " + knownADR + ": 題\n",
-		"docs/spec/a.md":   "",
+		"docs/spec/doc.md": "",
 		"docs/rules.md":    knownADR + " (" + knownSlug + ")\n",
 		"docs/rules.ja.md": "", // doc-pair:line
 		docRoutesFile:      "x/* = docs/rules.md\n",
@@ -296,8 +296,8 @@ func Test_inspect(t *testing.T) {
 		t.Run("訳の指摘も集める", func(t *testing.T) {
 			t.Parallel()
 
-			root := writeTree(t, map[string]string{"docs/a.md": "", "docs/spec/a.md": ""})
-			findings, err := inspect(root, []string{"docs/a.md", "docs/spec/a.md"}, false, io.Discard)
+			root := writeTree(t, map[string]string{"docs/a.md": "", "docs/spec/doc.md": ""})
+			findings, err := inspect(root, []string{"docs/a.md", "docs/spec/doc.md"}, false, io.Discard)
 			require.NoError(t, err)
 			assert.Equal(t, []finding{{"docs/a.md", "missing docs/a.ja.md"}}, findings)
 		})
