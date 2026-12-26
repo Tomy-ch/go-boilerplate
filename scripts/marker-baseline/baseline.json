@@ -195,6 +195,8 @@
   "openapi/paths/README.md": 9,
   "README.ja.md": 8,
   "README.md": 8,
+  "scripts/app/README.ja.md": 1,
+  "scripts/app/README.md": 1,
   "scripts/doc-ref-lint/index.ts": 7,
   "scripts/doc-ref-lint/rules.test.ts": 6,
   "scripts/doc-ref-lint/rules.ts": 4,
