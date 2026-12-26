@@ -141,10 +141,10 @@ can enumerate them. The tag has no reader once setup is done.
 | [0083](0083-containerized-pinned-toolchain.md) | Use a containerized toolchain pinned by mise for reproducibility | accepted |
 | [0084](0084-mise-ssot-drift-gate.md) | Pin tool versions by mise environment and detect downstream runtime drift in CI | accepted |
 | [0085](0085-make-single-entrypoint.md) | Make is the single tool entrypoint with .mk registration and self-documenting help | accepted |
-| [0086](0086-scripts-in-node-go.md) | Operational scripts live in scripts/ as TypeScript or Go; shell scripting is not used | accepted |
+| [0086](0086-scripts-in-go.md) | Operational scripts live in scripts/, grouped by purpose and written in Go | accepted |
 | [0087](0087-docker-compose-dev-environment.md) | Local dev environment is provided via Docker Compose with profile-separated services | accepted |
 | [0088](0088-layered-golangci-config.md) | Layered golangci configs, split by who runs them and how often | accepted |
-| [0089](0089-local-hooks-mirror-ci.md) | Local git hooks duplicate the CI contract (local == CI, glob-scoped, bypass-then-verify-once) | accepted |
+| [0089](0089-local-hooks-irreversible-only.md) | Local git hooks hold only what a push makes irreversible | accepted |
 | [0090](0090-coverage-hard-gate.md) | Total coverage 90% is a CI hard gate, with an exception-governance path | accepted |
 | [0091](0091-ci-real-graph-boot-check.md) | CI boots the real fx graph against real Postgres (startup verification) | accepted |
 | [0092](0092-generated-artifact-drift-gate.md) | Generated-artifact drift gate + release-branch-centralized auto-generation bot | accepted |

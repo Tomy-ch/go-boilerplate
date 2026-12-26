@@ -823,7 +823,7 @@ func (s *ssot) checkPolicy(key, policy string) error {
 }
 
 // orphanJobs は SSOT にあるがどの workflow にも現れないジョブキーを返す。
-// これをエラーにするのは fail-closed の一環（scripts/README.md の egress 行）。
+// これをエラーにするのは fail-closed の一環（scripts/workflow/README.md の egress 行）。
 // sudo の宣言はジョブのセクションの中にあるので、ジョブと一緒に孤児として捕まる。
 func orphanJobs(s *ssot, used map[string]bool) []string {
 	var orphans []string

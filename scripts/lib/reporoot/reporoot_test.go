@@ -48,12 +48,24 @@ func TestFrom(t *testing.T) {
 			assert.Equal(t, inner, got)
 		})
 
-		t.Run("go.modという名前のディレクトリは根の印とみなさない", func(t *testing.T) {
+		t.Run(".gitがディレクトリの根も見つける", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			newDir(t, root, ".git")
+
+			got, err := From(newDir(t, root, "a"))
+
+			require.NoError(t, err)
+			assert.Equal(t, root, got)
+		})
+
+		t.Run("別のgo.modを持つディレクトリの中からでも、checkoutの根を返す", func(t *testing.T) {
 			t.Parallel()
 
 			root := newRoot(t, t.TempDir())
 			dir := newDir(t, root, "a")
-			newDir(t, dir, "go.mod")
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "go.mod"), nil, 0o600))
 
 			got, err := From(dir)
 

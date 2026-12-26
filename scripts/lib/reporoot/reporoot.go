@@ -9,20 +9,20 @@ import (
 	"go-boilerplate/pkg/xerrors"
 )
 
-// marker は、根にだけ置かれるファイルです。
-const marker = "go.mod"
+// marker は、checkout の根にだけあるものです。linked worktree ではファイル、それ以外ではディレクトリです。
+const marker = ".git"
 
 var errNotFound = xerrors.New("リポジトリの根が見つかりません")
 
-// From は、絶対パスの dir から親へたどり、go.mod のある最も近いディレクトリを返します。見つからなければ失敗します。
+// From は、絶対パスの dir から親へたどり、git の checkout の最も近い根を返します。見つからなければ失敗します。
 func From(dir string) (string, error) {
 	for root := dir; ; root = filepath.Dir(root) {
-		info, err := os.Stat(filepath.Join(root, marker))
-		if err == nil && info.Mode().IsRegular() {
+		_, err := os.Lstat(filepath.Join(root, marker))
+		if err == nil {
 			return root, nil
 		}
 
-		if err != nil && !xerrors.Is(err, fs.ErrNotExist) {
+		if !xerrors.Is(err, fs.ErrNotExist) {
 			return "", xerrors.Wrap(err, "リポジトリの根を探せません")
 		}
 

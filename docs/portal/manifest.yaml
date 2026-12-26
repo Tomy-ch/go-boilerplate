@@ -424,10 +424,50 @@ scripts:
   # English
   - src: scripts/README.md
     dst: docs/portal/guides/scripts.md
+  - src: scripts/agent/README.md
+    dst: docs/portal/guides/scripts-agent.md
+  - src: scripts/app/README.md
+    dst: docs/portal/guides/scripts-app.md
+  - src: scripts/codegen/README.md
+    dst: docs/portal/guides/scripts-codegen.md
+  - src: scripts/docs/README.md
+    dst: docs/portal/guides/scripts-docs.md
+  - src: scripts/lint/README.md
+    dst: docs/portal/guides/scripts-lint.md
+  - src: scripts/release/README.md
+    dst: docs/portal/guides/scripts-release.md
+  - src: scripts/repo/README.md
+    dst: docs/portal/guides/scripts-repo.md
+  - src: scripts/setup/README.md
+    dst: docs/portal/guides/scripts-setup.md
+  - src: scripts/toolchain/README.md
+    dst: docs/portal/guides/scripts-toolchain.md
+  - src: scripts/workflow/README.md
+    dst: docs/portal/guides/scripts-workflow.md
 # doc-pair:begin
   # Japanese
   - src: scripts/README.ja.md
     dst: docs/portal/guides/ja/scripts.ja.md
+  - src: scripts/agent/README.ja.md
+    dst: docs/portal/guides/ja/scripts-agent.ja.md
+  - src: scripts/app/README.ja.md
+    dst: docs/portal/guides/ja/scripts-app.ja.md
+  - src: scripts/codegen/README.ja.md
+    dst: docs/portal/guides/ja/scripts-codegen.ja.md
+  - src: scripts/docs/README.ja.md
+    dst: docs/portal/guides/ja/scripts-docs.ja.md
+  - src: scripts/lint/README.ja.md
+    dst: docs/portal/guides/ja/scripts-lint.ja.md
+  - src: scripts/release/README.ja.md
+    dst: docs/portal/guides/ja/scripts-release.ja.md
+  - src: scripts/repo/README.ja.md
+    dst: docs/portal/guides/ja/scripts-repo.ja.md
+  - src: scripts/setup/README.ja.md
+    dst: docs/portal/guides/ja/scripts-setup.ja.md
+  - src: scripts/toolchain/README.ja.md
+    dst: docs/portal/guides/ja/scripts-toolchain.ja.md
+  - src: scripts/workflow/README.ja.md
+    dst: docs/portal/guides/ja/scripts-workflow.ja.md
 # doc-pair:end
 
 agent-config:

@@ -2,7 +2,7 @@
 
 # Scaffold Endpoint
 
-feature を「今いる地点」— ラフなアイデアでも、書き上げた spec でも — から、レビュー済みで稼働するオニオンアーキ endpoint まで運ぶトップレベルオーケストレータ。**feature-dev 由来の上流設計フェーズ**（明確化 → 探索 → 設計 → 入力ドラフト作成）を、無改変の**決定論的な spec 駆動コア**（検証 → 各層 scaffold → テスト → curl）に接ぎ木し、最後に**このリポジトリ自身のレビュースキルで構成した品質レビュー**で締める。
+feature を「今いる地点」— ラフなアイデアでも、書き上げた spec でも — から、レビュー済みで稼働するオニオンアーキ endpoint まで運ぶトップレベルオーケストレータ。**feature-dev 由来の上流設計フェーズ**（明確化 → 探索 → 設計 → 入力ドラフト作成）を、無改変の**決定論的な spec 駆動コア**（検証 → 各層 scaffold → curl）に接ぎ木し、最後に**このリポジトリ自身のレビュースキルで構成した品質レビュー**で締める。
 
 コアの強みは決定論性にある: spec + OpenAPI + SQL が生成コードを完全に決める。上流フェーズは、それらの入力がまだ無いときに*生成する*ためだけに存在し、コアを迂回・弱体化させることは決してない。
 
@@ -58,7 +58,7 @@ feature を「今いる地点」— ラフなアイデアでも、書き上げ�
 
 > **環境に関する注記（前提 3〜5）:** `make gen-query` は `pg_dump` で稼働中の DB スキーマをダンプするため、**DB が起動している必要がある**（未起動だと `make gen-query` / `make go-test` が `could not translate host name "database"` で失敗する）。環境は**生 `docker compose` ではなく専用 make ターゲット**で起動すること: `make serve`（development プロファイル、`database` サービス含む）→ **`make db-init`**（local/test 両 DB を migrate **かつ seed**。テストは seed 前提のため、`db-*-migrate-up` 単体では不十分）→ その後に `make gen-query` / `make gen-api`。
 >
-> **ツールチェーンに関する注記（最終 `make go-fix` / `make go-test`）:** `make go-fix` や `make go-lint` が**ツールのバージョン不整合**（例: `golangci-lint` の "you are using a configuration file for golangci-lint v2 with golangci-lint v1"）で失敗した場合は回避策を取らず、`make install-tools` でローカルのツールを `mise.toml` 固定バージョンに揃えてから再実行する（`mise.toml` 自体を変更した場合は先に `make sync-versions`）。`PATH` の手動書き換えやバージョン指定バイナリの直叩きで代替しないこと。
+> **ツールチェーンに関する注記（手元でターゲットを走らせる場合）:** `make go-fix` や `make go-lint` が**ツールのバージョン不整合**（例: `golangci-lint` の "you are using a configuration file for golangci-lint v2 with golangci-lint v1"）で失敗した場合は回避策を取らず、`make install-tools` でローカルのツールを `mise.toml` 固定バージョンに揃えてから再実行する（`mise.toml` 自体を変更した場合は先に `make sync-versions`）。`PATH` の手動書き換えやバージョン指定バイナリの直叩きで代替しないこと。
 
 ---
 
@@ -169,23 +169,16 @@ child skill 間で成否ステータスを伝播:
 - 自身の test 観点 subagent を起動
 - 必要なら `make gen-api` 実行
 - 自身のファイルを書き込み
-- 書き込み後 `make go-fix` + `make go-test` 実行
+- 触ったパッケージがコンパイルできることを `go build` と `go vet` で確かめ、テストと lint は CI に任せる
 - 失敗時 TODO + FB を surface
 
 layer ごとにユーザー確認を挟むので、判断を要する箇所で human-in-the-loop が保たれる。
 
-### Phase 7. 統合検証（make go-test + ランタイム curl + o11y）
+### Phase 7. 統合検証（ランタイム curl + o11y）
 
-全 4 child skill 成功後、統合最終検査:
+テストと lint は、この skill の手順としては走らせない。手元で走らせてよい場合は `AGENTS.md` の「推奨コマンド」が決める。フォーマットは `/commit` と CI に任せる。手元の結果がどうしても要るなら、走らせるのはここだけにする。全 4 child skill が終わった後に 1 回、本 scaffold が触ったパッケージだけを対象にする。失敗したら TODO + FB で surface して停止する。テストの合否は CI が決め、カバレッジも CI が測る。
 
-```sh
-make go-fix
-make go-test
-```
-
-cross-layer 統合（handler → usecase → domain → infra）が全体としてコンパイル / テスト通るか確認。本 scaffold が触った 4 パッケージのカバレッジ行を surface。ここで `make go-test` 失敗時（child が自身でテスト済みなのでまれ）は TODO + FB で surface して停止。
-
-続いて**ランタイム動作確認（curl + o11y）**を実施。`make go-test` は **usecase / repository をモック**するため、実際の Fx グラフ・HTTP ミドルウェア（認証 / OpenAPI バリデーション）・DB を通らない。実機でしか出ないバグ群がある: `security:` 宣言漏れ（認証なしで到達）、`BindHandler` の未登録 / 配線ミス、DI provider 不整合、実 DB での SQL フィルタ挙動差など。**curl はここでやるのが正しい** — 全層 + DI がここで初めて揃う。per-layer スキルでは不可（下位層 / DI が無く起動すらしない）。
+全 4 child skill 成功後、**ランタイム動作確認（curl + o11y）**を実施。`make go-test` は **usecase / repository をモック**するため、実際の Fx グラフ・HTTP ミドルウェア（認証 / OpenAPI バリデーション）・DB を通らない。実機でしか出ないバグ群がある: `security:` 宣言漏れ（認証なしで到達）、`BindHandler` の未登録 / 配線ミス、DI provider 不整合、実 DB での SQL フィルタ挙動差など。**curl はここでやるのが正しい** — 全層 + DI がここで初めて揃う。per-layer スキルでは不可（下位層 / DI が無く起動すらしない）。
 
 前提:
 
@@ -231,11 +224,12 @@ scaffold-endpoint 完了（feature: <feature>, mode: <A/B>）。
 
   [Mode A のみ] ✓ 要件整理 / 探索 / 設計案選択 / 入力ドラフト作成 + gen
   ✓ verify-spec: violations 0
-  ✓ scaffold-domain: <N> ファイル作成、coverage 100%
-  ✓ scaffold-infra-db: <N> ファイル作成、coverage <X>%
-  ✓ scaffold-usecase: <N> ファイル作成、coverage 100%
-  ✓ scaffold-controller: <N> ファイル作成、coverage 100%
-  ✓ make go-test: 全体 OK
+  ✓ scaffold-domain: <N> ファイル作成
+  ✓ scaffold-infra-db: <N> ファイル作成
+  ✓ scaffold-usecase: <N> ファイル作成
+  ✓ scaffold-controller: <N> ファイル作成
+  - コンパイル: 各 skill が `go build` と `go vet` で確認
+  - テストと lint: 手元では未実行。合否と coverage は CI で確認（走らせたときは、その範囲と結果）
   ✓ ランタイム動作確認: curl 到達 / 認証 / 主要異常系 / o11y トレース OK
   ✓ 品質レビュー: impl-review / arch-check / test-review 実施（指摘 <n> 件、対応方針: <...>）
 
@@ -268,7 +262,7 @@ commit しない。push しない。
 - ✅ ユーザー向け出力は日本語。
 - ✅ 上流フェーズは既存の `Explore` / `Plan` エージェントを流用（新エージェント型なし）。
 - ✅ 依存順序（domain → infra-db → usecase → controller）で child 起動。
-- ✅ 実行した全フェーズ + 最終 `make go-test` を統合した最終レポートを surface。
+- ✅ 実行した全フェーズと、手元で走らせていないものを統合した最終レポートを surface。
 - ✅ 各 child skill が自身の確認を layer ごとに取る（judgment-heavy step で human-in-the-loop）。
 - ✅ ランタイム curl + o11y 確認（Phase 7）を実施 — `make go-test` だけでは DI / ミドルウェア / DB を通らない。
 - ✅ 品質レビュー（Phase 8）は汎用 reviewer でなく `impl-review` / `arch-check` / `test-review` を再利用。
@@ -280,8 +274,8 @@ commit しない。push しない。
 - [ ] **モード A**: 要件明確化（Phase 1）→ `Explore` で探索（Phase 2）→ レール内で `Plan` により案選択（Phase 3）→ 入力アーティファクトをドラフト・ユーザー承認・`make gen-api`/`gen-query` 実行（Phase 4）
 - [ ] `verify-spec` 実行、違反時は chain 中断（Phase 5）
 - [ ] `scaffold-domain` / `-infra-db` / `-usecase` / `-controller` 各々成功実行（または失敗時 chain 停止）（Phase 6）
-- [ ] 全 child 成功後に最終 `make go-fix` + `make go-test`; ランタイム curl / 認証 / 主要異常系 / o11y トレース確認（Phase 7）
+- [ ] 各 child が、触ったパッケージのコンパイルを確かめた。child ごとにテストと lint を走らせていない。手元の実行は、全 child の後の 1 回まで; ランタイム curl / 認証 / 主要異常系 / o11y トレース確認（Phase 7）
 - [ ] 品質レビュー実行（`impl-review` + `arch-check` + `test-review`）; 指摘 surface と対応判断（Phase 8）
-- [ ] layer ごとのファイル数 + カバレッジを含む統合日本語サマリ（Phase 9）
+- [ ] layer ごとのファイル数と、テストと lint を CI に任せたことを含む統合日本語サマリ（Phase 9）
 - [ ] commit / push なし
 - [ ] いずれの失敗時も書き込み済みファイルを自動 rollback していない

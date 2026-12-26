@@ -3,7 +3,7 @@
 .PHONY: graphify-update-ci ## CI/tool-runner 内で Graphify のコード差分反映を実行
 .PHONY: graphify-export ## Graphify graph.json を決定的な nodes/edges/metadata JSON へ full export
 .PHONY: graphify-export-ci ## CI/tool-runner 内で Graphify JSON の full export を実行
-.PHONY: graphify-check ## Graphify 成果物が追跡されていないことを検証（書き換えなし・CI/hook用）
+.PHONY: graphify-check ## Graphify 成果物が追跡されていないことを検証（書き換えなし・CI用）
 .PHONY: graphify-pending ## 意味論抽出がどれだけ溜まっているかを測る（報告のみ）
 .PHONY: graphify-source-branch ## 作業ベースに対応する共有グラフの公開元を表示
 .PHONY: graphify-fetch ## 公開元の最新成功成果物を graphify-out/shared に取得

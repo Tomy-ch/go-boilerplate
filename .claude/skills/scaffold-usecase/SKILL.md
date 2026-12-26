@@ -43,7 +43,6 @@ Do NOT use this skill for:
 **Triggers (via `make`)**:
 
 - `make gen-api` — regenerates Usecase mock under `internal/usecase/<package>/mock/`
-- `make go-fix` + `make go-test` — final verification
 
 **Never touches**:
 
@@ -155,23 +154,30 @@ Processes the `//go:generate mockgen` directive in the new usecase file and prod
 
 ## Step 6. Verify
 
-```sh
-make go-fix
-make go-test
+Do not run tests or lint as a step of this skill: `AGENTS.md`, *Recommended Commands*, says when to run them locally. Formatting is left to `/commit` and CI. CI decides whether the tests pass and measures what they cover.
+
+Do confirm that what you wrote compiles, once, over the packages you touched. `go vet` also type-checks the test files. If either command fails, fix it before going on. If you cannot fix it within this skill's scope, report it and stop, without rolling back:
+
+```bash
+go build ./path/to/pkg/...
+go vet ./path/to/pkg/...
 ```
 
-Confirm `internal/usecase/<package>` coverage line. Target 100% per project convention. If below, identify untested error / branch paths and recommend test additions.
+The target is 100% per project convention. Read the generated code against its tests, and add a test for any error / branch path they miss.
 
-On failure: TODO + FB summary; no auto-rollback.
+If a test you ran locally fails: TODO + FB summary; no auto-rollback.
 
 > **DI verification (runtime):** `go build` / `make go-test` do NOT construct the Fx graph — a missing provider, an unregistered `New`, or a mismatched constructor signature only fails at **app startup**, not at compile/test time. After the DI registration (`fx.Provide(<package>.New)`), confirm the app actually boots: with `make serve` running, `air` rebuilds on save — verify the `api_server` logs reach `[Fx] RUNNING` ("http server started") with no Fx `provide` / `invoke` errors. Fresh-env caveat: the container builds in **vendor mode**, so run `make tidy-lib` (generates `vendor/`) first — otherwise it fails with `inconsistent vendoring` before Fx even runs.
 
 ## Step 7. Closing
 
 ```text
-<Package> usecase 層を生成しました。<N> ファイル作成 + DI 1 行追加、make go-test OK、coverage <X>%。
+<Package> usecase 層を生成しました。<N> ファイル作成 + DI 1 行追加。
+コンパイルは確かめました。テストと lint は手元で走らせていません。合否と coverage は CI で確かめます。
 次は scaffold-controller で handler、または scaffold-endpoint で残層を続行できます。
 ```
+
+If you did run some of them locally, replace the sentence about tests and lint with the scope you ran and its result.
 
 Do NOT commit. Do NOT trigger the next scaffold skill.
 
@@ -220,6 +226,7 @@ Before reporting completion, confirm:
 - [ ] Test file written with gomock setup + subagent viewpoints
 - [ ] `internal/di/module/usecase.go` updated with new `fx.Provide`
 - [ ] `make gen-api` executed; mock file present
-- [ ] `make go-fix` + `make go-test` run; coverage reported (or failure surfaced with TODO + FB)
+- [ ] `go build` and `go vet` passed over the touched packages
+- [ ] Tests and lint not run as a step; the final summary says what was not run locally
 - [ ] No commits / pushes
 - [ ] Final summary in Japanese

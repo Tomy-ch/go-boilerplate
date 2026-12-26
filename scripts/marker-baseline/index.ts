@@ -8,19 +8,18 @@
 //   tsx scripts/marker-baseline           # 差分を表示するだけ
 //   tsx scripts/marker-baseline --write   # ベースラインを現状で上書きする
 
-import fs from "node:fs";
-
+import { readBaseline, scanRepository, writeBaseline } from "../setup/lib/marker-baseline";
 import { diffBaseline } from "./rules";
-import { BASELINE_PATH, readBaseline, scanRepository } from "./scan";
 
 const actual = scanRepository();
-const failures = diffBaseline(actual, readBaseline());
 
 if (process.argv.includes("--write")) {
-  fs.writeFileSync(BASELINE_PATH, `${JSON.stringify(actual, null, 2)}\n`);
+  writeBaseline(actual);
   console.log(`✓ marker-baseline: ${Object.keys(actual).length} ファイルで更新しました`);
   process.exit(0);
 }
+
+const failures = diffBaseline(actual, readBaseline() ?? {});
 
 if (failures.length === 0) {
   console.log(`✓ marker-baseline: ${Object.keys(actual).length} ファイル、差分なし`);

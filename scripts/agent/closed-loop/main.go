@@ -27,8 +27,7 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/signal"
-	"syscall"
+	"strings"
 	"time"
 
 	"go-boilerplate/pkg/exec"
@@ -41,7 +40,10 @@ const (
 	exitUsage   = 2
 )
 
-var errUsage = xerrors.New("使い方が誤っています（closed-loop report|weekly [flags]）")
+var (
+	errUsage        = xerrors.New("使い方が誤っています（closed-loop report|weekly [flags]）")
+	errMissingValue = xerrors.New("値がありません（- で始まる値は指定できません）")
+)
 
 // environment は、実行ごとに変わる外側の値です。
 type environment struct {
@@ -65,13 +67,9 @@ func main() {
 		os.Exit(exitFailure)
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	env := environment{root: root, now: time.Now(), runner: exec.OS{}, feed: feed, errOut: os.Stderr}
-	err = run(ctx, os.Args[1:], env, os.Stdout)
 
-	stop()
-
-	if err != nil {
+	if err := run(context.Background(), os.Args[1:], env, os.Stdout); err != nil {
 		fmt.Fprintf(os.Stderr, "closed-loop: %v\n", err)
 
 		if xerrors.Is(err, errUsage) {
@@ -136,9 +134,14 @@ func parseReportOptions(args []string) (reportOptions, error) {
 	return opts, parseFlags(flags, args)
 }
 
-// optionalString は、渡されなければ value を nil のままにする引数を足します。
+// optionalString は、渡されなければ value を nil のままにする引数を足します。- で始まる値は受け付けません。値を忘れると、
+// 書き込みを抑える --json などが値として消えるためです。
 func optionalString(flags *flag.FlagSet, name string, value **string) {
 	flags.Func(name, "", func(v string) error {
+		if strings.HasPrefix(v, "-") {
+			return errMissingValue
+		}
+
 		*value = &v
 
 		return nil
