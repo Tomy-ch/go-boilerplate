@@ -1,9 +1,11 @@
 // Package main は docker-compose のサービス宣言を、このリポジトリが守りたい規則に照らして検査するツール。
 //
-// 現在の規則は 1 つ。
+// 現在の規則は 2 つ。
 //
 //	app 層として起動されるサービス（.makefiles/docker/compose.mk の APP_SERVICES）は
 //	healthcheck を宣言していなければならない。
+//
+//	ツールランナーの override（docker/tools/compose.yaml）は、手元で組むイメージの名前だけを決める。
 //
 // 対象サービスの一覧を持たず compose.mk から読むのは、両方に置くと片方だけを直したときに黙って
 // ずれるため（同じ理由が compose.mk 自身のコメントにも書かれている）。
@@ -18,6 +20,7 @@ import (
 	"io"
 	"log"
 	"os"
+	"strings"
 
 	"go-boilerplate/pkg/xerrors"
 )
@@ -36,6 +39,7 @@ func run(args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("compose-lint", flag.ContinueOnError)
 	composePath := fs.String("compose", "docker-compose.yaml", "検査する compose ファイル")
 	makefilePath := fs.String("makefile", ".makefiles/docker/compose.mk", "APP_SERVICES を宣言する mk ファイル")
+	runnersPath := fs.String("runners", "docker/tools/compose.yaml", "ツールランナーの override")
 
 	if err := fs.Parse(args); err != nil {
 		// ヘルプ要求は失敗ではないので 0 で終える。usage は flag が既に出力している。
@@ -56,13 +60,24 @@ func run(args []string, out io.Writer) error {
 		return err
 	}
 
-	report, err := checkHealthcheck(appServices, services)
+	override, err := loadOverride(*runnersPath)
 	if err != nil {
 		return err
 	}
 
+	healthcheckReport, err := checkHealthcheck(appServices, services)
+	if err != nil {
+		return err
+	}
+
+	runnerReport, err := checkRunners(services, override)
+	if err != nil {
+		return err
+	}
+
+	report := strings.TrimSpace(healthcheckReport + "\n" + runnerReport)
 	if report == "" {
-		const format = "✅ app 層の %d サービスすべてが healthcheck を宣言しています。\n"
+		const format = "✅ app 層の %d サービスすべてが healthcheck を宣言し、ツールランナーの override も規則に合います。\n"
 
 		if _, err := fmt.Fprintf(out, format, len(appServices)); err != nil {
 			return xerrors.Wrap(err, "failed to write the result")

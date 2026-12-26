@@ -27,7 +27,14 @@ var (
 
 // service は、この検査が見る範囲のサービス宣言です。compose の他のキーは読みません。
 type service struct {
+	Build       build        `yaml:"build"`
 	Healthcheck *healthcheck `yaml:"healthcheck"`
+}
+
+// build は、どの Dockerfile のどの段から組むかの宣言です。
+type build struct {
+	Dockerfile string `yaml:"dockerfile"`
+	Target     string `yaml:"target"`
 }
 
 // healthcheck は、判定に使う healthcheck の宣言です。test が空なら宣言が無いのと変わりません。

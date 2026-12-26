@@ -12,14 +12,14 @@
 
 # -----Dockerコンテナ内で実行するコマンド群-----
 sql-lint:
-	@docker compose run --rm python_tool_runner make sql-lint-ci
+	@$(call tool_run,python_tool_runner) make sql-lint-ci
 
 sql-lint-migrations:
-	@docker compose run --rm python_tool_runner make sql-lint-migrations-ci
+	@$(call tool_run,python_tool_runner) make sql-lint-migrations-ci
 sql-lint-dml:
-	@docker compose run --rm python_tool_runner make sql-lint-dml-ci
+	@$(call tool_run,python_tool_runner) make sql-lint-dml-ci
 sql-lint-seed:
-	@docker compose run --rm python_tool_runner make sql-lint-seed-ci
+	@$(call tool_run,python_tool_runner) make sql-lint-seed-ci
 
 # -----CI内で実行するコマンド群-----
 sql-lint-ci: sql-lint-migrations-ci sql-lint-dml-ci sql-lint-seed-ci

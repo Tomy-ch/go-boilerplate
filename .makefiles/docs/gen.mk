@@ -39,7 +39,7 @@ gen-portal-build-ci:
 
 gen-godoc:
 	@echo "🔍 godoc の静的HTMLの生成を開始します..."
-	docker compose run --rm go_tool_runner make gen-godoc-ci
+	$(call tool_run,go_tool_runner) make gen-godoc-ci
 	@echo "✅ godoc の静的HTMLの生成が完了しました（$(GODOC_OUT)/）。"
 
 gen-godoc-ci:

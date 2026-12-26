@@ -2,6 +2,7 @@ package main
 
 import (
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -11,10 +12,13 @@ import (
 )
 
 // composeWithHealthcheck は、api_server が healthcheck を持つ compose ファイルの本文です。
-const composeWithHealthcheck = "services:\n  api_server:\n    healthcheck:\n      test: [\"CMD\", \"true\"]\n"
+const composeWithHealthcheck = "services:\n  api_server:\n    healthcheck:\n      test: [\"CMD\", \"true\"]\n" + runnerService
 
 // composeWithoutHealthcheck は、api_server が healthcheck を持たない compose ファイルの本文です。
-const composeWithoutHealthcheck = "services:\n  api_server:\n    image: x\n"
+const composeWithoutHealthcheck = "services:\n  api_server:\n    image: x\n" + runnerService
+
+// runnerService は、ツールランナーの宣言です。
+const runnerService = "  go_runner:\n    build:\n      dockerfile: docker/tools/Dockerfile\n      target: go_tools\n"
 
 // appServicesMk は、api_server だけを起動対象に挙げる compose.mk の本文です。
 const appServicesMk = "APP_SERVICES ?= api_server\n"
@@ -32,6 +36,7 @@ func Test_run(t *testing.T) {
 			err := run([]string{
 				"-compose", writeFile(t, "docker-compose.yaml", composeWithHealthcheck),
 				"-makefile", writeFile(t, "compose.mk", appServicesMk),
+				"-runners", writeFile(t, "compose.yaml", goRunner),
 			}, &out)
 
 			require.NoError(t, err)
@@ -56,9 +61,46 @@ func Test_run(t *testing.T) {
 			err := run([]string{
 				"-compose", writeFile(t, "docker-compose.yaml", composeWithoutHealthcheck),
 				"-makefile", writeFile(t, "compose.mk", appServicesMk),
+				"-runners", writeFile(t, "compose.yaml", goRunner),
 			}, io.Discard)
 
 			require.ErrorIs(t, err, errViolation)
+		})
+
+		t.Run("ツールランナーの override が規則に合わなければ違反として返す", func(t *testing.T) {
+			t.Parallel()
+
+			err := run([]string{
+				"-compose", writeFile(t, "docker-compose.yaml", composeWithHealthcheck),
+				"-makefile", writeFile(t, "compose.mk", appServicesMk),
+				"-runners", writeFile(t, "compose.yaml", "services: {}\n"),
+			}, io.Discard)
+
+			require.ErrorIs(t, err, errViolation)
+		})
+
+		t.Run("ツールランナーが compose に無ければ違反ゼロと報告せず失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			err := run([]string{
+				"-compose", writeFile(t, "docker-compose.yaml", strings.TrimSuffix(composeWithHealthcheck, runnerService)),
+				"-makefile", writeFile(t, "compose.mk", appServicesMk),
+				"-runners", writeFile(t, "compose.yaml", goRunner),
+			}, io.Discard)
+
+			require.ErrorIs(t, err, errNoRunner)
+		})
+
+		t.Run("override が読めなければ違反ゼロと報告せず失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			err := run([]string{
+				"-compose", writeFile(t, "docker-compose.yaml", composeWithHealthcheck),
+				"-makefile", writeFile(t, "compose.mk", appServicesMk),
+				"-runners", filepath.Join(t.TempDir(), "absent.yaml"),
+			}, io.Discard)
+
+			require.ErrorIs(t, err, os.ErrNotExist)
 		})
 
 		t.Run("compose ファイルが読めなければ違反ゼロと報告せず失敗する", func(t *testing.T) {
@@ -67,6 +109,7 @@ func Test_run(t *testing.T) {
 			err := run([]string{
 				"-compose", filepath.Join(t.TempDir(), "absent.yaml"),
 				"-makefile", writeFile(t, "compose.mk", appServicesMk),
+				"-runners", writeFile(t, "compose.yaml", goRunner),
 			}, io.Discard)
 
 			require.Error(t, err)
@@ -79,6 +122,7 @@ func Test_run(t *testing.T) {
 			err := run([]string{
 				"-compose", writeFile(t, "docker-compose.yaml", composeWithHealthcheck),
 				"-makefile", writeFile(t, "compose.mk", "INFRA_SERVICES ?= database\n"),
+				"-runners", writeFile(t, "compose.yaml", goRunner),
 			}, io.Discard)
 
 			require.ErrorIs(t, err, errNoAppServices)

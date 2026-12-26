@@ -41,7 +41,7 @@ dump-schema: require-db-owner
 	@$(MAKE) db-ensure DB=$(SCHEMA_GEN_DB)
 	@$(MAKE) db-drop-tables DB=$(SCHEMA_GEN_DB)
 	@$(MAKE) db-migrate-up DB=$(SCHEMA_GEN_DB)
-	@docker compose run --rm -e DB_NAME=$(SCHEMA_GEN_DB) go_tool_runner make dump-schema-ci work-dir="$(work-dir)"
+	@$(call tool_run,go_tool_runner,-e DB_NAME=$(SCHEMA_GEN_DB)) make dump-schema-ci work-dir="$(work-dir)"
 	@echo "✅ スキーマのダンプが完了しました。"
 
 # compose 初期化 SQL(docker/database/sql) と同じ拡張で使い捨てスキーマ DB をブートストラップする

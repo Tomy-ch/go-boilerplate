@@ -27,6 +27,16 @@ COMPOSE_INFRA = $(LOAD_GH_TOKEN); docker compose -p $(INFRA_PROJECT)
 COMPOSE_APP = $(LOAD_SLOT); $(DB_SLOT_ENV_EXPORTED); $(LOAD_GH_TOKEN); docker compose -p "$$APP_PROJECT" \
 	-f docker-compose.yaml -f docker-compose.attach.yaml $(if $(filter 1,$(LOCAL_SIGN_IN)),-f docker-compose.local-sign-in.yaml) --profile development
 
+TOOL_RUNNERS = go_tool_runner node_tool_runner python_tool_runner
+TOOL_COMPOSE = docker compose -f docker-compose.yaml -f docker/tools/compose.yaml
+
+# $(1) のツールランナーのイメージを用意し、そのタグを TOOL_IMAGE_TAG に入れる。標準入力を閉じるのは、
+# pre-push フックが渡す push の一覧を、後のコマンドに残すため。
+tool_image = TOOL_IMAGE_TAG="$$(go run ./scripts/toolchain/tool-image $(1) < /dev/null)" || exit 1; export TOOL_IMAGE_TAG
+
+# $(1) のツールランナーを起動する。$(2) は docker compose run に足す指定。
+tool_run = $(call tool_image,$(1)); $(TOOL_COMPOSE) run --rm $(if $(2),$(2) )$(1)
+
 # スロットと git 文脈から導かれる値（DB_LOCAL / DB_TEST / APP_PROJECT / AUTH_ISSUER /
 # INFRA_NO_RECREATE / REALTIME_*）の導出は internal/cli/dbslot だけが持つ。レシピ内で 1 回解決して
 # 読む（パース時に置くと make の全呼び出しにビルドが乗るため）。

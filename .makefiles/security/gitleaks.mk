@@ -9,14 +9,15 @@
 
 # -----Dockerコンテナ内で実行するコマンド群-----
 secret-scan:
-	@docker compose run --rm go_tool_runner make secret-scan-ci
+	@$(call tool_run,go_tool_runner) make secret-scan-ci
 
 # 差分はホストの git で作る（go_tool_runner に git は無い）。標準入力は、pre-push フックが渡す
 # push の一覧として読む。
 secret-scan-push: REMOTE ?= origin
 secret-scan-push:
-	@go run ./scripts/workflow/push-additions -remote '$(REMOTE)' -- \
-		docker compose run --rm -T go_tool_runner make secret-scan-push-ci
+	@$(call tool_image,go_tool_runner); \
+	go run ./scripts/workflow/push-additions -remote '$(REMOTE)' -- \
+		$(TOOL_COMPOSE) run --rm -T go_tool_runner make secret-scan-push-ci
 
 # -----CI内で実行するコマンド群-----
 # --redact: 検出値をログ/PRコメントに出さない（漏洩二次被害の防止）
