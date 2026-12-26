@@ -29,7 +29,7 @@ merge steps in the common files do not show that step.
 | *Where you may stop* | The *Stop points* and *Trip-wires* below, and the closed list in `.claude/skills/impl-issue/SKILL.md` |
 | *Stop points* | The list below |
 | *Trip-wires* | The rows marked **Halt** in `.claude/skills/impl-issue/SKILL.md` Step 4: 1′, 2, 3 and 4. They reach the owner. The owner's answer to that event resumes the work, for that event only. A light finding under 4 follows the row for rejecting a finding, in the table of skill questions below. What no answer crosses is under *Owner's manual steps* |
-| *Everything else* | A choice that matches neither list. The worker decides it and records it in the PR; a question with no answer that reaches the lead is the lead's to decide and show. When it is unclear whether something matches a list, it does: raise it |
+| *Everything else* | A choice that matches neither list. The worker decides it and records it in the PR; a question with no answer that reaches the lead is the lead's to decide and show, only within this row and `/cluster-lead` §3. When it is unclear whether something matches a list, it does: raise it |
 | *What to recommend* | *What to Recommend* |
 | *Review arrangement* | *Review Phase Protocol* |
 | *A response to review is itself unreviewed* | No section in `AGENTS.md`. The rule is in the common `references/review.md` of `/cluster-worker` |
@@ -92,7 +92,8 @@ standing-answer row the owner did not answer, also waits. The proxy decides none
 - **A worker here keeps one worktree across its assignments**, so `merge 済` normally says that the next assignment goes on in the same
   one, and the cleanup waits until no assignment is left for that window.
 - **Removing a worktree** (step 4 of `/cluster-bootstrap` §4). After a merge, the lead removes a finished worktree that holds no slot
-  (no `.gobp-db-slot`) without asking. One that holds a slot is removed only when the owner named it, because the removal releases the
+  (no `.gobp-db-slot`) without asking, once the PR reads `MERGED` and `git -C "<worktree>" log --oneline "origin/<line>..HEAD"`, after a
+  fetch, prints nothing. One that holds a slot is removed only when the owner named it, because the removal releases the
   slot. When a wind-down request leaves the targets unclear, settle them with the owner first.
 
   ```sh
@@ -253,7 +254,7 @@ say so in the report. It is a record, not a tool workspace, so `保存対象な�
 reported while it is there.
 
 2. The docker resources are those of the app's compose project: `gobp-wt-<slot>`, or `gobp-app-<worktree>` without a slot. Run `make ai-serve-stop` when the runtime verification
-   is over, at the latest before `merge 可`: it removes the containers and the network. `make ai-slot-release`, which the lead runs,
+   is over, while the slot is still leased and at the latest before `merge 可`: it removes the containers and the network. `make ai-slot-release`, which the lead runs,
    removes the images built for that project. Do not delete a volume, and leave everything of `gobp-shared`.
 
 The lead follows *Workspace* to remove the worktree. Before the owner removes the lead's own worktree, the lead copies the ledger
