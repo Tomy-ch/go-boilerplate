@@ -201,6 +201,8 @@ func Test_scanners(t *testing.T) {
 				".github/workflows/licensed-scanners-removal-check.yaml",
 				"scripts/setup/remove-licensed-scanners",
 			})
+			assert.Contains(t, declared[len(declared)-1].workflowEdits,
+				edits{file: ".gitignore", blocks: []string{"/remove-licensed-scanners\n"}})
 		})
 	})
 }

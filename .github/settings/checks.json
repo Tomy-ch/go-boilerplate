@@ -205,6 +205,10 @@
         ".gitleaksignore",
         ".graphifyignore",
         ".github/egress.toml",
+        "sonar-project.properties",
+        ".agents/closed-loop/skill-meta.yaml",
+        ".github/workflows/sync-versions-check.yaml",
+        ".github/workflows/setup-scripts-check.yaml",
         "scripts/docs/portal/**",
         "pkg/exec/**",
         "pkg/xerrors/**",
@@ -213,7 +217,11 @@
         "**/*.md",
         ".github/settings/checks.json",
         "scripts/workflow/pr-checks/**"
-      ]
+      ],
+      "absentPaths": {
+        "sonar-project.properties": "スキャナを撤去すると消える",
+        ".github/workflows/setup-scripts-check.yaml": "雛形の記述を撤去すると消える"
+      }
     },
     {
       "name": "doc-references",

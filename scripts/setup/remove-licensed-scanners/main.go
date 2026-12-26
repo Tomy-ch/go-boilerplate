@@ -119,12 +119,11 @@ func (r *remover) remove(ctx context.Context, target scanner) (bool, error) {
 		return false, nil
 	}
 
-	doomed, err := files.Remove(r.root, target.paths, true)
-	if err != nil {
+	if err := r.checkEdits(target); err != nil {
 		return false, err
 	}
 
-	baseline, err := r.prunedBaseline(doomed)
+	baseline, err := r.prunedBaseline(target.paths)
 	if err != nil {
 		return false, err
 	}
@@ -154,8 +153,19 @@ func (r *remover) remove(ctx context.Context, target scanner) (bool, error) {
 	return true, r.commit(ctx, touched, target.commitSubject)
 }
 
-// prunedBaseline は、印の行数の基準値から、paths とその下の項目だけを除いて返す。
-// ほかの食い違いは、照合が見つけられるように残す。基準値が無いか、除く項目が無ければ nil を返す。
+// checkEdits は、何かを消す前に、target の workflowEdits がいまの本文に当たることを確かめる。
+func (r *remover) checkEdits(target scanner) error {
+	for _, declared := range target.workflowEdits {
+		if _, err := files.Update(r.root, declared.file, declared.apply, true); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+// prunedBaseline は、印の行数の基準値から、paths とその下に在るファイルの項目だけを除いて返す。
+// 先に消えていたファイルの項目などの食い違いは、照合が見つけられるように残す。基準値が無いか、除く項目が無ければ nil を返す。
 func (r *remover) prunedBaseline(paths []string) (markerbaseline.Baseline, error) {
 	name := filepath.Join(r.root, filepath.FromSlash(markerbaseline.File))
 
@@ -170,9 +180,20 @@ func (r *remover) prunedBaseline(paths []string) (markerbaseline.Baseline, error
 
 	before := len(baseline)
 
-	maps.DeleteFunc(baseline, func(rel string, _ int) bool {
-		return slices.ContainsFunc(paths, func(gone string) bool { return rel == gone || strings.HasPrefix(rel, gone+"/") })
-	})
+	for _, rel := range slices.Collect(maps.Keys(baseline)) {
+		if !slices.ContainsFunc(paths, func(gone string) bool { return rel == gone || strings.HasPrefix(rel, gone+"/") }) {
+			continue
+		}
+
+		present, err := r.exists(rel)
+		if err != nil {
+			return nil, err
+		}
+
+		if present {
+			delete(baseline, rel)
+		}
+	}
 
 	if len(baseline) == before {
 		return nil, nil //nolint:nilnil // 直すものが無いことを表す

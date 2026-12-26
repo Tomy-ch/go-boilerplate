@@ -410,6 +410,20 @@ func Test_remover_remove(t *testing.T) {
 			require.ErrorContains(t, err, "alpha.properties/child の有無を確かめられません")
 		})
 
+		t.Run("残るファイルへの宣言が当たらなければ、何も消さずに失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			root := newRepository(t)
+			target, _ := newRemover(root, false)
+			declared := products()[0]
+			declared.workflowEdits[0].blocks = []string{"無い行\n"}
+
+			_, err := target.remove(t.Context(), declared)
+
+			require.ErrorIs(t, err, errMissingDeclaration)
+			assert.Empty(t, git(t, root, "status", "--porcelain"))
+		})
+
 		t.Run("基準値が壊れていれば、何も消さずに失敗する", func(t *testing.T) {
 			t.Parallel()
 
@@ -467,20 +481,25 @@ func Test_remover_prunedBaseline(t *testing.T) {
 			t.Parallel()
 
 			root := t.TempDir()
-			write(t, root, markerbaseline.File, `{"alpha.properties": 1, "tools/alpha/a.go": 2, "tools/alphabet.go": 3, "absent.md": 4}`)
+			write(t, root, "alpha.properties", "")
+			write(t, root, "tools/alpha/a.go", "")
+			write(t, root, "tools/alphabet.go", "")
+			write(t, root, markerbaseline.File,
+				`{"alpha.properties": 1, "tools/alpha/a.go": 2, "tools/alphabet.go": 3, "tools/alpha/gone.go": 4, "absent.md": 5}`)
 
 			target, _ := newRemover(root, false)
 
 			baseline, err := target.prunedBaseline(paths)
 
 			require.NoError(t, err)
-			assert.Equal(t, markerbaseline.Baseline{"tools/alphabet.go": 3, "absent.md": 4}, baseline)
+			assert.Equal(t, markerbaseline.Baseline{"tools/alphabet.go": 3, "tools/alpha/gone.go": 4, "absent.md": 5}, baseline)
 		})
 
 		t.Run("除いた後に項目が残らなくても、書き直すものとして返す", func(t *testing.T) {
 			t.Parallel()
 
 			root := t.TempDir()
+			write(t, root, "alpha.properties", "")
 			write(t, root, markerbaseline.File, `{"alpha.properties": 1}`)
 
 			target, _ := newRemover(root, false)
@@ -523,6 +542,51 @@ func Test_remover_prunedBaseline(t *testing.T) {
 			_, err := target.prunedBaseline(paths)
 
 			require.ErrorIs(t, err, markerbaseline.ErrShape)
+		})
+
+		t.Run("項目のファイルの有無を確かめられなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			write(t, root, "tools/alpha", "")
+			write(t, root, markerbaseline.File, `{"tools/alpha/a.go": 1}`)
+
+			target, _ := newRemover(root, false)
+
+			_, err := target.prunedBaseline(paths)
+
+			require.ErrorContains(t, err, "tools/alpha/a.go の有無を確かめられません")
+		})
+	})
+}
+
+func Test_remover_checkEdits(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("宣言がすべて当たれば、何も書かずに通す", func(t *testing.T) {
+			t.Parallel()
+
+			root := newRepository(t)
+			target, _ := newRemover(root, false)
+
+			require.NoError(t, target.checkEdits(products()[0]))
+			assert.Empty(t, git(t, root, "status", "--porcelain"))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("宣言が当たらなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			target, _ := newRemover(newRepository(t), false)
+
+			require.ErrorIs(t,
+				target.checkEdits(scanner{workflowEdits: []edits{{file: keptWorkflow, blocks: []string{"無い行\n"}}}}), errMissingDeclaration)
 		})
 	})
 }
