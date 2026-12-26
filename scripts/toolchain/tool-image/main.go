@@ -287,8 +287,9 @@ func (b builder) build(ctx context.Context, runners []runner, clean bool) error 
 }
 
 // buildEnv が互換モードを切るのは、compose が付ける名前を built に合わせるためです。
+// platform は、.env の値で組まれないように、名前を決めた値を渡します。token は、借りられなくても認証なしで組めます。
 func (b builder) buildEnv(ctx context.Context) []string {
-	env := []string{"COMPOSE_COMPATIBILITY=false"}
+	env := []string{"COMPOSE_COMPATIBILITY=false", platformVariable + "=" + b.getenv(platformVariable)}
 	if b.getenv(tokenVariable) != "" {
 		return env
 	}

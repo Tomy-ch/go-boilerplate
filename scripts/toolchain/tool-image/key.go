@@ -59,7 +59,7 @@ func imageKey(root, platform string) (string, error) {
 	return hex.EncodeToString(sum.Sum(nil)), nil
 }
 
-// readInput は、リンクをたどりません。リンク先の変化は、組み立ての入力と一致しないためです。
+// readInput は、リンクを拒みます。ここで読む中身と、COPY が写す中身がずれ得るためです。
 func readInput(root, name string) ([]byte, fs.FileMode, error) {
 	path := root
 

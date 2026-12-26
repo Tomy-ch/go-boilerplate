@@ -210,6 +210,15 @@ func Test_checkBuild(t *testing.T) {
 			assert.Contains(t, checkBuild(declared), "secrets は")
 		})
 
+		t.Run("secret の並びを別名で書けば報告する", func(t *testing.T) {
+			t.Parallel()
+
+			declared := runnerServices()["go_runner"]
+			declared.Build.Others = map[string]yaml.Node{"secrets": declare(t, "x: &s [tool_config]\nsecrets: *s\n")["secrets"]}
+
+			assert.Contains(t, checkBuild(declared), "secrets は")
+		})
+
 		t.Run("別の secret に認証の名前を付けて渡せば報告する", func(t *testing.T) {
 			t.Parallel()
 
@@ -226,6 +235,24 @@ func Test_checkBuild(t *testing.T) {
 			declared.Build.Others = map[string]yaml.Node{"additional_contexts": {}}
 
 			assert.Contains(t, checkBuild(declared), "additional_contexts")
+		})
+	})
+}
+
+func Test_isOtherSecret(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("認証の secret だけを、ほかの物と数えない", func(t *testing.T) {
+			t.Parallel()
+
+			declared := declare(t, "token: github_token\nother: tool_config\n")
+			token, other := declared["token"], declared["other"]
+
+			assert.False(t, isOtherSecret(&token))
+			assert.True(t, isOtherSecret(&other))
 		})
 	})
 }

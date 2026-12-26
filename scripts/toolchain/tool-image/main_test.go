@@ -21,6 +21,7 @@ const (
 	goBuilt   = "own-go_runner"
 
 	noCompatibility = "COMPOSE_COMPATIBILITY=false"
+	noPlatform      = "DOCKER_DEFAULT_PLATFORM="
 )
 
 var (
@@ -771,7 +772,7 @@ func Test_builder_buildEnv(t *testing.T) {
 
 			got := newBuilder(t.TempDir(), &fakeDocker{token: "borrowed"}).buildEnv(t.Context())
 
-			assert.Equal(t, []string{noCompatibility, "GITHUB_TOKEN=borrowed"}, got)
+			assert.Equal(t, []string{noCompatibility, noPlatform, "GITHUB_TOKEN=borrowed"}, got)
 		})
 
 		t.Run("token が在れば gh を呼ばない", func(t *testing.T) {
@@ -779,22 +780,31 @@ func Test_builder_buildEnv(t *testing.T) {
 
 			docker := &fakeDocker{token: "borrowed"}
 			b := newBuilder(t.TempDir(), docker)
-			b.getenv = func(string) string { return "own" }
+			b.getenv = func(name string) string { return map[string]string{tokenVariable: "own"}[name] }
 
-			assert.Equal(t, []string{noCompatibility}, b.buildEnv(t.Context()))
+			assert.Equal(t, []string{noCompatibility, noPlatform}, b.buildEnv(t.Context()))
 			assert.Empty(t, docker.calls)
+		})
+
+		t.Run("タグを決めた platform を渡す", func(t *testing.T) {
+			t.Parallel()
+
+			b := newBuilder(t.TempDir(), &fakeDocker{})
+			b.getenv = func(name string) string { return map[string]string{platformVariable: "linux/amd64"}[name] }
+
+			assert.Equal(t, []string{noCompatibility, "DOCKER_DEFAULT_PLATFORM=linux/amd64"}, b.buildEnv(t.Context()))
 		})
 
 		t.Run("借りられなければ、token なしで組む", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, []string{noCompatibility}, newBuilder(t.TempDir(), &fakeDocker{}).buildEnv(t.Context()))
+			assert.Equal(t, []string{noCompatibility, noPlatform}, newBuilder(t.TempDir(), &fakeDocker{}).buildEnv(t.Context()))
 		})
 
 		t.Run("gh が空を返せば、token なしで組む", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, []string{noCompatibility}, newBuilder(t.TempDir(), &fakeDocker{token: "\n"}).buildEnv(t.Context()))
+			assert.Equal(t, []string{noCompatibility, noPlatform}, newBuilder(t.TempDir(), &fakeDocker{token: "\n"}).buildEnv(t.Context()))
 		})
 	})
 }

@@ -27,7 +27,8 @@ secret-scan-ci:
 # -v は、見つかった場所と Fingerprint を出すため（値は --redact で伏せる）。展開先は使い捨ての
 # コンテナの中なので、後始末は要らない。
 secret-scan-push-ci:
-	@dir=$$(mktemp -d) && tar -x -f - -C "$$dir" && cd "$$dir" && \
+	@dir=$$(mktemp -d) && tar -x -f - -C "$$dir" && cd "$$dir" || exit 1; \
+		[ -n "$$(ls -A)" ] || { echo "検査する行が届いていません。"; exit 1; }; \
 		gitleaks dir . --config '$(CURDIR)/.gitleaks.toml' --gitleaks-ignore-path '$(CURDIR)' \
 			--no-banner --redact --no-color -v || { \
 		echo "本物の秘密なら、その commit から取り除いてから push してください（後の commit で消しても履歴に残ります）。"; \

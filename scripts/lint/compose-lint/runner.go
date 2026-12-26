@@ -96,13 +96,16 @@ func checkBuild(svc service) string {
 		}
 	}
 
-	for _, secret := range declared.Others["secrets"].Content {
-		if plainText(*secret) != "github_token" {
-			return "build の secrets は github_token だけにしてください（ほかの値の変化は、イメージの名前に出ません）"
-		}
+	secrets, ok := declared.Others["secrets"]
+	if ok && (secrets.Kind != yaml.SequenceNode || slices.ContainsFunc(secrets.Content, isOtherSecret)) {
+		return "build の secrets は github_token だけを並べてください（ほかの値の変化は、イメージの名前に出ません）"
 	}
 
 	return ""
+}
+
+func isOtherSecret(node *yaml.Node) bool {
+	return plainText(*node) != "github_token"
 }
 
 func checkRunner(target string, declared map[string]yaml.Node) string {
