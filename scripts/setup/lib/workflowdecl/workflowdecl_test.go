@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"go-boilerplate/scripts/lib/reporoot"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -103,6 +105,18 @@ func Test_Drop(t *testing.T) {
 			changed, err := Drop(root, []string{"docs/sonarqube.yaml", ".github/workflows/absent.yaml"}, false)
 			require.NoError(t, err)
 			assert.Empty(t, changed)
+		})
+
+		t.Run("このリポジトリに、正本が両方ある", func(t *testing.T) {
+			t.Parallel()
+
+			dir, err := os.Getwd()
+			require.NoError(t, err)
+			root, err := reporoot.From(dir)
+			require.NoError(t, err)
+
+			assert.FileExists(t, filepath.Join(root, egressFile))
+			assert.FileExists(t, filepath.Join(root, checksFile))
 		})
 
 		t.Run("正本が無ければ何もしない", func(t *testing.T) {

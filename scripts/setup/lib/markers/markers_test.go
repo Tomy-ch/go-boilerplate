@@ -219,6 +219,15 @@ func Test_Strip(t *testing.T) {
 			assert.Equal(t, doc("```sh", "a", "", "", "b", "```", ""), got.Content)
 		})
 
+		t.Run("CRLF の本文でも印を取り除き、残る行の CR を保つ", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := Strip("a\r\n# m:begin\r\nb\r\n# m:end\r\nc # m:line\r\nd\r\n", "m")
+			require.NoError(t, err)
+			assert.Equal(t, "a\r\nd\r\n", got.Content)
+			assert.Equal(t, 4, got.Removed)
+		})
+
 		t.Run("印の名前を正規表現として読まない", func(t *testing.T) {
 			t.Parallel()
 

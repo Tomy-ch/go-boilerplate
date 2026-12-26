@@ -188,11 +188,12 @@ func Test_plan(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("対象ごとに、探す行と書く行を決める", func(t *testing.T) {
+		t.Run("対象ごとに、探す行と書く行を決め、env のリンクは対象にしない", func(t *testing.T) {
 			t.Parallel()
 
 			root := t.TempDir()
 			write(t, root, "env/.env", "")
+			require.NoError(t, os.Symlink(".env", filepath.Join(root, "env/.env.link")))
 
 			edits, err := plan(root, metadata{appName: "a", openapiTitle: "b", copilotTitle: "c"})
 			require.NoError(t, err)

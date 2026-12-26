@@ -114,6 +114,24 @@ func Test_List(t *testing.T) {
 			_, err := List(filepath.Join(t.TempDir(), "absent"), none, all)
 			require.ErrorIs(t, err, fs.ErrNotExist)
 		})
+
+		t.Run("読めないディレクトリがあれば、飛ばさずに失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			if os.Geteuid() == 0 {
+				t.Skip("root は権限を無視するため、失敗を作れない")
+			}
+
+			root := t.TempDir()
+			write(t, root, "locked/a", "")
+
+			locked := filepath.Join(root, "locked")
+			require.NoError(t, os.Chmod(locked, 0))
+			t.Cleanup(func() { _ = os.Chmod(locked, 0o700) }) //nolint:gosec // 後片付けのために戻す
+
+			_, err := List(root, none, all)
+			require.ErrorIs(t, err, fs.ErrPermission)
+		})
 	})
 }
 
@@ -320,14 +338,15 @@ func Test_Remove(t *testing.T) {
 			assert.DirExists(t, root)
 		})
 
-		t.Run("有無を確かめられなければ失敗する", func(t *testing.T) {
+		t.Run("有無を確かめられないものがあれば、ほかも消さない", func(t *testing.T) {
 			t.Parallel()
 
 			root := t.TempDir()
 			write(t, root, "file", "")
 
-			_, err := Remove(root, []string{"file/child"}, false)
+			_, err := Remove(root, []string{"file", "file/child"}, false)
 			require.ErrorContains(t, err, "file/child の有無を確かめられません")
+			assert.FileExists(t, filepath.Join(root, "file"))
 		})
 
 		t.Run("消せなければ失敗し、消せた分を返す", func(t *testing.T) {
@@ -425,6 +444,21 @@ func Test_isInside(t *testing.T) {
 
 			_, err := isInside(filepath.Join(t.TempDir(), "absent"), "a")
 			require.ErrorIs(t, err, fs.ErrNotExist)
+		})
+	})
+}
+
+func Test_localPath(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("リンクを辿らずに .. と末尾の区切りを畳む", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, "sub", localPath("sub/link/.."))
+			assert.Equal(t, filepath.Join("a", "b"), localPath("a/b/"))
 		})
 	})
 }

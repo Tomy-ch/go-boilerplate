@@ -133,7 +133,7 @@ func repositoryFailures(got tree, repository string) []string {
 	return failures
 }
 
-// refersTo は、content が repository を指しているかを返す。名前がその先へ続くものは別のリポジトリとみなす。
+// refersTo は、content が repository を指しているかを返す。名前の前後に文字が続くものは別のリポジトリとみなす。
 func refersTo(content, repository string) bool {
-	return regexp.MustCompile(regexp.QuoteMeta(repository) + `(?:\.git\b|[^0-9A-Za-z_.-]|$)`).MatchString(content)
+	return regexp.MustCompile(`(?:^|[^0-9A-Za-z_.-])` + regexp.QuoteMeta(repository) + `(?:\.git)?(?:[^0-9A-Za-z_.-]|$)`).MatchString(content)
 }

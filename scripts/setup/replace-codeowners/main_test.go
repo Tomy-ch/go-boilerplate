@@ -123,6 +123,18 @@ func Test_replace(t *testing.T) {
 			assert.Contains(t, report, "未置換の行: 1, 3（")
 		})
 
+		t.Run("変更が無くても、見分けられなかった行の番号を出す", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			write(t, root, codeownersFile, "[My Team]\ngo.mod @a\n")
+
+			report, err := replace(root, "@a", false)
+			require.NoError(t, err)
+			assert.Contains(t, report, "未置換の行: 1（")
+			assert.Contains(t, report, "変更はありません")
+		})
+
 		t.Run("既に同じ所有者なら、変更が無いと返す", func(t *testing.T) {
 			t.Parallel()
 

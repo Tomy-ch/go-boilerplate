@@ -272,11 +272,13 @@ func Test_refersTo(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("名前の途中までが同じ、別のリポジトリを拒む", func(t *testing.T) {
+		t.Run("名前の一部だけが同じ、別のリポジトリを拒む", func(t *testing.T) {
 			t.Parallel()
 
 			assert.False(t, refersTo("https://github.com/org/api-old.git\n", "org/api"))
 			assert.False(t, refersTo("https://github.com/org/api.old\n", "org/api"))
+			assert.False(t, refersTo("https://github.com/org/api.git-old\n", "org/api"))
+			assert.False(t, refersTo("https://github.com/other-org/api\n", "org/api"))
 		})
 	})
 }
