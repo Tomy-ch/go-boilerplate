@@ -35,8 +35,9 @@ check that CI repeats anyway.
 lefthook (`.lefthook.yaml`) defines the hooks. The checks are:
 
 - `commit-msg`: `commitlint`.
-- `pre-push`: `secret-scan`, and `pin-actions` and `egress` when the push touches the files they
-  read.
+- `pre-push`: the secret scan, and `pin-actions` and `egress` when the push touches the files they
+  read. The secret scan has two parts: `secret-scan` reads the working tree, and `secret-scan-push`
+  reads the lines added by each commit being pushed, because those commits become public too.
 
 All four also run in CI, because a hook can be bypassed and an edit made in the GitHub web UI
 never meets one. The hooks that keep a checkout usable or record an event (`post-commit`,
@@ -57,9 +58,12 @@ which is the last moment it can be corrected without rewriting history.
 
 - Lint and test failures appear only after the push. Whoever wants the answer sooner runs the
   `make` target by hand.
-- `secret-scan` reads the working tree, not the commits being pushed. A secret added in one commit
-  and removed in a later one is pushed without being reported.
-- `commitlint` and `secret-scan` run in a container, so committing and pushing need Docker.
+- The secret scan does not read commit messages. When the hook is bypassed, a secret added in one
+  commit and removed in a later one can go unreported until the weekly scan of the full history: on
+  a pull request, CI reports such a secret only if its issuer confirms that it is live.
+- `pin-actions`, `egress` and `secret-scan` read the checked-out tree. When another branch is pushed by
+  name, only `secret-scan-push` reads what is being pushed, and CI is the first to check its workflows.
+- `commitlint` and the secret scan run in a container, so committing and pushing need Docker.
 
 ## Alternatives Considered
 

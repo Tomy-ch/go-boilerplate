@@ -9,9 +9,15 @@ pre-push:
   commands:
     # lefthook は、正味の差分が無い push（空の commit、削除だけ、足して消した変更）で項目を飛ばす。
     # 必ず在るファイルを files で渡し、run の中で {files} を使うと飛ばさない。どちらか一方では効かない。
+    # 消すと黙って飛ぶだけになるので、scripts/pre-push-secret-scan.test.ts が両方の在ることを確かめる。
     secret-scan:
       files: echo .lefthook.yaml
       run: "make secret-scan # {files}"
+    # 途中の commit も公開されるので、作業ツリーに残っていない秘密もここで見る。
+    secret-scan-push:
+      files: echo .lefthook.yaml
+      use_stdin: true
+      run: "make secret-scan-push REMOTE={1} # {files}"
     pin-actions:
       glob:
         - ".github/workflows/*.{yml,yaml}"

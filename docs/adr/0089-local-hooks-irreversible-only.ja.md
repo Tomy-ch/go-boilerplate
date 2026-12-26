@@ -33,7 +33,9 @@ CI が拒むころにはもう走っている。ほかの検査はすべて CI �
 フックは lefthook（`.lefthook.yaml`）で定義する。検査は次のとおり:
 
 - `commit-msg`: `commitlint`。
-- `pre-push`: `secret-scan`。push が対象のファイルに触れるときは `pin-actions` と `egress` も。
+- `pre-push`: 秘密の検査。push が対象のファイルに触れるときは `pin-actions` と `egress` も。秘密の検査は
+  2 つに分かれる。`secret-scan` は作業ツリーを読み、`secret-scan-push` は push する各コミットが足した行を
+  読む。それらのコミットも公開されるからである。
 
 4 つとも CI でも走る。フックはバイパスでき、GitHub の Web UI での編集はフックを通らないためである。
 checkout を使える状態に保つフックと、出来事を記録するフック（`post-commit`、`post-merge`、
@@ -52,9 +54,13 @@ checkout を使える状態に保つフックと、出来事を記録するフ�
 ### ネガティブな影響
 
 - lint とテストの失敗は push の後にしか現れない。早く知りたい人は `make` ターゲットを手で走らせる。
-- `secret-scan` が読むのは作業ツリーで、push するコミットではない。あるコミットで入れて後のコミットで
-  消した秘密情報は、報告されないまま push される。
-- `commitlint` と `secret-scan` はコンテナで走るので、コミットと push には Docker が要る。
+- 秘密の検査はコミットメッセージを読まない。フックをバイパスしたときは、あるコミットで入れて後の
+  コミットで消した秘密情報が、週 1 回の履歴全体の検査まで報告されないことがある。プルリクエストの CI が
+  そうした秘密情報を報告するのは、発行元で有効と確かめられたときだけである。
+- `pin-actions`、`egress`、`secret-scan` が読むのは、いま checkout しているツリーである。別のブランチを
+  名前で push したときに push する中身を読むのは `secret-scan-push` だけで、ワークフローを最初に検査するのは
+  CI になる。
+- `commitlint` と秘密の検査はコンテナで走るので、コミットと push には Docker が要る。
 
 ## 検討した代替案
 

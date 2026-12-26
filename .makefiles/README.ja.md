@@ -306,6 +306,8 @@ CI のセキュリティ指摘をローカルで再現するためのスキャ�
 | `make trivy-image-gate-ci` | ビルド済みイメージの修正版のある `CRITICAL` / `HIGH` で失敗します。 | CI 用ターゲット。対象イメージは `TRIVY_IMAGE=` で渡します。 |
 | `make trivy-sbom-ci` | 生成済みの SBOM を脆弱性データベースと突き合わせます。 | CI 用ターゲット。対象ファイルは `TRIVY_SBOM_FILE=` で渡します。 |
 | `make secret-scan` | ワーキングツリーのシークレットを gitleaks でスキャンします。 | `go_tool_runner` コンテナ内で `make secret-scan-ci` を呼び出します。 |
+| `make secret-scan-push` | remote にまだ無い各コミットが足した行をスキャンします。あるコミットで入れて後のコミットで消したシークレットも見つかります。 | 差分はホストの git で作り（`scripts/push-additions`）、`go_tool_runner` コンテナ内の `make secret-scan-push-ci` へ流します。pre-push フックは push する参照を標準入力で渡し、手で実行したときは `HEAD` をスキャンします。push 先が違うときは `REMOTE`（既定は `origin`）を指定します。範囲を決められないときは失敗します。誤検知なら、表示されたフィンガープリントを `.gitleaksignore` に加えます。 |
+| `make secret-scan-push-ci` | 標準入力の tar を展開し、`gitleaks dir --redact` を実行します。 | `make secret-scan-push` が呼び出します。`.gitleaks.toml` と `.gitleaksignore` は同じものを使います。 |
 | `make secret-scan-ci` | `gitleaks dir . --redact` を直接実行します。 | CI 用ターゲット。生成ファイルは `.gitleaks.toml` で allowlist。 |
 | `make secret-scan-history-ci` | `gitleaks git . --redact` を直接実行します。 | CI 用ターゲット。週次実行が使用。`dir` は作業ツリーしか見ないためコミット後に消したシークレットを取りこぼすが、`git` は履歴全体を走査する。 |
 | `make go-cooldown-gate BASE=<ref>` | `BASE` との `go.mod` 差分が、cooldown 窓の内側で公開された **direct** モジュールを追加 / 更新している場合に失敗します。 | ホスト上で実行。`BASE` に既定を置かないのは意図的で、古い base は差分を黙って狭め、gate が何も見ていない状態へ縮退させるためです。Go には解決時の cooldown が無いため、この検査は検知器ではなく防御そのものです。 |

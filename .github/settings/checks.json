@@ -669,6 +669,7 @@
         "mise.tool.toml",
         ".github/workflows/scripts-check.yaml",
         ".github/settings/checks.json",
+        ".lefthook.yaml",
         "scripts/*.ts",
         "scripts/**/*.ts",
         "scripts/**/*.mts",
