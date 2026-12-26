@@ -214,6 +214,28 @@ func Test_inspect(t *testing.T) {
 			}, result.findings)
 		})
 
+		t.Run("Codex の入口と同じ名前のディレクトリを、止まらずに指摘する", func(t *testing.T) {
+			t.Parallel()
+
+			files := soundFiles()
+			delete(files, ".codex/skills/demo/SKILL.md")
+			files[".codex/skills/demo/SKILL.md/a.txt"] = &fstest.MapFile{}
+			result, err := inspect(openFiles(t, files))
+			require.NoError(t, err)
+			assert.Equal(t, []finding{{".codex/skills/demo", 1, "structure", "`SKILL.md` がありません"}}, result.findings)
+		})
+
+		t.Run("Codex の定義を確かめられなければ、無いとせずに失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := inspect(deniedRepository(t, ".codex/skills/demo/SKILL.md"))
+			require.ErrorIs(t, err, fs.ErrPermission)
+			_, err = inspect(deniedRepository(t, ".codex/skills/demo/agents/openai.yaml"))
+			require.ErrorIs(t, err, fs.ErrPermission)
+			_, err = inspect(deniedRepository(t, ".codex/agents/reviewer.toml"))
+			require.ErrorIs(t, err, fs.ErrPermission)
+		})
+
 		t.Run("どちらかの環境を読めなければ失敗する", func(t *testing.T) {
 			t.Parallel()
 
@@ -530,6 +552,13 @@ func Test_repository_sections(t *testing.T) {
 			assert.Empty(t, index)
 		})
 
+		t.Run("有るかを確かめられなければ、索引から黙って外さずに失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := deniedRepository(t, ".claude/skills/demo/SKILL.md").sections(claudeSkills, []string{"demo"})
+			require.ErrorIs(t, err, fs.ErrPermission)
+		})
+
 		t.Run("読めなければ失敗する", func(t *testing.T) {
 			t.Parallel()
 
@@ -568,17 +597,6 @@ func Test_inspectCodexSkills(t *testing.T) {
 			assert.Equal(t, []finding{
 				{".codex/skills/demo", 1, "structure", "`agents/openai.yaml`（Codex UI メタデータ）がありません"},
 			}, findings)
-		})
-
-		t.Run("入口と同じ名前のディレクトリを、検査の全体で指摘する", func(t *testing.T) {
-			t.Parallel()
-
-			files := soundFiles()
-			delete(files, ".codex/skills/demo/SKILL.md")
-			files[".codex/skills/demo/SKILL.md/a.txt"] = &fstest.MapFile{}
-			result, err := inspect(openFiles(t, files))
-			require.NoError(t, err)
-			assert.Equal(t, checkCodexSkillFiles(".codex/skills/demo", false, true), result.findings)
 		})
 
 		t.Run("入口の無いスキルは、ファイルの欠けだけを指摘する", func(t *testing.T) {

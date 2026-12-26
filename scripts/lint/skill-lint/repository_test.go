@@ -49,6 +49,12 @@ func (d deniedFS) Stat(name string) (fs.FileInfo, error) {
 	return d.MapFS.Stat(name)
 }
 
+func deniedRepository(t *testing.T, denied string) *repository {
+	t.Helper()
+
+	return openFiles(t, deniedFS{MapFS: soundFiles(), denied: denied})
+}
+
 func skillEntry(name string) *fstest.MapFile {
 	return &fstest.MapFile{Data: []byte("---\nname: " + name + "\ndescription: d\n---\n# 題\n")}
 }
@@ -304,6 +310,13 @@ func Test_repository_readIfPresent(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("有るかを確かめられなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := deniedRepository(t, "docs").readIfPresent("docs")
+			require.ErrorIs(t, err, fs.ErrPermission)
+		})
+
 		t.Run("無ければ、失敗とせずに nil を返す", func(t *testing.T) {
 			t.Parallel()
 
@@ -321,29 +334,20 @@ func Test_repository_readIfPresent(t *testing.T) {
 	})
 }
 
-func Test_repository_isPresent(t *testing.T) {
+func Test_repository_stat(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("ファイルもディレクトリも、有ると答える", func(t *testing.T) {
+		t.Run("有るものの種別を返す", func(t *testing.T) {
 			t.Parallel()
 
-			repo := soundRepository(t)
-
-			present, err := repo.isPresent("docs")
+			info, present, err := soundRepository(t).stat("docs")
 			require.NoError(t, err)
-			assert.True(t, present)
-
-			present, err = repo.isPresent("docs/rules.md")
-			require.NoError(t, err)
-			assert.True(t, present)
+			require.True(t, present)
+			assert.True(t, info.IsDir())
 		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
 
 		t.Run("無いもの、ファイルの下、循環するリンクを、失敗とせずに無いと答える", func(t *testing.T) {
 			t.Parallel()
@@ -353,34 +357,27 @@ func Test_repository_isPresent(t *testing.T) {
 			require.NoError(t, os.Symlink("loop", filepath.Join(root, "loop")))
 			repo := openFiles(t, os.DirFS(root))
 
-			present, err := repo.isPresent("none")
+			_, present, err := repo.stat("none")
 			require.NoError(t, err)
 			assert.False(t, present)
 
-			present, err = repo.isPresent("file/below")
+			_, present, err = repo.stat("file/below")
 			require.NoError(t, err)
 			assert.False(t, present)
 
-			present, err = repo.isPresent("loop")
+			_, present, err = repo.stat("loop")
 			require.NoError(t, err)
 			assert.False(t, present)
 		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
 
 		t.Run("権限が無くて確かめられなければ、無いとせずに失敗する", func(t *testing.T) {
 			t.Parallel()
 
-			repo := openFiles(t, deniedFS{MapFS: soundFiles(), denied: ".codex"})
-
-			_, err := repo.isPresent(".codex")
-			require.ErrorIs(t, err, fs.ErrPermission)
-
-			_, err = repo.filesUnder(".codex", ".md", func(string) bool { return false })
-			require.ErrorIs(t, err, fs.ErrPermission)
-
-			_, err = repo.list(".codex", fs.DirEntry.IsDir)
-			require.ErrorIs(t, err, fs.ErrPermission)
-
-			_, err = repo.readIfPresent(".codex")
+			_, _, err := deniedRepository(t, ".codex").stat(".codex")
 			require.ErrorIs(t, err, fs.ErrPermission)
 		})
 	})
@@ -435,13 +432,15 @@ func Test_repository_isFile(t *testing.T) {
 			files := soundFiles()
 			files["docs/link.md"] = &fstest.MapFile{Mode: fs.ModeSymlink, Data: []byte("rules.md")}
 			repo := openFiles(t, files)
-			assert.True(t, repo.isFile("docs/rules.md"))
-			assert.True(t, repo.isFile("docs/link.md"))
-		})
-	})
 
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
+			present, err := repo.isFile("docs/rules.md")
+			require.NoError(t, err)
+			assert.True(t, present)
+
+			present, err = repo.isFile("docs/link.md")
+			require.NoError(t, err)
+			assert.True(t, present)
+		})
 
 		t.Run("ディレクトリ、先の無いリンク、無いものを、ファイルではないと答える", func(t *testing.T) {
 			t.Parallel()
@@ -449,9 +448,29 @@ func Test_repository_isFile(t *testing.T) {
 			files := soundFiles()
 			files["docs/broken.md"] = &fstest.MapFile{Mode: fs.ModeSymlink, Data: []byte("none.md")}
 			repo := openFiles(t, files)
-			assert.False(t, repo.isFile("docs"))
-			assert.False(t, repo.isFile("docs/broken.md"))
-			assert.False(t, repo.isFile("docs/none.md"))
+
+			present, err := repo.isFile("docs")
+			require.NoError(t, err)
+			assert.False(t, present)
+
+			present, err = repo.isFile("docs/broken.md")
+			require.NoError(t, err)
+			assert.False(t, present)
+
+			present, err = repo.isFile("docs/none.md")
+			require.NoError(t, err)
+			assert.False(t, present)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("確かめられなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := deniedRepository(t, "docs/rules.md").isFile("docs/rules.md")
+			require.ErrorIs(t, err, fs.ErrPermission)
 		})
 	})
 }
@@ -473,6 +492,13 @@ func Test_repository_list(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("有るかを確かめられなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := deniedRepository(t, "docs").list("docs", fs.DirEntry.IsDir)
+			require.ErrorIs(t, err, fs.ErrPermission)
+		})
 
 		t.Run("置き場が無ければ、失敗とせずに何も返さない", func(t *testing.T) {
 			t.Parallel()
@@ -554,6 +580,13 @@ func Test_repository_filesUnder(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("有るかを確かめられなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := deniedRepository(t, "docs").filesUnder("docs", ".md", func(string) bool { return false })
+			require.ErrorIs(t, err, fs.ErrPermission)
+		})
 
 		t.Run("置き場が無ければ何も返さず、読めなければ失敗する", func(t *testing.T) {
 			t.Parallel()

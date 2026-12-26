@@ -104,7 +104,7 @@ func (r *repository) read(file string) (string, error) {
 }
 
 func (r *repository) readIfPresent(file string) (*string, error) {
-	present, err := r.isPresent(file)
+	_, present, err := r.stat(file)
 	if err != nil {
 		return nil, err
 	}
@@ -121,18 +121,18 @@ func (r *repository) readIfPresent(file string) (*string, error) {
 	return &content, nil
 }
 
-func (r *repository) isPresent(file string) (bool, error) {
-	_, err := fs.Stat(r.files, file)
+func (r *repository) stat(file string) (info fs.FileInfo, present bool, err error) {
+	info, err = fs.Stat(r.files, file)
 	if err == nil {
-		return true, nil
+		return info, true, nil
 	}
 
 	absent := func(target error) bool { return xerrors.Is(err, target) }
 	if slices.ContainsFunc([]error{fs.ErrNotExist, syscall.ENOTDIR, syscall.ELOOP}, absent) {
-		return false, nil
+		return nil, false, nil
 	}
 
-	return false, xerrors.Wrap(err, "failed to stat")
+	return nil, false, xerrors.Wrap(err, "failed to stat")
 }
 
 func (r *repository) exists(file string) bool {
@@ -141,14 +141,14 @@ func (r *repository) exists(file string) bool {
 	return err == nil && (info.IsDir() || !strings.HasSuffix(file, "/"))
 }
 
-func (r *repository) isFile(file string) bool {
-	info, err := fs.Stat(r.files, file)
+func (r *repository) isFile(file string) (bool, error) {
+	info, present, err := r.stat(file)
 
-	return err == nil && !info.IsDir()
+	return present && !info.IsDir(), err
 }
 
 func (r *repository) list(dir string, accept func(fs.DirEntry) bool) ([]string, error) {
-	present, err := r.isPresent(dir)
+	_, present, err := r.stat(dir)
 	if err != nil || !present {
 		return nil, err
 	}
@@ -176,7 +176,7 @@ func (r *repository) markdown(root string) ([]string, error) {
 }
 
 func (r *repository) filesUnder(root, suffix string, skips func(string) bool) ([]string, error) {
-	present, err := r.isPresent(root)
+	_, present, err := r.stat(root)
 	if err != nil || !present {
 		return nil, err
 	}

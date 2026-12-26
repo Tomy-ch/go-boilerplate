@@ -246,7 +246,13 @@ func (r *repository) sections(skillsDir string, skills []string) (sectionIndex, 
 
 	for _, name := range skills {
 		file := path.Join(skillsDir, name, entryFile)
-		if !r.isFile(file) {
+
+		present, err := r.isFile(file)
+		if err != nil {
+			return nil, err
+		}
+
+		if !present {
 			continue
 		}
 
@@ -268,12 +274,20 @@ func inspectCodexSkills(repo *repository, codex environment) ([]finding, error) 
 		skillDir := path.Join(codexSkills, name)
 		file := path.Join(skillDir, entryFile)
 
-		findings = append(findings, checkCodexSkillFiles(
-			skillDir, repo.isFile(file), repo.isFile(path.Join(skillDir, codexMetadataFile)),
-		)...)
+		hasEntry, err := repo.isFile(file)
+		if err != nil {
+			return nil, err
+		}
+
+		hasMetadata, err := repo.isFile(path.Join(skillDir, codexMetadataFile))
+		if err != nil {
+			return nil, err
+		}
+
+		findings = append(findings, checkCodexSkillFiles(skillDir, hasEntry, hasMetadata)...)
 
 		// doc-pair:begin
-		if !repo.isFile(file) {
+		if !hasEntry {
 			continue
 		}
 
@@ -299,7 +313,13 @@ func inspectCodexAgents(repo *repository, codex environment) ([]finding, error) 
 
 	for _, name := range codex.agents {
 		file := path.Join(codexAgents, name+codexAgentSuffix)
-		if !repo.isFile(file) {
+
+		present, err := repo.isFile(file)
+		if err != nil {
+			return nil, err
+		}
+
+		if !present {
 			findings = append(findings, finding{file, 1, "structure", "`" + path.Base(file) + "` がファイルではありません"})
 		}
 	}
