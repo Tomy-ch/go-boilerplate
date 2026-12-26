@@ -690,7 +690,7 @@ and a rewritten ADR are not the same amount of work to re-extract.
 | `make gh-login` | Logs in to GitHub using `gh` command. | Uses browser-based authentication. |
 | `make delete-all-labels` | Deletes all existing labels in the GitHub repository. | None |
 | `make create-default-labels` | Creates default labels based on `.github/settings/labels.json`. | None |
-| `make apply-branch-protection` | Creates or updates each named ruleset in `.github/settings/branch-protection.json`. | Other rulesets stay in place. See `.github/settings/README.md` for the CI Gate migration. |
+| `make apply-branch-protection` | Creates or updates each named ruleset in `.github/settings/branch-protection.json`. | Other rulesets stay in place. See `.github/settings/README.md` for what to confirm before applying. |
 | `make enable-workflows` | Enables every workflow left in `disabled_fork` state. | Idempotent. A newly created repository starts with all workflows disabled. |
 
 ### GitHub repository initialization related
