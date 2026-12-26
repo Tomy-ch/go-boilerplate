@@ -7,8 +7,9 @@
  */
 
 import fs from "node:fs";
+import path from "node:path";
 
-import { listFilesRecursive, toAbsolutePath, toRelativePath } from "./file-utils";
+import { toAbsolutePath, toRelativePath } from "./file-utils";
 import { ROOT_DIR } from "./runtime";
 
 /** ベースラインの、リポジトリルートからの相対パス。 */
@@ -50,6 +51,22 @@ export function countMarkerLines(content: string): number {
   return content.split("\n").filter((line) => MARKER_LINE.test(line)).length;
 }
 
+/** 走査対象の相対パスを列挙する。対象外のディレクトリには降りない。 */
+function listTargets(dir: string): string[] {
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const full = path.join(dir, entry.name);
+    const rel = toRelativePath(full).split(path.sep).join("/");
+
+    if (entry.isDirectory()) {
+      return EXCLUDED_DIRECTORIES.has(entry.name) || !isBaselineTarget(`${rel}/`)
+        ? []
+        : listTargets(full);
+    }
+
+    return entry.isFile() && isBaselineTarget(rel) ? [rel] : [];
+  });
+}
+
 /**
  * 実ツリーのマーカー行分布。キーは相対パスの昇順。
  *
@@ -58,15 +75,10 @@ export function countMarkerLines(content: string): number {
 export function scanRepository(): Baseline {
   const found: Array<[string, number]> = [];
 
-  const files = listFilesRecursive(ROOT_DIR, {
-    excludedDirectories: EXCLUDED_DIRECTORIES,
-    shouldIncludeFile: (entryPath) => isBaselineTarget(toRelativePath(entryPath)),
-  });
+  for (const rel of listTargets(ROOT_DIR)) {
+    const count = countMarkerLines(fs.readFileSync(toAbsolutePath(rel), "utf8"));
 
-  for (const file of files) {
-    const count = countMarkerLines(fs.readFileSync(file, "utf8"));
-
-    if (count > 0) found.push([toRelativePath(file), count]);
+    if (count > 0) found.push([rel, count]);
   }
 
   return Object.fromEntries(found.toSorted(([a], [b]) => a.localeCompare(b)));
