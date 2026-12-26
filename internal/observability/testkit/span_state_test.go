@@ -65,6 +65,42 @@ func TestSpanIDsOf(t *testing.T) {
 	})
 }
 
+func TestBaggageOf(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("ctxのBaggageをヘッダー表記で返す", func(t *testing.T) {
+			t.Parallel()
+
+			ctx := propagation.Baggage{}.Extract(context.Background(), propagation.MapCarrier{"baggage": "key=value"})
+
+			assert.Equal(t, "key=value", BaggageOf(ctx))
+			assert.Empty(t, BaggageOf(context.Background()))
+		})
+	})
+}
+
+func TestWithUnsampledSpan(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("有効だが記録も採取もしない別プロセスのspanを持たせる", func(t *testing.T) {
+			t.Parallel()
+
+			ctx := WithUnsampledSpan(context.Background())
+			sc := trace.SpanContextFromContext(ctx)
+
+			assert.Equal(t, SpanState{Valid: true}, SpanStateOf(ctx))
+			assert.False(t, sc.IsSampled())
+			assert.True(t, sc.IsRemote())
+		})
+	})
+}
+
 // TestPreserveGlobalProviders は、OTel の global を差し替えるため直列に実行します。
 func TestPreserveGlobalProviders(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/baggage"
 	metricnoop "go.opentelemetry.io/otel/metric/noop"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
@@ -31,6 +32,16 @@ func SpanIDsOf(ctx context.Context) (string, string) {
 	sc := trace.SpanContextFromContext(ctx)
 
 	return sc.TraceID().String(), sc.SpanID().String()
+}
+
+// BaggageOf は、ctx が持つ Baggage を W3C のヘッダー表記で返します。
+func BaggageOf(ctx context.Context) string { return baggage.FromContext(ctx).String() }
+
+// WithUnsampledSpan は、有効だが採取しないと決まった、別プロセスの span を持つ Context を返します。
+func WithUnsampledSpan(ctx context.Context) context.Context {
+	return trace.ContextWithRemoteSpanContext(ctx, trace.NewSpanContext(trace.SpanContextConfig{
+		TraceID: trace.TraceID{1}, SpanID: trace.SpanID{1},
+	}))
 }
 
 // PreserveGlobalProviders は、OTel の global に据えた provider と propagator を、テスト終了時に呼び出し時点の値へ戻します。
