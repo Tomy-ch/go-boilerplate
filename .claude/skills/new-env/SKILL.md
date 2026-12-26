@@ -222,6 +222,13 @@ After each file edit, verify the edit landed (the `Edit` tool reports success or
 
 Do not run tests or lint as a step of this skill: `AGENTS.md`, *Recommended Commands*, says when to run them locally. Formatting is left to `/commit` and CI. CI decides whether the tests pass and measures what they cover.
 
+Do confirm that what you wrote compiles, once, over the packages you touched. `go vet` also type-checks the test files. If either command fails, fix it before going on:
+
+```bash
+go build ./path/to/pkg/...
+go vet ./path/to/pkg/...
+```
+
 If a test you ran locally fails, surface the failure and stop. Do NOT roll back the edits; the user decides whether to fix forward.
 
 ### Coverage check
@@ -282,6 +289,7 @@ Before reporting completion, confirm:
 - [ ] All 6 env files updated with the new var under the matching subsystem comment
 - [ ] `env/README.md` and `env/README.ja.md` updated with a new table row
 - [ ] `config_testing_setter.go` was NOT touched unless explicitly requested
+- [ ] `go build` and `go vet` passed over the touched packages
 - [ ] Tests and lint not run as a step; the final summary says what was not run locally
 - [ ] Every new code path in `internal/config` has a test (or the gap is explicitly noted if mock scope skipped)
 - [ ] No commits / pushes were performed

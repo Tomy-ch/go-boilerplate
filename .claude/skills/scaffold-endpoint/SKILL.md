@@ -175,7 +175,7 @@ Each child skill independently:
 - Invokes its own test-perspective subagent
 - Runs `make gen-api` if needed
 - Writes its own files
-- Leaves tests and lint to CI
+- Confirms with `go build` and `go vet` that the packages it touched compile, and leaves tests and lint to CI
 - Surfaces TODO + FB on failure
 
 Each layer is confirmed with the user, so the human stays in the loop on the judgment-heavy steps.
@@ -281,7 +281,7 @@ Before reporting completion, confirm:
 - [ ] **Mode A**: requirements clarified (Phase 1) → codebase explored via `Explore` (Phase 2) → approach chosen via `Plan` within the rails (Phase 3) → input artifacts drafted, user-approved, and `make gen-api`/`gen-query` run (Phase 4)
 - [ ] `verify-spec` ran; chain aborted if any violation (Phase 5)
 - [ ] `scaffold-domain` / `-infra-db` / `-usecase` / `-controller` each ran successfully (or failed and chain halted) (Phase 6)
-- [ ] Tests and lint not run per child skill; at most one local run, after all of them; runtime curl / auth / key error paths / o11y trace confirmed (Phase 7)
+- [ ] Each child skill confirmed that its packages compile; tests and lint not run per child skill; at most one local run, after all of them; runtime curl / auth / key error paths / o11y trace confirmed (Phase 7)
 - [ ] Quality Review ran (`impl-review` + `arch-check` + `test-review`); findings surfaced and fix decision taken (Phase 8)
 - [ ] Consolidated Japanese summary with per-layer file counts, and tests and lint reported as left to CI (Phase 9)
 - [ ] No commits / pushes

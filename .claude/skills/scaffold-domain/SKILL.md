@@ -138,6 +138,13 @@ This processes the `//go:generate mockgen` directive in `<aggregate>_repository.
 
 Do not run tests or lint as a step of this skill: `AGENTS.md`, *Recommended Commands*, says when to run them locally. Formatting is left to `/commit` and CI. CI decides whether the tests pass and measures what they cover.
 
+Do confirm that what you wrote compiles, once, over the packages you touched. `go vet` also type-checks the test files. If either command fails, fix it before going on:
+
+```bash
+go build ./path/to/pkg/...
+go vet ./path/to/pkg/...
+```
+
 Domain tests must reach 100% per the project's testing convention. Read the generated code against its tests, and add a test for any branch they miss (likely an invariant or VO factory path).
 
 If a test you ran locally fails:
@@ -202,6 +209,7 @@ Before reporting completion, confirm:
 - [ ] Files written in dependency order (constant → error → entity → repository → VO → tests)
 - [ ] `make gen-api` executed; mock file present
 - [ ] Every branch has a test
+- [ ] `go build` and `go vet` passed over the touched packages
 - [ ] Tests and lint not run as a step; the final summary says what was not run locally
 - [ ] No commits / pushes
 - [ ] Final summary in Japanese

@@ -169,7 +169,7 @@ child skill 間で成否ステータスを伝播:
 - 自身の test 観点 subagent を起動
 - 必要なら `make gen-api` 実行
 - 自身のファイルを書き込み
-- テストと lint は CI に任せる
+- 触ったパッケージがコンパイルできることを `go build` と `go vet` で確かめ、テストと lint は CI に任せる
 - 失敗時 TODO + FB を surface
 
 layer ごとにユーザー確認を挟むので、判断を要する箇所で human-in-the-loop が保たれる。
@@ -273,7 +273,7 @@ commit しない。push しない。
 - [ ] **モード A**: 要件明確化（Phase 1）→ `Explore` で探索（Phase 2）→ レール内で `Plan` により案選択（Phase 3）→ 入力アーティファクトをドラフト・ユーザー承認・`make gen-api`/`gen-query` 実行（Phase 4）
 - [ ] `verify-spec` 実行、違反時は chain 中断（Phase 5）
 - [ ] `scaffold-domain` / `-infra-db` / `-usecase` / `-controller` 各々成功実行（または失敗時 chain 停止）（Phase 6）
-- [ ] child ごとにテストと lint を走らせていない。手元の実行は、全 child の後の 1 回まで; ランタイム curl / 認証 / 主要異常系 / o11y トレース確認（Phase 7）
+- [ ] 各 child が、触ったパッケージのコンパイルを確かめた。child ごとにテストと lint を走らせていない。手元の実行は、全 child の後の 1 回まで; ランタイム curl / 認証 / 主要異常系 / o11y トレース確認（Phase 7）
 - [ ] 品質レビュー実行（`impl-review` + `arch-check` + `test-review`）; 指摘 surface と対応判断（Phase 8）
 - [ ] layer ごとのファイル数と、テストと lint を CI に任せたことを含む統合日本語サマリ（Phase 9）
 - [ ] commit / push なし

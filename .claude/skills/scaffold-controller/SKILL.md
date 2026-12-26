@@ -165,13 +165,20 @@ Test file conventions:
 
 Do not run tests or lint as a step of this skill: `AGENTS.md`, *Recommended Commands*, says when to run them locally. Formatting is left to `/commit` and CI. CI decides whether the tests pass and measures what they cover.
 
+Do confirm that what you wrote compiles, once, over the packages you touched. `go vet` also type-checks the test files. If either command fails, fix it before going on:
+
+```bash
+go build ./path/to/pkg/...
+go vet ./path/to/pkg/...
+```
+
 Handler tests target 100% (per project convention). Read the handler against its tests, and add a test for any path they miss. If a test you ran locally fails, surface + TODO + FB.
 
 > **DI verification (runtime):** `go build` / `make go-test` do NOT construct the Fx graph — a missing provider, an unregistered `BindHandler`, or a mismatched constructor signature only fails at **app startup**, not at compile/test time. After the DI registration (`fx.Invoke(<pkg>.BindHandler)`), confirm the app actually boots: with `make serve` running, `air` rebuilds on save — verify the `api_server` logs reach `[Fx] RUNNING` ("http server started") with no Fx `provide` / `invoke` errors. Fresh-env caveat: the container builds in **vendor mode**, so run `make tidy-lib` (generates `vendor/`) first — otherwise it fails with `inconsistent vendoring` before Fx even runs.
 
 ## Step 7. Chain Integration Test
 
-Once the handler and its tests are written, invoke `scaffold-integration-test` (via the `Skill` tool) as the final step, passing the feature name + handler package path + usecase package in context so it skips its own identity `AskUserQuestion`. It generates the feature's HTTP-boundary test under `internal/integration/<feature>_test.go` (Router → Middleware → Handler → Presenter, usecase mocked).
+Once `go build` and `go vet` pass, invoke `scaffold-integration-test` (via the `Skill` tool) as the final step, passing the feature name + handler package path + usecase package in context so it skips its own identity `AskUserQuestion`. It generates the feature's HTTP-boundary test under `internal/integration/<feature>_test.go` (Router → Middleware → Handler → Presenter, usecase mocked).
 
 - If `internal/integration/<feature>_test.go` already exists, `scaffold-integration-test` aborts (hand back to manual editing) — surface that and continue to closing.
 - A failure inside `scaffold-integration-test` does NOT roll back the handler; surface its FB and let the user decide.
@@ -235,6 +242,7 @@ Remains protected:
 - [ ] Implementation file written; method signatures match generated interface exactly
 - [ ] Test file written with testkit/testecho + testkit/testassert patterns
 - [ ] `internal/di/module/controller.go` updated with new `BindHandler` entry inside `fx.Invoke(...)`
+- [ ] `go build` and `go vet` passed over the touched packages
 - [ ] Tests and lint not run as a step; the final summary says what was not run locally
 - [ ] `scaffold-integration-test` chained as the final step (its skip-if-exists / failure surfaced, no rollback)
 - [ ] No commits / pushes

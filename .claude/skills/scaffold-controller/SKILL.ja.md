@@ -159,13 +159,20 @@ Agent tool を起動して controller 層 test 観点を実装前に列挙:
 
 テストと lint は、この skill の手順としては走らせない。手元で走らせてよい場合は `AGENTS.md` の「推奨コマンド」が決める。フォーマットは `/commit` と CI に任せる。テストの合否は CI が決め、カバレッジも CI が測る。
 
+書いたものがコンパイルできることは、触ったパッケージだけを対象に 1 回確かめる。`go vet` はテストのファイルの型も見る。どちらかが失敗したら、直してから先へ進む:
+
+```bash
+go build ./path/to/pkg/...
+go vet ./path/to/pkg/...
+```
+
 handler test の目標は 100%（project 規約）。handler をテストと突き合わせて読み、漏れている経路にテストを足す。手元で走らせたテストが失敗したときは surface + TODO + FB。
 
 > **DI 検証（runtime）:** `go build` / `make go-test` は Fx グラフを構築しない — provider 欠落・`BindHandler` の未登録・コンストラクタのシグネチャ不整合は、コンパイル/テストではなく**アプリ起動時**に初めて失敗する。DI 登録（`fx.Invoke(<pkg>.BindHandler)`）後はアプリが実際に起動するか確認する: `make serve` 稼働中なら保存で `air` が再ビルドするので、`api_server` のログが `[Fx] RUNNING`（"http server started"）に到達し、Fx の `provide` / `invoke` エラーが無いことを確認する。新規環境の注意: コンテナは **vendor モード**でビルドするため先に `make tidy-lib`（`vendor/` 生成）を実行する — 未生成だと Fx 実行前に `inconsistent vendoring` で失敗する。
 
 ## Step 7. integration テストを chain
 
-handler とテストを書き終えたら、最終ステップとして `scaffold-integration-test`（`Skill` ツール経由）を呼ぶ。feature 名 + handler パッケージパス + usecase パッケージを context で渡し、子側の identity `AskUserQuestion` を省略させる。これにより feature の HTTP 境界テスト `internal/integration/<feature>_test.go`（Router → Middleware → Handler → Presenter、usecase は mock）が生成される。
+`go build` と `go vet` が通ったら、最終ステップとして `scaffold-integration-test`（`Skill` ツール経由）を呼ぶ。feature 名 + handler パッケージパス + usecase パッケージを context で渡し、子側の identity `AskUserQuestion` を省略させる。これにより feature の HTTP 境界テスト `internal/integration/<feature>_test.go`（Router → Middleware → Handler → Presenter、usecase は mock）が生成される。
 
 - `internal/integration/<feature>_test.go` が既存なら `scaffold-integration-test` は中断（手動編集に委ねる）— surface してクロージングへ進む
 - `scaffold-integration-test` 内の失敗は handler を rollback しない。FB を surface し、ユーザー判断に委ねる
@@ -229,6 +236,7 @@ commit しない。
 - [ ] 実装ファイル書き込み; method signature が生成 interface と完全一致
 - [ ] テストファイル書き込み (testkit/testecho + testkit/testassert)
 - [ ] `internal/di/module/controller.go` 更新（新 `BindHandler` を `fx.Invoke(...)` 内に追加）
+- [ ] 触ったパッケージで `go build` と `go vet` が通った
 - [ ] テストと lint を手順として走らせていない。手元で走らせていないものを最終サマリに書いた
 - [ ] `scaffold-integration-test` を最終ステップで chain（既存時 skip / 失敗を surface、rollback なし）
 - [ ] commit / push なし

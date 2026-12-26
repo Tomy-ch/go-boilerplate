@@ -168,6 +168,13 @@ Test file conventions:
 
 Do not run tests or lint as a step of this skill: `AGENTS.md`, *Recommended Commands*, says when to run them locally. Formatting is left to `/commit` and CI. CI decides whether the tests pass and measures what they cover.
 
+Do confirm that what you wrote compiles, once, over the packages you touched. `go vet` also type-checks the test files. If either command fails, fix it before going on:
+
+```bash
+go build ./path/to/pkg/...
+go vet ./path/to/pkg/...
+```
+
 Infra layer targets ≥85%. Read the mapped methods against their tests, and add a test for any path they miss. If a test you ran locally fails: TODO + FB; no auto-rollback.
 
 > **DI verification (runtime):** `go build` / `make go-test` do NOT construct the Fx graph — a missing provider, an unregistered `New`, or a mismatched constructor signature only fails at **app startup**, not at compile/test time. After the DI registration (`fx.Provide(<aggregate>.New)`), confirm the app actually boots: with `make serve` running, `air` rebuilds on save — verify the `api_server` logs reach `[Fx] RUNNING` ("http server started") with no Fx `provide` / `invoke` errors. Fresh-env caveat: the container builds in **vendor mode**, so run `make tidy-lib` (generates `vendor/`) first — otherwise it fails with `inconsistent vendoring` before Fx even runs.
@@ -230,6 +237,7 @@ Remains protected:
 - [ ] Implementation file written; mapped methods call sqlc gen, unmapped methods have TODO stub
 - [ ] Test file written; tests only for mapped methods
 - [ ] `internal/di/module/persistence.go` updated with new `fx.Provide`
+- [ ] `go build` and `go vet` passed over the touched packages
 - [ ] Tests and lint not run as a step; the final summary says what was not run locally
 - [ ] Final summary clearly lists mapped count + unmapped count + next-step guidance
 - [ ] No commits / pushes

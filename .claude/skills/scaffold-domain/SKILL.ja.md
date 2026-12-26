@@ -132,6 +132,13 @@ make gen-api
 
 テストと lint は、この skill の手順としては走らせない。手元で走らせてよい場合は `AGENTS.md` の「推奨コマンド」が決める。フォーマットは `/commit` と CI に任せる。テストの合否は CI が決め、カバレッジも CI が測る。
 
+書いたものがコンパイルできることは、触ったパッケージだけを対象に 1 回確かめる。`go vet` はテストのファイルの型も見る。どちらかが失敗したら、直してから先へ進む:
+
+```bash
+go build ./path/to/pkg/...
+go vet ./path/to/pkg/...
+```
+
 domain テストはプロジェクト規約で 100% 必須。生成したコードをテストと突き合わせて読み、漏れている分岐（多くは invariant or VO factory パス）にテストを足す。
 
 手元で走らせたテストが失敗したとき:
@@ -194,6 +201,7 @@ commit しない。次の scaffold skill を起動しない。
 - [ ] 依存順序（constant → error → entity → repository → VO → tests）で書き込み
 - [ ] `make gen-api` 実行、mock ファイル存在確認
 - [ ] 全分岐にテストがある
+- [ ] 触ったパッケージで `go build` と `go vet` が通った
 - [ ] テストと lint を手順として走らせていない。手元で走らせていないものを最終サマリに書いた
 - [ ] commit / push なし
 - [ ] 最終サマリは日本語

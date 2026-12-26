@@ -126,6 +126,13 @@ Write `internal/integration/<feature>_test.go`:
 
 Do not run tests or lint as a step of this skill: `AGENTS.md`, *Recommended Commands*, says when to run them locally. Formatting is left to `/commit` and CI. CI decides whether the tests pass and measures what they cover.
 
+Do confirm that what you wrote compiles, once, over the packages you touched. `go vet` also type-checks the test files. If either command fails, fix it before going on:
+
+```bash
+go build ./path/to/pkg/...
+go vet ./path/to/pkg/...
+```
+
 > **Environment note:** if you do run `make go-test` locally, it requires the dev environment to be running for the DB-backed suites in the same run; bring it up with the dedicated make targets (`make serve` → **`make db-init`**, which migrates **and seeds** both local & test DBs — seed data is assumed by the suite), **not raw `docker compose`** and not a bare `db-*-migrate-up`. If a local target fails on a tool version mismatch (e.g. `golangci-lint` v1/v2 config error), realign with `make install-tools` (`make sync-versions` first if `mise.toml` changed) rather than hand-editing `PATH`.
 
 If a test you ran locally fails: surface the failing test output + leave a `// TODO:` at the problem case + FB summary. No auto-rollback.
@@ -175,6 +182,7 @@ Remains protected:
 - [ ] Test-perspective subagent invoked; viewpoints captured before any write
 - [ ] Plan displayed and confirmed via `AskUserQuestion`
 - [ ] `internal/integration/<feature>_test.go` written using existing helpers, Japanese subtest names, `t.Parallel()`
+- [ ] `go build` and `go vet` passed over the touched packages
 - [ ] Tests and lint not run as a step; the final summary says what was not run locally
 - [ ] No commits / pushes
 - [ ] Final summary in Japanese

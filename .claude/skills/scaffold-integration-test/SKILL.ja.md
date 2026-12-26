@@ -120,6 +120,13 @@ Agent ツール（`subagent_type: general-purpose`）で、書き込み前に HT
 
 テストと lint は、この skill の手順としては走らせない。手元で走らせてよい場合は `AGENTS.md` の「推奨コマンド」が決める。フォーマットは `/commit` と CI に任せる。テストの合否は CI が決め、カバレッジも CI が測る。
 
+書いたものがコンパイルできることは、触ったパッケージだけを対象に 1 回確かめる。`go vet` はテストのファイルの型も見る。どちらかが失敗したら、直してから先へ進む:
+
+```bash
+go build ./path/to/pkg/...
+go vet ./path/to/pkg/...
+```
+
 > **環境に関する注記:** 手元で `make go-test` を走らせる場合は、同一実行内の DB 依存スイートのために開発環境が起動している必要がある。**生 `docker compose` ではなく専用 make ターゲット**で起動する（`make serve` → **`make db-init`**。local/test 両 DB を migrate **かつ seed** する。スイートは seed 前提のため、`db-*-migrate-up` 単体では不十分）。手元で走らせたターゲットがツールのバージョン不整合（例: `golangci-lint` の v1/v2 config エラー）で失敗した場合は、`PATH` の手動書き換えではなく `make install-tools` で揃えてから再実行する（`mise.toml` 変更時は先に `make sync-versions`）。
 
 手元で走らせたテストが失敗したとき: 失敗テスト出力を surface + 該当ケースに `// TODO:` + FB サマリ。自動 rollback はしない。
@@ -169,6 +176,7 @@ commit はしない。
 - [ ] テスト観点 subagent を起動、書き込み前に観点を捕捉
 - [ ] 計画を提示し `AskUserQuestion` で確認
 - [ ] `internal/integration/<feature>_test.go` を既存ヘルパー・日本語 subtest 名・`t.Parallel()` で書いた
+- [ ] 触ったパッケージで `go build` と `go vet` が通った
 - [ ] テストと lint を手順として走らせていない。手元で走らせていないものを最終サマリに書いた
 - [ ] commit / push なし
 - [ ] 最終サマリは日本語

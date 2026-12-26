@@ -156,6 +156,13 @@ Processes the `//go:generate mockgen` directive in the new usecase file and prod
 
 Do not run tests or lint as a step of this skill: `AGENTS.md`, *Recommended Commands*, says when to run them locally. Formatting is left to `/commit` and CI. CI decides whether the tests pass and measures what they cover.
 
+Do confirm that what you wrote compiles, once, over the packages you touched. `go vet` also type-checks the test files. If either command fails, fix it before going on:
+
+```bash
+go build ./path/to/pkg/...
+go vet ./path/to/pkg/...
+```
+
 The target is 100% per project convention. Read the generated code against its tests, and add a test for any error / branch path they miss.
 
 If a test you ran locally fails: TODO + FB summary; no auto-rollback.
@@ -219,6 +226,7 @@ Before reporting completion, confirm:
 - [ ] Test file written with gomock setup + subagent viewpoints
 - [ ] `internal/di/module/usecase.go` updated with new `fx.Provide`
 - [ ] `make gen-api` executed; mock file present
+- [ ] `go build` and `go vet` passed over the touched packages
 - [ ] Tests and lint not run as a step; the final summary says what was not run locally
 - [ ] No commits / pushes
 - [ ] Final summary in Japanese

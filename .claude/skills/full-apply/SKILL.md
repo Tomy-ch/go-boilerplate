@@ -213,7 +213,8 @@ After committing, get the short hash `git rev-parse --short HEAD` (used in the 7
    ```
 
 2. Update the relevant row in `working.md` with ✅/⏭️ and the commit hash / reason. Update the
-   progress summary too.
+   progress summary too, and say there that tests and lint were not run locally and CI decides them.
+   If you did run some, write the scope and the result instead.
 
 ### 8. Stop Per Stop Granularity
 

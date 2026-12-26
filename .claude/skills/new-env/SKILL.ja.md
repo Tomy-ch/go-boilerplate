@@ -215,6 +215,13 @@ opt-in されたときだけ。
 
 テストと lint は、この skill の手順としては走らせない。手元で走らせてよい場合は `AGENTS.md` の「推奨コマンド」が決める。フォーマットは `/commit` と CI に任せる。テストの合否は CI が決め、カバレッジも CI が測る。
 
+書いたものがコンパイルできることは、触ったパッケージだけを対象に 1 回確かめる。`go vet` はテストのファイルの型も見る。どちらかが失敗したら、直してから先へ進む:
+
+```bash
+go build ./path/to/pkg/...
+go vet ./path/to/pkg/...
+```
+
 手元で走らせたテストが失敗したときは surface して停止。自動 rollback はしない（ユーザーが fix-forward を判断）。
 
 ### カバレッジ確認
@@ -273,6 +280,7 @@ CLAUDE.md / AGENTS.md の "Exception: Skill Execution" により、本スキル�
 - [ ] 6 env ファイル全てを該当サブシステムコメント配下に追加
 - [ ] `env/README.md`, `env/README.ja.md` にテーブル行追加
 - [ ] `config_testing_setter.go` は明示要求時のみ更新
+- [ ] 触ったパッケージで `go build` と `go vet` が通った
 - [ ] テストと lint を手順として走らせていない。手元で走らせていないものを最終サマリに書いた
 - [ ] `internal/config` の新しいコードパスすべてにテストがある（mock スコープ skip 時は、漏れを明示記録）
 - [ ] commit / push を行っていない

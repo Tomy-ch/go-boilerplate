@@ -219,6 +219,13 @@ If the test file already exists, do not rewrite it — append the new `TestXxx` 
 
 Do not run tests or lint as a step of this skill: `AGENTS.md`, *Recommended Commands*, says when to run them locally. Formatting is left to `/commit` and CI. CI decides whether the tests pass and measures what they cover.
 
+Do confirm that what you wrote compiles, once, over the packages you touched. `go vet` also type-checks the test files. If either command fails, fix it before going on:
+
+```bash
+go build ./path/to/pkg/...
+go vet ./path/to/pkg/...
+```
+
 1. **Read the subject against the new tests.** Every branch needs a case that asserts its distinctive outcome, and the package's coverage must not drop below its prior level or the 90 % project threshold for new / modified packages (`docs/testing-conventions.md`).
 2. **Mutation-check the regression-critical cases by reading.** For any case written to lock in a specific behavior or guard a known / just-fixed bug (not generic coverage cases), name the change to the **subject** that would bring the regression back (flip the condition, drop the guard, swap the field / arg), and the assertion that would then **FAIL**. If no assertion would, the test protects nothing — strengthen it until one does. This is the difference between a real regression test and a tautology; do it on the regression-critical cases, not every case. Only when reading does not settle it, inject the change, run that one test, and revert the change.
 
@@ -288,4 +295,5 @@ Before reporting completion, confirm:
 - [ ] Mocks come from `<package>/mock/`; no custom mocks added.
 - [ ] The subject source file was not edited.
 - [ ] Every branch of the subject has a case, and each regression-critical case names the assertion that would fail.
+- [ ] `go build` and `go vet` passed over the touched packages.
 - [ ] Tests and lint not run as a step; the final summary says what was not run locally.
