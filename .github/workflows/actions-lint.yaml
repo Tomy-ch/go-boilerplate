@@ -13,18 +13,13 @@ on:
       - 'mise.toml'
       - 'mise.tool.toml'
       - '.makefiles/github/lint.mk'
-      - 'scripts/pr-comment-secret-lint/index.ts'
-      - 'scripts/pr-comment-fence-lint/index.ts'
-      - 'scripts/actions-cutoff-lint/index.ts'
-      - 'scripts/actions-mise-pin-lint/**'
-      - 'scripts/required-check-lint/**'
-      - 'scripts/lib/workflow.ts'
-      - 'scripts/pr-comment-secret-lint/secret.ts'
-      - 'scripts/pr-comment-fence-lint/fence.ts'
-      - 'scripts/actions-cutoff-lint/cutoff.ts'
-      - 'scripts/package.json'
-      - 'scripts/pnpm-lock.yaml'
-      - 'scripts/pnpm-workspace.yaml'
+      - 'scripts/workflow/pr-comment-secret-lint/**'
+      - 'scripts/workflow/pr-comment-fence-lint/**'
+      - 'scripts/workflow/actions-cutoff-lint/**'
+      - 'scripts/workflow/actions-mise-pin-lint/**'
+      - 'scripts/workflow/required-check-lint/**'
+      - 'scripts/lib/workflow/**'
+      - 'scripts/lib/lintreport/**'
       - 'scripts/actions-shellcheck/**'
       - '**/*.sh'
       - '.github/settings/checks.json'
@@ -109,13 +104,8 @@ jobs:
       - name: Setup mise and required tools
         uses: ./.github/actions/setup-mise
         with:
-          tools: actionlint shellcheck node npm:pnpm
+          tools: actionlint shellcheck
           github-token: ${{ secrets.GITHUB_TOKEN }}
-
-      # The tree is the one `scripts/pnpm-lock.yaml` pins, so CI and the container resolve the
-      # same versions.
-      - name: Install the script tree for scripts/
-        run: pnpm install --dir scripts --frozen-lockfile
 
       - name: Run Actions lint
         id: actions-lint
@@ -129,10 +119,10 @@ jobs:
 
           if [ "$code" -eq 0 ]; then
             echo "status=success" >> "$GITHUB_OUTPUT"
-            echo "title=## ✅ Actions lint: PASS (actionlint + composite-action shellcheck + Node 検査群)" >> "$GITHUB_OUTPUT"
+            echo "title=## ✅ Actions lint: PASS (actionlint + composite-action shellcheck + workflow の検査群)" >> "$GITHUB_OUTPUT"
           else
             echo "status=failure" >> "$GITHUB_OUTPUT"
-            echo "title=## ❌ Actions lint: FAIL (actionlint + composite-action shellcheck + Node 検査群)" >> "$GITHUB_OUTPUT"
+            echo "title=## ❌ Actions lint: FAIL (actionlint + composite-action shellcheck + workflow の検査群)" >> "$GITHUB_OUTPUT"
           fi
 
           exit 0

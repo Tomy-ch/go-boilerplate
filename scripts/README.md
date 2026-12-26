@@ -98,7 +98,7 @@ alike: the runner differs (`make go-test-scripts` vs. `make scripts-test`), the 
   installed tree when a run goes through pnpm. The `tsx` entry returns to the repository root
   first: the scripts resolve their relative paths from there
 - Their decision logic lives beside each entry (`scripts/<tool>/*.ts`), in `scripts/lib/**` when it is
-  shared, and in `scripts/portal/*.ts`, separated from the CLI entry points on purpose: five of these scripts are gates, and a gate that stops inspecting reports
+  shared, and in `scripts/portal/*.ts`, separated from the CLI entry points on purpose: several of these scripts are gates, and a gate that stops inspecting reports
   a clean run rather than an error. `make scripts-test` / `make scripts-typecheck` are what keep a
   silent no-op from passing for a pass, and CI runs them in `scripts-check.yaml`
 - Setup scripts run after the sample API (and parts of this tooling) has been removed, so they must
