@@ -1,7 +1,5 @@
 # lexicon
 
-[English](README.md) | 日本語
-
 ドメインが共有する**語彙**。複数の集約から使われる、業務意味論を持つ値オブジェクトを意図的に小さく
 保った集合です。他の `internal/domain/**` パッケージは `lexicon/` を import してよく、`lexicon/` 自身は
 `pkg/**` と `internal/apperror` にのみ依存し、集約には依存しません。
@@ -54,7 +52,7 @@
 
 ## 強制
 
-depguard（`.golangci-full.yaml` の `maintain_a_sound_domain`）は domain ファイルに対して
+depguard（`.golangci.yaml` の `maintain_a_sound_domain`）は domain ファイルに対して
 `internal/domain/` を拒否しつつ `internal/domain/lexicon` を許可します。したがって domain→lexicon は
 許され、domain→他集約は禁止されます。
 

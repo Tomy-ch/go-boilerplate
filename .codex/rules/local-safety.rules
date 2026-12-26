@@ -15,8 +15,8 @@ prefix_rule(
     justification = "ファイル削除は Codex から実行しない",
 )
 
-# 復元不能または履歴を失わせる Git 操作は実行しない。特に `.codex/worktrees/` は
-# linked worktree の実体なので、`git clean -fdx` で削除してはならない。
+# 復元不能または履歴を失わせる Git 操作は実行しない。linked worktree の
+# 実体は配置先に関係なく `git clean -fdx` で削除してはならない。
 prefix_rule(
     pattern = ["git", ["clean", "filter-branch", "gc", "prune", "rebase", "reset", "restore", "update-ref"]],
     decision = "forbidden",
@@ -26,6 +26,13 @@ prefix_rule(
     pattern = ["git", "checkout"],
     decision = "forbidden",
     justification = "ファイルを破棄し得るため git switch を使う",
+)
+prefix_rule(
+    pattern = ["git", "switch", ["-f", "--force", "-C", "--force-create", "--discard-changes"]],
+    decision = "forbidden",
+    justification = "ローカルの変更や既存ブランチを破棄する切り替えは行わない",
+    match = ["git switch --discard-changes feature/example", "git switch -C feature/example"],
+    not_match = ["git switch -c feature/example"],
 )
 prefix_rule(
     pattern = ["git", "branch", ["-d", "-D", "--delete"]],

@@ -1,4 +1,5 @@
 name: DevSkim Scan
+run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', github.event.pull_request.number, github.base_ref, github.event.action) || github.workflow }}
 
 # DevSkim is a regex linter that carries no language front-end, so it reads every file
 # in the tree — Go, TypeScript, SQL, YAML, shell, Dockerfiles, Markdown — with one rule
@@ -20,7 +21,7 @@ name: DevSkim Scan
 # The version does not live in mise.toml, and the reason is not that mise cannot reach
 # NuGet — its `dotnet:` backend can. It is that the backend needs the .NET runtime itself
 # to become a mise-managed tool, which puts a whole language runtime into the version SSOT
-# for one linter, and that `scripts/tool-cooldown` has no publish-time source for a
+# for one linter, and that `scripts/toolchain/tool-cooldown` has no publish-time source for a
 # `dotnet:` backend, so such an entry is reported as unresolved rather than gated. Either
 # way `make tool-cooldown-gate` does not cover this version, and the `env:` block below is
 # its only pin.
@@ -68,21 +69,25 @@ jobs:
 
     steps:
       - name: Harden the runner
-        uses: step-security/harden-runner@b09bb98e06d4d774595224525879c09bc6e98c40 # v2.20.1
+        uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
         with:
           egress-policy: block
-          allowed-endpoints: >
-            agent.api.stepsecurity.io:443
-            api.github.com:443
-            github.com:443
-            codeload.github.com:443
-            objects.githubusercontent.com:443
-            raw.githubusercontent.com:443
-            release-assets.githubusercontent.com:443
-            *.actions.githubusercontent.com:443
-            *.blob.core.windows.net:443
-            api.nuget.org:443
-            globalcdn.nuget.org:443
+          dns-policy: allowed-domains-only
+          collect-process-info: false
+          enable-sudo: false
+          allowed-ips: |
+            127.0.0.100
+          allowed-domains: |
+            api.github.com
+            github.com
+            codeload.github.com
+            objects.githubusercontent.com
+            raw.githubusercontent.com
+            release-assets.githubusercontent.com
+            *.actions.githubusercontent.com
+            *.blob.core.windows.net
+            api.nuget.org
+            globalcdn.nuget.org
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -172,7 +177,7 @@ jobs:
 
       - name: Upload DevSkim report
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: devskim
           path: |
@@ -194,7 +199,7 @@ jobs:
       - name: Upload DevSkim SARIF to code scanning
         if: always()
         continue-on-error: true
-        uses: github/codeql-action/upload-sarif@5595ccaf912efad79be6eef63a5619ff05969be3 # v4.37.6
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: devskim.sarif
           category: devskim

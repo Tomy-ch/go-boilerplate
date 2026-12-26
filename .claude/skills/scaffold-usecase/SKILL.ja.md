@@ -2,7 +2,7 @@
 
 # Scaffold Usecase
 
-`docs/spec/<feature>/usecase.md` を入力に、1 feature の usecase 層を 1 パスで生成するスキル。interface / struct / constructor / methods / DTOs / tests / DI 登録を生成する。
+`docs/spec/usecase/<pkgpath>.md`（`<pkgpath>` は `internal/usecase/` 以下のパッケージパス）を入力に、1 feature の usecase 層を 1 パスで生成するスキル。interface / struct / constructor / methods / DTOs / tests / DI 登録を生成する。
 
 ## 使うとき
 
@@ -20,7 +20,7 @@
 
 **読み込み（常時）**:
 
-- `docs/spec/<feature>/usecase.md` — single source of truth
+- `docs/spec/usecase/<pkgpath>.md` — single source of truth
 - `internal/usecase/README.md` — layer 規約
 - `internal/usecase/boundary/README.md` — boundary 規約
 - `internal/usecase/<sibling>/<sibling>_usecase.go` — **二次** 参照（README の Implementation Example が canonical、既存コードは観察のみ）
@@ -37,7 +37,6 @@
 **`make` トリガ**:
 
 - `make gen-api` — `internal/usecase/<package>/mock/` 配下に Usecase mock 再生成
-- `make fix` + `make test` — 最終検証
 
 **触らない**:
 
@@ -50,7 +49,7 @@
 
 書き込み前に確認:
 
-1. `docs/spec/<feature>/usecase.md` 存在 + パース可
+1. `docs/spec/usecase/<pkgpath>.md` 存在 + パース可
 2. spec の各 `calls:` 参照:
    - `<aggregate>.Repository.<Method>` → domain Repository IF に存在
    - `<aggregate>.<BehaviorMethod>` or `<aggregate>.New` → domain に存在
@@ -63,14 +62,14 @@
 
 `AskUserQuestion` 起動直後（`scaffold-endpoint` から context 提供時は除く）:
 
-- 質問: 「対象 feature 名 (kebab-case)」
-- フリーテキスト。`docs/spec/<feature>/usecase.md` として解決
+- 質問: 「対象 usecase パッケージパス（`internal/usecase/` 以下。例: `address`, `product/ranking`, `user/search`）」
+- フリーテキスト。`docs/spec/usecase/<pkgpath>.md` として解決 — spec のツリーはパッケージのツリーを写すので、対象パッケージと spec パスは同じ 1 つの回答である
 
 スタンドアロン代替: `--spec=<path>`
 
 ## Step 1. spec + 参考 context 読み込み
 
-1. `usecase.md` YAML を inventory にパース:
+1. usecase spec の YAML を inventory にパース:
    - `interface`: package, name, methods (name + signature)
    - `dtos`: (name, fields) リスト
    - `dependencies`: (name, type) リスト — boundary + Repository IF
@@ -149,23 +148,30 @@ make gen-api
 
 ## Step 6. 検証
 
-```sh
-make fix
-make test
+テストと lint は、この skill の手順としては走らせない。手元で走らせてよい場合は `AGENTS.md` の「推奨コマンド」が決める。フォーマットは `/commit` と CI に任せる。テストの合否は CI が決め、カバレッジも CI が測る。
+
+書いたものがコンパイルできることは、触ったパッケージだけを対象に 1 回確かめる。`go vet` はテストのファイルの型も見る。どちらかが失敗したら、直してから先へ進む。この skill の範囲で直せなければ、報告して止まる。rollback はしない:
+
+```bash
+go build ./path/to/pkg/...
+go vet ./path/to/pkg/...
 ```
 
-`internal/usecase/<package>` のカバレッジ行確認。プロジェクト規約で 100% 目標。低下時は未到達 error / branch を特定して追加推奨。
+プロジェクト規約で 100% が目標。生成したコードをテストと突き合わせて読み、漏れている error / branch にテストを足す。
 
-失敗時: TODO + FB summary、自動 rollback なし。
+手元で走らせたテストが失敗したとき: TODO + FB summary、自動 rollback なし。
 
-> **DI 検証（runtime）:** `go build` / `make test` は Fx グラフを構築しない — provider 欠落・`New` の未登録・コンストラクタのシグネチャ不整合は、コンパイル/テストではなく**アプリ起動時**に初めて失敗する。DI 登録（`fx.Provide(<package>.New)`）後はアプリが実際に起動するか確認する: `make serve` 稼働中なら保存で `air` が再ビルドするので、`api_server` のログが `[Fx] RUNNING`（"http server started"）に到達し、Fx の `provide` / `invoke` エラーが無いことを確認する。新規環境の注意: コンテナは **vendor モード**でビルドするため先に `make tidy-lib`（`vendor/` 生成）を実行する — 未生成だと Fx 実行前に `inconsistent vendoring` で失敗する。
+> **DI 検証（runtime）:** `go build` / `make go-test` は Fx グラフを構築しない — provider 欠落・`New` の未登録・コンストラクタのシグネチャ不整合は、コンパイル/テストではなく**アプリ起動時**に初めて失敗する。DI 登録（`fx.Provide(<package>.New)`）後はアプリが実際に起動するか確認する: `make serve` 稼働中なら保存で `air` が再ビルドするので、`api_server` のログが `[Fx] RUNNING`（"http server started"）に到達し、Fx の `provide` / `invoke` エラーが無いことを確認する。新規環境の注意: コンテナは **vendor モード**でビルドするため先に `make tidy-lib`（`vendor/` 生成）を実行する — 未生成だと Fx 実行前に `inconsistent vendoring` で失敗する。
 
 ## Step 7. クロージング
 
 ```text
-<Package> usecase 層を生成しました。<N> ファイル作成 + DI 1 行追加、make test OK、coverage <X>%。
+<Package> usecase 層を生成しました。<N> ファイル作成 + DI 1 行追加。
+コンパイルは確かめました。テストと lint は手元で走らせていません。合否と coverage は CI で確かめます。
 次は scaffold-controller で handler、または scaffold-endpoint で残層を続行できます。
 ```
+
+手元で一部を走らせたときは、テストと lint の文を、走らせた範囲と結果に置き換える。
 
 commit しない。次の scaffold skill を起動しない。
 
@@ -212,6 +218,7 @@ commit しない。次の scaffold skill を起動しない。
 - [ ] テストファイル書き込み（gomock セット + subagent 観点）
 - [ ] `internal/di/module/usecase.go` に新 `fx.Provide` 追加
 - [ ] `make gen-api` 実行、mock ファイル存在確認
-- [ ] `make fix` + `make test` 実行、カバレッジ報告（または失敗時 TODO + FB）
+- [ ] 触ったパッケージで `go build` と `go vet` が通った
+- [ ] テストと lint を手順として走らせていない。手元で走らせていないものを最終サマリに書いた
 - [ ] commit / push なし
 - [ ] 最終サマリは日本語

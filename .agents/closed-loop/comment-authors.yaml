@@ -1,15 +1,15 @@
 # Closed loop — which comment authors are machines.
 #
-# THIS FILE IS A SKILL ARTIFACT, NOT DOCUMENTATION. It is read by the weekly closed-loop
-# aggregation when it scans the comments on issues and pull requests. Humans are not the
-# audience; the human-facing output is the weekly report.
+# THIS FILE IS A SKILL ARTIFACT, NOT DOCUMENTATION. Nothing reads it yet: the weekly closed-loop
+# aggregation does not fetch the comments on issues and pull requests. When it does, it must
+# exclude the authors listed here.
 #
-# Why this exists: the loop reads issue / PR comments because a reviewer's remark is where a
+# Why this exists: issue / PR comments are worth reading because a reviewer's remark is where a
 # problem is stated in words, and that never appears in a development session's own log. But on
 # this repository most comments are not remarks — they are scanner output. Measured over the last
 # thirty pull requests: 96 from `github-actions`, 22 from `sonarqubecloud`, 5 from
-# `github-advanced-security`, and 20 from a human. Without a filter, 86 % of what the loop reads
-# is machine noise, and the signal it was built to find is buried in it.
+# `github-advanced-security`, and 20 from a human. Without a filter, 86 % of what the loop
+# would read is machine noise, and the signal it was built to find would be buried in it.
 #
 # The filter is a declared list rather than a heuristic on the name. A heuristic ("contains bot",
 # "ends in [bot]") silently reclassifies a person whose account happens to match, and silently
@@ -23,8 +23,9 @@
 #   login    exact GitHub login, as it appears in `gh ... --json comments --jq '.[].author.login'`.
 #   why      what this account posts. Present so a later reader can tell whether it still applies.
 #
-# When a new integration starts commenting, add it here. The weekly report lists the authors it
-# classified as human, so an unlisted machine shows up there rather than passing unnoticed.
+# When a new integration starts commenting, add it here. Once comments are read, the weekly report
+# should list the authors it classified as human, so an unlisted machine shows up there rather than
+# passing unnoticed.
 
 machine_authors:
   - login: github-actions

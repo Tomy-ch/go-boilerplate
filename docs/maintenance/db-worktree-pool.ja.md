@@ -1,7 +1,5 @@
 # Shared Infra and the DB Slot Pool (parallel worktree development)
 
-English: [db-worktree-pool.md](db-worktree-pool.md)
-
 複数の git worktree（および主 checkout）が **単一の共有インフラ** を衝突なく並列利用するための仕組み。
 compose のサービスを 2 層に分ける:
 
@@ -12,7 +10,7 @@ compose のサービスを 2 層に分ける:
 
 DB の worktree 分離は「別コンテナ・別ポート」ではなく「同一インスタンス内の別データベース」
 （`wt<N>_local` / `wt<N>_test`）で行う。これにより DB 軸のホストポート割当が不要になり、「別 worktree が
-5432 を握っていて `make test` が動かせない」も「主 checkout の serve が worktree の DB と衝突する」も起きない。
+5432 を握っていて `make go-test` が動かせない」も「主 checkout の serve が worktree の DB と衝突する」も起きない。
 o11y は共有が利点になる（全 checkout のトレース / メトリクス / ログが 1 つの Grafana に集まる）。
 
 ## 不変条件: データベース : worktree = 1 : 0..1
@@ -31,8 +29,8 @@ o11y は共有が利点になる（全 checkout のトレース / メトリク�
 スキーマから生成物が作り直される、という形で後になって表面化する。そこで
 `make require-db-owner`（`.makefiles/database/pool.mk`）を、データベース名を解決する全ターゲットの
 前提条件に置いている — `db-migrate-*` / `db-seed` / `db-drop-tables` / `db-ensure` / `dump-schema` に加え、
-`make test` / `test-cached` / `gen-test-repo`（host 実行の `go test` が `DB_NAME_TEST` を読む）と
-`make serve` / `serve-build` / `serve-build-clean`（app コンテナが `DB_NAME_LOCAL` を読む）。
+`make go-test` / `go-test-cached` / `gen-test-repo`（host 実行の `go test` が `DB_NAME_TEST` を読む）と
+`make serve` / `serve-build` / `serve-build-clean`（app コンテナが解決値 `DB_LOCAL` を読む）。
 判定の実体は `internal/cli/dbslot` にある。リンク worktree は `git-dir` ≠ `git-common-dir` の
 食い違いで識別するため、主 checkout と CI は素通りする。`git` がそもそも答えられない場合も一律には
 扱わない。git 実行ファイルが無い場合（ツールランナーのコンテナ）と、git リポジトリでない場合は
@@ -40,7 +38,7 @@ o11y は共有が利点になる（全 checkout のトレース / メトリク�
 場合は失敗する — そこでは worktree でないと断定できず、黙ってフォールバックしないことこそが
 このガードの目的だからである。
 
-知っておくべき帰結: worktree では `make slot-acquire` するまで `make test` が落ちる。それが狙いで、
+知っておくべき帰結: worktree では `make slot-acquire` するまで `make go-test` が落ちる。それが狙いで、
 このガードが無かった頃は共有 `test` データベースに対して黙って走っていた。
 
 ## 仕組み
@@ -69,7 +67,8 @@ o11y は共有が利点になる（全 checkout のトレース / メトリク�
 - **占有情報** = acquire が worktree ルートに `.gobp-db-slot`（gitignore）を書き出す。`make` が
   `-include` して `.makefiles/docker/compose.mk` の既定値を上書きし、全ターゲットへ伝播する:
   - `DB_NAME_LOCAL` / `DB_NAME_TEST` = `wt<N>_local` / `wt<N>_test`（既定 `local` / `test`。host 実行の
-    `go test` は共有 DB の localhost:5432 経由でこの名前の自 worktree DB へ繋ぐ。`internal/config` のテスト設定が参照）
+    `go test` は共有 DB の localhost:5432 経由でこの名前の自 worktree DB へ繋ぐ。`internal/config` のテスト設定が参照）。
+    app コンテナはこのキーを読まない。Realtime の名前と同じく、`db-slot env` が撒く解決値 `DB_LOCAL` を読む
   - `API_HOST_PORT` = `8080+N` / `MOCK_AUTH_HOST_PORT` = `2010+N` / `DLV_HOST_PORT` = `2345+N` /
     `PPROF_HOST_PORT` = `6060+N`（app 層のホスト公開ポートは全てスロット番号で相対化する）
   - `SERVE_PROJECT` = `gobp-wt-N`（app 層の compose プロジェクト = `APP_PROJECT`）
@@ -82,7 +81,7 @@ o11y は共有が利点になる（全 checkout のトレース / メトリク�
   seed ファイルは URL ではなく `${AUTH_ISSUER}` を持ち、`make db-seed` がそのスロットの値を渡す
   （`database/seed/README.md` を参照）。`db-reinit` / `db-seed` / `slot-acquire` のいずれを通っても環境に一致する
   identity が入る。この種のデータを足すときも、既定ポートを焼き込まず同じようにスロットへ追随させること。
-  DB 名と同じく、この値が host 実行の `go test` に届くのは `make` 経由だけ（`make test` / `test-cached` が
+  DB 名と同じく、この値が host 実行の `go test` に届くのは `make` 経由だけ（`make go-test` / `go-test-cached` が
   export する）。素の `go test` は `DB_NAME_TEST` も スロットの issuer も受け取らないため、DB を使うテストは
   これらのターゲットから実行すること。
 - **拡張のブートストラップ**: acquire は `wt<N>_local` / `wt<N>_test` を CREATE DATABASE
@@ -131,7 +130,7 @@ worktree で並列に作業するときはスロットを取る。
 
 ```sh
 make slot-acquire    # 空きスロットをリースし自 worktree DB を作成/再構築
-make test            # ホストから localhost:5432 経由で wt<N>_test へ接続
+make go-test            # ホストから localhost:5432 経由で wt<N>_test へ接続
 make serve           # app を gobp-wt-N で起動 → curl localhost:$API_HOST_PORT（DB は共有の wt<N>_local）
 make slot-status     # スロット占有状況（DB 名 / API ポート）を表示
 make slot-free       # スロットだけを解放（データベースは warm 保持、worktree は残す）
@@ -174,8 +173,8 @@ make slot-release    # app 停止+イメージ削除 → スロット解放 → 
 - **テストの並列実行が奪い合うのは容量ではなく接続の確立**: テストが同時に走ると、変更と無関係な
   パッケージが `failed to ping DB` で落ちる一方、`too many clients` は出ない。インスタンスの接続数には
   余裕があり、飽和するのは**同時に確立しようとしている本数**で、待たされている間に ping の予算が尽きる。
-  worktree が 2 つ要るわけでもない — lefthook の `pre-commit` / `pre-push` は `parallel: true` なので、
-  単一 checkout でも `make lint` と `make test` が重なる。テスト経路にはすでに対策が入っている — `ci` が
+  worktree が 2 つ要るわけでもない — 単一 checkout で `make go-lint` と `make go-test` を同時に走らせるだけで
+  起きる。テスト経路にはすでに対策が入っている — `ci` が
   何をどう設定しているかは `env/README.md` の `DBCONN_MIN_CONNS` / `DB_PING_TIMEOUT` を参照。env ファイルを
   読まない経路は `internal/config` のテスト用設定が同じ値を持つ。
   再発時の切り分けは、`pgrep -fl "go test"` → `lsof -a -p <pid> -d cwd` でどの checkout がテストを
@@ -206,7 +205,42 @@ make slot-release    # app 停止+イメージ削除 → スロット解放 → 
   止めることになる。スロット毎のキューを事前宣言していないのは、プールのサイズが可変
   （`GOBP_DB_POOL_MAX`）で、conf 側の静的な一覧はその値が変わった時点で黙ってプールを覆わなくなる
   ためである。
-- `sql_editor` / `docs_server` / `er_diagram_generator` / `mock_auth_server` は、いずれも自前のデファクト
+- **Realtime Delivery のエミュレータは共有インスタンスで、名前によって隔離される。** どちらも 2 つの checkout を
+  分けるのに conf の変更も `infra-down` も要らない点で、上の `elasticmq` とは異なる。`dynamodb_local` は
+  `-sharedDb` で動くため単一の table namespace を全員が使い、`goaws` は topic / queue を実行時に作る
+  （`docker/goaws/goaws.yaml` は何も宣言しない）。どちらの場合もブランチは別々の名前を選ぶことで自分を
+  隔離でき、`internal/cli/dbslot` の `Resolver` がその名前を選ぶ役を担う。`REALTIME_TOPIC`・
+  `REALTIME_QUEUE_PREFIX`・`REALTIME_TABLE_SUFFIX` にスロットを付けて 3 つとも `db-slot env` から出すため、
+  各 worktree の serve は自分の topic を購読し、自分の table を読む（`realtime_event_log_local_wt<N>` と
+  その他 2 つの table。`make realtime-init` が同じ値から作成する）。`docker-compose.attach.yaml` は導出を
+  二度書かずにその値を読むだけで、ホスト公開ポートとは違って自前の既定値を持たない——値を要求する
+  （`${REALTIME_TOPIC:?…}` と他 2 つ）。スロット未取得のときの名前は `LoadRealtimeBase` が読む埋め込み
+  `env/.env` に既に所有者が居り、`db-slot env` はスロットの有無に関わらず 3 つとも出すため、ここに既定値を
+  置けば `env/.env` を直した日にずれる複製になる。値を要求することは、`:-` の既定値が何であるかを
+  同時に塞ぐ——空文字の受け皿であり、compose がそれをスロット未取得のときの名前へ置き換えて、この
+  worktree にメイン checkout の資源を渡してしまう。したがって `make` を迂回した `docker compose` の
+  呼び出しは、黙ってメイン checkout の名前空間へ合流せず補間段で止まる。スロットを持たない checkout は
+  従来どおり suffix なしの名前のままで、メイン checkout は影響を受けない。
+  table の suffix だけ topic / queue が使う `-` でなく `_` で結合されるのは、`REALTIME_TABLE_SUFFIX` が
+  小文字・数字・アンダースコアしか受け付けないためである。
+
+  両方とも欠かせず、無い場合の壊れ方は異なる。table の suffix が無いと、ある worktree が書いた stream が
+  別の worktree からも見えてしまう。topic の suffix が無い場合はより限定的だがより意外な壊れ方をする —
+  知らない stream への wakeup は no-op だが、失効通知は `(subject, destination)` で照合され、どの worktree
+  の DB も同じ fixture から seed されて subject が一致するので、ある窓で ticket を失効させると別の窓の
+  同じ subject の接続が閉じてしまう。`make realtime-smoke` も同じ形で、実行ごとの乱数名で resource を作り
+  終了時に削除する。
+- **スロットの 2 つの store は一緒に作り直す。** Realtime Delivery は stream の採番を PostgreSQL で行い、
+  配送済みの event を DynamoDB EventLog に置くため、片方だけ作り直すと採番が EventLog に既にある番号を
+  発行することになる。`Append` はその位置を拒否する — 同じ sequence に別の event ID があるのは本物の
+  衝突なので、それが正しい — が、そのあと relay の head-of-line blocking がその stream を止める。
+  そこで **local** データベースを作り直す経路はすべて `make realtime-reset` で終わり、その checkout の
+  3 table を落とす — 危険はスロットではなくデータベースに付いて回るので、`slot-acquire` も
+  `db-local-reinit` も `db-init-local` も同じである。`realtime-provision` が次の `make serve` で
+  作り直す。test データベースには対になる store が無いため、その再作成に reset は付かない。
+  衝突し得るのは固定の識別子を持つ stream だけで（subject ごとの stream は再 seed で新しい UUID に
+  なる）、この失敗が当たり前ではなく紛らわしいものになっているのはそのためである。
+- `sql_editor` / `docs_server` / `mock_auth_server` は、いずれも自前のデファクト
   ポートを持たないため `2000` 番台に置いている。規則とその帯が安全な理由は
   [`local-environment.ja.md`](local-environment.ja.md) にある。
 - `docker/`・`internal/cli/dbslot`・`.makefiles/` を含む配線のため、変更時はこのドキュメントも更新すること。

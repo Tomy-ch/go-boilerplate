@@ -1,7 +1,5 @@
 # Worker サブシステム設計リファレンス
 
-[Worker README（日本語）](../../internal/controller/worker/README.ja.md) | English: [worker.md](worker.md)
-
 本書は worker scaffold の **役割論・状態遷移・実装箇所・integrator が書く箇所・用語** を、実装を精査して 1 枚にまとめた参照資料です。概要は README、採用判断は worker ADR（[ADR-0050](../adr/0050-broker-agnostic-worker-scaffold.ja.md) 以降）を参照。
 
 ---
@@ -22,6 +20,8 @@ worker は **HTTP handler と同格の「message-in driving adapter」**。新�
 | **WorkerConfig** | config | engine-core の設定（broker 非依存） | broker 固有設定（adapter 側） |
 
 設計原則（不変）: **engine は seam のみに依存し broker 実装を import しない**（depguard で機械担保）。これにより engine は **fake に対して完成**し、実 broker 無しで全不変条件をテストできる。
+
+`<binary> worker <name>` は名前を一つ受け付けます。追加引数は起動前に拒否されます。起動時の設定には環境変数を使います。
 
 ---
 
@@ -68,8 +68,12 @@ stateDiagram-v2
     end note
 ```
 
-- **信号**: `onFailure` = handler の Retryable 失敗 ＋ poll エラー / `onSuccess` = handler 成功 ＋ Permanent 退避完了。
+- **信号**: `onFailure` = handler の Retryable 失敗 ＋ poll エラー ＋ FailureHandler の失敗 / `onSuccess` = handler 成功 ＋ Permanent の退避成功またはブローカーへの委任。
 - AIMD は不採用。cooldown は `pkg/backoff` の指数バックオフ（既定 1s→30s 上限）。
+- **`Receive` のエラー後の待機**（`run.waitReceiveBackoff`）: poll loop は、サーキットの有効・無効に関わらず次の `Receive` の前に待つ。100ms から倍々で 1s を上限とし、jitter は付けない。
+  - `Receive` がエラー無しで返ると、空の結果でも初回の長さに戻る。回数はサーキットの `failures` とは独立に数える。
+  - エラーでサーキットが Open になった回は、この待機を飛ばして cooldown だけを待つ。
+  - ctx の終了（停止または Fatal）で待機はすぐに終わる。進捗は毎周記録するため、`ProgressStaleAfter` が 1s 程度以下でない限り、この待機だけで readiness が stale になることはない。
 
 ### 2.3 メッセージ処理（`run.process` / `run.handleResult`、A1/A2/A5/A6）
 
@@ -80,11 +84,14 @@ stateDiagram-v2
     Received --> Handling: concurrency セマフォ取得 → Handle（Extend ハートビート併走）
     Handling --> Acked: 成功(nil) → Ack（A1） / circuit.onSuccess
     Handling --> Nacked: Retryable / panic recover → Nack＝再配送（A2/A6） / circuit.onFailure
-    Handling --> DeadLettered: Permanent → FailureHandler.Fail → Ack（A5） / circuit.onSuccess
+    Handling --> DeadLettered: Permanent の退避成功 → Ack / circuit.onSuccess
+    Handling --> AwaitRedelivery: Permanent の退避先未設定 / circuit.onSuccess
+    Handling --> AwaitRedelivery: FailureHandler 失敗 / circuit.onFailure
     Handling --> EngineStop: Fatal → triggerFatal（engine 停止、当該は Ack しない）
     Acked --> [*]
     Nacked --> [*]
     DeadLettered --> [*]
+    AwaitRedelivery --> [*]
     Skipped --> [*]
     EngineStop --> [*]
 
@@ -183,9 +190,13 @@ sequenceDiagram
         E->>C: Ack（=DeleteMessage）
     else Retryable / panic
         E->>C: Nack（=可視性0, 再配送）
-    else Permanent
+    else Permanent で FailureHandler が設定済み
         E->>F: Fail（=DLQ SendMessage）
-        E->>C: Ack
+        opt FailureHandler 成功
+            E->>C: Ack
+        end
+    else Permanent で FailureHandler が未設定
+        Note over E,Q: Ack せずブローカーの redrive に委ねる
     else Fatal
         E->>E: triggerFatal → engine 停止
     end
@@ -249,7 +260,7 @@ flowchart LR
 | **circuit breaker** | 下流失敗継続時に intake を止める 3 状態機械（Closed/Open/HalfOpen、B4）。 |
 | **cooldown** | Open でいる時間。`pkg/backoff` の指数バックオフで trip ごとに伸長。 |
 | **Ack / Nack / Extend** | 確定削除 / 再配送へ戻す / lease（可視性）延長。Consumer port のメソッド。 |
-| **Retryable / Permanent / Fatal** | エラー分類 sentinel（`apperror`）。Nack 再配送 / FailureHandler 退避→Ack / engine 停止。 |
+| **Retryable / Permanent / Fatal** | エラー分類 sentinel（`apperror`）。Nack 再配送 / アプリまたはブローカーによる退避 / engine 停止。 |
 | **FailureHandler / DeadLetter / DLQ** | 永久失敗の退避 seam / その SQS 実装 / dead-letter queue。 |
 | **redrive** | SQS が `maxReceiveCount` 超で自動的に DLQ へ送る IaC 設定。app の一般経路は FailureHandler。 |
 | **drain（`DrainTimeout`）** | 停止時に in-flight を期限まで待つ。未完は Ack しない＝再配送。 |

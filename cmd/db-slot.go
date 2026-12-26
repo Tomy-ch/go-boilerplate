@@ -105,14 +105,6 @@ func newSlotPool() (*dbslot.Pool, error) {
 		return nil, err
 	}
 
-	reg := dbslot.NewRegistry(
-		poolDir(),
-		root,
-		gitBranch(),
-		time.Duration(envInt("GOBP_DB_POOL_TTL", defaultPoolTTLSeconds))*time.Second,
-		envInt("GOBP_DB_POOL_MAX", defaultPoolMaxSlots),
-		nil,
-	)
 	admin := dbslot.NewPgxAdmin(
 		envStr("GOBP_DB_POOL_PGHOST", "localhost"),
 		envInt("GOBP_DB_POOL_PGPORT", defaultPoolPGPort),
@@ -120,20 +112,45 @@ func newSlotPool() (*dbslot.Pool, error) {
 		envStr("GOBP_DB_POOL_PGPASSWORD", "postgres-password"),
 		envStr("GOBP_DB_POOL_PGMAINTDB", "postgres"),
 	)
-	return dbslot.NewPool(reg, admin, dbslot.ExecCompose{}, slotConfig(root), os.Stdout, os.Stderr), nil
+	cfg, err := slotConfig(root)
+	if err != nil {
+		return nil, err
+	}
+
+	return dbslot.NewPool(newSlotRegistry(root), admin, dbslot.ExecCompose{}, cfg, os.Stdout, os.Stderr), nil
 }
 
-// newSlotResolver は、スロットから導かれる値の解決器を実依存（ホストの git）で配線して生成します。
+// newSlotRegistry は、ホスト上のリースレジストリを配線して生成します。
+func newSlotRegistry(root string) *dbslot.Registry {
+	return dbslot.NewRegistry(
+		poolDir(),
+		root,
+		gitBranch(),
+		time.Duration(envInt("GOBP_DB_POOL_TTL", defaultPoolTTLSeconds))*time.Second,
+		envInt("GOBP_DB_POOL_MAX", defaultPoolMaxSlots),
+		nil,
+	)
+}
+
+// newSlotResolver は、スロットから導かれる値の解決器を実依存（ホストの git / リースレジストリ）で配線して生成します。
 func newSlotResolver(out io.Writer) (*dbslot.Resolver, error) {
 	root, err := os.Getwd()
 	if err != nil {
 		return nil, err
 	}
-	return dbslot.NewResolver(slotConfig(root), nil, out), nil
+	cfg, err := slotConfig(root)
+	if err != nil {
+		return nil, err
+	}
+
+	// 判定基準は dbslot.LeaseProbe のドキュメントを参照。
+	lease := &dbslot.LeaseProbe{OwnedBySelf: newSlotRegistry(root).OwnedBySelf}
+
+	return dbslot.NewResolver(cfg, nil, lease, out), nil
 }
 
-func slotConfig(root string) dbslot.Config {
-	return dbslot.Config{
+func slotConfig(root string) (dbslot.Config, error) {
+	cfg := dbslot.Config{
 		Root:          root,
 		SharedProject: envStr("GOBP_DB_SHARED_PROJECT", "gobp-shared"),
 		APIBasePort:   envInt("GOBP_API_POOL_BASE", defaultPoolAPIBasePort),
@@ -142,6 +159,15 @@ func slotConfig(root string) dbslot.Config {
 		PprofBase:     envInt("GOBP_PPROF_POOL_BASE", defaultPoolPprofBasePort),
 		APPEnv:        os.Getenv("APP_ENV"),
 	}
+
+	base, err := dbslot.LoadRealtimeBase()
+	if err != nil {
+		return dbslot.Config{}, err
+	}
+
+	cfg.Realtime = base
+
+	return cfg, nil
 }
 
 func poolDir() string {

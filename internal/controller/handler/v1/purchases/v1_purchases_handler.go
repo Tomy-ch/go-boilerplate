@@ -1,5 +1,5 @@
-//go:generate oapi-codegen --include-tags=v1/purchases --package=gen --generate=types -o ./gen/type.gen.go /app/openapi/openapi.gen.yaml
-//go:generate oapi-codegen --include-tags=v1/purchases --package=gen --generate=echo5-server,strict-server -o ./gen/server.gen.go /app/openapi/openapi.gen.yaml
+//go:generate oapi-codegen --include-tags=v1/purchases --package=gen --generate=types -o ./gen/type.gen.go ../../../../../openapi/openapi.gen.yaml
+//go:generate oapi-codegen --include-tags=v1/purchases --package=gen --generate=echo5-server,strict-server -o ./gen/server.gen.go ../../../../../openapi/openapi.gen.yaml
 
 // Package purchases は、/v1/purchases エンドポイントに関連するハンドラを提供します。
 package purchases
@@ -23,6 +23,7 @@ import (
 	"go-boilerplate/pkg/xerrors"
 
 	"github.com/labstack/echo/v5"
+	openapi_types "github.com/oapi-codegen/runtime/types"
 )
 
 type server struct {
@@ -81,6 +82,7 @@ func (s *server) GetPurchases(ctx context.Context, request gen.GetPurchasesReque
 		Cursor:            cursor,
 		Window:            window,
 		StatusCodes:       statusCodes,
+		ProductID:         conv.UUIDPtr(request.Params.ProductId),
 		IncludeOtherUsers: ptr.Deref(request.Params.IncludeOtherUsers, false),
 	})
 	if err != nil {
@@ -145,6 +147,7 @@ func (s *server) PostPurchases(ctx context.Context, request gen.PostPurchasesReq
 			UserID:          userID,
 			Details:         details,
 			DisplayCurrency: displayCurrency,
+			CouponID:        conv.UUIDPtr(request.Body.CouponId),
 		})
 	})
 	if err != nil {
@@ -156,6 +159,31 @@ func (s *server) PostPurchases(ctx context.Context, request gen.PostPurchasesReq
 		return nil, err
 	}
 	return gen.PostPurchases201JSONResponse(res), nil
+}
+
+// toAppliedCouponResponse は、適用したクーポンを応答の語彙へ写します。未適用の場合は nil です。
+func toAppliedCouponResponse(v *purchaseuc.AppliedCouponView) *gen.AppliedCouponResponse {
+	if v == nil {
+		return nil
+	}
+
+	var targetID *openapi_types.UUID
+	if v.ScopeTargetID != nil {
+		p := v.ScopeTargetID.ToPrimitive()
+		targetID = &p
+	}
+
+	return &gen.AppliedCouponResponse{
+		Id: v.ID.ToPrimitive(),
+		Discount: gen.CouponDiscount{
+			Kind:  gen.CouponDiscountKind(v.DiscountKind),
+			Value: v.DiscountValue.String(),
+		},
+		Scope: gen.CouponScope{
+			Kind:     gen.CouponScopeKind(v.ScopeKind),
+			TargetId: targetID,
+		},
+	}
 }
 
 // toPurchaseResponse は、ユースケースの DTO を HTTP レスポンスへ変換します。
@@ -179,6 +207,8 @@ func toPurchaseResponse(v purchaseuc.PurchaseView, ref *checkoutuc.ReferenceAmou
 		UserId:          v.UserID.ToPrimitive(),
 		StatusId:        v.StatusID.ToPrimitive(),
 		SubtotalAmount:  int64(v.SubtotalAmount),
+		DiscountAmount:  int64(v.DiscountAmount),
+		AppliedCoupon:   toAppliedCouponResponse(v.AppliedCoupon),
 		TaxAmount:       int64(v.TaxAmount),
 		ShippingFee:     int64(v.ShippingFee),
 		TotalAmount:     int64(v.TotalAmount),

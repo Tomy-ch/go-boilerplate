@@ -1,13 +1,16 @@
 name: Actions Static Analysis
+run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', github.event.pull_request.number, github.base_ref, github.event.action) || github.workflow }}
 
 on:
   pull_request:
     paths:
-      - '.github/workflows/**'
+      - '.github/workflows/*.yaml'
+      - '.github/workflows/*.yml'
       - '.github/actions/**'
       - '.github/zizmor.yml'
       - '.makefiles/security/zizmor.mk'
       - 'mise.toml'
+      - 'mise.tool.toml'
   push:
     branches:
       - develop
@@ -15,11 +18,13 @@ on:
       - production
       - 'release/*'
     paths:
-      - '.github/workflows/**'
+      - '.github/workflows/*.yaml'
+      - '.github/workflows/*.yml'
       - '.github/actions/**'
       - '.github/zizmor.yml'
       - '.makefiles/security/zizmor.mk'
       - 'mise.toml'
+      - 'mise.tool.toml'
   schedule:
     - cron: '0 2 * * 1'
   workflow_dispatch:
@@ -42,57 +47,48 @@ jobs:
 
     steps:
       - name: Harden the runner
-        uses: step-security/harden-runner@b09bb98e06d4d774595224525879c09bc6e98c40 # v2.20.1
+        uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
         with:
           egress-policy: block
-          allowed-endpoints: >
-            agent.api.stepsecurity.io:443
-            api.github.com:443
-            github.com:443
-            codeload.github.com:443
-            objects.githubusercontent.com:443
-            raw.githubusercontent.com:443
-            release-assets.githubusercontent.com:443
-            *.actions.githubusercontent.com:443
-            *.blob.core.windows.net:443
-            mise.jdx.dev:443
-            mise-versions.jdx.dev:443
-            mise.run:443
-            mise.en.dev:443
-            aquaproj.github.io:443
-            proxy.golang.org:443
-            sum.golang.org:443
-            index.golang.org:443
-            storage.googleapis.com:443
-            dl.google.com:443
-            go.dev:443
-            golang.org:443
-            downloads.sqlc.dev:443
-            nodejs.org:443
-            registry.npmjs.org:443
-            get.pnpm.io:443
-            astral.sh:443
-            pypi.org:443
-            files.pythonhosted.org:443
-            tuf-repo-cdn.sigstore.dev:443
-            rekor.sigstore.dev:443
-            fulcio.sigstore.dev:443
-            docker.io:443
-            index.docker.io:443
-            registry-1.docker.io:443
-            auth.docker.io:443
-            *.docker.io:443
-            production.cloudflare.docker.com:443
-            production.cloudfront.docker.com:443
-            mirror.gcr.io:443
-            ghcr.io:443
-            pkg-containers.githubusercontent.com:443
-            dl-cdn.alpinelinux.org:443
-            dl-cdn.alpinelinux.org:80
-            deb.debian.org:443
-            deb.debian.org:80
-            security.debian.org:443
-            security.debian.org:80
+          dns-policy: allowed-domains-only
+          collect-process-info: false
+          enable-sudo: false
+          allowed-ips: |
+            127.0.0.100
+          allowed-domains: |
+            api.github.com
+            github.com
+            codeload.github.com
+            objects.githubusercontent.com
+            raw.githubusercontent.com
+            release-assets.githubusercontent.com
+            *.actions.githubusercontent.com
+            *.blob.core.windows.net
+            mise.jdx.dev
+            mise-versions.jdx.dev
+            mise.run
+            mise.en.dev
+            aquaproj.github.io
+            proxy.golang.org
+            sum.golang.org
+            index.golang.org
+            storage.googleapis.com
+            dl.google.com
+            go.dev
+            golang.org
+            downloads.sqlc.dev
+            nodejs.org
+            registry.npmjs.org
+            get.pnpm.io
+            astral.sh
+            pypi.org
+            files.pythonhosted.org
+            tuf-repo-cdn.sigstore.dev
+            rekor.sigstore.dev
+            fulcio.sigstore.dev
+            api.npmjs.org
+            api.osv.dev
+            npm.jsr.io
 
       # persist-credentials: false — nothing after checkout talks to git, and this
       # job holds security-events: write, so the job token must not be left behind
@@ -149,7 +145,7 @@ jobs:
 
       - name: Upload zizmor report
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: zizmor
           path: |
@@ -159,7 +155,7 @@ jobs:
       - name: Upload zizmor SARIF to code scanning
         if: always()
         continue-on-error: true
-        uses: github/codeql-action/upload-sarif@5595ccaf912efad79be6eef63a5619ff05969be3 # v4.37.6
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: zizmor.sarif
           category: zizmor

@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"go-boilerplate/internal/controller/httpstack/redaction"
 	"go-boilerplate/internal/logging"
 
 	"github.com/labstack/echo/v5"
@@ -16,6 +17,65 @@ import (
 // unwrappableWriter は、内側の http.ResponseWriter を公開するテスト用のラッパーです。
 type unwrappableWriter struct {
 	http.ResponseWriter
+}
+
+func TestIsSignInPath(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("開始パスと一致する", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, IsSignInPath("/v1/sign-ins"))
+		})
+		t.Run("継続パスと一致する", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, IsSignInPath("/v1/sign-ins/challenges"))
+		})
+		t.Run("似た接頭辞を持つ別のパスは一致しない", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, IsSignInPath("/v1/sign-ins-example"))
+		})
+	})
+}
+
+func TestRequestURIForLog(t *testing.T) {
+	t.Parallel()
+
+	red := redaction.New([]string{"credential"})
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("開始操作ではURIにクエリを残さない", func(t *testing.T) {
+			t.Parallel()
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/sign-ins?unexpected=synthetic-value", nil)
+			assert.Equal(t, "/v1/sign-ins", RequestURIForLog(req, red))
+		})
+		t.Run("通常操作の非機密クエリはURIに残す", func(t *testing.T) {
+			t.Parallel()
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/ordinary?q=visible", nil)
+			assert.Equal(t, "/ordinary?q=visible", RequestURIForLog(req, red))
+		})
+	})
+}
+
+func TestQueryParamsForLog(t *testing.T) {
+	t.Parallel()
+
+	e := echo.New()
+	red := redaction.New([]string{"credential"})
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("継続操作ではクエリの記録項目を返さない", func(t *testing.T) {
+			t.Parallel()
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/v1/sign-ins/challenges?unexpected=synthetic-value", nil)
+			assert.Nil(t, QueryParamsForLog(e.NewContext(req, httptest.NewRecorder()), red))
+		})
+		t.Run("通常操作の非機密クエリは記録できる", func(t *testing.T) {
+			t.Parallel()
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/ordinary?q=visible", nil)
+			assert.Equal(t, []string{"visible"}, QueryParamsForLog(e.NewContext(req, httptest.NewRecorder()), red)["q"])
+		})
+	})
 }
 
 // Unwrap は、包んでいる http.ResponseWriter を返します。
@@ -111,7 +171,7 @@ func TestBuildHTTPRequestLogInput(t *testing.T) {
 			c.SetPath("/users/:id")
 			c.SetPathValues(echo.PathValues{{Name: "id", Value: "123"}})
 
-			got := BuildHTTPRequestLogInput(c, logging.EventTypeError)
+			got := BuildHTTPRequestLogInput(c, logging.EventTypeError, redaction.Redactor{})
 
 			assert.Equal(t, logging.EventTypeError, got.EventType)
 			assert.Equal(t, http.MethodPost, got.Method)
@@ -124,6 +184,20 @@ func TestBuildHTTPRequestLogInput(t *testing.T) {
 			assert.Equal(t, map[string]string{"id": "123"}, got.PathParams)
 			assert.Equal(t, []string{"v"}, got.QueryParams["q"])
 			assert.False(t, got.EventAt.IsZero())
+		})
+
+		t.Run("秘匿対象のqueryはURIとQueryParamsの両方で値が置き換わる", func(t *testing.T) {
+			t.Parallel()
+
+			e := echo.New()
+			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/streams/s?ticket=raw-secret&after=1", nil)
+			c := e.NewContext(req, httptest.NewRecorder())
+
+			got := BuildHTTPRequestLogInput(c, logging.EventTypeError, redaction.New([]string{"ticket"}))
+
+			assert.Equal(t, "/v1/streams/s?ticket="+redaction.RedactedValue+"&after=1", got.URI)
+			assert.Equal(t, []string{redaction.RedactedValue}, got.QueryParams["ticket"])
+			assert.Equal(t, []string{"1"}, got.QueryParams["after"])
 		})
 	})
 }

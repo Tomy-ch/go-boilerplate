@@ -8,6 +8,7 @@ import (
 	"slices"
 	"time"
 
+	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/domain/lexicon/money"
 	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/stringkit"
@@ -29,6 +30,7 @@ type Product struct {
 	status                StatusRef
 	category              CategoryRef
 	publishedAt           *time.Time
+	discontinuedAt        *time.Time
 	images                []Image
 	createdAt             time.Time
 	version               int
@@ -45,12 +47,14 @@ type Attributes struct {
 	Status                StatusRef
 	Category              CategoryRef
 	PublishedAt           *time.Time
+	DiscontinuedAt        *time.Time
 	Images                []Image
 }
 
 // New は、商品エンティティの検証と生成を行います。Price は非負の money.Price（非負検証は Price VO が担保）、
 // Quantity と StockWarningThreshold（指定時）は、いずれも在庫が保持できる範囲に収まる必要があります。
 // PublishedAt は nil（未公開）を許容し、Images は空（画像未設定）を許容します。
+// Images が maxImages を超える場合は ErrTooManyImages を返します。
 // id が nil、Name が長さ制約外、Status / Category がゼロ値の場合はそれぞれ検証エラーを返します。
 // createdAt は商品が登録された日時で、ゼロ値は検証エラーです。
 // 生成直後のバージョンは initialVersion です。
@@ -61,6 +65,7 @@ func New(id uuid.UUID, attrs Attributes, createdAt time.Time) (*Product, error) 
 // Reconstruct は、永続化済みの商品を再構築します。
 // version は永続化されている楽観ロックのバージョンで、initialVersion 未満の場合は検証エラーを返します。
 // createdAt は永続化されている登録日時です。その他の検証は New と同一です。
+// 保存済みデータのための緩和経路はありません。
 func Reconstruct(id uuid.UUID, attrs Attributes, version int, createdAt time.Time) (*Product, error) {
 	return newProduct(id, attrs, version, createdAt)
 }
@@ -93,6 +98,7 @@ func newProduct(id uuid.UUID, attrs Attributes, version int, createdAt time.Time
 		status:                attrs.Status,
 		category:              attrs.Category,
 		publishedAt:           ptr.Copy(attrs.PublishedAt),
+		discontinuedAt:        ptr.Copy(attrs.DiscontinuedAt),
 		images:                sortImagesByDisplaySort(attrs.Images),
 		createdAt:             createdAt,
 		version:               version,
@@ -100,30 +106,67 @@ func newProduct(id uuid.UUID, attrs Attributes, version int, createdAt time.Time
 }
 
 // validateAttributes は、商品属性の不変条件を検証します。生成時と更新時で同一の条件を課します。
+// 最初の違反で打ち切らず、利用者が直せる項目をすべて検証してから束ねて返します。
+// 違反した項目の識別子を付けるのはこの関数だけで、個別の検証関数は項目を名指ししないエラーを
+// 返します。複数項目にまたがる違反でどれを名指しするか、採番済みの値の違反を名指ししないことも
+// ここで決めます（internal/domain/README.md の Validation を参照）。
 func validateAttributes(attrs Attributes) error {
+	var errs []error
+	var fields []string
+
 	if ok, msg := stringkit.ValidateInRange(attrs.Name, minNameLength, maxNameLength); !ok {
-		return xerrors.Wrap(ErrInvalidName, msg)
+		errs = append(errs, xerrors.Wrap(ErrInvalidName, msg))
+		fields = append(fields, FieldName)
 	}
 	if err := validateQuantity(int64(attrs.Quantity)); err != nil {
-		return err
+		errs = append(errs, err)
+		fields = append(fields, FieldQuantity)
 	}
 	if err := validateStockWarningThreshold(attrs.StockWarningThreshold); err != nil {
-		return err
+		errs = append(errs, err)
+		fields = append(fields, FieldStockWarningThreshold)
 	}
 	if attrs.Status.id.IsNil() {
-		return xerrors.Wrap(ErrInvalidStatusID, "status is required")
+		errs = append(errs, xerrors.Wrap(ErrInvalidStatusID, "status is required"))
+		fields = append(fields, FieldStatusID)
 	}
 	if attrs.Category.id.IsNil() {
-		return xerrors.Wrap(ErrInvalidCategoryID, "category is required")
+		errs = append(errs, xerrors.Wrap(ErrInvalidCategoryID, "category is required"))
+		fields = append(fields, FieldCategoryID)
 	}
-	return validateImages(attrs.Images)
+	// 名指しするのは publishedAt（理由は docs/spec/domain/product.md の Cross-field Invariants）。
+	if err := validateDiscontinuedAt(attrs.DiscontinuedAt, attrs.PublishedAt); err != nil {
+		errs = append(errs, err)
+		fields = append(fields, FieldPublishedAt)
+	}
+	if err := validateImages(attrs.Images); err != nil {
+		errs = append(errs, err)
+		// 画像 ID は採番済み（サーバ内部）で、利用者が直せる項目ではないため名指ししません。
+		if !xerrors.Is(err, ErrInvalidID) {
+			fields = append(fields, FieldImages)
+		}
+	}
+
+	if len(errs) == 0 {
+		return nil
+	}
+	// 名指しする項目が 1 つも無いときは Meta を付けません。空の details を付けると、
+	// 「利用者が直せる項目がある」と偽って伝えることになります。
+	if len(fields) == 0 {
+		return xerrors.Join(errs...)
+	}
+	return apperror.WithDetails(xerrors.Join(errs...), fields...)
 }
 
 // Update は、商品の属性を更新します。生成時と同一の不変条件を課し、違反する場合はエンティティを
-// 変更せずに検証エラーを返します。attrs は部分更新を解決した後の確定値であり、据え置く属性には現在値が渡されます。
-// バージョンは永続化の成否に依存するためここでは進めません（採番は Repository の条件付き更新が行います）。
+// 変更せずに検証エラーを返します。attrs は部分更新を解決した後の確定値であり、据え置く属性には
+// 現在値が渡されます。Images は集合ごとの置き換えです。バージョンはここでは進めません
+// （詳細は docs/spec/domain/product.md の Behavior Methods を参照）。
 func (p *Product) Update(attrs Attributes) error {
 	if err := validateAttributes(attrs); err != nil {
+		return err
+	}
+	if err := p.ensureDiscontinuationKept(attrs.DiscontinuedAt); err != nil {
 		return err
 	}
 
@@ -135,6 +178,7 @@ func (p *Product) Update(attrs Attributes) error {
 	p.status = attrs.Status
 	p.category = attrs.Category
 	p.publishedAt = ptr.Copy(attrs.PublishedAt)
+	p.discontinuedAt = ptr.Copy(attrs.DiscontinuedAt)
 	p.images = sortImagesByDisplaySort(attrs.Images)
 
 	return nil
@@ -221,6 +265,9 @@ func (p *Product) Category() CategoryRef { return p.category }
 // PublishedAt は、公開日時を返します。未公開の場合は nil です。
 func (p *Product) PublishedAt() *time.Time { return ptr.Copy(p.publishedAt) }
 
+// DiscontinuedAt は、廃番日時を返します。廃番でない場合は nil です。
+func (p *Product) DiscontinuedAt() *time.Time { return ptr.Copy(p.discontinuedAt) }
+
 // CreatedAt は、商品が登録された日時を返します。
 func (p *Product) CreatedAt() time.Time { return p.createdAt }
 
@@ -229,7 +276,7 @@ func (p *Product) Images() []Image { return slices.Clone(p.images) }
 
 // PrimaryImage は、商品を 1 枚で表すときに使う代表画像と、それを持つかどうかを返します。
 // 画像を持たない商品は代表画像を持たないため、ok は false です。
-// 何を代表とするかは docs/spec/product/domain.md の PrimaryImage が定めます。
+// 何を代表とするかは docs/spec/domain/product.md の PrimaryImage が定めます。
 func (p *Product) PrimaryImage() (Image, bool) {
 	if len(p.images) == 0 {
 		return Image{}, false
@@ -251,6 +298,42 @@ func (p *Product) IsPublished() bool { return IsPublished(p.publishedAt) }
 // 同じ定義を当てられるよう、エンティティのメソッドとは別に値に対する形でも公開します。
 func IsPublished(publishedAt *time.Time) bool { return publishedAt != nil }
 
+// Discontinue は、商品を廃番にします。同時に公開を取り下げます。既に廃番の商品は状態が変わらず、
+// エラーも返しません（理由は docs/spec/domain/product.md の Cross-field Invariants を参照）。
+//
+// 日時は引数で受け取ります。ドメインは時刻へ直接依存せず、時刻境界から供給された now を使うためです。
+// now がゼロ値の場合は ErrInvalidDiscontinuedAt を返します。
+func (p *Product) Discontinue(now time.Time) error {
+	if now.IsZero() {
+		return xerrors.Wrap(ErrInvalidDiscontinuedAt, "now is required")
+	}
+	if p.IsDiscontinued() {
+		return nil
+	}
+
+	p.discontinuedAt = &now
+	p.publishedAt = nil
+
+	return nil
+}
+
+// IsDiscontinued は、商品が廃番かどうかを返します。廃番とは廃番日時が設定されていることを指します。
+func (p *Product) IsDiscontinued() bool { return IsDiscontinued(p.discontinuedAt) }
+
+// IsDiscontinued は、廃番日時から商品が廃番かどうかを判定します。
+//
+// 「廃番」の定義はここ 1 箇所にあります。値に対する形でも公開する理由は [IsPublished] と同じです。
+func IsDiscontinued(discontinuedAt *time.Time) bool { return discontinuedAt != nil }
+
+// validateDiscontinuedAt は、廃番と公開が同時に成り立たないことを検証します。
+// 項目の名指しは validateAttributes が行います。
+func validateDiscontinuedAt(discontinuedAt, publishedAt *time.Time) error {
+	if IsDiscontinued(discontinuedAt) && IsPublished(publishedAt) {
+		return xerrors.Wrap(ErrDiscontinuedCannotBePublished, "publishedAt must be nil for a discontinued product")
+	}
+	return nil
+}
+
 // IsLowStock は、商品の在庫が補充を要する水準まで減っているかどうかを返します。
 // 在庫警告閾値が未設定の商品は警告対象を持たないため、常に false です。
 //
@@ -260,4 +343,19 @@ func (p *Product) IsLowStock() bool {
 		return false
 	}
 	return p.quantity <= *p.stockWarningThreshold
+}
+
+// ensureDiscontinuationKept は、廃番の取り消しを拒みます。属性の一括置換は現在値を見ないため、
+// この検証だけがレシーバの現在値と引数を突き合わせます（[Product.EnsureVersion] と同じ形）。
+// 拒む理由は docs/spec/domain/product.md の Cross-field Invariants を参照してください。
+//
+// 未廃番から廃番への向きは拒みません。その向きの検証は [Product.Discontinue] が持ちます。
+func (p *Product) ensureDiscontinuationKept(next *time.Time) error {
+	if p.IsDiscontinued() && !IsDiscontinued(next) {
+		return apperror.WithDetails(
+			xerrors.Wrap(ErrDiscontinuationIrreversible, "discontinuedAt must not be cleared"),
+			FieldDiscontinuedAt,
+		)
+	}
+	return nil
 }

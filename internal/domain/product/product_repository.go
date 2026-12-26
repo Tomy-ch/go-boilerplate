@@ -66,6 +66,9 @@ type SearchFilter struct {
 	// MinQuantity / MaxQuantity は、在庫数の包含下限／包含上限です。nil の側は制限しません。
 	MinQuantity *int32
 	MaxQuantity *int32
+	// Discontinued は、廃番かどうかによる絞り込みです。nil の場合は絞り込みません。
+	// 廃番の商品は非公開になるため、この軸が意味を持つのは未公開を含む母集団だけです。
+	Discontinued *bool
 }
 
 // Counts は、商品の登録件数の集計です。
@@ -115,15 +118,13 @@ type Repository interface {
 	LockByID(ctx context.Context, id uuid.UUID) (*Product, error)
 	// LockByIDs は、更新のために ID の集合から公開状態を問わない商品群を、ID 昇順にまとめて取得します
 	// （順序を固定する理由は ADR-0036 (ordered-pessimistic-row-locks)）。
-	// 不存在の ID はロックできず結果に現れないため、要素数は ids より少なくなり得ます
-	// （不存在の検証は呼び出し側の責務です）。
+	// 不存在の ID の扱いは [Repository.FindByIDs] と同じです。
 	LockByIDs(ctx context.Context, ids []uuid.UUID) (Products, error)
 	// Create は、商品を新規登録します。p が保持する画像も併せて登録します。
 	Create(ctx context.Context, p *Product) error
 	// Update は、p が保持するバージョンを条件に商品を更新し、採番後のバージョンを返します。
-	// 画像は p が保持する集合へ ID で一致させます。集合から外れた画像は論理削除として残り、現在の参照
-	// からは外れます。同じ ID の画像はそのまま生存し続けるため、内容の差し替えは新しい ID の画像として
-	// 表現します。
+	// 画像は p が保持する集合へ ID で一致させます（同一性の定義は [Image] を参照）。集合から外れた画像は
+	// 論理削除として残り、現在の参照からは外れます。
 	// 読み込み後に他者が更新しておりバージョンが一致しない場合は ErrVersionConflict を返し、画像には
 	// 触れません。
 	Update(ctx context.Context, p *Product) (int, error)
@@ -132,9 +133,4 @@ type Repository interface {
 	UpdateStock(ctx context.Context, p *Product) (int, error)
 	// Count は、登録商品の総数と、そのうち公開済みの件数を返します。商品が 1 件もない場合はゼロ値を返します。
 	Count(ctx context.Context) (Counts, error)
-	// FilterExistingImagePaths は、paths のうち、いずれかの商品が現在の画像として参照しているものを返します。
-	// 重複は取り除き、順序は保証しません。paths が空の場合は空を返します。
-	// 返らなかったパスは、どの商品からも参照されていないことを意味します。
-	// 置き換えで論理削除された画像は現在の参照ではないため、参照元として数えません。
-	FilterExistingImagePaths(ctx context.Context, paths []string) ([]string, error)
 }

@@ -1,16 +1,11 @@
 name: ESLint Scan
+run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', github.event.pull_request.number, github.base_ref, github.event.action) || github.workflow }}
 
-# ESLint with eslint-plugin-security over the three TypeScript workspaces. What it adds
+# ESLint with eslint-plugin-security over the scripts workspace. What it adds
 # over CodeQL's javascript-typescript leg and Opengrep's p/typescript rules is
 # ecosystem-specific knowledge those two do not encode: a RegExp built from a
 # non-literal, a comparison that leaks timing, `child_process` reached from application
 # code, a Buffer constructed without assertions.
-#
-# One workflow with a leg per workspace rather than three workflows, mirroring
-# code-ql.yaml. The three trees resolve independently — docs-viewer and scripts each own
-# a pnpm-workspace.yaml and its own lockfile — so a shared install is not
-# available, but a shared verdict is not wanted either: `fail-fast: false` keeps one
-# leg's failure from cancelling the others and leaving their categories stale.
 #
 # **Report-only, and every rule in the preset is a warning.** The baseline was left
 # untriaged at adoption so that suppressing a rule would be a decision taken against
@@ -20,8 +15,7 @@ name: ESLint Scan
 # index is computed, whether a `RegExp` is built from a variable, and how deeply a
 # regex nests its quantifiers. scripts/ is repository tooling that reads the repository,
 # so it trips all four by construction. They are off in scripts/eslint.config.js, where
-# the reasoning and the counts sit; the rest of the preset still runs, and docs-viewer
-# runs the preset whole because none of the four fires there.
+# the reasoning and the counts sit; the rest of the preset still runs.
 #
 # The one question of the four that has a real answer here — does a regex actually
 # backtrack — is Sonar's S8786, which analyzes the pattern instead of counting its
@@ -37,14 +31,14 @@ name: ESLint Scan
 #
 # ESLint ships no SARIF formatter and @microsoft/eslint-formatter-sarif is not usable
 # here: it declares `eslint: ^8.9.0` and `jschardet: latest`, so adopting it would nest
-# an end-of-life ESLint 8 in all three lockfiles and leave one dependency unbounded. The
+# an end-of-life ESLint 8 in the scripts lockfile and leave one dependency unbounded. The
 # JSON report is mapped below instead, as zap-api-scan.yaml already does for ZAP.
 #
 # **This job executes code the pull request controls, which the other scanners do not.** A
 # flat config is a module ESLint imports, so `eslint.config.js` — a file any pull request
 # may edit — runs inside this job; Grype and DevSkim are compiled binaries that only read.
 # The permissions below are the whole containment: no `pull-requests: write` (nothing here
-# comments), no `id-token`, no secret reaching any step, and harden-runner refusing egress.
+# comments), no `id-token`, no secret reaching any step, and bullfrog refusing egress with sudo removed.
 # Adding a permission to this job means deciding first whether a pull-request author
 # should have it.
 
@@ -57,12 +51,13 @@ on:
       - production
     paths:
       - '.github/workflows/eslint.yaml'
-      - 'docs-viewer/**'
       - 'scripts/**'
   pull_request:
     paths:
+      - '.github/actions/setup-mise/**'
+      - 'mise.toml'
+      - 'mise.tool.toml'
       - '.github/workflows/eslint.yaml'
-      - 'docs-viewer/**'
       - 'scripts/**'
   schedule:
     # A preset update turns unchanged code into a finding, which is what the weekly run
@@ -91,46 +86,52 @@ jobs:
       fail-fast: false
       matrix:
         workspace:
-          - docs-viewer
           - scripts
 
     steps:
       - name: Harden the runner
-        uses: step-security/harden-runner@b09bb98e06d4d774595224525879c09bc6e98c40 # v2.20.1
+        uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
         with:
           egress-policy: block
-          allowed-endpoints: >
-            agent.api.stepsecurity.io:443
-            api.github.com:443
-            github.com:443
-            codeload.github.com:443
-            objects.githubusercontent.com:443
-            raw.githubusercontent.com:443
-            release-assets.githubusercontent.com:443
-            *.actions.githubusercontent.com:443
-            *.blob.core.windows.net:443
-            mise.jdx.dev:443
-            mise-versions.jdx.dev:443
-            mise.run:443
-            mise.en.dev:443
-            aquaproj.github.io:443
-            proxy.golang.org:443
-            sum.golang.org:443
-            index.golang.org:443
-            storage.googleapis.com:443
-            dl.google.com:443
-            go.dev:443
-            golang.org:443
-            downloads.sqlc.dev:443
-            nodejs.org:443
-            registry.npmjs.org:443
-            get.pnpm.io:443
-            astral.sh:443
-            pypi.org:443
-            files.pythonhosted.org:443
-            tuf-repo-cdn.sigstore.dev:443
-            rekor.sigstore.dev:443
-            fulcio.sigstore.dev:443
+          dns-policy: allowed-domains-only
+          collect-process-info: false
+          enable-sudo: false
+          allowed-ips: |
+            127.0.0.100
+          allowed-domains: |
+            api.github.com
+            github.com
+            codeload.github.com
+            objects.githubusercontent.com
+            raw.githubusercontent.com
+            release-assets.githubusercontent.com
+            *.actions.githubusercontent.com
+            *.blob.core.windows.net
+            mise.jdx.dev
+            mise-versions.jdx.dev
+            mise.run
+            mise.en.dev
+            aquaproj.github.io
+            proxy.golang.org
+            sum.golang.org
+            index.golang.org
+            storage.googleapis.com
+            dl.google.com
+            go.dev
+            golang.org
+            downloads.sqlc.dev
+            nodejs.org
+            registry.npmjs.org
+            get.pnpm.io
+            astral.sh
+            pypi.org
+            files.pythonhosted.org
+            tuf-repo-cdn.sigstore.dev
+            rekor.sigstore.dev
+            fulcio.sigstore.dev
+            api.npmjs.org
+            api.osv.dev
+            npm.jsr.io
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -241,7 +242,7 @@ jobs:
 
       - name: Upload ESLint report
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: eslint-${{ matrix.workspace }}
           path: |
@@ -253,7 +254,7 @@ jobs:
       - name: Upload ESLint SARIF to code scanning
         if: always()
         continue-on-error: true
-        uses: github/codeql-action/upload-sarif@5595ccaf912efad79be6eef63a5619ff05969be3 # v4.37.6
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: eslint.sarif
           category: eslint-${{ matrix.workspace }}

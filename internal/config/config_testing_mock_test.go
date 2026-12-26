@@ -144,13 +144,26 @@ func TestMockConfigForTest(t *testing.T) {
 					usePathStyle:    expectedObjectStorageUsePathStyle,
 					maxUploadBytes:  expectedObjectStorageMaxUploadBytes,
 				},
+				realtime: RealtimeConfig{
+					region:            expectedRealtimeRegion,
+					tableSuffix:       expectedRealtimeTableSuffix,
+					topic:             expectedRealtimeTopic,
+					queuePrefix:       expectedRealtimeQueuePrefix,
+					dlq:               expectedRealtimeDLQ,
+					accessKeyID:       expectedRealtimeAccessKeyID,
+					secretAccessKey:   expectedRealtimeSecretAccessKey,
+					maxConnections:    expectedRealtimeMaxConnections,
+					replayConcurrency: expectedRealtimeReplayConcurrency,
+				},
 				endpoint: EndpointConfig{
-					otlp:          expectedEndpointOTLP,
-					jwks:          expectedEndpointJWKS,
-					objectStorage: expectedEndpointObjectStorage,
-					outbox:        expectedEndpointOutbox,
-					outboxQueue:   expectedEndpointOutboxQueue,
-					consumerQueue: expectedEndpointConsumerQueue,
+					otlp:           expectedEndpointOTLP,
+					jwks:           expectedEndpointJWKS,
+					objectStorage:  expectedEndpointObjectStorage,
+					realtime:       expectedEndpointRealtime,
+					realtimePubSub: expectedEndpointRealtimePubSub,
+					outbox:         expectedEndpointOutbox,
+					outboxQueue:    expectedEndpointOutboxQueue,
+					consumerQueue:  expectedEndpointConsumerQueue,
 					// sample-api:begin
 					exchangeRate: expectedEndpointExchangeRate,
 					// sample-api:end
@@ -213,13 +226,26 @@ func Test_mockLoader(t *testing.T) {
 					MaskedDBQueryArgs: expectedObservabilityMaskedDBQueryArgs,
 					TargetStatusCodes: expectedObservabilityTargetStatusCodes,
 				},
+				Realtime: Realtime{
+					Region:            expectedRealtimeRegion,
+					TableSuffix:       expectedRealtimeTableSuffix,
+					Topic:             expectedRealtimeTopic,
+					QueuePrefix:       expectedRealtimeQueuePrefix,
+					DLQ:               expectedRealtimeDLQ,
+					AccessKeyID:       expectedRealtimeAccessKeyID,
+					SecretAccessKey:   expectedRealtimeSecretAccessKey,
+					MaxConnections:    expectedRealtimeMaxConnections,
+					ReplayConcurrency: expectedRealtimeReplayConcurrency,
+				},
 				Endpoint: Endpoint{
-					OTLP:          expectedEndpointOTLP,
-					JWKS:          expectedEndpointJWKS,
-					ObjectStorage: expectedEndpointObjectStorage,
-					Outbox:        expectedEndpointOutbox,
-					OutboxQueue:   expectedEndpointOutboxQueue,
-					ConsumerQueue: expectedEndpointConsumerQueue,
+					OTLP:           expectedEndpointOTLP,
+					JWKS:           expectedEndpointJWKS,
+					ObjectStorage:  expectedEndpointObjectStorage,
+					Realtime:       expectedEndpointRealtime,
+					RealtimePubSub: expectedEndpointRealtimePubSub,
+					Outbox:         expectedEndpointOutbox,
+					OutboxQueue:    expectedEndpointOutboxQueue,
+					ConsumerQueue:  expectedEndpointConsumerQueue,
 					// sample-api:begin
 					ExchangeRate: expectedEndpointExchangeRate,
 					// sample-api:end
@@ -270,7 +296,7 @@ func Test_mockLoader(t *testing.T) {
 	})
 }
 
-func Test_setEnv(t *testing.T) { //nolint:paralleltest // t.Setenv/t.Chdir使用のため並列化不可
+func Test_setEnvVarsForTesting(t *testing.T) { //nolint:paralleltest // t.Setenv/t.Chdir使用のため並列化不可
 	t.Run("正常系", func(t *testing.T) { //nolint:paralleltest // t.Setenv/t.Chdir使用のため並列化不可
 		t.Run("setEnvVarsForTesting の環境変数設定は、テスト内で正しく反映される", func(t *testing.T) { //nolint:paralleltest // t.Setenv/t.Chdir使用のため並列化不可
 			setEnvVarsForTesting(t)

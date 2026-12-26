@@ -1,7 +1,5 @@
 # Job サブシステム設計リファレンス
 
-[Job README（日本語）](../../internal/controller/job/README.ja.md) | English: [job.md](job.md)
-
 本書は job scaffold の **役割論・状態遷移・実装箇所・integrator が書く箇所・用語** を、実装を精査して 1 枚にまとめた参照資料です。概要は README、非同期の兄弟である worker は [worker.ja.md](worker.ja.md) を参照。
 
 ---
@@ -213,7 +211,7 @@ flowchart LR
 | ③ | `JobModule()` の `provideJobs(...)` に コンストラクタ追加 | `internal/di/module/job.go` | `provideWorkers` と同形 |
 | ④ | ジョブが必要とする追加依存の `fx.Provide`（usecase は提供済み） | `internal/di/module/` | 既存の usecase provider |
 
-> 実行は `<binary> job <name> [args...] [--timeout 30s]`。`cmd/job.go` が `args[0]` をジョブ名、`args[1:]` をジョブ引数へ振り分け済みで、ジョブごとの CLI 配線は不要。
+> 実行は `<binary> job <name> [args...] [--timeout 30s]`。名前以降の固有フラグをそのままジョブへ渡し、共通の `--timeout` を Cobra が処理します。`--` 以降はすべてジョブ引数です。`cmd/job.go` が `args[0]` をジョブ名、`args[1:]` をジョブ引数へ振り分け済みで、ジョブごとの CLI 配線は不要。
 
 ---
 

@@ -27,7 +27,7 @@ func Test_runWorker(t *testing.T) {
 			// engine は drain 完了時に done へ結果（clean stop=nil）を書く。
 			done := make(chan error, 1)
 			var stopped atomic.Bool
-			start := func(context.Context, string, []string) <-chan error {
+			start := func(context.Context, string) <-chan error {
 				return done
 			}
 			stop := func(context.Context) error {
@@ -39,7 +39,7 @@ func Test_runWorker(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel() // SIGTERM 相当
 
-			err := runWorker(ctx, "w", nil, testGrace, start, stop)
+			err := runWorker(ctx, "w", testGrace, start, stop)
 
 			require.NoError(t, err)
 			assert.True(t, stopped.Load())
@@ -56,13 +56,13 @@ func Test_runWorker(t *testing.T) {
 			done := make(chan error, 1)
 			done <- wantErr
 			var stopped atomic.Bool
-			start := func(context.Context, string, []string) <-chan error { return done }
+			start := func(context.Context, string) <-chan error { return done }
 			stop := func(context.Context) error {
 				stopped.Store(true)
 				return nil
 			}
 
-			err := runWorker(context.Background(), "w", nil, testGrace, start, stop)
+			err := runWorker(context.Background(), "w", testGrace, start, stop)
 
 			require.ErrorIs(t, err, wantErr)
 			assert.True(t, stopped.Load())
@@ -73,7 +73,7 @@ func Test_runWorker(t *testing.T) {
 
 			wantErr := xerrors.New("fatal during drain")
 			done := make(chan error, 1)
-			start := func(context.Context, string, []string) <-chan error { return done }
+			start := func(context.Context, string) <-chan error { return done }
 			stop := func(context.Context) error {
 				done <- wantErr // drain 完了後に Fatal を報告
 				return nil
@@ -82,7 +82,7 @@ func Test_runWorker(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel() // SIGTERM 相当
 
-			err := runWorker(ctx, "w", nil, testGrace, start, stop)
+			err := runWorker(ctx, "w", testGrace, start, stop)
 
 			require.ErrorIs(t, err, wantErr)
 		})
@@ -158,7 +158,7 @@ func TestRunWorkerWith(t *testing.T) {
 
 			done := make(chan error, 1)
 			var stopped atomic.Bool
-			start := func(context.Context, string, []string) <-chan error { return done }
+			start := func(context.Context, string) <-chan error { return done }
 			stop := func(context.Context) error { //nolint:unparam // StopFunc シグネチャ準拠のため error を返す
 				stopped.Store(true)
 				done <- nil // drain 完了で engine が結果を書く
@@ -169,7 +169,7 @@ func TestRunWorkerWith(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel() // SIGTERM 相当
 
-			err := RunWorkerWith(ctx, "w", nil, testGrace, provide)
+			err := RunWorkerWith(ctx, "w", testGrace, provide)
 
 			require.NoError(t, err)
 			assert.True(t, stopped.Load(), "provide 由来の停止処理が呼ばれること")

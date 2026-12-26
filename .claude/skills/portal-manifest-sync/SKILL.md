@@ -1,12 +1,12 @@
 ---
 name: portal-manifest-sync
 description: >-
-  Audit `docs/portal/manifest.yaml` against the real `README.md` / `README.ja.md` files on disk. The manifest is treated as a **curated reading list**, not a complete mirror of disk. Workflow has three quality gates before any reporting: (1) **pair_drift preflight** — if translation sibling files are missing, offer to chain into `canonicalize-doc` to resolve before continuing; (2) **API-doc filter** — applies the N1 (Pure API reference) criterion defined in `.claude/skills/readme-review/SKILL.md` to exclude READMEs that are dominantly Go API references (godoc's responsibility); (3) **manual-worthiness judgment** — each remaining uncurated README is evaluated by applying the P1–P7 positive criteria and the N2–N4 negative criteria from `readme-review`, then classified using its thresholds (manual-worthy / borderline / not-yet-manual-grade / out-of-scope-for-portal). After the gates, the skill surfaces: `stale` (removable), `manual-worthy`, `borderline`, `not-yet-manual-grade`, and `out-of-scope-for-portal` (count only). Edits only `docs/portal/manifest.yaml`; never touches `docs/portal/guides/**`. Criteria are NOT duplicated here — they live in `readme-review` SKILL.md as the single source of truth.
+  Audit `docs/portal/manifest.yaml` against the real `README.md` / `README.ja.md` files on disk, treating the manifest as a curated reading list rather than a complete mirror of disk. It judges each uncurated README for manual-worthiness against `readme-review`'s criteria — which stay there as the single source of truth — and surfaces the stale, manual-worthy, borderline and not-yet-manual-grade sets. Edits only `docs/portal/manifest.yaml`; never touches `docs/portal/guides/**`. Use it when a README is added, removed or renamed, or when the portal's reading list looks out of date. Do NOT use it to judge one README's quality (`readme-review`) or to regenerate the portal output.
 ---
 
 # Portal Manifest Sync
 
-This skill audits `docs/portal/manifest.yaml` against the real `README.md` / `README.ja.md` files on disk. The manifest drives `scripts/portal/gen-portal-docs.ts`, which copies each `src` to its `dst` under `docs/portal/guides/`.
+This skill audits `docs/portal/manifest.yaml` against the real `README.md` / `README.ja.md` files on disk. The manifest drives `scripts/docs/portal`, which copies each `src` to its `dst` under the portal's published guide directory.
 
 ## Key Assumptions
 
@@ -42,7 +42,7 @@ A Japanese reference translation of this skill is available at `SKILL.ja.md` in 
 
 Use this skill when:
 
-- Files have been moved or removed and you want to clean up stale `src` entries that produce `gen-portal-docs.ts` warnings.
+- Files have been moved or removed and you want to clean up stale `src` entries that produce `scripts/docs/portal` errors.
 - You want to detect translation pair gaps (`README.md` without a `README.ja.md` sibling, or vice versa).
 - Before merging a feature branch, to verify no portal regression was introduced.
 - You want a snapshot of which on-disk READMEs are *not* currently exposed in the portal — to inform a manual curation decision, NOT to mass-add them.
@@ -67,7 +67,7 @@ Do NOT use this skill for:
   - `vendor/**`, `node_modules/**`
   - `.git/**`, `.claude/**` (skill / config files; not portal content)
   - Any path matching `.gitignore`
-- `scripts/portal/gen-portal-docs.ts` — to confirm the dst convention is still `docs/portal/guides/<flat-name>.md`.
+- `scripts/docs/portal` — to confirm the dst convention is still `docs/portal/guides/<flat-name>.md`. <!-- skill-lint-ignore -->
 
 **Writes (only with confirmation)**:
 
@@ -194,14 +194,14 @@ For each `manual-worthy` or `borderline` file, derive a hypothetical `dst` by in
 
 Observed convention (verify per group at runtime):
 
-- English: `docs/portal/guides/<flat-hyphenated-name>.md`
-- Japanese: `docs/portal/guides/ja/<flat-hyphenated-name>.ja.md`
+- English: `docs/portal/guides/<flat-hyphenated-name>.md` <!-- skill-lint-ignore -->
+- Japanese: `docs/portal/guides/ja/<flat-hyphenated-name>.ja.md` <!-- skill-lint-ignore -->
 
 Where `<flat-hyphenated-name>` is the src path with the layer prefix stripped and `/` replaced by `-`. Examples from the existing manifest:
 
-- `internal/controller/handler/README.md` → `docs/portal/guides/controller-handler.md`
+- `internal/controller/handler/README.md` → `docs/portal/guides/controller-handler.md` (example output after generation) <!-- skill-lint-ignore -->
 - `internal/controller/handler/debug/README.md` → `docs/portal/guides/controller-handler-debug.md` (if it were added) <!-- skill-lint-ignore -->
-- `internal/controller/README.md` → `docs/portal/guides/controller.md`
+- `internal/controller/README.md` → `docs/portal/guides/controller.md` (example output after generation) <!-- skill-lint-ignore -->
 
 If a group's dsts deviate from this pattern, follow that group's actual convention. Some groups use bespoke names (e.g., `database/dml/README.md` → `sqlc-query-guide.md`); do not try to mechanically rename — show the convention literally.
 
@@ -353,7 +353,7 @@ Per the "Exception: Skill Execution" clause in `CLAUDE.md` / `AGENTS.md`, the AI
 Remains protected (do not touch):
 
 - `docs/portal/guides/**` (generated)
-- `docs/portal/docs.json` (generated by `make gen-docs-json`)
+- The temporary index produced by `make gen-docs-json`
 - The source README files themselves
 - Anything else outside the manifest
 
@@ -383,7 +383,7 @@ Before reporting completion, confirm:
 
 - [ ] Scope was confirmed via `AskUserQuestion`
 - [ ] manifest.yaml was parsed and `src` set was extracted
-- [ ] Disk README enumeration excluded `docs/portal/guides/`, vendor, .git, .claude
+- [ ] Disk README enumeration excluded generated portal guide copies, vendor, .git, .claude
 - [ ] Step 2 pair_drift preflight was offered (or skipped because pair_drift was empty)
 - [ ] `readme-review` SKILL.md was re-read for the current criteria
 - [ ] Step 3 applied P1–P7 / N1–N4 + thresholds from `readme-review`, with per-file one-line rationale

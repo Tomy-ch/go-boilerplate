@@ -1,7 +1,5 @@
 # publisher
 
-English | [日本語](README.ja.md)
-
 Defines the outbound `Publisher` boundary for domain events and a
 substrate-agnostic message envelope. Both the relay engine (controller layer)
 and the publish adapter (infrastructure layer) depend on this boundary.
@@ -16,8 +14,15 @@ type Message struct {
     EventType string
     Payload   []byte
     Headers   map[string]string
+    CreatedAt time.Time
 }
 ```
+
+An implementation may classify a failure it returns with `apperror.ErrPermanent`
+(a retry cannot change the outcome) or `apperror.ErrRetryable` (it might). The relay
+dead-letters an entry on the former and keeps retrying on the latter; an error carrying
+neither classification is treated as retryable, so a publisher that cannot tell never
+costs a message (see [ADR-0058](../../../../docs/adr/0058-outbox-dead-on-permanent-error.md)).
 
 ## Why Abstract?
 

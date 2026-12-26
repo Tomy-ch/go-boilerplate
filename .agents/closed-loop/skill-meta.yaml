@@ -59,7 +59,16 @@ skills:
   - skill: canonicalize-doc
     usage_class: situational
     opportunity_predicate: "対訳ペアの片側だけが変更された（`X.md` と `X.ja.md` の一方のみ）"
-  - skill: comment-sweep
+  - skill: settle-comments
+    usage_class: situational
+    opportunity_predicate: null
+  - skill: cluster-bootstrap
+    usage_class: situational
+    opportunity_predicate: null
+  - skill: cluster-lead
+    usage_class: situational
+    opportunity_predicate: null
+  - skill: cluster-worker
     usage_class: situational
     opportunity_predicate: null
   - skill: commit
@@ -89,6 +98,12 @@ skills:
   - skill: go-upgrade
     usage_class: lifecycle
     opportunity_predicate: "`mise.toml` の go バージョンが更新可能になった"
+  - skill: graphify-code
+    usage_class: situational
+    opportunity_predicate: "その窓の Bash 呼び出しに `graph-affected.ts` か graphify の `query` / `affected` / `path` / `explain` が現れた"
+  - skill: how-to
+    usage_class: situational
+    opportunity_predicate: "ユーザーの発話が「〜したい」「〜するには」の形で操作の手順を尋ねた"
   - skill: images-pin
     usage_class: lifecycle
     opportunity_predicate: "`docker/**` に未 pin の image が現れた"
@@ -109,16 +124,19 @@ skills:
     opportunity_predicate: null
   - skill: new-spec
     usage_class: situational
-    opportunity_predicate: "`docs/spec/<feature>/` が存在しない新機能に着手した"
+    opportunity_predicate: "`docs/spec/{domain,usecase}/<pkgpath>.md` が存在しない新機能に着手した"
   - skill: new-spec-domain
     usage_class: situational
-    opportunity_predicate: "`docs/spec/<feature>/domain.md` が存在しない新機能に着手した"
+    opportunity_predicate: "`docs/spec/domain/<pkgpath>.md` が存在しない新機能に着手した"
   - skill: new-spec-usecase
     usage_class: situational
-    opportunity_predicate: "`docs/spec/<feature>/usecase.md` が存在しない新機能に着手した"
+    opportunity_predicate: "`docs/spec/usecase/<pkgpath>.md` が存在しない新機能に着手した"
   - skill: portal-manifest-sync
     usage_class: situational
     opportunity_predicate: "`README.md` が追加・削除されたのに `docs/portal/manifest.yaml` が変更されていない"
+  - skill: question
+    usage_class: situational
+    opportunity_predicate: "ユーザーの発話が範囲を述べない指示語（「今」「これ」「どうなの」）を含み、その窓が `AskUserQuestion` を一度も呼ばずに回答した"
   - skill: readme-review
     usage_class: situational
     opportunity_predicate: null
@@ -128,6 +146,15 @@ skills:
   - skill: repo-ops
     usage_class: situational
     opportunity_predicate: null
+  - skill: repo-truth
+    usage_class: frequent
+    opportunity_predicate: "その窓のツール呼び出しに `Read` / `Grep` が現れ、コードを変更せずに終わった（＝リポジトリへの問いに答えた窓）"
+  - skill: research
+    usage_class: situational
+    opportunity_predicate: "ユーザーの発話に選択を求める形（「どっち」「すべきか」「選択肢」）が現れた"
+  - skill: resolve-merge
+    usage_class: lifecycle
+    opportunity_predicate: "その窓の Bash 呼び出しに `git merge` が現れた"
   - skill: scaffold-controller
     usage_class: situational
     opportunity_predicate: "`internal/controller/handler/` にファイルが追加された"
@@ -172,4 +199,4 @@ skills:
     opportunity_predicate: "`mise.toml` のツールに新版が出た"
   - skill: verify-spec
     usage_class: situational
-    opportunity_predicate: "`docs/spec/<feature>/` が変更された"
+    opportunity_predicate: "`docs/spec/<layer>/<pkgpath>.md` が変更された"

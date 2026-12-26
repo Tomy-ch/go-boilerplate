@@ -1,7 +1,5 @@
 # トラブルシューティング
 
-[English](troubleshooting.md) | 日本語
-
 リポジトリのセットアップとローカル実行で遭遇しやすい失敗を、**実際に目にする症状**から引けるように
 並べたものです。各項目は原因を示したうえで、その機構を所有するドキュメントへ引き渡します。説明の
 本体はそちらにあり、ここには置きません。
@@ -94,19 +92,18 @@ ERROR: template database "template1" has a collation version mismatch (SQLSTATE 
 変更したあとに `make gen`（または個別の `make gen-api` / `make gen-query`）を回していないと、ビルド時
 ではなくそこで捕まります。再生成して結果をコミットしてください。生成ファイルの手編集は行いません。
 
-### エディタの lint 結果が `make lint` と食い違う
+### エディタの lint 結果が `make go-lint` と食い違う
 
 意図的です。`golangci-lint` は暗黙に `.golangci.yaml` を拾い、これはエディタの応答性に合わせた最小構成
-です。権威あるゲートは `.golangci-full.yaml` で、`make lint` / `make fix` が明示的に渡し、レイヤー境界の
+です。権威あるゲートは `.golangci.yaml` で、`make go-lint` / `make go-fix` が明示的に渡し、レイヤー境界の
 depguard ルールを持つのもこちらです。エディタが静かなことは根拠になりません。理由は
-[ADR-0084（two-layer-golangci-config）](../adr/0084-two-layer-golangci-config.ja.md)。
+[ADR-0088（layered-golangci-config）](../adr/0088-layered-golangci-config.ja.md)。
 
 ### ローカルのゲートが動かなくなったように見える
 
-失われたのではなく、繰り延べられています。ローカルで何をどこまで走らせるかは開いている worktree の数
-から決まり、閾値を超えると重いゲートは CI へ委ねられ、そこで同一に再実行されます。`make load-status` が
-解決された帯域と各ツールへ渡る内容を表示します。帯域そのものの説明は
-[.makefiles/README.ja.md](../../.makefiles/README.ja.md)。
+意図した動作です。git フックが持つのは、push の後では直すのが手遅れになる検査だけで、残りはプルリクエストの
+CI が走らせます（[ADR-0089（local-hooks-irreversible-only）](../adr/0089-local-hooks-irreversible-only.ja.md)）。
+手で走らせるときは `make` ターゲットを呼んでください。CPU をどれだけ使うかは `make load-status` が表示します。
 
 ### ブランチを切り替えたあとに `vendor/` の不整合が出る
 

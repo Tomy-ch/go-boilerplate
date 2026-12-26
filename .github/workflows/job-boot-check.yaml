@@ -1,15 +1,21 @@
 name: Job Boot Check
+run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', github.event.pull_request.number, github.base_ref, github.event.action) || github.workflow }}
 
 on:
   pull_request:
     paths:
       - '.github/workflows/job-boot-check.yaml'
+      - 'scripts/app/entrypoint-boot-check/**'
       - 'cmd/**.go'
       - 'internal/**.go'
+      - 'pkg/**.go'
+      - '*.go'
       - 'env/.env.ci'
       - 'env/.env'
       - 'go.mod'
       - 'go.sum'
+      - '.makefiles/**/*.mk'
+      - 'makefile'
   workflow_dispatch:
 
 permissions:
@@ -29,7 +35,7 @@ jobs:
       ENV: ci
     services:
       database:
-        image: postgres:18.4-trixie
+        image: postgres:18.4-trixie@sha256:a02db8cac496f15b094798a38254f14d6e00741f709360e5e00bb6668ea31636
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres-password
@@ -48,57 +54,49 @@ jobs:
 
     steps:
       - name: Harden the runner
-        uses: step-security/harden-runner@b09bb98e06d4d774595224525879c09bc6e98c40 # v2.20.1
+        uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
         with:
           egress-policy: block
-          allowed-endpoints: >
-            agent.api.stepsecurity.io:443
-            api.github.com:443
-            github.com:443
-            codeload.github.com:443
-            objects.githubusercontent.com:443
-            raw.githubusercontent.com:443
-            release-assets.githubusercontent.com:443
-            *.actions.githubusercontent.com:443
-            *.blob.core.windows.net:443
-            mise.jdx.dev:443
-            mise-versions.jdx.dev:443
-            mise.run:443
-            mise.en.dev:443
-            aquaproj.github.io:443
-            proxy.golang.org:443
-            sum.golang.org:443
-            index.golang.org:443
-            storage.googleapis.com:443
-            dl.google.com:443
-            go.dev:443
-            golang.org:443
-            downloads.sqlc.dev:443
-            nodejs.org:443
-            registry.npmjs.org:443
-            get.pnpm.io:443
-            astral.sh:443
-            pypi.org:443
-            files.pythonhosted.org:443
-            tuf-repo-cdn.sigstore.dev:443
-            rekor.sigstore.dev:443
-            fulcio.sigstore.dev:443
-            docker.io:443
-            index.docker.io:443
-            registry-1.docker.io:443
-            auth.docker.io:443
-            *.docker.io:443
-            production.cloudflare.docker.com:443
-            production.cloudfront.docker.com:443
-            mirror.gcr.io:443
-            ghcr.io:443
-            pkg-containers.githubusercontent.com:443
-            dl-cdn.alpinelinux.org:443
-            dl-cdn.alpinelinux.org:80
-            deb.debian.org:443
-            deb.debian.org:80
-            security.debian.org:443
-            security.debian.org:80
+          dns-policy: allowed-domains-only
+          collect-process-info: false
+          enable-sudo: false
+          allowed-ips: |
+            127.0.0.100
+            172.18.0.0/16
+          allowed-domains: |
+            api.github.com
+            github.com
+            codeload.github.com
+            objects.githubusercontent.com
+            raw.githubusercontent.com
+            release-assets.githubusercontent.com
+            *.actions.githubusercontent.com
+            *.blob.core.windows.net
+            mise.jdx.dev
+            mise-versions.jdx.dev
+            mise.run
+            mise.en.dev
+            aquaproj.github.io
+            proxy.golang.org
+            sum.golang.org
+            index.golang.org
+            storage.googleapis.com
+            dl.google.com
+            go.dev
+            golang.org
+            downloads.sqlc.dev
+            nodejs.org
+            registry.npmjs.org
+            get.pnpm.io
+            astral.sh
+            pypi.org
+            files.pythonhosted.org
+            tuf-repo-cdn.sigstore.dev
+            rekor.sigstore.dev
+            fulcio.sigstore.dev
+            api.npmjs.org
+            api.osv.dev
+            npm.jsr.io
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -106,7 +104,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Go
-        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
           cache: true
@@ -114,27 +112,9 @@ jobs:
       - name: Materialize ci env for embedding
         run: make materialize-env
 
+      - name: Check Job and Worker command arguments
+        run: go test ./cmd -run '^(Test_newJobCommand|Test_newWorkerCommand)$'
+
       # Boot with a non-existent job name so this check does not depend on any sample job name.
       - name: Boot job entrypoint and expect "unknown job"
-        run: |
-          set -uo pipefail
-          set +e
-          output="$(go run ./cmd/ job __ci_boot_check_no_such_job__ 2>&1)"
-          code=$?
-          set -e
-
-          echo "----- job output -----"
-          echo "${output}"
-          echo "----------------------"
-
-          if [ "${code}" -eq 0 ]; then
-            echo "FAIL: exit 0 returned for an unknown job (dispatch may not be working)"
-            exit 1
-          fi
-
-          if ! echo "${output}" | grep -q "unknown job"; then
-            echo "FAIL: non-zero exit but not via the 'unknown job' path (boot / DI / DB connection may have failed)"
-            exit 1
-          fi
-
-          echo "OK: the job entrypoint booted (DI / DB constructed) and correctly rejected an unknown job"
+        run: go run ./scripts/app/entrypoint-boot-check job

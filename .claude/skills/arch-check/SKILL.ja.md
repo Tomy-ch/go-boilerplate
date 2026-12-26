@@ -14,9 +14,18 @@ layer 別アーキ適合性チェックの統合スキル。scope に応じて 1
 
 以下の用途には使いません:
 
-- formatting / style — `make fix` / `make lint`
+- formatting / style — `make go-fix` / `make go-lint`
 - general code review — `/review` / `/ultrareview` / `impl-review`
 - spec validation — `verify-spec`
+
+## 契約
+
+| | |
+| --- | --- |
+| **所管** | コード vs リポジトリ自身の規約（層別 5 auditor）、および差分を持たないドメインモデリング監査 |
+| **しないこと** | 一般的な好みを違反として扱う / 実装を修正する（`// TODO:` 注記のみ） |
+| **開始条件** | 監査対象の差分または構造が存在するとき |
+| **停止条件** | 規約の出所を特定できないとき（README 不在は `back-prop` の領分） |
 
 ## アーキテクチャ: 並列 auditor サブエージェント
 
@@ -35,12 +44,23 @@ layer 別アーキ適合性チェックの統合スキル。scope に応じて 1
 | Auditor subagent | 起動条件 | 検査内容 |
 | --- | --- | --- |
 | `ddd-origin-auditor` | `internal/domain/**` または `docs/adr/**` / `internal/**/README.md` が touched | 層2（ADR / README）の DDD 解釈と Evans 原義との差異、および逸脱宣言の有無 |
+| `ddd-modeling-reviewer` | `internal/domain/**` が in scope **かつ** スコープが「リポジトリ全体」または「特定 layer」 | 集約境界とトランザクション境界、規則の所属（entity / VO / Domain Service / Usecase）、集約間参照の規律、`docs/spec/glossary.md` に対するユビキタス言語 |
 
 その判定は他の 5 つと性質が違う。5 つはリポジトリ自身の規則にコードを照らすが、これはリポジトリの外
 （Evans）を物差しにして**文書のほう**を見る。したがって出力は `violation` ではなく 3 値のフラグであり、
 裁定は含まない。深掘りは専用スキル `ddd-audit` の担当で、ここでは変更に関係するパターンだけを見る
 `quick` モードで回す — 毎回 全パターン × 全コーパスを走らせると arch-check が重くなり、結局
 誰も回さなくなるからである。
+
+`ddd-modeling-reviewer` の trigger 条件にある**スコープ制限は意図的**である。このレンズは
+`impl-review` が tier 1 として既に所有しており、差分レビューではそちらが回る。両方が同じ差分に対して
+回れば同一 finding が二重に出て、しかもどちらの指摘なのか読者には区別できない。一方で `impl-review`
+の 3 つのスコープはすべて差分前提なので、**差分が無い問い**——「この集約境界は今のままで妥当か」——には
+入口が存在しない。ここがその入口であり、差分があるときは黙って `impl-review` に譲る。
+
+同じ理由で、このレンズは 5 つの層 auditor とも重ならない。`arch-auditor-domain` が見るのは機械的規則
+（禁止 import、`time.Now()`、entity ↔ SQL 対応）であって、境界がそもそも正しい場所に引かれているか
+という問いは誰も受けていない。
 
 これらの auditor は層別の監査ワーカー。**厳密に read-only**（TODO 書き込みなし）なので、5並列実行してもソースへの同時書き込みが発生しない。ソース書き込み（TODO hand-off）は集約後に**この統合スキルが単一スレッドで**実施する。
 
@@ -112,15 +132,11 @@ git diff --name-only "origin/${BASE}...HEAD" -- 'docs/adr/*.md' 'docs/rules.md' 
 
 layer 検出なし（changed-files で Go 変更無し） → 明示メッセージで exit。
 
-## Step 2. `make lint` を1回だけ実行（共有ベースライン）
+## Step 2. lint の結果が既にあれば受け取る
 
-`make lint` はリポジトリ全体を対象とするため1回だけ実行し、出力を全 auditor で共有する。各 auditor に再実行させない（N 並列で full-repo lint が重複するため）:
+lint は、この skill の手順としては走らせない。手元で走らせてよい場合は `AGENTS.md` の「推奨コマンド」が決める。lint が強制する層の境界（`depguard`、`forbidigo`）は CI が判定する。
 
-```sh
-make lint 2>&1 | tee /tmp/arch-check-lint.out
-```
-
-監査対象 layer と無関係な理由で lint が失敗したら、verbatim 出力を提示して停止（壊れたベースラインに対して auditor を fan-out しない）。
+同じコードに対する lint の結果が既にあるなら（呼び出し元から渡された、またはこのセッションで先に走らせた）、そのパスを `lintOutput` として auditor に渡す。無ければ `lintOutput` を省き、lint は「未確認」と報告する。結果が無いことを OK と報告しない。次の結果は無いものとして扱い、そう書く: 取った後にコードが変わったもの、空か読めないもの、`make go-lint-fast` のもの、lint 自体が最後まで走っていないもの。
 
 ## Step 3. auditor サブエージェントを並列 fan-out
 
@@ -129,7 +145,7 @@ scope 内の各 layer について、その auditor を **Agent tool** で起動
 - `scope` — `changed` or `full`
 - `files` — その layer の in-scope `.go` ファイル改行リスト（Step 1 で解決済み）
 - `baseRef` — base ブランチ（auditor が自前解決する場合の fallback）
-- `lintOutput` — `/tmp/arch-check-lint.out`（Step 2 の共有実行 — auditor はこれを filter、lint 再実行しない）
+- `lintOutput` — Step 2 の lint の結果のパス。ある場合だけ渡す（auditor はこれを filter し、自分では lint を走らせない）
 
 例（概念 — 解決された layer 集合に合わせて調整）:
 
@@ -140,9 +156,15 @@ Agent(subagent_type="arch-auditor-controller", prompt=<...controller>)
 Agent(subagent_type="arch-auditor-infra",      prompt=<...infra>)
 Agent(subagent_type="arch-auditor-pkg",        prompt=<...pkg>)
 Agent(subagent_type="ddd-origin-auditor",      prompt=<pattern=<id>, mode=quick, files=<変更コーパス>>)   # 選択パターンごとに 1 つ
+Agent(subagent_type="ddd-modeling-reviewer",   prompt=<scope/files for domain>)   # scope が full / layer のときだけ
 ```
 
 `ddd-origin-auditor` は 1 起動＝1 パターンなので、選択パターンが複数あればその数だけ同じメッセージ内に並べる。
+
+`ddd-modeling-reviewer` は差分ではなく**現状のコード**を読む。渡すのは domain の解決済みファイル一覧で、
+`baseRef` は渡さない — 差分を渡すとこのレンズは `impl-review` の縮小版に退化する。scope が
+「変更ファイルのみ」のときは起動せず、レポートにその旨を 1 行書く（差分レビューは `impl-review` の担当、
+と読者に分かる形で）。
 
 各 auditor の最終メッセージ**が** findings（日本語・構造化）。layer ラベル付きで収集。「違反なし」を返した auditor は空セクション扱い。
 
@@ -156,7 +178,7 @@ Agent(subagent_type="ddd-origin-auditor",      prompt=<pattern=<id>, mode=quick,
 arch-check 統合結果（スコープ: <scope>）
 
 [lint baseline]
-  make lint: OK / FAIL (<n>件)
+  <OK / FAIL (<n>件)（渡された結果） | 未確認。層の境界（depguard など）は CI が判定>
 
 [domain] violations: N, suggestions: K
   internal/domain/foo/bar.go:12 ...
@@ -188,6 +210,7 @@ arch-check 統合結果（スコープ: <scope>）
 ```text
 arch-check 統合結果（スコープ: <scope>）
 全 layer で違反は検出されませんでした（チェック済み: <layer list>）。
+lint: <OK（渡された結果） | 未確認。層の境界（depguard など）は CI が判定>
 ```
 
 ## Step 5. TODO hand-off 挿入（integrator 側、opt-in）
@@ -217,13 +240,14 @@ TODO hand-off: 追加 <sum> 件, スキップ <sum> 件（既存コメント）
 
 ## AI 修正スコープ
 
-- 読み込み: 各 layer の README + 関連ファイル（auditor サブエージェントが実施）、`make lint`（integrator が1回実行、`/tmp/arch-check-lint.out`）
+- 読み込み: 各 layer の README + 関連ファイル（auditor サブエージェントが実施）、lint の結果（既にある場合だけ）
 - 書き込み: user opt 時のみ、`internal/{domain,controller,infrastructure}/**/*.go` の suggestion 位置への `// TODO:` hand-off コメント追加（**integrator が単一スレッドで実施**）。auditor サブエージェントは一切書き込まない。
 
 ## 制約事項
 
 - ❌ auditor を逐次起動（必ず1メッセージ内で複数 Agent 呼び出し＝並列）
-- ❌ 各 auditor に `make lint` を再実行させる（共有 `lintOutput` を渡す）
+- ❌ `make go-lint` を手順として走らせる / auditor に走らせる
+- ❌ lint の結果が無いことを「問題なし」と報告する（「未確認」と書く）
 - ❌ scope + TODO opt `AskUserQuestion` をスキップ
 - ❌ heuristic findings (handler bloat 等) を hard violation 扱い（auditor が `suggestion` ラベル付け、integrator は respect）
 - ❌ `[ddd-origin]` の差異を violation に合算する / TODO hand-off の対象にする（裁定しない検出なので defer 先も無い）
@@ -240,8 +264,8 @@ TODO hand-off: 追加 <sum> 件, スキップ <sum> 件（既存コメント）
 
 - [ ] scope + TODO opt を `AskUserQuestion` で確認
 - [ ] 変更ファイル or full repo で layer + per-layer ファイルリスト解決
-- [ ] `make lint` を1回だけ実行し `/tmp/arch-check-lint.out` に保存
-- [ ] touched layer の `arch-auditor-*` を **1メッセージ内で並列起動**（scope / files / baseRef / lintOutput を渡す）
+- [ ] lint の結果があれば渡し、無ければレポートに「未確認」と書いた
+- [ ] touched layer の `arch-auditor-*` を **1メッセージ内で並列起動**（scope / files / baseRef と、あれば lintOutput を渡す）
 - [ ] domain / ADR / README が touched なら `ddd-origin-auditor` を同じメッセージで並列起動（`quick`、選択パターンごとに1つ）
 - [ ] 各 auditor が自身の README + lean A 規則を適用（read-only）
 - [ ] 集約日本語レポート出力

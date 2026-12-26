@@ -12,6 +12,7 @@ import (
 	mock_category "go-boilerplate/internal/domain/product/category/mock"
 	mock_product "go-boilerplate/internal/domain/product/mock"
 	mock_status "go-boilerplate/internal/domain/product/status/mock"
+	mock_purchase "go-boilerplate/internal/domain/purchase/mock"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/boundary/auth"
 	"go-boilerplate/internal/usecase/boundary/authz"
@@ -20,6 +21,8 @@ import (
 	"go-boilerplate/internal/usecase/boundary/objectstorage"
 	mock_objectstorage "go-boilerplate/internal/usecase/boundary/objectstorage/mock"
 	mock_tx "go-boilerplate/internal/usecase/boundary/tx/mock"
+	mock_command "go-boilerplate/internal/usecase/product/command/mock"
+	mock_query "go-boilerplate/internal/usecase/product/query/mock"
 	"go-boilerplate/internal/usecase/testkit"
 	"go-boilerplate/internal/usecase/tools/paging"
 	decimaltestkit "go-boilerplate/pkg/decimal/testkit"
@@ -108,19 +111,28 @@ func TestNew(t *testing.T) {
 		storage := mock_objectstorage.NewMockStorage(ctrl)
 		authorizer := mock_authz.NewMockAuthorizer(ctrl)
 		clk := mock_clock.NewMockClock(ctrl)
+		purchaseRepo := mock_purchase.NewMockRepository(ctrl)
+		discontinueCmd := mock_command.NewMockCommandService(ctrl)
+		impactQuery := mock_query.NewMockDiscontinueImpactQueryService(ctrl)
 
 		expected := &usecase{
-			tracer:         tf.Usecase(),
-			txm:            txm,
-			repo:           repo,
-			categoryRepo:   categoryRepo,
-			statusRepo:     statusRepo,
-			storage:        storage,
-			authorizer:     authorizer,
-			clock:          clk,
-			maxUploadBytes: 5242880,
+			tracer:                 tf.Usecase(),
+			txm:                    txm,
+			repo:                   repo,
+			categoryRepo:           categoryRepo,
+			statusRepo:             statusRepo,
+			storage:                storage,
+			authorizer:             authorizer,
+			clock:                  clk,
+			maxUploadBytes:         5242880,
+			purchaseRepo:           purchaseRepo,
+			discontinueCmd:         discontinueCmd,
+			discontinueImpactQuery: impactQuery,
 		}
-		actual := New(txm, repo, categoryRepo, statusRepo, storage, authorizer, clk, 5242880, tf)
+		actual := New(
+			txm, repo, categoryRepo, statusRepo, storage, authorizer, clk, 5242880,
+			purchaseRepo, discontinueCmd, impactQuery, tf,
+		)
 
 		assert.Equal(t, expected, actual)
 	})
@@ -553,14 +565,15 @@ func Test_usecase_CountProducts(t *testing.T) {
 					require.NotNil(t, params.MaxQuantity)
 					assert.Equal(t, int32(20), *params.MaxQuantity)
 					return 7, nil
-				})
+				},
+			)
 
 			u := &usecase{tracer: observability.NewMockUsecaseLayerTracer(t), repo: repo}
-			actual, err := u.CountProducts(context.Background(), nil, CountProductsParams{SearchFilter: SearchFilter{
+			actual, err := u.CountProducts(context.Background(), nil, CountProductsParams{
 				CategoryID: &categoryID, StatusID: &statusID, Keyword: ptr.To("イヤホン"),
 				MinPrice: ptr.To("10.50"), MaxPrice: ptr.To("99.99"),
 				MinQuantity: ptr.To[int32](2), MaxQuantity: ptr.To[int32](20),
-			}})
+			})
 
 			require.NoError(t, err)
 			assert.Equal(t, ProductCountView{Count: 7}, actual)
@@ -614,9 +627,9 @@ func Test_usecase_CountProducts(t *testing.T) {
 				tracer: observability.NewMockUsecaseLayerTracer(t),
 				repo:   mock_product.NewMockRepository(gomock.NewController(t)),
 			}
-			actual, err := u.CountProducts(context.Background(), nil, CountProductsParams{SearchFilter: SearchFilter{
+			actual, err := u.CountProducts(context.Background(), nil, CountProductsParams{
 				MinPrice: ptr.To("20"), MaxPrice: ptr.To("10"),
-			}})
+			})
 
 			require.ErrorIs(t, err, apperror.ErrInvalidArgument)
 			assert.Empty(t, actual)
@@ -823,17 +836,15 @@ func Test_usecase_ListProducts(t *testing.T) {
 
 			u := &usecase{tracer: lt, repo: repo}
 			_, err = u.ListProducts(ctx, nil, ListProductsParams{
-				SearchFilter: SearchFilter{
-					CategoryID:  &categoryID,
-					StatusID:    &statusID,
-					Keyword:     &keyword,
-					MinPrice:    &minPrice,
-					MaxPrice:    &maxPrice,
-					MinQuantity: &minQuantity,
-					MaxQuantity: &maxQuantity,
-				},
-				Cursor:    cursor,
-				Ascending: true,
+				CategoryID:  &categoryID,
+				StatusID:    &statusID,
+				Keyword:     &keyword,
+				MinPrice:    &minPrice,
+				MaxPrice:    &maxPrice,
+				MinQuantity: &minQuantity,
+				MaxQuantity: &maxQuantity,
+				Cursor:      cursor,
+				Ascending:   true,
 			})
 			require.NoError(t, err)
 
@@ -921,8 +932,8 @@ func Test_usecase_ListProducts(t *testing.T) {
 				repo:   mock_product.NewMockRepository(gomock.NewController(t)),
 			}
 			actual, err := u.ListProducts(context.Background(), nil, ListProductsParams{
-				SearchFilter: SearchFilter{MinPrice: ptr.To("20"), MaxPrice: ptr.To("10")},
-				Cursor:       newDefaultCursor(t),
+				MinPrice: ptr.To("20"), MaxPrice: ptr.To("10"),
+				Cursor: newDefaultCursor(t),
 			})
 			assert.Empty(t, actual)
 			require.ErrorIs(t, err, apperror.ErrInvalidArgument)
@@ -1387,7 +1398,8 @@ func Test_usecase_authorizeUnpublishedRead(t *testing.T) {
 					assert.Equal(t, authz.ActionProductReadUnpublished, action)
 					assert.Equal(t, authz.NewResource("product", nil), resource)
 					return nil
-				})
+				},
+			)
 
 			u := &usecase{authorizer: authorizer}
 			require.NoError(t, u.authorizeUnpublishedRead(context.Background(), &auth.Authn{}, true))
@@ -1447,11 +1459,13 @@ func Test_usecase_findPublishedPage(t *testing.T) {
 					assert.Equal(t, p1.ID(), *params.AfterID)
 					assert.Equal(t, int32(3), params.Limit)
 					return domainproduct.Products{p1}, nil
-				})
+				},
+			)
 
 			u := &usecase{repo: repo}
 			actual, findErr := u.findPublishedPage(
-				context.Background(), ListProductsParams{Cursor: cursor}, productListRange{})
+				context.Background(), ListProductsParams{Cursor: cursor}, productListRange{},
+			)
 			require.NoError(t, findErr)
 			assert.Equal(t, domainproduct.Products{p1}, actual)
 		})
@@ -1473,7 +1487,8 @@ func Test_usecase_findPublishedPage(t *testing.T) {
 
 			u := &usecase{repo: repo}
 			_, findErr := u.findPublishedPage(
-				context.Background(), ListProductsParams{Cursor: cursor}, productListRange{})
+				context.Background(), ListProductsParams{Cursor: cursor}, productListRange{},
+			)
 			require.ErrorIs(t, findErr, apperror.ErrInvalidArgument)
 		})
 
@@ -1490,7 +1505,8 @@ func Test_usecase_findPublishedPage(t *testing.T) {
 
 			u := &usecase{repo: repo}
 			_, findErr := u.findPublishedPage(
-				context.Background(), ListProductsParams{Cursor: cursor}, productListRange{})
+				context.Background(), ListProductsParams{Cursor: cursor}, productListRange{},
+			)
 			require.ErrorIs(t, findErr, apperror.ErrInternal)
 		})
 	})
@@ -1521,11 +1537,13 @@ func Test_usecase_findAllPage(t *testing.T) {
 					assert.Equal(t, p1.ID(), *params.AfterID)
 					assert.Equal(t, int32(3), params.Limit)
 					return domainproduct.Products{p1}, nil
-				})
+				},
+			)
 
 			u := &usecase{repo: repo}
 			actual, findErr := u.findAllPage(
-				context.Background(), ListProductsParams{Cursor: cursor}, productListRange{})
+				context.Background(), ListProductsParams{Cursor: cursor}, productListRange{},
+			)
 			require.NoError(t, findErr)
 			assert.Equal(t, domainproduct.Products{p1}, actual)
 		})
@@ -1542,7 +1560,8 @@ func Test_usecase_findAllPage(t *testing.T) {
 
 			u := &usecase{repo: repo}
 			actual, findErr := u.findAllPage(
-				context.Background(), ListProductsParams{Cursor: newDefaultCursor(t)}, productListRange{})
+				context.Background(), ListProductsParams{Cursor: newDefaultCursor(t)}, productListRange{},
+			)
 			require.NoError(t, findErr)
 			require.Len(t, actual, 1)
 			assert.Nil(t, actual[0].PublishedAt())
@@ -1565,7 +1584,8 @@ func Test_usecase_findAllPage(t *testing.T) {
 
 			u := &usecase{repo: repo}
 			_, findErr := u.findAllPage(
-				context.Background(), ListProductsParams{Cursor: cursor}, productListRange{})
+				context.Background(), ListProductsParams{Cursor: cursor}, productListRange{},
+			)
 			require.ErrorIs(t, findErr, apperror.ErrInvalidArgument)
 		})
 	})

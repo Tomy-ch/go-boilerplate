@@ -4,8 +4,6 @@
 subagent、scaffolding が読むスペックテンプレート、補助スクリプト、project スコープの権限 / プラグイン
 宣言です。リポジトリを clone して信頼したメンバーは、全員が同じエージェント挙動を継承します。
 
-英語 canonical 版は [`README.md`](README.md) を参照してください（本ファイルはその日本語参考訳です）。
-
 ## `AGENTS.md` との関係
 
 `AGENTS.md`（リポジトリ直下）は人手で管理する **運用契約** で、エージェントが何に触れてよいか・どう振る舞う
@@ -17,7 +15,7 @@ subagent、scaffolding が読むスペックテンプレート、補助スクリ
 
 | パス | 内容 |
 | --- | --- |
-| `settings.json` | project スコープの権限（`allow` / `ask` / `deny`）、有効化プラグイン、既知マーケットプレイス。リポジトリを信頼した全員と共有されます。生成物は `Edit` / `Write` を deny、`AGENTS.md` とその `CLAUDE.md` シンボリックリンクは確認を要します。 |
+| `settings.json` | project スコープの権限（`allow` / `deny`）、有効化プラグイン、既知マーケットプレイス。リポジトリを信頼した全員と共有されます。生成物は `Edit` / `Write` を deny しています。確認を求める設定は無いので、`AGENTS.md` とインストールを守るのは `AGENTS.md` のルールだけです。 |
 | `skills/<name>/` | 再利用可能な skill。英語 canonical の `SKILL.md`（+ 参考訳 `SKILL.ja.md`）と、任意の同梱 `scripts/` / `references/` を持ちます。`/<name>` で起動。 |
 | `agents/` | skill が使う subagent 定義（例: integrator skill が並列でファンアウトする読み取り専用のレイヤー別ワーカー `arch-auditor-*` / `drift-detector-*`）。 |
 | `scaffold-spec/` | スペック形式定義（`domain-spec.md`・`usecase-spec.md`・`verify-rules.md` など）。`scaffold-*` / `verify-spec` / `new-spec-*` skill が **実行時に** 読むため、形式変更が skill を編集せずに伝播します。 |
@@ -52,7 +50,7 @@ bash .claude/scripts/bootstrap-plugins.sh
 本リポジトリが対象とするアシスタント（Claude Code + Codex CLI）の両方へ、冪等な bootstrap で入れます:
 
 ```bash
-bash .claude/scripts/bootstrap-external-skills.sh
+make graphify-install
 ```
 
 上のプラグインと異なる性質が 3 つあり、実行前に知っておく価値があります:
@@ -64,7 +62,7 @@ bash .claude/scripts/bootstrap-external-skills.sh
   実行します。pin は `python/graphify.in` で、スクリプトは自分で選ばずそれを読みます。
 - **`skill-lint` は検査しません。** 本リポジトリの skill 規約（frontmatter、`SKILL.ja.md` の対、
   解決できる参照）は、このリポジトリが書く skill を前提にしています。これは upstream が書いたもので、
-  実行後にしか存在しない成果物を参照するため、`EXTERNAL_SKILLS`（`scripts/skill-lint/checks.ts`）へ
+  実行後にしか存在しない成果物を参照するため、`externalSkills`（`scripts/lint/skill-lint/allowlist.go`）へ
   宣言して検査から外します。誰も満たせない規約を課しても、読者にゲートを無視することを教えるだけです。
 - **`graphify uninstall` は届きません。** アンインストーラが見るのはホームディレクトリです。上記
   2 つのディレクトリは手で削除します。`--purge` を付けると `graphify-out/` も削除されます。
@@ -76,16 +74,35 @@ bash .claude/scripts/bootstrap-external-skills.sh
 `<名前> install`（`graphify claude install`、`graphify codex install`、`opencode` / `aider` /
 `kilo` も同様）と `graphify hook install` は `AGENTS.md`・git hook・merge driver を書きます。そのため
 bootstrap は捨て `HOME` に対してインストールを実行し、skill ディレクトリだけを取り出します。
-これらのサブコマンドは加えて `settings.json` の `ask` に振ってあり、`graphify --help` を読んだ
-エージェントが実行するのではなく、人の判断を仰ぐ形で表に出ます。
+これらのサブコマンドを止める権限エントリはありません。利用者がそのインストールを名指ししたとき
+だけ実行してください（`AGENTS.md` の *Installing Things*）。
+
+現在の worktree の共有グラフは `make graphify-fetch` で取得します。GitHub の読み取り権限が要り、
+gitignore 済みの共有出力ディレクトリへ書き込みます。解決されたブランチと生成コミットは、
+[Graphify の Make ターゲット](../.makefiles/README.ja.md#makefilesgraphify-系)の説明に沿って
+確認してください。`make graphify-query` と affected のラッパーは、ローカルのグラフがなければ
+取得済みのグラフを使います。どちらも、選んだグラフの
+`built_at_commit` と worktree の HEAD を、
+[Graphify の Make ターゲット](../.makefiles/README.ja.md#makefilesgraphify-系)が定める 5 つの鮮度の
+値のどれかとともに stderr へ出します。ほかのコマンドで取得したグラフを照会するときは
+`--graph graphify-out/shared/graph.json` を渡します。Graphify の CLI を直接使う場合は、選んだグラフの JSON の
+`built_at_commit` を読み、同じ HEAD と比べます。
 
 グラフは派生物なので gitignore してあり、手元で生成します。`update` と問い合わせ系のコマンドは
 AST のみで API キーを要しません。docs / PDF / 画像の抽出、`--mode deep` の推論、`--wiki`、
 コミュニティの**命名**は LLM API を呼び、内容がマシン外へ出るため opt-in に留めます。
 
 ```bash
-mise exec "pipx:graphifyy[sql]" -- graphify update . --no-cluster
+make graphify-update
 ```
+
+**`mise exec "pipx:graphifyy[sql]"` ではなく固定版を走らせること。** あの形は `python/graphify.txt` を
+経由せず pipx が返したものを使うので、ロックからずれる。固定版が入るのは 2 箇所 —— `python_tool_runner`
+イメージ（上の make target が使う先）と、bootstrap の venv
+`${XDG_CACHE_HOME:-$HOME/.cache}/go-boilerplate/graphify/bin/graphify`（`make graphify-query` と
+`graph-affected.ts` が呼ぶ先）。bootstrap がこの venv を入れるのはマシンごとに 1 回なので、固定版が動いても
+古いまま残る。`make graphify-query` は、版が違えば実行を拒む。置き換えるには `make graphify-install` をもう一度実行する。
+コマンドと残りの規律は `AGENTS.md` が持つ。
 
 グラフから除外する対象（追跡下の生成物、日本語ミラー、ベンダリング）は `.graphifyignore` で
 宣言します。変更した場合は全再抽出が必要です — 差分 `update` は fail-closed で、除外済みの
@@ -113,6 +130,42 @@ mise exec "pipx:graphifyy[sql]" -- graphify update . --no-cluster
 - **グラフの鮮度は最後の `update` 時点。** 未コミットの作業についての問いなら、先に再構築するか
   `grep` を使ってください。小さな差分なら `grep` の方が安いです。
 
+## トークンプロキシ: `rtk`
+
+`rtk` はシェル出力をエージェントのコンテキストへ届く前に圧縮する。バージョンは mise が解決する他の
+ツールと同じく `mise.toml` がピンする（`mise install rtk`）。build / test / CI のどの経路も呼ばないため、
+これが無い checkout でも挙動は変わらない。変わるのはエージェントのコンテキスト量だけである。
+
+### 削減が出るもの・出ないもの
+
+- **`rtk read` は既定では何も削減しない。** 既定の `--level none` は全文であり、削減は行を落とす
+  `-l minimal` / `-l aggressive` から来る。ソースをその形で読んではいけない。欠損しているのに
+  完全に見えるファイルは、長いファイルより判断を誤らせる。
+- **`rtk diff <rev>` は空を返す。** 受け取るのはファイルパスであって git の rev ではない。
+  `rtk git diff` を使う。
+- **`go test` / `golangci-lint` はここでは未実測。** どちらも `make` 経由で tool-runner の中で走り、
+  `rtk` は実際の呼び出しを見ない。上流のフィルタが説明しているのは素の呼び出しである。
+- **決定論的な検査の結果を、欠損するフィルタ越しに報告してはいけない。** `AGENTS.md` は test / lint /
+  gate が何と言ったかを報告することを要求する。`rtk` は失敗だけを見せ、件数と網羅率を落とす。
+  数値そのものが主題のときは `rtk run <command>` で生出力を取る。
+
+### マシン側のセットアップと、ピンが届かない理由
+
+自動書き換えフック（`rtk init -g`）と除外リストはユーザーのホームディレクトリにあり checkout の中には
+無いため、どちらもリポジトリと一緒に配布されない。帰結は 2 つある。
+
+- **フックは `PATH` から `rtk` を解決するため、`mise.toml` のピンに従わない。** 別途入れた `rtk` は
+  ピンされた版と食い違う。バージョンが問題になる場面ではピンされたビルドを呼ぶ。
+- **除外の基準は出力が冗長かどうかではなく、出力を厳密な値として読むかどうかである。** このリポジトリが
+  除外しているものとその理由:
+
+  | 除外 | 理由 |
+  | --- | --- |
+  | `gh` | `--json` の出力が判断を左右する（`mergeable` / `baseRefName` / `state`） |
+  | `make` | 出力そのものが値になる target がある（`base-branch` / `slot-status`）。かつ tool-runner が実際のツールを `rtk` から隠すので、除外の損失はゼロ |
+  | `psql` | 検証対象は行の値そのもの |
+  | `curl` | API のレスポンス本文を spec に照らして検証する |
+
 ## 規約
 
 - **英語が canonical。** skill / README 本文は命令形の英語で書き、対になる `*.ja.md` は `canonicalize-doc`
@@ -122,7 +175,7 @@ mise exec "pipx:graphifyy[sql]" -- graphify update . --no-cluster
 - **既存物の探索。** 手書きの一覧を本 README で保守する代わりに、`/tool-map` を実行すると skill / agent /
   command の全インベントリと依存マップが得られます。
 - **定義は実態と突き合わせて lint されます。** `make md-skill-lint`（`make md-lint` に含まれるため
-  `pre-commit` フックで走ります）が、frontmatter・対訳ペアの見出し構造・本ディレクトリの本文が参照する
+  CI で走ります）が、frontmatter・対訳ペアの見出し構造・本ディレクトリの本文が参照する
   `make` ターゲットとパスの実在性を検査します。skill は指示書であり、腐った参照はエージェントに誤った手順を
   実行させます。検査範囲と `<!-- skill-lint-ignore -->` ディレクティブは
-  [`scripts/README.md`](../scripts/README.md) に記載しています。
+  [`scripts/lint/README.md`](../scripts/lint/README.md) に記載しています。

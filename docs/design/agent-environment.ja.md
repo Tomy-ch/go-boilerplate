@@ -14,7 +14,7 @@ flowchart TD
     E --> F
     F -->|はい| G["責任を持つ人へ escalation する"]
     F -->|いいえ| H["既存の check / review signal で十分"]
-    I["ci-first load band"] -. "重い local gate を委譲する。CI は引き続き権威" .-> D
+    I["load band"] -. "手で走らせた check の CPU の割合を決める。重い check は CI が走らせる" .-> D
 ```
 
 ## 行動前に導く
@@ -23,13 +23,19 @@ flowchart TD
 
 ## 行動後に修正する
 
-決定できる性質は機械的に失敗させる。`depguard` と architecture test は層境界を、generator と drift check は派生成果物を、対象を絞った lint は workflow と文書の規約を保護する。読解を要する判断は [ADR-0093](../adr/0093-multi-model-adversarial-review.md) の finder-to-verifier で独立 review に残す。
+決定できる性質は機械的に失敗させる。`depguard` と architecture test は層境界を、generator と drift check は派生成果物を、対象を絞った lint は workflow と文書の規約を保護する。読解を要する判断は [ADR-0097](../adr/0097-multi-model-adversarial-review.md) の finder-to-verifier で独立 review に残す。
 
 ## escalation と負荷を考慮した検証
 
 承認済みの決定を変える、アーキテクチャ境界を跨ぐ、または既存 check から再浮上しない事柄は escalation する。既存機構が同じ状態を確実に報告するだけなら、永続的な task を作らない。
 
-`ci-first` load band は、host の飽和により失敗が信頼できなくなるとき、重い local gate を CI へ委譲する。検証を省略する許可ではない。権威ある check は remote で実行し、local 作業では速く信頼できる check を保つ。
+重い check は、開いている worktree の数によらず CI が走らせる。host が飽和すると失敗が信頼できなくなるためである。local hook が持つのは、push で取り返しがつかなくなるものだけとする（[ADR-0089 (local-hooks-irreversible-only)](../adr/0089-local-hooks-irreversible-only.md)）。load band が決めるのは、人が手で走らせた check の CPU の割合と優先度だけである。band が委ねるのは自動フォーマットだけで、`ci-first` のとき CI に任せる。いずれも検証を省略する許可ではない。権威ある check は remote で実行する。
+
+## 人間が送ったことに意味が依存するシグナル
+
+人間がそれを作ることを選んだからこそ重みを持つ成果物がある。したがってエージェントが同一の成果物を生成すると、その重みは供給されるのではなく壊れる。他リポジトリの issue への public なクロスリファレンスがその実例である。それは実在のプロジェクトがその issue を注視し解決を必要としていることを上流のメンテナへ伝え、彼らは優先順位付けの際にそれを重み付けする。エージェントが issue を起票し参照を大量に集められるようになった今、ツールが発した参照はメンテナが送ることを選んだものと見分けが付かず、その件数はシグナルからスパムへ劣化する。
+
+この種のシグナルに対する統制は、より良く情報を得たエージェントによって満たされることがなく、包括的な自律の付与によって移転もされない。[AGENTS.md](../../AGENTS.md) がエージェントに評価可能な規則ではなく都度の人間の確認を要求し、既定を上流に痕跡を残さない形にしているのはこのためである。
 
 ## 環境そのものを改善する
 

@@ -18,12 +18,13 @@ type Loader struct {
 	Outbox        Outbox          `envPrefix:"OUTBOX_"`
 	Auth          Auth            `envPrefix:"AUTH_"`
 	ObjectStorage ObjectStorage   `envPrefix:"OBJECT_STORAGE_"`
+	Realtime      Realtime        `envPrefix:"REALTIME_"`
 	Endpoint      Endpoint        `envPrefix:"ENDPOINT_"`
+	LocalSignIn   localSignInEnv  `envPrefix:"LOCAL_SIGN_IN_"`
 }
 
 // Endpoint は、このアプリが接続する外部サービスの所在をまとめて保持する。
-// 「どこへ繋ぐか」はデプロイごとに変わる軸であり、各サブシステムの「どう振る舞うか」とは
-// 直交するため、サブシステム設定から切り離してここへ集める。
+// この軸を分けている理由は env/README.md の "Endpoint" 節にある。
 // 全項目 required だが空文字を許容する。空の意味は接続先ごとに異なるため各フィールドに記す。
 type Endpoint struct {
 	// OTLP は OpenTelemetry Collector の送出先です。空なら送出しません。
@@ -32,6 +33,10 @@ type Endpoint struct {
 	JWKS string `env:"JWKS,required"`
 	// ObjectStorage は S3 互換エンドポイントです。空なら SDK 既定の解決に委ねます（本番 AWS S3 等）。
 	ObjectStorage string `env:"OBJECT_STORAGE,required"`
+	// Realtime は Realtime Delivery の store（DynamoDB 互換）のエンドポイントです。空なら SDK 既定の解決に委ねます（本番 DynamoDB）。
+	Realtime string `env:"REALTIME,required"`
+	// RealtimePubSub は Realtime Delivery の fan-out（SNS / SQS 互換）のエンドポイントです。空なら SDK 既定の解決に委ねます（本番 SNS / SQS）。
+	RealtimePubSub string `env:"REALTIME_PUBSUB,required"`
 	// Outbox は PUBLISHER=http のときの送出先です。空のまま http を選ぶと DI で起動エラーにします。
 	Outbox string `env:"OUTBOX,required"`
 	// OutboxQueue は publish 端の SQS 互換エンドポイントです。空なら SDK 既定の解決に委ねます。
@@ -45,16 +50,41 @@ type Endpoint struct {
 }
 
 // ObjectStorage は、画像等を格納する S3 互換オブジェクトストレージ（ローカルは Garage）の接続設定と
-// アップロード上限を保持する。中立境界の実装は S3 アダプタだが、env 名は vendor 非依存にする。
+// アップロード上限を保持する。env 名は vendor 非依存にする（env/README.md「Object Storage」）。
 type ObjectStorage struct {
 	Region string `env:"REGION,required,notEmpty"`
 	Bucket string `env:"BUCKET,required,notEmpty"`
 	// AccessKeyID / SecretAccessKey は両方空なら SDK 既定の credential chain（IAM ロール等）へ委ねるため、
-	// 未設定を許す。ロール運用のデプロイにダミー値の注入を強いないための既定。
+	// 未設定を許す（ロール運用との関係は env/README.md「Object Storage」）。
 	AccessKeyID     string `env:"ACCESS_KEY_ID"                      envDefault:""`
 	SecretAccessKey string `env:"SECRET_ACCESS_KEY"                  envDefault:""`
 	UsePathStyle    bool   `env:"USE_PATH_STYLE,required"`
 	MaxUploadBytes  int64  `env:"MAX_UPLOAD_BYTES,required,notEmpty"`
+}
+
+// Realtime は、Realtime Delivery の EventLog / StreamTicket / InstanceLease を置く DynamoDB 互換 store と、
+// serve instance への fan-out（SNS / SQS 互換）の接続設定を保持する。中立境界の実装は DynamoDB / SNS / SQS の
+// adapter だが、env 名は vendor 非依存にする。
+// table 名は固定名（realtime_event_log 等）に TableSuffix を付けた形で、queue 名は QueuePrefix に instance の
+// 識別子を付けた形で、どちらも環境ごとに分かれる。
+type Realtime struct {
+	Region string `env:"REGION,required,notEmpty"`
+	// TableSuffix は table 名の末尾に付く環境識別子（例 local / ci / prd）。小文字・数字・アンダースコアで書く。
+	TableSuffix string `env:"TABLE_SUFFIX,required,notEmpty"`
+	// Topic は wakeup と失効通知を載せる topic の識別子（AWS では ARN）。deployment が用意する resource で、
+	// 空のまま fan-out を配線すると DI で起動エラーにする（ENDPOINT_OUTBOX と同じ扱い）。
+	Topic string `env:"TOPIC" envDefault:""`
+	// QueuePrefix は instance queue 名の先頭（例 realtime-local）。英数字・`-`・`_` で書く。
+	QueuePrefix string `env:"QUEUE_PREFIX,required,notEmpty"`
+	// DLQ は instance queue の redrive 先の識別子（AWS では ARN）。空なら RedrivePolicy を付けない。
+	DLQ string `env:"DLQ" envDefault:""`
+	// AccessKeyID / SecretAccessKey は ObjectStorage と同じ既定（両方空なら未設定を許す）。
+	AccessKeyID     string `env:"ACCESS_KEY_ID"     envDefault:""`
+	SecretAccessKey string `env:"SECRET_ACCESS_KEY" envDefault:""`
+	// MaxConnections は 1 instance が同時に保持する SSE 接続数の上限。負荷と機材で決まるため配備ごとに変わる。
+	MaxConnections int `env:"MAX_CONNECTIONS" envDefault:"1000"`
+	// ReplayConcurrency は replay と catch-up が 1 instance で同時に走る本数の上限。
+	ReplayConcurrency int `env:"REPLAY_CONCURRENCY" envDefault:"16"`
 }
 
 // Auth は access token（JWT）検証の設定を保持する。
@@ -85,10 +115,9 @@ type Outbox struct {
 	QueueSecretAccessKey string `env:"QUEUE_SECRET_ACCESS_KEY" envDefault:""`
 }
 
-// ConsumerQueue は worker が consume する broker（SQS 互換）の adapter 設定を保持する。
-// engine-core の Worker は broker 非依存と定めているため、broker 語彙を持つ設定は別軸に置く。
-// publish 端の Outbox.Queue* とは対になる（consume 端がこちら）。
-// 資格情報が両方空なら SDK 既定の credential chain（IAM ロール等）へ委ねる。
+// ConsumerQueue は worker が consume する broker（SQS 互換）の adapter 設定を保持する。Worker とは別軸で、
+// publish 端の Outbox.Queue* と対になる（軸を分ける理由は env/README.md「Consumer Queue」）。
+// 資格情報の既定は ObjectStorage と同じ。
 type ConsumerQueue struct {
 	Region          string `env:"REGION"            envDefault:""`
 	URL             string `env:"URL"               envDefault:""`

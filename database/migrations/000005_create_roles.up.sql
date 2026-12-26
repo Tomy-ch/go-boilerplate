@@ -20,6 +20,8 @@ COMMENT ON COLUMN roles.created_at IS '作成日時';
 COMMENT ON COLUMN roles.updated_at IS '更新日時';
 
 INSERT INTO roles (id, name, code, sort_key) VALUES
-('a1b2c3d4-0000-4000-8000-000000000001', '管理者', 1, 1) ON CONFLICT (id) DO NOTHING;
+    ('a1b2c3d4-0000-4000-8000-000000000001', '管理者', 1, 1)
+ON CONFLICT (id) DO NOTHING;
 INSERT INTO roles (id, name, code, sort_key) VALUES
-('a1b2c3d4-0000-4000-8000-000000000002', '一般', 2, 2) ON CONFLICT (id) DO NOTHING;
+    ('a1b2c3d4-0000-4000-8000-000000000002', '一般', 2, 2)
+ON CONFLICT (id) DO NOTHING;

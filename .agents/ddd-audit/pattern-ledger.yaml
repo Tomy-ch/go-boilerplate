@@ -137,7 +137,7 @@ corpus:
 # `docs/spec/**` glob would drag twelve features' worth of demo vocabulary into every sweep.
 #
 # That exclusion used to cost `ubiquitous-language` its auditability: the only document that could
-# host the Ubiquitous Language was `docs/spec/<feature>/domain.md`, which the audit cannot read, so
+# host the Ubiquitous Language was `docs/spec/domain/<pkgpath>.md`, which the audit cannot read, so
 # the verdict rested on the ABSENCE of a cross-cutting home rather than on a reading of one.
 #
 # `docs/spec/glossary.md` is that home, and it is listed above as a single path — never as a
@@ -195,7 +195,7 @@ patterns:
     deviation_note: ""
     enforced_by:
       # 層境界は 1 本の規則ではなく層ごとの deny リスト 5 本で守られている。
-      # 単一の `layer-dependency` 規則は存在しない（.golangci-full.yaml の depguard.rules を参照）。
+      # 単一の `layer-dependency` 規則は存在しない（.golangci.yaml の depguard.rules を参照）。
       - kind: depguard
         rule: maintain_a_sound_domain
       - kind: depguard
@@ -357,7 +357,7 @@ patterns:
         id: "0002"
         slug: onion-architecture
       - kind: adr
-        id: "0094"
+        id: "0098"
         slug: lean-a-spec-scaffold
     deviation_declared: false
     deviation_note: ""
@@ -862,7 +862,7 @@ patterns:
         id: "0047"
         slug: apperror-protocol-agnostic-errors
       - kind: adr
-        id: "0106"
+        id: "0110"
         slug: no-generic-cache-abstraction
     deviation_declared: true
     deviation_note: >-

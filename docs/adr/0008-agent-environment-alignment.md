@@ -37,8 +37,8 @@ property is decidable, or an independently reviewable signal where it is not.
 
 Existing mechanisms remain the source of their individual rules. In particular, deterministic
 properties gate through tooling; reading-comprehension judgments use the finder-to-verifier review
-shape of ADR-0093. The `ci-first` load band deliberately delegates heavy local gates to CI when a
-saturated host would make their failures untrustworthy. Signals that reliably reappear through an
+shape of ADR-0097. Heavy checks run in CI however many worktrees are open; the load band only
+sizes the CPU share of a check run by hand, and in `ci-first` leaves automatic formatting to CI as well. Signals that reliably reappear through an
 existing mechanism need not be escalated as durable human work items.
 
 **The agent environment is not append-only.** Every control it holds — skill, rule, document, CI
@@ -109,6 +109,6 @@ contract self-modifying and remove the reason to trust it.
 
 ## Notes
 
-- Related mechanisms: ADR-0006, ADR-0007, ADR-0009, ADR-0089, and ADR-0093.
+- Related mechanisms: ADR-0006, ADR-0007, ADR-0009, ADR-0093, and ADR-0097.
 - The repository's interpretation is documented separately under
   [`docs/design/agent-environment.md`](../design/agent-environment.md).

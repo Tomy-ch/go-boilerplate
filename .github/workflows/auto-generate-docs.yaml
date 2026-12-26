@@ -19,93 +19,69 @@ jobs:
     timeout-minutes: 25
 
     permissions:
-      contents: write
-      pull-requests: write
+      contents: read
 
-    env:
-      ENV: ci
-      DB: test
-      DB_USER: postgres
-      DB_PASSWORD: postgres-password
-
-    services:
-      database:
-        image: postgres:18.4-trixie
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres-password
-          POSTGRES_DB: test
-          TZ: Asia/Tokyo
-          PGTZ: Asia/Tokyo
-        ports:
-          - "5432:5432"
-        options: >-
-          --health-cmd="pg_isready -U postgres -d test"
-          --health-interval=10s
-          --health-timeout=5s
-          --health-retries=5
+    outputs:
+      has_diff: ${{ steps.diff.outputs.has_diff }}
 
     steps:
       - name: Harden the runner
-        uses: step-security/harden-runner@b09bb98e06d4d774595224525879c09bc6e98c40 # v2.20.1
+        uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
         with:
           egress-policy: block
-          allowed-endpoints: >
-            agent.api.stepsecurity.io:443
-            api.github.com:443
-            github.com:443
-            codeload.github.com:443
-            objects.githubusercontent.com:443
-            raw.githubusercontent.com:443
-            release-assets.githubusercontent.com:443
-            *.actions.githubusercontent.com:443
-            *.blob.core.windows.net:443
-            mise.jdx.dev:443
-            mise-versions.jdx.dev:443
-            mise.run:443
-            mise.en.dev:443
-            aquaproj.github.io:443
-            proxy.golang.org:443
-            sum.golang.org:443
-            index.golang.org:443
-            storage.googleapis.com:443
-            dl.google.com:443
-            go.dev:443
-            golang.org:443
-            downloads.sqlc.dev:443
-            nodejs.org:443
-            registry.npmjs.org:443
-            get.pnpm.io:443
-            astral.sh:443
-            pypi.org:443
-            files.pythonhosted.org:443
-            tuf-repo-cdn.sigstore.dev:443
-            rekor.sigstore.dev:443
-            fulcio.sigstore.dev:443
-            docker.io:443
-            index.docker.io:443
-            registry-1.docker.io:443
-            auth.docker.io:443
-            *.docker.io:443
-            production.cloudflare.docker.com:443
-            production.cloudfront.docker.com:443
-            mirror.gcr.io:443
-            ghcr.io:443
-            pkg-containers.githubusercontent.com:443
-            dl-cdn.alpinelinux.org:443
-            dl-cdn.alpinelinux.org:80
-            deb.debian.org:443
-            deb.debian.org:80
-            security.debian.org:443
-            security.debian.org:80
-            apt.postgresql.org:443
-            apt.postgresql.org:80
-            www.postgresql.org:443
-            archive.ubuntu.com:80
-            azure.archive.ubuntu.com:80
-            security.ubuntu.com:80
-            esm.ubuntu.com:443
-            motd.ubuntu.com:443
+          dns-policy: allowed-domains-only
+          collect-process-info: false
+          enable-sudo: true
+          allowed-ips: |
+            127.0.0.100
+          allowed-domains: |
+            api.github.com
+            github.com
+            codeload.github.com
+            objects.githubusercontent.com
+            raw.githubusercontent.com
+            release-assets.githubusercontent.com
+            *.actions.githubusercontent.com
+            *.blob.core.windows.net
+            mise.jdx.dev
+            mise-versions.jdx.dev
+            mise.run
+            mise.en.dev
+            aquaproj.github.io
+            proxy.golang.org
+            sum.golang.org
+            index.golang.org
+            storage.googleapis.com
+            dl.google.com
+            go.dev
+            golang.org
+            downloads.sqlc.dev
+            nodejs.org
+            registry.npmjs.org
+            get.pnpm.io
+            astral.sh
+            pypi.org
+            files.pythonhosted.org
+            tuf-repo-cdn.sigstore.dev
+            rekor.sigstore.dev
+            fulcio.sigstore.dev
+            api.npmjs.org
+            api.osv.dev
+            npm.jsr.io
+            docker.io
+            index.docker.io
+            registry-1.docker.io
+            auth.docker.io
+            *.docker.io
+            production.cloudflare.docker.com
+            production.cloudfront.docker.com
+            docker-images-prod.s3.dualstack.us-east-1.amazonaws.com
+            mirror.gcr.io
+            ghcr.io
+            pkg-containers.githubusercontent.com
+            dl-cdn.alpinelinux.org
+            deb.debian.org
+            security.debian.org
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -114,25 +90,14 @@ jobs:
           persist-credentials: false
 
       - name: Setup Go
-        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
-          cache: true
+          cache: false
 
       - name: Tidy & Vendor
         run: make tidy-lib
 
-      - name: Setup DB
-        uses: ./.github/actions/setup-postgres
-        with:
-          db: ${{ env.DB }}
-          user: ${{ env.DB_USER }}
-          password: ${{ env.DB_PASSWORD }}
-          init_sql: docker/database/sql/004-init-extensions-test-db.sql
-
-      # The stamp is a TypeScript script now, so it runs through the node tool runner rather than
-      # bare node: the container is where `tsx` and the script's dependencies live, and every
-      # other generation step in this job already goes through it.
       - name: Stamp OpenAPI version from release branch
         run: make stamp-openapi-version REF="${GITHUB_REF_NAME}"
         env:
@@ -147,61 +112,13 @@ jobs:
       - name: Regenerate embedded spec (Go)
         run: make gen-go-code
 
-      - name: Materialize ci env for embedding
-        run: make materialize-env
-
-      - name: Migrate
-        run: go run ./cmd/ migrate-up --database "$DB"
-
-      - name: Seed Database
-        run: go run ./cmd/ db-seed --database "$DB"
-
-      - name: Generate ER Diagram
-        run: make gen-db-schema-ci
-
-      - name: Generate test repository docs
-        run: make gen-test-repo
-
-      - name: Generate portal docs
-        run: make gen-portal-docs
-
-      - name: Generate docs.json
-        run: make gen-docs-json
-
-      - name: Build portal frontend
-        run: make gen-portal-build
-
-      - name: Generate godoc
-        run: make gen-godoc
-
       - name: Fix permissions
         run: |
           sudo chown -R "$USER:$USER" docs internal openapi
 
-      # The materialized env/.env is not generated output, so exclude it from the commit check.
-      - name: Restore embedded env
-        run: make restore-env
-
-      - name: Strip nondeterministic noise & detect changes
+      - name: Detect generated changes
         id: diff
-        env:
-          BEFORE_SHA: ${{ github.event.before }}
-          AFTER_SHA: ${{ github.sha }}
         run: |
-          # Whether this push contains .go changes (used to decide if a coverage update is meaningful).
-          go_changed=false
-          if [ -z "$BEFORE_SHA" ] || [ "$BEFORE_SHA" = "0000000000000000000000000000000000000000" ]; then
-            go_changed=true
-          elif git diff --name-only "$BEFORE_SHA..$AFTER_SHA" -- '*.go' | grep -q .; then
-            go_changed=true
-          fi
-
-          git checkout -- docs/db-schema/index.html docs/db-schema/info-html.txt 2>/dev/null || true
-          if [ "$go_changed" = "false" ]; then
-            git checkout -- docs/coverage/index.html 2>/dev/null || true
-          fi
-
-          # After removing noise, decide whether to create a PR based on whether committable diffs remain.
           git add -A
           if git diff --cached --quiet; then
             echo "has_diff=false" >> "$GITHUB_OUTPUT"
@@ -209,10 +126,82 @@ jobs:
             echo "has_diff=true" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Export the generated changes
+        if: steps.diff.outputs.has_diff == 'true'
+        run: git diff --cached --binary > generated.patch
+
+      - name: Upload the generated changes
+        if: steps.diff.outputs.has_diff == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: generated-docs-patch
+          path: generated.patch
+          if-no-files-found: error
+          retention-days: 1
+
+  # The app's private key outlives the run, so it stays out of generate-docs: that job keeps sudo,
+  # which can lift the egress filter.
+  open-pr:
+    needs: generate-docs
+    if: needs.generate-docs.outputs.has_diff == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    permissions:
+      contents: write
+      pull-requests: write
+
+    steps:
+      - name: Harden the runner
+        uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
+        with:
+          egress-policy: block
+          dns-policy: allowed-domains-only
+          collect-process-info: false
+          enable-sudo: false
+          allowed-ips: |
+            127.0.0.100
+          allowed-domains: |
+            api.github.com
+            github.com
+            codeload.github.com
+            objects.githubusercontent.com
+            raw.githubusercontent.com
+            release-assets.githubusercontent.com
+            *.actions.githubusercontent.com
+            *.blob.core.windows.net
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Download the generated changes
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: generated-docs-patch
+
+      - name: Apply the generated changes
+        run: |
+          set -euo pipefail
+          git apply --index --binary generated.patch
+          rm generated.patch
+          # The patch comes from a job that keeps sudo, so only the generated outputs may reach the pull request.
+          outside="$(git diff --cached --name-only | grep -vE '^docs/openapi/|^openapi/openapi(\.gen)?\.yaml$|\.gen\.go$' || true)"
+          if [ -n "$outside" ]; then
+            echo '::error::the generated patch touches paths outside the generated outputs:'
+            printf '%s\n' "$outside"
+            exit 1
+          fi
+          if [ -z "$(git status --porcelain)" ]; then
+            echo '::error::the generated patch applied to nothing'
+            exit 1
+          fi
+
       # The secrets context is unavailable in `if:`, hence the detour through a run step output.
       - name: Check auto-PR app credentials
         id: app-config
-        if: steps.diff.outputs.has_diff == 'true'
         env:
           AUTO_PR_APP_ID: ${{ secrets.AUTO_PR_APP_ID }}
           AUTO_PR_APP_PRIVATE_KEY: ${{ secrets.AUTO_PR_APP_PRIVATE_KEY }}
@@ -225,14 +214,11 @@ jobs:
             echo 'configured=false' >> "${GITHUB_OUTPUT}"
           fi
 
-      # A pull request opened with GITHUB_TOKEN starts no workflow run at all — GitHub suppresses
-      # the events that token raises, to stop a workflow from triggering itself — so every required
-      # context stays unreported and the merge blocks with nothing to wait for. An app token is a
-      # separate identity, and the events it raises are ordinary ones.
+      # Why an app token rather than GITHUB_TOKEN: README.md § Notes.
       - name: Mint the auto-PR app token
         id: app-token
-        if: steps.diff.outputs.has_diff == 'true' && steps.app-config.outputs.configured == 'true'
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3
+        if: steps.app-config.outputs.configured == 'true'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         with:
           app-id: ${{ secrets.AUTO_PR_APP_ID }}
           private-key: ${{ secrets.AUTO_PR_APP_PRIVATE_KEY }}
@@ -242,8 +228,7 @@ jobs:
           permission-pull-requests: write
 
       - name: Create PR
-        if: steps.diff.outputs.has_diff == 'true'
-        uses: peter-evans/create-pull-request@5f6978faf089d4d20b00c7766989d076bb2fc7f1 # v8
+        uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
         with:
           # Falls back to GITHUB_TOKEN when the app is not configured: the pull request still opens,
           # it just carries no checks. A skipped step leaves an empty output, which is falsy, so the
@@ -261,17 +246,12 @@ jobs:
             ### 🔗 Source of truth
             All changes are derived from already reviewed sources:
             - OpenAPI definitions (incl. `info.version` synced from the `release/vX.Y.Z` branch name)
-            - SQL / database schema
             - Go code
 
             ### 📦 Included outputs
             - OpenAPI `info.version` (contract version `X.Y.Z`; no SHA — commit-level traceability lives in the runtime `/version`)
             - OpenAPI bundle (`openapi.gen.yaml`) + embedded validation spec (`validate.gen.go`)
             - OpenAPI docs
-            - ER diagram
-            - Test repository docs
-            - Portal docs / docs.json
-            - Portal frontend bundle (`docs/portal/dist/`)
 
             ### ⚠️ Notes
             - No manual edits are included

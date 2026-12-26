@@ -1,7 +1,5 @@
 # Job Subsystem Design Reference
 
-[Job README](../../internal/controller/job/README.md) | 日本語: [job.ja.md](job.ja.md)
-
 This document consolidates the job scaffold's **role theory, state transitions, implementation locations, what an integrator must implement, and glossary** into a single reference, derived from a close reading of the implementation. For the overview see the README; the worker is its async sibling — see [worker.md](worker.md).
 
 ---
@@ -213,7 +211,7 @@ flowchart LR
 | ③ | add the constructor to `provideJobs(...)` in `JobModule()` | `internal/di/module/job.go` | same shape as `provideWorkers` |
 | ④ | `fx.Provide` any extra dependency the job needs (usecases are already provided) | `internal/di/module/` | existing usecase providers |
 
-> Invocation is `<binary> job <name> [args...] [--timeout 30s]`. `cmd/job.go` already routes `args[0]` to the job name and `args[1:]` to the job; no per-job CLI wiring is needed.
+> Invoke `<binary> job <name> [args...] [--timeout 30s]`. Cobra handles the shared `--timeout` flag and passes job-specific flags after the job name to the job. All arguments after `--` go to the job. `cmd/job.go` already routes `args[0]` to the job name and `args[1:]` to the job; no per-job CLI wiring is needed.
 
 ---
 

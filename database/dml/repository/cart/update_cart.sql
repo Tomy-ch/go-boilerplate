@@ -20,14 +20,14 @@ INSERT INTO cart_items (
     last_seen_price,
     added_at
 ) VALUES
-(
-    sqlc.arg('id'),
-    sqlc.arg('cart_id'),
-    sqlc.arg('product_id'),
-    sqlc.arg('quantity'),
-    sqlc.arg('last_seen_price'),
-    sqlc.arg('added_at')
-)
+    (
+        sqlc.arg('id'),
+        sqlc.arg('cart_id'),
+        sqlc.arg('product_id'),
+        sqlc.arg('quantity'),
+        sqlc.arg('last_seen_price'),
+        sqlc.arg('added_at')
+    )
 ON CONFLICT ON CONSTRAINT cart_items_cart_id_product_id_unique DO UPDATE
     SET
         quantity = excluded.quantity,

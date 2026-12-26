@@ -12,13 +12,15 @@ import (
 	config "go-boilerplate/internal/config"
 	outboxengine "go-boilerplate/internal/controller/outbox"
 	"go-boilerplate/internal/di/module"
+	"go-boilerplate/internal/infrastructure/publisher"
+	outboxbndry "go-boilerplate/internal/usecase/boundary/outbox"
 	outboxuc "go-boilerplate/internal/usecase/outbox"
 )
 
 func TestNewOutboxRelayCore(t *testing.T) {
 	t.Parallel()
 
-	require.NoError(t, fx.ValidateApp(NewOutboxRelayCore(), fx.WithLogger(NewFxEventLogger)))
+	require.NoError(t, fx.ValidateApp(NewOutboxRelayCore(outboxbndry.ChannelHTTP), fx.WithLogger(NewFxEventLogger)))
 }
 
 func TestNewOutboxRelayApp(t *testing.T) {
@@ -30,19 +32,46 @@ func TestNewOutboxRelayApp(t *testing.T) {
 			t.Setenv("OUTBOX_PUBLISHER", "http")
 			t.Setenv("ENDPOINT_OUTBOX", "http://localhost:9999")
 
-			app := NewOutboxRelayApp(30 * time.Second)
+			app := NewOutboxRelayApp(30*time.Second, outboxbndry.ChannelHTTP)
 
 			// fx.New はコンストラクタ（NewEndpoint 等）を実行しエラーを app.Err() に格納する。
+			require.NoError(t, app.Err())
+		})
+
+		t.Run("realtime チャネルは EventLog へ append する publisher で構築できる", func(t *testing.T) {
+			t.Setenv("REALTIME_TOPIC", "arn:aws:sns:us-east-1:000000000000:realtime-fanout-test")
+			t.Setenv("ENDPOINT_REALTIME_PUBSUB", "http://localhost:4100")
+
+			app := NewOutboxRelayApp(30*time.Second, outboxbndry.ChannelRealtime)
+
 			require.NoError(t, app.Err())
 		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
+		t.Run("担当する publisher module が無いチャネルは起動時に弾かれる", func(t *testing.T) {
+			t.Setenv("OUTBOX_PUBLISHER", "http")
+			t.Setenv("ENDPOINT_OUTBOX", "http://localhost:9999")
+
+			// fx.ValidateApp は invoke の本体を実行しないため、ガードの検証は実際の構築で行う。
+			app := NewOutboxRelayApp(30*time.Second, outboxbndry.Channel("unknown"))
+
+			require.ErrorIs(t, app.Err(), publisher.ErrChannelUnsupported)
+		})
+
+		t.Run("realtime チャネルは REALTIME_TOPIC が空だと起動時に弾かれる", func(t *testing.T) {
+			t.Setenv("REALTIME_TOPIC", "")
+
+			app := NewOutboxRelayApp(30*time.Second, outboxbndry.ChannelRealtime)
+
+			require.ErrorIs(t, app.Err(), module.ErrRealtimeTopicNotConfigured)
+		})
+
 		t.Run("ENDPOINT_OUTBOX が空なら起動時に弾かれる", func(t *testing.T) {
 			t.Setenv("OUTBOX_PUBLISHER", "http")
 			t.Setenv("ENDPOINT_OUTBOX", "")
 
-			app := NewOutboxRelayApp(30 * time.Second)
+			app := NewOutboxRelayApp(30*time.Second, outboxbndry.ChannelHTTP)
 
 			require.Error(t, app.Err())
 		})
@@ -121,7 +150,7 @@ func Test_outboxRelayCommonOptions(t *testing.T) {
 			require.Error(t, fx.ValidateApp(withoutRelay...))
 
 			withRelay := append(outboxRelayCommonOptions(),
-				module.OutboxRelayModule(), fx.Populate(&engine), fx.NopLogger)
+				module.OutboxRelayModule(outboxbndry.ChannelHTTP), fx.Populate(&engine), fx.NopLogger)
 			require.NoError(t, fx.ValidateApp(withRelay...))
 		})
 	})

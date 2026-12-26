@@ -1,4 +1,5 @@
 name: Setup Scripts Check
+run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', github.event.pull_request.number, github.base_ref, github.event.action) || github.workflow }}
 
 on:
   workflow_dispatch:
@@ -16,18 +17,17 @@ jobs:
   # thing a template user runs, and nothing else exercises them end to end. Unit tests cover
   # the replacement rules; what breaks silently is the wiring around them — argument handling,
   # which files get selected, and where the output lands. This job runs the documented sequence
-  # for real and then verifies the result, because that wiring only breaks when it runs: a
-  # directory move once shifted two other entry scripts a level away from their target files,
-  # and neither the type checker nor the unit suite noticed.
+  # for real and then verifies the result, because that wiring only breaks when it runs.
   setup-scripts-check:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
       contents: read
     env:
-      MODULE: example-api
-      REPOSITORY: example-org/example-api
-      APP_NAME: example-api
+      # Keep the three names different, so that a value taken from the wrong one shows.
+      MODULE: example-module
+      REPOSITORY: example-org/example-repo
+      APP_NAME: example-app
       OPENAPI_TITLE: Example API
       COPILOT_TITLE: Example API
       COPYRIGHT_HOLDER: Example Org
@@ -35,57 +35,48 @@ jobs:
       CODE_OWNERS: "@example-org/tech-leads"
     steps:
       - name: Harden the runner
-        uses: step-security/harden-runner@b09bb98e06d4d774595224525879c09bc6e98c40 # v2.20.1
+        uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
         with:
           egress-policy: block
-          allowed-endpoints: >
-            agent.api.stepsecurity.io:443
-            api.github.com:443
-            github.com:443
-            codeload.github.com:443
-            objects.githubusercontent.com:443
-            raw.githubusercontent.com:443
-            release-assets.githubusercontent.com:443
-            *.actions.githubusercontent.com:443
-            *.blob.core.windows.net:443
-            mise.jdx.dev:443
-            mise-versions.jdx.dev:443
-            mise.run:443
-            mise.en.dev:443
-            aquaproj.github.io:443
-            proxy.golang.org:443
-            sum.golang.org:443
-            index.golang.org:443
-            storage.googleapis.com:443
-            dl.google.com:443
-            go.dev:443
-            golang.org:443
-            downloads.sqlc.dev:443
-            nodejs.org:443
-            registry.npmjs.org:443
-            get.pnpm.io:443
-            astral.sh:443
-            pypi.org:443
-            files.pythonhosted.org:443
-            tuf-repo-cdn.sigstore.dev:443
-            rekor.sigstore.dev:443
-            fulcio.sigstore.dev:443
-            docker.io:443
-            index.docker.io:443
-            registry-1.docker.io:443
-            auth.docker.io:443
-            *.docker.io:443
-            production.cloudflare.docker.com:443
-            production.cloudfront.docker.com:443
-            mirror.gcr.io:443
-            ghcr.io:443
-            pkg-containers.githubusercontent.com:443
-            dl-cdn.alpinelinux.org:443
-            dl-cdn.alpinelinux.org:80
-            deb.debian.org:443
-            deb.debian.org:80
-            security.debian.org:443
-            security.debian.org:80
+          dns-policy: allowed-domains-only
+          collect-process-info: false
+          enable-sudo: false
+          allowed-ips: |
+            127.0.0.100
+          allowed-domains: |
+            api.github.com
+            github.com
+            codeload.github.com
+            objects.githubusercontent.com
+            raw.githubusercontent.com
+            release-assets.githubusercontent.com
+            *.actions.githubusercontent.com
+            *.blob.core.windows.net
+            mise.jdx.dev
+            mise-versions.jdx.dev
+            mise.run
+            mise.en.dev
+            aquaproj.github.io
+            proxy.golang.org
+            sum.golang.org
+            index.golang.org
+            storage.googleapis.com
+            dl.google.com
+            go.dev
+            golang.org
+            downloads.sqlc.dev
+            nodejs.org
+            registry.npmjs.org
+            get.pnpm.io
+            astral.sh
+            pypi.org
+            files.pythonhosted.org
+            tuf-repo-cdn.sigstore.dev
+            rekor.sigstore.dev
+            fulcio.sigstore.dev
+            api.npmjs.org
+            api.osv.dev
+            npm.jsr.io
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -93,7 +84,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Go
-        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
           cache: true
@@ -101,7 +92,7 @@ jobs:
       - name: Setup mise and required tools
         uses: ./.github/actions/setup-mise
         with:
-          tools: node npm:pnpm npm:markdownlint-cli2
+          tools: node npm:pnpm npm:markdownlint-cli2 shellcheck
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Install script node deps
@@ -113,13 +104,7 @@ jobs:
       - name: Dry run writes nothing
         run: |
           set -euo pipefail
-          pnpm --dir scripts run tsx scripts/setup/replace-module --dry-run go-boilerplate "$MODULE"
-          pnpm --dir scripts run tsx scripts/setup/replace-repository-reference --dry-run "$REPOSITORY"
-          pnpm --dir scripts run tsx scripts/setup/replace-app-metadata --dry-run \
-            --app-name "$APP_NAME" --openapi-title "$OPENAPI_TITLE" --copilot-title "$COPILOT_TITLE"
-          pnpm --dir scripts run tsx scripts/setup/replace-license-copyright --dry-run \
-            --holder "$COPYRIGHT_HOLDER" --year "$COPYRIGHT_YEAR"
-          pnpm --dir scripts run tsx scripts/setup/replace-codeowners --dry-run --owners "$CODE_OWNERS"
+          DRY_RUN=1 bash scripts/setup/verify-setup/localize-ci.sh
           if [ -n "$(git status --porcelain)" ]; then
             echo "FAIL: --dry-run modified the working tree"
             git status --porcelain
@@ -128,42 +113,34 @@ jobs:
           echo "dry run: no writes"
 
       - name: Localize the repository
-        run: |
-          set -euo pipefail
-          pnpm --dir scripts run tsx scripts/setup/replace-module go-boilerplate "$MODULE"
-          pnpm --dir scripts run tsx scripts/setup/replace-repository-reference "$REPOSITORY"
-          pnpm --dir scripts run tsx scripts/setup/replace-app-metadata \
-            --app-name "$APP_NAME" --openapi-title "$OPENAPI_TITLE" --copilot-title "$COPILOT_TITLE"
-          pnpm --dir scripts run tsx scripts/setup/replace-license-copyright \
-            --holder "$COPYRIGHT_HOLDER" --year "$COPYRIGHT_YEAR"
-          pnpm --dir scripts run tsx scripts/setup/replace-codeowners --owners "$CODE_OWNERS"
+        run: bash scripts/setup/verify-setup/localize-ci.sh
+
+      - name: Verify no old name is left and paired values agree
+        run: go run ./scripts/setup/verify-setup/check-localized
 
       # Re-running must be a no-op. If it is not, a user who runs the documented sequence twice
       # gets a doubly-replaced tree, and the scripts cannot be used to fix a typo.
       - name: Second run changes nothing
         run: |
           set -euo pipefail
-          git status --porcelain > /tmp/after-first-run.txt
-          pnpm --dir scripts run tsx scripts/setup/replace-repository-reference "$REPOSITORY"
-          pnpm --dir scripts run tsx scripts/setup/replace-app-metadata \
-            --app-name "$APP_NAME" --openapi-title "$OPENAPI_TITLE" --copilot-title "$COPILOT_TITLE"
-          pnpm --dir scripts run tsx scripts/setup/replace-license-copyright \
-            --holder "$COPYRIGHT_HOLDER" --year "$COPYRIGHT_YEAR"
-          pnpm --dir scripts run tsx scripts/setup/replace-codeowners --owners "$CODE_OWNERS"
-          git status --porcelain > /tmp/after-second-run.txt
-          diff -u /tmp/after-first-run.txt /tmp/after-second-run.txt
+          snapshot() { git add --intent-to-add . && git diff --binary HEAD; }
+          snapshot > /tmp/after-first-run.txt
+          bash scripts/setup/verify-setup/localize-ci.sh
+          snapshot > /tmp/after-second-run.txt
+          cmp /tmp/after-first-run.txt /tmp/after-second-run.txt
           echo "second run: no further changes"
 
-      # Runs the same verifier the documented flow uses, which also removes the setup tooling.
-      #
-      # It does not build. `replace-module` deliberately leaves generated files alone because
-      # they are regenerated right after (Phase 5 ends with `make gen-api` / `gen-sqlc`), so a
-      # build here fails by construction and would say nothing about the rename. What it checks
-      # instead is stronger for this moment: no file the replacer itself claims to cover still
-      # carries the boilerplate name — which also catches leftovers in comments and strings that
-      # a build never would.
+      - name: Dry run of the verification keeps the tools
+        run: |
+          set -euo pipefail
+          make setup-verify DRY_RUN=1
+          snapshot() { git add --intent-to-add . && git diff --binary HEAD; }
+          snapshot > /tmp/after-verify-preview.txt
+          cmp /tmp/after-second-run.txt /tmp/after-verify-preview.txt
+
+      # 置換対象のコメントや文字列も検証する。生成物を含むビルドは撤去側の CI が担う。
       - name: Verify localization and self-destruct
-        run: pnpm --dir scripts run tsx scripts/setup/verify-setup
+        run: make setup-verify
 
       # The localization tools are one-shot: re-applying them to an already-localized repository
       # is wrong (replace-codeowners rewrites every rule's owner to one value). Leaving them
@@ -198,25 +175,42 @@ jobs:
       - name: Verify the make targets went with the tools
         run: |
           set -euo pipefail
-          remaining="$(pnpm --dir scripts run --silent tsx scripts/make-help \
-            | grep -c -E 'setup-replace|setup-verify' || true)"
+          targets="$(make help)"
+          remaining="$(grep -c -E 'setup-replace|setup-verify' <<< "$targets" || true)"
           if [ "$remaining" != "0" ]; then
             echo "FAIL: $remaining localization target(s) still listed by make help"
             exit 1
           fi
           echo "make targets removed: OK"
 
+      - name: Run the graph-affected tests under the new module name
+        run: pnpm --dir scripts exec vitest run graph-affected.test.ts --no-cache
+
+      # The Go tools embed env/.env.
+      - name: Run the Go tool tests under the new module name
+        env:
+          REQUIRE_SHELLCHECK: '1'
+        run: |
+          set -euo pipefail
+          cp env/.env "${RUNNER_TEMP}/localized.env"
+          make materialize-env
+          make go-test-scripts
+          cp "${RUNNER_TEMP}/localized.env" env/.env
+
       # sample-api:begin
-      # The sample removal targets are wrapped in their own markers and must survive, otherwise
-      # a user who kept the sample can no longer remove it.
-      #
-      # The step leaves with the sample for the same reason as the one above: it asserts the
-      # target is still listed, which stops being true the moment the sample is removed.
+      # サンプルを残した派生先で撤去できることを確かめる。撤去後はその前提がなくなる。
       - name: Verify the sample removal target survived
         run: |
           set -euo pipefail
-          pnpm --dir scripts run --silent tsx scripts/make-help | grep -q 'setup-remove-sample-api'
+          make help | grep 'setup-remove-sample-api' > /dev/null
           echo "sample removal target retained: OK"
+
+      - name: Verify the sample removal CI survived without localization calls
+        shell: bash
+        run: |
+          workflow=$(<.github/workflows/sample-removal-check.yaml)
+          grep -Eq '^[[:space:]]+run: go run \./scripts/setup/remove-sample-api$' <<< "$workflow"
+          [[ "$workflow" != *scripts/setup/verify-setup* ]]
       # sample-api:end
 
       # The identity removal is the other half of instantiation: it strips the prose that calls
@@ -225,16 +219,27 @@ jobs:
       - name: Dry run of the identity removal writes nothing
         run: |
           set -euo pipefail
-          before="$(git status --porcelain)"
-          pnpm --dir scripts run tsx scripts/setup/remove-boilerplate-identity --dry-run
-          if [ "$(git status --porcelain)" != "$before" ]; then
-            echo "FAIL: --dry-run modified the working tree"
-            exit 1
-          fi
+          snapshot() { git add --intent-to-add . && git diff --binary HEAD; }
+          snapshot > /tmp/before-preview.txt
+          make setup-remove-boilerplate-identity DRY_RUN=1
+          snapshot > /tmp/after-preview.txt
+          cmp /tmp/before-preview.txt /tmp/after-preview.txt
           echo "identity removal dry run: no writes"
 
       - name: Remove the boilerplate identity
-        run: pnpm --dir scripts run tsx scripts/setup/remove-boilerplate-identity
+        run: make setup-remove-boilerplate-identity
+
+      - name: Verify no make definition points at a removed tool
+        run: |
+          set -euo pipefail
+          tools="$(grep -rhoE 'scripts/setup/[^[:space:]]+' .makefiles --include='*.mk' | sort -u)"
+          while read -r tool; do
+            if [ ! -e "$tool" ]; then
+              echo "FAIL: .makefiles still points at $tool"
+              exit 1
+            fi
+          done <<< "$tools"
+          echo "make definitions: every tool exists"
 
       # Stripping marker blocks edits Markdown structurally, and a block that swallows one line
       # too many leaves a broken table, an orphaned heading or an unclosed fence. Nothing else
@@ -242,10 +247,33 @@ jobs:
       - name: Verify the stripped Markdown is still valid
         run: make md-markdownlint-ci
 
+      # The premise check leaves with the identity, and its line sits next to checks that must stay.
+      # Read the recipes before running them: a dropped check would otherwise pass unnoticed.
+      - name: Verify the document reference checks survived
+        run: |
+          set -euo pipefail
+          for target in md-lint md-reference-lint-ci; do
+            recipe="$(make -n "$target")"
+            for tool in skill-lint doc-ref-lint; do
+              if ! grep -q "go run ./scripts/lint/$tool" <<< "$recipe"; then
+                echo "FAIL: make $target no longer runs $tool"
+                exit 1
+              fi
+            done
+            if grep -q 'premise-lint' <<< "$recipe"; then
+              echo "FAIL: make $target still calls the removed premise-lint"
+              exit 1
+            fi
+          done
+          make md-reference-lint-ci
+          echo "document reference checks: OK"
+
       - name: Verify no boilerplate prose survived
         run: |
           set -euo pipefail
-          remaining="$(grep -ric 'boilerplate' README.md README.ja.md | grep -v ':0$' || true)"
+          # `-l` で当たったファイル名を出す。`-c` の件数は、対象が 1 ファイルのときだけ
+          # `<file>:` の前置きが付かず、`:0$` を外す条件がすり抜けて 0 件が失敗に化ける。
+          remaining="$(grep -rilE 'boilerplate|ボイラープレート' README.md README.ja.md || true)"
           if [ -n "$remaining" ]; then
             echo "FAIL: the READMEs still call this a boilerplate"
             echo "$remaining"
@@ -260,12 +288,18 @@ jobs:
             echo "FAIL: the tool did not remove itself"
             exit 1
           fi
-          if pnpm --dir scripts run --silent tsx scripts/make-help \
-            | grep -q 'setup-remove-boilerplate-identity'; then
+          targets="$(make help)"
+          if grep -q 'setup-remove-boilerplate-identity' <<< "$targets"; then
             echo "FAIL: the make target outlived the tool"
             exit 1
           fi
           echo "identity removal self-destruct: OK"
+
+      - name: Verify the declarations of the removed workflow went with it
+        run: |
+          set -euo pipefail
+          make egress-check
+          make pr-checks-check
 
       # sample-api:begin
       # The sample remover still needs the shared modules, so they must survive here. The
@@ -284,4 +318,17 @@ jobs:
             fi
           done
           echo "shared modules retained: OK"
+
+      # The guide removes the sample after the identity, and no other job runs the two in that
+      # order: Sample Removal Check starts from a tree that still has the identity. A module the
+      # identity removal deletes but the sample remover still imports only fails here.
+      - name: Remove the sample after the identity removal
+        run: |
+          set -euo pipefail
+          go run ./scripts/setup/remove-sample-api
+          if [ -e scripts/setup/remove-sample-api ]; then
+            echo "FAIL: the sample remover did not remove itself"
+            exit 1
+          fi
+          echo "sample removal after the identity removal: OK"
       # sample-api:end

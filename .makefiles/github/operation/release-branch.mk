@@ -1,5 +1,5 @@
 ## リリースブランチの切り替えコマンド
-# 手順の実体は scripts/release（テスト付き）。設計意図は release-tag.mk のコメントを参照。
+# 手順の実体は scripts/release/release（テスト付き）。設計意図は release-tag.mk のコメントを参照。
 # RELEASE_TOOL は release-tag.mk が定義する。本ファイルのほうが先に include されるが、
 # 参照はレシピ内（実行時展開）なので解決順は問題にならない。
 

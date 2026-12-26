@@ -1,5 +1,5 @@
-//go:generate oapi-codegen --include-tags=ready --package=gen --generate=types -o ./gen/type.gen.go /app/openapi/openapi.gen.yaml
-//go:generate oapi-codegen --include-tags=ready --package=gen --generate=echo5-server,strict-server -o ./gen/server.gen.go /app/openapi/openapi.gen.yaml
+//go:generate oapi-codegen --include-tags=ready --package=gen --generate=types -o ./gen/type.gen.go ../../../../openapi/openapi.gen.yaml
+//go:generate oapi-codegen --include-tags=ready --package=gen --generate=echo5-server,strict-server -o ./gen/server.gen.go ../../../../openapi/openapi.gen.yaml
 
 // Package ready は、サーバーのレディネスチェックのハンドラーを提供します。
 package ready
@@ -27,7 +27,6 @@ func BindHandler(e *echo.Echo, tf observability.TracerFactory, healthUsecase hea
 	}, nil))
 }
 
-// GetReady は、サーバーのレディネスチェックを行います。
 func (s *server) GetReady(
 	ctx context.Context, _ gen.GetReadyRequestObject,
 ) (gen.GetReadyResponseObject, error) {
@@ -43,5 +42,21 @@ func (s *server) GetReady(
 		ApplicationTime: res.ApplicationTime,
 		DbLatencyMs:     res.DBHealthCheck.Latency.Milliseconds(),
 		DbRespondedAt:   res.DBHealthCheck.RespondedAt,
+		Dependencies:    toDependencies(res.Dependencies),
 	}), nil
+}
+
+// toDependencies は、依存の状態をレスポンスの表現へ写します。
+// 依存が 1 つも無ければ項目そのものを出しません（結線されていない環境で空配列を見せないため）。
+func toDependencies(deps []healthcheckuc.DependencyStatus) *[]gen.ReadyDependency {
+	if len(deps) == 0 {
+		return nil
+	}
+
+	out := make([]gen.ReadyDependency, 0, len(deps))
+	for _, d := range deps {
+		out = append(out, gen.ReadyDependency{Name: d.Name, Status: gen.ReadyDependencyStatus(d.Status)})
+	}
+
+	return &out
 }

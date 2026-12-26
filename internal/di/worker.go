@@ -6,6 +6,7 @@ import (
 
 	"go.uber.org/fx"
 
+	cliworker "go-boilerplate/internal/cli/worker"
 	"go-boilerplate/internal/di/lifecycle"
 	"go-boilerplate/internal/di/module"
 	"go-boilerplate/internal/di/shutdowner"
@@ -30,10 +31,9 @@ func NewWorkerCore() fx.Option {
 }
 
 // RunWorker は、worker 実行用の開始関数・停止関数を生成して返します。
-// grace（APP_SHUTDOWN_TIMEOUT）を fx.StopTimeout に設定し、停止時に fx 既定（15s）が
-// DrainTimeout より先に drain を打ち切らないようにします。
+// grace はアプリケーションの停止猶予です。
 // DI グラフの構築に失敗した場合、返す start／stop はいずれもその構築エラーを返します。
-func RunWorker(grace time.Duration) (StartFunc, StopFunc) {
+func RunWorker(grace time.Duration) (cliworker.StartFunc, StopFunc) {
 	var (
 		state  workerboundary.State
 		logger logging.Logger
@@ -46,7 +46,7 @@ func RunWorker(grace time.Duration) (StartFunc, StopFunc) {
 		fx.WithLogger(NewFxEventLogger),
 	)
 
-	start := func(ctx context.Context, name string, args []string) <-chan error {
+	start := func(ctx context.Context, name string) <-chan error {
 		// RunJob と同じく、fx.Populate が nil を残す構築失敗を logger 参照より先に返す。
 		if err := app.Err(); err != nil {
 			return failClosedChan(err)
@@ -54,7 +54,7 @@ func RunWorker(grace time.Duration) (StartFunc, StopFunc) {
 
 		l := logger.Named("worker.RunWorker").CallerSkip(callSkip)
 		done := make(chan error, 1)
-		state.Set(name, args, done)
+		state.Set(name, done)
 
 		if err := app.Start(ctx); err != nil {
 			l.Error(

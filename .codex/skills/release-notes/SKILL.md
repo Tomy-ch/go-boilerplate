@@ -1,7 +1,7 @@
 ---
 name: release-notes
 description: >-
-  Generate a Japanese release note Markdown file under `.github/release/` summarizing changes between a specified `origin` git tag and `HEAD`. Confirms both the FROM tag and the new release version with the user via `ask the user explicitly`, gathers commit history / diff statistics, categorizes changes, and writes the document in the project's canonical `v2.1.0`-style sectioned format. Triggers: "リリースノートを作成", "release notes", "v1.x.y のリリースノート".
+  Generate a Japanese release note Markdown file under `.github/release/` summarizing changes between a specified `origin` git tag and `HEAD`, in the project's canonical sectioned format. Both the FROM tag and the new release version are confirmed with the user. Triggers: 「リリースノートを作成」, "release notes", 「v1.x.y のリリースノート」.
 ---
 
 # Release Notes Generation Procedure
@@ -38,15 +38,15 @@ This skill **MUST call `ask the user explicitly` immediately after invocation** 
 1. Compute candidate bumps using the in-repo helper:
 
     ```sh
-    tsx scripts/semver <FROM_TAG> patch
-    tsx scripts/semver <FROM_TAG> minor
-    tsx scripts/semver <FROM_TAG> major
+    go run ./scripts/release/semver <FROM_TAG> patch
+    go run ./scripts/release/semver <FROM_TAG> minor
+    go run ./scripts/release/semver <FROM_TAG> major
     ```
 
 2. Also detect a hint from the current branch (`git rev-parse --abbrev-ref HEAD`). If it matches `release/v[0-9]+\.[0-9]+\.[0-9]+`, surface that value as an additional candidate.
 3. Invoke `ask the user explicitly`:
     - Question: "新しいリリースのバージョン (NEW_VERSION) を指定してください。"
-    - Options: patch / minor / major candidates from `scripts/semver/index.ts`, plus the branch-derived candidate if present.
+    - Options: patch / minor / major candidates from `scripts/release/semver/main.go`, plus the branch-derived candidate if present.
 4. Validate the answer matches `^v[0-9]+\.[0-9]+\.[0-9]+$`. Use it as `<NEW_VERSION>`.
 
 Do NOT read git history, run diffs, or write any file until both values are confirmed.
@@ -173,7 +173,7 @@ Rules for the content:
 
 - **Do not paste raw commit subjects.** Summarize them in human-readable Japanese sentences.
 - **Group by theme**, not by chronology.
-- **Reference concrete file paths or component names** when they help readers locate the change (e.g., `scripts/semver/index.ts`, `internal/controller/handler/...`).
+- **Reference concrete file paths or component names** when they help readers locate the change (e.g., `scripts/release/semver/main.go`, `internal/controller/handler/...`).
 - **Be honest about scope.** If a section has no content (e.g., no bug fixes), write `- 該当なし` rather than fabricating items.
 - **Match existing tone.** Compare to `.github/release/v2.1.0.md` for sentence style.
 

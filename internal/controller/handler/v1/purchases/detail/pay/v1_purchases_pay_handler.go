@@ -1,5 +1,5 @@
-//go:generate oapi-codegen --include-tags=v1/purchases/detail/pay --package=gen --generate=types -o ./gen/type.gen.go /app/openapi/openapi.gen.yaml
-//go:generate oapi-codegen --include-tags=v1/purchases/detail/pay --package=gen --generate=echo5-server,strict-server -o ./gen/server.gen.go /app/openapi/openapi.gen.yaml
+//go:generate oapi-codegen --include-tags=v1/purchases/detail/pay --package=gen --generate=types -o ./gen/type.gen.go ../../../../../../../openapi/openapi.gen.yaml
+//go:generate oapi-codegen --include-tags=v1/purchases/detail/pay --package=gen --generate=echo5-server,strict-server -o ./gen/server.gen.go ../../../../../../../openapi/openapi.gen.yaml
 
 // Package pay は、PATCH /v1/purchases/{purchaseCode}/pay エンドポイントに関連するハンドラを提供します。
 package pay
@@ -33,7 +33,7 @@ func BindHandler(e *echo.Echo, tf observability.TracerFactory, uc purchaseuc.Use
 }
 
 // PatchPurchasesPay は、本人の購入を支払い済みへ遷移させます。認証必須。404: 不存在 / 他人の購入。409: 不正遷移
-// （詳細は docs/spec/purchase/usecase.md § PATCH 支払い を参照）。
+// （詳細は docs/spec/usecase/purchase.md § PATCH 支払い を参照）。
 func (s *server) PatchPurchasesPay(
 	ctx context.Context,
 	request gen.PatchPurchasesPayRequestObject,

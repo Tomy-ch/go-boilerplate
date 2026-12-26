@@ -1,7 +1,5 @@
 # リポジトリ複製後の作業リスト
 
-[English](setup-repository.md) | 日本語
-
 Makeコマンド詳細は [Makeターゲット一覧](../../.makefiles/README.ja.md) を参照してください。
 
 ## Phase 1: mise のインストールとシェル activate
@@ -28,24 +26,34 @@ which mise
 
 ## Phase 2: Go ランタイムとプロジェクトツールのインストール
 
-全ツール（golangci-lint / sqlc / oapi-codegen / mockgen / dlv / lefthook / ...）のバージョンは [`mise.toml`](../../mise.toml) を SSOT として管理しています。Dockerfile・ローカルインストーラ (`.makefiles/go/installer.mk`)・CI ワークフローはすべて同じ `mise.toml` を参照し、各環境で必要なものだけを `mise install <tool>` で個別取得します。
+[`mise.toml`](../../mise.toml) にホスト用ツールと共用ランタイムの版を固定します。Docker と CI は `tool` 環境を選び、[`mise.tool.toml`](../../mise.tool.toml) も読み込みます。
 
 ```sh
 make go-update       # Go ランタイムを mise.toml 記載の pin でインストール
-make install-tools   # gopls / gotests / impl / dlv / lefthook / golangci-lint / zizmor をインストール
+make install-tools   # 固定版のホスト用ツールをインストール
 make activate-tools  # `lefthook install` で git hooks を有効化
+```
+
+任意の Go コード生成ツールをホストに導入する場合は、次を実行します。
+
+```sh
+mise --env tool install go:github.com/cweill/gotests/gotests go:github.com/josharian/impl
 ```
 
 ## Phase 3: エージェント設定のインストール（標準経路）
 
-AI 支援レイヤは設定として同梱しています。project スコープの公式プラグイン、本リポジトリ自身のスキル（[`.claude/`](../../.claude/README.md) / [`.codex/`](../../.codex/README.md)）、および公式に推奨する外部スキル 1 つ（`graphify`。リポジトリを問い合わせ可能な知識グラフにするツール）です。clone に付いてこない部分は、冪等な bootstrap 2 本で入れます。
+AI 支援レイヤは設定として同梱しています。project スコープの公式プラグイン、本リポジトリ自身のスキル（[`.claude/`](../../.claude/README.md) / [`.codex/`](../../.codex/README.md)）、および**標準装備**として同梱する外部スキル 1 つ（`graphify`。リポジトリを問い合わせ可能な知識グラフにするツール。コマンドと使い方の規律は [AGENTS.md](../../AGENTS.md) にあります）です。clone に付いてこない部分は、冪等な bootstrap 2 本で入れます。
 
 ```sh
 bash .claude/scripts/bootstrap-plugins.sh          # 公式プラグイン（project スコープ）
-bash .claude/scripts/bootstrap-external-skills.sh  # 外部スキル（user スコープ: Claude Code + Codex）
+make graphify-install                              # Graphify（本体はマシンごと、スキルはこのチェックアウト: Claude Code + Codex）
 ```
 
-`graphify` 本体は他のツールと同様に `mise.toml` で pin しているため `mise install` の時点で取得済みで、bootstrap は各アシスタントの設定ディレクトリへ skill を書くだけです。どのコマンドがローカル完結で、どれが LLM API へ出るかは [`.claude/README.md`](../../.claude/README.md) に記載しています。
+<!-- boilerplate-only:begin -->
+**このテンプレートから新しいプロジェクトを作るときは、`make graphify-install` を Phase 5 の後に実行してください。** 導入先のパスに、Phase 5 で置換するモジュール名が入っているためです。
+
+<!-- boilerplate-only:end -->
+`graphify` はツールチェーンの他とは別に pin しています。版は [`python/graphify.in`](../../python/graphify.in) が宣言し `python/graphify.txt` が sha256 でロックします —— **`mise.toml` ではありません**。bootstrap はその lockfile から `${XDG_CACHE_HOME:-$HOME/.cache}/<module>/graphify`（`<module>` は Go のモジュール名）配下のマシンローカル venv へ入れ、そのバイナリを使って各アシスタントの設定ディレクトリへ skill を書きます。同じ lockfile が `python_tool_runner` イメージにも入り、`make graphify-update` はそちらを走らせます。どのコマンドがローカル完結で、どれが LLM API へ出るかは [AGENTS.md](../../AGENTS.md) に、このリポジトリで実際に元が取れるもの・取れないものは [`.claude/README.md`](../../.claude/README.md) に記載しています。
 
 **この Phase は追加オプションではなく標準経路です。** 本テンプレートは AI 支援開発で変更が行われることを前提としており、`.claude/` / `.codex/` のスキルは [docs/development-flow.md](../development-flow.md) のフローの実行形態そのものです。根拠: [ADR-0007 (agents-md-operational-contract)](../adr/0007-agents-md-operational-contract.ja.md)。
 
@@ -54,7 +62,7 @@ bash .claude/scripts/bootstrap-external-skills.sh  # 外部スキル（user ス�
 採らないプロジェクトは、中途半端に設定を残さず意図的に外してください。
 
 - bootstrap 2 本を実行しない（以降のどの Phase もこれらに依存しません）
-- 保持しないものを削除する: `.claude/`、`.codex/`、`mise.toml` の `pipx:graphifyy[sql]` pin、`.graphifyignore`、`.gitignore` / `.markdownlint-cli2.yaml` / `scripts/mermaid-lint/index.ts` の `graphify-out/` 記述
+- 保持しないものを削除する: `.claude/`、`.codex/`、`python/graphify.in` と `python/graphify.txt`、`docker/tools/Dockerfile` の graphify レイヤ、`.graphifyignore`、`.gitignore` / `.markdownlint-cli2.yaml` / `scripts/lint/mermaid-lint/index.ts` の `graphify-out/` 記述。この一覧は網羅ではありません —— 網羅なのは checkout 全体への `grep -ril graphify` で、`.makefiles/graphify/`・`scripts/graphify-*`・`.github/workflows/graphify-*.yaml`・`.agents/graphify/` にも及びます
 
 後から外すコストは今外すコストと同じなので、まず標準構成で入れて後から判断する順序でも安全です。
 
@@ -71,9 +79,63 @@ make db-init
 <!-- boilerplate-only:begin -->
 ## Phase 5: ローカライゼーションスクリプトの実行
 
+<!-- lang-choice:begin -->
+### ドキュメントの言語を選ぶ
+
+このリポジトリは全ドキュメントを 2 部持っています。英語の正本と、その隣に置いた日本語訳
+（`<name>.ja.md`）です。スキルも同じで（`SKILL.md` / `SKILL.ja.md`）、合わせて 422 組あります。
+片方の言語しか読まないプロジェクトにとって、もう片方は誰のためでもない保守対象です。
+
+これは下の置換より**先**に、そして以降のどの撤去よりも先に実行してください。撤去ツールは正本と
+対訳の両方に宣言を持っており、その対の宣言は畳みが解決した時点で各ツール自身のマーカーが刈ります
+—— 畳んだ後のツリーこそが後続の期待する形です。逆は成り立ちません。この Phase の
+置換の最後に走らせる `make setup-verify` は、このツールが文字列を宣言している workflow を削除する
+ため、その後に 1 つの言語へ畳もうとすると中止します。
+
+作業ツリーはクリーンである必要があります。ここではまだクリーンで、下の置換を走らせると汚れます。
+
+```bash
+# プレビュー: 書き込みもコミットもしません。作業ツリーが汚れていても動きます。
+DRY_RUN=1 make setup-remove-doc-language LANG_CHOICE=en
+
+# 実行。作業ツリーはクリーンである必要があります（撤去を 1 コミットに畳むため）。
+make setup-remove-doc-language LANG_CHOICE=en
+```
+
+| `LANG_CHOICE` | 起きること |
+| --- | --- |
+| `en` | `*.ja.md` を全て削除し、残る英語文書が対訳へ張っていた参照を落とす |
+| `ja` | 英語正本を全て削除し、`<name>.ja.md` を `<name>.md` へ**改名**する。`SKILL.md` / `README.md` というファイル名の契約が保たれる。スキルの YAML フロントマターは正本から訳文へ移植され、これがスキルを読み込み可能に保つ |
+| `both` | 対訳を残す。畳む位置を示すマーカーを解決し、ツール自身も撤去する —— 先送りではなく決定であり、開き直したければこのコミットを revert する |
+
+`en` / `ja` を選ぶと `*.ja.md` は 1 つも残らないため、対訳の存在を要求する検査も同時に撤去されます
+—— `doc-ref-lint` のペア検査、`skill-lint` の `SKILL.ja.md` 必須、ポータルの日本語エントリ、
+ビューアーの言語切替。`canonicalize-doc` スキルも一緒に消えます。対訳の組を作って同期するための
+スキルであり、言語が 1 つになれば語る主語が無くなるためです。
+
+`ja` は高くつく選択なので、一度立ち止まる価値があります。英語正本が在るのはエージェントが
+それを読むからで、日本語はおよそ 1.5〜2.0 倍のトークンを消費し、誤読のリスクも高くなります
+（[ADR-0011](../adr/0011-docs-as-canonical-source.md)）。`ja` を選ぶことは、そのプロジェクトの
+今後すべてのエージェント実行についてその代償を引き受けることです。チームが日本語を読み、
+ドキュメントがまず人間のためにあるなら、それは妥当な選択です。
+
+このスクリプトは推測せず、止まります。対訳規約そのものを説明している散文は機械的に畳めないため、
+`doc-pair` マーカーにも `manifest.go` の宣言にも載っていない箇所があると、その
+ファイルと行番号を示して中止します。そのとき 1 ファイルも書き換えていません。
+
+**先送りせず、ここで決めてください。** この先 —— 残りのセットアップと、その後のふつうの開発 ——
+は 1 日ごとに両方の言語の代償を払います。ドキュメントの修正は 2 回書くことになり、エージェントの
+実行は必要のない対訳を読み飛ばし、片方だけを直した瞬間に両者はずれます。代償は繰り返し発生
+しますが、判断は 1 回きり、コマンド 1 本です。
+<!-- lang-choice:end -->
+
+### モジュール名とプロジェクトのメタデータを置換する
+
 下記コマンドで、Goモジュール名を一括置換するスクリプトを実行してください。
 
 ORG・REPO・CODE_OWNERS は適宜置き換えてください。派生設定は気になる箇所のみ変更してください。
+
+`MODULE` に `go-boilerplate` を含めることはできません。`my-go-boilerplate` のような名前は、二度目の実行で新しい名前の一部がもう一度置換されるため、スクリプトが拒否します。`example-api` のような名前を使ってください。
 
 ```sh
 export ORG=<your-org/git-user-name>
@@ -84,6 +146,7 @@ export REPO=<your-repo>
 export CODE_OWNERS=<@your-org/tech-leads>
 
 export MODULE=${REPO}
+export REPOSITORY=${ORG}/${REPO}
 export APP_NAME=${REPO}
 export OPENAPI_TITLE=${REPO}
 export COPILOT_TITLE=${REPO}
@@ -91,7 +154,7 @@ export COPYRIGHT_HOLDER=${ORG}
 export COPYRIGHT_YEAR=$(date +%Y)
 
 make setup-replace-module OLD_MODULE=go-boilerplate NEW_MODULE=$MODULE
-make setup-replace-repository-reference REPOSITORY=$ORG/$REPO
+make setup-replace-repository-reference REPOSITORY=$REPOSITORY
 make setup-replace-app-metadata APP_NAME=$APP_NAME OPENAPI_TITLE="$OPENAPI_TITLE" COPILOT_TITLE="$COPILOT_TITLE"
 make setup-replace-license-copyright COPYRIGHT_HOLDER="$COPYRIGHT_HOLDER" COPYRIGHT_YEAR=$COPYRIGHT_YEAR
 make setup-replace-codeowners OWNERS="$CODE_OWNERS"
@@ -108,15 +171,23 @@ make setup-verify
 および LICENSE・CODEOWNERS・README・OpenAPI が指定した値になっていることを確認する。通った場合にだけ
 `scripts/setup/replace-*` と自身を削除する。初期化済みのリポジトリへ当て直すのは誤りで、
 `replace-codeowners` は**全ルール**の所有者を単一の値へ書き換えてしまうため。`scripts/setup/lib` は、
-一度きりのツール 2 つ（これとサンプル削除）のうち後に走った方が道連れにする。
+それを使う最後の初期設定のツールと一緒に消える。
+
+続けて Graphify を導入してください。Phase 3 で AI 支援レイヤを採らないと決めた場合は不要です。
+
+```sh
+make graphify-install
+```
+
+置換の前に導入していた場合は、もう一度実行してください。前に導入したものは古い名前の場所に残り、このプロジェクトでは使われません。
 
 ## Phase 6: ローカライゼーションの検証
 
 テストと静的解析、コード生成、ヘルスチェックなど、基本的な機能が問題なく動作することを確認してください。
 
 ```sh
-make test
-make lint
+make go-test
+make go-lint
 make gen
 curl http://localhost:8080/health
 curl http://localhost:8080/ready
@@ -126,8 +197,6 @@ curl http://localhost:8080/ready
 
 1. [README.md](../../README.md), [README.ja.md](../../README.ja.md) の内容をプロジェクトに合わせて書き換え、メンテナ方針節にあるこのリポジトリ固有のブランチ規則の例外は置き換えるか削除してください。
 2. ドキュメントを 1 言語に絞るなら、対を畳んでも構いません（例えば [README.md](../../README.md) を [README.ja.md](../../README.ja.md) の内容で置き換える）。
-    - [gen-docs-json.ts](../../scripts/portal/gen-docs-json.ts) と、それが生成元にする [manifest.yaml](../portal/manifest.yaml) はどちらも README.md を参照しているため、完全に置換する場合はこれらのスクリプトも書き換える必要があります。
-    - portal の UI も En / Jp の切り替えを持つので、同じ手当てが要ります。
 3. [openapi.yaml](../../openapi/openapi.yaml) の内容をプロジェクトに合わせて書き換えてください。
     - Infoセクション全体をプロジェクトに合わせて書き換えてください。
         - title
@@ -144,6 +213,10 @@ curl http://localhost:8080/ready
 
 設定値の意味については、[env/README.ja.md](../../env/README.ja.md) を参照してください。
 
+<!-- boilerplate-only:begin -->
+`env/.env` と `env/.env.dast` の `AUTH_AUDIENCE` は、模擬プロバイダの設定に合う値が Phase 5 で入っています。デプロイ先の環境のファイルには、実際の IdP の audience を設定してください。
+
+<!-- boilerplate-only:end -->
 ### clamp される設定値を確認する
 
 いくつかのサブシステムは、範囲外の値を起動失敗にせず安全な既定値へ **clamp** します。設定を誤ったプロセスでも走り続けられるようにする回復性のための選択です。clamp が働くのは `0` / 負値 / 不正値を明示的に設定したときだけで（同梱の env 変数は妥当な `envDefault` を持ちます）、それでも補正は実行時に黙って適用されるため、対応する `WORKER_*` / `OUTBOX_*` / `SECURE_COOKIE_*` を調整する際は以下を確認してください。
@@ -162,9 +235,9 @@ context を GitHub が待ち続けるとマージが止まります。
 
 ### required status check を入れる前に auto-PR 用の App を登録する
 
-自分で pull request を開く workflow が 3 本ある（[`auto-generate-docs.yaml`](../../.github/workflows/auto-generate-docs.yaml) /
-[`graphify-sync.yaml`](../../.github/workflows/graphify-sync.yaml) /
-[`graphify-extract.yaml`](../../.github/workflows/graphify-extract.yaml)）。workflow が自分の
+[`auto-generate-docs.yaml`](../../.github/workflows/auto-generate-docs.yaml) は自分で pull request を開く。
+[`pinned-dependency-updates.yaml`](../../.github/workflows/pinned-dependency-updates.yaml) も開くが、
+使うのは別の App で、この手順の対象ではない。workflow が自分の
 `GITHUB_TOKEN` で起こしたイベントに対して GitHub は run を作らない。workflow が自分自身を呼び続ける
 のを止めるための仕組みで、無効化できない。そのトークンで開いた pull request は check を 1 件も報告
 せず、報告されない required context は上の警告そのものになる。待つ対象が無いままマージが止まり、
@@ -216,10 +289,30 @@ gh secret set AUTO_PR_APP_PRIVATE_KEY < ~/Downloads/<ダウンロードした>.p
 gh secret list   # AUTO_PR_APP_ID / AUTO_PR_APP_PRIVATE_KEY が並ぶ
 ```
 
-App が無い間も壊れない。各 workflow は警告を出して `GITHUB_TOKEN` へフォールバックするので pull
+App が無い間も壊れない。workflow は警告を出して `GITHUB_TOKEN` へフォールバックするので pull
 request は開く。ただし check が付かないため、required がある限りマージできない。その状態で開いて
 しまった pull request は、後から App を登録しても救済できない。イベントは head コミットに対して
 起こるもので、それが起きなかったという事実は変わらないからである。close して workflow に開き直させる。
+
+### 文書をモデルの提供元へ送ってよいかを決める
+
+[`graphify-extract.yaml`](../../.github/workflows/graphify-extract.yaml) は、知識グラフのために、この
+リポジトリの文書の意味を抽出する。**そのとき、文書の内容をモデルの提供元である Anthropic へ送る。**
+抽出するのは、[`.graphifyignore`](../../.graphifyignore) が除外していないすべての文書である。動くのは
+誰かがディスパッチしたときだけで、`CLAUDE_CODE_TOKEN` が未登録の間はスキップする。同じトークンは、
+pull request の `@claude` に答える [`claude.yaml`](../../.github/workflows/claude.yaml) も有効にする。
+
+トークンを登録する前に、このリポジトリの内容を GitHub の外へ出してよいかを自分の組織で確認する。
+**`.graphifyignore` はアクセス制限ではない。** 抽出の対象を絞るだけで、どちらの workflow のアシスタントも
+チェックアウトにあるファイルをすべて読める。`claude.yaml` はこのファイルを参照しない。送ってはいけない
+ものがリポジトリにあるなら、トークンを登録しない。
+
+```bash
+gh secret set CLAUDE_CODE_TOKEN   # プロンプトにトークンを貼る
+```
+
+トークンが無くても、[`graphify-sync.yaml`](../../.github/workflows/graphify-sync.yaml) はコードの構造の
+グラフを公開し、モデルは呼ばない。
 
 ### GitHubテンプレートから始めた場合
 
@@ -241,6 +334,21 @@ git push -u origin main
 make setup-repo
 make branch-minor
 ```
+
+### pull request の変更が 3,000 ファイルを超えるとき
+
+GitHub が `paths` を評価する変更ファイルの数には上限があるため、ここまで大きい pull request では、起動しないままの検査が残ることがあります。そのとき `ci-gate` は、その検査を名指しして失敗します。pull request を分けてください。どうしても分けられないときに限り、管理者が gate なしで merge します。
+
+1. 起動した検査がすべて成功していることを確かめ、起動しなかった検査が見るはずだった内容をレビューします。
+2. **Settings → Rules → Rulesets** で、base ブランチを対象にする ruleset を開き、必須のステータスチェックから `ci-gate` を外します。**手順 4 までの間は、この ruleset が対象にするブランチへのほかのすべての pull request も、gate なしで merge できます。**
+3. pull request を merge します。
+4. すぐに `ci-gate` を戻します。
+5. 戻ったことを確かめます。必須になっていれば、次のコマンドは `ci-gate` を表示します。
+
+   ```sh
+   gh api "repos/{owner}/{repo}/rules/branches/<base-branch>" \
+     --jq '.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context'
+   ```
 
 ## Phase 10: デプロイ設定の作成
 
@@ -348,7 +456,7 @@ grep -rl "setup-review" docs/adr/
 1. 許容する集合を Trivy 自身の分類（`notice` / `unencumbered` / `permissive` / `reciprocal` / `restricted` / `forbidden` / `unknown`）で決め、**出荷物とビルド専用ツールに同じ基準を当てるか**を判断する。同じでなくてよい：本リポジトリで `notice` / `unencumbered` 以外に分類される依存は、出荷されないビルド専用の `docker/tools/` 由来です。
 2. Trivy の分類は出発点であり権威ではないものとして扱う。`BlueOak-1.0.0` は OSI 承認の permissive ライセンスでありながら `unknown` に落ちるため、この種のケースは分類任せにせず明示的に決める。
 3. [.makefiles/security/trivy.mk](../../.makefiles/security/trivy.mk) の `trivy-license-ci` へ閾値を追加し、`trivy-license` ジョブへ失敗させるステップを足す。パッケージ単位の例外は [.trivyignore.yaml](../../.trivyignore.yaml) へ記録する。
-4. [.github/workflows/README.md](../../.github/workflows/README.md) のトリガーマトリクスと [ADR-0089](../adr/0089-multi-layer-security-scanning.md) のライセンス行を更新する（いずれも現状「方針なし」と記載しています）。
+4. [.github/workflows/README.md](../../.github/workflows/README.md) のトリガーマトリクスと [ADR-0093](../adr/0093-multi-layer-security-scanning.md) のライセンス行を更新する（いずれも現状「方針なし」と記載しています）。
 
 ## Phase 15: サンプルAPIの削除
 
@@ -358,32 +466,30 @@ AI駆動開発を活用する場合は、サンプルAPIを残しておくと、
 
 ### 削除手順
 
-自動コマンドを使用します。`scripts/setup/remove-sample-api/sample-manifest.ts`（削除がこのファイル自身を持って行くため、手順が成功した瞬間にリンクが切れる。だからリンクにせず名前だけ挙げる）に宣言されたサンプルAPI（`user` / `product` / `order`）を削除し、共有ファイル（DI 4 モジュール＋ `openapi.yaml`）の `sample-api` マーカーブロックを除去したうえで、再生成・整形・Lint まで実行します。
+自動コマンドを使用します。`scripts/setup/remove-sample-api/manifest.go`（削除がこのファイル自身を持って行くため、手順が成功した瞬間にリンクが切れる。だからリンクにせず名前だけ挙げる）に宣言されたサンプルAPI（`user` / `product` / `order`）を削除し、共有ファイル（DI 4 モジュール＋ `openapi.yaml`）の `sample-api` マーカーブロックを除去したうえで、再生成・整形・Lint まで実行します。
 
-> 実行前に **DB コンテナが起動している必要があります** — 末尾の `gen-query` は `pg_dump` で**ライブ**スキーマをダンプするため、DB 停止状態では `connection refused` で失敗します。
+> 実行前に **DB コンテナが起動している必要があります** — コマンドは DB を作り直し、`pg_dump` でスキーマをダンプするため、DB が止まっていると失敗します。
+>
+> **ローカルとテストの DB の `public` スキーマに在るテーブルは、自分で足したものも含めてすべて削除されます。** 戻るのは、残ったマイグレーションとシードの分だけです。
 
 ```bash
-# 0. DB コンテナを起動（gen-query がライブスキーマをダンプするため）
+# 0. DB コンテナを起動
 docker compose up -d database
 
 # 削除内容のプレビュー（変更は行いません）
 DRY_RUN=1 make setup-remove-sample-api
 
-# サンプル削除（ファイル削除＋マーカー除去 → gen-api → gen-query → fix → lint）
+# サンプル削除（ファイル削除＋マーカー除去 → ローカルとテストの DB の再構築
+# → gen-api → gen-query → tidy-lib → go-fix → go-lint → 撤去の検証）
 make setup-remove-sample-api
-
-# サンプル削除後のマイグレーション集合で DB を再構築しスキーマを再ダンプ
-# （削除済みの users テーブルが models.gen.go に残らないようにする）
-make db-init-local db-init-test
-make gen-query
 ```
 
 補足:
 
-- core の `idempotency_keys`（マイグレーション `000001`）と `outbox`（`000002`）は**残します**。それ以外のマイグレーションは、`prefecture` を含めて所属するサンプルと一緒に消えます。
-- `gen-query` は**ライブ** DB の `pg_dump` から Go モデルを再生成します。上記の DB 再構築を省くと、残存する `users` テーブルが再ダンプされ `models.gen.go` に古い `Users` 型が再生成されます。再構築＋再 `gen-query` が実際に型を消す手順です。
-- 共有生成物（`*.gen.go` / `openapi.gen.yaml` など）は直接削除せず、再生成ステップで更新されます。公開ドキュメント（`docs/openapi/**` / `docs/godoc/**` / `docs/coverage/**` / `docs/portal/**`）とコードグラフ（`graphify-out/**`）はこのステップの対象外で、再生成（`make gen-all-docs`）するまでサンプルを記述したままです。
-- サンプルは複数のフルスタックドメインからなり、それぞれが `sample-manifest.ts` の 1 ブロックとして宣言されています。拡張したら該当ブロックへ新しいパスを追記し、共有ファイル内に混在するサンプル行を `// sample-api:begin` … `// sample-api:end`（行末なら `// sample-api:line`、mermaid フェンス内は `%%`、Markdown 散文は `<!-- -->`）で囲んでください。同じコマンドで自動的に削除対象に含まれます。
+- core の `idempotency_keys`（マイグレーション `000001`）と `outbox`（`000002` と `000020`）は**残します**。それ以外のマイグレーションは、`prefecture` を含めて所属するサンプルと一緒に消えます。
+- `gen-query` は、残ったマイグレーションから生成専用の DB を作ってダンプします。削除したテーブルは `models.gen.go` に戻りません。
+- 共有生成物（`*.gen.go` / `openapi.gen.yaml` など）は再生成で更新されます。Pages は公開対象のチェックアウトから DB レポートとポータルを生成します。コードグラフ（`graphify-out/**`）はサンプル撤去では更新されません。
+- サンプルは複数のフルスタックドメインからなり、それぞれが `manifest.go` の 1 ブロックとして宣言されています。拡張したら該当ブロックへ新しいパスを追記し、共有ファイル内に混在するサンプル行を `// sample-api:begin` … `// sample-api:end`（行末なら `// sample-api:line`、mermaid フェンス内は `%%`、Markdown 散文は `<!-- -->`）で囲んでください。同じコマンドで自動的に削除対象に含まれます。
 
 ### 規則から例が消えるので、自分の例を置き直す
 
@@ -450,7 +556,7 @@ DAST のセットアップだけ済ませてあります。[`.github/workflows/z
 
 `/health` は資格情報なしで応答します。保護されたオペレーションがまだ 1 つも無い状態でもワークフローを動かせる代わりに、**何も証明しません。スキャンが未認証面しか見ていなくても実行は緑のままです。** ステップは黙って通さず毎回 warning を出しますが、読まれない warning は無いのと同じです。**保護されたオペレーションができ次第 `PROBE_PATH` をそこへ、シードに実在するアイデンティティへ `SCAN_SUBJECT` を向けてください。** それまでの DAST は、動いてはいても、存在意義である検査をしていません。
 
-要らなければ、[`.github/workflows/zap-api-scan.yaml`](../../.github/workflows/zap-api-scan.yaml) と [`.github/zap`](../../.github/zap) を削除し、[`.github/actions-pin.toml`](../../.github/actions-pin.toml) からスキャナ用 action のエントリを、[`.github/egress.toml`](../../.github/egress.toml) から `zap-api-scan.yaml:dast` のジョブセクションを落としてください。`make pin-actions-check` と `make egress-check` はどちらも「どの workflow からも参照されないエントリ」で落ちるため、片方だけ忘れて黙って通ることはありません。有効/無効を切り替えるスイッチはありませんし、今後も設けません。残すとは残すことであり、設定されたまま無効なスキャナは、誰も読まず誰も保守しないものになります。
+要らなければ、[`.github/workflows/zap-api-scan.yaml`](../../.github/workflows/zap-api-scan.yaml) と [`.github/zap`](../../.github/zap) を削除し、[`.github/actions-pin.toml`](../../.github/actions-pin.toml) からスキャナ用 action のエントリを、[`.github/egress.toml`](../../.github/egress.toml) から `zap-api-scan.yaml:dast` のジョブセクションを、[`.github/settings/checks.json`](../../.github/settings/checks.json) から `zap-api-scan.yaml` のエントリを落としてください。`make pin-actions-check`・`make egress-check`・`make pr-checks-check` はどれも「どの workflow からも参照されないエントリ」で落ちるため、どれかを忘れて黙って通ることはありません。[`scan-issue-report.yaml`](../../.github/workflows/scan-issue-report.yaml) の `DAST` の登録 2 か所（`workflow_run` の一覧と `targets`）も消してください。残っていると `licensed-scanners-removal-check.yaml` が落ちますが、その検査を撤去した後は気づくものがありません。有効/無効を切り替えるスイッチはありませんし、今後も設けません。残すとは残すことであり、設定されたまま無効なスキャナは、誰も読まず誰も保守しないものになります。
 
 `dast` の環境プロファイルはこの削除の対象ではありません。スキャナではなく実行文脈を指す名前なので、mock された provider に対して実 authenticator を通したい他の用途にも `env/.env.dast` と `EnvDast` の分岐はそのまま使えます。
 
@@ -468,7 +574,7 @@ DAST のセットアップだけ済ませてあります。[`.github/workflows/z
 | --- | --- |
 | `SONAR_TOKEN` | [SonarQube Cloud](https://sonarcloud.io) で組織とプロジェクトを作成し、**Automatic Analysis を off** にする — on のままだとサーバー側がリポジトリを自分で解析し、CI の解析と衝突する |
 
-`sonar-project.properties` は SonarQube Cloud 上のプロジェクトを identify するものなので、設定というよりボイラープレート由来のアイデンティティです。Phase 5 の `make setup-replace-repository-reference` が README や OpenAPI の参照と併せて書き換えます。その Phase を飛ばした場合は、最初のスキャンの前に `sonar.projectKey` と `sonar.organization` を手で書き換えてください。さもないと解析結果が雛形側のプロジェクトへ送られます。
+`sonar-project.properties` は、解析結果を受け取る SonarQube Cloud のプロジェクトを指します。最初のスキャンの前に、`sonar.projectKey` と `sonar.organization` が自分のプロジェクトを指していることを確かめてください。違っていると、解析結果がほかの人のプロジェクトへ送られます。
 
 ### 撤去する場合
 

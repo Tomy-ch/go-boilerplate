@@ -1,5 +1,5 @@
-//go:generate oapi-codegen --include-tags=v1/products/count --package=gen --generate=types -o ./gen/type.gen.go /app/openapi/openapi.gen.yaml
-//go:generate oapi-codegen --include-tags=v1/products/count --package=gen --generate=echo5-server,strict-server -o ./gen/server.gen.go /app/openapi/openapi.gen.yaml
+//go:generate oapi-codegen --include-tags=v1/products/count --package=gen --generate=types -o ./gen/type.gen.go ../../../../../../openapi/openapi.gen.yaml
+//go:generate oapi-codegen --include-tags=v1/products/count --package=gen --generate=echo5-server,strict-server -o ./gen/server.gen.go ../../../../../../openapi/openapi.gen.yaml
 
 // Package productcount は、/v1/products/count エンドポイントに関連するハンドラを提供します。
 package productcount
@@ -45,17 +45,16 @@ func (s *server) GetProductsCount(
 	}
 
 	view, err := s.uc.CountProducts(ctx, ctxhelper.OptionalAuthn(ctx), productuc.CountProductsParams{
-		SearchFilter: productuc.SearchFilter{
-			CategoryID:    conv.UUIDPtr(request.Params.CategoryId),
-			StatusID:      conv.UUIDPtr(request.Params.StatusId),
-			CategoryCodes: categoryCodes,
-			StatusCodes:   statusCodes,
-			Keyword:       request.Params.Keyword,
-			MinPrice:      request.Params.MinPrice,
-			MaxPrice:      request.Params.MaxPrice,
-			MinQuantity:   request.Params.MinQuantity,
-			MaxQuantity:   request.Params.MaxQuantity,
-		},
+		CategoryID:         conv.UUIDPtr(request.Params.CategoryId),
+		StatusID:           conv.UUIDPtr(request.Params.StatusId),
+		CategoryCodes:      categoryCodes,
+		StatusCodes:        statusCodes,
+		Keyword:            request.Params.Keyword,
+		MinPrice:           request.Params.MinPrice,
+		MaxPrice:           request.Params.MaxPrice,
+		MinQuantity:        request.Params.MinQuantity,
+		MaxQuantity:        request.Params.MaxQuantity,
+		Discontinued:       request.Params.Discontinued,
 		IncludeUnpublished: ptr.Deref(request.Params.IncludeUnpublished, false),
 	})
 	if err != nil {

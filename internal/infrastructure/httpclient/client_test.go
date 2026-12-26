@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -735,6 +736,161 @@ func Test_client_Do_Breaker(t *testing.T) {
 			_, err3 := client.Do(context.Background(), req)
 			require.ErrorIs(t, err3, apperror.ErrUnavailable)
 			assert.Equal(t, hitsBeforeFastFail, hits.Load())
+		})
+	})
+}
+
+func Test_client_Do_BreakerAfterHealthyPeriod(t *testing.T) {
+	t.Parallel()
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("成功が続いた後でも既定の設定では連続失敗10件でopenし以降はサーバへ到達しない", func(t *testing.T) {
+			t.Parallel()
+
+			var hits, failing atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				hits.Add(1)
+				if failing.Load() == 1 {
+					w.WriteHeader(http.StatusServiceUnavailable)
+				}
+			}))
+			t.Cleanup(srv.Close)
+
+			profile := httpclient.DefaultProfile()
+			profile.MaxAttempts = 1
+			profile.Breaker.OpenDuration = time.Hour // テスト中は half-open へ遷移させない
+			client := newClient(t, httpclient.NewRegistry(map[httpclient.Downstream]httpclient.Profile{"brk": profile}))
+			req := httpclient.NewRequest(httpclient.MethodGet(), "brk", srv.URL)
+
+			const successes, failuresToOpen = 100, 10
+			for range successes {
+				_, err := client.Do(context.Background(), req)
+				require.NoError(t, err)
+			}
+			failing.Store(1)
+			for range failuresToOpen + 5 {
+				_, err := client.Do(context.Background(), req)
+				require.ErrorIs(t, err, apperror.ErrUnavailable)
+			}
+
+			assert.Equal(t, int32(successes+failuresToOpen), hits.Load())
+		})
+	})
+}
+
+func Test_client_Do_IdempotencyKeyOptions(t *testing.T) {
+	t.Parallel()
+
+	do := func(t *testing.T, opts ...httpclient.RequestOption) ([][]string, error) {
+		t.Helper()
+		var mu sync.Mutex
+		var received [][]string
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			mu.Lock()
+			received = append(received, r.Header.Values("Idempotency-Key"))
+			mu.Unlock()
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}))
+		t.Cleanup(srv.Close)
+		profile := httpclient.DefaultProfile()
+		profile.MaxAttempts = 3
+		profile.RetryBudgetRatio = 100 // budget で retry が絞られないよう確保
+		client := newClient(t, httpclient.NewRegistry(map[httpclient.Downstream]httpclient.Profile{"idem": profile}))
+
+		_, err := client.Do(context.Background(), httpclient.NewRequest(httpclient.MethodPost(), "idem", srv.URL, opts...))
+
+		mu.Lock()
+		defer mu.Unlock()
+		return received, err
+	}
+	key, retry := httpclient.WithIdempotencyKey, httpclient.WithRetry
+	header := func(name string, values ...string) httpclient.RequestOption {
+		return httpclient.WithHeader(httpclient.Header{name: values})
+	}
+
+	assertSent := func(t *testing.T, wantKey string, wantAttempts int, opts ...httpclient.RequestOption) {
+		t.Helper()
+		received, err := do(t, opts...)
+		require.ErrorIs(t, err, apperror.ErrUnavailable)
+		require.Len(t, received, wantAttempts)
+		for _, got := range received {
+			assert.Equal(t, []string{wantKey}, got)
+		}
+	}
+	assertRejected := func(t *testing.T, opts ...httpclient.RequestOption) {
+		t.Helper()
+		received, err := do(t, opts...)
+		require.ErrorIs(t, err, apperror.ErrInvalidArgument)
+		assert.Empty(t, received)
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("キーだけなら再試行しない", func(t *testing.T) {
+			t.Parallel()
+			assertSent(t, "k1", 1, key("k1"))
+		})
+
+		t.Run("WithRetryは同じキーで再試行する", func(t *testing.T) {
+			t.Parallel()
+			assertSent(t, "k1", 3, retry("k1"))
+		})
+
+		t.Run("WithRetryの後のキーが有効で再試行の許可は残る", func(t *testing.T) {
+			t.Parallel()
+			assertSent(t, "k2", 3, retry("k1"), key("k2"))
+		})
+
+		t.Run("キーの後のWithRetryのキーが有効で再試行する", func(t *testing.T) {
+			t.Parallel()
+			assertSent(t, "k1", 3, key("k2"), retry("k1"))
+		})
+
+		t.Run("WithRetryを重ねると後のキーが有効", func(t *testing.T) {
+			t.Parallel()
+			assertSent(t, "k2", 3, retry("k1"), retry("k2"))
+		})
+
+		t.Run("Headerの同名のキーよりWithRetryのキーが優先する", func(t *testing.T) {
+			t.Parallel()
+			assertSent(t, "k1", 3, retry("k1"), header("Idempotency-Key", "h"))
+		})
+
+		t.Run("Headerの複数の同名のキーは1つにまとまる", func(t *testing.T) {
+			t.Parallel()
+			assertSent(t, "k1", 3, header("Idempotency-Key", "h1", "h2"), retry("k1"))
+		})
+
+		t.Run("Headerの小文字の同名のキーよりオプションのキーが優先する", func(t *testing.T) {
+			t.Parallel()
+			assertSent(t, "k1", 1, header("idempotency-key", "h"), key("k1"))
+		})
+
+		t.Run("Headerだけのキーはそのまま送り再試行しない", func(t *testing.T) {
+			t.Parallel()
+			assertSent(t, "h", 1, header("Idempotency-Key", "h"))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("WithRetryの後の空のキーは送信せずErrInvalidArgumentを返す", func(t *testing.T) {
+			t.Parallel()
+			assertRejected(t, retry("k1"), key(""))
+		})
+
+		t.Run("キーの後の空のWithRetryは送信せずErrInvalidArgumentを返す", func(t *testing.T) {
+			t.Parallel()
+			assertRejected(t, key("k1"), retry(""))
+		})
+
+		t.Run("空白だけのキーは送信せずErrInvalidArgumentを返す", func(t *testing.T) {
+			t.Parallel()
+			assertRejected(t, key("   "))
 		})
 	})
 }

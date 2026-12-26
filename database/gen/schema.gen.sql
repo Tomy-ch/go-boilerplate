@@ -23,6 +23,149 @@ COMMENT ON EXTENSION pg_trgm IS 'text similarity measurement and index searching
 SET default_tablespace = '';
 SET default_table_access_method = heap;
 --
+-- Name: campaign_claims; Type: TABLE; Schema: public; Owner: -
+--
+CREATE TABLE public.campaign_claims (
+    id uuid NOT NULL,
+    campaign_id uuid NOT NULL,
+    user_id uuid NOT NULL,
+    coupon_id uuid NOT NULL,
+    claimed_at timestamp with time zone NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL
+);
+--
+-- Name: TABLE campaign_claims; Type: COMMENT; Schema: public; Owner: -
+--
+COMMENT ON TABLE public.campaign_claims IS 'キャンペーンの受け取り記録';
+--
+-- Name: COLUMN campaign_claims.id; Type: COMMENT; Schema: public; Owner: -
+--
+COMMENT ON COLUMN public.campaign_claims.id IS 'ID';
+--
+-- Name: COLUMN campaign_claims.campaign_id; Type: COMMENT; Schema: public; Owner: -
+--
+COMMENT ON COLUMN public.campaign_claims.campaign_id IS '受け取り元のキャンペーンID';
+--
+-- Name: COLUMN campaign_claims.user_id; Type: COMMENT; Schema: public; Owner: -
+--
+COMMENT ON COLUMN public.campaign_claims.user_id IS '受け取った利用者のユーザーID';
+--
+-- Name: COLUMN campaign_claims.coupon_id; Type: COMMENT; Schema: public; Owner: -
+--
+COMMENT ON COLUMN public.campaign_claims.coupon_id IS '受け取りで発行されたクーポンのID';
+--
+-- Name: COLUMN campaign_claims.claimed_at; Type: COMMENT; Schema: public; Owner: -
+--
+COMMENT ON COLUMN public.campaign_claims.claimed_at IS '受け取り日時';
+--
+-- Name: COLUMN campaign_claims.created_at; Type: COMMENT; Schema: public; Owner: -
+--
+COMMENT ON COLUMN public.campaign_claims.created_at IS '作成日時';
+--
+-- Name: COLUMN campaign_claims.updated_at; Type: COMMENT; Schema: public; Owner: -
+--
+COMMENT ON COLUMN public.campaign_claims.updated_at IS '更新日時';
+--
+-- Name: campaigns; Type: TABLE; Schema: public; Owner: -
+--
+CREATE TABLE public.campaigns (
+    id uuid NOT NULL,
+    code text NOT NULL,
+    discount_kind text NOT NULL,
+    discount_value numeric NOT NULL,
+    discount_max_amount bigint,
+    scope_kind text NOT NULL,
+    scope_target_id uuid,
+    coupon_min_purchase_amount bigint,
+    coupon_usable_from timestamp with time zone,
+    coupon_expires_at timestamp with time zone NOT NULL,
+    starts_at timestamp with time zone NOT NULL,
+    ends_at timestamp with time zone NOT NULL,
+    total_limit integer NOT NULL,
+    per_user_limit integer NOT NULL,
+    issued_count integer DEFAULT 0 NOT NULL,
+    suspended_at timestamp with time zone,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL
+);
+--
+-- Name: TABLE campaigns; Type: COMMENT; Schema: public; Owner: -
+--
+COMMENT ON TABLE public.campaigns IS 'キャンペーン';
+--
+-- Name: COLUMN campaigns.id; Type: COMMENT; Schema: public; Owner: -
+--
+COMMENT ON COLUMN public.campaigns.id IS 'ID';
+--
+-- Name: COLUMN campaigns.code; Type: COMMENT; Schema: public; Owner: -
+--
+COMMENT ON COLUMN public.campaigns.code IS 'キャンペーンコード（正規化済み。大文字・前後空白なし）';
+--
+-- Name: COLUMN campaigns.discount_kind; Type: COMMENT; Schema: public; Owner: -
+--
+COMMENT ON COLUMN public.campaigns.discount_kind IS '配るクーポンの値引き種別の名前。閉じた集合を所有するのはクーポン側で、キャンペーンは名前を保つ';
+--
+-- Name: COLUMN campaigns.discount_value; Type: COMMENT; Schema: public; Owner: -
+--
+COMMENT ON COLUMN public.campaigns.discount_value IS '配るクーポンの値引きの値（定額なら金額、定率なら率）';
+--
+-- Name: COLUMN campaigns.discount_max_amount; Type: COMMENT; Schema: public; Owner: -
+--
+COMMENT ON COLUMN public.campaigns.discount_max_amount IS '配るクーポンの値引き上限（上限なしまたは定額のときNULL）';
+--
+-- Name: COLUMN campaigns.scope_kind; Type: COMMENT; Schema: public; Owner: -
+--
+COMMENT ON COLUMN public.campaigns.scope_kind IS '配るクーポンの適用範囲種別の名前。閉じた集合を所有するのはクーポン側で、キャンペーンは名前を保つ';
+--
+-- Name: COLUMN campaigns.scope_target_id; Type: COMMENT; Schema: public; Owner: -
+--
+COMMENT ON COLUMN public.campaigns.scope_target_id IS '配るクーポンの適用範囲の対象ID（全体のときNULL）';
+--
+-- Name: COLUMN campaigns.coupon_min_purchase_amount; Type: COMMENT; Schema: public; Owner: -
+--
+COMMENT ON COLUMN public.campaigns.coupon_min_purchase_amount IS '配るクーポンの最低購入金額（条件なしのときNULL）';
+--
+-- Name: COLUMN campaigns.coupon_usable_from; Type: COMMENT; Schema: public; Owner: -
+--
+COMMENT ON COLUMN public.campaigns.coupon_usable_from IS '配るクーポンの利用開始日時（発行時点から使えるときNULL）';
+--
+-- Name: COLUMN campaigns.coupon_expires_at; Type: COMMENT; Schema: public; Owner: -
+--
+COMMENT ON COLUMN public.campaigns.coupon_expires_at IS '配るクーポンの有効期限';
+--
+-- Name: COLUMN campaigns.starts_at; Type: COMMENT; Schema: public; Owner: -
+--
+COMMENT ON COLUMN public.campaigns.starts_at IS '配布期間の開始日時';
+--
+-- Name: COLUMN campaigns.ends_at; Type: COMMENT; Schema: public; Owner: -
+--
+COMMENT ON COLUMN public.campaigns.ends_at IS '配布期間の終了日時';
+--
+-- Name: COLUMN campaigns.total_limit; Type: COMMENT; Schema: public; Owner: -
+--
+COMMENT ON COLUMN public.campaigns.total_limit IS '総枚数上限';
+--
+-- Name: COLUMN campaigns.per_user_limit; Type: COMMENT; Schema: public; Owner: -
+--
+COMMENT ON COLUMN public.campaigns.per_user_limit IS '1人あたり上限';
+--
+-- Name: COLUMN campaigns.issued_count; Type: COMMENT; Schema: public; Owner: -
+--
+COMMENT ON COLUMN public.campaigns.issued_count IS '発行済み枚数。返却では減らない';
+--
+-- Name: COLUMN campaigns.suspended_at; Type: COMMENT; Schema: public; Owner: -
+--
+COMMENT ON COLUMN public.campaigns.suspended_at IS '停止日時（停止していないときNULL）';
+--
+-- Name: COLUMN campaigns.created_at; Type: COMMENT; Schema: public; Owner: -
+--
+COMMENT ON COLUMN public.campaigns.created_at IS '作成日時';
+--
+-- Name: COLUMN campaigns.updated_at; Type: COMMENT; Schema: public; Owner: -
+--
+COMMENT ON COLUMN public.campaigns.updated_at IS '更新日時';
+--
 -- Name: cart_items; Type: TABLE; Schema: public; Owner: -
 --
 CREATE TABLE public.cart_items (
@@ -113,6 +256,85 @@ COMMENT ON COLUMN public.carts.created_at IS '作成日時';
 --
 COMMENT ON COLUMN public.carts.updated_at IS '更新日時';
 --
+-- Name: coupons; Type: TABLE; Schema: public; Owner: -
+--
+CREATE TABLE public.coupons (
+    id uuid NOT NULL,
+    user_id uuid NOT NULL,
+    discount_kind smallint NOT NULL,
+    discount_value numeric NOT NULL,
+    scope_kind smallint NOT NULL,
+    scope_target_id uuid,
+    expires_at timestamp with time zone NOT NULL,
+    used_at timestamp with time zone,
+    issued_at timestamp with time zone NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    min_purchase_amount bigint,
+    discount_max_amount bigint,
+    usable_from timestamp with time zone
+);
+--
+-- Name: TABLE coupons; Type: COMMENT; Schema: public; Owner: -
+--
+COMMENT ON TABLE public.coupons IS 'クーポン';
+--
+-- Name: COLUMN coupons.id; Type: COMMENT; Schema: public; Owner: -
+--
+COMMENT ON COLUMN public.coupons.id IS 'ID';
+--
+-- Name: COLUMN coupons.user_id; Type: COMMENT; Schema: public; Owner: -
+--
+COMMENT ON COLUMN public.coupons.user_id IS '受給者のユーザーID';
+--
+-- Name: COLUMN coupons.discount_kind; Type: COMMENT; Schema: public; Owner: -
+--
+COMMENT ON COLUMN public.coupons.discount_kind IS '値引き種別コード';
+--
+-- Name: COLUMN coupons.discount_value; Type: COMMENT; Schema: public; Owner: -
+--
+COMMENT ON COLUMN public.coupons.discount_value IS '値引きの値（定額なら金額、定率なら率）';
+--
+-- Name: COLUMN coupons.scope_kind; Type: COMMENT; Schema: public; Owner: -
+--
+COMMENT ON COLUMN public.coupons.scope_kind IS '適用範囲種別コード';
+--
+-- Name: COLUMN coupons.scope_target_id; Type: COMMENT; Schema: public; Owner: -
+--
+COMMENT ON COLUMN public.coupons.scope_target_id IS '適用範囲の対象ID（カテゴリIDまたは商品ID。全体のときNULL）';
+--
+-- Name: COLUMN coupons.expires_at; Type: COMMENT; Schema: public; Owner: -
+--
+COMMENT ON COLUMN public.coupons.expires_at IS '有効期限';
+--
+-- Name: COLUMN coupons.used_at; Type: COMMENT; Schema: public; Owner: -
+--
+COMMENT ON COLUMN public.coupons.used_at IS '使用日時';
+--
+-- Name: COLUMN coupons.issued_at; Type: COMMENT; Schema: public; Owner: -
+--
+COMMENT ON COLUMN public.coupons.issued_at IS '発行日時';
+--
+-- Name: COLUMN coupons.created_at; Type: COMMENT; Schema: public; Owner: -
+--
+COMMENT ON COLUMN public.coupons.created_at IS '作成日時';
+--
+-- Name: COLUMN coupons.updated_at; Type: COMMENT; Schema: public; Owner: -
+--
+COMMENT ON COLUMN public.coupons.updated_at IS '更新日時';
+--
+-- Name: COLUMN coupons.min_purchase_amount; Type: COMMENT; Schema: public; Owner: -
+--
+COMMENT ON COLUMN public.coupons.min_purchase_amount IS '使うために必要な購入額の下限（条件なしのときNULL）';
+--
+-- Name: COLUMN coupons.discount_max_amount; Type: COMMENT; Schema: public; Owner: -
+--
+COMMENT ON COLUMN public.coupons.discount_max_amount IS '定率の値引きが1回に引ける額の上限（上限なしまたは定額のときNULL）';
+--
+-- Name: COLUMN coupons.usable_from; Type: COMMENT; Schema: public; Owner: -
+--
+COMMENT ON COLUMN public.coupons.usable_from IS '使えるようになる日時（発行時点から使えるときNULL）';
+--
 -- Name: idempotency_keys; Type: TABLE; Schema: public; Owner: -
 --
 CREATE TABLE public.idempotency_keys (
@@ -183,6 +405,81 @@ COMMENT ON COLUMN public.idempotency_keys.completed_at IS '完了日時';
 --
 COMMENT ON COLUMN public.idempotency_keys.expires_at IS '有効期限（TTL）';
 --
+-- Name: inquiries; Type: TABLE; Schema: public; Owner: -
+--
+CREATE TABLE public.inquiries (
+    id uuid NOT NULL,
+    user_id uuid NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    updated_at timestamp with time zone DEFAULT now() NOT NULL
+);
+--
+-- Name: TABLE inquiries; Type: COMMENT; Schema: public; Owner: -
+--
+COMMENT ON TABLE public.inquiries IS '問い合わせ';
+--
+-- Name: COLUMN inquiries.id; Type: COMMENT; Schema: public; Owner: -
+--
+COMMENT ON COLUMN public.inquiries.id IS 'ID';
+--
+-- Name: COLUMN inquiries.user_id; Type: COMMENT; Schema: public; Owner: -
+--
+COMMENT ON COLUMN public.inquiries.user_id IS '問い合わせを開始した利用者のユーザーID';
+--
+-- Name: COLUMN inquiries.created_at; Type: COMMENT; Schema: public; Owner: -
+--
+COMMENT ON COLUMN public.inquiries.created_at IS '作成日時';
+--
+-- Name: COLUMN inquiries.updated_at; Type: COMMENT; Schema: public; Owner: -
+--
+COMMENT ON COLUMN public.inquiries.updated_at IS '最後にメッセージが追加された日時';
+--
+-- Name: inquiry_messages; Type: TABLE; Schema: public; Owner: -
+--
+CREATE TABLE public.inquiry_messages (
+    id uuid NOT NULL,
+    inquiry_id uuid NOT NULL,
+    author_kind text NOT NULL,
+    author_subject_id uuid NOT NULL,
+    body text NOT NULL,
+    stream_sequence bigint NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT inquiry_messages_author_kind_check CHECK ((author_kind = ANY (ARRAY['user'::text, 'operator'::text]))),
+    CONSTRAINT inquiry_messages_stream_sequence_positive CHECK ((stream_sequence >= 1))
+);
+--
+-- Name: TABLE inquiry_messages; Type: COMMENT; Schema: public; Owner: -
+--
+COMMENT ON TABLE public.inquiry_messages IS '問い合わせメッセージ';
+--
+-- Name: COLUMN inquiry_messages.id; Type: COMMENT; Schema: public; Owner: -
+--
+COMMENT ON COLUMN public.inquiry_messages.id IS 'ID';
+--
+-- Name: COLUMN inquiry_messages.inquiry_id; Type: COMMENT; Schema: public; Owner: -
+--
+COMMENT ON COLUMN public.inquiry_messages.inquiry_id IS '所属する問い合わせのID';
+--
+-- Name: COLUMN inquiry_messages.author_kind; Type: COMMENT; Schema: public; Owner: -
+--
+COMMENT ON COLUMN public.inquiry_messages.author_kind IS '送り手の種別（user / operator）';
+--
+-- Name: COLUMN inquiry_messages.author_subject_id; Type: COMMENT; Schema: public; Owner: -
+--
+COMMENT ON COLUMN public.inquiry_messages.author_subject_id IS '送り手のユーザーID';
+--
+-- Name: COLUMN inquiry_messages.body; Type: COMMENT; Schema: public; Owner: -
+--
+COMMENT ON COLUMN public.inquiry_messages.body IS '本文';
+--
+-- Name: COLUMN inquiry_messages.stream_sequence; Type: COMMENT; Schema: public; Owner: -
+--
+COMMENT ON COLUMN public.inquiry_messages.stream_sequence IS '問い合わせ内の位置（1 起算）';
+--
+-- Name: COLUMN inquiry_messages.created_at; Type: COMMENT; Schema: public; Owner: -
+--
+COMMENT ON COLUMN public.inquiry_messages.created_at IS '作成日時';
+--
 -- Name: outbox; Type: TABLE; Schema: public; Owner: -
 --
 CREATE TABLE public.outbox (
@@ -198,6 +495,12 @@ CREATE TABLE public.outbox (
     last_error text,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
     published_at timestamp with time zone,
+    delivery_channel text NOT NULL,
+    ordering_key text,
+    ordering_sequence bigint,
+    next_attempt_at timestamp with time zone DEFAULT now() NOT NULL,
+    CONSTRAINT outbox_delivery_channel_check CHECK ((delivery_channel = ANY (ARRAY['http'::text, 'realtime'::text]))),
+    CONSTRAINT outbox_ordering_pair_check CHECK (((ordering_key IS NULL) = (ordering_sequence IS NULL))),
     CONSTRAINT outbox_status_check CHECK ((status = ANY (ARRAY['pending'::text, 'published'::text, 'dead'::text])))
 );
 --
@@ -252,6 +555,22 @@ COMMENT ON COLUMN public.outbox.created_at IS '作成日時';
 -- Name: COLUMN outbox.published_at; Type: COMMENT; Schema: public; Owner: -
 --
 COMMENT ON COLUMN public.outbox.published_at IS 'publish 完了日時（published 遷移時刻）';
+--
+-- Name: COLUMN outbox.delivery_channel; Type: COMMENT; Schema: public; Owner: -
+--
+COMMENT ON COLUMN public.outbox.delivery_channel IS '配送チャネル（http / realtime）。relay は 1 チャネルのみを claim する';
+--
+-- Name: COLUMN outbox.ordering_key; Type: COMMENT; Schema: public; Owner: -
+--
+COMMENT ON COLUMN public.outbox.ordering_key IS '順序保証の単位（ストリーム）。順序を持たないチャネルは NULL';
+--
+-- Name: COLUMN outbox.ordering_sequence; Type: COMMENT; Schema: public; Owner: -
+--
+COMMENT ON COLUMN public.outbox.ordering_sequence IS 'ordering_key 内の位置。順序を持たないチャネルは NULL';
+--
+-- Name: COLUMN outbox.next_attempt_at; Type: COMMENT; Schema: public; Owner: -
+--
+COMMENT ON COLUMN public.outbox.next_attempt_at IS '次に claim してよい時刻（再試行のバックオフ）';
 --
 -- Name: outbox_id_seq; Type: SEQUENCE; Schema: public; Owner: -
 --
@@ -439,7 +758,8 @@ CREATE TABLE public.products (
     published_at timestamp with time zone,
     lock_version integer DEFAULT 1 NOT NULL,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    updated_at timestamp with time zone DEFAULT now() NOT NULL
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    discontinued_at timestamp with time zone
 );
 --
 -- Name: TABLE products; Type: COMMENT; Schema: public; Owner: -
@@ -493,6 +813,10 @@ COMMENT ON COLUMN public.products.created_at IS '作成日時';
 -- Name: COLUMN products.updated_at; Type: COMMENT; Schema: public; Owner: -
 --
 COMMENT ON COLUMN public.products.updated_at IS '更新日時';
+--
+-- Name: COLUMN products.discontinued_at; Type: COMMENT; Schema: public; Owner: -
+--
+COMMENT ON COLUMN public.products.discontinued_at IS '廃番日時';
 --
 -- Name: purchase_details; Type: TABLE; Schema: public; Owner: -
 --
@@ -594,7 +918,9 @@ CREATE TABLE public.purchases (
     shipped_at timestamp with time zone,
     delivered_at timestamp with time zone,
     created_at timestamp with time zone DEFAULT now() NOT NULL,
-    updated_at timestamp with time zone DEFAULT now() NOT NULL
+    updated_at timestamp with time zone DEFAULT now() NOT NULL,
+    coupon_id uuid,
+    discount_amount bigint DEFAULT 0 NOT NULL
 );
 --
 -- Name: TABLE purchases; Type: COMMENT; Schema: public; Owner: -
@@ -660,6 +986,34 @@ COMMENT ON COLUMN public.purchases.created_at IS '作成日時';
 -- Name: COLUMN purchases.updated_at; Type: COMMENT; Schema: public; Owner: -
 --
 COMMENT ON COLUMN public.purchases.updated_at IS '更新日時';
+--
+-- Name: COLUMN purchases.coupon_id; Type: COMMENT; Schema: public; Owner: -
+--
+COMMENT ON COLUMN public.purchases.coupon_id IS '適用したクーポンのID（未使用のときNULL）';
+--
+-- Name: COLUMN purchases.discount_amount; Type: COMMENT; Schema: public; Owner: -
+--
+COMMENT ON COLUMN public.purchases.discount_amount IS '値引き額';
+--
+-- Name: realtime_stream_sequences; Type: TABLE; Schema: public; Owner: -
+--
+CREATE TABLE public.realtime_stream_sequences (
+    stream_id text NOT NULL,
+    last_sequence bigint NOT NULL,
+    CONSTRAINT realtime_stream_sequences_last_sequence_check CHECK ((last_sequence > 0))
+);
+--
+-- Name: TABLE realtime_stream_sequences; Type: COMMENT; Schema: public; Owner: -
+--
+COMMENT ON TABLE public.realtime_stream_sequences IS 'ストリーム採番（1 ストリーム 1 行、gap なし単調増加）';
+--
+-- Name: COLUMN realtime_stream_sequences.stream_id; Type: COMMENT; Schema: public; Owner: -
+--
+COMMENT ON COLUMN public.realtime_stream_sequences.stream_id IS 'ストリーム識別子';
+--
+-- Name: COLUMN realtime_stream_sequences.last_sequence; Type: COMMENT; Schema: public; Owner: -
+--
+COMMENT ON COLUMN public.realtime_stream_sequences.last_sequence IS '採番済みの最後の位置（1 起算）';
 --
 -- Name: roles; Type: TABLE; Schema: public; Owner: -
 --
@@ -854,6 +1208,21 @@ COMMENT ON COLUMN public.users.updated_at IS '更新日時';
 --
 COMMENT ON COLUMN public.users.search_text IS '全文検索用テキスト';
 --
+-- Name: campaign_claims campaign_claims_id_primary; Type: CONSTRAINT; Schema: public; Owner: -
+--
+ALTER TABLE ONLY public.campaign_claims
+    ADD CONSTRAINT campaign_claims_id_primary PRIMARY KEY (id);
+--
+-- Name: campaigns campaigns_code_unique; Type: CONSTRAINT; Schema: public; Owner: -
+--
+ALTER TABLE ONLY public.campaigns
+    ADD CONSTRAINT campaigns_code_unique UNIQUE (code);
+--
+-- Name: campaigns campaigns_id_primary; Type: CONSTRAINT; Schema: public; Owner: -
+--
+ALTER TABLE ONLY public.campaigns
+    ADD CONSTRAINT campaigns_id_primary PRIMARY KEY (id);
+--
 -- Name: cart_items cart_items_cart_id_product_id_unique; Type: CONSTRAINT; Schema: public; Owner: -
 --
 ALTER TABLE ONLY public.cart_items
@@ -879,6 +1248,11 @@ ALTER TABLE ONLY public.carts
 ALTER TABLE ONLY public.carts
     ADD CONSTRAINT carts_user_id_unique UNIQUE (user_id);
 --
+-- Name: coupons coupons_id_primary; Type: CONSTRAINT; Schema: public; Owner: -
+--
+ALTER TABLE ONLY public.coupons
+    ADD CONSTRAINT coupons_id_primary PRIMARY KEY (id);
+--
 -- Name: idempotency_keys idempotency_keys_id_primary; Type: CONSTRAINT; Schema: public; Owner: -
 --
 ALTER TABLE ONLY public.idempotency_keys
@@ -888,6 +1262,26 @@ ALTER TABLE ONLY public.idempotency_keys
 --
 ALTER TABLE ONLY public.idempotency_keys
     ADD CONSTRAINT idempotency_keys_scope_key_unique UNIQUE (scope, idempotency_key);
+--
+-- Name: inquiries inquiries_id_primary; Type: CONSTRAINT; Schema: public; Owner: -
+--
+ALTER TABLE ONLY public.inquiries
+    ADD CONSTRAINT inquiries_id_primary PRIMARY KEY (id);
+--
+-- Name: inquiries inquiries_user_id_unique; Type: CONSTRAINT; Schema: public; Owner: -
+--
+ALTER TABLE ONLY public.inquiries
+    ADD CONSTRAINT inquiries_user_id_unique UNIQUE (user_id);
+--
+-- Name: inquiry_messages inquiry_messages_id_primary; Type: CONSTRAINT; Schema: public; Owner: -
+--
+ALTER TABLE ONLY public.inquiry_messages
+    ADD CONSTRAINT inquiry_messages_id_primary PRIMARY KEY (id);
+--
+-- Name: inquiry_messages inquiry_messages_inquiry_id_stream_sequence_unique; Type: CONSTRAINT; Schema: public; Owner: -
+--
+ALTER TABLE ONLY public.inquiry_messages
+    ADD CONSTRAINT inquiry_messages_inquiry_id_stream_sequence_unique UNIQUE (inquiry_id, stream_sequence);
 --
 -- Name: outbox outbox_id_primary; Type: CONSTRAINT; Schema: public; Owner: -
 --
@@ -1004,6 +1398,11 @@ ALTER TABLE ONLY public.purchases
 ALTER TABLE ONLY public.purchases
     ADD CONSTRAINT purchases_id_primary PRIMARY KEY (id);
 --
+-- Name: realtime_stream_sequences realtime_stream_sequences_stream_id_primary; Type: CONSTRAINT; Schema: public; Owner: -
+--
+ALTER TABLE ONLY public.realtime_stream_sequences
+    ADD CONSTRAINT realtime_stream_sequences_stream_id_primary PRIMARY KEY (stream_id);
+--
 -- Name: roles roles_code_unique; Type: CONSTRAINT; Schema: public; Owner: -
 --
 ALTER TABLE ONLY public.roles
@@ -1059,21 +1458,49 @@ ALTER TABLE ONLY public.users
 ALTER TABLE ONLY public.users
     ADD CONSTRAINT users_id_primary PRIMARY KEY (id);
 --
+-- Name: campaign_claims_campaign_id_user_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+CREATE INDEX campaign_claims_campaign_id_user_id_idx ON public.campaign_claims USING btree (campaign_id, user_id);
+--
+-- Name: campaign_claims_coupon_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+CREATE INDEX campaign_claims_coupon_id_idx ON public.campaign_claims USING btree (coupon_id);
+--
+-- Name: campaign_claims_user_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+CREATE INDEX campaign_claims_user_id_idx ON public.campaign_claims USING btree (user_id);
+--
 -- Name: carts_expires_at_index; Type: INDEX; Schema: public; Owner: -
 --
 CREATE INDEX carts_expires_at_index ON public.carts USING btree (expires_at);
+--
+-- Name: coupons_user_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+CREATE INDEX coupons_user_id_idx ON public.coupons USING btree (user_id);
 --
 -- Name: idempotency_keys_expires_at_idx; Type: INDEX; Schema: public; Owner: -
 --
 CREATE INDEX idempotency_keys_expires_at_idx ON public.idempotency_keys USING btree (expires_at);
 --
+-- Name: inquiries_updated_at_id_index; Type: INDEX; Schema: public; Owner: -
+--
+CREATE INDEX inquiries_updated_at_id_index ON public.inquiries USING btree (updated_at DESC, id DESC);
+--
 -- Name: outbox_dead_idx; Type: INDEX; Schema: public; Owner: -
 --
 CREATE INDEX outbox_dead_idx ON public.outbox USING btree (id) WHERE (status = 'dead'::text);
 --
--- Name: outbox_pending_idx; Type: INDEX; Schema: public; Owner: -
+-- Name: outbox_ordering_head_idx; Type: INDEX; Schema: public; Owner: -
 --
-CREATE INDEX outbox_pending_idx ON public.outbox USING btree (id) WHERE (status = 'pending'::text);
+CREATE INDEX outbox_ordering_head_idx ON public.outbox USING btree (ordering_key, ordering_sequence) WHERE ((ordering_key IS NOT NULL) AND (status <> 'published'::text));
+--
+-- Name: outbox_ordering_unique_idx; Type: INDEX; Schema: public; Owner: -
+--
+CREATE UNIQUE INDEX outbox_ordering_unique_idx ON public.outbox USING btree (ordering_key, ordering_sequence) WHERE (ordering_key IS NOT NULL);
+--
+-- Name: outbox_pending_claim_idx; Type: INDEX; Schema: public; Owner: -
+--
+CREATE INDEX outbox_pending_claim_idx ON public.outbox USING btree (delivery_channel, id) WHERE (status = 'pending'::text);
 --
 -- Name: outbox_published_gc_idx; Type: INDEX; Schema: public; Owner: -
 --
@@ -1095,6 +1522,10 @@ CREATE INDEX products_created_at_id_idx ON public.products USING btree (created_
 --
 CREATE INDEX products_description_trgm_idx ON public.products USING gin (description public.gin_trgm_ops);
 --
+-- Name: products_discontinued_at_idx; Type: INDEX; Schema: public; Owner: -
+--
+CREATE INDEX products_discontinued_at_idx ON public.products USING btree (discontinued_at) WHERE (discontinued_at IS NOT NULL);
+--
 -- Name: products_low_stock_quantity_id_idx; Type: INDEX; Schema: public; Owner: -
 --
 CREATE INDEX products_low_stock_quantity_id_idx ON public.products USING btree (quantity, id) WHERE (stock_warning_threshold IS NOT NULL);
@@ -1115,6 +1546,10 @@ CREATE INDEX products_status_id_idx ON public.products USING btree (status_id);
 --
 CREATE INDEX purchase_details_purchase_id_idx ON public.purchase_details USING btree (purchase_id);
 --
+-- Name: purchases_coupon_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+CREATE INDEX purchases_coupon_id_idx ON public.purchases USING btree (coupon_id) WHERE (coupon_id IS NOT NULL);
+--
 -- Name: purchases_user_id_ordered_at_id_idx; Type: INDEX; Schema: public; Owner: -
 --
 CREATE INDEX purchases_user_id_ordered_at_id_idx ON public.purchases USING btree (user_id, ordered_at DESC, id DESC);
@@ -1122,6 +1557,21 @@ CREATE INDEX purchases_user_id_ordered_at_id_idx ON public.purchases USING btree
 -- Name: users_search_text_trgm_idx; Type: INDEX; Schema: public; Owner: -
 --
 CREATE INDEX users_search_text_trgm_idx ON public.users USING gin (search_text public.gin_trgm_ops);
+--
+-- Name: campaign_claims campaign_claims_campaign_id_foreign; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+ALTER TABLE ONLY public.campaign_claims
+    ADD CONSTRAINT campaign_claims_campaign_id_foreign FOREIGN KEY (campaign_id) REFERENCES public.campaigns(id);
+--
+-- Name: campaign_claims campaign_claims_coupon_id_foreign; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+ALTER TABLE ONLY public.campaign_claims
+    ADD CONSTRAINT campaign_claims_coupon_id_foreign FOREIGN KEY (coupon_id) REFERENCES public.coupons(id);
+--
+-- Name: campaign_claims campaign_claims_user_id_foreign; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+ALTER TABLE ONLY public.campaign_claims
+    ADD CONSTRAINT campaign_claims_user_id_foreign FOREIGN KEY (user_id) REFERENCES public.users(id);
 --
 -- Name: cart_items cart_items_cart_id_foreign; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
@@ -1137,6 +1587,26 @@ ALTER TABLE ONLY public.cart_items
 --
 ALTER TABLE ONLY public.carts
     ADD CONSTRAINT carts_user_id_foreign FOREIGN KEY (user_id) REFERENCES public.users(id);
+--
+-- Name: coupons coupons_user_id_foreign; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+ALTER TABLE ONLY public.coupons
+    ADD CONSTRAINT coupons_user_id_foreign FOREIGN KEY (user_id) REFERENCES public.users(id);
+--
+-- Name: inquiries inquiries_user_id_foreign; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+ALTER TABLE ONLY public.inquiries
+    ADD CONSTRAINT inquiries_user_id_foreign FOREIGN KEY (user_id) REFERENCES public.users(id);
+--
+-- Name: inquiry_messages inquiry_messages_author_subject_id_foreign; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+ALTER TABLE ONLY public.inquiry_messages
+    ADD CONSTRAINT inquiry_messages_author_subject_id_foreign FOREIGN KEY (author_subject_id) REFERENCES public.users(id);
+--
+-- Name: inquiry_messages inquiry_messages_inquiry_id_foreign; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+ALTER TABLE ONLY public.inquiry_messages
+    ADD CONSTRAINT inquiry_messages_inquiry_id_foreign FOREIGN KEY (inquiry_id) REFERENCES public.inquiries(id) ON DELETE CASCADE;
 --
 -- Name: product_images product_images_product_id_foreign; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
@@ -1162,6 +1632,11 @@ ALTER TABLE ONLY public.purchase_details
 --
 ALTER TABLE ONLY public.purchase_details
     ADD CONSTRAINT purchase_details_purchase_id_foreign FOREIGN KEY (purchase_id) REFERENCES public.purchases(id);
+--
+-- Name: purchases purchases_coupon_id_foreign; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+ALTER TABLE ONLY public.purchases
+    ADD CONSTRAINT purchases_coupon_id_foreign FOREIGN KEY (coupon_id) REFERENCES public.coupons(id);
 --
 -- Name: purchases purchases_status_id_foreign; Type: FK CONSTRAINT; Schema: public; Owner: -
 --

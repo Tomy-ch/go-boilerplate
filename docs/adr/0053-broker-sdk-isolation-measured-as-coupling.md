@@ -60,8 +60,8 @@ seam (`worker.Consumer` / `worker.FailureHandler`) and the outbox publish seam
 > seam.
 
 E3 is mechanically verifiable, because it is a statement about which files name what rather than
-about what the linker produced. `checkNoDanglingReferences` in
-`scripts/setup/verify-sample-removal.ts` performs the `*.go` half of the check; core documents
+about what the linker produced. `findDanglingReferences` in
+`scripts/setup/verify-sample-removal/verify.go` performs the `*.go` half of the check; core documents
 describe structure (`internal/controller/worker/<name>/`) and never a concrete adapter.
 
 What carries the vendor is the **wiring**, not the adapter. The adapter package, the local broker

@@ -39,6 +39,9 @@ Check the following repository setting before troubleshooting:
 
 If this is not set correctly, the workflow may succeed while the site is not published as expected.
 
+Before publishing, check the Pages audience and the contents of the uploaded artifact. The
+workflow uploads `docs/`, so a file omitted from the index can still be accessible by its URL.
+
 ## Workflow
 
 The GitHub Pages deployment workflow is defined here:

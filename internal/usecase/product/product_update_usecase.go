@@ -45,7 +45,7 @@ type UpdateProductParams struct {
 // UpdateProduct は、読み込みから更新までを 1 つのトランザクションで行い、読み込み時点のバージョンを
 // 条件に更新することで並行編集による上書き（lost update）を防ぎます。
 // バージョン不一致の 409 は tx.Manager の透過リトライでは解消しないため、リトライ対象と混同されては
-// なりません（クライアントの再試行手順は docs/spec/product/usecase.md の UpdateProduct）。
+// なりません（クライアントの再試行手順は docs/spec/usecase/product.md の UpdateProduct）。
 func (u *usecase) UpdateProduct(
 	ctx context.Context, authn *auth.Authn, id uuid.UUID, params UpdateProductParams,
 ) (ProductView, error) {
@@ -96,7 +96,9 @@ func (u *usecase) UpdateProduct(
 			Status:                statusRef,
 			Category:              categoryRef,
 			PublishedAt:           params.PublishedAt.Resolve(entity.PublishedAt()),
-			Images:                ptr.Deref(images, entity.Images()),
+			// DiscontinuedAt は UpdateProductParams が持たないため、現在値を据え置きます。
+			DiscontinuedAt: entity.DiscontinuedAt(),
+			Images:         ptr.Deref(images, entity.Images()),
 		}); err != nil {
 			return err
 		}
@@ -172,7 +174,7 @@ func parseOptionalPrice(v *string) (*money.Price, error) {
 	}
 	price, err := money.NewPrice(parsed)
 	if err != nil {
-		return nil, err
+		return nil, apperror.WithDetails(err, product.FieldPrice)
 	}
 
 	return &price, nil

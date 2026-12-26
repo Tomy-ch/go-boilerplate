@@ -19,7 +19,7 @@ const (
 	statusCodeDelivered   = 9
 )
 
-// 既知のステータス（UUID はここに焼き込まない。docs/spec/purchase/domain.md Overview 参照）。
+// 既知のステータス（UUID はここに焼き込まない。docs/spec/domain/purchase.md Overview 参照）。
 var (
 	// StatusUnprocessed は、購入作成直後に設定される「未処理」です。
 	StatusUnprocessed = Status{code: statusCodeUnprocessed, name: "unprocessed"}
@@ -57,6 +57,23 @@ func allStatuses() []Status {
 		StatusCompleted, StatusCanceled,
 		StatusPaid, StatusShipped, StatusDelivered,
 	}
+}
+
+// TerminalStatusCodes は、終端状態のステータスが取る業務キーを返します。
+//
+// 「進行中」を SQL の絞り込みで表す経路が、終端の集合をドメインから受け取るために用います。
+// 判定そのものは [Status.IsTerminal] が持ち、ここはその集合を列挙するだけです。SQL 側に終端の
+// 一覧を書き写すと規則が 2 箇所になり、片方だけが動いたときに黙って食い違います。
+func TerminalStatusCodes() []int {
+	all := allStatuses()
+	codes := make([]int, 0, len(all))
+	for _, s := range all {
+		if s.IsTerminal() {
+			codes = append(codes, s.code)
+		}
+	}
+
+	return codes
 }
 
 // NewStatus は、永続化されている code からステータスを解決します。

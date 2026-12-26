@@ -1,4 +1,5 @@
 name: Bearer Scan
+run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', github.event.pull_request.number, github.base_ref, github.event.action) || github.workflow }}
 
 # Bearer follows data flow to the point where a value leaves the process — a log line, an
 # outbound request, a third-party client — and reports it against a classification of what
@@ -6,7 +7,7 @@ name: Bearer Scan
 # pattern or a taint path on its own terms, and neither of them knows that the string
 # reaching a logger happens to be an email address.
 #
-# Wired the way code-ql.yaml is: the job itself never fails (`--exit-code 0`), findings go to
+# Wired the way code-ql.yaml is: findings never fail the job (`--exit-code 0`), findings go to
 # code scanning, and there is no pull-request comment. What turns a pull request red is
 # GitHub's own check over the alerts the diff introduces, so a new finding blocks even though
 # this workflow reports green. A weekly "any finding" notification is left unwired because the
@@ -47,14 +48,15 @@ on:
       - '**/*.go'
       - 'go.mod'
       - 'go.sum'
-      - 'docs-viewer/**'
   pull_request:
     paths:
+      - '.github/actions/setup-mise/**'
+      - 'mise.toml'
+      - 'mise.tool.toml'
       - '.github/workflows/bearer.yaml'
       - '**/*.go'
       - 'go.mod'
       - 'go.sum'
-      - 'docs-viewer/**'
   schedule:
     # Rule updates change the verdict on code that stood still, which is what the weekly
     # run is for.
@@ -79,41 +81,48 @@ jobs:
 
     steps:
       - name: Harden the runner
-        uses: step-security/harden-runner@b09bb98e06d4d774595224525879c09bc6e98c40 # v2.20.1
+        uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
         with:
           egress-policy: block
-          allowed-endpoints: >
-            agent.api.stepsecurity.io:443
-            api.github.com:443
-            github.com:443
-            codeload.github.com:443
-            objects.githubusercontent.com:443
-            raw.githubusercontent.com:443
-            release-assets.githubusercontent.com:443
-            *.actions.githubusercontent.com:443
-            *.blob.core.windows.net:443
-            mise.jdx.dev:443
-            mise-versions.jdx.dev:443
-            mise.run:443
-            mise.en.dev:443
-            aquaproj.github.io:443
-            proxy.golang.org:443
-            sum.golang.org:443
-            index.golang.org:443
-            storage.googleapis.com:443
-            dl.google.com:443
-            go.dev:443
-            golang.org:443
-            downloads.sqlc.dev:443
-            nodejs.org:443
-            registry.npmjs.org:443
-            get.pnpm.io:443
-            astral.sh:443
-            pypi.org:443
-            files.pythonhosted.org:443
-            tuf-repo-cdn.sigstore.dev:443
-            rekor.sigstore.dev:443
-            fulcio.sigstore.dev:443
+          dns-policy: allowed-domains-only
+          collect-process-info: false
+          enable-sudo: false
+          allowed-ips: |
+            127.0.0.100
+          allowed-domains: |
+            api.github.com
+            github.com
+            codeload.github.com
+            objects.githubusercontent.com
+            raw.githubusercontent.com
+            release-assets.githubusercontent.com
+            *.actions.githubusercontent.com
+            *.blob.core.windows.net
+            mise.jdx.dev
+            mise-versions.jdx.dev
+            mise.run
+            mise.en.dev
+            aquaproj.github.io
+            proxy.golang.org
+            sum.golang.org
+            index.golang.org
+            storage.googleapis.com
+            dl.google.com
+            go.dev
+            golang.org
+            downloads.sqlc.dev
+            nodejs.org
+            registry.npmjs.org
+            get.pnpm.io
+            astral.sh
+            pypi.org
+            files.pythonhosted.org
+            tuf-repo-cdn.sigstore.dev
+            rekor.sigstore.dev
+            fulcio.sigstore.dev
+            api.npmjs.org
+            api.osv.dev
+            npm.jsr.io
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -126,7 +135,48 @@ jobs:
           tools: aqua:Bearer/bearer
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
-      # The version is pinned in mise.toml (SSOT) — never duplicated here.
+      # The version is pinned in mise.tool.toml (SSOT) — never duplicated here.
+
+      # Left to itself, Bearer downloads these without a token, and a refused request surfaces
+      # only as "0 rules found".
+      - name: Download the Bearer rules
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RULES_REPOSITORY: Bearer/bearer-rules
+        run: |
+          set -euo pipefail
+
+          tag=$(gh release view --repo "$RULES_REPOSITORY" --json tagName --jq '.tagName')
+          test -n "$tag"
+          echo "Bearer rules: ${tag}" | tee -a "$GITHUB_STEP_SUMMARY"
+          gh release download "$tag" --repo "$RULES_REPOSITORY" --pattern '*.tar.gz' \
+            --dir "${RUNNER_TEMP}/bearer-rule-archives"
+        shell: bash
+
+      - name: Unpack the Bearer rules
+        run: |
+          set -euo pipefail
+
+          for language in go java javascript php python ruby; do
+            archive="${RUNNER_TEMP}/bearer-rule-archives/${language}.tar.gz"
+            rules="${RUNNER_TEMP}/bearer-rules/${language}"
+
+            entries=$(tar -tvzf "$archive")
+            if grep -v '^[-d]' <<< "$entries"; then
+              echo "::error::${language}.tar.gz is empty or holds an entry that is neither a file nor a directory"
+              exit 1
+            fi
+
+            mkdir -p "$rules"
+            tar -xzf "$archive" -C "$rules"
+            count=$({ grep -rlE --include='*.yml' "^ *- ${language}\$" "$rules" || true; } | wc -l)
+            if [ "$count" -eq 0 ]; then
+              echo "::error::${language}.tar.gz holds no rule for ${language}"
+              exit 1
+            fi
+            echo "${language}: ${count} rules"
+          done
+        shell: bash
 
       # `.claude/**` joins the skipped paths for the same reason `/scripts/**` is already
       # there: it is developer tooling that never ships, and the rules that fire in it are
@@ -158,6 +208,8 @@ jobs:
             --output bearer.sarif \
             --exit-code 0 \
             --disable-version-check \
+            --disable-default-rules \
+            --external-rule-dir "${RUNNER_TEMP}/bearer-rules" \
             --hide-progress-bar \
             --no-color \
             --skip-rule 'go_gosec_filesystem_filereadtaint,javascript_react_dangerously_set_inner_html,javascript_lang_observable_timing' \
@@ -192,7 +244,7 @@ jobs:
 
       - name: Upload Bearer report
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: bearer
           path: |
@@ -202,7 +254,7 @@ jobs:
       - name: Upload Bearer SARIF to code scanning
         if: always()
         continue-on-error: true
-        uses: github/codeql-action/upload-sarif@5595ccaf912efad79be6eef63a5619ff05969be3 # v4.37.6
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: bearer.sarif
           category: bearer

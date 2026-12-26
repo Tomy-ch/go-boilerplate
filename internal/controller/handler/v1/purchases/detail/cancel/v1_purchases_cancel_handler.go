@@ -1,5 +1,5 @@
-//go:generate oapi-codegen --include-tags=v1/purchases/detail/cancel --package=gen --generate=types -o ./gen/type.gen.go /app/openapi/openapi.gen.yaml
-//go:generate oapi-codegen --include-tags=v1/purchases/detail/cancel --package=gen --generate=echo5-server,strict-server -o ./gen/server.gen.go /app/openapi/openapi.gen.yaml
+//go:generate oapi-codegen --include-tags=v1/purchases/detail/cancel --package=gen --generate=types -o ./gen/type.gen.go ../../../../../../../openapi/openapi.gen.yaml
+//go:generate oapi-codegen --include-tags=v1/purchases/detail/cancel --package=gen --generate=echo5-server,strict-server -o ./gen/server.gen.go ../../../../../../../openapi/openapi.gen.yaml
 
 // Package cancel は、PATCH /v1/purchases/{purchaseCode}/cancel エンドポイントに関連するハンドラを提供します。
 package cancel
@@ -33,7 +33,7 @@ func BindHandler(e *echo.Echo, tf observability.TracerFactory, uc purchaseuc.Use
 }
 
 // PatchPurchasesCancel は、本人の購入をキャンセルします。認証必須。404: 不存在 / 他人の購入。409: 不正遷移
-// （詳細は docs/spec/purchase/usecase.md § PATCH キャンセル を参照）。
+// （詳細は docs/spec/usecase/purchase.md § PATCH キャンセル を参照）。
 func (s *server) PatchPurchasesCancel(
 	ctx context.Context,
 	request gen.PatchPurchasesCancelRequestObject,

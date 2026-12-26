@@ -98,6 +98,8 @@ message id を metric label に入れません。
 アプリは `ReceiveCount` の監視のみを行います（worker invariant A7 参照）。redrive policy は
 アプリケーションコードではなくインフラ設定です。
 
+受信元キューに redrive policy がなければ、永久失敗のメッセージは繰り返し再配送され得ます。
+
 ## Config
 
 ここでの `Config` はアダプタ固有（`QueueURL` / `DLQURL` / `MaxMessages` / `WaitTimeSeconds` /

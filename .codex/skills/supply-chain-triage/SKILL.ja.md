@@ -93,7 +93,7 @@ baseline は、呼び出し元がこのまま**保持する**であろうもの 
 該当する場合は、次の壁を必ず再掲する。**どの窓についても、短くすることを決して提案しないこと。**
 
 - pnpm の `minimumReleaseAge`: このブロックは `--frozen-lockfile` の再現にも及ぶ。バージョン単位の `minimumReleaseAgeExclude` は存在するが、スコアはあくまで呼び出し元の実際の選択に情報を与えるだけである。
-- PyPI の `scripts/tool-cooldown`: リポジトリのゲートがビルドを失敗させる。唯一の逃げ道は `expires` / `issue` / `reason` を持つ日付付きの `.github/tool-cooldown-bypass.toml` エントリであり、判定は `reason` に書くものであって、エントリを作る許可ではない。
+- PyPI の `scripts/toolchain/tool-cooldown`: リポジトリのゲートがビルドを失敗させる。唯一の逃げ道は `expires` / `issue` / `reason` を持つ日付付きの `.github/tool-cooldown-bypass.toml` エントリであり、判定は `reason` に書くものであって、エントリを作る許可ではない。
 - `images-pin` の規則 3: 枯れた digest が存在しないため、LOW であっても判断者に残るのは待つか意図的な `days=0` の bootstrap かのどちらかである。
 
 ## 補足

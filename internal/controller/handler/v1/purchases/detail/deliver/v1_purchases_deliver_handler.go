@@ -1,5 +1,5 @@
-//go:generate oapi-codegen --include-tags=v1/purchases/detail/deliver --package=gen --generate=types -o ./gen/type.gen.go /app/openapi/openapi.gen.yaml
-//go:generate oapi-codegen --include-tags=v1/purchases/detail/deliver --package=gen --generate=echo5-server,strict-server -o ./gen/server.gen.go /app/openapi/openapi.gen.yaml
+//go:generate oapi-codegen --include-tags=v1/purchases/detail/deliver --package=gen --generate=types -o ./gen/type.gen.go ../../../../../../../openapi/openapi.gen.yaml
+//go:generate oapi-codegen --include-tags=v1/purchases/detail/deliver --package=gen --generate=echo5-server,strict-server -o ./gen/server.gen.go ../../../../../../../openapi/openapi.gen.yaml
 
 // Package deliver は、PATCH /v1/purchases/{purchaseCode}/deliver エンドポイントに関連するハンドラを提供します。
 package deliver
@@ -33,7 +33,7 @@ func BindHandler(e *echo.Echo, tf observability.TracerFactory, uc purchaseuc.Use
 }
 
 // PatchPurchasesDeliver は、購入を配達済みへ遷移させます。認証必須・admin 限定（非 admin は 403）。404: 不存在。409: 不正遷移
-// （詳細は docs/spec/purchase/usecase.md § PATCH 配達完了 を参照）。
+// （詳細は docs/spec/usecase/purchase.md § PATCH 配達完了 を参照）。
 func (s *server) PatchPurchasesDeliver(
 	ctx context.Context,
 	request gen.PatchPurchasesDeliverRequestObject,

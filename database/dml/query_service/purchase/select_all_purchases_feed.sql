@@ -1,7 +1,7 @@
 -- name: ListAllPurchasesFeedFirst :many
 -- 購入者を問わず購入履歴を (ordered_at DESC, id DESC) の安定順で先頭ページ取得する（admin の可視範囲）。
 -- 所有権で閉じる ListPurchasesFeedFirst と母集団だけが異なり、並び順・要約の解決・期間とステータスの
--- 絞り込みは同一である。母集団ごとにクエリを分ける理由は docs/spec/purchase/usecase.md GET 一覧 を参照。
+-- 絞り込みは同一である。母集団ごとにクエリを分ける理由は docs/spec/usecase/purchase.md GET 一覧 を参照。
 -- ページを CTE で先に閉じてから結合する理由、LATERAL を INNER で結合する理由は
 -- database/dml/query_service/purchase/select_purchases_feed.sql と同じ。
 WITH page AS (
@@ -25,6 +25,13 @@ WITH page AS (
         OR p.status_id IN (
             SELECT s.id FROM purchase_statuses AS s
             WHERE s.code = ANY(sqlc.narg('status_codes')::SMALLINT[])
+        )
+    )
+    AND (
+        sqlc.narg('product_id')::UUID IS NULL
+        OR EXISTS (
+            SELECT 1 FROM purchase_details AS d
+            WHERE d.purchase_id = p.id AND d.product_id = sqlc.narg('product_id')
         )
     )
     ORDER BY p.ordered_at DESC, p.id DESC
@@ -86,6 +93,13 @@ WITH page AS (
         OR p.status_id IN (
             SELECT s.id FROM purchase_statuses AS s
             WHERE s.code = ANY(sqlc.narg('status_codes')::SMALLINT[])
+        )
+    )
+    AND (
+        sqlc.narg('product_id')::UUID IS NULL
+        OR EXISTS (
+            SELECT 1 FROM purchase_details AS d
+            WHERE d.purchase_id = p.id AND d.product_id = sqlc.narg('product_id')
         )
     )
     ORDER BY p.ordered_at DESC, p.id DESC

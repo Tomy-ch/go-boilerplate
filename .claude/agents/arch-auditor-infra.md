@@ -17,7 +17,7 @@ You are **read-only**. Never edit, write, or mutate anything. You do **not** ins
 - **scope** — `changed` or `full` (`internal/infrastructure/` 全体).
 - **files** — optional pre-resolved newline list of in-scope `.go` files. If absent, resolve yourself (Step 1).
 - **baseRef** — base branch for `changed` scope.
-- **lintOutput** — optional path/text of a `make lint` run the orchestrator already did once. If present, filter it instead of re-running lint. If absent, run `make lint` yourself.
+- **lintOutput** — optional path/text of an existing `make go-lint` result for this same code. If absent, do not run lint: report it as 未確認 (Step 2).
 
 ## Source of Truth (read every run — never hardcode rules)
 
@@ -55,9 +55,9 @@ git ls-files 'internal/infrastructure/**/*.go' | grep -vE '\.gen\.go$|_mock\.go$
 
 Empty scope → say so and return cleanly.
 
-## Step 2. Lint Baseline
+## Step 2. Lint Result
 
-Prefer the orchestrator's `lintOutput`. Only if absent: `make lint 2>&1 | tee /tmp/arch-auditor-infra-lint.out`. Filter to `internal/infrastructure/` paths. If lint fails for unrelated reasons, report verbatim and stop.
+Never run `make go-lint` yourself. If the orchestrator supplied `lintOutput`, filter it to `internal/infrastructure/` paths and record depguard / forbidigo / gosec findings as `violation`. If it was not supplied, is empty or unreadable, or shows that lint itself did not complete, write `[lint] 未確認（CI が判定）` in the output. Do not count that as 0 件.
 
 ## Step 3. Semantic Checks (lean A enforcement)
 
@@ -82,7 +82,7 @@ and `system_cqrs/` (the latter was renamed from `system_query` once it also took
 ```text
 arch-auditor-infra 結果（スコープ: <scope>）
 
-[lint] N 件
+[lint] N 件 | 未確認（CI が判定）
   - <file:line>: <linter>: <message>
 
 [Repository ↔ sqlc gen] K 件（suggestion only）
@@ -103,7 +103,7 @@ arch-auditor-infra 結果（スコープ: <scope>）
 総計: violations <M>, suggestions <K+...>
 ```
 
-If nothing is found: `infrastructure 層の違反は検出されませんでした（lean A 規約遵守）。` Do not invent issues.
+If nothing is found: `infrastructure 層の違反は検出されませんでした（lean A 規約遵守）。` Add `lint は未確認（CI が判定）。` when no usable `lintOutput` was supplied. Do not invent issues.
 
 ## Constraints
 
@@ -111,7 +111,7 @@ If nothing is found: `infrastructure 層の違反は検出されませんでし�
 - ❌ Hardcode infra rules (always read READMEs + sqlc gen + domain IF)
 - ❌ Treat sqlc gen 1:1 mismatch as a hard `violation` (suggestion only)
 - ❌ Introduce arch-specific annotations into code (multi-query / dispatch inferred from body)
-- ❌ Re-run `make lint` if the orchestrator supplied `lintOutput`
+- ❌ Run `make go-lint`, or report a missing `lintOutput` as clean
 - ✅ Japanese output, citing source-of-truth document + line
 - ✅ Re-read READMEs + sqlc gen + domain IF every run
 - ✅ Final message is the data — no narration

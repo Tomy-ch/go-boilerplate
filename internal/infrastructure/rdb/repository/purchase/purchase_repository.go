@@ -31,6 +31,36 @@ func New(
 	}
 }
 
+// Create は、購入本体を登録してから明細を 1 件ずつ登録します。明細は購入行の外部キー先なので
+// この順序でなければ 23503 で失敗します。
+func (r *repository) Create(ctx context.Context, p *purchase.Purchase) error {
+	ctx, endSpan := r.tracer.Start(ctx)
+	defer endSpan()
+
+	statusCode, err := safecast.IntToInt16(p.StatusCode())
+	if err != nil {
+		return xerrors.Wrap(err, "invalid purchase status code")
+	}
+
+	db := gen.New(driver.New(ctx, r.db))
+	if err := db.InsertPurchase(ctx, &gen.InsertPurchaseParams{
+		ID:             p.ID(),
+		Code:           p.Code(),
+		UserID:         p.UserID(),
+		StatusCode:     statusCode,
+		SubtotalAmount: int64(p.SubtotalAmount()),
+		TaxAmount:      int64(p.TaxAmount()),
+		ShippingFee:    int64(p.ShippingFee()),
+		TotalAmount:    int64(p.TotalAmount()),
+		CouponID:       p.CouponID(),
+		DiscountAmount: int64(p.DiscountAmount()),
+	}); err != nil {
+		return pgerror.NormalizeError(err)
+	}
+
+	return r.insertDetails(ctx, db, p)
+}
+
 // FindByID は、購入本体と明細の 2 クエリでロックを取らずに読み出し、集約として再構築します
 // （ロックを取る LockByCode との対）。存在しない場合は NotFound を返します。
 func (r *repository) FindByID(ctx context.Context, id uuid.UUID) (*purchase.Purchase, error) {
@@ -61,6 +91,8 @@ func (r *repository) FindByID(ctx context.Context, id uuid.UUID) (*purchase.Purc
 		StatusID:       p.StatusID,
 		StatusCode:     int(row.StatusCode),
 		SubtotalAmount: int(p.SubtotalAmount),
+		CouponID:       p.CouponID,
+		DiscountAmount: int(p.DiscountAmount),
 		TaxAmount:      int(p.TaxAmount),
 		ShippingFee:    int(p.ShippingFee),
 		TotalAmount:    int(p.TotalAmount),
@@ -108,6 +140,8 @@ func (r *repository) LockByCode(ctx context.Context, code string) (*purchase.Pur
 		StatusID:       p.StatusID,
 		StatusCode:     int(row.StatusCode),
 		SubtotalAmount: int(p.SubtotalAmount),
+		CouponID:       p.CouponID,
+		DiscountAmount: int(p.DiscountAmount),
 		TaxAmount:      int(p.TaxAmount),
 		ShippingFee:    int(p.ShippingFee),
 		TotalAmount:    int(p.TotalAmount),
@@ -147,8 +181,8 @@ func (r *repository) UpdatePaid(ctx context.Context, p *purchase.Purchase) error
 
 // UpdateShipped は、購入の状態更新（status_id / shipped_at）を渡された tx 内で実行します。
 // status_id は seed の UUID を焼き込まず purchase_statuses.code から解決します（FindShippable の絞り込みも同じ方針）。
-// 遷移可否のガードは持たず、対象行が呼び出し側で FOR UPDATE 取得・検証済みであること
-// （ドメインが遷移の source of truth）に依存します（UpdateDelivered も同じ）。
+// 遷移ガードを持たない理由は docs/spec/domain/purchase.md の Repository Methods > UpdateShipped を参照
+// （UpdateDelivered / UpdateCancelled も同じ）。
 func (r *repository) UpdateShipped(ctx context.Context, p *purchase.Purchase) error {
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
@@ -191,10 +225,30 @@ func (r *repository) UpdateDelivered(ctx context.Context, p *purchase.Purchase) 
 	return nil
 }
 
-// FindShippable は、発送可能な購入を注文日時の古い順（同時刻は ID 昇順）で最大 limit 件、
-// 明細込みで再構築して返します。
-//
-// status_id の絞り込み方針は UpdateShipped を参照。
+// UpdateCancelled は、購入の状態更新（status_id / canceled_at）を渡された tx 内で実行します。
+// status_id の解決方針・遷移ガードの扱いは UpdateShipped を参照。
+func (r *repository) UpdateCancelled(ctx context.Context, p *purchase.Purchase) error {
+	ctx, endSpan := r.tracer.Start(ctx)
+	defer endSpan()
+
+	statusCode, err := safecast.IntToInt16(p.StatusCode())
+	if err != nil {
+		return xerrors.Wrap(err, "invalid purchase status code")
+	}
+
+	db := gen.New(driver.New(ctx, r.db))
+	if err := db.UpdatePurchaseCanceled(ctx, &gen.UpdatePurchaseCanceledParams{
+		StatusCode: statusCode,
+		CanceledAt: p.CanceledAt(),
+		ID:         p.ID(),
+	}); err != nil {
+		return pgerror.NormalizeError(err)
+	}
+	return nil
+}
+
+// FindShippable は、ListShippablePurchases と明細の一括取得（ListPurchaseDetailsByPurchaseIDs）の
+// 2 クエリで構成し、件数分の往復を避けます。status_id の絞り込み方針は UpdateShipped を参照。
 func (r *repository) FindShippable(ctx context.Context, limit int32) (purchase.Purchases, error) {
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
@@ -241,6 +295,8 @@ func (r *repository) FindShippable(ctx context.Context, limit int32) (purchase.P
 			StatusID:       p.StatusID,
 			StatusCode:     int(row.StatusCode),
 			SubtotalAmount: int(p.SubtotalAmount),
+			CouponID:       p.CouponID,
+			DiscountAmount: int(p.DiscountAmount),
 			TaxAmount:      int(p.TaxAmount),
 			ShippingFee:    int(p.ShippingFee),
 			TotalAmount:    int(p.TotalAmount),
@@ -276,8 +332,7 @@ func groupPurchaseDetails(
 	return grouped, nil
 }
 
-// FindDetailByID は、ID から購入詳細（読み取りモデル）を明細込みで取得します。ステータス名は
-// 購入ステータスマスタとの結合で解決します。存在しない場合は NotFound を返します。
+// FindDetailByID は、購入ステータスマスタとの結合でステータス名を解決します。
 func (r *repository) FindDetailByID(ctx context.Context, id uuid.UUID) (*purchase.Detail, error) {
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
@@ -307,6 +362,8 @@ func (r *repository) FindDetailByID(ctx context.Context, id uuid.UUID) (*purchas
 		StatusCode:     int(row.StatusCode),
 		StatusName:     row.StatusName,
 		SubtotalAmount: int(row.SubtotalAmount),
+		CouponID:       row.CouponID,
+		DiscountAmount: int(row.DiscountAmount),
 		TaxAmount:      int(row.TaxAmount),
 		ShippingFee:    int(row.ShippingFee),
 		TotalAmount:    int(row.TotalAmount),
@@ -345,8 +402,8 @@ func toPurchaseDetails(detailRows []*gen.ListPurchaseDetailsByPurchaseIDRow) ([]
 	return details, nil
 }
 
-// FindStatusesByUserID は、指定ユーザーの購入が取っているステータスを重複なく取得します。
-// 進行中かどうかでは絞り込まず、code は purchase_statuses との結合で解決してドメインの値へ復元します。
+// FindStatusesByUserID は、code を purchase_statuses との結合で解決してドメインの値へ復元します。
+// 絞り込み方針は internal/domain/purchase.Repository の FindStatusesByUserID を参照。
 func (r *repository) FindStatusesByUserID(ctx context.Context, userID uuid.UUID) ([]purchase.Status, error) {
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
@@ -369,7 +426,7 @@ func (r *repository) FindStatusesByUserID(ctx context.Context, userID uuid.UUID)
 }
 
 // FindUserIDsWithPurchases は、purchases に 1 件以上の行を持つ user_id を重複排除して返します。
-// ステータスでは絞り込まず、users とは結合しません（集約をまたぐ結合を避けるため ID 群の照会に切り出しています）。
+// users とは結合しません（理由は docs/spec/domain/purchase.md の FindUserIDsWithPurchases）。
 func (r *repository) FindUserIDsWithPurchases(ctx context.Context, userIDs []uuid.UUID) ([]uuid.UUID, error) {
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
@@ -380,4 +437,26 @@ func (r *repository) FindUserIDsWithPurchases(ctx context.Context, userIDs []uui
 		return nil, pgerror.NormalizeError(err)
 	}
 	return ids, nil
+}
+
+// insertDetails は、p が保持する明細を登録します。
+func (r *repository) insertDetails(ctx context.Context, db *gen.Queries, p *purchase.Purchase) error {
+	for _, d := range p.Details() {
+		quantity, err := safecast.IntToInt32(d.Quantity())
+		if err != nil {
+			return xerrors.Wrap(err, "invalid purchase detail quantity")
+		}
+
+		if err := db.InsertPurchaseDetail(ctx, &gen.InsertPurchaseDetailParams{
+			ID:         d.ID(),
+			PurchaseID: p.ID(),
+			ProductID:  d.ProductID(),
+			Quantity:   quantity,
+			UnitPrice:  d.UnitPrice().Decimal(),
+		}); err != nil {
+			return pgerror.NormalizeError(err)
+		}
+	}
+
+	return nil
 }

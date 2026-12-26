@@ -87,7 +87,7 @@ func (c *circuit) tryBeginProbe() bool {
 	return false
 }
 
-// onSuccess は、成功（または Permanent 退避完了）を記録します。Half-open なら Closed へ復帰します。
+// onSuccess は、処理成功、または Permanent の退避成功・ブローカーへの委任を記録します。Half-open なら Closed へ復帰します。
 func (c *circuit) onSuccess() {
 	c.mu.Lock()
 	defer c.mu.Unlock()

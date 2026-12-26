@@ -12,28 +12,31 @@ import (
 	"go-boilerplate/internal/di"
 )
 
-// newWorkerCommand は worker コマンドを生成します。
-func newWorkerCommand() *cobra.Command {
+func newWorkerCommand(run func(context.Context, string) error) *cobra.Command {
 	return &cobra.Command{
-		Use:   "worker",
-		Short: "worker <worker-name> [args...] コマンドは、指定された worker を起動します。",
-		Long: "worker <worker-name> [args...] コマンドは、指定された pull-ack worker を起動し、SIGTERM まで常駐します。\n" +
+		Use:   "worker <worker-name>",
+		Short: "worker <worker-name> コマンドは、指定された worker を起動します。",
+		Long: "worker <worker-name> コマンドは、指定された pull-ack worker を起動します。追加の引数は受け付けません。\n" +
 			"例: worker myworker",
-		Args: cobra.MinimumNArgs(1),
-		RunE: func(_ *cobra.Command, args []string) error {
-			cfg, err := config.SetUpConfig()
-			if err != nil {
-				return err
-			}
-			grace := config.NewApplicationConfig(cfg).ShutdownTimeout()
-
-			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-			defer stop()
-
-			return cliworker.RunWorkerWith(ctx, args[0], args[1:], grace, func() (cliworker.StartFunc, cliworker.StopFunc) {
-				start, stopFn := di.RunWorker(grace)
-				return cliworker.StartFunc(start), cliworker.StopFunc(stopFn)
-			})
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return run(cmd.Context(), args[0])
 		},
 	}
+}
+
+func runWorkerCommand(ctx context.Context, name string) error {
+	cfg, err := config.SetUpConfig()
+	if err != nil {
+		return err
+	}
+	grace := config.NewApplicationConfig(cfg).ShutdownTimeout()
+
+	ctx, stop := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
+	return cliworker.RunWorkerWith(ctx, name, grace, func() (cliworker.StartFunc, cliworker.StopFunc) {
+		start, stopFn := di.RunWorker(grace)
+		return start, cliworker.StopFunc(stopFn)
+	})
 }

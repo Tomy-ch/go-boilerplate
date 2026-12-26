@@ -1,7 +1,5 @@
 # Closed Loop
 
-日本語: [closed-loop.ja.md](closed-loop.ja.md)
-
 This document explains how the AI-feedback closed loop actually runs, day to day. It is an
 interpretation of [ADR-0008 (agent-environment-alignment)](../adr/0008-agent-environment-alignment.md)
 — which decides that the agent environment is improved in a loop rather than only added to — and of
@@ -13,7 +11,7 @@ flowchart TB
     A["Window opens · SessionStart"] --> B["Work · marks and transcript accumulate locally"]
     B --> C["Window closes · /clear · manual compact · SessionEnd"]
     C --> D["Send to the window's feedback issue"]
-    D --> E["Weekly · deterministic tally, then semantic classification"]
+    D --> E["Weekly · deterministic tally of observations and labels"]
     E --> F["Retro · a human decides what to absorb"]
     F --> G["Improvement lands, with an evaluation date"]
     G --> H["After 14 days · re-measure"]
@@ -21,13 +19,17 @@ flowchart TB
     I --> A
 ```
 
+A window with no mark other than its opening and closing, and no observed activity, is not sent. An
+empty window sent to the issue tracker stays as noise that only a person can remove, while a window
+wrongly held back keeps its marks locally and still appears in the window report.
+
 ## Where each thing lives
 
 | Concern | Home | Why there |
 | --- | --- | --- |
 | Configuration — usage classes, opportunity predicates, which comment authors are machines | `.agents/closed-loop/` | Committed and reviewed like any other declaration |
-| The branch-to-work-item index | `.agents/private/` (ignored) | Machine-local cache. Regenerable, so losing it costs nothing |
-| A window's marks and buffered events | `tmp/closed-loop/` (ignored) | Per-run, per-checkout. [ADR-0009](../adr/0009-long-running-agent-state.md) puts it there |
+| The index of sent windows | `gbp-closed-loop/` in the git common directory | Local to the clone. Without it, the sender has to find each window's issue again |
+| A window's marks and buffered events | `gbp-closed-loop/` in the git common directory | Per-session, shared by every worktree of the clone. [ADR-0009](../adr/0009-long-running-agent-state.md) puts it there |
 | The findings themselves | The issue tracker | Editable and deletable without a git operation, and visible to a colleague picking the work up |
 
 Nothing in the repository is the source of truth for a finding. That is deliberate: a store whose
@@ -54,6 +56,53 @@ first edit is worth having, and worth knowing it was recovered.
 The moments themselves and the reasoning for each are in `.agents/closed-loop/marks.sh`, which is
 where they belong: the script is what a later reader will open when they wonder why a mark exists.
 
+Claude hooks associate each window with a session ID. Codex windows use the recorded rollout from
+the configured Codex home and verify its session ID. If a rollout was archived, the reader can use
+the same filename in the archive. If Codex compressed it, the reader uses the same filename with a
+`.zst` suffix, preferring the uncompressed file when both exist. The totals count everything the
+window's session did, in whichever checkout it worked. The turns offered to the model come only from
+work inside this clone, because their summary is published in this repository's issue. Transcript
+totals exclude the opening and closing seconds because the marks record whole seconds. A missing or
+unverified session leaves transcript metrics unavailable. Recorded phase marks remain usable.
+
+### Branch and pull request attribution
+
+The first work stamp starts branch attribution. Later stamps and the checkout hook record which
+branch is active in the checkout the session is working in. Switching branches before the first work stamp is part of
+preparing the checkout. Changes between stamps are visible only when the checkout hook runs.
+
+The sender uses the branch recorded for the window. A window with conflicting branch samples
+reports `branch_state: ambiguous`. A legacy window, a window with no usable branch sample, or a
+window observed only at a detached HEAD reports `branch_state: missing`.
+
+A pull request must have the recorded branch as its head in the same repository. Pull requests
+that closed before the first work stamp are excluded. A pull request created after the window
+closed needs a commit recorded by `commitAt` in that window. Multiple eligible pull requests leave
+`pr_state: ambiguous`. An unavailable lookup or the absence of an eligible pull request leaves
+`pr_state: missing`. The observation still carries the window's metrics. The sampled commit IDs
+stay in the clone.
+
+### Reading negative phase intervals
+
+Each phase uses the first recorded stamp of its endpoints and follows the declared order in
+`scripts/agent/closed-loop/window/window.go`. A negative duration appears as `out-of-order` in the window report.
+The report and the feedback observation retain the signed difference for diagnosis. The weekly
+wait-to-work comparison uses only observed work intervals ending at or before PR opening. It uses
+zero for a negative work interval. Observations require both a pre-PR work interval and a merge
+wait to enter the comparison. A negative merge wait cannot qualify as longer than the work.
+
+The merge wait comes from the pull request's creation and merge times on GitHub. A window without a
+single matching pull request, or whose pull request has not merged, has no merge wait.
+
+The order can differ in a valid workflow. A review of uncommitted changes may start before the
+first commit. An implementation review may also start after the pull request opens. Either case
+can produce a negative interval under the declared order.
+
+Use the original marks, when available, to check which order occurred. GitHub records can confirm
+when a pull request opened or a review was submitted. The submitted review and the start of a
+local implementation review are different events. If the local stamp is unavailable, mark the
+local start as unverified and keep the negative interval available for diagnosis.
+
 ## Deterministic first, model second
 
 Most of what the loop reports needs no model at all. Skill invocations, tool failures,
@@ -65,31 +114,46 @@ input rather than the whole corpus — the deterministic pass selects the turns 
 a model sees any of them. Both halves matter: the narrowing is what makes the reading affordable,
 and the reading is what makes the narrowing worth doing.
 
-**That reading happens on the machine that produced the transcript**, not on a runner, and the
-reason is where the transcript lives. It sits under the developer's home, which no runner can
-reach, so putting the reading in CI would mean publishing the selected turns verbatim to a public
-issue first — creating an outbound path for anything a person pasted into a session
-([security.md](security.md)). Reading locally publishes only the resulting prose. It also gives the
-model more to work with, since the amount that can be shown to a local model is bounded by prompt
-length rather than by what one is willing to make public.
+Turns that show friction are selected first: a correction, the turn before an interruption, the turn
+after a tool failure. Those turns alone do not say how the work and its skills were used, so ordinary
+turns fill the rest of the limit, those around a skill call first.
 
-CI keeps the fallback, because a machine may have no model available at all. A window that could
-not be read locally is labelled as such and carries its excerpts, and only those windows are read
-by a runner. The cost of that route is the publication above, which is why it is the exception.
+Automatic and default manual delivery run that reading through the developer's own Claude CLI, and
+publish its prose and classification labels beside the deterministic observations. The selected
+excerpts go to the configured external model. A section that quotes one is dropped before
+publication, within the limits stated in [security.md](security.md#secrets), and
+`dropped_sections` counts every section withheld, whether for a quotation, a credential shape or having
+nothing left to publish. When there is no reading, the
+issue carries the observations alone, and `summary_state` says why:
 
-Findings record which half produced them. A count and a reading are not equally strong evidence,
+| `summary_state` | Meaning |
+| --- | --- |
+| absent | A reading is present. An older issue may predate the field |
+| `no-candidates` | The session was read, and it held no human turn that could be passed to the model |
+| `failed` | The model could not be run, or its output was not publishable |
+| `missing` | No verified session record was available for the window |
+| `unsupported` | The client's sessions are counted but not summarized; Codex windows are summarized only by an explicit preview |
+| `disabled` | The run was given `--no-summary` |
+
+An explicit preview performs the same reading for one verified Claude or Codex session and displays
+it locally without publishing. A Codex turn is read only from the rollout's record of the user's message,
+never from context injected into the model input. People can add their own finding or classification. A retired comment retry preserves the issue link.
+An old retry with an unknown issue number is shown separately and skipped.
+
+Findings record which half produced them: `model_kinds` lists the classifications the model chose,
+or `none`. Where the field is present, a `feedback/*` label missing from it was added by a person. A count and a reading are not equally strong evidence,
 and a report that blurs them cannot be argued with.
 
-## Issue and pull request comments are part of the input
+## Issue and pull request comments are not read yet
 
 A reviewer's remark is where a problem is finally stated in words, and it appears in no session
-log. The loop therefore reads the comments on the issues and pull requests a window touched — and
-filters them, because on this repository most comments are scanner output rather than remarks. The
+log. The loop does not fetch those comments yet. When it does, it must filter them, because on this
+repository most comments are scanner output rather than remarks. The
 declared list of machine authors is in `.agents/closed-loop/comment-authors.yaml`; an author not on
 it is treated as human, since admitting noise degrades a report while dropping a person's remark
 loses the finding entirely.
 
-Reading them also supplies the half of lead time that implementation speed cannot explain. A pull
+Reading them would also supply the half of lead time that implementation speed cannot explain. A pull
 request that opens quickly and merges slowly consumed the same calendar as one that opened slowly,
 and only one of those is fixed by working faster.
 
@@ -106,10 +170,15 @@ something, and it exists only for the skills whose predicate could be written ho
 no general way to observe an opportunity; the ones that cannot be expressed are marked as such and
 judged on something else. The declarations are in `.agents/closed-loop/skill-meta.yaml`.
 
-Today those predicates are prose and no evaluator reads them, so what the loop actually reports is
-the call count and which skills went uncalled — with the warning that a count alone is not grounds
-to retire anything. Reading the comments on issues and pull requests is in the same state: the
-machine-author list exists, and the aggregation that would consult it does not yet fetch comments.
+Today those predicates are prose and no evaluator reads them, so the loop reports observed call
+counts and lists uncalled skills only when the supplied inputs support that conclusion. The
+period report shows per-client input coverage. Its JSON `inputs` field records read and incomplete
+file counts and unreadable directory counts. `uncalledSkills` is `null` when a conclusion is
+unavailable, including when part of the input is missing or there are Codex sessions whose skill
+calls the parser cannot observe. Counts still reflect the events the report could read. A count
+alone does not justify retiring a skill. Reading comments on issues and pull requests is also
+pending. The machine-author list exists, and the aggregation that would consult it does not yet
+fetch comments.
 Both are named here because the gap is worth seeing; neither is named as if it were running.
 
 ## What the loop may not do
@@ -123,13 +192,31 @@ The re-measurement after a change is the step that keeps this from becoming an a
 the loop degrades into the thing [ADR-0008](../adr/0008-agent-environment-alignment.md) adopted it
 to prevent: an environment that only grows.
 
-**Closing a feedback issue is what marks an improvement as landed.** Nothing else is recorded,
-because nothing else would be more truthful: automatic closing does not fire on this repository's
-release branches, so closing one is always a person saying "this is dealt with". A separate landing
-date would be a second record of that same declaration, kept up by hand, and the copy nobody
-re-reads is the one that goes stale. Fourteen days later the weekly reports whether the same
-classification came back — and reports only that. Whether the improvement worked, and whether to
-keep, simplify or revert it, stays with the people in the retrospective.
+**A completed Feedback Issue marks an improvement as landed.** That can be the original Issue or a
+completed integration Issue with references to the original observations. The integration close date
+is the landing date. Issues closed for any other reason are not landings; the report counts them
+separately. If a closed Issue has no close reason, the report fails instead of guessing.
+
+Consolidation gives every integration Issue at least one classification that its sources support,
+and creates none without one. It also creates none when any proposed title or description cannot be
+published ([security.md](security.md#secrets)), because closing the sources would then leave that
+concern recorded nowhere. Recurrence is compared per classification, so an Issue with two
+classifications counts under both. Older completed integration Issues without a classification
+cannot be compared until a person adds one, and the report shows how many there are. An added
+classification counts only when at least one of the original Issues has the same classification.
+
+The report compares the fourteen days after landing. Until they have passed, the result is
+undetermined. Original observations with the same classification count as recurrences in that period
+however they were closed. Later ones appear in a separate column. Whether the improvement worked,
+and whether to keep, simplify or revert it, stays with the people in the retrospective.
+
+By default, the weekly report covers the latest completed Monday-to-Sunday week in JST. A scheduled
+run that starts late, or a manual run later in the week, therefore covers the same week. With only a
+start date, the period ends on the day before the run. With only an end date, it covers the seven
+days up to and including that date. Explicit dates are inclusive and must be completed days. The end
+of the last date is the cutoff for completion and recurrence. The report reads all Feedback Issue
+pages, so older improvements remain eligible for re-measurement. It uses the issue details available
+at the time of the run, including current classification labels and closure status.
 
 ## Keeping this interpretation current
 

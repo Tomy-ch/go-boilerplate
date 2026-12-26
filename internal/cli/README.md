@@ -1,7 +1,5 @@
 # CLI core
 
-English | [日本語](README.ja.md)
-
 `internal/cli` holds the **pure, testable core logic** for the application's CLI commands.
 
 It does NOT depend on Cobra or infrastructure wiring. The Cobra command definitions and the
@@ -20,8 +18,9 @@ live in `cmd/` (package `main`). This split keeps the core unit-testable and the
 |`fix-collation`|`fixcollation/`|`cmd/fix_collation.go`|Fix PostgreSQL collation version mismatch|
 |`dump-schema`|`dumpschema/`|`cmd/dump_schema.go`|Dump and format DB schema|
 |`merge-dml`|`mergedml/`|`cmd/merge_dml.go`|Merge DML directory SQL files by type|
-|`worker`|`worker/`|`cmd/worker.go`|Run a registered worker (`worker <worker-name> [args...]`)|
+|`worker`|`worker/`|`cmd/worker.go`|Run a registered worker (`worker <worker-name>`)|
 |`outbox-relay`|`outbox/`|`cmd/outbox_relay.go`|Run the outbox relay; `replay` subcommand returns dead rows to pending|
+|`realtime-init`|`realtimeinit/`|`cmd/realtime_init.go`|Create the Realtime Delivery tables (EventLog / StreamTicket / InstanceLease) in the DynamoDB-compatible store and the fan-out topic on the SNS-compatible broker; idempotent one-shot, never run at application start|
 |`db-slot`|`dbslot/`|`cmd/db-slot.go`|Lease a database slot from the shared worktree pool (`acquire` / `release` / `heartbeat` / `status` / `env` / `require-owner`)|
 
 ## Structure
@@ -38,10 +37,27 @@ coverage, while the testable core lives here and is covered like any other packa
 - The core must NOT import Cobra, `internal/di`, OS signals, or infrastructure (except
   `infrastructure/rdb/driver` types). It operates on injected interfaces / function seams.
   `internal/config` is permitted — the enforced boundary is the `independent_cli` depguard rule in
-  `.golangci-full.yaml`, which denies the layers above but not `config`.
+  `.golangci.yaml`, which denies the layers above but not `config`.
 - The CLI layer does not contain feature business logic (that belongs in usecase / domain).
 - Adding a new command: add `cmd/<command>.go` (Cobra def + real-dependency wiring), add the core
   logic under `internal/cli/<command>/`, and register it in `registerCommands`.
+
+### What is deliberately not a command
+
+This convention governs the **application binary's subcommands** — operations a deployed environment
+has to be able to perform. A development tool that only ever runs against a local emulator is not one
+of those, and it lives in [`scripts/`](../../scripts/README.md) instead. The two are not competing
+placements for the same thing.
+
+`realtime-init` and `scripts/app/realtime-reset` are the pair that makes this visible, and the split
+between them is intentional. `realtime-init` creates the Realtime Delivery tables and topic for local,
+CI, and any environment whose infrastructure-as-code does not provision them; where IaC does, IaC owns
+those resources and the command is not run there. It is a subcommand because it ships in the runtime
+image (ADR-0101), so an environment without IaC can run it as a one-shot exactly as it runs
+`migrate-up`. Deleting them is never an environment's operation, and staying outside this binary is what lets
+the reset tool sign with a credential real AWS rejects — a guard that holds independently of its
+endpoint check. Bringing it in would give it the app's `REALTIME_*` credentials and reduce two guards
+to one. Do not "fix" the asymmetry by moving it.
 
 ## Testing Policy
 
@@ -60,7 +76,8 @@ pushed out to `cmd/`. The package boundary equals the test boundary.
   its own README — see [`dbslot/`](dbslot/README.md).
 - **The thin `cmd/` shells are excluded** from the coverage gate (`gen|cmd|mock|apperror|scripts`).
   Their runtime correctness is covered by CI boot checks: `app-di-startup-check` (serve → `/ready`),
-  `job-boot-check` (job dispatch), `worker-boot-check` (worker dispatch), `migration-check`
+  `job-boot-check` (job dispatch), `worker-boot-check` (worker dispatch),
+  `outbox-relay-boot-check` (relay start and drain), `migration-check`
   (up/down round-trip), `gen-*-artifacts-check` (codegen dogfooding) — all against a real Postgres
   service. DB access behaviour is covered by
   repository tests against a real Postgres (`internal/infrastructure/rdb/testkit`).

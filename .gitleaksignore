@@ -11,18 +11,17 @@
 # ENDPOINT_JWKS はコンテナ内部の URL で資格情報ではない。ホスト名の auth と
 # ポート以降の文字列が generic-api-key の keyword+entropy 条件に当たる誤検知。
 # env/README の既定値表は同じ URL を載せるため同じ検出になる。
-env/.env:generic-api-key:84
-env/README.md:generic-api-key:246
-env/README.ja.md:generic-api-key:244
+env/.env:generic-api-key:96
+env/README.md:generic-api-key:260
+env/README.ja.md:generic-api-key:258
 # ローカル開発用の固定値。Garage の開発用資格情報と、JWKS ローテーションテストが所有する署名鍵。
 env/.env:generic-api-key:63
 docker/garage/garage.toml:generic-api-key:12
 internal/integration/testdata/keys/mock-key-1.pem:private-key:1
 internal/integration/testdata/keys/mock-key-2.pem:private-key:1
 
-# scripts/closed-loop/candidates.test.ts は looksSecret の検証用に、秘密に見える形の
-# 合成文字列を意図的に並べたファイル。値はどれも実在しない。この検出を許可しないと、
-# 「秘密らしき形を捕まえられるか」を試すテスト自体が置けなくなる。
+# 履歴の検査が拾う scripts/closed-loop/candidates.test.ts の誤検知。値は秘密に見える形の合成文字列で、
+# どれも実在しない。
 scripts/closed-loop/candidates.test.ts:jwt:90
 scripts/closed-loop/candidates.test.ts:generic-api-key:102
 scripts/closed-loop/candidates.test.ts:generic-api-key:114
@@ -39,13 +38,26 @@ scripts/closed-loop/candidates.test.ts:slack-legacy-workspace-token:172
 env/.env:generic-api-key:42
 env/.env:generic-api-key:64
 env/.env:generic-api-key:65
-env/README.md:generic-api-key:221
-env/README.ja.md:generic-api-key:219
+env/README.md:generic-api-key:219
+env/README.ja.md:generic-api-key:217
 4eb9ea41915735f7d4354a09c28afe0422e404ab:docker-compose.yaml:generic-api-key:133
 # 撤去済みの mock-auth-server が旧 docker/ 配下に置いていた署名鍵。
 daf3f6a9bfa7ced79fe84d0ebf18f42b73eee40b:docker/mock-auth-server/keys/mock-key-2.pem:private-key:1
 daf3f6a9bfa7ced79fe84d0ebf18f42b73eee40b:docker/mock-auth-server/keys/mock-key-retired.pem:private-key:1
 a77359f8d20ba3797acf260ecfc9c789e34f9e7d:docker/mock-auth-server/keys/mock-key-1.pem:private-key:1
+
+# 週次の履歴スキャン（make secret-scan-history-ci）が拾う分。graph.json 以外はマーカー外で
+# 許可済みの検出が、過去の版の行番号で再出現したもの。graph.json の一件は "built_at_commit"
+# のコミット SHA が sourcegraph-access-token の形に当たる誤検知。
+env/.env:generic-api-key:84
+env/README.md:generic-api-key:221
+env/README.md:generic-api-key:241
+env/README.md:generic-api-key:247
+env/README.ja.md:generic-api-key:219
+env/README.ja.md:generic-api-key:245
+scripts/closed-loop/candidates.test.ts:slack-legacy-workspace-token:148
+scripts/closed-loop/candidates.test.ts:slack-legacy-workspace-token:152
+graphify-out/graph.json:sourcegraph-access-token:627733
 # 0f0157be は pnpm の store（4,858 ファイル）を誤ってコミットした回で、検出はいずれも
 # 依存パッケージ同梱のフィクスチャ。現在 .pnpm-store は gitignore 済みで追跡していない。
 0f0157be54fd47eba060c1332c26c67a0ba93fff:.pnpm-store/v11/files/11/41bde8f7fc5e1c7b4da412ee02d3d9c0e4dc9d761c983c2c4bac7f2623ad953422894c214d2fbf2121daec5f64692d4ba4637aef29d95ae4c902314aa70b15:generic-api-key:5
@@ -59,4 +71,11 @@ a77359f8d20ba3797acf260ecfc9c789e34f9e7d:docker/mock-auth-server/keys/mock-key-1
 0f0157be54fd47eba060c1332c26c67a0ba93fff:.pnpm-store/v11/files/e3/86070ce0a1f441332d8dc0ba9f27577b0a880e527a94c74039286ff382089a2870ee0b29c93f8e984e05b0baa8422c3ddb91ed15bafd5f6d950e994447d932:generic-api-key:529
 # 43 文字のテスト用セッショントークン定数。作業ツリーでは既に検出されない。
 140ed538e78bcc44749f6b98799d3fc4712a68a8:internal/usecase/cart/cart_set_item_usecase_test.go:generic-api-key:27
+# 秘密らしき節を落とすテスト用の合成文字列。作業ツリーでは既に検出されない。
+ce28a434b941630e990368850187c99d1e7d5a08:scripts/closed-loop/send/summary.test.ts:generic-api-key:35
+# mise の検査のテストに書いた、わざと古い版のキャッシュキー。作業ツリーでは既に検出されない。
+39100563a1346e26aaa13d8e758c26ac236f605d:scripts/workflow/actions-mise-pin-lint/pin_test.go:generic-api-key:197
+# 秘密を見つけるテストに書いた、curl に渡す架空の資格情報。作業ツリーでは既に検出されない。
+0b7ceef63dbe8a8a2b2fcb6c0117aadb709e7a58:scripts/agent/closed-loop/reading/secret_test.go:curl-auth-user:94
+6438b70745b43758607095b14c74fcb301823f44:scripts/agent/closed-loop/reading/secret_test.go:curl-auth-user:96
 # boilerplate-only:end

@@ -1,7 +1,7 @@
 ---
 name: repo-ops
 description: >-
-  Operational runbook for this repository's recurring, easy-to-trip-on gotchas around the two-layer docker compose setup, the shared Postgres + worktree slot ring, generated artifacts, the dockerized tool runners, and the local/CI gates (lefthook hooks + GitHub Actions). Use when a bare `docker compose` command finds nothing or tries to start a second Postgres on 5432, when a generated file drifts (`schema.gen.sql`, sqlc models, mocks, portal guides), when `git` refuses a generated directory because it became root-owned, when `make gen-query` fails or two checkouts fight over schema generation, when tests hit the wrong database after acquiring a DB slot, when a fresh worktree's `make serve` reports success but the API never comes up because air's `go build --mod=vendor` dies with `go: inconsistent vendoring` (`vendor/` is untracked and not generated yet), when a hook or CI check fails for something you did not touch (gitleaks fingerprints, sample-removal manifest, pin lockfiles, migration numbering, sync-versions), when `env/.env` is unexpectedly dirty, when local golangci-lint disagrees with CI, when building a per-environment image, or when you need to locate the authoritative document for a question and a repo-wide grep drowns in Japanese mirrors and generated copies. Most of it follows from three facts: codegen runs as root inside Docker tool-runner containers, infra is one shared compose project (`gobp-shared`) for every checkout, and lint/format/test run on the host via mise. Read-only knowledge skill — it names the exact command; it does not silently mutate state. Triggers: "schema.gen.sql が diff る / gen-*-artifacts-check が落ちる", "docker compose ps に何も出ない / 5432 が既に使われている", "git が docs/portal や mock を permission denied", "gen-query が DB に繋がらず落ちる", "slot 取得後にテストが別 DB を見る", "新しい worktree で make serve しても API が上がらない / air が inconsistent vendoring で落ちる", "secret-scan / sample-removal-check / pin-images-check が落ちる", "commitlint / orval が not found", "per-env イメージのビルド", "どのドキュメントが正本か分からない / grep が対訳・生成物に埋もれる".
+  Operational runbook for this repository's recurring, easy-to-trip-on gotchas around the two-layer docker compose setup, the shared Postgres + worktree slot ring, generated artifacts, the dockerized tool runners, and the local/CI gates (lefthook hooks + GitHub Actions). Read-only knowledge skill — it names the exact command; it does not silently mutate state. Use it for a symptom: 「schema.gen.sql が diff る / gen-*-artifacts-check が落ちる」「docker compose ps に何も出ない / 5432 が既に使われている」「git が docs/portal や mock を permission denied」「gen-query が DB に繋がらず落ちる / 2 つの checkout がスキーマ生成で競合する」「slot 取得後にテストが別 DB を見る」「新しい worktree で make serve しても API が上がらない / air が inconsistent vendoring で落ちる」「触っていないのに hook や CI が落ちる（secret-scan / sample-removal-check / pin-images-check / migration 番号 / sync-versions）」「env/.env が勝手に汚れる」「ローカルの golangci-lint が CI と食い違う」「commitlint / orval が not found」「per-env イメージのビルド」「どのドキュメントが正本か分からない / grep が対訳・生成物に埋もれる」. Do NOT use it for a goal with no symptom behind it (`how-to`) or to explain how something works (`repo-truth`).
 ---
 
 # Repo Ops Runbook
@@ -22,12 +22,21 @@ Three facts explain almost everything below:
    `mock_auth_server` are per-checkout. Worktrees are separated by *database name*
    (`wt<N>_local` / `wt<N>_test`), not by port. Canonical design:
    `docs/maintenance/db-worktree-pool.md`, topology: `docs/maintenance/local-environment.md`.
-3. **`make lint` / `fix` / `test` run on the host** via mise — the exception to the "everything is
+3. **`make go-lint` / `fix` / `test` run on the host** via mise — the exception to the "everything is
    dockerized" rule, and the source of host-vs-CI mismatches.
+
+## Contract
+
+| | |
+| --- | --- |
+| **Owns** | The index from known operational symptoms to their corrective procedures (§1–21), plus the location of the authoritative source for a question (§0) |
+| **Never** | Invent a procedure absent from the index / declare a procedure "undefined" / make design decisions / stand in for execution approval |
+| **Starts when** | A symptom, failed gate, or unexpected behavior is presented |
+| **Stops when** | The symptom is absent from the index (route to `how-to` / `repo-truth`), sources conflict, or the request exceeds the permitted scope |
 
 ## Symptom index
 
-| Symptom | Section |
+| Symptom | Where the fix lives |
 | --- | --- |
 | `docker compose ps` empty / "port 5432 already allocated" / service not found | §1 |
 | `schema.gen.sql` or sqlc output drifts, `gen-db-artifacts-check` fails | §2 |
@@ -36,38 +45,57 @@ Three facts explain almost everything below:
 | Tests / migrations hit the wrong database after `make slot-acquire` | §5 |
 | Integration tests fail right after switching branches | §5 |
 | pre-push `secret-scan` flags a secret you did not add | §6 |
-| `sample-removal-check` fails in CI | §21 <!-- sample-api:line --> |
+| `sample-removal-check` fails in CI | §99 <!-- sample-api:line --> |
 | `env/.env` is dirty and you did not edit it | §7 |
 | Local golangci-lint disagrees with CI, or `golangci-lint: not found` | §8 |
-| `commitlint: not found`, `orval: not found`, stale tool version | §9 |
+| `commitlint: not found`, `orval: not found`, stale tool version | §9 → `tools-upgrade` (version bumps) |
 | `ERR_PNPM_VERIFY_DEPS_BEFORE_RUN` in a containerized gate, or one gate fails only inside Docker | §9 |
 | A containerized gate reports missing dependencies for a package you never touched, or `make` fails where a bare `docker compose run` passes | §9 |
 | A hook fails for something outside your change | §10 |
 | A gate fails / crawls for reasons unrelated to the change while several worktrees are open | §19 |
-| Want to know why `make lint` skipped, throttled, or deferred itself to CI | §19 |
-| `pin-images-check` / `pin-actions-check` errors (未固定 / 未登録) | §11 |
-| `tool-cooldown` / `go-cooldown` refuses a version you just declared | §20 |
-| A runtime bump breaks a gate through a tool that cannot be upgraded yet | §20 |
+| Want to know why `make go-lint` skipped, throttled, or deferred itself to CI | §19 |
+| `pin-images-check` / `pin-actions-check` errors (未固定 / 未登録) | §11 → `images-pin` / `actions-pin` |
+| `tool-cooldown` / `go-cooldown` refuses a version you just declared | §20 → `supply-chain-triage` |
+| A runtime bump breaks a gate through a tool that cannot be upgraded yet | §20 → `tools-upgrade` |
 | "Migration version gap / duplicate" from pre-commit | §12 |
 | S3 calls return 503 locally | §13 |
 | Building an image for a specific environment | §14 |
-| `sync-versions` drift in CI | §15 |
+| `sync-versions` drift in CI | §15 → `go-upgrade` (Go version bumps) |
 | `go: inconsistent vendoring` from air or the image build in a fresh worktree (`vendor/` absent) | §18 |
-| Cannot tell which document decides an answer / `grep` drowns in mirrors and generated copies | §0 |
+| Cannot tell which document decides an answer / `grep` drowns in mirrors and generated copies | §0 → `repo-truth` |
+| Conflicts after taking the base in, or markers inside a generated artifact / pin lockfile | §21 → `resolve-merge` |
+| `gen-*-artifacts-check` fails after a merge, in files the branch never touched | §21 → `resolve-merge` |
+
+**When a skill owns the fix, the index names it and the section stops at that boundary.** The
+section retains the diagnosis — what the symptom means, why the gate fired, and what would be
+destructive — but delegates the procedure instead of duplicating it. A duplicated procedure is a
+copy, and the copy is what decays when ownership changes. Routing in the index matters too: a reader
+who must finish the section before discovering the delegation has already paid the reading cost the
+delegation was meant to save.
+
+<!-- sample-api:begin -->
+**A section removed by `make setup-remove-sample-api` stays outside the sequence as §99.** Keeping it
+inside the sequence would leave a permanent numbering gap after removal. Give new permanent sections
+the next sequential number instead.
+<!-- sample-api:end -->
+
+**A symptom that is not in this index does not belong here.** This is a lookup table of known
+gotchas, not a search: it answers "the fix for this is §N", never "no fix exists". Route a goal-shaped
+question to `how-to`, and a question about repository truth or governing rules to `repo-truth`.
 
 ## 0. Finding the authoritative source
 
 Most of the Markdown in this tree is either a Japanese mirror you must not read or generated output
 that lags the code, so a naive repo-wide search buries the one file that actually decides the answer.
 Of roughly 1,000 tracked `*.md`, **over 40% are `*.ja.md` translations** and **72 are generated
-`docs/portal/guides/**` copies of READMEs**; `docs/godoc/**` adds ~1,250 files and
-`docs/db-schema/**` ~390.
+`docs/portal/guides/**` copies of READMEs**; `docs/godoc/**` adds ~1,800 files and
+`docs/db-schema/**` ~400.
 
 ### Where the truth lives
 
 | To answer | Read | Looks authoritative but is not |
 | --- | --- | --- |
-| What a make target runs / which target does X | `.makefiles/**/*.mk`, index `.makefiles/README.md`, `make help` | `docs/portal/guides/make.md` — generated, lags the `.mk` |
+| What a make target runs / which target does X | `.makefiles/**/*.mk`, index `.makefiles/README.md`, `make help` | The generated portal copy of the Make reference |
 | Layer boundaries, generated-file / DTO / tx / comment rules | `docs/rules.md` | — |
 | System structure, layer responsibilities | `docs/architecture.md` | — |
 | How to carry out a change (API / DB / business logic) | `docs/development-flow.md` | — |
@@ -164,8 +192,8 @@ leak into generated code — but two consequences remain:
 ## 4. `git` refuses a generated directory — it became root-owned
 
 Tool runners run as root over the bind mount, so files they *create* are root-owned on the host:
-`docs/portal/{guides,docs.json}` from `make gen-portal-docs`, freshly created mock directories from
-`make gen-go-code` (e.g. `pkg/fs/mock`), `docs/godoc/`, and any newly added generated file. Host
+portal build outputs from `make gen-docs`, freshly created mock directories from
+`make gen-go-code` (e.g. `pkg/fs/mock`), local godoc HTML, and any newly added generated file. Host
 `git add` / `git restore` then fail with `permission denied`.
 
 Fix: hand ownership back through a container (preferred over host `sudo`):
@@ -195,7 +223,7 @@ Trap: `git restore docs/portal` to clean up root-owned files also **reverts hand
 
 - **A bare `go test ./...` does not see `DB_NAME_TEST`** — make exports it, your shell does not — so
   it silently connects to the shared `test` database, which another branch's migrations may own.
-  Run `make test` (or export the variable yourself).
+  Run `make go-test` (or export the variable yourself).
 
 Integration tests (`internal/integration`, `internal/infrastructure/rdb/**`) do not migrate anything;
 they expect a migrated + seeded database. After switching to a branch with different migrations,
@@ -233,16 +261,16 @@ fingerprint in §6.
 
 ## 8. Host-side lint / format / test, and the two golangci configs
 
-`make lint` / `make fix` resolve golangci-lint through mise on the **host** (`mise which golangci-lint`),
-and `make test` runs `go test` on the host too. If the binary is missing, `mise install` — do not
+`make go-lint` / `make go-fix` resolve golangci-lint through mise on the **host** (`mise which golangci-lint`),
+and `make go-test` runs `go test` on the host too. If the binary is missing, `mise install` — do not
 reach for a container.
 
 The repo ships two configs, and a bare `golangci-lint run` picks the wrong one:
 
 ```bash
 golangci-lint run                                  # → .golangci.yaml (lightweight; some linters off)
-make lint                                          # → .golangci-full.yaml, what CI runs
-golangci-lint run --config .golangci-full.yaml     # equivalent, when you need extra flags
+make go-lint                                          # → .golangci.yaml, what CI runs
+golangci-lint run --config .golangci.yaml     # equivalent, when you need extra flags
 ```
 
 Always reproduce CI failures with the full config.
@@ -250,31 +278,20 @@ Always reproduce CI failures with the full config.
 ## 9. `commitlint: not found` / `orval: not found` / `ERR_PNPM_VERIFY_DEPS_BEFORE_RUN` / a stale tool version
 
 The tool-runner images are **build artifacts of `docker/tools/Dockerfile`, `mise.toml`, and the
-`package.json` + `pnpm-lock.yaml` + `pnpm-workspace.yaml` triple of every package the node runner
-installs in-tree — `scripts/` and `docs-viewer/`**. Tools
-are resolved inside the runners, never on the host (the same reproducibility rule as codegen — see
+`package.json` + `pnpm-lock.yaml` + `pnpm-workspace.yaml` files under `scripts/`**.
+`node_tool_runner` installs only `scripts/` in-tree. Tools are resolved inside the runners, never on the host (the same reproducibility rule as codegen — see
 `docs/rules.md`). After changing any of those files — or on a fresh clone whose images predate them —
 the runner is missing the tool, ships an old version, or refuses to run anything at all.
-
-The cross-package span is the part that surprises: a change confined to `docs-viewer/` still
-stales the image that `scripts/`-based gates run in, because both are installed into the one node
-runner.
 
 That last symptom is the one that reads as unrelated to the edit. `scripts/pnpm-workspace.yaml` sets
 `verifyDepsBeforeRun: error`, so once its settings no longer match what the image's
 `scripts/node_modules` was installed under, every `pnpm run` inside the runner fails with
 `[ERR_PNPM_VERIFY_DEPS_BEFORE_RUN] The value of the <setting> setting has changed`. It takes down
 gates with no visible connection to the change — `make md-lint`, `make actions-lint`, `make
-lint-oapi` — while the host-side `-ci` targets stay green, because the host tree was re-installed
+oapi-lint` — while the host-side `-ci` targets stay green, because the host tree was re-installed
 when the file changed. Adding a `minimumReleaseAgeExclude` or `overrides` entry is enough to trigger
 it. Green on the host is therefore **not** evidence that the containerized gate passes: rebuild
 first, then re-run whichever gate you intend to report.
-
-A stale image also shows up as **a containerized gate reporting missing dependencies for a package
-you never touched**. The 1:1 test gate (`scripts/one-to-one.gate.test.ts`) type-checks all three
-packages, so an image built before `docs-viewer/` gained its current manifests answers with a
-column of TS2307 `Cannot find module` against `docs-viewer/src/**`. It
-reads as a dependency the repository forgot to declare, which is the wrong tree to search.
 
 **The tell is that `make` fails while the same command through a bare `docker compose run` passes.**
 `.makefiles/docker/compose.mk` exports `COMPOSE_PROJECT_NAME` as the shared infra project (§1), so
@@ -313,19 +330,20 @@ the usual cause of a failing commit. `commitlint.config.js` deliberately disable
 repo prefixes are Cap-first `Feat`/`Fix`/… while CI messages are upper-case, so no single case can be
 enforced) and pins `type-enum` to the project prefixes; `Merge` / `Revert` are ignored by default.
 
+This section covers tools that are missing or stale **inside the image**. Deliberately raising a
+pinned version is a separate supply-chain-window task owned by `tools-upgrade`. Do not bump a pin in
+`mise.toml` merely to clear this symptom.
+
 ## 10. Hook map — what runs when, and what to do when it fails for reasons outside your change
 
 `.lefthook.yaml`, by trigger:
 
 | Hook | Glob → command (abridged) |
 | --- | --- |
-| pre-commit | `*.go` → `make gate-go` (bundles `lint` + `test-cached`); `scripts/**/*.go` → `make test-scripts-cached`; `*.sql` → `make sql-lint`; `*.md` → `make md-lint`; `.github/workflows/**` → `make actions-lint`, `make pin-actions-check`; `openapi/**` → `make lint-oapi`; `docker/**/Dockerfile`, `docker-compose*.yaml` → `make docker-lint`, `make pin-images-check`; `database/migrations/*.sql` → migration version + gap checks |
 | commit-msg | `make commitlint COMMIT_MSG_FILE={1}` |
-| pre-push | `make secret-scan`; `*.go` → `make gate-go-push` (bundles `test` + `test-scripts`); `*.go` / `openapi/**` → regenerate and `git diff --exit-code` on `*.gen.go` / mocks / `openapi.gen.yaml`; `go.mod` / `go.sum` → `go mod tidy` + diff |
+| pre-push | `make secret-scan`; `.github/workflows/**`, `.github/actions/**`, `.github/actions-pin.toml` → `make pin-actions-check`; `.github/workflows/**`, `.github/egress.toml` and the egress tool → `make egress-check` |
 
-The Go gates are **bundled** into `gate-go` / `gate-go-push` rather than listed one per command,
-because lefthook runs a hook's commands in parallel and a per-gate entry multiplies host load by the
-number of gates on top of the number of open windows. How hard they run is decided by §19.
+Every other check runs in CI (ADR-0089 (local-hooks-irreversible-only)).
 
 The pre-push `gen-go-check` regenerates in Docker and fails on any diff — the fix is to commit the
 regenerated output (§2, §4), not to re-run it. When a hook is red for a reason unrelated to your
@@ -420,7 +438,7 @@ actually run, omit the variable entirely; to preview, `DRY_RUN=1 make <target>`.
 force vendor mode: air's hot-reload build
 (`.air.toml`, `go build --mod=vendor`) and the runtime image build (`docker/server/Dockerfile`,
 `go build -mod=vendor` under `GOPROXY=off`, so it cannot fall back to fetching). Everything else —
-`make test`, `make lint`, host `go run` — resolves from the module cache and stays green, which is
+`make go-test`, `make go-lint`, host `go run` — resolves from the module cache and stays green, which is
 why nothing warns you until the app itself builds:
 
 ```txt
@@ -449,7 +467,7 @@ which drives the vendor-mode `Dockerfile` directly.
 ## 19. A gate failed for a reason unrelated to the change — check how many windows are open
 
 When several worktrees each run a gate sized for the whole host, the host saturates and gates start
-failing in ways that look like defects in the change: a test you did not touch times out, `make lint`
+failing in ways that look like defects in the change: a test you did not touch times out, `make go-lint`
 takes 17 minutes, `docker` stops answering (see also the shared-DB and CPU-saturation traps this
 manifests as). The loss is not the wall time — it is that **a gate failure stops being evidence about
 the code**.
@@ -474,15 +492,15 @@ so nothing goes unverified; the verification moves.
 Override per invocation when you need one heavy gate by hand while the rest stays deferred:
 
 ```bash
-make lint GOBP_LOAD=low       # run this one throttled
-make test GOBP_LOAD=full      # ignore the band entirely (single-window machines)
+make go-lint GOBP_LOAD=low       # run this one throttled
+make go-test GOBP_LOAD=full      # ignore the band entirely (single-window machines)
 ```
 
 Thresholds are `GOBP_LOW_THRESHOLD` / `GOBP_CI_FIRST_THRESHOLD`. Only gates that run on **every**
 commit and push are throttled — one-shot heavy work (image builds, codegen, Trivy) is left alone,
 because nobody runs it in a loop.
 
-**Do not reach for `make lint` locally to reproduce a CI lint failure when windows are many.** Read the
+**Do not reach for `make go-lint` locally to reproduce a CI lint failure when windows are many.** Read the
 CI log and apply the single formatter or linter it named (§8 has the config choice); a full local run
 costs minutes of saturated host to rediscover what CI already printed.
 
@@ -502,10 +520,10 @@ step-back into `resolve` and simply keep the old pin; these two gates have no su
 declaration is yours to correct.
 
 **The window is not one number.** It is chosen per backend, from how fast that ecosystem detects and
-revokes a bad publish — not from blast radius. `scripts/tool-cooldown/main.go` holds both constants
+revokes a bad publish — not from blast radius. `scripts/toolchain/tool-cooldown/main.go` holds both constants
 (`releaseWindowDays` for `aqua:` / `ubi:` / `github:`, `registryWindowDays` for `go:` / `npm:` /
-`pypi:` / `pipx:`), `scripts/go-cooldown/main.go` holds `defaultWindowDays`, and the reasoning is
-[ADR-0090](../../../docs/adr/0091-malicious-package-detection-via-cooldown.md) plus the Dependencies
+`pypi:` / `pipx:`), `scripts/toolchain/go-cooldown/main.go` holds `defaultWindowDays`, and the reasoning is
+[ADR-0094](../../../docs/adr/0095-malicious-package-detection-via-cooldown.md) plus the Dependencies
 section of `docs/design/security.md`. Read the constants rather than trusting a number quoted
 anywhere — including here. Language runtimes are outside every window by the same ADR.
 
@@ -541,10 +559,26 @@ Raising a `python/*.in` pin without regenerating its `.txt` fails too, from `ver
 than from the window. Run `make py-lock` and commit both files; the pin and its lockfile are one
 change.
 
-<!-- sample-api:begin -->
-## 21. `sample-removal-check` fails in CI
+## 21. Conflict markers after taking the base in
 
-`scripts/setup/remove-sample-api/sample-manifest.ts` declares every path that `make setup-remove-sample-api` <!-- skill-lint-ignore -->
+Two facts make an apparently clean merge incomplete, and `resolve-merge` owns the corrective
+procedure.
+
+**Most conflict markers land in files that must not be edited.** `*.gen.go`, `*.sql.go`,
+`*_mock.go`, `openapi.gen.yaml`, `database/gen/*.gen.sql`, generated `docs/` trees, and pin lockfiles
+all have a generator or resolver. Choosing either side can remove the markers and pass review while
+leaving an artifact that cannot be reproduced from its source; a later `gen-*-artifacts-check` then
+fails in someone else's pull request.
+
+**A merge with no markers is not necessarily finished.** `database/gen/*.gen.sql` concatenates DML
+files, so two branches can add separate inputs without a textual conflict and still leave the
+derived output stale. Hand the operation to `resolve-merge`: use the pull request's `baseRefName`,
+merge rather than rebase, and pass the base explicitly during a hotfix.
+
+<!-- sample-api:begin -->
+## 99. `sample-removal-check` fails in CI
+
+`scripts/setup/remove-sample-api/manifest.go` declares every path that `make setup-remove-sample-api` <!-- skill-lint-ignore -->
 deletes when a template user strips the sample APIs. Adding, moving, or renaming files under a sample
 domain (user / product / purchase / …) without registering them leaves dangling references after
 removal, which the CI job catches by actually performing the removal and then building, linting, and

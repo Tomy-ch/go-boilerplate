@@ -34,7 +34,7 @@ Example
 
 ## 2. Update `mise.toml` (SSOT) and run sync
 
-This project pins the Go version (along with all other tool versions) in `mise.toml` as the single source of truth. The Go runtime version specifically needs to be mirrored to several files for compatibility with `actions/setup-go` and the `golang:` Docker base image. The `make sync-versions` target handles this propagation.
+The Go version is pinned in `mise.toml`. The `make sync-versions` target propagates it to the files used by `actions/setup-go` and the `golang:` Docker base image.
 
 ```toml
 # mise.toml
@@ -152,16 +152,16 @@ Main tools installed (versions pinned in `mise.toml`):
 - golangci-lint
 - delve (dlv)
 - lefthook
-- gotests
-- impl
 - zizmor
 - shellcheck
+
+If you use the optional Go code generators, reinstall them from the [`tool` environment](../get-started/setup-repository.md#phase-2-install-the-go-runtime-and-project-tools).
 
 ## 7. Docker images pick up the new Go base via sync
 
 `docker/server/Dockerfile` and `docker/tools/Dockerfile` both use `FROM golang:X.Y.Z-alpine` as the base for stages that need the Go runtime. Step 2's `make sync-versions` already rewrote these `FROM` lines. No manual Dockerfile edit is needed for a Go bump.
 
-The non-Go tools (air, dlv, golangci-lint, etc.) inside these Dockerfiles continue to be installed via `mise install <tool>`, so their versions are also driven by `mise.toml`.
+Docker selects the `tool` environment when installing its tools. It reads the pins in `mise.toml` and `mise.tool.toml`.
 
 ## 7.5. Re-pin the base image digests
 
@@ -204,7 +204,7 @@ make gen
 ## 10. Run tests
 
 ```sh
-make test
+make go-test
 ```
 
 or
@@ -216,7 +216,7 @@ go test ./...
 ## 11. Run lint
 
 ```sh
-make lint
+make go-lint
 ```
 
 ## 12. Final check
@@ -229,8 +229,8 @@ make pin-images-check
 make tidy-lib
 make install-tools
 make gen
-make test
-make lint
+make go-test
+make go-lint
 make serve-build-clean
 make tool-runners-build-clean
 ```

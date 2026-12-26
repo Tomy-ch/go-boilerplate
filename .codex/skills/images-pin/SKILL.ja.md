@@ -4,7 +4,7 @@
 
 # Docker base image の pin 更新
 
-このスキルは `docker/*/Dockerfile` の `FROM` base image **および `docker-compose*.yaml` のサービス `image:`** の **digest 固定**を監査・更新する。**サプライチェーン cooldown ゲート**を備え、image-config の `created` が除外期間（`PIN_IMAGES_MIN_AGE_DAYS`、既定 14 日）より新しい digest は採用しない。公開直後の（侵害されている可能性のある）再ビルドを、upstream が検知・取り下げる前に取り込まないため。
+このスキルは Dockerfile、Compose、workflow の registry image の **digest 固定**を監査・更新する。**サプライチェーン cooldown ゲート**を備え、image-config の `created` が除外期間（`PIN_IMAGES_MIN_AGE_DAYS`、既定 14 日）より新しい digest は、明示的な早期採用判断がない限り採用しない。公開直後の（侵害されている可能性のある）再ビルドを、upstream が検知・取り下げる前に取り込まないため。
 
 `actions-pin` の姉妹スキル。あちらは GitHub Actions の `uses:` を commit SHA へ、こちらは Docker image を digest へ固定する。cooldown の思想は共通だが SSOT が異なる。
 
@@ -12,7 +12,7 @@
 
 ## このリポジトリでの pin の仕組み
 
-着手前に必ず読むこと。以降の全手順はこの仕組みに依存する。実物の `scripts/pin-images/main.go` と `.makefiles/docker/pin.mk` を実行時に読むこと。本節は要約であり、コードが正である。
+着手前に必ず読むこと。以降の全手順はこの仕組みに依存する。実物の `scripts/toolchain/pin-images/main.go` と `.makefiles/docker/pin.mk` を実行時に読むこと。本節は要約であり、コードが正である。
 
 - 管理対象は 2 種類の参照で、いずれも `image:tag@sha256:<hex>` へ固定される：Dockerfile の `FROM image:tag@sha256:<hex> [AS <stage>]` と、compose サービスの `image: image:tag@sha256:<hex>`（各行の `AS <stage>` / 末尾コメントは保持される）。**バージョンの正は tag**、`@sha256` digest は不変性のロック。
 - `docker/images-pin.toml` が lockfile: `"image:tag" = "sha256:<hex>"`（`apply` の SSOT・`resolve` が再生成）。**単一のフラットな map** であり、Dockerfile 由来と compose 由来の image が、どのファイル出身かに関わらず `image:tag` をキーに同居する。ヘッダは `Docker base image / docker compose image の pin 対象 digest（SSOT）`。
@@ -26,7 +26,7 @@
 
 1. **十分に古い → 採用。** 現在 digest の image-config `created` が cutoff より古ければ → lockfile に書き出し、`apply` が pin する。
 2. **新しすぎる・前回 lock あり → 前回を維持。** 現在 digest が窓の内側だが、lockfile に当該 `image:tag` の既存エントリがあれば → 既存（より古く検証済み）の pin を維持し、quarantine として報告する。
-3. **新しすぎる・前回 lock なし（初回）→ 拒否（非ゼロ終了）。** 現在 digest が窓の内側で前回 lock も無ければ、退行できる検証済みの古い digest が無い——新しいものを採るのも、tag のまま（未固定）残すのも、未検証の base image を出荷することになる。よって `resolve` は tag のまま残さず、当該 image と採用可能日（`created + N 日`）を報告して非ゼロ終了する。採用は、古くなってから意図的に行うか、`days=0` でブートストラップする（リスクを受容する）場合のみ。
+3. **新しすぎる・前回 lock なし（初回）→ 拒否（非ゼロ終了）。** 現在 digest が窓の内側で前回 lock も無ければ、退行できる検証済みの古い digest が無い——新しいものを採るのも、tag のまま（未固定）残すのも、未検証の base image を出荷することになる。よって `resolve` は tag のまま残さず、当該 image と採用可能日（`created + N 日`）を報告して非ゼロ終了する。採用は、古くなってからか、トリアージを経た正確な早期採用判断（単独起動の `days=0` または統合計画の `PIN_IMAGES_ALLOW_FRESH`）による場合のみ。
 
 `actions-pin` と異なる理由：git tag/release は列挙可能で不変な履歴を持つため、`actions-pin` は「1つ前の exact version」へ step-back できる。**mutable な image tag には問い合わせ可能な履歴が無い**——レジストリは「その tag が*今*指す先」しか答えない。よって step-back 先はツール自身の前回 lock（ルール 2）のみ。初回は step-back 先が無く、退行先の無い出来立て image こそが危険なケース（未検証・侵害されている可能性のある再ビルド）なので、ルール 3 は pin も tag 出荷もせず fail-closed で失敗させる。
 
@@ -51,6 +51,9 @@
 | トークン | 意味 | 既定 |
 | --- | --- | --- |
 | 裸の整数、または `days=N`（`--days N`） | 除外期間（日）= `PIN_IMAGES_MIN_AGE_DAYS`。 | `14` |
+| `allow-fresh=image:tag=sha256:<64-hex>` | 個別に承認された正確な早期採用。`PIN_IMAGES_ALLOW_FRESH` に複数指定する場合はカンマで区切る。 | なし |
+| `only=image:tag,...` | `PIN_IMAGES_ONLY` で正確な選択対象だけを解決し、その他の既存 pin を維持する。 | 全対象 |
+| `expect=image:tag=sha256:<64-hex>` | `PIN_IMAGES_EXPECT` で選択した全対象の承認済み digest を照合し、タグ移動を拒否する。 | なし |
 
 例: `/images-pin`（14日）・`/images-pin 30`（30日）・`/images-pin days=7`。
 
@@ -68,13 +71,13 @@
 
 - `AGENTS.md` / `AGENTS.md`
 - 生成ファイル（`**/*.gen.go`、`*.sql.go`、`*_mock.go`、`**/openapi.gen.yaml`、`docs/` 配下の生成物）
-- digest pin と無関係な全ファイル。`FROM` / compose `image:` の **tag**、`RUN`/`COPY` 手順やその他の compose キー、`scripts/pin-images`（ツール本体——既に両方のファイル種を走査する。拡張は pin 実行ではなく別個の開発タスク）を変更しないこと——tag bump が必要なら明示して止まる。
+- digest pin と無関係な全ファイル。`FROM` / compose `image:` の **tag**、`RUN`/`COPY` 手順やその他の compose キー、`scripts/toolchain/pin-images`（ツール本体——既に両方のファイル種を走査する。拡張は pin 実行ではなく別個の開発タスク）を変更しないこと——tag bump が必要なら明示して止まる。
 
 ## 実行手順
 
 ### 0. 事前確認: vendor 整合 + レジストリアクセス
 
-`make pin-images-*` は `go run ./scripts/pin-images` を実行し、`vendor/` に対してコンパイルする。`vendor/` は gitignore されるため、並行 checkout があると現ブランチの `go.mod` と不整合になり `vendor/modules.txt: ... inconsistent` で失敗しうる。その場合は一度 `go mod vendor` を実行してから進む。
+`make pin-images-*` は `go run ./scripts/toolchain/pin-images` を実行し、`vendor/` に対してコンパイルする。`vendor/` は gitignore されるため、並行 checkout があると現ブランチの `go.mod` と不整合になり `vendor/modules.txt: ... inconsistent` で失敗しうる。その場合は一度 `go mod vendor` を実行してから進む。
 
 `resolve` は `docker buildx imagetools inspect` を呼びレジストリへアクセスする。Docker Hub の**匿名 pull レート制限**は burst 後に `429 Too Many Requests` を返す。`resolve` が 429 で失敗したらユーザーに認証してもらう（上限が上がる）——プロンプトで `! docker login` の入力を提案——後に再実行する。`apply` / `check` は network 不要で影響なし。
 
@@ -125,6 +128,8 @@ make docker-lint          # docker/*/Dockerfile に hadolint
 日本語で要約する：新規 pin / digest 更新した image（digest の経過日数つき）、前回の古い pin を維持した image（ルール 2、理由つき）、ルール 3 のハード失敗があればそれ（新しすぎる・前回 lock なし——採用可能日、手順 2.5 を実行した場合はトリアージのバンド、そしてユーザーが待機を選んだか `days=0` でブートストラップしたか）、検証結果。ルール 2 で維持した image を列挙し、古くなったら再実行すべきことを示す。commit / stage / push はしない——ユーザーが `/commit`（これらは `CI:` または `Build:` 接頭辞）を手動実行する。
 
 ## 補足
+
+- **統合計画モード。** `all-version-upgrade` からの引き継ぎは、同じユーザーの明示的な一括承認、base/HEAD、現行タグと digest、目標タグと digest、早期採用候補のトリアージ結果を含む場合だけ受け入れる。書き込み前に参照と registry の digest を再確認し、ずれがあれば統合スキルへ戻して再承認を求める。承認済みの正確なキーだけを `PIN_IMAGES_ONLY='image:tag,...'` で resolve と apply の両方に渡し、その他の生きた image の既存 lock とソース中の pin を維持する。選択した全対象の承認済み digest を `PIN_IMAGES_EXPECT='image:tag=sha256:<64-hex>'` で渡す。選択した image には通常の 14 日間を適用する。承認済みの新しい対象だけを `PIN_IMAGES_ALLOW_FRESH='image:tag=sha256:<64-hex>'` として `make ai-pin-images-resolve` に追加する。複数指定はカンマで区切る。`resolve` は変化した対象、対象外、隔離中の選択対象を lockfile 書き換え前に拒否する。apply 後は全体の check を実行し、未選択参照の既存の不一致は書き換えず報告する。単独起動では従来の `days` の選択とタグ変更禁止を維持する。
 
 - **速く動く tag は停滞しうる。** tag が `N` 日より短い周期で再ビルドされると現在 digest が常に新しく、pin が最後の古い digest から進まない。これは cooldown の受容コスト。セキュリティパッチを早く採る必要があるときだけ意図的に `N` を下げる（リスクを明示）——その際は緊急性だけで override せず、先に digest をトリアージする（手順 2.5）。
 - **証拠が薄いのはエコシステムの性質であってトリアージの不足ではない。** 再ビルドには読むべき source 差分が存在しないため、ここでの `/supply-chain-triage` は SBOM のパッケージ差分と image config に頼り、しばしば INSUFFICIENT-EVIDENCE を返す。ルール 2・3 が存在するのはまさにこのエコシステムが直接答えられないからであり、cooldown が 7 日ではなく 14 日である理由もそれである。

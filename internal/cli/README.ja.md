@@ -1,7 +1,5 @@
 # CLI コア
 
-[English](README.md) | 日本語
-
 `internal/cli` は、アプリケーションの CLI コマンドの**純粋でテスト可能なコアロジック**を保持します。
 
 Cobra や infrastructure の結線には依存しません。Cobra コマンド定義と、実依存（config / DB / DI /
@@ -20,8 +18,9 @@ OS シグナル / golang-migrate）を結線する composition root は `cmd/`�
 |`fix-collation`|`fixcollation/`|`cmd/fix_collation.go`|PostgreSQL の照合順序バージョン不一致を修正|
 |`dump-schema`|`dumpschema/`|`cmd/dump_schema.go`|DB スキーマをダンプして整形|
 |`merge-dml`|`mergedml/`|`cmd/merge_dml.go`|DML ディレクトリの SQL ファイルを種別ごとにマージ|
-|`worker`|`worker/`|`cmd/worker.go`|登録済み worker を起動（`worker <worker-name> [args...]`）|
+|`worker`|`worker/`|`cmd/worker.go`|登録済み worker を起動（`worker <worker-name>`）|
 |`outbox-relay`|`outbox/`|`cmd/outbox_relay.go`|outbox relay を起動。`replay` サブコマンドは dead 行を pending へ戻す|
+|`realtime-init`|`realtimeinit/`|`cmd/realtime_init.go`|Realtime Delivery の table（EventLog / StreamTicket / InstanceLease）を DynamoDB 互換 store に、fan-out の topic を SNS 互換 broker に作る。冪等な one-shot で、application の起動時には走らない|
 |`db-slot`|`dbslot/`|`cmd/db-slot.go`|共有 worktree プールから DB スロットをリースする（`acquire` / `release` / `heartbeat` / `status` / `env` / `require-owner`）|
 
 ## 構造
@@ -37,11 +36,25 @@ OS シグナル / golang-migrate）を結線する composition root は `cmd/`�
 - 各コマンドは `internal/cli/` 配下の1コアパッケージ + `cmd/` 配下の1薄殻ファイルで構成。
 - コアは Cobra・`internal/di`・OS シグナル・infrastructure（`infrastructure/rdb/driver` の型を除く）を
   import してはならない。注入された interface / 関数シームに対して動作する。
-  `internal/config` は許可される。強制されている境界は `.golangci-full.yaml` の `independent_cli`
+  `internal/config` は許可される。強制されている境界は `.golangci.yaml` の `independent_cli`
   depguard ルールであり、上位の層は deny するが `config` は deny しない。
 - CLI 層は feature のビジネスロジックを持たない（それは usecase / domain の責務）。
 - コマンド追加手順: `cmd/<command>.go`（Cobra 定義 + 実依存の結線）を追加し、コアロジックを
   `internal/cli/<command>/` に追加し、`registerCommands` に登録する。
+
+### 意図的にコマンドにしていないもの
+
+この規約が統べるのは**アプリケーションバイナリのサブコマンド** —— デプロイ先の環境が実行できなければ
+ならない操作である。ローカルの emulator しか相手にしない開発用ツールはそれに当たらず、
+[`scripts/`](../../scripts/README.md) に置く。両者は同じものの配置先を争っているのではない。
+
+それが見える対が `realtime-init` と `scripts/app/realtime-reset` で、この分割は意図的である。`realtime-init`
+は Realtime Delivery の table と topic を、local / CI と、IaC がそれらを用意しない環境のために作る。IaC が
+用意する環境では IaC が持ち主で、このコマンドは実行しない。サブコマンドである理由は runtime イメージに
+同梱されること（ADR-0101）で、IaC を持たない環境が `migrate-up` と同じく one-shot として実行できる。
+削除することはどの環境の操作でもなく、このバイナリの外に居ることが、実 AWS が拒む資格情報で署名できる理由になっている —— endpoint の
+検査とは独立に効く防御である。取り込めば app の `REALTIME_*` 資格情報が渡り、2 つの防御が 1 つになる。
+非対称を「揃える」目的で動かさないこと。
 
 ## テスト方針
 
@@ -58,7 +71,8 @@ OS シグナル / golang-migrate）を結線する composition root は `cmd/`�
   —— [`dbslot/`](dbslot/README.ja.md) を参照。
 - **薄い `cmd/` 殻はカバレッジゲートから除外**（`gen|cmd|mock|apperror|scripts`）。その実行時の正しさは
   CI boot チェックで担保: `app-di-startup-check`（serve → `/ready`）、`job-boot-check`（job dispatch）、
-  `worker-boot-check`（worker dispatch）、`migration-check`（up/down 往復）、`gen-*-artifacts-check`
+  `worker-boot-check`（worker dispatch）、`outbox-relay-boot-check`（relay の起動と drain）、
+  `migration-check`（up/down 往復）、`gen-*-artifacts-check`
   （codegen の dogfooding）——いずれも実 Postgres。
   DB アクセス挙動は実 Postgres に当てた repository テスト（`internal/infrastructure/rdb/testkit`）で担保。
 

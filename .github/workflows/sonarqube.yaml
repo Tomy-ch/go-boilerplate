@@ -1,45 +1,7 @@
 name: SonarQube Cloud Scan
+run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', github.event.pull_request.number, github.base_ref, github.event.action) || github.workflow }}
 
-# **Pull requests only, and that is a constraint rather than a preference.** SonarQube Cloud
-# analyzes one branch per organization on the free plan — every other branch is refused with
-# `Organization is not allowed to access data from non main branches`. Pull-request analysis
-# is exempt, which is why a pull request scans and a branch does not.
-#
-# A push trigger used to run here and it never once succeeded: the job died reading the
-# quality gate, and the steps that collect the findings and build the SARIF sit after that
-# read, so they never ran. Worse than the red run was what did reach code scanning from
-# earlier attempts — `Fetch issues` has no branch to ask about outside a pull request, so it
-# returns the organization's main branch, and those findings were published as if they
-# described the branch that was pushed. Alerts naming files this repository had already
-# deleted are what that looks like from the outside.
-#
-# Restoring a branch scan is a decision about the SonarQube Cloud organization (which branch
-# is its main, or whether the plan analyzes more than one), not about this file. Until that
-# is taken, `workflow_dispatch` stays as the way to re-run the analysis and watch what the
-# API answers — its findings do NOT reach code scanning, because the `report` job below is
-# gated on a pull-request context for the reason above.
-
-# 保護ブランチへの push でも走らせる。code scanning はアラートを「新しい解析がもう報告しない」
-# ことでしか閉じないので、既定ブランチの解析が走らないと、除外を足しても既存のアラートが
-# 永久に開いたまま残る。実際 database/seed の plsql:S1192 が 385 件、除外を入れたあとも
-# 開いたままになっていた（全 open の 76%）。判断済みのもので埋まったダッシュボードは、
-# 残りの本物を隠す。
 on:
-  push:
-    branches:
-      - 'release/*'
-      - develop
-      - staging
-      - production
-    paths:
-      - '.github/workflows/sonarqube.yaml'
-      - 'sonar-project.properties'
-      - '**/*.go'
-      - '**/*.ts'
-      - '**/*.tsx'
-      - '**/*.js'
-      - '**/*.mjs'
-      - '**/*.jsx'
   pull_request:
     paths:
       - '.github/workflows/sonarqube.yaml'
@@ -50,7 +12,6 @@ on:
       - '**/*.js'
       - '**/*.mjs'
       - '**/*.jsx'
-  workflow_dispatch:
 
 permissions:
   contents: read
@@ -68,19 +29,23 @@ jobs:
 
     steps:
       - name: Harden the runner
-        uses: step-security/harden-runner@b09bb98e06d4d774595224525879c09bc6e98c40 # v2.20.1
+        uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
         with:
           egress-policy: block
-          allowed-endpoints: >
-            agent.api.stepsecurity.io:443
-            api.github.com:443
-            github.com:443
-            codeload.github.com:443
-            objects.githubusercontent.com:443
-            raw.githubusercontent.com:443
-            release-assets.githubusercontent.com:443
-            *.actions.githubusercontent.com:443
-            *.blob.core.windows.net:443
+          dns-policy: allowed-domains-only
+          collect-process-info: false
+          enable-sudo: false
+          allowed-ips: |
+            127.0.0.100
+          allowed-domains: |
+            api.github.com
+            github.com
+            codeload.github.com
+            objects.githubusercontent.com
+            raw.githubusercontent.com
+            release-assets.githubusercontent.com
+            *.actions.githubusercontent.com
+            *.blob.core.windows.net
 
       - name: Resolve SonarQube credentials
         id: token
@@ -110,70 +75,54 @@ jobs:
 
     steps:
       - name: Harden the runner
-        uses: step-security/harden-runner@b09bb98e06d4d774595224525879c09bc6e98c40 # v2.20.1
+        uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
         with:
           egress-policy: block
-          allowed-endpoints: >
-            agent.api.stepsecurity.io:443
-            api.github.com:443
-            github.com:443
-            codeload.github.com:443
-            objects.githubusercontent.com:443
-            raw.githubusercontent.com:443
-            release-assets.githubusercontent.com:443
-            *.actions.githubusercontent.com:443
-            *.blob.core.windows.net:443
-            mise.jdx.dev:443
-            mise-versions.jdx.dev:443
-            mise.run:443
-            mise.en.dev:443
-            aquaproj.github.io:443
-            proxy.golang.org:443
-            sum.golang.org:443
-            index.golang.org:443
-            storage.googleapis.com:443
-            dl.google.com:443
-            go.dev:443
-            golang.org:443
-            downloads.sqlc.dev:443
-            nodejs.org:443
-            registry.npmjs.org:443
-            get.pnpm.io:443
-            astral.sh:443
-            pypi.org:443
-            files.pythonhosted.org:443
-            tuf-repo-cdn.sigstore.dev:443
-            rekor.sigstore.dev:443
-            fulcio.sigstore.dev:443
-            docker.io:443
-            index.docker.io:443
-            registry-1.docker.io:443
-            auth.docker.io:443
-            *.docker.io:443
-            production.cloudflare.docker.com:443
-            production.cloudfront.docker.com:443
-            mirror.gcr.io:443
-            ghcr.io:443
-            pkg-containers.githubusercontent.com:443
-            dl-cdn.alpinelinux.org:443
-            dl-cdn.alpinelinux.org:80
-            deb.debian.org:443
-            deb.debian.org:80
-            security.debian.org:443
-            security.debian.org:80
-            apt.postgresql.org:443
-            apt.postgresql.org:80
-            www.postgresql.org:443
-            archive.ubuntu.com:80
-            azure.archive.ubuntu.com:80
-            security.ubuntu.com:80
-            esm.ubuntu.com:443
-            motd.ubuntu.com:443
-            sonarcloud.io:443
-            *.sonarcloud.io:443
-            binaries.sonarsource.com:443
-            keyserver.ubuntu.com:443
-            keys.openpgp.org:443
+          dns-policy: allowed-domains-only
+          collect-process-info: false
+          enable-sudo: false
+          allowed-ips: |
+            127.0.0.100
+          allowed-domains: |
+            api.github.com
+            github.com
+            codeload.github.com
+            objects.githubusercontent.com
+            raw.githubusercontent.com
+            release-assets.githubusercontent.com
+            *.actions.githubusercontent.com
+            *.blob.core.windows.net
+            mise.jdx.dev
+            mise-versions.jdx.dev
+            mise.run
+            mise.en.dev
+            aquaproj.github.io
+            proxy.golang.org
+            sum.golang.org
+            index.golang.org
+            storage.googleapis.com
+            dl.google.com
+            go.dev
+            golang.org
+            downloads.sqlc.dev
+            nodejs.org
+            registry.npmjs.org
+            get.pnpm.io
+            astral.sh
+            pypi.org
+            files.pythonhosted.org
+            tuf-repo-cdn.sigstore.dev
+            rekor.sigstore.dev
+            fulcio.sigstore.dev
+            api.npmjs.org
+            api.osv.dev
+            npm.jsr.io
+            sonarcloud.io
+            *.sonarcloud.io
+            binaries.sonarsource.com
+            keyserver.ubuntu.com
+            *.keyserver.ubuntu.com
+            keys.openpgp.org
 
       # Sonar attributes an issue to the commit that introduced it, which it can only do
       # with the history present. fetch-depth: 0 is the vendor's documented requirement
@@ -185,7 +134,7 @@ jobs:
           persist-credentials: false
 
       - name: SonarQube Cloud scan
-        uses: SonarSource/sonarqube-scan-action@22918119ff8e1ca75a623e15c8296b6ea4fbe28f # v8.2.1
+        uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
 
@@ -302,14 +251,11 @@ jobs:
         run: |
           set -euo pipefail
 
-          SCOPE=""
-          if [ -n "${PR_NUMBER:-}" ]; then
-            SCOPE="&pullRequest=${PR_NUMBER}"
-          fi
+          : "${PR_NUMBER:?対象 PR の番号が必要です}"
 
           curl -sS --fail-with-body \
             -H "Authorization: Bearer ${SONAR_TOKEN}" \
-            "${SERVER_URL}/api/issues/search?componentKeys=${PROJECT_KEY}&resolved=false&ps=500${SCOPE}" \
+            "${SERVER_URL}/api/issues/search?componentKeys=${PROJECT_KEY}&resolved=false&ps=500&pullRequest=${PR_NUMBER}" \
             -o sonar-issues.json
         shell: bash
 
@@ -415,7 +361,7 @@ jobs:
 
       - name: Upload SonarQube report
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: sonarqube
           path: |
@@ -448,15 +394,7 @@ jobs:
           esac
         shell: bash
 
-  # The only job that writes outside this run, and the only one with no token. It runs even
-  # when the scan failed: a scan that was cut off still has to say so on the pull request,
-  # because a missing comment is indistinguishable from a clean scan.
-  #
-  # It also runs on a push to a protected branch, and that is what keeps code scanning honest.
-  # An alert closes only when a later analysis for the same ref stops reporting it, so without
-  # this upload the default branch never gets a second analysis and nothing ever closes —
-  # an exclusion added to sonar-project.properties silences the gate while the alert it was
-  # written for stays open forever. The PR comment stays pull-request-only; the SARIF does not.
+  # スキャン中断時にコメントがないと、PR 上で検出ゼロと区別できない。
   report:
     needs:
       - preflight
@@ -472,19 +410,23 @@ jobs:
 
     steps:
       - name: Harden the runner
-        uses: step-security/harden-runner@b09bb98e06d4d774595224525879c09bc6e98c40 # v2.20.1
+        uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
         with:
           egress-policy: block
-          allowed-endpoints: >
-            agent.api.stepsecurity.io:443
-            api.github.com:443
-            github.com:443
-            codeload.github.com:443
-            objects.githubusercontent.com:443
-            raw.githubusercontent.com:443
-            release-assets.githubusercontent.com:443
-            *.actions.githubusercontent.com:443
-            *.blob.core.windows.net:443
+          dns-policy: allowed-domains-only
+          collect-process-info: false
+          enable-sudo: false
+          allowed-ips: |
+            127.0.0.100
+          allowed-domains: |
+            api.github.com
+            github.com
+            codeload.github.com
+            objects.githubusercontent.com
+            raw.githubusercontent.com
+            release-assets.githubusercontent.com
+            *.actions.githubusercontent.com
+            *.blob.core.windows.net
 
       # The composite action below is read from the workspace, so the repository has to be
       # present even though nothing here scans it.
@@ -495,7 +437,7 @@ jobs:
 
       - name: Download SonarQube report
         continue-on-error: true
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: sonarqube
           path: reports
@@ -515,7 +457,7 @@ jobs:
       - name: Upload SonarQube SARIF to code scanning
         if: always()
         continue-on-error: true
-        uses: github/codeql-action/upload-sarif@5595ccaf912efad79be6eef63a5619ff05969be3 # v4.37.6
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: reports/sonarqube.sarif
           category: sonarqube
@@ -536,19 +478,23 @@ jobs:
 
     steps:
       - name: Harden the runner
-        uses: step-security/harden-runner@b09bb98e06d4d774595224525879c09bc6e98c40 # v2.20.1
+        uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
         with:
           egress-policy: block
-          allowed-endpoints: >
-            agent.api.stepsecurity.io:443
-            api.github.com:443
-            github.com:443
-            codeload.github.com:443
-            objects.githubusercontent.com:443
-            raw.githubusercontent.com:443
-            release-assets.githubusercontent.com:443
-            *.actions.githubusercontent.com:443
-            *.blob.core.windows.net:443
+          dns-policy: allowed-domains-only
+          collect-process-info: false
+          enable-sudo: false
+          allowed-ips: |
+            127.0.0.100
+          allowed-domains: |
+            api.github.com
+            github.com
+            codeload.github.com
+            objects.githubusercontent.com
+            raw.githubusercontent.com
+            release-assets.githubusercontent.com
+            *.actions.githubusercontent.com
+            *.blob.core.windows.net
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -582,11 +528,5 @@ jobs:
           title: "${{ steps.gap.outputs.title || '## ⚠️ SonarQube Cloud: CUT OFF (no result produced)' }}"
           body-file: sonarqube-unconfigured.md
 
-  # Deliberately no notification job of either kind. There is no notify-detection because
-  # Sonar's baseline over an existing codebase is not zero — it reports maintainability
-  # alongside security — so one keyed on "any finding" would fire regardless of what
-  # changed, which is the shape of a notification people learn to ignore; ESLint and Bearer
-  # are unwired for the same reason. There is no notify-failure either, because the trigger
-  # it watched was the scheduled run, and this workflow no longer has one (see the header):
-  # every remaining run belongs to a pull request, where the failure is already in front of
-  # the person who caused it.
+  # 既存の保守性の指摘で、変更と無関係な検出通知が送られるため、検出通知は配線しない。
+  # 失敗は PR 上で確認できる。README.md の「Notification triggers」を参照。

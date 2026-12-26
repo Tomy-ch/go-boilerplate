@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"go-boilerplate/internal/apperror"
+	"go-boilerplate/internal/domain/coupon"
 	"go-boilerplate/internal/domain/product"
 	"go-boilerplate/internal/domain/purchase"
 	"go-boilerplate/internal/domain/service/membership"
@@ -17,9 +18,9 @@ import (
 	"go-boilerplate/internal/usecase/boundary/auth"
 	"go-boilerplate/internal/usecase/boundary/authz"
 	"go-boilerplate/internal/usecase/boundary/clock"
+	outboxbndry "go-boilerplate/internal/usecase/boundary/outbox"
 	"go-boilerplate/internal/usecase/boundary/tx"
 	"go-boilerplate/internal/usecase/outbox"
-	"go-boilerplate/internal/usecase/purchase/command"
 	"go-boilerplate/internal/usecase/purchase/event"
 	"go-boilerplate/internal/usecase/purchase/query"
 	"go-boilerplate/pkg/decimal"
@@ -44,6 +45,8 @@ type CreatePurchaseParams struct {
 	UserID uuid.UUID
 	// Details は、購入明細の配列です。
 	Details []DetailParam
+	// CouponID は、適用するクーポンの ID です。nil の場合は値引きを行いません。
+	CouponID *uuid.UUID
 }
 
 // PurchaseDetailView は、購入明細のユースケース出力 DTO です。UnitPrice は価格スケール（ドル decimal）です。
@@ -53,17 +56,28 @@ type PurchaseDetailView struct {
 	UnitPrice decimal.Decimal
 }
 
-// PurchaseView は、購入 1 件分のユースケース出力 DTO です。金額はすべて USD セント単位の整数です。
+// PurchaseView は、購入 1 件分のユースケース出力 DTO です。金額の表現は CancelPurchaseView を参照。
 type PurchaseView struct {
 	Code           string
 	UserID         uuid.UUID
 	StatusID       uuid.UUID
 	SubtotalAmount int
+	DiscountAmount int
+	AppliedCoupon  *AppliedCouponView
 	TaxAmount      int
 	ShippingFee    int
 	TotalAmount    int
 	Details        []PurchaseDetailView
 	OrderedAt      time.Time
+}
+
+// AppliedCouponView は、購入に適用したクーポンのユースケース出力 DTO です。
+type AppliedCouponView struct {
+	ID            uuid.UUID
+	DiscountKind  string
+	DiscountValue decimal.Decimal
+	ScopeKind     string
+	ScopeTargetID *uuid.UUID
 }
 
 // CancelPurchaseParams は、購入キャンセルの入力パラメータです。
@@ -162,8 +176,9 @@ type Usecase interface {
 	// params.Window で注文日時の対象期間を、params.StatusCodes でステータスを絞り込めます
 	// （いずれもゼロ値は絞り込みなし）。
 	GetPurchases(ctx context.Context, authn *auth.Authn, params ListPurchasesParams) (*PurchaseListView, error)
-	// CancelPurchase は、本人の購入をキャンセルし、明細分の在庫を復元します。キャンセル・在庫復元・
-	// イベント発行は単一 tx で原子的に成立します。他ユーザーの購入・不存在はいずれも存在秘匿のため
+	// CancelPurchase は、本人の購入をキャンセルし、明細分の在庫を復元します。適用していたクーポンは
+	// 有効期限内なら未使用へ戻し、失効していれば使用済みのまま残します。キャンセル・クーポンの返却・
+	// 在庫復元・イベント発行は単一 tx で原子的に成立します。他ユーザーの購入・不存在はいずれも存在秘匿のため
 	// NotFound（404）、不正遷移は 409 を返します。
 	CancelPurchase(ctx context.Context, params CancelPurchaseParams) (CancelPurchaseView, error)
 	// PayPurchase は、本人の購入を支払い済みへ遷移させます。決済 SDK / PSP 連携は行わない擬似決済です。
@@ -174,9 +189,8 @@ type Usecase interface {
 	// 状態遷移とイベント発行は単一 tx で原子的に成立します。管理者でない場合は 403、不存在は 404、
 	// 二重発送・不正遷移は 409 を返します。
 	ShipPurchase(ctx context.Context, authn *auth.Authn, purchaseCode string) (ShipPurchaseView, error)
-	// DeliverPurchase は、購入を配達済みへ遷移させます。管理者専用・所有者不問の扱いは ShipPurchase を参照。
-	// 状態遷移とイベント発行は単一 tx で原子的に成立します。管理者でない場合は 403、不存在は 404、
-	// 二重配達・不正遷移は 409 を返します。
+	// DeliverPurchase は、購入を配達済みへ遷移させます。管理者専用・所有者不問の扱い、単一 tx の原子性、
+	// 403 / 404 の契約は ShipPurchase を参照。二重配達・不正遷移は 409 を返します。
 	DeliverPurchase(ctx context.Context, authn *auth.Authn, purchaseCode string) (DeliverPurchaseView, error)
 	// GetPurchaseDetail は、本人の購入 1 件を明細（商品名込み）とともに取得します。
 	// 他ユーザーの購入・不存在はいずれも NotFound（404）です（存在秘匿の理由は CancelPurchase を参照）。
@@ -191,9 +205,9 @@ type Usecase interface {
 type usecase struct {
 	tracer      observability.LayerTracer
 	txm         tx.Manager
-	cmd         command.CommandService
 	repo        purchase.Repository
 	productRepo product.Repository
+	couponRepo  coupon.Repository
 	userLock    user.LockRepository
 	detailQS    query.PurchaseDetailQueryService
 	feedQS      query.PurchaseFeedQueryService
@@ -213,9 +227,9 @@ type purchaseDraft struct {
 // New は、購入ユースケースを生成します。
 func New(
 	txm tx.Manager,
-	cmd command.CommandService,
 	repo purchase.Repository,
 	productRepo product.Repository,
+	couponRepo coupon.Repository,
 	userLock user.LockRepository,
 	detailQS query.PurchaseDetailQueryService,
 	feedQS query.PurchaseFeedQueryService,
@@ -227,9 +241,9 @@ func New(
 	return &usecase{
 		tracer:      tf.Usecase(),
 		txm:         txm,
-		cmd:         cmd,
 		repo:        repo,
 		productRepo: productRepo,
+		couponRepo:  couponRepo,
 		userLock:    userLock,
 		detailQS:    detailQS,
 		feedQS:      feedQS,
@@ -237,6 +251,21 @@ func New(
 		clock:       clock,
 		authorizer:  authorizer,
 	}
+}
+
+// detailProductIDs は、明細が参照する商品 ID を重複なく返します。
+func detailProductIDs(details []purchase.PurchaseDetail) []uuid.UUID {
+	seen := make(map[uuid.UUID]struct{}, len(details))
+	ids := make([]uuid.UUID, 0, len(details))
+	for _, d := range details {
+		if _, ok := seen[d.ProductID()]; ok {
+			continue
+		}
+		seen[d.ProductID()] = struct{}{}
+		ids = append(ids, d.ProductID())
+	}
+
+	return ids
 }
 
 // newPurchaseDraft は、購入・購入コード・各明細の ID を採番し、ドメイン入力と商品 ID 列を組み立てます。
@@ -277,58 +306,56 @@ func (u *usecase) CreatePurchase(ctx context.Context, params CreatePurchaseParam
 		return PurchaseView{}, err
 	}
 
-	var created *purchase.Purchase
-	// nested で最外 tx に乗る（tx 所有については docs/spec/purchase/usecase.md 冒頭を参照）。
+	now := u.clock.Now()
+
+	var (
+		created       *purchase.Purchase
+		appliedCoupon *coupon.Coupon
+	)
+	// nested で最外 tx に乗る（tx 所有については docs/spec/usecase/purchase.md 冒頭を参照）。
 	if txErr := u.txm.Do(ctx, func(ctx context.Context) error {
-		// ロック順序（ユーザー行 → 商品行、id 昇順）は docs/spec/purchase/usecase.md の Workflow を参照。
-		if uerr := u.ensurePurchaserActive(ctx, params.UserID); uerr != nil {
-			return uerr
-		}
-
-		// 在庫ロックは商品集約の読み取りなので、購入の書き込みポートではなく商品 Repository を通す。
-		products, lerr := u.productRepo.LockByIDs(ctx, draft.productIDs)
-		if lerr != nil {
-			return lerr
-		}
-		locked := make([]purchase.LockedProduct, len(products))
-		for i, p := range products {
-			locked[i] = purchase.NewLockedProduct(p.ID(), p.Price(), p.Quantity())
-		}
-
-		entity, nerr := purchase.New(draft.purchaseID, draft.code, params.UserID, draft.inputs, locked)
-		if nerr != nil {
-			return nerr
-		}
-
-		if cerr := u.cmd.CreatePurchase(ctx, entity); cerr != nil {
+		entity, redeemed, cerr := u.createPurchaseInTx(ctx, params, draft, now)
+		if cerr != nil {
 			return cerr
 		}
+		created, appliedCoupon = entity, redeemed
 
-		payload, perr := event.BuildCreated(entity)
-		if perr != nil {
-			return perr
-		}
-		if _, eerr := u.emit.Emit(ctx, outbox.EmitInput{
-			AggregateType: aggregateType,
-			AggregateID:   draft.purchaseID.String(),
-			EventType:     event.TypeCreated,
-			Payload:       payload,
-		}); eerr != nil {
-			return eerr
-		}
-
-		// 書き込み後、Repository 経由で再検証する（README の Verifying infrastructure against the domain）。
-		reread, rerr := u.repo.FindByID(ctx, draft.purchaseID)
-		if rerr != nil {
-			return rerr
-		}
-		created = reread
 		return nil
 	}); txErr != nil {
 		return PurchaseView{}, txErr
 	}
 
-	return toPurchaseView(created), nil
+	return toPurchaseView(created, appliedCoupon), nil
+}
+
+// applyRedeemedCoupon は、引き換えたクーポンの値引きを購入へ適用します。
+// 対象明細の組み立てと拒否の条件は docs/spec/usecase/purchase.md の § クーポンの適用（CreatePurchase）を参照。
+func applyRedeemedCoupon(entity *purchase.Purchase, redeemed *coupon.Coupon, products product.Products) error {
+	if redeemed == nil {
+		return nil
+	}
+
+	categories := make(map[uuid.UUID]uuid.UUID, len(products))
+	for _, p := range products {
+		categories[p.ID()] = p.Category().ID()
+	}
+
+	details := entity.Details()
+	lines := make([]coupon.Line, len(details))
+	for i, d := range details {
+		lines[i] = coupon.NewLine(coupon.LineAttributes{
+			ProductID:  d.ProductID(),
+			CategoryID: categories[d.ProductID()],
+			Subtotal:   d.LineTotal(),
+		})
+	}
+
+	amount, err := redeemed.DiscountFor(lines)
+	if err != nil {
+		return err
+	}
+
+	return entity.ApplyCoupon(redeemed.ID(), amount)
 }
 
 func (u *usecase) CancelPurchase(ctx context.Context, params CancelPurchaseParams) (CancelPurchaseView, error) {
@@ -338,50 +365,15 @@ func (u *usecase) CancelPurchase(ctx context.Context, params CancelPurchaseParam
 	now := u.clock.Now()
 
 	var detail *purchase.Detail
-	// tx 境界は PayPurchase のコメントを参照。CommandService（cmd）を使う理由・二重キャンセル対策は
-	// docs/spec/purchase/usecase.md § PATCH キャンセル を参照。
+	// tx 境界は PayPurchase のコメントを参照。二重キャンセル対策は
+	// docs/spec/usecase/purchase.md § PATCH キャンセル を参照。
 	if txErr := u.txm.Do(ctx, func(ctx context.Context) error {
-		locked, lerr := u.cmd.LockPurchase(ctx, params.PurchaseCode)
-		if lerr != nil {
-			return lerr
-		}
-
-		// 存在秘匿のため NotFound へ畳む理由は CancelPurchase の doc コメントを参照。
-		if locked.UserID() != params.UserID {
-			return xerrors.Wrap(apperror.ErrNotFound, "purchase not found")
-		}
-
-		domainEvent, cerr := locked.Cancel(now)
+		reread, cerr := u.cancelPurchaseInTx(ctx, params, now)
 		if cerr != nil {
 			return cerr
 		}
-
-		if perr := u.cmd.CancelPurchase(ctx, locked); perr != nil {
-			return perr
-		}
-
-		payload, berr := event.BuildCanceled(locked)
-		if berr != nil {
-			return berr
-		}
-		eventType, terr := event.WireType(domainEvent.Type())
-		if terr != nil {
-			return terr
-		}
-		if _, eerr := u.emit.Emit(ctx, outbox.EmitInput{
-			AggregateType: aggregateType,
-			AggregateID:   locked.ID().String(),
-			EventType:     eventType,
-			Payload:       payload,
-		}); eerr != nil {
-			return eerr
-		}
-
-		reread, rerr := u.repo.FindDetailByID(ctx, locked.ID())
-		if rerr != nil {
-			return rerr
-		}
 		detail = reread
+
 		return nil
 	}); txErr != nil {
 		return CancelPurchaseView{}, txErr
@@ -397,8 +389,8 @@ func (u *usecase) PayPurchase(ctx context.Context, params PayPurchaseParams) (Pa
 	now := u.clock.Now()
 
 	var detail *purchase.Detail
-	// この Do が最外 tx（本経路は Idempotency-Key を配線しない）。CommandService を使わない理由・
-	// 二重支払い対策は docs/spec/purchase/usecase.md § PATCH 支払い を参照。
+	// この Do が最外 tx（本経路は Idempotency-Key を配線しない）。
+	// 二重支払い対策は docs/spec/usecase/purchase.md § PATCH 支払い を参照。
 	if txErr := u.txm.Do(ctx, func(ctx context.Context) error {
 		locked, lerr := u.repo.LockByCode(ctx, params.PurchaseCode)
 		if lerr != nil {
@@ -432,6 +424,7 @@ func (u *usecase) PayPurchase(ctx context.Context, params PayPurchaseParams) (Pa
 			AggregateID:   locked.ID().String(),
 			EventType:     eventType,
 			Payload:       payload,
+			Channel:       outboxbndry.ChannelHTTP,
 		}); eerr != nil {
 			return eerr
 		}
@@ -468,8 +461,8 @@ func (u *usecase) ShipPurchase(
 	now := u.clock.Now()
 
 	var detail *purchase.Detail
-	// tx 境界・ADR-0034 の根拠は PayPurchase のコメントを参照。二重発送対策は
-	// docs/spec/purchase/usecase.md § PATCH 発送 を参照。
+	// tx 境界は PayPurchase のコメントを参照。二重発送対策は
+	// docs/spec/usecase/purchase.md § PATCH 発送 を参照。
 	if txErr := u.txm.Do(ctx, func(ctx context.Context) error {
 		locked, lerr := u.repo.LockByCode(ctx, purchaseCode)
 		if lerr != nil {
@@ -498,6 +491,7 @@ func (u *usecase) ShipPurchase(
 			AggregateID:   locked.ID().String(),
 			EventType:     eventType,
 			Payload:       payload,
+			Channel:       outboxbndry.ChannelHTTP,
 		}); eerr != nil {
 			return eerr
 		}
@@ -534,8 +528,8 @@ func (u *usecase) DeliverPurchase(
 	now := u.clock.Now()
 
 	var detail *purchase.Detail
-	// tx 境界・ADR-0034 の根拠は PayPurchase のコメントを参照。二重配達対策は
-	// docs/spec/purchase/usecase.md § PATCH 配達完了 を参照。
+	// tx 境界は PayPurchase のコメントを参照。二重配達対策は
+	// docs/spec/usecase/purchase.md § PATCH 配達完了 を参照。
 	if txErr := u.txm.Do(ctx, func(ctx context.Context) error {
 		locked, lerr := u.repo.LockByCode(ctx, purchaseCode)
 		if lerr != nil {
@@ -564,6 +558,7 @@ func (u *usecase) DeliverPurchase(
 			AggregateID:   locked.ID().String(),
 			EventType:     eventType,
 			Payload:       payload,
+			Channel:       outboxbndry.ChannelHTTP,
 		}); eerr != nil {
 			return eerr
 		}
@@ -582,8 +577,8 @@ func (u *usecase) DeliverPurchase(
 }
 
 // ensurePurchaserActive は、購入者を共有ロック付きで読み出し、購入してよい状態かの判定を
-// ドメインサービスへ委ねます。退会（排他ロック）と直列化されるため、確認を通った購入者は
-// tx の終了まで退会できません。エラー方針は docs/spec/purchase/usecase.md の Workflow を参照。
+// ドメインサービスへ委ねます。退会との直列化・エラー方針は docs/spec/usecase/purchase.md の
+// Workflow を参照。
 func (u *usecase) ensurePurchaserActive(ctx context.Context, userID uuid.UUID) error {
 	purchaser, err := u.userLock.LockShareByID(ctx, userID)
 	if err != nil {
@@ -595,7 +590,22 @@ func (u *usecase) ensurePurchaserActive(ctx context.Context, userID uuid.UUID) e
 	return membership.EnsurePurchasable(purchaser)
 }
 
-func toPurchaseView(p *purchase.Purchase) PurchaseView {
+// toAppliedCouponView は、適用したクーポンを出力 DTO の語彙へ写します。未適用の場合は nil です。
+func toAppliedCouponView(c *coupon.Coupon) *AppliedCouponView {
+	if c == nil {
+		return nil
+	}
+
+	return &AppliedCouponView{
+		ID:            c.ID(),
+		DiscountKind:  c.Discount().Kind().Name(),
+		DiscountValue: c.Discount().Value(),
+		ScopeKind:     c.Scope().Kind().Name(),
+		ScopeTargetID: c.Scope().TargetID(),
+	}
+}
+
+func toPurchaseView(p *purchase.Purchase, applied *coupon.Coupon) PurchaseView {
 	details := p.Details()
 	views := make([]PurchaseDetailView, len(details))
 	for i, d := range details {
@@ -610,6 +620,8 @@ func toPurchaseView(p *purchase.Purchase) PurchaseView {
 		UserID:         p.UserID(),
 		StatusID:       p.StatusID(),
 		SubtotalAmount: p.SubtotalAmount(),
+		DiscountAmount: p.DiscountAmount(),
+		AppliedCoupon:  toAppliedCouponView(applied),
 		TaxAmount:      p.TaxAmount(),
 		ShippingFee:    p.ShippingFee(),
 		TotalAmount:    p.TotalAmount(),
@@ -716,4 +728,250 @@ func toPayPurchaseView(d *purchase.Detail) PayPurchaseView {
 		OrderedAt:      d.OrderedAt,
 		PaidAt:         d.PaidAt,
 	}
+}
+
+// restoreCoupon は、キャンセルした購入が適用していたクーポンを未使用へ戻します。
+// クーポンを適用していない購入では何もしません。失効したクーポンは戻さず、それは失敗ではありません
+// （規則は docs/spec/usecase/purchase.md の § クーポンの返却（CancelPurchase））。
+func (u *usecase) restoreCoupon(ctx context.Context, couponID *uuid.UUID, now time.Time) error {
+	if couponID == nil {
+		return nil
+	}
+
+	c, err := u.couponRepo.LockByID(ctx, *couponID)
+	if err != nil {
+		return err
+	}
+
+	restored, rerr := c.Restore(now)
+	if rerr != nil {
+		return rerr
+	}
+	if !restored {
+		return nil
+	}
+
+	return u.couponRepo.UpdateUnused(ctx, c.ID())
+}
+
+// restoreStock は、キャンセルした明細ぶんの在庫を対象商品へ戻します。
+// 対象商品をロックしてからドメインで適用します。順序（id 昇順）は LockByIDs が担保します
+// （ADR-0036 (ordered-pessimistic-row-locks)）。
+func (u *usecase) restoreStock(ctx context.Context, details []purchase.PurchaseDetail) error {
+	products, err := u.productRepo.LockByIDs(ctx, detailProductIDs(details))
+	if err != nil {
+		return err
+	}
+
+	return u.applyStockDelta(ctx, products, details, 1)
+}
+
+// cancelPurchaseInTx は、購入キャンセルのトランザクション本体です。
+//
+// ロック順序（購入行 → クーポン行 → 商品行、id 昇順）は docs/spec/usecase/purchase.md の
+// § クーポンの返却（CancelPurchase）を参照。書き込み後は Repository 経由で再検証します
+// （internal/usecase/README.md の Verifying infrastructure against the domain）。
+func (u *usecase) cancelPurchaseInTx(
+	ctx context.Context, params CancelPurchaseParams, now time.Time,
+) (*purchase.Detail, error) {
+	locked, lerr := u.repo.LockByCode(ctx, params.PurchaseCode)
+	if lerr != nil {
+		return nil, lerr
+	}
+
+	// 存在秘匿のため NotFound へ畳む理由は CancelPurchase の doc コメントを参照。
+	if locked.UserID() != params.UserID {
+		return nil, xerrors.Wrap(apperror.ErrNotFound, "purchase not found")
+	}
+
+	domainEvent, cerr := locked.Cancel(now)
+	if cerr != nil {
+		return nil, cerr
+	}
+
+	if rerr := u.restoreCoupon(ctx, locked.CouponID(), now); rerr != nil {
+		return nil, rerr
+	}
+
+	if serr := u.restoreStock(ctx, locked.Details()); serr != nil {
+		return nil, serr
+	}
+
+	if perr := u.repo.UpdateCancelled(ctx, locked); perr != nil {
+		return nil, perr
+	}
+
+	payload, berr := event.BuildCanceled(locked)
+	if berr != nil {
+		return nil, berr
+	}
+	eventType, terr := event.WireType(domainEvent.Type())
+	if terr != nil {
+		return nil, terr
+	}
+	if _, eerr := u.emit.Emit(ctx, outbox.EmitInput{
+		AggregateType: aggregateType,
+		AggregateID:   locked.ID().String(),
+		EventType:     eventType,
+		Payload:       payload,
+		Channel:       outboxbndry.ChannelHTTP,
+	}); eerr != nil {
+		return nil, eerr
+	}
+
+	return u.repo.FindDetailByID(ctx, locked.ID())
+}
+
+// createPurchaseInTx は、購入作成のトランザクション本体です。
+//
+// ロック順序（ユーザー行 → クーポン行 → 商品行、id 昇順）は docs/spec/usecase/purchase.md の
+// § クーポンの適用（CreatePurchase）を参照。書き込み後は Repository 経由で再検証します
+// （internal/usecase/README.md の Verifying infrastructure against the domain）。
+func (u *usecase) createPurchaseInTx(
+	ctx context.Context, params CreatePurchaseParams, draft *purchaseDraft, now time.Time,
+) (*purchase.Purchase, *coupon.Coupon, error) {
+	if uerr := u.ensurePurchaserActive(ctx, params.UserID); uerr != nil {
+		return nil, nil, uerr
+	}
+
+	redeemed, rerr := u.redeemRequestedCoupon(ctx, params, now)
+	if rerr != nil {
+		return nil, nil, rerr
+	}
+
+	products, lerr := u.productRepo.LockByIDs(ctx, draft.productIDs)
+	if lerr != nil {
+		return nil, nil, lerr
+	}
+	locked := make([]purchase.LockedProduct, len(products))
+	for i, p := range products {
+		locked[i] = purchase.NewLockedProduct(p.ID(), p.Price(), p.Quantity())
+	}
+
+	entity, nerr := purchase.New(draft.purchaseID, draft.code, params.UserID, draft.inputs, locked)
+	if nerr != nil {
+		return nil, nil, nerr
+	}
+	if aerr := applyRedeemedCoupon(entity, redeemed, products); aerr != nil {
+		return nil, nil, aerr
+	}
+
+	// 充足（在庫超過が無いこと）は直前の purchase.New が locked と突き合わせて検証済み。
+	if serr := u.applyStockDelta(ctx, products, entity.Details(), -1); serr != nil {
+		return nil, nil, serr
+	}
+	if cerr := u.repo.Create(ctx, entity); cerr != nil {
+		return nil, nil, cerr
+	}
+	if uerr := u.markCouponUsed(ctx, redeemed, now); uerr != nil {
+		return nil, nil, uerr
+	}
+
+	reread, frerr := u.repo.FindByID(ctx, draft.purchaseID)
+	if frerr != nil {
+		return nil, nil, frerr
+	}
+
+	if eerr := u.emitCreated(ctx, reread); eerr != nil {
+		return nil, nil, eerr
+	}
+
+	return reread, redeemed, nil
+}
+
+// emitCreated は、購入作成のイベントを outbox へ積みます。受け取るのは書き込み後に読み直した集約です
+// （順序の理由は docs/spec/usecase/purchase.md の Workflow ⑥ を参照）。
+func (u *usecase) emitCreated(ctx context.Context, entity *purchase.Purchase) error {
+	payload, err := event.BuildCreated(entity)
+	if err != nil {
+		return err
+	}
+
+	if _, eerr := u.emit.Emit(ctx, outbox.EmitInput{
+		AggregateType: aggregateType,
+		AggregateID:   entity.ID().String(),
+		EventType:     event.TypeCreated,
+		Payload:       payload,
+		Channel:       outboxbndry.ChannelHTTP,
+	}); eerr != nil {
+		return eerr
+	}
+
+	return nil
+}
+
+// redeemRequestedCoupon は、要求にクーポンの指定があればそれを引き換えます。指定が無ければ nil を返します。
+func (u *usecase) redeemRequestedCoupon(
+	ctx context.Context, params CreatePurchaseParams, now time.Time,
+) (*coupon.Coupon, error) {
+	if params.CouponID == nil {
+		return nil, nil //nolint:nilnil // 「クーポンの指定が無い」を表す正当な状態で、エラーではない
+	}
+
+	return u.redeemCoupon(ctx, *params.CouponID, params.UserID, now)
+}
+
+// markCouponUsed は、引き換えたクーポンを使用済みとして確定させます。購入行を書いたあとに呼びます
+// （順序の理由は docs/spec/usecase/purchase.md の § クーポンの適用（CreatePurchase）を参照）。
+func (u *usecase) markCouponUsed(ctx context.Context, redeemed *coupon.Coupon, now time.Time) error {
+	if redeemed == nil {
+		return nil
+	}
+
+	return u.couponRepo.UpdateUsed(ctx, redeemed.ID(), now)
+}
+
+// redeemCoupon は、指定されたクーポンを行ロックのもとで検証し、使用済みへ遷移させます。
+// エラーの畳み方は docs/spec/usecase/purchase.md の § クーポンの適用（CreatePurchase）を参照。
+func (u *usecase) redeemCoupon(
+	ctx context.Context, couponID, userID uuid.UUID, now time.Time,
+) (*coupon.Coupon, error) {
+	c, err := u.couponRepo.LockByID(ctx, couponID)
+	if err != nil {
+		if xerrors.Is(err, apperror.ErrNotFound) {
+			return nil, notHeldError()
+		}
+		return nil, err
+	}
+	if !c.IsHeldBy(userID) {
+		return nil, notHeldError()
+	}
+
+	if rerr := c.Redeem(now); rerr != nil {
+		return nil, apperror.WithDetails(rerr, coupon.FieldCouponID)
+	}
+
+	return c, nil
+}
+
+// notHeldError は、保有していないクーポンを指した場合のエラーを組み立てます。
+func notHeldError() error {
+	return apperror.WithDetails(coupon.ErrNotHeld, coupon.FieldCouponID)
+}
+
+// applyStockDelta は、明細の数量 × sign を対象商品の在庫へ適用して永続化します。
+// sign は購入時に -1、キャンセルによる復元時に 1 を取ります。products はロック済みである必要があり、
+// 在庫の範囲判定は商品集約の AdjustStock が行います。
+func (u *usecase) applyStockDelta(
+	ctx context.Context, products product.Products, details []purchase.PurchaseDetail, sign int,
+) error {
+	byID := make(map[uuid.UUID]*product.Product, len(products))
+	for _, p := range products {
+		byID[p.ID()] = p
+	}
+
+	for _, d := range details {
+		p, ok := byID[d.ProductID()]
+		if !ok {
+			return xerrors.Wrap(apperror.ErrNotFound, "product not found for purchase detail")
+		}
+		if aerr := p.AdjustStock(sign * d.Quantity()); aerr != nil {
+			return aerr
+		}
+		if _, uerr := u.productRepo.UpdateStock(ctx, p); uerr != nil {
+			return uerr
+		}
+	}
+
+	return nil
 }

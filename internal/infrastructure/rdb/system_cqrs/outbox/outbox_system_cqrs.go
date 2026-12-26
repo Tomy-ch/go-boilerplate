@@ -32,7 +32,8 @@ func New(
 	}
 }
 
-// Insert は、業務 tx 内で outbox 行を 1 行 INSERT し、採番された message_id を返します。
+// Insert は、outbox 行を 1 行 INSERT して採番された message_id を返します。Headers が空なら '{}'、
+// OrderingKey が空なら ordering_key / ordering_sequence を NULL で書きます。
 func (s *store) Insert(ctx context.Context, p outboxbndry.EmitParams) (uuid.UUID, error) {
 	ctx, endSpan := s.tracer.Start(ctx)
 	defer endSpan()
@@ -42,13 +43,23 @@ func (s *store) Insert(ctx context.Context, p outboxbndry.EmitParams) (uuid.UUID
 		headers = []byte("{}")
 	}
 
+	var orderingKey *string
+	var orderingSequence *int64
+	if p.OrderingKey != "" {
+		orderingKey = &p.OrderingKey
+		orderingSequence = &p.OrderingSequence
+	}
+
 	db := gen.New(driver.New(ctx, s.db))
 	row, err := db.InsertOutbox(ctx, &gen.InsertOutboxParams{
-		AggregateType: p.AggregateType,
-		AggregateID:   p.AggregateID,
-		EventType:     p.EventType,
-		Payload:       p.Payload,
-		Headers:       headers,
+		AggregateType:    p.AggregateType,
+		AggregateID:      p.AggregateID,
+		EventType:        p.EventType,
+		Payload:          p.Payload,
+		Headers:          headers,
+		DeliveryChannel:  p.Channel.String(),
+		OrderingKey:      orderingKey,
+		OrderingSequence: orderingSequence,
 	})
 	if err != nil {
 		return uuid.UUID{}, pgerror.NormalizeError(err)
@@ -56,13 +67,21 @@ func (s *store) Insert(ctx context.Context, p outboxbndry.EmitParams) (uuid.UUID
 	return row.MessageID, nil
 }
 
-// ClaimPending は、pending 行を最大 limit 件ロックして返します。並行ワーカーが同一行を取得しません。
-func (s *store) ClaimPending(ctx context.Context, limit int32) ([]outboxbndry.PendingMessage, error) {
+// ClaimPending は、channel の pending 行のうち next_attempt_at が到来し、同じ ordering_key に未 publish の
+// 先行 ordering_sequence が無い行を id 順に最大 limit 件、FOR UPDATE SKIP LOCKED で取得します。
+func (s *store) ClaimPending(
+	ctx context.Context,
+	channel outboxbndry.Channel,
+	limit int32,
+) ([]outboxbndry.PendingMessage, error) {
 	ctx, endSpan := s.tracer.Start(ctx)
 	defer endSpan()
 
 	db := gen.New(driver.New(ctx, s.db))
-	rows, err := db.ClaimPendingOutbox(ctx, limit)
+	rows, err := db.ClaimPendingOutbox(ctx, &gen.ClaimPendingOutboxParams{
+		DeliveryChannel: channel.String(),
+		Limit:           limit,
+	})
 	if err != nil {
 		return nil, pgerror.NormalizeError(err)
 	}
@@ -76,12 +95,14 @@ func (s *store) ClaimPending(ctx context.Context, limit int32) ([]outboxbndry.Pe
 			Payload:   row.Payload,
 			Headers:   row.Headers,
 			Attempts:  row.Attempts,
+			CreatedAt: row.CreatedAt,
 		})
 	}
 	return messages, nil
 }
 
-// MarkPublished は、publish 成功行を published へ遷移します。
+// MarkPublished は、status = 'pending' の行だけを published へ遷移し published_at を NOW() にします。
+// pending でなければ 0 行更新で成功します。
 func (s *store) MarkPublished(ctx context.Context, id int64) error {
 	ctx, endSpan := s.tracer.Start(ctx)
 	defer endSpan()
@@ -93,27 +114,24 @@ func (s *store) MarkPublished(ctx context.Context, id int64) error {
 	return nil
 }
 
-// MarkFailed は、attempts を加算し last_error を記録し、加算後の attempts を返します。
-// 既に pending でない（並行処理で遷移済み）場合は 0 を返します。
-func (s *store) MarkFailed(ctx context.Context, id int64, lastErr string) (int32, error) {
+// MarkFailed は、status = 'pending' の行だけ attempts を +1 し、last_error と next_attempt_at を書き換えます。
+// pending でなければ 0 行更新で成功します。
+func (s *store) MarkFailed(ctx context.Context, id int64, lastErr string, nextAttemptAt time.Time) error {
 	ctx, endSpan := s.tracer.Start(ctx)
 	defer endSpan()
 
 	db := gen.New(driver.New(ctx, s.db))
-	attempts, err := db.MarkOutboxFailed(ctx, &gen.MarkOutboxFailedParams{
-		ID:        id,
-		LastError: &lastErr,
-	})
-	if err != nil {
-		if xerrors.Is(err, pgx.ErrNoRows) {
-			return 0, nil
-		}
-		return 0, pgerror.NormalizeError(err)
+	if _, err := db.MarkOutboxFailed(ctx, &gen.MarkOutboxFailedParams{
+		ID:            id,
+		LastError:     &lastErr,
+		NextAttemptAt: nextAttemptAt,
+	}); err != nil {
+		return pgerror.NormalizeError(err)
 	}
-	return attempts, nil
+	return nil
 }
 
-// MarkDead は、行を dead へ遷移します。
+// MarkDead は、status = 'pending' の行だけを dead へ遷移します。pending でなければ 0 行更新で成功します。
 func (s *store) MarkDead(ctx context.Context, id int64) error {
 	ctx, endSpan := s.tracer.Start(ctx)
 	defer endSpan()
@@ -125,7 +143,8 @@ func (s *store) MarkDead(ctx context.Context, id int64) error {
 	return nil
 }
 
-// ReplayDead は、dead 行を pending へ戻し、戻した件数を返します（messageID が nil なら全 dead 行）。
+// ReplayDead は、dead 行を pending へ戻して attempts = 0、last_error = NULL、next_attempt_at = NOW() にし、
+// 更新件数を返します。messageID が nil なら全 dead 行が対象です。
 func (s *store) ReplayDead(ctx context.Context, messageID *uuid.UUID) (int64, error) {
 	ctx, endSpan := s.tracer.Start(ctx)
 	defer endSpan()
@@ -138,7 +157,8 @@ func (s *store) ReplayDead(ctx context.Context, messageID *uuid.UUID) (int64, er
 	return affected, nil
 }
 
-// DeletePublished は、published_at が cutoff より古い行を limit 件まで削除し、削除件数を返します（GC）。
+// DeletePublished は、published_at が cutoff より古い published 行を published_at の古い順に limit 件まで
+// 削除し、削除件数を返します。
 func (s *store) DeletePublished(ctx context.Context, cutoff time.Time, limit int32) (int64, error) {
 	ctx, endSpan := s.tracer.Start(ctx)
 	defer endSpan()
@@ -154,13 +174,17 @@ func (s *store) DeletePublished(ctx context.Context, cutoff time.Time, limit int
 	return affected, nil
 }
 
-// OldestPendingCreatedAt は、最古 pending 行の created_at を返します（SLI=outbox lag 用）。
-func (s *store) OldestPendingCreatedAt(ctx context.Context) (time.Time, bool, error) {
+// OldestPendingCreatedAt は、channel の pending 行を id 順に 1 件読んで created_at を返します。
+// pgx.ErrNoRows は ok=false に写します。バックオフ中の行も含みます。
+func (s *store) OldestPendingCreatedAt(
+	ctx context.Context,
+	channel outboxbndry.Channel,
+) (time.Time, bool, error) {
 	ctx, endSpan := s.tracer.Start(ctx)
 	defer endSpan()
 
 	db := gen.New(driver.New(ctx, s.db))
-	createdAt, err := db.OldestPendingOutbox(ctx)
+	createdAt, err := db.OldestPendingOutbox(ctx, channel.String())
 	if err != nil {
 		if xerrors.Is(err, pgx.ErrNoRows) {
 			return time.Time{}, false, nil
@@ -168,4 +192,18 @@ func (s *store) OldestPendingCreatedAt(ctx context.Context) (time.Time, bool, er
 		return time.Time{}, false, pgerror.NormalizeError(err)
 	}
 	return createdAt, true, nil
+}
+
+// CountBlockedStreams は、channel の未 publish 行を ordering_key ごとに ordering_sequence 最小の 1 行
+// （DISTINCT ON）に絞り、その status が dead の ordering_key を数えます。
+func (s *store) CountBlockedStreams(ctx context.Context, channel outboxbndry.Channel) (int64, error) {
+	ctx, endSpan := s.tracer.Start(ctx)
+	defer endSpan()
+
+	db := gen.New(driver.New(ctx, s.db))
+	count, err := db.CountBlockedStreamsOutbox(ctx, channel.String())
+	if err != nil {
+		return 0, pgerror.NormalizeError(err)
+	}
+	return count, nil
 }

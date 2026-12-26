@@ -1,7 +1,5 @@
 # Shared Infra and the DB Slot Pool (parallel worktree development)
 
-日本語: [db-worktree-pool.ja.md](db-worktree-pool.ja.md)
-
 The mechanism that lets several git worktrees (and the main checkout) use a **single shared infra**
 in parallel without colliding. Compose services are split into two layers:
 
@@ -13,7 +11,7 @@ in parallel without colliding. Compose services are split into two layers:
 
 Worktree separation of the DB is "a different database inside the same instance"
 (`wt<N>_local` / `wt<N>_test`), not "a different container on a different port". That removes the
-need to allocate a host port per DB, so neither "another worktree holds 5432, so `make test` cannot
+need to allocate a host port per DB, so neither "another worktree holds 5432, so `make go-test` cannot
 run" nor "the main checkout's serve collides with a worktree's DB" can happen. For o11y, sharing is
 an advantage: the traces / metrics / logs of every checkout land in a single Grafana.
 
@@ -33,16 +31,16 @@ do so *silently*: the failure surfaces later as a test that passes against anoth
 migrations, or as a generated artifact rebuilt from a schema someone else was mid-migration on.
 `make require-db-owner` (`.makefiles/database/pool.mk`) is therefore a prerequisite of every target
 that resolves a database name — `db-migrate-*` / `db-seed` / `db-drop-tables` / `db-ensure` /
-`dump-schema`, plus `make test` / `test-cached` / `gen-test-repo` (a host-run `go test` reads
+`dump-schema`, plus `make go-test` / `go-test-cached` / `gen-test-repo` (a host-run `go test` reads
 `DB_NAME_TEST`) and `make serve` / `serve-build` / `serve-build-clean` (the app container reads
-`DB_NAME_LOCAL`). The check lives in `internal/cli/dbslot`. A linked worktree is identified by the
+the resolved `DB_LOCAL`). The check lives in `internal/cli/dbslot`. A linked worktree is identified by the
 `git-dir` ≠ `git-common-dir` split, so the main checkout and CI pass through untouched. The cases
 where `git` cannot answer at all are not treated alike: no `git` executable (the tool-runner
 containers) and no repository both pass through, since neither can be a worktree, while a directory
 that *is* a repository whose layout `git` will not report fails instead — a worktree cannot be ruled
 out there, and falling back silently is precisely what this guard exists to prevent.
 
-The consequence to know about: in a worktree, `make test` fails until you run `make slot-acquire`.
+The consequence to know about: in a worktree, `make go-test` fails until you run `make slot-acquire`.
 That is the point — before this guard it quietly ran against the shared `test` database.
 
 ## How it works
@@ -78,7 +76,9 @@ That is the point — before this guard it quietly ran against the shared `test`
   every target:
   - `DB_NAME_LOCAL` / `DB_NAME_TEST` = `wt<N>_local` / `wt<N>_test` (default `local` / `test`; a
     host-run `go test` connects through the shared DB on localhost:5432 to its own worktree database
-    under this name — read by the test configuration in `internal/config`)
+    under this name — read by the test configuration in `internal/config`). The app container does not
+    read this key: it takes the resolved `DB_LOCAL` that `db-slot env` emits, the same way it takes the
+    Realtime names
   - `API_HOST_PORT` = `8080+N` / `MOCK_AUTH_HOST_PORT` = `2010+N` / `DLV_HOST_PORT` = `2345+N` /
     `PPROF_HOST_PORT` = `6060+N` (every app-layer host port is relative to the slot number)
   - `SERVE_PROJECT` = `gobp-wt-N` (the app layer's compose project = `APP_PROJECT`)
@@ -94,7 +94,7 @@ That is the point — before this guard it quietly ran against the shared `test`
   in (see `database/seed/README.md`), so `db-reinit` / `db-seed` / `slot-acquire` all leave an identity
   that matches the environment. Data of this kind that you add later has to follow the slot the same
   way, rather than pinning the default port. Like the database name, the value reaches a host-run
-  `go test` only through `make` (`make test` / `test-cached` export it) — run DB-backed tests through
+  `go test` only through `make` (`make go-test` / `go-test-cached` export it) — run DB-backed tests through
   those targets, since a bare `go test` gets neither `DB_NAME_TEST` nor the slot's issuer.
 - **extension bootstrap**: after `CREATE DATABASE` (guarded by an existence check) for
   `wt<N>_local` / `wt<N>_test`, acquire sets the `pg_trgm` extension on each database (the same thing
@@ -147,7 +147,7 @@ Acquire a slot when working in a worktree in parallel.
 
 ```sh
 make slot-acquire    # lease a free slot and create/rebuild this worktree's databases
-make test            # connects from the host through localhost:5432 to wt<N>_test
+make go-test            # connects from the host through localhost:5432 to wt<N>_test
 make serve           # start the app as gobp-wt-N → curl localhost:$API_HOST_PORT (DB is the shared wt<N>_local)
 make slot-status     # show slot occupancy (database names / API ports)
 make slot-free       # release only the slot (databases stay warm, the worktree stays)
@@ -191,8 +191,7 @@ not passed. Run by mistake in the main checkout, it exits with an error without 
   same time, packages unrelated to your change fail with `failed to ping DB`, while `too many clients`
   never appears. The instance has connections to spare; what saturates is how many are being
   *established* at the same instant, and the ping budget expires while they queue. It does not take two
-  worktrees — lefthook's `pre-commit` / `pre-push` are `parallel: true`, so `make lint` and `make test`
-  overlap inside a single checkout. The test path is already tuned against this: see `DBCONN_MIN_CONNS`
+  worktrees — running `make go-lint` and `make go-test` at the same time in a single checkout is enough. The test path is already tuned against this: see `DBCONN_MIN_CONNS`
   and `DB_PING_TIMEOUT` in `env/README.md` for what `ci` sets and why, mirrored by the test
   configuration in `internal/config` for the paths that do not load an env file. To diagnose a
   recurrence: `pgrep -fl "go test"` then
@@ -231,7 +230,44 @@ not passed. Run by mistake in the main checkout, it exits with an error without 
   checkout. Per-slot queues are not pre-declared because the pool size is configurable
   (`GOBP_DB_POOL_MAX`), and a static list in the conf would silently stop covering the pool as soon as
   that value changed.
-- `sql_editor` / `docs_server` / `er_diagram_generator` / `mock_auth_server` sit in the `2000` range
+- **The Realtime Delivery emulators are shared instances that isolate by name.** Neither one needs a
+  conf change or an `infra-down` to separate two checkouts, which is what distinguishes them from
+  `elasticmq` above: `dynamodb_local` runs `-sharedDb`, so a single table namespace serves everyone,
+  and `goaws` creates topics and queues at runtime (`docker/goaws/goaws.yaml` declares none). In both
+  cases a branch isolates itself by choosing different names, and the `Resolver` in
+  `internal/cli/dbslot` chooses them: it suffixes `REALTIME_TOPIC`, `REALTIME_QUEUE_PREFIX` and
+  `REALTIME_TABLE_SUFFIX` with the slot and emits all three from `db-slot env`, so each worktree's
+  serve subscribes to its own topic and reads its own tables (`realtime_event_log_local_wt<N>` and its
+  two siblings, created by `make realtime-init` from the same value). `docker-compose.attach.yaml`
+  reads those values instead of deriving them a second time, and — unlike the host ports — keeps no
+  default of its own: it demands a value (`${REALTIME_TOPIC:?…}` and its two siblings). The no-slot
+  name already has an owner in the embedded `env/.env` that `LoadRealtimeBase` reads, and `db-slot env`
+  emits all three whether or not a slot is held, so a default here would be a copy that drifts the day
+  `env/.env` is edited. Demanding the value also closes what a `:-` default is: a sink for the empty
+  string, which compose would replace with the no-slot name and hand this worktree the main checkout's
+  resource. A `docker compose` invocation that bypasses `make` therefore stops at interpolation instead
+  of joining the main checkout's namespace in silence. A checkout holding no slot still keeps the
+  unsuffixed names, so the main checkout is unaffected. The table suffix is joined with `_` rather than the `-` the topic
+  and queue use, because `REALTIME_TABLE_SUFFIX` admits only lowercase letters, digits and underscores.
+
+  Both halves matter, and they fail differently when absent. Unsuffixed **tables** let one worktree
+  read a stream another wrote. An unsuffixed **topic** fails more narrowly but more surprisingly: a
+  wakeup for an unknown stream is a no-op, whereas a revocation is matched on `(subject, destination)`
+  and every worktree's database is seeded from the same fixtures, so revoking a ticket in one window
+  would close another window's connection for the same subject. `make realtime-smoke` isolates itself
+  the same way, under a per-run random name it deletes on exit.
+- **A slot's two stores are reset together.** Realtime Delivery allocates stream sequences in
+  PostgreSQL and keeps the delivered events in the DynamoDB EventLog, so rebuilding one without the
+  other leaves the allocator issuing numbers the log already holds. `Append` refuses that position —
+  correctly, since a different event ID at the same sequence is a real conflict — and the relay's
+  head-of-line blocking then stops that stream. Every path that rebuilds a **local** database
+  therefore ends in `make realtime-reset`, which drops that checkout's three tables — `slot-acquire`,
+  `db-local-reinit` and `db-init-local` alike, since the hazard follows the database rather than the
+  slot. `realtime-provision` creates them again on the next `make serve`; the test database has no
+  paired store, so its rebuild does not carry the reset. Only streams with a fixed identifier can
+  collide at all (a per-subject stream gets a fresh UUID from the reseed), which is what makes the
+  failure rare enough to be confusing rather than obvious.
+- `sql_editor` / `docs_server` / `mock_auth_server` sit in the `2000` range
   because none of them has a de-facto port of its own. The rule, and why that range is safe, are in
   [`local-environment.md`](local-environment.md).
 - The wiring spans `docker/`, `internal/cli/dbslot`, and `.makefiles/`, so update this document

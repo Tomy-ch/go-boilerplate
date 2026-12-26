@@ -11,6 +11,64 @@ import (
 	uuid "go-boilerplate/pkg/uuid"
 )
 
+// キャンペーンの受け取り記録
+type CampaignClaims struct {
+	// ID
+	ID uuid.UUID
+	// 受け取り元のキャンペーンID
+	CampaignID uuid.UUID
+	// 受け取った利用者のユーザーID
+	UserID uuid.UUID
+	// 受け取りで発行されたクーポンのID
+	CouponID uuid.UUID
+	// 受け取り日時
+	ClaimedAt time.Time
+	// 作成日時
+	CreatedAt time.Time
+	// 更新日時
+	UpdatedAt time.Time
+}
+
+// キャンペーン
+type Campaigns struct {
+	// ID
+	ID uuid.UUID
+	// キャンペーンコード（正規化済み。大文字・前後空白なし）
+	Code string
+	// 配るクーポンの値引き種別の名前。閉じた集合を所有するのはクーポン側で、キャンペーンは名前を保つ
+	DiscountKind string
+	// 配るクーポンの値引きの値（定額なら金額、定率なら率）
+	DiscountValue decimal.Decimal
+	// 配るクーポンの値引き上限（上限なしまたは定額のときNULL）
+	DiscountMaxAmount *int64
+	// 配るクーポンの適用範囲種別の名前。閉じた集合を所有するのはクーポン側で、キャンペーンは名前を保つ
+	ScopeKind string
+	// 配るクーポンの適用範囲の対象ID（全体のときNULL）
+	ScopeTargetID *uuid.UUID
+	// 配るクーポンの最低購入金額（条件なしのときNULL）
+	CouponMinPurchaseAmount *int64
+	// 配るクーポンの利用開始日時（発行時点から使えるときNULL）
+	CouponUsableFrom *time.Time
+	// 配るクーポンの有効期限
+	CouponExpiresAt time.Time
+	// 配布期間の開始日時
+	StartsAt time.Time
+	// 配布期間の終了日時
+	EndsAt time.Time
+	// 総枚数上限
+	TotalLimit int32
+	// 1人あたり上限
+	PerUserLimit int32
+	// 発行済み枚数。返却では減らない
+	IssuedCount int32
+	// 停止日時（停止していないときNULL）
+	SuspendedAt *time.Time
+	// 作成日時
+	CreatedAt time.Time
+	// 更新日時
+	UpdatedAt time.Time
+}
+
 // カート明細
 type CartItems struct {
 	// ID
@@ -47,6 +105,38 @@ type Carts struct {
 	UpdatedAt time.Time
 }
 
+// クーポン
+type Coupons struct {
+	// ID
+	ID uuid.UUID
+	// 受給者のユーザーID
+	UserID uuid.UUID
+	// 値引き種別コード
+	DiscountKind int16
+	// 値引きの値（定額なら金額、定率なら率）
+	DiscountValue decimal.Decimal
+	// 適用範囲種別コード
+	ScopeKind int16
+	// 適用範囲の対象ID（カテゴリIDまたは商品ID。全体のときNULL）
+	ScopeTargetID *uuid.UUID
+	// 有効期限
+	ExpiresAt time.Time
+	// 使用日時
+	UsedAt *time.Time
+	// 発行日時
+	IssuedAt time.Time
+	// 作成日時
+	CreatedAt time.Time
+	// 更新日時
+	UpdatedAt time.Time
+	// 使うために必要な購入額の下限（条件なしのときNULL）
+	MinPurchaseAmount *int64
+	// 定率の値引きが1回に引ける額の上限（上限なしまたは定額のときNULL）
+	DiscountMaxAmount *int64
+	// 使えるようになる日時（発行時点から使えるときNULL）
+	UsableFrom *time.Time
+}
+
 // 冪等性キー
 type IdempotencyKeys struct {
 	// ID
@@ -75,6 +165,36 @@ type IdempotencyKeys struct {
 	ExpiresAt time.Time
 }
 
+// 問い合わせ
+type Inquiries struct {
+	// ID
+	ID uuid.UUID
+	// 問い合わせを開始した利用者のユーザーID
+	UserID uuid.UUID
+	// 作成日時
+	CreatedAt time.Time
+	// 最後にメッセージが追加された日時
+	UpdatedAt time.Time
+}
+
+// 問い合わせメッセージ
+type InquiryMessages struct {
+	// ID
+	ID uuid.UUID
+	// 所属する問い合わせのID
+	InquiryID uuid.UUID
+	// 送り手の種別（user / operator）
+	AuthorKind string
+	// 送り手のユーザーID
+	AuthorSubjectID uuid.UUID
+	// 本文
+	Body string
+	// 問い合わせ内の位置（1 起算）
+	StreamSequence int64
+	// 作成日時
+	CreatedAt time.Time
+}
+
 // トランザクショナル outbox（ドメインイベントの信頼 publish）
 type Outbox struct {
 	// ID
@@ -101,6 +221,14 @@ type Outbox struct {
 	CreatedAt time.Time
 	// publish 完了日時（published 遷移時刻）
 	PublishedAt *time.Time
+	// 配送チャネル（http / realtime）。relay は 1 チャネルのみを claim する
+	DeliveryChannel string
+	// 順序保証の単位（ストリーム）。順序を持たないチャネルは NULL
+	OrderingKey *string
+	// ordering_key 内の位置。順序を持たないチャネルは NULL
+	OrderingSequence *int64
+	// 次に claim してよい時刻（再試行のバックオフ）
+	NextAttemptAt time.Time
 }
 
 // 都道府県
@@ -195,6 +323,8 @@ type Products struct {
 	CreatedAt time.Time
 	// 更新日時
 	UpdatedAt time.Time
+	// 廃番日時
+	DiscontinuedAt *time.Time
 }
 
 // 購入詳細
@@ -263,6 +393,18 @@ type Purchases struct {
 	CreatedAt time.Time
 	// 更新日時
 	UpdatedAt time.Time
+	// 適用したクーポンのID（未使用のときNULL）
+	CouponID *uuid.UUID
+	// 値引き額
+	DiscountAmount int64
+}
+
+// ストリーム採番（1 ストリーム 1 行、gap なし単調増加）
+type RealtimeStreamSequences struct {
+	// ストリーム識別子
+	StreamID string
+	// 採番済みの最後の位置（1 起算）
+	LastSequence int64
 }
 
 // ロール

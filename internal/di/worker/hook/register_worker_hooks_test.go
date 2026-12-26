@@ -68,7 +68,7 @@ func TestRegisterWorkerHooks(t *testing.T) {
 			engine := newTestEngine(t, log)
 			state := workerengine.NewState()
 			done := make(chan error, 1)
-			state.Set("missing-worker", nil, done)
+			state.Set("missing-worker", done)
 
 			wc := config.NewWorkerConfig(config.MockConfigForTest(t))
 			// 並列サブテスト間で health listener の既定ポート(:8081)が衝突するため空きポートを使う。

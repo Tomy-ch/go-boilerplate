@@ -1,14 +1,20 @@
-# mise.toml が宣言するツールの供給網 cooldown を緊急に外すための lockfile（SSOT）。
+# ツールの供給網 cooldown を指定した版に限って外すための lockfile。
 # make tool-cooldown-gate / tool-cooldown-audit と .github/workflows/tool-cooldown.yaml が読む。
 #
 # 1 行 1 エントリ。形式は以下で、3 つのキーは順序も含めてすべて必須。
-# key は mise.toml に書かれたキーそのもの（短縮名なら短縮名のまま）。
+# key は mise.toml または mise.tool.toml に書かれたキーそのもの（短縮名なら短縮名のまま）。
+# python/*.in の場合は pypi:<package>[<extras>] の形式を使う。
 #
 #   "<key>@<version>" = { expires = YYYY-MM-DD, issue = <N>, reason = "..." }
 #
-# expires は必ず置く。期限切れ・上限（今日から 3 ヶ月）超過・mise.toml に無いエントリは、
+# expires は必ず置く。期限切れ、上限（今日から 3 ヶ月）の超過、宣言が無いエントリは、
 # gate / audit のどちらでも失敗する。期限を持たせるのは、外したまま放置されたバイパスを
 # 恒久 allowlist と区別できるようにするため。上限を置くのは、期限を遠い未来へ置くだけで
 # 同じ状態を作れてしまうため。運用は .github/zizmor.yml と同じで、解決したらエントリを消す。
 #
-# 期限切れは mise.toml が変わらなくても訪れるので、回収はスケジュール実行が担う。
+# 期限切れは宣言が変わらなくても訪れるので、回収はスケジュール実行が担う。
+
+"npm:markdownlint-cli2@0.25.0" = { expires = 2026-12-29, issue = 1642, reason = "供給網トリアージ LOW。発行者継続、配布20ファイルが公開タグと一致、実行時依存の変更は冷却期間を満たす js-yaml のパッチのみ" }
+"uv@0.13.16" = { expires = 2026-12-30, issue = 1735, reason = "供給網トリアージ LOW。Python 3.14.11 の取得に必要。公式の変更不能なリリースで、主要3配布物の署名とタグコミットの一致を確認。Linux x64 は約295万取得で公開侵害報告なし。CI とツールランナーに使用" }
+"go:github.com/go-delve/delve/cmd/dlv@1.28.0" = { expires = 2026-12-26, issue = 1905, reason = "供給網トリアージ LOW。公開者は継続。Go モジュールのチェックサムと公式タグのコミットを照合。Go の最小版引き上げと既存デバッガーの対応範囲内の修正で、Go 依存の増加はない" }
+"hadolint@2.17.0" = { expires = 2027-01-02, issue = 1905, reason = "供給網トリアージ LOW。公開者は継続。Linux の amd64 と arm64 の配布物を公式のタグコミットの署名と照合。Dockerfile の検査改善と XML 出力ライブラリ変更に対応" }

@@ -7,9 +7,9 @@ INSERT INTO product_images (
     image_path,
     display_sort
 ) VALUES
-(
-    sqlc.arg('id'),
-    sqlc.arg('product_id'),
-    sqlc.arg('image_path'),
-    sqlc.arg('display_sort')
-);
+    (
+        sqlc.arg('id'),
+        sqlc.arg('product_id'),
+        sqlc.arg('image_path'),
+        sqlc.arg('display_sort')
+    );

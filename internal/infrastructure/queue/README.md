@@ -31,7 +31,7 @@ retargeting.
 |GCP|Pub/Sub|`gcr.io/google.com/cloudsdktool/google-cloud-cli:emulators`|Google Cloud SDK terms|Google|
 
 Selection follows the same rule as every other dependency here — one replaceable job per
-component ([ADR-0077 (library-selection-policy)](../../../docs/adr/0077-library-selection-policy.md)) — so a single-purpose
+component ([ADR-0081 (library-selection-policy)](../../../docs/adr/0081-library-selection-policy.md)) — so a single-purpose
 emulator is preferred over a suite that emulates a whole cloud. Notes per choice:
 
 - **ElasticMQ** emulates SQS and nothing else, and its native image is small enough to start per
@@ -52,7 +52,7 @@ not apply. `queue/` itself holds no Go code; these viewpoints govern the adapter
 adapter that needs its own is expected to declare one in its package README rather than widen this.
 
 - **The broker is a generated mock of the SDK's API client, and the container above is not a test
-  dependency.** `make test` starts nothing: the emulator table exists for `make serve` and for manual
+  dependency.** `make go-test` starts nothing: the emulator table exists for `make serve` and for manual
   verification of behaviour an SDK mock cannot represent (real visibility timeouts, redrive). Naming a
   queue URL in a test is a fixture string, never a connection.
 - **The SDK call is asserted, not just the outcome.** An adapter's job is to translate a boundary call

@@ -46,7 +46,7 @@ mise install uv
 # `--clear` rather than reusing an existing venv: `uv pip install` only adds, so a package dropped
 # from the lockfile since the last run would survive in a reused environment. Without the flag
 # `uv venv` refuses outright, which is what made a second run of this script fail.
-mise exec uv -- uv venv --clear --python "$(mise config get tools.python)" "$VENV"
+mise exec uv -- uv venv --clear --python "$(mise config get --file mise.toml tools.python)" "$VENV"
 # `--require-hashes` refuses any entry without a version and a hash, so a
 # tampered lockfile fails here instead of installing.
 mise exec uv -- uv pip install \

@@ -1,15 +1,13 @@
 # 直接依存インベントリ
 
-English: [dependencies.md](dependencies.md)
-
 本プロジェクトの直接的なサードパーティ依存を、それぞれが担う**単一の責務**でグループ化した
 **生きた目録**です。ADR と異なり、この一覧は `go.mod` に追従して*変化することを前提*とした
 参照であり、不変の記録ではありません。
 
 - 依存採用の**ポリシー**（一責務 = 一関心）は決定であり ADR です:
-  [`ADR-0077`](../adr/0077-library-selection-policy.ja.md)。
+  [`ADR-0081`](../adr/0081-library-selection-policy.ja.md)。
 - 2 つの上流にまたがる **bridge / instrumentation** ライブラリは、そのポリシーの
-  境界のある例外として受容します: [`ADR-0078`](../adr/0078-bridge-instrumentation-exceptions.ja.md)。
+  境界のある例外として受容します: [`ADR-0082`](../adr/0082-bridge-instrumentation-exceptions.ja.md)。
 
 > この表は `go.mod`（`require` ブロックの非 indirect エントリ）と同期を保つこと。以下の
 > バージョンはスナップショットであり正ではありません（正は `go.mod`）。
@@ -41,7 +39,9 @@ English: [dependencies.md](dependencies.md)
 | Testing | `stretchr/testify` | アサーション |
 | Messaging / worker | `aws/aws-sdk-go-v2` | AWS API クライアントコア（object storage / queue の両 adapter が共有） |
 | Storage | `aws/aws-sdk-go-v2/service/s3` | S3 互換オブジェクトストレージのクライアント（ローカルは Garage） |
-| Messaging / worker | `aws/aws-sdk-go-v2/service/sqs` | SQS クライアント（pull-ack worker）。配線は削除可能なサンプル群からのみ — [ADR-0053](../adr/0053-broker-sdk-isolation-measured-as-coupling.ja.md) 参照 |
+| Realtime Delivery | `aws/aws-sdk-go-v2/service/dynamodb` | EventLog / StreamTicket / InstanceLease の store の DynamoDB クライアント（ローカルは DynamoDB Local） |
+| Realtime Delivery | `aws/aws-sdk-go-v2/service/sns` | instance fan-out（`infrastructure/realtime`: wakeup / revocation の publish、instance ごとの subscription）と `scripts/app/realtime-smoke` のための SNS クライアント |
+| Messaging / worker, Realtime Delivery | `aws/aws-sdk-go-v2/service/sqs` | SQS クライアント。pull-ack worker のアダプタ（配線は削除可能なサンプル群からのみ — [ADR-0053](../adr/0053-broker-sdk-isolation-measured-as-coupling.ja.md) 参照）と、Realtime Delivery の fan-out における instance ごとの queue（`infrastructure/realtime`） |
 | Metrics exposition | `prometheus/client_golang` | Prometheus 形式メトリクスエンドポイント + カスタムコレクタ |
 | Metrics exposition | `prometheus/client_model` | Prometheus メトリクスデータモデル（共有型） |
 | Observability (otel core) | `go.opentelemetry.io/otel`（+ `trace` / `metric`） | OpenTelemetry API |
@@ -56,12 +56,12 @@ English: [dependencies.md](dependencies.md)
 otel core グループには pre-v1.0（`v0.x`）モジュール（OTLP ログエクスポータと `sdk/log`）が
 含まれますが、いずれも**単一**の上流（OpenTelemetry 自体）に結合しており 2 つではないため、
 ポリシー内で例外扱いしません。OTLP エクスポータは `contrib/exporters/autoexport` ではなく
-typed な `OBS_*` config から明示的に構築されます（[ADR-0071](../adr/0071-config-driven-observability-gating.ja.md) 参照）。
+typed な `OBS_*` config から明示的に構築されます（[ADR-0075](../adr/0075-config-driven-observability-gating.ja.md) 参照）。
 
 ## bridge / instrumentation 例外
 
 以下は**独立にバージョニングされる 2 つの上流**（フレームワーク/ライブラリ × OpenTelemetry）に
-またがるため「一関心・一上流」から外れ、[ADR-0078](../adr/0078-bridge-instrumentation-exceptions.ja.md)
+またがるため「一関心・一上流」から外れ、[ADR-0082](../adr/0082-bridge-instrumentation-exceptions.ja.md)
 に基づき境界のある例外として受容します。
 
 | ライブラリ | 結合 | 役割 |
@@ -78,5 +78,5 @@ typed な `OBS_*` config から明示的に構築されます（[ADR-0071](../ad
 
 - 以前この依存表は `docs/decisions.md` にインラインでしたが、ドリフトしていました
   （`net/http/otelhttp` 計装と `otel/sdk/log` SDK が欠落）。**目録**（本ファイル）を
-  **ポリシー**（[ADR-0077](../adr/0077-library-selection-policy.ja.md)）から分離した理由がこれで、
+  **ポリシー**（[ADR-0081](../adr/0081-library-selection-policy.ja.md)）から分離した理由がこれで、
   不変の決定が `go.mod` を追う一覧を抱えなくて済むようになりました。

@@ -1,7 +1,6 @@
 package authz
 
 // sample-api:begin
-// サンプル EC の操作。Action 型と String は基盤として残す。
 const (
 	// ActionUserList は、ユーザーの列挙操作（一覧・フィード・検索、admin）を表します。
 	ActionUserList Action = "user:list"
@@ -19,10 +18,14 @@ const (
 	ActionProductUpdate Action = "product:update"
 	// ActionProductStockUpdate は、商品在庫の増減操作（admin）を表します。
 	ActionProductStockUpdate Action = "product:stock:update"
+	// ActionProductDiscontinue は、商品の廃番操作と、その影響の見積もりの参照（admin）を表します。
+	// 参照が実行と同一の Action を共有する理由は docs/spec/usecase/product.md の
+	// GetDiscontinueImpact を参照。
+	ActionProductDiscontinue Action = "product:discontinue"
 	// ActionProductListLowStock は、在庫僅少商品一覧の参照操作（admin）を表します。
 	ActionProductListLowStock Action = "product:low-stock:list"
 	// ActionProductReadUnpublished は、未公開商品を含む商品の参照操作（admin）を表します。
-	// 一覧・一致件数・詳細が同じ能力を共有するため、3 つの経路で同一の Action を用います。
+	// 3 経路が同一の Action を共有する理由は docs/spec/usecase/product.md の Overview を参照。
 	ActionProductReadUnpublished Action = "product:unpublished:read"
 	// ActionPurchaseReadAll は、購入者を問わない購入の参照操作（admin）を表します。
 	ActionPurchaseReadAll Action = "purchase:all:read"
@@ -34,6 +37,25 @@ const (
 	ActionPurchaseDeliver Action = "purchase:deliver"
 	// ActionDashboardRead は、ダッシュボード集計の参照操作（admin）を表します。
 	ActionDashboardRead Action = "dashboard:read"
+	// ActionInquiryList は、問い合わせの列挙操作（admin）を表します。
+	ActionInquiryList Action = "inquiry:list"
+	// ActionInquiryReadAll は、利用者を問わない問い合わせの参照操作（admin）を表します。
+	ActionInquiryReadAll Action = "inquiry:read-all"
+	// ActionInquiryReply は、問い合わせへの回答操作（admin）を表します。
+	ActionInquiryReply Action = "inquiry:reply"
+	// ActionInquiryFeedSubscribe は、問い合わせ更新フィードの購読操作（admin）を表します。
+	ActionInquiryFeedSubscribe Action = "inquiry-feed:subscribe"
+	// ActionCouponIssue は、受給者を名指ししたクーポンの発行（admin）を表します。
+	ActionCouponIssue Action = "coupon:issue"
+	// ActionCouponBulkIssue は、販促クーポンの一括発行（admin）を表します。
+	// 受給者を名指しする発行とは別の Action です。理由は docs/spec/usecase/coupon.md の Overview を参照。
+	ActionCouponBulkIssue Action = "coupon:bulk-issue"
+	// ActionCampaignDefine は、キャンペーンの定義（admin）を表します。
+	ActionCampaignDefine Action = "campaign:define"
+	// ActionCampaignList は、キャンペーンの列挙操作（admin）を表します。
+	ActionCampaignList Action = "campaign:list"
+	// ActionCampaignSuspend は、キャンペーンの停止（admin）を表します。
+	ActionCampaignSuspend Action = "campaign:suspend"
 )
 
 // sample-api:end

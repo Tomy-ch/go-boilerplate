@@ -1,7 +1,5 @@
 # OpenAPI Guide (`openapi/`)
 
-English | [日本語](README.ja.md)
-
 This directory contains the **OpenAPI definitions** used in this project.
 
 - Modular structure using Redocly
@@ -37,6 +35,16 @@ Generated components:
 - Handler interfaces (`gen/server.gen.go`)
 - Request/Response types (`gen/type.gen.go`)
 - Validation spec (`gen/validate.gen.go`)
+
+## Handoff after sharing a pre-merge bundle
+
+If you shared `openapi/openapi.gen.yaml` with a downstream team before merge, update the existing downstream handoff issue after merge.
+
+1. Record the full SHA of the commit that merged the PR and the artifact path `openapi/openapi.gen.yaml` so the consumer can fetch that exact bundle.
+2. Compare the Git blob IDs at that path using the full SHAs of the commit you shared and the commit that merged the PR. For each SHA, set `sha` to that value and run `git rev-parse --verify "${sha}:openapi/openapi.gen.yaml"`. If either ID is unavailable, report that bundle equality is unverified. If the IDs match, report that the bundles are byte-identical.
+3. If the IDs differ, review the bundle diff for the operations the consumer uses, including the shared schemas they reference. Record the affected `operationId` values or shared schemas and any confirmed action for the consumer. Say explicitly when the bundle differs but the consumer's operations are unaffected, or when the impact could not be determined.
+
+The downstream team owns the update to its pinned fetch ref.
 
 ## Position in Architecture
 
@@ -166,6 +174,7 @@ Breaking changes → create `/v2/` alongside `/v1/`
 ### Security
 
 - JWT (BearerAuth) for authenticated endpoints
+- An opaque stream ticket in the query (`StreamTicket`, `apiKey` / `in: query`) for the SSE endpoint only — the browser `EventSource` cannot set headers (ADR-0074 (query-ticket-stream-authentication)). The ticket is short-lived, bound to one destination, stored hashed, and stripped from logs by `httpstack/redaction`; do not reuse the scheme for anything a Bearer token can protect
 - Resource ownership validated via `sub` claim in Usecase/Middleware
 - UUID as public identifiers — see `secure-uuid.md` for security evaluation
 - IDOR protection required

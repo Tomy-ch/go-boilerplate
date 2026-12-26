@@ -6,16 +6,16 @@
 # A step nobody is reminded to run is a step that stops being run, so it is scheduled rather than
 # left to a `make` target somebody remembers on a Monday.
 #
-# Nothing here reads a model. The tally, the clustering key and the score are all counted from the
-# observation blocks the issues already carry, which is why this runs on a plain runner while
-# `closed-loop-summarize.yaml` needs a token. The reading half is done elsewhere, per window.
+# Nothing here calls a model. The tally, the clustering key and the score are counted from the
+# observation blocks and labels the issues already carry, and the merge wait from pull request
+# times; a model may have chosen those labels when the window was sent or when issues were
+# consolidated.
 #
-# The period is passed as absolute dates rather than derived from the run's clock, so a week whose
-# run failed can be recomputed later and produce the same answer.
+# Manual dispatch accepts absolute JST dates so a failed week's interval can be selected again.
 name: Closed Loop Weekly
 
 on:
-  #checkov:skip=CKV_GHA_7:ビルドではない。成果物を作らず run summary に書くだけで、下流が消費する出力が無いのでビルド再現性の前提が当たらない。from / to は落ちた週を後から同じ答えで取り直すための入力で、外すと「直近 7 日」しか計算できなくなる（冒頭の注記のとおり）。workflow_dispatch は write 権限を要するので渡せるのは信頼済みの人だけで、値は env 経由でクォートして渡している
+  #checkov:skip=CKV_GHA_7:ビルドではない。成果物を作らず run summary に書くだけで、下流が消費する出力が無いのでビルド再現性の前提が当たらない。from / to は落ちた週を後から同じ答えで取り直すための入力で、外すと「直近に完了した月曜から日曜」しか計算できなくなる（冒頭の注記のとおり）。workflow_dispatch は write 権限を要するので渡せるのは信頼済みの人だけで、値は env 経由でクォートして渡している
   # 上の #checkov:skip は checkov 自身の判定からしか外れない。code scanning へは checkov.yaml の
   # SARIF フィルタが落とす（そちらの理由はワークフロー側のコメントにある）。
   schedule:
@@ -24,11 +24,11 @@ on:
   workflow_dispatch:
     inputs:
       from:
-        description: Start date (YYYY-MM-DD). Defaults to seven days before `to`.
+        description: First included date in JST (YYYY-MM-DD). With only an end date, defaults to six days before it. With neither date, the latest completed Monday-to-Sunday week is used.
         required: false
         type: string
       to:
-        description: End date (YYYY-MM-DD). Defaults to today.
+        description: Last included, completed date in JST (YYYY-MM-DD). With only a start date, defaults to yesterday.
         required: false
         type: string
 
@@ -46,44 +46,52 @@ jobs:
     permissions:
       contents: read
       issues: read
+      pull-requests: read
 
     steps:
       - name: Harden the runner
-        uses: step-security/harden-runner@b09bb98e06d4d774595224525879c09bc6e98c40 # v2.20.1
+        uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
         with:
           egress-policy: block
-          allowed-endpoints: >
-            agent.api.stepsecurity.io:443
-            api.github.com:443
-            github.com:443
-            codeload.github.com:443
-            objects.githubusercontent.com:443
-            raw.githubusercontent.com:443
-            release-assets.githubusercontent.com:443
-            *.actions.githubusercontent.com:443
-            *.blob.core.windows.net:443
-            mise.jdx.dev:443
-            mise-versions.jdx.dev:443
-            mise.run:443
-            mise.en.dev:443
-            aquaproj.github.io:443
-            proxy.golang.org:443
-            sum.golang.org:443
-            index.golang.org:443
-            storage.googleapis.com:443
-            dl.google.com:443
-            go.dev:443
-            golang.org:443
-            downloads.sqlc.dev:443
-            nodejs.org:443
-            registry.npmjs.org:443
-            get.pnpm.io:443
-            astral.sh:443
-            pypi.org:443
-            files.pythonhosted.org:443
-            tuf-repo-cdn.sigstore.dev:443
-            rekor.sigstore.dev:443
-            fulcio.sigstore.dev:443
+          dns-policy: allowed-domains-only
+          collect-process-info: false
+          enable-sudo: false
+          allowed-ips: |
+            127.0.0.100
+          allowed-domains: |
+            api.github.com
+            github.com
+            codeload.github.com
+            objects.githubusercontent.com
+            raw.githubusercontent.com
+            release-assets.githubusercontent.com
+            *.actions.githubusercontent.com
+            *.blob.core.windows.net
+            mise.jdx.dev
+            mise-versions.jdx.dev
+            mise.run
+            mise.en.dev
+            aquaproj.github.io
+            proxy.golang.org
+            sum.golang.org
+            index.golang.org
+            storage.googleapis.com
+            dl.google.com
+            go.dev
+            golang.org
+            downloads.sqlc.dev
+            nodejs.org
+            registry.npmjs.org
+            get.pnpm.io
+            astral.sh
+            pypi.org
+            files.pythonhosted.org
+            tuf-repo-cdn.sigstore.dev
+            rekor.sigstore.dev
+            fulcio.sigstore.dev
+            api.npmjs.org
+            api.osv.dev
+            npm.jsr.io
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -91,14 +99,11 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
-      - name: Setup mise and required tools
-        uses: ./.github/actions/setup-mise
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
-          tools: node npm:pnpm
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Install the script tree for scripts/
-        run: pnpm install --dir scripts --frozen-lockfile
+          go-version-file: go.mod
+          cache: true
 
       # The report goes to the run summary rather than to an issue. It is a view over issues that
       # already exist, and writing it back as another issue would put it in the same list it
@@ -119,7 +124,7 @@ jobs:
             printf '%*s' "$len" '' | tr ' ' '\140'
           }
 
-          pnpm --dir scripts exec tsx scripts/closed-loop/weekly \
+          go run ./scripts/agent/closed-loop weekly \
             ${FROM:+--from "${FROM}"} ${TO:+--to "${TO}"} > weekly.txt
 
           FENCE="$(fence_for weekly.txt)"

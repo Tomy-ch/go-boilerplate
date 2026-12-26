@@ -27,6 +27,21 @@ func NewApplicationServer(app *fx.App) (func(context.Context) error, func(contex
 
 // applicationCoreOptions は、アプリケーションコアを構成する fx.Option 群を返します。
 func applicationCoreOptions() []fx.Option {
+	return append(serveBaseOptions(), serveRealtimeOptions()...)
+}
+
+// serveRealtimeOptions は、Realtime Delivery の受信側 runtime を結線します。結線は sample-api:line の
+// マーカー 1 行だけで行い、その行が落ちても関数が成り立つよう append で書きます
+// （その 1 行で何が外れるかは internal/di/module/README.md「Design Policy」）。
+func serveRealtimeOptions() []fx.Option {
+	opts := make([]fx.Option, 0, 1)
+	opts = append(opts, module.ServeRealtimeModule()) // sample-api:line
+
+	return opts
+}
+
+// serveBaseOptions は、Realtime Delivery を含まないアプリケーションコアです。
+func serveBaseOptions() []fx.Option {
 	return []fx.Option{
 		// Lifecycle Module
 		lifecycle.Module(),
@@ -34,6 +49,7 @@ func applicationCoreOptions() []fx.Option {
 		module.ConfigModule(),
 		// Core Module
 		core.ValidatorModule(),
+		core.RedactionModule(),
 		core.SecurityCookieModule(),
 		core.AuthnModule(),
 		core.BasicAuthModule(),
@@ -46,6 +62,7 @@ func applicationCoreOptions() []fx.Option {
 		// DDD Modules
 		module.InfrastructureModule(),
 		module.UsecaseModule(),
+		module.ServeSignInModule(),
 		module.ControllerModule(),
 		// Server Module
 		server.MiddlewareModule(),

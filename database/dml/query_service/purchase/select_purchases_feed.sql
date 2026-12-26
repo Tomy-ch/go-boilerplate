@@ -2,7 +2,7 @@
 -- 指定ユーザーの購入履歴を (ordered_at DESC, id DESC) の安定順で先頭ページ取得する。
 -- ページを CTE で先に閉じてから結合するのは、明細の要約を解決する LATERAL が LIMIT 前の候補行すべてに
 -- 対して評価されるのを防ぐため。
--- 明細 1 件以上は Purchase 集約の生成不変条件（docs/spec/purchase/domain.md）のため、LATERAL は INNER で結合する。
+-- 明細 1 件以上は Purchase 集約の生成不変条件（docs/spec/domain/purchase.md）のため、LATERAL は INNER で結合する。
 -- 注文日時は半開区間 [ordered_after, ordered_before)（internal/usecase/tools/timewindow/README.md）で絞り込む。
 WITH page AS (
     SELECT
@@ -26,6 +26,13 @@ WITH page AS (
             OR p.status_id IN (
                 SELECT s.id FROM purchase_statuses AS s
                 WHERE s.code = ANY(sqlc.narg('status_codes')::SMALLINT[])
+            )
+        )
+        AND (
+            sqlc.narg('product_id')::UUID IS NULL
+            OR EXISTS (
+                SELECT 1 FROM purchase_details AS d
+                WHERE d.purchase_id = p.id AND d.product_id = sqlc.narg('product_id')
             )
         )
     ORDER BY p.ordered_at DESC, p.id DESC
@@ -90,6 +97,13 @@ WITH page AS (
             OR p.status_id IN (
                 SELECT s.id FROM purchase_statuses AS s
                 WHERE s.code = ANY(sqlc.narg('status_codes')::SMALLINT[])
+            )
+        )
+        AND (
+            sqlc.narg('product_id')::UUID IS NULL
+            OR EXISTS (
+                SELECT 1 FROM purchase_details AS d
+                WHERE d.purchase_id = p.id AND d.product_id = sqlc.narg('product_id')
             )
         )
     ORDER BY p.ordered_at DESC, p.id DESC

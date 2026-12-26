@@ -21,10 +21,12 @@ func TestLoad(t *testing.T) {
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Run("埋め込み env を読み込み環境変数へ反映する", func(t *testing.T) {
-			_ = os.Unsetenv("APP_NAME")
+			want := parseEmbeddedEnv(t)["APP_NAME"]
+			require.NotEmpty(t, want)
+			require.NoError(t, os.Unsetenv("APP_NAME"))
 
 			require.NoError(t, Load())
-			assert.Equal(t, "Boilerplate API", os.Getenv("APP_NAME"))
+			assert.Equal(t, want, os.Getenv("APP_NAME"))
 		})
 
 		t.Run("既存の環境変数は上書きしない", func(t *testing.T) {
