@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -137,43 +138,48 @@ func (g GitHub) issues(ctx context.Context, query string) ([]Issue, error) {
 		return nil, err
 	}
 
-	var pages [][]Issue
-	if err := json.Unmarshal([]byte(out), &pages); err != nil {
-		return nil, xerrors.Wrap(errIssueList, err.Error())
-	}
-
-	if pages == nil {
-		return nil, errIssueList
+	rows, err := parseRows(out)
+	if err != nil {
+		return nil, err
 	}
 
 	issues, at := []Issue{}, map[int]int{}
 
-	for _, page := range pages {
-		if page == nil {
-			return nil, errIssueList
+	for _, item := range rows {
+		if len(item.PullRequest) > 0 {
+			continue
 		}
 
-		for _, item := range page {
-			if item.Number <= 0 || item.CreatedAt.IsZero() {
-				return nil, errIssueList
-			}
+		if i, seen := at[item.Number]; seen {
+			issues[i] = item
 
-			if len(item.PullRequest) > 0 {
-				continue
-			}
-
-			if i, seen := at[item.Number]; seen {
-				issues[i] = item
-
-				continue
-			}
-
-			at[item.Number] = len(issues)
-			issues = append(issues, item)
+			continue
 		}
+
+		at[item.Number] = len(issues)
+		issues = append(issues, item)
 	}
 
 	return issues, nil
+}
+
+// parseRows は、gh の --slurp の出力のすべての行を、PR も含めて返します。
+func parseRows(output string) ([]Issue, error) {
+	var pages [][]Issue
+	if err := json.Unmarshal([]byte(output), &pages); err != nil {
+		return nil, xerrors.Wrap(errIssueList, err.Error())
+	}
+
+	if pages == nil || slices.ContainsFunc(pages, func(page []Issue) bool { return page == nil }) {
+		return nil, errIssueList
+	}
+
+	rows := slices.Concat(pages...)
+	if slices.ContainsFunc(rows, func(item Issue) bool { return item.Number <= 0 || item.CreatedAt.IsZero() }) {
+		return nil, errIssueList
+	}
+
+	return rows, nil
 }
 
 func (g GitHub) create(ctx context.Context, title, body string, kinds []issue.Kind) (int, error) {

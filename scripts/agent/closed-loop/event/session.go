@@ -88,11 +88,7 @@ func Summarize(client Client, events []Event) Facts {
 		case KindToolCall:
 			facts.ToolCalls++
 		case KindSkillInvoke:
-			facts.ToolCalls++
-
-			if e.Skill != nil {
-				facts.SkillCalls = facts.SkillCalls.Add(*e.Skill, 1)
-			}
+			facts.invoke(e.Skill)
 		case KindInterrupt:
 			facts.Interrupts++
 		case KindCompact:
@@ -121,6 +117,15 @@ func Summarize(client Client, events []Event) Facts {
 	slices.Sort(facts.Branches)
 
 	return facts
+}
+
+// invoke は、スキルの起動を 1 回の呼び出しとして数えます。skill が nil なら、スキルごとの回数には入れません。
+func (f *Facts) invoke(skill *string) {
+	f.ToolCalls++
+
+	if skill != nil {
+		f.SkillCalls = f.SkillCalls.Add(*skill, 1)
+	}
 }
 
 // observe は、種別に依らない属性（セッション、時刻の範囲、ブランチ）を取り込みます。

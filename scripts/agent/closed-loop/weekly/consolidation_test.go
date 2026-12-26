@@ -566,6 +566,53 @@ func TestConsolidator_advance(t *testing.T) {
 	})
 }
 
+func TestConsolidator_renew(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("新しい計画を作り、保存する", func(t *testing.T) {
+			t.Parallel()
+
+			c, _ := newConsolidator(t)
+
+			p, outcome, err := c.renew(t.Context(), returning(about("A", 1, 2)))
+
+			require.NoError(t, err)
+			assert.Equal(t, Outcome{}, outcome)
+			assert.Equal(t, savedPlan(t, c), p)
+		})
+
+		t.Run("統合するものが無ければ、計画を作らずに理由を返す", func(t *testing.T) {
+			t.Parallel()
+
+			c, _ := newConsolidator(t)
+
+			p, outcome, err := c.renew(t.Context(), returning())
+
+			require.NoError(t, err)
+			assert.Nil(t, p)
+			assert.Equal(t, []string{"統合: 新しい統合先がありません"}, outcome.Status)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("関心を読めなければ、計画を作らずに失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			c, _ := newConsolidator(t)
+
+			p, _, err := c.renew(t.Context(), func() ([]Concern, error) { return nil, errGH })
+
+			require.ErrorIs(t, err, errGH)
+			assert.Nil(t, p)
+		})
+	})
+}
+
 func TestConsolidator_previous(t *testing.T) {
 	t.Parallel()
 

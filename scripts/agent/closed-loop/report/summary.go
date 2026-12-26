@@ -100,6 +100,18 @@ func merge(total, calls event.SkillCalls) event.SkillCalls {
 	return total
 }
 
+// parse は、記録の中身から読めたイベントを、書かれた順に返します。
+func parse(client event.Client, content string) []event.Event {
+	var events []event.Event
+
+	for line := range strings.SplitSeq(content, "\n") {
+		parsed, _ := event.Parse(client, line)
+		events = append(events, parsed...)
+	}
+
+	return events
+}
+
 // Fold は、記録の中身 contents を、期間に入り belongs を満たすイベントだけに絞って畳みます。
 // 読めない行は捨てます。belongs が nil なら、期間だけで絞ります。
 func Fold(contents []string, period Period, client event.Client, belongs func(event.Event) bool) WindowEvents {
@@ -107,21 +119,18 @@ func Fold(contents []string, period Period, client event.Client, belongs func(ev
 	sessions := map[string]struct{}{}
 
 	for i, content := range contents {
-		for line := range strings.SplitSeq(content, "\n") {
-			parsed, _ := event.Parse(client, line)
-			for _, e := range parsed {
-				if !period.Contains(e.At) || (belongs != nil && !belongs(e)) {
-					continue
-				}
+		for _, e := range parse(client, content) {
+			if !period.Contains(e.At) || (belongs != nil && !belongs(e)) {
+				continue
+			}
 
-				events = append(events, e)
+			events = append(events, e)
 
-				// Codex のイベントは識別子を持たないことがあるので、1 ファイルを 1 セッションと数える。
-				if client == event.Codex {
-					sessions[strconv.Itoa(i)] = struct{}{}
-				} else if e.SessionID != nil {
-					sessions[*e.SessionID] = struct{}{}
-				}
+			// Codex のイベントは識別子を持たないことがあるので、1 ファイルを 1 セッションと数える。
+			if client == event.Codex {
+				sessions[strconv.Itoa(i)] = struct{}{}
+			} else if e.SessionID != nil {
+				sessions[*e.SessionID] = struct{}{}
 			}
 		}
 	}

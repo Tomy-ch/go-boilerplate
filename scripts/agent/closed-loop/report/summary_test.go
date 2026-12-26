@@ -172,6 +172,24 @@ func Test_merge(t *testing.T) {
 	})
 }
 
+func Test_parse(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("読めない行を飛ばし、書かれた順に返す", func(t *testing.T) {
+			t.Parallel()
+
+			got := parse(event.Claude, strings.Join([]string{claudePrompt(t, 300, "s1"), "壊れた行", claudePrompt(t, 100, "s1")}, "\n"))
+
+			require.Len(t, got, 2)
+			assert.Equal(t, int64(300), got[0].At)
+			assert.Equal(t, int64(100), got[1].At)
+		})
+	})
+}
+
 func TestFold(t *testing.T) {
 	t.Parallel()
 
