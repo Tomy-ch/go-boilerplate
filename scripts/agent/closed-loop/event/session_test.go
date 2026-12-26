@@ -171,6 +171,16 @@ func TestFacts_invoke(t *testing.T) {
 			assert.Equal(t, Facts{ToolCalls: 1, SkillCalls: SkillCalls{{Name: "commit", Count: 1}}}, facts)
 		})
 
+		t.Run("名前の無い起動だけなら、スキルの集計はnilのままにする", func(t *testing.T) {
+			t.Parallel()
+
+			var facts Facts
+
+			facts.invoke(nil)
+
+			assert.Equal(t, Facts{ToolCalls: 1}, facts)
+		})
+
 		t.Run("名前の無い起動は、呼び出しとしてだけ数える", func(t *testing.T) {
 			t.Parallel()
 
