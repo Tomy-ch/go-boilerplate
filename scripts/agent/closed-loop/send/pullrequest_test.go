@@ -155,6 +155,22 @@ func Test_pullRequests(t *testing.T) {
 			require.ErrorIs(t, listError(t, rows...), errTooMany)
 		})
 
+		t.Run("一覧がnullなら失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := pullRequests("a", func(...string) (string, error) { return "null", nil })
+			require.ErrorIs(t, err, errPullRequests)
+		})
+
+		t.Run("閉じた時刻の欄が無ければ、開いているとみなさずに失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			broken := pullRow(7, 160, 0)
+			delete(broken, "closedAt")
+
+			require.ErrorIs(t, listError(t, broken), errPullRequests)
+		})
+
 		t.Run("必要な欄が無いか、値が正しくなければ失敗する", func(t *testing.T) {
 			t.Parallel()
 

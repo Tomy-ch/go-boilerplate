@@ -32,7 +32,10 @@ const (
 
 const malformedReason = "計測値に決めた形でない行があるため、送りません。"
 
-var errNotRetryable = xerrors.New("再試行できる未確定の窓を指定してください")
+var (
+	errNotRetryable = xerrors.New("再試行できる未確定の窓を指定してください")
+	errLabelList    = xerrors.New("ラベル一覧の形式が不正です")
+)
 
 // Model は、プロンプトへの答えを返します。
 type Model func(prompt string) (string, error)
@@ -43,8 +46,8 @@ type Sender struct {
 	Observer Observer
 	Git      origin.Command
 	GitHub   origin.Command
-	// Create は、Issue を作る gh です。GitHub と分けるのは、送出が落ちても作成が終わるまでロックを保つよう、
-	// 作成にだけロックを渡すためです。
+	// Create は、Issue を作る gh です。送出が落ちても作成が終わるまでロックが続くよう、作成のプロセスに Lock の返した
+	// ファイルを渡すものにします。
 	Create origin.Command
 	// Model が nil なら、要約せずに計測値だけを送ります。
 	Model  Model
@@ -65,7 +68,7 @@ type job struct {
 // plan は、送出の前に決まる内容です。
 type plan struct {
 	store index
-	// migrated は、旧い経路の保留を廃止して store を書き換えたかどうかです。
+	// migrated は、store の旧い経路の保留を廃止したので、索引の保存が要るかどうかです。
 	migrated bool
 	attempts map[string]attempt
 	jobs     []job
@@ -435,6 +438,10 @@ func (d *delivery) labels(kinds []issue.Kind) ([]string, error) {
 
 	if err := json.Unmarshal([]byte(out), &listed); err != nil {
 		return nil, err
+	}
+
+	if listed == nil {
+		return nil, errLabelList
 	}
 
 	var names []string

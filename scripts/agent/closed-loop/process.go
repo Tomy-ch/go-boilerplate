@@ -41,12 +41,11 @@ func feed(ctx context.Context, dir, input, name string, args ...string) (string,
 	return string(out), err
 }
 
-// launch は、launcher の実体です。
 func launch(environ []string, lock *os.File) exec.Runner {
 	return silent{environ: environ, lock: lock}
 }
 
-// Output は、exec.Runner の実装です。
+// Output は、dir で name を実行し、標準出力を返します。標準エラーは捨てます。
 func (s silent) Output(ctx context.Context, dir string, env []string, name string, args []string) ([]byte, error) {
 	environ := s.environ
 	if environ == nil {

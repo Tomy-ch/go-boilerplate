@@ -913,6 +913,11 @@ func Test_delivery_labels(t *testing.T) {
 			_, err := d.labels([]issue.Kind{issue.KindSkill})
 			require.Error(t, err)
 
+			o.labels = "null"
+
+			_, err = d.labels([]issue.Kind{issue.KindSkill})
+			require.ErrorIs(t, err, errLabelList)
+
 			o.failed = "label"
 
 			_, err = d.labels([]issue.Kind{issue.KindSkill})

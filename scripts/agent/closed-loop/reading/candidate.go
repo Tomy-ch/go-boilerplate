@@ -77,8 +77,8 @@ func readable(ordered []event.Event) []utterance {
 	return spoken
 }
 
-// friction は、うまくいかなかった兆候のある発話を、是正、中断の直前、失敗の直後の順に返します。同じ秒の発話は
-// 1 件だけ選びます。
+// friction は、うまくいかなかった兆候のある発話を、是正、中断と同じ秒以前の最後の発話、失敗と同じ秒以降の最初の
+// 発話の順に返します。同じ秒の発話は 1 件だけ選びます。
 func friction(ordered []event.Event, spoken []utterance) []candidate {
 	var picked []candidate
 

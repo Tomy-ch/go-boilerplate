@@ -48,7 +48,6 @@ func attribute(w window.Window, closedAt int64, gh origin.Command) (*int, issue.
 			continue
 		}
 
-		// 窓が閉じた後に作られた PR は、窓の中のコミットを含むときだけ結び付ける。
 		if pull.createdAt.After(time.Unix(closedAt, 0)) {
 			included, err := includesAny(pull.number, w.WorkCommits, gh)
 			if err != nil {
@@ -99,15 +98,19 @@ func pullRequests(branch string, gh origin.Command) ([]pullRequest, error) {
 	}
 
 	var rows []struct {
-		Number            int        `json:"number"`
-		HeadRefName       *string    `json:"headRefName"`
-		IsCrossRepository *bool      `json:"isCrossRepository"`
-		CreatedAt         *time.Time `json:"createdAt"`
-		ClosedAt          *time.Time `json:"closedAt"`
+		Number            int             `json:"number"`
+		HeadRefName       *string         `json:"headRefName"`
+		IsCrossRepository *bool           `json:"isCrossRepository"`
+		CreatedAt         *time.Time      `json:"createdAt"`
+		ClosedAt          json.RawMessage `json:"closedAt"`
 	}
 
 	if err := json.Unmarshal([]byte(out), &rows); err != nil {
 		return nil, xerrors.Wrap(errPullRequests, err.Error())
+	}
+
+	if rows == nil {
+		return nil, errPullRequests
 	}
 
 	if len(rows) >= pullRequestLimit {
@@ -125,11 +128,17 @@ func pullRequests(branch string, gh origin.Command) ([]pullRequest, error) {
 			continue
 		}
 
-		if row.Number <= 0 || row.CreatedAt == nil || (row.ClosedAt != nil && row.ClosedAt.Before(*row.CreatedAt)) {
+		var closedAt *time.Time
+
+		if err := json.Unmarshal(row.ClosedAt, &closedAt); err != nil {
+			return nil, xerrors.Wrap(errPullRequests, err.Error())
+		}
+
+		if row.Number <= 0 || row.CreatedAt == nil || (closedAt != nil && closedAt.Before(*row.CreatedAt)) {
 			return nil, errPullRequests
 		}
 
-		pulls = append(pulls, pullRequest{number: row.Number, createdAt: *row.CreatedAt, closedAt: row.ClosedAt})
+		pulls = append(pulls, pullRequest{number: row.Number, createdAt: *row.CreatedAt, closedAt: closedAt})
 	}
 
 	return pulls, nil

@@ -49,7 +49,7 @@ func (e Event) IsHumanPrompt() bool {
 	return !startsInjected(*e.Text)
 }
 
-// IsInjected は、ハーネスが差し込んだ本文かどうかを返します。
+// IsInjected は、ハーネスが差し込んだ本文の目印があるかどうかを返します。目印には、先頭だけで見るものがあります。
 func IsInjected(text string) bool {
 	return hasAnyPrefix(trimStart(text), injectedPrefixes) ||
 		slices.ContainsFunc(injectedMarkers, func(marker string) bool { return strings.Contains(text, marker) })

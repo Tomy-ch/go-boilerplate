@@ -20,7 +20,7 @@ const (
 )
 
 const (
-	// SummaryDisabled は、要約しない指定で送ったことを表します。
+	// SummaryDisabled は、要約しない指定だったことを表します。
 	SummaryDisabled SummaryState = "disabled"
 	// SummaryUnsupported は、要約の対象でないクライアントの窓であることを表します。
 	SummaryUnsupported SummaryState = "unsupported"
@@ -97,7 +97,6 @@ type Phase struct {
 	Sec  int
 }
 
-// block は、観測ブロックの行を、値とフェーズとスキルに分けたものです。
 type block struct {
 	scalars map[string]string
 	phases  []Phase

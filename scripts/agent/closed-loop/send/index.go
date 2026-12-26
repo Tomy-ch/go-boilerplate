@@ -129,8 +129,8 @@ func (s index) retire() (index, bool) {
 	return index{Entries: entries}, changed
 }
 
-// needsSend は、窓の Issue をまだ作っていないかどうかを返します。e の nil は、索引に無い窓です。
-// 旧い経路の窓は、Issue の番号が分からなくても送りません。
+// needsSend は、索引から見て窓を送る対象とするかを返します。e の nil は、索引に無い窓で、対象です。
+// 旧い経路の窓は、Issue の番号が分からなくても対象にしません。
 func needsSend(e *entry) bool {
 	return e == nil || (e.FeedbackIssue == nil && e.CandidateComment != retired && !e.CommentPending)
 }

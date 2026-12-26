@@ -51,7 +51,7 @@ func IsWindowID(id string) bool {
 	return windowIDPattern.MatchString(id)
 }
 
-// Lock は、送出のロックを待たずに取ります。取れなければ ErrBusy です。ロックは、返したファイルを渡した子プロセスも
+// Lock は、送出のロックを待たずに取ります。別の送出が持っていれば ErrBusy です。ロックは、返したファイルを渡した子プロセスも
 // 含めて、全員が閉じるまで続きます。ファイルは消さずに残します。消すと、別々のファイルを 2 つのプロセスが同時に
 // ロックできるためです。
 func Lock(records window.Records) (*os.File, error) {
