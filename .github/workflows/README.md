@@ -6,7 +6,7 @@ This directory contains GitHub Actions workflow definitions for CI/CD. Workflows
 
 | Group | When it runs | What it does |
 | --- | --- | --- |
-| CI Checks | each workflow declares its PR trigger | CI Gate aggregates the runs that actually started |
+| CI Checks | each workflow declares its PR trigger | CI Gate waits for the checks the declaration requires, and for any other that started |
 | Security | per-tool matrix (see below) | Surface vulnerabilities in code, dependencies, images, workflow definitions, and committed secrets |
 | Deployment | push to `production` / `staging` / `develop` | Build artifacts, run migration, deploy app or docs portal |
 | Documentation | push to `release/*` | Regenerate OpenAPI / ER / portal docs and open an auto-sync PR |
@@ -40,6 +40,54 @@ Use the GitHub Actions run's event, identity, head and conclusion as provenance.
 and commit statuses alone are insufficient. Keep execution as the fallback whenever the proof is
 incomplete. Historical runs without active jobs can stay as operational records and do not belong
 in the runner usage total.
+
+## Pull Request Triggers
+
+[`.github/settings/checks.json`](../settings/checks.json) declares when each check starts on a pull request. `make pr-checks-apply` writes a declaration into the `on.pull_request` block of the workflow it names, and `make pr-checks-check` fails when the two differ. It also writes the `run-name` that CI Gate reads to tell which pull request started a run. Edit the declaration, not the generated parts. The `push` filters stay in the workflow.
+
+Every workflow with a `pull_request` trigger has one entry in `checks`, except `ci-gate.yaml`, which [waits for the others](#required-checks-report-on-every-pull-request).
+
+| Key | Meaning |
+| --- | --- |
+| `name` | The name in the CI Gate summary. Required, and unique |
+| `workflow` | The file name of the workflow. Required, and unique |
+| `paths` | Start when a changed file matches. The syntax is that of GitHub's `paths` filter, without `!` |
+| `absentPaths` | The entries of `paths` that do not exist in the repository, each with the reason |
+| `branches` | Start only for these base branches. Can be combined with `paths` |
+| `always` | Start on every pull request. The value is the reason, and it excludes `paths` and `branches` |
+| `skippableJobs` | The jobs that a pull request can skip, each with the reason. The only accepted reason is a credential the project may not have configured |
+| `removable` | One pull request may delete the workflow. The value is the reason. It has an effect only once it is on the base branch |
+| `skipUnfilteredRun` | Leave the check out of the [unfiltered run before a promotion](#unfiltered-run-before-a-promotion). The value is the reason |
+
+To add a check, write the workflow with an empty `pull_request:` key, add its entry, and run `make pr-checks-apply`. To remove one, delete the workflow and its entry together. CI Gate rejects that pull request unless the base already marks the check `removable`, so removing or renaming any other check takes two: the first adds `removable`, the second deletes the workflow. A promotion, from `release/*` or `hotfix/*` into `develop`, `staging` or `production`, gets a warning instead of a rejection. The checks a new project is expected to remove during setup carry the mark from the start.
+
+`make pr-checks-check` also rejects:
+
+- a `paths` list that does not match the workflow's own file, or that misses the mise configuration when the workflow uses `setup-mise`
+- an entry of `paths` that does not exist, unless `absentPaths` gives the reason. A path without a wildcard must name a file, and a pattern must start in an existing directory
+- a job that a pull request can skip, unless `skippableJobs` gives the reason. A job is also skipped when one it waits for through `needs` is, and the jobs of a called workflow are checked too, under the name of the job that calls it
+- a job that runs only on other events, unless it waits for another job, as a notification does. No reason excuses it
+- a call to a workflow in another repository, whose jobs the check cannot read. No reason excuses it
+- a job with `continue-on-error`, because its failure leaves the run successful.
+- a `jobs` block in a form the check cannot read, such as an `if:` over several lines
+- any other key under `pull_request`, such as `types` or `paths-ignore`
+- a workflow whose `concurrency` does not cancel the superseded run of the same pull request
+- a workflow without `workflow_dispatch`, unless its entry has `skipUnfilteredRun`
+- an unknown or repeated key, an empty list, and an empty reason
+- an entry of `absentPaths` that is not in `paths`, and an entry of `skippableJobs` that a pull request cannot skip
+
+CI Gate runs the same check before it waits, because renaming a file can break a declaration without starting any check that reads it. A typing mistake after the directory part of a pattern is not found. A pattern that starts with a wildcard, such as `**.go`, has no directory to check. The conditions of single steps are not read either. An `absentPaths` reason stays valid after the path appears, because generated files exist on some machines only.
+
+When a check runs through an entry file and keeps its logic elsewhere, such as `scripts/lib/`, list both in `paths`. A change to the logic would not start the check otherwise.
+
+CI Gate runs the code of the pull request merged into its base, and reads the declarations of both sides with it. How a change to the format reaches the base depends on its direction:
+
+- **Adding an optional key** takes one pull request. Its reader accepts the base declaration, which lacks the key.
+- **Removing a key, requiring one, or tightening a rule** fails when the base declaration does not satisfy the new reader. Change the declaration first, and the reader in a second pull request. To remove a required key, the first one also changes the reader to accept a declaration without it. To require a new key, the first one adds it as optional and fills it in everywhere. The base of a promotion can be a whole release behind, so change the reader only after the declaration has reached `develop`, `staging` and `production`.
+
+Do not make the reader ignore unknown keys to avoid the second pull request. A misspelled key would then pass.
+
+A new job that takes a credential for a pull request goes in a workflow triggered only by `workflow_call`, with one caller. `pinned-dependency-updates.yaml` also starts on pull requests, but the `if:` of its `prepare` and `publish` jobs excludes them.
 
 ## Result Comments
 
@@ -139,7 +187,7 @@ All three rules live in one check rather than three, because they are not three 
 |Go Test|`go-test.yaml`|Run Go tests with coverage reporting, plus the `scripts/` tool tests outside the coverage gate|
 |Module Tidy Check|`tidy-check.yaml`|Verify go.mod / go.sum are tidied|
 |SQL Lint|`sql-lint.yaml`|Run sqlfluff on migration / DML / seed SQL files|
-|Actions Lint|`actions-lint.yaml`|Run actionlint on workflow definitions, shellcheck the `run:` scripts of composite actions, and run the Node checks for PR comments, job cut-off behavior, and the setup-mise pin|
+|Actions Lint|`actions-lint.yaml`|Run actionlint on workflow definitions, shellcheck the `run:` scripts of composite actions, and run the Node checks for PR comments, job cut-off behavior, the setup-mise pin, and the declared pull request triggers (see [Pull Request Triggers](#pull-request-triggers))|
 |Migration Check|`migration-check.yaml`|Validate migration files (duplicates, gaps, up/down pairing)|
 |Sync Versions Check|`sync-versions-check.yaml`|Verify mise.toml versions are propagated to go.mod / Dockerfiles / READMEs|
 |Generated Go Artifacts Check|`gen-go-artifacts-check.yaml`|Verify generated Go code matches committed artifacts|
@@ -150,7 +198,7 @@ All three rules live in one check rather than three, because they are not three 
 |App Boot Check|`app-di-startup-check.yaml`|Verify the application server starts successfully with DB|
 |Job Boot Check|`job-boot-check.yaml`|Verify the job entrypoint boots and rejects an unknown job|
 |Worker Boot Check|`worker-boot-check.yaml`|Verify the worker entrypoint boots (DI / DB) and rejects an unknown worker|
-|Outbox Relay Boot Check|`outbox-relay-boot-check.yaml`|Verify the outbox relay boots (DI / DB) on the realtime channel and shuts down cleanly|
+|Outbox Relay Boot Check|`outbox-relay-boot-check.yaml`|Verify the outbox relay boots (DI / DB) on each channel (`realtime` / `http`) and shuts down cleanly|
 |Dockerfile Lint|`docker-lint.yaml`|Run hadolint on Dockerfiles (via go_tool_runner)|
 |Markdown and Document References|`doc-references.yaml`, `md-lint.yaml`|Run reference and skill checks on every PR. On Markdown or formatting-tool changes, use the same job for markdownlint and Mermaid validation.|
 |Commitlint|`commitlint.yaml`|Lint every commit message the PR adds to the base branch — the route the `commit-msg` hook cannot cover|
@@ -160,7 +208,7 @@ All three rules live in one check rather than three, because they are not three 
 |Graphify Check|`graphify-check.yaml`|Reject Git-tracked files under the Graphify output directory|
 |Setup Scripts Check|`setup-scripts-check.yaml`|Run the documented localization sequence for real, then verify the result: a dry run writes nothing, a second run changes nothing, the tools and their `make` targets self-destruct together, and the modules the sample remover still needs survive<!-- boilerplate-only:line -->|
 |Sample Removal Check|`sample-removal-check.yaml`|Localize the template, remove the sample API from the same checkout, and regenerate from the reduced spec. Verify that the result builds, lints, tests, migrates, has no dangling references, and serves `GET /ready`. On an already localized project the localization step is removed, while the sample removal check remains.<!-- sample-api:line -->|
-|Licensed Scanners Removal Check|`licensed-scanners-removal-check.yaml`|Remove the licence-conditional scanners and verify `make pin-actions-check` / `make egress-check` / Markdown lint stay green afterwards — each of those fails on an entry no workflow references, so a missed one surfaces only in the repository that ran the removal|
+|Licensed Scanners Removal Check|`licensed-scanners-removal-check.yaml`|Remove the licence-conditional scanners and verify `make pin-actions-check` / `make egress-check` / `make pr-checks-check` / Markdown lint stay green afterwards — each of those fails on an entry no workflow references, so a missed one surfaces only in the repository that ran the removal|
 |Doc Language Removal Check|`doc-language-removal-check.yaml`|Fold the documentation to one language and verify the resulting repository is green, including that the canonical front matter survived the `ja` path — lose it and no skill loads at all, while every file is still present, so nothing else would report it<!-- lang-choice:line -->|
 
 <!-- boilerplate-only:begin -->
@@ -317,6 +365,8 @@ Being outside the OSI definition is not what makes Bearer unusual here — CodeQ
 | `.github/workflows/bearer.yaml` | — |
 | the `aqua:Bearer/bearer` line in [`mise.toml`](../../mise.toml) | `make tool-cooldown-gate` reads the pin from here |
 | the `[job."bearer.yaml:bearer"]` section in [`.github/egress.toml`](../egress.toml) | `make egress-check` fails on a job section with no matching workflow |
+| the `bearer.yaml` entry in [`.github/settings/checks.json`](../settings/checks.json) | `make pr-checks-check` fails on an entry with no matching workflow |
+| the two `Bearer Scan` entries in [`scan-issue-report.yaml`](scan-issue-report.yaml) — the `workflow_run` list and `targets` | `licensed-scanners-removal-check.yaml` fails on a registered name no workflow has. If that check is already gone, nothing notices a leftover |
 | the `bearer.yaml` rows in this file and its `README.ja.md` translation — timeout table, Security table, trigger matrix, weekly rotation, overlapping surfaces — and this section | `make md-lint` checks the pair, not the rows |
 
 `make pin-actions-check` needs nothing done to it as long as every action `bearer.yaml` used is still referenced elsewhere; it fails on a lockfile entry nothing references, so check that first if it goes red. The `level` defaulting in the summary step goes with the workflow: it exists because Bearer omits `level` from every result, and jq raises a runtime error on the sort key rather than falling through to `//`.
@@ -336,12 +386,13 @@ What the script takes with each product, and what has to survive:
 | Removed with the product | Must survive |
 | --- | --- |
 | the workflow file, and `sonar-project.properties` for Sonar | — |
-| the `[job."<workflow>:<job>"]` sections in [`.github/egress.toml`](../egress.toml) | — |
+| the `[job."<workflow>:<job>"]` sections in [`.github/egress.toml`](../egress.toml) and the entry of the workflow in [`.github/settings/checks.json`](../settings/checks.json) | — |
 | the lockfile entries in [`.github/actions-pin.toml`](../actions-pin.toml) that nothing else references | `github/codeql-action` — every other workflow that uploads SARIF references it |
 | the rows and prose in this file and its `README.ja.md` translation | the rows of every scanner that stays |
 | `.github/codeql/**` for CodeQL | — |
+| the two `CodeQL Scan` entries in [`scan-issue-report.yaml`](scan-issue-report.yaml) | the entries of every scanner that stays |
 
-The lockfile rule is not a list of exceptions: the script counts references in the workflows that remain and deletes an entry only when the count reaches zero. The `github/codeql-action` entry is the case that shows why counting beats a list — it is registered with CodeQL, but every scanner that publishes SARIF calls `upload-sarif` from that same action, so removing CodeQL leaves the entry in place where a fixed list would have taken it. `actions/download-artifact` stays for the same reason: Sonar's report job uses it, and so does the `open-pr` job of `auto-generate-docs.yaml`. `make pin-actions-check` and `make egress-check` both fail on an orphan, which is what turns a missed entry into a red run rather than a silent leftover.
+The lockfile rule is not a list of exceptions: the script counts references in the workflows that remain and deletes an entry only when the count reaches zero. The `github/codeql-action` entry is the case that shows why counting beats a list — it is registered with CodeQL, but every scanner that publishes SARIF calls `upload-sarif` from that same action, so removing CodeQL leaves the entry in place where a fixed list would have taken it. `actions/download-artifact` stays for the same reason: Sonar's report job uses it, and so does the `open-pr` job of `auto-generate-docs.yaml`. `make pin-actions-check`, `make egress-check` and `make pr-checks-check` all fail on an orphan, which is what turns a missed entry into a red run rather than a silent leftover.
 
 The same counting is why reverting one scanner can leave `make pin-actions-check` red on an *unregistered* reference rather than an orphan: where two scanners in the removal set share an entry, it is deleted by whichever commit removed its last user, so restoring the earlier one brings back a `uses:` whose entry a later commit already took. The present set of two shares no such entry, so no revert hits this today — it returns the moment a third scanner joins. `make pin-actions-resolve` puts it back, and the check names the entry.
 
@@ -386,6 +437,19 @@ The dependency scanners are a double gate. On an ordinary PR they report only: a
 
 Severity for the OSV gate comes from the advisory's own rating and falls back to the CVSS score osv-scanner aggregates per group. Advisories from the Go vulnerability database publish neither, so they cannot be measured against the HIGH threshold at all; those gate only when a fixed version exists, which keeps an advisory that can be neither rated nor updated away from turning every promotion permanently red. Both gates deliberately carry no `paths` filter — a promotion PR often changes no manifest, and a required check has to run to be able to block.
 
+#### Unfiltered Run Before a Promotion
+
+CI Gate waits only for the checks whose `paths` match, so a list that is too narrow lets a broken check pass unnoticed. Before a promotion, run the checks without that filter on the tip of the line:
+
+1. Stop merging into the line. The results count only for the commit they ran on.
+2. Check out the line, `release/*` or `hotfix/*`, at the same commit as `origin`, and run `make line-checks-start`. It starts every check in [`checks.json`](../settings/checks.json) that has no `skipUnfilteredRun`, through `workflow_dispatch` and your own `gh` login.
+3. About 20 minutes later, run `make line-checks`. It lists the result of each check and the reason for each one it leaves out, and fails unless every check it covers succeeded on that commit.
+4. For a failure that is not a defect, such as a failed download, run `make line-checks-start` again. It skips the checks that succeeded or are still running. If GitHub's rate limit stopped it partway, it names the checks it did not start; run it again after a short wait.
+
+Nothing enforces this run, and its result blocks no merge: whoever promotes the line decides. All the checks start at once, so other CI in the same account can wait for a runner for 5 to 10 minutes.
+
+A check carries `skipUnfilteredRun` when its result does not depend on the tree alone (it reads a vulnerability database or another outside source, or compares a pull request with its base), when it never fails on a finding, or when it does something else when started by hand. `trivy-config` is the exception: it downloads its rules on every run, so an upstream rule can turn it red without a change here, but it stays in because it blocks on Dockerfile misconfigurations. GitHub reports a run as successful even when some of its jobs or steps were skipped, so a new check whose main step is skipped under `workflow_dispatch` needs the key too.
+
 #### Required checks report on every pull request
 
 [CI Gate](ci-gate.yaml) runs on every PR and does not start any other CI. Each workflow
@@ -395,13 +459,41 @@ Markdown formatting or Mermaid lint. [Reference checks](doc-references.yaml) run
 because code can cite ADRs and a file deletion or rename can break a reference. Trivy and
 OSV promotion scans run based on the destination branch, regardless of the diff.
 
-The required `ci-gate` job reads the GitHub Actions `pull_request` runs for the same PR
-and commit. It excludes itself and push, scheduled and manually dispatched runs. It
-passes when the latest run of every observed workflow succeeds. It has no expected
-workflow list and does not infer which workflows failed to start. It waits for the
-observed run list and outcomes to stay unchanged for 60 seconds to reduce the initial
-registration race. GitHub does not guarantee that registration is complete at that
-point. Rerun CI Gate to refresh its verdict if an individual workflow is rerun later.
+The required `ci-gate` job applies [`.github/settings/checks.json`](../settings/checks.json) to the
+files the PR changes, and waits for every check that should run. It uses the base's
+declaration together with the one in the merged tree. It reads the `pull_request` runs of
+the PR's head commit only, not push, scheduled or manually dispatched runs. Of those it
+counts the runs whose name carries this PR's number and base. A renamed file is
+matched under both its old and its new path, as GitHub does.
+
+| Situation | Result |
+| --- | --- |
+| The latest run of every required check succeeded, and so did any other check that started | Passes, no earlier than two minutes after the gate starts |
+| A required check has no run after five minutes | Fails and names the check |
+| A run ends as anything but `success`, including `skipped` and `cancelled` | Fails without waiting for the rest, no earlier than two minutes after the gate starts |
+| A run has not finished after 60 minutes | Fails and names the check |
+| The workflow of a check the base declares is gone from the merged tree | Fails, unless the base marks it `removable` or the PR is a promotion; then a warning names it |
+| A declaration cannot be read | Fails |
+
+The job summary lists the state of every check, and the jobs and steps that failed. A check that
+was still running when the gate failed shows its result only in its own run.
+
+When the gate is red for a reason other than a failed check:
+
+- **The base changed.** Runs from before the change no longer count, whether it was made by hand
+  or by GitHub when the branch of a merged parent was deleted. Close and reopen the PR, or push
+  to it.
+- **An individual workflow was rerun later.** Rerun CI Gate to refresh its verdict.
+- **Only the title or the description was edited.** The gate runs again, and reads the
+  declaration of the base as it is now. A check added there since then is required too.
+- **The checks ran before their workflows had a `run-name`.** Those runs do not count.
+  Editing the title or the description reruns only the gate, so it stays red. Close and reopen
+  the PR, or push to it. Taking in the base first is the surest way.
+- **The PR changes more than 3,000 files.** GitHub may not have started some checks. See
+  [the procedure](../../docs/get-started/setup-repository.md#when-a-pull-request-changes-more-than-3000-files).
+
+What the gate does not catch, and why it works this way:
+[ADR-0116 (declared-ci-gate)](../../docs/adr/0116-declared-ci-gate.md).
 
 `make required-check-lint` checks that every ruleset-required context is reported by
 exactly one job in a workflow whose `pull_request` trigger is unfiltered.
@@ -532,7 +624,7 @@ failure.
 
 |Workflow|File|Trigger|Description|
 |---|---|---|---|
-|Closed Loop Weekly|`closed-loop-weekly.yaml`|weekly, or manual dispatch with a period|Collect the period's Feedback Issues, cluster them by their classification labels and score each cluster, into the run summary. Calls no model and reads no session transcript — numbers come from the observation blocks and labels the issues already carry. The labels and the improvement proposals it prints may have been written by a model when the window was sent|
+|Closed Loop Weekly|`closed-loop-weekly.yaml`|weekly, or manual dispatch with a period|Collect the period's Feedback Issues, cluster them by their classification labels and score each cluster, into the run summary. Calls no model and reads no session transcript — numbers come from the observation blocks, labels and close reasons the issues already carry, and the merge wait from the pull requests' creation and merge times, which is why the job also reads pull requests. If those cannot be read, the report says so instead of showing a wait. The labels and the improvement proposals it prints may have been written by a model, when the window was sent or when issues were consolidated|
 
 It is scheduled rather than left to `make closed-loop-weekly` because the re-measurement is the
 step [ADR-0008](../../docs/adr/0008-agent-environment-alignment.md) makes the loop conditional on,
@@ -563,7 +655,7 @@ Reusable composite actions live under [`.github/actions/`](../actions/):
 - **A job that boots the real server with Realtime Delivery wired runs `go run ./cmd/ realtime-init` first.** The one-shot creates the tables and topic the startup probe expects. When verifying that the server boots without the wiring, leave those resources uninitialized so they cannot mask a leftover dependency.
 - **The docs auto-PR uses a GitHub App token.** GitHub suppresses workflow runs for pull requests opened with its own workflow token. The docs updater mints an installation token limited to pushing its update branch and opening the pull request.
 - Graphify Extract runs manually because it invokes a model. The job timeout bounds extraction without cutting it off after a fixed number of model turns.
-- Graphify Extract Smoke runs separately from full extraction. It checks one Claude subagent extraction and cache reload with the locked Graphify version. The job requires `CLAUDE_CODE_TOKEN` and emits counts without publishing graph artifacts or an execution transcript.
+- Graphify Extract Smoke runs separately from full extraction. It checks one Claude subagent extraction, the reading check described below, and cache reload with the locked Graphify version. The job requires `CLAUDE_CODE_TOKEN` and emits counts without publishing graph artifacts or an execution transcript.
 - Graphify Sync and Extract serialize updates on the same branch. Each successful publishing
   attempt supplies a reader bundle and a regeneration seed for 90 days. The reader bundle
   contains the graph, export metadata, and provenance. The seed also carries the manifest
@@ -578,6 +670,19 @@ Reusable composite actions live under [`.github/actions/`](../actions/):
   Extract, dispatch Extract again after the pending Sync completes.
 - Graphify Extract measures pending documents and fingerprints the semantic cache before and after
   extraction. A run with pending documents remaining cannot publish a new shared artifact.
+- **Graphify Extract verifies that every document was read, not that the model says so.** A subagent
+  reports its own coverage and can claim a file it read only in part. The workflow lists the
+  documents before the model starts, and afterwards `scripts/graphify-coverage` compares the lines
+  each subagent received from its Read calls with the files. One subagent has to have received every
+  line of a document. A single unread line fails the run before anything is published, and the job
+  summary names the cost, the documents, and the missing lines, never their content. Only the results
+  of Read count, so a document read through a shell or by the main agent is reported as unread. The
+  prompt therefore sends every document to a subagent that has only Read and Write. An empty list
+  passes, unless a subagent read a document anyway, which means the list was wrong. A later step
+  fails the run if a tracked file changed, because the comparison uses the files as they are then.
+- Both extraction workflows pass `github.token` to `claude-code-action`, so they do not need
+  `id-token: write`. Their allowlist names only the Anthropic hosts used for installation and
+  inference, and optional traffic is turned off.
 - All deployment workflows require their target branch (`production` / `staging` / `develop`) to be branch-protected; merges must flow through PR review.
 - Security scan triggers are defined per tool in the Security Trigger Matrix above; if a high-severity CodeQL or Trivy finding appears, the corresponding branch-protection rule blocks merge.
 - `trivy-fs.yaml` and `osv-scanner.yaml` never fail a check: every finding, fixed or not, is written to code scanning and to the PR comment, and the blocking verdict is left to the release gates described above, so a promotion cannot silently ship a known vulnerability while an ordinary PR is not held hostage to one it did not introduce.

@@ -55,6 +55,10 @@ describe("parseMarkFile", () => {
       expect(parseMarkFile("100\n200\n300\n")).toEqual([100, 200, 300]);
     });
 
+    it("後から追記された古い打刻を、時刻順に並べる", () => {
+      expect(parseMarkFile("300\n100\n200\n")).toEqual([100, 200, 300]);
+    });
+
     it("末尾に改行が無くても読む", () => {
       expect(parseMarkFile("100")).toEqual([100]);
     });
@@ -254,29 +258,37 @@ describe("isSubstantive", () => {
 
     it("打刻が無くても発話があれば送るに値する", () => {
       const w = windowOf({ openedAt: [100], closedAt: [200] });
-      expect(isSubstantive(w, { prompts: 3, toolCalls: 0 })).toBe(true);
+      expect(isSubstantive(w, { prompts: 3, toolCalls: 0, interrupts: 0 })).toBe(true);
     });
 
     it("打刻が無くてもツール呼出があれば送るに値する", () => {
       const w = windowOf({ openedAt: [100], closedAt: [200] });
-      expect(isSubstantive(w, { prompts: 0, toolCalls: 5 })).toBe(true);
+      expect(isSubstantive(w, { prompts: 0, toolCalls: 5, interrupts: 0 })).toBe(true);
     });
 
     it("発話数が未観測でもツール呼出があれば送る", () => {
       const w = windowOf({ openedAt: [100], closedAt: [200] });
-      expect(isSubstantive(w, { toolCalls: 5 })).toBe(true);
+      expect(isSubstantive(w, { toolCalls: 5, interrupts: 0 })).toBe(true);
+    });
+
+    it.each([
+      ["中断", { interrupts: 1 }],
+      ["ツールの失敗", { interrupts: 0, toolFailures: 1 }],
+    ])("打刻も発話も無くても、%sだけがあれば送る", (_, activity) => {
+      const w = windowOf({ openedAt: [100], closedAt: [200] });
+      expect(isSubstantive(w, { prompts: 0, toolCalls: 0, ...activity })).toBe(true);
     });
 
     it("打刻があれば活動が 0 でも送るに値する", () => {
       const w = windowOf({ openedAt: [100], reviewStartedAt: [150], closedAt: [200] });
-      expect(isSubstantive(w, { prompts: 0, toolCalls: 0 })).toBe(true);
+      expect(isSubstantive(w, { prompts: 0, toolCalls: 0, interrupts: 0 })).toBe(true);
     });
   });
 
   describe("異常系", () => {
     it("開いて閉じただけの窓は送らない", () => {
       const w = windowOf({ openedAt: [100], closedAt: [200] });
-      expect(isSubstantive(w, { prompts: 0, toolCalls: 0 })).toBe(false);
+      expect(isSubstantive(w, { prompts: 0, toolCalls: 0, interrupts: 0 })).toBe(false);
     });
 
     it("活動を観測できなければ、打刻が無い窓は送らない", () => {
@@ -284,7 +296,7 @@ describe("isSubstantive", () => {
     });
 
     it("打刻が 1 つも無い窓は送らない", () => {
-      expect(isSubstantive(windowOf({}), { prompts: 0, toolCalls: 0 })).toBe(false);
+      expect(isSubstantive(windowOf({}), { prompts: 0, toolCalls: 0, interrupts: 0 })).toBe(false);
     });
   });
 });

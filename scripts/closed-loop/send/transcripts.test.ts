@@ -13,6 +13,8 @@ let fixture: string;
 let checkout: string;
 let home: string;
 let claude: string;
+let projects: string;
+let common: string;
 let active: string;
 let archive: string;
 
@@ -20,12 +22,15 @@ beforeEach(() => {
   fixture = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "loop-transcripts-")));
   checkout = path.join(fixture, "worktree");
   home = path.join(fixture, "codex");
-  claude = path.join(fixture, "claude");
+  projects = path.join(fixture, "claude");
+  claude = path.join(projects, "started-here");
+  common = path.join(checkout, ".git");
   active = path.join(home, "sessions", "2026", "12", "24", "rollout-c1.jsonl");
   archive = path.join(home, "archived_sessions", path.basename(active));
   for (const dir of [checkout, claude, path.dirname(active), path.dirname(archive)]) {
     fs.mkdirSync(dir, { recursive: true });
   }
+  execFileSync("git", ["init", "--quiet", "--template=", checkout]);
 });
 
 afterEach(() => {
@@ -55,12 +60,12 @@ function writeClaude(sessionId: string, events: ReadonlyArray<{ at: number; cwd:
 }
 
 function read(fields: Partial<Window>, from = 100, to = 200) {
-  return sessionFactsFor({ id: "w1", marks: {}, ...fields }, checkout, claude, home, from, to);
+  return sessionFactsFor({ id: "w1", marks: {}, codexSessionId: fields.codexTranscript && "c1", ...fields }, common, projects, home, from, to);
 }
 
 describe("sessionFactsFor", () => {
   describe("正常系", () => {
-    it("許可領域の同じ checkout とセッションの Codex ログを集計する", () => {
+    it("許可領域の同じセッションの Codex ログを集計する", () => {
       writeCodex(active, checkout);
       expect(read({ codexTranscript: active, codexSessionId: "c1" })?.facts.prompts).toBe(1);
     });
@@ -100,13 +105,12 @@ describe("sessionFactsFor", () => {
       fs.symlinkSync(home, alias);
       writeCodex(active, checkout);
       const contents = (file: string) =>
-        sessionFactsFor({ id: "w1", marks: {}, codexTranscript: file }, checkout, claude, alias, 100, 200);
+        sessionFactsFor({ id: "w1", marks: {}, codexTranscript: file, codexSessionId: "c1" }, common, projects, alias, 100, 200);
       expect(contents(active)?.facts.prompts).toBe(1);
       expect(contents(path.join(alias, path.relative(home, active)))?.facts.prompts).toBe(1);
     });
 
     it("同一 checkout のサブディレクトリで開始した Codex ログを数える", () => {
-      execFileSync("git", ["init", "--quiet", checkout]);
       const nested = path.join(checkout, "subdirectory");
       fs.mkdirSync(nested);
       writeCodex(active, nested);
@@ -114,7 +118,7 @@ describe("sessionFactsFor", () => {
       expect(read({ codexTranscript: active }, 130, 140)).toBeUndefined();
     });
 
-    it("対象外 checkout の turn_context を窓の開始前から追跡する", () => {
+    it("Codex は全部の作業を数え、要約に渡すのは turn_context がこの clone を指す間の分だけにする", () => {
       fs.writeFileSync(active, [
         { type: "session_meta", payload: { id: "c1", cwd: checkout } },
         { type: "turn_context", timestamp: new Date(90_000).toISOString(), payload: { cwd: fixture } },
@@ -123,7 +127,66 @@ describe("sessionFactsFor", () => {
         { type: "event_msg", timestamp: new Date(140_000).toISOString(), payload: { type: "user_message", cwd: fixture } },
         { type: "event_msg", timestamp: new Date(150_000).toISOString(), payload: { type: "user_message" } },
       ].map((event) => JSON.stringify(event)).join("\n"));
-      expect(read({ codexTranscript: active, codexSessionId: "c1" })?.events.map(({ at }) => at)).toEqual([150]);
+      const result = read({ codexTranscript: active, codexSessionId: "c1" });
+      expect(result?.facts.prompts).toBe(3);
+      expect(result?.events.map(({ at }) => at)).toEqual([150]);
+    });
+
+    it("Claude は全部の作業を数え、要約に渡すのはこの clone の worktree の分だけにする", () => {
+      const linked = path.join(fixture, "linked");
+      const author = ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid"];
+      execFileSync("git", ["-C", checkout, ...author, "commit", "--quiet", "--allow-empty", "--no-verify", "-m", "fixture"]);
+      execFileSync("git", ["-C", checkout, ...author, "worktree", "add", "--quiet", "--detach", linked]);
+      const other = path.join(fixture, "other-repository");
+      execFileSync("git", ["init", "--quiet", "--template=", other]);
+      writeClaude("s1", [
+        { at: 120, cwd: checkout, id: "s1" },
+        { at: 125, cwd: linked, id: "s1" },
+        { at: 130, cwd: other, id: "s1" },
+        { at: 135, cwd: path.join(fixture, "removed"), id: "s1" },
+        { at: 140, cwd: checkout, id: "s2" },
+      ]);
+      const created = path.join(common, "worktrees", "linked", "commondir");
+      fs.utimesSync(created, 125, 125);
+      const result = read({ claudeSessionId: "s1" });
+      expect(result?.facts.prompts).toBe(4);
+      expect(result?.events.map(({ at }) => at)).toEqual([120, 125]);
+
+      fs.utimesSync(created, 126, 126);
+      expect(read({ claudeSessionId: "s1" })?.events.map(({ at }) => at)).toEqual([120]);
+      writeCodex(active, linked);
+      expect(read({ codexTranscript: active })?.facts.prompts).toBe(1);
+      expect(read({ codexTranscript: active })?.events).toEqual([]);
+      fs.utimesSync(created, 120, 120);
+      expect(read({ codexTranscript: active })?.events).toHaveLength(1);
+    });
+
+    it("呼び出し元の GIT_DIR と、この clone を指す .git ファイルに惑わされない", () => {
+      const forged = path.join(fixture, "forged");
+      fs.mkdirSync(forged);
+      fs.writeFileSync(path.join(forged, ".git"), `gitdir: ${common}\n`);
+      writeClaude("s1", [
+        { at: 120, cwd: checkout, id: "s1" },
+        { at: 125, cwd: forged, id: "s1" },
+        { at: 130, cwd: fixture, id: "s1" },
+      ]);
+      vi.stubEnv("GIT_DIR", common);
+      const result = read({ claudeSessionId: "s1" });
+      vi.unstubAllEnvs();
+      expect(result?.facts.prompts).toBe(3);
+      expect(result?.events.map(({ at }) => at)).toEqual([120]);
+    });
+
+    it("別の checkout で再開したセッションの記録を合わせ、写された行を二重に数えない", () => {
+      writeClaude("s1", [{ at: 120, cwd: checkout, id: "s1" }]);
+      const original = path.join(claude, "s1.jsonl");
+      const first = fs.readFileSync(original, "utf8");
+      const resumed = path.join(projects, "resumed-here");
+      fs.mkdirSync(resumed);
+      fs.renameSync(original, path.join(resumed, "s1.jsonl"));
+      writeClaude("s1", [{ at: 130, cwd: checkout, id: "s1" }]);
+      fs.appendFileSync(original, "\n" + first);
+      expect(read({ claudeSessionId: "s1" })?.facts.prompts).toBe(2);
     });
   });
 
@@ -133,8 +196,8 @@ describe("sessionFactsFor", () => {
       expect(read({ codexTranscript: "relative.jsonl" })).toBeUndefined();
       expect(read({ codexTranscript: active + ".bak" })).toBeUndefined();
       expect(read({ codexTranscript: archive })).toBeUndefined();
-      expect(sessionFactsFor({ id: "w", marks: {} }, checkout, claude, home, undefined, 200)).toBeUndefined();
-      expect(sessionFactsFor({ id: "w", marks: {} }, checkout, claude, home, 100, undefined)).toBeUndefined();
+      expect(sessionFactsFor({ id: "w", marks: {} }, common, projects, home, undefined, 200)).toBeUndefined();
+      expect(sessionFactsFor({ id: "w", marks: {} }, common, projects, home, 100, undefined)).toBeUndefined();
       fs.mkdirSync(active);
       expect(read({ codexTranscript: active })).toBeUndefined();
     });
@@ -218,13 +281,7 @@ describe("sessionFactsFor", () => {
       expect(read({ codexTranscript: active })).toBeUndefined();
     });
 
-    it("Codex ログの checkout・セッション・形式を確認できなければ欠測にする", () => {
-      writeCodex(active, fixture);
-      expect(read({ codexTranscript: active })).toBeUndefined();
-      writeCodex(active, "relative");
-      expect(read({ codexTranscript: active })).toBeUndefined();
-      writeCodex(active, path.join(checkout, "deleted"));
-      expect(read({ codexTranscript: active })).toBeUndefined();
+    it("Codex ログのセッションと形式を確認できなければ欠測にする", () => {
       writeCodex(active, checkout, "invalid/id");
       expect(read({ codexTranscript: active })).toBeUndefined();
       fs.writeFileSync(active, JSON.stringify({ type: "session_meta", payload: {} }));
@@ -239,7 +296,7 @@ describe("sessionFactsFor", () => {
       expect(read({ codexTranscript: active })).toBeUndefined();
     });
 
-    it("Claude の指定セッションと checkout の内部イベントだけを集計する", () => {
+    it("Claude の指定セッションだけを集計し、作業場所の無い行は要約に渡さない", () => {
       writeClaude("s1", [
         { at: 120, cwd: checkout, id: "s1" },
         { at: 125, cwd: fixture, id: "s1" },
@@ -249,14 +306,16 @@ describe("sessionFactsFor", () => {
       ]);
       writeClaude("s2", [{ at: 120, cwd: checkout, id: "s2" }]);
       expect(read({ claudeSessionId: "s1" })?.events.map(({ at }) => at)).toEqual([120, 135]);
+      expect(read({ claudeSessionId: "s1" })?.facts.prompts).toBe(4);
       expect(read({})).toBeUndefined();
       expect(read({ claudeSessionId: "bad/id" })).toBeUndefined();
-      expect(sessionFactsFor({ id: "w", marks: {}, claudeSessionId: "s1" }, checkout, undefined, home, 100, 200)).toBeUndefined();
+      expect(sessionFactsFor({ id: "w", marks: {}, claudeSessionId: "s1" }, common, undefined, home, 100, 200)).toBeUndefined();
       const original = path.join(claude, "s1.jsonl");
       fs.appendFileSync(original, "\n" + JSON.stringify({
         type: "user", timestamp: new Date(141_000).toISOString(), sessionId: "s1", message: { content: "合成データ" },
       }));
-      expect(read({ claudeSessionId: "s1" })?.facts.prompts).toBe(2);
+      expect(read({ claudeSessionId: "s1" })?.facts.prompts).toBe(5);
+      expect(read({ claudeSessionId: "s1" })?.events.map(({ at }) => at)).toEqual([120, 135]);
       fs.unlinkSync(original);
       fs.symlinkSync(path.join(claude, "s2.jsonl"), original);
       expect(read({ claudeSessionId: "s1" })).toBeUndefined();
@@ -276,7 +335,7 @@ it("Claude の並行セッションを別窓に記録し、自動 compact では
   const script = path.join(checkout, ".agents/closed-loop/marks.sh");
   fs.mkdirSync(path.dirname(script), { recursive: true });
   fs.copyFileSync(fileURLToPath(new URL("../../../.agents/closed-loop/marks.sh", import.meta.url)), script);
-  const loop = path.join(checkout, "tmp/closed-loop");
+  const loop = path.join(common, "gbp-closed-loop");
   const envFile = path.join(fixture, "claude-env");
   const hook = (event: string, sessionId: string, payload = {}) => {
     const result = spawnSync("sh", [script, "--hook", event], {

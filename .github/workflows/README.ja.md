@@ -8,7 +8,7 @@
 
 | グループ | 発火タイミング | 目的 |
 | --- | --- | --- |
-| CI チェック | 各ワークフローの PR 条件に従う | 実際に起動した検証の結果を CI Gate に集約 |
+| CI チェック | 各ワークフローの PR 条件に従う | 宣言から割り出した必要な検査と、ほかに起動した検査を CI Gate が待つ |
 | セキュリティ | ツールごとのマトリクス（後述） | コード / 依存 / イメージ / ワークフロー定義 / コミット済みシークレットの問題を surface |
 | デプロイ | `production` / `staging` / `develop` への push | 成果物ビルド、マイグレーション実行、アプリ / docs portal をデプロイ |
 | ドキュメント | `release/*` への push | OpenAPI / ER / portal ドキュメントを再生成し auto-sync PR を作成 |
@@ -17,6 +17,54 @@
 `gen-*-artifacts-check` 系のワークフローが守る不変条件は「コミットされた生成物が生成器から再現できる」ことです。この不変条件は「入力が変わったのに生成物が再生成されていない」「生成物が直接書き換えられた」の 2 方向で崩れるため、各ワークフローの `pull_request.paths` には**入力と生成物の双方**を列挙する必要があります。入力側だけを見張ると、生成物のみを触った PR に対して構造的に盲目になり、壊れた生成物がそのままベースブランチへ入って次の無関係な PR が代わりに赤くなります。
 
 これらのワークフローは生成器のバージョンを `mise.toml` で固定しているため、同ファイルは多くの検査にとって入力です。`paths` フィルタはファイル単位でしか判定できないので、この共有ロックファイル内の無関係なツールを更新しただけでも検査が起動します（Postgres を伴う `gen-db` ジョブを含む）。この過剰起動は意図的に受け入れています。生成器のバージョン更新こそ再検証すべき変更であり、トリガを絞るために `mise.toml` を分割するコストの方が、たまの余分な実行より大きいためです。
+
+## pull request の起動条件
+
+[`.github/settings/checks.json`](../settings/checks.json) は、各検査が pull request でいつ起動するかを宣言します。`make pr-checks-apply` は宣言を、名指しした workflow の `on.pull_request` ブロックへ書き込みます。`make pr-checks-check` は両者が食い違うと失敗します。CI Gate が、どの pull request が起動した実行かを見分けるための `run-name` も書き込みます。編集するのは宣言の側で、生成された部分ではありません。`push` の絞り込みは workflow に置いたままです。
+
+`pull_request` のトリガーを持つ workflow は、それぞれ `checks` にエントリを 1 つ持ちます。[ほかの検査を待つ](#required-check-は全-pull-request-で報告される) `ci-gate.yaml` だけは例外です。
+
+| キー | 意味 |
+| --- | --- |
+| `name` | CI Gate の要約に出る名前。必須で、重複できない |
+| `workflow` | workflow のファイル名。必須で、重複できない |
+| `paths` | 変更したファイルが当たれば起動する。書き方は GitHub の `paths` フィルタと同じで、`!` だけは使えない |
+| `absentPaths` | `paths` のうちリポジトリに実在しないものと、それぞれの理由 |
+| `branches` | ベースがこれらのブランチのときだけ起動する。`paths` と併用できる |
+| `always` | すべての pull request で起動する。値はその理由で、`paths` や `branches` とは併用できない |
+| `skippableJobs` | pull request で飛ばされうる job と、それぞれの理由。認める理由は、プロジェクトが設定していないことのある資格情報だけ |
+| `removable` | workflow の削除を pull request 1 本で済ませてよい。値はその理由。base ブランチに入ってから効力を持つ |
+| `skipUnfilteredRun` | [昇格の前の絞らない実行](#昇格の前の絞らない実行)から外す。値はその理由 |
+
+検査を足すときは、空の `pull_request:` キーを持つ workflow を書き、エントリを足して `make pr-checks-apply` を実行します。外すときは workflow とエントリを一緒に消します。ただし CI Gate は、base がその検査にすでに `removable` の印を付けていない限り、その pull request を落とします。そのため、ほかの検査の削除と改名には 2 本要ります。1 本目で `removable` を足し、2 本目で workflow を消します。`release/*` か `hotfix/*` から `develop`、`staging`、`production` への昇格では、落とさずに警告します。新しいプロジェクトが初期設定で外すと見込まれる検査には、最初から印が付いています。
+
+`make pr-checks-check` は次のものも落とします。
+
+- workflow 自身のファイルに当たらない `paths`、または `setup-mise` を使うのに mise の設定に当たらない `paths`
+- `paths` のうち実在しないもの。`absentPaths` に理由があれば通す。記号の無い path はファイルを指し、パターンは実在するディレクトリから始まらなければならない
+- pull request で飛ばされうる job。`skippableJobs` に理由があれば通す。`needs` で待つ job が飛ばされると、待つ側も飛ばされる。呼び出す workflow の job も、呼び出す側の job の名前で調べる
+- ほかの event でだけ走る job。通知のように別の job を待っていれば通す。理由を書いても通らない
+- 別のリポジトリの workflow の呼び出し。その job をこの検査が読めないため。理由を書いても通らない
+- `continue-on-error` を付けた job。失敗しても run が成功のままになるため
+- 複数行の `if:` など、この検査が読めない形で書いた `jobs`
+- `types` や `paths-ignore` など、`pull_request` の下のほかのキー
+- 同じ pull request の古い run を取り消さない `concurrency`
+- `workflow_dispatch` の無い workflow。エントリに `skipUnfilteredRun` があれば除く
+- 知らないキー、重複したキー、空の配列、空の理由
+- `paths` に無い `absentPaths` と、飛ばされることの無い job に書いた `skippableJobs`
+
+CI Gate も、待ち始める前に同じ検査をします。ファイルの改名は、宣言を読む検査を 1 つも起動せずに宣言を壊すことがあるためです。パターンのうちディレクトリより後ろの打ち間違いは見つかりません。`**.go` のように記号で始まるパターンには、確かめるディレクトリがありません。個々の step の条件も読みません。`absentPaths` の理由は、path が実在するようになっても有効です。生成物は、ある環境にだけ存在することがあるためです。
+
+検査の入口のファイルと判定の本体が分かれているとき（`scripts/lib/` など）は、両方を `paths` に入れます。入れないと、本体を変えても検査が起動しません。
+
+CI Gate は、pull request を base に merge した状態のコードを動かし、両方の側の宣言をそのコードで読みます。書式の変更を base へ入れる手順は、変更の向きで変わります。
+
+- **省略できるキーを足す**ときは、pull request 1 本で済みます。新しい読み手は、そのキーの無い base の宣言も読めます。
+- **キーを消す、必須にする、規則を厳しくする**ときは、base の宣言が新しい読み手に合わないと失敗します。先に宣言を変え、読み手は 2 本目の pull request で変えます。必須のキーを消すなら、1 本目で、そのキーの無い宣言も読めるように読み手も変えます。新しいキーを必須にするなら、1 本目では省略できるキーとして足し、すべての検査に書きます。昇格の pull request の base は 1 リリース分古いことがあるので、宣言が `develop`、`staging`、`production` に届いてから読み手を変えます。
+
+2 本目を省くために、知らないキーを読み飛ばす形にはしません。綴りを誤ったキーが通ってしまいます。
+
+pull request のために資格情報を受け取る job を新しく足すときは、`workflow_call` だけで起動する workflow に置き、呼び手を 1 つにします。`pinned-dependency-updates.yaml` も pull request で起動しますが、`prepare` と `publish` の job は `if:` で pull request を除いています。
 
 ## 結果コメント
 
@@ -115,7 +163,7 @@ PR 会話のコメントとインラインレビューのスレッドは別々�
 |Go Test|`go-test.yaml`|Go テスト実行とカバレッジレポート、およびカバレッジゲート対象外の `scripts/` ツールテスト|
 |Module Tidy Check|`tidy-check.yaml`|go.mod / go.sum の整合性検証|
 |SQL Lint|`sql-lint.yaml`|sqlfluff による migration / DML / seed SQL の検証|
-|Actions Lint|`actions-lint.yaml`|actionlint によるワークフロー定義の検証、composite action の `run:` スクリプトの shellcheck 検査、PR コメント本文への secret 混入・固定長フェンスの検査、ジョブ打ち切り時の振る舞いの検査|
+|Actions Lint|`actions-lint.yaml`|actionlint によるワークフロー定義の検証、composite action の `run:` スクリプトの shellcheck 検査、PR コメント本文への secret 混入・固定長フェンスの検査、ジョブ打ち切り時の振る舞いの検査、宣言した pull request の起動条件との照合（[pull request の起動条件](#pull-request-の起動条件)を参照）|
 |Migration Check|`migration-check.yaml`|マイグレーションファイルの検証（重複、欠番、up/down ペア）|
 |Sync Versions Check|`sync-versions-check.yaml`|mise.toml のバージョンが go.mod / 各 Dockerfile / README へ伝播済みか検証|
 |Generated Go Artifacts Check|`gen-go-artifacts-check.yaml`|生成済み Go コードとコミット済み成果物の一致検証|
@@ -126,7 +174,7 @@ PR 会話のコメントとインラインレビューのスレッドは別々�
 |App Boot Check|`app-di-startup-check.yaml`|DB 付きでアプリケーションサーバが正常に起動するか検証|
 |Job Boot Check|`job-boot-check.yaml`|ジョブのエントリポイントが起動し、未知のジョブを拒否するか検証|
 |Worker Boot Check|`worker-boot-check.yaml`|worker のエントリポイントが起動（DI / DB）し、未知の worker を拒否するか検証|
-|Outbox Relay Boot Check|`outbox-relay-boot-check.yaml`|outbox relay が realtime チャネルで起動（DI / DB）し、正常にシャットダウンするか検証|
+|Outbox Relay Boot Check|`outbox-relay-boot-check.yaml`|outbox relay が各チャネル（`realtime` / `http`）で起動（DI / DB）し、正常にシャットダウンするか検証|
 |Dockerfile Lint|`docker-lint.yaml`|hadolint による Dockerfile の検証（go_tool_runner 経由）|
 |Markdown Lint|`md-lint.yaml`|markdownlint による Markdown 体裁の検証、実 mermaid パーサによる ` ```mermaid ` フェンスの構文検証、`.claude/**` のスキル / エージェント定義の実態一致と `.codex/**` との存在対応の検証|
 |Commitlint|`commitlint.yaml`|PR が base ブランチへ加えるコミットのメッセージを検証（`commit-msg` フックが覆えない経路を担う）|
@@ -136,7 +184,7 @@ PR 会話のコメントとインラインレビューのスレッドは別々�
 |Graphify Check|`graphify-check.yaml`|Graphify 出力ディレクトリ配下の Git 追跡ファイルを拒否する|
 |Setup Scripts Check|`setup-scripts-check.yaml`|文書化されたローカライズ手順を実際に走らせ、結果を検証する。dry run が何も書かないこと、再実行で何も起きないこと、ツールとその `make` ターゲットが揃って自爆すること、サンプル撤去がまだ必要とする共有モジュールは残ること<!-- boilerplate-only:line -->|
 |Sample Removal Check|`sample-removal-check.yaml`|テンプレートをローカライズし、同じ checkout でサンプル API を撤去して、縮んだ spec から再生成する。build / lint / test / migrate に通り、参照の取りこぼしがなく、`GET /ready` に応答することを検証する。ローカライズ済みのプロジェクトではローカライズ手順だけが消え、サンプル撤去の検証は残る。<!-- sample-api:line -->|
-|Licensed Scanners Removal Check|`licensed-scanners-removal-check.yaml`|ライセンス条件付きのスキャナを撤去し、その後も `make pin-actions-check` / `make egress-check` / Markdown lint が緑であることを検証する。いずれも「どの workflow も参照しないエントリ」で落ちるため、取りこぼしは撤去を走らせたリポジトリでしか現れない|
+|Licensed Scanners Removal Check|`licensed-scanners-removal-check.yaml`|ライセンス条件付きのスキャナを撤去し、その後も `make pin-actions-check` / `make egress-check` / `make pr-checks-check` / Markdown lint が緑であることを検証する。いずれも「どの workflow も参照しないエントリ」で落ちるため、取りこぼしは撤去を走らせたリポジトリでしか現れない|
 |Doc Language Removal Check|`doc-language-removal-check.yaml`|ドキュメントを 1 言語へ畳み、畳んだ後のリポジトリが緑であることを検証する。`ja` 経路では正本のフロントマターが移植されたことも含む — 失えばスキルが 1 本も読み込まれなくなるが、ファイルは全て在るため他の何も報告しない<!-- lang-choice:line -->|
 
 <!-- boilerplate-only:begin -->
@@ -290,6 +338,8 @@ OSI の定義の外にあること自体は Bearer に固有ではありませ�
 | `.github/workflows/bearer.yaml` | — |
 | [`mise.toml`](../../mise.toml) の `aqua:Bearer/bearer` 行 | `make tool-cooldown-gate` はこの固定値を読む |
 | [`.github/egress.toml`](../egress.toml) の `[job."bearer.yaml:bearer"]` セクション | `make egress-check` が「対応する workflow の無いジョブセクション」で落ちる |
+| [`.github/settings/checks.json`](../settings/checks.json) の `bearer.yaml` のエントリ | `make pr-checks-check` が「対応する workflow の無いエントリ」で落ちる |
+| [`scan-issue-report.yaml`](scan-issue-report.yaml) の `Bearer Scan` の登録 2 か所（`workflow_run` の一覧と `targets`） | `licensed-scanners-removal-check.yaml` が「対応する workflow の無い登録名」で落ちる。この検査を撤去済みなら、残っても気づくものは無い |
 | このファイルと対訳の `README.md` にある `bearer.yaml` の行 — timeout 表 / Security 表 / トリガーマトリクス / 週次のずらし方 / 検知が重なる面 — およびこの節 | `make md-lint` が見るのは対訳ペアであって行ではない |
 
 `make pin-actions-check` は、`bearer.yaml` が使っていた Action がすべて他所からも参照されている限り何もする必要がありません。参照されないエントリが lockfile に残ると落ちるため、赤くなったらそこを先に見てください。summary ステップの `level` 補完はワークフローと一緒に消えます。Bearer は全ての結果に `level` を持たず、jq がソートキーで `//` へ落ちずにランタイムエラーになるために置いてあるものです。
@@ -309,12 +359,13 @@ OSI の定義の外にあること自体は Bearer に固有ではありませ�
 | 製品と一緒に消えるもの | 残さなければならないもの |
 | --- | --- |
 | ワークフローファイル。Sonar は `sonar-project.properties` も | — |
-| [`.github/egress.toml`](../egress.toml) の `[job."<workflow>:<job>"]` セクション | — |
+| [`.github/egress.toml`](../egress.toml) の `[job."<workflow>:<job>"]` セクションと、[`.github/settings/checks.json`](../settings/checks.json) のその workflow のエントリ | — |
 | [`.github/actions-pin.toml`](../actions-pin.toml) のうち他から参照されなくなったエントリ | `github/codeql-action` — SARIF をアップロードする他のすべてのワークフローが参照する |
 | このファイルと `README.ja.md` の行および散文 | 残るスキャナの行 |
 | CodeQL の `.github/codeql/**` | — |
+| [`scan-issue-report.yaml`](scan-issue-report.yaml) の `CodeQL Scan` の登録 2 か所 | 残るスキャナの登録 |
 
-lockfile の規則は例外リストではありません。スクリプトは残るワークフロー側の参照数を数え、0 になったエントリだけを削除します。`github/codeql-action` のエントリは数えることがリストに勝つ理由を示す例です。CodeQL に紐づいて登録されたエントリですが、SARIF を publish するスキャナはいずれも同じアクションの `upload-sarif` を呼ぶため、CodeQL を撤去してもエントリは残ります。固定のリストなら消していたところです。`actions/download-artifact` も同じ理由で残ります。Sonar の report ジョブが使い、`auto-generate-docs.yaml` の `open-pr` ジョブも使うからです。`make pin-actions-check` と `make egress-check` はどちらも孤児で落ちるため、消し忘れは静かな残骸ではなく赤い run になります。
+lockfile の規則は例外リストではありません。スクリプトは残るワークフロー側の参照数を数え、0 になったエントリだけを削除します。`github/codeql-action` のエントリは数えることがリストに勝つ理由を示す例です。CodeQL に紐づいて登録されたエントリですが、SARIF を publish するスキャナはいずれも同じアクションの `upload-sarif` を呼ぶため、CodeQL を撤去してもエントリは残ります。固定のリストなら消していたところです。`actions/download-artifact` も同じ理由で残ります。Sonar の report ジョブが使い、`auto-generate-docs.yaml` の `open-pr` ジョブも使うからです。`make pin-actions-check`、`make egress-check`、`make pr-checks-check` はいずれも孤児で落ちるため、消し忘れは静かな残骸ではなく赤い run になります。
 
 この参照数の数え方は、1 つのスキャナを revert したときに `make pin-actions-check` が孤児ではなく**未登録の参照**で赤くなる理由でもあります。撤去対象どうしで共有するエントリは「最後の利用者を消したコミット」が削除するため、より前のスキャナを戻すと、後のコミットが既に消したエントリを参照する `uses:` が復活します。いまの 2 件は共有するエントリを持たないため、この形で赤くなることは現状ありません。3 つ目が加わった時点で戻ります。`make pin-actions-resolve` で戻せますし、どのエントリかは検査が名指しします。
 
@@ -359,6 +410,19 @@ mise はそれ自体には届きます（`dotnet:` バックエンドが NuGet �
 
 OSV ゲートの深刻度は advisory 自身の評価を使い、無ければ osv-scanner がグループ単位で集約する CVSS スコアへフォールバックします。Go 脆弱性データベース由来の advisory はそのどちらも公開しないため HIGH 閾値では測れず、修正版が存在する場合にのみゲート対象とします。評価もできず更新もできない advisory が、昇格のたびに恒久的な赤を生むのを避けるためです。両ゲートとも意図的に `paths` フィルタを持ちません。昇格 PR はマニフェストを一切変更しないことが多く、required check はまず実行されなければブロックできないからです。
 
+#### 昇格の前の絞らない実行
+
+CI Gate が待つのは `paths` に当たった検査だけです。`paths` が狭すぎると、壊れた検査が気づかれないまま通ります。昇格の前に、リリース線の先端で、検査をこの絞り込みなしで走らせます。
+
+1. 線への merge を止めます。結果が有効なのは、走らせたコミットだけです。
+2. 線（`release/*` か `hotfix/*`）を `origin` と同じコミットで checkout し、`make line-checks-start` を実行します。[`checks.json`](../settings/checks.json) で `skipUnfilteredRun` の無い検査を、`workflow_dispatch` と自分の `gh` の認証で、すべて起こします。
+3. 約 20 分後に `make line-checks` を実行します。検査ごとの結果と、外した検査の理由を並べます。対象の検査がそのコミットですべて成功していなければ失敗します。
+4. ダウンロードの失敗のように欠陥ではない失敗なら、`make line-checks-start` をもう一度実行します。成功した検査と実行中の検査は飛ばします。GitHub の回数の制限で途中で止まったときは、起こしていない検査を名指しするので、少し待ってからもう一度実行します。
+
+この実行を必須にする仕組みは無く、結果が merge を止めることもありません。線を昇格させる人が判断します。検査は一度に起こすので、同じアカウントのほかの CI が、runner の空きを 5〜10 分ほど待つことがあります。
+
+次のどれかに当たる検査には、`skipUnfilteredRun` を付けます。結果がリポジトリの中身だけでは決まらない検査（脆弱性のデータベースなど外の情報を読むか、pull request と base の差分を見る）、所見が出ても失敗しない検査、手で起こすと別のことをする検査です。`trivy-config` は例外です。実行のたびに規則を取得するので、ここを何も変えていなくても上流の規則で赤くなり得ますが、Dockerfile の設定の不備を止める検査なので対象に残します。GitHub は、一部の job や step が飛んでも run を成功と報告します。そのため、`workflow_dispatch` では本体の step が飛ぶ検査を新しく足すときも、このキーが要ります。
+
 #### required check は全 pull request で報告される
 
 [CI Gate](ci-gate.yaml) は全 PR で起動し、個別の CI を起動しません。各ワークフローが
@@ -367,12 +431,38 @@ OSV ゲートの深刻度は advisory 自身の評価を使い、無ければ os
 検査を起動しません。[参照検査](doc-references.yaml) は別で、コード中の ADR 参照や参照先の
 削除・移動も検査します。Trivy と OSV の昇格スキャンは差分ではなく昇格先で起動します。
 
-最終ジョブ `ci-gate` は、GitHub Actions がその PR の同じコミットに登録した
-`pull_request` 実行を読みます。自分自身、push・定期・手動実行は判定に混ぜません。
-各ワークフローの最新実行がすべて成功すると合格します。対象を列挙しないため、起動しなかった
-ワークフローの期待値は持ちません。初回登録時の競合を避けるため、確認した実行一覧と結果が
-60 秒間変わらないことを待ちます。これは登録が完了したことを GitHub が保証するものではありません。
-後から個別 CI を再実行した場合は、集約結果の更新に CI Gate の再実行も必要です。
+必須の `ci-gate` ジョブは、[`.github/settings/checks.json`](../settings/checks.json) を PR が変更した
+ファイルに当てはめ、起動すべき検査をすべて待ちます。使うのは、base の宣言と merge 後の木の宣言を
+合わせたものです。読むのは PR の head commit の `pull_request` 実行だけで、push・定期・手動実行は
+読みません。そのうち、この PR の番号と base を名前に持つ実行を数えます。名前を変えたファイルは、GitHub と同じく、元のパスと新しいパスの両方で照らします。
+
+| 状況 | 結果 |
+| --- | --- |
+| 必要な検査それぞれの最新の実行が成功し、ほかに起動した検査も成功した | 合格。gate の開始から 2 分たつまでは合格にしない |
+| 必要な検査の実行が 5 分たっても無い | 失敗。その検査を名指しする |
+| `success` 以外で終わった実行がある（`skipped` と `cancelled` を含む） | 残りを待たずに失敗。gate の開始から 2 分たつまでは失敗にもしない |
+| 60 分たっても終わらない実行がある | 失敗。その検査を名指しする |
+| base が宣言している検査の workflow が merge 後の木に無い | 失敗。base が `removable` の印を付けているか、PR が昇格なら、警告で名指しする |
+| 宣言を読めない | 失敗 |
+
+ジョブの要約に、すべての検査の状態と、失敗したジョブと step が出ます。gate が失敗した時点でまだ
+走っていた検査の結果は、その検査の実行だけに出ます。
+
+検査の失敗以外の理由で gate が赤いときは、次を確かめます。
+
+- **base が変わった。** 手動でも、merge された親のブランチが消えて GitHub が変えたときでも、変更より
+  前の実行は数えません。PR を閉じて開き直すか、push します。
+- **後から個別の workflow を再実行した。** CI Gate を再実行すると判定が更新されます。
+- **タイトルか説明だけを編集した。** gate はもう一度走り、その時点の base の宣言を読みます。
+  その間に base に足された検査も必要になります。
+- **workflow に `run-name` が付く前に検査が走っていた。** その実行は数えません。タイトルか説明を
+  編集しても gate だけが走り直すので、赤のままです。PR を閉じて開き直すか、push します。先に
+  base を取り込むのが最も確実です。
+- **PR の変更が 3,000 ファイルを超える。** GitHub が起動しなかった検査があるかもしれません。
+  [手順](../../docs/get-started/setup-repository.ja.md#pull-request-の変更が-3000-ファイルを超えるとき)を参照してください。
+
+gate が捕まえないものと、この仕組みにした理由は
+[ADR-0116 (declared-ci-gate)](../../docs/adr/0116-declared-ci-gate.ja.md) にあります。
 
 `make required-check-lint` は、各 ruleset の必須チェックが、フィルタのない
 `pull_request` ワークフロー内のちょうど1つのジョブから報告されることを検査します。
@@ -488,7 +578,7 @@ Claude は `CLAUDE_CODE_TOKEN` が無ければ静かにスキップする。派�
 
 |ワークフロー|ファイル|トリガー|説明|
 |---|---|---|---|
-|Closed Loop Weekly|`closed-loop-weekly.yaml`|週次、または期間を指定した手動実行|期間内の Feedback Issue を集め、分類ラベルでまとめ、クラスタごとにスコアを付けて run summary へ出す。モデルを呼ばず、セッションの記録も読まない — 数字は Issue が既に持つ観測ブロックとラベルから数える。ラベルと、表示する改善案は、送出時にモデルが書いたものである場合がある|
+|Closed Loop Weekly|`closed-loop-weekly.yaml`|週次、または期間を指定した手動実行|期間内の Feedback Issue を集め、分類ラベルでまとめ、クラスタごとにスコアを付けて run summary へ出す。モデルを呼ばず、セッションの記録も読まない — 数字は Issue が既に持つ観測ブロック、ラベル、閉じた理由から数え、merge 待ちは PR の作成と merge の時刻から求める。job が PR も読むのはこのためである。PR の時刻を読めなければ、待ちを表示せず、読めなかったと報告する。ラベルと、表示する改善案は、送出時か統合時にモデルが書いたものである場合がある|
 
 `make closed-loop-weekly` に委ねず定期実行にしているのは、効果の測り直しが
 [ADR-0008](../../docs/adr/0008-agent-environment-alignment.ja.md) がループの条件として置いた段であり、
@@ -518,7 +608,7 @@ Claude は `CLAUDE_CODE_TOKEN` が無ければ静かにスキップする。派�
 - **Realtime Delivery を結線した実サーバーを起動するジョブは、先に `go run ./cmd/ realtime-init` を走らせる。** この一回限りの処理が起動時プローブの参照するテーブルとトピックを作る。結線なしで起動できることを検証する場合は、残った依存を見逃さないよう、それらのリソースを初期化しない。
 - **docs の auto-PR は GitHub App のトークンを使う。** ワークフロー自身のトークンで開いた pull request に対して、GitHub はワークフローの実行を抑止する。docs の更新ジョブは、更新ブランチの push と pull request の作成に絞った installation token を発行する。
 - Graphify Extract はモデルを呼び出すため手動で実行する。抽出の上限はジョブの timeout が担い、モデルのターン数を固定して途中で打ち切ることはしない。
-- Graphify Extract Smoke は通常の抽出とは別に実行します。固定した Graphify で、Claude のサブエージェントが合成文書1件を抽出し、キャッシュから再読込できることを確認します。`CLAUDE_CODE_TOKEN` が必要です。実行結果は件数で出力し、グラフや会話ログは公開しません。
+- Graphify Extract Smoke は通常の抽出とは別に実行します。固定した Graphify で、Claude のサブエージェントが合成文書1件を抽出し、後述の読み取りの検査に通り、キャッシュから再読込できることを確認します。`CLAUDE_CODE_TOKEN` が必要です。実行結果は件数で出力し、グラフや会話ログは公開しません。
 - Graphify Sync と Extract は同じブランチ上の更新を直列化する。公開に成功した各実行は、閲覧用バンドルと再生成用の seed を 90 日間提供する。
   閲覧用バンドルはグラフ、エクスポートのメタデータ、出所情報を含む。seed はさらにマニフェストと
   ピン留めされたセマンティックキャッシュを持つ。成果物名には再実行番号が入るので、再実行しても
@@ -530,6 +620,16 @@ Claude は `CLAUDE_CODE_TOKEN` が無ければ静かにスキップする。派�
   保留中の Sync が完了してから Extract を再度ディスパッチする。
 - Graphify Extract は抽出の前後で未処理の文書を計測し、セマンティックキャッシュのフィンガープリントを取る。未処理の文書が
   残った実行は、新しい共有成果物を公開できない。
+- **Graphify Extract は、すべての文書が読まれたことを、モデルの申告によらずに検証する。** サブエージェントは読んだ範囲を
+  自分で申告するので、一部しか読んでいないファイルも読んだと申告できる。ワークフローはモデルの開始前に対象の文書を列挙し、
+  終了後に `scripts/graphify-coverage` が、各サブエージェントが Read の呼び出しで受け取った行をファイルと比べる。
+  1 つのサブエージェントが文書の全行を受け取っている必要がある。読まれていない行が 1 行でもあれば、何も公開せずに失敗する。
+  job summary には費用、該当の文書、欠けた行を載せ、内容は載せない。数えるのは Read の結果だけなので、シェルや呼び出し元のエージェントが
+  読んだ文書は未読と報告される。このためプロンプトは、Read と Write だけを持つサブエージェントへすべての文書を渡す。
+  対象が 0 件なら成功とするが、それでもサブエージェントが文書を読んでいれば、一覧の誤りとして失敗させる。
+  比較には終了後のファイルを使うので、追跡中のファイルが変わっていれば後続のステップが失敗させる。
+- 抽出の 2 つのワークフローは `claude-code-action` に `github.token` を渡すので、`id-token: write` を必要としない。
+  許可リストに載せる Anthropic のホストは導入と推論に使うものだけで、任意の通信は無効にしている。
 - デプロイ系 workflow の target ブランチ（`production` / `staging` / `develop`）はすべてブランチ保護を有効化。マージは必ず PR レビュー経由
 - セキュリティスキャンのトリガーは上記「セキュリティのトリガーマトリクス」でツールごとに定義。CodeQL / Trivy で high-severity が出るとブランチ保護ルールでマージブロック
 - `trivy-fs.yaml` と `osv-scanner.yaml` は**チェックを落とさない**。修正版の有無に関わらず全 finding を code scanning と PR コメントへ載せ、ブロックの判定は上記のリリースゲートに委ねる。これにより、既知の脆弱性が黙って昇格に載ることはなく、かつ通常の PR がその PR の持ち込みでない脆弱性に足止めされることもない

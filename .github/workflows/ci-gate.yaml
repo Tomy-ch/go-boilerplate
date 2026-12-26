@@ -2,19 +2,23 @@ name: CI Gate
 
 on:
   pull_request:
+    # A base change raises only `edited`; without it an earlier green result would survive one.
+    types: [opened, synchronize, reopened, edited]
 
 permissions:
   actions: read
+  contents: read
   pull-requests: read
 
 concurrency:
-  group: ci-gate-${{ github.event.pull_request.number }}
+  group: ci-gate-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   ci-gate:
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    # Above completionLimit in scripts/pr-checks/gate.go, so the gate reports before the runner stops it.
+    timeout-minutes: 70
     steps:
       - name: Harden the runner
         uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
@@ -34,135 +38,52 @@ jobs:
             release-assets.githubusercontent.com
             *.actions.githubusercontent.com
             *.blob.core.windows.net
-      - name: Wait for pull request workflows
-        id: wait
+            mise.jdx.dev
+            mise-versions.jdx.dev
+            mise.run
+            mise.en.dev
+            aquaproj.github.io
+            proxy.golang.org
+            sum.golang.org
+            index.golang.org
+            storage.googleapis.com
+            dl.google.com
+            go.dev
+            golang.org
+            downloads.sqlc.dev
+            nodejs.org
+            registry.npmjs.org
+            get.pnpm.io
+            astral.sh
+            pypi.org
+            files.pythonhosted.org
+            tuf-repo-cdn.sigstore.dev
+            rekor.sigstore.dev
+            fulcio.sigstore.dev
+            api.npmjs.org
+            api.osv.dev
+            npm.jsr.io
+
+      # The gate diffs the merge commit against its first parent and reads the declaration from both,
+      # which a shallow checkout does not contain.
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Verify the declarations against the repository
+        shell: bash
+        run: go run ./scripts/pr-checks check
+
+      - name: Wait for the declared checks
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          HEAD_BRANCH: ${{ github.event.pull_request.head.ref }}
-          HEAD_REPO_ID: ${{ github.event.pull_request.head.repo.id }}
-          HEAD_OWNER: ${{ github.event.pull_request.head.repo.owner.login }}
-          BASE_BRANCH: ${{ github.event.pull_request.base.ref }}
-        run: |
-          set -euo pipefail
-
-          runs_endpoint="repos/$GITHUB_REPOSITORY/actions/runs"
-          pulls_endpoint="repos/$GITHUB_REPOSITORY/pulls"
-          previous=''
-          stable_since=$SECONDS
-
-          while :; do
-            current=$(gh api "$pulls_endpoint/$PR_NUMBER" --jq '[.head.sha, .base.ref] | @tsv')
-            if [[ "$current" != "$HEAD_SHA"$'\t'"$BASE_BRANCH" ]]; then
-              echo "::error::Pull request head or base changed during CI."
-              exit 1
-            fi
-
-            all_runs=$(gh api --method GET --paginate --slurp "$runs_endpoint" \
-              -f event=pull_request -f head_sha="$HEAD_SHA" -F per_page=100)
-            if ! jq -e --arg id "$GITHUB_RUN_ID" 'any(.[].workflow_runs[]; (.id | tostring) == $id)' \
-              <<< "$all_runs" > /dev/null; then
-              sleep 15
-              continue
-            fi
-
-            candidates=$(jq -c --arg id "$GITHUB_RUN_ID" --argjson repo "$HEAD_REPO_ID" \
-              --arg head "$HEAD_BRANCH" --argjson pr "$PR_NUMBER" --arg base "$BASE_BRANCH" '
-                [.[].workflow_runs[]
-                  | select((.id | tostring) != $id)
-                  | select(.head_repository.id == $repo and .head_branch == $head)
-                  | select((.pull_requests | length) == 0
-                      or any(.pull_requests[]; .number == $pr and .base.ref == $base))]
-              ' <<< "$all_runs")
-            if jq -e 'any(.[]; (.pull_requests | length) == 0)' <<< "$candidates" > /dev/null; then
-              heads=$(gh api --method GET --paginate --slurp "$pulls_endpoint" \
-                -f state=open -f head="$HEAD_OWNER:$HEAD_BRANCH" -F per_page=100)
-              if ! jq -e --argjson pr "$PR_NUMBER" --argjson repo "$HEAD_REPO_ID" --arg head "$HEAD_SHA" '
-                [.[][] | select(.head.repo.id == $repo and .head.sha == $head) | .number] == [$pr]
-              ' <<< "$heads" > /dev/null; then
-                echo "::error::Cannot associate workflow runs with a single pull request."
-                exit 1
-              fi
-            fi
-
-            snapshot=$(jq -c '
-              group_by(.workflow_id)
-              | map(max_by([.run_number, .run_attempt])
-                  | {id, run_attempt, name, status, conclusion, html_url, path})
-            ' <<< "$candidates")
-            if [[ "$snapshot" != "$previous" ]]; then
-              jq -r '.[] | [.name, .status, (.conclusion // "-"), .html_url] | @tsv' <<< "$snapshot"
-              previous=$snapshot
-              stable_since=$SECONDS
-            elif (( SECONDS - stable_since >= 60 )) \
-              && jq -e 'all(.[]; .status == "completed")' <<< "$snapshot" > /dev/null; then
-              failed_runs=$(jq -c '[.[] | select(.conclusion != "success")]' <<< "$snapshot")
-              if [[ "$failed_runs" == '[]' ]]; then
-                exit 0
-              fi
-              printf 'failed_runs=%s\n' "$failed_runs" >> "$GITHUB_OUTPUT"
-              exit 1
-            fi
-
-            sleep 15
-          done
-
-      - name: 成功しなかったワークフローの実行結果を表示
-        if: failure() && steps.wait.outputs.failed_runs != ''
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          FAILED_RUNS: ${{ steps.wait.outputs.failed_runs }}
-        run: |
-          set -euo pipefail
-
-          runs=$(jq -r '
-            .[] | [.id, .run_attempt, (.name | gsub("[[:cntrl:]]"; " ") | .[0:200] | @html),
-              (.conclusion // "unknown" | @html),
-              ((.path // "") | gsub("[[:cntrl:]]"; " "))] | join("\t")
-          ' <<< "$FAILED_RUNS")
-
-          {
-            printf '## CI Gate で成功を確認できなかったワークフロー\n\n'
-            while IFS=$'\t' read -r run_id attempt name conclusion workflow_path; do
-              run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$run_id/attempts/$attempt"
-              printf '<h3><a href="%s">%s</a> (%s)</h3>\n\n' "$run_url" "$name" "$conclusion"
-
-              if ! jobs=$(gh api --paginate --slurp \
-                "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/attempts/$attempt/jobs?per_page=100"); then
-                printf 'ジョブ情報を取得できませんでした。リンク先の実行ログを参照してください。\n\n'
-                continue
-              fi
-
-              details=$(jq -r --arg path "$workflow_path" '
-                def artifact_check_job:
-                  {
-                    ".github/workflows/gen-db-artifacts-check.yaml": "generate-db-check",
-                    ".github/workflows/gen-go-artifacts-check.yaml": "generate-go-check",
-                    ".github/workflows/gen-oapi-artifacts-check.yaml": "generate-oapi-check"
-                  }[$path];
-                def detected_artifact_diff:
-                  .name == artifact_check_job
-                  and any(.steps[]?; .name == "Fail if diff exists" and .conclusion == "failure");
-                def summary_text: gsub("[[:cntrl:]]"; " ") | .[0:200] | @html;
-                def unsuccessful: .conclusion as $result
-                  | [null, "success", "skipped", "neutral"] | index($result) | not;
-                [.[].jobs[] | select(unsuccessful)] as $jobs
-                | (if any($jobs[]; detected_artifact_diff)
-                    then "  再生成した成果物に差分があります。"
-                    else empty end),
-                  ($jobs[:20][] | "  \(.name | summary_text) (\(.conclusion | summary_text))",
-                    ([.steps[]? | select(unsuccessful)] | .[:10][] |
-                      "    - \(.name | summary_text) (\(.conclusion | summary_text))")),
-                  (if ($jobs | length) > 20 then "  以降のジョブは実行ログを参照" else empty end)
-              ' <<< "$jobs")
-              if [[ -n "$details" ]]; then
-                printf '<pre>%s</pre>\n\n' "$details"
-              else
-                printf 'GitHub のジョブ情報に失敗箇所が記録されていません。\n\n'
-              fi
-            done <<< "$runs"
-            printf '表示内容は GitHub Actions が記録した実行結果です。失敗原因の調査には各実行ログを参照してください。\n'
-          } >> "$GITHUB_STEP_SUMMARY"
+        run: go run ./scripts/pr-checks gate

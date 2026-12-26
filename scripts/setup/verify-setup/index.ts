@@ -8,6 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { dropWorkflowDeclarations } from "../lib/workflow-declarations";
 import { listFilesRecursive } from "../lib/file-utils";
 import { stripMarkers } from "../lib/markers";
 import { EXCLUDED_DIRECTORIES, isReplacementTarget } from "../replace-module/module-replace";
@@ -112,6 +113,10 @@ function selfDestruct(): void {
   // ツールを叩く CI はリポジトリルート相対なので、SETUP_DIR ではなく ROOT_DIR から解決する。
   for (const relativePath of LOCALIZATION_CI_PATHS) {
     fs.rmSync(path.join(ROOT_DIR, relativePath), { force: true, recursive: true });
+  }
+
+  for (const relativePath of dropWorkflowDeclarations(LOCALIZATION_CI_PATHS, false)) {
+    console.log(`  ${relativePath}（消した workflow の宣言）`);
   }
 
   if (!fs.existsSync(path.join(SETUP_DIR, SETUP_SHARED_DIR))) {

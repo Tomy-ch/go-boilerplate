@@ -70,6 +70,10 @@ stateDiagram-v2
 
 - **信号**: `onFailure` = handler の Retryable 失敗 ＋ poll エラー ＋ FailureHandler の失敗 / `onSuccess` = handler 成功 ＋ Permanent の退避成功またはブローカーへの委任。
 - AIMD は不採用。cooldown は `pkg/backoff` の指数バックオフ（既定 1s→30s 上限）。
+- **`Receive` のエラー後の待機**（`run.waitReceiveBackoff`）: poll loop は、サーキットの有効・無効に関わらず次の `Receive` の前に待つ。100ms から倍々で 1s を上限とし、jitter は付けない。
+  - `Receive` がエラー無しで返ると、空の結果でも初回の長さに戻る。回数はサーキットの `failures` とは独立に数える。
+  - エラーでサーキットが Open になった回は、この待機を飛ばして cooldown だけを待つ。
+  - ctx の終了（停止または Fatal）で待機はすぐに終わる。進捗は毎周記録するため、`ProgressStaleAfter` が 1s 程度以下でない限り、この待機だけで readiness が stale になることはない。
 
 ### 2.3 メッセージ処理（`run.process` / `run.handleResult`、A1/A2/A5/A6）
 

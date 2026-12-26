@@ -1,9 +1,11 @@
 name: Worker Boot Check
+run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', github.event.pull_request.number, github.base_ref, github.event.action) || github.workflow }}
 
 on:
   pull_request:
     paths:
       - '.github/workflows/worker-boot-check.yaml'
+      - 'scripts/entrypoint-boot-check.sh'
       - 'cmd/**.go'
       - 'internal/**.go'
       - 'pkg/**.go'
@@ -123,25 +125,4 @@ jobs:
       # Pass a non-existent worker name and verify it exits with an "unknown worker" error
       # (confirms the boot path including DI construction and DB connection works; a DB / DI failure would not produce this output).
       - name: Boot worker entrypoint and expect "unknown worker"
-        run: |
-          set -uo pipefail
-          set +e
-          output="$(go run ./cmd/ worker __ci_boot_check_no_such_worker__ 2>&1)"
-          code=$?
-          set -e
-
-          echo "----- worker output -----"
-          echo "${output}"
-          echo "-------------------------"
-
-          if [ "${code}" -eq 0 ]; then
-            echo "FAIL: exit 0 returned for an unknown worker (dispatch may not be working)"
-            exit 1
-          fi
-
-          if ! grep -q "unknown worker" <<< "$output"; then
-            echo "FAIL: non-zero exit but not via the 'unknown worker' path (boot / DI / DB connection may have failed)"
-            exit 1
-          fi
-
-          echo "OK: the worker entrypoint booted (DI / DB constructed) and correctly rejected an unknown worker"
+        run: bash scripts/entrypoint-boot-check.sh worker

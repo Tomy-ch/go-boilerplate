@@ -61,12 +61,13 @@ const MARKED_EXTENSIONS: readonly string[] = [
  * 誰も直さないまま作成先へ渡る。
  */
 const MARKED_FILES: ReadonlySet<string> = new Set([
+  ".github/settings/checks.json",
   ".gitleaksignore",
   ".graphifyignore",
   "sonar-project.properties",
 ]);
 
-/** Markdown ではないが、マーカーを持ち得る走査対象か。 */
+/** Markdown ではないが、マーカーか、撤去後に指し先を失う宣言を持ち得る走査対象か。 */
 function isMarkedNonMarkdown(file: string): boolean {
   return (
     (MARKED_EXTENSIONS.some((extension) => file.endsWith(extension)) || MARKED_FILES.has(file)) &&

@@ -1,4 +1,5 @@
 import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -6,11 +7,14 @@ import { setTimeout as delay } from "node:timers/promises";
 import { zstdCompressSync } from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+const LOCKERS = ["flock", "lockf"];
+
 let root: string;
 let home: string;
 let calls: string;
 let index: string;
 let transcripts: string;
+let projects: string;
 let bin: string;
 let launcher: string;
 let remote: string;
@@ -23,7 +27,7 @@ beforeEach(() => {
   calls = path.join(root, "calls");
   remote = path.join(root, "remote");
   faultPath = path.join(root, "fault.cjs");
-  attempts = path.join(root, "tmp/closed-loop/send-attempts");
+  attempts = path.join(root, ".git/gbp-closed-loop/send-attempts");
   bin = path.join(root, "bin");
   const entry = path.join(root, "scripts", "closed-loop");
   fs.mkdirSync(path.dirname(entry), { recursive: true });
@@ -39,14 +43,14 @@ beforeEach(() => {
   fs.writeFileSync(path.join(root, "scripts/node_modules/.bin/tsx"),
     `#!/bin/sh\nexec "${process.execPath}" "${launcher}" "$@"\n`, { mode: 0o755 });
 
-  const mark = path.join(root, "tmp/closed-loop/marks/w1");
+  const mark = path.join(root, ".git/gbp-closed-loop/marks/w1");
   fs.mkdirSync(mark, { recursive: true });
   fs.writeFileSync(path.join(mark, "openedAt"), "100\n");
   fs.writeFileSync(path.join(mark, "commitAt"), "150\n");
   fs.writeFileSync(path.join(mark, "branchObservations"), "refs/heads/feature/fixture\t-\n");
   fs.writeFileSync(path.join(mark, "closedAt"), "200\n");
   fs.writeFileSync(path.join(mark, "claudeSessionId"), "s1\n");
-  index = path.join(root, ".agents/private/closed_loop_index.json");
+  index = path.join(root, ".git/gbp-closed-loop/index.json");
   fs.mkdirSync(path.dirname(index), { recursive: true });
   fs.mkdirSync(bin);
   const skill = path.join(root, ".claude/skills/known");
@@ -55,7 +59,8 @@ beforeEach(() => {
   const localSkill = path.join(root, ".claude/skills/local-only");
   fs.mkdirSync(localSkill, { recursive: true });
   fs.writeFileSync(path.join(localSkill, "SKILL.md"), "local fixture");
-  transcripts = path.join(home, ".claude/projects", root.replace(/[^a-zA-Z0-9-]/g, "-"));
+  projects = path.join(home, ".claude/projects");
+  transcripts = path.join(projects, "fixture-checkout");
   fs.mkdirSync(transcripts, { recursive: true });
   const meta = { cwd: root, timestamp: new Date(140_000).toISOString(), sessionId: "s1" };
   fs.writeFileSync(path.join(transcripts, "s1.jsonl"), [
@@ -71,13 +76,30 @@ beforeEach(() => {
 const fs = require("node:fs");
 const name = require("node:path").basename(process.argv[1]);
 const args = process.argv.slice(2);
+if (name === "git" && args.includes("--git-common-dir")) {
+  const root = process.env.FIXTURE_ROOT;
+  const cwd = args[0] === "-C" ? args[1] : process.cwd();
+  if (cwd !== root && !cwd.startsWith(root + "/")) process.exit(1);
+  if (args.includes("--show-toplevel")) console.log(root + "\\n" + root + "/.git");
+  console.log(root + "/.git");
+  process.exit(0);
+}
+if (name === "git" && args.includes("worktree")) {
+  console.log("worktree " + process.env.FIXTURE_ROOT);
+  process.exit(0);
+}
 const context = name === "claude" ? {
   input: fs.readFileSync(0, "utf8"), cwd: process.cwd(),
-  attempted: fs.existsSync(process.env.FIXTURE_ROOT + "/tmp/closed-loop/send-attempts/w1.json"),
+  attempted: fs.existsSync(process.env.FIXTURE_ROOT + "/.git/gbp-closed-loop/send-attempts/w1.json"),
 } : {};
 fs.appendFileSync(process.env.CALLS, JSON.stringify({ name, args, ...context }) + "\\n");
 if (name === "git") {
   if (args[0] === "ls-tree") process.stdout.write(".claude/skills/known/SKILL.md\\0");
+  else if (args.join(" ") === "remote get-url origin") {
+    if (process.cwd() !== process.env.FIXTURE_ROOT) process.exit(8);
+    if (process.env.SCENARIO === "no-origin") process.exit(2);
+    console.log(process.env.SCENARIO === "ssh-alias" ? "git@github-work:team/fixture.git" : "git@example.invalid:team/fixture.git");
+  }
   else console.log("feature/later");
 }
 if (name === "gh") {
@@ -86,11 +108,12 @@ if (name === "gh") {
   const scenario = process.env.SCENARIO;
   const issueUrl = "https://example.invalid/team/fixture";
   if (process.cwd() !== process.env.FIXTURE_ROOT) process.exit(8);
+  if (args[0] === "repo" && args[2] !== "example.invalid/team/fixture") process.exit(9);
   if (args[0] === "repo") console.log(JSON.stringify({ url: issueUrl }));
   if (args[0] === "pr") console.log(JSON.stringify([
     { number: 17, headRefName: "feature/fixture", isCrossRepository: false, createdAt: new Date(170000).toISOString(), closedAt: null },
   ]));
-  if (args[0] === "label" && scenario === "label-error") process.exit(1);
+  if (args[0] === "label" && (scenario === "label-error" || args[args.indexOf("--repo") + 1] !== "example.invalid/team/fixture")) process.exit(1);
   if (args[0] === "label") console.log(JSON.stringify(scenario === "no-labels" ? [] : [{ name: "feedback/skill" }]));
   if (args[0] === "api") {
     if (scenario === "list-error") process.exit(1);
@@ -98,6 +121,11 @@ if (name === "gh") {
   }
   if (args[0] === "issue") {
     if (scenario === "not-created") process.exit(1);
+    if (scenario === "orphan") {
+      process.kill(process.ppid, "SIGKILL");
+      for (let n = 0; n < 300 && !fs.existsSync(process.env.FIXTURE_ROOT + "/release"); n += 1)
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 50);
+    }
     const number = 321 + rows.length;
     rows.push({ number, title: args[args.indexOf("--title") + 1], body: args[args.indexOf("--body") + 1], labels: [{ name: "feedback" }] });
     fs.writeFileSync(remote, JSON.stringify(rows));
@@ -112,6 +140,10 @@ if (name === "claude") {
   console.log("## Outcome\\n要約できました\\n\\nkinds: skill");
 }
 `, { mode: 0o755 });
+  }
+  for (const name of LOCKERS) {
+    const found = (process.env.PATH ?? "").split(path.delimiter).map((dir) => path.join(dir, name)).find((file) => fs.existsSync(file));
+    if (found !== undefined) fs.symlinkSync(found, path.join(bin, name));
   }
   fs.writeFileSync(faultPath, `
 const fs = require("node:fs");
@@ -185,11 +217,6 @@ function savedEntries() {
   return JSON.parse(fs.readFileSync(index, "utf8")).entries;
 }
 
-function expireLock() {
-  const lock = path.join(root, "tmp/closed-loop/send.lock");
-  if (fs.existsSync(lock)) fs.utimesSync(lock, new Date(0), new Date(0));
-}
-
 function codexWindow(options: { marks?: Record<string, string>; header?: Record<string, unknown>; lines?: readonly object[] } = {}) {
   const rollout = path.join(home, ".codex/sessions/2026/12/24/rollout-c1.jsonl");
   const at = (sec: number) => new Date(sec * 1000).toISOString();
@@ -212,7 +239,7 @@ function codexWindow(options: { marks?: Record<string, string>; header?: Record<
     { timestamp: at(100), type: "session_meta", payload: { id: "c1", cwd: root }, ...options.header },
     ...lines,
   ].map((line) => JSON.stringify(line)).join("\n"));
-  const mark = path.join(root, "tmp/closed-loop/marks/wc");
+  const mark = path.join(root, ".git/gbp-closed-loop/marks/wc");
   fs.mkdirSync(mark, { recursive: true });
   const marks: Record<string, string> = {
     openedAt: "100\n", closedAt: "200\n", codexSessionId: "c1\n", codexTranscript: `${rollout}\n`, ...options.marks,
@@ -227,7 +254,7 @@ function expectNoWrites() {
   expect(recordedCalls().some(({ name }) => name === "gh")).toBe(false);
   expect(fs.existsSync(index)).toBe(false);
   expect(fs.existsSync(attempts)).toBe(false);
-  expect(fs.existsSync(path.join(root, "tmp/closed-loop/send.lock"))).toBe(false);
+  expect(fs.existsSync(path.join(root, ".git/gbp-closed-loop/send.flock"))).toBe(false);
 }
 
 describe("Closed-loop 送出 CLI", () => {
@@ -235,20 +262,20 @@ describe("Closed-loop 送出 CLI", () => {
     expect(invokeShell(["--hook", "--dry-run"]).status).toBe(2);
     expect(recordedCalls()).toEqual([]);
     expect(invokeShell(["--hook"]).status).toBe(0);
-    const lock = path.join(root, "tmp/closed-loop/send.lock");
+    const attempt = path.join(attempts, "w1.json");
     for (let elapsed = 0; elapsed < 8000; elapsed += 50) {
-      if (fs.existsSync(index) && !fs.existsSync(lock)) break;
+      if (fs.existsSync(index) && !fs.existsSync(attempt)) break;
       await delay(50);
     }
 
     expect(JSON.parse(fs.readFileSync(index, "utf8")).entries[0].feedbackIssue).toBe(321);
-    expect(fs.existsSync(lock)).toBe(false);
+    expect(fs.existsSync(attempt)).toBe(false);
     expect(recordedCalls().map(({ name, args }) => [name, ...args.slice(0, 2)]))
-      .toEqual([["git", "ls-tree", "-rz"], ["gh", "repo", "view"], ["gh", "api", "--hostname"], ["claude", "-p", "--model"], ["gh", "label", "list"], ["gh", "pr", "list"], ["gh", "issue", "create"]]);
+      .toEqual([["git", "ls-tree", "-rz"], ["git", "remote", "get-url"], ["gh", "repo", "view"], ["gh", "api", "--hostname"], ["claude", "-p", "--model"], ["gh", "label", "list"], ["gh", "pr", "list"], ["gh", "issue", "create"]]);
   });
 
   it("既定は手元の要約と分類を計測値に添え、会話の原文を載せない", () => {
-    expect(invoke(["--transcripts", transcripts]).status).toBe(0);
+    expect(invoke(["--transcripts", projects]).status).toBe(0);
     const [{ args }] = createCalls();
     expect(args[7]).toContain("## Outcome\n要約できました\n");
     expect(args[7]).toContain("tool_calls: 3");
@@ -260,17 +287,17 @@ describe("Closed-loop 送出 CLI", () => {
   });
 
   it("要約に失敗した窓は計測値と理由だけを送り、次回も二重に起票しない", () => {
-    expect(invoke(["--transcripts", transcripts], true).status).toBe(0);
+    expect(invoke(["--transcripts", projects], true).status).toBe(0);
     const [{ args }] = createCalls();
     expect(args[7]).toContain("summary_state: failed");
     expect(args[7]).not.toMatch(/合成の原文|## /);
     expect(args.slice(8)).toEqual(["--label", "feedback"]);
-    expect(invoke(["--transcripts", transcripts]).status).toBe(0);
+    expect(invoke(["--transcripts", projects]).status).toBe(0);
     expect(createCalls()).toHaveLength(1);
   });
 
   it("分類ラベルが無いリポジトリでも起票し、分類は本文に残す", () => {
-    expect(invoke(["--transcripts", transcripts], false, "no-labels").status).toBe(0);
+    expect(invoke(["--transcripts", projects], false, "no-labels").status).toBe(0);
     const [{ args }] = createCalls();
     expect(args[7]).toContain("model_kinds: skill");
     expect(args.slice(8)).toEqual(["--label", "feedback"]);
@@ -278,18 +305,18 @@ describe("Closed-loop 送出 CLI", () => {
   });
 
   it("ラベルの一覧を取得できない窓は試行を残さず次回に送る", () => {
-    const result = invoke(["--transcripts", transcripts], false, "label-error");
+    const result = invoke(["--transcripts", projects], false, "label-error");
     expect(result.stderr).toContain("分類ラベル");
     expect(createCalls()).toEqual([]);
     expect(fs.existsSync(path.join(attempts, "w1.json"))).toBe(false);
-    expect(invoke(["--transcripts", transcripts]).status).toBe(0);
+    expect(invoke(["--transcripts", projects]).status).toBe(0);
     expect(createCalls()).toHaveLength(1);
   });
 
   it("send.sh の無効指定は通常送出と再試行の両方でモデルを呼ばない", () => {
-    invoke(["--transcripts", transcripts, "--no-summary"], false, "not-created");
+    invoke(["--transcripts", projects, "--no-summary"], false, "not-created");
     expect(invokeShell(["--retry-unconfirmed", "w1", "--no-summary"]).status).toBe(0);
-    fs.cpSync(path.join(root, "tmp/closed-loop/marks/w1"), path.join(root, "tmp/closed-loop/marks/w2"), { recursive: true });
+    fs.cpSync(path.join(root, ".git/gbp-closed-loop/marks/w1"), path.join(root, ".git/gbp-closed-loop/marks/w2"), { recursive: true });
     expect(invokeShell(["--no-summary"]).status).toBe(0);
     expect(savedEntries()).toMatchObject([{ windowId: "w1" }, { windowId: "w2" }]);
     expect(createCalls().every(({ args }) => args[7].includes("summary_state: disabled"))).toBe(true);
@@ -297,21 +324,33 @@ describe("Closed-loop 送出 CLI", () => {
   });
 
   it("要約付きで作った Issue にも応答喪失後に再接続する", () => {
-    invoke(["--transcripts", transcripts], false, "lost");
-    expect(invoke(["--transcripts", transcripts]).status).toBe(0);
+    invoke(["--transcripts", projects], false, "lost");
+    expect(invoke(["--transcripts", projects]).status).toBe(0);
     expect(savedEntries()).toMatchObject([{ windowId: "w1", feedbackIssue: 321 }]);
     expect(createCalls()).toHaveLength(1);
   });
 
+  it.each([
+    { content: "<command-name>/clear</command-name>", created: 0 },
+    { content: "やって", created: 1 },
+  ])("作業の打刻が無い窓は、人の発話があるときだけ送る ($content)", ({ content, created }) => {
+    fs.rmSync(path.join(root, ".git/gbp-closed-loop/marks/w1/commitAt"));
+    fs.writeFileSync(path.join(transcripts, "s1.jsonl"), JSON.stringify({
+      cwd: root, timestamp: new Date(140_000).toISOString(), sessionId: "s1", type: "user", message: { content },
+    }));
+    expect(invoke(["--transcripts", projects, "--no-summary"]).status).toBe(0);
+    expect(createCalls()).toHaveLength(created);
+  });
+
   it("要約の無効指定はモデルを呼ばず計測値と既知スキルだけを送る", () => {
-    expect(invoke(["--transcripts", transcripts, "--no-summary"]).status).toBe(0);
+    expect(invoke(["--transcripts", projects, "--no-summary"]).status).toBe(0);
     const calls = recordedCalls();
     expect(calls.map(({ name, args: argv }) => [name, ...argv.slice(0, 2)]))
-      .toEqual([["git", "ls-tree", "-rz"], ["gh", "repo", "view"], ["gh", "api", "--hostname"], ["gh", "pr", "list"], ["gh", "issue", "create"]]);
-    expect(calls[3].args).toEqual(expect.arrayContaining(["--head=feature/fixture", "--repo", "example.invalid/team/fixture"]));
-    const write = calls[4];
+      .toEqual([["git", "ls-tree", "-rz"], ["git", "remote", "get-url"], ["gh", "repo", "view"], ["gh", "api", "--hostname"], ["gh", "pr", "list"], ["gh", "issue", "create"]]);
+    expect(calls[4].args).toEqual(expect.arrayContaining(["--head=feature/fixture", "--repo", "example.invalid/team/fixture"]));
+    const write = calls[5];
     const body = write.args[7];
-    expect(calls[2].args).toEqual([
+    expect(calls[3].args).toEqual([
       "api", "--hostname", "example.invalid", "--paginate", "--slurp", "repos/team/fixture/issues?state=all&per_page=100",
     ]);
     expect(write.args).toEqual([
@@ -326,13 +365,13 @@ describe("Closed-loop 送出 CLI", () => {
   });
 
   it("枝が曖昧な窓と旧窓は帰属状態と計測値を送る", () => {
-    const marks = path.join(root, "tmp/closed-loop/marks");
+    const marks = path.join(root, ".git/gbp-closed-loop/marks");
     const legacy = path.join(marks, "w-legacy");
     fs.cpSync(path.join(marks, "w1"), legacy, { recursive: true });
     fs.unlinkSync(path.join(legacy, "branchObservations"));
     fs.appendFileSync(path.join(marks, "w1", "branchObservations"), "refs/heads/feature/other\t-\n");
 
-    expect(invoke(["--transcripts", transcripts]).status).toBe(0);
+    expect(invoke(["--transcripts", projects]).status).toBe(0);
     expect(recordedCalls().some(({ args }) => args[0] === "pr" || args[0] === "rev-parse")).toBe(false);
     const bodies = createCalls().map(({ args }) => args[7]);
     expect(bodies).toHaveLength(2);
@@ -342,14 +381,48 @@ describe("Closed-loop 送出 CLI", () => {
     expect(savedEntries().every((entry: { branch?: string }) => entry.branch === undefined)).toBe(true);
   });
 
+  it("計測値に決めた形でない行がある窓は、モデルも呼ばず、試行も残さずに保留する", () => {
+    const marks = path.join(root, ".git/gbp-closed-loop/marks");
+    fs.renameSync(path.join(marks, "w1"), path.join(marks, "w1 memo"));
+    for (const args of [["--dry-run"], []]) {
+      const result = invoke(args);
+      expect(result.status).toBe(0);
+      expect(result.stderr).toContain("w1 memo は保留です。計測値に決めた形でない行がある");
+      expect(result.stdout).not.toContain("window_id");
+    }
+    expect(recordedCalls().some(({ name }) => name === "claude")).toBe(false);
+    expect(createCalls()).toEqual([]);
+    expect(fs.existsSync(attempts) ? fs.readdirSync(attempts) : []).toEqual([]);
+  });
+
+  it("枝の名前が鍵の形なら、送出も明示要約もモデルを呼ばず、名前を出さない", () => {
+    const key = `ghp_${"a".repeat(20)}`;
+    fs.writeFileSync(path.join(root, ".git/gbp-closed-loop/marks/w1/branchObservations"), `refs/heads/feature/${key}\t-\n`);
+    for (const args of [["--preview-summary", "w1", "s1"], []]) {
+      const result = invoke(args);
+      expect(result.status).toBe(args.length > 0 ? 1 : 0);
+      expect(result.stderr).toContain("計測値に決めた形でない行があるため");
+      expect(result.stdout + result.stderr).not.toContain(key);
+    }
+    expect(recordedCalls().some(({ name }) => name === "claude")).toBe(false);
+    expect(createCalls()).toEqual([]);
+  });
+
+  it("人が止めただけの窓も送る", () => {
+    codexWindow({ lines: [{ timestamp: new Date(160_000).toISOString(), type: "event_msg", payload: { type: "turn_aborted" } }] });
+    expect(invoke(["--no-summary"]).status).toBe(0);
+    const bodies = createCalls().map(({ args }) => args[args.indexOf("--body") + 1]);
+    expect(bodies.find((body) => body.includes("window_id: wc"))).toContain("\ntool_calls: 0\ninterrupts: 1\n");
+  });
+
   it("旧保留は Issue に触れず移行し、不明な番号は再起票しない", () => {
-    const marks = path.join(root, "tmp/closed-loop/marks");
+    const marks = path.join(root, ".git/gbp-closed-loop/marks");
     fs.cpSync(path.join(marks, "w1"), path.join(marks, "unknown"), { recursive: true });
     fs.writeFileSync(index, JSON.stringify({ entries: [
       { windowId: "w1", feedbackIssue: 321, parentIssue: 7, updatedAt: 1, commentPending: true },
       { windowId: "unknown", updatedAt: 2, commentPending: true },
     ] }));
-    const result = invoke(["--transcripts", transcripts]);
+    const result = invoke(["--transcripts", projects]);
     expect(result.status).toBe(0);
     expect(result.stdout).toContain("Issue 番号不明 1 件");
     expect(JSON.parse(fs.readFileSync(index, "utf8")).entries).toMatchObject([
@@ -360,11 +433,26 @@ describe("Closed-loop 送出 CLI", () => {
   });
 
   it("送出予定はモデルにも GitHub にも接続せず索引を書かない", () => {
-    const result = invoke(["--transcripts", transcripts, "--dry-run"]);
+    const result = invoke(["--transcripts", projects, "--dry-run"]);
     expect(result.status).toBe(0);
+    expect(result.stdout).toContain("送出先 example.invalid/team/fixture");
     expect(result.stdout).toContain("送出予定 1 件");
-    expect(recordedCalls().map(({ name }) => name)).toEqual(["git"]);
+    expect(recordedCalls().map(({ name }) => name)).toEqual(["git", "git"]);
     expect(fs.existsSync(index)).toBe(false);
+  });
+
+  it.each([
+    { scenario: "no-origin", reason: "origin がありません" },
+    { scenario: "ssh-alias", reason: "SSH の別名" },
+  ])("送出先を origin から決められなければ理由を出し GitHub に接続しない ($scenario)", ({ scenario, reason }) => {
+    for (const args of [["--dry-run"], ["--no-summary"]]) {
+      const result = invoke(args, false, scenario);
+      expect(result.status).toBe(1);
+      expect(result.stderr).toContain(reason);
+    }
+    expect(recordedCalls().some(({ name }) => name === "gh")).toBe(false);
+    expect(fs.existsSync(index)).toBe(false);
+    expect(fs.existsSync(attempts)).toBe(false);
   });
 
   it("同じ checkout で並行した別の Claude セッションを送出に含めない", () => {
@@ -372,7 +460,7 @@ describe("Closed-loop 送出 CLI", () => {
     fs.writeFileSync(path.join(transcripts, "s2.jsonl"), JSON.stringify({
       ...other, type: "assistant", message: { content: [{ type: "tool_use", name: "Bash" }] },
     }));
-    expect(invoke(["--transcripts", transcripts]).status).toBe(0);
+    expect(invoke(["--transcripts", projects]).status).toBe(0);
     expect(createCalls()[0].args[7]).toContain("tool_calls: 3");
   });
 
@@ -406,26 +494,74 @@ describe("Closed-loop 送出 CLI", () => {
     const log = path.join(transcripts, "s1.jsonl");
     const lines = fs.readFileSync(log, "utf8").split("\n").map((line) => JSON.parse(line));
     fs.writeFileSync(log, lines.map((line) => JSON.stringify({ ...line, cwd: directory })).join("\n"));
-    fs.writeFileSync(path.join(bin, "git"), `#!/bin/sh\necho "${root}"\n`, { mode: 0o755 });
     expect(invoke(["--preview-summary", "w1", "s1"]).stdout).toContain("要約できました");
   });
 
-  it("別の送出がロックを保持しているときは直接実行からも書き込まない", () => {
-    fs.mkdirSync(path.join(root, "tmp/closed-loop/send.lock"));
+  it("別の送出が動いている間は書き込まず、その送出が強制終了すれば次が送る", async () => {
+    const holder = spawn(process.execPath, [launcher, "-e", `
+      import { tryFileLock } from ${JSON.stringify(path.join(root, "scripts/closed-loop/lock.ts"))};
+      console.log(process.pid, tryFileLock(${JSON.stringify(path.join(root, ".git/gbp-closed-loop/send.flock"))}).state);
+      setInterval(() => {}, 1000);
+    `], { cwd: root, env: fixtureEnv(), stdio: ["ignore", "pipe", "ignore"] });
+    const exited = once(holder, "exit");
+    const [pid, state] = String((await once(holder.stdout, "data"))[0]).trim().split(" ");
+    try {
+      expect(state).toBe("acquired");
+      const blocked = invoke(["--no-summary"]);
+      expect(blocked.status).toBe(0);
+      expect(blocked.stderr).toContain("別の送出が動いています");
+      expect(recordedCalls()).toEqual([]);
+      expect(fs.existsSync(index)).toBe(false);
+    } finally {
+      process.kill(Number(pid), "SIGKILL");
+      await exited;
+    }
     expect(invoke(["--no-summary"]).status).toBe(0);
-    expect(recordedCalls()).toEqual([]);
-    expect(fs.existsSync(index)).toBe(false);
+    expect(savedEntries()).toMatchObject([{ windowId: "w1", feedbackIssue: 321 }]);
   });
 
-  it("期限切れのロックから復旧して送出する", () => {
-    const lock = path.join(root, "tmp/closed-loop/send.lock");
-    fs.mkdirSync(lock);
-    fs.writeFileSync(path.join(lock, "pid"), "2147483647");
-    fs.utimesSync(lock, new Date(0), new Date(0));
-    expect(invoke(["--no-summary"]).status).toBe(0);
-    expect(JSON.parse(fs.readFileSync(index, "utf8")).entries[0].feedbackIssue).toBe(321);
-    expect(fs.existsSync(lock)).toBe(false);
+  it("checkout に一時置きされた打刻を、送出の前に窓へ移す", () => {
+    const script = path.join(root, ".agents/closed-loop/marks.sh");
+    fs.copyFileSync(path.resolve(import.meta.dirname, "../../../.agents/closed-loop/marks.sh"), script);
+    fs.chmodSync(script, 0o755);
+    const staged = path.join(root, "tmp", "closed-loop", "staged", "session.claude.s1");
+    fs.mkdirSync(staged, { recursive: true });
+    fs.writeFileSync(path.join(staged, "160.reviewStartedAt.1"), `refs/heads/feature/fixture\t-\n\n${fs.realpathSync(root)}\n`);
+    const mark = path.join(root, ".git/gbp-closed-loop/marks/w1/reviewStartedAt");
+
+    expect(invokeShell(["--dry-run"]).status).toBe(0);
+    expect(fs.existsSync(mark)).toBe(false);
+    expect(invokeShell(["--no-summary"]).status).toBe(0);
+    expect(fs.readFileSync(mark, "utf8")).toBe("160\n");
+    expect(fs.existsSync(staged)).toBe(false);
+    expect(createCalls()).toHaveLength(1);
   });
+
+  it("ロックのコマンドが無ければ、理由を出して送らない", () => {
+    for (const name of LOCKERS) fs.rmSync(path.join(bin, name), { force: true });
+    const result = invoke(["--no-summary"]);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("flock も lockf も使えない");
+    expect(recordedCalls()).toEqual([]);
+  });
+
+  it.each([["--no-summary"], ["--retry-unconfirmed", "w1", "--no-summary"]])("送出だけが落ちて gh が作成を続けている間は、次の送出を始めない (%s)", async (...args) => {
+    seedIndex();
+    const child = spawn(process.execPath, [launcher, path.join(root, "scripts/closed-loop/send/index.ts"), "--no-summary"],
+      { cwd: root, env: fixtureEnv("orphan"), stdio: "ignore" });
+    await once(child, "exit");
+    expect(fs.existsSync(remote)).toBe(false);
+    expect(invoke(args).stderr).toContain("別の送出が動いています");
+    fs.writeFileSync(path.join(root, "release"), "");
+    let next = invoke(["--no-summary"]);
+    for (let n = 0; n < 40 && next.stderr.includes("別の送出が動いています"); n += 1) {
+      await delay(50);
+      next = invoke(["--no-summary"]);
+    }
+    expect(next.status).toBe(0);
+    expect(createCalls()).toHaveLength(1);
+    expect(savedEntries()).toMatchObject([{ windowId: "other" }, { windowId: "w1", feedbackIssue: 321 }]);
+  }, 30_000);
 
   it.each(["broken", "read-fails", "list-error"])("障害時は索引を上書きしない (%s)", (scenario) => {
     const { original } = seedIndex();
@@ -450,11 +586,10 @@ describe("Closed-loop 送出 CLI", () => {
     expect(fs.readFileSync(index, "utf8")).toBe(original);
     expect(createCalls()).toHaveLength(1);
     expect(fs.existsSync(path.join(attempts, "w1.json"))).toBe(true);
-    expireLock();
     expect(invoke([], false, "hidden").status).toBe(0);
     expect(fs.readFileSync(index, "utf8")).toBe(original);
     expect(createCalls()).toHaveLength(1);
-    fs.rmSync(path.join(root, "tmp/closed-loop/marks/w1"), { recursive: true });
+    fs.rmSync(path.join(root, ".git/gbp-closed-loop/marks/w1"), { recursive: true });
     expect(invoke([]).status).toBe(0);
     expect(savedEntries()).toMatchObject([other, { windowId: "w1", branch: "feature/fixture", feedbackIssue: 321 }]);
     expect(createCalls()).toHaveLength(1);
@@ -471,8 +606,7 @@ describe("Closed-loop 送出 CLI", () => {
   it.each(["before-create", "not-created"])("未確定0件は窓を明示したときだけ再試行する (%s)", (scenario) => {
     const { other } = seedIndex();
     invoke([], false, scenario);
-    expireLock();
-    const mark = path.join(root, "tmp/closed-loop/marks");
+    const mark = path.join(root, ".git/gbp-closed-loop/marks");
     fs.cpSync(path.join(mark, "w1"), path.join(mark, "w2"), { recursive: true });
     expect(invoke(["--retry-unconfirmed", "w2"]).status).toBe(1);
     expect(invokeShell(["--retry-unconfirmed", "w1"]).status).toBe(0);
@@ -504,7 +638,7 @@ describe("Closed-loop 送出 CLI", () => {
   });
 
   it("旧番号なしの窓を既存 Issue と照合し、親と本文の帰属を索引に反映する", () => {
-    const observations = path.join(root, "tmp/closed-loop/marks/w1/branchObservations");
+    const observations = path.join(root, ".git/gbp-closed-loop/marks/w1/branchObservations");
     fs.unlinkSync(observations);
     expect(invoke([]).status).toBe(0);
     fs.writeFileSync(observations, "refs/heads/feature/restored\t-\n");
@@ -524,17 +658,6 @@ describe("Closed-loop 送出 CLI", () => {
     expect(fs.existsSync(journal)).toBe(true);
     expect(createCalls()).toEqual([]);
     expect(fs.existsSync(index)).toBe(false);
-  });
-
-  it.each(["unknown", "live", "recovery"])("危険なロック引き継ぎを行わない (%s)", (mode) => {
-    const lock = path.join(root, "tmp/closed-loop/send.lock");
-    fs.mkdirSync(lock);
-    if (mode === "live") fs.writeFileSync(path.join(lock, "pid"), String(process.pid));
-    if (mode === "recovery") fs.mkdirSync(lock + ".recovery");
-    expireLock();
-    expect(invoke([]).stderr).toContain(mode === "live" ? "動作中" : "残留ロック");
-    expect(fs.existsSync(lock)).toBe(true);
-    expect(createCalls()).toEqual([]);
   });
 
   it("明示再試行中のフックは同じ窓を起票しない", async () => {
@@ -625,7 +748,6 @@ describe("Closed-loop 送出 CLI", () => {
   });
 
   it.each([
-    ["別の checkout", () => ({ payload: { id: "c1", cwd: path.join(path.dirname(root), "other-checkout") } })],
     ["形式不明のヘッダ", () => ({ type: "unknown" })],
     ["別のセッションのヘッダ", () => ({ payload: { id: "c2", cwd: root } })],
   ])("所属を確かめられない rollout はモデルを呼ばない (%s)", (_, header) => {
@@ -633,6 +755,15 @@ describe("Closed-loop 送出 CLI", () => {
     const result = invoke(["--preview-summary", "wc", "c1"]);
     expect(result.status).toBe(1);
     expect(result.stderr).toContain("読める記録がありません");
+    expect(recordedCalls()).toEqual([]);
+    expectNoWrites();
+  });
+
+  it("この clone の外で作業した Codex の発話はモデルに渡さない", () => {
+    codexWindow({ header: { payload: { id: "c1", cwd: path.join(path.dirname(root), "other-repository") } } });
+    const result = invoke(["--preview-summary", "wc", "c1"]);
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain("要約がありません (no-candidates)");
     expect(recordedCalls()).toEqual([]);
     expectNoWrites();
   });
@@ -675,7 +806,7 @@ describe("Closed-loop 送出 CLI", () => {
 
   it("既定の送出は Codex の窓を要約せず計測値だけで起票する", () => {
     codexWindow();
-    expect(invoke(["--transcripts", transcripts]).status).toBe(0);
+    expect(invoke(["--transcripts", projects]).status).toBe(0);
     const models = recordedCalls().filter(({ name }) => name === "claude") as Array<{ name: string; args: string[]; input: string }>;
     expect(models).toHaveLength(1);
     expect(models[0].input).toContain("合成の原文");
@@ -687,8 +818,8 @@ describe("Closed-loop 送出 CLI", () => {
 
   it("Codex の窓の再試行も要約せず計測値だけで起票する", () => {
     codexWindow();
-    expect(invoke(["--transcripts", transcripts, "--no-summary"], false, "not-created").status).toBe(0);
-    expect(invoke(["--retry-unconfirmed", "wc", "--transcripts", transcripts]).status).toBe(0);
+    expect(invoke(["--transcripts", projects, "--no-summary"], false, "not-created").status).toBe(0);
+    expect(invoke(["--retry-unconfirmed", "wc", "--transcripts", projects]).status).toBe(0);
     expect(recordedCalls().some(({ name }) => name === "claude")).toBe(false);
     const retried = createCalls().at(-1)?.args[7];
     expect(retried).toContain("client: codex");
@@ -698,10 +829,10 @@ describe("Closed-loop 送出 CLI", () => {
 
   it("Codex の窓を含む送出予定もモデルと GitHub に接続せず書き込まない", () => {
     codexWindow();
-    const result = invoke(["--transcripts", transcripts, "--dry-run"]);
+    const result = invoke(["--transcripts", projects, "--dry-run"]);
     expect(result.status).toBe(0);
     expect(result.stdout).toContain("送出予定 2 件");
-    expect(recordedCalls().map(({ name }) => name)).toEqual(["git"]);
+    expect(recordedCalls().map(({ name }) => name)).toEqual(["git", "git"]);
     expectNoWrites();
   });
 

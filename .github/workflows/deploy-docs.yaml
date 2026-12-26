@@ -1,4 +1,5 @@
 name: Deploy Docs
+run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', github.event.pull_request.number, github.base_ref, github.event.action) || github.workflow }}
 
 on:
   push:
@@ -23,26 +24,26 @@ on:
       - ".github/workflows/deploy-docs.yaml"
   pull_request:
     paths:
-      - ".github/actions/setup-mise/**"
-      - "mise.toml"
-      - "mise.tool.toml"
-      - "go.mod"
-      - "go.sum"
-      - "env/.env.ci"
-      - "makefile"
-      - ".makefiles/app/env.mk"
-      - "database/migrations/**"
-      - "docker/database/sql/004-init-extensions-test-db.sql"
-      - "docker/schemacrawler/**"
-      - "docker/images-pin.toml"
-      - ".github/actions/setup-postgres/**"
-      - ".github/egress.toml"
-      - ".github/workflows/deploy-docs.yaml"
-      - ".makefiles/database/gen.mk"
-      - ".makefiles/database/migrate.mk"
-      - ".makefiles/docs/gen.mk"
-      - "scripts/portal/**"
-      - "docs/portal/manifest.yaml"
+      - '.github/actions/setup-mise/**'
+      - 'mise.toml'
+      - 'mise.tool.toml'
+      - 'go.mod'
+      - 'go.sum'
+      - 'env/.env.ci'
+      - 'makefile'
+      - '.makefiles/app/env.mk'
+      - 'database/migrations/**'
+      - 'docker/database/sql/004-init-extensions-test-db.sql'
+      - 'docker/schemacrawler/**'
+      - 'docker/images-pin.toml'
+      - '.github/actions/setup-postgres/**'
+      - '.github/egress.toml'
+      - '.github/workflows/deploy-docs.yaml'
+      - '.makefiles/database/gen.mk'
+      - '.makefiles/database/migrate.mk'
+      - '.makefiles/docs/gen.mk'
+      - 'scripts/portal/**'
+      - 'docs/portal/manifest.yaml'
   workflow_dispatch:
 
 permissions:

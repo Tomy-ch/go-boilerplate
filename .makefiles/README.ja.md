@@ -27,7 +27,7 @@ Make ターゲットは主に以下の単位で整理されています。
 - ターゲットは 2 種類:
   - **通常ターゲット**: 開発者がローカルで呼ぶ。再現性のため Docker コンテナ経由で実行。ただし一部はホスト上のツールを解決する（`lint` / `fix` の `golangci-lint`、`actions-zizmor` の `zizmor`、`go-cooldown-gate` / `go-cooldown-audit`、`tool-cooldown-gate` / `tool-cooldown-audit`、`pnpm-cooldown-check`）。tool-runner が Alpine であり、上流が musl ビルドを配布していないためである。これは規約の例外ではなく [ツールチェイン実行ルール](../docs/rules.ja.md#ツールチェイン実行ルール) が定める最終手段であり、供給は `make install-tools` が担い、イメージが担うはずだった再現性は `mise.toml` のピンが引き受ける
   - **`-ci` ターゲット**: CI ランナー、またはツールをローカルインストール済みの開発者向け低レベルコマンド
-  - **`ai-` ターゲット**: 上記のいずれをも包む `ai-%` パターンルール。`make ai-<target>` は `<target>` を実行し、出力をすべて `tmp/ai-logs/<target>.txt` へ退避する。成功時は何も表示せず、終了コードはそのまま返し、失敗したときだけログの場所を 1 行で示す。AI エージェントがコマンドの出力を全文コンテキストへ読み込むうえ、ハーネスは*失敗した*コマンドを保存せず抜粋するため、ノイズは毎回支払われ、切り落とされるのは診断そのものになる。`ai-` が前に付くのには理由がある。接尾辞 `%-ai` は基底が既にパターンルールのターゲットだと一致先が割れ（`new-migrate-add-ai` は `new-migrate-%` にも `%-ai` にも当たる）、どちらが勝つかは競合ルールの前提条件が満たせるかで変わり、外れたほうはエラーにならず黙って別のことをする。出力そのものが成果物のターゲット（`help` / `load-status` / `base-branch`）や、完了しないターゲット（`serve` / `worker` / `outbox-relay`）には使わない。また新規ターゲット名に `ai-` 接頭辞を付けないこと
+  - **`ai-` ターゲット**: 上記のいずれをも包む `ai-%` パターンルール。`make ai-<target>` は `<target>` を実行し、出力をすべて `tmp/ai-logs/<target>.txt` へ退避する。成功時は何も表示せず、終了コードはそのまま返し、失敗したときだけログの場所を 1 行で示す。AI エージェントがコマンドの出力を全文コンテキストへ読み込むうえ、ハーネスは*失敗した*コマンドを保存せず抜粋するため、ノイズは毎回支払われ、切り落とされるのは診断そのものになる。`ai-` が前に付くのには理由がある。接尾辞 `%-ai` は基底が既にパターンルールのターゲットだと一致先が割れ（`new-migrate-add-ai` は `new-migrate-%` にも `%-ai` にも当たる）、どちらが勝つかは競合ルールの前提条件が満たせるかで変わり、外れたほうはエラーにならず黙って別のことをする。出力そのものが成果物のターゲット（`help` / `load-status` / `base-branch` / `graphify-query`）や、完了しないターゲット（`serve` / `worker` / `outbox-relay`）には使わない。また新規ターゲット名に `ai-` 接頭辞を付けないこと
 - すべて `.PHONY` 指定し、末尾 `##` コメントで `make help` 出力に載せること
 
 ## 補足
@@ -283,7 +283,7 @@ Markdown ファイルに対する Lint と自動修正を扱うターゲット�
 | `make md-reference-lint-ci` | スキルと文書の参照・文書の前提を検証します。 | 書式とは別に判定され、参照先のファイルを削除・移動した場合も対象にします。 |
 | `make md-markdownlint-ci` | `MD_GLOBS` に対して `markdownlint-cli2` を直接実行します。 | CI 用ターゲット |
 | `make md-mermaid-lint-ci` | `scripts/mermaid-lint/index.ts`（実 `mermaid.parse`）で ` ```mermaid ` フェンスを検証します。 | CI 用ターゲット。markdownlint は図の文法を見ません。 |
-| `make md-skill-lint-ci` | `scripts/skill-lint/index.ts` で `.claude/**` の定義（frontmatter / 対訳ペアの構造 / 参照の実在性）と、`.codex/**` との対応（skill / agent の存在対応、Codex skill の構造）を検証します。 | CI 用ターゲット。markdownlint は記述と実態の一致を見ず、片側の環境にだけ入った skill も他の誰も気づきません。 |
+| `make md-skill-lint-ci` | `scripts/skill-lint/index.ts` で `.claude/**` の定義（frontmatter / 対訳ペアの構造 / 参照の実在性）と、`.codex/**` との対応（skill / agent の存在対応、Codex skill の構造）を検証します。範囲: [Skill Lint](../scripts/README.ja.md#skill-lint)。 | CI 用ターゲット。markdownlint は記述と実態の一致を見ず、片側の環境にだけ入った skill も他の誰も気づきません。 |
 | `make md-premise-lint-ci` | [docs/rules.md](../docs/rules.md) の *No premise the document will outlive* を `scripts/premise-lint/index.ts` で機械化したものです。テンプレート作成後も残る文書に、そこでは真でなくなる自己参照があると落ちます。探す言い回しは `scripts/premise-lint/rules.ts` が宣言します。 | CI 用ターゲット。前提を書いてよいのは、セットアップが書き換え・削除する `README*` / `docs/get-started/**` と、`boilerplate-only` / `sample-api` マーカーで囲った領域だけです。同じ語の別語義は `scripts/premise-lint/allowances.ts` へ理由付きで宣言します。  <!-- boilerplate-only:line --> |
 | `make md-fix-ci` | `markdownlint-cli2 --fix` で `**/*.md` を直接修正します。 | CI 用ターゲットです。`vendor/`、`node_modules/`、`.git/` を除外します。 |
 
@@ -488,15 +488,14 @@ Trivy スキャン）は放置します。ループで回すものではない�
 
 アプリケーションではなく AI 支援開発そのものに奉仕するターゲット群です。Closed Loop のフィードバックサイクルと、[命名規約](#命名規約)で述べた `ai-` ターゲットが書き込むログディレクトリを扱います。
 
-打刻は `.agents/closed-loop/marks.sh` が hook / スキル / git フックから行い、ここのターゲットは読む側と送る側です。コンテナ実行なのは `closed-loop-report` だけで、理由はそれぞれの見に行く先が違うことにあります。report が読む打刻はリポジトリ内にあり既にマウントされていますが、`send` が読むトランスクリプトは利用者のホーム配下にあり、`weekly` が叩く `gh` は利用者の認証を要します。どちらもコンテナからは届きません。
+打刻は `.agents/closed-loop/marks.sh` が hook / スキル / git フックから行い、ここのターゲットは読む側と送る側です。どれもホストで実行します。読むものにコンテナから届かないためです。打刻は Git の共通ディレクトリにあり、linked worktree の外です。トランスクリプトは利用者のホーム配下にあり、`gh` は利用者の認証を要します。実行には、その checkout に `scripts/` の依存が入っている必要があります。
 
 | コマンド | 説明 | 備考 |
 | --- | --- | --- |
-| `make closed-loop-report` | 打刻された開発の窓について、フェーズ区間と異常を報告します。 | `node_tool_runner` コンテナ内で `make closed-loop-report-ci` を呼びます。 |
+| `make closed-loop-report` | 打刻された開発の窓について、フェーズ区間と異常を報告します。 | ホスト上で `scripts/closed-loop` を実行します。 |
 | `make closed-loop-send` | 閉じたが未送出の窓を Feedback Issue へ送ります。 | ホスト上で `.agents/closed-loop/send.sh` を実行します。 |
 | `make closed-loop-send-dry` | 送出せず、送る内容だけを表示します。 | `send.sh --dry-run`。 |
-| `make closed-loop-weekly` | 期間内の Feedback Issue を集計し、そこから挙がる検討課題を並べます。期間は `FROM=` / `TO=` で指定します。 | ホスト実行。利用者の認証で `gh` を叩くためです。 |
-| `make closed-loop-report-ci` | `tsx scripts/closed-loop` を直接実行します。 | CI 用ターゲット |
+| `make closed-loop-weekly` | 期間内の Feedback Issue を集計し、そこから挙がる検討課題を並べます。既定の期間は JST で直近に完了した月曜から日曜で、`FROM=` / `TO=` で指定できます。 | ホスト実行。利用者の認証で `gh` を叩くためです。 |
 | `make clean-ai-logs` | `tmp/ai-logs/` を削除します。`make ai-<target>` がコンソールへ出さずに退避した出力の置き場です。 | このディレクトリは gitignore 済みで worktree ごとに独立するため、影響は実行したチェックアウトに限られます。 |
 
 ## `.makefiles/graphify` 系
@@ -514,9 +513,32 @@ make graphify-source-branch
 make graphify-fetch
 ```
 
-`GRAPHIFY_BRANCH` が最優先です。指定がなければ、現在の公開ブランチを使い、worktree から同一リポジトリの open PR のベースをたどり、PR がなければその worktree の公開 `origin` upstream を使います。detached HEAD、PR が一意に決まらない場合、循環、照会失敗のときは、ブランチの明示が必要です。通常のソースターゲットはブランチを標準出力へ出します。`ai-` ラッパーはそれを `tmp/ai-logs/graphify-source-branch.txt` に保存します。
+`GRAPHIFY_BRANCH` が最優先です。指定がなければ、現在の公開ブランチを使い、worktree から同一リポジトリの open PR のベースをたどり、PR がなければその worktree の公開 `origin` upstream を使います。detached HEAD、PR が一意に決まらない場合、循環、照会失敗のときは、ブランチの明示が必要です。明示するブランチは、上の公開対象のどれかでなければなりません。それ以外の値は、GitHub へ照会する前に失敗します。通常のソースターゲットはブランチを標準出力へ出します。`ai-` ラッパーはそれを `tmp/ai-logs/graphify-source-branch.txt` に保存します。
 
-グラフを照会する前に、fetch が表示したブランチが worktree のベースと一致することを確認してください。`graphify-out/shared/provenance.json` は、検証済みのソースコミット、実際にグラフを生成したコミット、確認できた場合はセマンティックコミットを記録します。鮮度はこれらのコミットを worktree のベースと比べて判断します。ダウンロードは Actions の run ID を表示し、無視対象の `graphify-out/shared/` 配下へグラフを書き込みます。ダウンロードに失敗しても以前のコピーは残ります。成果物が残っていなければ、公開ブランチに対して Graphify Sync をディスパッチし、モデルなしで構造を再生成してください。直近の run の照会が使える seed なしに上限へ達したとき、手動の Sync は構造から始められます。push で起動した Sync はその場合は停止するので、古い run にある使える seed が黙って捨てられることはありません。Graphify Extract にはこの例外がないため、照会が上限に達したときは先に Sync をディスパッチしてください。セマンティック情報を更新する手動の経路は引き続き Extract です。
+グラフを照会する前に、fetch が表示したブランチが worktree のベースと一致することを確認してください。`graphify-out/shared/provenance.json` は、検証済みのソースコミット、実際にグラフを生成したコミット、確認できた場合はセマンティックコミットを記録します。ダウンロードは Actions の run ID と HEAD に対するグラフの鮮度を表示し、無視対象の `graphify-out/shared/` 配下へグラフを書き込みます。新しい run に使える成果物がなければ、飛ばした run とその理由を表示します。ダウンロードに失敗しても以前のコピーは残ります。
+
+鮮度は、グラフを生成したコミットを HEAD と比べた結果です。
+
+| 値 | 意味 |
+| --- | --- |
+| `一致` | グラフは HEAD から作られています。 |
+| `古い` | グラフは HEAD の祖先から作られています。 |
+| `先行` | グラフは HEAD の子孫から作られています。 |
+| `分岐` | どちらのコミットも、もう一方の祖先ではありません。 |
+| `不明` | コミットが手元にない、Git が 2 つを比べられない、または浅い clone でどちらも祖先と確かめられません。 |
+
+`provenance.json` は `version` を持ちます。version 2 では、グラフを作ったツールの版 `graphifyVersion` と、生成元の情報を書いた UTC の時刻 `generatedAt` が加わりました。この時刻は表示用で、鮮度には使いません。version 1 の成果物も引き続き読めます。その version より前のチェックアウトは成果物を拒否しますが、ベースブランチを取り込めば解決します。プロジェクトがセマンティック層を持たない場合、`promptPin`、`semanticCommit`、`semanticDiffBaseCommit` は null です。この層を外すには、ピンのファイルを削除し、どのモードでもピンを必須とする `graphify-check` を変更します。
+
+グラフへの問い合わせは `make graphify-query` で行います:
+
+```sh
+make graphify-query Q="transaction boundary"
+make graphify-query Q="transaction boundary" GRAPH=graphify-out/shared/graph.json
+```
+
+`GRAPH` でファイルを指定しない限り、ローカルのグラフを読み、なければ共有グラフを使います。実行するのは `make graphify-install` がこのマシンへ入れた Graphify です。それがない場合や `python/graphify.txt` と版が違う場合は、そのコマンドを示して失敗します。`make graphify-fetch` が取得するのはグラフのデータだけなので、問うにはこのローカルの導入も必要です。答えは stdout へ、使ったグラフ・その生成コミット・鮮度は stderr へ出ます。`Q` と `GRAPH` は書かれたまま環境変数で渡すので、make もシェルも中の `$` を展開しません。自分のシェルに対する引用は通常どおり必要です。出力そのものが答えなので、`ai-` 接頭辞を付けずに呼びます。何にも一致しない問いは、その旨を出力してから 0 以外で終了します。
+
+成果物が残っていなければ、公開ブランチに対して Graphify Sync をディスパッチし、モデルなしで構造を再生成してください。直近の run の照会が使える seed なしに上限へ達したとき、手動の Sync は構造から始められます。push で起動した Sync はその場合は停止するので、古い run にある使える seed が黙って捨てられることはありません。Graphify Extract にはこの例外がないため、照会が上限に達したときは先に Sync をディスパッチしてください。セマンティック情報を更新する手動の経路は引き続き Extract です。
 
 ローカルで走らせるのは既定ではなく逃げ道です。抽出の実体は自分のアシスタントセッションでの `/graphify --update` であり、プロジェクトではなく*あなたの*プラン枠を消費します。make はアシスタントのコマンドを呼び出せないので、そのための make ターゲットは意図的に存在しません。ローカル実行が更新するのは自分の作業コピーです。マニフェストがファイルごとに `ast_hash` と `semantic_hash` を持つのはまさにこのためで、決定的な側は何度走ってもセマンティック側に判を押しません。保留中のドキュメント作業は隠されるのではなく積み上がります。`make graphify-pending` はその蓄積を読み、ファイル数ではなく変更行数で報告します。誤字修正と書き直された ADR とでは、再抽出の手間が同じではないからです。
 
@@ -524,6 +546,8 @@ make graphify-fetch
 | --- | --- | --- |
 | `make graphify-source-branch` | worktree の公開ソースブランチを表示します。 | ソースを明示するには `GRAPHIFY_BRANCH` を渡します。 |
 | `make graphify-fetch` | 最新の有効な成功済み共有グラフと、対応するメタデータを取得します。 | ホストの Git と GitHub CLI を使います。`graphify-out/shared/` に保存します。 |
+| `make graphify-install` | 固定版の Graphify をこのマシンへ入れます。別の版が入っていれば置き換えます。 | `.claude/scripts/bootstrap-external-skills.sh` を実行し、PyPI からパッケージを取得します。導入先はこのマシンの全チェックアウトで共用で、作り直す間は使えません。このチェックアウトの、無視対象の `graphify` スキルのディレクトリにも書き込みます。 |
+| `make graphify-query Q="<question>"` | 固定版の Graphify で、8000 トークンの budget を使ってグラフに問います。 | ホストで動き、モデルは呼びません。`GRAPH=<path>` で別のグラフを選びます。 |
 | `make graphify-update` | 内容が変わったコードファイルを `graph.json` へ再抽出します。決定的でモデルを必要としません。 | `python_tool_runner` コンテナ内で `make graphify-update-ci` を呼びます。リリースライン上のグラフは `graphify-sync.yaml` が更新するため、ローカル実行は自分の作業コピーを最新に保つためのものです。 |
 | `make graphify-export` | `graphify-out/graph.json` を決定的な `nodes.json` / `edges.json` / `metadata.json` の 3 点へ変換します。 | `go_tool_runner` コンテナ内で `make graphify-export-ci` を呼びます。 |
 | `make graphify-check` | Git が Graphify の出力を追跡していないことを検証します。 | ホストで実行します。対象がツールチェインではなく git インデックスだからです。`pre-commit` フックと `Graphify Check` ワークフローから呼ばれます。 |
@@ -564,7 +588,7 @@ make graphify-fetch
 
 | コマンド | 説明 | 補足 |
 | --- | --- | --- |
-| `make actions-lint` | ワークフロー定義を actionlint で lint し、全 composite action の `run:` スクリプトを shellcheck で検査したうえで、node による 3 つの検査（PR コメントを投稿するジョブへの secret 混入、コメント本文の固定長フェンス、ジョブ打ち切り時の振る舞いが定義されているか）を実行します。 | 各段が 2 つの tool-runner に跨る唯一の lint グループ。actionlint と shellcheck ランナーは Go ツール、残りは node スクリプトのため、単一コンテナ内で 1 つの `-ci` を呼ぶのではなく `go_tool_runner` で `make actions-actionlint-ci` と `make actions-shellcheck-ci`、`node_tool_runner` で `make actions-node-lint-ci` を呼び出します。node の 3 検査は 1 ターゲットに束ねてコンテナ起動 1 回に収めており、これは `md-lint` と同じ形です。 |
+| `make actions-lint` | ワークフロー定義を actionlint で lint し、全 composite action の `run:` スクリプトを shellcheck で検査し、pull request の起動条件を宣言と照合したうえで、node による 3 つの検査（PR コメントを投稿するジョブへの secret 混入、コメント本文の固定長フェンス、ジョブ打ち切り時の振る舞いが定義されているか）を実行します。 | 各段が 2 つの tool-runner に跨る唯一の lint グループ。actionlint と shellcheck ランナーは Go ツール、残りは node スクリプトのため、単一コンテナ内で 1 つの `-ci` を呼ぶのではなく `go_tool_runner` で `make actions-actionlint-ci` / `make actions-shellcheck-ci` / `make shell-lint-ci` / `make pr-checks-check`、`node_tool_runner` で `make actions-node-lint-ci` を呼び出します。node の 3 検査は 1 ターゲットに束ねてコンテナ起動 1 回に収めており、これは `md-lint` と同じ形です。 |
 | `make actions-comment-secret-lint` | PR コメント本文への secret 混入検査のみを実行します。 | `node_tool_runner` コンテナ内で `make actions-comment-secret-lint-ci` を呼び出します。 |
 | `make actions-comment-fence-lint` | PR コメント本文の固定長フェンス検査のみを実行します。 | `node_tool_runner` コンテナ内で `make actions-comment-fence-lint-ci` を呼び出します。 |
 | `make actions-cutoff-lint` | ジョブ打ち切り時の振る舞い検査のみを実行します。 | `node_tool_runner` コンテナ内で `make actions-cutoff-lint-ci` を呼び出します。 |
@@ -572,7 +596,7 @@ make graphify-fetch
 | `make shell-lint` | リポジトリ内のすべての `*.sh` を shellcheck で検査します。 | `go_tool_runner` コンテナ内で `make shell-lint-ci` を呼びます。 |
 | `make actions-mise-pin-lint` | `setup-mise` の版 / digest / キャッシュキーが互いに整合しているかを検査します。 | `node_tool_runner` コンテナ内で `make actions-mise-pin-lint-ci` を呼びます。 |
 | `make required-check-lint` | Ruleset の required context を報告する job と、それを起動する `pull_request` の条件を検査します。 | `node_tool_runner` コンテナ内で `make required-check-lint-ci` を呼びます。 |
-| `make actions-lint-ci` | actionlint、composite action の shellcheck、束ねた node 検査をこの順で直接実行します。 | CI 用ターゲット。actionlint を先に置くのは意図的で、node 側の検査はワークフロー構造を桁で読むため、入力がそもそも YAML としてパースできることに依存します。 |
+| `make actions-lint-ci` | actionlint、composite action の shellcheck、シェルの lint、pull request の起動条件の照合、束ねた node 検査をこの順で直接実行します。 | CI 用ターゲット。actionlint を先に置くのは意図的で、node 側の検査はワークフロー構造を桁で読むため、入力がそもそも YAML としてパースできることに依存します。 |
 | `make actions-node-lint-ci` | node の 3 検査（secret / フェンス / 打ち切り）を直接実行します。 | CI 用ターゲット。 |
 | `make actions-actionlint-ci` | `actionlint` を直接実行します。 | CI 用ターゲット。 |
 | `make actions-shellcheck-ci` | `scripts/actions-shellcheck` を直接実行します。 | CI 用ターゲット。 |
@@ -587,6 +611,10 @@ make graphify-fetch
 | `make pin-actions-check` | `uses:` が lockfile 通り固定済みか検証します（書き換えなし）。 | CI / pre-commit ゲート。 |
 | `make egress-apply` | `.github/egress.toml` を各ジョブの bullfrog ステップの `with:` ブロックへ反映します。 | クラスの意味と追加手順は [`.github/workflows/README.ja.md`](../.github/workflows/README.ja.md) の「ランナーのハードニング」節。 |
 | `make egress-check` | 各 bullfrog ステップの `with:` ブロックが SSOT 通りか検証します（書き換えなし）。 | CI / pre-commit ゲート。 |
+| `make pr-checks-apply` | `.github/settings/checks.json` を、名指しした各 workflow の `on.pull_request` ブロックへ反映します。 | 検査の宣言の書き方は [`.github/workflows/README.ja.md`](../.github/workflows/README.ja.md) の「pull request の起動条件」節。 |
+| `make pr-checks-check` | 各 workflow の `on.pull_request` ブロックが SSOT 通りか検証します（書き換えなし）。 | CI / pre-commit ゲート。 |
+| `make line-checks-start` | checkout しているブランチの先端で、`.github/settings/checks.json` が絞らない実行から外していない検査をすべて起こします。そのコミットで成功した検査と実行中の検査は飛ばします。 | 自分の `gh` の認証を使います。いつ使うか: [`.github/workflows/README.ja.md`](../.github/workflows/README.ja.md) の「昇格の前の絞らない実行」。 |
+| `make line-checks` | 同じコミットでのそれらの検査の結果を並べ、すべてが成功していなければ失敗します。 | 読み取りだけです。 |
 
 ### コミットメッセージ Lint 関連
 

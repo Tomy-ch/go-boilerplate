@@ -1,4 +1,5 @@
 name: Go Cooldown
+run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', github.event.pull_request.number, github.base_ref, github.event.action) || github.workflow }}
 
 # Unlike npm, Go has no resolver-side cooldown: nothing lets `go get` refuse a version for
 # being too new, and `.npmrc`'s `min-release-age` has no counterpart in `go.mod`. This

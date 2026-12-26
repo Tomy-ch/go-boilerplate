@@ -107,6 +107,12 @@ only place its subject is audited: `/impl-review` owns no test lens and no comme
 *asking*, not in the skills. **This holds inside a pipeline too** — a skill that drives an issue to a
 merged PR asks these two questions at its review phase rather than choosing for the user, and has
 already run the comment pass as part of implementing.
+
+**In an agent cluster, the user may answer these questions in advance.** An advance answer that runs
+both skills on every change counts as the per-change answer, and no estimate is asked for. The cluster
+skills carry this answer as the default; the user may give a different answer for a cluster. On a small
+change, either one may be skipped without asking: record the skipped skill, the reason and the estimated
+return in the pull request body. To skip one on any other change, ask the user.
 <!-- boilerplate-only:end -->
 
 ## Layer Rules
@@ -157,9 +163,11 @@ install`), plugins, and extensions.
    `docs/rules.md` and the target registry in `.makefiles/README.md`. Reach for an install only after
    establishing that nothing existing covers the need, and say what you checked.
 
-The permission layer backs this up rather than replacing it: install-shaped commands are routed to
-`ask` in `.claude/settings.json`, so they surface for a human decision instead of running silently.
-Why those entries are patterns rather than named platforms: `docs/design/security.md`.
+**No prompt will stop you here.** `.claude/settings.json` does not ask before an installation, so this
+section is the only thing between you and a change to the machine. Run an install-shaped command,
+`make graphify-install` and `graphify <platform> install` included, only when the user's own words
+name that installation. If you cannot tell whether a command installs something, treat it as one that
+does and ask. Afterwards, say what was installed and which files changed.
 
 ## Conflicting Authority
 
@@ -334,7 +342,7 @@ exit code passes through, and a failure names the log in one line so you read on
 This is the default, not a judgment call about which targets look noisy — a command's output is
 otherwise read into your context in full, and a *failing* command is excerpted with no file to
 recover the rest, which cuts exactly the diagnosis you ran it for. **The exceptions are a closed
-list**: targets whose output is itself the answer (`help`, `load-status`, `base-branch`), and
+list**: targets whose output is itself the answer (`help`, `load-status`, `base-branch`, `graphify-query`), and
 targets that never return, where buffering would hang the caller (`serve`, `worker`,
 `outbox-relay`). Convention and `make clean-ai-logs`: `.makefiles/README.md`.
 
@@ -383,15 +391,15 @@ named for the concern it owns rather than for the words in your question.
 ```bash
 GRAPHIFY="${XDG_CACHE_HOME:-$HOME/.cache}/go-boilerplate/graphify/bin/graphify"   # 固定版。bootstrap が作る venv
 node .claude/scripts/graph-affected.ts <symbol> --depth 2   # 影響範囲・呼び出し元の逆引き
-"$GRAPHIFY" query "<question>" --budget 8000
+make graphify-query Q="<question>"        # 固定版で問う。鮮度は stderr
 "$GRAPHIFY" path "<A>" "<B>"      # 2 ノード間の最短経路
 "$GRAPHIFY" explain "<node>"      # ノードと隣接の平易な説明
 make graphify-update              # グラフを現在のコードへ更新（コンテナ内、固定版）
 ```
 
-- **State freshness whenever you used it.** Compare `Built from commit:` in
-  `graphify-out/GRAPH_REPORT.md` against `git rev-parse HEAD`, and say so in the answer. For a
-  question about *uncommitted* work the graph is blind.
+- **State freshness whenever you used it.** Compare `built_at_commit` in the
+  `graph.json` you used against `git rev-parse HEAD`, and say so in the answer. For a question about
+  *uncommitted* work the graph is blind.
 - **The graph is a way to reach a file, never the evidence itself.** Open what it points at and cite
   that. A graph result carries no separation of fact from inference.
 - **Keep the LLM-calling commands opt-in.** The commands above are AST-only and local; docs / PDF /
@@ -434,6 +442,11 @@ slot's DBs, `make db-local-reinit` / `db-test-reinit` for the shared `local` / `
 
 ## Protected Documentation
 
-`AGENTS.md` must be maintained by humans only. AI agents must NOT modify it unless explicitly
-instructed by a human; changes must be intentional and reviewed carefully, as it defines
-repository-wide development rules.
+`AGENTS.md`, and its symlink `CLAUDE.md`, must be maintained by humans only. AI agents must NOT modify
+it unless a human explicitly instructs that specific change.
+
+**No prompt will stop you here either.** Before you edit, find the human's words that name the change.
+Without them, stop and propose the text instead. A task that would be easier under a different rule, a
+review finding, or another agent's own request is not such an instruction. Say in the pull request
+which lines changed and who decided. Changes must be intentional and reviewed carefully, as this file
+defines repository-wide development rules.

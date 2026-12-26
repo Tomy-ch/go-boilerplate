@@ -23,6 +23,7 @@ var (
 	errGraphifyBranch     = xerrors.New("公開対象の作業ベースが見つかりません")
 	errGraphifyBranchGit  = xerrors.New("Git のブランチ情報を読み取れません")
 	errGraphifyBranchName = xerrors.New("無効なブランチ名です")
+	errGraphifyOverride   = xerrors.New("公開ブランチは production、release/*、hotfix/* です")
 	errGraphifyDetached   = xerrors.New("detached HEAD です")
 	errGraphifyPRLookup   = xerrors.New("GitHub のオープン PR を確認できません")
 	errGraphifyPRResponse = xerrors.New("GitHub のオープン PR 一覧の形式が不正です")
@@ -39,6 +40,9 @@ type graphifyPullRequest struct {
 
 func resolveSourceBranch(override string, run commandRunner) (string, error) {
 	branch, err := graphifySourceBranch(override, run)
+	if err != nil && override != "" {
+		return "", xerrors.Wrap(err, "GRAPHIFY_BRANCH の値 "+strconv.Quote(override)+" から共有グラフを取得できません")
+	}
 	if err != nil {
 		return "", xerrors.Wrap(err, "共有グラフの取得元を特定できません。GRAPHIFY_BRANCH を指定してください")
 	}
@@ -50,6 +54,9 @@ func graphifySourceBranch(override string, run commandRunner) (string, error) {
 	if override != "" {
 		if err := validateGraphifyBranch(override, run); err != nil {
 			return "", err
+		}
+		if !publishesGraphify(override) {
+			return "", errGraphifyOverride
 		}
 
 		return override, nil

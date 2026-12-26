@@ -97,10 +97,6 @@ hosts = [
   "claude.ai",
   "downloads.claude.ai",
   "api.anthropic.com",
-  "*.anthropic.com",
-  "statsig.anthropic.com",
-  "sentry.io",
-  "*.ingest.sentry.io",
 ]
 
 [job."actions-lint.yaml:actions-lint"]
@@ -124,6 +120,12 @@ classes = ["mise"]
 
 [job."claude.yaml:claude"]
 classes = ["claude"]
+extra = [
+  "*.anthropic.com",
+  "statsig.anthropic.com",
+  "sentry.io",
+  "*.ingest.sentry.io",
+]
 
 [job."closed-loop-weekly.yaml:weekly"]
 classes = ["mise"]
@@ -186,7 +188,7 @@ extra = [
 classes = ["mise"]
 
 [job."ci-gate.yaml:ci-gate"]
-classes = []
+classes = ["mise"]
 
 [job."docker-lint.yaml:docker-lint"]
 classes = ["mise"]

@@ -85,6 +85,7 @@ export type Anomaly =
  * @remarks
  * 空行と数値でない行は落とします。打刻は `date +%s >> file` の追記なので、
  * 並行実行で行が壊れることは原理的に起きませんが、人が手で触った場合に備えます。
+ * 一時置きの打刻は後から追記されるので、時刻順に並べ直します。
  */
 export function parseMarkFile(content: string): number[] {
   return content
@@ -92,7 +93,8 @@ export function parseMarkFile(content: string): number[] {
     .map((line) => line.trim())
     .filter((line) => line.length > 0)
     .map((line) => Number(line))
-    .filter((n) => Number.isInteger(n) && n > 0);
+    .filter((n) => Number.isInteger(n) && n > 0)
+    .sort((a, b) => a - b);
 }
 
 /**
@@ -196,15 +198,17 @@ export function substantiveMarks(window: Window): string[] {
  * 実質的な打刻があるか、期間内に活動があれば送ります。活動が観測できないとき
  * （トランスクリプトを渡されない手動実行）は打刻だけで判断し、送らない側へ倒します。
  * 空の窓は公開 issue に恒久的なノイズを残して手作業でしか消せず、送り損ねた窓は
- * 打刻が `tmp/` に残って `closed-loop-report` から見えるからです。
+ * 打刻が置き場に残って `closed-loop-report` から見えるからです。
  */
 export function isSubstantive(
   window: Window,
-  activity?: { readonly prompts?: number; readonly toolCalls: number },
+  activity?: {
+    readonly prompts?: number; readonly toolCalls: number; readonly toolFailures?: number; readonly interrupts: number;
+  },
 ): boolean {
   if (substantiveMarks(window).length > 0) return true;
   if (activity === undefined) return false;
-  return (activity.prompts ?? 0) > 0 || activity.toolCalls > 0;
+  return [activity.prompts, activity.toolCalls, activity.toolFailures, activity.interrupts].some((count) => (count ?? 0) > 0);
 }
 
 /** 窓全体の所要時間（秒）。開始か終了が欠けていれば `undefined`。 */
@@ -215,7 +219,7 @@ export function totalDurationSec(window: Window): number | undefined {
   return closed - opened;
 }
 
-/** 打刻ディレクトリを読む継ぎ目。実体は入口が `fs` から作って渡す。 */
+/** 打刻ディレクトリを読む継ぎ目。`fs` による実体は records.ts の marksReader。 */
 export type MarksReader = {
   readonly listWindowIds: () => readonly string[];
   readonly listFiles: (windowId: string) => readonly string[];

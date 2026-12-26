@@ -24,7 +24,7 @@
 # actionlint は Go ツール、secret / フェンス検査は node スクリプトなので tool-runner を跨ぐ。
 actions-lint:
 	@docker compose run --rm go_tool_runner make actions-actionlint-ci
-	@docker compose run --rm go_tool_runner make actions-shellcheck-ci shell-lint-ci
+	@docker compose run --rm go_tool_runner make actions-shellcheck-ci shell-lint-ci pr-checks-check
 	@docker compose run --rm node_tool_runner make actions-node-lint-ci
 
 actions-shellcheck:
@@ -49,7 +49,7 @@ required-check-lint:
 	@docker compose run --rm node_tool_runner make required-check-lint-ci
 
 # -----CI内で実行するコマンド群-----
-actions-lint-ci: actions-actionlint-ci actions-shellcheck-ci shell-lint-ci actions-node-lint-ci
+actions-lint-ci: actions-actionlint-ci actions-shellcheck-ci shell-lint-ci pr-checks-check actions-node-lint-ci
 
 # actionlint → shellcheck → node の順序は入れ替えない
 # （理由は .makefiles/README.md の actions-lint-ci 行）。
@@ -61,8 +61,8 @@ actions-actionlint-ci:
 actions-shellcheck-ci:
 	go run ./scripts/actions-shellcheck
 
-# composite action の中の run は actions-shellcheck が見るが、ファイルとして置かれたシェル
-# （フック・セットアップ・スキル同梱・コンテナの init）はどのゲートにも掛かっていなかった。
+# composite action の中の run は actions-shellcheck が見る。こちらは、ファイルとして置かれた
+# シェル（フック・セットアップ・スキル同梱・コンテナの init）を見る。
 shell-lint-ci:
 	go run ./scripts/shell-lint
 

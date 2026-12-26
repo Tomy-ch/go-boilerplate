@@ -10,6 +10,8 @@
  * 「Codex ではスキル呼出を観測できない」を同じ数字で表すと、棚卸しの判断を誤ります。
  */
 
+import { isHumanPrompt, startsInjected } from "./candidates";
+
 /** どちらのクライアントの記録か。 */
 export type Client = "claude" | "codex";
 
@@ -40,10 +42,11 @@ export type Event = {
    * `prompt` のみ。候補抽出が本文を必要とするため持ちます。
    * Codex の発話は、利用者の発話の記録（`UserMessage` の完了、または `kind` が `plain` の `user_message`）だけが持ちます。
    *
-   * 集計はこれを読みません。数える処理に本文が要らないのは意図的で、
-   * 本文が要るのは「どのターンを AI に読ませるか」を選ぶときだけです。
+   * 集計はこれを、注入された本文を発話から除くためにだけ読みます（`isHumanPrompt`）。
    */
   readonly text?: string;
+  /** `prompt` のみ。人が打ったかを記録の欄から読んだ値。欄が無ければ `undefined`。 */
+  readonly human?: boolean;
 };
 
 /** どのイベントにも共通する属性。種別ごとの項目を足す前の土台。 */
@@ -98,6 +101,37 @@ function claudeBase(raw: Record<string, unknown>): EventBase | undefined {
   };
 }
 
+const TYPED_SOURCES: ReadonlySet<string> = new Set(["typed", "suggestion_accepted", "queued"]);
+
+function originKind(raw: Record<string, unknown>): string | undefined {
+  const kind = isRecord(raw.origin) ? raw.origin.kind : undefined;
+  return typeof kind === "string" ? kind : undefined;
+}
+
+function recordedAsHuman(raw: Record<string, unknown>): boolean | undefined {
+  const kind = originKind(raw);
+  if (kind !== undefined) return kind === "human";
+  if (raw.isMeta === true || raw.isCompactSummary === true) return false;
+  return typeof raw.promptSource === "string" ? TYPED_SOURCES.has(raw.promptSource) : undefined;
+}
+
+const INTERRUPT_MARK = "Request interrupted by user";
+
+/**
+ * `user` の行の発話の本文。発話でなければ `undefined`。
+ *
+ * @remarks
+ * 処理中に続けて打った発話は、content がブロックの配列になります。中断の印やツールの結果も
+ * 同じ形なので、配列は人の出所がある行だけを発話として読みます。
+ */
+function spokenText(raw: Record<string, unknown>, content: unknown): string | undefined {
+  if (raw.type !== "user") return undefined;
+  if (typeof content === "string") return content;
+  if (originKind(raw) !== "human") return undefined;
+  const text = joined(textBlocks(content).filter((block, i) => i === 0 || !startsInjected(block)));
+  return text?.trimStart().startsWith(`[${INTERRUPT_MARK}`) ? undefined : text;
+}
+
 /** assistant の content ブロック 1 つをイベントにする。該当しなければ `undefined`。 */
 function claudeBlockEvent(base: EventBase, block: unknown): Event | undefined {
   if (!isRecord(block)) return undefined;
@@ -108,7 +142,7 @@ function claudeBlockEvent(base: EventBase, block: unknown): Event | undefined {
     return { ...base, kind: tool === "Skill" ? "skill_invoke" : "tool_call", tool, skill };
   }
   if (block.type === "tool_result") return { ...base, kind: "tool_result", ok: block.is_error !== true };
-  if (block.type === "text" && typeof block.text === "string" && block.text.includes("Request interrupted by user")) {
+  if (block.type === "text" && typeof block.text === "string" && block.text.includes(INTERRUPT_MARK)) {
     return { ...base, kind: "interrupt" };
   }
   return undefined;
@@ -128,25 +162,27 @@ export function parseClaudeLine(line: string): Event[] {
   const base = claudeBase(raw);
   if (base === undefined) return [];
 
-  // 人の発話は `user` エントリのうち content が素の文字列のもの。`last-prompt` は使わない。
+  // 発話の記録として読むのは `user` エントリだけで、`last-prompt` は使わない。
   // あれは「直近の入力」を再開のために書き戻すチェックポイントであり、発話ごとではなく
   // 何度も上書きされる。
   // 加えて timestamp を持たないため、そもそも期間で絞れない。
-  if (raw.type === "user" && typeof (isRecord(raw.message) ? raw.message.content : undefined) === "string") {
-    const text = (raw.message as { content: string }).content;
-    return [{ ...base, kind: "prompt", text }];
-  }
+  const content = isRecord(raw.message) ? raw.message.content : undefined;
+  const text = spokenText(raw, content);
+  const spoken: Event[] = text === undefined ? [] : [{ ...base, kind: "prompt", text, human: recordedAsHuman(raw) }];
   if (raw.subtype === "compact_boundary") return [{ ...base, kind: "compact" }];
 
-  const content = isRecord(raw.message) ? raw.message.content : undefined;
-  if (!Array.isArray(content)) return [];
-  return content.map((b) => claudeBlockEvent(base, b)).filter((e): e is Event => e !== undefined);
+  if (!Array.isArray(content)) return spoken;
+  const events = content.map((b) => claudeBlockEvent(base, b)).filter((e): e is Event => e !== undefined);
+  return [...spoken, ...events.filter((e) => text === undefined || e.kind !== "interrupt")];
 }
 
-function userMessageText(content: unknown): string | undefined {
-  if (!Array.isArray(content)) return undefined;
-  const texts = content.flatMap((part: unknown) =>
+function textBlocks(content: unknown): string[] {
+  if (!Array.isArray(content)) return [];
+  return content.flatMap((part: unknown) =>
     isRecord(part) && part.type === "text" && typeof part.text === "string" ? [part.text] : []);
+}
+
+function joined(texts: readonly string[]): string | undefined {
   return texts.length === 0 ? undefined : texts.join("\n");
 }
 
@@ -158,7 +194,7 @@ function codexPrompt(base: EventBase, payload: Record<string, unknown>): Event |
   const item = payload.type === "item_completed" && isRecord(payload.item) && payload.item.type === "UserMessage"
     ? payload.item : undefined;
   if (item === undefined && payload.type !== "user_message") return undefined;
-  const text = item === undefined ? legacyUserMessageText(payload) : userMessageText(item.content);
+  const text = item === undefined ? legacyUserMessageText(payload) : joined(textBlocks(item.content));
   return text === undefined ? { ...base, kind: "prompt" } : { ...base, kind: "prompt", text };
 }
 
@@ -237,6 +273,7 @@ type Tally = {
   failures: number;
   /** 成否を 1 度でも観測できたか。観測できなければ失敗数は 0 ではなく `undefined` になる。 */
   sawResultStatus: boolean;
+  sawPrompt: boolean;
 };
 
 /** イベントを種別ごとに数える。`skill_invoke` はツール呼び出しでもあるので両方に入る。 */
@@ -249,10 +286,13 @@ function tally(events: readonly Event[]): Tally {
     compactions: 0,
     failures: 0,
     sawResultStatus: false,
+    sawPrompt: false,
   };
   for (const e of events) {
-    if (e.kind === "prompt") t.prompts += 1;
-    else if (e.kind === "tool_call") t.toolCalls += 1;
+    if (e.kind === "prompt") {
+      t.sawPrompt = true;
+      if (isHumanPrompt(e)) t.prompts += 1;
+    } else if (e.kind === "tool_call") t.toolCalls += 1;
     else if (e.kind === "interrupt") t.interrupts += 1;
     else if (e.kind === "compact") t.compactions += 1;
     else if (e.kind === "skill_invoke") {
@@ -271,12 +311,13 @@ function tally(events: readonly Event[]): Tally {
  *
  * @remarks
  * Codex のログには `user_message` がない形式もあり、ユーザー役の項目には環境情報も含まれます。
- * Codex で発話イベントが記録されていない場合、`prompts` は `undefined` です。
+ * `prompts` は人の発話だけを数えます。Codex で発話イベントが 1 件も記録されていなければ `undefined`、
+ * 記録があって人のものが無ければ 0 です。
  */
 export function summarizeSession(client: Client, events: readonly Event[]): SessionFacts {
   const times = events.map((e) => e.at);
   const branches = [...new Set(events.map((e) => e.branch).filter((b): b is string => b !== undefined))].sort((a, b) => a.localeCompare(b));
-  const { skillCalls, prompts, toolCalls, interrupts, compactions, failures, sawResultStatus } = tally(events);
+  const { skillCalls, prompts, toolCalls, interrupts, compactions, failures, sawResultStatus, sawPrompt } = tally(events);
 
   return {
     client,
@@ -284,7 +325,7 @@ export function summarizeSession(client: Client, events: readonly Event[]): Sess
     startedAt: times.length > 0 ? Math.min(...times) : undefined,
     endedAt: times.length > 0 ? Math.max(...times) : undefined,
     branches,
-    prompts: client === "codex" && prompts === 0 ? undefined : prompts,
+    prompts: client === "codex" && !sawPrompt ? undefined : prompts,
     toolCalls,
     interrupts,
     compactions,

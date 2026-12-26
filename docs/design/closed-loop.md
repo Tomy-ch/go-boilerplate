@@ -24,8 +24,8 @@ flowchart TB
 | Concern | Home | Why there |
 | --- | --- | --- |
 | Configuration — usage classes, opportunity predicates, which comment authors are machines | `.agents/closed-loop/` | Committed and reviewed like any other declaration |
-| The branch-to-work-item index | `.agents/private/` (ignored) | Machine-local cache. Regenerable, so losing it costs nothing |
-| A window's marks and buffered events | `tmp/closed-loop/` (ignored) | Per-run, per-checkout. [ADR-0009](../adr/0009-long-running-agent-state.md) puts it there |
+| The index of sent windows | `gbp-closed-loop/` in the git common directory | Local to the clone. Without it, the sender has to find each window's issue again |
+| A window's marks and buffered events | `gbp-closed-loop/` in the git common directory | Per-session, shared by every worktree of the clone. [ADR-0009](../adr/0009-long-running-agent-state.md) puts it there |
 | The findings themselves | The issue tracker | Editable and deletable without a git operation, and visible to a colleague picking the work up |
 
 Nothing in the repository is the source of truth for a finding. That is deliberate: a store whose
@@ -53,17 +53,18 @@ The moments themselves and the reasoning for each are in `.agents/closed-loop/ma
 where they belong: the script is what a later reader will open when they wonder why a mark exists.
 
 Claude hooks associate each window with a session ID. Codex windows use the recorded rollout from
-the configured Codex home and verify its session metadata against the checkout. If a rollout was
-archived, the reader can use the same filename in the archive. If Codex compressed it, the reader
-uses the same filename with a `.zst` suffix, preferring the uncompressed file when both exist.
-Transcript totals exclude the opening and closing seconds because the marks record whole seconds.
-A missing or unverified session leaves transcript metrics unavailable. Recorded phase marks remain
-usable.
+the configured Codex home and verify its session ID. If a rollout was archived, the reader can use
+the same filename in the archive. If Codex compressed it, the reader uses the same filename with a
+`.zst` suffix, preferring the uncompressed file when both exist. The totals count everything the
+window's session did, in whichever checkout it worked. The turns offered to the model come only from
+work inside this clone, because their summary is published in this repository's issue. Transcript
+totals exclude the opening and closing seconds because the marks record whole seconds. A missing or
+unverified session leaves transcript metrics unavailable. Recorded phase marks remain usable.
 
 ### Branch and pull request attribution
 
 The first work stamp starts branch attribution. Later stamps and the checkout hook record which
-branch is active in the same checkout. Switching branches before the first work stamp is part of
+branch is active in the checkout the session is working in. Switching branches before the first work stamp is part of
 preparing the checkout. Changes between stamps are visible only when the checkout hook runs.
 
 The sender uses the branch recorded for the window. A window with conflicting branch samples
@@ -75,7 +76,7 @@ that closed before the first work stamp are excluded. A pull request created aft
 closed needs a commit recorded by `commitAt` in that window. Multiple eligible pull requests leave
 `pr_state: ambiguous`. An unavailable lookup or the absence of an eligible pull request leaves
 `pr_state: missing`. The observation still carries the window's metrics. The sampled commit IDs
-stay in the checkout.
+stay in the clone.
 
 ### Reading negative phase intervals
 
@@ -85,6 +86,9 @@ The report and the feedback observation retain the signed difference for diagnos
 wait-to-work comparison uses only observed work intervals ending at or before PR opening. It uses
 zero for a negative work interval. Observations require both a pre-PR work interval and a merge
 wait to enter the comparison. A negative merge wait cannot qualify as longer than the work.
+
+The merge wait comes from the pull request's creation and merge times on GitHub. A window without a
+single matching pull request, or whose pull request has not merged, has no merge wait.
 
 The order can differ in a valid workflow. A review of uncommitted changes may start before the
 first commit. An implementation review may also start after the pull request opens. Either case
@@ -135,16 +139,16 @@ Findings record which half produced them: `model_kinds` lists the classification
 or `none`. Where the field is present, a `feedback/*` label missing from it was added by a person. A count and a reading are not equally strong evidence,
 and a report that blurs them cannot be argued with.
 
-## Issue and pull request comments are part of the input
+## Issue and pull request comments are not read yet
 
 A reviewer's remark is where a problem is finally stated in words, and it appears in no session
-log. The loop therefore reads the comments on the issues and pull requests a window touched — and
-filters them, because on this repository most comments are scanner output rather than remarks. The
+log. The loop does not fetch those comments yet. When it does, it must filter them, because on this
+repository most comments are scanner output rather than remarks. The
 declared list of machine authors is in `.agents/closed-loop/comment-authors.yaml`; an author not on
 it is treated as human, since admitting noise degrades a report while dropping a person's remark
 loses the finding entirely.
 
-Reading them also supplies the half of lead time that implementation speed cannot explain. A pull
+Reading them would also supply the half of lead time that implementation speed cannot explain. A pull
 request that opens quickly and merges slowly consumed the same calendar as one that opened slowly,
 and only one of those is fixed by working faster.
 
@@ -185,20 +189,27 @@ to prevent: an environment that only grows.
 
 **A completed Feedback Issue marks an improvement as landed.** That can be the original Issue or a
 completed integration Issue with references to the original observations. The integration close date
-is the landing date. Duplicate closures and reopened Issues provide no landing date.
+is the landing date. Issues closed for any other reason are not landings; the report counts them
+separately. If a closed Issue has no close reason, the report fails instead of guessing.
 
-An explicit classification on the integration Issue counts when a referenced observation supports the
-same classification. Older integration Issues can inherit a single classification when every source
-has it and each source belongs to only one integration Issue in the reporting scope. Fourteen days
-after landing, the weekly report lists later original observations with the same classification.
-Whether the improvement worked, and whether to keep, simplify or revert it, stays with the people in
-the retrospective.
+Consolidation gives every integration Issue at least one classification that its sources support,
+and creates none without one. Recurrence is compared per classification, so an Issue with two
+classifications counts under both. Older completed integration Issues without a classification
+cannot be compared until a person adds one, and the report shows how many there are. An added
+classification counts only when at least one of the original Issues has the same classification.
 
-The weekly report covers the seven completed JST dates before the run by default. Explicit dates
-are inclusive and must be completed days. The end of the last date is the cutoff for completion
-and recurrence. The report reads all Feedback Issue pages, so older improvements remain eligible
-for re-measurement. It uses the issue details available at the time of the run, including current
-classification labels and closure status.
+The report compares the fourteen days after landing. Until they have passed, the result is
+undetermined. Original observations with the same classification count as recurrences in that period
+however they were closed. Later ones appear in a separate column. Whether the improvement worked,
+and whether to keep, simplify or revert it, stays with the people in the retrospective.
+
+By default, the weekly report covers the latest completed Monday-to-Sunday week in JST. A scheduled
+run that starts late, or a manual run later in the week, therefore covers the same week. With only a
+start date, the period ends on the day before the run. With only an end date, it covers the seven
+days up to and including that date. Explicit dates are inclusive and must be completed days. The end
+of the last date is the cutoff for completion and recurrence. The report reads all Feedback Issue
+pages, so older improvements remain eligible for re-measurement. It uses the issue details available
+at the time of the run, including current classification labels and closure status.
 
 ## Keeping this interpretation current
 

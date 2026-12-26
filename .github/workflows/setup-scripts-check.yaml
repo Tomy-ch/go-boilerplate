@@ -1,4 +1,5 @@
 name: Setup Scripts Check
+run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', github.event.pull_request.number, github.base_ref, github.event.action) || github.workflow }}
 
 on:
   workflow_dispatch:
@@ -16,9 +17,7 @@ jobs:
   # thing a template user runs, and nothing else exercises them end to end. Unit tests cover
   # the replacement rules; what breaks silently is the wiring around them — argument handling,
   # which files get selected, and where the output lands. This job runs the documented sequence
-  # for real and then verifies the result, because that wiring only breaks when it runs: a
-  # directory move once shifted two other entry scripts a level away from their target files,
-  # and neither the type checker nor the unit suite noticed.
+  # for real and then verifies the result, because that wiring only breaks when it runs.
   setup-scripts-check:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -247,6 +246,12 @@ jobs:
             exit 1
           fi
           echo "identity removal self-destruct: OK"
+
+      - name: Verify the declarations of the removed workflow went with it
+        run: |
+          set -euo pipefail
+          make egress-check
+          make pr-checks-check
 
       # sample-api:begin
       # The sample remover still needs the shared modules, so they must survive here. The

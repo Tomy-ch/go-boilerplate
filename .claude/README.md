@@ -15,7 +15,7 @@ change or a running skill relaxes the scope for its own duration. Read `AGENTS.m
 
 | Path | What it is |
 | --- | --- |
-| `settings.json` | Project-scoped permissions (`allow` / `ask` / `deny`), enabled plugins, and known marketplaces. Generated artifacts are denied for `Edit` / `Write`; `AGENTS.md` and its `CLAUDE.md` symlink require confirmation. Shared with everyone who trusts the repo. |
+| `settings.json` | Project-scoped permissions (`allow` / `deny`), enabled plugins, and known marketplaces. Generated artifacts are denied for `Edit` / `Write`. Nothing asks for confirmation, so `AGENTS.md` and installations are protected by the rules in `AGENTS.md` only. Shared with everyone who trusts the repo. |
 | `skills/<name>/` | Reusable skills. Each has an English-canonical `SKILL.md` (+ a `SKILL.ja.md` reference translation) and optional bundled `scripts/` / `references/`. Invoked as `/<name>`. |
 | `agents/` | Subagent definitions used by the skills (e.g. the read-only `arch-auditor-*` / `drift-detector-*` per-layer workers that integrator skills fan out in parallel). |
 | `scaffold-spec/` | Spec-format definitions (`domain-spec.md`, `usecase-spec.md`, `verify-rules.md`, …) read **at runtime** by the `scaffold-*` / `verify-spec` / `new-spec-*` skills, so format changes propagate without editing the skills. |
@@ -54,7 +54,7 @@ Install it for every assistant this repo supports (Claude Code + Codex CLI) with
 bootstrap. This is part of setup, not a decision to weigh:
 
 ```bash
-bash .claude/scripts/bootstrap-external-skills.sh
+make graphify-install
 ```
 
 Three properties differ from the plugins above and are worth knowing before running it:
@@ -80,17 +80,17 @@ section to `CLAUDE.md` — a symlink to `AGENTS.md` here — and registers PreTo
 similarly named `<name> install` subcommands (`graphify claude install`, `graphify codex install`,
 also `opencode` / `aider` / `kilo`) plus `graphify hook install` write `AGENTS.md`, git hooks and a
 merge driver. So the bootstrap runs the install against a throwaway `HOME` and copies out only the
-skill directory. Those subcommands are additionally routed to `ask` in `settings.json`, so an agent
-reading `graphify --help` surfaces them for a human decision instead of running them.
+skill directory. No permission entry stops those subcommands. Run one only when the user names that
+installation (`AGENTS.md`, *Installing Things*).
 
 Fetch the shared graph for the current worktree with `make graphify-fetch`. It requires GitHub
 read access and writes to the ignored shared-output directory. Check the resolved branch and generation
 commits as described in [the Graphify Make targets](../.makefiles/README.md#makefilesgraphify-group).
-Pass `--graph graphify-out/shared/graph.json` when querying the downloaded graph.
-The affected wrapper uses the downloaded graph when a local graph is absent. It reports the
-selected graph's `built_at_commit` and the worktree's HEAD on stderr. Matching commits are current.
-A graph built from an ancestor of HEAD is stale. If either commit or its relation is unavailable,
-the wrapper reports unknown. A direct Graphify CLI user can read `built_at_commit` in the selected
+`make graphify-query` and the affected wrapper use the downloaded graph when a local graph is absent.
+Both report the selected graph's `built_at_commit` and the worktree's HEAD on stderr, with one of the
+five freshness values defined in [the Graphify Make targets](../.makefiles/README.md#makefilesgraphify-group).
+For any other command, pass `--graph graphify-out/shared/graph.json` to query the downloaded graph.
+A direct Graphify CLI user can read `built_at_commit` in the selected
 graph JSON and compare it to the same HEAD.
 
 To refresh the local structural graph, use `update`. It and the query commands need no API key;
@@ -106,7 +106,10 @@ make graphify-update
 hands back rather than going through `python/graphify.txt`, so it drifts from the lock. The two
 pinned installs are the `python_tool_runner` image (what the make target above uses) and the
 bootstrap's venv at `${XDG_CACHE_HOME:-$HOME/.cache}/go-boilerplate/graphify/bin/graphify`, which is
-what `graph-affected.ts` invokes. `AGENTS.md` carries the commands and the rest of the discipline.
+what `make graphify-query` and `graph-affected.ts` invoke. The bootstrap installs that venv once per
+machine, so it stays behind when the pin moves; `make graphify-query` refuses a version that differs.
+Run `make graphify-install` again to replace it.
+`AGENTS.md` carries the commands and the rest of the discipline.
 
 What the graph excludes (committed generated artifacts, Japanese mirrors, vendored code) is
 declared in `.graphifyignore`. Changing it requires a full re-extraction — an incremental `update`

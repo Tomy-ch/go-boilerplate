@@ -42,11 +42,23 @@ Gemini なら `.gemini/`。中身の指示が 1 つのツールの契約に対�
   所有は `.claude/skills/ddd-audit/SKILL.md`。
 - `glossary-drift/` — glossary ドリフト検出器が尊重する除外の宣言。`docs/spec/` の外に業務語が
   現れていても、まだ指摘としない箇所を記録します。所有は `.claude/agents/drift-detector-glossary.md`。
+- `graphify/` — 共有する知識グラフの成果物が、どの抽出プロンプトから作られたか。graphify は意味の
+  キャッシュをこのプロンプトの fingerprint で名前空間に分けます。プロンプト自体はツールとともに
+  アシスタントのスキルディレクトリへ入り、リポジトリの外にあって更新のたびに置き換わります。
+  キャッシュは Actions の成果物として公開し、コミットしません。fingerprint を記録せずに公開すると、
+  版管理されないファイルに正しさが依存する成果物になり、別のプロンプトで焼かれたキャッシュに
+  気づけません。台帳ではなくピンです。graphify がマニフェストを宣言しないので、マニフェストの隣では
+  なくここに置きます。
+  <!-- doc-pair:begin -->
+- `cluster/` — クラスタの 3 つのスキルがほかのリポジトリと共有する本文の、宣言したハッシュ。文書の言語を
+  両方残している間、`skill-lint` がファイルと照らします
+  （[`scripts/README.ja.md`](../scripts/README.ja.md#skill-lint)）。
+  <!-- doc-pair:end -->
 - `closed-loop/` — AI フィードバックの閉じたループが読む設定。スキルごとの Usage Class と
   Opportunity 述語、およびどのコメント投稿者が機械かを持ちます。ループの*データ*はここにはありません。
   [ADR-0009](../docs/adr/0009-long-running-agent-state.ja.md) のとおり issue tracker にあります。
 - `private/` — **`.agents/` 配下で唯一のマシンローカルな部分木であり、唯一 gitignore されています。**
-  GitHub から再生成できるキャッシュを置きます（閉じたループの branch → work item 索引など）。
+  GitHub から再生成できるキャッシュを置きます。
   共有されないので、ここにあるものが何かの正本になってはいけません。別のマシンからも、
   作業を引き継ぐ同僚からも、このディレクトリは空に見えます。
 

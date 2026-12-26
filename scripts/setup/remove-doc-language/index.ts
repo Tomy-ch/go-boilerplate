@@ -2,12 +2,13 @@
 // ドキュメントの言語をどちらか一方へ畳む。計画は plan.ts、規則は doc-language.ts、
 // 撤去対象の宣言は language-manifest.ts が持つ。
 //
-// 他の setup ツールと違い git へコミットまで積むのは、400 件超のファイルが一度に動くためである。
+// git へコミットまで積むのは、多数のファイルが一度に動くためである。
 // 未コミットの変更と混ざると、やめたくなったときに戻す手立てが無い。
 
 import fs from "node:fs";
 
 import { BASELINE_PATH, scanRepository } from "../../marker-baseline/scan";
+import { dropWorkflowDeclarations } from "../lib/workflow-declarations";
 import { toAbsolutePath } from "../lib/file-utils";
 import { assertCleanWorktree, commitPaths, trackedFiles } from "../lib/git-commit";
 import { newSetupCommand } from "../lib/runtime";
@@ -17,17 +18,14 @@ import {
   COMMIT_SUBJECTS,
   DECLARED_LINES,
   DOC_REPLACEMENTS,
-  EGRESS_FILE,
   MODES,
   REMOVED_PATHS,
   SELF_DESTRUCT_PATHS,
-  SELF_EGRESS_JOBS,
   TOOL_REPLACEMENTS,
 } from "./language-manifest";
-import { removeEgressSections } from "../lib/egress";
 import { type Operation, type ReadFile, planKeepBoth, planRemoval, planToolFootprint } from "./plan";
 
-/** `--lang` に渡せる値。`both` は両方残す（何もしない）。 */
+/** `--lang` に渡せる値。`both` は畳まず、マーカーだけ解決する。 */
 type LanguageChoice = Mode | "both";
 
 type Options = {
@@ -76,8 +74,7 @@ class StaleReplacementError extends Error {
  *
  * @remarks
  * シンボリックリンクの中身は指し先のものです。除かないと同じ実体を 2 回書き換えることになり、
- * `ja` では指し先を消して作り直した後にリンク経由でもう一度処理します。このリポジトリでは
- * `CLAUDE.md` と `CODEX.md` が `AGENTS.md` を指しています。
+ * `ja` では指し先を消して作り直した後にリンク経由でもう一度処理します。
  */
 function realFiles(): string[] {
   return trackedFiles().filter((relativePath) => {
@@ -121,33 +118,6 @@ function applyOperation(operation: Operation, dryRun: boolean): string[] {
   }
 }
 
-/**
- * 自消滅する workflow の egress 宣言を落とす。
- *
- * @remarks
- * 3 モードとも呼びます。`both` は畳まないぶんマーカーの中身を残す向きに解決するので、
- * この宣言をマーカーに委ねると、workflow だけが消えて宣言が孤児として残ります。
- */
-function removeSelfEgressJobs(): string[] {
-  // 存在確認を挟まず読んで判断する。確認してから読むまでの間に消えうるし、消えていれば
-  // 読み出しが null を返す —— 同じ結論に、競合の窓を開けずに辿り着ける。
-  const original = readRepoFile(EGRESS_FILE);
-
-  if (original === null) {
-    return [];
-  }
-
-  const content = removeEgressSections(original, SELF_EGRESS_JOBS);
-
-  if (content === original) {
-    return [];
-  }
-
-  fs.writeFileSync(toAbsolutePath(EGRESS_FILE), content);
-
-  return [EGRESS_FILE];
-}
-
 function removeDeclaredPaths(dryRun: boolean): string[] {
   return REMOVED_PATHS.filter((relativePath) => fs.existsSync(toAbsolutePath(relativePath))).map(
     (relativePath) => {
@@ -166,9 +136,7 @@ function removeDeclaredPaths(dryRun: boolean): string[] {
  * @remarks
  * ベースラインはマーカー行が増えていないかを見張る固定値なので、正当に減るこの撤去の後は
  * 引き直さない限り `scripts/marker-baseline/scan.test.ts` が鳴り続けます。
- *
- * 呼ぶ位置は自消滅の後です。このツール自身のテストはマーカーの形を入力として持つので、
- * 先に引くと消える予定のファイルを数え、消えた後に食い違います。
+ * 呼ぶ順序の制約は `run` の呼び出し箇所に書いてあります。
  */
 function rewriteMarkerBaseline(dryRun: boolean): string[] {
   if (dryRun) {
@@ -266,13 +234,14 @@ function run(choice: LanguageChoice, dryRun: boolean): void {
     fs.rmSync(toAbsolutePath(relativePath), { recursive: true, force: true });
   }
 
-  const egress = removeSelfEgressJobs();
+  const declarations = dropWorkflowDeclarations(SELF_DESTRUCT_PATHS, dryRun);
 
-  // ベースラインは最後に引く。このツール自身のテストがマーカーの形を入力として持つため、
-  // 自消滅より先に引くと「在るはずのマーカーが無くなった」と鳴り続ける。
+  // ベースラインは最後（自消滅の後）に引く。このツール自身のテストがマーカーの形を入力として
+  // 持つので、先に引くと消える予定のファイルまで数え、消えた後に食い違って
+  // 「在るはずのマーカーが無くなった」と鳴り続ける。
   const baseline = rewriteMarkerBaseline(dryRun);
 
-  if (commitPaths([...touched, ...declared, ...egress, ...baseline, ...selfDestruct], subject)) {
+  if (commitPaths([...touched, ...declared, ...declarations, ...baseline, ...selfDestruct], subject)) {
     console.log(`  → コミットしました: ${subject}`);
   }
 

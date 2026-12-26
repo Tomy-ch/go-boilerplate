@@ -46,10 +46,10 @@ The AI-assist layer ships as configuration: project-scoped official plugins, thi
 
 ```sh
 bash .claude/scripts/bootstrap-plugins.sh          # official plugins (project scope)
-bash .claude/scripts/bootstrap-external-skills.sh  # external skills (user scope: Claude Code + Codex)
+make graphify-install                              # Graphify (per-machine tool, skills in this checkout: Claude Code + Codex)
 ```
 
-`graphify` is pinned separately from the rest of the toolchain: the version is declared in [`python/graphify.in`](../../python/graphify.in) and locked with hashes in `python/graphify.txt`, **not in `mise.toml`**. The bootstrap installs it from that lockfile into a machine-local venv under `${XDG_CACHE_HOME:-$HOME/.cache}/go-boilerplate/graphify`, then uses that binary to write the skill into each assistant's config directory. The same lockfile installs it into the `python_tool_runner` image, which is what `make graphify-*` runs. Which of its commands stay local and which reach an LLM API is stated in [AGENTS.md](../../AGENTS.md); what pays off on this repository specifically, and what does not, is measured in [`.claude/README.md`](../../.claude/README.md).
+`graphify` is pinned separately from the rest of the toolchain: the version is declared in [`python/graphify.in`](../../python/graphify.in) and locked with hashes in `python/graphify.txt`, **not in `mise.toml`**. The bootstrap installs it from that lockfile into a machine-local venv under `${XDG_CACHE_HOME:-$HOME/.cache}/go-boilerplate/graphify`, then uses that binary to write the skill into each assistant's config directory. The same lockfile installs it into the `python_tool_runner` image, which is what `make graphify-update` runs. Which of its commands stay local and which reach an LLM API is stated in [AGENTS.md](../../AGENTS.md); what pays off on this repository specifically, and what does not, is measured in [`.claude/README.md`](../../.claude/README.md).
 
 **This phase is the standard path, not an extra.** AI-assisted development is how this template expects a change to be made, and the skills under `.claude/` / `.codex/` are the executable form of the flows in [docs/development-flow.md](../development-flow.md). Rationale: [ADR-0007 (agents-md-operational-contract)](../adr/0007-agents-md-operational-contract.md).
 
@@ -223,11 +223,11 @@ a pull request; otherwise GitHub can block merges while waiting for a context it
 
 ### Register the auto-PR app before you require any status check
 
-Three workflows open a pull request of their own — [`auto-generate-docs.yaml`](../../.github/workflows/auto-generate-docs.yaml),
-[`graphify-sync.yaml`](../../.github/workflows/graphify-sync.yaml) and
-[`graphify-extract.yaml`](../../.github/workflows/graphify-extract.yaml). GitHub does not start a
-workflow run for an event a workflow raised with its own `GITHUB_TOKEN`, which is what stops a
-workflow from triggering itself. A pull request opened with that token therefore reports no check at
+[`auto-generate-docs.yaml`](../../.github/workflows/auto-generate-docs.yaml) opens a pull request of its
+own. [`pinned-dependency-updates.yaml`](../../.github/workflows/pinned-dependency-updates.yaml) does
+too, but through a separate app that this step does not cover. GitHub does not start a workflow run
+for an event a workflow raised with its own `GITHUB_TOKEN`, which is what stops a workflow from
+triggering itself. A pull request opened with that token therefore reports no check at
 all, and a required context that never reports is the case the warning above describes: the merge
 waits with nothing to wait for, and re-running fixes nothing. An app token is a separate identity, so
 the events it raises are ordinary ones.
@@ -278,11 +278,32 @@ in a directory nothing protects.
 gh secret list   # AUTO_PR_APP_ID / AUTO_PR_APP_PRIVATE_KEY are listed
 ```
 
-Nothing breaks while the app is missing. Each workflow warns and falls back to `GITHUB_TOKEN`, so the
+Nothing breaks while the app is missing. The workflow warns and falls back to `GITHUB_TOKEN`, so the
 pull request still opens — it just carries no checks, which means it cannot be merged while any check
 is required. A pull request already opened that way cannot be rescued by registering the app
 afterwards: an event is raised for a head commit, and none was. Close it and let the workflow open a
 fresh one.
+
+### Decide whether documents may be sent to the model provider
+
+[`graphify-extract.yaml`](../../.github/workflows/graphify-extract.yaml) extracts the meaning of this
+repository's documents for the knowledge graph. **It sends the contents of those documents to the
+model provider, Anthropic.** It extracts every document that
+[`.graphifyignore`](../../.graphifyignore) does not exclude. It runs only when someone dispatches it,
+and it skips while `CLAUDE_CODE_TOKEN` is not registered. The same token also enables
+[`claude.yaml`](../../.github/workflows/claude.yaml), which answers `@claude` in a pull request.
+
+Before registering the token, confirm that your organization allows the contents of this repository
+to leave GitHub. **`.graphifyignore` is not an access control.** It narrows what the extraction
+targets, but the assistant in both workflows can read any file in the checkout, and `claude.yaml` does
+not consult it. If anything in the repository must not be sent, do not register the token.
+
+```bash
+gh secret set CLAUDE_CODE_TOKEN   # paste the token at the prompt
+```
+
+Without the token, [`graphify-sync.yaml`](../../.github/workflows/graphify-sync.yaml) still publishes
+a graph of the code structure and calls no model.
 
 ### When starting from a GitHub template
 
@@ -304,6 +325,26 @@ git push -u origin main
 make setup-repo
 make branch-minor
 ```
+
+### When a pull request changes more than 3,000 files
+
+GitHub evaluates `paths` against a limited number of changed files, so a pull request this large can
+be left with checks that never start. `ci-gate` then fails and names them. Split the pull request.
+Only when it cannot be split does an administrator merge it without the gate:
+
+1. Confirm that every check that did start has succeeded, and review what the missing ones would
+   have covered.
+2. In **Settings → Rules → Rulesets**, open the ruleset that covers the base branch and remove
+   `ci-gate` from its required status checks. **Until step 4, every other pull request into the
+   branches this ruleset covers can also merge without the gate.**
+3. Merge the pull request.
+4. Add `ci-gate` back at once.
+5. Confirm that it is back. This prints `ci-gate` when it is required:
+
+   ```sh
+   gh api "repos/{owner}/{repo}/rules/branches/<base-branch>" \
+     --jq '.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context'
+   ```
 
 ## Phase 10: Create Deployment Configuration
 
@@ -548,10 +589,14 @@ have either.** Until you do, DAST is running but not testing what it exists to t
 
 If you do not want it, delete [`.github/workflows/zap-api-scan.yaml`](../../.github/workflows/zap-api-scan.yaml)
 and [`.github/zap`](../../.github/zap), then drop the scanner action's entry from
-[`.github/actions-pin.toml`](../../.github/actions-pin.toml) and the `zap-api-scan.yaml:dast` job
-section from [`.github/egress.toml`](../../.github/egress.toml) — `make pin-actions-check` and
-`make egress-check` both fail on an entry no workflow claims, so neither one can be forgotten
-silently. There is no enable / disable switch and there will not be one: keeping it means keeping
+[`.github/actions-pin.toml`](../../.github/actions-pin.toml), the `zap-api-scan.yaml:dast` job
+section from [`.github/egress.toml`](../../.github/egress.toml) and the `zap-api-scan.yaml` entry
+from [`.github/settings/checks.json`](../../.github/settings/checks.json) — `make pin-actions-check`,
+`make egress-check` and `make pr-checks-check` each fail on an entry no workflow claims, so none of
+them can be forgotten silently. Also remove the two `DAST` entries from
+[`scan-issue-report.yaml`](../../.github/workflows/scan-issue-report.yaml), the `workflow_run` list and
+`targets`; `licensed-scanners-removal-check.yaml` fails on a leftover, but only while you keep that
+check. There is no enable / disable switch and there will not be one: keeping it means keeping
 it, and a scanner left configured-but-off is one nobody reads and nobody maintains.
 
 The `dast` environment profile is not part of that deletion. It names an execution context rather

@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -54,6 +54,7 @@ function denyFiles(...files: string[]): void {
 function cli(...flags: string[]): string {
   const scripts = path.join(fixture, "scripts", "closed-loop");
   if (!fs.existsSync(scripts)) {
+    execFileSync("git", ["init", "--quiet", "--template=", fixture]);
     fs.cpSync(import.meta.dirname, scripts, { recursive: true, filter: (file) => !file.endsWith(".test.ts") });
     for (const name of declared) fs.mkdirSync(path.join(fixture, ".claude", "skills", name), { recursive: true });
   }

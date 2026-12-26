@@ -43,18 +43,23 @@ One subdirectory per artifact domain, named after the skill family that owns it.
 - `glossary-drift/` — the exclusions the glossary-drift detector honors: where a business term
   appearing outside `docs/spec/` is knowingly not a finding yet. Owned by
   `.claude/agents/drift-detector-glossary.md`.
-- `graphify/` — which extraction prompt produced the committed knowledge-graph artifacts. graphify
+- `graphify/` — which extraction prompt produced the shared knowledge-graph artifacts. graphify
   namespaces its semantic cache by a fingerprint of that prompt, and the prompt itself ships with the
-  tool into an assistant's skill directory — outside this repository, replaced on upgrade. Committing
-  the cache without recording the fingerprint would leave an artifact whose validity rests on an
-  unversioned file, which is how a cache baked by a different prompt variant goes unnoticed. This is
-  a pin rather than a ledger, and it stays here rather than beside a manifest because graphify
-  declares none.
+  tool into an assistant's skill directory — outside this repository, replaced on upgrade. The cache
+  is published as an Actions artifact and is not committed. Publishing it without recording the
+  fingerprint would leave an artifact whose validity rests on an unversioned file, which is how a
+  cache baked by a different prompt variant goes unnoticed. This is a pin rather than a ledger, and it
+  stays here rather than beside a manifest because graphify declares none.
+  <!-- doc-pair:begin -->
+- `cluster/` — the declared hashes of the text the three cluster skills share with other
+  repositories. While both documentation languages are kept, `skill-lint` compares them with the
+  files ([`scripts/README.md`](../scripts/README.md#skill-lint)).
+  <!-- doc-pair:end -->
 - `closed-loop/` — the configuration the AI-feedback closed loop reads: per-skill usage class and
   opportunity predicate, and which comment authors are machines. The loop's *data* is not here — it
   lives in the issue tracker, per [ADR-0009](../docs/adr/0009-long-running-agent-state.md).
 - `private/` — **the one machine-local subtree, and the only one that is gitignored.** It holds
-  caches that can be regenerated from GitHub, such as the closed loop's branch-to-work-item index.
+  caches that can be regenerated from GitHub.
   Nothing here is shared, so nothing here may be the source of truth for anything: a second machine
   and a colleague picking up the work both see an empty directory.
 

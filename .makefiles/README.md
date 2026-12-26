@@ -27,7 +27,7 @@ Make targets are mainly organized into the following units.
 - Targets are split into two flavors:
   - **Normal targets**: invoked by developers locally; run inside Docker containers for reproducibility. A few resolve their tool on the host instead — `lint` / `fix` (`golangci-lint`), `actions-zizmor` (`zizmor`), `go-cooldown-gate` / `go-cooldown-audit`, `tool-cooldown-gate` / `tool-cooldown-audit`, `pnpm-cooldown-check` — because the tool-runners are Alpine and upstream publishes no musl build. That is the documented last resort in [Toolchain Execution Rules](../docs/rules.md#toolchain-execution-rules), not an exception to the convention: `make install-tools` provisions those tools, and the `mise.toml` pin carries the reproducibility the image otherwise would.
   - **`-ci` targets**: low-level commands intended to run on bare metal (CI runners, or developers who already have the tool installed).
-  - **`ai-` targets**: an `ai-%` pattern rule wrapping any of the above. `make ai-<target>` runs `<target>` with stdout and stderr captured to a separate file for each invocation under `tmp/ai-logs/`. Successful invocations print nothing. A failure names that invocation’s log and the child Make exit status in one line. It exists because an AI agent reads a command's whole output into its context, and the harness excerpts a *failing* command without saving it — so the noise is paid for on every run and the diagnosis is the part that gets cut. The `ai-` goes in front for a reason: a `%-ai` suffix is ambiguous wherever the base target is itself a pattern rule (`new-migrate-add-ai` matches both `new-migrate-%` and `%-ai`), which rule wins depends on whether the competing rule's prerequisites are satisfiable, and the loser fails silently rather than erroring. Not for targets whose output is the deliverable (`help`, `load-status`, `base-branch`) or that never return (`serve`, `worker`, `outbox-relay`), and do not name a new target with an `ai-` prefix.
+  - **`ai-` targets**: an `ai-%` pattern rule wrapping any of the above. `make ai-<target>` runs `<target>` with stdout and stderr captured to a separate file for each invocation under `tmp/ai-logs/`. Successful invocations print nothing. A failure names that invocation’s log and the child Make exit status in one line. It exists because an AI agent reads a command's whole output into its context, and the harness excerpts a *failing* command without saving it — so the noise is paid for on every run and the diagnosis is the part that gets cut. The `ai-` goes in front for a reason: a `%-ai` suffix is ambiguous wherever the base target is itself a pattern rule (`new-migrate-add-ai` matches both `new-migrate-%` and `%-ai`), which rule wins depends on whether the competing rule's prerequisites are satisfiable, and the loser fails silently rather than erroring. Not for targets whose output is the deliverable (`help`, `load-status`, `base-branch`, `graphify-query`) or that never return (`serve`, `worker`, `outbox-relay`), and do not name a new target with an `ai-` prefix.
 - Every target should be `.PHONY` and self-documenting via a trailing `##` comment so `make help` can pick it up.
 
 ## Notes
@@ -286,7 +286,7 @@ This group handles linting and auto-fixing of Markdown files.
 | `make md-reference-lint-ci` | Checks skill and documentation references and documentation premises. | Selected separately from formatting, including when referenced paths are removed or renamed. |
 | `make md-markdownlint-ci` | Runs `markdownlint-cli2` over `MD_GLOBS` directly. | CI target |
 | `make md-mermaid-lint-ci` | Validates ` ```mermaid ` fences with `scripts/mermaid-lint/index.ts` (real `mermaid.parse`). | CI target. markdownlint never checks diagram grammar. |
-| `make md-skill-lint-ci` | Checks `.claude/**` definitions with `scripts/skill-lint/index.ts` (frontmatter / translation-pair structure / reference existence) and their `.codex/**` correspondence (skill / agent existence parity, Codex skill structure). | CI target. markdownlint never checks whether the prose matches reality, and nothing else notices a skill that landed on only one of the two environments. |
+| `make md-skill-lint-ci` | Checks `.claude/**` definitions with `scripts/skill-lint/index.ts` (frontmatter / translation-pair structure / reference existence) and their `.codex/**` correspondence (skill / agent existence parity, Codex skill structure). Scope: [Skill Lint](../scripts/README.md#skill-lint). | CI target. markdownlint never checks whether the prose matches reality, and nothing else notices a skill that landed on only one of the two environments. |
 | `make md-premise-lint-ci` | Mechanises the *No premise the document will outlive* rule from [docs/rules.md](../docs/rules.md) with `scripts/premise-lint/index.ts`. Fails when a document that survives template instantiation carries a self-reference that stops being true there; the phrases it looks for are declared in `scripts/premise-lint/rules.ts`. | CI target. A premise may be stated in `README*` / `docs/get-started/**`, which the setup rewrites or deletes, or inside a `boilerplate-only` / `sample-api` marker. Other senses of the same words are declared with a reason in `scripts/premise-lint/allowances.ts`.  <!-- boilerplate-only:line --> |
 | `make md-fix-ci` | Fixes `**/*.md` directly with `markdownlint-cli2 --fix`. | CI target. Excludes `vendor/`, `node_modules/`, `.git/`. |
 
@@ -499,18 +499,17 @@ feedback cycle, and the log directory the `ai-` targets described under [Convent
 write into.
 
 Marks are written by `.agents/closed-loop/marks.sh` from hooks, skills and git hooks; the targets
-here are the reading and the sending half. Only `closed-loop-report` runs in a container, because of
-where each one looks: the marks it reads are inside the repository and already mounted, while the
-transcripts `send` reads live under the user's home directory and the `gh` that `weekly` calls needs
-the user's credentials. A container reaches neither.
+here are the reading and the sending half. All of them run on the host, because a container does not
+reach what they read: the marks live in the Git common directory, which is outside a linked worktree,
+the transcripts are under the user's home directory, and `gh` needs the user's credentials. They need
+the `scripts/` dependencies installed in the checkout.
 
 | Command | Description | Notes |
 | --- | --- | --- |
-| `make closed-loop-report` | Reports the phase spans and the anomalies of the marked development windows. | Invokes `make closed-loop-report-ci` inside the `node_tool_runner` container. |
+| `make closed-loop-report` | Reports the phase spans and the anomalies of the marked development windows. | Runs `scripts/closed-loop` on the host. |
 | `make closed-loop-send` | Sends the windows that have closed but have not been sent yet to the Feedback Issue. | Runs `.agents/closed-loop/send.sh` on the host. |
 | `make closed-loop-send-dry` | Prints what would be sent without sending it. | `send.sh --dry-run`. |
-| `make closed-loop-weekly` | Aggregates the Feedback Issues in a period and lists the questions they raise. `FROM=` / `TO=` set the period. | Runs on the host: it calls `gh` with the user's credentials. |
-| `make closed-loop-report-ci` | Runs `tsx scripts/closed-loop` directly. | CI target |
+| `make closed-loop-weekly` | Aggregates the Feedback Issues in a period and lists the questions they raise. Covers the latest completed Monday-to-Sunday week in JST by default; `FROM=` / `TO=` set the period. | Runs on the host: it calls `gh` with the user's credentials. |
 | `make clean-ai-logs` | Removes `tmp/ai-logs/`, where `make ai-<target>` leaves the output it kept out of the console. | The directory is git-ignored and per-worktree, so this affects only the checkout it runs in. |
 
 ## `.makefiles/graphify` group
@@ -549,15 +548,53 @@ make graphify-fetch
 `GRAPHIFY_BRANCH` takes precedence. Otherwise the tool uses the current public branch, follows open
 same-repository PR bases from the worktree, or uses that worktree's public `origin` upstream when no
 PR exists. Detached HEAD, ambiguous PRs, cycles, and lookup failures require an explicit branch.
+An explicit branch must be one of the publish targets above. Any other value fails before GitHub is
+queried.
 The normal source target emits the branch on stdout. The `ai-` wrapper captures it in
 `tmp/ai-logs/graphify-source-branch.txt`.
 
 Check that the branch printed by the fetch matches the worktree base before querying the graph.
 `graphify-out/shared/provenance.json` records the verified source commit, the actual graph
-generation commit, and the confirmed semantic commit when available. Compare those commits with
-the worktree base to judge freshness. The download prints the Actions run ID and writes the graph
-under `graphify-out/shared/`, which is already ignored. A failed download preserves the previous
-copy. If no artifact remains, dispatch Graphify Sync against the public branch to regenerate
+generation commit, and the confirmed semantic commit when available. The download prints the Actions
+run ID and the freshness of the graph against HEAD, and writes the graph
+under `graphify-out/shared/`, which is already ignored. When a newer run has no usable artifact, the
+download names each run it skipped and the reason. A failed download preserves the previous
+copy.
+
+Freshness compares the graph's generation commit with HEAD:
+
+| Value | Meaning |
+| --- | --- |
+| `一致` | The graph was built from HEAD. |
+| `古い` | The graph was built from an ancestor of HEAD. |
+| `先行` | The graph was built from a descendant of HEAD. |
+| `分岐` | Neither commit is an ancestor of the other. |
+| `不明` | A commit is missing, Git cannot compare the two, or a shallow clone shows neither as an ancestor of the other. |
+
+`provenance.json` carries a `version`. Version 2 adds `graphifyVersion`, the version of the tool that
+built the graph, and `generatedAt`, the UTC time at which the provenance was written. That time is for
+display and does not enter the freshness. Version 1 artifacts stay readable. A checkout that predates
+a version rejects it, and taking in the base branch resolves that. `promptPin`, `semanticCommit`, and
+`semanticDiffBaseCommit` are null when the project keeps no semantic layer. To drop that layer,
+delete the pin file and change `graphify-check`, which requires the pin in every mode.
+
+Ask the graph through `make graphify-query`:
+
+```sh
+make graphify-query Q="transaction boundary"
+make graphify-query Q="transaction boundary" GRAPH=graphify-out/shared/graph.json
+```
+
+It reads the local graph and falls back to the shared one, unless `GRAPH` names a file. It runs the
+Graphify installed on this machine by `make graphify-install`, and fails naming that command when the
+build is missing or differs from `python/graphify.txt`. `make graphify-fetch` downloads only the
+graph data, so asking a question needs this local install as well. The
+answer goes to stdout. The graph, its generation commit, and the freshness go to stderr. `Q` and
+`GRAPH` are passed through the environment as written, so neither make nor the shell expands a `$` in
+them; quote the question for your own shell as usual. Call it without the `ai-` prefix, because the
+answer is the output. A question that matches nothing exits non-zero after printing that it did.
+
+If no artifact remains, dispatch Graphify Sync against the public branch to regenerate
 structure without a model. A manual Sync can start from structure
 when the recent run search reaches its limit without a usable seed. A push-triggered Sync stops in
 that case instead, so a usable seed in an older run is never discarded silently. Graphify Extract
@@ -577,6 +614,8 @@ and a rewritten ADR are not the same amount of work to re-extract.
 | --- | --- | --- |
 | `make graphify-source-branch` | Prints the public source branch for the worktree. | Accepts `GRAPHIFY_BRANCH` for an explicit source. |
 | `make graphify-fetch` | Fetches the latest valid successful shared graph and matching metadata. | Uses the host Git and GitHub CLI. Saves to `graphify-out/shared/`. |
+| `make graphify-install` | Installs the pinned Graphify on this machine, or replaces another version. | Runs `.claude/scripts/bootstrap-external-skills.sh`, which downloads packages from PyPI. The install is shared by every checkout on the machine and is unavailable while it is being rebuilt. Also writes the ignored `graphify` skill directories of this checkout. |
+| `make graphify-query Q="<question>"` | Asks the graph with the pinned Graphify, using a budget of 8000 tokens. | Runs on the host and calls no model. `GRAPH=<path>` selects another graph. |
 | `make graphify-update` | Re-extracts the code files whose content changed into `graph.json`. Deterministic and needs no model. | Invokes `make graphify-update-ci` inside the `python_tool_runner` container. The graph is updated on the release line by `graphify-sync.yaml`; locally this keeps your own working copy current. |
 | `make graphify-export` | Converts `graphify-out/graph.json` into the deterministic `nodes.json` / `edges.json` / `metadata.json` triple. | Invokes `make graphify-export-ci` inside the `go_tool_runner` container. |
 | `make graphify-check` | Verifies that Git tracks no Graphify output. | Runs on the host: the subject is the git index, not a toolchain. Called from the `pre-commit` hook and the `Graphify Check` workflow. |
@@ -617,7 +656,7 @@ and a rewritten ADR are not the same amount of work to re-extract.
 
 | Command | Description | Notes |
 | --- | --- | --- |
-| `make actions-lint` | Lints workflow definitions with actionlint, shellchecks the `run:` scripts of every composite action, then runs the three node checks: no job posting a PR comment receives a secret, no comment body is wrapped in a fixed-length fence, and every job defines what happens when it is cut off. | The one lint group whose stages span two tool-runners: it invokes `make actions-actionlint-ci` and `make actions-shellcheck-ci` in `go_tool_runner` and `make actions-node-lint-ci` in `node_tool_runner`, rather than one `-ci` target in one container, because actionlint / the shellcheck runner are Go tools and the rest node scripts. The three node checks are bundled behind one target so they cost one container start, the same shape `md-lint` uses. |
+| `make actions-lint` | Lints workflow definitions with actionlint, shellchecks the `run:` scripts of every composite action, compares the pull request triggers with their declaration, then runs the three node checks: no job posting a PR comment receives a secret, no comment body is wrapped in a fixed-length fence, and every job defines what happens when it is cut off. | The one lint group whose stages span two tool-runners: it invokes `make actions-actionlint-ci`, `make actions-shellcheck-ci`, `make shell-lint-ci` and `make pr-checks-check` in `go_tool_runner` and `make actions-node-lint-ci` in `node_tool_runner`, rather than one `-ci` target in one container, because actionlint / the shellcheck runner are Go tools and the rest node scripts. The three node checks are bundled behind one target so they cost one container start, the same shape `md-lint` uses. |
 | `make actions-comment-secret-lint` | Runs the PR-comment secret check alone. | Invokes `make actions-comment-secret-lint-ci` inside the `node_tool_runner` container. |
 | `make actions-comment-fence-lint` | Runs the PR-comment fence check alone. | Invokes `make actions-comment-fence-lint-ci` inside the `node_tool_runner` container. |
 | `make actions-cutoff-lint` | Runs the job cut-off check alone. | Invokes `make actions-cutoff-lint-ci` inside the `node_tool_runner` container. |
@@ -625,7 +664,7 @@ and a rewritten ADR are not the same amount of work to re-extract.
 | `make shell-lint` | Checks every `*.sh` in the repository with shellcheck. | Invokes `make shell-lint-ci` inside the `go_tool_runner` container. |
 | `make actions-mise-pin-lint` | Checks that `setup-mise`'s version, digest and cache key agree with each other. | Invokes `make actions-mise-pin-lint-ci` inside the `node_tool_runner` container. |
 | `make required-check-lint` | Checks the jobs that report the ruleset's required contexts, and the `pull_request` conditions that start them. | Invokes `make required-check-lint-ci` inside the `node_tool_runner` container. |
-| `make actions-lint-ci` | Runs actionlint, the composite-action shellcheck, then the bundled node checks directly. | CI target. actionlint runs first on purpose: the node checks read workflow structure by column and rely on the file parsing as YAML at all. |
+| `make actions-lint-ci` | Runs actionlint, the composite-action shellcheck, the shell lint, the pull request trigger check, then the bundled node checks directly. | CI target. actionlint runs first on purpose: the node checks read workflow structure by column and rely on the file parsing as YAML at all. |
 | `make actions-node-lint-ci` | Runs the three node checks (secret / fence / cut-off) directly. | CI target. |
 | `make actions-actionlint-ci` | Runs `actionlint` directly. | CI target. |
 | `make actions-shellcheck-ci` | Runs `scripts/actions-shellcheck` directly. | CI target. |
@@ -640,6 +679,10 @@ and a rewritten ADR are not the same amount of work to re-extract.
 | `make pin-actions-check` | Verifies `uses:` are pinned per the lockfile (no write). | CI / pre-commit gate. |
 | `make egress-apply` | Writes `.github/egress.toml` into the `with:` block of every job's bullfrog step. | The classes and how to add a host: [`.github/workflows/README.md`](../.github/workflows/README.md) § Runner Hardening. |
 | `make egress-check` | Verifies every bullfrog step's `with:` block matches the SSOT (no write). | CI / pre-commit gate. |
+| `make pr-checks-apply` | Writes `.github/settings/checks.json` into the `on.pull_request` block of each workflow it names. | How to declare a check: [`.github/workflows/README.md`](../.github/workflows/README.md) § Pull Request Triggers. |
+| `make pr-checks-check` | Verifies every workflow's `on.pull_request` block matches the SSOT (no write). | CI / pre-commit gate. |
+| `make line-checks-start` | Starts, on the tip of the checked-out branch, every check that `.github/settings/checks.json` does not exclude from the unfiltered run. Skips the ones that succeeded or are still running on that commit. | Uses your `gh` login. When to run it: [`.github/workflows/README.md`](../.github/workflows/README.md) § Unfiltered Run Before a Promotion. |
+| `make line-checks` | Lists the result of each of those checks on the same commit, and fails unless every one succeeded. | Read-only. |
 
 ### Commit message lint related
 

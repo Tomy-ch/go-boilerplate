@@ -220,7 +220,6 @@ describe("LOCALIZATION_TOOL_DIRS", () => {
 
 describe("LOCALIZATION_CI_PATHS", () => {
   describe("正常系", () => {
-    // 叩く相手が自消滅した後も残ると、消えた入口を叩き続けて作成先で恒久的に赤くなる。
     it("初期化ツールを起動する CI が実在する", () => {
       expect(LOCALIZATION_CI_PATHS.length).toBeGreaterThan(0);
 
@@ -229,12 +228,22 @@ describe("LOCALIZATION_CI_PATHS", () => {
       }
     });
 
-    // 挙げた CI が実際にツールを起動していなければ、撤去の理由が成り立たない。
     it("挙げた CI が実際に初期化ツールを起動している", () => {
       for (const relativePath of LOCALIZATION_CI_PATHS) {
         const content = fs.readFileSync(path.join(ROOT_DIR, relativePath), "utf8");
 
         expect(content, relativePath).toContain("scripts/setup/verify-setup");
+      }
+    });
+
+    it("挙げた CI の宣言が現物に存在する", () => {
+      const read = (file: string): string => fs.readFileSync(path.join(ROOT_DIR, file), "utf8");
+
+      for (const relativePath of LOCALIZATION_CI_PATHS) {
+        const workflow = path.basename(relativePath);
+
+        expect(read(".github/egress.toml"), workflow).toContain(`[job."${workflow}:`);
+        expect(read(".github/settings/checks.json"), workflow).toContain(`"workflow": "${workflow}"`);
       }
     });
   });

@@ -13,6 +13,52 @@ describe("parseClaudeLine", () => {
       expect(e).toMatchObject({ client: "claude", kind: "prompt", sessionId: "s1", text: "やって" });
     });
 
+    it.each([
+      { name: "人の出所", fields: { origin: { kind: "human" } }, human: true },
+      { name: "人の出所は付随の印より優先する", fields: { origin: { kind: "human" }, isMeta: true }, human: true },
+      { name: "人でない出所", fields: { origin: { kind: "task-notification" } }, human: false },
+      { name: "出所の無い付随の行", fields: { isMeta: true }, human: false },
+      { name: "出所の無い圧縮の要約", fields: { isCompactSummary: true }, human: false },
+      { name: "出所の無い、打った入力", fields: { promptSource: "typed" }, human: true },
+      { name: "出所の無い、選んだ候補", fields: { promptSource: "suggestion_accepted" }, human: true },
+      { name: "出所の無い、続けて打った入力", fields: { promptSource: "queued" }, human: true },
+      { name: "出所の無い、道具からの入力", fields: { promptSource: "sdk" }, human: false },
+      { name: "付随の印は入力の種類より優先する", fields: { promptSource: "typed", isMeta: true }, human: false },
+      { name: "出所は入力の種類より優先する", fields: { origin: { kind: "human" }, promptSource: "sdk" }, human: true },
+      { name: "出所も印も無い古い記録", fields: {}, human: undefined },
+      { name: "種別の無い出所", fields: { origin: {} }, human: undefined },
+    ])("人が打ったかを記録の欄から読む ($name)", ({ fields, human }) => {
+      const [e] = parseClaudeLine(claude({ type: "user", message: { content: "やって" }, ...fields }));
+      expect(e?.kind).toBe("prompt");
+      expect(e?.human).toBe(human);
+    });
+
+    it("人の出所の行は、配列の本文も 1 つの発話として読む", () => {
+      const content = [{ type: "text", text: "先にこれを" }, { type: "image" }, { type: "text", text: "[Request interrupted by user] とは何" }];
+      const events = parseClaudeLine(claude({ type: "user", origin: { kind: "human" }, promptSource: "queued", message: { content } }));
+      expect(events).toEqual([expect.objectContaining({
+        kind: "prompt", human: true, text: "先にこれを\n[Request interrupted by user] とは何",
+      })]);
+    });
+
+    it("人の出所の行に混ざるツールの結果も数える", () => {
+      const content = [{ type: "text", text: "これも" }, { type: "tool_result", is_error: true }];
+      const events = parseClaudeLine(claude({ type: "user", origin: { kind: "human" }, message: { content } }));
+      expect(events).toMatchObject([{ kind: "prompt", text: "これも" }, { kind: "tool_result", ok: false }]);
+    });
+
+    it("人の出所の行に混ざる注入の文は、発話の本文に含めない", () => {
+      const content = [{ type: "text", text: "これも" }, { type: "text", text: "<system-reminder>注入</system-reminder>" }];
+      const events = parseClaudeLine(claude({ type: "user", origin: { kind: "human" }, message: { content } }));
+      expect(events).toMatchObject([{ kind: "prompt", text: "これも" }]);
+    });
+
+    it("コマンドの目印で始まる行は、後のブロックだけを発話にしない", () => {
+      const content = [{ type: "text", text: "<command-message>known</command-message>" }, { type: "text", text: "引数" }];
+      const events = parseClaudeLine(claude({ type: "user", origin: { kind: "human" }, message: { content } }));
+      expect(events).toMatchObject([{ kind: "prompt", text: "<command-message>known</command-message>\n引数" }]);
+    });
+
     it("Skill の tool_use から skill 名を取る", () => {
       const [e] = parseClaudeLine(
         claude({ type: "assistant", message: { content: [{ type: "tool_use", name: "Skill", input: { skill: "commit" } }] } }),
@@ -93,8 +139,19 @@ describe("parseClaudeLine", () => {
       expect(e?.kind).toBe("interrupt");
     });
 
+    it("中断の印で始まる行は、人の出所でも中断として読む", () => {
+      const content = [{ type: "text", text: "[Request interrupted by user for tool use]" }];
+      const events = parseClaudeLine(claude({ type: "user", origin: { kind: "human" }, message: { content } }));
+      expect(events.map((e) => e.kind)).toEqual(["interrupt"]);
+    });
+
     it("中断を含まない本文は取り込まない", () => {
       expect(parseClaudeLine(claude({ type: "user", message: { content: [{ type: "text", text: "ふつうの発言" }] } }))).toEqual([]);
+    });
+
+    it("入力の種類だけがある配列の本文は発話として数えない", () => {
+      const content = [{ type: "text", text: "ふつうの発言" }];
+      expect(parseClaudeLine(claude({ type: "user", promptSource: "queued", message: { content } }))).toEqual([]);
     });
 
     it("content が配列でなければ何も取り出さない", () => {
@@ -309,6 +366,21 @@ describe("summarizeSession", () => {
       expect(facts).toMatchObject({ prompts: 1, toolCalls: 1, interrupts: 1, compactions: 1 });
     });
 
+    it("人が打っていない文を発話に数えない", () => {
+      const facts = summarizeSession("claude", [
+        ev({ kind: "prompt", text: "やって" }),
+        ev({ kind: "prompt", text: "<task-notification>完了</task-notification>", human: true }),
+        ev({ kind: "prompt", text: "<command-name>/clear</command-name>" }),
+        ev({ kind: "prompt", text: "付随の文", human: false }),
+      ]);
+      expect(facts.prompts).toBe(1);
+    });
+
+    it("Codex の発話の記録がすべて人のものでなければ、未観測ではなく 0 にする", () => {
+      const facts = summarizeSession("codex", [ev({ client: "codex", kind: "prompt", text: "<system-reminder>注入</system-reminder>" })]);
+      expect(facts.prompts).toBe(0);
+    });
+
     it("スキル呼出をツール呼出にも数える", () => {
       const facts = summarizeSession("claude", [ev({ kind: "skill_invoke", skill: "commit" })]);
       expect(facts.toolCalls).toBe(1);
@@ -355,6 +427,10 @@ describe("summarizeSession", () => {
     it("Codex ではスキル呼出を観測できないので undefined になる", () => {
       const facts = summarizeSession("codex", [ev({ client: "codex", kind: "tool_call" })]);
       expect(facts.skillCalls).toBeUndefined();
+    });
+
+    it("Codex に発話の記録が無ければ発話数は undefined になる", () => {
+      expect(summarizeSession("codex", [ev({ client: "codex", kind: "tool_call" })]).prompts).toBeUndefined();
     });
 
     it("成否が 1 件も観測できなければ失敗数は undefined になる", () => {

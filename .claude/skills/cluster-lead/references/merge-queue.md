@@ -1,131 +1,167 @@
 # The merge queue (lead)
 
-Detail for `cluster-lead` §4. How to read CI is owned by `submit-pr` (*Check CI before waiting*), and how
-to regenerate and resolve by `resolve-merge`. This file holds only what arises when several PRs are
-merged together.
+Details for `/cluster-lead` §4. The rules of merge themselves (never merge a PR whose verification failed) are owned by
+`AGENTS.md` *Git conventions*. This file holds the procedure for when the lead runs several PRs through together. How to call
+the repository's checks is in `local.md` *Checks and load*, and promotion is in the file `local.md` *Promotion* names
+(`local.md` is `.claude/skills/cluster-bootstrap/references/local.md`).
 
-## 1. Before a PR enters the queue
+The lead may keep helper scripts that automate this procedure outside the repository (under `tmp/` in its own
+worktree, for example). Even when relying on a script, do not drop the checks below.
 
-Read it again yourself; the worker's report is a claim.
+## 1. Checks before putting `merge 可` in the queue
 
-```bash
-gh pr view <PR> --json state,isDraft,headRefOid,baseRefName,mergeable,mergeStateStatus,statusCheckRollup,closingIssuesReferences,body
-gh pr view <PR> --json comments,reviews
-gh pr diff <PR> --name-only
+Do not queue on the strength of the worker's report. Re-read.
+
+```sh
+gh pr view <PR> --json headRefOid,headRefName,mergeStateStatus,baseRefName,body,closingIssuesReferences,isDraft,mergeable
+gh pr checks <PR> --json name,state,link
 ```
 
-| Check | Send it back when |
-| --- | --- |
-| Whose it is | It is not in the ledger's 担当. **Do not queue it**; ask the owner. The author does not tell you, since every window uses the same account |
-| Files | It touches a path the approved plan does not list, or one outside the default *AI Modification Scope* of `AGENTS.md` under a plan the owner did not approve themselves |
-| State | It is a draft, or conflicts with its base |
-| Merge state | `mergeStateStatus` is `BLOCKED`. Find out why before queueing: a failed or missing check is the CI row, an unresolved review thread is below |
-| Head | The SHA differs from the report: something was pushed afterwards |
-| Base | It is not the line the cluster is working on. Do not retarget it; that is the owner's call |
-| CI | An expected check failed, is still running, was cancelled, or never appeared. Judge by the checks the diff should have triggered (compare the changed files with each workflow's `paths`), not by the count of green ones: `ci-gate` aggregates only the runs that started, so a missing one does not turn it red. After one workflow is rerun, CI Gate has to be rerun too |
-| Review | The PR does not say what `impl-review` and `test-review` covered, or which was declined and by whom |
-| Commits after the last review | They change behaviour, a test's meaning, or how a conflict was resolved, and nobody reviewed them |
-| Runtime verification | The PR says none of these: which requests were made, which of the two alternatives in `impl-issue` Step 8 was taken, or that no HTTP path changed — and in the last case the file list agrees |
-| Issue links | An issue reported as 完了 is absent from `closingIssuesReferences`, and the link is not reported as pending |
-| Bot comments | A finding is unanswered. Some scanners comment without failing a check. A notice that a bot could not run is not a finding |
-| Local gates | Those left to CI are not named |
-| Body | It does not describe this head: a condition already met, or a gate still called pending |
+- **The head SHA matches the report.** If it differs, the worker pushed afterwards. Have it report again with the new
+  head.
+- **The base is the live release line** (`local.md` *Names* has the command that returns it). If it is not, do not queue the
+  PR. A PR left on the old line right after the next line was cut is retargeted as `local.md` *Promotion* says. Raise it to the
+  owner when that section leaves retargeting to the owner or does not say, and raise any other base to the owner. Queue
+  such a PR only on an answer that names its base, and in a queue of its own: §2.2 and §2.3 then run with that base in place of
+  the live release line, in the checks' inputs too. This item does not apply to promotion PRs.
+- **Read CI from a freshly fetched list.** How to count green (including handling cancelled sibling runs) is owned by
+  `/cluster-worker` §3.
+- **The declared required checks reported on that PR.** If the PR's base is old, checks added since then have not run.
+  Match the declared check names on the current line (`local.md` *Checks and load*) against the PR's check names. Separate
+  those skipped because the path did not select them from those that do not exist. If any are missing, have the worker
+  take in the release line.
+- **Closing and reopening a PR can leave the merge ref on the old base** (`gh run rerun --failed` also uses the same
+  SHA). If you are counting on a fix on the base side, have the worker push a new head that takes it in, and confirm it
+  from the checkout line in the job log (`Merge <head> into <current-line-head>`). Use reopening only to start CI on a
+  head that has no run.
+- **Review records.** The body has the impl and test review records (scope, model, handling of findings) separately.
+  Check that each of the two meets the conditions of `/cluster-worker` §5. Accept a skipped one only in the form of the `省略と見積もり` (skipped, with estimate) section (`/cluster-worker` §5). Commits added
+  after the last review (CI fixes and conflict resolutions included) have been reviewed. If a take-in or conflict
+  resolution added a fix that changes the meaning of functionality or tests, have just that fix reviewed before merge.
+  Without records, do not queue it. Send a merged PR with no records to post-hoc review.
+- **Read the bot comments on the PR.** Tools sometimes put findings only in comments, not in checks (`local.md` *Checks and load*).
+- **Public wording** (`/cluster-worker` §7). The wording for where a decision came from
+  (`.claude/skills/cluster-lead/references/decisions-and-owner.md` §2).
+- **Avoid misreading the state.**
+  - A worker's PR is a draft until the lead turns it ready for the merge (§2.3). Read `isDraft` to tell. A draft can report BLOCKED while its checks run, and
+    CLEAN once they are green. BLOCKED alone does not say why: look at the checks, a cancelled run's rows and a missing
+    approval one by one. Do not return a PR only
+    because it is a draft. Judge a draft by its checks and conflicts, and read the state again after turning it ready
+    (§2.3).
+  - A PR that waits for an approval does not become CLEAN without it. `local.md` *Names* says which PRs can wait and who
+    approves. When the PR does wait, ask that approver after the checks pass, also when you see it only after turning the
+    PR ready. The lead does not approve in the approver's place.
+  - **An unresolved review thread can keep a PR BLOCKED while every check is green**, when the ruleset requires threads to be
+    resolved. The command prints the ID of each unresolved thread; none exist only when it prints nothing and exits 0. A PR that
+    has any goes back to the worker, who answers each thread and resolves it.
 
-`mergeStateStatus` often reads `UNKNOWN` just after a push. Wait briefly and read again.
+    ```sh
+    Q='query($owner:String!,$repo:String!,$pr:Int!,$endCursor:String){repository(owner:$owner,name:$repo){pullRequest(number:$pr){reviewThreads(first:100,after:$endCursor){pageInfo{hasNextPage endCursor} nodes{id isResolved}}}}}'
+    gh api graphql --paginate -F owner='{owner}' -F repo='{repo}' -F pr=<PR> -f query="$Q" --jq '.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved | not) | .id'
+    ```
 
-**An unresolved review thread blocks the merge even after someone has answered it**, for the owner too, where the
-ruleset declared in `.github/settings/branch-protection.json` is applied. Those files declare intent, not the live
-state, so do not rely on GitHub to refuse a bad merge either: this reading may be the only guard. List the open
-threads:
+  - Right after a push, `mergeStateStatus` can return UNKNOWN. Wait a moment and read it again.
 
-```bash
-gh api graphql -f query='{repository(owner:"<owner>",name:"<repo>"){pullRequest(number:<PR>){reviewThreads(first:100){pageInfo{hasNextPage} nodes{isResolved path comments(first:1){totalCount nodes{url}}}}}}}' \
-  --jq '.data.repository.pullRequest.reviewThreads|{more:.pageInfo.hasNextPage,open:[.nodes[]|select(.isResolved|not)|"\(.path) replies=\(.comments.totalCount-1) \(.comments.nodes[0].url)"]}'
-```
+## 2. Running the queue
 
-An unanswered thread goes back to the worker. For answered ones, list the links under 所有者の段: resolving them
-is the owner's, and the PR is queued once none is open.
+### 2.1 Is a promotion running?
 
-## 2. Stack the queue
+Merging into the line in the middle of a promotion can stop the running promotion. **Before merging, see whether a promotion
+is running** (`local.md` *Promotion* names how to look). If one is, only receive the `merge 可` reports and line them up, and
+wait for the promotion to end.
 
-Each PR's CI proves it against the base it ran on, not against the other PRs in the queue. Taking the
-base into each PR in turn costs one CI run per PR, in series. Stacking them locally finds most
-combination failures without that.
+### 2.2 Run on a stacked tree
 
-1. Create a disposable detached worktree at the tip of the release line. Never push from it, and do not
-   lease a slot for it.
-2. Merge each queued head in order. On a conflict, `git merge --abort`, drop that PR from the queue, and
-   ask its worker to run `resolve-merge`. The push that follows needs the owner's confirmation.
-3. Run what matches the queue's contents:
+Re-taking-in one PR at a time and waiting for CI piles up one CI wait per PR, serially. Instead, stack the queued PRs
+locally and find what breaks in combination before merging.
 
-   | The queue contains | Run |
-   | --- | --- |
-   | Migrations | `make ai-check-migration-up-version ai-check-migration-down-version ai-check-migration-up-gap ai-check-migration-down-gap` |
-   | DML, `openapi/`, interfaces with mocks, `mise.toml` | The regeneration in `resolve-merge` Step 4 |
-   | Workflow or image pins | `make ai-pin-actions-check ai-pin-images-check`, and `make ai-egress-check` for workflows |
-   | Markdown, skills, ADRs | `make ai-md-doc-ref-lint ai-md-skill-lint` |
-   | Go in the same packages | `go build` and `go vet` on those packages |
+1. From the head of the live release line, make a throwaway tree (a detached worktree under the lead's worktree, or a
+   copy from `git archive`). Never push from this tree.
+2. Merge the heads of the queued PRs in order. Take a PR that conflicts out of the queue and ask its worker to take in
+   the line. **Whenever a PR leaves the queue, for whatever reason, take out the PRs whose body
+   says they come after it, and rebuild the stacked tree from the rest** — the checks can pass on a dependent PR alone, so
+   they do not catch a wrong order.
+3. On the stacked tree, run every check that `local.md` *Checks on the stacked tree* lists. GitHub's `pull/<N>/merge` can
+   stay on an old base, so do not use it as the tree to check.
+4. **Read the verdict from the exit code.** Write the output to a file, look at rc, then proceed to merge. The form
+   `check | tail -2 && merge` looks at tail's exit code when pipefail is off, so the merge runs even when the check
+   fails.
 
-4. `git status --short` must be empty. **A diff here means the release line would carry a stale artifact
-   after a clean merge**: take the later PR out and hand the earlier one to the owner (§3). Once it has
-   merged, the later worker takes the base in and regenerates; that push needs the owner's confirmation.
-5. `git restore .`, then `git worktree remove` it from the lead's worktree. If git refuses because untracked
-   files remain, put it under 所有者の段. An abandoned one counts as a window in the load band.
+### 2.3 Merge one after another
 
-Judge each command by its exit code. `check | tail && merge` takes `tail`'s exit code, so the merge runs
-after a failed check. A single queued PR whose base has not moved needs no stack.
+- Merge one after another without re-taking-in, as long as the ruleset does not require an up-to-date branch (`local.md`
+  *Names*). Wait for PRs whose CI has not
+  finished; skip PRs that fail or conflict, and return them to the worker. A conflict is
+  `mergeable` CONFLICTING. For a draft, judge CLEAN or UNSTABLE only after turning it ready (below); a PR that is then
+  neither is skipped and returned too.
+  However, a PR that waits only for an approval goes to the approver (§1), not back to the worker, and for a PR that is
+  BLOCKED only by rows of a cancelled sibling run, the lead reruns that run
+  (`/cluster-worker` §3).
+- **When the ruleset does require an up-to-date branch, merge one PR at a time.** Each merge leaves the next PR behind its base.
+  Answer a PR that is behind, the first one included, `差し戻し（base の取り込み）`; its worker takes in the base, waits for CI and reports the new head, and it goes
+  through §1 again. The stacked tree is still worth building first: it shows which PRs break together before the waiting starts.
+- **If repository settings or an environment were changed temporarily since the last merge**, do the check of `local.md`
+  *Environment* before this merge.
+- **Re-read the PR right before merging it, then pin the merge to the checked head.** `--match-head-commit` pins only the
+  head; it does not stop a base that was switched after the check. The merge method is merge (`local.md` *Names* has
+  the ruleset that allows it).
 
-Stacking does not run the full lint and test suite. After the batch, read the release line's own CI, and
-treat a failure there as the first item in the queue.
+  ```sh
+  gh pr view <PR> --json headRefOid,headRefName,baseRefName,isDraft
+  ```
 
-## 3. Hand the batch to the owner
+  Compare the head, the head branch name and the base with those from §1. Only when all three match, turn the draft ready
+  (skip this for a PR that is not a draft) and read the state again.
 
-Agents do not merge: `gh pr merge` is denied. Do not run it through a script, `gh api` or another session either;
-that is the same action by another path.
+  ```sh
+  gh pr ready <PR>
+  gh pr view <PR> --json headRefOid,mergeStateStatus
+  ```
 
-1. Read each `headRefOid` again. If one moved, go back to §1 for that PR. Drop any whose report was withdrawn.
-2. Give the owner the batch in merge order. For each PR: one line on what it changes, anything they should look at
-   first — files outside that default scope, a decision marked 不在中の判断（要確認）, a check that did not
-   run — and its command, pinned to the SHA that was checked:
+  Right after `gh pr ready` it can be UNKNOWN; wait a few seconds and read it again. When it is CLEAN or UNSTABLE, run the merge as a separate command.
 
-   ```bash
-   gh pr merge <PR> --merge --match-head-commit <照らした SHA>
-   ```
+  ```sh
+  gh pr merge <PR> --merge --match-head-commit <照らした SHA>
+  ```
 
-   The pin makes GitHub refuse the merge if the branch has moved since. Order the PRs as they state.
-3. When the owner says they are done, confirm each with `gh pr view <PR> --json state,mergeCommit`. For a refused one,
-   read the reason `gh` printed before going back to §1; the same head passes the same checks again. One that has become `DIRTY` goes back to its worker for the next batch.
+  - If the base or the head branch name differs from what you checked, go back to §1, even when the new base is another
+    release line. The stacked tree was built on the old base.
+  - If `headRefOid` moved, have the worker report again with the new head.
+  - If the PR does not merge after it was turned ready, turn it back into a draft (`gh pr ready <PR> --undo`) before
+    returning it to the worker. A PR that waits only for an approval stays ready; once it is approved, start again from the
+    re-read right before the merge.
+- **Do not add `ready_for_review` to the triggers of the checks for PRs to the release line.** Turning a draft ready right
+  before the merge would start every check again and hold the merge until they finish.
+- **PRs that delete neighbouring lines of the same declaration always conflict with each other.** Do not put them in one
+  batch. Merge one, have the worker of the next one take in the line, then merge that one.
+- For a PR that went DIRTY by conflicting with a PR merged before it, ask the worker to take in the line, and put it in
+  the next batch.
+- Put a PR skipped by a transient GitHub GraphQL failure back into the next batch.
+- Place a PR that presupposes another PR's merge later, following the order in its body. When a new decision removes
+  the reason for the ordering constraint, review the order.
 
-Send a batch when it unblocks someone or when several PRs are ready, not one message per PR.
+## 3. After the merge
 
-## 4. After each merge
+- **The lead closes issues** (the closing-out row of `/impl-issue` in `/cluster-bootstrap` §2). Closing keywords work only when
+  the base is the default branch. After the merge, read the issue's state; if the verdict in the `merge 可` report is
+  complete and the issue is still open, close it as completed and comment with the grounds. If the verdict is partial
+  or on hold, do not close it. The worker who was told of the merge writes the hand-off comment.
+- If an umbrella issue, or an issue with follow-up work left, was closed by `Fix: #N` in a title or `Closes #N` in a
+  commit body, reopen it and comment.
+- Check the signal ledger, and answer the worker who handed the PR over with `merge 済` as soon as it is merged: the worker
+  stamps the merge time on that answer. Tell it the result of a promotion separately.
+- Take stock of newly filed issues and sort them (`/cluster-lead` §2.2).
 
-- **Read the state of every issue the PR claimed.** Closing keywords act only when the base is the
-  default branch. Close by hand only under D5 and on a 完了 verdict, and comment the evidence. On 一部 or 保留, leave it
-  open; if a keyword closed it anyway, reopen it under D5 and say why. Without D5, report either to the owner.
-- Tell the worker, who then writes the handover comment (`impl-issue` Step 9).
-- Release the serialized resource the PR held, and notify the next holder. A worker that was waiting to
-  add a migration takes the base in first, then picks its number.
-- When a definition of the shared infrastructure changed — an image pin, a mounted configuration file —
-  it does not take effect by itself. Restarting it interrupts every checkout, so propose a time to the
-  owner.
-- Automated PRs against the release line are not a worker's. Mention them to the owner; queue them only when
-  the owner asks.
+## 4. Waiting mechanisms
 
-## 5. Releases
+Pitfalls when waiting for a merge or promotion to end with a background command. Shell quirks themselves are owned by
+`.claude/skills/cluster-worker/references/shell.md`.
 
-Tags, new release lines, release notes and promotion to environment branches are the owner's. The lead
-can report what has merged since the last tag and what is open. Once the owner starts a release:
-
-- Hand over no more PRs until the owner says it is done and the next line exists; `make base-branch` then names it. A change merged after the notes were written
-  ships unannounced.
-- When a new line opens, list the open PRs still pointing at the old one and ask which move. After the
-  owner decides, each worker merges the new line into its branch; changing the base alone does not
-  re-test the PR against it.
-
-## 6. Waiting
-
-- Wait for CI in a background command, tied to a head SHA. When the head moves, start a new wait.
-  Do not detach with `&` inside a background command: its completion is then never reported.
-- Keep one chain of waits. Before replacing it, stop the old one and check whether it has already reported.
-- Before handing over a PR that waited, repeat §1: what was true when the wait started may not be now.
+- **Keep waits in one serial chain.** Do not tie a wait to an argument of another wait's command line. When reordering,
+  stop all the later waits first, then start them again. Before stopping one, confirm with `gh pr view --json state`
+  that it has not already merged.
+- Do not write the name you match with `pgrep -f` in the wait's command line itself. It matches itself and keeps
+  waiting with the condition never satisfied. Put the name to match only inside the script file, and look at the PR's
+  state with `gh pr view --json state`.
+- Do not use `&` inside a background Bash. The mechanism is detached, and the completion notice never comes.
+- Stop a mechanism that waits for CI on the head SHA. When a push moves the head, rebuild it on the new head.

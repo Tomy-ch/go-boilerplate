@@ -17,11 +17,8 @@ const DEFAULT_GRAPH = "graphify-out/graph.json";
 const SHARED_GRAPH = "graphify-out/shared/graph.json";
 const COMMIT_ID = /^[0-9a-f]{40}$/u;
 /**
- * bootstrap が `python/graphify.txt` から作る venv 内の graphify。
- *
- * `mise exec "pipx:graphifyy[sql]"` ではなくこちらを呼ぶ。あちらは pipx が返したものを使うだけで
- * lockfile を経由せず、実際にロックより古い版が走る。同じ lockfile はコンテナ側
- * （`python_tool_runner`、`make graphify-*` が使う）にも入るので、固定版はこの 2 経路だけである。
+ * bootstrap が `python/graphify.txt` から作る venv 内の graphify。`mise exec` 経由は lock とずれるので
+ * 使わない（`.claude/README.md`）。
  * パスは `.claude/scripts/bootstrap-external-skills.sh` の `VENV` と対で、片方を動かすなら両方直す。
  */
 const PINNED_GRAPHIFY = path.join(
@@ -113,7 +110,6 @@ function fold(value: string | undefined): string {
  * @remarks
  * 3 段で降りていき、最初に当たった段の結果を返します。Go はシンボルをケースで区別する
  * （`NormalizeError` と `normalizeError` は別物）ため、ケースを保った完全一致を最優先します。
- * 段を降りるのは前の段が 0 件のときだけなので、厳密な一致がある限り緩い一致に汚されません。
  */
 function findCandidates(nodes: readonly GraphNode[], symbol: string): GraphNode[] {
   const wanted = stripCallSuffix(symbol);
@@ -134,12 +130,10 @@ function findCandidates(nodes: readonly GraphNode[], symbol: string): GraphNode[
   return [];
 }
 
-/** ノードを「id (label @ file:location)」の 1 行で表す。 */
 function describeNode(node: GraphNode): string {
   return `${node.id}  (${node.label} @ ${node.source_file}:${node.source_location})`;
 }
 
-/** 固定版 graphify へ渡す引数列を組み立てる。 */
 function buildGraphifyArgs(
   nodeId: string,
   graphPath: string,
@@ -163,19 +157,39 @@ function readGraph(graphPath: string): { nodes: GraphNode[]; source?: string } {
   };
 }
 
+/** `ancestor` が `descendant` の祖先かを返す。Git が比べられなければ `undefined`。 */
+function isAncestor(ancestor: string, descendant: string): boolean | undefined {
+  const { status } = spawnSync("git", ["merge-base", "--is-ancestor", ancestor, descendant], { stdio: "ignore" });
+
+  if (status === 0) return true;
+  return status === 1 ? false : undefined;
+}
+
+function hasFullHistory(): boolean {
+  const { status, stdout } = spawnSync("git", ["rev-parse", "--is-shallow-repository"], { encoding: "utf8" });
+
+  return status === 0 && stdout.trim() === "false";
+}
+
+function compareWithHead(source: string | undefined, head: string): string {
+  if (source === undefined || !COMMIT_ID.test(head)) return "不明";
+  if (source === head) return "一致";
+
+  const stale = isAncestor(source, head);
+  if (stale === undefined) return "不明";
+  if (stale) return "古い";
+
+  const ahead = isAncestor(head, source);
+  if (ahead === undefined) return "不明";
+  if (ahead) return "先行";
+  return hasFullHistory() ? "分岐" : "不明";
+}
+
 function reportFreshness(source: string | undefined): void {
   const result = spawnSync("git", ["rev-parse", "--verify", "HEAD"], { encoding: "utf8" });
   const head = result.status === 0 ? result.stdout.trim() : "";
-  const comparable = source !== undefined && COMMIT_ID.test(head);
-  let freshness = "不明";
-  if (comparable && source === head) {
-    freshness = "一致";
-  } else if (comparable) {
-    const ancestry = spawnSync("git", ["merge-base", "--is-ancestor", source, head], { stdio: "ignore" });
-    if (ancestry.status === 0) freshness = "古い";
-  }
 
-  console.error(`Graphify: 生成元 ${source ?? "不明"} / 比較先 HEAD ${head || "不明"} / 鮮度 ${freshness}`);
+  console.error(`Graphify: 生成元 ${source ?? "不明"} / 比較先 HEAD ${head || "不明"} / 鮮度 ${compareWithHead(source, head)}`);
 }
 
 function reportMissingGraph(graphPath: string): void {
@@ -186,7 +200,7 @@ function reportMissingGraph(graphPath: string): void {
 /** 固定版が入っていないときの案内。ここで `mise exec` へ退避すると版のずれが黙って戻る。 */
 function reportMissingGraphify(): void {
   console.error(`✘ 固定版の graphify がありません: ${PINNED_GRAPHIFY}`);
-  console.error("    対処: `bash .claude/scripts/bootstrap-external-skills.sh` を実行する。");
+  console.error("    対処: `make graphify-install` を実行する。");
 }
 
 function reportNoMatch(symbol: string, nodeCount: number): void {
@@ -239,7 +253,6 @@ function main(argv: readonly string[]): number {
   }
 
   const target = candidates[0];
-  // 解決結果は stderr へ出す。stdout は graphify の出力だけにして、パイプで受けられるようにする。
   console.error(`→ ${describeNode(target)}`);
 
   if (!fs.existsSync(PINNED_GRAPHIFY)) {
@@ -250,6 +263,8 @@ function main(argv: readonly string[]): number {
 
   const run = spawnSync(PINNED_GRAPHIFY, buildGraphifyArgs(target.id, graphPath, options, passThrough), {
     stdio: "inherit",
+    // 既定では、呼び出すだけでホームにある版の古いスキルを書き換える。
+    env: { ...process.env, GRAPHIFY_NO_AUTO_REFRESH: "1" },
   });
 
   return run.status ?? EXIT_UNRESOLVED;
