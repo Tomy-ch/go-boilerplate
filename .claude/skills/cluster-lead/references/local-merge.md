@@ -81,7 +81,7 @@ so nobody knows whether a window waits: read `claude agents --json` once by hand
 
 ## 6. Limiting how many PRs run CI
 
-`local.md` *Checks and load* sets the limit. `make ci-queue` shows every open PR on the live line, in the order its CI started, with how many of its
+`local.md` *Checks and load* sets the limit. `make ci-queue` shows every open PR, whatever its base, in the order its CI started, with how many of its
 checks run, wait, succeeded, failed or were stopped. It only reads. Run it at each event below, instead of keeping the state in memory or
 polling.
 
@@ -99,6 +99,6 @@ polling.
 - Stop and resume only PRs in the ledger's assignments. Leave the runs of the release line, automated PRs and other people's PRs alone,
   and count them only as load.
 - **A stopped PR cannot be merged by mistake**: `ci-gate` is stopped with the other checks, so it never turns green. Resuming runs only the
-  stopped checks again, and `ci-gate` after them. The checks that had already succeeded keep their result.
+  stopped checks again, and `ci-gate` after them, also when it had ended in failure because of the stop. The checks that had already succeeded keep their result.
 - A push to a stopped PR starts all its checks again. Stop it again unless a place is free.
 - Tell the worker in one line when you stop or resume its PR. Without it, the worker reads the cancelled checks as failures.
