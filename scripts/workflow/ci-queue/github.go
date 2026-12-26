@@ -41,7 +41,7 @@ var (
 	errNotOpen  = xerrors.New("❌ 開いている pull request ではありません")
 	errFork     = xerrors.New("❌ fork からの pull request は、実行を見分けられないので扱いません")
 	errMoved    = xerrors.New("❌ 途中で pull request が変わりました。済んだ操作は make ci-queue で確かめてください")
-	// runTitleRe は scripts/pr-checks/workflow.go の titleFormat に合わせる。
+	// runTitleRe は scripts/workflow/pr-checks/workflow.go の titleFormat に合わせる。
 	runTitleRe   = regexp.MustCompile(`^pr=([0-9]+) base=(\S+) action=\S+$`)
 	waitStatuses = []string{"queued", "pending", "waiting", "requested"}
 )
