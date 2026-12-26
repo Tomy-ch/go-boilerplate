@@ -15,7 +15,7 @@ const pollLimit = 36
 var (
 	errNothing  = xerrors.New("❌ 対象の実行がありません")
 	errRefused  = xerrors.New("❌ GitHub が受け付けませんでした")
-	errGate     = xerrors.New("❌ CI Gate が起きたことを確かめられませんでした。GitHub の画面で、最新の回が今回より前のものなら、CI Gate だけを再実行してください")
+	errGate     = xerrors.New("❌ CI Gate が起きたことを確かめられませんでした。GitHub の画面で見て、まだこの回のままなら、CI Gate だけを再実行してください")
 	errShared   = xerrors.New("❌ 同じ CI Gate がほかの pull request の分も兼ねているので、操作しません")
 	errLeft     = xerrors.New("❌ 取り消された検査が残っているので、CI Gate を起こしていません。もう一度実行してください")
 	errTimedOut = xerrors.New("❌ 時間内に状態が変わりませんでした")
@@ -25,9 +25,10 @@ type controller struct {
 	github github
 }
 
-// stopped は、止め終えたときの一覧と、取り消しを送った実行、そのうち断られた実行。
+// stopped は、最後の一覧と、途中で動いていた実行、取り消しを送った実行、そのうち断られた実行。
 type stopped struct {
 	runs    []workflowRun
+	running []workflowRun
 	asked   []workflowRun
 	refused []workflowRun
 }
@@ -38,11 +39,17 @@ type restart struct {
 	gates  []workflowRun
 }
 
-// runs は、pull request の実行を返す。CI Gate がほかの pull request の分も兼ねていれば、操作できないので失敗する。
-func (c controller) runs(ctx context.Context, pr pullRequest) ([]workflowRun, error) {
+// runs は、pull request の実行を返す。seen は前に読んだ一覧で、そこに在った実行が無ければ、終わったかを
+// 確かめられないので失敗する。CI Gate がほかの pull request の分も兼ねていれば、操作できないので失敗する。
+func (c controller) runs(ctx context.Context, pr pullRequest, seen []workflowRun) ([]workflowRun, error) {
 	runs, err := c.github.runs(ctx, pr)
 	if err != nil {
 		return nil, err
+	}
+	for _, run := range seen {
+		if !slices.ContainsFunc(runs, run.same) {
+			return nil, xerrors.Wrap(errRunList, run.name()+" が一覧から消えました")
+		}
 	}
 	if slices.ContainsFunc(runs, func(run workflowRun) bool { return run.isGate() && len(run.PullRequests) > 1 }) {
 		return nil, errShared
@@ -56,7 +63,7 @@ func (c controller) hold(ctx context.Context, number int, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	runs, err := c.runs(ctx, pr)
+	runs, err := c.runs(ctx, pr, nil)
 	if err != nil {
 		return err
 	}
@@ -67,12 +74,11 @@ func (c controller) hold(ctx context.Context, number int, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	count, err := countStopped(done.asked, done.runs)
-	if err != nil {
-		return err
-	}
+	ended := done.ended()
+	cancelled := slices.DeleteFunc(slices.Clone(ended), func(run workflowRun) bool { return run.Conclusion != conclusionCancelled })
 
-	text := fmt.Sprintf("#%d の実行 %d 本に取り消しを送り、%d 本が止まりました（先頭 %s）\n", pr.Number, len(done.asked), count, pr.Head)
+	text := fmt.Sprintf("#%d の動いていた実行 %d 本のうち、%d 本が取り消しで止まり、%d 本は先に終わりました（先頭 %s）\n",
+		pr.Number, len(ended), len(cancelled), len(ended)-len(cancelled), pr.Head)
 	if len(done.refused) > 0 {
 		text += "取り消しを断られたが、もう動いていない実行: " + names(done.refused) + "\n"
 	}
@@ -86,24 +92,20 @@ func (c controller) resume(ctx context.Context, number int, out io.Writer) error
 	if err != nil {
 		return err
 	}
-	runs, err := c.runs(ctx, pr)
+	runs, err := c.runs(ctx, pr, nil)
 	if err != nil {
 		return err
 	}
 	targets := resumable(latestRuns(runs), false)
-	if len(targets.checks)+len(targets.gates) == 0 {
-		return xerrors.Wrap(errNothing, "取り消された実行")
-	}
-
 	if len(targets.checks) > 0 {
-		if err := c.start(ctx, pr, targets.checks); err != nil {
+		if err := c.start(ctx, pr, runs, targets.checks); err != nil {
 			return err
 		}
 	}
 	if err := c.github.unchanged(ctx, pr); err != nil {
 		return err
 	}
-	if runs, err = c.runs(ctx, pr); err != nil {
+	if runs, err = c.runs(ctx, pr, runs); err != nil {
 		return err
 	}
 	// 取り消された検査が残るうちに CI Gate を起こすと、それを失敗と数える。
@@ -111,9 +113,12 @@ func (c controller) resume(ctx context.Context, number int, out io.Writer) error
 	if len(next.checks) > 0 {
 		return xerrors.Wrap(errLeft, names(next.checks))
 	}
+	if len(targets.checks)+len(next.gates) == 0 {
+		return xerrors.Wrap(errNothing, "取り消された実行")
+	}
 	if len(next.gates) > 0 {
-		if err := c.start(ctx, pr, next.gates); err != nil {
-			return xerrors.Join(errGate, err)
+		if err := c.start(ctx, pr, runs, next.gates); err != nil {
+			return xerrors.Wrap(xerrors.Join(errGate, err), attempts(next.gates))
 		}
 		if err := c.github.unchanged(ctx, pr); err != nil {
 			return err
@@ -131,6 +136,7 @@ func (c controller) stop(ctx context.Context, pr pullRequest, runs []workflowRun
 		if err := c.github.unchanged(ctx, pr); err != nil {
 			return stopped{}, err
 		}
+		done.running = append(done.running, unfinished(done.runs)...)
 		left := nextToStop(done.runs)
 		if len(left) == 0 {
 			return done, nil
@@ -147,7 +153,7 @@ func (c controller) stop(ctx context.Context, pr pullRequest, runs []workflowRun
 			return stopped{}, err
 		}
 		var err error
-		if done.runs, err = c.runs(ctx, pr); err != nil {
+		if done.runs, err = c.runs(ctx, pr, done.runs); err != nil {
 			return stopped{}, err
 		}
 		if still := nextToStop(done.runs); len(still) > 0 && len(without(still, done.refused)) == 0 {
@@ -157,10 +163,10 @@ func (c controller) stop(ctx context.Context, pr pullRequest, runs []workflowRun
 }
 
 // start は、targets を再実行し、新しい回が一覧に見えるまで待つ。
-func (c controller) start(ctx context.Context, pr pullRequest, targets []workflowRun) error {
+func (c controller) start(ctx context.Context, pr pullRequest, seen, targets []workflowRun) error {
 	refused := c.github.post(ctx, targets, "rerun")
 	for poll := 1; ; poll++ {
-		runs, err := c.runs(ctx, pr)
+		runs, err := c.runs(ctx, pr, seen)
 		if err != nil {
 			return err
 		}
@@ -203,19 +209,9 @@ func resumable(latest []workflowRun, restarted bool) restart {
 	return next
 }
 
-func countStopped(targets, runs []workflowRun) (int, error) {
-	count := 0
-	for _, target := range targets {
-		i := slices.IndexFunc(runs, target.same)
-		if i < 0 {
-			return 0, xerrors.Wrap(errRunList, target.name()+" が一覧から消えました")
-		}
-		if runs[i].Conclusion == conclusionCancelled {
-			count++
-		}
-	}
-
-	return count, nil
+// ended は、途中で動いていた実行を、実行ごとに 1 つずつ、最後の状態で返す。
+func (s stopped) ended() []workflowRun {
+	return slices.DeleteFunc(slices.Clone(s.runs), func(run workflowRun) bool { return !slices.ContainsFunc(s.running, run.same) })
 }
 
 func unfinished(runs []workflowRun) []workflowRun {
@@ -249,6 +245,15 @@ func names(runs []workflowRun) string {
 		list = append(list, run.name())
 	}
 	slices.Sort(list)
+
+	return strings.Join(list, ", ")
+}
+
+func attempts(runs []workflowRun) string {
+	list := make([]string, 0, len(runs))
+	for _, run := range runs {
+		list = append(list, fmt.Sprintf("run %d の %d 回目", run.ID, run.Attempt))
+	}
 
 	return strings.Join(list, ", ")
 }

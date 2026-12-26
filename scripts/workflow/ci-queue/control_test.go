@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"io"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -34,7 +33,7 @@ func Test_controller_hold(t *testing.T) {
 			require.Len(t, gh.posted, 4)
 			assert.ElementsMatch(t, []string{"cancel 2", "cancel 3"}, gh.posted[:2])
 			assert.ElementsMatch(t, []string{"cancel 1", "cancel 5"}, gh.posted[2:])
-			assert.Contains(t, out.String(), "4 本に取り消しを送り、4 本が止まりました")
+			assert.Contains(t, out.String(), "4 本のうち、4 本が取り消しで止まり、0 本は先に終わりました")
 		})
 
 		t.Run("古い回の、終わっていない実行も止める", func(t *testing.T) {
@@ -57,7 +56,7 @@ func Test_controller_hold(t *testing.T) {
 
 			require.NoError(t, controller{github: gh.github()}.hold(t.Context(), prNumber, &out))
 
-			assert.Contains(t, out.String(), "2 本に取り消しを送り、1 本が止まりました")
+			assert.Contains(t, out.String(), "2 本のうち、1 本が取り消しで止まり、1 本は先に終わりました")
 			assert.Contains(t, out.String(), "もう動いていない実行: a\n")
 		})
 
@@ -71,9 +70,12 @@ func Test_controller_hold(t *testing.T) {
 				}
 			}
 
-			require.NoError(t, controller{github: gh.github()}.hold(t.Context(), prNumber, io.Discard))
+			var out bytes.Buffer
+
+			require.NoError(t, controller{github: gh.github()}.hold(t.Context(), prNumber, &out))
 
 			assert.Equal(t, []string{"cancel 2", "cancel 1", "cancel 3"}, gh.posted)
+			assert.Contains(t, out.String(), "3 本のうち、3 本が取り消しで止まり")
 		})
 
 		t.Run("検査を止める前に始まった CI Gate を、検査より先に止める", func(t *testing.T) {
@@ -200,6 +202,39 @@ func Test_controller_hold(t *testing.T) {
 
 			require.ErrorIs(t, controller{github: gh.github()}.hold(t.Context(), prNumber, brokenWriter{}), errGh)
 		})
+
+		t.Run("CI Gate を止める間に、まだ止めていない検査が一覧から消えれば失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			gh := newFakeGh(checkRun(1, "a", "queued"), gateRun(2, statusInProgress))
+			gh.onPost = func(int64) { gh.effects = append(gh.effects, func() { gh.runs = gh.runs[1:] }) }
+			gh.ignore[2] = true
+
+			err := controller{github: gh.github()}.hold(t.Context(), prNumber, io.Discard)
+
+			require.ErrorIs(t, err, errRunList)
+			require.ErrorContains(t, err, "a が一覧から消えました")
+		})
+
+		t.Run("途中で始まった CI Gate が、止めた後に一覧から消えれば失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			gh := newFakeGh(checkRun(1, "a", "queued"))
+			gh.ignore[3] = true
+			gh.onPost = func(id int64) {
+				if id == 1 {
+					gh.effects = append(gh.effects, func() { gh.runs = append(gh.runs, gateRun(3, "queued")) })
+
+					return
+				}
+				gh.effects = append(gh.effects, func() { gh.runs = gh.runs[:1] })
+			}
+
+			err := controller{github: gh.github()}.hold(t.Context(), prNumber, io.Discard)
+
+			require.ErrorIs(t, err, errRunList)
+			assert.Equal(t, []string{"cancel 1", "cancel 3"}, gh.posted)
+		})
 	})
 }
 
@@ -296,6 +331,7 @@ func Test_controller_resume(t *testing.T) {
 
 			require.ErrorIs(t, err, errGate)
 			require.ErrorIs(t, err, errRefused)
+			require.ErrorContains(t, err, "run 2 の 1 回目")
 			assert.Equal(t, []string{"rerun 1", "rerun 2"}, gh.posted)
 		})
 
@@ -330,16 +366,7 @@ func Test_controller_resume(t *testing.T) {
 			t.Parallel()
 
 			gh := newFakeGh(checkRun(1, "a", conclusionCancelled), gateRun(2, conclusionCancelled))
-			views := 0
-			gh.answer = func(call string) ([]byte, bool, error) {
-				if strings.Contains(call, "pr view") {
-					if views++; views == 2 {
-						gh.runs = append(gh.runs, checkRun(3, "b", conclusionCancelled))
-					}
-				}
-
-				return nil, false, nil
-			}
+			gh.beforeSecondView(func() { gh.runs = append(gh.runs, checkRun(3, "b", conclusionCancelled)) })
 
 			err := controller{github: gh.github()}.resume(t.Context(), prNumber, io.Discard)
 
@@ -352,22 +379,50 @@ func Test_controller_resume(t *testing.T) {
 			t.Parallel()
 
 			gh := newFakeGh(checkRun(1, "a", conclusionSuccess), gateRun(2, conclusionCancelled))
-			views := 0
-			gh.answer = func(call string) ([]byte, bool, error) {
-				if strings.Contains(call, "pr view") {
-					if views++; views == 2 {
-						gh.runs = append(gh.runs, checkRun(3, "b", conclusionCancelled))
-					}
-				}
-
-				return nil, false, nil
-			}
+			gh.beforeSecondView(func() { gh.runs = append(gh.runs, checkRun(3, "b", conclusionCancelled)) })
 
 			err := controller{github: gh.github()}.resume(t.Context(), prNumber, io.Discard)
 
 			require.ErrorIs(t, err, errLeft)
 			require.ErrorContains(t, err, "b:")
 			assert.Empty(t, gh.posted)
+		})
+
+		t.Run("起こす前に CI Gate が一覧から消えれば失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			gh := newFakeGh(checkRun(1, "a", conclusionSuccess), gateRun(2, conclusionCancelled))
+			gh.beforeSecondView(func() { gh.runs = gh.runs[:1] })
+
+			err := controller{github: gh.github()}.resume(t.Context(), prNumber, io.Discard)
+
+			require.ErrorIs(t, err, errRunList)
+			assert.Empty(t, gh.posted)
+		})
+
+		t.Run("起こす前に CI Gate がもう起きていれば、対象が無いとする", func(t *testing.T) {
+			t.Parallel()
+
+			gh := newFakeGh(checkRun(1, "a", conclusionSuccess), gateRun(2, conclusionCancelled))
+			gh.beforeSecondView(func() { gh.apply(2, "rerun") })
+
+			err := controller{github: gh.github()}.resume(t.Context(), prNumber, io.Discard)
+
+			require.ErrorIs(t, err, errNothing)
+			assert.Empty(t, gh.posted)
+		})
+
+		t.Run("CI Gate を起こした後に一覧を読めなければ、起こす前の回を示して失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			gh := newFakeGh(checkRun(1, "a", conclusionSuccess), gateRun(2, conclusionCancelled))
+			gh.onPost = func(int64) { gh.answer = answering("head_sha", "", errGh) }
+
+			err := controller{github: gh.github()}.resume(t.Context(), prNumber, io.Discard)
+
+			require.ErrorIs(t, err, errGate)
+			require.ErrorIs(t, err, errGh)
+			require.ErrorContains(t, err, "run 2 の 1 回目")
 		})
 	})
 }
@@ -377,24 +432,6 @@ func Test_controller_stop(t *testing.T) {
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
-
-		t.Run("止めた実行の新しい回が動き出せば、それも止める", func(t *testing.T) {
-			t.Parallel()
-
-			gh := newFakeGh(checkRun(1, "a", "queued"))
-			gh.onPost = func(int64) {
-				if gh.runs[0].Attempt == 1 {
-					gh.effects = append(gh.effects, func() { gh.apply(1, "rerun") })
-				}
-			}
-
-			done, err := controller{github: gh.github()}.stop(t.Context(), gh.pr, slices.Clone(gh.runs))
-
-			require.NoError(t, err)
-			assert.Empty(t, unfinished(done.runs))
-			assert.Equal(t, []int64{1, 1}, ids(done.asked))
-			assert.Equal(t, []string{"cancel 1", "cancel 1"}, gh.posted)
-		})
 
 		t.Run("止めた後に動き出した実行も、残さず止める", func(t *testing.T) {
 			t.Parallel()
@@ -413,6 +450,32 @@ func Test_controller_stop(t *testing.T) {
 			assert.Equal(t, []int64{1, 2}, ids(done.asked))
 			assert.Empty(t, done.refused)
 			assert.Equal(t, []string{"cancel 1", "cancel 2"}, gh.posted)
+		})
+
+		t.Run("止めた実行の新しい回が動き出せば、それも止める", func(t *testing.T) {
+			t.Parallel()
+
+			gh := newFakeGh(checkRun(1, "a", "queued"), checkRun(2, "b", "queued"))
+			gh.ignore[2] = true
+			gh.onPost = func(id int64) {
+				if id == 2 {
+					gh.effects = append(gh.effects, func() {
+						gh.effects = append(gh.effects, func() {
+							gh.apply(1, "rerun")
+							gh.apply(2, "cancel")
+						})
+					})
+				}
+			}
+
+			done, err := controller{github: gh.github()}.stop(t.Context(), gh.pr, slices.Clone(gh.runs))
+
+			require.NoError(t, err)
+			assert.Empty(t, unfinished(done.runs))
+			assert.Equal(t, []int64{1, 2, 1}, ids(done.asked))
+			assert.Equal(t, 2, done.asked[2].Attempt)
+			require.Len(t, gh.posted, 3)
+			assert.Equal(t, "cancel 1", gh.posted[2])
 		})
 	})
 
@@ -483,7 +546,7 @@ func Test_controller_start(t *testing.T) {
 				gh.effects = append(gh.effects, func() { gh.effects = append(gh.effects, func() { gh.apply(1, "rerun") }) })
 			}
 
-			require.NoError(t, controller{github: gh.github()}.start(t.Context(), gh.pr, slices.Clone(gh.runs)))
+			require.NoError(t, controller{github: gh.github()}.start(t.Context(), gh.pr, nil, slices.Clone(gh.runs)))
 
 			assert.Equal(t, 2, gh.sleeps)
 		})
@@ -498,7 +561,7 @@ func Test_controller_start(t *testing.T) {
 			gh := newFakeGh(checkRun(1, "a", conclusionCancelled))
 			gh.ignore[1] = true
 
-			err := controller{github: gh.github()}.start(t.Context(), gh.pr, slices.Clone(gh.runs))
+			err := controller{github: gh.github()}.start(t.Context(), gh.pr, nil, slices.Clone(gh.runs))
 
 			require.ErrorIs(t, err, errTimedOut)
 		})
@@ -509,7 +572,7 @@ func Test_controller_start(t *testing.T) {
 			gh := newFakeGh(checkRun(1, "a", conclusionCancelled))
 			gh.refuse[1] = true
 
-			err := controller{github: gh.github()}.start(t.Context(), gh.pr, slices.Clone(gh.runs))
+			err := controller{github: gh.github()}.start(t.Context(), gh.pr, nil, slices.Clone(gh.runs))
 
 			require.ErrorIs(t, err, errRefused)
 			assert.Zero(t, gh.sleeps)
@@ -521,7 +584,7 @@ func Test_controller_start(t *testing.T) {
 			gh := newFakeGh(checkRun(1, "a", conclusionCancelled))
 			gh.sleepErr = errGh
 
-			require.ErrorIs(t, controller{github: gh.github()}.start(t.Context(), gh.pr, slices.Clone(gh.runs)), errGh)
+			require.ErrorIs(t, controller{github: gh.github()}.start(t.Context(), gh.pr, nil, slices.Clone(gh.runs)), errGh)
 		})
 
 		t.Run("一覧を読めなければ失敗する", func(t *testing.T) {
@@ -530,7 +593,7 @@ func Test_controller_start(t *testing.T) {
 			gh := newFakeGh()
 			gh.answer = answering("head_sha", "", errGh)
 
-			require.ErrorIs(t, controller{github: gh.github()}.start(t.Context(), gh.pr, nil), errGh)
+			require.ErrorIs(t, controller{github: gh.github()}.start(t.Context(), gh.pr, nil, nil), errGh)
 		})
 	})
 }
@@ -591,36 +654,23 @@ func Test_resumable(t *testing.T) {
 	})
 }
 
-func Test_countStopped(t *testing.T) {
+func Test_stopped_ended(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("取り消しで終わった対象だけを数える", func(t *testing.T) {
+		t.Run("動いていた実行だけを、回が分かれても 1 つずつ、最後の状態で返す", func(t *testing.T) {
 			t.Parallel()
 
-			targets := []workflowRun{checkRun(1, "a", "queued"), checkRun(2, "b", "queued")}
+			again := checkRun(1, "a", conclusionCancelled)
+			again.Attempt = 2
+			done := stopped{
+				runs:    []workflowRun{again, checkRun(2, "b", conclusionSuccess), checkRun(3, "c", conclusionCancelled)},
+				running: []workflowRun{checkRun(1, "a", "queued"), checkRun(2, "b", "queued"), checkRun(1, "a", "queued")},
+			}
 
-			got, err := countStopped(
-				targets,
-				[]workflowRun{checkRun(1, "a", conclusionCancelled), checkRun(2, "b", conclusionSuccess), checkRun(3, "c", conclusionCancelled)},
-			)
-
-			require.NoError(t, err)
-			assert.Equal(t, 1, got)
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("対象が一覧に無ければ失敗する", func(t *testing.T) {
-			t.Parallel()
-
-			_, err := countStopped([]workflowRun{checkRun(1, "a", "queued")}, nil)
-
-			require.ErrorIs(t, err, errRunList)
+			assert.Equal(t, []workflowRun{again, checkRun(2, "b", conclusionSuccess)}, done.ended())
 		})
 	})
 }
@@ -662,10 +712,21 @@ func Test_controller_runs(t *testing.T) {
 
 			gh := newFakeGh(gateRun(1, "queued"))
 
-			got, err := controller{github: gh.github()}.runs(t.Context(), gh.pr)
+			got, err := controller{github: gh.github()}.runs(t.Context(), gh.pr, nil)
 
 			require.NoError(t, err)
 			assert.Equal(t, []int64{1}, ids(got))
+		})
+
+		t.Run("前に見えた実行がすべて在れば、増えた分も返す", func(t *testing.T) {
+			t.Parallel()
+
+			gh := newFakeGh(checkRun(1, "a", conclusionSuccess), checkRun(2, "b", "queued"))
+
+			got, err := controller{github: gh.github()}.runs(t.Context(), gh.pr, []workflowRun{checkRun(1, "a", "queued")})
+
+			require.NoError(t, err)
+			assert.Equal(t, []int64{1, 2}, ids(got))
 		})
 	})
 
@@ -679,7 +740,7 @@ func Test_controller_runs(t *testing.T) {
 			gate.PullRequests = append(gate.PullRequests, linkedPullRequest{Number: 8})
 			gh := newFakeGh(gate)
 
-			_, err := controller{github: gh.github()}.runs(t.Context(), gh.pr)
+			_, err := controller{github: gh.github()}.runs(t.Context(), gh.pr, nil)
 
 			require.ErrorIs(t, err, errShared)
 		})
@@ -690,9 +751,20 @@ func Test_controller_runs(t *testing.T) {
 			gh := newFakeGh()
 			gh.answer = answering("head_sha", "", errGh)
 
-			_, err := controller{github: gh.github()}.runs(t.Context(), gh.pr)
+			_, err := controller{github: gh.github()}.runs(t.Context(), gh.pr, nil)
 
 			require.ErrorIs(t, err, errGh)
+		})
+
+		t.Run("前に見えた実行が無ければ、名前を出して失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			gh := newFakeGh(checkRun(1, "a", "queued"))
+
+			_, err := controller{github: gh.github()}.runs(t.Context(), gh.pr, []workflowRun{checkRun(1, "a", "queued"), checkRun(2, "b", "queued")})
+
+			require.ErrorIs(t, err, errRunList)
+			require.ErrorContains(t, err, "b が一覧から消えました")
 		})
 	})
 }
@@ -778,6 +850,23 @@ func Test_names(t *testing.T) {
 			t.Parallel()
 
 			assert.Equal(t, "a, b", names([]workflowRun{checkRun(1, "b", "queued"), checkRun(2, "a", "queued")}))
+		})
+	})
+}
+
+func Test_attempts(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("実行の番号と回をつなぐ", func(t *testing.T) {
+			t.Parallel()
+
+			again := gateRun(3, "queued")
+			again.Attempt = 2
+
+			assert.Equal(t, "run 2 の 1 回目, run 3 の 2 回目", attempts([]workflowRun{gateRun(2, "queued"), again}))
 		})
 	})
 }
