@@ -113,12 +113,14 @@ var (
 	extrasRe = regexp.MustCompile(`\[[^\]]*\]$`)
 	// pyDeclarationRe は、`==` で版を 1 つに決めた宣言の行全体に一致し、名前（extras 込み）と版へ割る。
 	pyDeclarationRe = regexp.MustCompile(
-		`^([A-Za-z0-9][A-Za-z0-9._\-]*(?:\[[^\]]*\])?)\s*==\s*([A-Za-z0-9][A-Za-z0-9.\-+!]*[A-Za-z0-9]|[A-Za-z0-9])(?:\s*;\s*[^\s#].*)?(?:\s+#.*)?$`,
+		`^([A-Za-z0-9][A-Za-z0-9._\-]*(?:\[[^\]]*\])?)\s*==\s*([A-Za-z0-9][A-Za-z0-9.\-+!]*[A-Za-z0-9]|[A-Za-z0-9])(?:\s+#.*)?$`,
 	)
 	// pyRequirementRe は、lockfile の固定の行を名前（extras 込み）と版へ割る。
 	pyRequirementRe = regexp.MustCompile(
 		`^([A-Za-z0-9][A-Za-z0-9._\-]*(?:\[[^\]]*\])?)\s*==\s*([A-Za-z0-9][A-Za-z0-9.\-+!]*)`,
 	)
+	// goVersionRe は、Go のモジュールの版の先頭（`v1.2.3`）に一致する。
+	goVersionRe = regexp.MustCompile(`^v\d+\.\d+\.\d+`)
 	// pyNameSepRe は PyPI の名前正規化（`-` `_` `.` の連続を `-` 1 つへ寄せる / PEP 503）。
 	pyNameSepRe = regexp.MustCompile(`[-_.]+`)
 	// bypassLineRe は `"key@version" = { expires = ..., issue = ..., reason = "..." }` を読む。
@@ -845,7 +847,8 @@ func githubReleaseAt(ctx context.Context, client *http.Client, repo, version str
 }
 
 // goModuleAt は module proxy の .info を返す。mise の go backend はパッケージパスを受けるが
-// proxy が知るのはモジュールパスなので、解決するまで末尾要素を落としながら遡る。
+// proxy が知るのはモジュールパスなので、解決するまで末尾要素を落としながら遡る。遡るのは、proxy が
+// そのパスを知らなかったときだけ。
 func goModuleAt(ctx context.Context, client *http.Client, pkg, version string) (time.Time, error) {
 	var body struct {
 		//nolint:tagliatelle // module proxy の応答フィールド名
@@ -856,6 +859,9 @@ func goModuleAt(ctx context.Context, client *http.Client, pkg, version string) (
 		err := getJSON(ctx, client, goProxyBase+escapeModulePath(path)+"/@v/v"+version+".info", &body)
 		if err == nil {
 			return body.Time, nil
+		}
+		if !xerrors.Is(err, errNotFound) {
+			return time.Time{}, err
 		}
 		lastErr = err
 	}

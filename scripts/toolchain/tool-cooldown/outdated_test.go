@@ -307,7 +307,7 @@ func Test_goModuleVersions(t *testing.T) {
 
 		t.Run("版の一覧でない本文はエラーにする", func(t *testing.T) {
 			t.Parallel()
-			client := upstreamStub(t, map[string]string{"/example.com/mod/@v/list": "<html>maintenance</html>\n"})
+			client := upstreamStub(t, map[string]string{"/example.com/mod/@v/list": "version-unavailable\n"})
 
 			_, _, err := goModuleVersions(t.Context(), client, "example.com/mod")
 
@@ -526,6 +526,15 @@ func Test_githubReleases(t *testing.T) {
 
 			require.ErrorIs(t, err, errNoReleaseList)
 		})
+
+		t.Run("タグの無い Release が在ればエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := githubReleases(t.Context(),
+				upstreamStub(t, map[string]string{"/repos/owner/repo/releases?per_page=100": `[{}]`}), "owner/repo")
+
+			require.ErrorIs(t, err, errNoReleaseList)
+		})
 	})
 }
 
@@ -709,6 +718,24 @@ func Test_goModuleReleases(t *testing.T) {
 
 			require.ErrorIs(t, err, errNotFound)
 			assert.Contains(t, err.Error(), ".info")
+		})
+
+		t.Run("日付の有無を確かめられない版が在れば、残りを引けてもエラーを返す", func(t *testing.T) {
+			t.Parallel()
+			client := fakeUpstream(t, func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/example.com/mod/@v/list":
+					_, _ = w.Write([]byte("v1.1.0\nv1.2.0\n"))
+				case "/example.com/mod/@v/v1.1.0.info":
+					_, _ = w.Write([]byte(`{"Time":"` + daysAgo(40) + `"}`))
+				default:
+					w.WriteHeader(http.StatusBadGateway)
+				}
+			})
+
+			_, err := goModuleReleases(t.Context(), client, "example.com/mod")
+
+			require.ErrorIs(t, err, errUpstreamStatus)
 		})
 
 		t.Run("モジュールが無ければエラーを返す", func(t *testing.T) {

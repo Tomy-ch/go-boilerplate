@@ -422,9 +422,9 @@ func Test_parsePyRequirements(t *testing.T) {
 			assert.Equal(t, "pypi:graphifyy[sql]@0.9.25", got[0].id())
 		})
 
-		t.Run("環境マーカーと行末のコメントが付いた固定を読む", func(t *testing.T) {
+		t.Run("行末のコメントが付いた固定を読む", func(t *testing.T) {
 			t.Parallel()
-			got, err := parsePyRequirements([]byte("sqlfluff == 4.6.0 ; python_version >= \"3.12\" # 理由\n"))
+			got, err := parsePyRequirements([]byte("sqlfluff == 4.6.0 # 理由\n"))
 			require.NoError(t, err)
 			require.Len(t, got, 1)
 			assert.Equal(t, "pypi:sqlfluff@4.6.0", got[0].id())
@@ -476,9 +476,9 @@ func Test_parsePyRequirements(t *testing.T) {
 			require.ErrorIs(t, err, errUnreadableLine)
 		})
 
-		t.Run("書きかけの環境マーカーはエラーにする", func(t *testing.T) {
+		t.Run("環境によって外れる固定はエラーにする", func(t *testing.T) {
 			t.Parallel()
-			_, err := parsePyRequirements([]byte("sqlfluff==4.6.0 ;\n"))
+			_, err := parsePyRequirements([]byte("sqlfluff==4.6.0 ; python_version >= '3.12'\n"))
 			require.ErrorIs(t, err, errUnreadableLine)
 		})
 
@@ -1336,13 +1336,13 @@ func Test_addedFrom(t *testing.T) {
 			assert.Equal(t, "sqlc@1.31.1", got[0].id())
 		})
 
-		t.Run("base の Python 宣言が版を決めていなければ、いまの固定を追加として返す", func(t *testing.T) {
+		t.Run("base の Python 宣言を読めなければ、同じ版の固定も追加として返す", func(t *testing.T) {
 			t.Parallel()
-			got, err := addedFrom([]declaration{{path: "python/sqlfluff.in", content: []byte("sqlfluff==4.6.*\n")}},
-				[]tool{{key: "pypi:sqlfluff", version: "4.6."}})
+			got, err := addedFrom([]declaration{{path: "python/sqlfluff.in", content: []byte("sqlfluff==4.6.0 ;\n")}},
+				[]tool{{key: "pypi:sqlfluff", version: "4.6.0"}})
 			require.NoError(t, err)
 			require.Len(t, got, 1)
-			assert.Equal(t, "pypi:sqlfluff@4.6.", got[0].id())
+			assert.Equal(t, "pypi:sqlfluff@4.6.0", got[0].id())
 		})
 	})
 
@@ -1709,6 +1709,20 @@ func Test_goModuleAt(t *testing.T) {
 
 			_, err := goModuleAt(t.Context(), client, "go.uber.org/mock/mockgen", "0.6.0")
 			require.ErrorIs(t, err, errNotFound)
+		})
+
+		t.Run("モジュールの有無を確かめられなければ、遡らずにエラーを返す", func(t *testing.T) {
+			t.Parallel()
+			client := fakeUpstream(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/golang.org/x/tools/cmd/godoc/@v/v0.1.0.info" {
+					w.WriteHeader(http.StatusBadGateway)
+					return
+				}
+				_, _ = io.WriteString(w, `{"Time":"2020-01-01T00:00:00Z"}`)
+			})
+
+			_, err := goModuleAt(t.Context(), client, "golang.org/x/tools/cmd/godoc", "0.1.0")
+			require.ErrorIs(t, err, errUpstreamStatus)
 		})
 
 		t.Run("遡れるモジュールパスが無ければ問い合わせずにエラーを返す", func(t *testing.T) {
@@ -2336,6 +2350,18 @@ func Test_run(t *testing.T) {
 
 			require.ErrorIs(t, err, errBlocking)
 			assert.Contains(t, out, "aqua:owner/repo@1.2.3")
+		})
+
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("outdated は、上流を確認できず更新も無ければ、件数を渡さずに失敗にする", func(t *testing.T) {
+			useMiseWorkTree(t, miseOneAquaTool)
+			output := filepath.Join(t.TempDir(), "output")
+			t.Setenv("GITHUB_OUTPUT", output)
+
+			_, err := runCaptured(t, []string{"outdated"}, offlineClient(), now)
+
+			require.ErrorIs(t, err, errInconclusive)
+			assert.NoFileExists(t, output)
 		})
 
 		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可

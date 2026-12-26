@@ -160,6 +160,9 @@ func githubReleases(ctx context.Context, client *http.Client, repo string) ([]re
 
 	out := make([]release, 0, len(body))
 	for _, r := range body {
+		if r.TagName == "" {
+			return nil, xerrors.Wrap(errNoReleaseList, "tag_name")
+		}
 		if r.Prerelease || r.Draft {
 			continue
 		}
@@ -190,10 +193,13 @@ func goModuleReleases(ctx context.Context, client *http.Client, pkg string) ([]r
 	var lastErr error
 	for _, v := range versions {
 		at, atErr := goModuleAt(ctx, client, base, v)
-		if atErr != nil {
+		if xerrors.Is(atErr, errNotFound) {
 			lastErr = atErr
 
 			continue
+		}
+		if atErr != nil {
+			return nil, atErr
 		}
 		out = append(out, release{version: v, at: at})
 	}
@@ -225,11 +231,10 @@ func goModuleVersions(ctx context.Context, client *http.Client, pkg string) ([]s
 		}
 		var versions []string
 		for line := range strings.FieldsSeq(body) {
-			v, ok := strings.CutPrefix(line, "v")
-			if !ok {
+			if !goVersionRe.MatchString(line) {
 				return nil, "", xerrors.Wrap(errNoReleaseList, path+"/@v/list")
 			}
-			if stableVersion(v) {
+			if v := strings.TrimPrefix(line, "v"); stableVersion(v) {
 				versions = append(versions, v)
 			}
 		}
