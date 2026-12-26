@@ -3,7 +3,7 @@ name: full-apply
 description: >-
   Apply the findings recorded under `tmp/skills/reviews/` by `full-verify`, fixing them top-down by severity and deferring anything that needs design judgment. The counterpart to the read-only `full-verify`. Use it when asked to 「レビュー指摘を直して」, "apply reviews", or "full apply". Do NOT use it to produce the review in the first place (`full-verify`) or to apply findings from `impl-review` / `test-review`, which report to the user rather than to that directory.
 argument-hint: '[--reviews-dir tmp/skills/reviews] [--severity critical|high|medium|low] [--scope <dirs csv>] [--pace dir|file|all] [--dry-run]'
-allowed-tools: Read, Grep, Glob, Edit, Write, AskUserQuestion, Bash(grep:*), Bash(git rev-parse:*), Bash(gofmt:*), Bash(go build:*), Bash(go vet:*), Bash(go test:*), Bash(make go-fix:*), Bash(make go-lint:*), Bash(make go-test:*), Bash(mise install:*), Bash(mise exec:*)
+allowed-tools: Read, Grep, Glob, Edit, Write, AskUserQuestion, Bash(grep:*), Bash(git rev-parse:*), Bash(gofmt:*), Bash(go build:*), Bash(go vet:*), Bash(mise install:*), Bash(mise exec:*)
 ---
 
 # Full Apply
@@ -63,12 +63,11 @@ mechanism itself is delegated to the `commit` skill (see 6.).
 
 1. Confirm `mod_*.md` exists in `--reviews-dir` (default `tmp/skills/reviews`). If not, tell the user "run
    `full-verify` first" and exit.
-2. **Check go toolchain connectivity** (this repository is Go / mise-managed). `make go-fix` / `make
-   lint` / `make go-test` are the canonical paths. If `go`/`make` fails due to a broken GOROOT or version
-   mismatch, make the mise-managed go explicit — verify connectivity with `mise exec go -- go
-   version`, or if there's a pin mismatch, align with `mise install`. Do not directly rummage through
+2. **Check go toolchain connectivity** (this repository is Go / mise-managed). If `go` fails due to a
+   broken GOROOT or version mismatch, make the mise-managed go explicit — verify connectivity with
+   `mise exec go -- go version`, or if there's a pin mismatch, align with `mise install`. Do not directly rummage through
    a specific machine's mise install path (leave no environment-dependent hacks). Ensure
-   `go build/vet/test` passes before starting. For a pin mismatch, you may ask the user whether to
+   `go build` and `go vet` pass before starting. For a pin mismatch, you may ask the user whether to
    "align `mise.toml` to reality" (do not fix it on your own).
 
 ### 1. Confirm Scope / Severity / Stop Granularity (Once)
@@ -170,18 +169,21 @@ When in doubt, defer. Deferral is not a demerit; leaving a reason is the value.
 
 ### 5. Verify
 
-For the fixed package, pass at minimum **gofmt / build / vet / test**:
+For the fixed package, pass at minimum **gofmt / build / vet**:
 
 ```bash
 gofmt -l <changed.go>            # empty output = formatting OK
 go build ./path/to/pkg/...
 go vet ./path/to/pkg/...
-go test ./path/to/pkg/...
 ```
 
-If possible, the canonical `make go-fix` → `make go-lint` → `make go-test`. If a test depends on a specific
-structure of the existing implementation, always confirm the fix did not break it. Do not commit a
-fix that does not go green, and if the cause requires judgment, roll it back to deferred.
+Do not run tests or lint as a step of this skill: `AGENTS.md`, *Recommended Commands*, says when to run
+them locally. Formatting is left to `/commit` and CI. CI decides whether the tests pass and measures what
+they cover.
+
+If a test depends on a specific structure of the existing implementation, read it and confirm that the fix
+does not break it. Do not commit a fix that fails the commands above, and if the cause requires judgment,
+roll it back to deferred.
 
 ### 6. Commit
 

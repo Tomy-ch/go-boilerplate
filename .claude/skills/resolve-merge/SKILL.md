@@ -136,17 +136,12 @@ This is the step whose absence produces a green local merge and a red CI on the 
 
 ## Step 5 — Verify
 
-```bash
-make pin-actions-check && make pin-images-check
-make check-migration-up-version && make check-migration-down-version
-make check-migration-up-gap && make check-migration-down-gap
-make md-doc-ref-lint && make md-skill-lint
-```
-
-CI runs the Go lint and tests after the push. Say which gates you actually ran, and that those two were left to CI.
-
-Then search for uses of anything this branch removed or renamed: code that came with the base may still use the old
+Search for uses of anything this branch removed or renamed: code that came with the base may still use the old
 name without a textual conflict.
+
+Do not run tests, lint or the other checks as a step of this skill: `AGENTS.md`, *Recommended Commands*, says when to
+run them locally. CI runs them after the push, the pin and migration-number checks included. Say that they were left to
+CI, and name any that you did run.
 
 ## Step 6 — Two ways this ends
 
@@ -173,7 +168,7 @@ where you stopped, and do not re-run to "finish" it after they resolve the rest;
 
 ### Nothing left → ask, then commit and push
 
-Only when every conflict is resolved and Step 5's gates are green:
+Only when every conflict is resolved and Step 5's search left nothing to fix:
 
 ```text
 質問: マージ元との統合が完了しました。コミットしてプッシュしますか？
@@ -217,7 +212,7 @@ already has a pull request:
 - ✅ Run resolvers for pin lockfiles; run `sync-versions` for version derivations.
 - ✅ Regenerate the derived artifacts even when nothing conflicted, and say you did.
 - ✅ Treat an unmatched path as implementation.
-- ✅ Say which gates were actually run.
+- ✅ Say that the checks were left to CI, and name any that were run locally.
 - ✅ End in exactly one of the two states, and ask before committing when it is the clean one.
 - ✅ Report in Japanese.
 - ❌ Hand-edit or side-pick any generated artifact, lockfile, or `.ja.md`.
@@ -237,7 +232,7 @@ already has a pull request:
 - [ ] Registries unioned; colliding keys handed back rather than decided.
 - [ ] English canonical resolved before any `.ja.md`, then re-synced.
 - [ ] Step 4 regeneration run regardless of conflict count, and stated.
-- [ ] Gates run and named; deferred ones said to be deferred.
+- [ ] Uses of removed or renamed names searched; checks said to be left to CI, any local run named.
 - [ ] Ended in exactly one of the two states.
 - [ ] Anything left → markers intact, nothing committed, nothing offered, run stopped.
 - [ ] Nothing left → commit / push asked, never assumed; an open merge concluded here, changes after a clean one through `commit`.
