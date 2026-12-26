@@ -14,6 +14,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"math"
 	"os"
 	"regexp"
 	"strconv"
@@ -142,6 +143,11 @@ func countStatements(profile string) (statements, error) {
 		return statements{}, xerrors.Wrap(errInvalidProfile, "no statements")
 	}
 
+	// 比較と表示の乗算が int64 をあふれると、0% でも合格になる。
+	if measured.total > math.MaxInt32 {
+		return statements{}, xerrors.Wrap(errInvalidProfile, "too many statements")
+	}
+
 	return measured, nil
 }
 
@@ -151,21 +157,28 @@ func parseBlock(line string) (block, error) {
 		return block{}, xerrors.Wrap(errInvalidProfile, line)
 	}
 
-	var numbers [6]int
+	last := len(matched) - 1
 
-	for i, text := range matched[2:] {
-		number, err := strconv.Atoi(text)
+	var numbers [5]int
+
+	for i, text := range matched[2:last] {
+		number, err := strconv.ParseInt(text, 10, 32)
 		if err != nil {
 			return block{}, xerrors.Wrap(errInvalidProfile, line)
 		}
 
-		numbers[i] = number
+		numbers[i] = int(number)
+	}
+
+	count, err := strconv.ParseInt(matched[last], 10, 64)
+	if err != nil {
+		return block{}, xerrors.Wrap(errInvalidProfile, line)
 	}
 
 	return block{
 		at:         position{matched[1], numbers[0], numbers[1], numbers[2], numbers[3]},
 		statements: numbers[4],
-		covered:    numbers[5] > 0,
+		covered:    count > 0,
 	}, nil
 }
 
