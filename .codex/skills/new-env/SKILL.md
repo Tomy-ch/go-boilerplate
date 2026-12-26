@@ -10,6 +10,8 @@ Adds a new environment variable to the project end-to-end. The variable is read 
 
 A Japanese reference translation of this skill is available at `SKILL.ja.md` in the same directory (not loaded as a skill; for human reference only).
 
+Until this copy is synced, follow `.claude/skills/new-env/SKILL.md` instead: config types no longer have test setters, and the steps below that add one are out of date.
+
 ## When to Use
 
 Use this skill when:
@@ -40,7 +42,6 @@ Do NOT use this skill for:
 
 **Never touches**:
 
-- `config_testing_setter.go` unless the user explicitly asks (file is intentionally curated).
 - Any code under `internal/` outside `config/`.
 - Generated files.
 
@@ -102,7 +103,6 @@ Based on choice, collect per-env values. For prd-specific, surface that the valu
 - Question: 「テストヘルパーをどこまで追加しますか？」
 - Options:
   - 「mock のみ（config_testing_fixtures.go の expected 値 + mock setter）」（推奨）
-  - 「mock + setter（config_testing_setter.go にも追加）」 — only when the user has a clear testing need
   - 「テストヘルパーは追加しない」
 
 ## Step 1. Plan the Insertion Points
@@ -254,14 +254,12 @@ Per the "Exception: Skill Execution" clause in `AGENTS.md`, the AI modification 
 
 Remains protected:
 
-- `internal/config/config_testing_setter.go` unless the user explicitly opts in (file comment intentionally limits additions).
 - All other code outside `internal/config/`.
 - Generated files.
 
 ## Constraints
 
 - ❌ Hardcode the subsystem list — always derive from live `envspec.go`
-- ❌ Add a `config_testing_setter.go` helper without explicit user opt-in
 - ❌ Modify env files outside the listed 6 set
 - ❌ Skip the spec-confirmation `ask the user explicitly`
 - ❌ Apply changes without showing the full plan first
@@ -287,7 +285,6 @@ Before reporting completion, confirm:
 - [ ] `config_test.go`, `model_test.go`, `config_testing_fixtures_test.go` each updated to cover the new field (unless mock scope was skipped — in which case this is noted explicitly)
 - [ ] All 6 env files updated with the new var under the matching subsystem comment
 - [ ] `env/README.md` and `env/README.ja.md` updated with a new table row
-- [ ] `config_testing_setter.go` was NOT touched unless explicitly requested
 - [ ] `make go-fix` and `make go-test` were run and the results reported
 - [ ] `internal/config` coverage was checked against the test output; expected 100.0% (or explicitly noted lower if mock scope skipped)
 - [ ] No commits / pushes were performed

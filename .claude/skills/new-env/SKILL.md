@@ -1,7 +1,7 @@
 ---
 name: new-env
 description: >-
-  Add a new environment variable to the project end-to-end, keeping the typed config struct, env file samples, and documentation in sync — the config Loader field, the `Config` struct and its getter, the testing mock, `env/.env` plus the per-environment `env/.env.{ci,dev,stg,prd,dast}`, and the `env/README` table row. Confirms variable name, type, description (en + ja), required vs default, and per-environment values before writing. Use it whenever a new setting must be readable from the environment — 「環境変数を追加して」. It adds a testing setter helper only on explicit request. Do NOT use it to change an existing variable's value only (edit the env file directly).
+  Add a new environment variable to the project end-to-end, keeping the typed config struct, env file samples, and documentation in sync — the config Loader field, the `Config` struct and its getter, the testing mock, `env/.env` plus the per-environment `env/.env.{ci,dev,stg,prd,dast}`, and the `env/README` table row. Confirms variable name, type, description (en + ja), required vs default, and per-environment values before writing. Use it whenever a new setting must be readable from the environment — 「環境変数を追加して」. Do NOT use it to change an existing variable's value only (edit the env file directly).
 ---
 
 # New Env
@@ -29,7 +29,7 @@ Do NOT use this skill for:
 
 - `internal/config/envspec.go` — Loader subsystem inventory (envPrefix → struct mapping).
 - `internal/config/model.go` — Config subsystem inventory (private field naming).
-- `internal/config/config.go` — `New()` body for mapping pattern; existing getters for naming convention.
+- `internal/config/config.go` — `buildConfig()` body for mapping pattern; existing getters for naming convention.
 - `internal/config/config_testing_fixtures.go` — the `expected*` variable block and the mock's field initialisation.
 - `env/.env` (the local default), `.env.ci`, `.env.dev`, `.env.stg`, `.env.prd`, `.env.dast` — per-environment value placement.
 - `env/README.md`, `env/README.ja.md` — table format and subsystem section names.
@@ -40,7 +40,6 @@ Do NOT use this skill for:
 
 **Never touches**:
 
-- `config_testing_setter.go` unless the user explicitly asks.
 - Any code under `internal/` outside `config/`.
 - Generated files.
 
@@ -97,13 +96,14 @@ Single AskUserQuestion:
 
 Based on choice, collect per-env values. For prd-specific, surface that the value is typically a placeholder commented out (`# DB_HOST` style) and ask whether to follow that convention.
 
-### Question 5: Mock / setter
+### Question 5: Mock default
 
-- Question: 「テストヘルパーをどこまで追加しますか？」
+- Question: 「テスト用の既定値を追加しますか？」
 - Options:
-  - 「mock のみ（config_testing_fixtures.go の expected 値）」（推奨）
-  - 「mock + setter（config_testing_setter.go にも追加）」 — only when the user has a clear testing need
-  - 「テストヘルパーは追加しない」
+  - 「追加する（config_testing_fixtures.go の expected 値と mockLoader）」（推奨）
+  - 「追加しない」
+
+Do not offer a setter. A test that needs another value gives it through the edit functions of `MockConfigForTest(t, func(in *config.Loader) { ... })`, and `internal/architest` fails the build when a config type gains a `Set*` method.
 
 ## Step 1. Plan the Insertion Points
 
@@ -114,7 +114,7 @@ For each touch point, compute the exact insertion location by reading existing p
 Find the matched subsystem struct. Append the new field at the end (preserve struct field order). Field tag format:
 
 - Required: `env:"NAME,required"`
-- With default: `env:"NAME" default:"value"`
+- With default: `env:"NAME" envDefault:"value"`
 
 Field type matches the Go type (`string` / `int` / `bool` / `time.Duration` / `[]string`).
 
@@ -126,15 +126,13 @@ In the matching Config sub-struct (e.g., `ApplicationConfig`), append the privat
 
 Two changes:
 
-1. In `New()`, find the matching subsystem block and append the field mapping (`fieldName: cfg.Sub.FieldName,`).
+1. In `buildConfig()`, find the matching subsystem block and append the field mapping (`fieldName: cfg.Sub.FieldName,`). Copy a slice or a pointer the way the neighbouring fields do (`slices.Clone`, a nil check with a new pointer); otherwise the input can still change the finished `Config`.
 2. Append a getter method on the sub-struct: `func (a *ApplicationConfig) FeatureX() T { return a.featureX }`. Use the existing getters in the same sub-struct as the formatting template (single-line or multi-line, doc comment style).
 
 ### `config_testing_fixtures.go`
 
 1. Append an expected value variable to the `expected*` block (`expectedApplicationFeatureX = ...`).
-2. Add the field to the sub-struct literal that `MockConfigForTest` builds, using that variable.
-
-Setters live in `config_testing_setter.go`, not here — add one only under the Question-5 opt-in.
+2. Add the field to the sub-struct literal in `mockLoader()`, using that variable. Clone it when it is a slice or a pointer, because the variable is shared by every test.
 
 ### Test updates (mandatory — coverage must not regress)
 
@@ -184,8 +182,8 @@ Display the full set of proposed changes as a Japanese summary:
 修正対象:
   - internal/config/envspec.go (Application 構造体に 1 行追加)
   - internal/config/model.go (ApplicationConfig 構造体に 1 行追加)
-  - internal/config/config.go (New() マッピング + Getter 追加)
-  - internal/config/config_testing_fixtures.go (expected 値 + setter 追加)
+  - internal/config/config.go (buildConfig() マッピング + Getter 追加)
+  - internal/config/config_testing_fixtures.go (expected 値 + mockLoader に 1 行追加)
   - internal/config/config_test.go (TestNew 期待値構造体に 1 行追加)
   - internal/config/model_test.go (Test<SubStruct>_<Field> を 1 つ追加)
   - internal/config/config_testing_fixtures_test.go (TestMockConfigForTest 期待値構造体に 1 行追加)
@@ -209,7 +207,7 @@ For each file, use the `Edit` tool with exact anchor strings derived from the re
 1. `envspec.go`
 2. `model.go`
 3. `config.go` (mapping + getter)
-4. `config_testing_fixtures.go` (expected value variable + mock literal)
+4. `config_testing_fixtures.go` (expected value variable + `mockLoader()` literal)
 5. `config_test.go` (TestNew literal — coverage maintenance)
 6. `model_test.go` (getter ごとの `Test<SubStruct>_<Field>` — coverage maintenance)
 7. `config_testing_fixtures_test.go` (TestMockConfigForTest literal — coverage maintenance)
@@ -235,7 +233,7 @@ If a test you ran locally fails, surface the failure and stop. Do NOT roll back 
 
 `internal/config` is expected to stay at 100.0% coverage. CI measures it; read the edits to make sure nothing new is left without a test:
 
-1. Every new code path has a test (typically the new getter and the new `New()` mapping line).
+1. Every new code path has a test (typically the new getter and the new `buildConfig()` mapping line).
 2. The Step-3 test updates (`config_test.go`, `model_test.go`, `config_testing_fixtures_test.go`) all include the new field.
 3. If any was missed, add it.
 
@@ -255,14 +253,13 @@ Per the "Exception: Skill Execution" clause in `CLAUDE.md` / `AGENTS.md`, the AI
 
 Remains protected:
 
-- `internal/config/config_testing_setter.go` unless the user explicitly opts in.
 - All other code outside `internal/config/`.
 - Generated files.
 
 ## Constraints
 
 - ❌ Hardcode the subsystem list — always derive from live `envspec.go`
-- ❌ Add a `config_testing_setter.go` helper without explicit user opt-in
+- ❌ Add a `Set*` method to a config type, for tests or otherwise
 - ❌ Modify env files outside the listed 6 set
 - ❌ Skip the spec-confirmation `AskUserQuestion`
 - ❌ Apply changes without showing the full plan first
@@ -288,7 +285,7 @@ Before reporting completion, confirm:
 - [ ] `config_test.go`, `model_test.go`, `config_testing_fixtures_test.go` each updated to cover the new field (unless mock scope was skipped — in which case this is noted explicitly)
 - [ ] All 6 env files updated with the new var under the matching subsystem comment
 - [ ] `env/README.md` and `env/README.ja.md` updated with a new table row
-- [ ] `config_testing_setter.go` was NOT touched unless explicitly requested
+- [ ] No `Set*` method was added to a config type
 - [ ] `go build` and `go vet` passed over the touched packages
 - [ ] Tests and lint not run as a step; the final summary says what was not run locally
 - [ ] Every new code path in `internal/config` has a test (or the gap is explicitly noted if mock scope skipped)

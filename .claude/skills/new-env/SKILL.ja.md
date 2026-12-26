@@ -21,7 +21,7 @@
 
 - `internal/config/envspec.go` — Loader サブシステム一覧（envPrefix → struct 対応）
 - `internal/config/model.go` — Config サブシステム一覧（private フィールド命名）
-- `internal/config/config.go` — `New()` 本体（マッピングパターン）、既存 getter（命名規約）
+- `internal/config/config.go` — `buildConfig()` 本体（マッピングパターン）、既存 getter（命名規約）
 - `internal/config/config_testing_fixtures.go` — `expected*` 変数ブロックと mock のフィールド初期化
 - `env/.env`（local 既定）, `.env.ci`, `.env.dev`, `.env.stg`, `.env.prd`, `.env.dast` — 環境別値の配置
 - `env/README.md`, `env/README.ja.md` — テーブル形式とサブシステム節名
@@ -32,7 +32,6 @@
 
 **触らない**:
 
-- `config_testing_setter.go`（ユーザーが明示要求しない限り）
 - `internal/config/` 以外の `internal/` コード
 - 生成物
 
@@ -89,13 +88,14 @@
 
 選択に応じて環境別値を収集。prd 特化の場合は placeholder commented out（`# DB_HOST` スタイル）の慣例を提示して、それに従うか確認。
 
-### Question 5: モック / setter
+### Question 5: モックの既定値
 
-- 質問: 「テストヘルパーをどこまで追加しますか？」
+- 質問: 「テスト用の既定値を追加しますか？」
 - 選択肢:
-  - 「mock のみ（config_testing_fixtures.go の expected 値）」（推奨）
-  - 「mock + setter（config_testing_setter.go にも追加）」 — 明確なテスト需要があるときのみ
-  - 「テストヘルパーは追加しない」
+  - 「追加する（config_testing_fixtures.go の expected 値と mockLoader）」（推奨）
+  - 「追加しない」
+
+setter は選択肢に出さない。別の値が要るテストは `MockConfigForTest(t, func(in *config.Loader) { ... })` の編集の関数で与える。config の型に `Set*` メソッドが増えると `internal/architest` が落とす。
 
 ## Step 1. 挿入箇所のプラン
 
@@ -106,7 +106,7 @@
 該当サブシステム構造体を見つけ、末尾に新規フィールドを追加（フィールド順序を維持）。タグ形式:
 
 - required: `env:"NAME,required"`
-- default あり: `env:"NAME" default:"value"`
+- default あり: `env:"NAME" envDefault:"value"`
 
 フィールド型は Go 型と対応（`string` / `int` / `bool` / `time.Duration` / `[]string`）。
 
@@ -118,16 +118,13 @@
 
 2 箇所変更:
 
-1. `New()` 内で該当サブシステムブロックを見つけ、フィールドマッピング追加（`fieldName: cfg.Sub.FieldName,`）
+1. `buildConfig()` 内で該当サブシステムブロックを見つけ、フィールドマッピング追加（`fieldName: cfg.Sub.FieldName,`）。スライスとポインタは、隣のフィールドと同じ形（`slices.Clone`、nil の確認と新しいポインタ）で複製する。複製しないと、確定後の `Config` が入力から変わりうる
 2. 子構造体に getter メソッド追加: `func (a *ApplicationConfig) FeatureX() T { return a.featureX }`。同じ子構造体の既存 getter をフォーマット template にする（単行 / 複数行、doc コメントスタイル）
 
 ### `config_testing_fixtures.go`
 
 1. `expected*` ブロックに expected 値変数を追加（`expectedApplicationFeatureX = ...`）
-2. `MockConfigForTest` が組み立てる子構造体リテラルに、その変数を使ってフィールドを追加
-
-setter は `config_testing_setter.go` の側にあり、ここには置かない。追加するのは Question 5 で
-opt-in されたときだけ。
+2. `mockLoader()` の子構造体リテラルに、その変数を使ってフィールドを追加。変数は全テストで共有するため、スライスとポインタは複製する
 
 ### テスト更新（必須 — カバレッジを下げない）
 
@@ -177,8 +174,8 @@ opt-in されたときだけ。
 修正対象:
   - internal/config/envspec.go (Application 構造体に 1 行追加)
   - internal/config/model.go (ApplicationConfig 構造体に 1 行追加)
-  - internal/config/config.go (New() マッピング + Getter 追加)
-  - internal/config/config_testing_fixtures.go (expected 値 + setter 追加)
+  - internal/config/config.go (buildConfig() マッピング + Getter 追加)
+  - internal/config/config_testing_fixtures.go (expected 値 + mockLoader に 1 行追加)
   - internal/config/config_test.go (TestNew 期待値構造体に 1 行追加)
   - internal/config/model_test.go (Test<SubStruct>_<Field> を 1 つ追加)
   - internal/config/config_testing_fixtures_test.go (TestMockConfigForTest 期待値構造体に 1 行追加)
@@ -202,7 +199,7 @@ opt-in されたときだけ。
 1. `envspec.go`
 2. `model.go`
 3. `config.go`（マッピング + getter）
-4. `config_testing_fixtures.go`（expected 値変数 + mock リテラル）
+4. `config_testing_fixtures.go`（expected 値変数 + `mockLoader()` のリテラル）
 5. `config_test.go`（TestNew リテラル — カバレッジ維持）
 6. `model_test.go`（getter ごとの `Test<SubStruct>_<Field>` — カバレッジ維持）
 7. `config_testing_fixtures_test.go`（TestMockConfigForTest リテラル — カバレッジ維持）
@@ -228,7 +225,7 @@ go vet ./path/to/pkg/...
 
 `internal/config` のカバレッジは 100.0% を保つ。測るのは CI。新しいコードにテストの漏れが無いかは、編集を読んで確かめる:
 
-1. 新しいコードパス（典型的には新 getter と `New()` 内の新マッピング行）のすべてにテストがある
+1. 新しいコードパス（典型的には新 getter と `buildConfig()` 内の新マッピング行）のすべてにテストがある
 2. Step 3 のテスト更新（`config_test.go`, `model_test.go`, `config_testing_fixtures_test.go`）が全て新フィールドを含む
 3. 漏れがあれば追加する
 
@@ -248,14 +245,13 @@ CLAUDE.md / AGENTS.md の "Exception: Skill Execution" により、本スキル�
 
 保護対象:
 
-- `internal/config/config_testing_setter.go`（ユーザー明示 opt-in 時のみ）
 - `internal/config/` 以外のすべてのコード
 - 生成物
 
 ## 制約事項
 
 - ❌ サブシステムリストをハードコードする — 必ず live `envspec.go` から導出
-- ❌ `config_testing_setter.go` ヘルパーをユーザー明示 opt-in なしで追加
+- ❌ config の型に `Set*` メソッドを追加（テスト用でも不可）
 - ❌ 列挙した 6 ファイル以外の env ファイルを変更
 - ❌ 仕様確認 `AskUserQuestion` をスキップ
 - ❌ プラン表示なしで変更を適用
@@ -279,7 +275,7 @@ CLAUDE.md / AGENTS.md の "Exception: Skill Execution" により、本スキル�
 - [ ] `config_test.go`, `model_test.go`, `config_testing_fixtures_test.go` を新フィールドカバー用に更新（mock スコープ skip 時は明示記録）
 - [ ] 6 env ファイル全てを該当サブシステムコメント配下に追加
 - [ ] `env/README.md`, `env/README.ja.md` にテーブル行追加
-- [ ] `config_testing_setter.go` は明示要求時のみ更新
+- [ ] config の型に `Set*` メソッドを追加していない
 - [ ] 触ったパッケージで `go build` と `go vet` が通った
 - [ ] テストと lint を手順として走らせていない。手元で走らせていないものを最終サマリに書いた
 - [ ] `internal/config` の新しいコードパスすべてにテストがある（mock スコープ skip 時は、漏れを明示記録）

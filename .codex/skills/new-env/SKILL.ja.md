@@ -4,6 +4,8 @@
 
 新規環境変数をプロジェクトに end-to-end で追加するスキル。`Loader` 構造体での読み込み・型付き `Config` へのマッピング・getter 公開・各環境サンプル `env` ファイルへの設定・`env/README.md` へのドキュメント追記を一貫して行います。
 
+この写しの同期が済むまでは、`.claude/skills/new-env/SKILL.md` の手順に従う。config の型からテスト用の setter は無くなっており、下の setter を足す手順は古い。
+
 ## 使うとき
 
 - 新規 env var が必要なとき（feature flag、調整可能な timeout、外部サービス URL 等）
@@ -32,7 +34,6 @@
 
 **触らない**:
 
-- `config_testing_setter.go`（ユーザーが明示要求しない限り）
 - `internal/config/` 以外の `internal/` コード
 - 生成物
 
@@ -94,7 +95,6 @@
 - 質問: 「テストヘルパーをどこまで追加しますか？」
 - 選択肢:
   - 「mock のみ（config_testing_fixtures.go の expected 値）」（推奨）
-  - 「mock + setter（config_testing_setter.go にも追加）」 — 明確なテスト需要があるときのみ
   - 「テストヘルパーは追加しない」
 
 ## Step 1. 挿入箇所のプラン
@@ -125,9 +125,6 @@
 
 1. `expected*` ブロックに expected 値変数を追加（`expectedApplicationFeatureX = ...`）
 2. `MockConfigForTest` が組み立てる子構造体リテラルに、その変数を使ってフィールドを追加
-
-setter は `config_testing_setter.go` の側にあり、ここには置かない。追加するのは Question 5 で
-opt-in されたときだけ。
 
 ### テスト更新（必須 — カバレッジを下げない）
 
@@ -246,14 +243,12 @@ AGENTS.md / AGENTS.md の "Exception: Skill Execution" により、本スキル�
 
 保護対象:
 
-- `internal/config/config_testing_setter.go`（ユーザー明示 opt-in 時のみ）
 - `internal/config/` 以外のすべてのコード
 - 生成物
 
 ## 制約事項
 
 - ❌ サブシステムリストをハードコードする — 必ず live `envspec.go` から導出
-- ❌ `config_testing_setter.go` ヘルパーをユーザー明示 opt-in なしで追加
 - ❌ 列挙した 6 ファイル以外の env ファイルを変更
 - ❌ 仕様確認 `ask the user explicitly` をスキップ
 - ❌ プラン表示なしで変更を適用
@@ -277,7 +272,6 @@ AGENTS.md / AGENTS.md の "Exception: Skill Execution" により、本スキル�
 - [ ] `config_test.go`, `model_test.go`, `config_testing_fixtures_test.go` を新フィールドカバー用に更新（mock スコープ skip 時は明示記録）
 - [ ] 6 env ファイル全てを該当サブシステムコメント配下に追加
 - [ ] `env/README.md`, `env/README.ja.md` にテーブル行追加
-- [ ] `config_testing_setter.go` は明示要求時のみ更新
 - [ ] `make go-fix`, `make go-test` を実行し結果を報告
 - [ ] テスト出力で `internal/config` のカバレッジ 100.0% を確認（mock スコープ skip 時は明示低下記録）
 - [ ] commit / push を行っていない
