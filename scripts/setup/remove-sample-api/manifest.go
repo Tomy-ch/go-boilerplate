@@ -636,8 +636,6 @@ var (
 
 	// 印の形を、データや説明として持つファイル。印を落とす走査から外す。宣言し忘れると中身が壊れる。
 	markerLiteralFiles = []string{
-		// マーカー除去そのもののテスト。入力として `# sample-api:begin` を持つ。
-		"scripts/setup/lib/markers.test.ts",
 		// Go の文字列リテラルとして `// sample-api:line` を組み立て、走査器の挙動を検査している。
 		"internal/architest/bindhandler_di_parity_test.go",
 		// マーカーの書き方を説明している散文。1 行に begin と end が同居するため、

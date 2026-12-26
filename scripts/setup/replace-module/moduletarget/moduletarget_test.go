@@ -76,7 +76,7 @@ func Test_Is(t *testing.T) {
 			assert.True(t, Is("scripts/setup/lib/files/files.go"))
 			assert.True(t, Is("scripts/setup/lib/files/files_test.go"))
 			assert.False(t, Is("scripts/setup/README.md"))
-			assert.False(t, Is("scripts/setup/lib/markers.ts"))
+			assert.False(t, Is("scripts/setup/tool.ts"))
 			assert.False(t, Is("scripts/setup/verify-setup/localize-ci.sh"))
 		})
 
