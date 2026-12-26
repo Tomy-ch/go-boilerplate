@@ -423,7 +423,7 @@ Trivy スキャン）は放置します。ループで回すものではない�
 | `make fmt` | Go コードをフォーマットします。 | `go fmt ./...` を実行します。 |
 | `make go-lint` | GolangCI-Lint による静的解析を実行します。 | なし |
 | `make go-lint-config-check` | golangci の 3 設定が構文として妥当か検証します（`golangci-lint config verify`）。 | CI が重い lint の前に実行します。ゲートが読むのは `.golangci.yaml` だけなので、残る 2 つが受ける唯一の検査です（ADR-0088）。 |
-| `make go-lint-fast` | `.golangci-fast.yaml` で静的解析を実行します（違反が波及する規則だけ）。 | ゲートではありません。可否は `go-lint` と CI が決めます。実装中は `go-test-arch` と対で使います（ADR-0088）。 |
+| `make go-lint-fast` | `.golangci-fast.yaml` で静的解析を実行します（違反が波及する規則だけ）。 | ゲートではありません。可否は `go-lint` と CI が決めます。`go-test-arch` と対の、手元の答えが要るときに使う軽い組です（ADR-0088）。 |
 | `make go-fix` | GolangCI-Lint の自動修正を実行します。 | なし |
 | `make tidy-lib` | Go モジュール依存関係を整理し、`vendor` を更新します。 | `go mod tidy` と `go mod vendor` を順に実行します。 |
 | `make vendor-sync` | `vendor` が `go.mod` からずれていれば再生成します。 | Go 自身の vendor 整合検査が失敗したときだけ `go mod vendor` を実行するため、通常は何もしません。`post-merge` / `post-checkout` フックから呼ばれます。`vendor` は gitignore されているため、他人の `go.mod` 変更を受け取っただけの checkout が壊れる側になります。 |
@@ -432,7 +432,7 @@ Trivy スキャン）は放置します。ループで回すものではない�
 
 | コマンド | 説明 | 補足 |
 | --- | --- | --- |
-| `make go-test-arch` | `internal/architest` だけを実行します。 | DB 不要・約 1 秒。depguard が表現できない検査（集約間 import の隔離、DI パリティ、route パリティ）を受け持ちます。実装中は `go-lint-fast` と対で使います。 |
+| `make go-test-arch` | `internal/architest` だけを実行します。 | DB 不要・約 1 秒。depguard が表現できない検査（集約間 import の隔離、DI パリティ、route パリティ）を受け持ちます。`go-lint-fast` と対の、手元の答えが要るときに使う軽い組です。 |
 | `make go-test` | CI 用のテストを実行します。 | `gen` / `cmd` / `mock` / `apperror` / `scripts` を除外したパッケージ群に対して `go test` を実行します（`internal/cli` コアは計測対象に含まれます）。 |
 | `make go-test-cached` | ローカル用にテストキャッシュを有効にしてテストを実行します。 | 手元で繰り返し走らせるとき向け。除外パッケージは `test` と同じですが、`-count=1` を付けずキャッシュ結果を再利用します。 |
 | `make gen-test-repo` | テストを実行し、HTML カバレッジレポートを生成します。 | 出力先は `docs/coverage/index.html` です。 |
