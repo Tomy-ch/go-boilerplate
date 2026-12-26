@@ -337,7 +337,7 @@ OSI の定義の外にあること自体は Bearer に固有ではありませ�
 | 落とすもの | 落とし忘れを捕まえるもの |
 | --- | --- |
 | `.github/workflows/bearer.yaml` | — |
-| [`mise.toml`](../../mise.toml) の `aqua:Bearer/bearer` 行 | `make tool-cooldown-gate` はこの固定値を読む |
+| [`mise.tool.toml`](../../mise.tool.toml) の `aqua:Bearer/bearer` 行 | `make tool-cooldown-gate` はこの固定値を読む |
 | [`.github/egress.toml`](../egress.toml) の `[job."bearer.yaml:bearer"]` セクション | `make egress-check` が「対応する workflow の無いジョブセクション」で落ちる |
 | [`.github/settings/checks.json`](../settings/checks.json) の `bearer.yaml` のエントリ | `make pr-checks-check` が「対応する workflow の無いエントリ」で落ちる |
 | [`scan-issue-report.yaml`](scan-issue-report.yaml) の `Bearer Scan` の登録 2 か所（`workflow_run` の一覧と `targets`） | `licensed-scanners-removal-check.yaml` が「対応する workflow の無い登録名」で落ちる。この検査を撤去済みなら、残っても気づくものは無い |

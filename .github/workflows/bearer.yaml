@@ -7,7 +7,7 @@ run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', 
 # pattern or a taint path on its own terms, and neither of them knows that the string
 # reaching a logger happens to be an email address.
 #
-# Wired the way code-ql.yaml is: the job itself never fails (`--exit-code 0`), findings go to
+# Wired the way code-ql.yaml is: findings never fail the job (`--exit-code 0`), findings go to
 # code scanning, and there is no pull-request comment. What turns a pull request red is
 # GitHub's own check over the alerts the diff introduces, so a new finding blocks even though
 # this workflow reports green. A weekly "any finding" notification is left unwired because the
@@ -135,34 +135,46 @@ jobs:
           tools: aqua:Bearer/bearer
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
-      # The version is pinned in mise.toml (SSOT) — never duplicated here.
+      # The version is pinned in mise.tool.toml (SSOT) — never duplicated here.
 
-      # Bearer's own download asks GitHub for the latest release without a token, and a refused
-      # request surfaces only as "0 rules found". The release is not pinned: the weekly run is
-      # there to pick up new rules.
-      - name: Fetch the Bearer rules
+      # Left to itself, Bearer downloads these without a token, and a refused request surfaces
+      # only as "0 rules found".
+      - name: Download the Bearer rules
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RULES_REPOSITORY: Bearer/bearer-rules
         run: |
           set -euo pipefail
 
-          archives="${RUNNER_TEMP}/bearer-rule-archives"
           tag=$(gh release view --repo "$RULES_REPOSITORY" --json tagName --jq '.tagName')
           test -n "$tag"
           echo "Bearer rules: ${tag}" | tee -a "$GITHUB_STEP_SUMMARY"
-          gh release download "$tag" --repo "$RULES_REPOSITORY" --pattern '*.tar.gz' --dir "$archives"
+          gh release download "$tag" --repo "$RULES_REPOSITORY" --pattern '*.tar.gz' \
+            --dir "${RUNNER_TEMP}/bearer-rule-archives"
+        shell: bash
+
+      - name: Unpack the Bearer rules
+        run: |
+          set -euo pipefail
 
           for language in go java javascript php python ruby; do
+            archive="${RUNNER_TEMP}/bearer-rule-archives/${language}.tar.gz"
             rules="${RUNNER_TEMP}/bearer-rules/${language}"
-            mkdir -p "$rules"
-            tar -xzf "${archives}/${language}.tar.gz" -C "$rules"
-            count=$(find "$rules" -type f -name '*.yml' | wc -l)
-            if [ "$count" -eq 0 ]; then
-              echo "::error::Bearer rules ${tag} contain no rule for ${language}"
+
+            entries=$(tar -tvzf "$archive")
+            if grep -v '^[-d]' <<< "$entries"; then
+              echo "::error::${language}.tar.gz is empty or holds an entry that is neither a file nor a directory"
               exit 1
             fi
-            echo "${language}: ${count} rule files"
+
+            mkdir -p "$rules"
+            tar -xzf "$archive" -C "$rules"
+            count=$({ grep -rlE --include='*.yml' "^ *- ${language}\$" "$rules" || true; } | wc -l)
+            if [ "$count" -eq 0 ]; then
+              echo "::error::${language}.tar.gz holds no rule for ${language}"
+              exit 1
+            fi
+            echo "${language}: ${count} rules"
           done
         shell: bash
 

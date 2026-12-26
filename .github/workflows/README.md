@@ -364,7 +364,7 @@ Being outside the OSI definition is not what makes Bearer unusual here — CodeQ
 | Remove | Kept green by |
 | --- | --- |
 | `.github/workflows/bearer.yaml` | — |
-| the `aqua:Bearer/bearer` line in [`mise.toml`](../../mise.toml) | `make tool-cooldown-gate` reads the pin from here |
+| the `aqua:Bearer/bearer` line in [`mise.tool.toml`](../../mise.tool.toml) | `make tool-cooldown-gate` reads the pin from here |
 | the `[job."bearer.yaml:bearer"]` section in [`.github/egress.toml`](../egress.toml) | `make egress-check` fails on a job section with no matching workflow |
 | the `bearer.yaml` entry in [`.github/settings/checks.json`](../settings/checks.json) | `make pr-checks-check` fails on an entry with no matching workflow |
 | the two `Bearer Scan` entries in [`scan-issue-report.yaml`](scan-issue-report.yaml) — the `workflow_run` list and `targets` | `licensed-scanners-removal-check.yaml` fails on a registered name no workflow has. If that check is already gone, nothing notices a leftover |
