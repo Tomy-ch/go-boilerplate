@@ -33,6 +33,7 @@
   ".makefiles/markdown/lint.mk": 7,
   ".makefiles/README.ja.md": 4,
   ".makefiles/README.md": 4,
+  ".makefiles/setup/tools.mk": 6,
   "AGENTS.md": 4,
   "CODEX.md": 2,
   "commitlint.config.js": 2,

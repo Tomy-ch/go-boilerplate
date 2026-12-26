@@ -1,15 +1,15 @@
 # クラスタのスキルの共通の本文（ほかのリポジトリと同じ字面で持つ英語の正本）と、本文の SHA-256（改行は LF、SKILL.md は front matter を除く）。
-# 照らすのは scripts/skill-lint（core.ts）で、違えば新しいハッシュを出して落ちる。
+# スキルの検査がこの宣言と本文を照らし、違えば新しいハッシュを出して落ちる。
 # 共通の本文を直すリポジトリは .claude/skills/cluster-bootstrap/references/local.md が決める。写した側は本文もこの宣言も直さない。
 # 共通の本文に、訳への案内の段落・訳のファイル名・リポジトリの名前を入れない。写した側の置き換えの処理が本文を変え、ハッシュが合わなくなる。
 
-".claude/skills/cluster-bootstrap/SKILL.md" = "d1dc8ebf014495798f02ea83997a51aad54be4cca7fe7ac16ff9c004445ac563"
-".claude/skills/cluster-bootstrap/references/stricter-rules.md" = "1c9f73125500f75e820b41cc7679932cd1e3bc4ed34488bf28ebff00273d7169"
-".claude/skills/cluster-lead/SKILL.md" = "0921cb4d47bb565f64c89ac0e998217d26d660960dad31f37c3bce1851131754"
-".claude/skills/cluster-lead/references/decisions-and-owner.md" = "367e6cb0ce088a0ae10af1060472c4da2abcc03176917ce68a4dab6ef1dcc762"
+".claude/skills/cluster-bootstrap/SKILL.md" = "e3e7266d74ece916e77100f6dd566841630a713499d5cd23d428f04b9f7de0d9"
+".claude/skills/cluster-bootstrap/references/stricter-rules.md" = "dc5e6028cf9cd0bf45f2ad0fe24e3d7115de734c0fd41c26a7032b62299b7779"
+".claude/skills/cluster-lead/SKILL.md" = "645f1fb89856ffd2ea33b84e34c51faaac2f91ba4bcc12c08319b1f36ea2fc17"
+".claude/skills/cluster-lead/references/decisions-and-owner.md" = "1c15fd5e94b84d488f7064dc7879763bc0c41dd386c20fa407368537117f5a11"
 ".claude/skills/cluster-lead/references/knowhow-loop.md" = "ee13c871d3a0f10e35dfad292b26e691c89dde708823e9f5b401bceee7595c3a"
-".claude/skills/cluster-lead/references/merge-queue.md" = "3cda5a07548cd676273d34165fae03edd75b2b6828807eeda0af3a3569e0011d"
-".claude/skills/cluster-worker/SKILL.md" = "670f9625800528ee2a7da432a30fe797f9cd3b3c91229b2fd72fa294b8873a63"
-".claude/skills/cluster-worker/references/git-pr.md" = "b19a33f940f0848bb462a48e6b10576729c7cae3fa6315e4ea51d885d2e70d08"
+".claude/skills/cluster-lead/references/merge-queue.md" = "ea1805bde0052af0116d8430b4f4b3b057ab3305e12bf0e5cdc65f5c2f622662"
+".claude/skills/cluster-worker/SKILL.md" = "d73ba85195127365197dc985dc4cf2289673a30049d44c78e3e9a59211a8ea03"
+".claude/skills/cluster-worker/references/git-pr.md" = "bb095a097c86c998eb6fd2b3a63a8958519623d62d00aec9ab2c3abb463b39cd"
 ".claude/skills/cluster-worker/references/review.md" = "628a01552665c8870c74eff328622467ba49ac1a7c9693fc389b1dbe976250ca"
 ".claude/skills/cluster-worker/references/shell.md" = "42cbe1714d8ca8c7c6a1d7e6dc4612edea52d02383eb71a0209682fbbef8828c"

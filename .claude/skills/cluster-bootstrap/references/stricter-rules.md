@@ -17,6 +17,7 @@ conflicts with.** A rule that no row names is not in force, and the default stay
 | *Choice of reviews* | Both reviews run without asking | The owner answers per skill, on an estimate (§3) |
 | *Plans* | The lead approves every plan short of a stop point | The lead approves only the range the row names (§4) |
 | *Delegation* | It holds until the window is replaced | It can have other words, and can end with each assignment (§5) |
+| *Unanswered questions* | The lead decides a question with no answer (`/cluster-lead` §3) | Every such question goes to the owner, each time it comes up |
 | *Closing finished issues* | The lead closes an issue that triage found already done | The lead puts it to the owner with the grounds |
 
 ## 1. Publishing
