@@ -296,6 +296,6 @@ flowchart LR
 | **retry-by-poll** | relay の at-least-once 機構: publish 失敗は `pending` のまま残し、`next_attempt_at` 以降の最初の poll で再送する。二重化回避のため transport retry は無効（`MaxAttempts=1`、D10）。 |
 | **PollInterval / ErrorBackoff** | 進捗なし poll の後の待機（`OUTBOX_POLL_INTERVAL = 1s`）/ DB レベルの `RelayBatch` エラー後の待機（`OUTBOX_ERROR_BACKOFF = 5s`）。満杯だが publish 0 件のバッチは必ず待機させる。 |
 | **BatchSize** | 1 poll で claim する行数（`OUTBOX_BATCH_SIZE = 100`。≤ 0 なら `DefaultBatchSize = 100` へ clamp）。 |
-| **outbox.lag_seconds / outbox.dead / outbox.blocked_streams** | サブシステム固有 SLI（meter `go-boilerplate/outbox`、いずれも `channel` 属性を持つ）: 最古 pending 行の経過秒数 / dead 化した行数 / 先頭が dead で停止しているストリーム数。publish の latency/error は `httpclient` downstream=`outbox` 計装が賄う。 |
+| **outbox.lag_seconds / outbox.dead / outbox.blocked_streams** | サブシステム固有 SLI（meter `<module>/outbox`（`<module>` は Go のモジュール名）、いずれも `channel` 属性を持つ）: 最古 pending 行の経過秒数 / dead 化した行数 / 先頭が dead で停止しているストリーム数。publish の latency/error は `httpclient` downstream=`outbox` 計装が賄う。 |
 | **SupervisedRunner** | relay ループを OnStart で起動し OnStop で cancel + drain するライフサイクルヘルパ（`di/lifecycle`）。 |
 | **OutboxRelayModule** | relay 専用プロセスの fx module。`outboxPublisherModule` を入れ子にして非標準 HTTP profile が他へ漏れないようにする。 |
