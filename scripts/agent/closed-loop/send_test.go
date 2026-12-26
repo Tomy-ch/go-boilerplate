@@ -205,6 +205,16 @@ func Test_deliver(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("gitに、起動元のGIT_の環境変数を渡さない", func(t *testing.T) {
+			t.Parallel()
+
+			env, s := sendEnvironment(t)
+
+			require.NoError(t, deliver(t.Context(), sendOptions{}, launchingClean(t, env), &bytes.Buffer{}))
+			assert.Contains(t, s.calls, "git rev-parse")
+			assert.Contains(t, s.calls, "git config")
+		})
+
 		t.Run("送る予定なら、状態を書かず、GitHubにもモデルにも触れない", func(t *testing.T) {
 			t.Parallel()
 
@@ -324,6 +334,16 @@ func Test_preview(t *testing.T) {
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("gitに、起動元のGIT_の環境変数を渡さない", func(t *testing.T) {
+			t.Parallel()
+
+			env, s := sendEnvironment(t)
+
+			opts := sendOptions{previewWindow: "w1", previewSession: "s1"}
+			require.NoError(t, preview(t.Context(), opts, launchingClean(t, env), &bytes.Buffer{}))
+			assert.Contains(t, s.calls, "git rev-parse")
+		})
 
 		t.Run("要約を出し、GitHubに触れず、状態も書かない", func(t *testing.T) {
 			t.Parallel()
@@ -451,20 +471,25 @@ func Test_environment_source(t *testing.T) {
 
 			var environ []string
 
-			env := environment{root: "/clone", codexHome: "/codex", launch: func(e []string, lock *os.File) exec.Runner {
-				environ = e
+			env := environment{
+				root:      "/clone",
+				codexHome: "/codex",
+				environ:   []string{"PATH=/bin", "GIT_DIR=/other"},
+				launch: func(e []string, lock *os.File) exec.Runner {
+					environ = e
 
-				assert.Nil(t, lock)
+					assert.Nil(t, lock)
 
-				return runnerAnswering(t, "ok", nil)
-			}}
+					return runnerAnswering(t, "ok", nil)
+				},
+			}
 
 			got := env.source(t.Context(), "/clone/.git", "/projects")
 
 			assert.Equal(t, "/projects", got.ClaudeProjects)
 			assert.Equal(t, "/codex", got.CodexHome)
 			assert.Equal(t, "/clone/.git", got.CommonDir)
-			assert.Equal(t, withoutGit(os.Environ()), environ)
+			assert.Equal(t, []string{"PATH=/bin"}, environ)
 
 			out, err := got.Git("status")
 

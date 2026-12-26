@@ -105,7 +105,7 @@ func runSend(ctx context.Context, opts sendOptions, env environment, out io.Writ
 }
 
 func deliver(ctx context.Context, opts sendOptions, env environment, out io.Writer) error {
-	git := env.command(ctx, env.launch(nil, nil), "git")
+	git := env.git(ctx)
 
 	commonDir, err := window.GitCommonDir(git)
 	if err != nil {
@@ -152,7 +152,7 @@ func deliver(ctx context.Context, opts sendOptions, env environment, out io.Writ
 }
 
 func preview(ctx context.Context, opts sendOptions, env environment, out io.Writer) error {
-	commonDir, err := window.GitCommonDir(env.command(ctx, env.launch(nil, nil), "git"))
+	commonDir, err := window.GitCommonDir(env.git(ctx))
 	if err != nil {
 		return xerrors.Wrap(err, notSummarized)
 	}
@@ -209,7 +209,7 @@ func (e environment) source(ctx context.Context, commonDir, claudeProjects strin
 		ClaudeProjects: claudeProjects,
 		CodexHome:      e.codexHome,
 		CommonDir:      commonDir,
-		Git:            transcript.Git(e.command(ctx, e.launch(withoutGit(os.Environ()), nil), "git")),
+		Git:            transcript.Git(e.git(ctx)),
 	}
 }
 

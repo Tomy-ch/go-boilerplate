@@ -25,16 +25,18 @@ func TestConnect(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("originのリポジトリにつなぎ、呼び出しを根で実行する", func(t *testing.T) {
+		t.Run("originのリポジトリにつなぎ、ghを根で実行する", func(t *testing.T) {
 			t.Parallel()
 
 			runner := mock_exec.NewMockRunner(gomock.NewController(t))
-			runner.EXPECT().Output(t.Context(), "/clone", nil, "git", []string{"config", "--local", "--get-all", "remote.origin.url"}).
-				Return([]byte("git@github.com:example/feedback.git\n"), nil)
 			runner.EXPECT().Output(t.Context(), "/clone", nil, "gh", []string{"repo", "view", "github.com/example/feedback", "--json", "url"}).
 				Return([]byte(`{"url":"https://github.com/example/feedback"}`), nil)
 
-			got, err := Connect(t.Context(), runner, "/clone")
+			got, err := Connect(t.Context(), func(args ...string) (string, error) {
+				assert.Equal(t, []string{"config", "--local", "--get-all", "remote.origin.url"}, args)
+
+				return "git@github.com:example/feedback.git\n", nil
+			}, runner, "/clone")
 
 			require.NoError(t, err)
 			assert.Equal(t, GitHub{
@@ -49,11 +51,9 @@ func TestConnect(t *testing.T) {
 		t.Run("originから宛先を決められなければ、ghを呼ばずに失敗する", func(t *testing.T) {
 			t.Parallel()
 
-			runner := mock_exec.NewMockRunner(gomock.NewController(t))
-			runner.EXPECT().Output(gomock.Any(), gomock.Any(), gomock.Any(), "git", gomock.Any()).
-				Return([]byte("git@github-work:example/feedback.git"), nil)
-
-			_, err := Connect(t.Context(), runner, "/clone")
+			_, err := Connect(t.Context(), func(...string) (string, error) {
+				return "git@github-work:example/feedback.git", nil
+			}, mock_exec.NewMockRunner(gomock.NewController(t)), "/clone")
 
 			require.ErrorContains(t, err, "SSH の別名")
 		})

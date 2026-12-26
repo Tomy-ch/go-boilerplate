@@ -100,6 +100,15 @@ func Test_runWeekly(t *testing.T) {
 			assert.Equal(t, []string{"origin", "repo", "feedback", "integrations"}, answers.calls)
 		})
 
+		t.Run("gitに、起動元のGIT_の環境変数を渡さない", func(t *testing.T) {
+			t.Parallel()
+
+			env, answers := weeklyEnvironment(t)
+
+			require.NoError(t, runWeekly(t.Context(), weeklyOptions{consolidationStatus: true}, launchingClean(t, env), &bytes.Buffer{}))
+			assert.Equal(t, []string{"origin", "repo", "common-dir"}, answers.calls)
+		})
+
 		t.Run("--jsonを併せると、統合せずに集計を出す", func(t *testing.T) {
 			t.Parallel()
 
@@ -166,6 +175,25 @@ func Test_runWeekly(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("答えに公開できない文があれば、統合の計画も書き込みも残さず、理由と次にすることを示して失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			env, answers := weeklyEnvironment(t)
+			env.feed = func(context.Context, string, string, string, ...string) (string, error) {
+				return "## 手順\nsources: 1\nkinds: skill\nDB_PASS=hunter2secret\n", nil
+			}
+
+			var out bytes.Buffer
+
+			err := runWeekly(t.Context(), weeklyOptions{consolidate: true}, env, &out)
+
+			require.ErrorContains(t, err, "関心 1 (元 Issue #1) 説明: 秘密に見える")
+			require.ErrorContains(t, err, "元 Issue の節を直してください")
+			assert.NotContains(t, err.Error()+out.String(), "hunter2secret")
+			assert.Equal(t, []string{"origin", "repo", "common-dir", "feedback"}, answers.calls)
+			assert.NoFileExists(t, filepath.Join(env.root, ".git", "gbp-closed-loop", "consolidation-v1.json"))
+		})
 
 		t.Run("リポジトリを確かめられなければ失敗する", func(t *testing.T) {
 			t.Parallel()
@@ -493,7 +521,7 @@ func Test_askConcerns(t *testing.T) {
 				dir, input, command = d, in, append([]string{name}, args...)
 				deadline, ok := ctx.Deadline()
 				assert.True(t, ok)
-				assert.LessOrEqual(t, time.Until(deadline), concernTimeout)
+				assert.LessOrEqual(t, time.Until(deadline), summaryTimeout)
 
 				return "## 手順\nsources: 1\nkinds: skill\n本文\n", nil
 			}
@@ -506,8 +534,7 @@ func Test_askConcerns(t *testing.T) {
 			assert.Contains(t, input, "手順を直す")
 			assert.NotContains(t, strings.Join(command, " "), "手順を直す")
 			assert.Equal(t, []string{
-				"claude", "-p", "--model", "sonnet", "--disallowed-tools",
-				"Read Bash Glob Grep Edit Write NotebookEdit WebFetch WebSearch Task",
+				"claude", "-p", "--model", "sonnet", "--safe-mode", "--tools", "", "--strict-mcp-config", "--no-session-persistence",
 			}, command)
 		})
 
@@ -625,7 +652,6 @@ func Test_writeLines(t *testing.T) {
 }
 
 // weeklyEnvironment は、直近の週に作られた、分類と改善案のある Issue #1 だけを持つ合成の GitHub につながります。
-// claude を呼べばテストを失敗させます。
 func weeklyEnvironment(t *testing.T) (environment, *answers) {
 	t.Helper()
 
@@ -650,21 +676,22 @@ func weeklyEnvironment(t *testing.T) (environment, *answers) {
 			"\"body\":\"```yaml closed-loop\\nwindow_id: w1\\nclient: claude\\n```\\n## Suggested Improvement\\n手順を直す\"}]]",
 	}}
 
-	runner := mock_exec.NewMockRunner(gomock.NewController(t))
-	runner.EXPECT().Output(gomock.Any(), env.root, nil, gomock.Any(), gomock.Any()).AnyTimes().DoAndReturn(
-		func(_ context.Context, _ string, _ []string, name string, args []string) ([]byte, error) {
-			call := callKind(name, args)
-			a.calls = append(a.calls, call)
+	answer := func(_ context.Context, _ string, _ []string, name string, args []string) ([]byte, error) {
+		call := callKind(name, args)
+		a.calls = append(a.calls, call)
 
-			if a.failures[call] {
-				return nil, errAnswer
-			}
+		if a.failures[call] {
+			return nil, errAnswer
+		}
 
-			return []byte(a.out[call]), nil
-		},
-	)
+		return []byte(a.out[call]), nil
+	}
 
-	env.runner = runner
+	gh, git := mock_exec.NewMockRunner(gomock.NewController(t)), mock_exec.NewMockRunner(gomock.NewController(t))
+	gh.EXPECT().Output(gomock.Any(), env.root, nil, "gh", gomock.Any()).AnyTimes().DoAndReturn(answer)
+	git.EXPECT().Output(gomock.Any(), env.root, nil, "git", gomock.Any()).AnyTimes().DoAndReturn(answer)
+
+	env.runner, env.launch = gh, launching(git)
 
 	return env, a
 }
@@ -720,7 +747,7 @@ func callKind(name string, args []string) string {
 func connect(t *testing.T, env environment) weekly.GitHub {
 	t.Helper()
 
-	github, err := weekly.Connect(t.Context(), env.runner, env.root)
+	github, err := weekly.Connect(t.Context(), env.git(t.Context()), env.runner, env.root)
 	require.NoError(t, err)
 
 	return github

@@ -9,11 +9,14 @@ import (
 
 	"go-boilerplate/pkg/xerrors"
 	"go-boilerplate/scripts/agent/closed-loop/issue"
+	"go-boilerplate/scripts/agent/closed-loop/reading"
 )
 
 const (
 	evidenceHeading = "## 根拠"
 	noFinding       = "該当なし"
+	// maxIndent は、見出しとみなす行の頭の空白の数の上限です。
+	maxIndent = 3
 )
 
 const promptIntro = `以下は、AI 開発セッションごとに記録された Feedback Issue です。
@@ -39,7 +42,9 @@ kinds: <その関心の分類をカンマ区切りで。根拠にした Issue �
 - 無理にまとめない。関係の無いものを 1 つにすると、レトロがどちらにも着手できなくなる。`
 
 var (
+	errMisread     = xerrors.New("統合: 決めた形でない関心があるので、GitHub に書かずに止めました。もう一度動かすと答えを作り直します")
 	errUnsupported = xerrors.New("統合: 根拠が裏付ける分類の無い関心があります")
+	errRefused     = xerrors.New("統合: 公開できない文があるので、GitHub に書かずに止めました。もう一度動かすと答えを作り直します。同じ所で止まるなら、元 Issue の節を直してください")
 	errNoConcern   = xerrors.New("統合: 関心へ分解できませんでした")
 )
 
@@ -69,6 +74,40 @@ type concernBlock struct {
 	sources []int
 	kinds   []string
 	lines   []string
+	// sourcesLines と kindsLines は、それぞれの行の数です。
+	sourcesLines int
+	kindsLines   int
+}
+
+// defect は、関心を取り違えて読んだおそれのある形なら、その理由を返します。説明の中の見出しで分けた残りや、説明の中の
+// 行で根拠を上書きした関心が当たります。
+func (b concernBlock) defect() string {
+	switch {
+	case b.sourcesLines == 0:
+		return "sources: の行が無い"
+	case b.sourcesLines > 1 || b.kindsLines > 1:
+		return "sources: か kinds: の行が 2 つ以上ある"
+	default:
+		return ""
+	}
+}
+
+// publishable は、題と説明を公開できる形に直した関心を返します。公開できないものがあれば、それぞれの理由を返します。
+func (c Concern) publishable() (Concern, []string) {
+	var (
+		reasons []string
+		refusal reading.Refusal
+	)
+
+	if c.Title, refusal = reading.Publishable(c.Title); refusal != reading.Accepted {
+		reasons = append(reasons, "題: "+string(refusal))
+	}
+
+	if c.Body, refusal = reading.Publishable(c.Body); refusal != reading.Accepted {
+		reasons = append(reasons, "説明: "+string(refusal))
+	}
+
+	return c, reasons
 }
 
 // HasFinding は、節に所見が書かれているかどうかを返します。空か「該当なし」で始まる節は偽です。
@@ -130,28 +169,65 @@ func Prompt(targets []Source) string {
 	return b.String()
 }
 
-// ParseConcerns は、モデルの答えを関心に分けます。targets に無い根拠の番号は除き、根拠の残らない関心は落とします。
-// 関心が 1 つも残らなければ失敗します。根拠が裏付ける分類の無い関心があっても、全体を失敗させます。落とすと、
-// 同じ根拠を持つ別の関心が元 Issue を閉じ、どこにも残りません。
+// ParseConcerns は、モデルの答えから、targets に根拠がある関心を返します。ほかの根拠は除きます。関心が無いか、
+// どれかの関心が、決めた形でないか、根拠が残らないか、根拠が裏付ける分類を持たないか、公開できなければ、全体を失敗させます。
+// 関心ごとの失敗には、答えの中の順番と、あれば根拠の番号を示し、題と説明は含めません。
 func ParseConcerns(output string, targets []Source) ([]Concern, error) {
-	var concerns []Concern
+	var (
+		concerns                      []Concern
+		misread, unsupported, refused []string
+	)
 
-	for _, block := range splitConcerns(output) {
+	for i, block := range splitConcerns(output) {
+		position := "関心 " + strconv.Itoa(i+1)
+
+		if defect := block.defect(); defect != "" {
+			misread = append(misread, position+": "+defect)
+
+			continue
+		}
+
 		sources := slices.DeleteFunc(block.sources, func(number int) bool {
 			return !slices.ContainsFunc(targets, func(t Source) bool { return t.Number == number })
 		})
 		if len(sources) == 0 {
+			misread = append(misread, position+": sources: に材料の番号が無い")
+
 			continue
 		}
 
+		place := position + " (元 Issue " + References(sources) + ")"
+
 		kinds := supportedKinds(block.kinds, sources, targets)
 		if len(kinds) == 0 {
-			return nil, xerrors.Wrap(errUnsupported, block.title)
+			unsupported = append(unsupported, place)
 		}
 
-		concerns = append(concerns, Concern{
-			Title: block.title, Body: strings.TrimSpace(strings.Join(block.lines, "\n")), Sources: sources, Kinds: kinds,
-		})
+		concern, reasons := Concern{
+			Title: block.title, Body: strings.Join(block.lines, "\n"), Sources: sources, Kinds: kinds,
+		}.publishable()
+		if len(reasons) > 0 {
+			refused = append(refused, place+" "+strings.Join(reasons, "、"))
+		}
+
+		concerns = append(concerns, concern)
+	}
+
+	var failures []error
+	if len(misread) > 0 {
+		failures = append(failures, xerrors.Wrap(errMisread, strings.Join(misread, " / ")))
+	}
+
+	if len(refused) > 0 {
+		failures = append(failures, xerrors.Wrap(errRefused, strings.Join(refused, " / ")))
+	}
+
+	if len(unsupported) > 0 {
+		failures = append(failures, xerrors.Wrap(errUnsupported, strings.Join(unsupported, " / ")))
+	}
+
+	if len(failures) > 0 {
+		return nil, xerrors.Join(failures...)
 	}
 
 	if len(concerns) == 0 {
@@ -161,11 +237,12 @@ func ParseConcerns(output string, targets []Source) ([]Concern, error) {
 	return concerns, nil
 }
 
+// splitConcerns は、答えを H2 の見出しごとに分けます。題の無い見出しも 1 つに数えます。
 func splitConcerns(output string) []concernBlock {
 	var blocks []concernBlock
 
 	for raw := range strings.SplitSeq(output, "\n") {
-		if title, ok := issue.Heading(raw); ok {
+		if title, ok := concernTitle(raw); ok {
 			blocks = append(blocks, concernBlock{title: title})
 
 			continue
@@ -179,14 +256,38 @@ func splitConcerns(output string) []concernBlock {
 
 		if list, ok := strings.CutPrefix(line, "sources:"); ok {
 			block.sources = numbersIn(list)
+			block.sourcesLines++
 		} else if list, ok := strings.CutPrefix(line, "kinds:"); ok {
 			block.kinds = namesIn(list)
+			block.kindsLines++
 		} else {
 			block.lines = append(block.lines, strings.TrimRightFunc(raw, unicode.IsSpace))
 		}
 	}
 
 	return blocks
+}
+
+func concernTitle(line string) (string, bool) {
+	text := strings.TrimLeft(line, " ")
+	indent := len(line) - len(text)
+
+	rest, marked := strings.CutPrefix(text, "##")
+	title := strings.TrimSpace(rest)
+
+	if marked && title == "" {
+		return "", indent <= maxIndent
+	}
+
+	if indent == 0 {
+		return issue.Heading(line)
+	}
+
+	if indent > maxIndent || !marked || strings.TrimLeft(rest, " \t") == rest {
+		return "", false
+	}
+
+	return title, true
 }
 
 func numbersIn(list string) []int {
@@ -229,7 +330,6 @@ func supportedKinds(named []string, sources []int, targets []Source) []issue.Kin
 	return kinds
 }
 
-// integrationBody は、統合 Issue の本文です。末尾の根拠の一覧は sourcesIn が読み返します。
 func integrationBody(c Concern) string {
 	var b strings.Builder
 

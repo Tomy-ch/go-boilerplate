@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"go-boilerplate/pkg/exec"
 	mock_exec "go-boilerplate/pkg/exec/mock"
 	"go-boilerplate/pkg/xerrors"
 	"go-boilerplate/scripts/agent/closed-loop/event"
@@ -43,11 +45,10 @@ func newEnvironment(t *testing.T) environment {
 	return environment{
 		root:   root,
 		now:    time.Date(2026, time.September, 5, 0, 0, 0, 0, time.UTC),
-		runner: runnerAnswering(t, filepath.Join(root, ".git")+"\n", nil),
+		launch: launching(runnerAnswering(t, filepath.Join(root, ".git")+"\n", nil)),
 	}
 }
 
-// runnerAnswering は、どのコマンドにも同じ答えを返します。
 func runnerAnswering(t *testing.T, out string, err error) *mock_exec.MockRunner {
 	t.Helper()
 
@@ -55,6 +56,33 @@ func runnerAnswering(t *testing.T, out string, err error) *mock_exec.MockRunner 
 	runner.EXPECT().Output(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return([]byte(out), err).AnyTimes()
 
 	return runner
+}
+
+func launchingClean(t *testing.T, env environment) environment {
+	t.Helper()
+
+	next := env.launch
+	env.environ = []string{"PATH=/bin", "GIT_DIR=/other"}
+	env.launch = func(environ []string, lock *os.File) exec.Runner {
+		runner := mock_exec.NewMockRunner(gomock.NewController(t))
+		runner.EXPECT().Output(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).AnyTimes().DoAndReturn(
+			func(ctx context.Context, dir string, extra []string, name string, args []string) ([]byte, error) {
+				if name == "git" {
+					assert.Equal(t, []string{"PATH=/bin"}, environ)
+				}
+
+				return next(environ, lock).Output(ctx, dir, extra, name, args)
+			},
+		)
+
+		return runner
+	}
+
+	return env
+}
+
+func launching(runner exec.Runner) launcher {
+	return func([]string, *os.File) exec.Runner { return runner }
 }
 
 func put(t *testing.T, root, name, content string) {
@@ -163,7 +191,7 @@ func Test_runReport(t *testing.T) {
 
 			env := newEnvironment(t)
 			cause := xerrors.New("exit status 128")
-			env.runner = runnerAnswering(t, "", cause)
+			env.launch = launching(runnerAnswering(t, "", cause))
 
 			require.ErrorIs(t, runReport(t.Context(), reportOptions{}, env, &bytes.Buffer{}), cause)
 		})

@@ -11,25 +11,47 @@ import (
 )
 
 const (
+	// Accepted は、公開できることを表します。
+	Accepted Refusal = ""
+	// RefusedSensitive は、秘密情報らしき形を含むことを表します。
+	RefusedSensitive Refusal = "秘密に見える"
+	// RefusedEmpty は、文が空であることを表します。
+	RefusedEmpty Refusal = "空"
+	// RefusedMarkup は、公開できる形に直すと何も残らないことを表します。
+	RefusedMarkup Refusal = "公開できる形に直すと空になる"
+)
+
+const (
 	// minQuote と maxQuote は、引用とみなす一致の長さです。UTF-16 の単位で数えます。
 	minQuote = 10
 	maxQuote = 40
 	// proseWords は、ASCII だけの文を文章とみなす語の数です。
 	proseWords = 5
+	// maxPath は、引用符の無い場所として根の後に読むバイト数と、クエリとして読むバイト数です。
+	maxPath    = 4096
 	omittedURL = "（URL 省略）"
+	// omittedPath は、手元のファイルの場所の代わりに置く文です。
+	omittedPath = "（パス省略）"
+	// pathEnd は、手元のファイルの場所を区切る文字です。
+	pathEnd    = spaces + "`" + `"'<>|、。，．「」『』（）【】`
 	githubHost = `[Gg][Ii][Tt][Hh][Uu][Bb]\.[Cc][Oo][Mm]`
 )
 
-var githubURL = foldASCII("http") + `[Ss]?://(?:` + foldASCII("redirect") + `\.)?` + githubHost + `/[\w./#-]*`
+// urlTail は、URL に続く 1 文字です。
+const urlTail = `[^\t\n\v\f\r ()<>` + "`" + `"'\x{80}-\x{10FFFF}]`
+
+var githubURL = foldASCII("http") + `[Ss]?://(?:` + foldASCII("redirect") + `\.)?` + githubHost + `/`
 
 var (
-	fenceLinePattern = regexp.MustCompile(`(^|[` + lineBreaks + `])[ \t>]*(?:` + "```" + `|~~~)[^` + lineBreaks + `]*`)
-	htmlBlockPattern = regexp.MustCompile(`(^|[` + lineBreaks + `])([ \t>*+-]*)<([A-Za-z/!?])`)
-	mentionPattern   = regexp.MustCompile(`(^|[^A-Za-z0-9])@([A-Za-z0-9])`)
-	filePathPattern  = regexp.MustCompile(`[\w.-]+(?:/[\w.-]+)+`)
-	githubURLPattern = regexp.MustCompile(githubURL)
-	fileNamePattern  = regexp.MustCompile(`\.(?:md|ya?ml|[jt]sx?|json|go|sh|sql)$`)
-	nonASCIIPattern  = regexp.MustCompile(`[^\x21-\x7e` + spaces + `]`)
+	fenceLinePattern    = regexp.MustCompile(`(^|[` + lineBreaks + `])[ \t>]*(?:` + "```" + `|~~~)[^` + lineBreaks + `]*`)
+	leadingFencePattern = regexp.MustCompile(`^(?:[` + spaces + `>]*(?:` + "```" + `|~~~)[^` + lineBreaks + `]*)+`)
+	fenceStartPattern   = regexp.MustCompile("^[ >]*(?:```+|~~~+) ?")
+	htmlBlockPattern    = regexp.MustCompile(`(^|[` + lineBreaks + `])([ \t>*+-]*)<([A-Za-z/!?])`)
+	mentionPattern      = regexp.MustCompile(`(^|[^A-Za-z0-9])@([A-Za-z0-9])`)
+	filePathPattern     = regexp.MustCompile(`[\w.-]+(?:/[\w.-]+)+`)
+	githubURLPattern    = regexp.MustCompile(githubURL + `[\w./#-]*`)
+	fileNamePattern     = regexp.MustCompile(`\.(?:md|ya?ml|[jt]sx?|json|go|sh|sql)$`)
+	nonASCIIPattern     = regexp.MustCompile(`[^\x21-\x7e` + spaces + `]`)
 	// wordedNamePattern は、鍵の接頭辞と同じ綴りで始まる、枝やスキルの名前です。英字だけの短い語と短い数字を
 	// つないだものに限ります。
 	wordedNamePattern = regexp.MustCompile(`\b[spr]k(?:[-_](?:[a-z]{1,15}|[0-9]{1,4}))+([^\w-]|$)`)
@@ -40,7 +62,18 @@ var (
 	threadStart = regexp.MustCompile(`^(?:` + foldASCII("www") + `\.)?` + githubHost + `(/[\w.-]+/[\w.-]+/(?:` +
 		foldASCII("issues") + `|` + foldASCII("pull") + `|` + foldASCII("discussions") + `)/[0-9])`)
 	githubURLStart = regexp.MustCompile(`^` + githubURL)
-	urlStart       = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*://[^\t\n\v\f\r ()<>` + "`" + `"'\x{80}-\x{10FFFF}]+`)
+	schemeStart    = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*://`)
+	localRootStart = regexp.MustCompile(`^(?:file://|~/|\$(?:HOME|\{HOME\})/|/(?:Users|home|root|private|tmp|var/folders|Volumes)/|` +
+		`(?:[A-Za-z]:\\|\\\\)(?:[^\\` + "`" + `"'<>|:、。` + lineBreaks + `]+\\)*|[A-Za-z]:/)`)
+	queryRestStart = regexp.MustCompile(`^[^` + pathEnd + `]*`)
+	pathRestStart  = regexp.MustCompile(`^(?:\\ |[^` + pathEnd + `])*`)
+	lineStart      = regexp.MustCompile(`^[^\n\r]*`)
+	lastExtension  = regexp.MustCompile(`^.*\.[A-Za-z][A-Za-z0-9._~@%+=#$&-]*`)
+	// optionAfter は、` の中で、拡張子のある名前の後に続く引数です。
+	optionAfter  = regexp.MustCompile(`\.[A-Za-z][A-Za-z0-9]*( --?[A-Za-z][^/\\.=]*(?:=[^/\\]*)?)$`)
+	urlTailStart = regexp.MustCompile(`^` + urlTail + `*`)
+	// plainTail は、公開してよい GitHub の URL の、ホストより後です。終わりの記号は、文のものとみなします。
+	plainTail      = regexp.MustCompile(`^[\w./#-]*[,:;!?*|\]]*$`)
 	referenceStart = regexp.MustCompile(`^([\w-]+/[\w.-]+)#([0-9]+)`)
 )
 
@@ -57,7 +90,34 @@ var observationLines = []*regexp.Regexp{
 	regexp.MustCompile(`^  [A-Za-z0-9][\w-]*: [0-9]+$`),
 }
 
-// PublishableObservation は、観測ブロックが決めた形の行だけででき、秘密情報らしき形を含まないかどうかを返します。
+// Refusal は、公開できない理由です。
+type Refusal string
+
+// Publishable は、text を公開できる形に直し、Accepted とともに返します。直す前か後の文に秘密情報らしき形があれば拒みます。
+// 公開できなければ、空の文と理由を返します。
+func Publishable(text string) (string, Refusal) {
+	if trim(text) == "" {
+		return "", RefusedEmpty
+	}
+
+	if LooksSecret(text) {
+		return "", RefusedSensitive
+	}
+
+	published := neutralize(rewrite(text, localPath))
+
+	switch {
+	case published == "":
+		return "", RefusedMarkup
+	case LooksSecret(published):
+		return "", RefusedSensitive
+	default:
+		return published, Accepted
+	}
+}
+
+// PublishableObservation は、block が決めた囲みと項目だけでできた観測ブロックで、秘密情報らしき形を含まないかどうかを
+// 返します。枝やスキルの名前によくある形は、秘密情報とみなしません。
 func PublishableObservation(block string) bool {
 	lines := strings.Split(block, "\n")
 	last := len(lines) - 1
@@ -79,18 +139,18 @@ func PublishableObservation(block string) bool {
 func publishableSections(sections map[string]string, candidates []candidate) map[string]string {
 	excerpts := make([]string, 0, len(candidates))
 	for _, c := range candidates {
-		excerpts = append(excerpts, neutralize(c.text))
+		excerpts = append(excerpts, quotable(c.text)...)
 	}
 
 	kept := map[string]string{}
 
 	for name, text := range sections {
-		published := neutralize(text)
-		if published == "" || LooksSecret(published) {
+		published, refusal := Publishable(text)
+		if refusal != Accepted {
 			continue
 		}
 
-		compared := comparison(published)
+		compared := comparison(neutralize(text))
 		if !slices.ContainsFunc(excerpts, func(e string) bool { return quotes(compared, e) }) {
 			kept[name] = published
 		}
@@ -102,19 +162,39 @@ func publishableSections(sections map[string]string, candidates []candidate) map
 // neutralize は、後ろの節を隠す記法、ほかのリポジトリのスレッドに逆リンクを残す書き方、GitHub 以外の URL、
 // メンションを、害の無い表記に直します。
 func neutralize(text string) string {
-	text = fenceLinePattern.ReplaceAllString(text, "$1")
+	// 端の空白を最後に除くと、その後ろの囲みやタグが行の頭に来て、直す前の形に戻る。
+	text = trim(leadingFencePattern.ReplaceAllString(text, ""))
+
+	return disarm(fenceLinePattern.ReplaceAllString(text, "$1"))
+}
+
+// quotable は、1 行の抜粋を、節と比べる形に直します。形は 1 つとは限りません。
+func quotable(excerpt string) []string {
+	fence := fenceStartPattern.FindString(excerpt)
+	if fence == "" {
+		return []string{disarm(excerpt)}
+	}
+
+	said := trim(excerpt[len(fence):])
+	_, rest, _ := strings.Cut(said, " ")
+
+	return []string{disarm(said), disarm(rest)}
+}
+
+func disarm(text string) string {
 	text = strings.ReplaceAll(text, "<!--", "&lt;!--")
-	text = htmlBlockPattern.ReplaceAllString(text, "$1$2&lt;$3")
 	text = rewrite(text, githubThread)
 	text = rewrite(text, foreignURL)
 	text = rewrite(text, shortReference)
+	// 参照を URL に直すと、前の < がタグの始まりになる。
+	text = htmlBlockPattern.ReplaceAllString(text, "$1$2&lt;$3")
 	text = mentionPattern.ReplaceAllString(text, "$1＠$2")
 
 	return trim(text)
 }
 
-// rewrite は、text の各位置で find を試し、当たった長さを置き換えます。find は、その位置の前と後ろの文を受け取り、
-// 当たらなければ長さ 0 を返します。
+// rewrite は、find が当たった範囲を置き換えます。find は、rest の先頭から置き換えるバイト数と、代わりの文を返します。
+// 当たらなければ、長さ 0 を返します。
 func rewrite(text string, find func(before, rest string) (int, string)) string {
 	var b strings.Builder
 
@@ -143,23 +223,69 @@ func githubThread(before, rest string) (int, string) {
 	return len(m[0]) - len(m[1]), "redirect.github.com"
 }
 
-// foreignURL は、GitHub のクエリの無い URL を除いて、URL を伏せます。
 func foreignURL(before, rest string) (int, string) {
-	if known := githubURLStart.FindString(rest); known != "" && !strings.HasPrefix(rest[len(known):], "?") {
+	if first, _ := utf8.DecodeRuneInString(rest); !isLetter(first) || endsInName(before, "") || insideScheme(before) {
 		return 0, ""
 	}
 
-	if endsInName(before, "") {
+	if known := githubURLStart.FindString(rest); known != "" {
+		if _, plain := readTail(rest[len(known):]); plain {
+			return 0, ""
+		}
+	}
+
+	scheme := schemeStart.FindString(rest)
+	if scheme == "" {
 		return 0, ""
 	}
 
-	return len(urlStart.FindString(rest)), omittedURL
+	length, _ := readTail(rest[len(scheme):])
+	if length == 0 {
+		return 0, ""
+	}
+
+	return len(scheme) + length, omittedURL
+}
+
+// readTail は、URL の続き rest の長さと、そのまま公開してよい GitHub の URL の続きかどうかを返します。? の後は、
+// ASCII でない文字もクエリとみなします。
+func readTail(rest string) (int, bool) {
+	tail := urlTailStart.FindString(rest)
+	after := rest[len(tail):]
+
+	if !strings.Contains(tail, "?") {
+		return len(tail), plainTail.MatchString(tail)
+	}
+
+	query := queryRestStart.FindString(head(after, maxPath))
+
+	return len(tail) + balanced(query), plainTail.MatchString(tail) && endsArgument(after)
+}
+
+// insideScheme は、before の終わりが、前の位置で URL のスキームの頭として試した並びの途中かどうかを返します。
+func insideScheme(before string) bool {
+	for i := len(before) - 1; i >= 0; i-- {
+		r := rune(before[i])
+		if !strings.ContainsRune("+.-", r) && (!isWord(r) || r == '_') {
+			return false
+		}
+
+		if isLetter(r) && !endsInName(before[:i], "") {
+			return true
+		}
+	}
+
+	return false
 }
 
 // shortReference は、owner/name#番号 を、逆リンクを残さない URL に直します。ファイル名に続く番号は直しません。
 func shortReference(before, rest string) (int, string) {
+	if endsInName(before, "./-") {
+		return 0, ""
+	}
+
 	m := referenceStart.FindStringSubmatch(rest)
-	if m == nil || endsInName(before, "./-") || startsInName(rest[len(m[0]):]) {
+	if m == nil || startsInName(rest[len(m[0]):]) {
 		return 0, ""
 	}
 
@@ -167,7 +293,108 @@ func shortReference(before, rest string) (int, string) {
 		return len(m[0]), m[0]
 	}
 
-	return len(m[0]), "https://redirect.github.com/" + m[1] + "/issues/" + m[2]
+	link := "https://redirect.github.com/" + m[1] + "/issues/" + m[2]
+
+	if length, plain := readTail(rest[len(m[0]):]); !plain {
+		return len(m[0]) + length, omittedURL
+	}
+
+	// 離さないと、+ の前の語はスキームに、# の前の URL はこのリンクまで続くものになる。
+	if strings.HasSuffix(before, "+") || strings.HasSuffix(before, "#") {
+		link = " " + link
+	}
+
+	return len(m[0]), link
+}
+
+// localPath は、手元のファイルの場所を伏せます。決めた根（/Users/ や ~/ など）で始まるものだけに当たり、相対パスは残します。
+func localPath(before, rest string) (int, string) {
+	root := localRootStart.FindString(rest)
+	if root == "" || endsInName(before, ".-/") {
+		return 0, ""
+	}
+
+	if quoted := quotedLength(before, rest); quoted > 0 {
+		return quoted, omittedPath
+	}
+
+	tail := pathRestStart.FindString(head(rest[len(root):], maxPath))
+
+	return len(root) + pathLength(tail[:balanced(tail)]), omittedPath
+}
+
+// head は、text の先頭の、limit バイトまでです。文字の途中では切りません。
+func head(text string, limit int) string {
+	if len(text) <= limit {
+		return text
+	}
+
+	for limit > 0 && !utf8.RuneStart(text[limit]) {
+		limit--
+	}
+
+	return text[:limit]
+}
+
+// pathLength は、根に続く文のうち、場所とみなす長さです。最後の名前が拡張子で終われば、そこまでとします。ほかは、
+// 文との境を決められないので、すべてとします。
+func pathLength(tail string) int {
+	// 逃がした空白の \ は、区切りではない。
+	last := strings.LastIndexAny(strings.ReplaceAll(tail, `\ `, "  "), `/\`)
+
+	if end := len(lastExtension.FindString(tail)); end > max(last, 0) && !strings.HasPrefix(tail[end:], `\ `) {
+		return end
+	}
+
+	return len(tail)
+}
+
+// quotedLength は、引用符で囲まれた場所の長さです。囲まれていなければ 0 です。閉じる所を決められなければ、行の終わりまで
+// とします。
+func quotedLength(before, rest string) int {
+	quote, size := utf8.DecodeLastRuneInString(before)
+	if size == 0 || !strings.ContainsRune("`"+`"'`, quote) {
+		return 0
+	}
+
+	end := strings.IndexAny(rest, "\n\r"+string(quote))
+	if end < 0 || !strings.HasPrefix(rest[end:], string(quote)) {
+		return len(lineStart.FindString(rest))
+	}
+
+	if quote != '`' {
+		if after := rest[end+1:]; strings.HasSuffix(rest[:end], `\`) || strings.HasPrefix(after, `\`) || startsInQuote(after) {
+			return len(lineStart.FindString(rest))
+		}
+
+		return end
+	}
+
+	if option := optionAfter.FindStringSubmatchIndex(rest[:end]); option != nil {
+		return option[2]
+	}
+
+	return end
+}
+
+// balanced は、開いていない閉じ括弧の手前までの長さです。
+func balanced(text string) int {
+	depth := 0
+
+	for i, r := range text {
+		switch r {
+		case '(':
+			depth++
+		case ')':
+			depth--
+		}
+
+		if depth < 0 {
+			return i
+		}
+	}
+
+	return len(text)
 }
 
 // endsInName は、text が ASCII の英数字か下線か、extra のどれかで終わるかどうかを返します。
@@ -184,17 +411,20 @@ func startsInName(text string) bool {
 }
 
 func isWord(r rune) bool {
-	return r == '_' || (r >= '0' && r <= '9') || (r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z')
+	return r == '_' || (r >= '0' && r <= '9') || isLetter(r)
 }
 
-// comparison は、URL とパス、空白と引用の記号を除き、引用かどうかを比べる形にします。
+func isLetter(r rune) bool {
+	return (r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z')
+}
+
 func comparison(published string) string {
 	published = strings.ReplaceAll(published, omittedURL, "")
 	published = githubURLPattern.ReplaceAllString(published, "")
 	published = filePathPattern.ReplaceAllString(published, "")
 
 	return units(strings.Map(func(r rune) rune {
-		if isSpace(r) || r == '>' || r == '`' {
+		if isSpace(r) || strings.ContainsRune(">`~", r) {
 			return -1
 		}
 

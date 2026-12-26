@@ -8,10 +8,12 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"go-boilerplate/pkg/uuid"
 	"go-boilerplate/pkg/xerrors"
 	"go-boilerplate/scripts/agent/closed-loop/issue"
+	"go-boilerplate/scripts/agent/closed-loop/reading"
 	"go-boilerplate/scripts/lib/atomicwrite"
 )
 
@@ -74,7 +76,6 @@ type planSource struct {
 	Stage  stage  `json:"stage"`
 }
 
-// newPlan は、concerns をまだ何も書き込んでいない計画にします。
 func newPlan(repository string, concerns []Concern, newID func() (uuid.UUID, error)) (*plan, error) {
 	p := &plan{Version: planVersion, Repository: repository}
 
@@ -102,7 +103,7 @@ func newPlan(repository string, concerns []Concern, newID func() (uuid.UUID, err
 	return p, p.validate()
 }
 
-// loadPlan は、保存した計画を読みます。計画が無ければ nil です。
+// loadPlan は、repository の保存した計画を読みます。計画が無ければ nil, nil を返し、別のリポジトリの計画は拒みます。
 func loadPlan(directory, repository string) (*plan, error) {
 	content, err := os.ReadFile(filepath.Join(directory, planFile)) //nolint:gosec // 起動した checkout の記録の置き場
 	if xerrors.Is(err, fs.ErrNotExist) {
@@ -215,7 +216,6 @@ func (p *plan) validate() error {
 	return nil
 }
 
-// referenced は、関心が根拠にした元 Issue の番号を、重ならないように返します。
 func (p *plan) referenced() []int {
 	var numbers []int
 	for _, destination := range p.Destinations {
@@ -230,7 +230,8 @@ func (p *plan) complete() bool {
 		!slices.ContainsFunc(p.Sources, func(s *planSource) bool { return s.Stage != stageClosed })
 }
 
-// destinationsOf は、元 Issue を畳んだ統合 Issue の番号です。まだ作れていない統合 Issue があれば偽です。
+// destinationsOf は、source を根拠にする統合 Issue の番号を返します。まだ作れたと分からないものがその中にあれば
+// nil, false、根拠にするものが無ければ nil, true です。
 func (p *plan) destinationsOf(source int) ([]int, bool) {
 	var numbers []int
 
@@ -249,6 +250,37 @@ func (p *plan) destinationsOf(source int) ([]int, bool) {
 	return numbers, true
 }
 
+// publishable は、作成に着手していない統合先の題と説明を、公開できる形に直します。公開できない文があれば、どの統合先も
+// 変えずに失敗します。
+func (p *plan) publishable() error {
+	concerns := make([]Concern, len(p.Destinations))
+
+	var refused []string
+
+	for i, d := range p.Destinations {
+		if concerns[i] = d.Concern; d.Progress.Stage != stagePending {
+			continue
+		}
+
+		concern, reasons := d.Concern.publishable()
+		if len(reasons) > 0 {
+			refused = append(refused, fmt.Sprintf("統合先 %d (元 Issue %s) %s", i+1, References(concern.Sources), strings.Join(reasons, "、")))
+		}
+
+		concerns[i] = concern
+	}
+
+	if len(refused) > 0 {
+		return xerrors.Wrap(errUnpublishable, strings.Join(refused, " / "))
+	}
+
+	for i, d := range p.Destinations {
+		d.Concern = concerns[i]
+	}
+
+	return nil
+}
+
 func (p *plan) status() []string {
 	lines := make([]string, 0, len(p.Destinations)+len(p.Sources))
 
@@ -263,7 +295,7 @@ func (p *plan) status() []string {
 		default:
 		}
 
-		lines = append(lines, fmt.Sprintf("  統合先 %d: %s %s (元 Issue %s)", i+1, state, d.Concern.Title, References(d.Concern.Sources)))
+		lines = append(lines, fmt.Sprintf("  統合先 %d: %s %s (元 Issue %s)", i+1, state, d.title(), References(d.Concern.Sources)))
 	}
 
 	for _, s := range p.Sources {
@@ -291,6 +323,16 @@ func (p *plan) sourceState(s *planSource) string {
 	}
 
 	return "参照コメント待ち"
+}
+
+// title は、表示する題です。公開できる形に直し、直せなければ伏せます。
+func (d *planDestination) title() string {
+	title, refusal := reading.Publishable(d.Concern.Title)
+	if refusal != reading.Accepted {
+		return "(題は公開できないので省略)"
+	}
+
+	return title
 }
 
 func (d *planDestination) valid() bool {

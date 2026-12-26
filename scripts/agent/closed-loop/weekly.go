@@ -12,19 +12,11 @@ import (
 	"os/signal"
 	"strings"
 	"syscall"
-	"time"
 
 	"go-boilerplate/pkg/xerrors"
 	"go-boilerplate/scripts/agent/closed-loop/report"
 	"go-boilerplate/scripts/agent/closed-loop/weekly"
 	"go-boilerplate/scripts/agent/closed-loop/window"
-)
-
-const (
-	concernTimeout = 3 * time.Minute
-	// deniedTools は、claude に使わせない組み込みの道具です。材料はどれも渡した文にあるので、読み書きと外へ出る道具を
-	// 落とします。拒否は名前の合う道具に効き、MCP の道具（mcp__*）はこの一覧に入れていません。
-	deniedTools = "Read Bash Glob Grep Edit Write NotebookEdit WebFetch WebSearch Task"
 )
 
 var errBlocked = xerrors.New("統合を最後まで進められませんでした")
@@ -48,9 +40,8 @@ func parseWeeklyOptions(args []string) (weeklyOptions, error) {
 	return opts, parseFlags(flags, args)
 }
 
-// runWeekly は、週次の集計を出すか、統合を進めるか、統合の進み具合を出します。
 func runWeekly(ctx context.Context, opts weeklyOptions, env environment, out io.Writer) error {
-	github, err := weekly.Connect(ctx, env.runner, env.root)
+	github, err := weekly.Connect(ctx, env.git(ctx), env.runner, env.root)
 	if err != nil {
 		return err
 	}
@@ -171,11 +162,7 @@ func askConcerns(ctx context.Context, env environment, github weekly.GitHub, out
 		return nil, nil
 	}
 
-	ctx, cancel := context.WithTimeout(ctx, concernTimeout)
-	defer cancel()
-
-	answer, err := env.feed(ctx, os.TempDir(), weekly.Prompt(targets),
-		"claude", "-p", "--model", "sonnet", "--disallowed-tools", deniedTools)
+	answer, err := env.model(ctx)(weekly.Prompt(targets))
 	if err != nil {
 		return nil, err
 	}

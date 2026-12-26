@@ -70,10 +70,29 @@ func Test_environment_git(t *testing.T) {
 			runner := mock_exec.NewMockRunner(gomock.NewController(t))
 			runner.EXPECT().Output(t.Context(), "/clone", nil, "git", []string{"status", "-s"}).Return([]byte("M a\n"), nil)
 
-			out, err := environment{root: "/clone", runner: runner}.git(t.Context())("status", "-s")
+			out, err := environment{root: "/clone", launch: launching(runner)}.git(t.Context())("status", "-s")
 
 			require.NoError(t, err)
 			assert.Equal(t, "M a\n", out)
+		})
+
+		t.Run("起動元の環境変数が別のリポジトリや設定を指していても、自分のリポジトリを読む", func(t *testing.T) {
+			t.Parallel()
+
+			own, other := repositoryOf(t, "own"), repositoryOf(t, "other")
+			env := environment{root: own, launch: launch, environ: append(gitEnvironment(),
+				"GIT_DIR="+filepath.Join(other, ".git"), "GIT_CONFIG="+filepath.Join(other, ".git", "config"),
+			)}
+
+			remote, err := env.git(t.Context())("config", "--local", "--get-all", "remote.origin.url")
+
+			require.NoError(t, err)
+			assert.Equal(t, "https://github.com/example/own\n", remote)
+
+			commonDir, err := env.git(t.Context())("rev-parse", "--path-format=absolute", "--git-common-dir")
+
+			require.NoError(t, err)
+			assert.Equal(t, filepath.Join(own, ".git")+"\n", commonDir)
 		})
 	})
 
@@ -85,7 +104,7 @@ func Test_environment_git(t *testing.T) {
 
 			cause := xerrors.New("exit status 128")
 
-			_, err := environment{runner: runnerAnswering(t, "", cause)}.git(t.Context())("status")
+			_, err := environment{launch: launching(runnerAnswering(t, "", cause))}.git(t.Context())("status")
 
 			require.ErrorIs(t, err, cause)
 		})
@@ -288,4 +307,23 @@ func Test_parseFlags(t *testing.T) {
 			require.ErrorIs(t, parseFlags(flag.NewFlagSet("test", flag.ContinueOnError), []string{"x"}), errUsage)
 		})
 	})
+}
+
+// repositoryOf は、origin が example/name を指す、一時のリポジトリの場所を返します。
+func repositoryOf(t *testing.T, name string) string {
+	t.Helper()
+
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	require.NoError(t, err)
+
+	for _, args := range [][]string{
+		{"init", "--quiet", "--template=", dir},
+		{"-C", dir, "remote", "add", "origin", "https://github.com/example/" + name},
+	} {
+		cmd := external(t.Context(), "git", args...)
+		cmd.Env = gitEnvironment()
+		require.NoError(t, cmd.Run())
+	}
+
+	return dir
 }

@@ -42,6 +42,7 @@ import (
 
 	"go-boilerplate/pkg/exec"
 	"go-boilerplate/pkg/xerrors"
+	"go-boilerplate/scripts/agent/closed-loop/origin"
 	"go-boilerplate/scripts/lib/reporoot"
 )
 
@@ -55,7 +56,6 @@ var (
 	errMissingValue = xerrors.New("値がありません（- で始まる値は指定できません）")
 )
 
-// environment は、実行ごとに変わる外側の値です。
 type environment struct {
 	root   string
 	now    time.Time
@@ -65,6 +65,8 @@ type environment struct {
 	feed   feeder
 	errOut io.Writer
 	home   string
+	// environ は、起動元の環境変数です。
+	environ []string
 	// codexHome は、Codex の設定の置き場です。
 	codexHome string
 }
@@ -96,7 +98,7 @@ func main() {
 
 	env := environment{
 		root: root, now: time.Now(), runner: exec.OS{}, launch: launch, feed: feed, errOut: os.Stderr,
-		home: home, codexHome: codexHome,
+		home: home, environ: os.Environ(), codexHome: codexHome,
 	}
 
 	if err := run(context.Background(), os.Args[1:], env, os.Stdout); err != nil {
@@ -127,12 +129,8 @@ func homes(userHome func() (string, error), codexHome string) (string, string, e
 }
 
 // git は、リポジトリの直下で git を実行し、標準出力を返す関数を作ります。
-func (e environment) git(ctx context.Context) func(args ...string) (string, error) {
-	return func(args ...string) (string, error) {
-		out, err := e.runner.Output(ctx, e.root, nil, "git", args)
-
-		return string(out), err
-	}
+func (e environment) git(ctx context.Context) origin.Command {
+	return e.command(ctx, e.launch(withoutGit(e.environ), nil), "git")
 }
 
 // run は、下位コマンドを実行します。引数の誤りは errUsage です。
@@ -194,7 +192,6 @@ func optionalString(flags *flag.FlagSet, name string, value **string) {
 	})
 }
 
-// parseFlags は、引数を読みます。知らない引数と余分な引数は errUsage です。
 func parseFlags(flags *flag.FlagSet, args []string) error {
 	flags.SetOutput(io.Discard)
 

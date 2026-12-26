@@ -12,6 +12,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+const (
+	fencedText   = "合成の設定を先に確認してから、手順を進めてください"
+	fencedAnswer = "## Outcome\n記録を直した\n## Friction\n「" + fencedText + "」\n\nkinds:"
+)
+
 var (
 	errModel = xerrors.New("モデルの失敗")
 	clients  = []event.Client{event.Claude}
@@ -64,6 +69,33 @@ func TestSummarize(t *testing.T) {
 
 			got, state := Summarize(windowOf("claude"), spoken, clients,
 				answering("## Outcome\n記録を直した\n## Friction\n「違う、合成の作業記録です」\n\nkinds:"))
+
+			assert.Empty(t, state)
+			assert.Equal(t, &Summary{Sections: map[string]string{"Outcome": "記録を直した"}, Kinds: []issue.Kind{}, Dropped: 1}, got)
+		})
+
+		t.Run("バッククォートの囲みの発話を引用した節も落とす", func(t *testing.T) {
+			t.Parallel()
+
+			got, state := Summarize(windowOf("claude"), []event.Event{said(150, "```\n"+fencedText+"\n```")}, clients, answering(fencedAnswer))
+
+			assert.Empty(t, state)
+			assert.Equal(t, &Summary{Sections: map[string]string{"Outcome": "記録を直した"}, Kinds: []issue.Kind{}, Dropped: 1}, got)
+		})
+
+		t.Run("チルダの囲みの発話を引用した節も落とす", func(t *testing.T) {
+			t.Parallel()
+
+			got, state := Summarize(windowOf("claude"), []event.Event{said(150, "~~~text\n"+fencedText+"\n~~~")}, clients, answering(fencedAnswer))
+
+			assert.Empty(t, state)
+			assert.Equal(t, &Summary{Sections: map[string]string{"Outcome": "記録を直した"}, Kinds: []issue.Kind{}, Dropped: 1}, got)
+		})
+
+		t.Run("引用の中の囲みの発話を引用した節も落とす", func(t *testing.T) {
+			t.Parallel()
+
+			got, state := Summarize(windowOf("claude"), []event.Event{said(150, "> ```"+fencedText)}, clients, answering(fencedAnswer))
 
 			assert.Empty(t, state)
 			assert.Equal(t, &Summary{Sections: map[string]string{"Outcome": "記録を直した"}, Kinds: []issue.Kind{}, Dropped: 1}, got)
