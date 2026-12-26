@@ -71,8 +71,8 @@ docs/portal/index.html
 /graphify-share
 /load-band
 /make-help
-/marker-baseline
 /markdown-format-needed
+/marker-baseline
 /migration-lint
 /pin-actions
 /pin-images
@@ -87,6 +87,8 @@ docs/portal/index.html
 /realtime-smoke
 /release
 /remove-boilerplate-identity
+/remove-doc-language
+/remove-licensed-scanners
 /replace-app-metadata
 /replace-codeowners
 /replace-license-copyright
