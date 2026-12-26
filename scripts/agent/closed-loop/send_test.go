@@ -37,6 +37,9 @@ type sending struct {
 	body, prompt string
 }
 
+// busyWriter は、書かれると send.ErrBusy を返します。deliver が使用中を示して戻ったことを、エラーで見分けるために使います。
+type busyWriter struct{}
+
 func Test_parseSendOptions(t *testing.T) {
 	t.Parallel()
 
@@ -261,17 +264,9 @@ func Test_deliver(t *testing.T) {
 
 			retry := sendOptions{retry: "w1", noSummary: true, transcripts: projectsOf(env)}
 
-			var err error
+			env.errOut = busyWriter{}
 
-			retryWhileBusy(t, func() bool {
-				var errOut bytes.Buffer
-
-				env.errOut = &errOut
-				err = deliver(t.Context(), retry, env, &bytes.Buffer{})
-
-				return errOut.String() == send.ErrBusy.Error()+"。\n"
-			})
-			require.NoError(t, err)
+			require.NoError(t, retryWhileBusy(t, func() error { return deliver(t.Context(), retry, env, &bytes.Buffer{}) }))
 			assert.Contains(t, s.body, "\nsummary_state: disabled\n")
 			assert.Zero(t, s.count("claude"))
 		})
@@ -299,20 +294,17 @@ func Test_deliver(t *testing.T) {
 		t.Run("終わったらロックを放す", func(t *testing.T) {
 			t.Parallel()
 
-			env, _ := sendEnvironment(t)
+			env, s := sendEnvironment(t)
 			require.NoError(t, deliver(t.Context(), sendOptions{}, env, &bytes.Buffer{}))
+			require.Equal(t, 1, s.count("gh issue"))
 
-			var (
-				lock *os.File
-				err  error
-			)
+			var lock *os.File
 
-			retryWhileBusy(t, func() bool {
+			require.NoError(t, retryWhileBusy(t, func() (err error) {
 				lock, err = send.Lock(recordsOf(env))
 
-				return xerrors.Is(err, send.ErrBusy)
-			})
-			require.NoError(t, err)
+				return err
+			}))
 			require.NoError(t, lock.Close())
 		})
 	})
@@ -564,6 +556,8 @@ func Test_environment_model(t *testing.T) {
 	})
 }
 
+func (busyWriter) Write([]byte) (int, error) { return 0, send.ErrBusy }
+
 func (s *sending) count(call string) int {
 	count := 0
 
@@ -582,11 +576,20 @@ func sendOptionsError(args ...string) error {
 	return err
 }
 
-// retryWhileBusy は、attempt が使用中を返す間だけやり直します。並行するテストが作る子プロセスは、exec するまで
-// 記述子の複製を持つので、放したロックが短い間だけ使用中に見えます。
-func retryWhileBusy(t *testing.T, attempt func() (busy bool)) {
+// retryWhileBusy は、並行するテストのせいで使用中に見えるロックを待ちます。子プロセスは、exec するまで親の記述子の複製を
+// 持つので、放したロックもその間は残ります。
+func retryWhileBusy(t *testing.T, attempt func() error) error {
 	t.Helper()
-	require.Eventually(t, func() bool { return !attempt() }, 20*time.Second, 10*time.Millisecond, "放したはずのロックが使用中のままです")
+
+	var err error
+
+	eventually(t, func() bool {
+		err = attempt()
+
+		return !xerrors.Is(err, send.ErrBusy)
+	}, "放したはずのロックが使用中のまま")
+
+	return err
 }
 
 func projectsOf(env environment) string { return filepath.Join(env.home, ".claude", "projects") }

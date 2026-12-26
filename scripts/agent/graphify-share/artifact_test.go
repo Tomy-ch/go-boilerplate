@@ -1137,13 +1137,14 @@ func Test_lockArtifactDestination(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, first.Close())
 
-			// 並行するテストが作る子プロセスは、exec するまで記述子の複製を持つので、放したロックが短い間だけ使用中に見える。
-			var second *os.File
-			require.Eventually(t, func() bool {
+			// 並行するテストが作る子プロセスは、exec するまで親の記述子の複製を持つので、放したロックもその間は残る。
+			deadline := time.Now().Add(20 * time.Second)
+			second, err := lockArtifactDestination(destination)
+			for xerrors.Is(err, syscall.EWOULDBLOCK) {
+				require.True(t, time.Now().Before(deadline), "放したはずのロックが使用中のまま")
+				time.Sleep(10 * time.Millisecond)
 				second, err = lockArtifactDestination(destination)
-
-				return !xerrors.Is(err, syscall.EWOULDBLOCK)
-			}, 20*time.Second, 10*time.Millisecond, "放したはずのロックが使用中のままです")
+			}
 			require.NoError(t, err)
 			require.NoError(t, second.Close())
 		})

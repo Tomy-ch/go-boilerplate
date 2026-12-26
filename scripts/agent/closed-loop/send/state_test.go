@@ -601,21 +601,21 @@ func put(t *testing.T, file, content string) {
 	require.NoError(t, os.WriteFile(file, []byte(content), 0o600))
 }
 
-// lockReleased は、放されたロックを、使用中の間だけやり直して取ります。並行するテストが作る子プロセスは、exec するまで
-// 記述子の複製を持つので、放したロックが短い間だけ使用中に見えます。
+// lockReleased は、放されたロックを取ります。並行するテストが作る子プロセスは、exec するまで親の記述子の複製を持つので、
+// 放したロックもその間は残ります。
 func lockReleased(t *testing.T, records window.Records) *os.File {
 	t.Helper()
 
-	var (
-		file *os.File
-		err  error
-	)
+	deadline := time.Now().Add(20 * time.Second)
 
-	require.Eventually(t, func() bool {
+	file, err := Lock(records)
+	for xerrors.Is(err, ErrBusy) {
+		require.True(t, time.Now().Before(deadline), "放したはずのロックが使用中のまま")
+		time.Sleep(10 * time.Millisecond)
+
 		file, err = Lock(records)
+	}
 
-		return !xerrors.Is(err, ErrBusy)
-	}, 20*time.Second, 10*time.Millisecond, "放したはずのロックが使用中のままです")
 	require.NoError(t, err)
 
 	return file
