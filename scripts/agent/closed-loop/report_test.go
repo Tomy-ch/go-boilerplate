@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -56,6 +57,30 @@ func runnerAnswering(t *testing.T, out string, err error) *mock_exec.MockRunner 
 	runner.EXPECT().Output(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return([]byte(out), err).AnyTimes()
 
 	return runner
+}
+
+// launchingClean は、git に渡す環境変数から GIT_ が除かれていることを確かめて、runner を返します。
+func launchingClean(t *testing.T, env environment) environment {
+	t.Helper()
+
+	next := env.launch
+	env.environ = []string{"PATH=/bin", "GIT_DIR=/other"}
+	env.launch = func(environ []string, lock *os.File) exec.Runner {
+		runner := mock_exec.NewMockRunner(gomock.NewController(t))
+		runner.EXPECT().Output(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).AnyTimes().DoAndReturn(
+			func(ctx context.Context, dir string, extra []string, name string, args []string) ([]byte, error) {
+				if name == "git" {
+					assert.Equal(t, []string{"PATH=/bin"}, environ)
+				}
+
+				return next(environ, lock).Output(ctx, dir, extra, name, args)
+			},
+		)
+
+		return runner
+	}
+
+	return env
 }
 
 // launching は、どの環境変数とロックでも runner を返します。
@@ -163,7 +188,7 @@ func Test_runReport(t *testing.T) {
 
 			env := newEnvironment(t)
 			cause := xerrors.New("exit status 128")
-			env.runner = runnerAnswering(t, "", cause)
+			env.launch = launching(runnerAnswering(t, "", cause))
 
 			require.ErrorIs(t, runReport(t.Context(), reportOptions{}, env, &bytes.Buffer{}), cause)
 		})

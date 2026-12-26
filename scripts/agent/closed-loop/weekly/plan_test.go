@@ -450,6 +450,56 @@ func Test_plan_status(t *testing.T) {
 			}, p.status())
 		})
 	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("公開できない題は、中身を出さない", func(t *testing.T) {
+			t.Parallel()
+
+			got := testPlan(t, about("pwd: hunter2secret", 1)).status()
+
+			assert.Equal(t, "  統合先 1: 未作成 (題は公開できないので省略) (元 Issue #1)", got[0])
+		})
+	})
+}
+
+func Test_plan_publishable(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("未作成の文だけを直し、作成を送ったものは変えない", func(t *testing.T) {
+			t.Parallel()
+
+			p := testPlan(t, about("@a", 1), about("@b", 2), about("pwd: hunter2secret", 3))
+			p.Destinations[1].Progress = progress{Stage: stageCreating}
+			p.Destinations[2].Progress = progress{Stage: stageCreated, Issue: 900}
+
+			require.NoError(t, p.publishable())
+			assert.Equal(t, "＠a", p.Destinations[0].Concern.Title)
+			assert.Equal(t, "＠a の説明", p.Destinations[0].Concern.Body)
+			assert.Equal(t, "@b", p.Destinations[1].Concern.Title)
+			assert.Equal(t, "pwd: hunter2secret", p.Destinations[2].Concern.Title)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("公開できない統合先をすべて示し、どれも変えない", func(t *testing.T) {
+			t.Parallel()
+
+			p := testPlan(t, about("@a", 1), about("pwd: hunter2secret", 2), Concern{Title: "C", Sources: []int{3}})
+
+			err := p.publishable()
+
+			require.ErrorIs(t, err, errUnpublishable)
+			require.ErrorContains(t, err, "統合先 2 (元 Issue #2) 題: 秘密に見える、説明: 秘密に見える / 統合先 3 (元 Issue #3) 説明: 空")
+			assert.Equal(t, "@a", p.Destinations[0].Concern.Title)
+		})
+	})
 }
 
 func Test_plan_sourceState(t *testing.T) {
@@ -481,9 +531,9 @@ func Test_planDestination_title(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("公開できる題は、保存したまま返す", func(t *testing.T) {
+		t.Run("公開できる形に直した題を返す", func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, "@someone の手順", (&planDestination{Concern: about("@someone の手順", 1)}).title())
+			assert.Equal(t, "＠someone の手順", (&planDestination{Concern: about("@someone の手順", 1)}).title())
 		})
 	})
 

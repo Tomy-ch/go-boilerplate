@@ -29,6 +29,15 @@ func TestPublishable(t *testing.T) {
 			assert.Equal(t, "＠someone が （パス省略） を直した", got)
 		})
 
+		t.Run("記号で始まる名前の場所も、最後まで伏せる", func(t *testing.T) {
+			t.Parallel()
+
+			got, refusal := Publishable("/Users/someone/@private")
+
+			assert.Equal(t, Accepted, refusal)
+			assert.Equal(t, "（パス省略）", got)
+		})
+
 		t.Run("直した文をもう一度直しても変わらない", func(t *testing.T) {
 			t.Parallel()
 
@@ -36,6 +45,13 @@ func TestPublishable(t *testing.T) {
 			twice, refusal := Publishable(once)
 
 			assert.Equal(t, Accepted, refusal)
+			assert.Equal(t, once, twice)
+
+			once, _ = Publishable("```\n\u3000~~~\n本文")
+			twice, refusal = Publishable(once)
+
+			assert.Equal(t, Accepted, refusal)
+			assert.Equal(t, "本文", once)
 			assert.Equal(t, once, twice)
 		})
 	})
@@ -56,6 +72,11 @@ func TestPublishable(t *testing.T) {
 			t.Parallel()
 
 			got, refusal := Publishable("```\n```")
+
+			assert.Equal(t, RefusedMarkup, refusal)
+			assert.Empty(t, got)
+
+			got, refusal = Publishable("\u3000~~~")
 
 			assert.Equal(t, RefusedMarkup, refusal)
 			assert.Empty(t, got)
@@ -213,6 +234,13 @@ func Test_publishableSections(t *testing.T) {
 			assert.Equal(t, map[string]string{"Friction": "＠someone の手順が #12 で漏れた"}, got)
 		})
 
+		t.Run("手元の場所は、伏せた文で残す", func(t *testing.T) {
+			t.Parallel()
+
+			got := publishableSections(map[string]string{"Evidence": "/Users/someone/a.md を直した"}, nil)
+			assert.Equal(t, map[string]string{"Evidence": "（パス省略） を直した"}, got)
+		})
+
 		t.Run("文章でない一致は、引用とみなさない", func(t *testing.T) {
 			t.Parallel()
 
@@ -234,8 +262,12 @@ func Test_publishableSections(t *testing.T) {
 		t.Run("手元の場所に続く引用も落とす", func(t *testing.T) {
 			t.Parallel()
 
-			sections := map[string]string{"Evidence": "/tmp/work/a.md" + part(0, 45) + ".md"}
-			assert.Empty(t, publishableSections(sections, []candidate{{text: quotedText}}))
+			said := strings.Repeat("合成の設定を確認する", 5)
+			published, refusal := Publishable("`/tmp/work/" + said + "`")
+
+			assert.Equal(t, Accepted, refusal)
+			assert.NotContains(t, published, said)
+			assert.Empty(t, publishableSections(map[string]string{"Evidence": "`/tmp/work/" + said + "`"}, []candidate{{text: said}}))
 		})
 
 		t.Run("URLの直後に続く引用も落とす", func(t *testing.T) {
@@ -272,7 +304,7 @@ func Test_quotable(t *testing.T) {
 			t.Parallel()
 
 			assert.Equal(t, []string{"go 手順を 直す", "手順を 直す"}, quotable("```go 手順を 直す"))
-			assert.Equal(t, []string{"手順を 直す", "直す"}, quotable("> ~~~~ 手順を 直す"))
+			assert.Equal(t, []string{"手順を 直す", "直す"}, quotable("> ~~~~ 手順を 直す ~~~~"))
 		})
 	})
 }
@@ -360,16 +392,46 @@ func Test_localPath(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("手元の場所を指す、すべての根から伏せる", func(t *testing.T) {
+		t.Run("macOSとLinuxのホームを伏せる", func(t *testing.T) {
 			t.Parallel()
 
-			for _, path := range []string{
-				"/Users/someone/a.md", "/home/someone/a.md", "/root/a.md", "/private/etc/a.md", "/tmp/a.md", "/var/folders/x/a.md",
-				"/Volumes/disk/a.md", "~/a.md", "$HOME/a.md", "${HOME}/a.md", "file:///srv/a.md", "C:/work/a.md",
-				`C:\Users\Some One\a.md`, `\\server\share\a.md`,
-			} {
-				assert.Equal(t, "前（パス省略）", masked("前"+path), path)
-			}
+			assert.Equal(t, "前（パス省略）", masked("前/Users/someone/a.md"))
+			assert.Equal(t, "前（パス省略）", masked("前/home/someone/a.md"))
+			assert.Equal(t, "前（パス省略）", masked("前/root/a.md"))
+		})
+
+		t.Run("一時の置き場を伏せる", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, "前（パス省略）", masked("前/tmp/a.md"))
+			assert.Equal(t, "前（パス省略）", masked("前/private/etc/a.md"))
+			assert.Equal(t, "前（パス省略）", masked("前/var/folders/x/a.md"))
+		})
+
+		t.Run("外付けの置き場を伏せる", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, "前（パス省略）", masked("前/Volumes/disk/a.md"))
+		})
+
+		t.Run("ホームの略記を伏せる", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, "前（パス省略）", masked("前~/a.md"))
+			assert.Equal(t, "前（パス省略）", masked("前$HOME/a.md"))
+			assert.Equal(t, "前（パス省略）", masked("前${HOME}/a.md"))
+		})
+
+		t.Run("fileのURLを伏せる", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, "前（パス省略）", masked("前file:///srv/a.md"))
+		})
+
+		t.Run("Windowsの場所を伏せる", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, "前（パス省略）", masked("前C:/work/a.md"))
+			assert.Equal(t, "前（パス省略）", masked(`前C:\Users\Some One\a.md`))
+			assert.Equal(t, "前（パス省略）", masked(`前\\server\share\a.md`))
 		})
 
 		t.Run("続く日本語の文と行の番号は残す", func(t *testing.T) {
@@ -397,21 +459,114 @@ func Test_localPath(t *testing.T) {
 
 		t.Run("囲む括弧は残す", func(t *testing.T) {
 			t.Parallel()
+
 			assert.Equal(t, "(（パス省略）)", masked("(/tmp/a.md)"))
+			assert.Equal(t, "(（パス省略）)", masked("(/tmp/build)"))
+		})
+
+		t.Run("隠しファイルと長い拡張子の名前を最後まで伏せる", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, "（パス省略）", masked("/tmp/.env.production"))
+			assert.Equal(t, "（パス省略）", masked("/tmp/a.customer-name"))
+		})
+
+		t.Run("場所の後の文にある、別のファイルの名前は残す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, "（パス省略）を残してREADME.mdを直した", masked("/tmp/a.goを残してREADME.mdを直した"))
+			assert.Equal(t, "（パス省略）が壊れたのでpkg/foo.go", masked("/tmp/a.goが壊れたのでpkg/foo.go"))
+		})
+
+		t.Run("引用符の中で場所に続く引数は残す", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, "`（パス省略） --dry-run`", masked("`/tmp/a.go --dry-run`"))
 		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("リポジトリの中の場所、APIの経路、URLには当たらない", func(t *testing.T) {
+		t.Run("リポジトリの中の場所には当たらない", func(t *testing.T) {
 			t.Parallel()
 
-			for _, text := range []string{
-				"docs/tmp/a.md", "./tmp/a.md", "tmp/a.md", "/v1/users/12", "/etc/hosts", "https://example.com/home/a", "a/~/b",
-			} {
-				assert.Equal(t, text, masked(text))
-			}
+			assert.Equal(t, "docs/tmp/a.md", masked("docs/tmp/a.md"))
+			assert.Equal(t, "./tmp/a.md", masked("./tmp/a.md"))
+			assert.Equal(t, "tmp/a.md", masked("tmp/a.md"))
+			assert.Equal(t, "a/~/b", masked("a/~/b"))
+		})
+
+		t.Run("APIの経路と、根に無い場所には当たらない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, "/v1/users/12", masked("/v1/users/12"))
+			assert.Equal(t, "/etc/hosts", masked("/etc/hosts"))
+		})
+
+		t.Run("URLの途中には当たらない", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, "https://example.com/home/a", masked("https://example.com/home/a"))
+		})
+	})
+}
+
+func Test_pathLength(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("区切りの後の名前までを数える", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, len("作業/a.md"), pathLength("作業/a.mdを直した"))
+			assert.Equal(t, len(`some\ dir/b`), pathLength(`some\ dir/b`))
+		})
+
+		t.Run("ファイルの名前の後に文が続けば、後の区切りまで進まない", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, len("work/a.go"), pathLength("work/a.goからpkg/b.goへ"))
+		})
+	})
+}
+
+func Test_nameLength(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("ASCIIの名前は、文の手前までとする", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, len("build"), nameLength("build"))
+			assert.Equal(t, len("build"), nameLength("buildで作るa.md"))
+		})
+
+		t.Run("ほかの文字を含む名前は、拡張子までとする", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, len("手順(案).md"), nameLength("手順(案).mdを直した"))
+		})
+
+		t.Run("拡張子の無い日本語は、名前とみなさない", func(t *testing.T) {
+			t.Parallel()
+			assert.Zero(t, nameLength("手順を直した"))
+		})
+	})
+}
+
+func Test_startsInHiragana(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("最初の文字だけを見る", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, startsInHiragana("をa"))
+			assert.False(t, startsInHiragana("aを"))
+			assert.False(t, startsInHiragana(""))
 		})
 	})
 }
@@ -421,6 +576,13 @@ func Test_quotedLength(t *testing.T) {
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("場所の後に続く引数は数えない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, len("a.go"), quotedLength("`", "a.go --dry-run`"))
+			assert.Equal(t, len("a -b/c"), quotedLength("`", "a -b/c`"))
+		})
 
 		t.Run("同じ引用符の手前までを数える", func(t *testing.T) {
 			t.Parallel()

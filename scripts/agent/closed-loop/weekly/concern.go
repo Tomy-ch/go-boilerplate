@@ -156,8 +156,8 @@ func Prompt(targets []Source) string {
 // 中の順番と根拠の番号を示し、題と説明は含めません。
 func ParseConcerns(output string, targets []Source) ([]Concern, error) {
 	var (
-		concerns []Concern
-		refused  []string
+		concerns             []Concern
+		unsupported, refused []string
 	)
 
 	for i, block := range splitConcerns(output) {
@@ -172,7 +172,7 @@ func ParseConcerns(output string, targets []Source) ([]Concern, error) {
 
 		kinds := supportedKinds(block.kinds, sources, targets)
 		if len(kinds) == 0 {
-			return nil, xerrors.Wrap(errUnsupported, place)
+			unsupported = append(unsupported, place)
 		}
 
 		concern, reasons := Concern{
@@ -185,8 +185,17 @@ func ParseConcerns(output string, targets []Source) ([]Concern, error) {
 		concerns = append(concerns, concern)
 	}
 
+	var failures []error
 	if len(refused) > 0 {
-		return nil, xerrors.Wrap(errRefused, strings.Join(refused, " / "))
+		failures = append(failures, xerrors.Wrap(errRefused, strings.Join(refused, " / ")))
+	}
+
+	if len(unsupported) > 0 {
+		failures = append(failures, xerrors.Wrap(errUnsupported, strings.Join(unsupported, " / ")))
+	}
+
+	if len(failures) > 0 {
+		return nil, xerrors.Join(failures...)
 	}
 
 	if len(concerns) == 0 {
@@ -196,11 +205,12 @@ func ParseConcerns(output string, targets []Source) ([]Concern, error) {
 	return concerns, nil
 }
 
+// splitConcerns は、答えを H2 の見出しごとに分けます。題の無い見出しも 1 つに数えます。
 func splitConcerns(output string) []concernBlock {
 	var blocks []concernBlock
 
 	for raw := range strings.SplitSeq(output, "\n") {
-		if title, ok := issue.Heading(raw); ok {
+		if title, ok := issue.Heading(raw); ok || strings.TrimRightFunc(raw, unicode.IsSpace) == "##" {
 			blocks = append(blocks, concernBlock{title: title})
 
 			continue

@@ -12,6 +12,11 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+const (
+	fencedText   = "合成の設定を先に確認してから、手順を進めてください"
+	fencedAnswer = "## Outcome\n記録を直した\n## Friction\n「" + fencedText + "」\n\nkinds:"
+)
+
 var (
 	errModel = xerrors.New("モデルの失敗")
 	clients  = []event.Client{event.Claude}
@@ -69,18 +74,31 @@ func TestSummarize(t *testing.T) {
 			assert.Equal(t, &Summary{Sections: map[string]string{"Outcome": "記録を直した"}, Kinds: []issue.Kind{}, Dropped: 1}, got)
 		})
 
-		t.Run("囲みの記号で始まる発話を引用した節も落とす", func(t *testing.T) {
+		t.Run("バッククォートの囲みの発話を引用した節も落とす", func(t *testing.T) {
 			t.Parallel()
 
-			const quoted = "合成の設定を先に確認してから、手順を進めてください"
+			got, state := Summarize(windowOf("claude"), []event.Event{said(150, "```\n"+fencedText+"\n```")}, clients, answering(fencedAnswer))
 
-			for _, prompt := range []string{"```\n" + quoted, "~~~text\n" + quoted, "> ```" + quoted} {
-				got, state := Summarize(windowOf("claude"), []event.Event{said(150, prompt)}, clients,
-					answering("## Outcome\n記録を直した\n## Friction\n「"+quoted+"」\n\nkinds:"))
+			assert.Empty(t, state)
+			assert.Equal(t, &Summary{Sections: map[string]string{"Outcome": "記録を直した"}, Kinds: []issue.Kind{}, Dropped: 1}, got)
+		})
 
-				assert.Empty(t, state)
-				assert.Equal(t, &Summary{Sections: map[string]string{"Outcome": "記録を直した"}, Kinds: []issue.Kind{}, Dropped: 1}, got, prompt)
-			}
+		t.Run("チルダの囲みの発話を引用した節も落とす", func(t *testing.T) {
+			t.Parallel()
+
+			got, state := Summarize(windowOf("claude"), []event.Event{said(150, "~~~text\n"+fencedText+"\n~~~")}, clients, answering(fencedAnswer))
+
+			assert.Empty(t, state)
+			assert.Equal(t, &Summary{Sections: map[string]string{"Outcome": "記録を直した"}, Kinds: []issue.Kind{}, Dropped: 1}, got)
+		})
+
+		t.Run("引用の中の囲みの発話を引用した節も落とす", func(t *testing.T) {
+			t.Parallel()
+
+			got, state := Summarize(windowOf("claude"), []event.Event{said(150, "> ```"+fencedText)}, clients, answering(fencedAnswer))
+
+			assert.Empty(t, state)
+			assert.Equal(t, &Summary{Sections: map[string]string{"Outcome": "記録を直した"}, Kinds: []issue.Kind{}, Dropped: 1}, got)
 		})
 
 		t.Run("UTF-8でないバイトは、置き換えの文字にする", func(t *testing.T) {

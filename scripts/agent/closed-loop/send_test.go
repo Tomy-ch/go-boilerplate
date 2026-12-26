@@ -205,6 +205,16 @@ func Test_deliver(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("gitに、起動元のGIT_の環境変数を渡さない", func(t *testing.T) {
+			t.Parallel()
+
+			env, s := sendEnvironment(t)
+
+			require.NoError(t, deliver(t.Context(), sendOptions{}, launchingClean(t, env), &bytes.Buffer{}))
+			assert.Contains(t, s.calls, "git rev-parse")
+			assert.Contains(t, s.calls, "git config")
+		})
+
 		t.Run("送る予定なら、状態を書かず、GitHubにもモデルにも触れない", func(t *testing.T) {
 			t.Parallel()
 
@@ -324,6 +334,16 @@ func Test_preview(t *testing.T) {
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("gitに、起動元のGIT_の環境変数を渡さない", func(t *testing.T) {
+			t.Parallel()
+
+			env, s := sendEnvironment(t)
+
+			opts := sendOptions{previewWindow: "w1", previewSession: "s1"}
+			require.NoError(t, preview(t.Context(), opts, launchingClean(t, env), &bytes.Buffer{}))
+			assert.Contains(t, s.calls, "git rev-parse")
+		})
 
 		t.Run("要約を出し、GitHubに触れず、状態も書かない", func(t *testing.T) {
 			t.Parallel()

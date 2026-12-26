@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"go-boilerplate/pkg/uuid"
 	"go-boilerplate/pkg/xerrors"
@@ -250,6 +251,37 @@ func (p *plan) destinationsOf(source int) ([]int, bool) {
 	return numbers, true
 }
 
+// publishable は、まだ作っていない統合先の題と説明を、公開できる形に直します。1 つでも公開できなければ、何も変えずに
+// 失敗します。作成を送ったものは、届いた文と照合するので変えません。
+func (p *plan) publishable() error {
+	concerns := make([]Concern, len(p.Destinations))
+
+	var refused []string
+
+	for i, d := range p.Destinations {
+		if concerns[i] = d.Concern; d.Progress.Stage != stagePending {
+			continue
+		}
+
+		concern, reasons := d.Concern.publishable()
+		if len(reasons) > 0 {
+			refused = append(refused, fmt.Sprintf("統合先 %d (元 Issue %s) %s", i+1, References(concern.Sources), strings.Join(reasons, "、")))
+		}
+
+		concerns[i] = concern
+	}
+
+	if len(refused) > 0 {
+		return xerrors.Wrap(errUnpublishable, strings.Join(refused, " / "))
+	}
+
+	for i, d := range p.Destinations {
+		d.Concern = concerns[i]
+	}
+
+	return nil
+}
+
 func (p *plan) status() []string {
 	lines := make([]string, 0, len(p.Destinations)+len(p.Sources))
 
@@ -294,13 +326,14 @@ func (p *plan) sourceState(s *planSource) string {
 	return "参照コメント待ち"
 }
 
-// title は、表示してよい題です。公開できない題は伏せます。
+// title は、表示する題です。公開できる形に直し、直せなければ伏せます。
 func (d *planDestination) title() string {
-	if _, refusal := reading.Publishable(d.Concern.Title); refusal != reading.Accepted {
+	title, refusal := reading.Publishable(d.Concern.Title)
+	if refusal != reading.Accepted {
 		return "(題は公開できないので省略)"
 	}
 
-	return d.Concern.Title
+	return title
 }
 
 func (d *planDestination) valid() bool {

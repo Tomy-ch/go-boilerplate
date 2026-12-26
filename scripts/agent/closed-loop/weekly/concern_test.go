@@ -212,6 +212,48 @@ func TestParseConcerns(t *testing.T) {
 			assert.Nil(t, got)
 		})
 
+		t.Run("分類の失敗にも、題と説明を含めない", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := ParseConcerns("## 公開できる題\nsources: 1\nkinds: tooling\n公開できる説明\n", []Source{material(1)})
+
+			require.ErrorIs(t, err, errUnsupported)
+			assert.NotContains(t, err.Error(), "公開できる")
+		})
+
+		t.Run("分類の失敗と公開できない文が両方あれば、両方を示す", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := ParseConcerns(
+				"## A\nsources: 1\nkinds: skill\nDB_PASS=hunter2secret\n## B\nsources: 2\nkinds: tooling\n本文\n",
+				[]Source{material(1), material(2)},
+			)
+
+			require.ErrorIs(t, err, errRefused)
+			require.ErrorIs(t, err, errUnsupported)
+			require.ErrorContains(t, err, "関心 1 (元 Issue #1) 説明: 秘密に見える")
+			require.ErrorContains(t, err, "関心 2 (元 Issue #2)")
+		})
+
+		t.Run("題の無い見出しも関心に数え、前の関心の根拠を変えない", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := ParseConcerns("## A\nsources: 1\nkinds: skill\n本文\n## \nsources: 2\nkinds: skill\n本文\n", []Source{material(1), material(2)})
+
+			require.ErrorIs(t, err, errRefused)
+			require.ErrorContains(t, err, "関心 2 (元 Issue #2) 題: 空")
+			assert.NotContains(t, err.Error(), "関心 1")
+			assert.Nil(t, got)
+		})
+
+		t.Run("根拠が無くて落とした関心も、順番に数える", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := ParseConcerns("## A\n本文だけ\n## B\nsources: 1\nkinds: skill\nDB_PASS=hunter2secret\n", []Source{material(1)})
+
+			require.ErrorContains(t, err, "関心 2 (元 Issue #1) 説明: 秘密に見える")
+		})
+
 		t.Run("分類の行が無い関心も、全体を失敗させる", func(t *testing.T) {
 			t.Parallel()
 

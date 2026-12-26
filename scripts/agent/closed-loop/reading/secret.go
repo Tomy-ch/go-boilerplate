@@ -10,7 +10,9 @@ const (
 	notSpace   = `[^` + spaces + `]`
 	credential = `[^` + spaces + `:@/]+`
 	// optionUser は、引数で渡す利用者名です。URL の中と違い、メールアドレスの形もあります。
-	optionUser = `[^` + spaces + `:/]+`
+	optionUser = `[^` + spaces + `:/"']+`
+	// optionStart は、利用者名とパスワードを渡す引数です。-u は、値を続けて書けます。
+	optionStart = `(?:^|[^A-Za-z0-9_-])(?:-u[` + spaces + `]*=?|--user(?:[` + spaces + `]+|=))`
 )
 
 // secretPatterns は、秘密情報らしき形です。モデルに渡す材料と、公開する文の両方に使います
@@ -32,7 +34,8 @@ var secretPatterns = []*regexp.Regexp{
 	// 短い語なので、cwd のような無関係な語に当たらないよう前を区切る。
 	regexp.MustCompile(`(?:^|[` + spaces + `_\-.])(?:` + foldASCII("pass") + `|` + foldASCII("pwd") + `)` +
 		assigned + `[A-Za-z0-9_\-.+/]{8,}`),
-	regexp.MustCompile(`(?:^|[^A-Za-z0-9_-])(?:-u|--user)(?:[` + spaces + `]+|=)` + optionUser + `:` + notSpace + `{6,}`),
+	regexp.MustCompile(optionStart + optionUser + `:` + notSpace + `{6,}`),
+	regexp.MustCompile(optionStart + `(?:"[^":/]+:[^"]{6,}|'[^':/]+:[^']{6,})`),
 	regexp.MustCompile(`\b` + foldASCII("bearer") + `[` + spaces + `]+[A-Za-z0-9_\-.=]{20,}`),
 }
 
