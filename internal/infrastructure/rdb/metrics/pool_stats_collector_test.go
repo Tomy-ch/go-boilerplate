@@ -21,7 +21,8 @@ import (
 	"go.uber.org/mock/gomock"
 )
 
-const poolConnLifetime = 200 * time.Millisecond
+// poolConnLifetime は、待機切れの検査が寿命より先に済むよう、破棄の後の再検査までの 500ms より十分長くします。
+const poolConnLifetime = 3 * time.Second
 
 func TestNew(t *testing.T) {
 	t.Parallel()
@@ -82,7 +83,7 @@ func newRecyclingPool(t *testing.T, beforeConnect func(context.Context) error) *
 		driver.DSNWithTimeZoneString(config.NewDatabaseConfig(cfg), config.NewOperatingSystemConfig(cfg)),
 	)
 	require.NoError(t, err)
-	poolCfg.MaxConns = 2
+	poolCfg.MaxConns = 3
 	poolCfg.MinConns = 0
 	poolCfg.MaxConnLifetime = poolConnLifetime
 	poolCfg.MaxConnIdleTime = time.Millisecond
@@ -96,29 +97,22 @@ func newRecyclingPool(t *testing.T, beforeConnect func(context.Context) error) *
 	return pool
 }
 
-// expireByLifetime は、接続を 2 本とも寿命より長く持ってから返し、寿命切れで破棄させます。
-func expireByLifetime(t *testing.T, pool *pgxpool.Pool) {
+// holdConns は、接続を count 本同時に借り、hold だけ待ってから全て返します。
+func holdConns(t *testing.T, pool *pgxpool.Pool, count int, hold time.Duration) {
 	t.Helper()
 
-	first, err := pool.Acquire(context.Background())
-	require.NoError(t, err)
-	second, err := pool.Acquire(context.Background())
-	require.NoError(t, err)
-	time.Sleep(poolConnLifetime + 50*time.Millisecond)
-	first.Release()
-	second.Release()
-}
-
-// expireByIdle は、待機の上限による破棄が寿命切れによる破棄を上回るまで接続を使い捨てます。
-func expireByIdle(t *testing.T, pool *pgxpool.Pool) {
-	t.Helper()
-
-	for pool.Stat().MaxIdleDestroyCount() <= pool.Stat().MaxLifetimeDestroyCount() {
+	conns := make([]*pgxpool.Conn, 0, count)
+	defer func() {
+		for _, conn := range conns {
+			conn.Release()
+		}
+	}()
+	for range count {
 		conn, err := pool.Acquire(t.Context())
 		require.NoError(t, err)
-		conn.Release()
-		require.Eventually(t, func() bool { return pool.Stat().TotalConns() == 0 }, 30*time.Second, time.Millisecond)
+		conns = append(conns, conn)
 	}
+	time.Sleep(hold)
 }
 
 func TestPoolStatsCollector_Describe(t *testing.T) {
@@ -216,28 +210,39 @@ func TestPoolStatsCollector_Collect(t *testing.T) {
 
 			var blocking atomic.Bool
 			entered, resume := make(chan struct{}), make(chan struct{})
-			pool := newRecyclingPool(t, func(context.Context) error {
-				if blocking.CompareAndSwap(true, false) {
-					close(entered)
-					<-resume
+			pool := newRecyclingPool(t, func(ctx context.Context) error {
+				if !blocking.CompareAndSwap(true, false) {
+					return nil
 				}
-
-				return nil
+				close(entered)
+				select {
+				case <-resume:
+					return nil
+				case <-ctx.Done():
+					return ctx.Err()
+				}
 			})
-			expireByLifetime(t, pool)
-			expireByIdle(t, pool)
+			holdConns(t, pool, 3, 0)
+			require.Eventually(t, func() bool { return pool.Stat().TotalConns() == 0 }, 30*time.Second, time.Millisecond)
+			holdConns(t, pool, 2, poolConnLifetime+50*time.Millisecond)
 
 			blocking.Store(true)
+			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+			defer cancel()
 			pinged := make(chan error, 1)
-			go func() { pinged <- pool.Ping(context.Background()) }()
-			<-entered
+			go func() { pinged <- pool.Ping(ctx) }()
+			select {
+			case <-entered:
+			case err := <-pinged:
+				require.FailNow(t, "接続を張る前に Ping が終わった", "err=%v", err)
+			}
 			stat := pool.Stat()
 			close(resume)
 			require.NoError(t, <-pinged)
 
 			require.EqualValues(t, 1, stat.ConstructingConns())
-			require.GreaterOrEqual(t, stat.MaxLifetimeDestroyCount(), int64(2))
-			require.Greater(t, stat.MaxIdleDestroyCount(), stat.MaxLifetimeDestroyCount())
+			require.EqualValues(t, 2, stat.MaxLifetimeDestroyCount())
+			require.EqualValues(t, 3, stat.MaxIdleDestroyCount())
 			assertStatExported(t, stat)
 		})
 

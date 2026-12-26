@@ -1,0 +1,45 @@
+1 "request" kind=internal status=Unset:"" scope="testkit" trace=T1 parent=none
+1.1 "pool.acquire" kind=client status=Unset:"" scope="github.com/exaring/otelpgx" trace=T1 parent=1
+  db.system.name=STRING:"postgresql"
+1.2 "BEGIN" kind=client status=Unset:"" scope="github.com/exaring/otelpgx" trace=T1 parent=1
+  db.operation.name=STRING:"BEGIN"
+  db.query.text=STRING:"begin"
+  db.system.name=STRING:"postgresql"
+  pgx.rows_affected=INT64:"0"
+1.3 "SELECT" kind=client status=Unset:"" scope="github.com/exaring/otelpgx" trace=T1 parent=1
+  db.operation.name=STRING:"SELECT"
+  db.query.text=STRING:"SELECT 1 WHERE false"
+  db.system.name=STRING:"postgresql"
+  pgx.rows_affected=INT64:"0"
+1.3.1 "SELECT" kind=client status=Unset:"" scope="github.com/exaring/otelpgx" trace=T1 parent=1.3
+  db.operation.name=STRING:"SELECT"
+  db.query.text=STRING:"SELECT 1 WHERE false"
+  db.system.name=STRING:"postgresql"
+  pgx.prepare_stmt.name=STRING:"stmtcache_cf32382ae34688420c3128333ab18479ec4b22d2fc0b1c8f"
+1.4 "COMMIT" kind=client status=Unset:"" scope="github.com/exaring/otelpgx" trace=T1 parent=1
+  db.operation.name=STRING:"COMMIT"
+  db.query.text=STRING:"commit"
+  db.system.name=STRING:"postgresql"
+  pgx.rows_affected=INT64:"0"
+1.5 "pool.acquire" kind=client status=Unset:"" scope="github.com/exaring/otelpgx" trace=T1 parent=1
+  db.system.name=STRING:"postgresql"
+1.6 "BEGIN" kind=client status=Unset:"" scope="github.com/exaring/otelpgx" trace=T1 parent=1
+  db.operation.name=STRING:"BEGIN"
+  db.query.text=STRING:"begin"
+  db.system.name=STRING:"postgresql"
+  pgx.rows_affected=INT64:"0"
+1.7 "SELECT" kind=client status=Unset:"" scope="github.com/exaring/otelpgx" trace=T1 parent=1
+  db.operation.name=STRING:"SELECT"
+  db.query.text=STRING:"SELECT generate_series(1, 2)"
+  db.system.name=STRING:"postgresql"
+  pgx.rows_affected=INT64:"2"
+1.7.1 "SELECT" kind=client status=Unset:"" scope="github.com/exaring/otelpgx" trace=T1 parent=1.7
+  db.operation.name=STRING:"SELECT"
+  db.query.text=STRING:"SELECT generate_series(1, 2)"
+  db.system.name=STRING:"postgresql"
+  pgx.prepare_stmt.name=STRING:"stmtcache_1c0de7cc8d05400089923e6b535e14a202246335ba323212"
+1.8 "ROLLBACK" kind=client status=Unset:"" scope="github.com/exaring/otelpgx" trace=T1 parent=1
+  db.operation.name=STRING:"ROLLBACK"
+  db.query.text=STRING:"rollback"
+  db.system.name=STRING:"postgresql"
+  pgx.rows_affected=INT64:"0"

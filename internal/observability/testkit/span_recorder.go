@@ -19,6 +19,7 @@ import (
 const (
 	recorderTracerName = "testkit"
 	outsideMark        = "outside"
+	unlimitedCount     = -1
 )
 
 // SpanRecorder は、開始した span を開始順に保持する記録器です。
@@ -29,9 +30,14 @@ type SpanRecorder struct {
 	spans []sdktrace.ReadOnlySpan
 }
 
+type spanKey struct {
+	trace trace.TraceID
+	span  trace.SpanID
+}
+
 type spanLabels struct {
 	traces map[trace.TraceID]string
-	spans  map[trace.SpanID]string
+	spans  map[spanKey]string
 }
 
 // NewSpanRecorder は、テスト終了時に停止する SpanRecorder を返します。
@@ -45,11 +51,11 @@ func NewSpanRecorder(t *testing.T) *SpanRecorder {
 		sdktrace.WithSpanProcessor(r),
 		sdktrace.WithRawSpanLimits(sdktrace.SpanLimits{
 			AttributeValueLengthLimit:   unlimitedLength,
-			AttributeCountLimit:         attributeCountLimit,
-			EventCountLimit:             attributeCountLimit,
-			LinkCountLimit:              attributeCountLimit,
-			AttributePerEventCountLimit: attributeCountLimit,
-			AttributePerLinkCountLimit:  attributeCountLimit,
+			AttributeCountLimit:         unlimitedCount,
+			EventCountLimit:             unlimitedCount,
+			LinkCountLimit:              unlimitedCount,
+			AttributePerEventCountLimit: unlimitedCount,
+			AttributePerLinkCountLimit:  unlimitedCount,
 		}),
 	)
 	t.Cleanup(func() { require.NoError(t, r.provider.Shutdown(context.Background())) })
@@ -95,7 +101,7 @@ func (*SpanRecorder) ForceFlush(context.Context) error { return nil }
 
 // Render は、保持した span を開始順に描画します。
 // ID は、trace なら現れた順（T1）、span なら親子の位置（1.2 は 1 の 2 番目の子）の名前で表します。
-// 記録に無い span を指す親と link は outside、終了していない span は unfinished と描画します。
+// 記録に無い span を指す親と link は outside と元の SpanID、終了していない span は unfinished と描画します。
 func (r *SpanRecorder) Render() string {
 	spans := r.snapshot()
 	labels := labelSpans(spans)
@@ -109,6 +115,7 @@ func (r *SpanRecorder) Render() string {
 }
 
 // Relabel は、text に現れる記録済みの TraceID と SpanID を、Render と同じ名前に置き換えます。
+// 複数の trace が共有する SpanID は、どの span を指すか決まらないため置き換えません。
 func (r *SpanRecorder) Relabel(text string) string {
 	labels := labelSpans(r.snapshot())
 
@@ -116,8 +123,14 @@ func (r *SpanRecorder) Relabel(text string) string {
 	for id, label := range labels.traces {
 		pairs = append(pairs, id.String(), label)
 	}
-	for id, label := range labels.spans {
-		pairs = append(pairs, id.String(), label)
+	owners := make(map[trace.SpanID]int, len(labels.spans))
+	for key := range labels.spans {
+		owners[key.span]++
+	}
+	for key, label := range labels.spans {
+		if owners[key.span] == 1 {
+			pairs = append(pairs, key.span.String(), label)
+		}
 	}
 
 	return strings.NewReplacer(pairs...).Replace(text)
@@ -130,10 +143,14 @@ func (r *SpanRecorder) snapshot() []sdktrace.ReadOnlySpan {
 	return slices.Clone(r.spans)
 }
 
+func spanKeyOf(sc trace.SpanContext) spanKey {
+	return spanKey{trace: sc.TraceID(), span: sc.SpanID()}
+}
+
 func labelSpans(spans []sdktrace.ReadOnlySpan) spanLabels {
 	labels := spanLabels{
 		traces: make(map[trace.TraceID]string),
-		spans:  make(map[trace.SpanID]string),
+		spans:  make(map[spanKey]string),
 	}
 	children := make(map[string]int)
 
@@ -144,11 +161,11 @@ func labelSpans(spans []sdktrace.ReadOnlySpan) spanLabels {
 		}
 
 		prefix := ""
-		if parent, ok := labels.spans[s.Parent().SpanID()]; ok {
+		if parent, ok := labels.spans[spanKeyOf(s.Parent())]; ok {
 			prefix = parent + "."
 		}
 		children[prefix]++
-		labels.spans[sc.SpanID()] = fmt.Sprintf("%s%d", prefix, children[prefix])
+		labels.spans[spanKeyOf(sc)] = fmt.Sprintf("%s%d", prefix, children[prefix])
 	}
 
 	return labels
@@ -158,9 +175,9 @@ func (l spanLabels) name(sc trace.SpanContext) string {
 	if !sc.IsValid() {
 		return "none"
 	}
-	label, ok := l.spans[sc.SpanID()]
+	label, ok := l.spans[spanKeyOf(sc)]
 	if !ok {
-		return fmt.Sprintf("%s remote=%t", outsideMark, sc.IsRemote())
+		return fmt.Sprintf("%s:%s remote=%t", outsideMark, sc.SpanID(), sc.IsRemote())
 	}
 
 	return label

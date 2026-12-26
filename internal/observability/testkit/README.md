@@ -17,9 +17,10 @@ can use it without an import cycle.
 - `NewSpanRecorder(t) *SpanRecorder` - pass `TracerProvider()` to the instrumentation, then read
   `Render()`. Every span appears in start order with its kind, status, scope, attributes, events and
   links. IDs are replaced by names that show the relation: `T1` is the first trace, and `1.2` is the
-  second child of span `1`. A parent that was not recorded is shown as `outside`, and a span that has
-  not ended as `unfinished`. `Relabel(text)` applies the same names to other output, such as a log or
-  a `traceparent` header, to check that it points at the right span. Use `StartSpan(ctx, name)` to
+  second child of span `1`. A parent that was not recorded is shown as `outside` with its original
+  SpanID, and a span that has not ended as `unfinished`. `Relabel(text)` applies the same names to
+  other output, such as a log or a `traceparent` header, to check that it points at the right span; a
+  SpanID that two traces share is left as it is. Use `StartSpan(ctx, name)` to
   create a parent from a package that cannot import OTel, and `InstallGlobal(t, propagator)` for
   instrumentation that reads the globals; the limits of `PreserveGlobalProviders` below apply to it.
 - `NewLogRecorder(t) *LogRecorder` - pass `LoggerProvider()` to the log core, then read `Render()`.

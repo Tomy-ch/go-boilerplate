@@ -70,14 +70,17 @@ func (u *upstream) requests() []*http.Request {
 	return append([]*http.Request(nil), u.received...)
 }
 
-// render は、待受ポートの数字列を <port> に置き換えて rec を描画します。
+// render は、server.port と url.full の待受ポートを <port> に置き換えて rec を描画します。
 func (u *upstream) render(t *testing.T, rec *testkit.SpanRecorder) string {
 	t.Helper()
 
 	parsed, err := url.Parse(u.URL)
 	require.NoError(t, err)
 
-	return strings.ReplaceAll(rec.Render(), parsed.Port(), "<port>")
+	return strings.NewReplacer(
+		`server.port=INT64:"`+parsed.Port()+`"`, `server.port=INT64:"<port>"`,
+		`url.full=STRING:"http://`+parsed.Host+`/`, `url.full=STRING:"http://`+parsed.Hostname()+`:<port>/`,
+	).Replace(rec.Render())
 }
 
 // callOutbound は、応答が得られた場合、本文を読み切って閉じてから返します。
@@ -176,6 +179,32 @@ func TestOutboundHTTPClientOutput(t *testing.T) {
 			assert.Empty(t, received[0].Header.Get("Baggage"))
 			assert.Equal(t, httpClientNotFollowedGolden, u.render(t, rec))
 		})
+
+		t.Run("5xxはspanをエラーにして応答を返す", func(t *testing.T) {
+			t.Parallel()
+
+			rec := testkit.NewSpanRecorder(t)
+			u := newUpstream(t, http.StatusServiceUnavailable, "")
+
+			res, err := callOutbound(context.Background(), t, rec, u)
+
+			require.NoError(t, err)
+			assert.Equal(t, http.StatusServiceUnavailable, res.StatusCode)
+			assert.Equal(t, httpClientFailedGolden, u.render(t, rec))
+		})
+
+		t.Run("URLの資格情報をspanに載せない", func(t *testing.T) {
+			t.Parallel()
+
+			rec := testkit.NewSpanRecorder(t)
+			u := newUpstream(t, http.StatusFound, "/next")
+			u.URL = strings.Replace(u.URL, "http://", "http://user:synthetic-password@", 1)
+
+			_, err := callOutbound(context.Background(), t, rec, u)
+
+			require.NoError(t, err)
+			assert.Equal(t, httpClientNotFollowedGolden, u.render(t, rec))
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -192,19 +221,6 @@ func TestOutboundHTTPClientOutput(t *testing.T) {
 			require.ErrorIs(t, err, errSSRFBlockedAddress)
 			assert.Len(t, u.requests(), 1)
 			assert.Equal(t, httpClientBlockedGolden, u.render(t, rec))
-		})
-
-		t.Run("5xxはspanをエラーにして応答を返す", func(t *testing.T) {
-			t.Parallel()
-
-			rec := testkit.NewSpanRecorder(t)
-			u := newUpstream(t, http.StatusServiceUnavailable, "")
-
-			res, err := callOutbound(context.Background(), t, rec, u)
-
-			require.NoError(t, err)
-			assert.Equal(t, http.StatusServiceUnavailable, res.StatusCode)
-			assert.Equal(t, httpClientFailedGolden, u.render(t, rec))
 		})
 	})
 }

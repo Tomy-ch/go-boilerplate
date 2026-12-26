@@ -1,4 +1,4 @@
-1 "POST /v1/sign-ins" kind=server status=Unset:"" scope="github.com/labstack/echo-opentelemetry" trace=T1 parent=outside remote=true
+1 "POST /v1/sign-ins" kind=server status=Unset:"" scope="github.com/labstack/echo-opentelemetry" trace=T1 parent=outside:0102030405060708 remote=true
   client.address=STRING:"127.0.0.1"
   http.request.body.size=INT64:"<request>"
   http.request.method=STRING:"POST"

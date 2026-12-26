@@ -2,9 +2,11 @@ package integration
 
 import (
 	"context"
+	"crypto/rand"
 	_ "embed"
 	"io"
 	"net/http"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -15,17 +17,22 @@ import (
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/controller/handler/health"
 	signin "go-boilerplate/internal/controller/handler/v1/sign-ins"
-	"go-boilerplate/internal/controller/httpstack/oapi"
 	"go-boilerplate/internal/controller/httpstack/oapi/auth"
 	"go-boilerplate/internal/controller/httpstack/oapi/validator"
 	"go-boilerplate/internal/controller/httpstack/redaction"
+	"go-boilerplate/internal/di/server/extension"
+	"go-boilerplate/internal/di/server/extension/inbound"
 	"go-boilerplate/internal/di/server/extension/instrumentation"
 	"go-boilerplate/internal/di/server/extension/outbound"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/observability/testkit"
 	authmock "go-boilerplate/internal/usecase/boundary/auth/mock"
+	clocktest "go-boilerplate/internal/usecase/boundary/clock/testkit"
+	idempotencymock "go-boilerplate/internal/usecase/boundary/idempotency/mock"
 	signinboundary "go-boilerplate/internal/usecase/boundary/signin"
+	providermock "go-boilerplate/internal/usecase/boundary/signin/mock"
+	txmock "go-boilerplate/internal/usecase/boundary/tx/mock"
 	signinusecase "go-boilerplate/internal/usecase/signin"
 
 	"github.com/labstack/echo/v5"
@@ -52,21 +59,17 @@ var (
 	//go:embed testdata/o11y/signin_panic.golden
 	signInPanicSpansGolden string
 
-	ephemeralPort = regexp.MustCompile(`((?:server|network\.peer)\.port)=INT64:"[1-9][0-9]*"`)
+	peerPort = regexp.MustCompile(`(network\.peer\.port)=INT64:"[1-9][0-9]*"`)
 )
 
-type startUsecase struct {
-	signinusecase.Usecase
+type failingBinder struct{}
 
-	start func(ctx context.Context) (signinusecase.Result, error)
-}
-
-func (u startUsecase) Start(ctx context.Context, _ signinusecase.StartParams) (signinusecase.Result, error) {
-	return u.start(ctx)
+func (failingBinder) Bind(*echo.Context, any) error {
+	return echo.NewHTTPError(http.StatusBadRequest, "synthetic bind failure")
 }
 
 // tracedEcho を使うテストは直列に実行します。トレースのミドルウェアが OTel の global から provider を取るためです。
-func tracedEcho(t *testing.T) (*echo.Echo, *testkit.SpanRecorder) {
+func tracedEcho(t *testing.T, extra ...extension.UseMiddleware) (*echo.Echo, *testkit.SpanRecorder) {
 	t.Helper()
 
 	rec := testkit.NewSpanRecorder(t)
@@ -78,21 +81,20 @@ func tracedEcho(t *testing.T) (*echo.Echo, *testkit.SpanRecorder) {
 	logger := logging.NewTestLogger(t)
 
 	e := echo.New()
-	UseAppErrorHandlerWithLogger(t, e, logger,
+	UseAppErrorHandlerWithLogger(t, e, logger, append(extra,
 		instrumentation.ObservabilityMiddleware(config.NewObservabilityConfig(cfg)).Middleware,
 		outbound.RecoveryMiddleware(logger, logging.NewTestLogFieldBuilder(t),
 			config.NewApplicationConfig(cfg), redaction.FromSpec(spec)).Middleware,
-	)
+	)...)
 
 	return e, rec
 }
 
 func tracedSignIns(
-	t *testing.T, start func(ctx context.Context) (signinusecase.Result, error),
+	t *testing.T, provider signinboundary.Provider, configure ...func(*echo.Echo),
 ) (*Server, *testkit.SpanRecorder) {
 	t.Helper()
 
-	e, rec := tracedEcho(t)
 	spec, err := validator.GetValidator()
 	require.NoError(t, err)
 	ctrl := gomock.NewController(t)
@@ -101,8 +103,21 @@ func tracedSignIns(
 		[]auth.SchemeAuthenticator{mockBFF(t, 1)},
 	)
 	require.NoError(t, err)
-	e.Use(oapi.Middleware(spec, nil, authenticate))
-	signin.BindHandler(e, observability.NewTracerFactory(rec.TracerProvider()), startUsecase{start: start})
+	e, rec := tracedEcho(t, inbound.OpenAPIMiddleware(spec, nil, authenticate).Middleware)
+	for _, apply := range configure {
+		apply(e)
+	}
+
+	store := idempotencymock.NewMockStore(ctrl)
+	store.EXPECT().Claim(gomock.Any(), gomock.Any()).Return(true, nil).AnyTimes()
+	manager := txmock.NewMockManager(ctrl)
+	manager.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(
+		func(ctx context.Context, fn func(context.Context) error) error { return fn(ctx) },
+	).AnyTimes()
+	signin.BindHandler(e, observability.NewTracerFactory(rec.TracerProvider()), signinusecase.New(
+		provider, clocktest.NewMockClock(t, time.Date(2030, time.January, 1, 0, 0, 0, 0, time.UTC)),
+		manager, store, rand.Text,
+	))
 
 	return StartServer(t, e), rec
 }
@@ -117,9 +132,18 @@ func postSignIn(srv *Server, body, traceparent string) *http.Response {
 	return srv.Do(http.MethodPost, signInsPath, strings.NewReader(body), echo.MIMEApplicationJSON, headers)
 }
 
-// renderBoundary は、起動のたびに変わるポートだけを伏せて rec を描画します。
-func renderBoundary(rec *testkit.SpanRecorder) string {
-	return ephemeralPort.ReplaceAllString(rec.Render(), `$1=INT64:"<port>"`)
+// renderBoundary は、srv の待受ポートと接続元のポートを取り違えていないことを確かめ、両方を伏せて rec を描画します。
+func renderBoundary(t *testing.T, srv *Server, rec *testkit.SpanRecorder) string {
+	t.Helper()
+
+	parsed, err := url.Parse(srv.baseURL)
+	require.NoError(t, err)
+	listening := `port=INT64:"` + parsed.Port() + `"`
+	spans := rec.Render()
+	assert.NotContains(t, spans, "network.peer."+listening)
+	spans = strings.ReplaceAll(spans, "server."+listening, `server.port=INT64:"<port>"`)
+
+	return peerPort.ReplaceAllString(spans, `$1=INT64:"<port>"`)
 }
 
 func expandSizes(golden, request, response string) string {
@@ -152,7 +176,7 @@ func TestHealthSpans(t *testing.T) {
 
 			require.Equal(t, http.StatusOK, first.StatusCode)
 			require.Equal(t, http.StatusOK, second.StatusCode)
-			assert.Equal(t, expandSizes(healthSpansGolden, "", responseText(t, first)), renderBoundary(rec))
+			assert.Equal(t, expandSizes(healthSpansGolden, "", responseText(t, first)), renderBoundary(t, srv, rec))
 		})
 	})
 }
@@ -161,25 +185,38 @@ func TestHealthSpans(t *testing.T) {
 func TestSignInSpans(t *testing.T) {
 	t.Setenv("OTEL_TRACES_SAMPLER", "always_on")
 
-	authenticated := signinusecase.Result{Token: &signinboundary.Token{
+	authenticated := signinboundary.Step{Token: &signinboundary.Token{
 		Value: "synthetic-api-token", Issuer: "example", Subject: "subject",
-		ExpiresAt: time.Date(2030, time.January, 1, 0, 0, 0, 0, time.UTC),
+		ExpiresAt: time.Date(2030, time.January, 1, 1, 0, 0, 0, time.UTC),
 	}}
+	providerOf := func(
+		t *testing.T, calls int, start func(context.Context, signinboundary.Credentials) (signinboundary.Step, error),
+	) signinboundary.Provider {
+		t.Helper()
+
+		provider := providermock.NewMockProvider(gomock.NewController(t))
+		provider.EXPECT().Start(gomock.Any(), gomock.Any()).DoAndReturn(start).Times(calls)
+
+		return provider
+	}
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Run("外の親を継いだControllerのspanとBaggageをusecaseへ渡す", func(t *testing.T) {
-			var got context.Context
-			srv, rec := tracedSignIns(t, func(ctx context.Context) (signinusecase.Result, error) {
-				got = ctx
-				assert.Equal(t, testkit.SpanState{Valid: true, Recording: true}, testkit.SpanStateOf(ctx))
+			received := make(chan context.Context, 1)
+			srv, rec := tracedSignIns(t, providerOf(t, 1,
+				func(ctx context.Context, _ signinboundary.Credentials) (signinboundary.Step, error) {
+					received <- ctx
+					assert.Equal(t, testkit.SpanState{Valid: true, Recording: true}, testkit.SpanStateOf(ctx))
 
-				return authenticated, nil
-			})
+					return authenticated, nil
+				}))
 
 			res := postSignIn(srv, startFixture, outerSampled)
 
 			require.Equal(t, http.StatusOK, res.StatusCode)
-			assert.Equal(t, expandSizes(signInSuccessSpansGolden, startFixture, responseText(t, res)), renderBoundary(rec))
+			assert.Equal(t, expandSizes(signInSuccessSpansGolden, startFixture, responseText(t, res)), renderBoundary(t, srv, rec))
+			require.Len(t, received, 1)
+			got := <-received
 			traceID, spanID := testkit.SpanIDsOf(got)
 			assert.Equal(t, outerTraceID, traceID)
 			assert.Equal(t, "1.1", rec.Relabel(spanID))
@@ -187,17 +224,20 @@ func TestSignInSpans(t *testing.T) {
 		})
 
 		t.Run("採取しない外の親ならspanを記録せずtraceだけを継ぐ", func(t *testing.T) {
-			var got context.Context
-			srv, rec := tracedSignIns(t, func(ctx context.Context) (signinusecase.Result, error) {
-				got = ctx
+			received := make(chan context.Context, 1)
+			srv, rec := tracedSignIns(t, providerOf(t, 1,
+				func(ctx context.Context, _ signinboundary.Credentials) (signinboundary.Step, error) {
+					received <- ctx
 
-				return authenticated, nil
-			})
+					return authenticated, nil
+				}))
 
 			res := postSignIn(srv, startFixture, outerUnsampled)
 
 			require.Equal(t, http.StatusOK, res.StatusCode)
 			assert.Empty(t, rec.Render())
+			require.Len(t, received, 1)
+			got := <-received
 			assert.Equal(t, testkit.SpanState{Valid: true}, testkit.SpanStateOf(got))
 			traceID, _ := testkit.SpanIDsOf(got)
 			assert.Equal(t, outerTraceID, traceID)
@@ -207,38 +247,45 @@ func TestSignInSpans(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Run("入力の検証に失敗すればControllerのspanを作らない", func(t *testing.T) {
 			const invalid = `{"attemptId":"attempt-example-0001"}`
-			srv, rec := tracedSignIns(t, func(context.Context) (signinusecase.Result, error) {
-				assert.Fail(t, "検証に失敗した要求が usecase へ届いている")
-
-				return signinusecase.Result{}, nil
-			})
+			srv, rec := tracedSignIns(t, providerOf(t, 0, nil))
 
 			res := postSignIn(srv, invalid, "")
 
 			require.Equal(t, http.StatusBadRequest, res.StatusCode)
-			assert.Equal(t, expandSizes(signInInvalidSpansGolden, invalid, ""), renderBoundary(rec))
+			assert.Equal(t, expandSizes(signInInvalidSpansGolden, invalid, ""), renderBoundary(t, srv, rec))
+		})
+
+		t.Run("検証を通った本文のバインドに失敗してもControllerのspanを作らない", func(t *testing.T) {
+			srv, rec := tracedSignIns(t, providerOf(t, 0, nil), func(e *echo.Echo) { e.Binder = failingBinder{} })
+
+			res := postSignIn(srv, startFixture, "")
+
+			require.Equal(t, http.StatusBadRequest, res.StatusCode)
+			assert.Equal(t, expandSizes(signInInvalidSpansGolden, startFixture, ""), renderBoundary(t, srv, rec))
 		})
 
 		t.Run("usecaseのエラーをHTTPのspanにだけ記録する", func(t *testing.T) {
-			srv, rec := tracedSignIns(t, func(context.Context) (signinusecase.Result, error) {
-				return signinusecase.Result{}, apperror.ErrUnavailable
-			})
+			srv, rec := tracedSignIns(t, providerOf(t, 1,
+				func(context.Context, signinboundary.Credentials) (signinboundary.Step, error) {
+					return signinboundary.Step{}, apperror.ErrUnavailable
+				}))
 
 			res := postSignIn(srv, startFixture, "")
 
 			require.Equal(t, http.StatusServiceUnavailable, res.StatusCode)
-			assert.Equal(t, expandSizes(signInErrorSpansGolden, startFixture, ""), renderBoundary(rec))
+			assert.Equal(t, expandSizes(signInErrorSpansGolden, startFixture, ""), renderBoundary(t, srv, rec))
 		})
 
 		t.Run("panicしても両方のspanを終了する", func(t *testing.T) {
-			srv, rec := tracedSignIns(t, func(context.Context) (signinusecase.Result, error) {
-				panic(apperror.ErrInternal)
-			})
+			srv, rec := tracedSignIns(t, providerOf(t, 1,
+				func(context.Context, signinboundary.Credentials) (signinboundary.Step, error) {
+					panic(apperror.ErrInternal)
+				}))
 
 			res := postSignIn(srv, startFixture, "")
 
 			require.Equal(t, http.StatusInternalServerError, res.StatusCode)
-			assert.Equal(t, expandSizes(signInPanicSpansGolden, startFixture, ""), renderBoundary(rec))
+			assert.Equal(t, expandSizes(signInPanicSpansGolden, startFixture, ""), renderBoundary(t, srv, rec))
 		})
 	})
 }

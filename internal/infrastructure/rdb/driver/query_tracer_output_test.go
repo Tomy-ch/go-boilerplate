@@ -5,14 +5,18 @@ import (
 	_ "embed"
 	"regexp"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
+	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/observability/testkit"
+	clocktestkit "go-boilerplate/internal/usecase/boundary/clock/testkit"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -22,15 +26,19 @@ var (
 	querySpansGolden string
 	//go:embed testdata/query_logs.golden
 	queryLogsGolden string
+	//go:embed testdata/transaction_spans.golden
+	transactionSpansGolden string
 
 	logLatency    = regexp.MustCompile(`(?m)^latency_ms=(.+)$`)
-	logEventAt    = regexp.MustCompile(`(?m)^event_at="(.+)"$`)
+	logEventAt    = regexp.MustCompile(`(?m)^event_at="(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?\+09:00)"$`)
 	logCallerLine = regexp.MustCompile(`logging/logger\.go:\d+`)
+	logQuery      = regexp.MustCompile(`(?s)\nspan_id="([^"]+)".*?\nraw_query="([^"]*)"`)
 	logStack      = regexp.MustCompile(`(?m)^stacktrace=\[".+"\]$`)
 )
 
 type queryOutput struct {
 	db    DatabaseDriver
+	dbCfg *config.DatabaseConfig
 	spans *testkit.SpanRecorder
 	logs  func() string
 }
@@ -57,7 +65,7 @@ func newQueryOutput(t *testing.T, slowThreshold time.Duration) queryOutput {
 	require.NoError(t, db.Ping(context.Background()))
 	connected := len(logs())
 
-	return queryOutput{db: db, spans: spans, logs: func() string {
+	return queryOutput{db: db, dbCfg: dbCfg, spans: spans, logs: func() string {
 		return logging.RenderJSONLog(t, logs()[connected:])
 	}}
 }
@@ -148,6 +156,7 @@ func TestQueryTracerOutput(t *testing.T) {
 			t.Parallel()
 
 			out := newQueryOutput(t, time.Millisecond)
+			began := time.Now()
 
 			_, err := out.db.Exec(context.Background(), "SELECT pg_sleep(0.01)")
 			require.NoError(t, err)
@@ -155,6 +164,83 @@ func TestQueryTracerOutput(t *testing.T) {
 			logs := out.logs()
 			assert.Contains(t, logs, "level=\"warn\"\n")
 			assert.Contains(t, logs, "\nmsg=\"DB slow query\"\n")
+			hideMeasured(t, logs, began)
+			latency := logLatency.FindStringSubmatch(logs)
+			require.Len(t, latency, 2)
+			ms, err := strconv.ParseFloat(latency[1], 64)
+			require.NoError(t, err)
+			assert.GreaterOrEqual(t, ms, 10.0)
+		})
+
+		t.Run("閾値が0なら遅い問い合わせも警告にしない", func(t *testing.T) {
+			t.Parallel()
+
+			out := newQueryOutput(t, 0)
+
+			_, err := out.db.Exec(context.Background(), "SELECT pg_sleep(0.01)")
+			require.NoError(t, err)
+
+			logs := out.logs()
+			assert.Contains(t, logs, "level=\"info\"\n")
+			assert.Contains(t, logs, "\nmsg=\"DB query completed\"\n")
+		})
+
+		t.Run("トランザクションの開始から終了までと行の読み取りのspanが期待値と一致する", func(t *testing.T) {
+			t.Parallel()
+
+			out := newQueryOutput(t, time.Hour)
+			ctx, end := out.spans.StartSpan(context.Background(), "request")
+			manager := NewTransactionManager(out.db, out.dbCfg, logging.NewTestLogger(t), clocktestkit.NewNoopSleeper(t))
+			unfinished := func() int { return strings.Count(out.spans.Render(), " unfinished\n") }
+
+			require.NoError(t, manager.Do(ctx, func(ctx context.Context) error {
+				var got int
+				require.ErrorIs(t, New(ctx, out.db).QueryRow(ctx, "SELECT 1 WHERE false").Scan(&got), pgx.ErrNoRows)
+
+				return nil
+			}))
+			require.ErrorIs(t, manager.Do(ctx, func(ctx context.Context) error {
+				func() {
+					rows, err := New(ctx, out.db).Query(ctx, "SELECT generate_series(1, 2)")
+					require.NoError(t, err)
+					defer rows.Close()
+					require.True(t, rows.Next())
+					require.NoError(t, rows.Err())
+					assert.Equal(t, 2, unfinished())
+				}()
+				assert.Equal(t, 1, unfinished())
+
+				return apperror.ErrInternal
+			}), apperror.ErrInternal)
+			end()
+
+			assert.Equal(t, transactionSpansGolden, out.spans.Render())
+			var logged []string
+			for _, m := range logQuery.FindAllStringSubmatch(out.spans.Relabel(out.logs()), -1) {
+				logged = append(logged, m[1]+" "+m[2])
+			}
+			assert.Equal(t, []string{
+				"1.2 begin", "1.3 SELECT 1 WHERE false", "1.4 commit",
+				"1.6 begin", "1.7 SELECT generate_series(1, 2)", "1.8 rollback",
+			}, logged)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("閾値を超えて失敗した問い合わせは警告でなくエラーとして出力する", func(t *testing.T) {
+			t.Parallel()
+
+			out := newQueryOutput(t, time.Nanosecond)
+
+			_, err := out.db.Exec(context.Background(), "SELECT 1 FROM no_such_table_for_test")
+			require.Error(t, err)
+
+			logs := out.logs()
+			assert.Contains(t, logs, "level=\"error\"\n")
+			assert.Contains(t, logs, "\nmsg=\"DB query failed\"\n")
+			assert.NotContains(t, logs, "DB slow query")
 		})
 	})
 }

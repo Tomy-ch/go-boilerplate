@@ -9,7 +9,7 @@ OTel SDK だけを import し、`internal/` のパッケージは import しま�
 ## 記録器
 
 - `NewMetricRecorder(t) *MetricRecorder` - `MeterProvider()` を計装へ渡し、`Render(t, measured...)` で読みます。各メトリクスをスコープ・名前・種類・temporality・単位・説明つきで、各データポイントをラベルの全組つきで描画します。値が実時計に由来する histogram は `measured` に名前を挙げます。件数と bucket の境界は残り、実測値だけが伏せられます。値が負のときは、伏せずに `<invalid>` と描画します。`HistogramSum(t, name)` は伏せる前の合計を返すので、テストが測った時間の範囲と照らせます。
-- `NewSpanRecorder(t) *SpanRecorder` - `TracerProvider()` を計装へ渡し、`Render()` で読みます。すべての span を、種類・status・スコープ・属性・event・link つきで、開始した順に描画します。ID は関係を示す名前に置き換わります。`T1` は最初の trace、`1.2` は span `1` の 2 番目の子です。記録していない親は `outside`、終わっていない span は `unfinished` と描画します。`Relabel(text)` は、ログや `traceparent` ヘッダーなどほかの出力に同じ名前を当てるので、正しい span を指しているかを確かめられます。OTel を import できないパッケージから親を作るには `StartSpan(ctx, name)` を、global を読む計装には `InstallGlobal(t, propagator)` を使います。後者には、下の `PreserveGlobalProviders` の制約がそのまま当てはまります。
+- `NewSpanRecorder(t) *SpanRecorder` - `TracerProvider()` を計装へ渡し、`Render()` で読みます。すべての span を、種類・status・スコープ・属性・event・link つきで、開始した順に描画します。ID は関係を示す名前に置き換わります。`T1` は最初の trace、`1.2` は span `1` の 2 番目の子です。記録していない親は `outside` と元の SpanID、終わっていない span は `unfinished` と描画します。`Relabel(text)` は、ログや `traceparent` ヘッダーなどほかの出力に同じ名前を当てるので、正しい span を指しているかを確かめられます。2 つの trace が共有する SpanID は置き換えません。OTel を import できないパッケージから親を作るには `StartSpan(ctx, name)` を、global を読む計装には `InstallGlobal(t, propagator)` を使います。後者には、下の `PreserveGlobalProviders` の制約がそのまま当てはまります。
 - `NewLogRecorder(t) *LogRecorder` - `LoggerProvider()` をログ core へ渡し、`Render()` で読みます。標準の相関欄（`trace_id` / `span_id` / `flags`）は独立した行に出るので、同名の属性と取り違えません。
 - `NewOTLPReceiver(t) *OTLPReceiver` - テストのプロセス内に立てる OTLP/HTTP の受信口です。`Paths()` は、届いた信号のパスを返します。`PathsContaining(part)` は、本文に `part` を含むパスだけを返します。本文は復号しません。
 

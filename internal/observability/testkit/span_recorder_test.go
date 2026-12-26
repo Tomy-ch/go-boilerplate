@@ -2,6 +2,7 @@ package testkit
 
 import (
 	"context"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -10,10 +11,21 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/propagation"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
 	"go.opentelemetry.io/otel/trace"
 )
 
 const lonelySpan = "1 \"lonely\" kind=internal status=Unset:\"\" scope=\"testkit\" trace=T1 parent=none\n"
+
+type fixedIDs struct{ traces byte }
+
+func (g *fixedIDs) NewIDs(context.Context) (trace.TraceID, trace.SpanID) {
+	g.traces++
+
+	return trace.TraceID{g.traces}, trace.SpanID{1}
+}
+
+func (*fixedIDs) NewSpanID(context.Context, trace.TraceID) trace.SpanID { return trace.SpanID{2} }
 
 func record(ctx context.Context, rec *SpanRecorder, name string) context.Context {
 	ctx, end := rec.StartSpan(ctx, name)
@@ -42,6 +54,26 @@ func TestNewSpanRecorder(t *testing.T) {
 
 			assert.Equal(t, SpanState{Valid: true}, SpanStateOf(ctx))
 			assert.Empty(t, rec.Render())
+		})
+
+		t.Run("SDKの既定の上限を超えた属性とeventとlinkも落とさない", func(t *testing.T) {
+			t.Parallel()
+
+			const overDefaultLimit = 200
+			rec := NewSpanRecorder(t)
+			_, span := rec.TracerProvider().Tracer("scope").Start(context.Background(), "large")
+			for i := range overDefaultLimit {
+				span.SetAttributes(attribute.Int(strconv.Itoa(i), i))
+				span.AddEvent("event")
+				span.AddLink(trace.Link{SpanContext: span.SpanContext()})
+			}
+			span.End()
+
+			spans := rec.snapshot()
+			require.Len(t, spans, 1)
+			assert.Len(t, spans[0].Attributes(), overDefaultLimit)
+			assert.Len(t, spans[0].Events(), overDefaultLimit)
+			assert.Len(t, spans[0].Links(), overDefaultLimit)
 		})
 	})
 }
@@ -243,6 +275,25 @@ func TestSpanRecorder_Relabel(t *testing.T) {
 			assert.Equal(t, "T1 1 1.1 "+unknownID,
 				rec.Relabel(traceID+" "+parentID+" "+childID+" "+unknownID))
 		})
+
+		t.Run("別のtraceと重なるSpanIDは置き換えない", func(t *testing.T) {
+			t.Parallel()
+
+			rec := &SpanRecorder{}
+			tracer := sdktrace.NewTracerProvider(
+				sdktrace.WithIDGenerator(&fixedIDs{}), sdktrace.WithSpanProcessor(rec),
+			).Tracer("scope")
+			first, span := tracer.Start(context.Background(), "first")
+			span.End()
+			_, span = tracer.Start(context.Background(), "second")
+			span.End()
+			child, span := tracer.Start(first, "child")
+			span.End()
+			traceID, sharedID := SpanIDsOf(first)
+			_, childID := SpanIDsOf(child)
+
+			assert.Equal(t, "T1 "+sharedID+" 1.1", rec.Relabel(traceID+" "+sharedID+" "+childID))
+		})
 	})
 }
 
@@ -252,16 +303,33 @@ func TestSpanRecorder_snapshot(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("取り出した後に開始したspanは含まない", func(t *testing.T) {
+		t.Run("取り出した並びを書き換えても記録は変わらない", func(t *testing.T) {
 			t.Parallel()
 
 			rec := NewSpanRecorder(t)
-			record(context.Background(), rec, "before")
+			record(context.Background(), rec, "lonely")
 			spans := rec.snapshot()
-			record(context.Background(), rec, "after")
-
 			require.Len(t, spans, 1)
-			assert.Equal(t, "before", spans[0].Name())
+			spans[0] = nil
+
+			assert.Equal(t, lonelySpan, rec.Render())
+		})
+	})
+}
+
+func Test_spanKeyOf(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("SpanIDが同じでもtraceが違えば別のキーになる", func(t *testing.T) {
+			t.Parallel()
+
+			first := trace.NewSpanContext(trace.SpanContextConfig{TraceID: trace.TraceID{1}, SpanID: trace.SpanID{1}})
+
+			assert.Equal(t, spanKeyOf(first), spanKeyOf(first.WithRemote(true)))
+			assert.NotEqual(t, spanKeyOf(first), spanKeyOf(first.WithTraceID(trace.TraceID{2})))
 		})
 	})
 }
@@ -287,10 +355,10 @@ func Test_labelSpans(t *testing.T) {
 				trace.SpanContextFromContext(root).TraceID():   "T1",
 				trace.SpanContextFromContext(orphan).TraceID(): "T2",
 			}, labels.traces)
-			assert.Equal(t, map[trace.SpanID]string{
-				trace.SpanContextFromContext(root).SpanID():   "1",
-				trace.SpanContextFromContext(orphan).SpanID(): "2",
-				trace.SpanContextFromContext(child).SpanID():  "2.1",
+			assert.Equal(t, map[spanKey]string{
+				spanKeyOf(trace.SpanContextFromContext(root)):   "1",
+				spanKeyOf(trace.SpanContextFromContext(orphan)): "2",
+				spanKeyOf(trace.SpanContextFromContext(child)):  "2.1",
 			}, labels.spans)
 		})
 	})
@@ -299,7 +367,7 @@ func Test_labelSpans(t *testing.T) {
 func Test_spanLabels_name(t *testing.T) {
 	t.Parallel()
 
-	labels := spanLabels{spans: map[trace.SpanID]string{{1}: "1.2"}}
+	labels := spanLabels{spans: map[spanKey]string{{trace: trace.TraceID{1}, span: trace.SpanID{1}}: "1.2"}}
 	spanContext := func(id byte) trace.SpanContext {
 		return trace.NewSpanContext(trace.SpanContextConfig{TraceID: trace.TraceID{1}, SpanID: trace.SpanID{id}})
 	}
@@ -313,11 +381,18 @@ func Test_spanLabels_name(t *testing.T) {
 			assert.Equal(t, "1.2", labels.name(spanContext(1)))
 		})
 
-		t.Run("記録に無いspanは別プロセスのものかを添えてoutsideを返す", func(t *testing.T) {
+		t.Run("記録に無いspanは元のIDと別プロセスのものかを添えてoutsideを返す", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, "outside remote=false", labels.name(spanContext(2)))
-			assert.Equal(t, "outside remote=true", labels.name(spanContext(2).WithRemote(true)))
+			assert.Equal(t, "outside:0200000000000000 remote=false", labels.name(spanContext(2)))
+			assert.Equal(t, "outside:0200000000000000 remote=true", labels.name(spanContext(2).WithRemote(true)))
+		})
+
+		t.Run("SpanIDが記録と同じでもtraceが違えばoutsideを返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, "outside:0100000000000000 remote=false",
+				labels.name(spanContext(1).WithTraceID(trace.TraceID{2})))
 		})
 
 		t.Run("無効なspanはnoneを返す", func(t *testing.T) {

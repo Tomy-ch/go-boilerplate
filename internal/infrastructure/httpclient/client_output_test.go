@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -16,7 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestClientSecretOutput(t *testing.T) {
+func TestClientOutput(t *testing.T) {
 	t.Parallel()
 
 	const (
@@ -25,23 +26,26 @@ func TestClientSecretOutput(t *testing.T) {
 		headerSecret            = "synthetic-header-secret"
 	)
 
-	call := func(t *testing.T, url string) (string, error) {
+	call := func(t *testing.T, url string, attempts int) (*testkit.SpanRecorder, error) {
 		t.Helper()
 
 		rec := testkit.NewSpanRecorder(t)
 		clk := clocktestkit.NewStepClock(time.Now(), 0)
 		profile := DefaultProfile()
 		profile.AllowPrivateNetwork = true
-		c, ok := New(
+		profile.PropagateTrace = true
+		profile.MaxAttempts = attempts
+		c := New(
 			observability.NewHTTPClientTransport(rec.TracerProvider(), observability.NewTextMapPropagator()),
 			clk, clk, NewRegistry(map[Downstream]Profile{ds: profile}), observability.NewNoopHTTPClientMetrics(t),
-		).(*client)
-		require.True(t, ok)
+		)
+		ctx, end := rec.StartSpan(context.Background(), "request")
+		defer end()
 
-		_, err := c.attempt(context.Background(), NewRequest(MethodGet(), ds, url+"/rates?token="+querySecret,
-			WithHeader(Header{"X-Api-Key": {headerSecret}})), profile)
+		_, err := c.Do(ctx, NewRequest(MethodGet(), ds, url+"/rates?token="+querySecret,
+			WithHeader(Header{"X-Api-Key": {headerSecret}})))
 
-		return rec.Render(), err
+		return rec, err
 	}
 
 	assertNoSecret := func(t *testing.T, spans string, err error) {
@@ -53,6 +57,33 @@ func TestClientSecretOutput(t *testing.T) {
 			assert.NotContains(t, output, headerSecret)
 		}
 	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("再試行ごとに別のspanを作りそのspanを送信先へ伝える", func(t *testing.T) {
+			t.Parallel()
+
+			received := make(chan string, 2)
+			var failed atomic.Bool
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				received <- r.Header.Get("Traceparent")
+				if failed.CompareAndSwap(false, true) {
+					w.WriteHeader(http.StatusServiceUnavailable)
+				}
+			}))
+			t.Cleanup(srv.Close)
+
+			rec, err := call(t, srv.URL, 2)
+
+			require.NoError(t, err)
+			require.Len(t, received, 2)
+			assert.Equal(t, "00-T1-1.1-01", rec.Relabel(<-received))
+			assert.Equal(t, "00-T1-1.2-01", rec.Relabel(<-received))
+			assert.Contains(t, rec.Render(), "\n1.1 \"GET\" kind=client status=Error:\"\" ")
+			assert.Contains(t, rec.Render(), "\n1.2 \"GET\" kind=client status=Unset:\"\" ")
+		})
+	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
@@ -67,10 +98,10 @@ func TestClientSecretOutput(t *testing.T) {
 			}))
 			t.Cleanup(srv.Close)
 
-			spans, err := call(t, srv.URL)
+			rec, err := call(t, srv.URL, 1)
 
 			require.ErrorIs(t, err, apperror.ErrUnavailable)
-			assertNoSecret(t, spans, err)
+			assertNoSecret(t, rec.Render(), err)
 			require.Len(t, received, 1)
 			r := <-received
 			assert.Equal(t, "token="+querySecret, r.URL.RawQuery)
@@ -83,10 +114,10 @@ func TestClientSecretOutput(t *testing.T) {
 			srv := httptest.NewServer(http.NotFoundHandler())
 			srv.Close()
 
-			spans, err := call(t, srv.URL)
+			rec, err := call(t, srv.URL, 1)
 
 			require.ErrorIs(t, err, apperror.ErrUnavailable)
-			assertNoSecret(t, spans, err)
+			assertNoSecret(t, rec.Render(), err)
 		})
 	})
 }

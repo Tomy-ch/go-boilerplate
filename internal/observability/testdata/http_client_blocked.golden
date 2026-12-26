@@ -9,6 +9,5 @@
 1.2 "GET" kind=client status=Error:"dial tcp 169.254.169.254:80: 169.254.169.254: ssrf guard: blocked address" scope="go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp" trace=T1 parent=1
   error.type=STRING:"*net.OpError"
   http.request.method=STRING:"GET"
-  network.protocol.version=STRING:"1.1"
   server.address=STRING:"169.254.169.254"
   url.full=STRING:"http://169.254.169.254/latest"

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"regexp"
 	"testing"
 	"time"
 
@@ -28,6 +29,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 )
+
+var spanAttributeLine = regexp.MustCompile(`(?m)^ .*\n`)
 
 func purchaseViewFixture(t *testing.T) purchaseuc.PurchaseView {
 	t.Helper()
@@ -60,6 +63,70 @@ func availablePurchaseUser(t *testing.T, e *echo.Echo) http.Header {
 	id, err := uuid.Parse("b7f64798-7321-242b-e4ff-115f6a0b7810")
 	require.NoError(t, err)
 	return MakeAvailableUserID(t, e, id)
+}
+
+// TestV1PurchasesSpans は、OTel の global を差し替えるため直列に実行します。
+func TestV1PurchasesSpans(t *testing.T) {
+	t.Setenv("OTEL_TRACES_SAMPLER", "always_on")
+
+	post := func(t *testing.T, purchases int, key string) (int, string) {
+		t.Helper()
+
+		e, rec := tracedEcho(t)
+		ctrl := gomock.NewController(t)
+		checkout := mock_checkoutuc.NewMockUsecase(ctrl)
+		checkout.EXPECT().CreatePurchase(gomock.Any(), gomock.Any()).
+			Return(checkoutuc.PurchaseView{Purchase: purchaseViewFixture(t)}, nil).Times(purchases)
+		store := mock_idempotency.NewMockStore(ctrl)
+		store.EXPECT().Claim(gomock.Any(), gomock.Any()).Return(true, nil).AnyTimes()
+		store.EXPECT().Complete(gomock.Any(), gomock.Any()).Return(nil).AnyTimes()
+		txm := mock_tx.NewMockManager(ctrl)
+		txm.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(
+			func(ctx context.Context, fn func(context.Context) error) error { return fn(ctx) },
+		).AnyTimes()
+		clk := clocktest.NewMockClock(t, time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC))
+		v1purchases.BindHandler(e, observability.NewTracerFactory(rec.TracerProvider()), nil, checkout,
+			idempotency.Deps{Txm: txm, Store: store, Clock: clk})
+
+		headers := availablePurchaseUser(t, e)
+		if key != "" {
+			headers.Set("Idempotency-Key", key)
+		}
+		res := StartServer(t, e).DoJSON(http.MethodPost, "/v1/purchases", purchaseRequestBody(t), headers)
+
+		return res.StatusCode, spanAttributeLine.ReplaceAllString(rec.Render(), "")
+	}
+
+	const accepted = `1 "POST /v1/purchases" kind=server status=Unset:"" scope="github.com/labstack/echo-opentelemetry" trace=T1 parent=none
+1.1 "controller.purchases.PostPurchases" kind=internal status=Unset:"" scope="controller.purchases" trace=T1 parent=1
+`
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Run("冪等性キーがあればControllerのspanを1つ作る", func(t *testing.T) {
+			status, spans := post(t, 1, "integration-key-1")
+
+			require.Equal(t, http.StatusCreated, status)
+			assert.Equal(t, accepted, spans)
+		})
+
+		t.Run("冪等性キーが無くてもControllerのspanを1つ作る", func(t *testing.T) {
+			status, spans := post(t, 1, "")
+
+			require.Equal(t, http.StatusCreated, status)
+			assert.Equal(t, accepted, spans)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Run("冪等性キーの検証に落ちればControllerのspanを作らない", func(t *testing.T) {
+			status, spans := post(t, 0, "invalid key")
+
+			require.Equal(t, http.StatusBadRequest, status)
+			assert.Equal(t, `1 "POST /v1/purchases" kind=server `+
+				`status=Error:"Idempotency-Key must contain only printable ASCII characters: invalid argument" `+
+				`scope="github.com/labstack/echo-opentelemetry" trace=T1 parent=none`+"\n", spans)
+		})
+	})
 }
 
 func TestV1Purchases_Integration(t *testing.T) {
