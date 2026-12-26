@@ -26,10 +26,10 @@ import (
 const (
 	readCompletionGracePeriod = 3 * time.Second
 
-	// raceTestTimeout は、並行テスト 1 件の DB 操作全体の上限です。
+	// raceTestTimeout は、並行させる 2 本の処理と、検証用商品の後始末に、それぞれ与える上限です。
 	raceTestTimeout = time.Minute
 
-	// lockWaitDeadline は、後続役がロック待ちに入るのを待つ上限です。
+	// lockWaitDeadline は、先行役が、後続役のロック待ちを確かめるまでに待つ上限です。
 	lockWaitDeadline = 10 * time.Second
 
 	// lockWaitPollInterval は、ロック待ちを確かめる間隔です。
@@ -48,23 +48,31 @@ func sendBackendPID(ctx context.Context, db driver.DBTX, pid chan<- int) error {
 	if err := db.QueryRow(ctx, "SELECT pg_backend_pid()").Scan(&v); err != nil {
 		return err
 	}
-	pid <- v
 
-	return nil
+	select {
+	case pid <- v:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 // waitUntilBlocked は、waiterPID で受け取った接続が、db のトランザクションのロックを待つまで待機します。
-// 待たずに終わった場合と、期限までに待ち始めなかった場合は errWaiterNotBlocked を返します。
+// 待たずに終わった場合と、期限までに待ち始めなかった場合はエラーを返します。
 func waitUntilBlocked(ctx context.Context, db driver.DBTX, waiterPID <-chan int, waiterEnd <-chan struct{}) error {
+	ctx, cancel := context.WithTimeout(ctx, lockWaitDeadline)
+	defer cancel()
+
 	var pid int
 	select {
 	case pid = <-waiterPID:
 	case <-waiterEnd:
 		return errWaiterNotBlocked
+	case <-ctx.Done():
+		return ctx.Err()
 	}
 
-	deadline := time.Now().Add(lockWaitDeadline)
-	for time.Now().Before(deadline) {
+	for {
 		var blocked bool
 		if err := db.QueryRow(ctx, "SELECT pg_backend_pid() = ANY(pg_blocking_pids($1))", pid).Scan(&blocked); err != nil {
 			return err
@@ -72,10 +80,15 @@ func waitUntilBlocked(ctx context.Context, db driver.DBTX, waiterPID <-chan int,
 		if blocked {
 			return nil
 		}
-		time.Sleep(lockWaitPollInterval)
-	}
 
-	return errWaiterNotBlocked
+		select {
+		case <-waiterEnd:
+			return errWaiterNotBlocked
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(lockWaitPollInterval):
+		}
+	}
 }
 
 // Test_findByIDsDoesNotWaitForRowLocks は、FindByIDs が悲観ロックを取らないことを実 DB の 2 トランザクションで
@@ -110,7 +123,8 @@ func Test_findByIDsDoesNotWaitForRowLocks(t *testing.T) {
 	insertProduct(ctx, t, driver.New(ctx, testDB), targetID,
 		probeKeyword+"-FINDS-RACE", nil, 1999, statusInStock, categoryElectronics, &published)
 	t.Cleanup(func() {
-		cleanupCtx := context.Background()
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), raceTestTimeout)
+		defer cleanupCancel()
 		_, cleanupErr := driver.New(cleanupCtx, testDB).Exec(cleanupCtx, "DELETE FROM products WHERE id = $1", targetID)
 		require.NoError(t, cleanupErr)
 	})
@@ -197,7 +211,8 @@ func Test_lockByIDsSerializesConcurrentUpdates(t *testing.T) {
 	insertProduct(ctx, t, driver.New(ctx, testDB), targetID,
 		probeKeyword+"-LOCKS-RACE", nil, 1999, statusInStock, categoryElectronics, &published)
 	t.Cleanup(func() {
-		cleanupCtx := context.Background()
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), raceTestTimeout)
+		defer cleanupCancel()
 		_, cleanupErr := driver.New(cleanupCtx, testDB).Exec(cleanupCtx, "DELETE FROM products WHERE id = $1", targetID)
 		require.NoError(t, cleanupErr)
 	})
@@ -282,7 +297,8 @@ func Test_lockByIDsReturnsDiscontinuationCommittedWhileWaiting(t *testing.T) {
 	insertProduct(ctx, t, driver.New(ctx, testDB), targetID,
 		probeKeyword+"-DISCONTINUE-RACE", nil, 1999, statusInStock, categoryElectronics, &published)
 	t.Cleanup(func() {
-		cleanupCtx := context.Background()
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), raceTestTimeout)
+		defer cleanupCancel()
 		_, cleanupErr := driver.New(cleanupCtx, testDB).Exec(cleanupCtx, "DELETE FROM products WHERE id = $1", targetID)
 		require.NoError(t, cleanupErr)
 	})
