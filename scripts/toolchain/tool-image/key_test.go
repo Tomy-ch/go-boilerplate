@@ -16,7 +16,6 @@ const override = "services:\n  go_runner:\n    image: localhost/gobp-tools/go_to
 	"  other:\n    image: golang:${TOOL_IMAGE_TAG:?make から}\n" +
 	"  joined:\n    image: localhost/gobp-tools/go_tools:${TOOL_IMAGE_TAG:?make から}${EXTRA:-x}\n"
 
-// newTree は、イメージの入力がそろった作業ツリーを作ります。
 func newTree(t *testing.T) string {
 	t.Helper()
 
@@ -48,7 +47,6 @@ func key(t *testing.T, root, platform string) string {
 	return got
 }
 
-// requireOtherKey は、name の中身の変更だけで別のタグになることを確かめます。
 func requireOtherKey(t *testing.T, name string) {
 	t.Helper()
 
@@ -279,6 +277,17 @@ func Test_writeField(t *testing.T) {
 			writeField(&first, "n", []byte("a"))
 			writeField(&first, "n", []byte("b"))
 			writeField(&second, "n", []byte("an b"))
+
+			assert.NotEqual(t, first.String(), second.String())
+		})
+
+		t.Run("次の値の始まりに見える値でも、別の並びになる", func(t *testing.T) {
+			t.Parallel()
+
+			var first, second strings.Builder
+			writeField(&first, "n", []byte("a"))
+			writeField(&first, "n", []byte("b"))
+			writeField(&second, "n", []byte("a1 n b"))
 
 			assert.NotEqual(t, first.String(), second.String())
 		})

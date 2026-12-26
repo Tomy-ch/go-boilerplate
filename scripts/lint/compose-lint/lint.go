@@ -13,7 +13,6 @@ import (
 	"go-boilerplate/pkg/xerrors"
 )
 
-// サービス名の一覧を宣言する compose.mk の変数名です。
 const (
 	appServicesKey = "APP_SERVICES"
 	toolRunnersKey = "TOOL_RUNNERS"
@@ -24,9 +23,7 @@ var (
 	errViolation = xerrors.New("compose service declaration check failed")
 	// errNoService は、compose ファイルがサービスを 1 つも宣言していないことを表す。
 	errNoService = xerrors.New("compose file declares no service")
-	// errNoNames は、サービス名の一覧の宣言が読めなかったことを表す。
-	errNoNames = xerrors.New("no assignment found")
-	// errDocuments は、compose が重ねて読む 2 つ目以降の文書が在ることを表す。
+	errNoNames   = xerrors.New("no assignment found")
 	errDocuments = xerrors.New("only one YAML document is allowed")
 	// errUnknownService は、起動対象に挙がっているサービスが compose に無いことを表す。
 	errUnknownService = xerrors.New("service is listed in " + appServicesKey + " but absent from the compose file")
@@ -40,7 +37,6 @@ type service struct {
 	Healthcheck *healthcheck `yaml:"healthcheck"`
 }
 
-// build は、どの Dockerfile のどの段から組むかの宣言です。Others は、ここに無いキーです。
 type build struct {
 	Context    string               `yaml:"context"`
 	Dockerfile string               `yaml:"dockerfile"`
@@ -80,7 +76,7 @@ func loadServices(path string) (map[string]service, error) {
 	return parsed.Services, nil
 }
 
-// decodeDocument は、文書が 1 つだけの YAML を読みます。中身の無いファイルは、何も読まずに成功します。
+// decodeDocument は、2 つ目の文書を拒みます。compose は後の文書も重ねて読むためです。
 func decodeDocument(raw []byte, out any) error {
 	decoder := yaml.NewDecoder(bytes.NewReader(raw))
 	if err := decoder.Decode(out); err != nil {
@@ -125,8 +121,6 @@ func loadNames(path, variable string) ([]string, error) {
 	return nil, xerrors.Wrap(errNoNames, variable+" in "+path)
 }
 
-// assignedValue は、行が variable の代入なら右辺を返します。
-// `?=` と `=` と `:=` を受けるのは、make のどの代入でも宣言としては同じ意味を持つためです。
 func assignedValue(line, variable string) (string, bool) {
 	trimmed := strings.TrimSpace(line)
 

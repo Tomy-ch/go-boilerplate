@@ -23,7 +23,6 @@ var (
 	fixedTarget = regexp.MustCompile(`^\w+$`)
 )
 
-// runnersOverride は、ツールランナーの override です。Others は、services のほかのキーです。
 type runnersOverride struct {
 	Services map[string]map[string]yaml.Node `yaml:"services"`
 	Others   map[string]yaml.Node            `yaml:",inline"`
@@ -43,9 +42,7 @@ func loadOverride(path string) (runnersOverride, error) {
 	return override, nil
 }
 
-// checkRunners は、ツールランナーの宣言を検査し、違反の報告文を返します（違反が無ければ空文字）。
-//
-// pin-images は override を走査しないので、上流のイメージや余分な指定が入ることをここで止めます。
+// checkRunners は、違反の報告文を返します。pin-images は override を走査しないので、上流のイメージや余分な指定が入ることをここで止めます。
 func checkRunners(names []string, services map[string]service, override runnersOverride) string {
 	var problems []string
 
@@ -82,8 +79,7 @@ func checkRunners(names []string, services map[string]service, override runnersO
 	return "ツールランナーの宣言が規則に合いません:\n  " + strings.Join(problems, "\n  ")
 }
 
-// checkBuild は、イメージの名前を決める道具が読む入力と、実際の組み立ての入力がずれる宣言の問題を返します
-// （問題が無ければ空文字）。
+// checkBuild は、tool-image が名前を決めるのに読む入力と、組み立ての入力がずれる宣言を拒みます。
 func checkBuild(svc service) string {
 	if svc.Image != "" || !svc.Extends.IsZero() {
 		return "image と extends は書けません（イメージの名前と build の宣言が、ここから読めなくなります）"
@@ -97,6 +93,12 @@ func checkBuild(svc service) string {
 	for _, key := range slices.Sorted(maps.Keys(declared.Others)) {
 		if key != "secrets" {
 			return "build に " + key + " は書けません"
+		}
+	}
+
+	for _, secret := range declared.Others["secrets"].Content {
+		if plainText(*secret) != "github_token" {
+			return "build の secrets は github_token だけにしてください（ほかの値の変化は、イメージの名前に出ません）"
 		}
 	}
 
@@ -126,7 +128,7 @@ func checkRunner(target string, declared map[string]yaml.Node) string {
 	return ""
 }
 
-// plainText は、文字列の値を返します。!reset のような指定が付けば compose は値を捨てるので、空にします。
+// plainText は、!reset のような指定が付いた値を空にします。compose がその値を捨てるためです。
 func plainText(node yaml.Node) string {
 	if node.ShortTag() != "!!str" {
 		return ""

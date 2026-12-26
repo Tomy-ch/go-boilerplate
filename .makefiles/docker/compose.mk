@@ -30,8 +30,7 @@ COMPOSE_APP = $(LOAD_SLOT); $(DB_SLOT_ENV_EXPORTED); $(LOAD_GH_TOKEN); docker co
 TOOL_RUNNERS = go_tool_runner node_tool_runner python_tool_runner
 TOOL_COMPOSE = docker compose -f docker-compose.yaml -f docker/tools/compose.yaml
 
-# $(1) のツールランナーのイメージを用意し、そのタグを TOOL_IMAGE_TAG に入れる。標準入力を閉じるのは、
-# pre-push フックが渡す push の一覧を、後のコマンドに残すため。
+# 標準入力を閉じるのは、secret-scan-push が渡す tar を、後のコマンドに残すため。
 tool_image = TOOL_IMAGE_TAG="$$(go run ./scripts/toolchain/tool-image $(1) < /dev/null)" || exit 1; export TOOL_IMAGE_TAG
 
 # $(1) のツールランナーを起動する。$(2) は docker compose run に足す指定。

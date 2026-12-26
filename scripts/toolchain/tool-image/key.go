@@ -29,8 +29,6 @@ var (
 	errOwnIgnore  = xerrors.New(ownIgnorePath + " は使えません。" + ignorePath + " に書いてください")
 )
 
-// imageKey は、ツールランナーのイメージの中身を決める入力から、イメージのタグを作ります。
-// platform は、DOCKER_DEFAULT_PLATFORM の値です。
 func imageKey(root, platform string) (string, error) {
 	if _, err := os.Lstat(filepath.Join(root, ownIgnorePath)); !xerrors.Is(err, os.ErrNotExist) {
 		return "", xerrors.Join(errOwnIgnore, err)
@@ -61,7 +59,7 @@ func imageKey(root, platform string) (string, error) {
 	return hex.EncodeToString(sum.Sum(nil)), nil
 }
 
-// readInput は、入力のファイルの中身と、COPY が写す権限を返します。途中のディレクトリも含めて、リンクはたどりません。
+// readInput は、リンクをたどりません。リンク先の変化は、組み立ての入力と一致しないためです。
 func readInput(root, name string) ([]byte, fs.FileMode, error) {
 	path := root
 
@@ -92,7 +90,7 @@ func readInput(root, name string) ([]byte, fs.FileMode, error) {
 	return content, info.Mode().Perm(), nil
 }
 
-// writeField は、隣の値と混ざらないように長さを付けて書きます。hash.Hash の Write は失敗しません。
+// writeField の書き込みの失敗は無視します。hash.Hash の Write は失敗しません。
 func writeField(sum io.Writer, name string, content []byte) {
 	_, _ = fmt.Fprintf(sum, "%d %s %d ", len(name), name, len(content))
 	_, _ = sum.Write(content)

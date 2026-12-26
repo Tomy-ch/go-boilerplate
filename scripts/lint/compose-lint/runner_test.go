@@ -12,11 +12,9 @@ import (
 
 const (
 	runnerImage = "localhost/gobp-tools/go_tools:${TOOL_IMAGE_TAG:?make から}"
-	// goRunner は、規則に合うツールランナーの override の本文です。
-	goRunner = "services:\n  go_runner:\n    image: " + runnerImage + "\n    pull_policy: never\n    build: !reset null\n"
+	goRunner    = "services:\n  go_runner:\n    image: " + runnerImage + "\n    pull_policy: never\n    build: !reset null\n"
 )
 
-// runnerServices は、ツールランナー 1 つと、ほかの Dockerfile から組むサービス 1 つの宣言です。
 func runnerServices() map[string]service {
 	return map[string]service{
 		"go_runner": {Build: build{Context: ".", Dockerfile: runnerDockerfile, Target: "go_tools"}},
@@ -33,7 +31,6 @@ func parseOverride(t *testing.T, body string) runnersOverride {
 	return got
 }
 
-// declare は、override の 1 つのサービスの宣言を、YAML の本文から作ります。
 func declare(t *testing.T, body string) map[string]yaml.Node {
 	t.Helper()
 
@@ -157,7 +154,7 @@ func Test_checkBuild(t *testing.T) {
 			t.Parallel()
 
 			declared := runnerServices()["go_runner"]
-			declared.Build.Others = map[string]yaml.Node{"secrets": {}}
+			declared.Build.Others = declare(t, "secrets: [github_token]\n")
 
 			assert.Empty(t, checkBuild(declared))
 		})
@@ -202,6 +199,24 @@ func Test_checkBuild(t *testing.T) {
 			declared.Build.Target = "${TARGET:-go_tools}"
 
 			assert.Contains(t, checkBuild(declared), "target")
+		})
+
+		t.Run("認証のほかの secret を渡せば報告する", func(t *testing.T) {
+			t.Parallel()
+
+			declared := runnerServices()["go_runner"]
+			declared.Build.Others = declare(t, "secrets: [github_token, tool_config]\n")
+
+			assert.Contains(t, checkBuild(declared), "secrets は")
+		})
+
+		t.Run("別の secret に認証の名前を付けて渡せば報告する", func(t *testing.T) {
+			t.Parallel()
+
+			declared := runnerServices()["go_runner"]
+			declared.Build.Others = declare(t, "secrets: [{source: tool_config, target: github_token}]\n")
+
+			assert.Contains(t, checkBuild(declared), "secrets は")
 		})
 
 		t.Run("ほかの入力を足せば報告する", func(t *testing.T) {

@@ -40,10 +40,10 @@ var (
 	localImage = regexp.MustCompile(`^(localhost/gobp-tools/\w+):\$\{TOOL_IMAGE_TAG:\?[^${}]+\}$`)
 )
 
-// command は、コマンドを動かします。env は、いまの環境変数に足すものです。
+// command の env は、いまの環境変数に足すものです。
 type command func(ctx context.Context, stdout, stderr io.Writer, env []string, name string, args ...string) error
 
-// builder の project は、組み立てだけに使う compose のプロジェクトの名前です。ほかの組み立てと重ならない値にします。
+// builder の project は、ほかの組み立てと重ならない値にします。組んだ直後のイメージの名前に入ります。
 type builder struct {
 	root    string
 	project string
@@ -136,7 +136,6 @@ func (b builder) key() (string, error) {
 	return imageKey(b.root, b.getenv(platformVariable))
 }
 
-// runners は、service のイメージの名前を、重ねる compose のファイルから読みます。
 func (b builder) runners(services []string, tag string) ([]runner, error) {
 	content, _, err := readInput(b.root, overridePath)
 	if err != nil {
@@ -166,7 +165,7 @@ func (b builder) runners(services []string, tag string) ([]runner, error) {
 	return runners, nil
 }
 
-// decodeDocument は、文書が 1 つだけの YAML を読みます。compose は後の文書も重ねるので、黙って捨てません。
+// decodeDocument は、2 つ目の文書を拒みます。compose は後の文書も重ねて読むためです。
 func decodeDocument(content []byte, out any) error {
 	decoder := yaml.NewDecoder(bytes.NewReader(content))
 	if err := decoder.Decode(out); err != nil {
@@ -197,8 +196,7 @@ func (b builder) missing(ctx context.Context, runners []runner) ([]runner, error
 	return missing, nil
 }
 
-// prepare は、runners のイメージを組みます。ほかの worktree が使う名前は、組む間に入力が変わらなかったと
-// 確かめてから付けます。
+// prepare は、組む間に入力が変わらなかったと確かめるまで、ほかの worktree が使う名前を付けません。
 func (b builder) prepare(ctx context.Context, runners []runner, tag string, opts options) error {
 	defer b.cleanup(ctx, runners)
 
@@ -224,9 +222,8 @@ func (b builder) prepare(ctx context.Context, runners []runner, tag string, opts
 	return nil
 }
 
-// publish は、組んだイメージに、ほかの worktree が使う名前を付けます。replace でなければ、在る名前は置き換えません。
-//
-// docker は在る名前を消してから付け直すので、同時に付けると片方が失敗します。その場合は、やり直します。
+// publish は、同時に名前を付けて失敗したときに、やり直します。docker は在る名前を消してから付け直すので、
+// 同時に付けると失敗することがあります。
 func (b builder) publish(ctx context.Context, r runner, replace bool) error {
 	var failure error
 
@@ -270,12 +267,12 @@ func isNoSuchImage(message string) bool {
 	return strings.Contains(strings.ToLower(message), "no such image")
 }
 
-// built は、組んだ直後のイメージの名前です。image の無い service に compose が付ける名前と同じです。
+// built は、image の無い service に compose が付ける名前と同じにします。
 func (b builder) built(r runner) string {
 	return b.project + "-" + r.service
 }
 
-// build は、image を決めない docker-compose.yaml だけで組みます。
+// build は、override を重ねません。重ねると build の宣言が外れます。
 func (b builder) build(ctx context.Context, runners []runner, clean bool) error {
 	args := []string{"compose", "-p", b.project, "-f", composePath, "build"}
 	if clean {
@@ -289,8 +286,7 @@ func (b builder) build(ctx context.Context, runners []runner, clean bool) error 
 	return xerrors.Wrap(b.run(ctx, b.log, b.log, b.buildEnv(ctx), "docker", args...), "イメージを組めません")
 }
 
-// buildEnv は、組むときに足す環境変数を返します。GitHub の token が無ければ、gh から借ります。
-// 借りられなくても、認証なしで組めます。互換モードを切るのは、compose が付ける名前を built に合わせるためです。
+// buildEnv が互換モードを切るのは、compose が付ける名前を built に合わせるためです。
 func (b builder) buildEnv(ctx context.Context) []string {
 	env := []string{"COMPOSE_COMPATIBILITY=false"}
 	if b.getenv(tokenVariable) != "" {
@@ -310,7 +306,7 @@ func (b builder) buildEnv(ctx context.Context) []string {
 	return append(env, tokenVariable+"="+borrowed)
 }
 
-// cleanup は、組んだ直後の名前を外します。残っても誰も使わない名前なので、外せないことは知らせるだけにします。
+// cleanup は、外せないことを知らせるだけにします。残っても、誰も使わない名前です。
 func (b builder) cleanup(ctx context.Context, runners []runner) {
 	for _, r := range runners {
 		var stderr bytes.Buffer

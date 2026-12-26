@@ -1,6 +1,6 @@
 // Package main は docker-compose のサービス宣言を、このリポジトリが守りたい規則に照らして検査するツール。
 //
-// 現在の規則は 2 つ。
+// 規則は次のとおり。
 //
 //	app 層として起動されるサービス（.makefiles/docker/compose.mk の APP_SERVICES）は
 //	healthcheck を宣言していなければならない。

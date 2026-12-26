@@ -31,7 +31,7 @@ var (
 	errNoGh   = xerrors.New("gh が無い")
 )
 
-// fakeDocker は、docker と gh の代わりです。images は、名前から中身を引きます。onBuild と onTag は、その命令の間に起きることを表します。
+// fakeDocker の images は、名前から中身を引きます。onBuild と onTag は、その命令の間に起きることを表します。
 type fakeDocker struct {
 	images     map[string]string
 	calls      []string
@@ -93,7 +93,6 @@ func (f *fakeDocker) run(_ context.Context, stdout, stderr io.Writer, _ []string
 	return nil
 }
 
-// build は、compose と同じく、プロジェクトと service の名前をつないだイメージを作ります。
 func (f *fakeDocker) build(stdout io.Writer, args []string) error {
 	_, _ = io.WriteString(stdout, "組み立ての記録\n")
 
@@ -519,6 +518,26 @@ func Test_builder_prepare(t *testing.T) {
 			err := newBuilder(root, docker).prepare(t.Context(), []runner{{service: "go_runner", image: goImage + tag}}, tag, options{})
 
 			require.ErrorIs(t, err, errInputsChanged)
+			assert.Empty(t, docker.images)
+		})
+
+		t.Run("組んだ後に入力を読めなければ、無かった名前を一度も付けない", func(t *testing.T) {
+			t.Parallel()
+
+			root := newTree(t)
+			tag := key(t, root, "")
+			docker := &fakeDocker{
+				onBuild: func() error {
+					write(t, root, dockerfilePath, "FROM a\n")
+
+					return nil
+				},
+				onTag: func() error { return errTag },
+			}
+
+			err := newBuilder(root, docker).prepare(t.Context(), []runner{{service: "go_runner", image: goImage + tag}}, tag, options{})
+
+			require.ErrorIs(t, err, errNoInput)
 			assert.Empty(t, docker.images)
 		})
 

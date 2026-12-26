@@ -29,8 +29,7 @@ type instruction struct {
 	continued bool
 }
 
-// copiedFiles は、Dockerfile の COPY が作業ツリーから取り込むファイルを、重複なしの名前順で返します。
-// 読み取れない書き方が在れば、入力の漏れを防ぐために失敗します。
+// copiedFiles は、読み取れない書き方が在れば失敗します。黙って飛ばすと、入力が変わってもイメージの名前が変わりません。
 func copiedFiles(dockerfile string) ([]string, error) {
 	instructions, err := parse(dockerfile)
 	if err != nil {
@@ -133,7 +132,6 @@ func stageName(args []string) (string, bool) {
 	return "", false
 }
 
-// copySources は、COPY が作業ツリーから取り込むパスを返します。先に宣言した段からの COPY は、取り込むものが無いとします。
 func copySources(in instruction, stages map[string]bool) ([]string, error) {
 	const minArgs = 2
 
@@ -159,7 +157,6 @@ func copySources(in instruction, stages map[string]bool) ([]string, error) {
 	return sources, nil
 }
 
-// readsNoContext は、RUN が作業ツリーのファイルを読まないことを確かめます。
 func readsNoContext(args []string) bool {
 	for _, arg := range args {
 		if strings.Contains(arg, "<<") {

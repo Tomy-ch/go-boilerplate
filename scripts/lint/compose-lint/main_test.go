@@ -17,10 +17,8 @@ const composeWithHealthcheck = "services:\n  api_server:\n    healthcheck:\n    
 // composeWithoutHealthcheck は、api_server が healthcheck を持たない compose ファイルの本文です。
 const composeWithoutHealthcheck = "services:\n  api_server:\n    image: x\n" + runnerService
 
-// runnerService は、ツールランナーの宣言です。
 const runnerService = "  go_runner:\n    build:\n      context: .\n      dockerfile: docker/tools/Dockerfile\n      target: go_tools\n"
 
-// appServicesMk は、起動対象とツールランナーを 1 つずつ挙げる compose.mk の本文です。
 const appServicesMk = "APP_SERVICES ?= api_server\nTOOL_RUNNERS = go_runner\n"
 
 func Test_run(t *testing.T) {
