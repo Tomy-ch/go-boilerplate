@@ -368,6 +368,41 @@ func TestGitHub_issues(t *testing.T) {
 	})
 }
 
+func Test_parseRows(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("PRも含めて、すべてのページの行を順に返す", func(t *testing.T) {
+			t.Parallel()
+
+			pull := newRow(3)
+			pull["pull_request"] = map[string]any{}
+
+			got, err := parseRows(pagesJSON(t, []row{newRow(1), pull}, []row{newRow(1)}))
+
+			require.NoError(t, err)
+			assert.Equal(t, []int{1, 3, 1}, numbersOf(got))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("番号の無いPRの行も失敗とする", func(t *testing.T) {
+			t.Parallel()
+
+			pull := newRow(0)
+			pull["pull_request"] = map[string]any{}
+
+			_, err := parseRows(pagesJSON(t, []row{newRow(1), pull}))
+
+			require.ErrorIs(t, err, errIssueList)
+		})
+	})
+}
+
 func TestGitHub_create(t *testing.T) {
 	t.Parallel()
 

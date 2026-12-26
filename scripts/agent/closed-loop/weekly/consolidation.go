@@ -112,30 +112,11 @@ func (c Consolidator) advance(ctx context.Context, concerns func() ([]Concern, e
 	}
 
 	if p == nil || p.complete() {
-		next, err := concerns()
-		if err != nil {
-			return Outcome{}, err
-		}
+		var outcome Outcome
 
-		if len(next) == 0 {
-			return Outcome{Status: []string{"統合: 新しい統合先がありません"}}, nil
-		}
-
-		if p, err = newPlan(c.github.url, next, uuid.New); err != nil {
-			return Outcome{}, err
-		}
-
-		previous, err := c.previous(ctx, p.referenced())
-		if err != nil {
-			return Outcome{}, err
-		}
-
-		if len(previous) > 0 {
-			return Outcome{Blocked: []string{"元 Issue を参照する統合先が既にあります: " + References(previous)}}, nil
-		}
-
-		if err := p.save(c.directory); err != nil {
-			return Outcome{}, err
+		p, outcome, err = c.renew(ctx, concerns)
+		if err != nil || p == nil {
+			return outcome, err
 		}
 	}
 
@@ -150,6 +131,38 @@ func (c Consolidator) advance(ctx context.Context, concerns func() ([]Concern, e
 	}
 
 	return Outcome{Status: p.status(), Blocked: slices.Concat(created, closed)}, nil
+}
+
+// renew は、新しい計画を作って保存します。進めるものが無ければ、計画は nil で、理由を返します。
+func (c Consolidator) renew(ctx context.Context, concerns func() ([]Concern, error)) (*plan, Outcome, error) {
+	next, err := concerns()
+	if err != nil {
+		return nil, Outcome{}, err
+	}
+
+	if len(next) == 0 {
+		return nil, Outcome{Status: []string{"統合: 新しい統合先がありません"}}, nil
+	}
+
+	p, err := newPlan(c.github.url, next, uuid.New)
+	if err != nil {
+		return nil, Outcome{}, err
+	}
+
+	previous, err := c.previous(ctx, p.referenced())
+	if err != nil {
+		return nil, Outcome{}, err
+	}
+
+	if len(previous) > 0 {
+		return nil, Outcome{Blocked: []string{"元 Issue を参照する統合先が既にあります: " + References(previous)}}, nil
+	}
+
+	if err := p.save(c.directory); err != nil {
+		return nil, Outcome{}, err
+	}
+
+	return p, Outcome{}, nil
 }
 
 // previous は、numbers のどれかを既に根拠にしている統合 Issue の番号を返します。
