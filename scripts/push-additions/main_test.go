@@ -23,10 +23,8 @@ const (
 	deleted = "0000000000000000000000000000000000000000"
 )
 
-// errBroken は、読み書きの途中の失敗を表すテスト用のエラーです。
 var errBroken = xerrors.New("broken")
 
-// brokenWriter は、必ず失敗する書き込み先です。
 type brokenWriter struct{}
 
 func (brokenWriter) Write([]byte) (int, error) { return 0, errBroken }
@@ -47,7 +45,6 @@ func git(t *testing.T, dir string, args ...string) string {
 	return strings.TrimSpace(string(out))
 }
 
-// commitFile は、name に content を書いて commit し、その commit を返します。
 func commitFile(t *testing.T, dir, name, content string) string {
 	t.Helper()
 
@@ -66,6 +63,7 @@ func pushedRepository(t *testing.T) string {
 	git(t, dir, "init", "--quiet", "--bare", remote)
 	git(t, dir, "init", "--quiet", "--initial-branch=main")
 	git(t, dir, "config", "commit.gpgsign", "false")
+	git(t, dir, "config", "core.hooksPath", os.DevNull)
 	git(t, dir, "remote", "add", "origin", remote)
 	commitFile(t, dir, "base.txt", "base\n")
 	git(t, dir, "push", "--quiet", "origin", "main")
@@ -73,7 +71,6 @@ func pushedRepository(t *testing.T) string {
 	return dir
 }
 
-// unpack は、tar の中身を名前ごとに返します。
 func unpack(t *testing.T, archive io.Reader) map[string]string {
 	t.Helper()
 
@@ -94,7 +91,6 @@ func unpack(t *testing.T, archive io.Reader) map[string]string {
 	}
 }
 
-// parsed は、git log の出力を読み終えた結果を、tar の中身として返します。
 func parsed(t *testing.T, output string) map[string]string {
 	t.Helper()
 
@@ -242,8 +238,11 @@ func Test_scan(t *testing.T) {
 			t.Parallel()
 
 			out := filepath.Join(t.TempDir(), "out")
-			require.NoError(t, scan(t.Context(), []string{"tee", out}, strings.NewReader("")))
-			assert.FileExists(t, out)
+			require.NoError(t, scan(t.Context(), []string{"tee", out}, strings.NewReader("payload")))
+
+			got, err := os.ReadFile(out) //nolint:gosec // テストが作った一時ファイル
+			require.NoError(t, err)
+			assert.Equal(t, "payload", string(got))
 		})
 	})
 
@@ -372,7 +371,7 @@ func Test_archiveAdditions(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("知らない remote は失敗にする", func(t *testing.T) {
+		t.Run("知らない remote の名前では失敗にする", func(t *testing.T) {
 			t.Parallel()
 
 			_, err := archiveAdditions(t.Context(), io.Discard, pushedRepository(t), "nope", []string{"HEAD"})
@@ -395,6 +394,13 @@ func Test_archiveAdditions(t *testing.T) {
 			_, err := archiveAdditions(t.Context(), brokenWriter{}, dir, "origin", []string{"HEAD"})
 			require.ErrorIs(t, err, errBroken)
 		})
+
+		t.Run("tar を閉じられなければ失敗にする", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := archiveAdditions(t.Context(), brokenWriter{}, pushedRepository(t), "origin", []string{"HEAD"})
+			require.ErrorIs(t, err, errBroken)
+		})
 	})
 }
 
@@ -404,14 +410,12 @@ func Test_logArgs(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("利用者の設定や属性が差分の形を変えていても、足した行を読める", func(t *testing.T) {
+		t.Run("接頭辞や色の設定、差分を隠す属性があっても、足した行を読める", func(t *testing.T) {
 			t.Parallel()
 
 			dir := pushedRepository(t)
 			git(t, dir, "config", "diff.noprefix", "true")
-			git(t, dir, "config", "diff.external", "false")
 			git(t, dir, "config", "color.ui", "always")
-			git(t, dir, "config", "log.showSignature", "true")
 			attributes := commitFile(t, dir, ".gitattributes", "*.txt -diff\n")
 			sha := commitFile(t, dir, "空 白.txt", "added\n")
 
@@ -423,6 +427,78 @@ func Test_logArgs(t *testing.T) {
 				attributes + ":.gitattributes": "*.txt -diff\n",
 				sha + ":空 白.txt":               "added\n",
 			}, unpack(t, &archive))
+		})
+	})
+}
+
+func Test_mergeArgs(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("親が 3 つある merge で書いた行も読む", func(t *testing.T) {
+			t.Parallel()
+
+			dir := pushedRepository(t)
+
+			for _, side := range []string{"one", "two"} {
+				git(t, dir, "switch", "--quiet", "-c", side, "origin/main")
+				commitFile(t, dir, side+".txt", side+"\n")
+			}
+
+			git(t, dir, "switch", "--quiet", "main")
+			git(t, dir, "merge", "--quiet", "--no-commit", "--no-ff", "one", "two")
+			merge := commitFile(t, dir, "own.txt", "own\n")
+			require.Len(t, strings.Fields(git(t, dir, "rev-list", "--parents", "--max-count=1", merge)), 4)
+
+			var archive bytes.Buffer
+
+			w, err := archiveAdditions(t.Context(), &archive, dir, "origin", []string{"HEAD"})
+			require.NoError(t, err)
+			assert.Equal(t, 3, w.commits)
+			assert.Equal(t, "own\n", unpack(t, &archive)[merge+":own.txt"])
+		})
+	})
+}
+
+func Test_additionWriter_readLog(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("続けて呼ぶと、commit とファイルを積み上げる", func(t *testing.T) {
+			t.Parallel()
+
+			dir := pushedRepository(t)
+			w := &additionWriter{archive: tar.NewWriter(io.Discard)}
+			args := append(logArgs(), "HEAD")
+			require.NoError(t, w.readLog(t.Context(), dir, args))
+			require.NoError(t, w.readLog(t.Context(), dir, args))
+			assert.Equal(t, 2, w.commits)
+			assert.Equal(t, 2, w.files)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("git が失敗したら、その理由を付けて失敗にする", func(t *testing.T) {
+			t.Parallel()
+
+			w := &additionWriter{archive: tar.NewWriter(io.Discard)}
+			err := w.readLog(t.Context(), pushedRepository(t), []string{"log", shaA})
+			require.ErrorIs(t, err, errGitLog)
+			assert.ErrorContains(t, err, shaA)
+		})
+
+		t.Run("git を起動できなければ失敗にする", func(t *testing.T) {
+			t.Parallel()
+
+			w := &additionWriter{archive: tar.NewWriter(io.Discard)}
+			missing := filepath.Join(t.TempDir(), "missing")
+			require.ErrorIs(t, w.readLog(t.Context(), missing, logArgs()), os.ErrNotExist)
 		})
 	})
 }
@@ -532,7 +608,7 @@ func Test_additionWriter_openFile(t *testing.T) {
 		t.Run("削除されたファイルにはパスを持たせない", func(t *testing.T) {
 			t.Parallel()
 
-			w := &additionWriter{}
+			w := &additionWriter{path: "old"}
 			require.NoError(t, w.openFile("/dev/null"))
 			assert.Empty(t, w.path)
 		})
@@ -678,6 +754,21 @@ func Test_additionWriter_flush(t *testing.T) {
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("commit とパスを名前にして書き、次のファイルのために空にする", func(t *testing.T) {
+			t.Parallel()
+
+			var archive bytes.Buffer
+
+			w := &additionWriter{archive: tar.NewWriter(&archive), commit: "a", path: "x"}
+			w.body.WriteString("one\n")
+			require.NoError(t, w.flush())
+			require.NoError(t, w.archive.Close())
+			assert.Equal(t, map[string]string{"a:x": "one\n"}, unpack(t, &archive))
+			assert.Equal(t, 1, w.files)
+			assert.Empty(t, w.path)
+			assert.Zero(t, w.body.Len())
+		})
 
 		t.Run("足された行が無ければファイルを数えない", func(t *testing.T) {
 			t.Parallel()

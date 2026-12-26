@@ -174,38 +174,16 @@ func archiveAdditions(ctx context.Context, out io.Writer, dir, remote string, ti
 		return nil, xerrors.Wrap(errNoRemote, remote)
 	}
 
-	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-
-	args := append(logArgs(), tips...)
-	args = append(args, "--not", "--remotes="+remote)
-
-	var stderr bytes.Buffer
-
-	cmd := exec.CommandContext(ctx, "git", args...) //nolint:gosec // シェルを通さず、commit は 16 進だけに限っている
-	cmd.Dir = dir
-	cmd.Stderr = &stderr
-
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return nil, xerrors.Wrap(err, "failed to open the git log output")
-	}
-
-	if err := cmd.Start(); err != nil {
-		return nil, xerrors.Wrap(err, "failed to start git log")
-	}
-
 	w := &additionWriter{archive: tar.NewWriter(out)}
-	if err := w.consume(stdout); err != nil {
-		cancel()
 
-		_ = cmd.Wait()
+	for _, merges := range mergeArgs() {
+		args := append(logArgs(), merges...)
+		args = append(args, tips...)
+		args = append(args, "--not", "--remotes="+remote)
 
-		return nil, err
-	}
-
-	if err := cmd.Wait(); err != nil {
-		return nil, xerrors.Wrap(errGitLog, strings.TrimSpace(stderr.String()))
+		if err := w.readLog(ctx, dir, args); err != nil {
+			return nil, err
+		}
 	}
 
 	if err := w.archive.Close(); err != nil {
@@ -217,14 +195,25 @@ func archiveAdditions(ctx context.Context, out io.Writer, dir, remote string, ti
 
 // logArgs は、利用者の git の設定に左右されない形で差分を出す引数を返します。
 //
-// merge は remerge で出し、衝突を解いたときに書いた行だけを見ます。取り込んだ側の commit は、remote に
-// 無ければそれ自身が対象になります。--text は、属性で差分を隠したファイルも見るためです。
+// --text は、属性で差分を隠したファイルも見るためです。
 func logArgs() []string {
 	return []string{
 		"-c", "core.quotePath=false", "log",
 		"--format=" + commitPrefix + "%H", "--no-show-signature",
-		"--patch", "--unified=0", "--diff-merges=remerge", "--no-renames", "--text", "--submodule=short",
+		"--patch", "--unified=0", "--no-renames", "--text", "--submodule=short",
 		"--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/",
+	}
+}
+
+// mergeArgs は、commit を親の数で 2 つに分け、それぞれの merge の差分の出し方を返します。
+//
+// 親が 2 つまでなら remerge で出し、衝突を解いたときなど merge で書いた行だけを見ます。取り込んだ側の
+// commit は、remote に無ければそれ自身が対象になります。親が 3 つ以上の merge では、git が remerge を
+// 警告だけで飛ばして成功するので、1 つ目の親との差分を出します。
+func mergeArgs() [][]string {
+	return [][]string{
+		{"--max-parents=2", "--diff-merges=remerge"},
+		{"--min-parents=3", "--diff-merges=first-parent"},
 	}
 }
 
@@ -241,6 +230,41 @@ type additionWriter struct {
 	// line は、いまのファイルへ次に書く行の番号。
 	line int
 	body bytes.Buffer
+}
+
+// readLog は、git を args で走らせ、その出力の足された行を書きます。
+func (w *additionWriter) readLog(ctx context.Context, dir string, args []string) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	var stderr bytes.Buffer
+
+	cmd := exec.CommandContext(ctx, "git", args...) //nolint:gosec // シェルを通さず、commit は 16 進だけに限っている
+	cmd.Dir = dir
+	cmd.Stderr = &stderr
+
+	stdout, err := cmd.StdoutPipe()
+	if err != nil {
+		return xerrors.Wrap(err, "failed to open the git log output")
+	}
+
+	if err := cmd.Start(); err != nil {
+		return xerrors.Wrap(err, "failed to start git log")
+	}
+
+	if err := w.consume(stdout); err != nil {
+		cancel()
+
+		_ = cmd.Wait()
+
+		return err
+	}
+
+	if err := cmd.Wait(); err != nil {
+		return xerrors.Wrap(errGitLog, strings.TrimSpace(stderr.String()))
+	}
+
+	return nil
 }
 
 // consume は、git log の出力を最後まで読みます。
@@ -292,7 +316,7 @@ func (w *additionWriter) next(line []byte) error {
 	return nil
 }
 
-// openFile は、差分の新しい側のパスを読みます。削除されたファイルなら空のままにします。
+// openFile は、差分の新しい側のパスを読みます。削除されたファイルなら空にします。
 func (w *additionWriter) openFile(name string) error {
 	// 空白を含むパスの後ろには、git がタブを付ける。
 	name = strings.TrimSuffix(name, "\t")
@@ -309,6 +333,8 @@ func (w *additionWriter) openFile(name string) error {
 	w.line = 1
 
 	if name == "/dev/null" {
+		w.path = ""
+
 		return nil
 	}
 

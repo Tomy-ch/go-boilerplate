@@ -8,7 +8,7 @@ import { z } from "zod";
 const hooks = z
   .object({
     "pre-push": z.object({
-      commands: z.record(z.string(), z.object({ files: z.string().optional(), run: z.string() })),
+      commands: z.record(z.string(), z.object({ files: z.string().optional(), run: z.string(), use_stdin: z.boolean().optional() })),
     }),
   })
   .parse(load(readFileSync(resolve(import.meta.dirname, "..", ".lefthook.yaml"), "utf8")));
@@ -23,4 +23,8 @@ describe("pre-push の秘密の検査", () => {
       expect(command?.run).toContain("{files}");
     },
   );
+
+  it("secret-scan-push は、push する参照の一覧を標準入力で受け取る", () => {
+    expect(hooks["pre-push"].commands["secret-scan-push"]?.use_stdin).toBe(true);
+  });
 });
