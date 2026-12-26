@@ -668,7 +668,7 @@ and a rewritten ADR are not the same amount of work to re-extract.
 | `make egress-apply` | Writes `.github/egress.toml` into the `with:` block of every job's bullfrog step. | The classes and how to add a host: [`.github/workflows/README.md`](../.github/workflows/README.md) § Runner Hardening. |
 | `make egress-check` | Verifies every bullfrog step's `with:` block matches the SSOT (no write). | CI / pre-push gate. |
 | `make pr-checks-apply` | Writes `.github/settings/checks.json` into the `on.pull_request` block of each workflow it names. | How to declare a check: [`.github/workflows/README.md`](../.github/workflows/README.md) § Pull Request Triggers. |
-| `make pr-checks-check` | Verifies every workflow's `on.pull_request` block matches the SSOT (no write). | CI gate. |
+| `make pr-checks-check` | Verifies every workflow's `on.pull_request` block matches the SSOT, every path it declares exists, and no declared check can be skipped on a pull request (no write). The SSOT can give a reason for a missing path or a skipped check. | CI gate. |
 | `make line-checks-start` | Starts, on the tip of the checked-out branch, every check that `.github/settings/checks.json` does not exclude from the unfiltered run. Skips the ones that succeeded or are still running on that commit. | Uses your `gh` login. When to run it: [`.github/workflows/README.md`](../.github/workflows/README.md) § Unfiltered Run Before a Promotion. |
 | `make line-checks` | Lists the result of each of those checks on the same commit, and fails unless every one succeeded. | Read-only. |
 
