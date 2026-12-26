@@ -295,7 +295,7 @@ jobs:
           make md-markdownlint-ci
           go run ./scripts/lint/skill-lint
           go run ./scripts/lint/doc-ref-lint
-          go run ./scripts/lint/premise-lint
+          go run ./scripts/lint/premise-lint # boilerplate-only:line
           go test ./scripts/lint/...
           pnpm --dir scripts run typecheck
           pnpm --dir scripts test

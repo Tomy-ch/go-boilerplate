@@ -4,7 +4,7 @@
 .PHONY: md-fix ## MarkdownのLint自動修正を実行
 .PHONY: md-mermaid-lint ## Mermaid 図の構文Lintのみを実行
 .PHONY: md-skill-lint ## スキル/エージェント定義(.claude/** と .codex/** の対応)の意味検査のみを実行
-.PHONY: md-doc-ref-lint ## ADR 参照と対訳ペアの実在性を検査
+.PHONY: md-doc-ref-lint ## ADR 参照と、文書の対応を検査
 .PHONY: md-doc-ref-fix ## ADR 参照へ canonical slug を補う
 .PHONY: md-premise-lint ## テンプレート作成後も残る文書に失効予定の前提が書かれていないかのみを検査 # boilerplate-only:line
 # -----CI内で実行するコマンド群-----
@@ -19,7 +19,8 @@
 md-lint:
 	@docker compose run --rm node_tool_runner make md-format-lint-ci
 	@$(MAKE) md-skill-lint
-	@$(MAKE) md-doc-ref-lint md-premise-lint # boilerplate-only:line
+	@$(MAKE) md-doc-ref-lint
+	@$(MAKE) md-premise-lint # boilerplate-only:line
 
 md-fix:
 	@docker compose run --rm node_tool_runner make md-fix-ci
@@ -28,7 +29,7 @@ md-mermaid-lint:
 	@docker compose run --rm node_tool_runner make md-mermaid-lint-ci
 
 # -----ホストで実行するコマンド群-----
-# スキル / エージェント定義が参照する make ターゲット・パスの実在性、対訳ペアの構造同期、
+# スキル / エージェント定義の構造、参照する make ターゲット・パスの実在性、
 # および .claude/** と .codex/** の存在対応を検証する。
 md-skill-lint:
 	@go run ./scripts/lint/skill-lint
@@ -54,7 +55,7 @@ MD_GLOBS := "**/*.md"
 # boilerplate-only:replace-begin
 md-reference-lint-ci: md-skill-lint md-doc-ref-lint md-premise-lint
 # boilerplate-only:replace-with
-# = md-reference-lint-ci: md-skill-lint
+# = md-reference-lint-ci: md-skill-lint md-doc-ref-lint
 # boilerplate-only:replace-end
 
 md-lint-ci: md-format-lint-ci md-reference-lint-ci
