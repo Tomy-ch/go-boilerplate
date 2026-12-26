@@ -1,6 +1,6 @@
 #!/usr/bin/env -S tsx
 // `.claude/**` のスキル / エージェント定義と `.codex/**` との対応を検査する lint スクリプト。
-// 検査範囲と機構（判断を含めず機械的に導けるものだけを見る）は scripts/README.md の
+// 検査範囲と機構（判断を含めず機械的に導けるものだけを見る）は scripts/lint/README.md の
 // Skill Lint 節が持つ。1 件でも違反があれば非 0 で終了する。
 //
 // この入口はファイル入出力と終了コードだけを担う。個々の検査は rules.ts、字句の切り出しは
@@ -317,7 +317,7 @@ for (const rel of markdownFiles) {
 }
 
 // doc-pair:begin
-// 言語を 1 つに畳むと、この検査も外れる（理由は scripts/README.md の Skill Lint 節）。
+// 言語を 1 つに畳むと、この検査も外れる（理由は scripts/lint/README.md の Skill Lint 節）。
 const coreFiles = markdownFiles.filter(
   (rel) => isCoreDocument(rel) && CORE_SKILLS.some((name) => rel.startsWith(path.join(LAYOUT.claudeSkills, name) + path.sep)),
 );

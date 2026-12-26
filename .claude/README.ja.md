@@ -178,4 +178,4 @@ make graphify-update
   CI で走ります）が、frontmatter・対訳ペアの見出し構造・本ディレクトリの本文が参照する
   `make` ターゲットとパスの実在性を検査します。skill は指示書であり、腐った参照はエージェントに誤った手順を
   実行させます。検査範囲と `<!-- skill-lint-ignore -->` ディレクティブは
-  [`scripts/README.md`](../scripts/README.md) に記載しています。
+  [`scripts/lint/README.md`](../scripts/lint/README.md) に記載しています。

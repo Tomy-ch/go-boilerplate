@@ -1,5 +1,5 @@
 // サンプルAPI削除の対象を宣言する manifest（データ定義）。マーカー除去ロジックは sample-api.ts を参照。
-// 拡張手順は scripts/README.md（sample-api マーカーブロック）を参照。
+// 拡張手順は scripts/setup/README.md（sample-api マーカーブロック）を参照。
 // core 基盤の idempotency_keys（migration 000001）と outbox（migration 000002）はこのマニフェストの削除対象に含まれない。
 // internal/usecase/tools/ 配下の汎用 usecase ツール（paging / search / money / timewindow）もサンプル固有ではなく対象に含まれない。
 
@@ -662,7 +662,7 @@ export const EXCLUDED_PATH_PREFIXES: readonly string[] = [
  *
  * @remarks
  * 宣言し忘れたファイルは内容が壊れます。逆向きの除外宣言である理由は
- * scripts/README.md の sample-api ブロックを参照してください。
+ * scripts/setup/README.md の sample-api ブロックを参照してください。
  */
 export const MARKER_LITERAL_FILES: readonly string[] = [
   // マーカー除去そのもののテスト。入力として `# sample-api:begin` を持つ。

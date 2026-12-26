@@ -53,7 +53,7 @@ One subdirectory per artifact domain, named after the skill family that owns it.
   <!-- doc-pair:begin -->
 - `cluster/` — the declared hashes of the text the three cluster skills share with other
   repositories. While both documentation languages are kept, `skill-lint` compares them with the
-  files ([`scripts/README.md`](../scripts/README.md#skill-lint)).
+  files ([`scripts/lint/README.md`](../scripts/lint/README.md#skill-lint)).
   <!-- doc-pair:end -->
 - `closed-loop/` — the configuration the AI-feedback closed loop reads: per-skill usage class and
   opportunity predicate, and which comment authors are machines. The loop's *data* is not here — it
