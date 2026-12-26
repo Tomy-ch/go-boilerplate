@@ -440,7 +440,7 @@ Trivy スキャン）は放置します。ループで回すものではない�
 | `make cover-gate` | 総カバレッジが閾値を下回ると fail します。 | CI ゲート。`COVERAGE_THRESHOLD`（既定 90）。`coverage.out` が必要（先に `go-test-cover-ci`）。 |
 | `make go-test-scripts` | CI 用に `scripts/` 配下ツールのテストを実行します。 | `scripts/` は上記のカバレッジ対象から除外されているため、専用の実行経路が必要です。`cover-gate` の対象には入りません。`actions-shellcheck` のテストは host の `shellcheck`（`install-tools` が導入）を必要とし、無ければ自分で skip します。CI は `REQUIRE_SHELLCHECK` を立てて、その skip を失敗に変えます。 |
 | `make go-test-fails` | `go test` のログから、成功しか報告していない行 — `ok` 行 / `[no test files]` 行 / 単独の `coverage:` 行 — をすべて落として表示します。絶対パスはリポジトリ相対へ縮め、`gh run view --log` が各行へ付ける `<job>/<step>/<timestamp>` 接頭辞も剥がします（1 行が短くなるうえ、接頭辞に潰されていた行頭アンカーが復活します）。`LOG=` でログを指定でき（既定は `make ai-go-test` が残す `tmp/ai-logs/go-test.txt`）、`LOG=-` は標準入力を読むため、`gh run view --log-failed \| make go-test-fails LOG=-` で CI のログにも同じ絞り込みを当てられます。 | `coverage:` 行こそがこのターゲットの存在理由です。`go-test-cover-ci` と `gen-test-repo` は対象パッケージ全部を `-coverpkg` に渡すため、`go test` はカバレッジを報告するたびにそのリスト全体を複製します。結果として 1 回の失敗 run が数 MB を出力し、そのなかで失敗は数十バイトしかありません。捨てても失うものはありません — `cover-gate` が読むのは標準出力ではなく `coverage.out` です。許可リストではなく拒否リストなので、落とすのは「通った」としか言っていない行だけであり、想定外の panic / ビルドエラー / race レポートはそのまま通ります。元のログもディスクに残ります。ログを読むだけで、何も実行しません。 |
-| `make cover-scripts` | `scripts/` 配下ツールの総カバレッジを計測し、`SCRIPTS_COVERAGE_THRESHOLD` を下回ったら警告します。 | 失敗させず警告に留めます（`-warn`）。開発ツールのカバレッジが出荷物のマージを止めないためです。Actions 上では `-github` が付きます。プロファイルは実行後に削除されます。 |
+| `make cover-scripts` | `scripts/` 配下ツールの総カバレッジを計測し、`SCRIPTS_COVERAGE_THRESHOLD` を下回ったら失敗します。 | `make cover-gate` とは分けています。ツールは専用のプロファイルとしきい値を持つので、片方の総計がもう片方の低下を隠しません。`shellcheck` が PATH に必要です。無いとそのテストが skip され、総計が下がります。プロファイルは実行後に削除されます。 |
 | `make build-scripts` | `scripts/` 配下のツールを `scripts/bin/` へビルドします。 | `-o scripts/bin/` を固定しているのは、リポジトリ直下で `go build ./scripts/<tool>` を叩くとパッケージ名の実行ファイルが数十 MB のまま追跡対象外でルートに落ちるためです。出力先は gitignore 済みです。 |
 
 ### Go ツールインストール関連
@@ -638,7 +638,7 @@ make graphify-query Q="transaction boundary" GRAPH=graphify-out/shared/graph.jso
 - ブランチルールセット適用
 - ラベル初期化
 
-`git` / `gh` を使う部分は `scripts/repo-setup`（`preflight` / `bootstrap` /
+`git` / `gh` を使う部分は `scripts/repo/repo-setup`（`preflight` / `bootstrap` /
 `prune-release-notes`）が担い、ラベル・ルールセット・ワークフローの各手順は個別の `make`
 ターゲットのまま残しているため、このターゲットは両者の連鎖です。
 
@@ -669,15 +669,15 @@ make graphify-query Q="transaction boundary" GRAPH=graphify-out/shared/graph.jso
 
 | コマンド | 説明 | 補足 |
 | --- | --- | --- |
-| `make hotfix-patch` | `production` から hotfix ブランチを作成し、GitHub のデフォルトブランチに設定します。 | 現在の最新タグを基準に patch を 1 つ進めます。`scripts/release branch` を実行し、`origin` に同名ブランチが既にある場合や作業ツリーが汚れている場合は中止します。 |
-| `make branch-patch` | `production` から patch リリース用ブランチを作成し、デフォルトブランチに設定します。 | 現在の最新タグを基準に patch バージョンを進めます。`scripts/release branch` を実行します。 |
-| `make branch-minor` | `production` から minor リリース用ブランチを作成し、デフォルトブランチに設定します。 | 現在の最新タグを基準に minor バージョンを進めます。`scripts/release branch` を実行します。 |
-| `make branch-major` | `production` から major リリース用ブランチを作成し、デフォルトブランチに設定します。 | 現在の最新タグを基準に major バージョンを進めます。`scripts/release branch` を実行します。 |
+| `make hotfix-patch` | `production` から hotfix ブランチを作成し、GitHub のデフォルトブランチに設定します。 | 現在の最新タグを基準に patch を 1 つ進めます。`scripts/release/release branch` を実行し、`origin` に同名ブランチが既にある場合や作業ツリーが汚れている場合は中止します。 |
+| `make branch-patch` | `production` から patch リリース用ブランチを作成し、デフォルトブランチに設定します。 | 現在の最新タグを基準に patch バージョンを進めます。`scripts/release/release branch` を実行します。 |
+| `make branch-minor` | `production` から minor リリース用ブランチを作成し、デフォルトブランチに設定します。 | 現在の最新タグを基準に minor バージョンを進めます。`scripts/release/release branch` を実行します。 |
+| `make branch-major` | `production` から major リリース用ブランチを作成し、デフォルトブランチに設定します。 | 現在の最新タグを基準に major バージョンを進めます。`scripts/release/release branch` を実行します。 |
 
 ### リリースタグ関連
 
 | コマンド | 説明 | 補足 |
 | --- | --- | --- |
-| `make tag-patch` | patch バージョンを 1 つ進めたタグを作成し、GitHub Release を作成します。 | 現在の最新タグを基準とし、リリースノートには `.github/release/<version>.md` を使用します。`scripts/release tag` を実行します。このファイルを探す**前に** `production` を `origin` へ同期します（タグは `production` HEAD に打つため、ノートはそちらに在る必要があります）。 |
-| `make tag-minor` | minor バージョンを進めたタグを作成し、GitHub Release を作成します。 | 現在の最新タグを基準にします。`scripts/release tag` を実行します。 |
-| `make tag-major` | major バージョンを進めたタグを作成し、GitHub Release を作成します。 | 現在の最新タグを基準にします。`scripts/release tag` を実行します。 |
+| `make tag-patch` | patch バージョンを 1 つ進めたタグを作成し、GitHub Release を作成します。 | 現在の最新タグを基準とし、リリースノートには `.github/release/<version>.md` を使用します。`scripts/release/release tag` を実行します。このファイルを探す**前に** `production` を `origin` へ同期します（タグは `production` HEAD に打つため、ノートはそちらに在る必要があります）。 |
+| `make tag-minor` | minor バージョンを進めたタグを作成し、GitHub Release を作成します。 | 現在の最新タグを基準にします。`scripts/release/release tag` を実行します。 |
+| `make tag-major` | major バージョンを進めたタグを作成し、GitHub Release を作成します。 | 現在の最新タグを基準にします。`scripts/release/release tag` を実行します。 |

@@ -44,6 +44,7 @@ const README_EN = ".github/workflows/README.md";
 const README_JA = ".github/workflows/README.ja.md";
 const SCAN_ISSUE_REPORT = ".github/workflows/scan-issue-report.yaml";
 const SETUP_MK = ".makefiles/github/operation/setup-repository.mk";
+const SETUP_TOOLS_MK = ".makefiles/setup/tools.mk";
 const MISE_TOML = "mise.toml";
 
 export const SCANNER_DOMAINS: readonly ScannerDomain[] = [
@@ -198,12 +199,17 @@ export const SCANNER_DOMAINS: readonly ScannerDomain[] = [
         file: SETUP_MK,
         block: `
 # 資格情報 / ライセンス費用を要するスキャナ 2 件の撤去。
-# 他の setup ターゲットと違いツールランナーを経由せずホストで走らせる。このスクリプトは
-# 製品ごとに git commit を積むため、setup-repo と同じくホストの git を使う必要がある
-# （worktree では .git がマウント外の実体を指すファイルなので、コンテナ内からは辿れない）。
+# 製品ごとに git commit を積む。
 # プレビューは DRY_RUN=1 を付ける（書き込みもコミットも行わない）。
 setup-remove-licensed-scanners:
-\t@$(TSX) scripts/setup/remove-licensed-scanners $(SETUP_DRY_RUN_FLAG)
+\t@$(SETUP_REMOVE_LICENSED_SCANNERS) $(SETUP_DRY_RUN_FLAG)
+`,
+      },
+      {
+        file: SETUP_TOOLS_MK,
+        block: `
+# git commit を積むため、ツールランナーを経由せずホストで走らせる。
+SETUP_REMOVE_LICENSED_SCANNERS = $(TSX) scripts/setup/remove-licensed-scanners
 `,
       },
     ],
