@@ -2,9 +2,14 @@ package module
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/exaring/otelpgx"
+	"github.com/labstack/echo/v5"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -14,11 +19,133 @@ import (
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/di/lifecycle"
 	mock_lifecycle "go-boilerplate/internal/di/lifecycle/mock"
+	"go-boilerplate/internal/di/server/extension/instrumentation"
 	"go-boilerplate/internal/logging"
 	mock_logging "go-boilerplate/internal/logging/mock"
 	"go-boilerplate/internal/observability"
+	"go-boilerplate/internal/observability/testkit"
 	"go-boilerplate/internal/system"
 )
+
+// serviceNameAttribute は、OTLP の protobuf に現れる service.name=TestApp の Resource 属性です。
+const serviceNameAttribute = "service.name\x12\x09\x0a\x07TestApp"
+
+// signalSwitches は、信号ごとの exporter の設定値です。空文字列は無効を表します。
+type signalSwitches struct {
+	traces  string
+	metrics string
+	logs    string
+}
+
+// signalOutcome は、信号の設定の組ごとに外から見える結果です。
+type signalOutcome struct {
+	// paths は、アプリ名の Resource を付けた送信が届いたパスです。
+	paths []string
+	// http は、HTTP のミドルウェアを通った直後の span の状態です。
+	http testkit.SpanState
+	// usecase は、その中で始めた usecase の span の状態です。
+	usecase testkit.SpanState
+	// correlated は、標準出力のログが usecase の span の ID を持つかを表します。
+	correlated bool
+}
+
+func startObservability(t *testing.T, sw signalSwitches, endpoint string, populate ...any) func(context.Context) error {
+	t.Helper()
+
+	// アプリ名が環境変数の名前より優先されることと、圧縮しない本文での照合を、実行環境によらず成り立たせる。
+	t.Setenv("OTEL_SERVICE_NAME", "from-env")
+	t.Setenv("OTEL_EXPORTER_OTLP_COMPRESSION", "none")
+	t.Setenv("OTEL_EXPORTER_OTLP_TRACES_COMPRESSION", "none")
+	t.Setenv("OTEL_EXPORTER_OTLP_METRICS_COMPRESSION", "none")
+	t.Setenv("OTEL_EXPORTER_OTLP_LOGS_COMPRESSION", "none")
+
+	testkit.PreserveGlobalProviders(t)
+	registerer := prometheus.DefaultRegisterer
+	prometheus.DefaultRegisterer = prometheus.NewRegistry()
+	t.Cleanup(func() { prometheus.DefaultRegisterer = registerer })
+
+	cfg := config.MockConfigForTest(t)
+	obsCfg := config.NewObservabilityConfig(cfg)
+	obsCfg.SetObservabilityTracesExporter(t, sw.traces)
+	obsCfg.SetObservabilityMetricsExporter(t, sw.metrics)
+	obsCfg.SetObservabilityLogsExporter(t, sw.logs)
+	obsCfg.SetObservabilityOTLPProtocol(t, "http/protobuf")
+	epCfg := config.NewEndpointConfig(cfg)
+	epCfg.SetEndpointOTLP(t, endpoint)
+
+	app := fx.New(
+		lifecycle.Module(),
+		ObservabilityModule(),
+		fx.Supply(obsCfg, epCfg, config.NewApplicationConfig(cfg)),
+		fx.Provide(system.NewBuildInfo),
+		fx.Populate(populate...),
+		fx.NopLogger,
+	)
+	require.NoError(t, app.Start(context.Background()))
+	t.Cleanup(func() { _ = app.Stop(context.Background()) })
+
+	return app.Stop
+}
+
+// correlatedWith は、相関 ID の組を検証し、trace_id キーの有無を返します。
+func correlatedWith(t *testing.T, line, traceID, spanID string) bool {
+	t.Helper()
+
+	var entry map[string]any
+	require.NoError(t, json.Unmarshal([]byte(line), &entry))
+	if _, ok := entry["trace_id"]; !ok {
+		assert.NotContains(t, entry, "span_id")
+
+		return false
+	}
+	assert.Equal(t, traceID, entry["trace_id"])
+	assert.Equal(t, spanID, entry["span_id"])
+
+	return true
+}
+
+// observeSignals は、HTTP と usecase の span の状態、ログの相関、停止後の OTLP 受信結果を返します。
+func observeSignals(t *testing.T, sw signalSwitches) signalOutcome {
+	t.Helper()
+
+	var (
+		tf      observability.TracerFactory
+		core    logging.LogCore
+		extract logging.TraceExtractor
+		obsCfg  *config.ObservabilityConfig
+	)
+	receiver := testkit.NewOTLPReceiver(t)
+	stop := startObservability(t, sw, receiver.URL(), &tf, &core, &extract, &obsCfg)
+
+	base, out := logging.NewJSONTestLogger(t, logging.LevelInfo(), logging.LevelError(), extract, time.Unix(0, 0))
+	log := logging.WithCore(base, core)
+	var (
+		outcome         signalOutcome
+		traceID, spanID string
+	)
+	e := echo.New()
+	e.Use(instrumentation.ObservabilityMiddleware(obsCfg).Middleware.Middleware)
+	e.GET("/", func(c *echo.Context) error {
+		outcome.http = testkit.SpanStateOf(c.Request().Context())
+		ctx, end := tf.Usecase().Start(c.Request().Context())
+		defer end()
+		outcome.usecase = testkit.SpanStateOf(ctx)
+		traceID, spanID = testkit.SpanIDsOf(ctx)
+		log.Info(ctx, "signal")
+
+		return c.NoContent(http.StatusNoContent)
+	})
+	res := httptest.NewRecorder()
+	e.ServeHTTP(res, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil))
+	require.Equal(t, http.StatusNoContent, res.Code)
+
+	outcome.correlated = correlatedWith(t, out(), traceID, spanID)
+	require.NoError(t, stop(context.Background()))
+	outcome.paths = receiver.PathsContaining(serviceNameAttribute)
+	assert.Equal(t, receiver.Paths(), outcome.paths)
+
+	return outcome
+}
 
 func TestObservabilityModule_ProvidesTracerFactory(t *testing.T) {
 	t.Parallel()
@@ -145,6 +272,105 @@ func TestObservabilityModule(t *testing.T) {
 
 			opts := append(obsDeps(t), fx.Populate(&tf))
 			require.Error(t, fx.ValidateApp(opts...))
+		})
+	})
+}
+
+// TestObservabilityModule_SignalSwitches は、otel と prometheus の global を差し替えるため直列に実行します。
+// 採取の環境変数は、実行環境の値が span の状態を変えないよう各ケースで固定します。
+func TestObservabilityModule_SignalSwitches(t *testing.T) {
+	const (
+		samplerEnv = "OTEL_TRACES_SAMPLER"
+		alwaysOn   = "parentbased_always_on"
+	)
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Run("全信号が無効なら何も送らず相関IDも付けない", func(t *testing.T) {
+			t.Setenv(samplerEnv, alwaysOn)
+
+			assert.Equal(t, signalOutcome{
+				paths:      []string{},
+				http:       testkit.SpanState{},
+				usecase:    testkit.SpanState{Valid: true, Recording: true},
+				correlated: false,
+			}, observeSignals(t, signalSwitches{}))
+		})
+
+		t.Run("tracesだけが有効ならその信号だけを送る", func(t *testing.T) {
+			t.Setenv(samplerEnv, alwaysOn)
+
+			assert.Equal(t, signalOutcome{
+				paths:      []string{"/v1/traces"},
+				http:       testkit.SpanState{Valid: true, Recording: true},
+				usecase:    testkit.SpanState{Valid: true, Recording: true},
+				correlated: true,
+			}, observeSignals(t, signalSwitches{traces: "otlp"}))
+		})
+
+		t.Run("metricsだけが有効ならその信号だけを送る", func(t *testing.T) {
+			t.Setenv(samplerEnv, alwaysOn)
+
+			assert.Equal(t, signalOutcome{
+				paths:      []string{"/v1/metrics"},
+				http:       testkit.SpanState{},
+				usecase:    testkit.SpanState{Valid: true, Recording: true},
+				correlated: true,
+			}, observeSignals(t, signalSwitches{metrics: "otlp"}))
+		})
+
+		t.Run("traces・metricsだけが有効ならその信号だけを送る", func(t *testing.T) {
+			t.Setenv(samplerEnv, alwaysOn)
+
+			assert.Equal(t, signalOutcome{
+				paths:      []string{"/v1/metrics", "/v1/traces"},
+				http:       testkit.SpanState{Valid: true, Recording: true},
+				usecase:    testkit.SpanState{Valid: true, Recording: true},
+				correlated: true,
+			}, observeSignals(t, signalSwitches{traces: "otlp", metrics: "otlp"}))
+		})
+
+		t.Run("logsだけが有効ならその信号だけを送る", func(t *testing.T) {
+			t.Setenv(samplerEnv, alwaysOn)
+
+			assert.Equal(t, signalOutcome{
+				paths:      []string{"/v1/logs"},
+				http:       testkit.SpanState{},
+				usecase:    testkit.SpanState{Valid: true, Recording: true},
+				correlated: true,
+			}, observeSignals(t, signalSwitches{logs: "otlp"}))
+		})
+
+		t.Run("traces・logsだけが有効ならその信号だけを送る", func(t *testing.T) {
+			t.Setenv(samplerEnv, alwaysOn)
+
+			assert.Equal(t, signalOutcome{
+				paths:      []string{"/v1/logs", "/v1/traces"},
+				http:       testkit.SpanState{Valid: true, Recording: true},
+				usecase:    testkit.SpanState{Valid: true, Recording: true},
+				correlated: true,
+			}, observeSignals(t, signalSwitches{traces: "otlp", logs: "otlp"}))
+		})
+
+		t.Run("metrics・logsだけが有効ならその信号だけを送る", func(t *testing.T) {
+			t.Setenv(samplerEnv, alwaysOn)
+
+			assert.Equal(t, signalOutcome{
+				paths:      []string{"/v1/logs", "/v1/metrics"},
+				http:       testkit.SpanState{},
+				usecase:    testkit.SpanState{Valid: true, Recording: true},
+				correlated: true,
+			}, observeSignals(t, signalSwitches{metrics: "otlp", logs: "otlp"}))
+		})
+
+		t.Run("全信号が有効なら3つのパスへ送る", func(t *testing.T) {
+			t.Setenv(samplerEnv, alwaysOn)
+
+			assert.Equal(t, signalOutcome{
+				paths:      []string{"/v1/logs", "/v1/metrics", "/v1/traces"},
+				http:       testkit.SpanState{Valid: true, Recording: true},
+				usecase:    testkit.SpanState{Valid: true, Recording: true},
+				correlated: true,
+			}, observeSignals(t, signalSwitches{traces: "otlp", metrics: "otlp", logs: "otlp"}))
 		})
 	})
 }

@@ -13,10 +13,10 @@ gen-sqlc:
 	@$(MAKE) sqlc-generate
 
 remove-generated-sqlc:
-	@docker compose run --rm go_tool_runner make remove-generated-sqlc-ci
+	@$(call tool_run,go_tool_runner) make remove-generated-sqlc-ci
 
 sqlc-generate:
-	@docker compose run --rm go_tool_runner make sqlc-generate-ci
+	@$(call tool_run,go_tool_runner) make sqlc-generate-ci
 
 # -----CI用ターゲット-----
 remove-generated-sqlc-ci:

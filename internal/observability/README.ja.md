@@ -83,6 +83,7 @@ LayerTracer --> ApplicationCode
 |`helper.go`|span / trace helper, ShouldLogWithSpan, BuildSpanName|
 |`caller.go`|呼び出し元関数名取得|
 |`test_kit.go`|テスト用 tracer|
+|`testkit/`|出力したメトリクスとログレコードを全体で比べるための記録器（[README](testkit/README.md)）|
 
 ## 提供機能
 

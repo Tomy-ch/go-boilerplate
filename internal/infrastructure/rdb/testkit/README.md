@@ -84,6 +84,22 @@ example — which `WithinTx` (one transaction, always rolled back) cannot expres
 whole test, including the rows it seeds: protecting only part of it leaves a window where a seeded
 row is truncated away before the contention under test begins.
 
+### SendBackendPID / WaitUntilBlocked
+
+```go
+func SendBackendPID(ctx context.Context, db driver.DBTX, pid chan<- int) error
+func WaitUntilBlocked(ctx context.Context, db driver.DBTX, waiterPID <-chan int, waiterEnd <-chan struct{}) error
+```
+
+Confirm that one transaction really waits on another's lock, in a test that keeps two alive under
+`HoldSuiteSerialization`. The waiting side sends its connection's PID before the statement that should
+block; the holding side calls `WaitUntilBlocked` and commits only after it returns. It asks PostgreSQL
+(`pg_blocking_pids`), so the result does not depend on how long the test slept.
+
+It returns an error when the waiter finishes without blocking, or does not start waiting in time.
+Close `waiterEnd` when the waiting side ends, on failure too, so that the holder does not wait for the
+full deadline.
+
 ## Transaction Execution
 
 ### TransactionRunner

@@ -110,6 +110,7 @@ docs/portal/index.html
 /stamp-openapi-version
 /sync-versions
 /tool-cooldown
+/tool-image
 # sample-api:begin
 /verify-sample-removal
 # sample-api:end

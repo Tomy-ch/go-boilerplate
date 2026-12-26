@@ -2,15 +2,79 @@ package observability
 
 import (
 	"context"
+	_ "embed"
+	"fmt"
+	"math"
+	"regexp"
+	"runtime"
 	"testing"
 	"time"
 
 	"go-boilerplate/internal/config"
+	"go-boilerplate/internal/logging"
+	"go-boilerplate/internal/observability/testkit"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	sdklog "go.opentelemetry.io/otel/sdk/log"
+	"go.opentelemetry.io/otel/trace"
 )
+
+var (
+	//go:embed testdata/log_core.golden
+	logCoreGolden string
+	//go:embed testdata/log_core_builder.golden
+	logCoreBuilderGolden string
+
+	logSourcePath = regexp.MustCompile(`(code\.file\.path=STRING:")[^"]*(/internal/logging/)`)
+	logSourceLine = regexp.MustCompile(`(code\.line\.number=INT64:")\d+`)
+	logStack      = regexp.MustCompile(
+		`(exception\.stacktrace=STRING:")go-boilerplate/internal/logging\.\(\*logger\)\.Error.*"`,
+	)
+)
+
+// plainError は、書式化の拡張を持たない最小のエラーです。
+type plainError string
+
+type verboseError struct{}
+
+// Error は、エラーの文字列を返します。
+func (e plainError) Error() string { return string(e) }
+
+// Error は、要約を返します。
+func (verboseError) Error() string { return "要約" }
+
+// Format は、書式によらず詳細表記を書き出します。
+func (verboseError) Format(s fmt.State, _ rune) { _, _ = fmt.Fprint(s, "要約\n詳細") }
+
+func logTime() time.Time {
+	return time.Date(2026, time.January, 2, 3, 4, 5, 678_900_000, time.FixedZone("JST", 9*60*60))
+}
+
+func newRecordedLogger(t *testing.T) (logging.Logger, context.Context, *testkit.LogRecorder) {
+	t.Helper()
+
+	ctx := trace.ContextWithSpanContext(context.Background(), trace.NewSpanContext(trace.SpanContextConfig{
+		TraceID:    trace.TraceID{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16},
+		SpanID:     trace.SpanID{1, 2, 3, 4, 5, 6, 7, 8},
+		TraceFlags: trace.FlagsSampled,
+	}))
+	obsCfg := newTestObsCfg(t)
+	rec := testkit.NewLogRecorder(t)
+	base, _ := logging.NewJSONTestLogger(
+		t, logging.LevelInfo(), logging.LevelError(), NewTraceExtractor(obsCfg), logTime(),
+	)
+
+	return logging.WithCore(base, NewLogCore(obsCfg, newTestAppCfg(t), rec.LoggerProvider())), ctx, rec
+}
+
+// maskLogSource は、実行環境や行の移動で変わるソース位置と自動の stacktrace を伏せます。
+func maskLogSource(rendered string) string {
+	masked := logSourcePath.ReplaceAllString(rendered, "${1}<root>${2}")
+	masked = logSourceLine.ReplaceAllString(masked, "${1}<line>")
+
+	return logStack.ReplaceAllString(masked, `${1}<stack>"`)
+}
 
 // shutdownLoggerProvider は、BatchProcessor の最終 export を伴う Shutdown を
 // ローカル境界の短い deadline で打ち切る（送出可否は検証対象外。goroutine の後始末のみが目的）。
@@ -165,6 +229,73 @@ func TestNewLogCore(t *testing.T) {
 			core := NewLogCore(newTestObsCfg(t), newTestAppCfg(t), lp)
 
 			assert.NotNil(t, core)
+		})
+
+		t.Run("OTLPへ渡すレコードが期待値と一致する", func(t *testing.T) {
+			t.Parallel()
+
+			l, ctx, rec := newRecordedLogger(t)
+
+			l.Debug(ctx, "元のLoggerで無効なレベル")
+			l.Named("component").Info(ctx, "項目",
+				logging.String("string", "値"),
+				logging.Strings("strings", []string{"b", "a"}),
+				logging.Int("int", -1),
+				logging.Int64("int64", math.MaxInt64),
+				logging.DurationMs("duration_ms", 1500*time.Microsecond),
+				logging.Bool("bool", true),
+				logging.Any("any", map[string]int{"a": 1}),
+				logging.Error(logging.InternalErrorKey, plainError("失敗")),
+			)
+			l.Error(ctx, "エラー", logging.Error(logging.ErrorKey, plainError("失敗")))
+
+			assert.Equal(t, testkit.ExpandModule(logCoreGolden), maskLogSource(rec.Render()))
+		})
+
+		t.Run("HTTPとSQLの項目と残りの型のレコードが期待値と一致する", func(t *testing.T) {
+			t.Parallel()
+
+			l, ctx, rec := newRecordedLogger(t)
+			b := logging.NewTestLogFieldBuilder(t)
+
+			l.Info(ctx, "request", b.BuildHTTPRequestFields(logging.HTTPRequestLogInput{
+				EventType: logging.EventTypeStart, EventAt: logTime(),
+				Method: "POST", Path: "/items/:id", URI: "/items/7?b=2&b=1&a=x", RemoteIP: "192.0.2.1",
+				Host: "example.com", Scheme: "https", Proto: "HTTP/1.1", UserAgent: "agent/1.0",
+				ContentType: "application/json", ContentLength: 42,
+				PathParams:  map[string]string{"id": "7"},
+				QueryParams: map[string][]string{"b": {"2", "1"}, "a": {"x"}},
+			})...)
+			l.Info(ctx, "response", b.BuildHTTPResponseFields(logging.HTTPResponseLogInput{
+				EventAt: logTime(), Method: "POST", Path: "/items/:id", URI: "/items/7",
+				Status: 404, Latency: 1500 * time.Microsecond, RequestID: "req-1",
+			})...)
+			l.Info(ctx, "sql", b.BuildSQLEndFields(logging.SQLFieldsEndInput{
+				Layer: "infra", PkgName: "item", FuncName: "Find", SpanName: "infra.item.Find",
+				EventAt: logTime(), Latency: 250 * time.Millisecond,
+				Query: "SELECT id\n\tFROM items", Args: []any{1, "x"}, Err: verboseError{},
+				ParentSpanID: "1112131415161718",
+			})...)
+			l.Info(ctx, "types",
+				logging.Time("time", logTime()),
+				logging.Float64("float64", 0.1),
+				logging.Stacktrace(logging.InternalStackTraceKey, verboseError{}),
+			)
+
+			assert.Equal(t, testkit.ExpandModule(logCoreBuilderGolden), maskLogSource(rec.Render()))
+		})
+
+		t.Run("CallerSkipを付けると位置の属性は呼び出した行を指す", func(t *testing.T) {
+			t.Parallel()
+
+			l, ctx, rec := newRecordedLogger(t)
+			_, file, line, ok := runtime.Caller(0)
+			require.True(t, ok)
+			l.CallerSkip(1).Info(ctx, "caller")
+
+			assert.Contains(t, rec.Render(), fmt.Sprintf(
+				"code.file.path=STRING:%q\n  code.line.number=INT64:\"%d\"\n", file, line+2,
+			))
 		})
 
 		t.Run("log無効なら nil を返す", func(t *testing.T) {

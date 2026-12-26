@@ -14,9 +14,7 @@
 # ツールランナーは env/.env（2010 固定）を読むため、db-slot が導いた値を明示的に渡す。
 db-seed: require-db-owner
 	@echo "🌱 データベースにシードデータを投入します... (database=$(DB))"
-	@$(DB_SLOT_ENV); docker compose run --rm \
-		-e AUTH_ISSUER="$$AUTH_ISSUER" \
-		go_tool_runner make db-seed-ci DB=$(DB)
+	@$(DB_SLOT_ENV); $(call tool_run,go_tool_runner,-e AUTH_ISSUER="$$AUTH_ISSUER") make db-seed-ci DB=$(DB)
 	@echo "✅ シードデータの投入が完了しました。 (database=$(DB))"
 
 # -----CI用ターゲット-----
