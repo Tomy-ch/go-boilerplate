@@ -240,7 +240,7 @@ func Test_coverTotal(t *testing.T) {
 			// `go tool cover` はプロファイルが指すソースを実際に開くため、実在する
 			// パッケージの実在する範囲を指す必要がある。テストの cwd は自パッケージ。
 			path := filepath.Join(t.TempDir(), "coverage.out")
-			body := "mode: set\ngo-boilerplate/scripts/cover-gate/main.go:42.13,48.2 1 1\n"
+			body := "mode: set\ngo-boilerplate/scripts/lint/cover-gate/main.go:42.13,48.2 1 1\n"
 			require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
 
 			got, err := coverTotal(path)

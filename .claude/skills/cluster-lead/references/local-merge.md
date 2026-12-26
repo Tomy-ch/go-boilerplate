@@ -85,17 +85,25 @@ so nobody knows whether a window waits: read `claude agents --json` once by hand
 checks run, wait, succeeded, failed or were stopped. It only reads. Run it at each event below, instead of keeping the state in memory or
 polling.
 
+**The limit is on the PRs of this cluster that run CI at the same time, not on how many PRs are open.** Never make a worker wait for a place before it
+opens a draft PR or pushes. Let it go ahead, and stop what exceeds the limit at once.
+
 | Event | What to do |
 | --- | --- |
-| A worker reports `CI 開始` (a new PR, or a push) | Run `make ci-queue`. If the PRs that run or wait are now more than the limit, stop the one that started last: `make ci-hold PR=<PR>` |
-| A PR's CI finishes, or the PR is merged or closed | Resume the next stopped PR: `make ci-resume PR=<PR>` |
+| A worker reports `CI 開始` (a new PR, or a push) | Run `make ci-queue` at once. While the PRs that run or wait are more than the limit, stop the one that started last: `make ci-hold PR=<PR>` |
+| A PR's CI finishes, green or red, or the PR is merged or closed | Resume the next stopped PR: `make ci-resume PR=<PR>`. Do not wait for the merge: a PR whose CI has ended uses no place |
 | A merge makes a running PR conflict, or its worker is about to push a fix | Stop it. Its results would be thrown away. It takes its place again with the new push |
 
 - **How many.** The number of workers in the ledger's assignments, but never below 3 or above 5: up to 3 workers give 3, 4 give 4, and 5 or more
   give 5. Work it out again when the cluster grows or shrinks.
 - **Which one resumes first.** The one that other work waits for, then the one that started first. Record the order under 直列の資源 as
   `CI の枠`.
-- Do not stop a PR that has only a few checks left, even when it started last: stop the next one.
+- **Before you resume a PR, check whether it conflicts with its base now.** If it does, do not resume it: its worker takes the base in and pushes.
+  Resumed checks test the merge commit of the original run, so when the base has changed in a way that matters to the PR, have the worker
+  take it in and push instead of resuming.
+- Nothing resumes by itself. Run `make ci-queue` after each of these events, and resume a PR whenever a place is free.
+- Do not stop a PR that has only a few checks left, even when it started last: stop the next one instead. This chooses which PR to stop. It never
+  allows more PRs than the limit.
 - Stop and resume only PRs in the ledger's assignments. Leave the runs of the release line, automated PRs and other people's PRs alone,
   and count them only as load.
 - **A stopped PR cannot be merged by mistake**: `ci-gate` is stopped with the other checks, so it never turns green. Resuming runs only the

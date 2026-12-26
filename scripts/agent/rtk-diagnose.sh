@@ -9,12 +9,12 @@ case "$#:${1-}" in
     hook_path=$2
     ;;
   *)
-    printf '%s\n' '使い方: sh scripts/rtk-diagnose.sh [--hook-path PATH | --hook-path-unknown]' >&2
+    printf '%s\n' '使い方: sh scripts/agent/rtk-diagnose.sh [--hook-path PATH | --hook-path-unknown]' >&2
     exit 2
     ;;
 esac
 
-root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd -P)
 export MISE_AUTO_INSTALL=false
 export MISE_SELF_UPDATE_AUTO=false
 
