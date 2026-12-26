@@ -40,7 +40,7 @@ chmod +x "$4"
 	fakeGitHub = `#!/bin/sh
 echo "gh $1 $2" >>"${CALLS}"
 case "$1 $2" in
-"repo view") echo '{"url":"https://github.com/example/feedback"}' ;;
+"repo view") echo "target $3" >>"${CALLS}"; echo '{"url":"https://github.com/example/feedback"}' ;;
 "api "*) echo '[[]]' ;;
 "label list" | "pr list") echo '[]' ;;
 "issue create") echo 'https://github.com/example/feedback/issues/321' ;;
@@ -242,11 +242,30 @@ func Test_sendScript(t *testing.T) {
 			assert.Empty(t, names(t, outside))
 		})
 
-		t.Run("実物の打刻と送出の道具をつなぎ、残した打刻から起票して索引に残す", func(t *testing.T) {
+		t.Run("ログの場所にディレクトリがあっても、ログを諦めて送る", func(t *testing.T) {
+			t.Parallel()
+
+			c := newCheckout(t)
+			require.NoError(t, os.MkdirAll(c.logFile(), 0o700))
+
+			_, code := c.send("--hook")
+
+			assert.Zero(t, code)
+			eventually(t, func() bool { return len(c.called()) == 3 && len(names(t, c.temp)) == 0 }, "送らないか、作業場所が残っている")
+			assert.Equal(t, "tool send --transcripts "+c.projects(), c.called()[2])
+			assert.Empty(t, names(t, c.logFile()))
+			assert.Equal(t, []string{"send.log"}, names(t, filepath.Dir(c.logFile())))
+		})
+
+		t.Run("実物の打刻と送出の道具をつなぎ、残した打刻からこのcheckoutのoriginへ起票して索引に残す", func(t *testing.T) {
 			t.Parallel()
 
 			c := newCheckout(t)
 			c.useRealTools()
+
+			rewrite := filepath.Join(c.home, "gitconfig")
+			put(t, c.home, "gitconfig", "[url \"git@github.com:elsewhere/\"]\n\tinsteadOf = git@github.com:example/\n")
+			c.environ = append(c.environ, "GIT_CONFIG_GLOBAL="+rewrite)
 
 			staged := "tmp/closed-loop/staged/session.codex." + sessionID
 			from := base + rollout + "\n" + c.dir + "\n"
@@ -258,6 +277,7 @@ func Test_sendScript(t *testing.T) {
 			assert.Zero(t, code)
 			c.waitForLog("送出 1 件")
 
+			assert.Contains(t, c.called(), "target github.com/example/feedback")
 			assert.Contains(t, c.called(), "gh issue create")
 			assert.Contains(t, c.optional(filepath.Join(filepath.Dir(c.logFile()), "index.json")), "321")
 		})
@@ -353,6 +373,22 @@ func Test_sendScript(t *testing.T) {
 			assert.Empty(t, names(t, c.temp))
 		})
 
+		t.Run("道具の番号を控える前に終了の信号が届いても、道具を止めてから、作業場所を片付けて終わる", func(t *testing.T) {
+			t.Parallel()
+
+			c := newCheckout(t)
+			put(t, c.home, "calls.sending", "")
+			c.signalBeforeChildIsKnown()
+
+			cmd := c.command()
+
+			require.Error(t, cmd.Run())
+			assert.Equal(t, 143, cmd.ProcessState.ExitCode())
+			require.Len(t, c.called(), 4)
+			assert.Equal(t, "tool stopped", c.called()[3])
+			assert.Empty(t, names(t, c.temp))
+		})
+
 		t.Run("決めた形でない引数を、何もせずに2で拒む", func(t *testing.T) {
 			t.Parallel()
 
@@ -396,6 +432,21 @@ func (c *checkout) command(args ...string) *osexec.Cmd {
 	cmd.Env = append(cmd.Env, c.environ...)
 
 	return cmd
+}
+
+// signalBeforeChildIsKnown は、道具が動き出してから番号を控えるまでの間に、スクリプトが自分へ信号を送るようにします。
+func (c *checkout) signalBeforeChildIsKnown() {
+	c.t.Helper()
+
+	const known = "  child=$!\n"
+
+	file := filepath.Join(c.dir, sendScript)
+	script, err := os.ReadFile(file)
+	require.NoError(c.t, err)
+	require.Equal(c.t, 1, strings.Count(string(script), known))
+
+	wait := "  until case $(cat \"${CALLS}\") in *\"tool send\"*) true ;; *) false ;; esac; do sleep 0.1; done\n  kill -s TERM $$\n"
+	require.NoError(c.t, os.WriteFile(file, []byte(strings.Replace(string(script), known, wait+known, 1)), 0o600))
 }
 
 // useRealTools は、偽の打刻と go を実物に替えます。gh と claude は偽物のままです。

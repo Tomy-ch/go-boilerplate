@@ -129,9 +129,10 @@ hooked() {
   common=$(git -C "${REPO_ROOT}" rev-parse --path-format=absolute --git-common-dir) || return 0
   dir="${common}/gbp-closed-loop"
   log="${dir}/send.log"
-  if [ -L "${dir}" ] || { [ -d "${log}" ] && [ ! -L "${log}" ]; }; then return 0; fi
+  if [ -L "${dir}" ]; then return 0; fi
   mkdir -p "${dir}" && workspace || return 0
   attempt >"${WORK}/entry" 2>&1 || :
+  if [ -d "${log}" ] && [ ! -L "${log}" ]; then return 0; fi
   next=$(mktemp "${log}.XXXXXX") || return 0
   {
     if [ -f "${log}" ] && [ ! -L "${log}" ]; then tail -n "${LOG_LINES}" "${log}"; fi

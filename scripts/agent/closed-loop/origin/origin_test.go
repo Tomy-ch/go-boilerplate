@@ -2,6 +2,9 @@ package origin
 
 import (
 	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"testing"
 
 	"go-boilerplate/pkg/xerrors"
@@ -239,6 +242,7 @@ func TestParse(t *testing.T) {
 			_, err := Parse("git@github-work:example/project.git")
 
 			require.ErrorIs(t, err, errAlias)
+			assert.ErrorContains(t, err, "git remote set-url origin")
 		})
 
 		t.Run("拒んだURLの資格情報をエラーに含めない", func(t *testing.T) {
@@ -280,7 +284,33 @@ func TestRead(t *testing.T) {
 
 			require.NoError(t, err)
 			assert.Equal(t, target, got)
-			assert.Equal(t, []string{"remote", "get-url", "origin"}, asked)
+			assert.Equal(t, []string{"config", "--local", "--get-all", "remote.origin.url"}, asked)
+		})
+
+		t.Run("URLが複数あれば、最初のものを読む", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := Read(answering("git@github.com:example/project.git\ngit@github.com:example/mirror.git\n", nil))
+
+			require.NoError(t, err)
+			assert.Equal(t, target, got)
+		})
+
+		t.Run("利用者の設定にURLの書き換えがあっても、リポジトリに書かれたとおりに読む", func(t *testing.T) {
+			t.Parallel()
+
+			git := rewriting(t, "https://github.com/example/")
+			_, err := git("remote", "add", "origin", "https://github.com/example/project.git")
+			require.NoError(t, err)
+
+			rewritten, err := git("remote", "get-url", "origin")
+			require.NoError(t, err)
+			require.Contains(t, rewritten, "/elsewhere/")
+
+			got, err := Read(git)
+
+			require.NoError(t, err)
+			assert.Equal(t, target, got)
 		})
 	})
 
@@ -293,6 +323,19 @@ func TestRead(t *testing.T) {
 			_, err := Read(answering("", xerrors.New("no such remote")))
 
 			require.ErrorIs(t, err, errMissing)
+		})
+
+		t.Run("利用者の設定で展開する短縮形なら、直し方を示して拒む", func(t *testing.T) {
+			t.Parallel()
+
+			git := rewriting(t, "short:")
+			_, err := git("remote", "add", "origin", "short:project")
+			require.NoError(t, err)
+
+			_, err = Read(git)
+
+			require.ErrorIs(t, err, errRepository)
+			assert.ErrorContains(t, err, "git remote set-url origin")
 		})
 	})
 }
@@ -433,4 +476,28 @@ func Test_isWebOrSSH(t *testing.T) {
 
 func answering(out string, err error) Command {
 	return func(...string) (string, error) { return out, err }
+}
+
+// rewriting は、prefix で始まる URL を別の持ち主の URL に書き換える利用者の設定で、空のリポジトリの git を動かします。
+func rewriting(t *testing.T, prefix string) Command {
+	t.Helper()
+
+	dir := t.TempDir()
+	config := filepath.Join(t.TempDir(), "gitconfig")
+	require.NoError(t, os.WriteFile(config, []byte("[url \"https://github.com/elsewhere/\"]\n\tinsteadOf = "+prefix+"\n"), 0o600))
+
+	git := func(args ...string) (string, error) {
+		cmd := exec.CommandContext(t.Context(), "git", args...)
+		cmd.Dir = dir
+		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "GIT_CONFIG_GLOBAL=" + config, "GIT_CONFIG_SYSTEM=" + os.DevNull}
+
+		out, err := cmd.Output()
+
+		return string(out), err
+	}
+
+	_, err := git("init", "--template=", "-q")
+	require.NoError(t, err)
+
+	return git
 }

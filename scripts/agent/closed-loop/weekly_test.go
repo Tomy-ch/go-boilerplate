@@ -699,7 +699,7 @@ func callKind(name string, args []string) string {
 	}
 
 	switch {
-	case name == "git" && args[0] == "remote":
+	case name == "git" && args[0] == "config":
 		return "origin"
 	case name == "git":
 		return "common-dir"
