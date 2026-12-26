@@ -25,6 +25,7 @@ import {
   placeholderToRegExp,
   extractNumberedSections,
 } from "./checks";
+import { CORE_DECLARATION, CORE_SKILLS, checkCore, isCoreDocument } from "./core"; // doc-pair:line
 import {
   type EnvLayout,
   type Finding,
@@ -315,6 +316,19 @@ for (const rel of markdownFiles) {
   findings.push(...checkReferences(rel, readFile(rel), resolvers));
 }
 
+// doc-pair:begin
+// 言語を 1 つに畳むと、この検査も外れる（理由は scripts/README.md の Skill Lint 節）。
+const coreFiles = markdownFiles.filter(
+  (rel) => isCoreDocument(rel) && CORE_SKILLS.some((name) => rel.startsWith(path.join(LAYOUT.claudeSkills, name) + path.sep)),
+);
+findings.push(
+  ...checkCore(
+    new Map(coreFiles.map((rel) => [rel, fs.readFileSync(path.join(REPO_ROOT, rel))])),
+    readIfPresent(CORE_DECLARATION),
+  ),
+);
+
+// doc-pair:end
 const claudeSections = buildSectionIndex(LAYOUT.claudeSkills, skillDirs);
 const codexSections = buildSectionIndex(LAYOUT.codexSkills, codexSkillDirs);
 const codexMarkdownFiles = collectMarkdown(CODEX_DIR);

@@ -23,6 +23,9 @@ export const COMMIT_SUBJECTS: Readonly<Record<Mode | "both", string>> = {
 export const REMOVED_PATHS: readonly string[] = [
   ".claude/skills/canonicalize-doc",
   ".codex/skills/canonicalize-doc",
+  ".agents/cluster",
+  "scripts/skill-lint/core.ts",
+  "scripts/skill-lint/core.test.ts",
 ];
 
 /**

@@ -11,7 +11,7 @@ import {
   isHumanPrompt, isInjected,
   looksSecret,
   SECRET_PATTERNS,
-  selectCandidates, selectMaterial,
+  selectCandidates, selectMaterial, startsInjected,
 } from "./candidates";
 import type { Candidate } from "./candidates";
 
@@ -481,6 +481,20 @@ describe("isHumanPrompt", () => {
 
     it("発話でないイベントを除く", () => {
       expect(isHumanPrompt(interrupt(100))).toBe(false);
+    });
+  });
+});
+
+describe("startsInjected", () => {
+  describe("正常系", () => {
+    it.each(["\n<system-reminder>注入", "<bash-input>ls", "<command-message>known"])("目印で始まる本文を見分ける (%j)", (text) => {
+      expect(startsInjected(text)).toBe(true);
+    });
+  });
+
+  describe("異常系", () => {
+    it("途中の目印は数えない", () => {
+      expect(startsInjected("これは何ですか: <system-reminder>")).toBe(false);
     });
   });
 });

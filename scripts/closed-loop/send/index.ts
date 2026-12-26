@@ -23,6 +23,7 @@ import { cloneRecords, gitCommonDirectory, marksReader, type Records } from "../
 import { kindLabels } from "../score";
 import { collectWindows, isSubstantive, phasesOf, representativeAt, windowClient, type Window } from "../windows";
 import { isWindowId, parseSendMode, previewClient, publicSkillCounts } from "./policy";
+import { publishableObservation } from "./publish";
 import { createdIssue, indexCandidates, matchCandidate, parseAttempt, parseCandidates, parseRepository, type Attempt, type Repository } from "./recovery";
 import { resolveWindowPullRequest } from "./provenance";
 import { summarizeWindow, type Reading } from "./summary";
@@ -151,7 +152,9 @@ function previewWork(windowId: string, sessionId: string): SendWork | string {
   const transcriptsDir = client === "claude"
     ? path.join(os.homedir(), ".claude", "projects")
     : undefined;
-  return windowWork(window, closedAt, { transcriptsDir, commonDirectory, skills: new Set() }) ?? "窓に読める記録がありません。";
+  const work = windowWork(window, closedAt, { transcriptsDir, commonDirectory, skills: new Set() });
+  if (work === undefined) return "窓に読める記録がありません。";
+  return publishableObservation(renderObservation(work.observation)) ? work : "計測値に決めた形でない行があるため、要約しません。";
 }
 
 function runPreview(windowId: string, sessionId: string): void {
@@ -294,7 +297,13 @@ function collectWork(records: Records, store: IndexStore, attempts: ReadonlyMap<
 }
 
 function pendingWindow(windowId: string, reason: string): void {
-  console.error(`${windowId} は保留です。${reason}`);
+  console.error(`${windowId.replace(/[^ -~]/g, "?")} は保留です。${reason}`);
+}
+
+function malformed(windowId: string, observation: Observation): boolean {
+  if (publishableObservation(renderObservation(observation))) return false;
+  pendingWindow(windowId, "計測値に決めた形でない行があるため、送りません。");
+  return true;
 }
 
 function runDrySend(store: IndexStore, work: ReadonlyMap<string, SendWork | undefined>,
@@ -304,6 +313,8 @@ function runDrySend(store: IndexStore, work: ReadonlyMap<string, SendWork | unde
   for (const [windowId, item] of work) {
     const observation = item?.observation;
     if (observation === undefined || attempts.has(windowId) || findByWindow(store, windowId) !== undefined) {
+      pending += 1;
+    } else if (malformed(windowId, observation)) {
       pending += 1;
     } else {
       console.log(`--- ${issueTitle(observation)}\nラベル: feedback\n${renderObservation(observation)}`);
@@ -334,6 +345,7 @@ function registerIssue(store: IndexStore, id: string, issue: number, details: { 
 }
 
 function startAttempt(id: string, { window, observation, events }: SendWork, store: IndexStore, delivery: Delivery): IndexStore | undefined {
+  if (malformed(id, observation)) return undefined;
   const reading: Reading = delivery.summarize
     ? summarizeWindow(observation, events, runModel, SENT_SUMMARY_CLIENTS) : { state: "disabled" };
   const labels = existingLabels(kindLabels(reading.summary?.kinds ?? []), delivery.repo);
@@ -341,14 +353,14 @@ function startAttempt(id: string, { window, observation, events }: SendWork, sto
     pendingWindow(id, "分類ラベルの一覧を取得できません。次回の送出で作成します。");
     return undefined;
   }
+  const pullRequest = resolveWindowPullRequest(window, observation.closedAt, (args) => gh([...args, "--repo", delivery.repo]));
+  const published = {
+    ...observation, ...pullRequest, summaryState: reading.state, modelKinds: reading.summary?.kinds, droppedSections: reading.dropped,
+  };
+  if (malformed(id, published)) return undefined;
   const journal = attemptPath(delivery.records, id);
   writeState(journal, { windowId: id, repository: delivery.repository.origin + "/" + delivery.repository.slug });
-  const pullRequest = resolveWindowPullRequest(window, observation.closedAt, (args) => gh([...args, "--repo", delivery.repo]));
-  const issue = createFeedbackIssue(
-    { ...observation, ...pullRequest, summaryState: reading.state, modelKinds: reading.summary?.kinds, droppedSections: reading.dropped },
-    reading.summary?.sections, labels,
-    delivery,
-  );
+  const issue = createFeedbackIssue(published, reading.summary?.sections, labels, delivery);
   if (issue === undefined) {
     pendingWindow(id, "作成応答を確認できません。次回は既存 Issue を照合します。");
     return undefined;
