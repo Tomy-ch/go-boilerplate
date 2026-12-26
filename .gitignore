@@ -68,6 +68,7 @@ docs/portal/index.html
 /pnpm-cooldown
 /release
 /repo-setup
+/semver
 /shell-lint
 /stamp-openapi-version
 /sync-versions
