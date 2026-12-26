@@ -549,7 +549,7 @@ filling it back in stay on the page.
         - Delete directories under [database/dml/repository](../../database/dml/repository).
         - Delete directories under [database/dml/query_service](../../database/dml/query_service).
         - Delete directories under [database/dml/command_service](../../database/dml/command_service).
-    3. Delete the sample migrations in [database/migrations](../../database/migrations). Migrations that stay behind put the sample tables back into the generated code and the schema page.
+    3. Delete the sample migrations in [database/migrations](../../database/migrations), and keep the core ones (`000001`, `000002` and `000020`). Sample migrations that stay behind put the sample tables back into the generated code and the schema page.
     4. Run `make gen-query` to regenerate SQLC code and the schema page, and remove sample SQLC code.
     5. Remove sample Infra code and its test code that now cause errors.
 4. Remove sample API domain code

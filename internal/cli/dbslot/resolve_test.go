@@ -170,7 +170,7 @@ func TestResolver_Resolve(t *testing.T) {
 
 			root := t.TempDir()
 			writeSlot(t, root, "SLOT=3\nDB_NAME_LOCAL=wt9_local\nDB_NAME_TEST=wt9_test\n"+
-				"MOCK_AUTH_HOST_PORT=2019\nSERVE_PROJECT=gobp-wt-9\n")
+				"SCHEMA_GEN_DB=gen_schema_wt9\nMOCK_AUTH_HOST_PORT=2019\nSERVE_PROJECT=gobp-wt-9\n")
 			r, _ := newResolver(t, root, probeStub{dirs: "/repo/.git/worktrees/wt3\n/repo/.git\n"})
 
 			got, err := r.Resolve(t.Context())
@@ -181,6 +181,22 @@ func TestResolver_Resolve(t *testing.T) {
 			assert.Equal(t, "gen_schema_wt3", got.SchemaGenDB)
 			assert.Equal(t, "gobp-wt-3", got.AppProject)
 			assert.Equal(t, "http://localhost:2013/default", got.AuthIssuer)
+		})
+
+		t.Run("主 checkout でもスロットを保持していれば、その番号の値を所有データベースとする", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			writeSlot(t, root, "SLOT=12\nDB_NAME_LOCAL=wt12_local\nDB_NAME_TEST=wt12_test\n")
+			r, _ := newResolverWithLease(t, root, probeStub{dirs: ".git\n.git\n"},
+				&LeaseProbe{OwnedBySelf: func(slot int) bool { return slot == 12 }})
+
+			got, err := r.Resolve(t.Context())
+			require.NoError(t, err)
+			assert.Equal(t, GitMainCheckout, got.Git)
+			assert.Equal(t, "wt12_local", got.DBLocal)
+			assert.Equal(t, "gen_schema_wt12", got.SchemaGenDB)
+			assert.Empty(t, got.InfraNoRecreate)
 		})
 
 		t.Run("Realtime の資源名をスロットごとの名前空間へ落とす", func(t *testing.T) {
@@ -226,7 +242,7 @@ func TestResolver_Resolve(t *testing.T) {
 			assert.False(t, got.SlotHeld)
 			assert.Equal(t, "local", got.DBLocal)
 			assert.Equal(t, "test", got.DBTest)
-			assert.Equal(t, "gen_schema", got.SchemaGenDB)
+			assert.Empty(t, got.SchemaGenDB, "主 checkout の生成用データベースを指させない")
 			assert.Equal(t, "gobp-app-go-boilerplate", got.AppProject)
 			assert.Equal(t, "http://localhost:2010/default", got.AuthIssuer)
 		})
@@ -495,6 +511,19 @@ func TestResolver_heldSlot(t *testing.T) {
 			assert.False(t, held)
 		})
 
+		t.Run("リースを持つのが宣言と別のスロットなら保持なしとする", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			writeSlot(t, root, slotFileContent)
+			r, _ := newResolverWithLease(t, root, probeStub{dirs: ".git\n.git\n"},
+				&LeaseProbe{OwnedBySelf: func(slot int) bool { return slot == 1 }})
+
+			_, held := r.heldSlot()
+
+			assert.False(t, held)
+		})
+
 		t.Run("リースの判定点が無ければ保持なしとする", func(t *testing.T) {
 			t.Parallel()
 
@@ -716,6 +745,7 @@ func TestRenderValues(t *testing.T) {
 			got := RenderValues(Values{Git: GitMainCheckout})
 
 			assert.Contains(t, got, "INFRA_NO_RECREATE : （渡さない）")
+			assert.Contains(t, got, "SCHEMA_GEN_DB     : （なし）")
 			assert.Contains(t, got, "slot held         : no")
 		})
 	})

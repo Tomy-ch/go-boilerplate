@@ -85,7 +85,7 @@ type Values struct {
 	SlotHeld        bool   // .gobp-db-slot が宣言するスロットのリースを実際に保持しているか
 	DBLocal         string // 所有する local 系データベース
 	DBTest          string // 所有する test 系データベース
-	SchemaGenDB     string // 所有する、スキーマ生成用の使い捨てデータベース
+	SchemaGenDB     string // 所有する、スキーマ生成用の使い捨てデータベース（リンク worktree がスロットを保持していなければ空）
 	AppProject      string // app 層の compose プロジェクト名
 	AuthIssuer      string // mock 認証サーバーのホスト公開 URL（トークンの iss）
 	InfraNoRecreate string // 共有インフラへ渡す --no-recreate（不要なら空）
@@ -173,6 +173,12 @@ func (r *Resolver) Resolve(ctx context.Context) (Values, error) {
 		values.RealtimeTableSuffix = realtimeName(r.cfg.Realtime.TableSuffix, num, slotInfixTable)
 		values.RealtimeQueuePrefix = realtimeName(r.cfg.Realtime.QueuePrefix, num, slotInfixName)
 		values.RealtimeTopic = realtimeName(r.cfg.Realtime.Topic, num, slotInfixName)
+	}
+
+	// 生成側はこのデータベースを削除して作り直す。確認の後にリースを失った worktree へ既定名を返すと、
+	// 主 checkout のデータベースを消させてしまう。
+	if gitCtx == GitLinkedWorktree && !values.SlotHeld {
+		values.SchemaGenDB = ""
 	}
 
 	// 共有インフラを奪い合う相手が居るのはリンク worktree のときだけなので、単一 checkout では空にします。
@@ -318,7 +324,7 @@ func RenderValues(v Values) string {
 	fmt.Fprintf(&sb, "slot held         : %s\n", yesNo(v.SlotHeld))
 	fmt.Fprintf(&sb, "DB_LOCAL          : %s\n", v.DBLocal)
 	fmt.Fprintf(&sb, "DB_TEST           : %s\n", v.DBTest)
-	fmt.Fprintf(&sb, "SCHEMA_GEN_DB     : %s\n", v.SchemaGenDB)
+	fmt.Fprintf(&sb, "SCHEMA_GEN_DB     : %s\n", orDefault(v.SchemaGenDB, "（なし）"))
 	fmt.Fprintf(&sb, "APP_PROJECT       : %s\n", v.AppProject)
 	fmt.Fprintf(&sb, "AUTH_ISSUER       : %s\n", v.AuthIssuer)
 	fmt.Fprintf(&sb, "INFRA_NO_RECREATE : %s\n", orDefault(v.InfraNoRecreate, "（渡さない）"))

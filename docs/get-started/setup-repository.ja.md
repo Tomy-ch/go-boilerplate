@@ -531,7 +531,7 @@ grep -rn "撤去後にこの箇所へ自分の例を置くための指針" docs/
         - [database/dml/repository](../../database/dml/repository) の配下のディレクトリを削除してください。
         - [database/dml/query_service](../../database/dml/query_service) の配下のディレクトリを削除してください。
         - [database/dml/command_service](../../database/dml/command_service) の配下のディレクトリを削除してください。
-    3. [database/migrations](../../database/migrations) にあるサンプル用のマイグレーションを削除する。残したマイグレーションの分は、サンプルの表が生成コードとスキーマのページに戻ります。
+    3. [database/migrations](../../database/migrations) にあるサンプル用のマイグレーションを削除し、コアのもの（`000001`、`000002`、`000020`）は残す。サンプル用のマイグレーションが残っていると、サンプルの表が生成コードとスキーマのページに戻ります。
     4. `make gen-query` を実行して、SQLCのコードとスキーマのページを再生成して、サンプル用のSQLCコードを削除する。
     5. サンプル用のInfraコードがエラーになるので、そのコードとそのテストコードを削除する。
 4. サンプルAPIのドメインコードの削除。
