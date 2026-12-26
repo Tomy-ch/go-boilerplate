@@ -10,8 +10,8 @@ run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', 
 # entry point, and in `scripts/lib/**` where it is shared, precisely so it can be exercised here
 # without a repository to scan; these tests are what keeps a silent no-op from passing for a pass.
 #
-# No other job covers this: golangci-lint does not run the Go tests, `go-test.yaml` excludes
-# `scripts/`, and the Markdown / Actions lint jobs run these scripts rather than checking them.
+# No other job covers this: `go-test.yaml` excludes `scripts/`, and the Markdown / Actions lint
+# jobs run these scripts rather than checking them.
 
 on:
   pull_request:
@@ -28,6 +28,7 @@ on:
       - 'env/.env*'
       - 'makefile'
       - 'scripts/**/testdata/**'
+      - 'scripts/**.tpl'
       - 'scripts/*.ts'
       - 'scripts/**/*.ts'
       - 'scripts/**/*.mts'
@@ -38,11 +39,7 @@ on:
       - 'scripts/markdown-format-needed.sh'
       - 'scripts/entrypoint-boot-check.sh'
       - '.makefiles/node/**'
-      - '.makefiles/docs/gen.mk'
-      - '.makefiles/agents/quiet.mk'
-      - '.makefiles/go/test.mk'
-      - '.makefiles/load.mk'
-      - '.makefiles/app/env.mk'
+      - '.makefiles/**.mk'
       - '.codex/scripts/make-ai.sh'
       - '.agents/closed-loop/marks.sh'
       - '.claude/scripts/graph-affected.ts'
@@ -121,8 +118,8 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      # shellcheck: mise.toml holds the pinned version actions-shellcheck's tests are checked
-      # against, so the runner's own build is not enough (.makefiles/README.md, make go-test-scripts).
+      # shellcheck: the Go tool tests that shell out to it are checked against the version pinned in
+      # mise.toml, so the runner's own build is not enough (.makefiles/README.md, make go-test-scripts).
       - name: Setup mise and required tools
         uses: ./.github/actions/setup-mise
         with:
@@ -145,7 +142,7 @@ jobs:
       - name: Generate the static index
         run: make gen-portal-build-ci
 
-      # After the steps above because it rewrites env/.env, which the Go tools embed.
+      # The Go tools embed env/.env, so it is materialized before their tests.
       - name: Materialize ci env for embedding
         run: make materialize-env
 
