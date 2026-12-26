@@ -152,7 +152,7 @@ func coverageText(client string, c report.Coverage) string {
 		client, label, c.FilesRead, c.FilesIncomplete, c.DirectoriesUnreadable)
 }
 
-// activityText は、期間の活動を返します。complete は、スキルの呼び出しをすべて観測できたかどうかです。
+// activityText は、期間の活動を返します。complete が偽なら、スキルの呼び出しに「観測分」と付けます。
 func activityText(s report.Summary, complete bool) string {
 	var b strings.Builder
 

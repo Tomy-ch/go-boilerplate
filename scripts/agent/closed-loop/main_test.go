@@ -69,16 +69,19 @@ func Test_run(t *testing.T) {
 
 			env := newEnvironment(t)
 			put(t, env.root, "logs/inside.jsonl", usedSkill)
-			put(t, env.root, "logs/outside.jsonl", strings.ReplaceAll(usedSkill, testDay, "2026-08-01"))
+			put(t, env.root, "logs/before.jsonl", strings.ReplaceAll(usedSkill, testDay, "2026-09-03"))
+			put(t, env.root, "logs/after.jsonl", strings.ReplaceAll(usedSkill, testDay, "2026-09-05"))
 
 			args := []string{"report", "--from", testDay, "--to", testDay, "--transcripts", filepath.Join(env.root, "logs"), "--json"}
 
 			var (
 				out bytes.Buffer
 				got struct {
-					Inputs         map[string]map[string]any `json:"inputs"`
-					SkillCalls     map[string]int            `json:"skillCalls"`
-					UncalledSkills []string                  `json:"uncalledSkills"`
+					Inputs  map[string]map[string]any `json:"inputs"`
+					Summary struct {
+						SkillCalls map[string]int `json:"skillCalls"`
+					} `json:"summary"`
+					UncalledSkills []string `json:"uncalledSkills"`
 				}
 			)
 
@@ -86,7 +89,7 @@ func Test_run(t *testing.T) {
 			require.NoError(t, json.Unmarshal(out.Bytes(), &got))
 
 			assert.Equal(t, "complete", got.Inputs["claude"]["status"])
-			assert.Equal(t, map[string]int{"used": 1}, got.SkillCalls)
+			assert.Equal(t, map[string]int{"used": 1}, got.Summary.SkillCalls)
 			assert.Equal(t, []string{"unused"}, got.UncalledSkills)
 		})
 	})

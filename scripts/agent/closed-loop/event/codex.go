@@ -27,7 +27,6 @@ func codexEvents(raw map[string]any, at int64) []Event {
 	return []Event{e}
 }
 
-// codexMessage は、event_msg をイベントにします。2 つ目の戻り値は、該当したかどうかです。
 func codexMessage(base Event, payload map[string]any) (Event, bool) {
 	switch payload["type"] {
 	case "item_completed":
@@ -55,8 +54,7 @@ func codexMessage(base Event, payload map[string]any) (Event, bool) {
 	return base, true
 }
 
-// codexResponseItem は、response_item をイベントにします。2 つ目の戻り値は、該当したかどうかです。
-//
+// codexResponseItem は、response_item をイベントにします。
 // ツールの成否は、出力の本文の書き出しからしか分かりません。どちらの書き出しでもなければ OK は nil です。
 func codexResponseItem(base Event, payload map[string]any) (Event, bool) {
 	switch payload["type"] {

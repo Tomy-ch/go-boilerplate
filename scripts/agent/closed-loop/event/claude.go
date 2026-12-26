@@ -42,7 +42,7 @@ func claudeEvents(raw map[string]any, at int64) []Event {
 	return events
 }
 
-// recordedAsHuman は、発話を人が打ったかを記録の欄から読みます。欄が無ければ nil を返します。
+// recordedAsHuman は、発話が人の入力と記録されているかを返します。判定に使える記録が無ければ nil です。
 func recordedAsHuman(raw map[string]any) *bool {
 	if kind := originKind(raw); kind != nil {
 		return new(*kind == "human")
@@ -102,7 +102,6 @@ func spokenText(raw map[string]any, content any) *string {
 	return text
 }
 
-// claudeBlockEvent は、content のブロック 1 つをイベントにします。2 つ目の戻り値は、該当したかどうかです。
 func claudeBlockEvent(base Event, block map[string]any) (Event, bool) {
 	switch block["type"] {
 	case "tool_use":
