@@ -1,10 +1,13 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 	"testing/fstest"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func sections() sectionIndex {
@@ -34,6 +37,18 @@ func Test_checkReferences(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("リポジトリの外を指す参照は、その先にファイルがあっても指摘する", func(t *testing.T) {
+			t.Parallel()
+
+			outside := t.TempDir()
+			root := filepath.Join(outside, "repo")
+			require.NoError(t, os.MkdirAll(filepath.Join(root, "docs"), 0o700))
+			require.NoError(t, os.WriteFile(filepath.Join(outside, "shared.md"), nil, 0o600))
+			assert.Equal(t, []finding{
+				{"docs/a.md", 1, "path-ref", "存在しないパスを参照しています: `docs/../../shared.md`"},
+			}, checkReferences("docs/a.md", "`docs/../../shared.md`", openFiles(t, os.DirFS(root))))
+		})
 
 		t.Run("無いターゲットと無いパスを、行番号を添えて指摘する", func(t *testing.T) {
 			t.Parallel()
