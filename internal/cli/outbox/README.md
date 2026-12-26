@@ -45,7 +45,7 @@ outbox-relay replay [flags]
 - `outbox-relay` polls the outbox table periodically, publishes unsent messages, and stays resident until a termination signal arrives.
 - On shutdown, the stop context timeout (`APP_SHUTDOWN_TIMEOUT`) is measured from the moment shutdown begins, so it is not consumed by running time.
 - `replay` moves `dead` rows back to `pending` so they become eligible for re-publishing.
-- `--message-id` must be a valid UUID; an invalid value returns a parse error before any replay runs.
-- `replay` rejects an empty `--message-id` and any positional argument before any replay runs. Only omitting the flag selects all `dead` rows, so an unset shell variable (`--message-id=$ID`) cannot widen the target. When the flag is repeated, only the last value is used and checked.
+- `--message-id` must be a valid UUID; when the flag is repeated, only the last value is used and checked. An invalid value returns a parse error before any replay runs.
+- `replay` rejects an empty `--message-id` and any positional argument before any replay runs. Only omitting the flag selects all `dead` rows, so an unset shell variable (`--message-id=$ID`) cannot widen the target.
 - `replay` prints the number of rows it returned to `pending`.
 - CI boots this entrypoint on every pull request that touches application code (`.github/workflows/outbox-relay-boot-check.yaml`, [ADR-0091](../../../docs/adr/0091-ci-real-graph-boot-check.md)). It starts the relay on the `realtime` and `http` channels separately and requires, for each, both `Application started` and `Application stopped` from the fx event logger, so a graph that assembles but cannot drain fails the check.

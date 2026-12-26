@@ -59,6 +59,11 @@ func Test_newOutboxReplayCommand(t *testing.T) {
 			t.Parallel()
 			requireReplayTarget(t, &id, 1, "--message-id=", "--message-id", id.String())
 		})
+
+		t.Run("形式が不正な message-id の後に ID を指定すると、その行だけを対象にする", func(t *testing.T) {
+			t.Parallel()
+			requireReplayTarget(t, &id, 1, "--message-id=not-a-uuid", "--message-id="+id.String())
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
