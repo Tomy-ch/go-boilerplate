@@ -4,7 +4,6 @@ import (
 	"os"
 	"path"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -360,14 +359,15 @@ func Test_declaredSkills(t *testing.T) {
 			t.Parallel()
 
 			for _, skill := range slices.Concat(platformOnlySkills, externalSkills) {
-				assert.NotEmpty(t, strings.TrimSpace(skill.reason), skill.name)
+				assert.NotEmpty(t, trimSpace(skill.reason), skill.name)
 			}
 		})
 
 		t.Run("指摘が示す直す場所に、宣言が置かれている", func(t *testing.T) {
 			t.Parallel()
 
-			content, err := os.ReadFile(path.Base(allowlistFile))
+			assert.Equal(t, "allowlist.go", path.Base(allowlistFile))
+			content, err := os.ReadFile("allowlist.go")
 			require.NoError(t, err)
 			assert.Contains(t, string(content), "platformOnlySkills = ")
 		})

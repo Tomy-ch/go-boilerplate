@@ -38,7 +38,11 @@ func Test_checkReferences(t *testing.T) {
 		t.Run("実在する参照を通す", func(t *testing.T) {
 			t.Parallel()
 
-			resolver := fakeResolver{targets: map[string]bool{"lint": true}, paths: map[string]bool{"docs/a.md": true}, configs: map[string]bool{"a.toml": true}}
+			resolver := fakeResolver{
+				targets: map[string]bool{"lint": true},
+				paths:   map[string]bool{"docs/a.md": true},
+				configs: map[string]bool{"a.toml": true},
+			}
 			assert.Empty(t, checkReferences("a/SKILL.md", "`make lint` `docs/a.md` `a.toml` `name`", resolver))
 		})
 

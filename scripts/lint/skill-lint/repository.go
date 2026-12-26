@@ -191,7 +191,7 @@ func (r *repository) existsFromEither(file, fromDir string) bool {
 }
 
 func (r *repository) asRepoPath(span string) (string, bool) {
-	text := strings.TrimPrefix(strings.TrimSpace(span), "./")
+	text := strings.TrimPrefix(trimSpace(span), "./")
 	if !strings.Contains(text, "/") || nonPathPattern.MatchString(text) || strings.Contains(text, "...") {
 		return "", false
 	}

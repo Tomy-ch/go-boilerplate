@@ -12,7 +12,7 @@ const (
 )
 
 var (
-	phonyPattern     = regexp.MustCompile(`^\.PHONY:` + space + `*(.+)$`)
+	phonyPattern     = regexp.MustCompile(`^\.PHONY:` + space + `*(` + lineChar + `+)$`)
 	rulePattern      = regexp.MustCompile(`^([A-Za-z0-9_%.+/ -]+):(?:[^=]|$)`)
 	makeCallPattern  = regexp.MustCompile(`^make(?:` + space + `|$)`)
 	makeTokenPattern = regexp.MustCompile(`^[A-Za-z0-9_%.<>{},*/-]+$`)
@@ -47,11 +47,11 @@ func declaredTargets(line string) []string {
 	if phony := phonyPattern.FindStringSubmatch(line); phony != nil {
 		names, _, _ := strings.Cut(phony[1], "##")
 
-		return strings.Fields(names)
+		return strings.FieldsFunc(names, isSpace)
 	}
 
 	if rule := rulePattern.FindStringSubmatch(line); rule != nil {
-		return strings.Fields(rule[1])
+		return strings.FieldsFunc(rule[1], isSpace)
 	}
 
 	return nil
@@ -119,7 +119,7 @@ func makeTargetsIn(span string) []string {
 
 	var targets []string
 
-	for _, token := range strings.Fields(span)[1:] {
+	for _, token := range strings.FieldsFunc(span, isSpace)[1:] {
 		if strings.HasPrefix(token, "-") {
 			continue
 		}

@@ -2,11 +2,6 @@ package main
 
 const allowlistFile = "scripts/lint/skill-lint/allowlist.go"
 
-type declaredSkill struct {
-	name   string
-	reason string
-}
-
 var (
 	platformOnlySkills = []declaredSkill{
 		{"cluster-bootstrap", "Claude Code の窓の間のメッセージを前提にクラスタを立ち上げる。Codex の窓は加わらない"},
@@ -19,3 +14,8 @@ var (
 		{"graphify", "graphifyy が同梱（版は python/graphify.in、解決結果は python/graphify.txt）"},
 	}
 )
+
+type declaredSkill struct {
+	name   string
+	reason string
+}

@@ -124,7 +124,7 @@ func checkAllowlist(claude, codex []string, allowed []declaredSkill) []finding {
 	}
 
 	for _, skill := range allowed {
-		if strings.TrimSpace(skill.reason) == "" {
+		if trimSpace(skill.reason) == "" {
 			report(skill.name, "に理由がありません（理由なしの片側運用は認めません）")
 		}
 

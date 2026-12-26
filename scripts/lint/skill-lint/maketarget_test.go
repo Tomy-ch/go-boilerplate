@@ -37,6 +37,12 @@ func Test_declaredTargets(t *testing.T) {
 			assert.Equal(t, []string{"a", "b"}, declaredTargets("a b: dep"))
 			assert.Equal(t, []string{"a"}, declaredTargets("a:"))
 		})
+
+		t.Run("U+FEFF と全角の空白で名前を区切る", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, []string{"a", "b", "c"}, declaredTargets(".PHONY: a\uFEFFb\u3000c"))
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -190,6 +196,12 @@ func Test_makeTargetsIn(t *testing.T) {
 			t.Parallel()
 
 			assert.Equal(t, []string{"go-lint", "test"}, makeTargetsIn("make -s go-lint test"))
+		})
+
+		t.Run("U+FEFF と全角の空白で名前を区切る", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, []string{"a", "b"}, makeTargetsIn("make\uFEFFa\u3000b"))
 		})
 	})
 

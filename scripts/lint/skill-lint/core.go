@@ -81,7 +81,7 @@ func parseCoreDeclaration(content string) ([]coreHashEntry, []finding) {
 	)
 
 	for i, raw := range strings.Split(content, "\n") {
-		line := strings.TrimSpace(raw)
+		line := trimSpace(raw)
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
 		}

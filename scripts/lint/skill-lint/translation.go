@@ -93,7 +93,7 @@ func headings(content string) []heading {
 
 func hasTranslationNote(content, canonical string) bool {
 	for line := range strings.SplitSeq(content, "\n") {
-		if strings.TrimSpace(line) != "" {
+		if trimSpace(line) != "" {
 			return strings.HasPrefix(line, ">") && strings.Contains(line, canonical)
 		}
 	}

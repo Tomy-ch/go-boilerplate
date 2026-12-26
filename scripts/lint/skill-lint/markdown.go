@@ -5,17 +5,19 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 const (
-	space = `[\s\v\p{Z}\x{FEFF}]`
+	space    = `[\s\v\p{Z}\x{FEFF}]`
+	lineChar = `[^\n\r\x{2028}\x{2029}]`
 
 	frontmatterFence = "---"
 )
 
 var (
-	fencePattern          = regexp.MustCompile("^" + space + "*(`{3,}|~{3,})(.*)$")
-	frontmatterKeyPattern = regexp.MustCompile(`^([A-Za-z0-9_-]+):` + space + `*(.*)$`)
+	fencePattern          = regexp.MustCompile("^" + space + "*(`{3,}|~{3,})(" + lineChar + "*)$")
+	frontmatterKeyPattern = regexp.MustCompile(`^([A-Za-z0-9_-]+):` + space + `*(` + lineChar + `*)$`)
 	numberedHeading       = regexp.MustCompile(`^#{2,6}` + space + `+(\d+)\.(?:` + space + `|$)`)
 	sectionRefPattern     = regexp.MustCompile("`([a-z0-9][a-z0-9-]*)`" + space + "*(?:の" + space + "*)?(?:§|[Ss]ection" + space + `+)(\d+)`)
 	leadingSpace          = regexp.MustCompile("^" + space)
@@ -31,6 +33,14 @@ type sectionRef struct {
 	section int
 }
 
+func isSpace(r rune) bool {
+	return (r >= '\t' && r <= '\r') || r == '\uFEFF' || unicode.Is(unicode.Z, r)
+}
+
+func trimSpace(text string) string {
+	return strings.TrimFunc(text, isSpace)
+}
+
 func linesOutsideFence(content string) []sourceLine {
 	var (
 		lines []sourceLine
@@ -42,7 +52,7 @@ func linesOutsideFence(content string) []sourceLine {
 
 		switch {
 		case fence != "":
-			if marker != nil && strings.HasPrefix(marker[1], fence) && strings.TrimSpace(marker[2]) == "" {
+			if marker != nil && strings.HasPrefix(marker[1], fence) && trimSpace(marker[2]) == "" {
 				fence = ""
 			}
 		case marker != nil:
@@ -72,7 +82,7 @@ func inlineCode(line string) []string {
 			return spans
 		}
 
-		spans = append(spans, strings.TrimSpace(body[:closing]))
+		spans = append(spans, trimSpace(body[:closing]))
 
 		rest := body[closing:]
 		openingRun := len(line) - len(body)
@@ -105,7 +115,7 @@ func parseFrontmatterKeys(lines []string) map[string]string {
 			continue
 		}
 
-		value := strings.TrimSpace(matched[2])
+		value := trimSpace(matched[2])
 
 		switch value {
 		case ">-", ">", "|", "|-":
@@ -122,7 +132,7 @@ func foldScalar(following []string) string {
 	var folded []string
 
 	for _, line := range following {
-		trimmed := strings.TrimSpace(line)
+		trimmed := trimSpace(line)
 		if trimmed != "" && !leadingSpace.MatchString(line) {
 			break
 		}
@@ -130,7 +140,7 @@ func foldScalar(following []string) string {
 		folded = append(folded, trimmed)
 	}
 
-	return strings.TrimSpace(strings.Join(folded, " "))
+	return trimSpace(strings.Join(folded, " "))
 }
 
 func numberedSections(content string) map[int]bool {

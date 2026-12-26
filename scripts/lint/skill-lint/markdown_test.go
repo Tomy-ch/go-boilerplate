@@ -16,6 +16,48 @@ func texts(lines []sourceLine) []string {
 	return out
 }
 
+func Test_isSpace(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("垂直タブ、NBSP、全角の空白、U+FEFF を空白とみなす", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, isSpace('\v'))
+			assert.True(t, isSpace('\u00A0'))
+			assert.True(t, isSpace('\u3000'))
+			assert.True(t, isSpace('\uFEFF'))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("U+0085 と、ふつうの文字を空白とみなさない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, isSpace('\u0085'))
+			assert.False(t, isSpace('a'))
+		})
+	})
+}
+
+func Test_trimSpace(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("両端の空白を除き、間の空白と U+0085 を残す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, "\u0085a b", trimSpace("\uFEFF\u3000\u0085a b\v\r"))
+		})
+	})
+}
+
 func Test_linesOutsideFence(t *testing.T) {
 	t.Parallel()
 
@@ -48,6 +90,12 @@ func Test_linesOutsideFence(t *testing.T) {
 			t.Parallel()
 
 			assert.Equal(t, []string{"外"}, texts(linesOutsideFence("```\n``` sh\n中\n```\n外")))
+		})
+
+		t.Run("復帰文字で終わる行を、フェンスの始まりとみなさない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, []string{"```\r", "中\r"}, texts(linesOutsideFence("```\r\n中\r")))
 		})
 
 		t.Run("閉じないフェンスより後を返さない", func(t *testing.T) {
@@ -155,6 +203,12 @@ func Test_parseFrontmatterKeys(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("復帰文字で終わる行を、キーとみなさない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Empty(t, parseFrontmatterKeys([]string{"name: x\r"}))
+		})
 
 		t.Run("キーの形をしない行を無視する", func(t *testing.T) {
 			t.Parallel()

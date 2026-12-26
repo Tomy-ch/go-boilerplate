@@ -6,14 +6,14 @@ import (
 	"strings"
 )
 
-type wildcardScope int
-
 const (
 	acrossSegments wildcardScope = iota
 	withinSegment
 )
 
 var bracePattern = regexp.MustCompile(`\{([^{}]*)\}`)
+
+type wildcardScope int
 
 func hasWildcard(text string) bool { return strings.ContainsAny(text, "*<") }
 
