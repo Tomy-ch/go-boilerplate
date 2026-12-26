@@ -88,8 +88,9 @@ make db-init
 
 これは下の置換より**先**に、そして以降のどの撤去よりも先に実行してください。撤去ツールは正本と
 対訳の両方に宣言を持っており、その対の宣言は畳みが解決した時点で各ツール自身のマーカーが刈ります
-—— 畳んだ後のツリーこそが後続の期待する形です。逆は成り立ちません。Phase 12 はこのツールが
-文字列を宣言している workflow を削除するため、その後に畳もうとすると中止します。
+—— 畳んだ後のツリーこそが後続の期待する形です。逆は成り立ちません。この Phase の
+置換の最後に走らせる `make setup-verify` は、このツールが文字列を宣言している workflow を削除する
+ため、その後に畳もうとすると中止します。
 
 作業ツリーはクリーンである必要があります。ここではまだクリーンで、下の置換を走らせると汚れます。
 
@@ -145,6 +146,7 @@ export REPO=<your-repo>
 export CODE_OWNERS=<@your-org/tech-leads>
 
 export MODULE=${REPO}
+export REPOSITORY=${ORG}/${REPO}
 export APP_NAME=${REPO}
 export OPENAPI_TITLE=${REPO}
 export COPILOT_TITLE=${REPO}
@@ -152,7 +154,7 @@ export COPYRIGHT_HOLDER=${ORG}
 export COPYRIGHT_YEAR=$(date +%Y)
 
 make setup-replace-module OLD_MODULE=go-boilerplate NEW_MODULE=$MODULE
-make setup-replace-repository-reference REPOSITORY=$ORG/$REPO
+make setup-replace-repository-reference REPOSITORY=$REPOSITORY
 make setup-replace-app-metadata APP_NAME=$APP_NAME OPENAPI_TITLE="$OPENAPI_TITLE" COPILOT_TITLE="$COPILOT_TITLE"
 make setup-replace-license-copyright COPYRIGHT_HOLDER="$COPYRIGHT_HOLDER" COPYRIGHT_YEAR=$COPYRIGHT_YEAR
 make setup-replace-codeowners OWNERS="$CODE_OWNERS"

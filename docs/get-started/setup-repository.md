@@ -89,7 +89,8 @@ A project that reads only one of the two languages maintains the other for nobod
 Run this **first**, before the replacements below and before every later removal. The removal tools
 carry paired declarations for the canonical and the translation, and each prunes its own pair the
 moment the fold resolves it — so a folded tree is what they expect. The reverse does not hold:
-Phase 12 deletes a workflow this tool declares a string in, so a fold attempted after it aborts.
+`make setup-verify`, the last replacement step of this phase, deletes a workflow this tool declares a
+string in, so a fold attempted after it aborts.
 
 The working tree must be clean, which it is here and stops being so once the replacements below run.
 
@@ -145,6 +146,7 @@ export REPO=<your-repo>
 export CODE_OWNERS=<@your-org/tech-leads>
 
 export MODULE=${REPO}
+export REPOSITORY=${ORG}/${REPO}
 export APP_NAME=${REPO}
 export OPENAPI_TITLE=${REPO}
 export COPILOT_TITLE=${REPO}
@@ -152,7 +154,7 @@ export COPYRIGHT_HOLDER=${ORG}
 export COPYRIGHT_YEAR=$(date +%Y)
 
 make setup-replace-module OLD_MODULE=go-boilerplate NEW_MODULE=$MODULE
-make setup-replace-repository-reference REPOSITORY=$ORG/$REPO
+make setup-replace-repository-reference REPOSITORY=$REPOSITORY
 make setup-replace-app-metadata APP_NAME=$APP_NAME OPENAPI_TITLE="$OPENAPI_TITLE" COPILOT_TITLE="$COPILOT_TITLE"
 make setup-replace-license-copyright COPYRIGHT_HOLDER="$COPYRIGHT_HOLDER" COPYRIGHT_YEAR=$COPYRIGHT_YEAR
 make setup-replace-codeowners OWNERS="$CODE_OWNERS"
