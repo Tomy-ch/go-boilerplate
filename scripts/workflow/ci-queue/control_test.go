@@ -596,18 +596,21 @@ func Test_controller_start(t *testing.T) {
 			require.ErrorIs(t, controller{github: gh.github()}.start(t.Context(), gh.pr, nil, nil), errGh)
 		})
 
-		t.Run("起こした後に、前に見えた実行が一覧から消えれば失敗する", func(t *testing.T) {
+		t.Run("起こした後に、前に見えたほかの実行が一覧から消えれば失敗する", func(t *testing.T) {
 			t.Parallel()
 
-			gh := newFakeGh(checkRun(1, "a", conclusionCancelled))
-			gh.ignore[1] = true
-			gh.onPost = func(int64) { gh.runs = nil }
+			gh := newFakeGh(checkRun(1, "a", conclusionCancelled), checkRun(2, "b", conclusionSuccess))
+			gh.onPost = func(int64) {
+				gh.ignore[1] = true
+				gh.apply(1, "rerun")
+				gh.runs = gh.runs[:1]
+			}
 			before := slices.Clone(gh.runs)
 
-			err := controller{github: gh.github()}.start(t.Context(), gh.pr, before, before)
+			err := controller{github: gh.github()}.start(t.Context(), gh.pr, before, before[:1])
 
 			require.ErrorIs(t, err, errRunList)
-			require.ErrorContains(t, err, "a が一覧から消えました")
+			require.ErrorContains(t, err, "b が一覧から消えました")
 		})
 	})
 }
