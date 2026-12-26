@@ -79,7 +79,7 @@ func TestFile(t *testing.T) {
 func contentOf(t *testing.T, file string) string {
 	t.Helper()
 
-	content, err := os.ReadFile(file)
+	content, err := os.ReadFile(file) //nolint:gosec // テスト内で組み立てた一時パス
 	require.NoError(t, err)
 
 	return string(content)

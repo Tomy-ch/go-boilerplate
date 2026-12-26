@@ -144,7 +144,7 @@ func Test_silent_Output(t *testing.T) {
 			assert.Equal(t, "held\n", string(content))
 		})
 
-		t.Run("渡した側がロックを閉じても、子プロセスが終わるまでは、次の送出を始めさせない", func(t *testing.T) {
+		t.Run("渡した側がロックを閉じても、渡した先のプロセスが残る間は、次の送出を始めさせない", func(t *testing.T) {
 			t.Parallel()
 
 			records := window.RecordsIn(t.TempDir())
@@ -153,31 +153,22 @@ func Test_silent_Output(t *testing.T) {
 			require.NoError(t, err)
 
 			dir := t.TempDir()
-			ended := make(chan error, 1)
 
-			go func() {
-				_, err := silent{lock: lock}.Output(t.Context(), dir, nil, "sh", []string{
-					"-c", "touch started; while [ ! -e release ]; do sleep 0.1; done",
-				})
-				ended <- err
-			}()
-
-			require.Eventually(t, func() bool {
-				_, err := os.Stat(filepath.Join(dir, "started"))
-
-				return err == nil
-			}, 20*time.Second, 10*time.Millisecond)
+			_, err = silent{lock: lock}.Output(t.Context(), dir, nil, "sh", []string{
+				"-c", "(i=0; while [ ! -e release ] && [ $i -lt 200 ]; do i=$((i+1)); sleep 0.1; done) >/dev/null 2>&1 &",
+			})
+			require.NoError(t, err)
 			require.NoError(t, lock.Close())
 
 			_, err = send.Lock(records)
 			require.ErrorIs(t, err, send.ErrBusy)
 
 			require.NoError(t, os.WriteFile(filepath.Join(dir, "release"), nil, 0o600))
-			require.NoError(t, <-ended)
+			assert.Eventually(t, func() bool {
+				next, err := send.Lock(records)
 
-			next, err := send.Lock(records)
-			require.NoError(t, err)
-			require.NoError(t, next.Close())
+				return err == nil && next.Close() == nil
+			}, 20*time.Second, 10*time.Millisecond)
 		})
 	})
 
@@ -249,7 +240,7 @@ func Test_capture(t *testing.T) {
 		t.Run("標準出力を返す", func(t *testing.T) {
 			t.Parallel()
 
-			got, err := capture(t.Context(), osexec.CommandContext(t.Context(), "echo", "a"))
+			got, err := capture(t.Context(), external(t.Context(), "echo", "a"))
 
 			require.NoError(t, err)
 			assert.Equal(t, "a\n", string(got))
@@ -258,7 +249,7 @@ func Test_capture(t *testing.T) {
 		t.Run("32MiBちょうどまでは返す", func(t *testing.T) {
 			t.Parallel()
 
-			got, err := capture(t.Context(), osexec.CommandContext(t.Context(), "head", "-c", "33554432", "/dev/zero"))
+			got, err := capture(t.Context(), external(t.Context(), "head", "-c", "33554432", "/dev/zero"))
 
 			require.NoError(t, err)
 			assert.Len(t, got, 33554432)
@@ -271,7 +262,7 @@ func Test_capture(t *testing.T) {
 		t.Run("失敗したら、途中までの出力を返さない", func(t *testing.T) {
 			t.Parallel()
 
-			got, err := capture(t.Context(), osexec.CommandContext(t.Context(), "sh", "-c", "echo a; exit 3"))
+			got, err := capture(t.Context(), external(t.Context(), "sh", "-c", "echo a; exit 3"))
 
 			require.ErrorContains(t, err, "exit status 3")
 			assert.Nil(t, got)
@@ -283,7 +274,7 @@ func Test_capture(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), waitLimit)
 			defer cancel()
 
-			got, err := capture(ctx, osexec.CommandContext(ctx, "sh", "-c", "head -c 33554433 /dev/zero; sleep 60"))
+			got, err := capture(ctx, external(ctx, "sh", "-c", "head -c 33554433 /dev/zero; sleep 60"))
 
 			require.ErrorIs(t, err, errOutputLimit)
 			require.NotErrorIs(t, err, context.DeadlineExceeded)
@@ -296,14 +287,16 @@ func Test_capture(t *testing.T) {
 			alive, writer, err := os.Pipe()
 			require.NoError(t, err)
 
-			defer alive.Close()
+			defer func() { _ = alive.Close() }()
 
 			require.NoError(t, alive.SetReadDeadline(time.Now().Add(20*time.Second)))
 
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 
-			cmd := osexec.CommandContext(ctx, "sh", "-c", "sleep 60 >/dev/null 2>&1 & echo ready >&3; wait")
+			// writer を閉じるのが起動より後になるよう、標準入力を読んでから知らせる。
+			cmd := external(ctx, "sh", "-c", "read -r go; sleep 60 >/dev/null 2>&1 & echo ready >&3; wait")
+			cmd.Stdin = strings.NewReader("go\n")
 			cmd.ExtraFiles = []*os.File{writer}
 			failed := make(chan error, 1)
 
@@ -353,7 +346,7 @@ func Test_withoutGit(t *testing.T) {
 
 			dir, err := filepath.EvalSymlinks(t.TempDir())
 			require.NoError(t, err)
-			require.NoError(t, osexec.CommandContext(t.Context(), "git", "init", "-q", dir).Run())
+			require.NoError(t, external(t.Context(), "git", "init", "-q", dir).Run())
 
 			environ := append(withoutGit(os.Environ()), "GIT_DIR=/nonexistent")
 
@@ -373,4 +366,8 @@ func lockFile(t *testing.T) *os.File {
 	t.Cleanup(func() { _ = file.Close() })
 
 	return file
+}
+
+func external(ctx context.Context, name string, args ...string) *osexec.Cmd {
+	return osexec.CommandContext(ctx, name, args...) //nolint:gosec // name と args はテストが決める
 }

@@ -167,7 +167,7 @@ func Test_runSend(t *testing.T) {
 			_, cause := feed(t.Context(), t.TempDir(), "合成の原文", "sh", "-c", "cat; echo 子の出力; echo 子の誤り >&2; exit 1")
 			require.Error(t, cause)
 
-			for _, failed := range []string{"", "git ls-tree", "git remote", "gh repo", "gh api", "gh label", "gh pr", "gh issue", "claude"} {
+			for _, failed := range []string{"", "git ls-tree", "git config", "gh repo", "gh api", "gh label", "gh pr", "gh issue", "claude"} {
 				env, s := sendEnvironment(t)
 				s.failed, s.cause = failed, cause
 
@@ -570,7 +570,7 @@ func sendEnvironment(t *testing.T) (environment, *sending) {
 	s := &sending{cause: errAnswer}
 	answers := map[string]string{
 		"git rev-parse": commonDir + "\n",
-		"git remote":    url + ".git\n",
+		"git config":    url + ".git\n",
 		"git ls-tree":   ".claude/skills/known/SKILL.md\x00",
 		"git -C":        root + "\n" + commonDir + "\n" + commonDir + "\n",
 		"git --git-dir": "worktree " + root + "\n",

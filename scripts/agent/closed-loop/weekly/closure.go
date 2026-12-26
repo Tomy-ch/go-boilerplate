@@ -173,7 +173,7 @@ func reevaluate(observed []feedback, integrations []integration, asOf int64) []R
 		}
 	}
 
-	out := []Reevaluation{}
+	out := make([]Reevaluation, 0, len(landings))
 
 	for kind, landing := range landings {
 		end := landing.at + ReevaluationDays*daySec

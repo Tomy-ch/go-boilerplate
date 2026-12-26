@@ -109,7 +109,7 @@ func parseListed(row json.RawMessage) (listed, bool, error) {
 		Title       *string         `json:"title"`
 		Body        json.RawMessage `json:"body"`
 		Labels      []*label        `json:"labels"`
-		PullRequest json.RawMessage `json:"pull_request"`
+		PullRequest json.RawMessage `json:"pull_request"` //nolint:tagliatelle // GitHub の API の名前
 	}
 
 	if err := json.Unmarshal(row, &raw); err != nil {

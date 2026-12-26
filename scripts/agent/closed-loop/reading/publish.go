@@ -90,7 +90,7 @@ func publishableSections(sections map[string]string, candidates []candidate) map
 			continue
 		}
 
-		compared := comparable(published)
+		compared := comparison(published)
 		if !slices.ContainsFunc(excerpts, func(e string) bool { return quotes(compared, e) }) {
 			kept[name] = published
 		}
@@ -187,8 +187,8 @@ func isWord(r rune) bool {
 	return r == '_' || (r >= '0' && r <= '9') || (r >= 'A' && r <= 'Z') || (r >= 'a' && r <= 'z')
 }
 
-// comparable は、URL とパス、空白と引用の記号を除き、引用かどうかを比べる形にします。
-func comparable(published string) string {
+// comparison は、URL とパス、空白と引用の記号を除き、引用かどうかを比べる形にします。
+func comparison(published string) string {
 	published = strings.ReplaceAll(published, omittedURL, "")
 	published = githubURLPattern.ReplaceAllString(published, "")
 	published = filePathPattern.ReplaceAllString(published, "")
@@ -202,10 +202,10 @@ func comparable(published string) string {
 	}, published))
 }
 
-// quotes は、comparable にした節が、抜粋を引用しているかどうかを返します。maxQuote に満たない抜粋は、文章のときだけ
+// quotes は、comparison にした節が、抜粋を引用しているかどうかを返します。maxQuote に満たない抜粋は、文章のときだけ
 // 引用とみなします。
 func quotes(section, excerpt string) bool {
-	compared := []rune(comparable(excerpt))
+	compared := []rune(comparison(excerpt))
 	length := min(len(compared), maxQuote)
 
 	if length < minQuote || (length < maxQuote && !isProse(excerpt)) {

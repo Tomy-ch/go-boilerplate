@@ -177,7 +177,7 @@ func Test_runWeekly(t *testing.T) {
 
 			err := runWeekly(t.Context(), weeklyOptions{}, env, &out)
 
-			require.ErrorIs(t, err, errAnswer)
+			require.ErrorContains(t, err, "origin を gh で確認できません")
 			assert.Empty(t, out.String())
 		})
 
@@ -505,7 +505,8 @@ func Test_askConcerns(t *testing.T) {
 			assert.Equal(t, os.TempDir(), dir)
 			assert.Contains(t, input, "手順を直す")
 			assert.NotContains(t, strings.Join(command, " "), "手順を直す")
-			assert.Equal(t, []string{"claude", "-p", "--model", "sonnet", "--disallowed-tools",
+			assert.Equal(t, []string{
+				"claude", "-p", "--model", "sonnet", "--disallowed-tools",
 				"Read Bash Glob Grep Edit Write NotebookEdit WebFetch WebSearch Task",
 			}, command)
 		})
@@ -684,8 +685,8 @@ func threePages(single string) string {
 	closed := strings.Replace(open, `"state":"open","state_reason":null,"closed_at":null`,
 		`"state":"closed","state_reason":"completed","closed_at":"2026-09-03T00:00:00Z"`, 1)
 
-	var rows []string
-	for number := range 200 {
+	rows := make([]string, 0, 200)
+	for number := range cap(rows) {
 		rows = append(rows, strings.Replace(closed, `"number":1,`, `"number":`+strconv.Itoa(number+1)+`,`, 1))
 	}
 

@@ -61,11 +61,11 @@ func (o Observer) observe(w window.Window) *observed {
 	}
 
 	observation := issue.Observation{
-		WindowID: w.ID, Client: string(w.Client()), Branch: w.Branch, ClosedAt: new(int(closedAt)),
+		WindowID: w.ID, Client: string(w.Client()), Branch: w.Branch, ClosedAt: new(closedAt),
 	}
 
 	if openedAt, ok := w.At(window.Opened); ok {
-		observation.OpenedAt = new(int(openedAt))
+		observation.OpenedAt = new(openedAt)
 	}
 
 	if w.Branch == "" {

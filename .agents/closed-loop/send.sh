@@ -55,15 +55,16 @@ TRANSCRIPTS="${HOME:-}/.claude/projects"
 # The shell waits for the sender instead of running it in the foreground, so that a signal sent to
 # this process alone still stops the sender before the work directory goes.
 stop() {
+  code=$1
   if [ -n "${starting}" ]; then
-    requested=$1
+    requested=${code}
     return
   fi
   if [ -n "${child}" ]; then
     kill -s TERM "${child}" 2>/dev/null || :
     wait "${child}" || :
   fi
-  exit "$1"
+  exit "${code}"
 }
 
 workspace() {

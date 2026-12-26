@@ -26,7 +26,7 @@ func TestParseObservation(t *testing.T) {
 
 			assert.Equal(t, &Observation{
 				WindowID: "w1", Client: "claude", Branch: "feature/x", PR: new(1234), ParentIssue: new(1204), Kind: "implementation",
-				OpenedAt: new(100), ClosedAt: new(500), Sessions: new(3), Prompts: new(45), ToolCalls: new(320), ToolFailures: new(7),
+				OpenedAt: new(int64(100)), ClosedAt: new(int64(500)), Sessions: new(3), Prompts: new(45), ToolCalls: new(320), ToolFailures: new(7),
 				Interrupts: new(2), SummaryState: SummaryFailed, ModelKinds: []Kind{KindSkill, "ai-misread"}, DroppedSections: new(2),
 				Phases: []Phase{{From: "openedAt", To: "commitAt", Sec: 120}},
 				Skills: event.SkillCalls{{Name: "commit", Count: 1}, {Name: "impl-review", Count: 2}},
@@ -327,6 +327,28 @@ func Test_integer(t *testing.T) {
 		t.Run("空文字はnilを返す", func(t *testing.T) {
 			t.Parallel()
 			assert.Nil(t, integer(""))
+		})
+	})
+}
+
+func Test_epoch(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("32ビットに収まらない秒数も読む", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, new(int64(4294967296)), epoch("4294967296"))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("整数でなければnilを返す", func(t *testing.T) {
+			t.Parallel()
+			assert.Nil(t, epoch("1.5"))
 		})
 	})
 }

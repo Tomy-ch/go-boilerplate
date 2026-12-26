@@ -217,7 +217,7 @@ func Test_plan_save(t *testing.T) {
 
 			require.NoError(t, testPlan(t, about("<A> & B", 1)).save(dir))
 
-			content, err := os.ReadFile(filepath.Join(dir, planFile))
+			content, err := os.ReadFile(filepath.Join(dir, planFile)) //nolint:gosec // テスト内で組み立てた一時パス
 			require.NoError(t, err)
 			assert.Contains(t, string(content), `"title": "<A> & B"`)
 			info, err := os.Stat(filepath.Join(dir, planFile))

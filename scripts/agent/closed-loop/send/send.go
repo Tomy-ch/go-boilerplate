@@ -30,7 +30,10 @@ const (
 	sent
 )
 
-const malformedReason = "計測値に決めた形でない行があるため、送りません。"
+const (
+	malformedReason = "計測値に決めた形でない行があるため、送りません。"
+	repoFlag        = "--repo"
+)
 
 var (
 	errNotRetryable = xerrors.New("再試行できる未確定の窓を指定してください")
@@ -369,7 +372,7 @@ func (d *delivery) create(ctx context.Context, windowID string, target observed)
 	}
 
 	observation.PR, observation.PRState = attribute(target.window, target.closedAt, func(args ...string) (string, error) {
-		return d.GitHub(append(args, "--repo", d.repository.name())...)
+		return d.GitHub(append(args, repoFlag, d.repository.name())...)
 	})
 
 	if d.malformed(windowID, observation) {
@@ -381,7 +384,7 @@ func (d *delivery) create(ctx context.Context, windowID string, target observed)
 		body = observation.Body(sections)
 	}
 
-	args := []string{"issue", "create", "--repo", d.repository.name(), "--title", observation.Title(), "--body", body}
+	args := []string{"issue", "create", repoFlag, d.repository.name(), "--title", observation.Title(), "--body", body}
 	for _, name := range append([]string{feedbackLabel}, labels...) {
 		args = append(args, "--label", name)
 	}
@@ -438,7 +441,7 @@ func (d *delivery) labels(kinds []issue.Kind) ([]string, error) {
 		return nil, nil
 	}
 
-	out, err := d.GitHub("label", "list", "--repo", d.repository.name(), "--limit", "1000", "--json", "name")
+	out, err := d.GitHub("label", "list", repoFlag, d.repository.name(), "--limit", "1000", "--json", "name")
 	if err != nil {
 		return nil, err
 	}
@@ -508,7 +511,7 @@ func (s Sender) hold(windowID, reason string) outcome {
 		printable = "ID を伏せた窓"
 	}
 
-	fmt.Fprintf(s.ErrOut, "%s は保留です。%s\n", printable, reason)
+	_, _ = fmt.Fprintf(s.ErrOut, "%s は保留です。%s\n", printable, reason)
 
 	return pending
 }

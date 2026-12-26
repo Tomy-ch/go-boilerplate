@@ -39,7 +39,7 @@ func TestSource_Read(t *testing.T) {
 			t.Parallel()
 
 			f := newFixture(t)
-			linked := f.clone.link(t, "linked", 125)
+			linked := f.clone.link(t, "linked")
 			f.claude(t, "started-here", f.said(120, f.clone.root), f.said(125, linked), f.said(130, "/other"), f.said(135, "/removed"))
 
 			got := f.source.Read(claudeWindow())
@@ -131,7 +131,7 @@ func Test_between(t *testing.T) {
 		t.Run("両端の秒を含めない期間を返す", func(t *testing.T) {
 			t.Parallel()
 
-			got, ok := between(marked(100, 102))
+			got, ok := between(marked(102))
 
 			require.True(t, ok)
 			assert.Equal(t, report.Period{From: 101, To: 101}, got)
@@ -144,7 +144,7 @@ func Test_between(t *testing.T) {
 		t.Run("間に秒が無ければ偽を返す", func(t *testing.T) {
 			t.Parallel()
 
-			_, ok := between(marked(100, 101))
+			_, ok := between(marked(101))
 			assert.False(t, ok)
 		})
 
@@ -327,7 +327,7 @@ func TestSource_readCodex(t *testing.T) {
 				write(t, place, content)
 			}
 
-			var read []int64
+			read := make([]int64, 0, len(places))
 
 			for _, place := range places {
 				got, err := f.source.readCodex(f.codexWindow(f.active), f.membership(), wide)
@@ -668,21 +668,21 @@ func (f *fixture) said(at int64, cwd string) object {
 }
 
 func (f *fixture) codexWindow(file string) window.Window {
-	w := marked(100, 200)
+	w := marked(200)
 	w.CodexTranscript, w.CodexSessionID = &file, new("c1")
 
 	return w
 }
 
 func claudeWindow() window.Window {
-	w := marked(100, 200)
+	w := marked(200)
 	w.ClaudeSessionID = new("s1")
 
 	return w
 }
 
-func marked(openedAt, closedAt int64) window.Window {
-	return window.Window{ID: "w1", Marks: map[string][]int64{window.Opened: {openedAt}, window.Closed: {closedAt}}}
+func marked(closedAt int64) window.Window {
+	return window.Window{ID: "w1", Marks: map[string][]int64{window.Opened: {100}, window.Closed: {closedAt}}}
 }
 
 func header(session, cwd string) object {

@@ -130,7 +130,7 @@ func summarize(ctx context.Context, opts weeklyOptions, env environment, github 
 	}
 
 	if summary.PullRequestsUnreadable {
-		fmt.Fprintf(env.errOut, "closed-loop: PR の時刻を読めません: %v\n", summary.PullRequestsError)
+		_, _ = fmt.Fprintf(env.errOut, "closed-loop: PR の時刻を読めません: %v\n", summary.PullRequestsError)
 	}
 
 	if opts.json {

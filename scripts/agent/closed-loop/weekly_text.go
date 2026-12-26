@@ -105,7 +105,7 @@ func closuresText(c weekly.Closures) string {
 		fmt.Fprintf(&b, "    うち分類から比べられない %d 件 %s\n", len(c.Incomparable), weekly.References(c.Incomparable))
 	}
 
-	total, reasons := 0, []string{}
+	total, reasons := 0, make([]string, 0, len(c.Otherwise))
 
 	for _, reason := range slices.Sorted(maps.Keys(c.Otherwise)) {
 		total += c.Otherwise[reason]

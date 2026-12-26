@@ -46,13 +46,13 @@ type Issue struct {
 	Title       string     `json:"title"`
 	Body        string     `json:"body"`
 	State       string     `json:"state"`
-	StateReason string     `json:"state_reason"`
-	CreatedAt   time.Time  `json:"created_at"`
-	ClosedAt    *time.Time `json:"closed_at"`
+	StateReason string     `json:"state_reason"` //nolint:tagliatelle // GitHub の API の名前
+	CreatedAt   time.Time  `json:"created_at"`   //nolint:tagliatelle // GitHub の API の名前
+	ClosedAt    *time.Time `json:"closed_at"`    //nolint:tagliatelle // GitHub の API の名前
 	Labels      []struct {
 		Name string `json:"name"`
 	} `json:"labels"`
-	PullRequest json.RawMessage `json:"pull_request"`
+	PullRequest json.RawMessage `json:"pull_request"` //nolint:tagliatelle // GitHub の API の名前
 }
 
 // PullRequest は、PR の作成と merge の epoch 秒です。MergedAt は、merge されていなければ nil です。
@@ -110,8 +110,8 @@ func (g GitHub) PullRequests(ctx context.Context) (map[int]PullRequest, error) {
 	for rows := json.NewDecoder(strings.NewReader(out)); ; {
 		var row struct {
 			Number    int        `json:"number"`
-			CreatedAt *time.Time `json:"created_at"`
-			MergedAt  *time.Time `json:"merged_at"`
+			CreatedAt *time.Time `json:"created_at"` //nolint:tagliatelle // GitHub の API の名前
+			MergedAt  *time.Time `json:"merged_at"`  //nolint:tagliatelle // GitHub の API の名前
 		}
 
 		err := rows.Decode(&row)
@@ -183,7 +183,9 @@ func parseRows(output string) ([]Issue, error) {
 }
 
 func (g GitHub) create(ctx context.Context, title, body string, kinds []issue.Kind) (int, error) {
-	args := []string{"--title", title, "--body", body, "--label", integrationLabel}
+	lead := []string{"--title", title, "--body", body, "--label", integrationLabel}
+	args := append(make([]string, 0, len(lead)+len(kinds)+len(kinds)), lead...)
+
 	for _, kind := range kinds {
 		args = append(args, "--label", kind.Label())
 	}

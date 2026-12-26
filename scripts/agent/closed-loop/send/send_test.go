@@ -345,7 +345,7 @@ func TestSender_plan(t *testing.T) {
 			t.Parallel()
 
 			s, _ := newSender(t)
-			mark(t, s, "w2", map[string]string{"commitAt": ""})
+			mark(t, s, "w2", map[string]string{"implStartedAt": ""})
 			mark(t, s, "w3", map[string]string{window.Closed: ""})
 			seed(t, s, entry{WindowID: "w1", FeedbackIssue: new(5)})
 
@@ -403,7 +403,7 @@ func TestSender_plan(t *testing.T) {
 			require.ErrorIs(t, err, errIndex)
 
 			s, _ = newSender(t)
-			s.Records.Marks = s.Records.Marks + "/w1/openedAt"
+			s.Records.Marks += "/w1/openedAt"
 
 			_, err = s.plan("")
 			require.Error(t, err)
@@ -898,7 +898,7 @@ func Test_delivery_summarize(t *testing.T) {
 		t.Run("要約の分類と、落とした節の数を計測値に足す", func(t *testing.T) {
 			t.Parallel()
 
-			got, sections := (&delivery{Sender: Sender{Model: replying("## Outcome\nよい\n## Friction\n「違う、合成の作業記録です」\n\nkinds: ci")}}).summarize(spoken())
+			got, sections := (&delivery{Model: replying("## Outcome\nよい\n## Friction\n「違う、合成の作業記録です」\n\nkinds: ci")}).summarize(spoken())
 
 			assert.Equal(t, map[string]string{"Outcome": "よい"}, sections)
 			assert.Equal(t, []issue.Kind{issue.KindCI}, got.ModelKinds)
@@ -909,7 +909,7 @@ func Test_delivery_summarize(t *testing.T) {
 		t.Run("落とした節が無ければ、その数を書かない", func(t *testing.T) {
 			t.Parallel()
 
-			got, _ := (&delivery{Sender: Sender{Model: replying("## Outcome\nよい")}}).summarize(spoken())
+			got, _ := (&delivery{Model: replying("## Outcome\nよい")}).summarize(spoken())
 			assert.Nil(t, got.DroppedSections)
 		})
 	})
@@ -920,7 +920,7 @@ func Test_delivery_summarize(t *testing.T) {
 		t.Run("要約できなければ、理由を計測値に書く", func(t *testing.T) {
 			t.Parallel()
 
-			got, sections := (&delivery{Sender: Sender{Model: replying("")}}).summarize(spoken())
+			got, sections := (&delivery{Model: replying("")}).summarize(spoken())
 
 			assert.Equal(t, issue.SummaryFailed, got.SummaryState)
 			assert.Nil(t, sections)
@@ -932,7 +932,7 @@ func Test_delivery_summarize(t *testing.T) {
 			target := spoken()
 			target.observation.Client = "codex"
 
-			got, _ := (&delivery{Sender: Sender{Model: silentModel(t)}}).summarize(target)
+			got, _ := (&delivery{Model: silentModel(t)}).summarize(target)
 			assert.Equal(t, issue.SummaryUnsupported, got.SummaryState)
 		})
 	})

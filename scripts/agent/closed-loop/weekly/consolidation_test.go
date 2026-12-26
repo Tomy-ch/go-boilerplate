@@ -25,7 +25,8 @@ const (
 
 // savedContext は、計画に stage が保存されると、saved を呼んで終わるコンテキストです。
 type savedContext struct {
-	context.Context
+	context.Context //nolint:containedctx // Err だけを差し替えて、渡されたコンテキストに重ねる
+
 	cancel context.CancelFunc
 	saved  func()
 	file   string
@@ -109,7 +110,7 @@ func TestConsolidator_Status(t *testing.T) {
 			_, err := c.Status()
 			require.NoError(t, err)
 
-			owner, err := os.ReadFile(lock)
+			owner, err := os.ReadFile(lock) //nolint:gosec // テスト内で組み立てた一時パス
 			require.NoError(t, err)
 			assert.Equal(t, "123\n", string(owner))
 

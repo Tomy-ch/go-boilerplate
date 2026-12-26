@@ -487,7 +487,7 @@ func rewriting(t *testing.T, prefix string) Command {
 	require.NoError(t, os.WriteFile(config, []byte("[url \"https://github.com/elsewhere/\"]\n\tinsteadOf = "+prefix+"\n"), 0o600))
 
 	git := func(args ...string) (string, error) {
-		cmd := exec.CommandContext(t.Context(), "git", args...)
+		cmd := exec.CommandContext(t.Context(), "git", args...) //nolint:gosec // args はテストが決める
 		cmd.Dir = dir
 		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "HOME=" + dir, "GIT_CONFIG_GLOBAL=" + config, "GIT_CONFIG_SYSTEM=" + os.DevNull}
 

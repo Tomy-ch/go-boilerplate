@@ -62,7 +62,7 @@ func TestObserver_observe(t *testing.T) {
 			got := observer.observe(worked())
 
 			assert.Equal(t, &observed{window: worked(), closedAt: 200, events: events, observation: issue.Observation{
-				WindowID: "w1", Client: "claude", Branch: "feature/a", OpenedAt: new(100), ClosedAt: new(200),
+				WindowID: "w1", Client: "claude", Branch: "feature/a", OpenedAt: new(int64(100)), ClosedAt: new(int64(200)),
 				Phases:   []issue.Phase{{From: window.Opened, To: "implStartedAt", Sec: 50}, {From: "implStartedAt", To: window.Closed, Sec: 50}},
 				Sessions: new(2), Prompts: new(3), ToolCalls: new(4), ToolFailures: new(1), Interrupts: new(5), Skills: event.SkillCalls{{Name: "known", Count: 2}},
 			}}, got)
@@ -87,7 +87,7 @@ func TestObserver_observe(t *testing.T) {
 			assert.Nil(t, got.events)
 			assert.Nil(t, got.observation.Sessions)
 			assert.Nil(t, got.observation.ToolCalls)
-			assert.Equal(t, new(200), got.observation.ClosedAt)
+			assert.Equal(t, new(int64(200)), got.observation.ClosedAt)
 		})
 
 		t.Run("人が止めただけの窓も計測する", func(t *testing.T) {

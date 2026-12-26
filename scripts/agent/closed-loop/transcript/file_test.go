@@ -269,7 +269,7 @@ func compressed(t *testing.T, content string) string {
 func opened(t *testing.T, file string) *os.File {
 	t.Helper()
 
-	f, err := os.Open(file)
+	f, err := os.Open(file) //nolint:gosec // テスト内で組み立てた一時パス
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = f.Close() })
 

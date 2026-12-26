@@ -354,7 +354,7 @@ func Test_marksScript(t *testing.T) {
 
 			var errOut strings.Builder
 
-			cmd := osexec.CommandContext(t.Context(), "sh", filepath.Join(c.dir, marksScript), "--hook", "session-start")
+			cmd := external(t.Context(), "sh", filepath.Join(c.dir, marksScript), "--hook", "session-start")
 			cmd.Dir, cmd.Env, cmd.Stderr = c.dir, append(isolatedGit(), "PATH="+bin), &errOut
 			cmd.Stdin = strings.NewReader(payload(t, "startup"))
 
@@ -369,7 +369,7 @@ func Test_marksScript(t *testing.T) {
 func (c *clone) marks(cwd string, s session, args ...string) string {
 	c.t.Helper()
 
-	cmd := osexec.CommandContext(c.t.Context(), "sh", append([]string{filepath.Join(cwd, marksScript)}, args...)...)
+	cmd := external(c.t.Context(), "sh", append([]string{filepath.Join(cwd, marksScript)}, args...)...)
 	cmd.Dir, cmd.Stdin = cwd, strings.NewReader(s.payload)
 	cmd.Env = append(gitEnvironment(),
 		"CODEX_SESSION_ID="+s.codex, "CODEX_THREAD_ID=", "GBP_CLAUDE_SESSION_ID="+s.claude, "CLAUDE_ENV_FILE=")
@@ -383,7 +383,7 @@ func (c *clone) marks(cwd string, s session, args ...string) string {
 func (c *clone) git(dir string, args ...string) string {
 	c.t.Helper()
 
-	cmd := osexec.CommandContext(c.t.Context(), "git", append([]string{"-C", dir}, args...)...)
+	cmd := external(c.t.Context(), "git", append([]string{"-C", dir}, args...)...)
 	cmd.Env = gitEnvironment()
 
 	out, err := cmd.CombinedOutput()
@@ -427,7 +427,7 @@ func (c *clone) stage(at int, name, from string) {
 func (c *clone) read(window, name string) string {
 	c.t.Helper()
 
-	content, err := os.ReadFile(filepath.Join(c.loop(), "marks", window, name))
+	content, err := os.ReadFile(filepath.Join(c.loop(), "marks", window, name)) //nolint:gosec // テスト内で組み立てた一時パス
 	if !os.IsNotExist(err) {
 		require.NoError(c.t, err)
 	}
@@ -439,9 +439,10 @@ func (c *clone) read(window, name string) string {
 func (c *clone) windows() []stamps {
 	c.t.Helper()
 
-	var windows []stamps
+	ids := names(c.t, filepath.Join(c.loop(), "marks"))
+	windows := make([]stamps, 0, len(ids))
 
-	for _, id := range names(c.t, filepath.Join(c.loop(), "marks")) {
+	for _, id := range ids {
 		at := func(name string) string { return strings.TrimSpace(c.read(id, name)) }
 		windows = append(windows, stamps{
 			opened: at("openedAt"), plan: at("planApprovedAt"), impl: at("implStartedAt"), closed: at("closedAt"),
@@ -457,11 +458,11 @@ func (c *clone) windows() []stamps {
 func (c *clone) hold(name string) func() {
 	c.t.Helper()
 
-	lock, err := os.OpenFile(filepath.Join(c.loop(), name), os.O_CREATE|os.O_RDWR, 0o600)
+	lock, err := os.OpenFile(filepath.Join(c.loop(), name), os.O_CREATE|os.O_RDWR, 0o600) //nolint:gosec // テスト内で組み立てた一時パス
 	require.NoError(c.t, err)
 	require.NoError(c.t, syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB))
 
-	holder := osexec.CommandContext(c.t.Context(), "sleep", "60")
+	holder := external(c.t.Context(), "sleep", "60")
 	holder.ExtraFiles = []*os.File{lock}
 
 	require.NoError(c.t, holder.Start())

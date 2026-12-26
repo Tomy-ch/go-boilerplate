@@ -395,8 +395,12 @@ func Test_sendScript(t *testing.T) {
 			c := newCheckout(t)
 
 			for _, args := range [][]string{
-				{"--unknown"}, {"--hook", "--dry-run"}, {"--dry-run", "--no-summary"}, {"--preview-summary", "w1"},
-				{"--retry-unconfirmed"}, {"--retry-unconfirmed", "w1", "--dry-run"},
+				{"--unknown"},
+				{"--hook", "--dry-run"},
+				{"--dry-run", "--no-summary"},
+				{"--preview-summary", "w1"},
+				{"--retry-unconfirmed"},
+				{"--retry-unconfirmed", "w1", "--dry-run"},
 			} {
 				_, code := c.send(args...)
 				assert.Equal(t, 2, code, args)
@@ -424,7 +428,7 @@ func (c *checkout) command(args ...string) *osexec.Cmd {
 	ctx, cancel := context.WithTimeout(c.t.Context(), waitLimit)
 	c.t.Cleanup(cancel)
 
-	cmd := osexec.CommandContext(ctx, "sh", append([]string{filepath.Join(c.dir, sendScript)}, args...)...)
+	cmd := external(ctx, "sh", append([]string{filepath.Join(c.dir, sendScript)}, args...)...)
 	cmd.Dir = c.dir
 	cmd.WaitDelay = time.Second
 	cmd.Env = append(isolatedGit(),
@@ -441,12 +445,12 @@ func (c *checkout) signalBeforeChildIsKnown() {
 	const known = "  child=$!\n"
 
 	file := filepath.Join(c.dir, sendScript)
-	script, err := os.ReadFile(file)
+	script, err := os.ReadFile(file) //nolint:gosec // テスト内で組み立てた一時パス
 	require.NoError(c.t, err)
 	require.Equal(c.t, 1, strings.Count(string(script), known))
 
 	wait := "  until case $(cat \"${CALLS}\") in *\"tool send\"*) true ;; *) false ;; esac; do sleep 0.1; done\n  kill -s TERM $$\n"
-	require.NoError(c.t, os.WriteFile(file, []byte(strings.Replace(string(script), known, wait+known, 1)), 0o600))
+	require.NoError(c.t, os.WriteFile(file, []byte(strings.Replace(string(script), known, wait+known, 1)), 0o600)) //nolint:gosec // テスト内で組み立てた一時パス
 }
 
 // useRealTools は、偽の打刻と go を実物に替えます。gh と claude は偽物のままです。
@@ -463,7 +467,7 @@ func (c *checkout) useRealTools() {
 	repository, err := filepath.Abs("../../..")
 	require.NoError(c.t, err)
 
-	settings, err := osexec.CommandContext(c.t.Context(), compiler, "env", "GOCACHE", "GOMODCACHE", "GOPROXY").Output()
+	settings, err := external(c.t.Context(), compiler, "env", "GOCACHE", "GOMODCACHE", "GOPROXY").Output()
 	require.NoError(c.t, err)
 
 	values := strings.Split(strings.TrimSpace(string(settings)), "\n")
@@ -477,7 +481,7 @@ func (c *checkout) useRealTools() {
 	executable(c.t, filepath.Join(c.bin, "claude"), "#!/bin/sh\nexit 1\n")
 	executable(c.t, filepath.Join(c.bin, "gh"), fakeGitHub)
 
-	remote := osexec.CommandContext(c.t.Context(), "git", "-C", c.dir, "remote", "add", "origin", "git@github.com:example/feedback.git")
+	remote := external(c.t.Context(), "git", "-C", c.dir, "remote", "add", "origin", "git@github.com:example/feedback.git")
 	remote.Env = gitEnvironment()
 	require.NoError(c.t, remote.Run())
 }
@@ -512,7 +516,7 @@ func (c *checkout) waitForLog(line string) {
 func (c *checkout) optional(file string) string {
 	c.t.Helper()
 
-	content, err := os.ReadFile(file)
+	content, err := os.ReadFile(file) //nolint:gosec // テスト内で組み立てた一時パス
 	if !os.IsNotExist(err) {
 		require.NoError(c.t, err)
 	}
@@ -551,7 +555,7 @@ func newCheckout(t *testing.T) *checkout {
 	executable(t, filepath.Join(c.bin, "go"), fakeGo)
 	executable(t, filepath.Join(c.bin, "gh"), "#!/bin/sh\n")
 
-	initialize := osexec.CommandContext(t.Context(), "git", "init", "--template=", "-q", c.dir)
+	initialize := external(t.Context(), "git", "init", "--template=", "-q", c.dir)
 	initialize.Env = gitEnvironment()
 	require.NoError(t, initialize.Run())
 

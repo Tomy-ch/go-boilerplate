@@ -63,7 +63,7 @@ func (c Consolidator) Status() ([]string, error) {
 
 	lock := filepath.Join(c.directory, lockFile)
 
-	owner, err := os.ReadFile(lock)
+	owner, err := os.ReadFile(lock) //nolint:gosec // 起動した checkout の記録の置き場
 	if xerrors.Is(err, fs.ErrNotExist) {
 		return status, nil
 	}
@@ -90,7 +90,7 @@ func (c Consolidator) Run(ctx context.Context, concerns func() ([]Concern, error
 
 	lock := filepath.Join(c.directory, lockFile)
 
-	f, err := os.OpenFile(lock, os.O_WRONLY|os.O_CREATE|os.O_EXCL, privateFile)
+	f, err := os.OpenFile(lock, os.O_WRONLY|os.O_CREATE|os.O_EXCL, privateFile) //nolint:gosec // 起動した checkout の記録の置き場
 	if err != nil {
 		return Outcome{}, xerrors.Join(xerrors.Wrap(errLocked, lock), err)
 	}

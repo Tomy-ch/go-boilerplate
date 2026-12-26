@@ -97,8 +97,8 @@ func parseAnswer(answer string) (map[string]string, []issue.Kind) {
 	lines := strings.Split(answer, "\n")
 	kinds := []issue.Kind{}
 
-	for last := len(lines) - 1; last >= 0; last-- {
-		if line := trim(lines[last]); line != "" {
+	for last, raw := range slices.Backward(lines) {
+		if line := trim(raw); line != "" {
 			if found, ok := parseKinds(line); ok {
 				kinds, lines = found, lines[:last]
 			}

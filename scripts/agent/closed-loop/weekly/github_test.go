@@ -413,7 +413,8 @@ func TestGitHub_create(t *testing.T) {
 			t.Parallel()
 
 			github, runner := newGitHub(t)
-			runner.EXPECT().Output(t.Context(), "/clone", nil, "gh", []string{"issue", "create", "--repo", "github.com/example/feedback", "--title", "件名", "--body", "本文",
+			runner.EXPECT().Output(t.Context(), "/clone", nil, "gh", []string{
+				"issue", "create", "--repo", "github.com/example/feedback", "--title", "件名", "--body", "本文",
 				"--label", "feedback-integration", "--label", "feedback/skill", "--label", "feedback/ci",
 			}).Return([]byte("https://github.com/example/feedback/issues/900\n"), nil)
 

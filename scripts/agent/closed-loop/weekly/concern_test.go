@@ -94,7 +94,7 @@ func TestPrompt(t *testing.T) {
 		t.Run("番号、分類、ブランチ、節の中身を渡す", func(t *testing.T) {
 			t.Parallel()
 
-			p := Prompt([]Source{Source{
+			p := Prompt([]Source{{
 				Number: 7, Kinds: []issue.Kind{issue.KindSkill, issue.KindCI}, Branch: "feature/y",
 				Sections: map[string]string{issue.Improvement: "直す", "Friction": "遅かった"},
 			}})
@@ -110,7 +110,7 @@ func TestPrompt(t *testing.T) {
 		t.Run("該当なしの節と、分からないブランチは渡さない", func(t *testing.T) {
 			t.Parallel()
 
-			p := Prompt([]Source{Source{Number: 1, Sections: map[string]string{"Friction": "該当なし", issue.Improvement: "直す"}}})
+			p := Prompt([]Source{{Number: 1, Sections: map[string]string{"Friction": "該当なし", issue.Improvement: "直す"}}})
 
 			assert.NotContains(t, p, "### Friction")
 			assert.NotContains(t, p, "ブランチ: ")
@@ -148,7 +148,7 @@ func TestParseConcerns(t *testing.T) {
 		t.Run("根拠のどれかが持つ分類だけを残す", func(t *testing.T) {
 			t.Parallel()
 
-			got, err := ParseConcerns("## A\nsources: 1, 2\nkinds: tooling, ci, architecture\n本文\n", []Source{Source{Number: 1, Kinds: []issue.Kind{issue.KindSkill, issue.KindCI}}, Source{Number: 2, Kinds: []issue.Kind{issue.KindTooling}}})
+			got, err := ParseConcerns("## A\nsources: 1, 2\nkinds: tooling, ci, architecture\n本文\n", []Source{{Number: 1, Kinds: []issue.Kind{issue.KindSkill, issue.KindCI}}, {Number: 2, Kinds: []issue.Kind{issue.KindTooling}}})
 
 			require.NoError(t, err)
 			require.Len(t, got, 1)
@@ -182,7 +182,7 @@ func TestParseConcerns(t *testing.T) {
 		t.Run("根拠が裏付ける分類の無い関心があれば、全体を失敗させる", func(t *testing.T) {
 			t.Parallel()
 
-			got, err := ParseConcerns("## B\nsources: 2\nkinds: tooling\n本文\n## A\nsources: 1\nkinds: tooling\n本文\n", []Source{Source{Number: 1, Kinds: []issue.Kind{issue.KindSkill, issue.KindCI}}, Source{Number: 2, Kinds: []issue.Kind{issue.KindTooling}}})
+			got, err := ParseConcerns("## B\nsources: 2\nkinds: tooling\n本文\n## A\nsources: 1\nkinds: tooling\n本文\n", []Source{{Number: 1, Kinds: []issue.Kind{issue.KindSkill, issue.KindCI}}, {Number: 2, Kinds: []issue.Kind{issue.KindTooling}}})
 
 			require.ErrorIs(t, err, errUnsupported)
 			assert.Contains(t, err.Error(), "A")

@@ -25,7 +25,7 @@ func TestPublishableObservation(t *testing.T) {
 
 			full := issue.Observation{
 				WindowID: "w20260819-1a2b", Client: "claude", Branch: "feature/12-a_b.c", BranchState: issue.Ambiguous, PR: new(12),
-				PRState: issue.Missing, ParentIssue: new(3), OpenedAt: new(1787000000), ClosedAt: new(1787000100),
+				PRState: issue.Missing, ParentIssue: new(3), OpenedAt: new(int64(1787000000)), ClosedAt: new(int64(1787000100)),
 				Phases:   []issue.Phase{{From: "openedAt", To: "commitAt", Sec: 40}, {From: "commitAt", To: "closedAt", Sec: -5}},
 				Sessions: new(1), Prompts: new(2), ToolCalls: new(3), ToolFailures: new(0), Interrupts: new(1),
 				SummaryState: issue.SummaryNoCandidates, ModelKinds: issue.Kinds, DroppedSections: new(1),
@@ -151,14 +151,14 @@ func Test_publishableSections(t *testing.T) {
 		t.Run("材料を引用した節だけを落とす", func(t *testing.T) {
 			t.Parallel()
 
-			sections := map[string]string{"Friction": "「" + part(quotedText, 5, 50) + "」と指摘された", "Outcome": "設定を直した"}
+			sections := map[string]string{"Friction": "「" + part(5, 50) + "」と指摘された", "Outcome": "設定を直した"}
 			assert.Equal(t, map[string]string{"Outcome": "設定を直した"}, publishableSections(sections, []candidate{{text: quotedText}}))
 		})
 
 		t.Run("URLの直後に続く引用も落とす", func(t *testing.T) {
 			t.Parallel()
 
-			sections := map[string]string{"Evidence": "https://example.com/a" + part(quotedText, 0, 45)}
+			sections := map[string]string{"Evidence": "https://example.com/a" + part(0, 45)}
 			assert.Empty(t, publishableSections(sections, []candidate{{text: quotedText}}))
 		})
 
@@ -451,7 +451,7 @@ func Test_isWord(t *testing.T) {
 	})
 }
 
-func Test_comparable(t *testing.T) {
+func Test_comparison(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
@@ -460,7 +460,7 @@ func Test_comparable(t *testing.T) {
 		t.Run("URLとパス、空白と引用の記号を除く", func(t *testing.T) {
 			t.Parallel()
 
-			got := comparable("（URL 省略）> `手順` を\u3000docs/a.md と https://github.com/team/app/pull/3 で直した")
+			got := comparison("（URL 省略）> `手順` を\u3000docs/a.md と https://github.com/team/app/pull/3 で直した")
 			assert.Equal(t, "手順をとで直した", got)
 		})
 	})
@@ -474,27 +474,27 @@ func Test_quotes(t *testing.T) {
 
 		t.Run("長い抜粋の一部を写していれば真を返す", func(t *testing.T) {
 			t.Parallel()
-			assert.True(t, quotes(comparable("前"+part(quotedText, 5, 50)+"後"), quotedText))
+			assert.True(t, quotes(comparison("前"+part(5, 50)+"後"), quotedText))
 		})
 
 		t.Run("長い抜粋は、40文字の一致で真を返す", func(t *testing.T) {
 			t.Parallel()
-			assert.True(t, quotes(comparable(part(quotedText, 5, 45)), quotedText))
+			assert.True(t, quotes(comparison(part(5, 45)), quotedText))
 		})
 
 		t.Run("短い文章は、10文字から引用とみなす", func(t *testing.T) {
 			t.Parallel()
-			assert.True(t, quotes(comparable("違うのでやり直してね"), "違うのでやり直してね"))
+			assert.True(t, quotes(comparison("違うのでやり直してね"), "違うのでやり直してね"))
 		})
 
 		t.Run("空白や引用の記号で区切っても真を返す", func(t *testing.T) {
 			t.Parallel()
-			assert.True(t, quotes(comparable(part(quotedText, 0, 25)+"\n> "+part(quotedText, 25, 50)), quotedText))
+			assert.True(t, quotes(comparison(part(0, 25)+"\n> "+part(25, 50)), quotedText))
 		})
 
 		t.Run("短い文章は、全文を写していれば真を返す", func(t *testing.T) {
 			t.Parallel()
-			assert.True(t, quotes(comparable("「違う、合成の作業記録です」"), "違う、合成の作業記録です"))
+			assert.True(t, quotes(comparison("「違う、合成の作業記録です」"), "違う、合成の作業記録です"))
 		})
 	})
 
@@ -503,22 +503,22 @@ func Test_quotes(t *testing.T) {
 
 		t.Run("長い抜粋でも、一致が短ければ偽を返す", func(t *testing.T) {
 			t.Parallel()
-			assert.False(t, quotes(comparable(part(quotedText, 5, 44)), quotedText))
+			assert.False(t, quotes(comparison(part(5, 44)), quotedText))
 		})
 
 		t.Run("短い語と、文章でない短い抜粋では偽を返す", func(t *testing.T) {
 			t.Parallel()
 
-			assert.False(t, quotes(comparable("違うのでやり直して"), "違うのでやり直して"))
-			assert.False(t, quotes(comparable("pnpm lint:ci を直した"), "pnpm lint:ci"))
+			assert.False(t, quotes(comparison("違うのでやり直して"), "違うのでやり直して"))
+			assert.False(t, quotes(comparison("pnpm lint:ci を直した"), "pnpm lint:ci"))
 		})
 
 		t.Run("パスとURLのほかに短い語しか無ければ偽を返す", func(t *testing.T) {
 			t.Parallel()
 
 			file, link := ".github/workflows/closed-loop-weekly.yaml", "https://github.com/team/app/commit/0123456789"
-			assert.False(t, quotes(comparable(file+" の扱いを直した"), file+" が違う"))
-			assert.False(t, quotes(comparable(link+" の扱いを直した"), link+" が違う"))
+			assert.False(t, quotes(comparison(file+" の扱いを直した"), file+" が違う"))
+			assert.False(t, quotes(comparison(link+" の扱いを直した"), link+" が違う"))
 		})
 	})
 }
@@ -565,6 +565,6 @@ func Test_oneOf(t *testing.T) {
 	})
 }
 
-func part(text string, from, to int) string {
-	return string([]rune(text)[from:to])
+func part(from, to int) string {
+	return string([]rune(quotedText)[from:to])
 }

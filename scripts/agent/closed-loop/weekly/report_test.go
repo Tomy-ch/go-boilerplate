@@ -151,8 +151,9 @@ func TestIssue_feedback(t *testing.T) {
 
 			require.True(t, ok)
 			assert.Equal(t, feedback{
-				number: 1, kinds: []issue.Kind{issue.KindCI}, observation: issue.Observation{Phases: []issue.Phase{}},
-				createdAt: 100, improvement: "手順を直す",
+				number: 1, kinds: []issue.Kind{issue.KindCI},
+				observation: issue.Observation{WindowID: "w1", Client: "claude", Phases: []issue.Phase{}},
+				createdAt:   100, improvement: "手順を直す",
 			}, got)
 		})
 	})

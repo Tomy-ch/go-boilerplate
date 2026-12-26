@@ -73,8 +73,8 @@ type Observation struct {
 	PRState     Attribution
 	ParentIssue *int
 	Kind        string
-	OpenedAt    *int
-	ClosedAt    *int
+	OpenedAt    *int64
+	ClosedAt    *int64
 	Phases      []Phase
 	// Sessions は、窓の期間に活動のあったセッションの数です。
 	Sessions     *int
@@ -130,8 +130,8 @@ func ParseObservation(body string) *Observation {
 		PRState:         attribution(b.scalars["pr_state"]),
 		ParentIssue:     integer(b.scalars["parent_issue"]),
 		Kind:            b.scalars["kind"],
-		OpenedAt:        integer(b.scalars["opened_at"]),
-		ClosedAt:        integer(b.scalars["closed_at"]),
+		OpenedAt:        epoch(b.scalars["opened_at"]),
+		ClosedAt:        epoch(b.scalars["closed_at"]),
 		Phases:          b.phases,
 		Sessions:        integer(b.scalars["sessions"]),
 		Prompts:         integer(b.scalars["prompts"]),
@@ -168,6 +168,11 @@ func (o Observation) Block() string {
 			lines = append(lines, key+": "+strconv.Itoa(*value))
 		}
 	}
+	instant := func(key string, value *int64) {
+		if value != nil {
+			lines = append(lines, key+": "+strconv.FormatInt(*value, 10))
+		}
+	}
 
 	text("window_id", o.WindowID)
 	text("client", o.Client)
@@ -177,8 +182,8 @@ func (o Observation) Block() string {
 	text("pr_state", string(o.PRState))
 	number("parent_issue", o.ParentIssue)
 	text("kind", o.Kind)
-	number("opened_at", o.OpenedAt)
-	number("closed_at", o.ClosedAt)
+	instant("opened_at", o.OpenedAt)
+	instant("closed_at", o.ClosedAt)
 	number("sessions", o.Sessions)
 	number("prompts", o.Prompts)
 	number("tool_calls", o.ToolCalls)
@@ -207,7 +212,9 @@ func (o Observation) Block() string {
 
 // Body は、観測ブロックの後に SectionNames の節を並べた本文です。sections に無い節は、見出しだけを置きます。
 func (o Observation) Body(sections map[string]string) string {
-	parts := []string{bodyNotice, o.Block(), ""}
+	lead := []string{bodyNotice, o.Block(), ""}
+	parts := append(make([]string, 0, len(lead)+len(SectionNames)), lead...)
+
 	for _, name := range SectionNames {
 		parts = append(parts, "## "+name+"\n"+sections[name]+"\n")
 	}
@@ -282,6 +289,15 @@ func parsePhase(line string) (Phase, bool) {
 
 func integer(value string) *int {
 	n, err := strconv.Atoi(value)
+	if err != nil {
+		return nil
+	}
+
+	return &n
+}
+
+func epoch(value string) *int64 {
+	n, err := strconv.ParseInt(value, 10, 64)
 	if err != nil {
 		return nil
 	}

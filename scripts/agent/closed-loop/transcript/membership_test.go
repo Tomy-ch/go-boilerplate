@@ -61,7 +61,7 @@ func Test_membership_contains(t *testing.T) {
 			t.Parallel()
 
 			c := newClone(t)
-			linked := c.link(t, "linked", 125)
+			linked := c.link(t, "linked")
 			m := newMembership(c.git, c.common)
 
 			assert.True(t, m.contains(linked, time.Unix(125, 0)))
@@ -111,7 +111,7 @@ func Test_membership_joinedAt(t *testing.T) {
 
 			c := newClone(t)
 
-			got, err := newMembership(c.git, c.common).joinedAt(c.link(t, "linked", 125))
+			got, err := newMembership(c.git, c.common).joinedAt(c.link(t, "linked"))
 
 			require.NoError(t, err)
 			assert.Equal(t, int64(125), got.Unix())
@@ -172,7 +172,7 @@ func Test_membership_joinedAt(t *testing.T) {
 			t.Parallel()
 
 			c := newClone(t)
-			linked := c.link(t, "linked", 125)
+			linked := c.link(t, "linked")
 			require.NoError(t, os.Remove(filepath.Join(c.common, "worktrees", "linked", "commondir")))
 			_, err := newMembership(c.git, c.common).joinedAt(linked)
 			require.ErrorIs(t, err, fs.ErrNotExist)
@@ -190,7 +190,7 @@ func Test_membership_registered(t *testing.T) {
 			t.Parallel()
 
 			c := newClone(t)
-			linked := c.link(t, "名前 に空白", 125)
+			linked := c.link(t, "名前 に空白")
 			m := newMembership(c.git, c.common)
 
 			got, err := m.registered(linked)
@@ -269,13 +269,13 @@ func newClone(t *testing.T) *clone {
 	return &clone{root: root, common: common, places: map[string][]string{root: {root, common, common}}, worktrees: []string{root}}
 }
 
-// link は、epoch 秒 at に作られた worktree を足し、その場所を返します。
-func (c *clone) link(t *testing.T, name string, at int64) string {
+// link は、epoch 秒 125 に作られた worktree を足し、その場所を返します。
+func (c *clone) link(t *testing.T, name string) string {
 	t.Helper()
 
 	top, admin := filepath.Join(filepath.Dir(c.root), name), filepath.Join(c.common, "worktrees", name)
 	write(t, filepath.Join(admin, "commondir"), "../..\n")
-	require.NoError(t, os.Chtimes(filepath.Join(admin, "commondir"), time.Unix(at, 0), time.Unix(at, 0)))
+	require.NoError(t, os.Chtimes(filepath.Join(admin, "commondir"), time.Unix(125, 0), time.Unix(125, 0)))
 
 	c.places[top], c.worktrees = []string{top, admin, c.common}, append(c.worktrees, top)
 

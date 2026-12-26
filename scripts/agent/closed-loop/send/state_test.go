@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -203,8 +204,10 @@ func Test_state_saveIndex(t *testing.T) {
 
 			content, err := os.ReadFile(s.records.Index)
 			require.NoError(t, err)
-			assert.Equal(t, "{\n  \"entries\": [\n    {\n      \"windowId\": \"w1\",\n      \"branch\": \"a<b\",\n"+
-				"      \"feedbackIssue\": 3,\n      \"updatedAt\": 5\n    }\n  ]\n}\n", string(content))
+			assert.Equal(t, []string{
+				"{", `  "entries": [`, "    {", `      "windowId": "w1",`, `      "branch": "a<b",`,
+				`      "feedbackIssue": 3,`, `      "updatedAt": 5`, "    }", "  ]", "}", "",
+			}, strings.Split(string(content), "\n"))
 
 			info, err := os.Stat(s.records.Index)
 			require.NoError(t, err)
@@ -507,7 +510,7 @@ func Test_write(t *testing.T) {
 			file := filepath.Join(realDir(t), "a", "b.json")
 			require.NoError(t, write(file, map[string]int{"a": 1}))
 
-			content, err := os.ReadFile(file)
+			content, err := os.ReadFile(file) //nolint:gosec // テスト内で組み立てた一時パス
 			require.NoError(t, err)
 			assert.Equal(t, "{\n  \"a\": 1\n}\n", string(content))
 		})

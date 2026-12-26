@@ -104,7 +104,7 @@ func newPlan(repository string, concerns []Concern, newID func() (uuid.UUID, err
 
 // loadPlan は、保存した計画を読みます。計画が無ければ nil です。
 func loadPlan(directory, repository string) (*plan, error) {
-	content, err := os.ReadFile(filepath.Join(directory, planFile))
+	content, err := os.ReadFile(filepath.Join(directory, planFile)) //nolint:gosec // 起動した checkout の記録の置き場
 	if xerrors.Is(err, fs.ErrNotExist) {
 		return nil, nil //nolint:nilnil // 計画が無いことは、誤りではなく、これから作る状態
 	}

@@ -62,7 +62,7 @@ func put(t *testing.T, root, name, content string) {
 
 	file := filepath.Join(root, name)
 	require.NoError(t, os.MkdirAll(filepath.Dir(file), 0o750))
-	require.NoError(t, os.WriteFile(file, []byte(content), 0o600))
+	require.NoError(t, os.WriteFile(file, []byte(content), 0o600)) //nolint:gosec // テスト内で組み立てた一時パス
 }
 
 func reported(t *testing.T, env environment, opts reportOptions) string {
