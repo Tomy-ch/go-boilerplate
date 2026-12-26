@@ -27,6 +27,7 @@ func setLocalSignInEnvForTesting(t *testing.T) {
 	t.Setenv("AUTH_ALLOWED_ALGORITHMS", strings.Join(in.Auth.AllowedAlgorithms, ","))
 	t.Setenv("ENDPOINT_JWKS", in.Endpoint.JWKS)
 	t.Setenv("LOCAL_SIGN_IN_ENABLED", strconv.FormatBool(in.LocalSignIn.Enabled))
+	t.Setenv("LOCAL_SIGN_IN_CONTAINER_LISTEN", strconv.FormatBool(in.LocalSignIn.ContainerListen))
 	t.Setenv("LOCAL_SIGN_IN_TLS_CERT", in.LocalSignIn.TLSCertificate)
 	t.Setenv("LOCAL_SIGN_IN_TLS_KEY", in.LocalSignIn.TLSKey)
 	t.Setenv("LOCAL_SIGN_IN_BFF_PUBLIC_KEY", in.LocalSignIn.BFFPublicKey)

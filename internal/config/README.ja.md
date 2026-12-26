@@ -13,7 +13,7 @@
 設計上のポイント:
 
 - 設定は初期化時にまとめて読み取り、ランタイム中に値を変更しない（イミュータブルに扱う）。
-- 必須値の欠落は `validateConfig()` で検出し、起動失敗（明示的なエラー返却）させることで不正な状態で稼働しないようにしています。
+- 必須値の欠落は環境変数の解析（`env.ParseAs`）で、値の不整合はその後の検証で検出し、どちらも起動失敗（明示的なエラー返却）させることで不正な状態で稼働しないようにしています。
 - テスト用のヘルパーやモック（`config_testing_fixtures.go`, `config_testing_setter.go`）を用意しており、テスト環境で環境変数を差し替えて `New()` の挙動を検証できます。
 
 ## Config Loading フロー
@@ -25,7 +25,7 @@ flowchart TB
     Env[".env files"]
     Load["Load (godotenv)"]
     Parse["env.ParseAs[Loader]()"]
-    Validate["validateConfig()"]
+    Validate["validateConfig() → validateLocalSignIn() → parseCIDR()"]
     Config["Config struct"]
     Sub["SubConfig Provider (NewServerConfig など)"]
     DI["DI (Uber Fx)"]
@@ -41,8 +41,8 @@ flowchart TB
 - **env.ParseAs[Loader]**
   - `envspec.go` に定義された `Loader` 構造体へ環境変数をマッピングします。
 
-- **validateConfig()**
-  - ポート範囲、CIDR、タイムアウト値などの妥当性を検証します。
+- **validateConfig() → validateLocalSignIn() → parseCIDR()**
+  - ポート範囲やタイムアウト値などの妥当性、開発専用サインインの順に検証し、最後に CIDR を解析して検証します。
   - 不正な設定がある場合は起動時にエラーを返します。
 
 - **Config struct**
@@ -90,7 +90,7 @@ flowchart TB
 
 - 必須度: 高
   - 理由: データベース接続情報、外部サービスの認証情報、リスニングポート、CORS 設定、セキュリティ設定（HSTS 等）など、稼働に必須な値が環境変数で提供されるため、正確に読み取れないと起動失敗や重大な障害につながります。
-  - 対策: 必須フィールドは `validateConfig()` で起動前に検証し、欠落時は明示的にエラーを返す設計にしてください。
+  - 対策: 必須フィールドには `envspec.go` で `required`（空の値が誤りなら `notEmpty` も）を付けて起動前に検査し、欠落時は明示的にエラーを返す設計にしてください。
 
 ### 開発/テスト運用での必須度
 
@@ -183,6 +183,9 @@ flowchart TB
             server: ServerConfig{
                 host: cfg.Server.Host,
                 port: cfg.Server.Port,
+            },
+            security: SecurityConfig{
+                cidr: cloneIPNet(cidr),
             },
             aws: AWSConfig{
                 accessKey: cfg.AWS.AccessKey,

@@ -15,7 +15,7 @@ func localSignInLoader() Loader {
 		Auth:     Auth{Issuer: "http://localhost:2014/default", Audience: "go-boilerplate-api", AllowedAlgorithms: []string{"RS256"}},
 		Endpoint: Endpoint{JWKS: issuerKeysEndpoint.String()},
 		LocalSignIn: localSignInEnv{
-			Enabled: true, TLSCertificate: "server.pem", TLSKey: "server-key.pem",
+			Enabled: true, ContainerListen: true, TLSCertificate: "server.pem", TLSKey: "server-key.pem",
 			BFFPublicKey: "bff-public.pem", MockIssuerPort: 2014, FixtureInput: "test-input",
 		},
 	}
@@ -100,6 +100,7 @@ func Test_buildLocalSignInConfig(t *testing.T) {
 			assert.Equal(t, "server-key.pem", cfg.TLSKey())
 			assert.Equal(t, "bff-public.pem", cfg.BFFPublicKey())
 			assert.Equal(t, "test-input", cfg.FixtureInput())
+			assert.Equal(t, ":8443", cfg.ListenAddress())
 			assert.Equal(t, "localhost:2014", cfg.IssuerHost())
 			parsed, err := url.Parse(cfg.TokenURL())
 			require.NoError(t, err)

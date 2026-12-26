@@ -99,6 +99,11 @@ func TestConfigIndependence(t *testing.T) {
 
 		t.Run("並列に実行しても、共有の既定値を書き換えない", func(t *testing.T) {
 			t.Parallel()
+			t.Cleanup(func() {
+				after := config.MockConfigForTest(t)
+				assertDefaultSharedValues(t, readSharedValues(after))
+				assert.True(t, config.NewObservabilityConfig(after).IsTargetStatusCode(400))
+			})
 
 			check := func(name string, code int) {
 				t.Run(name, func(t *testing.T) {

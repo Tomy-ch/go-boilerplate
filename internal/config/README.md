@@ -13,7 +13,7 @@ This package is responsible for reading application settings from environment va
 Design points:
 
 - Configuration is loaded collectively at initialization and values are not changed during runtime (treated as immutable).
-- Missing required values are detected in `validateConfig()`, and startup failure (explicit error return) is triggered to prevent running in an invalid state.
+- Missing required values are detected while parsing the environment variables (`env.ParseAs`), and inconsistent values in the validation that follows; either way, startup failure (explicit error return) is triggered to prevent running in an invalid state.
 - Testing helpers and mocks (`config_testing_fixtures.go`, `config_testing_setter.go`) are provided to allow substituting environment variables and verifying the behavior of `New()` in test environments.
 
 ## Config Loading Flow
@@ -25,7 +25,7 @@ flowchart TB
     Env[".env files"]
     Load["Load (godotenv)"]
     Parse["env.ParseAs[Loader]()"]
-    Validate["validateConfig()"]
+    Validate["validateConfig() → validateLocalSignIn() → parseCIDR()"]
     Config["Config struct"]
     Sub["SubConfig Provider (NewServerConfig etc.)"]
     DI["DI (Uber Fx)"]
@@ -41,8 +41,8 @@ flowchart TB
 - **env.ParseAs[Loader]**
   - Maps environment variables into the `Loader` struct defined in `envspec.go`.
 
-- **validateConfig()**
-  - Validates port ranges, CIDR, timeout values, etc.
+- **validateConfig() → validateLocalSignIn() → parseCIDR()**
+  - Validates port ranges, timeout values, etc., then the development-only sign-in, and finally the CIDR by parsing it.
   - Returns an error at startup if there is invalid configuration.
 
 - **Config struct**
@@ -90,7 +90,7 @@ The following describes importance and expected impact in real-world operations.
 
 - Level: High
   - Reason: Values essential for operation such as database connection information, authentication information for external services, listening ports, CORS settings, and security settings (HSTS, etc.) are provided via environment variables, so failure to read them correctly leads to startup failure or critical issues.
-  - Countermeasure: Required fields should be validated by `validateConfig()` before startup, and an explicit error should be returned when missing.
+  - Countermeasure: Mark required fields with `required` (and `notEmpty` where an empty value is wrong) in `envspec.go`, so that they are checked before startup and an explicit error should be returned when missing.
 
 ### Development / Test Importance
 
@@ -183,6 +183,9 @@ The following describes importance and expected impact in real-world operations.
             server: ServerConfig{
                 host: cfg.Server.Host,
                 port: cfg.Server.Port,
+            },
+            security: SecurityConfig{
+                cidr: cloneIPNet(cidr),
             },
             aws: AWSConfig{
                 accessKey: cfg.AWS.AccessKey,
