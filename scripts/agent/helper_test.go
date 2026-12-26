@@ -41,7 +41,7 @@ type result struct {
 }
 
 // execute は、コマンドの出力と終了コードを返します。起動できないか、ctx が終わったか、時間切れか、子孫が出力を
-// 閉じないときだけエラーを返し、そのときは子孫も止めます。
+// 閉じないときだけエラーを返します。
 func (i invocation) execute(ctx context.Context) (result, error) {
 	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
@@ -63,11 +63,7 @@ func (i invocation) execute(ctx context.Context) (result, error) {
 		return result{}, ctx.Err()
 	}
 
-	if xerrors.Is(err, exec.ErrWaitDelay) {
-		return result{}, xerrors.Join(err, cmd.Cancel())
-	}
-
-	if cmd.ProcessState == nil {
+	if cmd.ProcessState == nil || xerrors.Is(err, exec.ErrWaitDelay) {
 		return result{}, err
 	}
 
