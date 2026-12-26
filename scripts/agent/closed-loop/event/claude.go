@@ -8,7 +8,7 @@ const interruptMark = "Request interrupted by user"
 //
 // last-prompt は発話として読みません。再開のために同じ入力が何度も書き戻され、時刻も持たないためです。
 func claudeEvents(raw map[string]any, at int64) []Event {
-	base := Event{Client: Claude, At: at, SessionID: stringOf(raw["sessionId"])}
+	base := Event{Client: Claude, At: at, SessionID: stringOf(raw["sessionId"]), Cwd: stringOf(raw["cwd"])}
 	if branch := stringOf(raw["gitBranch"]); branch != nil && *branch != "" {
 		base.Branch = branch
 	}

@@ -1,38 +1,87 @@
 package main
 
 import (
+	"bytes"
 	"context"
-	"os/exec"
+	"os"
+	osexec "os/exec"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
 
+	"go-boilerplate/pkg/exec"
 	"go-boilerplate/pkg/xerrors"
 )
 
-// drainLimit は、子プロセスが終わるか止められたあと、出力の口が閉じるのを待つ上限です。超えると feed は失敗します。
+// drainLimit は、子プロセスが終わるか止められたあと、出力の口が閉じるのを待つ上限です。超えると失敗とします。
 const drainLimit = 5 * time.Second
 
 // feeder は、dir で name を実行し、標準入力に input を渡して、標準出力を返します。
 type feeder func(ctx context.Context, dir, input, name string, args ...string) (string, error)
 
-// feed は、feeder の実体です。ctx が終われば、孫プロセスも含めて止めます。標準エラーは記録の中身を含みうるので、
-// 出力にもエラーにも残しません。子は別のプロセスグループで動き、端末の中断が届かないので、呼び出し側は信号で ctx を
-// 終える必要があります。
-func feed(ctx context.Context, dir, input, name string, args ...string) (string, error) {
-	var out strings.Builder
+// launcher は、environ の環境変数で動き、lock を子プロセスにも持たせる Runner を作ります。environ が nil なら
+// このプロセスの環境変数を使い、lock が nil なら何も持たせません。
+type launcher func(environ []string, lock *os.File) exec.Runner
 
-	cmd := exec.CommandContext(ctx, name, args...) //nolint:gosec // name と args は呼び出し側の固定語
+// silent は、標準エラーを捨てる Runner です。フックから動いたときに端末へ出さないために使います。
+type silent struct {
+	environ []string
+	lock    *os.File
+}
+
+// feed は、feeder の実体です。標準エラーは記録の中身を含みうるので、出力にもエラーにも残しません。
+func feed(ctx context.Context, dir, input, name string, args ...string) (string, error) {
+	cmd := osexec.CommandContext(ctx, name, args...) //nolint:gosec // name と args は呼び出し側の固定語
 	cmd.Dir = dir
 	cmd.Stdin = strings.NewReader(input)
+
+	out, err := capture(ctx, cmd)
+
+	return string(out), err
+}
+
+// launch は、launcher の実体です。
+func launch(environ []string, lock *os.File) exec.Runner {
+	return silent{environ: environ, lock: lock}
+}
+
+// Output は、exec.Runner の実装です。
+func (s silent) Output(ctx context.Context, dir string, env []string, name string, args []string) ([]byte, error) {
+	environ := s.environ
+	if environ == nil {
+		environ = os.Environ()
+	}
+
+	cmd := osexec.CommandContext(ctx, name, args...) //nolint:gosec // name は固定語で、args はシェルを通らない
+	cmd.Dir = dir
+	cmd.Env = slices.Concat(environ, env)
+
+	if s.lock != nil {
+		cmd.ExtraFiles = []*os.File{s.lock}
+	}
+
+	return capture(ctx, cmd)
+}
+
+// capture は、cmd を実行して標準出力を返します。ctx が終われば、孫プロセスも含めて止めます。子は別のプロセス
+// グループで動き、端末の中断が届かないので、呼び出し側は信号で ctx を終える必要があります。
+func capture(ctx context.Context, cmd *osexec.Cmd) ([]byte, error) {
+	var out bytes.Buffer
+
 	cmd.Stdout = &out
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 	cmd.WaitDelay = drainLimit
 
 	if err := xerrors.Join(ctx.Err(), cmd.Run(), ctx.Err()); err != nil {
-		return "", xerrors.Wrap(err, name+" に失敗しました")
+		return nil, xerrors.Wrap(err, cmd.Args[0]+" に失敗しました")
 	}
 
-	return out.String(), nil
+	return out.Bytes(), nil
+}
+
+// withoutGit は、environ から GIT_ で始まる環境変数を除きます。
+func withoutGit(environ []string) []string {
+	return slices.DeleteFunc(slices.Clone(environ), func(entry string) bool { return strings.HasPrefix(entry, "GIT_") })
 }

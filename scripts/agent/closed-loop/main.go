@@ -1,9 +1,18 @@
-// closed-loop は、開発の窓とセッションの記録、Feedback Issue を読んで報告し、指定されれば Issue を統合します。
+// closed-loop は、開発の窓とセッションの記録を Feedback Issue として起票し、窓と Issue を読んで報告し、Issue を統合します。
 //
 //	closed-loop report [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--transcripts <dir>] [--codex <dir>] [--json]
 //	    打刻されたすべての窓のフェーズ区間と異常を、セッションの集計と併せて標準出力に出す。セッションの記録は、
 //	    --transcripts（Claude）か --codex（Codex）で置き場を渡したときだけ読む。--from と --to はセッションにだけ効き、
 //	    窓は絞らない。期間は JST の日で両端を含み、--to の既定は今日、--from の既定は --to の 7 日前。
+//
+//	closed-loop send [--transcripts <dir>] [--no-summary] [--dry-run]
+//	    閉じていてまだ送っていない窓を、Feedback Issue として起票する。--transcripts（Claude）で置き場を渡せば活動も数え、
+//	    claude に要約させる。--no-summary は計測値だけを送る。--dry-run は送る内容を出し、GitHub にも状態にも書かない。
+//	    別の送出が動いていれば、何もせずに 0 で終える。送れなかった窓は保留にし、理由を標準エラーに出して 0 で終える。
+//	closed-loop send --retry-unconfirmed <window> [--transcripts <dir>] [--no-summary]
+//	    作成の結果が分からない窓だけを、既存の Issue と照合し、無ければ送り直す。
+//	closed-loop send --preview-summary <window> <session>
+//	    閉じた窓を claude に要約させて出す。送らない。
 //
 //	closed-loop weekly [--from YYYY-MM-DD] [--to YYYY-MM-DD] [--json]
 //	    期間に作られた Feedback Issue を検討課題の順に並べる。閉じ方と着地後の再発は、期間の終わりまでの全件から出す。
@@ -28,6 +37,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 
@@ -41,15 +51,20 @@ const (
 	exitUsage   = 2
 )
 
-var errUsage = xerrors.New("使い方が誤っています（closed-loop report|weekly [flags]）")
+var errUsage = xerrors.New("使い方が誤っています（closed-loop report|send|weekly [flags]）")
 
 // environment は、実行ごとに変わる外側の値です。
 type environment struct {
 	root   string
 	now    time.Time
 	runner exec.Runner
+	// launch は、標準エラーを捨てる Runner を作ります。
+	launch launcher
 	feed   feeder
 	errOut io.Writer
+	home   string
+	// codexHome は、Codex の設定の置き場です。
+	codexHome string
 }
 
 func main() {
@@ -65,8 +80,17 @@ func main() {
 		os.Exit(exitFailure)
 	}
 
+	home, codexHome, err := homes(os.UserHomeDir, os.Getenv("CODEX_HOME"))
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "closed-loop: %v\n", err)
+		os.Exit(exitFailure)
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	env := environment{root: root, now: time.Now(), runner: exec.OS{}, feed: feed, errOut: os.Stderr}
+	env := environment{
+		root: root, now: time.Now(), runner: exec.OS{}, launch: launch, feed: feed, errOut: os.Stderr,
+		home: home, codexHome: codexHome,
+	}
 	err = run(ctx, os.Args[1:], env, os.Stdout)
 
 	stop()
@@ -80,6 +104,22 @@ func main() {
 
 		os.Exit(exitFailure)
 	}
+}
+
+// homes は、利用者のホームと Codex の設定の置き場を返します。codexHome が空なら、既定の置き場です。
+func homes(userHome func() (string, error), codexHome string) (string, string, error) {
+	home, err := userHome()
+	if err != nil {
+		return "", "", err
+	}
+
+	if codexHome == "" {
+		codexHome = filepath.Join(home, ".codex")
+	}
+
+	codexHome, err = filepath.Abs(codexHome)
+
+	return home, codexHome, err
 }
 
 // git は、リポジトリの直下で git を実行し、標準出力を返す関数を作ります。
@@ -105,6 +145,13 @@ func run(ctx context.Context, args []string, env environment, out io.Writer) err
 		}
 
 		return runReport(ctx, opts, env, out)
+	case "send":
+		opts, err := parseSendOptions(args[1:])
+		if err != nil {
+			return err
+		}
+
+		return runSend(ctx, opts, env, out)
 	case "weekly":
 		opts, err := parseWeeklyOptions(args[1:])
 		if err != nil {

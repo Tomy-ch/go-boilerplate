@@ -76,7 +76,7 @@ func TestEvent_IsHumanPrompt(t *testing.T) {
 	})
 }
 
-func Test_isInjected(t *testing.T) {
+func TestIsInjected(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
@@ -84,47 +84,47 @@ func Test_isInjected(t *testing.T) {
 
 		t.Run("途中にある通知を注入とする", func(t *testing.T) {
 			t.Parallel()
-			assert.True(t, isInjected("前置き <task-notification> 設定が間違っています"))
+			assert.True(t, IsInjected("前置き <task-notification> 設定が間違っています"))
 		})
 
 		t.Run("コマンドの入力で始まる本文を注入とする", func(t *testing.T) {
 			t.Parallel()
-			assert.True(t, isInjected("<bash-input> 設定が間違っています"))
+			assert.True(t, IsInjected("<bash-input> 設定が間違っています"))
 		})
 
 		t.Run("コマンドの出力で始まる本文を注入とする", func(t *testing.T) {
 			t.Parallel()
-			assert.True(t, isInjected("<bash-stdout> 設定が間違っています"))
+			assert.True(t, IsInjected("<bash-stdout> 設定が間違っています"))
 		})
 
 		t.Run("コマンドの誤りの出力で始まる本文を注入とする", func(t *testing.T) {
 			t.Parallel()
-			assert.True(t, isInjected("<bash-stderr> 設定が間違っています"))
+			assert.True(t, IsInjected("<bash-stderr> 設定が間違っています"))
 		})
 
 		t.Run("ローカルコマンドの出力で始まる本文を注入とする", func(t *testing.T) {
 			t.Parallel()
-			assert.True(t, isInjected("<local-command-stdout> 設定が間違っています"))
+			assert.True(t, IsInjected("<local-command-stdout> 設定が間違っています"))
 		})
 
 		t.Run("ローカルコマンドの誤りの出力で始まる本文を注入とする", func(t *testing.T) {
 			t.Parallel()
-			assert.True(t, isInjected("<local-command-stderr> 設定が間違っています"))
+			assert.True(t, IsInjected("<local-command-stderr> 設定が間違っています"))
 		})
 
 		t.Run("再開時の要約を注入とする", func(t *testing.T) {
 			t.Parallel()
-			assert.True(t, isInjected("This session is being continued from a previous conversation"))
+			assert.True(t, IsInjected("This session is being continued from a previous conversation"))
 		})
 
 		t.Run("途中にあるだけのコマンドの出力は注入としない", func(t *testing.T) {
 			t.Parallel()
-			assert.False(t, isInjected("これは何ですか: <bash-stdout>"))
+			assert.False(t, IsInjected("これは何ですか: <bash-stdout>"))
 		})
 
 		t.Run("人の発話は注入としない", func(t *testing.T) {
 			t.Parallel()
-			assert.False(t, isInjected("それは違う"))
+			assert.False(t, IsInjected("それは違う"))
 		})
 	})
 }

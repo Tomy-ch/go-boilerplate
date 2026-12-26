@@ -17,8 +17,10 @@ import (
 )
 
 const (
-	markOpened = "openedAt"
-	markClosed = "closedAt"
+	// Opened は、窓の開始の打刻です。
+	Opened = "openedAt"
+	// Closed は、窓の終了の打刻です。
+	Closed = "closedAt"
 )
 
 const (
@@ -44,14 +46,14 @@ const (
 
 // MarkOrder は、打刻の正準の順序です。
 var MarkOrder = []string{
-	markOpened,
+	Opened,
 	"planApprovedAt",
 	"implStartedAt",
 	"commitAt",
 	"reviewStartedAt",
 	"prOpenedAt",
 	"mergedAt",
-	markClosed,
+	Closed,
 }
 
 var observationPattern = regexp.MustCompile(`^(-|refs/heads/[A-Za-z0-9][A-Za-z0-9._/-]*)\t(-|[a-f0-9]{40}|[a-f0-9]{64})$`)
@@ -256,11 +258,11 @@ func (w Window) Phases() []Phase {
 func (w Window) Anomalies() []Anomaly {
 	anomalies := []Anomaly{}
 
-	if _, ok := w.At(markOpened); !ok {
+	if _, ok := w.At(Opened); !ok {
 		anomalies = append(anomalies, Anomaly{Kind: MissingOpen, Detail: "openedAt が無く、窓の開始時刻が決まらない"})
 	}
 
-	if _, ok := w.At(markClosed); !ok {
+	if _, ok := w.At(Closed); !ok {
 		anomalies = append(anomalies, Anomaly{Kind: Unclosed, Detail: "closedAt が無く、まだ開いているか閉じ損ねている"})
 	}
 
@@ -278,7 +280,7 @@ func (w Window) Anomalies() []Anomaly {
 // SubstantiveMarks は、開始と終了のほかの打刻を、正準の順序で返します。
 func (w Window) SubstantiveMarks() []string {
 	return slices.DeleteFunc(slices.Clone(MarkOrder), func(mark string) bool {
-		return mark == markOpened || mark == markClosed || len(w.Marks[mark]) == 0
+		return mark == Opened || mark == Closed || len(w.Marks[mark]) == 0
 	})
 }
 
@@ -300,8 +302,8 @@ func (w Window) IsSubstantive(activity *event.Facts) bool {
 
 // TotalSec は、窓の開始から終了までの秒数です。どちらかの打刻が無ければ nil です。
 func (w Window) TotalSec() *int64 {
-	opened, hasOpened := w.At(markOpened)
-	closed, hasClosed := w.At(markClosed)
+	opened, hasOpened := w.At(Opened)
+	closed, hasClosed := w.At(Closed)
 
 	if !hasOpened || !hasClosed {
 		return nil
