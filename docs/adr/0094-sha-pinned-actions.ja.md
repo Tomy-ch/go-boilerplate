@@ -36,7 +36,7 @@ SHA はコンテンツアドレス指定であり、サイレントにリダイ�
 TOML ロックファイル（`.github/actions-pin.toml`）をすべての外部 GitHub Actions SHA ピンの単一情報源として管理する。
 ロックファイルは各 `owner/repo@tag` キーを解決された 40 文字のコミット SHA にマッピングする。
 
-Go ツール（`scripts/pin-actions/main.go`）が 3 つのサブコマンドを提供する:
+Go ツール（`scripts/toolchain/pin-actions/main.go`）が 3 つのサブコマンドを提供する:
 
 - `resolve`: `.github/workflows/*.yaml` と `.github/actions/*/action.yaml` を走査してすべての外部 `uses:` 参照を
   収集し、`git ls-remote` 経由で各タグをコミット SHA に解決し、結果を `.github/actions-pin.toml` に書き込む。
@@ -97,7 +97,7 @@ Dependabot は SHA ピンを更新する PR を開くことができる。この
 ## 補足
 
 - ソース: `.github/actions-pin.toml`（ロックファイル SSOT）、
-  `scripts/pin-actions/main.go`（resolve / apply / check ツール）、
+  `scripts/toolchain/pin-actions/main.go`（resolve / apply / check ツール）、
   `.github/workflows/`（`uses:` 行は `@sha # tag` 形式を使用）。
 - プレプッシュ強制は `.lefthook.yaml`（`pin-actions` コマンド）で定義される。
 - 関連: [ADR-0001](0001-avoid-lock-in.ja.md) — ツーリングをインリポジトリに保つことを動機付ける
