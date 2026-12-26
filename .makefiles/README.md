@@ -672,6 +672,9 @@ and a rewritten ADR are not the same amount of work to re-extract.
 | `make pr-checks-check` | Verifies every workflow's `on.pull_request` block matches the SSOT, every path it declares exists, and no declared check can be skipped on a pull request (no write). The SSOT can give a reason for a missing path or a skipped check. | CI gate. |
 | `make line-checks-start` | Starts, on the tip of the checked-out branch, every check that `.github/settings/checks.json` does not exclude from the unfiltered run. Skips the ones that succeeded or are still running on that commit. | Uses your `gh` login. When to run it: [`.github/workflows/README.md`](../.github/workflows/README.md) § Unfiltered Run Before a Promotion. |
 | `make line-checks` | Lists the result of each of those checks on the same commit, and fails unless every one succeeded. | Read-only. |
+| `make ci-queue [WORKERS=<n>]` | Lists every open pull request in the order its CI started, with the state and the number of runs on its current head, then the number of runs waiting across the repository. With `WORKERS`, also prints how many pull requests may run CI at once (`WORKERS` kept between 3 and 5) and how many of those slots are free; a negative number is the excess. | Read-only. Uses your `gh` login. States: `scripts/workflow/README.md`. |
+| `make ci-hold PR=<n>` | Cancels the unfinished runs on the current head of that pull request, CI Gate first, and waits until they have stopped. | Uses your `gh` login. The pull request stays unmergeable until `make ci-resume`. |
+| `make ci-resume PR=<n>` | Reruns the cancelled runs on the current head of that pull request, CI Gate last. Successful runs are kept. | Uses your `gh` login. A rerun tests the merge commit of the original run, so a base that moved in the meantime is not covered. |
 
 ### Commit message lint related
 

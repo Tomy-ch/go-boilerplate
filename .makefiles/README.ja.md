@@ -605,6 +605,9 @@ make graphify-query Q="transaction boundary" GRAPH=graphify-out/shared/graph.jso
 | `make pr-checks-check` | 各 workflow の `on.pull_request` ブロックが SSOT 通りか、宣言した path が実在するか、宣言した検査が pull request で飛ばされないかを検証します。path と飛ばされる検査は、SSOT に理由があれば通します（書き換えなし）。 | CI ゲート。 |
 | `make line-checks-start` | checkout しているブランチの先端で、`.github/settings/checks.json` が絞らない実行から外していない検査をすべて起こします。そのコミットで成功した検査と実行中の検査は飛ばします。 | 自分の `gh` の認証を使います。いつ使うか: [`.github/workflows/README.ja.md`](../.github/workflows/README.ja.md) の「昇格の前の絞らない実行」。 |
 | `make line-checks` | 同じコミットでのそれらの検査の結果を並べ、すべてが成功していなければ失敗します。 | 読み取りだけです。 |
+| `make ci-queue [WORKERS=<n>]` | 開いている pull request を CI が始まった順に並べ、今の先頭での状態と実行の本数、最後にリポジトリ全体の順番待ちの件数を出します。`WORKERS` を渡すと、同時に CI を走らせてよい pull request の数（`WORKERS` を 3〜5 に収めた数）と空きも出します。空きが負の数なら、その分だけ超えています。 | 読むだけです。手元の `gh` のログインを使います。状態の意味: `scripts/workflow/README.md`。 |
+| `make ci-hold PR=<n>` | その pull request の今の先頭の、終わっていない実行を取り消し、止まりきるまで待ちます。CI Gate を最初に止めます。 | 手元の `gh` のログインを使います。`make ci-resume` までは merge できません。 |
+| `make ci-resume PR=<n>` | その pull request の今の先頭の、取り消された実行を再実行します。CI Gate は最後です。成功した実行は残します。 | 手元の `gh` のログインを使います。再実行は元の実行の merge commit を検査するので、その間に base が進んだ分は検査しません。 |
 
 ### コミットメッセージ Lint 関連
 

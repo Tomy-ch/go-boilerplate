@@ -28,7 +28,7 @@ Node の設定とパッケージ横断のゲートは直下に置く。
 |[`repo/`](repo/README.ja.md)|ホスティング先のリポジトリの設定|
 |[`setup/`](setup/README.ja.md)|リポジトリの初期設定のための、1 回だけの書き換え|
 |[`toolchain/`](toolchain/README.ja.md)|固定した版と、供給網の待機期間|
-|[`workflow/`](workflow/README.ja.md)|CI の定義の検査と、その生成元の宣言|
+|[`workflow/`](workflow/README.ja.md)|CI の定義の検査、その生成元の宣言、CI の実行の操作|
 
 ## テスト戦略
 

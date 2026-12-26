@@ -52,6 +52,7 @@ docs/portal/index.html
 # ツールを足したらここにも足す（総当たりで無視すると、拡張子を持たない makefile まで巻き込む）。
 /actions-shellcheck
 /base-branch
+/ci-queue
 /cover-gate
 /egress
 /genctxkey
