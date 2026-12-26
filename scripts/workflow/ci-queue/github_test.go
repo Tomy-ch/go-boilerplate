@@ -630,6 +630,15 @@ func Test_inspectRuns(t *testing.T) {
 
 			require.ErrorIs(t, inspectRuns([]workflowRun{run}, 1), errRunList)
 		})
+
+		t.Run("つながる pull request の番号が無ければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			run := gateRun(1, "queued")
+			run.PullRequests = []linkedPullRequest{{}}
+
+			require.ErrorIs(t, inspectRuns([]workflowRun{run}, 1), errRunList)
+		})
 	})
 }
 

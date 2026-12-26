@@ -122,10 +122,11 @@ func (f *fakeGh) sleep(context.Context, time.Duration) error {
 	defer f.mu.Unlock()
 
 	f.sleeps++
-	for _, effect := range f.effects {
+	effects := f.effects
+	f.effects = nil
+	for _, effect := range effects {
 		effect()
 	}
-	f.effects = nil
 
 	return f.sleepErr
 }
