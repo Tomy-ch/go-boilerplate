@@ -26,7 +26,6 @@ func mustPrice(t *testing.T, s string) money.Price {
 	return p
 }
 
-// validNewArgs は、New の有効な入力（id / code / userID / 明細入力 / ロック済み在庫）を返すテストヘルパーです。
 func validNewArgs(t *testing.T) (uuid.UUID, string, uuid.UUID, []DetailInput, []LockedProduct) {
 	t.Helper()
 	id := uuidtestkit.NewTestFromSalt(t, "purchase_id")
@@ -38,8 +37,8 @@ func validNewArgs(t *testing.T) (uuid.UUID, string, uuid.UUID, []DetailInput, []
 		{ID: uuidtestkit.NewTestFromSalt(t, "detail_b"), ProductID: productB, Quantity: 1},
 	}
 	locked := []LockedProduct{
-		NewLockedProduct(productA, mustPrice(t, "800"), 20),
-		NewLockedProduct(productB, mustPrice(t, "15"), 10),
+		NewLockedProduct(productA, mustPrice(t, "800"), 20, false),
+		NewLockedProduct(productB, mustPrice(t, "15"), 10, false),
 	}
 	return id, "purchase-code-001", userID, inputs, locked
 }
@@ -60,8 +59,7 @@ func Test_buildDetails(t *testing.T) {
 			require.Len(t, details, 2)
 			assert.Equal(t, inputs[0].ProductID, details[0].ProductID())
 			assert.Equal(t, inputs[1].ProductID, details[1].ProductID())
-			// 単価はロック済み商品の価格スナップショット。800*2 + 15*1 = 1615 を決済スケールへ
-			// 丸める前の値で返すのがこの関数の責務で、New はこの後で切り捨てて整数セントにする。
+			// 小計は 800*2 + 15*1 = 1615。
 			assert.Equal(t, "800", details[0].UnitPrice().Decimal().String())
 			assert.Equal(t, "1615", subtotal.String())
 		})
@@ -70,15 +68,50 @@ func Test_buildDetails(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("同一商品IDが重複する場合、ErrDuplicateProductIDを返す", func(t *testing.T) {
+		t.Run("2件目の明細が不正な場合、そのエラーを返す", func(t *testing.T) {
 			t.Parallel()
 
 			_, _, _, inputs, locked := validNewArgs(t)
-			dup := append([]DetailInput{}, inputs...)
-			dup[1].ProductID = dup[0].ProductID
 
-			_, _, err := buildDetails(dup, locked)
+			details, _, err := buildDetails(inputs, locked[:1])
+			require.ErrorIs(t, err, ErrProductNotFound)
+			assert.Nil(t, details)
+		})
+	})
+}
+
+func TestEnsureDistinctProducts(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("商品IDがすべて異なる場合、エラーを返さない", func(t *testing.T) {
+			t.Parallel()
+
+			_, _, _, inputs, _ := validNewArgs(t)
+
+			require.NoError(t, EnsureDistinctProducts(inputs))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("離れた明細で商品IDが重複する場合、明細の識別子を付けたErrDuplicateProductIDを返す", func(t *testing.T) {
+			t.Parallel()
+
+			_, _, _, inputs, _ := validNewArgs(t)
+			inputs = append(inputs, DetailInput{
+				ID: uuidtestkit.NewTestFromSalt(t, "detail_c"), ProductID: inputs[0].ProductID, Quantity: 1,
+			})
+
+			err := EnsureDistinctProducts(inputs)
+
 			require.ErrorIs(t, err, ErrDuplicateProductID)
+			meta, ok := apperror.MetaFrom(err)
+			require.True(t, ok)
+			assert.Equal(t, []string{FieldDetails}, meta.Details())
 		})
 	})
 }
@@ -89,20 +122,16 @@ func Test_resolveLocked(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("入力に対応するロック済み商品を返し、seenは書き換えない", func(t *testing.T) {
+		t.Run("入力に対応するロック済み商品を返す", func(t *testing.T) {
 			t.Parallel()
 
 			_, _, _, inputs, locked := validNewArgs(t)
 			lockedByID := map[uuid.UUID]LockedProduct{locked[0].ID(): locked[0]}
-			seen := map[uuid.UUID]struct{}{}
 
-			actual, err := resolveLocked(inputs[0], lockedByID, seen)
+			actual, err := resolveLocked(inputs[0], lockedByID)
 			require.NoError(t, err)
 
 			assert.Equal(t, locked[0].ID(), actual.ID())
-			// seen へ積むのは呼び出し元の役目。ここで積むと、同じ入力を検証し直した時点で
-			// 重複扱いになる。
-			assert.Empty(t, seen)
 		})
 	})
 
@@ -114,7 +143,7 @@ func Test_resolveLocked(t *testing.T) {
 
 			_, _, _, inputs, _ := validNewArgs(t)
 
-			_, err := resolveLocked(inputs[0], map[uuid.UUID]LockedProduct{}, map[uuid.UUID]struct{}{})
+			_, err := resolveLocked(inputs[0], map[uuid.UUID]LockedProduct{})
 			require.ErrorIs(t, err, ErrProductNotFound)
 		})
 
@@ -122,11 +151,23 @@ func Test_resolveLocked(t *testing.T) {
 			t.Parallel()
 
 			_, _, _, inputs, locked := validNewArgs(t)
-			scarce := NewLockedProduct(locked[0].ID(), locked[0].Price(), inputs[0].Quantity-1)
+			scarce := NewLockedProduct(locked[0].ID(), locked[0].Price(), inputs[0].Quantity-1, false)
 			lockedByID := map[uuid.UUID]LockedProduct{scarce.ID(): scarce}
 
-			_, err := resolveLocked(inputs[0], lockedByID, map[uuid.UUID]struct{}{})
+			_, err := resolveLocked(inputs[0], lockedByID)
 			require.ErrorIs(t, err, ErrInsufficientStock)
+		})
+
+		t.Run("廃番の商品は在庫も不足していても、ErrProductDiscontinuedを返す", func(t *testing.T) {
+			t.Parallel()
+
+			_, _, _, inputs, locked := validNewArgs(t)
+			discontinued := NewLockedProduct(locked[0].ID(), locked[0].Price(), inputs[0].Quantity-1, true)
+			lockedByID := map[uuid.UUID]LockedProduct{discontinued.ID(): discontinued}
+
+			_, err := resolveLocked(inputs[0], lockedByID)
+			require.ErrorIs(t, err, ErrProductDiscontinued)
+			require.NotErrorIs(t, err, ErrInsufficientStock)
 		})
 	})
 }
@@ -180,7 +221,7 @@ func TestNew(t *testing.T) {
 			productID := uuidtestkit.NewTestFromSalt(t, "prod_round")
 			// unit_price=$1.05 → subtotal=105セント → tax=105*10/100=10.5 → 切り捨て 10
 			inputs := []DetailInput{{ID: uuidtestkit.NewTestFromSalt(t, "d_round"), ProductID: productID, Quantity: 1}}
-			locked := []LockedProduct{NewLockedProduct(productID, mustPrice(t, "1.05"), 5)}
+			locked := []LockedProduct{NewLockedProduct(productID, mustPrice(t, "1.05"), 5, false)}
 
 			actual, err := New(id, "code-round", userID, inputs, locked)
 			require.NoError(t, err)
@@ -195,7 +236,7 @@ func TestNew(t *testing.T) {
 			productID := uuidtestkit.NewTestFromSalt(t, "prod_subcent")
 			// unit_price=$1.005（サブセント）× 3 = $3.015 → 切り捨てで 301 セント
 			inputs := []DetailInput{{ID: uuidtestkit.NewTestFromSalt(t, "d_subcent"), ProductID: productID, Quantity: 3}}
-			locked := []LockedProduct{NewLockedProduct(productID, mustPrice(t, "1.005"), 5)}
+			locked := []LockedProduct{NewLockedProduct(productID, mustPrice(t, "1.005"), 5, false)}
 
 			actual, err := New(id, "code-subcent", userID, inputs, locked)
 			require.NoError(t, err)
@@ -210,7 +251,7 @@ func TestNew(t *testing.T) {
 			userID := uuidtestkit.NewTestFromSalt(t, "u_min")
 			productID := uuidtestkit.NewTestFromSalt(t, "prod_min")
 			inputs := []DetailInput{{ID: uuidtestkit.NewTestFromSalt(t, "d_min"), ProductID: productID, Quantity: minQuantity}}
-			locked := []LockedProduct{NewLockedProduct(productID, mustPrice(t, "10"), 1)}
+			locked := []LockedProduct{NewLockedProduct(productID, mustPrice(t, "10"), 1, false)}
 
 			actual, err := New(id, "code-min", userID, inputs, locked)
 			require.NoError(t, err)
@@ -227,7 +268,6 @@ func TestNew(t *testing.T) {
 
 			returned := actual.Details()
 			returned[0] = PurchaseDetail{}
-			// 返却スライスへの破壊的変更が内部へ波及しないこと。
 			assert.Equal(t, inputs[0].ProductID, actual.Details()[0].ProductID())
 		})
 
@@ -238,7 +278,7 @@ func TestNew(t *testing.T) {
 			userID := uuidtestkit.NewTestFromSalt(t, "u_bound_exact")
 			productID := uuidtestkit.NewTestFromSalt(t, "prod_bound_exact")
 			inputs := []DetailInput{{ID: uuidtestkit.NewTestFromSalt(t, "d_bound_exact"), ProductID: productID, Quantity: 1}}
-			locked := []LockedProduct{NewLockedProduct(productID, mustPrice(t, "9223372036854775.80"), 5)}
+			locked := []LockedProduct{NewLockedProduct(productID, mustPrice(t, "9223372036854775.80"), 5, false)}
 
 			actual, err := New(id, "code-bound-exact", userID, inputs, locked)
 			require.NoError(t, err)
@@ -314,8 +354,7 @@ func TestNew(t *testing.T) {
 		t.Run("明細に対応するロック済み商品が無い場合、ErrProductNotFoundを返す", func(t *testing.T) {
 			t.Parallel()
 			id, code, userID, inputs, _ := validNewArgs(t)
-			// productB のロックを欠く
-			locked := []LockedProduct{NewLockedProduct(inputs[0].ProductID, mustPrice(t, "800"), 20)}
+			locked := []LockedProduct{NewLockedProduct(inputs[0].ProductID, mustPrice(t, "800"), 20, false)}
 			actual, err := New(id, code, userID, inputs, locked)
 			assert.Nil(t, actual)
 			require.ErrorIs(t, err, ErrProductNotFound)
@@ -326,13 +365,33 @@ func TestNew(t *testing.T) {
 			id, code, userID, inputs, _ := validNewArgs(t)
 			inputs[0].Quantity = 999
 			locked := []LockedProduct{
-				NewLockedProduct(inputs[0].ProductID, mustPrice(t, "800"), 20),
-				NewLockedProduct(inputs[1].ProductID, mustPrice(t, "15"), 10),
+				NewLockedProduct(inputs[0].ProductID, mustPrice(t, "800"), 20, false),
+				NewLockedProduct(inputs[1].ProductID, mustPrice(t, "15"), 10, false),
 			}
 			actual, err := New(id, code, userID, inputs, locked)
 			assert.Nil(t, actual)
 			require.ErrorIs(t, err, ErrInsufficientStock)
 			require.ErrorIs(t, err, apperror.ErrConflict)
+		})
+
+		t.Run("複数明細の1件だけが廃番の場合も、全体をErrProductDiscontinuedで拒否する", func(t *testing.T) {
+			t.Parallel()
+			id, code, userID, inputs, locked := validNewArgs(t)
+			locked[1] = NewLockedProduct(inputs[1].ProductID, mustPrice(t, "15"), 10, true)
+			actual, err := New(id, code, userID, inputs, locked)
+			assert.Nil(t, actual)
+			require.ErrorIs(t, err, ErrProductDiscontinued)
+			require.ErrorIs(t, err, apperror.ErrConflict)
+		})
+
+		t.Run("廃番の商品が重複する場合、ErrDuplicateProductIDを返す", func(t *testing.T) {
+			t.Parallel()
+			id, code, userID, inputs, _ := validNewArgs(t)
+			inputs[1].ProductID = inputs[0].ProductID
+			locked := []LockedProduct{NewLockedProduct(inputs[0].ProductID, mustPrice(t, "800"), 20, true)}
+			actual, err := New(id, code, userID, inputs, locked)
+			assert.Nil(t, actual)
+			require.ErrorIs(t, err, ErrDuplicateProductID)
 		})
 
 		t.Run("明細が積み上がり小計が決済スケール(int64)を超える場合、ErrInvalidAmountを返す", func(t *testing.T) {
@@ -346,8 +405,8 @@ func TestNew(t *testing.T) {
 				{ID: uuidtestkit.NewTestFromSalt(t, "d_overflow_b"), ProductID: productB, Quantity: 1},
 			}
 			locked := []LockedProduct{
-				NewLockedProduct(productA, mustPrice(t, "92233720368547758.07"), 5),
-				NewLockedProduct(productB, mustPrice(t, "92233720368547758.07"), 5),
+				NewLockedProduct(productA, mustPrice(t, "92233720368547758.07"), 5, false),
+				NewLockedProduct(productB, mustPrice(t, "92233720368547758.07"), 5, false),
 			}
 
 			actual, err := New(id, "code-overflow", userID, inputs, locked)
@@ -362,7 +421,7 @@ func TestNew(t *testing.T) {
 			userID := uuidtestkit.NewTestFromSalt(t, "u_bound_over")
 			productID := uuidtestkit.NewTestFromSalt(t, "prod_bound_over")
 			inputs := []DetailInput{{ID: uuidtestkit.NewTestFromSalt(t, "d_bound_over"), ProductID: productID, Quantity: 1}}
-			locked := []LockedProduct{NewLockedProduct(productID, mustPrice(t, "9223372036854775.81"), 5)}
+			locked := []LockedProduct{NewLockedProduct(productID, mustPrice(t, "9223372036854775.81"), 5, false)}
 
 			actual, err := New(id, "code-bound-over", userID, inputs, locked)
 			assert.Nil(t, actual)
@@ -402,12 +461,24 @@ func TestNew(t *testing.T) {
 				id, code, userID, inputs, _ := validNewArgs(t)
 				locked := make([]LockedProduct, 0, len(inputs))
 				for _, in := range inputs {
-					locked = append(locked, NewLockedProduct(in.ProductID, mustPrice(t, "800"), in.Quantity-1))
+					locked = append(locked, NewLockedProduct(in.ProductID, mustPrice(t, "800"), in.Quantity-1, false))
 				}
 
 				_, err := New(id, code, userID, inputs, locked)
 
 				require.ErrorIs(t, err, ErrInsufficientStock)
+				_, ok := apperror.MetaFrom(err)
+				assert.False(t, ok)
+			})
+
+			t.Run("廃番は状態の衝突なので識別子を付けない", func(t *testing.T) {
+				t.Parallel()
+				id, code, userID, inputs, locked := validNewArgs(t)
+				locked[0] = NewLockedProduct(inputs[0].ProductID, mustPrice(t, "800"), 20, true)
+
+				_, err := New(id, code, userID, inputs, locked)
+
+				require.ErrorIs(t, err, ErrProductDiscontinued)
 				_, ok := apperror.MetaFrom(err)
 				assert.False(t, ok)
 			})
@@ -440,7 +511,7 @@ func TestNew(t *testing.T) {
 			t.Run("対応するロック済み商品が無い", func(t *testing.T) {
 				t.Parallel()
 				id, code, userID, inputs, _ := validNewArgs(t)
-				locked := []LockedProduct{NewLockedProduct(inputs[0].ProductID, mustPrice(t, "800"), 20)}
+				locked := []LockedProduct{NewLockedProduct(inputs[0].ProductID, mustPrice(t, "800"), 20, false)}
 
 				_, err := New(id, code, userID, inputs, locked)
 
@@ -1448,7 +1519,7 @@ func TestLockedProduct_Price(t *testing.T) {
 		t.Run("ロック時のサブセント価格スナップショットを返す", func(t *testing.T) {
 			t.Parallel()
 
-			l := NewLockedProduct(uuidtestkit.NewTestFromSalt(t, "lp_price"), mustPrice(t, "19.995"), 5)
+			l := NewLockedProduct(uuidtestkit.NewTestFromSalt(t, "lp_price"), mustPrice(t, "19.995"), 5, false)
 			assert.Equal(t, "19.995", l.Price().String())
 			assert.True(t, l.Price().Decimal().Equal(decimaltestkit.MustParse(t, "19.995")))
 		})
@@ -1896,7 +1967,7 @@ func TestLockedProduct_ID(t *testing.T) {
 			t.Parallel()
 
 			id := uuidtestkit.NewTestFromSalt(t, "lp_id")
-			l := NewLockedProduct(id, mustPrice(t, "19.99"), 5)
+			l := NewLockedProduct(id, mustPrice(t, "19.99"), 5, false)
 
 			assert.Equal(t, id, l.ID())
 		})
@@ -1912,7 +1983,7 @@ func TestLockedProduct_Quantity(t *testing.T) {
 		t.Run("ロック時点の在庫数を返す", func(t *testing.T) {
 			t.Parallel()
 
-			l := NewLockedProduct(uuidtestkit.NewTestFromSalt(t, "lp_quantity"), mustPrice(t, "19.99"), 7)
+			l := NewLockedProduct(uuidtestkit.NewTestFromSalt(t, "lp_quantity"), mustPrice(t, "19.99"), 7, false)
 
 			assert.Equal(t, 7, l.Quantity())
 		})
@@ -1920,7 +1991,7 @@ func TestLockedProduct_Quantity(t *testing.T) {
 		t.Run("在庫切れの場合、0を返す", func(t *testing.T) {
 			t.Parallel()
 
-			l := NewLockedProduct(uuidtestkit.NewTestFromSalt(t, "lp_quantity_zero"), mustPrice(t, "19.99"), 0)
+			l := NewLockedProduct(uuidtestkit.NewTestFromSalt(t, "lp_quantity_zero"), mustPrice(t, "19.99"), 0, false)
 
 			assert.Equal(t, 0, l.Quantity())
 		})
@@ -1938,7 +2009,7 @@ func TestNewLockedProduct(t *testing.T) {
 
 			id := uuidtestkit.NewTestFromSalt(t, "new_lp_id")
 
-			actual := NewLockedProduct(id, mustPrice(t, "1.005"), 3)
+			actual := NewLockedProduct(id, mustPrice(t, "1.005"), 3, false)
 
 			assert.Equal(t, id, actual.ID())
 			assert.Equal(t, "1.005", actual.Price().String())

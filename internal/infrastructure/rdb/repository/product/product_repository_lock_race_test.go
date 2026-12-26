@@ -2,6 +2,7 @@ package product
 
 import (
 	"context"
+	"sync"
 	"testing"
 	"time"
 
@@ -199,4 +200,97 @@ func Test_lockByIDsSerializesConcurrentUpdates(t *testing.T) {
 	<-secondDone
 	// 後続役が完了したのがロック待ちの結果であることを、取得時刻の前後で裏づける。
 	assert.True(t, (<-secondAcquiredAt).After(<-holderReleasedAt))
+}
+
+// 廃番の更新と商品行の取得を別々の tx で重ねるため、tx を 1 本だけ開く testkit.WithinTx は使えません。
+func Test_lockByIDsReturnsDiscontinuationCommittedWhileWaiting(t *testing.T) {
+	t.Parallel()
+
+	testDB := testkit.NewTestDB(t)
+	// 検証用商品の作成から 2 本の tx の完了までを、他パッケージの CASCADE TRUNCATE から守る。
+	testkit.HoldSuiteSerialization(t, testDB)
+
+	repo := &repository{tracer: observability.NewMockInfraLayerTracer(t), db: testDB}
+
+	newTxManager := func() tx.Manager {
+		return driver.NewTransactionManager(
+			testDB,
+			config.NewDatabaseConfig(config.MockConfigForTest(t)),
+			logging.NewTestLogger(t),
+			system.NewSleeper(),
+		)
+	}
+
+	ctx := context.Background()
+	targetID := "cccccccc-0000-4000-8005-000000000001"
+	targetUUID := mustParse(t, targetID)
+	published := time.Date(2099, time.January, 1, 0, 0, 0, 0, time.UTC)
+	discontinuedAt := published.Add(time.Hour)
+
+	insertProduct(ctx, t, driver.New(ctx, testDB), targetID,
+		probeKeyword+"-DISCONTINUE-RACE", nil, 1999, statusInStock, categoryElectronics, &published)
+	t.Cleanup(func() {
+		_, cleanupErr := driver.New(ctx, testDB).Exec(ctx, "DELETE FROM products WHERE id = $1", targetID)
+		require.NoError(t, cleanupErr)
+	})
+
+	var (
+		lockHeld  = make(chan struct{})
+		waiterEnd = make(chan struct{})
+		holderEnd = make(chan struct{})
+
+		locked    domainproduct.Products
+		waiterErr error
+		holderErr error
+	)
+
+	// 後続役: 先行役の通知を受けて商品行の取得に進む。
+	go func() {
+		defer close(waiterEnd)
+		<-lockHeld
+		waiterErr = newTxManager().Do(ctx, func(txCtx context.Context) error {
+			var lockErr error
+			locked, lockErr = repo.LockByIDs(txCtx, []uuid.UUID{targetUUID})
+
+			return lockErr
+		})
+	}()
+
+	// 先行役: 廃番の確定前に後続役の取得が完了したら、テストを失敗させる。
+	go func() {
+		defer close(holderEnd)
+		var once sync.Once
+		signalLockHeld := func() { once.Do(func() { close(lockHeld) }) }
+		// ロックに失敗しても後続役を待たせたままにしない。
+		defer signalLockHeld()
+		holderErr = newTxManager().Do(ctx, func(txCtx context.Context) error {
+			entity, lockErr := repo.LockByID(txCtx, targetUUID)
+			if lockErr != nil {
+				return lockErr
+			}
+			if discontinueErr := entity.Discontinue(discontinuedAt); discontinueErr != nil {
+				return discontinueErr
+			}
+			if _, updateErr := repo.Update(txCtx, entity); updateErr != nil {
+				return updateErr
+			}
+			signalLockHeld()
+
+			select {
+			case <-waiterEnd:
+				t.Error("後続役が廃番の確定を待たずに完了した")
+			case <-time.After(raceBlockedGracePeriod):
+			}
+
+			return nil
+		})
+	}()
+
+	<-holderEnd
+	<-waiterEnd
+	require.NoError(t, holderErr)
+	require.NoError(t, waiterErr)
+	require.Len(t, locked, 1)
+	require.NotNil(t, locked[0].DiscontinuedAt())
+	assert.True(t, discontinuedAt.Equal(*locked[0].DiscontinuedAt()))
 }
