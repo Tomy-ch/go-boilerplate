@@ -197,8 +197,7 @@ finished issues*. The others are not.
 
 ## Reviews
 
-- Codex: 無し. Skip the text about Codex and its flags. Where the common text asks another company's model for an opinion, ask a
-  subagent on a different model instead, and give it the material without your leaning.
+- Codex: 有り. Codex reviews the plan, the implementation and the tests. The lead gives the model and the effort in the first brief.
 - The draft PR may be opened before the reviews (`.claude/skills/cluster-worker/references/local-work.md` §4). Both reviews are finished
   before `merge 可`.
 - The boundaries that make a change `高` are layer boundaries, aggregate boundaries, authentication and authorization, and the public
