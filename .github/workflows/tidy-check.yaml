@@ -108,9 +108,19 @@ jobs:
           set +e
           mkdir -p /tmp
 
-          go mod tidy
-          git diff --exit-code --no-color -- go.mod go.sum > /tmp/go-mod-tidy.diff
-          code=$?
+          # A failed command writes no diff, so its own exit code has to be read before the diff's.
+          go mod tidy 2>&1 | tee /tmp/go-mod-tidy.log
+          code="${PIPESTATUS[0]}"
+          reason='the command failed'
+
+          if [ "$code" -eq 0 ]; then
+            git diff --exit-code --no-color -- go.mod go.sum > /tmp/go-mod-tidy.diff
+            code=$?
+            reason='go.mod / go.sum differ'
+          else
+            echo "::error::\`go mod tidy\` itself failed with exit code $code"
+            mv /tmp/go-mod-tidy.log /tmp/go-mod-tidy.diff
+          fi
 
           echo "exit_code=$code" >> "$GITHUB_OUTPUT"
           if [ "$code" -eq 0 ]; then
@@ -118,7 +128,7 @@ jobs:
             echo "title=## ✅ go mod tidy: PASS" >> "$GITHUB_OUTPUT"
           else
             echo "status=failure" >> "$GITHUB_OUTPUT"
-            echo "title=## ❌ go mod tidy: FAIL" >> "$GITHUB_OUTPUT"
+            echo "title=## ❌ go mod tidy: FAIL ($reason)" >> "$GITHUB_OUTPUT"
           fi
 
           exit 0
