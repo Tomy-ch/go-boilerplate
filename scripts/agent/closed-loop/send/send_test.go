@@ -656,15 +656,22 @@ func Test_delivery_settle(t *testing.T) {
 			assert.Empty(t, o.created)
 		})
 
-		t.Run("試行か番号の無い控えがあれば、指定されない限り作らない", func(t *testing.T) {
+		t.Run("試行があれば、指定されない限り作らない", func(t *testing.T) {
 			t.Parallel()
 
 			d, o := newDelivery(t)
 			attempted(t, d, testURL)
-			assert.Equal(t, pending, settledAs(t, d, measured()))
 
-			d, _ = newDelivery(t)
+			assert.Equal(t, pending, settledAs(t, d, measured()))
+			assert.Empty(t, o.created)
+		})
+
+		t.Run("番号の無い控えがあれば、指定されない限り作らない", func(t *testing.T) {
+			t.Parallel()
+
+			d, o := newDelivery(t)
 			d.store = index{Entries: []entry{{WindowID: "w1"}}}
+
 			assert.Equal(t, pending, settledAs(t, d, measured()))
 			assert.Empty(t, o.created)
 		})

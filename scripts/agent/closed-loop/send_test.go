@@ -210,6 +210,23 @@ func Test_deliver(t *testing.T) {
 			assert.Zero(t, s.count("claude"))
 		})
 
+		t.Run("送り直すときも、要約しない指定ならモデルを呼ばない", func(t *testing.T) {
+			t.Parallel()
+
+			env, s := sendEnvironment(t)
+			s.failed = "gh issue"
+
+			require.NoError(t, deliver(t.Context(), sendOptions{noSummary: true, transcripts: projectsOf(env)}, env, &bytes.Buffer{}))
+
+			s.failed, s.body = "", ""
+
+			retry := sendOptions{retry: "w1", noSummary: true, transcripts: projectsOf(env)}
+
+			require.NoError(t, deliver(t.Context(), retry, env, &bytes.Buffer{}))
+			assert.Contains(t, s.body, "\nsummary_state: disabled\n")
+			assert.Zero(t, s.count("claude"))
+		})
+
 		t.Run("別の送出が動いていれば、そう示して、何もせずに終える", func(t *testing.T) {
 			t.Parallel()
 

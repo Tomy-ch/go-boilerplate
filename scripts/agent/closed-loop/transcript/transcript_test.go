@@ -383,6 +383,20 @@ func TestSource_readCodex(t *testing.T) {
 			require.ErrorIs(t, err, errNotRegular)
 		})
 
+		t.Run("圧縮された記録の末尾が欠けていれば、アーカイブに切り替えない", func(t *testing.T) {
+			t.Parallel()
+
+			f := newFixture(t)
+			whole := lines(t, header("c1", f.clone.root), codexSaid(120, nil))
+			packed := compressed(t, whole)
+			write(t, f.active+".zst", packed[:len(packed)-4])
+			write(t, filepath.Join(f.source.CodexHome, "archived_sessions", filepath.Base(f.active)), whole)
+
+			_, err := f.source.readCodex(f.codexWindow(f.active), f.membership(), wide)
+			require.Error(t, err)
+			require.NotErrorIs(t, err, fs.ErrNotExist)
+		})
+
 		t.Run("先頭の行が別のセッションか、見出しでなければ失敗する", func(t *testing.T) {
 			t.Parallel()
 

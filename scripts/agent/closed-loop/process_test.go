@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"io"
 	"os"
@@ -9,9 +8,11 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
+
+	"go-boilerplate/scripts/agent/closed-loop/send"
+	"go-boilerplate/scripts/agent/closed-loop/window"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -83,52 +84,6 @@ func Test_feed(t *testing.T) {
 
 			require.ErrorIs(t, err, context.DeadlineExceeded)
 		})
-
-		t.Run("中断したら、孫プロセスも残さない", func(t *testing.T) {
-			t.Parallel()
-
-			dir := t.TempDir()
-			pipe := filepath.Join(dir, "alive")
-			require.NoError(t, syscall.Mkfifo(pipe, 0o600))
-
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-
-			failed := make(chan error, 1)
-
-			go func() {
-				_, err := feed(ctx, dir, "", "sh", "-c", "exec 3>alive; sleep 60 >/dev/null 2>&1 & echo ready >&3; wait")
-				failed <- err
-			}()
-
-			reader, err := os.Open(pipe)
-			require.NoError(t, err)
-
-			defer reader.Close()
-
-			buffered := bufio.NewReader(reader)
-			ready, err := buffered.ReadString('\n')
-			require.NoError(t, err)
-			require.Equal(t, "ready\n", ready)
-
-			cancel()
-			require.ErrorIs(t, <-failed, context.Canceled)
-
-			// 書き手がすべて終わるまで、名前付きパイプの読み取りは終わらない。
-			ended := make(chan error, 1)
-
-			go func() {
-				_, err := io.Copy(io.Discard, buffered)
-				ended <- err
-			}()
-
-			select {
-			case err := <-ended:
-				require.NoError(t, err)
-			case <-time.After(20 * time.Second):
-				require.Fail(t, "孫プロセスが残っている")
-			}
-		})
 	})
 }
 
@@ -188,6 +143,42 @@ func Test_silent_Output(t *testing.T) {
 			content, err := os.ReadFile(lock.Name())
 			require.NoError(t, err)
 			assert.Equal(t, "held\n", string(content))
+		})
+
+		t.Run("渡した側がロックを閉じても、子プロセスが終わるまでは、次の送出を始めさせない", func(t *testing.T) {
+			t.Parallel()
+
+			records := window.RecordsIn(t.TempDir())
+
+			lock, err := send.Lock(records)
+			require.NoError(t, err)
+
+			dir := t.TempDir()
+			ended := make(chan error, 1)
+
+			go func() {
+				_, err := silent{lock: lock}.Output(t.Context(), dir, nil, "sh", []string{
+					"-c", "touch started; n=0; while [ ! -e release ] && [ $n -lt 200 ]; do sleep 0.1; n=$((n + 1)); done",
+				})
+				ended <- err
+			}()
+
+			require.Eventually(t, func() bool {
+				_, err := os.Stat(filepath.Join(dir, "started"))
+
+				return err == nil
+			}, 20*time.Second, 10*time.Millisecond)
+			require.NoError(t, lock.Close())
+
+			_, err = send.Lock(records)
+			require.ErrorIs(t, err, send.ErrBusy)
+
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "release"), nil, 0o600))
+			require.NoError(t, <-ended)
+
+			next, err := send.Lock(records)
+			require.NoError(t, err)
+			require.NoError(t, next.Close())
 		})
 	})
 
@@ -275,6 +266,47 @@ func Test_capture(t *testing.T) {
 
 			require.ErrorIs(t, err, errOutputLimit)
 			assert.Nil(t, got)
+		})
+
+		t.Run("中断したら、孫プロセスも残さない", func(t *testing.T) {
+			t.Parallel()
+
+			alive, writer, err := os.Pipe()
+			require.NoError(t, err)
+
+			defer alive.Close()
+
+			require.NoError(t, alive.SetReadDeadline(time.Now().Add(20*time.Second)))
+
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+
+			cmd := osexec.CommandContext(ctx, "sh", "-c", "sleep 60 >/dev/null 2>&1 & echo ready >&3; wait")
+			cmd.ExtraFiles = []*os.File{writer}
+			failed := make(chan error, 1)
+
+			go func() {
+				_, err := capture(ctx, cmd)
+				failed <- err
+			}()
+
+			ready := make([]byte, len("ready\n"))
+			_, err = io.ReadFull(alive, ready)
+			require.NoError(t, err)
+			require.NoError(t, writer.Close())
+
+			cancel()
+
+			// 書き手がすべて終わるまで、パイプの読み取りは終わらない。
+			_, err = io.Copy(io.Discard, alive)
+			require.NoError(t, err, "孫プロセスが残っている")
+
+			select {
+			case err := <-failed:
+				require.ErrorIs(t, err, context.Canceled)
+			case <-time.After(20 * time.Second):
+				require.Fail(t, "中断しても戻らない")
+			}
 		})
 	})
 }
