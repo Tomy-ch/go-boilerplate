@@ -24,7 +24,10 @@ describe("pre-push の秘密の検査", () => {
     },
   );
 
-  it("secret-scan-push は、push する参照の一覧を標準入力で受け取る", () => {
-    expect(hooks["pre-push"].commands["secret-scan-push"]?.use_stdin).toBe(true);
+  it("secret-scan-push は、push する参照の一覧を標準入力で、remote の名前を引用して受け取る", () => {
+    const command = hooks["pre-push"].commands["secret-scan-push"];
+
+    expect(command?.use_stdin).toBe(true);
+    expect(command?.run).toContain("REMOTE='{1}'");
   });
 });
