@@ -687,6 +687,7 @@
         ".makefiles/**.mk",
         ".codex/scripts/make-ai.sh",
         ".agents/closed-loop/marks.sh",
+        ".agents/closed-loop/send.sh",
         ".claude/scripts/graph-affected.ts",
         ".codex/hooks.json",
         ".agents/doc-router/**",
