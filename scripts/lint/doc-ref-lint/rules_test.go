@@ -281,6 +281,12 @@ func Test_checkReferences(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("U+FEFF を挟んだ正しい注釈を通す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Empty(t, checkReferences("a.md", knownADR+"\uFEFF("+knownSlug+")", knownADRs()))
+		})
+
 		t.Run("番号と注釈が一致すれば指摘しない", func(t *testing.T) {
 			t.Parallel()
 
@@ -290,6 +296,13 @@ func Test_checkReferences(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("U+0085 を挟んだ注釈を、注釈とみなさない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, []finding{{"a.md", knownADR + " must include (" + knownSlug + ")"}},
+				checkReferences("a.md", knownADR+"\u0085("+knownSlug+")", knownADRs()))
+		})
 
 		t.Run("無い番号を指摘する", func(t *testing.T) {
 			t.Parallel()
@@ -410,6 +423,18 @@ func Test_entryFields(t *testing.T) {
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("全角の空白の字下げを 1 文字と数えて、浅い行の手前で止める", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, []string{"  id: 1"}, entryFields([]string{"  id: 1", "\u3000slug: x"}, 2))
+		})
+
+		t.Run("U+FEFF が続く次の要素の手前で止める", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, []string{"  id: 1"}, entryFields([]string{"  id: 1", "  -\uFEFFkind: readme"}, 2))
+		})
 
 		t.Run("次の要素の手前で止める", func(t *testing.T) {
 			t.Parallel()
@@ -543,6 +568,12 @@ func Test_checkDocRoutes(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("宛先の両端の U+FEFF を除き、U+FEFF だけの左辺を無視する", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Empty(t, checkDocRoutes("x/* =\uFEFFa.md\uFEFF\n\uFEFF= gone.md\n", map[string]bool{"a.md": true}))
+		})
+
 		t.Run("実在する文書への経路を、理由と複数の並びも含めて通す", func(t *testing.T) {
 			t.Parallel()
 
@@ -559,6 +590,13 @@ func Test_checkDocRoutes(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("宛先の端の U+0085 を除かない", func(t *testing.T) {
+			t.Parallel()
+
+			findings := checkDocRoutes("x/* = a.md\u0085\n", map[string]bool{"a.md": true})
+			assert.Equal(t, []finding{{docRoutesFile, "L1: routes to a.md\u0085, which does not exist"}}, findings)
+		})
 
 		t.Run("無い文書だけを行番号を添えて指摘する", func(t *testing.T) {
 			t.Parallel()

@@ -160,9 +160,14 @@ func inspect(root string, files []string, write bool) ([]finding, error) {
 }
 
 func overwrite(path, content string) error {
-	info, err := os.Stat(path)
+	info, err := os.Lstat(path)
 	if err != nil {
 		return xerrors.Wrap(err, "failed to stat file")
+	}
+
+	// リンクをたどって書くと、検査から外した文書まで変えてしまう（CLAUDE.md の先は AGENTS.md）。
+	if info.Mode()&fs.ModeSymlink != 0 {
+		return nil
 	}
 
 	return xerrors.Wrap(os.WriteFile(path, []byte(content), info.Mode().Perm()), "failed to write file")

@@ -88,6 +88,19 @@ func Test_run(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("-write でも、リンクをたどって AGENTS.md を変えない", func(t *testing.T) {
+			t.Parallel()
+
+			tree := soundTree()
+			tree["AGENTS.md"] = knownADR + "\n"
+			root := writeTree(t, tree)
+			require.NoError(t, os.Symlink("AGENTS.md", filepath.Join(root, "CLAUDE.md")))
+			require.NoError(t, run([]string{"-write"}, root))
+			content, err := os.ReadFile(filepath.Join(root, "AGENTS.md")) //nolint:gosec // テスト内で組み立てた一時パス
+			require.NoError(t, err)
+			assert.Equal(t, knownADR+"\n", string(content))
+		})
+
 		t.Run("指摘があれば、それを返す", func(t *testing.T) {
 			t.Parallel()
 
@@ -174,7 +187,7 @@ func Test_inspect(t *testing.T) {
 			root := writeTree(t, soundTree())
 			files, err := listFiles(root)
 			require.NoError(t, err)
-			findings, err := inspect(root, append(files, "docs/"+adrDir+"notes.txt"), false)
+			findings, err := inspect(root, append(files, "docs/"+adrDir+"notes.txt", "docs/"+adrDir+"none.md"), false)
 			require.NoError(t, err)
 			assert.Empty(t, findings)
 		})
@@ -232,6 +245,15 @@ func Test_inspect(t *testing.T) {
 			assert.Contains(t, findings, finding{file, "ADR filename and H1 disagree"})
 		})
 
+		t.Run("経路表だけの木でも、経路の指摘を返す", func(t *testing.T) {
+			t.Parallel()
+
+			root := writeTree(t, map[string]string{docRoutesFile: "x/* = docs/gone.md\n"})
+			findings, err := inspect(root, []string{docRoutesFile}, false)
+			require.NoError(t, err)
+			assert.Contains(t, findings, finding{docRoutesFile, "L1: routes to docs/gone.md, which does not exist"})
+		})
+
 		t.Run("対象でないファイルだけなら、調べる対象が無いとして失敗する", func(t *testing.T) {
 			t.Parallel()
 
@@ -279,6 +301,21 @@ func Test_overwrite(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("リンクなら、先のファイルもリンクも変えない", func(t *testing.T) {
+			t.Parallel()
+
+			root := writeTree(t, map[string]string{"a.md": "old"})
+			link := filepath.Join(root, "link.md")
+			require.NoError(t, os.Symlink("a.md", link))
+			require.NoError(t, overwrite(link, "new"))
+			target, err := os.Readlink(link)
+			require.NoError(t, err)
+			assert.Equal(t, "a.md", target)
+			content, err := os.ReadFile(filepath.Join(root, "a.md")) //nolint:gosec // テスト内で組み立てた一時パス
+			require.NoError(t, err)
+			assert.Equal(t, "old", string(content))
+		})
 
 		t.Run("無いファイルを作らない", func(t *testing.T) {
 			t.Parallel()
