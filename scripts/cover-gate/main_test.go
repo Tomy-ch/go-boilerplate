@@ -40,10 +40,15 @@ func Test_run(t *testing.T) {
 			require.NoError(t, run([]string{"-profile", writeProfile(t, 9, 1)}))
 		})
 
-		t.Run("しきい値の両端の 0 と 100 を受ける", func(t *testing.T) {
+		t.Run("しきい値 0 を受ける", func(t *testing.T) {
 			t.Parallel()
 
 			require.NoError(t, run([]string{"-profile", writeProfile(t, 0, 1), "-threshold", "0"}))
+		})
+
+		t.Run("しきい値 100 を受ける", func(t *testing.T) {
+			t.Parallel()
+
 			require.NoError(t, run([]string{"-profile", writeProfile(t, 1, 0), "-threshold", "100"}))
 		})
 
@@ -96,13 +101,26 @@ func Test_run(t *testing.T) {
 			require.ErrorContains(t, err, "総カバレッジを取得できません")
 		})
 
-		t.Run("0 から 100 の外のしきい値は、プロファイルを読む前に失敗にする", func(t *testing.T) {
+		t.Run("100 を超えるしきい値は、プロファイルを読む前に失敗にする", func(t *testing.T) {
 			t.Parallel()
 
-			profile := filepath.Join(t.TempDir(), "absent.out")
+			err := run([]string{"-profile", filepath.Join(t.TempDir(), "absent.out"), "-threshold", "101"})
 
-			require.ErrorIs(t, run([]string{"-profile", profile, "-threshold", "101"}), errInvalidThreshold)
-			require.ErrorIs(t, run([]string{"-profile", profile, "-threshold", "-1"}), errInvalidThreshold)
+			require.ErrorIs(t, err, errInvalidThreshold)
+		})
+
+		t.Run("負のしきい値は、プロファイルを読む前に失敗にする", func(t *testing.T) {
+			t.Parallel()
+
+			err := run([]string{"-profile", filepath.Join(t.TempDir(), "absent.out"), "-threshold", "-1"})
+
+			require.ErrorIs(t, err, errInvalidThreshold)
+		})
+
+		t.Run("しきい値 100 では、1 文でも通っていなければ失敗にする", func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, run([]string{"-profile", writeProfile(t, 999, 1), "-threshold", "100"}), errBelowThreshold)
 		})
 
 		t.Run("未知のフラグは失敗にする", func(t *testing.T) {
@@ -135,6 +153,15 @@ func Test_countStatements(t *testing.T) {
 
 			require.NoError(t, err)
 			assert.Equal(t, statements{covered: 3, total: 4}, got)
+		})
+
+		t.Run("文の合計が上限ちょうどなら数える", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := countStatements("mode: set\na.go:1.1,2.2 2147483646 1\nb.go:1.1,2.2 1 0\n")
+
+			require.NoError(t, err)
+			assert.Equal(t, statements{covered: 2_147_483_646, total: 2_147_483_647}, got)
 		})
 
 		t.Run("count の mode も読む", func(t *testing.T) {
@@ -307,13 +334,19 @@ func Test_parseBlock(t *testing.T) {
 			require.ErrorIs(t, err, errInvalidProfile)
 		})
 
-		t.Run("文の数か回数が大きすぎれば拒否する", func(t *testing.T) {
+		t.Run("文の数が大きすぎれば拒否する", func(t *testing.T) {
 			t.Parallel()
 
 			_, err := parseBlock("a.go:1.1,2.2 110000000000000000 0")
-			require.ErrorIs(t, err, errInvalidProfile)
 
-			_, err = parseBlock("a.go:1.1,2.2 1 99999999999999999999")
+			require.ErrorIs(t, err, errInvalidProfile)
+		})
+
+		t.Run("回数が大きすぎれば拒否する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := parseBlock("a.go:1.1,2.2 1 99999999999999999999")
+
 			require.ErrorIs(t, err, errInvalidProfile)
 		})
 	})
