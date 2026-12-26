@@ -35,7 +35,7 @@ func beginForLockWait(ctx context.Context, t *testing.T, db driver.DatabaseDrive
 	tx, err := db.Begin(ctx)
 	require.NoError(t, err)
 	t.Cleanup(func() {
-		cleanupCtx, cancel := context.WithTimeout(context.Background(), lockWaitTestTimeout)
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), lockWaitTestTimeout)
 		defer cancel()
 		_ = tx.Rollback(cleanupCtx)
 	})
@@ -67,7 +67,7 @@ func contendAdvisoryLock(ctx context.Context, t *testing.T, holder, waiter pgx.T
 		_, _ = waiter.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", key)
 	}()
 	t.Cleanup(func() {
-		cleanupCtx, cancel := context.WithTimeout(context.Background(), lockWaitTestTimeout)
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), lockWaitTestTimeout)
 		defer cancel()
 		_ = holder.Rollback(cleanupCtx)
 		<-waiterEnd

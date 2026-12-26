@@ -24,12 +24,11 @@ import (
 
 const raceTestTimeout = time.Minute
 
-// createRaceUser は、テストの終わりまで他パッケージの CASCADE TRUNCATE を止めたうえで、検証用のユーザーを作ります。
-// 並列のサブテストでは、親ではなくサブテストの t を渡します。親が占有したまま子を待つと、
-// 同じ占有を待つほかのテストが実行枠を埋めたときに、子が始まらず固まるためです。
+// createRaceUser は、検証用のユーザーを作り、テストの終わりに消します。
+// 先に testkit.HoldSuiteSerialization を呼んでおきます。並列のサブテストでは、親ではなくサブテストの t を渡します。
+// 親が占有したまま子を待つと、同じ占有を待つほかのテストが実行枠を埋めたときに、子が始まらず固まるためです。
 func createRaceUser(ctx context.Context, t *testing.T, testDB driver.DatabaseDriver, repo *repository, salt, email string) uuid.UUID {
 	t.Helper()
-	testkit.HoldSuiteSerialization(t, testDB)
 
 	id := uuidtestkit.NewTestFromSalt(t, salt)
 	prefectureID, err := uuid.Parse("a03aaec4-3bd6-4bfb-8e47-2fbfa026d344")
@@ -51,7 +50,7 @@ func createRaceUser(ctx context.Context, t *testing.T, testDB driver.DatabaseDri
 	require.NoError(t, err)
 
 	t.Cleanup(func() {
-		cleanupCtx, cancel := context.WithTimeout(context.Background(), raceTestTimeout)
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), raceTestTimeout)
 		defer cancel()
 		_, cleanupErr := driver.New(cleanupCtx, testDB).Exec(cleanupCtx, "DELETE FROM users WHERE id = $1", id)
 		require.NoError(t, cleanupErr)
@@ -157,6 +156,7 @@ func Test_lockSerializesWithdrawalAgainstPurchase(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), raceTestTimeout)
 	defer cancel()
+	testkit.HoldSuiteSerialization(t, testDB)
 	id := createRaceUser(ctx, t, testDB, repo, "race-withdrawal-user", "race.target@example.com")
 
 	var purchaser *user.User
@@ -189,6 +189,7 @@ func Test_lockByIDSerializesConcurrentUserWrites(t *testing.T) {
 			t.Parallel()
 			ctx, cancel := context.WithTimeout(context.Background(), raceTestTimeout)
 			defer cancel()
+			testkit.HoldSuiteSerialization(t, testDB)
 			id := createRaceUser(ctx, t, testDB, repo, "race-exclusive", "race.exclusive@example.com")
 
 			firstErr, secondErr := runWhileHolderLocks(ctx, t, testDB, lockRepo, id,
@@ -206,6 +207,7 @@ func Test_lockByIDSerializesConcurrentUserWrites(t *testing.T) {
 			t.Parallel()
 			ctx, cancel := context.WithTimeout(context.Background(), raceTestTimeout)
 			defer cancel()
+			testkit.HoldSuiteSerialization(t, testDB)
 			id := createRaceUser(ctx, t, testDB, repo, "race-update-distinct", "race.distinct@example.com")
 
 			firstErr, secondErr := runWhileHolderLocks(ctx, t, testDB, lockRepo, id,
@@ -233,6 +235,7 @@ func Test_lockByIDSerializesConcurrentUserWrites(t *testing.T) {
 			t.Parallel()
 			ctx, cancel := context.WithTimeout(context.Background(), raceTestTimeout)
 			defer cancel()
+			testkit.HoldSuiteSerialization(t, testDB)
 			id := createRaceUser(ctx, t, testDB, repo, "race-update-same", "race.same@example.com")
 
 			firstErr, secondErr := runWhileHolderLocks(ctx, t, testDB, lockRepo, id,
@@ -263,6 +266,7 @@ func Test_lockByIDSerializesConcurrentUserWrites(t *testing.T) {
 			t.Parallel()
 			ctx, cancel := context.WithTimeout(context.Background(), raceTestTimeout)
 			defer cancel()
+			testkit.HoldSuiteSerialization(t, testDB)
 			id := createRaceUser(ctx, t, testDB, repo, "race-update-withdrawn", "race.withdrawn@example.com")
 
 			withdrawalErr, updateErr := runWhileHolderLocks(ctx, t, testDB, lockRepo, id,
