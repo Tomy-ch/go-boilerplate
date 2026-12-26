@@ -458,7 +458,7 @@ generation, Trivy scans) is left alone — it is not what saturates a host, beca
 ## `.makefiles/node` group
 
 The repository's helper scripts are TypeScript, run through `tsx` from `scripts/node_modules/.bin`.
-Their decision logic lives in `scripts/lib/**` so it can be tested without a repository to scan —
+Their decision logic lives beside each entry point so it can be tested without a repository to scan —
 several of these scripts are gates, and a broken gate reports a clean run rather than an error.
 
 | Command | Description | Notes |

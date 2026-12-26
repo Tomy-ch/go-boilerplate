@@ -43,8 +43,8 @@ alike: the runner differs (`make go-test-scripts` vs. `make scripts-test`), the 
   files, prints, and sets an exit code, and the decision modules beside it. In Go that entry is
   `main` plus a `run` that takes its impure dependencies as arguments — the working directory, an
   HTTP client, the current time, a coverage total, a command runner — so the dispatch itself is
-  reachable from a test. In TypeScript it is `index.ts`, which holds no branch at all: what it may
-  not contain, and why, is declared in [`vitest.config.mts`](vitest.config.mts). A
+  reachable from a test. In TypeScript it is `index.ts`, and
+  [`vitest.config.mts`](vitest.config.mts) names each one that coverage leaves out. A
   module named there is claimed to hold no decision, so the claim has to stay true — when one of
   them turns out to own a rule (an ordering, a dry-run equivalence, a safety guard), it leaves the
   declaration rather than keeping the exemption.

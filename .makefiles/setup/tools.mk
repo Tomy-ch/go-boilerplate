@@ -1,7 +1,7 @@
 ## 初期化・撤去ツールの起動方法
 
 # 引数と連鎖は .makefiles/github/operation/setup-repository.mk のレシピが持つ。
-# 値を `=` で定義するのは、TSX を参照の時点で展開させるため。
+# 値を `=` で定義するのは、SETUP_DRY_RUN_FLAG を参照の時点で展開させるため。
 
 # setup-localize:begin
 SETUP_REPLACE_MODULE = go run ./scripts/setup/replace-module

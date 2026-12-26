@@ -90,7 +90,7 @@ Run this **first**, before the replacements below and before every later removal
 carry paired declarations for the canonical and the translation, and each prunes its own pair the
 moment the fold resolves it — so a folded tree is what they expect. The reverse does not hold:
 `make setup-verify`, the last replacement step of this phase, deletes a workflow this tool declares a
-string in, so a fold attempted after it aborts.
+string in, so a fold to one language attempted after it aborts.
 
 The working tree must be clean, which it is here and stops being so once the replacements below run.
 
@@ -172,8 +172,8 @@ make setup-verify
 boilerplate name, and that LICENSE, CODEOWNERS, README and the OpenAPI spec carry the values you
 passed. Only once it passes does it delete `scripts/setup/replace-*` and itself — re-applying
 them to an already-localized repository is wrong, since `replace-codeowners` rewrites *every*
-rule's owner to a single value. `scripts/setup/lib` goes with whichever of the two one-shot
-tools (this one and the sample remover) runs last.
+rule's owner to a single value. `scripts/setup/lib` goes with the last setup tool
+that uses it.
 
 Then install Graphify, unless you declined the AI-assist layer in Phase 3:
 

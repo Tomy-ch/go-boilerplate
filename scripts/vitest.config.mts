@@ -1,8 +1,8 @@
 import { defineConfig } from "vitest/config";
 
-// Modules that hold no decision: entry files that only take arguments, read and write files, run
-// external commands and set the exit code.
-const NON_DECIDING_MODULES = ["*/index.ts", "*/*/index.ts"];
+// Entry files that load their dependencies, read files, print and set the exit code. Each is named, so
+// that a new entry is measured until someone declares it here.
+const NON_DECIDING_MODULES = ["codegen/openapi-client-check/index.ts", "lint/mermaid-lint/index.ts"];
 
 export default defineConfig({
   root: import.meta.dirname,
