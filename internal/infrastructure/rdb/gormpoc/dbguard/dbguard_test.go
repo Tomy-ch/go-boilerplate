@@ -78,12 +78,12 @@ func TestVerifyHost(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("compose の DB を許す", func(t *testing.T) {
+		t.Run("database を許す", func(t *testing.T) {
 			t.Parallel()
 			require.NoError(t, dbguard.VerifyHost("database"))
 		})
 
-		t.Run("CI のサービスコンテナを許す", func(t *testing.T) {
+		t.Run("localhost を許す", func(t *testing.T) {
 			t.Parallel()
 			require.NoError(t, dbguard.VerifyHost("localhost"))
 		})

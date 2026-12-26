@@ -1,6 +1,6 @@
 ## tx 所有権 PoC（#1830）の検査
 .PHONY: gen-gormpoc ## PoC の DAO を、所有しているスロットの test データベースから逆生成する
-.PHONY: gen-gormpoc-ci ## CI用: PoC の DAO を作り直す（接続先は GORMPOC_DB_TEST / GORMPOC_DB_NAME_TEST）
+.PHONY: gen-gormpoc-ci ## CI用: PoC の DAO を逆生成して上書きする（接続先は GORMPOC_DB_TEST / GORMPOC_DB_NAME_TEST）
 .PHONY: go-test-txpoc-ci ## CI用: PoC の実測テスト、通常のカバレッジ対象から外れる apperror のテスト、dbguard のテストを実行
 .PHONY: txpoc-evidence-verify-ci ## CI用: PoC の生の証跡を期待値と照合し、許可した項目だけを検査済みの JSON に写す
 

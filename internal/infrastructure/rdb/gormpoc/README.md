@@ -23,6 +23,9 @@ make gen-gormpoc
 make slot-free
 ```
 
+The generator overwrites `gen/` only after it has checked the target and read both tables. It does not
+delete files, so remove a table's files by hand when the table leaves the generator.
+
 The output is a function of these inputs:
 
 - the schema built by `database/migrations/` (tables `idempotency_keys` and `outbox`)
@@ -32,7 +35,7 @@ The output is a function of these inputs:
 `gorm.io/plugin/dbresolver` is required explicitly because the version `gorm.io/gen` asks for does not
 compile with this version of `gorm.io/gorm`.
 
-CI regenerates the output after applying the migrations and fails when it differs from what is committed,
+CI empties `gen/`, regenerates it after applying the migrations and fails when it differs from what is committed,
 including added and missing files.
 
 ## Constraints
@@ -51,8 +54,9 @@ including added and missing files.
 `internal/infrastructure/README.md` and `internal/infrastructure/rdb/README.md` require sqlc for data access.
 GORM Gen, Raw SQL and the PoC's own transaction manager are allowed only in `gormpoc/`, `txpoc/`, the
 `txpoc_*_test.go` files of `internal/di/module` and the measurement path of `driver` (`NewMeasuredDB`).
-The owner approved this exception for the PoC only (#1830); the rules themselves are unchanged. It does not extend to a repository or an ORM choosing a transaction boundary, or to GORM types
-reaching the Domain or Usecase layer.
+The owner approved this exception for the PoC only (#1830); the rules themselves are unchanged. It does not
+extend to a repository or an ORM choosing a transaction boundary, or to GORM types reaching the Domain or
+Usecase layer.
 
 ## Removal
 

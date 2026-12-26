@@ -1,4 +1,4 @@
-// Package main は、コアテーブルの model と DAO を DB から逆生成します。
+// Command gormgen は、コアテーブルの GORM Gen の model と DAO を DB から逆生成します。
 package main
 
 import (

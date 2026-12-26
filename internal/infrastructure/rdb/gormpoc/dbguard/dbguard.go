@@ -11,7 +11,7 @@ import (
 var (
 	ErrTargetUnset    = xerrors.New("target database is not set")
 	ErrTargetMismatch = xerrors.New("target database does not match")
-	ErrTargetHost     = xerrors.New("target host is not a local or CI database")
+	ErrTargetHost     = xerrors.New("target host is not allowed")
 )
 
 // Target は、ホスト側で解決した接続先の DB 名の組です。
@@ -26,12 +26,13 @@ func (t Target) Resolve() (string, error) {
 		return "", ErrTargetUnset
 	}
 	if t.DBTest != t.DBNameTest {
-		return "", xerrors.Wrap(ErrTargetMismatch, t.DBTest+" != "+t.DBNameTest)
+		return "", ErrTargetMismatch
 	}
 	return t.DBTest, nil
 }
 
-// VerifyHost は、host が compose の DB か、CI のサービスコンテナを指すかを確かめます。
+// VerifyHost は、host が database（compose のサービス名）か localhost であることを確かめます。
+// 名前だけを見るため、ポートの転送先までは確かめません。
 func VerifyHost(host string) error {
 	if !slices.Contains([]string{"database", "localhost"}, host) {
 		return ErrTargetHost
@@ -45,7 +46,7 @@ func VerifyConnected(want, currentDatabase string) error {
 		return ErrTargetUnset
 	}
 	if currentDatabase != want {
-		return xerrors.Wrap(ErrTargetMismatch, "connected to "+currentDatabase+", want "+want)
+		return ErrTargetMismatch
 	}
 	return nil
 }

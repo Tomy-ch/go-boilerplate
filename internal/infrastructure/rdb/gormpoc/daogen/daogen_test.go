@@ -1,18 +1,23 @@
 package daogen
 
 import (
-	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/infrastructure/rdb/gormpoc/dbguard"
+	pkgfs "go-boilerplate/pkg/fs"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-const committedDir = "../gen"
+const (
+	committedDir     = "../gen"
+	committedFromTop = "internal/infrastructure/rdb/gormpoc/gen"
+	oldOutput        = "package query\n"
+)
 
 func testDBConfig(t *testing.T) *config.DatabaseConfig {
 	t.Helper()
@@ -24,33 +29,42 @@ func testDBConfig(t *testing.T) *config.DatabaseConfig {
 func newOutputModule(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.test/dao\n\ngo 1.27\n"), 0o600))
-	stale := filepath.Join(dir, queryPackage, "stale.gen.go")
-	require.NoError(t, os.MkdirAll(filepath.Dir(stale), 0o750))
-	require.NoError(t, os.WriteFile(stale, []byte("package query\n"), 0o600))
+	files := pkgfs.OS{}
+	require.NoError(t, files.WriteFile(filepath.Join(dir, "go.mod"), []byte("module example.test/dao\n\ngo 1.27\n"), 0o600))
+	require.NoError(t, files.MkdirAll(filepath.Join(dir, queryPackage), 0o750))
+	require.NoError(t, files.WriteFile(filepath.Join(dir, queryPackage, "outbox.gen.go"), []byte(oldOutput), 0o600))
 	return dir
 }
 
-func fileNames(t *testing.T, dir string) []string {
+func outputs(t *testing.T, dir string) map[string]string {
 	t.Helper()
-	entries, err := os.ReadDir(dir)
+	files := pkgfs.OS{}
+	paths, err := files.Glob(filepath.Join(dir, "*", "*.go"))
 	require.NoError(t, err)
-	names := make([]string, 0, len(entries))
-	for _, e := range entries {
-		names = append(names, e.Name())
+	got := make(map[string]string, len(paths))
+	for _, path := range paths {
+		b, err := files.ReadFile(path)
+		require.NoError(t, err)
+		name, err := filepath.Rel(dir, path)
+		require.NoError(t, err)
+		got[name] = string(b)
 	}
-	return names
+	return got
 }
 
-func requireRegenerated(t *testing.T, dir string) {
+func requireRegenerated(t *testing.T, committed, dir string) {
 	t.Helper()
-	assert.Equal(t, fileNames(t, filepath.Join(committedDir, modelPackage)), fileNames(t, filepath.Join(dir, modelPackage)))
-	assert.Equal(t, fileNames(t, filepath.Join(committedDir, queryPackage)), fileNames(t, filepath.Join(dir, queryPackage)))
-	want, err := os.ReadFile(filepath.Join(committedDir, modelPackage, "outbox.gen.go"))
-	require.NoError(t, err)
-	got, err := os.ReadFile(filepath.Join(dir, modelPackage, "outbox.gen.go"))
-	require.NoError(t, err)
-	assert.Equal(t, string(want), string(got))
+	want := outputs(t, committed)
+	require.NotEmpty(t, want)
+	for name, code := range want {
+		want[name] = strings.ReplaceAll(code, "go-boilerplate/internal/infrastructure/rdb/gormpoc/gen/", "example.test/dao/")
+	}
+	assert.Equal(t, want, outputs(t, dir))
+}
+
+func requireUntouched(t *testing.T, dir string) {
+	t.Helper()
+	assert.Equal(t, map[string]string{filepath.Join(queryPackage, "outbox.gen.go"): oldOutput}, outputs(t, dir))
 }
 
 func targetEnv(dbTest, dbNameTest string) func(string) string {
@@ -61,16 +75,16 @@ func targetEnv(dbTest, dbNameTest string) func(string) string {
 
 //nolint:paralleltest // Run は設定の読み込みでプロセスの環境変数を変える
 func TestRun(t *testing.T) {
+	config.EnsureRepoRootAndEnv(t, config.TestingEnvValue)
 	name := testDBConfig(t).DBName()
 
 	t.Run("正常系", func(t *testing.T) {
-		t.Run("照合した DB から model と query を作り直し、古い生成物を残さない", func(t *testing.T) {
-			t.Setenv("DB_HOST", "localhost")
+		t.Run("照合した DB から model と query を上書きする", func(t *testing.T) {
 			dir := newOutputModule(t)
 
 			require.NoError(t, Run(targetEnv(name, name), dir))
 
-			requireRegenerated(t, dir)
+			requireRegenerated(t, committedFromTop, dir)
 		})
 	})
 
@@ -78,14 +92,14 @@ func TestRun(t *testing.T) {
 		t.Run("2 つの DB 名が違えば生成先に触れない", func(t *testing.T) {
 			dir := newOutputModule(t)
 			require.ErrorIs(t, Run(targetEnv(name, "other"), dir), dbguard.ErrTargetMismatch)
-			assert.Equal(t, []string{"stale.gen.go"}, fileNames(t, filepath.Join(dir, queryPackage)))
+			requireUntouched(t, dir)
 		})
 
 		t.Run("ローカルでも CI でもないホストなら生成先に触れない", func(t *testing.T) {
 			t.Setenv("DB_HOST", "db.example.test")
 			dir := newOutputModule(t)
 			require.ErrorIs(t, Run(targetEnv(name, name), dir), dbguard.ErrTargetHost)
-			assert.Equal(t, []string{"stale.gen.go"}, fileNames(t, filepath.Join(dir, queryPackage)))
+			requireUntouched(t, dir)
 		})
 
 		t.Run("設定が不正なら ErrConfig", func(t *testing.T) {
@@ -94,23 +108,26 @@ func TestRun(t *testing.T) {
 		})
 
 		t.Run("DB に接続できなければ生成先に触れない", func(t *testing.T) {
-			t.Setenv("DB_HOST", "localhost")
 			dir := newOutputModule(t)
 			require.ErrorIs(t, Run(targetEnv("no_such_db", "no_such_db"), dir), ErrOpen)
-			assert.Equal(t, []string{"stale.gen.go"}, fileNames(t, filepath.Join(dir, queryPackage)))
+			requireUntouched(t, dir)
 		})
 	})
 }
 
 //nolint:paralleltest // 設定の読み込みでプロセスの環境変数を変える
 func Test_loadConfig(t *testing.T) {
+	config.EnsureRepoRootAndEnv(t, config.TestingEnvValue)
+
 	t.Run("正常系", func(t *testing.T) {
 		t.Run("DB 名だけを差し替え、環境変数は元に戻す", func(t *testing.T) {
 			t.Setenv("DB_NAME", "before")
 			dbCfg, err := loadConfig("target_db")
 			require.NoError(t, err)
 			assert.Equal(t, "target_db", dbCfg.DBName())
-			assert.Equal(t, "before", os.Getenv("DB_NAME"))
+			cfg, err := config.New()
+			require.NoError(t, err)
+			assert.Equal(t, "before", config.NewDatabaseConfig(cfg).DBName())
 		})
 	})
 
@@ -167,7 +184,7 @@ func Test_closeDB(t *testing.T) {
 			db, err := open(testDBConfig(t))
 			require.NoError(t, err)
 			closeDB(db)
-			assert.ErrorContains(t, db.Exec("SELECT 1").Error, "database is closed")
+			require.ErrorContains(t, db.Exec("SELECT 1").Error, "database is closed")
 		})
 	})
 }
@@ -185,21 +202,27 @@ func Test_generate(t *testing.T) {
 			t.Cleanup(func() { closeDB(db) })
 			dir := newOutputModule(t)
 
-			require.NoError(t, generate(db, dir))
+			generate(db, dir)
 
-			requireRegenerated(t, dir)
-			code, err := os.ReadFile(filepath.Join(dir, queryPackage, "outbox.gen.go"))
-			require.NoError(t, err)
-			assert.Contains(t, string(code), `"example.test/dao/model"`)
+			requireRegenerated(t, committedDir, dir)
 		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("生成先を空にできなければ生成しない", func(t *testing.T) {
+		t.Run("対象のテーブルが無ければ、既存の生成物に触れずに panic する", func(t *testing.T) {
 			t.Parallel()
-			require.ErrorContains(t, generate(nil, "\x00"), "failed to empty output directory")
+			dbCfg := testDBConfig(t)
+			dbCfg.SetDatabaseName(t, "postgres")
+			db, err := open(dbCfg)
+			require.NoError(t, err)
+			t.Cleanup(func() { closeDB(db) })
+			dir := newOutputModule(t)
+
+			assert.Panics(t, func() { generate(db, dir) })
+
+			requireUntouched(t, dir)
 		})
 	})
 }

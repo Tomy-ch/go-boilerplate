@@ -2,7 +2,6 @@
 package daogen
 
 import (
-	"os"
 	"path/filepath"
 
 	"go-boilerplate/internal/config"
@@ -28,8 +27,8 @@ const (
 	modelPackage = "model"
 )
 
-// Run は、getenv の GORMPOC_DB_TEST と GORMPOC_DB_NAME_TEST が指す DB から、outDir の model と query を作り直します。
-// 接続先の照合が済むまで outDir には触れません。
+// Run は、getenv の GORMPOC_DB_TEST と GORMPOC_DB_NAME_TEST が指す DB から、outDir の model と query を上書きします。
+// 接続先の照合と対象テーブルの読み取りが済むまで outDir には触れません。テーブルが無ければ panic します。
 func Run(getenv func(string) string, outDir string) error {
 	target := dbguard.Target{DBTest: getenv("GORMPOC_DB_TEST"), DBNameTest: getenv("GORMPOC_DB_NAME_TEST")}
 	name, err := target.Resolve()
@@ -57,7 +56,8 @@ func Run(getenv func(string) string, outDir string) error {
 	if err := dbguard.VerifyConnected(name, current); err != nil {
 		return err
 	}
-	return generate(db, outDir)
+	generate(db, outDir)
+	return nil
 }
 
 func loadConfig(name string) (*config.DatabaseConfig, error) {
@@ -95,13 +95,7 @@ func closeDB(db *gorm.DB) {
 	}
 }
 
-func generate(db *gorm.DB, outDir string) error {
-	for _, pkg := range []string{modelPackage, queryPackage} {
-		if err := os.RemoveAll(filepath.Join(outDir, pkg)); err != nil {
-			return xerrors.Wrap(err, "failed to empty output directory")
-		}
-	}
-
+func generate(db *gorm.DB, outDir string) {
 	g := gen.NewGenerator(gen.Config{
 		OutPath:       filepath.Join(outDir, queryPackage),
 		ModelPkgPath:  modelPackage,
@@ -111,5 +105,4 @@ func generate(db *gorm.DB, outDir string) error {
 	g.UseDB(db)
 	g.ApplyBasic(g.GenerateModel("idempotency_keys"), g.GenerateModel("outbox"))
 	g.Execute()
-	return nil
 }
