@@ -166,8 +166,8 @@ sequenceDiagram
 サーバーを指し、ID Token の `aud` はクライアントを指します（OIDC Core 3.1.3.7）。`aud` を設定
 しなければ ID Token は正しくなりますが、access token からは `aud` が丸ごと消え、RS が拒否します。
 
-そこで `docker/mock-auth-server/config.json` は**両方**を入れます——`aud: ["go-boilerplate-api",
-"go-boilerplate-client"]` と `azp: "go-boilerplate-client"`。双方が自分の関心のある側で検証を
+そこで `docker/mock-auth-server/config.json` は**両方**を入れます——`aud: ["<module>-api",
+"<module>-client"]` と `azp: "<module>-client"`（`<module>` は Go のモジュール名）。双方が自分の関心のある側で検証を
 通せます。RS は自分の audience が `aud` に*含まれる*ことを要求し、クライアントは `aud` が自分の
 `client_id` を*含む*こと（§3）と、`aud` が多値なら `azp`（§4）を検証します。`AUTH_AUDIENCE` は
 リソースサーバーの audience のままで、これは実 IdP に設定することになる値そのものです。
