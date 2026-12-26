@@ -4,7 +4,7 @@
 //	    打刻された窓のフェーズ区間と異常を標準出力に出す。セッションの記録は、--transcripts（Claude）か
 //	    --codex（Codex）で置き場を渡したときだけ読む。期間は JST の日で両端を含み、既定は今日までの 8 日間。
 //
-// リポジトリ直下で実行する。終了コードは、成功が 0、使い方の誤りが 2、それ以外の失敗（期間の誤りなど）が 1。
+// リポジトリの中なら、どこからでも実行できる。終了コードは、成功が 0、使い方の誤りが 2、それ以外の失敗（期間の誤りなど）が 1。
 // 渡された記録に欠けがあっても 0 で終え、欠けの件数を報告に出す。
 package main
 
@@ -18,6 +18,7 @@ import (
 
 	"go-boilerplate/pkg/exec"
 	"go-boilerplate/pkg/xerrors"
+	"go-boilerplate/scripts/lib/reporoot"
 )
 
 const (
@@ -35,7 +36,13 @@ type environment struct {
 }
 
 func main() {
-	root, err := os.Getwd()
+	dir, err := os.Getwd()
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "closed-loop: %v\n", err)
+		os.Exit(exitFailure)
+	}
+
+	root, err := reporoot.From(dir)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "closed-loop: %v\n", err)
 		os.Exit(exitFailure)
