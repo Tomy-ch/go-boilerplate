@@ -68,7 +68,10 @@ func TestClientOutput(t *testing.T) {
 			received := make(chan string, receivable)
 			var failed atomic.Bool
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				received <- r.Header.Get("Traceparent")
+				select {
+				case received <- r.Header.Get("Traceparent"):
+				default:
+				}
 				if failed.CompareAndSwap(false, true) {
 					w.WriteHeader(http.StatusServiceUnavailable)
 				}
@@ -94,7 +97,10 @@ func TestClientOutput(t *testing.T) {
 
 			received := make(chan *http.Request, receivable)
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				received <- r
+				select {
+				case received <- r:
+				default:
+				}
 				w.WriteHeader(http.StatusServiceUnavailable)
 			}))
 			t.Cleanup(srv.Close)

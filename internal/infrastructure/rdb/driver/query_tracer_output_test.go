@@ -87,10 +87,10 @@ func hideMeasured(t *testing.T, logs string, began time.Time) string {
 	require.NotEmpty(t, events)
 	require.Len(t, events, strings.Count(logs, "\nevent_at="))
 	for _, m := range events {
-		assert.Equal(t, began.Format("Z07:00"), m[2])
 		at, err := time.Parse(time.RFC3339Nano, m[1])
 		require.NoError(t, err)
 		assert.WithinRange(t, at, began, ended)
+		assert.Equal(t, at.In(began.Location()).Format("Z07:00"), m[2])
 	}
 
 	logs = logLatency.ReplaceAllString(logs, "latency_ms=<measured>")
