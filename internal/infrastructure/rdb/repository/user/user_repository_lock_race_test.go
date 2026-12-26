@@ -24,8 +24,12 @@ import (
 
 const raceTestTimeout = time.Minute
 
+// createRaceUser は、テストの終わりまで他パッケージの CASCADE TRUNCATE を止めたうえで、検証用のユーザーを作ります。
+// 並列のサブテストでは、親ではなくサブテストの t を渡します。親が占有したまま子を待つと、
+// 同じ占有を待つほかのテストが実行枠を埋めたときに、子が始まらず固まるためです。
 func createRaceUser(ctx context.Context, t *testing.T, testDB driver.DatabaseDriver, repo *repository, salt, email string) uuid.UUID {
 	t.Helper()
+	testkit.HoldSuiteSerialization(t, testDB)
 
 	id := uuidtestkit.NewTestFromSalt(t, salt)
 	prefectureID, err := uuid.Parse("a03aaec4-3bd6-4bfb-8e47-2fbfa026d344")
@@ -57,15 +61,17 @@ func createRaceUser(ctx context.Context, t *testing.T, testDB driver.DatabaseDri
 	return id
 }
 
-// runWhileHolderLocks は、holder が取ったロックを waiter が待つのを確かめてから holder の tx を確定し、
-// それぞれの tx の結果を返します。2 本の tx を同時に生かすため、testkit.WithinTx の外で呼びます。
-// 他パッケージの CASCADE TRUNCATE を防ぐため、ユーザーの作成より前に testkit.HoldSuiteSerialization を呼び、
-// 両方の tx が終わるまで占有を保ってください。
+// runWhileHolderLocks は、先行役が LockByID で取ったロックを waiter が待つのを確かめてから、
+// 先行役に write を実行させて確定し、それぞれの tx の結果を返します。
+// 書き込みも行ロックを取るため、待ちを確かめるのは write の前です。
 func runWhileHolderLocks(
 	ctx context.Context,
 	t *testing.T,
 	testDB driver.DatabaseDriver,
-	holder, waiter func(txCtx context.Context) error,
+	lockRepo *lockRepository,
+	id uuid.UUID,
+	write func(txCtx context.Context, locked *user.User) error,
+	waiter func(txCtx context.Context) error,
 ) (error, error) {
 	t.Helper()
 
@@ -99,11 +105,15 @@ func runWhileHolderLocks(
 	}()
 
 	holderErr := holderTx.Do(ctx, func(txCtx context.Context) error {
-		if err := holder(txCtx); err != nil {
+		locked, err := lockRepo.LockByID(txCtx, id)
+		if err != nil {
 			return err
 		}
 		signalLockHeld()
-		return testkit.WaitUntilBlocked(txCtx, driver.New(txCtx, testDB), waiterPID, waiterEnd)
+		if err = testkit.WaitUntilBlocked(txCtx, driver.New(txCtx, testDB), waiterPID, waiterEnd); err != nil {
+			return err
+		}
+		return write(txCtx, locked)
 	})
 	signalLockHeld()
 	<-waiterEnd
@@ -111,47 +121,36 @@ func runWhileHolderLocks(
 	return holderErr, waiterErr
 }
 
-func updateLocked(ctx context.Context, repo *repository, lockRepo *lockRepository, id uuid.UUID, edit func(p *user.Profile)) error {
-	u, err := lockRepo.LockByID(ctx, id)
-	if err != nil {
-		return err
-	}
+func updateProfile(ctx context.Context, repo *repository, locked *user.User, edit func(p *user.Profile)) error {
 	p := user.Profile{
-		FirstName:    u.FirstName(),
-		LastName:     u.LastName(),
-		Email:        u.Email(),
-		Phone:        u.Phone(),
-		PrefectureID: u.PrefectureID(),
-		City:         u.City(),
-		Street:       u.Street(),
-		Building:     u.Building(),
-		PostalCode:   u.PostalCode(),
+		FirstName:    locked.FirstName(),
+		LastName:     locked.LastName(),
+		Email:        locked.Email(),
+		Phone:        locked.Phone(),
+		PrefectureID: locked.PrefectureID(),
+		City:         locked.City(),
+		Street:       locked.Street(),
+		Building:     locked.Building(),
+		PostalCode:   locked.PostalCode(),
 	}
 	edit(&p)
-	if err = u.UpdateProfile(p, time.Now().UTC()); err != nil {
+	if err := locked.UpdateProfile(p, time.Now().UTC()); err != nil {
 		return err
 	}
-	return repo.Update(ctx, u)
+	return repo.Update(ctx, locked)
 }
 
-func withdrawLocked(ctx context.Context, repo *repository, lockRepo *lockRepository, id uuid.UUID) error {
-	u, err := lockRepo.LockByID(ctx, id)
-	if err != nil {
+func withdraw(ctx context.Context, repo *repository, locked *user.User) error {
+	if err := locked.MarkAsDeleted(time.Now().UTC()); err != nil {
 		return err
 	}
-	if err = u.MarkAsDeleted(time.Now().UTC()); err != nil {
-		return err
-	}
-	return repo.Update(ctx, u)
+	return repo.Update(ctx, locked)
 }
 
 func Test_lockSerializesWithdrawalAgainstPurchase(t *testing.T) {
 	t.Parallel()
 
 	testDB := testkit.NewTestDB(t)
-	// 占有する範囲は runWhileHolderLocks を参照。
-	testkit.HoldSuiteSerialization(t, testDB)
-
 	tracer := observability.NewMockInfraLayerTracer(t)
 	repo := &repository{tracer: tracer, db: testDB}
 	lockRepo := &lockRepository{tracer: tracer, db: testDB}
@@ -161,8 +160,8 @@ func Test_lockSerializesWithdrawalAgainstPurchase(t *testing.T) {
 	id := createRaceUser(ctx, t, testDB, repo, "race-withdrawal-user", "race.target@example.com")
 
 	var purchaser *user.User
-	withdrawalErr, purchaseErr := runWhileHolderLocks(ctx, t, testDB,
-		func(txCtx context.Context) error { return withdrawLocked(txCtx, repo, lockRepo, id) },
+	withdrawalErr, purchaseErr := runWhileHolderLocks(ctx, t, testDB, lockRepo, id,
+		func(txCtx context.Context, locked *user.User) error { return withdraw(txCtx, repo, locked) },
 		func(txCtx context.Context) error {
 			var err error
 			purchaser, err = lockRepo.LockShareByID(txCtx, id)
@@ -179,9 +178,6 @@ func Test_lockByIDSerializesConcurrentUserWrites(t *testing.T) {
 	t.Parallel()
 
 	testDB := testkit.NewTestDB(t)
-	// 占有する範囲は runWhileHolderLocks を参照。
-	testkit.HoldSuiteSerialization(t, testDB)
-
 	tracer := observability.NewMockInfraLayerTracer(t)
 	repo := &repository{tracer: tracer, db: testDB}
 	lockRepo := &lockRepository{tracer: tracer, db: testDB}
@@ -195,12 +191,16 @@ func Test_lockByIDSerializesConcurrentUserWrites(t *testing.T) {
 			defer cancel()
 			id := createRaceUser(ctx, t, testDB, repo, "race-update-distinct", "race.distinct@example.com")
 
-			firstErr, secondErr := runWhileHolderLocks(ctx, t, testDB,
-				func(txCtx context.Context) error {
-					return updateLocked(txCtx, repo, lockRepo, id, func(p *user.Profile) { p.LastName = "First" })
+			firstErr, secondErr := runWhileHolderLocks(ctx, t, testDB, lockRepo, id,
+				func(txCtx context.Context, locked *user.User) error {
+					return updateProfile(txCtx, repo, locked, func(p *user.Profile) { p.LastName = "First" })
 				},
 				func(txCtx context.Context) error {
-					return updateLocked(txCtx, repo, lockRepo, id, func(p *user.Profile) { p.City = "渋谷区" })
+					locked, err := lockRepo.LockByID(txCtx, id)
+					if err != nil {
+						return err
+					}
+					return updateProfile(txCtx, repo, locked, func(p *user.Profile) { p.City = "渋谷区" })
 				},
 			)
 			require.NoError(t, firstErr)
@@ -218,12 +218,16 @@ func Test_lockByIDSerializesConcurrentUserWrites(t *testing.T) {
 			defer cancel()
 			id := createRaceUser(ctx, t, testDB, repo, "race-update-same", "race.same@example.com")
 
-			firstErr, secondErr := runWhileHolderLocks(ctx, t, testDB,
-				func(txCtx context.Context) error {
-					return updateLocked(txCtx, repo, lockRepo, id, func(p *user.Profile) { p.LastName = "First" })
+			firstErr, secondErr := runWhileHolderLocks(ctx, t, testDB, lockRepo, id,
+				func(txCtx context.Context, locked *user.User) error {
+					return updateProfile(txCtx, repo, locked, func(p *user.Profile) { p.LastName = "First" })
 				},
 				func(txCtx context.Context) error {
-					return updateLocked(txCtx, repo, lockRepo, id, func(p *user.Profile) { p.LastName = "Second" })
+					locked, err := lockRepo.LockByID(txCtx, id)
+					if err != nil {
+						return err
+					}
+					return updateProfile(txCtx, repo, locked, func(p *user.Profile) { p.LastName = "Second" })
 				},
 			)
 			require.NoError(t, firstErr)
@@ -244,10 +248,14 @@ func Test_lockByIDSerializesConcurrentUserWrites(t *testing.T) {
 			defer cancel()
 			id := createRaceUser(ctx, t, testDB, repo, "race-update-withdrawn", "race.withdrawn@example.com")
 
-			withdrawalErr, updateErr := runWhileHolderLocks(ctx, t, testDB,
-				func(txCtx context.Context) error { return withdrawLocked(txCtx, repo, lockRepo, id) },
+			withdrawalErr, updateErr := runWhileHolderLocks(ctx, t, testDB, lockRepo, id,
+				func(txCtx context.Context, locked *user.User) error { return withdraw(txCtx, repo, locked) },
 				func(txCtx context.Context) error {
-					return updateLocked(txCtx, repo, lockRepo, id, func(p *user.Profile) { p.LastName = "Late" })
+					locked, err := lockRepo.LockByID(txCtx, id)
+					if err != nil {
+						return err
+					}
+					return updateProfile(txCtx, repo, locked, func(p *user.Profile) { p.LastName = "Late" })
 				},
 			)
 			require.NoError(t, withdrawalErr)

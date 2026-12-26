@@ -33,6 +33,8 @@ import (
 	"go.uber.org/mock/gomock"
 )
 
+type txMarkKey struct{}
+
 // newAllowAuthorizer は、Authorize が常に許可（nil）を返す Authorizer モックを返します。
 func newAllowAuthorizer(ctrl *gomock.Controller) *mock_authz.MockAuthorizer {
 	a := mock_authz.NewMockAuthorizer(ctrl)
@@ -73,8 +75,6 @@ func newActiveUser(t *testing.T, id, prefID uuid.UUID, ts time.Time) *user.User 
 	require.NoError(t, err)
 	return u
 }
-
-type txMarkKey struct{}
 
 // newMarkedTxManager は、fn へ印を付けた ctx を渡す Manager モックと、その ctx にだけ一致する Matcher を返します。
 func newMarkedTxManager(ctrl *gomock.Controller) (*mock_tx.MockManager, gomock.Matcher) {
@@ -146,7 +146,7 @@ func Test_usecase_GetUser(t *testing.T) {
 		t.Run("ユーザー取得でエラー", func(t *testing.T) {
 			t.Parallel()
 			ctrl := gomock.NewController(t)
-			expectedErr := xerrors.New("not found")
+			expectedErr := xerrors.Wrap(apperror.ErrNotFound, "user")
 
 			userRepo := mock_user.NewMockRepository(ctrl)
 			userRepo.EXPECT().FindByID(gomock.Any(), id).Return(nil, expectedErr)
@@ -220,7 +220,10 @@ func Test_usecase_UpdateUser(t *testing.T) {
 			pftRepo := mock_prefecture.NewMockRepository(ctrl)
 			pftRepo.EXPECT().FindByName(gomock.Any(), prefName).Return(pft, nil)
 
-			uc := &usecase{tracer: lt, txm: txm, clock: clock, authorizer: newAllowAuthorizer(ctrl), userRepo: userRepo, userLock: userLock, pftRepo: pftRepo}
+			uc := &usecase{
+				tracer: lt, txm: txm, clock: clock, authorizer: newAllowAuthorizer(ctrl),
+				userRepo: userRepo, userLock: userLock, pftRepo: pftRepo,
+			}
 			got, err := uc.UpdateUser(ctx, authn, id, newUpdateDTO(prefName))
 			require.NoError(t, err)
 			assert.Equal(t, "Jane", got.FirstName)
@@ -232,23 +235,36 @@ func Test_usecase_UpdateUser(t *testing.T) {
 			ctrl := gomock.NewController(t)
 			u := newActiveUser(t, id, prefID, now)
 			lockedAt := now.Add(time.Minute)
+			dto := newUpdateDTO(prefName)
+			dto.Building = nil
 
 			markedTx, inTx := newMarkedTxManager(ctrl)
 			clock := mock_clock.NewMockClock(ctrl)
 			userRepo := mock_user.NewMockRepository(ctrl)
 			userLock := mock_user.NewMockLockRepository(ctrl)
+			var saved user.User
 			gomock.InOrder(
 				userLock.EXPECT().LockByID(inTx, id).Return(u, nil),
 				clock.EXPECT().Now().Return(lockedAt),
-				userRepo.EXPECT().Update(inTx, u).Return(nil),
+				userRepo.EXPECT().Update(inTx, u).DoAndReturn(func(_ context.Context, updated *user.User) error {
+					saved = *updated
+					return nil
+				}),
 			)
 			pftRepo := mock_prefecture.NewMockRepository(ctrl)
 			pftRepo.EXPECT().FindByName(inTx, prefName).Return(pft, nil)
 
-			uc := &usecase{tracer: lt, txm: markedTx, clock: clock, authorizer: newAllowAuthorizer(ctrl), userRepo: userRepo, userLock: userLock, pftRepo: pftRepo}
-			_, err := uc.UpdateUser(ctx, authn, id, newUpdateDTO(prefName))
+			uc := &usecase{
+				tracer: lt, txm: markedTx, clock: clock, authorizer: newAllowAuthorizer(ctrl),
+				userRepo: userRepo, userLock: userLock, pftRepo: pftRepo,
+			}
+			_, err := uc.UpdateUser(ctx, authn, id, dto)
 			require.NoError(t, err)
-			assert.Equal(t, lockedAt, u.UpdatedAt())
+			assert.Equal(t, lockedAt, saved.UpdatedAt())
+			assert.Equal(t, "Jane", saved.FirstName())
+			assert.Equal(t, "Smith", saved.LastName())
+			assert.Equal(t, "Minato", saved.City())
+			assert.Nil(t, saved.Building())
 		})
 	})
 
@@ -258,7 +274,7 @@ func Test_usecase_UpdateUser(t *testing.T) {
 		t.Run("対象ユーザーが存在しない", func(t *testing.T) {
 			t.Parallel()
 			ctrl := gomock.NewController(t)
-			expectedErr := xerrors.New("not found")
+			expectedErr := xerrors.Wrap(apperror.ErrNotFound, "user")
 			clock := mock_clock.NewMockClock(ctrl)
 			userRepo := mock_user.NewMockRepository(ctrl)
 			userLock := mock_user.NewMockLockRepository(ctrl)
@@ -291,7 +307,10 @@ func Test_usecase_UpdateUser(t *testing.T) {
 			pftRepo := mock_prefecture.NewMockRepository(ctrl)
 			pftRepo.EXPECT().FindByName(gomock.Any(), prefName).Return(nil, expectedErr)
 
-			uc := &usecase{tracer: lt, txm: txm, clock: clock, authorizer: newAllowAuthorizer(ctrl), userRepo: userRepo, userLock: userLock, pftRepo: pftRepo}
+			uc := &usecase{
+				tracer: lt, txm: txm, clock: clock, authorizer: newAllowAuthorizer(ctrl),
+				userRepo: userRepo, userLock: userLock, pftRepo: pftRepo,
+			}
 			_, err := uc.UpdateUser(ctx, authn, id, newUpdateDTO(prefName))
 			require.ErrorIs(t, err, expectedErr)
 		})
@@ -310,7 +329,10 @@ func Test_usecase_UpdateUser(t *testing.T) {
 			dto := newUpdateDTO(prefName)
 			dto.FirstName = "" // UpdateProfile の検証で失敗させる
 
-			uc := &usecase{tracer: lt, txm: txm, clock: clock, authorizer: newAllowAuthorizer(ctrl), userRepo: userRepo, userLock: userLock, pftRepo: pftRepo}
+			uc := &usecase{
+				tracer: lt, txm: txm, clock: clock, authorizer: newAllowAuthorizer(ctrl),
+				userRepo: userRepo, userLock: userLock, pftRepo: pftRepo,
+			}
 			_, err := uc.UpdateUser(ctx, authn, id, dto)
 			require.ErrorIs(t, err, user.ErrInvalidFirstName)
 		})
@@ -328,7 +350,10 @@ func Test_usecase_UpdateUser(t *testing.T) {
 			pftRepo := mock_prefecture.NewMockRepository(ctrl)
 			pftRepo.EXPECT().FindByName(gomock.Any(), prefName).Return(pft, nil)
 
-			uc := &usecase{tracer: lt, txm: txm, clock: clock, authorizer: newAllowAuthorizer(ctrl), userRepo: userRepo, userLock: userLock, pftRepo: pftRepo}
+			uc := &usecase{
+				tracer: lt, txm: txm, clock: clock, authorizer: newAllowAuthorizer(ctrl),
+				userRepo: userRepo, userLock: userLock, pftRepo: pftRepo,
+			}
 			_, err := uc.UpdateUser(ctx, authn, id, newUpdateDTO(prefName))
 			require.ErrorIs(t, err, expectedErr)
 		})
@@ -355,22 +380,30 @@ func Test_usecase_UpdateUserPartially(t *testing.T) {
 		t.Run("都道府県指定ありの部分更新", func(t *testing.T) {
 			t.Parallel()
 			ctrl := gomock.NewController(t)
-			u := newActiveUser(t, id, prefID, now)
+			u := newActiveUser(t, id, uuidtestkit.NewTestFromSalt(t, "previous-prefecture"), now)
 
 			clock := clocktest.NewMockClockOnce(t, now)
 			userRepo := mock_user.NewMockRepository(ctrl)
 			userLock := mock_user.NewMockLockRepository(ctrl)
 			userLock.EXPECT().LockByID(gomock.Any(), id).Return(u, nil)
-			userRepo.EXPECT().Update(gomock.Any(), gomock.Any()).Return(nil)
+			var savedPrefectureID uuid.UUID
+			userRepo.EXPECT().Update(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, updated *user.User) error {
+				savedPrefectureID = updated.PrefectureID()
+				return nil
+			})
 			pftRepo := mock_prefecture.NewMockRepository(ctrl)
 			pftRepo.EXPECT().FindByName(gomock.Any(), "Osaka").Return(pft, nil)
 
-			uc := &usecase{tracer: lt, txm: txm, clock: clock, authorizer: newAllowAuthorizer(ctrl), userRepo: userRepo, userLock: userLock, pftRepo: pftRepo}
+			uc := &usecase{
+				tracer: lt, txm: txm, clock: clock, authorizer: newAllowAuthorizer(ctrl),
+				userRepo: userRepo, userLock: userLock, pftRepo: pftRepo,
+			}
 			dto := &PatchParamsDTO{FirstName: new("Patched"), PrefectureName: new("Osaka"), Building: new("NewTower")}
 			got, err := uc.UpdateUserPartially(ctx, authn, id, dto)
 			require.NoError(t, err)
 			assert.Equal(t, "Patched", got.FirstName)
 			assert.Equal(t, "Osaka", got.PrefectureName)
+			assert.Equal(t, prefID, savedPrefectureID)
 			assert.Equal(t, "NewTower", *got.Building)
 		})
 
@@ -387,7 +420,10 @@ func Test_usecase_UpdateUserPartially(t *testing.T) {
 			pftRepo := mock_prefecture.NewMockRepository(ctrl)
 			pftRepo.EXPECT().FindByID(gomock.Any(), prefID).Return(pft, nil)
 
-			uc := &usecase{tracer: lt, txm: txm, clock: clock, authorizer: newAllowAuthorizer(ctrl), userRepo: userRepo, userLock: userLock, pftRepo: pftRepo}
+			uc := &usecase{
+				tracer: lt, txm: txm, clock: clock, authorizer: newAllowAuthorizer(ctrl),
+				userRepo: userRepo, userLock: userLock, pftRepo: pftRepo,
+			}
 			dto := &PatchParamsDTO{LastName: new("OnlyLast")}
 			got, err := uc.UpdateUserPartially(ctx, authn, id, dto)
 			require.NoError(t, err)
@@ -404,22 +440,29 @@ func Test_usecase_UpdateUserPartially(t *testing.T) {
 			clock := mock_clock.NewMockClock(ctrl)
 			userRepo := mock_user.NewMockRepository(ctrl)
 			userLock := mock_user.NewMockLockRepository(ctrl)
+			var saved user.User
 			gomock.InOrder(
 				userLock.EXPECT().LockByID(inTx, id).Return(u, nil),
 				clock.EXPECT().Now().Return(lockedAt),
-				userRepo.EXPECT().Update(inTx, u).Return(nil),
+				userRepo.EXPECT().Update(inTx, u).DoAndReturn(func(_ context.Context, updated *user.User) error {
+					saved = *updated
+					return nil
+				}),
 			)
 			pftRepo := mock_prefecture.NewMockRepository(ctrl)
 			pftRepo.EXPECT().FindByID(inTx, prefID).Return(pft, nil)
 
-			uc := &usecase{tracer: lt, txm: markedTx, clock: clock, authorizer: newAllowAuthorizer(ctrl), userRepo: userRepo, userLock: userLock, pftRepo: pftRepo}
+			uc := &usecase{
+				tracer: lt, txm: markedTx, clock: clock, authorizer: newAllowAuthorizer(ctrl),
+				userRepo: userRepo, userLock: userLock, pftRepo: pftRepo,
+			}
 			_, err := uc.UpdateUserPartially(ctx, authn, id, &PatchParamsDTO{LastName: new("OnlyLast")})
 			require.NoError(t, err)
-			assert.Equal(t, lockedAt, u.UpdatedAt())
-			assert.Equal(t, "OnlyLast", u.LastName())
-			assert.Equal(t, "John", u.FirstName())
-			require.NotNil(t, u.Building())
-			assert.Equal(t, "Building A", *u.Building())
+			assert.Equal(t, lockedAt, saved.UpdatedAt())
+			assert.Equal(t, "OnlyLast", saved.LastName())
+			assert.Equal(t, "John", saved.FirstName())
+			require.NotNil(t, saved.Building())
+			assert.Equal(t, "Building A", *saved.Building())
 		})
 	})
 
@@ -429,7 +472,7 @@ func Test_usecase_UpdateUserPartially(t *testing.T) {
 		t.Run("対象ユーザーが存在しない", func(t *testing.T) {
 			t.Parallel()
 			ctrl := gomock.NewController(t)
-			expectedErr := xerrors.New("not found")
+			expectedErr := xerrors.Wrap(apperror.ErrNotFound, "user")
 			clock := mock_clock.NewMockClock(ctrl)
 			userRepo := mock_user.NewMockRepository(ctrl)
 			userLock := mock_user.NewMockLockRepository(ctrl)
@@ -462,7 +505,10 @@ func Test_usecase_UpdateUserPartially(t *testing.T) {
 			pftRepo := mock_prefecture.NewMockRepository(ctrl)
 			pftRepo.EXPECT().FindByName(gomock.Any(), "Unknown").Return(nil, expectedErr)
 
-			uc := &usecase{tracer: lt, txm: txm, clock: clock, authorizer: newAllowAuthorizer(ctrl), userRepo: userRepo, userLock: userLock, pftRepo: pftRepo}
+			uc := &usecase{
+				tracer: lt, txm: txm, clock: clock, authorizer: newAllowAuthorizer(ctrl),
+				userRepo: userRepo, userLock: userLock, pftRepo: pftRepo,
+			}
 			_, err := uc.UpdateUserPartially(ctx, authn, id, &PatchParamsDTO{PrefectureName: new("Unknown")})
 			require.ErrorIs(t, err, expectedErr)
 		})
@@ -478,7 +524,10 @@ func Test_usecase_UpdateUserPartially(t *testing.T) {
 			pftRepo := mock_prefecture.NewMockRepository(ctrl)
 			pftRepo.EXPECT().FindByID(gomock.Any(), prefID).Return(nil, apperror.ErrNotFound)
 
-			uc := &usecase{tracer: lt, txm: txm, clock: clock, authorizer: newAllowAuthorizer(ctrl), userRepo: userRepo, userLock: userLock, pftRepo: pftRepo}
+			uc := &usecase{
+				tracer: lt, txm: txm, clock: clock, authorizer: newAllowAuthorizer(ctrl),
+				userRepo: userRepo, userLock: userLock, pftRepo: pftRepo,
+			}
 			_, err := uc.UpdateUserPartially(ctx, authn, id, &PatchParamsDTO{FirstName: new("X")})
 			require.ErrorIs(t, err, apperror.ErrInternal)
 		})
@@ -495,7 +544,10 @@ func Test_usecase_UpdateUserPartially(t *testing.T) {
 			pftRepo := mock_prefecture.NewMockRepository(ctrl)
 			pftRepo.EXPECT().FindByID(gomock.Any(), prefID).Return(nil, expectedErr)
 
-			uc := &usecase{tracer: lt, txm: txm, clock: clock, authorizer: newAllowAuthorizer(ctrl), userRepo: userRepo, userLock: userLock, pftRepo: pftRepo}
+			uc := &usecase{
+				tracer: lt, txm: txm, clock: clock, authorizer: newAllowAuthorizer(ctrl),
+				userRepo: userRepo, userLock: userLock, pftRepo: pftRepo,
+			}
 			_, err := uc.UpdateUserPartially(ctx, authn, id, &PatchParamsDTO{FirstName: new("X")})
 			require.ErrorIs(t, err, expectedErr)
 		})
@@ -513,9 +565,34 @@ func Test_usecase_UpdateUserPartially(t *testing.T) {
 
 			dto := &PatchParamsDTO{FirstName: new("")}
 
-			uc := &usecase{tracer: lt, txm: txm, clock: clock, authorizer: newAllowAuthorizer(ctrl), userRepo: userRepo, userLock: userLock, pftRepo: pftRepo}
+			uc := &usecase{
+				tracer: lt, txm: txm, clock: clock, authorizer: newAllowAuthorizer(ctrl),
+				userRepo: userRepo, userLock: userLock, pftRepo: pftRepo,
+			}
 			_, err := uc.UpdateUserPartially(ctx, authn, id, dto)
 			require.ErrorIs(t, err, user.ErrInvalidFirstName)
+		})
+
+		t.Run("永続化エラー", func(t *testing.T) {
+			t.Parallel()
+			ctrl := gomock.NewController(t)
+			expectedErr := xerrors.New("update failed")
+			u := newActiveUser(t, id, prefID, now)
+			clock := clocktest.NewMockClockOnce(t, now)
+			userRepo := mock_user.NewMockRepository(ctrl)
+			userLock := mock_user.NewMockLockRepository(ctrl)
+			userLock.EXPECT().LockByID(gomock.Any(), id).Return(u, nil)
+			userRepo.EXPECT().Update(gomock.Any(), gomock.Any()).Return(expectedErr)
+			pftRepo := mock_prefecture.NewMockRepository(ctrl)
+			pftRepo.EXPECT().FindByID(gomock.Any(), prefID).Return(pft, nil)
+
+			uc := &usecase{
+				tracer: lt, txm: txm, clock: clock, authorizer: newAllowAuthorizer(ctrl),
+				userRepo: userRepo, userLock: userLock, pftRepo: pftRepo,
+			}
+			got, err := uc.UpdateUserPartially(ctx, authn, id, &PatchParamsDTO{FirstName: new("X")})
+			require.ErrorIs(t, err, expectedErr)
+			assert.Empty(t, got)
 		})
 	})
 }
@@ -607,7 +684,11 @@ func Test_usecase_DeleteUser(t *testing.T) {
 			locked := userLock.EXPECT().LockByID(inTx, id).Return(u, nil)
 			nowCall := clock.EXPECT().Now().Return(lockedAt).After(locked)
 			judged := purchaseRepo.EXPECT().FindStatusesByUserID(inTx, id).Return(nil, nil).After(locked)
-			updated := userRepo.EXPECT().Update(inTx, u).Return(nil).After(nowCall).After(judged)
+			var savedDeletedAt *time.Time
+			updated := userRepo.EXPECT().Update(inTx, u).DoAndReturn(func(_ context.Context, withdrawn *user.User) error {
+				savedDeletedAt = withdrawn.DeletedAt()
+				return nil
+			}).After(nowCall).After(judged)
 			emit.EXPECT().Emit(inTx, gomock.Any()).Return(uuid.UUID{}, nil).After(updated)
 
 			uc := &usecase{
@@ -615,10 +696,9 @@ func Test_usecase_DeleteUser(t *testing.T) {
 				userRepo: userRepo, userLock: userLock, purchaseRepo: purchaseRepo, emit: emit,
 			}
 			require.NoError(t, uc.DeleteUser(ctx, authn, id))
-			require.NotNil(t, u.DeletedAt())
-			assert.Equal(t, lockedAt, *u.DeletedAt())
+			require.NotNil(t, savedDeletedAt)
+			assert.Equal(t, lockedAt, *savedDeletedAt)
 		})
-
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -742,7 +822,7 @@ func Test_usecase_DeleteUser(t *testing.T) {
 			t.Parallel()
 			ctrl := gomock.NewController(t)
 			userLock := mock_user.NewMockLockRepository(ctrl)
-			expectedErr := xerrors.New("not found")
+			expectedErr := xerrors.Wrap(apperror.ErrNotFound, "user")
 			clock := mock_clock.NewMockClock(ctrl)
 			userRepo := mock_user.NewMockRepository(ctrl)
 			userLock.EXPECT().LockByID(gomock.Any(), id).Return(nil, expectedErr)

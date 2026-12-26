@@ -2,7 +2,7 @@
 
 > 既存実装（`internal/usecase/user`）を spec 化したベースに、詳細系エンドポイント（GetUsersDetail / Put / Patch / Delete）向けの GetUser / UpdateUser / UpdateUserPartially / DeleteUser を追記したもの。
 > 更新・論理削除は「load → ドメインメソッドで変更 → Update で永続化」に統一。認証は外部の OIDC/JWT に委譲し、ユーザーの認証情報は本ユースケースでは扱わない。
-> 論理削除済みユーザーは detail 系（GET / PUT / PATCH / DELETE）の対象外とし、`FindByID` / `Update` の SQL で `deleted_at IS NULL` をフィルタする。これにより削除済みへの取得・更新・再削除はすべて `NotFound`（404）に統一される（GET で削除済みを返したり、更新でエラー種別がぶれることを防ぐ）。
+> 論理削除済みユーザーは detail 系（GET / PUT / PATCH / DELETE）の対象外とする。対象の取得は GET が `FindByID`、PUT / PATCH / DELETE が `LockByID` で、書き込みは `Update` で行い、どの SQL も `deleted_at IS NULL` でフィルタする。これにより削除済みへの取得・更新・再削除はすべて `NotFound`（404）に統一される（GET で削除済みを返したり、更新でエラー種別がぶれることを防ぐ）。
 
 ## Overview
 
