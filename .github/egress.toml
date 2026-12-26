@@ -84,6 +84,8 @@ hosts = [
   "*.docker.io",
   "production.cloudflare.docker.com",
   "production.cloudfront.docker.com",
+  # Docker Hub がイメージの取得を転送する S3。無いと名前解決が止まり、イメージのビルドが落ちる
+  "docker-images-prod.s3.dualstack.us-east-1.amazonaws.com",
   "mirror.gcr.io",
   "ghcr.io",
   "pkg-containers.githubusercontent.com",
