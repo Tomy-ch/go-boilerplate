@@ -32,7 +32,7 @@ flowchart LR
 
 1. Define and apply schema in `migrations/`
 2. Write queries in `dml/`
-3. Run `make gen-query` to merge SQL into `gen/` and generate Go code via sqlc
+3. Run `make gen-query` to merge SQL into `gen/`, generate Go code via sqlc, and update the schema page in `docs/db-schema/`
 4. Generated code is placed in `internal/infrastructure/rdb/sqlc/gen/`
 
 ## Related Commands
@@ -42,7 +42,7 @@ flowchart LR
 |`make db-migrate-up DB=<name>`|Apply migrations|
 |`make db-migrate-down DB=<name>`|Rollback migrations|
 |`make new-migrate-<name>`|Generate new migration files|
-|`make gen-query`|Merge DML + sqlc code generation|
+|`make gen-query`|Merge DML + sqlc code generation + DB schema page|
 |`make db-seed`|Insert seed data|
 
 ## Details

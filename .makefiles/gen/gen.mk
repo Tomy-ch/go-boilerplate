@@ -3,7 +3,7 @@
 .PHONY: gen-api ## API関連のドキュメントやコードを生成します
 .PHONY: gen-docs ## ドキュメント関連の生成を行います
 .PHONY: gen-all-docs ## ドキュメント関連の生成を全て行います
-.PHONY: gen-query ## SQLCのコード生成を行う
+.PHONY: gen-query ## SQLCのコード生成とDBスキーマHTMLの生成を行う
 .PHONY: gen-query-repo ## ドメイン用のSQLCのコード生成を行う
 .PHONY: gen-query-qs ## クエリサービス用のSQLCのコード生成を行う
 .PHONY: gen-query-sysq ## システムクエリ用のSQLCのコード生成を行う
@@ -31,12 +31,13 @@ gen-all-docs:
 	@$(MAKE) gen-test-repo
 
 gen-query:
-	@echo "🔄 SQLCのコードを生成します..."
-	@$(MAKE) dump-schema
+	@echo "🔄 SQLCのコードとDBスキーマHTMLを生成します..."
+	@# 1 回の make に渡し、共通の前提 schema-gen-db による作り直しを 1 度で済ませる。
+	@$(MAKE) dump-schema gen-db-schema
 	@$(MAKE) merge-dml
 	@$(MAKE) gen-sqlc
 	@$(MAKE) fmt
-	@echo "✅ SQLCのコード生成が完了しました。"
+	@echo "✅ SQLCのコードとDBスキーマHTMLの生成が完了しました。"
 
 gen-query-repo:
 	@echo "🔄 ドメイン用のSQLCコードを生成します..."
