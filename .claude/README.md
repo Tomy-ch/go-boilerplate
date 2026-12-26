@@ -15,7 +15,7 @@ change or a running skill relaxes the scope for its own duration. Read `AGENTS.m
 
 | Path | What it is |
 | --- | --- |
-| `settings.json` | Project-scoped permissions (`allow` / `ask` / `deny`), enabled plugins, and known marketplaces. Generated artifacts are denied for `Edit` / `Write`; `AGENTS.md` and its `CLAUDE.md` symlink require confirmation. Shared with everyone who trusts the repo. |
+| `settings.json` | Project-scoped permissions (`allow` / `deny`), enabled plugins, and known marketplaces. Generated artifacts are denied for `Edit` / `Write`. Nothing asks for confirmation, so `AGENTS.md` and installations are protected by the rules in `AGENTS.md` only. Shared with everyone who trusts the repo. |
 | `skills/<name>/` | Reusable skills. Each has an English-canonical `SKILL.md` (+ a `SKILL.ja.md` reference translation) and optional bundled `scripts/` / `references/`. Invoked as `/<name>`. |
 | `agents/` | Subagent definitions used by the skills (e.g. the read-only `arch-auditor-*` / `drift-detector-*` per-layer workers that integrator skills fan out in parallel). |
 | `scaffold-spec/` | Spec-format definitions (`domain-spec.md`, `usecase-spec.md`, `verify-rules.md`, …) read **at runtime** by the `scaffold-*` / `verify-spec` / `new-spec-*` skills, so format changes propagate without editing the skills. |
@@ -80,8 +80,8 @@ section to `CLAUDE.md` — a symlink to `AGENTS.md` here — and registers PreTo
 similarly named `<name> install` subcommands (`graphify claude install`, `graphify codex install`,
 also `opencode` / `aider` / `kilo`) plus `graphify hook install` write `AGENTS.md`, git hooks and a
 merge driver. So the bootstrap runs the install against a throwaway `HOME` and copies out only the
-skill directory. Those subcommands are additionally routed to `ask` in `settings.json`, so an agent
-reading `graphify --help` surfaces them for a human decision instead of running them.
+skill directory. No permission entry stops those subcommands. Run one only when the user names that
+installation (`AGENTS.md`, *Installing Things*).
 
 Fetch the shared graph for the current worktree with `make graphify-fetch`. It requires GitHub
 read access and writes to the ignored shared-output directory. Check the resolved branch and generation
