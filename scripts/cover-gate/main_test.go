@@ -1,86 +1,241 @@
 package main
 
 import (
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-// coverOutput は、`go tool cover -func` の出力形式（関数ごとの行＋末尾の total 行）を模したものです。
-const coverOutput = `go-boilerplate/internal/domain/user/user.go:12:	New		100.0%
-go-boilerplate/internal/domain/user/user.go:30:	Rename		75.0%
-total:						(statements)	87.5%
-`
+func writeProfile(t *testing.T, covered, uncovered int) string {
+	t.Helper()
 
-func Test_parseTotal(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "coverage.out")
+	body := fmt.Sprintf("mode: set\na.go:1.1,2.2 %d 1\na.go:3.1,4.2 %d 0\n", covered, uncovered)
+	require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
+
+	return path
+}
+
+func Test_run(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("total 行の最終フィールドからパーセント値を取り出す", func(t *testing.T) {
+		t.Run("しきい値ちょうどなら合格として終える", func(t *testing.T) {
 			t.Parallel()
 
-			got, err := parseTotal(coverOutput)
-			require.NoError(t, err)
-			assert.InDelta(t, 87.5, got, 0.001)
+			require.NoError(t, run([]string{"-profile", writeProfile(t, 95, 5), "-threshold", "95"}))
 		})
 
-		t.Run("末尾に改行が無くても取り出せる", func(t *testing.T) {
+		t.Run("ヘルプ要求は失敗にしない", func(t *testing.T) {
 			t.Parallel()
 
-			got, err := parseTotal("total:\t(statements)\t90.0%")
-			require.NoError(t, err)
-			assert.InDelta(t, 90.0, got, 0.001)
-		})
-
-		t.Run("関数名が total で始まる行は総カバレッジ行と取り違えない", func(t *testing.T) {
-			t.Parallel()
-
-			out := "pkg/x/total.go:1:\ttotalize\t10.0%\ntotal:\t(statements)\t42.0%\n"
-
-			got, err := parseTotal(out)
-			require.NoError(t, err)
-			assert.InDelta(t, 42.0, got, 0.001)
+			require.NoError(t, run([]string{"-h"}))
 		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("total 行が無ければエラーにする", func(t *testing.T) {
+		t.Run("丸めると下限に届く値でも、下限割れとして失敗する", func(t *testing.T) {
 			t.Parallel()
 
-			_, err := parseTotal("go-boilerplate/internal/domain/user/user.go:12:\tNew\t100.0%\n")
-			require.ErrorIs(t, err, errNoTotalLine)
-			assert.Contains(t, err.Error(), "no total line")
+			err := run([]string{"-profile", writeProfile(t, 9499, 501), "-threshold", "95"})
+
+			require.ErrorIs(t, err, errBelowThreshold)
+			assert.ErrorContains(t, err, "94.99%")
 		})
 
-		t.Run("出力が空ならエラーにする", func(t *testing.T) {
+		t.Run("しきい値を渡さなければ、既定の下限で判定する", func(t *testing.T) {
 			t.Parallel()
 
-			_, err := parseTotal("")
-			require.ErrorIs(t, err, errNoTotalLine)
-			assert.Contains(t, err.Error(), "no total line")
+			require.ErrorIs(t, run([]string{"-profile", writeProfile(t, 899, 101)}), errBelowThreshold)
 		})
 
-		t.Run("total 行にパーセントが無ければエラーにする", func(t *testing.T) {
+		t.Run("プロファイルが無ければそのパスと生成の案内を添えて失敗する", func(t *testing.T) {
 			t.Parallel()
 
-			_, err := parseTotal("total:\t(statements)\n")
-			require.ErrorIs(t, err, errNoTotalLine)
-			assert.Contains(t, err.Error(), "not a percentage")
+			profile := filepath.Join(t.TempDir(), "absent.out")
+
+			err := run([]string{"-profile", profile})
+
+			require.ErrorIs(t, err, os.ErrNotExist)
+			require.ErrorContains(t, err, profile)
+			assert.ErrorContains(t, err, "先にカバレッジ付きのテストを実行してください")
 		})
 
-		t.Run("パーセント表記が数値でなければエラーにする", func(t *testing.T) {
+		t.Run("プロファイルとして読めなければ失敗する", func(t *testing.T) {
 			t.Parallel()
 
-			_, err := parseTotal("total:\t(statements)\tn/a%\n")
-			require.Error(t, err)
-			assert.Contains(t, err.Error(), "invalid total coverage")
+			path := filepath.Join(t.TempDir(), "broken.out")
+			require.NoError(t, os.WriteFile(path, []byte("not a profile\n"), 0o600))
+
+			err := run([]string{"-profile", path})
+
+			require.ErrorIs(t, err, errInvalidProfile)
+			assert.ErrorContains(t, err, "総カバレッジを取得できません")
+		})
+
+		t.Run("未知のフラグは失敗にする", func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorContains(t, run([]string{"-bogus"}), "failed to parse flags")
+		})
+	})
+}
+
+func Test_countStatements(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("ブロックの数ではなく文の数を足す", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := countStatements("mode: set\na.go:1.1,2.2 3 1\na.go:3.1,4.2 1 0\n")
+
+			require.NoError(t, err)
+			assert.Equal(t, statements{covered: 3, total: 4}, got)
+		})
+
+		t.Run("重複するブロックは 1 回だけ数え、どれかで通っていれば通ったとみなす", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := countStatements("mode: atomic\na.go:1.1,2.2 3 0\na.go:1.1,2.2 3 7\na.go:1.1,2.2 3 0\nb.go:1.1,2.2 1 0\n")
+
+			require.NoError(t, err)
+			assert.Equal(t, statements{covered: 3, total: 4}, got)
+		})
+
+		t.Run("go tool cover の合計と、丸めた値が一致する", func(t *testing.T) {
+			t.Parallel()
+
+			// go tool cover はプロファイルが指すソースを開くので、実在するファイルの関数の中を指す。
+			source, err := os.ReadFile("main.go")
+			require.NoError(t, err)
+
+			before, _, found := strings.Cut(string(source), "\nfunc run(")
+			require.True(t, found)
+
+			line := strings.Count(before, "\n") + 3
+			block := func(offset, number, count int) string {
+				return fmt.Sprintf("go-boilerplate/scripts/cover-gate/main.go:%d.2,%d.9 %d %d\n", line+offset, line+offset, number, count)
+			}
+			profile := "mode: set\n" + block(0, 5, 0) + block(1, 2, 0) + block(0, 5, 1) + block(1, 2, 0)
+			path := filepath.Join(t.TempDir(), "coverage.out")
+			require.NoError(t, os.WriteFile(path, []byte(profile), 0o600))
+
+			out, err := exec.CommandContext(t.Context(), "go", "tool", "cover", "-func="+path).Output()
+			require.NoError(t, err)
+
+			got, err := countStatements(profile)
+
+			require.NoError(t, err)
+			require.Equal(t, statements{covered: 5, total: 7}, got)
+			assert.Regexp(t, `(?m)^total:\s+\(statements\)\s+`+fmt.Sprintf(`%.1f%%$`, 100*float64(got.covered)/float64(got.total)), string(out))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("mode の行が無ければ拒否する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := countStatements("a.go:1.1,2.2 1 1\n")
+
+			require.ErrorIs(t, err, errInvalidProfile)
+			assert.ErrorContains(t, err, "no mode line")
+		})
+
+		t.Run("文が 1 つも無ければ、合格にも 0% にもせず拒否する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := countStatements("mode: set\n")
+
+			require.ErrorIs(t, err, errInvalidProfile)
+			assert.ErrorContains(t, err, "no statements")
+		})
+
+		t.Run("壊れた行があれば拒否する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := countStatements("mode: set\na.go:1.1,2.2 1 1\nbroken\n")
+
+			require.ErrorIs(t, err, errInvalidProfile)
+			assert.ErrorContains(t, err, "broken")
+		})
+
+		t.Run("同じブロックの文の数が食い違えば拒否する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := countStatements("mode: set\na.go:1.1,2.2 1 1\na.go:1.1,2.2 2 1\n")
+
+			require.ErrorIs(t, err, errInvalidProfile)
+			assert.ErrorContains(t, err, "inconsistent statements")
+		})
+	})
+}
+
+func Test_parseBlock(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("位置、文の数、通ったかを取り出す", func(t *testing.T) {
+			t.Parallel()
+
+			position, got, err := parseBlock("a b.go:1.1,2.2 3 18446744073709551615")
+
+			require.NoError(t, err)
+			assert.Equal(t, "a b.go:1.1,2.2", position)
+			assert.Equal(t, block{statements: 3, covered: true}, got)
+		})
+
+		t.Run("回数が 0 なら通っていないとする", func(t *testing.T) {
+			t.Parallel()
+
+			_, got, err := parseBlock("a.go:1.1,2.2 3 0")
+
+			require.NoError(t, err)
+			assert.Equal(t, block{statements: 3, covered: false}, got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("欄が足りなければ拒否する", func(t *testing.T) {
+			t.Parallel()
+
+			_, _, err := parseBlock("a.go:1.1,2.2 3")
+
+			require.ErrorIs(t, err, errInvalidProfile)
+		})
+
+		t.Run("回数が数でなければ拒否する", func(t *testing.T) {
+			t.Parallel()
+
+			_, _, err := parseBlock("a.go:1.1,2.2 3 x")
+
+			require.ErrorIs(t, err, errInvalidProfile)
+		})
+
+		t.Run("文の数が負なら拒否する", func(t *testing.T) {
+			t.Parallel()
+
+			_, _, err := parseBlock("a.go:1.1,2.2 -3 1")
+
+			require.ErrorIs(t, err, errInvalidProfile)
 		})
 	})
 }
@@ -94,174 +249,49 @@ func Test_judge(t *testing.T) {
 		t.Run("しきい値を超えていれば合格にする", func(t *testing.T) {
 			t.Parallel()
 
-			message, ok := judge(92.34, 90)
+			message, ok := judge(statements{covered: 9234, total: 10_000}, 90)
+
 			assert.True(t, ok)
-			assert.Equal(t, "✅ 総カバレッジ 92.3% (しきい値 90%)", message)
+			assert.Equal(t, "✅ 総カバレッジ 92.34% (しきい値 90%)", message)
 		})
 
 		t.Run("しきい値ちょうどは合格にする", func(t *testing.T) {
 			t.Parallel()
 
-			message, ok := judge(90.0, 90)
+			message, ok := judge(statements{covered: 9, total: 10}, 90)
+
 			assert.True(t, ok)
-			assert.Contains(t, message, "✅")
+			assert.Contains(t, message, "90.00%")
 		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("しきい値を下回れば不合格にする", func(t *testing.T) {
+		t.Run("丸めれば 95.0% になる 94.95% を不合格にする", func(t *testing.T) {
 			t.Parallel()
 
-			message, ok := judge(89.9, 90)
+			message, ok := judge(statements{covered: 9495, total: 10_000}, 95)
+
 			assert.False(t, ok)
-			assert.Equal(t, "❌ 総カバレッジ 89.9% がしきい値 90% を下回っています", message)
+			assert.Equal(t, "❌ 総カバレッジ 94.95% がしきい値 95% を下回っています", message)
+		})
+
+		t.Run("下限に 1 文だけ届かない値を、下限と同じには見せない", func(t *testing.T) {
+			t.Parallel()
+
+			message, ok := judge(statements{covered: 949_999, total: 1_000_000}, 95)
+
+			assert.False(t, ok)
+			assert.Contains(t, message, "94.99%")
 		})
 
 		t.Run("カバレッジ 0% も不合格にする", func(t *testing.T) {
 			t.Parallel()
 
-			_, ok := judge(0, 90)
+			_, ok := judge(statements{covered: 0, total: 1}, 90)
+
 			assert.False(t, ok)
-		})
-	})
-}
-
-// stubTotal は、固定の総カバレッジを返す取得手段です。
-func stubTotal(value float64) func(string) (float64, error) {
-	return func(string) (float64, error) { return value, nil }
-}
-
-// writeProfile は、存在だけを満たす空のプロファイルを置いてそのパスを返します。
-func writeProfile(t *testing.T) string {
-	t.Helper()
-
-	path := filepath.Join(t.TempDir(), "coverage.out")
-	require.NoError(t, os.WriteFile(path, []byte("mode: set\n"), 0o600))
-
-	return path
-}
-
-func Test_run(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("しきい値以上なら合格として終える", func(t *testing.T) {
-			t.Parallel()
-
-			err := run([]string{"-profile", writeProfile(t), "-threshold", "90"}, stubTotal(90))
-
-			require.NoError(t, err)
-		})
-
-		t.Run("ヘルプ要求は失敗にしない", func(t *testing.T) {
-			t.Parallel()
-
-			require.NoError(t, run([]string{"-h"}, stubTotal(0)))
-		})
-		t.Run("指定したプロファイルの総カバレッジを取得する", func(t *testing.T) {
-			t.Parallel()
-
-			profile := writeProfile(t)
-			var got string
-
-			err := run([]string{"-profile", profile}, func(path string) (float64, error) {
-				got = path
-
-				return 100, nil
-			})
-
-			require.NoError(t, err)
-			assert.Equal(t, profile, got)
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("下限割れは失敗にする", func(t *testing.T) {
-			t.Parallel()
-
-			err := run([]string{"-profile", writeProfile(t), "-threshold", "90"}, stubTotal(89.9))
-
-			require.ErrorIs(t, err, errBelowThreshold)
-			assert.ErrorContains(t, err, "下回っています")
-		})
-
-		t.Run("プロファイルが無ければそのパスと生成の案内を添えて失敗する", func(t *testing.T) {
-			t.Parallel()
-
-			profile := filepath.Join(t.TempDir(), "absent.out")
-			err := run([]string{"-profile", profile}, stubTotal(100))
-
-			require.ErrorIs(t, err, os.ErrNotExist)
-			require.ErrorContains(t, err, profile+" がありません（先にカバレッジ付きのテストを実行してください）")
-		})
-
-		t.Run("総カバレッジを取得できなければ失敗する", func(t *testing.T) {
-			t.Parallel()
-
-			failing := func(string) (float64, error) { return 0, errNoTotalLine }
-
-			err := run([]string{"-profile", writeProfile(t)}, failing)
-
-			require.ErrorIs(t, err, errNoTotalLine)
-		})
-
-		t.Run("未知のフラグはヘルプ要求と混同せず失敗する", func(t *testing.T) {
-			t.Parallel()
-
-			err := run([]string{"-bogus"}, stubTotal(100))
-
-			require.ErrorContains(t, err, "failed to parse flags")
-		})
-		t.Run("指定したしきい値が既定値より高ければそのしきい値で不合格にする", func(t *testing.T) {
-			t.Parallel()
-
-			err := run([]string{"-profile", writeProfile(t), "-threshold", "95"}, stubTotal(94.9))
-
-			require.ErrorIs(t, err, errBelowThreshold)
-		})
-	})
-}
-
-func Test_coverTotal(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("プロファイルから総カバレッジを取り出す", func(t *testing.T) {
-			t.Parallel()
-
-			// `go tool cover` はプロファイルが指すソースを実際に開くため、実在する
-			// パッケージの実在する範囲を指す必要がある。テストの cwd は自パッケージ。
-			path := filepath.Join(t.TempDir(), "coverage.out")
-			body := "mode: set\ngo-boilerplate/scripts/cover-gate/main.go:42.13,48.2 1 1\n"
-			require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
-
-			got, err := coverTotal(path)
-
-			require.NoError(t, err)
-			assert.InDelta(t, 100.0, got, 0.01)
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("プロファイルとして読めなければエラーを返す", func(t *testing.T) {
-			t.Parallel()
-
-			path := filepath.Join(t.TempDir(), "broken.out")
-			require.NoError(t, os.WriteFile(path, []byte("not a profile\n"), 0o600))
-
-			_, err := coverTotal(path)
-
-			require.ErrorContains(t, err, "go tool cover")
 		})
 	})
 }
