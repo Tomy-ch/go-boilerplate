@@ -40,11 +40,13 @@ func Test_stripFiles(t *testing.T) {
 			t.Parallel()
 
 			root := newTree(t, map[string]string{
-				"a.go":            "keep\nx // " + marker + ":line\n",
-				"b.go":            "keep\n",
-				"vendor/v.go":     "x // " + marker + ":line\n",
-				"sub/vendor/v.go": "x // " + marker + ":line\n",
-				"docs/coverage/c": "x // " + marker + ":line\n",
+				"a.go":              "keep\nx // " + marker + ":line\n",
+				"b.go":              "keep\n",
+				"vendor/v.go":       "x // " + marker + ":line\n",
+				".git/v":            "x // " + marker + ":line\n",
+				"node_modules/v.js": "x // " + marker + ":line\n",
+				"sub/vendor/v.go":   "x // " + marker + ":line\n",
+				"docs/coverage/c":   "x // " + marker + ":line\n",
 			})
 
 			got, err := stripFiles(root, false)
@@ -53,6 +55,8 @@ func Test_stripFiles(t *testing.T) {
 			assert.Equal(t, []strippedFile{{rel: "a.go", removed: 1}}, got)
 			assert.Equal(t, "keep\n", read(t, root, "a.go"))
 			assert.Contains(t, read(t, root, "vendor/v.go"), marker)
+			assert.Contains(t, read(t, root, ".git/v"), marker)
+			assert.Contains(t, read(t, root, "node_modules/v.js"), marker)
 			assert.Contains(t, read(t, root, "sub/vendor/v.go"), marker)
 			assert.Contains(t, read(t, root, "docs/coverage/c"), marker)
 		})
@@ -248,6 +252,15 @@ func Test_unusedSharedPaths(t *testing.T) {
 
 			require.NoError(t, err)
 			assert.Empty(t, got)
+		})
+
+		t.Run("道具が 1 つも無くても、共有の部品を返す", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := unusedSharedPaths(newTree(t, map[string]string{"scripts/setup/README.md": ""}))
+
+			require.NoError(t, err)
+			assert.Equal(t, []string{"scripts/setup/lib"}, got)
 		})
 
 		t.Run("残るのが撤去の道具とファイルだけなら、共有の部品を返す", func(t *testing.T) {

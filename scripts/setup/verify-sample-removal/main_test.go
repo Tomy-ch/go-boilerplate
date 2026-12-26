@@ -144,6 +144,21 @@ func Test_run(t *testing.T) {
 			assert.FileExists(t, filepath.Join(root, snapshotFile))
 		})
 
+		t.Run("後片付けに失敗したら、成功の文を出さない", func(t *testing.T) {
+			t.Parallel()
+
+			root := removedTree(t)
+			locked := filepath.Join(root, "scripts/setup")
+			require.NoError(t, os.Chmod(locked, 0o500))
+			t.Cleanup(func() { assert.NoError(t, os.Chmod(locked, 0o700)) })
+
+			var out bytes.Buffer
+
+			require.ErrorContains(t, run(t.Context(), root, nil, &out), snapshotFile+" を消せません")
+
+			assert.NotContains(t, out.String(), "✅")
+		})
+
 		t.Run("撤去の記録が無ければ失敗し、自分を残す", func(t *testing.T) {
 			t.Parallel()
 
@@ -181,6 +196,39 @@ func Test_collect(t *testing.T) {
 			assert.Equal(t, "cmd/job.go:2:// UserCount\n", got.dangling)
 			assert.Equal(t, []string{"openapi/components/schemas/Health.yaml"}, got.components)
 			assert.True(t, got.reachable["openapi/components/schemas/Health.yaml"])
+		})
+
+		t.Run("撤去したサンプルの名前を、1 つずつ残留として拾う", func(t *testing.T) {
+			t.Parallel()
+
+			root := removedTree(t)
+			writeFile(t, root, "internal/names.go", "usercount\nuserpurge\nproductimagegc\nwithdrawalarchive\nuser_roles\nprefecture\ninquiry\n")
+
+			got, err := collect(t.Context(), root)
+
+			require.NoError(t, err)
+			assert.Equal(t, `internal/names.go:1:usercount
+			internal/names.go:2:userpurge
+			internal/names.go:3:productimagegc
+			internal/names.go:4:withdrawalarchive
+			internal/names.go:5:user_roles
+			internal/names.go:6:prefecture
+			internal/names.go:7:inquiry
+			`, got.dangling)
+		})
+
+		t.Run("生成物と、Go でないファイルと、走査の外は拾わない", func(t *testing.T) {
+			t.Parallel()
+
+			root := removedTree(t)
+			writeFile(t, root, "internal/a.gen.go", "// usercount\n")
+			writeFile(t, root, "internal/README.md", "usercount\n")
+			writeFile(t, root, "pkg/a.go", "// usercount\n")
+
+			got, err := collect(t.Context(), root)
+
+			require.NoError(t, err)
+			assert.Empty(t, got.dangling)
 		})
 	})
 

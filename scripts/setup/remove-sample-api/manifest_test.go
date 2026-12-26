@@ -75,6 +75,14 @@ func Test_sampleDomains(t *testing.T) {
 			}
 		})
 
+		t.Run("最上位のディレクトリを、丸ごと登録していない", func(t *testing.T) {
+			t.Parallel()
+
+			for _, rel := range registeredPaths() {
+				assert.Contains(t, rel, "/")
+			}
+		})
+
 		t.Run("同じパスを二重に登録していない", func(t *testing.T) {
 			t.Parallel()
 
