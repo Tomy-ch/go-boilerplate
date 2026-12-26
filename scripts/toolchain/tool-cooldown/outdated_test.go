@@ -307,7 +307,7 @@ func Test_goModuleVersions(t *testing.T) {
 
 		t.Run("版の一覧でない本文はエラーにする", func(t *testing.T) {
 			t.Parallel()
-			client := upstreamStub(t, map[string]string{"/example.com/mod/@v/list": "version-unavailable\n"})
+			client := upstreamStub(t, map[string]string{"/example.com/mod/@v/list": "v1.2.3,\n"})
 
 			_, _, err := goModuleVersions(t.Context(), client, "example.com/mod")
 
@@ -738,6 +738,31 @@ func Test_goModuleReleases(t *testing.T) {
 			require.ErrorIs(t, err, errUpstreamStatus)
 		})
 
+		t.Run("公開時刻の無い版が在れば、残りを引けてもエラーを返す", func(t *testing.T) {
+			t.Parallel()
+			client := upstreamStub(t, map[string]string{
+				"/example.com/mod/@v/list":        "v1.1.0\nv1.2.0\n",
+				"/example.com/mod/@v/v1.2.0.info": `{}`,
+				"/example.com/mod/@v/v1.1.0.info": `{"Time":"` + daysAgo(40) + `"}`,
+			})
+
+			_, err := goModuleReleases(t.Context(), client, "example.com/mod")
+
+			require.ErrorIs(t, err, errNoPublishTime)
+		})
+
+		t.Run("親のモジュールの日付を代わりに使わない", func(t *testing.T) {
+			t.Parallel()
+			client := upstreamStub(t, map[string]string{
+				"/example.com/parent/child/@v/list":  "v1.2.0\n",
+				"/example.com/parent/@v/v1.2.0.info": `{"Time":"` + daysAgo(40) + `"}`,
+			})
+
+			_, err := goModuleReleases(t.Context(), client, "example.com/parent/child")
+
+			require.ErrorIs(t, err, errNotFound)
+		})
+
 		t.Run("モジュールが無ければエラーを返す", func(t *testing.T) {
 			t.Parallel()
 
@@ -932,6 +957,9 @@ func Test_reportOutdated(t *testing.T) {
 			}, options{}, outdatedNow)
 
 			require.ErrorIs(t, err, errInconclusive)
+			assert.Contains(t, err.Error(), "pypi:pkg@1.1.0")
+			assert.NotContains(t, err.Error(), "npm:pkg")
+			assert.Contains(t, err.Error(), "再実行")
 			assert.NoFileExists(t, output, "0 件と渡すと、更新を知らせる issue が閉じる")
 		})
 

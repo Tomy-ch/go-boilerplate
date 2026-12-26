@@ -119,8 +119,8 @@ var (
 	pyRequirementRe = regexp.MustCompile(
 		`^([A-Za-z0-9][A-Za-z0-9._\-]*(?:\[[^\]]*\])?)\s*==\s*([A-Za-z0-9][A-Za-z0-9.\-+!]*)`,
 	)
-	// goVersionRe は、Go のモジュールの版の先頭（`v1.2.3`）に一致する。
-	goVersionRe = regexp.MustCompile(`^v\d+\.\d+\.\d+`)
+	// goVersionRe は、Go のモジュールの版（`v1.2.3`、`v1.2.3-rc.1`）の全体に一致する。
+	goVersionRe = regexp.MustCompile(`^v\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.\-+]+)?$`)
 	// pyNameSepRe は PyPI の名前正規化（`-` `_` `.` の連続を `-` 1 つへ寄せる / PEP 503）。
 	pyNameSepRe = regexp.MustCompile(`[-_.]+`)
 	// bypassLineRe は `"key@version" = { expires = ..., issue = ..., reason = "..." }` を読む。
@@ -381,7 +381,7 @@ func parsePyRequirements(content []byte) ([]tool, error) {
 		m := pyDeclarationRe.FindStringSubmatch(trimmed)
 		if m == nil {
 			unreadable = cmp.Or(unreadable, xerrors.Wrap(errUnreadableLine, fmt.Sprintf(
-				"%d 行目: %q（宣言は <name>==<version> の形で、版を 1 つに決めて書いてください）", lineNo, trimmed,
+				"%d 行目: %q（宣言は <name>==<version> の形で、版を 1 つに決めて書いてください。環境マーカーは扱えません。; から後ろを消してください）", lineNo, trimmed,
 			)))
 			continue
 		}
@@ -850,15 +850,11 @@ func githubReleaseAt(ctx context.Context, client *http.Client, repo, version str
 // proxy が知るのはモジュールパスなので、解決するまで末尾要素を落としながら遡る。遡るのは、proxy が
 // そのパスを知らなかったときだけ。
 func goModuleAt(ctx context.Context, client *http.Client, pkg, version string) (time.Time, error) {
-	var body struct {
-		//nolint:tagliatelle // module proxy の応答フィールド名
-		Time time.Time `json:"Time"`
-	}
 	var lastErr error
 	for path := pkg; strings.Contains(path, "/"); path = path[:strings.LastIndex(path, "/")] {
-		err := getJSON(ctx, client, goProxyBase+escapeModulePath(path)+"/@v/v"+version+".info", &body)
+		at, err := goModuleInfo(ctx, client, path, version)
 		if err == nil {
-			return body.Time, nil
+			return at, nil
 		}
 		if !xerrors.Is(err, errNotFound) {
 			return time.Time{}, err
@@ -872,6 +868,22 @@ func goModuleAt(ctx context.Context, client *http.Client, pkg, version string) (
 		return time.Time{}, xerrors.Wrap(errNotFound, pkg+"@"+version)
 	}
 	return time.Time{}, lastErr
+}
+
+// goModuleInfo は、モジュールパスが path の版の公開時刻を返す。
+func goModuleInfo(ctx context.Context, client *http.Client, path, version string) (time.Time, error) {
+	var body struct {
+		//nolint:tagliatelle // module proxy の応答フィールド名
+		Time time.Time `json:"Time"`
+	}
+	url := goProxyBase + escapeModulePath(path) + "/@v/v" + version + ".info"
+	if err := getJSON(ctx, client, url, &body); err != nil {
+		return time.Time{}, err
+	}
+	if body.Time.IsZero() {
+		return time.Time{}, xerrors.Wrap(errNoPublishTime, url)
+	}
+	return body.Time, nil
 }
 
 // escapeModulePath は module path を proxy のパス表記へ変換する。proxy は大文字を `!` + 小文字で

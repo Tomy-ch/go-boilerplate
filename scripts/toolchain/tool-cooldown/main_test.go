@@ -480,6 +480,8 @@ func Test_parsePyRequirements(t *testing.T) {
 			t.Parallel()
 			_, err := parsePyRequirements([]byte("sqlfluff==4.6.0 ; python_version >= '3.12'\n"))
 			require.ErrorIs(t, err, errUnreadableLine)
+			assert.Contains(t, err.Error(), "1 行目")
+			assert.Contains(t, err.Error(), "環境マーカーは扱えません")
 		})
 
 		t.Run("空白を挟まない # は版の一部とみなしてエラーにする", func(t *testing.T) {
@@ -1338,7 +1340,7 @@ func Test_addedFrom(t *testing.T) {
 
 		t.Run("base の Python 宣言を読めなければ、同じ版の固定も追加として返す", func(t *testing.T) {
 			t.Parallel()
-			got, err := addedFrom([]declaration{{path: "python/sqlfluff.in", content: []byte("sqlfluff==4.6.0 ;\n")}},
+			got, err := addedFrom([]declaration{{path: "python/sqlfluff.in", content: []byte("sqlfluff==4.6.0 ; python_version >= '3.12'\n")}},
 				[]tool{{key: "pypi:sqlfluff", version: "4.6.0"}})
 			require.NoError(t, err)
 			require.Len(t, got, 1)
@@ -1732,6 +1734,43 @@ func Test_goModuleAt(t *testing.T) {
 			at, err := goModuleAt(t.Context(), client, "mockgen", "0.6.0")
 			require.ErrorIs(t, err, errNotFound)
 			assert.True(t, at.IsZero())
+		})
+	})
+}
+
+func Test_goModuleInfo(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("版の公開時刻を返す", func(t *testing.T) {
+			t.Parallel()
+			client := fakeUpstream(t, respondJSON("/go.uber.org/mock/@v/v0.6.0.info", `{"Time":"2026-07-20T00:00:00Z"}`))
+
+			at, err := goModuleInfo(t.Context(), client, "go.uber.org/mock", "0.6.0")
+			require.NoError(t, err)
+			assert.Equal(t, "2026-07-20T00:00:00Z", at.Format(time.RFC3339))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("版が無ければ、親のモジュールに在ってもエラーを返す", func(t *testing.T) {
+			t.Parallel()
+			client := fakeUpstream(t, respondJSON("/go.uber.org/mock/@v/v0.6.0.info", `{"Time":"2026-07-20T00:00:00Z"}`))
+
+			_, err := goModuleInfo(t.Context(), client, "go.uber.org/mock/mockgen", "0.6.0")
+			require.ErrorIs(t, err, errNotFound)
+		})
+
+		t.Run("応答に公開時刻が無ければエラーを返す", func(t *testing.T) {
+			t.Parallel()
+			client := fakeUpstream(t, respondJSON("/go.uber.org/mock/@v/v0.6.0.info", `{}`))
+
+			_, err := goModuleInfo(t.Context(), client, "go.uber.org/mock", "0.6.0")
+			require.ErrorIs(t, err, errNoPublishTime)
 		})
 	})
 }
@@ -2353,14 +2392,17 @@ func Test_run(t *testing.T) {
 		})
 
 		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
-		t.Run("outdated は、上流を確認できず更新も無ければ、件数を渡さずに失敗にする", func(t *testing.T) {
-			useMiseWorkTree(t, miseOneAquaTool)
+		t.Run("outdated は、一部の上流を確認できず更新も無ければ、件数を渡さずに失敗にする", func(t *testing.T) {
+			useMiseWorkTree(t, miseOneAquaTool+"\"aqua:owner/missing\" = \"1.0.0\"\n")
 			output := filepath.Join(t.TempDir(), "output")
 			t.Setenv("GITHUB_OUTPUT", output)
+			client := fakeUpstream(t, respondJSON("/repos/owner/repo/releases",
+				`[{"tag_name":"v1.2.3","published_at":"`+aged+`T00:00:00Z"}]`))
 
-			_, err := runCaptured(t, []string{"outdated"}, offlineClient(), now)
+			_, err := runCaptured(t, []string{"outdated"}, client, now)
 
 			require.ErrorIs(t, err, errInconclusive)
+			assert.Contains(t, err.Error(), "aqua:owner/missing@1.0.0")
 			assert.NoFileExists(t, output)
 		})
 

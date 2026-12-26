@@ -192,7 +192,7 @@ func goModuleReleases(ctx context.Context, client *http.Client, pkg string) ([]r
 	out := make([]release, 0, len(versions))
 	var lastErr error
 	for _, v := range versions {
-		at, atErr := goModuleAt(ctx, client, base, v)
+		at, atErr := goModuleInfo(ctx, client, base, v)
 		if xerrors.Is(atErr, errNotFound) {
 			lastErr = atErr
 
@@ -420,11 +420,14 @@ func reportOutdated(client *http.Client, declared []tool, opt options, now time.
 	cands := surveyOutdated(ctx, client, resolved, now)
 	body := outdatedReport(cands, now)
 
-	var actionable, held, failed int
+	var (
+		actionable, held int
+		unchecked        []string
+	)
 	for _, c := range cands {
 		switch {
 		case c.err != nil:
-			failed++
+			unchecked = append(unchecked, c.tool.id())
 			log.Printf("⚠️ %s（%s）の上流を確認できませんでした: %v", c.tool.id(), c.tool.backend, c.err)
 		case c.actionable():
 			actionable++
@@ -433,6 +436,7 @@ func reportOutdated(client *http.Client, declared []tool, opt options, now time.
 		}
 	}
 
+	failed := len(unchecked)
 	log.Printf("ℹ️ tool-cooldown outdated: 対象 %d 件 / ランタイム除外 %d 件 / 窓 GitHub %d 日・レジストリ %d 日",
 		len(resolved), len(skipped), releaseWindowDays, registryWindowDays)
 	log.Printf("ℹ️ 今すぐ上げられる %d 件 / 窓待ち %d 件 / 上流を確認できず %d 件", actionable, held, failed)
@@ -444,7 +448,8 @@ func reportOutdated(client *http.Client, declared []tool, opt options, now time.
 	}
 	if failed > 0 && actionable == 0 {
 		return xerrors.Wrap(errInconclusive, fmt.Sprintf(
-			"❌ tool-cooldown outdated: 更新できるものは見つかりませんでしたが、対象 %d 件のうち %d 件の上流を確認できていません。上流に届くかを確かめて再実行してください", len(cands), failed,
+			"❌ tool-cooldown outdated: 更新できるものは見つかりませんでしたが、対象 %d 件のうち %d 件（%s）の上流を確認できていません。"+
+				"一時的な通信の失敗なら、再実行すれば通ります", len(cands), failed, strings.Join(unchecked, ", "),
 		))
 	}
 	// 起票するかどうかは呼び出し側の判断なので、件数だけを渡す。
