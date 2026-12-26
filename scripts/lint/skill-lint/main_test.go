@@ -309,7 +309,18 @@ func Test_inspectClaudeMarkdown(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("訳も含めて参照を調べる", func(t *testing.T) {
+		t.Run("本文の参照を調べる", func(t *testing.T) {
+			t.Parallel()
+
+			files := soundFiles()
+			files[".claude/a.md"] = &fstest.MapFile{Data: []byte("`make ghost`")}
+			findings, err := inspectClaudeMarkdown(openFiles(t, files), environment{markdown: []string{".claude/a.md"}})
+			require.NoError(t, err)
+			assert.Len(t, findings, 1)
+		})
+
+		// doc-pair:begin
+		t.Run("訳の参照も調べる", func(t *testing.T) {
 			t.Parallel()
 
 			files := soundFiles()
@@ -318,6 +329,7 @@ func Test_inspectClaudeMarkdown(t *testing.T) {
 			require.NoError(t, err)
 			assert.Len(t, findings, 1)
 		})
+		// doc-pair:end
 	})
 }
 

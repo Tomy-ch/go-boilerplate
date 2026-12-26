@@ -26,8 +26,10 @@ export const REMOVED_PATHS: readonly string[] = [
   ".agents/cluster",
   "scripts/lint/doc-ref-lint/translation.go",
   "scripts/lint/doc-ref-lint/translation_test.go",
-  "scripts/skill-lint/core.ts",
-  "scripts/skill-lint/core.test.ts",
+  "scripts/lint/skill-lint/core.go",
+  "scripts/lint/skill-lint/core_test.go",
+  "scripts/lint/skill-lint/translation.go",
+  "scripts/lint/skill-lint/translation_test.go",
 ];
 
 /**

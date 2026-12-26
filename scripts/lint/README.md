@@ -63,8 +63,8 @@ shared skills the two heading sets do not overlap at all. Existence parity has f
 exceptions to declare, and still catches the failure that matters: a skill merged into one
 environment only.
 
-A skill that intentionally lives in one environment goes in the `PLATFORM_ONLY_SKILLS` map in
-`skill-lint/checks.ts` **with a reason**. An entry with an empty reason fails, and so does one whose skill
+A skill that intentionally lives in one environment goes in the `platformOnlySkills` list in
+`skill-lint/allowlist.go` **with a reason**. An entry with an empty reason fails, and so does one whose skill
 has since appeared in both environments (or in neither) — so the exception list cannot outlive the
 exception. **This is the canonical description of the mechanism; other documents link here rather
 than restating it.**
@@ -84,7 +84,7 @@ deliberately one-sided, so an exception map for them would carry no entries — 
 when a real case appears, not before.
 
 A skill this repository does not write is excluded from every check above through the
-`EXTERNAL_SKILLS` map in `skill-lint/checks.ts`, also with a reason. Those skills are installed from
+`externalSkills` list in `skill-lint/allowlist.go`, also with a reason. Those skills are installed from
 a pinned package by [`.claude/scripts/bootstrap-external-skills.sh`](../../.claude/README.md) and are
 gitignored, so their frontmatter, their translation pair, and the paths they reference are all
 decided upstream — most of those paths are artifacts that exist only after a run. Checking them
