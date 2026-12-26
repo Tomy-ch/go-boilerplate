@@ -76,7 +76,7 @@ func readTree(t *testing.T, root string) map[string]string {
 func read(t *testing.T, root, rel string) string {
 	t.Helper()
 
-	content, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+	content, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel))) //nolint:gosec // テスト内で組み立てたパス
 	require.NoError(t, err)
 
 	return string(content)
