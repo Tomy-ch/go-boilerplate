@@ -15,7 +15,6 @@ import (
 
 const lonelySpan = "1 \"lonely\" kind=internal status=Unset:\"\" scope=\"testkit\" trace=T1 parent=none\n"
 
-// record は、名前が name の span を 1 つ開始して終了します。
 func record(ctx context.Context, rec *SpanRecorder, name string) context.Context {
 	ctx, end := rec.StartSpan(ctx, name)
 	end()

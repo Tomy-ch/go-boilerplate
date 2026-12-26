@@ -16,7 +16,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// TestClientSecretOutput は、クエリとヘッダーに載せた秘密の値が、返すエラーにも span にも出ないことを検証します。
 func TestClientSecretOutput(t *testing.T) {
 	t.Parallel()
 
@@ -26,7 +25,6 @@ func TestClientSecretOutput(t *testing.T) {
 		headerSecret            = "synthetic-header-secret"
 	)
 
-	// call は、url へ秘密の値を載せて送り、返ったエラーと、その span の描画を返します。
 	call := func(t *testing.T, url string) (string, error) {
 		t.Helper()
 

@@ -29,15 +29,13 @@ var (
 	logStack      = regexp.MustCompile(`(?m)^stacktrace=\[".+"\]$`)
 )
 
-// queryOutput は、実 DB へ問い合わせた接続と、その span とログの記録です。
 type queryOutput struct {
 	db    DatabaseDriver
 	spans *testkit.SpanRecorder
 	logs  func() string
 }
 
-// newQueryOutput は、本番と同じ計装を結線した、接続を 1 本だけ持つ queryOutput を返します。
-// 接続の確立は記録に含めません。
+// newQueryOutput は、初期接続までのログを除いた queryOutput を返します。
 func newQueryOutput(t *testing.T, slowThreshold time.Duration) queryOutput {
 	t.Helper()
 

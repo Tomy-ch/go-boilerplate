@@ -21,7 +21,6 @@ import (
 	"go.uber.org/mock/gomock"
 )
 
-// poolConnLifetime は、寿命切れを短い時間で起こすための接続の寿命です。
 const poolConnLifetime = 200 * time.Millisecond
 
 func TestNew(t *testing.T) {
@@ -50,7 +49,6 @@ func unlabeledValues(t *testing.T, g prometheus.Gatherer) map[string]float64 {
 	return got
 }
 
-// assertStatExported は、stat の各値が、対応する名前の系列としてラベル無しで出力されることを確かめます。
 func assertStatExported(t *testing.T, stat *pgxpool.Stat) {
 	t.Helper()
 
@@ -75,8 +73,7 @@ func assertStatExported(t *testing.T, stat *pgxpool.Stat) {
 	}, unlabeledValues(t, reg))
 }
 
-// newRecyclingPool は、寿命と待機の上限が短い専用の接続プールを返します。
-// 接続を張る直前に beforeConnect を呼びます。
+// newRecyclingPool は、接続を張る直前に beforeConnect を呼ぶプールを返します。
 func newRecyclingPool(t *testing.T, beforeConnect func(context.Context) error) *pgxpool.Pool {
 	t.Helper()
 
@@ -112,7 +109,7 @@ func expireByLifetime(t *testing.T, pool *pgxpool.Pool) {
 	second.Release()
 }
 
-// expireByIdle は、待機の上限による破棄が寿命による破棄より多くなり、プールが空になるまで接続を使い捨てます。
+// expireByIdle は、待機の上限による破棄が寿命切れによる破棄を上回るまで接続を使い捨てます。
 func expireByIdle(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
 

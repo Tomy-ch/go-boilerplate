@@ -52,24 +52,20 @@ var (
 	//go:embed testdata/o11y/signin_panic.golden
 	signInPanicSpansGolden string
 
-	// ephemeralPort は、起動のたびに変わる待受ポートと接続元ポートの属性です。
 	ephemeralPort = regexp.MustCompile(`((?:server|network\.peer)\.port)=INT64:"[1-9][0-9]*"`)
 )
 
-// startUsecase は、サインイン開始だけを関数で差し替えたユースケースです。
 type startUsecase struct {
 	signinusecase.Usecase
 
 	start func(ctx context.Context) (signinusecase.Result, error)
 }
 
-// Start は、差し替えた関数へ ctx を渡します。
 func (u startUsecase) Start(ctx context.Context, _ signinusecase.StartParams) (signinusecase.Result, error) {
 	return u.start(ctx)
 }
 
-// tracedEcho は、本番のトレースと panic 復帰のミドルウェアを配線した Echo と、その span の記録器を返します。
-// トレースのミドルウェアは OTel の global から provider を取るため、呼び出し元は直列に走る必要があります。
+// tracedEcho を使うテストは直列に実行します。トレースのミドルウェアが OTel の global から provider を取るためです。
 func tracedEcho(t *testing.T) (*echo.Echo, *testkit.SpanRecorder) {
 	t.Helper()
 
@@ -91,7 +87,6 @@ func tracedEcho(t *testing.T) (*echo.Echo, *testkit.SpanRecorder) {
 	return e, rec
 }
 
-// tracedSignIns は、service を呼ぶサインイン開始のサーバーと、その span の記録器を返します。
 func tracedSignIns(
 	t *testing.T, start func(ctx context.Context) (signinusecase.Result, error),
 ) (*Server, *testkit.SpanRecorder) {
@@ -112,7 +107,6 @@ func tracedSignIns(
 	return StartServer(t, e), rec
 }
 
-// postSignIn は、traceparent と Baggage を添えてサインイン開始を呼びます。
 func postSignIn(srv *Server, body, traceparent string) *http.Response {
 	headers := http.Header{serviceHeader: {serviceFixture}}
 	headers.Set("Baggage", "tenant=example")
@@ -128,14 +122,12 @@ func renderBoundary(rec *testkit.SpanRecorder) string {
 	return ephemeralPort.ReplaceAllString(rec.Render(), `$1=INT64:"<port>"`)
 }
 
-// expandSizes は、期待値の <request> と <response> を本文の長さへ展開します。
 func expandSizes(golden, request, response string) string {
 	return strings.NewReplacer(
 		"<request>", strconv.Itoa(len(request)), "<response>", strconv.Itoa(len(response)),
 	).Replace(golden)
 }
 
-// responseText は、応答の本文を文字列で返します。
 func responseText(t *testing.T, res *http.Response) string {
 	t.Helper()
 

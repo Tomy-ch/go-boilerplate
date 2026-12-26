@@ -29,7 +29,6 @@ type SpanRecorder struct {
 	spans []sdktrace.ReadOnlySpan
 }
 
-// spanLabels は、記録した ID に付けた、実行のたびに変わらない名前です。
 type spanLabels struct {
 	traces map[trace.TraceID]string
 	spans  map[trace.SpanID]string
@@ -155,7 +154,6 @@ func labelSpans(spans []sdktrace.ReadOnlySpan) spanLabels {
 	return labels
 }
 
-// name は、sc が指す span の名前を返します。
 func (l spanLabels) name(sc trace.SpanContext) string {
 	if !sc.IsValid() {
 		return "none"
@@ -191,7 +189,7 @@ func renderSpan(s sdktrace.ReadOnlySpan, labels spanLabels) string {
 	return b.String()
 }
 
-// renderAttributeLines は、属性を 1 行に 1 つ、キーの順に描画します。SDK は属性の順序を保証しません。
+// SDK は属性の順序を保証しないため、比較用の出力ではキー順にそろえます。
 func renderAttributeLines(attrs []attribute.KeyValue, indent string) string {
 	sorted := slices.SortedStableFunc(slices.Values(attrs), func(a, b attribute.KeyValue) int {
 		return strings.Compare(string(a.Key), string(b.Key))

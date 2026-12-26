@@ -34,7 +34,6 @@ var (
 	httpClientFailedGolden string
 )
 
-// upstream は、受け取った要求を順に保持するテスト用の送信先です。
 type upstream struct {
 	*httptest.Server
 
@@ -64,7 +63,6 @@ func newUpstream(t *testing.T, status int, location string) *upstream {
 	return u
 }
 
-// requests は、受け取った要求を返します。
 func (u *upstream) requests() []*http.Request {
 	u.mu.Lock()
 	defer u.mu.Unlock()
@@ -72,7 +70,7 @@ func (u *upstream) requests() []*http.Request {
 	return append([]*http.Request(nil), u.received...)
 }
 
-// render は、起動のたびに変わる待受ポートだけを伏せて rec を描画します。
+// render は、待受ポートの数字列を <port> に置き換えて rec を描画します。
 func (u *upstream) render(t *testing.T, rec *testkit.SpanRecorder) string {
 	t.Helper()
 
@@ -82,8 +80,7 @@ func (u *upstream) render(t *testing.T, rec *testkit.SpanRecorder) string {
 	return strings.ReplaceAll(rec.Render(), parsed.Port(), "<port>")
 }
 
-// callOutbound は、SDK 向けの client で /start を呼び、本文を閉じた応答とエラーを返します。
-// ctx の span と Baggage の下で、クエリとヘッダーに秘密の値を載せます。
+// callOutbound は、応答が得られた場合、本文を読み切って閉じてから返します。
 func callOutbound(ctx context.Context, t *testing.T, rec *testkit.SpanRecorder, u *upstream) (*http.Response, error) {
 	t.Helper()
 
