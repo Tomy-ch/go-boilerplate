@@ -26,8 +26,8 @@ rules:
     ignore:
       - claude.yaml
 
-  # Asks for `uses: $/...` in place of `uses: ./...`. The pinned actionlint, 1.7.12, rejects
-  # `$/`, and GitHub Enterprise Server does not support it, so a project built from this
+  # Asks for `uses: $/...` in place of `uses: ./...`. The pinned actionlint rejects `$/`,
+  # and GitHub Enterprise Server does not support it, so a project built from this
   # template could not run its workflows there. Remove this entry when the pinned actionlint
   # and GitHub Enterprise Server both accept `$/`.
   self-repository:
