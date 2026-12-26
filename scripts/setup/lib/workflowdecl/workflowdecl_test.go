@@ -284,18 +284,20 @@ func Test_removeChecks(t *testing.T) {
 
 			got, err := removeChecks(`{"z":1,"checks":[`+checkAlways+","+checkSonar+","+checkSQL+`],"a":"<&>"}`, []string{"sonarqube.yaml", "sql-lint.yaml"})
 			require.NoError(t, err)
-			assert.Equal(t, `{
-			  "z": 1,
-			  "checks": [
-			    {
-			      "name": "always",
-			      "workflow": "always.yaml",
-			      "always": "a < b & c"
-			    }
-			  ],
-			  "a": "<&>"
-			}
-			`, got)
+			assert.Equal(t, strings.Join([]string{
+				`{`,
+				`  "z": 1,`,
+				`  "checks": [`,
+				`    {`,
+				`      "name": "always",`,
+				`      "workflow": "always.yaml",`,
+				`      "always": "a < b & c"`,
+				`    }`,
+				`  ],`,
+				`  "a": "<&>"`,
+				`}`,
+				"",
+			}, "\n"), got)
 		})
 
 		t.Run("該当が無ければ、整形も含めて本文を変えない", func(t *testing.T) {
@@ -324,6 +326,13 @@ func Test_removeChecks(t *testing.T) {
 
 			_, err := removeChecks(`{"checks":{}}`, nil)
 			require.ErrorContains(t, err, "checks が配列ではありません")
+		})
+
+		t.Run("checks が null なら、空とみなさずに失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := removeChecks(`{"checks":null}`, nil)
+			require.ErrorIs(t, err, errNoChecks)
 		})
 
 		t.Run("検査がオブジェクトでなければ失敗する", func(t *testing.T) {

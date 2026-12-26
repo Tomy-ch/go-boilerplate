@@ -451,7 +451,7 @@ func Test_stripDeclarations(t *testing.T) {
 			t.Parallel()
 
 			root := t.TempDir()
-			write(t, root, ".makefiles/README.md", enclosed(localizationMarker, "説明\n"))
+			write(t, root, ".makefiles/README.md", enclosed(localizationMarker, "説明\n")+"本文\n")
 			write(t, root, "other.mk", enclosed(localizationMarker, "A = 1\n"))
 
 			var report strings.Builder
