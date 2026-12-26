@@ -1,0 +1,125 @@
+// Package main は、サンプル API を撤去する。宣言したパスを消し、残るファイルから印の区間を落とす。
+package main
+
+import (
+	"io"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"go-boilerplate/pkg/xerrors"
+	"go-boilerplate/scripts/setup/lib/cliargs"
+	"go-boilerplate/scripts/setup/lib/files"
+	"go-boilerplate/scripts/setup/lib/markerbaseline"
+	"go-boilerplate/scripts/setup/lib/workflowdecl"
+)
+
+const toolName = "remove-sample-api"
+
+func main() {
+	os.Exit(cliargs.Main(run, os.Args[1:], os.Stdout, os.Stderr))
+}
+
+func run(root string, args []string, stdout, stderr io.Writer) error {
+	flags, dryRun := cliargs.New(toolName, stderr)
+	if _, err := cliargs.Parse(flags, args, 0); err != nil {
+		return err
+	}
+
+	var report strings.Builder
+
+	failure := remove(root, *dryRun, &report)
+	_, err := io.WriteString(stdout, report.String())
+
+	if failure != nil {
+		return failure
+	}
+
+	return xerrors.Wrap(err, "結果を書き出せません")
+}
+
+func remove(root string, dryRun bool, report *strings.Builder) error {
+	report.WriteString(describeStart(root, dryRun))
+
+	hasBaseline, err := baselineExists(root)
+	if err != nil {
+		return err
+	}
+
+	// 印の誤りと読めない宣言は、ファイルを消す前に見つける。
+	stripped, err := stripFiles(root, dryRun)
+	if err != nil {
+		return err
+	}
+
+	undeclared, err := workflowdecl.Drop(root, registeredPaths(), dryRun)
+	if err != nil {
+		return err
+	}
+
+	deleted, err := files.Remove(root, registeredPaths(), dryRun)
+	if err != nil {
+		return err
+	}
+
+	report.WriteString(describeRemoval(removal{deleted: deleted, stripped: stripped, undeclared: undeclared}, dryRun))
+
+	if dryRun {
+		report.WriteString(describeDryRunEnd())
+
+		return nil
+	}
+
+	return finish(root, hasBaseline, deleted, report)
+}
+
+// finish は、撤去した後の木に合わせて記録を書き、空になった置き場と、使う道具の無くなった部品を片付ける。
+func finish(root string, hasBaseline bool, deleted []string, report *strings.Builder) error {
+	shared, err := unusedSharedPaths(root)
+	if err != nil {
+		return err
+	}
+
+	if err := writeSnapshot(root, append(registeredPaths(), shared...)); err != nil {
+		return err
+	}
+
+	if hasBaseline {
+		if err := rewriteBaseline(root); err != nil {
+			return err
+		}
+
+		report.WriteString("🧹 マーカー行のベースラインを撤去後のツリーで引き直しました。\n")
+	}
+
+	report.WriteString(describeEmptied(removeEmptyDirectories(root, deleted)))
+
+	removed, err := files.Remove(root, shared, false)
+	if err != nil {
+		return err
+	}
+
+	report.WriteString(describeShared(removed))
+	report.WriteString(describeEnd())
+
+	return nil
+}
+
+func baselineExists(root string) (bool, error) {
+	_, err := markerbaseline.Read(filepath.Join(root, filepath.FromSlash(markerbaseline.File)))
+	if xerrors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+
+	return err == nil, err
+}
+
+func rewriteBaseline(root string) error {
+	counted, err := markerbaseline.Scan(root)
+	if err != nil {
+		return err
+	}
+
+	return markerbaseline.Write(filepath.Join(root, filepath.FromSlash(markerbaseline.File)), counted)
+}
