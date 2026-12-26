@@ -115,6 +115,7 @@ func TestResolver_Resolve(t *testing.T) {
 			got, err := r.Resolve(t.Context())
 			require.NoError(t, err)
 			assert.Equal(t, GitUnavailable, got.Git)
+			assert.Empty(t, got.SchemaGenDB, "主 checkout の生成用データベースを指させない")
 			assert.Empty(t, got.InfraNoRecreate)
 		})
 
@@ -140,11 +141,23 @@ func TestResolver_Resolve(t *testing.T) {
 			assert.False(t, got.SlotHeld)
 			assert.Equal(t, "local", got.DBLocal)
 			assert.Equal(t, "test", got.DBTest)
+			assert.Equal(t, "gen_schema", got.SchemaGenDB)
 			assert.Equal(t, "gobp-app-go-boilerplate", got.AppProject)
 			assert.Equal(t, "http://localhost:2010/default", got.AuthIssuer)
 			assert.Equal(t, "local", got.RealtimeTableSuffix, "スロットが無ければ埋め込み env の基底名のまま")
 			assert.Equal(t, "realtime-local", got.RealtimeQueuePrefix)
 			assert.Equal(t, "arn:aws:sns:us-east-1:000000000000:realtime-fanout-local", got.RealtimeTopic)
+		})
+
+		t.Run("スロット未取得のリンク worktree には生成用データベースを割り当てない", func(t *testing.T) {
+			t.Parallel()
+
+			r, _ := newResolver(t, t.TempDir(), probeStub{dirs: "/repo/.git/worktrees/wt3\n/repo/.git\n"})
+
+			got, err := r.Resolve(t.Context())
+			require.NoError(t, err)
+			assert.False(t, got.SlotHeld)
+			assert.Empty(t, got.SchemaGenDB, "主 checkout の生成用データベースを指させない")
 		})
 
 		t.Run("スロット取得済みならスロットの値を所有データベース・プロジェクトとする", func(t *testing.T) {
@@ -159,6 +172,7 @@ func TestResolver_Resolve(t *testing.T) {
 			assert.True(t, got.SlotHeld)
 			assert.Equal(t, "wt3_local", got.DBLocal)
 			assert.Equal(t, "wt3_test", got.DBTest)
+			assert.Equal(t, "gen_schema_wt3", got.SchemaGenDB)
 			assert.Equal(t, "gobp-wt-3", got.AppProject)
 			assert.Equal(t, "http://localhost:2013/default", got.AuthIssuer)
 		})
@@ -168,7 +182,7 @@ func TestResolver_Resolve(t *testing.T) {
 
 			root := t.TempDir()
 			writeSlot(t, root, "SLOT=3\nDB_NAME_LOCAL=wt9_local\nDB_NAME_TEST=wt9_test\n"+
-				"MOCK_AUTH_HOST_PORT=2019\nSERVE_PROJECT=gobp-wt-9\n")
+				"SCHEMA_GEN_DB=gen_schema_wt9\nMOCK_AUTH_HOST_PORT=2019\nSERVE_PROJECT=gobp-wt-9\n")
 			r, _ := newResolver(t, root, probeStub{dirs: "/repo/.git/worktrees/wt3\n/repo/.git\n"})
 
 			got, err := r.Resolve(t.Context())
@@ -176,8 +190,25 @@ func TestResolver_Resolve(t *testing.T) {
 			assert.True(t, got.SlotHeld)
 			assert.Equal(t, "wt3_local", got.DBLocal)
 			assert.Equal(t, "wt3_test", got.DBTest)
+			assert.Equal(t, "gen_schema_wt3", got.SchemaGenDB)
 			assert.Equal(t, "gobp-wt-3", got.AppProject)
 			assert.Equal(t, "http://localhost:2013/default", got.AuthIssuer)
+		})
+
+		t.Run("主 checkout でもスロットを保持していれば、その番号の値を所有データベースとする", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			writeSlot(t, root, "SLOT=12\nDB_NAME_LOCAL=wt12_local\nDB_NAME_TEST=wt12_test\n")
+			r, _ := newResolverWithLease(t, root, probeStub{dirs: ".git\n.git\n"},
+				&LeaseProbe{OwnedBySelf: func(slot int) bool { return slot == 12 }})
+
+			got, err := r.Resolve(t.Context())
+			require.NoError(t, err)
+			assert.Equal(t, GitMainCheckout, got.Git)
+			assert.Equal(t, "wt12_local", got.DBLocal)
+			assert.Equal(t, "gen_schema_wt12", got.SchemaGenDB)
+			assert.Empty(t, got.InfraNoRecreate)
 		})
 
 		t.Run("Realtime の資源名をスロットごとの名前空間へ落とす", func(t *testing.T) {
@@ -206,6 +237,7 @@ func TestResolver_Resolve(t *testing.T) {
 			require.NoError(t, err)
 			assert.False(t, got.SlotHeld)
 			assert.Equal(t, "local", got.DBLocal)
+			assert.Empty(t, got.SchemaGenDB, "主 checkout の生成用データベースを指させない")
 			assert.Equal(t, "gobp-app-go-boilerplate", got.AppProject)
 		})
 
@@ -223,6 +255,7 @@ func TestResolver_Resolve(t *testing.T) {
 			assert.False(t, got.SlotHeld)
 			assert.Equal(t, "local", got.DBLocal)
 			assert.Equal(t, "test", got.DBTest)
+			assert.Empty(t, got.SchemaGenDB, "主 checkout の生成用データベースを指させない")
 			assert.Equal(t, "gobp-app-go-boilerplate", got.AppProject)
 			assert.Equal(t, "http://localhost:2010/default", got.AuthIssuer)
 		})
@@ -356,10 +389,23 @@ func TestResolver_PrintEnv(t *testing.T) {
 			require.NoError(t, r.PrintEnv(t.Context()))
 			assert.Contains(t, out.String(), "DB_LOCAL='wt3_local'\n")
 			assert.Contains(t, out.String(), "DB_TEST='wt3_test'\n")
+			assert.Contains(t, out.String(), "SCHEMA_GEN_DB='gen_schema_wt3'\n")
 			assert.Contains(t, out.String(), "APP_PROJECT='gobp-wt-3'\n")
 			assert.Contains(t, out.String(), "AUTH_ISSUER='http://localhost:2013/default'\n")
 			assert.Contains(t, out.String(), "INFRA_NO_RECREATE='--no-recreate'\n")
 			assert.Contains(t, out.String(), "GOBP_GIT_CONTEXT='linked-worktree'\n")
+		})
+
+		t.Run("リースを回収されていれば生成用データベースを空で出力する", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			writeSlot(t, root, slotFileContent)
+			r, out := newResolverWithLease(t, root, probeStub{dirs: "/repo/.git/worktrees/wt3\n/repo/.git\n"},
+				&LeaseProbe{OwnedBySelf: func(int) bool { return false }})
+
+			require.NoError(t, r.PrintEnv(t.Context()))
+			assert.Contains(t, out.String(), "SCHEMA_GEN_DB=''\n")
 		})
 
 		t.Run("単一 checkout では --no-recreate を渡さない", func(t *testing.T) {
@@ -484,6 +530,19 @@ func TestResolver_heldSlot(t *testing.T) {
 			root := t.TempDir()
 			writeSlot(t, root, "SLOT=abc\nDB_NAME_LOCAL=wt3_local\nDB_NAME_TEST=wt3_test\n")
 			r, _ := newResolver(t, root, probeStub{dirs: ".git\n.git\n"})
+
+			_, held := r.heldSlot()
+
+			assert.False(t, held)
+		})
+
+		t.Run("リースを持つのが宣言と別のスロットなら保持なしとする", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			writeSlot(t, root, slotFileContent)
+			r, _ := newResolverWithLease(t, root, probeStub{dirs: ".git\n.git\n"},
+				&LeaseProbe{OwnedBySelf: func(slot int) bool { return slot == 1 }})
 
 			_, held := r.heldSlot()
 
@@ -626,6 +685,7 @@ func TestRenderEnv(t *testing.T) {
 				Git:                 GitLinkedWorktree,
 				DBLocal:             "wt3_local",
 				DBTest:              "wt3_test",
+				SchemaGenDB:         "gen_schema_wt3",
 				AppProject:          "gobp-wt-3",
 				AuthIssuer:          "http://localhost:2013/default",
 				InfraNoRecreate:     noRecreateFlag,
@@ -637,6 +697,7 @@ func TestRenderEnv(t *testing.T) {
 			assert.Equal(t, "GOBP_GIT_CONTEXT='linked-worktree'\n"+
 				"DB_LOCAL='wt3_local'\n"+
 				"DB_TEST='wt3_test'\n"+
+				"SCHEMA_GEN_DB='gen_schema_wt3'\n"+
 				"APP_PROJECT='gobp-wt-3'\n"+
 				"AUTH_ISSUER='http://localhost:2013/default'\n"+
 				"INFRA_NO_RECREATE='--no-recreate'\n"+
@@ -681,6 +742,7 @@ func TestRenderValues(t *testing.T) {
 				SlotHeld:            true,
 				DBLocal:             "wt3_local",
 				DBTest:              "wt3_test",
+				SchemaGenDB:         "gen_schema_wt3",
 				AppProject:          "gobp-wt-3",
 				AuthIssuer:          "http://localhost:2013/default",
 				InfraNoRecreate:     noRecreateFlag,
@@ -693,6 +755,7 @@ func TestRenderValues(t *testing.T) {
 			assert.Contains(t, got, "slot held         : yes")
 			assert.Contains(t, got, "DB_LOCAL          : wt3_local")
 			assert.Contains(t, got, "DB_TEST           : wt3_test")
+			assert.Contains(t, got, "SCHEMA_GEN_DB     : gen_schema_wt3")
 			assert.Contains(t, got, "APP_PROJECT       : gobp-wt-3")
 			assert.Contains(t, got, "AUTH_ISSUER       : http://localhost:2013/default")
 			assert.Contains(t, got, "INFRA_NO_RECREATE : --no-recreate")
@@ -707,6 +770,7 @@ func TestRenderValues(t *testing.T) {
 			got := RenderValues(Values{Git: GitMainCheckout})
 
 			assert.Contains(t, got, "INFRA_NO_RECREATE : （渡さない）")
+			assert.Contains(t, got, "SCHEMA_GEN_DB     : （なし）")
 			assert.Contains(t, got, "slot held         : no")
 		})
 	})

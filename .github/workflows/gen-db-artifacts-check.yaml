@@ -18,6 +18,13 @@ on:
       - 'internal/cli/mergedml/**'
       - 'cmd/dump_schema.go'
       - 'cmd/merge_dml.go'
+      - 'cmd/migrate.go'
+      - 'go.mod'
+      - 'go.sum'
+      - 'internal/cli/migrate/**'
+      - 'embed.go'
+      - 'docker/schemacrawler/**'
+      - 'docs/db-schema/**'
       - 'internal/infrastructure/rdb/sqlc/gen/**'
       - 'env/.env'
       - 'env/.env.ci'
@@ -33,7 +40,7 @@ concurrency:
 jobs:
   generate-db-check:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       contents: read
       pull-requests: write
@@ -107,6 +114,20 @@ jobs:
             api.npmjs.org
             api.osv.dev
             npm.jsr.io
+            docker.io
+            index.docker.io
+            registry-1.docker.io
+            auth.docker.io
+            *.docker.io
+            production.cloudflare.docker.com
+            production.cloudfront.docker.com
+            docker-images-prod.s3.dualstack.us-east-1.amazonaws.com
+            mirror.gcr.io
+            ghcr.io
+            pkg-containers.githubusercontent.com
+            dl-cdn.alpinelinux.org
+            deb.debian.org
+            security.debian.org
 
       # fetch-depth: 0 so the PR's base and head commits are present locally. The default
       # shallow checkout fetches only the merge commit, so the `git diff` that classifies the
@@ -148,6 +169,10 @@ jobs:
         run: |
           export PATH="${PG_BIN_DIR}:${PATH}"
           make dump-schema-ci work-dir="."
+      - name: Generate the schema page
+        env:
+          SCHEMA_DOCS_NETWORK: ${{ job.services.database.network }}
+        run: SCHEMA_DOCS_DIR="$GITHUB_WORKSPACE/docs/db-schema" make gen-db-schema-pages-ci
       - name: Merge DML
         run: make merge-dml-ci work-dir="."
       - name: Remove generated SQLC code
@@ -174,9 +199,10 @@ jobs:
             : > /tmp/changed_files.txt
           fi
       # Classify the PR so the report can name the actual cause:
-      #   - source_modified:   the SQL source changed, so a forgotten `make gen-query` is likely
-      #   - artifact_modified: the generated output was edited directly, which is a rule violation
-      #   - neither:           generator-side (sqlc) drift is the likely cause
+      #   - source_modified:    the SQL source changed, so a forgotten `make gen-query` is likely
+      #   - generator_modified: the generator changed, so its output has to be regenerated
+      #   - artifact_modified:  only the generated output changed, which suggests a direct edit
+      #   - none of them:       the cause is likely outside this PR
       # `database/gen/**` is generated output, so it is excluded from the source set even though it
       # is SQL under `database/`.
       - name: Detect source modifications in this PR
@@ -190,18 +216,23 @@ jobs:
           set -euo pipefail
           base_sha="${BASE_SHA-}"
           head_sha="${HEAD_SHA-}"
-          # Surface a diff failure rather than degrading to an empty file list, which would
-          # silently misreport every cause below as generator-side drift.
-          if ! changed="$(git diff --name-only "$base_sha" "$head_sha")"; then
-            echo "::warning::failed to diff ${base_sha}..${head_sha}; cause classification skipped"
-            changed=""
+          # Three dots, so that what the base gained since the branch was cut is not counted.
+          if ! changed="$(git diff --name-only "${base_sha}...${head_sha}")"; then
+            echo "::warning::failed to diff ${base_sha}...${head_sha}; cause classification skipped"
+            echo "undetermined=true" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
           if grep -E '^(database|docker/database)/.*\.sql$' <<< "$changed" | grep -vE '^database/gen/' > /dev/null; then
             echo "source_modified=true" >> "$GITHUB_OUTPUT"
           else
             echo "source_modified=false" >> "$GITHUB_OUTPUT"
           fi
-          if grep -qE '^(database/gen/|internal/infrastructure/rdb/sqlc/gen/)' <<< "$changed"; then
+          if grep -qE '^(docker/schemacrawler/|\.github/actions/setup-(mise|postgres)/|\.github/workflows/gen-db-artifacts-check\.yaml$|env/\.env(\.ci)?$|\.makefiles/.*\.mk$|makefile$|go\.(mod|sum)$|sqlc\.yaml$|mise(\.tool)?\.toml$|embed\.go$|cmd/(dump_schema|merge_dml|migrate)\.go$|internal/cli/(dumpschema|mergedml|migrate)/)' <<< "$changed"; then
+            echo "generator_modified=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "generator_modified=false" >> "$GITHUB_OUTPUT"
+          fi
+          if grep -qE '^(database/gen/|docs/db-schema/|internal/infrastructure/rdb/sqlc/gen/)' <<< "$changed"; then
             echo "artifact_modified=true" >> "$GITHUB_OUTPUT"
           else
             echo "artifact_modified=false" >> "$GITHUB_OUTPUT"
@@ -212,7 +243,9 @@ jobs:
         shell: bash
         env:
           HAS_DIFF: ${{ steps.gen_diff.outputs.has_diff }}
+          UNDETERMINED: ${{ steps.source_mod.outputs.undetermined }}
           SOURCE_MODIFIED: ${{ steps.source_mod.outputs.source_modified }}
+          GENERATOR_MODIFIED: ${{ steps.source_mod.outputs.generator_modified }}
           ARTIFACT_MODIFIED: ${{ steps.source_mod.outputs.artifact_modified }}
         run: |
           set -euo pipefail
@@ -224,15 +257,21 @@ jobs:
           fi
           # Disable SC2016: `make ...` in the notification message is shown literally (must not expand)
           # shellcheck disable=SC2016
-          if [ "${SOURCE_MODIFIED-}" = "true" ]; then
+          if [ "${UNDETERMINED-}" = "true" ]; then
             echo "title=## 🧾 Differences in database output have been detected" >> "$GITHUB_OUTPUT"
-            printf '%s\n' "Run the database generation command (e.g. \`make gen\` / \`make gen-query\`) locally and commit the changes." > "$out"
+            printf '%s\n' "The committed DB output does not match what the generator produces. What this PR changed could not be read, so the cause is unknown. Run \`make gen-query\` locally and commit the changes." > "$out"
+          elif [ "${SOURCE_MODIFIED-}" = "true" ]; then
+            echo "title=## 🧾 Differences in database output have been detected" >> "$GITHUB_OUTPUT"
+            printf '%s\n' "This PR changes the SQL source, but the committed output does not match it. Run \`make gen-query\` locally and commit the changes. If only \`docs/db-schema/\` is listed below, \`make gen-db-schema\` is enough." > "$out"
+          elif [ "${GENERATOR_MODIFIED-}" = "true" ]; then
+            echo "title=## 🧾 Differences in database output have been detected" >> "$GITHUB_OUTPUT"
+            printf '%s\n' "This PR changes how the DB output is generated, and the committed output does not match it. Run \`make gen-query\` locally and commit the changes. If only \`docs/db-schema/\` is listed below, \`make gen-db-schema\` is enough." > "$out"
           elif [ "${ARTIFACT_MODIFIED-}" = "true" ]; then
-            echo "title=## ✋ DB generated output was edited directly" >> "$GITHUB_OUTPUT"
-            printf '%s\n' "This PR changes the DB generated output without changing any SQL source. Generated files must not be hand-edited (see \`AGENTS.md\`). Discard the edit, run \`make gen-query\` so the output comes from the generator, and commit that instead." > "$out"
+            echo "title=## ✋ DB generated output does not match its generator" >> "$GITHUB_OUTPUT"
+            printf '%s\n' "This PR changes the DB generated output without changing the SQL source or the generator, and regenerating gives a different result. Generated files must not be hand-edited (see \`AGENTS.md\`). Discard the edit, run \`make gen-query\` so the output comes from the generator, and commit that instead." > "$out"
           else
             echo "title=## ⚠️ Drift in DB generated output detected (SQL source unchanged)" >> "$GITHUB_OUTPUT"
-            printf '%s\n' "This PR does not modify any SQL source, so this may be generator-side drift (a change to \`sqlc.yaml\` / \`mise.toml\` / the DB setup action, sqlc version differences, stale generated artifacts on the base, etc.). Run \`make gen-query\` locally and commit, or update the base via \`auto-generate-docs\` and then rebase / merge." > "$out"
+            printf '%s\n' "This PR does not modify the SQL source or the generator, so the cause may be outside it (for example, stale generated artifacts on the base). Run \`make gen-query\` locally and commit the changes, or merge the base once it is fixed there." > "$out"
           fi
           # fence_for mirrors upsert-pr-comment's fenceFor: this call passes the body through untouched, so it sizes its own fence. See README.md § PR comment fencing.
           # `-a`: without it a single NUL byte makes grep report a binary match and print nothing,

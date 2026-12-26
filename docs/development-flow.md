@@ -85,7 +85,8 @@ Generates server interfaces and type definitions from the OpenAPI specification.
 make gen-query
 ```
 
-Generates type-safe Go code from SQL queries using `sqlc`.
+Generates type-safe Go code from SQL queries using `sqlc`, and the schema page
+(`docs/db-schema/index.html`) from the migrations. Commit both.
 
 ## Rules for Generated Code
 

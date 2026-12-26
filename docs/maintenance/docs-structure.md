@@ -86,7 +86,8 @@ docs/portal
 ```
 
 The published references are OpenAPI and the SchemaCrawler report. Pages generates the DB report
-and portal output in its staging directory. Godoc and coverage HTML are local previews only.
+and portal output in its staging directory. The DB report is also committed under `docs/db-schema/`,
+and CI checks it against the migrations. Godoc and coverage HTML are local previews only.
 See [`portal-manifest.md`](portal-manifest.md) for how the published index links these outputs.
 
 ## 6. Portal Related Files

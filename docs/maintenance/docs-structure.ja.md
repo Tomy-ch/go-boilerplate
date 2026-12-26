@@ -90,6 +90,7 @@ docs/portal
 ```
 
 公開リファレンスは OpenAPI と SchemaCrawler レポートです。Pages は DB レポートとポータル出力を一時出力先に生成します。
+DB レポートは `docs/db-schema/` にもコミットし、CI がマイグレーションとの一致を確かめます。
 godoc とカバレッジ HTML はローカル表示専用です。公開目次からのリンク方法は [`portal-manifest.ja.md`](portal-manifest.ja.md) を参照してください。
 
 ## 6. ポータル関連ファイル
