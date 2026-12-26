@@ -493,6 +493,54 @@ func Test_parsePyRequirements(t *testing.T) {
 	})
 }
 
+func Test_declaration_isMise(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("mise の宣言ファイルだけを真とする", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, declaration{path: miseFile}.isMise())
+			assert.True(t, declaration{path: miseToolFile}.isMise())
+			assert.False(t, declaration{path: "python/sqlfluff.in"}.isMise())
+		})
+	})
+}
+
+func Test_parseDeclaration(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("パスで形式を選んで読む", func(t *testing.T) {
+			t.Parallel()
+			mise, err := parseDeclaration(declaration{path: miseToolFile, content: []byte(miseOneAquaTool)})
+			require.NoError(t, err)
+			require.Len(t, mise, 1)
+			assert.Equal(t, "aqua:owner/repo@1.2.3", mise[0].id())
+
+			python, err := parseDeclaration(declaration{path: "python/graphify.in", content: []byte(pyRequirementsFixture)})
+			require.NoError(t, err)
+			require.Len(t, python, 1)
+			assert.Equal(t, "pypi:graphifyy[sql]@0.9.25", python[0].id())
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("解釈できない行があれば、パスを添え、読めたツールとともにエラーにする", func(t *testing.T) {
+			t.Parallel()
+			got, err := parseDeclaration(declaration{path: miseFile, content: []byte(miseOneAquaTool + "node = '24.11.0'\n")})
+			require.ErrorIs(t, err, errUnreadableLine)
+			assert.Contains(t, err.Error(), miseFile)
+			assert.Len(t, got, 1)
+		})
+	})
+}
+
 func Test_parseDeclarations(t *testing.T) {
 	t.Parallel()
 
@@ -2070,6 +2118,26 @@ func Test_report(t *testing.T) {
 				_ = report("gate", nil, unfetched, nil, nil, nil, nil, nil, true)
 			})
 			assert.Contains(t, out, "::error file="+miseFile+"::asdf:x@1.0.0")
+		})
+	})
+}
+
+//nolint:paralleltest // captureLog がプロセス共有の log 出力先を差し替えるため並列化不可
+func Test_logViolation(t *testing.T) {
+	//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+	t.Run("正常系", func(t *testing.T) {
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("GitHub 上なら、宣言したファイルへの注釈も出す", func(t *testing.T) {
+			out := captureLog(t, func() { logViolation(miseFile, "窓を満たしていません", true) })
+			assert.Contains(t, out, "❌ 窓を満たしていません")
+			assert.Contains(t, out, "::error file="+miseFile+"::窓を満たしていません")
+		})
+
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("GitHub 上でなければ、注釈を出さない", func(t *testing.T) {
+			out := captureLog(t, func() { logViolation(miseFile, "窓を満たしていません", false) })
+			assert.Contains(t, out, "❌ 窓を満たしていません")
+			assert.NotContains(t, out, "::error")
 		})
 	})
 }

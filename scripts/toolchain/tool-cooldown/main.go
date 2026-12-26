@@ -485,24 +485,13 @@ func parseDeclarations(decls []declaration) ([]tool, error) {
 	)
 	seenMiseTools := make(map[string]struct{})
 	for _, d := range decls {
-		var (
-			parsed []tool
-			err    error
-		)
-		isMise := d.path == miseFile || d.path == miseToolFile
-		if isMise {
-			parsed, err = parseTools(d.content)
-		} else {
-			parsed, err = parsePyRequirements(d.content)
-		}
+		parsed, err := parseDeclaration(d)
 		if err != nil && !xerrors.Is(err, errUnreadableLine) {
-			return nil, xerrors.Wrap(err, d.path)
+			return nil, err
 		}
-		if err != nil {
-			unreadable = cmp.Or(unreadable, xerrors.Wrap(err, d.path))
-		}
+		unreadable = cmp.Or(unreadable, err)
 		for _, t := range parsed {
-			if isMise {
+			if d.isMise() {
 				id := t.id()
 				if _, exists := seenMiseTools[id]; exists {
 					continue
@@ -514,6 +503,22 @@ func parseDeclarations(decls []declaration) ([]tool, error) {
 		}
 	}
 	return tools, unreadable
+}
+
+// isMise は、mise の宣言ファイルかどうかを返す。
+func (d declaration) isMise() bool {
+	return d.path == miseFile || d.path == miseToolFile
+}
+
+// parseDeclaration は宣言ファイル 1 つを読む。エラーにはパスを添え、解釈できない行があれば、読めた
+// ツールとともに errUnreadableLine を返す。
+func parseDeclaration(d declaration) ([]tool, error) {
+	parse := parsePyRequirements
+	if d.isMise() {
+		parse = parseTools
+	}
+	tools, err := parse(d.content)
+	return tools, xerrors.Wrap(err, d.path)
 }
 
 // added は base 時点の宣言に無かった (key, version) の組を返す。
@@ -1063,10 +1068,7 @@ func report(
 
 	blockingCount := len(policyViolations)
 	for _, v := range policyViolations {
-		log.Printf("❌ %s", v.msg)
-		if github {
-			log.Printf("::error file=%s::%s", v.file, v.msg)
-		}
+		logViolation(v.file, v.msg, github)
 	}
 
 	bypassed, blocked, reported := classify(sub, findings, bypasses, invalid)
@@ -1081,10 +1083,7 @@ func report(
 	for _, f := range blocked {
 		msg := fmt.Sprintf("%s（%s）は公開 %d 日で cooldown %d 日を満たしていません。窓明けを待つか、"+
 			"待てない根拠を %s へ期限付きで記録してください", f.tool.id(), f.tool.backend, f.ageDays, f.window, bypassFile)
-		log.Printf("❌ %s", msg)
-		if github {
-			log.Printf("::error file=%s::%s", f.tool.file, msg)
-		}
+		logViolation(f.tool.file, msg, github)
 	}
 
 	for _, f := range reported {
@@ -1097,10 +1096,7 @@ func report(
 			"%s の版と backend を確かめてください", t.id(), t.backend, t.file)
 		if sub == "gate" {
 			blockingCount++
-			log.Printf("❌ %s", msg)
-			if github {
-				log.Printf("::error file=%s::%s", t.file, msg)
-			}
+			logViolation(t.file, msg, github)
 			continue
 		}
 		log.Printf("⚠️ %s", msg)
@@ -1111,6 +1107,14 @@ func report(
 		log.Printf("✅ tool-cooldown %s: 違反なし（バイパス %d 件）", sub, len(bypasses))
 	}
 	return blockingCount
+}
+
+// logViolation は違反 1 件を出力する。github なら、file に付く注釈も出す。
+func logViolation(file, msg string, github bool) {
+	log.Printf("❌ %s", msg)
+	if github {
+		log.Printf("::error file=%s::%s", file, msg)
+	}
 }
 
 // fenceFor は text を包むのに足りるフェンスを返す。長さは text 中の最長バッククォート連 + 1。
