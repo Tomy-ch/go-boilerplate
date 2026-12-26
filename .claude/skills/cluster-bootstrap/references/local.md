@@ -123,7 +123,7 @@ standing-answer row the owner did not answer, also waits. The proxy decides none
   action-pin and egress checks. Every other check runs in CI (ADR-0089 (local-hooks-irreversible-only)).
 - One heavy job at a time per window, subagents included.
 - **Never push with `--no-verify`.** The lead may approve excluding
-  one hook stage for one push, never `secret-scan`; write the reason in the PR.
+  one hook stage for one push, never the secret scan; write the reason in the PR.
 - `/commit` runs the hooks on each commit and has no verification step at the end. Where the common text says that it commits with
   `--no-verify` and runs the whole hook set once at the end (`cluster-bootstrap` §3, `cluster-worker/references/git-pr.md`), follow
   this line instead. The same holds for the merge commit: use `git commit --no-edit`, without `--no-verify`.
@@ -183,7 +183,7 @@ finished issues*. The others are not.
 | `/resolve-merge` | A key both sides added, or renumbering an ADR | Stays with the owner |
 | `/submit-pr` | Setting a Development link in the sidebar | Stays with the owner. The PR proceeds with the link reported as pending |
 | *Closing finished issues* (stricter rule) | Closing an issue that triage found already done | In force. The lead puts it to the owner with the grounds |
-| Pre-push hook | Excluding one stage for one push | The lead. `secret-scan` is never excluded |
+| Pre-push hook | Excluding one stage for one push | The lead. `secret-scan` and `secret-scan-push` are never excluded |
 | `/submit-pr`, the review gate before the push | A draft opened before the reviews | Standing answer: decline, and say that the reviews are still to come. They finish before `merge 可` |
 | Automated PRs | Skipping the reviews and the runtime verification | Stays with the owner. The batch question asks for it by PR number |
 | Triage results | Transferring an issue to another repository | Stays with the owner |

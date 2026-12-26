@@ -257,6 +257,11 @@ Then update the matching line in `.gitleaksignore` to the new number, keeping th
 Only do this for entries already documented there as intentional (the JWKS rotation test's signing keys, Garage dev
 credentials) — a genuinely new finding is a real secret and must be removed from the tree instead.
 
+`secret-scan-push` reads the commits instead of the tree, so its fingerprints start with the commit
+(`<commit>:<path>:<rule>:<line>`) and a tree entry does not cover them. Reproduce with
+`make secret-scan-push`. For a false positive, add the printed fingerprint with a comment. For a real secret,
+removing it in a later commit is not enough: it has to leave the unpushed commit that added it.
+
 ## 7. `env/.env` is dirty and you did not edit it
 
 `env/.env` is committed, and `make materialize-env` overwrites it with `env/.env.$(APP_ENV)` (default
@@ -356,7 +361,7 @@ bump a pin in `mise.toml` to make this symptom go away.
 | Hook | Glob → command (abridged) |
 | --- | --- |
 | commit-msg | `make commitlint COMMIT_MSG_FILE={1}` |
-| pre-push | `make secret-scan`; `.github/workflows/**`, `.github/actions/**`, `.github/actions-pin.toml` → `make pin-actions-check`; `.github/workflows/**`, `.github/egress.toml` and the egress tool → `make egress-check` |
+| pre-push | `make secret-scan`, `make secret-scan-push`; `.github/workflows/**`, `.github/actions/**`, `.github/actions-pin.toml` → `make pin-actions-check`; `.github/workflows/**`, `.github/egress.toml` and the egress tool → `make egress-check` |
 
 The hooks hold only what is too late to fix once it is pushed; every other check runs in CI
 (ADR-0089 (local-hooks-irreversible-only)). To see a CI failure before pushing, run that check's `make`

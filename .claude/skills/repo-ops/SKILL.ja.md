@@ -184,6 +184,8 @@ make secret-scan          # 再現する。出力に新しいフィンガープ�
 
 そのうえで `.gitleaksignore` の該当行を新しい行番号へ更新する（説明コメントは残す）。これを行ってよいのは、そこに意図的なものとして既に記載されているエントリ（JWKS ローテーションテストの署名鍵・Garage の開発用資格情報）だけ。本当に新規の検出は実際の秘密なので、無視せずツリーから除去する。
 
+`secret-scan-push` はツリーではなくコミットを読むので、フィンガープリントがコミットで始まり（`<commit>:<path>:<rule>:<line>`）、ツリー用のエントリは効かない。再現は `make secret-scan-push`。誤検知なら、表示されたフィンガープリントをコメント付きで加える。本物の秘密なら、後のコミットで消すだけでは足りない。それを入れた未 push のコミットから取り除く。
+
 ## 7. 触っていないのに `env/.env` が dirty
 
 `env/.env` は git 管理下にあり、`make materialize-env` がビルド時埋め込みのために `env/.env.$(APP_ENV)`（既定 `ci`）で上書きする。CI とイメージビルドがこれを行うため、ローカルで途中中断するとコピーが残る。
@@ -242,7 +244,7 @@ pin を上げてはならない。
 | フック | glob → コマンド（抜粋） |
 | --- | --- |
 | commit-msg | `make commitlint COMMIT_MSG_FILE={1}` |
-| pre-push | `make secret-scan`／`.github/workflows/**`・`.github/actions/**`・`.github/actions-pin.toml` → `make pin-actions-check`／`.github/workflows/**`・`.github/egress.toml`・egress のツール → `make egress-check` |
+| pre-push | `make secret-scan`・`make secret-scan-push`／`.github/workflows/**`・`.github/actions/**`・`.github/actions-pin.toml` → `make pin-actions-check`／`.github/workflows/**`・`.github/egress.toml`・egress のツール → `make egress-check` |
 
 フックが持つのは、push した後では直すのが手遅れになるものだけで、ほかの検査はすべて CI で走る（ADR-0089 (local-hooks-irreversible-only)）。CI の失敗を push の前に知りたいときは、その検査の `make` ターゲットを手で走らせる。
 
