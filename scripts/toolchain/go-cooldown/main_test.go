@@ -1140,8 +1140,15 @@ func Test_run(t *testing.T) {
 			out := captureLog(t)
 			useGateRepo(t, goModOneRequire, goModOneRequire)
 
-			require.NoError(t, run([]string{"gate", "--base=HEAD"}, now))
-			assert.Contains(t, out.String(), "追加・更新された依存はありません（go.mod の依存 1 件）")
+			path := filepath.Join(t.TempDir(), "summary.md")
+
+			require.NoError(t, run([]string{"gate", "--base=HEAD", "--summary-out=" + path}, now))
+
+			const want = "追加・更新された依存はありません（go.mod の依存 1 件）"
+			assert.Contains(t, out.String(), want)
+			body, err := os.ReadFile(path) //nolint:gosec // テスト内の一時ファイル
+			require.NoError(t, err)
+			assert.Contains(t, string(body), want)
 		})
 
 		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
@@ -1244,6 +1251,15 @@ func Test_run(t *testing.T) {
 
 			require.ErrorIs(t, run([]string{"audit"}, now), errNoRequirements)
 			assert.NotContains(t, out.String(), "違反なし")
+		})
+
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("gate でも依存が 1 件も無ければ、差分が無い場合と区別して失敗にする", func(t *testing.T) {
+			out := captureLog(t)
+			useGateRepo(t, goModOneRequire, "module m\n")
+
+			require.ErrorIs(t, run([]string{"gate", "--base=HEAD"}, now), errNoRequirements)
+			assert.NotContains(t, out.String(), "追加・更新された依存はありません")
 		})
 
 		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可

@@ -116,7 +116,7 @@ func main() {
 }
 
 // run は go.mod の require を cooldown に照らして報告します。gate で違反が残った場合はエラーを
-// 返し、終了コードへの変換は呼び出し側に委ねます。
+// 返し、終了コードへの変換は呼び出し側に委ねます。require が 1 件も無ければ errNoRequirements を返します。
 // now は窓と期限の基準時刻で、差し替えられるよう引数で受けます。
 func run(args []string, now time.Time) error {
 	sub, opt, err := parseArgs(args)
@@ -153,13 +153,15 @@ func run(args []string, now time.Time) error {
 	policyViolations, invalidBypasses := validateBypasses(bypasses, current, today)
 
 	targets := current
+	note := ""
 	if sub == "gate" {
 		targets, err = added(opt.base, current)
 		if err != nil {
 			return xerrors.Wrap(err, "❌ base との差分")
 		}
 		if len(targets) == 0 {
-			log.Printf("ℹ️ go-cooldown gate: base との差分で追加・更新された依存はありません（go.mod の依存 %d 件）", len(current))
+			note = fmt.Sprintf("base との差分で追加・更新された依存はありません（go.mod の依存 %d 件）", len(current))
+			log.Printf("ℹ️ go-cooldown gate: %s", note)
 		}
 	}
 
@@ -172,6 +174,9 @@ func run(args []string, now time.Time) error {
 
 	if opt.summaryOut != "" {
 		body := summary(sub, findings, unresolved, policyViolations, bypasses, invalidBypasses, targets, opt.window)
+		if note != "" {
+			body = note + "\n\n" + body
+		}
 		if writeErr := os.WriteFile(opt.summaryOut, []byte(body), summaryPerm); writeErr != nil {
 			return xerrors.Wrap(writeErr, "❌ write summary")
 		}

@@ -268,6 +268,16 @@ func Test_parseTools(t *testing.T) {
 			}
 		})
 
+		t.Run("行末にコメントが付いた宣言も読む", func(t *testing.T) {
+			t.Parallel()
+			got, err := parseTools([]byte("[tools]\nshellcheck = \"0.12.0\" # 理由\n"+
+				`node = { version = "24.11.0" } # 理由`+"\n"))
+			require.NoError(t, err)
+			require.Len(t, got, 2)
+			assert.Equal(t, "shellcheck@0.12.0", got[0].id())
+			assert.Equal(t, "node@24.11.0", got[1].id())
+		})
+
 		// mise は tool option 付きの table 形式も受け付ける。version を持つ宣言は形が違ってもゲートに載せ、
 		// version の無い行（option だけの table や別の構造）は拾わずに読み進める。
 		t.Run("version を持つ table 形式の宣言は読み、version の無い行は拾わずに読み進める", func(t *testing.T) {
@@ -1959,11 +1969,16 @@ func Test_run(t *testing.T) {
 		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
 		t.Run("gate は base との差分が無ければ、差分が無いことを報告して通す", func(t *testing.T) {
 			useMiseGateRepo(t, miseOneAquaTool, miseOneAquaTool)
+			path := filepath.Join(t.TempDir(), "summary.md")
 
-			out, err := runCaptured(t, []string{"gate", "--base=HEAD"}, offlineClient(), now)
+			out, err := runCaptured(t, []string{"gate", "--base=HEAD", "--summary-out=" + path}, offlineClient(), now)
 
 			require.NoError(t, err)
-			assert.Contains(t, out, "追加・更新されたツールはありません（宣言 1 件）")
+			const want = "追加・更新されたツールはありません（宣言 1 件）"
+			assert.Contains(t, out, want)
+			body, readErr := os.ReadFile(path) //nolint:gosec // テスト内の一時ファイル
+			require.NoError(t, readErr)
+			assert.Contains(t, string(body), want)
 		})
 
 		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
@@ -2064,6 +2079,16 @@ func Test_run(t *testing.T) {
 
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "宣言ファイルの読み取り: "+miseToolFile)
+		})
+
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("gate でもツールが 1 件も無ければ、差分が無い場合と区別して失敗にする", func(t *testing.T) {
+			useMiseGateRepo(t, miseOneAquaTool, "[tools]\n")
+
+			out, err := runCaptured(t, []string{"gate", "--base=HEAD"}, offlineClient(), now)
+
+			require.ErrorIs(t, err, errNoTools)
+			assert.NotContains(t, out, "追加・更新されたツールはありません")
 		})
 
 		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可

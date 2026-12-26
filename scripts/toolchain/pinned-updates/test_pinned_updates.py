@@ -42,8 +42,17 @@ class PinnedUpdatesTest(unittest.TestCase):
 
     def test_discovery_fails_when_there_is_nothing_to_check(self):
         self.locks.update(actions={}, images={})
-        with self.assertRaisesRegex(ValueError, "1件も"):
+        with patch.dict("os.environ", {"GITHUB_STEP_SUMMARY": ""}), \
+                self.assertRaisesRegex(ValueError, "1件も"):
             updates.discover()
+
+    def test_discovery_without_updates_reports_an_empty_plan(self):
+        current = {ACTION["old"]: (ACTION["old"], BEFORE_SHA), IMAGE["old"]: (IMAGE["old"], BEFORE_DIGEST)}
+        with patch.dict("os.environ", {"GITHUB_STEP_SUMMARY": ""}), \
+                patch.object(updates, "candidate_for", side_effect=lambda kind, old, failures: current[old]), \
+                patch("builtins.print") as output:
+            updates.discover()
+        output.assert_called_once_with("[]")
 
     def test_plan_requires_exact_existing_identity_and_source(self):
         for item in [ACTION | {"before": AFTER_SHA},

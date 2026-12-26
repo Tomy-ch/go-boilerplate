@@ -418,6 +418,9 @@ func resolveApproved(
 	if err := pinselection.ValidateKeys(selection, keys); err != nil {
 		return err
 	}
+	if len(keys) == 0 {
+		return xerrors.Wrap(errNoReferences, fmt.Sprintf("走査したファイル %d 件", len(targets)))
+	}
 	existing, err := readLock(filepath.Join(root, lockFile))
 	if !isIgnorableLockErr(err) {
 		return xerrors.Wrap(err, "read lockfile")

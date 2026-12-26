@@ -744,6 +744,17 @@ func Test_run(t *testing.T) {
 			assert.Contains(t, out.String(), "例外 1 件 / バイパス 1 件")
 			assert.Contains(t, out.String(), "違反なし")
 		})
+
+		t.Run("宣言ファイルが在れば、例外が 1 件も無くても通す", func(t *testing.T) {
+			t.Parallel()
+
+			root := setup(t, "minimumReleaseAgeExclude: []\n", lockWith("a@1"), "")
+
+			var out bytes.Buffer
+			require.NoError(t, run(root, &out, today))
+
+			assert.Contains(t, out.String(), "workspace 1 件 / 例外 0 件")
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {

@@ -71,6 +71,8 @@ var (
 	errBlocking = xerrors.New("blocking violations")
 	// errNoTools は、宣言ファイルからツールを 1 件も読み取れなかったことを表すエラー。
 	errNoTools = xerrors.New("no tools declared")
+	// errNoUpstream は、問い合わせたツールのすべてで上流を確認できなかったことを表すエラー。
+	errNoUpstream = xerrors.New("no upstream could be checked")
 	// errUnsupportedBackend は、公開時刻の取得経路を持たない backend を指すエラー。
 	errUnsupportedBackend = xerrors.New("no publish-time source for this backend")
 	// errNotFound は、上流がそのバージョンを知らない場合のエラー。
@@ -83,11 +85,11 @@ var (
 	errBypassDuplicateKey = xerrors.New("duplicate bypass key")
 
 	// toolLineRe は `[tools]` の 1 行を key と version へ割る。key は裸でも引用符付きでもよい。
-	toolLineRe = regexp.MustCompile(`^\s*(?:"([^"]+)"|([A-Za-z0-9_.\-]+))\s*=\s*"([^"]+)"\s*$`)
+	toolLineRe = regexp.MustCompile(`^\s*(?:"([^"]+)"|([A-Za-z0-9_.\-]+))\s*=\s*"([^"]+)"\s*(?:#.*)?$`)
 	// toolTableLineRe は tool option 付きの 1 行宣言（`key = { version = "...", ... }`）から key と version を読む。
 	// 宣言の形が変わっただけでゲートから外れると、窓の検査が黙って抜ける。
 	toolTableLineRe = regexp.MustCompile(
-		`^\s*(?:"([^"]+)"|([A-Za-z0-9_.\-]+))\s*=\s*\{.*\bversion\s*=\s*"([^"]+)".*\}\s*$`,
+		`^\s*(?:"([^"]+)"|([A-Za-z0-9_.\-]+))\s*=\s*\{.*\bversion\s*=\s*"([^"]+)".*\}\s*(?:#.*)?$`,
 	)
 	// sectionRe は TOML のセクション見出し。
 	sectionRe = regexp.MustCompile(`^\s*\[([^\]]+)\]\s*$`)
@@ -160,8 +162,9 @@ func main() {
 	}
 }
 
-// run は mise.toml の宣言を cooldown に照らして報告します。gate で違反が残った場合はエラーを
-// 返し、終了コードへの変換は呼び出し側に委ねます。
+// run は mise.toml・mise.tool.toml・python/*.in の宣言を、サブコマンドに応じて cooldown か上流の最新版に
+// 照らして報告します。gate で違反が残った場合はエラーを返し、終了コードへの変換は呼び出し側に委ねます。
+// 宣言されたツールが 1 件も無ければ errNoTools を返します。
 // client は上流への問い合わせ手段、now は窓と期限の基準時刻で、差し替えられるよう引数で受けます。
 func run(args []string, client *http.Client, now time.Time) error {
 	sub, opt, err := parseArgs(args)
@@ -205,13 +208,15 @@ func run(args []string, client *http.Client, now time.Time) error {
 	policyViolations = append(policyViolations, verifyLocks(declared)...)
 
 	targets := declared
+	note := ""
 	if sub == "gate" {
 		targets, err = added(opt.base, paths, declared)
 		if err != nil {
 			return xerrors.Wrap(err, "❌ base との差分")
 		}
 		if len(targets) == 0 {
-			log.Printf("ℹ️ tool-cooldown gate: base との差分で追加・更新されたツールはありません（宣言 %d 件）", len(declared))
+			note = fmt.Sprintf("base との差分で追加・更新されたツールはありません（宣言 %d 件）", len(declared))
+			log.Printf("ℹ️ tool-cooldown gate: %s", note)
 		}
 	}
 
@@ -237,6 +242,9 @@ func run(args []string, client *http.Client, now time.Time) error {
 
 	if opt.summaryOut != "" {
 		body := summary(sub, findings, unresolved, skipped, policyViolations, bypasses, invalidBypasses, resolved)
+		if note != "" {
+			body = note + "\n\n" + body
+		}
 		if writeErr := os.WriteFile(opt.summaryOut, []byte(body), summaryPerm); writeErr != nil {
 			return xerrors.Wrap(writeErr, "❌ write summary")
 		}

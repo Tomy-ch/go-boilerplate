@@ -393,6 +393,9 @@ func reportOutdated(client *http.Client, declared []tool, opt options, now time.
 			return xerrors.Wrap(writeErr, "❌ write summary")
 		}
 	}
+	if len(cands) > 0 && failed == len(cands) {
+		return xerrors.Wrap(errNoUpstream, fmt.Sprintf("❌ tool-cooldown outdated: 対象 %d 件", failed))
+	}
 	// 起票するかどうかは呼び出し側の判断なので、件数だけを渡す。
 	if out := os.Getenv("GITHUB_OUTPUT"); out != "" {
 		if writeErr := appendOutdatedOutput(out, actionable, held, failed); writeErr != nil {

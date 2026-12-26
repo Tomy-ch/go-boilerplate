@@ -1619,12 +1619,13 @@ func Test_applyOrCheck(t *testing.T) {
 			require.ErrorIs(t, applyOrCheck(root, []string{path}, true), errPinDrift)
 		})
 
-		t.Run("固定対象の参照が 1 つも無ければ、固定済みと報告せずに失敗する", func(t *testing.T) {
+		t.Run("ファイルが在っても固定対象の参照が 1 つも無ければ失敗する", func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
 			writeLockAt(t, root, nil)
+			path := writeFile(t, root, ".github/workflows/a.yml", "      - uses: ./.github/actions/setup-postgres\n")
 
-			require.ErrorIs(t, applyOrCheck(root, nil, true), errNoReferences)
+			require.ErrorIs(t, applyOrCheck(root, []string{path}, true), errNoReferences)
 		})
 
 		t.Run("lockfile を読めなければ固定を試みずに失敗する", func(t *testing.T) {
@@ -1662,25 +1663,28 @@ func Test_resolve(t *testing.T) {
 		t.Run("参照されなくなったエントリは書き直しで lockfile から消える", func(t *testing.T) {
 			root := t.TempDir()
 			writeLockAt(t, root, testLock())
-
-			require.NoError(t, resolve(root, "", nil, 0))
-
-			got, err := readLock(filepath.Join(root, lockFile))
-			require.NoError(t, err)
-			assert.Empty(t, got, "走査で参照が見つからなければ lockfile は空になる")
-		})
-
-		//nolint:paralleltest // 親が t.Setenv を使うため並列化できない
-		t.Run("ローカル参照しか無いファイルからはエントリを作らない", func(t *testing.T) {
-			root := t.TempDir()
-			writeLockAt(t, root, map[string]string{})
-			path := writeFile(t, root, ".github/workflows/a.yml", "      - uses: ./.github/actions/setup-postgres\n")
+			path := writeFile(t, root, ".github/workflows/a.yml", uses)
+			useGitStub(t)
 
 			require.NoError(t, resolve(root, "", []string{path}, 0))
 
 			got, err := readLock(filepath.Join(root, lockFile))
 			require.NoError(t, err)
-			assert.Empty(t, got)
+			assert.Equal(t, map[string]string{"actions/checkout@v7.0.0": shaCheckout}, got)
+		})
+
+		//nolint:paralleltest // useGitStub が t.Setenv を使うため並列化できない
+		t.Run("ローカル参照からはエントリを作らない", func(t *testing.T) {
+			root := t.TempDir()
+			writeLockAt(t, root, map[string]string{})
+			path := writeFile(t, root, ".github/workflows/a.yml", "      - uses: ./.github/actions/setup-postgres\n"+uses)
+			useGitStub(t)
+
+			require.NoError(t, resolve(root, "", []string{path}, 0))
+
+			got, err := readLock(filepath.Join(root, lockFile))
+			require.NoError(t, err)
+			assert.Equal(t, map[string]string{"actions/checkout@v7.0.0": shaCheckout}, got)
 		})
 
 		//nolint:paralleltest // useGitStub が t.Setenv を使うため並列化できない
@@ -1937,6 +1941,17 @@ func Test_resolveApproved(t *testing.T) { //nolint:paralleltest // useGitStub �
 		})
 	})
 	t.Run("異常系", func(t *testing.T) { //nolint:paralleltest // useGitStub が t.Setenv を使うため並列化不可
+		t.Run("固定対象の参照が 1 つも無ければ、lockfile を書き換えずに失敗する", func(t *testing.T) { //nolint:paralleltest // 親が t.Setenv を使うため並列化不可
+			root := t.TempDir()
+			writeLockAt(t, root, testLock())
+			path := writeFile(t, root, ".github/workflows/a.yml", "      - uses: ./.github/actions/setup-postgres\n")
+
+			require.ErrorIs(t, resolveApproved(root, "", []string{path}, 0, nil, nil), errNoReferences)
+
+			got, err := readLock(filepath.Join(root, lockFile))
+			require.NoError(t, err)
+			assert.Equal(t, testLock(), got)
+		})
 		t.Run("期待 SHA がない選択を拒否する", func(t *testing.T) { //nolint:paralleltest // useGitStub が t.Setenv を使うため並列化不可
 			root := t.TempDir()
 			writeLockAt(t, root, map[string]string{"actions/checkout@v7.0.0": shaSetupGo})
@@ -2114,18 +2129,6 @@ func Test_run(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("resolve は走査結果で lockfile を書き直す", func(t *testing.T) {
-			t.Parallel()
-			root := t.TempDir()
-			writeLockAt(t, root, testLock())
-
-			require.NoError(t, run([]string{"resolve"}, stubWD(root), ""))
-
-			got, err := readLock(filepath.Join(root, lockFile))
-			require.NoError(t, err)
-			assert.Empty(t, got, "resolve 以外へ振り分けると lockfile が据え置かれる")
-		})
-
 		t.Run("apply は lockfile の SHA でファイルを固定する", func(t *testing.T) {
 			t.Parallel()
 			root := t.TempDir()
@@ -2186,6 +2189,14 @@ func Test_run(t *testing.T) {
 			err := run([]string{"bogus"}, stubWD(t.TempDir()), "")
 
 			require.ErrorIs(t, err, errUsage)
+		})
+
+		t.Run("resolve は lockfile より先に固定対象の参照を求める", func(t *testing.T) {
+			t.Parallel()
+
+			err := run([]string{"resolve"}, stubWD(t.TempDir()), "")
+
+			require.ErrorIs(t, err, errNoReferences, "resolve 以外へ振り分けると lockfile の不在で失敗する")
 		})
 
 		t.Run("作業ディレクトリを取得できなければ失敗する", func(t *testing.T) {

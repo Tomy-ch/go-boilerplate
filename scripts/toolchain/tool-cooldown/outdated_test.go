@@ -724,6 +724,18 @@ func Test_reportOutdated(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("すべての上流を確認できなければ、本文を残してエラーを返す", func(t *testing.T) {
+			t.Parallel()
+			out := filepath.Join(t.TempDir(), "report.md")
+
+			err := reportOutdated(offlineClient(), []tool{
+				{key: "aqua:owner/repo", version: "1.1.0", file: miseFile},
+			}, options{summaryOut: out}, outdatedNow)
+
+			require.ErrorIs(t, err, errNoUpstream)
+			assert.FileExists(t, out)
+		})
+
 		t.Run("書き出し先を作れなければエラーを返す", func(t *testing.T) {
 			t.Parallel()
 			client := upstreamStub(t, map[string]string{
