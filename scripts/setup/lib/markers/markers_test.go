@@ -789,7 +789,7 @@ func Test_scanner_unmatched(t *testing.T) {
 
 			scan := scanner{marker: "m", patterns: compile("m"), replace: outside, depth: 0}
 
-			err := scan.unmatched(ErrBlockNotEnded, "begin", "end", "が見つかりません。")
+			err := scan.unmatched(ErrBlockNotEnded, "begin", "end")
 			require.EqualError(t, err, "m:begin に対応する m:end が見つかりません。")
 			require.ErrorIs(t, err, ErrBlockNotEnded)
 		})

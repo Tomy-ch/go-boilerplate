@@ -19,6 +19,12 @@ const (
 )
 
 const (
+	replaceBegin = "replace-begin"
+	replaceWith  = "replace-with"
+	replaceEnd   = "replace-end"
+)
+
+const (
 	hashSubstituteGroup = 4
 	htmlSubstituteGroup = 6
 )
@@ -142,9 +148,9 @@ func compile(marker string) patterns {
 		blockBegin:   pattern("begin"),
 		blockEnd:     pattern("end"),
 		line:         pattern("line"),
-		replaceBegin: pattern("replace-begin"),
-		replaceWith:  pattern("replace-with"),
-		replaceEnd:   pattern("replace-end"),
+		replaceBegin: pattern(replaceBegin),
+		replaceWith:  pattern(replaceWith),
+		replaceEnd:   pattern(replaceEnd),
 		lineComment:  regexp.MustCompile(`[ \t]*(?://|#|%%)[ \t]*` + quoted + `:line\b[^\n\r\x{2028}\x{2029}]*$`),
 		lineHTML:     regexp.MustCompile(`[ \t]*<!--[ \t]*` + quoted + `:line\b[ \t]*-->`),
 	}
@@ -205,13 +211,13 @@ func (s *scanner) replaceMarker(line string) (bool, error) {
 		s.replace = active
 	case s.patterns.replaceWith.MatchString(line):
 		if s.replace != active {
-			return false, s.unmatched(ErrReplaceNotBegun, "replace-with", "replace-begin", "がありません。")
+			return false, s.unmatched(ErrReplaceNotBegun, replaceWith, replaceBegin)
 		}
 
 		s.replace = substitute
 	case s.patterns.replaceEnd.MatchString(line):
 		if s.replace == outside {
-			return false, s.unmatched(ErrReplaceNotBegun, "replace-end", "replace-begin", "がありません。")
+			return false, s.unmatched(ErrReplaceNotBegun, replaceEnd, replaceBegin)
 		}
 
 		s.replace = outside
@@ -228,7 +234,7 @@ func (s *scanner) blockMarker(line string) (bool, error) {
 		s.depth++
 	case s.patterns.blockEnd.MatchString(line):
 		if s.depth == 0 {
-			return false, s.unmatched(ErrBlockNotBegun, "end", "begin", "が見つかりません。")
+			return false, s.unmatched(ErrBlockNotBegun, "end", "begin")
 		}
 
 		s.depth--
@@ -257,18 +263,18 @@ func (s *scanner) uncomment(line string) (string, error) {
 
 func (s *scanner) finish() error {
 	if s.depth > 0 {
-		return s.unmatched(ErrBlockNotEnded, "begin", "end", "が見つかりません。")
+		return s.unmatched(ErrBlockNotEnded, "begin", "end")
 	}
 
 	if s.replace != outside {
-		return s.unmatched(ErrReplaceNotEnded, "replace-begin", "replace-end", "が見つかりません。")
+		return s.unmatched(ErrReplaceNotEnded, replaceBegin, replaceEnd)
 	}
 
 	return nil
 }
 
-func (s *scanner) unmatched(reason error, found, missing, ending string) error {
-	return s.fail(reason, s.marker+":"+found+" に対応する "+s.marker+":"+missing+" "+ending)
+func (s *scanner) unmatched(reason error, found, missing string) error {
+	return s.fail(reason, s.marker+":"+found+" に対応する "+s.marker+":"+missing+" が見つかりません。")
 }
 
 func (*scanner) fail(reason error, message string) error {

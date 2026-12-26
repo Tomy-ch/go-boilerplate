@@ -19,6 +19,8 @@ const (
 	workflowDir = ".github/workflows"
 	egressFile  = ".github/egress.toml"
 	checksFile  = ".github/settings/checks.json"
+
+	unreadableChecks = "検査の宣言を読めません"
 )
 
 var (
@@ -137,7 +139,7 @@ func removeChecks(content string, workflows []string) (string, error) {
 			Workflow string `json:"workflow"`
 		}
 		if err := json.Unmarshal(check, &declared); err != nil {
-			return "", xerrors.Wrap(err, "検査の宣言を読めません")
+			return "", xerrors.Wrap(err, unreadableChecks)
 		}
 
 		if !slices.Contains(workflows, declared.Workflow) {
@@ -166,7 +168,7 @@ func checksRange(content string) (span, error) {
 
 	opening, err := decoder.Token()
 	if err != nil {
-		return span{}, xerrors.Wrap(err, "検査の宣言を読めません")
+		return span{}, xerrors.Wrap(err, unreadableChecks)
 	}
 
 	if opening != json.Delim('{') {
@@ -181,12 +183,12 @@ func checksRange(content string) (span, error) {
 	for decoder.More() {
 		key, err := decoder.Token()
 		if err != nil {
-			return span{}, xerrors.Wrap(err, "検査の宣言を読めません")
+			return span{}, xerrors.Wrap(err, unreadableChecks)
 		}
 
 		var value json.RawMessage
 		if err := decoder.Decode(&value); err != nil {
-			return span{}, xerrors.Wrap(err, "検査の宣言を読めません")
+			return span{}, xerrors.Wrap(err, unreadableChecks)
 		}
 
 		if key == "checks" {
@@ -197,7 +199,7 @@ func checksRange(content string) (span, error) {
 	}
 
 	if _, err := decoder.Token(); err != nil {
-		return span{}, xerrors.Wrap(err, "検査の宣言を読めません")
+		return span{}, xerrors.Wrap(err, unreadableChecks)
 	}
 
 	if _, err := decoder.Token(); !xerrors.Is(err, io.EOF) {

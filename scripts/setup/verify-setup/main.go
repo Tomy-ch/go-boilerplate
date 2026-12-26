@@ -25,6 +25,7 @@ const (
 	sharedDir          = "lib"
 	selfDir            = "verify-setup"
 	localizationMarker = "setup-localize"
+	unreadable         = " を読めません"
 )
 
 var (
@@ -128,7 +129,7 @@ func readTree(root string) (tree, error) {
 	} {
 		read, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(name))) //nolint:gosec // 上に並べた固定のパス
 		if err != nil && !xerrors.Is(err, fs.ErrNotExist) {
-			return tree{}, xerrors.Wrap(err, name+" を読めません")
+			return tree{}, xerrors.Wrap(err, name+unreadable)
 		}
 
 		*content = string(read)
@@ -142,7 +143,7 @@ func readTree(root string) (tree, error) {
 	for _, rel := range targets {
 		content, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel))) //nolint:gosec // 走査で見つけたリポジトリ内のファイル
 		if err != nil {
-			return tree{}, xerrors.Wrap(err, rel+" を読めません")
+			return tree{}, xerrors.Wrap(err, rel+unreadable)
 		}
 
 		if strings.Contains(string(content), upstreamModule) {
@@ -254,7 +255,7 @@ func stripDeclarations(root string, report *strings.Builder, dryRun bool) error 
 func retiredPaths(root string) ([]string, error) {
 	entries, err := os.ReadDir(filepath.Join(root, filepath.FromSlash(setupDir)))
 	if err != nil {
-		return nil, xerrors.Wrap(err, setupDir+" を読めません")
+		return nil, xerrors.Wrap(err, setupDir+unreadable)
 	}
 
 	tools := append(slices.Clone(localizationTools), selfDir)
