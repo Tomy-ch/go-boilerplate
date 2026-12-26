@@ -1,6 +1,7 @@
 package module
 
 import (
+	"reflect" //nolint:depguard // テスト専用。構造体の全フィールドを列挙せずに調べるのに reflect が必須で、手で列挙すると後から足されたフィールドの写し忘れを見落とす（本番コードは reflect を使わない）。
 	"testing"
 
 	"go-boilerplate/internal/di/lifecycle"
@@ -26,6 +27,16 @@ func commonDeps() []fx.Option {
 func validateGraph(t *testing.T, opts ...fx.Option) {
 	t.Helper()
 	require.NoError(t, fx.ValidateApp(append(opts, fx.NopLogger)...))
+}
+
+// requireNoZeroField は、写し忘れでゼロ値のまま残ったフィールドを検出する。
+// validateGraph はコンストラクタを実行しないため、この写し忘れを検出できない。
+func requireNoZeroField(t *testing.T, target any) {
+	t.Helper()
+	v := reflect.Indirect(reflect.ValueOf(target))
+	for i := range v.NumField() {
+		require.Falsef(t, v.Field(i).IsZero(), "%s.%s がゼロ値", v.Type(), v.Type().Field(i).Name)
+	}
 }
 
 // collectGroup は、opt を組み込んだ fx アプリで value group tag に集まった値を返す。

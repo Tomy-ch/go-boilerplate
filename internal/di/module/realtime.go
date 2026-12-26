@@ -45,6 +45,20 @@ type realtimeFanout struct {
 	topicARN string
 }
 
+type realtimeConsumerIn struct {
+	fx.In
+
+	Sub         rt.InstanceSubscription
+	Reprovision ctrlrealtime.Reprovisioner
+	Fanout      ctrlrealtime.FanoutObserver
+	Wakeups     ctrlrealtime.Waker
+	Revocations ctrlrealtime.Revoker
+	Sleeper     clock.Sleeper
+	Logging     logging.Logger
+	Tracer      observability.TracerFactory
+	Metrics     *observability.RealtimeMetrics
+}
+
 // ServeRealtimeModule は、Realtime Delivery の受信側 runtime を serve profile へ結線する入口です。
 // 呼び出しは feature の realtime adapter と同じ sample-api マーカー行にだけ載せます
 // （adapter と一緒に消える理由は internal/di/module/README.md「Module List」ServeRealtimeModule()）。
@@ -183,20 +197,18 @@ func provideLeaseKeeper(
 	return ucrealtime.NewLeaseKeeper(store, clk, tf)
 }
 
-func provideRealtimeConsumer(
-	sub rt.InstanceSubscription,
-	reprovision ctrlrealtime.Reprovisioner,
-	fanout ctrlrealtime.FanoutObserver,
-	wakeups ctrlrealtime.Waker,
-	revocations ctrlrealtime.Revoker,
-	sleeper clock.Sleeper,
-	log logging.Logger,
-	tf observability.TracerFactory,
-	metrics *observability.RealtimeMetrics,
-) *ctrlrealtime.Engine {
-	return ctrlrealtime.NewEngine(
-		sub, reprovision, fanout, wakeups, revocations, sleeper, log, tf, metrics, ctrlrealtime.Settings{},
-	)
+func provideRealtimeConsumer(in realtimeConsumerIn) *ctrlrealtime.Engine {
+	return ctrlrealtime.NewEngine(ctrlrealtime.EngineDeps{
+		Sub:         in.Sub,
+		Reprovision: in.Reprovision,
+		Fanout:      in.Fanout,
+		Wakeups:     in.Wakeups,
+		Revocations: in.Revocations,
+		Sleeper:     in.Sleeper,
+		Logging:     in.Logging,
+		Tracer:      in.Tracer,
+		Metrics:     in.Metrics,
+	}, ctrlrealtime.Settings{})
 }
 
 // provideRealtimeReprovisioner は、消えた受信先の作り直しを、起動時の participant（provideRealtimeProvisioner）と

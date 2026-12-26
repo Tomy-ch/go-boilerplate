@@ -209,10 +209,18 @@ func TestNew(t *testing.T) {
 			authorizer := mock_authz.NewMockAuthorizer(ctrl)
 			bulkIssueCmd := mock_command.NewMockCommandService(ctrl)
 
-			u, ok := New(
-				couponRepo, cartRepo, productRepo, categoryRepo, userRepo,
-				clk, txm, authorizer, bulkIssueCmd, observability.NewNoopTracerFactory(t),
-			).(*usecase)
+			u, ok := New(Deps{
+				CouponRepo:   couponRepo,
+				CartRepo:     cartRepo,
+				ProductRepo:  productRepo,
+				CategoryRepo: categoryRepo,
+				UserRepo:     userRepo,
+				Clock:        clk,
+				Txm:          txm,
+				Authorizer:   authorizer,
+				BulkIssueCmd: bulkIssueCmd,
+				Tracer:       observability.NewNoopTracerFactory(t),
+			}).(*usecase)
 
 			require.True(t, ok)
 			assert.Equal(t, couponRepo, u.couponRepo)
@@ -224,6 +232,7 @@ func TestNew(t *testing.T) {
 			assert.Equal(t, txm, u.txm)
 			assert.Equal(t, authorizer, u.authorizer)
 			assert.Equal(t, bulkIssueCmd, u.bulkIssueCmd)
+			assert.NotZero(t, u.tracer)
 		})
 	})
 }

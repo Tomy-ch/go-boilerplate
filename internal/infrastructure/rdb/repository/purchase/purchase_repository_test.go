@@ -45,7 +45,15 @@ func insertPurchaseWithDetail(ctx context.Context, t *testing.T, db driver.DBTX,
 	purchaseID, err := uuid.New()
 	require.NoError(t, err)
 	purchaseCode := "repo-code-" + seed
-	insertPurchaseRow(ctx, t, db, purchaseID, purchaseCode, mustParse(t, seedUserID), 160000, 16000, 500, 176500)
+	insertPurchaseRow(ctx, t, db, purchaseRow{
+		ID:       purchaseID,
+		Code:     purchaseCode,
+		UserID:   mustParse(t, seedUserID),
+		Subtotal: 160000,
+		Tax:      16000,
+		Shipping: 500,
+		Total:    176500,
+	})
 
 	detailID, err := uuid.New()
 	require.NoError(t, err)

@@ -95,30 +95,33 @@ type usecase struct {
 	bulkIssueCmd command.CommandService
 }
 
+// Deps は、Usecase が必要とする依存です。
+type Deps struct {
+	CouponRepo   coupon.Repository
+	CartRepo     cart.Repository
+	ProductRepo  product.Repository
+	CategoryRepo category.Repository
+	UserRepo     user.Repository
+	Clock        clock.Clock
+	Txm          tx.Manager
+	Authorizer   authz.Authorizer
+	BulkIssueCmd command.CommandService
+	Tracer       observability.TracerFactory
+}
+
 // New は、クーポンの発行と読み取りのユースケースを生成して返します。
-func New(
-	couponRepo coupon.Repository,
-	cartRepo cart.Repository,
-	productRepo product.Repository,
-	categoryRepo category.Repository,
-	userRepo user.Repository,
-	clk clock.Clock,
-	txm tx.Manager,
-	authorizer authz.Authorizer,
-	bulkIssueCmd command.CommandService,
-	tf observability.TracerFactory,
-) Usecase {
+func New(deps Deps) Usecase {
 	return &usecase{
-		tracer:       tf.Usecase(),
-		couponRepo:   couponRepo,
-		cartRepo:     cartRepo,
-		productRepo:  productRepo,
-		categoryRepo: categoryRepo,
-		userRepo:     userRepo,
-		clock:        clk,
-		txm:          txm,
-		authorizer:   authorizer,
-		bulkIssueCmd: bulkIssueCmd,
+		tracer:       deps.Tracer.Usecase(),
+		couponRepo:   deps.CouponRepo,
+		cartRepo:     deps.CartRepo,
+		productRepo:  deps.ProductRepo,
+		categoryRepo: deps.CategoryRepo,
+		userRepo:     deps.UserRepo,
+		clock:        deps.Clock,
+		txm:          deps.Txm,
+		authorizer:   deps.Authorizer,
+		bulkIssueCmd: deps.BulkIssueCmd,
 	}
 }
 
