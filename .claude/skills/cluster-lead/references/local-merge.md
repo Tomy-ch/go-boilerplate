@@ -91,8 +91,8 @@ polling.
 | A PR's CI finishes, or the PR is merged or closed | Resume the next stopped PR: `make ci-resume PR=<PR>` |
 | A merge makes a running PR conflict, or its worker is about to push a fix | Stop it. Its results would be thrown away. It takes its place again with the new push |
 
-- **How many.** Allow 5. While the wait is long, meaning that a PR has had checks waiting for more than about 10 minutes, let the number
-  fall to 3 before you resume another.
+- **How many.** The number of workers in the ledger's assignments, but never below 3 or above 5: up to 3 workers give 3, 4 give 4, and 5 or more
+  give 5. Work it out again when the cluster grows or shrinks.
 - **Which one resumes first.** The one that other work waits for, then the one that started first. Record the order under 直列の資源 as
   `CI の枠`.
 - Do not stop a PR that has only a few checks left, even when it started last: stop the next one.

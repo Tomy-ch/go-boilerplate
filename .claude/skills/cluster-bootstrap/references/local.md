@@ -119,7 +119,7 @@ standing-answer row the owner did not answer, also waits. The proxy decides none
   because the load on this machine multiplies with every worker. What still runs locally is the list of `/cluster-worker` §6. Its forms
   here: the four hooks below, code generation (`make gen-*`), runtime verification, `gofmt` or the pinned `gofumpt` on the files you
   changed, and `go build` / `go vet` on the packages you changed.
-- **At most 3 to 5 PRs run CI at the same time.** The runners are shared, so more PRs only make every one of them wait longer. The PR
+- **The number of PRs that run CI at the same time is limited to the number of workers, but never below 3 or above 5.** The runners are shared, so more PRs only make every one of them wait longer. The PR
   whose CI started first keeps its place, and the lead stops the later ones with a command until a place is free. Only the lead
   stops and resumes. The procedure is in `.claude/skills/cluster-lead/references/local-merge.md` §6.
 - **Call make targets as `make ai-<target>`.** Nothing is printed on success, and the output is in `tmp/ai-logs/<target>.txt`. On
