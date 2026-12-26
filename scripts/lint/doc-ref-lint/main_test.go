@@ -104,10 +104,37 @@ func Test_run(t *testing.T) {
 			require.NoError(t, run(nil, root, &checked))
 			assert.Empty(t, checked.String())
 			require.NoError(t, run([]string{"-write"}, root, &written))
-			assert.Equal(t, "doc-ref-lint: \""+link+"\" はリンクなので書き戻しません\n", written.String())
+			assert.Equal(t, "doc-ref-lint: \""+link+"\" は書き戻しません（リンクと AGENTS.md は対象外）\n", written.String())
 			content, err := os.ReadFile(filepath.Join(root, "AGENTS.md")) //nolint:gosec // テスト内で組み立てた一時パス
 			require.NoError(t, err)
 			assert.Equal(t, knownADR+"\n", string(content))
+		})
+
+		t.Run("-write でも、入れ子の AGENTS.md を変えず、飛ばしたことを知らせる", func(t *testing.T) {
+			t.Parallel()
+
+			tree := soundTree()
+			tree["scripts/AGENTS.md"] = knownADR + "\n"
+			root := writeTree(t, tree)
+			path := filepath.Join(root, "scripts/AGENTS.md")
+
+			var stdout bytes.Buffer
+			require.NoError(t, run([]string{"-write"}, root, &stdout))
+			assert.Equal(t, "doc-ref-lint: \""+path+"\" は書き戻しません（リンクと AGENTS.md は対象外）\n", stdout.String())
+			content, err := os.ReadFile(path) //nolint:gosec // テスト内で組み立てた一時パス
+			require.NoError(t, err)
+			assert.Equal(t, knownADR+"\n", string(content))
+		})
+
+		t.Run("入れ子の AGENTS.md の指摘も返す", func(t *testing.T) {
+			t.Parallel()
+
+			tree := soundTree()
+			tree["scripts/AGENTS.md"] = unknownADR
+			var findings findingsError
+			require.ErrorAs(t, run(nil, writeTree(t, tree), io.Discard), &findings)
+			require.Len(t, findings, 1)
+			assert.Contains(t, findings[0].String(), "scripts/AGENTS.md")
 		})
 
 		t.Run("指摘があれば、それを返す", func(t *testing.T) {
@@ -152,6 +179,7 @@ func Test_listFiles(t *testing.T) {
 			root := writeTree(t, map[string]string{
 				"a.md": "", "b/c.go": "", "b/node_modules/x.js": "", "vendor/x.go": "", "tmp/x.md": "",
 				".git/x": "", ".claude/worktrees/x/.git": "", ".claude/worktrees/x/AGENTS.md": "", "docs/worktrees/a.md": "",
+				"clone/.git/HEAD": "", "clone/a.md": "",
 			})
 			files, err := listFiles(root)
 			require.NoError(t, err)
@@ -339,7 +367,7 @@ func Test_applyRewrites(t *testing.T) {
 
 			var stdout bytes.Buffer
 			require.NoError(t, applyRewrites([]rewrite{{link, "new"}, {file, "new"}}, &stdout))
-			assert.Equal(t, "doc-ref-lint: \""+link+"\" はリンクなので書き戻しません\n", stdout.String())
+			assert.Equal(t, "doc-ref-lint: \""+link+"\" は書き戻しません（リンクと AGENTS.md は対象外）\n", stdout.String())
 			content, err := os.ReadFile(file) //nolint:gosec // テスト内で組み立てた一時パス
 			require.NoError(t, err)
 			assert.Equal(t, "new", string(content))

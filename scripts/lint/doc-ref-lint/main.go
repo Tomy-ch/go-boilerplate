@@ -186,7 +186,7 @@ func applyRewrites(rewrites []rewrite, stdout io.Writer) error {
 	}
 
 	for _, path := range skipped {
-		if _, err := fmt.Fprintf(stdout, "doc-ref-lint: %q はリンクなので書き戻しません\n", path); err != nil {
+		if _, err := fmt.Fprintf(stdout, "doc-ref-lint: %q は書き戻しません（リンクと AGENTS.md は対象外）\n", path); err != nil {
 			return xerrors.Wrap(err, "failed to write result")
 		}
 	}
@@ -195,6 +195,11 @@ func applyRewrites(rewrites []rewrite, stdout io.Writer) error {
 }
 
 func overwrite(path, content string) (bool, error) {
+	// AGENTS.md は人だけが直す文書なので、どの階層にあっても書かない。
+	if filepath.Base(path) == "AGENTS.md" {
+		return false, nil
+	}
+
 	info, err := os.Lstat(path)
 	if err != nil {
 		return false, xerrors.Wrap(err, "failed to stat file")
