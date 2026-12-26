@@ -313,6 +313,42 @@ func Test_quotable(t *testing.T) {
 			assert.Equal(t, []string{"go 手順を 直す", "手順を 直す"}, quotable("```go 手順を 直す"))
 			assert.Equal(t, []string{"手順を 直す", "直す"}, quotable("> ~~~~ 手順を 直す ~~~~"))
 			assert.Equal(t, []string{"A~~~Bのまま", ""}, quotable("~~~ A~~~Bのまま ~~~"))
+			assert.Equal(t, []string{"記号 ~~~ は残す", "~~~ は残す"}, quotable("~~~~ 記号 ~~~ は残す ~~~~"))
+		})
+	})
+}
+
+func Test_withoutTildeCloser(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("開いた記号と同じ長さ以上の並びだけを外す", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, "a ~~~ b", withoutTildeCloser("a ~~~ b ~~~~~", 4))
+		})
+
+		t.Run("チルダで開いていなければ、何も外さない", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, "a ~~~", withoutTildeCloser(" a ~~~ ", 0))
+		})
+	})
+}
+
+func Test_startsInNameLetter(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("ひらがなでない文字だけを名前の続きとする", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, startsInNameLetter("顧客"))
+			assert.False(t, startsInNameLetter("を"))
+			assert.False(t, startsInNameLetter(":12"))
+			assert.False(t, startsInNameLetter(""))
 		})
 	})
 }
@@ -579,6 +615,8 @@ func Test_nameLength(t *testing.T) {
 		t.Run("ASCIIで始まる名前も、後に拡張子があれば、そこまでとする", func(t *testing.T) {
 			t.Parallel()
 			assert.Equal(t, len("configひな形.yaml"), nameLength("configひな形.yamlを直した"))
+			assert.Equal(t, len("config.v2顧客.yaml"), nameLength("config.v2顧客.yamlを直した"))
+			assert.Equal(t, len("a.go"), nameLength("a.go修正"))
 		})
 
 		t.Run("拡張子の無い日本語は、名前とみなさない", func(t *testing.T) {
@@ -614,6 +652,7 @@ func Test_quotedLength(t *testing.T) {
 			t.Parallel()
 
 			assert.Equal(t, len("a.go"), quotedLength("`", "a.go --dry-run`"))
+			assert.Equal(t, len("a.go"), quotedLength("`", "a.go --format=json.v2`"))
 			assert.Equal(t, len("a.go -b/c"), quotedLength("`", "a.go -b/c`"))
 			assert.Equal(t, len("Quarterly -draft.txt"), quotedLength("`", "Quarterly -draft.txt`"))
 		})
@@ -745,6 +784,22 @@ func Test_shortReference(t *testing.T) {
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("後に?が続けば、URLの外に置く", func(t *testing.T) {
+			t.Parallel()
+
+			_, got := shortReference("", "team/app#3?")
+			assert.Equal(t, "https://redirect.github.com/team/app/issues/3 ", got)
+		})
+
+		t.Run("後にパスと?が続けば、まとめて伏せる", func(t *testing.T) {
+			t.Parallel()
+
+			length, got := shortReference("", "team/app#3/a?b=c を参照")
+
+			assert.Equal(t, len("team/app#3/a?b=c"), length)
+			assert.Equal(t, omittedURL, got)
+		})
 
 		t.Run("逆リンクを残さないURLに直す", func(t *testing.T) {
 			t.Parallel()

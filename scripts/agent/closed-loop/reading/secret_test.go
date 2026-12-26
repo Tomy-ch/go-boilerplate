@@ -120,6 +120,7 @@ func TestLooksSecret(t *testing.T) {
 			assert.True(t, LooksSecret(`-u "alice"`+`:123456`))
 			assert.True(t, LooksSecret(`-ualice:`+`"abc defgh"`))
 			assert.True(t, LooksSecret(`--user=ali"ce:`+`hunter2 secret"`))
+			assert.True(t, LooksSecret(`-u alice:`+`"abc"def`))
 			assert.False(t, LooksSecret(`-u "alice" memo:123456`))
 		})
 
@@ -177,6 +178,56 @@ func TestLooksSecret(t *testing.T) {
 
 			assert.False(t, LooksSecret("テストが passing になった"))
 			assert.False(t, LooksSecret("cwd=/work/src/app で実行した"))
+		})
+	})
+}
+
+func Test_passesLogin(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("当たらない引数の後にある引数も見る", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, passesLogin("git push -u origin && curl -u "+"alice:hunter2secret"))
+			assert.True(t, passesLogin("-u -u "+"alice:hunter2secret"))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("名前だけで値が無ければ当たらない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, passesLogin("-u"))
+			assert.False(t, passesLogin("--user "))
+		})
+	})
+}
+
+func Test_argument(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("引用符を外し、つながった部分を1つにする", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, `a b"cd`, argument(`"a b"'"c'd e`))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("同じ行で閉じない引用符は読み飛ばす", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, "ab", argument(`a'b`))
+			assert.Equal(t, "ab", argument("a'b\nc'"))
 		})
 	})
 }

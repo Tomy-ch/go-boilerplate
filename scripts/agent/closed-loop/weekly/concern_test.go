@@ -355,6 +355,11 @@ func Test_concernTitle(t *testing.T) {
 
 			assert.True(t, ok)
 			assert.Equal(t, "手順", title)
+
+			title, ok = concernTitle("##手順")
+
+			assert.True(t, ok)
+			assert.Equal(t, "手順", title)
 		})
 
 		t.Run("題の無い見出しも見出しとする", func(t *testing.T) {
@@ -377,6 +382,9 @@ func Test_concernTitle(t *testing.T) {
 			assert.False(t, ok)
 
 			_, ok = concernTitle("### 手順")
+			assert.False(t, ok)
+
+			_, ok = concernTitle("  ##手順")
 			assert.False(t, ok)
 		})
 	})

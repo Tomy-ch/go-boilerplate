@@ -234,16 +234,22 @@ func splitConcerns(output string) []concernBlock {
 	return blocks
 }
 
-// concernTitle は、行が H2 の見出しなら、その題を返します。題は空のことがあります。Markdown と同じく、行の頭の空白は
-// 3 つまで見出しとみなします。
+// concernTitle は、行が H2 の見出しなら、その題を返します。題は空のことがあります。行の頭の空白は 3 つまで
+// 許しますが、そのときは ## の後にも空白が要ります。
 func concernTitle(line string) (string, bool) {
-	for range 3 {
-		line = strings.TrimPrefix(line, " ")
+	text := strings.TrimLeft(line, " ")
+	indent := len(line) - len(text)
+
+	mark, title, spaced := strings.Cut(strings.TrimRightFunc(text, unicode.IsSpace), " ")
+	if indent > 0 {
+		return strings.TrimSpace(title), indent <= 3 && mark == "##"
 	}
 
-	title, ok := issue.Heading(line)
+	if mark == "##" && !spaced {
+		return "", true
+	}
 
-	return title, ok || strings.TrimRightFunc(line, unicode.IsSpace) == "##"
+	return issue.Heading(line)
 }
 
 func numbersIn(list string) []int {

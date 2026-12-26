@@ -28,7 +28,7 @@ const (
 	maxQuote = 40
 	// proseWords は、ASCII だけの文を文章とみなす語の数です。
 	proseWords = 5
-	// maxPath は、1 つの場所として読むバイト数です。
+	// maxPath は、引用符の無い場所として、根の後に読むバイト数です。
 	maxPath    = 4096
 	omittedURL = "（URL 省略）"
 	// omittedPath は、手元のファイルの場所の代わりに置く文です。
@@ -38,20 +38,21 @@ const (
 	githubHost = `[Gg][Ii][Tt][Hh][Uu][Bb]\.[Cc][Oo][Mm]`
 )
 
+// urlTail は、URL に続く 1 文字です。
+const urlTail = `[^\t\n\v\f\r ()<>` + "`" + `"'\x{80}-\x{10FFFF}]`
+
 var githubURL = foldASCII("http") + `[Ss]?://(?:` + foldASCII("redirect") + `\.)?` + githubHost + `/[\w./#-]*`
 
 var (
 	fenceLinePattern    = regexp.MustCompile(`(^|[` + lineBreaks + `])[ \t>]*(?:` + "```" + `|~~~)[^` + lineBreaks + `]*`)
 	leadingFencePattern = regexp.MustCompile(`^(?:[` + spaces + `>]*(?:` + "```" + `|~~~)[^` + lineBreaks + `]*)+`)
 	fenceStartPattern   = regexp.MustCompile("^[ >]*(?:```+|~~~+) ?")
-	// tildeCloserPattern は、抜粋の中で空白に挟まれた、囲みを閉じる記号です。
-	tildeCloserPattern = regexp.MustCompile(` ~~~+(?: |$)`)
-	htmlBlockPattern   = regexp.MustCompile(`(^|[` + lineBreaks + `])([ \t>*+-]*)<([A-Za-z/!?])`)
-	mentionPattern     = regexp.MustCompile(`(^|[^A-Za-z0-9])@([A-Za-z0-9])`)
-	filePathPattern    = regexp.MustCompile(`[\w.-]+(?:/[\w.-]+)+`)
-	githubURLPattern   = regexp.MustCompile(githubURL)
-	fileNamePattern    = regexp.MustCompile(`\.(?:md|ya?ml|[jt]sx?|json|go|sh|sql)$`)
-	nonASCIIPattern    = regexp.MustCompile(`[^\x21-\x7e` + spaces + `]`)
+	htmlBlockPattern    = regexp.MustCompile(`(^|[` + lineBreaks + `])([ \t>*+-]*)<([A-Za-z/!?])`)
+	mentionPattern      = regexp.MustCompile(`(^|[^A-Za-z0-9])@([A-Za-z0-9])`)
+	filePathPattern     = regexp.MustCompile(`[\w.-]+(?:/[\w.-]+)+`)
+	githubURLPattern    = regexp.MustCompile(githubURL)
+	fileNamePattern     = regexp.MustCompile(`\.(?:md|ya?ml|[jt]sx?|json|go|sh|sql)$`)
+	nonASCIIPattern     = regexp.MustCompile(`[^\x21-\x7e` + spaces + `]`)
 	// wordedNamePattern は、鍵の接頭辞と同じ綴りで始まる、枝やスキルの名前です。英字だけの短い語と短い数字を
 	// つないだものに限ります。
 	wordedNamePattern = regexp.MustCompile(`\b[spr]k(?:[-_](?:[a-z]{1,15}|[0-9]{1,4}))+([^\w-]|$)`)
@@ -62,7 +63,8 @@ var (
 	threadStart = regexp.MustCompile(`^(?:` + foldASCII("www") + `\.)?` + githubHost + `(/[\w.-]+/[\w.-]+/(?:` +
 		foldASCII("issues") + `|` + foldASCII("pull") + `|` + foldASCII("discussions") + `)/[0-9])`)
 	githubURLStart = regexp.MustCompile(`^` + githubURL)
-	urlStart       = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*://[^\t\n\v\f\r ()<>` + "`" + `"'\x{80}-\x{10FFFF}]+`)
+	// 名前の長さに上限が無いと、- でつながった長い文に、位置ごとに末尾まで当て直す。
+	urlStart       = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]{0,255}://` + urlTail + `+`)
 	localRootStart = regexp.MustCompile(`^(?:file://|~/|\$(?:HOME|\{HOME\})/|/(?:Users|home|root|private|tmp|var/folders|Volumes)/|` +
 		`(?:[A-Za-z]:\\|\\\\)(?:[^\\` + "`" + `"'<>|:、。` + lineBreaks + `]+\\)*|[A-Za-z]:/)`)
 	pathRestStart  = regexp.MustCompile(`^(?:\\ |[^` + pathEnd + `])*`)
@@ -70,7 +72,8 @@ var (
 	// namedFileStart は、拡張子のある名前です。
 	namedFileStart = regexp.MustCompile(`^.*?\.[A-Za-z][A-Za-z0-9._~@%+=#$&-]*`)
 	// optionAfter は、引用符の中で、拡張子のある名前の後に続く引数です。
-	optionAfter    = regexp.MustCompile(`\.[A-Za-z][A-Za-z0-9]*( --?[A-Za-z][^/\\.]*)$`)
+	optionAfter    = regexp.MustCompile(`\.[A-Za-z][A-Za-z0-9]*( --?[A-Za-z][^/\\.=]*(?:=[^/\\]*)?)$`)
+	queryAfter     = regexp.MustCompile(`^[\w./#-]+\?` + urlTail + `*`)
 	referenceStart = regexp.MustCompile(`^([\w-]+/[\w.-]+)#([0-9]+)`)
 )
 
@@ -173,10 +176,21 @@ func quotable(excerpt string) []string {
 		return []string{disarm(excerpt)}
 	}
 
-	said := trim(tildeCloserPattern.ReplaceAllString(excerpt[len(fence):], " "))
+	said := withoutTildeCloser(excerpt[len(fence):], strings.Count(fence, "~"))
 	_, rest, _ := strings.Cut(said, " ")
 
 	return []string{disarm(said), disarm(rest)}
+}
+
+// withoutTildeCloser は、開いた記号と同じ長さ以上の、空白に挟まれた ~ の並びを外します。ほかの ~ は発話の一部とみなします。
+func withoutTildeCloser(said string, opened int) string {
+	if opened == 0 {
+		return trim(said)
+	}
+
+	return trim(strings.Join(slices.DeleteFunc(strings.Split(said, " "), func(word string) bool {
+		return len(word) >= opened && strings.Trim(word, "~") == ""
+	}), " "))
 }
 
 // disarm は、囲みの行のほかを直します。
@@ -249,7 +263,18 @@ func shortReference(before, rest string) (int, string) {
 		return len(m[0]), m[0]
 	}
 
-	return len(m[0]), "https://redirect.github.com/" + m[1] + "/issues/" + m[2]
+	link, after := "https://redirect.github.com/"+m[1]+"/issues/"+m[2], rest[len(m[0]):]
+
+	// リンクに直すと、続く ? までが 1 つの URL になる。
+	if query := queryAfter.FindString(after); query != "" {
+		return len(m[0]) + len(query), omittedURL
+	}
+
+	if strings.HasPrefix(after, "?") {
+		link += " "
+	}
+
+	return len(m[0]), link
 }
 
 // localPath は、手元のファイルの場所を伏せます。決めた根（/Users/ や ~/ など）で始まるものだけに当たり、相対パスは残します。
@@ -302,7 +327,25 @@ func pathLength(tail string) int {
 
 // nameLength は、場所の最後の名前の長さです。日本語の文が続くことがあるので、ASCII の並びか、拡張子までとします。
 func nameLength(text string) int {
-	return max(len(plainNameStart.FindString(text)), len(namedFileStart.FindString(text)))
+	length := len(namedFileStart.FindString(text))
+
+	// v2 のような版の番号も拡張子に見えるので、かなでない文字が続く間は、次の拡張子まで進む。
+	for startsInNameLetter(text[length:]) {
+		next := len(namedFileStart.FindString(text[length:]))
+		if next == 0 {
+			break
+		}
+
+		length += next
+	}
+
+	return max(length, len(plainNameStart.FindString(text)))
+}
+
+func startsInNameLetter(text string) bool {
+	r, _ := utf8.DecodeRuneInString(text)
+
+	return unicode.IsLetter(r) && !unicode.Is(unicode.Hiragana, r)
 }
 
 func startsInHiragana(text string) bool {
