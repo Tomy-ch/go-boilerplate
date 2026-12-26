@@ -211,7 +211,7 @@ func Test_positive(t *testing.T) {
 			_, err := positive("WORKERS", "x")
 
 			require.ErrorIs(t, err, errNumber)
-			assert.ErrorContains(t, err, "WORKERS=x")
+			require.ErrorContains(t, err, "WORKERS=x")
 		})
 	})
 }

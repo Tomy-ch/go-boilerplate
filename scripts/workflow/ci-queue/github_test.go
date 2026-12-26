@@ -109,6 +109,16 @@ func Test_workflowRun_belongsTo(t *testing.T) {
 
 			assert.False(t, workflowRun{Title: "題"}.belongsTo(pr))
 		})
+
+		t.Run("CI Gate は、題が検査の書式でも、つながりで見る", func(t *testing.T) {
+			t.Parallel()
+
+			pr := pullRequest{Number: 7, Base: "main"}
+			run := gateRun(1, "queued")
+			run.Title = "pr=8 base=main action=opened"
+
+			assert.True(t, run.belongsTo(pr))
+		})
 	})
 }
 
@@ -140,7 +150,7 @@ func Test_github_call(t *testing.T) {
 			_, err := newFakeGh().github().call(t.Context(), "auth")
 
 			require.ErrorIs(t, err, errGh)
-			assert.ErrorContains(t, err, "gh auth")
+			require.ErrorContains(t, err, "gh auth")
 		})
 	})
 }
@@ -198,6 +208,17 @@ func Test_github_pullRequests(t *testing.T) {
 			_, err := gh.github().pullRequests(t.Context())
 
 			require.ErrorIs(t, err, errTooMany)
+		})
+
+		t.Run("一覧が無い答えを、0 本とせずに失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			gh := newFakeGh()
+			gh.answer = answering("pr list", "null", nil)
+
+			_, err := gh.github().pullRequests(t.Context())
+
+			require.ErrorIs(t, err, errPullList)
 		})
 	})
 }
@@ -485,6 +506,28 @@ func Test_github_readRuns(t *testing.T) {
 
 			require.ErrorIs(t, err, errGh)
 		})
+
+		t.Run("実行の列が無ければ、0 本とせずに失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			gh := newFakeGh()
+			gh.answer = answering("head_sha", `{"total_count":0}`, nil)
+
+			_, err := gh.github().readRuns(t.Context(), head)
+
+			require.ErrorIs(t, err, errRunList)
+		})
+
+		t.Run("ページで総数が違えば失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			gh := newFakeGh()
+			gh.answer = answering("head_sha", string(page(3, checkRun(1, "a", "queued")))+string(page(2, checkRun(2, "b", "queued"))), nil)
+
+			_, err := gh.github().readRuns(t.Context(), head)
+
+			require.ErrorIs(t, err, errRunList)
+		})
 	})
 }
 
@@ -569,6 +612,15 @@ func Test_inspectRuns(t *testing.T) {
 
 			require.ErrorIs(t, inspectRuns([]workflowRun{run}, 1), errRunList)
 		})
+
+		t.Run("番号が無ければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			run := checkRun(1, "a", "queued")
+			run.Number = 0
+
+			require.ErrorIs(t, inspectRuns([]workflowRun{run}, 1), errRunList)
+		})
 	})
 }
 
@@ -598,10 +650,18 @@ func Test_github_waiting(t *testing.T) {
 		t.Run("待っている状態ごとの件数を合わせる", func(t *testing.T) {
 			t.Parallel()
 
-			got, err := newFakeGh().github().waiting(t.Context())
+			gh := newFakeGh()
+			totals := map[string]int{"queued": 1, "pending": 10, "waiting": 100, "requested": 1000}
+			gh.answer = func(call string) ([]byte, bool, error) {
+				_, status, _ := strings.Cut(strings.TrimSuffix(call, "&per_page=1"), "?status=")
+
+				return page(totals[status]), true, nil
+			}
+
+			got, err := gh.github().waiting(t.Context())
 
 			require.NoError(t, err)
-			assert.Equal(t, 2*len(waitStatuses), got)
+			assert.Equal(t, 1111, got)
 		})
 	})
 
@@ -628,7 +688,7 @@ func Test_github_waiting(t *testing.T) {
 			_, err := gh.github().waiting(t.Context())
 
 			require.ErrorIs(t, err, errNoTotal)
-			assert.ErrorContains(t, err, "pending")
+			require.ErrorContains(t, err, "pending")
 		})
 	})
 }

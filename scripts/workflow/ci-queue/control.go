@@ -15,6 +15,8 @@ const pollLimit = 24
 var (
 	errNothing  = xerrors.New("❌ 対象の実行がありません")
 	errRefused  = xerrors.New("❌ GitHub が受け付けませんでした")
+	errGate     = xerrors.New("❌ CI Gate を起こせませんでした。GitHub の画面で CI Gate だけを再実行してください")
+	errLeft     = xerrors.New("❌ 取り消された検査が残っているので、CI Gate を起こしていません。もう一度実行してください")
 	errTimedOut = xerrors.New("❌ 時間内に状態が変わりませんでした")
 )
 
@@ -36,28 +38,23 @@ func (c controller) hold(ctx context.Context, number int, out io.Writer) error {
 		return xerrors.Wrap(errNothing, "終わっていない実行")
 	}
 
-	// CI Gate が動いたまま検査を止めると、取り消しを失敗と数えて赤を付ける。
-	if _, err := c.stop(ctx, pr, unfinishedGates); err != nil {
-		return err
+	// 止まりきっていない CI Gate は、検査の取り消しを失敗と数える。途中で始まった CI Gate は、判定まで
+	// 2 分待つ（scripts/pr-checks/gate.go の earliestVerdict）ので、検査の後で止めれば間に合う。
+	for _, pending := range []func([]workflowRun) []workflowRun{unfinishedGates, unfinishedChecks, unfinishedGates} {
+		if runs, err = c.stop(ctx, pr, pending); err != nil {
+			return err
+		}
+		if err := c.github.unchanged(ctx, pr); err != nil {
+			return err
+		}
 	}
-	if err := c.github.unchanged(ctx, pr); err != nil {
-		return err
-	}
-	runs, err = c.stop(ctx, pr, unfinished)
+
+	stopped, err := countStopped(targets, runs)
 	if err != nil {
 		return err
 	}
-	if err := c.github.unchanged(ctx, pr); err != nil {
-		return err
-	}
-
-	stopped := 0
-	for _, run := range runs {
-		if run.Conclusion == conclusionCancelled && slices.ContainsFunc(targets, run.same) {
-			stopped++
-		}
-	}
-	_, err = fmt.Fprintf(out, "#%d の実行を %d 本止めました（先頭 %s）\n", pr.Number, stopped, pr.Head)
+	_, err = fmt.Fprintf(out, "#%d の実行を %d 本止めました。%d 本は、止まる前に終わりました（先頭 %s）\n",
+		pr.Number, stopped, len(targets)-stopped, pr.Head)
 
 	return err
 }
@@ -72,14 +69,30 @@ func (c controller) resume(ctx context.Context, number int, out io.Writer) error
 		return err
 	}
 	checks, gates := resumable(latestRuns(runs))
+	// 止めている間に起きた CI Gate は、取り消しを数えて赤で終わる。起こす検査が無ければ、赤は検査の失敗による。
+	if len(checks) == 0 {
+		gates = slices.DeleteFunc(gates, func(run workflowRun) bool { return run.Conclusion != conclusionCancelled })
+	}
 	if len(checks)+len(gates) == 0 {
 		return xerrors.Wrap(errNothing, "取り消された実行")
 	}
 
-	// 前の回の取り消しが一覧に残るうちに CI Gate を起こすと、失敗と数えて赤を付ける。
-	for _, targets := range [][]workflowRun{checks, gates} {
-		if err := c.start(ctx, pr, targets); err != nil {
+	if len(checks) > 0 {
+		// 受け付けの直後は前の回の取り消しが一覧に残り、CI Gate がそれを失敗と数える。
+		if runs, err = c.start(ctx, pr, checks); err != nil {
 			return err
+		}
+		if err := c.github.unchanged(ctx, pr); err != nil {
+			return err
+		}
+		var left []workflowRun
+		if left, gates = resumable(latestRuns(runs)); len(left) > 0 {
+			return xerrors.Wrap(errLeft, names(left))
+		}
+	}
+	if len(gates) > 0 {
+		if _, err := c.start(ctx, pr, gates); err != nil {
+			return xerrors.Join(errGate, err)
 		}
 		if err := c.github.unchanged(ctx, pr); err != nil {
 			return err
@@ -99,17 +112,12 @@ func (c controller) stop(ctx context.Context, pr pullRequest, pending func([]wor
 	return c.settle(ctx, pr, c.github.post(ctx, pending(runs), "cancel"), pending)
 }
 
-func (c controller) start(ctx context.Context, pr pullRequest, targets []workflowRun) error {
-	if len(targets) == 0 {
-		return nil
-	}
-	_, err := c.settle(ctx, pr, c.github.post(ctx, targets, "rerun"), func(runs []workflowRun) []workflowRun {
+func (c controller) start(ctx context.Context, pr pullRequest, targets []workflowRun) ([]workflowRun, error) {
+	return c.settle(ctx, pr, c.github.post(ctx, targets, "rerun"), func(runs []workflowRun) []workflowRun {
 		return slices.DeleteFunc(slices.Clone(targets), func(target workflowRun) bool {
 			return slices.ContainsFunc(runs, func(run workflowRun) bool { return run.same(target) && run.Attempt > target.Attempt })
 		})
 	})
-
-	return err
 }
 
 func (c controller) settle(
@@ -142,18 +150,29 @@ func resumable(latest []workflowRun) ([]workflowRun, []workflowRun) {
 	for _, run := range latest {
 		switch {
 		case !run.finished():
-		case !run.isGate() && run.Conclusion == conclusionCancelled:
-			checks = append(checks, run)
 		case run.isGate() && run.Conclusion != conclusionSuccess:
 			gates = append(gates, run)
+		case !run.isGate() && run.Conclusion == conclusionCancelled:
+			checks = append(checks, run)
 		}
-	}
-	// 止めている間に起きた CI Gate は、取り消しを数えて赤で終わる。検査を起こすなら、それも起こす。
-	if len(checks) == 0 {
-		gates = slices.DeleteFunc(gates, func(run workflowRun) bool { return run.Conclusion != conclusionCancelled })
 	}
 
 	return checks, gates
+}
+
+func countStopped(targets, runs []workflowRun) (int, error) {
+	stopped := 0
+	for _, target := range targets {
+		i := slices.IndexFunc(runs, target.same)
+		if i < 0 {
+			return 0, xerrors.Wrap(errRunList, target.name()+" が一覧から消えました")
+		}
+		if runs[i].Conclusion == conclusionCancelled {
+			stopped++
+		}
+	}
+
+	return stopped, nil
 }
 
 func unfinished(runs []workflowRun) []workflowRun {
@@ -162,6 +181,10 @@ func unfinished(runs []workflowRun) []workflowRun {
 
 func unfinishedGates(runs []workflowRun) []workflowRun {
 	return slices.DeleteFunc(unfinished(runs), func(run workflowRun) bool { return !run.isGate() })
+}
+
+func unfinishedChecks(runs []workflowRun) []workflowRun {
+	return slices.DeleteFunc(unfinished(runs), workflowRun.isGate)
 }
 
 func (r workflowRun) same(other workflowRun) bool {

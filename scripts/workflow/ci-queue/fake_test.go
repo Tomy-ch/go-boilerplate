@@ -24,7 +24,7 @@ var (
 
 type brokenWriter struct{}
 
-// fakeGh は、pull request 1 本と実行の一覧を持つ GitHub の代わり。操作は、次に待ったときに効く。
+// fakeGh は、受け付けた操作による変化を、次の sleep で一覧に出す。
 type fakeGh struct {
 	mu      sync.Mutex
 	pr      pullRequest
@@ -36,11 +36,9 @@ type fakeGh struct {
 	refuse map[int64]bool
 	ignore map[int64]bool
 	// onPost は、操作を受け付けた直後に呼ぶ。
-	onPost func(id int64)
-	// answer は、当たる呼び出しに、決まった答えを返す。
-	answer func(call string) ([]byte, bool, error)
-	sleeps int
-	// sleepErr は、待つときに返す。
+	onPost   func(id int64)
+	answer   func(call string) ([]byte, bool, error)
+	sleeps   int
 	sleepErr error
 }
 
@@ -132,13 +130,12 @@ func (f *fakeGh) sleep(context.Context, time.Duration) error {
 	return f.sleepErr
 }
 
-// answering は、part を含む呼び出しにだけ out と err を返す。
 func answering(part, out string, err error) func(string) ([]byte, bool, error) {
 	return func(call string) ([]byte, bool, error) { return []byte(out), strings.Contains(call, part), err }
 }
 
 func page(total int, runs ...workflowRun) []byte {
-	body, err := json.Marshal(runPage{Total: &total, Runs: runs})
+	body, err := json.Marshal(runPage{Total: &total, Runs: append([]workflowRun{}, runs...)})
 	if err != nil {
 		panic(err)
 	}
@@ -146,7 +143,7 @@ func page(total int, runs ...workflowRun) []byte {
 	return body
 }
 
-// checkRun は、検査の実行を作る。outcome が status でなければ、終わった実行の結果とする。
+// checkRun の outcome は、queued と in_progress なら状態、ほかは終わった実行の結果を表す。
 func checkRun(id int64, name, outcome string) workflowRun {
 	run := workflowRun{
 		ID: id, Event: pullRequestEvent, Path: ".github/workflows/" + name + ".yaml", Title: "pr=7 base=main action=opened",

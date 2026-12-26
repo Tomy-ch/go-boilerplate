@@ -1,4 +1,4 @@
-## pull request の CI の順番を見て、後から始まったものを止め、再開するコマンド群
+## pull request の CI の順番を見て、指定した pull request の実行を止め、再開するコマンド群
 # -----ホスト上で実行するコマンド群-----
 .PHONY: ci-queue ## 開いている pull request を CI が始まった順に出す（読むだけ。WORKERS=<数> で枠と空きも出す）
 .PHONY: ci-hold ## PR=<番号> の今の先頭の、終わっていない実行を止める

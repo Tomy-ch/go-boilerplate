@@ -34,12 +34,14 @@ const (
 )
 
 var (
-	errRunList   = xerrors.New("❌ 実行の一覧がそろいません")
-	errTooMany   = xerrors.New("❌ 開いている pull request が多すぎて、全部を読めません")
-	errNoTotal   = xerrors.New("❌ 順番待ちの件数を読めません")
-	errNotOpen   = xerrors.New("❌ 開いている pull request ではありません")
-	errFork      = xerrors.New("❌ fork からの pull request は、実行を見分けられないので扱いません")
-	errMoved     = xerrors.New("❌ 途中で pull request が変わりました。済んだ操作は make ci-queue で確かめてください")
+	errPullList = xerrors.New("❌ pull request の一覧を読めません")
+	errRunList  = xerrors.New("❌ 実行の一覧がそろいません")
+	errTooMany  = xerrors.New("❌ 開いている pull request が多すぎて、全部を読めません")
+	errNoTotal  = xerrors.New("❌ 順番待ちの件数を読めません")
+	errNotOpen  = xerrors.New("❌ 開いている pull request ではありません")
+	errFork     = xerrors.New("❌ fork からの pull request は、実行を見分けられないので扱いません")
+	errMoved    = xerrors.New("❌ 途中で pull request が変わりました。済んだ操作は make ci-queue で確かめてください")
+	// runTitleRe は scripts/pr-checks/workflow.go の titleFormat に合わせる。
 	runTitleRe   = regexp.MustCompile(`^pr=([0-9]+) base=(\S+) action=\S+$`)
 	waitStatuses = []string{"queued", "pending", "waiting", "requested"}
 )
@@ -97,7 +99,7 @@ func (r workflowRun) finished() bool {
 }
 
 func (r workflowRun) belongsTo(pr pullRequest) bool {
-	if title := runTitleRe.FindStringSubmatch(r.Title); title != nil {
+	if title := runTitleRe.FindStringSubmatch(r.Title); title != nil && !r.isGate() {
 		return title[1] == strconv.Itoa(pr.Number) && title[2] == pr.Base
 	}
 
@@ -118,6 +120,9 @@ func (g github) pullRequests(ctx context.Context) ([]pullRequest, error) {
 	var prs []pullRequest
 	if err := json.Unmarshal(out, &prs); err != nil {
 		return nil, xerrors.Wrap(err, "gh pr list")
+	}
+	if prs == nil {
+		return nil, errPullList
 	}
 	if len(prs) >= pullRequestLimit {
 		return nil, errTooMany
@@ -163,6 +168,7 @@ func (g github) runs(ctx context.Context, pr pullRequest) ([]workflowRun, error)
 	for attempt := 1; ; attempt++ {
 		runs, err := g.readRuns(ctx, pr.Head)
 		if err == nil {
+			// 総数は同じ先頭のほかの pull request の分も含むので、readRuns が数を確かめた後に絞る。
 			return slices.DeleteFunc(runs, func(run workflowRun) bool { return !run.belongsTo(pr) }), nil
 		}
 		if !xerrors.Is(err, errRunList) || attempt == readAttempts {
@@ -191,8 +197,8 @@ func (g github) readRuns(ctx context.Context, head string) ([]workflowRun, error
 		if err != nil {
 			return nil, xerrors.Wrap(err, "gh api")
 		}
-		if page.Total == nil {
-			return nil, xerrors.Wrap(errRunList, "総数がありません")
+		if page.Total == nil || page.Runs == nil || total >= 0 && total != *page.Total {
+			return nil, xerrors.Wrap(errRunList, "総数か実行が欠けているか、ページで総数が違います")
 		}
 		total = *page.Total
 		runs = append(runs, page.Runs...)
@@ -205,7 +211,8 @@ func inspectRuns(runs []workflowRun, total int) error {
 	}
 	seen := map[int64]bool{}
 	for _, run := range runs {
-		if run.ID == 0 || run.Event != pullRequestEvent || run.Path == "" || run.Status == "" || run.Attempt == 0 || run.CreatedAt.IsZero() {
+		if run.ID == 0 || run.Event != pullRequestEvent || run.Path == "" || run.Status == "" || run.Attempt == 0 || run.Number == 0 ||
+			run.CreatedAt.IsZero() {
 			return xerrors.Wrap(errRunList, fmt.Sprintf("実行 %d の値が欠けています", run.ID))
 		}
 		if seen[run.ID] {
