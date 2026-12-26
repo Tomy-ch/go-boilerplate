@@ -449,7 +449,7 @@ Trivy スキャン）は放置します。ループで回すものではない�
 | `make go-update` | `mise.toml` に記載された Go ランタイムを mise でインストールします。詳細は `docs/maintenance/go-upgrade.md` を参照。 | mise が必須 |
 | `make install-tools` | [`mise.toml`](../mise.toml) に固定したホスト用ツールを導入します。 | mise の既定環境を使います。Docker と CI は `tool` 環境で [`mise.tool.toml`](../mise.tool.toml) の追加ツールを読み込みます。 |
 | `make activate-tools` | `lefthook install` を実行し、Git フックをセットアップします。 | なし |
-| `make sync-versions` | `mise.toml` の go / node / python バージョンを `go.mod` と Dockerfile の `FROM` に反映します。 | `docs/maintenance/go-upgrade.md` の手順で参照されます。`scripts/sync-versions` を実行します。 |
+| `make sync-versions` | `mise.toml` の go / node / python バージョンを `go.mod` と Dockerfile の `FROM` に反映します。 | `docs/maintenance/go-upgrade.md` の手順で参照されます。`scripts/toolchain/sync-versions` を実行します。 |
 
 ## `.makefiles/node` 系
 

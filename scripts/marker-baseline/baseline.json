@@ -224,7 +224,7 @@
   "scripts/skill-lint/index.ts": 11,
   "scripts/skill-lint/rules.test.ts": 9,
   "scripts/skill-lint/rules.ts": 20,
-  "scripts/sync-versions/main_test.go": 6,
-  "scripts/sync-versions/main.go": 6,
+  "scripts/toolchain/sync-versions/main_test.go": 6,
+  "scripts/toolchain/sync-versions/main.go": 6,
   "sonar-project.properties": 3
 }

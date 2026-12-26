@@ -65,6 +65,7 @@ docs/portal/index.html
 /migration-lint
 /pin-actions
 /pin-images
+/pnpm-cooldown
 /premise-lint
 /release
 /repo-setup

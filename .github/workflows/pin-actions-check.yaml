@@ -8,7 +8,7 @@ on:
       - '.github/workflows/*.yml'
       - '.github/actions/**'
       - '.github/actions-pin.toml'
-      - 'scripts/pin-actions/**'
+      - 'scripts/toolchain/pin-actions/**'
       - 'scripts/lib/ghfiles/**'
       - 'scripts/lib/yamlblock/**'
       - 'go.mod'
