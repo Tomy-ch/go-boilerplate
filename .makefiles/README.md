@@ -490,12 +490,12 @@ write into.
 Marks are written by `.agents/closed-loop/marks.sh` from hooks, skills and git hooks; the targets
 here are the reading and the sending half. All of them run on the host, because a container does not
 reach what they read: the marks live in the Git common directory, which is outside a linked worktree,
-the transcripts are under the user's home directory, and `gh` needs the user's credentials. They need
-the `scripts/` dependencies installed in the checkout.
+the transcripts are under the user's home directory, and `gh` needs the user's credentials. The
+sending and weekly targets need the `scripts/` dependencies installed in the checkout.
 
 | Command | Description | Notes |
 | --- | --- | --- |
-| `make closed-loop-report` | Reports the phase spans and the anomalies of the marked development windows. | Runs `scripts/closed-loop` on the host. |
+| `make closed-loop-report` | Reports the phase spans and the anomalies of the marked development windows. | Runs `scripts/agent/closed-loop` on the host. |
 | `make closed-loop-send` | Sends the windows that have closed but have not been sent yet to the Feedback Issue. | Runs `.agents/closed-loop/send.sh` on the host. |
 | `make closed-loop-send-dry` | Prints what would be sent without sending it. | `send.sh --dry-run`. |
 | `make closed-loop-weekly` | Aggregates the Feedback Issues in a period and lists the questions they raise. Covers the latest completed Monday-to-Sunday week in JST by default; `FROM=` / `TO=` set the period. | Runs on the host: it calls `gh` with the user's credentials. |
