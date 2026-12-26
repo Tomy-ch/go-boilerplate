@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -105,8 +106,10 @@ func writeSnapshot(root string, paths []string) error {
 
 	name := filepath.Join(root, filepath.FromSlash(snapshotFile))
 
-	// 先に消して、前の記録がリンクでもリンク先を書き換えないようにする。消せなければ書き込みが失敗する。
-	_ = os.Remove(name)
+	// 先に消して、前の記録がリンクでもリンク先を書き換えないようにする。
+	if err := os.Remove(name); err != nil && !xerrors.Is(err, fs.ErrNotExist) {
+		return xerrors.Wrap(err, "撤去の記録を書き込めません")
+	}
 
 	return xerrors.Wrap(os.WriteFile(name, content.Bytes(), snapshotPerm), "撤去の記録を書き込めません")
 }

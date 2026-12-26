@@ -171,10 +171,6 @@ func Test_writeSnapshot(t *testing.T) {
 			require.NoError(t, json.Unmarshal([]byte(read(t, root, snapshotFile)), &got))
 			assert.Equal(t, map[string][]string{"registeredPaths": {"b", "a<b"}}, got)
 		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
 
 		t.Run("前の記録がリンクなら、リンク先を残して置き換える", func(t *testing.T) {
 			t.Parallel()
@@ -188,6 +184,10 @@ func Test_writeSnapshot(t *testing.T) {
 			assert.Equal(t, "残す", read(t, outside, "keep.json"))
 			assert.JSONEq(t, `{"registeredPaths":["a"]}`, read(t, root, snapshotFile))
 		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
 
 		t.Run("書けなければ失敗する", func(t *testing.T) {
 			t.Parallel()
