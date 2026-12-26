@@ -41,7 +41,7 @@ func TestNewIdempotencyMetrics(t *testing.T) {
 			im.IncExpiredCleanup(ctx, 7)
 			im.IncExpiredCleanupFailure(ctx)
 
-			assert.Equal(t, idempotencyMetricsGolden, rec.Render(t))
+			assert.Equal(t, testkit.ExpandModule(idempotencyMetricsGolden), rec.Render(t))
 		})
 
 		t.Run("全 metric が登録され全メソッドが記録できる", func(t *testing.T) {

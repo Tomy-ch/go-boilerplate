@@ -32,6 +32,8 @@ can use it without an import cycle.
 
 ## Expected files
 
-Keep the expected text in `testdata/*.golden` next to the test and embed it with `go:embed`. There is
-deliberately no switch that rewrites the files from the current output: a difference is something to
-read, and an automatic update would accept it unread.
+Keep the expected text in `testdata/*.golden` next to the test and embed it with `go:embed`. Write the
+module name as `<module>` and expand it with `ExpandModule(golden)` before comparing: the tool that
+renames the module in a new project does not touch `.golden` files. There is deliberately no switch
+that rewrites the files from the current output: a difference is something to read, and an automatic
+update would accept it unread.

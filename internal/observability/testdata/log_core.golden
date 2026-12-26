@@ -2,7 +2,7 @@ scope="component" severity=9 text="info" time=2026-01-02T03:04:05.6789+09:00 bod
   trace_id=00000000000000000000000000000000 span_id=0000000000000000 flags=00
   code.file.path=STRING:"<root>/internal/logging/logger.go"
   code.line.number=INT64:"<line>"
-  code.function.name=STRING:"go-boilerplate/internal/logging.(*logger).Info"
+  code.function.name=STRING:"<module>/internal/logging.(*logger).Info"
   trace_id=STRING:"0102030405060708090a0b0c0d0e0f10"
   span_id=STRING:"0102030405060708"
   string=STRING:"値"
@@ -17,9 +17,9 @@ scope="TestApp" severity=17 text="error" time=2026-01-02T03:04:05.6789+09:00 bod
   trace_id=00000000000000000000000000000000 span_id=0000000000000000 flags=00
   code.file.path=STRING:"<root>/internal/logging/logger.go"
   code.line.number=INT64:"<line>"
-  code.function.name=STRING:"go-boilerplate/internal/logging.(*logger).Error"
+  code.function.name=STRING:"<module>/internal/logging.(*logger).Error"
   exception.stacktrace=STRING:"<stack>"
   trace_id=STRING:"0102030405060708090a0b0c0d0e0f10"
   span_id=STRING:"0102030405060708"
   exception.message=STRING:"失敗"
-  exception.type=STRING:"go-boilerplate/internal/observability.plainError"
+  exception.type=STRING:"<module>/internal/observability.plainError"

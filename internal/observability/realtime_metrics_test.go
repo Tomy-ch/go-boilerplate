@@ -134,7 +134,7 @@ func TestNewRealtimeMetrics(t *testing.T) {
 			rm.CleanupExecuted(ctx, "ok")
 			rm.CleanupInstances(ctx, "reclaimed", 2)
 
-			assert.Equal(t, realtimeMetricsGolden, rec.Render(t))
+			assert.Equal(t, testkit.ExpandModule(realtimeMetricsGolden), rec.Render(t))
 		})
 
 		t.Run("Realtime Delivery の全 metric が登録され記録できる", func(t *testing.T) {

@@ -36,10 +36,10 @@ var (
 // plainError は、書式化の拡張を持たない最小のエラーです。
 type plainError string
 
+type verboseError struct{}
+
 // Error は、エラーの文字列を返します。
 func (e plainError) Error() string { return string(e) }
-
-type verboseError struct{}
 
 // Error は、要約を返します。
 func (verboseError) Error() string { return "要約" }
@@ -249,7 +249,7 @@ func TestNewLogCore(t *testing.T) {
 			)
 			l.Error(ctx, "エラー", logging.Error(logging.ErrorKey, plainError("失敗")))
 
-			assert.Equal(t, logCoreGolden, maskLogSource(rec.Render()))
+			assert.Equal(t, testkit.ExpandModule(logCoreGolden), maskLogSource(rec.Render()))
 		})
 
 		t.Run("HTTPとSQLの項目と残りの型のレコードが期待値と一致する", func(t *testing.T) {
@@ -282,7 +282,7 @@ func TestNewLogCore(t *testing.T) {
 				logging.Stacktrace(logging.InternalStackTraceKey, verboseError{}),
 			)
 
-			assert.Equal(t, logCoreBuilderGolden, maskLogSource(rec.Render()))
+			assert.Equal(t, testkit.ExpandModule(logCoreBuilderGolden), maskLogSource(rec.Render()))
 		})
 
 		t.Run("CallerSkipを付けると位置の属性は呼び出した行を指す", func(t *testing.T) {

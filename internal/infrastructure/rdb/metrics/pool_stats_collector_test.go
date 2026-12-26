@@ -23,6 +23,24 @@ func TestNew(t *testing.T) {
 	require.NotNil(t, collector)
 }
 
+// unlabeledValues は、全系列がラベルの無い 1 点だけを持つことを確かめ、名前ごとの値を返します。
+func unlabeledValues(t *testing.T, g prometheus.Gatherer) map[string]float64 {
+	t.Helper()
+
+	families, err := g.Gather()
+	require.NoError(t, err)
+
+	got := make(map[string]float64, len(families))
+	for _, mf := range families {
+		require.Len(t, mf.GetMetric(), 1)
+		m := mf.GetMetric()[0]
+		assert.Empty(t, m.GetLabel())
+		got[mf.GetName()] = m.GetGauge().GetValue() + m.GetCounter().GetValue()
+	}
+
+	return got
+}
+
 func TestPoolStatsCollector_Describe(t *testing.T) {
 	t.Parallel()
 
@@ -114,16 +132,6 @@ func TestPoolStatsCollector_Collect(t *testing.T) {
 			fixed.EXPECT().Stats().Return(stat)
 			reg := prometheus.NewRegistry()
 			require.NoError(t, reg.Register(New(fixed)))
-			families, err := reg.Gather()
-			require.NoError(t, err)
-
-			got := make(map[string]float64, len(families))
-			for _, mf := range families {
-				require.Len(t, mf.GetMetric(), 1)
-				m := mf.GetMetric()[0]
-				assert.Empty(t, m.GetLabel())
-				got[mf.GetName()] = m.GetGauge().GetValue() + m.GetCounter().GetValue()
-			}
 			assert.Equal(t, map[string]float64{
 				"pgxpool_acquired_conns":                        float64(stat.AcquiredConns()),
 				"pgxpool_idle_conns":                            float64(stat.IdleConns()),
@@ -138,7 +146,7 @@ func TestPoolStatsCollector_Collect(t *testing.T) {
 				"pgxpool_max_lifetime_destroy_count_total":      float64(stat.MaxLifetimeDestroyCount()),
 				"pgxpool_max_idle_destroy_count_total":          float64(stat.MaxIdleDestroyCount()),
 				"pgxpool_empty_acquire_wait_time_seconds_total": stat.EmptyAcquireWaitTime().Seconds(),
-			}, got)
+			}, unlabeledValues(t, reg))
 		})
 
 		t.Run("max_connsをゲージ値・型付きで出力する", func(t *testing.T) {

@@ -53,7 +53,7 @@ func TestNewOutboxMetrics(t *testing.T) {
 			om.IncDead(ctx, "broker")
 			om.SetBlockedStreams(ctx, "broker", 3)
 
-			assert.Equal(t, outboxMetricsGolden, rec.Render(t))
+			assert.Equal(t, testkit.ExpandModule(outboxMetricsGolden), rec.Render(t))
 		})
 
 		t.Run("outbox 固有の全 metric が登録され記録できる", func(t *testing.T) {

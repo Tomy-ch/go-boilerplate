@@ -27,6 +27,9 @@ import (
 	"go-boilerplate/internal/system"
 )
 
+// serviceNameAttribute は、OTLP の protobuf に現れる service.name=TestApp の Resource 属性です。
+const serviceNameAttribute = "service.name\x12\x09\x0a\x07TestApp"
+
 // signalSwitches は、信号ごとの exporter の設定値です。空文字列は無効を表します。
 type signalSwitches struct {
 	traces  string
@@ -45,9 +48,6 @@ type signalOutcome struct {
 	// correlated は、標準出力のログが usecase の span の ID を持つかを表します。
 	correlated bool
 }
-
-// serviceNameAttribute は、OTLP の protobuf に現れる service.name=TestApp の Resource 属性です。
-const serviceNameAttribute = "service.name\x12\x09\x0a\x07TestApp"
 
 func startObservability(t *testing.T, sw signalSwitches, endpoint string, populate ...any) func(context.Context) error {
 	t.Helper()

@@ -105,7 +105,7 @@ func TestNewWorkerMetrics(t *testing.T) {
 			wm.InFlightAdd(ctx, 2)
 			wm.InFlightAdd(ctx, -1)
 
-			assert.Equal(t, workerMetricsGolden, rec.Render(t))
+			assert.Equal(t, testkit.ExpandModule(workerMetricsGolden), rec.Render(t))
 		})
 
 		t.Run("engine 所有の全 metric が登録され記録できる", func(t *testing.T) {

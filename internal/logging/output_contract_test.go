@@ -30,10 +30,10 @@ var (
 // plainError は、書式化の拡張を持たない最小のエラーです。
 type plainError string
 
+type verboseError struct{}
+
 // Error は、エラーの文字列を返します。
 func (e plainError) Error() string { return string(e) }
-
-type verboseError struct{}
 
 // Error は、要約を返します。
 func (verboseError) Error() string { return "要約" }

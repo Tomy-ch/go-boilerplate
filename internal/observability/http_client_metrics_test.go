@@ -46,7 +46,7 @@ func TestNewHTTPClientMetrics(t *testing.T) {
 			hm.InFlightAdd(ctx, "pay", 1)
 			hm.SetBreakerState(ctx, "pay", 2)
 
-			assert.Equal(t, httpClientMetricsGolden, rec.Render(t))
+			assert.Equal(t, testkit.ExpandModule(httpClientMetricsGolden), rec.Render(t))
 		})
 
 		t.Run("MeterProviderから計装一式を生成できる", func(t *testing.T) {

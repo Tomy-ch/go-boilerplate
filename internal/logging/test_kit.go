@@ -19,6 +19,11 @@ import (
 	"go.uber.org/zap/zaptest/observer"
 )
 
+var (
+	errNotJSONObject  = xerrors.New("オブジェクトで始まらない")
+	errTrailingOutput = xerrors.New("オブジェクトの後に余分な内容がある")
+)
+
 // fixedClock は、常に同じ時刻を返す zapcore.Clock です。
 type fixedClock struct {
 	at time.Time
@@ -81,7 +86,7 @@ func renderJSONLine(line string) (string, error) {
 		return "", err
 	}
 	if begin != json.Delim('{') {
-		return "", xerrors.New("オブジェクトで始まらない")
+		return "", errNotJSONObject
 	}
 
 	var b strings.Builder
@@ -101,7 +106,7 @@ func renderJSONLine(line string) (string, error) {
 		return "", err
 	}
 	if _, err := dec.Token(); !xerrors.Is(err, io.EOF) {
-		return "", xerrors.New("オブジェクトの後に余分な内容がある")
+		return "", errTrailingOutput
 	}
 
 	return b.String(), nil
