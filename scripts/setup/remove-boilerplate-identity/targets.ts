@@ -96,7 +96,7 @@ export const BOILERPLATE_DELETE_PATHS: readonly string[] = [
   "docs/get-started/boilerplate-only-conventions.md",
   "docs/get-started/boilerplate-only-conventions.ja.md", // doc-pair:line
   "docs/plan",
-  "scripts/premise-lint",
+  "scripts/lint/premise-lint",
   "scripts/marker-baseline",
   ".github/workflows/setup-scripts-check.yaml",
 ];

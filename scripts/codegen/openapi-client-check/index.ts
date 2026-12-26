@@ -6,7 +6,7 @@
 // 生成物は tmp/openapi-client/ に出し、コミットしない。
 //
 // 使い方:
-//   tsx scripts/openapi-client-check
+//   tsx scripts/codegen/openapi-client-check
 
 import fs from "node:fs";
 import path from "node:path";
@@ -16,7 +16,7 @@ import { generate } from "orval";
 
 import { DegenerateOutputError, missingTypes } from "./generated-types";
 
-const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 const INPUT = path.join(REPO_ROOT, "openapi/openapi.gen.yaml");
 const OUTPUT_DIR = path.join(REPO_ROOT, "tmp/openapi-client");
 

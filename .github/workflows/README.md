@@ -18,7 +18,7 @@ Because these workflows pin their generators through `mise.toml`, that file is a
 
 | Check or run | What can be skipped | Evidence |
 | --- | --- | --- |
-| Markdown format | The format step on a PR with no changes to Markdown or its tooling | `scripts/markdown-format-needed.sh` compares the checked-out PR merge commit to its first parent after checking the second parent against the event's head. When the comparison is unavailable, the shared job runs format as well as references. |
+| Markdown format | The format step on a PR with no changes to Markdown or its tooling | `scripts/lint/markdown-format-needed` compares the checked-out PR merge commit to its first parent after checking the second parent against the event's head. When the comparison is unavailable, the shared job runs format as well as references. |
 | Document references | An obsolete execution for the same PR | References can break when any cited file moves or is deleted, so the latest PR run always checks them. Format shares its runner and setup when needed. |
 | Deploy Docs and Pinned Dependency Updates | An obsolete PR preview or PR test run | Each cancels only runs in the PR's concurrency group. Production Pages deployments and scheduled or manually dispatched dependency updates keep their run policy. |
 

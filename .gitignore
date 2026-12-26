@@ -58,6 +58,7 @@ docs/portal/index.html
 /closed-loop
 /compose-lint
 /cover-gate
+/doc-ref-lint
 /egress
 /entrypoint-boot-check
 /genctxkey
@@ -69,6 +70,7 @@ docs/portal/index.html
 /graphify-share
 /load-band
 /make-help
+/markdown-format-needed
 /migration-lint
 /pin-actions
 /pin-images
@@ -76,6 +78,7 @@ docs/portal/index.html
 /pr-checks
 /pr-comment-fence-lint
 /pr-comment-secret-lint
+/premise-lint
 /push-additions
 /realtime-reset
 /realtime-smoke
