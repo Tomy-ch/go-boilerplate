@@ -129,7 +129,7 @@ jobs:
       - name: Second run changes nothing
         run: |
           set -euo pipefail
-          snapshot() { git status --porcelain; git diff --binary HEAD; }
+          snapshot() { git add --intent-to-add . && git diff --binary HEAD; }
           snapshot > /tmp/after-first-run.txt
           bash scripts/setup/verify-setup/localize-ci.sh
           snapshot > /tmp/after-second-run.txt

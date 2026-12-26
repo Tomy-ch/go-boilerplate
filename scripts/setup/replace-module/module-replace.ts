@@ -62,8 +62,7 @@ export function ensureModuleArguments(oldModule: string, newModule: string): voi
 }
 
 function ensureSimpleModuleName(value: string, flagName: string): void {
-  // 名前はキャッシュのパスにも入る。先頭を英数字に限り、`..` で外へ出さない。
-  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(value)) {
+  if (!/^[A-Za-z0-9_][A-Za-z0-9._-]*$/.test(value)) {
     throw new Error(`${flagName} は go-boilerplate のような単純なプロジェクト名で指定してください。`);
   }
 }

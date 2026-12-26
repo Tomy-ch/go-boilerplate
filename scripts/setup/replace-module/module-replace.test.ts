@@ -17,6 +17,10 @@ describe("ensureModuleArguments", () => {
       expect(() => ensureModuleArguments("go-boilerplate", "boilerplate")).not.toThrow();
     });
 
+    it("アンダースコアで始まる名前を通す", () => {
+      expect(() => ensureModuleArguments("go-boilerplate", "_private")).not.toThrow();
+    });
+
     it("ドット・アンダースコアを含む名前を通す", () => {
       expect(() => ensureModuleArguments("go_boilerplate.v1", "example.api_v2")).not.toThrow();
     });
@@ -35,7 +39,7 @@ describe("ensureModuleArguments", () => {
       expect(() => ensureModuleArguments("go-boilerplate", "example api")).toThrow("新モジュール名");
     });
 
-    it.each([".", "..", ".hidden", "-flag", "_private"])("英数字で始まらない %s を拒否する", (newModule) => {
+    it.each([".", "..", ".hidden", "-flag"])("ドットやハイフンで始まる %s を拒否する", (newModule) => {
       expect(() => ensureModuleArguments("go-boilerplate", newModule)).toThrow("新モジュール名");
     });
 

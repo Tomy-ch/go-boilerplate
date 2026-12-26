@@ -7,6 +7,9 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 const script = fileURLToPath(new URL("./check-localized.sh", import.meta.url));
 const mockConfig = "docker/mock-auth-server/config.json";
+const runtimeCheck = ".codex/scripts/runtime-check.sh";
+const dast = ".github/workflows/zap-api-scan.yaml";
+const sonarWorkflow = ".github/workflows/sonarqube.yaml";
 let root: string;
 
 function write(file: string, content: string): void {
@@ -22,8 +25,19 @@ function mock(aud: string[], azp: string): string {
   return JSON.stringify({ tokenCallbacks: [{ requestMappings: [{ claims: { aud, azp } }] }] });
 }
 
+const missingSecondAzp = JSON.stringify({
+  tokenCallbacks: [
+    {
+      requestMappings: [
+        { claims: { aud: ["example-module-api", "example-module-client"], azp: "example-module-client" } },
+        { claims: { aud: ["example-module-api", "example-module-client"] } },
+      ],
+    },
+  ],
+});
+
 function run() {
-  execFileSync("git", ["add", "--all"], { cwd: root });
+  execFileSync("git", ["add", "--all", "--force"], { cwd: root });
 
   return spawnSync("bash", [script], {
     cwd: root,
@@ -44,7 +58,9 @@ beforeEach(() => {
   write("env/.env.dast", "APP_NAME=example-app\nAUTH_AUDIENCE=example-module-api\n");
   write("env/.env.ci", "APP_NAME=example-app\n");
   write(mockConfig, mock(["example-module-api", "example-module-client"], "example-module-client"));
-  write("login.sh", "curl -d 'client_id=example-module-client'\n");
+  write(runtimeCheck, "curl --data 'client_id=example-module-client' \\\n");
+  write(dast, "  -d 'client_id=example-module-client' \\\n");
+  write(sonarWorkflow, "name: SonarQube\n");
   write("sonar-project.properties", sonar("Example-Org_example-repo", "example-org", "example-repo"));
 });
 
@@ -76,7 +92,8 @@ describe("check-localized.sh", () => {
       expect(run().status).toBe(0);
     });
 
-    it("SonarQube の設定が撤去済みでも通す", () => {
+    it("SonarQube が撤去済みでも通す", () => {
+      rmSync(join(root, sonarWorkflow));
       rmSync(join(root, "sonar-project.properties"));
 
       expect(run().status).toBe(0);
@@ -91,8 +108,10 @@ describe("check-localized.sh", () => {
       ["発行者の aud の不足", mockConfig, mock(["example-module-client"], "example-module-client"), "mock provider aud"],
       ["発行者の azp の違い", mockConfig, mock(["example-module-api", "example-module-client"], "example-module-api"), "mock provider azp"],
       ["発行者の設定が空", mockConfig, '{"tokenCallbacks":[]}', "mock provider aud"],
-      ["client_id の違い", "login.sh", 'curl -d "client_id=example-repo-client"\n', "client_id"],
-      ["client_id が 1 つも無い", "login.sh", "\n", "client_id"],
+      ["2 つ目の対応だけ azp が無い設定", mockConfig, missingSecondAzp, "mock provider azp"],
+      ["ローカルの確認の client_id の違い", runtimeCheck, 'curl --data "client_id=example-repo-client"\n', `${runtimeCheck} client_id`],
+      ["DAST の client_id の欠落", dast, "\n", `${dast} client_id`],
+      ["client_id の後ろの余分な文字", dast, "-d 'client_id=example-module-client%20'\n", `${dast} client_id`],
       ["アプリ名の違い", "env/.env.ci", "APP_NAME=example-module\n", "env/.env.ci APP_NAME"],
       ["解析の送り先の違い", "sonar-project.properties", sonar("Example-Org_example-module", "example-org", "example-repo"), "sonar.projectKey"],
       ["解析の組織の違い", "sonar-project.properties", sonar("Example-Org_example-repo", "tomy-ch", "example-repo"), "sonar.organization"],
@@ -107,10 +126,10 @@ describe("check-localized.sh", () => {
       expect(result.stdout).not.toContain("OK");
     });
 
-    it("発行者の設定が読めなければ拒む", () => {
-      rmSync(join(root, mockConfig));
+    it.each([mockConfig, "sonar-project.properties"])("%s が無ければ拒む", (file) => {
+      rmSync(join(root, file));
 
-      expect(run().status).not.toBe(0);
+      expect(run().status).toBeGreaterThan(0);
     });
   });
 });
