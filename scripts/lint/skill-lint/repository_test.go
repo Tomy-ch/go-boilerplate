@@ -344,6 +344,39 @@ func Test_repository_exists(t *testing.T) {
 	})
 }
 
+func Test_repository_isFile(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("ファイルと、ファイルを指すリンクを、ファイルと答える", func(t *testing.T) {
+			t.Parallel()
+
+			files := soundFiles()
+			files["docs/link.md"] = &fstest.MapFile{Mode: fs.ModeSymlink, Data: []byte("rules.md")}
+			repo := openFiles(t, files)
+			assert.True(t, repo.isFile("docs/rules.md"))
+			assert.True(t, repo.isFile("docs/link.md"))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("ディレクトリ、先の無いリンク、無いものを、ファイルではないと答える", func(t *testing.T) {
+			t.Parallel()
+
+			files := soundFiles()
+			files["docs/broken.md"] = &fstest.MapFile{Mode: fs.ModeSymlink, Data: []byte("none.md")}
+			repo := openFiles(t, files)
+			assert.False(t, repo.isFile("docs"))
+			assert.False(t, repo.isFile("docs/broken.md"))
+			assert.False(t, repo.isFile("docs/none.md"))
+		})
+	})
+}
+
 func Test_repository_list(t *testing.T) {
 	t.Parallel()
 

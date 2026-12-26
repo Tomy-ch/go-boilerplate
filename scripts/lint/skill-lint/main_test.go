@@ -571,6 +571,19 @@ func Test_inspectCodexSkills(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("メタデータと同じ名前のディレクトリを、メタデータとみなさない", func(t *testing.T) {
+			t.Parallel()
+
+			files := soundFiles()
+			delete(files, ".codex/skills/demo/agents/openai.yaml")
+			files[".codex/skills/demo/agents/openai.yaml/a.txt"] = &fstest.MapFile{}
+			findings, err := inspectCodexSkills(openFiles(t, files), environment{skills: []string{"demo"}})
+			require.NoError(t, err)
+			assert.Equal(t, []finding{
+				{".codex/skills/demo", 1, "structure", "`agents/openai.yaml`（Codex UI メタデータ）がありません"},
+			}, findings)
+		})
+
 		t.Run("入口の無いスキルは、ファイルの欠けだけを指摘する", func(t *testing.T) {
 			t.Parallel()
 
@@ -621,5 +634,40 @@ func Test_inspectCodexSkills(t *testing.T) {
 			require.ErrorIs(t, err, fs.ErrPermission)
 		})
 		// doc-pair:end
+	})
+}
+
+func Test_inspectCodexAgents(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("ファイルと、ファイルを指すリンクの定義を通す", func(t *testing.T) {
+			t.Parallel()
+
+			files := soundFiles()
+			files[".codex/agents/linked.toml"] = &fstest.MapFile{Mode: fs.ModeSymlink, Data: []byte("reviewer.toml")}
+			findings, err := inspectCodexAgents(openFiles(t, files), environment{agents: []string{"linked", "reviewer"}})
+			require.NoError(t, err)
+			assert.Empty(t, findings)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("定義と同じ名前のディレクトリを、検査の全体で指摘する", func(t *testing.T) {
+			t.Parallel()
+
+			files := soundFiles()
+			delete(files, ".codex/agents/reviewer.toml")
+			files[".codex/agents/reviewer.toml/a.txt"] = &fstest.MapFile{}
+			result, err := inspect(openFiles(t, files))
+			require.NoError(t, err)
+			assert.Equal(t, []finding{
+				{".codex/agents/reviewer.toml", 1, "structure", "`reviewer.toml` がファイルではありません"},
+			}, result.findings)
+		})
 	})
 }

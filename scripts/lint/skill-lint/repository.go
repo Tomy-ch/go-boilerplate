@@ -121,6 +121,12 @@ func (r *repository) exists(file string) bool {
 	return err == nil && (info.IsDir() || !strings.HasSuffix(file, "/"))
 }
 
+func (r *repository) isFile(file string) bool {
+	info, err := fs.Stat(r.files, file)
+
+	return err == nil && !info.IsDir()
+}
+
 func (r *repository) list(dir string, accept func(fs.DirEntry) bool) ([]string, error) {
 	if !r.exists(dir) {
 		return nil, nil

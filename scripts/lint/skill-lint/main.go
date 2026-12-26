@@ -105,6 +105,7 @@ func inspect(repo *repository) (inspection, error) {
 		{inspectClaudeSkills, claude},
 		{inspectClaudeAgents, claude},
 		{inspectCodexSkills, codex},
+		{inspectCodexAgents, codex},
 		{parity, claude},
 		{inspectClaudeMarkdown, claude},
 		{inspectCore, claude}, // doc-pair:line
@@ -266,7 +267,7 @@ func inspectCodexSkills(repo *repository, codex environment) ([]finding, error) 
 		file := path.Join(skillDir, entryFile)
 
 		findings = append(findings, checkCodexSkillFiles(
-			skillDir, repo.exists(file), repo.exists(path.Join(skillDir, codexMetadataFile)),
+			skillDir, repo.isFile(file), repo.isFile(path.Join(skillDir, codexMetadataFile)),
 		)...)
 
 		// doc-pair:begin
@@ -286,6 +287,19 @@ func inspectCodexSkills(repo *repository, codex environment) ([]finding, error) 
 
 		findings = append(findings, checkTranslationPair(file, *content, translation)...)
 		// doc-pair:end
+	}
+
+	return findings, nil
+}
+
+func inspectCodexAgents(repo *repository, codex environment) ([]finding, error) {
+	var findings []finding
+
+	for _, name := range codex.agents {
+		file := path.Join(codexAgents, name+codexAgentSuffix)
+		if !repo.isFile(file) {
+			findings = append(findings, finding{file, 1, "structure", "`" + path.Base(file) + "` がファイルではありません"})
+		}
 	}
 
 	return findings, nil
