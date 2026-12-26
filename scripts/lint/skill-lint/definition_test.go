@@ -9,7 +9,7 @@ import (
 )
 
 func messages(findings []finding) []string {
-	var out []string
+	out := make([]string, 0, len(findings))
 	for _, f := range findings {
 		out = append(out, f.message)
 	}

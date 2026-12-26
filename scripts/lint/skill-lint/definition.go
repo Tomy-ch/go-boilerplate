@@ -93,15 +93,16 @@ func missingSkills(names, others []string, allowed []declaredSkill, from, to str
 }
 
 func checkAgentParity(claude, codex []string) []finding {
-	var findings []finding
+	claudeOnly, codexOnly := onlyIn(claude, codex), onlyIn(codex, claude)
+	findings := make([]finding, 0, len(claudeOnly)+len(codexOnly))
 
-	for _, name := range onlyIn(claude, codex) {
+	for _, name := range claudeOnly {
 		findings = append(findings, missingAgent(
 			path.Join(claudeAgents, name+claudeAgentSuffix), path.Join(codexAgents, name+codexAgentSuffix),
 		))
 	}
 
-	for _, name := range onlyIn(codex, claude) {
+	for _, name := range codexOnly {
 		findings = append(findings, missingAgent(
 			path.Join(codexAgents, name+codexAgentSuffix), path.Join(claudeAgents, name+claudeAgentSuffix),
 		))

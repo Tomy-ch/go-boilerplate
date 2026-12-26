@@ -217,7 +217,7 @@ func Test_allowedSpans(t *testing.T) {
 		t.Run("宣言した語句の位置を、記号も字面として、すべて返す", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, []span{{0, 3}, {4, 7}}, allowedSpans("a.md", "a.b a.b axb", []allowance{{file: "a.md", contains: "a.b"}}))
+			assert.Equal(t, []span{{0, 3}, {5, 8}}, allowedSpans("a.md", "a.b, a.b axb", []allowance{{file: "a.md", contains: "a.b"}}))
 		})
 	})
 

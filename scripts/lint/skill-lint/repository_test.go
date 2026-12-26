@@ -19,6 +19,12 @@ type brokenFS struct {
 	broken string
 }
 
+type deniedFS struct {
+	fstest.MapFS
+
+	denied string
+}
+
 func (b brokenFS) ReadFile(name string) ([]byte, error) {
 	if name == b.broken {
 		return nil, fs.ErrPermission
@@ -33,12 +39,6 @@ func (b brokenFS) ReadDir(name string) ([]fs.DirEntry, error) {
 	}
 
 	return b.MapFS.ReadDir(name)
-}
-
-type deniedFS struct {
-	fstest.MapFS
-
-	denied string
 }
 
 func (d deniedFS) Stat(name string) (fs.FileInfo, error) {

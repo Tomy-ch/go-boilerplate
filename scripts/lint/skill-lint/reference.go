@@ -80,7 +80,7 @@ func checkSectionReferences(file, content string, sections sectionIndex) []findi
 }
 
 func describeSections(declared map[float64]bool) string {
-	var names []string
+	names := make([]string, 0, len(declared))
 	for _, section := range slices.Sorted(maps.Keys(declared)) {
 		names = append(names, fmt.Sprintf("§%.0f", section))
 	}

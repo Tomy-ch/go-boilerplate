@@ -156,9 +156,10 @@ func numberedSections(content string) map[float64]bool {
 }
 
 func sectionRefs(line string) []sectionRef {
-	var refs []sectionRef
+	found := sectionRefPattern.FindAllStringSubmatch(line, -1)
+	refs := make([]sectionRef, 0, len(found))
 
-	for _, matched := range sectionRefPattern.FindAllStringSubmatch(line, -1) {
+	for _, matched := range found {
 		refs = append(refs, sectionRef{skill: matched[1], section: sectionNumber(matched[2])})
 	}
 

@@ -76,7 +76,7 @@ func hasAnyPrefix(file string, prefixes []string) bool {
 }
 
 func premisePhrases(line string) []span {
-	var phrases []span
+	phrases := make([]span, 0, len(premisePatterns))
 
 	for _, pattern := range premisePatterns {
 		phrases = append(phrases, spansOf(pattern, line)...)
@@ -86,9 +86,10 @@ func premisePhrases(line string) []span {
 }
 
 func spansOf(pattern *regexp.Regexp, text string) []span {
-	var spans []span
+	found := pattern.FindAllStringIndex(text, -1)
+	spans := make([]span, 0, len(found))
 
-	for _, at := range pattern.FindAllStringIndex(text, -1) {
+	for _, at := range found {
 		spans = append(spans, span{at[0], at[1]})
 	}
 

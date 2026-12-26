@@ -174,7 +174,7 @@ func Test_inspect(t *testing.T) {
 			files[".codex/extra.md"] = &fstest.MapFile{Data: []byte("`docs/none.md`")}
 			result, err := inspect(openFiles(t, files))
 			require.NoError(t, err)
-			var rules []string
+			rules := make([]string, 0, len(result.findings))
 			for _, f := range result.findings {
 				rules = append(rules, f.rule)
 			}

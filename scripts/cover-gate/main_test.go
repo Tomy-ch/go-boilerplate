@@ -200,7 +200,7 @@ func Test_countStatements(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "coverage.out")
 			require.NoError(t, os.WriteFile(path, []byte(profile), 0o600))
 
-			out, err := exec.CommandContext(t.Context(), "go", "tool", "cover", "-func="+path).Output()
+			out, err := exec.CommandContext(t.Context(), "go", "tool", "cover", "-func="+path).Output() //nolint:gosec // テストが作った一時ファイル
 			require.NoError(t, err)
 
 			got, err := countStatements(profile)
@@ -221,7 +221,7 @@ func Test_countStatements(t *testing.T) {
 			path := filepath.Join(dir, "coverage.out")
 			require.NoError(t, os.WriteFile(path, []byte(profile), 0o600))
 
-			out, err := exec.CommandContext(t.Context(), "go", "tool", "cover", "-func="+path).Output()
+			out, err := exec.CommandContext(t.Context(), "go", "tool", "cover", "-func="+path).Output() //nolint:gosec // テストが作った一時ファイル
 			require.NoError(t, err)
 
 			got, err := countStatements(profile)

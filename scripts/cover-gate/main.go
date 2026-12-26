@@ -85,7 +85,7 @@ func run(args []string) error {
 		return xerrors.Wrap(errInvalidThreshold, strconv.Itoa(*threshold))
 	}
 
-	content, err := os.ReadFile(*profile) //nolint:gosec // 呼び出し側の make が渡すプロファイル
+	content, err := os.ReadFile(*profile)
 	if err != nil {
 		return xerrors.Wrap(err, "❌ "+*profile+" を読めません（先にカバレッジ付きのテストを実行してください）")
 	}

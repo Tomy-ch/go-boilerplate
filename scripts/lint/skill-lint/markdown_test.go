@@ -9,7 +9,7 @@ import (
 )
 
 func texts(lines []sourceLine) []string {
-	var out []string
+	out := make([]string, 0, len(lines))
 	for _, line := range lines {
 		out = append(out, line.text)
 	}
