@@ -71,6 +71,8 @@ var (
 	errBlocking = xerrors.New("blocking violations")
 	// errNoTools は、宣言ファイルからツールを 1 件も読み取れなかったことを表すエラー。
 	errNoTools = xerrors.New("no tools declared")
+	// errNothingVerified は、対象のすべてで公開時刻を取得できなかったことを表すエラー。
+	errNothingVerified = xerrors.New("no publish time could be verified")
 	// errNoUpstream は、問い合わせたツールのすべてで上流を確認できなかったことを表すエラー。
 	errNoUpstream = xerrors.New("no upstream could be checked")
 	// errUnsupportedBackend は、公開時刻の取得経路を持たない backend を指すエラー。
@@ -89,7 +91,7 @@ var (
 	// toolTableLineRe は tool option 付きの 1 行宣言（`key = { version = "...", ... }`）から key と version を読む。
 	// 宣言の形が変わっただけでゲートから外れると、窓の検査が黙って抜ける。
 	toolTableLineRe = regexp.MustCompile(
-		`^\s*(?:"([^"]+)"|([A-Za-z0-9_.\-]+))\s*=\s*\{.*\bversion\s*=\s*"([^"]+)".*\}\s*(?:#.*)?$`,
+		`^\s*(?:"([^"]+)"|([A-Za-z0-9_.\-]+))\s*=\s*\{.*?\bversion\s*=\s*"([^"]+)".*\}\s*(?:#.*)?$`,
 	)
 	// sectionRe は TOML のセクション見出し。
 	sectionRe = regexp.MustCompile(`^\s*\[([^\]]+)\]\s*$`)
@@ -184,16 +186,9 @@ func run(args []string, client *http.Client, now time.Time) error {
 	if err != nil {
 		return xerrors.Wrap(err, "❌ 宣言ファイルの列挙")
 	}
-	decls, err := readDeclarations(paths)
+	declared, err := readTools(paths)
 	if err != nil {
-		return xerrors.Wrap(err, "❌ 宣言ファイルの読み取り")
-	}
-	declared, err := parseDeclarations(decls)
-	if err != nil {
-		return xerrors.Wrap(err, "❌ 宣言ファイルの解析")
-	}
-	if len(declared) == 0 {
-		return xerrors.Wrap(errNoTools, "❌ "+strings.Join(paths, ", "))
+		return err
 	}
 
 	if sub == "outdated" {
@@ -207,17 +202,9 @@ func run(args []string, client *http.Client, now time.Time) error {
 	policyViolations, invalidBypasses := validateBypasses(bypasses, declared, today)
 	policyViolations = append(policyViolations, verifyLocks(declared)...)
 
-	targets := declared
-	note := ""
-	if sub == "gate" {
-		targets, err = added(opt.base, paths, declared)
-		if err != nil {
-			return xerrors.Wrap(err, "❌ base との差分")
-		}
-		if len(targets) == 0 {
-			note = fmt.Sprintf("base との差分で追加・更新されたツールはありません（宣言 %d 件）", len(declared))
-			log.Printf("ℹ️ tool-cooldown gate: %s", note)
-		}
+	targets, note, err := selectTargets(sub, opt.base, paths, declared)
+	if err != nil {
+		return xerrors.Wrap(err, "❌ base との差分")
 	}
 
 	ctx := context.Background()
@@ -227,6 +214,9 @@ func run(args []string, client *http.Client, now time.Time) error {
 	}
 
 	findings, unresolved := inspect(ctx, client, resolved, now)
+	if err := requireVerified(sub, resolved, unresolved); err != nil {
+		return err
+	}
 
 	blocking := report(
 		sub,
@@ -241,10 +231,7 @@ func run(args []string, client *http.Client, now time.Time) error {
 	)
 
 	if opt.summaryOut != "" {
-		body := summary(sub, findings, unresolved, skipped, policyViolations, bypasses, invalidBypasses, resolved)
-		if note != "" {
-			body = note + "\n\n" + body
-		}
+		body := note + summary(sub, findings, unresolved, skipped, policyViolations, bypasses, invalidBypasses, resolved)
 		if writeErr := os.WriteFile(opt.summaryOut, []byte(body), summaryPerm); writeErr != nil {
 			return xerrors.Wrap(writeErr, "❌ write summary")
 		}
@@ -367,6 +354,51 @@ func readDeclarations(paths []string) ([]declaration, error) {
 		decls = append(decls, declaration{path: path, content: content})
 	}
 	return decls, nil
+}
+
+// readTools は paths の宣言ファイルからツールを読む。1 件も無ければ errNoTools を返す。
+func readTools(paths []string) ([]tool, error) {
+	decls, err := readDeclarations(paths)
+	if err != nil {
+		return nil, xerrors.Wrap(err, "❌ 宣言ファイルの読み取り")
+	}
+	declared, err := parseDeclarations(decls)
+	if err != nil {
+		return nil, xerrors.Wrap(err, "❌ 宣言ファイルの解析")
+	}
+	if len(declared) == 0 {
+		return nil, xerrors.Wrap(errNoTools, "❌ "+strings.Join(paths, ", "))
+	}
+
+	return declared, nil
+}
+
+// selectTargets は検査するツールを返す。gate では base との差分に絞り、差分が無ければ、その旨を述べた
+// サマリ用の段落も返す。
+func selectTargets(sub, base string, paths []string, declared []tool) ([]tool, string, error) {
+	if sub != "gate" {
+		return declared, "", nil
+	}
+	targets, err := added(base, paths, declared)
+	if err != nil {
+		return nil, "", err
+	}
+	if len(targets) > 0 {
+		return targets, "", nil
+	}
+	note := fmt.Sprintf("base との差分で追加・更新されたツールはありません（宣言 %d 件）", len(declared))
+	log.Printf("ℹ️ tool-cooldown gate: %s", note)
+
+	return nil, note + "\n\n", nil
+}
+
+// requireVerified は、audit で公開時刻を 1 件も取得できなかった場合に errNothingVerified を返す。
+func requireVerified(sub string, targets, unresolved []tool) error {
+	if sub != "audit" || len(targets) == 0 || len(unresolved) < len(targets) {
+		return nil
+	}
+
+	return xerrors.Wrap(errNothingVerified, fmt.Sprintf("❌ tool-cooldown audit: 対象 %d 件", len(targets)))
 }
 
 // parseDeclarations は宣言ファイル群をツールの一覧へ畳む。形式はパスで決まる。

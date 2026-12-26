@@ -583,6 +583,15 @@ func Test_goModuleReleases(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("版の一覧は引けても、日付を 1 件も引けなければエラーを返す", func(t *testing.T) {
+			t.Parallel()
+			client := upstreamStub(t, map[string]string{"/example.com/mod/@v/list": "v1.1.0\nv1.2.0\n"})
+
+			_, err := goModuleReleases(t.Context(), client, "example.com/mod")
+
+			require.Error(t, err)
+		})
+
 		t.Run("モジュールが無ければエラーを返す", func(t *testing.T) {
 			t.Parallel()
 
@@ -705,6 +714,27 @@ func Test_reportOutdated(t *testing.T) {
 			assert.Contains(t, string(body), "**1.2.0**")
 		})
 
+		t.Run("一部の上流だけ確認できなければ、残りの結果を報告して通す", func(t *testing.T) {
+			t.Parallel()
+			client := upstreamStub(t, map[string]string{
+				"/repos/owner/repo/releases?per_page=100": `[{"tag_name":"v1.2.0","published_at":"` + daysAgo(
+					20,
+				) + `","prerelease":false,"draft":false}]`,
+			})
+			out := filepath.Join(t.TempDir(), "report.md")
+
+			err := reportOutdated(client, []tool{
+				{key: "aqua:owner/repo", version: "1.1.0", file: miseFile},
+				{key: "aqua:owner/missing", version: "1.0.0", file: miseFile},
+			}, options{summaryOut: out}, outdatedNow)
+
+			require.NoError(t, err)
+			body, readErr := os.ReadFile(out) //nolint:gosec // out は t.TempDir() 配下
+			require.NoError(t, readErr)
+			assert.Contains(t, string(body), "**1.2.0**")
+			assert.Contains(t, string(body), "aqua:owner/missing")
+		})
+
 		t.Run("summary-out が無ければ何も書き出さない", func(t *testing.T) {
 			t.Parallel()
 			client := upstreamStub(t, map[string]string{
@@ -733,7 +763,9 @@ func Test_reportOutdated(t *testing.T) {
 			}, options{summaryOut: out}, outdatedNow)
 
 			require.ErrorIs(t, err, errNoUpstream)
-			assert.FileExists(t, out)
+			body, readErr := os.ReadFile(out) //nolint:gosec // out は t.TempDir() 配下
+			require.NoError(t, readErr)
+			assert.Contains(t, string(body), "aqua:owner/repo")
 		})
 
 		t.Run("書き出し先を作れなければエラーを返す", func(t *testing.T) {

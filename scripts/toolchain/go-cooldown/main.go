@@ -55,6 +55,8 @@ var (
 	errBlocking = xerrors.New("blocking violations")
 	// errNoRequirements は、go.mod から依存を 1 件も読み取れなかったことを表すエラー。
 	errNoRequirements = xerrors.New("no requirements found")
+	// errNothingVerified は、対象のすべてで公開時刻を取得できなかったことを表すエラー。
+	errNothingVerified = xerrors.New("no publish time could be verified")
 	// errProxyStatus は、module proxy が 200 / 404 以外のステータスを返した場合のエラー。
 	errProxyStatus = xerrors.New("unexpected module proxy status")
 	// errProxyNotFound は、proxy がそのバージョンを知らない場合のエラー。
@@ -132,17 +134,9 @@ func run(args []string, now time.Time) error {
 	// 期限の比較は暦日で行う。時刻を残すと 3 ヶ月の境界が実行時刻とタイムゾーンで動く。
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 
-	goMod, err := readWorkTreeGoMod()
+	current, err := readRequirements()
 	if err != nil {
 		return xerrors.Wrap(err, "❌ go.mod")
-	}
-
-	current, err := parseGoMod(goMod)
-	if err != nil {
-		return xerrors.Wrap(err, "❌ go.mod")
-	}
-	if len(current) == 0 {
-		return xerrors.Wrap(errNoRequirements, "❌ go.mod")
 	}
 
 	bypasses, err := readBypasses(bypassFile)
@@ -152,31 +146,23 @@ func run(args []string, now time.Time) error {
 
 	policyViolations, invalidBypasses := validateBypasses(bypasses, current, today)
 
-	targets := current
-	note := ""
-	if sub == "gate" {
-		targets, err = added(opt.base, current)
-		if err != nil {
-			return xerrors.Wrap(err, "❌ base との差分")
-		}
-		if len(targets) == 0 {
-			note = fmt.Sprintf("base との差分で追加・更新された依存はありません（go.mod の依存 %d 件）", len(current))
-			log.Printf("ℹ️ go-cooldown gate: %s", note)
-		}
+	targets, note, err := selectTargets(sub, opt.base, current)
+	if err != nil {
+		return xerrors.Wrap(err, "❌ base との差分")
 	}
 
 	findings, unresolved, err := inspect(context.Background(), targets, opt.window, now)
 	if err != nil {
 		return xerrors.Wrap(err, "❌ 公開時刻の取得")
 	}
+	if err := requireVerified(sub, targets, unresolved); err != nil {
+		return err
+	}
 
 	blocking := report(sub, findings, unresolved, policyViolations, bypasses, invalidBypasses, targets, opt.window, opt.github)
 
 	if opt.summaryOut != "" {
-		body := summary(sub, findings, unresolved, policyViolations, bypasses, invalidBypasses, targets, opt.window)
-		if note != "" {
-			body = note + "\n\n" + body
-		}
+		body := note + summary(sub, findings, unresolved, policyViolations, bypasses, invalidBypasses, targets, opt.window)
 		if writeErr := os.WriteFile(opt.summaryOut, []byte(body), summaryPerm); writeErr != nil {
 			return xerrors.Wrap(writeErr, "❌ write summary")
 		}
@@ -233,6 +219,51 @@ func readWorkTreeGoMod() ([]byte, error) {
 	}
 
 	return b, nil
+}
+
+// readRequirements は作業ディレクトリの go.mod から依存を読む。1 件も無ければ errNoRequirements を返す。
+func readRequirements() ([]requirement, error) {
+	goMod, err := readWorkTreeGoMod()
+	if err != nil {
+		return nil, err
+	}
+	current, err := parseGoMod(goMod)
+	if err != nil {
+		return nil, err
+	}
+	if len(current) == 0 {
+		return nil, errNoRequirements
+	}
+
+	return current, nil
+}
+
+// selectTargets は検査する依存を返す。gate では base との差分に絞り、差分が無ければ、その旨を述べた
+// サマリ用の段落も返す。
+func selectTargets(sub, base string, current []requirement) ([]requirement, string, error) {
+	if sub != "gate" {
+		return current, "", nil
+	}
+	targets, err := added(base, current)
+	if err != nil {
+		return nil, "", err
+	}
+	if len(targets) > 0 {
+		return targets, "", nil
+	}
+	note := fmt.Sprintf("base との差分で追加・更新された依存はありません（go.mod の依存 %d 件）", len(current))
+	log.Printf("ℹ️ go-cooldown gate: %s", note)
+
+	return nil, note + "\n\n", nil
+}
+
+// requireVerified は、audit で公開時刻を 1 件も取得できなかった場合に errNothingVerified を返す。
+func requireVerified(sub string, targets, unresolved []requirement) error {
+	if sub != "audit" || len(targets) == 0 || len(unresolved) < len(targets) {
+		return nil
+	}
+
+	return xerrors.Wrap(errNothingVerified, fmt.Sprintf("❌ go-cooldown audit: 対象 %d 件", len(targets)))
 }
 
 // parseGoMod は require ブロックと単一行 require の両方から依存を読む。go.mod は direct と

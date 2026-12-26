@@ -1295,6 +1295,16 @@ func Test_run(t *testing.T) {
 		})
 
 		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("audit で公開時刻を 1 件も取得できなければ、違反なしと報告せずに失敗にする", func(t *testing.T) {
+			out := captureLog(t)
+			useWorkTree(t, goModOneRequire)
+			stubProxy(t, func(string) (int, string) { return http.StatusNotFound, "" })
+
+			require.ErrorIs(t, run([]string{"audit"}, now), errNothingVerified)
+			assert.NotContains(t, out.String(), "違反なし")
+		})
+
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
 		t.Run("サマリを書き出せなければ失敗にする", func(t *testing.T) {
 			captureLog(t)
 			dir := useWorkTree(t, goModOneRequire)
@@ -1345,6 +1355,127 @@ func Test_readWorkTreeGoMod(t *testing.T) {
 
 			require.ErrorIs(t, err, os.ErrNotExist)
 			assert.Nil(t, got)
+		})
+	})
+}
+
+//nolint:paralleltest // t.Chdir がプロセス共有の状態を差し替えるため並列化不可
+func Test_readRequirements(t *testing.T) {
+	//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+	t.Run("正常系", func(t *testing.T) {
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("go.mod の依存を返す", func(t *testing.T) {
+			useWorkTree(t, goModOneRequire)
+
+			got, err := readRequirements()
+
+			require.NoError(t, err)
+			require.Len(t, got, 1)
+			assert.Equal(t, "example.com/mod@v1.0.0", got[0].key())
+		})
+	})
+
+	//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+	t.Run("異常系", func(t *testing.T) {
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("go.mod が無ければ失敗する", func(t *testing.T) {
+			t.Chdir(t.TempDir())
+
+			_, err := readRequirements()
+
+			require.ErrorIs(t, err, os.ErrNotExist)
+		})
+
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("依存が 1 件も無ければ失敗する", func(t *testing.T) {
+			useWorkTree(t, "module m\n")
+
+			_, err := readRequirements()
+
+			require.ErrorIs(t, err, errNoRequirements)
+		})
+	})
+}
+
+//nolint:paralleltest // t.Chdir と captureLog がプロセス共有の状態を差し替えるため並列化不可
+func Test_selectTargets(t *testing.T) {
+	kept := requirement{module: "example.com/mod", version: "v1.0.0"}
+	fresh := requirement{module: "example.com/new", version: "v1.0.0"}
+
+	//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+	t.Run("正常系", func(t *testing.T) {
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("audit は全件を対象にする", func(t *testing.T) {
+			got, note, err := selectTargets("audit", "", []requirement{kept})
+
+			require.NoError(t, err)
+			assert.Equal(t, []requirement{kept}, got)
+			assert.Empty(t, note)
+		})
+
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("gate は base に無い依存だけを対象にする", func(t *testing.T) {
+			useGateRepo(t, goModOneRequire, goModOneRequire)
+
+			got, note, err := selectTargets("gate", "HEAD", []requirement{kept, fresh})
+
+			require.NoError(t, err)
+			assert.Equal(t, []requirement{fresh}, got)
+			assert.Empty(t, note)
+		})
+
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("gate で差分が無ければ、その旨を返す", func(t *testing.T) {
+			captureLog(t)
+			useGateRepo(t, goModOneRequire, goModOneRequire)
+
+			got, note, err := selectTargets("gate", "HEAD", []requirement{kept})
+
+			require.NoError(t, err)
+			assert.Empty(t, got)
+			assert.Contains(t, note, "go.mod の依存 1 件")
+		})
+	})
+
+	//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+	t.Run("異常系", func(t *testing.T) {
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("base を解決できなければ失敗する", func(t *testing.T) {
+			useWorkTree(t, goModOneRequire)
+
+			_, _, err := selectTargets("gate", "no-such-ref", []requirement{kept})
+
+			require.Error(t, err)
+		})
+	})
+}
+
+func Test_requireVerified(t *testing.T) {
+	t.Parallel()
+
+	a := requirement{module: "example.com/a", version: "v1.0.0"}
+	b := requirement{module: "example.com/b", version: "v1.0.0"}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("audit で一部だけ取得できなければ通す", func(t *testing.T) {
+			t.Parallel()
+			require.NoError(t, requireVerified("audit", []requirement{a, b}, []requirement{a}))
+		})
+
+		t.Run("gate は対象の扱いを報告に任せる", func(t *testing.T) {
+			t.Parallel()
+			require.NoError(t, requireVerified("gate", []requirement{a}, []requirement{a}))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("audit で 1 件も取得できなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, requireVerified("audit", []requirement{a}, []requirement{a}), errNothingVerified)
 		})
 	})
 }

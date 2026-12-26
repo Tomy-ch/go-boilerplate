@@ -735,6 +735,49 @@ func Test_collectKeys(t *testing.T) {
 	})
 }
 
+func Test_requireKeys(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("固定対象の参照を返す", func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			writeFile(t, filepath.Join(root, "docker", "app", "Dockerfile"), "FROM alpine:3.24\n")
+
+			keys, err := requireKeys(root, testTargets(t, root))
+
+			require.NoError(t, err)
+			assert.Equal(t, map[string]imageRef{"alpine:3.24": {image: "alpine", tag: "3.24"}}, keys)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("解釈できない参照があれば失敗する", func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			writeFile(t, filepath.Join(root, ".github", "workflows", "ci.yaml"), "      - uses: docker://alpine\n")
+
+			_, err := requireKeys(root, testTargets(t, root))
+
+			require.ErrorIs(t, err, errLooseRef)
+		})
+
+		t.Run("固定対象の参照が 1 つも無ければ失敗する", func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			writeFile(t, filepath.Join(root, "docker", "app", "Dockerfile"), "FROM scratch\n")
+
+			_, err := requireKeys(root, testTargets(t, root))
+
+			require.ErrorIs(t, err, errNoReferences)
+		})
+	})
+}
+
 func Test_uniq(t *testing.T) {
 	t.Parallel()
 

@@ -407,19 +407,13 @@ func resolveApproved(
 	only map[string]bool,
 	expected ...map[string]string,
 ) error {
-	if err := validateLoose(root, targets); err != nil {
-		return err
-	}
-	keys, err := collectKeys(targets)
+	keys, err := requireKeys(root, targets)
 	if err != nil {
 		return err
 	}
 	selection := pinselection.New(approved, only, expected...)
 	if err := pinselection.ValidateKeys(selection, keys); err != nil {
 		return err
-	}
-	if len(keys) == 0 {
-		return xerrors.Wrap(errNoReferences, fmt.Sprintf("走査したファイル %d 件", len(targets)))
 	}
 	existing, err := readLock(filepath.Join(root, lockFile))
 	if !isIgnorableLockErr(err) {
@@ -500,6 +494,23 @@ func resolveImage(
 		return "", "", false, xerrors.Wrap(err, "age "+key)
 	}
 	return use, note, use == "" || note != "" && len(selection.Only) > 0, nil
+}
+
+// requireKeys は固定対象の参照を集める。解釈できない参照があれば errLooseRef を、参照が 1 つも無ければ
+// errNoReferences を返す。
+func requireKeys(root string, targets []target) (map[string]imageRef, error) {
+	if err := validateLoose(root, targets); err != nil {
+		return nil, err
+	}
+	keys, err := collectKeys(targets)
+	if err != nil {
+		return nil, err
+	}
+	if len(keys) == 0 {
+		return nil, xerrors.Wrap(errNoReferences, fmt.Sprintf("走査対象 %d 件", len(targets)))
+	}
+
+	return keys, nil
 }
 
 func collectKeys(targets []target) (map[string]imageRef, error) {
@@ -674,7 +685,7 @@ func applyOrCheck(root string, targets []target, dryRun bool, rawOnly ...string)
 		return err
 	}
 	if len(plan.seen) == 0 {
-		return xerrors.Wrap(errNoReferences, fmt.Sprintf("走査したファイル %d 件", len(targets)))
+		return xerrors.Wrap(errNoReferences, fmt.Sprintf("走査対象 %d 件", len(targets)))
 	}
 
 	for _, path := range plan.pending {

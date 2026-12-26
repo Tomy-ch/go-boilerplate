@@ -271,7 +271,7 @@ func Test_parseTools(t *testing.T) {
 		t.Run("行末にコメントが付いた宣言も読む", func(t *testing.T) {
 			t.Parallel()
 			got, err := parseTools([]byte("[tools]\nshellcheck = \"0.12.0\" # 理由\n" +
-				`node = { version = "24.11.0" } # 理由` + "\n"))
+				`node = { version = "24.11.0" } # 前は { version = "22.0.0" }` + "\n"))
 			require.NoError(t, err)
 			require.Len(t, got, 2)
 			assert.Equal(t, "shellcheck@0.12.0", got[0].id())
@@ -2144,6 +2144,16 @@ func Test_run(t *testing.T) {
 		})
 
 		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("audit で公開時刻を 1 件も取得できなければ、違反なしと報告せずに失敗にする", func(t *testing.T) {
+			useMiseWorkTree(t, miseOneAquaTool)
+
+			out, err := runCaptured(t, []string{"audit"}, offlineClient(), now)
+
+			require.ErrorIs(t, err, errNothingVerified)
+			assert.NotContains(t, out, "違反なし")
+		})
+
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
 		t.Run("サマリを書き出せなければ失敗にする", func(t *testing.T) {
 			dir := useMiseWorkTree(t, miseOneAquaTool)
 
@@ -2266,6 +2276,139 @@ func Test_getText(t *testing.T) {
 			_, err := getText(t.Context(), offlineClient(), goProxyBase+"example.com/mod/@v/list")
 
 			require.Error(t, err)
+		})
+	})
+}
+
+//nolint:paralleltest // t.Chdir がプロセス共有の状態を差し替えるため並列化不可
+func Test_readTools(t *testing.T) {
+	paths := []string{miseFile, miseToolFile}
+
+	//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+	t.Run("正常系", func(t *testing.T) {
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("宣言されたツールを返す", func(t *testing.T) {
+			useMiseWorkTree(t, miseOneAquaTool)
+
+			got, err := readTools(paths)
+
+			require.NoError(t, err)
+			require.Len(t, got, 1)
+			assert.Equal(t, "aqua:owner/repo@1.2.3", got[0].id())
+		})
+	})
+
+	//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+	t.Run("異常系", func(t *testing.T) {
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("宣言ファイルが無ければ失敗する", func(t *testing.T) {
+			t.Chdir(t.TempDir())
+
+			_, err := readTools(paths)
+
+			require.ErrorIs(t, err, os.ErrNotExist)
+		})
+
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("ツールが 1 件も無ければ失敗する", func(t *testing.T) {
+			useMiseWorkTree(t, "[tools]\n")
+
+			_, err := readTools(paths)
+
+			require.ErrorIs(t, err, errNoTools)
+		})
+	})
+}
+
+//nolint:paralleltest // t.Chdir と captureLog がプロセス共有の状態を差し替えるため並列化不可
+func Test_selectTargets(t *testing.T) {
+	paths := []string{miseFile}
+	kept := tool{key: "aqua:owner/repo", version: "1.2.3"}
+	fresh := tool{key: "aqua:owner/new", version: "1.0.0"}
+
+	//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+	t.Run("正常系", func(t *testing.T) {
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("audit は全件を対象にする", func(t *testing.T) {
+			got, note, err := selectTargets("audit", "", paths, []tool{kept})
+
+			require.NoError(t, err)
+			assert.Equal(t, []tool{kept}, got)
+			assert.Empty(t, note)
+		})
+
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("gate は base に無いツールだけを対象にする", func(t *testing.T) {
+			useMiseGateRepo(t, miseOneAquaTool, miseOneAquaTool)
+
+			got, note, err := selectTargets("gate", "HEAD", paths, []tool{kept, fresh})
+
+			require.NoError(t, err)
+			assert.Equal(t, []tool{fresh}, got)
+			assert.Empty(t, note)
+		})
+
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("gate で差分が無ければ、その旨を返す", func(t *testing.T) {
+			useMiseGateRepo(t, miseOneAquaTool, miseOneAquaTool)
+
+			var (
+				got  []tool
+				note string
+				err  error
+			)
+			captureLog(t, func() { got, note, err = selectTargets("gate", "HEAD", paths, []tool{kept}) })
+
+			require.NoError(t, err)
+			assert.Empty(t, got)
+			assert.Contains(t, note, "宣言 1 件")
+		})
+	})
+
+	//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+	t.Run("異常系", func(t *testing.T) {
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("base を解決できなければ失敗する", func(t *testing.T) {
+			useMiseWorkTree(t, miseOneAquaTool)
+
+			_, _, err := selectTargets("gate", "no-such-ref", paths, []tool{kept})
+
+			require.Error(t, err)
+		})
+	})
+}
+
+func Test_requireVerified(t *testing.T) {
+	t.Parallel()
+
+	a := tool{key: "aqua:owner/a", version: "1.0.0"}
+	b := tool{key: "aqua:owner/b", version: "1.0.0"}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("audit で一部だけ取得できなければ通す", func(t *testing.T) {
+			t.Parallel()
+			require.NoError(t, requireVerified("audit", []tool{a, b}, []tool{a}))
+		})
+
+		t.Run("問い合わせる対象が無ければ通す", func(t *testing.T) {
+			t.Parallel()
+			require.NoError(t, requireVerified("audit", nil, nil))
+		})
+
+		t.Run("gate は対象の扱いを報告に任せる", func(t *testing.T) {
+			t.Parallel()
+			require.NoError(t, requireVerified("gate", []tool{a}, []tool{a}))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("audit で 1 件も取得できなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, requireVerified("audit", []tool{a}, []tool{a}), errNothingVerified)
 		})
 	})
 }
