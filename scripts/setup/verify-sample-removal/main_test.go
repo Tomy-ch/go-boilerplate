@@ -156,8 +156,7 @@ func Test_run(t *testing.T) {
 
 			root := removedTree(t)
 			locked := filepath.Join(root, "scripts/setup")
-			require.NoError(t, os.Chmod(locked, 0o500))
-			t.Cleanup(func() { require.NoError(t, os.Chmod(locked, 0o700)) })
+			lock(t, locked, 0o500)
 
 			var out bytes.Buffer
 
@@ -227,8 +226,8 @@ func Test_collect(t *testing.T) {
 
 			root := removedTree(t)
 			locked := filepath.Join(root, "internal/domain")
-			require.NoError(t, os.Mkdir(locked, 0o000))
-			t.Cleanup(func() { require.NoError(t, os.Chmod(locked, 0o700)) })
+			require.NoError(t, os.Mkdir(locked, 0o750))
+			lock(t, locked, 0o000)
 
 			got, err := collect(t.Context(), root, output)
 
@@ -494,8 +493,7 @@ func Test_listComponents(t *testing.T) {
 			root := t.TempDir()
 			writeFile(t, root, componentsDir+"/b/c.yml", "")
 			locked := filepath.Join(root, componentsDir, "b")
-			require.NoError(t, os.Chmod(locked, 0o000))
-			t.Cleanup(func() { require.NoError(t, os.Chmod(locked, 0o700)) })
+			lock(t, locked, 0o000)
 
 			_, err := listComponents(root)
 
@@ -577,8 +575,7 @@ func Test_selfDestruct(t *testing.T) {
 
 			root := removedTree(t)
 			locked := filepath.Join(root, "scripts/setup")
-			require.NoError(t, os.Chmod(locked, 0o500))
-			t.Cleanup(func() { require.NoError(t, os.Chmod(locked, 0o700)) })
+			lock(t, locked, 0o500)
 
 			err := selfDestruct(root)
 

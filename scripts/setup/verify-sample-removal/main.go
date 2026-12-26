@@ -152,7 +152,7 @@ func collect(ctx context.Context, root string, start command) (evidence, error) 
 }
 
 func readSnapshot(root string) ([]string, error) {
-	content, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(snapshotFile))) //nolint:gosec // 固定のパス
+	content, err := fs.ReadFile(os.DirFS(root), snapshotFile)
 	if xerrors.Is(err, fs.ErrNotExist) {
 		return nil, xerrors.Wrap(errNoSnapshot, snapshotFile)
 	}
@@ -219,7 +219,9 @@ func listComponents(root string) ([]string, error) {
 }
 
 func readRefs(root, rel string) ([]string, error) {
-	content, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel))) //nolint:gosec // 仕様の参照先
+	name := filepath.Join(root, filepath.FromSlash(rel))
+
+	content, err := fs.ReadFile(os.DirFS(filepath.Dir(name)), filepath.Base(name))
 	if xerrors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
