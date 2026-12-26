@@ -7,10 +7,12 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"go-boilerplate/internal/infrastructure/rdb/gormpoc/gen/query"
 	"go-boilerplate/pkg/xerrors"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 func TestTxPoCBoundary(t *testing.T) {
@@ -31,7 +33,7 @@ func TestTxPoCBoundary(t *testing.T) {
 
 		t.Run("B-05 fn が書込みの後にエラーを返すと rollback し行は残らない", measureBoundaryB05)
 		t.Run("B-06 fn の panic は rollback してから伝わる", measureBoundaryB06)
-		t.Run("B-08 終了した tx を使うと ErrTxDone で文は送られない", measureBoundaryB08)
+		t.Run("B-08 終了した tx の gorm.DB・DAO・sql.Tx を使うと ErrTxDone で文は送られない", measureBoundaryB08)
 		t.Run("B-11 LOCAL なしの SET は同じ接続の次の Do に持ち越される", measureBoundaryB11)
 	})
 }
@@ -214,16 +216,21 @@ func measureBoundaryB08(t *testing.T) {
 	t.Parallel()
 	env := newPocEnv(t, envOptions{})
 	var leaked *sql.Tx
+	var leakedDB *gorm.DB
 
 	require.NoError(t, env.mgr.Do(context.Background(), func(ctx context.Context) error {
 		leaked = txOf(t, ctx)
-		return nil
+		var err error
+		leakedDB, err = gormTx(ctx)
+		return err
 	}))
 	before := env.relay.Counts()
 
 	_, err := leaked.ExecContext(context.Background(), "SELECT 1")
 
 	require.ErrorIs(t, err, sql.ErrTxDone)
+	require.ErrorIs(t, leakedDB.Exec("SELECT 1").Error, sql.ErrTxDone)
+	require.ErrorIs(t, query.Use(leakedDB).Outbox.WithContext(context.Background()).Create(newOutboxModel(uniqueKey(t), "http")), sql.ErrTxDone)
 	after := env.relay.Counts()
 	assert.Equal(t, before, after)
 	recordEvidence(t, "B-08", map[string]any{"statementsAfterEnd": after.Execute + after.Other - before.Execute - before.Other})

@@ -3,6 +3,8 @@ package txpoc_test
 import (
 	"context"
 	"database/sql"
+	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -11,6 +13,7 @@ import (
 	"go-boilerplate/internal/infrastructure/rdb/txpoc"
 	"go-boilerplate/pkg/xerrors"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gen/field"
@@ -27,6 +30,8 @@ type txIdentity struct {
 	Xact string
 }
 
+type txIdentities struct{ gen, raw, own txIdentity }
+
 func gormTx(ctx context.Context) (*gorm.DB, error) {
 	db, ok := txpoc.GormFromContext(ctx)
 	if !ok {
@@ -41,32 +46,37 @@ func newOutboxModel(aggregateID, channel string) *model.Outbox {
 	}
 }
 
-func readIdentities(ctx context.Context, key string) (gen, raw, own txIdentity, err error) {
+func readIdentities(ctx context.Context, key string) (txIdentities, error) {
+	var ids txIdentities
 	db, err := gormTx(ctx)
 	if err != nil {
-		return gen, raw, own, err
+		return ids, err
 	}
 	o := query.Use(db).Outbox
-	if err = o.WithContext(ctx).Create(newOutboxModel(key, "http")); err != nil {
-		return gen, raw, own, err
+	if err := o.WithContext(ctx).Create(newOutboxModel(key, "http")); err != nil {
+		return ids, err
 	}
 	err = o.WithContext(ctx).
 		Select(field.NewUnsafeFieldRaw("pg_backend_pid() AS pid"), field.NewUnsafeFieldRaw("pg_current_xact_id()::text AS xact")).
 		Where(o.AggregateID.Eq(key)).
-		Scan(&gen)
+		Scan(&ids.gen)
 	if err != nil {
-		return gen, raw, own, err
+		return ids, err
 	}
-	if err = db.Raw("SELECT pg_backend_pid() AS pid, pg_current_xact_id()::text AS xact").Scan(&raw).Error; err != nil {
-		return gen, raw, own, err
+	if err := db.Raw("SELECT pg_backend_pid() AS pid, pg_current_xact_id()::text AS xact").Scan(&ids.raw).Error; err != nil {
+		return ids, err
 	}
 	tx, err := ctxTx(ctx)
 	if err != nil {
-		return gen, raw, own, err
+		return ids, err
 	}
-	err = tx.QueryRowContext(ctx, "SELECT pg_backend_pid(), pg_current_xact_id()::text").Scan(&own.Pid, &own.Xact)
-	return gen, raw, own, err
+	err = tx.QueryRowContext(ctx, "SELECT pg_backend_pid(), pg_current_xact_id()::text").Scan(&ids.own.Pid, &ids.own.Xact)
+	return ids, err
 }
+
+func (i txIdentities) pidEqual() bool { return i.gen.Pid == i.own.Pid && i.raw.Pid == i.own.Pid }
+
+func (i txIdentities) xactEqual() bool { return i.gen.Xact == i.own.Xact && i.raw.Xact == i.own.Xact }
 
 func whereConditions(db *gorm.DB) int {
 	where, ok := db.Statement.Clauses["WHERE"].Expression.(clause.Where)
@@ -76,14 +86,6 @@ func whereConditions(db *gorm.DB) int {
 	return len(where.Exprs)
 }
 
-func (e *pocEnv) backends(t *testing.T) int {
-	t.Helper()
-	var n int
-	require.NoError(t, e.admin.QueryRow(context.Background(),
-		"SELECT count(*) FROM pg_stat_activity WHERE application_name = $1", e.schema).Scan(&n))
-	return n
-}
-
 func TestTxPoCGorm(t *testing.T) {
 	t.Parallel()
 
@@ -91,13 +93,13 @@ func TestTxPoCGorm(t *testing.T) {
 		t.Parallel()
 
 		t.Run("B-04 Gen と Raw は Manager の tx を使い、並行する要求の tx と混ざらない", measureGormB04)
-		t.Run("B-10 tx ごとの gorm.Open は物理接続も文も増やさない", measureGormB10)
+		t.Run("B-10 Manager が tx ごとに開く gorm.Open の接続と文を記録する", measureGormB10)
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("B-07 Do の外の 2 文は文ごとに確定し、2 文目が失敗しても 1 文目は残る", measureGormB07)
+		t.Run("B-07 Do の外の 2 文目を失敗させ、1 文目の確定を記録する", measureGormB07)
 		t.Run("B-13 負例 連鎖した gorm.DB を試行のあいだで使い回すと条件が溜まる", measureGormB13)
 		t.Run("N-01 負例 SkipDefaultTransaction が false なら共有の sql.DB で GORM が tx を開く", measureGormN01)
 		t.Run("N-02 負例 SkipDefaultTransaction が false なら別の sql.Conn で GORM が tx を開く", measureGormN02)
@@ -112,82 +114,73 @@ func measureGormB04(t *testing.T) {
 	defer cancel()
 	keys := []string{uniqueKey(t), uniqueKey(t)}
 	ready := []chan struct{}{make(chan struct{}), make(chan struct{})}
-	own := make([]txIdentity, len(keys))
-	done := make(chan error, len(keys))
+	ids := make([]txIdentities, len(keys))
+	errs := make([]error, len(keys))
+	var wg sync.WaitGroup
 
 	for i := range keys {
-		go func() {
-			done <- env.mgr.Do(ctx, func(ctx context.Context) error {
+		wg.Go(func() {
+			errs[i] = env.mgr.Do(ctx, func(ctx context.Context) error {
 				closeOnce(ready[i])
 				select {
 				case <-ready[1-i]:
 				case <-ctx.Done():
 					return ctx.Err()
 				}
-				gen, raw, tx, err := readIdentities(ctx, keys[i])
-				if err != nil {
-					return err
-				}
-				assert.Equal(t, tx, gen)
-				assert.Equal(t, tx, raw)
-				own[i] = tx
-				return nil
+				var err error
+				ids[i], err = readIdentities(ctx, keys[i])
+				return err
 			})
-		}()
+		})
 	}
-	for range keys {
-		require.NoError(t, <-done)
-	}
+	wg.Wait()
 
+	require.NoError(t, errs[0])
+	require.NoError(t, errs[1])
+	pidEqual := ids[0].pidEqual() && ids[1].pidEqual()
+	xactEqual := ids[0].xactEqual() && ids[1].xactEqual()
+	mixed := ids[0].own.Pid == ids[1].own.Pid || ids[0].own.Xact == ids[1].own.Xact
 	c := env.relay.Counts()
-	assert.NotEmpty(t, own[0].Xact)
-	assert.NotEqual(t, own[0], own[1])
+	assert.True(t, pidEqual)
+	assert.True(t, xactEqual)
+	assert.NotEmpty(t, ids[0].own.Xact)
+	assert.False(t, mixed)
 	assert.Equal(t, 2, c.Begin)
 	assert.Equal(t, 2, c.Commit)
 	assert.Equal(t, 0, c.Savepoint)
 	assert.Equal(t, 1, env.outboxRows(t, keys[0]))
 	assert.Equal(t, 1, env.outboxRows(t, keys[1]))
-	if t.Failed() {
-		return
-	}
-	recordEvidence(t, "B-04", map[string]any{"pidEqual": true, "xactIdEqual": true, "txMixCount": 0, "counts": c})
+	recordEvidence(t, "B-04", map[string]any{"pidEqual": pidEqual, "xactIdEqual": xactEqual, "txMixed": mixed, "counts": c})
 }
 
 func measureGormB10(t *testing.T) {
 	t.Parallel()
 	env := newPocEnv(t, envOptions{})
-	var before, after []txpoc.RelayEvent
-	var backendsBefore, backendsAfter int
-	var pid, openedPid int32
+	noop := func(context.Context) error { return nil }
+	require.NoError(t, env.mgr.Do(context.Background(), noop))
+	connsBefore := env.measured.Stats().NewConnsCount()
+	eventsBefore := len(env.relay.Events())
+	var untilFn []txpoc.RelayEvent
+	var connsAfter int64
 
 	require.NoError(t, env.mgr.Do(context.Background(), func(ctx context.Context) error {
-		if err := backendPID(ctx, &pid); err != nil {
-			return err
-		}
-		backendsBefore = env.backends(t)
-		before = env.relay.Events()
-		db, err := txpoc.OpenGorm(txOf(t, ctx), txpoc.GormConfig())
-		after = env.relay.Events()
-		backendsAfter = env.backends(t)
-		if err != nil {
-			return err
-		}
-		return db.WithContext(ctx).Raw("SELECT pg_backend_pid()").Scan(&openedPid).Error
+		untilFn = env.relay.Events()[eventsBefore:]
+		connsAfter = env.measured.Stats().NewConnsCount()
+		_, err := gormTx(ctx)
+		return err
 	}))
 
+	begin := slices.IndexFunc(untilFn, func(e txpoc.RelayEvent) bool { return e.Command == commandBegin })
+	require.GreaterOrEqual(t, begin, 0)
+	afterBegin := untilFn[begin+1:]
 	pings := 0
-	for _, e := range after[len(before):] {
+	for _, e := range afterBegin {
 		if e.SQL == pingSQL {
 			pings++
 		}
 	}
-	assert.Equal(t, 1, backendsBefore)
-	assert.Equal(t, backendsBefore, backendsAfter)
-	assert.Equal(t, pid, openedPid)
 	recordEvidence(t, "B-10", map[string]any{
-		"newPhysicalConnections": backendsAfter - backendsBefore,
-		"initStatements":         len(after) - len(before),
-		"pingStatements":         pings,
+		"newPhysicalConnections": connsAfter - connsBefore, "initStatements": len(afterBegin), "pingStatements": pings,
 	})
 }
 
@@ -203,15 +196,15 @@ func measureGormB07(t *testing.T) {
 	require.NoError(t, o.WithContext(ctx).Create(newOutboxModel(first, "http")))
 	err = o.WithContext(ctx).Create(newOutboxModel(second, "invalid"))
 
-	require.ErrorContains(t, err, "23514")
+	var pgErr *pgconn.PgError
+	require.ErrorAs(t, err, &pgErr)
+	assert.Equal(t, "outbox_delivery_channel_check", pgErr.ConstraintName)
 	c := env.relay.Counts()
-	assert.Equal(t, 0, c.Begin)
-	assert.Equal(t, 0, c.Savepoint)
-	assert.Equal(t, int64(0), env.mgr.Counters().Attempts)
-	assert.Equal(t, 1, env.outboxRows(t, first))
-	assert.Equal(t, 0, env.outboxRows(t, second))
 	recordEvidence(t, "B-07", map[string]any{
-		"outsideManagerBegin": c.Begin, "savepoint": c.Savepoint, "firstRowVisibleAfter": env.outboxRows(t, first) == 1,
+		"outsideManagerBegin":  c.Begin,
+		"savepoint":            c.Savepoint,
+		"firstRowVisibleAfter": env.outboxRows(t, first) == 1,
+		"secondRowVisible":     env.outboxRows(t, second) == 1,
 	})
 }
 

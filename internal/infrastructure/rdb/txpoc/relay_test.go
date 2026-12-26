@@ -780,3 +780,43 @@ func Test_cString(t *testing.T) {
 		})
 	})
 }
+
+func Test_nextFrame(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("届いたフレームを返す", func(t *testing.T) {
+			t.Parallel()
+			frames := make(chan clientFrame, 1)
+			frames <- clientFrame{typ: 'Q'}
+			got, ok := nextFrame(frames, make(chan struct{}))
+			assert.True(t, ok)
+			assert.Equal(t, byte('Q'), got.typ)
+		})
+
+		t.Run("切断の後も、受け取り済みのフレームは返す", func(t *testing.T) {
+			t.Parallel()
+			frames := make(chan clientFrame, 1)
+			frames <- clientFrame{typ: 'E'}
+			gone := make(chan struct{})
+			close(gone)
+			got, ok := nextFrame(frames, gone)
+			assert.True(t, ok)
+			assert.Equal(t, byte('E'), got.typ)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("切断の後にフレームが無ければ false", func(t *testing.T) {
+			t.Parallel()
+			gone := make(chan struct{})
+			close(gone)
+			_, ok := nextFrame(make(chan clientFrame), gone)
+			assert.False(t, ok)
+		})
+	})
+}
