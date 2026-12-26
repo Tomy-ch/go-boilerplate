@@ -52,6 +52,11 @@ type finding struct {
 	text string
 }
 
+type span struct {
+	start int
+	end   int
+}
+
 func isChecked(file string) bool {
 	if !strings.HasSuffix(file, ".md") || hasAnyPrefix(file, allowedPrefixes) {
 		return false
@@ -70,15 +75,31 @@ func hasAnyPrefix(file string, prefixes []string) bool {
 	return slices.ContainsFunc(prefixes, func(prefix string) bool { return strings.HasPrefix(file, prefix) })
 }
 
-func hasPremisePhrase(line string) bool {
-	return slices.ContainsFunc(premisePatterns, func(pattern *regexp.Regexp) bool { return pattern.MatchString(line) })
+func premisePhrases(line string) []span {
+	var phrases []span
+
+	for _, pattern := range premisePatterns {
+		phrases = append(phrases, spansOf(pattern, line)...)
+	}
+
+	return phrases
+}
+
+func spansOf(pattern *regexp.Regexp, text string) []span {
+	var spans []span
+
+	for _, at := range pattern.FindAllStringIndex(text, -1) {
+		spans = append(spans, span{at[0], at[1]})
+	}
+
+	return spans
 }
 
 func inspect(file, surviving string, allowed []allowance) []finding {
 	var findings []finding
 
 	for i, text := range strings.Split(surviving, "\n") {
-		if hasPremisePhrase(text) && !isAllowed(file, text, allowed) {
+		if hasForbiddenPhrase(file, text, allowed) {
 			findings = append(findings, finding{file: file, line: i + 1, text: text})
 		}
 	}
@@ -86,8 +107,24 @@ func inspect(file, surviving string, allowed []allowance) []finding {
 	return findings
 }
 
-func isAllowed(file, text string, allowed []allowance) bool {
-	return slices.ContainsFunc(allowed, func(entry allowance) bool {
-		return entry.file == file && strings.Contains(text, entry.contains)
+func hasForbiddenPhrase(file, text string, allowed []allowance) bool {
+	permitted := allowedSpans(file, text, allowed)
+
+	return slices.ContainsFunc(premisePhrases(text), func(phrase span) bool {
+		return !slices.ContainsFunc(permitted, func(outer span) bool { return outer.contains(phrase) })
 	})
 }
+
+func allowedSpans(file, text string, allowed []allowance) []span {
+	var spans []span
+
+	for _, entry := range allowed {
+		if entry.file == file {
+			spans = append(spans, spansOf(regexp.MustCompile(regexp.QuoteMeta(entry.contains)), text)...)
+		}
+	}
+
+	return spans
+}
+
+func (s span) contains(inner span) bool { return s.start <= inner.start && inner.end <= s.end }
