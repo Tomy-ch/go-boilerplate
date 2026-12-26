@@ -105,22 +105,31 @@ func TestNew(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("依存を渡すと非nilのユースケースを生成する", func(t *testing.T) {
+		t.Run("依存を注入したユースケースを生成する", func(t *testing.T) {
 			t.Parallel()
 			ctrl := gomock.NewController(t)
+			d := Deps{
+				Txm:        mock_tx.NewMockManager(ctrl),
+				Clock:      clocktestkit.NewMockClock(t, baseTime),
+				Repo:       mock_inquiry.NewMockRepository(ctrl),
+				Sequences:  mock_realtime.NewMockSequenceAllocator(ctrl),
+				Emit:       mock_outbox.NewMockEmitUsecase(ctrl),
+				Tickets:    mock_ucrealtime.NewMockTicketIssuer(ctrl),
+				Authorizer: mock_authz.NewMockAuthorizer(ctrl),
+				Tracer:     observability.NewNoopTracerFactory(t),
+			}
 
-			uc := New(
-				mock_tx.NewMockManager(ctrl),
-				clocktestkit.NewMockClock(t, baseTime),
-				mock_inquiry.NewMockRepository(ctrl),
-				mock_realtime.NewMockSequenceAllocator(ctrl),
-				mock_outbox.NewMockEmitUsecase(ctrl),
-				mock_ucrealtime.NewMockTicketIssuer(ctrl),
-				mock_authz.NewMockAuthorizer(ctrl),
-				observability.NewNoopTracerFactory(t),
-			)
+			u, ok := New(d).(*usecase)
 
-			assert.NotNil(t, uc)
+			require.True(t, ok)
+			assert.Equal(t, d.Txm, u.txm)
+			assert.Equal(t, d.Clock, u.clock)
+			assert.Equal(t, d.Repo, u.repo)
+			assert.Equal(t, d.Sequences, u.sequences)
+			assert.Equal(t, d.Emit, u.emit)
+			assert.Equal(t, d.Tickets, u.tickets)
+			assert.Equal(t, d.Authorizer, u.authorizer)
+			assert.NotZero(t, u.tracer)
 		})
 	})
 }

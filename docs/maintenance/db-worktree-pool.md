@@ -191,8 +191,7 @@ not passed. Run by mistake in the main checkout, it exits with an error without 
   same time, packages unrelated to your change fail with `failed to ping DB`, while `too many clients`
   never appears. The instance has connections to spare; what saturates is how many are being
   *established* at the same instant, and the ping budget expires while they queue. It does not take two
-  worktrees — lefthook's `pre-commit` / `pre-push` are `parallel: true`, so `make go-lint` and `make go-test`
-  overlap inside a single checkout. The test path is already tuned against this: see `DBCONN_MIN_CONNS`
+  worktrees — running `make go-lint` and `make go-test` at the same time in a single checkout is enough. The test path is already tuned against this: see `DBCONN_MIN_CONNS`
   and `DB_PING_TIMEOUT` in `env/README.md` for what `ci` sets and why, mirrored by the test
   configuration in `internal/config` for the paths that do not load an env file. To diagnose a
   recurrence: `pgrep -fl "go test"` then
@@ -268,7 +267,7 @@ not passed. Run by mistake in the main checkout, it exits with an error without 
   paired store, so its rebuild does not carry the reset. Only streams with a fixed identifier can
   collide at all (a per-subject stream gets a fresh UUID from the reseed), which is what makes the
   failure rare enough to be confusing rather than obvious.
-- `sql_editor` / `docs_server` / `er_diagram_generator` / `mock_auth_server` sit in the `2000` range
+- `sql_editor` / `docs_server` / `mock_auth_server` sit in the `2000` range
   because none of them has a de-facto port of its own. The rule, and why that range is safe, are in
   [`local-environment.md`](local-environment.md).
 - The wiring spans `docker/`, `internal/cli/dbslot`, and `.makefiles/`, so update this document

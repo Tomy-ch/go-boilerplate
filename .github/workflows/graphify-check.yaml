@@ -1,4 +1,5 @@
 name: Graphify Check
+run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', github.event.pull_request.number, github.base_ref, github.event.action) || github.workflow }}
 
 on:
   pull_request:
@@ -8,8 +9,11 @@ on:
       - '.gitignore'
       - '.agents/graphify/spec-pin.toml'
       - 'python/graphify.*'
-      - 'scripts/graphify-check/**'
+      - 'scripts/agent/graphify-check/**'
       - '.makefiles/graphify/export.mk'
+      - 'pkg/xerrors/**'
+      - 'go.mod'
+      - 'go.sum'
       - '.github/workflows/graphify-check.yaml'
   workflow_dispatch:
 
@@ -93,7 +97,7 @@ jobs:
           (
             set -e
             scratch=tmp/graphify-check
-            bash scripts/graphify-check/unpack-locked-wheel.sh "$scratch"
+            bash scripts/agent/graphify-check/unpack-locked-wheel.sh "$scratch"
             make graphify-check SPEC="$scratch/package/graphify/skills/claude/references/extraction-spec.md"
           ) 2>&1 | tee /tmp/graphify-check.log
 

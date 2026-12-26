@@ -164,7 +164,7 @@ GitHub の *Use this template* でリポジトリを作成し、自分のもの�
 
 - **レイヤ境界** — depguard が禁止インポートを弾き、`internal/architest` が構造上の規則を通常のテストとして表明します
 - **契約優先** — 入力は OpenAPI 定義と SQL ファイルであり、コミットされた生成物が再生成結果と食い違えば CI が落ちます
-- **コミットの衛生** — lefthook が `pre-commit` / `commit-msg` / `pre-push` でゲートを走らせ、ローカルでどこまで走らせるかは開いている worktree の数から決まります。繰り延べたものは CI で同一に再実行されます（[負荷帯域](.makefiles/README.ja.md)）
+- **コミットの衛生** — lefthook が止めるのは、push の後では直すのが手遅れになるもの（コミットメッセージ、秘密情報、固定していない action、通信制限の無いジョブ）だけです。ほかの検査はすべて CI で走ります（[ADR-0089](docs/adr/0089-local-hooks-irreversible-only.ja.md)）
 
 規約: [docs/development-flow.md](docs/development-flow.md) ·
 [docs/testing-conventions.md](docs/testing-conventions.md) ·

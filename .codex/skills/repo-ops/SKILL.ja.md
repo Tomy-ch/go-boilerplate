@@ -212,8 +212,6 @@ CI の失敗を再現するときは必ず full 設定を使う。
 
 最後の症状は、変更との関係が見えにくい。`scripts/pnpm-workspace.yaml` は `verifyDepsBeforeRun: error` を設定しているため、その設定がイメージ内の `scripts/node_modules` を入れたときの設定と食い違うと、ランナー内の `pnpm run` はすべて `[ERR_PNPM_VERIFY_DEPS_BEFORE_RUN] The value of the <setting> setting has changed` で落ちる。倒れるのは変更と無関係に見えるゲート（`make md-lint` / `make actions-lint` / `make oapi-lint`）で、一方ホスト側の `-ci` ターゲットは緑のままである（ファイル変更時にホストのツリーは入れ直されているため）。`minimumReleaseAgeExclude` や `overrides` のエントリを 1 行足すだけで発火する。したがって**ホストで緑であることは、コンテナ側のゲートが通る証拠にならない**。先に再ビルドし、そのうえで報告するつもりのゲートを回し直すこと。
 
-1:1 テストゲート（`scripts/one-to-one.gate.test.ts`）の検査対象は `scripts/` のみ。依存が見つからない場合は、イメージが現在の `scripts/` のマニフェストより古くないか確認する。
-
 **見分けの決め手は、`make` では落ちるのに同じコマンドを素の `docker compose run` で叩くと通ること。** `.makefiles/docker/compose.mk` は `COMPOSE_PROJECT_NAME` を共有インフラのプロジェクトとして export する（§1）ので、`make` は必ず `gobp-shared` のイメージに当たる。一方、素の呼び出しはディレクトリ名からプロジェクトを決めるため、別の——多くは新しい——イメージに当たる。この非対称は、コードについての証拠ではなくイメージの新旧差として読むこと。
 
 **worktree をまたぐと、これは共有資源であり、一度に 1 ブランチ分の設定しか保持できない。** ランナーのイメージは単一の `gobp-shared` compose プロジェクトに属する（§1）ため、ある worktree での再ビルドは、他の全 worktree のコンテナ側ゲートを *そのブランチの* `scripts/pnpm-workspace.yaml` に向け直す。ブランチが食い違う 2 つの窓（片方は `minimumReleaseAgeExclude` を足し、片方は足していない）は交互に落ちることになり、どちらが落ちるかは最後に再ビルドした側で反転する。どちらの向きでも症状は同じ `ERR_PNPM_VERIFY_DEPS_BEFORE_RUN` なので、自分のブランチの不具合ではなく「イメージが他人のブランチに一致している」と読むこと。報告するゲートの直前に再ビルドし、もう一方の窓でも同じことが必要になると見込んでおく。
@@ -239,11 +237,10 @@ commit-msg フックは `node_tool_runner` 経由で `make commitlint COMMIT_MSG
 
 | フック | glob → コマンド（抜粋） |
 | --- | --- |
-| pre-commit | `*.go` → `make gate-go`（`go-lint` + `go-test-cached` を束ねる）／`scripts/**/*.go` → `make go-test-scripts-cached`／`*.sql` → `make sql-lint`／`*.md` → `make md-lint`／`.github/workflows/**` → `make actions-lint`・`make pin-actions-check`／`openapi/**` → `make oapi-lint`／`docker/**/Dockerfile`・`docker-compose*.yaml` → `make docker-lint`・`make pin-images-check`／`database/migrations/*.sql` → migration の重複・ギャップ検査 |
 | commit-msg | `make commitlint COMMIT_MSG_FILE={1}` |
-| pre-push | `make secret-scan`／`*.go` → `make gate-go-push`（`test` + `go-test-scripts` を束ねる）／`*.go`・`openapi/**` → 再生成して `*.gen.go`・mock・`openapi.gen.yaml` を `git diff --exit-code`／`go.mod`・`go.sum` → `go mod tidy` + diff |
+| pre-push | `make secret-scan`／`.github/workflows/**`・`.github/actions/**`・`.github/actions-pin.toml` → `make pin-actions-check`／`.github/workflows/**`・`.github/egress.toml`・egress のツール → `make egress-check` |
 
-Go のゲートは 1 コマンドずつ並べず `gate-go` / `gate-go-push` に**束ねてある**。lefthook はフック内の commands を並列に走らせるため、ゲートごとにエントリを置くと、開いている窓の数に**加えて**ゲートの数だけホスト負荷が乗算されるためである。どれだけ全力で走るかは §19 が決める。
+ほかの検査はすべて CI で走る（ADR-0089 (local-hooks-irreversible-only)）。
 
 pre-push の `gen-go-check` は Docker で再生成して差分があれば落ちる。対処は再実行ではなく、再生成物をコミットすること（§2・§4）。自分の変更と無関係な理由で赤いとき（base ブランチに元からある失敗・環境要因）は `--no-verify` で push し、原因は別途つぶす。変更のほうを歪めない。ただし「元からある失敗」と断ずる前に、ツールランナーのイメージが古い線（§9）を消しておくこと。失敗メッセージだけでは両者を区別できない。
 
@@ -365,8 +362,8 @@ direct モジュール）は、追加した版が窓より若いと fail-closed 
 
 **窓は 1 つの数字ではありません。** その生態系が不正な公開をどれだけ速く検知・撤回するかから
 backend ごとに決めており、影響範囲からではありません。定数は
-`scripts/tool-cooldown/main.go`（`aqua:` / `ubi:` / `github:` 用の `releaseWindowDays` と、`go:` /
-`npm:` / `pypi:` / `pipx:` 用の `registryWindowDays`）と `scripts/go-cooldown/main.go` の
+`scripts/toolchain/tool-cooldown/main.go`（`aqua:` / `ubi:` / `github:` 用の `releaseWindowDays` と、`go:` /
+`npm:` / `pypi:` / `pipx:` 用の `registryWindowDays`）と `scripts/toolchain/go-cooldown/main.go` の
 `defaultWindowDays` が持ち、根拠は
 [ADR-0094](../../../docs/adr/0095-malicious-package-detection-via-cooldown.ja.md) と
 `docs/design/security.md` の Dependencies 節にあります。どこかに引用された数字（ここを含む）を
@@ -420,7 +417,7 @@ hotfix 中はベースを明示的に渡す。
 <!-- sample-api:begin -->
 ## 99. `sample-removal-check` が CI で落ちる
 
-`scripts/setup/remove-sample-api/sample-manifest.ts` は、テンプレート利用者がサンプル API を剥がすときに `make setup-remove-sample-api` が削除する全パスを宣言している。サンプルドメイン（user / product / purchase / …）配下でファイルを追加・移動・改名したのに登録しないと、削除後に参照が宙に浮く。CI はこれを、実際に削除を実行してから build / lint / test することで検出する。ローカルでは何も落ちない＝自分で走らせない限り CI 専用で見つかる。 <!-- skill-lint-ignore -->
+`scripts/setup/remove-sample-api/manifest.go` は、テンプレート利用者がサンプル API を剥がすときに `make setup-remove-sample-api` が削除する全パスを宣言している。サンプルドメイン（user / product / purchase / …）配下でファイルを追加・移動・改名したのに登録しないと、削除後に参照が宙に浮く。CI はこれを、実際に削除を実行してから build / lint / test することで検出する。ローカルでは何も落ちない＝自分で走らせない限り CI 専用で見つかる。 <!-- skill-lint-ignore -->
 
 サンプルドメインにファイルを足したら（handler / usecase / domain / repository / DML / migration / seed / spec / 統合テスト / サンプル専用の生成物）、該当ドメインのエントリにパスを追記する。共有ファイルに混ざった行はパスではなく `sample-api` マーカーコメントで囲って扱う。削除せずに影響だけ見るには:
 

@@ -80,7 +80,7 @@ go = "<TARGET_VERSION>"
 make sync-versions
 ```
 
-`scripts/sync-versions`（Go 実装）が走り、以下のファイルを一括書き換える:
+`scripts/toolchain/sync-versions`（Go 実装）が走り、以下のファイルを一括書き換える:
 
 - `go.mod` — `go X.Y.Z` directive
 - `docker/server/Dockerfile` — `FROM golang:X.Y.Z-alpine` 行

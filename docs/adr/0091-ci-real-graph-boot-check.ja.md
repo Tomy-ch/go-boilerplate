@@ -49,11 +49,12 @@ PR ごとに CI でそれらを検出するには、実行中のブローカー�
 
 **Outbox relay 起動チェック**（`outbox-relay-boot-check.yaml`）:
 relay はデーモンであり、未知の名前を渡して弾かれることを確認する経路を持たない。代わりに
-`outbox-relay --channel=realtime` を起動し、その出力を fx event logger の `"Application started"`
+`outbox-relay --channel=<channel>` を起動し、その出力を fx event logger の `"Application started"`
 が現れるまでポーリングしてから SIGTERM を送り、`"Application stopped"` とゼロ終了を要求する。起動できる
 ことと drain できることの両方が契約の一部であり、起動はするが停止できない relay はこのチェックに失敗する。
-対象を `http` チャネルではなく `realtime` チャネルとするのは、CI で結線されているのがこちらだからである。
-`http` チャネルは `ENDPOINT_OUTBOX` を必要とするが、`env/.env.ci` は意図的にこれを空にしている。
+グラフはチャネルごとに異なるため、`realtime` と `http` の両方を、片方の失敗がもう片方を隠さないよう
+matrix で別々に走らせる。`http` チャネルは `ENDPOINT_OUTBOX` を必要とするが、`env/.env.ci` は意図的に
+これを空にしている。起動時には URL を解釈するだけなので、`http` 側には到達できない URL を渡せば足りる。
 
 4 つのジョブはすべて `services:` ブロック経由で実際の Postgres 18 コンテナを起動し、実行前に
 `make materialize-env` を実行して CI 環境設定を埋め込む。

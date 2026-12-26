@@ -24,6 +24,13 @@ const (
 	defaultNackBackoffMax = 30 * time.Second
 	// nackBackoffMultiplier は、per-message 再配送 backoff を指数的に伸ばす際の倍率です。
 	nackBackoffMultiplier = 2
+
+	// defaultReceiveBackoffInitial は、ReceiveBackoffInitial 未設定時の既定値です。
+	defaultReceiveBackoffInitial = 100 * time.Millisecond
+	// defaultReceiveBackoffMax は、ReceiveBackoffMax 未設定時の既定値です。
+	defaultReceiveBackoffMax = 1 * time.Second
+	// receiveBackoffMultiplier は、連続する受信エラーの待機を指数的に伸ばす際の倍率です。
+	receiveBackoffMultiplier = 2
 )
 
 // Settings は、engine の挙動を制御する engine-core 設定です（broker 非依存）。
@@ -56,6 +63,11 @@ type Settings struct {
 	NackBackoffInitial time.Duration
 	// NackBackoffMax は、per-message 再配送 backoff の上限です。
 	NackBackoffMax time.Duration
+
+	// ReceiveBackoffInitial は、受信エラーの後に次の受信まで待つ初回の時間です。
+	ReceiveBackoffInitial time.Duration
+	// ReceiveBackoffMax は、受信エラーの後の待機の上限です。
+	ReceiveBackoffMax time.Duration
 }
 
 // normalize は、ゼロ値に安全な既定値を補います。
@@ -94,6 +106,12 @@ func (s *Settings) normalize() {
 	if s.NackBackoffMax <= 0 {
 		s.NackBackoffMax = defaultNackBackoffMax
 	}
+	if s.ReceiveBackoffInitial <= 0 {
+		s.ReceiveBackoffInitial = defaultReceiveBackoffInitial
+	}
+	if s.ReceiveBackoffMax <= 0 {
+		s.ReceiveBackoffMax = defaultReceiveBackoffMax
+	}
 }
 
 // circuitBackoff は、Settings から Open の cooldown 算出器を構築します。
@@ -111,5 +129,14 @@ func (s *Settings) nackBackoff() backoff.Exponential {
 		Initial:    s.NackBackoffInitial,
 		Max:        s.NackBackoffMax,
 		Multiplier: nackBackoffMultiplier,
+	}
+}
+
+// receiveBackoff は、Settings から受信エラー後の待機の算出器を構築します。
+func (s *Settings) receiveBackoff() backoff.Exponential {
+	return backoff.Exponential{
+		Initial:    s.ReceiveBackoffInitial,
+		Max:        s.ReceiveBackoffMax,
+		Multiplier: receiveBackoffMultiplier,
 	}
 }

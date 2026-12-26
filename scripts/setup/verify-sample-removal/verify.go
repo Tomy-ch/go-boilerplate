@@ -1,0 +1,181 @@
+package main
+
+import (
+	"encoding/json"
+	"path"
+	"regexp"
+	"slices"
+	"strings"
+
+	"go-boilerplate/pkg/xerrors"
+)
+
+const (
+	sampleMakeTarget = "setup-remove-sample-api"
+
+	// 生成物とテストは除く。CI は、撤去した後にすべてを作り直すわけではない。
+	danglingPattern = "usercount|userpurge|productimagegc|withdrawalarchive|user_roles|prefecture|inquiry"
+	danglingExclude = `_test\.go|\.gen\.go`
+
+	// git status --porcelain の、パスの前にある状態の欄の長さ。
+	statusWidth = 3
+
+	blank = `\s\v\p{Zs}\x{2028}\x{2029}\x{FEFF}`
+)
+
+var (
+	errSnapshot = xerrors.New("撤去の記録の registeredPaths が空か、空のパスを含みます")
+
+	fileRef = regexp.MustCompile(`\$ref:[` + blank + `]*["']?([^"'` + blank + `]+)`)
+
+	// 利用者が自分の operation から参照するために残す汎用の定義。撤去した直後は参照が無くてよい。
+	// 足すのは、openapi/components/schemas/README.md が汎用と宣言しているものだけ。登録漏れを黙らせるためには使わない。
+	keptComponents = []string{
+		"openapi/components/schemas/BearerAuth.yaml",
+		"openapi/components/schemas/BearerAuthRegistration.yaml",
+		"openapi/components/schemas/errors/",
+		"openapi/components/schemas/PaginationMetadataResponse.yaml",
+		"openapi/components/schemas/CursorPaginationMetadataResponse.yaml",
+	}
+)
+
+type deletions struct {
+	registered []string
+	actual     []string
+}
+
+type evidence struct {
+	registered []string
+	exists     func(rel string) bool
+	gitStatus  string
+	makeHelp   string
+	dangling   string
+	components []string
+	reachable  map[string]bool
+}
+
+func findFailures(found evidence) []string {
+	return slices.Concat(
+		findUnremoved(found.registered, found.exists),
+		findUnregisteredDeletions(deletions{registered: found.registered, actual: parseDeletedPaths(found.gitStatus)}),
+		findLeftoverMakeTarget(found.makeHelp),
+		findDanglingReferences(found.dangling),
+		findOrphans(found.components, found.reachable),
+	)
+}
+
+// parseSnapshot は、撤去の記録から消したはずのパスを取り出す。空を通すと、何も照合せずに合格してしまう。
+func parseSnapshot(content []byte) ([]string, error) {
+	var snapshot struct {
+		RegisteredPaths []string `json:"registeredPaths"`
+	}
+	if err := json.Unmarshal(content, &snapshot); err != nil {
+		return nil, xerrors.Wrap(err, "撤去の記録を読めません")
+	}
+
+	if len(snapshot.RegisteredPaths) == 0 || slices.Contains(snapshot.RegisteredPaths, "") {
+		return nil, errSnapshot
+	}
+
+	return snapshot.RegisteredPaths, nil
+}
+
+func parseDeletedPaths(status string) []string {
+	var deleted []string
+
+	for line := range strings.SplitSeq(status, "\n") {
+		if len(line) > statusWidth && strings.Contains(line[:2], "D") {
+			deleted = append(deleted, line[statusWidth:])
+		}
+	}
+
+	return deleted
+}
+
+func findUnremoved(registered []string, exists func(rel string) bool) []string {
+	var failures []string
+
+	for _, rel := range registered {
+		if exists(rel) {
+			failures = append(failures, "未削除の登録パス: "+rel)
+		}
+	}
+
+	return failures
+}
+
+func findUnregisteredDeletions(found deletions) []string {
+	var failures []string
+
+	for _, rel := range found.actual {
+		if !slices.ContainsFunc(found.registered, func(known string) bool {
+			return rel == known || strings.HasPrefix(rel, known+"/")
+		}) {
+			failures = append(failures, "登録外の削除を検出: "+rel)
+		}
+	}
+
+	return failures
+}
+
+func findLeftoverMakeTarget(help string) []string {
+	if strings.Contains(help, sampleMakeTarget) {
+		return []string{"make ターゲット " + sampleMakeTarget + " が残っています"}
+	}
+
+	return nil
+}
+
+func findDanglingReferences(dangling string) []string {
+	if hits := strings.TrimSpace(dangling); hits != "" {
+		return []string{"残留サンプル参照:\n" + hits}
+	}
+
+	return nil
+}
+
+func findOrphans(components []string, reachable map[string]bool) []string {
+	var failures []string
+
+	for _, rel := range components {
+		kept := slices.ContainsFunc(keptComponents, func(prefix string) bool { return strings.HasPrefix(rel, prefix) })
+		if !kept && !reachable[rel] {
+			failures = append(failures, "撤去後に孤立した定義: "+rel+"（撤去対象への登録漏れ）")
+		}
+	}
+
+	return failures
+}
+
+func extractFileRefs(content string) []string {
+	var refs []string
+
+	for _, matched := range fileRef.FindAllStringSubmatch(content, -1) {
+		if target, _, _ := strings.Cut(matched[1], "#"); target != "" {
+			refs = append(refs, target)
+		}
+	}
+
+	return refs
+}
+
+func reachableFiles(entrypoint string, refsOf func(rel string) ([]string, error)) (map[string]bool, error) {
+	reachable := map[string]bool{entrypoint: true}
+
+	for queue := []string{entrypoint}; len(queue) > 0; queue = queue[1:] {
+		refs, err := refsOf(queue[0])
+		if err != nil {
+			return nil, err
+		}
+
+		for _, ref := range refs {
+			target := path.Join(path.Dir(queue[0]), ref)
+			if !reachable[target] {
+				reachable[target] = true
+				queue = append(queue, target)
+			}
+		}
+	}
+
+	return reachable, nil
+}

@@ -1,0 +1,370 @@
+package main
+
+import (
+	"os"
+	"path/filepath"
+	"slices"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func Test_findFailures(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("すべての検査が通れば、空を返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Empty(t, findFailures(evidence{
+				registered: []string{"internal/domain/user"}, exists: func(string) bool { return false },
+				gitStatus: " D internal/domain/user/user.go\n", makeHelp: "make serve\n",
+			}))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("5 種類の失敗を、すべて集める", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, []string{
+				"未削除の登録パス: internal/domain/user",
+				"登録外の削除を検出: internal/domain/order/order.go",
+				"make ターゲット setup-remove-sample-api が残っています",
+				"残留サンプル参照:\na.go:1:usercount",
+				"撤去後に孤立した定義: openapi/components/schemas/A.yaml（撤去対象への登録漏れ）",
+			}, findFailures(evidence{
+				registered: []string{"internal/domain/user"}, exists: func(string) bool { return true },
+				gitStatus: " D internal/domain/order/order.go\n", makeHelp: "make setup-remove-sample-api\n",
+				dangling: "a.go:1:usercount\n", components: []string{"openapi/components/schemas/A.yaml"},
+			}))
+		})
+	})
+}
+
+func Test_parseSnapshot(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("消したはずのパスを返す", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := parseSnapshot([]byte(`{"registeredPaths":["a","b"]}`))
+
+			require.NoError(t, err)
+			assert.Equal(t, []string{"a", "b"}, got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("空の一覧は、照合せずに通さない", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := parseSnapshot([]byte(`{"registeredPaths":[]}`))
+
+			require.ErrorIs(t, err, errSnapshot)
+		})
+
+		t.Run("一覧が無ければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := parseSnapshot([]byte(`{}`))
+
+			require.ErrorIs(t, err, errSnapshot)
+		})
+
+		t.Run("空のパスを含めば失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := parseSnapshot([]byte(`{"registeredPaths":["a",null]}`))
+
+			require.ErrorIs(t, err, errSnapshot)
+		})
+
+		t.Run("一覧が配列でなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := parseSnapshot([]byte(`{"registeredPaths":"a"}`))
+
+			require.ErrorContains(t, err, "撤去の記録を読めません")
+		})
+
+		t.Run("JSON でなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := parseSnapshot([]byte("not json"))
+
+			require.ErrorContains(t, err, "撤去の記録を読めません")
+		})
+	})
+}
+
+func Test_parseDeletedPaths(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("ステージした削除と、していない削除を取り出す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, []string{"a.go", "b/c.go"}, parseDeletedPaths(" D a.go\nD  b/c.go\n M m.go\n?? u.go\n"))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("削除でない行は拾わない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Empty(t, parseDeletedPaths("A  D.go\n M D.go\n?? D.go\nR  a.go -> D.go\n\n"))
+		})
+	})
+}
+
+func Test_findUnremoved(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("消えていれば、何も返さない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Empty(t, findUnremoved([]string{"a"}, func(string) bool { return false }))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("残っているパスを返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, []string{"未削除の登録パス: b"}, findUnremoved([]string{"a", "b"}, func(rel string) bool { return rel == "b" }))
+		})
+	})
+}
+
+func Test_findUnregisteredDeletions(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("登録したパスとその配下は、想定どおりとする", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Empty(t, findUnregisteredDeletions(deletions{registered: []string{"a/user"}, actual: []string{"a/user", "a/user/user.go"}}))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("登録していない削除を返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(
+				t,
+				[]string{"登録外の削除を検出: a/order.go"},
+				findUnregisteredDeletions(deletions{registered: []string{"a/user"}, actual: []string{"a/order.go"}}),
+			)
+		})
+
+		t.Run("名前の先頭が同じだけの別のパスを、登録済みとしない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(
+				t,
+				[]string{"登録外の削除を検出: a/userrole/r.go"},
+				findUnregisteredDeletions(deletions{registered: []string{"a/user"}, actual: []string{"a/userrole/r.go"}}),
+			)
+		})
+	})
+}
+
+func Test_findLeftoverMakeTarget(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("消えていれば、何も返さない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Empty(t, findLeftoverMakeTarget("make serve\n"))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("残っていれば返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, []string{"make ターゲット setup-remove-sample-api が残っています"}, findLeftoverMakeTarget("make setup-remove-sample-api  説明\n"))
+		})
+	})
+}
+
+func Test_findDanglingReferences(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("空白だけなら、参照は無い", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Empty(t, findDanglingReferences("\n  \n"))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("見つかった行を添える", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, []string{"残留サンプル参照:\na.go:1: usercount"}, findDanglingReferences("a.go:1: usercount\n"))
+		})
+	})
+}
+
+func Test_findOrphans(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("入口から届く定義は、孤立としない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Empty(t, findOrphans([]string{"openapi/components/schemas/A.yaml"}, map[string]bool{"openapi/components/schemas/A.yaml": true}))
+		})
+
+		t.Run("汎用として残す定義は、届かなくてもよい", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Empty(t, findOrphans([]string{
+				"openapi/components/schemas/errors/BadRequest400.yaml", "openapi/components/schemas/PaginationMetadataResponse.yaml",
+				"openapi/components/schemas/CursorPaginationMetadataResponse.yaml",
+			}, nil))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("届かない定義を返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, []string{"撤去後に孤立した定義: openapi/components/schemas/A.yaml（撤去対象への登録漏れ）"},
+				findOrphans([]string{"openapi/components/schemas/A.yaml"}, nil))
+		})
+	})
+}
+
+func Test_extractFileRefs(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("引用符の有無と、記号の後ろの空白の違いによらず取り出す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, []string{"../a.yaml", "./b.yaml", "c.yaml", "d.yaml"},
+				extractFileRefs("$ref: '../a.yaml'\n$ref: \"./b.yaml\"\n$ref:c.yaml\n$ref:\u3000d.yaml\u3000x"))
+		})
+
+		t.Run("ファイルの中を指す部分は落とす", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, []string{"./a.yaml"}, extractFileRefs("$ref: './a.yaml#/components/schemas/A'"))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("同じファイルの中を指すものは含めない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Empty(t, extractFileRefs("$ref: '#/components/schemas/A'\ntype: object"))
+		})
+	})
+}
+
+func Test_reachableFiles(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("参照元からの相対で、下まで辿る", func(t *testing.T) {
+			t.Parallel()
+
+			graph := map[string][]string{"o/o.yaml": {"./p/p.yaml"}, "o/p/p.yaml": {"../c/r/r.yaml"}, "o/c/r/r.yaml": {"../../c/s.yaml"}}
+
+			got, err := reachableFiles("o/o.yaml", func(rel string) ([]string, error) { return graph[rel], nil })
+
+			require.NoError(t, err)
+			assert.Equal(t, map[string]bool{"o/o.yaml": true, "o/p/p.yaml": true, "o/c/r/r.yaml": true, "o/c/s.yaml": true}, got)
+		})
+
+		t.Run("参照が輪になっていても止まる", func(t *testing.T) {
+			t.Parallel()
+
+			graph := map[string][]string{"a.yaml": {"./b.yaml"}, "b.yaml": {"./a.yaml"}}
+
+			got, err := reachableFiles("a.yaml", func(rel string) ([]string, error) { return graph[rel], nil })
+
+			require.NoError(t, err)
+			assert.Equal(t, map[string]bool{"a.yaml": true, "b.yaml": true}, got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("参照を読めなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := reachableFiles("a.yaml", func(string) ([]string, error) { return nil, os.ErrPermission })
+
+			require.ErrorIs(t, err, os.ErrPermission)
+		})
+	})
+}
+
+func Test_keptComponents(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("汎用として残す定義が、すべて実在する", func(t *testing.T) {
+			t.Parallel()
+
+			root := repository(t)
+			require.False(t, slices.Contains(keptComponents, ""))
+
+			for _, rel := range keptComponents {
+				_, err := os.Lstat(filepath.Join(root, filepath.FromSlash(rel)))
+				assert.NoError(t, err, rel)
+			}
+		})
+	})
+}

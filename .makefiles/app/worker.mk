@@ -19,5 +19,5 @@ outbox-relay: require-db-owner
 # sample-api:begin
 .PHONY: withdrawal-archive-journey-ci ## CI の退会イベント配送と再配信後の証跡を照合する
 withdrawal-archive-journey-ci:
-	@go run ./scripts/withdrawal-archive-journey
+	@go run ./scripts/app/withdrawal-archive-journey
 # sample-api:end

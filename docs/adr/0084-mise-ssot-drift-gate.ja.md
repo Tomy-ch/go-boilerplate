@@ -48,19 +48,19 @@ lockfile の解決対象となる Python ランタイムは引き続き `mise.to
 
 **言語ランタイムのバージョン伝播:** `[tools]` に宣言された `go`、`node`、`python` の値は
 `go.mod`（`go` ディレクティブ）および `docker/server/Dockerfile`・`docker/tools/Dockerfile` の
-該当 `FROM` 行へ `make sync-versions` を通じて伝播する。このコマンドは `scripts/sync-versions/main.go`
+該当 `FROM` 行へ `make sync-versions` を通じて伝播する。このコマンドは `scripts/toolchain/sync-versions/main.go`
 を実行する。その Go プログラムは事前条件（バージョンの存在確認、ファイルの存在確認、期待される一致数の確認）を
 検証したうえで各ファイルをアトミックに書き込むため、失敗しても中間状態が残らない。
 
 **mise のツール解決モデルの外にある Docker イメージバージョン**は `mise.toml` の `[env]` セクションに
 宣言する（例: `OTEL_LGTM_VERSION`）。これにより `[tools]` テーブルを汚染せず、同一ファイル内に収める。
 
-**宣言と lockfile のドリフトゲート:** `scripts/tool-cooldown` は `mise.toml`、`mise.tool.toml` と併せて `python/*.in` を
+**宣言と lockfile のドリフトゲート:** `scripts/toolchain/tool-cooldown` は `mise.toml`、`mise.tool.toml` と併せて `python/*.in` を
 読み、宣言したバージョンが lockfile の固定と食い違っていれば失敗する。この検査が無いと、`.in` を上げて
 `.txt` を再生成し忘れたときに、実際には入らないバージョンに対して cooldown ゲートが通ってしまう。
 
 **CI ドリフトゲート:** `sync-versions-check` ワークフローは `mise.toml`・`mise.tool.toml`・`go.mod`・Dockerfile・
-同期スクリプト自体に触れるプルリクエストでトリガーされる。ブランチに対して `go run ./scripts/sync-versions`
+同期スクリプト自体に触れるプルリクエストでトリガーされる。ブランチに対して `go run ./scripts/toolchain/sync-versions`
 を実行し、その後 `git diff --quiet` を確認する。差分が生じた場合はワークフローが失敗し、
 ローカルで `make sync-versions` を実行して結果をコミットするよう作成者に指示する。
 
@@ -129,5 +129,5 @@ uv 本来のプロジェクト lockfile もアーティファクトごとにハ�
 - lockfile 再生成のターゲット: [`.makefiles/python/lock.mk`](../../.makefiles/python/lock.mk)。
 - CI ドリフトゲートワークフロー:
   [`.github/workflows/sync-versions-check.yaml`](../../.github/workflows/sync-versions-check.yaml)。
-- 同期スクリプト: [`scripts/sync-versions/`](../../scripts/sync-versions)。
-- 宣言と lockfile のドリフトゲート: [`scripts/tool-cooldown/`](../../scripts/tool-cooldown)。
+- 同期スクリプト: [`scripts/toolchain/sync-versions/`](../../scripts/toolchain/sync-versions)。
+- 宣言と lockfile のドリフトゲート: [`scripts/toolchain/tool-cooldown/`](../../scripts/toolchain/tool-cooldown)。

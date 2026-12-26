@@ -8,7 +8,7 @@ ctxhelperは「contextの利用を制御する境界レイヤ」です。
 
 値を格納するだけの単純なキーはコード生成で作成します。生成機構の詳細については、以下を参照してください：
 
-- `scripts/genctxkey/README.ja.md`
+- `scripts/codegen/genctxkey/README.ja.md`
 
 `Authn` のヘルパー（`authn.go`）は手書きです。OpenAPI の `AuthenticationFunc` は context を前方伝播できないため、認証前にミドルウェアが仕込む可変スロットで受け渡します。
 
@@ -46,13 +46,13 @@ ctxhelperは「contextの利用を制御する境界レイヤ」です。
 ctxkeyを追加する場合は、以下のように `generate.go` に定義を追加します。
 
 ```go
-//go:generate go run ../../../scripts/genctxkey --name UserID --type string --out .
+//go:generate go run ../../../scripts/codegen/genctxkey --name UserID --type string --out .
 ```
 
 外部型を使用する場合：
 
 ```go
-//go:generate go run ../../../scripts/genctxkey --name Actor --type "auth.Authn" --import go-boilerplate/internal/usecase/boundary/auth --out .
+//go:generate go run ../../../scripts/codegen/genctxkey --name Actor --type "auth.Authn" --import go-boilerplate/internal/usecase/boundary/auth --out .
 ```
 
 上記は外部型指定の構文例にすぎません。本パッケージの実際の `Authn` スロットは手書き（`authn.go`）であり、このコマンドでは生成**しません**。
@@ -113,6 +113,6 @@ make gen-go-code
 本ディレクトリ内の `.gen.go` ファイルは自動生成されたコードです。
 
 - 原則として手動編集は禁止
-- 変更は `scripts/genctxkey` を通して行ってください
+- 変更は `scripts/codegen/genctxkey` を通して行ってください
 
 手書きのヘルパー（`authn.go` など）は直接編集します。

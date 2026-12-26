@@ -26,8 +26,8 @@ gen-docs:
 
 gen-all-docs:
 	@$(MAKE) gen-api-docs
-	@$(MAKE) gen-docs
 	@$(MAKE) gen-db-schema
+	@$(MAKE) gen-docs
 	@$(MAKE) gen-test-repo
 
 gen-query:

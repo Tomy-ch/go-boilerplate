@@ -55,7 +55,7 @@ the lockfiles are resolved against.
 **Version propagation for language runtimes:** the `go`, `node`, and `python` values
 declared under `[tools]` propagate to `go.mod` (the `go` directive) and to the
 relevant `FROM` lines in `docker/server/Dockerfile` and `docker/tools/Dockerfile` via
-`make sync-versions`, which runs `scripts/sync-versions/main.go`. The Go program
+`make sync-versions`, which runs `scripts/toolchain/sync-versions/main.go`. The Go program
 validates preconditions (version present, files exist, expected match counts) and
 writes each file atomically, so a failure never leaves partial state.
 
@@ -63,14 +63,14 @@ writes each file atomically, so a failure never leaves partial state.
 the `[env]` section of `mise.toml` (for example `OTEL_LGTM_VERSION`), keeping them in
 the same single file without polluting the `[tools]` table.
 
-**Declaration / lockfile drift gate:** `scripts/tool-cooldown` reads `python/*.in`
+**Declaration / lockfile drift gate:** `scripts/toolchain/tool-cooldown` reads `python/*.in`
 alongside `mise.toml` and `mise.tool.toml` and fails when a declared version is not the one its lockfile
 pins. Without that check, raising a `.in` without regenerating its `.txt` would leave
 the cooldown gate clearing a version that is never installed.
 
 **CI drift gate:** the `sync-versions-check` workflow triggers on pull requests that
 touch `mise.toml`, `mise.tool.toml`, `go.mod`, the Dockerfiles, or the sync script itself. It runs
-`go run ./scripts/sync-versions` against the branch and then checks `git diff --quiet`.
+`go run ./scripts/toolchain/sync-versions` against the branch and then checks `git diff --quiet`.
 Any resulting diff causes the workflow to fail and instructs the author to run
 `make sync-versions` locally and commit the result.
 
@@ -148,5 +148,5 @@ would also put a Python project manifest at the root of a Go repository.
 - Lockfile regeneration target: [`.makefiles/python/lock.mk`](../../.makefiles/python/lock.mk).
 - CI drift-gate workflow:
   [`.github/workflows/sync-versions-check.yaml`](../../.github/workflows/sync-versions-check.yaml).
-- Sync script: [`scripts/sync-versions/`](../../scripts/sync-versions/).
-- Declaration / lockfile drift gate: [`scripts/tool-cooldown/`](../../scripts/tool-cooldown/).
+- Sync script: [`scripts/toolchain/sync-versions/`](../../scripts/toolchain/sync-versions/).
+- Declaration / lockfile drift gate: [`scripts/toolchain/tool-cooldown/`](../../scripts/toolchain/tool-cooldown/).

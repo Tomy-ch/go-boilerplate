@@ -1,4 +1,5 @@
 name: Deploy Docs
+run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', github.event.pull_request.number, github.base_ref, github.event.action) || github.workflow }}
 
 on:
   push:
@@ -17,32 +18,36 @@ on:
       - ".github/egress.toml"
       - ".makefiles/database/gen.mk"
       - ".makefiles/database/migrate.mk"
-      - "scripts/portal/**"
+      - "scripts/docs/portal/**"
+      - "pkg/exec/**"
+      - "pkg/xerrors/**"
       - "**/README*.md"
       - ".makefiles/docs/gen.mk"
       - ".github/workflows/deploy-docs.yaml"
   pull_request:
     paths:
-      - ".github/actions/setup-mise/**"
-      - "mise.toml"
-      - "mise.tool.toml"
-      - "go.mod"
-      - "go.sum"
-      - "env/.env.ci"
-      - "makefile"
-      - ".makefiles/app/env.mk"
-      - "database/migrations/**"
-      - "docker/database/sql/004-init-extensions-test-db.sql"
-      - "docker/schemacrawler/**"
-      - "docker/images-pin.toml"
-      - ".github/actions/setup-postgres/**"
-      - ".github/egress.toml"
-      - ".github/workflows/deploy-docs.yaml"
-      - ".makefiles/database/gen.mk"
-      - ".makefiles/database/migrate.mk"
-      - ".makefiles/docs/gen.mk"
-      - "scripts/portal/**"
-      - "docs/portal/manifest.yaml"
+      - '.github/actions/setup-mise/**'
+      - 'mise.toml'
+      - 'mise.tool.toml'
+      - 'go.mod'
+      - 'go.sum'
+      - 'env/.env.ci'
+      - 'makefile'
+      - '.makefiles/app/env.mk'
+      - 'database/migrations/**'
+      - 'docker/database/sql/004-init-extensions-test-db.sql'
+      - 'docker/schemacrawler/**'
+      - 'docker/images-pin.toml'
+      - '.github/actions/setup-postgres/**'
+      - '.github/egress.toml'
+      - '.github/workflows/deploy-docs.yaml'
+      - '.makefiles/database/gen.mk'
+      - '.makefiles/database/migrate.mk'
+      - '.makefiles/docs/gen.mk'
+      - 'scripts/docs/portal/**'
+      - 'pkg/exec/**'
+      - 'pkg/xerrors/**'
+      - 'docs/portal/manifest.yaml'
   workflow_dispatch:
 
 permissions:
@@ -134,6 +139,7 @@ jobs:
             *.docker.io
             production.cloudflare.docker.com
             production.cloudfront.docker.com
+            docker-images-prod.s3.dualstack.us-east-1.amazonaws.com
             mirror.gcr.io
             ghcr.io
             pkg-containers.githubusercontent.com
@@ -149,11 +155,10 @@ jobs:
       - name: Setup mise and required tools
         uses: ./.github/actions/setup-mise
         with:
-          tools: node npm:pnpm
+          tools: node
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
-      # The versions are pinned in mise.toml (SSOT) — never duplicated here. Same pair the
-      # node_tool_runner image installs, so CI and the container run the same toolchain.
+      # The version is pinned in mise.toml (SSOT) — never duplicated here.
 
       - name: Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0

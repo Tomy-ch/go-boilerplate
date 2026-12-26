@@ -110,7 +110,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GRAPHIFY_ALLOW_COLD_START: ${{ github.event_name == 'workflow_dispatch' }}
-        run: go run ./scripts/graphify-share seed
+        run: go run ./scripts/agent/graphify-share seed
 
       - name: Re-extract changed code
         run: make graphify-update-ci
@@ -124,9 +124,9 @@ jobs:
       - name: Prepare and validate shared artifacts
         run: |
           set -euo pipefail
-          go run ./scripts/graphify-share bundle
-          go run ./scripts/graphify-check -artifact -dir tmp/graphify-share/publish/graphify
-          go run ./scripts/graphify-check -artifact -dir tmp/graphify-share/publish/graphify-seed
+          go run ./scripts/agent/graphify-share bundle
+          go run ./scripts/agent/graphify-check -artifact -dir tmp/graphify-share/publish/graphify
+          go run ./scripts/agent/graphify-check -artifact -dir tmp/graphify-share/publish/graphify-seed
 
       - name: Measure pending semantic extraction
         run: make graphify-pending GRAPHIFY_PENDING_ARGS='-github -provenance tmp/graphify-share/publish/graphify/provenance.json'

@@ -61,6 +61,7 @@ func (r *run) loop(parent context.Context) error {
 	defer cancel()
 	defer r.drain()
 
+	receiveFailures := 0
 	for {
 		r.e.markProgress() // stuck 検出用に進捗時刻を更新
 		n, ok := r.acquire(ctx)
@@ -73,8 +74,13 @@ func (r *run) loop(parent context.Context) error {
 				return r.fatalErr()
 			}
 			r.onPollError(ctx, err)
+			if !r.waitReceiveBackoff(ctx, receiveFailures) {
+				return r.fatalErr()
+			}
+			receiveFailures++
 			continue
 		}
+		receiveFailures = 0
 		if len(msgs) == 0 {
 			// Half-open の probe が空振りしたので probing を解除し、次周で再 probe させる。
 			r.cb.abortProbe()
@@ -148,6 +154,20 @@ func (r *run) waitCooldown(ctx context.Context) bool {
 		return false
 	case <-time.After(r.cb.cooldown()):
 		r.cb.toHalfOpen()
+		return true
+	}
+}
+
+// waitReceiveBackoff は、受信エラーの後、次の受信まで待ちます。attempt は連続する受信エラーの回数（0 起算）です。
+// サーキットが Open なら cooldown が待機を担うため、待たずに true を返します。
+func (r *run) waitReceiveBackoff(ctx context.Context, attempt int) bool {
+	if r.cb.phaseNow() == phaseOpen {
+		return true
+	}
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(r.e.set.receiveBackoff().Duration(attempt)):
 		return true
 	}
 }

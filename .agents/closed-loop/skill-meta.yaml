@@ -98,6 +98,9 @@ skills:
   - skill: go-upgrade
     usage_class: lifecycle
     opportunity_predicate: "`mise.toml` の go バージョンが更新可能になった"
+  - skill: graphify-code
+    usage_class: situational
+    opportunity_predicate: "その窓の Bash 呼び出しに `graph-affected.ts` か graphify の `query` / `affected` / `path` / `explain` が現れた"
   - skill: how-to
     usage_class: situational
     opportunity_predicate: "ユーザーの発話が「〜したい」「〜するには」の形で操作の手順を尋ねた"

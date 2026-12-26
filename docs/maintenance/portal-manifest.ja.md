@@ -6,7 +6,7 @@
 
 ```txt
 manifest.yaml   ← 構造定義   (どこに何を、どんなラベルで)
-scripts/portal/*.ts ← 構築       (それをどう組み立てるか)
+scripts/docs/portal ← 構築       (それをどう組み立てるか)
 ```
 
 このドキュメントは、その契約の単一リファレンスです。ドキュメントを追加・移動・改名・削除するとき、実際に編集すべき場所はほとんどの場合 `manifest.yaml` です。
@@ -16,12 +16,12 @@ scripts/portal/*.ts ← 構築       (それをどう組み立てるか)
 | ファイル | 役割 |
 | --- | --- |
 | `docs/portal/manifest.yaml` | ポータル構造の単一源泉 |
-| `scripts/portal/static-index.ts` | `docs.json` から静的目次を生成する |
+| `scripts/docs/portal` (`index`) | `docs.json` から静的目次を生成する |
 | `docs/portal/index.html` | **生成物**。`make gen-portal-build` の出力。Git の追跡対象外で、デプロイ時に再生成する |
-| `docs/portal/docs.json` | **生成物**。直接編集禁止 (`gen-docs-json.ts` の出力) |
-| `docs/portal/guides/**` | **生成物**。直接編集禁止 (`gen-portal-docs.ts` による README のフラットコピー) |
-| `scripts/portal/gen-portal-docs.ts` | manifest の各エントリ `src` を `docs/portal/guides/` 配下の `dst` へコピー |
-| `scripts/portal/gen-docs-json.ts` | manifest 読み込み + `docs/` 走査により `docs/portal/docs.json` を出力 |
+| `docs/portal/docs.json` | **生成物**。直接編集禁止 (`scripts/docs/portal` の出力) |
+| `docs/portal/guides/**` | **生成物**。直接編集禁止 (`scripts/docs/portal` による README のフラットコピー) |
+| `scripts/docs/portal` (`guides`) | manifest の各エントリ `src` を `docs/portal/guides/` 配下の `dst` へコピー |
+| `scripts/docs/portal` (`docs-json`) | manifest 読み込み + `docs/` 走査により `docs/portal/docs.json` を出力 |
 
 ## 2. manifest スキーマ
 
@@ -81,9 +81,9 @@ meta:
 
 **`dst` の命名規則**: 拡張子 (`.md` / `.ja.md`) を除いた basename が `meta.subgroups` から参照される **guide id** になります。guide id はポータル全体で一意にしてください。
 
-## 3. ファイルシステム auto-discovery (TypeScript 構築側)
+## 3. ファイルシステム auto-discovery (構築側)
 
-`docs/` 直下のドキュメント (コードパッケージの `**/README.md` ではなく、`docs/` 内に直接置かれる Markdown) は `gen-docs-json.ts` がファイルシステムを走査して検出します。発見されたセクションでも、配置と表示名は依然 `meta:` から来ます。**ファイルの列挙だけ**が TypeScript 側です。
+`docs/` 直下のドキュメント (コードパッケージの `**/README.md` ではなく、`docs/` 内に直接置かれる Markdown) は `scripts/docs/portal` がファイルシステムを走査して検出します。発見されたセクションでも、配置と表示名は依然 `meta:` から来ます。**ファイルの列挙だけ**が構築側です。
 
 | ファイルシステム位置 | 作られる section | 補足 |
 | --- | --- | --- |
@@ -167,7 +167,7 @@ HTML 自体は `docs/portal/guides/` には **コピーされない** ― リン
 | `make gen-docs-json` | `manifest.yaml` 読み込み + `docs/` 走査で `docs/portal/docs.json` を書き出す。 |
 | `make gen-docs` | ガイドと `docs.json` を生成する。静的目次は `make gen-portal-build` で生成する。 |
 
-`*-ci` 系 (`make gen-portal-docs-ci`, `make gen-docs-json-ci`) は Docker ツールランナーを介さず Node スクリプトを直接実行する。CI 向け。
+`*-ci` 系 (`make gen-portal-docs-ci`, `make gen-docs-json-ci`) は Go の道具を直接実行する。CI 向け。
 
 ## 6. ローカルプレビュー
 
@@ -180,12 +180,12 @@ python3 -m http.server 8082 -d docs
 open http://localhost:8082/portal/
 ```
 
-`scripts/portal/gen-static-index.ts` が `docs.json` から静的目次を生成します。プレビューの更新には `make gen-portal-build` を実行します。公開時は `deploy-docs.yaml` が一時出力先に `db-schema/index.html`、ポータルの目次、旧 URL 用のガイドを生成します。`docs.json` はビルド中に目次の入力として使うだけで、公開しません。これらの出力は Git で追跡しません。
+`scripts/docs/portal` (`index`) が `docs.json` から静的目次を生成します。プレビューの更新には `make gen-portal-build` を実行します。公開時は `deploy-docs.yaml` が一時出力先に `db-schema/index.html`、ポータルの目次、旧 URL 用のガイドを生成します。`docs.json` はビルド中に目次の入力として使うだけで、公開しません。これらの出力は Git で追跡しません。
 
 ## 7. アンチパターン
 
 - **`docs/portal/docs.json` や `docs/portal/guides/**` を直接編集しない**。全て再生成されるので消える。
-- **manifest を迂回して** `gen-docs-json.ts` に直接セクションを書き込まない。構造に関わるものはすべて `meta:` に。
+- **manifest を迂回して** `scripts/docs/portal` に直接セクションを書き込まない。構造に関わるものはすべて `meta:` に。
 - **サブグループの中にさらにサブグループを切らない**。あるサブグループが大きくなり過ぎたら、その親 section を分割する。
 - **2 つの manifest item に同じ `dst` を与えない**。guide id は一意である必要がある。
 
@@ -200,8 +200,8 @@ open http://localhost:8082/portal/
 | section 見出しの上書き | `manifest.yaml` → `meta.section_titles` |
 | 参考資料欄のリンク | `manifest.yaml` → `meta.reference_links` |
 | `guides/` に何をコピーするか | `manifest.yaml` の flat エントリ |
-| `docs/<dir>/` / `docs/*.md` のファイル列挙 | `scripts/portal/gen-docs-json.ts` (FS スキャン) |
-| ファイル名 → リンクの表示名 (`autoTitle`) | `scripts/portal/gen-docs-json.ts` (決定的) |
-| EN/JA の並び順 / slug 化 | `scripts/portal/gen-docs-json.ts` (決定的) |
+| `docs/<dir>/` / `docs/*.md` のファイル列挙 | `scripts/docs/portal` (`docs-json`) (FS スキャン) |
+| ファイル名 → リンクの表示名 (`autoTitle`) | `scripts/docs/portal` (`docs-json`) (決定的) |
+| EN/JA の並び順 / slug 化 | `scripts/docs/portal` (`docs-json`) (決定的) |
 
 変更が表の上半分に触れるなら **manifest 側**、下半分に触れるなら **スクリプト側** で対応する。この責務分担により、manifest は一目で読み切れる規模に保ちつつ、README が増えても自動で追従するビルドを維持できる。

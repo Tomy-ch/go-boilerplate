@@ -84,7 +84,7 @@ go = "<TARGET_VERSION>"
 make sync-versions
 ```
 
-This runs `scripts/sync-versions` (Go) and rewrites the following files in lockstep:
+This runs `scripts/toolchain/sync-versions` (Go) and rewrites the following files in lockstep:
 
 - `go.mod` — the `go X.Y.Z` directive
 - `docker/server/Dockerfile` — `FROM golang:X.Y.Z-alpine` lines

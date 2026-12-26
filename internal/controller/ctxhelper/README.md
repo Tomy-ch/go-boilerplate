@@ -8,7 +8,7 @@ This package provides helper functions for carrying request-scoped values on `co
 
 Simple value keys are created through code generation. For details on the generation mechanism, refer to the following:
 
-- `scripts/genctxkey/README.md`
+- `scripts/codegen/genctxkey/README.md`
 
 The `Authn` helpers (`authn.go`) are hand-written: since the OpenAPI `AuthenticationFunc` cannot propagate context forward, `Authn` is carried through a mutable slot installed by the middleware before authentication.
 
@@ -46,13 +46,13 @@ Generated (`genctxkey`, defined in `generate.go`) — boolean request-scoped fla
 When adding a ctxkey, add a definition to `generate.go` as follows.
 
 ```go
-//go:generate go run ../../../scripts/genctxkey --name UserID --type string --out .
+//go:generate go run ../../../scripts/codegen/genctxkey --name UserID --type string --out .
 ```
 
 When using external types:
 
 ```go
-//go:generate go run ../../../scripts/genctxkey --name Actor --type "auth.Authn" --import go-boilerplate/internal/usecase/boundary/auth --out .
+//go:generate go run ../../../scripts/codegen/genctxkey --name Actor --type "auth.Authn" --import go-boilerplate/internal/usecase/boundary/auth --out .
 ```
 
 The example above only illustrates the external-type syntax. The real `Authn` slot in this package is hand-written (`authn.go`) and is **not** produced by this command.
@@ -113,6 +113,6 @@ The package is neither an inbound adapter nor a middleware, so nothing in [`../R
 Files with `.gen.go` in this directory are automatically generated code.
 
 - manual editing is prohibited in principle
-- make changes through `scripts/genctxkey`
+- make changes through `scripts/codegen/genctxkey`
 
 Hand-written helpers (such as `authn.go`) are edited directly.

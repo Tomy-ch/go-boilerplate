@@ -27,13 +27,13 @@ realtime-provision: require-db-owner
 realtime-reset: require-db-owner
 	@echo "🧹 この checkout の Realtime Delivery の table を削除します..."
 	@$(DB_SLOT_ENV); $(COMPOSE_INFRA) --profile development up -d --wait $(INFRA_NO_RECREATE_SH) dynamodb_local
-	@$(DB_SLOT_ENV_EXPORTED); go run ./scripts/realtime-reset $(ARGS)
+	@$(DB_SLOT_ENV_EXPORTED); go run ./scripts/app/realtime-reset $(ARGS)
 
-# 共有インフラ上で走るため、資源は実行ごとに一意な名前で作り終了時に消す（scripts/realtime-smoke）。
+# 共有インフラ上で走るため、資源は実行ごとに一意な名前で作り終了時に消す（scripts/app/realtime-smoke）。
 realtime-smoke:
 	@echo "🔎 DynamoDB Local / GoAWS の互換 smoke を実行します..."
 	@$(MAKE) infra-up
-	@go run ./scripts/realtime-smoke $(ARGS)
+	@go run ./scripts/app/realtime-smoke $(ARGS)
 
 # 接続先は internal/config/test_kit.go の NewRealtimeTestConnection が決める。既定は
 # DynamoDB Local と GoAWS なので、その場合は先に make infra-up が要る。endpoint と資格情報の

@@ -3,7 +3,7 @@
 .PHONY: egress-check ## bullfrog ステップの with が SSOT 通りか検証（書き換えなし・CI/hook用）
 
 egress-apply:
-	@go run ./scripts/egress apply
+	@go run ./scripts/workflow/egress apply
 
 egress-check:
-	@go run ./scripts/egress check
+	@go run ./scripts/workflow/egress check

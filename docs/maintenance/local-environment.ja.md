@@ -22,7 +22,6 @@ graph TB
     gar["garage (+ garage_init)<br/>S3 互換ストレージ<br/>:3900 / :3903"]
     docs["docs_server :2001"]
     sql["sql_editor :2000"]
-    er["er_diagram_generator :2002"]
     subgraph runners["tool-runner（profile: generate / user: root）"]
       go["go_tool_runner"]
       node["node_tool_runner"]
@@ -70,7 +69,7 @@ compose のサービスは 2 層に分かれており、主 checkout と任意�
 - DB ツーリング（`make db-migrate-*` / `db-seed` / `db-drop-tables` / `gen-query` 等、
   `docker compose run --rm *_tool_runner` と `docker compose exec database` の呼び出し）はプロジェクト名を
   明示しない。`compose.mk` が `COMPOSE_PROJECT_NAME` の既定を `gobp-shared` に置くため、これらは infra 層の
-  ネットワークで動く。補助サービス（`docs_server` / `sql_editor` / `er_diagram_generator`）も同じプロジェクトに属する。
+  ネットワークで動く。補助サービス（`docs_server` / `sql_editor`）も同じプロジェクトに属する。
 
 ## コンテナ群
 
@@ -88,7 +87,6 @@ compose のサービスは 2 層に分かれており、主 checkout と任意�
 | `goaws` | infra | `admiralpiett/goaws`（設定: `docker/goaws/goaws.yaml`） | `4100`（SNS / SQS API） | Realtime Delivery の instance fan-out 用の SNS / SQS エミュレータ。Worker 側の outbox queue は `elasticmq` のまま。`make realtime-smoke` が両エミュレータを Realtime Delivery の呼び出しで検証する — [`docker/README.ja.md`](../../docker/README.ja.md) 参照 |
 | `docs_server` | infra | build `docker/document/Dockerfile` | `2001:80` | 開発時に `docs/` を配信する |
 | `sql_editor` | infra | `sosedoff/pgweb` | `2000:8081` | ブラウザ DB クライアント |
-| `er_diagram_generator` | infra | `schemaspy/schemaspy` | `2002:3000` | ER 図生成 |
 | `go_tool_runner` / `node_tool_runner` / `python_tool_runner` | infra | build `docker/tools/Dockerfile`（各 target） | なし（run/exec 実行） | コード生成・lint 等のツールボックス。**`user: root`**・profile: `generate`・リポジトリを `.:/app` にバインド |
 
 Realtime Delivery の table と fan-out の topic は、エミュレータも application も作りません。`make serve` が用意します
@@ -109,16 +107,16 @@ GoAWS は volume を持たないので `infra-down` のたびに topic が消え
 `5432` / `8080+N` / `2345+N` / `6060+N` / `4317` / `4318` / `3000` / `3200` / `3900` / `3902` /
 `9324` / `8000` / `4100` は PostgreSQL・Delve・Go pprof・OpenTelemetry・Grafana・Tempo・garage・
 elasticmq・DynamoDB Local・GoAWS の上流既定なので、読者が期待する位置に置いたままにする。`sql_editor` / `docs_server` /
-`er_diagram_generator` / `mock_auth_server` にはその番号が無い（pgweb・nginx・schemaspy が固定して
-いるのは*コンテナ内部*の 8081 / 80 / 3000 だけで、しかも pgweb の 8081 は API スロット帯（`8080+N`）
-の内側に入る）。よって `2000` / `2001` / `2002` / `2010+N` を占める。
+`mock_auth_server` にはその番号が無い（pgweb・nginx が固定して
+いるのは*コンテナ内部*の 8081 / 80 だけで、しかも pgweb の 8081 は API スロット帯（`8080+N`）
+の内側に入る）。よって `2000` / `2001` / `2010+N` を占める。
 
 `2000` 番台を選んだのは、macOS でも Windows でも実際に LISTEN しているものが無いため。この帯に
 登録されている名前（`callbook` / `dectalk` / `troff` / `xinupageserver` …）は現行 OS に実装を持たない
 死んだプロトコルで、macOS の AirPlay レシーバーが実際に握っている `5000` / `7000` とは性質が違う。
 **`2048` を超えないこと — `2049` は NFS。**
 
-サービスを追加するときは、固定ポートなら `2003`–`2009`、スロット毎の帯が要るなら `2030` 以降。
+サービスを追加するときは、固定ポートなら `2002`–`2009`、スロット毎の帯が要るなら `2030` 以降。
 
 DynamoDB Local を `8000` に置くのは、外部のあらゆるスニペットが前提にする上流既定だから。Grafana の `3000` も
 同じ理由でそこに居る — そしてこの 2 つは、フロントエンドの dev server が既定で取りがちなポートそのものである。

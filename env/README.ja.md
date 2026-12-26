@@ -32,7 +32,7 @@
 タイムゾーンは**別の層を設定する 3 つの独立した機構**から供給されるため、`Asia/Tokyo` から移るプロジェクトはその全てを変更する必要がある。リポジトリの他のどこにも全体像が記録されていないため、ここに一覧を置く。
 
 - **セッションの timezone** — `OS_TZ` は、アプリが DB へ接続するときの DSN の `timezone` パラメータになる（`internal/infrastructure/rdb/driver/config.go`）。アプリが読み書きする時刻を決めるのはこの機構だけで、DB 側の設定より優先される。
-- **DB 側の既定値** — PostgreSQL コンテナの `TZ` 環境変数。`initdb` がこれを `postgresql.conf` へ書き込むためクラスタ既定となり、以降に作られる全 DB が継承する（worktree スロットプールの `wt<N>_local` / `wt<N>_test`、`make dump-schema` の `gen_schema`）。timezone を明示しないクライアントの表示にしか影響しないため、目的は `psql` / pgweb / SchemaSpy で時刻を直接読むときの開発体験である。
+- **DB 側の既定値** — PostgreSQL コンテナの `TZ` 環境変数。`initdb` がこれを `postgresql.conf` へ書き込むためクラスタ既定となり、以降に作られる全 DB が継承する（worktree スロットプールの `wt<N>_local` / `wt<N>_test`、`make dump-schema` の `gen_schema`）。timezone を明示しないクライアントの表示にしか影響しないため、目的は `psql` / pgweb で時刻を直接読むときの開発体験である。
 - **アプリコンテナのローカルタイム** — アプリイメージの `TZ` 環境変数（`docker/server/Dockerfile` の `runtime` / `tooling` の両ステージ。そのために `tzdata` を導入している）。Go が `time.Local` を解決するときに読む値であり、コンテナ内の `date` やログのローカル時刻表示を決める。`OS_TZ` はこの役目を果たせない。Go が読むのは素の名前の `TZ` であり、`TZ` も `/etc/localtime` も無いプロセスは UTC へ退行するためである。正しさをこの機構に預けてはいない。`time.Local` は `.golangci.yaml` の `forbidigo` で禁止されており、アプリのコードは注入された `*time.Location`（`config.NewTimeLocation`）からタイムゾーンを受け取る。この機構は、コンテナを覗いた開発者が設定と無関係なタイムゾーンを見ないためにある。
 
 3 つとも必要である。1 つ目を外すとアプリがクラスタ既定に従ってしまい、2 つ目を外すと DB へ直接繋いだセッションが全て UTC 表示になり、3 つ目を外すとコンテナ内のシェルとログ行が全て UTC 表示になる。次を全て揃えて変更する。

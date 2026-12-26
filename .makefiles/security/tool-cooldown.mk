@@ -12,13 +12,13 @@
 # base に既定を置かない理由は go-cooldown-gate と同じ（.makefiles/README.md 参照）。
 tool-cooldown-gate:
 	@test -n "$(BASE)" || { echo "❌ BASE が要ります: make tool-cooldown-gate BASE=origin/release/vX.Y.0"; exit 1; }
-	@GITHUB_TOKEN="$${GITHUB_TOKEN:-$$(gh auth token 2>/dev/null)}" go run ./scripts/tool-cooldown gate --base=$(BASE)
+	@GITHUB_TOKEN="$${GITHUB_TOKEN:-$$(gh auth token 2>/dev/null)}" go run ./scripts/toolchain/tool-cooldown gate --base=$(BASE)
 
 # 棚卸しのみ。バイパスの期限切れだけ失敗させる扱いは go-cooldown-audit と同じ。
 tool-cooldown-audit:
-	@GITHUB_TOKEN="$${GITHUB_TOKEN:-$$(gh auth token 2>/dev/null)}" go run ./scripts/tool-cooldown audit
+	@GITHUB_TOKEN="$${GITHUB_TOKEN:-$$(gh auth token 2>/dev/null)}" go run ./scripts/toolchain/tool-cooldown audit
 
 # 上流に新版が出たことは gate も audit も見ない（どちらも宣言済みの版の齢しか測らない）ため、
 # 検出はこのターゲットが担う。更新の適用はせず、報告だけを出す。
 tool-cooldown-outdated:
-	@GITHUB_TOKEN="$${GITHUB_TOKEN:-$$(gh auth token 2>/dev/null)}" go run ./scripts/tool-cooldown outdated $(if $(OUT),--summary-out=$(OUT),)
+	@GITHUB_TOKEN="$${GITHUB_TOKEN:-$$(gh auth token 2>/dev/null)}" go run ./scripts/toolchain/tool-cooldown outdated $(if $(OUT),--summary-out=$(OUT),)

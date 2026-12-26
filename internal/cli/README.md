@@ -49,7 +49,7 @@ has to be able to perform. A development tool that only ever runs against a loca
 of those, and it lives in [`scripts/`](../../scripts/README.md) instead. The two are not competing
 placements for the same thing.
 
-`realtime-init` and `scripts/realtime-reset` are the pair that makes this visible, and the split
+`realtime-init` and `scripts/app/realtime-reset` are the pair that makes this visible, and the split
 between them is intentional. `realtime-init` creates the Realtime Delivery tables and topic for local,
 CI, and any environment whose infrastructure-as-code does not provision them; where IaC does, IaC owns
 those resources and the command is not run there. It is a subcommand because it ships in the runtime

@@ -249,5 +249,5 @@ workflow, it may supplement this review.
   not invoke `sync-ai` again.
 - `make md-skill-lint` passes. It mechanically enforces the existence aspect of the preceding
   `sync-ai` requirement: a skill present in only one environment fails. To declare one deliberately
-  platform-only, follow the [Skill Lint section](../../../scripts/README.md#skill-lint) of
-  `scripts/README.md`.
+  platform-only, follow the [Skill Lint section](../../../scripts/lint/README.md#skill-lint) of
+  `scripts/lint/README.md`.

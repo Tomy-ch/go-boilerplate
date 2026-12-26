@@ -199,8 +199,8 @@ why, rather than presenting three unpriced options.
 This pipeline is told to record things: a trip-wire it continued past, a gate it skipped, a reviewer
 finding it rejected, a judgment it deferred. Step 9 owes all of them to a PR comment at the end.
 
-**They go in a file, appended as they happen** — beside the plan, under the gitignored `tmp/`, named
-for the issue. Not into the conversation.
+**They go in a file, appended as they happen** — beside the plan, under the worktree's gitignored `tmp/`,
+named for the issue. Not into the conversation.
 
 A long run outlives its own context. Whatever is only remembered gets summarized away somewhere in
 the middle, and the failure is silent in both directions: Step 9 still writes a confident PR comment,
@@ -238,7 +238,7 @@ runtime cannot confirm. For an omitted or unavailable stage, record the reason. 
 separate entries.
 
 Store these planning-stage entries in a JSONL sidecar beside the run record so they can be counted
-without interpreting prose. Follow the [planning-stage record format](../../../scripts/closed-loop/plan-stage-usage.md).
+without interpreting prose. Follow the [planning-stage record format](../../../scripts/agent/plan-stage-usage/plan-stage-usage.md).
 The sidecar is where these entries live; do not write them into the run record a second time.
 
 Write the entry when the event happens, not in a batch at the end — a batch is exactly the thing a
@@ -429,8 +429,9 @@ It owes an answer to **every** 3a question — either how it decided, or that th
 apply here.
 
 The plan is a written artifact, not a chat message, because Step 5 compares against it mechanically.
-Write it under the repo's gitignored `tmp/` (it may be a symlink to a directory outside the repo if
-the operator prefers). It must contain:
+Write it under the worktree's gitignored `tmp/`: a real directory inside the working directory, never a
+symlink to one outside it — writing outside the session's working directories stops on a permission
+prompt, and a run that waits on one stalls with nobody to answer. It must contain:
 
 | Section | Why it is required |
 | --- | --- |
@@ -538,8 +539,8 @@ nothing drifted, say so in one line and move on.
 
 ## Step 6 — Local gates
 
-`make go-fix`, then `make go-lint` / `make go-test`. When many worktrees are active these may be left to CI,
-but **say in the PR that they were not run locally**. Silence reads as "verified".
+Whether to run tests and lint here is decided by `AGENTS.md`, *Recommended Commands*. CI runs every check in
+any case. **Say in the PR which ones were not run locally**: silence reads as "verified".
 
 Runtime verification is deliberately *not* here. It belongs after the PR exists (Step 8), so CI runs
 in parallel with it instead of after it.
