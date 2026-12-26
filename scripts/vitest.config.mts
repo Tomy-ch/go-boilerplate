@@ -1,7 +1,7 @@
 import { defineConfig } from "vitest/config";
 
-// Modules that hold no decision: entry files that only take arguments, read and write files and set
-// the exit code.
+// Modules that hold no decision: entry files that only take arguments, read and write files, run
+// external commands and set the exit code.
 const NON_DECIDING_MODULES = ["*/index.ts", "*/*/index.ts"];
 
 export default defineConfig({
