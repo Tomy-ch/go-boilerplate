@@ -18,12 +18,8 @@ SETUP_VERIFY_SETUP = docker compose run --rm \
 SETUP_REMOVE_BOILERPLATE_IDENTITY = docker compose run --rm node_tool_runner $(TSX) scripts/setup/remove-boilerplate-identity
 # boilerplate-only:end
 # sample-api:begin
-SETUP_REMOVE_SAMPLE_API = docker compose run --rm node_tool_runner $(TSX) scripts/setup/remove-sample-api
-
-# git status と make help を読むため、ツールランナーを経由せずホストで走らせる（worktree では .git が
-# マウント外の実体を指すファイルで、コンテナ内から辿れない）。scripts の依存もホスト側に要る。無いと、
-# 削除は済んだのに検証だけ走らないという、検証の失敗と区別が付かない状態で止まる。
-SETUP_VERIFY_SAMPLE_REMOVAL = pnpm install --dir scripts --frozen-lockfile && $(TSX) scripts/setup/verify-sample-removal
+SETUP_REMOVE_SAMPLE_API = go run ./scripts/setup/remove-sample-api
+SETUP_VERIFY_SAMPLE_REMOVAL = go run ./scripts/setup/verify-sample-removal
 # sample-api:end
 
 # git commit を積むため、ツールランナーを経由せずホストで走らせる。

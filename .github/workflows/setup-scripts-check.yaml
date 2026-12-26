@@ -207,7 +207,7 @@ jobs:
         shell: bash
         run: |
           workflow=$(<.github/workflows/sample-removal-check.yaml)
-          grep -Eq '^[[:space:]]+run: pnpm --dir scripts run tsx scripts/setup/remove-sample-api/index\.ts$' <<< "$workflow"
+          grep -Eq '^[[:space:]]+run: go run \./scripts/setup/remove-sample-api$' <<< "$workflow"
           [[ "$workflow" != *scripts/setup/verify-setup* ]]
       # sample-api:end
 
@@ -303,7 +303,7 @@ jobs:
       - name: Remove the sample after the identity removal
         run: |
           set -euo pipefail
-          pnpm --dir scripts run tsx scripts/setup/remove-sample-api
+          go run ./scripts/setup/remove-sample-api
           if [ -e scripts/setup/remove-sample-api ]; then
             echo "FAIL: the sample remover did not remove itself"
             exit 1

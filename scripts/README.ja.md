@@ -95,7 +95,7 @@ Node の設定とパッケージ横断のゲートは直下に置く。
   倒れる。`make scripts-test` / `make scripts-typecheck` が、その沈黙を合格と取り違えないための
   歯止めで、CI では `scripts-check.yaml` が回す
 - setup スクリプトはサンプル API（およびこのツール群の一部）を撤去した後に走るため、残りのツリーが
-  在ることを前提にできない。`remove-sample-api.ts` は自身の manifest とマーカー除去ロジックごと消え、
-  `verify-sample-removal.ts` は検証を通した後に自身と判定モジュール・そのテストを消す
+  在ることを前提にできない。`remove-sample-api` は自身の manifest とマーカー除去ロジックごと消え、
+  `verify-sample-removal` は検証を通した後に自身と判定モジュール・そのテストを消す
 - setup スクリプトは一度だけ使用 — ボイラープレートから新規プロジェクト作成時に実行
 - AI エージェントは明示的な指示がない限りこのディレクトリを変更しないこと

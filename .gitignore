@@ -75,6 +75,7 @@ docs/portal/index.html
 /pr-comment-secret-lint
 /premise-lint
 /release
+/remove-sample-api
 /repo-setup
 /required-check-lint
 /semver
@@ -82,3 +83,4 @@ docs/portal/index.html
 /stamp-openapi-version
 /sync-versions
 /tool-cooldown
+/verify-sample-removal
