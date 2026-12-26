@@ -56,7 +56,10 @@ func Test_run(t *testing.T) {
 
 			var out bytes.Buffer
 
-			require.EqualError(t, run([]string{"1.2.3"}, &out), "type must be patch | minor | major")
+			err := run([]string{"1.2.3"}, &out)
+
+			require.ErrorIs(t, err, errBumpType)
+			require.EqualError(t, err, "type must be patch | minor | major")
 			assert.Empty(t, out.String())
 		})
 
@@ -65,14 +68,20 @@ func Test_run(t *testing.T) {
 
 			var out bytes.Buffer
 
-			require.EqualError(t, run([]string{"latest", "patch"}, &out), "version must be in the format X.Y.Z (optional leading 'v')")
+			err := run([]string{"latest", "patch"}, &out)
+
+			require.ErrorIs(t, err, errVersionFormat)
+			require.EqualError(t, err, "version must be in the format X.Y.Z (optional leading 'v')")
 			assert.Empty(t, out.String())
 		})
 
 		t.Run("版が無ければ、版の不足を伝えるエラーを返す", func(t *testing.T) {
 			t.Parallel()
 
-			require.EqualError(t, run(nil, io.Discard), "version is required")
+			err := run(nil, io.Discard)
+
+			require.ErrorIs(t, err, errVersionRequired)
+			require.EqualError(t, err, "version is required")
 		})
 
 		t.Run("書き出せなければ、そのエラーを返す", func(t *testing.T) {

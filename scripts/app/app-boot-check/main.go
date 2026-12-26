@@ -32,8 +32,12 @@ const (
 	stopGrace = 2 * time.Second
 )
 
-// errNotReady は、サーバが応答できる状態にならなかったことを表す。
-var errNotReady = xerrors.New("Readiness check failed")
+var (
+	// errNotReady は、サーバが応答できる状態にならなかったことを表す。
+	errNotReady = xerrors.New("Readiness check failed")
+	// errPortInUse は、サーバを起動する前から、別のプロセスが応えていることを表す。
+	errPortInUse = xerrors.New("another process already answers /ready on the port")
+)
 
 // bootCheck は、起動の確認 1 回分の設定。
 type bootCheck struct {
@@ -97,6 +101,10 @@ func (c bootCheck) build(ctx context.Context, binary string) error {
 // boot は、command を起動して応答できる状態になるまで待ち、結果によらず止めてから返ります。
 // 応答できる状態にならなければ、サーバの出力を c.stdout へ出してエラーを返します。
 func (c bootCheck) boot(ctx context.Context, logPath string, command ...string) error {
+	if probeReady(ctx, c.port) {
+		return errPortInUse
+	}
+
 	log, err := os.Create(logPath) //nolint:gosec // logPath はこのツールが作る一時フォルダの中
 	if err != nil {
 		return xerrors.Wrap(err, "create server log")
@@ -195,18 +203,12 @@ func probeReady(ctx context.Context, port string) bool {
 		return false
 	}
 
-	client := &http.Client{
-		Timeout:       probeTimeout,
-		Transport:     &http.Transport{DisableKeepAlives: true},
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
-
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+net.JoinHostPort("127.0.0.1", port)+"/ready", http.NoBody)
 	if err != nil {
 		return false
 	}
 
-	res, err := client.Do(req)
+	res, err := newProbeClient().Do(req)
 	if err != nil {
 		return false
 	}
@@ -217,4 +219,13 @@ func probeReady(ctx context.Context, port string) bool {
 	}
 
 	return res.StatusCode == http.StatusOK
+}
+
+// newProbeClient は、probeTimeout で諦め、リダイレクトを追わない HTTP のクライアントを返します。
+func newProbeClient() *http.Client {
+	return &http.Client{
+		Timeout:       probeTimeout,
+		Transport:     &http.Transport{DisableKeepAlives: true},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
 }

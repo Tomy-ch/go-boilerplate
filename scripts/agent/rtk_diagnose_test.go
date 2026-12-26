@@ -12,8 +12,8 @@ import (
 // fakeMise は、版の宣言をリポジトリの直下の mise.toml から、実行ファイルを同じ直下から求められたときだけ答える mise。
 const fakeMise = `#!/bin/sh
 case "$1" in
-  config) [ "$*" = "config get --file $RTK_TEST_ROOT/mise.toml tools.rtk" ] && printf '%s\n' '0.51.0' ;;
-  which) [ "$* $(pwd -P)" = "which rtk $RTK_TEST_ROOT" ] && printf '%s\n' "$RTK_TEST_MISE_BIN" ;;
+  config) [ "$#:$*" = "5:config get --file $RTK_TEST_ROOT/mise.toml tools.rtk" ] && printf '%s\n' '0.51.0' ;;
+  which) [ "$#:$* $(pwd -P)" = "2:which rtk $RTK_TEST_ROOT" ] && printf '%s\n' "$RTK_TEST_MISE_BIN" ;;
   *) exit 1 ;;
 esac
 `

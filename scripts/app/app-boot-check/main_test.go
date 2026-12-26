@@ -223,8 +223,6 @@ func Test_bootCheck_build(t *testing.T) {
 func Test_bootCheck_boot(t *testing.T) {
 	t.Parallel()
 
-	ready := func(http.ResponseWriter, *http.Request) {}
-
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
@@ -233,11 +231,18 @@ func Test_bootCheck_boot(t *testing.T) {
 
 			var stdout bytes.Buffer
 
+			started := filepath.Join(t.TempDir(), "started")
+			port := respond(t, func(w http.ResponseWriter, _ *http.Request) {
+				if _, err := os.Stat(started); err != nil {
+					w.WriteHeader(http.StatusServiceUnavailable)
+				}
+			})
 			logPath := filepath.Join(t.TempDir(), "server.log")
-			check := bootCheck{root: t.TempDir(), port: respond(t, ready), stdout: &stdout}
+			check := bootCheck{root: t.TempDir(), port: port, stdout: &stdout}
 
-			require.NoError(t, check.boot(t.Context(), logPath, "sh", "-c", "echo started; exec sleep 60"))
-			assert.Equal(t, "Readiness check OK (HTTP 200)\n", stdout.String())
+			require.NoError(t, check.boot(t.Context(), logPath, "sh", "-c", `echo started; : > "$0"; exec sleep 60`, started))
+			assert.True(t, strings.HasSuffix(stdout.String(), "Readiness check OK (HTTP 200)\n"), stdout.String())
+			assert.NotContains(t, stdout.String(), "started")
 		})
 	})
 
@@ -270,6 +275,17 @@ func Test_bootCheck_boot(t *testing.T) {
 			assert.Empty(t, stdout.String())
 		})
 
+		t.Run("起動する前から別のプロセスが応えていれば、起動せずに失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			started := filepath.Join(t.TempDir(), "started")
+			port := respond(t, func(http.ResponseWriter, *http.Request) {})
+			check := bootCheck{root: t.TempDir(), port: port, stdout: io.Discard}
+
+			require.ErrorIs(t, check.boot(t.Context(), filepath.Join(t.TempDir(), "server.log"), "touch", started), errPortInUse)
+			assert.NoFileExists(t, started)
+		})
+
 		t.Run("サーバを root で起動する", func(t *testing.T) {
 			t.Parallel()
 
@@ -293,7 +309,7 @@ func Test_bootCheck_boot(t *testing.T) {
 			err := bootCheck{root: t.TempDir(), stdout: &stdout}.boot(t.Context(), logPath, "rm", logPath)
 
 			require.ErrorIs(t, err, os.ErrNotExist)
-			assert.ErrorContains(t, err, "read server log")
+			require.ErrorContains(t, err, "read server log")
 		})
 
 		t.Run("サーバの出力を見せられなければ、そのエラーを返す", func(t *testing.T) {
@@ -587,7 +603,6 @@ func Test_probeReady(t *testing.T) {
 
 			assert.False(t, probeReady(t.Context(), port))
 			assert.GreaterOrEqual(t, time.Since(start), probeTimeout)
-			assert.Equal(t, 2*time.Second, probeTimeout)
 		})
 
 		t.Run("誰も待ち受けていなければ false を返す", func(t *testing.T) {
@@ -607,6 +622,20 @@ func Test_probeReady(t *testing.T) {
 			t.Parallel()
 
 			assert.False(t, probeReady(t.Context(), "not a port"))
+		})
+	})
+}
+
+func Test_newProbeClient(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("2 秒で諦めるクライアントを返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, 2*time.Second, newProbeClient().Timeout)
 		})
 	})
 }
