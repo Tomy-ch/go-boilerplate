@@ -2,10 +2,12 @@ package main
 
 import (
 	"bytes"
+	"io/fs"
 	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -28,7 +30,10 @@ const (
 func git(t *testing.T, dir string, args ...string) string {
 	t.Helper()
 
-	output, err := exec.CommandContext(t.Context(), "git", append([]string{"-C", dir}, args...)...).CombinedOutput() //nolint:gosec // テストが組み立てた引数
+	cmd := exec.CommandContext(t.Context(), "git", append([]string{"-C", dir}, args...)...) //nolint:gosec // テストが組み立てた引数
+	cmd.Env = slices.DeleteFunc(os.Environ(), func(entry string) bool { return strings.HasPrefix(entry, "GIT_") })
+
+	output, err := cmd.CombinedOutput()
 	require.NoError(t, err, string(output))
 
 	return strings.TrimSpace(string(output))
@@ -162,7 +167,7 @@ func Test_run(t *testing.T) {
 
 			var stdout, stderr bytes.Buffer
 
-			require.ErrorContains(t, run(t.Context(), t.TempDir(), nil, &stdout, &stderr), "リポジトリの根が見つかりません")
+			require.ErrorContains(t, run(t.Context(), t.TempDir(), []string{"--dry-run"}, &stdout, &stderr), "リポジトリの根が見つかりません")
 		})
 	})
 }
@@ -227,7 +232,7 @@ func Test_remover_removeAll(t *testing.T) {
 			assert.NotContains(t, output.String(), "▶ ドキュメント")
 		})
 
-		t.Run("1 つだけ戻した後は、その製品だけを撤去する", func(t *testing.T) {
+		t.Run("先に 1 つを撤去してあれば、残りの製品だけを撤去する", func(t *testing.T) {
 			t.Parallel()
 
 			root := newRepository(t)
@@ -245,20 +250,34 @@ func Test_remover_removeAll(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("未コミットの変更が在れば、始めない", func(t *testing.T) {
+			t.Parallel()
+
+			root := newRepository(t)
+			write(t, root, "new.txt", "")
+
+			target, output := newRemover(root, false)
+
+			var dirty *gitcommit.DirtyError
+
+			require.ErrorAs(t, target.removeAll(t.Context(), products()), &dirty)
+			assert.Empty(t, output.String())
+
+			assert.FileExists(t, filepath.Join(root, "alpha.properties"))
+		})
+
 		t.Run("未コミットの変更が在れば、dry-run でも始めない", func(t *testing.T) {
 			t.Parallel()
 
 			root := newRepository(t)
 			write(t, root, "new.txt", "")
 
-			for _, dryRun := range []bool{false, true} {
-				target, output := newRemover(root, dryRun)
+			target, output := newRemover(root, true)
 
-				var dirty *gitcommit.DirtyError
+			var dirty *gitcommit.DirtyError
 
-				require.ErrorAs(t, target.removeAll(t.Context(), products()), &dirty)
-				assert.Empty(t, output.String())
-			}
+			require.ErrorAs(t, target.removeAll(t.Context(), products()), &dirty)
+			assert.Empty(t, output.String())
 
 			assert.FileExists(t, filepath.Join(root, "alpha.properties"))
 		})
@@ -332,6 +351,36 @@ func Test_remover_remove(t *testing.T) {
 			assert.Empty(t, git(t, root, "status", "--porcelain"))
 		})
 
+		t.Run("先に消えていたファイルの項目は、基準値に残す", func(t *testing.T) {
+			t.Parallel()
+
+			root := newRepository(t)
+			require.NoError(t, os.Remove(filepath.Join(root, "alpha.properties")))
+			write(t, root, markerbaseline.File, `{"alpha.properties": 1}`)
+
+			target, _ := newRemover(root, false)
+
+			_, err := target.remove(t.Context(), products()[0])
+
+			require.NoError(t, err)
+			assert.JSONEq(t, `{"alpha.properties": 1}`, read(t, root, markerbaseline.File))
+		})
+
+		t.Run("dry-run では、基準値を挙げて、書かない", func(t *testing.T) {
+			t.Parallel()
+
+			root := newRepository(t)
+			write(t, root, markerbaseline.File, `{"alpha.properties": 1}`)
+
+			target, output := newRemover(root, true)
+
+			_, err := target.remove(t.Context(), products()[0])
+
+			require.NoError(t, err)
+			assert.Contains(t, output.String(), "  - "+markerbaseline.File+"\n")
+			assert.JSONEq(t, `{"alpha.properties": 1}`, read(t, root, markerbaseline.File))
+		})
+
 		t.Run("目印のファイルが無ければ、残りのパスにも触れない", func(t *testing.T) {
 			t.Parallel()
 
@@ -372,6 +421,25 @@ func Test_remover_remove(t *testing.T) {
 			_, err := target.remove(t.Context(), products()[0])
 
 			require.ErrorIs(t, err, markerbaseline.ErrShape)
+			assert.FileExists(t, filepath.Join(root, filepath.FromSlash(alphaWorkflow)))
+		})
+
+		t.Run("基準値を開いて書けなければ、何も消さずに失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			root := newRepository(t)
+			write(t, root, markerbaseline.File, `{"alpha.properties": 1}`)
+			require.NoError(t, os.Chmod(filepath.Join(root, filepath.FromSlash(markerbaseline.File)), 0o400))
+
+			if os.Geteuid() == 0 {
+				t.Skip("root は書き込みの権限に縛られないので、失敗を作れない")
+			}
+
+			target, _ := newRemover(root, false)
+
+			_, err := target.remove(t.Context(), products()[0])
+
+			require.ErrorIs(t, err, fs.ErrPermission)
 			assert.FileExists(t, filepath.Join(root, filepath.FromSlash(alphaWorkflow)))
 		})
 
@@ -549,6 +617,10 @@ func Test_remover_edit(t *testing.T) {
 		t.Run("残るファイルを読めなければ、pin に触れずに失敗する", func(t *testing.T) {
 			t.Parallel()
 
+			if os.Geteuid() == 0 {
+				t.Skip("root は権限に縛られないので、失敗を作れない")
+			}
+
 			root := newRepository(t)
 			require.NoError(t, os.Chmod(filepath.Join(root, filepath.FromSlash(betaWorkflow)), 0))
 
@@ -615,6 +687,10 @@ func Test_remover_survivingContents(t *testing.T) {
 
 		t.Run("フォルダを読めなければ失敗する", func(t *testing.T) {
 			t.Parallel()
+
+			if os.Geteuid() == 0 {
+				t.Skip("root は権限に縛られないので、失敗を作れない")
+			}
 
 			root := t.TempDir()
 			dir := filepath.Join(root, ".github", "workflows")

@@ -119,7 +119,12 @@ func (r *remover) remove(ctx context.Context, target scanner) (bool, error) {
 		return false, nil
 	}
 
-	baseline, err := r.prunedBaseline(target.paths)
+	doomed, err := files.Remove(r.root, target.paths, true)
+	if err != nil {
+		return false, err
+	}
+
+	baseline, err := r.prunedBaseline(doomed)
 	if err != nil {
 		return false, err
 	}

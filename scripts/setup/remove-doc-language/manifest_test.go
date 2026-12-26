@@ -150,6 +150,8 @@ func Test_removedPaths(t *testing.T) {
 		t.Run("どれも、いまのリポジトリに在る", func(t *testing.T) {
 			t.Parallel()
 
+			require.NotEmpty(t, removedPaths())
+
 			for _, removed := range removedPaths() {
 				_, err := os.Stat(filepath.Join(repositoryRoot(t), filepath.FromSlash(removed)))
 				require.NoError(t, err)
@@ -185,6 +187,8 @@ func Test_allowedMentions(t *testing.T) {
 		t.Run("対訳の名前に似た行だけを挙げる", func(t *testing.T) {
 			t.Parallel()
 
+			require.NotEmpty(t, allowedMentions())
+
 			for _, allowed := range allowedMentions() {
 				assert.True(t, namesAnyTranslation(allowed), allowed)
 			}
@@ -219,6 +223,8 @@ func Test_declaredLines(t *testing.T) {
 					return err
 				}))
 			}
+
+			require.NotEmpty(t, declaredLines())
 
 			for _, declared := range declaredLines() {
 				assert.True(t, lines[declared], declared)

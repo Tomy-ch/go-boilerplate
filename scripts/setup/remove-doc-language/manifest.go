@@ -105,6 +105,9 @@ func toolReplacements() []replacement {
 				"# しての性質を損なう。行の重複だけを外し、静的解析の他の観点は対象に残す。\n"),
 			drop("scripts/setup/remove-doc-language/manifest.go,"),
 		),
+		forFile(".gitignore", anyLanguage,
+			drop("/remove-doc-language\n"),
+		),
 	)
 }
 
