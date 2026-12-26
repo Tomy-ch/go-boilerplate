@@ -222,7 +222,7 @@ After each file edit, verify the edit landed (the `Edit` tool reports success or
 
 Do not run tests or lint as a step of this skill: `AGENTS.md`, *Recommended Commands*, says when to run them locally. Formatting is left to `/commit` and CI. CI decides whether the tests pass and measures what they cover.
 
-Do confirm that what you wrote compiles, once, over the packages you touched. `go vet` also type-checks the test files. If either command fails, fix it before going on:
+Do confirm that what you wrote compiles, once, over the packages you touched. `go vet` also type-checks the test files. If either command fails, fix it before going on. If you cannot fix it within this skill's scope, report it and stop, without rolling back:
 
 ```bash
 go build ./path/to/pkg/...
@@ -243,7 +243,7 @@ Do NOT mark the skill complete with an untested new path unless the user explici
 
 ## Step 5. Closing
 
-- Print a 1-line summary: `<VAR_NAME> を追加。<N> ファイル更新。テストと lint は手元で走らせていません。合否と coverage は CI で確かめます。` If you did run some of them locally, replace the second part with the scope you ran and its result.
+- Print a 1-line summary: `<VAR_NAME> を追加。<N> ファイル更新。コンパイルは確かめました。テストと lint は手元で走らせていません。合否と coverage は CI で確かめます。` If you did run some of them locally, replace the second part with the scope you ran and its result.
 - The skill does NOT commit. Use `/commit` after reviewing.
 - If the user also wants the corresponding documentation in `internal/config/README.md` to be refreshed (rare — `internal/config/README.md` describes the package, not individual vars), recommend `/sync-readme`.
 

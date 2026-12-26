@@ -238,7 +238,7 @@ already has a pull request:
 - [ ] Registries unioned; colliding keys handed back rather than decided.
 - [ ] English canonical resolved before any `.ja.md`, then re-synced.
 - [ ] Step 4 regeneration run regardless of conflict count, and stated.
-- [ ] Uses of removed or renamed names searched; `go build` and `go vet` passed; other checks said to be left to CI, any local run named.
+- [ ] Uses of removed or renamed names searched; with no conflict left, `go build` and `go vet` passed; other checks said to be left to CI, any local run named.
 - [ ] Ended in exactly one of the two states.
 - [ ] Anything left → markers intact, nothing committed, nothing offered, run stopped.
 - [ ] Nothing left → commit / push asked, never assumed; an open merge concluded here, changes after a clean one through `commit`.

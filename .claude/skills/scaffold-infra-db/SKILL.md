@@ -168,7 +168,7 @@ Test file conventions:
 
 Do not run tests or lint as a step of this skill: `AGENTS.md`, *Recommended Commands*, says when to run them locally. Formatting is left to `/commit` and CI. CI decides whether the tests pass and measures what they cover.
 
-Do confirm that what you wrote compiles, once, over the packages you touched. `go vet` also type-checks the test files. If either command fails, fix it before going on:
+Do confirm that what you wrote compiles, once, over the packages you touched. `go vet` also type-checks the test files. If either command fails, fix it before going on. If you cannot fix it within this skill's scope, report it and stop, without rolling back:
 
 ```bash
 go build ./path/to/pkg/...
@@ -185,7 +185,7 @@ Infra layer targets ≥85%. Read the mapped methods against their tests, and add
 <Aggregate> infra-db 層を生成しました。<N> ファイル作成 + DI 1 行追加。
   mapped: <X> methods (sqlc gen 経由)
   unmapped: <Y> methods (TODO stub、SQL 追加 + make gen-query 後に再 scaffold or 手動実装)
-テストと lint は手元で走らせていません。合否と coverage は CI で確かめます。
+コンパイルは確かめました。テストと lint は手元で走らせていません。合否と coverage は CI で確かめます。
 次は scaffold-usecase で application service、または scaffold-endpoint で残層を続行できます。
 ```
 

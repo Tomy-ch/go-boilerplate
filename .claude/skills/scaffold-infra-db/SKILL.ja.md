@@ -162,7 +162,7 @@ Agent tool を起動して infra 層 test 観点を実装前に列挙:
 
 テストと lint は、この skill の手順としては走らせない。手元で走らせてよい場合は `AGENTS.md` の「推奨コマンド」が決める。フォーマットは `/commit` と CI に任せる。テストの合否は CI が決め、カバレッジも CI が測る。
 
-書いたものがコンパイルできることは、触ったパッケージだけを対象に 1 回確かめる。`go vet` はテストのファイルの型も見る。どちらかが失敗したら、直してから先へ進む:
+書いたものがコンパイルできることは、触ったパッケージだけを対象に 1 回確かめる。`go vet` はテストのファイルの型も見る。どちらかが失敗したら、直してから先へ進む。この skill の範囲で直せなければ、報告して止まる。rollback はしない:
 
 ```bash
 go build ./path/to/pkg/...
@@ -179,7 +179,7 @@ infra 層の目標は ≥85%。mapped メソッドをテストと突き合わせ
 <Aggregate> infra-db 層を生成しました。<N> ファイル作成 + DI 1 行追加。
   mapped: <X> methods (sqlc gen 経由)
   unmapped: <Y> methods (TODO stub、SQL 追加 + make gen-query 後に再 scaffold or 手動実装)
-テストと lint は手元で走らせていません。合否と coverage は CI で確かめます。
+コンパイルは確かめました。テストと lint は手元で走らせていません。合否と coverage は CI で確かめます。
 次は scaffold-usecase で application service、または scaffold-endpoint で残層を続行できます。
 ```
 

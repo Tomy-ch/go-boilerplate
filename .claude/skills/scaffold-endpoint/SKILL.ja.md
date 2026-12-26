@@ -228,6 +228,7 @@ scaffold-endpoint 完了（feature: <feature>, mode: <A/B>）。
   ✓ scaffold-infra-db: <N> ファイル作成
   ✓ scaffold-usecase: <N> ファイル作成
   ✓ scaffold-controller: <N> ファイル作成
+  - コンパイル: 各 skill が `go build` と `go vet` で確認
   - テストと lint: 手元では未実行。合否と coverage は CI で確認（走らせたときは、その範囲と結果）
   ✓ ランタイム動作確認: curl 到達 / 認証 / 主要異常系 / o11y トレース OK
   ✓ 品質レビュー: impl-review / arch-check / test-review 実施（指摘 <n> 件、対応方針: <...>）

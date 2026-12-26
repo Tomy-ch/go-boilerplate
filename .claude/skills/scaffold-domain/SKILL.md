@@ -138,7 +138,7 @@ This processes the `//go:generate mockgen` directive in `<aggregate>_repository.
 
 Do not run tests or lint as a step of this skill: `AGENTS.md`, *Recommended Commands*, says when to run them locally. Formatting is left to `/commit` and CI. CI decides whether the tests pass and measures what they cover.
 
-Do confirm that what you wrote compiles, once, over the packages you touched. `go vet` also type-checks the test files. If either command fails, fix it before going on:
+Do confirm that what you wrote compiles, once, over the packages you touched. `go vet` also type-checks the test files. If either command fails, fix it before going on. If you cannot fix it within this skill's scope, report it and stop, without rolling back:
 
 ```bash
 go build ./path/to/pkg/...
@@ -159,7 +159,7 @@ Print a one-line summary:
 
 ```text
 <Aggregate> domain 層を生成しました。<N> ファイル作成。
-テストと lint は手元で走らせていません。合否と coverage は CI で確かめます。
+コンパイルは確かめました。テストと lint は手元で走らせていません。合否と coverage は CI で確かめます。
 次は scaffold-infra-db で repository 実装、または scaffold-endpoint で残層を続行できます。
 ```
 

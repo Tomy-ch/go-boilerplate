@@ -126,7 +126,7 @@ Write `internal/integration/<feature>_test.go`:
 
 Do not run tests or lint as a step of this skill: `AGENTS.md`, *Recommended Commands*, says when to run them locally. Formatting is left to `/commit` and CI. CI decides whether the tests pass and measures what they cover.
 
-Do confirm that what you wrote compiles, once, over the packages you touched. `go vet` also type-checks the test files. If either command fails, fix it before going on:
+Do confirm that what you wrote compiles, once, over the packages you touched. `go vet` also type-checks the test files. If either command fails, fix it before going on. If you cannot fix it within this skill's scope, report it and stop, without rolling back:
 
 ```bash
 go build ./path/to/pkg/...
@@ -141,7 +141,7 @@ If a test you ran locally fails: surface the failing test output + leave a `// T
 
 ```text
 <Feature> の HTTP 境界 integration テストを internal/integration/<feature>_test.go に生成しました。
-<N> 件の subtest。テストと lint は手元で走らせていません。合否は CI で確かめます。
+<N> 件の subtest。コンパイルは確かめました。テストと lint は手元で走らせていません。合否は CI で確かめます。
 ```
 
 If you did run some of them locally, replace the sentence about tests and lint with the scope you ran and its result.

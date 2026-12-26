@@ -120,7 +120,7 @@ Agent ツール（`subagent_type: general-purpose`）で、書き込み前に HT
 
 テストと lint は、この skill の手順としては走らせない。手元で走らせてよい場合は `AGENTS.md` の「推奨コマンド」が決める。フォーマットは `/commit` と CI に任せる。テストの合否は CI が決め、カバレッジも CI が測る。
 
-書いたものがコンパイルできることは、触ったパッケージだけを対象に 1 回確かめる。`go vet` はテストのファイルの型も見る。どちらかが失敗したら、直してから先へ進む:
+書いたものがコンパイルできることは、触ったパッケージだけを対象に 1 回確かめる。`go vet` はテストのファイルの型も見る。どちらかが失敗したら、直してから先へ進む。この skill の範囲で直せなければ、報告して止まる。rollback はしない:
 
 ```bash
 go build ./path/to/pkg/...
@@ -135,7 +135,7 @@ go vet ./path/to/pkg/...
 
 ```text
 <Feature> の HTTP 境界 integration テストを internal/integration/<feature>_test.go に生成しました。
-<N> 件の subtest。テストと lint は手元で走らせていません。合否は CI で確かめます。
+<N> 件の subtest。コンパイルは確かめました。テストと lint は手元で走らせていません。合否は CI で確かめます。
 ```
 
 手元で一部を走らせたときは、テストと lint の文を、走らせた範囲と結果に置き換える。
