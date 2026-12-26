@@ -38,8 +38,8 @@ It also stops when a proposed title or description cannot be published: the erro
 its position in the answer and its source issues, and says whether the text looks like a secret, is
 empty, or becomes empty once made publishable. The text itself is not shown. Run the command again to
 get a new answer; if it stops at the same place, edit the sections of those source issues. A saved plan is checked the
-same way when it resumes: if any destination still marked `pending` cannot be published, nothing is
-written for the whole plan; edit its `concern` in `consolidation-v1.json`.
+same way when it resumes: if any destination still marked `pending` cannot be published, neither GitHub
+nor the plan is changed; edit its `concern` in `consolidation-v1.json`.
 Run the same command again to resume an incomplete plan. A plan saved before classifications were
 recorded stops at every destination still marked `pending`: add the classification, without the
 `feedback/` prefix, to that destination's `concern.kinds` in `consolidation-v1.json`, then run the

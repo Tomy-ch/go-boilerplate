@@ -28,6 +28,8 @@ const (
 	maxQuote = 40
 	// proseWords は、ASCII だけの文を文章とみなす語の数です。
 	proseWords = 5
+	// maxPath は、1 つの場所として読むバイト数です。
+	maxPath    = 4096
 	omittedURL = "（URL 省略）"
 	// omittedPath は、手元のファイルの場所の代わりに置く文です。
 	omittedPath = "（パス省略）"
@@ -42,13 +44,14 @@ var (
 	fenceLinePattern    = regexp.MustCompile(`(^|[` + lineBreaks + `])[ \t>]*(?:` + "```" + `|~~~)[^` + lineBreaks + `]*`)
 	leadingFencePattern = regexp.MustCompile(`^(?:[` + spaces + `>]*(?:` + "```" + `|~~~)[^` + lineBreaks + `]*)+`)
 	fenceStartPattern   = regexp.MustCompile("^[ >]*(?:```+|~~~+) ?")
-	tildeFencePattern   = regexp.MustCompile(` *~~~+`)
-	htmlBlockPattern    = regexp.MustCompile(`(^|[` + lineBreaks + `])([ \t>*+-]*)<([A-Za-z/!?])`)
-	mentionPattern      = regexp.MustCompile(`(^|[^A-Za-z0-9])@([A-Za-z0-9])`)
-	filePathPattern     = regexp.MustCompile(`[\w.-]+(?:/[\w.-]+)+`)
-	githubURLPattern    = regexp.MustCompile(githubURL)
-	fileNamePattern     = regexp.MustCompile(`\.(?:md|ya?ml|[jt]sx?|json|go|sh|sql)$`)
-	nonASCIIPattern     = regexp.MustCompile(`[^\x21-\x7e` + spaces + `]`)
+	// tildeCloserPattern は、抜粋の中で空白に挟まれた、囲みを閉じる記号です。
+	tildeCloserPattern = regexp.MustCompile(` ~~~+(?: |$)`)
+	htmlBlockPattern   = regexp.MustCompile(`(^|[` + lineBreaks + `])([ \t>*+-]*)<([A-Za-z/!?])`)
+	mentionPattern     = regexp.MustCompile(`(^|[^A-Za-z0-9])@([A-Za-z0-9])`)
+	filePathPattern    = regexp.MustCompile(`[\w.-]+(?:/[\w.-]+)+`)
+	githubURLPattern   = regexp.MustCompile(githubURL)
+	fileNamePattern    = regexp.MustCompile(`\.(?:md|ya?ml|[jt]sx?|json|go|sh|sql)$`)
+	nonASCIIPattern    = regexp.MustCompile(`[^\x21-\x7e` + spaces + `]`)
 	// wordedNamePattern は、鍵の接頭辞と同じ綴りで始まる、枝やスキルの名前です。英字だけの短い語と短い数字を
 	// つないだものに限ります。
 	wordedNamePattern = regexp.MustCompile(`\b[spr]k(?:[-_](?:[a-z]{1,15}|[0-9]{1,4}))+([^\w-]|$)`)
@@ -66,8 +69,8 @@ var (
 	plainNameStart = regexp.MustCompile(`^(?:\\ |[A-Za-z0-9._~@%+=#$&-])+`)
 	// namedFileStart は、拡張子のある名前です。
 	namedFileStart = regexp.MustCompile(`^.*?\.[A-Za-z][A-Za-z0-9._~@%+=#$&-]*`)
-	// optionAfter は、引用符の中で、場所の後に続く引数です。
-	optionAfter    = regexp.MustCompile(` --?[A-Za-z][^/\\]*$`)
+	// optionAfter は、引用符の中で、拡張子のある名前の後に続く引数です。
+	optionAfter    = regexp.MustCompile(`\.[A-Za-z][A-Za-z0-9]*( --?[A-Za-z][^/\\.]*)$`)
 	referenceStart = regexp.MustCompile(`^([\w-]+/[\w.-]+)#([0-9]+)`)
 )
 
@@ -156,8 +159,8 @@ func publishableSections(sections map[string]string, candidates []candidate) map
 // neutralize は、後ろの節を隠す記法、ほかのリポジトリのスレッドに逆リンクを残す書き方、GitHub 以外の URL、
 // メンションを、害の無い表記に直します。
 func neutralize(text string) string {
-	// 端の空白を除くと、その後ろの囲みの記号が行の頭に来て、囲みとして読まれる。
-	text = leadingFencePattern.ReplaceAllString(text, "")
+	// 端の空白を最後に除くと、その後ろの囲みやタグが行の頭に来て、直す前の形に戻る。
+	text = trim(leadingFencePattern.ReplaceAllString(text, ""))
 
 	return disarm(fenceLinePattern.ReplaceAllString(text, "$1"))
 }
@@ -170,7 +173,7 @@ func quotable(excerpt string) []string {
 		return []string{disarm(excerpt)}
 	}
 
-	said := trim(tildeFencePattern.ReplaceAllString(excerpt[len(fence):], ""))
+	said := trim(tildeCloserPattern.ReplaceAllString(excerpt[len(fence):], " "))
 	_, rest, _ := strings.Cut(said, " ")
 
 	return []string{disarm(said), disarm(rest)}
@@ -260,9 +263,22 @@ func localPath(before, rest string) (int, string) {
 		return quoted, omittedPath
 	}
 
-	tail := pathRestStart.FindString(rest[len(root):])
+	tail := pathRestStart.FindString(head(rest[len(root):], maxPath))
 
 	return len(root) + pathLength(tail[:balanced(tail)]), omittedPath
+}
+
+// head は、text の先頭の、limit バイトまでです。文字の途中では切りません。
+func head(text string, limit int) string {
+	if len(text) <= limit {
+		return text
+	}
+
+	for limit > 0 && !utf8.RuneStart(text[limit]) {
+		limit--
+	}
+
+	return text[:limit]
 }
 
 // pathLength は、根に続く文のうち、場所とみなす長さです。拡張子の後にひらがなが続けば、そこで文に戻ったとみなします。
@@ -286,12 +302,7 @@ func pathLength(tail string) int {
 
 // nameLength は、場所の最後の名前の長さです。日本語の文が続くことがあるので、ASCII の並びか、拡張子までとします。
 func nameLength(text string) int {
-	plain := plainNameStart.FindString(text)
-	if plain != "" && (plain == text || startsInHiragana(text[len(plain):])) {
-		return len(plain)
-	}
-
-	return max(len(plain), len(namedFileStart.FindString(text)))
+	return max(len(plainNameStart.FindString(text)), len(namedFileStart.FindString(text)))
 }
 
 func startsInHiragana(text string) bool {
@@ -312,8 +323,8 @@ func quotedLength(before, rest string) int {
 		return 0
 	}
 
-	if option := optionAfter.FindStringIndex(rest[:end]); option != nil {
-		return option[0]
+	if option := optionAfter.FindStringSubmatchIndex(rest[:end]); option != nil {
+		return option[2]
 	}
 
 	return end

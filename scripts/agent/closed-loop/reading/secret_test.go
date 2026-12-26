@@ -114,6 +114,15 @@ func TestLooksSecret(t *testing.T) {
 			assert.True(t, LooksSecret(`curl -u "`+`Some One:hunter2secret"`))
 		})
 
+		t.Run("引用符が引数の一部だけを囲んでいても見つける", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, LooksSecret(`-u "alice"`+`:123456`))
+			assert.True(t, LooksSecret(`-ualice:`+`"abc defgh"`))
+			assert.True(t, LooksSecret(`--user=ali"ce:`+`hunter2 secret"`))
+			assert.False(t, LooksSecret(`-u "alice" memo:123456`))
+		})
+
 		t.Run("引数で渡したパスワードは、6文字から見つける", func(t *testing.T) {
 			t.Parallel()
 

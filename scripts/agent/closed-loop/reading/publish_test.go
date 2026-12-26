@@ -53,6 +53,13 @@ func TestPublishable(t *testing.T) {
 			assert.Equal(t, Accepted, refusal)
 			assert.Equal(t, "本文", once)
 			assert.Equal(t, once, twice)
+
+			once, _ = Publishable("\u3000<pre>\n本文")
+			twice, refusal = Publishable(once)
+
+			assert.Equal(t, Accepted, refusal)
+			assert.Equal(t, "&lt;pre>\n本文", once)
+			assert.Equal(t, once, twice)
 		})
 	})
 
@@ -305,6 +312,7 @@ func Test_quotable(t *testing.T) {
 
 			assert.Equal(t, []string{"go 手順を 直す", "手順を 直す"}, quotable("```go 手順を 直す"))
 			assert.Equal(t, []string{"手順を 直す", "直す"}, quotable("> ~~~~ 手順を 直す ~~~~"))
+			assert.Equal(t, []string{"A~~~Bのまま", ""}, quotable("~~~ A~~~Bのまま ~~~"))
 		})
 	})
 }
@@ -510,6 +518,26 @@ func Test_localPath(t *testing.T) {
 	})
 }
 
+func Test_head(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("長さに収まれば、そのまま返す", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, "abc", head("abc", 3))
+		})
+
+		t.Run("収まらなければ、文字の途中では切らずに短くする", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, "ab", head("abc", 2))
+			assert.Equal(t, "あ", head("あい", 5))
+		})
+	})
+}
+
 func Test_pathLength(t *testing.T) {
 	t.Parallel()
 
@@ -540,12 +568,17 @@ func Test_nameLength(t *testing.T) {
 			t.Parallel()
 
 			assert.Equal(t, len("build"), nameLength("build"))
-			assert.Equal(t, len("build"), nameLength("buildで作るa.md"))
+			assert.Equal(t, len("build"), nameLength("buildで動かす"))
 		})
 
 		t.Run("ほかの文字を含む名前は、拡張子までとする", func(t *testing.T) {
 			t.Parallel()
 			assert.Equal(t, len("手順(案).md"), nameLength("手順(案).mdを直した"))
+		})
+
+		t.Run("ASCIIで始まる名前も、後に拡張子があれば、そこまでとする", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, len("configひな形.yaml"), nameLength("configひな形.yamlを直した"))
 		})
 
 		t.Run("拡張子の無い日本語は、名前とみなさない", func(t *testing.T) {
@@ -581,7 +614,8 @@ func Test_quotedLength(t *testing.T) {
 			t.Parallel()
 
 			assert.Equal(t, len("a.go"), quotedLength("`", "a.go --dry-run`"))
-			assert.Equal(t, len("a -b/c"), quotedLength("`", "a -b/c`"))
+			assert.Equal(t, len("a.go -b/c"), quotedLength("`", "a.go -b/c`"))
+			assert.Equal(t, len("Quarterly -draft.txt"), quotedLength("`", "Quarterly -draft.txt`"))
 		})
 
 		t.Run("同じ引用符の手前までを数える", func(t *testing.T) {

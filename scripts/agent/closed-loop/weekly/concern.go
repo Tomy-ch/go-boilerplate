@@ -41,7 +41,7 @@ kinds: <その関心の分類をカンマ区切りで。根拠にした Issue �
 
 var (
 	errUnsupported = xerrors.New("統合: 根拠が裏付ける分類の無い関心があります")
-	errRefused     = xerrors.New("統合: 公開できない文があるので、何も書かずに止めました。もう一度動かすと答えを作り直します。同じ所で止まるなら、元 Issue の節を直してください")
+	errRefused     = xerrors.New("統合: 公開できない文があるので、GitHub に書かずに止めました。もう一度動かすと答えを作り直します。同じ所で止まるなら、元 Issue の節を直してください")
 	errNoConcern   = xerrors.New("統合: 関心へ分解できませんでした")
 )
 
@@ -210,7 +210,7 @@ func splitConcerns(output string) []concernBlock {
 	var blocks []concernBlock
 
 	for raw := range strings.SplitSeq(output, "\n") {
-		if title, ok := issue.Heading(raw); ok || strings.TrimRightFunc(raw, unicode.IsSpace) == "##" {
+		if title, ok := concernTitle(raw); ok {
 			blocks = append(blocks, concernBlock{title: title})
 
 			continue
@@ -232,6 +232,18 @@ func splitConcerns(output string) []concernBlock {
 	}
 
 	return blocks
+}
+
+// concernTitle は、行が H2 の見出しなら、その題を返します。題は空のことがあります。Markdown と同じく、行の頭の空白は
+// 3 つまで見出しとみなします。
+func concernTitle(line string) (string, bool) {
+	for range 3 {
+		line = strings.TrimPrefix(line, " ")
+	}
+
+	title, ok := issue.Heading(line)
+
+	return title, ok || strings.TrimRightFunc(line, unicode.IsSpace) == "##"
 }
 
 func numbersIn(list string) []int {

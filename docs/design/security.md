@@ -432,7 +432,7 @@ the same external model through the Claude CLI; default delivery never sends Cod
 
 Manual consolidation asks the same external model, under the same restrictions, to group the feedback
 issues. The title and body of every integration issue pass the same secret filter and rewriting before
-they are published. One that cannot be published stops the run before anything is written.
+they are published. One that cannot be published stops the run before anything is written to GitHub.
 
 ## The developer endpoint
 

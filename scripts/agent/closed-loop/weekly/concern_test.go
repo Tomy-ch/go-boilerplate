@@ -342,6 +342,46 @@ func Test_splitConcerns(t *testing.T) {
 	})
 }
 
+func Test_concernTitle(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("行の頭の空白が3つまでの見出しから、題を返す", func(t *testing.T) {
+			t.Parallel()
+
+			title, ok := concernTitle("   ## 手順")
+
+			assert.True(t, ok)
+			assert.Equal(t, "手順", title)
+		})
+
+		t.Run("題の無い見出しも見出しとする", func(t *testing.T) {
+			t.Parallel()
+
+			title, ok := concernTitle(" ## \r")
+
+			assert.True(t, ok)
+			assert.Empty(t, title)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("空白が4つあるか、段の違う見出しは見出しとしない", func(t *testing.T) {
+			t.Parallel()
+
+			_, ok := concernTitle("    ## 手順")
+			assert.False(t, ok)
+
+			_, ok = concernTitle("### 手順")
+			assert.False(t, ok)
+		})
+	})
+}
+
 func Test_numbersIn(t *testing.T) {
 	t.Parallel()
 
