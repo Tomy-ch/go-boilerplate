@@ -41,7 +41,7 @@ func TrackedFiles(ctx context.Context, dir string) ([]string, error) {
 
 // EnsureClean は、未コミットの変更（追跡外のファイルを含む）があれば DirtyError を返す。
 func EnsureClean(ctx context.Context, dir string) error {
-	status, err := git(ctx, dir, "status", "--porcelain")
+	status, err := git(ctx, dir, "status", "--porcelain", "--untracked-files=all")
 	if err != nil {
 		return err
 	}
@@ -53,7 +53,7 @@ func EnsureClean(ctx context.Context, dir string) error {
 	return nil
 }
 
-// Commit は、paths の変更だけをステージしてコミットし、コミットを積んだかを返す。差分が無ければ積まない。
+// Commit は、paths の変更だけをコミットし、ほかにステージ済みの変更があっても含めない。コミットを積んだかを返す。差分が無ければ積まない。
 func Commit(ctx context.Context, dir string, paths []string, subject string) (bool, error) {
 	if len(paths) == 0 {
 		return false, nil
@@ -63,7 +63,7 @@ func Commit(ctx context.Context, dir string, paths []string, subject string) (bo
 		return false, err
 	}
 
-	staged, err := git(ctx, dir, "diff", "--cached", "--name-only")
+	staged, err := git(ctx, dir, append([]string{"diff", "--cached", "--name-only", "--"}, paths...)...)
 	if err != nil {
 		return false, err
 	}
@@ -73,7 +73,7 @@ func Commit(ctx context.Context, dir string, paths []string, subject string) (bo
 	}
 
 	// commit-msg フックはコンテナで動く。Docker の無いホストでも撤去が途中で止まらないように飛ばす。
-	if _, err := git(ctx, dir, "commit", "--no-verify", "-m", subject); err != nil {
+	if _, err := git(ctx, dir, append([]string{"commit", "--no-verify", "-m", subject, "--"}, paths...)...); err != nil {
 		return false, err
 	}
 

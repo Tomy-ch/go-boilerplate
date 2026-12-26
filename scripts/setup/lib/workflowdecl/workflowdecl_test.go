@@ -132,10 +132,12 @@ func Test_Drop(t *testing.T) {
 
 			root := t.TempDir()
 			name := write(t, root, checksFile, "{")
+			declared := write(t, root, egressFile, egress)
 
 			_, err := Drop(root, []string{".github/workflows/sonarqube.yaml"}, false)
 			require.ErrorContains(t, err, checksFile+" を書き換えられません")
 			assert.Equal(t, "{", read(t, name))
+			assert.Equal(t, egress, read(t, declared))
 		})
 	})
 }

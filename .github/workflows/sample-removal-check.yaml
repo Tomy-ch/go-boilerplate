@@ -194,7 +194,7 @@ jobs:
         run: |
           bash scripts/setup/verify-setup/localize-ci.sh
           make gen-sqlc
-          pnpm --dir scripts run tsx scripts/setup/verify-setup
+          make setup-verify
       # setup-localize:end
 
       - name: Materialize ci env for embedding
@@ -255,6 +255,10 @@ jobs:
 
       - name: Verify tests
         run: make go-test
+
+      # `make go-test` leaves `scripts/` out, so the setup tools that stay are tested here.
+      - name: Verify the remaining setup tools
+        run: go test ./scripts/setup/...
 
       - name: Verify sample removal (exact deletion + no dangling refs)
         run: go run ./scripts/setup/verify-sample-removal

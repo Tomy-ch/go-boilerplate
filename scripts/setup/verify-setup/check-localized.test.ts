@@ -103,6 +103,7 @@ describe("check-localized.sh", () => {
   describe("異常系", () => {
     it.each([
       ["古い名前が残ったファイル", "tool.mk", "go-boilerplate\n", "tool.mk"],
+      ["古い名前が残った初期設定の道具の Go", "scripts/setup/lib/tool.go", "go-boilerplate\n", "scripts/setup/lib/tool.go"],
       ["env の audience の違い", "env/.env", "APP_NAME=example-app\nAUTH_AUDIENCE=example-repo-api\n", "env/.env AUTH_AUDIENCE"],
       ["DAST の env の audience の欠落", "env/.env.dast", "APP_NAME=example-app\n", "env/.env.dast AUTH_AUDIENCE"],
       ["発行者の aud の不足", mockConfig, mock(["example-module-client"], "example-module-client"), "mock provider aud"],

@@ -66,6 +66,7 @@ docs/portal/index.html
 /graphify-export
 /load-band
 /make-help
+/marker-baseline
 /markdown-format-needed
 /migration-lint
 /pin-actions
@@ -75,7 +76,13 @@ docs/portal/index.html
 /pr-comment-secret-lint
 /premise-lint
 /release
+/remove-boilerplate-identity
 /remove-sample-api
+/replace-app-metadata
+/replace-codeowners
+/replace-license-copyright
+/replace-module
+/replace-repository-reference
 /repo-setup
 /required-check-lint
 /semver
@@ -84,3 +91,4 @@ docs/portal/index.html
 /sync-versions
 /tool-cooldown
 /verify-sample-removal
+/verify-setup

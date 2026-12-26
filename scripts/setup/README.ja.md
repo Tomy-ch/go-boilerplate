@@ -51,8 +51,8 @@
 マーカーを持てない構造そのもの（`sql` / `text` フェンス、変更が組み替える表など）は、中の 1 行ではなく
 構造ごと外側から `replace` で囲んで差し替えます。
 
-マーカー行の増減は `scripts/marker-baseline/baseline.json` が固定している件数を動かすので、同じ変更の中で
-再生成（`tsx scripts/marker-baseline --write`）してください。マーカーの形を指示ではなく**データ**として
+マーカー行の増減は `scripts/lint/marker-baseline/baseline.json` が固定している件数を動かすので、同じ変更の中で
+再生成（`go run ./scripts/lint/marker-baseline --write`）してください。マーカーの形を指示ではなく**データ**として
 持つファイルは、代わりに `MARKER_LITERAL_FILES` へ宣言します——ただしその宣言は走査から丸ごと外すので、
 本物のマーカーを 1 つも持たないファイルに限ります。
 <!-- sample-api:end -->
