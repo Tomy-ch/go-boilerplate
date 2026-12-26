@@ -151,7 +151,7 @@ methods:
 - clock             # boundary/clock.Clock
 - authorizer        # boundary/authz.Authorizer（詳細系は admin または対象ユーザー本人、列挙系は admin 限定）
 - user_repository   # domain/user.Repository
-- user_lock_repository   # domain/user.LockRepository（退会時の対象行の排他ロック。[ADR-0036 (ordered-pessimistic-row-locks)]）
+- user_lock_repository   # domain/user.LockRepository（更新と退会での対象行の排他ロック。[ADR-0036 (ordered-pessimistic-row-locks)]）
 - prefecture_repository  # domain/prefecture.Repository
 - purchase_repository    # domain/purchase.Repository（退会時の進行中購入の確認）
 - coupon_repository      # domain/coupon.Repository（登録時のウェルカムクーポンの発行）
@@ -304,22 +304,22 @@ errors:
 ```yaml
 tx_required: true
 steps:
-  - clock.Now で現在時刻を取得
   - トランザクション内で
-      - user_repository.FindByID で対象を取得（存在しない / 論理削除済みなら NotFound 伝播）
+      - user_lock_repository.LockByID で対象を排他ロックして取得（存在しない / 論理削除済みなら NotFound 伝播）
+      - ロックの取得後に clock.Now で現在時刻を取得
       - prefecture_repository.FindByName で都道府県を名前解決
       - user.UpdateProfile で全プロフィールフィールド + updatedAt を置換
       - user_repository.Update で永続化
   - UserView へ変換して返す
 calls:
-  - clock.Now
   - tx_manager.Do
-  - user_repository.FindByID
+  - user_lock_repository.LockByID
+  - clock.Now
   - prefecture_repository.FindByName
   - user.UpdateProfile
   - user_repository.Update
 errors:
-  - FindByID(NotFound) / FindByName / UpdateProfile / Update を伝播
+  - LockByID(NotFound) / FindByName / UpdateProfile / Update を伝播
 ```
 
 ### UpdateUserPartially
@@ -327,24 +327,29 @@ errors:
 ```yaml
 tx_required: true
 steps:
-  - clock.Now で現在時刻を取得
   - トランザクション内で
-      - user_repository.FindByID で対象を取得（存在しない / 論理削除済みなら NotFound 伝播）
+      - user_lock_repository.LockByID で対象を排他ロックして取得（存在しない / 論理削除済みなら NotFound 伝播）
+      - ロックの取得後に clock.Now で現在時刻を取得
       - PrefectureName が指定されていれば prefecture_repository.FindByName で都道府県解決（入力エラーは伝播）、未指定なら prefecture_repository.FindByID で現在の都道府県を解決（レスポンス名用。未解決は参照整合性破れ）
       - 各フィールドは provided なら新値、nil なら現在値（getter）をマージしてフルセットを構築（未指定/null とも nil=据え置き。フィールドのクリアは PATCH では提供せず PUT を使う）
       - user.UpdateProfile でマージ後のフルセット + updatedAt を置換
       - user_repository.Update で永続化
   - UserView へ変換して返す
 calls:
-  - clock.Now
   - tx_manager.Do
-  - user_repository.FindByID
+  - user_lock_repository.LockByID
+  - clock.Now
   - prefecture_repository.FindByName
   - user.UpdateProfile
   - user_repository.Update
 errors:
-  - user FindByID(NotFound) / FindByName / UpdateProfile / Update を伝播。指定なし時に現在の都道府県(FindByID)が NotFound なら ErrInternal(500)
+  - LockByID(NotFound) / FindByName / UpdateProfile / Update を伝播。指定なし時に現在の都道府県(FindByID)が NotFound なら ErrInternal(500)
 ```
+
+`UpdateUser` / `UpdateUserPartially` / `DeleteUser` は、どれも対象の行を排他ロックしてから読み、時刻もロックの後に
+取る（[ADR-0036 (ordered-pessimistic-row-locks)]）。ロックなしで読むと、`UpdateUserPartially` は並行する更新が確定した値を、
+未指定の項目に古い値で書き戻す。時刻をロックの前に取ると、待っている間に確定した更新より古い時刻になり、
+正しい要求が `updatedAt` / `deletedAt` の検証で拒まれる。同じ項目への並行した更新は、後からロックを取った側の値が残る。
 
 ### DeleteUser
 
@@ -352,18 +357,18 @@ errors:
 tx_required: true
 steps:
   - authorizer.Authorize で退会の認可を確認（対象ユーザーを所有者とするリソース。admin または本人のみ許可。authn が nil なら ErrUnauthenticated）
-  - clock.Now で現在時刻を取得
   - トランザクション内で（論理削除・イベント発行・拒否判定を単一 tx にまとめ、退会だけが成立してイベントが失われることを防ぐ）
       - user_lock_repository.LockByID で対象を排他ロックして取得（存在しない / 論理削除済みなら NotFound 伝播。SQL が deleted_at IS NULL でフィルタするため、削除済みへの再 DELETE は NotFound になる）
+      - ロックの取得後に clock.Now で現在時刻を取得
       - purchase_repository.FindStatusesByUserID で購入のステータスを取得し、membership.EnsureWithdrawable で退会可否を判定する。進行中の購入が残っていれば Conflict で拒否（論理削除もイベントも残さない）
       - user.MarkAsDeleted で deletedAt を設定（ドメイン不変条件として既削除なら ErrAlreadyDeleted を返すが、LockByID フィルタにより通常経路では到達しない防御的チェック）
       - user_repository.Update で永続化（論理削除）
       - event.BuildWithdrawn で自己完結スナップショットを構築し、outbox_emit.Emit で user.withdrawn.v1 を発行（退会に伴う関連データの後始末は受信側の結果整合に委ねる）
 calls:
   - authorizer.Authorize
-  - clock.Now
   - tx_manager.Do
   - user_lock_repository.LockByID
+  - clock.Now
   - purchase_repository.FindStatusesByUserID
   - membership.EnsureWithdrawable
   - user.MarkAsDeleted
@@ -377,7 +382,7 @@ errors:
 
 ロックの取得順が不変条件である（[ADR-0036 (ordered-pessimistic-row-locks)]）。`LockByID` は進行中購入の判定より**前**に置く。判定より後だと
 「退会が判定を通過 → 購入作成が成立 → 退会が確定」の順序を止められず、退会済みユーザーに進行中の購入が
-ぶら下がる。購入作成側は同じ行を共有ロックで押さえるため、この排他ロックとだけ衝突して直列化される。
+ぶら下がる。購入作成側は同じ行を共有ロックで押さえるため、この排他ロックと衝突して直列化される。
 
 この拒否は、購入作成側の「退会済みユーザーは購入できない」と**対になる 1 つの業務ルール**である。片方だけを
 読んでも全体は分からないため、もう一方は [`docs/spec/usecase/purchase.md`](./purchase.md) の
