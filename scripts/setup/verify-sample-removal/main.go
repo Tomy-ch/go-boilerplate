@@ -34,7 +34,6 @@ var (
 	danglingSearch = `grep -rniE '` + danglingPattern + `' internal/ cmd/ --include='*.go' | grep -vE '` + danglingExclude + `' || true`
 )
 
-// incompleteError は、撤去に過不足があることを表す。
 type incompleteError struct {
 	failures []string
 }

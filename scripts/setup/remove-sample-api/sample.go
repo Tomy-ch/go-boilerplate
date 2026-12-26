@@ -110,7 +110,6 @@ func writeSnapshot(root string, paths []string) error {
 	return nil
 }
 
-// removeEmptyDirectories は、deleted の祖先のうち空になったディレクトリを消し、消したものを返す。
 func removeEmptyDirectories(root string, deleted []string) []string {
 	var removed []string
 
@@ -130,7 +129,6 @@ func removeEmptyDirectories(root string, deleted []string) []string {
 	return removed
 }
 
-// ancestors は、rels の祖先のディレクトリを、深い順に重複なく返す。
 func ancestors(rels []string) []string {
 	var found []string
 
@@ -149,7 +147,6 @@ func ancestors(rels []string) []string {
 	return found
 }
 
-// unusedSharedPaths は、共有の部品を使う道具がほかに残らないときに、その部品のパスを返す。
 func unusedSharedPaths(root string) ([]string, error) {
 	entries, err := os.ReadDir(filepath.Join(root, filepath.FromSlash(setupDir)))
 	if err != nil {

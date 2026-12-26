@@ -129,7 +129,6 @@ func findDanglingReferences(dangling string) []string {
 	return nil
 }
 
-// findOrphans は、残っているのに仕様の入口から辿れない定義を返す。撤去の対象への登録漏れに当たる。
 func findOrphans(components []string, reachable map[string]bool) []string {
 	var failures []string
 
@@ -143,7 +142,6 @@ func findOrphans(components []string, reachable map[string]bool) []string {
 	return failures
 }
 
-// extractFileRefs は、ほかのファイルを指す $ref を返す。同じファイルの中を指すものは含めない。
 func extractFileRefs(content string) []string {
 	var refs []string
 
@@ -156,7 +154,6 @@ func extractFileRefs(content string) []string {
 	return refs
 }
 
-// reachableFiles は、entrypoint から参照を辿って届くファイルを返す。
 func reachableFiles(entrypoint string, refsOf func(rel string) ([]string, error)) (map[string]bool, error) {
 	reachable := map[string]bool{entrypoint: true}
 
