@@ -214,8 +214,7 @@ jobs:
           echo "exit_code=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
           exit 0
 
-      # Transaction-ownership PoC (#1830). `git status` rather than `git diff`, so an output the
-      # generator adds or stops producing counts as a difference too.
+      # Transaction-ownership PoC (#1830).
       - name: Regenerate tx ownership PoC DAO
         id: txpoc-gen
         if: always()
@@ -228,7 +227,7 @@ jobs:
           make gen-gormpoc-ci
           code=$?
           if [ "$code" -eq 0 ]; then
-            drift="$(git status --porcelain --untracked-files=all -- internal/infrastructure/rdb/gormpoc/gen)" || code=1
+            drift="$(git status --porcelain --untracked-files=all --ignored -- internal/infrastructure/rdb/gormpoc/gen)" || code=1
             if [ -n "$drift" ]; then
               echo "$drift"
               code=1
@@ -241,7 +240,7 @@ jobs:
       # runner; only the allowlisted copy written by the verifier is uploaded.
       - name: Run tx ownership PoC tests
         id: txpoc-test
-        if: always()
+        if: always() && steps.txpoc-gen.outputs.exit_code == '0'
         shell: bash
         run: |
           set +e
@@ -272,6 +271,36 @@ jobs:
           name: txpoc-evidence
           path: tmp/txpoc/verified.json
           if-no-files-found: error
+
+      - name: Fail if tx ownership PoC failed
+        if: always()
+        shell: bash
+        env:
+          GEN_CODE: ${{ steps.txpoc-gen.outputs.exit_code }}
+          TEST_CODE: ${{ steps.txpoc-test.outputs.exit_code }}
+          VERIFY_CODE: ${{ steps.txpoc-verify.outputs.exit_code }}
+          UPLOAD_OUTCOME: ${{ steps.txpoc-upload.outcome }}
+        run: |
+          failed=0
+          if [ "${GEN_CODE-}" != "0" ]; then
+            echo "tx ownership PoC DAO: not reproducible from the migrations (exit '${GEN_CODE-}')"
+            failed=1
+          fi
+          if [ "${TEST_CODE-}" != "0" ]; then
+            echo "tx ownership PoC tests: failed (exit '${TEST_CODE-}')"
+            failed=1
+          fi
+          case "${VERIFY_CODE-}" in
+            0) ;;
+            2) echo "tx ownership PoC evidence: incomplete (a required case left no evidence)"; failed=1 ;;
+            3) echo "tx ownership PoC evidence: a raw file carried a secret"; failed=1 ;;
+            *) echo "tx ownership PoC evidence: not verified (exit '${VERIFY_CODE-}')"; failed=1 ;;
+          esac
+          if [ "${UPLOAD_OUTCOME-}" != "success" ]; then
+            echo "tx ownership PoC evidence: not stored (outcome '${UPLOAD_OUTCOME-}')"
+            failed=1
+          fi
+          exit "$failed"
 
       # always() rather than the implicit `success() &&`: the DB setup steps run before the tests, so
       # an earlier step failing outright is an ordinary path here, not only a cut-off. Skipping would
@@ -404,36 +433,6 @@ jobs:
           title: "${{ steps.comment.outputs.title || '## ⚠️ Go Test: CUT OFF (no result produced)' }}"
           body-file: /tmp/go-test-comment.md
           details-summary: 'go test log'
-
-      - name: Fail if tx ownership PoC failed
-        if: always()
-        shell: bash
-        env:
-          GEN_CODE: ${{ steps.txpoc-gen.outputs.exit_code }}
-          TEST_CODE: ${{ steps.txpoc-test.outputs.exit_code }}
-          VERIFY_CODE: ${{ steps.txpoc-verify.outputs.exit_code }}
-          UPLOAD_OUTCOME: ${{ steps.txpoc-upload.outcome }}
-        run: |
-          failed=0
-          if [ "${GEN_CODE-}" != "0" ]; then
-            echo "tx ownership PoC DAO: not reproducible from the migrations (exit '${GEN_CODE-}')"
-            failed=1
-          fi
-          if [ "${TEST_CODE-}" != "0" ]; then
-            echo "tx ownership PoC tests: failed (exit '${TEST_CODE-}')"
-            failed=1
-          fi
-          case "${VERIFY_CODE-}" in
-            0) ;;
-            2) echo "tx ownership PoC evidence: incomplete (a required case left no evidence)"; failed=1 ;;
-            3) echo "tx ownership PoC evidence: a raw file carried a secret"; failed=1 ;;
-            *) echo "tx ownership PoC evidence: not verified (exit '${VERIFY_CODE-}')"; failed=1 ;;
-          esac
-          if [ "${UPLOAD_OUTCOME-}" != "success" ]; then
-            echo "tx ownership PoC evidence: not stored (outcome '${UPLOAD_OUTCOME-}')"
-            failed=1
-          fi
-          exit "$failed"
 
       # The verdict is re-derived from the exit codes rather than read off the comment step, which
       # only runs for a pull request and could not carry the check on any other trigger.
