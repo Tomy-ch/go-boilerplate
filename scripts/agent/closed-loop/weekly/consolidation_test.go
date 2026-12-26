@@ -582,6 +582,9 @@ func TestConsolidator_renew(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, Outcome{}, outcome)
 			assert.Equal(t, savedPlan(t, c), p)
+			require.Len(t, p.Destinations, 1)
+			assert.Equal(t, "A", p.Destinations[0].Concern.Title)
+			assert.Equal(t, []int{1, 2}, p.referenced())
 		})
 
 		t.Run("統合するものが無ければ、計画を作らずに理由を返す", func(t *testing.T) {
@@ -594,6 +597,7 @@ func TestConsolidator_renew(t *testing.T) {
 			require.NoError(t, err)
 			assert.Nil(t, p)
 			assert.Equal(t, []string{"統合: 新しい統合先がありません"}, outcome.Status)
+			assert.NoFileExists(t, filepath.Join(c.directory, planFile))
 		})
 	})
 
@@ -609,6 +613,7 @@ func TestConsolidator_renew(t *testing.T) {
 
 			require.ErrorIs(t, err, errGH)
 			assert.Nil(t, p)
+			assert.NoFileExists(t, filepath.Join(c.directory, planFile))
 		})
 	})
 }
