@@ -16,7 +16,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// モジュール名の置換がこのファイルも書き換えるので、上流の名前は使わない。
 var readme = strings.Join([]string{
 	"# old-api",
 	"",

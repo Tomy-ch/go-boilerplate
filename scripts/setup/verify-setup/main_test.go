@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -432,7 +433,7 @@ func Test_retiredPaths(t *testing.T) {
 			assert.Contains(t, got, "scripts/setup/lib")
 		})
 
-		t.Run("挙げたパスがこのリポジトリに全部あり、CI は自分を走らせている", func(t *testing.T) {
+		t.Run("挙げた道具がこのリポジトリに全部あり、残っている CI は自分を走らせている", func(t *testing.T) {
 			t.Parallel()
 
 			root := repository(t)
@@ -441,11 +442,23 @@ func Test_retiredPaths(t *testing.T) {
 			require.NoError(t, err)
 
 			for _, rel := range got {
+				if slices.Contains(workflows, rel) {
+					continue
+				}
+
 				_, err := os.Stat(filepath.Join(root, rel))
 				require.NoError(t, err)
 			}
 
 			for _, workflow := range workflows {
+				// remove-boilerplate-identity が先に走ると、CI は宣言と一緒に無くなっている。
+				if _, err := os.Stat(filepath.Join(root, workflow)); err != nil {
+					require.ErrorIs(t, err, fs.ErrNotExist)
+					assert.NotContains(t, read(t, root, ".github/egress.toml"), `[job."`+filepath.Base(workflow)+":")
+
+					continue
+				}
+
 				assert.Contains(t, read(t, root, workflow), "make setup-verify")
 				assert.Contains(t, read(t, root, ".github/egress.toml"), `[job."`+filepath.Base(workflow)+":")
 				assert.Contains(t, read(t, root, ".github/settings/checks.json"), `"workflow": "`+filepath.Base(workflow)+`"`)

@@ -7,7 +7,6 @@ import (
 	"go-boilerplate/scripts/setup/lib/space"
 )
 
-// モジュール名の置換がこのファイルも書き換えるので、探す名前は分けて書く。
 const upstreamModule = "go-" + "boilerplate"
 
 type identity struct {

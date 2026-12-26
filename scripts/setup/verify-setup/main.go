@@ -35,7 +35,7 @@ var (
 		"replace-codeowners",
 	}
 
-	// 道具を呼ぶ make ターゲットと、その説明を持つファイル。
+	// 道具を呼ぶ make ターゲットと CI の段、その説明を持つファイル。
 	declarationFiles = []string{
 		".github/workflows/sample-removal-check.yaml",
 		".makefiles/github/operation/setup-repository.mk",
@@ -47,7 +47,7 @@ var (
 	}
 
 	// 初期化の道具を走らせる CI。残すと、消えた道具を呼び続けて赤くなる。
-	// remove-boilerplate-identity も同じパスを消す。先に走った側が消し、後の側は何もしない。
+	// remove-boilerplate-identity も同じパスを消す。
 	workflows = []string{".github/workflows/setup-scripts-check.yaml"}
 
 	errIncomplete = xerrors.New("初期化の検証に失敗しました")

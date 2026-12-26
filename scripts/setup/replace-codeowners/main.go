@@ -19,8 +19,6 @@ import (
 
 const codeownersFile = ".github/CODEOWNERS"
 
-// 所有者の形をした語だけを所有者の欄とみなす。空白だけで切ると、空白をエスケープしたパターン（`foo\ bar @o`）や、
-// 複数の語の見出し（`[My Team]`）を途中で切る。
 const ownerToken = `(?:@[^#` + space.Chars + `]+|[^@#` + space.Chars + `]+@[^#` + space.Chars + `]+)`
 
 var (

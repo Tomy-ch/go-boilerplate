@@ -41,7 +41,7 @@ var (
 		"docs/plan",
 		"scripts/lint/premise-lint",
 		"scripts/lint/marker-baseline",
-		// 初期化の道具を走らせる CI。verify-setup も同じパスを消す。先に走った側が消し、後の側は何もしない。
+		// 初期化の道具を走らせる CI。verify-setup も同じパスを消す。
 		".github/workflows/setup-scripts-check.yaml",
 	}
 )
