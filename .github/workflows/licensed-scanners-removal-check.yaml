@@ -262,7 +262,8 @@ jobs:
           set -euo pipefail
           git restore --source="${before}" --staged --worktree -- \
             scripts/setup/remove-licensed-scanners \
-            .makefiles/github/operation/setup-repository.mk
+            .makefiles/github/operation/setup-repository.mk \
+            .makefiles/setup/tools.mk
           git commit --quiet -m 'Chore: 再実行のため撤去スクリプトだけ戻す'
           HEAD_BEFORE=$(git rev-parse HEAD)
           make setup-remove-licensed-scanners

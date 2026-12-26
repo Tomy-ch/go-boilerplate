@@ -137,6 +137,7 @@ export const LOCALIZATION_MARKER = "setup-localize";
 export const LOCALIZATION_MARKER_FILES: readonly string[] = [
   ".github/workflows/sample-removal-check.yaml",
   ".makefiles/github/operation/setup-repository.mk",
+  ".makefiles/setup/tools.mk",
   ".makefiles/README.md",
   ".makefiles/README.ja.md", // doc-pair:line
   "scripts/setup/README.md",

@@ -80,6 +80,7 @@ include .makefiles/docker/pin.mk
 
 # 一括実行系ファイル
 # GitHub関連
+include .makefiles/setup/tools.mk
 include .makefiles/github/operation/setup-repository.mk
 # DB関連
 include .makefiles/database/start-up.mk
