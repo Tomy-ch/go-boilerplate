@@ -63,7 +63,7 @@ func replace(root, notice string, dryRun bool) (string, error) {
 	}
 
 	changed, err := files.Update(root, licenseFile, func(content string) (string, error) {
-		updated, found := textline.Replace(content, prefix, notice)
+		updated, found := textline.Replace(content, textline.Line{Prefix: prefix, Text: notice})
 		if !found {
 			return "", errNoNotice
 		}

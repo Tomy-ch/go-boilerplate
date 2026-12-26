@@ -99,10 +99,22 @@ func Test_Is(t *testing.T) {
 			assert.False(t, Is(".codex/scripts/gh-pr-merge.sh"))
 		})
 
+		t.Run("生成物を外す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, Is("internal/gen/server.gen.go"))
+			assert.False(t, Is("internal/gen/user.gen.sql.go"))
+			assert.False(t, Is("openapi/openapi.gen.yaml"))
+			assert.False(t, Is("internal/domain/user/user_repository_mock.go"))
+		})
+
 		t.Run("名指ししていない env を外す", func(t *testing.T) {
 			t.Parallel()
 
-			for _, rel := range []string{"env/.env.ci", "env/.env.local", "other/env/.env", "other/env/.env.dast"} {
+			for _, rel := range []string{
+				"env/.env.ci", "env/.env.local", "env/.env.dev", "env/.env.stg", "env/.env.prd",
+				"other/env/.env", "other/env/.env.dast",
+			} {
 				assert.False(t, Is(rel), rel)
 			}
 		})

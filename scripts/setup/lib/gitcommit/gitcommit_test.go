@@ -183,6 +183,21 @@ func Test_Commit(t *testing.T) {
 			assert.Equal(t, " M kept.txt\n", run(t, dir, "status", "--porcelain"))
 		})
 
+		t.Run("ほかにステージ済みの変更があっても含めず、ステージに残す", func(t *testing.T) {
+			t.Parallel()
+
+			dir := newRepository(t)
+			write(t, dir, "target.txt", "changed\n")
+			write(t, dir, "kept.txt", "touched\n")
+			run(t, dir, "add", "kept.txt")
+
+			committed, err := Commit(t.Context(), dir, []string{"target.txt"}, "CI: 変える")
+			require.NoError(t, err)
+			assert.True(t, committed)
+			assert.Equal(t, "target.txt\n", run(t, dir, "show", "--name-only", "--format=", "HEAD"))
+			assert.Equal(t, "M  kept.txt\n", run(t, dir, "status", "--porcelain"))
+		})
+
 		t.Run("commit-msg フックが失敗しても、コミットを積む", func(t *testing.T) {
 			t.Parallel()
 

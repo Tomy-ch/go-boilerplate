@@ -35,32 +35,40 @@ type span struct {
 }
 
 // Drop は、removed のうち workflow に当たるものの宣言を root の正本から落とし、変わったファイルを返す。
-// dryRun では書き込みだけを飛ばす。
+// どちらかの正本を書き換えられないときは、もう一方も書かない。dryRun では書き込みだけを飛ばす。
 func Drop(root string, removed []string, dryRun bool) ([]string, error) {
 	workflows := workflowNames(removed)
 
+	changed, err := update(root, workflows, true)
+	if err != nil || dryRun {
+		return changed, err
+	}
+
+	return update(root, workflows, false)
+}
+
+func update(root string, workflows []string, dryRun bool) ([]string, error) {
 	var changed []string
 
-	egressChanged, err := files.Update(root, egressFile, func(content string) (string, error) {
-		return removeJobs(content, workflows), nil
-	}, dryRun)
-	if err != nil {
-		return nil, err
-	}
+	for _, source := range []struct {
+		file   string
+		remove func(content string, workflows []string) (string, error)
+	}{
+		{file: egressFile, remove: func(content string, workflows []string) (string, error) {
+			return removeJobs(content, workflows), nil
+		}},
+		{file: checksFile, remove: removeChecks},
+	} {
+		updated, err := files.Update(root, source.file, func(content string) (string, error) {
+			return source.remove(content, workflows)
+		}, dryRun)
+		if err != nil {
+			return nil, err
+		}
 
-	if egressChanged {
-		changed = append(changed, egressFile)
-	}
-
-	checksChanged, err := files.Update(root, checksFile, func(content string) (string, error) {
-		return removeChecks(content, workflows)
-	}, dryRun)
-	if err != nil {
-		return nil, err
-	}
-
-	if checksChanged {
-		changed = append(changed, checksFile)
+		if updated {
+			changed = append(changed, source.file)
+		}
 	}
 
 	return changed, nil
@@ -116,6 +124,10 @@ func removeChecks(content string, workflows []string) (string, error) {
 	var checks []json.RawMessage
 	if err := json.Unmarshal([]byte(content[at.start:at.end]), &checks); err != nil {
 		return "", xerrors.Wrap(err, "checks が配列ではありません")
+	}
+
+	if checks == nil {
+		return "", errNoChecks
 	}
 
 	kept := make([]string, 0, len(checks))

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -28,11 +29,12 @@ const (
 
 var (
 	localizationTools = []string{
-		"replace-module",
 		"replace-app-metadata",
 		"replace-license-copyright",
 		"replace-repository-reference",
 		"replace-codeowners",
+		// 自分が import するので、途中で失敗しても走らせ直せるように最後に置く。
+		"replace-module",
 	}
 
 	// 道具を呼ぶ make ターゲットと CI の段、その説明を持つファイル。
@@ -154,20 +156,8 @@ func readTree(root string) (tree, error) {
 // retire は、宣言の行を落としてから道具を消す。make は起動のときに全部の makefile を読み込むので、
 // 走っているレシピはこの書き換えの後も最後まで走る。
 func retire(root string) (string, error) {
-	baseline := filepath.Join(root, filepath.FromSlash(markerbaseline.File))
-
-	_, err := markerbaseline.Read(baseline)
-	hasBaseline := err == nil
-
-	if err != nil && !xerrors.Is(err, fs.ErrNotExist) {
-		return "", err
-	}
-
-	var report strings.Builder
-
-	report.WriteString("🧹 初期化ツールの宣言を除去しました。\n")
-
-	if err := stripDeclarations(root, &report); err != nil {
+	hasBaseline, err := checkRetirable(root)
+	if err != nil {
 		return "", err
 	}
 
@@ -176,7 +166,11 @@ func retire(root string) (string, error) {
 		return "", err
 	}
 
-	if _, err := files.Remove(root, doomed, false); err != nil {
+	var report strings.Builder
+
+	report.WriteString("🧹 初期化ツールの宣言を除去しました。\n")
+
+	if err := stripDeclarations(root, &report, false); err != nil {
 		return "", err
 	}
 
@@ -190,9 +184,13 @@ func retire(root string) (string, error) {
 	}
 
 	if hasBaseline {
-		if err := rewriteBaseline(root, baseline); err != nil {
+		if err := rewriteBaseline(root, doomed); err != nil {
 			return "", err
 		}
+	}
+
+	if _, err := files.Remove(root, doomed, false); err != nil {
+		return "", err
 	}
 
 	report.WriteString("✅ 初期化の完了を確認し、初期化ツールも撤去しました。\n")
@@ -200,7 +198,31 @@ func retire(root string) (string, error) {
 	return report.String(), nil
 }
 
-func stripDeclarations(root string, report *strings.Builder) error {
+// checkRetirable は、撤去の途中で失敗し得る読み取りを、何も書かずに全部通し、基準値が在るかを返す。
+func checkRetirable(root string) (bool, error) {
+	if err := stripDeclarations(root, &strings.Builder{}, true); err != nil {
+		return false, err
+	}
+
+	if _, err := workflowdecl.Drop(root, workflows, true); err != nil {
+		return false, err
+	}
+
+	_, err := markerbaseline.Read(filepath.Join(root, filepath.FromSlash(markerbaseline.File)))
+	if xerrors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+
+	if err != nil {
+		return false, err
+	}
+
+	_, err = markerbaseline.Scan(root)
+
+	return err == nil, err
+}
+
+func stripDeclarations(root string, report *strings.Builder, dryRun bool) error {
 	for _, rel := range declarationFiles {
 		removed := 0
 
@@ -209,7 +231,7 @@ func stripDeclarations(root string, report *strings.Builder) error {
 			removed = result.Removed
 
 			return result.Content, err
-		}, false)
+		}, dryRun)
 		if err != nil {
 			return err
 		}
@@ -246,11 +268,16 @@ func retiredPaths(root string) ([]string, error) {
 	return doomed, nil
 }
 
-func rewriteBaseline(root, name string) error {
+// rewriteBaseline は、doomed を除いた印の行数で基準値を書き直す。
+func rewriteBaseline(root string, doomed []string) error {
 	counted, err := markerbaseline.Scan(root)
 	if err != nil {
 		return err
 	}
 
-	return markerbaseline.Write(name, counted)
+	maps.DeleteFunc(counted, func(rel string, _ int) bool {
+		return slices.ContainsFunc(doomed, func(gone string) bool { return rel == gone || strings.HasPrefix(rel, gone+"/") })
+	})
+
+	return markerbaseline.Write(filepath.Join(root, filepath.FromSlash(markerbaseline.File)), counted)
 }

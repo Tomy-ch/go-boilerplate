@@ -99,6 +99,8 @@ func Test_run(t *testing.T) {
 
 			require.NoError(t, run(root, []string{"org/api", "--dry-run"}, &stdout, io.Discard))
 			assert.Equal(t, readme, read(t, root, "README.md"))
+			assert.Contains(t, read(t, root, openapiFile), "old-org/old-api")
+			assert.Contains(t, read(t, root, sonarFile), "old-org_old-api")
 			assert.Contains(t, stdout.String(), "ドライラン: ")
 		})
 	})
@@ -155,6 +157,27 @@ func Test_replace(t *testing.T) {
 			assert.Equal(t, "変更対象は見つかりませんでした。\n", report)
 		})
 
+		t.Run("SonarQube の設定が無くても、ほかを書き換える", func(t *testing.T) {
+			t.Parallel()
+
+			root := newTree(t)
+			require.NoError(t, os.Remove(filepath.Join(root, sonarFile)))
+
+			report, err := replace(root, "org/api", false)
+			require.NoError(t, err)
+			assert.Contains(t, report, "- "+openapiFile)
+			assert.NotContains(t, report, sonarFile)
+		})
+
+		t.Run("README の全部の言語を対象に持つ", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, []string{
+				"README.md",
+				"README.ja.md", // doc-pair:line
+			}, readmes)
+		})
+
 		t.Run("このリポジトリに、対象が全部ある", func(t *testing.T) {
 			t.Parallel()
 
@@ -163,8 +186,13 @@ func Test_replace(t *testing.T) {
 			root, err := reporoot.From(dir)
 			require.NoError(t, err)
 
-			for _, name := range append([]string{openapiFile, sonarFile}, readmes...) {
+			for _, name := range append([]string{openapiFile}, readmes...) {
 				assert.FileExists(t, filepath.Join(root, name))
+			}
+
+			// SonarQube を外すと、CI と設定が一緒に無くなる。
+			if _, err := os.Stat(filepath.Join(root, ".github/workflows/sonarqube.yaml")); err == nil {
+				assert.FileExists(t, filepath.Join(root, sonarFile))
 			}
 		})
 	})

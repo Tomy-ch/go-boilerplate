@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path"
+	"path/filepath"
 	"strings"
 
 	"go-boilerplate/pkg/xerrors"
@@ -74,7 +75,7 @@ func replace(root string, given metadata, dryRun bool) (string, error) {
 
 	for _, e := range edits {
 		updated, err := files.Update(root, e.file, func(content string) (string, error) {
-			replaced, _ := textline.Replace(content, e.prefix, e.line)
+			replaced, _ := textline.Replace(content, textline.Line{Prefix: e.prefix, Text: e.line})
 
 			return replaced, nil
 		}, dryRun)
@@ -101,6 +102,10 @@ func replace(root string, given metadata, dryRun bool) (string, error) {
 }
 
 func plan(root string, given metadata) ([]edit, error) {
+	if _, err := os.Stat(filepath.Join(root, envDir)); err != nil {
+		return nil, xerrors.Wrap(err, envDir+" を開けません")
+	}
+
 	envs, err := files.List(root, func(rel string) bool { return rel != envDir }, isEnvFile)
 	if err != nil {
 		return nil, err

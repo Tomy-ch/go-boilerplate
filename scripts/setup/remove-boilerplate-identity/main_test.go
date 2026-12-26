@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -159,6 +160,30 @@ func Test_remove(t *testing.T) {
 			assert.Contains(t, read(t, root, ".github/egress.toml"), "setup-scripts-check")
 		})
 
+		t.Run("落とすものが無ければ、自分を残す", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			write(t, root, selfDir+"/main.go", "package main\n")
+
+			report, err := remove(root, false)
+			require.NoError(t, err)
+			assert.Equal(t, "除去対象は見つかりませんでした。\n", report)
+			assert.DirExists(t, filepath.Join(root, selfDir))
+		})
+
+		t.Run("上流だけの文書と検査を、丸ごと消すものに挙げる", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Subset(t, deletedPaths, []string{
+				"docs/get-started/boilerplate-only-conventions.md",
+				"docs/get-started/boilerplate-only-conventions.ja.md", // doc-pair:line
+				"docs/plan",
+				"scripts/lint/premise-lint",
+				"scripts/lint/marker-baseline",
+			})
+		})
+
 		t.Run("消す workflow がもう無ければ、宣言も残っていない", func(t *testing.T) {
 			t.Parallel()
 
@@ -198,12 +223,61 @@ func Test_remove(t *testing.T) {
 			t.Parallel()
 
 			root := newTree(t)
+			before := read(t, root, "README.md")
 			write(t, root, "z.md", "<!-- "+marker+":end -->\n")
 
 			_, err := remove(root, false)
 			require.ErrorIs(t, err, markers.ErrBlockNotBegun)
+			assert.Equal(t, before, read(t, root, "README.md"))
 			assert.DirExists(t, filepath.Join(root, "docs/plan"))
 			assert.DirExists(t, filepath.Join(root, selfDir))
+		})
+
+		t.Run("検査の正本が壊れていれば、何も書く前に失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			root := newTree(t)
+			before := read(t, root, "README.md")
+			write(t, root, ".github/settings/checks.json", "{")
+
+			_, err := remove(root, false)
+			require.ErrorContains(t, err, "checks.json")
+			assert.Equal(t, before, read(t, root, "README.md"))
+			assert.DirExists(t, filepath.Join(root, "docs/plan"))
+			assert.DirExists(t, filepath.Join(root, selfDir))
+		})
+	})
+}
+
+func Test_apply(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("下見と実行で、同じ対象を返す", func(t *testing.T) {
+			t.Parallel()
+
+			root := newTree(t)
+
+			planned, err := apply(root, true)
+			require.NoError(t, err)
+
+			done, err := apply(root, false)
+			require.NoError(t, err)
+			assert.Equal(t, planned, done)
+			assert.Equal(t, []string{".github/egress.toml"}, done.undeclared)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("走査できなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := apply(filepath.Join(t.TempDir(), "absent"), true)
+			require.ErrorIs(t, err, fs.ErrNotExist)
 		})
 	})
 }
@@ -219,11 +293,17 @@ func Test_stripFiles(t *testing.T) {
 
 			root := newTree(t)
 			write(t, root, "vendor/a.md", enclosed(marker, ""))
+			write(t, root, "node_modules/a.md", enclosed(marker, ""))
+			write(t, root, ".git/a.md", enclosed(marker, ""))
+			write(t, root, "internal/a.md", enclosed("sample-api", ""))
 
 			got, err := stripFiles(root, false)
 			require.NoError(t, err)
 			assert.Equal(t, []strippedFile{{rel: "README.md", removed: 3}}, got)
 			assert.Equal(t, enclosed(marker, ""), read(t, root, "vendor/a.md"))
+			assert.Equal(t, enclosed(marker, ""), read(t, root, "node_modules/a.md"))
+			assert.Equal(t, enclosed(marker, ""), read(t, root, ".git/a.md"))
+			assert.Equal(t, enclosed("sample-api", ""), read(t, root, "internal/a.md"))
 		})
 
 		t.Run("このリポジトリの走査の対象は、全部の印の対応が取れ、印が 1 つはある", func(t *testing.T) {
@@ -304,14 +384,16 @@ func Test_describe(t *testing.T) {
 		t.Run("対象が無くても、件数を 0 と書く", func(t *testing.T) {
 			t.Parallel()
 
-			got := describe(nil, nil, nil, false)
+			got := describe(removal{}, false)
 			assert.Contains(t, got, "\n除去完了: 0 件\n\n削除完了: 0 件\n\n宣言の除去完了: 0 件\n")
 		})
 
 		t.Run("dry-run では、次の手順を書く", func(t *testing.T) {
 			t.Parallel()
 
-			got := describe([]strippedFile{{rel: "a.md", removed: 2}}, []string{"b"}, []string{"c"}, true)
+			got := describe(removal{
+				stripped: []strippedFile{{rel: "a.md", removed: 2}}, deleted: []string{"b"}, undeclared: []string{"c"},
+			}, true)
 			assert.Contains(t, got, "モード: dry-run")
 			assert.Contains(t, got, "  - a.md (2 行)\n")
 			assert.Contains(t, got, "  - b\n")

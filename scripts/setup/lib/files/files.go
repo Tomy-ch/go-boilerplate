@@ -88,7 +88,12 @@ func Overwrite(path, content string) error {
 // ルート自身かルートの外を指すものが 1 つでもあれば、何も消さずに失敗する。dryRun では消さずに、消すパスを返す。
 func Remove(root string, rels []string, dryRun bool) ([]string, error) {
 	for _, rel := range rels {
-		if local := filepath.FromSlash(rel); !filepath.IsLocal(local) || filepath.Clean(local) == "." {
+		inside, err := isInside(root, rel)
+		if err != nil {
+			return nil, xerrors.Wrap(err, rel+" の有無を確かめられません")
+		}
+
+		if !inside {
 			return nil, xerrors.Wrap(ErrOutsideRoot, rel)
 		}
 	}
@@ -114,4 +119,30 @@ func Remove(root string, rels []string, dryRun bool) ([]string, error) {
 	}
 
 	return removed, nil
+}
+
+// isInside は、rel の指すものがルートの中に在るかを返す。親のシンボリックリンクは辿り、rel 自身のリンクは辿らない。
+func isInside(root, rel string) (bool, error) {
+	local := filepath.FromSlash(rel)
+	if !filepath.IsLocal(local) || filepath.Clean(local) == "." {
+		return false, nil
+	}
+
+	realRoot, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return false, xerrors.Wrap(err, "ルートを辿れません")
+	}
+
+	parent, err := filepath.EvalSymlinks(filepath.Dir(filepath.Join(root, local)))
+	if xerrors.Is(err, fs.ErrNotExist) {
+		return true, nil
+	}
+
+	if err != nil {
+		return false, xerrors.Wrap(err, "親のディレクトリを辿れません")
+	}
+
+	within, err := filepath.Rel(realRoot, parent)
+
+	return err == nil && filepath.IsLocal(within), nil
 }

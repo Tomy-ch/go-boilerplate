@@ -2,7 +2,9 @@ package main
 
 import (
 	"bytes"
+	"flag"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -74,12 +76,20 @@ func Test_run(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("名前が 2 つ無ければ、使い方を出して拒む", func(t *testing.T) {
+		t.Run("--help では、対象の範囲を含む使い方を出す", func(t *testing.T) {
 			t.Parallel()
 
 			var stderr bytes.Buffer
 
-			require.ErrorIs(t, run(t.TempDir(), []string{"old-api"}, io.Discard, &stderr), cliargs.ErrCount)
+			require.ErrorIs(t, run(t.TempDir(), []string{"--help"}, io.Discard, &stderr), flag.ErrHelp)
+			assert.Contains(t, stderr.String(), usage)
+			assert.Contains(t, stderr.String(), "-dry-run")
+		})
+
+		t.Run("名前が 2 つ無ければ拒む", func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, run(t.TempDir(), []string{"old-api"}, io.Discard, io.Discard), cliargs.ErrCount)
 		})
 
 		t.Run("使えない名前を拒む", func(t *testing.T) {
@@ -105,10 +115,10 @@ func Test_checkNames(t *testing.T) {
 		t.Run("単純な名前の組を通す", func(t *testing.T) {
 			t.Parallel()
 
-			require.NoError(t, checkNames("old-api", "example-api"))
-			require.NoError(t, checkNames("old_api.v1", "example.api_v2"))
-			require.NoError(t, checkNames("old-api", "_private"))
-			require.NoError(t, checkNames("old-api", "api"))
+			require.NoError(t, checkNames(names{from: "old-api", to: "example-api"}))
+			require.NoError(t, checkNames(names{from: "old_api.v1", to: "example.api_v2"}))
+			require.NoError(t, checkNames(names{from: "old-api", to: "_private"}))
+			require.NoError(t, checkNames(names{from: "old-api", to: "api"}))
 		})
 	})
 
@@ -119,29 +129,29 @@ func Test_checkNames(t *testing.T) {
 			t.Parallel()
 
 			for _, name := range []string{"", "example.com/org/api", "example api", ".", "..", ".hidden", "-flag"} {
-				require.ErrorIs(t, checkNames("old-api", name), errName, name)
-				require.ErrorIs(t, checkNames(name, "example"), errName, name)
+				require.ErrorIs(t, checkNames(names{from: "old-api", to: name}), errName, name)
+				require.ErrorIs(t, checkNames(names{from: name, to: "example"}), errName, name)
 			}
 		})
 
 		t.Run("どちらの名前が使えないかを伝える", func(t *testing.T) {
 			t.Parallel()
 
-			require.ErrorContains(t, checkNames("a/b", "example"), "旧モジュール名")
-			require.ErrorContains(t, checkNames("old-api", "a/b"), "新モジュール名")
+			require.ErrorContains(t, checkNames(names{from: "a/b", to: "example"}), "旧モジュール名")
+			require.ErrorContains(t, checkNames(names{from: "old-api", to: "a/b"}), "新モジュール名")
 		})
 
 		t.Run("同じ名前を拒む", func(t *testing.T) {
 			t.Parallel()
 
-			require.ErrorIs(t, checkNames("old-api", "old-api"), errSame)
+			require.ErrorIs(t, checkNames(names{from: "old-api", to: "old-api"}), errSame)
 		})
 
 		t.Run("旧の名前を含む名前を、理由と例を添えて拒む", func(t *testing.T) {
 			t.Parallel()
 
 			for _, name := range []string{"my-old-api", "old-api-v2", "my-old-api-v2"} {
-				err := checkNames("old-api", name)
+				err := checkNames(names{from: "old-api", to: name})
 				require.ErrorIs(t, err, errOverlap)
 				require.ErrorContains(t, err, name)
 				require.ErrorContains(t, err, "example-api や my-service")
@@ -162,7 +172,7 @@ func Test_replace(t *testing.T) {
 			root := t.TempDir()
 			write(t, root, "a.md", "x a.c y abc z\n")
 
-			_, err := replace(root, "a.c", "NEW", false)
+			_, err := replace(root, names{from: "a.c", to: "NEW"}, false)
 			require.NoError(t, err)
 			assert.Equal(t, "x NEW y abc z\n", read(t, root, "a.md"))
 		})
@@ -173,7 +183,7 @@ func Test_replace(t *testing.T) {
 			root := t.TempDir()
 			write(t, root, "a.md", "本文\n")
 
-			report, err := replace(root, "old-api", "example", false)
+			report, err := replace(root, names{from: "old-api", to: "example"}, false)
 			require.NoError(t, err)
 			assert.Equal(t, "置換対象は見つかりませんでした。\n", report)
 		})
@@ -182,11 +192,45 @@ func Test_replace(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("途中で書き込めなくても、この道具のビルドに要るものは元のまま残る", func(t *testing.T) {
+			t.Parallel()
+
+			if os.Geteuid() == 0 {
+				t.Skip("root は権限を無視するため、失敗を作れない")
+			}
+
+			root := t.TempDir()
+			write(t, root, "go.mod", "module old-api\n")
+			write(t, root, "scripts/setup/a.go", "import \"old-api/a\"\n")
+			write(t, root, "vendored.go", "import \"old-api/a\"\n")
+			require.NoError(t, os.Chmod(filepath.Join(root, "vendored.go"), 0o400))
+
+			_, err := replace(root, names{from: "old-api", to: "example"}, false)
+			require.ErrorIs(t, err, fs.ErrPermission)
+			assert.Equal(t, "module old-api\n", read(t, root, "go.mod"))
+			assert.Equal(t, "import \"old-api/a\"\n", read(t, root, "scripts/setup/a.go"))
+		})
+
 		t.Run("走査できなければ失敗する", func(t *testing.T) {
 			t.Parallel()
 
-			_, err := replace(filepath.Join(t.TempDir(), "absent"), "old-api", "example", false)
+			_, err := replace(filepath.Join(t.TempDir(), "absent"), names{from: "old-api", to: "example"}, false)
 			require.Error(t, err)
+		})
+	})
+}
+
+func Test_buildOrder(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("ほかのファイル、scripts、go.mod の順にする", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Less(t, buildOrder("internal/a.go"), buildOrder("scripts/setup/a.go"))
+			assert.Less(t, buildOrder("scripts/setup/a.go"), buildOrder("go.mod"))
 		})
 	})
 }

@@ -46,6 +46,12 @@ var (
 	}
 )
 
+type removal struct {
+	stripped   []strippedFile
+	deleted    []string
+	undeclared []string
+}
+
 type strippedFile struct {
 	rel     string
 	removed int
@@ -71,29 +77,50 @@ func run(root string, args []string, stdout, stderr io.Writer) error {
 	return xerrors.Wrap(err, "結果を書き出せません")
 }
 
+// remove は、書く前に全部を下見する。途中で失敗すると、make の入口だけが先に消えて走らせ直せなくなる。
 func remove(root string, dryRun bool) (string, error) {
-	stripped, err := stripFiles(root, dryRun)
+	planned, err := apply(root, true)
 	if err != nil {
 		return "", err
+	}
+
+	if len(planned.stripped)+len(planned.deleted)+len(planned.undeclared) == 0 {
+		return "除去対象は見つかりませんでした。\n", nil
+	}
+
+	if dryRun {
+		return describe(planned, true), nil
+	}
+
+	done, err := apply(root, false)
+	if err != nil {
+		return "", err
+	}
+
+	if _, err := files.Remove(root, []string{selfDir}, false); err != nil {
+		return "", err
+	}
+
+	return describe(done, false), nil
+}
+
+func apply(root string, dryRun bool) (removal, error) {
+	stripped, err := stripFiles(root, dryRun)
+	if err != nil {
+		return removal{}, err
 	}
 
 	deleted, err := files.Remove(root, deletedPaths, dryRun)
 	if err != nil {
-		return "", err
+		return removal{}, err
 	}
 
 	undeclared, err := workflowdecl.Drop(root, deletedPaths, dryRun)
 	if err != nil {
-		return "", err
+		return removal{}, err
 	}
 
-	if !dryRun {
-		if _, err := files.Remove(root, []string{selfDir}, false); err != nil {
-			return "", err
-		}
-	}
-
-	return describe(stripped, deleted, undeclared, dryRun), nil
+	return removal{stripped: stripped, deleted: deleted, undeclared: undeclared}, nil
 }
 
 func stripFiles(root string, dryRun bool) ([]strippedFile, error) {
@@ -135,7 +162,7 @@ func isScanTarget(rel string) bool {
 	})
 }
 
-func describe(stripped []strippedFile, deleted, undeclared []string, dryRun bool) string {
+func describe(result removal, dryRun bool) string {
 	var report strings.Builder
 
 	report.WriteString("🧹 ボイラープレート限定の記述を除去します。\n")
@@ -150,12 +177,12 @@ func describe(stripped []strippedFile, deleted, undeclared []string, dryRun bool
 		ending = "次の手順: DRY_RUN を外して再実行"
 	}
 
-	lines := make([]string, 0, len(stripped))
-	for _, item := range stripped {
+	lines := make([]string, 0, len(result.stripped))
+	for _, item := range result.stripped {
 		lines = append(lines, fmt.Sprintf("%s (%d 行)", item.rel, item.removed))
 	}
 
-	for i, items := range [][]string{lines, deleted, undeclared} {
+	for i, items := range [][]string{lines, result.deleted, result.undeclared} {
 		fmt.Fprintf(&report, "\n%s: %d 件\n", labels[i], len(items))
 
 		for _, item := range items {

@@ -15,7 +15,7 @@ func Test_Replace(t *testing.T) {
 		t.Run("prefix で始まる行だけを差し替える", func(t *testing.T) {
 			t.Parallel()
 
-			got, found := Replace("DB_HOST=db\nAPP_NAME=old\nDB_PORT=5432\n", "APP_NAME=", "APP_NAME=new")
+			got, found := Replace("DB_HOST=db\nAPP_NAME=old\nDB_PORT=5432\n", Line{Prefix: "APP_NAME=", Text: "APP_NAME=new"})
 			assert.True(t, found)
 			assert.Equal(t, "DB_HOST=db\nAPP_NAME=new\nDB_PORT=5432\n", got)
 		})
@@ -23,7 +23,7 @@ func Test_Replace(t *testing.T) {
 		t.Run("最初の行と、改行で終わらない最後の行も差し替える", func(t *testing.T) {
 			t.Parallel()
 
-			got, found := Replace("# old", "# ", "# new")
+			got, found := Replace("# old", Line{Prefix: "# ", Text: "# new"})
 			assert.True(t, found)
 			assert.Equal(t, "# new", got)
 		})
@@ -31,21 +31,28 @@ func Test_Replace(t *testing.T) {
 		t.Run("2 つ目以降の一致は変えない", func(t *testing.T) {
 			t.Parallel()
 
-			got, _ := Replace("# a\n# b\n", "# ", "# c")
+			got, _ := Replace("# a\n# b\n", Line{Prefix: "# ", Text: "# c"})
 			assert.Equal(t, "# c\n# b\n", got)
 		})
 
 		t.Run("行の終わりの CR を残す", func(t *testing.T) {
 			t.Parallel()
 
-			got, _ := Replace("# a\r\nb\r\n", "# ", "# c")
+			got, _ := Replace("# a\r\nb\r\n", Line{Prefix: "# ", Text: "# c"})
 			assert.Equal(t, "# c\r\nb\r\n", got)
+		})
+
+		t.Run("LF のほかの行の区切りの後ろも、行の先頭とみなす", func(t *testing.T) {
+			t.Parallel()
+
+			got, _ := Replace("a\r# b\u2028# c", Line{Prefix: "# ", Text: "# d"})
+			assert.Equal(t, "a\r# d\u2028# c", got)
 		})
 
 		t.Run("置換の記号に見える値をそのまま書く", func(t *testing.T) {
 			t.Parallel()
 
-			got, _ := Replace("# a\n", "# ", "# $&${1}$1")
+			got, _ := Replace("# a\n", Line{Prefix: "# ", Text: "# $&${1}$1"})
 			assert.Equal(t, "# $&${1}$1\n", got)
 		})
 	})
@@ -56,7 +63,7 @@ func Test_Replace(t *testing.T) {
 		t.Run("行の途中の一致は差し替えない", func(t *testing.T) {
 			t.Parallel()
 
-			got, found := Replace("MOCK_APP_NAME=mock\n", "APP_NAME=", "APP_NAME=new")
+			got, found := Replace("MOCK_APP_NAME=mock\n", Line{Prefix: "APP_NAME=", Text: "APP_NAME=new"})
 			assert.False(t, found)
 			assert.Equal(t, "MOCK_APP_NAME=mock\n", got)
 		})

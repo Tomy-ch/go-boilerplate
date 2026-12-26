@@ -102,11 +102,11 @@ func replace(root, repository string, dryRun bool) (string, error) {
 func replaceReadme(content, repository string) string {
 	_, name, _ := strings.Cut(repository, "/")
 
-	content, _ = textline.Replace(content, "# ", "# "+name)
+	content, _ = textline.Replace(content, textline.Line{Prefix: "# ", Text: "# " + name})
 	content = goVersionBadge.ReplaceAllLiteralString(content, "https://img.shields.io/github/go-mod/go-version/"+repository)
 	content = licenseBadge.ReplaceAllLiteralString(content, "https://img.shields.io/github/license/"+repository)
 	content = cloneURL.ReplaceAllLiteralString(content, "https://github.com/"+repository+".git")
-	content, _ = textline.Replace(content, "cd ", "cd "+name)
+	content, _ = textline.Replace(content, textline.Line{Prefix: "cd ", Text: "cd " + name})
 
 	return content
 }
@@ -114,7 +114,7 @@ func replaceReadme(content, repository string) string {
 func replaceTermsOfService(content, repository string) string {
 	const prefix = "  termsOfService: https://github.com/"
 
-	content, _ = textline.Replace(content, prefix, prefix+repository)
+	content, _ = textline.Replace(content, textline.Line{Prefix: prefix, Text: prefix + repository})
 
 	return content
 }
@@ -123,9 +123,9 @@ func replaceTermsOfService(content, repository string) string {
 func replaceSonarProject(content, repository string) string {
 	owner, name, _ := strings.Cut(repository, "/")
 
-	content, _ = textline.Replace(content, "sonar.projectKey=", "sonar.projectKey="+owner+"_"+name)
-	content, _ = textline.Replace(content, "sonar.organization=", "sonar.organization="+strings.ToLower(owner))
-	content, _ = textline.Replace(content, "sonar.projectName=", "sonar.projectName="+name)
+	content, _ = textline.Replace(content, textline.Line{Prefix: "sonar.projectKey=", Text: "sonar.projectKey=" + owner + "_" + name})
+	content, _ = textline.Replace(content, textline.Line{Prefix: "sonar.organization=", Text: "sonar.organization=" + strings.ToLower(owner)})
+	content, _ = textline.Replace(content, textline.Line{Prefix: "sonar.projectName=", Text: "sonar.projectName=" + name})
 
 	return content
 }

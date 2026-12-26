@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func localized() (tree, identity) {
@@ -45,7 +46,11 @@ func Test_findFailures(t *testing.T) {
 			_, want := localized()
 
 			failures := findFailures(tree{leftovers: []string{"a.go"}}, want)
-			assert.Len(t, failures, 6)
+			require.Len(t, failures, 6)
+
+			for i, part := range []string{"go.mod", "a.go", "LICENSE", "CODEOWNERS", "README", "openapi.yaml"} {
+				assert.Contains(t, failures[i], part)
+			}
 		})
 	})
 }
@@ -128,7 +133,7 @@ func Test_licenseFailures(t *testing.T) {
 		t.Run("権利者と年が同じなら、何も返さない", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Empty(t, licenseFailures("Copyright (c) 2026 Example Org\n", "Example Org", "2026"))
+			assert.Empty(t, licenseFailures("Copyright (c) 2026 Example Org\n", identity{holder: "Example Org", year: "2026"}))
 		})
 	})
 
@@ -138,9 +143,9 @@ func Test_licenseFailures(t *testing.T) {
 		t.Run("権利者か年が違うか、表示が無ければ返す", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Len(t, licenseFailures("Copyright (c) 2026 Someone\n", "Example Org", "2026"), 1)
-			assert.Len(t, licenseFailures("Copyright (c) 2025 Example Org\n", "Example Org", "2026"), 1)
-			assert.Len(t, licenseFailures("MIT License\n", "Example Org", "2026"), 1)
+			assert.Len(t, licenseFailures("Copyright (c) 2026 Someone\n", identity{holder: "Example Org", year: "2026"}), 1)
+			assert.Len(t, licenseFailures("Copyright (c) 2025 Example Org\n", identity{holder: "Example Org", year: "2026"}), 1)
+			assert.Len(t, licenseFailures("MIT License\n", identity{holder: "Example Org", year: "2026"}), 1)
 		})
 	})
 }
@@ -173,6 +178,49 @@ func Test_codeownersFailures(t *testing.T) {
 
 			assert.Equal(t, []string{"CODEOWNERS にルールが 1 件もありません（検査が的を外しています）"},
 				codeownersFailures("# コメントだけ\n\n", "@org/team"))
+		})
+	})
+}
+
+func Test_isOwnedBy(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("行の後ろのコメントと、空白をエスケープしたパターンを所有者と読まない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, isOwnedBy("* @org/a @org/b # @org/old", []string{"@org/a", "@org/b"}))
+			assert.True(t, isOwnedBy(`foo\\ bar @org/a`, []string{"@org/a"}))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("名前の一部だけが同じ所有者を拒む", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, isOwnedBy("* @org/team-old", []string{"@org/team"}))
+		})
+
+		t.Run("コメントの中にだけ在る所有者を拒む", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, isOwnedBy("* @org/old # @org/team", []string{"@org/team"}))
+		})
+
+		t.Run("余分な所有者を拒む", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, isOwnedBy("* @org/old @org/team", []string{"@org/team"}))
+		})
+
+		t.Run("所有者の無い行を拒む", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, isOwnedBy("*", []string{"@org/team"}))
 		})
 	})
 }

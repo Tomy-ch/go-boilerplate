@@ -74,10 +74,6 @@ func Test_Sources(t *testing.T) {
 			module := moduleName(t, root)
 
 			for _, name := range sources(t, root) {
-				if strings.HasSuffix(name, "_test.go") {
-					continue
-				}
-
 				file, err := parser.ParseFile(token.NewFileSet(), name, nil, parser.ImportsOnly)
 				require.NoError(t, err)
 
@@ -85,36 +81,43 @@ func Test_Sources(t *testing.T) {
 					imported, err := strconv.Unquote(spec.Path.Value)
 					require.NoError(t, err)
 
-					assert.True(t, isAllowed(imported, module), "%s: %s", name, imported)
+					assert.True(t, isAllowed(name, imported, module), "%s: %s", name, imported)
 				}
 			}
 		})
 
-		t.Run("import のほかにモジュール名を書かない", func(t *testing.T) {
+		t.Run("import のほかに、置換で書き換わる上流の名前を書かない", func(t *testing.T) {
 			t.Parallel()
 
-			root := repository(t)
-			module := moduleName(t, root)
+			const upstream = "go-" + "boilerplate"
 
-			for _, name := range sources(t, root) {
+			for _, name := range sources(t, repository(t)) {
 				content, err := os.ReadFile(name)
 				require.NoError(t, err)
 
-				assert.NotContains(t, withoutImports(t, name, string(content)), module, name)
+				assert.NotContains(t, withoutImports(t, name, string(content)), upstream, name)
 			}
 		})
 	})
 }
 
-func isAllowed(imported, module string) bool {
+// isAllowed は、道具どうしの import を、同じ道具の中と、検証の道具から同時に消えるものだけに限る。
+func isAllowed(name, imported, module string) bool {
 	rest, own := strings.CutPrefix(imported, module+"/")
 	if !own {
 		first, _, _ := strings.Cut(imported, "/")
 
-		return !strings.Contains(first, ".")
+		return !strings.Contains(first, ".") || strings.HasSuffix(name, "_test.go") && strings.HasPrefix(imported, "github.com/stretchr/testify/")
 	}
 
-	return rest == "pkg/xerrors" || rest == "scripts/lib/reporoot" || strings.HasPrefix(rest, "scripts/setup/")
+	if rest == "pkg/xerrors" || rest == "scripts/lib/reporoot" || strings.HasPrefix(rest, "scripts/setup/lib/") {
+		return true
+	}
+
+	tool, _, _ := strings.Cut(strings.TrimPrefix(rest, "scripts/setup/"), "/")
+	inTool := func(tool string) bool { return strings.Contains(filepath.ToSlash(name), "/scripts/setup/"+tool+"/") }
+
+	return strings.HasPrefix(rest, "scripts/setup/") && (inTool(tool) || tool == "replace-module" && inTool("verify-setup"))
 }
 
 func withoutImports(t *testing.T, name, content string) string {

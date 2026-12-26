@@ -30,7 +30,7 @@ func findFailures(got tree, want identity) []string {
 	return slices.Concat(
 		moduleFailures(got.goMod, want.module),
 		leftoverFailures(got.leftovers),
-		licenseFailures(got.license, want.holder, want.year),
+		licenseFailures(got.license, want),
 		codeownersFailures(got.codeowners, want.owners),
 		repositoryFailures(got, want.repository),
 	)
@@ -63,8 +63,8 @@ func leftoverFailures(leftovers []string) []string {
 	return []string{upstreamModule + " を参照している箇所が残っています: " + strings.Join(leftovers, ", ")}
 }
 
-func licenseFailures(license, holder, year string) []string {
-	want := "Copyright (c) " + year + " " + holder
+func licenseFailures(license string, expected identity) []string {
+	want := "Copyright (c) " + expected.year + " " + expected.holder
 	if strings.Contains(license, want) {
 		return nil
 	}
@@ -85,7 +85,7 @@ func codeownersFailures(codeowners, owners string) []string {
 
 		rules++
 
-		if !strings.Contains(line, owners) {
+		if !isOwnedBy(line, strings.Fields(owners)) {
 			stale = append(stale, line)
 		}
 	}
@@ -98,6 +98,22 @@ func codeownersFailures(codeowners, owners string) []string {
 	default:
 		return nil
 	}
+}
+
+// isOwnedBy は、ルールの行の所有者がちょうど owners かを返す。
+func isOwnedBy(rule string, owners []string) bool {
+	fields := strings.Fields(rule)
+	if comment := slices.IndexFunc(fields, func(field string) bool { return strings.HasPrefix(field, "#") }); comment >= 0 {
+		fields = fields[:comment]
+	}
+
+	pattern := len(fields) - len(owners)
+	if pattern < 1 || !slices.Equal(fields[pattern:], owners) {
+		return false
+	}
+
+	// 空白をエスケープしたパターンは複数の語に分かれるので、1 つ目より後ろは所有者の形かどうかで見分ける。
+	return pattern == 1 || !strings.HasPrefix(fields[pattern-1], "@")
 }
 
 func repositoryFailures(got tree, repository string) []string {

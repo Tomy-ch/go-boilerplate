@@ -114,6 +114,7 @@ jobs:
 
       # Temporary: removed once both generations are seen to agree.
       - name: Compare with the TypeScript tools
+        if: github.event_name == 'pull_request'
         env:
           BASE_REF: ${{ github.base_ref }}
         run: |
@@ -121,31 +122,54 @@ jobs:
           git fetch --quiet --depth 1 origin "$BASE_REF"
           git archive HEAD | (mkdir /tmp/new && tar -x -C /tmp/new)
           cp -R /tmp/new /tmp/old
-          git archive FETCH_HEAD scripts/setup scripts/marker-baseline | tar -x -C /tmp/old
-          sed -i 's#scripts/lint/marker-baseline/#scripts/marker-baseline/#' /tmp/old/scripts/setup/lib/marker-baseline.ts
+          # Only the sources of the old tools: the rest of the two trees has to start out equal.
+          git archive FETCH_HEAD scripts/setup scripts/marker-baseline | tar -x -C /tmp/old --wildcards '*.ts'
           for tree in old new; do
             git -C "/tmp/$tree" init --quiet
             git -C "/tmp/$tree" add --all --force
           done
           pnpm install --dir /tmp/old/scripts --frozen-lockfile
+          # The tools' own sources are the one intended difference. Everything else is compared by blob.
+          listing() {
+            git -C "/tmp/$1" add --all
+            git -C "/tmp/$1" ls-files --stage > "/tmp/$1.all"
+            grep -vP '\tscripts/(setup/.*\.(go|ts)|(lint/)?marker-baseline/.*)$' "/tmp/$1.all" > "/tmp/$1.txt"
+          }
           compare() {
-            diff -r --exclude=.git --exclude=node_modules --exclude='*.go' --exclude='*.ts' --exclude=baseline.json \
-              --exclude=marker-baseline /tmp/old /tmp/new
-            echo "$1: same result"
+            listing old
+            listing new
+            diff /tmp/old.txt /tmp/new.txt
+            changed="$(comm -13 <(sort /tmp/before.txt) <(sort /tmp/new.txt) | wc -l)"
+            gone="$(($(wc -l < /tmp/before.txt) - $(wc -l < /tmp/new.txt)))"
+            [ "$((changed + gone))" -gt 0 ]
+            echo "$1: same result ($changed files rewritten, $gone files removed)"
+            cp /tmp/new.txt /tmp/before.txt
           }
           old() { (cd /tmp/old && pnpm --dir scripts run tsx "scripts/setup/$1" "${@:2}"); }
+          listing old
+          listing new
+          diff /tmp/old.txt /tmp/new.txt
+          cp /tmp/new.txt /tmp/before.txt
           old replace-module go-boilerplate "$MODULE"
+          (cd /tmp/new && make setup-replace-module OLD_MODULE=go-boilerplate NEW_MODULE="$MODULE")
+          compare replace-module
           old replace-repository-reference "$REPOSITORY"
+          (cd /tmp/new && make setup-replace-repository-reference REPOSITORY="$REPOSITORY")
+          compare replace-repository-reference
           old replace-app-metadata --app-name "$APP_NAME" --openapi-title "$OPENAPI_TITLE" --copilot-title "$COPILOT_TITLE"
+          (cd /tmp/new && make setup-replace-app-metadata \
+            APP_NAME="$APP_NAME" OPENAPI_TITLE="$OPENAPI_TITLE" COPILOT_TITLE="$COPILOT_TITLE")
+          compare replace-app-metadata
           old replace-license-copyright --holder "$COPYRIGHT_HOLDER" --year "$COPYRIGHT_YEAR"
+          (cd /tmp/new && make setup-replace-license-copyright \
+            COPYRIGHT_HOLDER="$COPYRIGHT_HOLDER" COPYRIGHT_YEAR="$COPYRIGHT_YEAR")
+          compare replace-license-copyright
           old replace-codeowners --owners "$CODE_OWNERS"
-          (cd /tmp/new && bash scripts/setup/verify-setup/localize-ci.sh)
-          compare "localize"
-          diff <(cd /tmp/old && grep -rl "$MODULE" --include='*.go' --exclude-dir=setup --exclude-dir=marker-baseline . | sort) \
-            <(cd /tmp/new && grep -rl "$MODULE" --include='*.go' --exclude-dir=setup --exclude-dir=marker-baseline . | sort)
-          (cd /tmp/new && make setup-remove-boilerplate-identity)
+          (cd /tmp/new && make setup-replace-codeowners OWNERS="$CODE_OWNERS")
+          compare replace-codeowners
           old remove-boilerplate-identity
-          compare "remove the identity"
+          (cd /tmp/new && make setup-remove-boilerplate-identity)
+          compare remove-boilerplate-identity
 
       - name: Localize the repository
         run: bash scripts/setup/verify-setup/localize-ci.sh
@@ -164,6 +188,14 @@ jobs:
           snapshot > /tmp/after-second-run.txt
           cmp /tmp/after-first-run.txt /tmp/after-second-run.txt
           echo "second run: no further changes"
+
+      - name: Dry run of the verification keeps the tools
+        run: |
+          set -euo pipefail
+          make setup-verify DRY_RUN=1
+          snapshot() { git add --intent-to-add . && git diff --binary HEAD; }
+          snapshot > /tmp/after-verify-preview.txt
+          cmp /tmp/after-second-run.txt /tmp/after-verify-preview.txt
 
       # 置換対象のコメントや文字列も検証する。生成物を含むビルドは撤去側の CI が担う。
       - name: Verify localization and self-destruct
@@ -246,12 +278,11 @@ jobs:
       - name: Dry run of the identity removal writes nothing
         run: |
           set -euo pipefail
-          before="$(git status --porcelain)"
+          snapshot() { git add --intent-to-add . && git diff --binary HEAD; }
+          snapshot > /tmp/before-preview.txt
           make setup-remove-boilerplate-identity DRY_RUN=1
-          if [ "$(git status --porcelain)" != "$before" ]; then
-            echo "FAIL: --dry-run modified the working tree"
-            exit 1
-          fi
+          snapshot > /tmp/after-preview.txt
+          cmp /tmp/before-preview.txt /tmp/after-preview.txt
           echo "identity removal dry run: no writes"
 
       - name: Remove the boilerplate identity
@@ -280,7 +311,7 @@ jobs:
           set -euo pipefail
           # `-l` で当たったファイル名を出す。`-c` の件数は、対象が 1 ファイルのときだけ
           # `<file>:` の前置きが付かず、`:0$` を外す条件がすり抜けて 0 件が失敗に化ける。
-          remaining="$(grep -ril 'boilerplate' README.md README.ja.md || true)"
+          remaining="$(grep -rilE 'boilerplate|ボイラープレート' README.md README.ja.md || true)"
           if [ -n "$remaining" ]; then
             echo "FAIL: the READMEs still call this a boilerplate"
             echo "$remaining"

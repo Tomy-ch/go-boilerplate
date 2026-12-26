@@ -296,6 +296,20 @@ func Test_Remove(t *testing.T) {
 			assert.FileExists(t, name)
 		})
 
+		t.Run("途中のリンクがルートの外を指すものがあれば、ほかも消さない", func(t *testing.T) {
+			t.Parallel()
+
+			root, outside := t.TempDir(), t.TempDir()
+			kept := write(t, root, "a", "a")
+			target := write(t, outside, "plan/a", "a")
+			require.NoError(t, os.Symlink(outside, filepath.Join(root, "docs")))
+
+			_, err := Remove(root, []string{"a", "docs/plan"}, false)
+			require.ErrorIs(t, err, ErrOutsideRoot)
+			assert.FileExists(t, kept)
+			assert.FileExists(t, target)
+		})
+
 		t.Run("ルート自身を拒む", func(t *testing.T) {
 			t.Parallel()
 
@@ -319,6 +333,10 @@ func Test_Remove(t *testing.T) {
 		t.Run("消せなければ失敗し、消せた分を返す", func(t *testing.T) {
 			t.Parallel()
 
+			if os.Geteuid() == 0 {
+				t.Skip("root は権限を無視するため、失敗を作れない")
+			}
+
 			root := t.TempDir()
 			write(t, root, "a", "")
 			write(t, root, "locked/b", "")
@@ -330,6 +348,50 @@ func Test_Remove(t *testing.T) {
 			removed, err := Remove(root, []string{"a", "locked/b"}, false)
 			require.ErrorIs(t, err, fs.ErrPermission)
 			assert.Equal(t, []string{"a"}, removed)
+		})
+	})
+}
+
+func Test_isInside(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("ルートの中のものと、親がまだ無いものは中とみなす", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			write(t, root, "a/b", "")
+
+			for _, rel := range []string{"a/b", "absent/b"} {
+				got, err := isInside(root, rel)
+				require.NoError(t, err)
+				assert.True(t, got, rel)
+			}
+		})
+
+		t.Run("ルートの中を指す親のリンクは中とみなす", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			write(t, root, "a/b", "")
+			require.NoError(t, os.Symlink("a", filepath.Join(root, "link")))
+
+			got, err := isInside(root, "link/b")
+			require.NoError(t, err)
+			assert.True(t, got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("ルートが無ければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := isInside(filepath.Join(t.TempDir(), "absent"), "a")
+			require.ErrorIs(t, err, fs.ErrNotExist)
 		})
 	})
 }

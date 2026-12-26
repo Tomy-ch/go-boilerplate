@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -96,6 +97,8 @@ func Test_run(t *testing.T) {
 
 			require.NoError(t, run(root, append(arguments(), "--dry-run"), &stdout, io.Discard))
 			assert.Equal(t, "APP_NAME=old\n", read(t, root, "env/.env.ci"))
+			assert.Contains(t, read(t, root, openapiFile), "  title: old\n")
+			assert.Contains(t, read(t, root, copilotFile), "# old\n")
 			assert.Contains(t, stdout.String(), "ドライラン: 4ファイル\n")
 		})
 	})
@@ -143,6 +146,22 @@ func Test_replace(t *testing.T) {
 			report, err := replace(root, given, false)
 			require.NoError(t, err)
 			assert.Equal(t, "変更対象は見つかりませんでした。\n", report)
+		})
+
+		t.Run("書き換える行が無ければ、足さずに元のまま残す", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			write(t, root, "env/.env", "DB_HOST=db\n")
+			write(t, root, openapiFile, "paths:\n    title: 一覧\n")
+			write(t, root, copilotFile, "本文\n## 下位\n")
+
+			report, err := replace(root, metadata{appName: "a", openapiTitle: "b", copilotTitle: "c"}, false)
+			require.NoError(t, err)
+			assert.Equal(t, "変更対象は見つかりませんでした。\n", report)
+			assert.Equal(t, "DB_HOST=db\n", read(t, root, "env/.env"))
+			assert.Equal(t, "paths:\n    title: 一覧\n", read(t, root, openapiFile))
+			assert.Equal(t, "本文\n## 下位\n", read(t, root, copilotFile))
 		})
 	})
 
@@ -203,6 +222,13 @@ func Test_plan(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("env のディレクトリが無ければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := plan(t.TempDir(), metadata{})
+			require.ErrorIs(t, err, fs.ErrNotExist)
+		})
 
 		t.Run("走査できなければ失敗する", func(t *testing.T) {
 			t.Parallel()

@@ -263,6 +263,22 @@ func Test_readTree(t *testing.T) {
 			_, err := readTree(root)
 			require.ErrorContains(t, err, "LICENSE")
 		})
+
+		t.Run("走査で見つけたファイルを読めなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			if os.Geteuid() == 0 {
+				t.Skip("root は権限を無視するため、失敗を作れない")
+			}
+
+			root := newTree(t)
+			write(t, root, "internal/a.go", "package a\n")
+			require.NoError(t, os.Chmod(filepath.Join(root, "internal/a.go"), 0))
+
+			_, err := readTree(root)
+			require.ErrorIs(t, err, fs.ErrPermission)
+			require.ErrorContains(t, err, "internal/a.go")
+		})
 	})
 }
 
@@ -310,6 +326,8 @@ func Test_retire(t *testing.T) {
 			root := newTree(t)
 			write(t, root, markerbaseline.File, `{"gone.md": 2}`)
 			write(t, root, "a.md", enclosed("sample-api", "本文\n"))
+			write(t, root, "scripts/setup/replace-module/main.go", enclosed("sample-api", ""))
+			write(t, root, ".makefiles/setup/tools.mk", enclosed(localizationMarker, enclosed("sample-api", "")))
 
 			_, err := retire(root)
 			require.NoError(t, err)
@@ -342,6 +360,19 @@ func Test_retire(t *testing.T) {
 			assert.Contains(t, read(t, root, ".makefiles/setup/tools.mk"), "A = 1")
 		})
 
+		t.Run("検査の正本が壊れていれば、何も書く前に失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			root := newTree(t)
+			write(t, root, ".github/settings/checks.json", "{")
+
+			_, err := retire(root)
+			require.ErrorContains(t, err, "checks.json")
+			assert.DirExists(t, filepath.Join(root, "scripts/setup/verify-setup"))
+			assert.FileExists(t, filepath.Join(root, workflows[0]))
+			assert.Contains(t, read(t, root, ".makefiles/setup/tools.mk"), "A = 1")
+		})
+
 		t.Run("印の対応が崩れていれば、道具を消す前に失敗する", func(t *testing.T) {
 			t.Parallel()
 
@@ -351,6 +382,46 @@ func Test_retire(t *testing.T) {
 			_, err := retire(root)
 			require.ErrorIs(t, err, markers.ErrBlockNotEnded)
 			assert.DirExists(t, filepath.Join(root, "scripts/setup/replace-module"))
+		})
+	})
+}
+
+func Test_checkRetirable(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("基準値が在るかを返し、何も書かない", func(t *testing.T) {
+			t.Parallel()
+
+			root := newTree(t)
+
+			got, err := checkRetirable(root)
+			require.NoError(t, err)
+			assert.False(t, got)
+
+			write(t, root, markerbaseline.File, `{"a.md": 1}`)
+
+			got, err = checkRetirable(root)
+			require.NoError(t, err)
+			assert.True(t, got)
+			assert.Contains(t, read(t, root, ".makefiles/setup/tools.mk"), "A = 1")
+			assert.JSONEq(t, `{"a.md": 1}`, read(t, root, markerbaseline.File))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("基準値の形が違えば失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			root := newTree(t)
+			write(t, root, markerbaseline.File, "[]")
+
+			_, err := checkRetirable(root)
+			require.ErrorIs(t, err, markerbaseline.ErrShape)
 		})
 	})
 }
@@ -370,7 +441,7 @@ func Test_stripDeclarations(t *testing.T) {
 
 			var report strings.Builder
 
-			require.NoError(t, stripDeclarations(root, &report))
+			require.NoError(t, stripDeclarations(root, &report, false))
 			assert.Equal(t, "  .makefiles/README.md (3 行)\n", report.String())
 			assert.Contains(t, read(t, root, "other.mk"), "A = 1")
 		})
@@ -381,7 +452,16 @@ func Test_stripDeclarations(t *testing.T) {
 			root := repository(t)
 
 			for _, name := range declarationFiles {
-				assert.Contains(t, read(t, root, name), localizationMarker+":begin", name)
+				// サンプルを外すと、サンプルの撤去の CI が無くなる。
+				if _, err := os.Stat(filepath.Join(root, name)); name == declarationFiles[0] && err != nil {
+					require.ErrorIs(t, err, fs.ErrNotExist)
+
+					continue
+				}
+
+				result, err := markers.Strip(read(t, root, name), localizationMarker)
+				require.NoError(t, err)
+				assert.Positive(t, result.Removed, name)
 			}
 		})
 	})
@@ -395,7 +475,7 @@ func Test_stripDeclarations(t *testing.T) {
 			root := t.TempDir()
 			write(t, root, ".makefiles/README.md", "# "+localizationMarker+":end\n")
 
-			require.ErrorIs(t, stripDeclarations(root, &strings.Builder{}), markers.ErrBlockNotBegun)
+			require.ErrorIs(t, stripDeclarations(root, &strings.Builder{}, false), markers.ErrBlockNotBegun)
 		})
 	})
 }
@@ -422,11 +502,20 @@ func Test_retiredPaths(t *testing.T) {
 			}, got)
 		})
 
+		t.Run("途中で失敗しても走らせ直せるように、自分と、自分が import するものを最後に置く", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := retiredPaths(newTree(t))
+			require.NoError(t, err)
+			assert.Equal(t, []string{"scripts/setup/replace-module", "scripts/setup/verify-setup"}, got[len(got)-2:])
+		})
+
 		t.Run("使う道具が残らなければ、共有の部品も挙げる", func(t *testing.T) {
 			t.Parallel()
 
 			root := newTree(t)
 			require.NoError(t, os.RemoveAll(filepath.Join(root, "scripts/setup/remove-sample-api")))
+			write(t, root, "scripts/setup/README.md", "# 道具\n")
 
 			got, err := retiredPaths(root)
 			require.NoError(t, err)
@@ -484,15 +573,18 @@ func Test_rewriteBaseline(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("いまの印の行数を書く", func(t *testing.T) {
+		t.Run("消すものを除いた、いまの印の行数を書く", func(t *testing.T) {
 			t.Parallel()
 
 			root := t.TempDir()
 			write(t, root, "a.md", enclosed("sample-api", ""))
 
-			name := filepath.Join(root, "baseline.json")
-			require.NoError(t, rewriteBaseline(root, name))
-			assert.JSONEq(t, `{"a.md": 2}`, read(t, root, "baseline.json"))
+			write(t, root, "gone/a.md", enclosed("sample-api", ""))
+			write(t, root, "gone.md", enclosed("sample-api", ""))
+			write(t, root, markerbaseline.File, "{}")
+
+			require.NoError(t, rewriteBaseline(root, []string{"gone"}))
+			assert.JSONEq(t, `{"a.md": 2, "gone.md": 2}`, read(t, root, markerbaseline.File))
 		})
 	})
 
@@ -502,8 +594,7 @@ func Test_rewriteBaseline(t *testing.T) {
 		t.Run("走査できなければ失敗する", func(t *testing.T) {
 			t.Parallel()
 
-			absent := filepath.Join(t.TempDir(), "absent")
-			require.Error(t, rewriteBaseline(absent, filepath.Join(absent, "baseline.json")))
+			require.ErrorIs(t, rewriteBaseline(filepath.Join(t.TempDir(), "absent"), nil), fs.ErrNotExist)
 		})
 	})
 }

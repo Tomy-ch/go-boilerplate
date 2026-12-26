@@ -9,7 +9,7 @@ SETUP_REPLACE_APP_METADATA = go run ./scripts/setup/replace-app-metadata
 SETUP_REPLACE_REPOSITORY_REFERENCE = go run ./scripts/setup/replace-repository-reference
 SETUP_REPLACE_LICENSE_COPYRIGHT = go run ./scripts/setup/replace-license-copyright
 SETUP_REPLACE_CODEOWNERS = go run ./scripts/setup/replace-codeowners
-SETUP_VERIFY_SETUP = go run ./scripts/setup/verify-setup
+SETUP_VERIFY_SETUP = go run ./scripts/setup/verify-setup $(SETUP_DRY_RUN_FLAG)
 # setup-localize:end
 # boilerplate-only:begin
 SETUP_REMOVE_BOILERPLATE_IDENTITY = go run ./scripts/setup/remove-boilerplate-identity

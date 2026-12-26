@@ -2,10 +2,12 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"io"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 
 	"go-boilerplate/pkg/xerrors"
@@ -28,6 +30,11 @@ var (
 	simpleModule = regexp.MustCompile(`^[0-9A-Za-z_][0-9A-Za-z_.-]*$`)
 )
 
+type names struct {
+	from string
+	to   string
+}
+
 func main() {
 	os.Exit(cliargs.Main(run, os.Args[1:], os.Stdout, os.Stderr))
 }
@@ -39,16 +46,17 @@ func run(root string, args []string, stdout, stderr io.Writer) error {
 		flags.PrintDefaults()
 	}
 
-	names, err := cliargs.Parse(flags, args, 2) //nolint:mnd // 旧と新
+	values, err := cliargs.Parse(flags, args, 2) //nolint:mnd // 旧と新
 	if err != nil {
 		return err
 	}
 
-	if err := checkNames(names[0], names[1]); err != nil {
+	given := names{from: values[0], to: values[1]}
+	if err := checkNames(given); err != nil {
 		return err
 	}
 
-	report, err := replace(root, names[0], names[1], *dryRun)
+	report, err := replace(root, given, *dryRun)
 	if err != nil {
 		return err
 	}
@@ -58,28 +66,31 @@ func run(root string, args []string, stdout, stderr io.Writer) error {
 	return xerrors.Wrap(err, "結果を書き出せません")
 }
 
-func checkNames(oldModule, newModule string) error {
+func checkNames(given names) error {
 	switch {
-	case !simpleModule.MatchString(oldModule):
-		return xerrors.Wrap(errName, fmt.Sprintf("旧モジュール名 %q", oldModule))
-	case !simpleModule.MatchString(newModule):
-		return xerrors.Wrap(errName, fmt.Sprintf("新モジュール名 %q", newModule))
-	case oldModule == newModule:
+	case !simpleModule.MatchString(given.from):
+		return xerrors.Wrap(errName, fmt.Sprintf("旧モジュール名 %q", given.from))
+	case !simpleModule.MatchString(given.to):
+		return xerrors.Wrap(errName, fmt.Sprintf("新モジュール名 %q", given.to))
+	case given.from == given.to:
 		return errSame
-	case strings.Contains(newModule, oldModule):
+	case strings.Contains(given.to, given.from):
 		return xerrors.Wrap(errOverlap, fmt.Sprintf(
 			"新モジュール名 %s は旧モジュール名 %s を含みます。もう一度実行すると名前が重なって増え、置換し残しとも区別できません。"+
-				"example-api や my-service のような名前を指定してください", newModule, oldModule))
+				"example-api や my-service のような名前を指定してください", given.to, given.from))
 	default:
 		return nil
 	}
 }
 
-func replace(root, oldModule, newModule string, dryRun bool) (string, error) {
+func replace(root string, given names, dryRun bool) (string, error) {
 	targets, err := moduletarget.List(root)
 	if err != nil {
 		return "", err
 	}
+
+	// 途中で失敗しても、もう一度走らせて続きから直せるように、この道具のビルドに要るものを最後に書き換える。
+	slices.SortStableFunc(targets, func(a, b string) int { return cmp.Compare(buildOrder(a), buildOrder(b)) })
 
 	var details strings.Builder
 
@@ -89,9 +100,9 @@ func replace(root, oldModule, newModule string, dryRun bool) (string, error) {
 		count := 0
 
 		updated, err := files.Update(root, rel, func(content string) (string, error) {
-			count = strings.Count(content, oldModule)
+			count = strings.Count(content, given.from)
 
-			return strings.ReplaceAll(content, oldModule, newModule), nil
+			return strings.ReplaceAll(content, given.from, given.to), nil
 		}, dryRun)
 		if err != nil {
 			return "", err
@@ -115,4 +126,15 @@ func replace(root, oldModule, newModule string, dryRun bool) (string, error) {
 	}
 
 	return fmt.Sprintf("%s: %dファイル / %d箇所\n", label, changed, total) + details.String(), nil
+}
+
+func buildOrder(rel string) int {
+	switch {
+	case rel == "go.mod":
+		return 2 //nolint:mnd // 最後
+	case strings.HasPrefix(rel, "scripts/"):
+		return 1
+	default:
+		return 0
+	}
 }
