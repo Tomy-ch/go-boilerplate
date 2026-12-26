@@ -520,6 +520,33 @@ func Test_readRefs(t *testing.T) {
 			assert.Equal(t, []string{"./b.yaml"}, got)
 		})
 
+		t.Run("リポジトリの外を指す参照も読む", func(t *testing.T) {
+			t.Parallel()
+
+			parent := t.TempDir()
+			writeFile(t, parent, "shared.yaml", "$ref: ./b.yaml")
+
+			got, err := readRefs(filepath.Join(parent, "repository"), "../shared.yaml")
+
+			require.NoError(t, err)
+			assert.Equal(t, []string{"./b.yaml"}, got)
+		})
+
+		t.Run("リンクは、リンク先を読む", func(t *testing.T) {
+			t.Parallel()
+
+			parent := t.TempDir()
+			root := filepath.Join(parent, "repository")
+			writeFile(t, parent, "shared.yaml", "$ref: ./b.yaml")
+			require.NoError(t, os.Mkdir(root, 0o750))
+			require.NoError(t, os.Symlink("../shared.yaml", filepath.Join(root, "a.yaml")))
+
+			got, err := readRefs(root, "a.yaml")
+
+			require.NoError(t, err)
+			assert.Equal(t, []string{"./b.yaml"}, got)
+		})
+
 		t.Run("ファイルが無ければ、参照も無い", func(t *testing.T) {
 			t.Parallel()
 

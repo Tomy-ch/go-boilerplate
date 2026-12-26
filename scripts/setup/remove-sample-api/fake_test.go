@@ -90,11 +90,10 @@ func lock(t *testing.T, name string, mode fs.FileMode) {
 
 	parent, err := os.OpenRoot(filepath.Dir(name))
 	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, parent.Close()) })
+
 	require.NoError(t, parent.Chmod(filepath.Base(name), mode))
-	t.Cleanup(func() {
-		require.NoError(t, parent.Chmod(filepath.Base(name), 0o700))
-		require.NoError(t, parent.Close())
-	})
+	t.Cleanup(func() { require.NoError(t, parent.Chmod(filepath.Base(name), 0o700)) })
 }
 
 func repository(t *testing.T) string {
