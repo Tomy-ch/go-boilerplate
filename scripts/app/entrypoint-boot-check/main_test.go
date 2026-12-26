@@ -15,8 +15,19 @@ import (
 	"go-boilerplate/pkg/xerrors"
 )
 
+// callsFile は、stubGo の go が、受け取った引数を 1 行ずつ残すファイルの名前。
+const callsFile = "calls"
+
 // errExit は、起動したプロセスが 0 以外で終わったことの代わりに使う失敗。
 var errExit = xerrors.New("exit status 1")
+
+// outcome は、run の結果と、go が受け取った引数。
+type outcome struct {
+	code   int
+	stdout string
+	stderr string
+	calls  string
+}
 
 // checkout は、受け取った引数と output を書いて status で終わるアプリケーションを作り、そのパスを返します。
 func checkout(t *testing.T, status int, output string) string {
@@ -42,17 +53,6 @@ func main() {
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "cmd", "main.go"), []byte(source), 0o600))
 
 	return dir
-}
-
-// callsFile は、stubGo の go が、受け取った引数を 1 行ずつ残すファイルの名前。
-const callsFile = "calls"
-
-// outcome は、run の結果と、go が受け取った引数。
-type outcome struct {
-	code   int
-	stdout string
-	stderr string
-	calls  string
 }
 
 // stubGo は、引数を callsFile に残し、output を書いて status で終わる go を置いたフォルダを返します。

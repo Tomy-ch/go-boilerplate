@@ -18,6 +18,9 @@ import (
 	"go-boilerplate/pkg/xerrors"
 )
 
+// repositoryRoot は、このパッケージのフォルダから見たリポジトリの直下。
+const repositoryRoot = "../../.."
+
 func Test_runShare(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Run("fetchは飛ばしたrunと取得したグラフの鮮度を出す", func(t *testing.T) {
@@ -1145,9 +1148,6 @@ func Test_copyBundleFile(t *testing.T) {
 		})
 	})
 }
-
-// repositoryRoot は、このパッケージのフォルダから見たリポジトリの直下。
-const repositoryRoot = "../../.."
 
 func TestGraphifySourceMake(t *testing.T) {
 	t.Parallel()

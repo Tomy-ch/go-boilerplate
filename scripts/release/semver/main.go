@@ -104,6 +104,11 @@ func parseVersion(raw string) (version, error) {
 	return version{major: components[0], minor: components[1], patch: components[2]}, nil
 }
 
+// String は、版を vX.Y.Z の形で返します。
+func (v version) String() string {
+	return fmt.Sprintf("v%d.%d.%d", v.major, v.minor, v.patch)
+}
+
 // next は、bump の単位で 1 つ繰り上げた版を返します。繰り上げた桁より下は 0 に戻ります。
 // bump は isBumpType が認める値でなければなりません。
 func (v version) next(bump string) version {
@@ -115,9 +120,4 @@ func (v version) next(bump string) version {
 	default:
 		return version{major: v.major, minor: v.minor, patch: v.patch + 1}
 	}
-}
-
-// String は、版を vX.Y.Z の形で返します。
-func (v version) String() string {
-	return fmt.Sprintf("v%d.%d.%d", v.major, v.minor, v.patch)
 }

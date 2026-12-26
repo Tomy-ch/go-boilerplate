@@ -115,14 +115,13 @@ func readLog(t *testing.T, log *os.File) string {
 	return string(content)
 }
 
-//nolint:paralleltest // PORT と TMPDIR をプロセスの環境で渡すため並列にできない
 func Test_bootCheck_run(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Run("ビルドしたサーバが応答すれば、0 を返してサーバを止める", func(t *testing.T) {
 			portFile := filepath.Join(t.TempDir(), "port")
 			// 空きポートを先に選ぶと、サーバが使うまでに別のプロセスに取られる。確認にはテストが応え、実際のポートへ取り次ぐ。
 			port := respond(t, func(w http.ResponseWriter, r *http.Request) {
-				actual, err := os.ReadFile(portFile)
+				actual, err := os.ReadFile(portFile) //nolint:gosec // テストが作った一時ファイル
 				if err != nil || !probeReady(r.Context(), string(actual)) {
 					w.WriteHeader(http.StatusServiceUnavailable)
 				}
@@ -139,7 +138,7 @@ func Test_bootCheck_run(t *testing.T) {
 			assert.Equal(t, 0, code, stderr.String())
 			assert.Contains(t, stdout.String(), "Readiness check OK (HTTP 200)")
 
-			actual, err := os.ReadFile(portFile)
+			actual, err := os.ReadFile(portFile) //nolint:gosec // テストが作った一時ファイル
 			require.NoError(t, err)
 			assert.False(t, probeReady(t.Context(), string(actual)))
 		})

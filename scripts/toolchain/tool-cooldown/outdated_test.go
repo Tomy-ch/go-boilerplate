@@ -850,9 +850,7 @@ func Test_surveyOutdated(t *testing.T) {
 	})
 }
 
-//nolint:paralleltest // t.Setenv を使う小テストがあるため
 func Test_reportOutdated(t *testing.T) {
-	//nolint:paralleltest // t.Setenv を使う小テストがあるため
 	t.Run("正常系", func(t *testing.T) {
 		t.Run("summary-out を指定すれば本文を書き出す", func(t *testing.T) {
 			t.Parallel()
@@ -873,7 +871,6 @@ func Test_reportOutdated(t *testing.T) {
 			assert.Contains(t, string(body), "**1.2.0**")
 		})
 
-		//nolint:paralleltest // t.Setenv を使うため
 		t.Run("一部の上流だけ確認できなければ、残りの更新と件数を渡して通す", func(t *testing.T) {
 			output := filepath.Join(t.TempDir(), "output")
 			t.Setenv("GITHUB_OUTPUT", output)
@@ -915,9 +912,7 @@ func Test_reportOutdated(t *testing.T) {
 		})
 	})
 
-	//nolint:paralleltest // t.Setenv を使う小テストがあるため
 	t.Run("異常系", func(t *testing.T) {
-		//nolint:paralleltest // t.Setenv を使うため
 		t.Run("版の一覧が無い応答ばかりなら、件数を渡さずにエラーを返す", func(t *testing.T) {
 			output := filepath.Join(t.TempDir(), "output")
 			t.Setenv("GITHUB_OUTPUT", output)
@@ -932,7 +927,6 @@ func Test_reportOutdated(t *testing.T) {
 			assert.NoFileExists(t, output, "0 件と渡すと、更新を知らせる issue が閉じる")
 		})
 
-		//nolint:paralleltest // t.Setenv を使うため
 		t.Run("一部の上流を確認できず、残りに更新が無ければ、件数を渡さずにエラーを返す", func(t *testing.T) {
 			output := filepath.Join(t.TempDir(), "output")
 			t.Setenv("GITHUB_OUTPUT", output)

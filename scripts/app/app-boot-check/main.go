@@ -66,7 +66,7 @@ func (c bootCheck) run(ctx context.Context) int {
 
 	dir, err := os.MkdirTemp("", "app-boot-check-")
 	if err != nil {
-		fmt.Fprintln(c.stderr, err)
+		_, _ = fmt.Fprintln(c.stderr, err)
 
 		return 1
 	}
@@ -74,13 +74,13 @@ func (c bootCheck) run(ctx context.Context) int {
 	binary := filepath.Join(dir, "server")
 
 	if err := c.build(ctx, binary); err != nil {
-		fmt.Fprintln(c.stderr, err)
+		_, _ = fmt.Fprintln(c.stderr, err)
 
 		return 1
 	}
 
 	if err := c.boot(ctx, filepath.Join(dir, "server.log"), binary, "serve"); err != nil {
-		fmt.Fprintln(c.stderr, err)
+		_, _ = fmt.Fprintln(c.stderr, err)
 
 		return 1
 	}
@@ -109,7 +109,7 @@ func (c bootCheck) boot(ctx context.Context, logPath string, command ...string) 
 	if err != nil {
 		return xerrors.Wrap(err, "create server log")
 	}
-	defer log.Close()
+	defer func() { _ = log.Close() }()
 
 	serverCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -180,12 +180,12 @@ func waitReady(ctx context.Context, alive func() bool, probe func(context.Contex
 		}
 
 		if probe(ctx) && alive() {
-			fmt.Fprintln(out, "Readiness check OK (HTTP 200)")
+			_, _ = fmt.Fprintln(out, "Readiness check OK (HTTP 200)")
 
 			return true
 		}
 
-		fmt.Fprintf(out, "Waiting for server (%d/%d)\n", attempt, readyAttempts)
+		_, _ = fmt.Fprintf(out, "Waiting for server (%d/%d)\n", attempt, readyAttempts)
 
 		select {
 		case <-ctx.Done():
@@ -212,7 +212,7 @@ func probeReady(ctx context.Context, port string) bool {
 	if err != nil {
 		return false
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 
 	if _, err := io.Copy(io.Discard, res.Body); err != nil {
 		return false

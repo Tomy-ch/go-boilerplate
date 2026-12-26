@@ -25,7 +25,7 @@ func main() {
 // run は、root のアプリケーションで args[0] の入口を確かめ、プロセスの終了コードを返します。
 func run(ctx context.Context, root string, args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 || (args[0] != "job" && args[0] != "worker") {
-		fmt.Fprintln(stderr, "usage: entrypoint-boot-check <job|worker>")
+		_, _ = fmt.Fprintln(stderr, "usage: entrypoint-boot-check <job|worker>")
 
 		return exitUsage
 	}
@@ -33,15 +33,15 @@ func run(ctx context.Context, root string, args []string, stdout, stderr io.Writ
 	entrypoint := args[0]
 	output, bootErr := boot(ctx, root, entrypoint)
 
-	fmt.Fprintf(stdout, "----- %s output -----\n%s\n------------------------\n", entrypoint, output)
+	_, _ = fmt.Fprintf(stdout, "----- %s output -----\n%s\n------------------------\n", entrypoint, output)
 
 	if reason := judge(entrypoint, output, bootErr); reason != "" {
-		fmt.Fprintln(stderr, "FAIL: "+reason)
+		_, _ = fmt.Fprintln(stderr, "FAIL: "+reason)
 
 		return 1
 	}
 
-	fmt.Fprintf(stdout, "OK: the %[1]s entrypoint booted (DI / DB constructed) and correctly rejected an unknown %[1]s\n", entrypoint)
+	_, _ = fmt.Fprintf(stdout, "OK: the %[1]s entrypoint booted (DI / DB constructed) and correctly rejected an unknown %[1]s\n", entrypoint)
 
 	return 0
 }
