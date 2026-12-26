@@ -1,21 +1,40 @@
 package main
 
 import (
-	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go-boilerplate/scripts/lib/workflow"
 )
 
 const (
-	usesLine     = "        uses: ./.github/actions/upsert-pr-comment"
+	usesLine     = "      - uses: ./.github/actions/upsert-pr-comment"
 	interpolated = "          echo \"`${value}`\""
 )
 
-// passThrough は、本文をそのまま渡す呼び出しを 1 つ持つ行を返す。
-func passThrough() []string {
-	return []string{"      - name: comment", usesLine, "        with:", "          marker: x"}
+// source は、run: で shell の行を実行した後に steps の行が続く workflow を返す。shell は 5 行目から始まる。
+func source(shell []string, steps ...string) string {
+	lines := append([]string{"jobs:", "  a:", "    steps:", "      - run: |"}, shell...)
+
+	return strings.Join(append(lines, steps...), "\n") + "\n"
+}
+
+func parse(t *testing.T, path, body string) workflow.File {
+	t.Helper()
+
+	file, err := workflow.Parse(path, body)
+	require.NoError(t, err)
+
+	return file
+}
+
+func step(t *testing.T, lines ...string) workflow.Step {
+	t.Helper()
+
+	return parse(t, "w.yaml", source([]string{"          x"}, lines...)).Jobs[0].Steps[1]
 }
 
 func Test_scanWorkflow(t *testing.T) {
@@ -27,23 +46,23 @@ func Test_scanWorkflow(t *testing.T) {
 		t.Run("違反が無ければ空の一覧を返す", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Empty(t, scanWorkflow("w.yaml", []string{"          echo hello"}, nil))
+			assert.Empty(t, scanWorkflow(parse(t, "w.yaml", source([]string{"          echo hello"}, usesLine)), nil))
 		})
 
 		t.Run("素通し呼び出しが無ければ span を検査しない", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Empty(t, scanWorkflow("w.yaml", []string{interpolated}, nil))
+			assert.Empty(t, scanWorkflow(parse(t, "w.yaml", source([]string{interpolated})), nil))
 		})
 
 		t.Run("除外に載ったファイルは、置き場の違いに関わらず span を検査しない", func(t *testing.T) {
 			t.Parallel()
 
-			lines := append(passThrough(), interpolated)
+			body := source([]string{interpolated}, usesLine)
 			exclusions := []exclusion{{name: "w.yaml", reason: "#123"}}
 
-			assert.Empty(t, scanWorkflow(".github/workflows/w.yaml", lines, exclusions))
-			assert.Empty(t, scanWorkflow("w.yaml", lines, exclusions))
+			assert.Empty(t, scanWorkflow(parse(t, ".github/workflows/w.yaml", body), exclusions))
+			assert.Empty(t, scanWorkflow(parse(t, "w.yaml", body), exclusions))
 		})
 	})
 
@@ -53,17 +72,17 @@ func Test_scanWorkflow(t *testing.T) {
 		t.Run("固定長のフェンスをファイル名と行番号付きで挙げる", func(t *testing.T) {
 			t.Parallel()
 
-			got := scanWorkflow("w.yaml", []string{"          echo '```'"}, nil)
+			got := scanWorkflow(parse(t, "w.yaml", source([]string{"          echo '```'"})), nil)
 
 			assert.Equal(t, []string{
-				"w.yaml:1: 固定長のフェンスを出力しています。本文がこのフェンスを閉じられます: echo '```'",
+				"w.yaml:5: 固定長のフェンスを出力しています。本文がこのフェンスを閉じられます: echo '```'",
 			}, got)
 		})
 
 		t.Run("素通し呼び出しのあるファイルの span 補間を挙げる", func(t *testing.T) {
 			t.Parallel()
 
-			got := scanWorkflow("w.yaml", append(passThrough(), interpolated), nil)
+			got := scanWorkflow(parse(t, "w.yaml", source([]string{interpolated}, usesLine)), nil)
 
 			require.Len(t, got, 1)
 			assert.Contains(t, got[0], "w.yaml:5: ")
@@ -73,26 +92,22 @@ func Test_scanWorkflow(t *testing.T) {
 		t.Run("除外に載っていないファイルは span を検査する", func(t *testing.T) {
 			t.Parallel()
 
-			got := scanWorkflow(
-				".github/workflows/other.yaml",
-				append(passThrough(), interpolated),
-				[]exclusion{{name: "w.yaml", reason: "#123"}},
-			)
+			file := parse(t, ".github/workflows/other.yaml", source([]string{interpolated}, usesLine))
 
-			assert.Len(t, got, 1)
+			assert.Len(t, scanWorkflow(file, []exclusion{{name: "w.yaml", reason: "#123"}}), 1)
 		})
 
 		t.Run("除外に載ったファイルでも、固定長のフェンスは挙げる", func(t *testing.T) {
 			t.Parallel()
 
-			got := scanWorkflow("w.yaml", []string{"          echo '```'"}, []exclusion{{name: "w.yaml", reason: "#123"}})
+			file := parse(t, "w.yaml", source([]string{"          echo '```'"}))
 
-			assert.Len(t, got, 1)
+			assert.Len(t, scanWorkflow(file, []exclusion{{name: "w.yaml", reason: "#123"}}), 1)
 		})
 	})
 }
 
-func Test_extractFenceFor(t *testing.T) {
+func Test_extractFenceFors(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
@@ -101,43 +116,77 @@ func Test_extractFenceFor(t *testing.T) {
 		t.Run("関数本文を字下げを均して取り出す", func(t *testing.T) {
 			t.Parallel()
 
-			got, ok := extractFenceFor([]string{
+			got, err := extractFenceFors([]string{
 				"          fence_for() {", "            local x=1", "          }", "          echo done",
 			})
 
-			require.True(t, ok)
-			assert.Equal(t, "fence_for() {\nlocal x=1\n}", got)
+			require.NoError(t, err)
+			assert.Equal(t, []string{"fence_for() {\nlocal x=1\n}"}, got)
 		})
 
-		t.Run("字下げだけが違う複製を同じ本文として扱う", func(t *testing.T) {
+		t.Run("宣言の空白が違う書き方も、同じ形にそろえて取り出す", func(t *testing.T) {
 			t.Parallel()
 
-			shallow, ok := extractFenceFor([]string{"  fence_for() {", "    local x=1", "  }"})
-			require.True(t, ok)
-			deep, ok := extractFenceFor([]string{"      fence_for() {", "        local x=1", "      }"})
-			require.True(t, ok)
+			got, err := extractFenceFors([]string{"fence_for ( )  { ", "}"})
 
-			assert.Equal(t, shallow, deep)
+			require.NoError(t, err)
+			assert.Equal(t, []string{"fence_for() {\n}"}, got)
+		})
+
+		t.Run("function で始める宣言も取り出す", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := extractFenceFors([]string{"function fence_for {", "}", "function fence_for() {", "}"})
+
+			require.NoError(t, err)
+			assert.Equal(t, []string{"fence_for() {\n}", "fence_for() {\n}"}, got)
+		})
+
+		t.Run("1 つのファイルに複数あれば、すべて取り出す", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := extractFenceFors([]string{"fence_for() {", "a", "}", "fence_for() {", "b", "}"})
+
+			require.NoError(t, err)
+			assert.Equal(t, []string{"fence_for() {\na\n}", "fence_for() {\nb\n}"}, got)
+		})
+
+		t.Run("fence_for を呼ぶだけの行や、名前の続く関数を宣言と見なさない", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := extractFenceFors([]string{"  fence=\"$(fence_for \"$body\")\"", "  fence_for \"$body\"", "  fence_format() {", "  }"})
+
+			require.NoError(t, err)
+			assert.Empty(t, got)
 		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("fence_for を持たない定義は、無いことを返す", func(t *testing.T) {
+		t.Run("閉じられていない宣言を、無いものとして扱わず、行を挙げて失敗する", func(t *testing.T) {
 			t.Parallel()
 
-			_, ok := extractFenceFor([]string{"  echo hi"})
+			_, err := extractFenceFors([]string{"  echo", "  fence_for() {", "    local x=1"})
 
-			assert.False(t, ok)
+			require.ErrorIs(t, err, errFenceFor)
+			require.ErrorContains(t, err, "2 行目")
 		})
 
-		t.Run("閉じられていない fence_for は、無いものとして扱う（半端な本文で突き合わせない）", func(t *testing.T) {
+		t.Run("1 行で書いた宣言は、本体を突き合わせられないので失敗する", func(t *testing.T) {
 			t.Parallel()
 
-			_, ok := extractFenceFor([]string{"  fence_for() {", "    local x=1"})
+			_, err := extractFenceFors([]string{"fence_for() { echo x; }", "}"})
 
-			assert.False(t, ok)
+			require.ErrorIs(t, err, errFenceFor)
+		})
+
+		t.Run("`{` を次の行に書いた宣言は、本体を突き合わせられないので失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := extractFenceFors([]string{"fence_for()", "{", "}"})
+
+			require.ErrorIs(t, err, errFenceFor)
 		})
 	})
 }
@@ -183,10 +232,12 @@ func Test_compareImplementations(t *testing.T) {
 			t.Parallel()
 
 			got := compareImplementations([]implementation{
-				{file: "a.yaml", body: "body"}, {file: "b.yaml", body: "other"}, {file: "c.yaml", body: "another"},
+				{file: "a.yaml", body: "body"}, {file: "b.yaml", body: "other"}, {file: "c.yaml", body: "other"},
 			})
 
-			assert.Len(t, got, 2)
+			require.Len(t, got, 2)
+			assert.Contains(t, got[0], "b.yaml: fence_for の実装が a.yaml と一致しません")
+			assert.Contains(t, got[1], "c.yaml: fence_for の実装が a.yaml と一致しません")
 		})
 	})
 }
@@ -201,6 +252,12 @@ func Test_findFixedFences(t *testing.T) {
 			t.Parallel()
 
 			assert.Equal(t, []hit{{line: 1, text: "echo '```'"}}, findFixedFences([]string{"          echo '```'"}))
+		})
+
+		t.Run("バッククォート 2 個は、フェンスにならないので拾わない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Empty(t, findFixedFences([]string{"          echo '``'"}))
 		})
 
 		t.Run("言語指定付きのフェンスも拾う", func(t *testing.T) {
@@ -260,10 +317,6 @@ func Test_findInterpolatedSpans(t *testing.T) {
 
 			assert.Len(t, findInterpolatedSpans([]string{"          echo \"`$name`\""}), 1)
 		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
 
 		t.Run("規約そのものを説明するコメント行に反応しない", func(t *testing.T) {
 			t.Parallel()
@@ -310,154 +363,41 @@ func Test_hasPassThroughCall(t *testing.T) {
 		t.Run("details-summary の無い呼び出しを素通しと判定する", func(t *testing.T) {
 			t.Parallel()
 
-			assert.True(t, hasPassThroughCall(passThrough()))
+			assert.True(t, hasPassThroughCall(parse(t, "w.yaml", source(nil, usesLine, "        with:", "          marker: x"))))
 		})
 
 		t.Run("details-summary のある呼び出しを素通しと判定しない", func(t *testing.T) {
 			t.Parallel()
 
-			assert.False(t, hasPassThroughCall([]string{
-				"      - name: comment",
-				usesLine,
-				"        with:",
-				"          details-summary: 'log'",
-			}))
+			assert.False(t, hasPassThroughCall(parse(t, "w.yaml", source(nil, usesLine, "        with:", "          details-summary: log"))))
 		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
 
 		t.Run("後続ステップの details-summary を自分のものとして拾わない", func(t *testing.T) {
 			t.Parallel()
 
-			lines := slices.Concat(passThrough(), []string{
-				"      - name: fenced", usesLine, "        with:", "          details-summary: 'log'",
-			})
-
-			assert.True(t, hasPassThroughCall(lines))
+			assert.True(t, hasPassThroughCall(parse(t, "w.yaml", source(nil,
+				usesLine, "        with:", "          marker: x", usesLine, "        with:", "          details-summary: log",
+			))))
 		})
 
-		t.Run("`- uses:` から書き始めたステップでも次のステップで区切る", func(t *testing.T) {
+		t.Run("先の呼び出しが囲まれていても、後続の素通しを見つける", func(t *testing.T) {
 			t.Parallel()
 
-			assert.True(t, hasPassThroughCall([]string{
-				"      - uses: ./.github/actions/upsert-pr-comment",
-				"        with:",
-				"          marker: x",
-				"      - uses: ./.github/actions/upsert-pr-comment",
-				"        with:",
-				"          details-summary: 'log'",
-			}))
+			assert.True(t, hasPassThroughCall(parse(t, "w.yaml", source(nil,
+				usesLine, "        with:", "          details-summary: log", usesLine, "        with:", "          marker: x",
+			))))
 		})
 
-		t.Run("ステップを開く `-` が上に無い呼び出しでも、後続の details-summary を自分のものにしない", func(t *testing.T) {
+		t.Run("2 つ目のジョブの素通しも見つける", func(t *testing.T) {
 			t.Parallel()
 
-			assert.True(t, hasPassThroughCall([]string{
-				"uses: ./.github/actions/upsert-pr-comment",
-				"with:",
-				"- uses: ./.github/actions/upsert-pr-comment",
-				"  with:",
-				"    details-summary: 'log'",
-			}))
+			assert.True(t, hasPassThroughCall(parse(t, "w.yaml", source(nil, "  b:", "    steps:", usesLine))))
 		})
 
 		t.Run("呼び出しが無ければ素通しも無い", func(t *testing.T) {
 			t.Parallel()
 
-			assert.False(t, hasPassThroughCall([]string{"      - uses: actions/checkout@v7"}))
-		})
-	})
-}
-
-func Test_isFenced(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("空行を挟んでも同じステップの details-summary を見つける", func(t *testing.T) {
-			t.Parallel()
-
-			assert.True(t, isFenced([]string{
-				"      - name: comment",
-				usesLine,
-				"",
-				"        with:",
-				"          details-summary: 'log'",
-			}, 1))
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("ステップより浅いキーに出たら、その先の details-summary を見ない", func(t *testing.T) {
-			t.Parallel()
-
-			assert.False(t, isFenced([]string{
-				"      - name: comment",
-				usesLine,
-				"  other:",
-				"          details-summary: 'log'",
-			}, 1))
-		})
-
-		t.Run("最後まで details-summary が無ければ囲まれていない", func(t *testing.T) {
-			t.Parallel()
-
-			assert.False(t, isFenced(passThrough(), 1))
-		})
-	})
-}
-
-func Test_stepIndentOf(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("上へたどり、ステップを開いた `-` の桁を返す", func(t *testing.T) {
-			t.Parallel()
-
-			assert.Equal(t, 6, stepIndentOf(passThrough(), 1))
-		})
-
-		t.Run("その行自身がステップを開いていれば、その `-` の桁を返す", func(t *testing.T) {
-			t.Parallel()
-
-			assert.Equal(t, 4, stepIndentOf([]string{"  - name: a", "    - uses: x"}, 1))
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("ステップを開く `-` が無ければ 0 を返す", func(t *testing.T) {
-			t.Parallel()
-
-			assert.Equal(t, 0, stepIndentOf([]string{"    uses: x"}, 0))
-		})
-	})
-}
-
-func Test_indentOf(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("先頭の空白の数を返す", func(t *testing.T) {
-			t.Parallel()
-
-			assert.Equal(t, 4, indentOf("    a b "))
-		})
-
-		t.Run("ASCII でない空白も 1 文字を 1 と数える", func(t *testing.T) {
-			t.Parallel()
-
-			assert.Equal(t, 2, indentOf("\u3000 a"))
+			assert.False(t, hasPassThroughCall(parse(t, "w.yaml", source(nil, "      - uses: actions/checkout@v7"))))
 		})
 	})
 }
@@ -471,31 +411,50 @@ func Test_fencesBody(t *testing.T) {
 		t.Run("値のある details-summary はアクションにフェンスさせる", func(t *testing.T) {
 			t.Parallel()
 
-			assert.True(t, fencesBody("          details-summary: 'md-lint log'"))
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("details-summary を持たない行は false", func(t *testing.T) {
-			t.Parallel()
-
-			assert.False(t, fencesBody("          marker: '<!-- x -->'"))
+			assert.True(t, fencesBody(step(t, usesLine, "        with:", "          details-summary: 'md-lint log'")))
 		})
 
-		t.Run("空文字の details-summary をフェンス済みと見なさない", func(t *testing.T) {
+		t.Run("uses: より前に書いた details-summary も読む", func(t *testing.T) {
 			t.Parallel()
 
-			assert.False(t, fencesBody("          details-summary: ''"))
-			assert.False(t, fencesBody(`          details-summary: ""`))
-			assert.False(t, fencesBody("          details-summary:"))
+			assert.True(t, fencesBody(step(t,
+				"      - with:", "          details-summary: log", "        uses: ./.github/actions/upsert-pr-comment")))
 		})
 
-		t.Run("式の details-summary は静的に空か判定できないためフェンスされない側へ倒す", func(t *testing.T) {
+		t.Run("details-summary が無ければ、囲まれない", func(t *testing.T) {
 			t.Parallel()
 
-			assert.False(t, fencesBody("          details-summary: ${{ steps.x.outputs.summary }}"))
+			assert.False(t, fencesBody(step(t, usesLine, "        with:", "          marker: x")))
+		})
+
+		t.Run("単引用符の空文字は、囲まれない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, fencesBody(step(t, usesLine, "        with:", "          details-summary: ''")))
+		})
+
+		t.Run("二重引用符の空文字は、囲まれない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, fencesBody(step(t, usesLine, "        with:", "          details-summary: \"\"")))
+		})
+
+		t.Run("値の無い details-summary は、囲まれない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, fencesBody(step(t, usesLine, "        with:", "          details-summary:")))
+		})
+
+		t.Run("空文字の後ろの行末コメントを、値と見なさない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, fencesBody(step(t, usesLine, "        with:", "          details-summary: '' # 本文をそのまま使う")))
+		})
+
+		t.Run("式の details-summary は静的に空か判定できないため、囲まれない側へ倒す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, fencesBody(step(t, usesLine, "        with:", "          details-summary: ${{ steps.x.outputs.summary }}")))
 		})
 	})
 }

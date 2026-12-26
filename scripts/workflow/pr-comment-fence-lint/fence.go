@@ -6,9 +6,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"unicode"
-	"unicode/utf8"
 
+	"go-boilerplate/pkg/xerrors"
 	"go-boilerplate/scripts/lib/workflow"
 )
 
@@ -16,17 +15,16 @@ var (
 	fixedFenceRe = regexp.MustCompile(
 		"(?:^|[" + workflow.Space + "'\"])`{3,}[A-Za-z0-9_-]*['\"]?[" + workflow.Space + "]*$",
 	)
+	// シェルは、関数の宣言を `function` で始める形と、括弧の中や前後に空白を置く形も受け付ける。
 	fenceForRe = regexp.MustCompile(
-		`^[` + workflow.Space + `]*fence_for\(\)[` + workflow.Space + `]*\{$`,
+		`^[` + workflow.Space + `]*(?:function[ \t]+fence_for[ \t]*(?:\([ \t]*\))?|fence_for[ \t]*\([ \t]*\))[ \t]*(.*?)[` +
+			workflow.Space + `]*$`,
 	)
-	detailsSummaryRe = regexp.MustCompile(`^[ \t]*details-summary:[ \t]*([^\r]*)$`)
-	stepBulletRe     = regexp.MustCompile(`^[` + workflow.Space + `]*-[` + workflow.Space + `]`)
-	commentUsesRe    = workflow.UsesPattern(workflow.CommentAction)
 	// シェルの変数展開か printf の変換指定を、バッククォート 1 個の span の中に持つ形。
 	interpolatedSpanRe = regexp.MustCompile("`[^`\n]*(?:\\$\\{|\\$[A-Za-z_]|%[-0-9.*]*[sb])[^`\n]*`")
-
-	emptyValues = []string{"", "''", `""`}
 )
+
+var errFenceFor = xerrors.New("fence_for の宣言を読み取れません（`fence_for() {` で始め、`}` だけの行で閉じてください）")
 
 // exclusion は span の検査から外す workflow。name はファイル名、reason は根拠の issue。
 type exclusion struct {
@@ -46,52 +44,56 @@ type hit struct {
 	text string
 }
 
-// scanWorkflow は workflow 1 本を調べ、フェンスと span の違反を返す。
-//
-// span は、本文をそのまま渡す呼び出しがあるときだけ調べる。`details-summary` を渡す呼び出しでは、
-// アクションが本文に合わせてフェンスの長さを決める。
-func scanWorkflow(file string, lines []string, exclusions []exclusion) []string {
+// scanWorkflow は workflow 1 本の固定長のフェンスを調べ、違反を返す。
+// 除外の一覧に無く、本文をそのまま渡す呼び出しがあるときだけ、ファイル全体の span も調べる。
+func scanWorkflow(file workflow.File, exclusions []exclusion) []string {
 	var violations []string
 
-	for _, h := range findFixedFences(lines) {
+	for _, h := range findFixedFences(file.Lines) {
 		violations = append(violations, fmt.Sprintf(
-			"%s:%d: 固定長のフェンスを出力しています。本文がこのフェンスを閉じられます: %s", file, h.line, h.text,
+			"%s:%d: 固定長のフェンスを出力しています。本文がこのフェンスを閉じられます: %s", file.Path, h.line, h.text,
 		))
 	}
 
-	excluded := slices.ContainsFunc(exclusions, func(e exclusion) bool { return e.name == path.Base(file) })
-	if excluded || !hasPassThroughCall(lines) {
+	excluded := slices.ContainsFunc(exclusions, func(e exclusion) bool { return e.name == path.Base(file.Path) })
+	if excluded || !hasPassThroughCall(file) {
 		return violations
 	}
 
-	for _, h := range findInterpolatedSpans(lines) {
+	for _, h := range findInterpolatedSpans(file.Lines) {
 		violations = append(violations, fmt.Sprintf(
 			"%s:%d: 本文素通しの呼び出しがあるワークフローで、inline code span へ値を補間しています。"+
 				"値に含まれるバッククォート 1 個が span を閉じ、以降が生 Markdown になります: %s",
-			file, h.line, h.text,
+			file.Path, h.line, h.text,
 		))
 	}
 
 	return violations
 }
 
-// extractFenceFor は `fence_for` の実装を、各行の字下げを除いて返す。閉じていなければ無いものとして扱う。
-func extractFenceFor(lines []string) (string, bool) {
-	start := slices.IndexFunc(lines, fenceForRe.MatchString)
-	if start == -1 {
-		return "", false
-	}
-
-	body := []string{strings.TrimSpace(lines[start])}
-	for _, line := range lines[start+1:] {
-		trimmed := strings.TrimSpace(line)
-		body = append(body, trimmed)
-		if trimmed == "}" {
-			return strings.Join(body, "\n"), true
+// extractFenceFors は `fence_for` の実装を、宣言の書き方と各行の字下げをそろえて、書かれた順に返す。
+// 宣言があるのに本体を取り出せなければ、突き合わせから黙って外さず errFenceFor を返す。
+func extractFenceFors(lines []string) ([]string, error) {
+	var bodies []string
+	for start, line := range lines {
+		declaration := fenceForRe.FindStringSubmatch(line)
+		if declaration == nil {
+			continue
 		}
+
+		length := slices.IndexFunc(lines[start+1:], func(l string) bool { return strings.TrimSpace(l) == "}" })
+		if declaration[1] != "{" || length == -1 {
+			return nil, xerrors.Wrap(errFenceFor, fmt.Sprintf("%d 行目", start+1))
+		}
+
+		body := []string{"fence_for() {"}
+		for _, l := range lines[start+1 : start+1+length] {
+			body = append(body, strings.TrimSpace(l))
+		}
+		bodies = append(bodies, strings.Join(append(body, "}"), "\n"))
 	}
 
-	return "", false
+	return bodies, nil
 }
 
 // compareImplementations は、先頭の実装と一致しない `fence_for` を違反として返す。
@@ -110,7 +112,7 @@ func compareImplementations(implementations []implementation) []string {
 	return violations
 }
 
-// findFixedFences は、固定長のフェンスを出力する `echo` の行を返す。変数で組んだ行は含めない。
+// findFixedFences は、行末に固定長のフェンスがある `echo` の行を返す。`${` を含む行は除く。
 func findFixedFences(lines []string) []hit {
 	return findLines(lines, func(text string) bool {
 		return strings.HasPrefix(text, "echo ") && !strings.Contains(text, "${") && fixedFenceRe.MatchString(text)
@@ -136,65 +138,20 @@ func findLines(lines []string, match func(text string) bool) []hit {
 }
 
 // hasPassThroughCall は、本文をフェンスで囲ませずに渡す呼び出しがあるかを返す。
-func hasPassThroughCall(lines []string) bool {
-	for i, line := range lines {
-		if commentUsesRe.MatchString(line) && !isFenced(lines, i) {
-			return true
-		}
-	}
-
-	return false
+func hasPassThroughCall(file workflow.File) bool {
+	return slices.ContainsFunc(file.Jobs, func(job workflow.Job) bool {
+		return slices.ContainsFunc(job.Steps, func(step workflow.Step) bool {
+			return step.Calls(workflow.CommentAction) && !fencesBody(step)
+		})
+	})
 }
 
-// isFenced は、at 行目の `uses:` と同じステップの中に、本文を囲ませる `details-summary` があるかを返す。
-func isFenced(lines []string, at int) bool {
-	stepIndent := stepIndentOf(lines, at)
-
-	for _, line := range lines[at+1:] {
-		if strings.TrimSpace(line) == "" {
-			continue
-		}
-
-		indent := indentOf(line)
-		if indent < stepIndent || (indent == stepIndent && stepBulletRe.MatchString(line)) {
-			return false
-		}
-		if fencesBody(line) {
-			return true
-		}
-	}
-
-	return false
-}
-
-// stepIndentOf は、at 行目を含むステップを開いた `-` の桁を返す。
-//
-// `uses:` の桁で測ると、`- uses:` で始まるステップの終わりを見落とし、次のステップの
-// `details-summary` を自分のものとして拾う。
-func stepIndentOf(lines []string, at int) int {
-	for i := at; i >= 0; i-- {
-		if stepBulletRe.MatchString(lines[i]) {
-			return indentOf(lines[i])
-		}
-	}
-
-	return 0
-}
-
-func indentOf(line string) int {
-	return utf8.RuneCountInString(line) - utf8.RuneCountInString(strings.TrimLeftFunc(line, unicode.IsSpace))
-}
-
-// fencesBody は、その行がアクションに本文を囲ませるかを返す。
+// fencesBody は、そのステップがアクションに本文を囲ませるかを返す。
 //
 // アクションが囲むのは、`details-summary` が空でないときだけ。式は空になるかを静的に決められないので、
 // 囲まれないものとして扱う。
-func fencesBody(line string) bool {
-	m := detailsSummaryRe.FindStringSubmatch(line)
-	if m == nil {
-		return false
-	}
-	value := strings.TrimSpace(m[1])
+func fencesBody(step workflow.Step) bool {
+	summary := step.Field("with").Field("details-summary").Text()
 
-	return !slices.Contains(emptyValues, value) && !strings.Contains(value, "${{")
+	return summary != "" && !strings.Contains(summary, "${{")
 }

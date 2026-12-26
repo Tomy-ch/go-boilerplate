@@ -15,14 +15,17 @@ import (
 	"go-boilerplate/scripts/lib/workflow"
 )
 
+const (
+	cleanWorkflow   = "jobs:\n  a:\n    steps:\n      - uses: ./.github/actions/upsert-pr-comment\n"
+	leakingWorkflow = cleanWorkflow + "        with:\n          token: ${{ secrets.NPM_TOKEN }}\n"
+)
+
 var errWrite = xerrors.New("書けません")
 
-// brokenWriter は、必ず失敗する書き込み先。
 type brokenWriter struct{}
 
 func (brokenWriter) Write([]byte) (int, error) { return 0, errWrite }
 
-// writeFile は root 配下に親ディレクトリごとファイルを作る。
 func writeFile(t *testing.T, root, name, body string) {
 	t.Helper()
 
@@ -30,11 +33,6 @@ func writeFile(t *testing.T, root, name, body string) {
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
 	require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
 }
-
-const (
-	cleanWorkflow   = "jobs:\n  a:\n    steps:\n      - uses: ./.github/actions/upsert-pr-comment\n"
-	leakingWorkflow = cleanWorkflow + "        token: ${{ secrets.NPM_TOKEN }}\n"
-)
 
 func Test_run(t *testing.T) {
 	t.Parallel()
@@ -47,7 +45,7 @@ func Test_run(t *testing.T) {
 
 			root := t.TempDir()
 			writeFile(t, root, ".github/workflows/a.yaml", cleanWorkflow)
-			writeFile(t, root, ".github/workflows/b.yaml", "jobs:\n  b:\n")
+			writeFile(t, root, ".github/workflows/b.yaml", "jobs:\n  b:\n    runs-on: x\n")
 
 			var stdout, stderr strings.Builder
 			err := run(root, &stdout, &stderr)
@@ -74,7 +72,7 @@ func Test_run(t *testing.T) {
 			assert.Empty(t, stdout.String())
 			assert.Equal(t, "✘ pr-comment-secret-lint: 1 件の違反\n\n"+
 				"  .github/workflows/a.yaml\n"+
-				"    :5  ジョブ `a` は ./.github/actions/upsert-pr-comment を使うため `secrets.NPM_TOKEN` を渡せません"+
+				"    :6  ジョブ `a` は ./.github/actions/upsert-pr-comment を使うため `secrets.NPM_TOKEN` を渡せません"+
 				"（マスキングは tee したファイルに効かず、生値が PR コメントに載ります）\n\n"+
 				"検査 1 ワークフロー / 1 ジョブ中 1 件 NG\n", stderr.String())
 		})
@@ -104,7 +102,7 @@ func Test_run(t *testing.T) {
 			t.Parallel()
 
 			root := t.TempDir()
-			writeFile(t, root, ".github/workflows/a.yaml", "jobs:\n  a:\n")
+			writeFile(t, root, ".github/workflows/a.yaml", "jobs:\n  a:\n    runs-on: x\n")
 
 			err := run(root, io.Discard, io.Discard)
 
@@ -121,6 +119,34 @@ func Test_run(t *testing.T) {
 
 			require.ErrorIs(t, err, errWrite)
 			require.NotErrorIs(t, err, lintreport.ErrViolation)
+		})
+
+		t.Run("複数の workflow の違反を、後のもので上書きせずすべて報告する", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			writeFile(t, root, ".github/workflows/a.yaml", leakingWorkflow)
+			writeFile(t, root, ".github/workflows/b.yaml", strings.Replace(leakingWorkflow, "NPM_TOKEN", "OTHER", 1))
+			writeFile(t, root, ".github/workflows/c.yaml", cleanWorkflow)
+
+			var stderr strings.Builder
+			err := run(root, io.Discard, &stderr)
+
+			require.ErrorIs(t, err, lintreport.ErrViolation)
+			assert.Contains(t, stderr.String(), "2 件の違反")
+			assert.Contains(t, stderr.String(), "`secrets.NPM_TOKEN`")
+			assert.Contains(t, stderr.String(), "`secrets.OTHER`")
+		})
+
+		t.Run("成功を報告できなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			writeFile(t, root, ".github/workflows/a.yaml", cleanWorkflow)
+
+			err := run(root, brokenWriter{}, io.Discard)
+
+			require.ErrorIs(t, err, errWrite)
 		})
 	})
 }

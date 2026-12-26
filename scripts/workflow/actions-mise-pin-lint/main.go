@@ -6,11 +6,11 @@ package main
 import (
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"go-boilerplate/pkg/xerrors"
 	"go-boilerplate/scripts/lib/lintreport"
+	"go-boilerplate/scripts/lib/workflow"
 )
 
 const actionFile = ".github/actions/setup-mise/action.yaml"
@@ -23,12 +23,16 @@ func main() {
 
 // run は root 配下の setup-mise を検査し、違反があれば報告して lintreport.ErrViolation を返す。
 func run(root string, stdout, stderr io.Writer) error {
-	source, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(actionFile))) //nolint:gosec // G304: 固定のパスのみ
+	source, err := workflow.ReadFile(root, actionFile)
 	if err != nil {
 		return xerrors.Join(errUnreadable, err)
 	}
+	steps, err := workflow.ParseAction(actionFile, string(source))
+	if err != nil {
+		return err
+	}
 
-	if violations := findViolations(readPin(string(source))); len(violations) > 0 {
+	if violations := findViolations(readPin(steps)); len(violations) > 0 {
 		if err := lintreport.Printf(
 			stderr,
 			"❌ %s の版 / digest / キャッシュキーが揃っていません\n   %s\n",

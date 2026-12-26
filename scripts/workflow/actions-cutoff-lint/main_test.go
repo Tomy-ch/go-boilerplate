@@ -17,12 +17,10 @@ import (
 
 var errWrite = xerrors.New("書けません")
 
-// brokenWriter は、必ず失敗する書き込み先。
 type brokenWriter struct{}
 
 func (brokenWriter) Write([]byte) (int, error) { return 0, errWrite }
 
-// writeFile は root 配下に親ディレクトリごとファイルを作る。
 func writeFile(t *testing.T, root, name, body string) {
 	t.Helper()
 
@@ -116,6 +114,46 @@ func Test_run(t *testing.T) {
 
 			require.ErrorIs(t, err, errWrite)
 			require.NotErrorIs(t, err, lintreport.ErrViolation)
+		})
+
+		t.Run("複数の workflow の違反を、後のもので上書きせずすべて報告する", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			writeFile(t, root, ".github/workflows/a.yaml", healthy("  b:", "    runs-on: x"))
+			writeFile(t, root, ".github/workflows/b.yaml", healthy("  c:", "    runs-on: x"))
+			writeFile(t, root, ".github/workflows/c.yaml", healthy())
+
+			var stderr strings.Builder
+			err := run(root, io.Discard, &stderr)
+
+			require.ErrorIs(t, err, lintreport.ErrViolation)
+			assert.Contains(t, stderr.String(), "2 件の違反")
+			assert.Contains(t, stderr.String(), "ジョブ `b` に timeout-minutes がありません")
+			assert.Contains(t, stderr.String(), "ジョブ `c` に timeout-minutes がありません")
+		})
+
+		t.Run("コメント投稿のステップが 1 件も無ければ、ほかの違反があっても検査できていないことを先に伝える", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			writeFile(t, root, ".github/workflows/a.yaml", "jobs:\n  a:\n    runs-on: x\n")
+
+			err := run(root, io.Discard, io.Discard)
+
+			require.ErrorIs(t, err, errNoCommentSteps)
+			require.NotErrorIs(t, err, lintreport.ErrViolation)
+		})
+
+		t.Run("成功を報告できなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			writeFile(t, root, ".github/workflows/a.yaml", healthy())
+
+			err := run(root, brokenWriter{}, io.Discard)
+
+			require.ErrorIs(t, err, errWrite)
 		})
 	})
 }

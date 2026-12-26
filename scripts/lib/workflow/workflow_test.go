@@ -1,57 +1,106 @@
-package workflow_test
+package workflow
 
 import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-
-	"go-boilerplate/scripts/lib/workflow"
 )
 
-func source(lines ...string) string {
-	return strings.Join(lines, "\n")
-}
+const minimal = "jobs:\n  a:\n    runs-on: x\n"
 
-// split は、jobs を読める本文を切り出した結果を返す。
-func split(t *testing.T, lines ...string) workflow.Split {
+func writeFile(t *testing.T, root, name, body string) {
 	t.Helper()
 
-	got, err := workflow.SplitJobs(source(lines...))
-	require.NoError(t, err)
-
-	return got
+	path := filepath.Join(root, filepath.FromSlash(name))
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
+	require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
 }
 
-// oneJob は、job a だけを持つ workflow の、その job を返す。
-func oneJob(t *testing.T, lines ...string) workflow.Job {
-	t.Helper()
-
-	jobs := split(t, append([]string{"jobs:", "  a:"}, lines...)...).Jobs
-	require.Len(t, jobs, 1)
-
-	return jobs[0]
-}
-
-func jobIDs(jobs []workflow.Job) []string {
-	ids := make([]string, 0, len(jobs))
-	for _, job := range jobs {
-		ids = append(ids, job.ID)
-	}
-
-	return ids
-}
-
-// writeWorkflow は root 配下に workflow の置き場ごとファイルを作る。
 func writeWorkflow(t *testing.T, root, name, body string) {
 	t.Helper()
 
-	dir := filepath.Join(root, filepath.FromSlash(workflow.Dir))
-	require.NoError(t, os.MkdirAll(dir, 0o750))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(body), 0o600))
+	writeFile(t, root, Dir+"/"+name, body)
+}
+
+// linkOutside は、root の外にあるファイルを指すリンクを root 配下の name に作る。
+func linkOutside(t *testing.T, root, name string) {
+	t.Helper()
+
+	outside := t.TempDir()
+	writeFile(t, outside, "secret", minimal)
+	link := filepath.Join(root, filepath.FromSlash(name))
+	require.NoError(t, os.MkdirAll(filepath.Dir(link), 0o750))
+	require.NoError(t, os.Symlink(filepath.Join(outside, "secret"), link))
+}
+
+func parse(t *testing.T, lines ...string) File {
+	t.Helper()
+
+	file, err := Parse("w.yaml", strings.Join(lines, "\n"))
+	require.NoError(t, err)
+
+	return file
+}
+
+func Test_Step_Calls(t *testing.T) {
+	t.Parallel()
+
+	calls := func(t *testing.T, uses string) bool {
+		t.Helper()
+
+		return Step{Node: document(t, uses)}.Calls(CommentAction)
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("引用符の無い値に当たる", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, calls(t, "uses: ./.github/actions/upsert-pr-comment # 投稿"))
+		})
+
+		t.Run("引用符付きの値に当たる", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, calls(t, "uses: './.github/actions/upsert-pr-comment'"))
+		})
+
+		t.Run("末尾に / があっても当たる", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, calls(t, "uses: ./.github/actions/upsert-pr-comment/"))
+		})
+
+		t.Run("途中に余分な . があっても当たる", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, calls(t, "uses: ././.github//actions/upsert-pr-comment"))
+		})
+
+		t.Run("名前の続きがある別のアクションには当たらない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, calls(t, "uses: ./.github/actions/upsert-pr-comment-v2"))
+		})
+
+		t.Run("パス中のドットを任意の文字として扱わない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, calls(t, "uses: ./Xgithub/actions/upsert-pr-comment"))
+		})
+
+		t.Run("uses: の無いステップには当たらない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, calls(t, "run: ./.github/actions/upsert-pr-comment"))
+		})
+	})
 }
 
 func Test_Load(t *testing.T) {
@@ -64,17 +113,17 @@ func Test_Load(t *testing.T) {
 			t.Parallel()
 
 			root := t.TempDir()
-			writeWorkflow(t, root, "b.yml", "b")
-			writeWorkflow(t, root, "a.yaml", "a")
+			writeWorkflow(t, root, "b.yml", minimal)
+			writeWorkflow(t, root, "a.yaml", minimal)
 			writeWorkflow(t, root, "README.md", "x")
 
-			got, err := workflow.Load(root)
+			got, err := Load(root)
 
 			require.NoError(t, err)
-			assert.Equal(t, []workflow.File{
-				{Path: ".github/workflows/a.yaml", Source: "a"},
-				{Path: ".github/workflows/b.yml", Source: "b"},
-			}, got)
+			require.Len(t, got, 2)
+			assert.Equal(t, ".github/workflows/a.yaml", got[0].Path)
+			assert.Equal(t, ".github/workflows/b.yml", got[1].Path)
+			assert.Equal(t, "a", got[1].Jobs[0].ID)
 		})
 	})
 
@@ -84,9 +133,9 @@ func Test_Load(t *testing.T) {
 		t.Run("置き場が無ければ対象なしとして失敗する", func(t *testing.T) {
 			t.Parallel()
 
-			_, err := workflow.Load(t.TempDir())
+			_, err := Load(t.TempDir())
 
-			require.ErrorIs(t, err, workflow.ErrNoWorkflows)
+			require.ErrorIs(t, err, ErrNoWorkflows)
 		})
 
 		t.Run("置き場に workflow が 1 本も無ければ対象なしとして失敗する", func(t *testing.T) {
@@ -95,34 +144,174 @@ func Test_Load(t *testing.T) {
 			root := t.TempDir()
 			writeWorkflow(t, root, "README.md", "x")
 
-			_, err := workflow.Load(root)
+			_, err := Load(root)
 
-			require.ErrorIs(t, err, workflow.ErrNoWorkflows)
+			require.ErrorIs(t, err, ErrNoWorkflows)
 		})
 
 		t.Run("置き場を一覧できなければ、対象なしと区別して失敗する", func(t *testing.T) {
 			t.Parallel()
 
 			root := t.TempDir()
-			require.NoError(t, os.MkdirAll(filepath.Join(root, ".github"), 0o750))
-			require.NoError(t, os.WriteFile(filepath.Join(root, ".github", "workflows"), []byte("x"), 0o600))
+			writeFile(t, root, Dir, "x")
 
-			_, err := workflow.Load(root)
+			_, err := Load(root)
 
-			require.ErrorContains(t, err, "read .github/workflows")
-			require.NotErrorIs(t, err, workflow.ErrNoWorkflows)
+			var pathError *os.PathError
+			require.ErrorAs(t, err, &pathError)
+			require.NotErrorIs(t, err, ErrNoWorkflows)
 		})
 
 		t.Run("読めない workflow を飛ばさず、その名前を挙げて失敗する", func(t *testing.T) {
 			t.Parallel()
 
 			root := t.TempDir()
-			writeWorkflow(t, root, "a.yaml", "a")
+			writeWorkflow(t, root, "a.yaml", minimal)
 			require.NoError(t, os.Mkdir(filepath.Join(root, ".github", "workflows", "b.yaml"), 0o750))
 
-			_, err := workflow.Load(root)
+			_, err := Load(root)
 
+			require.ErrorIs(t, err, syscall.EISDIR)
 			require.ErrorContains(t, err, "read .github/workflows/b.yaml")
+		})
+
+		t.Run("中身の無い workflow を、検査済みに数えず失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			writeWorkflow(t, root, "a.yaml", minimal)
+			writeWorkflow(t, root, "b.yaml", "")
+
+			_, err := Load(root)
+
+			require.ErrorIs(t, err, errDocuments)
+			require.ErrorContains(t, err, ".github/workflows/b.yaml")
+		})
+	})
+}
+
+func Test_listNames(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("置き場にある名前を、種類を選ばずに返す", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			writeWorkflow(t, root, "a.yaml", "x")
+			writeWorkflow(t, root, "README.md", "x")
+
+			got, err := listNames(root)
+
+			require.NoError(t, err)
+			assert.ElementsMatch(t, []string{"a.yaml", "README.md"}, got)
+		})
+
+		t.Run("置き場が無ければ空を返す", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := listNames(t.TempDir())
+
+			require.NoError(t, err)
+			assert.Empty(t, got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("置き場がフォルダでなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			writeFile(t, root, Dir, "x")
+
+			_, err := listNames(root)
+
+			require.ErrorIs(t, err, syscall.ENOTDIR)
+			require.ErrorContains(t, err, "read .github/workflows")
+		})
+
+		t.Run("置き場がリポジトリの外を指すリンクなら失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			linkOutside(t, root, Dir)
+
+			_, err := listNames(root)
+
+			require.ErrorContains(t, err, "path escapes from parent")
+		})
+	})
+}
+
+func Test_ReadFile(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("リポジトリの中のファイルを読む", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			writeFile(t, root, "a/b.yaml", "x")
+
+			got, err := ReadFile(root, "a/b.yaml")
+
+			require.NoError(t, err)
+			assert.Equal(t, "x", string(got))
+		})
+
+		t.Run("リポジトリの中を指すリンクはたどる", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			writeFile(t, root, "b.yaml", "x")
+			require.NoError(t, os.Symlink("b.yaml", filepath.Join(root, "a.yaml")))
+
+			got, err := ReadFile(root, "a.yaml")
+
+			require.NoError(t, err)
+			assert.Equal(t, "x", string(got))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("ファイルが無ければ、その名前を挙げて失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := ReadFile(t.TempDir(), "a.yaml")
+
+			require.ErrorIs(t, err, os.ErrNotExist)
+			require.ErrorContains(t, err, "read a.yaml")
+		})
+
+		t.Run("フォルダなら失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			require.NoError(t, os.Mkdir(filepath.Join(root, "a.yaml"), 0o750))
+
+			_, err := ReadFile(root, "a.yaml")
+
+			require.ErrorIs(t, err, syscall.EISDIR)
+		})
+
+		t.Run("リポジトリの外を指すリンクは、先を読まずに失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			linkOutside(t, root, "a.yaml")
+
+			got, err := ReadFile(root, "a.yaml")
+
+			require.ErrorContains(t, err, "path escapes from parent")
+			assert.Empty(t, got)
 		})
 	})
 }
@@ -136,7 +325,7 @@ func Test_SelectFiles(t *testing.T) {
 		t.Run("yaml と yml の双方を選ぶ", func(t *testing.T) {
 			t.Parallel()
 
-			got := workflow.SelectFiles([]string{"a.yaml", "b.yml"}, ".github/workflows")
+			got := SelectFiles([]string{"a.yaml", "b.yml"}, ".github/workflows")
 
 			assert.Equal(t, []string{".github/workflows/a.yaml", ".github/workflows/b.yml"}, got)
 		})
@@ -144,276 +333,244 @@ func Test_SelectFiles(t *testing.T) {
 		t.Run("読み取り順に依らず名前順へ整列する", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, []string{"d/a.yaml", "d/b.yaml"}, workflow.SelectFiles([]string{"b.yaml", "a.yaml"}, "d"))
+			assert.Equal(t, []string{"d/a.yaml", "d/b.yaml"}, SelectFiles([]string{"b.yaml", "a.yaml"}, "d"))
 		})
 
 		t.Run("渡されたディレクトリを前置したパスを返す", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, []string{"some/dir/a.yaml"}, workflow.SelectFiles([]string{"a.yaml"}, "some/dir"))
+			assert.Equal(t, []string{"some/dir/a.yaml"}, SelectFiles([]string{"a.yaml"}, "some/dir"))
 		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
 
 		t.Run("ワークフローでない拡張子は選ばない", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Empty(t, workflow.SelectFiles([]string{"README.md", "a.yaml.bak", "notes.txt"}, "d"))
+			assert.Empty(t, SelectFiles([]string{"README.md", "a.yaml.bak", "notes.txt"}, "d"))
 		})
 
 		t.Run("空のディレクトリは空を返す", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Empty(t, workflow.SelectFiles(nil, "d"))
+			assert.Empty(t, SelectFiles(nil, "d"))
 		})
 	})
 }
 
-func Test_UsesPattern(t *testing.T) {
+func Test_Parse(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("引用符の有無に関わらず当たる", func(t *testing.T) {
+		t.Run("パス、元の行、定義の全体、ジョブを渡す", func(t *testing.T) {
 			t.Parallel()
 
-			pattern := workflow.UsesPattern(workflow.CommentAction)
+			got := parse(t, "name: X", "jobs:", "  build:", "    runs-on: x")
 
-			assert.Regexp(t, pattern, "        uses: ./.github/actions/upsert-pr-comment")
-			assert.Regexp(t, pattern, "        uses: './.github/actions/upsert-pr-comment'")
-			assert.Regexp(t, pattern, `        uses: "./.github/actions/upsert-pr-comment"`)
-		})
-
-		t.Run("行末コメント付きでも当たる", func(t *testing.T) {
-			t.Parallel()
-
-			assert.Regexp(t, workflow.UsesPattern(workflow.CommentAction), "        uses: ./.github/actions/upsert-pr-comment # 投稿")
+			assert.Equal(t, "w.yaml", got.Path)
+			assert.Equal(t, []string{"name: X", "jobs:", "  build:", "    runs-on: x"}, got.Lines)
+			assert.Equal(t, "X", got.Root.Field("name").Text())
+			require.Len(t, got.Jobs, 1)
+			assert.Equal(t, "build", got.Jobs[0].ID)
 		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("パス中のドットを任意文字として扱わない", func(t *testing.T) {
+		t.Run("YAML として読めなければ、パスを挙げて失敗する", func(t *testing.T) {
 			t.Parallel()
 
-			assert.NotRegexp(t, workflow.UsesPattern(workflow.CommentAction), "        uses: ./Xgithub/actions/upsert-pr-comment")
+			_, err := Parse("w.yaml", "jobs: [")
+
+			require.ErrorContains(t, err, "w.yaml: parse: yaml: ")
 		})
 
-		t.Run("名前の続きがある別のアクションには当たらない", func(t *testing.T) {
+		t.Run("ジョブが無ければ、パスを挙げて失敗する", func(t *testing.T) {
 			t.Parallel()
 
-			assert.NotRegexp(t, workflow.UsesPattern(workflow.CommentAction), "        uses: ./.github/actions/upsert-pr-comment-v2")
+			_, err := Parse("w.yaml", "name: X")
+
+			require.ErrorIs(t, err, ErrNoJobs)
+			require.ErrorContains(t, err, "w.yaml")
 		})
 	})
 }
 
-func Test_StepUsesPattern(t *testing.T) {
+func Test_ParseAction(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("ステップ先頭とキー位置の両方に当たる", func(t *testing.T) {
+		t.Run("runs.steps のステップを返す", func(t *testing.T) {
 			t.Parallel()
 
-			pattern := workflow.StepUsesPattern(workflow.CommentAction)
+			got, err := ParseAction("action.yaml", "runs:\n  steps:\n    - run: x\n")
 
-			assert.Regexp(t, pattern, "      - uses: ./.github/actions/upsert-pr-comment")
-			assert.Regexp(t, pattern, "        uses: ./.github/actions/upsert-pr-comment")
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("ステップ以外の桁に当たらない", func(t *testing.T) {
-			t.Parallel()
-
-			assert.NotRegexp(t, workflow.StepUsesPattern(workflow.CommentAction), "    uses: ./.github/actions/upsert-pr-comment")
-		})
-	})
-}
-
-func Test_SplitJobs(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("ジョブ id と見出しの行番号、本文を行番号付きで取り出す", func(t *testing.T) {
-			t.Parallel()
-
-			got := split(t, "name: X", "jobs:", "  build:", "    runs-on: x")
-
-			assert.Equal(t, []workflow.Job{
-				{ID: "build", Number: 3, Lines: []workflow.Line{{Number: 4, Text: "    runs-on: x"}}},
-			}, got.Jobs)
-		})
-
-		t.Run("引用符付きのジョブ id を読む", func(t *testing.T) {
-			t.Parallel()
-
-			single := split(t, "jobs:", "  'build':", "    runs-on: x")
-			double := split(t, "jobs:", `  "build":`, "    runs-on: x")
-
-			assert.Equal(t, []string{"build"}, jobIDs(single.Jobs))
-			assert.Equal(t, []string{"build"}, jobIDs(double.Jobs))
-		})
-
-		t.Run("行末コメント付きのジョブ id を読む", func(t *testing.T) {
-			t.Parallel()
-
-			got := split(t, "jobs:", "  build: # メイン", "    runs-on: x")
-
-			assert.Equal(t, []string{"build"}, jobIDs(got.Jobs))
-		})
-
-		t.Run("行末コメント付きの jobs: を見つける", func(t *testing.T) {
-			t.Parallel()
-
-			got := split(t, "jobs: # 一覧", "  build:", "    runs-on: x")
-
-			assert.Equal(t, []string{"build"}, jobIDs(got.Jobs))
-		})
-
-		t.Run("複数ジョブを順に切り出す", func(t *testing.T) {
-			t.Parallel()
-
-			got := split(t, "jobs:", "  a:", "    runs-on: x", "  b:", "    runs-on: y")
-
-			assert.Equal(t, []workflow.Job{
-				{ID: "a", Number: 2, Lines: []workflow.Line{{Number: 3, Text: "    runs-on: x"}}},
-				{ID: "b", Number: 4, Lines: []workflow.Line{{Number: 5, Text: "    runs-on: y"}}},
-			}, got.Jobs)
-		})
-
-		t.Run("jobs: より前の行を Preamble に入れる", func(t *testing.T) {
-			t.Parallel()
-
-			got := split(t, "env:", "  TOKEN: x", "jobs:", "  a:", "    runs-on: x")
-
-			assert.Equal(t, []workflow.Line{{Number: 1, Text: "env:"}, {Number: 2, Text: "  TOKEN: x"}}, got.Preamble)
-		})
-
-		t.Run("jobs: の後ろに戻ったトップレベルキーも Preamble に入れる", func(t *testing.T) {
-			t.Parallel()
-
-			got := split(t, "jobs:", "  a:", "    runs-on: x", "env:", "  TOKEN: y")
-
-			assert.Equal(t, []workflow.Job{
-				{ID: "a", Number: 2, Lines: []workflow.Line{{Number: 3, Text: "    runs-on: x"}}},
-			}, got.Jobs)
-			assert.Equal(t, []workflow.Line{{Number: 4, Text: "env:"}, {Number: 5, Text: "  TOKEN: y"}}, got.Preamble)
-		})
-
-		t.Run("桁 0 のコメント行では jobs: を打ち切らない", func(t *testing.T) {
-			t.Parallel()
-
-			got := split(t, "jobs:", "  a:", "    runs-on: x", "# 区切り", "  b:", "    runs-on: y")
-
-			assert.Equal(t, []string{"a", "b"}, jobIDs(got.Jobs))
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("jobs: が無いことを空のジョブ列と区別する", func(t *testing.T) {
-			t.Parallel()
-
-			_, err := workflow.SplitJobs(source("name: X", "on: push"))
-
-			require.ErrorIs(t, err, workflow.ErrNoJobs)
-		})
-
-		t.Run("改行が CRLF のファイルは、読めたことにせず失敗する", func(t *testing.T) {
-			t.Parallel()
-
-			_, err := workflow.SplitJobs("jobs: # 一覧\r\n  a:\r\n")
-
-			require.ErrorIs(t, err, workflow.ErrNoJobs)
-		})
-
-		t.Run("ジョブ見出しより前の行はどのジョブにも入れない", func(t *testing.T) {
-			t.Parallel()
-
-			got := split(t, "jobs:", "  # 説明だけ", "  a:", "    runs-on: x")
-
-			assert.Equal(t, []workflow.Job{
-				{ID: "a", Number: 3, Lines: []workflow.Line{{Number: 4, Text: "    runs-on: x"}}},
-			}, got.Jobs)
-		})
-
-		t.Run("ジョブ id に使えない文字を含む見出しをジョブにしない", func(t *testing.T) {
-			t.Parallel()
-
-			assert.Empty(t, split(t, "jobs:", "  a.b:", "    runs-on: x").Jobs)
-		})
-	})
-}
-
-func Test_SplitSteps(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("`- ` を境にステップを切り出す", func(t *testing.T) {
-			t.Parallel()
-
-			got := workflow.SplitSteps(oneJob(t, "    steps:", "      - uses: x", "      - run: y"))
-
-			assert.Equal(t, []workflow.Step{
-				{Number: 4, Lines: []workflow.Line{{Number: 4, Text: "      - uses: x"}}},
-				{Number: 5, Lines: []workflow.Line{{Number: 5, Text: "      - run: y"}}},
-			}, got)
-		})
-
-		t.Run("ステップの続き行を同じステップに含める", func(t *testing.T) {
-			t.Parallel()
-
-			got := workflow.SplitSteps(oneJob(t, "    steps:", "      - uses: x", "        with:", "          k: v"))
-
+			require.NoError(t, err)
 			require.Len(t, got, 1)
-			assert.Len(t, got[0].Lines, 3)
-		})
-
-		t.Run("steps: と同じかそれより浅いキーでステップ列を終える", func(t *testing.T) {
-			t.Parallel()
-
-			got := workflow.SplitSteps(oneJob(t, "    steps:", "      - uses: x", "    timeout-minutes: 10"))
-
-			assert.Equal(t, []workflow.Step{{Number: 4, Lines: []workflow.Line{{Number: 4, Text: "      - uses: x"}}}}, got)
-		})
-
-		t.Run("浅い桁のコメント行ではステップ列を終えない", func(t *testing.T) {
-			t.Parallel()
-
-			got := workflow.SplitSteps(oneJob(t, "    steps:", "      - uses: x", "    # 区切り", "      - run: y"))
-
-			assert.Len(t, got, 2)
+			assert.Equal(t, "x", got[0].Field("run").Text())
 		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("最初のステップより前の行はどのステップにも入れない", func(t *testing.T) {
+		t.Run("YAML として読めなければ、パスを挙げて失敗する", func(t *testing.T) {
 			t.Parallel()
 
-			got := workflow.SplitSteps(oneJob(t, "    steps:", "      # 先頭の説明", "      - uses: x"))
+			_, err := ParseAction("action.yaml", "runs: [")
 
-			assert.Equal(t, []workflow.Step{{Number: 5, Lines: []workflow.Line{{Number: 5, Text: "      - uses: x"}}}}, got)
+			require.ErrorContains(t, err, "action.yaml: parse: yaml: ")
 		})
 
-		t.Run("steps: を持たないジョブは空を返す", func(t *testing.T) {
+		t.Run("ステップの形が違えば、パスを挙げて失敗する", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Empty(t, workflow.SplitSteps(oneJob(t, "    uses: ./x.yaml")))
+			_, err := ParseAction("action.yaml", "runs:\n  steps: x\n")
+
+			require.ErrorIs(t, err, ErrShape)
+			require.ErrorContains(t, err, "action.yaml")
+		})
+	})
+}
+
+func Test_readJobs(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("ジョブの id、見出しの行、中身を、書かれた順に返す", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := readJobs(document(t, "jobs: # 一覧", "  a: # 主", "    runs-on: x", "# 区切り", "  'b':", "    steps: [{run: y}]"))
+
+			require.NoError(t, err)
+			require.Len(t, got, 2)
+			assert.Equal(t, "a", got[0].ID)
+			assert.Equal(t, 2, got[0].Line)
+			assert.Equal(t, "x", got[0].Field("runs-on").Text())
+			assert.Empty(t, got[0].Steps)
+			assert.Equal(t, "b", got[1].ID)
+			assert.Equal(t, 5, got[1].Line)
+			assert.Len(t, got[1].Steps, 1)
+		})
+
+		t.Run("字下げが 4 桁のジョブも読む", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := readJobs(document(t, "jobs:", "    a:", "        steps:", "            - run: x"))
+
+			require.NoError(t, err)
+			require.Len(t, got, 1)
+			assert.Len(t, got[0].Steps, 1)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("jobs: が無ければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := readJobs(document(t, "on: push"))
+
+			require.ErrorIs(t, err, ErrNoJobs)
+		})
+
+		t.Run("jobs: が空なら失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := readJobs(document(t, "jobs: {}"))
+
+			require.ErrorIs(t, err, ErrNoJobs)
+		})
+
+		t.Run("中身の無いジョブを読み飛ばさず、行を挙げて失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := readJobs(document(t, "jobs:", "  a:", "    runs-on: x", "  b:"))
+
+			require.ErrorIs(t, err, ErrShape)
+			require.ErrorContains(t, err, "4 行目: ジョブがマップではありません")
+		})
+
+		t.Run("ステップを読めないジョブがあれば失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := readJobs(document(t, "jobs:", "  a:", "    steps: x"))
+
+			require.ErrorIs(t, err, ErrShape)
+		})
+	})
+}
+
+func Test_readSteps(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("ステップを、最初のキーの行と一緒に返す", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := readSteps(document(t, "steps:", "  # 先頭の説明", "  - uses: x", "    with:", "      k: v", "  - run: y"))
+
+			require.NoError(t, err)
+			require.Len(t, got, 2)
+			assert.Equal(t, 3, got[0].Line)
+			assert.Equal(t, "v", got[0].Field("with").Field("k").Text())
+			assert.Equal(t, 6, got[1].Line)
+		})
+
+		t.Run("steps: が無ければ空を返す", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := readSteps(document(t, "uses: ./x.yaml"))
+
+			require.NoError(t, err)
+			assert.Empty(t, got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("steps: の値が無ければ、ステップの無い形と区別して失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := readSteps(document(t, "steps:"))
+
+			require.ErrorIs(t, err, ErrShape)
+			require.ErrorContains(t, err, "1 行目: steps: が列ではありません")
+		})
+
+		t.Run("マップでないステップがあれば、行を挙げて失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := readSteps(document(t, "steps:", "  - run: x", "  - y"))
+
+			require.ErrorIs(t, err, ErrShape)
+			require.ErrorContains(t, err, "3 行目: ステップがマップではありません")
+		})
+	})
+}
+
+func Test_shapeError(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("行と理由を持つ ErrShape を返す", func(t *testing.T) {
+			t.Parallel()
+
+			err := shapeError(3, "理由")
+
+			require.ErrorIs(t, err, ErrShape)
+			assert.Equal(t, "3 行目: 理由: 定義の形が違います", err.Error())
 		})
 	})
 }

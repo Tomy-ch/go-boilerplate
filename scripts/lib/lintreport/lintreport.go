@@ -29,7 +29,7 @@ type Finding struct {
 	Message string
 }
 
-// Format は、違反をファイルごとの見出しにまとめた文字列を返す。並びは渡された順のまま。
+// Format は、違反を渡された順に並べ、ファイルが変わるたびに見出しを付けた文字列を返す。
 func Format(findings []Finding) string {
 	var lines []string
 

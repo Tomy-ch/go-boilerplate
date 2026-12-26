@@ -15,14 +15,18 @@ import (
 	"go-boilerplate/scripts/lib/workflow"
 )
 
+const (
+	scanRuleset = `[{"rules": [{"type": "required_status_checks",` +
+		` "parameters": {"required_status_checks": [{"context": "scan"}]}}]}]`
+	scanWorkflow = "on:\n  pull_request:\n\njobs:\n  scan:\n    steps: []\n"
+)
+
 var errWrite = xerrors.New("書けません")
 
-// brokenWriter は、必ず失敗する書き込み先。
 type brokenWriter struct{}
 
 func (brokenWriter) Write([]byte) (int, error) { return 0, errWrite }
 
-// writeFile は root 配下に親ディレクトリごとファイルを作る。
 func writeFile(t *testing.T, root, name, body string) {
 	t.Helper()
 
@@ -30,12 +34,6 @@ func writeFile(t *testing.T, root, name, body string) {
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
 	require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
 }
-
-const (
-	scanRuleset = `[{"rules": [{"type": "required_status_checks",` +
-		` "parameters": {"required_status_checks": [{"context": "scan"}]}}]}]`
-	scanWorkflow = "on:\n  pull_request:\n\njobs:\n  scan:\n    steps: []\n"
-)
 
 func Test_run(t *testing.T) {
 	t.Parallel()
@@ -67,7 +65,7 @@ func Test_run(t *testing.T) {
 
 			root := t.TempDir()
 			writeFile(t, root, rulesetFile, scanRuleset)
-			writeFile(t, root, ".github/workflows/other.yaml", "jobs:\n  other:\n")
+			writeFile(t, root, ".github/workflows/other.yaml", "jobs:\n  other:\n    runs-on: x\n")
 
 			var stdout, stderr strings.Builder
 			err := run(root, &stdout, &stderr)
@@ -120,12 +118,24 @@ func Test_run(t *testing.T) {
 
 			root := t.TempDir()
 			writeFile(t, root, rulesetFile, scanRuleset)
-			writeFile(t, root, ".github/workflows/other.yaml", "jobs:\n  other:\n")
+			writeFile(t, root, ".github/workflows/other.yaml", "jobs:\n  other:\n    runs-on: x\n")
 
 			err := run(root, brokenWriter{}, brokenWriter{})
 
 			require.ErrorIs(t, err, errWrite)
 			require.NotErrorIs(t, err, lintreport.ErrViolation)
+		})
+
+		t.Run("成功を報告できなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			writeFile(t, root, rulesetFile, scanRuleset)
+			writeFile(t, root, ".github/workflows/scan.yaml", scanWorkflow)
+
+			err := run(root, brokenWriter{}, io.Discard)
+
+			require.ErrorIs(t, err, errWrite)
 		})
 	})
 }

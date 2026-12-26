@@ -14,7 +14,6 @@ import (
 
 var errWrite = xerrors.New("書けません")
 
-// brokenWriter は、必ず失敗する書き込み先。
 type brokenWriter struct{}
 
 func (brokenWriter) Write([]byte) (int, error) { return 0, errWrite }
@@ -77,10 +76,6 @@ func Test_Format(t *testing.T) {
 
 			assert.Equal(t, 2, strings.Count(got, "  a.yaml\n"))
 		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
 
 		t.Run("違反が無ければ空文字を返す", func(t *testing.T) {
 			t.Parallel()

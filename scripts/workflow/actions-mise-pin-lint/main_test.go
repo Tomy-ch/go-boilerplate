@@ -16,17 +16,14 @@ import (
 
 var errWrite = xerrors.New("書けません")
 
-// brokenWriter は、必ず失敗する書き込み先。
 type brokenWriter struct{}
 
 func (brokenWriter) Write([]byte) (int, error) { return 0, errWrite }
 
-// writeAction は root 配下に setup-mise の定義を作る。
-func writeAction(t *testing.T, root, cacheKey string) {
+func writeAction(t *testing.T, root, body string) {
 	t.Helper()
 
 	path := filepath.Join(root, filepath.FromSlash(actionFile))
-	body := "key: " + cacheKey + "\nMISE_VERSION: " + version + "\nMISE_SHA256: " + digest + "\n"
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
 	require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
 }
@@ -41,7 +38,7 @@ func Test_run(t *testing.T) {
 			t.Parallel()
 
 			root := t.TempDir()
-			writeAction(t, root, goodKey)
+			writeAction(t, root, action(goodKey))
 
 			var stdout, stderr strings.Builder
 			err := run(root, &stdout, &stderr)
@@ -59,7 +56,7 @@ func Test_run(t *testing.T) {
 			t.Parallel()
 
 			root := t.TempDir()
-			writeAction(t, root, "mise-old")
+			writeAction(t, root, action("mise-old"))
 
 			var stdout, stderr strings.Builder
 			err := run(root, &stdout, &stderr)
@@ -84,12 +81,35 @@ func Test_run(t *testing.T) {
 			t.Parallel()
 
 			root := t.TempDir()
-			writeAction(t, root, "mise-old")
+			writeAction(t, root, action("mise-old"))
 
 			err := run(root, brokenWriter{}, brokenWriter{})
 
 			require.ErrorIs(t, err, errWrite)
 			require.NotErrorIs(t, err, lintreport.ErrViolation)
+		})
+
+		t.Run("定義が壊れていれば、3 つの値が読めても失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			writeAction(t, root, action(goodKey)+"broken: [\n")
+
+			err := run(root, io.Discard, io.Discard)
+
+			require.ErrorContains(t, err, actionFile+": parse: yaml: ")
+			require.NotErrorIs(t, err, lintreport.ErrViolation)
+		})
+
+		t.Run("成功を報告できなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			writeAction(t, root, action(goodKey))
+
+			err := run(root, brokenWriter{}, io.Discard)
+
+			require.ErrorIs(t, err, errWrite)
 		})
 	})
 }

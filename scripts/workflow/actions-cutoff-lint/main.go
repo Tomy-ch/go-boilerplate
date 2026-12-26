@@ -36,16 +36,12 @@ func run(root string, stdout, stderr io.Writer) error {
 
 	var total scan
 	for _, file := range files {
-		result, err := scanWorkflow(file)
-		if err != nil {
-			return xerrors.Wrap(err, file.Path)
-		}
+		result := scanWorkflow(file)
 		total.findings = append(total.findings, result.findings...)
 		total.jobs += result.jobs
 		total.steps += result.steps
 	}
 
-	// 規約が守られていれば必ず 1 件以上になる。0 件は、アクションの移動や書式の変化で照合が外れた状態。
 	if total.steps == 0 {
 		return errNoCommentSteps
 	}

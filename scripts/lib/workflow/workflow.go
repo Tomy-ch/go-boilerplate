@@ -1,14 +1,14 @@
-// Package workflow は、GitHub Actions の workflow 定義を行と桁で読むための切り出しを 1 箇所へ集める。
-//
-// YAML として解釈しないのは、報告に元の行番号が要り、コメントを含む元の書き方も見る検査があるため。
+// Package workflow は、GitHub Actions の workflow と composite action の定義を読み、ジョブ、ステップ、
+// 値を元の行番号と一緒に渡す。
 package workflow
 
 import (
+	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -25,69 +25,53 @@ const (
 	Space = `\s\v\x{00A0}\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}\x{FEFF}`
 )
 
-// trailing は、キーや値の後ろに許す空白と行末コメント。
-const trailing = `[ \t]*(?:#[^\r]*)?$`
-
 var (
 	// ErrNoWorkflows は、検査の対象になる workflow が 1 本も無いことを表す。
 	ErrNoWorkflows = xerrors.New(Dir + "/ のワークフローが 0 件です（リポジトリルートで実行してください。" +
 		"ワークフローを持たないリポジトリなら、この検査を呼ぶ make のターゲットから外してください）")
-	// ErrNoJobs は、workflow から `jobs:` を読み取れないことを表す。
-	ErrNoJobs = xerrors.New("jobs: が見つかりません")
+	// ErrNoJobs は、workflow の `jobs:` にジョブが 1 つも無いことを表す。
+	ErrNoJobs = xerrors.New("jobs: にジョブがありません")
+	// ErrShape は、ジョブやステップが、読み取れる形で書かれていないことを表す。
+	ErrShape = xerrors.New("定義の形が違います")
 )
 
-var (
-	jobsKeyRe    = regexp.MustCompile(`^jobs:` + trailing)
-	jobHeaderRe  = regexp.MustCompile(`^ {2}(?:"([A-Za-z0-9_-]+)"|'([A-Za-z0-9_-]+)'|([A-Za-z0-9_-]+)):` + trailing)
-	stepsKeyRe   = regexp.MustCompile(`^ {4}steps:` + trailing)
-	stepItemRe   = regexp.MustCompile(`^ {6}- `)
-	topLevelRe   = regexp.MustCompile(`^[^#` + Space + `]`)
-	stepsEndRe   = regexp.MustCompile(`^ {0,4}[^#` + Space + `]`)
-	workflowExts = []string{".yaml", ".yml"}
-)
+var workflowExts = []string{".yaml", ".yml"}
 
 // File は workflow 定義 1 本。Path はリポジトリのルートからの `/` 区切りの相対パス。
 type File struct {
-	Path   string
-	Source string
-}
-
-// Line は 1 行とその行番号（1 始まり）。
-type Line struct {
-	Number int
-	Text   string
-}
-
-// Job は `jobs:` 直下の 1 ジョブ。Number は見出し行の行番号で、Lines は見出し行を含まない。
-type Job struct {
-	ID     string
-	Number int
-	Lines  []Line
-}
-
-// Step は `steps:` 配下の 1 ステップ。Number は `- ` で始まる先頭行の行番号。
-type Step struct {
-	Number int
-	Lines  []Line
-}
-
-// Split は workflow をジョブに切り出した結果。
-type Split struct {
+	Path string
+	// Lines は元のファイルの全行。
+	Lines []string
+	// Root は定義の全体。
+	Root Node
 	Jobs []Job
-	// Preamble は `jobs:` の外側の行。トップレベルの `env:` のように、どのジョブにも届くものを含む。
-	Preamble []Line
 }
 
-// Load は root 配下の workflow 定義をすべて読む。1 本も無ければ ErrNoWorkflows を返す。
-func Load(root string) ([]File, error) {
-	entries, err := os.ReadDir(filepath.Join(root, filepath.FromSlash(Dir)))
-	if err != nil && !xerrors.Is(err, fs.ErrNotExist) {
-		return nil, xerrors.Wrap(err, "read "+Dir)
-	}
+// Job は `jobs:` 直下の 1 ジョブ。Line は見出しの行。
+type Job struct {
+	Node
 
-	names := make([]string, 0, len(entries))
-	for _, entry := range entries {
-		names = append(names, entry.Name())
+	ID    string
+	Steps []Step
+}
+
+// Step は `steps:` 配下の 1 ステップ。Line は最初のキーの行。
+type Step struct {
+	Node
+}
+
+// Calls は、ステップが action を呼ぶかを返す。末尾の `/` のような、パスの書き方の違いは区別しない。
+func (s Step) Calls(action string) bool {
+	uses := s.Field("uses").Text()
+
+	return uses != "" && path.Clean(uses) == path.Clean(action)
+}
+
+// Load は root 配下の workflow 定義をすべて、名前順に読む。1 本も無ければ ErrNoWorkflows を返す。
+func Load(root string) ([]File, error) {
+	names, err := listNames(root)
+	if err != nil {
+		return nil, err
 	}
 
 	paths := SelectFiles(names, Dir)
@@ -97,14 +81,47 @@ func Load(root string) ([]File, error) {
 
 	files := make([]File, 0, len(paths))
 	for _, rel := range paths {
-		body, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel))) //nolint:gosec // G304: 走査結果のみ
+		body, err := ReadFile(root, rel)
 		if err != nil {
-			return nil, xerrors.Wrap(err, "read "+rel)
+			return nil, err
 		}
-		files = append(files, File{Path: rel, Source: string(body)})
+		file, err := Parse(rel, string(body))
+		if err != nil {
+			return nil, err
+		}
+		files = append(files, file)
 	}
 
 	return files, nil
+}
+
+// listNames は workflow の置き場にある名前を返す。置き場が無ければ空を返す。
+func listNames(root string) ([]string, error) {
+	dir, err := os.OpenInRoot(root, filepath.FromSlash(Dir))
+	if xerrors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, xerrors.Wrap(err, "read "+Dir)
+	}
+	defer func() { _ = dir.Close() }()
+
+	names, err := dir.Readdirnames(-1)
+
+	return names, xerrors.Wrap(err, "read "+Dir)
+}
+
+// ReadFile は root 配下の rel を読む。root の外を指すシンボリックリンクはたどらずに失敗する。
+func ReadFile(root, rel string) ([]byte, error) {
+	file, err := os.OpenInRoot(root, filepath.FromSlash(rel))
+	if err != nil {
+		return nil, xerrors.Wrap(err, "read "+rel)
+	}
+	defer func() { _ = file.Close() }()
+
+	body, err := io.ReadAll(file)
+
+	return body, xerrors.Wrap(err, "read "+rel)
 }
 
 // SelectFiles は、names のうち workflow 定義のものを名前順に並べ、dir を前に付けて返す。
@@ -120,70 +137,77 @@ func SelectFiles(names []string, dir string) []string {
 	return selected
 }
 
-// UsesPattern は、`uses:` に action を指定した行へ当たる正規表現を返す。
-func UsesPattern(action string) *regexp.Regexp {
-	return regexp.MustCompile(`uses:[ \t]*["']?` + regexp.QuoteMeta(action) + `["']?` + trailing)
+// Parse は workflow の本文 source を読む。ジョブを 1 つも読み取れなければ ErrNoJobs を返し、
+// 読み取れないジョブやステップがあれば、読み飛ばさず ErrShape を返す。rel はエラーと File に載せるパス。
+func Parse(rel, source string) (File, error) {
+	root, err := parseDocument(source)
+	if err != nil {
+		return File{}, xerrors.Wrap(err, rel)
+	}
+
+	jobs, err := readJobs(root)
+	if err != nil {
+		return File{}, xerrors.Wrap(err, rel)
+	}
+
+	return File{Path: rel, Lines: strings.Split(source, "\n"), Root: root, Jobs: jobs}, nil
 }
 
-// StepUsesPattern は UsesPattern のうち、ステップのキーの桁に書かれた行だけに当たる正規表現を返す。
-func StepUsesPattern(action string) *regexp.Regexp {
-	return regexp.MustCompile(`^(?: {6}- | {8})` + UsesPattern(action).String())
+// ParseAction は composite action の本文 source を読み、`runs.steps` のステップを返す。
+func ParseAction(rel, source string) ([]Step, error) {
+	root, err := parseDocument(source)
+	if err != nil {
+		return nil, xerrors.Wrap(err, rel)
+	}
+
+	steps, err := readSteps(root.Field("runs"))
+
+	return steps, xerrors.Wrap(err, rel)
 }
 
-// SplitJobs は、workflow の本文をジョブに切り出す。`jobs:` が無ければ ErrNoJobs を返す。
-func SplitJobs(source string) (Split, error) {
-	texts := strings.Split(source, "\n")
-	lines := make([]Line, 0, len(texts))
-	for i, text := range texts {
-		lines = append(lines, Line{Number: i + 1, Text: text})
+func readJobs(root Node) ([]Job, error) {
+	entries := root.Field("jobs").entries()
+	if len(entries) == 0 {
+		return nil, ErrNoJobs
 	}
 
-	start := slices.IndexFunc(lines, func(line Line) bool { return jobsKeyRe.MatchString(line.Text) })
-	if start == -1 {
-		return Split{}, ErrNoJobs
-	}
-
-	body := lines[start+1:]
-	end := slices.IndexFunc(body, func(line Line) bool { return topLevelRe.MatchString(line.Text) })
-	if end == -1 {
-		end = len(body)
-	}
-
-	var jobs []Job
-	for _, line := range body[:end] {
-		if m := jobHeaderRe.FindStringSubmatch(line.Text); m != nil {
-			jobs = append(jobs, Job{ID: m[1] + m[2] + m[3], Number: line.Number})
-			continue
+	jobs := make([]Job, 0, len(entries))
+	for _, e := range entries {
+		if e.value.entries() == nil {
+			return nil, shapeError(e.key.Line, "ジョブがマップではありません")
 		}
-		if len(jobs) > 0 {
-			current := &jobs[len(jobs)-1]
-			current.Lines = append(current.Lines, line)
+		steps, err := readSteps(e.value)
+		if err != nil {
+			return nil, err
 		}
+		jobs = append(jobs, Job{Node: Node{Line: e.key.Line, yaml: e.value.yaml}, ID: e.key.Text(), Steps: steps})
 	}
 
-	return Split{Jobs: jobs, Preamble: slices.Concat(lines[:start], body[end:])}, nil
+	return jobs, nil
 }
 
-// SplitSteps は、ジョブの本文をステップに切り出す。`steps:` が無ければ空を返す。
-func SplitSteps(job Job) []Step {
-	start := slices.IndexFunc(job.Lines, func(line Line) bool { return stepsKeyRe.MatchString(line.Text) })
-	if start == -1 {
-		return nil
+// readSteps は owner の `steps:` を読む。`steps:` が無ければ空を返す。
+func readSteps(owner Node) ([]Step, error) {
+	list := owner.Field("steps")
+	if list.yaml == nil {
+		return nil, nil
+	}
+	items := list.items()
+	if items == nil {
+		return nil, shapeError(list.Line, "steps: が列ではありません")
 	}
 
-	var steps []Step
-	for _, line := range job.Lines[start+1:] {
-		if stepsEndRe.MatchString(line.Text) {
-			break
+	steps := make([]Step, 0, len(items))
+	for _, item := range items {
+		if item.entries() == nil {
+			return nil, shapeError(item.Line, "ステップがマップではありません")
 		}
-		if stepItemRe.MatchString(line.Text) {
-			steps = append(steps, Step{Number: line.Number})
-		}
-		if len(steps) > 0 {
-			current := &steps[len(steps)-1]
-			current.Lines = append(current.Lines, line)
-		}
+		steps = append(steps, Step{Node: item})
 	}
 
-	return steps
+	return steps, nil
+}
+
+func shapeError(line int, problem string) error {
+	return xerrors.Wrap(ErrShape, fmt.Sprintf("%d 行目: %s", line, problem))
 }

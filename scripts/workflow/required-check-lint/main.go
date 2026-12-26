@@ -5,7 +5,6 @@ package main
 import (
 	"io"
 	"os"
-	"path/filepath"
 
 	"go-boilerplate/pkg/xerrors"
 	"go-boilerplate/scripts/lib/lintreport"
@@ -36,11 +35,7 @@ func run(root string, stdout, stderr io.Writer) error {
 		return err
 	}
 
-	findings, err := checkRequiredChecks(contexts, files)
-	if err != nil {
-		return err
-	}
-	if len(findings) > 0 {
+	if findings := checkRequiredChecks(contexts, files); len(findings) > 0 {
 		if err := lintreport.Printf(
 			stderr, "✘ %s: %d 件の不整合\n\n%s\n", toolName, len(findings), lintreport.Format(findings),
 		); err != nil {
@@ -58,9 +53,9 @@ func run(root string, stdout, stderr io.Writer) error {
 // loadContexts は、root 配下の ruleset が必須とする検査の名前を、重複を除いて返す。
 // 1 件も無ければ errNoChecks を返す。
 func loadContexts(root string) ([]string, error) {
-	body, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rulesetFile))) //nolint:gosec // G304: 固定のパスのみ
+	body, err := workflow.ReadFile(root, rulesetFile)
 	if err != nil {
-		return nil, xerrors.Wrap(err, "read "+rulesetFile)
+		return nil, err
 	}
 
 	contexts, err := parseContexts(body)

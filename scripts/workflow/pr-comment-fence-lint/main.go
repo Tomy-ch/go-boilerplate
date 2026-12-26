@@ -18,6 +18,7 @@ import (
 	"os"
 	"strings"
 
+	"go-boilerplate/pkg/xerrors"
 	"go-boilerplate/scripts/lib/lintreport"
 	"go-boilerplate/scripts/lib/workflow"
 )
@@ -45,9 +46,12 @@ func run(root string, exclusions []exclusion, stdout, stderr io.Writer) error {
 		implementations []implementation
 	)
 	for _, file := range files {
-		lines := strings.Split(file.Source, "\n")
-		violations = append(violations, scanWorkflow(file.Path, lines, exclusions)...)
-		if body, ok := extractFenceFor(lines); ok {
+		violations = append(violations, scanWorkflow(file, exclusions)...)
+		bodies, err := extractFenceFors(file.Lines)
+		if err != nil {
+			return xerrors.Wrap(err, file.Path)
+		}
+		for _, body := range bodies {
 			implementations = append(implementations, implementation{file: file.Path, body: body})
 		}
 	}
@@ -63,7 +67,6 @@ func run(root string, exclusions []exclusion, stdout, stderr io.Writer) error {
 		return lintreport.ErrViolation
 	}
 
-	// 除外したファイルを、検査して問題が無かったものと見分けられるようにする。
 	for _, e := range exclusions {
 		if err := lintreport.Printf(stdout, "- span 検査を除外: %s — %s\n", e.name, e.reason); err != nil {
 			return err

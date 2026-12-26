@@ -15,14 +15,34 @@ import (
 	"go-boilerplate/scripts/lib/workflow"
 )
 
+const (
+	fenceForBody = "jobs:\n  a:\n    steps:\n      - run: |\n" +
+		"          fence_for() {\n            local x=1\n          }\n"
+	plain = "jobs:\n  a:\n    runs-on: x\n"
+)
+
 var errWrite = xerrors.New("書けません")
 
-// brokenWriter は、必ず失敗する書き込み先。
 type brokenWriter struct{}
 
 func (brokenWriter) Write([]byte) (int, error) { return 0, errWrite }
 
-// writeFile は root 配下に親ディレクトリごとファイルを作る。
+// failFirstWriter は、最初の書き込みだけが失敗する書き込み先。
+type failFirstWriter struct {
+	failed  bool
+	written strings.Builder
+}
+
+func (w *failFirstWriter) Write(p []byte) (int, error) {
+	if !w.failed {
+		w.failed = true
+
+		return 0, errWrite
+	}
+
+	return w.written.Write(p)
+}
+
 func writeFile(t *testing.T, root, name, body string) {
 	t.Helper()
 
@@ -30,8 +50,6 @@ func writeFile(t *testing.T, root, name, body string) {
 	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
 	require.NoError(t, os.WriteFile(path, []byte(body), 0o600))
 }
-
-const fenceForBody = "          fence_for() {\n            local x=1\n          }\n"
 
 func Test_run(t *testing.T) {
 	t.Parallel()
@@ -45,7 +63,7 @@ func Test_run(t *testing.T) {
 			root := t.TempDir()
 			writeFile(t, root, ".github/workflows/a.yaml", fenceForBody)
 			writeFile(t, root, ".github/workflows/b.yaml", fenceForBody)
-			writeFile(t, root, ".github/workflows/c.yaml", "name: X\n")
+			writeFile(t, root, ".github/workflows/c.yaml", plain)
 
 			var stdout, stderr strings.Builder
 			err := run(root, nil, &stdout, &stderr)
@@ -59,7 +77,7 @@ func Test_run(t *testing.T) {
 			t.Parallel()
 
 			root := t.TempDir()
-			writeFile(t, root, ".github/workflows/w.yaml", strings.Join(append(passThrough(), interpolated), "\n"))
+			writeFile(t, root, ".github/workflows/w.yaml", source([]string{interpolated}, usesLine))
 
 			var stdout strings.Builder
 			err := run(root, []exclusion{{name: "w.yaml", reason: "#123"}}, &stdout, io.Discard)
@@ -85,7 +103,7 @@ func Test_run(t *testing.T) {
 
 			require.ErrorIs(t, err, lintreport.ErrViolation)
 			assert.Empty(t, stdout.String())
-			assert.Equal(t, "✗ .github/workflows/a.yaml:4: 固定長のフェンスを出力しています。本文がこのフェンスを閉じられます: echo '```'\n"+
+			assert.Equal(t, "✗ .github/workflows/a.yaml:8: 固定長のフェンスを出力しています。本文がこのフェンスを閉じられます: echo '```'\n"+
 				"✗ .github/workflows/b.yaml: fence_for の実装が .github/workflows/a.yaml と一致しません。"+
 				"フェンス長の計算は全複製で同一である必要があります\n\n"+
 				"✗ pr-comment-fence-lint: 2 件の違反があります\n", stderr.String())
@@ -103,7 +121,7 @@ func Test_run(t *testing.T) {
 			t.Parallel()
 
 			root := t.TempDir()
-			writeFile(t, root, ".github/workflows/a.yaml", "          echo '```'\n")
+			writeFile(t, root, ".github/workflows/a.yaml", source([]string{"          echo '```'"}))
 
 			err := run(root, nil, brokenWriter{}, brokenWriter{})
 
@@ -111,16 +129,82 @@ func Test_run(t *testing.T) {
 			require.NotErrorIs(t, err, lintreport.ErrViolation)
 		})
 
-		t.Run("除外を報告できなければ失敗する", func(t *testing.T) {
+		t.Run("除外を報告できなければ、成功を報告せずに失敗する", func(t *testing.T) {
 			t.Parallel()
 
 			root := t.TempDir()
-			writeFile(t, root, ".github/workflows/a.yaml", "name: X\n")
+			writeFile(t, root, ".github/workflows/a.yaml", plain)
 
-			err := run(root, []exclusion{{name: "w.yaml", reason: "#123"}}, brokenWriter{}, brokenWriter{})
+			var stdout failFirstWriter
+			err := run(root, []exclusion{{name: "w.yaml", reason: "#123"}}, &stdout, io.Discard)
 
 			require.ErrorIs(t, err, errWrite)
+			assert.Empty(t, stdout.written.String())
+		})
+
+		t.Run("素通しの呼び出しがある workflow の span 補間だけでも、違反として報告する", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			writeFile(t, root, ".github/workflows/a.yaml", source([]string{interpolated}, usesLine))
+
+			var stderr strings.Builder
+			err := run(root, nil, io.Discard, &stderr)
+
+			require.ErrorIs(t, err, lintreport.ErrViolation)
+			assert.Contains(t, stderr.String(), "a.yaml:5: 本文素通しの呼び出し")
+		})
+
+		t.Run("中身の無い workflow があれば、検査済みに数えず失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			writeFile(t, root, ".github/workflows/a.yaml", plain)
+			writeFile(t, root, ".github/workflows/b.yaml", "")
+
+			var stdout strings.Builder
+			err := run(root, nil, &stdout, io.Discard)
+
+			require.ErrorContains(t, err, ".github/workflows/b.yaml")
 			require.NotErrorIs(t, err, lintreport.ErrViolation)
+			assert.Empty(t, stdout.String())
+		})
+
+		t.Run("宣言の書き方が違う fence_for も突き合わせる", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			writeFile(t, root, ".github/workflows/a.yaml", fenceForBody)
+			writeFile(t, root, ".github/workflows/b.yaml", strings.NewReplacer("fence_for()", "fence_for ()", "x=1", "x=2").Replace(fenceForBody))
+
+			var stderr strings.Builder
+			err := run(root, nil, io.Discard, &stderr)
+
+			require.ErrorIs(t, err, lintreport.ErrViolation)
+			assert.Contains(t, stderr.String(), "b.yaml: fence_for の実装が .github/workflows/a.yaml と一致しません")
+		})
+
+		t.Run("読み取れない fence_for があれば、その workflow を挙げて失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			writeFile(t, root, ".github/workflows/a.yaml", source([]string{"          fence_for() { echo x; }"}))
+
+			err := run(root, nil, io.Discard, io.Discard)
+
+			require.ErrorIs(t, err, errFenceFor)
+			require.ErrorContains(t, err, ".github/workflows/a.yaml")
+		})
+
+		t.Run("成功を報告できなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			writeFile(t, root, ".github/workflows/a.yaml", plain)
+
+			err := run(root, nil, brokenWriter{}, io.Discard)
+
+			require.ErrorIs(t, err, errWrite)
 		})
 	})
 }
