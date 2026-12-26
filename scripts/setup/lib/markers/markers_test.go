@@ -306,6 +306,137 @@ func Test_Strip(t *testing.T) {
 	})
 }
 
+func Test_Keep(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("区間の中身を残し、印の行だけを落とす", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := Keep(doc("a", "# m:begin", "b", "# m:end", "c"), "m")
+			require.NoError(t, err)
+			assert.Equal(t, doc("a", "b", "c"), got.Content)
+			assert.Equal(t, 2, got.Removed)
+		})
+
+		t.Run("置換は有効側を残し、退避コメントを落とす", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := Keep(doc("# m:replace-begin", "A", "# m:replace-with", "# = B", "# m:replace-end"), "m")
+			require.NoError(t, err)
+			assert.Equal(t, "A", got.Content)
+			assert.Equal(t, 4, got.Removed)
+		})
+
+		t.Run("落とす退避側の行の形は確かめない", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := Keep(doc("# m:replace-begin", "A", "# m:replace-with", "B", "# m:replace-end"), "m")
+			require.NoError(t, err)
+			assert.Equal(t, "A", got.Content)
+		})
+
+		t.Run("コメントの行の印は、行の残りごと落とす", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := Keep("  lang: \"ja\", // m:line 説明", "m")
+			require.NoError(t, err)
+			assert.Equal(t, "  lang: \"ja\",", got.Content)
+			assert.Equal(t, 0, got.Removed)
+		})
+
+		t.Run("HTML コメントの行の印は、その範囲だけを抜く", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := Keep("| x | 説明。 <!-- m:line --> |", "m")
+			require.NoError(t, err)
+			assert.Equal(t, "| x | 説明。 |", got.Content)
+		})
+
+		t.Run("入れ子の区間も中身を残す", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := Keep(doc("# m:begin", "a", "# m:begin", "b", "# m:end", "# m:end"), "m")
+			require.NoError(t, err)
+			assert.Equal(t, doc("a", "b"), got.Content)
+		})
+
+		t.Run("区間の中の行の印は、そのまま残す", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := Keep(doc("# m:begin", "a # m:line", "# m:end"), "m")
+			require.NoError(t, err)
+			assert.Equal(t, "a # m:line", got.Content)
+		})
+
+		t.Run("別名の印には反応しない", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := Keep(doc("a", "# other:begin", "b", "# other:end"), "m")
+			require.NoError(t, err)
+			assert.Equal(t, doc("a", "# other:begin", "b", "# other:end"), got.Content)
+			assert.Equal(t, 0, got.Removed)
+		})
+
+		t.Run("印を落とした継ぎ目の、重なった空行を 1 つにする", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := Keep(doc("a", "", "# m:begin", "", "b", "# m:end"), "m")
+			require.NoError(t, err)
+			assert.Equal(t, doc("a", "", "b"), got.Content)
+			assert.Equal(t, 3, got.Removed)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("閉じていない区間を拒む", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := Keep(doc("# m:begin", "a"), "m")
+			require.ErrorIs(t, err, ErrBlockNotEnded)
+		})
+
+		t.Run("閉じていない置換を拒む", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := Keep(doc("# m:replace-begin", "a", "# m:replace-with", "# = a"), "m")
+			require.ErrorIs(t, err, ErrReplaceNotEnded)
+		})
+	})
+}
+
+func Test_convert(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("渡した走査の向きに従う", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := convert("a # m:line", scanner{marker: "m", keeping: true, patterns: compile("m")})
+			require.NoError(t, err)
+			assert.Equal(t, Result{Content: "a", Removed: 0}, got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("誤りのときは途中の本文を返さない", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := convert(doc("a", "# m:end"), scanner{marker: "m", patterns: compile("m")})
+			require.ErrorIs(t, err, ErrBlockNotBegun)
+			assert.Zero(t, got)
+		})
+	})
+}
+
 func Test_compile(t *testing.T) {
 	t.Parallel()
 
@@ -325,6 +456,10 @@ func Test_compile(t *testing.T) {
 			assert.True(t, got.replaceEnd.MatchString("# m:replace-end"))
 			assert.False(t, got.blockBegin.MatchString("# m:replace-begin"))
 			assert.False(t, got.blockEnd.MatchString("# m:replace-end"))
+			assert.True(t, got.lineComment.MatchString("x // m:line rest"))
+			assert.False(t, got.lineComment.MatchString("x <!-- m:line -->"))
+			assert.True(t, got.lineHTML.MatchString("x <!-- m:line -->"))
+			assert.False(t, got.lineHTML.MatchString("x // m:line"))
 		})
 	})
 }
@@ -379,6 +514,46 @@ func Test_scanner_resolve(t *testing.T) {
 			_, kept, err := scan.resolve("text")
 			require.ErrorIs(t, err, ErrNotSubstitute)
 			assert.False(t, kept)
+		})
+	})
+}
+
+func Test_scanner_dropLineMarker(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("コメントの印の前の空白も落とす", func(t *testing.T) {
+			t.Parallel()
+
+			scan := scanner{marker: "m", patterns: compile("m")}
+
+			assert.Equal(t, "a", scan.dropLineMarker("a \t# m:line rest"))
+		})
+
+		t.Run("HTML コメントは後ろの本文を残す", func(t *testing.T) {
+			t.Parallel()
+
+			scan := scanner{marker: "m", patterns: compile("m")}
+
+			assert.Equal(t, "| a |", scan.dropLineMarker("| a <!-- m:line --> |"))
+		})
+
+		t.Run("HTML コメントは最初の 1 つだけを抜く", func(t *testing.T) {
+			t.Parallel()
+
+			scan := scanner{marker: "m", patterns: compile("m")}
+
+			assert.Equal(t, "a b <!-- m:line -->", scan.dropLineMarker("a <!-- m:line --> b <!-- m:line -->"))
+		})
+
+		t.Run("コメント記号と印の間が全角の空白なら、行を変えない", func(t *testing.T) {
+			t.Parallel()
+
+			scan := scanner{marker: "m", patterns: compile("m")}
+
+			assert.Equal(t, "a //　m:line", scan.dropLineMarker("a //　m:line"))
 		})
 	})
 }

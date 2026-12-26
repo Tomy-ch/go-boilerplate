@@ -330,9 +330,9 @@ func Test_checksRange(t *testing.T) {
 
 			content := `{"nested":{"checks":[1]}, "checks" : [2, 3] , "z":0}`
 
-			start, end, err := checksRange(content)
+			at, err := checksRange(content)
 			require.NoError(t, err)
-			assert.Equal(t, "[2, 3]", content[start:end])
+			assert.Equal(t, "[2, 3]", content[at.start:at.end])
 		})
 	})
 
@@ -342,49 +342,49 @@ func Test_checksRange(t *testing.T) {
 		t.Run("空", func(t *testing.T) {
 			t.Parallel()
 
-			_, _, err := checksRange(``)
+			_, err := checksRange(``)
 			require.ErrorIs(t, err, io.EOF)
 		})
 
 		t.Run("オブジェクトでない", func(t *testing.T) {
 			t.Parallel()
 
-			_, _, err := checksRange(`[]`)
+			_, err := checksRange(`[]`)
 			require.ErrorIs(t, err, errNotObject)
 		})
 
 		t.Run("キーが文字列でない", func(t *testing.T) {
 			t.Parallel()
 
-			_, _, err := checksRange(`{1:2}`)
+			_, err := checksRange(`{1:2}`)
 			require.Error(t, err)
 		})
 
 		t.Run("値が壊れている", func(t *testing.T) {
 			t.Parallel()
 
-			_, _, err := checksRange(`{"checks":[}`)
+			_, err := checksRange(`{"checks":[}`)
 			require.Error(t, err)
 		})
 
 		t.Run("閉じていない", func(t *testing.T) {
 			t.Parallel()
 
-			_, _, err := checksRange(`{"checks":[]`)
+			_, err := checksRange(`{"checks":[]`)
 			require.Error(t, err)
 		})
 
 		t.Run("後ろに余分な値が在る", func(t *testing.T) {
 			t.Parallel()
 
-			_, _, err := checksRange(`{"checks":[]} {}`)
+			_, err := checksRange(`{"checks":[]} {}`)
 			require.ErrorIs(t, err, errTrailing)
 		})
 
 		t.Run("checks が無い", func(t *testing.T) {
 			t.Parallel()
 
-			_, _, err := checksRange(`{"z":1}`)
+			_, err := checksRange(`{"z":1}`)
 			require.ErrorIs(t, err, errNoChecks)
 		})
 	})

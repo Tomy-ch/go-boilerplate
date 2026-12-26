@@ -11,6 +11,9 @@ import (
 
 const filePerm = 0o600
 
+// ErrOutsideRoot は、消す対象がルート自身かルートの外を指すことを表す。
+var ErrOutsideRoot = xerrors.New("消す対象がリポジトリの中を指していません")
+
 // List は、root 配下の通常のファイルを、root からの相対パス（区切りは `/`）で返す。並びは
 // ディレクトリごとの名前のバイト順。skipDir が真を返すディレクトリには降りない。
 // シンボリックリンクは返さず、たどらない。
@@ -79,4 +82,36 @@ func Overwrite(path, content string) error {
 	}
 
 	return nil
+}
+
+// Remove は、root からの相対パス rels のうち在るものを、ディレクトリなら中身ごと消し、消したパスを返す。
+// ルート自身かルートの外を指すものが 1 つでもあれば、何も消さずに失敗する。dryRun では消さずに、消すパスを返す。
+func Remove(root string, rels []string, dryRun bool) ([]string, error) {
+	for _, rel := range rels {
+		if local := filepath.FromSlash(rel); !filepath.IsLocal(local) || filepath.Clean(local) == "." {
+			return nil, xerrors.Wrap(ErrOutsideRoot, rel)
+		}
+	}
+
+	var removed []string
+
+	for _, rel := range rels {
+		path := filepath.Join(root, filepath.FromSlash(rel))
+
+		if _, err := os.Lstat(path); xerrors.Is(err, fs.ErrNotExist) {
+			continue
+		} else if err != nil {
+			return removed, xerrors.Wrap(err, rel+" の有無を確かめられません")
+		}
+
+		if !dryRun {
+			if err := os.RemoveAll(path); err != nil {
+				return removed, xerrors.Wrap(err, rel+" を消せません")
+			}
+		}
+
+		removed = append(removed, rel)
+	}
+
+	return removed, nil
 }

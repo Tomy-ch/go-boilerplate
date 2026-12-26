@@ -9,8 +9,12 @@ import (
 	"unicode"
 )
 
-// Class は、空白 1 文字に当たる正規表現の文字クラス。
-const Class = `[\t\n\v\f\r\p{Zs}\x{2028}\x{2029}\x{FEFF}]`
+const (
+	// Chars は、空白の文字を並べた、正規表現の文字クラスの中身。空白以外に当てるときは `[^` と `]` で囲む。
+	Chars = `\t\n\v\f\r\p{Zs}\x{2028}\x{2029}\x{FEFF}`
+	// Class は、空白 1 文字に当たる正規表現の文字クラス。
+	Class = `[` + Chars + `]`
+)
 
 var controls = []rune{'\t', '\n', '\v', '\f', '\r', '\u2028', '\u2029', '\uFEFF'}
 

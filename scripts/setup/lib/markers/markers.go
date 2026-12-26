@@ -1,4 +1,4 @@
-// Package markers は、撤去の印で囲まれた行を取り除く。
+// Package markers は、撤去の印を解決する。印で囲まれた行を取り除くか、中身を残して印だけを落とす。
 //
 // 印はコメント（`//` `#` `%%` `<!--` のいずれか）に書く。コメント記号の無い同じ文字列は、
 // 文字列リテラルや本文の説明とみなして触らない。
@@ -72,10 +72,13 @@ type patterns struct {
 	replaceBegin *regexp.Regexp
 	replaceWith  *regexp.Regexp
 	replaceEnd   *regexp.Regexp
+	lineComment  *regexp.Regexp
+	lineHTML     *regexp.Regexp
 }
 
 type scanner struct {
 	marker   string
+	keeping  bool
 	patterns patterns
 	depth    int
 	replace  replaceState
@@ -91,8 +94,16 @@ type sink struct {
 // 置換の区間（replace-begin 〜 replace-with 〜 replace-end）は、前半を取り除き、後半の
 // 退避コメントを本文に戻す。対応の取れない印と、退避コメントの形をしていない行は SyntaxError になる。
 func Strip(content, marker string) (Result, error) {
-	scan := scanner{marker: marker, patterns: compile(marker)}
+	return convert(content, scanner{marker: marker, patterns: compile(marker)})
+}
 
+// Keep は、marker で囲まれた本文を残し、印だけを取り除く。置換の区間は前半を残し、後半の退避コメントを落とす。
+// 対応の取れない印は SyntaxError になる。落とす退避コメントの形は確かめない。
+func Keep(content, marker string) (Result, error) {
+	return convert(content, scanner{marker: marker, keeping: true, patterns: compile(marker)})
+}
+
+func convert(content string, scan scanner) (Result, error) {
 	var result sink
 
 	for line := range strings.SplitSeq(content, "\n") {
@@ -120,6 +131,8 @@ func compile(marker string) patterns {
 		return regexp.MustCompile(`(?://|#|%%|<!--)` + space.Class + `*` + regexp.QuoteMeta(marker) + `:` + suffix + `\b`)
 	}
 
+	quoted := regexp.QuoteMeta(marker)
+
 	return patterns{
 		blockBegin:   pattern("begin"),
 		blockEnd:     pattern("end"),
@@ -127,18 +140,25 @@ func compile(marker string) patterns {
 		replaceBegin: pattern("replace-begin"),
 		replaceWith:  pattern("replace-with"),
 		replaceEnd:   pattern("replace-end"),
+		lineComment:  regexp.MustCompile(`[ \t]*(?://|#|%%)[ \t]*` + quoted + `:line\b[^\n\r\x{2028}\x{2029}]*$`),
+		lineHTML:     regexp.MustCompile(`[ \t]*<!--[ \t]*` + quoted + `:line\b[ \t]*-->`),
 	}
 }
 
-func (s *scanner) resolve(line string) (output string, kept bool, err error) {
+// resolve は、line の行き先を決める。戻り値は、出力する行と、残すかどうか。
+func (s *scanner) resolve(line string) (string, bool, error) {
 	if matched, err := s.replaceMarker(line); matched || err != nil {
 		return "", false, err
 	}
 
 	switch s.replace {
 	case active:
-		return "", false, nil
+		return line, s.keeping, nil
 	case substitute:
+		if s.keeping {
+			return "", false, nil
+		}
+
 		output, err := s.uncomment(line)
 
 		return output, err == nil, err
@@ -149,11 +169,25 @@ func (s *scanner) resolve(line string) (output string, kept bool, err error) {
 		return "", false, err
 	}
 
-	if s.depth > 0 || s.patterns.line.MatchString(line) {
-		return "", false, nil
+	switch {
+	case s.depth > 0:
+		return line, s.keeping, nil
+	case s.patterns.line.MatchString(line):
+		return s.dropLineMarker(line), s.keeping, nil
+	default:
+		return line, true, nil
+	}
+}
+
+// dropLineMarker は、行の印だけを落とす。`<!-- -->` は、表のセルのように後ろへ本文が続くので、その範囲だけを抜く。
+func (s *scanner) dropLineMarker(line string) string {
+	line = s.patterns.lineComment.ReplaceAllLiteralString(line, "")
+
+	if at := s.patterns.lineHTML.FindStringIndex(line); at != nil {
+		return line[:at[0]] + line[at[1]:]
 	}
 
-	return line, true, nil
+	return line
 }
 
 func (s *scanner) replaceMarker(line string) (bool, error) {

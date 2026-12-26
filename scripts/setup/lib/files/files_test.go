@@ -233,3 +233,103 @@ func Test_Overwrite(t *testing.T) {
 		})
 	})
 }
+
+func Test_Remove(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("在るファイルとディレクトリを消し、宣言の順に返す", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			write(t, root, "dir/a", "a")
+			write(t, root, "b", "b")
+			kept := write(t, root, "c", "c")
+
+			removed, err := Remove(root, []string{"dir", "missing", "b"}, false)
+			require.NoError(t, err)
+			assert.Equal(t, []string{"dir", "b"}, removed)
+			assert.NoDirExists(t, filepath.Join(root, "dir"))
+			assert.NoFileExists(t, filepath.Join(root, "b"))
+			assert.FileExists(t, kept)
+		})
+
+		t.Run("試しの実行では、同じ結果を返すが消さない", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			name := write(t, root, "a", "a")
+
+			removed, err := Remove(root, []string{"a"}, true)
+			require.NoError(t, err)
+			assert.Equal(t, []string{"a"}, removed)
+			assert.FileExists(t, name)
+		})
+
+		t.Run("シンボリックリンクは、指す先を消さない", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			target := write(t, root, "target/a", "a")
+			require.NoError(t, os.Symlink("target", filepath.Join(root, "link")))
+
+			removed, err := Remove(root, []string{"link"}, false)
+			require.NoError(t, err)
+			assert.Equal(t, []string{"link"}, removed)
+			assert.FileExists(t, target)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("ルートの外を指すものがあれば、ほかも消さない", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			name := write(t, root, "a", "a")
+
+			_, err := Remove(root, []string{"a", "../outside"}, false)
+			require.ErrorIs(t, err, ErrOutsideRoot)
+			assert.FileExists(t, name)
+		})
+
+		t.Run("ルート自身を拒む", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+
+			_, err := Remove(root, []string{"a/.."}, false)
+			require.ErrorIs(t, err, ErrOutsideRoot)
+			assert.DirExists(t, root)
+		})
+
+		t.Run("有無を確かめられなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			write(t, root, "file", "")
+
+			_, err := Remove(root, []string{"file/child"}, false)
+			require.ErrorContains(t, err, "file/child の有無を確かめられません")
+		})
+
+		t.Run("消せなければ失敗し、消せた分を返す", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			write(t, root, "a", "")
+			write(t, root, "locked/b", "")
+
+			locked := filepath.Join(root, "locked")
+			require.NoError(t, os.Chmod(locked, 0o500))       //nolint:gosec // 消せない状態を作る
+			t.Cleanup(func() { _ = os.Chmod(locked, 0o700) }) //nolint:gosec // 後片付けのために戻す
+
+			removed, err := Remove(root, []string{"a", "locked/b"}, false)
+			require.ErrorIs(t, err, fs.ErrPermission)
+			assert.Equal(t, []string{"a"}, removed)
+		})
+	})
+}

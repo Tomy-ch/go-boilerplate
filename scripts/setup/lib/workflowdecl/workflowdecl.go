@@ -29,6 +29,11 @@ var (
 
 var section = regexp.MustCompile(`^\[job\."([^":]+):[^"]+"\]$`)
 
+type span struct {
+	start int
+	end   int
+}
+
 // Drop は、removed のうち workflow に当たるものの宣言を root の正本から落とし、変わったファイルを返す。
 // dryRun では書き込みだけを飛ばす。
 func Drop(root string, removed []string, dryRun bool) ([]string, error) {
@@ -103,13 +108,13 @@ func removeJobs(content string, workflows []string) string {
 
 // removeChecks は、workflows の検査を落とす。該当が無ければ、整形も含めて content をそのまま返す。
 func removeChecks(content string, workflows []string) (string, error) {
-	start, end, err := checksRange(content)
+	at, err := checksRange(content)
 	if err != nil {
 		return "", err
 	}
 
 	var checks []json.RawMessage
-	if err := json.Unmarshal([]byte(content[start:end]), &checks); err != nil {
+	if err := json.Unmarshal([]byte(content[at.start:at.end]), &checks); err != nil {
 		return "", xerrors.Wrap(err, "checks が配列ではありません")
 	}
 
@@ -134,7 +139,7 @@ func removeChecks(content string, workflows []string) (string, error) {
 
 	var formatted bytes.Buffer
 
-	rebuilt := content[:start] + "[" + strings.Join(kept, ",") + "]" + content[end:]
+	rebuilt := content[:at.start] + "[" + strings.Join(kept, ",") + "]" + content[at.end:]
 	if err := json.Indent(&formatted, []byte(space.Trim(rebuilt)), "", "  "); err != nil {
 		return "", xerrors.Wrap(err, "検査の宣言を整形できません")
 	}
@@ -144,49 +149,52 @@ func removeChecks(content string, workflows []string) (string, error) {
 
 // checksRange は、最上位の checks の値が content のどこに在るかを返す。値の範囲だけを差し替えれば、
 // ほかのキーと並びは元のまま残る。
-func checksRange(content string) (start, end int, err error) {
+func checksRange(content string) (span, error) {
 	decoder := json.NewDecoder(strings.NewReader(content))
 
 	opening, err := decoder.Token()
 	if err != nil {
-		return 0, 0, xerrors.Wrap(err, "検査の宣言を読めません")
+		return span{}, xerrors.Wrap(err, "検査の宣言を読めません")
 	}
 
 	if opening != json.Delim('{') {
-		return 0, 0, errNotObject
+		return span{}, errNotObject
 	}
 
-	found := false
+	var (
+		at    span
+		found bool
+	)
 
 	for decoder.More() {
 		key, err := decoder.Token()
 		if err != nil {
-			return 0, 0, xerrors.Wrap(err, "検査の宣言を読めません")
+			return span{}, xerrors.Wrap(err, "検査の宣言を読めません")
 		}
 
 		var value json.RawMessage
 		if err := decoder.Decode(&value); err != nil {
-			return 0, 0, xerrors.Wrap(err, "検査の宣言を読めません")
+			return span{}, xerrors.Wrap(err, "検査の宣言を読めません")
 		}
 
 		if key == "checks" {
 			found = true
-			end = int(decoder.InputOffset())
-			start = end - len(value)
+			at.end = int(decoder.InputOffset())
+			at.start = at.end - len(value)
 		}
 	}
 
 	if _, err := decoder.Token(); err != nil {
-		return 0, 0, xerrors.Wrap(err, "検査の宣言を読めません")
+		return span{}, xerrors.Wrap(err, "検査の宣言を読めません")
 	}
 
 	if _, err := decoder.Token(); !xerrors.Is(err, io.EOF) {
-		return 0, 0, errTrailing
+		return span{}, errTrailing
 	}
 
 	if !found {
-		return 0, 0, errNoChecks
+		return span{}, errNoChecks
 	}
 
-	return start, end, nil
+	return at, nil
 }
