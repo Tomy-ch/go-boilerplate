@@ -232,6 +232,27 @@ jobs:
       - name: Verify the stripped Markdown is still valid
         run: make md-markdownlint-ci
 
+      # The premise check leaves with the identity, and its line sits next to checks that must stay.
+      # Read the recipes before running them: a dropped check would otherwise pass unnoticed.
+      - name: Verify the document reference checks survived
+        run: |
+          set -euo pipefail
+          for target in md-lint md-reference-lint-ci; do
+            recipe="$(make -n "$target")"
+            for tool in skill-lint doc-ref-lint; do
+              if ! grep -q "go run ./scripts/lint/$tool" <<< "$recipe"; then
+                echo "FAIL: make $target no longer runs $tool"
+                exit 1
+              fi
+            done
+            if grep -q 'premise-lint' <<< "$recipe"; then
+              echo "FAIL: make $target still calls the removed premise-lint"
+              exit 1
+            fi
+          done
+          make md-reference-lint-ci
+          echo "document reference checks: OK"
+
       - name: Verify no boilerplate prose survived
         run: |
           set -euo pipefail
