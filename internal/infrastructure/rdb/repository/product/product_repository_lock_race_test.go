@@ -33,10 +33,37 @@ const (
 	// 遅れるぶん、ロックが効いていても閾値を下回るためです。
 	// 高負荷でこの時間内に完了しない場合も「まだ完了していない」側へ倒れるため、負荷は偽陽性を生みません。
 	raceBlockedGracePeriod = 300 * time.Millisecond
+
+	// lockWaitDeadline は、後続役がロック待ちに入るのを待つ上限です。
+	lockWaitDeadline = 10 * time.Second
+
+	// lockWaitPollInterval は、ロック待ちを確かめる間隔です。
+	lockWaitPollInterval = 10 * time.Millisecond
 )
+
+// errWaiterNotBlocked は、後続役が先行役のロックを待たなかったことを表す番兵です。
+var errWaiterNotBlocked = xerrors.New("waiter was not blocked by holder tx")
 
 // errRollbackHolderTx は、ロック保持役の tx をロールバックさせるための番兵です。
 var errRollbackHolderTx = xerrors.New("rollback holder tx")
+
+// waitUntilBlockedByCurrentTx は、pid の接続が db のトランザクションのロックを待つまで待機します。
+// 期限までに待ち始めなければ errWaiterNotBlocked を返します。
+func waitUntilBlockedByCurrentTx(ctx context.Context, db driver.DBTX, pid int) error {
+	deadline := time.Now().Add(lockWaitDeadline)
+	for time.Now().Before(deadline) {
+		var blocked bool
+		if err := db.QueryRow(ctx, "SELECT pg_backend_pid() = ANY(pg_blocking_pids($1))", pid).Scan(&blocked); err != nil {
+			return err
+		}
+		if blocked {
+			return nil
+		}
+		time.Sleep(lockWaitPollInterval)
+	}
+
+	return errWaiterNotBlocked
+}
 
 // Test_findByIDsDoesNotWaitForRowLocks は、FindByIDs が悲観ロックを取らないことを実 DB の 2 トランザクションで
 // 検証します。カートの再評価は表示のたびに走るため、ここでロックを取ると表示が購入と商品行を奪い合います。
@@ -81,18 +108,21 @@ func Test_findByIDsDoesNotWaitForRowLocks(t *testing.T) {
 	)
 
 	var (
-		read    domainproduct.Products
-		readErr error
+		read      domainproduct.Products
+		readErr   error
+		holderErr error
 	)
 
 	// 保持役: 商品行を排他ロックし、読み取り役の完了を確認するまで保持し続ける。
 	go func() {
 		defer close(holderEnd)
-		_ = newTxManager().Do(ctx, func(txCtx context.Context) error {
+		signalLockHeld := sync.OnceFunc(func() { close(lockHeld) })
+		defer signalLockHeld()
+		holderErr = newTxManager().Do(ctx, func(txCtx context.Context) error {
 			if _, lockErr := repo.LockByID(txCtx, targetUUID); lockErr != nil {
-				return xerrors.Join(errRollbackHolderTx, lockErr)
+				return lockErr
 			}
-			close(lockHeld)
+			signalLockHeld()
 			<-release
 			return errRollbackHolderTx
 		})
@@ -108,14 +138,16 @@ func Test_findByIDsDoesNotWaitForRowLocks(t *testing.T) {
 
 	select {
 	case <-readDone:
-		require.NoError(t, readErr)
-		assert.Len(t, read, 1)
 	case <-time.After(readCompletionGracePeriod):
 		t.Error("FindByIDs が行ロックの解放を待たされた")
 	}
 
 	close(release)
 	<-holderEnd
+	<-readDone
+	require.ErrorIs(t, holderErr, errRollbackHolderTx)
+	require.NoError(t, readErr)
+	assert.Len(t, read, 1)
 }
 
 // Test_lockByIDsSerializesConcurrentUpdates は、LockByIDs が同一商品への並行取得を直列化することを
@@ -154,23 +186,25 @@ func Test_lockByIDsSerializesConcurrentUpdates(t *testing.T) {
 	})
 
 	var (
-		lockHeld         = make(chan struct{})
-		secondDone       = make(chan struct{})
-		holderEnd        = make(chan struct{})
-		secondAcquiredAt = make(chan time.Time, 1)
-		holderReleasedAt = make(chan time.Time, 1)
+		lockHeld   = make(chan struct{})
+		secondDone = make(chan struct{})
+		holderEnd  = make(chan struct{})
+
+		secondAcquiredAt time.Time
+		holderReleasedAt time.Time
+		secondErr        error
+		holderErr        error
 	)
 
 	// 後続役: 先行役が商品行を押さえている間にロックを取りに行き、解放まで待たされる。
 	go func() {
 		defer close(secondDone)
 		<-lockHeld
-		_ = newTxManager().Do(ctx, func(txCtx context.Context) error {
-			_, lockErr := repo.LockByIDs(txCtx, []uuid.UUID{targetUUID})
-			secondAcquiredAt <- time.Now()
-			if lockErr != nil {
-				return xerrors.Join(errRollbackHolderTx, lockErr)
+		secondErr = newTxManager().Do(ctx, func(txCtx context.Context) error {
+			if _, lockErr := repo.LockByIDs(txCtx, []uuid.UUID{targetUUID}); lockErr != nil {
+				return lockErr
 			}
+			secondAcquiredAt = time.Now()
 
 			return errRollbackHolderTx
 		})
@@ -179,18 +213,20 @@ func Test_lockByIDsSerializesConcurrentUpdates(t *testing.T) {
 	// 先行役: 商品行を排他ロックし、後続役が待たされていることを確認してから解放する。
 	go func() {
 		defer close(holderEnd)
-		_ = newTxManager().Do(ctx, func(txCtx context.Context) error {
+		signalLockHeld := sync.OnceFunc(func() { close(lockHeld) })
+		defer signalLockHeld()
+		holderErr = newTxManager().Do(ctx, func(txCtx context.Context) error {
 			if _, lockErr := repo.LockByIDs(txCtx, []uuid.UUID{targetUUID}); lockErr != nil {
-				return xerrors.Join(errRollbackHolderTx, lockErr)
+				return lockErr
 			}
-			close(lockHeld)
+			signalLockHeld()
 
 			select {
 			case <-secondDone:
 				t.Error("後続役が先行役のロックを待たずに完了した")
 			case <-time.After(raceBlockedGracePeriod):
 			}
-			holderReleasedAt <- time.Now()
+			holderReleasedAt = time.Now()
 
 			return errRollbackHolderTx
 		})
@@ -198,8 +234,10 @@ func Test_lockByIDsSerializesConcurrentUpdates(t *testing.T) {
 
 	<-holderEnd
 	<-secondDone
+	require.ErrorIs(t, holderErr, errRollbackHolderTx)
+	require.ErrorIs(t, secondErr, errRollbackHolderTx)
 	// 後続役が完了したのがロック待ちの結果であることを、取得時刻の前後で裏づける。
-	assert.True(t, (<-secondAcquiredAt).After(<-holderReleasedAt))
+	assert.True(t, secondAcquiredAt.After(holderReleasedAt))
 }
 
 // 廃番の更新と商品行の取得を別々の tx で重ねるため、tx を 1 本だけ開く testkit.WithinTx は使えません。
@@ -236,6 +274,7 @@ func Test_lockByIDsReturnsDiscontinuationCommittedWhileWaiting(t *testing.T) {
 
 	var (
 		lockHeld  = make(chan struct{})
+		waiterPID = make(chan int, 1)
 		waiterEnd = make(chan struct{})
 		holderEnd = make(chan struct{})
 
@@ -249,6 +288,12 @@ func Test_lockByIDsReturnsDiscontinuationCommittedWhileWaiting(t *testing.T) {
 		defer close(waiterEnd)
 		<-lockHeld
 		waiterErr = newTxManager().Do(ctx, func(txCtx context.Context) error {
+			var pid int
+			if scanErr := driver.New(txCtx, testDB).QueryRow(txCtx, "SELECT pg_backend_pid()").Scan(&pid); scanErr != nil {
+				return scanErr
+			}
+			waiterPID <- pid
+
 			var lockErr error
 			locked, lockErr = repo.LockByIDs(txCtx, []uuid.UUID{targetUUID})
 
@@ -256,12 +301,10 @@ func Test_lockByIDsReturnsDiscontinuationCommittedWhileWaiting(t *testing.T) {
 		})
 	}()
 
-	// 先行役: 廃番の確定前に後続役の取得が完了したら、テストを失敗させる。
+	// 先行役: 後続役が自分のロックを待っていることを確かめてから、廃番を確定する。
 	go func() {
 		defer close(holderEnd)
-		var once sync.Once
-		signalLockHeld := func() { once.Do(func() { close(lockHeld) }) }
-		// ロックに失敗しても後続役を待たせたままにしない。
+		signalLockHeld := sync.OnceFunc(func() { close(lockHeld) })
 		defer signalLockHeld()
 		holderErr = newTxManager().Do(ctx, func(txCtx context.Context) error {
 			entity, lockErr := repo.LockByID(txCtx, targetUUID)
@@ -277,12 +320,11 @@ func Test_lockByIDsReturnsDiscontinuationCommittedWhileWaiting(t *testing.T) {
 			signalLockHeld()
 
 			select {
+			case pid := <-waiterPID:
+				return waitUntilBlockedByCurrentTx(txCtx, driver.New(txCtx, testDB), pid)
 			case <-waiterEnd:
-				t.Error("後続役が廃番の確定を待たずに完了した")
-			case <-time.After(raceBlockedGracePeriod):
+				return errWaiterNotBlocked
 			}
-
-			return nil
 		})
 	}()
 

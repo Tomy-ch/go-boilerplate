@@ -293,15 +293,20 @@ func Test_usecase_CreatePurchase(t *testing.T) {
 			ctrl := gomock.NewController(t)
 			products := lockedProducts(t, productA, 20)
 			require.NoError(t, products[0].Discontinue(testCreatedAt.Add(time.Hour)))
-			productRepo := mock_product.NewMockRepository(ctrl)
-			productRepo.EXPECT().LockByIDs(gomock.Any(), gomock.Any()).Return(products, nil)
 			c := newRedemptionCoupon(t, "cp_discontinued_coupon", validParams.UserID, domaincoupon.NewAllScope())
+			userLock := mock_user.NewMockLockRepository(ctrl)
 			couponRepo := mock_coupon.NewMockRepository(ctrl)
-			couponRepo.EXPECT().LockByID(gomock.Any(), c.ID()).Return(c, nil)
+			productRepo := mock_product.NewMockRepository(ctrl)
+			gomock.InOrder(
+				userLock.EXPECT().LockShareByID(gomock.Any(), validParams.UserID).
+					Return(activePurchaser(t, validParams.UserID), nil),
+				couponRepo.EXPECT().LockByID(gomock.Any(), c.ID()).Return(c, nil),
+				productRepo.EXPECT().LockByIDs(gomock.Any(), []uuid.UUID{productA}).Return(products, nil),
+			)
 
 			u := newUsecase(
 				t,
-				activeUserLock(ctrl),
+				userLock,
 				mock_purchase.NewMockRepository(ctrl),
 				productRepo,
 				mock_outbox.NewMockEmitUsecase(ctrl),
@@ -316,7 +321,7 @@ func Test_usecase_CreatePurchase(t *testing.T) {
 			require.ErrorIs(t, err, domainpurchase.ErrProductDiscontinued)
 		})
 
-		t.Run("商品IDが重複する場合、どの行もロックせずErrDuplicateProductIDを返す", func(t *testing.T) {
+		t.Run("商品IDが重複する場合、トランザクションを始めずErrDuplicateProductIDを返す", func(t *testing.T) {
 			t.Parallel()
 
 			ctrl := gomock.NewController(t)
@@ -327,6 +332,7 @@ func Test_usecase_CreatePurchase(t *testing.T) {
 				mock_product.NewMockRepository(ctrl),
 				mock_outbox.NewMockEmitUsecase(ctrl),
 			)
+			u.txm = mock_tx.NewMockManager(ctrl)
 
 			_, err := u.CreatePurchase(context.Background(), CreatePurchaseParams{
 				UserID: validParams.UserID,
@@ -2678,12 +2684,15 @@ func Test_usecase_createPurchaseInTx(t *testing.T) {
 			now := time.Date(2026, time.September, 6, 0, 0, 0, 0, time.UTC)
 
 			userLock := mock_user.NewMockLockRepository(ctrl)
-			userLock.EXPECT().LockShareByID(gomock.Any(), userID).Return(activePurchaser(t, userID), nil)
 			couponRepo := mock_coupon.NewMockRepository(ctrl)
-			couponRepo.EXPECT().LockByID(gomock.Any(), c.ID()).Return(c, nil)
-			couponRepo.EXPECT().UpdateUsed(gomock.Any(), c.ID(), now).Return(nil)
 			productRepo := mock_product.NewMockRepository(ctrl)
-			productRepo.EXPECT().LockByIDs(gomock.Any(), gomock.Any()).Return(lockedProducts(t, productID, 20), nil)
+			gomock.InOrder(
+				userLock.EXPECT().LockShareByID(gomock.Any(), userID).Return(activePurchaser(t, userID), nil),
+				couponRepo.EXPECT().LockByID(gomock.Any(), c.ID()).Return(c, nil),
+				productRepo.EXPECT().LockByIDs(gomock.Any(), []uuid.UUID{productID}).
+					Return(lockedProducts(t, productID, 20), nil),
+			)
+			couponRepo.EXPECT().UpdateUsed(gomock.Any(), c.ID(), now).Return(nil)
 			productRepo.EXPECT().UpdateStock(gomock.Any(), gomock.Any()).Return(2, nil)
 			repo := mock_purchase.NewMockRepository(ctrl)
 			repo.EXPECT().Create(gomock.Any(), gomock.Any()).Return(nil)

@@ -53,7 +53,7 @@ func Test_buildDetails(t *testing.T) {
 			t.Parallel()
 
 			_, _, _, inputs, locked := validNewArgs(t)
-			details, subtotal, err := buildDetails(inputs, locked)
+			details, subtotal, err := buildDetails(inputs, []LockedProduct{locked[1], locked[0]})
 			require.NoError(t, err)
 
 			require.Len(t, details, 2)
@@ -61,6 +61,7 @@ func Test_buildDetails(t *testing.T) {
 			assert.Equal(t, inputs[1].ProductID, details[1].ProductID())
 			// 小計は 800*2 + 15*1 = 1615。
 			assert.Equal(t, "800", details[0].UnitPrice().Decimal().String())
+			assert.Equal(t, "15", details[1].UnitPrice().Decimal().String())
 			assert.Equal(t, "1615", subtotal.String())
 		})
 	})
@@ -137,6 +138,26 @@ func Test_resolveLocked(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("明細IDがゼロ値の場合、ErrInvalidIDを返す", func(t *testing.T) {
+			t.Parallel()
+
+			_, _, _, inputs, locked := validNewArgs(t)
+			inputs[0].ID = uuid.UUID{}
+
+			_, err := resolveLocked(inputs[0], map[uuid.UUID]LockedProduct{locked[0].ID(): locked[0]})
+			require.ErrorIs(t, err, ErrInvalidID)
+		})
+
+		t.Run("数量が0の場合、ErrInvalidQuantityを返す", func(t *testing.T) {
+			t.Parallel()
+
+			_, _, _, inputs, locked := validNewArgs(t)
+			inputs[0].Quantity = 0
+
+			_, err := resolveLocked(inputs[0], map[uuid.UUID]LockedProduct{locked[0].ID(): locked[0]})
+			require.ErrorIs(t, err, ErrInvalidQuantity)
+		})
 
 		t.Run("対応するロック済み商品が無い場合、ErrProductNotFoundを返す", func(t *testing.T) {
 			t.Parallel()

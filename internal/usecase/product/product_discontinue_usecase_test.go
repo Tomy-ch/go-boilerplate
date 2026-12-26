@@ -1,6 +1,7 @@
 package product
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -168,7 +169,7 @@ func Test_usecase_DiscontinueProduct(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("商品行のロック後に進行中の購入が見つかった場合、発行を行わずErrInProgressPurchaseExistsを返す", func(t *testing.T) {
+		t.Run("同じトランザクションで商品行をロックした後に進行中の購入が見つかった場合、発行を行わずErrInProgressPurchaseExistsを返す", func(t *testing.T) {
 			t.Parallel()
 
 			entity := newUpdateTarget(t, 1)
@@ -178,11 +179,16 @@ func Test_usecase_DiscontinueProduct(t *testing.T) {
 				Authorize(gomock.Any(), gomock.Any(), authz.ActionProductDiscontinue, gomock.Any()).
 				Return(nil)
 			deps.clock.EXPECT().Now().Return(now)
-			deps.txm.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(runInTx)
+			type txMark struct{}
+			deps.txm.EXPECT().Do(gomock.Any(), gomock.Any()).
+				DoAndReturn(func(ctx context.Context, fn func(context.Context) error) error {
+					return fn(context.WithValue(ctx, txMark{}, true))
+				})
+			inTx := gomock.Cond(func(ctx context.Context) bool { return ctx.Value(txMark{}) != nil })
 			gomock.InOrder(
-				deps.repo.EXPECT().LockByID(gomock.Any(), entity.ID()).Return(entity, nil),
+				deps.repo.EXPECT().LockByID(inTx, entity.ID()).Return(entity, nil),
 				deps.purchaseRepo.EXPECT().
-					FindStatusesByProductID(gomock.Any(), entity.ID()).
+					FindStatusesByProductID(inTx, entity.ID()).
 					Return([]domainpurchase.Status{newInProgressStatus(t)}, nil),
 			)
 
