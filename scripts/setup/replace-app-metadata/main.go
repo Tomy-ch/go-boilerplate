@@ -109,7 +109,7 @@ func plan(root string, given metadata) ([]edit, error) {
 	var edits []edit
 
 	for _, entry := range entries {
-		if !entry.IsDir() && strings.HasPrefix(entry.Name(), ".env") {
+		if entry.Type().IsRegular() && strings.HasPrefix(entry.Name(), ".env") {
 			edits = append(edits, edit{file: envDir + "/" + entry.Name(), prefix: "APP_NAME=", line: "APP_NAME=" + given.appName})
 		}
 	}

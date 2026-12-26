@@ -75,10 +75,10 @@ func (c controller) hold(ctx context.Context, number int, out io.Writer) error {
 		return err
 	}
 	ended := done.ended()
-	cancelled := slices.DeleteFunc(slices.Clone(ended), func(run workflowRun) bool { return run.Conclusion != conclusionCancelled })
+	canceled := slices.DeleteFunc(slices.Clone(ended), func(run workflowRun) bool { return run.Conclusion != conclusionCancelled })
 
 	text := fmt.Sprintf("#%d の動いていた実行 %d 本のうち、%d 本が取り消しで止まり、%d 本は先に終わりました（先頭 %s）\n",
-		pr.Number, len(ended), len(cancelled), len(ended)-len(cancelled), pr.Head)
+		pr.Number, len(ended), len(canceled), len(ended)-len(canceled), pr.Head)
 	if len(done.refused) > 0 {
 		text += "取り消しを断られたが、もう動いていない実行: " + names(done.refused) + "\n"
 	}

@@ -19,26 +19,24 @@ import (
 
 const license = "MIT License\n\nCopyright (c) 2026 Old Holder\n\nPermission is hereby granted...\n"
 
-func write(t *testing.T, root, rel, content string) {
+type brokenWriter struct{}
+
+func (brokenWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+
+func write(t *testing.T, root, content string) {
 	t.Helper()
 
-	name := filepath.Join(root, filepath.FromSlash(rel))
-	require.NoError(t, os.MkdirAll(filepath.Dir(name), 0o750))
-	require.NoError(t, os.WriteFile(name, []byte(content), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(root, licenseFile), []byte(content), 0o600))
 }
 
-func read(t *testing.T, root, rel string) string {
+func read(t *testing.T, root string) string {
 	t.Helper()
 
-	content, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+	content, err := os.ReadFile(filepath.Join(root, licenseFile)) //nolint:gosec // テスト内で組み立てたパス
 	require.NoError(t, err)
 
 	return string(content)
 }
-
-type brokenWriter struct{}
-
-func (brokenWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
 
 func Test_run(t *testing.T) {
 	t.Parallel()
@@ -50,12 +48,12 @@ func Test_run(t *testing.T) {
 			t.Parallel()
 
 			root := t.TempDir()
-			write(t, root, licenseFile, license)
+			write(t, root, license)
 
 			var stdout bytes.Buffer
 
 			require.NoError(t, run(root, []string{"--holder", "Example Inc.", "--year", "2030"}, &stdout, io.Discard))
-			assert.Contains(t, read(t, root, licenseFile), "Copyright (c) 2030 Example Inc.\n")
+			assert.Contains(t, read(t, root), "Copyright (c) 2030 Example Inc.\n")
 			assert.Equal(t, "置換完了: LICENSE\n- Copyright (c) 2030 Example Inc.\n", stdout.String())
 		})
 
@@ -63,7 +61,7 @@ func Test_run(t *testing.T) {
 			t.Parallel()
 
 			root := t.TempDir()
-			write(t, root, licenseFile, license)
+			write(t, root, license)
 
 			before := time.Now().Year()
 
@@ -73,7 +71,7 @@ func Test_run(t *testing.T) {
 			assert.Contains(t, []string{
 				"MIT License\n\nCopyright (c) " + strconv.Itoa(before) + " Example Inc.\n\nPermission is hereby granted...\n",
 				"MIT License\n\nCopyright (c) " + strconv.Itoa(after) + " Example Inc.\n\nPermission is hereby granted...\n",
-			}, read(t, root, licenseFile))
+			}, read(t, root))
 		})
 	})
 
@@ -108,7 +106,7 @@ func Test_run(t *testing.T) {
 			t.Parallel()
 
 			root := t.TempDir()
-			write(t, root, licenseFile, license)
+			write(t, root, license)
 
 			require.ErrorIs(t, run(root, []string{"--holder", "A"}, brokenWriter{}, io.Discard), io.ErrClosedPipe)
 		})
@@ -125,19 +123,19 @@ func Test_replace(t *testing.T) {
 			t.Parallel()
 
 			root := t.TempDir()
-			write(t, root, licenseFile, license)
+			write(t, root, license)
 
 			report, err := replace(root, "Copyright (c) 2030 A", true)
 			require.NoError(t, err)
 			assert.Equal(t, "ドライラン: LICENSE\n- Copyright (c) 2030 A\n", report)
-			assert.Equal(t, license, read(t, root, licenseFile))
+			assert.Equal(t, license, read(t, root))
 		})
 
 		t.Run("既に同じなら、変更が無いと返す", func(t *testing.T) {
 			t.Parallel()
 
 			root := t.TempDir()
-			write(t, root, licenseFile, license)
+			write(t, root, license)
 
 			report, err := replace(root, "Copyright (c) 2026 Old Holder", false)
 			require.NoError(t, err)
@@ -148,11 +146,11 @@ func Test_replace(t *testing.T) {
 			t.Parallel()
 
 			root := t.TempDir()
-			write(t, root, licenseFile, "The above Copyright (c) notice shall be included.\n\nCopyright (c) 2026 Old\n")
+			write(t, root, "The above Copyright (c) notice shall be included.\n\nCopyright (c) 2026 Old\n")
 
 			_, err := replace(root, "Copyright (c) 2030 A", false)
 			require.NoError(t, err)
-			assert.Equal(t, "The above Copyright (c) notice shall be included.\n\nCopyright (c) 2030 A\n", read(t, root, licenseFile))
+			assert.Equal(t, "The above Copyright (c) notice shall be included.\n\nCopyright (c) 2030 A\n", read(t, root))
 		})
 	})
 
@@ -163,11 +161,11 @@ func Test_replace(t *testing.T) {
 			t.Parallel()
 
 			root := t.TempDir()
-			write(t, root, licenseFile, "Copyright © 2026 Old\n")
+			write(t, root, "Copyright © 2026 Old\n")
 
 			_, err := replace(root, "Copyright (c) 2030 A", false)
 			require.ErrorIs(t, err, errNoNotice)
-			assert.Equal(t, "Copyright © 2026 Old\n", read(t, root, licenseFile))
+			assert.Equal(t, "Copyright © 2026 Old\n", read(t, root))
 		})
 	})
 }

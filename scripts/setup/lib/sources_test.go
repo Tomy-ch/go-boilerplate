@@ -34,7 +34,7 @@ func repository(t *testing.T) string {
 func moduleName(t *testing.T, root string) string {
 	t.Helper()
 
-	content, err := os.ReadFile(filepath.Join(root, "go.mod"))
+	content, err := os.ReadFile(filepath.Join(root, "go.mod")) //nolint:gosec // テスト内で組み立てたパス
 	require.NoError(t, err)
 
 	line, _, _ := strings.Cut(string(content), "\n")
@@ -92,7 +92,7 @@ func Test_Sources(t *testing.T) {
 			const upstream = "go-" + "boilerplate"
 
 			for _, name := range sources(t, repository(t)) {
-				content, err := os.ReadFile(name)
+				content, err := os.ReadFile(name) //nolint:gosec // テスト内で組み立てたパス
 				require.NoError(t, err)
 
 				assert.NotContains(t, withoutImports(t, name, string(content)), upstream, name)

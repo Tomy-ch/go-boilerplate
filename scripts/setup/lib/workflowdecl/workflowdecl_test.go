@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"go-boilerplate/scripts/lib/reporoot"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -52,7 +54,7 @@ func write(t *testing.T, root, rel, content string) string {
 func read(t *testing.T, name string) string {
 	t.Helper()
 
-	content, err := os.ReadFile(name)
+	content, err := os.ReadFile(name) //nolint:gosec // テスト内で組み立てたパス
 	require.NoError(t, err)
 
 	return string(content)
@@ -75,7 +77,7 @@ func Test_Drop(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, []string{egressFile, checksFile}, changed)
 			assert.Empty(t, read(t, egressName))
-			assert.Equal(t, "{\n  \"checks\": []\n}\n", read(t, checksName))
+			assert.Equal(t, strings.Join([]string{`{`, `  "checks": []`, `}`, ``}, "\n"), read(t, checksName))
 		})
 
 		t.Run("ドライランでは書き込まず、同じファイルを返す", func(t *testing.T) {
@@ -103,6 +105,18 @@ func Test_Drop(t *testing.T) {
 			changed, err := Drop(root, []string{"docs/sonarqube.yaml", ".github/workflows/absent.yaml"}, false)
 			require.NoError(t, err)
 			assert.Empty(t, changed)
+		})
+
+		t.Run("このリポジトリに、正本が両方ある", func(t *testing.T) {
+			t.Parallel()
+
+			dir, err := os.Getwd()
+			require.NoError(t, err)
+			root, err := reporoot.From(dir)
+			require.NoError(t, err)
+
+			assert.FileExists(t, filepath.Join(root, egressFile))
+			assert.FileExists(t, filepath.Join(root, checksFile))
 		})
 
 		t.Run("正本が無ければ何もしない", func(t *testing.T) {
@@ -138,6 +152,43 @@ func Test_Drop(t *testing.T) {
 			require.ErrorContains(t, err, checksFile+" を書き換えられません")
 			assert.Equal(t, "{", read(t, name))
 			assert.Equal(t, egress, read(t, declared))
+		})
+	})
+}
+
+func Test_update(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("変わる正本だけを書き換えて返す", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			egressName := write(t, root, egressFile, egress)
+			checks := `{"checks":[` + checkAlways + `]}`
+			checksName := write(t, root, checksFile, checks)
+
+			changed, err := update(root, []string{"sonarqube.yaml"}, false)
+			require.NoError(t, err)
+			assert.Equal(t, []string{egressFile}, changed)
+			assert.NotContains(t, read(t, egressName), "sonarqube.yaml")
+			assert.Equal(t, checks, read(t, checksName))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("検査の正本を読み解けなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			write(t, root, checksFile, "{")
+
+			_, err := update(root, []string{"sonarqube.yaml"}, true)
+			require.ErrorContains(t, err, unreadableChecks)
 		})
 	})
 }
@@ -270,18 +321,20 @@ func Test_removeChecks(t *testing.T) {
 
 			got, err := removeChecks(`{"z":1,"checks":[`+checkAlways+","+checkSonar+","+checkSQL+`],"a":"<&>"}`, []string{"sonarqube.yaml", "sql-lint.yaml"})
 			require.NoError(t, err)
-			assert.Equal(t, `{
-			  "z": 1,
-			  "checks": [
-			    {
-			      "name": "always",
-			      "workflow": "always.yaml",
-			      "always": "a < b & c"
-			    }
-			  ],
-			  "a": "<&>"
-			}
-			`, got)
+			assert.Equal(t, strings.Join([]string{
+				`{`,
+				`  "z": 1,`,
+				`  "checks": [`,
+				`    {`,
+				`      "name": "always",`,
+				`      "workflow": "always.yaml",`,
+				`      "always": "a < b & c"`,
+				`    }`,
+				`  ],`,
+				`  "a": "<&>"`,
+				`}`,
+				"",
+			}, "\n"), got)
 		})
 
 		t.Run("該当が無ければ、整形も含めて本文を変えない", func(t *testing.T) {
@@ -310,6 +363,13 @@ func Test_removeChecks(t *testing.T) {
 
 			_, err := removeChecks(`{"checks":{}}`, nil)
 			require.ErrorContains(t, err, "checks が配列ではありません")
+		})
+
+		t.Run("checks が null なら、空とみなさずに失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := removeChecks(`{"checks":null}`, nil)
+			require.ErrorIs(t, err, errNoChecks)
 		})
 
 		t.Run("検査がオブジェクトでなければ失敗する", func(t *testing.T) {

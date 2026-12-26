@@ -115,33 +115,37 @@ func Remove(root string, rels []string, dryRun bool) ([]string, error) {
 
 	defer func() { _ = tree.Close() }()
 
-	var removed []string
+	var found []string
 
 	for _, rel := range rels {
-		local := filepath.FromSlash(rel)
-
-		if _, err := tree.Lstat(local); xerrors.Is(err, fs.ErrNotExist) {
-			continue
-		} else if err != nil {
-			return removed, xerrors.Wrap(err, rel+" の有無を確かめられません")
+		if _, err := tree.Lstat(localPath(rel)); err == nil {
+			found = append(found, rel)
+		} else if !xerrors.Is(err, fs.ErrNotExist) {
+			return nil, xerrors.Wrap(err, rel+" の有無を確かめられません")
 		}
-
-		if !dryRun {
-			if err := tree.RemoveAll(local); err != nil {
-				return removed, xerrors.Wrap(err, rel+" を消せません")
-			}
-		}
-
-		removed = append(removed, rel)
 	}
 
-	return removed, nil
+	if dryRun {
+		return found, nil
+	}
+
+	for i, rel := range found {
+		if err := tree.RemoveAll(localPath(rel)); err != nil {
+			return found[:i], xerrors.Wrap(err, rel+" を消せません")
+		}
+	}
+
+	return found, nil
+}
+
+func localPath(rel string) string {
+	return filepath.Clean(filepath.FromSlash(rel))
 }
 
 // isInside は、rel の指すものがルートの中に在るかを返す。親のシンボリックリンクは辿り、rel 自身のリンクは辿らない。
 func isInside(root, rel string) (bool, error) {
-	local := filepath.FromSlash(rel)
-	if !filepath.IsLocal(local) || filepath.Clean(local) == "." {
+	local := localPath(rel)
+	if !filepath.IsLocal(local) || local == "." {
 		return false, nil
 	}
 

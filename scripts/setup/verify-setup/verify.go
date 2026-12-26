@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"go-boilerplate/scripts/setup/lib/space"
+	"go-boilerplate/scripts/setup/lib/textline"
 )
 
 const upstreamModule = "go-" + "boilerplate"
@@ -66,10 +67,8 @@ func leftoverFailures(leftovers []string) []string {
 
 func licenseFailures(license string, expected identity) []string {
 	want := "Copyright (c) " + expected.year + " " + expected.holder
-	for line := range strings.SplitSeq(license, "\n") {
-		if strings.TrimSuffix(line, "\r") == want {
-			return nil
-		}
+	if textline.Contains(license, want) {
+		return nil
 	}
 
 	return []string{`LICENSE に "` + want + `" の行がありません`}
@@ -116,7 +115,12 @@ func isOwnedBy(rule string, owners []string) bool {
 	}
 
 	// 空白をエスケープしたパターンは複数の語に分かれる。エスケープで続いていない語は、余分な所有者。
-	return !slices.ContainsFunc(fields[:pattern-1], func(field string) bool { return !strings.HasSuffix(field, `\`) })
+	return !slices.ContainsFunc(fields[:pattern-1], func(field string) bool { return !endsEscaping(field) })
+}
+
+// endsEscaping は、field の末尾が次の文字をエスケープしているかを返す。\\ は \ そのものを表す。
+func endsEscaping(field string) bool {
+	return strings.HasSuffix(strings.ReplaceAll(field, `\\`, ""), `\`)
 }
 
 func repositoryFailures(got tree, repository string) []string {
@@ -133,7 +137,7 @@ func repositoryFailures(got tree, repository string) []string {
 	return failures
 }
 
-// refersTo は、content が repository を指しているかを返す。名前がその先へ続くものは別のリポジトリとみなす。
+// refersTo は、content が repository を指しているかを返す。名前の前後に文字が続くものは別のリポジトリとみなす。
 func refersTo(content, repository string) bool {
-	return regexp.MustCompile(regexp.QuoteMeta(repository) + `(?:\.git\b|[^0-9A-Za-z_.-]|$)`).MatchString(content)
+	return regexp.MustCompile(`(?:^|[^0-9A-Za-z_.-])` + regexp.QuoteMeta(repository) + `(?:\.git)?(?:[^0-9A-Za-z_.-]|$)`).MatchString(content)
 }

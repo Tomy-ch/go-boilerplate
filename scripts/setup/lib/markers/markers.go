@@ -12,12 +12,16 @@ import (
 	"go-boilerplate/scripts/setup/lib/space"
 )
 
-type replaceState int
-
 const (
 	outside replaceState = iota
 	active
 	substitute
+)
+
+const (
+	replaceBegin = "replace-begin"
+	replaceWith  = "replace-with"
+	replaceEnd   = "replace-end"
 )
 
 const (
@@ -44,20 +48,11 @@ var (
 	// 引用と空行の判定に使う空白は space.Class、字下げは半角の空白とタブだけ。
 	quoteLine         = regexp.MustCompile(`^` + space.Class + `*>`)
 	substituteContent = regexp.MustCompile(
-		`^([ \t]*)(?:(?://|#|%%)[ \t]*=[ \t]?([^\n\r\x{2028}\x{2029}]*)|<!--[ \t]*=[ \t]?([^\n\r\x{2028}\x{2029}]*)-->)$`)
+		`^([ \t]*)(?:(?://|#|%%)[ \t]*=[ \t]?([^\n\r\x{2028}\x{2029}]*)|<!--[ \t]*=[ \t]?([^\n\r\x{2028}\x{2029}]*)-->)$`,
+	)
 )
 
-// SyntaxError は、印の書き方の誤り。errors.Is で原因を見分けられる。
-type SyntaxError struct {
-	reason  error
-	message string
-}
-
-// Error は、直す場所が分かる文を返す。
-func (e *SyntaxError) Error() string { return e.message }
-
-// Unwrap は、誤りの原因を返す。
-func (e *SyntaxError) Unwrap() error { return e.reason }
+type replaceState int
 
 // Result は、取り除いた後の本文と、取り除いた行数（印の行を含む）。
 type Result struct {
@@ -90,6 +85,18 @@ type sink struct {
 	cutJustBefore bool
 }
 
+// SyntaxError は、印の書き方の誤り。errors.Is で原因を見分けられる。
+type SyntaxError struct {
+	reason  error
+	message string
+}
+
+// Error は、直す場所が分かる文を返す。
+func (e *SyntaxError) Error() string { return e.message }
+
+// Unwrap は、誤りの原因を返す。
+func (e *SyntaxError) Unwrap() error { return e.reason }
+
 // Strip は、marker の区間（begin 〜 end）と、行末に marker の line を持つ行を取り除く。
 // 置換の区間（replace-begin 〜 replace-with 〜 replace-end）は、前半を取り除き、後半の
 // 退避コメントを本文に戻す。対応の取れない印と、退避コメントの形をしていない行は SyntaxError になる。
@@ -104,6 +111,10 @@ func Keep(content, marker string) (Result, error) {
 }
 
 func convert(content string, scan scanner) (Result, error) {
+	if !strings.Contains(content, scan.marker+":") {
+		return Result{Content: content}, nil
+	}
+
 	var result sink
 
 	for line := range strings.SplitSeq(content, "\n") {
@@ -137,9 +148,9 @@ func compile(marker string) patterns {
 		blockBegin:   pattern("begin"),
 		blockEnd:     pattern("end"),
 		line:         pattern("line"),
-		replaceBegin: pattern("replace-begin"),
-		replaceWith:  pattern("replace-with"),
-		replaceEnd:   pattern("replace-end"),
+		replaceBegin: pattern(replaceBegin),
+		replaceWith:  pattern(replaceWith),
+		replaceEnd:   pattern(replaceEnd),
 		lineComment:  regexp.MustCompile(`[ \t]*(?://|#|%%)[ \t]*` + quoted + `:line\b[^\n\r\x{2028}\x{2029}]*$`),
 		lineHTML:     regexp.MustCompile(`[ \t]*<!--[ \t]*` + quoted + `:line\b[ \t]*-->`),
 	}
@@ -200,13 +211,13 @@ func (s *scanner) replaceMarker(line string) (bool, error) {
 		s.replace = active
 	case s.patterns.replaceWith.MatchString(line):
 		if s.replace != active {
-			return false, s.unmatched(ErrReplaceNotBegun, "replace-with", "replace-begin", "がありません。")
+			return false, s.unmatched(ErrReplaceNotBegun, replaceWith, replaceBegin)
 		}
 
 		s.replace = substitute
 	case s.patterns.replaceEnd.MatchString(line):
 		if s.replace == outside {
-			return false, s.unmatched(ErrReplaceNotBegun, "replace-end", "replace-begin", "がありません。")
+			return false, s.unmatched(ErrReplaceNotBegun, replaceEnd, replaceBegin)
 		}
 
 		s.replace = outside
@@ -223,7 +234,7 @@ func (s *scanner) blockMarker(line string) (bool, error) {
 		s.depth++
 	case s.patterns.blockEnd.MatchString(line):
 		if s.depth == 0 {
-			return false, s.unmatched(ErrBlockNotBegun, "end", "begin", "が見つかりません。")
+			return false, s.unmatched(ErrBlockNotBegun, "end", "begin")
 		}
 
 		s.depth--
@@ -252,18 +263,18 @@ func (s *scanner) uncomment(line string) (string, error) {
 
 func (s *scanner) finish() error {
 	if s.depth > 0 {
-		return s.unmatched(ErrBlockNotEnded, "begin", "end", "が見つかりません。")
+		return s.unmatched(ErrBlockNotEnded, "begin", "end")
 	}
 
 	if s.replace != outside {
-		return s.unmatched(ErrReplaceNotEnded, "replace-begin", "replace-end", "が見つかりません。")
+		return s.unmatched(ErrReplaceNotEnded, replaceBegin, replaceEnd)
 	}
 
 	return nil
 }
 
-func (s *scanner) unmatched(reason error, found, missing, ending string) error {
-	return s.fail(reason, s.marker+":"+found+" に対応する "+s.marker+":"+missing+" "+ending)
+func (s *scanner) unmatched(reason error, found, missing string) error {
+	return s.fail(reason, s.marker+":"+found+" に対応する "+s.marker+":"+missing+" が見つかりません。")
 }
 
 func (*scanner) fail(reason error, message string) error {

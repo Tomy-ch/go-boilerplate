@@ -20,7 +20,7 @@ merge steps in the common files do not show that step.
 | Approvals | A PR that touches a code-owned path can wait for an approval, which the owner gives. See on each PR whether it does |
 | Merge method | `gh pr merge <PR> --merge --match-head-commit <SHA>`. The cluster does not squash |
 | Commit message check | `commitlint.config.js` |
-| Whether the common files are edited here | No. Send a proposed change to the owner |
+| Whether the common files are edited here | Yes, through `/manage-skill`, after the owner has seen the change. They are not kept the same as another repository's |
 
 ## AGENTS.md sections
 

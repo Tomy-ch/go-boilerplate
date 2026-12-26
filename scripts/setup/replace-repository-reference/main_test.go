@@ -29,6 +29,10 @@ var readme = strings.Join([]string{
 	"",
 }, "\n")
 
+type brokenWriter struct{}
+
+func (brokenWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+
 func write(t *testing.T, root, rel, content string) {
 	t.Helper()
 
@@ -40,15 +44,11 @@ func write(t *testing.T, root, rel, content string) {
 func read(t *testing.T, root, rel string) string {
 	t.Helper()
 
-	content, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+	content, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel))) //nolint:gosec // テスト内で組み立てたパス
 	require.NoError(t, err)
 
 	return string(content)
 }
-
-type brokenWriter struct{}
-
-func (brokenWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
 
 func newTree(t *testing.T) string {
 	t.Helper()
@@ -219,8 +219,8 @@ func Test_replaceReadme(t *testing.T) {
 			const content = "https://img.shields.io/github/license/a/b\nhttps://img.shields.io/github/license/c/d\n" +
 				"https://github.com/a/b.git\nhttps://github.com/c/d.git\n"
 
-			assert.Equal(t, "https://img.shields.io/github/license/org/api\nhttps://img.shields.io/github/license/org/api\n"+
-				"https://github.com/org/api.git\nhttps://github.com/org/api.git\n", replaceReadme(content, "org/api"))
+			assert.Equal(t, strings.Repeat("https://img.shields.io/github/license/org/api\n", 2)+
+				strings.Repeat("https://github.com/org/api.git\n", 2), replaceReadme(content, "org/api"))
 		})
 
 		t.Run("置換の記号に見える名前をそのまま書く", func(t *testing.T) {

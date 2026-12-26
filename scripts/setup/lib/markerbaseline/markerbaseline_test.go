@@ -40,7 +40,7 @@ func write(t *testing.T, root, rel, content string) string {
 func read(t *testing.T, name string) string {
 	t.Helper()
 
-	content, err := os.ReadFile(name)
+	content, err := os.ReadFile(name) //nolint:gosec // テスト内で組み立てたパス
 	require.NoError(t, err)
 
 	return string(content)

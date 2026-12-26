@@ -219,6 +219,15 @@ func Test_Strip(t *testing.T) {
 			assert.Equal(t, doc("```sh", "a", "", "", "b", "```", ""), got.Content)
 		})
 
+		t.Run("CRLF の本文でも印を取り除き、残る行の CR を保つ", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := Strip("a\r\n# m:begin\r\nb\r\n# m:end\r\nc # m:line\r\nd\r\n", "m")
+			require.NoError(t, err)
+			assert.Equal(t, "a\r\nd\r\n", got.Content)
+			assert.Equal(t, 4, got.Removed)
+		})
+
 		t.Run("印の名前を正規表現として読まない", func(t *testing.T) {
 			t.Parallel()
 
@@ -267,7 +276,7 @@ func Test_Strip(t *testing.T) {
 
 			got, err := Strip(doc("# m:replace-end"), "m")
 			require.ErrorIs(t, err, ErrReplaceNotBegun)
-			require.ErrorContains(t, err, "m:replace-end に対応する m:replace-begin がありません")
+			require.ErrorContains(t, err, "m:replace-end に対応する m:replace-begin が見つかりません")
 			assert.Zero(t, got)
 		})
 
@@ -276,7 +285,7 @@ func Test_Strip(t *testing.T) {
 
 			got, err := Strip(doc("# m:replace-with"), "m")
 			require.ErrorIs(t, err, ErrReplaceNotBegun)
-			require.ErrorContains(t, err, "m:replace-with に対応する m:replace-begin がありません")
+			require.ErrorContains(t, err, "m:replace-with に対応する m:replace-begin が見つかりません")
 			assert.Zero(t, got)
 		})
 
@@ -417,6 +426,16 @@ func Test_convert(t *testing.T) {
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("印の無い本文は、改行も空行も変えずに返す", func(t *testing.T) {
+			t.Parallel()
+
+			content := "\n\na\r\n\n\n> b\n"
+
+			got, err := convert(content, scanner{marker: "m", patterns: compile("m")})
+			require.NoError(t, err)
+			assert.Equal(t, Result{Content: content}, got)
+		})
 
 		t.Run("渡した走査の向きに従う", func(t *testing.T) {
 			t.Parallel()
@@ -770,7 +789,7 @@ func Test_scanner_unmatched(t *testing.T) {
 
 			scan := scanner{marker: "m", patterns: compile("m"), replace: outside, depth: 0}
 
-			err := scan.unmatched(ErrBlockNotEnded, "begin", "end", "が見つかりません。")
+			err := scan.unmatched(ErrBlockNotEnded, "begin", "end")
 			require.EqualError(t, err, "m:begin に対応する m:end が見つかりません。")
 			require.ErrorIs(t, err, ErrBlockNotEnded)
 		})

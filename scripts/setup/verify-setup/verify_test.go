@@ -183,6 +183,32 @@ func Test_codeownersFailures(t *testing.T) {
 	})
 }
 
+func Test_endsEscaping(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("末尾のバックスラッシュが奇数個なら真になる", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, endsEscaping(`foo\`))
+			assert.True(t, endsEscaping(`foo\\\`))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("無いか偶数個なら偽になる", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, endsEscaping("foo"))
+			assert.False(t, endsEscaping(`foo\\`))
+		})
+	})
+}
+
 func Test_isOwnedBy(t *testing.T) {
 	t.Parallel()
 
@@ -217,6 +243,7 @@ func Test_isOwnedBy(t *testing.T) {
 
 			assert.False(t, isOwnedBy("* @org/old @org/team", []string{"@org/team"}))
 			assert.False(t, isOwnedBy("* former@example.org @org/team", []string{"@org/team"}))
+			assert.False(t, isOwnedBy(`foo\\ @org/old @org/team`, []string{"@org/team"}))
 		})
 
 		t.Run("所有者の無い行を拒む", func(t *testing.T) {
@@ -272,11 +299,13 @@ func Test_refersTo(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("名前の途中までが同じ、別のリポジトリを拒む", func(t *testing.T) {
+		t.Run("名前の一部だけが同じ、別のリポジトリを拒む", func(t *testing.T) {
 			t.Parallel()
 
 			assert.False(t, refersTo("https://github.com/org/api-old.git\n", "org/api"))
 			assert.False(t, refersTo("https://github.com/org/api.old\n", "org/api"))
+			assert.False(t, refersTo("https://github.com/org/api.git-old\n", "org/api"))
+			assert.False(t, refersTo("https://github.com/other-org/api\n", "org/api"))
 		})
 	})
 }

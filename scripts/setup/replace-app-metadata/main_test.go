@@ -15,6 +15,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+type brokenWriter struct{}
+
+func (brokenWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+
 func write(t *testing.T, root, rel, content string) {
 	t.Helper()
 
@@ -26,15 +30,11 @@ func write(t *testing.T, root, rel, content string) {
 func read(t *testing.T, root, rel string) string {
 	t.Helper()
 
-	content, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+	content, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel))) //nolint:gosec // テスト内で組み立てたパス
 	require.NoError(t, err)
 
 	return string(content)
 }
-
-type brokenWriter struct{}
-
-func (brokenWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
 
 func newTree(t *testing.T) string {
 	t.Helper()
@@ -188,11 +188,12 @@ func Test_plan(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("対象ごとに、探す行と書く行を決める", func(t *testing.T) {
+		t.Run("対象ごとに、探す行と書く行を決め、env のリンクは対象にしない", func(t *testing.T) {
 			t.Parallel()
 
 			root := t.TempDir()
 			write(t, root, "env/.env", "")
+			require.NoError(t, os.Symlink(".env", filepath.Join(root, "env/.env.link")))
 
 			edits, err := plan(root, metadata{appName: "a", openapiTitle: "b", copilotTitle: "c"})
 			require.NoError(t, err)

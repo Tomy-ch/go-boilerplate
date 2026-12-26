@@ -111,9 +111,7 @@ func Test_counts_add(t *testing.T) {
 		t.Run("動いている実行", func(t *testing.T) {
 			t.Parallel()
 
-			var got counts
-
-			got.add(checkRun(1, "a", statusInProgress))
+			got := counts{}.add(checkRun(1, "a", statusInProgress))
 
 			assert.Equal(t, counts{running: 1}, got)
 		})
@@ -121,9 +119,7 @@ func Test_counts_add(t *testing.T) {
 		t.Run("順番を待つ実行", func(t *testing.T) {
 			t.Parallel()
 
-			var got counts
-
-			got.add(checkRun(1, "a", "queued"))
+			got := counts{}.add(checkRun(1, "a", "queued"))
 
 			assert.Equal(t, counts{waiting: 1}, got)
 		})
@@ -131,9 +127,7 @@ func Test_counts_add(t *testing.T) {
 		t.Run("成功", func(t *testing.T) {
 			t.Parallel()
 
-			var got counts
-
-			got.add(checkRun(1, "a", conclusionSuccess))
+			got := counts{}.add(checkRun(1, "a", conclusionSuccess))
 
 			assert.Equal(t, counts{succeeded: 1}, got)
 		})
@@ -141,9 +135,7 @@ func Test_counts_add(t *testing.T) {
 		t.Run("取り消し", func(t *testing.T) {
 			t.Parallel()
 
-			var got counts
-
-			got.add(checkRun(1, "a", conclusionCancelled))
+			got := counts{}.add(checkRun(1, "a", conclusionCancelled))
 
 			assert.Equal(t, counts{stopped: 1}, got)
 		})
@@ -151,9 +143,7 @@ func Test_counts_add(t *testing.T) {
 		t.Run("時間切れは、失敗に数える", func(t *testing.T) {
 			t.Parallel()
 
-			var got counts
-
-			got.add(checkRun(1, "a", "timed_out"))
+			got := counts{}.add(checkRun(1, "a", "timed_out"))
 
 			assert.Equal(t, counts{failed: 1}, got)
 		})
@@ -161,9 +151,7 @@ func Test_counts_add(t *testing.T) {
 		t.Run("飛ばされた実行は、CI Gate と同じく失敗に数える", func(t *testing.T) {
 			t.Parallel()
 
-			var got counts
-
-			got.add(checkRun(1, "a", "skipped"))
+			got := counts{}.add(checkRun(1, "a", "skipped"))
 
 			assert.Equal(t, counts{failed: 1}, got)
 		})

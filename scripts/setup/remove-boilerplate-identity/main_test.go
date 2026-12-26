@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -19,6 +20,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+type brokenWriter struct{}
+
+func (brokenWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
+
 func write(t *testing.T, root, rel, content string) {
 	t.Helper()
 
@@ -30,15 +35,11 @@ func write(t *testing.T, root, rel, content string) {
 func read(t *testing.T, root, rel string) string {
 	t.Helper()
 
-	content, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel)))
+	content, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel))) //nolint:gosec // テスト内で組み立てたパス
 	require.NoError(t, err)
 
 	return string(content)
 }
-
-type brokenWriter struct{}
-
-func (brokenWriter) Write([]byte) (int, error) { return 0, io.ErrClosedPipe }
 
 // 印をそのまま書くと、ほかの撤去の道具と行数の照合が、このファイルの行を本物として扱う。
 func enclosed(name, body string) string {
@@ -76,7 +77,7 @@ func scanned(t *testing.T, root string) []string {
 	t.Helper()
 
 	found, err := files.List(root, func(rel string) bool {
-		return strings.Contains("/.git/node_modules/vendor/", "/"+filepath.Base(rel)+"/")
+		return slices.Contains([]string{".git", "node_modules", "vendor"}, filepath.Base(rel))
 	}, isScanTarget)
 	require.NoError(t, err)
 
@@ -329,7 +330,10 @@ func Test_stripFiles(t *testing.T) {
 			shortened := regexp.MustCompile(`(?://|#|<!--)\s*boilerplate:(?:begin|end|line|replace-)`)
 
 			for _, rel := range scanned(t, root) {
-				assert.NotRegexp(t, shortened, read(t, root, rel), rel)
+				content := read(t, root, rel)
+				if strings.Contains(content, "boilerplate:") {
+					assert.NotRegexp(t, shortened, content, rel)
+				}
 			}
 		})
 	})

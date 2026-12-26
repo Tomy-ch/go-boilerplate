@@ -262,15 +262,17 @@ func Test_Commit(t *testing.T) {
 	})
 }
 
-func Test_git(t *testing.T) {
-	t.Parallel()
+func Test_git(t *testing.T) { //nolint:paralleltest // t.Setenv を使うケースがあるため並列化不可
+	t.Run("正常系", func(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
+		t.Run("別のリポジトリを指す環境変数があっても、dir のリポジトリを見る", func(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
+			dir, other := newRepository(t), newRepository(t)
+			run(t, other, "commit", "--quiet", "--allow-empty", "-m", "Chore: 2 つ目")
+			t.Setenv("GIT_DIR", filepath.Join(other, ".git"))
 
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
+			assert.Equal(t, "1", commitCount(t, dir))
+		})
 
-		t.Run("パスのワイルドカードを展開しない", func(t *testing.T) {
-			t.Parallel()
-
+		t.Run("パスのワイルドカードを展開しない", func(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
 			dir := newRepository(t)
 
 			got, err := git(t.Context(), dir, "ls-files", "--", "*.txt")
@@ -279,12 +281,8 @@ func Test_git(t *testing.T) {
 		})
 	})
 
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("git の出した理由を誤りに含める", func(t *testing.T) {
-			t.Parallel()
-
+	t.Run("異常系", func(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
+		t.Run("git の出した理由を誤りに含める", func(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
 			_, err := git(t.Context(), newRepository(t), "rev-parse", "--verify", "missing")
 			require.ErrorContains(t, err, "fatal:")
 		})
