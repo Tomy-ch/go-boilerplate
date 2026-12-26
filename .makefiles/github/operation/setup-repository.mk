@@ -135,7 +135,8 @@ setup-remove-sample-api:
 		echo "🟡 DRY_RUN のため再生成・整形・検証はスキップしました。"; \
 	else \
 		echo "🔧 再生成・整形・検証・DB 再構築を実行します..." && \
-		$(MAKE) db-local-reinit db-test-reinit && \
+		$(MAKE) db-local-reinit && \
+		$(MAKE) db-test-reinit && \
 		$(MAKE) gen-api gen-query && \
 		$(MAKE) tidy-lib && \
 		$(MAKE) go-fix go-lint && \
