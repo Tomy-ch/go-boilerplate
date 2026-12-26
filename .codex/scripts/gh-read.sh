@@ -28,12 +28,14 @@ case "$1" in
     esac
     case "$path" in
       ''|/*|*..*|*//*|*%*|*[!A-Za-z0-9/._?=\&,:+-]*) usage ;;
+      *) ;;
     esac
     lower=$(printf '%s' "$path" | tr '[:upper:]' '[:lower:]')
     case "$lower" in
       *secret*|*token*|*credential*|*password*|*private*|*variable*|\
       *contents*|*blob*|*artifact*|*logs*|*archive*|*zipball*|*tarball*|*keys*|\
       *gists*|*emails*|*applications*) usage ;;
+      *) ;;
     esac
     exec gh api --method GET --paginate "$path"
     ;;
@@ -48,6 +50,7 @@ case "$1" in
     case "$lower" in
       *mutation*|*subscription*|*secret*|*token*|*credential*|*password*|\
       *private*|*blob*|*object*|*rawtext*) usage ;;
+      *) ;;
     esac
     exec gh api graphql -f "query=$query"
     ;;

@@ -14,6 +14,7 @@ esac
 for argument do
   case "$argument" in
     ''|-*) usage ;;
+    *) ;;
   esac
 done
 
