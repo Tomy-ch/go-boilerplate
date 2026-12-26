@@ -111,6 +111,13 @@ func Test_hasPremisePhrase(t *testing.T) {
 			assert.True(t, hasPremisePhrase("このテンプレートは Onion Architecture を前提とする"))
 			assert.True(t, hasPremisePhrase("本テンプレートは `http.Server` を自前で持つ"))
 		})
+
+		t.Run("垂直タブや U+FEFF を挟んだ言い回しにも当たる", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, hasPremisePhrase("this\vtemplate"))
+			assert.True(t, hasPremisePhrase("downstream\uFEFFusers"))
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {

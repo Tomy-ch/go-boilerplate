@@ -31,7 +31,7 @@ type markerStripper struct {
 }
 
 func markerPattern(suffix string) *regexp.Regexp {
-	return regexp.MustCompile(`(?://|#|%%|<!--)[\s\p{Z}]*(?:boilerplate-only|sample-api):` + suffix + `\b`)
+	return regexp.MustCompile(`(?://|#|%%|<!--)` + spaceClass + `*(?:boilerplate-only|sample-api):` + suffix + `\b`)
 }
 
 func survivingText(content string) string {

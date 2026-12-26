@@ -26,6 +26,15 @@ func Test_markerPattern(t *testing.T) {
 			assert.True(t, pattern.MatchString("%% "+"sample-api:begin"))
 			assert.True(t, pattern.MatchString(html("boilerplate-only:begin")))
 		})
+
+		t.Run("撤去する道具と同じ空白を、記号の後に許す", func(t *testing.T) {
+			t.Parallel()
+
+			pattern := markerPattern("end")
+			assert.True(t, pattern.MatchString("<!--\v"+"boilerplate-only:end -->"))
+			assert.True(t, pattern.MatchString("<!--\uFEFF"+"boilerplate-only:end -->"))
+			assert.False(t, pattern.MatchString("<!--\u0085"+"boilerplate-only:end -->"))
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {

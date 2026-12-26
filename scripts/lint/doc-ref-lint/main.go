@@ -23,6 +23,11 @@ var (
 
 type findingsError []finding
 
+type rewrite struct {
+	path    string
+	content string
+}
+
 func (e findingsError) Error() string {
 	lines := make([]string, 0, len(e))
 	for _, f := range e {
@@ -100,12 +105,13 @@ func inspect(root string, files []string, write bool) ([]finding, error) {
 		references []finding
 		headings   []finding
 		routes     []finding
+		rewrites   []rewrite
 		checked    int
 	)
 
 	for _, file := range files {
-		isADR := strings.HasPrefix(file, "docs/adr/")
-		if !isADR && !isEligible(file) && file != docRoutesFile {
+		isADR := adrFilePattern.MatchString(file)
+		if !isADR && file != docRoutesFile && (!isEligible(file) || strings.HasPrefix(file, "docs/adr/")) {
 			continue
 		}
 
@@ -113,6 +119,8 @@ func inspect(root string, files []string, write bool) ([]finding, error) {
 		if err != nil {
 			return nil, xerrors.Wrap(err, "failed to read file")
 		}
+
+		checked++
 
 		source := string(content)
 
@@ -122,13 +130,9 @@ func inspect(root string, files []string, write bool) ([]finding, error) {
 		case isADR:
 			headings = append(headings, checkHeading(file, source)...)
 		default:
-			checked++
-
 			normalized := normalizeReferences(source, adrs)
 			if write && normalized != source {
-				if err := overwrite(filepath.Join(root, file), normalized); err != nil {
-					return nil, err
-				}
+				rewrites = append(rewrites, rewrite{filepath.Join(root, file), normalized})
 			}
 
 			references = append(references, slices.Concat(
@@ -141,6 +145,12 @@ func inspect(root string, files []string, write bool) ([]finding, error) {
 
 	if checked == 0 {
 		return nil, errNoTargets
+	}
+
+	for _, r := range rewrites {
+		if err := overwrite(r.path, r.content); err != nil {
+			return nil, err
+		}
 	}
 
 	findings := slices.Concat(references, headings, routes)

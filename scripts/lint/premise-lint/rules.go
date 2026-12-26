@@ -6,6 +6,9 @@ import (
 	"strings"
 )
 
+// 空白の範囲は \s より広く、印を撤去する scripts/setup/lib/markers.ts と揃える。
+const spaceClass = `[\t-\r\x{FEFF}\p{Z}]`
+
 var (
 	allowedPrefixes = []string{
 		"README.md",
@@ -34,10 +37,10 @@ var (
 	// doc-pair:replace-end
 
 	premisePatterns = []*regexp.Regexp{
-		regexp.MustCompile(`(?i)\b(?:this|the|our)[\s\p{Z}]+(?:template|boilerplate|scaffold)\b`),
+		regexp.MustCompile(`(?i)\b(?:this|the|our)` + spaceClass + `+(?:template|boilerplate|scaffold)\b`),
 		regexp.MustCompile(`(?i)\badopters?\b`),
 		regexp.MustCompile(`(?i)\btemplate-derived\b`),
-		regexp.MustCompile(`(?i)\bdownstream[\s\p{Z}]+users?\b`),
+		regexp.MustCompile(`(?i)\bdownstream` + spaceClass + `+users?\b`),
 		regexp.MustCompile(`この(?:テンプレート|ボイラープレート|雛形)`),
 		regexp.MustCompile(`本(?:テンプレート|ボイラープレート)`),
 	}

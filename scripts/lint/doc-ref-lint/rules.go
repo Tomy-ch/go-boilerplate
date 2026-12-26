@@ -6,11 +6,15 @@ import (
 	"slices"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 const (
 	docRoutesFile = ".agents/doc-router/routes.conf"
 	entrySpan     = 6
+
+	// 空白の範囲は \s より広い。全角の空白や U+FEFF を挟んだ注釈を見落とすと、-write が二重に補う。
+	spaceClass = `[\t-\r\x{FEFF}\p{Z}]`
 )
 
 var (
@@ -27,9 +31,9 @@ var (
 
 	entryKindPattern   = regexp.MustCompile(`^[ \t]*(?:-[ \t]+)?kind:[ \t]*["']?adr["']?[ \t]*$`)
 	entryIndentPattern = regexp.MustCompile(`^[ \t]*(?:-[ \t]+)?`)
-	nextEntryPattern   = regexp.MustCompile(`^\s*-\s`)
-	entryIDPattern     = regexp.MustCompile(`^\s*id:\s*["']?(\d{4})["']?\s*$`)
-	entrySlugPattern   = regexp.MustCompile(`^\s*slug:\s*["']?([a-z0-9-]+)["']?\s*$`)
+	nextEntryPattern   = regexp.MustCompile(`^` + spaceClass + `*-` + spaceClass)
+	entryIDPattern     = regexp.MustCompile(`^` + spaceClass + `*id:` + spaceClass + `*["']?(\d{4})["']?` + spaceClass + `*$`)
+	entrySlugPattern   = regexp.MustCompile(`^` + spaceClass + `*slug:` + spaceClass + `*["']?([a-z0-9-]+)["']?` + spaceClass + `*$`)
 )
 
 type finding struct {
@@ -102,7 +106,11 @@ func normalizeReferences(source string, adrs adrIndex) string {
 	return out.String() + source[last:]
 }
 
-func trimLeadingSpace(s string) string { return strings.TrimLeftFunc(s, unicode.IsSpace) }
+func trimLeadingSpace(s string) string { return strings.TrimLeftFunc(s, isSpace) }
+
+func isSpace(r rune) bool {
+	return (r >= '\t' && r <= '\r') || r == '\uFEFF' || unicode.Is(unicode.Z, r)
+}
 
 func checkReferences(file, source string, adrs adrIndex) []finding {
 	var findings []finding
@@ -175,14 +183,22 @@ func entryFields(following []string, indent int) []string {
 	window := following[:min(entrySpan, len(following))]
 
 	stop := slices.IndexFunc(window, func(line string) bool {
-		return nextEntryPattern.MatchString(line) ||
-			strings.IndexFunc(line, func(r rune) bool { return !unicode.IsSpace(r) }) < indent
+		return nextEntryPattern.MatchString(line) || indentWidth(line) < indent
 	})
 	if stop < 0 {
 		return window
 	}
 
 	return window[:stop]
+}
+
+func indentWidth(line string) int {
+	body := trimLeadingSpace(line)
+	if body == "" {
+		return -1
+	}
+
+	return utf8.RuneCountInString(line) - utf8.RuneCountInString(body)
 }
 
 func firstMatch(lines []string, pattern *regexp.Regexp) string {
@@ -223,12 +239,12 @@ func checkDocRoutes(source string, present map[string]bool) []finding {
 		body, _, _ := strings.Cut(line, "#")
 
 		glob, docs, ok := strings.Cut(body, "=")
-		if !ok || strings.TrimSpace(glob) == "" {
+		if !ok || strings.TrimFunc(glob, isSpace) == "" {
 			continue
 		}
 
 		for doc := range strings.SplitSeq(docs, ",") {
-			if doc = strings.TrimSpace(doc); doc != "" && !present[doc] {
+			if doc = strings.TrimFunc(doc, isSpace); doc != "" && !present[doc] {
 				findings = append(findings, finding{
 					docRoutesFile, fmt.Sprintf("L%d: routes to %s, which does not exist", i+1, doc),
 				})

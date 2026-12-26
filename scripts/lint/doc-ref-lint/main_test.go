@@ -57,8 +57,13 @@ func Test_run(t *testing.T) {
 		t.Run("指摘が無ければ成功し、ファイルを変えない", func(t *testing.T) {
 			t.Parallel()
 
-			root := writeTree(t, soundTree())
+			tree := soundTree()
+			tree["docs/rules.md"] = knownADR
+			root := writeTree(t, tree)
 			require.NoError(t, run(nil, root))
+			content, err := os.ReadFile(filepath.Join(root, "docs/rules.md")) //nolint:gosec // テスト内で組み立てた一時パス
+			require.NoError(t, err)
+			assert.Equal(t, knownADR, string(content))
 		})
 
 		t.Run("使い方の表示を失敗にしない", func(t *testing.T) {
@@ -162,6 +167,17 @@ func Test_inspect(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, knownADR, string(content))
 		})
+
+		t.Run("ADR の置き場にある、ADR でないファイルを読まない", func(t *testing.T) {
+			t.Parallel()
+
+			root := writeTree(t, soundTree())
+			files, err := listFiles(root)
+			require.NoError(t, err)
+			findings, err := inspect(root, append(files, "docs/"+adrDir+"notes.txt"), false)
+			require.NoError(t, err)
+			assert.Empty(t, findings)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -207,12 +223,35 @@ func Test_inspect(t *testing.T) {
 			require.ErrorIs(t, err, fs.ErrNotExist)
 		})
 
-		t.Run("ADR の置き場だけなら、調べる対象が無いとして失敗する", func(t *testing.T) {
+		t.Run("ADR だけの木でも、題の食い違いを返す", func(t *testing.T) {
 			t.Parallel()
 
-			root := writeTree(t, map[string]string{"docs/" + adrDir + "0001-a.md": "# " + "ADR-" + "0001\n"})
-			_, err := inspect(root, []string{"docs/" + adrDir + "0001-a.md"}, false)
+			file := "docs/" + adrDir + "0001-a.md"
+			findings, err := inspect(writeTree(t, map[string]string{file: "# 題\n"}), []string{file}, false)
+			require.NoError(t, err)
+			assert.Contains(t, findings, finding{file, "ADR filename and H1 disagree"})
+		})
+
+		t.Run("対象でないファイルだけなら、調べる対象が無いとして失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := inspect(t.TempDir(), []string{"docs/" + adrDir + "notes.txt", "LICENSE"}, false)
 			require.ErrorIs(t, err, errNoTargets)
+		})
+
+		t.Run("後のファイルを読めなければ、先のファイルも書き戻さない", func(t *testing.T) {
+			t.Parallel()
+
+			tree := soundTree()
+			tree["a.md"] = knownADR
+			root := writeTree(t, tree)
+			files, err := listFiles(root)
+			require.NoError(t, err)
+			_, err = inspect(root, append(files, "none.md"), true)
+			require.ErrorIs(t, err, fs.ErrNotExist)
+			content, err := os.ReadFile(filepath.Join(root, "a.md")) //nolint:gosec // テスト内で組み立てた一時パス
+			require.NoError(t, err)
+			assert.Equal(t, knownADR, string(content))
 		})
 	})
 }

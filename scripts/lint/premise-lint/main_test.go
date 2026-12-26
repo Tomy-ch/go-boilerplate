@@ -30,6 +30,14 @@ func document(content string) fstest.MapFS {
 	return fstest.MapFS{"docs/rules.md": {Data: []byte(content)}}
 }
 
+func replaced(upstream, escrow string) string {
+	return lines(
+		html("boilerplate-only:replace-begin"), upstream,
+		html("boilerplate-only:replace-with"), html("= "+escrow),
+		html("boilerplate-only:replace-end"),
+	)
+}
+
 func Test_allowances(t *testing.T) {
 	t.Parallel()
 
@@ -101,6 +109,12 @@ func Test_run(t *testing.T) {
 			require.NoError(t, run(document("Normal.\n"), nil, &stdout))
 			assert.Equal(t, "✓ premise-lint: テンプレート作成後も残る文書に失効予定の前提はありません\n", stdout.String())
 		})
+
+		t.Run("差し替えで消える側の前提を通す", func(t *testing.T) {
+			t.Parallel()
+
+			require.NoError(t, run(document(replaced("this template", "general")), nil, io.Discard))
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -116,6 +130,14 @@ func Test_run(t *testing.T) {
 			require.ErrorAs(t, run(document("x\nthis template\n"), nil, &stdout), &findings)
 			assert.Equal(t, findingsError{{"docs/rules.md", 2, "this template"}}, findings)
 			assert.Empty(t, stdout.String())
+		})
+
+		t.Run("差し替えで残る側の前提を返す", func(t *testing.T) {
+			t.Parallel()
+
+			var findings findingsError
+			require.ErrorAs(t, run(document(replaced("general", "this template")), nil, io.Discard), &findings)
+			assert.Equal(t, findingsError{{"docs/rules.md", 1, "this template"}}, findings)
 		})
 
 		t.Run("対象の文書が無ければ失敗する", func(t *testing.T) {

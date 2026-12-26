@@ -207,6 +207,19 @@ func Test_normalizeReferences(t *testing.T) {
 			source := knownADR + "\n(" + knownSlug + ") " + knownADR + "　(" + knownSlug + ")"
 			assert.Equal(t, source, normalizeReferences(source, knownADRs()))
 		})
+
+		t.Run("U+FEFF を挟んだ注釈に、二重に補わない", func(t *testing.T) {
+			t.Parallel()
+
+			source := knownADR + "\uFEFF(other)"
+			assert.Equal(t, source, normalizeReferences(source, knownADRs()))
+		})
+
+		t.Run("U+0085 は空白とみなさず、手前に補う", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, knownADR+" ("+knownSlug+")\u0085(other)", normalizeReferences(knownADR+"\u0085(other)", knownADRs()))
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -230,6 +243,34 @@ func Test_trimLeadingSpace(t *testing.T) {
 			t.Parallel()
 
 			assert.Equal(t, "a ", trimLeadingSpace(" \n　a "))
+		})
+	})
+}
+
+func Test_isSpace(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("垂直タブ、NBSP、全角の空白、U+FEFF を空白とみなす", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, isSpace('\v'))
+			assert.True(t, isSpace('\u00A0'))
+			assert.True(t, isSpace('\u3000'))
+			assert.True(t, isSpace('\uFEFF'))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("U+0085 と、ふつうの文字を空白とみなさない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, isSpace('\u0085'))
+			assert.False(t, isSpace('a'))
 		})
 	})
 }
@@ -331,6 +372,13 @@ func Test_checkStructuredReferences(t *testing.T) {
 			assert.Empty(t, checkStructuredReferences("a.yaml", structuredEntry(knownNumber, knownSlug), knownADRs()))
 		})
 
+		t.Run("値の前の全角の空白と NBSP を読み飛ばす", func(t *testing.T) {
+			t.Parallel()
+
+			source := "- kind: adr\n  id:\u3000\"" + knownNumber + "\"\n  slug:\u00A0" + knownSlug + "\n"
+			assert.Empty(t, checkStructuredReferences("a.yaml", source, knownADRs()))
+		})
+
 		t.Run("ほかの種類の要素を見ない", func(t *testing.T) {
 			t.Parallel()
 
@@ -389,8 +437,35 @@ func Test_entryFields(t *testing.T) {
 		t.Run("決まった行数より先を読まない", func(t *testing.T) {
 			t.Parallel()
 
-			lines := []string{" a", " a", " a", " a", " a", " a", " slug: x"}
-			assert.Len(t, entryFields(lines, 1), entrySpan)
+			lines := []string{" 1", " 2", " 3", " 4", " 5", " 6", " 7"}
+			assert.Equal(t, []string{" 1", " 2", " 3", " 4", " 5", " 6"}, entryFields(lines, 1))
+		})
+	})
+}
+
+func Test_indentWidth(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("字下げを、バイト数でなく文字数で数える", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, 2, indentWidth("  id: 1"))
+			assert.Equal(t, 1, indentWidth("\u3000id: 1"))
+			assert.Equal(t, 0, indentWidth("id: 1"))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("空白だけの行を、どの字下げより浅いとみなす", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, -1, indentWidth("   "))
+			assert.Equal(t, -1, indentWidth(""))
 		})
 	})
 }
