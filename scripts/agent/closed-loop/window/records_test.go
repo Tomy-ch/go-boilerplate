@@ -68,6 +68,7 @@ func TestRecordsIn(t *testing.T) {
 
 			assert.Equal(t, Records{
 				Base:     "/clone/.git",
+				Dir:      "/clone/.git/gbp-closed-loop",
 				Marks:    "/clone/.git/gbp-closed-loop/marks",
 				Attempts: "/clone/.git/gbp-closed-loop/send-attempts",
 				Lock:     "/clone/.git/gbp-closed-loop/send.flock",

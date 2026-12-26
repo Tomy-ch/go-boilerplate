@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"flag"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -14,6 +15,48 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 )
+
+func Test_homes(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("Codexの置き場は、指定が無ければホームの下とする", func(t *testing.T) {
+			t.Parallel()
+
+			home, codexHome, err := homes(func() (string, error) { return "/home", nil }, "")
+
+			require.NoError(t, err)
+			assert.Equal(t, "/home", home)
+			assert.Equal(t, "/home/.codex", codexHome)
+		})
+
+		t.Run("指定された置き場を絶対パスにする", func(t *testing.T) {
+			t.Parallel()
+
+			want, err := filepath.Abs("codex")
+			require.NoError(t, err)
+
+			_, codexHome, err := homes(func() (string, error) { return "/home", nil }, "codex")
+
+			require.NoError(t, err)
+			assert.Equal(t, want, codexHome)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("ホームが分からなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, _, err := homes(func() (string, error) { return "", errAnswer }, "/codex")
+
+			require.ErrorIs(t, err, errAnswer)
+		})
+	})
+}
 
 func Test_environment_git(t *testing.T) {
 	t.Parallel()
@@ -64,6 +107,28 @@ func Test_run(t *testing.T) {
 			assert.Contains(t, out.String(), "セッション記録は渡されていません")
 		})
 
+		t.Run("sendは送る予定を出す", func(t *testing.T) {
+			t.Parallel()
+
+			env, _ := sendEnvironment(t)
+
+			var out bytes.Buffer
+
+			require.NoError(t, run(t.Context(), []string{"send", "--dry-run"}, env, &out))
+			assert.Contains(t, out.String(), "送出予定 1 件")
+		})
+
+		t.Run("weeklyは集計を出す", func(t *testing.T) {
+			t.Parallel()
+
+			env, _ := weeklyEnvironment(t)
+
+			var out bytes.Buffer
+
+			require.NoError(t, run(t.Context(), []string{"weekly"}, env, &out))
+			assert.Contains(t, out.String(), "Feedback Issue 1 件")
+		})
+
 		t.Run("reportに渡した期間と置き場と形式が、報告に効く", func(t *testing.T) {
 			t.Parallel()
 
@@ -110,6 +175,8 @@ func Test_run(t *testing.T) {
 		t.Run("引数の誤りを返す", func(t *testing.T) {
 			t.Parallel()
 			require.ErrorIs(t, run(t.Context(), []string{"report", "--unknown"}, environment{}, &bytes.Buffer{}), errUsage)
+			require.ErrorIs(t, run(t.Context(), []string{"send", "--unknown"}, environment{}, &bytes.Buffer{}), errUsage)
+			require.ErrorIs(t, run(t.Context(), []string{"weekly", "--unknown"}, environment{}, &bytes.Buffer{}), errUsage)
 		})
 	})
 }
@@ -165,6 +232,60 @@ func Test_parseReportOptions(t *testing.T) {
 
 			require.ErrorIs(t, err, errUsage)
 			require.ErrorContains(t, err, "extra")
+		})
+	})
+}
+
+func Test_optionalString(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("渡されたときだけ値を入れ、空文字も渡されたものとする", func(t *testing.T) {
+			t.Parallel()
+
+			var given, omitted *string
+
+			flags := flag.NewFlagSet("test", flag.ContinueOnError)
+			optionalString(flags, "given", &given)
+			optionalString(flags, "omitted", &omitted)
+
+			require.NoError(t, flags.Parse([]string{"--given", ""}))
+			assert.Equal(t, new(""), given)
+			assert.Nil(t, omitted)
+		})
+	})
+}
+
+func Test_parseFlags(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("宣言した引数を読む", func(t *testing.T) {
+			t.Parallel()
+
+			flags := flag.NewFlagSet("test", flag.ContinueOnError)
+			value := flags.Bool("json", false, "")
+
+			require.NoError(t, parseFlags(flags, []string{"--json"}))
+			assert.True(t, *value)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("知らない引数は使い方の誤りとする", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, parseFlags(flag.NewFlagSet("test", flag.ContinueOnError), []string{"--x"}), errUsage)
+		})
+
+		t.Run("余分な引数は使い方の誤りとする", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, parseFlags(flag.NewFlagSet("test", flag.ContinueOnError), []string{"x"}), errUsage)
 		})
 	})
 }
