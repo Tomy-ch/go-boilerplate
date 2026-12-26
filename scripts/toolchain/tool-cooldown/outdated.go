@@ -192,6 +192,12 @@ func goModuleReleases(ctx context.Context, client *http.Client, pkg string) ([]r
 	out := make([]release, 0, len(versions))
 	for _, v := range versions {
 		at, atErr := goModuleInfo(ctx, client, base, v)
+		if xerrors.Is(atErr, errNotFound) {
+			return nil, xerrors.Wrap(atErr, fmt.Sprintf(
+				"%s@v%s は版の一覧に在りますが、公開時刻が在りません。再実行しても続くなら、取り下げられた版です。"+
+					"上流で新しい版の有無を確かめ、この版を除く処理を goModuleReleases に足してください", base, v,
+			))
+		}
 		if atErr != nil {
 			return nil, atErr
 		}

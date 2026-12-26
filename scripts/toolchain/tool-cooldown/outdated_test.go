@@ -706,6 +706,8 @@ func Test_goModuleReleases(t *testing.T) {
 			_, err := goModuleReleases(t.Context(), client, "example.com/mod")
 
 			require.ErrorIs(t, err, errNotFound)
+			assert.Contains(t, err.Error(), "example.com/mod@v1.2.0")
+			assert.Contains(t, err.Error(), "取り下げられた版です")
 		})
 
 		t.Run("日付の有無を確かめられない版が在れば、残りを引けてもエラーを返す", func(t *testing.T) {
