@@ -265,6 +265,25 @@ func Test_docReplacements(t *testing.T) {
 			assert.Empty(t, repositoryContents(t, declared).stale(declared))
 		})
 
+		t.Run("日本語を選んだときだけ、ポータルの言語を日本語にする", func(t *testing.T) {
+			t.Parallel()
+
+			const manifest = "docs/portal/manifest.yaml"
+
+			source := contents{manifest: "meta:\n  title: x\n"}
+			rules := foldRules{replacements: docReplacements()}
+
+			planned, err := planFold(japanese, source, rules)
+
+			require.NoError(t, err)
+			assert.Equal(t, []operation{{write: manifest, content: "meta:\n  language: ja\n  title: x\n"}}, planned.operations)
+
+			planned, err = planFold(english, source, rules)
+
+			require.NoError(t, err)
+			assert.Empty(t, planned.operations)
+		})
+
 		t.Run("差し替えた後の文は、対訳に触れない", func(t *testing.T) {
 			t.Parallel()
 
