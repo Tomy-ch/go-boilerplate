@@ -24,6 +24,7 @@ const (
 	unobserved = "観測できず"
 	topSkills  = 8
 	percentage = 100
+	quarter    = 0.25
 )
 
 // windowJSON は、--json に出す 1 つの窓です。
@@ -192,7 +193,7 @@ func percent(rate *float64) string {
 	}
 
 	// 書式の丸めは偶数丸めなので、ちょうど .25 のときだけ四捨五入と食い違う。
-	if _, frac := math.Modf(value); frac == 0.25 {
+	if _, frac := math.Modf(value); frac == quarter {
 		value = math.Nextafter(value, math.Inf(1))
 	}
 

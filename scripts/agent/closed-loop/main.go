@@ -39,6 +39,12 @@ type environment struct {
 	runner exec.Runner
 }
 
+// reportOptions は、report の引数です。渡されなかった日付と置き場は nil です。
+type reportOptions struct {
+	from, to, transcripts, codex *string
+	json                         bool
+}
+
 func main() {
 	dir, err := os.Getwd()
 	if err != nil {
@@ -85,12 +91,6 @@ func run(ctx context.Context, args []string, env environment, out io.Writer) err
 	}
 
 	return runReport(ctx, opts, env, out)
-}
-
-// reportOptions は、report の引数です。渡されなかった日付と置き場は nil です。
-type reportOptions struct {
-	from, to, transcripts, codex *string
-	json                         bool
 }
 
 func parseReportOptions(args []string) (reportOptions, error) {
