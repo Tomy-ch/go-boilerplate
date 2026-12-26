@@ -22,7 +22,8 @@ const (
 
 var (
 	errNoRules  = xerrors.New("rules の無い ruleset があります")
-	errNoChecks = xerrors.New(rulesetFile + " に required status check がありません")
+	errNoChecks = xerrors.New(rulesetFile + " の required status check が 0 件です（必須の検査を置かないなら、" +
+		"この検査を呼ぶ make のターゲットから外してください）")
 )
 
 type ruleset struct {

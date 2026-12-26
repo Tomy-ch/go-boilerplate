@@ -18,7 +18,9 @@ import (
 const toolName = "actions-cutoff-lint"
 
 var errNoCommentSteps = xerrors.New(
-	workflow.CommentAction + " を呼ぶステップが 1 件も見つかりません（検査が的を外しています）",
+	workflow.CommentAction + " を呼ぶステップが 0 件です（検査が的を外しています。" +
+		"アクションを移したなら scripts/lib/workflow の CommentAction を直し、" +
+		"使うのをやめたなら、この検査を呼ぶ make のターゲットから外してください）",
 )
 
 func main() {

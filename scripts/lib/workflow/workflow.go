@@ -30,7 +30,8 @@ const trailing = `[ \t]*(?:#[^\r]*)?$`
 
 var (
 	// ErrNoWorkflows は、検査の対象になる workflow が 1 本も無いことを表す。
-	ErrNoWorkflows = xerrors.New(Dir + "/ にワークフローが見つかりません（リポジトリルートで実行してください）")
+	ErrNoWorkflows = xerrors.New(Dir + "/ のワークフローが 0 件です（リポジトリルートで実行してください。" +
+		"ワークフローを持たないリポジトリなら、この検査を呼ぶ make のターゲットから外してください）")
 	// ErrNoJobs は、workflow から `jobs:` を読み取れないことを表す。
 	ErrNoJobs = xerrors.New("jobs: が見つかりません")
 )
