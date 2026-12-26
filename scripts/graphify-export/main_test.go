@@ -117,6 +117,18 @@ func Test_run(t *testing.T) {
 
 			require.ErrorContains(t, err, "graphify-out への書き出し")
 		})
+		t.Run("正規化できないグラフなら既存の出力を書き換えない", func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			input := writeFixture(t, root, "graph.json", `{"nodes":[],"links":[]}`)
+			existing := writeFixture(t, root, "nodes.json", "existing")
+
+			require.ErrorIs(t, run(input, root), errNoNodes)
+
+			body, err := os.ReadFile(existing) //nolint:gosec // テスト内で組み立てた一時パス
+			require.NoError(t, err)
+			assert.Equal(t, "existing", string(body))
+		})
 	})
 }
 
@@ -146,6 +158,7 @@ func Test_loadGraph(t *testing.T) {
 
 			_, err := loadGraph(path)
 
+			require.ErrorIs(t, err, errTrailingJSON)
 			require.ErrorContains(t, err, "trailing JSON value")
 		})
 
@@ -201,6 +214,7 @@ func Test_normalize(t *testing.T) {
 
 			_, err := normalize(source)
 
+			require.ErrorIs(t, err, errDanglingEdge)
 			require.ErrorContains(t, err, `edge target "missing"`)
 		})
 
@@ -211,6 +225,7 @@ func Test_normalize(t *testing.T) {
 
 			_, err := normalize(source)
 
+			require.ErrorIs(t, err, errDuplicateNodeID)
 			require.ErrorContains(t, err, `node ID "b" が重複`)
 		})
 
@@ -221,6 +236,7 @@ func Test_normalize(t *testing.T) {
 
 			_, err := normalize(source)
 
+			require.ErrorIs(t, err, errAmbiguousEdges)
 			require.ErrorContains(t, err, "links と edges が同時")
 		})
 
@@ -229,7 +245,38 @@ func Test_normalize(t *testing.T) {
 
 			_, err := normalize(sourceGraph{})
 
+			require.ErrorIs(t, err, errNoNodes)
 			require.ErrorContains(t, err, "node が1件もありません")
+		})
+		t.Run("参照元nodeが無いedgeを拒否する", func(t *testing.T) {
+			t.Parallel()
+			source := validSourceGraph()
+			source.Links[0]["source"] = "missing"
+
+			_, err := normalize(source)
+
+			require.ErrorIs(t, err, errDanglingEdge)
+			require.ErrorContains(t, err, `edge source "missing"`)
+		})
+
+		t.Run("属性が不正なnodeを読み飛ばさない", func(t *testing.T) {
+			t.Parallel()
+			source := validSourceGraph()
+			source.Nodes[0]["id"] = ""
+
+			_, err := normalize(source)
+
+			require.ErrorIs(t, err, errInvalidNode)
+		})
+
+		t.Run("属性が不正なedgeを読み飛ばさない", func(t *testing.T) {
+			t.Parallel()
+			source := validSourceGraph()
+			source.Links[0]["relation"] = ""
+
+			_, err := normalize(source)
+
+			require.ErrorIs(t, err, errInvalidEdge)
 		})
 	})
 }
@@ -265,6 +312,17 @@ func Test_normalizeNode(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, "external", got.Name)
 			assert.Equal(t, "unknown", got.Kind)
+		})
+		t.Run("代わりのキーから名前と種別を補い、属性には重ねて残さない", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := normalizeNode(map[string]any{"id": "a", "name": "A", "kind": "code"})
+			require.NoError(t, err)
+			assert.Equal(t, node{ID: "a", Name: "A", Kind: "code"}, got)
+
+			got, err = normalizeNode(map[string]any{"id": "a", "type": "document"})
+			require.NoError(t, err)
+			assert.Equal(t, node{ID: "a", Name: "a", Kind: "document"}, got)
 		})
 	})
 
@@ -343,6 +401,19 @@ func Test_normalizeEdge(t *testing.T) {
 			assert.Equal(t, "calls", got.Relation)
 			assert.Equal(t, "INFERRED", got.Attributes["confidence"])
 			assert.NotEmpty(t, got.sortKey)
+		})
+		t.Run("代わりのキーから関係を補い、属性には重ねて残さない", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := normalizeEdge(map[string]any{"source": "a", "target": "b", "type": "calls"})
+			require.NoError(t, err)
+			assert.Equal(t, "calls", got.Relation)
+			assert.Nil(t, got.Attributes)
+
+			got, err = normalizeEdge(map[string]any{"source": "a", "target": "b", "kind": "uses"})
+			require.NoError(t, err)
+			assert.Equal(t, "uses", got.Relation)
+			assert.Nil(t, got.Attributes)
 		})
 	})
 
@@ -535,7 +606,10 @@ func Test_buildMetadata(t *testing.T) {
 			assert.Equal(t, schemaVersion, got.SchemaVersion)
 			assert.Equal(t, "full", got.AnalysisMode)
 			assert.Equal(t, counts{Nodes: 4, Edges: 3}, got.Counts)
-			assert.Equal(t, json.Number("10"), got.SourceAttributes["input_tokens"])
+			assert.True(t, got.Source.Directed)
+			assert.Equal(t, map[string]any{
+				"graph": source.Graph, "hyperedges": source.Hyperedges, "input_tokens": json.Number("10"),
+			}, got.SourceAttributes)
 		})
 
 		t.Run("0のtoken数も解析属性として保持する", func(t *testing.T) {
@@ -591,6 +665,23 @@ func Test_marshalDocuments(t *testing.T) {
 
 			require.Error(t, err)
 		})
+		t.Run("marshal不能なedgeの属性を成功扱いしない", func(t *testing.T) {
+			t.Parallel()
+			model := semanticModel{Edges: []edge{{Attributes: map[string]any{"invalid": func() {}}}}}
+
+			_, err := marshalDocuments(model)
+
+			require.ErrorContains(t, err, "unsupported type")
+		})
+
+		t.Run("marshal不能な解析属性を成功扱いしない", func(t *testing.T) {
+			t.Parallel()
+			model := semanticModel{Metadata: metadata{SourceAttributes: map[string]any{"invalid": func() {}}}}
+
+			_, err := marshalDocuments(model)
+
+			require.ErrorContains(t, err, "unsupported type")
+		})
 	})
 }
 
@@ -616,6 +707,9 @@ func Test_writeDocuments(t *testing.T) {
 			assert.Equal(t, "nodes", string(nodes))
 			assert.Equal(t, "edges", string(edges))
 			assert.Equal(t, "metadata", string(metadataBody))
+			info, err := os.Stat(filepath.Join(output, "nodes.json"))
+			require.NoError(t, err)
+			assert.Equal(t, os.FileMode(0o644), info.Mode().Perm())
 		})
 	})
 
@@ -627,6 +721,7 @@ func Test_writeDocuments(t *testing.T) {
 
 			err := writeDocuments("", documents{})
 
+			require.ErrorIs(t, err, errEmptyOutputDir)
 			require.ErrorContains(t, err, "output directory が空")
 		})
 
@@ -638,6 +733,21 @@ func Test_writeDocuments(t *testing.T) {
 			err := writeDocuments(output, documents{})
 
 			require.Error(t, err)
+		})
+		t.Run("置き換えられない出力があれば失敗し一時ファイルを残さない", func(t *testing.T) {
+			t.Parallel()
+			output := t.TempDir()
+			require.NoError(t, os.Mkdir(filepath.Join(output, "edges.json"), 0o750))
+
+			require.Error(t, writeDocuments(output, documents{}))
+
+			entries, err := os.ReadDir(output)
+			require.NoError(t, err)
+			names := make([]string, 0, len(entries))
+			for _, entry := range entries {
+				names = append(names, entry.Name())
+			}
+			assert.Equal(t, []string{"edges.json", "nodes.json"}, names)
 		})
 	})
 }

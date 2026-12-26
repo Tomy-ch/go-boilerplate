@@ -400,12 +400,8 @@ func artifactDestination(destination string) (string, error) {
 }
 
 func lockArtifactDestination(destination string) (*os.File, error) {
-	root, err := os.OpenRoot(filepath.Dir(destination))
-	if err != nil {
-		return nil, xerrors.Wrap(err, "共有グラフの保存先を開く")
-	}
-	defer func() { _ = root.Close() }()
-	lock, err := root.OpenFile(filepath.Base(destination)+".lock", os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, shareFileMode)
+	// os.Root は O_NOFOLLOW を渡しても root 内のリンクを辿るため、os.OpenFile で開く。
+	lock, err := os.OpenFile(destination+".lock", os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, shareFileMode) //nolint:gosec // 開発者が指定した保存先の隣に置くロック。
 	if err != nil {
 		return nil, xerrors.Wrap(err, "共有グラフのロックを開く")
 	}
@@ -458,6 +454,9 @@ func installArtifactDirectory(staging, destination string) error {
 		return xerrors.Wrap(err, "共有グラフの保存先を読む")
 	}
 	if len(entries) == 0 {
+		if err := os.Remove(destination); err != nil {
+			return xerrors.Wrap(err, "空の保存先を置き換え")
+		}
 		return xerrors.Wrap(os.Rename(staging, destination), "空の保存先に検証済みの共有グラフを設置")
 	}
 	if !slices.ContainsFunc(entries, func(entry fs.DirEntry) bool {
