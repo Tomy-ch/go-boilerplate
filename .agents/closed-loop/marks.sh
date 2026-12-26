@@ -59,6 +59,7 @@ KNOWN_MARKS='openedAt planApprovedAt implStartedAt commitAt reviewStartedAt prOp
 # only the manual one is a boundary (docs/adr/0010-development-window-as-feedback-unit.md), which
 # is why it is caught at `PreCompact` instead, whose payload carries `trigger`.
 ROTATING_SOURCES='clear'
+SESSION_START='session-start'
 
 # The OS drops this lock when its holder dies, so a killed process cannot wedge later runs. Never
 # delete the file: a process still holding the old one and a new one would both believe they hold
@@ -225,19 +226,22 @@ close_window() {
 }
 
 last_checkout() {
-  tail -n 1 "$1/checkouts" 2>/dev/null || :
+  marks_dir=$1
+  tail -n 1 "${marks_dir}/checkouts" 2>/dev/null || :
 }
 
 read_branch() {
-  branch=$(git -C "$1" symbolic-ref --quiet HEAD 2>/dev/null) || branch=-
+  branch_source=$1 branch_mark=$2
+  branch=$(git -C "${branch_source}" symbolic-ref --quiet HEAD 2>/dev/null) || branch=-
   commit=-
-  if [ "$2" = commitAt ]; then
-    commit=$(git -C "$1" rev-parse --verify HEAD 2>/dev/null) || commit=-
+  if [ "${branch_mark}" = commitAt ]; then
+    commit=$(git -C "${branch_source}" rev-parse --verify HEAD 2>/dev/null) || commit=-
   fi
 }
 
 append_branch_observation() {
-  printf '%s\t%s\n' "${branch}" "${commit}" 2>/dev/null >>"$1/branchObservations" || :
+  observed_dir=$1
+  printf '%s\t%s\n' "${branch}" "${commit}" 2>/dev/null >>"${observed_dir}/branchObservations" || :
 }
 
 # Each open window is checked before its lock is taken: the pointers of every past session in the
@@ -330,19 +334,21 @@ stamp_mark() {
 }
 
 write_work_mark() {
+  work_mark=$1 work_mark_at=$2
   dir="${LOOP_DIR}/marks/${id}"
   mkdir -p "${dir}"
   [ "$(last_checkout "${dir}")" = "${REPO_ROOT}" ] || printf '%s\n' "${REPO_ROOT}" >>"${dir}/checkouts"
   append_branch_observation "${dir}"
-  printf '%s\n' "$2" >>"${dir}/$1"
+  printf '%s\n' "${work_mark_at}" >>"${dir}/${work_mark}"
 }
 
 # One file per mark, renamed into place, so writing needs no lock and a reader never sees half.
 stage_mark() {
-  read_branch "${REPO_ROOT}" "$1"
+  staging_mark=$1
+  read_branch "${REPO_ROOT}" "${staging_mark}"
   mkdir -p "${STAGED_DIR}" 2>/dev/null &&
     { printf '%s\t%s\n%s\n%s\n' "${branch}" "${commit}" "${transcript}" "${REPO_ROOT}" >"${STAGED_DIR}/.$$"; } 2>/dev/null &&
-    mv "${STAGED_DIR}/.$$" "${STAGED_DIR}/$(date +%s).$1.$$" ||
+    mv "${STAGED_DIR}/.$$" "${STAGED_DIR}/$(date +%s).${staging_mark}.$$" ||
     echo "打刻の置き場にも一時置き場にも書けないため、打刻しません。" >&2
 }
 
@@ -400,6 +406,7 @@ file_staged_mark() {
 # Sets `id` and `closed` for the window of this session open at $1, and `next_open` for the
 # earliest one opened after it. `found_opened` is when the former opened, or 0.
 find_window_at() {
+  searched_at=$1
   found="" found_opened=0 found_closed="" next_open=""
   for opened_file in "${LOOP_DIR}"/marks/*/openedAt; do
     [ -f "${opened_file}" ] || continue
@@ -414,9 +421,9 @@ find_window_at() {
     opened="" closed=""
     IFS= read -r opened <"${opened_file}" || :
     [ ! -f "${candidate}/closedAt" ] || IFS= read -r closed <"${candidate}/closedAt" || :
-    if [ "${opened}" -gt "$1" ]; then
+    if [ "${opened}" -gt "${searched_at}" ]; then
       if [ -z "${next_open}" ] || [ "${opened}" -lt "${next_open}" ]; then next_open=${opened}; fi
-    elif [ "${opened}" -ge "${found_opened}" ] && { [ -z "${closed}" ] || [ "${closed}" -ge "$1" ]; }; then
+    elif [ "${opened}" -ge "${found_opened}" ] && { [ -z "${closed}" ] || [ "${closed}" -ge "${searched_at}" ]; }; then
       found=${candidate##*/} found_opened=${opened} found_closed=${closed}
     fi
   done
@@ -513,7 +520,7 @@ case "${1:-}" in
     session_id=""
     field=""
     case "${2:-}" in
-      session-start) field='.source' ;;
+      "${SESSION_START}") field='.source' ;;
       pre-compact) field='.trigger' ;;
       session-end) field='' ;;
       *) exit 0 ;;
@@ -536,7 +543,7 @@ case "${1:-}" in
     fi
     select_current_file
     [ -n "${session_id}" ] || exit 0
-    if [ "${client}" = "claude" ] && [ "${2}" = "session-start" ] && [ -n "${CLAUDE_ENV_FILE:-}" ]; then
+    if [ "${client}" = "claude" ] && [ "${2}" = "${SESSION_START}" ] && [ -n "${CLAUDE_ENV_FILE:-}" ]; then
       printf 'export GBP_CLAUDE_SESSION_ID=%s\n' "${session_id}" >>"${CLAUDE_ENV_FILE}" 2>/dev/null || :
     fi
 
@@ -563,7 +570,7 @@ case "${1:-}" in
 
     rotate=0
     case "${2}" in
-      session-start)
+      "${SESSION_START}")
         for ending in ${ROTATING_SOURCES}; do
           [ "${value}" = "${ending}" ] && rotate=1
         done
@@ -583,14 +590,14 @@ case "${1:-}" in
 
     if [ "${can_write}" -eq 0 ]; then
       case "$(last_staged_name)" in
-        '') [ -f "${CURRENT_FILE}" ] || [ "${2}" != "session-start" ] || rotate=1 ;;
-        closedAt) [ "${2}" != "session-start" ] || rotate=1 ;;
-        *) [ "${2}" != "session-start" ] || [ "${value}" = clear ] || rotate=0 ;;
+        '') [ -f "${CURRENT_FILE}" ] || [ "${2}" != "${SESSION_START}" ] || rotate=1 ;;
+        closedAt) [ "${2}" != "${SESSION_START}" ] || rotate=1 ;;
+        *) [ "${2}" != "${SESSION_START}" ] || [ "${value}" = clear ] || rotate=0 ;;
       esac
       [ "${rotate}" -eq 0 ] || stage_mark openedAt
       exit 0
     fi
-    if [ "${rotate}" -eq 1 ] || { [ "${2}" = "session-start" ] && [ ! -f "${CURRENT_FILE}" ]; }; then
+    if [ "${rotate}" -eq 1 ] || { [ "${2}" = "${SESSION_START}" ] && [ ! -f "${CURRENT_FILE}" ]; }; then
       open_window >/dev/null
     fi
     exit 0

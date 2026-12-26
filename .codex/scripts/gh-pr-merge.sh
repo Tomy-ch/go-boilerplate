@@ -9,6 +9,7 @@ usage() {
 [ "$#" -eq 1 ] || usage
 case "$1" in
   ''|0*|*[!0123456789]*) usage ;;
+  *) ;;
 esac
 
 cd "$(dirname "$0")/../.."

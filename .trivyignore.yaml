@@ -1,6 +1,6 @@
 # Trivy ignore policy.
 #
-# Same rule as .github/zizmor.yml: no check is disabled globally. Every entry below
+# No check is disabled globally. Every entry below
 # is pinned to a specific path so that a NEW file hitting the same check still fails
 # the gate, and every entry carries the reason it is accepted. Remove an entry once
 # the underlying condition changes rather than keeping it as a permanent allowlist.

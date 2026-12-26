@@ -9,6 +9,7 @@ usage() {
 validate_identifier() {
   case "$1" in
     ''|-*|*[!a-zA-Z0-9._-]*) usage ;;
+    *) ;;
   esac
 }
 
@@ -42,6 +43,7 @@ case "${1:-}" in
               cat "$record_file"
             fi
             ;;
+          *) ;;
         esac
       done |
       awk -F '\t' -v minimum="$minimum" '

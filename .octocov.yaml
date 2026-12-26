@@ -1,3 +1,5 @@
+# 既定の 30 秒では、変更の多い PR で report の保存まで届かない。
+timeout: 5min
 coverage:
   paths:
     - coverage.out
