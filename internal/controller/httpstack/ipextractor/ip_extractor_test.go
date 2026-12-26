@@ -95,10 +95,21 @@ func TestNewIPExtractor(t *testing.T) {
 			assert.Equal(t, "198.51.100.7", actual(req))
 		})
 
-		t.Run("モード未設定でも非nilのextractorを返す", func(t *testing.T) {
+		t.Run("モード未設定でも信頼プロキシ経由のXFFヘッダからIPを抽出する", func(t *testing.T) {
 			t.Parallel()
-			extractor := NewIPExtractor(&config.ApplicationConfig{}, &config.SecurityConfig{})
-			assert.NotNil(t, extractor)
+
+			cfg := config.MockConfigForTest(t, func(in *config.Loader) {
+				in.App.Mode = ""
+				in.Security.CIDR = cidr
+			})
+
+			actual := NewIPExtractor(config.NewApplicationConfig(cfg), config.NewSecurityConfig(cfg))
+			require.NotNil(t, actual)
+
+			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
+			req.RemoteAddr = "198.51.100.7:1234"
+			req.Header.Set(echo.HeaderXForwardedFor, "203.0.113.5")
+			assert.Equal(t, "203.0.113.5", actual(req))
 		})
 	})
 }

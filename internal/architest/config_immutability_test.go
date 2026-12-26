@@ -24,7 +24,7 @@ type funcDecl struct {
 	hasParams bool
 }
 
-// TestConfigHasNoSetter は、確定した設定を外の package から書き換える道が無いことを機械検証する。
+// TestConfigHasNoSetter は、config に Set で始まるメソッドと、引数を取る Set で始まる関数が無いことを機械検証する。
 // 非公開の型のメソッドも、別名や埋め込みを通して公開の型から呼べるため、レシーバーの型を問わない。
 func TestConfigHasNoSetter(t *testing.T) {
 	t.Parallel()
@@ -210,6 +210,18 @@ func Test_collectMockConfigOutsideTestSupport(t *testing.T) {
 			assert.Empty(t, got)
 		})
 
+		t.Run("raw string の import で testing を読むファイルは挙げない", func(t *testing.T) {
+			t.Parallel()
+
+			users, got := collectMockConfigOutsideTestSupport(goSource(
+				"import `testing`",
+				"var build = config.MockConfigForTest",
+			), "test_kit.go")
+
+			assert.Equal(t, 1, users)
+			assert.Empty(t, got)
+		})
+
 		t.Run("まとめた import で testing を読むファイルは、行末のコメントがあっても挙げない", func(t *testing.T) {
 			t.Parallel()
 
@@ -335,18 +347,22 @@ func importsTesting(tokens []goToken) bool {
 			continue
 		}
 		if tokenText(tokens, i+1) != "(" {
-			if tokenText(tokens, i+1) == `"testing"` || tokenText(tokens, i+2) == `"testing"` {
+			if isTestingPath(tokenText(tokens, i+1)) || isTestingPath(tokenText(tokens, i+2)) {
 				return true
 			}
 			continue
 		}
 		for j := i + 2; j < len(tokens) && tokens[j].text != ")"; j++ {
-			if tokens[j].text == `"testing"` {
+			if isTestingPath(tokens[j].text) {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+func isTestingPath(literal string) bool {
+	return literal == `"testing"` || literal == "`testing`"
 }
 
 func tokenText(tokens []goToken, i int) string {
