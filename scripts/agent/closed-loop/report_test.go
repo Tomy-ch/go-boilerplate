@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	mock_exec "go-boilerplate/pkg/exec/mock"
 	"go-boilerplate/pkg/xerrors"
 	"go-boilerplate/scripts/agent/closed-loop/event"
 	"go-boilerplate/scripts/agent/closed-loop/report"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
 )
 
 const (
@@ -34,10 +36,20 @@ func newEnvironment(t *testing.T) environment {
 	put(t, root, ".claude/skills/README.md", "")
 
 	return environment{
-		root: root,
-		now:  time.Date(2026, time.September, 5, 0, 0, 0, 0, time.UTC),
-		git:  func(...string) (string, error) { return filepath.Join(root, ".git") + "\n", nil },
+		root:   root,
+		now:    time.Date(2026, time.September, 5, 0, 0, 0, 0, time.UTC),
+		runner: runnerAnswering(t, filepath.Join(root, ".git")+"\n", nil),
 	}
+}
+
+// runnerAnswering は、どのコマンドにも同じ答えを返します。
+func runnerAnswering(t *testing.T, out string, err error) *mock_exec.MockRunner {
+	t.Helper()
+
+	runner := mock_exec.NewMockRunner(gomock.NewController(t))
+	runner.EXPECT().Output(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return([]byte(out), err).AnyTimes()
+
+	return runner
 }
 
 func put(t *testing.T, root, name, content string) {
@@ -54,7 +66,7 @@ func reported(t *testing.T, env environment, opts reportOptions) string {
 	var out bytes.Buffer
 
 	opts.from, opts.to = new(testDay), new(testDay)
-	require.NoError(t, runReport(opts, env, &out))
+	require.NoError(t, runReport(t.Context(), opts, env, &out))
 	assert.NotContains(t, out.String(), env.root)
 	assert.NotContains(t, out.String(), "公開しない合成記録")
 
@@ -121,7 +133,7 @@ func Test_runReport(t *testing.T) {
 
 			var out bytes.Buffer
 
-			require.ErrorContains(t, runReport(reportOptions{from: new("bad")}, newEnvironment(t), &out), "YYYY-MM-DD")
+			require.ErrorContains(t, runReport(t.Context(), reportOptions{from: new("bad")}, newEnvironment(t), &out), "YYYY-MM-DD")
 			assert.Empty(t, out.String())
 		})
 
@@ -132,7 +144,7 @@ func Test_runReport(t *testing.T) {
 			env.root = t.TempDir()
 			put(t, env.root, ".claude/skills", "")
 
-			require.ErrorContains(t, runReport(reportOptions{}, env, &bytes.Buffer{}), "スキルの一覧")
+			require.ErrorContains(t, runReport(t.Context(), reportOptions{}, env, &bytes.Buffer{}), "スキルの一覧")
 		})
 
 		t.Run("gitの共通ディレクトリが分からなければエラーを返す", func(t *testing.T) {
@@ -140,9 +152,9 @@ func Test_runReport(t *testing.T) {
 
 			env := newEnvironment(t)
 			cause := xerrors.New("exit status 128")
-			env.git = func(...string) (string, error) { return "", cause }
+			env.runner = runnerAnswering(t, "", cause)
 
-			require.ErrorIs(t, runReport(reportOptions{}, env, &bytes.Buffer{}), cause)
+			require.ErrorIs(t, runReport(t.Context(), reportOptions{}, env, &bytes.Buffer{}), cause)
 		})
 
 		t.Run("打刻の置き場を読めなければエラーを返す", func(t *testing.T) {
@@ -151,12 +163,12 @@ func Test_runReport(t *testing.T) {
 			env := newEnvironment(t)
 			put(t, env.root, ".git/gbp-closed-loop/marks", "")
 
-			require.ErrorContains(t, runReport(reportOptions{}, env, &bytes.Buffer{}), "打刻の置き場")
+			require.ErrorContains(t, runReport(t.Context(), reportOptions{}, env, &bytes.Buffer{}), "打刻の置き場")
 		})
 
 		t.Run("出力に書けなければエラーを返す", func(t *testing.T) {
 			t.Parallel()
-			require.ErrorIs(t, runReport(reportOptions{}, newEnvironment(t), brokenWriter{}), errBrokenWriter)
+			require.ErrorIs(t, runReport(t.Context(), reportOptions{}, newEnvironment(t), brokenWriter{}), errBrokenWriter)
 		})
 	})
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -41,7 +42,7 @@ type reportJSON struct {
 }
 
 // runReport は、窓とセッションの報告を out へ出します。
-func runReport(opts reportOptions, env environment, out io.Writer) error {
+func runReport(ctx context.Context, opts reportOptions, env environment, out io.Writer) error {
 	period, err := report.Resolve(opts.from, opts.to, env.now)
 	if err != nil {
 		return err
@@ -52,7 +53,7 @@ func runReport(opts reportOptions, env environment, out io.Writer) error {
 		return err
 	}
 
-	commonDir, err := window.GitCommonDir(env.git)
+	commonDir, err := window.GitCommonDir(env.git(ctx))
 	if err != nil {
 		return err
 	}

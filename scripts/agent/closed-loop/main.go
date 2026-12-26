@@ -14,9 +14,9 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"time"
 
+	"go-boilerplate/pkg/exec"
 	"go-boilerplate/pkg/xerrors"
 )
 
@@ -29,9 +29,9 @@ var errUsage = xerrors.New("使い方が誤っています（closed-loop report 
 
 // environment は、実行ごとに変わる外側の値です。
 type environment struct {
-	root string
-	now  time.Time
-	git  func(args ...string) (string, error)
+	root   string
+	now    time.Time
+	runner exec.Runner
 }
 
 func main() {
@@ -41,15 +41,8 @@ func main() {
 		os.Exit(exitFailure)
 	}
 
-	git := func(args ...string) (string, error) {
-		cmd := exec.CommandContext(context.Background(), "git", args...) //nolint:gosec // 引数は呼び出し側の固定語だけ
-		cmd.Stderr = os.Stderr
-		out, err := cmd.Output()
-
-		return string(out), err
-	}
-
-	if err := run(os.Args[1:], environment{root: root, now: time.Now(), git: git}, os.Stdout); err != nil {
+	env := environment{root: root, now: time.Now(), runner: exec.OS{}}
+	if err := run(context.Background(), os.Args[1:], env, os.Stdout); err != nil {
 		fmt.Fprintf(os.Stderr, "closed-loop: %v\n", err)
 
 		if xerrors.Is(err, errUsage) {
@@ -60,8 +53,17 @@ func main() {
 	}
 }
 
+// git は、リポジトリの直下で git を実行し、標準出力を返す関数を作ります。
+func (e environment) git(ctx context.Context) func(args ...string) (string, error) {
+	return func(args ...string) (string, error) {
+		out, err := e.runner.Output(ctx, e.root, nil, "git", args)
+
+		return string(out), err
+	}
+}
+
 // run は、下位コマンドを実行します。引数の誤りは errUsage です。
-func run(args []string, env environment, out io.Writer) error {
+func run(ctx context.Context, args []string, env environment, out io.Writer) error {
 	if len(args) == 0 || args[0] != "report" {
 		return errUsage
 	}
@@ -71,7 +73,7 @@ func run(args []string, env environment, out io.Writer) error {
 		return err
 	}
 
-	return runReport(opts, env, out)
+	return runReport(ctx, opts, env, out)
 }
 
 // reportOptions は、report の引数です。渡されなかった値は nil です。

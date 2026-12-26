@@ -4,9 +4,47 @@ import (
 	"bytes"
 	"testing"
 
+	mock_exec "go-boilerplate/pkg/exec/mock"
+	"go-boilerplate/pkg/xerrors"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.uber.org/mock/gomock"
 )
+
+func Test_environment_git(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("リポジトリの直下でgitを実行し、標準出力を返す", func(t *testing.T) {
+			t.Parallel()
+
+			runner := mock_exec.NewMockRunner(gomock.NewController(t))
+			runner.EXPECT().Output(t.Context(), "/clone", nil, "git", []string{"status", "-s"}).Return([]byte("M a\n"), nil)
+
+			out, err := environment{root: "/clone", runner: runner}.git(t.Context())("status", "-s")
+
+			require.NoError(t, err)
+			assert.Equal(t, "M a\n", out)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("gitの失敗をそのまま返す", func(t *testing.T) {
+			t.Parallel()
+
+			cause := xerrors.New("exit status 128")
+
+			_, err := environment{runner: runnerAnswering(t, "", cause)}.git(t.Context())("status")
+
+			require.ErrorIs(t, err, cause)
+		})
+	})
+}
 
 func Test_run(t *testing.T) {
 	t.Parallel()
@@ -19,7 +57,7 @@ func Test_run(t *testing.T) {
 
 			var out bytes.Buffer
 
-			require.NoError(t, run([]string{"report", "--from", testDay, "--to", testDay}, newEnvironment(t), &out))
+			require.NoError(t, run(t.Context(), []string{"report", "--from", testDay, "--to", testDay}, newEnvironment(t), &out))
 			assert.Contains(t, out.String(), "セッション記録は渡されていません")
 		})
 	})
@@ -29,17 +67,17 @@ func Test_run(t *testing.T) {
 
 		t.Run("下位コマンドが無ければ使い方の誤りとする", func(t *testing.T) {
 			t.Parallel()
-			require.ErrorIs(t, run(nil, environment{}, &bytes.Buffer{}), errUsage)
+			require.ErrorIs(t, run(t.Context(), nil, environment{}, &bytes.Buffer{}), errUsage)
 		})
 
 		t.Run("知らない下位コマンドは使い方の誤りとする", func(t *testing.T) {
 			t.Parallel()
-			require.ErrorIs(t, run([]string{"unknown"}, environment{}, &bytes.Buffer{}), errUsage)
+			require.ErrorIs(t, run(t.Context(), []string{"unknown"}, environment{}, &bytes.Buffer{}), errUsage)
 		})
 
 		t.Run("引数の誤りを返す", func(t *testing.T) {
 			t.Parallel()
-			require.ErrorIs(t, run([]string{"report", "--unknown"}, environment{}, &bytes.Buffer{}), errUsage)
+			require.ErrorIs(t, run(t.Context(), []string{"report", "--unknown"}, environment{}, &bytes.Buffer{}), errUsage)
 		})
 	})
 }
