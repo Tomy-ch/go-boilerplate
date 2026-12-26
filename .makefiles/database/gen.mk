@@ -9,13 +9,13 @@
 .PHONY: dump-schema-ci ## スキーマのダンプを実行（CI用）
 
 gen-db-schema: schema-gen-db
-	@echo "🔄 スキーマHTMLを生成します (database=$(SCHEMA_GEN_DB))..."
-	@password="$$(docker compose exec -T database printenv POSTGRES_PASSWORD)" || exit 1; \
+	@$(DB_SLOT_ENV); echo "🔄 スキーマHTMLを生成します (database=$$SCHEMA_GEN_DB)..."; \
+		password="$$(docker compose exec -T database printenv POSTGRES_PASSWORD)" || exit 1; \
 		SCHEMA_DOCS_DIR="$(CURDIR)/docs/db-schema" SCHEMA_DOCS_NETWORK="$(COMPOSE_PROJECT_NAME)_default" \
-		DB_USER=postgres DB_PASSWORD="$$password" $(MAKE) gen-db-schema-pages-ci DB=$(SCHEMA_GEN_DB)
+		DB_USER=postgres DB_PASSWORD="$$password" $(MAKE) gen-db-schema-pages-ci DB="$$SCHEMA_GEN_DB"
 	@echo "✅ docs/db-schema/index.html に生成しました。"
 
-# --no-info: 生成日時を出力から外し、同じスキーマからは同じ HTML を作る。
+# --no-info: 生成日時を出力から外す。残すと、変更が無くてもズレの検査が落ちる。
 gen-db-schema-pages-ci:
 	@set -eu; \
 	: "$${SCHEMA_DOCS_DIR:?出力先を指定してください}"; \
@@ -32,25 +32,24 @@ gen-db-schema-pages-ci:
 			--database="$$DB" --schemas=public --user="$$DB_USER" --password="$$DB_PASSWORD" \
 			--info-level=detailed --command=details --no-info --output-format=htmlx --output-file=/tmp/schema.html >&2; \
 			cat /tmp/schema.html' > "$$SCHEMA_DOCS_DIR/index.html.tmp"; \
-	test -s "$$SCHEMA_DOCS_DIR/index.html.tmp"; \
+	grep -qi '<svg' "$$SCHEMA_DOCS_DIR/index.html.tmp" || { echo "❌ 生成したHTMLにER図がありません。" >&2; exit 1; }; \
 	mv "$$SCHEMA_DOCS_DIR/index.html.tmp" "$$SCHEMA_DOCS_DIR/index.html"
 
 # 作業用データベースではなく使い捨て DB を読む。理由は docs/maintenance/db-worktree-pool.md
 # 「schema-generation isolation」参照。
-# データベースごと作り直すため、override で別の名前への差し替えを受け付けない。
-override SCHEMA_GEN_DB = $(if $(SLOT),gen_schema_wt$(SLOT),gen_schema)
-
 schema-gen-db: require-db-owner
-	@echo "🔄 生成用の使い捨てデータベースを migration から作り直します (database=$(SCHEMA_GEN_DB))..."
-	@printf '%s\n' '$(SCHEMA_GEN_DB)' | grep -qE '^gen_schema(_wt[0-9]+)?$$' \
-		|| { echo "❌ 生成用のデータベースではないため、作り直しません: $(SCHEMA_GEN_DB)" >&2; exit 1; }
-	@docker compose exec -T database psql -U postgres -v ON_ERROR_STOP=1 -c 'DROP DATABASE IF EXISTS $(SCHEMA_GEN_DB) WITH (FORCE)'
-	@$(MAKE) db-ensure DB=$(SCHEMA_GEN_DB)
-	@$(MAKE) db-migrate-up DB=$(SCHEMA_GEN_DB)
+	@# FORCE を付けない: 同じ DB を読んでいる別の生成があれば、切断せずここで止まる。
+	@# template0: template1 に手元で足された物を図へ持ち込まない。
+	@$(DB_SLOT_ENV); set -e; \
+		echo "🔄 生成用の使い捨てデータベースを migration から作り直します (database=$$SCHEMA_GEN_DB)..."; \
+		docker compose exec -T database psql -U postgres -v ON_ERROR_STOP=1 \
+			-c "DROP DATABASE IF EXISTS $$SCHEMA_GEN_DB" -c "CREATE DATABASE $$SCHEMA_GEN_DB TEMPLATE template0"; \
+		$(MAKE) db-ensure DB="$$SCHEMA_GEN_DB"; \
+		$(MAKE) db-migrate-up DB="$$SCHEMA_GEN_DB"
 
 dump-schema: schema-gen-db
-	@echo "🔄 スキーマのダンプを実行します (database=$(SCHEMA_GEN_DB))..."
-	@docker compose run --rm -e DB_NAME=$(SCHEMA_GEN_DB) go_tool_runner make dump-schema-ci work-dir="$(work-dir)"
+	@$(DB_SLOT_ENV); echo "🔄 スキーマのダンプを実行します (database=$$SCHEMA_GEN_DB)..."; \
+		docker compose run --rm -e DB_NAME="$$SCHEMA_GEN_DB" go_tool_runner make dump-schema-ci work-dir="$(work-dir)"
 	@echo "✅ スキーマのダンプが完了しました。"
 
 # compose 初期化 SQL(docker/database/sql) と同じ拡張で使い捨てスキーマ DB をブートストラップする

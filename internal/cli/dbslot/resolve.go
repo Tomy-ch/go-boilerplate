@@ -30,6 +30,9 @@ const (
 	defaultDBLocal = "local"
 	defaultDBTest  = "test"
 
+	// defaultSchemaGenDB は、スロットを保持しない checkout の、スキーマ生成用の使い捨てデータベースです。
+	defaultSchemaGenDB = "gen_schema"
+
 	// noRecreateFlag は、共有インフラの稼働中コンテナを作り直させない compose のフラグです。
 	noRecreateFlag = "--no-recreate"
 
@@ -82,6 +85,7 @@ type Values struct {
 	SlotHeld        bool   // .gobp-db-slot が宣言するスロットのリースを実際に保持しているか
 	DBLocal         string // 所有する local 系データベース
 	DBTest          string // 所有する test 系データベース
+	SchemaGenDB     string // 所有する、スキーマ生成用の使い捨てデータベース
 	AppProject      string // app 層の compose プロジェクト名
 	AuthIssuer      string // mock 認証サーバーのホスト公開 URL（トークンの iss）
 	InfraNoRecreate string // 共有インフラへ渡す --no-recreate（不要なら空）
@@ -144,11 +148,12 @@ func (r *Resolver) Resolve(ctx context.Context) (Values, error) {
 	}
 
 	values := Values{
-		Git:        gitCtx,
-		DBLocal:    defaultDBLocal,
-		DBTest:     defaultDBTest,
-		AppProject: "gobp-app-" + filepath.Base(r.cfg.Root),
-		AuthIssuer: mockAuthIssuer(r.cfg.MockAuthBase),
+		Git:         gitCtx,
+		DBLocal:     defaultDBLocal,
+		DBTest:      defaultDBTest,
+		SchemaGenDB: defaultSchemaGenDB,
+		AppProject:  "gobp-app-" + filepath.Base(r.cfg.Root),
+		AuthIssuer:  mockAuthIssuer(r.cfg.MockAuthBase),
 
 		RealtimeTableSuffix: r.cfg.Realtime.TableSuffix,
 		RealtimeQueuePrefix: r.cfg.Realtime.QueuePrefix,
@@ -162,6 +167,7 @@ func (r *Resolver) Resolve(ctx context.Context) (Values, error) {
 		values.SlotHeld = true
 		values.DBLocal = dbLocal(slot)
 		values.DBTest = dbTest(slot)
+		values.SchemaGenDB = schemaGenDB(slot)
 		values.AppProject = serveProject(slot)
 		values.AuthIssuer = mockAuthIssuer(r.cfg.MockAuthBase + slot)
 		values.RealtimeTableSuffix = realtimeName(r.cfg.Realtime.TableSuffix, num, slotInfixTable)
@@ -286,6 +292,7 @@ func RenderEnv(v Values) string {
 		{"GOBP_GIT_CONTEXT", v.Git.String()},
 		{"DB_LOCAL", v.DBLocal},
 		{"DB_TEST", v.DBTest},
+		{"SCHEMA_GEN_DB", v.SchemaGenDB},
 		{"APP_PROJECT", v.AppProject},
 		{"AUTH_ISSUER", v.AuthIssuer},
 		{"INFRA_NO_RECREATE", v.InfraNoRecreate},
@@ -311,6 +318,7 @@ func RenderValues(v Values) string {
 	fmt.Fprintf(&sb, "slot held         : %s\n", yesNo(v.SlotHeld))
 	fmt.Fprintf(&sb, "DB_LOCAL          : %s\n", v.DBLocal)
 	fmt.Fprintf(&sb, "DB_TEST           : %s\n", v.DBTest)
+	fmt.Fprintf(&sb, "SCHEMA_GEN_DB     : %s\n", v.SchemaGenDB)
 	fmt.Fprintf(&sb, "APP_PROJECT       : %s\n", v.AppProject)
 	fmt.Fprintf(&sb, "AUTH_ISSUER       : %s\n", v.AuthIssuer)
 	fmt.Fprintf(&sb, "INFRA_NO_RECREATE : %s\n", orDefault(v.InfraNoRecreate, "（渡さない）"))

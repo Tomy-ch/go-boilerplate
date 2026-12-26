@@ -140,6 +140,7 @@ func TestResolver_Resolve(t *testing.T) {
 			assert.False(t, got.SlotHeld)
 			assert.Equal(t, "local", got.DBLocal)
 			assert.Equal(t, "test", got.DBTest)
+			assert.Equal(t, "gen_schema", got.SchemaGenDB)
 			assert.Equal(t, "gobp-app-go-boilerplate", got.AppProject)
 			assert.Equal(t, "http://localhost:2010/default", got.AuthIssuer)
 			assert.Equal(t, "local", got.RealtimeTableSuffix, "スロットが無ければ埋め込み env の基底名のまま")
@@ -159,6 +160,7 @@ func TestResolver_Resolve(t *testing.T) {
 			assert.True(t, got.SlotHeld)
 			assert.Equal(t, "wt3_local", got.DBLocal)
 			assert.Equal(t, "wt3_test", got.DBTest)
+			assert.Equal(t, "gen_schema_wt3", got.SchemaGenDB)
 			assert.Equal(t, "gobp-wt-3", got.AppProject)
 			assert.Equal(t, "http://localhost:2013/default", got.AuthIssuer)
 		})
@@ -176,6 +178,7 @@ func TestResolver_Resolve(t *testing.T) {
 			assert.True(t, got.SlotHeld)
 			assert.Equal(t, "wt3_local", got.DBLocal)
 			assert.Equal(t, "wt3_test", got.DBTest)
+			assert.Equal(t, "gen_schema_wt3", got.SchemaGenDB)
 			assert.Equal(t, "gobp-wt-3", got.AppProject)
 			assert.Equal(t, "http://localhost:2013/default", got.AuthIssuer)
 		})
@@ -223,6 +226,7 @@ func TestResolver_Resolve(t *testing.T) {
 			assert.False(t, got.SlotHeld)
 			assert.Equal(t, "local", got.DBLocal)
 			assert.Equal(t, "test", got.DBTest)
+			assert.Equal(t, "gen_schema", got.SchemaGenDB)
 			assert.Equal(t, "gobp-app-go-boilerplate", got.AppProject)
 			assert.Equal(t, "http://localhost:2010/default", got.AuthIssuer)
 		})
@@ -356,6 +360,7 @@ func TestResolver_PrintEnv(t *testing.T) {
 			require.NoError(t, r.PrintEnv(t.Context()))
 			assert.Contains(t, out.String(), "DB_LOCAL='wt3_local'\n")
 			assert.Contains(t, out.String(), "DB_TEST='wt3_test'\n")
+			assert.Contains(t, out.String(), "SCHEMA_GEN_DB='gen_schema_wt3'\n")
 			assert.Contains(t, out.String(), "APP_PROJECT='gobp-wt-3'\n")
 			assert.Contains(t, out.String(), "AUTH_ISSUER='http://localhost:2013/default'\n")
 			assert.Contains(t, out.String(), "INFRA_NO_RECREATE='--no-recreate'\n")
@@ -626,6 +631,7 @@ func TestRenderEnv(t *testing.T) {
 				Git:                 GitLinkedWorktree,
 				DBLocal:             "wt3_local",
 				DBTest:              "wt3_test",
+				SchemaGenDB:         "gen_schema_wt3",
 				AppProject:          "gobp-wt-3",
 				AuthIssuer:          "http://localhost:2013/default",
 				InfraNoRecreate:     noRecreateFlag,
@@ -637,6 +643,7 @@ func TestRenderEnv(t *testing.T) {
 			assert.Equal(t, "GOBP_GIT_CONTEXT='linked-worktree'\n"+
 				"DB_LOCAL='wt3_local'\n"+
 				"DB_TEST='wt3_test'\n"+
+				"SCHEMA_GEN_DB='gen_schema_wt3'\n"+
 				"APP_PROJECT='gobp-wt-3'\n"+
 				"AUTH_ISSUER='http://localhost:2013/default'\n"+
 				"INFRA_NO_RECREATE='--no-recreate'\n"+
@@ -681,6 +688,7 @@ func TestRenderValues(t *testing.T) {
 				SlotHeld:            true,
 				DBLocal:             "wt3_local",
 				DBTest:              "wt3_test",
+				SchemaGenDB:         "gen_schema_wt3",
 				AppProject:          "gobp-wt-3",
 				AuthIssuer:          "http://localhost:2013/default",
 				InfraNoRecreate:     noRecreateFlag,
@@ -693,6 +701,7 @@ func TestRenderValues(t *testing.T) {
 			assert.Contains(t, got, "slot held         : yes")
 			assert.Contains(t, got, "DB_LOCAL          : wt3_local")
 			assert.Contains(t, got, "DB_TEST           : wt3_test")
+			assert.Contains(t, got, "SCHEMA_GEN_DB     : gen_schema_wt3")
 			assert.Contains(t, got, "APP_PROJECT       : gobp-wt-3")
 			assert.Contains(t, got, "AUTH_ISSUER       : http://localhost:2013/default")
 			assert.Contains(t, got, "INFRA_NO_RECREATE : --no-recreate")
