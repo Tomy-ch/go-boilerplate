@@ -34,16 +34,16 @@ TRIVY_VULN_FLAGS := --scanners vuln --pkg-types library --severity CRITICAL,HIGH
 
 # -----Dockerコンテナ内で実行するコマンド群-----
 trivy-fs:
-	@docker compose run --rm go_tool_runner make trivy-fs-ci
+	@$(call tool_run,go_tool_runner) make trivy-fs-ci
 
 trivy-config:
-	@docker compose run --rm go_tool_runner make trivy-config-ci
+	@$(call tool_run,go_tool_runner) make trivy-config-ci
 
 trivy-license:
-	@docker compose run --rm go_tool_runner make trivy-license-ci
+	@$(call tool_run,go_tool_runner) make trivy-license-ci
 
 trivy-secret:
-	@docker compose run --rm go_tool_runner make trivy-secret-ci
+	@$(call tool_run,go_tool_runner) make trivy-secret-ci
 
 # -----CI内で実行するコマンド群-----
 # 報告専用。ブロック判定は trivy-fs-release-ci が持つ。

@@ -97,7 +97,55 @@ func Test_loadServices(t *testing.T) {
 	})
 }
 
-func Test_loadAppServices(t *testing.T) {
+func Test_decodeDocument(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("1 つの文書を読む", func(t *testing.T) {
+			t.Parallel()
+
+			var got map[string]int
+
+			require.NoError(t, decodeDocument([]byte("a: 1\n"), &got))
+			assert.Equal(t, map[string]int{"a": 1}, got)
+		})
+
+		t.Run("中身が無ければ、何も読まずに成功する", func(t *testing.T) {
+			t.Parallel()
+
+			var got map[string]int
+
+			require.NoError(t, decodeDocument(nil, &got))
+			assert.Empty(t, got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("YAML として読めなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			var got map[string]int
+			err := decodeDocument([]byte("a: [\n"), &got)
+
+			require.Error(t, err)
+			require.NotErrorIs(t, err, errDocuments)
+		})
+
+		t.Run("2 つ目の文書が在れば、捨てずに失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			var got map[string]int
+
+			require.ErrorIs(t, decodeDocument([]byte("a: 1\n---\na: 2\n"), &got), errDocuments)
+		})
+	})
+}
+
+func Test_loadNames(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
@@ -108,7 +156,7 @@ func Test_loadAppServices(t *testing.T) {
 
 			path := writeFile(t, "compose.mk", "INFRA_SERVICES ?= database\nAPP_SERVICES ?= api_server mock_auth_server\n")
 
-			actual, err := loadAppServices(path)
+			actual, err := loadNames(path, appServicesKey)
 
 			require.NoError(t, err)
 			assert.Equal(t, []string{"api_server", "mock_auth_server"}, actual)
@@ -120,7 +168,7 @@ func Test_loadAppServices(t *testing.T) {
 			for _, op := range []string{"=", ":="} {
 				path := writeFile(t, "compose.mk", "APP_SERVICES "+op+" api_server\n")
 
-				actual, err := loadAppServices(path)
+				actual, err := loadNames(path, appServicesKey)
 
 				require.NoError(t, err, op)
 				assert.Equal(t, []string{"api_server"}, actual, op)
@@ -132,7 +180,7 @@ func Test_loadAppServices(t *testing.T) {
 
 			path := writeFile(t, "compose.mk", "APP_SERVICES_EXTRA ?= ignored\nAPP_SERVICES ?= api_server\n")
 
-			actual, err := loadAppServices(path)
+			actual, err := loadNames(path, appServicesKey)
 
 			require.NoError(t, err)
 			assert.Equal(t, []string{"api_server"}, actual)
@@ -145,7 +193,7 @@ func Test_loadAppServices(t *testing.T) {
 		t.Run("読めないファイルはエラーにする", func(t *testing.T) {
 			t.Parallel()
 
-			_, err := loadAppServices(filepath.Join(t.TempDir(), "absent.mk"))
+			_, err := loadNames(filepath.Join(t.TempDir(), "absent.mk"), appServicesKey)
 
 			require.Error(t, err)
 		})
@@ -155,9 +203,9 @@ func Test_loadAppServices(t *testing.T) {
 
 			path := writeFile(t, "compose.mk", "INFRA_SERVICES ?= database\n")
 
-			_, err := loadAppServices(path)
+			_, err := loadNames(path, appServicesKey)
 
-			require.ErrorIs(t, err, errNoAppServices)
+			require.ErrorIs(t, err, errNoNames)
 		})
 
 		t.Run("宣言はあるが右辺が空ならエラーにする", func(t *testing.T) {
@@ -165,14 +213,14 @@ func Test_loadAppServices(t *testing.T) {
 
 			path := writeFile(t, "compose.mk", "APP_SERVICES ?=\n")
 
-			_, err := loadAppServices(path)
+			_, err := loadNames(path, appServicesKey)
 
-			require.ErrorIs(t, err, errNoAppServices)
+			require.ErrorIs(t, err, errNoNames)
 		})
 	})
 }
 
-func Test_appServicesValue(t *testing.T) {
+func Test_assignedValue(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
@@ -181,7 +229,7 @@ func Test_appServicesValue(t *testing.T) {
 		t.Run("代入なら右辺を返す", func(t *testing.T) {
 			t.Parallel()
 
-			actual, ok := appServicesValue("APP_SERVICES ?= a b\n")
+			actual, ok := assignedValue("APP_SERVICES ?= a b\n", appServicesKey)
 
 			assert.True(t, ok)
 			assert.Equal(t, "a b", actual)
@@ -190,7 +238,7 @@ func Test_appServicesValue(t *testing.T) {
 		t.Run("行頭に空白があっても読む", func(t *testing.T) {
 			t.Parallel()
 
-			actual, ok := appServicesValue("  APP_SERVICES ?= a\n")
+			actual, ok := assignedValue("  APP_SERVICES ?= a\n", appServicesKey)
 
 			assert.True(t, ok)
 			assert.Equal(t, "a", actual)
@@ -203,7 +251,7 @@ func Test_appServicesValue(t *testing.T) {
 		t.Run("代入でない行は拾わない", func(t *testing.T) {
 			t.Parallel()
 
-			_, ok := appServicesValue("# APP_SERVICES を参照するコメント\n")
+			_, ok := assignedValue("# APP_SERVICES を参照するコメント\n", appServicesKey)
 
 			assert.False(t, ok)
 		})
@@ -211,7 +259,7 @@ func Test_appServicesValue(t *testing.T) {
 		t.Run("参照は代入と区別する", func(t *testing.T) {
 			t.Parallel()
 
-			_, ok := appServicesValue("\t@$(COMPOSE_APP) up -d $(APP_SERVICES)\n")
+			_, ok := assignedValue("\t@$(COMPOSE_APP) up -d $(APP_SERVICES)\n", appServicesKey)
 
 			assert.False(t, ok)
 		})

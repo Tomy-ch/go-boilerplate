@@ -38,7 +38,7 @@ new-migrate-%:
 		echo "   例: make new-migrate-create_users_table"; \
 		exit 1; \
 	fi && \
-	docker compose run --rm go_tool_runner migrate create -ext sql -dir database/migrations -seq "$$file_name"
+	$(call tool_run,go_tool_runner) migrate create -ext sql -dir database/migrations -seq "$$file_name"
 	@echo "✅ 新しいマイグレーションファイルを生成しました: database/migrations/<連番>_$*.up.sql / .down.sql"
 
 check-migration-up-version:
@@ -63,24 +63,24 @@ check-migration-down-gap:
 # -------------------------------
 db-migrate-up: require-db-owner
 	@echo "🧱 マイグレーション: 最新版までアップグレードします... (database=$(DB))"
-	@docker compose run --rm go_tool_runner make db-migrate-ci-up DB=$(DB)
+	@$(call tool_run,go_tool_runner) make db-migrate-ci-up DB=$(DB)
 	@echo "✅ 完了：全マイグレーション適用されました。 (database=$(DB))"
 
 db-migrate-up-%: require-db-owner
 	@steps=$* && \
 	echo "🧱 マイグレーション: 現在位置から $$steps 段アップグレードします... (database=$(DB))" && \
-	docker compose run --rm go_tool_runner make db-migrate-ci-up-$$steps DB=$(DB) && \
+	$(call tool_run,go_tool_runner) make db-migrate-ci-up-$$steps DB=$(DB) && \
 	echo "✅ 完了：$$steps 段適用されました。 (database=$(DB))"
 
 db-migrate-down: require-db-owner
 	@echo "💥 マイグレーション: 初期状態までダウングレードします... (database=$(DB))"
-	@docker compose run --rm go_tool_runner make db-migrate-ci-down DB=$(DB)
+	@$(call tool_run,go_tool_runner) make db-migrate-ci-down DB=$(DB)
 	@echo "✅ 完了：全マイグレーションダウングレードされました。 (database=$(DB))"
 
 db-migrate-down-%: require-db-owner
 	@steps=$* && \
 	echo "💥 マイグレーション: 現在位置から $$steps 段ダウングレードします... (database=$(DB))" && \
-	docker compose run --rm go_tool_runner make db-migrate-ci-down-$$steps DB=$(DB) && \
+	$(call tool_run,go_tool_runner) make db-migrate-ci-down-$$steps DB=$(DB) && \
 	echo "✅ 完了：$$steps 段ダウングレードされました。 (database=$(DB))"
 
 # -----LocalDBに対してのMigrateエイリアス-----

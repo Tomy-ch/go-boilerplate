@@ -216,6 +216,9 @@ healthcheck はサービスに属するため、それを再利用する使い�
 `git` が触れなくなる等の典型的な詰まりがある。**具体的な復旧コマンドは `repo-ops` スキルを参照**
 （ここでは再掲しない）。ターゲット一覧は [`.makefiles/README.md`](../../.makefiles/README.ja.md)。
 
+イメージは、infra 層のほかのものと違い、全 checkout で 1 組ではない。入力から決めた名前がそれぞれに付き、
+初めて使うときに `make` が組む。[イメージの名前](../../docker/tools/README.ja.md#イメージの名前)を参照。
+
 ### イメージビルドはホストの GitHub トークンを借りる
 
 tool-runner イメージも `api_server` のツーリングイメージも、ツールの解決に `mise` を使い、`mise` は GitHub Releases API を読む。未認証の呼び出しは **IP あたり毎時 60 回**が上限で、`mise install` は毎回 `mise.toml` 全体を解決し直すため、1 回のビルドにすら足りない。結果としてビルドは `403 Forbidden` で落ち、しかも試行のたびに回復したばかりの割当を使い切るので、リセット時刻が retry のたびに先送りされる。

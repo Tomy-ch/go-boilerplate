@@ -9,14 +9,14 @@
 
 # -----Dockerコンテナ内で実行するコマンド群-----
 secret-scan:
-	@docker compose run --rm go_tool_runner make secret-scan-ci
+	@$(call tool_run,go_tool_runner) make secret-scan-ci
 
 # 差分はホストの git で作る（go_tool_runner に git は無い）。標準入力は、pre-push フックが渡す
 # push の一覧として読む。
 secret-scan-push: REMOTE ?= origin
 secret-scan-push:
 	@go run ./scripts/workflow/push-additions -remote '$(REMOTE)' -- \
-		docker compose run --rm -T go_tool_runner make secret-scan-push-ci
+		sh -c '$(call tool_run,go_tool_runner,-T) make secret-scan-push-ci'
 
 # -----CI内で実行するコマンド群-----
 # --redact: 検出値をログ/PRコメントに出さない（漏洩二次被害の防止）
@@ -27,7 +27,8 @@ secret-scan-ci:
 # -v は、見つかった場所と Fingerprint を出すため（値は --redact で伏せる）。展開先は使い捨ての
 # コンテナの中なので、後始末は要らない。
 secret-scan-push-ci:
-	@dir=$$(mktemp -d) && tar -x -f - -C "$$dir" && cd "$$dir" && \
+	@dir=$$(mktemp -d) && tar -x -f - -C "$$dir" && cd "$$dir" || exit 1; \
+		[ -n "$$(find . -type f -size +0c)" ] || { echo "検査する行が届いていません。"; exit 1; }; \
 		gitleaks dir . --config '$(CURDIR)/.gitleaks.toml' --gitleaks-ignore-path '$(CURDIR)' \
 			--no-banner --redact --no-color -v || { \
 		echo "本物の秘密なら、その commit から取り除いてから push してください（後の commit で消しても履歴に残ります）。"; \

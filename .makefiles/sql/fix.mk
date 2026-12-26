@@ -12,14 +12,14 @@
 
 # -----Dockerコンテナ内で実行するコマンド群-----
 sql-fix:
-	@docker compose run --rm python_tool_runner make sql-fix-ci
+	@$(call tool_run,python_tool_runner) make sql-fix-ci
 
 sql-fix-migrations:
-	@docker compose run --rm python_tool_runner make sql-fix-migrations-ci
+	@$(call tool_run,python_tool_runner) make sql-fix-migrations-ci
 sql-fix-dml:
-	@docker compose run --rm python_tool_runner make sql-fix-dml-ci
+	@$(call tool_run,python_tool_runner) make sql-fix-dml-ci
 sql-fix-seed:
-	@docker compose run --rm python_tool_runner make sql-fix-seed-ci
+	@$(call tool_run,python_tool_runner) make sql-fix-seed-ci
 
 # -----CI内で実行するコマンド群-----
 sql-fix-ci: sql-fix-migrations-ci sql-fix-dml-ci sql-fix-seed-ci

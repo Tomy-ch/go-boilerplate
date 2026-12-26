@@ -12,12 +12,12 @@
 # -----Dockerコンテナ内で実行するコマンド群-----
 scripts-test:
 	@echo "🔍 補助スクリプトのテスト（カバレッジ付き）を開始します..."
-	@docker compose run --rm node_tool_runner make scripts-test-ci
+	@$(call tool_run,node_tool_runner) make scripts-test-ci
 	@echo "✅ 補助スクリプトのテストが完了しました。"
 
 scripts-typecheck:
 	@echo "🔍 補助スクリプトの型検査を開始します..."
-	@docker compose run --rm node_tool_runner make scripts-typecheck-ci
+	@$(call tool_run,node_tool_runner) make scripts-typecheck-ci
 	@echo "✅ 補助スクリプトの型検査が完了しました。"
 
 # -----CI内で実行するコマンド群-----
