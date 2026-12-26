@@ -38,7 +38,7 @@ func run(args []string, defaultRef, specPath string, stdout io.Writer) error {
 	}
 
 	plan, err := planStamp(ref, func() (string, error) {
-		content, err := os.ReadFile(specPath)
+		content, err := os.ReadFile(specPath) //nolint:gosec // main が渡す固定のパス
 
 		return string(content), xerrors.Wrap(err, "failed to read spec")
 	})

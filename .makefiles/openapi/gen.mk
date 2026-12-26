@@ -27,7 +27,7 @@ openapi-client-check:
 
 # REF 未指定なら環境変数 GITHUB_REF_NAME を使う。release/vX.Y.Z 以外の ref は no-op（スキップして正常終了）。
 stamp-openapi-version:
-	@go run ./scripts/codegen/stamp-openapi-version $(or $(REF),$(GITHUB_REF_NAME))
+	@go run ./scripts/codegen/stamp-openapi-version "$${REF:-$$GITHUB_REF_NAME}"
 
 # -----CI用ターゲット-----
 gen-bundle-oapi-ci:

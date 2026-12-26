@@ -7,19 +7,19 @@ import (
 
 const versionPrefix = "  version: "
 
-var (
-	versionLinePattern   = regexp.MustCompile(`(?m)^ {2}version: .*$`)
-	releaseBranchPattern = regexp.MustCompile(`^release/v((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))$`)
-)
-
-type stampKind int
-
 const (
 	stampSkip stampKind = iota
 	stampMissing
 	stampUnchanged
 	stampWrite
 )
+
+var (
+	versionLinePattern   = regexp.MustCompile(`(?m)^ {2}version: [^\r\n]*`)
+	releaseBranchPattern = regexp.MustCompile(`^release/v((?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))$`)
+)
+
+type stampKind int
 
 type stampPlan struct {
 	kind    stampKind

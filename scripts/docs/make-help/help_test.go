@@ -52,16 +52,19 @@ func Test_renderHelp(t *testing.T) {
 			assert.Equal(t, []string{"🛠  blank                    "}, got.lines[2:])
 			assert.Empty(t, got.undocumented)
 		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
 
 		t.Run("説明コメントの無い宣言は一覧から外し、パスを添えて報告する", func(t *testing.T) {
 			t.Parallel()
 
 			got := renderHelp(source(".PHONY: hidden"))
 			assert.Len(t, got.lines, 2)
+			assert.Equal(t, []string{".makefiles/sample.mk: .PHONY: hidden"}, got.undocumented)
+		})
+
+		t.Run("報告する宣言は前後の空白と改行を落とす", func(t *testing.T) {
+			t.Parallel()
+
+			got := renderHelp(source(".PHONY: hidden  \r"))
 			assert.Equal(t, []string{".makefiles/sample.mk: .PHONY: hidden"}, got.undocumented)
 		})
 	})
@@ -107,10 +110,6 @@ func Test_renderLine(t *testing.T) {
 
 			assert.Equal(t, []string{"🛠  a                        説明  "}, renderLine(".PHONY: a ##   説明  "))
 		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
 
 		t.Run("宣言でない行は対象にしない", func(t *testing.T) {
 			t.Parallel()
@@ -143,10 +142,6 @@ func Test_isMakefileSource(t *testing.T) {
 
 			assert.True(t, isMakefileSource("lint.mk"))
 		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
 
 		t.Run("同じディレクトリの README は読まない", func(t *testing.T) {
 			t.Parallel()
@@ -159,6 +154,7 @@ func Test_isMakefileSource(t *testing.T) {
 
 			assert.False(t, isMakefileSource("mk.txt"))
 			assert.False(t, isMakefileSource("makefile"))
+			assert.False(t, isMakefileSource("sample.dmk"))
 		})
 	})
 }

@@ -32,7 +32,7 @@ func writeSpec(t *testing.T, content string, mode os.FileMode) string {
 func requireContent(t *testing.T, path, want string) {
 	t.Helper()
 
-	got, err := os.ReadFile(path)
+	got, err := os.ReadFile(path) //nolint:gosec // テスト内で組み立てた一時パス
 	require.NoError(t, err)
 	require.Equal(t, want, string(got))
 }

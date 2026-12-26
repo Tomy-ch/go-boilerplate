@@ -13,13 +13,13 @@ import (
 	"go-boilerplate/pkg/xerrors"
 )
 
-type failingWriter struct{}
-
 var errWrite = xerrors.New("write failed")
 
-func (failingWriter) Write([]byte) (int, error) { return 0, errWrite }
+type failingWriter struct{}
 
 type unreadableFS struct{ fstest.MapFS }
+
+func (failingWriter) Write([]byte) (int, error) { return 0, errWrite }
 
 func (unreadableFS) ReadFile(string) ([]byte, error) { return nil, fs.ErrPermission }
 

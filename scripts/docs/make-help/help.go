@@ -59,7 +59,7 @@ func renderLine(line string) []string {
 	description := strings.TrimLeftFunc(documented[2], unicode.IsSpace)
 
 	var lines []string
-	for _, target := range strings.Fields(documented[1]) {
+	for target := range strings.FieldsSeq(documented[1]) {
 		lines = append(lines, fmt.Sprintf("🛠  %-*s %s", targetColumnWidth, target, description))
 	}
 

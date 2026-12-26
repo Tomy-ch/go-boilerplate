@@ -96,6 +96,14 @@ func Test_deriveVersion(t *testing.T) {
 			assert.True(t, ok)
 			assert.Equal(t, "0.0.0", got)
 		})
+
+		t.Run("2 桁以上の版も取り出す", func(t *testing.T) {
+			t.Parallel()
+
+			got, ok := deriveVersion("release/v10.12.34")
+			assert.True(t, ok)
+			assert.Equal(t, "10.12.34", got)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -132,8 +140,14 @@ func Test_deriveVersion(t *testing.T) {
 		t.Run("先頭がゼロの桁は対象にしない", func(t *testing.T) {
 			t.Parallel()
 
-			_, ok := deriveVersion("release/v01.2.3")
-			assert.False(t, ok)
+			_, major := deriveVersion("release/v01.2.3")
+			assert.False(t, major)
+
+			_, minor := deriveVersion("release/v1.02.3")
+			assert.False(t, minor)
+
+			_, patch := deriveVersion("release/v1.2.03")
+			assert.False(t, patch)
 		})
 
 		t.Run("前後に余分な文字がある ref は対象にしない", func(t *testing.T) {
@@ -155,6 +169,14 @@ func Test_readVersion(t *testing.T) {
 			t.Parallel()
 
 			got, ok := readVersion(spec)
+			assert.True(t, ok)
+			assert.Equal(t, "1.0.0", got)
+		})
+
+		t.Run("行末の CR を版に含めない", func(t *testing.T) {
+			t.Parallel()
+
+			got, ok := readVersion("info:\r\n  version: 1.0.0\r\n")
 			assert.True(t, ok)
 			assert.Equal(t, "1.0.0", got)
 		})
@@ -193,15 +215,17 @@ func Test_replaceVersion(t *testing.T) {
 				replaceVersion("a\n  version: 1.0.0\nb\n  version: 9\n", "2.2.0"))
 		})
 
+		t.Run("行末の CR を残す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, "  version: 2.2.0\r\nb\r\n", replaceVersion("  version: 1.0.0\r\nb\r\n", "2.2.0"))
+		})
+
 		t.Run("置換の記号を含む値も、そのまま書く", func(t *testing.T) {
 			t.Parallel()
 
 			assert.Equal(t, "  version: $0${1}", replaceVersion("  version: 1.0.0", "$0${1}"))
 		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
 
 		t.Run("version 行が無ければ何も変えない", func(t *testing.T) {
 			t.Parallel()
