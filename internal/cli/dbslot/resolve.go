@@ -174,8 +174,7 @@ func (r *Resolver) Resolve(ctx context.Context) (Values, error) {
 		values.RealtimeTopic = realtimeName(r.cfg.Realtime.Topic, num, slotInfixName)
 	}
 
-	// 生成側はこのデータベースを削除して作り直す。確認の後にリースを失った worktree や、git が無く
-	// worktree かを判定できない checkout へ既定名を返すと、主 checkout のデータベースを消させてしまう。
+	// 既定名は主 checkout のものなので、主 checkout でないか、判定できない checkout へは返さない。
 	if (gitCtx == GitLinkedWorktree || gitCtx == GitUnavailable) && !values.SlotHeld {
 		values.SchemaGenDB = ""
 	}

@@ -9,10 +9,11 @@
 .PHONY: dump-schema-ci ## スキーマのダンプを実行（CI用）
 
 gen-db-schema: schema-gen-db
-	@$(DB_SLOT_ENV); echo "🔄 スキーマHTMLを生成します (database=$$SCHEMA_GEN_DB)..."; \
+	@$(DB_SLOT_ENV); : "$${SCHEMA_GEN_DB:?所有する生成用データベースがありません}"; \
+		echo "🔄 スキーマHTMLを生成します (database=$$SCHEMA_GEN_DB)..."; \
 		password="$$(docker compose exec -T database printenv POSTGRES_PASSWORD)" || exit 1; \
 		SCHEMA_DOCS_DIR="$(CURDIR)/docs/db-schema" SCHEMA_DOCS_NETWORK="$(COMPOSE_PROJECT_NAME)_default" \
-		DB_USER=postgres DB_PASSWORD="$$password" $(MAKE) gen-db-schema-pages-ci DB="$${SCHEMA_GEN_DB:?所有する生成用データベースがありません}"
+		DB_USER=postgres DB_PASSWORD="$$password" $(MAKE) gen-db-schema-pages-ci DB="$$SCHEMA_GEN_DB"
 	@echo "✅ docs/db-schema/index.html に生成しました。"
 
 # --no-info: 生成日時を出力から外す。残すと、変更が無くてもズレの検査が落ちる。
@@ -50,8 +51,9 @@ schema-gen-db: require-db-owner
 		$(MAKE) db-migrate-up DB="$$SCHEMA_GEN_DB"
 
 dump-schema: schema-gen-db
-	@$(DB_SLOT_ENV); echo "🔄 スキーマのダンプを実行します (database=$$SCHEMA_GEN_DB)..."; \
-		docker compose run --rm -e DB_NAME="$${SCHEMA_GEN_DB:?所有する生成用データベースがありません}" go_tool_runner make dump-schema-ci work-dir="$(work-dir)"
+	@$(DB_SLOT_ENV); : "$${SCHEMA_GEN_DB:?所有する生成用データベースがありません}"; \
+		echo "🔄 スキーマのダンプを実行します (database=$$SCHEMA_GEN_DB)..."; \
+		docker compose run --rm -e DB_NAME="$$SCHEMA_GEN_DB" go_tool_runner make dump-schema-ci work-dir="$(work-dir)"
 	@echo "✅ スキーマのダンプが完了しました。"
 
 # compose 初期化 SQL(docker/database/sql) と同じ拡張で使い捨てスキーマ DB をブートストラップする
