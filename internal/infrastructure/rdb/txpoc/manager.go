@@ -147,7 +147,13 @@ func (m *Manager) doOnce(ctx context.Context, fn func(ctx context.Context) error
 		m.rollback(mcancel, sqlTx)
 	}()
 
-	if err := fn(context.WithValue(ctx, txKey{}, sqlTx)); err != nil {
+	gormDB, err := OpenGorm(sqlTx, GormConfig())
+	if err != nil {
+		return err
+	}
+	fnCtx := context.WithValue(context.WithValue(ctx, txKey{}, sqlTx), gormKey{}, gormDB)
+
+	if err := fn(fnCtx); err != nil {
 		completed = true
 		m.rollback(mcancel, sqlTx)
 		return err
