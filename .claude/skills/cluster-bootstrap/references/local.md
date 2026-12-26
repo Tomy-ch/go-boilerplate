@@ -20,7 +20,7 @@ merge steps in the common files do not show that step.
 | Approvals | A PR that touches a code-owned path can wait for an approval, which the owner gives. See on each PR whether it does |
 | Merge method | `gh pr merge <PR> --merge --match-head-commit <SHA>`. The cluster does not squash |
 | Commit message check | `commitlint.config.js` |
-| Whether the common files are edited here | No. Send a proposed change to the owner |
+| Whether the common files are edited here | Yes, through `/manage-skill`, after the owner has seen the change. They are not kept the same as another repository's |
 
 ## AGENTS.md sections
 
@@ -119,6 +119,9 @@ standing-answer row the owner did not answer, also waits. The proxy decides none
   because the load on this machine multiplies with every worker. What still runs locally is the list of `/cluster-worker` §6. Its forms
   here: the four hooks below, code generation (`make gen-*`), runtime verification, `gofmt` or the pinned `gofumpt` on the files you
   changed, and `go build` / `go vet` on the packages you changed.
+- **The number of PRs that run CI at the same time is limited to the number of workers, but never below 3 or above 5.** The runners are shared, so more PRs only make every one of them wait longer. The PR
+  whose CI started first keeps its place, and the lead stops the later ones with a command until a place is free. Only the lead
+  stops and resumes. The procedure is in `.claude/skills/cluster-lead/references/local-merge.md` §6.
 - **Call make targets as `make ai-<target>`.** Nothing is printed on success, and the output is in `tmp/ai-logs/<target>.txt`. On
   failure, read the log the command names. The targets to call bare are the closed list in `AGENTS.md`, *Recommended Commands*.
 - Run a tool through its make target, not directly on the host (`docs/rules.md`, *Toolchain Execution Rules*).
@@ -133,7 +136,8 @@ standing-answer row the owner did not answer, also waits. The proxy decides none
 - The declared required check is `ci-gate`. It waits for the checks that `.github/settings/checks.json` declares for the changed files.
   Name the checks the diff should have started and confirm that each ran. After one workflow is rerun, rerun CI Gate as well.
 - The rule for a cancelled sibling run covers runs of the CI Gate workflow only (`.github/workflows/ci-gate.yaml`). Editing a PR
-  starts it too, and it cancels its older run. A cancelled row of any other workflow sends the PR back.
+  starts it too, and it cancels its older run. A cancelled row of any other workflow sends the PR back, except when the lead stopped
+  the PR: its checks are then cancelled on purpose, and they count only after the lead resumed them.
 - Workflows that use `.github/actions/upsert-pr-comment` write findings in PR comments: `trivy-fs`, `trivy-config`, `osv-scanner`,
   `grype`, `image-scan`, `checkov`, `opengrep`, `zizmor`, `devskim`, `openapi-security`, `vulnerability-check`, `trufflehog`,
   `secret-scan`, `sonarqube`, `capability-diff` and others. Read the comments even when the checks are green.
@@ -193,8 +197,7 @@ finished issues*. The others are not.
 
 ## Reviews
 
-- Codex: 無し. Skip the text about Codex and its flags. Where the common text asks another company's model for an opinion, ask a
-  subagent on a different model instead, and give it the material without your leaning.
+- Codex: 有り. Codex reviews the plan, the implementation and the tests. The lead gives the model and the effort in the first brief.
 - The draft PR may be opened before the reviews (`.claude/skills/cluster-worker/references/local-work.md` §4). Both reviews are finished
   before `merge 可`.
 - The boundaries that make a change `高` are layer boundaries, aggregate boundaries, authentication and authorization, and the public

@@ -54,7 +54,7 @@ on:
       - 'mise.toml'
       - 'mise.tool.toml'
       - '.github/settings/checks.json'
-      - 'scripts/pr-checks/**'
+      - 'scripts/workflow/pr-checks/**'
   workflow_dispatch:
 
 permissions:

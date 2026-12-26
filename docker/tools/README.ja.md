@@ -11,7 +11,7 @@
 |ターゲット|ベースイメージ|担当範囲|
 |---|---|---|
 |`go_tools`|`golang:1.27.5-alpine3.24`|Go のコード生成・lint・セキュリティスキャン・ドキュメント生成（[ツール](#go_tools)）|
-|`node_tools`|`node:24.22.1-alpine`|OpenAPI バンドル、Markdown / コミットの lint、ポータルのビルドとスクリプトのテスト（[ツール](#node_tools)）|
+|`node_tools`|`node:24.22.1-alpine`|OpenAPI バンドル、Markdown / コミットの lint、スクリプトのテスト（[ツール](#node_tools)）|
 |`python_tools`|`python:3.14.11-slim`|SQL の lint（[ツール](#python_tools)）|
 
 ## go_tools
@@ -34,20 +34,20 @@ Go 用のコード生成・lint・セキュリティ・ドキュメント生成�
 
 ## node_tools
 
-OpenAPI ドキュメント処理とポータル生成用のツール：
+OpenAPI ドキュメントの処理、lint、TypeScript のスクリプト用のツール：
 
 |ツール|用途|
 |---|---|
 |`redocly-cli`|OpenAPI YAML のバンドル（`$ref` 解決）と HTML ドキュメント生成|
 |`markdownlint-cli2`|ドキュメント用の Markdown リンター（`make md-lint`）|
 |`@commitlint/cli`|コミットメッセージのリンター（`make commitlint`。`commit-msg` フックに配線）|
-|`js-yaml`|ポータルドキュメント生成スクリプト用の YAML 処理|
+|`js-yaml`|スクリプトのテスト用の YAML 処理|
 |`pnpm`|`scripts/` のロックファイルに従って依存パッケージを `/app/scripts/node_modules` にインストールする。|
 |`tsx`|リポジトリの TypeScript 補助スクリプト（`scripts/**/*.ts`）をビルドなしで実行する|
 |`typescript`|その型検査（`make scripts-typecheck`）|
 |`vitest`|補助スクリプトの判定ロジックの単体テスト（`make scripts-test`）|
-|`mermaid`|`scripts/mermaid-lint/index.ts` が ` ```mermaid ` フェンスを本物のパーサで構文検証するために使う（`make md-lint`）|
-|`linkedom`|`mermaid.parse` を Node で動かすためのヘッドレス DOM。Markdown 内 mermaid の構文 Lint（`scripts/mermaid-lint/index.ts`）で使用|
+|`mermaid`|`scripts/lint/mermaid-lint/index.ts` が ` ```mermaid ` フェンスを本物のパーサで構文検証するために使う（`make md-lint`）|
+|`linkedom`|`mermaid.parse` を Node で動かすためのヘッドレス DOM。Markdown 内 mermaid の構文 Lint（`scripts/lint/mermaid-lint/index.ts`）で使用|
 
 ## python_tools
 

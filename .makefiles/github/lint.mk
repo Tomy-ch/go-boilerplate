@@ -54,12 +54,12 @@ actions-actionlint-ci:
 	actionlint
 
 actions-shellcheck-ci:
-	go run ./scripts/actions-shellcheck
+	go run ./scripts/workflow/actions-shellcheck
 
 # composite action の中の run は actions-shellcheck が見る。こちらは、ファイルとして置かれた
 # シェル（フック・セットアップ・スキル同梱・コンテナの init）を見る。
 shell-lint-ci:
-	go run ./scripts/shell-lint
+	go run ./scripts/workflow/shell-lint
 
 # actionlint は「upsert-pr-comment を使うジョブに secret を渡すな」という規約を表現できない。
 actions-comment-secret-lint-ci:

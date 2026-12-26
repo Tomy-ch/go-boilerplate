@@ -27,7 +27,7 @@ Make targets are mainly organized into the following units.
 - Targets are split into two flavors:
   - **Normal targets**: invoked by developers locally; run inside Docker containers for reproducibility. A few resolve their tool on the host instead — `lint` / `fix` (`golangci-lint`), `actions-zizmor` (`zizmor`), `go-cooldown-gate` / `go-cooldown-audit`, `tool-cooldown-gate` / `tool-cooldown-audit`, `pnpm-cooldown-check` — because the tool-runners are Alpine and upstream publishes no musl build. That is the documented last resort in [Toolchain Execution Rules](../docs/rules.md#toolchain-execution-rules), not an exception to the convention: `make install-tools` provisions those tools, and the `mise.toml` pin carries the reproducibility the image otherwise would.
   - **`-ci` targets**: low-level commands intended to run on bare metal (CI runners, or developers who already have the tool installed).
-  - **`ai-` targets**: an `ai-%` pattern rule wrapping any of the above. `make ai-<target>` runs `<target>` with stdout and stderr captured to a separate file for each invocation under `tmp/ai-logs/`. Successful invocations print nothing. A failure names that invocation’s log and the child Make exit status in one line. It exists because an AI agent reads a command's whole output into its context, and the harness excerpts a *failing* command without saving it — so the noise is paid for on every run and the diagnosis is the part that gets cut. The `ai-` goes in front for a reason: a `%-ai` suffix is ambiguous wherever the base target is itself a pattern rule (`new-migrate-add-ai` matches both `new-migrate-%` and `%-ai`), which rule wins depends on whether the competing rule's prerequisites are satisfiable, and the loser fails silently rather than erroring. Not for targets whose output is the deliverable (`help`, `load-status`, `base-branch`, `graphify-query`) or that never return (`serve`, `worker`, `outbox-relay`), and do not name a new target with an `ai-` prefix.
+  - **`ai-` targets**: an `ai-%` pattern rule wrapping any of the above. `make ai-<target>` runs `<target>` with stdout and stderr captured to a separate file for each invocation under `tmp/ai-logs/`. Successful invocations print nothing. A failure names that invocation’s log and the child Make exit status in one line. It exists because an AI agent reads a command's whole output into its context, and the harness excerpts a *failing* command without saving it — so the noise is paid for on every run and the diagnosis is the part that gets cut. The `ai-` goes in front for a reason: a `%-ai` suffix is ambiguous wherever the base target is itself a pattern rule (`new-migrate-add-ai` matches both `new-migrate-%` and `%-ai`), which rule wins depends on whether the competing rule's prerequisites are satisfiable, and the loser fails silently rather than erroring. Not for targets whose output is the deliverable (`help`, `load-status`, `base-branch`, `graphify-query`, `ci-queue`) or that never return (`serve`, `worker`, `outbox-relay`), and do not name a new target with an `ai-` prefix.
 - Every target should be `.PHONY` and self-documenting via a trailing `##` comment so `make help` can pick it up.
 
 ## Notes
@@ -274,20 +274,19 @@ This group handles linting and auto-fixing of Markdown files.
 
 | Command | Description | Notes |
 | --- | --- | --- |
-| `make md-lint` | Lints Markdown (markdownlint + mermaid syntax + skill-definition lint). | Invokes `make md-lint-ci` inside the `node_tool_runner` container. |
+| `make md-lint` | Lints Markdown (markdownlint + mermaid syntax + skill-definition lint + document references). | Runs the Node checks inside the `node_tool_runner` container and the Go ones on the host. |
 | `make md-fix` | Auto-fixes Markdown files. | Invokes `make md-fix-ci` inside the `node_tool_runner` container. |
 | `make md-mermaid-lint` | Validates only the ` ```mermaid ` fences. | Invokes `make md-mermaid-lint-ci` inside the `node_tool_runner` container. |
 | `make md-skill-lint` | Validates only the skill / agent definitions under `.claude/**` and their `.codex/**` counterparts. | Invokes `make md-skill-lint-ci` inside the `node_tool_runner` container. |
-| `make md-premise-lint` | Checks only that no document which outlives template instantiation rests on a premise that lapses with it. | Invokes `make md-premise-lint-ci` inside the `node_tool_runner` container.  <!-- boilerplate-only:line --> |
-| `make md-doc-ref-lint` | Checks that ADR references and translation pairs actually resolve. | Invokes `make md-doc-ref-lint-ci` inside the `node_tool_runner` container. |
-| `make md-doc-ref-fix` | Fills the canonical slug into ADR references. | Invokes `make md-doc-ref-fix-ci` inside the `node_tool_runner` container. |
+| `make md-premise-lint` | Mechanises the *No premise the document will outlive* rule from [docs/rules.md](../docs/rules.md) with `scripts/lint/premise-lint`. Fails when a document that survives template instantiation carries a self-reference that stops being true there; the phrases it looks for are declared in `scripts/lint/premise-lint/rules.go`. | Runs on the host with `go run`. A premise may be stated in `README*` / `docs/get-started/**`, which the setup rewrites or deletes, or inside a `boilerplate-only` / `sample-api` marker. Other senses of the same words are declared with a reason in `scripts/lint/premise-lint/allowances.go`.  <!-- boilerplate-only:line --> |
+| `make md-doc-ref-lint` | Checks that ADR references and translation pairs actually resolve. | Runs `scripts/lint/doc-ref-lint` on the host with `go run`. |
+| `make md-doc-ref-fix` | Fills the canonical slug into ADR references. | Runs `scripts/lint/doc-ref-lint -write` on the host with `go run`. |
 | `make md-lint-ci` | Runs formatting and reference checks together. | CI target. |
 | `make md-format-lint-ci` | Checks Markdown formatting and Mermaid syntax. | Selected by CI Gate for Markdown and lint-tool inputs. |
 | `make md-reference-lint-ci` | Checks skill and documentation references and documentation premises. | Selected separately from formatting, including when referenced paths are removed or renamed. |
 | `make md-markdownlint-ci` | Runs `markdownlint-cli2` over `MD_GLOBS` directly. | CI target |
-| `make md-mermaid-lint-ci` | Validates ` ```mermaid ` fences with `scripts/mermaid-lint/index.ts` (real `mermaid.parse`). | CI target. markdownlint never checks diagram grammar. |
+| `make md-mermaid-lint-ci` | Validates ` ```mermaid ` fences with `scripts/lint/mermaid-lint/index.ts` (real `mermaid.parse`). | CI target. markdownlint never checks diagram grammar. |
 | `make md-skill-lint-ci` | Checks `.claude/**` definitions with `scripts/skill-lint/index.ts` (frontmatter / translation-pair structure / reference existence) and their `.codex/**` correspondence (skill / agent existence parity, Codex skill structure). Scope: [Skill Lint](../scripts/lint/README.md#skill-lint). | CI target. markdownlint never checks whether the prose matches reality, and nothing else notices a skill that landed on only one of the two environments. |
-| `make md-premise-lint-ci` | Mechanises the *No premise the document will outlive* rule from [docs/rules.md](../docs/rules.md) with `scripts/premise-lint/index.ts`. Fails when a document that survives template instantiation carries a self-reference that stops being true there; the phrases it looks for are declared in `scripts/premise-lint/rules.ts`. | CI target. A premise may be stated in `README*` / `docs/get-started/**`, which the setup rewrites or deletes, or inside a `boilerplate-only` / `sample-api` marker. Other senses of the same words are declared with a reason in `scripts/premise-lint/allowances.ts`.  <!-- boilerplate-only:line --> |
 | `make md-fix-ci` | Fixes `**/*.md` directly with `markdownlint-cli2 --fix`. | CI target. Excludes `vendor/`, `node_modules/`, `.git/`. |
 
 ## `.makefiles/security` group
@@ -309,7 +308,7 @@ This group runs local security scans (Trivy dependency / secret scan, gitleaks s
 | `make trivy-image-gate-ci` | Fails on fixable `CRITICAL` / `HIGH` in a built image. | CI target. Pass the image with `TRIVY_IMAGE=`. |
 | `make trivy-sbom-ci` | Matches a pre-generated SBOM against the vulnerability database. | CI target. Pass the file with `TRIVY_SBOM_FILE=`. |
 | `make secret-scan` | Scans the working tree for secrets with gitleaks. | Invokes `make secret-scan-ci` inside the `go_tool_runner` container. |
-| `make secret-scan-push` | Scans the lines added by each commit that the remote does not have yet, so a secret added in one commit and removed in a later one is found too. | Builds the diff with the host's git (`scripts/push-additions`) and pipes it to `make secret-scan-push-ci` inside the `go_tool_runner` container. The pre-push hook passes the pushed refs on standard input; run by hand, it scans `HEAD`. Set `REMOTE` (default `origin`) to push elsewhere. It fails when the range cannot be determined. For a false positive, add the printed fingerprint to `.gitleaksignore`. |
+| `make secret-scan-push` | Scans the lines added by each commit that the remote does not have yet, so a secret added in one commit and removed in a later one is found too. | Builds the diff with the host's git (`scripts/workflow/push-additions`) and pipes it to `make secret-scan-push-ci` inside the `go_tool_runner` container. The pre-push hook passes the pushed refs on standard input; run by hand, it scans `HEAD`. Set `REMOTE` (default `origin`) to push elsewhere. It fails when the range cannot be determined. For a false positive, add the printed fingerprint to `.gitleaksignore`. |
 | `make secret-scan-push-ci` | Unpacks the tar on standard input and runs `gitleaks dir --redact` on it. | Called by `make secret-scan-push`. Uses the same `.gitleaks.toml` and `.gitleaksignore`. |
 | `make secret-scan-ci` | Runs `gitleaks dir . --redact` directly. | CI target. Generated files are allowlisted in `.gitleaks.toml`. |
 | `make secret-scan-history-ci` | Runs `gitleaks git . --redact` directly. | CI target, used by the weekly run. `dir` only sees the working tree, so it misses a secret that was committed and later deleted; `git` walks the whole history. |
@@ -372,7 +371,7 @@ overridden by `.gobp-db-slot` when a DB slot is held (see `internal/cli/dbslot/R
 | `make stamp-openapi-version` | Rewrites `info.version` from a release branch name. | Runs `scripts/codegen/stamp-openapi-version` on the host. Takes `REF=release/vX.Y.Z`, falling back to `GITHUB_REF_NAME`; any other ref is a no-op. |
 | `make oapi-security-lint-ci` | Runs Spectral with the OWASP API Security ruleset. | CI target. Runs outside `node_tool_runner` so a spec-only check does not build the tool image; run `pnpm install --dir scripts --frozen-lockfile` first. |
 | `make openapi-client-check` | Confirms the frontend generator (orval) can generate the SSE contract types (`DeliveryEvent` / `ControlEvent` / `StreamCursor`) from the bundled spec. | Invokes `make openapi-client-check-ci` inside the `node_tool_runner` container. Output goes to `tmp/openapi-client/` and is never committed. |
-| `make openapi-client-check-ci` | Runs `tsx scripts/openapi-client-check` directly. | CI target. Same preparation as `oapi-security-lint-ci`. |
+| `make openapi-client-check-ci` | Runs `tsx scripts/codegen/openapi-client-check` directly. | CI target. Same preparation as `oapi-security-lint-ci`. |
 
 ## `.makefiles/load` group
 
@@ -617,12 +616,12 @@ and a rewritten ADR are not the same amount of work to re-extract.
 
 | Command | Description | Notes |
 | --- | --- | --- |
-| `make gen-portal-docs` | Generates Portal documentation. | None |
+| `make gen-portal-docs` | Generates Portal documentation. | Runs on the host with the Go toolchain, without a container. The same holds for the two targets below. |
 | `make gen-docs-json` | Generates Portal documentation link JSON. | None |
 | `make gen-portal-build` | Generates the static Portal index under `docs/portal/`. | Set `GITHUB_REPOSITORY=owner/repo` if `origin` uses a GitHub SSH host alias. |
-| `make gen-portal-docs-ci` | Generates Portal documentation directly via Node.js script. | CI target |
-| `make gen-docs-json-ci` | Generates Portal JSON directly via Node.js script. | CI target |
-| `make gen-portal-build-ci` | Generates the static Portal index directly with the TypeScript script. | CI target |
+| `make gen-portal-docs-ci` | Runs `go run ./scripts/docs/portal guides` directly. | CI target |
+| `make gen-docs-json-ci` | Runs `go run ./scripts/docs/portal docs-json` directly. | CI target |
+| `make gen-portal-build-ci` | Runs `go run ./scripts/docs/portal docs-json`, then `index`, directly. | CI target |
 | `make gen-godoc` | Generates static godoc HTML into `docs/godoc/`. | None |
 | `make gen-godoc-ci` | Runs godoc-static directly to generate static HTML. | CI target |
 
@@ -649,18 +648,18 @@ and a rewritten ADR are not the same amount of work to re-extract.
 | `make actions-comment-secret-lint` | Runs the PR-comment secret check alone. | Runs on the host, the same as `make actions-comment-secret-lint-ci`. |
 | `make actions-comment-fence-lint` | Runs the PR-comment fence check alone. | Runs on the host, the same as `make actions-comment-fence-lint-ci`. |
 | `make actions-cutoff-lint` | Runs the job cut-off check alone. | Runs on the host, the same as `make actions-cutoff-lint-ci`. |
-| `make actions-shellcheck` | Extracts `runs.steps[].run` from every composite action under `.github/actions/**` and checks each `bash` / `sh` script with `shellcheck`; a step on any other shell is reported as skipped (`scripts/actions-shellcheck`). | Invokes `make actions-shellcheck-ci` inside the `go_tool_runner` container. Covers what `actionlint` cannot see: it only walks `.github/workflows`, and an `action.yaml` handed to it directly is parsed as a workflow. A `run:` written as a folded scalar (`>`) is rejected — write it as a literal (`\|`) — because folding drops the line breaks a finding's position is mapped back through. |
+| `make actions-shellcheck` | Extracts `runs.steps[].run` from every composite action under `.github/actions/**` and checks each `bash` / `sh` script with `shellcheck`; a step on any other shell is reported as skipped (`scripts/workflow/actions-shellcheck`). | Invokes `make actions-shellcheck-ci` inside the `go_tool_runner` container. Covers what `actionlint` cannot see: it only walks `.github/workflows`, and an `action.yaml` handed to it directly is parsed as a workflow. A `run:` written as a folded scalar (`>`) is rejected — write it as a literal (`\|`) — because folding drops the line breaks a finding's position is mapped back through. |
 | `make shell-lint` | Checks every `*.sh` in the repository with shellcheck. | Invokes `make shell-lint-ci` inside the `go_tool_runner` container. |
 | `make actions-mise-pin-lint` | Checks that `setup-mise`'s version, digest and cache key agree with each other. | Runs on the host, the same as `make actions-mise-pin-lint-ci`. |
 | `make required-check-lint` | Checks the jobs that report the ruleset's required contexts, and the `pull_request` conditions that start them. | Runs on the host, the same as `make required-check-lint-ci`. |
 | `make actions-lint-ci` | Runs actionlint, the composite-action shellcheck, the shell lint, the pull request trigger check, then the bundled workflow checks directly. | CI target. actionlint runs first on purpose: the workflow checks take job IDs, keys and expression syntax as written, and `actionlint` is what verifies them. |
 | `make actions-workflow-lint-ci` | Runs the five workflow checks (secret / fence / cut-off / mise pin / required check) directly. | CI target. |
 | `make actions-actionlint-ci` | Runs `actionlint` directly. | CI target. |
-| `make actions-shellcheck-ci` | Runs `scripts/actions-shellcheck` directly. | CI target. |
+| `make actions-shellcheck-ci` | Runs `scripts/workflow/actions-shellcheck` directly. | CI target. |
 | `make actions-comment-secret-lint-ci` | Fails when a job using `upsert-pr-comment` is passed a secret other than `GITHUB_TOKEN` (`scripts/workflow/pr-comment-secret-lint`). | CI target. Why the rule exists: [`.github/workflows/README.md`](../.github/workflows/README.md). |
 | `make actions-comment-fence-lint-ci` | Fails when a `run:` block emits a fixed-length Markdown fence around a PR comment body, or the duplicated `fence_for` helpers diverge (`scripts/workflow/pr-comment-fence-lint`). | CI target. Why the rule exists: [`.github/workflows/README.md`](../.github/workflows/README.md). |
 | `make actions-cutoff-lint-ci` | Fails when a job carries no `timeout-minutes`, or a step calling `upsert-pr-comment` has an `if:` a cancelled job cannot reach (`scripts/workflow/actions-cutoff-lint`). | CI target. Why the rule exists: [`.github/workflows/README.md`](../.github/workflows/README.md). |
-| `make shell-lint-ci` | Runs `go run ./scripts/shell-lint` directly. | CI target |
+| `make shell-lint-ci` | Runs `go run ./scripts/workflow/shell-lint` directly. | CI target |
 | `make actions-mise-pin-lint-ci` | Runs `go run ./scripts/workflow/actions-mise-pin-lint` directly. | CI target |
 | `make required-check-lint-ci` | Runs `go run ./scripts/workflow/required-check-lint` directly. | CI target |
 | `make pin-actions-resolve` | Resolves each `uses:` tag to its commit SHA and updates the `.github/actions-pin.toml` lockfile. | Quarantines refs younger than `PIN_ACTIONS_MIN_AGE_DAYS` (default 14; 0 disables). `PIN_ACTIONS_ONLY` limits resolution to comma-separated `owner/repo@tag` keys and retains other existing pins; apply uses the same selection. `PIN_ACTIONS_EXPECT` requires exact SHAs for every selected key. `PIN_ACTIONS_ALLOW_FRESH` accepts comma-separated exact `owner/repo@tag=<40-hex-sha>` exceptions. |
@@ -672,6 +671,9 @@ and a rewritten ADR are not the same amount of work to re-extract.
 | `make pr-checks-check` | Verifies every workflow's `on.pull_request` block matches the SSOT, every path it declares exists, and no declared check can be skipped on a pull request (no write). The SSOT can give a reason for a missing path or a skipped check. | CI gate. |
 | `make line-checks-start` | Starts, on the tip of the checked-out branch, every check that `.github/settings/checks.json` does not exclude from the unfiltered run. Skips the ones that succeeded or are still running on that commit. | Uses your `gh` login. When to run it: [`.github/workflows/README.md`](../.github/workflows/README.md) § Unfiltered Run Before a Promotion. |
 | `make line-checks` | Lists the result of each of those checks on the same commit, and fails unless every one succeeded. | Read-only. |
+| `make ci-queue [WORKERS=<n>]` | Lists every open pull request in the order its CI started, with the state and the number of runs on its current head, then the number of runs waiting across the repository. With `WORKERS`, also prints how many pull requests may run CI at once (`WORKERS` kept between 3 and 5) and how many of those slots are free; a negative number is the excess. | Read-only. Uses your `gh` login. States: `scripts/workflow/README.md`. |
+| `make ci-hold PR=<n>` | Cancels the unfinished runs on the current head of that pull request, CI Gate first, and waits until they have stopped. | Uses your `gh` login. The pull request stays unmergeable until `make ci-resume`. |
+| `make ci-resume PR=<n>` | Reruns the cancelled runs on the current head of that pull request, CI Gate last. Successful runs are kept. | Uses your `gh` login. A rerun tests the merge commit of the original run, so a base that moved in the meantime is not covered. |
 
 ### Commit message lint related
 

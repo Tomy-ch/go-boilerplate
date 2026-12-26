@@ -36,7 +36,6 @@ on:
       - 'scripts/package.json'
       - 'scripts/pnpm-lock.yaml'
       - 'scripts/pnpm-workspace.yaml'
-      - 'scripts/markdown-format-needed.sh'
       - 'scripts/entrypoint-boot-check.sh'
       - '.makefiles/node/**'
       - '.makefiles/**.mk'
@@ -150,9 +149,11 @@ jobs:
       - name: Run Go tool tests
         env:
           REQUIRE_SHELLCHECK: '1'
+          REQUIRE_NODE: '1'
         run: make go-test-scripts
 
       - name: Go tool coverage gate
         env:
           REQUIRE_SHELLCHECK: '1'
+          REQUIRE_NODE: '1'
         run: make cover-scripts

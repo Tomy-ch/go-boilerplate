@@ -5,7 +5,7 @@ import { ENTRYPOINT_PATTERNS, EXCLUDED_FROM_CHECKS, NON_DECIDING_MODULES } from 
 describe("ENTRYPOINT_PATTERNS", () => {
   describe("正常系", () => {
     it("判定を持たない CLI 入口のパターンを列挙する", () => {
-      expect(ENTRYPOINT_PATTERNS).toEqual(["*/index.ts", "*/*/index.ts", "portal/gen-*.ts"]);
+      expect(ENTRYPOINT_PATTERNS).toEqual(["*/index.ts", "*/*/index.ts"]);
     });
   });
 
@@ -20,7 +20,7 @@ describe("NON_DECIDING_MODULES", () => {
   });
 
   describe("異常系", () => {
-    it("判定を持つ rules を除外しない", () => expect(NON_DECIDING_MODULES).not.toContain("doc-ref-lint/rules.ts"));
+    it("判定を持つ rules を除外しない", () => expect(NON_DECIDING_MODULES).not.toContain("lint/mermaid-lint/blocks.ts"));
   });
 });
 
@@ -32,6 +32,6 @@ describe("EXCLUDED_FROM_CHECKS", () => {
   });
 
   describe("異常系", () => {
-    it("判定モジュールを除外集合に含めない", () => expect(EXCLUDED_FROM_CHECKS).not.toContain("doc-ref-lint/rules.ts"));
+    it("判定モジュールを除外集合に含めない", () => expect(EXCLUDED_FROM_CHECKS).not.toContain("lint/mermaid-lint/blocks.ts"));
   });
 });
