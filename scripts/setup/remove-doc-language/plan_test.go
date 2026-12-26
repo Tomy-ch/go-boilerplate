@@ -5,6 +5,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"go-boilerplate/scripts/setup/lib/markers"
 )
 
 // 印の行。撤去の基準値がこのファイルを数えないように、文字列をつないで作る。
@@ -77,7 +79,7 @@ func Test_contents_resolve(t *testing.T) {
 
 			_, err := contents{"a.md": toolBegin}.resolve(nil, toolMarker)
 
-			require.Error(t, err)
+			require.ErrorIs(t, err, markers.ErrBlockNotEnded)
 		})
 	})
 }
@@ -166,6 +168,15 @@ func Test_planFold(t *testing.T) {
 			assert.Equal(t, foldPlan{}, planned)
 		})
 
+		t.Run("英語を選ぶと、消す対訳の閉じていない印では止まらない", func(t *testing.T) {
+			t.Parallel()
+
+			planned, err := planFold(english, contents{"a.md": "# A\n", "a.ja.md": pairBegin}, foldRules{})
+
+			require.NoError(t, err)
+			assert.Equal(t, []operation{{remove: "a.ja.md"}}, planned.operations)
+		})
+
 		t.Run("選んだ言語と、言語を問わない宣言だけを当てる", func(t *testing.T) {
 			t.Parallel()
 
@@ -178,6 +189,19 @@ func Test_planFold(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, []operation{{write: "t.md", content: "1 日 3\n"}}, planned.operations)
 			assert.Empty(t, planned.stale)
+		})
+
+		t.Run("日本語を選ぶと、日本語と、言語を問わない宣言だけを当てる", func(t *testing.T) {
+			t.Parallel()
+
+			planned, err := planFold(japanese, contents{"t.md": "英 日 両\n"}, foldRules{replacements: []replacement{
+				{file: "t.md", mode: english, from: "英", to: "1"},
+				{file: "t.md", mode: japanese, from: "日", to: "2"},
+				{file: "t.md", from: "両", to: "3"},
+			}})
+
+			require.NoError(t, err)
+			assert.Equal(t, []operation{{write: "t.md", content: "英 2 3\n"}}, planned.operations)
 		})
 
 		t.Run("日本語を選ぶと、対訳を正本の名前に変える", func(t *testing.T) {
@@ -237,7 +261,7 @@ func Test_planFold(t *testing.T) {
 
 			_, err := planFold(english, contents{"a.md": pairBegin}, foldRules{})
 
-			require.Error(t, err)
+			require.ErrorIs(t, err, markers.ErrBlockNotEnded)
 		})
 	})
 }
@@ -275,7 +299,7 @@ func Test_planKeepBoth(t *testing.T) {
 
 			_, err := planKeepBoth(contents{"a.md": pairBegin})
 
-			require.Error(t, err)
+			require.ErrorIs(t, err, markers.ErrBlockNotEnded)
 		})
 	})
 }

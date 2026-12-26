@@ -138,6 +138,8 @@ func Test_scanners(t *testing.T) {
 			lockfile := readRepository(t, pinFile)
 
 			for _, target := range scanners() {
+				require.NotEmpty(t, target.pinKeys, target.label)
+
 				for _, key := range target.pinKeys {
 					assert.Contains(t, lockfile, `"`+key+`"`)
 				}
@@ -188,6 +190,17 @@ func Test_scanners(t *testing.T) {
 			require.Len(t, declared, 2)
 			assert.Equal(t, "SonarQube Cloud", declared[0].label)
 			assert.Equal(t, ".github/workflows/code-ql.yaml", declared[1].presenceMarker)
+		})
+
+		t.Run("最後の製品が、この道具と検証のワークフローも消す", func(t *testing.T) {
+			t.Parallel()
+
+			declared := scanners()
+
+			assert.Subset(t, declared[len(declared)-1].paths, []string{
+				".github/workflows/licensed-scanners-removal-check.yaml",
+				"scripts/setup/remove-licensed-scanners",
+			})
 		})
 	})
 }
