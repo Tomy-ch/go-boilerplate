@@ -12,9 +12,8 @@ a list that grows.
 ## Directory Structure
 
 One directory per area, one directory per tool inside it, named after what the tool does; `lib/` holds
-what more than one tool needs. A tool that still sits directly under `scripts/` is listed in the
-`README.md` of the area it belongs to. Node configuration and the cross-package gates sit at the top
-level.
+what more than one tool needs. Node configuration sits at the top level, with the test of a Node program
+that lives outside `scripts/`.
 
 ## Areas
 
@@ -98,7 +97,7 @@ alike: the runner differs (`make go-test-scripts` vs. `make scripts-test`), the 
   `node_modules/.bin`, because `pnpm-workspace.yaml`'s `verifyDepsBeforeRun` only inspects the
   installed tree when a run goes through pnpm. The `tsx` entry returns to the repository root
   first: the scripts resolve their relative paths from there
-- Their decision logic lives beside each entry (`scripts/<tool>/*.ts`), separated from the CLI entry points on purpose: several of these scripts are gates, and a gate that stops inspecting reports
+- Their decision logic lives beside each entry (`scripts/<area>/<tool>/*.ts`), separated from the CLI entry points on purpose: these scripts are gates, and a gate that stops inspecting reports
   a clean run rather than an error. `make scripts-test` / `make scripts-typecheck` are what keep a
   silent no-op from passing for a pass, and CI runs them in `scripts-check.yaml`
 - Setup scripts run after the sample API (and parts of this tooling) has been removed, so they must

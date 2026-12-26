@@ -11,7 +11,10 @@ Scripts for configuring the boilerplate when creating a new project from this te
 |`replace-license-copyright/`|Replace LICENSE copyright holder and year <!-- setup-localize:line -->|
 |`replace-repository-reference/`|Replace GitHub repository references in READMEs and OpenAPI <!-- setup-localize:line -->|
 |`replace-codeowners/`|Replace the owner of every rule in `.github/CODEOWNERS`. Comment lines keep their example owner, and a rule whose owner field is unrecognizable is reported instead of rewritten. <!-- setup-localize:line -->|
+|`verify-setup/`|Check that every replacement landed, then remove the replacement tools and itself <!-- setup-localize:line -->|
+|`remove-boilerplate-identity/`|Remove what holds only while this repository is a boilerplate, then remove itself <!-- boilerplate-only:line -->|
 |`remove-sample-api/`|Remove the sample API (`user`/`prefecture`/`product`/`order`): deletes paths declared in `manifest.go` and strips `sample-api` marker blocks from the shared DI modules and `openapi.yaml`. Run via `make setup-remove-sample-api` to also regenerate/format/lint. <!-- sample-api:line -->|
+|`verify-sample-removal/`|Check that the sample removal left nothing and took nothing else, then remove itself <!-- sample-api:line -->|
 |`remove-doc-language/`|Fold the documentation / skill translation pairs into a single language (`--lang en\|ja\|both`). `en` deletes every `*.ja.md`; `ja` renames each translation onto the canonical name and transplants the canonical's frontmatter, so `SKILL.md` stays loadable; `both` keeps the pairs and only resolves the markers, because a declaration left in a tree that has chosen reads as a choice still open. Prose that explains the pairing convention is not folded mechanically — it is carried by `doc-pair` markers, or declared in `manifest.go`, and an undeclared line stops the run before anything is written. <!-- lang-choice:line -->|
 
 All setup scripts support `--dry-run` for preview.
