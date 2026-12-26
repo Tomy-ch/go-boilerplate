@@ -138,7 +138,10 @@ func TestParseConcerns(t *testing.T) {
 		t.Run("複数の関心を順に読む", func(t *testing.T) {
 			t.Parallel()
 
-			got, err := ParseConcerns("## A\nsources: 1\nkinds: skill\naaa\n## B\nsources: 2\nkinds: skill\nbbb\n", []Source{material(1), material(2)})
+			got, err := ParseConcerns(
+				"## A\nsources: 1\nkinds: skill\naaa\n## B\nsources: 2\nkinds: skill\nbbb\n",
+				[]Source{material(1), material(2)},
+			)
 
 			require.NoError(t, err)
 			require.Len(t, got, 2)
@@ -148,7 +151,10 @@ func TestParseConcerns(t *testing.T) {
 		t.Run("根拠のどれかが持つ分類だけを残す", func(t *testing.T) {
 			t.Parallel()
 
-			got, err := ParseConcerns("## A\nsources: 1, 2\nkinds: tooling, ci, architecture\n本文\n", []Source{{Number: 1, Kinds: []issue.Kind{issue.KindSkill, issue.KindCI}}, {Number: 2, Kinds: []issue.Kind{issue.KindTooling}}})
+			got, err := ParseConcerns(
+				"## A\nsources: 1, 2\nkinds: tooling, ci, architecture\n本文\n",
+				[]Source{{Number: 1, Kinds: []issue.Kind{issue.KindSkill, issue.KindCI}}, {Number: 2, Kinds: []issue.Kind{issue.KindTooling}}},
+			)
 
 			require.NoError(t, err)
 			require.Len(t, got, 1)
@@ -168,7 +174,10 @@ func TestParseConcerns(t *testing.T) {
 		t.Run("根拠の無い関心だけを落とす", func(t *testing.T) {
 			t.Parallel()
 
-			got, err := ParseConcerns("## A\n本文だけ\n## B\nsources: 999\nkinds: skill\n## C\nsources: 1\nkinds: skill\n", []Source{material(1), material(2)})
+			got, err := ParseConcerns(
+				"## A\n本文だけ\n## B\nsources: 999\nkinds: skill\n## C\nsources: 1\nkinds: skill\n",
+				[]Source{material(1), material(2)},
+			)
 
 			require.NoError(t, err)
 			require.Len(t, got, 1)
@@ -182,7 +191,10 @@ func TestParseConcerns(t *testing.T) {
 		t.Run("根拠が裏付ける分類の無い関心があれば、全体を失敗させる", func(t *testing.T) {
 			t.Parallel()
 
-			got, err := ParseConcerns("## B\nsources: 2\nkinds: tooling\n本文\n## A\nsources: 1\nkinds: tooling\n本文\n", []Source{{Number: 1, Kinds: []issue.Kind{issue.KindSkill, issue.KindCI}}, {Number: 2, Kinds: []issue.Kind{issue.KindTooling}}})
+			got, err := ParseConcerns(
+				"## B\nsources: 2\nkinds: tooling\n本文\n## A\nsources: 1\nkinds: tooling\n本文\n",
+				[]Source{{Number: 1, Kinds: []issue.Kind{issue.KindSkill, issue.KindCI}}, {Number: 2, Kinds: []issue.Kind{issue.KindTooling}}},
+			)
 
 			require.ErrorIs(t, err, errUnsupported)
 			assert.Contains(t, err.Error(), "A")

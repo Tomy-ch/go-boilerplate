@@ -71,7 +71,12 @@ func TestGitHub_Feedback(t *testing.T) {
 
 			github, runner := newGitHub(t)
 			runner.EXPECT().Output(t.Context(), "/clone", nil, "gh", []string{
-				"api", "--hostname", "github.com", "--paginate", "--slurp", "repos/example/feedback/issues?state=all&labels=feedback&sort=created&direction=asc&per_page=100",
+				"api",
+				"--hostname",
+				"github.com",
+				"--paginate",
+				"--slurp",
+				"repos/example/feedback/issues?state=all&labels=feedback&sort=created&direction=asc&per_page=100",
 			}).Return([]byte(pagesJSON(t, []row{newRow(1)})), nil)
 
 			got, err := github.Feedback(t.Context())
@@ -108,7 +113,12 @@ func TestGitHub_Integrations(t *testing.T) {
 
 			github, runner := newGitHub(t)
 			runner.EXPECT().Output(t.Context(), "/clone", nil, "gh", []string{
-				"api", "--hostname", "github.com", "--paginate", "--slurp", "repos/example/feedback/issues?state=all&labels=feedback-integration&per_page=100",
+				"api",
+				"--hostname",
+				"github.com",
+				"--paginate",
+				"--slurp",
+				"repos/example/feedback/issues?state=all&labels=feedback-integration&per_page=100",
 			}).Return([]byte(pagesJSON(t, []row{newRow(1)})), nil)
 
 			got, err := github.Integrations(t.Context())
@@ -198,7 +208,9 @@ func TestGitHub_PullRequests(t *testing.T) {
 			t.Parallel()
 
 			github, runner := newGitHub(t)
-			runner.EXPECT().Output(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return([]byte(`{"number":11,"created_at":null,"merged_at":null}`), nil)
+			runner.EXPECT().
+				Output(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+				Return([]byte(`{"number":11,"created_at":null,"merged_at":null}`), nil)
 
 			_, err := github.PullRequests(t.Context())
 
@@ -220,7 +232,9 @@ func TestGitHub_issues(t *testing.T) {
 			pull["pull_request"] = map[string]any{}
 
 			github, runner := newGitHub(t)
-			runner.EXPECT().Output(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return([]byte(pagesJSON(t, []row{newRow(1), newRow(2)}, []row{pull, newRow(4)})), nil)
+			runner.EXPECT().
+				Output(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+				Return([]byte(pagesJSON(t, []row{newRow(1), newRow(2)}, []row{pull, newRow(4)})), nil)
 
 			got, err := github.issues(t.Context(), "labels=feedback")
 
@@ -235,7 +249,9 @@ func TestGitHub_issues(t *testing.T) {
 			later["title"] = "後の件名"
 
 			github, runner := newGitHub(t)
-			runner.EXPECT().Output(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return([]byte(pagesJSON(t, []row{newRow(1), newRow(2)}, []row{later})), nil)
+			runner.EXPECT().
+				Output(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+				Return([]byte(pagesJSON(t, []row{newRow(1), newRow(2)}, []row{later})), nil)
 
 			got, err := github.issues(t.Context(), "labels=feedback")
 
@@ -251,7 +267,9 @@ func TestGitHub_issues(t *testing.T) {
 			bare["body"], bare["state_reason"], bare["closed_at"] = nil, nil, nil
 
 			github, runner := newGitHub(t)
-			runner.EXPECT().Output(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return([]byte(pagesJSON(t, []row{bare})), nil)
+			runner.EXPECT().
+				Output(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+				Return([]byte(pagesJSON(t, []row{bare})), nil)
 
 			got, err := github.issues(t.Context(), "labels=feedback")
 
@@ -270,7 +288,9 @@ func TestGitHub_issues(t *testing.T) {
 			t.Parallel()
 
 			github, runner := newGitHub(t)
-			runner.EXPECT().Output(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return([]byte(pagesJSON(t, []row{newRow(1)})), errGH)
+			runner.EXPECT().
+				Output(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+				Return([]byte(pagesJSON(t, []row{newRow(1)})), errGH)
 
 			got, err := github.issues(t.Context(), "labels=feedback")
 
@@ -304,7 +324,9 @@ func TestGitHub_issues(t *testing.T) {
 			t.Parallel()
 
 			github, runner := newGitHub(t)
-			runner.EXPECT().Output(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return([]byte(`{"message":"Not Found"}`), nil)
+			runner.EXPECT().
+				Output(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+				Return([]byte(`{"message":"Not Found"}`), nil)
 
 			_, err := github.issues(t.Context(), "labels=feedback")
 
@@ -348,7 +370,9 @@ func TestGitHub_issues(t *testing.T) {
 			t.Parallel()
 
 			github, runner := newGitHub(t)
-			runner.EXPECT().Output(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return([]byte(`[[{"created_at":"2026-01-01T00:00:00Z"}]]`), nil)
+			runner.EXPECT().
+				Output(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+				Return([]byte(`[[{"created_at":"2026-01-01T00:00:00Z"}]]`), nil)
 
 			_, err := github.issues(t.Context(), "labels=feedback")
 
@@ -443,7 +467,9 @@ func TestGitHub_create(t *testing.T) {
 			t.Parallel()
 
 			github, runner := newGitHub(t)
-			runner.EXPECT().Output(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return([]byte("https://github.com/example/other/issues/900"), nil)
+			runner.EXPECT().
+				Output(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+				Return([]byte("https://github.com/example/other/issues/900"), nil)
 
 			_, err := github.create(t.Context(), "件名", "本文", nil)
 
@@ -454,7 +480,9 @@ func TestGitHub_create(t *testing.T) {
 			t.Parallel()
 
 			github, runner := newGitHub(t)
-			runner.EXPECT().Output(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return([]byte("https://github.com/example/feedback/issues/x"), nil)
+			runner.EXPECT().
+				Output(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+				Return([]byte("https://github.com/example/feedback/issues/x"), nil)
 
 			_, err := github.create(t.Context(), "件名", "本文", nil)
 
@@ -465,7 +493,9 @@ func TestGitHub_create(t *testing.T) {
 			t.Parallel()
 
 			github, runner := newGitHub(t)
-			runner.EXPECT().Output(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return([]byte("https://github.com/example/feedback/issues/0"), nil)
+			runner.EXPECT().
+				Output(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+				Return([]byte("https://github.com/example/feedback/issues/0"), nil)
 
 			_, err := github.create(t.Context(), "件名", "本文", nil)
 
@@ -484,7 +514,9 @@ func TestGitHub_read(t *testing.T) {
 			t.Parallel()
 
 			github, runner := newGitHub(t)
-			runner.EXPECT().Output(t.Context(), "/clone", nil, "gh", []string{"issue", "view", "--repo", "github.com/example/feedback", "7", "--json", "state,comments"}).Return([]byte(`{"state":"CLOSED","comments":[{"body":"a"},{"body":"b"}]}`), nil)
+			runner.EXPECT().
+				Output(t.Context(), "/clone", nil, "gh", []string{"issue", "view", "--repo", "github.com/example/feedback", "7", "--json", "state,comments"}).
+				Return([]byte(`{"state":"CLOSED","comments":[{"body":"a"},{"body":"b"}]}`), nil)
 
 			got, err := github.read(t.Context(), 7)
 
@@ -496,7 +528,9 @@ func TestGitHub_read(t *testing.T) {
 			t.Parallel()
 
 			github, runner := newGitHub(t)
-			runner.EXPECT().Output(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return([]byte(`{"state":"OPEN","comments":[]}`), nil)
+			runner.EXPECT().
+				Output(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+				Return([]byte(`{"state":"OPEN","comments":[]}`), nil)
 
 			got, err := github.read(t.Context(), 7)
 
@@ -545,7 +579,9 @@ func TestGitHub_read(t *testing.T) {
 			t.Parallel()
 
 			github, runner := newGitHub(t)
-			runner.EXPECT().Output(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return([]byte(`{"state":"MERGED","comments":[]}`), nil)
+			runner.EXPECT().
+				Output(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+				Return([]byte(`{"state":"MERGED","comments":[]}`), nil)
 
 			_, err := github.read(t.Context(), 7)
 
@@ -567,7 +603,9 @@ func TestGitHub_read(t *testing.T) {
 			t.Parallel()
 
 			github, runner := newGitHub(t)
-			runner.EXPECT().Output(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return([]byte(`{"state":"OPEN","comments":null}`), nil)
+			runner.EXPECT().
+				Output(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+				Return([]byte(`{"state":"OPEN","comments":null}`), nil)
 
 			_, err := github.read(t.Context(), 7)
 
@@ -578,7 +616,9 @@ func TestGitHub_read(t *testing.T) {
 			t.Parallel()
 
 			github, runner := newGitHub(t)
-			runner.EXPECT().Output(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return([]byte(`{"state":"OPEN","comments":[{}]}`), nil)
+			runner.EXPECT().
+				Output(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).
+				Return([]byte(`{"state":"OPEN","comments":[{}]}`), nil)
 
 			_, err := github.read(t.Context(), 7)
 
@@ -597,7 +637,9 @@ func TestGitHub_comment(t *testing.T) {
 			t.Parallel()
 
 			github, runner := newGitHub(t)
-			runner.EXPECT().Output(t.Context(), "/clone", nil, "gh", []string{"issue", "comment", "--repo", "github.com/example/feedback", "7", "--body", "本文"}).Return(nil, nil)
+			runner.EXPECT().
+				Output(t.Context(), "/clone", nil, "gh", []string{"issue", "comment", "--repo", "github.com/example/feedback", "7", "--body", "本文"}).
+				Return(nil, nil)
 
 			require.NoError(t, github.comment(t.Context(), 7, "本文"))
 		})
@@ -629,7 +671,9 @@ func TestGitHub_close(t *testing.T) {
 			t.Parallel()
 
 			github, runner := newGitHub(t)
-			runner.EXPECT().Output(t.Context(), "/clone", nil, "gh", []string{"issue", "close", "--repo", "github.com/example/feedback", "7", "--reason", "duplicate"}).Return(nil, nil)
+			runner.EXPECT().
+				Output(t.Context(), "/clone", nil, "gh", []string{"issue", "close", "--repo", "github.com/example/feedback", "7", "--reason", "duplicate"}).
+				Return(nil, nil)
 
 			require.NoError(t, github.close(t.Context(), 7))
 		})
@@ -661,7 +705,9 @@ func TestGitHub_api(t *testing.T) {
 			t.Parallel()
 
 			github, runner := newGitHub(t)
-			runner.EXPECT().Output(t.Context(), "/clone", nil, "gh", []string{"api", "--hostname", "github.com", "--paginate", "x"}).Return([]byte("答え"), nil)
+			runner.EXPECT().
+				Output(t.Context(), "/clone", nil, "gh", []string{"api", "--hostname", "github.com", "--paginate", "x"}).
+				Return([]byte("答え"), nil)
 
 			got, err := github.api(t.Context(), "x")
 
@@ -681,7 +727,9 @@ func TestGitHub_issue(t *testing.T) {
 			t.Parallel()
 
 			github, runner := newGitHub(t)
-			runner.EXPECT().Output(t.Context(), "/clone", nil, "gh", []string{"issue", "view", "--repo", "github.com/example/feedback", "7"}).Return([]byte("答え"), nil)
+			runner.EXPECT().
+				Output(t.Context(), "/clone", nil, "gh", []string{"issue", "view", "--repo", "github.com/example/feedback", "7"}).
+				Return([]byte("答え"), nil)
 
 			got, err := github.issue(t.Context(), "view", "7")
 

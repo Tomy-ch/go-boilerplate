@@ -111,7 +111,11 @@ func Test_completions(t *testing.T) {
 			item := integrated()
 			item.sources, item.kinds = []int{1, 8, 999}, []issue.Kind{issue.KindSkill, issue.KindCI, issue.KindTooling}
 
-			got := completions([]feedback{observed(1, 100, closure{}, issue.KindSkill), observed(8, 101, closure{}, issue.KindCI)}, []integration{item}, 200)
+			got := completions(
+				[]feedback{observed(1, 100, closure{}, issue.KindSkill), observed(8, 101, closure{}, issue.KindCI)},
+				[]integration{item},
+				200,
+			)
 
 			require.Len(t, got, 1)
 			assert.Equal(t, []issue.Kind{issue.KindSkill}, got[0].kinds)
@@ -281,7 +285,11 @@ func Test_reevaluate(t *testing.T) {
 			}, nil, 200)
 
 			require.Len(t, got, 3)
-			assert.Equal(t, []issue.Kind{issue.KindTooling, issue.KindArchitecture, issue.KindSkill}, []issue.Kind{got[0].Kind, got[1].Kind, got[2].Kind})
+			assert.Equal(
+				t,
+				[]issue.Kind{issue.KindTooling, issue.KindArchitecture, issue.KindSkill},
+				[]issue.Kind{got[0].Kind, got[1].Kind, got[2].Kind},
+			)
 		})
 
 		t.Run("後から現れた完了の方が新しければ、着地を更新する", func(t *testing.T) {

@@ -55,16 +55,29 @@ func TestObserver_observe(t *testing.T) {
 			events := []event.Event{{Kind: event.KindPrompt, At: 150}}
 			observer := Observer{Skills: []string{"known"}, Activity: activity(&transcript.Activity{
 				Sessions: 2, Events: events, Facts: event.Facts{
-					Prompts: new(3), ToolCalls: 4, ToolFailures: new(1), Interrupts: 5, SkillCalls: event.SkillCalls{{Name: "known", Count: 2}, {Name: "local", Count: 1}},
+					Prompts:      new(3),
+					ToolCalls:    4,
+					ToolFailures: new(1),
+					Interrupts:   5,
+					SkillCalls:   event.SkillCalls{{Name: "known", Count: 2}, {Name: "local", Count: 1}},
 				},
 			})}
 
 			got := observer.observe(worked())
 
 			assert.Equal(t, &observed{window: worked(), closedAt: 200, events: events, observation: issue.Observation{
-				WindowID: "w1", Client: "claude", Branch: "feature/a", OpenedAt: new(int64(100)), ClosedAt: new(int64(200)),
-				Phases:   []issue.Phase{{From: window.Opened, To: "implStartedAt", Sec: 50}, {From: "implStartedAt", To: window.Closed, Sec: 50}},
-				Sessions: new(2), Prompts: new(3), ToolCalls: new(4), ToolFailures: new(1), Interrupts: new(5), Skills: event.SkillCalls{{Name: "known", Count: 2}},
+				WindowID:     "w1",
+				Client:       "claude",
+				Branch:       "feature/a",
+				OpenedAt:     new(int64(100)),
+				ClosedAt:     new(int64(200)),
+				Phases:       []issue.Phase{{From: window.Opened, To: "implStartedAt", Sec: 50}, {From: "implStartedAt", To: window.Closed, Sec: 50}},
+				Sessions:     new(2),
+				Prompts:      new(3),
+				ToolCalls:    new(4),
+				ToolFailures: new(1),
+				Interrupts:   new(5),
+				Skills:       event.SkillCalls{{Name: "known", Count: 2}},
 			}}, got)
 		})
 

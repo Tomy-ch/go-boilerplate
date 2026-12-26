@@ -47,10 +47,10 @@ func TestPublishableObservation(t *testing.T) {
 		t.Run("鍵の接頭辞と同じ綴りの、小文字の枝の名前を通す", func(t *testing.T) {
 			t.Parallel()
 
-			assert.True(t, PublishableObservation(issue.Observation{WindowID: "w1", Client: "codex", Branch: "fix/pk-collision-on-insert"}.Block()))
-			assert.True(t, PublishableObservation(issue.Observation{WindowID: "w1", Client: "codex", Branch: "feature/sk-learn-upgrade-2024"}.Block()))
-			assert.True(t, PublishableObservation(issue.Observation{WindowID: "w1", Client: "codex", Branch: "fix/pk-collision_on_insert"}.Block()))
-			assert.True(t, PublishableObservation(issue.Observation{WindowID: "w1", Client: "codex", Branch: "feature/sk-" + strings.Repeat("a", 15) + "-2024"}.Block()))
+			assert.True(t, PublishableObservation(blockOf("fix/pk-collision-on-insert")))
+			assert.True(t, PublishableObservation(blockOf("feature/sk-learn-upgrade-2024")))
+			assert.True(t, PublishableObservation(blockOf("fix/pk-collision_on_insert")))
+			assert.True(t, PublishableObservation(blockOf("feature/sk-"+strings.Repeat("a", 15)+"-2024")))
 		})
 
 		t.Run("長い枝の名前とスキルの名前を通す", func(t *testing.T) {
@@ -81,30 +81,43 @@ func TestPublishableObservation(t *testing.T) {
 		t.Run("枝の名前がパスか、文か、改行で足した行を含めば通さない", func(t *testing.T) {
 			t.Parallel()
 
-			assert.False(t, PublishableObservation(issue.Observation{WindowID: "w1", Client: "codex", Branch: "/work/fixture"}.Block()))
-			assert.False(t, PublishableObservation(issue.Observation{WindowID: "w1", Client: "codex", Branch: "「違う、合成の発話です」"}.Block()))
-			assert.False(t, PublishableObservation(issue.Observation{WindowID: "w1", Client: "codex", Branch: "feature/a\nnote: 合成の発話"}.Block()))
+			assert.False(t, PublishableObservation(blockOf("/work/fixture")))
+			assert.False(t, PublishableObservation(blockOf("「違う、合成の発話です」")))
+			assert.False(t, PublishableObservation(blockOf("feature/a\nnote: 合成の発話")))
 		})
 
 		t.Run("枝の名前が鍵の形なら通さない", func(t *testing.T) {
 			t.Parallel()
 
-			assert.False(t, PublishableObservation(issue.Observation{WindowID: "w1", Client: "codex", Branch: "feature/ghp_" + strings.Repeat("a", 20)}.Block()))
-			assert.False(t, PublishableObservation(issue.Observation{WindowID: "w1", Client: "codex", Branch: "feature/sk-proj-" + strings.Repeat("aB3", 8)}.Block()))
-			assert.False(t, PublishableObservation(issue.Observation{WindowID: "w1", Client: "codex", Branch: "feature/sk-" + strings.Repeat("0a1b2c3d", 4)}.Block()))
-			assert.False(t, PublishableObservation(issue.Observation{WindowID: "w1", Client: "codex", Branch: "feature/sk-0a1b2c3d-0a1b-0a1b-0a1b-0a1b2c3d4e5f"}.Block()))
-			assert.False(t, PublishableObservation(issue.Observation{WindowID: "w1", Client: "codex", Branch: "feature/sk-" + strings.Repeat("a", 16)}.Block()))
-			assert.False(t, PublishableObservation(issue.Observation{WindowID: "w1", Client: "codex", Branch: "feature/sk-12345-12345-12345"}.Block()))
-			assert.False(t, PublishableObservation(issue.Observation{WindowID: "w1", Client: "codex", Branch: "feature/sk-proj_0a1b2c3d0a1b2c3d"}.Block()))
+			assert.False(t, PublishableObservation(blockOf("feature/ghp_"+strings.Repeat("a", 20))))
+			assert.False(t, PublishableObservation(blockOf("feature/sk-proj-"+strings.Repeat("aB3", 8))))
+			assert.False(t, PublishableObservation(blockOf("feature/sk-"+strings.Repeat("0a1b2c3d", 4))))
+			assert.False(t, PublishableObservation(blockOf("feature/sk-0a1b2c3d-0a1b-0a1b-0a1b-0a1b2c3d4e5f")))
+			assert.False(t, PublishableObservation(blockOf("feature/sk-"+strings.Repeat("a", 16))))
+			assert.False(t, PublishableObservation(blockOf("feature/sk-12345-12345-12345")))
+			assert.False(t, PublishableObservation(blockOf("feature/sk-proj_0a1b2c3d0a1b2c3d")))
 		})
 
 		t.Run("決めていない項目と、知らない分類、打刻、スキルの名前の形を通さない", func(t *testing.T) {
 			t.Parallel()
 
 			assert.False(t, PublishableObservation(issue.Observation{WindowID: "w1", Client: "codex", Kind: "tooling"}.Block()))
-			assert.False(t, PublishableObservation(issue.Observation{WindowID: "w1", Client: "codex", ModelKinds: []issue.Kind{"tooling", "合成"}}.Block()))
-			assert.False(t, PublishableObservation(issue.Observation{WindowID: "w1", Client: "codex", Phases: []issue.Phase{{From: "openedAt", To: "memo", Sec: 1}}}.Block()))
-			assert.False(t, PublishableObservation(issue.Observation{WindowID: "w1", Client: "codex", Skills: event.SkillCalls{{Name: "impl review", Count: 1}}}.Block()))
+			assert.False(
+				t,
+				PublishableObservation(issue.Observation{WindowID: "w1", Client: "codex", ModelKinds: []issue.Kind{"tooling", "合成"}}.Block()),
+			)
+			assert.False(
+				t,
+				PublishableObservation(
+					issue.Observation{WindowID: "w1", Client: "codex", Phases: []issue.Phase{{From: "openedAt", To: "memo", Sec: 1}}}.Block(),
+				),
+			)
+			assert.False(
+				t,
+				PublishableObservation(
+					issue.Observation{WindowID: "w1", Client: "codex", Skills: event.SkillCalls{{Name: "impl review", Count: 1}}}.Block(),
+				),
+			)
 		})
 
 		t.Run("数の欄が数でなければ通さない", func(t *testing.T) {
@@ -567,4 +580,9 @@ func Test_oneOf(t *testing.T) {
 
 func part(from, to int) string {
 	return string([]rune(quotedText)[from:to])
+}
+
+// blockOf は、枝の名前が branch の窓の観測ブロックです。
+func blockOf(branch string) string {
+	return issue.Observation{WindowID: "w1", Client: "codex", Branch: branch}.Block()
 }

@@ -51,7 +51,16 @@ func TestSender_Send(t *testing.T) {
 
 			require.NoError(t, s.Send(t.Context()))
 			assert.Equal(t, []string{
-				"issue", "create", "--repo", "github.com/team/app", "--title", "[feedback] feature/a (w1)", "--body", o.bodies()[0], "--label", "feedback",
+				"issue",
+				"create",
+				"--repo",
+				"github.com/team/app",
+				"--title",
+				"[feedback] feature/a (w1)",
+				"--body",
+				o.bodies()[0],
+				"--label",
+				"feedback",
 			}, o.created[0])
 			assert.Contains(t, o.bodies()[0], "\nbranch: feature/a\npr_state: missing\n")
 			assert.Contains(t, o.bodies()[0], "\nsummary_state: disabled\n")
@@ -1008,7 +1017,11 @@ func Test_delivery_register(t *testing.T) {
 			d.store = index{Entries: []entry{{WindowID: "w1", Branch: "old", ParentIssue: new(7)}}}
 
 			require.NoError(t, d.register("w1", 23, "new", new(4), false))
-			assert.Equal(t, []entry{{WindowID: "w1", Branch: "new", ParentIssue: new(7), FeedbackIssue: new(23), UpdatedAt: 1000}}, entriesOf(t, d.Sender))
+			assert.Equal(
+				t,
+				[]entry{{WindowID: "w1", Branch: "new", ParentIssue: new(7), FeedbackIssue: new(23), UpdatedAt: 1000}},
+				entriesOf(t, d.Sender),
+			)
 			assert.True(t, d.store.holds(23))
 		})
 

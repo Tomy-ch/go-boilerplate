@@ -242,7 +242,8 @@ func Test_pullRequests(t *testing.T) {
 			t.Parallel()
 
 			for _, broken := range []row{
-				{}, with(pullRow(7, 160, 0), "headRefName", 1), with(pullRow(7, 160, 0), "isCrossRepository", nil),
+				{},
+				with(pullRow(7, 160, 0), "headRefName", 1), with(pullRow(7, 160, 0), "isCrossRepository", nil),
 				with(pullRow(7, 160, 0), "number", "7"), pullRow(-1, 160, 0), with(pullRow(7, 160, 0), "number", 3.3),
 				with(pullRow(7, 160, 0), "createdAt", "不明"), with(pullRow(7, 160, 0), "createdAt", nil),
 				with(pullRow(7, 160, 0), "closedAt", "不明"), pullRow(7, 160, 140),

@@ -348,14 +348,22 @@ func Test_preview(t *testing.T) {
 
 			env, s := sendEnvironment(t)
 			s.failed = "git rev-parse"
-			require.ErrorContains(t, preview(t.Context(), sendOptions{previewWindow: "w1", previewSession: "s1"}, env, &bytes.Buffer{}), notSummarized)
+			require.ErrorContains(
+				t,
+				preview(t.Context(), sendOptions{previewWindow: "w1", previewSession: "s1"}, env, &bytes.Buffer{}),
+				notSummarized,
+			)
 
 			env, _ = sendEnvironment(t)
 			env.root = t.TempDir()
 			put(t, env.root, ".git/gbp-closed-loop/marks", "")
 
 			env.launch = func([]string, *os.File) exec.Runner { return runnerAnswering(t, filepath.Join(env.root, ".git"), nil) }
-			require.ErrorContains(t, preview(t.Context(), sendOptions{previewWindow: "w1", previewSession: "s1"}, env, &bytes.Buffer{}), notSummarized)
+			require.ErrorContains(
+				t,
+				preview(t.Context(), sendOptions{previewWindow: "w1", previewSession: "s1"}, env, &bytes.Buffer{}),
+				notSummarized,
+			)
 		})
 
 		t.Run("要約できなければ、理由を示して失敗する", func(t *testing.T) {

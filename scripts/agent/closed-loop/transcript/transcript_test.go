@@ -609,7 +609,11 @@ func Test_within(t *testing.T) {
 		t.Run("期間に入るイベントだけを返し、読めない行を落とす", func(t *testing.T) {
 			t.Parallel()
 
-			got := within(event.Codex, []string{"{", lines(t, codexSaid(99, nil)), lines(t, codexSaid(100, nil)), lines(t, codexSaid(201, nil))}, wide)
+			got := within(
+				event.Codex,
+				[]string{"{", lines(t, codexSaid(99, nil)), lines(t, codexSaid(100, nil)), lines(t, codexSaid(201, nil))},
+				wide,
+			)
 			assert.Equal(t, []int64{100}, times(got))
 		})
 	})

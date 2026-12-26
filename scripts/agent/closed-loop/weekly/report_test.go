@@ -28,7 +28,10 @@ func TestSummarize(t *testing.T) {
 			before.State, before.StateReason, before.ClosedAt = "closed", "completed", new(time.Unix(150, 0))
 
 			got, err := Summarize(testPeriod, []Issue{
-				before, observation(t, 2, 1000, "feedback/skill"), observation(t, 3, 2000, "feedback/skill"), observation(t, 4, 2001, "feedback/skill"),
+				before,
+				observation(t, 2, 1000, "feedback/skill"),
+				observation(t, 3, 2000, "feedback/skill"),
+				observation(t, 4, 2001, "feedback/skill"),
 			}, nil, noPulls(t))
 
 			require.NoError(t, err)
@@ -69,7 +72,12 @@ func TestSummarize(t *testing.T) {
 			t.Parallel()
 
 			item := observation(t, 1, 1500)
-			item.Body = strings.Replace(item.Body, "client: claude", "client: claude\npr: 11\nphases:\n  - {from: openedAt, to: prOpenedAt, sec: 60}", 1)
+			item.Body = strings.Replace(
+				item.Body,
+				"client: claude",
+				"client: claude\npr: 11\nphases:\n  - {from: openedAt, to: prOpenedAt, sec: 60}",
+				1,
+			)
 
 			got, err := Summarize(testPeriod, []Issue{item}, nil, func() (map[int]PullRequest, error) {
 				return map[int]PullRequest{11: {CreatedAt: 100, MergedAt: new(int64(200))}}, nil
@@ -366,7 +374,9 @@ func Test_workBeforePR(t *testing.T) {
 			t.Parallel()
 
 			got, ok := workBeforePR([]issue.Phase{
-				{From: "openedAt", To: "commitAt", Sec: 420}, {From: "commitAt", To: "prOpenedAt", Sec: 180}, {From: "prOpenedAt", To: "mergedAt", Sec: 1800},
+				{From: "openedAt", To: "commitAt", Sec: 420},
+				{From: "commitAt", To: "prOpenedAt", Sec: 180},
+				{From: "prOpenedAt", To: "mergedAt", Sec: 1800},
 			})
 
 			assert.True(t, ok)

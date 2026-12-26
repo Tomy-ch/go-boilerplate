@@ -96,7 +96,13 @@ func Test_parseEntry(t *testing.T) {
 
 			require.NoError(t, err)
 			assert.Equal(t, entry{
-				WindowID: "w", Branch: "b", ParentIssue: new(4), FeedbackIssue: new(3), CommentPending: true, CandidateComment: retired, UpdatedAt: 15,
+				WindowID:         "w",
+				Branch:           "b",
+				ParentIssue:      new(4),
+				FeedbackIssue:    new(3),
+				CommentPending:   true,
+				CandidateComment: retired,
+				UpdatedAt:        15,
 			}, got)
 		})
 	})
