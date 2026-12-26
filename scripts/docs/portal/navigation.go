@@ -36,9 +36,26 @@ var (
 	nonSlugChars = regexp.MustCompile(`[^a-z0-9]+`)
 )
 
+// pageLanguage は、目次を 1 つの言語だけで作るときの、その言語。空なら指定が無い。
+type pageLanguage string
+
+// UnmarshalJSON は、書かれた値が en でも ja でもなければ errInvalidLanguage を返す。空文字と null も拒む。
+func (l *pageLanguage) UnmarshalJSON(body []byte) error {
+	switch string(body) {
+	case `"` + languageEnglish + `"`:
+		*l = languageEnglish
+	case `"` + languageJapanese + `"`:
+		*l = languageJapanese
+	default:
+		return xerrors.Wrap(errInvalidLanguage, string(body))
+	}
+
+	return nil
+}
+
 // navigation は docs.json の中身。
 type navigation struct {
-	Language       string          `json:"language,omitempty"`
+	Language       pageLanguage    `json:"language,omitempty"`
 	Title          string          `json:"title"`
 	Subtitle       string          `json:"subtitle"`
 	Groups         []docGroup      `json:"groups"`
@@ -190,7 +207,7 @@ func buildNavigation(source manifest, docs discoveredDocs) (navigation, []string
 	groups := append(b.groups(), b.unlistedGroup()...)
 
 	return navigation{
-		Language:       meta.language,
+		Language:       pageLanguage(meta.language),
 		Title:          portalTitle,
 		Subtitle:       portalSubtitle,
 		Groups:         groups,

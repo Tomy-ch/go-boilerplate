@@ -46,6 +46,38 @@ func itemNames(items []docItem) []string {
 	return names
 }
 
+func Test_pageLanguage_UnmarshalJSON(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("en と ja を読む", func(t *testing.T) {
+			t.Parallel()
+
+			var english, japanese pageLanguage
+
+			require.NoError(t, english.UnmarshalJSON([]byte(`"en"`)))
+			require.NoError(t, japanese.UnmarshalJSON([]byte(`"ja"`)))
+			assert.Equal(t, pageLanguage("en"), english)
+			assert.Equal(t, pageLanguage("ja"), japanese)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("空文字を、省略と見なさず拒む", func(t *testing.T) {
+			t.Parallel()
+
+			var language pageLanguage
+
+			require.ErrorIs(t, language.UnmarshalJSON([]byte(`""`)), errInvalidLanguage)
+			assert.Empty(t, language)
+		})
+	})
+}
+
 func Test_tool_generateNavigation(t *testing.T) {
 	t.Parallel()
 
@@ -331,7 +363,7 @@ func Test_buildNavigation(t *testing.T) {
 
 			nav, _ := build(t, "meta: {language: ja}\n", discoveredDocs{})
 
-			assert.Equal(t, "ja", nav.Language)
+			assert.Equal(t, pageLanguage("ja"), nav.Language)
 		})
 
 		t.Run("公開対象を絞ると未配置の ADR と設計文書を表示しない", func(t *testing.T) {

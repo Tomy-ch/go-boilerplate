@@ -22,23 +22,23 @@ var (
 	errOutsideOutput        = xerrors.New("dst が出力ディレクトリ（" + guidesRoot + "）の外を指しています")
 	errNestedDestination    = xerrors.New("dst がほかの文書を置くフォルダになっています")
 	errOutsideRepository    = xerrors.New("src がリポジトリの外を指しています")
-	errSourceInsideOutput   = xerrors.New("src が、生成のたびに消す出力ディレクトリの中を指しています")
 	errMissingSources       = xerrors.New("manifest が参照する src のファイルが見つかりません（manifest の陳腐化を解消してください）")
 )
 
 // generateGuides は、manifest に書かれた文書を guides へ複製する。
-// 複製できない対が 1 つでもあれば、出力ディレクトリに触れる前に止まる。
+// 複製元をすべて読み終えてから出力ディレクトリを消すので、読めない複製元があっても、前の出力は残る。
 func (t tool) generateGuides() error {
 	entries, err := t.loadCopyEntries()
 	if err != nil {
 		return err
 	}
 
-	published := filepath.Join(t.docsDir(), portalDir, guidesDir)
-	if err := t.checkSourcesSurvive(entries, published); err != nil {
+	bodies, err := t.readSources(entries)
+	if err != nil {
 		return err
 	}
 
+	published := filepath.Join(t.docsDir(), portalDir, guidesDir)
 	if err := printf(t.stdout, "🧹 Cleaning output directory...\n"); err != nil {
 		return err
 	}
@@ -49,8 +49,8 @@ func (t tool) generateGuides() error {
 	if err := printf(t.stdout, "🚀 Generating docs from manifest...\n"); err != nil {
 		return err
 	}
-	for _, entry := range entries {
-		if err := t.copyDocument(entry, published); err != nil {
+	for i, entry := range entries {
+		if err := t.copyDocument(entry, bodies[i], published); err != nil {
 			return err
 		}
 	}
@@ -97,12 +97,8 @@ func (t tool) loadCopyEntries() ([]copyEntry, error) {
 	return entries, nil
 }
 
-func (t tool) copyDocument(entry copyEntry, published string) error {
-	body, err := t.readSource(entry.src)
-	if err != nil {
-		return err
-	}
-
+// copyDocument は、entry の複製元の中身 body を、published の下の複製先へ書く。
+func (t tool) copyDocument(entry copyEntry, body []byte, published string) error {
 	destination := filepath.Join(published, strings.TrimPrefix(path.Clean(entry.dst), guidesRoot))
 	if err := os.MkdirAll(t.path(filepath.Dir(destination)), dirPerm); err != nil {
 		return xerrors.Wrap(err, "create the directory of "+destination)
@@ -130,48 +126,19 @@ func (t tool) missingSources(entries []copyEntry) ([]copyEntry, error) {
 	return missing, nil
 }
 
-// checkSourcesSurvive は、published を消すと一緒に消える複製元を拒む。シンボリックリンクは、指す先で判断する。
-func (t tool) checkSourcesSurvive(entries []copyEntry, published string) error {
-	output, err := os.Stat(t.path(published))
-	if xerrors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return xerrors.Wrap(err, "stat "+published)
-	}
+// readSources は、複製元の中身を entries と同じ順で返す。
+func (t tool) readSources(entries []copyEntry) ([][]byte, error) {
+	bodies := make([][]byte, 0, len(entries))
 
 	for _, entry := range entries {
-		inside, err := isUnder(t.path(entry.src), output)
+		body, err := t.readSource(entry.src)
 		if err != nil {
-			return xerrors.Wrap(err, "resolve "+entry.src)
+			return nil, err
 		}
-		if inside {
-			return xerrors.Wrap(errSourceInsideOutput, "["+entry.section+"] "+entry.src)
-		}
+		bodies = append(bodies, body)
 	}
 
-	return nil
-}
-
-// isUnder は、name の実体が directory の下にあるかを返す。
-func isUnder(name string, directory os.FileInfo) (bool, error) {
-	resolved, err := filepath.EvalSymlinks(name)
-	if err != nil {
-		return false, err
-	}
-
-	for parent := filepath.Dir(resolved); ; parent = filepath.Dir(parent) {
-		info, err := os.Stat(parent)
-		if err != nil {
-			return false, err
-		}
-		if os.SameFile(info, directory) {
-			return true, nil
-		}
-		if parent == filepath.Dir(parent) {
-			return false, nil
-		}
-	}
+	return bodies, nil
 }
 
 // readSource は name を読む。リポジトリの外を指すシンボリックリンクと、絶対パスで書かれたシンボリックリンクは、

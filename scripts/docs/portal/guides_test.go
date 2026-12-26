@@ -21,13 +21,13 @@ func newGuidesTool(t *testing.T, body string) tool {
 	return newTool(t, map[string]string{manifestFile: body, "a.md": "# A\n", staleGuide: "old\n"}, nil)
 }
 
-// linkOutside は、リポジトリの外のファイルを指すシンボリックリンクを name に置く。
-func linkOutside(t *testing.T, tl tool, name string) {
+// linkOutside は、リポジトリの外のファイルを指すシンボリックリンクを linked.md に置く。
+func linkOutside(t *testing.T, tl tool) {
 	t.Helper()
 
 	secret := filepath.Join(t.TempDir(), "secret.md")
 	require.NoError(t, os.WriteFile(secret, []byte("secret\n"), 0o600))
-	require.NoError(t, os.Symlink(secret, tl.path(name)))
+	require.NoError(t, os.Symlink(secret, tl.path("linked.md")))
 }
 
 // assertUntouched は、前の生成の残りがそのままで、新しい文書が増えていないことを確かめる。
@@ -58,6 +58,20 @@ func Test_tool_generateGuides(t *testing.T) {
 			assert.NoFileExists(t, tl.path(staleGuide))
 			assert.Contains(t, out.String(), "✔ [adr] a.md -> docs/portal/guides/a.md\n")
 			assert.Contains(t, out.String(), "✅ 1 件を docs/portal/guides へ複製しました\n")
+		})
+
+		t.Run("出力ディレクトリの中にある複製元も、リンク経由のものも、消す前に読んで複製する", func(t *testing.T) {
+			t.Parallel()
+
+			tl := newGuidesTool(
+				t,
+				"adr: [{src: "+staleGuide+", dst: docs/portal/guides/a.md}, {src: "+guidesRoot+"/linked.md, dst: docs/portal/guides/b.md}]\n",
+			)
+			require.NoError(t, os.Symlink("../../../a.md", tl.path(guidesRoot+"/linked.md")))
+
+			require.NoError(t, tl.generateGuides())
+			assert.Equal(t, "old\n", contentOf(t, tl, "docs/portal/guides/a.md"))
+			assert.Equal(t, "# A\n", contentOf(t, tl, "docs/portal/guides/b.md"))
 		})
 
 		t.Run("PORTAL_DOCS_DIR があれば、その下へ複製する", func(t *testing.T) {
@@ -109,15 +123,6 @@ func Test_tool_generateGuides(t *testing.T) {
 			require.ErrorContains(t, err, "remove ")
 		})
 
-		t.Run("複製元が出力ディレクトリの中なら、出力に触れる前に失敗する", func(t *testing.T) {
-			t.Parallel()
-
-			tl := newGuidesTool(t, "adr: [{src: "+staleGuide+", dst: docs/portal/guides/a.md}]\n")
-
-			require.ErrorIs(t, tl.generateGuides(), errSourceInsideOutput)
-			assertUntouched(t, tl)
-		})
-
 		t.Run("消した後の報告ができなければ失敗する", func(t *testing.T) {
 			t.Parallel()
 
@@ -150,9 +155,33 @@ func Test_tool_generateGuides(t *testing.T) {
 			t.Parallel()
 
 			tl := newGuidesTool(t, "adr: [{src: linked.md, dst: docs/portal/guides/a.md}]\n")
-			linkOutside(t, tl, "linked.md")
+			linkOutside(t, tl)
 
 			require.ErrorContains(t, tl.generateGuides(), "stat linked.md")
+			assertUntouched(t, tl)
+		})
+
+		t.Run("複製元がリポジトリの中を指すリンクでも、絶対パスで書かれていれば、出力に触れる前に失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			tl := newGuidesTool(t, "adr: [{src: linked.md, dst: docs/portal/guides/a.md}]\n")
+			require.NoError(t, os.Symlink(tl.path("a.md"), tl.path("linked.md")))
+
+			require.ErrorContains(t, tl.generateGuides(), "stat linked.md")
+			assertUntouched(t, tl)
+		})
+
+		t.Run("複製元を読めなければ、出力に触れる前に失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			if os.Geteuid() == 0 {
+				t.Skip("root は読み取りの権限が無いファイルも読めるので、失敗を作れません")
+			}
+
+			tl := newGuidesTool(t, "adr: [{src: a.md, dst: docs/portal/guides/a.md}]\n")
+			require.NoError(t, os.Chmod(tl.path("a.md"), 0))
+
+			require.ErrorIs(t, tl.generateGuides(), os.ErrPermission)
 			assertUntouched(t, tl)
 		})
 
@@ -289,9 +318,9 @@ func Test_tool_copyDocument(t *testing.T) {
 		t.Run("間のディレクトリを作って複製する", func(t *testing.T) {
 			t.Parallel()
 
-			tl := newTool(t, map[string]string{"a.md": "# A\n"}, nil)
+			tl := newTool(t, nil, nil)
 
-			err := tl.copyDocument(copyEntry{section: "adr", src: "a.md", dst: "docs/portal/guides/x/y/a.md"}, "out")
+			err := tl.copyDocument(copyEntry{section: "adr", src: "a.md", dst: "docs/portal/guides/x/y/a.md"}, []byte("# A\n"), "out")
 
 			require.NoError(t, err)
 			assert.Equal(t, "# A\n", contentOf(t, tl, "out/x/y/a.md"))
@@ -301,33 +330,12 @@ func Test_tool_copyDocument(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("複製元を読めなければ失敗する", func(t *testing.T) {
-			t.Parallel()
-
-			err := newTool(t, nil, nil).copyDocument(copyEntry{src: "a.md", dst: "docs/portal/guides/a.md"}, "out")
-
-			require.ErrorIs(t, err, os.ErrNotExist)
-		})
-
-		t.Run("複製元がリポジトリの外を指すリンクなら、複製先を作らずに失敗する", func(t *testing.T) {
-			t.Parallel()
-
-			tl := newTool(t, nil, nil)
-			linkOutside(t, tl, "linked.md")
-
-			err := tl.copyDocument(copyEntry{src: "linked.md", dst: "docs/portal/guides/a.md"}, "out")
-
-			var pathError *os.PathError
-			require.ErrorAs(t, err, &pathError)
-			assert.NoDirExists(t, tl.path("out"))
-		})
-
 		t.Run("間のディレクトリを作れなければ失敗する", func(t *testing.T) {
 			t.Parallel()
 
-			tl := newTool(t, map[string]string{"a.md": "", "out": ""}, nil)
+			tl := newTool(t, map[string]string{"out": ""}, nil)
 
-			err := tl.copyDocument(copyEntry{src: "a.md", dst: "docs/portal/guides/a.md"}, "out")
+			err := tl.copyDocument(copyEntry{src: "a.md", dst: "docs/portal/guides/a.md"}, []byte("# A\n"), "out")
 
 			require.ErrorIs(t, err, syscall.ENOTDIR)
 			require.ErrorContains(t, err, "create the directory of out/a.md")
@@ -336,10 +344,10 @@ func Test_tool_copyDocument(t *testing.T) {
 		t.Run("複製先がディレクトリなら失敗する", func(t *testing.T) {
 			t.Parallel()
 
-			tl := newTool(t, map[string]string{"a.md": ""}, nil)
+			tl := newTool(t, nil, nil)
 			makeDir(t, tl, "out/a.md")
 
-			err := tl.copyDocument(copyEntry{src: "a.md", dst: "docs/portal/guides/a.md"}, "out")
+			err := tl.copyDocument(copyEntry{src: "a.md", dst: "docs/portal/guides/a.md"}, []byte("# A\n"), "out")
 
 			require.ErrorIs(t, err, syscall.EISDIR)
 			require.ErrorContains(t, err, "write out/a.md")
@@ -348,10 +356,10 @@ func Test_tool_copyDocument(t *testing.T) {
 		t.Run("複製を報告できなければ失敗する", func(t *testing.T) {
 			t.Parallel()
 
-			tl := newTool(t, map[string]string{"a.md": ""}, nil)
+			tl := newTool(t, nil, nil)
 			tl.stdout = &limitedWriter{}
 
-			err := tl.copyDocument(copyEntry{src: "a.md", dst: "docs/portal/guides/a.md"}, "out")
+			err := tl.copyDocument(copyEntry{src: "a.md", dst: "docs/portal/guides/a.md"}, []byte("# A\n"), "out")
 
 			require.ErrorIs(t, err, errWrite)
 		})
@@ -413,118 +421,34 @@ func Test_tool_missingSources(t *testing.T) {
 	})
 }
 
-func Test_tool_checkSourcesSurvive(t *testing.T) {
+func Test_tool_readSources(t *testing.T) {
 	t.Parallel()
-
-	entries := []copyEntry{{section: "adr", src: "a.md"}}
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("出力ディレクトリの外にある複製元を通す", func(t *testing.T) {
+		t.Run("中身を、対と同じ順で返す", func(t *testing.T) {
 			t.Parallel()
 
-			tl := newTool(t, map[string]string{"a.md": "", "out/old.md": ""}, nil)
+			tl := newTool(t, map[string]string{"a.md": "A", "b.md": "B"}, nil)
 
-			require.NoError(t, tl.checkSourcesSurvive(entries, "out"))
-		})
+			bodies, err := tl.readSources([]copyEntry{{src: "b.md"}, {src: "a.md"}})
 
-		t.Run("出力ディレクトリがまだ無ければ通す", func(t *testing.T) {
-			t.Parallel()
-
-			require.NoError(t, newTool(t, nil, nil).checkSourcesSurvive(entries, "out"))
+			require.NoError(t, err)
+			assert.Equal(t, [][]byte{[]byte("B"), []byte("A")}, bodies)
 		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("リンクの指す先が出力ディレクトリの中なら、section と src を挙げて拒む", func(t *testing.T) {
+		t.Run("読めない複製元が 1 つでもあれば失敗する", func(t *testing.T) {
 			t.Parallel()
 
-			tl := newTool(t, map[string]string{"out/x/old.md": ""}, nil)
-			require.NoError(t, os.Symlink("out/x/old.md", tl.path("a.md")))
-
-			err := tl.checkSourcesSurvive(entries, "out")
-
-			require.ErrorIs(t, err, errSourceInsideOutput)
-			require.ErrorContains(t, err, "[adr] a.md")
-		})
-
-		t.Run("出力ディレクトリを確かめられなければ失敗する", func(t *testing.T) {
-			t.Parallel()
-
-			err := newTool(t, nil, nil).checkSourcesSurvive(entries, invalidName)
-
-			require.ErrorIs(t, err, syscall.EINVAL)
-			require.ErrorContains(t, err, "stat ")
-		})
-
-		t.Run("複製元をたどれなければ失敗する", func(t *testing.T) {
-			t.Parallel()
-
-			tl := newTool(t, map[string]string{"out/old.md": ""}, nil)
-
-			err := tl.checkSourcesSurvive(entries, "out")
+			bodies, err := newTool(t, map[string]string{"a.md": "A"}, nil).readSources([]copyEntry{{src: "a.md"}, {src: "b.md"}})
 
 			require.ErrorIs(t, err, os.ErrNotExist)
-			require.ErrorContains(t, err, "resolve a.md")
-		})
-	})
-}
-
-func Test_isUnder(t *testing.T) {
-	t.Parallel()
-
-	under := func(t *testing.T, tl tool, name, directory string) bool {
-		t.Helper()
-
-		info, err := os.Stat(tl.path(directory))
-		require.NoError(t, err)
-		got, err := isUnder(tl.path(name), info)
-		require.NoError(t, err)
-
-		return got
-	}
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("深い所にあるファイルも、下にあると判断する", func(t *testing.T) {
-			t.Parallel()
-
-			tl := newTool(t, map[string]string{"out/x/y/a.md": ""}, nil)
-
-			assert.True(t, under(t, tl, "out/x/y/a.md", "out"))
-		})
-
-		t.Run("名前の前半が同じだけのフォルダを、下にあると判断しない", func(t *testing.T) {
-			t.Parallel()
-
-			tl := newTool(t, map[string]string{"out/a.md": "", "out-2/a.md": ""}, nil)
-
-			assert.False(t, under(t, tl, "out-2/a.md", "out"))
-		})
-
-		t.Run("directory がリンクでも、指す先で判断する", func(t *testing.T) {
-			t.Parallel()
-
-			tl := newTool(t, map[string]string{"real/a.md": ""}, nil)
-			require.NoError(t, os.Symlink("real", tl.path("out")))
-
-			assert.True(t, under(t, tl, "real/a.md", "out"))
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("name が無ければ失敗する", func(t *testing.T) {
-			t.Parallel()
-
-			_, err := isUnder(filepath.Join(t.TempDir(), "missing.md"), nil)
-
-			require.ErrorIs(t, err, os.ErrNotExist)
+			assert.Nil(t, bodies)
 		})
 	})
 }
@@ -552,7 +476,7 @@ func Test_tool_readSource(t *testing.T) {
 			t.Parallel()
 
 			tl := newTool(t, nil, nil)
-			linkOutside(t, tl, "linked.md")
+			linkOutside(t, tl)
 
 			body, err := tl.readSource("linked.md")
 
@@ -671,7 +595,7 @@ func Test_tool_isFile(t *testing.T) {
 			t.Parallel()
 
 			tl := newTool(t, nil, nil)
-			linkOutside(t, tl, "linked.md")
+			linkOutside(t, tl)
 
 			_, err := tl.isFile("linked.md")
 

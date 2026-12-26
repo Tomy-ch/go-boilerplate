@@ -315,12 +315,18 @@ jobs:
         env:
           PORTAL_DOCS_DIR: ${{ runner.temp }}/lang-fold-portal
           EXPECTED: ${{ matrix.lang == 'ja' && 'ja' || 'en' }}
+          JAPANESE_SECTIONS: ${{ matrix.lang == 'en' && '0' || '1' }}
         run: |
           set -euo pipefail
           cp -R docs "${PORTAL_DOCS_DIR}"
           make gen-portal-docs-ci
           make gen-portal-build-ci
           grep -F "<html lang=\"${EXPECTED}\">" "${PORTAL_DOCS_DIR}/portal/index.html"
+          FOUND=$(grep -cF '<section id="ja" lang="ja">' "${PORTAL_DOCS_DIR}/portal/index.html" || true)
+          if [ "${FOUND}" != "${JAPANESE_SECTIONS}" ]; then
+            echo "::error::expected ${JAPANESE_SECTIONS} Japanese section(s) in the index, found ${FOUND}"
+            exit 1
+          fi
         shell: bash
 
       # `both` folds nothing, so it can still run after the identity removal, which takes the marker
