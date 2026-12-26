@@ -3,6 +3,7 @@ package main
 import (
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -10,7 +11,6 @@ import (
 
 const alwaysA = `{"name": "a", "workflow": "a.yaml", "always": "x"}`
 
-// declare は、検査の宣言を並べた checks.json の中身を作ります。
 func declare(checks ...string) string {
 	return `{"checks": [` + strings.Join(checks, ", ") + `]}`
 }
@@ -147,11 +147,13 @@ func Test_declaredCheck_read(t *testing.T) {
 			t.Parallel()
 			got, err := declaredCheck{
 				Name: "検査", Workflow: "a.yaml", Paths: []string{"a"}, Branches: []string{"b"}, Removable: &reason,
+				AbsentPaths: map[string]string{"a": reason}, SkippableJobs: map[string]string{"scan": reason},
 				SkipUnfilteredRun: &skipReason,
 			}.read()
 			require.NoError(t, err)
 			assert.Equal(t, &prCheck{
 				name: "検査", paths: []string{"a"}, branches: []string{"b"}, removable: "理由",
+				absentPaths: map[string]string{"a": "理由"}, skippableJobs: map[string]string{"scan": "理由"},
 				skipUnfilteredRun: "外す理由",
 			}, got)
 		})
@@ -199,6 +201,27 @@ func Test_declaredCheck_read(t *testing.T) {
 			require.ErrorIs(t, err, errSyntax)
 			assert.Contains(t, err.Error(), "branches")
 		})
+
+		t.Run("理由の無い absentPaths と skippableJobs を弾く", func(t *testing.T) {
+			t.Parallel()
+			_, err := declaredCheck{
+				Name: "a", Workflow: "a.yaml", Paths: []string{"a"}, AbsentPaths: map[string]string{"a": blank},
+			}.read()
+			require.ErrorIs(t, err, errSyntax)
+			assert.Contains(t, err.Error(), "absentPaths")
+			_, err = declaredCheck{Name: "a", Workflow: "a.yaml", Always: &reason, SkippableJobs: map[string]string{"scan": blank}}.read()
+			require.ErrorIs(t, err, errSyntax)
+			assert.Contains(t, err.Error(), "skippableJobs")
+		})
+
+		t.Run("paths に無い absentPaths を名指しで弾く", func(t *testing.T) {
+			t.Parallel()
+			_, err := declaredCheck{
+				Name: "a", Workflow: "a.yaml", Paths: []string{"a"}, AbsentPaths: map[string]string{"b.txt": reason},
+			}.read()
+			require.ErrorIs(t, err, errSyntax)
+			assert.Contains(t, err.Error(), "b.txt")
+		})
 	})
 }
 
@@ -233,6 +256,38 @@ func Test_readReason(t *testing.T) {
 	})
 }
 
+func Test_inspectReasons(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("キーが無いときと、すべてに理由があるときは通す", func(t *testing.T) {
+			t.Parallel()
+			require.NoError(t, inspectReasons("absentPaths", nil))
+			require.NoError(t, inspectReasons("absentPaths", map[string]string{"a": "理由", "b": "理由"}))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("空の一覧をキーの名前つきで弾く", func(t *testing.T) {
+			t.Parallel()
+			err := inspectReasons("absentPaths", map[string]string{})
+			require.ErrorIs(t, err, errSyntax)
+			assert.Contains(t, err.Error(), "absentPaths")
+		})
+
+		t.Run("理由の無い項目を名指しで弾く", func(t *testing.T) {
+			t.Parallel()
+			err := inspectReasons("skippableJobs", map[string]string{"a": "理由", "scan": " "})
+			require.ErrorIs(t, err, errSyntax)
+			assert.Contains(t, err.Error(), `"scan"`)
+		})
+	})
+}
+
 func Test_inspectList(t *testing.T) {
 	t.Parallel()
 
@@ -259,6 +314,93 @@ func Test_inspectList(t *testing.T) {
 			err := inspectList("paths", []string{"a", "b", "a"})
 			require.ErrorIs(t, err, errDuplicate)
 			assert.Contains(t, err.Error(), "paths の a")
+		})
+	})
+}
+
+func Test_declarations_inspectPaths(t *testing.T) {
+	t.Parallel()
+
+	root := fstest.MapFS{"docs/a.md": {}}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("実在する path と、理由のある path と、paths の無い検査を通す", func(t *testing.T) {
+			t.Parallel()
+			decls := mustParse(t, alwaysA,
+				`{"name": "b", "workflow": "b.yaml", "paths": ["docs/**", "gone/**"], "absentPaths": {"gone/**": "追跡しない"}}`)
+			assert.Empty(t, decls.inspectPaths(root))
+		})
+
+		t.Run("実在するようになった path に理由が残っていても通す", func(t *testing.T) {
+			t.Parallel()
+			decls := mustParse(t, `{"name": "b", "workflow": "b.yaml", "paths": ["docs/**"], "absentPaths": {"docs/**": "追跡しない"}}`)
+			assert.Empty(t, decls.inspectPaths(root))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("実在しない path を、検査の名前と直し方を添えて 1 件ずつ返す", func(t *testing.T) {
+			t.Parallel()
+			decls := mustParse(t, `{"name": "b", "workflow": "b.yaml", "paths": ["gone.txt", "docs/a.md", "gone/**"]}`)
+			problems := decls.inspectPaths(root)
+			require.Len(t, problems, 2)
+			require.ErrorIs(t, problems[0], errPathGone)
+			assert.Contains(t, problems[0].Error(), "b.yaml: gone.txt")
+			assert.Contains(t, problems[0].Error(), "absentPaths")
+			assert.Contains(t, problems[1].Error(), "b.yaml: gone/**")
+		})
+	})
+}
+
+func Test_missingFrom(t *testing.T) {
+	t.Parallel()
+
+	root := fstest.MapFS{"docs/a.md": {}, "docs/adr/b.md": {}, "go.mod": {}}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("記号の無い path は、その名前のファイルがあれば認める", func(t *testing.T) {
+			t.Parallel()
+			assert.Empty(t, missingFrom(root, "docs/a.md"))
+			assert.Empty(t, missingFrom(root, "go.mod"))
+		})
+
+		t.Run("パターンは、最初の記号より前のディレクトリがあれば認める", func(t *testing.T) {
+			t.Parallel()
+			assert.Empty(t, missingFrom(root, "docs/**"))
+			assert.Empty(t, missingFrom(root, "docs/adr/00*.md"))
+			assert.Empty(t, missingFrom(root, "docs/[ab].md"))
+			assert.Empty(t, missingFrom(root, "docs/a?.md"))
+			assert.Empty(t, missingFrom(root, "docs/a+.md"))
+		})
+
+		t.Run("ディレクトリの無いパターンは確かめられないので、認める", func(t *testing.T) {
+			t.Parallel()
+			assert.Empty(t, missingFrom(root, "**.go"))
+			assert.Empty(t, missingFrom(root, "gone*"))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("無いファイルと、ファイルでなくディレクトリを指す path を認めない", func(t *testing.T) {
+			t.Parallel()
+			assert.NotEmpty(t, missingFrom(root, "docs/gone.md"))
+			assert.NotEmpty(t, missingFrom(root, "docs"))
+			assert.NotEmpty(t, missingFrom(root, "/go.mod"))
+		})
+
+		t.Run("無いディレクトリと、ファイルの下から始まるパターンを認めない", func(t *testing.T) {
+			t.Parallel()
+			assert.NotEmpty(t, missingFrom(root, "doc/**"))
+			assert.Contains(t, missingFrom(root, "docs/gone/*.md"), "docs/gone")
+			assert.NotEmpty(t, missingFrom(root, "go.mod/**"))
 		})
 	})
 }

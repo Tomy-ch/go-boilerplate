@@ -60,6 +60,13 @@ judged as in any other pull request.
 the base is later changed back. It does not matter whether the change was made by hand or by GitHub,
 which changes the base when the branch of a merged parent is deleted.
 
+**What a declaration may contain.** A declared path must exist, and a declared pattern must start in
+a directory that exists, unless the declaration gives a reason why it does not. A job must not skip
+its own check on a pull request or continue on error, because either leaves the workflow run
+successful. The exception is a check that needs a credential the project may not have configured.
+The gate verifies this on every pull request, because renaming a file can break a declaration without
+starting any check that reads it.
+
 ## Consequences
 
 ### Positive Consequences
