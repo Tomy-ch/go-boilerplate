@@ -76,6 +76,8 @@ export function commitPaths(paths: readonly string[], subject: string): boolean 
     return false;
   }
 
+  // 撤去はテンプレートから作った直後にホストで走る。commit-msg フックはコンテナで動くので、Docker が無ければ
+  // 撤去の途中で止まる。題はこのツールが決める固定の文字列で、CI の commitlint が後で見る。
   git(["commit", "--no-verify", "-m", subject]);
 
   return true;

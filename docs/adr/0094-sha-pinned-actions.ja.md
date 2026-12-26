@@ -46,10 +46,10 @@ Go ツール（`scripts/pin-actions/main.go`）が 3 つのサブコマンドを
 - `apply`: ロックファイルを読み込み、ワークフローファイルのすべての `uses:` 行を
   `uses: owner/repo@<sha> # <tag>` に書き換え、人間が読みやすいようにタグを末尾のコメントに保持する。
 - `check`: 同じ書き換えロジックをドライランモードで実行し、ワークフロー行がアンピン済み、古い、または
-  ロックファイルに存在しない場合に非ゼロで終了する。CI とプレコミットフックで使用される。
+  ロックファイルに存在しない場合に非ゼロで終了する。CI とプレプッシュフックで使用される。
 
-プレコミットフック（`.lefthook.yaml` の `pin-actions`、ワークフロー YAML・action YAML・`actions-pin.toml` に
-グロブスコープ）はワークフローファイルに触れるすべてのコミットで `make pin-actions-check` を実行し、
+プレプッシュフック（`.lefthook.yaml` の `pin-actions`、ワークフロー YAML・action YAML・`actions-pin.toml` に
+グロブスコープ）はワークフローファイルに触れるすべてのプッシュで `make pin-actions-check` を実行し、
 アンピン済みまたは古い参照がリモートに到達する前にブロックされることを保証する。
 
 すでにピン留めされた行（`@<sha> # <tag>`）は冪等に処理される: ツールはコメントからタグを読み取って
@@ -65,7 +65,7 @@ Go ツール（`scripts/pin-actions/main.go`）が 3 つのサブコマンドを
   レビュー可能な差分を生成する。
 - `--min-age-days` 隔離フラグにより、新たに公開されたリリースへの慎重なスタンスを採用できる。
 - 人間のレビュアーは SHA を調べることなくインラインコメントからタグを読み取れる。
-- プレコミットチェックがアンピン済みの参照のコミットを防ぐ。
+- プレプッシュチェックが、ピン留めされていない参照がリモートに届くのを防ぐ。
 
 ### ネガティブな影響
 
@@ -99,6 +99,6 @@ Dependabot は SHA ピンを更新する PR を開くことができる。この
 - ソース: `.github/actions-pin.toml`（ロックファイル SSOT）、
   `scripts/pin-actions/main.go`（resolve / apply / check ツール）、
   `.github/workflows/`（`uses:` 行は `@sha # tag` 形式を使用）。
-- プレコミット強制は `.lefthook.yaml`（`pin-actions` コマンド）で定義される。
+- プレプッシュ強制は `.lefthook.yaml`（`pin-actions` コマンド）で定義される。
 - 関連: [ADR-0001](0001-avoid-lock-in.ja.md) — ツーリングをインリポジトリに保つことを動機付ける
   一般的なロックイン回避原則。
