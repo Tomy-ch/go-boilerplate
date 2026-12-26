@@ -272,7 +272,8 @@ func requireVerified(sub string, targets, unresolved []requirement) error {
 
 	return xerrors.Wrap(errNothingVerified, fmt.Sprintf(
 		"❌ go-cooldown audit: 対象 %d 件の公開時刻を 1 件も確かめられませんでした。%s に届くかを確かめて再実行してください",
-		len(targets), proxyBase))
+		len(targets), proxyBase,
+	))
 }
 
 // nothingVerified は、対象が在るのに、公開時刻を 1 件も取得できなかったかどうかを返す。
@@ -307,7 +308,8 @@ func parseGoMod(content []byte) ([]requirement, error) {
 			m := requireLineRe.FindStringSubmatch(trimmed)
 			if m == nil {
 				unreadable = cmp.Or(unreadable, xerrors.Wrap(errUnreadableLine, fmt.Sprintf(
-					"%d 行目: %q（require は <module> <version> の形で書いてください。`go mod tidy` で整います。行末の // indirect; には理由を書くか、; を消してください）", lineNo, trimmed)))
+					"%d 行目: %q（require は <module> <version> の形で書いてください。`go mod tidy` で整います。行末の // indirect; には理由を書くか、; を消してください）", lineNo, trimmed,
+				)))
 				continue
 			}
 			reqs = append(reqs, requirement{module: m[1], version: m[2], indirect: m[3] != ""})

@@ -316,7 +316,8 @@ func parseTools(content []byte) ([]tool, error) {
 		if !ok {
 			unreadable = cmp.Or(unreadable, xerrors.Wrap(errUnreadableLine, fmt.Sprintf(
 				`%d 行目: %q（見出しは [tools]、宣言は 1 行の <key> = "<version>" か <key> = { version = "<version>" } で書いてください）`,
-				lineNo, trimmed)))
+				lineNo, trimmed,
+			)))
 			continue
 		}
 		if t.key != "" {
@@ -442,7 +443,8 @@ func requireVerified(sub string, targets, unresolved []tool) error {
 	}
 
 	return xerrors.Wrap(errNothingVerified, fmt.Sprintf(
-		"❌ tool-cooldown audit: 対象 %d 件の公開時刻を 1 件も確かめられませんでした。上流に届くかを確かめて再実行してください", len(targets)))
+		"❌ tool-cooldown audit: 対象 %d 件の公開時刻を 1 件も確かめられませんでした。上流に届くかを確かめて再実行してください", len(targets),
+	))
 }
 
 // nothingVerified は、対象が在るのに、公開時刻を 1 件も取得できなかったかどうかを返す。

@@ -421,7 +421,8 @@ func reportOutdated(client *http.Client, declared []tool, opt options, now time.
 	}
 	if len(cands) > 0 && failed == len(cands) {
 		return xerrors.Wrap(errNoUpstream, fmt.Sprintf(
-			"❌ tool-cooldown outdated: 対象 %d 件の上流を 1 件も確認できませんでした。上流に届くかを確かめて再実行してください", failed))
+			"❌ tool-cooldown outdated: 対象 %d 件の上流を 1 件も確認できませんでした。上流に届くかを確かめて再実行してください", failed,
+		))
 	}
 	// 起票するかどうかは呼び出し側の判断なので、件数だけを渡す。
 	if out := os.Getenv("GITHUB_OUTPUT"); out != "" {
