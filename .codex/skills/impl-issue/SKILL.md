@@ -230,7 +230,7 @@ metadata. Write `unknown` for each actual value the runtime cannot confirm. For 
 unavailable stage, record the reason. Keep retries as separate entries.
 
 Store these planning-stage entries in a JSONL sidecar beside the run record so they can be counted
-without interpreting prose. Follow the [planning-stage record format](../../../scripts/closed-loop/plan-stage-usage.md).
+without interpreting prose. Follow the [planning-stage record format](../../../scripts/agent/plan-stage-usage/plan-stage-usage.md).
 
 **Write each entry when the event happens, not in a batch at the end.** A batch is exactly what a
 compaction eats. **Step 9 reads the run record and its planning-stage sidecar to build the comment.**

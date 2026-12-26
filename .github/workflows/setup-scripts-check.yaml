@@ -116,7 +116,7 @@ jobs:
         run: bash scripts/setup/verify-setup/localize-ci.sh
 
       - name: Verify no old name is left and paired values agree
-        run: bash scripts/setup/verify-setup/check-localized.sh
+        run: go run ./scripts/setup/verify-setup/check-localized
 
       # Re-running must be a no-op. If it is not, a user who runs the documented sequence twice
       # gets a doubly-replaced tree, and the scripts cannot be used to fix a typo.

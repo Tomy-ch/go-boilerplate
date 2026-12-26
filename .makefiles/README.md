@@ -457,9 +457,10 @@ generation, Trivy scans) is left alone — it is not what saturates a host, beca
 
 ## `.makefiles/node` group
 
-The repository's helper scripts are TypeScript, run through `tsx` from `scripts/node_modules/.bin`.
+Two helper scripts are TypeScript, because each runs a library that exists only in JavaScript:
+`mermaid-lint` and `openapi-client-check`. They run through `tsx` from `scripts/node_modules/.bin`.
 Their decision logic lives beside each entry point so it can be tested without a repository to scan —
-several of these scripts are gates, and a broken gate reports a clean run rather than an error.
+both are gates, and a broken gate reports a clean run rather than an error.
 
 | Command | Description | Notes |
 | --- | --- | --- |
@@ -488,8 +489,7 @@ write into.
 Marks are written by `.agents/closed-loop/marks.sh` from hooks, skills and git hooks; the targets
 here are the reading and the sending half. All of them run on the host, because a container does not
 reach what they read: the marks live in the Git common directory, which is outside a linked worktree,
-the transcripts are under the user's home directory, and `gh` needs the user's credentials. The
-sending and weekly targets need the `scripts/` dependencies installed in the checkout.
+the transcripts are under the user's home directory, and `gh` needs the user's credentials.
 
 | Command | Description | Notes |
 | --- | --- | --- |

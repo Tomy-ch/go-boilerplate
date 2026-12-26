@@ -23,7 +23,7 @@ Run the report from the repository root and pass the selected JSONL paths explic
 output only if `jq` exits successfully. A file read error can leave partial output.
 
 ```sh
-jq -s -f scripts/closed-loop/plan-stage-usage.jq tmp/1528-planning-stages.jsonl
+jq -s -f scripts/agent/plan-stage-usage/plan-stage-usage.jq tmp/1528-planning-stages.jsonl
 ```
 
 `observed_runs` counts distinct input runs. `missing_runs` under a stage counts observed runs
