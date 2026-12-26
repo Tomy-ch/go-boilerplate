@@ -174,7 +174,6 @@ func (r *Resolver) Resolve(ctx context.Context) (Values, error) {
 		values.RealtimeTopic = realtimeName(r.cfg.Realtime.Topic, num, slotInfixName)
 	}
 
-	// 既定名は主 checkout のものなので、主 checkout でないか、判定できない checkout へは返さない。
 	if (gitCtx == GitLinkedWorktree || gitCtx == GitUnavailable) && !values.SlotHeld {
 		values.SchemaGenDB = ""
 	}
