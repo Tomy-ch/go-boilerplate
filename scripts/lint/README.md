@@ -12,7 +12,7 @@ Gates over documents, conventions, migrations, and coverage.
 |`marker-baseline/`|Pin the number of removal-marker (`boilerplate-only` / `sample-api`) lines per file in `baseline.json`, and fail when the count moves. A marker that fires and a marker shown as an example look identical, so the removers carry a `markerLiteralFiles` declaration for the latter; forgetting it either aborts the removal (loud) or silently deletes the illustrated passage (not loud — an emptied code fence is valid Markdown). An added marker line is the only signal either way, so it is made a decision: update the baseline, or declare the file. Regenerate with `go run ./scripts/lint/marker-baseline --write`.|`make go-test-scripts` <!-- boilerplate-only:line -->|
 |`migration-lint/`|Check the sequence numbers under `database/migrations` for duplicates (`-check duplicate`) and gaps (`-check gap`), reading the number before the first `_` of `<seq>_<name>.<kind>.sql` and selecting up / down with `-kind`. The decision lives in Go rather than in the shell recipe because this check fails towards *inspecting nothing*, which a test can pin and a shell pipeline cannot.|`make check-migration-up-version` / `check-migration-down-version` / `check-migration-up-gap` / `check-migration-down-gap`|
 |`compose-lint/`|Check the service declarations in `docker-compose.yaml` against the rules this repository wants held, rather than against compose's own schema. The one rule so far: every service started as the app layer declares a `healthcheck`. The list of those services is read from `APP_SERVICES` in [`.makefiles/docker/compose.mk`](../../.makefiles/docker/compose.mk) rather than restated here, so the two cannot drift. Fills the gap that nothing judged these files at all — `shell-lint` reads only `*.sh`, `trivy config` ships no compose checks ([`trivy-config.yaml`](../../.github/workflows/trivy-config.yaml) says so itself), `pin-images-check` only verifies image digests, and no CI job starts the app layer. A service named in `APP_SERVICES` but absent from the compose file is an error rather than a pass, as are an unreadable file and one declaring no services — a run that looked at nothing must not read as clean. Syntax and interpolation stay with docker compose itself.|`make compose-lint` / CI `compose-lint.yaml`|
-|`cover-gate/`|Compare the total coverage `go tool cover -func` reports against the `-threshold` value and exit non-zero below it. Extracting the `total:` line and judging it are separate pure functions, so both are pinned by tests — the `awk` pipeline this replaced coerced any non-numeric percentage to `0` through `t+0`, which reported a malformed profile as a coverage failure rather than as the tooling failure it is.|`make cover-gate` / `make cover-scripts`|
+|`cover-gate/`|Compute the total coverage from the statement counts in the profile and exit non-zero when it is below the `-threshold` value. The comparison uses the value before rounding, because the `total:` line of `go tool cover -func` is rounded to one decimal place and would let 94.95% pass a threshold of 95. A block listed more than once counts once, as in `go tool cover`. Every statement in the profile counts, including those in a package-level function literal, which `go tool cover -func` leaves out of its total. A malformed or empty profile, or one with more than 2,147,483,647 statements, fails as a tooling error, not as low coverage.|`make cover-gate` / `make cover-scripts`|
 
 ## Skill Lint
 
@@ -53,8 +53,8 @@ convention). Requiring the skill name to sit in a code span is what keeps `RFC 7
 Across the two AI environments the script checks **existence only**: every `.claude/skills/<name>/`
 has a `.codex/skills/<name>/` and vice versa, every `.claude/agents/<name>.md` has a
 `.codex/agents/<name>.toml` and vice versa, and every Codex skill carries the `SKILL.md` +
-`agents/openai.yaml` pair its README documents. Codex-side `SKILL.ja.md` is optional, so it is
-checked as a translation pair only when present.
+`agents/openai.yaml` pair its README documents. A Codex skill also needs a
+`SKILL.ja.md`, which is checked as a translation pair.
 
 Body correspondence is deliberately **not** checked. `sync-ai` performs a semantic port, not a
 verbatim copy, so `CLAUDE.md` ↔ `AGENTS.md` rewording, adaptation of Claude-only mechanisms, and
@@ -63,28 +63,18 @@ shared skills the two heading sets do not overlap at all. Existence parity has f
 exceptions to declare, and still catches the failure that matters: a skill merged into one
 environment only.
 
-A skill that intentionally lives in one environment goes in the `PLATFORM_ONLY_SKILLS` map in
-`skill-lint/checks.ts` **with a reason**. An entry with an empty reason fails, and so does one whose skill
+A skill that intentionally lives in one environment goes in the `platformOnlySkills` list in
+`skill-lint/allowlist.go` **with a reason**. An entry with an empty reason fails, and so does one whose skill
 has since appeared in both environments (or in neither) — so the exception list cannot outlive the
 exception. **This is the canonical description of the mechanism; other documents link here rather
 than restating it.**
-
-<!-- doc-pair:begin -->
-The three cluster skills share their canonical text with other repositories. `.agents/cluster/core.toml`
-declares the SHA-256 of each shared file, and the script fails when a file and its declaration
-disagree, when either side is missing, or when a line of the declaration has any other form. The hash
-covers the text with LF line endings, without the frontmatter of the skill's own `SKILL.md`.
-`local.md`, `local-*.md` and translations belong to this repository and are not declared. Choosing a
-single documentation language removes this check, because the translation may take over the shared
-file's name.
-<!-- doc-pair:end -->
 
 Agent roles have no such escape hatch: their parity is unconditional. No agent has ever been
 deliberately one-sided, so an exception map for them would carry no entries — add the mechanism
 when a real case appears, not before.
 
 A skill this repository does not write is excluded from every check above through the
-`EXTERNAL_SKILLS` map in `skill-lint/checks.ts`, also with a reason. Those skills are installed from
+`externalSkills` list in `skill-lint/allowlist.go`, also with a reason. Those skills are installed from
 a pinned package by [`.claude/scripts/bootstrap-external-skills.sh`](../../.claude/README.md) and are
 gitignored, so their frontmatter, their translation pair, and the paths they reference are all
 decided upstream — most of those paths are artifacts that exist only after a run. Checking them
