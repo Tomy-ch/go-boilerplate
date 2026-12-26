@@ -425,7 +425,7 @@ MCP, and filters candidates and output sections for secret patterns. Organizatio
 may still apply. Before publication, URLs other than plain GitHub ones and the locations of local files are omitted, and a section is
 dropped when it repeats 40 consecutive characters of an excerpt, or the whole of a shorter one of at
 least 10. File paths, GitHub URLs, and short excerpts that are only a command do not count as
-quotation. Shorter quotations and paraphrases pass, and the pattern filter recognises credential shapes, not confidential meaning. A local location is recognised by its form, so an unusual one, or a file name after it, can remain. Links to GitHub
+quotation. Shorter quotations and paraphrases pass, and the pattern filter recognises credential shapes, not confidential meaning. An option that carries a user name and password is refused whenever its value cannot be read plainly, even when it holds no secret. A local location is recognised by its form, so an unusual one can remain, and prose that follows it directly can be omitted with it. Links to GitHub
 threads are rewritten through `redirect.github.com`, and mentions are written so they notify nobody. An explicit preview displays the same reading
 locally without publishing. It also accepts a verified Codex session, whose excerpts then go to
 the same external model through the Claude CLI; default delivery never sends Codex excerpts. Update old checkouts to stop their old sender.

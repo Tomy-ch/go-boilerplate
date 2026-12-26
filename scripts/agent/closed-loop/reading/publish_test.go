@@ -325,6 +325,11 @@ func Test_disarm(t *testing.T) {
 			t.Parallel()
 			assert.Equal(t, "```\n＠someone &lt;!-- a", disarm("```\n@someone <!-- a "))
 		})
+
+		t.Run("参照を直して現れたタグの形も残さない", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, "&lt;https://redirect.github.com/1team/app/issues/3>", disarm("<1team/app#3>"))
+		})
 	})
 }
 
@@ -477,11 +482,11 @@ func Test_localPath(t *testing.T) {
 			assert.Equal(t, "（パス省略）", masked("/tmp/a.customer-name"))
 		})
 
-		t.Run("場所の後の文にある、別のファイルの名前は残す", func(t *testing.T) {
+		t.Run("場所に続く文に別のファイルの名前があれば、そこまで伏せる", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, "（パス省略）を残してREADME.mdを直した", masked("/tmp/a.goを残してREADME.mdを直した"))
-			assert.Equal(t, "（パス省略）が壊れたのでpkg/foo.go", masked("/tmp/a.goが壊れたのでpkg/foo.go"))
+			assert.Equal(t, "（パス省略）を直した", masked("/tmp/a.goを残してREADME.mdを直した"))
+			assert.Equal(t, "（パス省略）を直した", masked("/tmp/a.goが壊れたのでpkg/foo.goを直した"))
 		})
 
 		t.Run("引用符の中で場所に続く引数は残す", func(t *testing.T) {
@@ -549,59 +554,19 @@ func Test_pathLength(t *testing.T) {
 			assert.Equal(t, len(`some\ dir/b`), pathLength(`some\ dir/b`))
 		})
 
-		t.Run("ファイルの名前の後に文が続けば、後の区切りまで進まない", func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, len("work/a.go"), pathLength("work/a.goからpkg/b.goへ"))
-		})
-	})
-}
-
-func Test_nameLength(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("ASCIIの名前は、文の手前までとする", func(t *testing.T) {
+		t.Run("拡張子があれば、最後の拡張子までを数える", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, len("build"), nameLength("build"))
-			assert.Equal(t, len("build"), nameLength("buildで動かす"))
+			assert.Equal(t, len("config.v2ひな形.yaml"), pathLength("config.v2ひな形.yamlを直した"))
+			assert.Equal(t, len("手順(案).md"), pathLength("手順(案).mdを直した"))
+			assert.Equal(t, len("work/a.goからpkg/b.go"), pathLength("work/a.goからpkg/b.goへ"))
 		})
 
-		t.Run("ほかの文字を含む名前は、拡張子までとする", func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, len("手順(案).md"), nameLength("手順(案).mdを直した"))
-		})
-
-		t.Run("ASCIIで始まる名前も、後に拡張子があれば、そこまでとする", func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, len("configひな形.yaml"), nameLength("configひな形.yamlを直した"))
-			assert.Equal(t, len("config.v2顧客.yaml"), nameLength("config.v2顧客.yamlを直した"))
-			assert.Equal(t, len("config.v2・顧客.yaml"), nameLength("config.v2・顧客.yamlを直した"))
-			assert.Equal(t, len("a.go"), nameLength("a.go修正"))
-			assert.Equal(t, len("a.go"), nameLength("a.go:12でb.mdを直した"))
-		})
-
-		t.Run("拡張子の無い日本語は、名前とみなさない", func(t *testing.T) {
-			t.Parallel()
-			assert.Zero(t, nameLength("手順を直した"))
-		})
-	})
-}
-
-func Test_startsInHiragana(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("最初の文字だけを見る", func(t *testing.T) {
+		t.Run("拡張子が無ければ、最後の区切りの後のASCIIの並びまでを数える", func(t *testing.T) {
 			t.Parallel()
 
-			assert.True(t, startsInHiragana("をa"))
-			assert.False(t, startsInHiragana("aを"))
-			assert.False(t, startsInHiragana(""))
+			assert.Equal(t, len("作業/build"), pathLength("作業/buildで動かす"))
+			assert.Equal(t, len("作業/"), pathLength("作業/手順を直した"))
 		})
 	})
 }
@@ -631,6 +596,14 @@ func Test_quotedLength(t *testing.T) {
 
 			assert.Equal(t, len("a.txt -draft=B.txt"), quotedLength("'", "a.txt -draft=B.txt'"))
 			assert.Equal(t, len("a.txt -draft=B.txt"), quotedLength(`"`, `a.txt -draft=B.txt"`))
+		})
+
+		t.Run("閉じる所を決められなければ、行の終わりまでを数える", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, len(`a\"b\".md" を`), quotedLength(`"`, `a\"b\".md" を`))
+			assert.Equal(t, len(`it'\''s.md' を`), quotedLength("'", "it'\\''s.md' を\n次"))
+			assert.Equal(t, len(`a'"b".md を`), quotedLength("'", `a'"b".md を`))
 		})
 	})
 
@@ -725,6 +698,9 @@ func Test_foreignURL(t *testing.T) {
 
 			length, _ = foreignURL("", "https://github.com:443/team/app/issues/3")
 			assert.Equal(t, len("https://github.com:443/team/app/issues/3"), length)
+
+			length, _ = foreignURL("", "https://github.com/team/app/blob/main/a%20b.md?email=c")
+			assert.Equal(t, len("https://github.com/team/app/blob/main/a%20b.md?email=c"), length)
 		})
 	})
 
@@ -735,6 +711,9 @@ func Test_foreignURL(t *testing.T) {
 			t.Parallel()
 
 			length, _ := foreignURL("", "https://github.com/team/app/blob/main/a.md")
+			assert.Zero(t, length)
+
+			length, _ = foreignURL("", "https://github.com/team/app/issues/3, と")
 			assert.Zero(t, length)
 		})
 
@@ -759,11 +738,13 @@ func Test_shortReference(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("後に?が続けば、URLの外に置く", func(t *testing.T) {
+		t.Run("後の記号は、そのまま残す", func(t *testing.T) {
 			t.Parallel()
 
-			_, got := shortReference("", "team/app#3?")
-			assert.Equal(t, "https://redirect.github.com/team/app/issues/3 ", got)
+			length, got := shortReference("", "team/app#3?")
+
+			assert.Equal(t, len("team/app#3"), length)
+			assert.Equal(t, "https://redirect.github.com/team/app/issues/3", got)
 		})
 
 		t.Run("後にパスと?が続けば、まとめて伏せる", func(t *testing.T) {
@@ -775,10 +756,14 @@ func Test_shortReference(t *testing.T) {
 			assert.Equal(t, omittedURL, got)
 		})
 
-		t.Run("前の+とつながらないように離す", func(t *testing.T) {
+		t.Run("前の+や#とつながらないように離す", func(t *testing.T) {
 			t.Parallel()
 
 			_, got := shortReference("x+", "team/app#3")
+
+			assert.Equal(t, " https://redirect.github.com/team/app/issues/3", got)
+
+			_, got = shortReference("#", "team/app#3")
 
 			assert.Equal(t, " https://redirect.github.com/team/app/issues/3", got)
 		})

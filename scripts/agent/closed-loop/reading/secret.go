@@ -10,7 +10,7 @@ import (
 const (
 	assigned   = `[` + spaces + `]*[:=][` + spaces + `]*["']?`
 	credential = `[^` + spaces + `:@/]+`
-	// maxArgument は、引用符を外した 1 つの引数として読むバイト数です。
+	// maxArgument は、引用符の無い 1 つの引数として読むバイト数です。
 	maxArgument = 1024
 )
 
@@ -36,9 +36,12 @@ var secretPatterns = []*regexp.Regexp{
 }
 
 var (
-	credentialOption  = regexp.MustCompile(`(?:^|[^A-Za-z0-9_-])(?:-u[` + spaces + `]*=?|--user(?:[` + spaces + `]+|=))`)
-	continuedLine     = regexp.MustCompile(`\\\r?\n`)
-	argumentWithLogin = regexp.MustCompile(`(?s)^[^:/]+:.{6}`)
+	credentialOption = regexp.MustCompile(`(?:^|[^A-Za-z0-9_-])(?:-u[` + spaces + `]*=?|--user(?:[` + spaces + `]+|=))`)
+	quotedValue      = regexp.MustCompile(`^(?:"([^"\\\n\r]*)"|'([^'\\\n\r]*)')`)
+	plainValue       = regexp.MustCompile(`^[^"'\\` + spaces + `]*`)
+	loginValue       = regexp.MustCompile(`^[^:/]+:.{6}`)
+	// gitRemote は、git push -u に渡す、SSH のリモートです。利用者名とパスワードと同じ形なので、全体を決めた文字に限ります。
+	gitRemote = regexp.MustCompile(`^git@[A-Za-z0-9.-]+:[A-Za-z0-9-]+/[A-Za-z0-9._-]+$`)
 )
 
 // LooksSecret は、秘密情報らしき形を含むかどうかを返します。
@@ -48,17 +51,22 @@ func LooksSecret(text string) bool {
 	return slices.ContainsFunc(secretPatterns, func(p *regexp.Regexp) bool { return p.MatchString(text) }) || passesLogin(text)
 }
 
-// passesLogin は、利用者名とパスワードを渡す引数を含むかどうかを返します。
+// passesLogin は、利用者名とパスワードを渡す引数を含むかどうかを返します。値を読み取れない引数も、含むものとみなします。
 func passesLogin(text string) bool {
-	text = continuedLine.ReplaceAllString(text, "")
-
 	for {
 		option := credentialOption.FindStringIndex(text)
 		if option == nil {
 			return false
 		}
 
-		if argumentWithLogin.MatchString(argument(text[option[1]:])) {
+		name, rest := text[:option[1]], text[option[1]:]
+
+		// 名前とくっついた引用符は、値を始めるものとは限らず、引数の全体を閉じることもある。
+		if strings.HasSuffix(name, "-u") && startsInQuote(rest) {
+			if quoteHidesValue(rest) {
+				return true
+			}
+		} else if mayBeLogin(rest) {
 			return true
 		}
 
@@ -67,64 +75,52 @@ func passesLogin(text string) bool {
 	}
 }
 
-// argument は、text の先頭の引数を返します。同じ行で閉じない引用符は無視し、結果が maxArgument バイトに達した後は
-// 読み進めません。
-func argument(text string) string {
-	var (
-		b     strings.Builder
-		quote rune
-	)
-
-	for text != "" && b.Len() < maxArgument {
-		r, size := utf8.DecodeRuneInString(text)
-		text = text[size:]
-
-		switch {
-		case quote == 0 && isSpace(r):
-			return b.String()
-		case r == quote:
-			quote = 0
-		case quote == 0 && (r == '"' || r == '\''):
-			if closes(text, r) {
-				quote = r
-			}
-		case r == '\\' && escapes(quote, text):
-			_, size = utf8.DecodeRuneInString(text)
-			b.WriteString(text[:size])
-			text = text[size:]
-		default:
-			b.WriteRune(r)
-		}
+// mayBeLogin は、rest の先頭の値が、利用者名とパスワードに見えるか、読み取れないかどうかを返します。読み取るのは、
+// 引用符も \ も無い、maxArgument までの 1 語と、中に \ も改行も無い 1 組の引用符だけです。
+func mayBeLogin(rest string) bool {
+	if pair := quotedValue.FindStringSubmatch(rest); pair != nil {
+		return !endsArgument(rest[len(pair[0]):]) || loginValue.MatchString(pair[1]+pair[2])
 	}
 
-	return b.String()
-}
+	limited := head(rest, maxArgument)
 
-func closes(text string, quote rune) bool {
-	for i := 0; i < len(text); i++ {
-		switch rune(text[i]) {
-		case quote:
-			return true
-		case '\n', '\r':
-			return false
-		case '\\':
-			if escapes(quote, text[i+1:]) {
-				i++
-			}
-		}
+	value := plainValue.FindString(limited)
+	if value == limited && len(limited) < len(rest) {
+		return true
 	}
 
-	return false
-}
+	after := rest[len(value):]
 
-// escapes は、quote の中の \ が、続く rest の先頭の文字を逃がすかどうかを返します。quote は、引用符の外なら 0 です。
-func escapes(quote rune, rest string) bool {
-	switch quote {
-	case 0:
-		return rest != ""
-	case '"':
-		return rest != "" && strings.Contains("\"\\$`", rest[:1])
+	switch {
+	case endsArgument(after):
+		return loginValue.MatchString(value) && !gitRemote.MatchString(value)
+	case value == "" || after[0] == '\\' || loginValue.MatchString(value):
+		return true
+	case strings.Contains(value, ":"):
+		return !endsArgument(after[1:])
 	default:
-		return false
+		return quoteHidesValue(after)
 	}
+}
+
+// quoteHidesValue は、rest の先頭の引用符が、引数を閉じるのでなく、値の続きを囲むかもしれないかどうかを返します。
+func quoteHidesValue(rest string) bool {
+	quoted := rest[1:]
+
+	end := strings.IndexAny(quoted, "\n\r"+rest[:1])
+	if end < 0 {
+		return strings.ContainsAny(quoted, `:\`)
+	}
+
+	return strings.ContainsAny(quoted[:end], `:\`) || strings.HasPrefix(quoted[end+1:], ":") || startsInQuote(quoted[end+1:])
+}
+
+func endsArgument(rest string) bool {
+	r, size := utf8.DecodeRuneInString(rest)
+
+	return size == 0 || isSpace(r)
+}
+
+func startsInQuote(text string) bool {
+	return strings.HasPrefix(text, `"`) || strings.HasPrefix(text, "'")
 }

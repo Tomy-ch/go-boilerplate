@@ -4,7 +4,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	"go-boilerplate/scripts/agent/closed-loop/issue"
@@ -41,7 +40,7 @@ const (
 // urlTail は、URL に続く 1 文字です。
 const urlTail = `[^\t\n\v\f\r ()<>` + "`" + `"'\x{80}-\x{10FFFF}]`
 
-var githubURL = foldASCII("http") + `[Ss]?://(?:` + foldASCII("redirect") + `\.)?` + githubHost + `/[\w./#-]*`
+var githubURL = foldASCII("http") + `[Ss]?://(?:` + foldASCII("redirect") + `\.)?` + githubHost + `/`
 
 var (
 	fenceLinePattern    = regexp.MustCompile(`(^|[` + lineBreaks + `])[ \t>]*(?:` + "```" + `|~~~)[^` + lineBreaks + `]*`)
@@ -50,7 +49,7 @@ var (
 	htmlBlockPattern    = regexp.MustCompile(`(^|[` + lineBreaks + `])([ \t>*+-]*)<([A-Za-z/!?])`)
 	mentionPattern      = regexp.MustCompile(`(^|[^A-Za-z0-9])@([A-Za-z0-9])`)
 	filePathPattern     = regexp.MustCompile(`[\w.-]+(?:/[\w.-]+)+`)
-	githubURLPattern    = regexp.MustCompile(githubURL)
+	githubURLPattern    = regexp.MustCompile(githubURL + `[\w./#-]*`)
 	fileNamePattern     = regexp.MustCompile(`\.(?:md|ya?ml|[jt]sx?|json|go|sh|sql)$`)
 	nonASCIIPattern     = regexp.MustCompile(`[^\x21-\x7e` + spaces + `]`)
 	// wordedNamePattern は、鍵の接頭辞と同じ綴りで始まる、枝やスキルの名前です。英字だけの短い語と短い数字を
@@ -68,11 +67,13 @@ var (
 		`(?:[A-Za-z]:\\|\\\\)(?:[^\\` + "`" + `"'<>|:、。` + lineBreaks + `]+\\)*|[A-Za-z]:/)`)
 	pathRestStart  = regexp.MustCompile(`^(?:\\ |[^` + pathEnd + `])*`)
 	plainNameStart = regexp.MustCompile(`^(?:\\ |[A-Za-z0-9._~@%+=#$&-])+`)
-	// namedFileStart は、拡張子のある名前です。
-	namedFileStart = regexp.MustCompile(`^.*?\.[A-Za-z][A-Za-z0-9._~@%+=#$&-]*`)
+	lineStart      = regexp.MustCompile(`^[^\n\r]*`)
+	lastExtension  = regexp.MustCompile(`^.*\.[A-Za-z][A-Za-z0-9._~@%+=#$&-]*`)
 	// optionAfter は、` の中で、拡張子のある名前の後に続く引数です。
-	optionAfter    = regexp.MustCompile(`\.[A-Za-z][A-Za-z0-9]*( --?[A-Za-z][^/\\.=]*(?:=[^/\\]*)?)$`)
-	queryAfter     = regexp.MustCompile(`^[\w./#-]+\?` + urlTail + `*`)
+	optionAfter  = regexp.MustCompile(`\.[A-Za-z][A-Za-z0-9]*( --?[A-Za-z][^/\\.=]*(?:=[^/\\]*)?)$`)
+	urlTailStart = regexp.MustCompile(`^` + urlTail + `*`)
+	// plainTail は、公開してよい GitHub の URL の、ホストより後です。終わりの記号は、文のものとみなします。
+	plainTail      = regexp.MustCompile(`^[\w./#-]*[,:;!?*|\]]*$`)
 	referenceStart = regexp.MustCompile(`^([\w-]+/[\w.-]+)#([0-9]+)`)
 )
 
@@ -182,10 +183,11 @@ func quotable(excerpt string) []string {
 
 func disarm(text string) string {
 	text = strings.ReplaceAll(text, "<!--", "&lt;!--")
-	text = htmlBlockPattern.ReplaceAllString(text, "$1$2&lt;$3")
 	text = rewrite(text, githubThread)
 	text = rewrite(text, foreignURL)
 	text = rewrite(text, shortReference)
+	// 参照を URL に直すと、前の < がタグの始まりになる。
+	text = htmlBlockPattern.ReplaceAllString(text, "$1$2&lt;$3")
 	text = mentionPattern.ReplaceAllString(text, "$1＠$2")
 
 	return trim(text)
@@ -222,11 +224,10 @@ func githubThread(before, rest string) (int, string) {
 }
 
 func foreignURL(before, rest string) (int, string) {
-	if known := githubURLStart.FindString(rest); known != "" && !strings.HasPrefix(rest[len(known):], "?") {
+	if known := githubURLStart.FindString(rest); known != "" && plainTail.MatchString(urlTailStart.FindString(rest[len(known):])) {
 		return 0, ""
 	}
 
-	// 前の位置で当たらなかった並びに当て直すと、- でつながった長い文で、時間が長さの 2 乗になる。
 	if first, _ := utf8.DecodeRuneInString(rest); !isLetter(first) || endsInName(before, "") || insideScheme(before) {
 		return 0, ""
 	}
@@ -265,19 +266,14 @@ func shortReference(before, rest string) (int, string) {
 		return len(m[0]), m[0]
 	}
 
-	link, after := "https://redirect.github.com/"+m[1]+"/issues/"+m[2], rest[len(m[0]):]
+	link := "https://redirect.github.com/" + m[1] + "/issues/" + m[2]
 
-	// リンクに直すと、続く ? までが 1 つの URL になる。
-	if query := queryAfter.FindString(after); query != "" {
-		return len(m[0]) + len(query), omittedURL
+	if after := urlTailStart.FindString(rest[len(m[0]):]); !plainTail.MatchString(after) {
+		return len(m[0]) + len(after), omittedURL
 	}
 
-	if strings.HasPrefix(after, "?") {
-		link += " "
-	}
-
-	// + は URL のスキームに使えるので、離さないと、前の語までが 1 つの URL になる。
-	if strings.HasSuffix(before, "+") {
+	// 離さないと、+ の前の語はスキームに、# の前の URL はこのリンクまで続くものになる。
+	if strings.HasSuffix(before, "+") || strings.HasSuffix(before, "#") {
 		link = " " + link
 	}
 
@@ -313,47 +309,17 @@ func head(text string, limit int) string {
 	return text[:limit]
 }
 
-// pathLength は、根に続く文のうち、場所とみなす長さです。拡張子の後にひらがなが続けば、そこで文に戻ったとみなします。
+// pathLength は、根に続く文のうち、場所とみなす長さです。拡張子があれば、最後の拡張子までとします。前にある拡張子で
+// 止めると、版の番号を含む名前の残りが出ます。無ければ、最後の区切りの後の ASCII の並びまでとします。
 func pathLength(tail string) int {
 	// 逃がした空白の \ は、区切りではない。
-	separated := strings.ReplaceAll(tail, `\ `, "  ")
+	last := strings.LastIndexAny(strings.ReplaceAll(tail, `\ `, "  "), `/\`) + 1
 
-	for start := 0; ; {
-		end := strings.IndexAny(separated[start:], `/\`)
-		if end < 0 {
-			return start + nameLength(tail[start:])
-		}
-
-		if file := namedFileStart.FindString(tail[start : start+end]); file != "" && startsInHiragana(tail[start+len(file):]) {
-			return start + len(file)
-		}
-
-		start += end + 1
-	}
+	return max(len(lastExtension.FindString(tail)), last+len(plainNameStart.FindString(tail[last:])))
 }
 
-func nameLength(text string) int {
-	length := len(namedFileStart.FindString(text))
-
-	for !startsInHiragana(text[length:]) && !strings.HasPrefix(text[length:], ":") {
-		next := len(namedFileStart.FindString(text[length:]))
-		if next == 0 {
-			break
-		}
-
-		length += next
-	}
-
-	return max(length, len(plainNameStart.FindString(text)))
-}
-
-func startsInHiragana(text string) bool {
-	r, _ := utf8.DecodeRuneInString(text)
-
-	return unicode.Is(unicode.Hiragana, r)
-}
-
-// quotedLength は、引用符で囲まれた場所の長さです。囲まれていなければ 0 です。
+// quotedLength は、引用符で囲まれた場所の長さです。囲まれていなければ 0 です。閉じる所を決められなければ、行の終わりまで
+// とします。
 func quotedLength(before, rest string) int {
 	quote, size := utf8.DecodeLastRuneInString(before)
 	if size == 0 || !strings.ContainsRune("`"+`"'`, quote) {
@@ -365,10 +331,16 @@ func quotedLength(before, rest string) int {
 		return 0
 	}
 
-	if quote == '`' {
-		if option := optionAfter.FindStringSubmatchIndex(rest[:end]); option != nil {
-			return option[2]
+	if quote != '`' {
+		if after := rest[end+1:]; strings.HasSuffix(rest[:end], `\`) || strings.HasPrefix(after, `\`) || startsInQuote(after) {
+			return len(lineStart.FindString(rest))
 		}
+
+		return end
+	}
+
+	if option := optionAfter.FindStringSubmatchIndex(rest[:end]); option != nil {
+		return option[2]
 	}
 
 	return end

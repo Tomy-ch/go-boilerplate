@@ -15,7 +15,12 @@ import (
 const (
 	evidenceHeading = "## 根拠"
 	noFinding       = "該当なし"
+	// maxIndent は、見出しとみなす行の頭の空白の数の上限です。
+	maxIndent = 3
 )
+
+// codeFencePattern は、コードの囲みの行を、記号と、その後ろに分けます。
+var codeFencePattern = regexp.MustCompile("^\\s*(```+|~~~+)(.*)$")
 
 const promptIntro = `以下は、AI 開発セッションごとに記録された Feedback Issue です。
 これらを**関心ごと**にまとめ直してください。
@@ -204,11 +209,24 @@ func ParseConcerns(output string, targets []Source) ([]Concern, error) {
 	return concerns, nil
 }
 
-// splitConcerns は、答えを H2 の見出しごとに分けます。題の無い見出しも 1 つに数えます。
+// splitConcerns は、答えを H2 の見出しごとに分けます。題の無い見出しも 1 つに数えます。コードの囲みの中は、説明として
+// そのまま残します。
 func splitConcerns(output string) []concernBlock {
 	var blocks []concernBlock
 
-	for raw := range strings.SplitSeq(output, "\n") {
+	lines := strings.Split(output, "\n")
+
+	for i := 0; i < len(lines); i++ {
+		raw := lines[i]
+
+		if end := codeEnd(lines[i:]); end > 0 && len(blocks) > 0 {
+			block := &blocks[len(blocks)-1]
+			block.lines = append(block.lines, lines[i:i+end]...)
+			i += end - 1
+
+			continue
+		}
+
 		if title, ok := concernTitle(raw); ok {
 			blocks = append(blocks, concernBlock{title: title})
 
@@ -233,6 +251,23 @@ func splitConcerns(output string) []concernBlock {
 	return blocks
 }
 
+// codeEnd は、lines の先頭から始まるコードの囲みの行の数です。囲みで始まらないか、囲みが閉じていなければ 0 です。
+func codeEnd(lines []string) int {
+	opening := codeFencePattern.FindStringSubmatch(lines[0])
+	if opening == nil || (opening[1][0] == '`' && strings.Contains(opening[2], "`")) {
+		return 0
+	}
+
+	for end := 1; end < len(lines); end++ {
+		closing := codeFencePattern.FindStringSubmatch(lines[end])
+		if closing != nil && strings.HasPrefix(closing[1], opening[1]) && strings.TrimSpace(closing[2]) == "" {
+			return end + 1
+		}
+	}
+
+	return 0
+}
+
 func concernTitle(line string) (string, bool) {
 	text := strings.TrimLeft(line, " ")
 	indent := len(line) - len(text)
@@ -241,14 +276,14 @@ func concernTitle(line string) (string, bool) {
 	title := strings.TrimSpace(rest)
 
 	if marked && title == "" {
-		return "", indent <= 3
+		return "", indent <= maxIndent
 	}
 
 	if indent == 0 {
 		return issue.Heading(line)
 	}
 
-	if indent > 3 || !marked || strings.TrimLeft(rest, " \t") == rest {
+	if indent > maxIndent || !marked || strings.TrimLeft(rest, " \t") == rest {
 		return "", false
 	}
 

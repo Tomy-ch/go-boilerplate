@@ -207,6 +207,11 @@ func Test_passesLogin(t *testing.T) {
 			assert.True(t, passesLogin(`{"command":"curl -u \"`+`alice:hunter2secret\""}`))
 		})
 
+		t.Run("名前とくっついた引用符の中も見る", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, passesLogin(`curl -u"`+`alice:hunter2secret"`))
+		})
+
 		t.Run("引用符の中が長くても見る", func(t *testing.T) {
 			t.Parallel()
 			assert.True(t, passesLogin(`-u alice:"a `+strings.Repeat("x", maxArgument)+`"`))
@@ -222,97 +227,137 @@ func Test_passesLogin(t *testing.T) {
 			assert.False(t, passesLogin("-u"))
 			assert.False(t, passesLogin("--user "))
 		})
+
+		t.Run("コマンドの全体を囲む引用符や、ふつうのpushには当たらない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, passesLogin(`"sort -u"を使う`))
+			assert.False(t, passesLogin(`{"command":"sort -u","description":"重複を除く"}`))
+			assert.False(t, passesLogin(`{"command":"git push -u origin main"}`))
+			assert.False(t, passesLogin("git push -u git@github.com:team/app.git main"))
+		})
 	})
 }
 
-func Test_argument(t *testing.T) {
+func Test_mayBeLogin(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("引用符を外し、つながった部分を1つにする", func(t *testing.T) {
+		t.Run("1語か1組の引用符に、利用者名とパスワードがあれば真を返す", func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, `a b"cd`, argument(`"a b"'"c'd e`))
+
+			assert.True(t, mayBeLogin("alice:"+"123456 x"))
+			assert.True(t, mayBeLogin("'alice:"+"abc defgh'"))
 		})
 
-		t.Run("逃がした文字は、区切りや引用符とみなさない", func(t *testing.T) {
+		t.Run("読み取れない値も真を返す", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, `a b"c`, argument(`a\ b\"c d`))
-			assert.Equal(t, `a"\b`, argument(`"a\"\b" c`))
-			assert.Equal(t, `a\b`, argument(`'a\'b c`))
+			assert.True(t, mayBeLogin(`alice\ smith`))
+			assert.True(t, mayBeLogin(`"alice\"" x`))
+			assert.True(t, mayBeLogin("\"alice\nsmith\" x"))
+			assert.True(t, mayBeLogin(`"alice`))
+			assert.True(t, mayBeLogin(`"origin"で送る`))
+			assert.True(t, mayBeLogin(`"ab"'cd'`))
+			assert.True(t, mayBeLogin(`a:b"c"`))
+			assert.True(t, mayBeLogin(strings.Repeat("a", maxArgument+1)))
 		})
 
-		t.Run("上限を超えた所でやめる", func(t *testing.T) {
+		t.Run("SSHのリモートに余分な文字があれば真を返す", func(t *testing.T) {
 			t.Parallel()
-			assert.Len(t, argument(strings.Repeat("a", maxArgument+1)), maxArgument)
+
+			assert.True(t, mayBeLogin("git@github.com:team/app.git/x"))
+			assert.True(t, mayBeLogin("git@github.com:team/app?"))
+			assert.True(t, mayBeLogin("git@github.com:"+"hunter2secret"))
+			assert.True(t, mayBeLogin("agit@github.com:team/app"))
 		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("同じ行で閉じない引用符は読み飛ばす", func(t *testing.T) {
+		t.Run("読み取れて、利用者名とパスワードに見えない値は偽を返す", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, "ab", argument(`a'b`))
-			assert.Equal(t, "ab", argument("a'b\nc'"))
+			assert.False(t, mayBeLogin(""))
+			assert.False(t, mayBeLogin("origin main"))
+			assert.False(t, mayBeLogin("'my user' x"))
+			assert.False(t, mayBeLogin("alice:12345'"))
+			assert.False(t, mayBeLogin(`origin"}`))
+			assert.False(t, mayBeLogin(strings.Repeat("a", maxArgument)))
+		})
+
+		t.Run("SSHのリモートは偽を返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, mayBeLogin("git@github.com:team/app.git main"))
+			assert.False(t, mayBeLogin("git@github.com:team/app"))
 		})
 	})
 }
 
-func Test_closes(t *testing.T) {
+func Test_quoteHidesValue(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("同じ行にある、逃がしていない引用符で閉じる", func(t *testing.T) {
+		t.Run("引用符の中かすぐ後に、パスワードが続くかもしれなければ真を返す", func(t *testing.T) {
 			t.Parallel()
 
-			assert.True(t, closes(`a\"b" c`, '"'))
-			assert.True(t, closes(`a\' b`, '\''))
+			assert.True(t, quoteHidesValue(`"alice:x"`))
+			assert.True(t, quoteHidesValue(`"alice\"`))
+			assert.True(t, quoteHidesValue(`"alice:x`))
+			assert.True(t, quoteHidesValue(`"alice":x`))
+			assert.True(t, quoteHidesValue(`"alice"':x'`))
 		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("逃がした引用符と、次の行の引用符では閉じない", func(t *testing.T) {
+		t.Run("引数を閉じるだけの引用符なら偽を返す", func(t *testing.T) {
 			t.Parallel()
 
-			assert.False(t, closes(`a\"`, '"'))
-			assert.False(t, closes("a\nb'", '\''))
-			assert.False(t, closes("a\rb'", '\''))
+			assert.False(t, quoteHidesValue(`"`))
+			assert.False(t, quoteHidesValue(`"を使う`))
+			assert.False(t, quoteHidesValue("\"を使う\n理由: x"))
+			assert.False(t, quoteHidesValue(`","description":"x"`))
 		})
 	})
 }
 
-func Test_escapes(t *testing.T) {
+func Test_endsArgument(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("引用符の外ではどの文字も、二重引用符の中では決まった文字だけを逃がす", func(t *testing.T) {
+		t.Run("空か、空白で始まれば真を返す", func(t *testing.T) {
 			t.Parallel()
 
-			assert.True(t, escapes(0, "a"))
-			assert.True(t, escapes('"', "$a"))
-			assert.False(t, escapes('"', "a"))
-			assert.False(t, escapes('\'', "'"))
+			assert.True(t, endsArgument(""))
+			assert.True(t, endsArgument("\u3000a"))
+			assert.False(t, endsArgument("a "))
 		})
 	})
+}
 
-	t.Run("異常系", func(t *testing.T) {
+func Test_startsInQuote(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("続く文字が無ければ逃がさない", func(t *testing.T) {
+		t.Run("シェルの引用符で始まれば真を返す", func(t *testing.T) {
 			t.Parallel()
 
-			assert.False(t, escapes(0, ""))
-			assert.False(t, escapes('"', ""))
+			assert.True(t, startsInQuote(`"a`))
+			assert.True(t, startsInQuote("'a"))
+			assert.False(t, startsInQuote("`a"))
+			assert.False(t, startsInQuote(""))
 		})
 	})
 }

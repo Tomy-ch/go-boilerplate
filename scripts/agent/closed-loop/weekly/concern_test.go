@@ -277,6 +277,20 @@ func TestParseConcerns(t *testing.T) {
 			assert.Nil(t, got)
 		})
 
+		t.Run("読み取れない引数を含む説明でも全体を失敗させ、直す番号と理由を示す", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := ParseConcerns(
+				"## A\nsources: 1\nkinds: skill\n本文\n## B\nsources: 2\nkinds: skill\ngit push -u \"origin\"で送る\n",
+				[]Source{material(1), material(2)},
+			)
+
+			require.ErrorIs(t, err, errRefused)
+			require.ErrorContains(t, err, "関心 2 (元 Issue #2) 説明: 秘密に見える")
+			assert.NotContains(t, err.Error(), "関心 1")
+			assert.Nil(t, got)
+		})
+
 		t.Run("関心が1つも残らなければ失敗する", func(t *testing.T) {
 			t.Parallel()
 
@@ -330,6 +344,21 @@ func Test_splitConcerns(t *testing.T) {
 
 			assert.Equal(t, []concernBlock{{title: "A", sources: []int{1}, kinds: []string{"ci", "skill"}, lines: []string{"本文"}}, {title: "B"}}, got)
 		})
+
+		t.Run("コードの囲みの中の見出しでは分けない", func(t *testing.T) {
+			t.Parallel()
+
+			got := splitConcerns("## A\nsources: 1\n~~~md\n  ##\t例\nsources: 2\n~~~\n続き")
+
+			assert.Equal(t, []concernBlock{{
+				title: "A", sources: []int{1}, lines: []string{"~~~md", "  ##\t例", "sources: 2", "~~~", "続き"},
+			}}, got)
+		})
+
+		t.Run("答えの全体が囲まれていても、見出しで分ける", func(t *testing.T) {
+			t.Parallel()
+			assert.Len(t, splitConcerns("```md\n## A\n## B\n```"), 2)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -338,6 +367,38 @@ func Test_splitConcerns(t *testing.T) {
 		t.Run("見出しより前の行は読まない", func(t *testing.T) {
 			t.Parallel()
 			assert.Empty(t, splitConcerns("sources: 1\nkinds: skill\n本文\n"))
+		})
+
+		t.Run("閉じていない囲みの後の見出しでも分ける", func(t *testing.T) {
+			t.Parallel()
+			assert.Len(t, splitConcerns("## A\n```\n## B"), 2)
+		})
+	})
+}
+
+func Test_codeEnd(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("同じ記号の、同じ長さ以上の行までを数える", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, 5, codeEnd([]string{"````md", "~~~~", "```", "```` a", "````` ", "後"}))
+			assert.Equal(t, 2, codeEnd([]string{"  ~~~ a`b", "~~~\r"}))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("囲みで始まらないか、閉じていなければ0", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Zero(t, codeEnd([]string{"本文", "```"}))
+			assert.Zero(t, codeEnd([]string{"```a```", "```"}))
+			assert.Zero(t, codeEnd([]string{"```", "本文"}))
 		})
 	})
 }
