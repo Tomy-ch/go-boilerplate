@@ -14,6 +14,7 @@ import (
 
 	"go-boilerplate/pkg/exec"
 	mock_exec "go-boilerplate/pkg/exec/mock"
+	"go-boilerplate/pkg/xerrors"
 	"go-boilerplate/scripts/agent/closed-loop/issue"
 	"go-boilerplate/scripts/agent/closed-loop/reading"
 	"go-boilerplate/scripts/agent/closed-loop/send"
@@ -260,7 +261,17 @@ func Test_deliver(t *testing.T) {
 
 			retry := sendOptions{retry: "w1", noSummary: true, transcripts: projectsOf(env)}
 
-			require.NoError(t, deliver(t.Context(), retry, env, &bytes.Buffer{}))
+			var err error
+
+			retryWhileBusy(t, func() bool {
+				var errOut bytes.Buffer
+
+				env.errOut = &errOut
+				err = deliver(t.Context(), retry, env, &bytes.Buffer{})
+
+				return errOut.String() == send.ErrBusy.Error()+"。\n"
+			})
+			require.NoError(t, err)
 			assert.Contains(t, s.body, "\nsummary_state: disabled\n")
 			assert.Zero(t, s.count("claude"))
 		})
@@ -291,7 +302,16 @@ func Test_deliver(t *testing.T) {
 			env, _ := sendEnvironment(t)
 			require.NoError(t, deliver(t.Context(), sendOptions{}, env, &bytes.Buffer{}))
 
-			lock, err := send.Lock(recordsOf(env))
+			var (
+				lock *os.File
+				err  error
+			)
+
+			retryWhileBusy(t, func() bool {
+				lock, err = send.Lock(recordsOf(env))
+
+				return xerrors.Is(err, send.ErrBusy)
+			})
 			require.NoError(t, err)
 			require.NoError(t, lock.Close())
 		})
@@ -560,6 +580,13 @@ func sendOptionsError(args ...string) error {
 	_, err := parseSendOptions(args)
 
 	return err
+}
+
+// retryWhileBusy は、attempt が使用中を返す間だけやり直します。並行するテストが作る子プロセスは、exec するまで
+// 記述子の複製を持つので、放したロックが短い間だけ使用中に見えます。
+func retryWhileBusy(t *testing.T, attempt func() (busy bool)) {
+	t.Helper()
+	require.Eventually(t, func() bool { return !attempt() }, 20*time.Second, 10*time.Millisecond, "放したはずのロックが使用中のままです")
 }
 
 func projectsOf(env environment) string { return filepath.Join(env.home, ".claude", "projects") }

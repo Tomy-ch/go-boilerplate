@@ -8,7 +8,9 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
+	"go-boilerplate/pkg/xerrors"
 	"go-boilerplate/scripts/agent/closed-loop/window"
 
 	"github.com/stretchr/testify/assert"
@@ -59,9 +61,7 @@ func TestLock(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, first.Close())
 
-			second, err := Lock(records)
-			require.NoError(t, err)
-			require.NoError(t, second.Close())
+			require.NoError(t, lockReleased(t, records).Close())
 			assert.FileExists(t, records.Lock)
 		})
 	})
@@ -105,9 +105,7 @@ func TestLock(t *testing.T) {
 			require.NoError(t, input.Close())
 			require.NoError(t, child.Wait())
 
-			next, err := Lock(records)
-			require.NoError(t, err)
-			require.NoError(t, next.Close())
+			require.NoError(t, lockReleased(t, records).Close())
 		})
 
 		t.Run("ロックのファイルがリンクなら、先のファイルをロックしない", func(t *testing.T) {
@@ -601,4 +599,24 @@ func put(t *testing.T, file, content string) {
 
 	require.NoError(t, os.MkdirAll(filepath.Dir(file), 0o700))
 	require.NoError(t, os.WriteFile(file, []byte(content), 0o600))
+}
+
+// lockReleased は、放されたロックを、使用中の間だけやり直して取ります。並行するテストが作る子プロセスは、exec するまで
+// 記述子の複製を持つので、放したロックが短い間だけ使用中に見えます。
+func lockReleased(t *testing.T, records window.Records) *os.File {
+	t.Helper()
+
+	var (
+		file *os.File
+		err  error
+	)
+
+	require.Eventually(t, func() bool {
+		file, err = Lock(records)
+
+		return !xerrors.Is(err, ErrBusy)
+	}, 20*time.Second, 10*time.Millisecond, "放したはずのロックが使用中のままです")
+	require.NoError(t, err)
+
+	return file
 }
