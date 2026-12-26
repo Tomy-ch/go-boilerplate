@@ -60,7 +60,7 @@ func newQuietFixture(t *testing.T) quietFixture {
 func readText(t *testing.T, path string) string {
 	t.Helper()
 
-	content, err := os.ReadFile(path) //nolint:gosec // テスト内で組み立てたパス
+	content, err := fs.ReadFile(os.DirFS(filepath.Dir(path)), filepath.Base(path))
 	require.NoError(t, err)
 
 	return string(content)

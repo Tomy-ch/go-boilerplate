@@ -58,19 +58,18 @@ func checkLocalized(t *testing.T, root string) (int, string, string) {
 	env := []string{
 		"PATH=" + os.Getenv("PATH"), "HOME=" + root, "GIT_CONFIG_NOSYSTEM=1",
 		"MODULE=example-module", "REPOSITORY=Example-Org/example-repo", "APP_NAME=example-app",
+		"SCRIPT=" + script,
 	}
 
-	for _, args := range [][]string{{"init", "--quiet"}, {"add", "--all", "--force"}} {
-		cmd := exec.CommandContext(t.Context(), "git", args...) //nolint:gosec // 引数はすぐ上の固定値
-		cmd.Dir, cmd.Env = root, env
+	index := exec.CommandContext(t.Context(), "bash", "-c", "git init --quiet && git add --all --force")
+	index.Dir, index.Env = root, env
 
-		output, err := cmd.CombinedOutput()
-		require.NoError(t, err, string(output))
-	}
+	output, err := index.CombinedOutput()
+	require.NoError(t, err, string(output))
 
 	var stdout, stderr bytes.Buffer
 
-	cmd := exec.CommandContext(t.Context(), "bash", script) //nolint:gosec // このフォルダにあるスクリプト
+	cmd := exec.CommandContext(t.Context(), "bash", "-c", `exec bash "$SCRIPT"`)
 	cmd.Dir, cmd.Env = root, env
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 
