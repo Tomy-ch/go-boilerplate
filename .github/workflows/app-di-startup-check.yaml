@@ -5,7 +5,7 @@ on:
   pull_request:
     paths:
       - '.github/workflows/app-di-startup-check.yaml'
-      - 'scripts/app-boot-check.sh'
+      - 'scripts/app/app-boot-check/**'
       - 'cmd/**.go'
       - 'internal/**.go'
       - 'pkg/**.go'
@@ -140,4 +140,4 @@ jobs:
         run: go run ./cmd/ realtime-init
 
       - name: Boot the server
-        run: bash scripts/app-boot-check.sh
+        run: go run ./scripts/app/app-boot-check

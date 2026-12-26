@@ -14,7 +14,7 @@ case "$#:${1-}" in
     ;;
 esac
 
-root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd -P)
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd -P)
 export MISE_AUTO_INSTALL=false
 export MISE_SELF_UPDATE_AUTO=false
 

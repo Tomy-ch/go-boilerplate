@@ -51,9 +51,11 @@ docs/portal/index.html
 # 追跡してよい実行ファイルはここに 1 つも無い。一覧は `scripts/**/main.go` の親ディレクトリ名で、
 # ツールを足したらここにも足す（総当たりで無視すると、拡張子を持たない makefile まで巻き込む）。
 /actions-shellcheck
+/app-boot-check
 /base-branch
 /cover-gate
 /egress
+/entrypoint-boot-check
 /genctxkey
 /go-cooldown
 /graphify-check

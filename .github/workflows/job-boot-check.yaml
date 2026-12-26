@@ -5,7 +5,7 @@ on:
   pull_request:
     paths:
       - '.github/workflows/job-boot-check.yaml'
-      - 'scripts/entrypoint-boot-check.sh'
+      - 'scripts/app/entrypoint-boot-check/**'
       - 'cmd/**.go'
       - 'internal/**.go'
       - 'pkg/**.go'
@@ -117,4 +117,4 @@ jobs:
 
       # Boot with a non-existent job name so this check does not depend on any sample job name.
       - name: Boot job entrypoint and expect "unknown job"
-        run: bash scripts/entrypoint-boot-check.sh job
+        run: go run ./scripts/app/entrypoint-boot-check job
