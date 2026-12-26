@@ -15,7 +15,7 @@ secret-scan:
 # push の一覧として読む。
 secret-scan-push: REMOTE ?= origin
 secret-scan-push:
-	@go run ./scripts/push-additions -remote '$(REMOTE)' -- \
+	@go run ./scripts/workflow/push-additions -remote '$(REMOTE)' -- \
 		docker compose run --rm -T go_tool_runner make secret-scan-push-ci
 
 # -----CI内で実行するコマンド群-----

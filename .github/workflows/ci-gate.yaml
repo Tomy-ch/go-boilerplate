@@ -17,7 +17,7 @@ concurrency:
 jobs:
   ci-gate:
     runs-on: ubuntu-latest
-    # Above completionLimit in scripts/pr-checks/gate.go, so the gate reports before the runner stops it.
+    # Above completionLimit in scripts/workflow/pr-checks/gate.go, so the gate reports before the runner stops it.
     timeout-minutes: 70
     steps:
       - name: Harden the runner
@@ -80,10 +80,10 @@ jobs:
 
       - name: Verify the declarations against the repository
         shell: bash
-        run: go run ./scripts/pr-checks check
+        run: go run ./scripts/workflow/pr-checks check
 
       - name: Wait for the declared checks
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: go run ./scripts/pr-checks gate
+        run: go run ./scripts/workflow/pr-checks gate

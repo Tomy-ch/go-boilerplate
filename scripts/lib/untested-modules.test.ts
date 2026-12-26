@@ -5,7 +5,7 @@ import { ENTRYPOINT_PATTERNS, EXCLUDED_FROM_CHECKS, NON_DECIDING_MODULES } from 
 describe("ENTRYPOINT_PATTERNS", () => {
   describe("正常系", () => {
     it("判定を持たない CLI 入口のパターンを列挙する", () => {
-      expect(ENTRYPOINT_PATTERNS).toEqual(["*/index.ts", "*/*/index.ts", "portal/gen-*.ts"]);
+      expect(ENTRYPOINT_PATTERNS).toEqual(["*/index.ts", "*/*/index.ts"]);
     });
   });
 

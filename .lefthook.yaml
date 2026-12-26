@@ -29,7 +29,7 @@ pre-push:
       glob:
         - ".github/workflows/*.{yml,yaml}"
         - ".github/egress.toml"
-        - "scripts/egress/*.go"
+        - "scripts/workflow/egress/*.go"
         - ".makefiles/github/egress.mk"
       run: make egress-check
 
