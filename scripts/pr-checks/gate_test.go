@@ -96,7 +96,10 @@ func newTestGate(t *testing.T, s scenario, required ...string) (*gate, *fakeCloc
 				"pullRequest": s.state(elapsed),
 			}}})
 		case "/repos/" + testRepository + "/actions/runs":
-			runs := s.runs(elapsed)
+			var runs []workflowRun
+			if r.URL.Query().Get("head_sha") == headSHA {
+				runs = s.runs(elapsed)
+			}
 			writeJSON(w, map[string]any{"total_count": len(runs), "workflow_runs": runs})
 		default:
 			writeJSON(w, map[string]any{"jobs": s.jobs})
@@ -203,12 +206,13 @@ func Test_gate_wait(t *testing.T) {
 			assert.True(t, got.passed())
 		})
 
-		t.Run("待つ検査が無くても緑を返す", func(t *testing.T) {
+		t.Run("待つ検査が無くても 2 分までは緑を返さない", func(t *testing.T) {
 			t.Parallel()
-			g, _ := newTestGate(t, scenario{runs: always(), state: steady(openState())})
+			g, fake := newTestGate(t, scenario{runs: always(), state: steady(openState())})
 			got, err := g.wait(t.Context())
 			require.NoError(t, err)
 			assert.True(t, got.passed())
+			assert.Equal(t, earliestVerdict, fake.current.Sub(testStart))
 		})
 	})
 
@@ -711,12 +715,12 @@ func Test_workflowRun_startedFor(t *testing.T) {
 
 		t.Run("action が _ を含む語でも true", func(t *testing.T) {
 			t.Parallel()
-			assert.True(t, started("pr=7 base="+mainLine+" action=ready_for_review"))
+			assert.True(t, started(strings.Replace(testTitle(testNumber, mainLine), "opened", "ready_for_review", 1)))
 		})
 
 		t.Run("番号の頭に 0 があれば false", func(t *testing.T) {
 			t.Parallel()
-			assert.False(t, started("pr=07 base="+mainLine+" action=opened"))
+			assert.False(t, started(strings.Replace(testTitle(testNumber, mainLine), "pr=7", "pr=07", 1)))
 		})
 
 		t.Run("base の前の部分だけが同じなら false", func(t *testing.T) {
@@ -731,12 +735,12 @@ func Test_workflowRun_startedFor(t *testing.T) {
 
 		t.Run("action の値が無ければ false", func(t *testing.T) {
 			t.Parallel()
-			assert.False(t, started("pr=7 base="+mainLine+" action="))
+			assert.False(t, started(strings.TrimSuffix(testTitle(testNumber, mainLine), "opened")))
 		})
 
 		t.Run("action の項が無ければ false", func(t *testing.T) {
 			t.Parallel()
-			assert.False(t, started("pr=7 base="+mainLine))
+			assert.False(t, started(strings.TrimSuffix(testTitle(testNumber, mainLine), " action=opened")))
 		})
 
 		t.Run("決めた形でない題は false", func(t *testing.T) {
