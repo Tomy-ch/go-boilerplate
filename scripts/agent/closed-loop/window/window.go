@@ -290,7 +290,7 @@ func (w Window) SubstantiveMarks() []string {
 }
 
 // IsSubstantive は、送るに値する窓かどうかを返します。開始と終了のほかの打刻があるか、activity に発話、
-// ツールの呼び出しか失敗、中断のどれかがあれば真です。activity が nil なら打刻だけで決めます。空の窓を送ると、公開の issue に残って手でしか消せません。
+// ツールの呼び出しか失敗、中断のどれかがあれば真です。activity が nil なら打刻だけで決めます。
 func (w Window) IsSubstantive(activity *event.Facts) bool {
 	if len(w.SubstantiveMarks()) > 0 {
 		return true

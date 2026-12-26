@@ -11,6 +11,9 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
+// quotedText は、引用とみなす長さの上限を超える発話です。
+const quotedText = "違う、この設定は本番の接続先を指しているので先に確認してほしいこの設定は本番の接続先を指しているので先に確認してほしい"
+
 func TestPublishableObservation(t *testing.T) {
 	t.Parallel()
 
@@ -544,9 +547,6 @@ func Test_oneOf(t *testing.T) {
 		})
 	})
 }
-
-// quotedText は、引用とみなす長さの上限を超える発話です。
-const quotedText = "違う、この設定は本番の接続先を指しているので先に確認してほしいこの設定は本番の接続先を指しているので先に確認してほしい"
 
 func part(text string, from, to int) string {
 	return string([]rune(text)[from:to])

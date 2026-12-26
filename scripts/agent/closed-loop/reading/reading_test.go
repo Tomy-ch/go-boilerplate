@@ -11,6 +11,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+var (
+	errModel = xerrors.New("モデルの失敗")
+	clients  = []event.Client{event.Claude}
+	spoken   = []event.Event{said(150, "違う、合成の作業記録です"), said(160, "進めてください")}
+)
+
 func TestSummarize(t *testing.T) {
 	t.Parallel()
 
@@ -113,12 +119,6 @@ func TestSummarize(t *testing.T) {
 		})
 	})
 }
-
-var (
-	errModel = xerrors.New("モデルの失敗")
-	clients  = []event.Client{event.Claude}
-	spoken   = []event.Event{said(150, "違う、合成の作業記録です"), said(160, "進めてください")}
-)
 
 func windowOf(client string) issue.Observation {
 	return issue.Observation{WindowID: "w1", Client: client}

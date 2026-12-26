@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"os"
+	osexec "os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
@@ -128,4 +129,149 @@ func Test_feed(t *testing.T) {
 			}
 		})
 	})
+}
+
+func Test_launch(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("渡された環境変数とロックで動くRunnerを作る", func(t *testing.T) {
+			t.Parallel()
+
+			lock := lockFile(t)
+
+			assert.Equal(t, silent{environ: []string{"A=1"}, lock: lock}, launch([]string{"A=1"}, lock))
+		})
+	})
+}
+
+func Test_silent_Output(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("渡された場所と環境変数で実行し、標準エラーを捨てる", func(t *testing.T) {
+			t.Parallel()
+
+			dir, err := filepath.EvalSymlinks(t.TempDir())
+			require.NoError(t, err)
+
+			got, err := silent{environ: []string{"A=1", "PATH=" + os.Getenv("PATH")}}.Output(
+				t.Context(), dir, []string{"B=2"}, "sh", []string{"-c", `echo 理由 >&2; pwd -P; printf '%s%s%s' "$A" "$B" "$HOME"`},
+			)
+
+			require.NoError(t, err)
+			assert.Equal(t, dir+"\n12", string(got))
+		})
+
+		t.Run("環境変数を渡されなければ、このプロセスのものを使う", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := silent{}.Output(t.Context(), t.TempDir(), nil, "sh", []string{"-c", `printf '%s' "$PATH"`})
+
+			require.NoError(t, err)
+			assert.Equal(t, os.Getenv("PATH"), string(got))
+		})
+
+		t.Run("ロックを子プロセスに持たせる", func(t *testing.T) {
+			t.Parallel()
+
+			lock := lockFile(t)
+
+			_, err := silent{lock: lock}.Output(t.Context(), t.TempDir(), nil, "sh", []string{"-c", "echo held >&3"})
+			require.NoError(t, err)
+
+			content, err := os.ReadFile(lock.Name())
+			require.NoError(t, err)
+			assert.Equal(t, "held\n", string(content))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("コマンドが無ければ、名前を示して失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := silent{}.Output(t.Context(), t.TempDir(), nil, "no-such-command", nil)
+
+			require.ErrorIs(t, err, osexec.ErrNotFound)
+			require.ErrorContains(t, err, "no-such-command に失敗しました")
+		})
+	})
+}
+
+func Test_capture(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("標準出力を返す", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := capture(t.Context(), osexec.CommandContext(t.Context(), "echo", "a"))
+
+			require.NoError(t, err)
+			assert.Equal(t, "a\n", string(got))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("失敗したら、途中までの出力を返さない", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := capture(t.Context(), osexec.CommandContext(t.Context(), "sh", "-c", "echo a; exit 3"))
+
+			require.ErrorContains(t, err, "exit status 3")
+			assert.Nil(t, got)
+		})
+	})
+}
+
+func Test_withoutGit(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("GIT_で始まるものだけを除き、渡された環境変数を変えない", func(t *testing.T) {
+			t.Parallel()
+
+			environ := []string{"GIT_DIR=/other", "PATH=/bin", "GIT_WORK_TREE=/other", "MY_GIT_DIR=a", "GITHUB=b"}
+
+			assert.Equal(t, []string{"PATH=/bin", "MY_GIT_DIR=a", "GITHUB=b"}, withoutGit(environ))
+			assert.Equal(t, "GIT_DIR=/other", environ[0])
+		})
+
+		t.Run("偽の場所を指す環境変数があっても、-Cの場所を調べる", func(t *testing.T) {
+			t.Parallel()
+
+			dir, err := filepath.EvalSymlinks(t.TempDir())
+			require.NoError(t, err)
+			require.NoError(t, osexec.CommandContext(t.Context(), "git", "init", "-q", dir).Run())
+
+			environ := append(withoutGit(os.Environ()), "GIT_DIR=/nonexistent")
+
+			got, err := silent{environ: withoutGit(environ)}.Output(t.Context(), dir, nil, "git", []string{"-C", dir, "rev-parse", "--show-toplevel"})
+
+			require.NoError(t, err)
+			assert.Equal(t, dir+"\n", string(got))
+		})
+	})
+}
+
+func lockFile(t *testing.T) *os.File {
+	t.Helper()
+
+	file, err := os.Create(filepath.Join(t.TempDir(), "lock"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = file.Close() })
+
+	return file
 }

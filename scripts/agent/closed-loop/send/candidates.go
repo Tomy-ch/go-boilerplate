@@ -48,6 +48,11 @@ type existing struct {
 // candidates は、窓の ID から、その ID が書かれた Issue への対応です。
 type candidates map[string][]existing
 
+// label は、Issue のラベルです。
+type label struct {
+	Name *string `json:"name"`
+}
+
 // parseCandidates は、gh の --slurp の出力を読みます。1 件でも形が崩れていれば失敗します。読めない一覧を空と扱うと、
 // 既にある Issue をもう一度作るためです。
 func parseCandidates(output string) (candidates, error) {
@@ -127,11 +132,6 @@ func parseListed(row json.RawMessage) (listed, bool, error) {
 	}
 
 	return item, true, nil
-}
-
-// label は、Issue のラベルです。
-type label struct {
-	Name *string `json:"name"`
 }
 
 // identify は、Issue の件名と観測ブロックに書かれた窓の ID と、読み返せた観測を返します。観測は、ブロックが 1 つで、

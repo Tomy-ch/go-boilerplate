@@ -10,11 +10,11 @@ import (
 )
 
 var (
-	errMismatch     = xerrors.New("指定した窓とセッションが一致しません")
-	errOpen         = xerrors.New("窓が閉じていません")
-	errUnreadable   = xerrors.New("窓に読める記録がありません")
-	errUnpublishabl = xerrors.New("計測値に決めた形でない行があるため、要約しません")
-	errNoSummary    = xerrors.New("要約がありません")
+	errMismatch      = xerrors.New("指定した窓とセッションが一致しません")
+	errOpen          = xerrors.New("窓が閉じていません")
+	errUnreadable    = xerrors.New("窓に読める記録がありません")
+	errUnpublishable = xerrors.New("計測値に決めた形でない行があるため、要約しません")
+	errNoSummary     = xerrors.New("要約がありません")
 )
 
 // Preview は、窓 windowID を model で要約します。送出はせず、状態も書きません。
@@ -34,7 +34,7 @@ func Preview(windows []window.Window, windowID, sessionID string, observer Obser
 	}
 
 	if !reading.PublishableObservation(target.observation.Block()) {
-		return nil, errUnpublishabl
+		return nil, errUnpublishable
 	}
 
 	summary, state := reading.Summarize(target.observation, target.events, []event.Client{event.Claude, event.Codex}, model)

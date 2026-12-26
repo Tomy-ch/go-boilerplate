@@ -37,7 +37,8 @@ var (
 
 // 次の式は、rewrite が各位置から当てるので、先頭に固定します。
 var (
-	threadStart    = regexp.MustCompile(`^(?:` + foldASCII("www") + `\.)?` + githubHost + `(/[\w.-]+/[\w.-]+/(?:` + foldASCII("issues") + `|` + foldASCII("pull") + `|` + foldASCII("discussions") + `)/[0-9])`)
+	threadStart = regexp.MustCompile(`^(?:` + foldASCII("www") + `\.)?` + githubHost + `(/[\w.-]+/[\w.-]+/(?:` +
+		foldASCII("issues") + `|` + foldASCII("pull") + `|` + foldASCII("discussions") + `)/[0-9])`)
 	githubURLStart = regexp.MustCompile(`^` + githubURL)
 	urlStart       = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9+.-]*://[^\t\n\v\f\r ()<>` + "`" + `"'\x{80}-\x{10FFFF}]+`)
 	referenceStart = regexp.MustCompile(`^([\w-]+/[\w.-]+)#([0-9]+)`)

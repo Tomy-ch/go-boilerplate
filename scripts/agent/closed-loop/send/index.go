@@ -74,7 +74,7 @@ func parseEntry(item map[string]json.RawMessage) (entry, error) {
 		}
 	}
 
-	content, _ := json.Marshal(item) // 読めた JSON の符号化は失敗しない
+	content, _ := json.Marshal(item) //nolint:errchkjson // 読めた JSON の符号化は失敗しない
 
 	var e entry
 	if err := json.Unmarshal(content, &e); err != nil {
