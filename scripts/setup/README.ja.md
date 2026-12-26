@@ -12,7 +12,7 @@
 |`replace-repository-reference/`|README と OpenAPI の GitHub リポジトリ参照を置換 <!-- setup-localize:line -->|
 |`replace-codeowners/`|`.github/CODEOWNERS` の全ルールの所有者を置換。コメント行は記載例を保つため対象外で、所有者欄を判定できないルール行は書き換えずに報告する。 <!-- setup-localize:line -->|
 |`remove-sample-api/`|サンプルAPI(`user`/`prefecture`/`product`/`order`)を削除。`sample-manifest.ts` に宣言したパスを削除し、共有 DI モジュールと `openapi.yaml` の `sample-api` マーカーブロックを除去する。再生成・整形・Lint まで行うには `make setup-remove-sample-api` 経由で実行する。 <!-- sample-api:line -->|
-|`remove-doc-language/`|ドキュメント / スキルの対訳ペアを 1 言語へ畳む（`--lang en\|ja\|both`）。`en` は `*.ja.md` を全削除し、`ja` は対訳を正本の名前へ改名して正本のフロントマターを移植する（`SKILL.md` が読み込み可能なまま保たれる）。`both` は対訳を残してマーカーだけを解決する —— 選び終えたツリーに宣言が残ると、まだ選べると読み違えるためである。対訳規約を説明している散文は機械的に畳まず、`doc-pair` マーカーか `language-manifest.ts` の宣言が持つ。宣言の無い行に当たると 1 バイトも書かずに中止する。 <!-- lang-choice:line -->|
+|`remove-doc-language/`|ドキュメント / スキルの対訳ペアを 1 言語へ畳む（`--lang en\|ja\|both`）。`en` は `*.ja.md` を全削除し、`ja` は対訳を正本の名前へ改名して正本のフロントマターを移植する（`SKILL.md` が読み込み可能なまま保たれる）。`both` は対訳を残してマーカーだけを解決する —— 選び終えたツリーに宣言が残ると、まだ選べると読み違えるためである。対訳規約を説明している散文は機械的に畳まず、`doc-pair` マーカーか `manifest.go` の宣言が持つ。宣言の無い行に当たると 1 バイトも書かずに中止する。 <!-- lang-choice:line -->|
 
 すべての setup スクリプトはプレビュー用の `--dry-run` をサポートしています。
 <!-- sample-api:begin -->
