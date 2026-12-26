@@ -1,4 +1,5 @@
 name: Doc Language Removal Check
+run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', github.event.pull_request.number, github.base_ref, github.event.action) || github.workflow }}
 
 # `make setup-remove-doc-language` が主張どおりに動くことを検証する。
 #
@@ -10,9 +11,8 @@ name: Doc Language Removal Check
 # ペア検査・skill-lint の SKILL.ja.md 必須）はマーカーで落としており、落とし損ねは撤去した人の
 # 手元で初めて赤くなる。ここで先に踏んでおく。
 #
-# `ja` にはもう 1 つ、この経路でしか現れない退行がある。対訳は本文しか持たないので、正本の
-# フロントマターを移植し損ねると、日本語を選んだだけでスキルが 1 本残らず読み込まれなくなる。
-# ファイルは全て在るので、検査を書かない限り誰も気づけない。
+# `ja` 経路でしか出ない退行（フロントマターの移植漏れ）は、ステップ
+# `Every skill still carries its frontmatter` が検査する。
 
 on:
   push:
@@ -23,13 +23,27 @@ on:
       - production
     paths:
       - '.github/workflows/doc-language-removal-check.yaml'
-      - 'scripts/setup/remove-doc-language/**'
-      - 'scripts/setup/lib/**'
+      - 'scripts/setup/**'
+      - 'scripts/lint/**'
+      - 'scripts/lib/reporoot/**'
       - 'scripts/package.json'
       - 'scripts/pnpm-lock.yaml'
       - '.makefiles/**'
       - 'makefile'
       - 'docs/portal/manifest.yaml'
+      - '.gitignore'
+      - '.gitleaksignore'
+      - '.graphifyignore'
+      - '.github/egress.toml'
+      - 'sonar-project.properties'
+      - '.agents/closed-loop/skill-meta.yaml'
+      - '.github/workflows/sync-versions-check.yaml'
+      - '.github/workflows/setup-scripts-check.yaml'
+      - 'scripts/docs/portal/**'
+      - 'pkg/exec/**'
+      - 'pkg/xerrors/**'
+      - 'go.mod'
+      - 'go.sum'
       - '**/*.md'
   pull_request:
     paths:
@@ -37,14 +51,30 @@ on:
       - 'mise.toml'
       - 'mise.tool.toml'
       - '.github/workflows/doc-language-removal-check.yaml'
-      - 'scripts/setup/remove-doc-language/**'
-      - 'scripts/setup/lib/**'
+      - 'scripts/setup/**'
+      - 'scripts/lint/**'
+      - 'scripts/lib/reporoot/**'
       - 'scripts/package.json'
       - 'scripts/pnpm-lock.yaml'
       - '.makefiles/**'
       - 'makefile'
       - 'docs/portal/manifest.yaml'
+      - '.gitignore'
+      - '.gitleaksignore'
+      - '.graphifyignore'
+      - '.github/egress.toml'
+      - 'sonar-project.properties'
+      - '.agents/closed-loop/skill-meta.yaml'
+      - '.github/workflows/sync-versions-check.yaml'
+      - '.github/workflows/setup-scripts-check.yaml'
+      - 'scripts/docs/portal/**'
+      - 'pkg/exec/**'
+      - 'pkg/xerrors/**'
+      - 'go.mod'
+      - 'go.sum'
       - '**/*.md'
+      - '.github/settings/checks.json'
+      - 'scripts/workflow/pr-checks/**'
   workflow_dispatch:
 
 permissions:
@@ -62,11 +92,7 @@ jobs:
       contents: read
 
     env:
-      # 残存検査から外す生成物。検査の主題は「畳んだ結果ツリーが辻褄の合う状態か」で、生成物は
-      # 正本ではなく、畳んだあと各生成ターゲット（`gen-docs` / `gen-portal-build` / `gen-godoc` /
-      # `gen-api-docs` / `graphify-update` など）が正本から作り直す。撤去ツールが走査から外す
-      # `doc-language.ts` の `EXCLUDED_PREFIXES` の生成物に、portal の配信物と OpenAPI の出力を
-      # 足した集合である。
+      # 残存検査から外す生成物。言語を選んだ後に、正本から作り直す。
       GENERATED_EXCLUDES: >-
         :!docs/portal/dist
         :!docs/portal/guides
@@ -134,6 +160,12 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+          cache: false
 
       - name: Setup mise and required tools
         uses: ./.github/actions/setup-mise
@@ -281,10 +313,63 @@ jobs:
       - name: The folded repository is green
         run: |
           set -euo pipefail
+          make pr-checks-check
           make md-markdownlint-ci
-          pnpm --dir scripts run tsx scripts/skill-lint
-          pnpm --dir scripts run tsx scripts/doc-ref-lint
-          pnpm --dir scripts run tsx scripts/premise-lint
+          go run ./scripts/lint/skill-lint
+          go run ./scripts/lint/doc-ref-lint
+          go run ./scripts/lint/premise-lint # boilerplate-only:line
+          go test ./scripts/lint/... ./scripts/setup/...
+          if git cat-file -e "${GITHUB_SHA}:scripts/setup/remove-boilerplate-identity" 2>/dev/null; then
+            make setup-remove-boilerplate-identity DRY_RUN=1
+          fi
           pnpm --dir scripts run typecheck
           pnpm --dir scripts test
+          REQUIRE_NODE=1 go test ./scripts/docs/portal/
+        shell: bash
+
+      # The unit tests use fixtures, so only this step shows that the manifest left by the removal
+      # still builds, and builds in the chosen language.
+      - name: The portal still builds in the chosen language
+        env:
+          PORTAL_DOCS_DIR: ${{ runner.temp }}/lang-fold-portal
+          EXPECTED: ${{ matrix.lang == 'ja' && 'ja' || 'en' }}
+          JAPANESE_SECTIONS: ${{ matrix.lang == 'en' && '0' || '1' }}
+        run: |
+          set -euo pipefail
+          cp -R docs "${PORTAL_DOCS_DIR}"
+          make gen-portal-docs-ci
+          make gen-portal-build-ci
+          grep -F "<html lang=\"${EXPECTED}\">" "${PORTAL_DOCS_DIR}/portal/index.html"
+          FOUND=$({ grep -oF '<section id="ja" lang="ja">' "${PORTAL_DOCS_DIR}/portal/index.html" || true; } | wc -l | tr -d ' ')
+          if [ "${FOUND}" != "${JAPANESE_SECTIONS}" ]; then
+            echo "::error::expected ${JAPANESE_SECTIONS} Japanese section(s) in the index, found ${FOUND}"
+            exit 1
+          fi
+        shell: bash
+
+      # `both` folds nothing, so it can still run after the identity removal, which takes the marker
+      # baseline away. Every step above starts from a tree that has it. Skipped where the identity
+      # removal has already run.
+      - name: Both languages also resolve after the identity removal
+        if: matrix.lang == 'both' && hashFiles('scripts/setup/remove-boilerplate-identity/main.go') != ''
+        run: |
+          set -euo pipefail
+          git switch --quiet --detach "${GITHUB_SHA}"
+          make setup-remove-boilerplate-identity
+          git add -A
+          git commit --quiet -m 'identity removed'
+          make setup-remove-doc-language LANG_CHOICE=both
+          go vet ./scripts/...
+          for gone in scripts/setup/remove-doc-language scripts/lint/marker-baseline; do
+            if [ -e "${gone}" ]; then
+              echo "::error::${gone} exists after both removals"
+              exit 1
+            fi
+          done
+          if [ -n "$(git status --porcelain)" ]; then
+            echo "::error::the removal left uncommitted changes"
+            git status --porcelain
+            exit 1
+          fi
+          echo "both after the identity removal: OK"
         shell: bash

@@ -18,26 +18,3 @@
 # 同じ <name>@<version> を複数の workspace が除外している場合でも、エントリは 1 つで足りる。
 # その場合は reason にそれぞれの実行場所を書く（tool-runner 内のビルド時か、配布物に同梱されて
 # 利用者の環境で動くのかで、免除の重みが変わるため）。
-
-"@typescript/typescript-aix-ppc64@7.1.2" = { expires = 2026-12-25, issue = 1673, reason = "scripts の CI・開発用型検査に限定。公開元の継続と npm 署名を確認、公開侵害報告なし。ソース由来の証明は未確認。前倒し採用を承認済み。" }
-"@typescript/typescript-android-arm64@7.1.2" = { expires = 2026-12-25, issue = 1673, reason = "scripts の CI・開発用型検査に限定。公開元の継続と npm 署名を確認、公開侵害報告なし。ソース由来の証明は未確認。前倒し採用を承認済み。" }
-"@typescript/typescript-darwin-arm64@7.1.2" = { expires = 2026-12-25, issue = 1673, reason = "scripts の CI・開発用型検査に限定。公開元の継続と npm 署名を確認、公開侵害報告なし。ソース由来の証明は未確認。前倒し採用を承認済み。" }
-"@typescript/typescript-darwin-x64@7.1.2" = { expires = 2026-12-25, issue = 1673, reason = "scripts の CI・開発用型検査に限定。公開元の継続と npm 署名を確認、公開侵害報告なし。ソース由来の証明は未確認。前倒し採用を承認済み。" }
-"@typescript/typescript-freebsd-arm64@7.1.2" = { expires = 2026-12-25, issue = 1673, reason = "scripts の CI・開発用型検査に限定。公開元の継続と npm 署名を確認、公開侵害報告なし。ソース由来の証明は未確認。前倒し採用を承認済み。" }
-"@typescript/typescript-freebsd-x64@7.1.2" = { expires = 2026-12-25, issue = 1673, reason = "scripts の CI・開発用型検査に限定。公開元の継続と npm 署名を確認、公開侵害報告なし。ソース由来の証明は未確認。前倒し採用を承認済み。" }
-"@typescript/typescript-linux-arm@7.1.2" = { expires = 2026-12-25, issue = 1673, reason = "scripts の CI・開発用型検査に限定。公開元の継続と npm 署名を確認、公開侵害報告なし。ソース由来の証明は未確認。前倒し採用を承認済み。" }
-"@typescript/typescript-linux-arm64@7.1.2" = { expires = 2026-12-25, issue = 1673, reason = "scripts の CI・開発用型検査に限定。公開元の継続と npm 署名を確認、公開侵害報告なし。ソース由来の証明は未確認。前倒し採用を承認済み。" }
-"@typescript/typescript-linux-loong64@7.1.2" = { expires = 2026-12-25, issue = 1673, reason = "scripts の CI・開発用型検査に限定。公開元の継続と npm 署名を確認、公開侵害報告なし。ソース由来の証明は未確認。前倒し採用を承認済み。" }
-"@typescript/typescript-linux-mips64el@7.1.2" = { expires = 2026-12-25, issue = 1673, reason = "scripts の CI・開発用型検査に限定。公開元の継続と npm 署名を確認、公開侵害報告なし。ソース由来の証明は未確認。前倒し採用を承認済み。" }
-"@typescript/typescript-linux-ppc64@7.1.2" = { expires = 2026-12-25, issue = 1673, reason = "scripts の CI・開発用型検査に限定。公開元の継続と npm 署名を確認、公開侵害報告なし。ソース由来の証明は未確認。前倒し採用を承認済み。" }
-"@typescript/typescript-linux-riscv64@7.1.2" = { expires = 2026-12-25, issue = 1673, reason = "scripts の CI・開発用型検査に限定。公開元の継続と npm 署名を確認、公開侵害報告なし。ソース由来の証明は未確認。前倒し採用を承認済み。" }
-"@typescript/typescript-linux-s390x@7.1.2" = { expires = 2026-12-25, issue = 1673, reason = "scripts の CI・開発用型検査に限定。公開元の継続と npm 署名を確認、公開侵害報告なし。ソース由来の証明は未確認。前倒し採用を承認済み。" }
-"@typescript/typescript-linux-x64@7.1.2" = { expires = 2026-12-25, issue = 1673, reason = "scripts の CI・開発用型検査に限定。公開元の継続と npm 署名を確認、公開侵害報告なし。ソース由来の証明は未確認。前倒し採用を承認済み。" }
-"@typescript/typescript-netbsd-arm64@7.1.2" = { expires = 2026-12-25, issue = 1673, reason = "scripts の CI・開発用型検査に限定。公開元の継続と npm 署名を確認、公開侵害報告なし。ソース由来の証明は未確認。前倒し採用を承認済み。" }
-"@typescript/typescript-netbsd-x64@7.1.2" = { expires = 2026-12-25, issue = 1673, reason = "scripts の CI・開発用型検査に限定。公開元の継続と npm 署名を確認、公開侵害報告なし。ソース由来の証明は未確認。前倒し採用を承認済み。" }
-"@typescript/typescript-openbsd-arm64@7.1.2" = { expires = 2026-12-25, issue = 1673, reason = "scripts の CI・開発用型検査に限定。公開元の継続と npm 署名を確認、公開侵害報告なし。ソース由来の証明は未確認。前倒し採用を承認済み。" }
-"@typescript/typescript-openbsd-x64@7.1.2" = { expires = 2026-12-25, issue = 1673, reason = "scripts の CI・開発用型検査に限定。公開元の継続と npm 署名を確認、公開侵害報告なし。ソース由来の証明は未確認。前倒し採用を承認済み。" }
-"@typescript/typescript-sunos-x64@7.1.2" = { expires = 2026-12-25, issue = 1673, reason = "scripts の CI・開発用型検査に限定。公開元の継続と npm 署名を確認、公開侵害報告なし。ソース由来の証明は未確認。前倒し採用を承認済み。" }
-"@typescript/typescript-win32-arm64@7.1.2" = { expires = 2026-12-25, issue = 1673, reason = "scripts の CI・開発用型検査に限定。公開元の継続と npm 署名を確認、公開侵害報告なし。ソース由来の証明は未確認。前倒し採用を承認済み。" }
-"@typescript/typescript-win32-x64@7.1.2" = { expires = 2026-12-25, issue = 1673, reason = "scripts の CI・開発用型検査に限定。公開元の継続と npm 署名を確認、公開侵害報告なし。ソース由来の証明は未確認。前倒し採用を承認済み。" }
-"typescript@7.1.2" = { expires = 2026-12-25, issue = 1673, reason = "scripts の CI・開発用型検査に限定。公開元の継続と npm 署名を確認、公開侵害報告なし。ソース由来の証明は未確認。前倒し採用を承認済み。" }

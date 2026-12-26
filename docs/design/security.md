@@ -56,7 +56,7 @@ Where each mechanism sits:
 | Release gates (`trivy-release-gate` / `osv-release-gate`) | Enforcement | Only on PRs into a deploy branch |
 | `dependency-review` | Enforcement | Evaluates only what the PR *adds* |
 | Secret scans (gitleaks / TruffleHog) | Enforcement | A committed secret is never an acceptable trade |
-| `zizmor` | Enforcement | High severity only; exceptions are file-scoped in `.github/zizmor.yml`. Also gates pre-commit, offline audits only |
+| `zizmor` | Enforcement | High severity only; exceptions live in `.github/zizmor.yml`, file-scoped except for one audit disabled as a whole. |
 | Reporting scanners (`trivy-fs` / `osv-scanner` / `govulncheck` / CodeQL) | Detection | Findings reach code scanning and the PR, but do not block |
 | `bullfrog` (`egress-policy: block`, `enable-sudo: false`) | Enforcement | Refuses runner-host egress outside the job's allowed domains and IPs, and without sudo refuses privileged containers and host-path mounts; [custom Docker bridges bypassed the host filter in a hosted-runner probe](../../.github/workflows/README.md#runner-hardening). `trufflehog` alone stays on `audit`, and the jobs declared in the SSOT keep sudo |
 | `CODEOWNERS` | Enforcement | The review requirement behind "this decision belongs to a role" |
@@ -240,8 +240,7 @@ reported by a bot afterwards.
 
 **`minimumReleaseAgeStrict: true` is what keeps the override a human's.** With it off, pnpm writes
 the exclusion itself and carries on — the resolver, not a person, decides to take a fresh publish.
-Strict mode turns that into a stop, on the same reasoning that puts install-shaped commands in
-`ask` rather than letting them run: the point of an override is that someone chose it.
+Strict mode turns that into a stop: the point of an override is that someone chose it.
 
 **An exclusion is dated debt whose removal date is load-bearing in both directions.** Deleting the
 entry before the window opens breaks every install; once the version ages past the cutoff the entry
@@ -250,7 +249,7 @@ where that package runs, and the date it becomes deletable — and that date is 
 rather than prose, because a date only a human reads is a date nobody re-reads.
 It lives in [`.github/pnpm-cooldown-bypass.toml`](../../.github/pnpm-cooldown-bypass.toml), the same
 shape as the `go-cooldown` / `tool-cooldown` bypass files, and
-[`scripts/pnpm-cooldown`](../../scripts/pnpm-cooldown) (`make pnpm-cooldown-check`) fails on an
+[`scripts/toolchain/pnpm-cooldown`](../../scripts/toolchain/pnpm-cooldown) (`make pnpm-cooldown-check`) fails on an
 exclusion with no entry, an entry that has expired or reaches beyond three months, an entry matching
 no exclusion, and an exclusion naming a version the lockfile no longer resolves. The deadline is kept
 out of `pnpm-workspace.yaml` deliberately: it means nothing to pnpm, so it has no claim on the file
@@ -285,7 +284,7 @@ past the window, not the newest release; when a pin deliberately trails it says 
 `python/graphify.in` is the PyPI instance of that convention.
 
 Freshness has no resolver-side enforcement here — `uv pip compile` will resolve a version published
-minutes ago without complaint. What enforces it is a repository gate, `scripts/tool-cooldown`, and
+minutes ago without complaint. What enforces it is a repository gate, `scripts/toolchain/tool-cooldown`, and
 unlike npm's audit-only counterpart it **fails the build**.
 
 Verified behaviour, not inference:
@@ -333,23 +332,21 @@ described here.
 The same tool also ships subcommands that write **project** scope: `graphify claude install`
 rewrites `CLAUDE.md`, `graphify codex install` rewrites `AGENTS.md`, and `graphify hook install`
 installs git hooks and a merge driver. A skill an agent can invoke therefore has a documented path
-to edit the very files that define what that agent may do, which is why those forms sit in
-`settings.json` rather than in prose alone.
+to edit the very files that define what that agent may do.
 
-They sit in **`ask`, not `deny`**, and as **patterns, not names**. `ask` because the goal is that no
-install happens without a human choosing it — not that installs are forbidden; a `deny` also blocks
-the legitimate case, and the user issues "use this tool" and "install this tool" as separate
-instructions (`AGENTS.md`, *Installing Things*). Patterns because the risky thing is the shape
-`<something> install`, not the platform names that happened to exist when the list was written:
-`graphify --help` grew to 20 `<platform> install` subcommands, and an enumeration written against an
-earlier release silently stops covering the new ones. A gate that decays without telling anyone is
-worse than a narrower gate that holds.
+**No permission entry stops them.** `settings.json` neither denies these commands nor asks before they
+run. A `deny` would also block the legitimate case. A prompt halts a session that nobody is watching,
+and the sessions here often run unattended. What holds instead is the rule in `AGENTS.md`, *Installing
+Things*: an agent runs an install-shaped command only when the user's own words name that installation.
+That is weaker than a gate, because it depends on the agent following it. What limits the damage is
+that the files these commands rewrite are tracked, so the change shows up in the diff and in review.
+What they write outside the repository shows up in neither.
 
 **A pin bump is therefore a review of the CLI surface, not just of the version number.** The window
 and the triage above answer "is this release trustworthy"; they say nothing about "does this release
-expose new commands that write to the repo". Read the new `--help` when raising the pin, and check
-that the patterns still cover what it can write. This is the failure mode that produced the
-enumeration gap in the first place — 198 releases in 117 days, each one able to add a subcommand.
+expose new commands that write to the repo". Read the new `--help` when raising the pin, and look for
+new commands that write to the repository or to the user's home. Each release can add one:
+`graphifyy` published 198 releases in 117 days.
 
 ## Application runtime
 
@@ -425,12 +422,17 @@ SessionStart hook, sends those excerpts from the window's verified Claude sessio
 external model without asking each time. `--no-summary` turns that off for a manual send or a
 retry; the hook has no such switch. The client runs outside the checkout, restricts normal customizations, tools and
 MCP, and filters candidates and output sections for secret patterns. Organization-managed settings
-may still apply. Before publication, URLs other than plain GitHub ones are omitted, and a section is
+may still apply. Before publication, URLs other than plain GitHub ones and the locations of local files are omitted, and a section is
 dropped when it repeats 40 consecutive characters of an excerpt, or the whole of a shorter one of at
 least 10. File paths, GitHub URLs, and short excerpts that are only a command do not count as
-quotation. Shorter quotations and paraphrases pass, and the pattern filter recognises credential shapes, not confidential meaning. Links to GitHub
+quotation. Shorter quotations and paraphrases pass, and the pattern filter recognises credential shapes, not confidential meaning. An option that carries a user name and password is refused whenever its value cannot be read plainly, even when it holds no secret. A local location is recognised by its form, so an unusual one can remain, and prose that follows it directly can be omitted with it. Links to GitHub
 threads are rewritten through `redirect.github.com`, and mentions are written so they notify nobody. An explicit preview displays the same reading
-locally without publishing. Update old checkouts to stop their old sender.
+locally without publishing. It also accepts a verified Codex session, whose excerpts then go to
+the same external model through the Claude CLI; default delivery never sends Codex excerpts. Update old checkouts to stop their old sender.
+
+Manual consolidation asks the same external model, under the same restrictions, to group the feedback
+issues. The title and body of every integration issue pass the same secret filter and rewriting before
+they are published. One that cannot be published stops the run before anything is written to GitHub.
 
 ## The developer endpoint
 

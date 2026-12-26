@@ -1,13 +1,12 @@
 ## Go言語のテスト関連のコマンド群
 .PHONY: go-test ## CI用のテスト実行（キャッシュ無効）
-.PHONY: go-test-cached ## ローカル用テスト実行（キャッシュ有効・pre-commit向け）
+.PHONY: go-test-cached ## ローカル用テスト実行（キャッシュ有効）
 .PHONY: go-test-arch ## アーキテクチャテストだけを実行（DB 不要・約 1 秒）
 .PHONY: gen-test-repo ## テストの実行とテストレポートの生成
 .PHONY: go-test-cover-ci ## CI用のカバレッジ付きテスト実行
 .PHONY: cover-gate ## 総カバレッジが閾値以上か検証（CIゲート）
 .PHONY: go-test-scripts ## CI用の scripts 配下ツールのテスト実行（キャッシュ無効）
-.PHONY: go-test-scripts-cached ## ローカル用の scripts 配下ツールのテスト実行（キャッシュ有効・pre-commit向け）
-.PHONY: cover-scripts ## scripts 配下ツールの総カバレッジを計測し、下限割れを警告する（失敗させない）
+.PHONY: cover-scripts ## scripts 配下ツールの総カバレッジを計測し、下限を割っていれば失敗する
 .PHONY: build-scripts ## scripts 配下ツールを scripts/bin/ へビルドする（手元で実バイナリを動かす用）
 .PHONY: go-test-fails ## go test のログから失敗だけを抜き出す（LOG= でログ指定、LOG=- で標準入力）
 
@@ -22,8 +21,7 @@ GO_TEST_EXCLUDE := /(gen|cmd|mock|apperror|scripts|node_modules)(/|$$)
 # （internal / pkg）で、GO_TEST_EXCLUDE が scripts を母数から外している。
 COVERAGE_THRESHOLD := 90
 
-# scripts/ 配下の開発ツールの下限。本体とは別の数値を別のプロファイルに対して張る。
-# ここが本体と同じ 1 本のゲートに乗ると、出荷物と無関係なツールの劣化がマージを止める。
+# scripts/ 配下の開発ツールの下限（計測は cover-scripts）。
 SCRIPTS_COVERAGE_THRESHOLD := 95
 
 # DB を使うテストはテスト用 DB の seed を fixture として読む。その seed の issuer はスロットのポートに
@@ -42,7 +40,7 @@ go-test-cached: require-db-owner
 	@$(GO_TEST_ENV) TGT_PKGS="$$(go list ./... | grep -Ev '$(GO_TEST_EXCLUDE)')"; \
 	$$GOBP_NICE go test $$TGT_PKGS -cover $$GO_TEST_P_FLAG
 
-# 実装中の反復用。DB を要さず約 1 秒で終わるので、go-lint-fast と対で checkpoint に回せる。
+# go-lint-fast と対の、手元の答えが要るときに使う軽い組。DB を要さず約 1 秒で終わる。
 # depguard が持てない検査（集約間 import の隔離など）はここが受け持つ。
 go-test-arch:
 	@$(LOAD_BAND); $$GOBP_NICE go test ./internal/architest/... -count=1
@@ -76,9 +74,6 @@ go-test-cover-ci:
 go-test-scripts:
 	@$(LOAD_BAND); $$GOBP_NICE go test ./scripts/... -race -count=1 $$GO_TEST_P_FLAG
 
-go-test-scripts-cached:
-	@$(LOAD_BAND); $$GOBP_NICE go test ./scripts/... $$GO_TEST_P_FLAG
-
 # 出力先を scripts/bin/ に固定する。`go build ./scripts/<tool>` をリポジトリ直下で叩くと
 # パッケージ名の実行ファイルがルートへ落ち、追跡対象外のまま数十 MB 残る。-o の付け忘れが
 # 起きないようターゲットへ寄せ、置き場所ごと .gitignore で無視する。
@@ -87,23 +82,20 @@ build-scripts:
 	@go build -o scripts/bin/ ./scripts/...
 	@echo "✅ ビルドが完了しました（scripts/bin/）。"
 
-# 判定は scripts/cover-gate（テストの当たる Go 側）が持つ。ここが渡すのはしきい値だけで、
+# 判定は scripts/lint/cover-gate（テストの当たる Go 側）が持つ。ここが渡すのはしきい値だけで、
 # 下限値そのものは docs/rules.md に紐づく設定なので make 側に残す。
 cover-gate:
-	@go run ./scripts/cover-gate -profile coverage.out -threshold $(COVERAGE_THRESHOLD)
+	@go run ./scripts/lint/cover-gate -profile coverage.out -threshold $(COVERAGE_THRESHOLD)
 
 # scripts 配下の計測は本体とはプロファイルを分ける。合流させると片方の劣化がもう片方の
-# 合否を動かすため、下限割れは -warn で警告に留める（CI では GITHUB_ACTIONS が立つので
-# ::warning:: アノテーションとして差分ビューに出る）。
+# 合否を動かし、片方の余裕がもう片方の下限割れを隠す。
 #
-# go test の出力は捨てないこと。-coverprofile はファイルへ書くため、標準出力に残るのは
-# サマリ行と、失敗したときのテスト名・差分だけで、後者はこのターゲットが落ちた理由を示す
-# 唯一の手掛かりになる。
+# go test の出力は捨てないこと。-coverprofile はファイルへ書くため、テストが失敗したときの
+# テスト名と差分は標準出力にしか残らない。
 cover-scripts:
-	@$(LOAD_BAND); $$GOBP_NICE go test ./scripts/... -coverprofile=coverage-scripts.out -covermode=atomic -count=1 $$GO_TEST_P_FLAG
-	@go run ./scripts/cover-gate -profile coverage-scripts.out -threshold $(SCRIPTS_COVERAGE_THRESHOLD) \
-		-warn $(if $(GITHUB_ACTIONS),-github,)
-	@rm -f coverage-scripts.out
+	@trap 'rm -f coverage-scripts.out' EXIT; $(LOAD_BAND); \
+	$$GOBP_NICE go test ./scripts/... -coverprofile=coverage-scripts.out -covermode=atomic -count=1 $$GO_TEST_P_FLAG && \
+	go run ./scripts/lint/cover-gate -profile coverage-scripts.out -threshold $(SCRIPTS_COVERAGE_THRESHOLD)
 
 # go test のログから、成功しか報告していない行を落とす。何を落とすか・なぜ捨てて安全かは
 # .makefiles/README.md の go-test-fails 行が所管する。ここに残すのは各段の前提だけ。

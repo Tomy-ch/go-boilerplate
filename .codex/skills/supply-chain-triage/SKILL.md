@@ -135,7 +135,7 @@ Restate these walls whenever applicable. Never suggest lowering any window.
 
 - pnpm `minimumReleaseAge`: the block also reaches `--frozen-lockfile` replay. A per-version
   `minimumReleaseAgeExclude` exists, but the score merely informs the caller's real choice.
-- PyPI `scripts/tool-cooldown`: the repository gate fails the build. Its only escape hatch is a
+- PyPI `scripts/toolchain/tool-cooldown`: the repository gate fails the build. Its only escape hatch is a
   dated `.github/tool-cooldown-bypass.toml` entry with `expires`, `issue`, and `reason`; the verdict
   belongs in `reason`, not as permission to create the entry.
 - `images-pin` rule 3: no aged digest exists, so even LOW leaves only waiting or a deliberate

@@ -7,7 +7,6 @@ on:
   workflow_run:
     workflows:
       - CodeQL Scan
-      - SonarQube Cloud Scan
       - ESLint Scan
       - Actions Static Analysis
       - SAST
@@ -103,7 +102,6 @@ jobs:
               'SAST': [{ name: 'SAST', artifact: 'opengrep', files: ['opengrep-summary.md', 'opengrep.sarif'] }],
               'Secret Scan': [{ name: 'Secret Scan', artifact: 'trivy-secret', files: ['trivy-secret-summary.md', 'trivy-secret.sarif'] }],
               'Secret Scan (TruffleHog)': [{ name: 'Secret Scan (TruffleHog)', artifact: 'trufflehog', files: ['trufflehog-summary.md'] }],
-              'SonarQube Cloud Scan': [{ name: 'SonarQube Cloud Scan', artifact: 'sonarqube', files: ['sonarqube-summary.md', 'sonarqube.sarif'] }],
               'Vulnerability Scan': [{ name: 'Vulnerability Scan', artifact: 'govulncheck', files: ['govulncheck-summary.md', 'govulncheck.json'] }],
               'Actions Static Analysis': [{ name: 'Actions Static Analysis', artifact: 'zizmor', files: ['zizmor.sarif'] }],
             };

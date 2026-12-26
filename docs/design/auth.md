@@ -243,9 +243,9 @@ That forces a choice, because the two tokens want different audiences: an access
 resource server, an ID Token's names the client (OIDC Core 3.1.3.7). Leaving `aud` unset gives the ID
 Token the right value and strips the access token of one entirely, which the RS then refuses.
 
-So `docker/mock-auth-server/config.json` sets **both** — `aud: ["go-boilerplate-api",
-"go-boilerplate-client"]` plus `azp: "go-boilerplate-client"`. Each side validates successfully against
-the half it cares about: the RS requires its own audience to be *present* in `aud`, and a client
+So `docker/mock-auth-server/config.json` sets **both** — `aud: ["<module>-api",
+"<module>-client"]` plus `azp: "<module>-client"`, where `<module>` is the Go module name. Each side
+validates successfully against the half it cares about: the RS requires its own audience to be *present* in `aud`, and a client
 requires `aud` to *contain* its `client_id` (§3) and, when `aud` is multi-valued, checks `azp` (§4).
 `AUTH_AUDIENCE` therefore stays the resource-server audience, which is the value a real IdP will be
 configured with.

@@ -1,4 +1,5 @@
 name: Capability Diff
+run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', github.event.pull_request.number, github.base_ref, github.event.action) || github.workflow }}
 
 # capslock reports which capabilities (network, exec, unsafe, reflect, file access,
 # …) the dependency graph can actually reach, and diffs that against the base

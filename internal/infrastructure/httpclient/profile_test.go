@@ -68,6 +68,22 @@ func TestNewRegistryFromProfiles(t *testing.T) {
 			require.ErrorIs(t, err, httpclient.ErrDuplicateProfile)
 			assert.Nil(t, registry)
 		})
+
+		t.Run("BreakerConfigが範囲外のProfileがあるとDownstream名を含むエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			invalid := httpclient.DefaultProfile()
+			invalid.Breaker = httpclient.BreakerConfig{}
+
+			registry, err := httpclient.NewRegistryFromProfiles([]httpclient.DownstreamProfile{
+				{Name: "ok", Profile: httpclient.DefaultProfile()},
+				{Name: "broken", Profile: invalid},
+			})
+
+			require.ErrorIs(t, err, httpclient.ErrInvalidBreakerConfig)
+			require.ErrorContains(t, err, "broken")
+			assert.Nil(t, registry)
+		})
 	})
 }
 

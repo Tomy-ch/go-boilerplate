@@ -250,4 +250,4 @@ powering this session (see the environment/system prompt) so triggering matches 
   not invoke `sync-ai` again.
 - `make md-skill-lint` passes. It enforces the previous item's existence half — a skill present in
   only one environment fails. To declare one deliberately platform-only, follow the Skill Lint
-  section of `scripts/README.md`.
+  section of `scripts/lint/README.md`.

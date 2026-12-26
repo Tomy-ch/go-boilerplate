@@ -293,9 +293,6 @@ when the file changed. Adding a `minimumReleaseAgeExclude` or `overrides` entry 
 it. Green on the host is therefore **not** evidence that the containerized gate passes: rebuild
 first, then re-run whichever gate you intend to report.
 
-The 1:1 test gate (`scripts/one-to-one.gate.test.ts`) checks only `scripts/`. If it reports
-a missing dependency, check whether the image predates the current `scripts/` manifests.
-
 **The tell is that `make` fails while the same command through a bare `docker compose run` passes.**
 `.makefiles/docker/compose.mk` exports `COMPOSE_PROJECT_NAME` as the shared infra project (§1), so
 `make` always reaches the `gobp-shared` image; a bare invocation takes the project from the directory
@@ -343,13 +340,10 @@ pinned version is a separate supply-chain-window task owned by `tools-upgrade`. 
 
 | Hook | Glob → command (abridged) |
 | --- | --- |
-| pre-commit | `*.go` → `make gate-go` (bundles `go-lint` + `go-test-cached`); `scripts/**/*.go` → `make go-test-scripts-cached`; `*.sql` → `make sql-lint`; `*.md` → `make md-lint`; `.github/workflows/**` → `make actions-lint`, `make pin-actions-check`; `openapi/**` → `make oapi-lint`; `docker/**/Dockerfile`, `docker-compose*.yaml` → `make docker-lint`, `make pin-images-check`; `database/migrations/*.sql` → migration version + gap checks |
 | commit-msg | `make commitlint COMMIT_MSG_FILE={1}` |
-| pre-push | `make secret-scan`; `*.go` → `make gate-go-push` (bundles `test` + `go-test-scripts`); `*.go` / `openapi/**` → regenerate and `git diff --exit-code` on `*.gen.go` / mocks / `openapi.gen.yaml`; `go.mod` / `go.sum` → `go mod tidy` + diff |
+| pre-push | `make secret-scan`; `.github/workflows/**`, `.github/actions/**`, `.github/actions-pin.toml` → `make pin-actions-check`; `.github/workflows/**`, `.github/egress.toml` and the egress tool → `make egress-check` |
 
-The Go gates are **bundled** into `gate-go` / `gate-go-push` rather than listed one per command,
-because lefthook runs a hook's commands in parallel and a per-gate entry multiplies host load by the
-number of gates on top of the number of open windows. How hard they run is decided by §19.
+Every other check runs in CI (ADR-0089 (local-hooks-irreversible-only)).
 
 The pre-push `gen-go-check` regenerates in Docker and fails on any diff — the fix is to commit the
 regenerated output (§2, §4), not to re-run it. When a hook is red for a reason unrelated to your
@@ -526,9 +520,9 @@ step-back into `resolve` and simply keep the old pin; these two gates have no su
 declaration is yours to correct.
 
 **The window is not one number.** It is chosen per backend, from how fast that ecosystem detects and
-revokes a bad publish — not from blast radius. `scripts/tool-cooldown/main.go` holds both constants
+revokes a bad publish — not from blast radius. `scripts/toolchain/tool-cooldown/main.go` holds both constants
 (`releaseWindowDays` for `aqua:` / `ubi:` / `github:`, `registryWindowDays` for `go:` / `npm:` /
-`pypi:` / `pipx:`), `scripts/go-cooldown/main.go` holds `defaultWindowDays`, and the reasoning is
+`pypi:` / `pipx:`), `scripts/toolchain/go-cooldown/main.go` holds `defaultWindowDays`, and the reasoning is
 [ADR-0094](../../../docs/adr/0095-malicious-package-detection-via-cooldown.md) plus the Dependencies
 section of `docs/design/security.md`. Read the constants rather than trusting a number quoted
 anywhere — including here. Language runtimes are outside every window by the same ADR.
@@ -584,7 +578,7 @@ merge rather than rebase, and pass the base explicitly during a hotfix.
 <!-- sample-api:begin -->
 ## 99. `sample-removal-check` fails in CI
 
-`scripts/setup/remove-sample-api/sample-manifest.ts` declares every path that `make setup-remove-sample-api` <!-- skill-lint-ignore -->
+`scripts/setup/remove-sample-api/manifest.go` declares every path that `make setup-remove-sample-api` <!-- skill-lint-ignore -->
 deletes when a template user strips the sample APIs. Adding, moving, or renaming files under a sample
 domain (user / product / purchase / …) without registering them leaves dangling references after
 removal, which the CI job catches by actually performing the removal and then building, linting, and

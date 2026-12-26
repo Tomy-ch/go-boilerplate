@@ -53,11 +53,11 @@ corrects a compromise rather than by blast radius:
 | Surface | Window | Mechanism |
 | --- | --- | --- |
 | Node packages | 7 days | `minimumReleaseAge` in each `pnpm-workspace.yaml`, refused at resolution time ([ADR-0112](0112-pnpm-as-the-only-node-resolver.md)) |
-| Go modules | 7 days | `scripts/go-cooldown`, gating the direct requirements a change adds or raises |
-| CLI tools resolved by mise | 14 days (GitHub release) / 7 days (package registry) | `scripts/tool-cooldown`, reading `mise.toml` |
-| CLI tools installed from PyPI | 7 days | `scripts/tool-cooldown`, reading the `python/*.in` declarations ([ADR-0084](0084-mise-ssot-drift-gate.md)) |
-| GitHub Actions | 14 days | `PIN_ACTIONS_MIN_AGE_DAYS`, enforced by `scripts/pin-actions` |
-| Container images | 14 days | `PIN_IMAGES_MIN_AGE_DAYS`, enforced by `scripts/pin-images` |
+| Go modules | 7 days | `scripts/toolchain/go-cooldown`, gating the direct requirements a change adds or raises |
+| CLI tools resolved by mise | 14 days (GitHub release) / 7 days (package registry) | `scripts/toolchain/tool-cooldown`, reading `mise.toml` |
+| CLI tools installed from PyPI | 7 days | `scripts/toolchain/tool-cooldown`, reading the `python/*.in` declarations ([ADR-0084](0084-mise-ssot-drift-gate.md)) |
+| GitHub Actions | 14 days | `PIN_ACTIONS_MIN_AGE_DAYS`, enforced by `scripts/toolchain/pin-actions` |
+| Container images | 14 days | `PIN_IMAGES_MIN_AGE_DAYS`, enforced by `scripts/toolchain/pin-images` |
 | Dependabot | 7 days for Go and npm (30 for major updates), 14 days for Docker and GitHub Actions | cooldown in `.github/dependabot.yml` |
 
 The two tiers in the mise row come from the backend rather than the tool: a version resolved

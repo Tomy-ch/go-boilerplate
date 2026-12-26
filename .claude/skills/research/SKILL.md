@@ -108,22 +108,13 @@ Enumerate what a layer actually contains and look at each one's shape; do not gr
 
 **This is what the graph is for.** Graphify indexes structure rather than text, so it reaches the
 precedent that shares no words with the question — the one case where search is guaranteed to fail
-and traversal is not. Read `.claude/README.md` for what pays off here, then enumerate the candidate
-layer and traverse from the types that look structurally similar:
-
-```bash
-# What already depends on a candidate precedent — how load-bearing it is, and who its callers are.
-node .claude/scripts/graph-affected.ts <symbol> --depth 2
-
-# Structural lookup. Raise the budget; the default (~2000 tokens) truncates on a repo this size.
-GRAPHIFY="${XDG_CACHE_HOME:-$HOME/.cache}/go-boilerplate/graphify/bin/graphify"
-"$GRAPHIFY" query "<structural question>" --budget 8000
-```
+and traversal is not. Enumerate the candidate layer, then traverse from the types that look
+structurally similar: who depends on a candidate shows how load-bearing the precedent is. How to ask,
+and how to state the graph's freshness, is `.claude/skills/graphify-code/SKILL.md`.
 
 Confirm any candidate in source before calling it isomorphic — a graph edge shows a relation, not
-that the two solve the same shape of problem. When the graph is absent or behind
-(`Built from commit:` in `graphify-out/GRAPH_REPORT.md` vs `git rev-parse HEAD`), say so, because a
-structural sweep you could not run is part of what makes "no precedent" a weaker claim.
+that the two solve the same shape of problem. When the graph is absent or not built from HEAD, say
+so, because a structural sweep you could not run is part of what makes "no precedent" a weaker claim.
 
 That asymmetry sets the burden of proof. "I found one" is verifiable by inspection, so it needs no
 frontier. "There is none" is a claim about 150 packages you did not open, so say which layers were

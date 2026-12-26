@@ -140,22 +140,6 @@
 
       "Edit(.makefiles/**)"
     ],
-    "ask": [
-      "Edit(makefile)",
-      "Edit(.makefiles/go/test.mk)",
-      "Edit(.makefiles/go/golangci-lint.mk)",
-      "Edit(.makefiles/database/migrate.mk)",
-      "Edit(.makefiles/github/lint.mk)",
-      "Edit(.makefiles/github/commitlint.mk)",
-      "Edit(.makefiles/github/pin.mk)",
-
-      "Edit(AGENTS.md)",
-      "Edit(CLAUDE.md)",
-
-      "Bash(graphify * install*)",
-      "Bash(graphify * uninstall*)",
-      "Bash(graphify uninstall*)"
-    ],
     "deny": [
       "Bash(rm -rf *)",
       "Bash(rm -fr *)",
@@ -190,7 +174,6 @@
       "Bash(git update-ref -d *)",
       "Bash(git commit --amend *)",
       "Bash(git commit * --amend*)",
-      "Bash(gh pr merge *)",
       "Bash(make apply-branch-protection*)",
       "Bash(make create-default-labels*)",
       "Bash(make delete-all-labels*)",

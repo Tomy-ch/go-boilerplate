@@ -44,7 +44,7 @@ Do NOT use for:
 
 **Triggers (via `make`)**:
 
-- `make go-fix` + `make go-test` — final verification
+- None. Tests and lint are left to CI (see *Verify*).
 
 **Never touches**:
 
@@ -163,18 +163,22 @@ Test file conventions:
 
 ## Step 6. Verify
 
-```sh
-make go-fix
-make go-test
+Do not run tests or lint as a step of this skill: `AGENTS.md`, *Recommended Commands*, says when to run them locally. Formatting is left to `/commit` and CI. CI decides whether the tests pass and measures what they cover.
+
+Do confirm that what you wrote compiles, once, over the packages you touched. `go vet` also type-checks the test files. If either command fails, fix it before going on. If you cannot fix it within this skill's scope, report it and stop, without rolling back:
+
+```bash
+go build ./path/to/pkg/...
+go vet ./path/to/pkg/...
 ```
 
-Confirm handler package coverage. Handler tests target 100% (per project convention). On failure surface + TODO + FB.
+Handler tests target 100% (per project convention). Read the handler against its tests, and add a test for any path they miss. If a test you ran locally fails, surface + TODO + FB.
 
 > **DI verification (runtime):** `go build` / `make go-test` do NOT construct the Fx graph — a missing provider, an unregistered `BindHandler`, or a mismatched constructor signature only fails at **app startup**, not at compile/test time. After the DI registration (`fx.Invoke(<pkg>.BindHandler)`), confirm the app actually boots: with `make serve` running, `air` rebuilds on save — verify the `api_server` logs reach `[Fx] RUNNING` ("http server started") with no Fx `provide` / `invoke` errors. Fresh-env caveat: the container builds in **vendor mode**, so run `make tidy-lib` (generates `vendor/`) first — otherwise it fails with `inconsistent vendoring` before Fx even runs.
 
 ## Step 7. Chain Integration Test
 
-Once the handler compiles and `make go-test` passes, invoke `scaffold-integration-test` (via the `Skill` tool) as the final step, passing the feature name + handler package path + usecase package in context so it skips its own identity `AskUserQuestion`. It generates the feature's HTTP-boundary test under `internal/integration/<feature>_test.go` (Router → Middleware → Handler → Presenter, usecase mocked).
+Once `go build` and `go vet` pass, invoke `scaffold-integration-test` (via the `Skill` tool) as the final step, passing the feature name + handler package path + usecase package in context so it skips its own identity `AskUserQuestion`. It generates the feature's HTTP-boundary test under `internal/integration/<feature>_test.go` (Router → Middleware → Handler → Presenter, usecase mocked).
 
 - If `internal/integration/<feature>_test.go` already exists, `scaffold-integration-test` aborts (hand back to manual editing) — surface that and continue to closing.
 - A failure inside `scaffold-integration-test` does NOT roll back the handler; surface its FB and let the user decide.
@@ -183,10 +187,13 @@ Once the handler compiles and `make go-test` passes, invoke `scaffold-integratio
 ## Step 8. Closing
 
 ```text
-<Feature> controller 層を生成しました。<N> ファイル作成 + DI 1 行追加、make go-test OK、coverage <X>%。
+<Feature> controller 層を生成しました。<N> ファイル作成 + DI 1 行追加。
+コンパイルは確かめました。テストと lint は手元で走らせていません。合否と coverage は CI で確かめます。
 HTTP 境界 integration テストも internal/integration/<feature>_test.go に生成しました（scaffold-integration-test）。
 全層が揃いました — `make serve` + curl での実機ランタイム確認に進めます。
 ```
+
+If you did run some of them locally, replace the sentence about tests and lint with the scope you ran and its result.
 
 > **ランタイム curl 確認の位置づけ:** 認証（`security:`）・DI 配線・実 DB を通した curl + o11y の確認は、全層が揃う `scaffold-endpoint` の Phase 7（Integration Verification）が正式な実施場所。controller を**単独**で scaffold した場合も、下位層（usecase / domain / infra）と DI が既に存在していれば同様に curl 確認できる。下位層が未整備のうちは curl しても Fx が組み上がらず失敗するため、curl は全層が揃ってから行う。
 
@@ -235,7 +242,8 @@ Remains protected:
 - [ ] Implementation file written; method signatures match generated interface exactly
 - [ ] Test file written with testkit/testecho + testkit/testassert patterns
 - [ ] `internal/di/module/controller.go` updated with new `BindHandler` entry inside `fx.Invoke(...)`
-- [ ] `make go-fix` + `make go-test` run; coverage reported (or failure surfaced with TODO + FB)
+- [ ] `go build` and `go vet` passed over the touched packages
+- [ ] Tests and lint not run as a step; the final summary says what was not run locally
 - [ ] `scaffold-integration-test` chained as the final step (its skip-if-exists / failure surfaced, no rollback)
 - [ ] No commits / pushes
 - [ ] Final summary in Japanese

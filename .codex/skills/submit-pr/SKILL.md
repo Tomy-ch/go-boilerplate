@@ -243,7 +243,7 @@ the PR step resumed.
 
 ### Let the Pre-push Hook Size Itself — Do Not Pre-empt It
 
-`pre-push` runs the heavy Go gates through `make gate-go-push`. `.makefiles/load.mk` chooses from the number of open worktrees whether those gates run at full speed, throttled, or are deferred to CI. Let the hook make that decision: `make load-status` reports the resolved band, and `repo-ops` section 19 explains the policy.
+`pre-push` runs the secret scan, and the action-pin and egress checks when the push touches workflows. The Go lint and tests run in CI.
 
 Do **not** run `make go-lint` or `make go-test` manually before pushing "to make sure." With several worktrees open, that needlessly saturates the host for minutes to rediscover what CI runs identically, and the saturation itself can make unrelated gates fail. In the `ci-first` band, pushing is the verification step.
 

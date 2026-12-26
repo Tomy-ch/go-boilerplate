@@ -1,4 +1,5 @@
 name: Grype Scan
+run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', github.event.pull_request.number, github.base_ref, github.event.action) || github.workflow }}
 
 # Grype over the same dependency manifests trivy-fs.yaml reads, against Anchore's own database
 # and matcher. See README.md § Overlapping surfaces for why that redundancy is bought.

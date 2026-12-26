@@ -41,7 +41,7 @@ Do NOT use for:
 
 **Triggers (via `make`)**:
 
-- `make go-fix` + `make go-test` — final verification
+- None. Tests and lint are left to CI (see *Verify*).
 
 **Never touches**:
 
@@ -124,21 +124,27 @@ Write `internal/integration/<feature>_test.go`:
 
 ## Step 6. Verify
 
-```sh
-make go-fix
-make go-test
+Do not run tests or lint as a step of this skill: `AGENTS.md`, *Recommended Commands*, says when to run them locally. Formatting is left to `/commit` and CI. CI decides whether the tests pass and measures what they cover.
+
+Do confirm that what you wrote compiles, once, over the packages you touched. `go vet` also type-checks the test files. If either command fails, fix it before going on. If you cannot fix it within this skill's scope, report it and stop, without rolling back:
+
+```bash
+go build ./path/to/pkg/...
+go vet ./path/to/pkg/...
 ```
 
-> **Environment note:** `make go-test` requires the dev environment to be running for the DB-backed suites in the same run; bring it up with the dedicated make targets (`make serve` → **`make db-init`**, which migrates **and seeds** both local & test DBs — seed data is assumed by the suite), **not raw `docker compose`** and not a bare `db-*-migrate-up`. If `make go-fix` / `make go-test` fails on a tool version mismatch (e.g. `golangci-lint` v1/v2 config error), realign with `make install-tools` (`make sync-versions` first if `mise.toml` changed) rather than hand-editing `PATH`.
+> **Environment note:** if you do run `make go-test` locally, it requires the dev environment to be running for the DB-backed suites in the same run; bring it up with the dedicated make targets (`make serve` → **`make db-init`**, which migrates **and seeds** both local & test DBs — seed data is assumed by the suite), **not raw `docker compose`** and not a bare `db-*-migrate-up`. If a local target fails on a tool version mismatch (e.g. `golangci-lint` v1/v2 config error), realign with `make install-tools` (`make sync-versions` first if `mise.toml` changed) rather than hand-editing `PATH`.
 
-On failure: surface the failing test output + leave a `// TODO:` at the problem case + FB summary. No auto-rollback.
+If a test you ran locally fails: surface the failing test output + leave a `// TODO:` at the problem case + FB summary. No auto-rollback.
 
 ## Step 7. Closing
 
 ```text
 <Feature> の HTTP 境界 integration テストを internal/integration/<feature>_test.go に生成しました。
-<N> 件の subtest、make go-test OK。
+<N> 件の subtest。コンパイルは確かめました。テストと lint は手元で走らせていません。合否は CI で確かめます。
 ```
+
+If you did run some of them locally, replace the sentence about tests and lint with the scope you ran and its result.
 
 Do NOT commit.
 
@@ -176,6 +182,7 @@ Remains protected:
 - [ ] Test-perspective subagent invoked; viewpoints captured before any write
 - [ ] Plan displayed and confirmed via `AskUserQuestion`
 - [ ] `internal/integration/<feature>_test.go` written using existing helpers, Japanese subtest names, `t.Parallel()`
-- [ ] `make go-fix` + `make go-test` run (or failure surfaced with TODO + FB)
+- [ ] `go build` and `go vet` passed over the touched packages
+- [ ] Tests and lint not run as a step; the final summary says what was not run locally
 - [ ] No commits / pushes
 - [ ] Final summary in Japanese

@@ -16,11 +16,9 @@ paths-ignore:
   - vendor
   # npm / pnpm dependencies of the tooling workspaces.
   - '**/node_modules'
-  # SchemaSpy output: generated DB documentation that bundles third-party JS
-  # (jQuery, DataTables, AdminLTE, ...) it does not own.
+  # Generated documentation output: the DB schema report, godoc HTML, the Redoc-bundled
+  # OpenAPI pages and the coverage report. None of it is editable, so a finding there is not actionable.
   - docs/db-schema
-  # Generated documentation output: godoc HTML, the Redoc-bundled OpenAPI pages and
-  # the coverage report. None of it is editable, so a finding there is not actionable.
   - docs/godoc
   - docs/openapi
   - docs/coverage

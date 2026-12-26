@@ -145,7 +145,7 @@ reject extra arguments.
   writes, so delegated work can safely run in parallel.
 - **Skills and agent roles correspond one-to-one with `.claude/`, and `make md-skill-lint` enforces
   it.** Only existence is checked — bodies are semantic ports, not copies. Registering a
-  deliberately one-sided skill is described in [`scripts/README.md`](../scripts/README.md)
+  deliberately one-sided skill is described in [`scripts/lint/README.md`](../scripts/lint/README.md)
   (Skill Lint).
 - **Discover the available workflow set with `$tool-map`.** It inventories repository-local skills,
   agent roles, and their cross-references.

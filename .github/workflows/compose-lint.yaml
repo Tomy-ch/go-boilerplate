@@ -1,4 +1,5 @@
 name: Compose Lint
+run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', github.event.pull_request.number, github.base_ref, github.event.action) || github.workflow }}
 
 on:
   pull_request:
@@ -6,7 +7,10 @@ on:
       - 'docker-compose*.yaml'
       - '.makefiles/docker/compose.mk'
       - '.makefiles/docker/lint.mk'
-      - 'scripts/compose-lint/**'
+      - 'scripts/lint/compose-lint/**'
+      - 'pkg/xerrors/**'
+      - 'go.mod'
+      - 'go.sum'
       - '.github/workflows/compose-lint.yaml'
   workflow_dispatch:
 
