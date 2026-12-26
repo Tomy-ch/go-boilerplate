@@ -1,0 +1,199 @@
+package main
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+)
+
+func Test_describeStart(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("対象のルートを示す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, "🧹 サンプルAPI（user / prefecture / product / order）の削除を開始します。\n   ルート: /r\n", describeStart("/r", false))
+		})
+
+		t.Run("dry-run であることを示す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Contains(t, describeStart("/r", true), "   モード: dry-run（ファイルは変更しません）\n")
+		})
+	})
+}
+
+func Test_describeRemoval(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("消したもの、印、宣言の順に並べる", func(t *testing.T) {
+			t.Parallel()
+
+			got := describeRemoval(removal{stripped: []strippedFile{{rel: "a.go", removed: 2}}, undeclared: []string{"c.json"}}, false)
+
+			assert.Regexp(t, `(?s)削除完了: 0 パス.*マーカー除去完了: 1 ファイル\n  - a.go \(2 行\).*宣言の除去完了: 1 ファイル\n  - c.json\n$`, got)
+		})
+
+		t.Run("dry-run では、まだ消していないことが分かる見出しにする", func(t *testing.T) {
+			t.Parallel()
+
+			got := describeRemoval(removal{undeclared: []string{"c.json"}}, true)
+
+			assert.Contains(t, got, "【Dry Run】削除対象: 0 パス")
+			assert.Contains(t, got, "【Dry Run】マーカー除去対象: 0 ファイル")
+			assert.Contains(t, got, "【Dry Run】宣言の除去対象: 1 ファイル")
+			assert.NotContains(t, got, "完了")
+		})
+	})
+}
+
+func Test_describeDeleted(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("ドメインごとに分け、無かったものは別に並べる", func(t *testing.T) {
+			t.Parallel()
+
+			got := describeDeleted("削除完了", []string{"internal/domain/cart", "internal/domain/user"})
+
+			assert.Contains(t, got, "\n削除完了: 2 パス\n\n[user] サンプル User API（フルスタック）\n  - internal/domain/user\n\n[cart] ")
+			assert.NotContains(t, got, "[order]")
+			assert.Regexp(t, `既に存在しない（スキップ）: \d+ パス\n  - internal/usecase/user\n`, got)
+		})
+
+		t.Run("すべて在ったなら、無かったものの見出しを出さない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.NotContains(t, describeDeleted("削除完了", registeredPaths()), "既に存在しない")
+		})
+	})
+}
+
+func Test_describeStripped(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("ファイルごとの行数を出す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, "\n除去: 1 ファイル\n  - a (3 行)\n", describeStripped("除去", []strippedFile{{rel: "a", removed: 3}}))
+		})
+	})
+}
+
+func Test_describeUndeclared(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("変えたファイルが無ければ、何も出さない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Empty(t, describeUndeclared("宣言", removal{}, false))
+		})
+
+		t.Run("dry-run では、印の一覧に出たファイルを重ねて出さない", func(t *testing.T) {
+			t.Parallel()
+
+			result := removal{stripped: []strippedFile{{rel: "a"}}, undeclared: []string{"a", "b"}}
+
+			assert.Equal(t, "\n宣言: 1 ファイル\n  - b\n", describeUndeclared("宣言", result, true))
+			assert.Equal(t, "\n宣言: 2 ファイル\n  - a\n  - b\n", describeUndeclared("宣言", result, false))
+		})
+	})
+}
+
+func Test_describeDryRunEnd(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("次に打つものを示す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Contains(t, describeDryRunEnd(), "DRY_RUN を外して再実行")
+			assert.Contains(t, describeDryRunEnd(), buildHint)
+		})
+	})
+}
+
+func Test_describeEmptied(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("消したディレクトリを並べる", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, "\n🧹 空になったディレクトリを取り除きました: 1 件\n  - a/b\n", describeEmptied([]string{"a/b"}))
+		})
+
+		t.Run("無ければ、何も出さない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Empty(t, describeEmptied(nil))
+		})
+	})
+}
+
+func Test_describeShared(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("消した共有の部品を示す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, "🧹 初期化ツールは既に消えているため、setup/lib も撤去しました。\n", describeShared([]string{"scripts/setup/lib"}))
+		})
+
+		t.Run("無ければ、何も出さない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Empty(t, describeShared(nil))
+		})
+	})
+}
+
+func Test_describeEnd(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("続けて打つものを示す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Contains(t, describeEnd(), "✅ 削除とマーカー除去が完了しました。")
+			assert.Contains(t, describeEnd(), buildHint)
+		})
+	})
+}
+
+func Test_bullets(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("1 行に 1 件ずつ並べる", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, "  - a\n  - b\n", bullets([]string{"a", "b"}))
+		})
+	})
+}

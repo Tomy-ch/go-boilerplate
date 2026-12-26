@@ -87,6 +87,7 @@ docs/portal/index.html
 /realtime-smoke
 /release
 /remove-boilerplate-identity
+/remove-sample-api
 /replace-app-metadata
 /replace-codeowners
 /replace-license-copyright
@@ -99,5 +100,6 @@ docs/portal/index.html
 /stamp-openapi-version
 /sync-versions
 /tool-cooldown
+/verify-sample-removal
 /verify-setup
 /withdrawal-archive-journey

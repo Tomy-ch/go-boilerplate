@@ -103,8 +103,8 @@ alike: the runner differs (`make go-test-scripts` vs. `make scripts-test`), the 
   a clean run rather than an error. `make scripts-test` / `make scripts-typecheck` are what keep a
   silent no-op from passing for a pass, and CI runs them in `scripts-check.yaml`
 - Setup scripts run after the sample API (and parts of this tooling) has been removed, so they must
-  not rely on the rest of the tree still being there. `remove-sample-api.ts` deletes its own manifest
-  and marker logic, and `verify-sample-removal.ts` deletes itself, its decision module and that
+  not rely on the rest of the tree still being there. `remove-sample-api` deletes its own directory,
+  and `scripts/setup/lib` too once no other tool is left there, and `verify-sample-removal` deletes itself, its decision module and that
   module's test once the verification passes
 - Setup scripts are one-time use — run when creating a new project from the boilerplate
 - AI agents should not modify this directory unless explicitly instructed

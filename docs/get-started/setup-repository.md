@@ -481,32 +481,30 @@ If you use AI-driven development, keeping sample APIs helps AI understand code s
 
 ### Removal Procedure
 
-Use the automated command. It deletes the sample API (`user` / `product` / `order`) declared in `scripts/setup/remove-sample-api/sample-manifest.ts` — named rather than linked, because the removal takes that file with it and a link would break the moment the procedure succeeds — strips the `sample-api` marker blocks from the shared files (4 DI modules + `openapi.yaml`), and then regenerates / formats / lints.
+Use the automated command. It deletes the sample API (`user` / `product` / `order`) declared in `scripts/setup/remove-sample-api/manifest.go` — named rather than linked, because the removal takes that file with it and a link would break the moment the procedure succeeds — strips the `sample-api` marker blocks from the shared files (4 DI modules + `openapi.yaml`), and then regenerates / formats / lints.
 
-> **The DB container must be running** before you run this — the final `gen-query` step dumps the **live** schema with `pg_dump`, so a stopped DB fails with `connection refused`.
+> **The DB container must be running** before you run this — the command rebuilds DBs and dumps a schema with `pg_dump`, so it fails while the DB is stopped.
+>
+> **Every table in the `public` schema of the local and test DBs is dropped**, including tables you added yourself. They come back from the remaining migrations and seeds only.
 
 ```bash
-# 0. Start the DB container (gen-query dumps the live schema)
+# 0. Start the DB container
 docker compose up -d database
 
 # Preview what will be removed (no changes are made)
 DRY_RUN=1 make setup-remove-sample-api
 
-# Remove the sample (deletes files + strips markers, then gen-api → gen-query → fix → lint)
+# Remove the sample (deletes files + strips markers, then rebuilds the local and test DBs
+# → gen-api → gen-query → tidy-lib → go-fix → go-lint, and verifies the removal)
 make setup-remove-sample-api
-
-# Rebuild the DB from the now sample-free migrations and re-dump the schema,
-# so the dropped `users` table does not linger in models.gen.go
-make db-init-local db-init-test
-make gen-query
 ```
 
 Notes:
 
-- The core tables `idempotency_keys` (migration `000001`) and `outbox` (migration `000002`) are **kept**; every other migration goes with the sample it belongs to, `prefecture` included.
-- `gen-query` regenerates Go models from a `pg_dump` of the **live** DB. If you skip the DB rebuild above, the still-present `users` table is re-dumped and a stale `Users` type is regenerated into `models.gen.go` — the rebuild + re-`gen-query` is what actually drops it.
+- The core tables `idempotency_keys` (migration `000001`) and `outbox` (migrations `000002` and `000020`) are **kept**; every other migration goes with the sample it belongs to, `prefecture` included.
+- `gen-query` builds a DB used only for generation from the remaining migrations and dumps that one, so the removed tables do not come back in `models.gen.go`.
 - Shared generated files (`*.gen.go`, `openapi.gen.yaml`, etc.) are refreshed by regeneration. The Pages build generates the DB report and portal from its own checkout. The code graph (`graphify-out/**`) is not refreshed by sample removal.
-- The sample spans several full-stack domains, each declared as its own block in `sample-manifest.ts`. When you extend one, append its new paths to the matching block, and wrap any sample lines interleaved in a shared file with `// sample-api:begin` … `// sample-api:end` (or a trailing `// sample-api:line`; `%%` inside a mermaid fence, `<!-- -->` in Markdown prose). They are then covered by the same command automatically.
+- The sample spans several full-stack domains, each declared as its own block in `manifest.go`. When you extend one, append its new paths to the matching block, and wrap any sample lines interleaved in a shared file with `// sample-api:begin` … `// sample-api:end` (or a trailing `// sample-api:line`; `%%` inside a mermaid fence, `<!-- -->` in Markdown prose). They are then covered by the same command automatically.
 
 ### Rules keep their examples only until you remove the sample
 

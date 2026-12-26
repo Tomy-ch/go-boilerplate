@@ -860,7 +860,7 @@
         ".makefiles/app/env.mk",
         "makefile",
         "scripts/app/withdrawal-archive-journey/**",
-        "scripts/setup/remove-sample-api/sample-manifest.ts",
+        "scripts/setup/remove-sample-api/manifest.go",
         "cmd/**",
         "internal/**",
         "pkg/**",
