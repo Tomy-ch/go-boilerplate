@@ -108,7 +108,6 @@ func inspect(repo *repository) (inspection, error) {
 		{inspectCodexAgents, codex},
 		{parity, claude},
 		{inspectClaudeMarkdown, claude},
-		{inspectCore, claude}, // doc-pair:line
 		{inspectCodexMarkdown, codex},
 	}
 

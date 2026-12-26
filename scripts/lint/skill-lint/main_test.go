@@ -196,20 +196,6 @@ func Test_inspect(t *testing.T) {
 			assert.Equal(t, allowlistFile, result.findings[0].file)
 		})
 
-		// doc-pair:begin
-		t.Run("共通の本文のずれを指摘する", func(t *testing.T) {
-			t.Parallel()
-
-			files := soundFiles()
-			files[workerEntry] = &fstest.MapFile{Data: append(bytes.Clone(files[workerEntry].Data), "足した行\n"...)}
-			result, err := inspect(openFiles(t, files))
-			require.NoError(t, err)
-			require.Len(t, result.findings, 1)
-			assert.Equal(t, workerEntry, result.findings[0].file)
-			assert.Equal(t, coreRule, result.findings[0].rule)
-		})
-		// doc-pair:end
-
 		t.Run("両方の環境で、静かに走らせる名前も実物の索引で解き、無いものだけを指摘する", func(t *testing.T) {
 			t.Parallel()
 

@@ -1,7 +1,10 @@
 package main
 
 import (
+	"maps"
+	"path"
 	"testing"
+	"testing/fstest"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -11,6 +14,14 @@ const (
 	soundCanonical   = "---\nname: a\n---\n# A\n## B\n"
 	soundTranslation = "> SKILL.md の訳\n# あ\n## い\n"
 )
+
+func addLanguagePair(files fstest.MapFS) {
+	for name := range maps.Clone(files) {
+		if path.Base(name) == entryFile {
+			files[path.Join(path.Dir(name), translationFile)] = &fstest.MapFile{Data: []byte("> SKILL.md の訳\n# 題\n")}
+		}
+	}
+}
 
 func Test_heading_String(t *testing.T) {
 	t.Parallel()

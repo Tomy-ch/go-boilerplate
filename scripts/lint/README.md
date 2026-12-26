@@ -69,16 +69,6 @@ has since appeared in both environments (or in neither) — so the exception lis
 exception. **This is the canonical description of the mechanism; other documents link here rather
 than restating it.**
 
-<!-- doc-pair:begin -->
-The three cluster skills share their canonical text with other repositories. `.agents/cluster/core.toml`
-declares the SHA-256 of each shared file, and the script fails when a file and its declaration
-disagree, when either side is missing, or when a line of the declaration has any other form. The hash
-covers the text with LF line endings, without the frontmatter of the skill's own `SKILL.md`.
-`local.md`, `local-*.md` and translations belong to this repository and are not declared. Choosing a
-single documentation language removes this check, because the translation may take over the shared
-file's name.
-<!-- doc-pair:end -->
-
 Agent roles have no such escape hatch: their parity is unconditional. No agent has ever been
 deliberately one-sided, so an exception map for them would carry no entries — add the mechanism
 when a real case appears, not before.
