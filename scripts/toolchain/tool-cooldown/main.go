@@ -432,7 +432,7 @@ func readTools(paths []string) ([]tool, error) {
 	}
 	for _, d := range decls {
 		isDeclaredHere := func(t tool) bool { return t.file == d.path }
-		if d.path != miseFile && d.path != miseToolFile && !slices.ContainsFunc(declared, isDeclaredHere) {
+		if !d.isMise() && !slices.ContainsFunc(declared, isDeclaredHere) {
 			return nil, xerrors.Wrap(errNoTools,
 				"❌ "+d.path+" に宣言がありません。<name>==<version> を書くか、使わないなら .txt とともに消してください")
 		}
