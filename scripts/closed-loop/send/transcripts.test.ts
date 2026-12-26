@@ -1,8 +1,10 @@
+import { constants as bufferConstants } from "node:buffer";
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import zlib from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Window } from "../windows";
 import { sessionFactsFor } from "./transcripts";
@@ -36,11 +38,18 @@ afterEach(() => {
   fs.rmSync(fixture, { recursive: true, force: true });
 });
 
-function writeCodex(file: string, cwd: string, id = "c1"): void {
+function writeCodex(file: string, cwd: string, id = "c1"): string {
   fs.writeFileSync(file, [
     { type: "session_meta", payload: { id, cwd } },
     { type: "event_msg", timestamp: new Date(120_000).toISOString(), payload: { type: "user_message" } },
   ].map((event) => JSON.stringify(event)).join("\n"));
+  return file;
+}
+
+function compress(file: string): string {
+  fs.writeFileSync(file + ".zst", zlib.zstdCompressSync(fs.readFileSync(file)));
+  fs.unlinkSync(file);
+  return file + ".zst";
 }
 
 function writeClaude(sessionId: string, events: ReadonlyArray<{ at: number; cwd: string; id: string }>): void {
@@ -65,6 +74,37 @@ describe("sessionFactsFor", () => {
       writeCodex(archive, checkout);
       expect(read({ codexTranscript: active, codexSessionId: "c1" })?.facts.prompts).toBe(1);
       expect(read({ codexTranscript: archive })?.facts.prompts).toBe(1);
+    });
+
+    it("圧縮済みの Codex ログを元の名前の打刻から集計する", () => {
+      compress(writeCodex(active, checkout));
+      expect(read({ codexTranscript: active, codexSessionId: "c1" })?.facts.prompts).toBe(1);
+    });
+
+    it("圧縮済みのアーカイブを元の名前とアーカイブの打刻から集計する", () => {
+      compress(writeCodex(archive, checkout));
+      expect(read({ codexTranscript: active, codexSessionId: "c1" })?.facts.prompts).toBe(1);
+      expect(read({ codexTranscript: archive, codexSessionId: "c1" })?.facts.prompts).toBe(1);
+    });
+
+    it("平文、圧縮済み、アーカイブの平文、圧縮済みのアーカイブの順に最初に存在する記録を読む", () => {
+      compress(writeCodex(active, checkout, "c2"));
+      writeCodex(active, checkout);
+      expect(read({ codexTranscript: active, codexSessionId: "c1" })?.facts.prompts).toBe(1);
+      compress(active);
+      writeCodex(archive, checkout, "c2");
+      expect(read({ codexTranscript: active, codexSessionId: "c1" })?.facts.prompts).toBe(1);
+      fs.unlinkSync(active + ".zst");
+      compress(archive);
+      writeCodex(archive, checkout);
+      expect(read({ codexTranscript: active, codexSessionId: "c1" })?.facts.prompts).toBe(1);
+    });
+
+    it("圧縮済みの記録は文字列の上限を指定して展開する", () => {
+      compress(writeCodex(active, checkout));
+      const decompress = vi.spyOn(zlib, "zstdDecompressSync");
+      expect(read({ codexTranscript: active })?.facts.prompts).toBe(1);
+      expect(decompress).toHaveBeenCalledWith(expect.any(Buffer), { maxOutputLength: bufferConstants.MAX_STRING_LENGTH });
     });
 
     it("Codex home の別名でも実パスと設定上のパスを読める", () => {
@@ -169,6 +209,42 @@ describe("sessionFactsFor", () => {
       expect(read({ codexTranscript: active })).toBeUndefined();
     });
 
+    it("Codex home や Claude の記録の置き場が無ければ欠測にする", () => {
+      const missing = path.join(fixture, "missing");
+      expect(sessionFactsFor({ id: "w", marks: {}, codexTranscript: active, codexSessionId: "c1" }, common, projects, missing, 100, 200)).toBeUndefined();
+      expect(sessionFactsFor({ id: "w", marks: {}, claudeSessionId: "s1" }, common, missing, home, 100, 200)).toBeUndefined();
+    });
+
+    it("圧縮済みの記録を直接指す打刻は欠測にする", () => {
+      const compressed = compress(writeCodex(active, checkout));
+      expect(read({ codexTranscript: compressed })).toBeUndefined();
+    });
+
+    it("圧縮済みの記録が別名、ディレクトリ、圧縮されていない中身、末尾欠けならアーカイブに切り替えず欠測にする", () => {
+      writeCodex(archive, checkout);
+      const other = compress(writeCodex(active.replace("rollout-c1", "rollout-other"), checkout));
+      fs.symlinkSync(other, active + ".zst");
+      expect(read({ codexTranscript: active })).toBeUndefined();
+      fs.unlinkSync(active + ".zst");
+      fs.mkdirSync(active + ".zst");
+      expect(read({ codexTranscript: active })).toBeUndefined();
+      fs.rmdirSync(active + ".zst");
+      writeCodex(active + ".zst", checkout);
+      expect(read({ codexTranscript: active })).toBeUndefined();
+      const whole = fs.readFileSync(other);
+      fs.writeFileSync(active + ".zst", whole.subarray(0, whole.length - 4));
+      expect(read({ codexTranscript: active })).toBeUndefined();
+    });
+
+    it("平文の記録を検証できなければ圧縮済みの記録に切り替えない", () => {
+      compress(writeCodex(active, checkout));
+      fs.symlinkSync(writeCodex(active.replace("rollout-c1", "rollout-other"), checkout), active);
+      expect(read({ codexTranscript: active })).toBeUndefined();
+      fs.unlinkSync(active);
+      fs.mkdirSync(active);
+      expect(read({ codexTranscript: active })).toBeUndefined();
+    });
+
     it("許可領域内の別名ディレクトリは辿らない", () => {
       writeCodex(active, checkout);
       const alias = path.join(home, "sessions", "alias");
@@ -180,7 +256,7 @@ describe("sessionFactsFor", () => {
       writeCodex(active, checkout);
       writeCodex(archive, checkout);
       const stat = vi.spyOn(fs, "fstatSync");
-      stat.mockImplementationOnce(() => fs.statSync(checkout));
+      stat.mockImplementationOnce(() => ({ ...fs.statSync(active), isFile: () => false }) as fs.Stats);
       expect(read({ codexTranscript: active })).toBeUndefined();
       stat.mockImplementationOnce(() => fs.statSync(archive));
       expect(read({ codexTranscript: active })).toBeUndefined();
