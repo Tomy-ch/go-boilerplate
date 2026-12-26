@@ -10,7 +10,8 @@ worktree, for example). Even when relying on a script, do not drop the checks be
 
 ## 1. Checks before putting `merge 可` in the queue
 
-Do not queue on the strength of the worker's report. Re-read.
+Do not arm an automatic merge before the worker's `merge 可` arrives: a review finding can still come after CI is green. Do not
+queue on the strength of the report either. Re-read.
 
 ```sh
 gh pr view <PR> --json headRefOid,headRefName,mergeStateStatus,baseRefName,body,closingIssuesReferences,isDraft,mergeable
@@ -39,6 +40,24 @@ gh pr checks <PR> --json name,state,link
   after the last review (CI fixes and conflict resolutions included) have been reviewed. If a take-in or conflict
   resolution added a fix that changes the meaning of functionality or tests, have just that fix reviewed before merge.
   Without records, do not queue it. Send a merged PR with no records to post-hoc review.
+- **A PR opened by automation (Dependabot and the like) has no worker to write those records or send `merge 可`.** The lead reads the whole
+  diff at its head and writes the record as a comment on the PR headed `省略と見積もり`: the head SHA, what changed, what was
+  checked, each skipped skill, the reason and the expected return. The automation can rewrite the body, so the comment is
+  the copy that lasts. Where `AGENTS.md` requires the record in the body, write it there too, and before the merge check that it is
+  still there and that a CI run the edit started, if any, is green. When the stricter rule *Choice of reviews* is on, its §3 applies here too. The comment stands in for the review records and the report only when all of
+  these hold; the other items of this section apply unchanged.
+  - The PR and every commit on it come from the automation. The commands print `Bot` and its login, then the author, the committer and
+    the signature check of each commit: the same bot, `web-flow` or that bot, `true`. With anything else, the PR goes through both reviews first.
+
+    ```sh
+    gh api "repos/{owner}/{repo}/pulls/<PR>" --jq '"\(.user.type) \(.user.login)"'
+    gh api --paginate "repos/{owner}/{repo}/pulls/<PR>/commits" --jq '.[] | "\(.author.login) \(.committer.login) \(.commit.verification.verified)"'
+    ```
+
+  - The change is small in the sense of `/cluster-worker` §5. For any other, `AGENTS.md` *Review arrangement* asks the owner
+    before a review is skipped: put the question with what the lead read, and queue it only on an answer that names the PR
+    and its head. Otherwise have a worker run both reviews.
+  - The head is still the one that was read. When the automation rebuilds the PR, read it and write the record again.
 - **Read the bot comments on the PR.** Tools sometimes put findings only in comments, not in checks (`local.md` *Checks and load*).
 - **Public wording** (`/cluster-worker` §7). The wording for where a decision came from
   (`.claude/skills/cluster-lead/references/decisions-and-owner.md` §2).
@@ -76,7 +95,7 @@ Re-taking-in one PR at a time and waiting for CI piles up one CI wait per PR, se
 locally and find what breaks in combination before merging.
 
 1. From the head of the live release line, make a throwaway tree (a detached worktree under the lead's worktree, or a
-   copy from `git archive`). Never push from this tree.
+   clone). The next step merges in it, so a copy without its own git data does not do. Never push from this tree.
 2. Merge the heads of the queued PRs in order. Take a PR that conflicts out of the queue and ask its worker to take in
    the line. **Whenever a PR leaves the queue, for whatever reason, take out the PRs whose body
    says they come after it, and rebuild the stacked tree from the rest** — the checks can pass on a dependent PR alone, so
@@ -89,14 +108,15 @@ locally and find what breaks in combination before merging.
 
 ### 2.3 Merge one after another
 
+- **Before each merge, read the line's own verification, where it has one: the last run that finished, leaving out cancelled ones.** While it is red, merge only its fix: a red line stops
+  the promotion and hides what the next merge breaks.
 - Merge one after another without re-taking-in, as long as the ruleset does not require an up-to-date branch (`local.md`
   *Names*). Wait for PRs whose CI has not
   finished; skip PRs that fail or conflict, and return them to the worker. A conflict is
   `mergeable` CONFLICTING. For a draft, judge CLEAN or UNSTABLE only after turning it ready (below); a PR that is then
   neither is skipped and returned too.
-  However, a PR that waits only for an approval goes to the approver (§1), not back to the worker, and for a PR that is
-  BLOCKED only by rows of a cancelled sibling run, the lead reruns that run
-  (`/cluster-worker` §3).
+  However, a PR that waits only for an approval goes to the approver (§1), and a cancelled sibling run is the lead's
+  (`/cluster-lead` §4).
 - **When the ruleset does require an up-to-date branch, merge one PR at a time.** Each merge leaves the next PR behind its base.
   Answer a PR that is behind, the first one included, `差し戻し（base の取り込み）`; its worker takes in the base, waits for CI and reports the new head, and it goes
   through §1 again. The stacked tree is still worth building first: it shows which PRs break together before the waiting starts.
@@ -149,8 +169,8 @@ locally and find what breaks in combination before merging.
 - If an umbrella issue, or an issue with follow-up work left, was closed by `Fix: #N` in a title or `Closes #N` in a
   commit body, reopen it and comment.
 - Check the signal ledger, and answer the worker who handed the PR over with `merge 済` as soon as it is merged: the worker
-  stamps the merge time on that answer. Tell it the result of a promotion separately.
-- Take stock of newly filed issues and sort them (`/cluster-lead` §2.2).
+  stamps the merge time on that answer, and starts the cleanup of its worktree. Say there whether its next assignment goes on in the same worktree. On its report, remove the worktree
+  (`/cluster-bootstrap` §4). Tell it the result of a promotion separately.
 
 ## 4. Waiting mechanisms
 

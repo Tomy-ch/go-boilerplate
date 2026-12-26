@@ -21,7 +21,7 @@ in the ledger's assignments, and raise anything else with the owner.
 **Right before each merge, read `ci-gate` again for that head**, and merge only when its latest run succeeded. UNSTABLE is not
 enough: GitHub may not require `ci-gate`, and an edit of the title or the body starts it again without moving the head.
 
-Ask the batch question with `AskUserQuestion`, like every question to the owner. Give each PR in merge order with its number, title, short head SHA and one line on what it changes. Name
+Ask the batch question in the form `.claude/skills/cluster-lead/references/decisions-and-owner.md` §1 sets for that moment: `AskUserQuestion` when the owner has just written or nothing else can move, otherwise one question at the end of the reply. Give each PR in merge order with its number, title, short head SHA and one line on what it changes. Name
 what the owner should look at: files outside the default scope, a `代理の判断`, a check that did not run, an automated PR. When
 the owner approves only some, build the stacked tree again from those alone.
 
