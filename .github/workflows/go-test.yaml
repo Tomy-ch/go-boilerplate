@@ -171,6 +171,32 @@ jobs:
       - name: Seed Database
         run: go run ./cmd/ db-seed --database "$DB"
 
+      # Regenerated from an empty directory, so an output the generator no longer produces shows up
+      # as a difference. The committed files are restored afterwards: every later step then runs on
+      # what the pull request contains.
+      - name: Regenerate tx ownership PoC DAO
+        id: txpoc-gen
+        shell: bash
+        env:
+          GORMPOC_DB_TEST: ${{ env.DB }}
+          GORMPOC_DB_NAME_TEST: ${{ env.DB }}
+          GEN_DIR: internal/infrastructure/rdb/gormpoc/gen
+        run: |
+          set +e
+          rm -f "$GEN_DIR"/model/*.go "$GEN_DIR"/query/*.go
+          make gen-gormpoc-ci
+          code=$?
+          if [ "$code" -eq 0 ]; then
+            drift="$(git status --porcelain --untracked-files=all --ignored -- "$GEN_DIR")" || code=1
+            if [ -n "$drift" ]; then
+              echo "$drift"
+              code=1
+            fi
+          fi
+          git restore -- "$GEN_DIR" || code=1
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+          exit 0
+
       # The console gets the filtered stream, not the raw one. `go-test-cover-ci` hands every target
       # package to `-coverpkg`, and `go test` repeats that whole list on each coverage report, so
       # most of a passing run's output is lines that say only "this package passed". That is what
@@ -214,30 +240,7 @@ jobs:
           echo "exit_code=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
           exit 0
 
-      # Transaction-ownership PoC (#1830).
-      - name: Regenerate tx ownership PoC DAO
-        id: txpoc-gen
-        if: always()
-        shell: bash
-        env:
-          GORMPOC_DB_TEST: ${{ env.DB }}
-          GORMPOC_DB_NAME_TEST: ${{ env.DB }}
-        run: |
-          set +e
-          make gen-gormpoc-ci
-          code=$?
-          if [ "$code" -eq 0 ]; then
-            drift="$(git status --porcelain --untracked-files=all --ignored -- internal/infrastructure/rdb/gormpoc/gen)" || code=1
-            if [ -n "$drift" ]; then
-              echo "$drift"
-              code=1
-            fi
-          fi
-          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
-          exit 0
-
-      # The raw `-json` stream and the raw evidence stay on the
-      # runner; only the allowlisted copy written by the verifier is uploaded.
+      # The raw `-json` stream and the raw evidence stay on the runner.
       - name: Run tx ownership PoC tests
         id: txpoc-test
         if: always() && steps.txpoc-gen.outputs.exit_code == '0'
@@ -290,12 +293,10 @@ jobs:
             echo "tx ownership PoC tests: failed (exit '${TEST_CODE-}')"
             failed=1
           fi
-          case "${VERIFY_CODE-}" in
-            0) ;;
-            2) echo "tx ownership PoC evidence: incomplete (a required case left no evidence)"; failed=1 ;;
-            3) echo "tx ownership PoC evidence: a raw file carried a secret"; failed=1 ;;
-            *) echo "tx ownership PoC evidence: not verified (exit '${VERIFY_CODE-}')"; failed=1 ;;
-          esac
+          if [ "${VERIFY_CODE-}" != "0" ]; then
+            echo "tx ownership PoC evidence: not verified (exit '${VERIFY_CODE-}'; the verify step's log has the reason)"
+            failed=1
+          fi
           if [ "${UPLOAD_OUTCOME-}" != "success" ]; then
             echo "tx ownership PoC evidence: not stored (outcome '${UPLOAD_OUTCOME-}')"
             failed=1
