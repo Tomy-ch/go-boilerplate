@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go-boilerplate/scripts/lib/lintreport"
 	"go-boilerplate/scripts/lib/workflow"
 )
 
@@ -19,6 +20,15 @@ func scanFile(name string) workflow.File {
 	return file(name, "on:", "  pull_request:", "", "jobs:", "  scan:", "    steps: []")
 }
 
+func findingsOf(t *testing.T, contexts []string, files []workflow.File) []lintreport.Finding {
+	t.Helper()
+
+	findings, err := checkRequiredChecks(contexts, files)
+	require.NoError(t, err)
+
+	return findings
+}
+
 func Test_checkRequiredChecks(t *testing.T) {
 	t.Parallel()
 
@@ -28,13 +38,13 @@ func Test_checkRequiredChecks(t *testing.T) {
 		t.Run("フィルタの無い pull_request で報告する job が 1 件なら通す", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Empty(t, checkRequiredChecks([]string{"scan"}, []workflow.File{scanFile("scan.yaml")}))
+			assert.Empty(t, findingsOf(t, []string{"scan"}, []workflow.File{scanFile("scan.yaml")}))
 		})
 
 		t.Run("push 側のフィルタは残っていてよい", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Empty(t, checkRequiredChecks([]string{"scan"}, []workflow.File{
+			assert.Empty(t, findingsOf(t, []string{"scan"}, []workflow.File{
 				file("scan.yaml", "on:", "  push:", "    paths:", "      - '**/*.go'", "  pull_request:", "", "jobs:", "  scan:", "    steps: []"),
 			}))
 		})
@@ -44,13 +54,13 @@ func Test_checkRequiredChecks(t *testing.T) {
 
 			other := file("other.yaml", "on:", "  pull_request:", "    paths:", "      - 'x'", "", "jobs:", "  other:", "    steps: []")
 
-			assert.Empty(t, checkRequiredChecks([]string{"scan"}, []workflow.File{scanFile("scan.yaml"), other}))
+			assert.Empty(t, findingsOf(t, []string{"scan"}, []workflow.File{scanFile("scan.yaml"), other}))
 		})
 
 		t.Run("pull_request の後続イベントに付いたフィルタは拾わない", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Empty(t, checkRequiredChecks([]string{"scan"}, []workflow.File{
+			assert.Empty(t, findingsOf(t, []string{"scan"}, []workflow.File{
 				file("scan.yaml", "on:", "  pull_request:", "  push:", "    paths:", "      - '**/*.go'", "", "jobs:", "  scan:", "    steps: []"),
 			}))
 		})
@@ -62,18 +72,16 @@ func Test_checkRequiredChecks(t *testing.T) {
 		t.Run("jobs 宣言のないワークフローを失敗にする", func(t *testing.T) {
 			t.Parallel()
 
-			got := checkRequiredChecks([]string{"scan"}, []workflow.File{scanFile("scan.yaml"), file("invalid.yaml", "name: invalid")})
+			_, err := checkRequiredChecks([]string{"scan"}, []workflow.File{scanFile("scan.yaml"), file("invalid.yaml", "name: invalid")})
 
-			require.Len(t, got, 1)
-			assert.Equal(t, ".github/workflows/invalid.yaml", got[0].File)
-			assert.Equal(t, 1, got[0].Line)
-			assert.Equal(t, "jobs: が見つかりません", got[0].Message)
+			require.ErrorIs(t, err, workflow.ErrNoJobs)
+			require.ErrorContains(t, err, ".github/workflows/invalid.yaml")
 		})
 
 		t.Run("報告する job が無ければ失敗する", func(t *testing.T) {
 			t.Parallel()
 
-			got := checkRequiredChecks([]string{"scan"}, nil)
+			got := findingsOf(t, []string{"scan"}, nil)
 
 			require.Len(t, got, 1)
 			assert.Equal(t, rulesetFile, got[0].File)
@@ -83,7 +91,7 @@ func Test_checkRequiredChecks(t *testing.T) {
 		t.Run("報告する job が複数あれば失敗する", func(t *testing.T) {
 			t.Parallel()
 
-			got := checkRequiredChecks([]string{"scan"}, []workflow.File{scanFile("scan.yaml"), scanFile("scan-copy.yaml")})
+			got := findingsOf(t, []string{"scan"}, []workflow.File{scanFile("scan.yaml"), scanFile("scan-copy.yaml")})
 
 			require.Len(t, got, 1)
 			assert.Contains(t, got[0].Message, "（実際: 2）")
@@ -92,7 +100,7 @@ func Test_checkRequiredChecks(t *testing.T) {
 		t.Run("pull_request に paths が残っていれば失敗する", func(t *testing.T) {
 			t.Parallel()
 
-			got := checkRequiredChecks(
+			got := findingsOf(t,
 				[]string{"scan"},
 				[]workflow.File{
 					file("scan.yaml", "on:", "  pull_request:", "    paths:", "      - '**/*.go'", "", "jobs:", "  scan:", "    steps: []"),
@@ -108,7 +116,7 @@ func Test_checkRequiredChecks(t *testing.T) {
 		t.Run("pull_request に branches が残っていれば失敗する", func(t *testing.T) {
 			t.Parallel()
 
-			got := checkRequiredChecks(
+			got := findingsOf(t,
 				[]string{"scan"},
 				[]workflow.File{
 					file("scan.yaml", "on:", "  pull_request:", "    branches:", "      - develop", "", "jobs:", "  scan:", "    steps: []"),
@@ -124,7 +132,7 @@ func Test_checkRequiredChecks(t *testing.T) {
 		t.Run("on: が無ければ失敗する", func(t *testing.T) {
 			t.Parallel()
 
-			got := checkRequiredChecks([]string{"scan"}, []workflow.File{file("scan.yaml", "jobs:", "  scan:", "    steps: []")})
+			got := findingsOf(t, []string{"scan"}, []workflow.File{file("scan.yaml", "jobs:", "  scan:", "    steps: []")})
 
 			require.Len(t, got, 1)
 			assert.Equal(t, ".github/workflows/scan.yaml", got[0].File)
@@ -135,7 +143,7 @@ func Test_checkRequiredChecks(t *testing.T) {
 		t.Run("pull_request トリガーが無ければ失敗する", func(t *testing.T) {
 			t.Parallel()
 
-			got := checkRequiredChecks(
+			got := findingsOf(t,
 				[]string{"scan"},
 				[]workflow.File{file("scan.yaml", "on:", "  push:", "", "jobs:", "  scan:", "    steps: []")},
 			)

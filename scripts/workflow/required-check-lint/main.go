@@ -3,11 +3,9 @@
 package main
 
 import (
-	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
-	"slices"
 
 	"go-boilerplate/pkg/xerrors"
 	"go-boilerplate/scripts/lib/lintreport"
@@ -15,33 +13,12 @@ import (
 )
 
 const (
-	toolName        = "required-check-lint"
-	rulesetFile     = ".github/settings/branch-protection.json"
-	statusCheckRule = "required_status_checks"
+	toolName    = "required-check-lint"
+	rulesetFile = ".github/settings/branch-protection.json"
 )
 
-var (
-	errNoRules  = xerrors.New("rules の無い ruleset があります")
-	errNoChecks = xerrors.New(rulesetFile + " の required status check が 0 件です（必須の検査を置かないなら、" +
-		"この検査を呼ぶ make のターゲットから外してください）")
-)
-
-type ruleset struct {
-	Rules []rule `json:"rules"`
-}
-
-type rule struct {
-	Type       string         `json:"type"`
-	Parameters ruleParameters `json:"parameters"`
-}
-
-type ruleParameters struct {
-	RequiredStatusChecks []statusCheck `json:"required_status_checks"` //nolint:tagliatelle // GitHub API の名前
-}
-
-type statusCheck struct {
-	Context string `json:"context"`
-}
+var errNoChecks = xerrors.New(rulesetFile + " の required status check が 0 件です（必須の検査を置かないなら、" +
+	"この検査を呼ぶ make のターゲットから外してください）")
 
 func main() {
 	os.Exit(lintreport.Finish(os.Stderr, "✘ "+toolName+": ", run(".", os.Stdout, os.Stderr)))
@@ -59,7 +36,11 @@ func run(root string, stdout, stderr io.Writer) error {
 		return err
 	}
 
-	if findings := checkRequiredChecks(contexts, files); len(findings) > 0 {
+	findings, err := checkRequiredChecks(contexts, files)
+	if err != nil {
+		return err
+	}
+	if len(findings) > 0 {
 		if err := lintreport.Printf(
 			stderr, "✘ %s: %d 件の不整合\n\n%s\n", toolName, len(findings), lintreport.Format(findings),
 		); err != nil {
@@ -82,28 +63,10 @@ func loadContexts(root string) ([]string, error) {
 		return nil, xerrors.Wrap(err, "read "+rulesetFile)
 	}
 
-	var rulesets []ruleset
-	if err := json.Unmarshal(body, &rulesets); err != nil {
-		return nil, xerrors.Wrap(err, "parse "+rulesetFile)
+	contexts, err := parseContexts(body)
+	if err != nil {
+		return nil, xerrors.Wrap(err, rulesetFile)
 	}
-
-	var contexts []string
-	for _, set := range rulesets {
-		if set.Rules == nil {
-			return nil, xerrors.Wrap(errNoRules, rulesetFile)
-		}
-		for _, r := range set.Rules {
-			if r.Type != statusCheckRule {
-				continue
-			}
-			for _, check := range r.Parameters.RequiredStatusChecks {
-				if !slices.Contains(contexts, check.Context) {
-					contexts = append(contexts, check.Context)
-				}
-			}
-		}
-	}
-
 	if len(contexts) == 0 {
 		return nil, errNoChecks
 	}

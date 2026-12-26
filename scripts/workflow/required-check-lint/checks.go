@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 
+	"go-boilerplate/pkg/xerrors"
 	"go-boilerplate/scripts/lib/lintreport"
 	"go-boilerplate/scripts/lib/workflow"
 )
@@ -26,15 +27,15 @@ type filter struct {
 }
 
 // checkRequiredChecks は、必須の検査ごとに、報告する job の数と、その workflow の起動条件を調べる。
-func checkRequiredChecks(contexts []string, files []workflow.File) []lintreport.Finding {
+// job を読み取れない workflow があれば、違反ではなくエラーを返す。
+func checkRequiredChecks(contexts []string, files []workflow.File) ([]lintreport.Finding, error) {
 	var findings []lintreport.Finding
 	reported := map[string]int{}
 
 	for _, file := range files {
 		split, err := workflow.SplitJobs(file.Source)
 		if err != nil {
-			findings = append(findings, lintreport.Finding{File: file.Path, Line: 1, Message: err.Error()})
-			continue
+			return nil, xerrors.Wrap(err, file.Path)
 		}
 		for _, job := range split.Jobs {
 			if !slices.Contains(contexts, job.ID) {
@@ -55,7 +56,7 @@ func checkRequiredChecks(contexts []string, files []workflow.File) []lintreport.
 		}
 	}
 
-	return findings
+	return findings, nil
 }
 
 // checkTrigger は、必須の検査を報告する workflow が、pull request で必ず起動するかを調べる。

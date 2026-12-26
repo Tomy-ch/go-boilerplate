@@ -101,6 +101,20 @@ func Test_run(t *testing.T) {
 			require.ErrorIs(t, err, workflow.ErrNoWorkflows)
 		})
 
+		t.Run("job を読み取れない workflow があれば、違反とは区別して失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			writeFile(t, root, rulesetFile, scanRuleset)
+			writeFile(t, root, ".github/workflows/scan.yaml", scanWorkflow)
+			writeFile(t, root, ".github/workflows/invalid.yaml", "name: invalid\n")
+
+			err := run(root, io.Discard, io.Discard)
+
+			require.ErrorIs(t, err, workflow.ErrNoJobs)
+			require.NotErrorIs(t, err, lintreport.ErrViolation)
+		})
+
 		t.Run("不整合を報告できなければ、報告済みの違反と区別して失敗する", func(t *testing.T) {
 			t.Parallel()
 
@@ -122,21 +136,16 @@ func Test_loadContexts(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("すべての ruleset から必須の検査だけを、重複を除いて集める", func(t *testing.T) {
+		t.Run("ruleset が必須とする検査の名前を返す", func(t *testing.T) {
 			t.Parallel()
 
 			root := t.TempDir()
-			writeFile(t, root, rulesetFile, `[
-				{"rules": [{"type": "deletion"}, {"type": "required_status_checks",
-					"parameters": {"required_status_checks": [{"context": "a"}, {"context": "b"}]}}]},
-				{"rules": [{"type": "required_status_checks",
-					"parameters": {"required_status_checks": [{"context": "b"}, {"context": "c"}]}}]}
-			]`)
+			writeFile(t, root, rulesetFile, scanRuleset)
 
 			got, err := loadContexts(root)
 
 			require.NoError(t, err)
-			assert.Equal(t, []string{"a", "b", "c"}, got)
+			assert.Equal(t, []string{"scan"}, got)
 		})
 	})
 
@@ -154,7 +163,7 @@ func Test_loadContexts(t *testing.T) {
 			require.ErrorIs(t, err, errNoChecks)
 		})
 
-		t.Run("rules の無い ruleset を、必須の検査が無いものと見なさず失敗する", func(t *testing.T) {
+		t.Run("ruleset の形が違えば、ファイルの名前を添えて失敗する", func(t *testing.T) {
 			t.Parallel()
 
 			root := t.TempDir()
@@ -162,18 +171,8 @@ func Test_loadContexts(t *testing.T) {
 
 			_, err := loadContexts(root)
 
-			require.ErrorIs(t, err, errNoRules)
-		})
-
-		t.Run("JSON として読めなければ失敗する", func(t *testing.T) {
-			t.Parallel()
-
-			root := t.TempDir()
-			writeFile(t, root, rulesetFile, "[")
-
-			_, err := loadContexts(root)
-
-			require.ErrorContains(t, err, "parse .github/settings/branch-protection.json")
+			require.ErrorIs(t, err, errRulesetShape)
+			require.ErrorContains(t, err, rulesetFile)
 		})
 
 		t.Run("ファイルが無ければ失敗する", func(t *testing.T) {
