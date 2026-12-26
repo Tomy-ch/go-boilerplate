@@ -10,6 +10,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+const target = "github.com/example/project"
+
 func TestParse(t *testing.T) {
 	t.Parallel()
 
@@ -428,8 +430,6 @@ func Test_isWebOrSSH(t *testing.T) {
 		})
 	})
 }
-
-const target = "github.com/example/project"
 
 func answering(out string, err error) Command {
 	return func(...string) (string, error) { return out, err }

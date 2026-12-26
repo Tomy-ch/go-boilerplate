@@ -11,6 +11,9 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
+// weekOfReport は、2026-08-31（月）から 2026-09-06（日）までの JST の週です。
+var weekOfReport = report.Period{From: 1788102000, To: 1788706799}
+
 func Test_weeklyText(t *testing.T) {
 	t.Parallel()
 
@@ -217,6 +220,3 @@ func Test_measuredText(t *testing.T) {
 		})
 	})
 }
-
-// weekOfReport は、2026-08-31（月）から 2026-09-06（日）までの JST の週です。
-var weekOfReport = report.Period{From: 1788102000, To: 1788706799}

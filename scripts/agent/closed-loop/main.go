@@ -54,6 +54,12 @@ type environment struct {
 	errOut io.Writer
 }
 
+// reportOptions は、report の引数です。渡されなかった日付と置き場は nil です。
+type reportOptions struct {
+	from, to, transcripts, codex *string
+	json                         bool
+}
+
 func main() {
 	dir, err := os.Getwd()
 	if err != nil {
@@ -115,12 +121,6 @@ func run(ctx context.Context, args []string, env environment, out io.Writer) err
 	}
 }
 
-// reportOptions は、report の引数です。渡されなかった日付と置き場は nil です。
-type reportOptions struct {
-	from, to, transcripts, codex *string
-	json                         bool
-}
-
 func parseReportOptions(args []string) (reportOptions, error) {
 	var opts reportOptions
 
@@ -134,8 +134,7 @@ func parseReportOptions(args []string) (reportOptions, error) {
 	return opts, parseFlags(flags, args)
 }
 
-// optionalString は、渡されなければ value を nil のままにする引数を足します。- で始まる値は受け付けません。値を忘れると、
-// 書き込みを抑える --json などが値として消えるためです。
+// optionalString は、渡されなければ value を nil のままにする引数を足します。- で始まる値は受け付けません。
 func optionalString(flags *flag.FlagSet, name string, value **string) {
 	flags.Func(name, "", func(v string) error {
 		if strings.HasPrefix(v, "-") {

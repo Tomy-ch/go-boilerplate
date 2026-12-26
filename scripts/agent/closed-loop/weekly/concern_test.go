@@ -279,7 +279,8 @@ func Test_supportedKinds(t *testing.T) {
 			t.Parallel()
 
 			got := supportedKinds([]string{"tooling", "ci", "skill"}, []int{1, 2, 3}, []Source{
-				{Number: 1, Kinds: []issue.Kind{issue.KindSkill, issue.KindCI}}, {Number: 2, Kinds: []issue.Kind{issue.KindCI}},
+				{Number: 1, Kinds: []issue.Kind{issue.KindSkill, issue.KindCI}},
+				{Number: 2, Kinds: []issue.Kind{issue.KindCI}},
 				{Number: 3, Kinds: []issue.Kind{issue.KindTooling}},
 			})
 

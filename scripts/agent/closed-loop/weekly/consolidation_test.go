@@ -17,6 +17,34 @@ import (
 	"go.uber.org/mock/gomock"
 )
 
+const (
+	// beforeDelivery は GitHub に届く前の失敗、afterDelivery は届いた後に応答だけを失う失敗です。
+	beforeDelivery = "before"
+	afterDelivery  = "after"
+)
+
+// savedContext は、計画に stage が保存されると終わるコンテキストです。
+type savedContext struct {
+	context.Context
+	cancel context.CancelFunc
+	file   string
+	stage  stage
+}
+
+type hubIssue struct {
+	comments []string
+	closed   bool
+}
+
+// hub は、書き込みを覚えている合成の GitHub です。faults は、calls に残る呼び出しの名前で失敗を指定します。
+type hub struct {
+	issues       map[int]*hubIssue
+	integrations []row
+	faults       map[string]string
+	before       func(call string)
+	calls        []string
+}
+
 func TestNewConsolidator(t *testing.T) {
 	t.Parallel()
 
@@ -232,6 +260,23 @@ func TestConsolidator_Run(t *testing.T) {
 			assert.Equal(t, []string{"view 1"}, h.calls)
 			assert.Equal(t, stageClosed, savedPlan(t, c).Sources[0].Stage)
 		})
+
+		t.Run("コメントと閉じる操作が届かなければ、再開しても確かめられないまま止まる", func(t *testing.T) {
+			t.Parallel()
+
+			c, h := newConsolidator(t, 1, 2)
+			h.faults["comment 1"], h.faults["close 2"] = beforeDelivery, beforeDelivery
+
+			_, err := c.Run(t.Context(), returning(about("A", 1, 2)))
+			require.NoError(t, err)
+
+			h.calls = nil
+			got, err := c.Run(t.Context(), neverAsked(t))
+
+			require.NoError(t, err)
+			assert.Len(t, got.Blocked, 2)
+			assert.Equal(t, []string{"view 1", "view 2"}, h.calls)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -296,21 +341,61 @@ func TestConsolidator_Run(t *testing.T) {
 			assert.NoFileExists(t, filepath.Join(c.directory, lockFile))
 		})
 
-		t.Run("コメントと閉じる操作が届かなければ、再開しても確かめられないまま止まる", func(t *testing.T) {
+		t.Run("作成を送る前に中断したら、再開した時に送れる段階を残す", func(t *testing.T) {
 			t.Parallel()
 
-			c, h := newConsolidator(t, 1, 2)
-			h.faults["comment 1"], h.faults["close 2"] = beforeDelivery, beforeDelivery
+			c, h := newConsolidator(t, 1)
 
-			_, err := c.Run(t.Context(), returning(about("A", 1, 2)))
-			require.NoError(t, err)
+			_, err := c.Run(untilSaved(t, c, stageCreating), returning(about("A", 1)))
+
+			require.ErrorIs(t, err, context.Canceled)
+			assert.Equal(t, []string{"list"}, h.calls)
+			assert.NoFileExists(t, filepath.Join(c.directory, lockFile))
 
 			h.calls = nil
 			got, err := c.Run(t.Context(), neverAsked(t))
 
 			require.NoError(t, err)
-			assert.Len(t, got.Blocked, 2)
-			assert.Equal(t, []string{"view 1", "view 2"}, h.calls)
+			assert.Empty(t, got.Blocked)
+			assert.Equal(t, []string{"create A", "view 1", "comment 1", "close 1"}, h.calls)
+		})
+
+		t.Run("参照コメントを送る前に中断したら、再開した時に送れる段階を残す", func(t *testing.T) {
+			t.Parallel()
+
+			c, h := newConsolidator(t, 1)
+
+			_, err := c.Run(untilSaved(t, c, stageCommenting), returning(about("A", 1)))
+
+			require.ErrorIs(t, err, context.Canceled)
+			assert.Equal(t, []string{"list", "create A", "view 1"}, h.calls)
+			assert.NoFileExists(t, filepath.Join(c.directory, lockFile))
+
+			h.calls = nil
+			got, err := c.Run(t.Context(), neverAsked(t))
+
+			require.NoError(t, err)
+			assert.Empty(t, got.Blocked)
+			assert.Equal(t, []string{"view 1", "comment 1", "close 1"}, h.calls)
+		})
+
+		t.Run("閉じる操作を送る前に中断したら、再開した時に送れる段階を残す", func(t *testing.T) {
+			t.Parallel()
+
+			c, h := newConsolidator(t, 1)
+
+			_, err := c.Run(untilSaved(t, c, stageClosing), returning(about("A", 1)))
+
+			require.ErrorIs(t, err, context.Canceled)
+			assert.Equal(t, []string{"list", "create A", "view 1", "comment 1"}, h.calls)
+			assert.NoFileExists(t, filepath.Join(c.directory, lockFile))
+
+			h.calls = nil
+			got, err := c.Run(t.Context(), neverAsked(t))
+
+			require.NoError(t, err)
+			assert.Empty(t, got.Blocked)
+			assert.Equal(t, []string{"view 1", "close 1"}, h.calls)
 		})
 
 		t.Run("作成の途中で中断したら、残りの統合先を未着手のまま残し、ロックを外す", func(t *testing.T) {
@@ -998,6 +1083,52 @@ func Test_stopped(t *testing.T) {
 	})
 }
 
+func TestConsolidator_begin(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("送る前に、届いたか分からない段階を保存する", func(t *testing.T) {
+			t.Parallel()
+
+			c, _ := newConsolidator(t)
+			p := testPlan(t, about("A", 1))
+
+			require.NoError(t, c.begin(t.Context(), p, &p.Sources[0].Stage, stageCommenting))
+			assert.Equal(t, stageCommenting, savedPlan(t, c).Sources[0].Stage)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("保存の間に中断したら、元の段階に戻して保存し、失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			c, _ := newConsolidator(t)
+			p := testPlan(t, about("A", 1))
+			p.Sources[0].Stage = stageCommented
+
+			err := c.begin(untilSaved(t, c, stageClosing), p, &p.Sources[0].Stage, stageClosing)
+
+			require.ErrorIs(t, err, context.Canceled)
+			assert.Equal(t, stageCommented, savedPlan(t, c).Sources[0].Stage)
+		})
+
+		t.Run("保存できなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			c, _ := newConsolidator(t)
+			breakPlan(t, c.directory)
+
+			p := testPlan(t, about("A", 1))
+
+			require.ErrorIs(t, c.begin(t.Context(), p, &p.Sources[0].Stage, stageCommenting), errPlanWrite)
+		})
+	})
+}
+
 func TestConsolidator_move(t *testing.T) {
 	t.Parallel()
 
@@ -1136,26 +1267,6 @@ func Test_firstLine(t *testing.T) {
 	})
 }
 
-const (
-	// beforeDelivery は GitHub に届く前の失敗、afterDelivery は届いた後に応答だけを失う失敗です。
-	beforeDelivery = "before"
-	afterDelivery  = "after"
-)
-
-type hubIssue struct {
-	comments []string
-	closed   bool
-}
-
-// hub は、書き込みを覚えている合成の GitHub です。faults は、calls に残る呼び出しの名前で失敗を指定します。
-type hub struct {
-	issues       map[int]*hubIssue
-	integrations []row
-	faults       map[string]string
-	before       func(call string)
-	calls        []string
-}
-
 // newConsolidator は、numbers の開いた Issue がある合成の GitHub につながった Consolidator です。
 func newConsolidator(t *testing.T, numbers ...int) (Consolidator, *hub) {
 	t.Helper()
@@ -1182,12 +1293,14 @@ func newConsolidator(t *testing.T, numbers ...int) (Consolidator, *hub) {
 			}
 
 			return []byte(out), nil
-		})
+		},
+	)
+
 
 	return NewConsolidator(t.TempDir(), github), h
 }
 
-// callName は、呼び出しを「create 件名」「view 番号」「list」の形にします。
+// callName は、呼び出しを一覧なら「list」、作成なら「create 件名」、ほかは「操作 番号」の形にします。
 func callName(args []string) string {
 	switch {
 	case args[0] == "api":
@@ -1271,6 +1384,24 @@ func (h *hub) listed(t *testing.T) []Issue {
 	}
 
 	return issues
+}
+
+func untilSaved(t *testing.T, c Consolidator, s stage) context.Context {
+	t.Helper()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+
+	return savedContext{Context: ctx, cancel: cancel, file: filepath.Join(c.directory, planFile), stage: s}
+}
+
+func (c savedContext) Err() error {
+	saved, err := os.ReadFile(c.file)
+	if err == nil && strings.Contains(string(saved), strconv.Quote(string(c.stage))) {
+		c.cancel()
+	}
+
+	return c.Context.Err()
 }
 
 func savedPlan(t *testing.T, c Consolidator) *plan {

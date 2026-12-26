@@ -80,8 +80,8 @@ func (c Consolidator) Status() ([]string, error) {
 	return append(status, fmt.Sprintf("統合ロック %s (PID %s)", lock, pid)), nil
 }
 
-// Run は、保存した計画の続きを進めます。計画が無いか終わっていれば、concerns から新しい計画を作ります。
-// 個々の統合先や元 Issue を進められなければ、エラーにせず Outcome.Blocked に挙げます。
+// Run は、保存した計画の続きを進めます。計画が無いか終わっていれば concerns を呼び、関心があれば新しい計画を作ります。
+// 個々の統合先や元 Issue を進められなければ Outcome.Blocked に挙げ、計画を保存できないか ctx が終わればエラーを返します。
 // 同じ directory で動いている統合があるか、中断した統合のロックが残っていれば失敗します。
 func (c Consolidator) Run(ctx context.Context, concerns func() ([]Concern, error)) (Outcome, error) {
 	if err := os.MkdirAll(c.directory, privateDirectory); err != nil {
@@ -212,8 +212,7 @@ func (c Consolidator) createDestination(ctx context.Context, p *plan, d *planDes
 		return errNoKind
 	}
 
-	d.Progress = progress{Stage: stageCreating}
-	if err := p.save(c.directory); err != nil {
+	if err := c.begin(ctx, p, &d.Progress.Stage, stageCreating); err != nil {
 		return err
 	}
 
@@ -298,7 +297,7 @@ func (c Consolidator) closeSource(ctx context.Context, p *plan, source *planSour
 	}
 
 	if !commented {
-		if err := c.move(p, source, stageCommenting); err != nil {
+		if err := c.begin(ctx, p, &source.Stage, stageCommenting); err != nil {
 			return err
 		}
 
@@ -311,11 +310,7 @@ func (c Consolidator) closeSource(ctx context.Context, p *plan, source *planSour
 		return err
 	}
 
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-
-	if err := c.move(p, source, stageClosing); err != nil {
+	if err := c.begin(ctx, p, &source.Stage, stageClosing); err != nil {
 		return err
 	}
 
@@ -334,6 +329,25 @@ func stopped(ctx context.Context, err error) error {
 	}
 
 	return ctx.Err()
+}
+
+// begin は、書き込みを送る前に、届いたか分からない段階 sending を保存します。保存の間に ctx が終われば、
+// 何も送っていないので、元の段階に戻して失敗します。
+func (c Consolidator) begin(ctx context.Context, p *plan, current *stage, sending stage) error {
+	before := *current
+
+	*current = sending
+	if err := p.save(c.directory); err != nil {
+		return err
+	}
+
+	if ctx.Err() == nil {
+		return nil
+	}
+
+	*current = before
+
+	return xerrors.Join(ctx.Err(), p.save(c.directory))
 }
 
 func (c Consolidator) move(p *plan, source *planSource, to stage) error {

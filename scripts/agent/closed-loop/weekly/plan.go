@@ -47,7 +47,7 @@ var (
 // 止まっていれば、GitHub に届いたかどうかは分かりません。
 type stage string
 
-// plan は、統合の計画と進み具合です。ファイルに保存し、中断した所から再開します。
+// plan は、保存する統合の計画と進み具合です。
 type plan struct {
 	Version      int                `json:"version"`
 	Repository   string             `json:"repository"`
@@ -74,7 +74,7 @@ type planSource struct {
 	Stage  stage  `json:"stage"`
 }
 
-// newPlan は、concerns をまだ何も書き込んでいない計画にします。印は newID で作ります。
+// newPlan は、concerns をまだ何も書き込んでいない計画にします。
 func newPlan(repository string, concerns []Concern, newID func() (uuid.UUID, error)) (*plan, error) {
 	p := &plan{Version: planVersion, Repository: repository}
 
@@ -130,7 +130,7 @@ func loadPlan(directory, repository string) (*plan, error) {
 		return nil, errPlanRepository
 	}
 
-	// 分類の無い計画は空の配列にそろえる。保存し直した時に null でなく [] になり、人が分類を足せる。
+	// 保存し直した時に、分類の無い kinds を null でなく [] にする。
 	for _, destination := range p.Destinations {
 		if destination.Concern.Kinds == nil {
 			destination.Concern.Kinds = []issue.Kind{}

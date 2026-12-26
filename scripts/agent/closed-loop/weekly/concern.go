@@ -63,6 +63,14 @@ type Source struct {
 	Sections map[string]string
 }
 
+// concernBlock は、答えの見出し 1 つ分です。
+type concernBlock struct {
+	title   string
+	sources []int
+	kinds   []string
+	lines   []string
+}
+
 // HasFinding は、節に所見が書かれているかどうかを返します。空か「該当なし」で始まる節は偽です。
 func HasFinding(text string) bool {
 	return text != "" && !strings.HasPrefix(text, noFinding)
@@ -151,14 +159,6 @@ func ParseConcerns(output string, targets []Source) ([]Concern, error) {
 	}
 
 	return concerns, nil
-}
-
-// concernBlock は、答えの見出し 1 つ分です。
-type concernBlock struct {
-	title   string
-	sources []int
-	kinds   []string
-	lines   []string
 }
 
 func splitConcerns(output string) []concernBlock {

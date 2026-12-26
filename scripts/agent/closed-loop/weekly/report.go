@@ -227,7 +227,6 @@ func clusterByKind(items []feedback) []Cluster {
 	return clusters
 }
 
-// waitDominated は、Report.WaitDominated に入る番号を返します。
 func waitDominated(items []feedback) []int {
 	numbers := []int{}
 

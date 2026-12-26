@@ -95,7 +95,6 @@ func View(git, gh Command) (*url.URL, error) {
 	return u, nil
 }
 
-// parseURL は、remote を URL にします。scp の書き方（host:path）は ssh の URL に直します。
 func parseURL(remote string) (*url.URL, error) {
 	if m := scpPattern.FindStringSubmatch(remote); m != nil && !strings.HasPrefix(m[2], "//") {
 		remote = "ssh://" + m[1] + "/" + strings.TrimPrefix(m[2], "/")
