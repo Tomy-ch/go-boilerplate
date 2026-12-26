@@ -25,7 +25,7 @@ uses: owner/repo@<40-hex-sha> # <tag>
 ## ワークフロー
 
 1. `AGENTS.md`・`.github/actions-pin.toml`・`.github/workflows/` と `.github/actions/` の外部 `uses:` 行をすべて読む。各 Action、その全出現箇所、現在のタグコメント、現在のメジャーを特定する。
-2. pin ツールが動く状態かを確認する。ツールは `go run ./scripts/pin-actions` を使い、`go.mod` と整合した vendor ツリーを要求する。それだけが障害なら `go mod vendor` を実行する。可能なら認証済みの GitHub トークン（`gh auth token`）を得て、リリース日付の照会が匿名のレート制限に当たらないようにする。
+2. pin ツールが動く状態かを確認する。ツールは `go run ./scripts/toolchain/pin-actions` を使い、`go.mod` と整合した vendor ツリーを要求する。それだけが障害なら `go mod vendor` を実行する。可能なら認証済みの GitHub トークン（`gh auth token`）を得て、リリース日付の照会が匿名のレート制限に当たらないようにする。
 3. Action ごとに、prerelease でないリリースとその公開日を照会する。moving なメジャータグを選ぶ場合は、それが実在することも確認する。候補の順位付けは `published_at` で続けてよいが、**古いリリースであることから枯れていると推論しないこと**。解決はリリース日とコミット日の新しいほうで判定される。
 4. メジャー `M`（`major` が要求されていない限り現在のメジャー）に対して対象を選ぶ。
    1. moving タグ `vM` の解決された head が締切より古いなら、それを優先する。
@@ -69,6 +69,6 @@ uses: owner/repo@<40-hex-sha> # <tag>
 統合計画モードでは、同じユーザーの明示的な一括承認、base/HEAD、現行タグと SHA、目標タグと SHA、公開根拠、早期採用候補のトリアージ結果を要求する。書き込み前に参照と解決先を再確認し、ずれがあれば統合スキルへ戻して再承認を求める。省略できるのはステップ 6 の重複質問だけで、その他のゲートは維持する。単独起動ではステップ 6 を維持する。
 
 - このスキルの実行中に変更してよいのは `.github/workflows/*.{yml,yaml}` / `.github/actions/**/action.{yml,yaml}` / `.github/actions-pin.toml` だけである。
-- `with:` の入力・workflow のステップの論理・`scripts/pin-actions`・生成ファイル・`AGENTS.md` は変更しない。
+- `with:` の入力・workflow のステップの論理・`scripts/toolchain/pin-actions`・生成ファイル・`AGENTS.md` は変更しない。
 - stage / commit / push はしない。厳密バージョンへ後退させた pin は、moving タグが枯れたあとに見直せるよう報告する。
 - `make pin-actions-check` と `make actions-lint` は必須の完了検査として扱う。

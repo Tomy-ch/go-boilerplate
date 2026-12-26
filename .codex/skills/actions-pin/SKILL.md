@@ -31,7 +31,7 @@ Do not use this skill for `mise.toml`, Go, or Go module dependency upgrades. Do 
 ## Workflow
 
 1. Read `AGENTS.md`, `.github/actions-pin.toml`, and all external `uses:` lines in `.github/workflows/` and `.github/actions/`. Identify each Action, all locations, current tag comment, and current major.
-2. Ensure the repository can run the pin tooling. It uses `go run ./scripts/pin-actions` and requires a vendor tree consistent with `go.mod`. If that is the only blocker, run `go mod vendor`. Obtain an authenticated GitHub token if available (`gh auth token`) so release-date queries do not hit anonymous rate limits.
+2. Ensure the repository can run the pin tooling. It uses `go run ./scripts/toolchain/pin-actions` and requires a vendor tree consistent with `go.mod`. If that is the only blocker, run `go mod vendor`. Obtain an authenticated GitHub token if available (`gh auth token`) so release-date queries do not hit anonymous rate limits.
 3. For each distinct Action, query non-prerelease releases and their publication dates. Also verify that a moving major tag exists before selecting it. Continue to rank candidates by `published_at`, but do not infer that an old release is aged: resolution gates it on the newer release or commit date.
 4. Select a target for major `M`, where `M` is the current major unless `major` was requested:
    1. Prefer moving tag `vM` when its resolved head is older than the cutoff.
@@ -75,6 +75,6 @@ Do not use this skill for `mise.toml`, Go, or Go module dependency upgrades. Do 
 In integrated-plan mode, require the same user's explicit consolidated approval, base/HEAD, current tag and SHA, exact target tag and SHA, release evidence, and triage result for every fresh item. Re-read the live references and resolved identity before writing. Drift returns to the integrator for a new decision. This mode skips only the duplicate question in step 6; all other gates remain. Standalone invocations keep step 6.
 
 - Modify only `.github/workflows/*.{yml,yaml}`, `.github/actions/**/action.{yml,yaml}`, and `.github/actions-pin.toml` while this skill runs.
-- Do not change `with:` inputs, workflow step logic, `scripts/pin-actions`, generated files, or `AGENTS.md`.
+- Do not change `with:` inputs, workflow step logic, `scripts/toolchain/pin-actions`, generated files, or `AGENTS.md`.
 - Do not stage, commit, or push. Report exact-version step-back pins so they can be revisited after the moving tag ages.
 - Treat `make pin-actions-check` and `make actions-lint` as required completion checks.

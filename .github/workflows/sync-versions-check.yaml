@@ -11,7 +11,7 @@ on:
       - 'docker/tools/Dockerfile'
       - 'docker/**/README.md'
       - 'docker/**/README.ja.md'
-      - 'scripts/sync-versions/**'
+      - 'scripts/toolchain/sync-versions/**'
       - '.github/workflows/sync-versions-check.yaml'
       - '.makefiles/**/*.mk'
       - 'makefile'
@@ -88,7 +88,7 @@ jobs:
           cache: true
 
       - name: Run sync-versions
-        run: go run ./scripts/sync-versions
+        run: go run ./scripts/toolchain/sync-versions
 
       - name: Detect drift
         id: drift

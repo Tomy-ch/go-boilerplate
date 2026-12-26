@@ -65,7 +65,7 @@ The following remain protected even during skill execution:
 
 - `AGENTS.md` / `CLAUDE.md`
 - Generated files (`**/*.gen.go`, `*.sql.go`, `*_mock.go`, `**/openapi.gen.yaml`, generated content under `docs/`)
-- Any file unrelated to the pin upgrade. Do NOT change `with:` inputs, step logic, or `scripts/pin-actions` — if a bump needs an input change, surface it and stop.
+- Any file unrelated to the pin upgrade. Do NOT change `with:` inputs, step logic, or `scripts/toolchain/pin-actions` — if a bump needs an input change, surface it and stop.
 
 ## The Target-Selection Rule (core of this skill)
 
@@ -86,7 +86,7 @@ Notes on the rule:
 
 ### 0. Pre-flight: vendor consistency + token
 
-`make pin-actions-*` runs `go run ./scripts/pin-actions`, which compiles against `vendor/`. `vendor/` is gitignored, so a parallel checkout (e.g. a `go.mod` upgrade branch) can leave it inconsistent with the current branch's `go.mod`, and the `go run` fails with `vendor/modules.txt: ... inconsistent`. If so, run `go mod vendor` once to re-sync, then proceed. Also export a token so `resolve` (GitHub API for release dates) is not rate-limited:
+`make pin-actions-*` runs `go run ./scripts/toolchain/pin-actions`, which compiles against `vendor/`. `vendor/` is gitignored, so a parallel checkout (e.g. a `go.mod` upgrade branch) can leave it inconsistent with the current branch's `go.mod`, and the `go run` fails with `vendor/modules.txt: ... inconsistent`. If so, run `go mod vendor` once to re-sync, then proceed. Also export a token so `resolve` (GitHub API for release dates) is not rate-limited:
 
 ```sh
 export GITHUB_TOKEN="$(gh auth token)"

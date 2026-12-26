@@ -366,8 +366,8 @@ direct モジュール）は、追加した版が窓より若いと fail-closed 
 
 **窓は 1 つの数字ではありません。** その生態系が不正な公開をどれだけ速く検知・撤回するかから
 backend ごとに決めており、影響範囲からではありません。定数は
-`scripts/tool-cooldown/main.go`（`aqua:` / `ubi:` / `github:` 用の `releaseWindowDays` と、`go:` /
-`npm:` / `pypi:` / `pipx:` 用の `registryWindowDays`）と `scripts/go-cooldown/main.go` の
+`scripts/toolchain/tool-cooldown/main.go`（`aqua:` / `ubi:` / `github:` 用の `releaseWindowDays` と、`go:` /
+`npm:` / `pypi:` / `pipx:` 用の `registryWindowDays`）と `scripts/toolchain/go-cooldown/main.go` の
 `defaultWindowDays` が持ち、根拠は
 [ADR-0094](../../../docs/adr/0095-malicious-package-detection-via-cooldown.ja.md) と
 `docs/design/security.md` の Dependencies 節にあります。どこかに引用された数字（ここを含む）を
