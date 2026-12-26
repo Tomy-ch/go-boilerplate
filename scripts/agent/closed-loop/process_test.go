@@ -7,6 +7,7 @@ import (
 	"os"
 	osexec "os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -204,6 +205,41 @@ func Test_silent_Output(t *testing.T) {
 	})
 }
 
+func Test_limited_Write(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("上限ちょうどまでためる", func(t *testing.T) {
+			t.Parallel()
+
+			l := limited{limit: 3}
+
+			for _, part := range []string{"a", "bc"} {
+				n, err := l.Write([]byte(part))
+				require.NoError(t, err)
+				assert.Equal(t, len(part), n)
+			}
+
+			assert.Equal(t, "abc", l.buffer.String())
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("上限を超える書き込みは失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			l := limited{limit: 3}
+
+			_, err := l.Write([]byte("abcd"))
+			require.ErrorIs(t, err, errOutputLimit)
+		})
+	})
+}
+
 func Test_capture(t *testing.T) {
 	t.Parallel()
 
@@ -229,6 +265,15 @@ func Test_capture(t *testing.T) {
 			got, err := capture(t.Context(), osexec.CommandContext(t.Context(), "sh", "-c", "echo a; exit 3"))
 
 			require.ErrorContains(t, err, "exit status 3")
+			assert.Nil(t, got)
+		})
+
+		t.Run("出力が上限を超えたら、失敗して何も返さない", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := capture(t.Context(), osexec.CommandContext(t.Context(), "head", "-c", strconv.Itoa(outputLimit+1), "/dev/zero"))
+
+			require.ErrorIs(t, err, errOutputLimit)
 			assert.Nil(t, got)
 		})
 	})
