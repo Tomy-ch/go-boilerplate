@@ -40,7 +40,6 @@ func TestNewPrometheusRecorder(t *testing.T) {
 
 			rec := NewPrometheusRecorder()
 			require.NotNil(t, rec)
-			// prometheus.Collector を満たし registry へ登録できる。
 			require.NoError(t, prometheus.NewRegistry().Register(rec))
 		})
 	})
@@ -60,7 +59,6 @@ func TestPrometheusRecorder_Describe(t *testing.T) {
 		descs = append(descs, d)
 	}
 
-	// requests(Counter) と duration(Histogram) の 2 つの Desc が生成されることを確認します。
 	require.Len(t, descs, 2)
 	assert.Contains(t, descs[0].String(), "http_server_requests_total")
 	assert.Contains(t, descs[1].String(), "http_server_request_duration_seconds")
@@ -85,7 +83,6 @@ func TestPrometheusRecorder_Observe(t *testing.T) {
 			rec := NewPrometheusRecorder()
 			rec.Observe(http.MethodGet, "/users/:id", 200, "2xx", 5*time.Millisecond)
 
-			// 同一 label の counter 1 件と histogram 1 件が生成されることを確認します。
 			assert.Len(t, collectMetrics(t, rec), 2)
 		})
 
@@ -101,6 +98,33 @@ func TestPrometheusRecorder_Observe(t *testing.T) {
 http_server_requests_total{method="GET",route="/users/:id",status_class="2xx",status_code="200"} 1
 `
 			require.NoError(t, testutil.CollectAndCompare(rec.requests, strings.NewReader(expected), "http_server_requests_total"))
+		})
+
+		t.Run("histogramの説明と秒の値とbucketの境界が期待値と一致する", func(t *testing.T) {
+			t.Parallel()
+
+			rec := NewPrometheusRecorder()
+			rec.Observe(http.MethodGet, "/users/:id", 200, "2xx", 30*time.Millisecond)
+
+			const expected = `
+# HELP http_server_request_duration_seconds HTTP server request latencies in seconds.
+# TYPE http_server_request_duration_seconds histogram
+http_server_request_duration_seconds_bucket{method="GET",route="/users/:id",status_class="2xx",status_code="200",le="0.005"} 0
+http_server_request_duration_seconds_bucket{method="GET",route="/users/:id",status_class="2xx",status_code="200",le="0.01"} 0
+http_server_request_duration_seconds_bucket{method="GET",route="/users/:id",status_class="2xx",status_code="200",le="0.025"} 0
+http_server_request_duration_seconds_bucket{method="GET",route="/users/:id",status_class="2xx",status_code="200",le="0.05"} 1
+http_server_request_duration_seconds_bucket{method="GET",route="/users/:id",status_class="2xx",status_code="200",le="0.1"} 1
+http_server_request_duration_seconds_bucket{method="GET",route="/users/:id",status_class="2xx",status_code="200",le="0.25"} 1
+http_server_request_duration_seconds_bucket{method="GET",route="/users/:id",status_class="2xx",status_code="200",le="0.5"} 1
+http_server_request_duration_seconds_bucket{method="GET",route="/users/:id",status_class="2xx",status_code="200",le="1"} 1
+http_server_request_duration_seconds_bucket{method="GET",route="/users/:id",status_class="2xx",status_code="200",le="2.5"} 1
+http_server_request_duration_seconds_bucket{method="GET",route="/users/:id",status_class="2xx",status_code="200",le="5"} 1
+http_server_request_duration_seconds_bucket{method="GET",route="/users/:id",status_class="2xx",status_code="200",le="10"} 1
+http_server_request_duration_seconds_bucket{method="GET",route="/users/:id",status_class="2xx",status_code="200",le="+Inf"} 1
+http_server_request_duration_seconds_sum{method="GET",route="/users/:id",status_class="2xx",status_code="200"} 0.03
+http_server_request_duration_seconds_count{method="GET",route="/users/:id",status_class="2xx",status_code="200"} 1
+`
+			require.NoError(t, testutil.CollectAndCompare(rec.duration, strings.NewReader(expected)))
 		})
 
 		t.Run("histogramのsample_countが1でmethod_route_status_code_status_classラベルが付与される", func(t *testing.T) {
@@ -220,7 +244,6 @@ func TestPrometheusRecorder_Collect(t *testing.T) {
 			rec.Observe(http.MethodGet, "/users/:id", 200, "2xx", 5*time.Millisecond)
 			rec.Observe(http.MethodPost, "/users", 500, "5xx", 5*time.Millisecond)
 
-			// 2 系列 x (counter + histogram) = 4 件。
 			assert.Len(t, collectMetrics(t, rec), 4)
 		})
 	})

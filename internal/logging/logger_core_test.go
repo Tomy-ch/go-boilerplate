@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"go-boilerplate/pkg/xerrors"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/zap/zapcore"
@@ -79,6 +81,17 @@ func Test_buildLogger(t *testing.T) {
 			arr, ok := st.([]any)
 			require.True(t, ok, "stacktrace must be JSON array, got %T", st)
 			require.NotEmpty(t, arr)
+		})
+
+		t.Run("console設定でも明示したStacktrace項目は配列で出力される", func(t *testing.T) {
+			t.Parallel()
+
+			var buf bytes.Buffer
+			enc := zapcore.NewConsoleEncoder(encoderConfig(zapcore.CapitalLevelEncoder))
+			l := buildLogger(enc, zapcore.AddSync(&buf), zapcore.InfoLevel, zapcore.ErrorLevel, false, nil)
+
+			l.Info(context.Background(), "explicit", Stacktrace(InternalStackTraceKey, xerrors.New("boom")))
+			assert.Contains(t, buf.String(), `"internal_stacktrace": ["`)
 		})
 
 		t.Run("console設定ではstacktraceが改行付きの単一文字列として出力される", func(t *testing.T) {

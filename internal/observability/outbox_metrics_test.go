@@ -2,6 +2,7 @@ package observability_test
 
 import (
 	"context"
+	_ "embed"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -13,7 +14,11 @@ import (
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
 	"go-boilerplate/internal/observability"
+	"go-boilerplate/internal/observability/testkit"
 )
+
+//go:embed testdata/outbox_metrics.golden
+var outboxMetricsGolden string
 
 // failingGaugeMeterProvider は、Int64Gauge 生成に失敗する Meter を返す MeterProvider スタブです。
 // NewOutboxMetrics は最初に Int64Gauge(lag_seconds) を呼ぶため、ここでエラーを注入すれば生成失敗経路を通せます。
@@ -35,6 +40,21 @@ func TestNewOutboxMetrics(t *testing.T) {
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("定義と計上した値が期待値のファイルと一致する", func(t *testing.T) {
+			t.Parallel()
+
+			ctx := context.Background()
+			rec := testkit.NewMetricRecorder(t)
+			om, err := observability.NewOutboxMetrics(rec.MeterProvider())
+			require.NoError(t, err)
+
+			om.SetLagSeconds(ctx, "broker", 42)
+			om.IncDead(ctx, "broker")
+			om.SetBlockedStreams(ctx, "broker", 3)
+
+			assert.Equal(t, outboxMetricsGolden, rec.Render(t))
+		})
 
 		t.Run("outbox 固有の全 metric が登録され記録できる", func(t *testing.T) {
 			t.Parallel()
@@ -121,7 +141,6 @@ func TestOutboxMetrics_IncDead(t *testing.T) {
 			require.NotEmpty(t, s.DataPoints)
 			assert.Equal(t, int64(1), s.DataPoints[0].Value)
 			assert.Equal(t, "http", attributeOf(t, rm, "outbox.dead", "channel"))
-			// lag gauge 側へ取り違えて計上していないこと。
 			assert.False(t, metricPresent(rm, "outbox.lag_seconds"))
 		})
 
@@ -174,7 +193,6 @@ func TestOutboxMetrics_SetLagSeconds(t *testing.T) {
 			require.NotEmpty(t, g.DataPoints)
 			assert.Equal(t, int64(42), g.DataPoints[0].Value)
 			assert.Equal(t, "http", attrOfAny(t, rm, "outbox.lag_seconds", "channel"))
-			// dead counter 側へ取り違えて計上していないこと。
 			assert.False(t, metricPresent(rm, "outbox.dead"))
 		})
 

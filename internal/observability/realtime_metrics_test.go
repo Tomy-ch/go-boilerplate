@@ -2,6 +2,7 @@ package observability_test
 
 import (
 	"context"
+	_ "embed"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -13,7 +14,11 @@ import (
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
 	"go-boilerplate/internal/observability"
+	"go-boilerplate/internal/observability/testkit"
 )
+
+//go:embed testdata/realtime_metrics.golden
+var realtimeMetricsGolden string
 
 // failingUpDownMeterProvider は、Int64UpDownCounter 生成に失敗する Meter を返す MeterProvider スタブです。
 // NewRealtimeMetrics は最初に Int64UpDownCounter(connections.active) を呼ぶため、生成失敗経路を通せます。
@@ -71,7 +76,7 @@ func sumInt64(t *testing.T, rm metricdata.ResourceMetrics, name string, attrs ..
 	return 0
 }
 
-// histogramCountInt64 は、個数の histogram に記録された点の数を返します。
+// histogramCountInt64 は、個数の histogram の観測件数を返します。
 func histogramCountInt64(t *testing.T, rm metricdata.ResourceMetrics, name string) uint64 {
 	t.Helper()
 
@@ -82,7 +87,7 @@ func histogramCountInt64(t *testing.T, rm metricdata.ResourceMetrics, name strin
 	return h.DataPoints[0].Count
 }
 
-// histogramCountFloat64 は、時間の histogram に記録された点の数と合計を返します。
+// histogramCountFloat64 は、時間の histogram の観測件数と合計を返します。
 func histogramCountFloat64(t *testing.T, rm metricdata.ResourceMetrics, name string) (uint64, float64) {
 	t.Helper()
 
@@ -98,6 +103,39 @@ func TestNewRealtimeMetrics(t *testing.T) {
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("定義と計上した値が期待値のファイルと一致する", func(t *testing.T) {
+			t.Parallel()
+
+			ctx := context.Background()
+			rec := testkit.NewMetricRecorder(t)
+			rm, err := observability.NewRealtimeMetrics(rec.MeterProvider())
+			require.NoError(t, err)
+
+			rm.ConnectionRegistered(ctx)
+			rm.ConnectionRegistered(ctx)
+			rm.ConnectionEstablished(ctx, false)
+			rm.ConnectionEstablished(ctx, true)
+			rm.ConnectionRejected(ctx, "capacity")
+			rm.ConnectionClosed(ctx, "client_gone", 1500)
+			rm.ReplayExecuted(ctx, "initial", 4)
+			rm.ReplayFailed(ctx)
+			rm.ReplayStarted(ctx)
+			rm.ReplayStarted(ctx)
+			rm.ReplayFinished(ctx)
+			rm.ReplayAdmissionTimedOut(ctx)
+			rm.CatchUpLag(ctx, 30)
+			rm.DeliveryLatency(ctx, 80)
+			rm.EventLogAppended(ctx, "ok")
+			rm.EventLogLag(ctx, 5)
+			rm.WakeupPublishFailed(ctx)
+			rm.RecoveryExecuted(ctx, "error")
+			rm.LeaseHeartbeatFailed(ctx)
+			rm.CleanupExecuted(ctx, "ok")
+			rm.CleanupInstances(ctx, "reclaimed", 2)
+
+			assert.Equal(t, realtimeMetricsGolden, rec.Render(t))
+		})
 
 		t.Run("Realtime Delivery の全 metric が登録され記録できる", func(t *testing.T) {
 			t.Parallel()

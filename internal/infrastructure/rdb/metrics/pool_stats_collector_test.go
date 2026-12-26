@@ -63,6 +63,36 @@ func TestPoolStatsCollector_Collect(t *testing.T) {
 			assert.Len(t, metrics, len(collector.metrics))
 		})
 
+		t.Run("名前と型と説明が期待値と一致する", func(t *testing.T) {
+			t.Parallel()
+
+			reg := prometheus.NewRegistry()
+			require.NoError(t, reg.Register(New(testkit.NewTestDB(t))))
+
+			families, err := reg.Gather()
+			require.NoError(t, err)
+
+			got := make([]string, 0, len(families))
+			for _, mf := range families {
+				got = append(got, mf.GetName()+" "+mf.GetType().String()+" "+mf.GetHelp())
+			}
+			assert.Equal(t, []string{
+				"pgxpool_acquire_count_total COUNTER Total number of successful connection acquires from the pool.",
+				"pgxpool_acquire_duration_seconds_total COUNTER Total duration of all successful connection acquires.",
+				"pgxpool_acquired_conns GAUGE Number of currently acquired connections in the pool.",
+				"pgxpool_canceled_acquire_count_total COUNTER Total number of canceled connection acquires.",
+				"pgxpool_constructing_conns GAUGE Number of connections currently being constructed.",
+				"pgxpool_empty_acquire_count_total COUNTER Total number of acquires that had to create a new connection because the pool was empty.",
+				"pgxpool_empty_acquire_wait_time_seconds_total COUNTER Total duration of all acquires that had to wait for a connection because the pool was empty.",
+				"pgxpool_idle_conns GAUGE Number of currently idle connections in the pool.",
+				"pgxpool_max_conns GAUGE Maximum number of connections allowed in the pool.",
+				"pgxpool_max_idle_destroy_count_total COUNTER Total number of connections destroyed due to max idle time.",
+				"pgxpool_max_lifetime_destroy_count_total COUNTER Total number of connections destroyed due to max lifetime.",
+				"pgxpool_new_conns_count_total COUNTER Total number of new connections created.",
+				"pgxpool_total_conns GAUGE Total number of connections currently in the pool.",
+			}, got)
+		})
+
 		t.Run("max_connsをゲージ値・型付きで出力する", func(t *testing.T) {
 			t.Parallel()
 
@@ -84,7 +114,6 @@ func TestPoolStatsCollector_Collect(t *testing.T) {
 			}
 			require.NotNil(t, maxConns)
 
-			// max_conns は Gauge 型で、プールの MaxConns 設定値がそのまま出力される。
 			assert.Equal(t, dto.MetricType_GAUGE, maxConns.GetType())
 			require.Len(t, maxConns.GetMetric(), 1)
 			expected := float64(db.Stats().MaxConns())
