@@ -905,6 +905,26 @@ func Test_validateArtifactJSON(t *testing.T) {
 	})
 }
 
+func Test_requireArtifactFiles(t *testing.T) {
+	t.Parallel()
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("必要なファイルがすべてあれば受け付ける", func(t *testing.T) {
+			t.Parallel()
+			assert.NoError(t, requireArtifactFiles(map[string]bool{graphArtifactFile: true, metadataArtifactFile: true}))
+		})
+	})
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("足りないファイルの名前を示して拒否する", func(t *testing.T) {
+			t.Parallel()
+			err := requireArtifactFiles(map[string]bool{graphArtifactFile: true, metadataArtifactFile: false})
+			require.ErrorIs(t, err, errArtifactInvalid)
+			require.ErrorContains(t, err, metadataArtifactFile+" がありません")
+		})
+	})
+}
+
 func Test_isSeedCacheEntry(t *testing.T) {
 	t.Parallel()
 	t.Run("正常系", func(t *testing.T) {

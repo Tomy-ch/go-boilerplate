@@ -8,4 +8,4 @@
 |`genctxkey/`|Echo コンテキストキーヘルパーの生成（Go コードジェネレータ）。`internal/controller/ctxhelper/generate.go` の `//go:generate` ディレクティブから `go generate ./...` 経由で実行される。|`make gen-go-code`|
 |`openapi-client-check/`|bundle 済み spec（`openapi/openapi.gen.yaml`）を frontend generator（`orval`）に渡して `tmp/openapi-client/` へ生成し、SSE の契約型（`DeliveryEvent` / `ControlEvent` / `StreamCursor`）が生成物に現れなければ失敗する。`redocly lint` と Spectral は spec を文書として判定するだけで、消費側の generator が component を型にできるかは見ない — サーバ側の契約破りが表面化するのは client の生成済み検証だけになる（[openapi/boundary-ownership.md](../../openapi/boundary-ownership.ja.md)）という穴を埋める。生成物が空か宣言を含まない場合は「全型あり」ではなく退化入力（exit 2）として報告する。|`make openapi-client-check` / CI `oapi-lint.yaml`|
 
-詳細は [genctxkey/README.ja.md](../genctxkey/README.ja.md) を参照。
+詳細は [genctxkey/README.ja.md](genctxkey/README.ja.md) を参照。
