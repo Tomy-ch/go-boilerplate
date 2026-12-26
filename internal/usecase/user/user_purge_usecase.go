@@ -38,7 +38,7 @@ type PurgeResult struct {
 type PurgeUsecase interface {
 	// PurgeDeleted は、退会から retention より長く経過したユーザーを batchSize 件ずつ物理削除し、結果を返します。
 	// 購入か問い合わせの履歴を持つユーザーは削除せず、その件数を結果に含めます。
-	// dryRun が true の場合は削除を行わず、削除対象となった件数だけを結果に返します。
+	// dryRun が true の場合は削除を行わず、Purged に削除対象となった件数を返します。
 	// retention / batchSize が 0 以下の場合は、それぞれ既定値を用います。
 	// エラーを返す場合も、失敗したバッチより前にコミット済みの累計を結果に含めます
 	// （README の GC / batch sweeps）。
@@ -60,7 +60,7 @@ type purgeBatchResult struct {
 	candidates int
 	// purged は、このバッチで物理削除したユーザー件数です。dryRun の場合は削除対象となった件数です。
 	purged int64
-	// skipped は、削除しなかったユーザー件数です。複数の理由に当てはまるユーザーも 1 件と数えます。
+	// skipped は、削除しなかったユーザー件数です。
 	skipped int64
 	// skippedWithPurchases は、購入を保持しているため削除しなかったユーザー件数です。
 	skippedWithPurchases int64

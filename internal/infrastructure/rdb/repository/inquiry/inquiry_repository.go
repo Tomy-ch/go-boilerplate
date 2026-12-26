@@ -186,7 +186,7 @@ func (r *repository) ListMessages(
 	return messages, nil
 }
 
-// FindUserIDsWithInquiries は、inquiries.user_id と inquiry_messages.author_subject_id の和集合を返します。
+// FindUserIDsWithInquiries は、候補のうち問い合わせを開始したか、メッセージを送ったユーザーの ID を返します。
 func (r *repository) FindUserIDsWithInquiries(ctx context.Context, userIDs []uuid.UUID) ([]uuid.UUID, error) {
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()

@@ -53,7 +53,7 @@ WHERE user_id IN (
     );
 
 -- name: DeleteCartsByUserIDs :exec
--- 順序制約と論理削除条件の理由は DeleteUserIdentitiesByUserIDs を参照。明細は外部キーの連鎖削除で除かれる。
+-- 順序制約と論理削除条件の理由は DeleteUserIdentitiesByUserIDs を参照。
 -- 副問い合わせの ORDER BY と FOR UPDATE を外さないこと（ADR-0036 (ordered-pessimistic-row-locks)）。
 DELETE FROM carts
 WHERE carts.id IN (

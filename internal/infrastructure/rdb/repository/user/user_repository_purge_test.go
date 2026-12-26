@@ -51,7 +51,7 @@ func insertPurgeUser(ctx context.Context, t *testing.T, db driver.DBTX, id strin
 	return parsed
 }
 
-// insertPurgeUserDependents は、ユーザーに従属する行を種類ごとに 1 件ずつ挿入し、カートの ID を返すヘルパーです。
+// insertPurgeUserDependents は、ユーザーに従属する行を用意し、カートの ID を返します。
 func insertPurgeUserDependents(ctx context.Context, t *testing.T, db driver.DBTX, userID uuid.UUID, identityID string) uuid.UUID {
 	t.Helper()
 	_, err := db.Exec(ctx,
@@ -71,7 +71,7 @@ func insertPurgeUserDependents(ctx context.Context, t *testing.T, db driver.DBTX
 	return insertPurgeCart(ctx, t, db, &userID, suffix)
 }
 
-// insertPurgeCart は、明細を 1 件持つカートを挿入し、その ID を返します。ownerID=nil でゲストのカートになります。
+// insertPurgeCart は、明細を 1 件持つカートを用意します。ownerID=nil でゲストのカートになります。
 func insertPurgeCart(ctx context.Context, t *testing.T, db driver.DBTX, ownerID *uuid.UUID, suffix string) uuid.UUID {
 	t.Helper()
 	cartID, err := uuid.Parse("eeeeeeee-4444-4000-8000-" + suffix)

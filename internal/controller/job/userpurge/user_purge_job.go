@@ -17,7 +17,6 @@ import (
 
 const jobName = "user-purge"
 
-// 削除しなかった理由ごとの件数を表すログフィールドのキーです。
 const (
 	skippedWithPurchasesKey = "job_skipped_with_purchases"
 	skippedWithInquiriesKey = "job_skipped_with_inquiries"
@@ -73,8 +72,8 @@ func (j *jobImpl) Name() string {
 }
 
 // Execute は、退会から retention を過ぎたユーザーをバッチ物理削除し、件数をログに出力します。
-// --older-than=<duration> で保持期間を、--batch-size=N で 1 バッチの件数を指定でき、
-// --dry-run では削除せず対象件数だけを出力します。
+// --older-than=<duration> で保持期間を、--batch-size=N で 1 バッチの件数を指定できます。
+// --dry-run では削除せず、削除対象の件数とスキップ件数を出力します。
 // 途中で失敗した場合も、確定した件数を出力してからエラーを返します。
 func (j *jobImpl) Execute(ctx context.Context, args []string) error {
 	ctx, endSpan := j.tracer.Start(ctx)

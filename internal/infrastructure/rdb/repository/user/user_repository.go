@@ -328,9 +328,8 @@ func (r *repository) FindDeletedBefore(ctx context.Context, cutoff time.Time, af
 	return ids, nil
 }
 
-// PurgeByIDs は、users を参照する行を先に消してから users を削除し、users の削除件数を返します。
-// どのクエリも deleted_at IS NOT NULL を条件に持つため、論理削除されていないユーザーの ID を渡しても
-// そのユーザーは子行を含めて一切削除されず、返る件数が ids の件数を下回ります。
+// PurgeByIDs は、指定した ID の論理削除済みユーザーを従属データごと物理削除し、削除したユーザーの件数を返します。
+// 論理削除されていないユーザーは従属データも残るため、返る件数が ids の件数を下回ることがあります。
 func (r *repository) PurgeByIDs(ctx context.Context, ids []uuid.UUID) (int64, error) {
 	ctx, endSpan := r.tracer.Start(ctx)
 	defer endSpan()
