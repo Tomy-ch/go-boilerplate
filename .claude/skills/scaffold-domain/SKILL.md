@@ -1,18 +1,18 @@
 ---
 name: scaffold-domain
 description: >-
-  Implement the domain layer (entity / Repository interface / constants / errors / value objects / tests) for one feature, driven by `docs/spec/<feature>/domain.md`. The skill reads the spec, references `internal/domain/README.md` (layer-wide convention: principles, naming, getter style, error wrapping, file separation) plus existing sibling aggregates as a secondary structural template, invokes a test-perspective subagent to define the layer's test viewpoints (invariant preservation, state-transition correctness, value object boundary checks) BEFORE writing code, then generates: entity struct + constructor with invariant checks, unexported fields with auto-generated getters (using `ptr.Copy` for pointer types), constants (`min<Field>Length` / `max<Field>Length` etc. derived from spec field constraints), errors (`ErrInvalid<Field>` derived from field names + invariants), Repository interface with `//go:generate mockgen` directive, value objects, and a test file covering invariants + behavior methods + VO boundary cases. Runs `make gen-api` to regenerate mocks. On failure, leaves TODO comments at the problem location plus a final FB summary; no auto-rollback. The skill does NOT invent fields, methods, or business logic beyond what the spec declares — spec is the single source of truth. Standalone-callable; when chained from `scaffold-endpoint`, runs as the first scaffold step.
+  Implement the domain layer (entity / Repository interface / constants / errors / value objects / tests) for one feature, driven by `docs/spec/domain/<pkgpath>.md` (`<pkgpath>` = the package path under `internal/domain/`). The spec is the single source of truth — it does NOT invent fields, methods, or business logic beyond what the spec declares, and on failure leaves TODO comments plus a summary rather than rolling back. Use it as the first implementation step for a new aggregate once its spec exists. Standalone-callable; the first scaffold step when chained from `scaffold-endpoint`. Do NOT use it to implement any other layer (`scaffold-infra-db` / `scaffold-usecase` / `scaffold-controller`) or to write the spec itself (`new-spec-domain`).
 ---
 
 # Scaffold Domain
 
-Generate the domain layer for a feature based on `docs/spec/<feature>/domain.md`. Produces the entity, Repository interface, value objects, constants, errors, getters, and tests in a single pass.
+Generate the domain layer for a feature based on `docs/spec/domain/<pkgpath>.md`. Produces the entity, Repository interface, value objects, constants, errors, getters, and tests in a single pass.
 
 A Japanese reference translation of this skill is available at `SKILL.ja.md` in the same directory (not loaded as a skill; for human reference only).
 
 ## When to Use
 
-- After `new-spec` / human-written `domain.md` is complete and verified.
+- After the domain spec — `new-spec`-scaffolded or hand-written — is complete and verified.
 - As the first step of `scaffold-endpoint` (auto-chained).
 - Standalone when only the domain layer needs scaffolding.
 
@@ -26,7 +26,7 @@ Do NOT use this skill for:
 
 **Reads (always)**:
 
-- `docs/spec/<feature>/domain.md` — single source of truth for what gets generated.
+- `docs/spec/domain/<pkgpath>.md` — single source of truth for what gets generated.
 - `internal/domain/README.md` — layer-wide convention (principles, naming, getter style, `ptr.Copy` usage, error wrapping, file separation). **Canonical**: README wins on any conflict with sibling code.
 - Existing sibling aggregates under `internal/domain/<sibling>/` — secondary structural template for imports, file layout, formatting style.
 - `internal/domain/<aggregate>/` — to verify the directory does not already exist (abort if it does).
@@ -44,7 +44,6 @@ Do NOT use this skill for:
 **Triggers (via `make`)**:
 
 - `make gen-api` — regenerates Repository mock under `internal/domain/<aggregate>/mock/`.
-- `make fix` + `make test` — final verification.
 
 **Never touches**:
 
@@ -54,10 +53,10 @@ Do NOT use this skill for:
 
 ## First Step: Resolve Spec Path
 
-This skill **MUST call `AskUserQuestion` immediately after invocation** (unless invoked from `scaffold-endpoint` with the feature name already in context):
+This skill **MUST call `AskUserQuestion` immediately after invocation** (unless invoked from `scaffold-endpoint` with the package path already in context):
 
-- Question: 「対象 feature 名 (kebab-case)」
-- Free-text. The skill then resolves spec path as `docs/spec/<feature>/domain.md`.
+- Question: 「対象 domain パッケージパス（`internal/domain/` 以下。例: `cart`, `product/category`）」
+- Free-text. The skill then resolves the spec path as `docs/spec/domain/<pkgpath>.md` — the spec tree mirrors the package tree, so the target package and the spec path are the same answer.
 
 Standalone alternative: accept an explicit `--spec=<path>` argument so the user can point at a spec outside the convention.
 
@@ -66,7 +65,7 @@ If `internal/domain/<aggregate>/` already exists → abort to avoid clobbering h
 
 ## Step 1. Read Spec + README Context
 
-1. Read `docs/spec/<feature>/domain.md` in full. Parse every YAML code block into in-memory inventory:
+1. Read `docs/spec/domain/<pkgpath>.md` in full. Parse every YAML code block into in-memory inventory:
    - `entity`: package, struct, fields (each with name, type, required, min/max, etc.)
    - `cross_field_invariants`: list of constraint expressions
    - `behavior_methods`: list of (name, signature, description)
@@ -137,14 +136,18 @@ This processes the `//go:generate mockgen` directive in `<aggregate>_repository.
 
 ## Step 7. Verify
 
-```sh
-make fix    # absorb formatting
-make test   # compile + tests + coverage
+Do not run tests or lint as a step of this skill: `AGENTS.md`, *Recommended Commands*, says when to run them locally. Formatting is left to `/commit` and CI. CI decides whether the tests pass and measures what they cover.
+
+Do confirm that what you wrote compiles, once, over the packages you touched. `go vet` also type-checks the test files. If either command fails, fix it before going on. If you cannot fix it within this skill's scope, report it and stop, without rolling back:
+
+```bash
+go build ./path/to/pkg/...
+go vet ./path/to/pkg/...
 ```
 
-Check the coverage line for `internal/domain/<aggregate>`. Domain tests must reach 100% per the project's testing convention. If coverage dropped, identify untested branches (likely an invariant or VO factory path) and request a follow-up test addition.
+Domain tests must reach 100% per the project's testing convention. Read the generated code against its tests, and add a test for any branch they miss (likely an invariant or VO factory path).
 
-If `make test` fails:
+If a test you ran locally fails:
 
 - Surface the failure to the user.
 - Write a TODO comment in the failing file at the relevant location.
@@ -155,9 +158,12 @@ If `make test` fails:
 Print a one-line summary:
 
 ```text
-<Aggregate> domain 層を生成しました。<N> ファイル作成、make test OK、coverage 100%。
+<Aggregate> domain 層を生成しました。<N> ファイル作成。
+コンパイルは確かめました。テストと lint は手元で走らせていません。合否と coverage は CI で確かめます。
 次は scaffold-infra-db で repository 実装、または scaffold-endpoint で残層を続行できます。
 ```
+
+If you did run some of them locally, replace the sentence about tests and lint with the scope you ran and its result.
 
 Do NOT commit. Do NOT trigger the next scaffold skill.
 
@@ -186,7 +192,7 @@ Remains protected:
 - ❌ Auto-rollback on failure (use TODO + FB instead)
 - ✅ Japanese user-facing output and Japanese test case names (per CLAUDE.md output rule)
 - ✅ Apply auto-derivation rules (Step 3) so the spec stays minimal
-- ✅ Reach 100% coverage for the domain package (per project convention)
+- ✅ Write tests for every branch of the domain package (100% per project convention; CI measures it)
 - ✅ Run `make gen-api` to regenerate the mock
 
 ## Checklist
@@ -202,6 +208,8 @@ Before reporting completion, confirm:
 - [ ] Plan displayed and confirmed via `AskUserQuestion`
 - [ ] Files written in dependency order (constant → error → entity → repository → VO → tests)
 - [ ] `make gen-api` executed; mock file present
-- [ ] `make fix` + `make test` run; coverage 100% confirmed (or failure surfaced with TODO + FB)
+- [ ] Every branch has a test
+- [ ] `go build` and `go vet` passed over the touched packages
+- [ ] Tests and lint not run as a step; the final summary says what was not run locally
 - [ ] No commits / pushes
 - [ ] Final summary in Japanese

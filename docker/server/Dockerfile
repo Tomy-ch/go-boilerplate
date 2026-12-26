@@ -1,7 +1,7 @@
 # ------------------------------
 # ビルド用
 # ------------------------------
-FROM golang:1.26.6-alpine@sha256:3889b425f035be855a72fb4755265311293b6d414521f0a519d819df32222d83 AS builder
+FROM golang:1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868 AS builder
 
 WORKDIR /app
 
@@ -37,7 +37,7 @@ RUN cp "env/.env.${APP_ENV}" env/.env \
 # ------------------------------
 # 実行用コンテナ: アプリケーションのサーバとして常駐起動する用途
 # ------------------------------
-FROM alpine:3.24@sha256:28bd5fe8b56d1bd048e5babf5b10710ebe0bae67db86916198a6eec434943f8b AS runtime
+FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf AS runtime
 
 RUN apk upgrade --no-cache \
     && apk add --no-cache ca-certificates tzdata \
@@ -69,10 +69,10 @@ HEALTHCHECK --interval=10s --timeout=3s --retries=3 --start-period=10s \
 CMD ["/app/server", "serve"]
 
 # ------------------------------
-# 開発用ツールビルダー：mise.toml のバージョン pin で開発用 Go ツール一式を install し、
+# 開発用ツールビルダー：mise の固定バージョン で開発用 Go ツール一式を install し、
 # バイナリだけを /out に抽出する。最終 tooling ステージに mise 本体を残さないための中継。
 # ------------------------------
-FROM golang:1.26.6-alpine@sha256:3889b425f035be855a72fb4755265311293b6d414521f0a519d819df32222d83 AS tooling_builder
+FROM golang:1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868 AS tooling_builder
 
 # CGO_ENABLED=0: `go:` backend のツールを静的バイナリにする（go_tools_builder と対称）
 ENV CGO_ENABLED=0
@@ -81,16 +81,20 @@ RUN apk add --no-cache bash ca-certificates curl git
 
 ENV MISE_DATA_DIR=/root/.local/share/mise \
     MISE_CONFIG_DIR=/root/.config/mise \
+    MISE_ENV=tool \
     PATH="/root/.local/bin:/root/.local/share/mise/shims:$PATH"
 # パイプのままだとリトライ時に部分受信分が sh へ流れ込むため、ファイルへ落としてから実行する。
 RUN curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors https://mise.run -o /tmp/mise-install.sh \
-    && MISE_VERSION=v2026.6.0 sh /tmp/mise-install.sh \
+    && MISE_VERSION=v2026.12.5 sh /tmp/mise-install.sh \
     && rm /tmp/mise-install.sh \
     && /root/.local/bin/mise --version
 
 WORKDIR /app
-COPY mise.toml ./
-RUN mise trust mise.toml
+COPY mise.toml mise.tool.toml ./
+RUN mise trust mise.toml \
+    && mise trust mise.tool.toml \
+    && go_version="$(go env GOVERSION)" \
+    && mise link "go@${go_version#go}" "$(go env GOROOT)"
 
 # 未認証の GitHub API（60 req/hour・IP 単位）ではこの install 群を賄えず 403 になる。トークンは
 # イメージ履歴に焼き込む build-arg を避け secret で渡す（未指定なら従来どおり未認証で成立）。
@@ -115,7 +119,7 @@ RUN mkdir /out \
 # ------------------------------
 # ローカル環境
 # ------------------------------
-FROM golang:1.26.6-alpine@sha256:3889b425f035be855a72fb4755265311293b6d414521f0a519d819df32222d83 AS tooling
+FROM golang:1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868 AS tooling
 
 # ビルドなどに必要なパッケージをインストール
 RUN apk add --no-cache \

@@ -7,36 +7,13 @@ node_modules/
 # pnpm がコンテナ実行時にリポジトリ直下へ作る内容アドレス store。
 .pnpm-store/
 
-# ビルド済みのバイナリファイル
 tmp/
 
 # scripts 配下ツールのビルド出力（make build-scripts）。出力先をここへ固定することで、
 # リポジトリ直下に go build の成果物が散らばるのを防ぐ
 scripts/bin/
 
-# graphify の出力。追跡するのは、どの checkout で開いても同じ意味を持つ成果物だけに限る。
-# 無視する側を列挙すると、上流が出力ファイルを増やすたびに黙って穴が開く。抽出キャッシュは
-# ノード ID を渡されたパスから組み立てるため絶対パスを焼き込み、.graphify_root /
-# .graphify_python はホストのパスそのものを持つので、穴が開いた分だけマシン固有の情報が
-# 公開リポジトリへ流れる。既定を「追跡しない」に倒し、許可する側を列挙する。
-# この一覧は scripts/graphify-check の artifacts と対であり、食い違えば make graphify-check が落ちる。
-graphify-out/*
-!graphify-out/GRAPH_REPORT.md
-!graphify-out/cost.json
-!graphify-out/edges.json
-!graphify-out/graph.html
-!graphify-out/graph.json
-!graphify-out/manifest.json
-!graphify-out/metadata.json
-!graphify-out/nodes.json
-# セマンティック抽出のキャッシュだけは共有する。フルリビルド時に LLM 抽出をやり直さずに済み、
-# 内容もマシン非依存（キーはファイル内容 + リポジトリ相対パスの SHA-256）だからである。
-# 一方 cache/ast/ は全件が絶対パス由来のノード ID を抱え、stat-index.json は絶対パスと mtime_ns
-# を持つため共有できない。除外されたディレクトリの中は再包含できないので、cache/ を一度開けて
-# から中を閉じ直す。どのプロンプトで焼いたキャッシュかは .agents/graphify/spec-pin.toml が固定する。
-!graphify-out/cache/
-graphify-out/cache/*
-!graphify-out/cache/semantic/
+/graphify-out
 
 # graphify のスキル本体。書いているのは graphifyy パッケージで、版だけを python/graphify.in が
 # 固定し、.claude/scripts/bootstrap-external-skills.sh がそこから展開する。vendor/ や
@@ -56,12 +33,13 @@ graphify-out/cache/*
 # --coverage.reporter=html を直に指定した実行が生む書き出しをコミット対象から外す。
 # 裸の coverage/ は追跡・公開している docs/coverage/（Go 側）にも一致してしまうため、
 # パッケージごとに列挙する。
-docs-viewer/coverage/
 scripts/coverage/
 
-# ビルド済みのドキュメント。docs-viewer(Vite) の出力で、index.html は dist/ のハッシュ付き資産を
-# 参照する対になっているため片方だけ追跡しない。deploy-docs.yaml が公開前に再ビルドする
+# make gen-db-schema の出力。公開用は deploy-docs.yaml が別に生成する。
+docs/db-schema/
+
 docs/portal/dist/**
+# 生成した静的目次。deploy-docs.yaml が公開前に再生成する。
 docs/portal/index.html
 
 # -----ファイル-----
@@ -72,23 +50,74 @@ docs/portal/index.html
 .gobp-db-slot
 
 # scripts/ 配下の Go ツールを `go build` した実行ファイル。`-o` を省くとツール名のままリポジトリ
-# 直下へ落ちるため `git add -A` に巻き込まれる。実行は全て `go run ./scripts/<name>` で行うので、
-# 追跡してよい実行ファイルはここに 1 つも無い。一覧は `scripts/*/main.go` の親ディレクトリ名で、
+# 直下へ落ちるため `git add -A` に巻き込まれる。実行は全て `go run ./scripts/…` で行うので、
+# 追跡してよい実行ファイルはここに 1 つも無い。一覧は `scripts/**/main.go` の親ディレクトリ名で、
 # ツールを足したらここにも足す（総当たりで無視すると、拡張子を持たない makefile まで巻き込む）。
+/actions-cutoff-lint
+/actions-mise-pin-lint
 /actions-shellcheck
+/app-boot-check
 /base-branch
+/ci-queue
+/closed-loop
+/compose-lint
 /cover-gate
+/doc-ref-lint
 /egress
+/entrypoint-boot-check
 /genctxkey
 /go-cooldown
 /graphify-check
+/graphify-coverage
 /graphify-export
+/graphify-pending
+/graphify-share
 /load-band
+/make-help
+/markdown-format-needed
+/marker-baseline
 /migration-lint
 /pin-actions
 /pin-images
+/pnpm-cooldown
+/portal
+/pr-checks
+/pr-comment-fence-lint
+/pr-comment-secret-lint
+/premise-lint
+/push-additions
+/realtime-reset
+/realtime-smoke
 /release
+# boilerplate-only:begin
+/remove-boilerplate-identity
+# boilerplate-only:end
+/remove-doc-language
+/remove-licensed-scanners
+# sample-api:begin
+/remove-sample-api
+# sample-api:end
+# setup-localize:begin
+/replace-app-metadata
+/replace-codeowners
+/replace-license-copyright
+/replace-module
+/replace-repository-reference
+# setup-localize:end
 /repo-setup
+/required-check-lint
+/semver
 /shell-lint
+/stamp-openapi-version
 /sync-versions
 /tool-cooldown
+# sample-api:begin
+/verify-sample-removal
+# sample-api:end
+# setup-localize:begin
+/check-localized
+/verify-setup
+# setup-localize:end
+# sample-api:begin
+/withdrawal-archive-journey
+# sample-api:end

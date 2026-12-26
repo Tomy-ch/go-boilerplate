@@ -1,7 +1,5 @@
 # Agent Environment
 
-日本語: [agent-environment.ja.md](agent-environment.ja.md)
-
 This document explains how the repository's agent environment turns its declared properties into daily practice. It is an interpretation of [ADR-0008 (agent-environment-alignment)](../adr/0008-agent-environment-alignment.md) — both the properties a control must satisfy and the loop that later retires it — not a checklist or a second source of rules. Why AI assistance is the standard path at all is [ADR-0007 (agents-md-operational-contract)](../adr/0007-agents-md-operational-contract.md).
 
 ```mermaid
@@ -14,7 +12,7 @@ flowchart TD
     E --> F
     F -->|yes| G["Escalate to the responsible human"]
     F -->|no| H["Existing check or review signal is sufficient"]
-    I["ci-first load band"] -. "delegate heavy local gates; CI remains authoritative" .-> D
+    I["load band"] -. "sizes the CPU share of a check run by hand; CI runs the heavy checks" .-> D
 ```
 
 ## Guide before action
@@ -23,13 +21,19 @@ flowchart TD
 
 ## Correct after action
 
-Decidable properties fail mechanically: `depguard` and architecture tests protect layer boundaries; generators and drift checks protect derived artifacts; focused linters protect workflow and documentation conventions. Reading-comprehension judgments remain independent review, using the finder-to-verifier shape in [ADR-0093 (multi-model-adversarial-review)](../adr/0093-multi-model-adversarial-review.md).
+Decidable properties fail mechanically: `depguard` and architecture tests protect layer boundaries; generators and drift checks protect derived artifacts; focused linters protect workflow and documentation conventions. Reading-comprehension judgments remain independent review, using the finder-to-verifier shape in [ADR-0097 (multi-model-adversarial-review)](../adr/0097-multi-model-adversarial-review.md).
 
 ## Escalation and load-aware verification
 
 Escalate a matter when it changes an approved decision, crosses an architectural boundary, or cannot reappear through an existing check. Do not create a durable task merely because a mechanism already reports the same condition reliably.
 
-The `ci-first` load band delegates heavy local gates to CI when host saturation would make their failures unreliable. It does not permit verification to be skipped: the authoritative check still runs remotely, while local work keeps fast, trustworthy checks.
+Heavy checks run in CI however many worktrees are open, because a saturated host makes their failures unreliable; the local hooks hold only what a push makes irreversible ([ADR-0089 (local-hooks-irreversible-only)](../adr/0089-local-hooks-irreversible-only.md)). The load band only sizes the CPU share and priority of a check that someone runs by hand. The one thing it hands over is automatic formatting, which the `ci-first` band leaves to CI. None of this permits verification to be skipped: the authoritative check still runs remotely.
+
+## Signals whose meaning depends on a human sending them
+
+Some artifacts carry weight only because a human chose to create them, so an agent producing the identical artifact destroys that weight rather than supplying it. A public cross-reference to another repository's issue is the worked example: it tells upstream maintainers that a real project is watching an issue and needs it resolved, and they weigh it when prioritizing. Now that agents can file issues and gather references at scale, a reference emitted by tooling is indistinguishable from one a maintainer chose to send, and the count degrades from signal into spam.
+
+A control over such a signal cannot be satisfied by a better-informed agent, and a standing grant of autonomy does not transfer it. That is why [AGENTS.md](../../AGENTS.md) requires a per-case human confirmation rather than a rule an agent can evaluate, and why the default is the form that leaves no upstream trace.
 
 ## Improving the environment itself
 

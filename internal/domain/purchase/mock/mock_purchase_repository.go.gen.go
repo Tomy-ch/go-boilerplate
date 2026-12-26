@@ -42,6 +42,20 @@ func (m *MockRepository) EXPECT() *MockRepositoryMockRecorder {
 	return m.recorder
 }
 
+// Create mocks base method.
+func (m *MockRepository) Create(ctx context.Context, p *purchase.Purchase) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "Create", ctx, p)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// Create indicates an expected call of Create.
+func (mr *MockRepositoryMockRecorder) Create(ctx, p any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Create", reflect.TypeOf((*MockRepository)(nil).Create), ctx, p)
+}
+
 // FindByID mocks base method.
 func (m *MockRepository) FindByID(ctx context.Context, id uuid.UUID) (*purchase.Purchase, error) {
 	m.ctrl.T.Helper()
@@ -87,6 +101,21 @@ func (mr *MockRepositoryMockRecorder) FindShippable(ctx, limit any) *gomock.Call
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FindShippable", reflect.TypeOf((*MockRepository)(nil).FindShippable), ctx, limit)
 }
 
+// FindStatusesByProductID mocks base method.
+func (m *MockRepository) FindStatusesByProductID(ctx context.Context, productID uuid.UUID) ([]purchase.Status, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "FindStatusesByProductID", ctx, productID)
+	ret0, _ := ret[0].([]purchase.Status)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// FindStatusesByProductID indicates an expected call of FindStatusesByProductID.
+func (mr *MockRepositoryMockRecorder) FindStatusesByProductID(ctx, productID any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FindStatusesByProductID", reflect.TypeOf((*MockRepository)(nil).FindStatusesByProductID), ctx, productID)
+}
+
 // FindStatusesByUserID mocks base method.
 func (m *MockRepository) FindStatusesByUserID(ctx context.Context, userID uuid.UUID) ([]purchase.Status, error) {
 	m.ctrl.T.Helper()
@@ -130,6 +159,20 @@ func (m *MockRepository) LockByCode(ctx context.Context, code string) (*purchase
 func (mr *MockRepositoryMockRecorder) LockByCode(ctx, code any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "LockByCode", reflect.TypeOf((*MockRepository)(nil).LockByCode), ctx, code)
+}
+
+// UpdateCancelled mocks base method.
+func (m *MockRepository) UpdateCancelled(ctx context.Context, p *purchase.Purchase) error {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "UpdateCancelled", ctx, p)
+	ret0, _ := ret[0].(error)
+	return ret0
+}
+
+// UpdateCancelled indicates an expected call of UpdateCancelled.
+func (mr *MockRepositoryMockRecorder) UpdateCancelled(ctx, p any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "UpdateCancelled", reflect.TypeOf((*MockRepository)(nil).UpdateCancelled), ctx, p)
 }
 
 // UpdateDelivered mocks base method.

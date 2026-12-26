@@ -1,7 +1,5 @@
 # timeout
 
-English | [日本語](README.ja.md)
-
 Sets a per-request deadline budget on the request context (`SERVER_REQUEST_TIMEOUT`).
 
 ## Role
@@ -9,6 +7,17 @@ Sets a per-request deadline budget on the request context (`SERVER_REQUEST_TIMEO
 Entry point of the **deadline budget**: a single per-request deadline is set once here and propagated through `ctx` to every downstream layer — the remaining `Use` middleware, OpenAPI validation, the handler, DB queries (pgx cancels on `ctx` deadline), and outbound HTTP (`httpclient` already honours the remaining budget via `ctx.Deadline()`). Instead of placing independent timeout knobs at each boundary, every layer derives its deadline from this one budget; `statement_timeout` / `lock_timeout` are coarse backstops for queries that ignore `ctx`, not the primary mechanism.
 
 To avoid response-writer data races, Echo's race-free `middleware.ContextTimeout` is used as the base (the deprecated `middleware.Timeout` carries such a race). On deadline exceedance the middleware returns `apperror.ErrUnavailable`, so Echo's central unified `HTTPErrorHandler` produces the same error body shape as every other error (HTTP 503).
+
+## The one path with no budget
+
+The SSE stream endpoint (`/v1/streams/{destination}`) is skipped, via `streampath.Is`. A stream is
+expected to stay open for minutes and is bounded to one hour, so a single 60-second budget would not
+limit it — it would end it, at a point unrelated to anything the client or the server decided.
+
+Skipping does not leave the connection unbounded. `controller/stream` replaces the budget with bounds
+that fit a long-lived response: a write deadline reset on every write, a heartbeat that detects a
+dead peer, and the maximum connection lifetime. Everything that endpoint refuses, it refuses before
+the response is committed, while the budget still would have applied to nothing that matters.
 
 ## Notes
 

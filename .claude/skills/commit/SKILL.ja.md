@@ -6,19 +6,20 @@
 
 このコマンドは作業ツリーの未コミット変更を分析し、適切な粒度とプロジェクトのプレフィックス規約に沿った 1 つ以上の git コミットを生成する。コミットメッセージはすべて `CLAUDE.md` に従い日本語で書く。
 
-このコマンドは各コミットで意図的に lefthook をバイパスする（`git commit --no-verify`）。これは、複数コミットへの分割中に pre-commit チェック（`make lint` / `make test` / `make sql-lint` / migration チェック）が N 回発火するのを避けるためである。代わりに、全コミットが成功した後、Step 6 で pre-commit フック全体を `lefthook run pre-commit --force` で 1 回実行し、`make fix` を加えて検証パスとする。`--force` が肝である: このコマンドが全てをステージ・コミットした後は作業ツリーが clean なため、素の `lefthook run pre-commit` は全コマンドをスキップする（「no matching staged files」）— `--force` はそれでもフックを実行する。本物のフックを回すことでゲートは `.lefthook.yaml` と同期し、コマンドは並列実行される。
+git フックはコミットのたびに走る。`commit-msg` フックが、履歴を書き換えずに直せるうちに、メッセージを `commitlint` で検査する。lint・テストなどほかの検査はすべて push の後に CI で走る（ADR-0089 (local-hooks-irreversible-only)）ので、このコマンドはどれも走らせない。例外は整形だけである（Step 0）。ファイルを書き換えるので、コミットより前に済ませる必要がある。
 
 ## Step 0. 自動フォーマット
 
-まず最初に `make gate-fix` を 1 回実行し、フォーマット修正（gofmt / goimports / 自動修正可能な lint ルール）を吸収する。これにより後続の diff 確認における最も一般的なノイズ源が除去され、Step 6 の検証が純粋なフォーマット差分で失敗する可能性が下がる。
+リポジトリを変更しうる最初のコマンドより前に、現在の HEAD を `ORIGINAL_HEAD` として記録する。これは以降のあらゆる失敗の検査が比較する基準点であり、Step 5 中に何か失敗したときのロールバック先でもある。そのうえで `make gate-fix` を 1 回実行し、フォーマット修正（gofmt / goimports / 自動修正可能な lint ルール）を吸収する。これにより後続の diff 確認における最も一般的なノイズ源が除去される。
 
 ```sh
+git rev-parse HEAD   # ORIGINAL_HEAD として保存
 make gate-fix
 ```
 
-`fix` ではなく `gate-fix` を使うのは、これが `/commit` のたびに走る経路であり、かつ `fix` が `lint` と同じ full config の golangci-lint を回すためである。`.makefiles/load.mk` は `ci-first` の帯でこれを他の重いゲートと同様に委譲し（`repo-ops` §21）、フォーマットのずれは CI の lint が指摘する。素の `make fix` は帯に関わらず実行される — 明示的に打ったコマンドは書いたとおりに動く。
+`fix` ではなく `gate-fix` を使うのは、これが `/commit` のたびに走る経路であり、かつ `fix` が `lint` と同じ full config の golangci-lint を回すためである。`.makefiles/load.mk` は `ci-first` の帯でこれを飛ばし（`repo-ops` §19）、フォーマットのずれは CI の lint が指摘する。素の `make go-fix` は帯に関わらず実行される — 明示的に打ったコマンドは書いたとおりに動く。
 
-`make gate-fix` 自体が失敗した場合は中止し、失敗をユーザーに報告する。続行しない。生成された変更は作業ツリーに畳み込まれ、Step 2 で確認する候補変更セットの一部となる。帯が委譲した場合は設計上そもそも変更を生まないので、それを「既に整形済みだった証拠」と読まないこと。
+`make gate-fix` 自体が失敗または中断した場合は続行しない: `ORIGINAL_HEAD` に対して[失敗の検査](#失敗の検査)を行い、報告して停止する。生成された変更は作業ツリーに畳み込まれ、Step 2 で確認する候補変更セットの一部となる。帯が委譲した場合は設計上そもそも変更を生まないので、それを「既に整形済みだった証拠」と読まないこと。
 
 ## Step 1. 事前チェック
 
@@ -26,7 +27,7 @@ make gate-fix
 
 ```sh
 git rev-parse --abbrev-ref HEAD                      # 現在のブランチ
-git rev-parse HEAD                                   # 現在の HEAD コミット（ORIGINAL_HEAD として保存）
+git rev-parse HEAD                                   # 現在の HEAD コミット（ORIGINAL_HEAD と一致したままのはず）
 git status --porcelain                               # staged + unstaged
 git diff --shortstat                                 # unstaged サマリ
 git diff --staged --shortstat                        # staged サマリ
@@ -35,13 +36,13 @@ git rev-parse --verify CHERRY_PICK_HEAD 2>/dev/null  # 進行中の cherry-pick 
 git rev-parse --verify REBASE_HEAD 2>/dev/null       # 進行中の rebase を検出
 ```
 
-現在の HEAD コミットハッシュを `ORIGINAL_HEAD` として保存する。これは Step 5 中に何か失敗したときのロールバック先である。
+`ORIGINAL_HEAD` は Step 0 で記録済みである。HEAD がそれと一致しなくなっていたら、フォーマット以外の何かがブランチを動かしている: 基準点を記録し直さず、[失敗の検査](#失敗の検査)を行って停止する。唯一の例外は後述のマージ済み PR チェックでユーザーが承認したブランチ切り替えで、切り替えが成功した後に `ORIGINAL_HEAD` を記録し直す。
 
 以下のいずれかに該当する場合は中止する（コミットしない）:
 
 - 現在のブランチが `^(production|develop|staging|release/.+)$` に一致する。`CLAUDE.md` の git ルールにより、保護ブランチには決してコミットしない。ユーザーに知らせ、先に feature ブランチ（例: `feature/<issue-or-topic>`）を作るよう促す。
 - staged / unstaged の porcelain 出力が両方とも空。コミットするものが無い旨を伝えて停止する。
-- `MERGE_HEAD` / `CHERRY_PICK_HEAD` / `REBASE_HEAD` のいずれかが設定されている。リポジトリが操作の途中なので、先にそれを解決するよう促す。
+- `MERGE_HEAD` / `CHERRY_PICK_HEAD` / `REBASE_HEAD` のいずれかが設定されている。リポジトリが操作の途中なので、先にそれを解決するよう促す。開いているマージは、ここではなく `resolve-merge`（Step 6）が締める。
 
 ### マージ済み PR チェック（現在ブランチの PR が既にマージ済みなら新ブランチを推奨）
 
@@ -56,7 +57,7 @@ gh pr view --json number,state,mergedAt,baseRefName,headRefName,url 2>/dev/null
 結果の解釈:
 
 - **PR が見つからない、または `gh` が使えない** → 通常どおり続行（何もしない）。
-- **`state` が `OPEN`** → 通常の「既存 PR ブランチ」ケース。続行する。Step 7 が PR ブランチに対する push 前確認ルールを既に強制している。
+- **`state` が `OPEN`** → 通常の「既存 PR ブランチ」ケース。続行する。Step 6 が PR ブランチに対する push 前確認ルールを既に強制している。
 - **`state` が `MERGED`**（または `mergedAt` が非 null）→ コミット前に停止し、`AskUserQuestion` で（最新の）base から新ブランチを切ることを推奨する:
   - 質問: 「現在のブランチ `<headRefName>` は PR #`<number>` が既にマージ済みです。このままコミットすると、base に流れない死んだブランチに積み増しになります。新しいブランチを切って作業しますか？」
   - 選択肢:
@@ -69,11 +70,9 @@ gh pr view --json number,state,mergedAt,baseRefName,headRefName,url 2>/dev/null
       git switch -c <new-branch> "origin/$BASE"
       ```
 
-      ここでの base は **現在の** アクティブなリリースラインであり、`make base-branch` が `origin` の実状態から解決する。マージ済み PR の `baseRefName` は使わない。あれは古い作業がマージされた先を記録しているだけで、その後に新しいリリースラインが開いていることは十分あり、そこから切ると新しい作業が 1 世代遅れて始まる。`gh repo view --json defaultBranchRef` が答えにならないのも同じ理由で、GitHub のデフォルトブランチもアクティブなラインより遅れている。`git switch -c … origin/release/*` は新ブランチの upstream を **保護された** base に設定するため、最終的な push は明示 refspec（`git push -u origin <new-branch>`）を使い、bare `git push`（保護 base を対象にしてしまう）は決して使わないこと。未コミットの作業ツリー変更は新ブランチへ持ち越されるので、そのまま通常フロー（Step 2 以降）を続ける。**例外:** `--dry-run` ではブランチを切り替えず、警告と推奨コマンドを提示するだけにして、dry-run の提案に進む。
+      ここでの base は **現在の** アクティブなリリースラインであり、`make base-branch` が `origin` の実状態から解決する。マージ済み PR の `baseRefName` は使わない。あれは古い作業がマージされた先を記録しているだけで、その後に新しいリリースラインが開いていることは十分あり、そこから切ると新しい作業が 1 世代遅れて始まる。`gh repo view --json defaultBranchRef` が答えにならないのも同じ理由で、GitHub のデフォルトブランチもアクティブなラインより遅れている。`git switch -c … origin/release/*` は新ブランチの upstream を **保護された** base に設定するため、最終的な push は明示 refspec（`git push -u origin <new-branch>`）を使い、bare `git push`（保護 base を対象にしてしまう）は決して使わないこと。未コミットの作業ツリー変更は新ブランチへ持ち越される。切り替えが成功したら `git rev-parse HEAD` を実行し、Step 2 に進む前にその結果を `ORIGINAL_HEAD` として記録する — 旧ブランチの SHA は新ブランチ上でこの実行のコミットが始まる位置を示さない（マージ済みなら祖先になっていることさえあり、`<ORIGINAL_HEAD>..HEAD` が base のコミットをこの実行のものとして列挙してしまう）ため、失敗の検査の基準点にもロールバック先にも使えない。そのうえで新ブランチ上で通常フロー（Step 2 以降）を続ける。**例外:** `--dry-run` ではブランチを切り替えず、警告と推奨コマンドを提示するだけにして、dry-run の提案に進む。
     - 「このブランチのまま続ける」 — ユーザーがマージ済みブランチへのコミットを受け入れる場合は、現在のブランチのまま続行する。
 - **`state` が `CLOSED`**（マージされずクローズ）→ ブロックはしないが、一度ユーザーに知らせて（ブランチの PR はクローズ済み）続行する。
-
-`.lefthook.yaml`（あれば）を読み、`pre-commit:` のコマンドエントリ一覧を抽出する。この一覧は、分割中にスキップされる内容をユーザーに知らせるため Step 4 で表示する。Step 6 では `lefthook run pre-commit --force` でフック全体を再実行する。`.lefthook.yaml` が無い場合はその旨を記録して続行する（Step 6 は `make fix` のみの実行にフォールバックする）。
 
 `$ARGUMENTS` をパースする:
 
@@ -96,7 +95,7 @@ git diff --name-only
 
 以下は **rider ファイル** として扱う — それ単独でコミットを構成せず、それを生成したソース変更に相乗りする:
 
-- 生成ファイル: `**/*.gen.go`、`**/*.sql.go`、`*_mock.go`、`**/openapi.gen.yaml`、`docs/portal/guides/` 配下の生成物
+- 生成ファイル: `**/*.gen.go`、`**/*.sql.go`、`*_mock.go`、`**/openapi.gen.yaml`、ポータルの生成コピー 配下の生成物
 - vendored コンテンツ: `vendor/**`
 
 例: `openapi/**/*.yaml` の変更は、その `*.gen.go` 出力を同じコミットに持ち込む。`database/dml/**/*.sql` の変更は、その `internal/infrastructure/rdb/sqlc/gen/*.gen.go` 出力を同じコミットに持ち込む。
@@ -116,7 +115,7 @@ git diff --name-only
 | `Build:` | ビルドシステム・依存・ツール | `Dockerfile`、`go.mod` / `go.sum`、`makefile`、`.makefiles/**`、`mise.toml` |
 | `CI:` | CI/CD 設定 | `.github/workflows/**`、`.lefthook.yaml`、GitHub Actions 関連 |
 | `Chore:` | 雑多な作業 | `.gitignore`、エディタ設定、`.claude/**`、その他の小タスク |
-| `Style:` | ロジックに影響しないフォーマットのみの変更 | `make fix` / `gofmt` / `goimports` の出力 |
+| `Style:` | ロジックに影響しないフォーマットのみの変更 | `make go-fix` / `gofmt` / `goimports` の出力 |
 | `Revert:` | 既存コミットの取り消し | `git revert` の出力、または同等の手動 revert |
 
 この一覧外のプレフィックスを作らない。曖昧なときは最も近いものを選ぶ（多くは `Feat` / `Fix` / `Refactor` のいずれか）。
@@ -152,25 +151,9 @@ git diff --name-only
 - **1 つの意味的変更 = 1 コミット。** feature + refactor + fix を 1 コミットに混ぜない。
 - **テストはカバーする実装と同居してよい**（新ハンドラとそのテストは同じコミット）。既存コードへのテスト追加のみなら、単独の `Test:` コミットにする。
 - **生成物はソース変更と同居する。** `openapi/*.yaml` が変わったら、再生成された `*.gen.go` は同じコミットに属す。`make gen-api` / `make gen-query` の出力も同じルール。
-- **フォーマットのみの変更は単独の `Style:` コミット。** Step 0 の `make fix` が生成した出力は、同じ変更の一部であることが明確なら適切な既存グループに畳み込んでよい。無関係なら独立した `Style:` コミットとして提示する。
+- **フォーマットのみの変更は単独の `Style:` コミット。** Step 0 の `make gate-fix` が生成した出力は、同じ変更の一部であることが明確なら適切な既存グループに畳み込んでよい。無関係なら独立した `Style:` コミットとして提示する。
 - **`Docs:` は既定で単独。** 例外: ドキュメントが新機能の一部である場合（例: 新パッケージに添える README）は同居してよい。
 - **1 コミット 1 プレフィックス。** 2 つ書きたくなったら、分割が間違っている。
-
-### lefthook 通知
-
-分割の提案とあわせて、コミットフェーズ中は **スキップ** されるが Step 6 で `lefthook run pre-commit --force` により **まとめて再実行** される lefthook コマンドを表示する。`.lefthook.yaml` から動的に読む（この一覧は設定であり、ハードコードしない）。現在の設定が lint/test/sql-lint/migration チェックを定義している場合の出力例:
-
-```txt
-This command will run `git commit --no-verify` on every commit.
-The following lefthook pre-commit commands will be SKIPPED during commits but
-re-run together in Step 6 via `lefthook run pre-commit --force` after all commits succeed:
-  - lint                    (make lint)
-  - test                    (make test)
-  - sql-lint                (make sql-lint)
-  - migration-check-version (make check-migration-up-version check-migration-down-version)
-  - migration-check-gap     (make check-migration-up-gap check-migration-down-gap)
-Plus `make fix` as a final formatting pass.
-```
 
 ### 確認
 
@@ -183,15 +166,19 @@ Plus `make fix` as a final formatting pass.
 
 ## Step 5. 各コミットの実行
 
-承認された各グループについて、以下を順に実行する:
+承認された各グループについて、以下を順に実行する。`git add` の前にグループの基準点を記録する: 現在の HEAD を `GROUP_HEAD`、既にステージ済みのパス・モード・オブジェクト ID を `GROUP_STAGED` とする。
 
 ```sh
+# ステージ前にこのグループの基準点を記録する
+git rev-parse HEAD                    # GROUP_HEAD として保存
+git diff --cached --raw --no-abbrev   # GROUP_STAGED として保存
+
 # このグループに属すファイルのみをステージ（-A / . は決して使わない）
 git add path/to/file1 path/to/file2
 
 # HEREDOC が必須（タイトル / 空行 / 本文 / フッターのレイアウトを保つ）。
-# --no-verify は意図的: lefthook は設計上バイパスされる（Step 4 の通知参照）。
-git commit --no-verify -m "$(cat <<'EOF'
+# commit-msg フックがメッセージを commitlint で検査する。
+git commit -m "$(cat <<'EOF'
 <Prefix>: <短い日本語タイトル>
 
 <任意の本文: 何を・なぜ変えたか>
@@ -209,85 +196,62 @@ EOF
 - **`Co-Authored-By` フッター**: 必須。`Claude <model> <noreply@anthropic.com>` の形。`<model>` はコミットを実行しているモデル自身の識別子で、ハーネスが提示するものを使い（例: `Opus 5 (1M context)`）、推測しない。バージョンをこのファイルに書き込まないこと — 同じ事実が 2 箇所に置かれ、読み返されない側が黙って腐る。
 - **`Refs:` フッター（レビュー適用コミットのみ）**: コミットが `full-apply` / `impl-review` / `code-review` の指摘を適用する場合（変更がレビュー台帳に遡れる場合）、フッターに `Refs: <reviews-dir>/mod_*.md (<severity>)` 行を追加し、コミットを指摘にリンクする。通常のコミットでは省略する。
 - **HEREDOC**: 必須（タイトル + 空行 + 本文 + フッターのレイアウトを保つ）。
-- **`--no-verify`**: このコマンドが生成する全コミットで必須。これはプロジェクト全体のルールに対する、コマンド限定の明示的な例外である。理由は Step 4 に記載（lefthook は分割中に N 回ではなく、push 前に手動で 1 回実行する）。
+- **`--no-verify`**: 決して使わない。`commit-msg` フックは、メッセージが履歴になる前に受ける最後の検査である。
 - **`-a` / `git add -A` / `git add .` を決して使わない。** 常にファイルを名前でステージする（`.env` や認証情報の巻き込みを避ける）。
 - **`--no-gpg-sign` と `--amend` は引き続き禁止**（`--amend` は `permissions.deny` によりハードブロックもされている）。直前のコミットを修正するには、`git reset`（mixed — 決して `--hard` は使わない）で全てを unstage し、意図したファイルを再度 `git add` して再コミットする。bare な `git reset --soft` は index に古いエントリを残しうるので、mixed reset + 明示的な再 add を優先する。
 
 ### エラーハンドリング
 
-いずれかのグループで `git add` / `git commit` が失敗した場合（ファイルパスの打ち間違い、事前チェックをすり抜けた操作途中状態、GPG 署名失敗など）:
+いずれかのグループで `git add` / `git commit` が失敗または中断した場合（ファイルパスの打ち間違い、事前チェックをすり抜けた操作途中状態、GPG 署名失敗、プロセスの強制終了など）:
 
-1. 直ちに以降のコミットを止める。次のグループに進まない。
-2. ユーザーに報告する:
-   - 失敗したグループ（`[k]` インデックスと提案タイトル）
-   - 失敗コマンドの stderr
-   - このセッションで既に作成したコミット: `git log --oneline <ORIGINAL_HEAD>..HEAD`
-3. `AskUserQuestion` で復旧方法を尋ねる:
-   - 質問: 「ここまでに作成したコミットをどうしますか？」
-   - 選択肢:
-     - 「ロールバックする (`git reset --mixed <ORIGINAL_HEAD>`)」 — HEAD を保存した `ORIGINAL_HEAD` まで巻き戻し、全変更を作業ツリーに残し、index をクリアする
-     - 「そのまま残して停止する」 — 部分的なコミットを残し、ユーザーに制御を戻す
-4. ユーザーがロールバックを選んだら `git reset --mixed <ORIGINAL_HEAD>` を実行し、`git status` と `git log --oneline -n 3` で確認する。`--hard` は決して使わない。
+1. 直ちに一時停止する。次のグループに進まず、[失敗の検査](#失敗の検査)の 2 つの再試行による場合を除き、失敗したコマンドを再試行しない。
+2. 復旧について何か言う前に、`GROUP_HEAD` / `GROUP_STAGED` に対して[失敗の検査](#失敗の検査)を行う。失敗または中断した `git add` / `git commit` でも index が更新されていたりコミットが作成されていたりしうるため、終了ステータスだけではブランチの状態は分からない。
 
-## Step 6. 検証
+### 失敗の検査
 
-全コミットが成功した後、pre-commit フック全体を `lefthook run pre-commit --force` で 1 回実行し、続いて最終フォーマットパスとして `make fix` を実行する。`--force` フラグが肝である: コミットは `--no-verify` で作成され作業ツリーは clean なため、素の `lefthook run pre-commit` は全コマンドをスキップする（「no matching staged files」）; `--force` は staged に関わらずフック全体を実行する。手で列挙したコマンド一覧ではなく本物のフックを回すことで、このゲートは `.lefthook.yaml` と同期し（新規追加の `pre-commit` コマンドも自動で拾う）、lefthook が並列（`parallel: true`）で実行するため順次再実行よりはるかに速い。
+Step 0 のフォーマットと、Step 5 のステージとコミットは、失敗または中断したらどちらもここに来る。まず作業ツリーを検査する: この検査を報告するまでは、再試行・ロールバック・リセット・追加のコミットを一切行わない。
 
-フックは自分でどれだけ全力で走るかを決める。`.makefiles/load.mk` が開いている worktree の数から重い Go ゲートの規模を決め、`ci-first` の帯ではここで走らせず CI へ委譲する（現在の帯は `make load-status`、仕組みは `repo-ops` §21）。その判断に逆らって `make lint` / `make test` を直接叩き「念のため」検証し直さないこと — 窓が複数開いている状態でのフル lint は、CI が同一に再実行する内容を再発見するために飽和したホストを数分間占有するだけである。帯が何をしたかを報告し、残りは push に運ばせる。
+1. `git rev-parse HEAD` を実行し、失敗したフェーズで記録した HEAD と比較する — グループの失敗なら `GROUP_HEAD`、Step 0 なら `ORIGINAL_HEAD`。
+2. `git merge-base --is-ancestor <ORIGINAL_HEAD> HEAD`（終了コード 0 = 祖先）で、`ORIGINAL_HEAD` がまだ HEAD の祖先であることを確かめる。このコマンドはこのスキルの `allowed-tools` 外なので許可を求められることがある; 拒否されたり使えなかったりしたら、祖先関係を未検証として記録し、そのまま報告する。
+   - 祖先なら、`git log --oneline <ORIGINAL_HEAD>..HEAD` でこの実行のコミットを列挙する。それぞれについて `git log -1 --name-status <commit>`（必要に応じて `git log -1 -p <commit>`）を読み、承認したグループ分けと比較して、どの承認グループにも属さないパスを控える。
+   - 祖先でない、または祖先関係が未検証なら、その履歴をこの実行に帰属させない: 代わりに予期しない HEAD として報告する。
+3. `git status --short --branch`、`git diff --cached --raw --no-abbrev`、`git diff` を実行する。グループの失敗なら、ステージ済みエントリ — パス・モード・オブジェクト ID — を `GROUP_STAGED` およびグループのファイル一覧と比較する。どちらの diff にも出ない未追跡パスは status の出力で把握する。
+4. 読めなかったもの、記録したはずの基準点が欠けているものは不明として扱う — 推測せずそう述べる。
+5. 日本語で報告し、後述の 2 つの再試行のどちらにも該当しない限り停止する:
+   - 失敗したコマンドとその終了ステータス（分かれば）・取得した stderr、Step 5 なら失敗したグループ（`[k]` インデックスと提案タイトル）
+   - HEAD が動いたか、どの記録済み HEAD から動いたか
+   - 実際に作成されたコミットとその内容、予期しないパス
+   - ステージ済み・未ステージ（未追跡パスを含む）として残っているもの
+   - 検証できなかったこと
 
-### 手順
+復旧はその報告の後にだけ行う:
 
-0. `make -s load-status` を実行し、解決された帯を控える。重いゲートがローカルで実行されるのか（`full` / `low`）CI へ委譲されるのか（`ci-first`）が事前に分かるため、手順 4 の要約で「実際に何が検証されたか」を言える。
-1. `lefthook run pre-commit --force` を実行する。`pre-commit.commands.*` の全コマンドを作業ツリー（コミット状態を反映）に対して実行し、いずれかが失敗すれば非 0 で終了する。`.lefthook.yaml` が無い、または `lefthook` 未インストールなら手順 3 へ飛び（`make fix` のみ実行）、その旨を記録する。
-2. lefthook のコマンド別サマリ（各コマンドを ✔️ / ❌ と所要時間で列挙）を読む。
-3. `make gate-fix` を実行する。追跡ファイルを変更したら、その diff をユーザーに提示する — コミット状態が完全にフォーマットされていなかったことを示すので、それらの修正をステージ・コミットするかはユーザーが判断する。
-4. 結果をユーザーに要約する: lefthook の成否サマリ（または lefthook が使えなかった旨）と、`make fix` が変更を生んだか。帯が `ci-first` だった場合は、どのゲートが委譲され CI が検証を担うのかを明示する — その但し書きの無い「検証が通りました」は、実際に確かめた範囲を過大に伝える。
-5. `lefthook run pre-commit --force` が非 0 で終了したら（いずれかのコマンドが失敗）、失敗したコマンド（lefthook サマリ由来）を報告して停止する。コミットはロールバックしない — 失敗は情報提供であり、fix-up コミットを足すか amend するかはユーザーが判断する。ユーザーに明示的に伝える:
+- **Step 5 の `git add` が権限境界に拒否された**（例: sandbox が index への書き込みを拒否した）場合で、ユーザーが拒否したのではない → 同じ明示パスで完全に同じ `git add` を最大 1 回だけ再試行する。ただし以下がすべて成り立つときに限る:
+  - ブランチが Step 1 で記録したものと一致したまま、HEAD が `GROUP_HEAD` と等しく、`git diff --cached --raw --no-abbrev` が `GROUP_STAGED` と同一である
+  - グループのパスに対する `git diff` と `git status --short` が、Step 4 で承認した作業ツリーの変更をそのまま示している
+  - 進行中の Git 操作が無い: Step 1 の `MERGE_HEAD` / `CHERRY_PICK_HEAD` / `REBASE_HEAD` チェックがいずれも未設定で、`git rev-parse --git-path index.lock` の位置に `index.lock` が存在しない
+  - 現在有効な Claude Code の権限が再試行を認めている: 現在の権限ルールが同じコマンドを許可しているか、通常のツール承認プロンプトを経てユーザーが承認する
 
-   ```txt
-   検証で失敗があります。push 前に修正してください。
-   失敗したコマンド: <lefthook が ❌ を出したコマンド名>
-   ```
+  再試行はこの実行を開始した同じ worktree から行う。ユーザーの拒否、またはハードブロック（`permissions.deny` ルール、フック、classifier によるブロック）は、再試行・権限モードの変更・sandbox の無効化・別のツール / コマンド / ディレクトリでの試行のいずれの根拠にもならない。ステージが成功したら、`git diff --cached --raw --no-abbrev` と `git diff --cached` を `GROUP_STAGED` とグループのファイルちょうどの和と比較し、そのグループの `git commit` から再開して残りのグループを続ける。再試行が失敗した、いずれかの条件を検証できない、または再試行が認められていない場合は、現在の状態を日本語で報告して停止する; 以下の選択肢は引き続き適用される。`git commit` の失敗がこの経路を取ることは決してない。
+- **Step 5 の `git commit` が `commitlint` に拒まれた** → 誤っているのは変更ではなくメッセージである。HEAD が `GROUP_HEAD` と等しく、ステージ済みエントリが `GROUP_STAGED` とグループのファイルちょうどの和であれば、`commitlint` が挙げた点を直し、直したメッセージで同じ `git commit` をもう一度実行する。2 つ目のメッセージも拒まれた場合や、フックが別の理由（Docker が動いていない、イメージがビルドできない）で落ちた場合は、報告して停止する。通すために `--no-verify` を付けることは決してしない。
+- **Step 5 のグループ失敗で、検査した状態が `ORIGINAL_HEAD` の上にこの実行のコミットを示している** → `AskUserQuestion` を使う:
+  - 質問: 「ここまでに作成したコミットをどうしますか？」
+  - 選択肢:
+    - 「ロールバックする (`git reset --mixed <ORIGINAL_HEAD>`)」 — HEAD を `ORIGINAL_HEAD` まで巻き戻し、全変更を作業ツリーに残し、index をクリアする
+    - 「そのまま残して停止する」 — コミットを残し、ユーザーに制御を戻す
 
-6. lefthook が成功し `make fix` が変更を生まなかったら、Step 7 へ進む。
+  ユーザーがロールバックを選んだら `git reset --mixed <ORIGINAL_HEAD>` を実行し、`git status` と `git log --oneline -n 3` で確認する。`--hard` は決して使わない。
+- **祖先関係が未検証、HEAD が予期しない、または取り消すものが無い** → リセットを提案しない; 報告した状態をユーザーに返す。
 
-> 本 repo の `pre-commit` コマンドはツリー全体を対象とする `make` ターゲットなので、`--force`（空 / `{all_files}` セットを渡す）でも正しく走る。将来 `{staged_files}` テンプレートに依存するコマンドが入ったら再検討すること — `--force` はファイルを渡さないため。
-
-### 検証のスキップ
-
-ユーザーが `/commit` 自体に `--no-verify` を渡した場合（将来互換のフラグ）、または `.lefthook.yaml` が無い場合は、このステップを完全にスキップし Step 7 のレポートにその旨を記す。既定の挙動は検証を実行することである。
-
-## Step 7. push 方針と最終リマインド
+## Step 6. push 方針と最終リマインド
 
 - **自動 push はしない**（`CLAUDE.md` の git ルールに従う）。
-- Step 6 が終わったら（全チェック成功か否かに関わらず）ユーザーに報告する。テンプレートは検証結果によって変わる:
-
-  全チェック成功時:
+- 「念のため」に lint やテストをここで走らせない。プルリクエストの CI が走らせる。
+- ユーザーに報告する:
 
   ```txt
-  N 件のコミットを作成し、検証コマンドも全て成功しました。
+  N 件のコミットを作成しました。lint とテストは push 後に CI で走ります。
   プッシュは手動で実行してください: `git push`
-  ```
-
-  解決された帯が `ci-first` のとき:
-
-  ```txt
-  N 件のコミットを作成しました。重い Go ゲートと自動フォーマットは CI へ委譲されています。
-  push 後に CI の結果を確認してください。ローカルでは重いゲートを実行していません。
-  ```
-
-  一部チェック失敗時:
-
-  ```txt
-  N 件のコミットを作成しましたが、Step 6 の検証で失敗があります。
-  失敗内容を修正してから push してください。
-  ```
-
-  検証をスキップした時（`.lefthook.yaml` が無い / 明示スキップ）:
-
-  ```txt
-  N 件のコミットを作成しました（検証はスキップしました）。
-  push 前に手動で動作確認してください。
   ```
 
 - 既存の PR ブランチで作業している場合は `CLAUDE.md` に従い、push 前に尋ねる:
@@ -300,35 +264,33 @@ EOF
 - ❌ `--no-gpg-sign` / `--amend`
 - ❌ `git add -A` / `git add .` / `git commit -a`（常にファイルを名前指定）
 - ❌ 1 コミットに複数プレフィックスを混在
-- ❌ `--no-verify` なしのコミット（lefthook が N 回走ってしまう）
+- ❌ どのコミットでも `--no-verify`
 - ✅ 日本語のコミットメッセージ
 - ✅ メッセージは HEREDOC
 - ✅ `Co-Authored-By` フッター
-- ✅ このコマンドが生成する全コミットで `--no-verify`
 - ✅ 現グループのファイルのみステージ
-- ✅ 確認前の Step 0 で `make fix` を 1 回
-- ✅ Step 1 で安全なロールバック用に `ORIGINAL_HEAD` を保存
+- ✅ 確認前の Step 0 で `make gate-fix` を 1 回
+- ✅ Step 0 の `make gate-fix` 前に `ORIGINAL_HEAD`、各グループの `git add` 前に `GROUP_HEAD` / `GROUP_STAGED` を記録
+- ❌ 失敗後、失敗の検査を報告する前に再試行・ロールバック・リセット・再コミットすること
+- ❌ `commitlint` に拒まれた後の、メッセージを直した 1 回の `git commit` と、権限境界による拒否の後、状態が変わっていないことを検証し、現在有効な Claude Code の権限が認めた、同じパスでの 1 回限りの `git add` 再試行以外で、失敗したステップを再試行すること
 - ✅ Step 1 で、現在ブランチの PR がマージ済みか検出（`gh pr view`）し、コミット前に base から新ブランチを切ることを推奨（`gh` が使えない場合はグレースフルに劣化）
-- ✅ 失敗時は `AskUserQuestion` で `git reset --mixed <ORIGINAL_HEAD>` を提案
-- ✅ Step 6 は pre-commit フック全体を `lefthook run pre-commit --force` + `make fix` で実行する
-- ✅ Step 6 の `lefthook run pre-commit` には必ず `--force` を付ける — 付けないと clean なコミット後ツリーに対し lefthook が全コマンドをスキップするため
+- ✅ Step 5 のグループ失敗時、検査した状態が `ORIGINAL_HEAD` の上にこの実行のコミットを示すときに限り `AskUserQuestion` で `git reset --mixed <ORIGINAL_HEAD>` を提案
 
 ## チェックリスト
 
 完了を報告する前に、以下を確認する:
 
-- [ ] Step 0 で `make fix` が成功した
-- [ ] いずれのコミット前にも `ORIGINAL_HEAD` を保存した
+- [ ] Step 0 で `make gate-fix` が成功した
+- [ ] Step 0 の `make gate-fix` 前に `ORIGINAL_HEAD`、各グループの `git add` 前に `GROUP_HEAD` / `GROUP_STAGED` を記録した
+- [ ] 失敗・中断のたびに、再試行・リセット・追加コミットより前に失敗の検査を日本語で報告した（失敗コマンド / 終了ステータス、HEAD の移動、コミット内容、予期しないパス、ステージ済み / 未ステージ / 未追跡の状態、検証できなかったこと）
+- [ ] ステージの再試行をしたなら、それは権限境界による拒否の後の、同じパスでの 1 回限りの `git add` であり、ブランチ・HEAD・ステージ済みエントリ・承認した作業ツリーの変更・進行中の Git 操作が無いことを検証し、現在有効な Claude Code の権限が認めたものだった
 - [ ] 非保護ブランチでコミットした
 - [ ] 現在ブランチの PR がマージ済みか確認し、そうであれば新ブランチを切ることを推奨した（そしてユーザーの選択に従った）
 - [ ] リポジトリが merge / rebase / cherry-pick の途中でなかった
 - [ ] ユーザーが提案した分割を承認した（`--dry-run` を除く）
-- [ ] lefthook スキップ通知を、動的なコマンド一覧とともにユーザーに表示した
 - [ ] 各コミットが単一プレフィックス
 - [ ] 各コミットメッセージが日本語で、`Co-Authored-By` フッターを含む
-- [ ] 各コミットで `--no-verify` を使い、HEREDOC で渡した
+- [ ] 各コミットを HEREDOC で渡し、`--no-verify` を使わなかった
 - [ ] `git add` はファイルを明示指定（`-A` / `.` なし）
 - [ ] 生成物をソース変更と同居させた
-- [ ] Step 6 の検証が `lefthook run pre-commit --force` + `make fix` を実行した（または lefthook / `.lefthook.yaml` が使えず `make fix` のみにフォールバックした）
-- [ ] 検証結果（OK / FAIL / no changes）をユーザーに提示した
 - [ ] 自動 push を行わなかった

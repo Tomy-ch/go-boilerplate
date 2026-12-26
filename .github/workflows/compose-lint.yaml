@@ -1,0 +1,122 @@
+name: Compose Lint
+run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', github.event.pull_request.number, github.base_ref, github.event.action) || github.workflow }}
+
+on:
+  pull_request:
+    paths:
+      - 'docker-compose*.yaml'
+      - '.makefiles/docker/compose.mk'
+      - '.makefiles/docker/lint.mk'
+      - 'scripts/lint/compose-lint/**'
+      - 'pkg/xerrors/**'
+      - 'go.mod'
+      - 'go.sum'
+      - '.github/workflows/compose-lint.yaml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  compose-lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: write
+
+    steps:
+      - name: Harden the runner
+        uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
+        with:
+          egress-policy: block
+          dns-policy: allowed-domains-only
+          collect-process-info: false
+          enable-sudo: false
+          allowed-ips: |
+            127.0.0.100
+          allowed-domains: |
+            api.github.com
+            github.com
+            codeload.github.com
+            objects.githubusercontent.com
+            raw.githubusercontent.com
+            release-assets.githubusercontent.com
+            *.actions.githubusercontent.com
+            *.blob.core.windows.net
+            mise.jdx.dev
+            mise-versions.jdx.dev
+            mise.run
+            mise.en.dev
+            aquaproj.github.io
+            proxy.golang.org
+            sum.golang.org
+            index.golang.org
+            storage.googleapis.com
+            dl.google.com
+            go.dev
+            golang.org
+            downloads.sqlc.dev
+            nodejs.org
+            registry.npmjs.org
+            get.pnpm.io
+            astral.sh
+            pypi.org
+            files.pythonhosted.org
+            tuf-repo-cdn.sigstore.dev
+            rekor.sigstore.dev
+            fulcio.sigstore.dev
+            api.npmjs.org
+            api.osv.dev
+            npm.jsr.io
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Check compose service declarations
+        id: compose
+        shell: bash
+        run: |
+          set +e
+
+          make compose-lint 2>&1 | tee /tmp/compose-lint.log
+
+          code=${PIPESTATUS[0]}
+
+          if [ "$code" -eq 0 ]; then
+            echo "status=success" >> "$GITHUB_OUTPUT"
+            echo "title=## ✅ Compose lint: PASS" >> "$GITHUB_OUTPUT"
+          else
+            echo "status=failure" >> "$GITHUB_OUTPUT"
+            echo "title=## ❌ Compose lint: FAIL" >> "$GITHUB_OUTPUT"
+          fi
+
+          exit 0
+
+      - name: Comment compose lint result on PR
+        if: always() && github.event_name == 'pull_request'
+        continue-on-error: true
+        uses: ./.github/actions/upsert-pr-comment
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          marker: '<!-- compose-lint-result -->'
+          status: ${{ steps.compose.outputs.status }}
+          title: "${{ steps.compose.outputs.title || '## ⚠️ Compose Lint: CUT OFF (no result produced)' }}"
+          body-file: /tmp/compose-lint.log
+          details-summary: 'compose lint log'
+
+      - name: Fail if a declaration is missing
+        if: always() && steps.compose.outputs.status != 'success'
+        run: exit 1

@@ -65,8 +65,8 @@ var (
 	expectedEndpointOTLP                      = "http://localhost:4318"
 	expectedObservabilityOTLPProtocol         = "http/protobuf"
 	expectedObservabilityMaskedDBQueryArgs    = false
-	expectedObservabilityTargetStatusCodes    = []int{400, 401, 403, 404, 405, 409, 422, 429, 500, 501, 503}
-	expectedObservabilityTargetStatusCodesStr = "400,401,403,404,405,409,422,429,500,501,503"
+	expectedObservabilityTargetStatusCodes    = []int{400, 401, 403, 404, 405, 409, 410, 422, 429, 500, 501, 503}
+	expectedObservabilityTargetStatusCodesStr = "400,401,403,404,405,409,410,422,429,500,501,503"
 	expectedObservabilityTargetStatusCodeSet  = buildStatusCodeSet(expectedObservabilityTargetStatusCodes)
 	// database
 	expectedDBDriver = "pgx"
@@ -193,6 +193,20 @@ var (
 	expectedObjectStorageUsePathStyleStr         = strconv.FormatBool(expectedObjectStorageUsePathStyle)
 	expectedObjectStorageMaxUploadBytes    int64 = 5242880
 	expectedObjectStorageMaxUploadBytesStr       = strconv.FormatInt(expectedObjectStorageMaxUploadBytes, 10)
+
+	// realtime（Endpoint は空文字＝SDK 既定解決の意味を持つため空。Topic / DLQ は既定の空値。他は required,notEmpty のため実値）
+	expectedEndpointRealtime        = ""
+	expectedEndpointRealtimePubSub  = ""
+	expectedRealtimeRegion          = "us-east-1"
+	expectedRealtimeTableSuffix     = "test"
+	expectedRealtimeTopic           = ""
+	expectedRealtimeQueuePrefix     = "realtime-test"
+	expectedRealtimeDLQ             = ""
+	expectedRealtimeAccessKeyID     = "test-access-key"
+	expectedRealtimeSecretAccessKey = "test-secret-key"
+	// MaxConnections / ReplayConcurrency は env ファイルに書かない Code default。
+	expectedRealtimeMaxConnections    = 1000
+	expectedRealtimeReplayConcurrency = 16
 )
 
 // MockConfigForTest は、テスト用のConfigを返します。
@@ -326,13 +340,26 @@ func MockConfigForTest(tb testing.TB) *Config {
 			usePathStyle:    expectedObjectStorageUsePathStyle,
 			maxUploadBytes:  expectedObjectStorageMaxUploadBytes,
 		},
+		realtime: RealtimeConfig{
+			region:            expectedRealtimeRegion,
+			tableSuffix:       expectedRealtimeTableSuffix,
+			topic:             expectedRealtimeTopic,
+			queuePrefix:       expectedRealtimeQueuePrefix,
+			dlq:               expectedRealtimeDLQ,
+			accessKeyID:       expectedRealtimeAccessKeyID,
+			secretAccessKey:   expectedRealtimeSecretAccessKey,
+			maxConnections:    expectedRealtimeMaxConnections,
+			replayConcurrency: expectedRealtimeReplayConcurrency,
+		},
 		endpoint: EndpointConfig{
-			otlp:          expectedEndpointOTLP,
-			jwks:          expectedEndpointJWKS,
-			objectStorage: expectedEndpointObjectStorage,
-			outbox:        expectedEndpointOutbox,
-			outboxQueue:   expectedEndpointOutboxQueue,
-			consumerQueue: expectedEndpointConsumerQueue,
+			otlp:           expectedEndpointOTLP,
+			jwks:           expectedEndpointJWKS,
+			objectStorage:  expectedEndpointObjectStorage,
+			realtime:       expectedEndpointRealtime,
+			realtimePubSub: expectedEndpointRealtimePubSub,
+			outbox:         expectedEndpointOutbox,
+			outboxQueue:    expectedEndpointOutboxQueue,
+			consumerQueue:  expectedEndpointConsumerQueue,
 			// sample-api:begin
 			exchangeRate: expectedEndpointExchangeRate,
 			// sample-api:end
@@ -369,13 +396,26 @@ func mockLoader(tb testing.TB) Loader {
 			MaskedDBQueryArgs: expectedObservabilityMaskedDBQueryArgs,
 			TargetStatusCodes: expectedObservabilityTargetStatusCodes,
 		},
+		Realtime: Realtime{
+			Region:            expectedRealtimeRegion,
+			TableSuffix:       expectedRealtimeTableSuffix,
+			Topic:             expectedRealtimeTopic,
+			QueuePrefix:       expectedRealtimeQueuePrefix,
+			DLQ:               expectedRealtimeDLQ,
+			AccessKeyID:       expectedRealtimeAccessKeyID,
+			SecretAccessKey:   expectedRealtimeSecretAccessKey,
+			MaxConnections:    expectedRealtimeMaxConnections,
+			ReplayConcurrency: expectedRealtimeReplayConcurrency,
+		},
 		Endpoint: Endpoint{
-			OTLP:          expectedEndpointOTLP,
-			JWKS:          expectedEndpointJWKS,
-			ObjectStorage: expectedEndpointObjectStorage,
-			Outbox:        expectedEndpointOutbox,
-			OutboxQueue:   expectedEndpointOutboxQueue,
-			ConsumerQueue: expectedEndpointConsumerQueue,
+			OTLP:           expectedEndpointOTLP,
+			JWKS:           expectedEndpointJWKS,
+			ObjectStorage:  expectedEndpointObjectStorage,
+			Realtime:       expectedEndpointRealtime,
+			RealtimePubSub: expectedEndpointRealtimePubSub,
+			Outbox:         expectedEndpointOutbox,
+			OutboxQueue:    expectedEndpointOutboxQueue,
+			ConsumerQueue:  expectedEndpointConsumerQueue,
 			// sample-api:begin
 			ExchangeRate: expectedEndpointExchangeRate,
 			// sample-api:end
@@ -495,6 +535,8 @@ func setEnvVarsForTesting(t *testing.T) { //nolint:funlen // テスト用の環�
 	t.Setenv("ENDPOINT_OTLP", expectedEndpointOTLP)
 	t.Setenv("ENDPOINT_JWKS", expectedEndpointJWKS)
 	t.Setenv("ENDPOINT_OBJECT_STORAGE", expectedEndpointObjectStorage)
+	t.Setenv("ENDPOINT_REALTIME", expectedEndpointRealtime)
+	t.Setenv("ENDPOINT_REALTIME_PUBSUB", expectedEndpointRealtimePubSub)
 	t.Setenv("ENDPOINT_OUTBOX", expectedEndpointOutbox)
 	t.Setenv("ENDPOINT_OUTBOX_QUEUE", expectedEndpointOutboxQueue)
 	t.Setenv("ENDPOINT_CONSUMER_QUEUE", expectedEndpointConsumerQueue)
@@ -515,6 +557,14 @@ func setEnvVarsForTesting(t *testing.T) { //nolint:funlen // テスト用の環�
 	t.Setenv("OBJECT_STORAGE_SECRET_ACCESS_KEY", expectedObjectStorageSecretAccessKey)
 	t.Setenv("OBJECT_STORAGE_USE_PATH_STYLE", expectedObjectStorageUsePathStyleStr)
 	t.Setenv("OBJECT_STORAGE_MAX_UPLOAD_BYTES", expectedObjectStorageMaxUploadBytesStr)
+
+	t.Setenv("REALTIME_REGION", expectedRealtimeRegion)
+	t.Setenv("REALTIME_TABLE_SUFFIX", expectedRealtimeTableSuffix)
+	t.Setenv("REALTIME_TOPIC", expectedRealtimeTopic)
+	t.Setenv("REALTIME_QUEUE_PREFIX", expectedRealtimeQueuePrefix)
+	t.Setenv("REALTIME_DLQ", expectedRealtimeDLQ)
+	t.Setenv("REALTIME_ACCESS_KEY_ID", expectedRealtimeAccessKeyID)
+	t.Setenv("REALTIME_SECRET_ACCESS_KEY", expectedRealtimeSecretAccessKey)
 }
 
 // testDBName は、ホストから見たテスト用データベース名を返します。環境変数 DB_NAME_TEST があればそれを、

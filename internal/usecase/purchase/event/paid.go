@@ -2,16 +2,16 @@ package event
 
 import (
 	"encoding/json"
-	"time"
 
 	"go-boilerplate/internal/domain/purchase"
+	"go-boilerplate/internal/usecase/tools/datetime"
 	"go-boilerplate/pkg/xerrors"
 )
 
 // TypePaid は、購入支払いの outbox イベント種別（version 込み）です。
 const TypePaid = "purchase.paid.v1"
 
-// paid は、purchase.paid.v1 の自己完結 snapshot payload です。
+// paid は、purchase.paid.v1 の通知 payload です（payload_parity.yaml の kind: notification）。
 type paid struct {
 	PurchaseID string `json:"purchaseId"`
 	Code       string `json:"code"`
@@ -20,11 +20,11 @@ type paid struct {
 	PaidAt     string `json:"paidAt"`
 }
 
-// BuildPaid は、購入集約から purchase.paid.v1 の自己完結 snapshot payload を marshal します。
+// BuildPaid は、購入集約から purchase.paid.v1 の通知 payload を marshal します。
 func BuildPaid(p *purchase.Purchase) ([]byte, error) {
 	var paidAt string
 	if at := p.PaidAt(); at != nil {
-		paidAt = at.Format(time.RFC3339Nano)
+		paidAt = datetime.FormatUTC(*at)
 	}
 
 	payload, err := json.Marshal(paid{

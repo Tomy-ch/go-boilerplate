@@ -117,9 +117,14 @@ func bearerHeader(token string) http.Header {
 	return h
 }
 
-// startJWTAuthServer は、authenticator を auth ミドルウェア経由で配線した保護付き Echo を起動する。
-// JWKS は httpclient substrate のモックから供給し、Bearer 抽出 → Credential → Authenticate → JWKS 解決 → 検証 → 401/200 の HTTP 境界経路を実検証する。
+// startJWTAuthServer は、モックから JWKS を取得する認証器で保護した Echo を起動する。
 func startJWTAuthServer(t *testing.T, key *rsa.PrivateKey) *Server {
+	t.Helper()
+
+	return newProtectedServer(t, newJWTAuthenticator(t, key))
+}
+
+func newJWTAuthenticator(t *testing.T, key *rsa.PrivateKey) authbd.Authenticator {
 	t.Helper()
 
 	ctrl := gomock.NewController(t)
@@ -128,18 +133,16 @@ func startJWTAuthServer(t *testing.T, key *rsa.PrivateKey) *Server {
 		Return(&httpclient.Response{StatusCode: 200, Body: jwksJSON(t, &key.PublicKey, jwtTestKID)}, nil).AnyTimes()
 
 	authenticator, err := authjwt.NewJWKS(authjwt.JWKSParams{
-		Params: authjwt.Params{
-			Issuer:       jwtTestIssuer,
-			Audience:     jwtTestAudience,
-			ExpectedType: jwtAccessTokenType,
-			Clock:        system.NewClock(),
-		},
+		Issuer:           jwtTestIssuer,
+		Audience:         jwtTestAudience,
+		ExpectedType:     jwtAccessTokenType,
+		Clock:            system.NewClock(),
 		JWKSURL:          "http://jwks.example.test/keys.json",
 		AllowInsecureURL: true,
 	}, client)
 	require.NoError(t, err)
 
-	return newProtectedServer(t, authenticator)
+	return authenticator
 }
 
 // newProtectedServer は、与えた authenticator を auth ミドルウェアへ配線した保護付き Echo（GET /protected）を起動する。
@@ -149,7 +152,8 @@ func newProtectedServer(t *testing.T, authenticator authbd.Authenticator) *Serve
 
 	resolvedUserID, err := uuid.Parse(jwtTestResolvedUserID)
 	require.NoError(t, err)
-	authFunc := auth.NewAuthenticator(authenticator, stubIdentityResolver{userID: resolvedUserID})
+	authFunc, err := auth.NewAuthenticator(authenticator, stubIdentityResolver{userID: resolvedUserID}, nil)
+	require.NoError(t, err)
 
 	e := echo.New()
 	UseAppErrorHandler(t, e)

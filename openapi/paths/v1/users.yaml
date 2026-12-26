@@ -34,9 +34,14 @@ post:
   tags:
     - v1/users
   summary: ユーザーの作成
-  description: 新しいユーザーを作成します。必要な情報をリクエストボディに含めてください。
+  description: |
+    認証済みの主体を内部ユーザーとして登録します。認証したトークンの issuer と subject を
+    そのまま外部アイデンティティとして結び付けるため、リクエストボディには本人の属性だけを含めます。
+    同じ冪等キーと同じ内容の完了済み要求は 201 を再送します。新しいキーによる同じ主体の
+    二重登録や、他の利用者が登録済みのメールアドレスとの競合は 409 です。
+    201 の再送や 409 を受けたら、現在の登録状態を確認してください。
   security:
-    - BearerAuth: []
+    - BearerAuthRegistration: []
   parameters:
     - $ref: '../../components/parameters/idempotency/IdempotencyKeyParam.yaml'
   requestBody:

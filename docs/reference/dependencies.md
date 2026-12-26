@@ -5,9 +5,9 @@ single responsibility each fulfils. Unlike an ADR, this list is *expected to dri
 `go.mod` — it is a reference, not an immutable record.
 
 - The **policy** for adopting a dependency (one responsibility = one concern) is a decision:
-  [`ADR-0077 (library-selection-policy)`](../adr/0077-library-selection-policy.md).
+  [`ADR-0081 (library-selection-policy)`](../adr/0081-library-selection-policy.md).
 - **Bridge / instrumentation** libraries that straddle two upstreams are accepted as bounded
-  exceptions to that policy: [`ADR-0078 (bridge-instrumentation-exceptions)`](../adr/0078-bridge-instrumentation-exceptions.md).
+  exceptions to that policy: [`ADR-0082 (bridge-instrumentation-exceptions)`](../adr/0082-bridge-instrumentation-exceptions.md).
 
 > Keep this table in sync with `go.mod` (`require` block, non-indirect entries). Versions
 > below are a snapshot and are not authoritative — `go.mod` is.
@@ -39,7 +39,9 @@ single responsibility each fulfils. Unlike an ADR, this list is *expected to dri
 | Testing | `stretchr/testify` | Assertions |
 | Messaging / worker | `aws/aws-sdk-go-v2` | AWS API client core (shared by the object-storage and queue adapters) |
 | Storage | `aws/aws-sdk-go-v2/service/s3` | S3-compatible object storage client (Garage locally) |
-| Messaging / worker | `aws/aws-sdk-go-v2/service/sqs` | SQS client (pull-ack worker). Wired only from the removable sample set — see [ADR-0053 (broker-sdk-isolation-measured-as-coupling)](../adr/0053-broker-sdk-isolation-measured-as-coupling.md) |
+| Realtime Delivery | `aws/aws-sdk-go-v2/service/dynamodb` | DynamoDB client for the EventLog / StreamTicket / InstanceLease stores (DynamoDB Local locally) |
+| Realtime Delivery | `aws/aws-sdk-go-v2/service/sns` | SNS client for the instance fan-out (`infrastructure/realtime`: wakeup / revocation publish, per-instance subscriptions) and `scripts/app/realtime-smoke` |
+| Messaging / worker, Realtime Delivery | `aws/aws-sdk-go-v2/service/sqs` | SQS client: the pull-ack worker adapter (wired only from the removable sample set — see [ADR-0053 (broker-sdk-isolation-measured-as-coupling)](../adr/0053-broker-sdk-isolation-measured-as-coupling.md)) and the per-instance queue of the Realtime Delivery fan-out (`infrastructure/realtime`) |
 | Metrics exposition | `prometheus/client_golang` | Prometheus-format metrics endpoint + custom collectors |
 | Metrics exposition | `prometheus/client_model` | Prometheus metric data model (shared types) |
 | Observability (otel core) | `go.opentelemetry.io/otel` (+ `trace` / `metric`) | OpenTelemetry API |
@@ -55,13 +57,13 @@ The otel core group includes pre-v1.0 (`v0.x`) modules (the OTLP log exporters a
 `sdk/log`), but each couples to a **single** upstream (OpenTelemetry itself), not two, so
 they are in-policy and not treated as exceptions. The OTLP exporters are constructed
 explicitly from typed `OBS_*` config rather than via `contrib/exporters/autoexport`
-(see [ADR-0071 (config-driven-observability-gating)](../adr/0071-config-driven-observability-gating.md)).
+(see [ADR-0075 (config-driven-observability-gating)](../adr/0075-config-driven-observability-gating.md)).
 
 ## Bridge / instrumentation exceptions
 
 These stand between **two independently-versioned upstreams** (a framework/library ×
 OpenTelemetry), so they fall outside "one concern, one upstream" and are accepted as bounded
-exceptions per [ADR-0078 (bridge-instrumentation-exceptions)](../adr/0078-bridge-instrumentation-exceptions.md).
+exceptions per [ADR-0082 (bridge-instrumentation-exceptions)](../adr/0082-bridge-instrumentation-exceptions.md).
 
 | Library | Coupling | Role |
 | --- | --- | --- |
@@ -77,5 +79,5 @@ exceptions per [ADR-0078 (bridge-instrumentation-exceptions)](../adr/0078-bridge
 
 - Previously the dependency table lived inline in `docs/decisions.md`; it drifted (the
   `net/http/otelhttp` instrumentation and `otel/sdk/log` SDK were missing). Splitting the
-  *inventory* (this file) from the *policy* ([ADR-0077 (library-selection-policy)](../adr/0077-library-selection-policy.md))
+  *inventory* (this file) from the *policy* ([ADR-0081 (library-selection-policy)](../adr/0081-library-selection-policy.md))
   is why: the immutable decision no longer carries a list that must track `go.mod`.

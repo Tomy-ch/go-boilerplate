@@ -9,13 +9,14 @@ import (
 	"context"
 	"time"
 
+	decimal "go-boilerplate/pkg/decimal"
 	uuid "go-boilerplate/pkg/uuid"
 )
 
 const getPurchaseByID = `-- name: GetPurchaseByID :one
 SELECT
     ps.code AS status_code,
-    p.id, p.code, p.user_id, p.status_id, p.subtotal_amount, p.tax_amount, p.shipping_fee, p.total_amount, p.ordered_at, p.paid_at, p.canceled_at, p.shipped_at, p.delivered_at, p.created_at, p.updated_at
+    p.id, p.code, p.user_id, p.status_id, p.subtotal_amount, p.tax_amount, p.shipping_fee, p.total_amount, p.ordered_at, p.paid_at, p.canceled_at, p.shipped_at, p.delivered_at, p.created_at, p.updated_at, p.coupon_id, p.discount_amount
 FROM purchases AS p
 INNER JOIN purchase_statuses AS ps ON p.status_id = ps.id
 WHERE p.id = $1
@@ -28,12 +29,12 @@ type GetPurchaseByIDRow struct {
 
 // === source: database/dml/repository/purchase/select_purchase_by_id.sql ===
 // ID から購入を 1 件取得する。現在状態は購入ステータスマスタとの結合で code を解決する
-// （code が状態機械の業務キーである根拠は Purchase 集約の定義。docs/spec/purchase/domain.md 参照）。
+// （code が状態機械の業務キーである根拠は Purchase 集約の定義。docs/spec/domain/purchase.md 参照）。
 // 存在しない場合は 0 行（NotFound）。
 //
 //	SELECT
 //	    ps.code AS status_code,
-//	    p.id, p.code, p.user_id, p.status_id, p.subtotal_amount, p.tax_amount, p.shipping_fee, p.total_amount, p.ordered_at, p.paid_at, p.canceled_at, p.shipped_at, p.delivered_at, p.created_at, p.updated_at
+//	    p.id, p.code, p.user_id, p.status_id, p.subtotal_amount, p.tax_amount, p.shipping_fee, p.total_amount, p.ordered_at, p.paid_at, p.canceled_at, p.shipped_at, p.delivered_at, p.created_at, p.updated_at, p.coupon_id, p.discount_amount
 //	FROM purchases AS p
 //	INNER JOIN purchase_statuses AS ps ON p.status_id = ps.id
 //	WHERE p.id = $1
@@ -57,6 +58,8 @@ func (q *Queries) GetPurchaseByID(ctx context.Context, id uuid.UUID) (*GetPurcha
 		&i.Purchases.DeliveredAt,
 		&i.Purchases.CreatedAt,
 		&i.Purchases.UpdatedAt,
+		&i.Purchases.CouponID,
+		&i.Purchases.DiscountAmount,
 	)
 	return &i, err
 }
@@ -77,7 +80,9 @@ SELECT
     p.paid_at,
     p.canceled_at,
     p.shipped_at,
-    p.delivered_at
+    p.delivered_at,
+    p.coupon_id,
+    p.discount_amount
 FROM purchases AS p
 INNER JOIN purchase_statuses AS ps ON p.status_id = ps.id
 WHERE p.id = $1
@@ -99,13 +104,14 @@ type GetPurchaseDetailByIDRow struct {
 	CanceledAt     *time.Time
 	ShippedAt      *time.Time
 	DeliveredAt    *time.Time
+	CouponID       *uuid.UUID
+	DiscountAmount int64
 }
 
 // ID から購入詳細（読み取りモデル）を 1 件取得する。ステータス名は購入ステータスマスタとの結合で
 // 解決済み（JOIN の許容範囲は internal/infrastructure/rdb/repository/README.md の
 // Reference-master exception）。
-// 支払い日時（paid_at）は未支払いなら NULL、キャンセル日時（canceled_at）は未キャンセルなら NULL、
-// 発送日時（shipped_at）は未発送なら NULL、配達日時（delivered_at）は未配達なら NULL。
+// NULL 列の意味は docs/spec/domain/purchase.md の FindDetailByID を参照。
 // 存在しない場合は 0 行（NotFound）。
 //
 //	SELECT
@@ -123,7 +129,9 @@ type GetPurchaseDetailByIDRow struct {
 //	    p.paid_at,
 //	    p.canceled_at,
 //	    p.shipped_at,
-//	    p.delivered_at
+//	    p.delivered_at,
+//	    p.coupon_id,
+//	    p.discount_amount
 //	FROM purchases AS p
 //	INNER JOIN purchase_statuses AS ps ON p.status_id = ps.id
 //	WHERE p.id = $1
@@ -146,8 +154,150 @@ func (q *Queries) GetPurchaseDetailByID(ctx context.Context, id uuid.UUID) (*Get
 		&i.CanceledAt,
 		&i.ShippedAt,
 		&i.DeliveredAt,
+		&i.CouponID,
+		&i.DiscountAmount,
 	)
 	return &i, err
+}
+
+const insertPurchase = `-- name: InsertPurchase :exec
+INSERT INTO purchases (
+    id,
+    code,
+    user_id,
+    status_id,
+    subtotal_amount,
+    tax_amount,
+    shipping_fee,
+    total_amount,
+    coupon_id,
+    discount_amount
+) VALUES (
+    $1,
+    $2,
+    $3,
+    (
+        SELECT ps.id FROM purchase_statuses AS ps
+        WHERE ps.code = $4
+    ),
+    $5,
+    $6,
+    $7,
+    $8,
+    $9,
+    $10
+)
+`
+
+type InsertPurchaseParams struct {
+	ID             uuid.UUID
+	Code           string
+	UserID         uuid.UUID
+	StatusCode     int16
+	SubtotalAmount int64
+	TaxAmount      int64
+	ShippingFee    int64
+	TotalAmount    int64
+	CouponID       *uuid.UUID
+	DiscountAmount int64
+}
+
+// === source: database/dml/repository/purchase/insert_purchase.sql ===
+// 購入を 1 行 INSERT する。status_id は code から解決する（理由は docs/spec/domain/purchase.md の Notes）。
+// ordered_at / created_at / updated_at は DB 既定（NOW()）に委ねる。
+// coupon_id は未適用なら NULL。discount_amount との対応（NULL ⇔ 0）はドメインが課す。
+//
+//	INSERT INTO purchases (
+//	    id,
+//	    code,
+//	    user_id,
+//	    status_id,
+//	    subtotal_amount,
+//	    tax_amount,
+//	    shipping_fee,
+//	    total_amount,
+//	    coupon_id,
+//	    discount_amount
+//	) VALUES (
+//	    $1,
+//	    $2,
+//	    $3,
+//	    (
+//	        SELECT ps.id FROM purchase_statuses AS ps
+//	        WHERE ps.code = $4
+//	    ),
+//	    $5,
+//	    $6,
+//	    $7,
+//	    $8,
+//	    $9,
+//	    $10
+//	)
+func (q *Queries) InsertPurchase(ctx context.Context, arg *InsertPurchaseParams) error {
+	_, err := q.db.Exec(ctx, insertPurchase,
+		arg.ID,
+		arg.Code,
+		arg.UserID,
+		arg.StatusCode,
+		arg.SubtotalAmount,
+		arg.TaxAmount,
+		arg.ShippingFee,
+		arg.TotalAmount,
+		arg.CouponID,
+		arg.DiscountAmount,
+	)
+	return err
+}
+
+const insertPurchaseDetail = `-- name: InsertPurchaseDetail :exec
+INSERT INTO purchase_details (
+    id,
+    purchase_id,
+    product_id,
+    quantity,
+    unit_price
+) VALUES (
+    $1,
+    $2,
+    $3,
+    $4,
+    $5
+)
+`
+
+type InsertPurchaseDetailParams struct {
+	ID         uuid.UUID
+	PurchaseID uuid.UUID
+	ProductID  uuid.UUID
+	Quantity   int32
+	UnitPrice  decimal.Decimal
+}
+
+// === source: database/dml/repository/purchase/insert_purchase_detail.sql ===
+// 購入明細を 1 行 INSERT する。unit_price は購入時点の単価スナップショット（USD セント整数）。
+//
+//	INSERT INTO purchase_details (
+//	    id,
+//	    purchase_id,
+//	    product_id,
+//	    quantity,
+//	    unit_price
+//	) VALUES (
+//	    $1,
+//	    $2,
+//	    $3,
+//	    $4,
+//	    $5
+//	)
+func (q *Queries) InsertPurchaseDetail(ctx context.Context, arg *InsertPurchaseDetailParams) error {
+	_, err := q.db.Exec(ctx, insertPurchaseDetail,
+		arg.ID,
+		arg.PurchaseID,
+		arg.ProductID,
+		arg.Quantity,
+		arg.UnitPrice,
+	)
+	return err
 }
 
 const listPurchaseDetailsByPurchaseID = `-- name: ListPurchaseDetailsByPurchaseID :many
@@ -244,7 +394,7 @@ func (q *Queries) ListPurchaseDetailsByPurchaseIDs(ctx context.Context, purchase
 const listShippablePurchases = `-- name: ListShippablePurchases :many
 SELECT
     ps.code AS status_code,
-    p.id, p.code, p.user_id, p.status_id, p.subtotal_amount, p.tax_amount, p.shipping_fee, p.total_amount, p.ordered_at, p.paid_at, p.canceled_at, p.shipped_at, p.delivered_at, p.created_at, p.updated_at
+    p.id, p.code, p.user_id, p.status_id, p.subtotal_amount, p.tax_amount, p.shipping_fee, p.total_amount, p.ordered_at, p.paid_at, p.canceled_at, p.shipped_at, p.delivered_at, p.created_at, p.updated_at, p.coupon_id, p.discount_amount
 FROM purchases AS p
 INNER JOIN purchase_statuses AS ps ON p.status_id = ps.id
 WHERE ps.code = $1
@@ -272,7 +422,7 @@ type ListShippablePurchasesRow struct {
 //
 //	SELECT
 //	    ps.code AS status_code,
-//	    p.id, p.code, p.user_id, p.status_id, p.subtotal_amount, p.tax_amount, p.shipping_fee, p.total_amount, p.ordered_at, p.paid_at, p.canceled_at, p.shipped_at, p.delivered_at, p.created_at, p.updated_at
+//	    p.id, p.code, p.user_id, p.status_id, p.subtotal_amount, p.tax_amount, p.shipping_fee, p.total_amount, p.ordered_at, p.paid_at, p.canceled_at, p.shipped_at, p.delivered_at, p.created_at, p.updated_at, p.coupon_id, p.discount_amount
 //	FROM purchases AS p
 //	INNER JOIN purchase_statuses AS ps ON p.status_id = ps.id
 //	WHERE ps.code = $1
@@ -304,6 +454,8 @@ func (q *Queries) ListShippablePurchases(ctx context.Context, arg *ListShippable
 			&i.Purchases.DeliveredAt,
 			&i.Purchases.CreatedAt,
 			&i.Purchases.UpdatedAt,
+			&i.Purchases.CouponID,
+			&i.Purchases.DiscountAmount,
 		); err != nil {
 			return nil, err
 		}
@@ -351,7 +503,7 @@ func (q *Queries) ListUserIDsWithPurchases(ctx context.Context, userIds []uuid.U
 const lockPurchaseByCode = `-- name: LockPurchaseByCode :one
 SELECT
     ps.code AS status_code,
-    p.id, p.code, p.user_id, p.status_id, p.subtotal_amount, p.tax_amount, p.shipping_fee, p.total_amount, p.ordered_at, p.paid_at, p.canceled_at, p.shipped_at, p.delivered_at, p.created_at, p.updated_at
+    p.id, p.code, p.user_id, p.status_id, p.subtotal_amount, p.tax_amount, p.shipping_fee, p.total_amount, p.ordered_at, p.paid_at, p.canceled_at, p.shipped_at, p.delivered_at, p.created_at, p.updated_at, p.coupon_id, p.discount_amount
 FROM purchases AS p
 INNER JOIN purchase_statuses AS ps ON p.status_id = ps.id
 WHERE p.code = $1
@@ -370,7 +522,7 @@ type LockPurchaseByCodeRow struct {
 //
 //	SELECT
 //	    ps.code AS status_code,
-//	    p.id, p.code, p.user_id, p.status_id, p.subtotal_amount, p.tax_amount, p.shipping_fee, p.total_amount, p.ordered_at, p.paid_at, p.canceled_at, p.shipped_at, p.delivered_at, p.created_at, p.updated_at
+//	    p.id, p.code, p.user_id, p.status_id, p.subtotal_amount, p.tax_amount, p.shipping_fee, p.total_amount, p.ordered_at, p.paid_at, p.canceled_at, p.shipped_at, p.delivered_at, p.created_at, p.updated_at, p.coupon_id, p.discount_amount
 //	FROM purchases AS p
 //	INNER JOIN purchase_statuses AS ps ON p.status_id = ps.id
 //	WHERE p.code = $1
@@ -395,8 +547,48 @@ func (q *Queries) LockPurchaseByCode(ctx context.Context, code string) (*LockPur
 		&i.Purchases.DeliveredAt,
 		&i.Purchases.CreatedAt,
 		&i.Purchases.UpdatedAt,
+		&i.Purchases.CouponID,
+		&i.Purchases.DiscountAmount,
 	)
 	return &i, err
+}
+
+const selectPurchaseStatusCodesByProductID = `-- name: SelectPurchaseStatusCodesByProductID :many
+SELECT DISTINCT ps.code
+FROM purchases AS p
+INNER JOIN purchase_details AS pd ON p.id = pd.purchase_id
+INNER JOIN purchase_statuses AS ps ON p.status_id = ps.id
+WHERE pd.product_id = $1
+`
+
+// === source: database/dml/repository/purchase/select_purchase_status_codes_by_product_id.sql ===
+// 指定商品を明細に持つ購入が取っているステータスの code を重複なく返す。
+// 進行中かどうかで絞らないのは、その判定を購入集約（Status.IsTerminal）が持つためで、
+// SQL 側に同じ規則を書き写さない（理由は docs/spec/domain/purchase.md の FindStatusesByProductID）。
+//
+//	SELECT DISTINCT ps.code
+//	FROM purchases AS p
+//	INNER JOIN purchase_details AS pd ON p.id = pd.purchase_id
+//	INNER JOIN purchase_statuses AS ps ON p.status_id = ps.id
+//	WHERE pd.product_id = $1
+func (q *Queries) SelectPurchaseStatusCodesByProductID(ctx context.Context, productID uuid.UUID) ([]int16, error) {
+	rows, err := q.db.Query(ctx, selectPurchaseStatusCodesByProductID, productID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []int16
+	for rows.Next() {
+		var code int16
+		if err := rows.Scan(&code); err != nil {
+			return nil, err
+		}
+		items = append(items, code)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const selectPurchaseStatusCodesByUserID = `-- name: SelectPurchaseStatusCodesByUserID :many
@@ -437,6 +629,43 @@ func (q *Queries) SelectPurchaseStatusCodesByUserID(ctx context.Context, userID 
 	return items, nil
 }
 
+const updatePurchaseCanceled = `-- name: UpdatePurchaseCanceled :exec
+UPDATE purchases
+SET
+    status_id = (
+        SELECT ps.id FROM purchase_statuses AS ps
+        WHERE ps.code = $1
+    ),
+    canceled_at = $2,
+    updated_at = NOW()
+WHERE purchases.id = $3
+`
+
+type UpdatePurchaseCanceledParams struct {
+	StatusCode int16
+	CanceledAt *time.Time
+	ID         uuid.UUID
+}
+
+// === source: database/dml/repository/purchase/update_purchase_canceled.sql ===
+// 購入をキャンセル状態へ更新する。status_id は code から解決する。canceled_at はドメインが決定した
+// 時刻（引数）を書き込み、イベント payload・レスポンスと同一時刻に揃える。
+// 遷移可否ガードは付けない（理由は docs/spec/domain/purchase.md の Repository Methods）。
+//
+//	UPDATE purchases
+//	SET
+//	    status_id = (
+//	        SELECT ps.id FROM purchase_statuses AS ps
+//	        WHERE ps.code = $1
+//	    ),
+//	    canceled_at = $2,
+//	    updated_at = NOW()
+//	WHERE purchases.id = $3
+func (q *Queries) UpdatePurchaseCanceled(ctx context.Context, arg *UpdatePurchaseCanceledParams) error {
+	_, err := q.db.Exec(ctx, updatePurchaseCanceled, arg.StatusCode, arg.CanceledAt, arg.ID)
+	return err
+}
+
 const updatePurchaseDelivered = `-- name: UpdatePurchaseDelivered :exec
 UPDATE purchases
 SET
@@ -458,7 +687,7 @@ type UpdatePurchaseDeliveredParams struct {
 // === source: database/dml/repository/purchase/update_purchase_delivered.sql ===
 // 購入を配達済み状態へ更新する。status_id は code から解決する。delivered_at はドメインが決定した時刻（引数）を
 // 書き込み、イベント payload・レスポンスと同一時刻に揃える。
-// 遷移可否ガードは付けない（理由は docs/spec/purchase/domain.md の Repository Methods）。
+// 遷移可否ガードは付けない（理由は docs/spec/domain/purchase.md の Repository Methods）。
 //
 //	UPDATE purchases
 //	SET
@@ -495,7 +724,7 @@ type UpdatePurchasePaidParams struct {
 // === source: database/dml/repository/purchase/update_purchase_paid.sql ===
 // 購入を支払い済み状態へ更新する。status_id は code から解決する。paid_at はドメインが決定した時刻（引数）を
 // 書き込み、イベント payload・レスポンスと同一時刻に揃える。
-// 遷移可否ガードは付けない（理由は docs/spec/purchase/domain.md の Repository Methods）。
+// 遷移可否ガードは付けない（理由は docs/spec/domain/purchase.md の Repository Methods）。
 //
 //	UPDATE purchases
 //	SET
@@ -532,7 +761,7 @@ type UpdatePurchaseShippedParams struct {
 // === source: database/dml/repository/purchase/update_purchase_shipped.sql ===
 // 購入を発送済み状態へ更新する。status_id は code から解決する。shipped_at はドメインが決定した時刻（引数）を
 // 書き込み、イベント payload・レスポンスと同一時刻に揃える。
-// 遷移可否ガードは付けない（理由は docs/spec/purchase/domain.md の Repository Methods）。
+// 遷移可否ガードは付けない（理由は docs/spec/domain/purchase.md の Repository Methods）。
 //
 //	UPDATE purchases
 //	SET

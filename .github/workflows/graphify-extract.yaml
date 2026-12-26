@@ -1,8 +1,5 @@
 name: Graphify Extract
 
-# The semantic half of the graph: extraction over documents, which needs a model. This is the only
-# job here that runs an assistant with `contents: write`, which is why it is a separate workflow
-# from `graphify-sync.yaml`, and manual only.
 # Background: .github/workflows/README.md § Notes.
 on:
   workflow_dispatch:
@@ -11,62 +8,68 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref_name }}
+  group: graphify-share-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
   graphify-extract:
+    if: github.ref == 'refs/heads/production' || startsWith(github.ref, 'refs/heads/release/') || startsWith(github.ref, 'refs/heads/hotfix/')
     runs-on: ubuntu-latest
     # No `--max-turns`: a turn cap would cut the extraction mid-flow and leave a half-written graph.
     # `timeout-minutes` is the bound that belongs here.
     timeout-minutes: 60
 
     permissions:
-      contents: write
-      pull-requests: write
+      actions: read
+      contents: read
 
     steps:
       - name: Harden the runner
-        uses: step-security/harden-runner@b09bb98e06d4d774595224525879c09bc6e98c40 # v2.20.1
+        uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
         with:
           egress-policy: block
-          allowed-endpoints: >
-            agent.api.stepsecurity.io:443
-            api.github.com:443
-            github.com:443
-            codeload.github.com:443
-            objects.githubusercontent.com:443
-            raw.githubusercontent.com:443
-            release-assets.githubusercontent.com:443
-            *.actions.githubusercontent.com:443
-            *.blob.core.windows.net:443
-            mise.jdx.dev:443
-            mise-versions.jdx.dev:443
-            mise.run:443
-            mise.en.dev:443
-            aquaproj.github.io:443
-            proxy.golang.org:443
-            sum.golang.org:443
-            index.golang.org:443
-            storage.googleapis.com:443
-            dl.google.com:443
-            go.dev:443
-            golang.org:443
-            downloads.sqlc.dev:443
-            nodejs.org:443
-            registry.npmjs.org:443
-            get.pnpm.io:443
-            astral.sh:443
-            pypi.org:443
-            files.pythonhosted.org:443
-            tuf-repo-cdn.sigstore.dev:443
-            rekor.sigstore.dev:443
-            fulcio.sigstore.dev:443
-            api.anthropic.com:443
-            *.anthropic.com:443
-            statsig.anthropic.com:443
-            sentry.io:443
-            *.ingest.sentry.io:443
+          dns-policy: allowed-domains-only
+          collect-process-info: false
+          enable-sudo: false
+          allowed-ips: |
+            127.0.0.100
+          allowed-domains: |
+            api.github.com
+            github.com
+            codeload.github.com
+            objects.githubusercontent.com
+            raw.githubusercontent.com
+            release-assets.githubusercontent.com
+            *.actions.githubusercontent.com
+            *.blob.core.windows.net
+            mise.jdx.dev
+            mise-versions.jdx.dev
+            mise.run
+            mise.en.dev
+            aquaproj.github.io
+            proxy.golang.org
+            sum.golang.org
+            index.golang.org
+            storage.googleapis.com
+            dl.google.com
+            go.dev
+            golang.org
+            downloads.sqlc.dev
+            nodejs.org
+            registry.npmjs.org
+            get.pnpm.io
+            astral.sh
+            pypi.org
+            files.pythonhosted.org
+            tuf-repo-cdn.sigstore.dev
+            rekor.sigstore.dev
+            fulcio.sigstore.dev
+            api.npmjs.org
+            api.osv.dev
+            npm.jsr.io
+            claude.ai
+            downloads.claude.ai
+            api.anthropic.com
 
       # The secrets context is unavailable in `if:`, hence the detour through a run step output.
       - name: Check configuration
@@ -87,6 +90,8 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # Full history is needed to count changes from the seed's semantic diff base.
+          fetch-depth: 0
 
       - name: Setup mise and required tools
         if: steps.config.outputs.configured == 'true'
@@ -95,100 +100,215 @@ jobs:
           tools: uv
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
-      # Install from the lockfile, not a fresh install: the pinned build is what makes the prompt
-      # match `.agents/graphify/spec-pin.toml`, which the next step verifies.
+      - name: Setup Go
+        if: steps.config.outputs.configured == 'true'
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+          cache: false
+
       - name: Install the graphify skill from the lockfile
         if: steps.config.outputs.configured == 'true'
         run: bash .claude/scripts/bootstrap-external-skills.sh
 
+      # Verify the checkout copy of the extraction spec that the assistant will load.
       - name: Verify the prompt matches the pin
         if: steps.config.outputs.configured == 'true'
-        run: make graphify-check SPEC="$HOME/.claude/skills/graphify/references/extraction-spec.md"
+        run: make graphify-check SPEC=.claude/skills/graphify/references/extraction-spec.md
+
+      - name: Restore the previous shared graph
+        if: steps.config.outputs.configured == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: go run ./scripts/agent/graphify-share seed
+
+      - name: Refresh the structural manifest before measuring
+        if: steps.config.outputs.configured == 'true'
+        run: |
+          set -euo pipefail
+          graphify="${XDG_CACHE_HOME:-$HOME/.cache}/go-boilerplate/graphify/bin/graphify"
+          "$graphify" update .
+
+      - name: Measure pending semantic extraction
+        id: pending
+        if: steps.config.outputs.configured == 'true'
+        run: |
+          set -euo pipefail
+          args=-github
+          if [ -f tmp/graphify-share/seed/provenance.json ]; then
+            args="$args -provenance tmp/graphify-share/seed/provenance.json"
+          fi
+          make graphify-pending GRAPHIFY_PENDING_ARGS="$args"
+
+      - name: Record the semantic cache before extraction
+        if: steps.config.outputs.configured == 'true'
+        id: before
+        run: |
+          set -euo pipefail
+          stamp=$(go run ./scripts/agent/graphify-share semantic-stamp)
+          echo "stamp=$stamp" >> "$GITHUB_OUTPUT"
+
+      # The list is fixed before the model runs, from the same detection and cache lookup the skill
+      # uses, so the run cannot decide for itself which documents it was supposed to read.
+      - name: List the documents to extract
+        if: steps.config.outputs.configured == 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p tmp/graphify-coverage
+          "${XDG_CACHE_HOME:-$HOME/.cache}/go-boilerplate/graphify/bin/python" -I - <<'PY'
+          import unicodedata
+          from pathlib import Path
+
+          from graphify.cache import check_semantic_cache
+          from graphify.detect import DOC_EXTENSIONS, detect_incremental
+          from graphify.paths import out_path
+          from graphify.watch import _read_build_excludes, _read_build_gitignore
+
+          root = Path.cwd()
+          changed = detect_incremental(
+              root,
+              extra_excludes=_read_build_excludes(out_path()),
+              gitignore=_read_build_gitignore(out_path()),
+          )["new_files"]
+          spec = Path(".claude/skills/graphify/references/extraction-spec.md")
+          # Graphify files a text document that reads like an academic paper under "paper", with the PDFs.
+          papers = [name for name in changed["paper"] if Path(name).suffix.lower() in DOC_EXTENSIONS]
+          documents = changed["document"] + papers
+          *_, uncached = check_semantic_cache(documents, root=root, prompt_file=spec)
+          targets = [Path(name).relative_to(root).as_posix() for name in uncached]
+          # The names are printed to the public log and the job summary one per line.
+          unsafe = {"Cc", "Cf", "Cs", "Zl", "Zp"}
+          if any(c == "`" or unicodedata.category(c) in unsafe for name in targets for c in name):
+              raise SystemExit("a document name contains a control character or a backtick")
+          Path("tmp/graphify-coverage/targets.txt").write_text(
+              "".join(f"{name}\n" for name in targets), encoding="utf-8",
+          )
+          print(f"documents to extract: {len(targets)}")
+          other = sum(len(changed[kind]) for kind in ("paper", "image", "video")) - len(papers)
+          if other:
+              print(f"::warning::{other} non-text file(s) have no lines to compare and are not covered by the reading check")
+          PY
 
       - name: Run semantic extraction
+        id: extraction
         if: steps.config.outputs.configured == 'true'
-        uses: anthropics/claude-code-action@be7b93b1907a4abad570368f3c74b6fe3807510b # v1.0.183
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
+        env:
+          # Constrain the skill's uv tool run to the locked Graphify build whose extraction spec was verified.
+          UV_CONSTRAINT: ${{ github.workspace }}/python/graphify.txt
+          # A non-interactive session ends without waiting for background subagents, discarding
+          # their extraction; run them in the foreground so the session waits for each result.
+          CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1"
+          CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_TOKEN }}
+          # Without a token the action mints one through OIDC, which would need `id-token: write`.
+          github_token: ${{ github.token }}
+          # Nothing here is interactive, so a tool outside the allowed set is refused rather than
+          # asked about, and the assistant finishes cleanly having written nothing. The repository's
+          # own `deny` list in `.claude/settings.json` still applies on top of this.
+          # `Agent` is load-bearing: the skill extracts documents by dispatching one subagent per
+          # chunk, so without it only the structural half runs and the semantic cache never grows.
+          # The extracting subagent has no Bash, because a shell can print part of a file and the
+          # trace would not show which lines the model saw.
+          claude_args: |
+            --allowedTools Agent,Bash,Read,Write,Edit,Glob,Grep
+            --disallowedTools "Agent(general-purpose)"
+            --agents '{"document-extractor": {"description": "Extracts a knowledge graph fragment from the documents it is given.", "prompt": "Follow the task prompt exactly. Read every listed file to its last line with the Read tool, paging with offset and limit when one call does not reach the end.", "tools": ["Read", "Write"]}}'
           prompt: |
             Run `/graphify --update` on this repository, then stop.
-            Do not commit, push, or open a pull request — a later step handles that.
+            This run explicitly opts in to semantic extraction of documents; it exists to perform it.
+            Follow the skill's `--update` runbook (`references/update.md`): detect changed files with
+            `detect_incremental`, which treats a file without a semantic hash as changed, and extract
+            every such document by dispatching subagents with the Agent tool.
+            Use `subagent_type="document-extractor"` wherever the skill says `general-purpose`: it has
+            the Read and Write tools the extraction needs, and `general-purpose` is not available here.
+            Every listed document has to be read to its last line; the workflow verifies it afterwards.
+            Do not substitute `graphify update .`: it refreshes structure only and has already run.
+            No Gemini or other external API key is needed; the subagents perform the extraction.
+            Do not commit, push, or open a pull request.
             Do not edit any file outside `graphify-out/`.
 
-      - name: Verify the refreshed artifacts stay portable
+      # Runs after a failed extraction too, so that the cost and the unread documents are on record.
+      - name: Verify that every document was read to the end
+        if: ${{ !cancelled() && steps.config.outputs.configured == 'true' && steps.extraction.outcome != 'skipped' }}
+        env:
+          EXECUTION_FILE: ${{ steps.extraction.outputs.execution_file }}
+        run: |
+          go run ./scripts/agent/graphify-coverage -trace "$EXECUTION_FILE" \
+            -targets tmp/graphify-coverage/targets.txt -exclude .claude/skills/graphify,graphify-out
+
+      # The reading check compares against the files as they are now, so a document emptied after it
+      # was read would pass.
+      - name: Verify that the extraction changed no tracked file
+        if: steps.config.outputs.configured == 'true'
+        run: |
+          set -euo pipefail
+          # A fresh index carries no staged change and no skip-worktree flag.
+          export GIT_INDEX_FILE="$RUNNER_TEMP/graphify-clean-index"
+          git read-tree "$GITHUB_SHA"
+          git diff --exit-code --name-only
+
+      - name: Check that Graphify output is untracked
         if: steps.config.outputs.configured == 'true'
         run: make graphify-check
 
-      - name: Detect changes
+      - name: Measure remaining semantic extraction
         if: steps.config.outputs.configured == 'true'
-        id: diff
+        id: remaining
         run: |
           set -euo pipefail
-          git add -A
-          if git diff --cached --quiet; then
-            echo "has_diff=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "has_diff=true" >> "$GITHUB_OUTPUT"
+          args=-github
+          if [ -f tmp/graphify-share/seed/provenance.json ]; then
+            args="$args -provenance tmp/graphify-share/seed/provenance.json"
           fi
+          make graphify-pending GRAPHIFY_PENDING_ARGS="$args"
 
-      # The secrets context is unavailable in `if:`, hence the detour through a run step output.
-      - name: Check auto-PR app credentials
-        id: app-config
-        if: steps.config.outputs.configured == 'true' && steps.diff.outputs.has_diff == 'true'
+      - name: Verify semantic progress
+        if: steps.config.outputs.configured == 'true'
+        id: progress
         env:
-          AUTO_PR_APP_ID: ${{ secrets.AUTO_PR_APP_ID }}
-          AUTO_PR_APP_PRIVATE_KEY: ${{ secrets.AUTO_PR_APP_PRIVATE_KEY }}
+          BEFORE: ${{ steps.before.outputs.stamp }}
+          WAITING: ${{ steps.pending.outputs.files }}
+          REMAINING: ${{ steps.remaining.outputs.files }}
         run: |
           set -euo pipefail
-          if [ -n "${AUTO_PR_APP_ID}" ] && [ -n "${AUTO_PR_APP_PRIVATE_KEY}" ]; then
-            echo 'configured=true' >> "${GITHUB_OUTPUT}"
-          else
-            echo '::warning::AUTO_PR_APP_ID / AUTO_PR_APP_PRIVATE_KEY are not configured; the pull request is opened with GITHUB_TOKEN, whose events start no workflow, so its required checks never report and the merge stays blocked.'
-            echo 'configured=false' >> "${GITHUB_OUTPUT}"
+          after=$(go run ./scripts/agent/graphify-share semantic-stamp)
+          if [ "$REMAINING" != 0 ]; then
+            echo "::error::semantic extraction is incomplete (${WAITING} pending before, ${REMAINING} after)"
+            exit 1
           fi
+          updated=false
+          if [ "$after" != "$BEFORE" ] && [ "$REMAINING" = 0 ]; then
+            updated=true
+          fi
+          echo "updated=$updated" >> "$GITHUB_OUTPUT"
 
-      # A pull request opened with GITHUB_TOKEN starts no workflow run at all — GitHub suppresses
-      # the events that token raises, to stop a workflow from triggering itself — so every required
-      # context stays unreported and the merge blocks with nothing to wait for. An app token is a
-      # separate identity, and the events it raises are ordinary ones.
-      - name: Mint the auto-PR app token
-        id: app-token
-        if: steps.config.outputs.configured == 'true' && steps.diff.outputs.has_diff == 'true' && steps.app-config.outputs.configured == 'true'
-        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3
+      - name: Prepare and validate shared artifacts
+        if: steps.config.outputs.configured == 'true'
+        env:
+          GRAPHIFY_SEMANTIC_UPDATED: ${{ steps.progress.outputs.updated }}
+        run: |
+          set -euo pipefail
+          make graphify-export-ci
+          PATH="${XDG_CACHE_HOME:-$HOME/.cache}/go-boilerplate/graphify/bin:$PATH" go run ./scripts/agent/graphify-share bundle
+          go run ./scripts/agent/graphify-check -artifact -dir tmp/graphify-share/publish/graphify
+          go run ./scripts/agent/graphify-check -artifact -dir tmp/graphify-share/publish/graphify-seed
+
+      - name: Publish the shared graph
+        if: steps.config.outputs.configured == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          app-id: ${{ secrets.AUTO_PR_APP_ID }}
-          private-key: ${{ secrets.AUTO_PR_APP_PRIVATE_KEY }}
-          # An installation token carries the app's whole permission set unless it is narrowed here.
-          # Pushing the branch and opening the pull request is the entire job.
-          permission-contents: write
-          permission-pull-requests: write
+          name: graphify-${{ github.run_attempt }}
+          path: tmp/graphify-share/publish/graphify/
+          if-no-files-found: error
+          retention-days: 90
 
-      - name: Create PR
-        if: steps.config.outputs.configured == 'true' && steps.diff.outputs.has_diff == 'true'
-        uses: peter-evans/create-pull-request@5f6978faf089d4d20b00c7766989d076bb2fc7f1 # v8
+      - name: Publish the graph seed
+        if: steps.config.outputs.configured == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          # Falls back to GITHUB_TOKEN when the app is not configured: the pull request still opens,
-          # it just carries no checks. A skipped step leaves an empty output, which is falsy, so the
-          # fallback is reached exactly when the token was not minted.
-          token: ${{ steps.app-token.outputs.token || github.token }}
-          commit-message: "Chore: sync semantic graph"
-          branch: auto/graphify-update/${{ github.ref_name }}
-          base: ${{ github.ref_name }}
-          title: "Chore: sync semantic graph"
-          body: |
-            ## 🤖 Semantic Graph Sync
-
-            Semantic extraction over the documents that changed since the last run, produced by
-            `/graphify --update` with the prompt `.agents/graphify/spec-pin.toml` pins.
-
-            ### 📦 Included outputs
-            - `graphify-out/graph.json` (+ `GRAPH_REPORT.md`)
-            - `graphify-out/nodes.json` / `edges.json` / `metadata.json`
-            - `graphify-out/cache/semantic/` — new entries, keyed by content, additive
-            - `graphify-out/manifest.json` — its `mtime` values are the runner's, so the whole file
-              changes even where the content hashes did not
-
-            ### ⚠️ Review note
-            The node and edge text is model output. It describes the documents rather than changing
-            behaviour, so a diff review here is about whether the description is right, not whether
-            the code still works.
+          name: graphify-seed-${{ github.run_attempt }}
+          path: tmp/graphify-share/publish/graphify-seed/
+          if-no-files-found: error
+          retention-days: 90

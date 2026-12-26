@@ -1,4 +1,4 @@
-//go:generate oapi-codegen --include-tags=internal/types/error-response --package=gen --generate=types -o ./gen/type.gen.go /app/openapi/openapi.gen.yaml
+//go:generate oapi-codegen --include-tags=internal/types/error-response --package=gen --generate=types -o ./gen/type.gen.go ../../../../openapi/openapi.gen.yaml
 
 // Package response は、echoでのエラーレスポンスを生成するためのユーティリティを提供します。
 package response
@@ -71,11 +71,9 @@ func newHTTPErrorFromMeta(meta httpErrorMeta, details ...string) *HTTPErrorRespo
 		detailsPtr = new(details)
 	}
 	return &HTTPErrorResponse{
-		ErrorResponseWithDetails: gen.ErrorResponseWithDetails{
-			Code:    meta.Code,
-			Message: meta.Message,
-			Details: detailsPtr,
-		},
+		Code:       meta.Code,
+		Message:    meta.Message,
+		Details:    detailsPtr,
 		HTTPStatus: meta.Status,
 	}
 }

@@ -1,0 +1,24 @@
+type: object
+additionalProperties: false
+required: [attemptId, continuation, challenge, code]
+properties:
+  attemptId:
+    type: string
+    minLength: 16
+    maxLength: 128
+    description: 開始時と同じ BFF 管理の試行識別子。
+  continuation:
+    type: string
+    minLength: 16
+    maxLength: 256
+    description: GBP が直前の応答で発行した継続値。
+  challenge:
+    type: string
+    enum: [totp]
+    description: 直前の応答で要求された追加入力の種類。
+  code:
+    type: string
+    minLength: 6
+    maxLength: 6
+    pattern: '^[0-9]{6}$'
+    description: 利用者が入力した 6 桁の認証コード。先頭の 0 も保持します。

@@ -4,8 +4,6 @@ This directory holds the Claude Code configuration that ships **with the repo**:
 subagents, the spec templates the scaffolding reads, helper scripts, and project-scoped permissions /
 plugin declarations. Anyone who clones and trusts the repo inherits the same agent behavior.
 
-For a Japanese reference translation, see [`README.ja.md`](README.ja.md).
-
 ## Relationship to `AGENTS.md`
 
 `AGENTS.md` (repo root) is the human-maintained **operational contract** — what an agent may touch and
@@ -17,7 +15,7 @@ change or a running skill relaxes the scope for its own duration. Read `AGENTS.m
 
 | Path | What it is |
 | --- | --- |
-| `settings.json` | Project-scoped permissions (`allow` / `ask` / `deny`), enabled plugins, and known marketplaces. Generated artifacts are denied for `Edit` / `Write`; `AGENTS.md` and its `CLAUDE.md` symlink require confirmation. Shared with everyone who trusts the repo. |
+| `settings.json` | Project-scoped permissions (`allow` / `deny`), enabled plugins, and known marketplaces. Generated artifacts are denied for `Edit` / `Write`. Nothing asks for confirmation, so `AGENTS.md` and installations are protected by the rules in `AGENTS.md` only. Shared with everyone who trusts the repo. |
 | `skills/<name>/` | Reusable skills. Each has an English-canonical `SKILL.md` (+ a `SKILL.ja.md` reference translation) and optional bundled `scripts/` / `references/`. Invoked as `/<name>`. |
 | `agents/` | Subagent definitions used by the skills (e.g. the read-only `arch-auditor-*` / `drift-detector-*` per-layer workers that integrator skills fan out in parallel). |
 | `scaffold-spec/` | Spec-format definitions (`domain-spec.md`, `usecase-spec.md`, `verify-rules.md`, …) read **at runtime** by the `scaffold-*` / `verify-spec` / `new-spec-*` skills, so format changes propagate without editing the skills. |
@@ -41,20 +39,22 @@ bash .claude/scripts/bootstrap-plugins.sh
 
 Newly enabled plugins load on the **next** Claude Code session.
 
-## First-time setup: recommended external skills
+## First-time setup: standard external skills
 
 An **external skill** is a third-party skill that is not a marketplace plugin, so the plugin
-bootstrap cannot install it. This repo officially recommends one:
+bootstrap cannot install it. This repo ships one as **standard equipment** — not an opt-in extra:
+its commands and the discipline for using them are in `AGENTS.md`, which every agent loads on every
+turn.
 
 - `graphify` (`/graphify`) — parses the repo with tree-sitter into a queryable knowledge graph
-  under `graphify-out/`, then answers structural questions (`query` / `affected` / `god-nodes`)
+  under the ignored Graphify output directory, then answers structural questions (`query` / `affected` / `god-nodes`)
   from the graph instead of from repeated greps.
 
 Install it for every assistant this repo supports (Claude Code + Codex CLI) with the idempotent
-bootstrap:
+bootstrap. This is part of setup, not a decision to weigh:
 
 ```bash
-bash .claude/scripts/bootstrap-external-skills.sh
+make graphify-install
 ```
 
 Three properties differ from the plugins above and are worth knowing before running it:
@@ -63,14 +63,15 @@ Three properties differ from the plugins above and are worth knowing before runn
   `.codex/skills/graphify/` inside the checkout and is gitignored, the way `vendor/` and
   `node_modules/` hold a dependency's own files: built from a pin, re-made per machine, never
   reviewed. A trusted clone does *not* carry it — every machine runs the bootstrap once. The pin is
-  `python/graphify.in`, and the script reads it rather than choosing a version.
+  `python/graphify.in`, and the script reads it rather than choosing a version. Standard equipment
+  and untracked are not in tension here: the same is true of `vendor/`.
 - **`skill-lint` does not check it.** The repository's skill conventions — frontmatter, the
   `SKILL.ja.md` pair, references that resolve — assume a skill this repository writes. This one is
   written upstream and refers to artifacts that only exist after a run, so it is declared in
-  `EXTERNAL_SKILLS` (`scripts/skill-lint/checks.ts`) and skipped. Holding it to rules nobody here
+  `externalSkills` (`scripts/lint/skill-lint/allowlist.go`) and skipped. Holding it to rules nobody here
   can satisfy would only teach readers to ignore the gate.
 - **`graphify uninstall` does not reach it.** The uninstaller looks in the home directory; remove
-  the two directories above by hand. `--purge` additionally deletes `graphify-out/`.
+  the two directories above by hand. `--purge` additionally deletes the Graphify output directory.
 
 **The bootstrap never lets the installer write into the checkout.** Every mode the tool offers
 writes something this repository keeps hard-protected: `install --project` appends a `## graphify`
@@ -79,17 +80,36 @@ section to `CLAUDE.md` — a symlink to `AGENTS.md` here — and registers PreTo
 similarly named `<name> install` subcommands (`graphify claude install`, `graphify codex install`,
 also `opencode` / `aider` / `kilo`) plus `graphify hook install` write `AGENTS.md`, git hooks and a
 merge driver. So the bootstrap runs the install against a throwaway `HOME` and copies out only the
-skill directory. Those subcommands are additionally routed to `ask` in `settings.json`, so an agent
-reading `graphify --help` surfaces them for a human decision instead of running them.
+skill directory. No permission entry stops those subcommands. Run one only when the user names that
+installation (`AGENTS.md`, *Installing Things*).
 
-The graph is a derived artifact and is gitignored, so build it locally. `update` and the query
-commands are AST-only and need no API key; the docs / PDF / image extraction, `--mode deep`
+Fetch the shared graph for the current worktree with `make graphify-fetch`. It requires GitHub
+read access and writes to the ignored shared-output directory. Check the resolved branch and generation
+commits as described in [the Graphify Make targets](../.makefiles/README.md#makefilesgraphify-group).
+`make graphify-query` and the affected wrapper use the downloaded graph when a local graph is absent.
+Both report the selected graph's `built_at_commit` and the worktree's HEAD on stderr, with one of the
+five freshness values defined in [the Graphify Make targets](../.makefiles/README.md#makefilesgraphify-group).
+For any other command, pass `--graph graphify-out/shared/graph.json` to query the downloaded graph.
+A direct Graphify CLI user can read `built_at_commit` in the selected
+graph JSON and compare it to the same HEAD.
+
+To refresh the local structural graph, use `update`. It and the query commands need no API key;
+the docs / PDF / image extraction, `--mode deep`
 inference, `--wiki`, and community *naming* call an LLM API and send content off the machine, so
 keep those opt-in.
 
 ```bash
-mise exec "pipx:graphifyy[sql]" -- graphify update . --no-cluster
+make graphify-update
 ```
+
+**Run the pinned build, not `mise exec "pipx:graphifyy[sql]"`.** That form resolves whatever pipx
+hands back rather than going through `python/graphify.txt`, so it drifts from the lock. The two
+pinned installs are the `python_tool_runner` image (what the make target above uses) and the
+bootstrap's venv at `${XDG_CACHE_HOME:-$HOME/.cache}/go-boilerplate/graphify/bin/graphify`, which is
+what `make graphify-query` and `graph-affected.ts` invoke. The bootstrap installs that venv once per
+machine, so it stays behind when the pin moves; `make graphify-query` refuses a version that differs.
+Run `make graphify-install` again to replace it.
+`AGENTS.md` carries the commands and the rest of the discipline.
 
 What the graph excludes (committed generated artifacts, Japanese mirrors, vendored code) is
 declared in `.graphifyignore`. Changing it requires a full re-extraction — an incremental `update`
@@ -117,6 +137,62 @@ Measured on this repository, not inherited from upstream's claims:
 - **The graph is only as fresh as the last `update`.** For a question about uncommitted work,
   rebuild first or use `grep` — for a small diff, `grep` is the cheaper of the two.
 
+## Token proxy: `rtk`
+
+`rtk` compresses shell output before it reaches the agent's context. Its version is pinned in
+`mise.toml` like every other mise-resolved tool (`mise install rtk`). Nothing in the build, test, or
+CI path invokes it, so a checkout without it behaves identically — only the agent's context is larger.
+
+### What pays here, and what does not
+
+- **`rtk read` saves nothing by default.** Its default `--level none` is full content; the reduction
+  comes from `-l minimal` / `-l aggressive`, which drop lines. Do not read source that way — a
+  filtered file that still looks complete is worse to reason from than a long one.
+- **`rtk diff <rev>` returns an empty result.** It takes file paths, not git revisions. Use
+  `rtk git diff`.
+- **`go test` / `golangci-lint` are unmeasured here.** Both run inside the tool-runners through
+  `make`, where `rtk` never sees the real invocation; upstream's filters describe a bare one.
+- **Never report a deterministic check through a lossy filter.** `AGENTS.md` requires reporting what
+  the test / lint / gate said, and `rtk` shows failures only, dropping counts and coverage. When the
+  number itself is the subject, take the raw output with `rtk run <command>`.
+
+### Machine-local setup, and why the pin does not reach it
+
+The auto-rewrite hook (`rtk init -g`) and the exclusion list live in the user's home directory, not in
+the checkout, so neither ships with the repo. Two consequences:
+
+- **The hook resolves `rtk` from `PATH`, so it does not honor the `mise.toml` pin.** A separately
+  installed `rtk` will differ from the pinned version; invoke the pinned build where the version
+  matters.
+- **The exclusion criterion is not how verbose a command is, but whether its output is read as an
+  exact value.** What this repository excludes, and why:
+
+  | Excluded | Why |
+  | --- | --- |
+  | `gh` | `--json` output drives decisions (`mergeable`, `baseRefName`, `state`) |
+  | `make` | Some targets' output *is* the value (`base-branch`, `slot-status`). Quiet Make keeps the command output in its log for inspection. |
+  | `psql` | Row values are what is being verified |
+  | `curl` | API response bodies are verified against the spec |
+
+### Check which RTK will run
+
+Run the read-only diagnostic from the checkout. Pass the hook's actual `PATH` and run from its
+working directory if that path contains relative entries. Use an absolute script path when running
+outside the checkout root. A terminal's login-shell path may
+differ from the hook's. Use the explicit unknown mode when you cannot establish the hook's path.
+
+```sh
+sh scripts/agent/rtk-diagnose.sh
+sh scripts/agent/rtk-diagnose.sh --hook-path "$HOOK_PATH"
+sh scripts/agent/rtk-diagnose.sh --hook-path-unknown
+```
+
+The first command compares the RTK you invoke explicitly in the current shell environment. The
+diagnostic prints the repository pin, the executable selected by mise, and the version resolved
+by the selected PATH. It disables mise auto-installation and leaves home hook settings alone.
+For exact output from GitHub CLI, Make, SQL queries, or HTTP verification, run the original
+command and consult the quiet Make log when applicable.
+
 ## Conventions
 
 - **English is canonical.** Skill/README bodies are written in imperative English; the paired
@@ -127,7 +203,7 @@ Measured on this repository, not inherited from upstream's claims:
 - **Discovering what exists.** Run `/tool-map` for a full inventory of skills / agents / commands and a
   dependency map, instead of maintaining a hand-written list here.
 - **Definitions are linted against reality.** `make md-skill-lint` (part of `make md-lint`, so it runs
-  on the `pre-commit` hook) checks frontmatter, translation-pair heading structure, and the existence
+  in CI) checks frontmatter, translation-pair heading structure, and the existence
   of every `make` target and path this directory's prose references. A skill is an instruction sheet —
   a reference that has rotted makes an agent execute the wrong step. Scope and the
-  `<!-- skill-lint-ignore -->` directive are documented in [`scripts/README.md`](../scripts/README.md).
+  `<!-- skill-lint-ignore -->` directive are documented in [`scripts/lint/README.md`](../scripts/lint/README.md).

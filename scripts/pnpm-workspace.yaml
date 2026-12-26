@@ -8,9 +8,10 @@ packages:
 # 公開直後の版を解決対象から外す（pnpm は分指定。7 日 = 10080 分）。窓の設計は docs/design/security.md。
 minimumReleaseAge: 10080
 # 緊急のセキュリティ修正は特定バージョンだけを一時的に例外化する（package@version 必須。パッケージ名だけの例外は禁止）。
-minimumReleaseAgeExclude:
-  - js-yaml@4.3.1 # 2026-08-08 02:40 JST 以降に削除する。GHSA-5p4m-2wfm-xmqj の修正版で、tool-runner 内のビルド時にのみ動く。
-  - mermaid@11.16.1 # 2026-08-12 00:09 JST 以降に削除する。CVE-2026-50159 / 71436 / 71437 / 71438 / 71439 の修正版で、tool-runner 内のビルド時にのみ動く。
+# 期限は .github/pnpm-cooldown-bypass.toml が持つ。ここへ足したら向こうにも expires / issue / reason を
+# 書くこと。期限の無い例外・期限切れ・上限 3 ヶ月超過・lockfile が解決していない版は
+# make pnpm-cooldown-check が落とす。
+minimumReleaseAgeExclude: []
 # 冷却期間を満たす版が無ければ解決を失敗させる。
 minimumReleaseAgeStrict: true
 # 公開日時を返さないレジストリの依存は解決を失敗させる。
@@ -19,8 +20,6 @@ minimumReleaseAgeIgnoreMissingTime: false
 # 依存状態が lockfile と一致しないままスクリプトを実行しない。
 verifyDepsBeforeRun: error
 
-# mise.toml[SSOT] と同じ Node.js 版を依存の engine 判定にも使う。
-nodeVersion: 24.18.0
 # Node.js の対応範囲外を宣言する依存の導入を拒否する。
 engineStrict: true
 
@@ -39,23 +38,58 @@ blockExoticSubdeps: true
 trustPolicy: no-downgrade
 # 公開から180日を過ぎた版は provenance 情報不足だけでは拒否しない。
 trustPolicyIgnoreAfter: 259200
-# provenance の後退も特定バージョンだけを一時的に例外化する（package@version 必須。パッケージ名だけの例外は禁止）。
-trustPolicyExclude:
-  - rollup@2.80.0 # 2026-08-21 以降に削除する。spectral が引く v2 系の保守リリースで、npm 時代の lockfile が解決していた版と同一。
 
 # ----- 依存の差し替え -----
 # pnpm は親子の直接辺しか指せないため、親ではなく「解決結果がこの版域に落ちたら」で書く。
 overrides:
+  # glob の除外判定不備（GHSA-c6wh-w8c3-cv3g）。修正版が 14 系のみのため、
+  # Spectral が使う CommonJS プラグインの依存辺だけを差し替える。
+  "@rollup/plugin-commonjs@22.0.2>glob": "14.0.6"
+  # Windows でのコマンド注入（GHSA-w3gc-668g-rf8f）。orval と eslint が引く。
+  "cross-spawn@<7.1.1": ">=7.1.1 <8"
   # size が 0 のとき custom generator が無限ループする（GHSA-2v37-7h3g-55p8）。postcss が引く。
   "nanoid@3": ">=3.3.18 <4"
   # 解析器を 1 実装へ揃える。複数版が同居すると Lint 結果が呼び出し経路で変わる。
-  js-yaml: 4.3.1
+  js-yaml: 4.3.2
   # spectral が引く巨大な spec 束を 1 版へ寄せ、重複展開を避ける。
   "@asyncapi/specs": 6.11.1
-  # v1 系のみ DoS 修正版を下限にする。1.1.17 は中間配列の膨張（CVE-2026-69152）が残る。
-  "brace-expansion@1": ">=1.1.18 <2"
-  "lodash@<4.18.0": 4.18.0
-  # authority の backslash を経路区切りと読む実装差（CVE-2026-18446）を塞ぐ。
-  "fast-uri@<3.1.5": ">=3.1.5 <4"
-  # IN_PLACE hook 除去後に切り離された部分木が実行可能なまま残る（GHSA-55q2-fjhq-7xh7）。
-  "dompurify@<3.4.13": ">=3.4.13 <4"
+  # v1 系の DoS 修正版を下限にする。1.1.17 は中間配列の膨張（CVE-2026-69152）、1.1.18 は
+  # parseCommaParts の無制限再帰（GHSA-6j4f-fj2g-mc7p）が残る。
+  "brace-expansion@1": ">=1.1.19 <2"
+  # parseCommaParts の無制限再帰による DoS（GHSA-6j4f-fj2g-mc7p）。minimatch が引く。
+  "brace-expansion@5": ">=5.0.10 <6"
+  # 複数行の link reference definition 1 つで描画が二乗時間になる DoS（GHSA-gfr2-rv44-r23c）。typedoc が引く。
+  "markdown-it@<14.3.3": ">=14.3.3 <15"
+  # 制約付きコレクションの検証で巨大な入力がメモリを使い切る（GHSA-mrhx-c7xc-m3w5）。@scalar/types が引く。
+  "zod@<4.6.6": ">=4.6.6 <5"
+  # 開発サーバーのリモートコード実行（GHSA-p4f5-76q4-ffq7）。vitest が引く。
+  "vite@<8.3.7": ">=8.3.7 <8.4"
+  # セレクター解析の DoS（GHSA-2xp8-p559-r942、GHSA-4x64-245j-54h4、GHSA-9j36-46c5-8qff）。css-select が引く。
+  "css-what@8.0.0": ">=8.1.0 <9"
+  # semver の DoS（GHSA-rfgr-cjwv-66j6）。@typescript-eslint/typescript-estree が引く。
+  "semver@>=7.0.0 <7.8.6": ">=7.8.6 <8"
+  # キャッシュキーの衝突によるマッチ結果の変化（GHSA-3924-r96c-gp9w）。eslint と typedoc が引く。
+  "minimatch@10": ">=11.0.10 <12"
+  "minimatch@>=11.0.6 <11.0.10": ">=11.0.10 <12"
+  # _.unset / _.omit の prototype pollution（GHSA-f23m-r3pf-42rh）。@stoplight/spectral-cli が引く。
+  "lodash@<4.18.1": ">=4.18.1 <5"
+  # domain host の禁止文字の見逃しと相対参照の正規化不備による URI の取り違え（GHSA-w74x-v6f9-j3xg /
+  # wjr9-j795-jxcr / 333x-w4r6-6crp / xhq7-xmqj-769h）。ajv が引く。
+  "fast-uri@<3.1.9": ">=3.1.9 <4"
+  # SAFE_FOR_TEMPLATES の再解析でテンプレート式が復元される（GHSA-hrxw-jjj6-2g2j）。mermaid が引く。
+  "dompurify@<3.5.0": ">=3.5.0 <4"
+  # 過剰な content-encoding の未処理エラーによる DoS（GHSA-xjj6-f33q-929c）。@scalar/json-magic が引く。
+  "undici@<7.30.1": ">=7.30.1 <8"
+  # indexed source map の section offset によるイベントループの DoS（GHSA-68fv-2mgg-jv7q）。magicast が引く。
+  "source-map-js@<1.2.2": ">=1.2.2 <2"
+  # settings 経由のプロトタイプ汚染で trust 制限を迂回される（GHSA-238p-pmpm-9mq7）。mermaid が引く。
+  # mermaid の宣言は ^0.16 だが、0.18 系の破壊的変更は CSS クラスの接頭辞化と内部 API だけで、
+  # mermaid が呼ぶ renderToString には及ばない。
+  "katex@<0.18.2": ">=0.18.2 <0.19"
+  # 深い入れ子や大量のノードによる CPU の浪費とスタックの枯渇（GHSA-42h4-gpjh-8xhf / 67qx-9g9r-35qr /
+  # qx47-vpjg-465w / f3vc-4w2g-4762 / 5pwf-qwq7-cwxj / pvqx-4ghw-x6gp）。htmlparser2 と css-select が引く。
+  # htmlparser2 の宣言は 3 系だが、修正版は 4 系にしか無い。4 系で消えた公開関数 findOneChild は、
+  # htmlparser2 からも、それを使う linkedom からも呼ばれない。
+  "domutils@<4.1.0": ">=4.1.0 <5"
+  # compat の template に渡すオプションからのコード実行（GHSA-mc5p-3gj7-h877）。mermaid が引く。
+  "es-toolkit@<1.53.1": ">=1.53.1 <2"

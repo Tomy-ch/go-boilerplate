@@ -1,7 +1,7 @@
 ---
 name: new-issue
 description: >-
-  Turn a question about a possible change into a GitHub issue whose premises have been verified against the actual implementation — or into the finding that it should not be an issue at all. Use whenever the user wonders aloud whether something is feasible, reports behavior they think is wrong, proposes a refactor, or asks "これ issue にしといて" / "これって直せる？" / "こういう機能入れられる？". The value is not drafting prose: it is tracing the request path end to end before asserting anything, refusing to guess when information is missing, and writing the body so each factual claim is individually falsifiable later. Five blockers stop a draft from being filed — asserting runtime behavior without running it, citing implementation without checking it is current, comparing options with no measured basis, claiming an impact radius without exhausting the search, and not having searched existing issues. It writes the repo's proven issue shape (概要 / 前提 / 背景 / やること / 論点 with options and a reasoned recommendation / やらないこと / 完成の定義 / 関連), records where every premise was verified so a later implementer can detect staleness, and gates filing behind "should this be an issue at all" — an existing issue that only needs a comment, or a fix small enough to just make, is not a new issue. Pairs with `impl-issue`, which verifies these same premises when the issue is picked up. Do NOT use it to work an issue that already exists (`impl-issue`), to review a diff (`impl-review`), or to write specs or ADRs (`new-spec`, `docs/adr/`).
+  Turn a question about a possible change into a GitHub issue whose premises have been verified against the actual implementation — or into the finding that it should not be an issue at all. Use whenever the user wonders aloud whether something is feasible, reports behavior they think is wrong, proposes a refactor, or asks 「これ issue にしといて」「これって直せる？」「こういう機能入れられる？」. The value is not drafting prose: it is tracing the request path end to end before asserting anything, refusing to guess when information is missing, and writing each factual claim so it is individually falsifiable later. Filing is gated behind "should this be an issue at all" — an existing issue that only needs a comment, or a fix small enough to just make, is not a new issue. Do NOT use it to work an issue that already exists (`impl-issue`), to review a diff (`impl-review`), or to write specs or ADRs (`new-spec`, `docs/adr/`).
 argument-hint: '[question or description] [--verify=runtime|static] [--output=file|draft]'
 ---
 
@@ -81,8 +81,12 @@ Then establish, for each thing you intend to assert:
 
 - **Is it current?** The file may have changed in a branch that merged this week. Check recent history
   for the paths involved (`git log --oneline -15 -- <paths>`) and recently merged PRs touching them.
-- **Is the radius complete?** If the claim is "only X does this", search for every caller and every
-  sibling. A claim of scope is a claim about absence, and absence is what searches are for.
+- **Is the radius complete?** If the claim is "only X does this", reverse-traverse the graph
+  (`node .claude/scripts/graph-affected.ts <symbol> --depth 2`) rather than guessing at call sites —
+  it returns each one with a relation label and `file:line`, which is the evidence a claim of absence
+  needs. Check the graph's freshness first (`AGENTS.md`), and fall back to an exhaustive search of
+  callers and siblings when it is behind or the symbol is new. A claim of scope is a claim about
+  absence, and absence is what searches are for.
 - **Does a cost comparison rest on anything?** "Adds a read on the hot path" is checkable — count the
   queries in both designs. An unmeasured cost is not a trade-off, it is a guess.
 
@@ -99,7 +103,7 @@ author who is asked to *notice* that they are unsure will usually not notice.
 | 1 | The draft asserts runtime behavior that was never executed | Run it (Step 5), or mark the claim unverified and say so in the body |
 | 2 | Cited implementation was not checked for currency | Check history for those paths |
 | 3 | An option comparison has no measured basis | Measure it, or drop the comparison and present the options without a cost claim |
-| 4 | An impact-radius claim rests on a partial search | Search exhaustively, or narrow the claim to what was searched |
+| 4 | An impact-radius claim rests on a partial search | Reverse-traverse the graph, search exhaustively, or narrow the claim to what was covered |
 | 5 | Existing issues were not searched | Search |
 
 **When information is missing, ask — do not estimate.** This is the instruction the user gave when
@@ -163,13 +167,19 @@ by an unexpected path looks identical to the right one.
 ```bash
 make slot-acquire && make serve            # API on 8080+N, mock-auth on 2010+N
 
-TOKEN=$(curl -s -X POST http://localhost:201N/bypass/token \
-  -H 'Content-Type: application/json' \
-  -d '{"subject":"<seeded-subject>","profile":"valid"}' \
+TOKEN=$(curl -fsS -X POST http://localhost:201N/default/token \
+  -d 'grant_type=password' \
+  -d 'client_id=go-boilerplate-client' \
+  -d 'password=unused' \
+  --data-urlencode 'username=<seeded-subject>' \
   | python3 -c 'import sys,json;print(json.load(sys.stdin)["access_token"])')
 
 curl -s -o /dev/null -w '%{http_code}\n' -H "Authorization: Bearer $TOKEN" http://localhost:808N/v1/...
 ```
+
+`docs/design/auth.md` is canonical for this — the mock provider's standard token endpoint,
+minting a token without a browser. Where this snippet and that document disagree, the
+document decides.
 
 The token subject must be the identity `subject` string the seed registered, not an internal
 UUID — the seeded UUID rows belong to a different issuer than the slot's port produces, so a UUID
@@ -220,6 +230,12 @@ Report the URL, and say which premises were verified at runtime and which only s
 If the user selected `--output=draft`, stop before this and hand over the body.
 
 ## Handoff to `impl-issue`
+
+Upstream of this skill sits `research`, which compares undecided options and stops at
+`決めるべきこと`. Its recommendation is not a decision — a human's approval is what turns it into one,
+and this skill is where that approved outcome becomes trackable. When an issue arrives carrying a
+recommendation nobody has approved yet, that is the gap to name, not to close: file the decision as
+the 論点, not as a settled plan.
 
 An issue produced here is meant to be picked up by `impl-issue`, whose first step compares the issue
 against the base and reports every discrepancy in the kickoff comment. The 前提 section is what makes

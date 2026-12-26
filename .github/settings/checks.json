@@ -1,0 +1,942 @@
+{
+  "checks": [
+    {
+      "name": "actions-lint",
+      "workflow": "actions-lint.yaml",
+      "paths": [
+        ".github/workflows/*.yaml",
+        ".github/workflows/*.yml",
+        ".github/actions/**",
+        ".github/actionlint.yaml",
+        ".github/settings/branch-protection.json",
+        "docker/tools/Dockerfile",
+        "mise.toml",
+        "mise.tool.toml",
+        ".makefiles/github/lint.mk",
+        "makefile",
+        "scripts/workflow/pr-comment-secret-lint/**",
+        "scripts/workflow/pr-comment-fence-lint/**",
+        "scripts/workflow/actions-cutoff-lint/**",
+        "scripts/workflow/actions-mise-pin-lint/**",
+        "scripts/workflow/required-check-lint/**",
+        "scripts/lib/workflow/**",
+        "scripts/lib/lintreport/**",
+        "scripts/workflow/actions-shellcheck/**",
+        "scripts/workflow/shell-lint/**",
+        "scripts/lib/shellcheck/**",
+        "**/*.sh",
+        ".github/settings/checks.json",
+        "scripts/workflow/pr-checks/**",
+        ".makefiles/github/pr-checks.mk",
+        "go.mod",
+        "go.sum",
+        "pkg/xerrors/**"
+      ]
+    },
+    {
+      "name": "app-di-startup-check",
+      "workflow": "app-di-startup-check.yaml",
+      "paths": [
+        ".github/workflows/app-di-startup-check.yaml",
+        "scripts/app/app-boot-check/**",
+        "cmd/**.go",
+        "internal/**.go",
+        "pkg/**.go",
+        "*.go",
+        "env/.env.ci",
+        "env/.env",
+        "go.mod",
+        "go.sum",
+        ".makefiles/**/*.mk",
+        "makefile"
+      ]
+    },
+    {
+      "name": "bearer",
+      "workflow": "bearer.yaml",
+      "removable": "ライセンスの条件が合わない利用先は、手順に沿って手で外す",
+      "skipUnfilteredRun": "所見が出ても失敗しない",
+      "paths": [
+        ".github/actions/setup-mise/**",
+        "mise.toml",
+        "mise.tool.toml",
+        ".github/workflows/bearer.yaml",
+        "**/*.go",
+        "go.mod",
+        "go.sum"
+      ]
+    },
+    {
+      "name": "capability-diff",
+      "workflow": "capability-diff.yaml",
+      "skipUnfilteredRun": "pull request の base との差分を見る",
+      "paths": [
+        ".github/actions/setup-mise/**",
+        "mise.toml",
+        "mise.tool.toml",
+        ".github/workflows/capability-diff.yaml",
+        "go.mod",
+        "go.sum"
+      ]
+    },
+    {
+      "name": "checkov",
+      "workflow": "checkov.yaml",
+      "skipUnfilteredRun": "所見が出ても失敗しない",
+      "paths": [
+        ".github/workflows/*.yaml",
+        ".github/workflows/*.yml",
+        ".github/actions/**",
+        "docker/**/Dockerfile",
+        "mise.toml",
+        "mise.tool.toml"
+      ]
+    },
+    {
+      "name": "code-ql",
+      "workflow": "code-ql.yaml",
+      "removable": "make setup-remove-licensed-scanners が外す",
+      "skipUnfilteredRun": "所見が出ても失敗しない",
+      "paths": [
+        ".github/workflows/code-ql.yaml",
+        ".github/codeql/**",
+        ".github/workflows/**",
+        ".github/actions/**",
+        "**/*.go",
+        "go.mod",
+        "go.sum",
+        "**/*.ts",
+        "**/*.tsx",
+        "**/*.js",
+        "**/*.jsx",
+        "**/*.mjs",
+        "**/*.cjs"
+      ]
+    },
+    {
+      "name": "commitlint",
+      "workflow": "commitlint.yaml",
+      "always": "検査の対象はコミットの文面で、どのパスの変更にも付いてくる",
+      "skipUnfilteredRun": "pull request のコミットの範囲を見る"
+    },
+    {
+      "name": "compose-lint",
+      "workflow": "compose-lint.yaml",
+      "paths": [
+        "docker-compose*.yaml",
+        ".makefiles/docker/compose.mk",
+        ".makefiles/docker/lint.mk",
+        "scripts/lint/compose-lint/**",
+        "pkg/xerrors/**",
+        "go.mod",
+        "go.sum",
+        ".github/workflows/compose-lint.yaml"
+      ]
+    },
+    {
+      "name": "dependency-review",
+      "workflow": "dependency-review.yaml",
+      "skipUnfilteredRun": "pull request の差分だけを見る",
+      "paths": [
+        ".github/workflows/*.yaml",
+        ".github/workflows/*.yml",
+        ".github/actions/**",
+        "go.mod",
+        "go.sum",
+        "vendor/**",
+        "scripts/pnpm-lock.yaml"
+      ],
+      "absentPaths": {
+        "vendor/**": "go mod vendor の出力で、追跡していない。commit されたときに検査する"
+      }
+    },
+    {
+      "name": "deploy-docs",
+      "workflow": "deploy-docs.yaml",
+      "paths": [
+        ".github/actions/setup-mise/**",
+        "mise.toml",
+        "mise.tool.toml",
+        "go.mod",
+        "go.sum",
+        "env/.env.ci",
+        "makefile",
+        ".makefiles/app/env.mk",
+        "database/migrations/**",
+        "docker/database/sql/004-init-extensions-test-db.sql",
+        "docker/schemacrawler/**",
+        "docker/images-pin.toml",
+        ".github/actions/setup-postgres/**",
+        ".github/egress.toml",
+        ".github/workflows/deploy-docs.yaml",
+        ".makefiles/database/gen.mk",
+        ".makefiles/database/migrate.mk",
+        ".makefiles/docs/gen.mk",
+        "scripts/docs/portal/**",
+        "pkg/exec/**",
+        "pkg/xerrors/**",
+        "docs/portal/manifest.yaml"
+      ]
+    },
+    {
+      "name": "devskim",
+      "workflow": "devskim.yaml",
+      "always": "どの言語のファイルも 1 つの規則で読むので、どの変更でも結果が変わり得る",
+      "skipUnfilteredRun": "所見が出ても失敗しない"
+    },
+    {
+      "name": "doc-language-removal-check",
+      "workflow": "doc-language-removal-check.yaml",
+      "removable": "文書の言語を選ぶ道具が、自分の検査ごと外す",
+      "paths": [
+        ".github/actions/setup-mise/**",
+        "mise.toml",
+        "mise.tool.toml",
+        ".github/workflows/doc-language-removal-check.yaml",
+        "scripts/setup/**",
+        "scripts/lint/**",
+        "scripts/lib/reporoot/**",
+        "scripts/package.json",
+        "scripts/pnpm-lock.yaml",
+        ".makefiles/**",
+        "makefile",
+        "docs/portal/manifest.yaml",
+        ".gitignore",
+        ".gitleaksignore",
+        ".graphifyignore",
+        ".github/egress.toml",
+        "sonar-project.properties",
+        ".agents/closed-loop/skill-meta.yaml",
+        ".github/workflows/sync-versions-check.yaml",
+        ".github/workflows/setup-scripts-check.yaml",
+        "scripts/docs/portal/**",
+        "pkg/exec/**",
+        "pkg/xerrors/**",
+        "go.mod",
+        "go.sum",
+        "**/*.md",
+        ".github/settings/checks.json",
+        "scripts/workflow/pr-checks/**"
+      ],
+      "absentPaths": {
+        "sonar-project.properties": "スキャナを撤去すると消える",
+        ".github/workflows/setup-scripts-check.yaml": "雛形の記述を撤去すると消える"
+      }
+    },
+    {
+      "name": "doc-references",
+      "workflow": "doc-references.yaml",
+      "always": "文書が参照する先はリポジトリのどこにでもあり、参照先だけを動かす変更でも切れる"
+    },
+    {
+      "name": "docker-lint",
+      "workflow": "docker-lint.yaml",
+      "paths": [
+        ".github/actions/setup-mise/**",
+        "docker/**/Dockerfile",
+        ".hadolint.yaml",
+        "mise.toml",
+        "mise.tool.toml",
+        ".makefiles/docker/lint.mk",
+        ".github/workflows/docker-lint.yaml"
+      ]
+    },
+    {
+      "name": "egress-check",
+      "workflow": "egress-check.yaml",
+      "paths": [
+        ".github/workflows/*.yaml",
+        ".github/egress.toml",
+        "scripts/workflow/egress/**",
+        "go.mod",
+        "go.sum",
+        "pkg/xerrors/**",
+        ".makefiles/github/egress.mk"
+      ]
+    },
+    {
+      "name": "eslint",
+      "workflow": "eslint.yaml",
+      "skipUnfilteredRun": "所見が出ても失敗しない",
+      "paths": [
+        ".github/actions/setup-mise/**",
+        "mise.toml",
+        "mise.tool.toml",
+        ".github/workflows/eslint.yaml",
+        "scripts/**"
+      ]
+    },
+    {
+      "name": "gen-db-artifacts-check",
+      "workflow": "gen-db-artifacts-check.yaml",
+      "paths": [
+        ".github/actions/setup-mise/**",
+        "makefile",
+        ".github/workflows/gen-db-artifacts-check.yaml",
+        ".github/actions/setup-postgres/**",
+        "database/**.sql",
+        "docker/database/**.sql",
+        ".makefiles/**.mk",
+        "sqlc.yaml",
+        "mise.toml",
+        "mise.tool.toml",
+        "internal/cli/dumpschema/**",
+        "internal/cli/mergedml/**",
+        "cmd/dump_schema.go",
+        "cmd/merge_dml.go",
+        "internal/infrastructure/rdb/sqlc/gen/**",
+        "env/.env",
+        "env/.env.ci"
+      ]
+    },
+    {
+      "name": "gen-go-artifacts-check",
+      "workflow": "gen-go-artifacts-check.yaml",
+      "paths": [
+        ".github/actions/setup-mise/**",
+        "makefile",
+        ".github/workflows/gen-go-artifacts-check.yaml",
+        "**.go",
+        "go.mod",
+        "go.sum",
+        ".makefiles/**.mk",
+        "openapi/**.yaml",
+        "**.tpl",
+        "docker/tools/Dockerfile",
+        "docker-compose.yaml",
+        "mise.toml",
+        "mise.tool.toml"
+      ]
+    },
+    {
+      "name": "gen-oapi-artifacts-check",
+      "workflow": "gen-oapi-artifacts-check.yaml",
+      "paths": [
+        ".github/actions/setup-mise/**",
+        "makefile",
+        ".github/workflows/gen-oapi-artifacts-check.yaml",
+        "openapi/**.yaml",
+        ".makefiles/**.mk",
+        "redocly.yaml",
+        "docker/tools/Dockerfile",
+        "docker-compose.yaml",
+        "mise.toml",
+        "mise.tool.toml",
+        "docs/openapi/index.html"
+      ]
+    },
+    {
+      "name": "go-cooldown",
+      "workflow": "go-cooldown.yaml",
+      "skipUnfilteredRun": "公開からの日数で結果が変わる",
+      "paths": [
+        "go.mod",
+        "go.sum",
+        "scripts/toolchain/go-cooldown/**",
+        ".github/go-cooldown-bypass.toml",
+        ".github/workflows/go-cooldown.yaml"
+      ]
+    },
+    {
+      "name": "go-lint",
+      "workflow": "go-lint.yaml",
+      "paths": [
+        ".github/actions/setup-mise/**",
+        ".github/workflows/go-lint.yaml",
+        "**.go",
+        "go.mod",
+        "go.sum",
+        ".golangci.yaml",
+        ".golangci-fast.yaml",
+        ".golangci-min.yaml",
+        "makefile",
+        ".makefiles/go/golangci-lint.mk",
+        ".makefiles/load.mk",
+        "mise.toml",
+        "mise.tool.toml"
+      ]
+    },
+    {
+      "name": "go-test",
+      "workflow": "go-test.yaml",
+      "paths": [
+        ".github/workflows/go-test.yaml",
+        ".github/actions/setup-postgres/**",
+        "**.go",
+        "go.mod",
+        "go.sum",
+        "**.sql",
+        "**/testdata/**",
+        "internal/**.yaml",
+        "**.tpl",
+        "openapi/**.yaml",
+        "env/.env*",
+        "docker-compose*.yaml",
+        "docker/server/Dockerfile",
+        ".octocov.yaml",
+        ".makefiles/**.mk",
+        "makefile"
+      ]
+    },
+    {
+      "name": "graphify-check",
+      "workflow": "graphify-check.yaml",
+      "removable": "Graphify を使わない利用先は、グラフごと外す",
+      "paths": [
+        "graphify-out",
+        "graphify-out/**",
+        ".gitignore",
+        ".agents/graphify/spec-pin.toml",
+        "python/graphify.*",
+        "scripts/agent/graphify-check/**",
+        ".makefiles/graphify/export.mk",
+        "pkg/xerrors/**",
+        "go.mod",
+        "go.sum",
+        ".github/workflows/graphify-check.yaml"
+      ],
+      "absentPaths": {
+        "graphify-out": "グラフの生成物で、追跡していない。commit されたときに検査する",
+        "graphify-out/**": "グラフの生成物で、追跡していない。commit されたときに検査する"
+      }
+    },
+    {
+      "name": "grype",
+      "workflow": "grype.yaml",
+      "skipUnfilteredRun": "脆弱性のデータベースが変わると結果も変わる",
+      "paths": [
+        ".github/actions/setup-mise/**",
+        "mise.toml",
+        "mise.tool.toml",
+        ".github/workflows/grype.yaml",
+        ".grype.yaml",
+        "**/*.go",
+        "go.mod",
+        "go.sum",
+        "scripts/pnpm-lock.yaml"
+      ]
+    },
+    {
+      "name": "image-scan",
+      "workflow": "image-scan.yaml",
+      "skipUnfilteredRun": "手動で起こすと、合否を決める step が飛ぶ",
+      "branches": [
+        "production",
+        "staging",
+        "develop"
+      ]
+    },
+    {
+      "name": "job-boot-check",
+      "workflow": "job-boot-check.yaml",
+      "paths": [
+        ".github/workflows/job-boot-check.yaml",
+        "scripts/app/entrypoint-boot-check/**",
+        "cmd/**.go",
+        "internal/**.go",
+        "pkg/**.go",
+        "*.go",
+        "env/.env.ci",
+        "env/.env",
+        "go.mod",
+        "go.sum",
+        ".makefiles/**/*.mk",
+        "makefile"
+      ]
+    },
+    {
+      "name": "licensed-scanners-removal-check",
+      "workflow": "licensed-scanners-removal-check.yaml",
+      "removable": "make setup-remove-licensed-scanners が、自分の検査ごと外す",
+      "paths": [
+        ".github/actions/setup-mise/**",
+        ".github/workflows/licensed-scanners-removal-check.yaml",
+        "scripts/setup/remove-licensed-scanners/**",
+        "scripts/setup/lib/**",
+        "scripts/lib/reporoot/**",
+        "pkg/xerrors/**",
+        "go.mod",
+        "go.sum",
+        "scripts/package.json",
+        "scripts/pnpm-lock.yaml",
+        ".makefiles/**",
+        "makefile",
+        ".github/workflows/README.md",
+        ".github/workflows/README.ja.md",
+        ".github/actions-pin.toml",
+        ".github/egress.toml",
+        ".github/workflows/sonarqube.yaml",
+        ".github/workflows/code-ql.yaml",
+        ".github/codeql/**",
+        "sonar-project.properties",
+        ".gitignore",
+        ".github/workflows/scan-issue-report.yaml",
+        "mise.toml",
+        "mise.tool.toml",
+        ".github/settings/checks.json",
+        "scripts/workflow/pr-checks/**"
+      ]
+    },
+    {
+      "name": "lockfile-integrity",
+      "workflow": "lockfile-integrity.yaml",
+      "paths": [
+        ".github/workflows/lockfile-integrity.yaml",
+        "scripts/pnpm-lock.yaml"
+      ]
+    },
+    {
+      "name": "migration-check",
+      "workflow": "migration-check.yaml",
+      "paths": [
+        "database/migrations/**",
+        "scripts/lint/migration-lint/**",
+        "go.mod",
+        "go.sum",
+        "pkg/xerrors/**",
+        ".github/workflows/migration-check.yaml",
+        ".makefiles/**/*.mk",
+        "makefile"
+      ]
+    },
+    {
+      "name": "oapi-lint",
+      "workflow": "oapi-lint.yaml",
+      "paths": [
+        ".github/actions/setup-mise/**",
+        "openapi/**/*.yaml",
+        "redocly.yaml",
+        ".makefiles/openapi/**",
+        ".github/workflows/oapi-lint.yaml",
+        "mise.toml",
+        "mise.tool.toml",
+        "scripts/codegen/openapi-client-check/**",
+        "scripts/package.json",
+        "scripts/pnpm-lock.yaml",
+        "scripts/pnpm-workspace.yaml"
+      ]
+    },
+    {
+      "name": "openapi-security",
+      "workflow": "openapi-security.yaml",
+      "paths": [
+        ".github/actions/setup-mise/**",
+        ".github/workflows/openapi-security.yaml",
+        ".spectral.yaml",
+        "openapi/**.yaml",
+        "scripts/package.json",
+        "scripts/pnpm-lock.yaml",
+        "scripts/pnpm-workspace.yaml",
+        ".makefiles/**.mk",
+        "makefile",
+        "mise.toml",
+        "mise.tool.toml"
+      ]
+    },
+    {
+      "name": "opengrep",
+      "workflow": "opengrep.yaml",
+      "skipUnfilteredRun": "実行のたびに外から取る規則で結果が変わる",
+      "paths": [
+        ".github/actions/setup-mise/**",
+        ".github/workflows/opengrep.yaml",
+        "**.go",
+        "go.mod",
+        "go.sum",
+        "openapi/**.yaml",
+        "database/**.sql",
+        "scripts/pnpm-lock.yaml",
+        "scripts/package.json",
+        "mise.toml",
+        "mise.tool.toml",
+        "scripts/**.ts",
+        "scripts/**.tsx",
+        "scripts/**.js",
+        "scripts/**.jsx",
+        "scripts/**.mjs",
+        "scripts/**.cjs",
+        "scripts/**.mts",
+        "scripts/**.cts"
+      ]
+    },
+    {
+      "name": "osv-release-gate",
+      "workflow": "osv-release-gate.yaml",
+      "skipUnfilteredRun": "脆弱性のデータベースが変わると結果も変わる",
+      "branches": [
+        "develop",
+        "staging",
+        "production"
+      ]
+    },
+    {
+      "name": "osv-scanner",
+      "workflow": "osv-scanner.yaml",
+      "skipUnfilteredRun": "脆弱性のデータベースが変わると結果も変わる",
+      "paths": [
+        ".github/actions/setup-mise/**",
+        "mise.toml",
+        "mise.tool.toml",
+        ".github/actions/osv-scan/**",
+        ".github/workflows/osv-scanner.yaml",
+        "go.mod",
+        "go.sum",
+        "vendor/**",
+        "scripts/pnpm-lock.yaml"
+      ],
+      "absentPaths": {
+        "vendor/**": "go mod vendor の出力で、追跡していない。commit されたときに検査する"
+      }
+    },
+    {
+      "name": "outbox-relay-boot-check",
+      "workflow": "outbox-relay-boot-check.yaml",
+      "paths": [
+        ".github/workflows/outbox-relay-boot-check.yaml",
+        "cmd/**.go",
+        "internal/**.go",
+        "pkg/**.go",
+        "*.go",
+        "env/.env.ci",
+        "env/.env",
+        "go.mod",
+        "go.sum",
+        ".makefiles/**/*.mk",
+        "makefile"
+      ]
+    },
+    {
+      "name": "pin-actions-check",
+      "workflow": "pin-actions-check.yaml",
+      "paths": [
+        ".github/workflows/*.yaml",
+        ".github/workflows/*.yml",
+        ".github/actions/**",
+        ".github/actions-pin.toml",
+        "scripts/toolchain/pin-actions/**",
+        "scripts/lib/ghfiles/**",
+        "scripts/lib/yamlblock/**",
+        "go.mod",
+        "go.sum",
+        "pkg/xerrors/**",
+        ".makefiles/github/pin.mk"
+      ]
+    },
+    {
+      "name": "pin-images-check",
+      "workflow": "pin-images-check.yaml",
+      "paths": [
+        "docker/*/Dockerfile",
+        "docker-compose*.yaml",
+        "docker/images-pin.toml",
+        "scripts/toolchain/pin-images/**",
+        ".makefiles/docker/pin.mk",
+        ".github/workflows/pin-images-check.yaml"
+      ]
+    },
+    {
+      "name": "pinned-dependency-updates",
+      "workflow": "pinned-dependency-updates.yaml",
+      "skipUnfilteredRun": "手動で起こすと、更新の候補を調べる別の処理になる",
+      "paths": [
+        ".github/workflows/pinned-dependency-updates.yaml",
+        "scripts/toolchain/pinned-updates/**"
+      ]
+    },
+    {
+      "name": "pnpm-cooldown",
+      "workflow": "pnpm-cooldown.yaml",
+      "skipUnfilteredRun": "公開からの日数で結果が変わる",
+      "paths": [
+        "**/pnpm-workspace.yaml",
+        "**/pnpm-lock.yaml",
+        ".github/pnpm-cooldown-bypass.toml",
+        "scripts/toolchain/pnpm-cooldown/**",
+        ".github/workflows/pnpm-cooldown.yaml",
+        ".makefiles/**/*.mk",
+        "makefile"
+      ]
+    },
+    {
+      "name": "sample-removal-check",
+      "workflow": "sample-removal-check.yaml",
+      "removable": "make setup-remove-sample-api が、自分の検査ごと外す",
+      "paths": [
+        ".github/workflows/sample-removal-check.yaml",
+        "scripts/app/app-boot-check/**",
+        ".github/actions/setup-mise/action.yaml",
+        ".github/actions/setup-postgres/action.yaml",
+        "cmd/**.go",
+        "internal/**",
+        "pkg/**.go",
+        "*.go",
+        "database/**",
+        "docker-compose.yaml",
+        "docker/tools/Dockerfile",
+        "docker/database/sql/004-init-extensions-test-db.sql",
+        "openapi/**",
+        "docs/**",
+        "scripts/**",
+        ".makefiles/**",
+        "makefile",
+        "go.mod",
+        "go.sum",
+        "sqlc.yaml",
+        "mise.toml",
+        "mise.tool.toml",
+        "env/.env",
+        "env/.env.ci",
+        ".github/settings/checks.json"
+      ]
+    },
+    {
+      "name": "scripts-check",
+      "workflow": "scripts-check.yaml",
+      "paths": [
+        ".github/actions/setup-mise/**",
+        "mise.toml",
+        "mise.tool.toml",
+        ".github/workflows/scripts-check.yaml",
+        ".github/settings/checks.json",
+        ".lefthook.yaml",
+        "**.go",
+        "go.mod",
+        "go.sum",
+        "env/.env*",
+        "makefile",
+        "scripts/**/testdata/**",
+        "scripts/**.tpl",
+        "scripts/*.ts",
+        "scripts/**/*.ts",
+        "scripts/**/*.mts",
+        "scripts/tsconfig.json",
+        "scripts/package.json",
+        "scripts/pnpm-lock.yaml",
+        "scripts/pnpm-workspace.yaml",
+        "scripts/**/*.sh",
+        ".makefiles/node/**",
+        ".makefiles/**.mk",
+        ".codex/scripts/make-ai.sh",
+        ".agents/closed-loop/marks.sh",
+        ".agents/closed-loop/send.sh",
+        ".claude/scripts/graph-affected.ts",
+        ".codex/hooks.json",
+        ".agents/doc-router/**",
+        "docs/**"
+      ]
+    },
+    {
+      "name": "secret-scan",
+      "workflow": "secret-scan.yaml",
+      "always": "秘密情報はどのファイルにも混ざり得る",
+      "skipUnfilteredRun": "手動で起こすと、全ブランチの履歴を見る別の検査になる"
+    },
+    {
+      "name": "setup-scripts-check",
+      "workflow": "setup-scripts-check.yaml",
+      "removable": "初期化の道具が、自分の検査ごと外す",
+      "always": "初期化の道具はリポジトリ全体を書き換えるので、どのファイルの変更でも壊れ得る"
+    },
+    {
+      "name": "sonarqube",
+      "workflow": "sonarqube.yaml",
+      "removable": "make setup-remove-licensed-scanners が外す",
+      "skipUnfilteredRun": "外の解析サービスと pull request の番号に依る",
+      "paths": [
+        ".github/workflows/sonarqube.yaml",
+        "sonar-project.properties",
+        "**/*.go",
+        "**/*.ts",
+        "**/*.tsx",
+        "**/*.js",
+        "**/*.mjs",
+        "**/*.jsx"
+      ],
+      "skippableJobs": {
+        "sonarqube": "SONAR_TOKEN が未設定のプロジェクトでは解析できない",
+        "report": "SONAR_TOKEN が未設定のプロジェクトでは解析できない",
+        "unconfigured-notice": "SONAR_TOKEN が設定済みなら、未設定の知らせは要らない"
+      }
+    },
+    {
+      "name": "sql-lint",
+      "workflow": "sql-lint.yaml",
+      "paths": [
+        ".github/actions/setup-mise/**",
+        ".github/workflows/sql-lint.yaml",
+        "**/*.sql",
+        "**/*.sqlfluff",
+        "mise.toml",
+        "mise.tool.toml",
+        "python/sqlfluff.*"
+      ]
+    },
+    {
+      "name": "sync-versions-check",
+      "workflow": "sync-versions-check.yaml",
+      "paths": [
+        "mise.toml",
+        "mise.tool.toml",
+        "go.mod",
+        "docker/server/Dockerfile",
+        "docker/tools/Dockerfile",
+        "docker/**/README.md",
+        "docker/**/README.ja.md",
+        "scripts/toolchain/sync-versions/**",
+        ".github/workflows/sync-versions-check.yaml",
+        ".makefiles/**/*.mk",
+        "makefile"
+      ]
+    },
+    {
+      "name": "tidy-check",
+      "workflow": "tidy-check.yaml",
+      "paths": [
+        ".github/workflows/tidy-check.yaml",
+        "**.go",
+        "go.mod",
+        "go.sum"
+      ]
+    },
+    {
+      "name": "tool-cooldown",
+      "workflow": "tool-cooldown.yaml",
+      "skipUnfilteredRun": "公開からの日数で結果が変わる",
+      "paths": [
+        ".github/actions/setup-mise/**",
+        "mise.toml",
+        "mise.tool.toml",
+        "python/*.in",
+        "python/*.txt",
+        "scripts/toolchain/tool-cooldown/**",
+        ".github/tool-cooldown-bypass.toml",
+        ".github/workflows/tool-cooldown.yaml"
+      ]
+    },
+    {
+      "name": "trivy-config",
+      "workflow": "trivy-config.yaml",
+      "paths": [
+        ".github/actions/setup-mise/**",
+        ".github/workflows/trivy-config.yaml",
+        ".makefiles/security/trivy.mk",
+        ".trivyignore.yaml",
+        "docker/**/Dockerfile",
+        "mise.toml",
+        "mise.tool.toml"
+      ]
+    },
+    {
+      "name": "trivy-fs",
+      "workflow": "trivy-fs.yaml",
+      "skipUnfilteredRun": "脆弱性のデータベースが変わると結果も変わる",
+      "paths": [
+        ".github/actions/setup-mise/**",
+        "mise.toml",
+        "mise.tool.toml",
+        ".github/workflows/trivy-fs.yaml",
+        "**/*.go",
+        "go.mod",
+        "go.sum",
+        "scripts/pnpm-lock.yaml"
+      ]
+    },
+    {
+      "name": "trivy-release-gate",
+      "workflow": "trivy-release-gate.yaml",
+      "skipUnfilteredRun": "脆弱性のデータベースが変わると結果も変わる",
+      "branches": [
+        "develop",
+        "staging",
+        "production"
+      ]
+    },
+    {
+      "name": "trufflehog",
+      "workflow": "trufflehog.yaml",
+      "always": "秘密情報はどのファイルにも混ざり得る",
+      "skipUnfilteredRun": "秘密情報の発行元への問い合わせで結果が変わる"
+    },
+    {
+      "name": "vulnerability-check",
+      "workflow": "vulnerability-check.yaml",
+      "skipUnfilteredRun": "脆弱性のデータベースが変わると結果も変わる",
+      "paths": [
+        ".github/actions/setup-mise/**",
+        "mise.toml",
+        "mise.tool.toml",
+        ".github/workflows/vulnerability-check.yaml",
+        "**/*.go",
+        "go.mod",
+        "go.sum"
+      ]
+    },
+    {
+      "name": "withdrawal-archive-journey",
+      "workflow": "withdrawal-archive-journey.yaml",
+      "removable": "make setup-remove-sample-api が、サンプルの API ごと外す",
+      "paths": [
+        ".github/workflows/withdrawal-archive-journey.yaml",
+        ".github/egress.toml",
+        ".makefiles/app/worker.mk",
+        ".makefiles/app/env.mk",
+        "makefile",
+        "scripts/app/withdrawal-archive-journey/**",
+        "scripts/setup/remove-sample-api/manifest.go",
+        "cmd/**",
+        "internal/**",
+        "pkg/**",
+        "database/**",
+        "openapi/**",
+        "env/.env.ci",
+        "docker-compose.yaml",
+        "docker/garage/**",
+        "docker/database/sql/**",
+        "go.mod",
+        "go.sum"
+      ]
+    },
+    {
+      "name": "worker-boot-check",
+      "workflow": "worker-boot-check.yaml",
+      "paths": [
+        ".github/workflows/worker-boot-check.yaml",
+        "scripts/app/entrypoint-boot-check/**",
+        "cmd/**.go",
+        "internal/**.go",
+        "pkg/**.go",
+        "*.go",
+        "env/.env.ci",
+        "env/.env",
+        "go.mod",
+        "go.sum",
+        ".makefiles/**/*.mk",
+        "makefile"
+      ]
+    },
+    {
+      "name": "zap-api-scan",
+      "workflow": "zap-api-scan.yaml",
+      "removable": "DAST を使わない利用先は、手順に沿って手で外す",
+      "skipUnfilteredRun": "所見が出ても失敗しない",
+      "paths": [
+        ".github/workflows/zap-api-scan.yaml",
+        ".github/zap/**"
+      ]
+    },
+    {
+      "name": "zizmor",
+      "workflow": "zizmor.yaml",
+      "skipUnfilteredRun": "オンラインの監査を含み、外の状態で結果が変わる",
+      "paths": [
+        ".github/workflows/*.yaml",
+        ".github/workflows/*.yml",
+        ".github/actions/**",
+        ".github/zizmor.yml",
+        ".makefiles/security/zizmor.mk",
+        "mise.toml",
+        "mise.tool.toml"
+      ]
+    }
+  ]
+}

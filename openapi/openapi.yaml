@@ -5,7 +5,7 @@ info:
   contact:
     name: TomyC258460
     url: https://x.com/TomyC258460
-  version: 2.2.0
+  version: 2.3.0
   # sample-api:replace-begin
   description: |
     Reference specification for the sample API (users, products, purchases). It exercises every layer
@@ -48,6 +48,12 @@ tags:
     description: アプリケーションのバージョン情報。
   - name: metrics
     description: Prometheus メトリクス。
+  - name: v1/streams
+    description: Server-Sent Events による配信（query の stream ticket で認証・cursor から再開）。
+  - name: v1/sign-ins
+    description: BFF からの認証試行の開始。
+  - name: v1/sign-ins/challenges
+    description: BFF からの認証試行の継続。
   # sample-api:begin
   - name: v1/users
     description: ユーザーリソース（一覧取得・作成）。
@@ -61,6 +67,10 @@ tags:
     description: 認証主体自身の購入集計（認証必須・自分絞り込み / query_service サンプル）。
   - name: v1/users/me/roles
     description: 認証主体自身のロール（認証必須・自分絞り込み / クライアントの楽観的な権限分岐用）。
+  - name: v1/users/me/registration-status
+    description: 検証済みの本人のアプリ内登録状態。
+  - name: v1/users/me/coupons
+    description: 認証主体自身の保有クーポン（認証必須・使用済みや失効済みも並ぶ「持っているもの」の一覧）。
   - name: v1/prefectures
     description: 都道府県マスタ一覧（認証不要の参照系サンプル）。
   - name: v1/products
@@ -83,6 +93,8 @@ tags:
     description: 郵便番号→住所補完（外部 gateway 利用サンプル・degrade）。
   - name: v1/purchases
     description: 購入作成（CommandService 正例・原子性/売り越し禁止・冪等）。
+  - name: v1/purchases/statuses
+    description: 購入ステータスマスタ一覧（認証不要の参照系サンプル）。
   - name: v1/purchases/shippable
     description: 発送待ち購入のまとめ発送一覧（admin のみ・単一集約 Domain Service サンプル・非 admin は 403）。
   - name: v1/purchases/detail
@@ -103,6 +115,28 @@ tags:
     description: カート明細の設定と削除（任意認証・自然キー upsert による冪等サンプル・Idempotency-Key を要さない）。
   - name: v1/carts/merge
     description: ログイン時のカート引き継ぎ（認証必須・所有権の遷移サンプル・Idempotency-Key を採る）。
+  - name: v1/carts/me/coupons
+    description: いまのカートに使えるクーポンと値引き額（認証必須・適用可否の判定を表現層へ漏らさないための読み）。
+  - name: v1/coupons
+    description: クーポンの発行（admin のみ・受給者を名指しする単発発行・非 admin は 403）。
+  - name: v1/coupons/bulk-issue
+    description: 販促クーポンの一括発行（admin のみ・述語で決まる集合書き込み / CommandService サンプル・非 admin は 403）。
+  - name: v1/campaigns
+    description: キャンペーンの定義と一覧（admin のみ・コードを配る配布口・非 admin は 403）。
+  - name: v1/campaigns/detail/suspend
+    description: キャンペーンの停止（admin のみ・取り消せない一方向の遷移・非 admin は 403）。
+  - name: v1/campaigns/claims
+    description: コードによるクーポンの受け取り（認証必須・受給者は認証主体自身・拒否理由は区別しない）。
+  - name: v1/inquiries
+    description: 問い合わせ一覧（admin のみ・keyset ページング・本文を持たない要約）。
+  - name: v1/inquiries/me/messages
+    description: 自分の問い合わせの履歴と投稿（認証必須・append-only・購読の開始位置を返す）。
+  - name: v1/inquiries/me/stream-ticket
+    description: 自分の問い合わせを購読する ticket の発行（認証必須・生値は応答のみ）。
+  - name: v1/inquiries/detail/messages
+    description: 任意の問い合わせの履歴と回答（admin のみ・append-only）。
+  - name: v1/inquiries/feed/stream-ticket
+    description: 問い合わせ更新フィードを購読する ticket の発行（admin のみ）。
   # sample-api:end
   - name: internal/types/error-response
     description: （内部用）型生成専用のタグ。実エンドポイントではない。
@@ -120,6 +154,12 @@ paths:
     $ref: './paths/version.yaml'
   /_internal/types/error-response:
     $ref: './paths/internal/types/error_response.yaml'
+  /v1/streams/{destination}:
+    $ref: './paths/v1/streams/destination.yaml'
+  /v1/sign-ins:
+    $ref: './paths/v1/sign-ins.yaml'
+  /v1/sign-ins/challenges:
+    $ref: './paths/v1/sign-ins/challenges.yaml'
   # sample-api:begin
   /v1/users:
     $ref: './paths/v1/users.yaml'
@@ -131,6 +171,10 @@ paths:
     $ref: './paths/v1/users/me/purchases/summary.yaml'
   /v1/users/me/roles:
     $ref: './paths/v1/users/me/roles.yaml'
+  /v1/users/me/registration-status:
+    $ref: './paths/v1/users/me/registration-status.yaml'
+  /v1/users/me/coupons:
+    $ref: './paths/v1/users/me/coupons.yaml'
   /v1/users/search:
     $ref: './paths/v1/users/search.yaml'
   /v1/users/feed:
@@ -147,6 +191,10 @@ paths:
     $ref: './paths/v1/products/count.yaml'
   /v1/products/{productId}:
     $ref: './paths/v1/products/productId.yaml'
+  /v1/products/{productId}/discontinue:
+    $ref: './paths/v1/products/productId/discontinue.yaml'
+  /v1/products/{productId}/discontinue-impact:
+    $ref: './paths/v1/products/productId/discontinue-impact.yaml'
   /v1/products/{productId}/stock:
     $ref: './paths/v1/products/productId/stock.yaml'
   /v1/products/ranking/quantity:
@@ -163,6 +211,8 @@ paths:
     $ref: './paths/v1/addresses.yaml'
   /v1/purchases:
     $ref: './paths/v1/purchases.yaml'
+  /v1/purchases/statuses:
+    $ref: './paths/v1/purchases/statuses.yaml'
   /v1/purchases/shippable:
     $ref: './paths/v1/purchases/shippable.yaml'
   /v1/purchases/{purchaseCode}:
@@ -183,6 +233,28 @@ paths:
     $ref: './paths/v1/carts/me/items/productId.yaml'
   /v1/carts/me/merge:
     $ref: './paths/v1/carts/me/merge.yaml'
+  /v1/carts/me/coupons:
+    $ref: './paths/v1/carts/me/coupons.yaml'
+  /v1/coupons:
+    $ref: './paths/v1/coupons.yaml'
+  /v1/coupons/bulk-issue:
+    $ref: './paths/v1/coupons/bulk-issue.yaml'
+  /v1/campaigns:
+    $ref: './paths/v1/campaigns.yaml'
+  /v1/campaigns/claims:
+    $ref: './paths/v1/campaigns/claims.yaml'
+  /v1/campaigns/{campaignId}/suspend:
+    $ref: './paths/v1/campaigns/campaignId/suspend.yaml'
+  /v1/inquiries:
+    $ref: './paths/v1/inquiries.yaml'
+  /v1/inquiries/me/messages:
+    $ref: './paths/v1/inquiries/me/messages.yaml'
+  /v1/inquiries/me/stream-ticket:
+    $ref: './paths/v1/inquiries/me/stream-ticket.yaml'
+  /v1/inquiries/feed/stream-ticket:
+    $ref: './paths/v1/inquiries/feed/stream-ticket.yaml'
+  /v1/inquiries/{inquiryId}/messages:
+    $ref: './paths/v1/inquiries/inquiryId/messages.yaml'
   # sample-api:end
 components:
   parameters:
@@ -196,6 +268,12 @@ components:
       $ref: './components/parameters/pagination/CursorFirstParam.yaml'
     IdempotencyKeyParam:
       $ref: './components/parameters/idempotency/IdempotencyKeyParam.yaml'
+    StreamDestinationParam:
+      $ref: './components/parameters/stream/StreamDestinationParam.yaml'
+    StreamAfterParam:
+      $ref: './components/parameters/stream/StreamAfterParam.yaml'
+    LastEventIdParam:
+      $ref: './components/parameters/stream/LastEventIdParam.yaml'
     # sample-api:begin
     KeywordParam:
       $ref: './components/parameters/search/KeywordParam.yaml'
@@ -217,12 +295,30 @@ components:
       $ref: './components/parameters/cart/CartSessionParam.yaml'
     # sample-api:end
   securitySchemes:
+    BffServiceAuth:
+      $ref: './components/schemas/BffServiceAuth.yaml'
     # sample-api:begin
     BearerAuth:
       $ref: './components/schemas/BearerAuth.yaml'
+    BearerAuthRegistration:
+      $ref: './components/schemas/BearerAuthRegistration.yaml'
+    BearerAuthRegistrationStatus:
+      $ref: './components/schemas/BearerAuthRegistrationStatus.yaml'
     # sample-api:end
     BasicAuth:
       $ref: './components/schemas/BasicAuth.yaml'
+    # StreamTicket だけは $ref ではなく inline で宣言する。Spectral の overrides はルート文書に対する JSON pointer でしか
+    # 当たらず、$ref 先ファイルに報告される finding を file-scoped に抑止できないため（.spectral.yaml の同 scheme の項）。
+    StreamTicket:
+      type: apiKey
+      in: query
+      name: ticket
+      description: |
+        SSE 接続の認証に用いる不透明な stream ticket（ADR-0074 (query-ticket-stream-authentication)）。
+        EventSource はリクエストヘッダを設定できないため query に載せます。
+        feature の認可を通った後に発行され、subject / destination / scope / expiry に束縛されます。
+        発行から 5 分間は新しい接続に再利用でき、期限後・失効後の新規接続は 401 で拒否されます。
+        サーバは hash だけを保存し、生値を log / trace / error に出しません。
   schemas:
     ErrorResponse:
       $ref: './components/schemas/ErrorResponse.yaml'
@@ -232,6 +328,14 @@ components:
       $ref: './components/responses/health-check/ReadyResponse.yaml'
     ResponseVersion:
       $ref: './components/responses/version/VersionResponse.yaml'
+    ReadyDependency:
+      $ref: './components/schemas/ReadyDependency.yaml'
+    StreamCursor:
+      $ref: './components/schemas/StreamCursor.yaml'
+    DeliveryEvent:
+      $ref: './components/schemas/DeliveryEvent.yaml'
+    ControlEvent:
+      $ref: './components/schemas/ControlEvent.yaml'
     # sample-api:begin
     UserBaseInputRequest:
       $ref: './components/schemas/UserBaseInputRequest.yaml'
@@ -303,6 +407,8 @@ components:
       $ref: './components/schemas/PurchaseResponse.yaml'
     PurchaseStatusRef:
       $ref: './components/schemas/PurchaseStatusRef.yaml'
+    ResponseV1PurchasesStatuses:
+      $ref: './components/responses/purchases/status/PurchasesStatusesResponse.yaml'
     PurchaseSummaryResponse:
       $ref: './components/schemas/PurchaseSummaryResponse.yaml'
     PurchaseListResponse:

@@ -1,7 +1,5 @@
 # lexicon
 
-English | [日本語](README.ja.md)
-
 The domain's shared **lexicon**: a deliberately small set of business-semantic value objects used by
 more than one aggregate. Other `internal/domain/**` packages may import `lexicon/`; `lexicon/` itself
 depends only on `pkg/**` and `internal/apperror`, never on an aggregate.
@@ -59,7 +57,7 @@ Add a package here **only when all** hold:
 
 ## Enforcement
 
-depguard (`maintain_a_sound_domain` in `.golangci-full.yaml`) denies `internal/domain/` for domain
+depguard (`maintain_a_sound_domain` in `.golangci.yaml`) denies `internal/domain/` for domain
 files but allows `internal/domain/lexicon`. So domain→lexicon is permitted while
 domain→other-aggregate is forbidden.
 

@@ -1,7 +1,5 @@
 # Local Development Environment
 
-English: [local-environment.md](local-environment.md)
-
 ローカル開発を構成する **docker compose の 2 層構成（共有インフラ / checkout 毎の app）・
 ホットリロード（air）・コード生成 runner・`make serve` の worktree スロットリング** を 1 枚で
 俯瞰するための地図。各要素の詳細は既存の正本ドキュメントへリンクするに留め、ここでは
@@ -24,7 +22,6 @@ graph TB
     gar["garage (+ garage_init)<br/>S3 互換ストレージ<br/>:3900 / :3903"]
     docs["docs_server :2001"]
     sql["sql_editor :2000"]
-    er["er_diagram_generator :2002"]
     subgraph runners["tool-runner（profile: generate / user: root）"]
       go["go_tool_runner"]
       node["node_tool_runner"]
@@ -52,14 +49,18 @@ compose のサービスは 2 層に分かれており、主 checkout と任意�
 
 | 層 | compose プロジェクト | サービス | ライフサイクル |
 | --- | --- | --- | --- |
-| **infra** | `INFRA_PROJECT` = `gobp-shared`（固定名） | `database` / `observability` / `garage`（+ `garage_init`）— 固定ポートでしか動けないもの全て | `make infra-up` で起動。`make serve` / `job` / `worker` / `outbox-relay` が冒頭で冪等に呼ぶ。`make infra-down` は**全 checkout に影響する**停止 |
+| **infra** | `INFRA_PROJECT` = `gobp-shared`（固定名） | `database` / `observability` / `garage`（+ `garage_init`）/ `elasticmq` / `dynamodb_local`（+ `dynamodb_init`）/ `goaws` — 固定ポートでしか動けないもの全て | `make infra-up` で起動。`make serve` / `job` / `worker` / `outbox-relay` が冒頭で冪等に呼ぶ。`make infra-down` は**全 checkout に影響する**停止 |
 | **app** | `APP_PROJECT` = DB スロット保持時は `gobp-wt-N`、未取得なら `gobp-app-<ディレクトリ名>` | `api_server` / `mock_auth_server` | `make serve` で起動。`make serve-stop` は**この checkout の app だけ**を停止 |
 
 - app 層は `docker compose -p $(APP_PROJECT) -f docker-compose.yaml -f docker-compose.attach.yaml --profile development` で起動する。
   [`docker-compose.attach.yaml`](../../docker-compose.attach.yaml) はスロット保持時だけでなく**常に**重ねられ、
   `DB_HOST` / `ENDPOINT_OTLP` / `ENDPOINT_OBJECT_STORAGE` / `AUTH_ISSUER` を実行時 env で上書きして
   共有インフラを `host.docker.internal` 経由で参照させる（`internal/config` の loader は実行時 env を
-  `env/.env` より優先する）。
+  `env/.env` より優先する）。`AUTH_ISSUER` と `DB_NAME` と `REALTIME_*` は既定値でなく要求の形（`${VAR:?…}`）で、
+  それらが名指す値を撒くのは `COMPOSE_APP` だけなので、app 層は手打ちではなく `make` のターゲットから
+  起動する。重ねない `down` は
+  `db-slot release` のものだけで、そこは override を読まない
+  （[`internal/cli/dbslot/README.md`](../../internal/cli/dbslot/README.md)）。
 - app 層のホスト公開ポートは全てスロット番号 `N` で相対化される: API `8080+N` / mock 認証 `2010+N` /
   dlv `2345+N` / pprof `6060+N`（スロット未取得なら `8080` / `2010` / `2345` / `6060`）。
   コンテナ内部のポートは動かない。
@@ -68,23 +69,33 @@ compose のサービスは 2 層に分かれており、主 checkout と任意�
 - DB ツーリング（`make db-migrate-*` / `db-seed` / `db-drop-tables` / `gen-query` 等、
   `docker compose run --rm *_tool_runner` と `docker compose exec database` の呼び出し）はプロジェクト名を
   明示しない。`compose.mk` が `COMPOSE_PROJECT_NAME` の既定を `gobp-shared` に置くため、これらは infra 層の
-  ネットワークで動く。補助サービス（`docs_server` / `sql_editor` / `er_diagram_generator`）も同じプロジェクトに属する。
+  ネットワークで動く。補助サービス（`docs_server` / `sql_editor`）も同じプロジェクトに属する。
 
 ## コンテナ群
 
 | サービス | 層 | 由来 | ホストポート | 役割 |
 | --- | --- | --- | --- | --- |
-| `api_server` | app | build `docker/server/Dockerfile` | `${API_HOST_PORT:-8080}:8080` / dlv `${DLV_HOST_PORT:-2345}:2345` / pprof `${PPROF_HOST_PORT:-6060}:6060`（内部ポートは固定） | アプリ本体。dev target は **air** で起動しホットリロード＋delve デバッグ |
+| `api_server` | app | build `docker/server/Dockerfile` | `${API_HOST_PORT:-8080}:8080` / dlv `${DLV_HOST_PORT:-2345}:2345` / pprof `${PPROF_HOST_PORT:-6060}:6060`（内部ポートは固定） | アプリ本体。dev target は **air** で起動しホットリロード＋delve デバッグ。compose 側に自前の healthcheck（`/health`）を持つ — dev の `tooling` ステージは別の `FROM` なので、Dockerfile の `runtime` ステージの `HEALTHCHECK` は届かない |
 | `mock_auth_server` | app | image `ghcr.io/navikt/mock-oauth2-server`（設定: `docker/mock-auth-server/config.json`） | `${MOCK_AUTH_HOST_PORT:-2010}:4000`（内部 4000） | 疑似 OIDC プロバイダ。RS 側の JWKS 検証相手 |
 | `database` | infra | `postgres:18.4-trixie` | `5432` 固定 | 全 checkout 共有の**単一**インスタンス（並列化は DB 名で行う。下記スロットリング参照） |
 | `observability` | infra | `grafana/otel-lgtm` | `3000`（Grafana UI）/ `4317`（OTLP gRPC）/ `4318`（OTLP HTTP）/ `3200`（Tempo API） | 全 checkout の traces / metrics / logs の受け皿。profile: `development` |
 | `garage` | infra | `dxflrs/garage` | `3900`（S3 API）/ `3902`（Web API） | ローカル開発用の S3 互換オブジェクトストレージ（テストは in-process の gofakes3 を使う）。Web API はオブジェクトを匿名配信する — [`docker/README.md`](../../docker/README.md) 参照 |
 | `garage_init` | infra | build `docker/garage/Dockerfile` | なし（one-shot） | garage のレイアウト / バケット / アクセスキー / 公開配信の許可の冪等プロビジョニング |
 | `elasticmq` | infra | `softwaremill/elasticmq-native` | `9324`（SQS API） | 開発用の SQS 互換ブローカー（テストは in-process の fake）。全 checkout で共有され、スロット単位に隔離**できない** — [`db-worktree-pool.ja.md`](db-worktree-pool.ja.md) 参照 |
+| `dynamodb_init` | infra | `amazon/dynamodb-local` | なし（one-shot） | `dynamodb_data` volume の所有者を合わせ、`dynamodb_local` を非 root で動かす（冪等。`depends_on` で順序付け） |
+| `dynamodb_local` | infra | `amazon/dynamodb-local` | `8000`（DynamoDB API） | Realtime Delivery（EventLog / StreamTicket / InstanceLease）向けの DynamoDB 互換ストア。`-sharedDb`、`dynamodb_data` volume に永続化。全 checkout で共有され、名前で隔離される — スロットを持つ側の table には `_wt<N>` の suffix（`REALTIME_TABLE_SUFFIX`）が付く — [`db-worktree-pool.ja.md`](db-worktree-pool.ja.md) 参照 |
+| `goaws` | infra | `admiralpiett/goaws`（設定: `docker/goaws/goaws.yaml`） | `4100`（SNS / SQS API） | Realtime Delivery の instance fan-out 用の SNS / SQS エミュレータ。Worker 側の outbox queue は `elasticmq` のまま。`make realtime-smoke` が両エミュレータを Realtime Delivery の呼び出しで検証する — [`docker/README.ja.md`](../../docker/README.ja.md) 参照 |
 | `docs_server` | infra | build `docker/document/Dockerfile` | `2001:80` | 開発時に `docs/` を配信する |
 | `sql_editor` | infra | `sosedoff/pgweb` | `2000:8081` | ブラウザ DB クライアント |
-| `er_diagram_generator` | infra | `schemaspy/schemaspy` | `2002:3000` | ER 図生成 |
 | `go_tool_runner` / `node_tool_runner` / `python_tool_runner` | infra | build `docker/tools/Dockerfile`（各 target） | なし（run/exec 実行） | コード生成・lint 等のツールボックス。**`user: root`**・profile: `generate`・リポジトリを `.:/app` にバインド |
+
+Realtime Delivery の table と fan-out の topic は、エミュレータも application も作りません。`make serve` が用意します
+（`realtime-provision`。`infra-up` と app コンテナの間、garage のバケットを用意するのと同じ位置で走ります）。serve は
+listen の前に EventLog へ到達できるかを確かめ instance の受信先を subscribe するので、資源が無いと起動しません。
+app を起動せずに用意したいときのために `make realtime-init` も残しています。どちらも冪等で、これは見た目より重要です —
+GoAWS は volume を持たないので `infra-down` のたびに topic が消え、作り直しが要ります（DynamoDB の table は残ります）。DynamoDB adapter の contract test
+（`internal/infrastructure/{eventlog,streamticket,instancelease}`）は一意な名前の table を自分で作り、`dynamodb_local` が
+上がっていることを前提にします（`make infra-up` が保証します）。
 
 ### ホスト公開ポートの採番
 
@@ -94,18 +105,25 @@ compose のサービスは 2 層に分かれており、主 checkout と任意�
 > `2000` 番台に連番で置く。**
 
 `5432` / `8080+N` / `2345+N` / `6060+N` / `4317` / `4318` / `3000` / `3200` / `3900` / `3902` /
-`9324` は PostgreSQL・Delve・Go pprof・OpenTelemetry・Grafana・Tempo・garage・elasticmq の
-上流既定なので、読者が期待する位置に置いたままにする。`sql_editor` / `docs_server` /
-`er_diagram_generator` / `mock_auth_server` にはその番号が無い（pgweb・nginx・schemaspy が固定して
-いるのは*コンテナ内部*の 8081 / 80 / 3000 だけで、しかも pgweb の 8081 は API スロット帯（`8080+N`）
-の内側に入る）。よって `2000` / `2001` / `2002` / `2010+N` を占める。
+`9324` / `8000` / `4100` は PostgreSQL・Delve・Go pprof・OpenTelemetry・Grafana・Tempo・garage・
+elasticmq・DynamoDB Local・GoAWS の上流既定なので、読者が期待する位置に置いたままにする。`sql_editor` / `docs_server` /
+`mock_auth_server` にはその番号が無い（pgweb・nginx が固定して
+いるのは*コンテナ内部*の 8081 / 80 だけで、しかも pgweb の 8081 は API スロット帯（`8080+N`）
+の内側に入る）。よって `2000` / `2001` / `2010+N` を占める。
 
 `2000` 番台を選んだのは、macOS でも Windows でも実際に LISTEN しているものが無いため。この帯に
 登録されている名前（`callbook` / `dectalk` / `troff` / `xinupageserver` …）は現行 OS に実装を持たない
 死んだプロトコルで、macOS の AirPlay レシーバーが実際に握っている `5000` / `7000` とは性質が違う。
 **`2048` を超えないこと — `2049` は NFS。**
 
-サービスを追加するときは、固定ポートなら `2003`–`2009`、スロット毎の帯が要るなら `2030` 以降。
+サービスを追加するときは、固定ポートなら `2002`–`2009`、スロット毎の帯が要るなら `2030` 以降。
+
+DynamoDB Local を `8000` に置くのは、外部のあらゆるスニペットが前提にする上流既定だから。Grafana の `3000` も
+同じ理由でそこに居る — そしてこの 2 つは、フロントエンドの dev server が既定で取りがちなポートそのものである。
+そのため `local` クラスはフロントエンドの origin を名指ししない: `SECURITY_ALLOWED_ORIGINS=*` にしておけば、
+このリポジトリでも、ここから instantiate したプロジェクトでも、dev server が立った場所で通る。
+`AllowCredentials` は false なので（`internal/controller/httpstack/cors`）、`*` でも資格情報付きのアクセスは
+許可されない。`dast` と各デプロイ環境は origin を明示する。
 
 ### `database` のベース OS 変更後に出る collation version mismatch
 
@@ -178,6 +196,17 @@ docker compose -p gobp-shared exec garage /garage -c /etc/garage.toml meta snaps
 `internal` / `cmd` / `pkg` 配下の `.go` 変更を監視し、`go build`（`-gcflags='all=-N -l'` でデバッグ情報を保持）
 → `tmp/main` を生成 → **delve**（`dlv --listen=:2345 --headless … exec --continue`）で `serve` を起動する。
 ソース保存で自動再ビルド・再起動され、公開された dlv ポート（`2345+N`）に IDE のリモートデバッガをアタッチできる。
+
+air は中のアプリが死んでもコンテナを生かしたままにするため、コンテナが存在することは API が
+上がっていることを何も意味しない。`api_server` の healthcheck はそのためにある。`make serve` は
+それを待ち（`up --wait`）、成功メッセージは「API が応答する」を意味する。バイナリが起動できないとき
+（ビルドエラー、起動時に到達できない依存）は `docker ps` が `unhealthy` を示し、`make serve` は
+成功を名乗らずに `api_server` ログの末尾を出して失敗する。
+
+healthcheck はサービスに属するため、それを再利用する使い捨てコンテナ（`docker compose run api_server`
+で走る `make job` / `worker` / `outbox-relay`）も probe される。これらは HTTP を提供しないので、長く走る
+ものは 2 分ほどで `docker ps` 上に `(unhealthy)` と出る。この判定を待つものは何も無く、種類の違う
+コンテナに付いたラベルであって失敗ではない。
 
 ## コード生成 runner（tool-runner）
 

@@ -35,8 +35,8 @@
 
 |レイヤー|真実の源|
 |---|---|
-|domain|`docs/spec/<feature>/domain.md`|
-|usecase|`docs/spec/<feature>/usecase.md`|
+|domain|`docs/spec/domain/<パッケージパス>.md`|
+|usecase|`docs/spec/usecase/<パッケージパス>.md`|
 |infrastructure|domain の Repository インターフェース + sqlc gen から **導出**（spec ファイルなし）|
 |controller|OpenAPI 生成の `ServerInterface` + usecase インターフェースから **導出**（spec ファイルなし）|
 
@@ -77,7 +77,7 @@ git switch -c tutorial/build-user
 ## Step 0 —— ゼロへリセット
 
 リポジトリは、サンプルを構成する全ファイルを
-[`scripts/setup/remove-sample-api/sample-manifest.ts`](../../scripts/setup/remove-sample-api/sample-manifest.ts) に宣言している。
+[`scripts/setup/remove-sample-api/manifest.go`](../../scripts/setup/remove-sample-api/manifest.go) に宣言している。
 1 つのコマンドがそれらを削除し、共有 DI モジュールと `openapi.yaml` から `sample-api` マーカーブロックを
 取り除いたうえで、小さくなったツリーを再生成・検証する:
 
@@ -92,7 +92,7 @@ make setup-remove-sample-api
 **何を削除するか**（このマニフェストが本チュートリアル残り全体の目次になる）:
 `internal/domain/user`、`internal/usecase/user`、`repository/user` 配下の infra パッケージ、`internal/controller/handler/v1/users`、`internal/controller/job/usercount`、
 3 つの `internal/integration/v1_users*_test.go`、User の OpenAPI paths/components、User の DML +
-migration + seed、そして `docs/spec/user`。
+migration + seed、そして `docs/spec/{domain,usecase}/user.md`。
 
 > **注意:** このスクリプトは `product` / `order` の DB スタブも削除する（同じ「サンプル」マニフェスト
 > を共有しているため）。User のみの再構築ではこれで問題ない —— それらは未使用のマイグレーションである
@@ -118,10 +118,10 @@ make gen-query
 
 **ファイル:**
 
-- `docs/spec/user/domain.md` —— Overview / Entity / Cross-field Invariants / Behavior
+- `docs/spec/domain/user.md` —— Overview / Entity / Cross-field Invariants / Behavior
   Methods / Value Objects / Repository Methods。
-- `docs/spec/user/usecase.md` —— Overview / Interface / DTOs / Dependencies / Workflow。
-- `docs/spec/user-search/usecase.md` —— 読み取り専用のキーワード検索サービス（クエリ側の別ユース
+- `docs/spec/usecase/user.md` —— Overview / Interface / DTOs / Dependencies / Workflow。
+- `docs/spec/usecase/user/search.md` —— 読み取り専用のキーワード検索サービス（クエリ側の別ユース
   ケースなので独自の spec を持つ）。
 
 **なぜ最初か:** lean A では domain と usecase の実装はこれらの spec に対して検証され（`/verify-spec`）、
@@ -212,7 +212,7 @@ make gen-query   # スキーマをダンプ → DML をマージ → sqlc genera
 
 ## Step 4 —— domain レイヤー
 
-**目的:** `domain.md` から集約を実装する: エンティティ、不変条件、振る舞いメソッド、値オブジェクト、
+**目的:** `docs/spec/domain/user.md` から集約を実装する: エンティティ、不変条件、振る舞いメソッド、値オブジェクト、
 sentinel エラー、定数、そして Repository インターフェース。
 
 **ファイル（`internal/domain/user/` 内）:**
@@ -313,7 +313,7 @@ go test ./internal/infrastructure/rdb/repository/user/...
 
 ## Step 6 —— usecase レイヤー
 
-**目的:** `usecase.md` からアプリケーションサービスを実装する: domain + repository + boundary を
+**目的:** `docs/spec/usecase/user.md` からアプリケーションサービスを実装する: domain + repository + boundary を
 オーケストレーションし、DTO を返す。ここでは業務 *ルール* を一切発明しない —— このレイヤーは調整役で
 ある。
 
@@ -497,12 +497,12 @@ import できない（depguard が強制する）。worker は組み立て済み
 **目的:** 再構築した機能が正しく、整形済みで、カバレッジゲートを満たすことを証明する。
 
 ```bash
-make fix    # gofmt + golangci-lint --fix
-make lint   # golangci-lint（フル設定）
-make test   # 全テスト、キャッシュなし。テスト DB のマイグレーションが必要
+make go-fix    # gofmt + golangci-lint --fix
+make go-lint   # golangci-lint（フル設定）
+make go-test   # 全テスト、キャッシュなし。テスト DB のマイグレーションが必要
 ```
 
-**カバレッジ:** `make test` はカバレッジを下げてはならない。新規/変更したパッケージは **90%** を超える
+**カバレッジ:** `make go-test` はカバレッジを下げてはならない。新規/変更したパッケージは **90%** を超える
 こと（`make cover-gate` が CI でフロアを強制する）。生成パッケージ（`gen`、`cmd`、`mock`、`apperror`、
 `scripts`）は計算から除外される。
 
@@ -516,17 +516,17 @@ of Done の一部であり、任意の仕上げではない。
 |Step|レイヤー|主なファイル|一言での「なぜ」|検証|
 |---|---|---|---|---|
 |0|reset|`make setup-remove-sample-api`|マニフェストが機能の目次|User なしでツリーがコンパイル|
-|1|spec|`docs/spec/user/{domain,usecase}.md`|lean A: 内側の 2 レイヤーのみ spec 駆動|`/verify-spec user`|
+|1|spec|`docs/spec/{domain,usecase}/user.md`|lean A: 内側の 2 レイヤーのみ spec 駆動|`/verify-spec user`|
 |2|contracts|`openapi/**`、`database/migrations/**`、`database/dml/**`|OpenAPI-first + 追記専用マイグレーション|`make db-*-migrate-up`|
 |3|generate|`make gen-api` / `make gen-query`|契約を変え、生成物は変えない|`gen/` 下にファイルが現れる|
 |4|domain|`internal/domain/user/**`|非公開フィールド + `ptr.Copy` + sentinel エラー + 純粋性|`go test ./internal/domain/user/...`|
 |5|infra|`internal/infrastructure/rdb/repository/user/**`|`pgerror.NormalizeError` + tracer span + 型漏洩なし|`go test ./…/user/...`（DB）|
 |6|usecase|`internal/usecase/user/**`|DTO を返す。時刻/tx は boundary 経由。調整のみ|`go test ./internal/usecase/user/...`|
 |7|controller|`internal/controller/handler/v1/users/**`、`job/usercount/**`|operationId ごとに 1 メソッド。ハンドラーは純粋テンプレート|`go test ./…/users/...`|
-|8|DI|`internal/di/module/*.go`|レイヤーが出会う唯一の場所。マーカーブロックで削除可能に保つ|`make lint`|
+|8|DI|`internal/di/module/*.go`|レイヤーが出会う唯一の場所。マーカーブロックで削除可能に保つ|`make go-lint`|
 |9|integration|`internal/integration/v1_users*_test.go`|usecase をモックした HTTP 境界|`go test ./internal/integration/...`|
 |9.5|worker|`internal/controller/worker/withdrawalarchive/**`|usecase 層へのもう 1 つの入口。操作自体が冪等|`make worker NAME=withdrawal-archive`|
-|10|verify|`make fix` / `make lint` / `make test`|90% フロアは Done の一部|`make cover-gate`|
+|10|verify|`make go-fix` / `make go-lint` / `make go-test`|90% フロアは Done の一部|`make cover-gate`|
 
 ---
 
@@ -539,7 +539,7 @@ of Done の一部であり、任意の仕上げではない。
 - **ドリフトを確認する。** 複数レイヤーの変更後は、`/back-prop` と `/arch-check` が README とコードが
   まだ一致していることを確認する。
 - **2 つめの機能を追加する。** `product` と `order` は DB のみのスタブとして既に同梱されている
-  （`sample-manifest.ts` マニフェスト参照）。どちらかをフルスタックへ昇格させるのが自然な次の練習である。
+  （`manifest.go` マニフェスト参照）。どちらかをフルスタックへ昇格させるのが自然な次の練習である。
 
 ## メンテナンスノート
 

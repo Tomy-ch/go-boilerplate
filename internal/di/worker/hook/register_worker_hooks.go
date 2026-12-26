@@ -27,7 +27,7 @@ func RegisterWorkerHooks(
 	lifecycle.SupervisedRunner{
 		OnStartAux: startHealth,
 		Body: func(ctx context.Context) {
-			name, _, done := state.Snapshot()
+			name, done := state.Snapshot()
 			if done == nil {
 				logger.Named("worker.Hooks").Info(ctx, "No worker to run", logging.String(logging.WorkerNameKey, name))
 				return

@@ -1,12 +1,10 @@
 # fs
 
-[English](README.md) | 日本語
-
 ファイルシステム操作の薄いラッパーを提供し、利用側が `os` に直接依存せずインターフェース経由で扱えるようにします。
 
 ## ラップ対象
 
-- `os.ReadFile` / `os.WriteFile`
+- `os.ReadFile` / `os.WriteFile` / `os.MkdirAll`
 - `path/filepath.Glob`
 
 ## 注意点

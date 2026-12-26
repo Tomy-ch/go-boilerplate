@@ -1,27 +1,22 @@
 # worker
 
-[English](README.md) | 日本語
-
 名前を指定した pull-ack worker を常駐プロセスとして起動し、終了シグナルを受け取るまで実行します。
 
 ## コマンド
 
 ```text
-worker <worker-name> [args...]
+worker <worker-name>
 ```
 
 ## フラグ
 
-このコマンドにフラグはありません。worker 名は必須で、後続の引数は worker の実装へそのまま渡されます。
+worker 名を一つ指定します。追加の位置引数や未対応のフラグを指定すると起動前にエラーになります。
 
 ## 使い方
 
 ```bash
 # 名前を指定して worker を起動
 ./server worker myworker
-
-# 追加の引数を worker へ渡す
-./server worker myworker --some-arg value
 ```
 
 ## 注意点

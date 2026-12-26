@@ -3,7 +3,7 @@
 -- name: ListAllPurchasesFeedFirst :many
 -- 購入者を問わず購入履歴を (ordered_at DESC, id DESC) の安定順で先頭ページ取得する（admin の可視範囲）。
 -- 所有権で閉じる ListPurchasesFeedFirst と母集団だけが異なり、並び順・要約の解決・期間とステータスの
--- 絞り込みは同一である。母集団ごとにクエリを分ける理由は docs/spec/purchase/usecase.md GET 一覧 を参照。
+-- 絞り込みは同一である。母集団ごとにクエリを分ける理由は docs/spec/usecase/purchase.md GET 一覧 を参照。
 -- ページを CTE で先に閉じてから結合する理由、LATERAL を INNER で結合する理由は
 -- database/dml/query_service/purchase/select_purchases_feed.sql と同じ。
 WITH page AS (
@@ -27,6 +27,13 @@ WITH page AS (
         OR p.status_id IN (
             SELECT s.id FROM purchase_statuses AS s
             WHERE s.code = ANY(sqlc.narg('status_codes')::SMALLINT[])
+        )
+    )
+    AND (
+        sqlc.narg('product_id')::UUID IS NULL
+        OR EXISTS (
+            SELECT 1 FROM purchase_details AS d
+            WHERE d.purchase_id = p.id AND d.product_id = sqlc.narg('product_id')
         )
     )
     ORDER BY p.ordered_at DESC, p.id DESC
@@ -90,6 +97,13 @@ WITH page AS (
             WHERE s.code = ANY(sqlc.narg('status_codes')::SMALLINT[])
         )
     )
+    AND (
+        sqlc.narg('product_id')::UUID IS NULL
+        OR EXISTS (
+            SELECT 1 FROM purchase_details AS d
+            WHERE d.purchase_id = p.id AND d.product_id = sqlc.narg('product_id')
+        )
+    )
     ORDER BY p.ordered_at DESC, p.id DESC
     LIMIT sqlc.arg('limit_param')
 )
@@ -124,8 +138,9 @@ ORDER BY page.ordered_at DESC, page.id DESC;
 -- === source: database/dml/query_service/purchase/select_purchase_detail_by_code.sql ===
 -- name: GetPurchaseDetailForUser :one
 -- 認証主体の購入本体 1 件を購入コードで取得する。
--- 所有権は WHERE 述語（user_id 一致）で担保し、他人・不存在はいずれも 0 行（NotFound で秘匿）。
--- 支払い日時（paid_at）は未支払いなら NULL、キャンセル日時（canceled_at）は未キャンセルなら NULL。
+-- 所有権・NULL 列・固定 2 クエリの扱いは docs/spec/usecase/purchase.md の GET 詳細を参照。
+-- 適用したクーポンの 2 軸（値引き・適用範囲）は結合で解決する（非スナップショットの理由は同節）。
+-- 未適用なら結合先が無く NULL。
 SELECT
     p.id,
     p.code,
@@ -139,9 +154,16 @@ SELECT
     p.total_amount,
     p.ordered_at,
     p.paid_at,
-    p.canceled_at
+    p.canceled_at,
+    p.discount_amount,
+    c.id AS coupon_id,
+    c.discount_kind AS coupon_discount_kind,
+    c.discount_value AS coupon_discount_value,
+    c.scope_kind AS coupon_scope_kind,
+    c.scope_target_id AS coupon_scope_target_id
 FROM purchases AS p
 INNER JOIN purchase_statuses AS ps ON p.status_id = ps.id
+LEFT JOIN coupons AS c ON p.coupon_id = c.id
 WHERE p.code = @code AND p.user_id = @user_id;
 
 -- name: ListPurchaseDetailItemsForUser :many
@@ -244,7 +266,7 @@ ORDER BY pc.sort_key ASC, pr.name ASC, pr.id ASC;
 -- 指定ユーザーの購入履歴を (ordered_at DESC, id DESC) の安定順で先頭ページ取得する。
 -- ページを CTE で先に閉じてから結合するのは、明細の要約を解決する LATERAL が LIMIT 前の候補行すべてに
 -- 対して評価されるのを防ぐため。
--- 明細 1 件以上は Purchase 集約の生成不変条件（docs/spec/purchase/domain.md）のため、LATERAL は INNER で結合する。
+-- 明細 1 件以上は Purchase 集約の生成不変条件（docs/spec/domain/purchase.md）のため、LATERAL は INNER で結合する。
 -- 注文日時は半開区間 [ordered_after, ordered_before)（internal/usecase/tools/timewindow/README.md）で絞り込む。
 WITH page AS (
     SELECT
@@ -268,6 +290,13 @@ WITH page AS (
             OR p.status_id IN (
                 SELECT s.id FROM purchase_statuses AS s
                 WHERE s.code = ANY(sqlc.narg('status_codes')::SMALLINT[])
+            )
+        )
+        AND (
+            sqlc.narg('product_id')::UUID IS NULL
+            OR EXISTS (
+                SELECT 1 FROM purchase_details AS d
+                WHERE d.purchase_id = p.id AND d.product_id = sqlc.narg('product_id')
             )
         )
     ORDER BY p.ordered_at DESC, p.id DESC
@@ -332,6 +361,13 @@ WITH page AS (
             OR p.status_id IN (
                 SELECT s.id FROM purchase_statuses AS s
                 WHERE s.code = ANY(sqlc.narg('status_codes')::SMALLINT[])
+            )
+        )
+        AND (
+            sqlc.narg('product_id')::UUID IS NULL
+            OR EXISTS (
+                SELECT 1 FROM purchase_details AS d
+                WHERE d.purchase_id = p.id AND d.product_id = sqlc.narg('product_id')
             )
         )
     ORDER BY p.ordered_at DESC, p.id DESC

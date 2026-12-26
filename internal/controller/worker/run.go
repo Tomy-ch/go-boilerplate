@@ -61,6 +61,7 @@ func (r *run) loop(parent context.Context) error {
 	defer cancel()
 	defer r.drain()
 
+	receiveFailures := 0
 	for {
 		r.e.markProgress() // stuck 検出用に進捗時刻を更新
 		n, ok := r.acquire(ctx)
@@ -73,8 +74,13 @@ func (r *run) loop(parent context.Context) error {
 				return r.fatalErr()
 			}
 			r.onPollError(ctx, err)
+			if !r.waitReceiveBackoff(ctx, receiveFailures) {
+				return r.fatalErr()
+			}
+			receiveFailures++
 			continue
 		}
+		receiveFailures = 0
 		if len(msgs) == 0 {
 			// Half-open の probe が空振りしたので probing を解除し、次周で再 probe させる。
 			r.cb.abortProbe()
@@ -148,6 +154,20 @@ func (r *run) waitCooldown(ctx context.Context) bool {
 		return false
 	case <-time.After(r.cb.cooldown()):
 		r.cb.toHalfOpen()
+		return true
+	}
+}
+
+// waitReceiveBackoff は、受信エラーの後、次の受信まで待ちます。attempt は連続する受信エラーの回数（0 起算）です。
+// サーキットが Open なら cooldown が待機を担うため、待たずに true を返します。
+func (r *run) waitReceiveBackoff(ctx context.Context, attempt int) bool {
+	if r.cb.phaseNow() == phaseOpen {
+		return true
+	}
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(r.e.set.receiveBackoff().Duration(attempt)):
 		return true
 	}
 }
@@ -289,6 +309,11 @@ func (r *run) handleResult(ctx context.Context, m worker.Message, err error) {
 		r.e.met.Retried(ctx)
 		r.e.log.Named("worker.process").Warn(ctx, "retryable failure, nacked", fields...)
 	case catPermanent:
+		if r.failure == nil {
+			r.cb.onSuccess()
+			r.e.log.Named("worker.process").Warn(ctx, "permanent failure, deferred to broker redrive", fields...)
+			return
+		}
 		if ferr := r.routePermanent(ctx, m, err); ferr != nil { // A5
 			// dead-letter 退避に失敗した。実際には退避できていないため DLQ 計上・成功ログは出さず、
 			// Ack もしない（暗黙の再配送へ委ねる）。退避先障害は下流失敗として circuit へ計上する。
@@ -308,11 +333,9 @@ func (r *run) handleResult(ctx context.Context, m worker.Message, err error) {
 // routePermanent は、Permanent を FailureHandler へ退避してから Ack します。
 // 退避に失敗した場合は Ack せず、その error を返します（呼び出し元が circuit / ログを分岐する）。
 func (r *run) routePermanent(ctx context.Context, m worker.Message, cause error) error {
-	if r.failure != nil {
-		if err := r.failure.Fail(ctx, m, cause); err != nil {
-			r.logErr(ctx, "worker.failure", "failure handler error", err)
-			return err
-		}
+	if err := r.failure.Fail(ctx, m, cause); err != nil {
+		r.logErr(ctx, "worker.failure", "failure handler error", err)
+		return err
 	}
 	r.ack(ctx, m)
 	return nil

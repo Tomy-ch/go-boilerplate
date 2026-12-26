@@ -11,7 +11,7 @@ import (
 )
 
 // PurchaseFeedQueryService は、購入履歴一覧の集約跨ぎ read 投影を提供する QueryService です
-// （配置根拠: docs/spec/purchase/usecase.md § GET 一覧）。
+// （配置根拠: docs/spec/usecase/purchase.md § GET 一覧）。
 type PurchaseFeedQueryService interface {
 	// FindFeedByUserID は、指定ユーザーの購入履歴を注文日時の降順（同時刻は ID 降順）の安定順で
 	// keyset ページネーション取得します。ステータスは購入ステータスマスタ、明細の要約は商品との
@@ -39,6 +39,8 @@ type ListFeedParams struct {
 	// StatusCodes は、購入ステータスの業務キーによる絞り込みです。いずれかに一致する購入を対象とし、
 	// 空の場合は全ステータスを対象とします。既知でないコードは 0 件として扱います。
 	StatusCodes []int16
+	// ProductID は、指定商品を含む購入だけに絞る条件です。nil の場合は絞り込みません。
+	ProductID *uuid.UUID
 }
 
 // PurchaseFeedReadModel は、購入履歴一覧の 1 件分の読み取りモデルです。
@@ -46,7 +48,7 @@ type ListFeedParams struct {
 type PurchaseFeedReadModel struct {
 	// Code は、購入コード（利用者へ注文番号として見せる一意の識別子）です。
 	Code string
-	// TotalAmount は、合計金額（小計 + 税額 + 送料）です。USD セント単位の整数です。
+	// TotalAmount は、合計金額（小計 - 値引き額 + 税額 + 送料）です。USD セント単位の整数です。
 	TotalAmount int
 	// StatusID は、購入ステータス ID（購入ステータスマスタで解決済み）です。
 	StatusID uuid.UUID

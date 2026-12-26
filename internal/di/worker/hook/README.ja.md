@@ -1,7 +1,5 @@
 # worker hook
 
-[English](README.md) | 日本語
-
 `internal/di/worker/hook` は、CLI で選択された worker engine（とその health listener）をアプリケーションの起動／停止にまたがって実行するための **ライフサイクルフック**を登録するパッケージです。
 
 ## 役割
@@ -38,7 +36,7 @@ CLI 側で起動前に `State` をセットしておきます。
 
 ```go
 done := make(chan error, 1)
-state.Set("user-events", nil, done)
+state.Set("user-events", done)
 // アプリケーション起動 → Start フックで worker が停止まで実行される
 err := <-done
 ```
@@ -46,5 +44,5 @@ err := <-done
 ## 注意点
 
 - Start/Stop 配線（detached goroutine・停止時キャンセル・grace 内 drain）は `lifecycle.SupervisedRunner` に委譲し、health listener をその `OnStartAux` / `OnStopAux` として渡す
-- `state.Set(name, args, done)` をアプリケーション起動前に行う必要がある
+- `state.Set(name, done)` をアプリケーション起動前に行う必要がある
 - drain 期限を超えた未完了処理は Ack されず再配送される

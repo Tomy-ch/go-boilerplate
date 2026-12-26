@@ -334,19 +334,17 @@ func Test_repository_Create(t *testing.T) {
 				require.NoError(t, err)
 
 				userEntity, err := user.New(userID, user.Attributes{
-					Profile: user.Profile{
-						FirstName:    "Alice",
-						LastName:     "Smith",
-						Email:        "alice.smith@example.com",
-						Phone:        "5555555555",
-						PrefectureID: prefectureID,
-						City:         "新宿区",
-						Street:       "5-5-5",
-						Building:     new("Building X"),
-						PostalCode:   "160-0022",
-					},
-					CreatedAt: now,
-					UpdatedAt: now,
+					FirstName:    "Alice",
+					LastName:     "Smith",
+					Email:        "alice.smith@example.com",
+					Phone:        "5555555555",
+					PrefectureID: prefectureID,
+					City:         "新宿区",
+					Street:       "5-5-5",
+					Building:     new("Building X"),
+					PostalCode:   "160-0022",
+					CreatedAt:    now,
+					UpdatedAt:    now,
 				})
 				require.NoError(t, err)
 
@@ -385,19 +383,17 @@ func Test_repository_Create(t *testing.T) {
 				require.NoError(t, err)
 
 				userEntity, err := user.New(userID, user.Attributes{
-					Profile: user.Profile{
-						FirstName:    "John",
-						LastName:     "Doe",
-						Email:        "john.doe@example.com",
-						Phone:        "5555555555",
-						PrefectureID: prefectureID,
-						City:         "新宿区",
-						Street:       "5-5-5",
-						Building:     new("Building X"),
-						PostalCode:   "160-0022",
-					},
-					CreatedAt: now,
-					UpdatedAt: now,
+					FirstName:    "John",
+					LastName:     "Doe",
+					Email:        "john.doe@example.com",
+					Phone:        "5555555555",
+					PrefectureID: prefectureID,
+					City:         "新宿区",
+					Street:       "5-5-5",
+					Building:     new("Building X"),
+					PostalCode:   "160-0022",
+					CreatedAt:    now,
+					UpdatedAt:    now,
 				})
 				require.NoError(t, err)
 
@@ -525,7 +521,8 @@ func Test_fetchListUsersRowsByActive(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				got, err := fetchListUsersRowsByActive(
-					ctx, queries(ctx), &gen.ListActiveUsersParams{LimitParam: 100, OffsetParam: 0})
+					ctx, queries(ctx), &gen.ListActiveUsersParams{LimitParam: 100, OffsetParam: 0},
+				)
 
 				require.NoError(t, err)
 				require.NotEmpty(t, got)
@@ -567,7 +564,8 @@ func Test_fetchListUsersRowsByDeleted(t *testing.T) {
 
 			txm.WithinTx(func(ctx context.Context) {
 				got, err := fetchListUsersRowsByDeleted(
-					ctx, queries(ctx), &gen.ListDeletedUsersParams{LimitParam: 100, OffsetParam: 0})
+					ctx, queries(ctx), &gen.ListDeletedUsersParams{LimitParam: 100, OffsetParam: 0},
+				)
 
 				require.NoError(t, err)
 				require.NotEmpty(t, got)

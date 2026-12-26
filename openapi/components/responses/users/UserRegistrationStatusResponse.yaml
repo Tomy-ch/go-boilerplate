@@ -1,0 +1,15 @@
+type: object
+additionalProperties: false
+required:
+  - status
+properties:
+  status:
+    type: string
+    enum:
+      - eligible
+      - registered
+      - unavailable
+    description: |
+      eligible は照会時点で本人の登録を妨げる identity がない状態です。物理削除が完了した主体も
+      含み、登録入力の受理は登録操作で判定します。registered は有効な内部ユーザーが存在する
+      状態です。unavailable は内部ユーザーが論理削除済みなどで利用できない状態です。

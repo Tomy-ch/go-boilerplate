@@ -1,5 +1,5 @@
-//go:generate oapi-codegen --include-tags=v1/products --package=gen --generate=types -o ./gen/type.gen.go /app/openapi/openapi.gen.yaml
-//go:generate oapi-codegen --include-tags=v1/products --package=gen --generate=echo5-server,strict-server -o ./gen/server.gen.go /app/openapi/openapi.gen.yaml
+//go:generate oapi-codegen --include-tags=v1/products --package=gen --generate=types -o ./gen/type.gen.go ../../../../../openapi/openapi.gen.yaml
+//go:generate oapi-codegen --include-tags=v1/products --package=gen --generate=echo5-server,strict-server -o ./gen/server.gen.go ../../../../../openapi/openapi.gen.yaml
 
 // Package products は、/v1/products エンドポイントに関連するハンドラを提供します。
 package products
@@ -57,17 +57,16 @@ func (s *server) GetProducts(ctx context.Context, request gen.GetProductsRequest
 	}
 
 	list, err := s.uc.ListProducts(ctx, ctxhelper.OptionalAuthn(ctx), productuc.ListProductsParams{
-		SearchFilter: productuc.SearchFilter{
-			CategoryID:    conv.UUIDPtr(request.Params.CategoryId),
-			StatusID:      conv.UUIDPtr(request.Params.StatusId),
-			CategoryCodes: categoryCodes,
-			StatusCodes:   statusCodes,
-			Keyword:       request.Params.Keyword,
-			MinPrice:      request.Params.MinPrice,
-			MaxPrice:      request.Params.MaxPrice,
-			MinQuantity:   request.Params.MinQuantity,
-			MaxQuantity:   request.Params.MaxQuantity,
-		},
+		CategoryID:         conv.UUIDPtr(request.Params.CategoryId),
+		StatusID:           conv.UUIDPtr(request.Params.StatusId),
+		CategoryCodes:      categoryCodes,
+		StatusCodes:        statusCodes,
+		Keyword:            request.Params.Keyword,
+		MinPrice:           request.Params.MinPrice,
+		MaxPrice:           request.Params.MaxPrice,
+		MinQuantity:        request.Params.MinQuantity,
+		MaxQuantity:        request.Params.MaxQuantity,
+		Discontinued:       request.Params.Discontinued,
 		Cursor:             cursor,
 		Ascending:          isAscending(request.Params.Sort),
 		IncludeUnpublished: ptr.Deref(request.Params.IncludeUnpublished, false),
@@ -135,9 +134,10 @@ func toProductResponse(dto productuc.ProductView) (gen.ProductResponse, error) {
 			Id:   dto.CategoryID.ToPrimitive(),
 			Name: dto.CategoryName,
 		},
-		PublishedAt: dto.PublishedAt,
-		Images:      images,
-		Version:     version,
+		PublishedAt:    dto.PublishedAt,
+		DiscontinuedAt: dto.DiscontinuedAt,
+		Images:         images,
+		Version:        version,
 	}, nil
 }
 

@@ -1,7 +1,5 @@
 # OpenAPI ガイド（`openapi/`）
 
-[English](README.md) | 日本語
-
 このディレクトリには、本プロジェクトで使用する **OpenAPI 定義**が格納されています。
 
 - Redocly による分割構成
@@ -37,6 +35,16 @@ make gen-api    # OpenAPI バンドル + Go コード生成
 - ハンドラインターフェース（`gen/server.gen.go`）
 - リクエスト / レスポンス型（`gen/type.gen.go`）
 - バリデーション仕様（`gen/validate.gen.go`）
+
+## 先行配布したバンドルのマージ後の引き渡し
+
+マージ前に `openapi/openapi.gen.yaml` を利用側チームに共有した場合は、マージ後に利用側の既存の引き継ぎ Issue を更新します。
+
+1. 利用側がそのバンドルを取得できるよう、PR をマージしたコミットの完全な SHA と成果物パス `openapi/openapi.gen.yaml` を記載します。
+2. 先行配布したコミットと PR をマージしたコミットの完全な SHA を使い、同じパスの Git blob ID を比較します。それぞれの SHA を `sha` に設定し、`git rev-parse --verify "${sha}:openapi/openapi.gen.yaml"` を実行します。一方でも ID を取得できない場合は、両バンドルが同一かは未確認と記載します。ID が一致した場合は、バイト単位で同一と記載します。
+3. ID が異なる場合は、利用側が使う操作と、その操作が参照する共有スキーマを含めてバンドル差分を確認します。影響を受ける操作の `operationId` や共有スキーマと、確認できた利用側の対応を記載します。バンドルに差分があっても利用対象の操作に影響がない場合や、影響を判断できない場合は、その旨を明記します。
+
+固定した取得 ref の更新は利用側チームが担当します。
 
 ## アーキテクチャ上の位置
 
@@ -135,6 +143,7 @@ URL パスバージョニング: `/v1/<リソース>`
 ### セキュリティ
 
 - 認証エンドポイントには JWT（BearerAuth）を使用
+- SSE endpoint だけは query の不透明な stream ticket（`StreamTicket`、`apiKey` / `in: query`）— ブラウザの `EventSource` はヘッダを設定できないため（ADR-0074 (query-ticket-stream-authentication)）。ticket は短命で 1 つの destination に束縛され、hash で保存され、`httpstack/redaction` がログから取り除く。Bearer で守れるものにこの scheme を流用しない
 - リソース所有権は Usecase / Middleware で `sub` クレームにより検証
 - UUID を公開識別子として使用 — セキュリティ評価は `secure-uuid.md` を参照
 - IDOR 対策必須

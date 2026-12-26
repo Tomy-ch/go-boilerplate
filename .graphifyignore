@@ -1,7 +1,7 @@
 # graphify の解析対象から外すパス。
-# このリポジトリは生成物を追跡下に置くため、.gitignore では生成物が落ちない。
+graphify-out/
 
-# 生成ドキュメント。docs/db-schema は SchemaSpy がベンダ同梱の JS を吐く。
+# 生成ドキュメント。
 docs/db-schema/
 docs/godoc/
 docs/coverage/
@@ -22,3 +22,7 @@ database/gen/
 
 # 依存のベンダリング。
 vendor/
+
+# uv が生成する lockfile。版とハッシュだけで、グラフにする意味を持たない。
+python/graphify.txt
+python/sqlfluff.txt

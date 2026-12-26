@@ -1,7 +1,5 @@
 # 認証サブシステム 設計リファレンス
 
-[jwt README](../../internal/infrastructure/auth/jwt/README.ja.md) | [docker README](../../docker/README.ja.md) | English: [auth.md](auth.md)
-
 本ドキュメントは認証サブシステムの **役割理論・状態遷移（通常版 / 異常版）・実装配置・インテグレーターが実装すること・用語解説** を、実装の精読から導いて1ページに統合する。本サブシステムは1つの契約 — **JWKS 鍵セット** と **access token の claim 形状** — で出会う2つの半身から成る:
 
 - **Resource Server 側** — Go API が受け取った access token を *検証* する。発行はしない。
@@ -33,6 +31,15 @@
 - **Split-horizon。** `issuer`（token の `iss`、ホスト/ブラウザ解決可能）と **JWKS 取得 URL**（コンテナ内部）を分離する。`ENDPOINT_JWKS` を内部 URL に設定し、`iss` はホスト解決可能なまま鍵取得はコンテナ名を使う。
 - **Provider は dev 限定。** compose の `development` / `auth` プロファイル経由でしか到達できず、デプロイされる環境には決して含まれない。
 - **契約であって実装ではない。** RS が依存するのは JWKS の形と access token の claim 形状（`typ=at+jwt` / `iss` / `aud` / `sub` / `exp`）で、それを `docker/mock-auth-server/config.json` が固定する。この契約さえ満たせば実 IdP を含め何でも **config 変更のみ**で差し替わる — Go 変更不要。
+- **ストリームには第二の authenticator が存在する。** 長寿命の SSE 接続は `EventSource` 経由では
+  `Authorization` ヘッダを運べないため、Realtime Delivery はクエリパラメータとして渡す短命・単一目的の
+  **stream ticket** でこれを認証し、JWT とは別の security scheme として登録する
+  （[ADR-0074 (query-ticket-stream-authentication)](../adr/0074-query-ticket-stream-authentication.ja.md)、
+  [realtime-delivery.ja.md §2.4](realtime-delivery.ja.md#24-ticket-の-lifecycle)）。これは JWT を提示する
+  もう1つの手段ではない — このフィーチャーはまず上記の通常のトークン経路で subject を宛先へ認可し、その
+  あとで初めて ticket を要求する。したがって認可はここで決まったままであり、ticket はその判断をヘッダを
+  持てない transport へ運ぶだけである。失効は明示的 — ticket を無効化しすべての instance へ通知する —
+  であり、それを生んだ認可より長生きする資格情報こそ、§2 の失格ルールが防ごうとしているものだからである。
 
 ---
 
@@ -159,8 +166,8 @@ sequenceDiagram
 サーバーを指し、ID Token の `aud` はクライアントを指します（OIDC Core 3.1.3.7）。`aud` を設定
 しなければ ID Token は正しくなりますが、access token からは `aud` が丸ごと消え、RS が拒否します。
 
-そこで `docker/mock-auth-server/config.json` は**両方**を入れます——`aud: ["go-boilerplate-api",
-"go-boilerplate-client"]` と `azp: "go-boilerplate-client"`。双方が自分の関心のある側で検証を
+そこで `docker/mock-auth-server/config.json` は**両方**を入れます——`aud: ["<module>-api",
+"<module>-client"]` と `azp: "<module>-client"`（`<module>` は Go のモジュール名）。双方が自分の関心のある側で検証を
 通せます。RS は自分の audience が `aud` に*含まれる*ことを要求し、クライアントは `aud` が自分の
 `client_id` を*含む*こと（§3）と、`aud` が多値なら `azp`（§4）を検証します。`AUTH_AUDIENCE` は
 リソースサーバーの audience のままで、これは実 IdP に設定することになる値そのものです。

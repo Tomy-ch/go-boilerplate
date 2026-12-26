@@ -1,4 +1,5 @@
 name: DAST
+run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', github.event.pull_request.number, github.base_ref, github.event.action) || github.workflow }}
 
 # OWASP ZAP's OpenAPI-driven API scan against the application started inside this runner — the
 # only check here that exercises the running HTTP surface instead of reading files.
@@ -68,7 +69,7 @@ jobs:
       # sample-api:replace-end
     services:
       database:
-        image: postgres:18.4-trixie
+        image: postgres:18.4-trixie@sha256:a02db8cac496f15b094798a38254f14d6e00741f709360e5e00bb6668ea31636
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres-password
@@ -84,62 +85,96 @@ jobs:
           --health-timeout=5s
           --health-retries=5
           --health-start-period=20s
+      dynamodb_local:
+        # DynamoDB Local, the Realtime Delivery store. Service-container defaults: README.md § Notes.
+        image: amazon/dynamodb-local:3.3.1@sha256:ff89bd48ff32cd8d9be5fee8873b65b8854dc408f1afe881be6eb00247bc0dab
+        ports:
+          - "8000:8000"
+        options: >-
+          --health-cmd="curl -s -o /dev/null http://localhost:8000"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+          --health-start-period=10s
+      goaws:
+        # SNS / SQS emulator for the Realtime Delivery fan-out. Service-container defaults: README.md § Notes.
+        image: admiralpiett/goaws:v0.5.4@sha256:18589afe16517751cc981354536c148854157a718bee9059494d6cdee3dc4e2d
+        ports:
+          - "4100:4100"
+        options: >-
+          --health-cmd="nc -z localhost 4100"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+          --health-start-period=5s
 
     steps:
       - name: Harden the runner
-        uses: step-security/harden-runner@b09bb98e06d4d774595224525879c09bc6e98c40 # v2.20.1
+        uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
         with:
           egress-policy: block
-          allowed-endpoints: >
-            agent.api.stepsecurity.io:443
-            api.github.com:443
-            github.com:443
-            codeload.github.com:443
-            objects.githubusercontent.com:443
-            raw.githubusercontent.com:443
-            release-assets.githubusercontent.com:443
-            *.actions.githubusercontent.com:443
-            *.blob.core.windows.net:443
-            mise.jdx.dev:443
-            mise-versions.jdx.dev:443
-            mise.run:443
-            mise.en.dev:443
-            aquaproj.github.io:443
-            proxy.golang.org:443
-            sum.golang.org:443
-            index.golang.org:443
-            storage.googleapis.com:443
-            dl.google.com:443
-            go.dev:443
-            golang.org:443
-            downloads.sqlc.dev:443
-            nodejs.org:443
-            registry.npmjs.org:443
-            get.pnpm.io:443
-            astral.sh:443
-            pypi.org:443
-            files.pythonhosted.org:443
-            tuf-repo-cdn.sigstore.dev:443
-            rekor.sigstore.dev:443
-            fulcio.sigstore.dev:443
-            docker.io:443
-            index.docker.io:443
-            registry-1.docker.io:443
-            auth.docker.io:443
-            *.docker.io:443
-            production.cloudflare.docker.com:443
-            production.cloudfront.docker.com:443
-            mirror.gcr.io:443
-            ghcr.io:443
-            pkg-containers.githubusercontent.com:443
-            dl-cdn.alpinelinux.org:443
-            dl-cdn.alpinelinux.org:80
-            deb.debian.org:443
-            deb.debian.org:80
-            security.debian.org:443
-            security.debian.org:80
-            zaproxy.org:443
-            *.zaproxy.org:443
+          dns-policy: allowed-domains-only
+          collect-process-info: false
+          enable-sudo: true
+          allowed-ips: |
+            127.0.0.100
+            172.18.0.0/16
+            172.17.0.0/16
+          allowed-domains: |
+            api.github.com
+            github.com
+            codeload.github.com
+            objects.githubusercontent.com
+            raw.githubusercontent.com
+            release-assets.githubusercontent.com
+            *.actions.githubusercontent.com
+            *.blob.core.windows.net
+            mise.jdx.dev
+            mise-versions.jdx.dev
+            mise.run
+            mise.en.dev
+            aquaproj.github.io
+            proxy.golang.org
+            sum.golang.org
+            index.golang.org
+            storage.googleapis.com
+            dl.google.com
+            go.dev
+            golang.org
+            downloads.sqlc.dev
+            nodejs.org
+            registry.npmjs.org
+            get.pnpm.io
+            astral.sh
+            pypi.org
+            files.pythonhosted.org
+            tuf-repo-cdn.sigstore.dev
+            rekor.sigstore.dev
+            fulcio.sigstore.dev
+            api.npmjs.org
+            api.osv.dev
+            npm.jsr.io
+            docker.io
+            index.docker.io
+            registry-1.docker.io
+            auth.docker.io
+            *.docker.io
+            production.cloudflare.docker.com
+            production.cloudfront.docker.com
+            docker-images-prod.s3.dualstack.us-east-1.amazonaws.com
+            mirror.gcr.io
+            ghcr.io
+            pkg-containers.githubusercontent.com
+            dl-cdn.alpinelinux.org
+            deb.debian.org
+            security.debian.org
+            zaproxy.org
+            *.zaproxy.org
+
+      # bullfrog drops a refused IPv6 connection without a reset, so a client that resolves localhost to
+      # ::1 waits about a minute before it falls back to 127.0.0.1. The ZAP driver does that on every API call.
+      - name: Disable IPv6 on the loopback
+        run: sudo sysctl -w net.ipv6.conf.lo.disable_ipv6=1
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -147,7 +182,7 @@ jobs:
           persist-credentials: false
 
       - name: Setup Go
-        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
           # cache: false — this job holds security-events: write. See README.md § Cache safety.
@@ -268,6 +303,10 @@ jobs:
           cat exchange-rate-stub.log || true
           exit 1
       # sample-api:end
+
+      # Why this must run before the server starts: README.md § Notes.
+      - name: Initialize the Realtime Delivery store and topic
+        run: go run ./cmd/ realtime-init
 
       - name: Start server
         run: |
@@ -400,7 +439,7 @@ jobs:
           allow_issue_writing: false
           artifact_name: zap-dast-report
 
-      # ZAP writes no SARIF of its own, so the JSON report is mapped here. Every alert
+      # ZAP writes no SARIF of its own, so the JSON report is mapped here. Every retained alert
       # instance becomes one result, and all of them are anchored to the OpenAPI bundle:
       # a DAST finding is about the HTTP surface that file describes, and pointing at a
       # file that exists is what makes the alert navigable in code scanning. The request
@@ -440,7 +479,16 @@ jobs:
             def rid: .alertRef // .pluginid;
             def suppressed: . as $a | ($ignored | index($a | rid)) != null or ($ignored | index($a.pluginid)) != null;
 
-            [ (.site // [])[] | (.alerts // [])[] | select(suppressed | not) ] as $alerts
+            def runner_http_only:
+              "http://localhost:8080" as $origin
+              | (.uri? | strings | . == $origin or startswith($origin + "/")
+                 or startswith($origin + "?") or startswith($origin + "#")) // false;
+            def without_runner_http_only:
+              if ((.pluginid | tostring) == "10106") and ((.instances | arrays | length > 0) // false)
+              then .instances |= map(select(runner_http_only | not)) | select(.instances | length > 0)
+              else . end;
+
+            [ (.site // [])[] | (.alerts // [])[] | select(suppressed | not) | without_runner_http_only ] as $alerts
             | {
                 "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
                 version: "2.1.0",
@@ -505,14 +553,14 @@ jobs:
       - name: Upload DAST SARIF to code scanning
         if: always()
         continue-on-error: true
-        uses: github/codeql-action/upload-sarif@5595ccaf912efad79be6eef63a5619ff05969be3 # v4.37.6
+        uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           sarif_file: zap.sarif
           category: zap-dast
 
       - name: Upload DAST SARIF artifact
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: zap-dast-sarif
           path: zap.sarif

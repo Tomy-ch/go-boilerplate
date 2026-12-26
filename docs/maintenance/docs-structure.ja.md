@@ -1,12 +1,14 @@
+> 正本は [英語版](docs-structure.md) です。
+
 # ドキュメント構造ルール (Documentation Structure Rules)
 
 このプロジェクトでは **自動生成されるドキュメントポータル** を使用しています。
 
-ポータル (`docs/portal`) は `docs.json` を読み込みます。  
-このファイルは以下のスクリプトによって生成されます。
+静的目次 (`docs/portal/index.html`) は `docs.json` から生成されます。
+この JSON を生成するスクリプトは次のとおりです。
 
 ```txt
-scripts/portal/gen-docs-json.ts
+scripts/docs/portal
 ```
 
 この生成処理が正しく動作するよう、以下のルールを守る必要があります。
@@ -87,9 +89,8 @@ generator が非セクションとして扱うのは次の 1 つだけです。
 docs/portal
 ```
 
-`docs/openapi`・`docs/coverage`・`docs/db-schema`・`docs/godoc` は通常のセクションとして走査され、
-`meta.reference_links` 経由でクイックリンクとして現れます。契約の詳細は
-[`portal-manifest.ja.md`](portal-manifest.ja.md) を参照してください。
+公開リファレンスは OpenAPI と SchemaCrawler レポートです。Pages は DB レポートとポータル出力を一時出力先に生成します。
+godoc とカバレッジ HTML はローカル表示専用です。公開目次からのリンク方法は [`portal-manifest.ja.md`](portal-manifest.ja.md) を参照してください。
 
 ## 6. ポータル関連ファイル
 
@@ -97,12 +98,13 @@ docs/portal
 
 ```txt
 docs/portal/docs.json
+docs/portal/index.html
 ```
 
 再生成する場合:
 
 ```txt
-make gen-docs-json
+make gen-docs
 ```
 
 ## 7. 新しいドキュメントセクションの追加
@@ -132,7 +134,7 @@ Security (Japanese)
 ドキュメントポータルは CI により自動更新されます。
 
 ```sh
-make gen-docs-json
+make gen-docs
 ```
 
 ## まとめ

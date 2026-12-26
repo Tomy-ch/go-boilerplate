@@ -1,5 +1,5 @@
-//go:generate oapi-codegen --include-tags=v1/users --package=gen --generate=types -o ./gen/type.gen.go /app/openapi/openapi.gen.yaml
-//go:generate oapi-codegen --include-tags=v1/users --package=gen --generate=echo5-server,strict-server -o ./gen/server.gen.go /app/openapi/openapi.gen.yaml
+//go:generate oapi-codegen --include-tags=v1/users --package=gen --generate=types -o ./gen/type.gen.go ../../../../../openapi/openapi.gen.yaml
+//go:generate oapi-codegen --include-tags=v1/users --package=gen --generate=echo5-server,strict-server -o ./gen/server.gen.go ../../../../../openapi/openapi.gen.yaml
 
 // Package users は、/v1/users エンドポイントに関連するハンドラを提供します。
 package users
@@ -76,24 +76,25 @@ func (s *server) PostUsers(ctx context.Context, request gen.PostUsersRequestObje
 	ctx, endSpan := s.tracer.Start(ctx)
 	defer endSpan()
 
-	userID, err := ctxhelper.RequireUserID(ctx)
+	// 登録の入口には内部ユーザーが未解決のまま到達する（docs/design/auth.md）。
+	// 内部ユーザー ID はユースケースが採番するため、渡すのは主体を指す issuer + subject だけ。
+	authn, err := ctxhelper.RequireAuthn(ctx)
 	if err != nil {
 		return nil, err
 	}
 
 	createParams := &user.CreateParamsDTO{
-		UserID: userID,
-		UpdateProfileParams: user.UpdateProfileParams{
-			FirstName:      request.Body.FirstName,
-			LastName:       request.Body.LastName,
-			Email:          conv.Email(request.Body.Email),
-			Phone:          request.Body.Phone,
-			PostalCode:     request.Body.PostalCode,
-			PrefectureName: request.Body.Prefecture,
-			City:           request.Body.City,
-			Street:         request.Body.Street,
-			Building:       request.Body.Building,
-		},
+		Issuer:         authn.Issuer(),
+		Subject:        authn.Subject(),
+		FirstName:      request.Body.FirstName,
+		LastName:       request.Body.LastName,
+		Email:          conv.Email(request.Body.Email),
+		Phone:          request.Body.Phone,
+		PostalCode:     request.Body.PostalCode,
+		PrefectureName: request.Body.Prefecture,
+		City:           request.Body.City,
+		Street:         request.Body.Street,
+		Building:       request.Body.Building,
 	}
 
 	dto, _, err := idempotency.Run(ctx, s.idem, http.StatusCreated, func(ctx context.Context) (user.UserView, error) {

@@ -2,6 +2,8 @@
 .DEFAULT_GOAL := help
 
 # 依存されるファイル
+# Graphify関連（先頭から動かさない。他の .mk の読み込み時の $(shell) が、固定前の問い Q を展開・実行する）
+include .makefiles/graphify/export.mk
 # Docker関連
 include .makefiles/docker/compose.mk
 # DB関連
@@ -26,6 +28,7 @@ include .makefiles/app/server.mk
 include .makefiles/app/job.mk
 include .makefiles/app/worker.mk
 include .makefiles/app/env.mk
+include .makefiles/app/realtime.mk
 # GitHub関連
 include .makefiles/github/operation/release-branch.mk
 include .makefiles/github/operation/release-tag.mk
@@ -37,6 +40,8 @@ include .makefiles/github/lint.mk
 include .makefiles/github/commitlint.mk
 include .makefiles/github/pin.mk
 include .makefiles/github/egress.mk
+include .makefiles/github/pr-checks.mk
+include .makefiles/github/ci-queue.mk
 include .makefiles/github/workflows.mk
 # Go言語関連
 include .makefiles/go/fmt.mk
@@ -59,15 +64,16 @@ include .makefiles/markdown/lint.mk
 include .makefiles/node/scripts.mk
 # AI 開発フィードバック（Closed Loop）関連
 include .makefiles/agents/closed-loop.mk
+# エージェント向けの静音実行
+include .makefiles/agents/quiet.mk
 # Python関連
 include .makefiles/python/lock.mk
-# Graphify関連
-include .makefiles/graphify/export.mk
 # セキュリティ関連
 include .makefiles/security/trivy.mk
 include .makefiles/security/gitleaks.mk
 include .makefiles/security/go-cooldown.mk
 include .makefiles/security/tool-cooldown.mk
+include .makefiles/security/pnpm-cooldown.mk
 include .makefiles/security/zizmor.mk
 # Docker関連
 include .makefiles/docker/lint.mk
@@ -75,6 +81,7 @@ include .makefiles/docker/pin.mk
 
 # 一括実行系ファイル
 # GitHub関連
+include .makefiles/setup/tools.mk
 include .makefiles/github/operation/setup-repository.mk
 # DB関連
 include .makefiles/database/start-up.mk
@@ -83,4 +90,4 @@ include .makefiles/gen/gen.mk
 
 .PHONY: help
 help:
-	@$(TSX) scripts/make-help
+	@go run ./scripts/docs/make-help

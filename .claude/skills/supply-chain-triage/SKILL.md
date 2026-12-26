@@ -1,7 +1,7 @@
 ---
 name: supply-chain-triage
 description: >-
-  Gather direct supply-chain evidence about ONE artifact version that a cooldown / quarantine window has caught, and score how likely it is to be a compromised publish (0–12 over four evidence axes) so a human can decide adopt-now vs wait from evidence rather than from a day count alone. Use this whenever a version is held / deferred / blocked / quarantined or classified `too-new` / `pending` by `/dep-vuln-upgrade`, `/tools-upgrade`, `/actions-pin`, or `/images-pin`; whenever `make tool-cooldown-gate` blocks a `mise.toml` / `python/*.in` declaration, and someone must judge whether waiting is protective or merely inconvenient; whenever the user asks to "analyze the implementation" of a release, "is this version safe / malicious", or "why is this quarantined and can we take it anyway"; and before any deliberate window override (`days=0`, `--min-release-age=0`, a pnpm `minimumReleaseAgeExclude` entry, a `.github/tool-cooldown-bypass.toml` entry, an `overrides` pin onto a fresh version). It reads the artifact — npm / pnpm tarball, PyPI wheel or sdist, Go module zip, Actions commit range, image config / SBOM — and never executes it, answers the four questions recorded in `docs/design/security.md` (did the publisher change, does the artifact match its source, what actually changed, did new dependencies appear), reports an axis as unanswerable rather than as a pass when the evidence cannot be obtained, and is strictly report-only: it never edits a lockfile, pin, `package.json`, `.npmrc`, `pnpm-workspace.yaml`, `python/*.in`, or a cooldown bypass file, never lowers a window, and never applies an upgrade — the calling skill or the user makes that call. Do NOT use it to perform the upgrade itself (that is the four skills above), to triage a CVE in an already-adopted dependency (`/dep-vuln-upgrade`), or as a malware scanner for first-party code.
+  Gather direct supply-chain evidence about ONE artifact version that a cooldown / quarantine window has caught, and score how likely it is to be a compromised publish (0-12 over four evidence axes) so a human can decide adopt-now vs wait from evidence rather than from a day count alone. Report-only: it never edits a lockfile, pin or bypass file, never lowers a window, and never applies an upgrade. Use this whenever a version is held / deferred / blocked / quarantined or classified `too-new` / `pending` by `/dep-vuln-upgrade`, `/tools-upgrade`, `/actions-pin`, or `/images-pin`; whenever `make tool-cooldown-gate` blocks a `mise.toml` / `python/*.in` declaration; whenever the user asks to "analyze the implementation" of a release, "is this version safe / malicious", or "why is this quarantined and can we take it anyway"; and before any deliberate window override (`days=0`, `--min-release-age=0`, a pnpm `minimumReleaseAgeExclude` entry, a `.github/tool-cooldown-bypass.toml` entry, an `overrides` pin onto a fresh version). Do NOT use it to perform the upgrade itself (that is the four skills above), to triage a CVE in an already-adopted dependency (`/dep-vuln-upgrade`), or as a malware scanner for first-party code.
 argument-hint: '[<ecosystem>:<name>@<candidate-version>] [baseline=<version>] [days=<N>]'
 ---
 
@@ -249,12 +249,12 @@ Four walls to restate in the report whenever they apply:
   (`minimumReleaseAgeExclude`), which makes the adopt-or-wait choice a real one — report the score
   as the input to it and leave the decision with the caller. Never suggest lowering
   `minimumReleaseAge` or turning off `minimumReleaseAgeStrict`.
-- **PyPI under `scripts/tool-cooldown`**: the window is enforced by a repository gate rather than by
+- **PyPI under `scripts/toolchain/tool-cooldown`**: the window is enforced by a repository gate rather than by
   the resolver, and that gate **fails the build** — so a blocked version is blocked by a check this
   repository owns, and a LOW score does not clear it. The escape hatch is a dated entry in
   `.github/tool-cooldown-bypass.toml` (`expires` / `issue` / `reason`, all required, three months
   maximum); a triage verdict is the evidence that belongs in `reason`, not permission to add the
-  entry. Never propose editing the window constant in `scripts/tool-cooldown`.
+  entry. Never propose editing the window constant in `scripts/toolchain/tool-cooldown`.
 - **`images-pin` rule 3**: there is no aged digest to fall back to, so a LOW score still leaves the
   choice between waiting and a deliberate `days=0` bootstrap.
 

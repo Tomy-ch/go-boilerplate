@@ -72,7 +72,7 @@ to be more than a declaration. A deployment that stores nothing can drop `object
 
 ## Test strategy
 
-- **Unit tests run against `gofakes3` in-process** — no container, so `make test` needs nothing
+- **Unit tests run against `gofakes3` in-process** — no container, so `make go-test` needs nothing
   running. The fake is started per test and speaks enough of the S3 API to exercise the adapter
 - **The Garage container is for `make serve`**, not for tests. Anything asserted about real
   delivery (public read, cache headers) is verified by hand against that container
@@ -98,7 +98,7 @@ after retargeting.
 |GCP|Cloud Storage|`fsouza/fake-gcs-server`|BSD-2-Clause|fsouza (individual maintainer)|
 
 Selection follows the same rule as every other dependency here — one replaceable job per component
-([ADR-0077 (library-selection-policy)](../../../docs/adr/0077-library-selection-policy.md)) — so a single-purpose emulator is
+([ADR-0081 (library-selection-policy)](../../../docs/adr/0081-library-selection-policy.md)) — so a single-purpose emulator is
 preferred over a suite that emulates a whole cloud. Notes per choice:
 
 - **Garage** speaks the S3 API and nothing else, and stays small enough to run per checkout. Its

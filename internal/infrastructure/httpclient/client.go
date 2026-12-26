@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"go-boilerplate/internal/apperror"
@@ -16,6 +17,8 @@ import (
 
 // idempotencyHeader は、冪等性キーを伝搬する HTTP ヘッダ名です。
 const idempotencyHeader = "Idempotency-Key"
+
+const asciiDEL = 0x7f
 
 // client は、Client の実装です。
 type client struct {
@@ -58,7 +61,7 @@ func noFollowRedirect(_ *http.Request, _ []*http.Request) error {
 }
 
 // validate は、型で防げない Request の precondition を検査します。
-// 空 Downstream / ゼロ値 Method / AllowRetry の空 key はいずれも ErrInvalidArgument で弾きます。
+// 空 Downstream / ゼロ値 Method / AllowRetry の空 key / ヘッダ値にできない key はいずれも ErrInvalidArgument で弾きます。
 func (r *Request) validate() error {
 	switch {
 	case r.downstream == "":
@@ -67,8 +70,22 @@ func (r *Request) validate() error {
 		return errMethodRequired
 	case r.allowRetry && r.idempotencyKey == "":
 		return errIdempotencyKeyRequired
+	case r.idempotencyKey != "" && !isValidIdempotencyKey(r.idempotencyKey):
+		return errIdempotencyKeyInvalid
 	}
 	return nil
+}
+
+func isValidIdempotencyKey(key string) bool {
+	if key == "" || strings.TrimSpace(key) != key {
+		return false
+	}
+	for _, c := range []byte(key) {
+		if (c < ' ' && c != '\t') || c == asciiDEL {
+			return false
+		}
+	}
+	return true
 }
 
 // Do は、req を送信し Response を返します。retry / backoff / deadline 規律を含みます。
@@ -78,6 +95,9 @@ func (c *client) Do(ctx context.Context, req *Request) (*Response, error) {
 	}
 
 	profile := c.registry.Profile(req.downstream)
+	if profile.fixedURL != "" && req.url != profile.fixedURL {
+		return nil, xerrors.Wrap(apperror.ErrInvalidArgument, "request does not match the configured downstream endpoint")
+	}
 	ds := string(req.downstream)
 
 	// overall I/O デッドラインは実時間で設定する。context のタイマーは実時刻基準のため、
@@ -125,7 +145,7 @@ func (c *client) doWithRetry(ctx context.Context, req *Request, profile Profile,
 		resp, err = c.attempt(ctx, req, profile)
 		// retryable は retry 継続判定に加え breaker への計上も兼ねる（!retryable を成功として記録するため、
 		// 429 や応答未取得の transport 失敗は breaker 上の失敗、4xx は成功扱いになる）。
-		retryable := isRetryableOutcome(resp, err)
+		retryable := RetryableOutcome(resp, err)
 		br.record(!retryable, c.clk.Now(), generation)
 
 		if !retrySafe || !retryable {
@@ -170,6 +190,9 @@ func (c *client) attempt(ctx context.Context, req *Request, profile Profile) (*R
 	if err != nil {
 		return nil, xerrors.Wrap(apperror.ErrInvalidArgument, redactErrMessage(err))
 	}
+	if profile.authority != "" {
+		httpReq.Host = profile.authority
+	}
 
 	httpResp, err := c.httpClient.Do(httpReq)
 	if err != nil {
@@ -179,7 +202,7 @@ func (c *client) attempt(ctx context.Context, req *Request, profile Profile) (*R
 
 	body, err := readBody(httpResp.Body, profile.MaxResponseBytes)
 	if err != nil {
-		// 上限超過は決定的失敗なのでそのまま返す（非 retry 化は isRetryableOutcome が担う）。
+		// 上限超過は決定的失敗なのでそのまま返す（非 retry 化は RetryableOutcome が担う）。
 		// それ以外は応答未完了の transport 失敗として正規化する（Do 失敗経路と一貫）。
 		if xerrors.Is(err, errResponseTooLarge) {
 			return nil, err

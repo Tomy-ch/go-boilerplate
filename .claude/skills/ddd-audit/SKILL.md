@@ -1,7 +1,7 @@
 ---
 name: ddd-audit
 description: >-
-  Audit this repository's DDD interpretation against the original meaning of Eric Evans's patterns, and keep the layer-1 pattern ledger at `.agents/ddd-audit/pattern-ledger.yaml` in sync with the ADR / README corpus. Use it when asked whether the repo's DDD is faithful to Evans, whether a pattern (Aggregate, Value Object, Repository, Factory, Specification, Bounded Context, Anticorruption Layer, Ubiquitous Language, Domain Event …) has been interpreted at all, when adding or rewriting an ADR or a domain README and you want to know which patterns it touches, when onboarding a reviewer who has not read Evans, or when the ledger has gone stale because the corpus moved without it. Japanese triggers apply too — 「DDD 原義と照らして」「Evans 的に正しいか」「この概念は解釈済みか」「台帳を更新して」. Fans out the read-only `ddd-origin-auditor` agent one instance PER EVANS PATTERN (not per document, since answering "is Aggregate interpreted?" needs a sweep of the whole corpus), verifies each 差異あり finding with an independent skeptic before it reaches the user, then writes the ledger itself after per-item approval. Emits three-valued verdicts (差異なし / 差異あり / 逸脱宣言あり) and never arbitrates — whether a divergence from Evans is a deliberate design choice or an oversight stays a human decision, because this repo advertises DDD alignment, not Evans-strict compliance. Do NOT use it to audit Go code against the repo's own rules (`arch-check`, and `type-design-reviewer` for domain type quality), to check README↔code drift (`back-prop`), or to validate feature specs (`verify-spec`).
+  Audit this repository's DDD interpretation against the original meaning of Eric Evans's patterns, and keep the pattern ledger at `.agents/ddd-audit/pattern-ledger.yaml` in sync with the ADR / README corpus. It emits three-valued verdicts (差異なし / 差異あり / 逸脱宣言あり) and never arbitrates — whether a divergence is deliberate or an oversight stays a human decision. Use it when asked whether the repo's DDD is faithful to Evans, whether a pattern (Aggregate, Value Object, Repository, Factory, Specification, Bounded Context, Anticorruption Layer, Ubiquitous Language, Domain Event ...) has been interpreted at all, when adding or rewriting an ADR or a domain README and you want to know which patterns it touches, when onboarding a reviewer who has not read Evans, or when the ledger has gone stale — 「DDD 原義と照らして」「Evans 的に正しいか」「この概念は解釈済みか」「台帳を更新して」. Do NOT use it to audit Go code against the repo's own rules (`arch-check`, and `type-design-reviewer` for domain type quality), to check README-to-code drift (`back-prop`), or to validate feature specs (`verify-spec`).
 ---
 
 # DDD Audit
@@ -12,6 +12,15 @@ findings, then drives the ledger-write loop itself.
 
 A Japanese reference translation of this skill is available at `SKILL.ja.md` in the same directory
 (not loaded as a skill; for human reference only).
+
+## Contract
+
+| | |
+| --- | --- |
+| **Owns** | 層2（ADR / README）を層1（Evans 原義）に照らす判定と、パターン台帳の同期 |
+| **Never** | 裁定（差異が意図か見落としかの決定）/ コードの監査 / 層3 の代替 |
+| **Starts when** | 原義照合、パターン解釈の有無、台帳の陳腐化が問われたとき |
+| **Stops when** | 差異が意図的な設計選択か否かの判断に達したとき（人間へ） |
 
 ## The three-layer model this skill serves
 

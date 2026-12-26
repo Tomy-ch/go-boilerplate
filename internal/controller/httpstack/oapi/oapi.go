@@ -2,7 +2,13 @@
 package oapi
 
 import (
+	"strconv"
+	"time"
+
 	"go-boilerplate/internal/controller/ctxhelper"
+	"go-boilerplate/internal/controller/server"
+	"go-boilerplate/internal/usecase/boundary/signin"
+	"go-boilerplate/pkg/xerrors"
 
 	echomw "github.com/labstack/echo/v5/middleware"
 	oapimw "github.com/oapi-codegen/echo-v5-middleware"
@@ -12,9 +18,10 @@ import (
 	"github.com/labstack/echo/v5"
 )
 
-// Middleware は、OpenAPI スキーマに基づくリクエストバリデーション（認証は authFunc 経由）を行うミドルウェアを返します。
-// バリデーション実行前にリクエストコンテキストへ authn スロット（ctxhelper.WithAuthn）を注入するため、authFunc はそのスロットへ認証結果を書き込めます。
-// 認証が失敗したリクエストは、spec がそれを任意と宣言していてもハンドラへ到達しません（failClosed）。
+// Middleware は、OpenAPI スキーマでリクエストを検証し、authFunc で認証します。
+// authFunc は、サインインの BFF 認証結果を含め、リクエストコンテキストに認証結果を書き込めます。
+// 認証が失敗したリクエストは、spec がそれを任意と宣言していてもハンドラへ到達しません。
+// サインインと追加認証の Echo HTTP エラーは、ステータスを保ち、メッセージを空にして返します。
 func Middleware(
 	spec *openapi3.T,
 	skipper echomw.Skipper,
@@ -31,21 +38,42 @@ func Middleware(
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c *echo.Context) error {
 			req := c.Request()
-			req = req.WithContext(ctxhelper.WithAuthn(req.Context()))
+			isSignIn := server.IsSignInPath(req.URL.Path)
+			if isSignIn {
+				c.Response().Header().Set(echo.HeaderCacheControl, "no-store")
+				req = req.WithContext(ctxhelper.WithBFF(req.Context()))
+			}
+			req = req.WithContext(ctxhelper.WithStreamGrant(ctxhelper.WithAuthn(req.Context())))
 			c.SetRequest(req)
 
-			return oapiValidator(failClosed(next))(c)
+			err := oapiValidator(failClosed(next))(c)
+			if isSignIn {
+				setSignInRetryAfter(c, err)
+			}
+			var httpErr *echo.HTTPError
+			if isSignIn && xerrors.As(err, &httpErr) {
+				return echo.NewHTTPError(httpErr.Code, "")
+			}
+			return err
 		}
 	}
 }
 
+func setSignInRetryAfter(c *echo.Context, err error) {
+	var limited *signin.RateLimitError
+	if !xerrors.As(err, &limited) {
+		return
+	}
+	seconds := int64(limited.Delay / time.Second)
+	if limited.Delay%time.Second != 0 {
+		seconds++
+	}
+	c.Response().Header().Set("Retry-After", strconv.FormatInt(seconds, 10))
+}
+
 // failClosed は、認証に失敗したリクエストをハンドラへ到達させず、その失敗を返します。
-//
-// spec が複数の security requirement を並べた operation では、そのうち 1 つでも満たされれば
-// バリデーションは成功する。資格情報を要求しない requirement は常に満たされるため、
-// 提示された資格情報の検証失敗はバリデーションの結果に現れず、認証されていない主体が
-// ハンドラへ到達する。ここで失敗を拾い直すことで、認証を任意とする宣言が
-// 「検証に失敗しても通す」という意味にならないようにする。
+// 認証を任意と宣言した operation でも、提示されたうえで検証に失敗した資格情報は通さない。
+// 根拠は ADR-0021 (optional-authentication-fail-closed) と README.md「Fail-closed authentication」。
 func failClosed(next echo.HandlerFunc) echo.HandlerFunc {
 	return func(c *echo.Context) error {
 		if err := ctxhelper.AuthnFailure(c.Request().Context()); err != nil {

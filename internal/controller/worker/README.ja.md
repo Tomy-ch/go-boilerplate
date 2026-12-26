@@ -1,7 +1,5 @@
 # Worker エンジンガイド（`internal/controller/worker`）
 
-[English](README.md) | 日本語
-
 ## オニオンアーキテクチャでの役割
 
 - HTTP ハンドラと同格の **message-in driving adapter**。新しいアーキテクチャ層ではなく、**Usecase 層へのもう 1 つの入口**。
@@ -23,11 +21,12 @@
 
 | 機構 | 何を止めるか | 復帰 | プロセス |
 | --- | --- | --- | --- |
-| **Backoff** | 速度制御のみ（intake は止めない）。独立した状態ではなく Open の cooldown を `pkg/backoff` で指数的に伸ばす形で実現 | 自動 | 生存 |
+| **Backoff** | 速度制御のみ（intake は止めない）。独立した状態ではなく、`Receive` のエラー後の待機と、Open の cooldown を指数的に伸ばす形で実現（どちらも `pkg/backoff`） | 自動 | 生存 |
 | **Circuit Open** | 下流失敗の継続で **`Receive`（intake）を停止** | **自動**（Open→cooldown→Half-open→Closed） | 生存 |
 | **Fatal** | drain して **engine を停止** | 手動（再起動） | 終了 |
 
 - **Open↔Fatal の境界**：Retryable 失敗の継続はサーキットを段階的にエスカレート（Open→Half-open→Open ごとに cooldown 増分）。engine を落とす（Fatal）のは `Handler` が `apperror.ErrFatal` を返したとき（回復不能な設定不整合等）のみ。Circuit Open は一時的・自己回復、Fatal は終端。
+- **`Receive` のエラー後の待機**：poll loop は、サーキットが無効でも次の `Receive` の前に待つ。即時に失敗する broker へ高頻度で再試行しないため。待機は 100 ms から始まり、倍々で 1 s まで伸び、jitter は付けない。`Receive` がエラー無しで返れば、空の結果でも初回の長さに戻る。数えるのは連続した `Receive` のエラーだけで、handler の結果でも動くサーキットの失敗数とは独立。エラーでサーキットが Open になった回は、cooldown だけを待つ。停止要求と Fatal は、待機をすぐに終わらせる。
 - **Circuit（engine 全体）vs 再配送 backoff（per-message）**：circuit は poll loop 全体を絞る（キューからどれだけ引くか）。per-message の再配送遅延は **first-class な port capability** で、engine が backoff policy（`ReceiveCount` からの指数 + full jitter, `pkg/retry`）を持ち `Consumer.NackWithBackoff(ctx, m, d)` を呼び、adapter が native 機構（SQS `ChangeMessageVisibility` 等）で honor する。両者は別レイヤで併存：circuit は broker 非依存の intake backpressure、再配送 backoff は per-message かつ broker honor。
 
 ## 不変条件（受け入れ基準）
@@ -35,7 +34,7 @@
 engine は **in-memory fake**（`internal/usecase/boundary/worker/testkit` の `Fake` テストダブル）に対して完成し、実 broker 無しで全テストが green。テスト名は不変条件 ID A1–A7 / B1–B4 / C1（engine）＋ D1–D3（O11Y）にマップ。主なもの：
 
 - A1/A2：成功時のみ `Ack`、Retryable で `NackWithBackoff`（per-message 指数 + jitter）。
-- A5：Permanent → `FailureHandler` → `Ack`、Fatal → 停止。
+- A5：Permanent は設定した `FailureHandler` が成功してから Ack する。未設定なら Ack せずブローカーの redrive に委ねる。Fatal はエンジンを停止する。
 - A6：1 メッセージの panic を recover し engine を巻き込まない。
 - B1/B2/B3：同時数上限 / in-flight 上限 / `PartitionKey` 直列化。
 - B4：サーキットブレーカ（Open で intake 停止、Half-open で回復）。
@@ -55,6 +54,6 @@ SQS 参考 adapter（`internal/infrastructure/queue/sqs`）は**削除可能な�
 
 ## Config の clamp（安全な既定値であり、silent ではない）
 
-`Settings.normalize()`（`settings.go`）は、engine-core の範囲外値を起動失敗にするのではなく安全な既定値へ **clamp** する — 設定を誤った worker でも crash-loop せず動き続けるという回復性重視の選択。clamp されるフィールド：`Concurrency` / `MaxInFlight` / `BatchSize`（`Concurrency <= MaxInFlight` かつ `1 <= BatchSize <= MaxInFlight` へ矯正）、`DrainTimeout`、`CircuitHalfOpenProbe`、`CircuitOpenBackoffInitial` / `CircuitOpenBackoffMax`（有効化したブレーカが cooldown ゼロへ退化しないように）、`ProgressStaleAfter`、`NackBackoffInitial` / `NackBackoffMax`。`WORKER_*` env var は非ゼロの `envDefault` を持つため、clamp が発動するのは運用者が明示的に `0` / 負値を設定したときだけ。ここ（およびセットアップレビュー、[`docs/get-started/setup-repository.md`](../../../docs/get-started/setup-repository.md) 参照）に記すことで、clamp を silent にせずレビュー可能に保つ。
+`Settings.normalize()`（`settings.go`）は、engine-core の範囲外値を起動失敗にするのではなく安全な既定値へ **clamp** する — 設定を誤った worker でも crash-loop せず動き続けるという回復性重視の選択。clamp されるフィールド：`Concurrency` / `MaxInFlight` / `BatchSize`（`Concurrency <= MaxInFlight` かつ `1 <= BatchSize <= MaxInFlight` へ矯正）、`DrainTimeout`、`CircuitHalfOpenProbe`、`CircuitOpenBackoffInitial` / `CircuitOpenBackoffMax`（有効化したブレーカが cooldown ゼロへ退化しないように）、`ProgressStaleAfter`、`NackBackoffInitial` / `NackBackoffMax`、`ReceiveBackoffInitial` / `ReceiveBackoffMax`。`WORKER_*` env var は非ゼロの `envDefault` を持つため、clamp が発動するのは運用者が明示的に `0` / 負値を設定したときだけ。例外は `ReceiveBackoff*` で、env var を持たない。配線は値を設定しないため、常に既定値になる。ここ（およびセットアップレビュー、[`docs/get-started/setup-repository.md`](../../../docs/get-started/setup-repository.md) 参照）に記すことで、clamp を silent にせずレビュー可能に保つ。
 
 > 詳細設計（状態遷移 / 実装箇所マップ / 用語集）: [docs/design/worker.ja.md](../../../docs/design/worker.ja.md)。

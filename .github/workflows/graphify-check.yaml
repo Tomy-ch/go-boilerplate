@@ -1,16 +1,19 @@
 name: Graphify Check
+run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', github.event.pull_request.number, github.base_ref, github.event.action) || github.workflow }}
 
 on:
   pull_request:
     paths:
+      - 'graphify-out'
       - 'graphify-out/**'
       - '.gitignore'
       - '.agents/graphify/spec-pin.toml'
       - 'python/graphify.*'
-      - 'scripts/graphify-check/**'
+      - 'scripts/agent/graphify-check/**'
       - '.makefiles/graphify/export.mk'
-  push:
-    paths:
+      - 'pkg/xerrors/**'
+      - 'go.mod'
+      - 'go.sum'
       - '.github/workflows/graphify-check.yaml'
   workflow_dispatch:
 
@@ -31,72 +34,72 @@ jobs:
 
     steps:
       - name: Harden the runner
-        uses: step-security/harden-runner@b09bb98e06d4d774595224525879c09bc6e98c40 # v2.20.1
+        uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
         with:
           egress-policy: block
-          allowed-endpoints: >
-            agent.api.stepsecurity.io:443
-            api.github.com:443
-            github.com:443
-            codeload.github.com:443
-            objects.githubusercontent.com:443
-            raw.githubusercontent.com:443
-            release-assets.githubusercontent.com:443
-            *.actions.githubusercontent.com:443
-            *.blob.core.windows.net:443
-            mise.jdx.dev:443
-            mise-versions.jdx.dev:443
-            mise.run:443
-            mise.en.dev:443
-            aquaproj.github.io:443
-            proxy.golang.org:443
-            sum.golang.org:443
-            index.golang.org:443
-            storage.googleapis.com:443
-            dl.google.com:443
-            go.dev:443
-            golang.org:443
-            downloads.sqlc.dev:443
-            nodejs.org:443
-            registry.npmjs.org:443
-            get.pnpm.io:443
-            astral.sh:443
-            pypi.org:443
-            files.pythonhosted.org:443
-            tuf-repo-cdn.sigstore.dev:443
-            rekor.sigstore.dev:443
-            fulcio.sigstore.dev:443
+          dns-policy: allowed-domains-only
+          collect-process-info: false
+          enable-sudo: false
+          allowed-ips: |
+            127.0.0.100
+          allowed-domains: |
+            api.github.com
+            github.com
+            codeload.github.com
+            objects.githubusercontent.com
+            raw.githubusercontent.com
+            release-assets.githubusercontent.com
+            *.actions.githubusercontent.com
+            *.blob.core.windows.net
+            mise.jdx.dev
+            mise-versions.jdx.dev
+            mise.run
+            mise.en.dev
+            aquaproj.github.io
+            proxy.golang.org
+            sum.golang.org
+            index.golang.org
+            storage.googleapis.com
+            dl.google.com
+            go.dev
+            golang.org
+            downloads.sqlc.dev
+            nodejs.org
+            registry.npmjs.org
+            get.pnpm.io
+            astral.sh
+            pypi.org
+            files.pythonhosted.org
+            tuf-repo-cdn.sigstore.dev
+            rekor.sigstore.dev
+            fulcio.sigstore.dev
+            api.npmjs.org
+            api.osv.dev
+            npm.jsr.io
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # The base ref must be resolvable for the BASE diff; the default shallow checkout
-          # leaves it a bad object and the step degrades to "no output changed".
-          fetch-depth: 0
 
       - name: Setup Go
-        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: go.mod
           cache: true
 
-      - name: Check tracked graphify artifacts carry no machine-local paths
+      - name: Check Git tracking and the locked extraction prompt
         id: graphify
         shell: bash
-        env:
-          # BASE is passed only for a feature branch merging into a release line: a promotion
-          # (release -> develop / staging / production) legitimately carries the graph forward, and
-          # the sync branch is where the update is produced in the first place. A base that has no
-          # output yet is the tool's own exception — the introduction conflicts with nothing.
-          BASE_REF: ${{ github.event_name == 'pull_request'
-            && startsWith(github.base_ref, 'release/')
-            && !startsWith(github.head_ref, 'auto/graphify-update/')
-            && format('origin/{0}', github.base_ref) || '' }}
         run: |
           set +e
 
-          make graphify-check BASE="${BASE_REF}" 2>&1 | tee /tmp/graphify-check.log
+          (
+            set -e
+            scratch=tmp/graphify-check
+            bash scripts/agent/graphify-check/unpack-locked-wheel.sh "$scratch"
+            make graphify-check SPEC="$scratch/package/graphify/skills/claude/references/extraction-spec.md"
+          ) 2>&1 | tee /tmp/graphify-check.log
 
           code=${PIPESTATUS[0]}
 
@@ -122,6 +125,6 @@ jobs:
           body-file: /tmp/graphify-check.log
           details-summary: 'graphify-check log'
 
-      - name: Fail if a tracked artifact is machine-local
+      - name: Fail if Graphify validation failed
         if: always() && steps.graphify.outputs.status != 'success'
         run: exit 1

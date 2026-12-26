@@ -1,7 +1,5 @@
 # worker hook
 
-English | [日本語](README.ja.md)
-
 `internal/di/worker/hook` is a module that registers **lifecycle hooks** to run the CLI-selected worker engine (and its health listener) across application start/stop.
 
 ## Role
@@ -38,7 +36,7 @@ Set `State` before application startup from the CLI:
 
 ```go
 done := make(chan error, 1)
-state.Set("user-events", nil, done)
+state.Set("user-events", done)
 // Application starts → Start hook runs the worker until stop
 err := <-done
 ```
@@ -46,5 +44,5 @@ err := <-done
 ## Notes
 
 - The Start/Stop plumbing (detached goroutine, cancel-on-stop, grace-bounded drain) is delegated to `lifecycle.SupervisedRunner`; the health listener is passed as its `OnStartAux` / `OnStopAux`
-- `state.Set(name, args, done)` must be called before application startup
+- `state.Set(name, done)` must be called before application startup
 - Work unfinished past the drain deadline is not Acked and is redelivered

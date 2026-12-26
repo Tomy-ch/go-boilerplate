@@ -156,7 +156,7 @@ can now be invoked as a command.
 
 ## Applies to pnpm too, with one difference
 
-`scripts/` and `docs-viewer/` resolve with pnpm, but every command above works unchanged: pnpm pulls
+`scripts/` resolves dependencies with pnpm, but every command above works unchanged: pnpm pulls
 from the same registry, so the packument, the attestations, and `npm pack` all address the same
 artifact. Only the reporting differs, below.
 

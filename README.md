@@ -3,8 +3,6 @@
 ![Go Version](https://img.shields.io/github/go-mod/go-version/Tomy-ch/go-boilerplate)
 ![License](https://img.shields.io/github/license/Tomy-ch/go-boilerplate)
 
-English | [日本語](README.ja.md)
-
 A backend base project built with **Golang × Echo × OpenAPI × PostgreSQL × Onion Architecture**.
 
 It integrates widely used OSS — `uber/fx` (DI), `sqlc` (type-safe SQL), `golang-migrate`
@@ -107,13 +105,12 @@ Full setup (incl. module localization) is in
 [.makefiles/README.md](.makefiles/README.md). Worker / relay / job entry points are
 `make worker`, `make outbox-relay`, `make job`.
 
-> **`mise` is the single source of truth for tool & runtime versions.** Every version (Go,
-> `golangci-lint`, `sqlc`, `oapi-codegen`, `mockgen`, `lefthook`, …) is pinned in
-> [`mise.toml`](mise.toml); the Dockerfiles, the local installer, and CI all install from that
-> same file via `mise install <tool>`, so local and CI stay identical. `make sync-versions`
-> propagates it to `go.mod` and the Dockerfile `FROM` lines. Tools published to PyPI are the one
-> exception: they are declared and hash-locked in [`python/`](python/README.md), since a version
-> pin alone would leave their dependencies unpinned.
+> **mise pins the tool and runtime versions.** `mise install` uses [`mise.toml`](mise.toml)
+> for the host toolchain. Docker and CI use the `tool` environment, which also loads
+> [`mise.tool.toml`](mise.tool.toml). Use `mise --env tool install` to install that combined
+> tool set explicitly. `make sync-versions` propagates the runtime pins in `mise.toml` to
+> `go.mod` and the Dockerfile `FROM` lines. PyPI tools are declared and hash-locked in
+> [`python/`](python/README.md) to pin their transitive dependencies.
 
 ## Example API
 
@@ -164,15 +161,15 @@ a pull request.
 | Step | Command | Notes |
 | --- | --- | --- |
 | Generate | `make gen` | OpenAPI → server code / mocks, SQL → type-safe Go, then the docs. Generated files are never hand-edited; CI regenerates and fails on a diff. |
-| Auto-fix | `make fix` | Go formatting and lint auto-fix. `make md-fix` / `make sql-fix` for Markdown and SQL. |
-| Static analysis | `make lint` | golangci-lint, including the depguard rules that make the layer boundaries a build error. |
-| Test | `make test` | Go tests with coverage. Run `make db-init` first — the suite expects a DB that is migrated **and** seeded. |
+| Auto-fix | `make go-fix` | Go formatting and lint auto-fix. `make md-fix` / `make sql-fix` for Markdown and SQL. |
+| Static analysis | `make go-lint` | golangci-lint, including the depguard rules that make the layer boundaries a build error. |
+| Test | `make go-test` | Go tests with coverage. Run `make db-init` first — the suite expects a DB that is migrated **and** seeded. |
 
 What is checked mechanically, so review does not have to:
 
 - **Layer boundaries** — depguard rejects a forbidden import, and `internal/architest` asserts the structural rules as ordinary tests
 - **Contract-first** — the OpenAPI document and the SQL files are the inputs; CI fails when a committed generated artifact differs from what regeneration produces
-- **Commit hygiene** — lefthook runs the gates on `pre-commit` / `commit-msg` / `pre-push`, and how much runs locally is sized from the number of open worktrees, with everything deferred re-run identically in CI ([load bands](.makefiles/README.md))
+- **Commit hygiene** — lefthook stops only what is too late to fix after a push (commit messages, secrets, unpinned actions, jobs without an egress limit); every other check runs in CI ([ADR-0089](docs/adr/0089-local-hooks-irreversible-only.md))
 
 Conventions: [docs/development-flow.md](docs/development-flow.md) ·
 [docs/testing-conventions.md](docs/testing-conventions.md) ·
@@ -301,7 +298,7 @@ The source of truth lives close to the code. Start here and follow the link that
 - [docker/README.md](docker/README.md) — images, compose profiles, single-container operation
 - [scripts/README.md](scripts/README.md) — utility scripts & repository gates (codegen, docs, versioning, supply-chain pins, setup)
 - [python/README.md](python/README.md) — PyPI-published CLI tools, declared and hash-locked
-- [docs-viewer/README.md](docs-viewer/README.md) — documentation portal frontend (renders the generated `docs/portal/docs.json`)
+- [docs/maintenance/portal-manifest.md](docs/maintenance/portal-manifest.md) — documentation portal navigation and static index
 - [.github/workflows/README.md](.github/workflows/README.md) — CI workflows & the repository's security-control inventory
 
 ## Directory Structure
@@ -323,8 +320,8 @@ The top level is split by **what a directory is answerable for**, not by file ty
 - `.agents/` — machine-readable artifacts shared by every AI tool, so no assistant owns them
 - `.claude/` / `.codex/` — configuration for one assistant each
 
-`docs-viewer/` and `python/` are supporting projects with their own toolchains: the documentation
-portal frontend and the hash-locked PyPI CLI tools. The development OIDC provider is not one of them —
+`python/` is a supporting project with its own toolchain: the hash-locked PyPI CLI tools.
+The development OIDC provider is not one of them —
 it is an upstream image the compose file pins, configured by `docker/mock-auth-server/config.json`.
 
 ## Stack
@@ -539,14 +536,11 @@ of strong framework lock-in. The maintainer may provide dependency updates, secu
 architectural improvements, but issue-response deadlines, guaranteed bug fixes and long-term
 maintenance commitments are **not guaranteed**.
 
-### This repository's branch-rule exception
+### GitHub branch protections
 
-The template declares code-owner review and seven required status checks in
-`.github/settings/branch-protection.json`. This repository applies them with single-maintainer
-relaxations: no approving review or last-push approval is required, unresolved review threads do
-not block, and rebase merge is allowed. The seven status checks and CODEOWNERS review remain
-required. This is this repository's operational state, not a recommendation for a derived project;
-replace or remove this subsection when rewriting this README during setup.
+The template declares code-owner review and the `ci-gate` check for release and environment
+branches. See [repository settings](.github/settings/README.md) for single-maintainer setup
+and how to verify the rules currently enforced by GitHub.
 
 <!-- boilerplate-only:begin -->
 Planned future releases: Frontend / Infrastructure / Observability boilerplates — see

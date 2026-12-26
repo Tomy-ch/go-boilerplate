@@ -116,7 +116,8 @@ func Test_usecase_UpdateProduct(t *testing.T) {
 			func(_ context.Context, p *domainproduct.Product) (int, error) {
 				*captured = p
 				return nextVersion, nil
-			})
+			},
+		)
 	}
 
 	t.Run("正常系", func(t *testing.T) {
@@ -608,6 +609,9 @@ func Test_parseOptionalPrice(t *testing.T) {
 			actual, err := parseOptionalPrice(ptr.To("-0.01"))
 			require.ErrorIs(t, err, money.ErrNegativePrice)
 			assert.Nil(t, actual)
+			meta, ok := apperror.MetaFrom(err)
+			require.True(t, ok)
+			assert.Equal(t, []string{domainproduct.FieldPrice}, meta.Details())
 		})
 	})
 }

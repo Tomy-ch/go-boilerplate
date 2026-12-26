@@ -1,6 +1,7 @@
 ---
 name: go-upgrade
-description: Upgrade the Go version used by this project. Follows the procedure in `docs/maintenance/go-upgrade.md` and updates `mise.toml`, runs `make sync-versions` to propagate the new version to `go.mod` and the relevant Dockerfile / README files, then rebuilds dependencies, tooling, and generated code and verifies with tests and lint. The target version is confirmed with the user at execution time, and the skill also offers an optional Go module dependency update (latest minor / patch-only / skip) as part of the same upgrade.
+description: >-
+  Upgrade the Go version used by this project, per `docs/maintenance/go-upgrade.md`: the target version is confirmed with the user, `mise.toml` is updated and propagated to `go.mod` and the Dockerfile / README files, then dependencies, tooling and generated code are rebuilt and verified. Optionally bundles a Go module dependency update (latest minor / patch-only / skip). Use it when moving to a new Go release. Do NOT use it to bump other pinned tools (`tools-upgrade`) or to patch a vulnerable dependency (`dep-vuln-upgrade`).
 ---
 
 # Go Version Upgrade Procedure
@@ -15,7 +16,7 @@ A Japanese reference translation of this skill is available at `SKILL.ja.md` in 
 
 ## First Step: Confirm the Target Version
 
-This skill **MUST call `ask the user explicitly` immediately after invocation** to confirm the target version.
+On a standalone invocation, this skill **MUST call `ask the user explicitly` immediately after invocation** to confirm the target version. The integrated-plan mode below is the only exception.
 Even if a version-like string is present in the skill arguments or the most recent user message, do NOT adopt it silently and proceed (an explicit confirmation is required to prevent misconfiguration).
 
 Procedure:
@@ -83,7 +84,7 @@ go = "<TARGET_VERSION>"
 make sync-versions
 ```
 
-This runs `scripts/sync-versions` (Go) and rewrites the following files in lockstep:
+This runs `scripts/toolchain/sync-versions` (Go) and rewrites the following files in lockstep:
 
 - `go.mod` — the `go X.Y.Z` directive
 - `docker/server/Dockerfile` — `FROM golang:X.Y.Z-alpine` lines
@@ -120,7 +121,7 @@ make tidy-lib
 
 A Go runtime upgrade is a natural point to also refresh the module dependencies. **Ask the user whether to update**, then act on the answer.
 
-This step **MUST call `ask the user explicitly`** to confirm the update level. Offer:
+On a standalone invocation, this step **MUST call `ask the user explicitly`** to confirm the update level. In integrated-plan mode, use the already approved module-update choice. Offer:
 
 - **Latest minor (`go get -u ./...`)** — update all direct/indirect deps to the latest minor/patch within the same major. Picks up new features; small risk of behavior changes.
 - **Patch only (`go get -u=patch ./...`)** — stay within the current minor; safest.
@@ -157,6 +158,8 @@ Step 3 already rewrote the Dockerfile `FROM` tags and the `docker/**/README.md` 
 
 ### 10. Refresh Base Image Digest Pins
 
+In integrated-plan mode, return this step to `all-version-upgrade` after the tag change. It invokes `images-pin` once with the approved image keys, exact expected digests, and any approved fresh exceptions. Do not run the unscoped commands below in integrated-plan mode.
+
 Step 3 changed the `FROM golang:` **tag**, but the previously-pinned `@sha256:...` digest still points at the OLD Go image — a tag/digest mismatch (Docker honors the digest, so a build would silently pull the old image). Re-pin from the registry so the digest tracks the new tag. This is the `images-pin` skill's job (chained here per its sibling relationship):
 
 ```sh
@@ -187,13 +190,13 @@ make gen
 ### 13. Run Tests
 
 ```sh
-make test
+make go-test
 ```
 
 ### 14. Run Lint
 
 ```sh
-make lint
+make go-lint
 ```
 
 ### 15. Final Verification
@@ -206,8 +209,8 @@ make pin-images-check
 make tidy-lib
 make install-tools
 make gen
-make test
-make lint
+make go-test
+make go-lint
 make serve-build-clean
 make tool-runners-build-clean
 ```
@@ -239,3 +242,7 @@ Confirm the following before reporting completion:
 - Commit on the working branch. Direct commits to `production` / `develop` / `staging` / `release/*` are prohibited.
 - Push to a PR only when the user has explicitly instructed you to do so.
 - After updating `SKILL.md`, also update `SKILL.ja.md` to keep the Japanese translation in sync.
+
+## Integrated-plan mode
+
+Accept a handoff from `all-version-upgrade` only when it includes the user's explicit approval of an exact Go target, the current `mise.toml` Go version, base/HEAD, and the separate Go module-update choice (`latest minor`, `patch only`, or `skip`). Re-read those values before writing. If any value drifted, return to the integrator for a new decision. This mode substitutes those two already answered questions only; run every other preparation, propagation, and verification step here. Do not silently raise module dependencies beyond the approved choice. Standalone invocations retain both confirmations.

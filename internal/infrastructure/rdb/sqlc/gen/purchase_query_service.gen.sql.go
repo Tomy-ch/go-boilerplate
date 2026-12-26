@@ -27,9 +27,16 @@ SELECT
     p.total_amount,
     p.ordered_at,
     p.paid_at,
-    p.canceled_at
+    p.canceled_at,
+    p.discount_amount,
+    c.id AS coupon_id,
+    c.discount_kind AS coupon_discount_kind,
+    c.discount_value AS coupon_discount_value,
+    c.scope_kind AS coupon_scope_kind,
+    c.scope_target_id AS coupon_scope_target_id
 FROM purchases AS p
 INNER JOIN purchase_statuses AS ps ON p.status_id = ps.id
+LEFT JOIN coupons AS c ON p.coupon_id = c.id
 WHERE p.code = $1 AND p.user_id = $2
 `
 
@@ -39,25 +46,32 @@ type GetPurchaseDetailForUserParams struct {
 }
 
 type GetPurchaseDetailForUserRow struct {
-	ID             uuid.UUID
-	Code           string
-	UserID         uuid.UUID
-	StatusID       uuid.UUID
-	StatusCode     int16
-	StatusName     string
-	SubtotalAmount int64
-	TaxAmount      int64
-	ShippingFee    int64
-	TotalAmount    int64
-	OrderedAt      time.Time
-	PaidAt         *time.Time
-	CanceledAt     *time.Time
+	ID                  uuid.UUID
+	Code                string
+	UserID              uuid.UUID
+	StatusID            uuid.UUID
+	StatusCode          int16
+	StatusName          string
+	SubtotalAmount      int64
+	TaxAmount           int64
+	ShippingFee         int64
+	TotalAmount         int64
+	OrderedAt           time.Time
+	PaidAt              *time.Time
+	CanceledAt          *time.Time
+	DiscountAmount      int64
+	CouponID            *uuid.UUID
+	CouponDiscountKind  *int16
+	CouponDiscountValue *decimal.Decimal
+	CouponScopeKind     *int16
+	CouponScopeTargetID *uuid.UUID
 }
 
 // === source: database/dml/query_service/purchase/select_purchase_detail_by_code.sql ===
 // 認証主体の購入本体 1 件を購入コードで取得する。
-// 所有権は WHERE 述語（user_id 一致）で担保し、他人・不存在はいずれも 0 行（NotFound で秘匿）。
-// 支払い日時（paid_at）は未支払いなら NULL、キャンセル日時（canceled_at）は未キャンセルなら NULL。
+// 所有権・NULL 列・固定 2 クエリの扱いは docs/spec/usecase/purchase.md の GET 詳細を参照。
+// 適用したクーポンの 2 軸（値引き・適用範囲）は結合で解決する（非スナップショットの理由は同節）。
+// 未適用なら結合先が無く NULL。
 //
 //	SELECT
 //	    p.id,
@@ -72,9 +86,16 @@ type GetPurchaseDetailForUserRow struct {
 //	    p.total_amount,
 //	    p.ordered_at,
 //	    p.paid_at,
-//	    p.canceled_at
+//	    p.canceled_at,
+//	    p.discount_amount,
+//	    c.id AS coupon_id,
+//	    c.discount_kind AS coupon_discount_kind,
+//	    c.discount_value AS coupon_discount_value,
+//	    c.scope_kind AS coupon_scope_kind,
+//	    c.scope_target_id AS coupon_scope_target_id
 //	FROM purchases AS p
 //	INNER JOIN purchase_statuses AS ps ON p.status_id = ps.id
+//	LEFT JOIN coupons AS c ON p.coupon_id = c.id
 //	WHERE p.code = $1 AND p.user_id = $2
 func (q *Queries) GetPurchaseDetailForUser(ctx context.Context, arg *GetPurchaseDetailForUserParams) (*GetPurchaseDetailForUserRow, error) {
 	row := q.db.QueryRow(ctx, getPurchaseDetailForUser, arg.Code, arg.UserID)
@@ -93,6 +114,12 @@ func (q *Queries) GetPurchaseDetailForUser(ctx context.Context, arg *GetPurchase
 		&i.OrderedAt,
 		&i.PaidAt,
 		&i.CanceledAt,
+		&i.DiscountAmount,
+		&i.CouponID,
+		&i.CouponDiscountKind,
+		&i.CouponDiscountValue,
+		&i.CouponScopeKind,
+		&i.CouponScopeTargetID,
 	)
 	return &i, err
 }
@@ -125,8 +152,15 @@ WITH page AS (
             WHERE s.code = ANY($5::SMALLINT[])
         )
     )
+    AND (
+        $6::UUID IS NULL
+        OR EXISTS (
+            SELECT 1 FROM purchase_details AS d
+            WHERE d.purchase_id = p.id AND d.product_id = $6
+        )
+    )
     ORDER BY p.ordered_at DESC, p.id DESC
-    LIMIT $6
+    LIMIT $7
 )
 
 SELECT
@@ -163,6 +197,7 @@ type ListAllPurchasesFeedAfterParams struct {
 	OrderedAfter   *time.Time
 	OrderedBefore  *time.Time
 	StatusCodes    []int16
+	ProductID      *uuid.UUID
 	LimitParam     int32
 }
 
@@ -208,8 +243,15 @@ type ListAllPurchasesFeedAfterRow struct {
 //	            WHERE s.code = ANY($5::SMALLINT[])
 //	        )
 //	    )
+//	    AND (
+//	        $6::UUID IS NULL
+//	        OR EXISTS (
+//	            SELECT 1 FROM purchase_details AS d
+//	            WHERE d.purchase_id = p.id AND d.product_id = $6
+//	        )
+//	    )
 //	    ORDER BY p.ordered_at DESC, p.id DESC
-//	    LIMIT $6
+//	    LIMIT $7
 //	)
 //
 //	SELECT
@@ -245,6 +287,7 @@ func (q *Queries) ListAllPurchasesFeedAfter(ctx context.Context, arg *ListAllPur
 		arg.OrderedAfter,
 		arg.OrderedBefore,
 		arg.StatusCodes,
+		arg.ProductID,
 		arg.LimitParam,
 	)
 	if err != nil {
@@ -299,8 +342,15 @@ WITH page AS (
             WHERE s.code = ANY($3::SMALLINT[])
         )
     )
+    AND (
+        $4::UUID IS NULL
+        OR EXISTS (
+            SELECT 1 FROM purchase_details AS d
+            WHERE d.purchase_id = p.id AND d.product_id = $4
+        )
+    )
     ORDER BY p.ordered_at DESC, p.id DESC
-    LIMIT $4
+    LIMIT $5
 )
 
 SELECT
@@ -335,6 +385,7 @@ type ListAllPurchasesFeedFirstParams struct {
 	OrderedAfter  *time.Time
 	OrderedBefore *time.Time
 	StatusCodes   []int16
+	ProductID     *uuid.UUID
 	LimitParam    int32
 }
 
@@ -353,7 +404,7 @@ type ListAllPurchasesFeedFirstRow struct {
 // === source: database/dml/query_service/purchase/select_all_purchases_feed.sql ===
 // 購入者を問わず購入履歴を (ordered_at DESC, id DESC) の安定順で先頭ページ取得する（admin の可視範囲）。
 // 所有権で閉じる ListPurchasesFeedFirst と母集団だけが異なり、並び順・要約の解決・期間とステータスの
-// 絞り込みは同一である。母集団ごとにクエリを分ける理由は docs/spec/purchase/usecase.md GET 一覧 を参照。
+// 絞り込みは同一である。母集団ごとにクエリを分ける理由は docs/spec/usecase/purchase.md GET 一覧 を参照。
 // ページを CTE で先に閉じてから結合する理由、LATERAL を INNER で結合する理由は
 // database/dml/query_service/purchase/select_purchases_feed.sql と同じ。
 //
@@ -380,8 +431,15 @@ type ListAllPurchasesFeedFirstRow struct {
 //	            WHERE s.code = ANY($3::SMALLINT[])
 //	        )
 //	    )
+//	    AND (
+//	        $4::UUID IS NULL
+//	        OR EXISTS (
+//	            SELECT 1 FROM purchase_details AS d
+//	            WHERE d.purchase_id = p.id AND d.product_id = $4
+//	        )
+//	    )
 //	    ORDER BY p.ordered_at DESC, p.id DESC
-//	    LIMIT $4
+//	    LIMIT $5
 //	)
 //
 //	SELECT
@@ -415,6 +473,7 @@ func (q *Queries) ListAllPurchasesFeedFirst(ctx context.Context, arg *ListAllPur
 		arg.OrderedAfter,
 		arg.OrderedBefore,
 		arg.StatusCodes,
+		arg.ProductID,
 		arg.LimitParam,
 	)
 	if err != nil {
@@ -531,8 +590,15 @@ WITH page AS (
                 WHERE s.code = ANY($6::SMALLINT[])
             )
         )
+        AND (
+            $7::UUID IS NULL
+            OR EXISTS (
+                SELECT 1 FROM purchase_details AS d
+                WHERE d.purchase_id = p.id AND d.product_id = $7
+            )
+        )
     ORDER BY p.ordered_at DESC, p.id DESC
-    LIMIT $7
+    LIMIT $8
 )
 
 SELECT
@@ -570,6 +636,7 @@ type ListPurchasesFeedAfterParams struct {
 	OrderedAfter   *time.Time
 	OrderedBefore  *time.Time
 	StatusCodes    []int16
+	ProductID      *uuid.UUID
 	LimitParam     int32
 }
 
@@ -618,8 +685,15 @@ type ListPurchasesFeedAfterRow struct {
 //	                WHERE s.code = ANY($6::SMALLINT[])
 //	            )
 //	        )
+//	        AND (
+//	            $7::UUID IS NULL
+//	            OR EXISTS (
+//	                SELECT 1 FROM purchase_details AS d
+//	                WHERE d.purchase_id = p.id AND d.product_id = $7
+//	            )
+//	        )
 //	    ORDER BY p.ordered_at DESC, p.id DESC
-//	    LIMIT $7
+//	    LIMIT $8
 //	)
 //
 //	SELECT
@@ -656,6 +730,7 @@ func (q *Queries) ListPurchasesFeedAfter(ctx context.Context, arg *ListPurchases
 		arg.OrderedAfter,
 		arg.OrderedBefore,
 		arg.StatusCodes,
+		arg.ProductID,
 		arg.LimitParam,
 	)
 	if err != nil {
@@ -711,8 +786,15 @@ WITH page AS (
                 WHERE s.code = ANY($4::SMALLINT[])
             )
         )
+        AND (
+            $5::UUID IS NULL
+            OR EXISTS (
+                SELECT 1 FROM purchase_details AS d
+                WHERE d.purchase_id = p.id AND d.product_id = $5
+            )
+        )
     ORDER BY p.ordered_at DESC, p.id DESC
-    LIMIT $5
+    LIMIT $6
 )
 
 SELECT
@@ -748,6 +830,7 @@ type ListPurchasesFeedFirstParams struct {
 	OrderedAfter  *time.Time
 	OrderedBefore *time.Time
 	StatusCodes   []int16
+	ProductID     *uuid.UUID
 	LimitParam    int32
 }
 
@@ -767,7 +850,7 @@ type ListPurchasesFeedFirstRow struct {
 // 指定ユーザーの購入履歴を (ordered_at DESC, id DESC) の安定順で先頭ページ取得する。
 // ページを CTE で先に閉じてから結合するのは、明細の要約を解決する LATERAL が LIMIT 前の候補行すべてに
 // 対して評価されるのを防ぐため。
-// 明細 1 件以上は Purchase 集約の生成不変条件（docs/spec/purchase/domain.md）のため、LATERAL は INNER で結合する。
+// 明細 1 件以上は Purchase 集約の生成不変条件（docs/spec/domain/purchase.md）のため、LATERAL は INNER で結合する。
 // 注文日時は半開区間 [ordered_after, ordered_before)（internal/usecase/tools/timewindow/README.md）で絞り込む。
 //
 //	WITH page AS (
@@ -794,8 +877,15 @@ type ListPurchasesFeedFirstRow struct {
 //	                WHERE s.code = ANY($4::SMALLINT[])
 //	            )
 //	        )
+//	        AND (
+//	            $5::UUID IS NULL
+//	            OR EXISTS (
+//	                SELECT 1 FROM purchase_details AS d
+//	                WHERE d.purchase_id = p.id AND d.product_id = $5
+//	            )
+//	        )
 //	    ORDER BY p.ordered_at DESC, p.id DESC
-//	    LIMIT $5
+//	    LIMIT $6
 //	)
 //
 //	SELECT
@@ -830,6 +920,7 @@ func (q *Queries) ListPurchasesFeedFirst(ctx context.Context, arg *ListPurchases
 		arg.OrderedAfter,
 		arg.OrderedBefore,
 		arg.StatusCodes,
+		arg.ProductID,
 		arg.LimitParam,
 	)
 	if err != nil {

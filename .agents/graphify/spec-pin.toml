@@ -9,8 +9,8 @@
 # （`references/extraction-spec.md`）の内容から決まる。版は python/graphify.in が決め、実体は
 # .claude/scripts/bootstrap-external-skills.sh がそのロックからスキルディレクトリへ展開するので、
 # プロンプト自体はリポジトリが決めている。ただしそれはインストール済みの環境でしか読めない。
-# ここへ写しておくことで、graphify を持たない CI でも、コミット済みキャッシュがどのプロンプトで
-# 焼かれたものかを検査できる。値は版から一意に決まるので、人が選ぶものではない。
+# ここへ写しておくことで、graphify を持たない CI でも、Actions の成果物として引き継ぐキャッシュが
+# どのプロンプトで焼かれたものかを検査できる（キャッシュはコミットしない）。値は版から一意に決まるので、人が選ぶものではない。
 #
 # fingerprint の求め方（graphify.cache.prompt_fingerprint と同じ）:
 #   CRLF/CR を LF へ正規化 → 各行の行末空白を落とす → LF で連結 → 前後の空白を落とす
@@ -23,5 +23,5 @@
 # （upstream #1939 の意図した挙動で、素性の違うプロンプトの結果を再生しないための仕組み）。
 # この値を書き換えるのは、新しいプロンプトで焼き直したキャッシュに差し替えるときだけにする。
 # 値だけ先に変えるとキャッシュとの不一致を graphify-check が検出する。
-graphify_version = "0.9.40"
-spec_fingerprint = "d5fd89c46bb5"
+graphify_version = "0.9.130"
+spec_fingerprint = "138b3f7aa743"

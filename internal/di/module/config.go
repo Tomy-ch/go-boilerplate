@@ -28,7 +28,9 @@ func ConfigModule() fx.Option {
 			config.NewOutboxConfig,
 			config.NewAuthConfig,
 			config.NewObjectStorageConfig,
+			config.NewRealtimeConfig,
 			config.NewEndpointConfig,
+			config.NewLocalSignInConfig,
 		),
 		fx.Provide(
 			config.NewTimeLocation,

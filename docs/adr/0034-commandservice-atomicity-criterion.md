@@ -22,9 +22,9 @@ warrant a CommandService instead of a regular usecase composed of Repository cal
 
 Without such a criterion, the placement of multi-aggregate write operations falls back to
 implementer judgment about inter-aggregate semantics, and decisions vary by implementer. The
-naive heuristic — "it touches more than one aggregate, so it needs a CommandService" — pulls
-work that could be eventually consistent into synchronous transactions, contradicting this
-project's outbox-first design ([ADR-0054](0054-transactional-outbox.md)). A related ambiguity
+naive heuristic — "it touches more than one aggregate, so it needs a CommandService" — widens the
+aggregate boundary whenever that is convenient, and a boundary that widens on convenience
+constrains nothing. A related ambiguity
 exists in ADR-0032 itself: its consequences note that CommandService "can freely optimize
 flexible updates, deletes", which could be misread as write-shape flexibility or performance
 being sufficient grounds for introducing one.
@@ -79,12 +79,18 @@ both:
    the second question never reaches it.
 2. **Does the multi-aggregate write require single-transaction atomicity?** Immediacy — all effects
    being visible at API response time — is the typical reason this requirement arises.
+3. **Can the rows to be written be named by identity?** A write whose targets are fixed only by a
+   predicate cannot be enumerated or locked and has no upper bound, so decomposing it would issue one
+   round trip per row. Added by
+   [ADR-0114](0114-predicate-defined-set-writes-on-commandservice.md); this ADR did not reach it
+   because it is asked of every write, not only of one that crosses a boundary.
 
 ### Decision procedure
 
 The default is decomposition. A guard that must hold until commit takes a synchronous row lock and
 stays a regular usecase; CommandService is reached only when single-transaction atomicity of the
-multi-aggregate *write* remains as a requirement. Two justifications are not acceptable: "it spans
+multi-aggregate *write* remains as a requirement (branch 3a) — or, per ADR-0114, when the rows to be
+written are named only by a predicate (branch 3b). Two justifications are not acceptable: "it spans
 multiple aggregates, therefore CommandService", and — the failure mode branch 2 exists to close —
 "it is only a read, therefore nothing is needed".
 
@@ -93,7 +99,7 @@ The procedure itself, and the eligibility gate it composes with, are stated once
 
 ### Departure from "1 Aggregate = 1 Transaction Boundary"
 
-Branches 2 and 3 both put rows belonging to more than one aggregate inside a single transaction, so
+Branches 2 and 3a both put rows belonging to more than one aggregate inside a single transaction, so
 both depart from the principle [`internal/domain/README.md`](../../internal/domain/README.md)
 (§ Aggregate Boundary) states as "1 Aggregate = 1 Transaction Boundary" — Vernon's formulation of
 Evans's argument that the aggregate is the unit of consistency. The departure is stated here rather
@@ -104,12 +110,16 @@ than left implicit:
   whenever it is convenient constrains nothing, so the discipline is the point of the pattern.
 - **What this repository does instead.** Two named widenings, and only these two. A guard locks a row
   belonging to another aggregate and holds it until commit (branch 2). A write that must be atomic
-  across aggregates runs in one transaction through a CommandService (branch 3).
+  across aggregates runs in one transaction through a CommandService (branch 3a). The second path into
+  a CommandService — branch 3b, a write whose target rows are named only by a predicate
+  ([ADR-0114](0114-predicate-defined-set-writes-on-commandservice.md)) — is **not** a third widening:
+  the write it admits may stay inside one aggregate. The consequence for a reader is that the presence
+  of a CommandService no longer signals which boundary was crossed; branch 3a does.
 - **Why.** Evans's argument is about *change*: the hazard in a wide boundary is mutating several
   aggregates through one loaded graph until no one can say which invariant belongs to which root.
   Branch 2 does not mutate the other aggregate at all — it observes one row and blocks the writer
   that would invalidate the observation, so that aggregate's root keeps sole authority over its own
-  changes. Branch 3 does mutate more than one, which is why it is the narrow exception: it is
+  changes. Branch 3a does mutate more than one, which is why it is the narrow exception: it is
   admitted only where the requirements say the intermediate state must never be observable, and the
   condition it enforces is still authored by the domain
   ([ADR-0032](0032-lightweight-cqrs.md) § Derivation). What both branches refuse is the option a
@@ -124,26 +134,27 @@ than left implicit:
      書き方: 自分の書き込み操作から分岐 1 / 2 / 3 に当たる例を 1 件ずつ挙げ、それぞれ
              『何が同時に書かれるか』『途中状態が観測されてよいか』を明記する。 -->
 <!-- sample-api:replace-begin -->
-- **Purchase creation — branch 2 and branch 3 together.** Stock validation and decrement must be
-  atomic with purchase confirmation: a state where "a purchase succeeded without stock" must never
-  be observable, even momentarily (no overselling). The writes across the aggregates involved
-  (written together: `purchases`, `purchase_details`, `products`)
-  therefore require single-transaction atomicity (branch 3), and the outbox insert joins
-  that same transaction as usual per [ADR-0054](0054-transactional-outbox.md). The outbox insert is
-  not what justifies the CommandService — a regular usecase also writes the outbox in its own
-  transaction; the justification is the stock/purchase atomicity. Independently, the same
-  transaction guards on the purchaser still being a member, and that condition can be invalidated by
-  a concurrent withdrawal, so the user row is locked first (branch 2). The transaction consequently
-  spans three aggregates — user, product, purchase — for two different reasons, which is why the two
-  branches are asked separately. Specified in `docs/spec/purchase/usecase.md`.
+- **Purchase creation — branch 2 for the guard, and a write that still decomposes.** Stock validation
+  and decrement must be atomic with purchase confirmation: a state where "a purchase succeeded
+  without stock" must never be observable, even momentarily (no overselling). That atomicity is
+  supplied by the transaction the usecase already owns, not by a CommandService — the rows to be
+  written are named by identity (the products the details reference), so they are locked in id order
+  first and the write decomposes into `product.Repository.UpdateStock` plus
+  `purchase.Repository.Create`. This is the instance to read against the one below: three aggregates
+  are touched and the count still decides nothing. Independently, the same transaction guards on the
+  purchaser still being a member, and that condition can be invalidated by a concurrent withdrawal,
+  so the user row is locked first (branch 2). The outbox insert joins the same transaction as usual
+  per [ADR-0054](0054-transactional-outbox.md), and never justifies a CommandService — a regular
+  usecase writes the outbox in its own transaction too. Specified in
+  `docs/spec/usecase/purchase.md`.
 - **User withdrawal — branch 2 for the guard, branch 1 for the cascade.** The core of withdrawal is
   a single-aggregate write to `users.deleted_at`. The cascade — cancelling pending purchases and
   restoring stock — requires no immediacy and is eventually consistent via outbox events (branch 1).
-  The check "cannot withdraw with purchases in progress" spans aggregates and is a read, so branch 3
+  The check "cannot withdraw with purchases in progress" spans aggregates and is a read, so branch 3a
   does not apply and the operation stays a usecase; but a concurrent purchase creation would
   invalidate it, so branch 2 does apply and the user row is locked exclusively before the check.
   This is the shape the two-way procedure could not describe: a usecase that nonetheless takes a
-  lock. Specified in `docs/spec/user/usecase.md`.
+  lock. Specified in `docs/spec/usecase/user.md`.
 - **Product unpublication — branch 1, with no guard at all.** Clearing a product's publication date
   is a single-aggregate write, and the cross-aggregate condition it might appear to threaten — the
   in-progress purchases that reference the product — is deliberately not guarded. A purchase records
@@ -151,7 +162,67 @@ than left implicit:
   publication state, so the product going unpublished cannot make the purchase wrong. The condition
   is therefore allowed to go stale, and the update takes no lock on any purchase row. This is the
   contrasting instance to the withdrawal guard: same shape (one aggregate's write, another
-  aggregate's state), opposite answer to question 1. Specified in `docs/spec/purchase/usecase.md`.
+  aggregate's state), opposite answer to question 1. Specified in `docs/spec/usecase/purchase.md`.
+- **Product discontinuation — branch 3a, and the instance that reaches it by atomicity.** Discontinuing a
+  product unpublishes it and issues a compensating coupon to everyone who was holding it in a cart.
+  The recipients are defined by a predicate — a join through `cart_items` to `carts`, excluding
+  withdrawn users — so they cannot be named by identity, cannot be locked, and have no upper bound.
+  Decomposing the write would mean reconstructing one `Coupon` aggregate per recipient, which is the
+  write-side mirror of `docs/design/data-access-pattern.md` §3.3. The requirement that settles it is
+  that "coupons handed out while the product is still purchasable" must never be observable: the
+  coupon is compensation for losing the product, so a window in which someone holds both is wrong.
+  The product write and the bulk issuance therefore share one transaction through a CommandService.
+  **Read this against purchase creation above:** that operation also touches three aggregates and
+  still decomposes, because its rows are named by identity. The count is the same; the answer is not.
+  Two things this instance is deliberately *not*. The cart items are **not** removed — an item that
+  stays with a `discontinued` issue keeps the reason visible, and unpublication alone is branch 1 by
+  the instance above, so removal would carry no part of the argument. And the two statements the
+  implementation uses (select recipients, then bulk insert) are **not** a departure: the criterion for
+  a set operation is that round trips do not grow with the population, not that there is exactly one
+  statement. Splitting is forced by [ADR-0037](0037-uuidv7-identifiers.md), which puts key generation
+  in the domain. Specified in `docs/spec/usecase/product.md`.
+  **This instance answers both questions yes,** which is why one branch could carry it alone for so
+  long. Its rows are named by a predicate, so branch 3b would admit it on its own; the product write is
+  what makes branch 3a the settling reason. Read it against the promotional issuance below, which
+  answers only 3b.
+
+- **Promotional bulk issuance — branch 3b, and the instance that reaches it without atomicity.**
+  Issuing one promotional coupon to every user who has not withdrawn writes `coupons` and nothing else.
+  No second aggregate is written, so branch 3a never triggers: there is no intermediate state spanning
+  two aggregates for an observer to catch, and no part of this operation must be immediate. It still
+  cannot decompose. The recipients are defined by a predicate over `users`, so they cannot be named by
+  identity, cannot be locked, and have no upper bound; expressing the write as load-mutate-save would
+  mean constructing one `Coupon` per recipient and issuing one round trip per recipient. That is branch
+  3b, and it is the whole reason this operation is a CommandService.
+  **Read this against the discontinuation above:** both issue coupons in bulk by predicate, and only one
+  of them widens a transaction boundary. The pair is what separates the two questions — "must these
+  writes commit together" and "can these rows be named" — that a single branch 3 used to answer at once.
+  Two things this instance is deliberately *not*. It does **not** record the distribution: nothing marks
+  that a campaign ran, so running the operation twice issues to everyone twice. Where discontinuation
+  has `IsDiscontinued` as a natural re-entry guard, this has none, and the duplicate-run defence is the
+  caller's `Idempotency-Key` alone. And the recipient cap is **not** a domain invariant — it is an
+  application policy checked in the usecase before the write, so the CommandService still enforces no
+  condition the domain did not author ([ADR-0032](0032-lightweight-cqrs.md) § Derivation). Decided in
+  [ADR-0114](0114-predicate-defined-set-writes-on-commandservice.md); specified in
+  `docs/spec/usecase/coupon.md`.
+
+- **Coupon redemption — branch 1, and the lock is on a row this transaction writes.** Applying one
+  coupon at checkout writes both `purchases` and `coupons`, and a state where the purchase is
+  confirmed at the discounted price while the coupon is still spendable must never be observable —
+  the coupon would be spent twice. That atomicity is supplied by the transaction the usecase already
+  owns, exactly as in purchase creation above: the rows are named by identity, since the caller
+  supplies the coupon id, so the write decomposes into `coupon.Repository.LockByID` +
+  `coupon.Repository.UpdateUsed` alongside `purchase.Repository.Create`.
+  **The coupon lock is not a branch-2 guard.** A guard writes nothing and holds a row against the
+  writer that would invalidate the observation; here this transaction *is* that writer, so
+  `LockByID` is the ordinary ordered pessimistic lock [ADR-0036](0036-ordered-pessimistic-row-locks.md)
+  requires before writing a row whose condition was read — the same role the product lock plays in
+  purchase creation, which is likewise not called a guard. The guard in this workflow is the
+  purchaser row, and purchase creation above already records it.
+  **Read this against the discontinuation above:** both write the coupon aggregate, and they land on
+  opposite sides of the criterion. What separates them is not how many aggregates are touched, nor how
+  important the operation is, but whether the target rows can be named — which is why the pair sits in
+  one aggregate rather than in two unrelated features. Specified in `docs/spec/usecase/purchase.md`.
 <!-- sample-api:replace-with -->
 <!-- = No instance has been recorded for this project yet. -->
 <!-- sample-api:replace-end -->
@@ -240,9 +311,12 @@ evidence that the criterion is not grounded in requirements. Rejected.
 
 ### Classifying every multi-aggregate write as CommandService
 
-Simpler to decide, but it creates an incentive to pull work that could be eventually
-consistent into synchronous transactions, contradicting this project's outbox-first design
-([ADR-0054](0054-transactional-outbox.md)). Rejected.
+Simpler to decide, but the count of aggregates a write touches says nothing about whether the
+write decomposes. Purchase creation touches three and still decomposes, because its target rows
+are named by identity and can be locked; what forbids decomposition is a target set defined by a
+predicate, which can be neither enumerated nor locked. Classifying by count would therefore admit
+a CommandService wherever widening the boundary is convenient, and a boundary that widens on
+convenience constrains nothing (§ Departure from "1 Aggregate = 1 Transaction Boundary"). Rejected.
 
 ### Treating a cross-aggregate read as needing no mechanism
 
@@ -293,7 +367,7 @@ Rejected for now; not excluded as a future evolution.
 <!-- sample-api:replace-begin -->
 - Which rows a given workflow locks, and which business rule each lock protects, is feature content
   rather than an architectural decision, so it is specified with the feature — in this repository the
-  removable sample set (`docs/spec/purchase/`, `docs/spec/user/`), referenced by path rather than
+  removable sample set (`docs/spec/usecase/purchase.md`, `docs/spec/usecase/user.md`), referenced by path rather than
   linked, because those files are deleted by `make setup-remove-sample-api` while this ADR stays.
 <!-- sample-api:replace-with -->
 <!-- = - Which rows a given workflow locks, and which business rule each lock protects, is feature content -->
@@ -301,6 +375,8 @@ Rejected for now; not excluded as a future evolution.
 <!-- sample-api:replace-end -->
 - Related: [ADR-0033](0033-system-cqrs-dml-category.md) (`system_cqrs` category that carries
   the outbox DML, outside the CQRS split); [ADR-0054](0054-transactional-outbox.md) (the
-  outbox pattern that the default decomposition path relies on);
+  outbox pattern, which addresses the dual-write anomaly between the database and an external
+  endpoint — it is how a decomposed cascade is *delivered*, not what makes decomposition
+  correct inside one database);
   [ADR-0035](0035-transaction-retry-idempotent-callers.md) (retry semantics of the single
   transaction an atomic write runs in).

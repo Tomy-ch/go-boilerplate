@@ -20,12 +20,12 @@ INSERT INTO carts (
     session_token,
     expires_at
 ) VALUES
-(
-    $1,
-    $2,
-    $3,
-    $4
-)
+    (
+        $1,
+        $2,
+        $3,
+        $4
+    )
 `
 
 type CreateCartParams struct {
@@ -44,12 +44,12 @@ type CreateCartParams struct {
 //	    session_token,
 //	    expires_at
 //	) VALUES
-//	(
-//	    $1,
-//	    $2,
-//	    $3,
-//	    $4
-//	)
+//	    (
+//	        $1,
+//	        $2,
+//	        $3,
+//	        $4
+//	    )
 func (q *Queries) CreateCart(ctx context.Context, arg *CreateCartParams) error {
 	_, err := q.db.Exec(ctx, createCart,
 		arg.ID,
@@ -69,14 +69,14 @@ INSERT INTO cart_items (
     last_seen_price,
     added_at
 ) VALUES
-(
-    $1,
-    $2,
-    $3,
-    $4,
-    $5,
-    $6
-)
+    (
+        $1,
+        $2,
+        $3,
+        $4,
+        $5,
+        $6
+    )
 `
 
 type CreateCartItemParams struct {
@@ -98,14 +98,14 @@ type CreateCartItemParams struct {
 //	    last_seen_price,
 //	    added_at
 //	) VALUES
-//	(
-//	    $1,
-//	    $2,
-//	    $3,
-//	    $4,
-//	    $5,
-//	    $6
-//	)
+//	    (
+//	        $1,
+//	        $2,
+//	        $3,
+//	        $4,
+//	        $5,
+//	        $6
+//	    )
 func (q *Queries) CreateCartItem(ctx context.Context, arg *CreateCartItemParams) error {
 	_, err := q.db.Exec(ctx, createCartItem,
 		arg.ID,
@@ -125,12 +125,12 @@ INSERT INTO carts (
     session_token,
     expires_at
 ) VALUES
-(
-    $1,
-    $2,
-    NULL,
-    $3
-)
+    (
+        $1,
+        $2,
+        NULL,
+        $3
+    )
 ON CONFLICT ON CONSTRAINT carts_user_id_unique DO UPDATE
     SET
         user_id = excluded.user_id
@@ -152,7 +152,9 @@ type CreateOwnerCartIfAbsentRow struct {
 // 一意インデックス（carts_user_id_unique）が単一文の中で裁定するため、同一ユーザーへの並行した
 // 作成が競合しても一意制約違反を上げない。存在確認と作成を分けると、その間に他の要求が作った場合に
 // 23505 でトランザクションごと中断してしまい、同じトランザクションの中では続けられなくなる。
-// 衝突時に user_id を同じ値で書き戻すのは、DO NOTHING では RETURNING が行を返さないため。
+// 衝突時に user_id を同じ値で書き戻すのは、DO NOTHING では RETURNING が行を返さないためであり、
+// あわせて DO UPDATE が衝突した行にロックを取る。返ったカートはこのトランザクションが握っているので、
+// 呼び出し側は別途ロックを取らずに触ってよい（DO NOTHING へ変えるとこの保証は失われる）。
 //
 //	INSERT INTO carts (
 //	    id,
@@ -160,12 +162,12 @@ type CreateOwnerCartIfAbsentRow struct {
 //	    session_token,
 //	    expires_at
 //	) VALUES
-//	(
-//	    $1,
-//	    $2,
-//	    NULL,
-//	    $3
-//	)
+//	    (
+//	        $1,
+//	        $2,
+//	        NULL,
+//	        $3
+//	    )
 //	ON CONFLICT ON CONSTRAINT carts_user_id_unique DO UPDATE
 //	    SET
 //	        user_id = excluded.user_id
@@ -504,14 +506,14 @@ INSERT INTO cart_items (
     last_seen_price,
     added_at
 ) VALUES
-(
-    $1,
-    $2,
-    $3,
-    $4,
-    $5,
-    $6
-)
+    (
+        $1,
+        $2,
+        $3,
+        $4,
+        $5,
+        $6
+    )
 ON CONFLICT ON CONSTRAINT cart_items_cart_id_product_id_unique DO UPDATE
     SET
         quantity = excluded.quantity,
@@ -539,14 +541,14 @@ type UpsertCartItemParams struct {
 //	    last_seen_price,
 //	    added_at
 //	) VALUES
-//	(
-//	    $1,
-//	    $2,
-//	    $3,
-//	    $4,
-//	    $5,
-//	    $6
-//	)
+//	    (
+//	        $1,
+//	        $2,
+//	        $3,
+//	        $4,
+//	        $5,
+//	        $6
+//	    )
 //	ON CONFLICT ON CONSTRAINT cart_items_cart_id_product_id_unique DO UPDATE
 //	    SET
 //	        quantity = excluded.quantity,

@@ -23,19 +23,23 @@ jobs:
 
     steps:
       - name: Harden the runner
-        uses: step-security/harden-runner@b09bb98e06d4d774595224525879c09bc6e98c40 # v2.20.1
+        uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
         with:
           egress-policy: block
-          allowed-endpoints: >
-            agent.api.stepsecurity.io:443
-            api.github.com:443
-            github.com:443
-            codeload.github.com:443
-            objects.githubusercontent.com:443
-            raw.githubusercontent.com:443
-            release-assets.githubusercontent.com:443
-            *.actions.githubusercontent.com:443
-            *.blob.core.windows.net:443
+          dns-policy: allowed-domains-only
+          collect-process-info: false
+          enable-sudo: false
+          allowed-ips: |
+            127.0.0.100
+          allowed-domains: |
+            api.github.com
+            github.com
+            codeload.github.com
+            objects.githubusercontent.com
+            raw.githubusercontent.com
+            release-assets.githubusercontent.com
+            *.actions.githubusercontent.com
+            *.blob.core.windows.net
 
       # persist-credentials: false — nothing after checkout talks to git, and the
       # step below hands the checkout to a third-party binary.
@@ -54,8 +58,12 @@ jobs:
       # upload-sarif and comment-on-pr each cost a write scope — `security-events`
       # and `pull-requests` — handed to that binary, so both stay off and the
       # findings ride the step summary and the artifact instead.
+      # `severity-threshold` / `risk-score-threshold` do not reach the failure the
+      # action raises on the engine's own exit code (any medium+ finding), so
+      # report-only takes `continue-on-error` too — README.md § Agent Config Scan.
       - name: Scan agent configuration
-        uses: trustabl/trustabl-action@973f666d20b5fbb2e6a4511bd3846e965a08c28b # v0.4.1
+        continue-on-error: true
+        uses: trustabl/trustabl-action@471a7eeb421a56501237df4b8a014c376fc250b8 # v0.6.0
         with:
           version: v0.1.6
           rules-ref: v0.2.0

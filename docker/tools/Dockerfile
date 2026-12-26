@@ -3,13 +3,13 @@
 # 上の #checkov:skip は checkov 自身の判定からしか外れない。code scanning へは checkov.yaml の
 # 「Drop suppressed results」が落としており、片方だけでは消えない。
 # mise 本体の固定バージョン（全ツールステージ共通。bump 時はここだけ変更する）
-ARG MISE_VERSION=v2026.6.0
+ARG MISE_VERSION=v2026.12.5
 
 # ------------------------------
-# Go ツールビルダー：mise.toml のバージョン pin で Go 系ツール一式を install し、
+# Go ツールビルダー：mise の固定バージョン で Go 系ツール一式を install し、
 # バイナリだけを /out に抽出する。最終 go_tools ステージに mise 本体を残さないための中継。
 # ------------------------------
-FROM golang:1.26.6-alpine@sha256:3889b425f035be855a72fb4755265311293b6d414521f0a519d819df32222d83 AS go_tools_builder
+FROM golang:1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868 AS go_tools_builder
 
 # CGO_ENABLED=0: `go:` backend で install されるツール（mockgen）を静的バイナリにする
 ENV CGO_ENABLED=0
@@ -19,6 +19,7 @@ RUN apk add --no-cache bash ca-certificates curl git
 ARG MISE_VERSION
 ENV MISE_DATA_DIR=/root/.local/share/mise \
     MISE_CONFIG_DIR=/root/.config/mise \
+    MISE_ENV=tool \
     PATH="/root/.local/bin:/root/.local/share/mise/shims:$PATH"
 # パイプのままだとリトライ時に部分受信分が sh へ流れ込むため、ファイルへ落としてから実行する。
 RUN curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors https://mise.run -o /tmp/mise-install.sh \
@@ -27,8 +28,11 @@ RUN curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors https://mise.run -o 
     && /root/.local/bin/mise --version
 
 WORKDIR /app
-COPY mise.toml ./
-RUN mise trust mise.toml
+COPY mise.toml mise.tool.toml ./
+RUN mise trust mise.toml \
+    && mise trust mise.tool.toml \
+    && go_version="$(go env GOVERSION)" \
+    && mise link "go@${go_version#go}" "$(go env GOROOT)"
 
 # 未認証の GitHub API（60 req/hour・IP 単位）ではこの install 群を賄えず 403 になる。トークンは
 # イメージ履歴に焼き込む build-arg を避け secret で渡す（未指定なら従来どおり未認証で成立）。
@@ -61,10 +65,9 @@ RUN mkdir /out \
     && cp "$(mise which godoc-static)" /out/
 
 # ------------------------------
-# Go ツールボックス：migrate / mockgen / oapi-codegen / sqlc / trivy / actionlint / shellcheck / hadolint / gitleaks / godoc / godoc-static を mise.toml のバージョンで提供
-# Go ランタイムは golang 公式 base image を使用（mise.toml の go 値と `make sync-go-version` で同期）
+# Go ツールボックス：migrate / mockgen / oapi-codegen / sqlc / trivy / actionlint / shellcheck / hadolint / gitleaks / godoc / godoc-static を mise の固定バージョンで提供
 # ------------------------------
-FROM golang:1.26.6-alpine@sha256:3889b425f035be855a72fb4755265311293b6d414521f0a519d819df32222d83 AS go_tools
+FROM golang:1.27.5-alpine3.24@sha256:73ccbb50bd7aee45389a12248d61e76f144a841429551fd6208201b535b09868 AS go_tools
 
 RUN apk add --no-cache \
     bash \
@@ -72,7 +75,6 @@ RUN apk add --no-cache \
     make \
     postgresql-client
 
-# go_tools_builder からツールのバイナリだけを取り込む（mise 本体や install キャッシュは含まない）
 COPY --from=go_tools_builder /out/ /usr/local/bin/
 
 WORKDIR /app
@@ -84,12 +86,12 @@ ENTRYPOINT []
 CMD []
 
 # ------------------------------
-# Node ツールボックス：redocly / markdownlint-cli2 / pnpm を mise.toml のバージョンで提供
+# Node ツールボックス
 # Node ランタイムは公式 node:X.Y-alpine（musl 対応のプリビルド）を使用。
 # mise の Node ビルドは alpine 上でソースコンパイルを要求するため、ここでは公式 base に頼る。
 # 補助スクリプトが依存するパッケージを pnpm でローカル node_modules にインストールしておく
 # ------------------------------
-FROM node:24.19.0-alpine@sha256:d32cdf619f63fe0471182d08996dd516c6275bb5fd31ae06e55a570bd9e1ad43 AS node_tools
+FROM node:24.22.1-alpine@sha256:06d7adf3e0ef61a13f1d28682726366f97a15aa1888c934d3ecec86c33918b53 AS node_tools
 
 RUN apk add --no-cache \
     bash \
@@ -101,6 +103,7 @@ RUN apk add --no-cache \
 ARG MISE_VERSION
 ENV MISE_DATA_DIR=/root/.local/share/mise \
     MISE_CONFIG_DIR=/root/.config/mise \
+    MISE_ENV=tool \
     PATH="/root/.local/bin:/root/.local/share/mise/shims:$PATH"
 RUN curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors https://mise.run -o /tmp/mise-install.sh \
     && MISE_VERSION=${MISE_VERSION} sh /tmp/mise-install.sh \
@@ -108,10 +111,13 @@ RUN curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors https://mise.run -o 
     && /root/.local/bin/mise --version
 
 WORKDIR /app
-COPY mise.toml ./
-RUN mise trust mise.toml
+COPY mise.toml mise.tool.toml ./
+RUN mise trust mise.toml \
+    && mise trust mise.tool.toml \
+    && node_version="$(node --version)" \
+    && mise link "node@${node_version#v}" /usr/local
 
-# install 対象は npm backend だが、mise は対象に関わらず mise.toml 全体を解決するため GitHub を引く。
+# install 対象は npm backend だが、mise は対象に関わらず 両方の mise 設定を解決するため GitHub を引く。
 RUN --mount=type=secret,id=github_token \
     github_token="$(cat /run/secrets/github_token 2>/dev/null || true)"; \
     if [ -n "$github_token" ]; then export GITHUB_TOKEN="$github_token"; fi; \
@@ -121,26 +127,11 @@ RUN --mount=type=secret,id=github_token \
     && mise install npm:pnpm \
     && rm -rf /root/.cache /root/.npm
 
-# scripts の依存を in-tree（/app/scripts/node_modules）へ install する。補助スクリプト
-# （TypeScript）は同じ場所の tsx / vitest で実行・検査する。
-#
-# 以降の pnpm install は、依存ライフサイクルスクリプトの実行可否を各 package の
-# pnpm-workspace.yaml が宣言する（strictDepBuilds + allowBuilds）。宣言に無い依存が script を
+# 以降の pnpm install は、依存ライフサイクルスクリプトの実行可否を
+# scripts/pnpm-workspace.yaml が宣言する（strictDepBuilds + allowBuilds）。宣言に無い依存が script を
 # 持ち込んだ時点で install が失敗する。
 WORKDIR /app/scripts
 COPY scripts/package.json scripts/pnpm-lock.yaml scripts/pnpm-workspace.yaml ./
-RUN pnpm install --frozen-lockfile \
-    && pnpm store prune \
-    && rm -rf /root/.cache
-
-# docs-viewer の依存を in-tree（/app/docs-viewer/node_modules）へ install する。scripts とは
-# 別パッケージで、パッケージマネージャも pnpm で分かれている。
-#
-# ここで install しておくのは、compose がこのパスへ匿名ボリュームを当てて host の node_modules を
-# 隠すため。vite / rolldown はプラットフォーム別のバイナリを引くので、host（darwin）の解決結果が
-# そのままコンテナ（linux）へ見えると実行できない。
-WORKDIR /app/docs-viewer
-COPY docs-viewer/package.json docs-viewer/pnpm-lock.yaml docs-viewer/pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile \
     && pnpm store prune \
     && rm -rf /root/.cache
@@ -156,7 +147,7 @@ CMD []
 # mise の Python ビルドは python-build によるソースコンパイルが必要で時間がかかるため、ここでは公式 base に頼る。
 # mise が入れるのは uv までで、sqlfluff 本体は sha256 付きの lockfile から uv が入れる。
 # ------------------------------
-FROM python:3.14.7-slim@sha256:ce40764625a4ff50df3548277632e7f96c4e77fe75fa848aae9885476e7df5a4 AS python_tools
+FROM python:3.14.11-slim@sha256:f184ac0582d6fbb935f7398493e0e2dc0a378afb0ee0ce9fe9cf42529e419f76 AS python_tools
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
@@ -170,17 +161,18 @@ RUN apt-get update \
 ARG MISE_VERSION
 ENV PATH="/root/.local/bin:/root/.local/share/mise/shims:$PATH" \
     MISE_DATA_DIR=/root/.local/share/mise \
-    MISE_CONFIG_DIR=/root/.config/mise
+    MISE_CONFIG_DIR=/root/.config/mise \
+    MISE_ENV=tool
 RUN curl -fsSL --retry 3 --retry-delay 2 --retry-all-errors https://mise.run -o /tmp/mise-install.sh \
     && MISE_VERSION=${MISE_VERSION} sh /tmp/mise-install.sh \
     && rm /tmp/mise-install.sh \
     && /root/.local/bin/mise --version
 
 WORKDIR /app
-COPY mise.toml ./
-RUN mise trust mise.toml
+COPY mise.toml mise.tool.toml ./
+RUN mise trust mise.toml && mise trust mise.tool.toml
 
-# uv 自体が aqua:astral-sh/uv（GitHub Releases 解決）であるうえ、mise は mise.toml 全体を解決する。
+# uv 自体が aqua:astral-sh/uv（GitHub Releases 解決）であるうえ、mise は 両方の mise 設定を解決する。
 RUN --mount=type=secret,id=github_token \
     github_token="$(cat /run/secrets/github_token 2>/dev/null || true)"; \
     if [ -n "$github_token" ]; then export GITHUB_TOKEN="$github_token"; fi; \

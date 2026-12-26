@@ -1,7 +1,5 @@
 # docker
 
-English | [日本語](README.ja.md)
-
 `docker/` is the directory for **Docker-related configuration files** required for development, building, and operations.
 
 ## Directory Structure
@@ -15,7 +13,7 @@ Compose services are split into two layers, so the main checkout and any number 
 
 |Layer|compose project|Services|
 |---|---|---|
-|**infra**|`gobp-shared` (fixed name) — **one instance for every checkout**|`database` / `observability` / `garage` (+ `garage_init`) / `elasticmq`. The auxiliary services and tool runners default to the same project via `COMPOSE_PROJECT_NAME`|
+|**infra**|`gobp-shared` (fixed name) — **one instance for every checkout**|`database` / `observability` / `garage` (+ `garage_init`) / `elasticmq` / `dynamodb_local` (+ `dynamodb_init`) / `goaws`. The auxiliary services and tool runners default to the same project via `COMPOSE_PROJECT_NAME`|
 |**app**|`APP_PROJECT` — one per checkout (`gobp-app-<directory name>`, or `gobp-wt-N` while a DB slot is held)|`api_server` / `mock_auth_server`|
 
 The infra layer holds every service that can only run on a fixed host port, which is why it exists exactly once on the host.
@@ -23,15 +21,21 @@ The infra layer holds every service that can only run on a fixed host port, whic
 |File|Role|
 |---|---|
 |`docker-compose.yaml`|Definitions of all services|
-|`docker-compose.attach.yaml`|app layer override, **always** overlaid (`docker compose -f docker-compose.yaml -f docker-compose.attach.yaml`)|
+|`docker-compose.attach.yaml`|app layer override, overlaid on every app-layer invocation through `COMPOSE_APP` (`docker compose -f docker-compose.yaml -f docker-compose.attach.yaml`); the sole exception is `db-slot release`'s `down`, for the reason in [`internal/cli/dbslot/README.md`](../internal/cli/dbslot/README.md)|
 
-`docker-compose.attach.yaml` publishes the `api_server` host ports as `${API_HOST_PORT:-8080}` / `${DLV_HOST_PORT:-2345}` / `${PPROF_HOST_PORT:-6060}`, narrows `depends_on` to `mock_auth_server` alone (the infra layer is already up), and points the app at the shared infra by overriding `DB_HOST=host.docker.internal` / `DB_NAME=${DB_NAME_LOCAL:-local}` / `ENDPOINT_OTLP=http://host.docker.internal:4318` / `ENDPOINT_OBJECT_STORAGE=http://host.docker.internal:3900` / `AUTH_ISSUER=http://localhost:${MOCK_AUTH_HOST_PORT:-2010}/default`. The provider needs no matching override: it derives the issuer from the `Host` it was reached through.
+`docker-compose.attach.yaml` publishes the `api_server` host ports as `${API_HOST_PORT:-8080}` / `${DLV_HOST_PORT:-2345}` / `${PPROF_HOST_PORT:-6060}`, narrows `depends_on` to `mock_auth_server` alone (the infra layer is already up), and points the app at the shared infra by overriding `DB_HOST=host.docker.internal` / `DB_NAME=${DB_LOCAL:?…}` / `ENDPOINT_OTLP=http://host.docker.internal:4318` / `ENDPOINT_OBJECT_STORAGE=http://host.docker.internal:3900` / `AUTH_ISSUER=${AUTH_ISSUER:?…}`. The provider needs no matching override: it derives the issuer from the `Host` it was reached through. `AUTH_ISSUER`, `DB_NAME` and the Realtime Delivery names (`REALTIME_TOPIC` / `REALTIME_QUEUE_PREFIX` / `REALTIME_TABLE_SUFFIX`) are demanded rather than defaulted (`${VAR:?…}`) because `db-slot env` owns their values whether or not a slot is held — see [`docs/maintenance/db-worktree-pool.md`](../docs/maintenance/db-worktree-pool.md).
 
 |Purpose|Reference|
 |---|---|
 |Layer variables (`INFRA_PROJECT` / `APP_PROJECT` / `COMPOSE_INFRA` / `COMPOSE_APP`)|[`.makefiles/docker/compose.mk`](../.makefiles/docker/compose.mk)|
 |Local development topology as a whole|[`docs/maintenance/local-environment.md`](../docs/maintenance/local-environment.md)|
 |Slot assignment of host ports / DB names|[`docs/maintenance/db-worktree-pool.md`](../docs/maintenance/db-worktree-pool.md)|
+
+Setting `LOCAL_SIGN_IN=1` adds `docker-compose.local-sign-in.yaml` to the app stack and publishes the
+dedicated HTTPS entry point on an allocated loopback port. The required certificate and public-key
+mounts apply only when the overlay is selected. The
+[local BFF sign-in guide](../docs/maintenance/local-environment.md#local-bff-sign-in) owns the
+configuration and start/stop instructions.
 
 ## Service Overview
 
@@ -48,6 +52,9 @@ The following table maps services defined in docker-compose.yaml to their corres
 |`garage`|infra|`dxflrs/garage`|3900, 3902|S3-compatible object storage (S3 API / Web API)|
 |`garage_init`|infra|`docker/garage/Dockerfile`|-|One-shot provisioning of the garage layout / bucket / access key / website access (idempotent)|
 |`elasticmq`|infra|`softwaremill/elasticmq-native`|9324|SQS-compatible message broker (local development; tests use an in-process fake)|
+|`dynamodb_init`|infra|`amazon/dynamodb-local`|-|One-shot ownership fix of the `dynamodb_data` volume so `dynamodb_local` can stay non-root (idempotent; ordered by `depends_on`)|
+|`dynamodb_local`|infra|`amazon/dynamodb-local`|8000|DynamoDB-compatible store for Realtime Delivery (EventLog / StreamTicket / InstanceLease) in local development (`-sharedDb`, persisted in the `dynamodb_data` volume)|
+|`goaws`|infra|`admiralpiett/goaws` (config: `docker/goaws/goaws.yaml`)|4100|SNS / SQS emulator dedicated to Realtime Delivery's instance fan-out; the worker-side outbox queue stays on `elasticmq`|
 
 The app layer host ports are the ones a DB slot shifts (`8080+N` / `2010+N` / `2345+N` / `6060+N`); the container-internal ports never move.
 
@@ -63,9 +70,8 @@ The app layer host ports are the ones a DB slot shifts (`8080+N` / `2010+N` / `2
 |Service|Dockerfile / Image|Description|
 |---|---|---|
 |`go_tool_runner`|`docker/tools/Dockerfile` (target: `go_tools`)|Go code generation / linting / security / documentation tools ([list](tools/README.md#go_tools))|
-|`node_tool_runner`|`docker/tools/Dockerfile` (target: `node_tools`)|OpenAPI bundling, Markdown / commit linting, portal build ([list](tools/README.md#node_tools))|
+|`node_tool_runner`|`docker/tools/Dockerfile` (target: `node_tools`)|OpenAPI bundling, Markdown / commit linting, script tests ([list](tools/README.md#node_tools))|
 |`python_tool_runner`|`docker/tools/Dockerfile` (target: `python_tools`)|SQL linting ([list](tools/README.md#python_tools))|
-|`er_diagram_generator`|`schemaspy/schemaspy`|ER diagram generation (SchemaSpy)|
 
 ## server
 
@@ -123,14 +129,22 @@ product images straight from the object storage, the way a CDN fronts S3 in prod
 
 SQS-compatible broker for local development (tests use an in-process fake instead). Only `elasticmq.conf` lives here; the queues and their DLQ redrive policy are read from it at startup, so there is no one-shot provisioning container. ElasticMQ does not expand environment variables, so the queue names are literal in that file — [`env/README.md`](../env/README.md) records which `*_QUEUE_URL` they pair with.
 
+## goaws
+
+SNS / SQS emulator for local development, used only by Realtime Delivery's instance fan-out ([`docs/design/realtime-delivery.md`](../docs/design/realtime-delivery.md)); the worker-side outbox queue stays on `elasticmq`. Only `goaws.yaml` lives here, and it fixes the port, region and account id — `000000000000`, the same account the ElasticMQ queue URLs carry, so every local ARN names one account. Topics and queues are not pre-declared: the application creates them at runtime, and that runtime creation is itself what `make realtime-smoke` verifies. `make realtime-smoke` is the authority on what the pinned GoAWS accepts — re-run it after bumping the image. At the pinned version the one call it refuses is the `Policy` queue attribute (`InvalidParameterValue` on both `SetQueueAttributes` and `CreateQueue`), so the local adapter has to skip the queue policy that production sets.
+
 ## mock-auth-server
 
 Development OIDC provider. Nothing is built here — the service runs the upstream `ghcr.io/navikt/mock-oauth2-server` image, digest-pinned in [`images-pin.toml`](images-pin.toml), so this directory holds only the configuration handed to it.
 
 - `config.json` is mounted read-only at `/etc/mock-oauth2-server/config.json` and passed via `JSON_CONFIG_PATH`. It declares the whole token contract: the `issuerId` (which becomes both the issuer's path segment and the JWKS `kid`), the `at+jwt` type header the resource server requires (RFC 9068), the `aud` / `azp` pair that lets one claim set satisfy both the resource server and an OIDC client (see [`docs/design/auth.md`](../docs/design/auth.md) § 3.3.1), and `${subject}`, which resolves to the login form's — or the password grant's — `username` and becomes the `sub` claim
 - The internal port is always `4000` (`SERVER_PORT`); the process runs as a non-root UID from the upstream image
-- The issuer is derived from the `Host` of the request that minted the token, so nothing has to declare it here — a token taken through the published host port carries an `iss` matching `AUTH_ISSUER`. `docker-compose.attach.yaml` only has to keep the API's `AUTH_ISSUER` on the slot's port
+- The issuer is derived from the `Host` of the request that minted the token, so nothing has to declare it here — a token taken through the published host port carries an `iss` matching `AUTH_ISSUER`. `docker-compose.attach.yaml` only has to pass the API the `AUTH_ISSUER` that `db-slot env` resolves for the slot's port
 - Signing keys are generated at startup rather than checked in, so tokens are not reproducible across restarts. Nothing depends on them being reproducible: the resource server resolves keys from the JWKS at runtime, and the fixed keys the JWKS rotation test needs are its own (`internal/integration/testdata/`)
+
+## schemacrawler
+
+Image that renders the database schema as one HTML page. It is not a compose service: `make gen-db-schema` (local, into the untracked `docs/db-schema/`) and `make gen-db-schema-pages-ci` (GitHub Pages) build it, then run it on the network of the database they read.
 
 ## database
 
@@ -141,15 +155,6 @@ Stores DB initialization SQL files.
 - Executed via `docker-entrypoint-initdb.d` on PostgreSQL container startup
 - Executed in order of filename numeric prefix (e.g., `001-...`, `002-...`)
 - DDL (table definitions) should not be placed here; use `database/migrations/` instead
-
-### schemaspy
-
-Connection configuration for the ER diagram generator (SchemaSpy).
-
-|File|Purpose|
-|---|---|
-|`schemaspy.properties`|Local environment (host: `database`)|
-|`schemaspy-ci.properties`|CI environment (host: `localhost`)|
 
 ### sqlfluff
 

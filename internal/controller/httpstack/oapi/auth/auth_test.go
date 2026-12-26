@@ -13,15 +13,57 @@ import (
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 	"go-boilerplate/pkg/xerrors"
 
+	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/getkin/kin-openapi/openapi3filter"
+	"github.com/getkin/kin-openapi/routers" // sample-api:line
 	"github.com/labstack/echo/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 )
 
+// apiKeyScheme は、query の apiKey として宣言された securityScheme（StreamTicket と同じ形）です。
+var apiKeyScheme = &openapi3.SecurityScheme{Type: "apiKey", In: "query", Name: "ticket"}
+
 // ctxKeyForTest は、バリデータが渡す context を識別するためのテスト用キーです。
 type ctxKeyForTest struct{}
+
+// stubScheme は、dispatch の検証に使う SchemeAuthenticator です。
+type stubScheme struct {
+	name   string
+	err    error
+	called *bool
+}
+
+// sample-api:begin
+func Test_isRegistrationStatusOperation(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("登録状態照会の操作だけに一致する", func(t *testing.T) {
+			t.Parallel()
+			input := &openapi3filter.RequestValidationInput{
+				Route: &routers.Route{Operation: &openapi3.Operation{OperationID: "GetUsersMeRegistrationStatus"}},
+			}
+			assert.True(t, isRegistrationStatusOperation(input))
+		})
+	})
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("ルートを特定できなければ一致しない", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, isRegistrationStatusOperation(&openapi3filter.RequestValidationInput{}))
+		})
+		t.Run("操作を特定できなければ一致しない", func(t *testing.T) {
+			t.Parallel()
+			input := &openapi3filter.RequestValidationInput{Route: &routers.Route{}}
+			assert.False(t, isRegistrationStatusOperation(input))
+		})
+	})
+}
+
+// sample-api:end
 
 func TestNewAuthenticator(t *testing.T) {
 	t.Parallel()
@@ -38,7 +80,8 @@ func TestNewAuthenticator(t *testing.T) {
 			m.EXPECT().Authenticate(gomock.Any(), gomock.Any()).Return(want, nil)
 			mr.EXPECT().Resolve(gomock.Any(), gomock.Any()).Return(want, nil)
 
-			fn := NewAuthenticator(m, mr)
+			fn, err := NewAuthenticator(m, mr, nil)
+			require.NoError(t, err)
 
 			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
 			req.Header.Set("Authorization", "Bearer user123")
@@ -46,12 +89,74 @@ func TestNewAuthenticator(t *testing.T) {
 
 			in := &openapi3filter.AuthenticationInput{RequestValidationInput: &openapi3filter.RequestValidationInput{Request: req}}
 
-			err := fn(context.Background(), in)
+			err = fn(context.Background(), in)
 			require.NoError(t, err)
 
 			got, ok := ctxhelper.GetAuthn(req.Context())
 			assert.True(t, ok)
 			assert.Equal(t, want.Subject(), got.Subject())
+		})
+
+		t.Run("登録スキームを宣言したoperationではアイデンティティ解決を行わない", func(t *testing.T) {
+			t.Parallel()
+			ctrl := gomock.NewController(t)
+			m := mock_auth.NewMockAuthenticator(ctrl)
+			// 解決器に EXPECT を置かないことで「呼ばれない」ことを固定する。
+			mr := mock_auth.NewMockIdentityResolver(ctrl)
+			want, _ := authbd.New("user123", "mock", nil, nil)
+			m.EXPECT().Authenticate(gomock.Any(), gomock.Any()).Return(want, nil)
+
+			fn, err := NewAuthenticator(m, mr, nil)
+			require.NoError(t, err)
+
+			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
+			req.Header.Set("Authorization", "Bearer user123")
+			req = req.WithContext(ctxhelper.WithAuthn(req.Context()))
+
+			in := &openapi3filter.AuthenticationInput{
+				RequestValidationInput: &openapi3filter.RequestValidationInput{Request: req},
+				SecuritySchemeName:     SchemeBearerRegistration,
+			}
+
+			err = fn(context.Background(), in)
+			require.NoError(t, err)
+
+			got, ok := ctxhelper.GetAuthn(req.Context())
+			assert.True(t, ok)
+			assert.Equal(t, want.Subject(), got.Subject())
+			assert.False(t, got.HasUserID())
+		})
+
+		t.Run("登録スキーム以外のoperationではアイデンティティ解決を行う", func(t *testing.T) {
+			t.Parallel()
+			ctrl := gomock.NewController(t)
+			m := mock_auth.NewMockAuthenticator(ctrl)
+			mr := mock_auth.NewMockIdentityResolver(ctrl)
+			want, _ := authbd.New("user123", "mock", nil, nil)
+			resolved, rerr := want.WithUserID(uuidtestkit.NewTestFromSalt(t, "scheme_resolved"))
+			require.NoError(t, rerr)
+			m.EXPECT().Authenticate(gomock.Any(), gomock.Any()).Return(want, nil)
+			// 解決の免除が登録スキーム以外へ漏れていないことを、対照として固定する。
+			mr.EXPECT().Resolve(gomock.Any(), gomock.Any()).Return(resolved, nil)
+
+			fn, err := NewAuthenticator(m, mr, nil)
+			require.NoError(t, err)
+
+			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
+			req.Header.Set("Authorization", "Bearer user123")
+			req = req.WithContext(ctxhelper.WithAuthn(req.Context()))
+
+			in := &openapi3filter.AuthenticationInput{
+				RequestValidationInput: &openapi3filter.RequestValidationInput{Request: req},
+				SecuritySchemeName:     "BearerAuth",
+			}
+
+			err = fn(context.Background(), in)
+			require.NoError(t, err)
+
+			got, ok := ctxhelper.GetAuthn(req.Context())
+			assert.True(t, ok)
+			assert.True(t, got.HasUserID())
 		})
 
 		t.Run("AuthenticateとResolveがバリデータの引数ではなくリクエストのcontextを受け取る", func(t *testing.T) {
@@ -72,24 +177,83 @@ func TestNewAuthenticator(t *testing.T) {
 					assert.Equal(t, req.Context(), ctx)
 					assert.NotEqual(t, validatorCtx, ctx)
 					return want, nil
-				})
+				},
+			)
 			mr.EXPECT().Resolve(gomock.Any(), gomock.Any()).DoAndReturn(
 				func(ctx context.Context, _ *authbd.Authn) (*authbd.Authn, error) {
 					assert.Equal(t, req.Context(), ctx)
 					return want, nil
-				})
+				},
+			)
 
-			fn := NewAuthenticator(m, mr)
+			fn, err := NewAuthenticator(m, mr, nil)
+			require.NoError(t, err)
 
 			in := &openapi3filter.AuthenticationInput{RequestValidationInput: &openapi3filter.RequestValidationInput{Request: req}}
 
-			err := fn(validatorCtx, in)
+			err = fn(validatorCtx, in)
 			require.NoError(t, err)
+		})
+
+		t.Run("宣言されたschemeの認証器があればそれへ委譲しBearer経路を通らない", func(t *testing.T) {
+			t.Parallel()
+			ctrl := gomock.NewController(t)
+			m := mock_auth.NewMockAuthenticator(ctrl)
+			mr := mock_auth.NewMockIdentityResolver(ctrl)
+			called := false
+			fn, err := NewAuthenticator(m, mr, []SchemeAuthenticator{stubScheme{name: "StreamTicket", called: &called}})
+			require.NoError(t, err)
+
+			in := newSchemeInput(t, "StreamTicket", apiKeyScheme)
+			require.NoError(t, fn(context.Background(), in))
+
+			assert.True(t, called)
+			require.NoError(t, ctxhelper.AuthnFailure(in.RequestValidationInput.Request.Context()))
+		})
+
+		t.Run("同じ形の別名schemeは名前で取り違えずそれぞれの認証器へ委譲する", func(t *testing.T) {
+			t.Parallel()
+			ctrl := gomock.NewController(t)
+			m := mock_auth.NewMockAuthenticator(ctrl)
+			mr := mock_auth.NewMockIdentityResolver(ctrl)
+			calledA, calledB := false, false
+			fn, err := NewAuthenticator(m, mr, []SchemeAuthenticator{
+				stubScheme{name: "StreamTicket", called: &calledA},
+				stubScheme{name: "OtherTicket", called: &calledB},
+			})
+			require.NoError(t, err)
+
+			require.NoError(t, fn(context.Background(), newSchemeInput(t, "OtherTicket", apiKeyScheme)))
+
+			assert.False(t, calledA)
+			assert.True(t, calledB)
 		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		// sample-api:begin
+		t.Run("照会専用スキームを別の操作に宣言しても本人解決を省略できない", func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			fn, err := NewAuthenticator(mock_auth.NewMockAuthenticator(ctrl), mock_auth.NewMockIdentityResolver(ctrl), nil)
+			require.NoError(t, err)
+			req := httptest.NewRequestWithContext(ctxhelper.WithAuthn(t.Context()), http.MethodGet, "/v1/users/me", nil)
+			req.Header.Set("Authorization", "Bearer user123")
+			input := &openapi3filter.AuthenticationInput{
+				RequestValidationInput: &openapi3filter.RequestValidationInput{
+					Request: req,
+					Route:   &routers.Route{Operation: &openapi3.Operation{OperationID: "GetUsersMe"}},
+				},
+				SecuritySchemeName: SchemeBearerRegistrationStatus,
+			}
+
+			require.ErrorIs(t, fn(t.Context(), input), ErrUnauthorizedSchemeUnsupported)
+			require.ErrorIs(t, ctxhelper.AuthnFailure(req.Context()), ErrUnauthorizedSchemeUnsupported)
+		})
+		// sample-api:end
 
 		t.Run("Authnスロットが未仕込みの場合、ErrAuthnSlotNotFoundを返す", func(t *testing.T) {
 			t.Parallel()
@@ -100,13 +264,14 @@ func TestNewAuthenticator(t *testing.T) {
 			m.EXPECT().Authenticate(gomock.Any(), gomock.Any()).Return(want, nil)
 			mr.EXPECT().Resolve(gomock.Any(), gomock.Any()).Return(want, nil)
 
-			fn := NewAuthenticator(m, mr)
+			fn, err := NewAuthenticator(m, mr, nil)
+			require.NoError(t, err)
 
 			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
 			req.Header.Set("Authorization", "Bearer user123")
 			in := &openapi3filter.AuthenticationInput{RequestValidationInput: &openapi3filter.RequestValidationInput{Request: req}}
 
-			err := fn(context.Background(), in)
+			err = fn(context.Background(), in)
 			require.ErrorIs(t, err, ErrAuthnSlotNotFound)
 			var he *echo.HTTPError
 			require.ErrorAs(t, err, &he)
@@ -120,13 +285,14 @@ func TestNewAuthenticator(t *testing.T) {
 			mr := mock_auth.NewMockIdentityResolver(ctrl)
 			m.EXPECT().Authenticate(gomock.Any(), gomock.Any()).Return(nil, xerrors.Wrap(apperror.ErrUnauthenticated, "invalid token"))
 
-			fn := NewAuthenticator(m, mr)
+			fn, err := NewAuthenticator(m, mr, nil)
+			require.NoError(t, err)
 
 			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
 			req.Header.Set("Authorization", "Bearer tok")
 			in := &openapi3filter.AuthenticationInput{RequestValidationInput: &openapi3filter.RequestValidationInput{Request: req}}
 
-			err := fn(context.Background(), in)
+			err = fn(context.Background(), in)
 			require.ErrorIs(t, err, ErrUnauthorizedInvalidToken)
 			var he *echo.HTTPError
 			require.ErrorAs(t, err, &he)
@@ -140,13 +306,14 @@ func TestNewAuthenticator(t *testing.T) {
 			mr := mock_auth.NewMockIdentityResolver(ctrl)
 			m.EXPECT().Authenticate(gomock.Any(), gomock.Any()).Return(nil, xerrors.Wrap(apperror.ErrUnavailable, "jwks unavailable"))
 
-			fn := NewAuthenticator(m, mr)
+			fn, err := NewAuthenticator(m, mr, nil)
+			require.NoError(t, err)
 
 			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
 			req.Header.Set("Authorization", "Bearer tok")
 			in := &openapi3filter.AuthenticationInput{RequestValidationInput: &openapi3filter.RequestValidationInput{Request: req}}
 
-			err := fn(context.Background(), in)
+			err = fn(context.Background(), in)
 			var he *echo.HTTPError
 			require.ErrorAs(t, err, &he)
 			assert.Equal(t, http.StatusServiceUnavailable, he.Code)
@@ -162,13 +329,14 @@ func TestNewAuthenticator(t *testing.T) {
 			m.EXPECT().Authenticate(gomock.Any(), gomock.Any()).Return(want, nil)
 			mr.EXPECT().Resolve(gomock.Any(), gomock.Any()).Return(nil, xerrors.Wrap(apperror.ErrCanceled, "client gone"))
 
-			fn := NewAuthenticator(m, mr)
+			fn, err := NewAuthenticator(m, mr, nil)
+			require.NoError(t, err)
 
 			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
 			req.Header.Set("Authorization", "Bearer tok")
 			in := &openapi3filter.AuthenticationInput{RequestValidationInput: &openapi3filter.RequestValidationInput{Request: req}}
 
-			err := fn(context.Background(), in)
+			err = fn(context.Background(), in)
 			var he *echo.HTTPError
 			require.ErrorAs(t, err, &he)
 			assert.Equal(t, 499, he.Code)
@@ -182,13 +350,14 @@ func TestNewAuthenticator(t *testing.T) {
 			mr := mock_auth.NewMockIdentityResolver(ctrl)
 			m.EXPECT().Authenticate(gomock.Any(), gomock.Any()).Return(nil, xerrors.New("bad"))
 
-			fn := NewAuthenticator(m, mr)
+			fn, err := NewAuthenticator(m, mr, nil)
+			require.NoError(t, err)
 
 			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
 			req.Header.Set("Authorization", "Bearer tok")
 			in := &openapi3filter.AuthenticationInput{RequestValidationInput: &openapi3filter.RequestValidationInput{Request: req}}
 
-			err := fn(context.Background(), in)
+			err = fn(context.Background(), in)
 			var he *echo.HTTPError
 			require.ErrorAs(t, err, &he)
 			assert.Equal(t, http.StatusInternalServerError, he.Code)
@@ -200,12 +369,13 @@ func TestNewAuthenticator(t *testing.T) {
 			m := mock_auth.NewMockAuthenticator(ctrl)
 			mr := mock_auth.NewMockIdentityResolver(ctrl)
 
-			fn := NewAuthenticator(m, mr)
+			fn, err := NewAuthenticator(m, mr, nil)
+			require.NoError(t, err)
 
 			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
 			in := &openapi3filter.AuthenticationInput{RequestValidationInput: &openapi3filter.RequestValidationInput{Request: req}}
 
-			err := fn(context.Background(), in)
+			err = fn(context.Background(), in)
 			require.ErrorIs(t, err, ErrUnauthorizedTokenNotProvided)
 		})
 
@@ -216,13 +386,14 @@ func TestNewAuthenticator(t *testing.T) {
 			mr := mock_auth.NewMockIdentityResolver(ctrl)
 			m.EXPECT().Authenticate(gomock.Any(), gomock.Any()).Return(nil, nil)
 
-			fn := NewAuthenticator(m, mr)
+			fn, err := NewAuthenticator(m, mr, nil)
+			require.NoError(t, err)
 
 			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
 			req.Header.Set("Authorization", "Bearer tok")
 			in := &openapi3filter.AuthenticationInput{RequestValidationInput: &openapi3filter.RequestValidationInput{Request: req}}
 
-			err := fn(context.Background(), in)
+			err = fn(context.Background(), in)
 			require.ErrorIs(t, err, ErrUnauthorizedTokenNotProvided)
 		})
 
@@ -233,14 +404,15 @@ func TestNewAuthenticator(t *testing.T) {
 			mr := mock_auth.NewMockIdentityResolver(ctrl)
 			m.EXPECT().Authenticate(gomock.Any(), gomock.Any()).Return(nil, xerrors.Wrap(apperror.ErrUnauthenticated, "bad"))
 
-			fn := NewAuthenticator(m, mr)
+			fn, err := NewAuthenticator(m, mr, nil)
+			require.NoError(t, err)
 
 			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
 			req.Header.Set("Authorization", "Bearer tok")
 			req = req.WithContext(ctxhelper.WithAuthn(req.Context()))
 			in := &openapi3filter.AuthenticationInput{RequestValidationInput: &openapi3filter.RequestValidationInput{Request: req}}
 
-			err := fn(context.Background(), in)
+			err = fn(context.Background(), in)
 			require.ErrorIs(t, err, ErrUnauthorizedInvalidToken)
 			assert.Equal(t, err, ctxhelper.AuthnFailure(req.Context()))
 		})
@@ -255,14 +427,15 @@ func TestNewAuthenticator(t *testing.T) {
 			mr.EXPECT().Resolve(gomock.Any(), gomock.Any()).
 				Return(nil, xerrors.Wrap(apperror.ErrUnavailable, "database is down"))
 
-			fn := NewAuthenticator(m, mr)
+			fn, err := NewAuthenticator(m, mr, nil)
+			require.NoError(t, err)
 
 			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
 			req.Header.Set("Authorization", "Bearer tok")
 			req = req.WithContext(ctxhelper.WithAuthn(req.Context()))
 			in := &openapi3filter.AuthenticationInput{RequestValidationInput: &openapi3filter.RequestValidationInput{Request: req}}
 
-			err := fn(context.Background(), in)
+			err = fn(context.Background(), in)
 			require.Error(t, err)
 
 			recorded := ctxhelper.AuthnFailure(req.Context())
@@ -279,15 +452,90 @@ func TestNewAuthenticator(t *testing.T) {
 			m := mock_auth.NewMockAuthenticator(ctrl)
 			mr := mock_auth.NewMockIdentityResolver(ctrl)
 
-			fn := NewAuthenticator(m, mr)
+			fn, err := NewAuthenticator(m, mr, nil)
+			require.NoError(t, err)
 
 			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
 			req = req.WithContext(ctxhelper.WithAuthn(req.Context()))
 			in := &openapi3filter.AuthenticationInput{RequestValidationInput: &openapi3filter.RequestValidationInput{Request: req}}
 
-			err := fn(context.Background(), in)
+			err = fn(context.Background(), in)
 			require.ErrorIs(t, err, ErrUnauthorizedTokenNotProvided)
 			assert.NoError(t, ctxhelper.AuthnFailure(req.Context()))
+		})
+
+		t.Run("宣言が無ければBearer経路へ落ちticketの認証器は呼ばれない", func(t *testing.T) {
+			t.Parallel()
+			ctrl := gomock.NewController(t)
+			m := mock_auth.NewMockAuthenticator(ctrl)
+			mr := mock_auth.NewMockIdentityResolver(ctrl)
+			called := false
+			fn, err := NewAuthenticator(m, mr, []SchemeAuthenticator{stubScheme{name: "StreamTicket", called: &called}})
+			require.NoError(t, err)
+
+			in := newSchemeInput(t, "", nil)
+			in.RequestValidationInput.Request.Header.Set("Authorization", "")
+			err = fn(context.Background(), in)
+
+			require.ErrorIs(t, err, ErrUnauthorizedTokenNotProvided)
+			assert.False(t, called)
+		})
+
+		t.Run("委譲先が失敗すれば失敗をスロットへ記録し401を返す", func(t *testing.T) {
+			t.Parallel()
+			ctrl := gomock.NewController(t)
+			m := mock_auth.NewMockAuthenticator(ctrl)
+			mr := mock_auth.NewMockIdentityResolver(ctrl)
+			want := xerrors.Wrap(apperror.ErrUnauthenticated, "ticket is unknown")
+			fn, err := NewAuthenticator(m, mr, []SchemeAuthenticator{stubScheme{name: "StreamTicket", err: want}})
+			require.NoError(t, err)
+
+			in := newSchemeInput(t, "StreamTicket", apiKeyScheme)
+			err = fn(context.Background(), in)
+
+			require.ErrorIs(t, err, want)
+			requireHTTPStatus(t, err, http.StatusUnauthorized)
+			require.ErrorIs(t, ctxhelper.AuthnFailure(in.RequestValidationInput.Request.Context()), want)
+		})
+
+		t.Run("委譲先の依存不達は503のまま返す", func(t *testing.T) {
+			t.Parallel()
+			ctrl := gomock.NewController(t)
+			m := mock_auth.NewMockAuthenticator(ctrl)
+			mr := mock_auth.NewMockIdentityResolver(ctrl)
+			fn, err := NewAuthenticator(m, mr, []SchemeAuthenticator{stubScheme{name: "StreamTicket", err: apperror.ErrUnavailable}})
+			require.NoError(t, err)
+
+			err = fn(context.Background(), newSchemeInput(t, "StreamTicket", apiKeyScheme))
+
+			requireHTTPStatus(t, err, http.StatusServiceUnavailable)
+		})
+
+		t.Run("同じschemeを担当する認証器が2つあればErrDuplicateScheme", func(t *testing.T) {
+			t.Parallel()
+			ctrl := gomock.NewController(t)
+			m := mock_auth.NewMockAuthenticator(ctrl)
+			mr := mock_auth.NewMockIdentityResolver(ctrl)
+
+			_, err := NewAuthenticator(m, mr, []SchemeAuthenticator{stubScheme{name: "StreamTicket"}, stubScheme{name: "StreamTicket"}})
+
+			require.ErrorIs(t, err, ErrDuplicateScheme)
+		})
+
+		t.Run("認証器の無いBearer以外のschemeは401で拒否し失敗を記録する", func(t *testing.T) {
+			t.Parallel()
+			ctrl := gomock.NewController(t)
+			m := mock_auth.NewMockAuthenticator(ctrl)
+			mr := mock_auth.NewMockIdentityResolver(ctrl)
+			fn, err := NewAuthenticator(m, mr, nil)
+			require.NoError(t, err)
+
+			in := newSchemeInput(t, "StreamTicket", apiKeyScheme)
+			err = fn(context.Background(), in)
+
+			require.ErrorIs(t, err, ErrUnauthorizedSchemeUnsupported)
+			requireHTTPStatus(t, err, http.StatusUnauthorized)
+			require.ErrorIs(t, ctxhelper.AuthnFailure(in.RequestValidationInput.Request.Context()), ErrUnauthorizedSchemeUnsupported)
 		})
 	})
 }
@@ -312,7 +560,7 @@ func Test_authExtractor(t *testing.T) {
 			req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/", nil)
 			req.Header.Set("Authorization", "Bearer tok")
 
-			got, err := authExtractor(context.Background(), req, m, mr)
+			got, err := authExtractor(context.Background(), req, m, mr, true)
 			require.NoError(t, err)
 			require.NotNil(t, got)
 			assert.Equal(t, want.Subject(), got.Subject())
@@ -320,11 +568,31 @@ func Test_authExtractor(t *testing.T) {
 			assert.True(t, got.HasUserID())
 		})
 
+		t.Run("resolveIdentityがfalseなら解決せずUserID未解決のまま返す", func(t *testing.T) {
+			t.Parallel()
+			ctrl := gomock.NewController(t)
+			m := mock_auth.NewMockAuthenticator(ctrl)
+			// 解決器を渡しても呼ばれないことを、EXPECT を置かないことで固定する。
+			// 登録の入口は内部ユーザーがまだ無い主体を通すため、ここで解決してはならない。
+			mr := mock_auth.NewMockIdentityResolver(ctrl)
+			want, _ := authbd.New("subj", "mock", nil, nil)
+			m.EXPECT().Authenticate(gomock.Any(), gomock.Any()).Return(want, nil)
+			ctx := context.Background()
+			req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/", nil)
+			req.Header.Set("Authorization", "Bearer tok")
+
+			got, err := authExtractor(context.Background(), req, m, mr, false)
+			require.NoError(t, err)
+			require.NotNil(t, got)
+			assert.Equal(t, want.Subject(), got.Subject())
+			assert.False(t, got.HasUserID())
+		})
+
 		t.Run("トークンが空なら認証スキップとしてnil,nilを返す", func(t *testing.T) {
 			t.Parallel()
 			ctx := context.Background()
 
-			authn, err := authExtractor(ctx, httptest.NewRequestWithContext(ctx, http.MethodGet, "/", nil), nil, nil)
+			authn, err := authExtractor(ctx, httptest.NewRequestWithContext(ctx, http.MethodGet, "/", nil), nil, nil, true)
 			require.NoError(t, err)
 			assert.Nil(t, authn)
 		})
@@ -343,7 +611,7 @@ func Test_authExtractor(t *testing.T) {
 			req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/", nil)
 			req.Header.Set("Authorization", "Bearer tok")
 
-			authn, err := authExtractor(context.Background(), req, m, mr)
+			authn, err := authExtractor(context.Background(), req, m, mr, true)
 			require.ErrorIs(t, err, ErrUnauthorizedInvalidToken)
 			assert.Nil(t, authn)
 		})
@@ -357,7 +625,7 @@ func Test_authExtractor(t *testing.T) {
 			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
 			req.Header.Set("Authorization", "Bearer tok")
 
-			authn, err := authExtractor(context.Background(), req, m, mr)
+			authn, err := authExtractor(context.Background(), req, m, mr, true)
 			assert.Nil(t, authn)
 			require.ErrorIs(t, err, apperror.ErrUnavailable)
 			require.NotErrorIs(t, err, apperror.ErrUnauthenticated)
@@ -373,7 +641,7 @@ func Test_authExtractor(t *testing.T) {
 			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
 			req.Header.Set("Authorization", "Bearer tok")
 
-			authn, err := authExtractor(context.Background(), req, m, mr)
+			authn, err := authExtractor(context.Background(), req, m, mr, true)
 			assert.Nil(t, authn)
 			require.ErrorIs(t, err, bad)
 			require.NotErrorIs(t, err, apperror.ErrUnauthenticated)
@@ -390,7 +658,7 @@ func Test_authExtractor(t *testing.T) {
 			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
 			req.Header.Set("Authorization", "Bearer tok")
 
-			authn, err := authExtractor(context.Background(), req, m, mr)
+			authn, err := authExtractor(context.Background(), req, m, mr, true)
 			assert.Nil(t, authn)
 			require.ErrorIs(t, err, apperror.ErrInternal)
 		})
@@ -406,7 +674,7 @@ func Test_authExtractor(t *testing.T) {
 			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
 			req.Header.Set("Authorization", "Bearer tok")
 
-			authn, err := authExtractor(context.Background(), req, m, mr)
+			authn, err := authExtractor(context.Background(), req, m, mr, true)
 			assert.Nil(t, authn)
 			require.ErrorIs(t, err, authbd.ErrIdentityNotFound)
 			var he *echo.HTTPError
@@ -424,7 +692,7 @@ func Test_authExtractor(t *testing.T) {
 			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil)
 			req.Header.Set("Authorization", "Bearer tok")
 
-			authn, err := authExtractor(context.Background(), req, m, mr)
+			authn, err := authExtractor(context.Background(), req, m, mr, true)
 			assert.Nil(t, authn)
 			require.ErrorIs(t, err, authbd.ErrIdentityNotFound)
 		})
@@ -525,6 +793,61 @@ func Test_extractBearerToken(t *testing.T) {
 			scheme, tok := extractBearerToken(req)
 			assert.Empty(t, scheme)
 			assert.Empty(t, tok)
+		})
+	})
+}
+
+func (s stubScheme) Scheme() string { return s.name }
+
+func (s stubScheme) Authenticate(_ context.Context, _ *openapi3filter.AuthenticationInput) error {
+	if s.called != nil {
+		*s.called = true
+	}
+	return s.err
+}
+
+func newSchemeInput(t *testing.T, name string, scheme *openapi3.SecurityScheme) *openapi3filter.AuthenticationInput {
+	t.Helper()
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/streams/s?ticket=raw", nil)
+	req = req.WithContext(ctxhelper.WithAuthn(req.Context()))
+	return &openapi3filter.AuthenticationInput{
+		RequestValidationInput: &openapi3filter.RequestValidationInput{Request: req},
+		SecuritySchemeName:     name,
+		SecurityScheme:         scheme,
+	}
+}
+
+func requireHTTPStatus(t *testing.T, err error, want int) {
+	t.Helper()
+	var he *echo.HTTPError
+	require.ErrorAs(t, err, &he)
+	assert.Equal(t, want, he.Code)
+}
+
+func Test_isBearerScheme(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("宣言が無ければBearerとみなす", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, isBearerScheme(nil))
+		})
+
+		t.Run("httpのbearerはBearer", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, isBearerScheme(&openapi3.SecurityScheme{Type: "http", Scheme: "Bearer"}))
+		})
+
+		t.Run("httpでもbasicはBearerではない", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, isBearerScheme(&openapi3.SecurityScheme{Type: "http", Scheme: "basic"}))
+		})
+
+		t.Run("apiKeyはBearerではない", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, isBearerScheme(&openapi3.SecurityScheme{Type: "apiKey", In: "query", Name: "ticket"}))
 		})
 	})
 }

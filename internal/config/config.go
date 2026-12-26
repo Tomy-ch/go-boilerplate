@@ -26,15 +26,19 @@ func New() (*Config, error) {
 	if err := validateConfig(cfg); err != nil {
 		return nil, err
 	}
+	localSignIn, err := localSignInConfig(cfg, embeddedAppEnv)
+	if err != nil {
+		return nil, err
+	}
 
-	// CIDR は解析が検証を兼ねる（parse, don't validate）。値が必要な New で
-	// 一度だけ解析し、検証済みの *net.IPNet を直接 Config へ格納する。
+	// CIDR の検証は parseCIDR が兼ねる。
 	cidr, err := parseCIDR(cfg.Security.CIDR)
 	if err != nil {
 		return nil, err
 	}
 
 	return &Config{
+		localSignIn: localSignIn,
 		os: OperatingSystemConfig{
 			timezone: cfg.OS.Timezone,
 		},
@@ -160,13 +164,26 @@ func New() (*Config, error) {
 			usePathStyle:    cfg.ObjectStorage.UsePathStyle,
 			maxUploadBytes:  cfg.ObjectStorage.MaxUploadBytes,
 		},
+		realtime: RealtimeConfig{
+			region:            cfg.Realtime.Region,
+			tableSuffix:       cfg.Realtime.TableSuffix,
+			topic:             cfg.Realtime.Topic,
+			queuePrefix:       cfg.Realtime.QueuePrefix,
+			dlq:               cfg.Realtime.DLQ,
+			accessKeyID:       cfg.Realtime.AccessKeyID,
+			secretAccessKey:   cfg.Realtime.SecretAccessKey,
+			maxConnections:    cfg.Realtime.MaxConnections,
+			replayConcurrency: cfg.Realtime.ReplayConcurrency,
+		},
 		endpoint: EndpointConfig{
-			otlp:          cfg.Endpoint.OTLP,
-			jwks:          cfg.Endpoint.JWKS,
-			objectStorage: cfg.Endpoint.ObjectStorage,
-			outbox:        cfg.Endpoint.Outbox,
-			outboxQueue:   cfg.Endpoint.OutboxQueue,
-			consumerQueue: cfg.Endpoint.ConsumerQueue,
+			otlp:           cfg.Endpoint.OTLP,
+			jwks:           cfg.Endpoint.JWKS,
+			objectStorage:  cfg.Endpoint.ObjectStorage,
+			realtime:       cfg.Endpoint.Realtime,
+			realtimePubSub: cfg.Endpoint.RealtimePubSub,
+			outbox:         cfg.Endpoint.Outbox,
+			outboxQueue:    cfg.Endpoint.OutboxQueue,
+			consumerQueue:  cfg.Endpoint.ConsumerQueue,
 			// sample-api:begin
 			exchangeRate: cfg.Endpoint.ExchangeRate,
 			// sample-api:end
@@ -196,7 +213,7 @@ func validateConfig(cfg Loader) error {
 		return err
 	}
 
-	if err := validateSecurityConfig(cfg.Security); err != nil {
+	if err := validateSecurityConfig(cfg.Security, cfg.App); err != nil {
 		return err
 	}
 
@@ -207,10 +224,9 @@ func validateConfig(cfg Loader) error {
 	return nil
 }
 
-// validateEmbeddedEnv は、production モードでバイナリに焼き込まれた env の素性を検証します。
-// 実効モードが production かつ埋め込み env の APP_ENV が非本番（deny-list）の場合、
-// materialize-env 忘れによりローカル値が本番へ紛れ込んでいるとみなしエラーを返します。
-// deny 型のため、未知の新環境ラベルには寛容です。development モードは実行時注入を優先する設計思想により全て許容します。
+// validateEmbeddedEnv は、production モードで、バイナリに焼き込まれた env の APP_ENV が非本番なら
+// ErrEmbeddedEnvMismatch を返します。deny 型なので未知の環境ラベルは通し、development モードは検査しません
+// （何を防ぐ検査かは env/README.md「Notes」の Embedded-env provenance guard）。
 func validateEmbeddedEnv(appCfg Application) error {
 	if appCfg.Mode != ProductionMode {
 		return nil
@@ -335,13 +351,24 @@ func validateDBConnectionConfig(dbConnCfg DBConnection) error {
 }
 
 // validateSecurityConfig は、セキュリティ設定を検証します。
-// CIDR は解析が検証を兼ねるため、ここでは扱わず New の parseCIDR に委ねる。
-func validateSecurityConfig(secCfg Security) error {
+// CIDR は parseCIDR に委ねる。
+//
+// ワイルドカードの許可オリジンを production モードで拒否するのは、url.Parse がこれを scheme 無しの
+// 相対参照として受理し、下の HTTP 判定にも掛からないためです（env/README.md「Notes」の
+// Wildcard origin guard）。
+func validateSecurityConfig(secCfg Security, appCfg Application) error {
 	if len(secCfg.AllowedOrigins) == 0 {
 		return ErrEmptyAllowedOrigins
 	}
 
 	for _, origin := range secCfg.AllowedOrigins {
+		if origin == WildcardOrigin {
+			if appCfg.Mode == ProductionMode {
+				return ErrWildcardOriginNotProduction
+			}
+			continue
+		}
+
 		parsedURL, err := url.Parse(origin)
 		if err != nil {
 			return ErrHTTPOnlyAllowedForLocalhost
@@ -356,7 +383,8 @@ func validateSecurityConfig(secCfg Security) error {
 	return nil
 }
 
-// parseCIDR は、CIDR 文字列を *net.IPNet へ解析します。
+// parseCIDR は、CIDR 文字列を *net.IPNet へ解析します。解析が検証を兼ねる（parse, don't validate）ので
+// validateConfig には CIDR の検査を置かず、値が要る New が一度だけ呼んで結果を Config へ格納します。
 func parseCIDR(s string) (*net.IPNet, error) {
 	_, cidr, err := net.ParseCIDR(s)
 	if err != nil {

@@ -7,8 +7,6 @@ tags: [outbox, async, gc]
 
 # ADR-0059: 発行済み行の 7 日間保持 GC（10,000 件単位のバッチ）
 
-English canonical: [0059-outbox-retention-gc.md](0059-outbox-retention-gc.md)
-
 ## ステータス
 
 accepted
@@ -67,4 +65,4 @@ WHERE id IN (
 
 - `DefaultRetention`（7 日）と `DefaultGCBatchSize`（10,000）は `docs/design/outbox.md`（用語集エントリ「GC (SweepPublished)」）に記述されている。
 - SQL ソース: `database/dml/system_cqrs/outbox/delete_published_outbox.sql`。
-- 関連 ADR: [ADR-0058](0058-outbox-dead-after-max-attempts.ja.md)、[ADR-0061](0061-relay-resident-gc-oneshot.ja.md)。
+- 関連 ADR: [ADR-0058](0058-outbox-dead-on-permanent-error.ja.md)、[ADR-0061](0061-relay-resident-gc-oneshot.ja.md)。

@@ -12,7 +12,7 @@
 
 ## 最初に行うこと: 対象バージョンの確認
 
-このスキルでは、**スキル起動直後に必ず `ask the user explicitly` で対象バージョンを確認する**。
+単独起動では、**スキル起動直後に必ず `ask the user explicitly` で対象バージョンを確認する**。下記の統合計画モードだけを例外とする。
 スキル引数や直近メッセージにバージョンらしき文字列があっても、それを採用して即実行に進んではならない（誤指定を防ぐため、明示的な確認を必須とする）。
 
 手順:
@@ -80,7 +80,7 @@ go = "<TARGET_VERSION>"
 make sync-versions
 ```
 
-`scripts/sync-versions`（Go 実装）が走り、以下のファイルを一括書き換える:
+`scripts/toolchain/sync-versions`（Go 実装）が走り、以下のファイルを一括書き換える:
 
 - `go.mod` — `go X.Y.Z` directive
 - `docker/server/Dockerfile` — `FROM golang:X.Y.Z-alpine` 行
@@ -117,7 +117,7 @@ make tidy-lib
 
 Go ランタイムのアップグレードは依存ライブラリをまとめて更新する好機でもある。**更新するかをユーザーに確認**し、回答に従って実行する。
 
-このステップでは **必ず `ask the user explicitly` を呼び出して**更新レベルを確認する。選択肢:
+単独起動では **必ず `ask the user explicitly` を呼び出して**更新レベルを確認する。統合計画モードでは承認済みの選択を使う。選択肢:
 
 - **マイナー含む最新（`go get -u ./...`）** — 全 direct/indirect 依存を同一メジャー内の最新マイナー/パッチへ更新。新機能を取り込むが、挙動変化の小さなリスクあり。
 - **パッチのみ（`go get -u=patch ./...`）** — 現行マイナー内に留める。最も安全。
@@ -154,6 +154,8 @@ make install-tools
 
 ### 10. base image digest pin の再固定
 
+統合計画モードでは、タグ変更後にこの手順を `all-version-upgrade` へ戻す。統合スキルが承認済みのイメージキー、正確な期待 digest、承認済みの新しい対象の例外を渡して `images-pin` を一度だけ呼ぶ。統合計画モードで以下の無選択コマンドを実行しない。
+
 ステップ 3 は `FROM golang:` の**タグ**を変えたが、以前 pin した `@sha256:...` digest は**旧** Go イメージを指したまま——タグ/digest 不整合になる（Docker は digest を優先するため、ビルドは旧イメージを黙って pull する）。digest が新タグに追従するよう registry から再 pin する。これは `images-pin` スキルの役目（姉妹関係によりここで chain）:
 
 ```sh
@@ -184,13 +186,13 @@ make gen
 ### 13. テストの実行
 
 ```sh
-make test
+make go-test
 ```
 
 ### 14. lint の実行
 
 ```sh
-make lint
+make go-lint
 ```
 
 ### 15. 最終確認
@@ -203,8 +205,8 @@ make pin-images-check
 make tidy-lib
 make install-tools
 make gen
-make test
-make lint
+make go-test
+make go-lint
 make serve-build-clean
 make tool-runners-build-clean
 ```
@@ -234,3 +236,7 @@ make tool-runners-build-clean
 - `go.mod` / Dockerfile / `docker/**/README.md` を手動編集しないこと — これらは `make sync-versions` の管轄。`mise.toml` を編集してから sync を再実行する。
 - PR への push は明示的にユーザーから指示があった場合のみ実行すること
 - `SKILL.md` を更新したら、日本語訳を同期するため `SKILL.ja.md` も更新すること
+
+## 統合計画モード
+
+`all-version-upgrade` からの引き継ぎは、同じユーザーが承認した Go の正確な目標版、現行の `mise.toml` の Go 版、base/HEAD、および Go モジュールの更新レベル（マイナーまで、パッチのみ、またはスキップ）を含む場合だけ受け入れる。書き込み前に値を再確認し、ずれていれば統合スキルへ戻して再承認を求める。このモードで省略できるのは回答済みの二つの質問だけで、その他の準備、伝播、検証はすべて実施する。単独起動では従来の確認を維持する。

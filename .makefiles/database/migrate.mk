@@ -1,7 +1,6 @@
-# 連番の重複・欠番の判定は scripts/migration-lint（テスト付き）が持つ。これは lefthook の
-# pre-commit ゲートで、壊れ方が「何も検査しなくなる」方向に出るため、判定をシェルに置かない。
+# 連番の重複・欠番の判定は scripts/lint/migration-lint が持つ（シェルに置かない理由は同 package doc）。
 # 自前ツールなのでツールランナーは経由せずホストで実行する（cmd/db-slot と同じ扱い）。
-MIGRATION_LINT := go run ./scripts/migration-lint
+MIGRATION_LINT := go run ./scripts/lint/migration-lint
 
 ## DBマイグレーション関連のコマンド群
 # -----Migrateターゲット-----

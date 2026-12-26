@@ -1,7 +1,5 @@
 # outbox-relay
 
-English | [日本語](README.ja.md)
-
 Starts the outbox relay process and provides a `replay` subcommand for recovering dead rows.
 
 ## Role
@@ -11,15 +9,19 @@ This command implements the delivery side of the transactional outbox pattern �
 ## Command
 
 ```text
-outbox-relay
+outbox-relay --channel=<channel>
 outbox-relay replay [flags]
 ```
 
 ## Flags
 
-`outbox-relay` itself takes no flags.
+`outbox-relay`:
 
-`outbox-relay replay`:
+|Flag|Default|Description|
+|---|---|---|
+|`--channel`|*(required)*|The delivery channel this process serves (`http` / `realtime`). One process drains exactly one channel, and there is no default: a relay started for the wrong channel leaves the intended one with no consumer, and an unattended channel records no lag either, so the stall would be invisible rather than merely slow|
+
+`outbox-relay replay` (channel-independent — a dead row keeps its own channel):
 
 |Flag|Default|Description|
 |---|---|---|
@@ -28,8 +30,8 @@ outbox-relay replay [flags]
 ## Usage
 
 ```bash
-# Start the relay (runs until SIGINT / SIGTERM)
-./server outbox-relay
+# Start the relay for one delivery channel (runs until SIGINT / SIGTERM)
+./server outbox-relay --channel=http
 
 # Replay every dead outbox row back to pending
 ./server outbox-relay replay
@@ -45,3 +47,4 @@ outbox-relay replay [flags]
 - `replay` moves `dead` rows back to `pending` so they become eligible for re-publishing.
 - `--message-id` must be a valid UUID; an invalid value returns a parse error before any replay runs.
 - `replay` prints the number of rows it returned to `pending`.
+- CI boots this entrypoint on every pull request that touches application code (`.github/workflows/outbox-relay-boot-check.yaml`, [ADR-0091](../../../docs/adr/0091-ci-real-graph-boot-check.md)). It starts the relay on the `realtime` and `http` channels separately and requires, for each, both `Application started` and `Application stopped` from the fx event logger, so a graph that assembles but cannot drain fails the check.

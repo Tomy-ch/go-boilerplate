@@ -1,7 +1,5 @@
 # Usecase Layer (`internal/usecase`) Guide
 
-English | [日本語](README.ja.md)
-
 ## Role in Onion Architecture
 
 - Acts as an **application service layer** that orchestrates **procedures (workflows)** of use cases.
@@ -338,6 +336,45 @@ since that is the only place a reader can see what was left out.
 - Interface name should be unified as `Usecase` (e.g., `user.Usecase`).
 - Constructor should be named `New`, registered in `di/module/usecase.go`.
 
+### `event/payload_parity.yaml` — the one non-Go file in a usecase package
+
+A package that publishes outbox events (`<aggregate>/event/`, holding the `Build*` that marshals each
+payload) also carries a `payload_parity.yaml` beside them. It is the only non-Go file this layer
+declares, so its presence is deliberate rather than a stray artifact.
+
+It states, per payload, whether that payload is a `snapshot` of its aggregate or a `notification`
+about it, and for a `snapshot` how every field of the source struct is treated:
+
+```yaml
+payloads:
+  <Go payload type name>:
+    kind: snapshot | notification
+    of: <domain package>.<aggregate struct>
+    fields:                     # snapshot only; a notification writes none
+      <aggregate field>: <payload JSON name>   # carried
+      <aggregate field>:
+        omit: <reason>                          # not carried; the reason is required
+```
+
+The declaration belongs to this layer because the wire format does: the event's *name* is domain
+vocabulary, its representation is not (`internal/domain/README.md` § Domain events). `TestOutboxPayloadParity`
+reconciles the declaration with the code, so adding a field to an aggregate fails until the payload's
+treatment of it is written down — see [ADR-0113](../../docs/adr/0113-outbox-payload-kinds-and-parity-declaration.md).
+
+Owning the wire format includes how a payload spells a time: **every time field in an
+`<aggregate>/event/` payload goes through [`tools/datetime`](tools/datetime/README.md)**, which
+spells the instant in UTC, so that the envelope's `occurredAt` and the payload's own fields read the
+same way inside one delivered frame. Format it in the builder instead and the offset becomes a
+function of the deployment's `TZ` — a subscriber's schema then passes or fails depending on where the
+API runs, which is not a property a published contract can have.
+
+`TestOutboxPayloadTimeUTC` fails an event package that formats a time itself, which is what leaves
+the helper as the only way through. It is a text scan for a `Format` call, so a payload that hands a
+`time.Time` straight to `json.Marshal` is outside what it can see — the envelope does exactly that
+and normalizes at its own `MarshalJSON` instead. The rule reaches this layer's outbound event
+payloads and nothing wider: a paging cursor is an opaque token parsed back by the deployment that
+issued it, and a structured log field answers to its own contract.
+
 ### Doc comments: interface vs implementation
 
 An interface and its implementation live in the same package here (`Usecase` and the unexported
@@ -353,9 +390,14 @@ each other.
   contract, still in application vocabulary: which collaborator carries a guarantee, why the
   transaction boundary sits where it does, what degrades instead of failing, why a conflict is not
   retryable.
-- **Never restate the interface doc verbatim.** A duplicate adds nothing and rots in two places. When
-  there is no concrete detail worth adding, **omit the implementation doc entirely** — the
-  implementation type is unexported, so `revive`'s `exported` rule does not require one.
+- **Never restate the interface doc verbatim, and never leave the implementation bare.** A copy adds
+  nothing and rots in two places; an omission is worse, because Go does not carry an interface's doc
+  to its implementations — a reader hovering the method body would see *less* than a reader at the
+  interface, and the guarantee becomes invisible exactly where someone is about to change the code
+  that produces it. State the same guarantee **through what produces it**: not `// Get は、対象を
+  1 件返します。無ければ NotFound を返します。` twice over, but which collaborator the not-found comes
+  from, or which of the branches decides it. When nothing concrete can be said that way, that is a
+  signal the implementation is a pass-through, not a licence to delete the doc.
 
 This interface-vs-implementation split is **not specific to this layer**. It applies wherever an
 interface and its unexported implementation live in the same package — `internal/logging`'s `Logger`
@@ -481,11 +523,18 @@ Infrastructure access must go through:
 
 ## Testing Strategy
 
-Usecase tests must be **pure unit tests**.
+Usecase tests are unit tests. Choose the viewpoints by the contract the operation owns.
+An interactor coordinates application work. An event helper owns an event representation, not
+the workflow that publishes or consumes it. The [tools](tools/README.md#test-strategy) and
+[boundary](boundary/README.md#test-strategy) packages have their own strategies.
 
-External systems and Infrastructure must not be used.
+### Interactor orchestration
 
-### Test dependencies
+Apply the viewpoints below to interactor operations only. Assert collaborator calls or their
+order when the workflow makes them observable, and assert transaction behavior only when the
+operation owns that boundary. Do not bring in Infrastructure or external systems.
+
+#### Test dependencies
 
 |Dependency|Strategy|
 |---|---|
@@ -494,7 +543,7 @@ External systems and Infrastructure must not be used.
 |Boundary|mock|
 |Infrastructure|not used|
 
-### Testing goals
+#### Testing goals
 
 Verify:
 
@@ -503,7 +552,7 @@ Verify:
 - Error propagation
 - DTO composition
 
-### Domain should not be mocked
+#### Domain should not be mocked
 
 Domain contains **actual business rules**, so real implementation should be used.
 
@@ -512,7 +561,7 @@ userDomain, err := user.New(...)
 require.NoError(t, err)
 ```
 
-### Repository / Boundary should be mocked
+#### Repository / Boundary should be mocked
 
 Repositories and Boundaries are injected as interfaces.
 
@@ -523,7 +572,7 @@ userRepo := mock_user.NewMockRepository(ctrl)
 clock := mock_clock.NewMockClock(ctrl)
 ```
 
-### Test targets
+#### Test targets
 
 Normal cases:
 
@@ -539,7 +588,7 @@ Error cases:
 - Domain creation failure propagates
 - Empty / zero result handling
 
-### Test structure
+#### Test structure
 
 Tests should be divided into **success / failure cases**.
 
@@ -553,7 +602,7 @@ TestListUsers
   └ failure
 ```
 
-### Deterministic
+#### Deterministic
 
 Use fixed time values.
 
@@ -562,7 +611,7 @@ now := time.Date(2025, time.January, 1, 0, 0, 0, 0, time.Local)
 clock.EXPECT().Now().Return(now)
 ```
 
-### Fail Fast
+#### Fail Fast
 
 Prefer `require`.
 
@@ -571,7 +620,7 @@ require.NoError(t, err)
 require.Equal(t, expected, actual)
 ```
 
-### What not to test
+#### What not to test
 
 Do not test:
 
@@ -583,7 +632,7 @@ Do not test:
 
 These belong to **Infrastructure / Controller**.
 
-### Summary
+#### Summary
 
 ```txt
 Usecase
@@ -600,6 +649,23 @@ This allows fast and stable validation of:
 - Transaction boundaries
 - Error propagation
 - DTO conversion
+
+### Event representation
+
+Exercise event helpers directly without repositories, boundary mocks, or transactions. What
+to observe depends on the part of the wire contract the operation owns.
+
+- **Build a payload.** Use a real aggregate when its state drives the payload. Observe the
+  public field names, values, and omissions that distinguish the supported states. Cover
+  reachable failures that the builder owns. Use [ADR-0113](../../docs/adr/0113-outbox-payload-kinds-and-parity-declaration.md)
+  to distinguish aggregate snapshots from bounded notifications and rely on the existing parity
+  check for declared snapshot field correspondence, not for the values or arithmetic of an
+  emitted payload.
+- **Read a payload.** Use inputs expressed in the public format, including ones the parser
+  rejects. A round trip through the builder alone cannot show that either side kept a public
+  field name. Assert the parser's decoding contract, not additional validation owned by consumers.
+- **Map an event type.** Assert the public identifier, including its version if the contract
+  defines one, and the rejection of unsupported input if the operation defines it.
 
 ## Do / Don’t
 

@@ -1,7 +1,5 @@
 # Security Posture
 
-日本語: [security.ja.md](security.ja.md)
-
 This document records **how security controls in this repository are reasoned about** — what
 they assume, what each one is actually for, and where each one fires. It does not enumerate
 the tools; that inventory lives in [`.github/workflows/README.md`](../../.github/workflows/README.md)
@@ -54,13 +52,13 @@ Where each mechanism sits:
 | Mechanism | Kind | Note |
 | --- | --- | --- |
 | `pin-actions-check` / `pin-images-check` | Enforcement | Fail-closed: an unpinned or unregistered reference is an error |
-| `egress-check` | Enforcement | Fail-closed: an inline `allowed-endpoints` that has drifted from `.github/egress.toml` is an error |
+| `egress-check` | Enforcement | Fail-closed: a bullfrog step whose inputs have drifted from `.github/egress.toml`, a job with steps but no bullfrog step first, and a sudo exception no job matches are errors |
 | Release gates (`trivy-release-gate` / `osv-release-gate`) | Enforcement | Only on PRs into a deploy branch |
 | `dependency-review` | Enforcement | Evaluates only what the PR *adds* |
 | Secret scans (gitleaks / TruffleHog) | Enforcement | A committed secret is never an acceptable trade |
-| `zizmor` | Enforcement | High severity only; exceptions are file-scoped in `.github/zizmor.yml`. Also gates pre-commit, offline audits only |
+| `zizmor` | Enforcement | High severity only; exceptions are file-scoped in `.github/zizmor.yml`. |
 | Reporting scanners (`trivy-fs` / `osv-scanner` / `govulncheck` / CodeQL) | Detection | Findings reach code scanning and the PR, but do not block |
-| `harden-runner` (`egress-policy: block`) | Enforcement | Refuses any egress outside the job's `allowed-endpoints`; `trufflehog` alone stays on `audit` |
+| `bullfrog` (`egress-policy: block`, `enable-sudo: false`) | Enforcement | Refuses runner-host egress outside the job's allowed domains and IPs, and without sudo refuses privileged containers and host-path mounts; [custom Docker bridges bypassed the host filter in a hosted-runner probe](../../.github/workflows/README.md#runner-hardening). `trufflehog` alone stays on `audit`, and the jobs declared in the SSOT keep sudo |
 | `CODEOWNERS` | Enforcement | The review requirement behind "this decision belongs to a role" |
 | OpenSSF Scorecard | Detection | Posture measurement, no verdict |
 
@@ -82,7 +80,7 @@ change without the code changing.** Everything else is noise on a timer.
 ### Why reporting and gating are split
 
 An ordinary PR reports; a promotion PR gates. The reasoning is in
-[ADR-0089 (multi-layer-security-scanning)](../adr/0089-multi-layer-security-scanning.md), and reduces to this: a vulnerability
+[ADR-0093 (multi-layer-security-scanning)](../adr/0093-multi-layer-security-scanning.md), and reduces to this: a vulnerability
 inherited from the existing dependency tree is not something the current PR introduced, and
 not something its author can fix. Blocking there turns every unrelated change red until an
 upstream fix lands elsewhere. The predictable outcome is that the check gets disabled or
@@ -100,7 +98,7 @@ images run with the job's credentials before any of our code does, so they are p
 **A version reference is not an identity.** A tag can be re-pointed and a mutable image tag can
 be rebuilt, so the version stays in the source as human-readable intent while an immutable
 digest lives in a lockfile that is the single source of truth —
-`.github/actions-pin.toml` ([ADR-0090 (sha-pinned-actions)](../adr/0090-sha-pinned-actions.md)) and
+`.github/actions-pin.toml` ([ADR-0094 (sha-pinned-actions)](../adr/0094-sha-pinned-actions.md)) and
 `docker/images-pin.toml`. Both checks are fail-closed, and unpinned versus unregistered are
 distinct errors so neither degrades into the other.
 
@@ -112,6 +110,21 @@ past instant by the committer. Taking the newer of the two means the quarantine 
 either says the target is new, but it is a delay against automated takeover, not a defence
 against a forged date. Detecting the re-point itself is the lockfile's job: the resolved digest
 changes, the diff is small, and a human reads it.
+
+**An image's age follows the same direction.** A multi-architecture tag resolves to an index whose
+platform manifests each carry their own image-config `created`, and `pin-images` takes the *newest*
+of them. The alternative — the oldest — reads the tag as "how long has some form of this image
+existed", which the quarantine is not asking: what gets written to the lockfile is the index
+digest, so adding or rebuilding a single platform produces a reference that did not exist before
+and has had no time to be found compromised. The two directions also cost an attacker very
+differently, because `created` is a self-declared field of the image config that no registry
+signature covers: against the oldest, backdating the one platform you appended is enough to clear
+the whole index, while against the newest every platform has to look old at once.
+
+This narrows the window; it does not make `created` trustworthy. Where the platforms agree — a
+reproducible build pinning `created` to a fixed instant (`SOURCE_DATE_EPOCH`, often the Unix
+epoch) — oldest and newest return the same value, and an age no window can exceed is reported
+either way. The direction only decides what happens when the platforms disagree.
 
 **A `docker://` step reference belongs to the image lockfile, not the action one.** A workflow may
 run a container directly (`uses: docker://<image>[:<tag>|@<digest>]`), which is a registry
@@ -195,8 +208,8 @@ separately by Trivy FS and OSV-Scanner, which match on version rather than call 
 
 ### pnpm
 
-Every Node package resolves with pnpm — `scripts/` and `docs-viewer/` —
-each carrying its own `pnpm-workspace.yaml` and `pnpm-lock.yaml`. The window is 7 days, derived
+The repository's only Node package, `scripts/`, resolves with pnpm and carries its own
+`pnpm-workspace.yaml` and `pnpm-lock.yaml`. The window is 7 days, derived
 the same way as the other ecosystems; pnpm states it in minutes, so `minimumReleaseAge: 10080`.
 
 The window is enforced on **every install**, not only while resolving: pnpm re-verifies the
@@ -214,8 +227,10 @@ Verified behaviour, not inference:
 | `--frozen-lockfile` replaying an in-window entry that no exclusion covers | Rejected (`ERR_PNPM_MINIMUM_RELEASE_AGE_VIOLATION`) |
 | Any `pnpm run` after a policy setting changed | Rejected (`ERR_PNPM_VERIFY_DEPS_BEFORE_RUN`) until `pnpm install` re-records the settings |
 
-Three consequences follow, and together they are why no after-the-fact audit exists: there is
-nothing to detect, because nothing gets through unrecorded.
+Three consequences follow. The first two are why no after-the-fact audit exists for the override
+*reaching* the tree: there is nothing to detect, because nothing gets through unrecorded. The third
+is where that argument stops — an exemption that entered under review can still outlive its date,
+and being reviewed once says nothing about being revisited.
 
 **An override cannot be silent.** Taking an in-window version requires a
 `minimumReleaseAgeExclude` entry, and without one every later install fails — CI included, since
@@ -225,13 +240,24 @@ reported by a bot afterwards.
 
 **`minimumReleaseAgeStrict: true` is what keeps the override a human's.** With it off, pnpm writes
 the exclusion itself and carries on — the resolver, not a person, decides to take a fresh publish.
-Strict mode turns that into a stop, on the same reasoning that puts install-shaped commands in
-`ask` rather than letting them run: the point of an override is that someone chose it.
+Strict mode turns that into a stop: the point of an override is that someone chose it.
 
 **An exclusion is dated debt whose removal date is load-bearing in both directions.** Deleting the
 entry before the window opens breaks every install; once the version ages past the cutoff the entry
 is redundant and the lockfile passes without it. Each entry therefore records what it exempts, why,
-where that package runs, and the date it becomes deletable.
+where that package runs, and the date it becomes deletable — and that date is machine-readable
+rather than prose, because a date only a human reads is a date nobody re-reads.
+It lives in [`.github/pnpm-cooldown-bypass.toml`](../../.github/pnpm-cooldown-bypass.toml), the same
+shape as the `go-cooldown` / `tool-cooldown` bypass files, and
+[`scripts/toolchain/pnpm-cooldown`](../../scripts/toolchain/pnpm-cooldown) (`make pnpm-cooldown-check`) fails on an
+exclusion with no entry, an entry that has expired or reaches beyond three months, an entry matching
+no exclusion, and an exclusion naming a version the lockfile no longer resolves. The deadline is kept
+out of `pnpm-workspace.yaml` deliberately: it means nothing to pnpm, so it has no claim on the file
+pnpm reads, and a check that had to read it there would be parsing comments — where a form pnpm
+honours but the parser misses lets an undated exemption pass as no exemption at all. It runs on a
+schedule as well as on the pull request, because the deadline arrives without either file changing.
+This is the one check pnpm needed of its own — the resolver guards the window, nothing guarded the
+exemption, and two entries sat 23 and 27 days past their stated removal date before the gate existed.
 
 An exclusion names `<package>@<version>`, never a bare package name: a name-only exemption would
 excuse every future publish of that package, which is exactly what the window exists to catch. The
@@ -248,7 +274,7 @@ supply-chain one: pinning a PyPI tool's version pins almost nothing, because its
 resolved at install time, so the same pin installs a different tree on different days. Each tool
 therefore declares its version in `python/<tool>.in` and carries the resolved tree — every
 transitive package, with sha256 hashes — in `python/<tool>.txt`
-([ADR-0080 (mise-ssot-drift-gate)](../adr/0080-mise-ssot-drift-gate.md); `python/README.md` has the mechanics). Installs
+([ADR-0084 (mise-ssot-drift-gate)](../adr/0084-mise-ssot-drift-gate.md); `python/README.md` has the mechanics). Installs
 are `uv pip install --require-hashes -r <tool>.txt`, which refuses any requirement lacking a version
 or a hash, so integrity verification is part of installing rather than a step that can be skipped.
 
@@ -258,7 +284,7 @@ past the window, not the newest release; when a pin deliberately trails it says 
 `python/graphify.in` is the PyPI instance of that convention.
 
 Freshness has no resolver-side enforcement here — `uv pip compile` will resolve a version published
-minutes ago without complaint. What enforces it is a repository gate, `scripts/tool-cooldown`, and
+minutes ago without complaint. What enforces it is a repository gate, `scripts/toolchain/tool-cooldown`, and
 unlike npm's audit-only counterpart it **fails the build**.
 
 Verified behaviour, not inference:
@@ -306,23 +332,21 @@ described here.
 The same tool also ships subcommands that write **project** scope: `graphify claude install`
 rewrites `CLAUDE.md`, `graphify codex install` rewrites `AGENTS.md`, and `graphify hook install`
 installs git hooks and a merge driver. A skill an agent can invoke therefore has a documented path
-to edit the very files that define what that agent may do, which is why those forms sit in
-`settings.json` rather than in prose alone.
+to edit the very files that define what that agent may do.
 
-They sit in **`ask`, not `deny`**, and as **patterns, not names**. `ask` because the goal is that no
-install happens without a human choosing it — not that installs are forbidden; a `deny` also blocks
-the legitimate case, and the user issues "use this tool" and "install this tool" as separate
-instructions (`AGENTS.md`, *Installing Things*). Patterns because the risky thing is the shape
-`<something> install`, not the platform names that happened to exist when the list was written:
-`graphify --help` grew to 20 `<platform> install` subcommands, and an enumeration written against an
-earlier release silently stops covering the new ones. A gate that decays without telling anyone is
-worse than a narrower gate that holds.
+**No permission entry stops them.** `settings.json` neither denies these commands nor asks before they
+run. A `deny` would also block the legitimate case. A prompt halts a session that nobody is watching,
+and the sessions here often run unattended. What holds instead is the rule in `AGENTS.md`, *Installing
+Things*: an agent runs an install-shaped command only when the user's own words name that installation.
+That is weaker than a gate, because it depends on the agent following it. What limits the damage is
+that the files these commands rewrite are tracked, so the change shows up in the diff and in review.
+What they write outside the repository shows up in neither.
 
 **A pin bump is therefore a review of the CLI surface, not just of the version number.** The window
 and the triage above answer "is this release trustworthy"; they say nothing about "does this release
-expose new commands that write to the repo". Read the new `--help` when raising the pin, and check
-that the patterns still cover what it can write. This is the failure mode that produced the
-enumeration gap in the first place — 198 releases in 117 days, each one able to add a subcommand.
+expose new commands that write to the repo". Read the new `--help` when raising the pin, and look for
+new commands that write to the repository or to the user's home. Each release can add one:
+`graphifyy` published 198 releases in 117 days.
 
 ## Application runtime
 
@@ -347,6 +371,19 @@ unprotected no matter how the handler is written, and no amount of Go review wil
 Business-validity rules are deliberately *not* here: the domain layer is their sole authority
 ([ADR-0017 (validation-value-authority)](../adr/0017-validation-value-authority.md)), so the two never drift into each other.
 
+**A credential in a URL is a logging problem, not only a transport one.** Realtime Delivery
+authenticates its SSE stream with a ticket carried as a **query parameter**, because `EventSource`
+cannot send an `Authorization` header ([ADR-0074 (query-ticket-stream-authentication)](../adr/0074-query-ticket-stream-authentication.md)).
+That choice moves a credential into the one part of a request that infrastructure copies by default.
+The in-process answer is to excise it from logs and span attributes, but that reaches only what this
+process writes: the load balancer, the proxy and the CDN each log the query string on their own, so
+the deployment must exclude or redact it on the stream path ([realtime-delivery.md §4.2](realtime-delivery.md#42-on-the-deployment-side)).
+The mitigations that make this acceptable are that the ticket is short-lived, bound to a single
+destination, single-purpose — it authenticates a stream and authorizes nothing — and explicitly
+revocable. Note also that the stream's security scheme is a second authenticator in the OpenAPI
+document, so the rule above holds for it too: an operation that omits its `security` requirement is
+unprotected, and reviewing the spec diff is how that is caught.
+
 **Escape hatches are named, narrow, and greppable.** `ContextWithAllowPrivateNetwork`, the
 `details` property that opts an error schema into detail exposure, and `/metrics` as a declared
 auth exception ([ADR-0020 (metrics-endpoint-auth-exception)](../adr/0020-metrics-endpoint-auth-exception.md)) are each a specific
@@ -354,11 +391,11 @@ seam you can search for and enumerate. None of them is a general-purpose flag, b
 flag becomes the thing everyone sets.
 
 Two absences are deliberate rather than pending: there is no in-application rate limiter
-([ADR-0104 (no-in-app-rate-limiter)](../adr/0104-no-in-app-rate-limiter.md)), and responses are not validated against the
+([ADR-0108 (no-in-app-rate-limiter)](../adr/0108-no-in-app-rate-limiter.md)), and responses are not validated against the
 spec ([ADR-0016 (spec-driven-request-validation)](../adr/0016-spec-driven-request-validation.md)). SQL injection is handled
 structurally instead of by review — queries are generated by sqlc and therefore parameterised
 ([ADR-0027 (sqlc-type-safe-sql)](../adr/0027-sqlc-type-safe-sql.md)) — and `gosec` runs in the authoritative
-golangci gate ([ADR-0084 (two-layer-golangci-config)](../adr/0084-two-layer-golangci-config.md)).
+golangci gate ([ADR-0088 (layered-golangci-config)](../adr/0088-layered-golangci-config.md)).
 
 A detail worth copying rather than rediscovering: Go's `netip.Addr.IsPrivate` covers RFC1918 and
 ULA but **not** CGNAT (`100.64.0.0/10`), so the guard carries its own prefix check. Reimplementing
@@ -376,31 +413,26 @@ a PR comment, or an artifact.** Summaries carry detector name, path, line, and c
 the match itself. A leak report that leaks is worse than no report, because it publishes the
 credential to a wider audience than the commit did.
 
-A third path can leave the repository without passing either detector, and it is worth stating
-because it looks like neither of the two above. The AI feedback loop can post excerpts of session
-transcripts to public feedback issues, and a transcript is not a commit — both detectors scan what
-is committed, so neither of them sees this path at all. What a person types into a session is also
-precisely where a dead API key or a connection string gets pasted in order to ask about it:
-measured over this repository's own history, 2 of 4,093 raw human turns carried a live credential.
+The feedback sender publishes to an issue, a path the commit scanners do not see. A historical
+sample of 4,093 raw human turns included two live credentials, so no path publishes excerpts as a
+fallback: when the reading fails, the issue carries deterministic observations only.
 
-**The path is deliberately kept closed on the normal route.** The loop reads its own transcripts
-locally and publishes only the resulting prose, so the raw turns never leave the machine that
-produced them. They are published in one case: the local reading could not run, and the excerpts
-are the only way a CI runner can see what happened. That trade is why the reading was moved off CI
-in the first place — a runner cannot read a file under the developer's home, so putting the reading
-there forces the publication.
+What is published is a model's prose about selected excerpts. Default delivery, including the
+SessionStart hook, sends those excerpts from the window's verified Claude session to the configured
+external model without asking each time. `--no-summary` turns that off for a manual send or a
+retry; the hook has no such switch. The client runs outside the checkout, restricts normal customizations, tools and
+MCP, and filters candidates and output sections for secret patterns. Organization-managed settings
+may still apply. Before publication, URLs other than plain GitHub ones and the locations of local files are omitted, and a section is
+dropped when it repeats 40 consecutive characters of an excerpt, or the whole of a shorter one of at
+least 10. File paths, GitHub URLs, and short excerpts that are only a command do not count as
+quotation. Shorter quotations and paraphrases pass, and the pattern filter recognises credential shapes, not confidential meaning. An option that carries a user name and password is refused whenever its value cannot be read plainly, even when it holds no secret. A local location is recognised by its form, so an unusual one can remain, and prose that follows it directly can be omitted with it. Links to GitHub
+threads are rewritten through `redirect.github.com`, and mentions are written so they notify nobody. An explicit preview displays the same reading
+locally without publishing. It also accepts a verified Codex session, whose excerpts then go to
+the same external model through the Claude CLI; default delivery never sends Codex excerpts. Update old checkouts to stop their old sender.
 
-**Prose is not trusted merely because it is prose.** The reading is done by a model that could, if
-left unconstrained, reach files nobody selected for it — so the local call runs outside the
-repository with its file, shell and network tools denied, and what it returns is filtered again
-before anything is posted. A section matching a secret pattern is dropped whole. Filtering only the
-input would leave the output as an unwatched exit, which is the shape of the two paths above: a
-control that inspects one direction and calls the surface covered.
-
-On that fallback the loop filters its own candidates, and that filter is the only gate. Shape-based
-detection cannot be complete, so the rule is to **drop anything suspicious**: a dropped excerpt
-costs one of several candidates for the same window, while a published one cannot be recalled. The
-patterns are in [`scripts/closed-loop/candidates.ts`](../../scripts/closed-loop/candidates.ts).
+Manual consolidation asks the same external model, under the same restrictions, to group the feedback
+issues. The title and body of every integration issue pass the same secret filter and rewriting before
+they are published. One that cannot be published stops the run before anything is written to GitHub.
 
 ## The developer endpoint
 
@@ -444,12 +476,15 @@ repository's toolchain.
 
 Worth stating so nobody builds on a stronger assumption than the controls support:
 
-- `harden-runner` runs in `block` mode, and an allowlist is only as good as its accuracy. The
+- bullfrog runs in `block` mode, and an allowlist is only as good as its accuracy. The
   lists are inferred from what each job does rather than measured, and they are generated from
   the SSOT in `.github/egress.toml` by capability class, so a class is wider than the narrowest
   job in it. One job — `trufflehog` — stays on `audit` deliberately: it verifies a candidate
   credential against an open-ended set of issuers, so a missing endpoint there would turn a real
   leak into an unverified result instead of a red build.
+- A job that keeps sudo can lift the filter, so there it guards against accidents, not against a
+  compromised step. Those jobs are declared with their reason in `.github/egress.toml` and get
+  no long-lived credential.
 - Release gates only block if registered as **required status checks**. Without that branch
   protection rule they report and nothing more, and the reporting/gating split degrades to
   reporting everywhere.
@@ -461,8 +496,8 @@ Worth stating so nobody builds on a stronger assumption than the controls suppor
 
 ## Related
 
-- [ADR-0089 (multi-layer-security-scanning)](../adr/0089-multi-layer-security-scanning.md) — layered scanning, reporting/gating split, runner hardening
-- [ADR-0090 (sha-pinned-actions)](../adr/0090-sha-pinned-actions.md) — SHA-pinned Actions and the supply-chain quarantine
-- [ADR-0101 (release-image-supply-chain)](../adr/0101-release-image-supply-chain.md) — release-image integrity (signing, provenance, SBOM)
-- [ADR-0084 (two-layer-golangci-config)](../adr/0084-two-layer-golangci-config.md) — `gosec` as an in-process check during static analysis
+- [ADR-0093 (multi-layer-security-scanning)](../adr/0093-multi-layer-security-scanning.md) — layered scanning, reporting/gating split, runner hardening
+- [ADR-0094 (sha-pinned-actions)](../adr/0094-sha-pinned-actions.md) — SHA-pinned Actions and the supply-chain quarantine
+- [ADR-0105 (release-image-supply-chain)](../adr/0105-release-image-supply-chain.md) — release-image integrity (signing, provenance, SBOM)
+- [ADR-0088 (layered-golangci-config)](../adr/0088-layered-golangci-config.md) — `gosec` as an in-process check during static analysis
 - [`.github/workflows/README.md`](../../.github/workflows/README.md) — the workflow inventory and full trigger matrix

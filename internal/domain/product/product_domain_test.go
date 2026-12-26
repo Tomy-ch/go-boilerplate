@@ -1,6 +1,7 @@
 package product
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -48,6 +49,21 @@ func mustCategoryRef(t *testing.T, salt, name string) CategoryRef {
 func mustImage(t *testing.T, salt, path string, displaySort int) Image {
 	t.Helper()
 	return NewImage(uuidtestkit.NewTestFromSalt(t, salt), ImageAttributes{ImagePath: path, DisplaySort: displaySort})
+}
+
+// imagesOfCount は、表示順が 1 から連番で重複しない画像を count 枚組み立てます。
+func imagesOfCount(t *testing.T, count int) []Image {
+	t.Helper()
+	images := make([]Image, 0, count)
+	for i := range count {
+		images = append(images, mustImage(
+			t,
+			fmt.Sprintf("product_image_id_seq_%d", i),
+			fmt.Sprintf("products/seq_%d.png", i),
+			minImageDisplaySort+i,
+		))
+	}
+	return images
 }
 
 // validProductArgs は、テスト用に有効な商品 ID と属性一式を構築します。
@@ -201,6 +217,18 @@ func TestNew(t *testing.T) {
 			assert.Equal(t, "0", actual.Price().String())
 			assert.Equal(t, minQuantity, actual.Quantity())
 		})
+
+		t.Run("画像の枚数がちょうど上限の場合、Productエンティティが生成される", func(t *testing.T) {
+			t.Parallel()
+
+			atLimit := attrs
+			atLimit.Images = imagesOfCount(t, maxImages)
+
+			actual, err := New(id, atLimit, testCreatedAt)
+
+			require.NoError(t, err)
+			assert.Len(t, actual.Images(), maxImages)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -211,6 +239,22 @@ func TestNew(t *testing.T) {
 			actual, err := New(uuid.UUID{}, attrs, testCreatedAt)
 			assert.Nil(t, actual)
 			require.ErrorIs(t, err, ErrInvalidID)
+		})
+
+		t.Run("廃番かつ公開の場合、ErrDiscontinuedCannotBePublishedを返しdetailsにpublishedAtを載せる", func(t *testing.T) {
+			t.Parallel()
+
+			id, invalid := validProductArgs(t)
+			invalid.DiscontinuedAt = ptr.To(testCreatedAt)
+
+			actual, err := New(id, invalid, testCreatedAt)
+
+			assert.Nil(t, actual)
+			require.ErrorIs(t, err, ErrDiscontinuedCannotBePublished)
+
+			meta, ok := apperror.MetaFrom(err)
+			require.True(t, ok)
+			assert.Equal(t, []string{FieldPublishedAt}, meta.Details())
 		})
 
 		t.Run("createdAtがゼロ値の場合、ErrInvalidCreatedAtを返す", func(t *testing.T) {
@@ -304,6 +348,15 @@ func TestNew(t *testing.T) {
 			assert.Nil(t, actual)
 			require.ErrorIs(t, err, ErrInvalidImagePath)
 		})
+
+		t.Run("画像の枚数が上限を超える場合、ErrTooManyImagesを返す", func(t *testing.T) {
+			t.Parallel()
+			invalid := attrs
+			invalid.Images = imagesOfCount(t, maxImages+1)
+			actual, err := New(id, invalid, testCreatedAt)
+			assert.Nil(t, actual)
+			require.ErrorIs(t, err, ErrTooManyImages)
+		})
 	})
 }
 
@@ -333,6 +386,18 @@ func TestReconstruct(t *testing.T) {
 			assert.Equal(t, attrs.Images, actual.Images())
 			assert.Equal(t, version, actual.Version())
 		})
+
+		t.Run("永続化済みの画像がちょうど上限の場合、Productエンティティが再構築される", func(t *testing.T) {
+			t.Parallel()
+
+			atLimit := attrs
+			atLimit.Images = imagesOfCount(t, maxImages)
+
+			actual, err := Reconstruct(id, atLimit, initialVersion, testCreatedAt)
+
+			require.NoError(t, err)
+			assert.Len(t, actual.Images(), maxImages)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -351,6 +416,15 @@ func TestReconstruct(t *testing.T) {
 			actual, err := Reconstruct(id, attrs, initialVersion, time.Time{})
 			assert.Nil(t, actual)
 			require.ErrorIs(t, err, ErrInvalidCreatedAt)
+		})
+
+		t.Run("永続化済みの画像が枚数の上限を超える場合、ErrTooManyImagesを返す", func(t *testing.T) {
+			t.Parallel()
+			over := attrs
+			over.Images = imagesOfCount(t, maxImages+1)
+			actual, err := Reconstruct(id, over, initialVersion, testCreatedAt)
+			assert.Nil(t, actual)
+			require.ErrorIs(t, err, ErrTooManyImages)
 		})
 	})
 }
@@ -413,6 +487,46 @@ func Test_validateQuantity(t *testing.T) {
 		t.Run("最大値を超える場合、ErrInvalidQuantityを返す", func(t *testing.T) {
 			t.Parallel()
 			require.ErrorIs(t, validateQuantity(maxQuantity+1), ErrInvalidQuantity)
+		})
+	})
+}
+
+func Test_validateDiscontinuedAt(t *testing.T) {
+	t.Parallel()
+
+	discontinuedAt := ptr.To(time.Date(2026, time.July, 23, 0, 0, 0, 0, time.UTC))
+	publishedAt := ptr.To(time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC))
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("廃番でも公開でもない場合、エラーを返さない", func(t *testing.T) {
+			t.Parallel()
+			require.NoError(t, validateDiscontinuedAt(nil, nil))
+		})
+
+		t.Run("公開のみの場合、エラーを返さない", func(t *testing.T) {
+			t.Parallel()
+			require.NoError(t, validateDiscontinuedAt(nil, publishedAt))
+		})
+
+		t.Run("廃番のみの場合、エラーを返さない", func(t *testing.T) {
+			t.Parallel()
+			require.NoError(t, validateDiscontinuedAt(discontinuedAt, nil))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("廃番かつ公開の場合、ErrDiscontinuedCannotBePublishedを返し識別子は付けない", func(t *testing.T) {
+			t.Parallel()
+
+			err := validateDiscontinuedAt(discontinuedAt, publishedAt)
+
+			require.ErrorIs(t, err, ErrDiscontinuedCannotBePublished)
+			_, ok := apperror.MetaFrom(err)
+			assert.False(t, ok)
 		})
 	})
 }
@@ -506,7 +620,12 @@ func Test_validateAttributes(t *testing.T) {
 			t.Parallel()
 			attrs := valid
 			attrs.Name = ""
-			require.ErrorIs(t, validateAttributes(attrs), ErrInvalidName)
+
+			err := validateAttributes(attrs)
+			require.ErrorIs(t, err, ErrInvalidName)
+			meta, ok := apperror.MetaFrom(err)
+			require.True(t, ok)
+			assert.Equal(t, []string{FieldName}, meta.Details())
 		})
 
 		t.Run("nameが最大長を超える場合、ErrInvalidNameを返す", func(t *testing.T) {
@@ -520,7 +639,12 @@ func Test_validateAttributes(t *testing.T) {
 			t.Parallel()
 			attrs := valid
 			attrs.Quantity = minQuantity - 1
-			require.ErrorIs(t, validateAttributes(attrs), ErrInvalidQuantity)
+
+			err := validateAttributes(attrs)
+			require.ErrorIs(t, err, ErrInvalidQuantity)
+			meta, ok := apperror.MetaFrom(err)
+			require.True(t, ok)
+			assert.Equal(t, []string{FieldQuantity}, meta.Details())
 		})
 
 		t.Run("stockWarningThresholdが最小値未満の場合、ErrInvalidStockWarningThresholdを返す", func(t *testing.T) {
@@ -528,7 +652,12 @@ func Test_validateAttributes(t *testing.T) {
 			attrs := valid
 			attrs.Quantity = minQuantity
 			attrs.StockWarningThreshold = ptr.To(minThreshold - 1)
-			require.ErrorIs(t, validateAttributes(attrs), ErrInvalidStockWarningThreshold)
+
+			err := validateAttributes(attrs)
+			require.ErrorIs(t, err, ErrInvalidStockWarningThreshold)
+			meta, ok := apperror.MetaFrom(err)
+			require.True(t, ok)
+			assert.Equal(t, []string{FieldStockWarningThreshold}, meta.Details())
 		})
 
 		t.Run("stockWarningThresholdが最大値を超える場合、ErrInvalidStockWarningThresholdを返す", func(t *testing.T) {
@@ -542,21 +671,66 @@ func Test_validateAttributes(t *testing.T) {
 			t.Parallel()
 			attrs := valid
 			attrs.Status = StatusRef{}
-			require.ErrorIs(t, validateAttributes(attrs), ErrInvalidStatusID)
+
+			err := validateAttributes(attrs)
+			require.ErrorIs(t, err, ErrInvalidStatusID)
+			meta, ok := apperror.MetaFrom(err)
+			require.True(t, ok)
+			assert.Equal(t, []string{FieldStatusID}, meta.Details())
 		})
 
 		t.Run("categoryがゼロ値の場合、ErrInvalidCategoryIDを返す", func(t *testing.T) {
 			t.Parallel()
 			attrs := valid
 			attrs.Category = CategoryRef{}
-			require.ErrorIs(t, validateAttributes(attrs), ErrInvalidCategoryID)
+
+			err := validateAttributes(attrs)
+			require.ErrorIs(t, err, ErrInvalidCategoryID)
+			meta, ok := apperror.MetaFrom(err)
+			require.True(t, ok)
+			assert.Equal(t, []string{FieldCategoryID}, meta.Details())
 		})
 
 		t.Run("画像の不変条件違反を伝播する", func(t *testing.T) {
 			t.Parallel()
 			attrs := valid
 			attrs.Images = []Image{mustImage(t, "out_of_range_image", "products/a.png", maxImageDisplaySort+1)}
-			require.ErrorIs(t, validateAttributes(attrs), ErrInvalidImageDisplaySort)
+
+			err := validateAttributes(attrs)
+			require.ErrorIs(t, err, ErrInvalidImageDisplaySort)
+			meta, ok := apperror.MetaFrom(err)
+			require.True(t, ok)
+			assert.Equal(t, []string{FieldImages}, meta.Details())
+		})
+
+		t.Run("画像IDの欠落はサーバ内部の不正なので識別子を付けない", func(t *testing.T) {
+			t.Parallel()
+			attrs := valid
+			attrs.Images = []Image{{}}
+
+			err := validateAttributes(attrs)
+			require.ErrorIs(t, err, ErrInvalidID)
+			_, ok := apperror.MetaFrom(err)
+			assert.False(t, ok)
+		})
+
+		t.Run("廃番と公開の同時成立が他項目の違反を握りつぶさない", func(t *testing.T) {
+			t.Parallel()
+			at := time.Date(2026, time.July, 23, 0, 0, 0, 0, time.UTC)
+			attrs := valid
+			attrs.Name = ""
+			attrs.DiscontinuedAt = ptr.To(at)
+			attrs.PublishedAt = ptr.To(at)
+			attrs.Images = []Image{mustImage(t, "combined_image", "products/a.png", maxImageDisplaySort+1)}
+
+			err := validateAttributes(attrs)
+			require.ErrorIs(t, err, ErrInvalidName)
+			require.ErrorIs(t, err, ErrDiscontinuedCannotBePublished)
+			require.ErrorIs(t, err, ErrInvalidImageDisplaySort)
+
+			meta, ok := apperror.MetaFrom(err)
+			require.True(t, ok)
+			assert.ElementsMatch(t, []string{FieldName, FieldPublishedAt, FieldImages}, meta.Details())
 		})
 	})
 }
@@ -584,6 +758,32 @@ func TestProduct_Update(t *testing.T) {
 			assert.Equal(t, attrs.PublishedAt, p.PublishedAt())
 			assert.Equal(t, attrs.Images, p.Images())
 			assert.Equal(t, initialVersion, p.Version())
+		})
+
+		t.Run("廃番日時を設定した場合、エンティティへ反映される", func(t *testing.T) {
+			t.Parallel()
+
+			p := newTestProduct(t)
+			attrs := updatedProductAttributes(t)
+			attrs.PublishedAt = nil
+			attrs.DiscontinuedAt = ptr.To(testCreatedAt)
+
+			require.NoError(t, p.Update(attrs))
+
+			require.NotNil(t, p.DiscontinuedAt())
+			assert.Equal(t, testCreatedAt, *p.DiscontinuedAt())
+			assert.True(t, p.IsDiscontinued())
+		})
+
+		t.Run("画像の枚数がちょうど上限の場合、更新される", func(t *testing.T) {
+			t.Parallel()
+
+			p := newTestProduct(t)
+			attrs := updatedProductAttributes(t)
+			attrs.Images = imagesOfCount(t, maxImages)
+
+			require.NoError(t, p.Update(attrs))
+			assert.Len(t, p.Images(), maxImages)
 		})
 
 		t.Run("description・stockWarningThreshold・publishedAtをnil、画像を空で更新した場合、未設定になる", func(t *testing.T) {
@@ -633,6 +833,29 @@ func TestProduct_Update(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("廃番の商品に公開日時を設定した場合、ErrDiscontinuedCannotBePublishedを返しエンティティを一切変更しない", func(t *testing.T) {
+			t.Parallel()
+
+			p := newTestProduct(t)
+			discontinued := updatedProductAttributes(t)
+			discontinued.PublishedAt = nil
+			discontinued.DiscontinuedAt = ptr.To(testCreatedAt)
+			require.NoError(t, p.Update(discontinued))
+
+			snapshot := *p
+			republish := discontinued
+			republish.PublishedAt = ptr.To(testCreatedAt)
+
+			err := p.Update(republish)
+
+			require.ErrorIs(t, err, ErrDiscontinuedCannotBePublished)
+			assert.Equal(t, snapshot, *p)
+
+			meta, ok := apperror.MetaFrom(err)
+			require.True(t, ok)
+			assert.Equal(t, []string{FieldPublishedAt}, meta.Details())
+		})
+
 		t.Run("quantityが最小値未満の場合、ErrInvalidQuantityを返しエンティティを一切変更しない", func(t *testing.T) {
 			t.Parallel()
 
@@ -645,14 +868,28 @@ func TestProduct_Update(t *testing.T) {
 			assert.Equal(t, snapshot, *p)
 		})
 
-		t.Run("nameが最大長を超える場合、ErrInvalidNameを返す", func(t *testing.T) {
+		t.Run("nameが最大長を超える場合、ErrInvalidNameを返しエンティティを一切変更しない", func(t *testing.T) {
 			t.Parallel()
 
 			p := newTestProduct(t)
+			snapshot := *p
 			attrs := updatedProductAttributes(t)
 			attrs.Name = strings.Repeat("あ", maxNameLength+1)
 
 			require.ErrorIs(t, p.Update(attrs), ErrInvalidName)
+			assert.Equal(t, snapshot, *p)
+		})
+
+		t.Run("画像の枚数が上限を超える場合、ErrTooManyImagesを返しエンティティを一切変更しない", func(t *testing.T) {
+			t.Parallel()
+
+			p := newTestProduct(t)
+			snapshot := *p
+			attrs := updatedProductAttributes(t)
+			attrs.Images = imagesOfCount(t, maxImages+1)
+
+			require.ErrorIs(t, p.Update(attrs), ErrTooManyImages)
+			assert.Equal(t, snapshot, *p)
 		})
 	})
 }
@@ -750,6 +987,17 @@ func TestProduct_AdjustStock(t *testing.T) {
 			require.ErrorIs(t, err, ErrInvalidQuantity)
 			require.ErrorIs(t, err, apperror.ErrValidation)
 			assert.Equal(t, snapshot, *p)
+		})
+
+		t.Run("識別子は付けない（呼び出し元が決める）", func(t *testing.T) {
+			t.Parallel()
+
+			p := newTestProduct(t)
+
+			err := p.AdjustStock(-p.Quantity() - 1)
+			require.ErrorIs(t, err, ErrInvalidQuantity)
+			_, ok := apperror.MetaFrom(err)
+			assert.False(t, ok)
 		})
 	})
 }
@@ -1197,6 +1445,170 @@ func TestProduct_IsPublished(t *testing.T) {
 	})
 }
 
+func TestProduct_Discontinue(t *testing.T) {
+	t.Parallel()
+
+	discontinuedAt := time.Date(2026, time.September, 5, 0, 0, 0, 0, time.UTC)
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("廃番日時を設定し、同時に公開を取り下げる", func(t *testing.T) {
+			t.Parallel()
+
+			p := newTestProduct(t)
+			assert.True(t, p.IsPublished())
+
+			require.NoError(t, p.Discontinue(discontinuedAt))
+
+			assert.True(t, p.IsDiscontinued())
+			require.NotNil(t, p.DiscontinuedAt())
+			assert.Equal(t, discontinuedAt, *p.DiscontinuedAt())
+			assert.False(t, p.IsPublished())
+			assert.Nil(t, p.PublishedAt())
+		})
+
+		t.Run("既に廃番の場合、状態を変えずエラーも返さない", func(t *testing.T) {
+			t.Parallel()
+
+			p := newTestProduct(t)
+			require.NoError(t, p.Discontinue(discontinuedAt))
+			snapshot := *p
+
+			require.NoError(t, p.Discontinue(discontinuedAt.Add(24*time.Hour)))
+
+			assert.Equal(t, snapshot, *p)
+			require.NotNil(t, p.DiscontinuedAt())
+			assert.Equal(t, discontinuedAt, *p.DiscontinuedAt())
+		})
+
+		t.Run("未公開の商品も廃番にできる", func(t *testing.T) {
+			t.Parallel()
+
+			id, attrs := validProductArgs(t)
+			attrs.PublishedAt = nil
+			p, err := New(id, attrs, testCreatedAt)
+			require.NoError(t, err)
+
+			require.NoError(t, p.Discontinue(discontinuedAt))
+
+			assert.True(t, p.IsDiscontinued())
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("nowがゼロ値の場合、ErrInvalidDiscontinuedAtを返しエンティティを一切変更しない", func(t *testing.T) {
+			t.Parallel()
+
+			p := newTestProduct(t)
+			snapshot := *p
+
+			require.ErrorIs(t, p.Discontinue(time.Time{}), ErrInvalidDiscontinuedAt)
+			assert.Equal(t, snapshot, *p)
+		})
+	})
+}
+
+func TestProduct_IsDiscontinued(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("廃番日時が設定されている場合、trueを返す", func(t *testing.T) {
+			t.Parallel()
+
+			id, attrs := validProductArgs(t)
+			attrs.PublishedAt = nil
+			attrs.DiscontinuedAt = ptr.To(testCreatedAt)
+			p, err := New(id, attrs, testCreatedAt)
+			require.NoError(t, err)
+
+			assert.True(t, p.IsDiscontinued())
+		})
+
+		t.Run("廃番日時が未設定の場合、falseを返す", func(t *testing.T) {
+			t.Parallel()
+
+			id, attrs := validProductArgs(t)
+			p, err := New(id, attrs, testCreatedAt)
+			require.NoError(t, err)
+
+			assert.False(t, p.IsDiscontinued())
+		})
+	})
+}
+
+func TestIsDiscontinued(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("廃番日時が設定されている場合、trueを返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, IsDiscontinued(ptr.To(time.Date(2026, time.July, 23, 0, 0, 0, 0, time.UTC))))
+		})
+
+		t.Run("廃番日時が未設定の場合、falseを返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, IsDiscontinued(nil))
+		})
+	})
+}
+
+func TestProduct_DiscontinuedAt(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("保持している廃番日時を返す", func(t *testing.T) {
+			t.Parallel()
+
+			id, attrs := validProductArgs(t)
+			attrs.PublishedAt = nil
+			attrs.DiscontinuedAt = ptr.To(testCreatedAt)
+			p, err := New(id, attrs, testCreatedAt)
+			require.NoError(t, err)
+
+			require.NotNil(t, p.DiscontinuedAt())
+			assert.Equal(t, testCreatedAt, *p.DiscontinuedAt())
+		})
+
+		t.Run("廃番でない場合はnilを返す", func(t *testing.T) {
+			t.Parallel()
+
+			id, attrs := validProductArgs(t)
+			p, err := New(id, attrs, testCreatedAt)
+			require.NoError(t, err)
+
+			assert.Nil(t, p.DiscontinuedAt())
+		})
+
+		t.Run("返り値のポインタを書き換えてもエンティティ内部は変わらない", func(t *testing.T) {
+			t.Parallel()
+
+			id, attrs := validProductArgs(t)
+			attrs.PublishedAt = nil
+			attrs.DiscontinuedAt = ptr.To(testCreatedAt)
+			p, err := New(id, attrs, testCreatedAt)
+			require.NoError(t, err)
+
+			got := p.DiscontinuedAt()
+			*got = time.Date(2030, time.December, 31, 0, 0, 0, 0, time.UTC)
+
+			require.NotNil(t, p.DiscontinuedAt())
+			assert.NotEqual(t, *got, *p.DiscontinuedAt())
+			assert.Equal(t, testCreatedAt, *p.DiscontinuedAt())
+		})
+	})
+}
+
 func TestIsPublished(t *testing.T) {
 	t.Parallel()
 
@@ -1308,6 +1720,59 @@ func TestProduct_IsLowStock(t *testing.T) {
 			require.NoError(t, err)
 
 			assert.False(t, p.IsLowStock())
+		})
+	})
+}
+
+func TestProduct_ensureDiscontinuationKept(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("未廃番の商品は廃番日時が nil のままでも通る", func(t *testing.T) {
+			t.Parallel()
+
+			p := newTestProduct(t)
+
+			require.NoError(t, p.ensureDiscontinuationKept(nil))
+		})
+
+		t.Run("未廃番から廃番への向きは拒まない", func(t *testing.T) {
+			t.Parallel()
+
+			p := newTestProduct(t)
+
+			require.NoError(t, p.ensureDiscontinuationKept(ptr.To(testCreatedAt)))
+		})
+
+		t.Run("廃番済みの商品が廃番日時を保ったままなら通る", func(t *testing.T) {
+			t.Parallel()
+
+			p := newTestProduct(t)
+			require.NoError(t, p.Discontinue(testCreatedAt))
+
+			require.NoError(t, p.ensureDiscontinuationKept(p.DiscontinuedAt()))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("廃番済みの商品を未廃番へ戻そうとした場合、取り消し不可のエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			p := newTestProduct(t)
+			require.NoError(t, p.Discontinue(testCreatedAt))
+
+			err := p.ensureDiscontinuationKept(nil)
+
+			require.ErrorIs(t, err, ErrDiscontinuationIrreversible)
+			require.ErrorIs(t, err, apperror.ErrValidation)
+
+			meta, ok := apperror.MetaFrom(err)
+			require.True(t, ok)
+			assert.Equal(t, []string{FieldDiscontinuedAt}, meta.Details())
 		})
 	})
 }

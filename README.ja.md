@@ -3,8 +3,6 @@
 ![Go Version](https://img.shields.io/github/go-mod/go-version/Tomy-ch/go-boilerplate)
 ![License](https://img.shields.io/github/license/Tomy-ch/go-boilerplate)
 
-日本語 | [English](README.md)
-
 **Golang × Echo × OpenAPI × PostgreSQL × オニオンアーキテクチャ** で構築したバックエンド基盤プロジェクトです。
 
 広く使われる OSS — `uber/fx`（DI）・`sqlc`（型安全 SQL）・`golang-migrate`（マイグレーション）・
@@ -104,13 +102,11 @@ make db-init
 全ターゲットは [.makefiles/README.md](.makefiles/README.md) にあります。worker / relay / job の
 起動口はそれぞれ `make worker`・`make outbox-relay`・`make job` です。
 
-> **`mise` がツール & ランタイムのバージョンの単一の真実源（SSOT）です。** すべてのバージョン
-> （Go・`golangci-lint`・`sqlc`・`oapi-codegen`・`mockgen`・`lefthook` …）は [`mise.toml`](mise.toml)
-> に固定され、Dockerfile・ローカルインストーラ・CI はいずれも同じファイルから `mise install <tool>`
-> で導入します。そのためローカルと CI が一致します。`make sync-versions` がこれを `go.mod` と
-> Dockerfile の `FROM` 行へ反映します。PyPI で公開されているツールだけは例外で、
-> [`python/`](python/README.ja.md) で宣言しハッシュ付きで固定します。バージョンの pin だけでは
-> 依存が固定されないためです。
+> **mise でツールとランタイムのバージョンを固定します。** `mise install` は [`mise.toml`](mise.toml) の
+> ホスト用ツールを導入します。Docker と CI は `tool` 環境を選び、[`mise.tool.toml`](mise.tool.toml) の
+> 追加ツールも読み込みます。両方のツールを導入する場合は `mise --env tool install` を使います。
+> `make sync-versions` は `mise.toml` のランタイム版を `go.mod` と Dockerfile の `FROM` 行へ反映します。
+> PyPI のツールは [`python/`](python/README.ja.md) で宣言し、推移依存もハッシュ付きで固定します。
 
 ## API の例
 
@@ -160,15 +156,15 @@ GitHub の *Use this template* でリポジトリを作成し、自分のもの�
 | ステップ | コマンド | 補足 |
 | --- | --- | --- |
 | 生成 | `make gen` | OpenAPI → サーバコード / モック、SQL → 型安全な Go、続いてドキュメント。生成ファイルは手編集せず、CI が再生成して差分で落とします。 |
-| 自動修正 | `make fix` | Go の整形と lint 自動修正。Markdown / SQL は `make md-fix` / `make sql-fix`。 |
-| 静的解析 | `make lint` | golangci-lint。レイヤ境界をビルドエラーにする depguard ルールを含みます。 |
-| テスト | `make test` | カバレッジ付きの Go テスト。先に `make db-init` が必要です（マイグレーション**とシード**を前提とします）。 |
+| 自動修正 | `make go-fix` | Go の整形と lint 自動修正。Markdown / SQL は `make md-fix` / `make sql-fix`。 |
+| 静的解析 | `make go-lint` | golangci-lint。レイヤ境界をビルドエラーにする depguard ルールを含みます。 |
+| テスト | `make go-test` | カバレッジ付きの Go テスト。先に `make db-init` が必要です（マイグレーション**とシード**を前提とします）。 |
 
 レビューに頼らず機械的に検査されるもの:
 
 - **レイヤ境界** — depguard が禁止インポートを弾き、`internal/architest` が構造上の規則を通常のテストとして表明します
 - **契約優先** — 入力は OpenAPI 定義と SQL ファイルであり、コミットされた生成物が再生成結果と食い違えば CI が落ちます
-- **コミットの衛生** — lefthook が `pre-commit` / `commit-msg` / `pre-push` でゲートを走らせ、ローカルでどこまで走らせるかは開いている worktree の数から決まります。繰り延べたものは CI で同一に再実行されます（[負荷帯域](.makefiles/README.ja.md)）
+- **コミットの衛生** — lefthook が止めるのは、push の後では直すのが手遅れになるもの（コミットメッセージ、秘密情報、固定していない action、通信制限の無いジョブ）だけです。ほかの検査はすべて CI で走ります（[ADR-0089](docs/adr/0089-local-hooks-irreversible-only.ja.md)）
 
 規約: [docs/development-flow.md](docs/development-flow.md) ·
 [docs/testing-conventions.md](docs/testing-conventions.md) ·
@@ -294,7 +290,7 @@ model）と `CommandService`（読み込み・変更・保存の形では表現�
 - [docker/README.md](docker/README.md) — イメージ・compose プロファイル・単一コンテナ運用
 - [scripts/README.md](scripts/README.md) — ユーティリティスクリプトとリポジトリのゲート（コード生成・ドキュメント・バージョニング・供給網ピン・セットアップ）
 - [python/README.md](python/README.md) — PyPI 公開の CLI ツール。宣言とハッシュ固定
-- [docs-viewer/README.md](docs-viewer/README.md) — ドキュメントポータルのフロントエンド（生成された `docs/portal/docs.json` を描画）
+- [docs/maintenance/portal-manifest.md](docs/maintenance/portal-manifest.md) — ドキュメントポータルのナビゲーションと静的目次
 - [.github/workflows/README.md](.github/workflows/README.md) — CI ワークフローとリポジトリのセキュリティ統制の目録
 
 ## ディレクトリ構成
@@ -316,8 +312,8 @@ model）と `CommandService`（読み込み・変更・保存の形では表現�
 - `.agents/` — すべての AI ツールが共有する機械可読の成果物。どのアシスタントにも所有させない
 - `.claude/` / `.codex/` — それぞれ 1 つのアシスタント向けの設定
 
-`docs-viewer/` / `python/` は独自のツールチェーンを持つ補助プロジェクトで、
-順にドキュメントポータルのフロントエンド・ハッシュ固定した PyPI 製 CLI である。開発用 OIDC
+`python/` はハッシュ固定した PyPI 製 CLI を管理する、独自のツールチェーンを持つ補助プロジェクトである。
+開発用 OIDC
 プロバイダはここに含まれない——compose が digest 固定した上流イメージを引き、設定は
 `docker/mock-auth-server/config.json` が持つ。
 
@@ -512,13 +508,11 @@ read-only のエンドポイントスキャナです。依存としてではな�
 基準に選定しています。メンテナは依存更新・セキュリティ修正・アーキテクチャ改善を提供する場合が
 ありますが、Issue 応答期限・バグ修正の保証・長期メンテナンスの確約は**保証しません**。
 
-### このリポジトリのブランチ規則の例外
+### GitHub のブランチ保護
 
-テンプレートは `.github/settings/branch-protection.json` で CODEOWNERS レビューと 7 件の required
-status check を宣言しています。本リポジトリでは単独メンテナ向けに、承認数・最終 push 後の承認・
-未解決レビューのスレッド解消を必須にせず、rebase merge も許可しています。一方で 7 件の status check
-と CODEOWNERS レビューは必須です。これはこのリポジトリ固有の運用状態であり、派生先への推奨では
-ありません。セットアップ時に README を書き換える際、この小節を置き換えるか削除してください。
+テンプレートはリリースと環境ブランチに CODEOWNERS レビューと `ci-gate` を宣言します。
+単独メンテナでの設定と、GitHub が適用しているルールの確認方法は
+[リポジトリ設定](.github/settings/README.ja.md)を参照してください。
 
 <!-- boilerplate-only:begin -->
 今後のリリース予定: フロントエンド / インフラ / 可観測性の各ボイラープレート —

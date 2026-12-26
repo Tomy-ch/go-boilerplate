@@ -1,6 +1,7 @@
 ---
 name: new-env
-description: Add a new environment variable to the project end-to-end, keeping the typed config struct, env file samples, and documentation in sync. Touches `internal/config/envspec.go` (Loader field), `internal/config/model.go` (Config struct + private field), `internal/config/config.go` (New() mapping + getter method), `internal/config/config_testing_mock.go` (expected value), `env/.env` (the local default) and `env/.env.{ci,dev,stg,prd,dast}` for per-environment values, and `env/README.{md,ja.md}` (table row in the matching subsystem). The subsystem (envPrefix → struct), Go type mapping, and naming conventions are derived from the existing `envspec.go` / `model.go` at runtime — the skill hardcodes no subsystem list. Confirms variable name, type, description (en + ja), required vs default, and per-environment values via `AskUserQuestion` before writing. Does NOT auto-add a testing setter helper in `config_testing_setter.go` — that file is reserved for tests that genuinely need to mutate config, so a setter is added only on explicit request. Verifies with `make fix` + `make test` at the end.
+description: >-
+  Add a new environment variable to the project end-to-end, keeping the typed config struct, env file samples, and documentation in sync — the config Loader field, the `Config` struct and its getter, the testing mock, `env/.env` plus the per-environment `env/.env.{ci,dev,stg,prd,dast}`, and the `env/README` table row. Confirms variable name, type, description (en + ja), required vs default, and per-environment values before writing. Use it whenever a new setting must be readable from the environment — 「環境変数を追加して」. It adds a testing setter helper only on explicit request. Do NOT use it to change an existing variable's value only (edit the env file directly).
 ---
 
 # New Env
@@ -219,30 +220,30 @@ After each file edit, verify the edit landed (the `Edit` tool reports success or
 
 ## Step 4. Verify
 
-Run:
+Do not run tests or lint as a step of this skill: `AGENTS.md`, *Recommended Commands*, says when to run them locally. Formatting is left to `/commit` and CI. CI decides whether the tests pass and measures what they cover.
 
-```sh
-make fix    # absorb formatting
-make test   # confirm config loading + getters compile, tests pass, coverage maintained
+Do confirm that what you wrote compiles, once, over the packages you touched. `go vet` also type-checks the test files. If either command fails, fix it before going on. If you cannot fix it within this skill's scope, report it and stop, without rolling back:
+
+```bash
+go build ./path/to/pkg/...
+go vet ./path/to/pkg/...
 ```
 
-If `make test` fails, surface the failure and stop. Do NOT roll back the edits; the user decides whether to fix forward.
-
-If `make fix` modifies anything beyond the just-edited files, surface the diff.
+If a test you ran locally fails, surface the failure and stop. Do NOT roll back the edits; the user decides whether to fix forward.
 
 ### Coverage check
 
-After `make test` succeeds, confirm the `internal/config` package's coverage line in the test output. Expected: `go-boilerplate/internal/config <time>  coverage: 100.0% of statements`. If coverage dropped below 100%:
+`internal/config` is expected to stay at 100.0% coverage. CI measures it; read the edits to make sure nothing new is left without a test:
 
-1. Identify which new code path lacks a test (typically the new getter or the new `New()` mapping line).
-2. Verify the Step-3 test updates (`config_test.go`, `model_test.go`, `config_testing_mock_test.go`) all included the new field.
-3. If any was missed, add it and re-run `make test`.
+1. Every new code path has a test (typically the new getter and the new `New()` mapping line).
+2. The Step-3 test updates (`config_test.go`, `model_test.go`, `config_testing_mock_test.go`) all include the new field.
+3. If any was missed, add it.
 
-Do NOT mark the skill complete with reduced coverage unless the user explicitly opted out of mock + test updates (Question 5).
+Do NOT mark the skill complete with an untested new path unless the user explicitly opted out of mock + test updates (Question 5).
 
 ## Step 5. Closing
 
-- Print a 1-line summary: `<VAR_NAME> を追加。<N> ファイル更新。make test OK。`
+- Print a 1-line summary: `<VAR_NAME> を追加。<N> ファイル更新。コンパイルは確かめました。テストと lint は手元で走らせていません。合否と coverage は CI で確かめます。` If you did run some of them locally, replace the second part with the scope you ran and its result.
 - The skill does NOT commit. Use `/commit` after reviewing.
 - If the user also wants the corresponding documentation in `internal/config/README.md` to be refreshed (rare — `internal/config/README.md` describes the package, not individual vars), recommend `/sync-readme`.
 
@@ -269,7 +270,7 @@ Remains protected:
 - ✅ Japanese user-facing output
 - ✅ Preserve formatting in env files (column alignment, comment style)
 - ✅ Preserve formatting in README tables (column count and order)
-- ✅ Run `make fix` + `make test` after the writes
+- ✅ Leave tests and lint to CI, and say so in the summary
 - ✅ Surface any verification failure; do not auto-rollback
 
 ## Checklist
@@ -288,7 +289,8 @@ Before reporting completion, confirm:
 - [ ] All 6 env files updated with the new var under the matching subsystem comment
 - [ ] `env/README.md` and `env/README.ja.md` updated with a new table row
 - [ ] `config_testing_setter.go` was NOT touched unless explicitly requested
-- [ ] `make fix` and `make test` were run and the results reported
-- [ ] `internal/config` coverage was checked against the test output; expected 100.0% (or explicitly noted lower if mock scope skipped)
+- [ ] `go build` and `go vet` passed over the touched packages
+- [ ] Tests and lint not run as a step; the final summary says what was not run locally
+- [ ] Every new code path in `internal/config` has a test (or the gap is explicitly noted if mock scope skipped)
 - [ ] No commits / pushes were performed
 - [ ] Final summary is in Japanese

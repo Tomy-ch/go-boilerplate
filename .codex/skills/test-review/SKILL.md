@@ -1,7 +1,7 @@
 ---
 name: test-review
 description: >-
-  Independent quality review of Go test files (`*_test.go`) in this repository, with adversarial finder + skeptical verifier two-stage pipeline. Defaults to `git diff` HEAD-vs-working tree to surface the changed `*_test.go` files; alternative scopes (branch-vs-base, specific paths) selectable via `ask the user explicitly`. Hardcodes no rules — reads `docs/testing-conventions.md` + the nearest ancestor README's Test Strategy section (heading wording varies; resolved by walking up from the target, with `pkg/**` the sole documented exemption) + `.codex/skills/scaffold-test/SKILL.md` (the canonical generation rules) + the subject source file at runtime as the source of truth, so the reviewer stays in sync as conventions evolve (README > Code > SKILL priority). Fans out five `adversarial-reviewer` subagents on `sonnet` by default (so reviewer ≠ an Opus implementer) — one per lens: (1) **structural compliance** (`t.Parallel()` at every level / `t.Run` per subcase / outermost groups are the literal strings `正常系` / `異常系` with no `正常系_xxx` prefix form, sub-case names inside those groups carry no `正常系_` / `異常系_` prefix either / Japanese case names / `require` for errors vs `assert` for terminals per testifylint `require-error` / generated mock policy / `for`-loop usage justified / one `TestXxx` per subject); (2) **viewpoint coverage** (every sub-section in the layer README's Test Strategy is actually exercised); (3) **semantic quality** (weak assertions, brittle internals coupling, over-mocking, time-literal pinning leaks, single-`TestXxx` responsibility creep); (4) **viewpoint gap / branch × meaning completeness** (code-origin: reads the subject source itself and builds a per-function two-axis matrix — Axis A 分岐網羅: every branch has a covering case; Axis B 意味網羅: each covered branch's case asserts that branch's distinctive outcome, not just that it executed — surfacing uncovered branches and covered-but-vacuously-asserted branches separately); (5) **subject symbol completeness** (code-origin: builds the subject's public-symbol table and flags every symbol — getter / accessor / provider / env-gate helper included — that has no `TestXxx` at all, the reachable-but-untested code a test-file-first read cannot see; owns "symbol has zero test" so Lens 1 reverse / Lens 4 do not double-report). Lenses 4 and 5 are the two **code-origin (subject-driven)** finders; 1–3 are test-file / README-driven. Each surviving finding is verified by an independent `review-verifier` subagent that classifies CONFIRMED / PLAUSIBLE / REFUTED, defaulting to skepticism so plausible-but-wrong findings get filtered out. Synthesizes a single Japanese report grouped by lens with per-finding severity (修正必須 / 補完推奨 / 再考 / 追加検討). Read-only — never edits test files; the user decides what to fix and runs `scaffold-test` or hand-edits to apply. Standalone-callable, and also the delegation target of `impl-review`: its Step 5 chains here with a `scope` / `base_ref` / `reviewer_model` / `skip_verifier` payload and suppresses its own `test-gap` lens for the run, so Lens 4 + Lens 5 are the single owner of the test viewpoint in that flow (under a payload the First Step question is skipped, a production file whose paired `*_test.go` is missing stays in scope as Lens 5's subject, and the report is returned for the caller to embed with its severities intact).
+  Independent quality review of Go test files (`*_test.go`) in this repository — structural compliance, coverage of the viewpoints the layer README's Test Strategy declares, semantic quality (weak assertions, brittle internals coupling, over-mocking), branch x meaning completeness read from the subject source, and public symbols with no test at all. Defaults to the changed test files (`git diff` HEAD-vs-working tree); branch-vs-base or specific paths are selectable at the start. Read-only — it never edits test files; the user decides what to fix and runs `scaffold-test` or hand-edits to apply. Use it after writing or changing tests, before a PR, or whenever someone asks 「テストをレビューして」「このテストで十分か」「テスト観点が足りているか」. Standalone-callable, and also the delegation target of `impl-review`, whose Step 5 chains here for the exhaustive audit while suppressing its own `test-gap` lens. Do NOT use it to review implementation code (`impl-review` / `arch-check`), to judge comment content — whether a comment is true, already guarded, or belongs there (`settle-comments`; this skill checks only that a case's intent sits in its `t.Run` name rather than a comment), or to write tests (`scaffold-test`).
 ---
 
 # Test Review
@@ -86,9 +86,14 @@ For every target test file:
 
 If the walk reaches the repository root without finding a Test Strategy section and the target is under `internal/**`, note it for the report — it surfaces as a documentation gap, but does not block the review. **Every `internal/**` path is expected to resolve to one**, with `pkg/**` as the single documented exemption; never treat a layer as exempt merely because it is not named in the snapshot list above. Lens 2 (viewpoint coverage) has no comparison baseline in that state, so say so explicitly rather than letting the lens report nothing and read as a pass.
 
-## Step 2. Fan Out Five Adversarial Reviewers
+## Step 2. Fan Out Five Review Lenses
 
-Spawn five `adversarial-reviewer` subagents (`subagent_type: adversarial-reviewer`) **in parallel**, each on `sonnet` by default (so reviewer ≠ an Opus implementer; the orchestrator may override the model to keep reviewer ≠ implementer).
+Read [model routing](../impl-issue/references/model-routing.md). Classify review difficulty
+from the actual diff, or use the caller's resolved difficulty and signal. Spawn one
+`adversarial-reviewer` per lens for low or normal review; for high review, spawn two
+independent finders per lens, one Astra-medium and one Sol-medium. Resolve model
+identifiers and effort from the current surface. Batch calls to fit concurrency limits,
+and record the actual or unknown settings and any missing half of a high pair.
 
 Two of the five are **code-origin (subject-driven)** — they start from the subject source, not the test file, so a code element that has no test at all still enters their field of view: **Lens 5** (does a convention-named `TestXxx` exist for every subject symbol?) and **Lens 4** (within a tested function, is every branch reached and distinctly asserted?). The other three (Lens 1 / 2 / 3) start from the test file or the README. The code-origin pair is what catches reachable-but-untested code that a test-file-first read structurally cannot see.
 
@@ -125,7 +130,7 @@ Output: a list of viewpoints the README declares but the test file does not exer
 
 ### Lens 3: Semantic Quality
 
-Audits whether the assertions are actually meaningful, **against `docs/testing-conventions.md` section 10 (Semantic quality bar / anti-patterns) as the single source of truth**. That section is the SSOT shared with `scaffold-test` (the generator satisfies it; this lens flags violations of it) — read it at runtime and apply whatever it currently lists. Do NOT hardcode the anti-pattern catalogue here; it drifts from the doc. As of this writing §10 enumerates: weak assertions (with the trivial-constructor 1:1 *strengthen-in-place* exception — recommend a stronger assertion, never delete the dedicated `TestXxx` or fold it into another subject's test), name over-promising the assertion (with the branchless pass-through / wiring corollary — collapse redundant `NotNil` re-runs), brittle internals coupling, over-mocking, time-literal pinning leaks, `TestXxx` responsibility creep, helper duplication, and redundant comments. If §10 adds, removes, or refines an anti-pattern, follow the doc, not this paragraph.
+Audits whether the assertions are actually meaningful, **against `docs/testing-conventions.md` section 10 (Semantic quality bar / anti-patterns) as the single source of truth**. That section is the SSOT shared with `scaffold-test` (the generator satisfies it; this lens flags violations of it) — read it at runtime and apply whatever it currently lists. Do NOT hardcode the anti-pattern catalogue here; it drifts from the doc. As of this writing §10 enumerates: weak assertions (with the trivial-constructor 1:1 *strengthen-in-place* exception — recommend a stronger assertion, never delete the dedicated `TestXxx` or fold it into another subject's test), name over-promising the assertion (with the branchless pass-through / wiring corollary — collapse redundant `NotNil` re-runs), brittle internals coupling, over-mocking, time-literal pinning leaks, `TestXxx` responsibility creep, helper duplication, and redundant comments. For comments, this lens owns shape only — intent carried by a comment instead of the `t.Run` name; whether a comment's content is true, already guarded, or belongs elsewhere is `settle-comments`'s responsibility. If §10 adds, removes, or refines an anti-pattern, follow the doc, not this paragraph.
 
 Output: a list of findings with `file:line`, the §10 anti-pattern violated, and a one-sentence explanation of why the assertion is weak or brittle.
 
@@ -175,13 +180,17 @@ Output: the list of subject symbols with no test (or whose `t.Skip` reason names
 
 ## Step 3. Verify Each Finding
 
-Each surviving finding goes to an independent `review-verifier` subagent (`subagent_type: review-verifier`) on `sonnet`. The verifier:
+Deduplicate high-pair findings by file, line, and claim. Each surviving finding goes
+to an independent `review-verifier` subagent (`subagent_type: review-verifier`) on the
+resolved Sol-medium profile. The verifier:
 
 - Re-derives the conclusion from the code itself, **not** trusting the finder.
 - Defaults to skepticism — when ambiguity remains, label PLAUSIBLE or REFUTED rather than CONFIRMED.
 - Classifies the finding as **CONFIRMED** (the rule violation / gap / weak assertion is real and reproducible) / **PLAUSIBLE** (looks right but verifier could not fully reproduce the chain of reasoning) / **REFUTED** (verifier finds counter-evidence — e.g. the cited line is a comment, the heading is from a different layer, the assertion is actually sufficient given context).
 
-Verification runs in parallel across findings (`parallel(findings.map(f => () => agent(verifyPrompt(f))))`). The orchestrator may keep the verifier on a different model than the finder where useful.
+Verification runs in parallel up to the current concurrency limit. Its separate
+context and independent derivation are required even when the verifier and a finder
+share a model family.
 
 REFUTED findings are dropped from the synthesized report (but a count is mentioned in the summary so the user knows the noise floor). CONFIRMED and PLAUSIBLE findings are kept and grouped by lens for the synthesis.
 
@@ -193,6 +202,9 @@ Produce a single Japanese report. Recommended structure:
 # Test Review レポート
 
 対象: <スコープ + ファイル一覧>
+難易度: <低/通常/高>（根拠: <diff から確認した条件>）
+finder: <実際のモデルと effort、高難度の両系統の実施状況>
+verifier model: <実際のモデルと effort>
 レンズ: 構造準拠 / 観点カバレッジ / 意味的品質 / 観点ギャップ(branch×meaning) / シンボル網羅
 verifier 通過: CONFIRMED <n> 件 / PLAUSIBLE <m> 件 / REFUTED <k> 件 (フィルタ済み)
 
@@ -269,7 +281,8 @@ A caller passes a context payload with:
 
 - `scope` — pre-resolved file list (skips First Step's `ask the user explicitly`).
 - `base_ref` — when running in branch-vs-base mode.
-- `reviewer_model` — the model the caller resolved to keep reviewer ≠ implementer. Apply it to both the Step 2 finders and the Step 3 verifiers, overriding the `sonnet` default.
+- `review_difficulty`, `difficulty_signal`, `finder_profiles`, and `verifier_profile`
+  — the caller's resolved allocation. Do not reclassify a delegated review.
 - `skip_verifier` — boolean; allows the parent to disable the verify stage for speed (default `false`, i.e. verify by default).
 
 Under a payload, two behaviors differ from a standalone run — everything else is identical:
@@ -280,13 +293,13 @@ Under a payload, two behaviors differ from a standalone run — everything else 
 ## Constraints (Summary)
 
 - ❌ Editing any file (read-only).
-- ❌ Running `make test` (this skill reviews tests, not runs them; coverage / pass-status is `make test`'s job, run separately).
+- ❌ Running `make go-test` (this skill reviews tests, not runs them; coverage / pass-status is `make go-test`'s job, run separately).
 - ❌ Trusting finder output without verification (the verifier stage is mandatory unless the parent passes `skip_verifier: true`).
 - ❌ Hardcoding viewpoint lists (the SSOT is the layer README's Test Strategy section; `pkg/` is the documented exception).
 - ❌ Hardcoding the semantic-quality anti-pattern catalogue (Lens 3) or the 意味網羅 bar (Lens 4 Axis B) — the SSOT is `docs/testing-conventions.md` section 10, read at runtime.
 - ❌ Duplicating rules already in `docs/testing-conventions.md` or `scaffold-test/SKILL.md` (the skill reads them at runtime).
 - ✅ Default to skepticism in the verifier (PLAUSIBLE > CONFIRMED when ambiguous).
-- ✅ Default reviewer model is `sonnet` (different from Opus implementers); orchestrator may override to keep reviewer ≠ implementer.
+- ✅ Resolve models by family and effort at dispatch; record difficulty, signal, actual profiles, and any missing high-pair finder.
 - ✅ Default scope is changed files; alternative scopes selectable.
 - ✅ Final report in Japanese, grouped by lens with severity tags.
 - ✅ Surface `pkg/` as an intentional "no Test Strategy" layer, never as a documentation gap.
@@ -301,7 +314,7 @@ Before reporting completion, confirm:
 - [ ] Scope was resolved (changed files / base diff / explicit paths).
 - [ ] Each target `*_test.go` has its subject source file located.
 - [ ] Layer README + `docs/testing-conventions.md` + `scaffold-test/SKILL.md` + sibling tests were read in Step 1.
-- [ ] All five lenses ran (in parallel).
+- [ ] All five lenses ran; high difficulty used both finder families per lens.
 - [ ] Lens 5 built the subject symbol table and flagged every symbol with no `TestXxx` (→ 補完推奨), before Lens 4 branch analysis — the two code-origin lenses did not double-report a zero-test symbol.
 - [ ] Lens 4 ran both axes per subject — Axis A 分岐網羅 (uncovered branches → 追加検討) and Axis B 意味網羅 (covered-but-vacuously-asserted branches → 再考).
 - [ ] Every finding from every lens went through `review-verifier` (unless `skip_verifier: true`).

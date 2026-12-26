@@ -1,6 +1,7 @@
 ---
 name: arch-check
-description: Integrator skill for architectural compliance checks. Confirms scope + TODO opt via `AskUserQuestion` (changed files vs full repo), detects which layers are touched, resolves the file list and runs `make lint` ONCE, then fans out the relevant read-only `arch-auditor-*` subagents (`arch-auditor-domain` / `-usecase` / `-controller` / `-infra` / `-pkg`) IN PARALLEL via the Agent tool — passing scope + resolved files + the shared lint output so each auditor skips its own scope question and does not re-run lint. When domain code or the ADR / README corpus is touched, it additionally fans out `ddd-origin-auditor` in quick mode, so a change that quietly moves the repo's DDD interpretation is caught in the same pass. Aggregates findings into a single Japanese report grouped by layer. Each auditor enforces its own README rules + lean A conventions (controller / infra have additional convention enforcement since they're scaffold-derived, not spec-driven). Detection is delegated to the read-only auditor subagents; the integrator itself only writes the optional `// TODO:` hand-off comments (single-threaded, after aggregation) when the user opts in. To audit a single layer, run this integrator and pick that layer in the scope question.
+description: >-
+  Integrator skill for architectural compliance checks across the onion layers. Confirms scope (changed files vs full repo vs one layer) plus an optional `// TODO:` hand-off opt-in, then audits each touched layer against its README's rules and reports findings grouped by layer in Japanese. Under a diff-independent scope (whole repo or a chosen layer) it also runs the domain-modeling lens, which makes it the entry point for a modeling question with no diff behind it — 「この集約境界は今のままで妥当か」「この規則はこのエンティティが持つべきか」「Order と Shipment の境界は意味的に整合するか」 — since `impl-review` owns that lens only for a change. To audit a single layer, run this integrator and pick that layer in the scope question. Do NOT use it to review a diff's correctness or security (`impl-review`), or to check documentation drift (`back-prop`).
 ---
 
 # Arch Check
@@ -19,9 +20,18 @@ To audit a single layer, run this integrator and pick that layer in the scope qu
 
 Do NOT use this skill for:
 
-- Style / formatting — `make fix` / `make lint`.
+- Style / formatting — `make go-fix` / `make go-lint`.
 - General code review — `/review` / `/ultrareview` / `impl-review`.
 - Spec validation — `verify-spec`.
+
+## Contract
+
+| | |
+| --- | --- |
+| **Owns** | コード vs リポジトリ自身の規約（層別 5 auditor）、および差分を持たないドメインモデリング監査 |
+| **Never** | 一般的な好みを違反として扱う / 実装を修正する（`// TODO:` 注記のみ） |
+| **Starts when** | 監査対象の差分または構造が存在するとき |
+| **Stops when** | 規約の出所を特定できないとき（README 不在は `back-prop` の領分） |
 
 ## Architecture: parallel auditor subagents
 
@@ -40,12 +50,23 @@ One further auditor rides along, keyed to the change rather than to a layer:
 | Auditor subagent | Trigger | 検査内容 |
 | --- | --- | --- |
 | `ddd-origin-auditor` | `internal/domain/**` または `docs/adr/**` / `internal/**/README.md` が touched | 層2（ADR / README）の DDD 解釈と Evans 原義との差異、および逸脱宣言の有無 |
+| `ddd-modeling-reviewer` | `internal/domain/**` が in scope **かつ** スコープが「リポジトリ全体」または「特定 layer」 | 集約境界とトランザクション境界、規則の所属（entity / VO / Domain Service / Usecase）、集約間参照の規律、`docs/spec/glossary.md` に対するユビキタス言語 |
 
 その判定は他の 5 つと性質が違う。5 つはリポジトリ自身の規則にコードを照らすが、これはリポジトリの外
 （Evans）を物差しにして**文書のほう**を見る。したがって出力は `violation` ではなく 3 値のフラグであり、
 裁定は含まない。深掘りは専用スキル `ddd-audit` の担当で、ここでは変更に関係するパターンだけを見る
 `quick` モードで回す — 毎回 全パターン × 全コーパスを走らせると arch-check が重くなり、結局
 誰も回さなくなるからである。
+
+`ddd-modeling-reviewer` の trigger 条件にある**スコープ制限は意図的**である。このレンズは
+`impl-review` が tier 1 として既に所有しており、差分レビューではそちらが回る。両方が同じ差分に対して
+回れば同一 finding が二重に出て、しかもどちらの指摘なのか読者には区別できない。一方で `impl-review`
+の 3 つのスコープはすべて差分前提なので、**差分が無い問い**——「この集約境界は今のままで妥当か」——には
+入口が存在しない。ここがその入口であり、差分があるときは黙って `impl-review` に譲る。
+
+同じ理由で、このレンズは 5 つの層 auditor とも重ならない。`arch-auditor-domain` が見るのは機械的規則
+（禁止 import、`time.Now()`、entity ↔ SQL 対応）であって、境界がそもそも正しい場所に引かれているか
+という問いは誰も受けていない。
 
 These auditors are the per-layer audit workers. They are **strictly read-only** (no TODO writes) so that running five in parallel never produces concurrent writes to source. Any source write (TODO hand-off) is performed by **this integrator**, single-threaded, after aggregation.
 
@@ -117,15 +138,11 @@ For "specific layer" mode: ask user which layer(s), then fan out only those.
 
 If no layers detected (changed-files mode with no Go changes) → exit cleanly with message.
 
-## Step 2. Run `make lint` ONCE (shared baseline)
+## Step 2. Take a lint result if one already exists
 
-`make lint` covers the whole repo, so run it a single time and share the output with every auditor — never let each auditor re-run it (that would be N concurrent full-repo lints):
+Do not run lint as a step of this skill: `AGENTS.md`, *Recommended Commands*, says when to run it locally. The layer boundaries that lint enforces (`depguard`, `forbidigo`) are decided by CI.
 
-```sh
-make lint 2>&1 | tee /tmp/arch-check-lint.out
-```
-
-If lint fails for reasons unrelated to the audited layers, surface the verbatim failure and stop (do not fan out auditors against a broken baseline).
+If a lint result for this same code already exists (the caller hands one over, or it was run earlier in this session), pass its path to the auditors as `lintOutput`. If none exists, omit `lintOutput` and report lint as 未確認. Never report a missing result as OK. Treat a result as missing, and say so, when the code changed after it was taken, when it is empty or unreadable, when it comes from `make go-lint-fast`, or when lint itself did not complete.
 
 ## Step 3. Fan Out Auditor Subagents IN PARALLEL
 
@@ -134,7 +151,7 @@ For each layer in scope, spawn its auditor with the **Agent tool**, all in **a s
 - `scope` — `changed` or `full`
 - `files` — the pre-resolved newline list of in-scope `.go` files for that layer (from Step 1)
 - `baseRef` — the base branch (fallback if the auditor must resolve files itself)
-- `lintOutput` — `/tmp/arch-check-lint.out` (the shared run from Step 2 — auditors filter this instead of re-running lint)
+- `lintOutput` — path of the lint result from Step 2, only when one exists (auditors filter it and never run lint themselves)
 
 Example (conceptual — adjust the touched set to the resolved layers):
 
@@ -145,9 +162,15 @@ Agent(subagent_type="arch-auditor-controller", prompt=<...controller>)
 Agent(subagent_type="arch-auditor-infra",      prompt=<...infra>)
 Agent(subagent_type="arch-auditor-pkg",        prompt=<...pkg>)
 Agent(subagent_type="ddd-origin-auditor",      prompt=<pattern=<id>, mode=quick, files=<changed corpus>>)   # 選択パターンごとに 1 つ
+Agent(subagent_type="ddd-modeling-reviewer",   prompt=<scope/files for domain>)   # scope が full / layer のときだけ
 ```
 
 `ddd-origin-auditor` は 1 起動＝1 パターンなので、選択パターンが複数あればその数だけ同じメッセージ内に並べる。
+
+`ddd-modeling-reviewer` は差分ではなく**現状のコード**を読む。渡すのは domain の解決済みファイル一覧で、
+`baseRef` は渡さない — 差分を渡すとこのレンズは `impl-review` の縮小版に退化する。scope が
+「変更ファイルのみ」のときは起動せず、レポートにその旨を 1 行書く（差分レビューは `impl-review` の担当、
+と読者に分かる形で）。
 
 Each auditor's final message **is** its findings (Japanese, structured). Collect them with their layer label. An auditor that returns "違反なし" contributes an empty section.
 
@@ -161,7 +184,7 @@ Combine all auditor findings into a single Japanese report:
 arch-check 統合結果（スコープ: <scope>）
 
 [lint baseline]
-  make lint: OK / FAIL (<n>件)
+  <OK / FAIL (<n>件)（渡された結果） | 未確認。層の境界（depguard など）は CI が判定>
 
 [domain] violations: N, suggestions: K
   internal/domain/foo/bar.go:12 ...
@@ -193,6 +216,7 @@ If all clean:
 ```text
 arch-check 統合結果（スコープ: <scope>）
 全 layer で違反は検出されませんでした（チェック済み: <layer list>）。
+lint: <OK（渡された結果） | 未確認。層の境界（depguard など）は CI が判定>
 ```
 
 ## Step 5. TODO Hand-off Insertion (integrator-side, opt-in)
@@ -222,13 +246,14 @@ If the user opted "TODO 追加なし", skip this step entirely (strictly read-on
 
 ## AI Modification Scope
 
-- 読み込み: 各 layer の README + 関連ファイル（auditor subagent が実施）、`make lint`（integrator が1回実行、`/tmp/arch-check-lint.out`）
+- 読み込み: 各 layer の README + 関連ファイル（auditor subagent が実施）、lint の結果（既にある場合だけ）
 - 書き込み: user opt 時のみ、`internal/{domain,controller,infrastructure}/**/*.go` の suggestion 位置への `// TODO:` hand-off コメント追加（**integrator が単一スレッドで実施**）。auditor subagent は一切書き込まない。
 
 ## Constraints
 
 - ❌ auditor を逐次起動する（必ず1メッセージ内で複数 Agent 呼び出し＝並列）
-- ❌ 各 auditor に `make lint` を再実行させる（共有 `lintOutput` を渡す）
+- ❌ `make go-lint` を手順として走らせる / auditor に走らせる
+- ❌ lint の結果が無いことを「問題なし」と報告する（「未確認」と書く）
 - ❌ Skip scope + TODO opt `AskUserQuestion`
 - ❌ Heuristic findings (handler bloat 等) を hard violation 扱い（auditor が `suggestion` ラベル付け、integrator は respect）
 - ❌ `[ddd-origin]` の差異を violation に合算する / TODO hand-off の対象にする（裁定しない検出なので defer 先も無い）
@@ -245,8 +270,8 @@ If the user opted "TODO 追加なし", skip this step entirely (strictly read-on
 
 - [ ] Scope + TODO opt confirmed via `AskUserQuestion`
 - [ ] Layer detection + per-layer file list resolved from changed files / full repo
-- [ ] `make lint` を1回だけ実行し `/tmp/arch-check-lint.out` に保存
-- [ ] Touched layers の `arch-auditor-*` を **1メッセージ内で並列起動**（scope / files / baseRef / lintOutput を渡す）
+- [ ] lint の結果があれば渡し、無ければレポートに「未確認」と書いた
+- [ ] Touched layers の `arch-auditor-*` を **1メッセージ内で並列起動**（scope / files / baseRef と、あれば lintOutput を渡す）
 - [ ] domain / ADR / README が touched なら `ddd-origin-auditor` を同じメッセージで並列起動（`quick`、選択パターンごとに1つ）
 - [ ] 各 auditor が自身の README + lean A 規則を適用（read-only）
 - [ ] Aggregated Japanese report 出力

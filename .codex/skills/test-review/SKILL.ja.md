@@ -15,6 +15,7 @@ Go ユニットテストファイル (`*_test.go`) の adversarial / low-bias �
 
 - **実装コードのレビュー** → `code-review` / `impl-review` / `arch-check`。
 - **HTTP 統合テスト** (`internal/integration/` 配下) → 別 convention（`internal/integration/README.md` + `scaffold-integration-test`）。本スキルは同一パッケージ unit test 専用。
+- **コメント内容の判定**（コメントが真か、すでに仕組みで保護されているか、その場所に置くべきか）→ `settle-comments`。本スキルはケースの意図がコメントではなく `t.Run` 名に置かれているかだけを確認する。
 - 修正の適用 → 本スキルはファイル編集しない。指摘後、user が `scaffold-test` 実行 or 手で編集する。
 
 ## 読む / 書く
@@ -80,9 +81,9 @@ Go ユニットテストファイル (`*_test.go`) の adversarial / low-bias �
 
 対象が `internal/**` 配下で、上位へ歩いてもリポジトリルートまで Test Strategy 節が見つからない場合は report に notes として記録する（レビューはブロックせず、documentation gap として surface）。**`internal/**` の全パスが節へ解決されることを期待する**。唯一の免除は `pkg/**` であり、上記スナップショット一覧に名前が無いことを理由に免除扱いしないこと。この状態では Lens 2（観点カバレッジ）に比較基準が無いため、その旨を明示する — 何も報告されずに pass と読まれてしまわないように。
 
-## Step 2. 5 つの adversarial reviewer を fan out
+## Step 2. 5 つのレビューレンズを fan out
 
-`adversarial-reviewer` subagent を 5 つ、**並列**起動 (`subagent_type: adversarial-reviewer`)。 既定で `sonnet`（Opus 実装者 ≠ reviewer を保つ。orchestrator がモデルを上書きして reviewer ≠ implementer を維持してもよい）。
+[モデル割り当て規則](../impl-issue/references/model-routing.md)を読む。実際の diff からレビュー難易度を判定するか、呼び手から渡された難易度と根拠を使う。低・通常ではレンズごとに 1 つの `adversarial-reviewer`、高では Astra・medium と Sol・medium の独立した finder を各レンズに起動する。モデル名と effort を実行時に解決し、同時実行上限に合わせて分割する。実際の設定または不明と、高難度の片方を実行できなかった場合はそれを記録する。
 
 5 つのうち 2 つは **コード起点（subject 駆動）** — test ファイルではなく subject ソースから出発するため、「テストが 1 つも無いコード要素」も視界に入る: **Lens 5**（各 subject シンボルに規約名 `TestXxx` が存在するか）と **Lens 4**（テスト済み関数の中で各分岐が到達され固有 assert されているか）。残る 3 つ（Lens 1 / 2 / 3）は test ファイル起点 / README 起点。到達可能なのに未テストのコードは、test ファイル起点の読みでは構造的に見えず、このコード起点ペアが拾う。
 
@@ -119,7 +120,7 @@ Output: README が宣言しているが test が exercise していない観点�
 
 ### Lens 3: 意味的品質
 
-アサーションが本当に意味を持っているかを、**`docs/testing-conventions.md` section 10（意味的品質のバー / アンチパターン）を唯一の source of truth として**監査する。 この節は `scaffold-test` と共有する SSOT（生成器はこれを満たすように生成し、本 lens はこれへの違反を検出する）— runtime で読み、その時点で列挙されている内容を適用する。 アンチパターンのカタログを本スキルにハードコードしない（doc からドリフトする）。 執筆時点の §10 の列挙: 弱いアサーション（trivial constructor の 1:1 *その場で強化*例外つき — より強い assert を推奨し、専用 `TestXxx` を削除・他 subject へ畳み込まない）、ケース名がアサートを過剰約束（分岐なし pass-through / 配線の系 — 冗長な `NotNil` 再実行は畳む）、内部結合の脆さ、過剰モック、時刻リテラル漏れ、`TestXxx` 責務肥大、ヘルパ重複、冗長コメント。 §10 がアンチパターンを追加・削除・改訂したら、この段落ではなく doc に従う。
+アサーションが本当に意味を持っているかを、**`docs/testing-conventions.md` section 10（意味的品質のバー / アンチパターン）を唯一の source of truth として**監査する。 この節は `scaffold-test` と共有する SSOT（生成器はこれを満たすように生成し、本 lens はこれへの違反を検出する）— runtime で読み、その時点で列挙されている内容を適用する。 アンチパターンのカタログを本スキルにハードコードしない（doc からドリフトする）。 執筆時点の §10 の列挙: 弱いアサーション（trivial constructor の 1:1 *その場で強化*例外つき — より強い assert を推奨し、専用 `TestXxx` を削除・他 subject へ畳み込まない）、ケース名がアサートを過剰約束（分岐なし pass-through / 配線の系 — 冗長な `NotNil` 再実行は畳む）、内部結合の脆さ、過剰モック、時刻リテラル漏れ、`TestXxx` 責務肥大、ヘルパ重複、冗長コメント。 コメントについて本レンズが所管するのは形だけ — ケースの意図が `t.Run` 名ではなくコメントに置かれているか。コメント内容が真か、すでに仕組みで保護されているか、別の場所に置くべきかは `settle-comments` の所管。 §10 がアンチパターンを追加・削除・改訂したら、この段落ではなく doc に従う。
 
 Output: `file:line` + 違反した §10 アンチパターン + 「なぜ弱い / 脆いか」の 1 文説明 finding リスト。
 
@@ -169,13 +170,13 @@ Output: テストが無い（または `t.Skip` の理由が検証不可能性�
 
 ## Step 3. 各 finding を検証
 
-生き残った各 finding を独立した `review-verifier` subagent (`subagent_type: review-verifier`、 sonnet) に渡す。 verifier は:
+高難度の両 finder が挙げた指摘を file、line、claim で重複排除する。生き残った各 finding を、別文脈の Sol・medium `review-verifier` subagent (`subagent_type: review-verifier`) に渡す。verifier は:
 
 - コードから結論を **再導出**（finder の出力は信用しない）。
 - 既定で skeptical — 曖昧なら CONFIRMED より PLAUSIBLE / REFUTED 寄り。
 - **CONFIRMED**（違反 / 漏れ / 弱アサーションが実在し再現可能） / **PLAUSIBLE**（妥当そうだが verifier が完全に再導出しきれなかった） / **REFUTED**（counter-evidence — 引用行がコメント、見出しが別層、文脈考慮で十分なアサーション 等）に分類。
 
-検証は finding 並列実行 (`parallel(findings.map(f => () => agent(verifyPrompt(f))))`)。 reviewer ≠ implementer を保つために finder と verifier で異なるモデルを使うのもよい。
+検証は現在の同時実行上限まで並列で行う。verifier と finder のモデル系が同じ場合でも、別文脈と独立した再導出を必須とする。
 
 REFUTED は report から落とす（合計件数だけ summary に残す → noise floor を見せる）。 CONFIRMED / PLAUSIBLE は lens ごとに残してレポート合成。
 
@@ -187,6 +188,9 @@ REFUTED は report から落とす（合計件数だけ summary に残す → no
 # Test Review レポート
 
 対象: <スコープ + ファイル一覧>
+難易度: <低/通常/高>（根拠: <diff から確認した条件>）
+finder: <実際のモデルと effort、高難度の両系統の実施状況>
+verifier model: <実際のモデルと effort>
 レンズ: 構造準拠 / 観点カバレッジ / 意味的品質 / 観点ギャップ(branch×meaning) / シンボル網羅
 verifier 通過: CONFIRMED <n> 件 / PLAUSIBLE <m> 件 / REFUTED <k> 件 (フィルタ済み)
 
@@ -263,7 +267,7 @@ severity マッピング:
 
 - `scope` — 解決済みファイルリスト（First Step の `ask the user explicitly` をスキップ）。
 - `base_ref` — branch-vs-base モード時の base ref。
-- `reviewer_model` — 呼び手が reviewer ≠ implementer を保つために解決したモデル。 Step 2 の finder と Step 3 の verifier の両方へ適用し、 既定の `sonnet` を上書きする。
+- `review_difficulty`、`difficulty_signal`、`finder_profiles`、`verifier_profile` — 呼び手が解決した割り当て。委譲されたレビューを再判定しない。
 - `skip_verifier` — boolean。 親が速度優先で verify を切る場合（既定 `false` = verify する）。
 
 payload 下で standalone と挙動が変わるのは次の2点だけ:
@@ -274,13 +278,13 @@ payload 下で standalone と挙動が変わるのは次の2点だけ:
 ## 制約（サマリ）
 
 - ❌ ファイル編集（read-only）。
-- ❌ `make test` 実行（本スキルはレビュー、実行は `make test` 別途）。
+- ❌ `make go-test` 実行（本スキルはレビュー、実行は `make go-test` 別途）。
 - ❌ verifier を通さず finder 出力をそのまま信頼（`skip_verifier: true` 親指定以外、verifier は必須）。
 - ❌ 観点リストのハードコード（SSOT は層 README の Test Strategy 節、`pkg/` は明文化された例外）。
 - ❌ 意味的品質アンチパターンのカタログ（Lens 3）や意味網羅バー（Lens 4 軸B）のハードコード — SSOT は `docs/testing-conventions.md` section 10、runtime 読み込み。
 - ❌ `docs/testing-conventions.md` / `scaffold-test/SKILL.md` のルール重複定義（runtime 読み込み）。
 - ✅ verifier は skeptical 既定（曖昧時は PLAUSIBLE 寄り）。
-- ✅ reviewer 既定モデル `sonnet`（Opus 実装者と異なる）。 必要なら orchestrator が上書きして reviewer ≠ implementer を維持。
+- ✅ 委譲時にモデル系と effort から解決し、難易度と根拠、実際の組、高難度の両 finder の欠落を記録する。
 - ✅ スコープ既定: 変更ファイル。 他選択肢あり。
 - ✅ 最終レポートは日本語、 lens 別グルーピング、 severity tag。
 - ✅ `pkg/` は意図的に「Test Strategy 節なし」層として扱い、 documentation gap として警告しない。
@@ -295,7 +299,7 @@ payload 下で standalone と挙動が変わるのは次の2点だけ:
 - [ ] スコープ解決済み（変更ファイル / base diff / 明示パス）。
 - [ ] 各対象 `*_test.go` に対し subject ソースが解決済み。
 - [ ] Step 1 で 層 README + `docs/testing-conventions.md` + `scaffold-test/SKILL.md` + sibling tests を読んだ。
-- [ ] 5 レンズが（並列で）走った。
+- [ ] 5 レンズが走り、高難度では各 lens に両系統の finder を使った。
 - [ ] Lens 5 は subject シンボル表を構築し、`TestXxx` が 1 つも無いシンボルを（→ 補完推奨）Lens 4 の分岐分析より前に挙げた — コード起点 2 レンズがゼロテストのシンボルを二重報告していない。
 - [ ] Lens 4 は subject ごとに両軸を走らせた — 軸A 分岐網羅（未カバー分岐 → 追加検討）/ 軸B 意味網羅（カバー済みだが意味未検証 → 再考）。
 - [ ] 各 finding が `review-verifier` を通過した（`skip_verifier: true` 親指定以外）。

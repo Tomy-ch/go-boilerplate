@@ -1,7 +1,5 @@
 # ユースケース層（`internal/usecase`）ガイド
 
-[English](README.md) | 日本語
-
 ## オニオンアーキテクチャでの役割
 
 - アプリケーションサービスとして、ユースケースの **手続き（ワークフロー）** を調整する層。
@@ -352,6 +350,43 @@ WITH 句
 - インターフェイスは`Usecase`（例：`user.Usecase`）で統一。
 - インスタンスの生成関数名は `New` で統一し、[di/module/usecase.go](../di/module/usecase.go) で登録する。
 
+### `event/payload_parity.yaml` — usecase パッケージに置く唯一の非 Go ファイル
+
+outbox イベントを発行するパッケージ（`<集約>/event/`。各 payload を marshal する `Build*` を持つ）は、
+その隣に `payload_parity.yaml` を置く。この層が宣言する唯一の非 Go ファイルであり、置いてあるのは
+意図であって置き忘れではない。
+
+内容は payload ごとに、その payload が集約の `snapshot` なのか、集約についての `notification` なのか、
+そして `snapshot` なら写し元 struct の各フィールドをどう扱うかである。
+
+```yaml
+payloads:
+  <Go の payload 型名>:
+    kind: snapshot | notification
+    of: <domain パッケージ>.<集約 struct>
+    fields:                     # snapshot のみ。notification は書かない
+      <集約のフィールド名>: <payload の JSON 名>   # 運ぶ
+      <集約のフィールド名>:
+        omit: <理由>                              # 運ばない。理由は必須
+```
+
+宣言がこの層に属するのはワイヤ表現がこの層に属するからで、事象の**名前**はドメインの語彙だが表現は
+そうではない（`internal/domain/README.md` の Domain events）。`TestOutboxPayloadParity` が宣言とコードを
+突き合わせるので、集約にフィールドを足すと payload での扱いを書き下すまで落ちる。
+詳細は [ADR-0113](../../docs/adr/0113-outbox-payload-kinds-and-parity-declaration.ja.md)。
+
+ワイヤ表現を所有するということは、payload が時刻をどう綴るかも所有するということである。**`<集約>/event/`
+の payload に載る時刻項目はすべて [`tools/datetime`](tools/datetime/README.ja.md) を通す** — 瞬間を UTC で
+綴るのはこのパッケージであり、配送される 1 つのフレームの中で封筒の `occurredAt` と payload 自身の項目が
+同じ読み方になる。builder の側で整形するとオフセットがデプロイ先の `TZ` の関数になり、購読側の schema が
+API の動く場所によって通ったり落ちたりする。公開された契約が持ってよい性質ではない。
+
+`TestOutboxPayloadTimeUTC` は、時刻を自分で整形した event パッケージを落とす。これがヘルパーを唯一の
+通り道にしている。`Format` 呼び出しを探すテキスト走査なので、`time.Time` をそのまま `json.Marshal` へ
+渡す payload はこの検査の視野の外にある — 封筒はまさにその形で、自身の `MarshalJSON` の側で正規化して
+いる。この規則が及ぶのはこの層が外へ出す event payload だけで、それより広くはない: ページングカーソルは
+発行したデプロイが自分で読み戻す opaque トークンであり、構造化ログのフィールドは別の契約に属する。
+
 ### doc コメント：インターフェイス側と実装側
 
 本リポジトリではインターフェイスとその実装が同一パッケージに同居する（`Usecase` と非 export の
@@ -487,12 +522,18 @@ Infrastructureへのアクセスは次を経由します。
 
 ## Test戦略
 
-Usecase 層は **純粋な Unit Test** としてテストします。
+Usecase のテストは単体テストです。操作が担う契約に応じて観点を選びます。
+インタラクタはアプリケーションの処理を調整します。イベントの補助処理が担うのはイベントの表現であり、
+発行や消費のワークフローではありません。[tools](tools/README.md#test-strategy) と
+[boundary](boundary/README.md#test-strategy) にはそれぞれのテスト戦略があります。
 
-Infrastructure や外部システムを使用せず、  
-**Domain と interface のみを利用してテストします。**
+### インタラクタのオーケストレーション
 
-### テストの依存関係
+以下の観点はインタラクタの操作だけに適用します。協力相手の呼び出しやその順序は、ワークフローの契約として
+観測できるときに検証します。トランザクションの振る舞いは、操作がその境界を担うときだけ検証します。
+Infrastructure や外部システムは使用しません。
+
+#### テストの依存関係
 
 Usecase のテストでは次の依存関係を採用します。
 
@@ -503,7 +544,7 @@ Usecase のテストでは次の依存関係を採用します。
 |Boundary|mock|
 |Infrastructure|使用しない|
 
-### テストの基本方針
+#### テストの基本方針
 
 Usecase テストでは、**Usecase のワークフローとアプリケーションポリシー** を検証します。
 
@@ -514,7 +555,7 @@ Usecase テストでは、**Usecase のワークフローとアプリケーシ�
 - Domain エラー / Repository エラー / Boundary エラーが期待通り返ること
 - DTO の組み立てが正しいこと
 
-### Domain は mock しない
+#### Domain は mock しない
 
 Domain は **ビジネスルールの実体**であるため、Usecase テストでは **実装をそのまま使用します。**
 
@@ -525,7 +566,7 @@ require.NoError(t, err)
 
 これにより、Usecase が **本物の Domain ルール** を前提に正しく動作するかを確認できます。
 
-### Repository / Boundary は mock する
+#### Repository / Boundary は mock する
 
 Repository や Boundary は **interface** を通して注入されるため、Usecase テストでは mock を利用します。
 
@@ -536,7 +577,7 @@ userRepo := mock_user.NewMockRepository(ctrl)
 clock := mock_clock.NewMockClock(ctrl)
 ```
 
-### テスト対象
+#### テスト対象
 
 正常系:
 
@@ -552,7 +593,7 @@ clock := mock_clock.NewMockClock(ctrl)
 - Domain 生成失敗時にエラーが返る
 - 結果が空 / zero value になることを確認する
 
-### テスト構成
+#### テスト構成
 
 テストは **正常系 / 異常系** に分けて構成することを推奨します。
 
@@ -566,7 +607,7 @@ TestListUsers
   └ 異常系
 ```
 
-### Deterministic
+#### Deterministic
 
 Usecase テストでは **固定時刻** を利用し、`time.Now()` に依存しません。
 
@@ -577,7 +618,7 @@ clock.EXPECT().Now().Return(now)
 
 これにより、再現性のあるテストを保証します。
 
-### Fail Fast
+#### Fail Fast
 
 アサーションは `require` を基本とします。
 
@@ -589,7 +630,7 @@ require.Equal(t, expected, actual)
 前提条件が崩れた時点で即座に失敗させ、  
 テストの意図を明確に保ちます。
 
-### テストでやらないこと
+#### テストでやらないこと
 
 Usecase テストでは以下を扱いません。
 
@@ -601,7 +642,7 @@ Usecase テストでは以下を扱いません。
 
 これらは **Infrastructure / Controller の責務**です。
 
-### まとめ
+#### まとめ
 
 ```txt
 Usecase
@@ -618,6 +659,22 @@ Usecase
 - トランザクション境界
 - エラーの伝播
 - DTO 変換
+
+### イベントの表現
+
+イベントの補助処理は、Repository、Boundary の mock、トランザクションを使わずに直接テストします。
+何を観測するかは、その操作が担うワイヤ契約によって決まります。
+
+- **payload を作る。** 集約の状態が payload を決めるなら、実際の集約を使います。対応する状態を
+  区別する公開フィールド名・値・省略を確認し、生成処理が担う到達可能な失敗も検証します。
+  [ADR-0113](../../docs/adr/0113-outbox-payload-kinds-and-parity-declaration.md) に従って
+  集約のスナップショットと情報を限定した通知を区別し、宣言済みのスナップショットのフィールド対応は
+  既存の parity 検査に委ねます。実際の payload の値や計算結果は、この検査の対象ではありません。
+- **payload を読み戻す。** 読み取れない入力も含め、公開形式で書いた入力を使用します。生成と復元を
+  往復させるだけでは、公開フィールド名が維持されているか分かりません。検証するのはデコードの契約であり、
+  消費側が担う追加の値検証ではありません。
+- **イベント種別を変換する。** 外に公開する識別子を、契約にバージョンが含まれるならそれも含めて
+  検証します。未対応の入力を拒否する契約がある場合は、その拒否も検証します。
 
 ## やっていいこと / いけないこと(まとめ)
 

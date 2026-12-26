@@ -1,7 +1,5 @@
 # worker DI モジュール
 
-[English](README.md) | 日本語
-
 `internal/di/worker` は、worker 実行に関わる **DI（依存性注入）コンポーネント**を提供するパッケージです。
 
 ## 役割
@@ -53,7 +51,7 @@ fx.Invoke(queuemetrics.RegisterStatsCollector)
 
 ## worker 実行フロー
 
-1. CLI が `state.Set(name, args, done)` で worker 情報をセット
+1. CLI が `state.Set(name, done)` で worker 情報をセット
 2. アプリケーション起動
 3. Start フックが health listener を起動し、`state.Snapshot()` を参照
 4. `done` が存在すれば、worker を detached goroutine で `engine.Run()` 実行

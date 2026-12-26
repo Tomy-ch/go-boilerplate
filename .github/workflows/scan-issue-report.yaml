@@ -7,7 +7,6 @@ on:
   workflow_run:
     workflows:
       - CodeQL Scan
-      - SonarQube Cloud Scan
       - ESLint Scan
       - Actions Static Analysis
       - SAST
@@ -47,19 +46,23 @@ jobs:
 
     steps:
       - name: Harden the runner
-        uses: step-security/harden-runner@b09bb98e06d4d774595224525879c09bc6e98c40 # v2.20.1
+        uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
         with:
           egress-policy: block
-          allowed-endpoints: >
-            agent.api.stepsecurity.io:443
-            api.github.com:443
-            github.com:443
-            codeload.github.com:443
-            objects.githubusercontent.com:443
-            raw.githubusercontent.com:443
-            release-assets.githubusercontent.com:443
-            *.actions.githubusercontent.com:443
-            *.blob.core.windows.net:443
+          dns-policy: allowed-domains-only
+          collect-process-info: false
+          enable-sudo: false
+          allowed-ips: |
+            127.0.0.100
+          allowed-domains: |
+            api.github.com
+            github.com
+            codeload.github.com
+            objects.githubusercontent.com
+            raw.githubusercontent.com
+            release-assets.githubusercontent.com
+            *.actions.githubusercontent.com
+            *.blob.core.windows.net
 
       - name: Create or update scan issues
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
@@ -99,7 +102,6 @@ jobs:
               'SAST': [{ name: 'SAST', artifact: 'opengrep', files: ['opengrep-summary.md', 'opengrep.sarif'] }],
               'Secret Scan': [{ name: 'Secret Scan', artifact: 'trivy-secret', files: ['trivy-secret-summary.md', 'trivy-secret.sarif'] }],
               'Secret Scan (TruffleHog)': [{ name: 'Secret Scan (TruffleHog)', artifact: 'trufflehog', files: ['trufflehog-summary.md'] }],
-              'SonarQube Cloud Scan': [{ name: 'SonarQube Cloud Scan', artifact: 'sonarqube', files: ['sonarqube-summary.md', 'sonarqube.sarif'] }],
               'Vulnerability Scan': [{ name: 'Vulnerability Scan', artifact: 'govulncheck', files: ['govulncheck-summary.md', 'govulncheck.json'] }],
               'Actions Static Analysis': [{ name: 'Actions Static Analysis', artifact: 'zizmor', files: ['zizmor.sarif'] }],
             };

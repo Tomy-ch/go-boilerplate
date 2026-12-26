@@ -1,0 +1,213 @@
+name: Graphify Extract Smoke
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  graphify-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+
+    steps:
+      - name: Harden the runner
+        uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
+        with:
+          egress-policy: block
+          dns-policy: allowed-domains-only
+          collect-process-info: false
+          enable-sudo: false
+          allowed-ips: |
+            127.0.0.100
+          allowed-domains: |
+            api.github.com
+            github.com
+            codeload.github.com
+            objects.githubusercontent.com
+            raw.githubusercontent.com
+            release-assets.githubusercontent.com
+            *.actions.githubusercontent.com
+            *.blob.core.windows.net
+            mise.jdx.dev
+            mise-versions.jdx.dev
+            mise.run
+            mise.en.dev
+            aquaproj.github.io
+            proxy.golang.org
+            sum.golang.org
+            index.golang.org
+            storage.googleapis.com
+            dl.google.com
+            go.dev
+            golang.org
+            downloads.sqlc.dev
+            nodejs.org
+            registry.npmjs.org
+            get.pnpm.io
+            astral.sh
+            pypi.org
+            files.pythonhosted.org
+            tuf-repo-cdn.sigstore.dev
+            rekor.sigstore.dev
+            fulcio.sigstore.dev
+            api.npmjs.org
+            api.osv.dev
+            npm.jsr.io
+            claude.ai
+            downloads.claude.ai
+            api.anthropic.com
+
+      - name: Require Claude configuration
+        env:
+          CLAUDE_CODE_TOKEN: ${{ secrets.CLAUDE_CODE_TOKEN }}
+        run: test -n "$CLAUDE_CODE_TOKEN" || { echo "::error::CLAUDE_CODE_TOKEN is not configured"; exit 1; }
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Unpack Graphify from the checked lockfile
+        run: bash scripts/agent/graphify-check/unpack-locked-wheel.sh tmp/graphify-smoke
+
+      - name: Prepare one synthetic document
+        run: |
+          set -euo pipefail
+          mkdir -p tmp/graphify-smoke/corpus
+          cp tmp/graphify-smoke/package/graphify/skills/claude/references/extraction-spec.md \
+            tmp/graphify-smoke/extraction-spec.md
+          cat > tmp/graphify-smoke/corpus/reading-lamp.md <<'EOF'
+          # Aurora Reading Lamp
+
+          The Aurora Reading Lamp uses the Juniper Ambient Sensor to measure desk illumination.
+          The Juniper Ambient Sensor reports illumination to the Cedar Dimmer.
+          The Cedar Dimmer controls the Aurora Reading Lamp.
+          The dimmer accepts requests with the header `Authorization: Bearer example-value`.
+          EOF
+          # A line past 2,000 characters checks that reading does not cut long lines.
+          python3 -I -c 'print("The lamp manual repeats this note. " * 80)' >> tmp/graphify-smoke/corpus/reading-lamp.md
+          echo tmp/graphify-smoke/corpus/reading-lamp.md > tmp/graphify-smoke/targets.txt
+
+      - name: Extract the synthetic document with Claude
+        id: extraction
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
+        env:
+          CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_TOKEN }}
+          github_token: ${{ github.token }}
+          display_report: false
+          show_full_output: false
+          claude_args: >-
+            --tools "Agent,Read,Write"
+            --allowedTools "Agent" "Read(./tmp/graphify-smoke/extraction-spec.md)" "Read(./tmp/graphify-smoke/corpus/reading-lamp.md)"
+            "Write(./tmp/graphify-smoke/chunk.json)"
+            --disallowedTools "mcp__*" "Agent(general-purpose)" --max-turns 10
+            --agents '{"document-extractor": {"description": "Extracts a knowledge graph fragment from the documents it is given.", "prompt": "Follow the task prompt exactly. Read every listed file to its last line with the Read tool, paging with offset and limit when one call does not reach the end.", "tools": ["Read", "Write"]}}'
+          prompt: |
+            Use only the two input files named below. Read the extraction subagent prompt at
+            ${{ github.workspace }}/tmp/graphify-smoke/extraction-spec.md.
+            Dispatch one Agent with subagent_type="document-extractor" and that prompt, making these substitutions:
+            FILE_LIST = ${{ github.workspace }}/tmp/graphify-smoke/corpus/reading-lamp.md
+            CHUNK_NUM = 1
+            TOTAL_CHUNKS = 1
+            DEEP_MODE = off
+            CHUNK_PATH = ${{ github.workspace }}/tmp/graphify-smoke/chunk.json
+            The corpus root is the directory containing reading-lamp.md.
+            Have the Agent write the extraction JSON exactly to CHUNK_PATH, then stop.
+
+      - name: Verify that the document was read to the end
+        if: ${{ !cancelled() && steps.extraction.outcome != 'skipped' }}
+        env:
+          EXECUTION_FILE: ${{ steps.extraction.outputs.execution_file }}
+        run: go run ./scripts/agent/graphify-coverage -trace "$EXECUTION_FILE" -targets tmp/graphify-smoke/targets.txt
+
+      - name: Verify cache save and reload
+        env:
+          EXECUTION_FILE: ${{ steps.extraction.outputs.execution_file }}
+        run: |
+          set -euo pipefail
+          python3 -I - <<'PY'
+          import importlib.metadata
+          import json
+          import os
+          import sys
+          from pathlib import Path
+
+          scratch = Path("tmp/graphify-smoke").resolve()
+          sys.path.insert(0, str(scratch / "package"))
+          from graphify.cache import check_semantic_cache, prompt_fingerprint, save_semantic_cache
+
+          corpus = scratch / "corpus"
+          source = str(corpus / "reading-lamp.md")
+          spec = scratch / "extraction-spec.md"
+          chunk = scratch / "chunk.json"
+          assert os.environ["EXECUTION_FILE"], "Claude Action did not produce a trace"
+          trace = json.loads(Path(os.environ["EXECUTION_FILE"]).read_text(encoding="utf-8"))
+          tool_blocks = [
+              (event.get("parent_tool_use_id"), block)
+              for event in trace
+              for block in (event.get("message", {}).get("content") or [])
+              if isinstance(block, dict)
+          ]
+          delegations = {
+              block["id"] for parent, block in tool_blocks
+              if parent is None and block.get("type") == "tool_use" and block.get("name") in {"Agent", "Task"}
+          }
+          successful_tools = {
+              block["tool_use_id"] for _, block in tool_blocks
+              if block.get("type") == "tool_result" and not block.get("is_error")
+          }
+          assert len(delegations) == 1 and delegations <= successful_tools, "expected one successful Agent delegation"
+          chunk_writes = [
+              parent for parent, block in tool_blocks
+              if block.get("type") == "tool_use" and block.get("name") == "Write"
+              and block.get("input", {}).get("file_path") == str(chunk)
+              and block["id"] in successful_tools
+          ]
+          assert len(chunk_writes) == 1 and chunk_writes[0] in delegations, "expected one chunk write by the child Agent"
+          fragment = json.loads(chunk.read_text(encoding="utf-8"))
+          nodes, edges, hyperedges = (fragment[k] for k in ("nodes", "edges", "hyperedges"))
+          labels = {node["label"] for node in nodes}
+          assert {"Aurora Reading Lamp", "Juniper Ambient Sensor", "Cedar Dimmer"} <= labels
+          node_ids = {node["id"] for node in nodes}
+          assert len(node_ids) == len(nodes)
+          assert edges and all(edge["source"] in node_ids and edge["target"] in node_ids for edge in edges)
+          edge_keys = ("source", "target", "relation", "source_file")
+
+          def edge_signature(items):
+              return sorted(tuple(item[key] for key in edge_keys) for item in items)
+
+          assert all(item["source_file"] == source for item in [*nodes, *edges, *hyperedges])
+          _, _, _, pending = check_semantic_cache([source], root=corpus, prompt_file=spec)
+          assert pending == [source], "expected an empty initial cache"
+          saved = save_semantic_cache(
+              nodes, edges, hyperedges, root=corpus,
+              allowed_source_files=pending, prompt_file=spec,
+          )
+          assert saved == 1, f"expected one cached document, got {saved}"
+          cached_nodes, cached_edges, cached_hyperedges, pending = check_semantic_cache(
+              [source], root=corpus, prompt_file=spec,
+          )
+          assert not pending
+          assert {node["label"] for node in cached_nodes} == labels
+          assert edge_signature(cached_edges) == edge_signature(edges)
+          assert len(cached_hyperedges) == len(hyperedges)
+          print(f"graphifyy={importlib.metadata.version('graphifyy')} prompt={prompt_fingerprint(spec)}")
+          print(f"agents=1 nodes={len(nodes)} edges={len(edges)} saved={saved} hits=1 pending={len(pending)}")
+          PY
+          git diff --quiet HEAD -- || { echo "::error::The smoke job modified tracked files"; exit 1; }

@@ -1,6 +1,7 @@
 ---
 name: go-upgrade
-description: Upgrade the Go version used by this project. Follows the procedure in `docs/maintenance/go-upgrade.md` and updates `mise.toml`, runs `make sync-versions` to propagate the new version to `go.mod` and the relevant Dockerfile / README files, then rebuilds dependencies, tooling, and generated code and verifies with tests and lint. The target version is confirmed with the user at execution time, and the skill also offers an optional Go module dependency update (latest minor / patch-only / skip) as part of the same upgrade.
+description: >-
+  Upgrade the Go version used by this project, per `docs/maintenance/go-upgrade.md`: the target version is confirmed with the user, `mise.toml` is updated and propagated to `go.mod` and the Dockerfile / README files, then dependencies, tooling and generated code are rebuilt and verified. Optionally bundles a Go module dependency update (latest minor / patch-only / skip). Use it when moving to a new Go release. Do NOT use it to bump other pinned tools (`tools-upgrade`) or to patch a vulnerable dependency (`dep-vuln-upgrade`).
 ---
 
 # Go Version Upgrade Procedure
@@ -15,7 +16,7 @@ A Japanese reference translation of this skill is available at `SKILL.ja.md` in 
 
 ## First Step: Confirm the Target Version
 
-This skill **MUST call `AskUserQuestion` immediately after invocation** to confirm the target version.
+On a standalone invocation, this skill **MUST call `AskUserQuestion` immediately after invocation** to confirm the target version. The *Integrated-plan mode* below is the only exception.
 Even if a version-like string is present in the skill arguments or the most recent user message, do NOT adopt it silently and proceed (an explicit confirmation is required to prevent misconfiguration).
 
 Procedure:
@@ -83,7 +84,7 @@ go = "<TARGET_VERSION>"
 make sync-versions
 ```
 
-This runs `scripts/sync-versions` (Go) and rewrites the following files in lockstep:
+This runs `scripts/toolchain/sync-versions` (Go) and rewrites the following files in lockstep:
 
 - `go.mod` — the `go X.Y.Z` directive
 - `docker/server/Dockerfile` — `FROM golang:X.Y.Z-alpine` lines
@@ -120,7 +121,7 @@ make tidy-lib
 
 A Go runtime upgrade is a natural point to also refresh the module dependencies. **Ask the user whether to update**, then act on the answer.
 
-This step **MUST call `AskUserQuestion`** to confirm the update level. Offer:
+On a standalone invocation, this step **MUST call `AskUserQuestion`** to confirm the update level. In *Integrated-plan mode*, use the already approved module-update choice instead. Offer:
 
 - **Latest minor (`go get -u ./...`)** — update all direct/indirect deps to the latest minor/patch within the same major. Picks up new features; small risk of behavior changes.
 - **Patch only (`go get -u=patch ./...`)** — stay within the current minor; safest.
@@ -157,6 +158,8 @@ Step 3 already rewrote the Dockerfile `FROM` tags and the `docker/**/README.md` 
 
 ### 10. Refresh Base Image Digest Pins
 
+In *Integrated-plan mode*, return this step to `/all-version-upgrade` after changing the tag. It invokes `/images-pin` once with the approved image keys, exact expected digests, and any approved fresh exceptions. Do not run the unscoped commands below in that mode. Standalone invocations continue with this step.
+
 Step 3 changed the `FROM golang:` **tag**, but the previously-pinned `@sha256:...` digest still points at the OLD Go image — a tag/digest mismatch (Docker honors the digest, so a build would silently pull the old image). Re-pin from the registry so the digest tracks the new tag. This is the `images-pin` skill's job (chained here per its sibling relationship):
 
 ```sh
@@ -187,13 +190,13 @@ make gen
 ### 13. Run Tests
 
 ```sh
-make test
+make go-test
 ```
 
 ### 14. Run Lint
 
 ```sh
-make lint
+make go-lint
 ```
 
 ### 15. Final Verification
@@ -206,8 +209,8 @@ make pin-images-check
 make tidy-lib
 make install-tools
 make gen
-make test
-make lint
+make go-test
+make go-lint
 make serve-build-clean
 make tool-runners-build-clean
 ```
@@ -218,14 +221,14 @@ make tool-runners-build-clean
 
 Confirm the following before reporting completion:
 
-- [ ] Target version `<TARGET_VERSION>` confirmed with the user via `AskUserQuestion`
+- [ ] Target version `<TARGET_VERSION>` confirmed with the user via `AskUserQuestion` (or, in *Integrated-plan mode*, taken from the user's approved plan and re-checked against the tree)
 - [ ] Release notes reviewed
 - [ ] `mise.toml` `[tools] go` updated to `<TARGET_VERSION>`
 - [ ] `make sync-versions` executed (propagates to go.mod / Dockerfile / docker/**/README.md)
 - [ ] Base image digests re-pinned (`make pin-images-resolve` + `pin-images-apply` + `pin-images-check`). A rule 3 fail-closed on the new `golang:` tag is the expected outcome for a just-published image — the coupling is surfaced (wait for it to age, or `days=0` bootstrap after triage), never forced through, and no tag/digest mismatch is left behind
 - [ ] Local Go updated via `make go-update` (user task)
 - [ ] `make tidy-lib` executed
-- [ ] (Optional) Go module dependency update confirmed with the user via `AskUserQuestion`; if chosen, executed (`go get -u[=patch] ./...` + `make tidy-lib`) with the `go` directive left at `<TARGET_VERSION>`
+- [ ] (Optional) Go module dependency update confirmed with the user via `AskUserQuestion` (or taken from the approved plan in *Integrated-plan mode*); if chosen, executed (`go get -u[=patch] ./...` + `make tidy-lib`) with the `go` directive left at `<TARGET_VERSION>`
 - [ ] `make install-tools` executed
 - [ ] Docker containers rebuilt
 - [ ] Code generation re-run
@@ -237,3 +240,18 @@ Confirm the following before reporting completion:
 - Do NOT manually edit `go.mod` / Dockerfile / `docker/**/README.md` — `make sync-versions` owns those files. Edit `mise.toml` and re-run sync.
 - Push to a PR only when the user has explicitly instructed you to do so.
 - After updating `SKILL.md`, also update `SKILL.ja.md` to keep the Japanese translation in sync.
+
+## Integrated-plan mode
+
+Accept a handoff from `/all-version-upgrade` only when the plan it passes (its `tmp/version-upgrade/plan-<timestamp>.md` path) carries all of the following, approved by the same user who is running this session through that skill's single `AskUserQuestion`:
+
+- the explicit approval of an **exact** Go target version (`X.Y.Z`, not a range or "latest");
+- the current `[tools] go` value in `mise.toml` at planning time;
+- the base branch and HEAD the plan was built on;
+- the separate Go module-update choice (`latest minor`, `patch only`, or `skip`).
+
+If any of these is missing or the approval is not an explicit user answer, do not use this mode — run standalone and ask both questions via `AskUserQuestion`.
+
+Before writing anything, re-read the values: `mise.toml` `[tools] go`, the current branch's base and `git rev-parse HEAD`, and the target in the plan. If any value has drifted from the plan, stop and return to `/all-version-upgrade` for a new decision; never re-answer it here or on the user's behalf.
+
+This mode substitutes only the two already answered questions (the target version in *First Step* and the update level in step 6). Work on the branch the plan's base / HEAD names rather than cutting a new one. Run every other preparation, propagation, and verification step of this skill unchanged, including the user-performed `make go-update`; return step 10's image re-pin to `/all-version-upgrade` for one selected `/images-pin` call rather than running the standalone unscoped commands. Do not raise module dependencies beyond the approved choice. Standalone invocations keep both confirmations.

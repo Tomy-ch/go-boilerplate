@@ -1,5 +1,5 @@
-//go:generate oapi-codegen --include-tags=v1/products/low-stock --package=gen --generate=types -o ./gen/type.gen.go /app/openapi/openapi.gen.yaml
-//go:generate oapi-codegen --include-tags=v1/products/low-stock --package=gen --generate=echo5-server,strict-server -o ./gen/server.gen.go /app/openapi/openapi.gen.yaml
+//go:generate oapi-codegen --include-tags=v1/products/low-stock --package=gen --generate=types -o ./gen/type.gen.go ../../../../../../openapi/openapi.gen.yaml
+//go:generate oapi-codegen --include-tags=v1/products/low-stock --package=gen --generate=echo5-server,strict-server -o ./gen/server.gen.go ../../../../../../openapi/openapi.gen.yaml
 
 // Package lowstock は、/v1/products/low-stock エンドポイントに関連するハンドラを提供します。
 package lowstock
@@ -121,8 +121,9 @@ func toProductResponse(dto productuc.ProductView) (gen.ProductResponse, error) {
 			Id:   dto.CategoryID.ToPrimitive(),
 			Name: dto.CategoryName,
 		},
-		PublishedAt: dto.PublishedAt,
-		Images:      images,
-		Version:     version,
+		PublishedAt:    dto.PublishedAt,
+		DiscontinuedAt: dto.DiscontinuedAt,
+		Images:         images,
+		Version:        version,
 	}, nil
 }

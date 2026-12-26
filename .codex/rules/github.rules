@@ -21,6 +21,16 @@ prefix_rule(
     justification = "Issue の非破壊的な操作は開発フロー中に自動実行する",
 )
 prefix_rule(
+    pattern = ["gh", "label", "list"],
+    decision = "allow",
+    justification = "GitHub リポジトリのラベル一覧を読み取る",
+    match = [
+        "gh label list",
+        "gh label list --repo Tomy-ch/go-boilerplate --search monitoring --json name",
+    ],
+    not_match = ["gh label create monitoring", "gh label edit monitoring", "gh label delete monitoring"],
+)
+prefix_rule(
     pattern = ["gh", "run", ["cancel", "download", "list", "rerun", "view", "watch"]],
     decision = "allow",
     justification = "Actions の非破壊的な操作は開発フロー中に自動実行する",
@@ -44,12 +54,33 @@ prefix_rule(
 prefix_rule(
     pattern = ["gh", ["api", "auth", "config", "extension"]],
     decision = "forbidden",
-    justification = "明示的な安全境界を持つ gh サブコマンドを使う",
+    justification = "読み取りは sh .codex/scripts/gh-read.sh の検証済み経路、通常操作は個別の gh サブコマンドを使う",
+)
+
+# `gh api` / `gh auth status` を直接許可すると、末尾の更新フラグや `--show-token` も通る。
+# 固定引数のラッパーで入力全体を検証する。
+prefix_rule(
+    pattern = ["sh", ".codex/scripts/gh-read.sh"],
+    decision = "allow",
+    justification = "秘密情報を除く REST GET と読み取り専用 GraphQL query を固定引数で実行する",
+    match = [
+        "sh .codex/scripts/gh-read.sh auth-status",
+        "sh .codex/scripts/gh-read.sh api-get repos/Tomy-ch/go-boilerplate/actions/jobs/123",
+        "sh .codex/scripts/gh-read.sh graphql-query 'query { viewer { login } }'",
+    ],
+    not_match = ["sh .codex/scripts/other.sh api-get repos/Tomy-ch/go-boilerplate/actions/jobs/123"],
+)
+prefix_rule(
+    pattern = ["sh", ".codex/scripts/gh-pr-merge.sh"],
+    decision = "allow",
+    justification = "GBP の PR を GitHub の通常の保護ルールに従ってマージする",
+    match = ["sh .codex/scripts/gh-pr-merge.sh 1776"],
+    not_match = ["gh pr merge 1776 --admin"],
 )
 prefix_rule(
     pattern = ["gh", "pr", "merge"],
     decision = "forbidden",
-    justification = "PR のマージは Codex から実行しない",
+    justification = "通常の PR マージには sh .codex/scripts/gh-pr-merge.sh <PR 番号> を使う",
 )
 prefix_rule(
     pattern = ["gh", ["cache", "gist", "gpg-key", "issue", "project", "release", "repo", "ruleset", "run", "secret", "ssh-key", "variable"], "delete"],

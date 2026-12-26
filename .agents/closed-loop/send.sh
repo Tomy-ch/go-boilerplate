@@ -4,127 +4,185 @@
 # This runs at SessionStart rather than SessionEnd, and the choice is deliberate. A window that
 # has closed is complete and can be sent whenever; a session that is ending is the one moment the
 # user wants the process gone, and a network call there hangs on the way out where nobody sees it
-# fail. Deferring to the next start is also what the index already models — an entry with no
-# feedback issue means "not sent yet", and the next start is the next chance. `/clear` closes a
-# window and fires SessionStart in the same breath, so in practice a boundary sends almost at once.
+# fail. `/clear` closes a window and fires SessionStart in the same breath, so in practice a
+# boundary sends almost at once.
 #
 # It sends only CLOSED windows. The one still open is incomplete, and half a window is worse than
 # a late one.
 #
-# Everything here degrades to doing nothing. A missing runner, an unauthenticated `gh`, no network
-# — each leaves the index untouched and the window pending, which is the state the next run reads.
-# It must never block or fail a session, so it exits 0 unconditionally and runs
-# the actual send in the background.
+# A failure here must never block or fail a session, so `--hook` ignores every one and does the work
+# in the background.
 #
-# Transcripts live under the user's home, which the tool-runner container cannot see; the path is
-# therefore computed here by `transcripts_dir` and passed explicitly.
+# Transcripts live under the user's home, one directory per checkout a session started in. The root is
+# passed, not this checkout's directory, because a window can belong to a session that started elsewhere.
 
 set -eu
 
 SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 REPO_ROOT=$(CDPATH='' cd -- "${SCRIPT_DIR}/../.." && pwd)
-RUNNER="${REPO_ROOT}/scripts/node_modules/.bin/tsx"
-ENTRY="${REPO_ROOT}/scripts/closed-loop/send"
-LOCK_DIR="${REPO_ROOT}/tmp/closed-loop/send.lock"
-
-# Only one send at a time, for the same reason marks.sh locks its pointer: the index is
-# read-modify-write, so two runs both see every pending window and both create an issue for it.
-# Observed, with the reading done locally: 2 windows became 21 issues.
-#
-# `mkdir` is the primitive because it is atomic on every filesystem this runs on and needs no
-# `flock`, which macOS does not ship.
-#
-# The lock is released on the normal path rather than only from a trap, because the trap does not
-# fire on the one path that matters. `--hook` starts this as `( ... & )`, and in that doubly
-# backgrounded form the EXIT trap is never reached — measured: the same function leaks its lock
-# under `( f & )` and releases it under `( f ) &`. A leak there is permanent and silent, since
-# every later run finds the directory and returns without sending anything.
-#
-# A stale lock is therefore taken over rather than trusted. Something that has held it for longer
-# than any real send could take is not running any more, whatever happened to it. That is the
-# right way round: a missed send is retried at the next start, while a stale lock stops every one
-# of them and says nothing.
-#
-# A second, live run does not wait: it exits, because the run already in flight will send the same
-# windows. Queueing would only pile up duplicates of that same work behind a call that must not
-# block a session.
-LOCK_STALE_SEC=1800
-
-# `find -mmin` rather than `stat`, whose flags differ between BSD and GNU.
-lock_is_stale() {
-  [ -d "${LOCK_DIR}" ] || return 1
-  [ -n "$(find "${LOCK_DIR}" -maxdepth 0 -mmin "+$((LOCK_STALE_SEC / 60))" 2>/dev/null)" ]
-}
-
-acquire_lock() {
-  mkdir -p "$(dirname -- "${LOCK_DIR}")" 2>/dev/null || return 1
-  mkdir "${LOCK_DIR}" 2>/dev/null && return 0
-  lock_is_stale || return 1
-  rmdir "${LOCK_DIR}" 2>/dev/null || return 1
-  mkdir "${LOCK_DIR}" 2>/dev/null
-}
-
-release_lock() {
-  rmdir "${LOCK_DIR}" 2>/dev/null || :
-}
-
-locked_run() {
-  acquire_lock || return 0
-  trap 'release_lock' INT TERM
-  # `set -e` の下で `run` が落ちると以降が走らないため、`if` で終了コードを受け止めてから
-  # 解放する。失敗しても握ったままにしないのがここの要件。
-  if run; then status=0; else status=$?; fi
-  release_lock
-  return "${status}"
-}
+# A git hook exports its own repository through these, and an inherited configuration can rewrite the
+# URL of origin. Either would send this checkout's windows somewhere else.
+# shellcheck disable=SC2046 # one variable name per line
+unset $(git rev-parse --local-env-vars 2>/dev/null) || :
+LOG_LINES=200
+child=""
+starting=""
+requested=""
 
 usage() {
   cat <<'USAGE'
 Usage:
-  send.sh            Send closed, unsent windows (blocking; prints the result)
+  send.sh            Send closed, unsent windows with a summary read by the local Claude CLI
+                     (blocking; prints the result)
+  send.sh --no-summary
+                     Send observations only; never call the model
   send.sh --hook     Same, detached and silent (SessionStart)
-  send.sh --dry-run  Print what would be sent, send nothing
+  send.sh --dry-run  Print the observations that would be sent; no model call, no write
+  send.sh --retry-unconfirmed <window-id> [--no-summary]
+                     After confirming no issue was created and the prior sender and gh stopped,
+                     recheck and retry this window only
+  send.sh --preview-summary <window-id> <session-id>
+                     Send selected excerpts to the model and display the summary locally
 
-Requires scripts/node_modules/.bin/tsx and an authenticated gh. Missing either is not an error:
-the windows stay pending and the next run picks them up.
+All modes build the sender with Go. Normal sending needs an authenticated gh;
+without a usable Claude CLI it sends the observations alone.
+Summary preview uses the configured Claude CLI and does not use gh.
 USAGE
 }
 
-# Claude Code names a project directory after the checkout path with the separators replaced:
-# `/Users/x/repo` -> `-Users-x-repo`. Resolving it from this checkout rather than from a fixed
-# name is what gives a worktree its own directory.
-transcripts_dir() {
-  printf '%s/.claude/projects/%s' "${HOME}" "$(printf '%s' "${REPO_ROOT}" | tr '/' '-')"
+TRANSCRIPTS="${HOME:-}/.claude/projects"
+
+# The shell waits for the sender instead of running it in the foreground, so that a signal sent to
+# this process alone still stops the sender before the work directory goes.
+stop() {
+  code=$1
+  if [ -n "${starting}" ]; then
+    requested=${code}
+    return
+  fi
+  if [ -n "${child}" ]; then
+    kill -s TERM "${child}" 2>/dev/null || :
+    wait "${child}" || :
+  fi
+  exit "${code}"
+}
+
+workspace() {
+  WORK=$(mktemp -d "${TMPDIR:-/tmp}/closed-loop.XXXXXX") || return 1
+  trap 'rm -r "${WORK}"' EXIT
+  trap 'stop 130' INT
+  trap 'stop 143' TERM
+}
+
+compile() {
+  (cd "${REPO_ROOT}" && go build "$@" -o "${WORK}/closed-loop" ./scripts/agent/closed-loop)
+}
+
+# A GOROOT inherited from an older session breaks the build. vendor/ is tried first because it needs no
+# network, but a checkout can move on without refreshing it, and then the module cache is what works.
+build() {
+  command -v go >/dev/null 2>&1 || { echo "go が見つかりません" >&2; return 1; }
+  unset GOROOT
+  compile -mod=vendor 2>/dev/null || compile -mod=readonly || {
+    echo "送出の道具をビルドできません" >&2
+    return 1
+  }
+}
+
+# A signal that arrives before the sender's process ID is known waits until it is.
+send() {
+  starting=1
+  (cd "${REPO_ROOT}" && exec "${WORK}/closed-loop" send "$@") &
+  child=$!
+  starting=""
+  [ -z "${requested}" ] || stop "${requested}"
+  wait "${child}"
 }
 
 run() {
-  dir=$(transcripts_dir)
-  if [ -d "${dir}" ]; then
-    "${RUNNER}" "${ENTRY}" --transcripts "${dir}" "$@"
+  if [ -d "${TRANSCRIPTS}" ]; then
+    send "$@" --transcripts "${TRANSCRIPTS}"
   else
-    "${RUNNER}" "${ENTRY}" "$@"
+    send "$@"
   fi
+}
+
+# Marks a sandbox left in this checkout belong to windows that may be about to be sent.
+collect() {
+  "${SCRIPT_DIR}/marks.sh" --collect >/dev/null 2>&1 || :
+}
+
+# What the go command prints can carry the credentials of a module proxy, so the log only says that the
+# build failed.
+attempt() {
+  date '+%Y-%m-%dT%H:%M:%S%z'
+  if build >/dev/null 2>&1; then
+    collect
+    run
+  else
+    echo "送出の道具を用意できません。make closed-loop-send で理由を確かめてください"
+  fi
+}
+
+# The log is replaced, never written in place, so a link left there is not followed. Two hooks that
+# finish at the same moment can lose one entry.
+hooked() {
+  common=$(git -C "${REPO_ROOT}" rev-parse --path-format=absolute --git-common-dir) || return 0
+  dir="${common}/gbp-closed-loop"
+  log="${dir}/send.log"
+  if [ -L "${dir}" ]; then return 0; fi
+  mkdir -p "${dir}" && workspace || return 0
+  attempt >"${WORK}/entry" 2>&1 || :
+  if [ -d "${log}" ] && [ ! -L "${log}" ]; then return 0; fi
+  next=$(mktemp "${log}.XXXXXX") || return 0
+  {
+    if [ -f "${log}" ] && [ ! -L "${log}" ]; then tail -n "${LOG_LINES}" "${log}"; fi
+    cat "${WORK}/entry"
+  } >"${next}"
+  # mv would move into the directory a link points to.
+  if [ -L "${log}" ]; then rm "${log}"; fi
+  mv -f "${next}" "${log}"
 }
 
 case "${1:-}" in
   -h | --help)
+    [ "$#" -eq 1 ] || exit 2
     usage
     ;;
   --hook)
-    # Detached: SessionStart must not wait on the network. Failures are invisible by design —
-    # the index keeps the window pending, and the next start tries again.
-    [ -x "${RUNNER}" ] || exit 0
+    [ "$#" -eq 1 ] || exit 2
+    # Detached: SessionStart must not wait on the build or the network.
     command -v gh >/dev/null 2>&1 || exit 0
-    (locked_run >/dev/null 2>&1 &) || :
+    # The inner subshell is what makes the EXIT trap run in macOS's sh.
+    ( (hooked) >/dev/null 2>&1 &) || :
     exit 0
     ;;
-  --dry-run)
-    [ -x "${RUNNER}" ] || { echo "tsx が見つかりません: ${RUNNER}" >&2; exit 1; }
-    run --dry-run
+  --dry-run | --no-summary)
+    [ "$#" -eq 1 ] || exit 2
+    workspace
+    build
+    [ "$1" = "--dry-run" ] || collect
+    run "$1"
+    ;;
+  --preview-summary)
+    [ "$#" -eq 3 ] || exit 2
+    workspace
+    build
+    send "$@"
+    ;;
+  --retry-unconfirmed)
+    [ "$#" -eq 2 ] || { [ "$#" -eq 3 ] && [ "$3" = "--no-summary" ]; } || exit 2
+    workspace
+    build
+    collect
+    run "$@"
     ;;
   '')
-    [ -x "${RUNNER}" ] || { echo "tsx が見つかりません: ${RUNNER}" >&2; exit 1; }
-    locked_run
+    [ "$#" -eq 0 ] || exit 2
+    workspace
+    build
+    collect
+    run
     ;;
   *)
     usage >&2

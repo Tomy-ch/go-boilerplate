@@ -13,6 +13,125 @@ import (
 	uuid "go-boilerplate/pkg/uuid"
 )
 
+const countDiscontinueImpactCarts = `-- name: CountDiscontinueImpactCarts :one
+SELECT COUNT(*)
+FROM cart_items AS ci
+WHERE ci.product_id = $1
+`
+
+// === source: database/dml/query_service/product/count_discontinue_impact_carts.sql ===
+// 廃番の影響を受けるカートの件数を返す。ゲストのカートも数える。
+// 実行側の CountDiscontinueAffectedCarts と同じ条件を持つ。片方だけを変えてはならない
+// （見積もりと実行が食い違うと、押す前に見せた数字の意味が失われる）。
+// 見積もりの古さは docs/spec/usecase/product.md の GetDiscontinueImpact を参照。
+//
+//	SELECT COUNT(*)
+//	FROM cart_items AS ci
+//	WHERE ci.product_id = $1
+func (q *Queries) CountDiscontinueImpactCarts(ctx context.Context, productID uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countDiscontinueImpactCarts, productID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countDiscontinueImpactInProgressPurchases = `-- name: CountDiscontinueImpactInProgressPurchases :one
+SELECT COUNT(DISTINCT p.id)
+FROM purchases AS p
+INNER JOIN purchase_details AS pd ON p.id = pd.purchase_id
+INNER JOIN purchase_statuses AS ps ON p.status_id = ps.id
+WHERE pd.product_id = $1
+    AND NOT (ps.code = ANY($2::SMALLINT[]))
+`
+
+type CountDiscontinueImpactInProgressPurchasesParams struct {
+	ProductID           uuid.UUID
+	TerminalStatusCodes []int16
+}
+
+// === source: database/dml/query_service/product/count_discontinue_impact_in_progress_purchases.sql ===
+// 廃番を阻む進行中の購入の件数を返す。
+// 終端のステータス code を呼び出し側から受け取る（進行中の定義は
+// docs/spec/domain/purchase.md の FindStatusesByProductID を参照）。
+// 見積もりの古さは docs/spec/usecase/product.md の GetDiscontinueImpact を参照。
+//
+//	SELECT COUNT(DISTINCT p.id)
+//	FROM purchases AS p
+//	INNER JOIN purchase_details AS pd ON p.id = pd.purchase_id
+//	INNER JOIN purchase_statuses AS ps ON p.status_id = ps.id
+//	WHERE pd.product_id = $1
+//	    AND NOT (ps.code = ANY($2::SMALLINT[]))
+func (q *Queries) CountDiscontinueImpactInProgressPurchases(ctx context.Context, arg *CountDiscontinueImpactInProgressPurchasesParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countDiscontinueImpactInProgressPurchases, arg.ProductID, arg.TerminalStatusCodes)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const countDiscontinueImpactUsers = `-- name: CountDiscontinueImpactUsers :one
+SELECT COUNT(DISTINCT c.user_id)
+FROM cart_items AS ci
+INNER JOIN carts AS c ON ci.cart_id = c.id
+INNER JOIN users AS u ON c.user_id = u.id
+WHERE ci.product_id = $1
+    AND u.deleted_at IS NULL
+`
+
+// === source: database/dml/query_service/product/count_discontinue_impact_users.sql ===
+// クーポンの受給対象になる確定済みユーザーの数を返す。
+// 実行側の SelectDiscontinueCouponRecipients と同じ条件を持つ。片方だけを変えてはならない。
+// 除外対象と見積もりの古さは docs/spec/usecase/product.md の GetDiscontinueImpact を参照。
+//
+//	SELECT COUNT(DISTINCT c.user_id)
+//	FROM cart_items AS ci
+//	INNER JOIN carts AS c ON ci.cart_id = c.id
+//	INNER JOIN users AS u ON c.user_id = u.id
+//	WHERE ci.product_id = $1
+//	    AND u.deleted_at IS NULL
+func (q *Queries) CountDiscontinueImpactUsers(ctx context.Context, productID uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countDiscontinueImpactUsers, productID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
+const listExistingProductImagePaths = `-- name: ListExistingProductImagePaths :many
+SELECT DISTINCT pi.image_path
+FROM product_images AS pi
+WHERE pi.image_path = ANY($1::TEXT[])
+    AND pi.deleted_at IS NULL
+`
+
+// === source: database/dml/query_service/product/select_existing_image_paths.sql ===
+// 与えた画像パスのうち、いずれかの商品が実際に参照しているものを返す。
+// 未参照オブジェクトの回収（product-image-gc）で「消してよいか」を判定する取得元で、
+// ここに現れなかったパスが孤児にあたる。
+// 論理削除された画像は差し替え履歴であって現在の参照ではないため、生存行だけを参照元として数える。
+//
+//	SELECT DISTINCT pi.image_path
+//	FROM product_images AS pi
+//	WHERE pi.image_path = ANY($1::TEXT[])
+//	    AND pi.deleted_at IS NULL
+func (q *Queries) ListExistingProductImagePaths(ctx context.Context, imagePaths []string) ([]string, error) {
+	rows, err := q.db.Query(ctx, listExistingProductImagePaths, imagePaths)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var image_path string
+		if err := rows.Scan(&image_path); err != nil {
+			return nil, err
+		}
+		items = append(items, image_path)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listProductAmountRanking = `-- name: ListProductAmountRanking :many
 SELECT
     p.id AS product_id,

@@ -34,6 +34,10 @@ WHERE p.published_at IS NOT NULL
     AND (sqlc.narg('min_quantity')::INTEGER IS NULL OR p.quantity >= sqlc.narg('min_quantity'))
     AND (sqlc.narg('max_quantity')::INTEGER IS NULL OR p.quantity <= sqlc.narg('max_quantity'))
     AND (
+        sqlc.narg('discontinued')::BOOLEAN IS NULL
+        OR (p.discontinued_at IS NOT NULL) = sqlc.narg('discontinued')
+    )
+    AND (
         sqlc.narg('keyword')::TEXT IS NULL
         OR p.name ILIKE '%' || sqlc.narg('keyword') || '%'
         OR p.description ILIKE '%' || sqlc.narg('keyword') || '%'
@@ -65,6 +69,10 @@ WHERE (sqlc.narg('category_id')::UUID IS NULL OR p.category_id = sqlc.narg('cate
     AND (sqlc.narg('min_quantity')::INTEGER IS NULL OR p.quantity >= sqlc.narg('min_quantity'))
     AND (sqlc.narg('max_quantity')::INTEGER IS NULL OR p.quantity <= sqlc.narg('max_quantity'))
     AND (
+        sqlc.narg('discontinued')::BOOLEAN IS NULL
+        OR (p.discontinued_at IS NOT NULL) = sqlc.narg('discontinued')
+    )
+    AND (
         sqlc.narg('keyword')::TEXT IS NULL
         OR p.name ILIKE '%' || sqlc.narg('keyword') || '%'
         OR p.description ILIKE '%' || sqlc.narg('keyword') || '%'
@@ -82,20 +90,22 @@ INSERT INTO products (
     status_id,
     category_id,
     published_at,
+    discontinued_at,
     created_at
 ) VALUES
-(
-    sqlc.arg('id'),
-    sqlc.arg('name'),
-    sqlc.arg('description'),
-    sqlc.arg('price'),
-    sqlc.arg('quantity'),
-    sqlc.arg('stock_warning_threshold'),
-    sqlc.arg('status_id'),
-    sqlc.arg('category_id'),
-    sqlc.arg('published_at'),
-    sqlc.arg('created_at')
-);
+    (
+        sqlc.arg('id'),
+        sqlc.arg('name'),
+        sqlc.arg('description'),
+        sqlc.arg('price'),
+        sqlc.arg('quantity'),
+        sqlc.arg('stock_warning_threshold'),
+        sqlc.arg('status_id'),
+        sqlc.arg('category_id'),
+        sqlc.arg('published_at'),
+        sqlc.arg('discontinued_at'),
+        sqlc.arg('created_at')
+    );
 
 -- === source: database/dml/repository/product/insert_product_image.sql ===
 -- name: CreateProductImage :exec
@@ -107,23 +117,18 @@ INSERT INTO product_images (
     image_path,
     display_sort
 ) VALUES
-(
-    sqlc.arg('id'),
-    sqlc.arg('product_id'),
-    sqlc.arg('image_path'),
-    sqlc.arg('display_sort')
-);
+    (
+        sqlc.arg('id'),
+        sqlc.arg('product_id'),
+        sqlc.arg('image_path'),
+        sqlc.arg('display_sort')
+    );
 
 -- === source: database/dml/repository/product/select_all_products.sql ===
 -- name: ListAllProductsDescFirst :many
 -- 公開状態を問わない商品を (created_at DESC, id DESC) の安定順で keyset ページネーション取得します。
--- status_name / category_name は固定参照マスタの解決値（JOIN の許容範囲は
--- internal/infrastructure/rdb/repository/README.md の Reference-master exception）。
--- category_id / status_id / category_codes / status_codes / keyword / price・quantity の上下限は
--- 指定時のみ絞り込みます。id 版と code 版は併存し、同一条件に両方を渡す組み合わせは
--- usecase の validateMasterFilter が拒否します。
--- 並び順が公開日時でなく登録日時なのは、未公開商品が published_at を持たないためです。
--- 絞り込みの条件は対の ListPublishedProducts* と逐語的に同一に保ちます。母集団の差は公開状態だけです。
+-- 条件と注意点は ListAllProductsDescFirst を参照。
+-- 本ファイルの他 3 本も、ソート軸とページ方向以外はこの条件と注意点を共有します。
 -- 先頭ページを返します。カーソル以降は対の After クエリが担います。
 SELECT
     ps.name AS status_name,
@@ -153,6 +158,10 @@ WHERE (sqlc.narg('category_id')::UUID IS NULL OR p.category_id = sqlc.narg('cate
     AND (sqlc.narg('min_quantity')::INTEGER IS NULL OR p.quantity >= sqlc.narg('min_quantity'))
     AND (sqlc.narg('max_quantity')::INTEGER IS NULL OR p.quantity <= sqlc.narg('max_quantity'))
     AND (
+        sqlc.narg('discontinued')::BOOLEAN IS NULL
+        OR (p.discontinued_at IS NOT NULL) = sqlc.narg('discontinued')
+    )
+    AND (
         sqlc.narg('keyword')::TEXT IS NULL
         OR p.name ILIKE '%' || sqlc.narg('keyword') || '%'
         OR p.description ILIKE '%' || sqlc.narg('keyword') || '%'
@@ -162,13 +171,7 @@ LIMIT sqlc.arg('limit_param');
 
 -- name: ListAllProductsDescAfter :many
 -- 公開状態を問わない商品を (created_at DESC, id DESC) の安定順で keyset ページネーション取得します。
--- status_name / category_name は固定参照マスタの解決値（JOIN の許容範囲は
--- internal/infrastructure/rdb/repository/README.md の Reference-master exception）。
--- category_id / status_id / category_codes / status_codes / keyword / price・quantity の上下限は
--- 指定時のみ絞り込みます。id 版と code 版は併存し、同一条件に両方を渡す組み合わせは
--- usecase の validateMasterFilter が拒否します。
--- 並び順が公開日時でなく登録日時なのは、未公開商品が published_at を持たないためです。
--- 絞り込みの条件は対の ListPublishedProducts* と逐語的に同一に保ちます。母集団の差は公開状態だけです。
+-- 条件と注意点は ListAllProductsDescFirst を参照。
 -- カーソル以降のページを返します。先頭ページは対の First クエリが担います。
 SELECT
     ps.name AS status_name,
@@ -197,6 +200,10 @@ WHERE (sqlc.narg('category_id')::UUID IS NULL OR p.category_id = sqlc.narg('cate
     AND (sqlc.narg('max_price')::NUMERIC IS NULL OR p.price <= sqlc.narg('max_price'))
     AND (sqlc.narg('min_quantity')::INTEGER IS NULL OR p.quantity >= sqlc.narg('min_quantity'))
     AND (sqlc.narg('max_quantity')::INTEGER IS NULL OR p.quantity <= sqlc.narg('max_quantity'))
+    AND (
+        sqlc.narg('discontinued')::BOOLEAN IS NULL
+        OR (p.discontinued_at IS NOT NULL) = sqlc.narg('discontinued')
+    )
     AND (
         sqlc.narg('keyword')::TEXT IS NULL
         OR p.name ILIKE '%' || sqlc.narg('keyword') || '%'
@@ -211,13 +218,7 @@ LIMIT sqlc.arg('limit_param');
 
 -- name: ListAllProductsAscFirst :many
 -- 公開状態を問わない商品を (created_at ASC, id ASC) の安定順で keyset ページネーション取得します。
--- status_name / category_name は固定参照マスタの解決値（JOIN の許容範囲は
--- internal/infrastructure/rdb/repository/README.md の Reference-master exception）。
--- category_id / status_id / category_codes / status_codes / keyword / price・quantity の上下限は
--- 指定時のみ絞り込みます。id 版と code 版は併存し、同一条件に両方を渡す組み合わせは
--- usecase の validateMasterFilter が拒否します。
--- 並び順が公開日時でなく登録日時なのは、未公開商品が published_at を持たないためです。
--- 絞り込みの条件は対の ListPublishedProducts* と逐語的に同一に保ちます。母集団の差は公開状態だけです。
+-- 条件と注意点は ListAllProductsDescFirst を参照。
 -- 先頭ページを返します。カーソル以降は対の After クエリが担います。
 SELECT
     ps.name AS status_name,
@@ -247,6 +248,10 @@ WHERE (sqlc.narg('category_id')::UUID IS NULL OR p.category_id = sqlc.narg('cate
     AND (sqlc.narg('min_quantity')::INTEGER IS NULL OR p.quantity >= sqlc.narg('min_quantity'))
     AND (sqlc.narg('max_quantity')::INTEGER IS NULL OR p.quantity <= sqlc.narg('max_quantity'))
     AND (
+        sqlc.narg('discontinued')::BOOLEAN IS NULL
+        OR (p.discontinued_at IS NOT NULL) = sqlc.narg('discontinued')
+    )
+    AND (
         sqlc.narg('keyword')::TEXT IS NULL
         OR p.name ILIKE '%' || sqlc.narg('keyword') || '%'
         OR p.description ILIKE '%' || sqlc.narg('keyword') || '%'
@@ -256,13 +261,7 @@ LIMIT sqlc.arg('limit_param');
 
 -- name: ListAllProductsAscAfter :many
 -- 公開状態を問わない商品を (created_at ASC, id ASC) の安定順で keyset ページネーション取得します。
--- status_name / category_name は固定参照マスタの解決値（JOIN の許容範囲は
--- internal/infrastructure/rdb/repository/README.md の Reference-master exception）。
--- category_id / status_id / category_codes / status_codes / keyword / price・quantity の上下限は
--- 指定時のみ絞り込みます。id 版と code 版は併存し、同一条件に両方を渡す組み合わせは
--- usecase の validateMasterFilter が拒否します。
--- 並び順が公開日時でなく登録日時なのは、未公開商品が published_at を持たないためです。
--- 絞り込みの条件は対の ListPublishedProducts* と逐語的に同一に保ちます。母集団の差は公開状態だけです。
+-- 条件と注意点は ListAllProductsDescFirst を参照。
 -- カーソル以降のページを返します。先頭ページは対の First クエリが担います。
 SELECT
     ps.name AS status_name,
@@ -292,6 +291,10 @@ WHERE (sqlc.narg('category_id')::UUID IS NULL OR p.category_id = sqlc.narg('cate
     AND (sqlc.narg('min_quantity')::INTEGER IS NULL OR p.quantity >= sqlc.narg('min_quantity'))
     AND (sqlc.narg('max_quantity')::INTEGER IS NULL OR p.quantity <= sqlc.narg('max_quantity'))
     AND (
+        sqlc.narg('discontinued')::BOOLEAN IS NULL
+        OR (p.discontinued_at IS NOT NULL) = sqlc.narg('discontinued')
+    )
+    AND (
         sqlc.narg('keyword')::TEXT IS NULL
         OR p.name ILIKE '%' || sqlc.narg('keyword') || '%'
         OR p.description ILIKE '%' || sqlc.narg('keyword') || '%'
@@ -303,23 +306,12 @@ WHERE (sqlc.narg('category_id')::UUID IS NULL OR p.category_id = sqlc.narg('cate
 ORDER BY p.created_at ASC, p.id ASC
 LIMIT sqlc.arg('limit_param');
 
--- === source: database/dml/repository/product/select_existing_image_paths.sql ===
--- name: ListExistingProductImagePaths :many
--- 与えた画像パスのうち、いずれかの商品が実際に参照しているものを返す。
--- 未参照オブジェクトの回収（product-image-gc）で「消してよいか」を判定する取得元で、
--- ここに現れなかったパスが孤児にあたる。
--- 論理削除された画像は差し替え履歴であって現在の参照ではないため、生存行だけを参照元として数える。
-SELECT DISTINCT pi.image_path
-FROM product_images AS pi
-WHERE pi.image_path = ANY(sqlc.arg('image_paths')::TEXT[])
-    AND pi.deleted_at IS NULL;
-
 -- === source: database/dml/repository/product/select_low_stock_products.sql ===
 -- name: ListLowStockProducts :many
 -- 在庫が警告閾値以下の商品を、在庫の少ない順（同数は ID 昇順）で最大 limit 件取得します。
 -- status_name / category_name は固定参照マスタの解決値（JOIN の許容範囲は
 -- internal/infrastructure/rdb/repository/README.md の Reference-master exception）。
--- 閾値未設定（NULL）の商品は WHERE で明示的に除外する（意味は docs/spec/product/domain.md の
+-- 閾値未設定（NULL）の商品は WHERE で明示的に除外する（意味は docs/spec/domain/product.md の
 -- Product.FindAllLowStock を参照）。
 -- 「在庫僅少」を定義するのは Product.IsLowStock で、以下の条件はその実行形です。片方だけ変更しないこと。
 SELECT
@@ -340,7 +332,7 @@ LIMIT sqlc.arg('limit_param');
 -- status_name / category_name は固定参照マスタの解決値（JOIN の許容範囲は
 -- internal/infrastructure/rdb/repository/README.md の Reference-master exception）。
 -- 公開中のみを返す GetPublishedProductByID とは可視範囲が異なり、未公開商品も返します
--- （用途は docs/spec/product/domain.md の Product.FindByID を参照）。
+-- （用途は docs/spec/domain/product.md の Product.FindByID を参照）。
 SELECT
     ps.name AS status_name,
     pc.name AS category_name,
@@ -371,7 +363,7 @@ FOR UPDATE OF p;
 -- name: ListProductImagesByProductIDs :many
 -- 複数の商品 ID から画像をまとめて取得する。商品 1 件ずつの取得を件数分繰り返さないための一括版で、
 -- 並びは商品 ID 昇順・同一商品内は表示順（display_sort）昇順。product_ids が空の場合は 0 行。
--- 生存行だけを返す（論理削除の意味は docs/spec/product/domain.md の Image 節を参照）。
+-- 生存行だけを返す（論理削除の意味は docs/spec/domain/product.md の Image 節を参照）。
 SELECT sqlc.embed(pi)
 FROM product_images AS pi
 WHERE pi.product_id = ANY(sqlc.arg('product_ids')::UUID[])
@@ -381,12 +373,8 @@ ORDER BY pi.product_id, pi.display_sort;
 -- === source: database/dml/repository/product/select_products.sql ===
 -- name: ListPublishedProductsDescFirst :many
 -- 公開済み商品を (published_at DESC, id DESC) の安定順で keyset ページネーション取得します。
--- status_name / category_name は固定参照マスタの解決値（JOIN の許容範囲は
--- internal/infrastructure/rdb/repository/README.md の Reference-master exception）。
--- category_id / status_id / category_codes / status_codes / keyword / price・quantity の上下限は
--- 指定時のみ絞り込みます。id 版と code 版は併存し、同一条件に両方を渡す組み合わせは
--- usecase の validateMasterFilter が拒否します。
--- 「公開中」を定義するのは Product.IsPublished で、published_at の条件はその実行形です。片方だけ変更しないこと。
+-- 条件と注意点は ListPublishedProductsDescFirst を参照。
+-- 本ファイルの他 3 本も、ソート軸とページ方向以外はこの条件と注意点を共有します。
 -- 先頭ページを返します。カーソル以降は対の After クエリが担います。
 SELECT
     ps.name AS status_name,
@@ -417,6 +405,10 @@ WHERE p.published_at IS NOT NULL
     AND (sqlc.narg('min_quantity')::INTEGER IS NULL OR p.quantity >= sqlc.narg('min_quantity'))
     AND (sqlc.narg('max_quantity')::INTEGER IS NULL OR p.quantity <= sqlc.narg('max_quantity'))
     AND (
+        sqlc.narg('discontinued')::BOOLEAN IS NULL
+        OR (p.discontinued_at IS NOT NULL) = sqlc.narg('discontinued')
+    )
+    AND (
         sqlc.narg('keyword')::TEXT IS NULL
         OR p.name ILIKE '%' || sqlc.narg('keyword') || '%'
         OR p.description ILIKE '%' || sqlc.narg('keyword') || '%'
@@ -426,12 +418,7 @@ LIMIT sqlc.arg('limit_param');
 
 -- name: ListPublishedProductsDescAfter :many
 -- 公開済み商品を (published_at DESC, id DESC) の安定順で keyset ページネーション取得します。
--- status_name / category_name は固定参照マスタの解決値（JOIN の許容範囲は
--- internal/infrastructure/rdb/repository/README.md の Reference-master exception）。
--- category_id / status_id / category_codes / status_codes / keyword / price・quantity の上下限は
--- 指定時のみ絞り込みます。id 版と code 版は併存し、同一条件に両方を渡す組み合わせは
--- usecase の validateMasterFilter が拒否します。
--- 「公開中」を定義するのは Product.IsPublished で、published_at の条件はその実行形です。片方だけ変更しないこと。
+-- 条件と注意点は ListPublishedProductsDescFirst を参照。
 -- カーソル以降のページを返します。先頭ページは対の First クエリが担います。
 SELECT
     ps.name AS status_name,
@@ -461,6 +448,10 @@ WHERE p.published_at IS NOT NULL
     AND (sqlc.narg('max_price')::NUMERIC IS NULL OR p.price <= sqlc.narg('max_price'))
     AND (sqlc.narg('min_quantity')::INTEGER IS NULL OR p.quantity >= sqlc.narg('min_quantity'))
     AND (sqlc.narg('max_quantity')::INTEGER IS NULL OR p.quantity <= sqlc.narg('max_quantity'))
+    AND (
+        sqlc.narg('discontinued')::BOOLEAN IS NULL
+        OR (p.discontinued_at IS NOT NULL) = sqlc.narg('discontinued')
+    )
     AND (
         sqlc.narg('keyword')::TEXT IS NULL
         OR p.name ILIKE '%' || sqlc.narg('keyword') || '%'
@@ -475,12 +466,7 @@ LIMIT sqlc.arg('limit_param');
 
 -- name: ListPublishedProductsAscFirst :many
 -- 公開済み商品を (published_at ASC, id ASC) の安定順で keyset ページネーション取得します。
--- status_name / category_name は固定参照マスタの解決値（JOIN の許容範囲は
--- internal/infrastructure/rdb/repository/README.md の Reference-master exception）。
--- category_id / status_id / category_codes / status_codes / keyword / price・quantity の上下限は
--- 指定時のみ絞り込みます。id 版と code 版は併存し、同一条件に両方を渡す組み合わせは
--- usecase の validateMasterFilter が拒否します。
--- 「公開中」を定義するのは Product.IsPublished で、published_at の条件はその実行形です。片方だけ変更しないこと。
+-- 条件と注意点は ListPublishedProductsDescFirst を参照。
 -- 先頭ページを返します。カーソル以降は対の After クエリが担います。
 SELECT
     ps.name AS status_name,
@@ -511,6 +497,10 @@ WHERE p.published_at IS NOT NULL
     AND (sqlc.narg('min_quantity')::INTEGER IS NULL OR p.quantity >= sqlc.narg('min_quantity'))
     AND (sqlc.narg('max_quantity')::INTEGER IS NULL OR p.quantity <= sqlc.narg('max_quantity'))
     AND (
+        sqlc.narg('discontinued')::BOOLEAN IS NULL
+        OR (p.discontinued_at IS NOT NULL) = sqlc.narg('discontinued')
+    )
+    AND (
         sqlc.narg('keyword')::TEXT IS NULL
         OR p.name ILIKE '%' || sqlc.narg('keyword') || '%'
         OR p.description ILIKE '%' || sqlc.narg('keyword') || '%'
@@ -520,12 +510,7 @@ LIMIT sqlc.arg('limit_param');
 
 -- name: ListPublishedProductsAscAfter :many
 -- 公開済み商品を (published_at ASC, id ASC) の安定順で keyset ページネーション取得します。
--- status_name / category_name は固定参照マスタの解決値（JOIN の許容範囲は
--- internal/infrastructure/rdb/repository/README.md の Reference-master exception）。
--- category_id / status_id / category_codes / status_codes / keyword / price・quantity の上下限は
--- 指定時のみ絞り込みます。id 版と code 版は併存し、同一条件に両方を渡す組み合わせは
--- usecase の validateMasterFilter が拒否します。
--- 「公開中」を定義するのは Product.IsPublished で、published_at の条件はその実行形です。片方だけ変更しないこと。
+-- 条件と注意点は ListPublishedProductsDescFirst を参照。
 -- カーソル以降のページを返します。先頭ページは対の First クエリが担います。
 SELECT
     ps.name AS status_name,
@@ -555,6 +540,10 @@ WHERE p.published_at IS NOT NULL
     AND (sqlc.narg('max_price')::NUMERIC IS NULL OR p.price <= sqlc.narg('max_price'))
     AND (sqlc.narg('min_quantity')::INTEGER IS NULL OR p.quantity >= sqlc.narg('min_quantity'))
     AND (sqlc.narg('max_quantity')::INTEGER IS NULL OR p.quantity <= sqlc.narg('max_quantity'))
+    AND (
+        sqlc.narg('discontinued')::BOOLEAN IS NULL
+        OR (p.discontinued_at IS NOT NULL) = sqlc.narg('discontinued')
+    )
     AND (
         sqlc.narg('keyword')::TEXT IS NULL
         OR p.name ILIKE '%' || sqlc.narg('keyword') || '%'
@@ -570,7 +559,7 @@ LIMIT sqlc.arg('limit_param');
 -- === source: database/dml/repository/product/select_products_by_ids.sql ===
 -- name: ListProductsByIDs :many
 -- ID の集合から公開状態を問わない商品群を取得します。
--- 行はロックしません（カートは在庫を押さえない — docs/spec/cart/domain.md の Notes）。
+-- 行はロックしません（カートは在庫を押さえない — docs/spec/domain/cart.md の Notes）。
 -- 不存在の ID は結果に現れないため、返る件数は引数より少なくなり得ます。
 -- 公開状態で絞らないのは、非公開化された明細に unpublished を立てる判定材料が要るためです。
 -- status_name / category_name は固定参照マスタの解決値（JOIN の許容範囲は
@@ -638,12 +627,13 @@ WHERE product_images.product_id = sqlc.arg('product_id')
 -- name: CreateProductImagesIfAbsent :exec
 -- 商品画像をまとめて登録する。同じ ID が既にある場合は何もしない。
 -- 衝突判定を主キーに限定しているため、生存行の (product_id, display_sort) の重複は従来どおり 23505 で失敗する。
-INSERT INTO product_images (
-    id,
-    product_id,
-    image_path,
-    display_sort
-)
+INSERT INTO
+    product_images (
+        id,
+        product_id,
+        image_path,
+        display_sort
+    )
 SELECT
     src.id,
     sqlc.arg('product_id'),
@@ -660,9 +650,7 @@ ON CONFLICT ON CONSTRAINT product_images_id_primary DO NOTHING;
 -- === source: database/dml/repository/product/update_product.sql ===
 -- name: UpdateProduct :one
 -- 楽観ロック条件付きで商品を更新し、採番後のバージョンを返します。
--- lock_version の加算は DB が行い、採番の権威を単一箇所に置きます。
--- WHERE の lock_version 一致が並行更新による lost update を防ぐ本体で、読み込み後に他トランザクションが
--- 更新していた場合は該当行なし（0 行）で返り、呼び出し側が衝突として扱います。
+-- 挙動の詳細は docs/spec/domain/product.md の Product.Update を参照。
 UPDATE products
 SET
     name = sqlc.arg('name'),
@@ -673,6 +661,7 @@ SET
     status_id = sqlc.arg('status_id'),
     category_id = sqlc.arg('category_id'),
     published_at = sqlc.arg('published_at'),
+    discontinued_at = sqlc.arg('discontinued_at'),
     lock_version = products.lock_version + 1,
     updated_at = NOW()
 WHERE products.id = sqlc.arg('id')
@@ -682,7 +671,7 @@ RETURNING products.lock_version;
 -- === source: database/dml/repository/product/update_product_stock.sql ===
 -- name: UpdateProductStock :one
 -- 在庫数を更新し、採番後のバージョンを返します。
--- lock_version の加算は SQL 側で行う（採番の権威の置き場所は docs/spec/product/domain.md の
+-- lock_version の加算は SQL 側で行う（採番の権威の置き場所は docs/spec/domain/product.md の
 -- Product.Update を参照）。
 -- 在庫更新でもバージョンを進めることで、更新前のバージョンを条件とする部分更新（UpdateProduct）が
 -- 在庫の変化を上書きせずに 0 行で弾かれます。
