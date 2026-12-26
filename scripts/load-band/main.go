@@ -307,9 +307,8 @@ func renderStatus(b band) string {
 func advice(b band) string {
 	switch b.resolved {
 	case bandCIFirst:
-		return "💡 窓が多いため CI-first です。重いゲート（lint / test）はローカルで走らせず、\n" +
-			"   push して CI で検証します。手元に残るのは commitlint / secret-scan / pin 検査など、\n" +
-			"   push 後では手遅れになる軽いゲートだけです。\n" +
+		return "💡 窓が多いため CI-first です。gate-fix は何もせず、整形のずれは CI の lint が指摘します。\n" +
+			"   重いゲート（lint / test）は手で回さず、push して CI で検証してください。\n" +
 			"   一時的に手元で回すなら: make go-lint GOBP_LOAD=low\n"
 	case bandLow:
 		return fmt.Sprintf(
