@@ -156,7 +156,7 @@ make docker-lint          # docker/*/Dockerfile に hadolint
 - **速く動く tag は停滞しうる。** tag が `N` 日より短い周期で再ビルドされると現在 digest が常に新しく、pin が最後の古い digest から進まない。これは cooldown の受容コスト。セキュリティパッチを早く採る必要があるときだけ意図的に `N` を下げる（リスクを明示）——その際は緊急性だけで override せず、先に digest をトリアージする（手順 3）。
 - **証拠が薄いのはエコシステムの性質であってトリアージの不足ではない。** 再ビルドには読むべき source 差分が存在しないため、ここでの `/supply-chain-triage` は SBOM のパッケージ差分と image config に頼り、しばしば INSUFFICIENT-EVIDENCE を返す。ルール 2・3 が存在するのはまさにこのエコシステムが直接答えられないからであり、cooldown が 7 日ではなく 14 日である理由もそれである。
 - **マルチアーキ digest。** `resolve` は最上位の image-index digest を pin し（Docker がそこから各プラットフォームの manifest を解決）、経過日数判定には各プラットフォームで最も古い `created` を読む（最も保守的）。
-- **強制のレベル。** ローカルゲートは lefthook の `pin-images` pre-commit フック（glob は `docker/**/Dockerfile` + `docker-compose*.yaml` + `docker/images-pin.toml`）＋ `pin-images-check.yaml` の CI workflow（paths フィルタも同様に `docker-compose*.yaml` を含む）——いずれも `pin-actions` と対称。branch ruleset の *required* status check（マージのハードブロック）まで強めるかは**意図的に template 利用者（downstream）の判断に委ねる**：boilerplate は check を提供するが強制はしない。なお paths フィルタ付き workflow を required 化すると、当該 paths を触らない PR がブロックされるため always-run 化の調整も要る——これも利用者へ委ねる理由。
+- **強制のレベル。** ゲートは `pin-images-check.yaml` の CI workflow（paths フィルタは `docker-compose*.yaml` を含む）。ローカルのフックでは走らないので、早く知りたいときは push の前に `make pin-images-check` を手で走らせる。branch ruleset の *required* status check（マージのハードブロック）まで強めるかは**意図的に template 利用者（downstream）の判断に委ねる**：boilerplate は check を提供するが強制はしない。なお paths フィルタ付き workflow を required 化すると、当該 paths を触らない PR がブロックされるため always-run 化の調整も要る——これも利用者へ委ねる理由。
 - **冪等性**: 2 回目の `apply` は no-op で `pin-images-check` は通る。
 - スキルは自動 push しない。
 

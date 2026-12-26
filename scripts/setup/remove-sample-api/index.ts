@@ -5,8 +5,8 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import { BASELINE_PATH, scanRepository } from "../../marker-baseline/scan";
 import { listFilesRecursive, toAbsolutePath, toRelativePath, updateFile } from "../lib/file-utils";
+import { readBaseline, scanRepository, writeBaseline } from "../lib/marker-baseline";
 import { ROOT_DIR, type SetupOptions, newSetupCommand } from "../lib/runtime";
 import { dropWorkflowDeclarations } from "../lib/workflow-declarations";
 import {
@@ -47,14 +47,13 @@ function writeSnapshot(): void {
  * マーカー行の分布のベースラインを、除去後のツリーで引き直す。
  *
  * @remarks
- * ベースラインはマーカー行が増えていないかを見張る固定値なので、正当に減るこの撤去の後は
- * 引き直さない限り `scripts/marker-baseline/scan.test.ts` が鳴り続けます。
+ * ベースラインはマーカー行の分布の固定値で、減っても落ちるため、この撤去の後に引き直さないと
+ * `scripts/marker-baseline/rules.test.ts` が鳴り続けます。
  *
- * 呼ぶ位置は動かせません。この後に走る再生成・整形はマーカー行を動かさないため実態と一致する
- * 最初の地点であり、かつこのツールが自消滅する前の最後の地点でもあります。
+ * マーカー除去とファイル削除の後に呼びます。この後に走る再生成・整形はマーカー行を動かしません。
  */
 function rewriteMarkerBaseline(): void {
-  fs.writeFileSync(BASELINE_PATH, `${JSON.stringify(scanRepository(), null, 2)}\n`);
+  writeBaseline(scanRepository());
   console.log("🧹 マーカー行のベースラインを撤去後のツリーで引き直しました。");
 }
 
@@ -230,6 +229,9 @@ function run({ dryRun }: SetupOptions): void {
     console.log("   モード: dry-run（ファイルは変更しません）");
   }
 
+  // 書き換えを始める前に読む。ベースラインが壊れていれば、ここで中断できる。
+  const hasBaseline = readBaseline() !== null;
+
   // マーカーと宣言の除去を先に行う。マーカー不整合や読めない宣言があればここで throw し、
   // ファイル削除前に中断できる（削除済み・未除去の半端な状態を避ける）。
   const stripped = stripMarkerFiles(dryRun);
@@ -249,7 +251,9 @@ function run({ dryRun }: SetupOptions): void {
   }
 
   writeSnapshot();
-  rewriteMarkerBaseline();
+  if (hasBaseline) {
+    rewriteMarkerBaseline();
+  }
 
   const emptied = removeEmptyDirectories(deletion.deleted.map((d) => d.relativePath));
   if (emptied.length > 0) {

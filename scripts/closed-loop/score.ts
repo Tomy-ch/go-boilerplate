@@ -162,7 +162,7 @@ export function clusterKeys(issue: Pick<FeedbackIssue, "kinds">): readonly strin
  *
  * @remarks
  * スコアは 4 要素の重み付き和で、重みは {@link DEFAULT_WEIGHTS}。配分の理由は
- * `scripts/README.md`「AI Feedback Loop」。
+ * `scripts/agent/README.md`「AI Feedback Loop」。
  */
 export function clusterIssues(issues: readonly FeedbackIssue[], weights: Weights = DEFAULT_WEIGHTS): Cluster[] {
   const groups = new Map<string, FeedbackIssue[]>();

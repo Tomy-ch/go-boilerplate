@@ -1470,6 +1470,7 @@ func Test_resolveWithSelection(t *testing.T) { //nolint:paralleltest // useDocke
 			root := t.TempDir()
 			writeFile(t, filepath.Join(root, "docker", "app", "Dockerfile"), "FROM alpine:3.24\nFROM nginx:1.0\n")
 			writeFile(t, filepath.Join(root, lockFile), "\"alpine:3.24\" = \""+digestStale+"\"\n")
+			useDockerStub(t, dockerStubBody(digestFresh, time.Now().UTC().AddDate(0, 0, -30)))
 			err := resolveWithSelection(root, testTargets(t, root), 14, "", "alpine:3.24", "alpine:3.24="+digestFresh)
 			require.ErrorIs(t, err, errOnly)
 			lock, err := readLock(filepath.Join(root, lockFile))

@@ -130,10 +130,10 @@ Exclusion ADR（意図的な「X はしない」）は、リポジトリセッ�
 | [0083](0083-containerized-pinned-toolchain.ja.md) | 再現性のために mise でバージョン固定されたコンテナ化ツールチェーンを使用する | accepted |
 | [0084](0084-mise-ssot-drift-gate.ja.md) | mise の環境ごとにツールの版を固定し、下流のランタイム版のずれを CI で検出する | accepted |
 | [0085](0085-make-single-entrypoint.ja.md) | Make を単一のツールエントリポイントとし、.mk 登録とセルフドキュメンティングなヘルプを提供する | accepted |
-| [0086](0086-scripts-in-node-go.ja.md) | 運用スクリプトは scripts/ に TypeScript または Go で配置し、シェルスクリプトは使用しない | accepted |
+| [0086](0086-scripts-in-go.ja.md) | 運用スクリプトは scripts/ に用途別に置き、Go で書く | accepted |
 | [0087](0087-docker-compose-dev-environment.ja.md) | ローカル開発環境はプロファイルで分離されたサービスを持つ Docker Compose で提供する | accepted |
 | [0088](0088-layered-golangci-config.ja.md) | golangci 設定を層に分ける——誰がどの頻度で回すかで割る | accepted |
-| [0089](0089-local-hooks-mirror-ci.ja.md) | ローカル git フックは CI 契約を複製する（local == CI、グロブスコープ、バイパス後に一度検証） | accepted |
+| [0089](0089-local-hooks-irreversible-only.ja.md) | ローカル git フックは push で取り返しがつかなくなるものだけを持つ | accepted |
 | [0090](0090-coverage-hard-gate.ja.md) | 総カバレッジ 90% を CI のハードゲートとし、例外ガバナンスパスを設ける | accepted |
 | [0091](0091-ci-real-graph-boot-check.ja.md) | CI は実際の Postgres に対して実際の fx グラフを起動する（スタートアップ検証） | accepted |
 | [0092](0092-generated-artifact-drift-gate.ja.md) | 生成成果物ドリフトゲートとリリースブランチ集約型自動生成ボット | accepted |

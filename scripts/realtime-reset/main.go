@@ -40,7 +40,7 @@ const (
 	// resetCredential は、emulator へ渡す静的資格情報です。emulator は認証しませんが、
 	// SDK は署名のために非空の資格情報を要求します。実 AWS が拒む鍵であることが本番到達を止める
 	// 防御の一部なので、app の資格情報（config の REALTIME_*）へ寄せないこと（この鍵で app の table が
-	// 見える前提も含め scripts/README.md の realtime-reset）。
+	// 見える前提も含め scripts/app/README.md の realtime-reset）。
 	resetCredential = "reset"
 
 	// awsHostSuffixes は、実 AWS の endpoint を見分ける host の末尾です。partition と dual-stack ごとに

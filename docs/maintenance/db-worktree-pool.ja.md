@@ -173,8 +173,8 @@ make slot-release    # app 停止+イメージ削除 → スロット解放 → 
 - **テストの並列実行が奪い合うのは容量ではなく接続の確立**: テストが同時に走ると、変更と無関係な
   パッケージが `failed to ping DB` で落ちる一方、`too many clients` は出ない。インスタンスの接続数には
   余裕があり、飽和するのは**同時に確立しようとしている本数**で、待たされている間に ping の予算が尽きる。
-  worktree が 2 つ要るわけでもない — lefthook の `pre-commit` / `pre-push` は `parallel: true` なので、
-  単一 checkout でも `make go-lint` と `make go-test` が重なる。テスト経路にはすでに対策が入っている — `ci` が
+  worktree が 2 つ要るわけでもない — 単一 checkout で `make go-lint` と `make go-test` を同時に走らせるだけで
+  起きる。テスト経路にはすでに対策が入っている — `ci` が
   何をどう設定しているかは `env/README.md` の `DBCONN_MIN_CONNS` / `DB_PING_TIMEOUT` を参照。env ファイルを
   読まない経路は `internal/config` のテスト用設定が同じ値を持つ。
   再発時の切り分けは、`pgrep -fl "go test"` → `lsof -a -p <pid> -d cwd` でどの checkout がテストを
