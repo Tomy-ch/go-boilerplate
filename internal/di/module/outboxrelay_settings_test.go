@@ -47,6 +47,7 @@ func Test_provideRelaySettings(t *testing.T) {
 		t.Run("BatchSize が 0 なら DefaultBatchSize に clamp する", func(t *testing.T) {
 			t.Parallel()
 			cfg := config.NewOutboxConfig(config.MockConfigForTest(t, func(in *config.Loader) { in.Outbox.BatchSize = 0 }))
+			require.Equal(t, 0, cfg.BatchSize())
 
 			got, err := provideRelaySettings(cfg)
 			require.NoError(t, err)
@@ -59,6 +60,7 @@ func Test_provideRelaySettings(t *testing.T) {
 		t.Run("BatchSize が負なら DefaultBatchSize に clamp する", func(t *testing.T) {
 			t.Parallel()
 			cfg := config.NewOutboxConfig(config.MockConfigForTest(t, func(in *config.Loader) { in.Outbox.BatchSize = -1 }))
+			require.Equal(t, -1, cfg.BatchSize())
 
 			got, err := provideRelaySettings(cfg)
 			require.NoError(t, err)
@@ -83,6 +85,7 @@ func Test_provideRelaySettings(t *testing.T) {
 		t.Run("PollInterval が 0 なら既定値に clamp する", func(t *testing.T) {
 			t.Parallel()
 			cfg := config.NewOutboxConfig(config.MockConfigForTest(t, func(in *config.Loader) { in.Outbox.PollInterval = 0 }))
+			require.Equal(t, time.Duration(0), cfg.PollInterval())
 
 			got, err := provideRelaySettings(cfg)
 			require.NoError(t, err)
@@ -93,6 +96,7 @@ func Test_provideRelaySettings(t *testing.T) {
 		t.Run("PollInterval が負なら既定値に clamp する", func(t *testing.T) {
 			t.Parallel()
 			cfg := config.NewOutboxConfig(config.MockConfigForTest(t, func(in *config.Loader) { in.Outbox.PollInterval = -1 }))
+			require.Equal(t, time.Duration(-1), cfg.PollInterval())
 
 			got, err := provideRelaySettings(cfg)
 			require.NoError(t, err)
@@ -115,6 +119,7 @@ func Test_provideRelaySettings(t *testing.T) {
 		t.Run("ErrorBackoff が 0 なら既定値に clamp する", func(t *testing.T) {
 			t.Parallel()
 			cfg := config.NewOutboxConfig(config.MockConfigForTest(t, func(in *config.Loader) { in.Outbox.ErrorBackoff = 0 }))
+			require.Equal(t, time.Duration(0), cfg.ErrorBackoff())
 
 			got, err := provideRelaySettings(cfg)
 			require.NoError(t, err)
@@ -125,6 +130,7 @@ func Test_provideRelaySettings(t *testing.T) {
 		t.Run("ErrorBackoff が負なら既定値に clamp する", func(t *testing.T) {
 			t.Parallel()
 			cfg := config.NewOutboxConfig(config.MockConfigForTest(t, func(in *config.Loader) { in.Outbox.ErrorBackoff = -1 }))
+			require.Equal(t, time.Duration(-1), cfg.ErrorBackoff())
 
 			got, err := provideRelaySettings(cfg)
 			require.NoError(t, err)

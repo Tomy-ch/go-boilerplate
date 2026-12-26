@@ -19,7 +19,7 @@ func Test_provideIPExtractorServeConfig(t *testing.T) {
 		t.Helper()
 		cfg := config.MockConfigForTest(t, func(in *config.Loader) {
 			in.App.Mode = mode
-			in.Security.CIDR = "192.168.0.0/16"
+			in.Security.CIDR = "198.51.100.0/24"
 		})
 		appCfg := config.NewApplicationConfig(cfg)
 		secCfg := config.NewSecurityConfig(cfg)
@@ -36,7 +36,7 @@ func Test_provideIPExtractorServeConfig(t *testing.T) {
 
 	newReq := func() *http.Request {
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
-		req.RemoteAddr = "192.168.1.1:1234"
+		req.RemoteAddr = "198.51.100.7:1234"
 		req.Header.Set(echo.HeaderXForwardedFor, "203.0.113.5")
 		return req
 	}
@@ -53,7 +53,7 @@ func Test_provideIPExtractorServeConfig(t *testing.T) {
 		t.Run("開発モードでは接続元IPを直接抽出しXFFを無視する", func(t *testing.T) {
 			t.Parallel()
 			extractor := newExtractor(t, config.DevelopmentMode)
-			assert.Equal(t, "192.168.1.1", extractor(newReq()))
+			assert.Equal(t, "198.51.100.7", extractor(newReq()))
 		})
 	})
 }

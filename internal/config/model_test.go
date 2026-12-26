@@ -172,6 +172,11 @@ func TestObservabilityConfig_TracesEnabled(t *testing.T) {
 			observability := MockConfigForTest(t).observability
 			assert.True(t, observability.TracesEnabled())
 		})
+		t.Run("trace exporter が none なら無効を取得できる", func(t *testing.T) {
+			t.Parallel()
+			cfg := MockConfigForTest(t, func(in *Loader) { in.Observability.TracesExporter = "none" })
+			assert.False(t, NewObservabilityConfig(cfg).TracesEnabled())
+		})
 	})
 }
 
@@ -184,6 +189,11 @@ func TestObservabilityConfig_MetricsEnabled(t *testing.T) {
 			observability := MockConfigForTest(t).observability
 			assert.True(t, observability.MetricsEnabled())
 		})
+		t.Run("metric exporter が none なら無効を取得できる", func(t *testing.T) {
+			t.Parallel()
+			cfg := MockConfigForTest(t, func(in *Loader) { in.Observability.MetricsExporter = "none" })
+			assert.False(t, NewObservabilityConfig(cfg).MetricsEnabled())
+		})
 	})
 }
 
@@ -195,6 +205,11 @@ func TestObservabilityConfig_LogsEnabled(t *testing.T) {
 			t.Parallel()
 			observability := MockConfigForTest(t).observability
 			assert.True(t, observability.LogsEnabled())
+		})
+		t.Run("log exporter が none なら無効を取得できる", func(t *testing.T) {
+			t.Parallel()
+			cfg := MockConfigForTest(t, func(in *Loader) { in.Observability.LogsExporter = "none" })
+			assert.False(t, NewObservabilityConfig(cfg).LogsEnabled())
 		})
 	})
 }

@@ -34,8 +34,6 @@ func Test_newQueueConfig(t *testing.T) {
 
 		t.Run("資格情報が空でも通す", func(t *testing.T) {
 			t.Parallel()
-			// 両方空は SDK 既定の credential chain（IAM ロール等）へ委ねる正当な指定。
-			// 解決できるかどうかは sqs.NewClient が起動時に確かめる。
 			const queueURL = "http://elasticmq:9324/000000000000/gobp-events"
 			cfg := config.NewOutboxConfig(config.MockConfigForTest(t, func(in *config.Loader) {
 				in.Outbox.QueueURL = queueURL

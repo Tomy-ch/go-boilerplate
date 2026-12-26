@@ -28,13 +28,11 @@ func newTestResource(t *testing.T) *resource.Resource {
 	return res
 }
 
-// newTestObsCfg は、mock 設定から ObservabilityConfig を返す（既定: trace/metric ともに otlp 有効）。
 func newTestObsCfg(t *testing.T, edits ...func(*config.Loader)) *config.ObservabilityConfig {
 	t.Helper()
 	return config.NewObservabilityConfig(config.MockConfigForTest(t, edits...))
 }
 
-// newTestEndpointCfg は、テスト用の接続先設定を返します。
 func newTestEndpointCfg(t *testing.T, edits ...func(*config.Loader)) *config.EndpointConfig {
 	t.Helper()
 	return config.NewEndpointConfig(config.MockConfigForTest(t, edits...))
@@ -133,8 +131,11 @@ func TestNewTracerProvider(t *testing.T) {
 		})
 
 		t.Run("trace有効(grpc)でも構築できる", func(t *testing.T) {
-			prevTP := otel.GetTracerProvider()
-			t.Cleanup(func() { otel.SetTracerProvider(prevTP) })
+			prevTP, prevProp := otel.GetTracerProvider(), otel.GetTextMapPropagator()
+			t.Cleanup(func() {
+				otel.SetTracerProvider(prevTP)
+				otel.SetTextMapPropagator(prevProp)
+			})
 
 			obsCfg := newTestObsCfg(t, func(in *config.Loader) { in.Observability.OTLPProtocol = protocolGRPC })
 
@@ -146,10 +147,16 @@ func TestNewTracerProvider(t *testing.T) {
 		})
 
 		t.Run("trace無効ならBatcherを付けずに構築する", func(t *testing.T) {
-			prevTP := otel.GetTracerProvider()
-			t.Cleanup(func() { otel.SetTracerProvider(prevTP) })
+			prevTP, prevProp := otel.GetTracerProvider(), otel.GetTextMapPropagator()
+			t.Cleanup(func() {
+				otel.SetTracerProvider(prevTP)
+				otel.SetTextMapPropagator(prevProp)
+			})
 
-			obsCfg := newTestObsCfg(t, func(in *config.Loader) { in.Observability.TracesExporter = "" })
+			obsCfg := newTestObsCfg(t, func(in *config.Loader) {
+				in.Observability.TracesExporter = ""
+				in.Observability.OTLPProtocol = "invalid-protocol"
+			})
 
 			tp, err := NewTracerProvider(obsCfg, newTestEndpointCfg(t), newTestResource(t))
 
@@ -165,7 +172,7 @@ func TestNewTracerProvider(t *testing.T) {
 
 			tp, err := NewTracerProvider(obsCfg, newTestEndpointCfg(t), newTestResource(t))
 
-			require.Error(t, err)
+			require.ErrorIs(t, err, errInvalidOTLPProtocol)
 			assert.Nil(t, tp)
 		})
 	})
@@ -367,7 +374,10 @@ func TestNewMeterProvider(t *testing.T) {
 			prevMP := otel.GetMeterProvider()
 			t.Cleanup(func() { otel.SetMeterProvider(prevMP) })
 
-			obsCfg := newTestObsCfg(t, func(in *config.Loader) { in.Observability.MetricsExporter = "" })
+			obsCfg := newTestObsCfg(t, func(in *config.Loader) {
+				in.Observability.MetricsExporter = ""
+				in.Observability.OTLPProtocol = "invalid-protocol"
+			})
 
 			mp, err := NewMeterProvider(obsCfg, newTestEndpointCfg(t), newTestResource(t))
 
@@ -383,7 +393,7 @@ func TestNewMeterProvider(t *testing.T) {
 
 			mp, err := NewMeterProvider(obsCfg, newTestEndpointCfg(t), newTestResource(t))
 
-			require.Error(t, err)
+			require.ErrorIs(t, err, errInvalidOTLPProtocol)
 			assert.Nil(t, mp)
 		})
 	})

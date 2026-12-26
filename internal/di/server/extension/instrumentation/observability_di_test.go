@@ -60,6 +60,8 @@ func TestObservabilityMiddleware(t *testing.T) {
 				in.Observability.MetricsExporter = ""
 			})
 			obsCfg := config.NewObservabilityConfig(cfg)
+			require.False(t, obsCfg.TracesEnabled())
+			require.False(t, obsCfg.MetricsEnabled())
 
 			requireObservabilityMiddleware(t, ObservabilityMiddleware(obsCfg))
 		})

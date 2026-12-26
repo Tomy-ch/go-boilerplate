@@ -27,7 +27,7 @@ type recordingLifecycle struct {
 	hooks []fx.Hook
 }
 
-// newAuthParams は、指定した環境で provideAuthenticator を呼ぶための依存を組み立てます。
+// newAuthParams は、env を入れた後に edits を順に当てるため、同じ項目は edits が勝ちます。
 func newAuthParams(t *testing.T, env string, logger logging.Logger, edits ...func(*config.Loader)) authenticatorParams {
 	t.Helper()
 	cfg := config.MockConfigForTest(t, append([]func(*config.Loader){

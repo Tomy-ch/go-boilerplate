@@ -53,6 +53,7 @@ func TestNew(t *testing.T) {
 
 			mock := config.MockConfigForTest(t, func(in *config.Loader) {
 				in.Outbox.Publisher = KindSQS
+				in.Endpoint.Outbox = "https://example.com/ingest"
 				in.Outbox.QueueURL = "http://elasticmq:9324/000000000000/gobp-events"
 				in.Outbox.QueueRegion = "us-east-1"
 				in.Outbox.QueueAccessKeyID = "k"

@@ -2,7 +2,9 @@ package di
 
 import (
 	"context"
+	"net"
 	"net/http"
+	"strconv"
 	"testing"
 	"time"
 
@@ -34,9 +36,9 @@ func TestNewApplicationCore(t *testing.T) {
 
 		//nolint:paralleltest // EnsureRepoRootAndEnv が t.Setenv/t.Chdir を使用するため並列化不可
 		t.Run("モック DB で全コンストラクタとライフサイクルが起動・停止する", func(t *testing.T) {
-			// 実 DB とポート衝突を避けつつ、全コンストラクタの実行とライフサイクル(OnStart/OnStop)を検証する。
-			// DB ドライバを IF レベルでモックに差し替えて実 Ping を回避し、サーバポートは 0（エフェメラル）にする。
 			config.EnsureRepoRootAndEnv(t, config.TestingEnvValue)
+			port := freePort(t)
+			t.Setenv("SERVER_PORT", strconv.Itoa(port))
 
 			ctrl := gomock.NewController(t)
 			mockDB := mock_driver.NewMockDatabaseDriver(ctrl)
@@ -46,14 +48,11 @@ func TestNewApplicationCore(t *testing.T) {
 			mockDB.EXPECT().Stats().Return(&pgxpool.Stat{}).AnyTimes()
 			mockDB.EXPECT().Ping(gomock.Any()).Return(nil).AnyTimes()
 
-			serverCfg := config.NewServerConfig(config.MockConfigForTest(t, func(in *config.Loader) {
-				in.Server.Port = 0
-				in.Server.RequestTimeout = 60 * time.Second
-			}))
+			var serverCfg *config.ServerConfig
 			app := NewApplicationCore(
 				fx.Replace(fx.Annotate(mockDB, fx.As(new(driver.DatabaseDriver)))),
 				realtimeSubstrate(t, ctrl),
-				fx.Replace(serverCfg),
+				fx.Populate(&serverCfg),
 				fx.NopLogger,
 			)
 
@@ -62,6 +61,7 @@ func TestNewApplicationCore(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			require.NoError(t, start(ctx))
+			assert.Equal(t, port, serverCfg.Port())
 
 			stopCtx, stopCancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer stopCancel()
@@ -228,4 +228,17 @@ func Test_applicationCoreOptions(t *testing.T) {
 			require.NoError(t, fx.ValidateApp(opts...))
 		})
 	})
+}
+
+func freePort(t *testing.T) int {
+	t.Helper()
+
+	lc := &net.ListenConfig{}
+	ln, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	addr, ok := ln.Addr().(*net.TCPAddr)
+	require.True(t, ok)
+	require.NoError(t, ln.Close())
+
+	return addr.Port
 }

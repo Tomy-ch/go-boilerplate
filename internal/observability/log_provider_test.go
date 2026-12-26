@@ -121,7 +121,10 @@ func TestNewLoggerProvider(t *testing.T) {
 		t.Run("log無効ならProcessorを付けずに構築する", func(t *testing.T) {
 			t.Parallel()
 
-			obsCfg := newTestObsCfg(t, func(in *config.Loader) { in.Observability.LogsExporter = "" })
+			obsCfg := newTestObsCfg(t, func(in *config.Loader) {
+				in.Observability.LogsExporter = ""
+				in.Observability.OTLPProtocol = "invalid-protocol"
+			})
 
 			lp, err := NewLoggerProvider(obsCfg, newTestEndpointCfg(t), newTestResource(t))
 
@@ -141,7 +144,7 @@ func TestNewLoggerProvider(t *testing.T) {
 
 			lp, err := NewLoggerProvider(obsCfg, newTestEndpointCfg(t), newTestResource(t))
 
-			require.Error(t, err)
+			require.ErrorIs(t, err, errInvalidOTLPProtocol)
 			assert.Nil(t, lp)
 		})
 	})
@@ -177,6 +180,21 @@ func Test_newLogExporter(t *testing.T) {
 			require.NoError(t, err)
 			require.NotNil(t, exp)
 			require.NoError(t, exp.Shutdown(context.Background()))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("不正なOTLPプロトコルが指定された場合はエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			obsCfg := newTestObsCfg(t, func(in *config.Loader) { in.Observability.OTLPProtocol = "invalid-protocol" })
+
+			exp, err := newLogExporter(context.Background(), obsCfg, newTestEndpointCfg(t))
+
+			require.ErrorIs(t, err, errInvalidOTLPProtocol)
+			assert.Nil(t, exp)
 		})
 	})
 }

@@ -13,7 +13,6 @@ import (
 	"go-boilerplate/internal/observability"
 )
 
-// newAppCfgForEnv は、指定 env のアプリケーション設定を返します。
 func newAppCfgForEnv(t *testing.T, env string) *config.ApplicationConfig {
 	t.Helper()
 	appCfg := config.NewApplicationConfig(config.MockConfigForTest(t, func(in *config.Loader) { in.App.Env = env }))

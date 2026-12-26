@@ -141,7 +141,6 @@ func TestNewDB(t *testing.T) {
 
 		t.Run("DSNが不正な場合、パースに失敗する", func(t *testing.T) {
 			t.Parallel()
-			// 無効なホストを設定して、DSNのパースに失敗させる
 			cfg := config.MockConfigForTest(t, func(in *config.Loader) { in.Database.Host = "://invalid-host" })
 			dbCfg := config.NewDatabaseConfig(cfg)
 			osCfg := config.NewOperatingSystemConfig(cfg)
@@ -155,7 +154,6 @@ func TestNewDB(t *testing.T) {
 
 		t.Run("コネクションプールの作成に失敗する", func(t *testing.T) {
 			t.Parallel()
-			// 無効な値を設定して、コネクションプールの作成に失敗させる
 			cfg := config.MockConfigForTest(t, func(in *config.Loader) { in.DBConnection.MaxConns = -1 })
 			dbCfg := config.NewDatabaseConfig(cfg)
 			osCfg := config.NewOperatingSystemConfig(cfg)
