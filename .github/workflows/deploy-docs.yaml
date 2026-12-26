@@ -18,7 +18,9 @@ on:
       - ".github/egress.toml"
       - ".makefiles/database/gen.mk"
       - ".makefiles/database/migrate.mk"
-      - "scripts/portal/**"
+      - "scripts/docs/portal/**"
+      - "pkg/exec/**"
+      - "pkg/xerrors/**"
       - "**/README*.md"
       - ".makefiles/docs/gen.mk"
       - ".github/workflows/deploy-docs.yaml"
@@ -42,7 +44,9 @@ on:
       - '.makefiles/database/gen.mk'
       - '.makefiles/database/migrate.mk'
       - '.makefiles/docs/gen.mk'
-      - 'scripts/portal/**'
+      - 'scripts/docs/portal/**'
+      - 'pkg/exec/**'
+      - 'pkg/xerrors/**'
       - 'docs/portal/manifest.yaml'
   workflow_dispatch:
 
@@ -151,11 +155,10 @@ jobs:
       - name: Setup mise and required tools
         uses: ./.github/actions/setup-mise
         with:
-          tools: node npm:pnpm
+          tools: node
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
-      # The versions are pinned in mise.toml (SSOT) — never duplicated here. Same pair the
-      # node_tool_runner image installs, so CI and the container run the same toolchain.
+      # The version is pinned in mise.toml (SSOT) — never duplicated here.
 
       - name: Setup Go
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0

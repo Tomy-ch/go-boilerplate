@@ -55,6 +55,7 @@ docs/portal/index.html
 /actions-shellcheck
 /app-boot-check
 /base-branch
+/ci-queue
 /closed-loop
 /compose-lint
 /cover-gate
@@ -75,6 +76,7 @@ docs/portal/index.html
 /pin-actions
 /pin-images
 /pnpm-cooldown
+/portal
 /pr-checks
 /pr-comment-fence-lint
 /pr-comment-secret-lint

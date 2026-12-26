@@ -2,7 +2,7 @@
 
 # Portal Manifest Sync
 
-このスキルは `docs/portal/manifest.yaml` をディスク上の実体（`README.md` / `README.ja.md`）と照合します。manifest は `scripts/portal/gen-portal-docs.ts` の入力で、各 `src` を ポータルの配布用出力先 配下の `dst` にコピーします。
+このスキルは `docs/portal/manifest.yaml` をディスク上の実体（`README.md` / `README.ja.md`）と照合します。manifest は `scripts/docs/portal` の入力で、各 `src` を ポータルの配布用出力先 配下の `dst` にコピーします。
 
 ## 重要な前提
 
@@ -59,7 +59,7 @@ manifest 未登録のディスク README は **drift ではなく** 人間の判
   - `vendor/**`、`node_modules/**`
   - `.git/**`、`.codex/**`（スキル / 設定ファイル。portal のコンテンツではない）
   - `.gitignore` に一致するパス
-- `scripts/portal/gen-portal-docs.ts`
+- `scripts/docs/portal`
 
 **書き込み（承認後のみ）**:
 

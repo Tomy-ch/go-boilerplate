@@ -17,7 +17,7 @@
 //
 // 宣言側は yaml.Node として読む。行走査でシーケンスを拾うと、YAML として妥当で pnpm も honor
 // する書き方——キーと同じ桁のブロックシーケンス、フロー形式 `[a@1]`、コロン前の空白——を
-// 取りこぼし、期限の無い例外が「例外ゼロ」として通る。同じ機構は scripts/actions-shellcheck が
+// 取りこぼし、期限の無い例外が「例外ゼロ」として通る。同じ機構は scripts/workflow/actions-shellcheck が
 // 先に使っている。
 //
 // 期限は pnpm-workspace.yaml が変わらなくても訪れるので、pull request の trigger だけでは

@@ -6,7 +6,7 @@ on:
     paths:
       - '.github/workflows/*.yaml'
       - '.github/egress.toml'
-      - 'scripts/egress/**'
+      - 'scripts/workflow/egress/**'
       - 'go.mod'
       - 'go.sum'
       - 'pkg/xerrors/**'
