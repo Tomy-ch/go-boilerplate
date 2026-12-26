@@ -8,4 +8,4 @@ Generators of code and contracts, and checks on what they produce.
 |`genctxkey/`|Generate Echo context key helpers (Go code generator). Driven by the `//go:generate` directives in `internal/controller/ctxhelper/generate.go`, run via `go generate ./...`.|`make gen-go-code`|
 |`openapi-client-check/`|Run the frontend generator (`orval`) over the bundled spec (`openapi/openapi.gen.yaml`) into `tmp/openapi-client/` and fail unless the SSE contract types (`DeliveryEvent` / `ControlEvent` / `StreamCursor`) appear in the output. Fills the gap that `redocly lint` and Spectral judge the spec as a document, never whether a consumer's generator can turn a component into a type — the only place a server-side contract break would otherwise surface is the client's generated validation ([openapi/boundary-ownership.md](../../openapi/boundary-ownership.md)). An empty or declaration-less output is reported as degenerate (exit 2), not as "all types present".|`make openapi-client-check` / CI `oapi-lint.yaml`|
 
-See [genctxkey/README.md](../genctxkey/README.md) for details.
+See [genctxkey/README.md](genctxkey/README.md) for details.

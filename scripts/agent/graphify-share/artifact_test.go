@@ -783,6 +783,15 @@ func Test_validateArtifactFiles(t *testing.T) {
 			provenance := shareProvenance{PromptPin: new(testArtifactPin), SemanticCommit: &commit}
 			require.ErrorIs(t, validateArtifactFiles(testArtifactRoot(t, dir), seedGraphArtifact, provenance), errArtifactInvalid)
 		})
+		t.Run("意味抽出済みseedのキャッシュの置き場にファイルが無ければ拒否する", func(t *testing.T) {
+			t.Parallel()
+			item, dir := sampleArtifactRun(), t.TempDir()
+			writeArtifactFixture(t, dir, item, seedGraphArtifact)
+			require.NoError(t, os.MkdirAll(filepath.Join(dir, "cache", "semantic", "p"+testArtifactPin), 0o750))
+			commit := item.Commit
+			p := shareProvenance{PromptPin: new(testArtifactPin), SemanticCommit: &commit}
+			require.ErrorContains(t, validateArtifactFiles(testArtifactRoot(t, dir), seedGraphArtifact, p), "キャッシュがありません")
+		})
 		t.Run("利用者用の成果物に意味キャッシュがあれば拒否する", func(t *testing.T) {
 			t.Parallel()
 			item, dir := sampleArtifactRun(), t.TempDir()
@@ -820,73 +829,6 @@ func Test_validateArtifactFiles(t *testing.T) {
 		t.Run("必須ファイルを欠く成果物は拒否する", func(t *testing.T) {
 			t.Parallel()
 			require.ErrorIs(t, validateArtifactFiles(testArtifactRoot(t, t.TempDir()), userGraphArtifact, shareProvenance{}), errArtifactInvalid)
-		})
-	})
-}
-
-func Test_newArtifactFiles(t *testing.T) {
-	t.Parallel()
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-		t.Run("利用者用の成果物には、manifestもキャッシュの置き場も持たせない", func(t *testing.T) {
-			t.Parallel()
-			files := newArtifactFiles(userGraphArtifact, shareProvenance{PromptPin: new(testArtifactPin)})
-			assert.Equal(t, map[string]bool{
-				graphArtifactFile: false, metadataArtifactFile: false, provenanceArtifactFile: false,
-			}, files.required)
-			assert.Empty(t, files.cacheDir)
-		})
-		t.Run("seedにはmanifestを求め、pinがあるときだけキャッシュの置き場を持たせる", func(t *testing.T) {
-			t.Parallel()
-			files := newArtifactFiles(seedGraphArtifact, shareProvenance{PromptPin: new(testArtifactPin)})
-			assert.Contains(t, files.required, manifestArtifactFile)
-			assert.Equal(t, "cache/semantic/p"+testArtifactPin, files.cacheDir)
-			assert.Empty(t, newArtifactFiles(seedGraphArtifact, shareProvenance{}).cacheDir)
-		})
-	})
-}
-
-func Test_artifactFiles_accept(t *testing.T) {
-	t.Parallel()
-	entryOf := func(t *testing.T, name string) fs.DirEntry {
-		t.Helper()
-		root := t.TempDir()
-		writeArtifactTestFile(t, root, name, "{}")
-		info, err := os.Lstat(filepath.Join(root, name))
-		require.NoError(t, err)
-
-		return fs.FileInfoToDirEntry(info)
-	}
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-		t.Run("必須のファイルを、見つけたものとして記録する", func(t *testing.T) {
-			t.Parallel()
-			files := newArtifactFiles(userGraphArtifact, shareProvenance{})
-			require.NoError(t, files.accept(graphArtifactFile, entryOf(t, graphArtifactFile)))
-			assert.True(t, files.required[graphArtifactFile])
-			assert.False(t, files.required[metadataArtifactFile])
-		})
-		t.Run("キャッシュは、置き場だけでなくファイルがあるときに記録する", func(t *testing.T) {
-			t.Parallel()
-			root := t.TempDir()
-			files := newArtifactFiles(seedGraphArtifact, shareProvenance{PromptPin: new(testArtifactPin)})
-			info, err := os.Lstat(root)
-			require.NoError(t, err)
-			require.NoError(t, files.accept(files.cacheDir, fs.FileInfoToDirEntry(info)))
-			assert.False(t, files.hasCache)
-			cache := files.cacheDir + "/" + strings.Repeat("a", 64) + ".json"
-			require.NoError(t, files.accept(cache, entryOf(t, cache)))
-			assert.True(t, files.hasCache)
-			require.NoError(t, files.accept(files.cacheDir, fs.FileInfoToDirEntry(info)))
-			assert.True(t, files.hasCache)
-		})
-	})
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-		t.Run("共有の対象でないファイルを拒否する", func(t *testing.T) {
-			t.Parallel()
-			files := newArtifactFiles(userGraphArtifact, shareProvenance{})
-			require.ErrorIs(t, files.accept("other.json", entryOf(t, "other.json")), errArtifactInvalid)
 		})
 	})
 }
@@ -968,6 +910,26 @@ func Test_validateArtifactJSON(t *testing.T) {
 			writeArtifactTestFile(t, dir, graphArtifactFile, `{"built_at_commit":"`+testArtifactGraph+`","nodes":[]}`)
 			require.ErrorIs(t, validateArtifactJSON(testArtifactRoot(t, dir), userGraphArtifact,
 				shareProvenance{GraphCommit: testArtifactGraph}), errArtifactInvalid)
+		})
+	})
+}
+
+func Test_requireArtifactFiles(t *testing.T) {
+	t.Parallel()
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("必要なファイルがすべてあれば受け付ける", func(t *testing.T) {
+			t.Parallel()
+			assert.NoError(t, requireArtifactFiles(map[string]bool{graphArtifactFile: true, metadataArtifactFile: true}))
+		})
+	})
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("足りないファイルの名前を示して拒否する", func(t *testing.T) {
+			t.Parallel()
+			err := requireArtifactFiles(map[string]bool{graphArtifactFile: true, metadataArtifactFile: false})
+			require.ErrorIs(t, err, errArtifactInvalid)
+			require.ErrorContains(t, err, metadataArtifactFile+" がありません")
 		})
 	})
 }

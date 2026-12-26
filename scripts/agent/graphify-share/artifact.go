@@ -63,12 +63,6 @@ type artifactRun struct {
 	Workflow   string    `json:"-"`
 }
 
-type artifactFiles struct {
-	required map[string]bool
-	cacheDir string
-	hasCache bool
-}
-
 func fetchArtifact(
 	run commandRunner,
 	repo, branch, artifactName, destination string,
@@ -283,57 +277,58 @@ func validSemanticProvenance(p shareProvenance) bool {
 }
 
 func validateArtifactFiles(root *os.Root, artifactName string, provenance shareProvenance) error {
-	files := newArtifactFiles(artifactName, provenance)
+	required := map[string]bool{
+		graphArtifactFile: false, metadataArtifactFile: false, provenanceArtifactFile: false,
+	}
+	if artifactName == seedGraphArtifact {
+		required[manifestArtifactFile] = false
+	}
+	cacheDir := ""
+	if artifactName == seedGraphArtifact && provenance.PromptPin != nil {
+		cacheDir = "cache/semantic/p" + *provenance.PromptPin
+	}
+	containsSemanticCache := false
 	err := fs.WalkDir(root.FS(), ".", func(name string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil || name == "." {
+		if walkErr != nil {
 			return walkErr
 		}
+		if name == "." {
+			return nil
+		}
+		if _, expected := required[name]; expected && entry.Type().IsRegular() {
+			required[name] = true
 
-		return files.accept(name, entry)
+			return nil
+		}
+		if cacheDir != "" && isSeedCacheEntry(name, cacheDir, entry) {
+			containsSemanticCache = containsSemanticCache || !entry.IsDir()
+
+			return nil
+		}
+
+		return xerrors.Wrap(errArtifactInvalid, "成果物に共有対象外のファイルがあります")
 	})
 	if err != nil {
 		return xerrors.Wrap(err, "共有対象ファイルを検証")
 	}
-	for name, present := range files.required {
-		if !present {
-			return xerrors.Wrap(errArtifactInvalid, name+" がありません")
-		}
+	if err := requireArtifactFiles(required); err != nil {
+		return err
 	}
-	if artifactName == seedGraphArtifact && provenance.SemanticCommit != nil && !files.hasCache {
+	if artifactName == seedGraphArtifact && provenance.SemanticCommit != nil && !containsSemanticCache {
 		return xerrors.Wrap(errArtifactInvalid, "意味抽出元に対応するキャッシュがありません")
 	}
 
 	return nil
 }
 
-func newArtifactFiles(artifactName string, provenance shareProvenance) *artifactFiles {
-	files := &artifactFiles{required: map[string]bool{
-		graphArtifactFile: false, metadataArtifactFile: false, provenanceArtifactFile: false,
-	}}
-	if artifactName != seedGraphArtifact {
-		return files
-	}
-	files.required[manifestArtifactFile] = false
-	if provenance.PromptPin != nil {
-		files.cacheDir = "cache/semantic/p" + *provenance.PromptPin
+func requireArtifactFiles(required map[string]bool) error {
+	for name, present := range required {
+		if !present {
+			return xerrors.Wrap(errArtifactInvalid, name+" がありません")
+		}
 	}
 
-	return files
-}
-
-func (f *artifactFiles) accept(name string, entry fs.DirEntry) error {
-	if _, expected := f.required[name]; expected && entry.Type().IsRegular() {
-		f.required[name] = true
-
-		return nil
-	}
-	if f.cacheDir != "" && isSeedCacheEntry(name, f.cacheDir, entry) {
-		f.hasCache = f.hasCache || !entry.IsDir()
-
-		return nil
-	}
-
-	return xerrors.Wrap(errArtifactInvalid, "成果物に共有対象外のファイルがあります")
+	return nil
 }
 
 func isSeedCacheEntry(name, cacheDir string, entry fs.DirEntry) bool {

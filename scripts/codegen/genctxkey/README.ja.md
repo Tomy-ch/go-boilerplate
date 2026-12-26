@@ -28,7 +28,7 @@ context に対する値の格納・取得を、以下のような問題を避け
 ```go
 package ctxhelper
 
-//go:generate go run ../../../scripts/genctxkey --name ErrorHandled --type bool --out .
+//go:generate go run ../../../scripts/codegen/genctxkey --name ErrorHandled --type bool --out .
 ```
 
 ### 2. コード生成

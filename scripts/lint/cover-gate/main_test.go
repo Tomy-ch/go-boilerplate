@@ -194,7 +194,7 @@ func Test_countStatements(t *testing.T) {
 
 			line := strings.Count(before, "\n") + 3
 			block := func(offset, number, count int) string {
-				return fmt.Sprintf("go-boilerplate/scripts/cover-gate/main.go:%d.2,%d.9 %d %d\n", line+offset, line+offset, number, count)
+				return fmt.Sprintf("go-boilerplate/scripts/lint/cover-gate/main.go:%d.2,%d.9 %d %d\n", line+offset, line+offset, number, count)
 			}
 			profile := "mode: set\n" + block(0, 5, 0) + block(1, 2, 0) + block(0, 5, 1) + block(1, 2, 0)
 			path := filepath.Join(t.TempDir(), "coverage.out")
