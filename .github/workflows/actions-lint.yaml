@@ -22,6 +22,8 @@ on:
       - 'scripts/lib/workflow/**'
       - 'scripts/lib/lintreport/**'
       - 'scripts/workflow/actions-shellcheck/**'
+      - 'scripts/workflow/shell-lint/**'
+      - 'scripts/lib/shellcheck/**'
       - '**/*.sh'
       - '.github/settings/checks.json'
       - 'scripts/workflow/pr-checks/**'
