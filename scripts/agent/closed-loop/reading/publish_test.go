@@ -1,0 +1,553 @@
+package reading
+
+import (
+	"regexp"
+	"strings"
+	"testing"
+
+	"go-boilerplate/scripts/agent/closed-loop/event"
+	"go-boilerplate/scripts/agent/closed-loop/issue"
+
+	"github.com/stretchr/testify/assert"
+)
+
+func TestPublishableObservation(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("書き出す側が作るすべての項目を通す", func(t *testing.T) {
+			t.Parallel()
+
+			full := issue.Observation{
+				WindowID: "w20260819-1a2b", Client: "claude", Branch: "feature/12-a_b.c", BranchState: issue.Ambiguous, PR: new(12),
+				PRState: issue.Missing, ParentIssue: new(3), OpenedAt: new(1787000000), ClosedAt: new(1787000100),
+				Phases:   []issue.Phase{{From: "openedAt", To: "commitAt", Sec: 40}, {From: "commitAt", To: "closedAt", Sec: -5}},
+				Sessions: new(1), Prompts: new(2), ToolCalls: new(3), ToolFailures: new(0), Interrupts: new(1),
+				SummaryState: issue.SummaryNoCandidates, ModelKinds: issue.Kinds, DroppedSections: new(1),
+				Skills: event.SkillCalls{{Name: "impl-review", Count: 2}},
+			}
+
+			assert.True(t, PublishableObservation(full.Block()))
+		})
+
+		t.Run("要約が無いすべての理由と、分類が無いことを通す", func(t *testing.T) {
+			t.Parallel()
+
+			for _, state := range issue.SummaryStates {
+				o := issue.Observation{WindowID: "w1", Client: "codex", SummaryState: state, ModelKinds: []issue.Kind{}}
+				assert.True(t, PublishableObservation(o.Block()), state)
+			}
+		})
+
+		t.Run("鍵の接頭辞と同じ綴りの、小文字の枝の名前を通す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, PublishableObservation(issue.Observation{WindowID: "w1", Client: "codex", Branch: "fix/pk-collision-on-insert"}.Block()))
+			assert.True(t, PublishableObservation(issue.Observation{WindowID: "w1", Client: "codex", Branch: "feature/sk-learn-upgrade-2024"}.Block()))
+			assert.True(t, PublishableObservation(issue.Observation{WindowID: "w1", Client: "codex", Branch: "fix/pk-collision_on_insert"}.Block()))
+			assert.True(t, PublishableObservation(issue.Observation{WindowID: "w1", Client: "codex", Branch: "feature/sk-" + strings.Repeat("a", 15) + "-2024"}.Block()))
+		})
+
+		t.Run("長い枝の名前とスキルの名前を通す", func(t *testing.T) {
+			t.Parallel()
+
+			o := issue.Observation{
+				WindowID: "w1", Client: "codex", Branch: "feature/" + strings.Repeat("a", 240),
+				Skills: event.SkillCalls{{Name: strings.Repeat("b", 100), Count: 1}},
+			}
+
+			assert.True(t, PublishableObservation(o.Block()))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("窓のIDに空白があれば通さない", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, PublishableObservation(issue.Observation{WindowID: "w1 memo", Client: "codex"}.Block()))
+		})
+
+		t.Run("知らないクライアントは通さない", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, PublishableObservation(issue.Observation{WindowID: "w1", Client: "other"}.Block()))
+		})
+
+		t.Run("枝の名前がパスか、文か、改行で足した行を含めば通さない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, PublishableObservation(issue.Observation{WindowID: "w1", Client: "codex", Branch: "/work/fixture"}.Block()))
+			assert.False(t, PublishableObservation(issue.Observation{WindowID: "w1", Client: "codex", Branch: "「違う、合成の発話です」"}.Block()))
+			assert.False(t, PublishableObservation(issue.Observation{WindowID: "w1", Client: "codex", Branch: "feature/a\nnote: 合成の発話"}.Block()))
+		})
+
+		t.Run("枝の名前が鍵の形なら通さない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, PublishableObservation(issue.Observation{WindowID: "w1", Client: "codex", Branch: "feature/ghp_" + strings.Repeat("a", 20)}.Block()))
+			assert.False(t, PublishableObservation(issue.Observation{WindowID: "w1", Client: "codex", Branch: "feature/sk-proj-" + strings.Repeat("aB3", 8)}.Block()))
+			assert.False(t, PublishableObservation(issue.Observation{WindowID: "w1", Client: "codex", Branch: "feature/sk-" + strings.Repeat("0a1b2c3d", 4)}.Block()))
+			assert.False(t, PublishableObservation(issue.Observation{WindowID: "w1", Client: "codex", Branch: "feature/sk-0a1b2c3d-0a1b-0a1b-0a1b-0a1b2c3d4e5f"}.Block()))
+			assert.False(t, PublishableObservation(issue.Observation{WindowID: "w1", Client: "codex", Branch: "feature/sk-" + strings.Repeat("a", 16)}.Block()))
+			assert.False(t, PublishableObservation(issue.Observation{WindowID: "w1", Client: "codex", Branch: "feature/sk-12345-12345-12345"}.Block()))
+			assert.False(t, PublishableObservation(issue.Observation{WindowID: "w1", Client: "codex", Branch: "feature/sk-proj_0a1b2c3d0a1b2c3d"}.Block()))
+		})
+
+		t.Run("決めていない項目と、知らない分類、打刻、スキルの名前の形を通さない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, PublishableObservation(issue.Observation{WindowID: "w1", Client: "codex", Kind: "tooling"}.Block()))
+			assert.False(t, PublishableObservation(issue.Observation{WindowID: "w1", Client: "codex", ModelKinds: []issue.Kind{"tooling", "合成"}}.Block()))
+			assert.False(t, PublishableObservation(issue.Observation{WindowID: "w1", Client: "codex", Phases: []issue.Phase{{From: "openedAt", To: "memo", Sec: 1}}}.Block()))
+			assert.False(t, PublishableObservation(issue.Observation{WindowID: "w1", Client: "codex", Skills: event.SkillCalls{{Name: "impl review", Count: 1}}}.Block()))
+		})
+
+		t.Run("数の欄が数でなければ通さない", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, PublishableObservation("```yaml closed-loop\nwindow_id: w1\nprompts: 多い\n```"))
+		})
+
+		t.Run("囲みが揃わないか、中身が無ければ通さない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, PublishableObservation(""))
+			assert.False(t, PublishableObservation("client: codex\n```"))
+			assert.False(t, PublishableObservation("note\nclient: codex\n```"))
+			assert.False(t, PublishableObservation("```yaml closed-loop\nclient: codex"))
+			assert.False(t, PublishableObservation("```yaml closed-loop\n```"))
+		})
+	})
+}
+
+func Test_publishableSections(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("公開できる形に直した節を返す", func(t *testing.T) {
+			t.Parallel()
+
+			got := publishableSections(map[string]string{"Friction": "@someone の手順が #12 で漏れた"}, nil)
+			assert.Equal(t, map[string]string{"Friction": "＠someone の手順が #12 で漏れた"}, got)
+		})
+
+		t.Run("文章でない一致は、引用とみなさない", func(t *testing.T) {
+			t.Parallel()
+
+			got := publishableSections(map[string]string{"Outcome": "pnpm lint:ci の扱いを直した"}, []candidate{{text: "pnpm lint:ci"}})
+			assert.Equal(t, map[string]string{"Outcome": "pnpm lint:ci の扱いを直した"}, got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("材料を引用した節だけを落とす", func(t *testing.T) {
+			t.Parallel()
+
+			sections := map[string]string{"Friction": "「" + part(quotedText, 5, 50) + "」と指摘された", "Outcome": "設定を直した"}
+			assert.Equal(t, map[string]string{"Outcome": "設定を直した"}, publishableSections(sections, []candidate{{text: quotedText}}))
+		})
+
+		t.Run("直して空になった節を落とす", func(t *testing.T) {
+			t.Parallel()
+			assert.Empty(t, publishableSections(map[string]string{"Outcome": "```\n```"}, nil))
+		})
+
+		t.Run("囲みの行を除くと秘密の形になる節を落とす", func(t *testing.T) {
+			t.Parallel()
+			assert.Empty(t, publishableSections(map[string]string{"Evidence": "pwd:\n```\nhunter2secret\n```"}, nil))
+		})
+	})
+}
+
+func Test_neutralize(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("要約の文章と、同じリポジトリの番号参照は変えない", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, "手順の確認が #12 で漏れた", neutralize("手順の確認が #12 で漏れた"))
+		})
+
+		t.Run("後ろの節を隠す記法を残さない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, "前\n\n本文\n&lt;!-- 続き", neutralize("前\n```ts\n本文\n<!-- 続き"))
+			assert.Equal(t, "前\n\n本文", neutralize("前\n> ~~~\n本文"))
+			assert.Equal(t, "前\n&lt;pre>\n続き", neutralize("前\n<pre>\n続き"))
+		})
+
+		t.Run("ほかのリポジトリのスレッドへ逆リンクを残さない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, "https://redirect.github.com/team/app/issues/3 と `https://redirect.github.com/team/app/issues/4`",
+				neutralize("https://github.com/team/app/issues/3 と `team/app#4`"))
+		})
+
+		t.Run("GitHub以外のURLを載せない", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, "接続先は（URL 省略）だった", neutralize("接続先はpostgres://db.internal/appだった"))
+		})
+
+		t.Run("メンションを通知されない表記にし、メールアドレスは変えない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, "＠someone と a@example.com", neutralize("@someone と a@example.com"))
+			assert.Equal(t, "担当/＠someone と _＠someone_", neutralize("担当/@someone と _@someone_"))
+		})
+	})
+}
+
+func Test_rewrite(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("当たった長さだけを置き換え、続きから探す", func(t *testing.T) {
+			t.Parallel()
+
+			got := rewrite("あaab", func(before, rest string) (int, string) {
+				if strings.HasPrefix(rest, "a") && !strings.HasSuffix(before, "a") {
+					return 1, "X"
+				}
+
+				return 0, ""
+			})
+
+			assert.Equal(t, "あXab", got)
+		})
+	})
+}
+
+func Test_githubThread(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("スレッドを指すホスト名だけを直す", func(t *testing.T) {
+			t.Parallel()
+
+			length, got := githubThread("https://", "www.GitHub.com/team/app/pull/3")
+
+			assert.Equal(t, len("www.GitHub.com"), length)
+			assert.Equal(t, "redirect.github.com", got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("既に直したホスト名と、別のホスト名の一部には当たらない", func(t *testing.T) {
+			t.Parallel()
+
+			length, _ := githubThread("https://redirect.", "github.com/team/app/issues/3")
+			assert.Zero(t, length)
+
+			length, _ = githubThread("https://my-", "github.com/team/app/issues/3")
+			assert.Zero(t, length)
+		})
+
+		t.Run("スレッドでないパスには当たらない", func(t *testing.T) {
+			t.Parallel()
+
+			length, _ := githubThread("https://", "github.com/team/app/blob/main/a.md")
+			assert.Zero(t, length)
+		})
+	})
+}
+
+func Test_foreignURL(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("URLの終わりまでを伏せる", func(t *testing.T) {
+			t.Parallel()
+
+			length, got := foreignURL("接続先は", "http://10.1.2.3:8080/admin?key=value だった")
+
+			assert.Equal(t, len("http://10.1.2.3:8080/admin?key=value"), length)
+			assert.Equal(t, "（URL 省略）", got)
+		})
+
+		t.Run("GitHubでも、クエリかポートが付いていれば伏せる", func(t *testing.T) {
+			t.Parallel()
+
+			length, _ := foreignURL("", "https://github.com/team/app/raw/main/a?token=value")
+			assert.Equal(t, len("https://github.com/team/app/raw/main/a?token=value"), length)
+
+			length, _ = foreignURL("", "https://github.com:443/team/app/issues/3")
+			assert.Equal(t, len("https://github.com:443/team/app/issues/3"), length)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("クエリの無いGitHubのURLには当たらない", func(t *testing.T) {
+			t.Parallel()
+
+			length, _ := foreignURL("", "https://github.com/team/app/blob/main/a.md")
+			assert.Zero(t, length)
+		})
+
+		t.Run("語の途中と、URLでない文には当たらない", func(t *testing.T) {
+			t.Parallel()
+
+			length, _ := foreignURL("h", "ttps://example.com")
+			assert.Zero(t, length)
+
+			length, _ = foreignURL("", "手順を直した")
+			assert.Zero(t, length)
+		})
+	})
+}
+
+func Test_shortReference(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("逆リンクを残さないURLに直す", func(t *testing.T) {
+			t.Parallel()
+
+			length, got := shortReference("`", "team/app#3` を参照")
+
+			assert.Equal(t, len("team/app#3"), length)
+			assert.Equal(t, "https://redirect.github.com/team/app/issues/3", got)
+		})
+
+		t.Run("ファイル名に続く番号は、そのまま読み進める", func(t *testing.T) {
+			t.Parallel()
+
+			length, got := shortReference("", "docs/security.md#1 を参照")
+
+			assert.Equal(t, len("docs/security.md#1"), length)
+			assert.Equal(t, "docs/security.md#1", got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("長いパスの途中と、番号に名前が続くものには当たらない", func(t *testing.T) {
+			t.Parallel()
+
+			length, _ := shortReference("a/", "team/app#3")
+			assert.Zero(t, length)
+
+			length, _ = shortReference("", "team/app#3-foo")
+			assert.Zero(t, length)
+		})
+
+		t.Run("参照の形でなければ当たらない", func(t *testing.T) {
+			t.Parallel()
+
+			length, _ := shortReference("", "#12")
+			assert.Zero(t, length)
+		})
+	})
+}
+
+func Test_endsInName(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("英数字か下線か、足した文字で終われば真を返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, endsInName("あa", ""))
+			assert.True(t, endsInName("_", ""))
+			assert.True(t, endsInName("a.", ".-"))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("それ以外の文字で終わるか、空なら偽を返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, endsInName("a.", ""))
+			assert.False(t, endsInName("aあ", ".-"))
+			assert.False(t, endsInName("", ".-"))
+		})
+	})
+}
+
+func Test_startsInName(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("英数字か下線かハイフンで始まれば真を返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, startsInName("9"))
+			assert.True(t, startsInName("-a"))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("それ以外の文字で始まるか、空なら偽を返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, startsInName("あa"))
+			assert.False(t, startsInName(""))
+		})
+	})
+}
+
+func Test_isWord(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("ASCIIの英数字と下線を語の文字とする", func(t *testing.T) {
+			t.Parallel()
+
+			for _, r := range "_09AZaz" {
+				assert.True(t, isWord(r), "%c", r)
+			}
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("記号とASCIIでない文字を語の文字としない", func(t *testing.T) {
+			t.Parallel()
+
+			for _, r := range "-./@éあ" {
+				assert.False(t, isWord(r), "%c", r)
+			}
+		})
+	})
+}
+
+func Test_comparable(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("URLとパス、空白と引用の記号を除く", func(t *testing.T) {
+			t.Parallel()
+
+			got := comparable("（URL 省略）> `手順` を\u3000docs/a.md と https://github.com/team/app/pull/3 で直した")
+			assert.Equal(t, "手順をとで直した", got)
+		})
+	})
+}
+
+func Test_quotes(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("長い抜粋の一部を写していれば真を返す", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, quotes(comparable("前"+part(quotedText, 5, 50)+"後"), quotedText))
+		})
+
+		t.Run("空白や引用の記号で区切っても真を返す", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, quotes(comparable(part(quotedText, 0, 25)+"\n> "+part(quotedText, 25, 50)), quotedText))
+		})
+
+		t.Run("短い文章は、全文を写していれば真を返す", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, quotes(comparable("「違う、合成の作業記録です」"), "違う、合成の作業記録です"))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("長い抜粋でも、一致が短ければ偽を返す", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, quotes(comparable(part(quotedText, 5, 44)), quotedText))
+		})
+
+		t.Run("短い語と、文章でない短い抜粋では偽を返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, quotes(comparable("違う"), "違う"))
+			assert.False(t, quotes(comparable("pnpm lint:ci を直した"), "pnpm lint:ci"))
+		})
+
+		t.Run("パスとURLのほかに短い語しか無ければ偽を返す", func(t *testing.T) {
+			t.Parallel()
+
+			file, link := ".github/workflows/closed-loop-weekly.yaml", "https://github.com/team/app/commit/0123456789"
+			assert.False(t, quotes(comparable(file+" の扱いを直した"), file+" が違う"))
+			assert.False(t, quotes(comparable(link+" の扱いを直した"), link+" が違う"))
+		})
+	})
+}
+
+func Test_isProse(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("ASCIIでない文字があるか、5語以上なら文章とする", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, isProse("直して"))
+			assert.True(t, isProse("please fix this one first"))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("4語までの英文は文章としない", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, isProse("run the lint again"))
+		})
+	})
+}
+
+func Test_oneOf(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("どれかの語に、記号をそのまま読んで当たる", func(t *testing.T) {
+			t.Parallel()
+
+			pattern := regexp.MustCompile("^" + oneOf([]string{"a.b", "c"}) + "$")
+
+			assert.True(t, pattern.MatchString("a.b"))
+			assert.True(t, pattern.MatchString("c"))
+			assert.False(t, pattern.MatchString("axb"))
+		})
+	})
+}
+
+// quotedText は、引用とみなす長さの上限を超える発話です。
+const quotedText = "違う、この設定は本番の接続先を指しているので先に確認してほしいこの設定は本番の接続先を指しているので先に確認してほしい"
+
+func part(text string, from, to int) string {
+	return string([]rune(text)[from:to])
+}
