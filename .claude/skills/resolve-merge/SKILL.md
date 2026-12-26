@@ -141,11 +141,9 @@ make pin-actions-check && make pin-images-check
 make check-migration-up-version && make check-migration-down-version
 make check-migration-up-gap && make check-migration-down-gap
 make md-doc-ref-lint && make md-skill-lint
-make go-lint && make go-test
 ```
 
-`make go-lint` / `make go-test` may be deferred to CI per this repository's local-gate load bands; say which
-gates you actually ran rather than implying all of them.
+CI runs the Go lint and tests after the push. Say which gates you actually ran, and that those two were left to CI.
 
 Then search for uses of anything this branch removed or renamed: code that came with the base may still use the old
 name without a textual conflict.

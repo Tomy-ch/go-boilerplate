@@ -127,11 +127,9 @@ make pin-actions-check && make pin-images-check
 make check-migration-up-version && make check-migration-down-version
 make check-migration-up-gap && make check-migration-down-gap
 make md-doc-ref-lint && make md-skill-lint
-make go-lint && make go-test
 ```
 
-`make go-lint` / `make go-test` は、このリポジトリのローカルゲート負荷帯によっては CI へ委譲されうる。全部回った
-かのように書かず、実際に回したゲートを述べること。
+Go の lint とテストは、push の後に CI が走らせる。実際に回したゲートと、この 2 つを CI に任せたことを述べる。
 
 その後、このブランチが消した、または改名したものの使用を検索する。ベースと一緒に来たコードが、文面の衝突なしに古い名前を使って
 いることがある。

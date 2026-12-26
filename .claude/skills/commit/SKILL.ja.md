@@ -6,7 +6,7 @@
 
 このコマンドは作業ツリーの未コミット変更を分析し、適切な粒度とプロジェクトのプレフィックス規約に沿った 1 つ以上の git コミットを生成する。コミットメッセージはすべて `CLAUDE.md` に従い日本語で書く。
 
-git フックはコミットのたびに走る。`commit-msg` フックが、履歴を書き換えずに直せるうちに、メッセージを `commitlint` で検査する。lint・テストなどほかの検査はすべて push の後に CI で走る（ADR-0089 (local-hooks-irreversible-only)）ので、このコマンドはどれも走らせない。
+git フックはコミットのたびに走る。`commit-msg` フックが、履歴を書き換えずに直せるうちに、メッセージを `commitlint` で検査する。lint・テストなどほかの検査はすべて push の後に CI で走る（ADR-0089 (local-hooks-irreversible-only)）ので、このコマンドはどれも走らせない。例外は整形だけである（Step 0）。ファイルを書き換えるので、コミットより前に済ませる必要がある。
 
 ## Step 0. 自動フォーマット
 
@@ -17,7 +17,7 @@ git rev-parse HEAD   # ORIGINAL_HEAD として保存
 make gate-fix
 ```
 
-`fix` ではなく `gate-fix` を使うのは、これが `/commit` のたびに走る経路であり、かつ `fix` が `lint` と同じ full config の golangci-lint を回すためである。`.makefiles/load.mk` は `ci-first` の帯でこれを他の重いゲートと同様に委譲し（`repo-ops` §19）、フォーマットのずれは CI の lint が指摘する。素の `make go-fix` は帯に関わらず実行される — 明示的に打ったコマンドは書いたとおりに動く。
+`fix` ではなく `gate-fix` を使うのは、これが `/commit` のたびに走る経路であり、かつ `fix` が `lint` と同じ full config の golangci-lint を回すためである。`.makefiles/load.mk` は `ci-first` の帯でこれを飛ばし（`repo-ops` §19）、フォーマットのずれは CI の lint が指摘する。素の `make go-fix` は帯に関わらず実行される — 明示的に打ったコマンドは書いたとおりに動く。
 
 `make gate-fix` 自体が失敗または中断した場合は続行しない: `ORIGINAL_HEAD` に対して[失敗の検査](#失敗の検査)を行い、報告して停止する。生成された変更は作業ツリーに畳み込まれ、Step 2 で確認する候補変更セットの一部となる。帯が委譲した場合は設計上そもそも変更を生まないので、それを「既に整形済みだった証拠」と読まないこと。
 
@@ -57,7 +57,7 @@ gh pr view --json number,state,mergedAt,baseRefName,headRefName,url 2>/dev/null
 結果の解釈:
 
 - **PR が見つからない、または `gh` が使えない** → 通常どおり続行（何もしない）。
-- **`state` が `OPEN`** → 通常の「既存 PR ブランチ」ケース。続行する。Step 7 が PR ブランチに対する push 前確認ルールを既に強制している。
+- **`state` が `OPEN`** → 通常の「既存 PR ブランチ」ケース。続行する。Step 6 が PR ブランチに対する push 前確認ルールを既に強制している。
 - **`state` が `MERGED`**（または `mergedAt` が非 null）→ コミット前に停止し、`AskUserQuestion` で（最新の）base から新ブランチを切ることを推奨する:
   - 質問: 「現在のブランチ `<headRefName>` は PR #`<number>` が既にマージ済みです。このままコミットすると、base に流れない死んだブランチに積み増しになります。新しいブランチを切って作業しますか？」
   - 選択肢:

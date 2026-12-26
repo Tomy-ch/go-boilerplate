@@ -14,7 +14,7 @@ A Japanese reference translation of this skill is available at `SKILL.ja.md` in 
 
 This command analyzes uncommitted changes in the working tree and produces one or more git commits with appropriate granularity and the project's prefix convention. All commit messages are in Japanese, per `CLAUDE.md`.
 
-The git hooks run on every commit: the `commit-msg` hook checks the message with `commitlint`, while the message can still be corrected without rewriting history. Lint, tests and every other check run in CI after the push (ADR-0089 (local-hooks-irreversible-only)), so this command runs none of them.
+The git hooks run on every commit: the `commit-msg` hook checks the message with `commitlint`, while the message can still be corrected without rewriting history. Lint, tests and every other check run in CI after the push (ADR-0089 (local-hooks-irreversible-only)), so this command runs none of them. Formatting is the one exception (Step 0): it changes the files, so it has to come before the commit.
 
 ## Step 0. Auto-format
 
@@ -25,7 +25,7 @@ git rev-parse HEAD   # save as ORIGINAL_HEAD
 make gate-fix
 ```
 
-`gate-fix` rather than `fix`, because this runs on every `/commit` and `fix` drives the same full-config golangci-lint as `lint`. `.makefiles/load.mk` therefore defers it in the `ci-first` band along with the other heavy gates (`repo-ops` §19) and CI's lint reports the formatting drift instead. A bare `make go-fix` still runs unconditionally — an explicitly typed command does what it says.
+`gate-fix` rather than `fix`, because this runs on every `/commit` and `fix` drives the same full-config golangci-lint as `lint`. `.makefiles/load.mk` therefore skips it in the `ci-first` band (`repo-ops` §19), and CI's lint reports the formatting drift instead. A bare `make go-fix` still runs unconditionally — an explicitly typed command does what it says.
 
 If `make gate-fix` itself fails or is interrupted, do not continue: follow [Failure inspection](#failure-inspection) against `ORIGINAL_HEAD`, report, and stop. Any changes it produces are folded into the working tree and become part of the candidate change set inspected in Step 2. When the band deferred it, it produces no changes by design — do not read that as evidence the tree was already formatted.
 
@@ -65,7 +65,7 @@ gh pr view --json number,state,mergedAt,baseRefName,headRefName,url 2>/dev/null
 Interpret the result:
 
 - **No PR found, or `gh` unavailable** → continue normally (no action).
-- **`state` is `OPEN`** → normal "existing PR branch" case. Continue; Step 7 already enforces the ask-before-push rule for PR branches.
+- **`state` is `OPEN`** → normal "existing PR branch" case. Continue; Step 6 already enforces the ask-before-push rule for PR branches.
 - **`state` is `MERGED`** (or `mergedAt` is non-null) → STOP before committing and use `AskUserQuestion` to recommend cutting a new branch from the (latest) base:
   - Question: 「現在のブランチ `<headRefName>` は PR #`<number>` が既にマージ済みです。このままコミットすると、base に流れない死んだブランチに積み増しになります。新しいブランチを切って作業しますか？」
   - Options:
