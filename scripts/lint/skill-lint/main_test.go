@@ -584,6 +584,17 @@ func Test_inspectCodexSkills(t *testing.T) {
 			}, findings)
 		})
 
+		t.Run("入口と同じ名前のディレクトリを、検査の全体で指摘する", func(t *testing.T) {
+			t.Parallel()
+
+			files := soundFiles()
+			delete(files, ".codex/skills/demo/SKILL.md")
+			files[".codex/skills/demo/SKILL.md/a.txt"] = &fstest.MapFile{}
+			result, err := inspect(openFiles(t, files))
+			require.NoError(t, err)
+			assert.Equal(t, checkCodexSkillFiles(".codex/skills/demo", false, true), result.findings)
+		})
+
 		t.Run("入口の無いスキルは、ファイルの欠けだけを指摘する", func(t *testing.T) {
 			t.Parallel()
 

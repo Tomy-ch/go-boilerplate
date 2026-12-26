@@ -35,6 +35,20 @@ func (b brokenFS) ReadDir(name string) ([]fs.DirEntry, error) {
 	return b.MapFS.ReadDir(name)
 }
 
+type deniedFS struct {
+	fstest.MapFS
+
+	denied string
+}
+
+func (d deniedFS) Stat(name string) (fs.FileInfo, error) {
+	if name == d.denied {
+		return nil, fs.ErrPermission
+	}
+
+	return d.MapFS.Stat(name)
+}
+
 func skillEntry(name string) *fstest.MapFile {
 	return &fstest.MapFile{Data: []byte("---\nname: " + name + "\ndescription: d\n---\n# 題\n")}
 }
@@ -302,6 +316,71 @@ func Test_repository_readIfPresent(t *testing.T) {
 			t.Parallel()
 
 			_, err := brokenRepository(t, "makefile").readIfPresent("makefile")
+			require.ErrorIs(t, err, fs.ErrPermission)
+		})
+	})
+}
+
+func Test_repository_isPresent(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("ファイルもディレクトリも、有ると答える", func(t *testing.T) {
+			t.Parallel()
+
+			repo := soundRepository(t)
+
+			present, err := repo.isPresent("docs")
+			require.NoError(t, err)
+			assert.True(t, present)
+
+			present, err = repo.isPresent("docs/rules.md")
+			require.NoError(t, err)
+			assert.True(t, present)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("無いもの、ファイルの下、循環するリンクを、失敗とせずに無いと答える", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(root, "file"), nil, 0o600))
+			require.NoError(t, os.Symlink("loop", filepath.Join(root, "loop")))
+			repo := openFiles(t, os.DirFS(root))
+
+			present, err := repo.isPresent("none")
+			require.NoError(t, err)
+			assert.False(t, present)
+
+			present, err = repo.isPresent("file/below")
+			require.NoError(t, err)
+			assert.False(t, present)
+
+			present, err = repo.isPresent("loop")
+			require.NoError(t, err)
+			assert.False(t, present)
+		})
+
+		t.Run("権限が無くて確かめられなければ、無いとせずに失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			repo := openFiles(t, deniedFS{MapFS: soundFiles(), denied: ".codex"})
+
+			_, err := repo.isPresent(".codex")
+			require.ErrorIs(t, err, fs.ErrPermission)
+
+			_, err = repo.filesUnder(".codex", ".md", func(string) bool { return false })
+			require.ErrorIs(t, err, fs.ErrPermission)
+
+			_, err = repo.list(".codex", fs.DirEntry.IsDir)
+			require.ErrorIs(t, err, fs.ErrPermission)
+
+			_, err = repo.readIfPresent(".codex")
 			require.ErrorIs(t, err, fs.ErrPermission)
 		})
 	})

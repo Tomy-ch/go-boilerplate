@@ -246,14 +246,17 @@ func (r *repository) sections(skillsDir string, skills []string) (sectionIndex, 
 	index := sectionIndex{}
 
 	for _, name := range skills {
-		content, err := r.readIfPresent(path.Join(skillsDir, name, entryFile))
+		file := path.Join(skillsDir, name, entryFile)
+		if !r.isFile(file) {
+			continue
+		}
+
+		content, err := r.read(file)
 		if err != nil {
 			return nil, err
 		}
 
-		if content != nil {
-			index[name] = numberedSections(*content)
-		}
+		index[name] = numberedSections(content)
 	}
 
 	return index, nil
@@ -271,13 +274,13 @@ func inspectCodexSkills(repo *repository, codex environment) ([]finding, error) 
 		)...)
 
 		// doc-pair:begin
-		content, err := repo.readIfPresent(file)
-		if err != nil {
-			return nil, err
+		if !repo.isFile(file) {
+			continue
 		}
 
-		if content == nil {
-			continue
+		content, err := repo.read(file)
+		if err != nil {
+			return nil, err
 		}
 
 		translation, err := repo.readIfPresent(path.Join(skillDir, translationFile))
@@ -285,7 +288,7 @@ func inspectCodexSkills(repo *repository, codex environment) ([]finding, error) 
 			return nil, err
 		}
 
-		findings = append(findings, checkTranslationPair(file, *content, translation)...)
+		findings = append(findings, checkTranslationPair(file, content, translation)...)
 		// doc-pair:end
 	}
 

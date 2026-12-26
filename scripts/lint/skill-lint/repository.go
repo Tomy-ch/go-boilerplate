@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 
 	"go-boilerplate/pkg/xerrors"
 )
@@ -103,7 +104,12 @@ func (r *repository) read(file string) (string, error) {
 }
 
 func (r *repository) readIfPresent(file string) (*string, error) {
-	if !r.exists(file) {
+	present, err := r.isPresent(file)
+	if err != nil {
+		return nil, err
+	}
+
+	if !present {
 		return nil, nil //nolint:nilnil // 「無い」は検査が判定する値であり、失敗ではない
 	}
 
@@ -113,6 +119,20 @@ func (r *repository) readIfPresent(file string) (*string, error) {
 	}
 
 	return &content, nil
+}
+
+func (r *repository) isPresent(file string) (bool, error) {
+	_, err := fs.Stat(r.files, file)
+	if err == nil {
+		return true, nil
+	}
+
+	absent := func(target error) bool { return xerrors.Is(err, target) }
+	if slices.ContainsFunc([]error{fs.ErrNotExist, syscall.ENOTDIR, syscall.ELOOP}, absent) {
+		return false, nil
+	}
+
+	return false, xerrors.Wrap(err, "failed to stat")
 }
 
 func (r *repository) exists(file string) bool {
@@ -128,8 +148,9 @@ func (r *repository) isFile(file string) bool {
 }
 
 func (r *repository) list(dir string, accept func(fs.DirEntry) bool) ([]string, error) {
-	if !r.exists(dir) {
-		return nil, nil
+	present, err := r.isPresent(dir)
+	if err != nil || !present {
+		return nil, err
 	}
 
 	entries, err := fs.ReadDir(r.files, dir)
@@ -155,8 +176,9 @@ func (r *repository) markdown(root string) ([]string, error) {
 }
 
 func (r *repository) filesUnder(root, suffix string, skips func(string) bool) ([]string, error) {
-	if !r.exists(root) {
-		return nil, nil
+	present, err := r.isPresent(root)
+	if err != nil || !present {
+		return nil, err
 	}
 
 	if _, err := fs.ReadDir(r.files, root); err != nil {
@@ -165,7 +187,7 @@ func (r *repository) filesUnder(root, suffix string, skips func(string) bool) ([
 
 	var files []string
 
-	err := fs.WalkDir(r.files, root, func(file string, entry fs.DirEntry, err error) error {
+	err = fs.WalkDir(r.files, root, func(file string, entry fs.DirEntry, err error) error {
 		switch {
 		case err != nil:
 			return err
