@@ -494,19 +494,15 @@ docker compose up -d database
 # Preview what will be removed (no changes are made)
 DRY_RUN=1 make setup-remove-sample-api
 
-# Remove the sample (deletes files + strips markers, then gen-api → gen-query → fix → lint)
+# Remove the sample (deletes files + strips markers, then rebuilds the DB → gen-api → gen-query
+# → tidy-lib → fix → lint, and verifies the removal)
 make setup-remove-sample-api
-
-# Rebuild the DB from the now sample-free migrations and re-dump the schema,
-# so the dropped `users` table does not linger in models.gen.go
-make db-init-local db-init-test
-make gen-query
 ```
 
 Notes:
 
 - The core tables `idempotency_keys` (migration `000001`) and `outbox` (migration `000002`) are **kept**; every other migration goes with the sample it belongs to, `prefecture` included.
-- `gen-query` regenerates Go models from a `pg_dump` of the **live** DB. If you skip the DB rebuild above, the still-present `users` table is re-dumped and a stale `Users` type is regenerated into `models.gen.go` — the rebuild + re-`gen-query` is what actually drops it.
+- `gen-query` regenerates Go models from a `pg_dump` of the **live** DB. The command rebuilds the local and test DBs from the now sample-free migrations first, so the dropped `users` table does not linger in `models.gen.go`. **Everything in those two DBs is lost.**
 - Shared generated files (`*.gen.go`, `openapi.gen.yaml`, etc.) are refreshed by regeneration. The Pages build generates the DB report and portal from its own checkout. The code graph (`graphify-out/**`) is not refreshed by sample removal.
 - The sample spans several full-stack domains, each declared as its own block in `manifest.go`. When you extend one, append its new paths to the matching block, and wrap any sample lines interleaved in a shared file with `// sample-api:begin` … `// sample-api:end` (or a trailing `// sample-api:line`; `%%` inside a mermaid fence, `<!-- -->` in Markdown prose). They are then covered by the same command automatically.
 

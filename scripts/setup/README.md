@@ -55,7 +55,7 @@ inside it.
 
 Adding or removing a marker line moves the count `scripts/lint/marker-baseline/baseline.json` pins, so
 regenerate it (`go run ./scripts/lint/marker-baseline --write`) in the same change. A file that carries the
-marker form as *data* rather than as an instruction goes in `MARKER_LITERAL_FILES` instead — but only
+marker form as *data* rather than as an instruction goes in `markerLiteralFiles` instead — but only
 a file with no real markers of its own, since that declaration removes it from the scan entirely.
 
 `sample-api` needs that reverse declaration in a way `boilerplate-only` does not: tutorials, fixtures
