@@ -34,7 +34,6 @@ func TestNewApplicationCore(t *testing.T) {
 			require.NoError(t, fx.ValidateApp(opts...))
 		})
 
-		//nolint:paralleltest // EnsureRepoRootAndEnv が t.Setenv/t.Chdir を使用するため並列化不可
 		t.Run("モック DB で全コンストラクタとライフサイクルが起動・停止する", func(t *testing.T) {
 			config.EnsureRepoRootAndEnv(t, config.TestingEnvValue)
 			port := freePort(t)

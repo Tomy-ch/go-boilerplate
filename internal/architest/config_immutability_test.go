@@ -299,7 +299,7 @@ func scanGoTokens(content []byte) []goToken {
 
 	var tokens []goToken
 	for r := s.Scan(); r != scanner.EOF; r = s.Scan() {
-		tokens = append(tokens, goToken{text: s.TokenText(), line: s.Position.Line, col: s.Position.Column})
+		tokens = append(tokens, goToken{text: s.TokenText(), line: s.Line, col: s.Column})
 	}
 	return tokens
 }
