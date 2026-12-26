@@ -148,6 +148,7 @@ PR 会話のコメントとインラインレビューのスレッドは別々�
 | `graphify-extract.yaml` `graphify-extract` | 60 | 変更されたドキュメントの数だけアシスタントを走らせるうえ、後述の理由で `--max-turns` を持たないため、これがこのジョブ唯一の上限になる |
 | `setup-scripts-check.yaml`、`doc-language-removal-check.yaml` | 20 | 実測できる実行が無い作成時点で置いた値。いずれも撤去を通しで実行したうえで撤去後のリポジトリを検証し直す |
 | `eslint.yaml` `eslint` | 15 | 同上。その後の実測は大きく下回るが、動いている上限を下げてもリスクしか増えないためそのまま |
+| `scripts-check.yaml` `scripts-check` | 15 | Go ツールのテストが加わり、最初のビルドはキャッシュが空のまま走る |
 
 上限に当たり始めたジョブは実測を追い越しているということなので、数字を小突くのではなく測り直して式に掛け直します。reusable workflow を呼ぶジョブには `timeout-minutes` を書けません（invalid key）。検査はそれらを除外し、上限は呼ばれる側のジョブが持ちます。
 
@@ -160,7 +161,7 @@ PR 会話のコメントとインラインレビューのスレッドは別々�
 |ワークフロー|ファイル|説明|
 |---|---|---|
 |Go Lint|`go-lint.yaml`|golangci-lint による Go コードの静的解析|
-|Go Test|`go-test.yaml`|Go テスト実行とカバレッジレポート、およびカバレッジゲート対象外の `scripts/` ツールテスト|
+|Go Test|`go-test.yaml`|Go テスト実行とカバレッジレポート。`scripts/` ツールのテストは Scripts Check で実行する|
 |Module Tidy Check|`tidy-check.yaml`|go.mod / go.sum の整合性検証|
 |SQL Lint|`sql-lint.yaml`|sqlfluff による migration / DML / seed SQL の検証|
 |Actions Lint|`actions-lint.yaml`|actionlint によるワークフロー定義の検証、composite action の `run:` スクリプトの shellcheck 検査、PR コメント本文への secret 混入・固定長フェンスの検査、ジョブ打ち切り時の振る舞いの検査、宣言した pull request の起動条件との照合（[pull request の起動条件](#pull-request-の起動条件)を参照）|
@@ -169,7 +170,7 @@ PR 会話のコメントとインラインレビューのスレッドは別々�
 |Generated Go Artifacts Check|`gen-go-artifacts-check.yaml`|生成済み Go コードとコミット済み成果物の一致検証|
 |Generated Database Artifacts Check|`gen-db-artifacts-check.yaml`|生成済み sqlc コードとコミット済み成果物の一致検証|
 |Generated OpenAPI Artifacts Check|`gen-oapi-artifacts-check.yaml`|OpenAPI バンドルとドキュメントの一致検証|
-|Scripts Check|`scripts-check.yaml`|リポジトリの TypeScript 補助スクリプト（`scripts/**/*.ts`）の型検査、単体テスト、1:1 テスト対応ゲートを実行し、文書の静的目次を生成します|
+|Scripts Check|`scripts-check.yaml`|リポジトリの TypeScript 補助スクリプト（`scripts/**/*.ts`）の型検査、単体テスト、1:1 テスト対応ゲートを実行し、文書の静的目次を生成した後、Go ツールの単体テストを実行してカバレッジを報告します|
 |OpenAPI Lint|`oapi-lint.yaml`|OpenAPI 定義を `redocly lint` で検証（命名 / casing / description / 未使用コンポーネント）|
 |App Boot Check|`app-di-startup-check.yaml`|DB 付きでアプリケーションサーバが正常に起動するか検証|
 |Job Boot Check|`job-boot-check.yaml`|ジョブのエントリポイントが起動し、未知のジョブを拒否するか検証|
