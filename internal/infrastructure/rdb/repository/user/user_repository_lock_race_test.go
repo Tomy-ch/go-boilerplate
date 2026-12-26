@@ -90,9 +90,7 @@ func runWhileHolderHolds(
 	ctx context.Context,
 	t *testing.T,
 	testDB driver.DatabaseDriver,
-	hold func(txCtx context.Context) error,
-	write func(txCtx context.Context) error,
-	waiter func(txCtx context.Context) error,
+	hold, write, waiter func(txCtx context.Context) error,
 ) (error, error) {
 	t.Helper()
 
