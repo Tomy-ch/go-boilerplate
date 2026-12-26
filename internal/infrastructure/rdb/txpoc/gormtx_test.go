@@ -37,7 +37,8 @@ func TestGormConfig(t *testing.T) {
 
 		t.Run("呼び出しごとに別の値を返す", func(t *testing.T) {
 			t.Parallel()
-			assert.NotSame(t, GormConfig(), GormConfig())
+			first, second := GormConfig(), GormConfig()
+			assert.NotSame(t, first, second)
 		})
 	})
 }

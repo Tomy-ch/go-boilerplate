@@ -16,15 +16,15 @@ import (
 	"gorm.io/gorm/logger"
 )
 
+const (
+	queryPackage = "query"
+	modelPackage = "model"
+)
+
 // 生成を始める前の失敗です。原因には設定の値や接続文字列が入り得るため、含めません。
 var (
 	ErrConfig = xerrors.New("failed to load database config")
 	ErrOpen   = xerrors.New("failed to open target database")
-)
-
-const (
-	queryPackage = "query"
-	modelPackage = "model"
 )
 
 // Run は、getenv の GORMPOC_DB_TEST と GORMPOC_DB_NAME_TEST が指す DB から、outDir の model と query を上書きします。

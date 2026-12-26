@@ -121,7 +121,6 @@ func TestRun(t *testing.T) {
 	})
 }
 
-//nolint:paralleltest // 設定の読み込みでプロセスの環境変数を変える
 func Test_loadConfig(t *testing.T) {
 	config.EnsureRepoRootAndEnv(t, config.TestingEnvValue)
 
