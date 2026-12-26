@@ -2,7 +2,7 @@
  * 撤去マーカーの分布の走査と、固定したベースラインの読み書き。
  *
  * @remarks
- * 照合する側（`scripts/marker-baseline/`）ではなくここに置くのは、照合が先に消えることがあるためです。
+ * 照合する側（`scripts/lint/marker-baseline/`）ではなくここに置くのは、照合が先に消えることがあるためです。
  * 後から走る撤去ツールが照合側の部品に頼ると、起動できなくなります。
  */
 
@@ -13,7 +13,7 @@ import { toAbsolutePath, toRelativePath } from "./file-utils";
 import { ROOT_DIR } from "./runtime";
 
 /** ベースラインの、リポジトリルートからの相対パス。 */
-export const BASELINE_FILE = "scripts/marker-baseline/baseline.json";
+export const BASELINE_FILE = "scripts/lint/marker-baseline/baseline.json";
 
 /** 撤去マーカーの行。 */
 const MARKER_LINE =
@@ -68,7 +68,7 @@ function listTargets(dir: string): string[] {
 }
 
 /**
- * 実ツリーのマーカー行分布。キーは相対パスの昇順。
+ * 実ツリーのマーカー行分布。キーは相対パスのバイト順。
  *
  * @throws 読めないファイルがある場合。飛ばすと「0 行」と記録するのと同じになり、見落としに気づけない。
  */
@@ -81,7 +81,7 @@ export function scanRepository(): Baseline {
     if (count > 0) found.push([rel, count]);
   }
 
-  return Object.fromEntries(found.toSorted(([a], [b]) => a.localeCompare(b)));
+  return Object.fromEntries(found.toSorted(([a], [b]) => Buffer.compare(Buffer.from(a), Buffer.from(b))));
 }
 
 function isBaseline(value: unknown): value is Baseline {
