@@ -213,28 +213,30 @@ opt-in されたときだけ。
 
 ## Step 4. 検証
 
-```sh
-make go-fix    # フォーマットを吸収
-make go-test   # config ロード + getter のコンパイル、テスト通過、カバレッジ維持を確認
+テストと lint は、この skill の手順としては走らせない。手元で走らせてよい場合は `AGENTS.md` の「推奨コマンド」が決める。フォーマットは `/commit` と CI に任せる。テストの合否は CI が決め、カバレッジも CI が測る。
+
+書いたものがコンパイルできることは、触ったパッケージだけを対象に 1 回確かめる。`go vet` はテストのファイルの型も見る。どちらかが失敗したら、直してから先へ進む。この skill の範囲で直せなければ、報告して止まる。rollback はしない:
+
+```bash
+go build ./path/to/pkg/...
+go vet ./path/to/pkg/...
 ```
 
-`make go-test` 失敗時は surface して停止。自動 rollback はしない（ユーザーが fix-forward を判断）。
-
-`make go-fix` が編集対象外を変更した場合も diff を surface。
+手元で走らせたテストが失敗したときは surface して停止。自動 rollback はしない（ユーザーが fix-forward を判断）。
 
 ### カバレッジ確認
 
-`make go-test` 成功後、テスト出力内の `internal/config` パッケージのカバレッジ行を確認。期待値: `go-boilerplate/internal/config <時間>  coverage: 100.0% of statements`。100% を下回った場合:
+`internal/config` のカバレッジは 100.0% を保つ。測るのは CI。新しいコードにテストの漏れが無いかは、編集を読んで確かめる:
 
-1. テスト未到達の新コードパスを特定（典型的には新 getter または `New()` 内の新マッピング行）
-2. Step 3 のテスト更新（`config_test.go`, `model_test.go`, `config_testing_mock_test.go`）が全て新フィールドを含むか確認
-3. 漏れがあれば追加して `make go-test` 再実行
+1. 新しいコードパス（典型的には新 getter と `New()` 内の新マッピング行）のすべてにテストがある
+2. Step 3 のテスト更新（`config_test.go`, `model_test.go`, `config_testing_mock_test.go`）が全て新フィールドを含む
+3. 漏れがあれば追加する
 
-mock + テスト更新を opt-out した場合を除き、カバレッジ低下のままスキル完了報告をしない。
+mock + テスト更新を opt-out した場合を除き、テストの無い新しいコードパスを残したままスキル完了報告をしない。
 
 ## Step 5. クロージング
 
-- 1 行サマリ: 「<VAR_NAME> を追加。<N> ファイル更新。make go-test OK。」
+- 1 行サマリ: 「<VAR_NAME> を追加。<N> ファイル更新。コンパイルは確かめました。テストと lint は手元で走らせていません。合否と coverage は CI で確かめます。」。手元で一部を走らせたときは、後半を、走らせた範囲と結果に置き換える
 - スキルは commit しない。レビュー後に `/commit` 推奨
 - `internal/config/README.md` も更新したい場合（個別変数の説明ではなく package 全体）は `/sync-readme` を推奨
 
@@ -261,7 +263,7 @@ CLAUDE.md / AGENTS.md の "Exception: Skill Execution" により、本スキル�
 - ✅ ユーザー向け出力は日本語
 - ✅ env ファイルのフォーマット維持（列整列、コメントスタイル）
 - ✅ README テーブルのフォーマット維持（列数と順序）
-- ✅ 書き込み後に `make go-fix` + `make go-test` を実行
+- ✅ テストと lint は CI に任せ、サマリにそう書く
 - ✅ 検証失敗を surface、自動 rollback しない
 
 ## チェックリスト
@@ -278,7 +280,8 @@ CLAUDE.md / AGENTS.md の "Exception: Skill Execution" により、本スキル�
 - [ ] 6 env ファイル全てを該当サブシステムコメント配下に追加
 - [ ] `env/README.md`, `env/README.ja.md` にテーブル行追加
 - [ ] `config_testing_setter.go` は明示要求時のみ更新
-- [ ] `make go-fix`, `make go-test` を実行し結果を報告
-- [ ] テスト出力で `internal/config` のカバレッジ 100.0% を確認（mock スコープ skip 時は明示低下記録）
+- [ ] 触ったパッケージで `go build` と `go vet` が通った
+- [ ] テストと lint を手順として走らせていない。手元で走らせていないものを最終サマリに書いた
+- [ ] `internal/config` の新しいコードパスすべてにテストがある（mock スコープ skip 時は、漏れを明示記録）
 - [ ] commit / push を行っていない
 - [ ] 最終サマリは日本語

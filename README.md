@@ -169,7 +169,7 @@ What is checked mechanically, so review does not have to:
 
 - **Layer boundaries** — depguard rejects a forbidden import, and `internal/architest` asserts the structural rules as ordinary tests
 - **Contract-first** — the OpenAPI document and the SQL files are the inputs; CI fails when a committed generated artifact differs from what regeneration produces
-- **Commit hygiene** — lefthook runs the gates on `pre-commit` / `commit-msg` / `pre-push`, and how much runs locally is sized from the number of open worktrees, with everything deferred re-run identically in CI ([load bands](.makefiles/README.md))
+- **Commit hygiene** — lefthook stops only what is too late to fix after a push (commit messages, secrets, unpinned actions, jobs without an egress limit); every other check runs in CI ([ADR-0089](docs/adr/0089-local-hooks-irreversible-only.md))
 
 Conventions: [docs/development-flow.md](docs/development-flow.md) ·
 [docs/testing-conventions.md](docs/testing-conventions.md) ·

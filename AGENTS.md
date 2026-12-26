@@ -358,12 +358,14 @@ Code generation:
 
 Format / lint / test:
 
+Run tests and lint locally only when you cannot go on without the result, and then once, after the bulk of the implementation is written, over the smallest scope that answers the question. Several sessions share one machine, so even the light targets add up to a heavy load. CI runs every check in any case.
+
 - `make go-fix` — auto-format + auto-fix lint (run before committing; then fix what remains)
 - `make go-lint` — Go static analysis (golangci-lint)
 - `make go-test` — run all tests with coverage
-- `make go-lint-fast` + `make go-test-arch` — the pair to run while implementing: only what
-  propagates to other files, no DB, seconds rather than minutes. Neither is a gate — `make go-lint`
-  / `make go-test` and CI decide (ADR-0088)
+- `make go-lint-fast` + `make go-test-arch` — the light pair, for when you do need a local answer:
+  only what propagates to other files, no DB, seconds rather than minutes. Neither is a gate —
+  `make go-lint` / `make go-test` and CI decide (ADR-0088)
 - `make md-lint` / `make md-fix` — Markdown lint / auto-fix
 - `make sql-lint` / `make sql-fix` — SQL lint / auto-fix
 

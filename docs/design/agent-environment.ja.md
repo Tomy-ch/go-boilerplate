@@ -14,7 +14,7 @@ flowchart TD
     E --> F
     F -->|はい| G["責任を持つ人へ escalation する"]
     F -->|いいえ| H["既存の check / review signal で十分"]
-    I["ci-first load band"] -. "重い local gate を委譲する。CI は引き続き権威" .-> D
+    I["load band"] -. "手で走らせた check の CPU の割合を決める。重い check は CI が走らせる" .-> D
 ```
 
 ## 行動前に導く
@@ -29,7 +29,7 @@ flowchart TD
 
 承認済みの決定を変える、アーキテクチャ境界を跨ぐ、または既存 check から再浮上しない事柄は escalation する。既存機構が同じ状態を確実に報告するだけなら、永続的な task を作らない。
 
-`ci-first` load band は、host の飽和により失敗が信頼できなくなるとき、重い local gate を CI へ委譲する。検証を省略する許可ではない。権威ある check は remote で実行し、local 作業では速く信頼できる check を保つ。
+重い check は、開いている worktree の数によらず CI が走らせる。host が飽和すると失敗が信頼できなくなるためである。local hook が持つのは、push で取り返しがつかなくなるものだけとする（[ADR-0089 (local-hooks-irreversible-only)](../adr/0089-local-hooks-irreversible-only.md)）。load band が決めるのは、人が手で走らせた check の CPU の割合と優先度だけである。band が委ねるのは自動フォーマットだけで、`ci-first` のとき CI に任せる。いずれも検証を省略する許可ではない。権威ある check は remote で実行する。
 
 ## 人間が送ったことに意味が依存するシグナル
 

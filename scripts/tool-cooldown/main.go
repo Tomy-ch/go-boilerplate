@@ -7,7 +7,7 @@
 //	       規約違反（期限切れ・期限過長・対象不在）では失敗する。
 //
 // バイパスは .github/tool-cooldown-bypass.toml が受ける。期限は宣言が変わらなくても訪れるので、
-// このツールはスケジュール実行にも載せる必要がある。窓の値と規約は scripts/README.md の
+// このツールはスケジュール実行にも載せる必要がある。窓の値と規約は scripts/toolchain/README.md の
 // tool-cooldown の行が持つ。
 package main
 

@@ -154,7 +154,7 @@ export type EnvLayout = {
  * スキルが両環境に揃っているかを検査する。
  *
  * @remarks
- * 見るのは存在だけ。本文の追随を見ない理由は scripts/README.md の Skill Lint 節が持ちます。
+ * 見るのは存在だけ。本文の追随を見ない理由は scripts/lint/README.md の Skill Lint 節が持ちます。
  */
 export function checkSkillParity(
   claudeSkills: readonly string[],
@@ -189,7 +189,7 @@ export function checkSkillParity(
  *
  * @remarks
  * 拡張子は環境ごとに違う（Claude: `.md` / Codex: `.toml`）ため、拡張子を落とした名前で
- * 突き合わせます。例外の仕組みを持たない理由は scripts/README.md の Skill Lint 節が持ちます。
+ * 突き合わせます。例外の仕組みを持たない理由は scripts/lint/README.md の Skill Lint 節が持ちます。
  */
 export function checkAgentParity(
   claudeAgents: readonly string[],
@@ -228,7 +228,7 @@ export function checkAgentParity(
  *
  * @remarks
  * 理由の無い登録・移植が済んだ登録・どちらの環境からも消えた登録を削除させます
- *（理由は scripts/README.md の Skill Lint 節）。
+ *（理由は scripts/lint/README.md の Skill Lint 節）。
  */
 export function checkPlatformOnlyAllowlist(
   claudeSkills: readonly string[],
@@ -332,7 +332,7 @@ export type ReferenceResolvers = {
  * Markdown 本文が参照する make ターゲット / パスの実在性を検査する。
  *
  * @remarks
- * 読む範囲（フェンス外のみ）と ignore ディレクティブの扱いは scripts/README.md の
+ * 読む範囲（フェンス外のみ）と ignore ディレクティブの扱いは scripts/lint/README.md の
  * Skill Lint 節が持ちます。
  */
 export function checkReferences(

@@ -53,10 +53,10 @@ A Go tool (`scripts/pin-actions/main.go`) provides three subcommands:
   readability.
 - `check`: performs the same rewrite logic in dry-run mode and exits non-zero if any
   workflow line is unpinned, stale, or absent from the lockfile. Used in CI and the
-  pre-commit hook.
+  pre-push hook.
 
-The pre-commit hook (`pin-actions` in `.lefthook.yaml`, glob-scoped to workflow YAML, action YAML, and
-`actions-pin.toml`) runs `make pin-actions-check` on every commit that touches workflow
+The pre-push hook (`pin-actions` in `.lefthook.yaml`, glob-scoped to workflow YAML, action YAML, and
+`actions-pin.toml`) runs `make pin-actions-check` on every push that touches workflow
 files, ensuring that un-pinned or stale references are blocked before they reach the
 remote.
 
@@ -75,7 +75,7 @@ tag from the comment and re-resolves it, so running `resolve` repeatedly is safe
   published releases.
 - Human reviewers can read the tag from the inline comment without needing to look up
   the SHA.
-- The pre-commit check prevents unpinned references from being committed.
+- The pre-push check prevents unpinned references from reaching the remote.
 
 ### Negative Consequences
 
@@ -110,6 +110,6 @@ with [ADR-0001](0001-avoid-lock-in.md).
 - Sources: `.github/actions-pin.toml` (lockfile SSOT),
   `scripts/pin-actions/main.go` (resolve / apply / check tool),
   `.github/workflows/` (`uses:` lines use the `@sha # tag` format).
-- The pre-commit enforcement is defined in `.lefthook.yaml` (`pin-actions` command).
+- The pre-push enforcement is defined in `.lefthook.yaml` (`pin-actions` command).
 - Related: [ADR-0001](0001-avoid-lock-in.md) — the general lock-in avoidance principle
   that motivates keeping the tooling in-repo.
