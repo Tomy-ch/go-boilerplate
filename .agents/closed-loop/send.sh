@@ -10,10 +10,11 @@
 # It sends only CLOSED windows. The one still open is incomplete, and half a window is worse than
 # a late one.
 #
-# Everything here degrades to doing nothing. A missing runner, an unauthenticated `gh`, no network
-# — each leaves the index untouched and the window pending, which is the state the next run reads.
-# It must never block or fail a session, so `--hook` ignores every failure and runs the actual
-# send in the background.
+# Everything here degrades to doing nothing. A missing Go, a failed build, an unauthenticated `gh`,
+# no network — each leaves the index untouched and the window pending, which is the state the next
+# run reads. It must never block or fail a session, so `--hook` ignores every failure and runs the
+# actual send in the background. What it printed is appended to `gbp-closed-loop/send.log` in the
+# git common directory, because nobody sees the terminal of a hook.
 #
 # Transcripts live under the user's home, one directory per checkout a session started in. The root is
 # passed, not this checkout's directory, because a window can belong to a session that started elsewhere.
@@ -22,8 +23,7 @@ set -eu
 
 SCRIPT_DIR=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 REPO_ROOT=$(CDPATH='' cd -- "${SCRIPT_DIR}/../.." && pwd)
-RUNNER="${REPO_ROOT}/scripts/node_modules/.bin/tsx"
-ENTRY="${REPO_ROOT}/scripts/closed-loop/send"
+LOG_LINES=200
 
 usage() {
   cat <<'USAGE'
@@ -40,7 +40,7 @@ Usage:
   send.sh --preview-summary <window-id> <session-id>
                      Send selected excerpts to the model and display the summary locally
 
-All modes require scripts/node_modules/.bin/tsx. Normal sending needs an authenticated gh;
+All modes build the sender with Go. Normal sending needs an authenticated gh;
 without a usable Claude CLI it sends the observations alone.
 Summary preview uses the configured Claude CLI and does not use gh.
 USAGE
@@ -48,17 +48,53 @@ USAGE
 
 TRANSCRIPTS="${HOME}/.claude/projects"
 
+# The sender is built first and then started, not started with `go run`, so that an interrupt and
+# the exit status reach it as they are.
+build() {
+  command -v go >/dev/null 2>&1 || { echo "go が見つかりません" >&2; return 1; }
+  WORK=$(mktemp -d "${TMPDIR:-/tmp}/closed-loop.XXXXXX") || return 1
+  trap 'rm -r "${WORK}"' EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  # A GOROOT inherited from an older session breaks the build. A stale vendor/ does too, and a
+  # checkout can move on without refreshing it, so dependencies are read from the module cache.
+  (unset GOROOT; cd "${REPO_ROOT}" && go build -mod=readonly -o "${WORK}/closed-loop" ./scripts/agent/closed-loop) || {
+    echo "送出の道具をビルドできません" >&2
+    return 1
+  }
+}
+
+send() {
+  (cd "${REPO_ROOT}" && exec "${WORK}/closed-loop" send "$@")
+}
+
 run() {
   if [ -d "${TRANSCRIPTS}" ]; then
-    "${RUNNER}" "${ENTRY}" "$@" --transcripts "${TRANSCRIPTS}"
+    send "$@" --transcripts "${TRANSCRIPTS}"
   else
-    "${RUNNER}" "${ENTRY}" "$@"
+    send "$@"
   fi
 }
 
 # Marks a sandbox left in this checkout belong to windows that may be about to be sent.
 collect() {
   "${SCRIPT_DIR}/marks.sh" --collect >/dev/null 2>&1 || :
+}
+
+# The log is cut in place, because another hooked run may still be appending to it.
+hooked() {
+  common=$(git -C "${REPO_ROOT}" rev-parse --path-format=absolute --git-common-dir) || return 0
+  log="${common}/gbp-closed-loop/send.log"
+  mkdir -p "${log%/*}" || return 0
+  (umask 077 && : >>"${log}") || return 0
+  if [ "$(wc -l <"${log}")" -gt "${LOG_LINES}" ]; then
+    kept=$(tail -n "${LOG_LINES}" "${log}")
+    printf '%s\n' "${kept}" >"${log}"
+  fi
+  {
+    date '+%Y-%m-%dT%H:%M:%S%z'
+    build && { collect; run; }
+  } >>"${log}" 2>&1
 }
 
 case "${1:-}" in
@@ -68,32 +104,32 @@ case "${1:-}" in
     ;;
   --hook)
     [ "$#" -eq 1 ] || exit 2
-    # Detached: SessionStart must not wait on the network.
-    [ -x "${RUNNER}" ] || exit 0
+    # Detached: SessionStart must not wait on the build or the network.
     command -v gh >/dev/null 2>&1 || exit 0
-    ( (collect; run) >/dev/null 2>&1 &) || :
+    # The inner subshell is what makes the EXIT trap run in macOS's sh.
+    ( (hooked) >/dev/null 2>&1 &) || :
     exit 0
     ;;
   --dry-run | --no-summary)
     [ "$#" -eq 1 ] || exit 2
-    [ -x "${RUNNER}" ] || { echo "tsx が見つかりません: ${RUNNER}" >&2; exit 1; }
+    build
     [ "$1" = "--dry-run" ] || collect
     run "$1"
     ;;
   --preview-summary)
     [ "$#" -eq 3 ] || exit 2
-    [ -x "${RUNNER}" ] || { echo "tsx が見つかりません: ${RUNNER}" >&2; exit 1; }
-    "${RUNNER}" "${ENTRY}" "$@"
+    build
+    send "$@"
     ;;
   --retry-unconfirmed)
     [ "$#" -eq 2 ] || { [ "$#" -eq 3 ] && [ "$3" = "--no-summary" ]; } || exit 2
-    [ -x "${RUNNER}" ] || { echo "tsx が見つかりません: ${RUNNER}" >&2; exit 1; }
+    build
     collect
     run "$@"
     ;;
   '')
     [ "$#" -eq 0 ] || exit 2
-    [ -x "${RUNNER}" ] || { echo "tsx が見つかりません: ${RUNNER}" >&2; exit 1; }
+    build
     collect
     run
     ;;
