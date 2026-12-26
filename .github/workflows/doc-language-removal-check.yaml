@@ -48,7 +48,7 @@ on:
       - 'docs/portal/manifest.yaml'
       - '**/*.md'
       - '.github/settings/checks.json'
-      - 'scripts/pr-checks/**'
+      - 'scripts/workflow/pr-checks/**'
   workflow_dispatch:
 
 permissions:

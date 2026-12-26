@@ -5,13 +5,13 @@
 .PHONY: line-checks ## line-checks-start で起こした検査の結果を表に出す（1 本でも成功していなければ失敗）
 
 pr-checks-apply:
-	@go run ./scripts/pr-checks apply
+	@go run ./scripts/workflow/pr-checks apply
 
 pr-checks-check:
-	@go run ./scripts/pr-checks check
+	@go run ./scripts/workflow/pr-checks check
 
 line-checks-start:
-	@go run ./scripts/pr-checks line-start
+	@go run ./scripts/workflow/pr-checks line-start
 
 line-checks:
-	@go run ./scripts/pr-checks line-status
+	@go run ./scripts/workflow/pr-checks line-status

@@ -54,6 +54,7 @@ docs/portal/index.html
 /actions-mise-pin-lint
 /actions-shellcheck
 /base-branch
+/ci-queue
 /cover-gate
 /doc-ref-lint
 /egress
