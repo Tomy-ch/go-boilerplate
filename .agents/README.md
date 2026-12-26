@@ -50,6 +50,11 @@ One subdirectory per artifact domain, named after the skill family that owns it.
   fingerprint would leave an artifact whose validity rests on an unversioned file, which is how a
   cache baked by a different prompt variant goes unnoticed. This is a pin rather than a ledger, and it
   stays here rather than beside a manifest because graphify declares none.
+  <!-- doc-pair:begin -->
+- `cluster/` — the declared hashes of the text the three cluster skills share with other
+  repositories. While both documentation languages are kept, `skill-lint` compares them with the
+  files ([`scripts/README.md`](../scripts/README.md#skill-lint)).
+  <!-- doc-pair:end -->
 - `closed-loop/` — the configuration the AI-feedback closed loop reads: per-skill usage class and
   opportunity predicate, and which comment authors are machines. The loop's *data* is not here — it
   lives in the issue tracker, per [ADR-0009](../docs/adr/0009-long-running-agent-state.md).

@@ -140,24 +140,6 @@
 
       "Edit(.makefiles/**)"
     ],
-    "ask": [
-      "Edit(makefile)",
-      "Edit(.makefiles/go/test.mk)",
-      "Edit(.makefiles/go/golangci-lint.mk)",
-      "Edit(.makefiles/database/migrate.mk)",
-      "Edit(.makefiles/github/lint.mk)",
-      "Edit(.makefiles/github/commitlint.mk)",
-      "Edit(.makefiles/github/pin.mk)",
-
-      "Edit(AGENTS.md)",
-      "Edit(CLAUDE.md)",
-
-      "Bash(graphify * install*)",
-      "Bash(graphify * uninstall*)",
-      "Bash(graphify uninstall*)",
-      "Bash(make graphify-install*)",
-      "Bash(make ai-graphify-install*)"
-    ],
     "deny": [
       "Bash(rm -rf *)",
       "Bash(rm -fr *)",

@@ -240,8 +240,7 @@ reported by a bot afterwards.
 
 **`minimumReleaseAgeStrict: true` is what keeps the override a human's.** With it off, pnpm writes
 the exclusion itself and carries on — the resolver, not a person, decides to take a fresh publish.
-Strict mode turns that into a stop, on the same reasoning that puts install-shaped commands in
-`ask` rather than letting them run: the point of an override is that someone chose it.
+Strict mode turns that into a stop: the point of an override is that someone chose it.
 
 **An exclusion is dated debt whose removal date is load-bearing in both directions.** Deleting the
 entry before the window opens breaks every install; once the version ages past the cutoff the entry
@@ -333,23 +332,21 @@ described here.
 The same tool also ships subcommands that write **project** scope: `graphify claude install`
 rewrites `CLAUDE.md`, `graphify codex install` rewrites `AGENTS.md`, and `graphify hook install`
 installs git hooks and a merge driver. A skill an agent can invoke therefore has a documented path
-to edit the very files that define what that agent may do, which is why those forms sit in
-`settings.json` rather than in prose alone.
+to edit the very files that define what that agent may do.
 
-They sit in **`ask`, not `deny`**, and as **patterns, not names**. `ask` because the goal is that no
-install happens without a human choosing it — not that installs are forbidden; a `deny` also blocks
-the legitimate case, and the user issues "use this tool" and "install this tool" as separate
-instructions (`AGENTS.md`, *Installing Things*). Patterns because the risky thing is the shape
-`<something> install`, not the platform names that happened to exist when the list was written:
-`graphify --help` grew to 20 `<platform> install` subcommands, and an enumeration written against an
-earlier release silently stops covering the new ones. A gate that decays without telling anyone is
-worse than a narrower gate that holds.
+**No permission entry stops them.** `settings.json` neither denies these commands nor asks before they
+run. A `deny` would also block the legitimate case. A prompt halts a session that nobody is watching,
+and the sessions here often run unattended. What holds instead is the rule in `AGENTS.md`, *Installing
+Things*: an agent runs an install-shaped command only when the user's own words name that installation.
+That is weaker than a gate, because it depends on the agent following it. What limits the damage is
+that the files these commands rewrite are tracked, so the change shows up in the diff and in review.
+What they write outside the repository shows up in neither.
 
 **A pin bump is therefore a review of the CLI surface, not just of the version number.** The window
 and the triage above answer "is this release trustworthy"; they say nothing about "does this release
-expose new commands that write to the repo". Read the new `--help` when raising the pin, and check
-that the patterns still cover what it can write. This is the failure mode that produced the
-enumeration gap in the first place — 198 releases in 117 days, each one able to add a subcommand.
+expose new commands that write to the repo". Read the new `--help` when raising the pin, and look for
+new commands that write to the repository or to the user's home. Each release can add one:
+`graphifyy` published 198 releases in 117 days.
 
 ## Application runtime
 

@@ -43,6 +43,13 @@ const (
 	errTriggerKey        checkError = "pull_request に使えないキーがあります"
 	errSelfUnwatched     checkError = "paths が自分の workflow に当たりません"
 	errMiseUnwatched     checkError = "setup-mise を使う検査の paths が mise の設定に当たりません"
+	errPathGone          checkError = "宣言の path が実在しません"
+	errJobForm           checkError = "job の書き方を読み取れません（字下げは 2 と 4 にし、if は 1 行で書いてください）"
+	errJobSkipped        checkError = "pull request で飛ばされうる job があります"
+	errJobElsewhere      checkError = "pull request で決して走らない job が、ほかの job を待っていません"
+	errJobUnread         checkError = "中を確かめられない workflow を呼び出しています"
+	errJobTolerant       checkError = "失敗しても成功になる job があります"
+	errSkipUnused        checkError = "要らない skippableJobs があります"
 	errConcurrency       checkError = "古い run を取り消す concurrency がありません"
 	errGit               checkError = "git の読み取りに失敗しました"
 	errAPI               checkError = "GitHub API の応答が不正です"
@@ -143,7 +150,8 @@ func applyOrCheck(root string, dryRun bool) error {
 	}
 
 	changed, problems := decls.plan(workflows)
-	problems = append(problems, decls.undispatchable(workflows)...)
+	problems = slices.Concat(problems, decls.undispatchable(workflows),
+		decls.inspectPaths(os.DirFS(root)), decls.inspectJobs(workflows))
 	if dryRun {
 		for _, w := range changed {
 			problems = append(problems, &detailError{errDrift, w.name + "（make pr-checks-apply してコミットしてください）"})

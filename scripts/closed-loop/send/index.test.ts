@@ -380,6 +380,40 @@ describe("Closed-loop 送出 CLI", () => {
     expect(savedEntries().every((entry: { branch?: string }) => entry.branch === undefined)).toBe(true);
   });
 
+  it("計測値に決めた形でない行がある窓は、モデルも呼ばず、試行も残さずに保留する", () => {
+    const marks = path.join(root, ".git/gbp-closed-loop/marks");
+    fs.renameSync(path.join(marks, "w1"), path.join(marks, "w1 memo"));
+    for (const args of [["--dry-run"], []]) {
+      const result = invoke(args);
+      expect(result.status).toBe(0);
+      expect(result.stderr).toContain("w1 memo は保留です。計測値に決めた形でない行がある");
+      expect(result.stdout).not.toContain("window_id");
+    }
+    expect(recordedCalls().some(({ name }) => name === "claude")).toBe(false);
+    expect(createCalls()).toEqual([]);
+    expect(fs.existsSync(attempts) ? fs.readdirSync(attempts) : []).toEqual([]);
+  });
+
+  it("枝の名前が鍵の形なら、送出も明示要約もモデルを呼ばず、名前を出さない", () => {
+    const key = `ghp_${"a".repeat(20)}`;
+    fs.writeFileSync(path.join(root, ".git/gbp-closed-loop/marks/w1/branchObservations"), `refs/heads/feature/${key}\t-\n`);
+    for (const args of [["--preview-summary", "w1", "s1"], []]) {
+      const result = invoke(args);
+      expect(result.status).toBe(args.length > 0 ? 1 : 0);
+      expect(result.stderr).toContain("計測値に決めた形でない行があるため");
+      expect(result.stdout + result.stderr).not.toContain(key);
+    }
+    expect(recordedCalls().some(({ name }) => name === "claude")).toBe(false);
+    expect(createCalls()).toEqual([]);
+  });
+
+  it("人が止めただけの窓も送る", () => {
+    codexWindow({ lines: [{ timestamp: new Date(160_000).toISOString(), type: "event_msg", payload: { type: "turn_aborted" } }] });
+    expect(invoke(["--no-summary"]).status).toBe(0);
+    const bodies = createCalls().map(({ args }) => args[args.indexOf("--body") + 1]);
+    expect(bodies.find((body) => body.includes("window_id: wc"))).toContain("\ntool_calls: 0\ninterrupts: 1\n");
+  });
+
   it("旧保留は Issue に触れず移行し、不明な番号は再起票しない", () => {
     const marks = path.join(root, ".git/gbp-closed-loop/marks");
     fs.cpSync(path.join(marks, "w1"), path.join(marks, "unknown"), { recursive: true });
