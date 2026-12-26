@@ -93,7 +93,7 @@ func TestLooksSecret(t *testing.T) {
 
 		t.Run("curlの-uに渡した資格情報を見つける", func(t *testing.T) {
 			t.Parallel()
-			assert.True(t, LooksSecret("curl -u alice:hunter2secret https://example.com/api"))
+			assert.True(t, LooksSecret("curl -u "+"alice:hunter2secret https://example.com/api"))
 		})
 
 		t.Run("Bearerに続くトークンを、大文字と小文字を問わず見つける", func(t *testing.T) {

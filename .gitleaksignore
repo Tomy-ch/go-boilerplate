@@ -75,4 +75,7 @@ graphify-out/graph.json:sourcegraph-access-token:627733
 ce28a434b941630e990368850187c99d1e7d5a08:scripts/closed-loop/send/summary.test.ts:generic-api-key:35
 # mise の検査のテストに書いた、わざと古い版のキャッシュキー。作業ツリーでは既に検出されない。
 39100563a1346e26aaa13d8e758c26ac236f605d:scripts/workflow/actions-mise-pin-lint/pin_test.go:generic-api-key:197
+# 秘密を見つけるテストに書いた、curl に渡す架空の資格情報。作業ツリーでは既に検出されない。
+0b7ceef63dbe8a8a2b2fcb6c0117aadb709e7a58:scripts/agent/closed-loop/reading/secret_test.go:curl-auth-user:94
+6438b70745b43758607095b14c74fcb301823f44:scripts/agent/closed-loop/reading/secret_test.go:curl-auth-user:96
 # boilerplate-only:end
