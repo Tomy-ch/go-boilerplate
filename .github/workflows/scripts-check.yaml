@@ -2,13 +2,12 @@ name: Scripts Check
 run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', github.event.pull_request.number, github.base_ref, github.event.action) || github.workflow }}
 
 # Type check and unit tests for the repository's TypeScript helper scripts (`scripts/**/*.ts`),
-# plus the 1:1 test gate, and the unit tests of its Go tools (`scripts/**/*.go`).
+# and the unit tests of its Go tools (`scripts/**/*.go`).
 #
 # Many of those scripts are gates, and they all fail in the same direction when broken: they stop
 # finding things and report a clean run. Nothing downstream notices, because a gate that inspects
 # nothing looks exactly like a repository with no violations. The decision logic sits beside each
-# entry point, and in `scripts/lib/**` where it is shared, precisely so it can be exercised here
-# without a repository to scan; these tests are what keeps a silent no-op from passing for a pass.
+# entry point precisely so it can be exercised here without a repository to scan; these tests are what keeps a silent no-op from passing for a pass.
 #
 # No other job covers this: `go-test.yaml` excludes `scripts/`, and the Markdown / Actions lint
 # jobs run these scripts rather than checking them.
@@ -36,7 +35,7 @@ on:
       - 'scripts/package.json'
       - 'scripts/pnpm-lock.yaml'
       - 'scripts/pnpm-workspace.yaml'
-      - 'scripts/agent/rtk-diagnose.sh'
+      - 'scripts/**/*.sh'
       - '.makefiles/node/**'
       - '.makefiles/**.mk'
       - '.codex/scripts/make-ai.sh'

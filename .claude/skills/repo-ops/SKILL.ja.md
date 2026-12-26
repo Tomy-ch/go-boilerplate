@@ -216,8 +216,6 @@ CI の失敗を再現するときは必ず full 設定を使う。
 
 最後の症状は、変更との関係が見えにくい。`scripts/pnpm-workspace.yaml` は `verifyDepsBeforeRun: error` を設定しているため、その設定がイメージ内の `scripts/node_modules` を入れたときの設定と食い違うと、ランナー内の `pnpm run` はすべて `[ERR_PNPM_VERIFY_DEPS_BEFORE_RUN] The value of the <setting> setting has changed` で落ちる。倒れるのは変更と無関係に見えるゲート（`make md-lint` / `make actions-lint` / `make oapi-lint`）で、一方ホスト側の `-ci` ターゲットは緑のままである（ファイル変更時にホストのツリーは入れ直されているため）。`minimumReleaseAgeExclude` や `overrides` のエントリを 1 行足すだけで発火する。したがって**ホストで緑であることは、コンテナ側のゲートが通る証拠にならない**。先に再ビルドし、そのうえで報告するつもりのゲートを回し直すこと。
 
-1:1 テストゲート（`scripts/one-to-one.gate.test.ts`）が検査するのは `scripts/` だけである。依存の欠落を報告したら、イメージが現在の `scripts/` の manifest より古くないかを確認する。
-
 **見分けの決め手は、`make` では落ちるのに同じコマンドを素の `docker compose run` で叩くと通ること。** `.makefiles/docker/compose.mk` は `COMPOSE_PROJECT_NAME` を共有インフラのプロジェクトとして export する（§1）ので、`make` は必ず `gobp-shared` のイメージに当たる。一方、素の呼び出しはディレクトリ名からプロジェクトを決めるため、別の——多くは新しい——イメージに当たる。この非対称は、コードについての証拠ではなくイメージの新旧差として読むこと。
 
 **worktree をまたぐと、これは共有資源であり、一度に 1 ブランチ分の設定しか保持できない。** ランナーのイメージは単一の `gobp-shared` compose プロジェクトに属する（§1）ため、ある worktree での再ビルドは、他の全 worktree のコンテナ側ゲートを *そのブランチの* `scripts/pnpm-workspace.yaml` に向け直す。ブランチが食い違う 2 つの窓（片方は `minimumReleaseAgeExclude` を足し、片方は足していない）は交互に落ちることになり、どちらが落ちるかは最後に再ビルドした側で反転する。どちらの向きでも症状は同じ `ERR_PNPM_VERIFY_DEPS_BEFORE_RUN` なので、自分のブランチの不具合ではなく「イメージが他人のブランチに一致している」と読むこと。報告するゲートの直前に再ビルドし、もう一方の窓でも同じことが必要になると見込んでおく。
@@ -425,7 +423,7 @@ resolver で解き直し、人間が要るものだけを差し戻す。ベー�
 <!-- sample-api:begin -->
 ## 99. `sample-removal-check` が CI で落ちる
 
-`scripts/setup/remove-sample-api/sample-manifest.ts` は、テンプレート利用者がサンプル API を剥がすときに `make setup-remove-sample-api` が削除する全パスを宣言している。サンプルドメイン（user / product / purchase / …）配下でファイルを追加・移動・改名したのに登録しないと、削除後に参照が宙に浮く。CI はこれを、実際に削除を実行してから build / lint / test することで検出する。ローカルでは何も落ちない＝自分で走らせない限り CI 専用で見つかる。 <!-- skill-lint-ignore -->
+`scripts/setup/remove-sample-api/manifest.go` は、テンプレート利用者がサンプル API を剥がすときに `make setup-remove-sample-api` が削除する全パスを宣言している。サンプルドメイン（user / product / purchase / …）配下でファイルを追加・移動・改名したのに登録しないと、削除後に参照が宙に浮く。CI はこれを、実際に削除を実行してから build / lint / test することで検出する。ローカルでは何も落ちない＝自分で走らせない限り CI 専用で見つかる。 <!-- skill-lint-ignore -->
 
 サンプルドメインにファイルを足したら（handler / usecase / domain / repository / DML / migration / seed / spec / 統合テスト / サンプル専用の生成物）、該当ドメインのエントリにパスを追記する。共有ファイルに混ざった行はパスではなく `sample-api` マーカーコメントで囲って扱う。削除せずに影響だけ見るには:
 

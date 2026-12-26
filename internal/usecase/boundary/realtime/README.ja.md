@@ -86,7 +86,7 @@ store はその結果の時刻だけを受け取り、数値は知りません�
 ## `SecretGenerator` を別に持つ理由
 
 `boundary/token` は cart のセッション追跡のために存在し、sample feature と一緒に削除されます
-（`scripts/setup/remove-sample-api/sample-manifest.ts`）。Realtime Delivery はその削除後も compile /
+（`scripts/setup/remove-sample-api/manifest.go`）。Realtime Delivery はその削除後も compile /
 test できなければならないので、乱数の seam を自前で持ちます。実装は
 `internal/infrastructure/realtimesecret/` です。
 

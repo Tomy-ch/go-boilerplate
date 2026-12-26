@@ -38,7 +38,7 @@ var (
 		"replace-module",
 	}
 
-	// 道具を呼ぶ make ターゲットと CI の段、その説明を持つファイル。
+	// 道具を呼ぶ make ターゲットと CI の段、その説明、道具の実行ファイルの無視を持つファイル。
 	declarationFiles = []string{
 		".github/workflows/sample-removal-check.yaml",
 		".makefiles/github/operation/setup-repository.mk",
@@ -47,6 +47,7 @@ var (
 		".makefiles/README.ja.md", // doc-pair:line
 		"scripts/setup/README.md",
 		"scripts/setup/README.ja.md", // doc-pair:line
+		".gitignore",
 	}
 
 	// 初期化の道具を走らせる CI。残すと、消えた道具を呼び続けて赤くなる。
