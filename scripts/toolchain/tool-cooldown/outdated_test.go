@@ -288,6 +288,31 @@ func Test_goModuleVersions(t *testing.T) {
 
 			require.Error(t, err)
 		})
+
+		t.Run("モジュールの有無を確かめられなければ、遡らずにエラーを返す", func(t *testing.T) {
+			t.Parallel()
+			client := fakeUpstream(t, func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/golang.org/x/tools/cmd/godoc/@v/list" {
+					w.WriteHeader(http.StatusBadGateway)
+
+					return
+				}
+				_, _ = w.Write([]byte("v0.49.0\n"))
+			})
+
+			_, _, err := goModuleVersions(t.Context(), client, "golang.org/x/tools/cmd/godoc")
+
+			require.ErrorIs(t, err, errUpstreamStatus)
+		})
+
+		t.Run("版の一覧でない本文はエラーにする", func(t *testing.T) {
+			t.Parallel()
+			client := upstreamStub(t, map[string]string{"/example.com/mod/@v/list": "<html>maintenance</html>\n"})
+
+			_, _, err := goModuleVersions(t.Context(), client, "example.com/mod")
+
+			require.ErrorIs(t, err, errNoReleaseList)
+		})
 	})
 }
 
@@ -470,6 +495,16 @@ func Test_githubReleases(t *testing.T) {
 			require.Len(t, releases, 1)
 			assert.Equal(t, "1.2.0", releases[0].version)
 		})
+
+		t.Run("Release が 1 件も無ければ、空の結果として返す", func(t *testing.T) {
+			t.Parallel()
+
+			releases, err := githubReleases(t.Context(),
+				upstreamStub(t, map[string]string{"/repos/owner/repo/releases?per_page=100": `[]`}), "owner/repo")
+
+			require.NoError(t, err)
+			assert.Empty(t, releases)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -481,6 +516,15 @@ func Test_githubReleases(t *testing.T) {
 			_, err := githubReleases(t.Context(), upstreamStub(t, map[string]string{}), "owner/repo")
 
 			require.Error(t, err)
+		})
+
+		t.Run("応答が一覧でなければエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := githubReleases(t.Context(),
+				upstreamStub(t, map[string]string{"/repos/owner/repo/releases?per_page=100": `null`}), "owner/repo")
+
+			require.ErrorIs(t, err, errNoReleaseList)
 		})
 	})
 }
@@ -508,10 +552,23 @@ func Test_npmReleases(t *testing.T) {
 			assert.Equal(t, "1.2.0", releases[0].version)
 		})
 
-		t.Run("安定版が無い一覧は、空の結果として返す", func(t *testing.T) {
+		t.Run("版が 1 件も無い一覧は、空の結果として返す", func(t *testing.T) {
 			t.Parallel()
 
 			releases, err := npmReleases(t.Context(), upstreamStub(t, map[string]string{"/pkg": `{"time":{}}`}), "pkg")
+
+			require.NoError(t, err)
+			assert.Empty(t, releases)
+		})
+
+		t.Run("先行版だけの一覧は、空の結果として返す", func(t *testing.T) {
+			t.Parallel()
+
+			releases, err := npmReleases(
+				t.Context(),
+				upstreamStub(t, map[string]string{"/pkg": `{"time":{"2.0.0-rc.1":"` + daysAgo(20) + `"}}`}),
+				"pkg",
+			)
 
 			require.NoError(t, err)
 			assert.Empty(t, releases)
@@ -561,10 +618,23 @@ func Test_pypiReleases(t *testing.T) {
 			assert.Equal(t, "1.2.0", releases[0].version, "yank 済みの版は install できない")
 		})
 
-		t.Run("安定版が無い一覧は、空の結果として返す", func(t *testing.T) {
+		t.Run("版が 1 件も無い一覧は、空の結果として返す", func(t *testing.T) {
 			t.Parallel()
 
 			releases, err := pypiReleases(t.Context(), upstreamStub(t, map[string]string{"/pypi/pkg/json": `{"releases":{}}`}), "pkg")
+
+			require.NoError(t, err)
+			assert.Empty(t, releases)
+		})
+
+		t.Run("先行版だけの一覧は、空の結果として返す", func(t *testing.T) {
+			t.Parallel()
+
+			releases, err := pypiReleases(
+				t.Context(),
+				upstreamStub(t, map[string]string{"/pypi/pkg/json": `{"releases":{"2.0.0rc1":[{"upload_time_iso_8601":"` + daysAgo(20) + `"}]}}`}),
+				"pkg",
+			)
 
 			require.NoError(t, err)
 			assert.Empty(t, releases)
@@ -740,9 +810,8 @@ func Test_surveyOutdated(t *testing.T) {
 
 //nolint:paralleltest // t.Setenv を使う小テストがあるため
 func Test_reportOutdated(t *testing.T) {
+	//nolint:paralleltest // t.Setenv を使う小テストがあるため
 	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
 		t.Run("summary-out を指定すれば本文を書き出す", func(t *testing.T) {
 			t.Parallel()
 			client := upstreamStub(t, map[string]string{
@@ -762,8 +831,10 @@ func Test_reportOutdated(t *testing.T) {
 			assert.Contains(t, string(body), "**1.2.0**")
 		})
 
-		t.Run("一部の上流だけ確認できなければ、残りの結果を報告して通す", func(t *testing.T) {
-			t.Parallel()
+		//nolint:paralleltest // t.Setenv を使うため
+		t.Run("一部の上流だけ確認できなければ、残りの更新と件数を渡して通す", func(t *testing.T) {
+			output := filepath.Join(t.TempDir(), "output")
+			t.Setenv("GITHUB_OUTPUT", output)
 			client := upstreamStub(t, map[string]string{
 				"/repos/owner/repo/releases?per_page=100": `[{"tag_name":"v1.2.0","published_at":"` + daysAgo(
 					20,
@@ -781,6 +852,9 @@ func Test_reportOutdated(t *testing.T) {
 			require.NoError(t, readErr)
 			assert.Contains(t, string(body), "**1.2.0**")
 			assert.Contains(t, string(body), "aqua:owner/missing")
+			counts, readErr := os.ReadFile(output) //nolint:gosec // output は t.TempDir() 配下
+			require.NoError(t, readErr)
+			assert.Contains(t, string(counts), "actionable=1\n")
 		})
 
 		t.Run("summary-out が無ければ何も書き出さない", func(t *testing.T) {
@@ -812,7 +886,25 @@ func Test_reportOutdated(t *testing.T) {
 				{key: "pypi:pkg", version: "1.1.0", file: "python/pkg.in"},
 			}, options{}, outdatedNow)
 
-			require.ErrorIs(t, err, errNoUpstream)
+			require.ErrorIs(t, err, errInconclusive)
+			assert.NoFileExists(t, output, "0 件と渡すと、更新を知らせる issue が閉じる")
+		})
+
+		//nolint:paralleltest // t.Setenv を使うため
+		t.Run("一部の上流を確認できず、残りに更新が無ければ、件数を渡さずにエラーを返す", func(t *testing.T) {
+			output := filepath.Join(t.TempDir(), "output")
+			t.Setenv("GITHUB_OUTPUT", output)
+			client := upstreamStub(t, map[string]string{
+				"/pkg":           `{"time":{"1.1.0":"` + daysAgo(20) + `"}}`,
+				"/pypi/pkg/json": `{}`,
+			})
+
+			err := reportOutdated(client, []tool{
+				{key: "npm:pkg", version: "1.1.0", file: miseFile},
+				{key: "pypi:pkg", version: "1.1.0", file: "python/pkg.in"},
+			}, options{}, outdatedNow)
+
+			require.ErrorIs(t, err, errInconclusive)
 			assert.NoFileExists(t, output, "0 件と渡すと、更新を知らせる issue が閉じる")
 		})
 
@@ -824,7 +916,7 @@ func Test_reportOutdated(t *testing.T) {
 				{key: "aqua:owner/repo", version: "1.1.0", file: miseFile},
 			}, options{summaryOut: out}, outdatedNow)
 
-			require.ErrorIs(t, err, errNoUpstream)
+			require.ErrorIs(t, err, errInconclusive)
 			body, readErr := os.ReadFile(out) //nolint:gosec // out は t.TempDir() 配下
 			require.NoError(t, readErr)
 			assert.Contains(t, string(body), "aqua:owner/repo")

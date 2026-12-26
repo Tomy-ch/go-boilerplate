@@ -429,6 +429,14 @@ func Test_parsePyRequirements(t *testing.T) {
 			require.Len(t, got, 1)
 			assert.Equal(t, "pypi:sqlfluff@4.6.0", got[0].id())
 		})
+
+		t.Run("1 文字の版を読む", func(t *testing.T) {
+			t.Parallel()
+			got, err := parsePyRequirements([]byte("sqlfluff==4\n"))
+			require.NoError(t, err)
+			require.Len(t, got, 1)
+			assert.Equal(t, "pypi:sqlfluff@4", got[0].id())
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -441,9 +449,9 @@ func Test_parsePyRequirements(t *testing.T) {
 			require.Error(t, err)
 		})
 
-		t.Run("範囲の指定は、読めた宣言とともにエラーにする", func(t *testing.T) {
+		t.Run("範囲の指定は、最初の行を示し、読めた宣言とともにエラーにする", func(t *testing.T) {
 			t.Parallel()
-			got, err := parsePyRequirements([]byte("# 直接宣言\nsqlfluff>=4.0\ngraphifyy==0.9.25\n"))
+			got, err := parsePyRequirements([]byte("# 直接宣言\nsqlfluff>=4.0\ngraphifyy==0.9.25\nnetworkx>=3\n"))
 			require.ErrorIs(t, err, errUnreadableLine)
 			assert.Contains(t, err.Error(), `2 行目: "sqlfluff>=4.0"`)
 			require.Len(t, got, 1)
@@ -459,6 +467,24 @@ func Test_parsePyRequirements(t *testing.T) {
 		t.Run("ほかのファイルの取り込みはエラーにする", func(t *testing.T) {
 			t.Parallel()
 			_, err := parsePyRequirements([]byte("-r other.in\n"))
+			require.ErrorIs(t, err, errUnreadableLine)
+		})
+
+		t.Run("書きかけの版はエラーにする", func(t *testing.T) {
+			t.Parallel()
+			_, err := parsePyRequirements([]byte("sqlfluff==4.6.\n"))
+			require.ErrorIs(t, err, errUnreadableLine)
+		})
+
+		t.Run("書きかけの環境マーカーはエラーにする", func(t *testing.T) {
+			t.Parallel()
+			_, err := parsePyRequirements([]byte("sqlfluff==4.6.0 ;\n"))
+			require.ErrorIs(t, err, errUnreadableLine)
+		})
+
+		t.Run("空白を挟まない # は版の一部とみなしてエラーにする", func(t *testing.T) {
+			t.Parallel()
+			_, err := parsePyRequirements([]byte("sqlfluff==4.6.0#理由\n"))
 			require.ErrorIs(t, err, errUnreadableLine)
 		})
 	})
@@ -1308,6 +1334,15 @@ func Test_addedFrom(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, got, 1)
 			assert.Equal(t, "sqlc@1.31.1", got[0].id())
+		})
+
+		t.Run("base の Python 宣言が版を決めていなければ、いまの固定を追加として返す", func(t *testing.T) {
+			t.Parallel()
+			got, err := addedFrom([]declaration{{path: "python/sqlfluff.in", content: []byte("sqlfluff==4.6.*\n")}},
+				[]tool{{key: "pypi:sqlfluff", version: "4.6."}})
+			require.NoError(t, err)
+			require.Len(t, got, 1)
+			assert.Equal(t, "pypi:sqlfluff@4.6.", got[0].id())
 		})
 	})
 
@@ -2442,7 +2477,13 @@ func Test_getText(t *testing.T) {
 
 //nolint:paralleltest // t.Chdir がプロセス共有の状態を差し替えるため並列化不可
 func Test_readTools(t *testing.T) {
+	const pyDeclaration = "python/sqlfluff.in"
 	paths := []string{miseFile, miseToolFile}
+	writePyDeclaration := func(t *testing.T, content string) {
+		t.Helper()
+		require.NoError(t, os.MkdirAll(filepath.Dir(pyDeclaration), 0o750))
+		require.NoError(t, os.WriteFile(pyDeclaration, []byte(content), 0o600))
+	}
 
 	//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
 	t.Run("正常系", func(t *testing.T) {
@@ -2476,6 +2517,28 @@ func Test_readTools(t *testing.T) {
 			_, err := readTools(paths)
 
 			require.ErrorIs(t, err, errNoTools)
+		})
+
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("Python の宣言が 1 件も無ければ、ほかのツールを読めても失敗する", func(t *testing.T) {
+			useMiseWorkTree(t, miseOneAquaTool)
+			writePyDeclaration(t, "# sqlfluff==4.6.0\n")
+
+			_, err := readTools(append(slices.Clone(paths), pyDeclaration))
+
+			require.ErrorIs(t, err, errNoTools)
+			assert.Contains(t, err.Error(), pyDeclaration)
+		})
+
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("Python の宣言が版を決めていなければ、ほかのツールを読めても失敗する", func(t *testing.T) {
+			useMiseWorkTree(t, miseOneAquaTool)
+			writePyDeclaration(t, "sqlfluff>=4.6\n")
+
+			_, err := readTools(append(slices.Clone(paths), pyDeclaration))
+
+			require.ErrorIs(t, err, errUnreadableLine)
+			assert.Contains(t, err.Error(), pyDeclaration)
 		})
 	})
 }

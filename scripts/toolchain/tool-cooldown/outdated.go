@@ -154,6 +154,10 @@ func githubReleases(ctx context.Context, client *http.Client, repo string) ([]re
 		return nil, err
 	}
 
+	if body == nil {
+		return nil, xerrors.Wrap(errNoReleaseList, "releases")
+	}
+
 	out := make([]release, 0, len(body))
 	for _, r := range body {
 		if r.Prerelease || r.Draft {
@@ -211,14 +215,20 @@ func goModuleVersions(ctx context.Context, client *http.Client, pkg string) ([]s
 	var lastErr error
 	for path := pkg; strings.Contains(path, "/"); path = path[:strings.LastIndex(path, "/")] {
 		body, err := getText(ctx, client, goProxyBase+escapeModulePath(path)+"/@v/list")
-		if err != nil {
+		if xerrors.Is(err, errNotFound) {
 			lastErr = err
 
 			continue
 		}
+		if err != nil {
+			return nil, "", err
+		}
 		var versions []string
 		for line := range strings.FieldsSeq(body) {
-			v := strings.TrimPrefix(line, "v")
+			v, ok := strings.CutPrefix(line, "v")
+			if !ok {
+				return nil, "", xerrors.Wrap(errNoReleaseList, path+"/@v/list")
+			}
 			if stableVersion(v) {
 				versions = append(versions, v)
 			}
@@ -427,9 +437,9 @@ func reportOutdated(client *http.Client, declared []tool, opt options, now time.
 			return xerrors.Wrap(writeErr, "❌ write summary")
 		}
 	}
-	if len(cands) > 0 && failed == len(cands) {
-		return xerrors.Wrap(errNoUpstream, fmt.Sprintf(
-			"❌ tool-cooldown outdated: 対象 %d 件の上流を 1 件も確認できませんでした。上流に届くかを確かめて再実行してください", failed,
+	if failed > 0 && actionable == 0 {
+		return xerrors.Wrap(errInconclusive, fmt.Sprintf(
+			"❌ tool-cooldown outdated: 更新できるものは見つかりませんでしたが、対象 %d 件のうち %d 件の上流を確認できていません。上流に届くかを確かめて再実行してください", len(cands), failed,
 		))
 	}
 	// 起票するかどうかは呼び出し側の判断なので、件数だけを渡す。
