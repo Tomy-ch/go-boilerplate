@@ -191,6 +191,7 @@
         "mise.tool.toml",
         ".github/workflows/doc-language-removal-check.yaml",
         "scripts/setup/remove-doc-language/**",
+        "scripts/lint/**",
         "scripts/setup/lib/**",
         "scripts/package.json",
         "scripts/pnpm-lock.yaml",

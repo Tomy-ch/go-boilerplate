@@ -19,8 +19,7 @@
 # -----Dockerコンテナ内で実行するコマンド群-----
 md-lint:
 	@docker compose run --rm node_tool_runner make md-format-lint-ci md-skill-lint-ci
-	@$(MAKE) md-doc-ref-lint
-	@$(MAKE) md-premise-lint # boilerplate-only:line
+	@$(MAKE) md-doc-ref-lint md-premise-lint # boilerplate-only:line
 
 md-fix:
 	@docker compose run --rm node_tool_runner make md-fix-ci
