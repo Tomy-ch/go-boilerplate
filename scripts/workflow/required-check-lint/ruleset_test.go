@@ -78,7 +78,7 @@ func Test_parseContexts(t *testing.T) {
 
 			got, err := parseContexts([]byte(`[
 				{"rules": [{"type": "deletion"}, {"type": "required_status_checks",
-					"parameters": {"required_status_checks": [{"context": "a"}, {"context": "b"}]}}]},
+					"parameters": {"required_status_checks": [{"context": "b"}, {"context": "a"}]}}]},
 				{"rules": [{"type": "required_status_checks",
 					"parameters": {"required_status_checks": [{"context": "b"}, {"context": "c"}]}}]}
 			]`))
@@ -163,6 +163,7 @@ func Test_contextsOf(t *testing.T) {
 
 			_, err := contextsOf(object{})
 
+			require.ErrorIs(t, err, errRulesetShape)
 			require.ErrorContains(t, err, "type がありません")
 		})
 
@@ -171,6 +172,7 @@ func Test_contextsOf(t *testing.T) {
 
 			_, err := contextsOf(objectOf(t, `{"type": "required_status_checks"}`))
 
+			require.ErrorIs(t, err, errRulesetShape)
 			require.ErrorContains(t, err, "parameters がありません")
 		})
 
@@ -179,6 +181,7 @@ func Test_contextsOf(t *testing.T) {
 
 			_, err := contextsOf(objectOf(t, `{"type": "required_status_checks", "parameters": {}}`))
 
+			require.ErrorIs(t, err, errRulesetShape)
 			require.ErrorContains(t, err, "required_status_checks がありません")
 		})
 
@@ -187,6 +190,7 @@ func Test_contextsOf(t *testing.T) {
 
 			_, err := contextsOf(objectOf(t, `{"type": "required_status_checks", "parameters": {"required_status_checks": [{}]}}`))
 
+			require.ErrorIs(t, err, errRulesetShape)
 			require.ErrorContains(t, err, "context がありません")
 		})
 

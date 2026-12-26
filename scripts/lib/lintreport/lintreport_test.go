@@ -130,10 +130,6 @@ func Test_Finish(t *testing.T) {
 			assert.Equal(t, 0, code)
 			assert.Empty(t, stderr.String())
 		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
 
 		t.Run("違反は 1 を返し、報告済みなので何も書かない", func(t *testing.T) {
 			t.Parallel()

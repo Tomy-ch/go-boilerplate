@@ -14,7 +14,7 @@ const (
 	version = "2026.7.12"
 	digest  = "dad54e0b843908324282b8673f9c0ebc3a4da0c49ad2da309a49bfbc918ba180"
 	goodKey = "mise-${{ runner.os }}-${{ runner.arch }}-2026.7.12-dad54e0b"
-	noKey   = "キャッシュの key を読み取れません（取得のステップの BINARY と同じ path を持つキャッシュを探します）"
+	noKey   = "キャッシュの key を読み取れません（取得のステップの BINARY か、mise という名前のファイルを path に持つキャッシュを探します）"
 )
 
 // action は、mise の実行ファイルを cacheKey で出し入れし、取得する setup-mise の定義を返す。
@@ -40,7 +40,10 @@ func readAction(t *testing.T, body string) misePin {
 	steps, err := workflow.ParseAction(actionFile, body)
 	require.NoError(t, err)
 
-	return readPin(steps)
+	pin, err := readPin(steps)
+	require.NoError(t, err)
+
+	return pin
 }
 
 func Test_readPin(t *testing.T) {
@@ -73,12 +76,6 @@ func Test_readPin(t *testing.T) {
 			assert.Equal(t, []string{"restore", "save"}, got.cacheKeys)
 		})
 
-		t.Run("mise を取得するステップが無ければ、すべて空で返す", func(t *testing.T) {
-			t.Parallel()
-
-			assert.Equal(t, misePin{}, readAction(t, "runs:\n  steps:\n    - run: x\n"))
-		})
-
 		t.Run("空の値を空で返す", func(t *testing.T) {
 			t.Parallel()
 
@@ -93,6 +90,77 @@ func Test_readPin(t *testing.T) {
 			got := readAction(t, "runs:\n  steps:\n    - with:\n        key: a\n    - env:\n        MISE_VERSION: 1\n")
 
 			assert.Empty(t, got.cacheKeys)
+		})
+
+		t.Run("キャッシュでないアクションの key を、mise のキーとして読まない", func(t *testing.T) {
+			t.Parallel()
+
+			got := readAction(t, action("mise-old",
+				"    - uses: ./.github/actions/x", "      with:", "        path: ${{ steps.paths.outputs.binary }}", "        key: "+goodKey))
+
+			assert.Equal(t, []string{"mise-old"}, got.cacheKeys)
+		})
+
+		t.Run("空のキーを、読み飛ばさずに空で返す", func(t *testing.T) {
+			t.Parallel()
+
+			got := readAction(t, action(goodKey,
+				"    - uses: actions/cache/restore@v6", "      with:", "        path: ${{ steps.paths.outputs.binary }}", "        key:"))
+
+			assert.Equal(t, []string{"", goodKey}, got.cacheKeys)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("mise を取得するステップが無ければ、値の不一致と区別して失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			steps, err := workflow.ParseAction(actionFile, "runs:\n  steps:\n    - run: x\n")
+			require.NoError(t, err)
+
+			_, err = readPin(steps)
+
+			require.ErrorIs(t, err, errNoInstall)
+		})
+	})
+}
+
+func Test_cachesBinary(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("path が実行ファイルの場所と同じなら含む", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, cachesBinary("${{ steps.p.outputs.binary }}", "${{ steps.p.outputs.binary }}"))
+		})
+
+		t.Run("複数の path の 1 つが実行ファイルの場所なら含む", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, cachesBinary("~/x\n${{ steps.p.outputs.binary }}\n", "${{ steps.p.outputs.binary }}"))
+		})
+
+		t.Run("別の式で書いた、mise という名前のファイルも含む", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, cachesBinary("${{ steps.p.outputs.bin }}/mise", "${{ steps.p.outputs.binary }}"))
+		})
+
+		t.Run("ほかのファイルなら含まない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, cachesBinary("~/other", "${{ steps.p.outputs.binary }}"))
+		})
+
+		t.Run("実行ファイルの場所が分からなければ、空の path を含むと見なさない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, cachesBinary("", ""))
 		})
 	})
 }
@@ -114,10 +182,6 @@ func Test_findViolations(t *testing.T) {
 
 			assert.Empty(t, findViolations(misePin{version: version, digest: "dad", cacheKeys: []string{goodKey}}))
 		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
 
 		t.Run("キャッシュキーが版を含まなければ落とす", func(t *testing.T) {
 			t.Parallel()
@@ -198,6 +262,21 @@ func Test_findViolations(t *testing.T) {
 			got := findViolations(misePin{version: version, digest: digest, cacheKeys: []string{goodKey, stale}})
 
 			assert.Equal(t, []string{"キャッシュキーが版を含んでいません（版 2026.7.12 / キー " + stale + "）"}, got)
+		})
+
+		t.Run("版の後ろに桁が続くキーを、同じ版と見なさない", func(t *testing.T) {
+			t.Parallel()
+
+			stale := strings.Replace(goodKey, version, version+"0", 1)
+
+			assert.Equal(t, []string{"キャッシュキーが版を含んでいません（版 " + version + " / キー " + stale + "）"},
+				findViolations(misePin{version: version, digest: digest, cacheKeys: []string{stale}}))
+		})
+
+		t.Run("ほかのキーが揃っていても、空のキーを見落とさない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, []string{noKey}, findViolations(misePin{version: version, digest: digest, cacheKeys: []string{goodKey, ""}}))
 		})
 	})
 }

@@ -29,10 +29,12 @@ var (
 	// ErrNoWorkflows は、検査の対象になる workflow が 1 本も無いことを表す。
 	ErrNoWorkflows = xerrors.New(Dir + "/ のワークフローが 0 件です（リポジトリルートで実行してください。" +
 		"ワークフローを持たないリポジトリなら、この検査を呼ぶ make のターゲットから外してください）")
-	// ErrNoJobs は、workflow の `jobs:` にジョブが 1 つも無いことを表す。
+	// ErrNoJobs は、workflow の `jobs:` が無いか、空か、マップでないことを表す。
 	ErrNoJobs = xerrors.New("jobs: にジョブがありません")
 	// ErrShape は、ジョブやステップが、読み取れる形で書かれていないことを表す。
 	ErrShape = xerrors.New("定義の形が違います")
+
+	errNoSteps = xerrors.New("runs.steps: にステップがありません")
 )
 
 var workflowExts = []string{".yaml", ".yml"}
@@ -55,7 +57,7 @@ type Job struct {
 	Steps []Step
 }
 
-// Step は `steps:` 配下の 1 ステップ。Line は最初のキーの行。
+// Step は `steps:` 配下の 1 ステップ。Line はマップが始まる行。
 type Step struct {
 	Node
 }
@@ -137,8 +139,8 @@ func SelectFiles(names []string, dir string) []string {
 	return selected
 }
 
-// Parse は workflow の本文 source を読む。ジョブを 1 つも読み取れなければ ErrNoJobs を返し、
-// 読み取れないジョブやステップがあれば、読み飛ばさず ErrShape を返す。rel はエラーと File に載せるパス。
+// Parse は workflow の本文 source を読む。`jobs:` が無いか、空か、マップでなければ ErrNoJobs を返し、
+// 形の違うジョブやステップがあれば、読み飛ばさず ErrShape を返す。rel はエラーと File に載せるパス。
 func Parse(rel, source string) (File, error) {
 	root, err := parseDocument(source)
 	if err != nil {
@@ -153,7 +155,7 @@ func Parse(rel, source string) (File, error) {
 	return File{Path: rel, Lines: strings.Split(source, "\n"), Root: root, Jobs: jobs}, nil
 }
 
-// ParseAction は composite action の本文 source を読み、`runs.steps` のステップを返す。
+// ParseAction は composite action の本文 source を読み、`runs.steps` のステップを返す。1 つも無ければ errNoSteps を返す。
 func ParseAction(rel, source string) ([]Step, error) {
 	root, err := parseDocument(source)
 	if err != nil {
@@ -161,8 +163,14 @@ func ParseAction(rel, source string) ([]Step, error) {
 	}
 
 	steps, err := readSteps(root.Field("runs"))
+	if err != nil {
+		return nil, xerrors.Wrap(err, rel)
+	}
+	if len(steps) == 0 {
+		return nil, xerrors.Wrap(errNoSteps, rel)
+	}
 
-	return steps, xerrors.Wrap(err, rel)
+	return steps, nil
 }
 
 func readJobs(root Node) ([]Job, error) {

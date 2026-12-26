@@ -27,7 +27,6 @@ func writeWorkflow(t *testing.T, root, name, body string) {
 	writeFile(t, root, Dir+"/"+name, body)
 }
 
-// linkOutside は、root の外にあるファイルを指すリンクを root 配下の name に作る。
 func linkOutside(t *testing.T, root, name string) {
 	t.Helper()
 
@@ -100,6 +99,12 @@ func Test_Step_Calls(t *testing.T) {
 
 			assert.False(t, calls(t, "run: ./.github/actions/upsert-pr-comment"))
 		})
+
+		t.Run("ほかのキーの後ろに書いた uses: にも当たる", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, calls(t, "name: Comment\nif: always()\nuses: ./.github/actions/upsert-pr-comment"))
+		})
 	})
 }
 
@@ -157,8 +162,7 @@ func Test_Load(t *testing.T) {
 
 			_, err := Load(root)
 
-			var pathError *os.PathError
-			require.ErrorAs(t, err, &pathError)
+			require.ErrorIs(t, err, syscall.ENOTDIR)
 			require.NotErrorIs(t, err, ErrNoWorkflows)
 		})
 
@@ -432,6 +436,23 @@ func Test_ParseAction(t *testing.T) {
 
 			require.ErrorIs(t, err, ErrShape)
 			require.ErrorContains(t, err, "action.yaml")
+		})
+
+		t.Run("ステップが 1 つも無ければ、パスを挙げて失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := ParseAction("action.yaml", "runs:\n  steps: []\n")
+
+			require.ErrorIs(t, err, errNoSteps)
+			require.ErrorContains(t, err, "action.yaml")
+		})
+
+		t.Run("runs: が無ければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := ParseAction("action.yaml", "name: X\n")
+
+			require.ErrorIs(t, err, errNoSteps)
 		})
 	})
 }

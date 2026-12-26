@@ -32,7 +32,12 @@ func run(root string, stdout, stderr io.Writer) error {
 		return err
 	}
 
-	if violations := findViolations(readPin(steps)); len(violations) > 0 {
+	pin, err := readPin(steps)
+	if err != nil {
+		return xerrors.Wrap(err, actionFile)
+	}
+
+	if violations := findViolations(pin); len(violations) > 0 {
 		if err := lintreport.Printf(
 			stderr,
 			"❌ %s の版 / digest / キャッシュキーが揃っていません\n   %s\n",

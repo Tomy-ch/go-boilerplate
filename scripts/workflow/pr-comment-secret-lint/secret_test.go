@@ -81,10 +81,6 @@ func Test_scanWorkflow(t *testing.T) {
 
 			assert.Equal(t, 2, got.jobs)
 		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
 
 		t.Run("コメント投稿ジョブ本文の secret を、ファイル名と行番号とジョブ id 付きで挙げる", func(t *testing.T) {
 			t.Parallel()
@@ -148,6 +144,49 @@ func Test_scanWorkflow(t *testing.T) {
 			require.Len(t, got.findings, 1)
 			assert.Equal(t, 4, got.findings[0].Line)
 			assert.Contains(t, got.findings[0].Message, "ジョブ `a` は")
+		})
+
+		t.Run("名前の後ろに uses: を書いた投稿ステップのジョブも検査する", func(t *testing.T) {
+			t.Parallel()
+
+			got := scanLines(t, "jobs:", "  a:", "    steps:", "      - name: Comment",
+				"        uses: ./.github/actions/upsert-pr-comment", "        env:", "          T: ${{ secrets.NPM_TOKEN }}")
+
+			assert.Equal(t, 1, got.jobs)
+			require.Len(t, got.findings, 1)
+			assert.Equal(t, 7, got.findings[0].Line)
+		})
+
+		t.Run("run: の中のシェルのコメントに書いた参照も、実行時に値へ置き換わるので挙げる", func(t *testing.T) {
+			t.Parallel()
+
+			got := scanLines(t, "jobs:", "  a:", "    steps:", commentStep, "      - run: |", "          # ${{ secrets.NPM_TOKEN }}")
+
+			require.Len(t, got.findings, 1)
+			assert.Equal(t, 6, got.findings[0].Line)
+			assert.Contains(t, got.findings[0].Message, "`secrets.NPM_TOKEN`")
+		})
+
+		t.Run("後のジョブに違反が無くても、先のジョブの違反を残す", func(t *testing.T) {
+			t.Parallel()
+
+			got := scanLines(t, "jobs:", "  a:", "    env:", "      T: ${{ secrets.NPM_TOKEN }}", "    steps:", commentStep,
+				"  b:", "    steps:", commentStep)
+
+			assert.Equal(t, 2, got.jobs)
+			require.Len(t, got.findings, 1)
+			assert.Equal(t, 4, got.findings[0].Line)
+			assert.Contains(t, got.findings[0].Message, "ジョブ `a` は")
+		})
+
+		t.Run("jobs: の後ろに書いた全体の env も挙げる", func(t *testing.T) {
+			t.Parallel()
+
+			got := scanLines(t, "jobs:", "  a:", "    steps:", commentStep, "env:", "  T: ${{ secrets.NPM_TOKEN }}")
+
+			require.Len(t, got.findings, 1)
+			assert.Equal(t, 6, got.findings[0].Line)
+			assert.Contains(t, got.findings[0].Message, "ワークフロー全体に及ぶ")
 		})
 	})
 }
@@ -286,6 +325,18 @@ func Test_secretReferences(t *testing.T) {
 			t.Parallel()
 
 			assert.Empty(t, secretReferences("  x: ${{ mysecrets.TOKEN }}"))
+		})
+
+		t.Run("式の中の文字列に }} があっても、その後の参照を拾う", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, []reference{{name: "A", nth: 0}}, secretReferences("${{ format('}}{0}', secrets.A) }}"))
+		})
+
+		t.Run("文字列の中の secrets は、参照ではないので拾わない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Empty(t, secretReferences("${{ 'secrets.A' }}"))
 		})
 	})
 }

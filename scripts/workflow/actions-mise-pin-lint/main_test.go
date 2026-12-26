@@ -111,5 +111,18 @@ func Test_run(t *testing.T) {
 
 			require.ErrorIs(t, err, errWrite)
 		})
+
+		t.Run("mise を取得するステップが無ければ、違反と区別して失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			writeAction(t, root, "runs:\n  steps:\n    - run: x\n")
+
+			err := run(root, io.Discard, io.Discard)
+
+			require.ErrorIs(t, err, errNoInstall)
+			require.ErrorContains(t, err, actionFile)
+			require.NotErrorIs(t, err, lintreport.ErrViolation)
+		})
 	})
 }

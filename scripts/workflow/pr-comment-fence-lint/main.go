@@ -11,6 +11,8 @@
 //
 // 3 はファイル単位で見る。どのステップが作った本文かは追わないので、余分に見つけることがあり、除外の
 // 一覧で受ける。変数や jq の連結で組んだ span は見つけられない。
+//
+// 1 が見るのは `echo` と `printf` の行だけで、ヒアドキュメントや変数に入れたフェンスは見つけられない。
 package main
 
 import (
@@ -47,12 +49,14 @@ func run(root string, exclusions []exclusion, stdout, stderr io.Writer) error {
 	)
 	for _, file := range files {
 		violations = append(violations, scanWorkflow(file, exclusions)...)
-		bodies, err := extractFenceFors(file.Lines)
-		if err != nil {
-			return xerrors.Wrap(err, file.Path)
-		}
-		for _, body := range bodies {
-			implementations = append(implementations, implementation{file: file.Path, body: body})
+		for _, script := range scriptsOf(file) {
+			bodies, err := extractFenceFors(script)
+			if err != nil {
+				return xerrors.Wrap(err, file.Path)
+			}
+			for _, body := range bodies {
+				implementations = append(implementations, implementation{file: file.Path, body: body})
+			}
 		}
 	}
 	violations = append(violations, compareImplementations(implementations)...)

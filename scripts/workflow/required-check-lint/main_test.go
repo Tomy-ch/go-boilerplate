@@ -18,7 +18,7 @@ import (
 const (
 	scanRuleset = `[{"rules": [{"type": "required_status_checks",` +
 		` "parameters": {"required_status_checks": [{"context": "scan"}]}}]}]`
-	scanWorkflow = "on:\n  pull_request:\n\njobs:\n  scan:\n    steps: []\n"
+	scanWorkflow = "on:\n  pull_request:\n    types: [opened, synchronize, reopened, edited]\n\njobs:\n  scan:\n    steps: []\n"
 )
 
 var errWrite = xerrors.New("書けません")

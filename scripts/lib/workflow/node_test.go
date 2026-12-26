@@ -10,7 +10,6 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// document は、lines を 1 つの YAML の文書として読んだ全体を返す。
 func document(t *testing.T, lines ...string) Node {
 	t.Helper()
 
@@ -95,9 +94,7 @@ func Test_parseDocument(t *testing.T) {
 
 			_, err := parseDocument("a: 1\na: 2\n")
 
-			var mismatch *yaml.TypeError
-			require.ErrorAs(t, err, &mismatch)
-			require.ErrorContains(t, err, "already defined")
+			require.ErrorIs(t, err, errDuplicateKey)
 		})
 
 		t.Run("GitHub が展開しない `<<` があれば失敗する", func(t *testing.T) {
@@ -106,6 +103,14 @@ func Test_parseDocument(t *testing.T) {
 			_, err := parseDocument("a: &x\n  b: 1\nc:\n  <<: *x\n")
 
 			require.ErrorIs(t, err, errMergeKey)
+		})
+
+		t.Run("自分自身を含む別名があれば失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := parseDocument("a: &x [*x]\n")
+
+			require.ErrorContains(t, err, "contains itself")
 		})
 	})
 }
@@ -187,10 +192,16 @@ func Test_Node_Text(t *testing.T) {
 			assert.Equal(t, "x y", document(t, "a: >-", "  x", "  y").Field("a").Text())
 		})
 
-		t.Run("数や真偽値も、書かれたままの文字列で返す", func(t *testing.T) {
+		t.Run("数を、書かれたままの文字列で返す", func(t *testing.T) {
 			t.Parallel()
 
 			assert.Equal(t, "2026.10", document(t, "a: 2026.10").Field("a").Text())
+		})
+
+		t.Run("真偽値を、書かれたままの文字列で返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, "False", document(t, "a: False").Field("a").Text())
 		})
 
 		t.Run("値が無ければ空を返す", func(t *testing.T) {
@@ -366,6 +377,24 @@ func Test_Node_LineOf(t *testing.T) {
 
 			assert.Equal(t, 1, lineOf(t, 0, `hit: "\x68it"`))
 		})
+
+		t.Run("エスケープで書いた語を、後ろの別の値の行にしない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, 1, lineOf(t, 0, `hit: "\x68it"`, "z: hit"))
+		})
+
+		t.Run("引用符付きの複数行の値の、何行目かを返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, 2, lineOf(t, 0, `hit: "x`, `  hit"`))
+		})
+
+		t.Run("別名の名前にある語を数えない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, 2, lineOf(t, 0, "hit: &hit x", "  hit"))
+		})
 	})
 }
 
@@ -427,25 +456,108 @@ func Test_Node_items(t *testing.T) {
 	})
 }
 
-func Test_Node_hasMergeKey(t *testing.T) {
+func Test_Node_TextLines(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("引用符の無い `<<` を見つける", func(t *testing.T) {
+		t.Run("| で書いた値の各行に、元の行を付ける", func(t *testing.T) {
+			t.Parallel()
+
+			got := document(t, "x: 0", "a: | # 説明", "", "  b", "    c").Field("a").TextLines()
+
+			assert.Equal(t, []TextLine{{Number: 3, Text: ""}, {Number: 4, Text: "b"}, {Number: 5, Text: "  c"}}, got)
+		})
+
+		t.Run("引用符付きの値の改行も分け、値が始まる行を付ける", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, []TextLine{{Number: 1, Text: "b"}, {Number: 1, Text: "c"}}, document(t, `a: "b\nc"`).Field("a").TextLines())
+		})
+
+		t.Run("値が無ければ空を返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Empty(t, Node{}.TextLines())
+		})
+	})
+}
+
+func Test_checkKeys(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("同じ名前のキーが、別のマップにあれば通す", func(t *testing.T) {
 			t.Parallel()
 
 			var parsed yaml.Node
-			require.NoError(t, yaml.Unmarshal([]byte("a:\n  <<: {b: 1}\n"), &parsed))
+			require.NoError(t, yaml.Unmarshal([]byte("a: {x: 1}\nb: {x: 2}\n"), &parsed))
 
-			assert.True(t, newNode(&parsed).hasMergeKey())
+			require.NoError(t, checkKeys(&parsed))
 		})
 
-		t.Run("引用符付きの `<<` は、ただの文字列と見なす", func(t *testing.T) {
+		t.Run("値に書いた << は通す", func(t *testing.T) {
 			t.Parallel()
 
-			assert.False(t, document(t, `"<<": 1`).hasMergeKey())
+			var parsed yaml.Node
+			require.NoError(t, yaml.Unmarshal([]byte("a: <<\n"), &parsed))
+
+			require.NoError(t, checkKeys(&parsed))
+		})
+
+		t.Run("引用符付きの << は、ただのキーとして通す", func(t *testing.T) {
+			t.Parallel()
+
+			var parsed yaml.Node
+			require.NoError(t, yaml.Unmarshal([]byte("'<<': 1\n"), &parsed))
+
+			require.NoError(t, checkKeys(&parsed))
+		})
+
+		t.Run("マップをキーにした項目は、名前を比べずに通す", func(t *testing.T) {
+			t.Parallel()
+
+			var parsed yaml.Node
+			require.NoError(t, yaml.Unmarshal([]byte("? {x: 1}\n: 1\n? {x: 1}\n: 2\n"), &parsed))
+
+			require.NoError(t, checkKeys(&parsed))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("深い所の同じキーの繰り返しを、行と名前を挙げて拒む", func(t *testing.T) {
+			t.Parallel()
+
+			var parsed yaml.Node
+			require.NoError(t, yaml.Unmarshal([]byte("a:\n  - x: 1\n    x: 2\n"), &parsed))
+
+			err := checkKeys(&parsed)
+
+			require.ErrorIs(t, err, errDuplicateKey)
+			require.ErrorContains(t, err, "3 行目: x")
+		})
+
+		t.Run("別名で書いた同じキーを拒む", func(t *testing.T) {
+			t.Parallel()
+
+			var parsed yaml.Node
+			require.NoError(t, yaml.Unmarshal([]byte("n: &k a\na: 1\n*k : 2\n"), &parsed))
+
+			require.ErrorIs(t, checkKeys(&parsed), errDuplicateKey)
+		})
+
+		t.Run("自分を含む別名と << の組み合わせを、たどらずに拒む", func(t *testing.T) {
+			t.Parallel()
+
+			var parsed yaml.Node
+			require.NoError(t, yaml.Unmarshal([]byte("a: {b: 1, <<: {b: &l [*l]}}\n"), &parsed))
+
+			require.ErrorIs(t, checkKeys(&parsed), errMergeKey)
 		})
 	})
 }

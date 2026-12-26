@@ -27,7 +27,6 @@ type brokenWriter struct{}
 
 func (brokenWriter) Write([]byte) (int, error) { return 0, errWrite }
 
-// failFirstWriter は、最初の書き込みだけが失敗する書き込み先。
 type failFirstWriter struct {
 	failed  bool
 	written strings.Builder
@@ -205,6 +204,16 @@ func Test_run(t *testing.T) {
 			err := run(root, nil, brokenWriter{}, io.Discard)
 
 			require.ErrorIs(t, err, errWrite)
+		})
+
+		t.Run("閉じていない fence_for を、別のステップの } で閉じたと見なさない", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			writeFile(t, root, ".github/workflows/a.yaml", "jobs:\n  a:\n    steps:\n"+
+				"      - run: |\n          fence_for() {\n            x\n      - run: |\n          other() {\n          }\n")
+
+			require.ErrorIs(t, run(root, nil, io.Discard, io.Discard), errFenceFor)
 		})
 	})
 }

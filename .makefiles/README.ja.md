@@ -586,7 +586,7 @@ make graphify-query Q="transaction boundary" GRAPH=graphify-out/shared/graph.jso
 | `make shell-lint` | リポジトリ内のすべての `*.sh` を shellcheck で検査します。 | `go_tool_runner` コンテナ内で `make shell-lint-ci` を呼びます。 |
 | `make actions-mise-pin-lint` | `setup-mise` の版 / digest / キャッシュキーが互いに整合しているかを検査します。 | `make actions-mise-pin-lint-ci` と同じものをホストで実行します。 |
 | `make required-check-lint` | Ruleset の required context を報告する job と、それを起動する `pull_request` の条件を検査します。 | `make required-check-lint-ci` と同じものをホストで実行します。 |
-| `make actions-lint-ci` | actionlint、composite action の shellcheck、シェルの lint、pull request の起動条件の照合、束ねた workflow の検査をこの順で直接実行します。 | CI 用ターゲット。actionlint を先に置くのは意図的で、workflow の検査はワークフロー構造を桁で読むため、入力がそもそも YAML としてパースできることに依存します。 |
+| `make actions-lint-ci` | actionlint、composite action の shellcheck、シェルの lint、pull request の起動条件の照合、束ねた workflow の検査をこの順で直接実行します。 | CI 用ターゲット。actionlint を先に置くのは意図的で、workflow の検査はジョブ ID・キー・式の構文を書かれたまま受け取り、それが正しいかは `actionlint` が確かめるためです。 |
 | `make actions-workflow-lint-ci` | workflow の 5 つの検査（secret / フェンス / 打ち切り / mise の固定 / 必須の検査）を直接実行します。 | CI 用ターゲット。 |
 | `make actions-actionlint-ci` | `actionlint` を直接実行します。 | CI 用ターゲット。 |
 | `make actions-shellcheck-ci` | `scripts/actions-shellcheck` を直接実行します。 | CI 用ターゲット。 |

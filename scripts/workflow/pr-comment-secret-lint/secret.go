@@ -17,7 +17,6 @@ const (
 )
 
 var (
-	expressionRe = regexp.MustCompile(`(?s)\$\{\{.*?\}\}`)
 	// GitHub の式は、コンテキストの名前の大文字と小文字を区別しない。
 	secretContextRe = regexp.MustCompile(`(?i)\bsecrets\b`)
 	// GitHub は secret の名前を、属性の形と添字の形の 2 通りで受け付ける。
@@ -67,7 +66,7 @@ func scanWorkflow(file workflow.File) scan {
 	return result
 }
 
-// findSecrets は node の中の secret の参照ごとに違反を 1 件作る。message は、参照の呼び方から文を組む。
+// findSecrets は、node の中の、許していない secret の参照ごとに違反を 1 件作る。message は、参照の呼び方から文を組む。
 func findSecrets(file workflow.File, node workflow.Node, message func(secret string) string) []lintreport.Finding {
 	var findings []lintreport.Finding
 	for _, value := range node.Scalars() {
@@ -98,16 +97,10 @@ type reference struct {
 //
 // 別のジョブの `outputs` を経由した参照は、静的には追えない。
 func secretReferences(text string) []reference {
-	expressions := expressionRe.FindAllStringIndex(text, -1)
-
 	var references []reference
-	for nth, at := range secretContextRe.FindAllStringIndex(text, -1) {
-		inside := slices.IndexFunc(expressions, func(e []int) bool { return e[0] <= at[0] && at[1] <= e[1] })
-		if inside == -1 {
-			continue
-		}
-		if name := secretName(text[at[1]:expressions[inside][1]]); name != allowedSecret {
-			references = append(references, reference{name: name, nth: nth})
+	for _, at := range secretContextRe.FindAllStringIndex(workflow.ExpressionCode(text), -1) {
+		if name := secretName(text[at[1]:]); name != allowedSecret {
+			references = append(references, reference{name: name, nth: len(secretContextRe.FindAllString(text[:at[0]], -1))})
 		}
 	}
 

@@ -13,6 +13,7 @@ on:
       - 'mise.toml'
       - 'mise.tool.toml'
       - '.makefiles/github/lint.mk'
+      - 'makefile'
       - 'scripts/workflow/pr-comment-secret-lint/**'
       - 'scripts/workflow/pr-comment-fence-lint/**'
       - 'scripts/workflow/actions-cutoff-lint/**'

@@ -12,12 +12,14 @@ import (
 )
 
 var (
+	printsRe = regexp.MustCompile(`(?:^|[` + workflow.Space + `;&|({])(?:echo|printf)[ \t]`)
+	// 閉じの後ろには、改行の指定、引用符、リダイレクト、次のコマンド、コメントが続きうる。
 	fixedFenceRe = regexp.MustCompile(
-		"(?:^|[" + workflow.Space + "'\"])`{3,}[A-Za-z0-9_-]*['\"]?[" + workflow.Space + "]*$",
+		"(?:^|[" + workflow.Space + `'"])(?:\\?` + "`){3,}[A-Za-z0-9_-]*" + `(?:\\n)*['"]?[` + workflow.Space + `]*(?:$|[0-9]?>|[;&|)}#])`,
 	)
 	// シェルは、関数の宣言を `function` で始める形と、括弧の中や前後に空白を置く形も受け付ける。
 	fenceForRe = regexp.MustCompile(
-		`^[` + workflow.Space + `]*(?:function[ \t]+fence_for[ \t]*(?:\([ \t]*\))?|fence_for[ \t]*\([ \t]*\))[ \t]*(.*?)[` +
+		`^[` + workflow.Space + `]*(?:function[ \t]+fence_for(?:[ \t]*\([ \t]*\)|\b)|fence_for[ \t]*\([ \t]*\))[ \t]*(.*?)[` +
 			workflow.Space + `]*$`,
 	)
 	// シェルの変数展開か printf の変換指定を、バッククォート 1 個の span の中に持つ形。
@@ -32,16 +34,9 @@ type exclusion struct {
 	reason string
 }
 
-// implementation は、ある workflow が持つ `fence_for` の実装。
 type implementation struct {
 	file string
 	body string
-}
-
-// hit は見つけた行の番号（1 始まり）と、前後の空白を除いた中身。
-type hit struct {
-	line int
-	text string
 }
 
 // scanWorkflow は workflow 1 本の固定長のフェンスを調べ、違反を返す。
@@ -49,10 +44,12 @@ type hit struct {
 func scanWorkflow(file workflow.File, exclusions []exclusion) []string {
 	var violations []string
 
-	for _, h := range findFixedFences(file.Lines) {
-		violations = append(violations, fmt.Sprintf(
-			"%s:%d: 固定長のフェンスを出力しています。本文がこのフェンスを閉じられます: %s", file.Path, h.line, h.text,
-		))
+	for _, script := range scriptsOf(file) {
+		for _, h := range findFixedFences(script) {
+			violations = append(violations, fmt.Sprintf(
+				"%s:%d: 固定長のフェンスを出力しています。本文がこのフェンスを閉じられます: %s", file.Path, h.Number, h.Text,
+			))
+		}
 	}
 
 	excluded := slices.ContainsFunc(exclusions, func(e exclusion) bool { return e.name == path.Base(file.Path) })
@@ -60,40 +57,71 @@ func scanWorkflow(file workflow.File, exclusions []exclusion) []string {
 		return violations
 	}
 
-	for _, h := range findInterpolatedSpans(file.Lines) {
-		violations = append(violations, fmt.Sprintf(
-			"%s:%d: 本文素通しの呼び出しがあるワークフローで、inline code span へ値を補間しています。"+
-				"値に含まれるバッククォート 1 個が span を閉じ、以降が生 Markdown になります: %s",
-			file.Path, h.line, h.text,
-		))
+	for _, value := range file.Root.Scalars() {
+		for _, h := range findInterpolatedSpans(value.TextLines()) {
+			violations = append(violations, fmt.Sprintf(
+				"%s:%d: 本文素通しの呼び出しがあるワークフローで、inline code span へ値を補間しています。"+
+					"値に含まれるバッククォート 1 個が span を閉じ、以降が生 Markdown になります: %s",
+				file.Path, h.Number, h.Text,
+			))
+		}
 	}
 
 	return violations
 }
 
-// extractFenceFors は `fence_for` の実装を、宣言の書き方と各行の字下げをそろえて、書かれた順に返す。
+// scriptsOf は、file のステップが `run:` で動かすシェルを、書かれた順に返す。
+func scriptsOf(file workflow.File) [][]workflow.TextLine {
+	var scripts [][]workflow.TextLine
+	for _, job := range file.Jobs {
+		for _, step := range job.Steps {
+			scripts = append(scripts, step.Field("run").TextLines())
+		}
+	}
+
+	return scripts
+}
+
+// extractFenceFors は script が持つ `fence_for` の実装を、宣言の書き方と各行の字下げをそろえて、書かれた順に返す。
 // 宣言があるのに本体を取り出せなければ、突き合わせから黙って外さず errFenceFor を返す。
-func extractFenceFors(lines []string) ([]string, error) {
+func extractFenceFors(script []workflow.TextLine) ([]string, error) {
 	var bodies []string
-	for start, line := range lines {
-		declaration := fenceForRe.FindStringSubmatch(line)
+	for start, line := range script {
+		declaration := fenceForRe.FindStringSubmatch(line.Text)
 		if declaration == nil {
 			continue
 		}
 
-		length := slices.IndexFunc(lines[start+1:], func(l string) bool { return strings.TrimSpace(l) == "}" })
-		if declaration[1] != "{" || length == -1 {
-			return nil, xerrors.Wrap(errFenceFor, fmt.Sprintf("%d 行目", start+1))
+		body, closed := functionBody(script[start+1:])
+		if declaration[1] != "{" || !closed {
+			return nil, xerrors.Wrap(errFenceFor, fmt.Sprintf("%d 行目", line.Number))
 		}
-
-		body := []string{"fence_for() {"}
-		for _, l := range lines[start+1 : start+1+length] {
-			body = append(body, strings.TrimSpace(l))
-		}
-		bodies = append(bodies, strings.Join(append(body, "}"), "\n"))
+		bodies = append(bodies, strings.Join(slices.Concat([]string{"fence_for() {"}, body, []string{"}"}), "\n"))
 	}
 
 	return bodies, nil
+}
+
+// functionBody は、`{` の次の行から始まる lines のうち、対になる `}` だけの行の手前までを、字下げを除いて返す。
+// 行の終わりの `{` と始まりの `}` を対にして数え、対になる行が無ければ false を返す。
+func functionBody(lines []workflow.TextLine) ([]string, bool) {
+	var body []string
+	depth := 1
+	for _, line := range lines {
+		text := strings.TrimSpace(line.Text)
+		if strings.HasPrefix(text, "}") {
+			depth--
+		}
+		if depth == 0 {
+			return body, text == "}"
+		}
+		if strings.HasSuffix(text, "{") {
+			depth++
+		}
+		body = append(body, text)
+	}
+
+	return nil, false
 }
 
 // compareImplementations は、先頭の実装と一致しない `fence_for` を違反として返す。
@@ -112,29 +140,33 @@ func compareImplementations(implementations []implementation) []string {
 	return violations
 }
 
-// findFixedFences は、行末に固定長のフェンスがある `echo` の行を返す。`${` を含む行は除く。
-func findFixedFences(lines []string) []hit {
-	return findLines(lines, func(text string) bool {
-		return strings.HasPrefix(text, "echo ") && !strings.Contains(text, "${") && fixedFenceRe.MatchString(text)
+// findFixedFences は、`echo` か `printf` で固定長のフェンスを出力する行を返す。
+// フェンスより前に `${` がある行は、値を組み立てる行とみなして除く。
+func findFixedFences(script []workflow.TextLine) []workflow.TextLine {
+	return findLines(script, func(text string) bool {
+		at := fixedFenceRe.FindStringIndex(text)
+
+		return at != nil && printsRe.MatchString(text[:at[0]+1]) && !strings.Contains(text[:at[0]], "${")
 	})
 }
 
 // findInterpolatedSpans は、inline code span の中へ値を埋め込む行を返す。コメントの行は含めない。
-func findInterpolatedSpans(lines []string) []hit {
+func findInterpolatedSpans(lines []workflow.TextLine) []workflow.TextLine {
 	return findLines(lines, func(text string) bool {
 		return !strings.HasPrefix(text, "#") && interpolatedSpanRe.MatchString(text)
 	})
 }
 
-func findLines(lines []string, match func(text string) bool) []hit {
-	var hits []hit
-	for i, line := range lines {
-		if text := strings.TrimSpace(line); match(text) {
-			hits = append(hits, hit{line: i + 1, text: text})
+// findLines は、前後の空白を除いた中身が match を満たす行を、除いた形で返す。
+func findLines(lines []workflow.TextLine, match func(text string) bool) []workflow.TextLine {
+	var found []workflow.TextLine
+	for _, line := range lines {
+		if text := strings.TrimSpace(line.Text); match(text) {
+			found = append(found, workflow.TextLine{Number: line.Number, Text: text})
 		}
 	}
 
-	return hits
+	return found
 }
 
 // hasPassThroughCall は、本文をフェンスで囲ませずに渡す呼び出しがあるかを返す。
@@ -146,10 +178,8 @@ func hasPassThroughCall(file workflow.File) bool {
 	})
 }
 
-// fencesBody は、そのステップがアクションに本文を囲ませるかを返す。
-//
-// アクションが囲むのは、`details-summary` が空でないときだけ。式は空になるかを静的に決められないので、
-// 囲まれないものとして扱う。
+// fencesBody は、アクションが本文を囲むと、書かれた値だけから言い切れるステップかを返す。
+// アクションは `details-summary` が空なら囲まない。式は空になりうるので、言い切れないものとして扱う。
 func fencesBody(step workflow.Step) bool {
 	summary := step.Field("with").Field("details-summary").Text()
 

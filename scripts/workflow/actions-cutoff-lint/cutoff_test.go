@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"strings"
 	"testing"
 
@@ -13,7 +14,7 @@ import (
 const (
 	commentStep = "      - uses: ./.github/actions/upsert-pr-comment"
 	goodIf      = "        if: always()"
-	goodTitle   = "          title: ${{ steps.x.outputs.title || '## ⚠️ X: CUT OFF (no result produced)' }}"
+	goodTitle   = "          title: \"${{ steps.x.outputs.title || '## ⚠️ X: CUT OFF (no result produced)' }}\""
 )
 
 // healthy は、違反の出ない最小の workflow に extra の行を足した本文を返す。
@@ -68,10 +69,6 @@ func Test_scanWorkflow(t *testing.T) {
 
 			assert.Equal(t, scan{jobs: 1}, got)
 		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
 
 		t.Run("timeout-minutes の無いジョブをジョブ見出しの行で挙げる", func(t *testing.T) {
 			t.Parallel()
@@ -133,6 +130,16 @@ func Test_scanWorkflow(t *testing.T) {
 			assert.Equal(t, 6, got.findings[0].Line)
 			assert.Contains(t, got.findings[0].Message, "ジョブ `a` の ./.github/actions/upsert-pr-comment ステップの if: が打ち切りに到達しません")
 		})
+
+		t.Run("名前の後ろに uses: を書いた投稿ステップも検査する", func(t *testing.T) {
+			t.Parallel()
+
+			got := scanLines(t, "jobs:", "  a:", "    timeout-minutes: 10", "    steps:",
+				"      - name: Comment", "        uses: ./.github/actions/upsert-pr-comment")
+
+			assert.Equal(t, 1, got.steps)
+			assert.Len(t, got.findings, 2)
+		})
 	})
 }
 
@@ -156,10 +163,6 @@ func Test_checkCommentStep(t *testing.T) {
 
 			assert.Empty(t, got)
 		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
 
 		t.Run("if: の無いステップをステップ先頭の行で挙げる", func(t *testing.T) {
 			t.Parallel()
@@ -211,11 +214,11 @@ func Test_checkCommentStep(t *testing.T) {
 			assert.Contains(t, got[1].Message, "title: がありません")
 		})
 
-		t.Run("行末コメントの中の always() と CUT OFF を、値として数えない", func(t *testing.T) {
+		t.Run("行末コメントの中の always() と CUT OFF (no result produced) を、値として数えない", func(t *testing.T) {
 			t.Parallel()
 
 			got := checkCommentStep("w.yaml", "a", step(t,
-				commentStep, "        if: failure() # always()", "        with:", "          title: X # CUT OFF"))
+				commentStep, "        if: failure() # always()", "        with:", "          title: X # CUT OFF (no result produced)"))
 
 			require.Len(t, got, 2)
 			assert.Equal(t, 5, got[0].Line)
@@ -285,6 +288,12 @@ func Test_reachesCutOff(t *testing.T) {
 
 			assert.False(t, reachesCutOff("notalways()"))
 		})
+
+		t.Run("文字列の中の always() を、呼び出しと見なさない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, reachesCutOff("github.event_name == 'always()'"))
+		})
 	})
 }
 
@@ -310,6 +319,29 @@ func Test_hasCutOffHeading(t *testing.T) {
 			t.Parallel()
 
 			assert.False(t, hasCutOffHeading("## cut off"))
+		})
+
+		t.Run("CUT OFF だけの見出しは、アクションが後で消さないので認めない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, hasCutOffHeading("${{ steps.x.outputs.title || '## X: CUT OFF' }}"))
+		})
+	})
+}
+
+func Test_cutOffHeading(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("投稿のアクションが、打ち切りのコメントを見分ける文字列と同じ", func(t *testing.T) {
+			t.Parallel()
+
+			action, err := os.ReadFile("../../../.github/actions/upsert-pr-comment/action.yaml")
+			require.NoError(t, err)
+
+			assert.Contains(t, string(action), "headingLine.includes('"+cutOffHeading+"')")
 		})
 	})
 }

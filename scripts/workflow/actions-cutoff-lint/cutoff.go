@@ -9,7 +9,9 @@ import (
 	"go-boilerplate/scripts/lib/workflow"
 )
 
-const cutOffHeading = "CUT OFF"
+// cutOffHeading は、投稿のアクションが打ち切りのコメントを見分ける文字列。正本はアクションの側
+// （.github/actions/upsert-pr-comment/action.yaml）で、違う文字列の見出しは、後で成功しても消されない。
+const cutOffHeading = "CUT OFF (no result produced)"
 
 // GitHub Actions の関数名は大文字と小文字を区別しない。failure() は、打ち切られたとき false なので含めない。
 var reachesCutOffRe = regexp.MustCompile(
@@ -83,7 +85,7 @@ func checkCommentStep(file, jobID string, step workflow.Step) []lintreport.Findi
 }
 
 func reachesCutOff(condition string) bool {
-	return reachesCutOffRe.MatchString(condition)
+	return reachesCutOffRe.MatchString(workflow.ConditionCode(condition))
 }
 
 func hasCutOffHeading(title string) bool {

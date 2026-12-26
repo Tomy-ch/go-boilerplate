@@ -1,8 +1,10 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
+	"strings"
 
 	"go-boilerplate/scripts/lib/lintreport"
 	"go-boilerplate/scripts/lib/workflow"
@@ -10,12 +12,25 @@ import (
 
 const pullRequestEvent = "pull_request"
 
-var filterKeys = []string{"paths", "paths-ignore", "branches", "branches-ignore"}
+var (
+	filterKeys = []string{"paths", "paths-ignore", "branches", "branches-ignore"}
+	// defaultTypes は、`types` を書かないときに GitHub が使う種類。
+	defaultTypes = []string{"opened", "synchronize", "reopened"}
+	// requiredTypes のうち edited は、base の変更で起きる。起動しないと、変える前の base での成功が残る。
+	requiredTypes = []string{"opened", "synchronize", "reopened", "edited"}
+)
 
 // filter は `pull_request` に残った絞り込みのキーと、その行番号。
 type filter struct {
 	key  string
 	line int
+}
+
+// trigger は `pull_request` の起動条件。line は、types があればその行、無ければ `pull_request` の行。
+type trigger struct {
+	filters []filter
+	types   []string
+	line    int
 }
 
 // checkRequiredChecks は、必須の検査ごとに、報告する job の数と、その workflow の起動条件を調べる。
@@ -25,11 +40,20 @@ func checkRequiredChecks(contexts []string, files []workflow.File) []lintreport.
 
 	for _, file := range files {
 		for _, job := range file.Jobs {
-			if !slices.Contains(contexts, job.ID) {
+			context, fixed := contextOf(job)
+			if !slices.Contains(contexts, context) {
 				continue
 			}
-			reported[job.ID]++
-			findings = append(findings, checkTrigger(job.ID, file)...)
+			reported[context]++
+			if !fixed {
+				findings = append(findings, lintreport.Finding{
+					File: file.Path,
+					Line: job.Line,
+					Message: fmt.Sprintf("required context `%s` の job が報告する名前を決められません"+
+						"（name: の式、matrix、再利用 workflow の呼び出しは、報告する名前を変えます）", context),
+				})
+			}
+			findings = append(findings, checkTrigger(context, file)...)
 		}
 	}
 
@@ -38,7 +62,7 @@ func checkRequiredChecks(contexts []string, files []workflow.File) []lintreport.
 			findings = append(findings, lintreport.Finding{
 				File:    rulesetFile,
 				Line:    1,
-				Message: fmt.Sprintf("required context `%s` を報告する job は 1 件必要です（実際: %d）", context, count),
+				Message: fmt.Sprintf("required context `%s` を報告する job は 1 件必要です（実際: %d。job に name: があれば、id でなくその名前を報告します）", context, count),
 			})
 		}
 	}
@@ -46,12 +70,24 @@ func checkRequiredChecks(contexts []string, files []workflow.File) []lintreport.
 	return findings
 }
 
-// checkTrigger は、必須の検査を報告する workflow が `pull_request` で起動し、ブランチやパスで絞り込んでいないかを調べる。
+// contextOf は、job が検査の結果を報告する名前を返す。`name:` があればその値、無ければ id。
+// 実行するまで名前が決まらない書き方なら、id と false を返す。
+func contextOf(job workflow.Job) (string, bool) {
+	name := job.Field("name").Text()
+	if strings.Contains(name, "${{") || job.Field("strategy").Field("matrix").Exists() || job.Field("uses").Exists() {
+		return job.ID, false
+	}
+
+	return cmp.Or(name, job.ID), true
+}
+
+// checkTrigger は、必須の検査を報告する workflow が、PR の作成、更新、再開、base の変更のすべてで起動し、
+// ブランチやパスで絞り込んでいないかを調べる。
 //
 // 絞り込みで起動しなかった検査を、GitHub は「該当しない」ではなく「未報告」と読み、merge を止め続ける。
 // job の `if:` で飛ばしたものは成功として数える。
 func checkTrigger(context string, file workflow.File) []lintreport.Finding {
-	filters, ok := pullRequestFilters(file)
+	on, ok := pullRequestTrigger(file)
 	if !ok {
 		return []lintreport.Finding{{
 			File:    file.Path,
@@ -60,8 +96,8 @@ func checkTrigger(context string, file workflow.File) []lintreport.Finding {
 		}}
 	}
 
-	findings := make([]lintreport.Finding, 0, len(filters))
-	for _, f := range filters {
+	findings := make([]lintreport.Finding, 0, len(on.filters)+1)
+	for _, f := range on.filters {
 		findings = append(findings, lintreport.Finding{
 			File: file.Path,
 			Line: f.line,
@@ -70,23 +106,36 @@ func checkTrigger(context string, file workflow.File) []lintreport.Finding {
 		})
 	}
 
+	missing := slices.DeleteFunc(slices.Clone(requiredTypes), func(kind string) bool { return slices.Contains(on.types, kind) })
+	if len(missing) > 0 {
+		findings = append(findings, lintreport.Finding{
+			File: file.Path,
+			Line: on.line,
+			Message: fmt.Sprintf("required context `%s` の pull_request が %s で起動しません（types: [%s] と書いてください）",
+				context, strings.Join(missing, ", "), strings.Join(requiredTypes, ", ")),
+		})
+	}
+
 	return findings
 }
 
-// pullRequestFilters は `pull_request` に付いた絞り込みを、書かれた順に返す。トリガーが無ければ false を返す。
-func pullRequestFilters(file workflow.File) ([]filter, bool) {
+// pullRequestTrigger は `pull_request` の起動条件を返す。トリガーが無ければ false を返す。
+func pullRequestTrigger(file workflow.File) (trigger, bool) {
 	on := file.Root.Field("on")
 	if !slices.Contains(on.Names(), pullRequestEvent) {
-		return nil, false
+		return trigger{}, false
 	}
 
 	event := on.Field(pullRequestEvent)
-	var filters []filter
+	result := trigger{types: defaultTypes, line: cmp.Or(event.Line, on.Line)}
+	if types := event.Field("types"); types.Exists() {
+		result.types, result.line = types.Names(), types.Line
+	}
 	for _, key := range event.Names() {
 		if slices.Contains(filterKeys, key) {
-			filters = append(filters, filter{key: key, line: event.Field(key).Line})
+			result.filters = append(result.filters, filter{key: key, line: event.Field(key).Line})
 		}
 	}
 
-	return filters, true
+	return result, true
 }
