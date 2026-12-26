@@ -31,11 +31,11 @@ func Test_claudeEvents(t *testing.T) {
 			t.Parallel()
 
 			raw := decoded(t, object{
-				"type": "user", "sessionId": "s1", "gitBranch": "feature/x", "message": object{"content": "やって"},
+				"type": "user", "sessionId": "s1", "gitBranch": "feature/x", "cwd": "/repo", "message": object{"content": "やって"},
 			})
 
 			assert.Equal(t, []Event{{
-				Client: Claude, Kind: KindPrompt, At: 7, SessionID: new("s1"), Branch: new("feature/x"), Text: new("やって"),
+				Client: Claude, Kind: KindPrompt, At: 7, SessionID: new("s1"), Branch: new("feature/x"), Cwd: new("/repo"), Text: new("やって"),
 			}}, claudeEvents(raw, 7))
 		})
 
@@ -93,10 +93,10 @@ func Test_claudeEvents(t *testing.T) {
 			assert.Equal(t, []Kind{KindToolCall, KindSkillInvoke}, kindsOf(claudeEvents(raw, 0)))
 		})
 
-		t.Run("空文字のgitBranchと文字列でないsessionIdは持たない", func(t *testing.T) {
+		t.Run("空文字のgitBranchと、文字列でないsessionIdとcwdは持たない", func(t *testing.T) {
 			t.Parallel()
 
-			raw := decoded(t, object{"type": "user", "gitBranch": "", "sessionId": 1, "message": object{"content": "x"}})
+			raw := decoded(t, object{"type": "user", "gitBranch": "", "sessionId": 1, "cwd": nil, "message": object{"content": "x"}})
 
 			assert.Equal(t, []Event{{Client: Claude, Kind: KindPrompt, Text: new("x")}}, claudeEvents(raw, 0))
 		})

@@ -72,6 +72,19 @@ func TestCollect(t *testing.T) {
 			}, windows)
 		})
 
+		t.Run("打刻するスクリプトが書ける名前を、過不足なく読む", func(t *testing.T) {
+			t.Parallel()
+
+			script, err := os.ReadFile("../../../../.agents/closed-loop/marks.sh")
+			require.NoError(t, err)
+
+			_, rest, found := strings.Cut(string(script), "\nKNOWN_MARKS='")
+			require.True(t, found)
+
+			names, _, _ := strings.Cut(rest, "'")
+			assert.Equal(t, MarkOrder, strings.Fields(names))
+		})
+
 		t.Run("読めないファイルがあっても、同じ窓の残りとほかの窓は取り込む", func(t *testing.T) {
 			t.Parallel()
 

@@ -99,14 +99,11 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
-      - name: Setup mise and required tools
-        uses: ./.github/actions/setup-mise
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
-          tools: node npm:pnpm
-          github-token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Install the script tree for scripts/
-        run: pnpm install --dir scripts --frozen-lockfile
+          go-version-file: go.mod
+          cache: true
 
       # The report goes to the run summary rather than to an issue. It is a view over issues that
       # already exist, and writing it back as another issue would put it in the same list it
@@ -127,7 +124,7 @@ jobs:
             printf '%*s' "$len" '' | tr ' ' '\140'
           }
 
-          pnpm --dir scripts run tsx scripts/closed-loop/weekly \
+          go run ./scripts/agent/closed-loop weekly \
             ${FROM:+--from "${FROM}"} ${TO:+--to "${TO}"} > weekly.txt
 
           FENCE="$(fence_for weekly.txt)"

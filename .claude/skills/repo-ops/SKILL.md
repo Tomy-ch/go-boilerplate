@@ -317,9 +317,6 @@ what `scripts/node_modules` was installed under, every `pnpm run` against that t
 `minimumReleaseAgeExclude` or `overrides` entry is enough to trigger it, in whichever of the first
 two rows applies.
 
-The 1:1 test gate (`scripts/one-to-one.gate.test.ts`) checks only `scripts/`. If it reports a missing
-dependency, work through the same table.
-
 ```bash
 make tool-runners-build           # build go / node / python runners ahead of time (cached)
 make tool-runners-build-clean     # --no-cache --pull, for a change the image name does not cover
@@ -591,7 +588,7 @@ hotfix the base is a human decision, so pass it explicitly.
 <!-- sample-api:begin -->
 ## 99. `sample-removal-check` fails in CI
 
-`scripts/setup/remove-sample-api/sample-manifest.ts` declares every path that `make setup-remove-sample-api` <!-- skill-lint-ignore -->
+`scripts/setup/remove-sample-api/manifest.go` declares every path that `make setup-remove-sample-api` <!-- skill-lint-ignore -->
 deletes when a template user strips the sample APIs. Adding, moving, or renaming files under a sample
 domain (user / product / purchase / …) without registering them leaves dangling references after
 removal, which the CI job catches by actually performing the removal and then building, linting, and

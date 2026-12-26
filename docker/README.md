@@ -72,7 +72,6 @@ The app layer host ports are the ones a DB slot shifts (`8080+N` / `2010+N` / `2
 |`go_tool_runner`|`docker/tools/Dockerfile` (target: `go_tools`)|Go code generation / linting / security / documentation tools ([list](tools/README.md#go_tools))|
 |`node_tool_runner`|`docker/tools/Dockerfile` (target: `node_tools`)|OpenAPI bundling, Markdown / commit linting, script tests ([list](tools/README.md#node_tools))|
 |`python_tool_runner`|`docker/tools/Dockerfile` (target: `python_tools`)|SQL linting ([list](tools/README.md#python_tools))|
-|`er_diagram_generator`|`schemaspy/schemaspy`|ER diagram generation (SchemaSpy)|
 
 `make` names the images of the three `docker/tools` runners after their inputs, so checkouts do not replace each other's: [Image names](tools/README.md#image-names).
 
@@ -145,6 +144,10 @@ Development OIDC provider. Nothing is built here — the service runs the upstre
 - The issuer is derived from the `Host` of the request that minted the token, so nothing has to declare it here — a token taken through the published host port carries an `iss` matching `AUTH_ISSUER`. `docker-compose.attach.yaml` only has to pass the API the `AUTH_ISSUER` that `db-slot env` resolves for the slot's port
 - Signing keys are generated at startup rather than checked in, so tokens are not reproducible across restarts. Nothing depends on them being reproducible: the resource server resolves keys from the JWKS at runtime, and the fixed keys the JWKS rotation test needs are its own (`internal/integration/testdata/`)
 
+## schemacrawler
+
+Image that renders the database schema as one HTML page. It is not a compose service: `make gen-db-schema` (local, into the committed `docs/db-schema/`) and `make gen-db-schema-pages-ci` (GitHub Pages and the drift check) build it, then run it on the network of the database they read.
+
 ## database
 
 ### sql
@@ -154,15 +157,6 @@ Stores DB initialization SQL files.
 - Executed via `docker-entrypoint-initdb.d` on PostgreSQL container startup
 - Executed in order of filename numeric prefix (e.g., `001-...`, `002-...`)
 - DDL (table definitions) should not be placed here; use `database/migrations/` instead
-
-### schemaspy
-
-Connection configuration for the ER diagram generator (SchemaSpy).
-
-|File|Purpose|
-|---|---|
-|`schemaspy.properties`|Local environment (host: `database`)|
-|`schemaspy-ci.properties`|CI environment (host: `localhost`)|
 
 ### sqlfluff
 

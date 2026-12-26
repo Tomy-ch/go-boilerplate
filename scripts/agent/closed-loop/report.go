@@ -12,7 +12,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"go-boilerplate/pkg/xerrors"
 	"go-boilerplate/scripts/agent/closed-loop/event"
@@ -112,7 +111,7 @@ func sessionsText(sessions report.Sessions, declared int) string {
 	var b strings.Builder
 
 	summary, inputs := sessions.Summary, sessions.Inputs
-	fmt.Fprintf(&b, "期間 %s 〜 %s\n", utcDay(summary.Period.From), utcDay(summary.Period.To))
+	fmt.Fprintf(&b, "期間 %s 〜 %s (JST)\n", report.FormatDay(summary.Period.From), report.FormatDay(summary.Period.To))
 	b.WriteString(coverageText("claude", inputs.Claude))
 	b.WriteString(coverageText("codex", inputs.Codex))
 
@@ -138,10 +137,6 @@ func sessionsText(sessions report.Sessions, declared int) string {
 	}
 
 	return b.String()
-}
-
-func utcDay(epoch int64) string {
-	return time.Unix(epoch, 0).UTC().Format(time.DateOnly)
 }
 
 func coverageText(client string, c report.Coverage) string {

@@ -26,7 +26,7 @@ go run ./cmd/ db-slot require-owner >&2
 slot_env=$(go run ./cmd/ db-slot env)
 eval "$slot_env"
 slot_number=${APP_PROJECT#gobp-wt-}
-case "$slot_number" in ''|*[!0123456789]*) slot_number= ;; esac
+case "$slot_number" in ''|*[!0123456789]*) slot_number= ;; *) ;; esac
 if [ "$GOBP_GIT_CONTEXT" != linked-worktree ] || [ -z "$slot_number" ]; then
   printf '%s\n' '動作確認には DB スロットを取得した worktree が必要です。' >&2
   exit 1
@@ -49,10 +49,11 @@ case "$operation" in
   ps) exec docker ps --all --filter "label=com.docker.compose.project=$APP_PROJECT" ;;
   port) exec docker port "$APP_PROJECT-api_server-1" ;;
   logs) exec docker logs --tail 100 "$APP_PROJECT-api_server-1" ;;
+  *) ;;
 esac
 
 api_port=$(docker inspect --format '{{(index (index .NetworkSettings.Ports "8080/tcp") 0).HostPort}}' "$APP_PROJECT-api_server-1")
-case "$api_port" in ''|*[!0123456789]*) exit 1 ;; esac
+case "$api_port" in ''|*[!0123456789]*) exit 1 ;; *) ;; esac
 request_url="http://127.0.0.1:$api_port$1"
 trace_id=$(openssl rand -hex 16)
 parent_id=$(openssl rand -hex 8)
@@ -71,7 +72,7 @@ if [ -n "$subject" ]; then
   esac
   auth_port=${AUTH_ISSUER#http://localhost:}
   auth_port=${auth_port%/default}
-  case "$auth_port" in ''|*[!0123456789]*) exit 1 ;; esac
+  case "$auth_port" in ''|*[!0123456789]*) exit 1 ;; *) ;; esac
   response=$(local_http --fail --header "Host: localhost:$auth_port" \
     --data 'grant_type=password' --data 'client_id=go-boilerplate-client' \
     --data 'password=unused' --data-urlencode "username=$subject" \

@@ -17,10 +17,9 @@ The project generates several categories of artifacts from source:
 
 - **Go code**: OpenAPI server stubs, mocks, and embedded validation spec
   (`make gen-go-code`).
-- **Database artifacts**: sqlc type-safe query code, schema dump, merged DML
-  (`make gen-query` and related targets).
-- **Documentation**: OpenAPI HTML docs, ER diagram, test coverage HTML, godoc, portal
-  docs bundle.
+- **Database artifacts**: sqlc type-safe query code, schema dump, merged DML, the schema
+  page with its ER diagram (`make gen-query` and related targets).
+- **Documentation**: OpenAPI HTML docs, test coverage HTML, godoc, portal docs bundle.
 
 When a developer modifies a source (`.go`, `.sql`, OpenAPI definition) and forgets to
 regenerate, the committed generated files lag behind the source. Tests may still pass
@@ -50,9 +49,10 @@ inspect the diff. If generated files changed:
 - Exit non-zero unconditionally if any diff exists.
 
 **`gen-db-artifacts-check.yaml`**: Same pattern for database artifacts. Runs the full
-DB generation pipeline (migrate, dump schema, merge DML, regenerate sqlc, format),
-then checks for drift. Distinguishes between SQL source modified in the PR (developer
-forgot to commit) versus generator-side drift (sqlc version difference).
+DB generation pipeline (migrate, dump schema, render the schema page, merge DML,
+regenerate sqlc, format), then checks for drift. Distinguishes between a change to the
+SQL source or the generator in the PR (developer forgot to commit), a change to the
+generated output alone, and drift from outside the PR.
 
 Both workflows post a persistent upsert comment on the PR so the diagnosis is visible
 without reading workflow logs.
@@ -60,10 +60,10 @@ without reading workflow logs.
 ### 2. Release-branch auto-generation bot (`auto-generate-docs.yaml`)
 
 Triggered on every push to `release/**` branches (not PRs). Runs the full generation
-pipeline — OpenAPI bundle, docs, ER diagram, test coverage report, godoc, portal build
-— and if the result differs from HEAD, opens (or updates) a PR targeting the same
-release branch via `peter-evans/create-pull-request`. The PR is tagged `[skip ci]` on
-its commit message and is safe to auto-merge once CI passes.
+pipeline — OpenAPI bundle, docs, test coverage report, godoc, portal build — and if the
+result differs from HEAD, opens (or updates) a PR targeting the same release branch via
+`peter-evans/create-pull-request`. The PR is tagged `[skip ci]` on its commit message and
+is safe to auto-merge once CI passes.
 
 This centralises documentation generation to the release branch rather than requiring
 every developer to run the full pipeline locally, while ensuring generated docs are

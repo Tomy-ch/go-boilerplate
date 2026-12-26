@@ -21,5 +21,5 @@ closed-loop-send-dry:
 	@.agents/closed-loop/send.sh --dry-run
 
 closed-loop-weekly:
-	@scripts/node_modules/.bin/tsx scripts/closed-loop/weekly \
+	@go run ./scripts/agent/closed-loop weekly \
 		$(if $(FROM),--from $(FROM)) $(if $(TO),--to $(TO))

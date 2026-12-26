@@ -31,9 +31,11 @@ scripts/bin/
 
 # vitest のカバレッジ出力。各 vitest.config は reporter に html を含めていないが、
 # --coverage.reporter=html を直に指定した実行が生む書き出しをコミット対象から外す。
-# 裸の coverage/ は追跡・公開している docs/coverage/（Go 側）にも一致してしまうため、
-# パッケージごとに列挙する。
+# 裸の coverage/ は Go 側の docs/coverage/ にも一致してしまうため、パッケージごとに列挙する。
 scripts/coverage/
+
+# make gen-db-schema が途中で失敗したときに残る書きかけ。
+docs/db-schema/index.html.tmp
 
 docs/portal/dist/**
 # 生成した静的目次。deploy-docs.yaml が公開前に再生成する。
@@ -72,6 +74,7 @@ docs/portal/index.html
 /load-band
 /make-help
 /markdown-format-needed
+/marker-baseline
 /migration-lint
 /pin-actions
 /pin-images
@@ -85,6 +88,21 @@ docs/portal/index.html
 /realtime-reset
 /realtime-smoke
 /release
+# boilerplate-only:begin
+/remove-boilerplate-identity
+# boilerplate-only:end
+/remove-doc-language
+/remove-licensed-scanners
+# sample-api:begin
+/remove-sample-api
+# sample-api:end
+# setup-localize:begin
+/replace-app-metadata
+/replace-codeowners
+/replace-license-copyright
+/replace-module
+/replace-repository-reference
+# setup-localize:end
 /repo-setup
 /required-check-lint
 /semver
@@ -93,4 +111,13 @@ docs/portal/index.html
 /sync-versions
 /tool-cooldown
 /tool-image
+# sample-api:begin
+/verify-sample-removal
+# sample-api:end
+# setup-localize:begin
+/check-localized
+/verify-setup
+# setup-localize:end
+# sample-api:begin
 /withdrawal-archive-journey
+# sample-api:end

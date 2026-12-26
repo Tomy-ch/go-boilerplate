@@ -238,7 +238,7 @@ runtime cannot confirm. For an omitted or unavailable stage, record the reason. 
 separate entries.
 
 Store these planning-stage entries in a JSONL sidecar beside the run record so they can be counted
-without interpreting prose. Follow the [planning-stage record format](../../../scripts/closed-loop/plan-stage-usage.md).
+without interpreting prose. Follow the [planning-stage record format](../../../scripts/agent/plan-stage-usage/plan-stage-usage.md).
 The sidecar is where these entries live; do not write them into the run record a second time.
 
 Write the entry when the event happens, not in a batch at the end — a batch is exactly the thing a

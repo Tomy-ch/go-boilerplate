@@ -523,6 +523,20 @@ func Test_dbTest(t *testing.T) {
 	})
 }
 
+func Test_schemaGenDB(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("スロット番号からスキーマ生成用データベース名を組み立てる", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, "gen_schema_wt3", schemaGenDB(3))
+		})
+	})
+}
+
 func Test_serveProject(t *testing.T) {
 	t.Parallel()
 

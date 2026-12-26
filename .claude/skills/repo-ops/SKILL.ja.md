@@ -224,8 +224,6 @@ CI の失敗を再現するときは必ず full 設定を使う。
 
 `ERR_PNPM_VERIFY_DEPS_BEFORE_RUN` は、変更との関係が見えにくい症状である。`scripts/pnpm-workspace.yaml` は `verifyDepsBeforeRun: error` を設定しているため、その設定が `scripts/node_modules` を入れたときの設定と食い違うと、そのツリーでの `pnpm run` はすべて `[ERR_PNPM_VERIFY_DEPS_BEFORE_RUN] The value of the <setting> setting has changed` で落ちる。`minimumReleaseAgeExclude` や `overrides` のエントリを 1 行足すだけで、上の表の 1 行目か 2 行目の形で発火する。
 
-1:1 テストゲート（`scripts/one-to-one.gate.test.ts`）が検査するのは `scripts/` だけである。依存の欠落を報告したら、同じ表で確かめる。
-
 ```bash
 make tool-runners-build           # go / node / python ランナーを先に組んでおく（キャッシュ利用）
 make tool-runners-build-clean     # --no-cache --pull。イメージの名前に含まれない変化のとき
@@ -429,7 +427,7 @@ resolver で解き直し、人間が要るものだけを差し戻す。ベー�
 <!-- sample-api:begin -->
 ## 99. `sample-removal-check` が CI で落ちる
 
-`scripts/setup/remove-sample-api/sample-manifest.ts` は、テンプレート利用者がサンプル API を剥がすときに `make setup-remove-sample-api` が削除する全パスを宣言している。サンプルドメイン（user / product / purchase / …）配下でファイルを追加・移動・改名したのに登録しないと、削除後に参照が宙に浮く。CI はこれを、実際に削除を実行してから build / lint / test することで検出する。ローカルでは何も落ちない＝自分で走らせない限り CI 専用で見つかる。 <!-- skill-lint-ignore -->
+`scripts/setup/remove-sample-api/manifest.go` は、テンプレート利用者がサンプル API を剥がすときに `make setup-remove-sample-api` が削除する全パスを宣言している。サンプルドメイン（user / product / purchase / …）配下でファイルを追加・移動・改名したのに登録しないと、削除後に参照が宙に浮く。CI はこれを、実際に削除を実行してから build / lint / test することで検出する。ローカルでは何も落ちない＝自分で走らせない限り CI 専用で見つかる。 <!-- skill-lint-ignore -->
 
 サンプルドメインにファイルを足したら（handler / usecase / domain / repository / DML / migration / seed / spec / 統合テスト / サンプル専用の生成物）、該当ドメインのエントリにパスを追記する。共有ファイルに混ざった行はパスではなく `sample-api` マーカーコメントで囲って扱う。削除せずに影響だけ見るには:
 

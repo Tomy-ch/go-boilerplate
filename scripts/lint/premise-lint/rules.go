@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-// 空白の範囲は \s より広く、印を撤去する scripts/setup/lib/markers.ts と揃える。
+// 空白の範囲は \s より広く、印を撤去する scripts/setup/lib/markers と揃える。
 const spaceClass = `[\t-\r\x{FEFF}\p{Z}]`
 
 var (

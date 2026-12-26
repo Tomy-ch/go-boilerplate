@@ -24,7 +24,7 @@
 
 コメント形式は既存の `sample-api` マーカーに倣う（Markdown は `<!-- ... -->`、コードは `//` または `#`）ので、スキャナの形も同じで済む。ただし 2 つの名前空間は**互換ではなく**、同一パスで剥がしてはならない。発火する契機が違い（`boilerplate-only` はテンプレートのセットアップ時、`sample-api` はサンプル機能群の削除時）、作成先が片方だけを行うことは十分あり得る。
 
-除去は対象ファイルの一覧を持たず、**リポジトリを走査する**。一覧というものはその外側にマーカーを書けてしまい、しかもその失敗は無言である——パスは成功を報告し、前提は何も告げないまま作成先へ届く。除外されるのは依存の取得物と生成物だけで、[`scripts/setup/remove-boilerplate-identity/targets.ts`](../../scripts/setup/remove-boilerplate-identity/targets.ts) に宣言してある。
+除去は対象ファイルの一覧を持たず、**リポジトリを走査する**。一覧というものはその外側にマーカーを書けてしまい、しかもその失敗は無言である——パスは成功を報告し、前提は何も告げないまま作成先へ届く。除外されるのは依存の取得物と生成物だけで、[`scripts/setup/remove-boilerplate-identity/main.go`](../../scripts/setup/remove-boilerplate-identity/main.go) に宣言してある。
 
 ## 前提
 

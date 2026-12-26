@@ -13,7 +13,9 @@ var errGitCommonDir = xerrors.New("git の共通ディレクトリを確認で�
 // Records は、打刻と送出の状態の置き場です。
 type Records struct {
 	// Base は、信頼する起点です。
-	Base     string
+	Base string
+	// Dir は、下の置き場をすべて含むディレクトリです。
+	Dir      string
 	Marks    string
 	Attempts string
 	Lock     string
@@ -42,6 +44,7 @@ func RecordsIn(commonDir string) Records {
 
 	return Records{
 		Base:     commonDir,
+		Dir:      dir,
 		Marks:    filepath.Join(dir, "marks"),
 		Attempts: filepath.Join(dir, "send-attempts"),
 		Lock:     filepath.Join(dir, "send.flock"),

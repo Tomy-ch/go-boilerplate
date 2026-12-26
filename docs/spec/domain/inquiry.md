@@ -200,7 +200,7 @@ fields:
 - **エラー写像。** `ErrEmptyBody` / `ErrBodyTooLong` / `ErrInvalidAuthorKind` → 422、`apperror.ErrNotFound` → 404、
   `apperror.ErrConflict`（active な問い合わせの二重作成）→ 409、他者の問い合わせへのアクセス → 403（usecase 側の認可）。
 - **撤去範囲。** `docs/spec/{domain,usecase}/inquiry.md`、`internal/domain/inquiry`、対応する migration / DML /
-  usecase / handler は `sample-api` の撤去対象。`scripts/setup/remove-sample-api/sample-manifest.ts` への登録は Phase 9（feature adapter と最小 API）で
+  usecase / handler は `sample-api` の撤去対象。`scripts/setup/remove-sample-api/manifest.go` への登録は Phase 9（feature adapter と最小 API）で
   実施済み。Realtime Delivery 本体は
   残る（親 issue「sample 削除後の残存」）。
 

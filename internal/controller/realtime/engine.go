@@ -42,19 +42,21 @@ type Engine struct {
 	set         Settings
 }
 
+// EngineDeps は、Engine が必要とする依存です。
+type EngineDeps struct {
+	Sub         rt.InstanceSubscription
+	Reprovision Reprovisioner
+	Fanout      FanoutObserver
+	Wakeups     Waker
+	Revocations Revoker
+	Sleeper     clock.Sleeper
+	Logging     logging.Logger
+	Tracer      observability.TracerFactory
+	Metrics     *observability.RealtimeMetrics
+}
+
 // NewEngine は、consumer engine を生成します。
-func NewEngine(
-	sub rt.InstanceSubscription,
-	reprovision Reprovisioner,
-	fanout FanoutObserver,
-	wakeups Waker,
-	revocations Revoker,
-	sleeper clock.Sleeper,
-	log logging.Logger,
-	tf observability.TracerFactory,
-	metrics *observability.RealtimeMetrics,
-	set Settings,
-) *Engine {
+func NewEngine(deps EngineDeps, set Settings) *Engine {
 	if set.BatchSize <= 0 {
 		set.BatchSize = DefaultBatchSize
 	}
@@ -64,8 +66,16 @@ func NewEngine(
 	}
 
 	return &Engine{
-		sub: sub, reprovision: reprovision, fanout: fanout, wakeups: wakeups, revocations: revocations,
-		sleeper: sleeper, logging: log, tracer: tf.Controller(), metrics: metrics, set: set,
+		sub:         deps.Sub,
+		reprovision: deps.Reprovision,
+		fanout:      deps.Fanout,
+		wakeups:     deps.Wakeups,
+		revocations: deps.Revocations,
+		sleeper:     deps.Sleeper,
+		logging:     deps.Logging,
+		tracer:      deps.Tracer.Controller(),
+		metrics:     deps.Metrics,
+		set:         set,
 	}
 }
 

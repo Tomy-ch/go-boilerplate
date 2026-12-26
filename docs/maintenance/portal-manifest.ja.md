@@ -180,7 +180,7 @@ python3 -m http.server 8082 -d docs
 open http://localhost:8082/portal/
 ```
 
-`scripts/docs/portal` (`index`) が `docs.json` から静的目次を生成します。プレビューの更新には `make gen-portal-build` を実行します。公開時は `deploy-docs.yaml` が一時出力先に `db-schema/index.html`、ポータルの目次、旧 URL 用のガイドを生成します。`docs.json` はビルド中に目次の入力として使うだけで、公開しません。これらの出力は Git で追跡しません。
+`scripts/docs/portal` (`index`) が `docs.json` から静的目次を生成します。プレビューの更新には `make gen-portal-build` を実行します。公開時は `deploy-docs.yaml` が一時出力先に `db-schema/index.html`、ポータルの目次、旧 URL 用のガイドを生成します。`docs.json` はビルド中に目次の入力として使うだけで、公開しません。これらの出力のうち、`docs/db-schema/index.html` だけは Git でも追跡します。Pages が公開するのは、Pages が生成したほうです。
 
 ## 7. アンチパターン
 

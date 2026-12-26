@@ -88,7 +88,7 @@ usecase to derive the replay floor. Ticket TTL and lease heartbeat / expiry / cl
 ## Why a separate `SecretGenerator`
 
 `boundary/token` exists for the cart's session tracking and is removed together with the sample
-feature (`scripts/setup/remove-sample-api/sample-manifest.ts`). Realtime Delivery must compile and test
+feature (`scripts/setup/remove-sample-api/manifest.go`). Realtime Delivery must compile and test
 after that removal, so it carries its own randomness seam; the implementation lives in
 `internal/infrastructure/realtimesecret/`.
 

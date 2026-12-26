@@ -282,4 +282,5 @@ func (p *Pool) heldSlot() (int, bool) {
 
 func dbLocal(slot int) string      { return fmt.Sprintf("wt%d_local", slot) }
 func dbTest(slot int) string       { return fmt.Sprintf("wt%d_test", slot) }
+func schemaGenDB(slot int) string  { return fmt.Sprintf("%s_wt%d", defaultSchemaGenDB, slot) }
 func serveProject(slot int) string { return fmt.Sprintf("gobp-wt-%d", slot) }

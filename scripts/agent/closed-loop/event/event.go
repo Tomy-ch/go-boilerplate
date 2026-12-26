@@ -45,7 +45,9 @@ type Event struct {
 	At        int64
 	SessionID *string
 	Branch    *string
-	Skill     *string
+	// Cwd は、作業した場所です。Claude の記録だけが持ちます。
+	Cwd   *string
+	Skill *string
 	// OK は、KindToolResult の成否です。
 	OK *bool
 	// Text は、KindPrompt の本文です。Codex では、利用者の発話と確かめられる記録だけが持ちます。

@@ -62,7 +62,7 @@ accepted
 
 `docs/portal/manifest.yaml` はポータルの構造制御ファイルである。ソースファイルをポータルの宛先にマッピングし、ナビゲーション階層（グループ、セクション、サブグループ）を定義し、セクションの表示タイトルを制御する。人間が保守する。
 
-以下のディレクトリはジェネレーターによって予約されており、通常のドキュメントセクションとして使用できない: `docs/portal`、`docs/openapi`、`docs/coverage`、`docs/er-diagram`。
+以下のディレクトリはジェネレーターによって予約されており、通常のドキュメントセクションとして使用できない: `docs/portal`、`docs/openapi`、`docs/coverage`、`docs/db-schema`。
 
 ### 静的なドキュメント目次
 

@@ -56,7 +56,7 @@ Where each mechanism sits:
 | Release gates (`trivy-release-gate` / `osv-release-gate`) | Enforcement | Only on PRs into a deploy branch |
 | `dependency-review` | Enforcement | Evaluates only what the PR *adds* |
 | Secret scans (gitleaks / TruffleHog) | Enforcement | A committed secret is never an acceptable trade |
-| `zizmor` | Enforcement | High severity only; exceptions are file-scoped in `.github/zizmor.yml`. |
+| `zizmor` | Enforcement | High severity only; exceptions live in `.github/zizmor.yml`, file-scoped except for one audit disabled as a whole. |
 | Reporting scanners (`trivy-fs` / `osv-scanner` / `govulncheck` / CodeQL) | Detection | Findings reach code scanning and the PR, but do not block |
 | `bullfrog` (`egress-policy: block`, `enable-sudo: false`) | Enforcement | Refuses runner-host egress outside the job's allowed domains and IPs, and without sudo refuses privileged containers and host-path mounts; [custom Docker bridges bypassed the host filter in a hosted-runner probe](../../.github/workflows/README.md#runner-hardening). `trufflehog` alone stays on `audit`, and the jobs declared in the SSOT keep sudo |
 | `CODEOWNERS` | Enforcement | The review requirement behind "this decision belongs to a role" |
@@ -422,13 +422,17 @@ SessionStart hook, sends those excerpts from the window's verified Claude sessio
 external model without asking each time. `--no-summary` turns that off for a manual send or a
 retry; the hook has no such switch. The client runs outside the checkout, restricts normal customizations, tools and
 MCP, and filters candidates and output sections for secret patterns. Organization-managed settings
-may still apply. Before publication, URLs other than plain GitHub ones are omitted, and a section is
+may still apply. Before publication, URLs other than plain GitHub ones and the locations of local files are omitted, and a section is
 dropped when it repeats 40 consecutive characters of an excerpt, or the whole of a shorter one of at
 least 10. File paths, GitHub URLs, and short excerpts that are only a command do not count as
-quotation. Shorter quotations and paraphrases pass, and the pattern filter recognises credential shapes, not confidential meaning. Links to GitHub
+quotation. Shorter quotations and paraphrases pass, and the pattern filter recognises credential shapes, not confidential meaning. An option that carries a user name and password is refused whenever its value cannot be read plainly, even when it holds no secret. A local location is recognised by its form, so an unusual one can remain, and prose that follows it directly can be omitted with it. Links to GitHub
 threads are rewritten through `redirect.github.com`, and mentions are written so they notify nobody. An explicit preview displays the same reading
 locally without publishing. It also accepts a verified Codex session, whose excerpts then go to
 the same external model through the Claude CLI; default delivery never sends Codex excerpts. Update old checkouts to stop their old sender.
+
+Manual consolidation asks the same external model, under the same restrictions, to group the feedback
+issues. The title and body of every integration issue pass the same secret filter and rewriting before
+they are published. One that cannot be published stops the run before anything is written to GitHub.
 
 ## The developer endpoint
 

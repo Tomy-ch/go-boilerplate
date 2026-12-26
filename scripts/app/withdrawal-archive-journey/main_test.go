@@ -273,15 +273,14 @@ func Test_journey_request(t *testing.T) {
 		t.Parallel()
 		t.Run("対象パスへ指定メソッドと資格情報を渡す", func(t *testing.T) {
 			t.Parallel()
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			baseURL := apiStub(t, func(w http.ResponseWriter, r *http.Request) {
 				if r.Method != http.MethodDelete || r.URL.Path != "/users/test" || r.Header.Get("Authorization") != "Bearer fixture" {
 					w.WriteHeader(http.StatusBadRequest)
 					return
 				}
 				w.WriteHeader(http.StatusNoContent)
-			}))
-			t.Cleanup(server.Close)
-			j := &journey{baseURL: server.URL}
+			})
+			j := &journey{baseURL: baseURL}
 			status, err := j.request(t.Context(), http.MethodDelete, "/users/test", "fixture")
 			require.NoError(t, err)
 			assert.Equal(t, http.StatusNoContent, status)
@@ -326,12 +325,11 @@ esac`
 		t.Run("API が準備できなければ最後の応答を添えて失敗する", func(t *testing.T) {
 			t.Parallel()
 			api := &process{name: "api", done: make(chan struct{})}
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			baseURL := apiStub(t, func(w http.ResponseWriter, _ *http.Request) {
 				w.WriteHeader(http.StatusServiceUnavailable)
 				close(api.done)
-			}))
-			t.Cleanup(server.Close)
-			_, _, err := (&journey{baseURL: server.URL, processes: []*process{api}}).withdraw(t.Context())
+			})
+			_, _, err := (&journey{baseURL: baseURL, processes: []*process{api}}).withdraw(t.Context())
 			require.ErrorIs(t, err, errProcessExited)
 			require.ErrorContains(t, err, "HTTP 503")
 		})
@@ -371,7 +369,7 @@ esac`
 			state := filepath.Join(t.TempDir(), "withdrawal-state")
 			t.Setenv("JOURNEY_TEST_STATE", state)
 			t.Setenv("PATH", commandStubPath(t, "docker", "if [ -f \"$JOURNEY_TEST_STATE\" ]; then printf 'f|f\\n'; else printf 't|t\\n'; fi"))
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			baseURL := apiStub(t, func(w http.ResponseWriter, r *http.Request) {
 				switch {
 				case r.URL.Path == "/ready":
 					w.WriteHeader(http.StatusOK)
@@ -384,9 +382,8 @@ esac`
 					}
 					w.WriteHeader(http.StatusUnauthorized)
 				}
-			}))
-			t.Cleanup(server.Close)
-			j := &journey{baseURL: server.URL}
+			})
+			j := &journey{baseURL: baseURL}
 			_, _, err := j.withdraw(t.Context())
 			require.ErrorIs(t, err, errDeniedWithdrawalChangedState)
 		})
@@ -674,9 +671,21 @@ func stubCommand(t *testing.T, name, body string) string {
 	return path
 }
 
+// apiStub は、handler で応答するサーバを立て、その URL を返します。
+// keep-alive は無効にします。request が使う既定の接続はプロセスで共有され、並列のテストがサーバを閉じると
+// 待機中の接続も一緒に閉じられるためです。
+func apiStub(t *testing.T, handler http.HandlerFunc) string {
+	t.Helper()
+	server := httptest.NewUnstartedServer(handler)
+	server.Config.SetKeepAlivesEnabled(false)
+	server.Start()
+	t.Cleanup(server.Close)
+	return server.URL
+}
+
 func withdrawalAPI(t *testing.T, anonymous, authenticated int) string {
 	t.Helper()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return apiStub(t, func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/ready":
 			w.WriteHeader(http.StatusOK)
@@ -689,9 +698,7 @@ func withdrawalAPI(t *testing.T, anonymous, authenticated int) string {
 		default:
 			w.WriteHeader(http.StatusBadRequest)
 		}
-	}))
-	t.Cleanup(server.Close)
-	return server.URL
+	})
 }
 
 // stubJourney は、配送の本文を環境変数 JOURNEY_TEST_BODY から受け取ります。

@@ -16,7 +16,7 @@ accepted
 ローカル開発には複数の独立したサービスが必要である: ホットリロードとデバッガアクセスを持つ実行中の API サーバー、
 PostgreSQL データベース、オブザーバビリティスタック、ドキュメント閲覧、SQL エディター、コンテナ化されたコード生成ツールへのアクセス。
 これらのサービスはライフサイクルが異なり、同時にすべてが必要なわけではない——機能開発中のコントリビューターには
-ドキュメントビューアや ER ダイアグラムジェネレータが実行されている必要はない。
+ドキュメントビューアや SQL エディターが実行されている必要はない。
 
 ツール実行はマシン間で再現可能でなければならない（[ADR-0083](0083-containerized-pinned-toolchain.ja.md) 参照）。
 これはツールがホストで直接ではなくコンテナ内で実行されることを意味する。アプリケーションサービスとツールランナーの
@@ -53,7 +53,6 @@ observability スタックなしで DB に対して作業する用途。複数�
 | `go_tool_runner` | `go_tools` | oapi-codegen、mockgen、sqlc、migrate、trivy、hadolint など |
 | `node_tool_runner` | `node_tools` | redocly-cli、markdownlint-cli2、commitlint（＋ js-yaml 等のスクリプト依存） |
 | `python_tool_runner` | `python_tools` | sqlfluff |
-| `er_diagram_generator` | `schemaspy/schemaspy` イメージ | ER ダイアグラム生成 |
 
 ツールランナーは mise が `/root` 配下にインストールされているため root で実行する。バインドマウントされた
 出力は結果的に root 所有となるが、これはプロジェクト内の他の生成されたモックファイルと一致する受け入れ済みの動作である。

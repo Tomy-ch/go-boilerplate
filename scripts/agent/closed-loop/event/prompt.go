@@ -10,7 +10,7 @@ import (
 const commandMessageMark = "<command-message>"
 
 var (
-	// injectedMarkers は、isInjected が本文のどこにあっても注入とみなす目印。
+	// injectedMarkers は、IsInjected が本文のどこにあっても注入とみなす目印。
 	injectedMarkers = []string{
 		"<task-notification>",
 		"<local-command-caveat>",
@@ -31,7 +31,7 @@ var (
 )
 
 // IsHumanPrompt は、発話を人の発話として数えるかを返します。人の入力でないと記録された発話は除きます。人の入力と
-// 記録されていれば、本文が注入かコマンドの目印で始まるときだけ除きます。どちらとも記録が無ければ、isInjected が真に
+// 記録されていれば、本文が注入かコマンドの目印で始まるときだけ除きます。どちらとも記録が無ければ、IsInjected が真に
 // なる本文を除きます。本文の無い発話は、記録だけで決めます。
 func (e Event) IsHumanPrompt() bool {
 	if e.Kind != KindPrompt || (e.Human != nil && !*e.Human) {
@@ -43,14 +43,14 @@ func (e Event) IsHumanPrompt() bool {
 	}
 
 	if e.Human == nil {
-		return !isInjected(*e.Text)
+		return !IsInjected(*e.Text)
 	}
 
 	return !startsInjected(*e.Text)
 }
 
-// isInjected は、ハーネスが差し込んだ本文かどうかを返します。
-func isInjected(text string) bool {
+// IsInjected は、ハーネスが差し込んだ本文の目印があるかどうかを返します。目印には、先頭だけで見るものがあります。
+func IsInjected(text string) bool {
 	return hasAnyPrefix(trimStart(text), injectedPrefixes) ||
 		slices.ContainsFunc(injectedMarkers, func(marker string) bool { return strings.Contains(text, marker) })
 }

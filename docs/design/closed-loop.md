@@ -19,6 +19,10 @@ flowchart TB
     I --> A
 ```
 
+A window with no mark other than its opening and closing, and no observed activity, is not sent. An
+empty window sent to the issue tracker stays as noise that only a person can remove, while a window
+wrongly held back keeps its marks locally and still appears in the window report.
+
 ## Where each thing lives
 
 | Concern | Home | Why there |
@@ -118,7 +122,8 @@ Automatic and default manual delivery run that reading through the developer's o
 publish its prose and classification labels beside the deterministic observations. The selected
 excerpts go to the configured external model. A section that quotes one is dropped before
 publication, within the limits stated in [security.md](security.md#secrets), and
-`dropped_sections` counts them. When there is no reading, the
+`dropped_sections` counts every section withheld, whether for a quotation, a credential shape or having
+nothing left to publish. When there is no reading, the
 issue carries the observations alone, and `summary_state` says why:
 
 | `summary_state` | Meaning |
@@ -193,7 +198,9 @@ is the landing date. Issues closed for any other reason are not landings; the re
 separately. If a closed Issue has no close reason, the report fails instead of guessing.
 
 Consolidation gives every integration Issue at least one classification that its sources support,
-and creates none without one. Recurrence is compared per classification, so an Issue with two
+and creates none without one. It also creates none when any proposed title or description cannot be
+published ([security.md](security.md#secrets)), because closing the sources would then leave that
+concern recorded nowhere. Recurrence is compared per classification, so an Issue with two
 classifications counts under both. Older completed integration Issues without a classification
 cannot be compared until a person adds one, and the report shows how many there are. An added
 classification counts only when at least one of the original Issues has the same classification.

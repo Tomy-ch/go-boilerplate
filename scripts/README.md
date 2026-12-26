@@ -12,9 +12,8 @@ a list that grows.
 ## Directory Structure
 
 One directory per area, one directory per tool inside it, named after what the tool does; `lib/` holds
-what more than one tool needs. A tool that still sits directly under `scripts/` is listed in the
-`README.md` of the area it belongs to. Node configuration and the cross-package gates sit at the top
-level.
+what more than one tool needs. Node configuration sits at the top level, with the test of a Node program
+that lives outside `scripts/`.
 
 ## Areas
 
@@ -43,8 +42,8 @@ alike: the runner differs (`make go-test-scripts` vs. `make scripts-test`), the 
   files, prints, and sets an exit code, and the decision modules beside it. In Go that entry is
   `main` plus a `run` that takes its impure dependencies as arguments — the working directory, an
   HTTP client, the current time, a coverage total, a command runner — so the dispatch itself is
-  reachable from a test. In TypeScript it is `index.ts`, which holds no branch at all: what it may
-  not contain, and why, is declared in [`lib/untested-modules.ts`](lib/untested-modules.ts). A
+  reachable from a test. In TypeScript it is `index.ts`, and
+  [`vitest.config.mts`](vitest.config.mts) names each one that coverage leaves out. A
   module named there is claimed to hold no decision, so the claim has to stay true — when one of
   them turns out to own a rule (an ordering, a dry-run equivalence, a safety guard), it leaves the
   declaration rather than keeping the exemption.
@@ -92,19 +91,18 @@ alike: the runner differs (`make go-test-scripts` vs. `make scripts-test`), the 
 - The TypeScript scripts run through `tsx` and are type-checked with `tsc`; their dependencies are
   declared here (`package.json` + `pnpm-lock.yaml` + `pnpm-workspace.yaml`) and installed into
   `scripts/node_modules` by the `node_tool_runner` image build and by the CI jobs that need them
-  The ESLint parser and the 1:1 gate still depend on the classic TypeScript Compiler API.
+  The ESLint parser still depends on the classic TypeScript Compiler API.
   The `typescript-compiler` alias runs the native compiler for the standalone typecheck.
 - Every entry point is invoked as `pnpm --dir scripts <script>` rather than through
   `node_modules/.bin`, because `pnpm-workspace.yaml`'s `verifyDepsBeforeRun` only inspects the
   installed tree when a run goes through pnpm. The `tsx` entry returns to the repository root
   first: the scripts resolve their relative paths from there
-- Their decision logic lives beside each entry (`scripts/<tool>/*.ts`), in `scripts/lib/**` when it is
-  shared, separated from the CLI entry points on purpose: several of these scripts are gates, and a gate that stops inspecting reports
+- Their decision logic lives beside each entry (`scripts/<area>/<tool>/*.ts`), separated from the CLI entry points on purpose: these scripts are gates, and a gate that stops inspecting reports
   a clean run rather than an error. `make scripts-test` / `make scripts-typecheck` are what keep a
   silent no-op from passing for a pass, and CI runs them in `scripts-check.yaml`
 - Setup scripts run after the sample API (and parts of this tooling) has been removed, so they must
-  not rely on the rest of the tree still being there. `remove-sample-api.ts` deletes its own manifest
-  and marker logic, and `verify-sample-removal.ts` deletes itself, its decision module and that
+  not rely on the rest of the tree still being there. `remove-sample-api` deletes its own directory,
+  and `scripts/setup/lib` too once no other tool is left there, and `verify-sample-removal` deletes itself, its decision module and that
   module's test once the verification passes
 - Setup scripts are one-time use — run when creating a new project from the boilerplate
 - AI agents should not modify this directory unless explicitly instructed

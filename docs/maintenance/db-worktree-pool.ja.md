@@ -95,14 +95,14 @@ o11y は共有が利点になる（全 checkout のトレース / メトリク�
   注意。詳細は `env/README.md` の Changing the Timezone を参照。
 - **スキーマ安全性**: acquire は取得後に `wt<N>_local` / `wt<N>_test` を drop→migrate→seed で
   自ブランチのスキーマへ作り直す。別ブランチが使ったスロットを引き継いでも安全。
-- **スキーマ生成の隔離**: `make gen-query` の `dump-schema` は共有 `local` も自分の作業用データベースも
-  ダンプせず、使い捨てデータベース（`SCHEMA_GEN_DB` — スロット保持時は `gen_schema_wt<N>`、主 checkout は
-  `gen_schema`）を drop → 当該ブランチの migration で migrate-up してからダンプする。決定的なダンプには
+- **スキーマ生成の隔離**: `make gen-query` の `dump-schema` と `gen-db-schema` は共有 `local` も自分の作業用
+  データベースも読まず、使い捨てデータベース（`SCHEMA_GEN_DB` — スロット保持時は `gen_schema_wt<N>`、主 checkout は
+  `gen_schema`）を drop し、当該ブランチの migration から作り直して読む。決定的な出力には
   その直前の無条件な drop → migrate が要るが、それは作業用データベースへは打てない（`gen-query` の
   たびに seed が消え、起動中の `make serve` の足元からテーブルが消える）。使い捨てデータベースも他と
-  同じく所有者ごとに持つため、2 つの checkout が同時に `make gen-query` を走らせても同じデータベースを
+  同じく所有者ごとに持ち、名前も `make` の変数ではなく保持中のリースから決まるため、2 つの checkout が同時に `make gen-query` を走らせても同じデータベースを
   互いに作り直すことは無くなった。ローカル専用のガードで、CI は fresh な postgres service を migrate 済みに
-  して `dump-schema-ci` を直接呼ぶため本経路は通らない。
+  して `dump-schema-ci` と `gen-db-schema-pages-ci` を直接呼ぶため本経路は通らない。
 - **解放**: `slot-free` は、このスロットの app プロジェクト（`gobp-wt-N`）のコンテナを停止して
   から lease と `.gobp-db-slot` を削除する。データベースは warm 保持で次に貸す。
 - **stale 回収の安全化**: heartbeat が TTL（既定 1800 秒、`GOBP_DB_POOL_TTL`）超過したリースは acquire 時に
@@ -240,7 +240,7 @@ make slot-release    # app 停止+イメージ削除 → スロット解放 → 
   作り直す。test データベースには対になる store が無いため、その再作成に reset は付かない。
   衝突し得るのは固定の識別子を持つ stream だけで（subject ごとの stream は再 seed で新しい UUID に
   なる）、この失敗が当たり前ではなく紛らわしいものになっているのはそのためである。
-- `sql_editor` / `docs_server` / `er_diagram_generator` / `mock_auth_server` は、いずれも自前のデファクト
+- `sql_editor` / `docs_server` / `mock_auth_server` は、いずれも自前のデファクト
   ポートを持たないため `2000` 番台に置いている。規則とその帯が安全な理由は
   [`local-environment.ja.md`](local-environment.ja.md) にある。
 - `docker/`・`internal/cli/dbslot`・`.makefiles/` を含む配線のため、変更時はこのドキュメントも更新すること。

@@ -103,7 +103,7 @@ files to portal destinations, defines the navigation hierarchy (groups, sections
 subgroups), and controls section display titles. It is human-maintained.
 
 The following directories are reserved by the generator and cannot be used as normal
-documentation sections: `docs/portal`, `docs/openapi`, `docs/coverage`, `docs/er-diagram`.
+documentation sections: `docs/portal`, `docs/openapi`, `docs/coverage`, `docs/db-schema`.
 
 ### Static documentation index
 

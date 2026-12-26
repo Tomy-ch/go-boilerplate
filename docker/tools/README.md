@@ -41,7 +41,7 @@ Tools for OpenAPI document processing, linting and the TypeScript scripts:
 |`redocly-cli`|Bundle OpenAPI YAML (`$ref` resolution) and generate HTML docs|
 |`markdownlint-cli2`|Markdown linter for docs (`make md-lint`)|
 |`@commitlint/cli`|Commit-message linter (`make commitlint`, wired to the `commit-msg` hook)|
-|`js-yaml`|YAML processing for the scripts' tests|
+|`js-yaml`|YAML processing for the check that runs after the licensed scanners are removed|
 |`pnpm`|Install the locked dependencies for `scripts/` into `/app/scripts/node_modules`.|
 |`tsx`|Run the repository's TypeScript helper scripts (`scripts/**/*.ts`) without a build step|
 |`typescript`|Type check those scripts (`make scripts-typecheck`)|
