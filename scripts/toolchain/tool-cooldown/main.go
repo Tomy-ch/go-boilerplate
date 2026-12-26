@@ -25,6 +25,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -74,8 +75,8 @@ var (
 	errNoTools = xerrors.New("no tools declared")
 	// errNothingVerified は、対象のすべてで公開時刻を取得できなかったことを表すエラー。
 	errNothingVerified = xerrors.New("no publish time could be verified")
-	// errNoUpstream は、問い合わせたツールのすべてで上流を確認できなかったことを表すエラー。
-	errNoUpstream = xerrors.New("no upstream could be checked")
+	// errInconclusive は、確認できない上流が残り、更新が無いと言い切れないことを表すエラー。
+	errInconclusive = xerrors.New("updates could not be ruled out")
 	// errUnsupportedBackend は、公開時刻の取得経路を持たない backend を指すエラー。
 	errUnsupportedBackend = xerrors.New("no publish-time source for this backend")
 	// errNotFound は、上流がそのバージョンを知らない場合のエラー。
@@ -84,7 +85,9 @@ var (
 	errUpstreamStatus = xerrors.New("unexpected upstream status")
 	// errNoPublishTime は、上流の応答に公開時刻が無かった場合のエラー。
 	errNoPublishTime = xerrors.New("no publish time in the upstream response")
-	// errUnreadableLine は、mise の宣言ファイルに解釈できない行があった場合のエラー。
+	// errNoReleaseList は、上流の応答に版の一覧が無い場合のエラー。
+	errNoReleaseList = xerrors.New("no release list in the upstream response")
+	// errUnreadableLine は、宣言ファイルに解釈できない行があった場合のエラー。
 	errUnreadableLine = xerrors.New("unreadable declaration line")
 	// errBypassInvalidLine は、バイパス lockfile に解釈できない行があった場合のエラー。
 	errBypassInvalidLine = xerrors.New("invalid bypass line")
@@ -108,11 +111,16 @@ var (
 	sectionRe = regexp.MustCompile(`^\s*\[\s*([^\[\]]+?)\s*\]\s*(?:#.*)?$`)
 	// extrasRe は extras 表記（`graphifyy[sql]` の `[sql]`）。
 	extrasRe = regexp.MustCompile(`\[[^\]]*\]$`)
-	// pyRequirementRe は requirements の 1 行を名前（extras 込み）と版へ割る。`==` で固定された
-	// 行だけを読む。範囲指定は宣言としては版を決めておらず、cooldown を測る対象にならない。
+	// pyDeclarationRe は、`==` で版を 1 つに決めた宣言の行全体に一致し、名前（extras 込み）と版へ割る。
+	pyDeclarationRe = regexp.MustCompile(
+		`^([A-Za-z0-9][A-Za-z0-9._\-]*(?:\[[^\]]*\])?)\s*==\s*([A-Za-z0-9][A-Za-z0-9.\-+!]*[A-Za-z0-9]|[A-Za-z0-9])(?:\s+#.*)?$`,
+	)
+	// pyRequirementRe は、lockfile の固定の行を名前（extras 込み）と版へ割る。
 	pyRequirementRe = regexp.MustCompile(
 		`^([A-Za-z0-9][A-Za-z0-9._\-]*(?:\[[^\]]*\])?)\s*==\s*([A-Za-z0-9][A-Za-z0-9.\-+!]*)`,
 	)
+	// goVersionRe は、Go のモジュールの版（`v1.2.3`、`v1.2.3-rc.1`）の全体に一致する。
+	goVersionRe = regexp.MustCompile(`^v\d+\.\d+\.\d+(?:[-+][0-9A-Za-z\-]+(?:[.+][0-9A-Za-z\-]+)*)?$`)
 	// pyNameSepRe は PyPI の名前正規化（`-` `_` `.` の連続を `-` 1 つへ寄せる / PEP 503）。
 	pyNameSepRe = regexp.MustCompile(`[-_.]+`)
 	// bypassLineRe は `"key@version" = { expires = ..., issue = ..., reason = "..." }` を読む。
@@ -357,23 +365,31 @@ func parseToolLine(section, line string) (tool, bool) {
 	return tool{key: cmp.Or(m[1], m[2]), version: m[3]}, true
 }
 
-// parsePyRequirements は requirements の直接宣言を読む。キーは backend を明示した `pypi:` 付きに
-// 揃える。mise の宣言と同じ形にしておくと、窓の判定もバイパスのキーも経路で分かれずに済む。
+// parsePyRequirements は requirements の直接宣言を読み、キーに `pypi:` を付ける。`==` で版を 1 つに
+// 決めていない行があれば、読めた宣言とともに errUnreadableLine を返す。
 func parsePyRequirements(content []byte) ([]tool, error) {
-	var tools []tool
+	var (
+		tools      []tool
+		unreadable error
+	)
 	sc := bufio.NewScanner(strings.NewReader(string(content)))
-	for sc.Scan() {
+	for lineNo := 1; sc.Scan(); lineNo++ {
 		trimmed := strings.TrimSpace(sc.Text())
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
 			continue
 		}
-		m := pyRequirementRe.FindStringSubmatch(trimmed)
+		m := pyDeclarationRe.FindStringSubmatch(trimmed)
 		if m == nil {
+			hint := "宣言は <name>==<version> の形で、版を 1 つに決めて書いてください"
+			if strings.Contains(trimmed, ";") {
+				hint = "環境マーカーは扱えません。; から後ろを消してください"
+			}
+			unreadable = cmp.Or(unreadable, xerrors.Wrap(errUnreadableLine, fmt.Sprintf("%d 行目: %q（%s）", lineNo, trimmed, hint)))
 			continue
 		}
 		tools = append(tools, tool{key: "pypi:" + m[1], version: m[2]})
 	}
-	return tools, sc.Err()
+	return tools, cmp.Or(sc.Err(), unreadable)
 }
 
 // declarationPaths は宣言ファイルを列挙する。
@@ -399,7 +415,8 @@ func readDeclarations(paths []string) ([]declaration, error) {
 	return decls, nil
 }
 
-// readTools は paths の宣言ファイルからツールを読む。1 件も無ければ errNoTools を返す。
+// readTools は paths の宣言ファイルからツールを読む。全体で 1 件も無いか、宣言の無い python/*.in が
+// あれば errNoTools を返す。
 func readTools(paths []string) ([]tool, error) {
 	decls, err := readDeclarations(paths)
 	if err != nil {
@@ -412,6 +429,13 @@ func readTools(paths []string) ([]tool, error) {
 	if len(declared) == 0 {
 		return nil, xerrors.Wrap(errNoTools,
 			"❌ "+strings.Join(paths, ", ")+" からツールを 1 件も読めません。[tools] の宣言が在るかを確かめてください")
+	}
+	for _, d := range decls {
+		isDeclaredHere := func(t tool) bool { return t.file == d.path }
+		if !d.isMise() && !slices.ContainsFunc(declared, isDeclaredHere) {
+			return nil, xerrors.Wrap(errNoTools,
+				"❌ "+d.path+" に宣言がありません。<name>==<version> を書くか、使わないなら .txt とともに消してください")
+		}
 	}
 
 	return declared, nil
@@ -830,17 +854,17 @@ func githubReleaseAt(ctx context.Context, client *http.Client, repo, version str
 }
 
 // goModuleAt は module proxy の .info を返す。mise の go backend はパッケージパスを受けるが
-// proxy が知るのはモジュールパスなので、解決するまで末尾要素を落としながら遡る。
+// proxy が知るのはモジュールパスなので、解決するまで末尾要素を落としながら遡る。遡るのは、proxy が
+// そのパスを知らなかったときだけ。
 func goModuleAt(ctx context.Context, client *http.Client, pkg, version string) (time.Time, error) {
-	var body struct {
-		//nolint:tagliatelle // module proxy の応答フィールド名
-		Time time.Time `json:"Time"`
-	}
 	var lastErr error
 	for path := pkg; strings.Contains(path, "/"); path = path[:strings.LastIndex(path, "/")] {
-		err := getJSON(ctx, client, goProxyBase+escapeModulePath(path)+"/@v/v"+version+".info", &body)
+		at, err := goModuleInfo(ctx, client, path, version)
 		if err == nil {
-			return body.Time, nil
+			return at, nil
+		}
+		if !xerrors.Is(err, errNotFound) {
+			return time.Time{}, err
 		}
 		lastErr = err
 	}
@@ -851,6 +875,22 @@ func goModuleAt(ctx context.Context, client *http.Client, pkg, version string) (
 		return time.Time{}, xerrors.Wrap(errNotFound, pkg+"@"+version)
 	}
 	return time.Time{}, lastErr
+}
+
+// goModuleInfo は、モジュールパスが path の版の公開時刻を返す。
+func goModuleInfo(ctx context.Context, client *http.Client, path, version string) (time.Time, error) {
+	var body struct {
+		//nolint:tagliatelle // module proxy の応答フィールド名
+		Time time.Time `json:"Time"`
+	}
+	url := goProxyBase + escapeModulePath(path) + "/@v/v" + version + ".info"
+	if err := getJSON(ctx, client, url, &body); err != nil {
+		return time.Time{}, err
+	}
+	if body.Time.IsZero() {
+		return time.Time{}, xerrors.Wrap(errNoPublishTime, url)
+	}
+	return body.Time, nil
 }
 
 // escapeModulePath は module path を proxy のパス表記へ変換する。proxy は大文字を `!` + 小文字で

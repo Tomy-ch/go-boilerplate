@@ -18,10 +18,10 @@ GRAPHIFY_BRANCH ?=
 
 graphify-source-branch graphify-fetch: export GRAPHIFY_BRANCH := $(GRAPHIFY_BRANCH)
 graphify-source-branch:
-	@go run ./scripts/graphify-share resolve
+	@go run ./scripts/agent/graphify-share resolve
 
 graphify-fetch:
-	@go run ./scripts/graphify-share fetch
+	@go run ./scripts/agent/graphify-share fetch
 
 graphify-install:
 	@bash .claude/scripts/bootstrap-external-skills.sh
@@ -38,7 +38,7 @@ graphify-query:
 		echo '固定版の Graphify がありません。`make graphify-install` で入ります' >&2; \
 		exit 1; \
 	fi; \
-	PATH="$$bin:$$PATH" go run ./scripts/graphify-share query
+	PATH="$$bin:$$PATH" go run ./scripts/agent/graphify-share query
 
 graphify-update:
 	@docker compose run --rm python_tool_runner make graphify-update-ci
@@ -52,13 +52,13 @@ graphify-export:
 	@docker compose run --rm go_tool_runner make graphify-export-ci
 
 graphify-export-ci:
-	@go run ./scripts/graphify-export graphify-out/graph.json graphify-out
+	@go run ./scripts/agent/graphify-export graphify-out/graph.json graphify-out
 
 # 検査対象は git の index でツールチェーンではないため、ホストで走らせる。
 graphify-check:
-	@go run ./scripts/graphify-check $(if $(SPEC),-spec $(SPEC))
+	@go run ./scripts/agent/graphify-check $(if $(SPEC),-spec $(SPEC))
 
 # 抽出しないこのターゲットを graphify-extract と名付けないこと。意味論抽出は make から起動できず
 # （アシスタントの `/graphify --update`）、正規の経路と手順は .makefiles/README.md にある。
 graphify-pending:
-	@go run ./scripts/graphify-pending -threshold $(GRAPHIFY_PENDING_THRESHOLD) $(GRAPHIFY_PENDING_ARGS)
+	@go run ./scripts/agent/graphify-pending -threshold $(GRAPHIFY_PENDING_THRESHOLD) $(GRAPHIFY_PENDING_ARGS)

@@ -18,6 +18,9 @@ import (
 	"go-boilerplate/pkg/xerrors"
 )
 
+// repositoryRoot は、このパッケージのフォルダから見たリポジトリの直下。
+const repositoryRoot = "../../.."
+
 func Test_runShare(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Run("fetchは飛ばしたrunと取得したグラフの鮮度を出す", func(t *testing.T) {
@@ -1150,10 +1153,10 @@ func TestGraphifySourceMake(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	makefile, err := filepath.Abs(filepath.Join("..", "..", ".makefiles", "graphify", "export.mk"))
+	makefile, err := filepath.Abs(filepath.Join(repositoryRoot, ".makefiles", "graphify", "export.mk"))
 	require.NoError(t, err)
 	require.NoError(t, os.Symlink("/bin/sh", filepath.Join(dir, "go")))
-	stub := "[ \"$*\" = './scripts/graphify-share resolve' ] || exit 2\n" +
+	stub := "[ \"$*\" = './scripts/agent/graphify-share resolve' ] || exit 2\n" +
 		"printf '%s\\n' \"$GRAPHIFY_BRANCH\"\n"
 	testShareFile(t, dir, "run", stub)
 
@@ -1181,12 +1184,12 @@ func TestGraphifyMakefileOrder(t *testing.T) {
 		t.Parallel()
 		t.Run("問いを固定するファイルをほかのファイルより先に読む", func(t *testing.T) {
 			t.Parallel()
-			raw, err := os.ReadFile(filepath.Join("..", "..", "makefile"))
+			raw, err := os.ReadFile(filepath.Join(repositoryRoot, "makefile"))
 			require.NoError(t, err)
 			before, _, found := strings.Cut(string(raw), "\ninclude .makefiles/graphify/export.mk\n")
 			require.True(t, found)
 			assert.NotRegexp(t, `(?m)^[ \t]*-?s?include\b`, before)
-			raw, err = os.ReadFile(filepath.Join("..", "..", ".makefiles", "graphify", "export.mk"))
+			raw, err = os.ReadFile(filepath.Join(repositoryRoot, ".makefiles", "graphify", "export.mk"))
 			require.NoError(t, err)
 			beforePin, _, found := strings.Cut(string(raw), "\noverride Q := $(value Q)\n")
 			require.True(t, found)
@@ -1199,7 +1202,7 @@ func TestGraphifyMakefileOrder(t *testing.T) {
 func TestGraphifyInstallMake(t *testing.T) {
 	t.Parallel()
 
-	makefile, err := filepath.Abs(filepath.Join("..", "..", ".makefiles", "graphify", "export.mk"))
+	makefile, err := filepath.Abs(filepath.Join(repositoryRoot, ".makefiles", "graphify", "export.mk"))
 	require.NoError(t, err)
 	install := func(t *testing.T, script string) (string, error) {
 		t.Helper()
@@ -1225,9 +1228,10 @@ func TestGraphifyInstallMake(t *testing.T) {
 		t.Parallel()
 		t.Run("スクリプトが失敗すれば失敗する", func(t *testing.T) {
 			t.Parallel()
-			_, err := install(t, "exit 3\n")
+			out, err := install(t, "echo called\nexit 3\n")
 			var exitErr *exec.ExitError
 			require.ErrorAs(t, err, &exitErr)
+			assert.Equal(t, "called\n", out)
 		})
 	})
 }
@@ -1235,14 +1239,14 @@ func TestGraphifyInstallMake(t *testing.T) {
 func TestGraphifyQueryMake(t *testing.T) {
 	t.Parallel()
 
-	makefile, err := filepath.Abs(filepath.Join("..", "..", ".makefiles", "graphify", "export.mk"))
+	makefile, err := filepath.Abs(filepath.Join(repositoryRoot, ".makefiles", "graphify", "export.mk"))
 	require.NoError(t, err)
 	question := `$(shell touch expanded) $(touch expanded) "引用" 'x' \ $HOME $$ #c`
 	command := func(t *testing.T, args, env []string) *exec.Cmd {
 		t.Helper()
 		dir := t.TempDir()
 		require.NoError(t, os.Symlink("/bin/sh", filepath.Join(dir, "go")))
-		testShareFile(t, dir, "run", "[ \"$*\" = './scripts/graphify-share query' ] || exit 2\n"+
+		testShareFile(t, dir, "run", "[ \"$*\" = './scripts/agent/graphify-share query' ] || exit 2\n"+
 			"printf '%s\\n%s\\n%s\\n' \"$Q\" \"$GRAPH\" \"${PATH%%:*}\"\n")
 		//nolint:gosec // このリポジトリの固定 Makefile と固定ターゲットをテストします。
 		cmd := exec.CommandContext(t.Context(), "make",

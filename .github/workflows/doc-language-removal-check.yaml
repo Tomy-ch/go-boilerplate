@@ -23,10 +23,8 @@ on:
       - production
     paths:
       - '.github/workflows/doc-language-removal-check.yaml'
-      - 'scripts/setup/remove-doc-language/**'
-      - 'scripts/setup/remove-boilerplate-identity/**'
+      - 'scripts/setup/**'
       - 'scripts/lint/**'
-      - 'scripts/setup/lib/**'
       - 'scripts/package.json'
       - 'scripts/pnpm-lock.yaml'
       - '.makefiles/**'
@@ -44,10 +42,8 @@ on:
       - 'mise.toml'
       - 'mise.tool.toml'
       - '.github/workflows/doc-language-removal-check.yaml'
-      - 'scripts/setup/remove-doc-language/**'
-      - 'scripts/setup/remove-boilerplate-identity/**'
+      - 'scripts/setup/**'
       - 'scripts/lint/**'
-      - 'scripts/setup/lib/**'
       - 'scripts/package.json'
       - 'scripts/pnpm-lock.yaml'
       - '.makefiles/**'

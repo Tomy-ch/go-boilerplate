@@ -66,7 +66,7 @@ cancellation `ErrCanceled`).
 
 ## Emulator compatibility (`local/`)
 
-`make realtime-smoke` against GoAWS v0.5.4 (`scripts/realtime-smoke`) showed that fan-out, the
+`make realtime-smoke` against GoAWS v0.5.4 (`scripts/app/realtime-smoke`) showed that fan-out, the
 lifecycle API, the `type` attribute and `ListSubscriptionsByTopic` are wire-compatible, and that four
 queue attributes are not: `Policy` is refused (`InvalidParameterValue`), `RedrivePolicy` is accepted
 but afterwards a received message can no longer be deleted, and `SqsManagedSseEnabled` /
