@@ -1,16 +1,46 @@
-// Package cliargs は、初期設定の道具の引数を読む。
+// Package cliargs は、初期設定の道具の入口と、引数の読み取りを持つ。
 package cliargs
 
 import (
 	"flag"
 	"fmt"
 	"io"
+	"os"
 
 	"go-boilerplate/pkg/xerrors"
+	"go-boilerplate/scripts/lib/reporoot"
 )
 
 // ErrCount は、位置引数の数が合わないことを表す。
 var ErrCount = xerrors.New("引数の数が合いません")
+
+// Tool は、道具の本体。root はリポジトリのルートの絶対パス。
+type Tool func(root string, args []string, stdout, stderr io.Writer) error
+
+// Main は、作業ディレクトリを含むリポジトリに対して tool を走らせ、終了コードを返す。
+func Main(tool Tool, args []string, stdout, stderr io.Writer) int {
+	root, err := currentRoot()
+	if err == nil {
+		err = tool(root, args, stdout, stderr)
+	}
+
+	if err == nil || xerrors.Is(err, flag.ErrHelp) {
+		return 0
+	}
+
+	_, _ = fmt.Fprintf(stderr, "エラー: %v\n", err)
+
+	return 1
+}
+
+func currentRoot() (string, error) {
+	dir, err := os.Getwd()
+	if err != nil {
+		return "", xerrors.Wrap(err, "作業ディレクトリが分かりません")
+	}
+
+	return reporoot.From(dir)
+}
 
 // New は、--dry-run を備えたフラグの組を返す。使い方と誤りは output へ書く。
 func New(name string, output io.Writer) (*flag.FlagSet, *bool) {

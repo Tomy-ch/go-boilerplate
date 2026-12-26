@@ -1,0 +1,64 @@
+package textline
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+)
+
+func Test_Replace(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("prefix で始まる行だけを差し替える", func(t *testing.T) {
+			t.Parallel()
+
+			got, found := Replace("DB_HOST=db\nAPP_NAME=old\nDB_PORT=5432\n", "APP_NAME=", "APP_NAME=new")
+			assert.True(t, found)
+			assert.Equal(t, "DB_HOST=db\nAPP_NAME=new\nDB_PORT=5432\n", got)
+		})
+
+		t.Run("最初の行と、改行で終わらない最後の行も差し替える", func(t *testing.T) {
+			t.Parallel()
+
+			got, found := Replace("# old", "# ", "# new")
+			assert.True(t, found)
+			assert.Equal(t, "# new", got)
+		})
+
+		t.Run("2 つ目以降の一致は変えない", func(t *testing.T) {
+			t.Parallel()
+
+			got, _ := Replace("# a\n# b\n", "# ", "# c")
+			assert.Equal(t, "# c\n# b\n", got)
+		})
+
+		t.Run("行の終わりの CR を残す", func(t *testing.T) {
+			t.Parallel()
+
+			got, _ := Replace("# a\r\nb\r\n", "# ", "# c")
+			assert.Equal(t, "# c\r\nb\r\n", got)
+		})
+
+		t.Run("置換の記号に見える値をそのまま書く", func(t *testing.T) {
+			t.Parallel()
+
+			got, _ := Replace("# a\n", "# ", "# $&${1}$1")
+			assert.Equal(t, "# $&${1}$1\n", got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("行の途中の一致は差し替えない", func(t *testing.T) {
+			t.Parallel()
+
+			got, found := Replace("MOCK_APP_NAME=mock\n", "APP_NAME=", "APP_NAME=new")
+			assert.False(t, found)
+			assert.Equal(t, "MOCK_APP_NAME=mock\n", got)
+		})
+	})
+}

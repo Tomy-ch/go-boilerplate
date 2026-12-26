@@ -4,11 +4,89 @@ import (
 	"bytes"
 	"flag"
 	"io"
+	"os"
 	"testing"
+
+	"go-boilerplate/pkg/xerrors"
+	"go-boilerplate/scripts/lib/reporoot"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func Test_Main(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("リポジトリのルートと引数と出力を渡し、0 を返す", func(t *testing.T) {
+			t.Parallel()
+
+			want, err := currentRoot()
+			require.NoError(t, err)
+
+			var stdout, stderr bytes.Buffer
+
+			code := Main(func(root string, args []string, out, _ io.Writer) error {
+				assert.Equal(t, want, root)
+				assert.Equal(t, []string{"a", "--b"}, args)
+
+				_, err := io.WriteString(out, "結果")
+
+				return err
+			}, []string{"a", "--b"}, &stdout, &stderr)
+			assert.Zero(t, code)
+			assert.Equal(t, "結果", stdout.String())
+			assert.Empty(t, stderr.String())
+		})
+
+		t.Run("使い方を求められたときは、誤りにしない", func(t *testing.T) {
+			t.Parallel()
+
+			var stderr bytes.Buffer
+
+			code := Main(func(string, []string, io.Writer, io.Writer) error { return flag.ErrHelp }, nil, io.Discard, &stderr)
+			assert.Zero(t, code)
+			assert.Empty(t, stderr.String())
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("失敗の理由を書き、1 を返す", func(t *testing.T) {
+			t.Parallel()
+
+			var stderr bytes.Buffer
+
+			code := Main(func(string, []string, io.Writer, io.Writer) error { return xerrors.New("理由") }, nil, io.Discard, &stderr)
+			assert.Equal(t, 1, code)
+			assert.Contains(t, stderr.String(), "エラー: 理由")
+		})
+	})
+}
+
+func Test_currentRoot(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("作業ディレクトリを含むリポジトリのルートを返す", func(t *testing.T) {
+			t.Parallel()
+
+			dir, err := os.Getwd()
+			require.NoError(t, err)
+			want, err := reporoot.From(dir)
+			require.NoError(t, err)
+
+			got, err := currentRoot()
+			require.NoError(t, err)
+			assert.Equal(t, want, got)
+		})
+	})
+}
 
 func Test_New(t *testing.T) {
 	t.Parallel()
