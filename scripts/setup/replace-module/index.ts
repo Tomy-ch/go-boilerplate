@@ -94,7 +94,7 @@ program
 補足:
   Go モジュール名は go-boilerplate のような単純なプロジェクト名を想定しています。
   docs 配下・scripts/setup・生成物 (*.gen.go, *.sql.go, mock ファイル, openapi/openapi.gen.yaml) は対象外です。
-  生成物は置換後に make gen-api で再生成してください。`,
+  生成物は置換後に make gen-api と make gen-sqlc で再生成してください。`,
   )
   .action((oldModule: string, newModule: string, options: SetupOptions) => {
     try {
