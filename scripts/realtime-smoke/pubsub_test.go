@@ -112,7 +112,7 @@ func Test_runPubSub(t *testing.T) {
 
 		runPubSub(ctx, s.sns, s.sqs, s.names, s.n, false, &recorder{})
 
-		assert.Contains(t, f.called(), "DeleteQueue")
+		assert.Equal(t, 2, countOf(f.called(), "DeleteQueue"), "G4b の 1 回と後片付けの 1 回")
 		assert.Contains(t, f.called(), "DeleteTopic")
 	})
 }

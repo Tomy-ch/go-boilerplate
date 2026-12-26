@@ -1067,6 +1067,7 @@ func Test_writeBundles(t *testing.T) {
 			writeArtifactTestFile(t, source, "cache/semantic/p"+testArtifactPin+"/"+strings.Repeat("a", 64)+".json", "{}")
 			p, err := validateDownloadedArtifact(source, seedGraphArtifact, testArtifactRepo, item)
 			require.NoError(t, err)
+			p.SemanticCommit, p.SemanticDiffBaseCommit = &item.Commit, &item.Commit
 
 			require.NoError(t, writeBundles(source, destination, p))
 

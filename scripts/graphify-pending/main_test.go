@@ -863,6 +863,7 @@ func Test_report(t *testing.T) {
 		t.Run("閾値ちょうどでも警告を付ける", func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "summary.md")
 			t.Setenv("GITHUB_STEP_SUMMARY", path)
+			t.Setenv("GITHUB_OUTPUT", "")
 
 			require.NoError(t, report(true, 1, 20, 20, []pending{{path: "a.md", changed: 20}}))
 
