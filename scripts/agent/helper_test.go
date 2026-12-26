@@ -12,10 +12,17 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+
+	"go-boilerplate/pkg/xerrors"
 )
 
-// commandTimeout は、テストが起動するコマンド 1 つにかける時間の上限。
-const commandTimeout = time.Minute
+const (
+	// commandTimeout は、テストが起動するコマンド 1 つにかける時間の上限。
+	commandTimeout = time.Minute
+
+	// outputGrace は、コマンドが終わった後に、出力を開いたままの子孫を待つ時間の上限。
+	outputGrace = 10 * time.Second
+)
 
 // invocation は、起動するコマンドとその環境。
 type invocation struct {
@@ -33,7 +40,8 @@ type result struct {
 	stderr string
 }
 
-// execute は、コマンドの出力と終了コードを返します。起動できないか、ctx が終わったか、時間切れのときだけエラーを返します。
+// execute は、コマンドの出力と終了コードを返します。起動できないか、ctx が終わったか、時間切れか、子孫が出力を
+// 閉じないときだけエラーを返します。
 func (i invocation) execute(ctx context.Context) (result, error) {
 	ctx, cancel := context.WithTimeout(ctx, commandTimeout)
 	defer cancel()
@@ -46,13 +54,16 @@ func (i invocation) execute(ctx context.Context) (result, error) {
 	cmd.Stdin = strings.NewReader(i.stdin)
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
+	cmd.WaitDelay = outputGrace
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
 
 	err := cmd.Run()
 	if ctx.Err() != nil {
 		return result{}, ctx.Err()
 	}
 
-	if cmd.ProcessState == nil {
+	if cmd.ProcessState == nil || xerrors.Is(err, exec.ErrWaitDelay) {
 		return result{}, err
 	}
 

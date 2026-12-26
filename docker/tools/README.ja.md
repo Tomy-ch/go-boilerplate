@@ -41,7 +41,7 @@ OpenAPI ドキュメントの処理、lint、TypeScript のスクリプト用の
 |`redocly-cli`|OpenAPI YAML のバンドル（`$ref` 解決）と HTML ドキュメント生成|
 |`markdownlint-cli2`|ドキュメント用の Markdown リンター（`make md-lint`）|
 |`@commitlint/cli`|コミットメッセージのリンター（`make commitlint`。`commit-msg` フックに配線）|
-|`js-yaml`|スクリプトのテスト用の YAML 処理|
+|`js-yaml`|資格情報や課金の要るスキャナを撤去した後の検査が使う YAML 処理|
 |`pnpm`|`scripts/` のロックファイルに従って依存パッケージを `/app/scripts/node_modules` にインストールする。|
 |`tsx`|リポジトリの TypeScript 補助スクリプト（`scripts/**/*.ts`）をビルドなしで実行する|
 |`typescript`|その型検査（`make scripts-typecheck`）|

@@ -292,9 +292,11 @@ func Test_retire(t *testing.T) {
 			t.Parallel()
 
 			root := newTree(t)
+			write(t, root, ".gitignore", "/bin\n"+enclosed(localizationMarker, "/replace-module\n")+enclosed("other", "/kept\n"))
 
 			report, err := retire(root)
 			require.NoError(t, err)
+			assert.Equal(t, "/bin\n"+enclosed("other", "/kept\n"), read(t, root, ".gitignore"))
 			assert.Contains(t, report, "  .makefiles/setup/tools.mk (3 行)\n")
 			assert.Equal(t, "B = 2\n", read(t, root, ".makefiles/setup/tools.mk"))
 			assert.NoFileExists(t, filepath.Join(root, workflows[0]))

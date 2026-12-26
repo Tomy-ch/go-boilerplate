@@ -89,7 +89,8 @@ A project that reads only one of the two languages maintains the other for nobod
 Run this **first**, before the replacements below and before every later removal. The removal tools
 carry paired declarations for the canonical and the translation, and each prunes its own pair the
 moment the fold resolves it — so a folded tree is what they expect. The reverse does not hold:
-Phase 12 deletes a workflow this tool declares a string in, so a fold attempted after it aborts.
+`make setup-verify`, the last replacement step of this phase, deletes a workflow this tool declares a
+string in, so a fold to one language attempted after it aborts.
 
 The working tree must be clean, which it is here and stops being so once the replacements below run.
 
@@ -145,6 +146,7 @@ export REPO=<your-repo>
 export CODE_OWNERS=<@your-org/tech-leads>
 
 export MODULE=${REPO}
+export REPOSITORY=${ORG}/${REPO}
 export APP_NAME=${REPO}
 export OPENAPI_TITLE=${REPO}
 export COPILOT_TITLE=${REPO}
@@ -152,7 +154,7 @@ export COPYRIGHT_HOLDER=${ORG}
 export COPYRIGHT_YEAR=$(date +%Y)
 
 make setup-replace-module OLD_MODULE=go-boilerplate NEW_MODULE=$MODULE
-make setup-replace-repository-reference REPOSITORY=$ORG/$REPO
+make setup-replace-repository-reference REPOSITORY=$REPOSITORY
 make setup-replace-app-metadata APP_NAME=$APP_NAME OPENAPI_TITLE="$OPENAPI_TITLE" COPILOT_TITLE="$COPILOT_TITLE"
 make setup-replace-license-copyright COPYRIGHT_HOLDER="$COPYRIGHT_HOLDER" COPYRIGHT_YEAR=$COPYRIGHT_YEAR
 make setup-replace-codeowners OWNERS="$CODE_OWNERS"
@@ -170,8 +172,8 @@ make setup-verify
 boilerplate name, and that LICENSE, CODEOWNERS, README and the OpenAPI spec carry the values you
 passed. Only once it passes does it delete `scripts/setup/replace-*` and itself — re-applying
 them to an already-localized repository is wrong, since `replace-codeowners` rewrites *every*
-rule's owner to a single value. `scripts/setup/lib` goes with whichever of the two one-shot
-tools (this one and the sample remover) runs last.
+rule's owner to a single value. `scripts/setup/lib` goes with the last setup tool
+that uses it.
 
 Then install Graphify, unless you declined the AI-assist layer in Phase 3:
 
@@ -479,32 +481,30 @@ If you use AI-driven development, keeping sample APIs helps AI understand code s
 
 ### Removal Procedure
 
-Use the automated command. It deletes the sample API (`user` / `product` / `order`) declared in `scripts/setup/remove-sample-api/sample-manifest.ts` — named rather than linked, because the removal takes that file with it and a link would break the moment the procedure succeeds — strips the `sample-api` marker blocks from the shared files (4 DI modules + `openapi.yaml`), and then regenerates / formats / lints.
+Use the automated command. It deletes the sample API (`user` / `product` / `order`) declared in `scripts/setup/remove-sample-api/manifest.go` — named rather than linked, because the removal takes that file with it and a link would break the moment the procedure succeeds — strips the `sample-api` marker blocks from the shared files (4 DI modules + `openapi.yaml`), and then regenerates / formats / lints.
 
-> **The DB container must be running** before you run this — the final `gen-query` step dumps the **live** schema with `pg_dump`, so a stopped DB fails with `connection refused`.
+> **The DB container must be running** before you run this — the command rebuilds DBs and dumps a schema with `pg_dump`, so it fails while the DB is stopped.
+>
+> **Every table in the `public` schema of the local and test DBs is dropped**, including tables you added yourself. They come back from the remaining migrations and seeds only.
 
 ```bash
-# 0. Start the DB container (gen-query dumps the live schema)
+# 0. Start the DB container
 docker compose up -d database
 
 # Preview what will be removed (no changes are made)
 DRY_RUN=1 make setup-remove-sample-api
 
-# Remove the sample (deletes files + strips markers, then gen-api → gen-query → fix → lint)
+# Remove the sample (deletes files + strips markers, then rebuilds the local and test DBs
+# → gen-api → gen-query → tidy-lib → go-fix → go-lint, and verifies the removal)
 make setup-remove-sample-api
-
-# Rebuild the DB from the now sample-free migrations and re-dump the schema,
-# so the dropped `users` table does not linger in models.gen.go
-make db-init-local db-init-test
-make gen-query
 ```
 
 Notes:
 
-- The core tables `idempotency_keys` (migration `000001`) and `outbox` (migration `000002`) are **kept**; every other migration goes with the sample it belongs to, `prefecture` included.
-- `gen-query` regenerates Go models from a `pg_dump` of the **live** DB. If you skip the DB rebuild above, the still-present `users` table is re-dumped and a stale `Users` type is regenerated into `models.gen.go` — the rebuild + re-`gen-query` is what actually drops it.
+- The core tables `idempotency_keys` (migration `000001`) and `outbox` (migrations `000002` and `000020`) are **kept**; every other migration goes with the sample it belongs to, `prefecture` included.
+- `gen-query` builds a DB used only for generation from the remaining migrations and dumps that one, so the removed tables do not come back in `models.gen.go`.
 - Shared generated files (`*.gen.go`, `openapi.gen.yaml`, etc.) are refreshed by regeneration. The Pages build generates the DB report and portal from its own checkout. The code graph (`graphify-out/**`) is not refreshed by sample removal.
-- The sample spans several full-stack domains, each declared as its own block in `sample-manifest.ts`. When you extend one, append its new paths to the matching block, and wrap any sample lines interleaved in a shared file with `// sample-api:begin` … `// sample-api:end` (or a trailing `// sample-api:line`; `%%` inside a mermaid fence, `<!-- -->` in Markdown prose). They are then covered by the same command automatically.
+- The sample spans several full-stack domains, each declared as its own block in `manifest.go`. When you extend one, append its new paths to the matching block, and wrap any sample lines interleaved in a shared file with `// sample-api:begin` … `// sample-api:end` (or a trailing `// sample-api:line`; `%%` inside a mermaid fence, `<!-- -->` in Markdown prose). They are then covered by the same command automatically.
 
 ### Rules keep their examples only until you remove the sample
 

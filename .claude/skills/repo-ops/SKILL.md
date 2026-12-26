@@ -310,9 +310,6 @@ when the file changed. Adding a `minimumReleaseAgeExclude` or `overrides` entry 
 it. Green on the host is therefore **not** evidence that the containerized gate passes: rebuild
 first, then re-run whichever gate you intend to report.
 
-The 1:1 test gate (`scripts/one-to-one.gate.test.ts`) checks only `scripts/`. If it reports a
-missing dependency, check whether the image predates the current `scripts/` manifests.
-
 **The tell is that `make` fails while the same command through a bare `docker compose run` passes.**
 `.makefiles/docker/compose.mk` exports `COMPOSE_PROJECT_NAME` as the shared infra project (§1), so
 `make` always reaches the `gobp-shared` image; a bare invocation takes the project from the directory
@@ -598,7 +595,7 @@ hotfix the base is a human decision, so pass it explicitly.
 <!-- sample-api:begin -->
 ## 99. `sample-removal-check` fails in CI
 
-`scripts/setup/remove-sample-api/sample-manifest.ts` declares every path that `make setup-remove-sample-api` <!-- skill-lint-ignore -->
+`scripts/setup/remove-sample-api/manifest.go` declares every path that `make setup-remove-sample-api` <!-- skill-lint-ignore -->
 deletes when a template user strips the sample APIs. Adding, moving, or renaming files under a sample
 domain (user / product / purchase / …) without registering them leaves dangling references after
 removal, which the CI job catches by actually performing the removal and then building, linting, and
