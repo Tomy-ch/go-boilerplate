@@ -182,6 +182,16 @@ func Test_makeTargetIndex_matches(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("宣言の側の記号に、参照の側の印を当てない", func(t *testing.T) {
+			t.Parallel()
+
+			index := newMakeTargetIndex([]string{".PHONY: a^b%c x$y-% v\\w%"})
+			assert.False(t, index.matches("a<name>b*c"))
+			assert.False(t, index.matches("x<name>y-*"))
+			assert.False(t, index.matches("v<name>w*"))
+			assert.True(t, index.matches("a^b1c"))
+		})
+
 		t.Run("無い名前と、どれにも当たらない印を受け取らない", func(t *testing.T) {
 			t.Parallel()
 

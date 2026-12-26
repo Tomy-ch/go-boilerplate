@@ -16,6 +16,8 @@ var (
 	rulePattern      = regexp.MustCompile(`^([A-Za-z0-9_%.+/ -]+):(?:[^=]|$)`)
 	makeCallPattern  = regexp.MustCompile(`^make(?:` + space + `|$)`)
 	makeTokenPattern = regexp.MustCompile(`^[A-Za-z0-9_%.<>{},*/-]+$`)
+
+	declaredSymbols = strings.NewReplacer("$", "", "^", "", `\`, "")
 )
 
 type makeTargetPattern struct {
@@ -72,7 +74,7 @@ func (m *makeTargetIndex) add(name string) {
 
 		m.patterns = append(m.patterns, makeTargetPattern{
 			pattern:  regexp.MustCompile("^" + strings.Join(quoted, ".+") + "$"),
-			declared: strings.Join(parts, ".+"),
+			declared: declaredSymbols.Replace(strings.Join(parts, ".+")),
 		})
 	default:
 		m.exact[name] = true
