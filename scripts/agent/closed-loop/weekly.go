@@ -19,7 +19,7 @@ import (
 const (
 	concernTimeout = 3 * time.Minute
 	// deniedTools は、claude に使わせない組み込みの道具です。材料はどれも渡した文にあるので、読み書きと外へ出る道具を
-	// 落とします。MCP の道具は、この指定では止まりません。
+	// 落とします。拒否は名前の合う道具に効き、MCP の道具（mcp__*）はこの一覧に入れていません。
 	deniedTools = "Read Bash Glob Grep Edit Write NotebookEdit WebFetch WebSearch Task"
 )
 
