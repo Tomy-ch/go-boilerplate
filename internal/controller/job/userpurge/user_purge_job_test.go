@@ -220,6 +220,7 @@ func Test_jobImpl_Execute(t *testing.T) {
 
 			entries := logs.All()
 			require.Len(t, entries, 1)
+			assert.Equal(t, "info", entries[0].Level.String())
 			assert.Equal(t, int64(3), entries[0].ContextMap()[logging.JobResultKey])
 			assert.Equal(t, int64(5), entries[0].ContextMap()[logging.JobSkippedKey])
 			assert.Equal(t, int64(2), entries[0].ContextMap()["job_skipped_with_purchases"])
@@ -261,10 +262,11 @@ func Test_jobImpl_Execute(t *testing.T) {
 
 			log, logs := logging.NewObservedTestLogger(t)
 			job := &jobImpl{logging: log, tracer: tf.Controller(), purge: purge}
-			require.Error(t, job.Execute(t.Context(), nil))
+			require.ErrorIs(t, job.Execute(t.Context(), nil), apperror.ErrUnavailable)
 
 			entries := logs.All()
 			require.Len(t, entries, 1)
+			assert.Equal(t, "warn", entries[0].Level.String())
 			assert.Equal(t, int64(5), entries[0].ContextMap()[logging.JobResultKey])
 			assert.Equal(t, int64(3), entries[0].ContextMap()[logging.JobSkippedKey])
 			assert.Equal(t, int64(1), entries[0].ContextMap()["job_skipped_with_purchases"])

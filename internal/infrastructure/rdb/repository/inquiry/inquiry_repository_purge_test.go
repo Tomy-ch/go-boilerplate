@@ -6,6 +6,7 @@ import (
 
 	"go-boilerplate/internal/apperror"
 	domaininquiry "go-boilerplate/internal/domain/inquiry"
+	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/pkg/uuid"
@@ -13,6 +14,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func withdrawUser(ctx context.Context, t *testing.T, testDB driver.DatabaseDriver, id uuid.UUID) {
+	t.Helper()
+	tag, err := driver.New(ctx, testDB).Exec(ctx, "UPDATE users SET deleted_at = NOW() WHERE id = $1", id)
+	require.NoError(t, err)
+	require.Equal(t, int64(1), tag.RowsAffected())
+}
 
 func Test_repository_FindUserIDsWithInquiries(t *testing.T) {
 	t.Parallel()
@@ -52,6 +60,36 @@ func Test_repository_FindUserIDsWithInquiries(t *testing.T) {
 				require.NoError(t, err)
 
 				assert.Equal(t, []uuid.UUID{i.UserID()}, got)
+			})
+		})
+
+		t.Run("メッセージが無くても、問い合わせを開始した退会者を返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				i := createInquiry(ctx, t, repo, testDB, 0)
+				withdrawUser(ctx, t, testDB, i.UserID())
+
+				got, err := repo.FindUserIDsWithInquiries(ctx, []uuid.UUID{i.UserID()})
+				require.NoError(t, err)
+
+				assert.Equal(t, []uuid.UUID{i.UserID()}, got)
+			})
+		})
+
+		t.Run("問い合わせを開始した人が候補にいなくても、返信しただけの退会者を返す", func(t *testing.T) {
+			t.Parallel()
+
+			txm.WithinTx(func(ctx context.Context) {
+				i := createInquiry(ctx, t, repo, testDB, 0)
+				replier := takeSeedUser(ctx, t, testDB, 1)
+				withdrawUser(ctx, t, testDB, replier)
+				require.NoError(t, repo.CreateMessage(ctx, i.ID(), newMessage(t, domaininquiry.AuthorKindOperator, replier, 1)))
+
+				got, err := repo.FindUserIDsWithInquiries(ctx, []uuid.UUID{replier})
+				require.NoError(t, err)
+
+				assert.Equal(t, []uuid.UUID{replier}, got)
 			})
 		})
 
