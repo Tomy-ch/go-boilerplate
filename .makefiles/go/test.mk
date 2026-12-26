@@ -1,12 +1,11 @@
 ## Go言語のテスト関連のコマンド群
 .PHONY: go-test ## CI用のテスト実行（キャッシュ無効）
-.PHONY: go-test-cached ## ローカル用テスト実行（キャッシュ有効・pre-commit向け）
+.PHONY: go-test-cached ## ローカル用テスト実行（キャッシュ有効）
 .PHONY: go-test-arch ## アーキテクチャテストだけを実行（DB 不要・約 1 秒）
 .PHONY: gen-test-repo ## テストの実行とテストレポートの生成
 .PHONY: go-test-cover-ci ## CI用のカバレッジ付きテスト実行
 .PHONY: cover-gate ## 総カバレッジが閾値以上か検証（CIゲート）
 .PHONY: go-test-scripts ## CI用の scripts 配下ツールのテスト実行（キャッシュ無効）
-.PHONY: go-test-scripts-cached ## ローカル用の scripts 配下ツールのテスト実行（キャッシュ有効・pre-commit向け）
 .PHONY: cover-scripts ## scripts 配下ツールの総カバレッジを計測し、下限を割っていれば失敗する
 .PHONY: build-scripts ## scripts 配下ツールを scripts/bin/ へビルドする（手元で実バイナリを動かす用）
 .PHONY: go-test-fails ## go test のログから失敗だけを抜き出す（LOG= でログ指定、LOG=- で標準入力）
@@ -74,9 +73,6 @@ go-test-cover-ci:
 # 壊れ方が「静かに何も検査しなくなる」方向に出る。カバレッジ計測とは切り離して実行だけを足す。
 go-test-scripts:
 	@$(LOAD_BAND); $$GOBP_NICE go test ./scripts/... -race -count=1 $$GO_TEST_P_FLAG
-
-go-test-scripts-cached:
-	@$(LOAD_BAND); $$GOBP_NICE go test ./scripts/... $$GO_TEST_P_FLAG
 
 # 出力先を scripts/bin/ に固定する。`go build ./scripts/<tool>` をリポジトリ直下で叩くと
 # パッケージ名の実行ファイルがルートへ落ち、追跡対象外のまま数十 MB 残る。-o の付け忘れが

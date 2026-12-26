@@ -12,7 +12,7 @@ flowchart TD
     E --> F
     F -->|yes| G["Escalate to the responsible human"]
     F -->|no| H["Existing check or review signal is sufficient"]
-    I["ci-first load band"] -. "delegate heavy local gates; CI remains authoritative" .-> D
+    I["load band"] -. "sizes the CPU share of a check run by hand; CI runs the heavy checks" .-> D
 ```
 
 ## Guide before action
@@ -27,7 +27,7 @@ Decidable properties fail mechanically: `depguard` and architecture tests protec
 
 Escalate a matter when it changes an approved decision, crosses an architectural boundary, or cannot reappear through an existing check. Do not create a durable task merely because a mechanism already reports the same condition reliably.
 
-The `ci-first` load band delegates heavy local gates to CI when host saturation would make their failures unreliable. It does not permit verification to be skipped: the authoritative check still runs remotely, while local work keeps fast, trustworthy checks.
+Heavy checks run in CI however many worktrees are open, because a saturated host makes their failures unreliable; the local hooks hold only what a push makes irreversible ([ADR-0089 (local-hooks-irreversible-only)](../adr/0089-local-hooks-irreversible-only.md)). The load band only sizes the CPU share and priority of a check that someone runs by hand. The one thing it hands over is automatic formatting, which the `ci-first` band leaves to CI. None of this permits verification to be skipped: the authoritative check still runs remotely.
 
 ## Signals whose meaning depends on a human sending them
 

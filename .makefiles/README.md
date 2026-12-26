@@ -309,6 +309,8 @@ This group runs local security scans (Trivy dependency / secret scan, gitleaks s
 | `make trivy-image-gate-ci` | Fails on fixable `CRITICAL` / `HIGH` in a built image. | CI target. Pass the image with `TRIVY_IMAGE=`. |
 | `make trivy-sbom-ci` | Matches a pre-generated SBOM against the vulnerability database. | CI target. Pass the file with `TRIVY_SBOM_FILE=`. |
 | `make secret-scan` | Scans the working tree for secrets with gitleaks. | Invokes `make secret-scan-ci` inside the `go_tool_runner` container. |
+| `make secret-scan-push` | Scans the lines added by each commit that the remote does not have yet, so a secret added in one commit and removed in a later one is found too. | Builds the diff with the host's git (`scripts/push-additions`) and pipes it to `make secret-scan-push-ci` inside the `go_tool_runner` container. The pre-push hook passes the pushed refs on standard input; run by hand, it scans `HEAD`. Set `REMOTE` (default `origin`) to push elsewhere. It fails when the range cannot be determined. For a false positive, add the printed fingerprint to `.gitleaksignore`. |
+| `make secret-scan-push-ci` | Unpacks the tar on standard input and runs `gitleaks dir --redact` on it. | Called by `make secret-scan-push`. Uses the same `.gitleaks.toml` and `.gitleaksignore`. |
 | `make secret-scan-ci` | Runs `gitleaks dir . --redact` directly. | CI target. Generated files are allowlisted in `.gitleaks.toml`. |
 | `make secret-scan-history-ci` | Runs `gitleaks git . --redact` directly. | CI target, used by the weekly run. `dir` only sees the working tree, so it misses a secret that was committed and later deleted; `git` walks the whole history. |
 | `make go-cooldown-gate BASE=<ref>` | Fails when the `go.mod` diff against `BASE` adds or upgrades a **direct** module published inside the cooldown window. | Runs on the host. `BASE` has no default on purpose: a stale one would silently narrow the diff until the gate inspects nothing. Go has no resolver-side cooldown, so this check is the guard rather than a detector for one. |
@@ -316,7 +318,7 @@ This group runs local security scans (Trivy dependency / secret scan, gitleaks s
 | `make tool-cooldown-gate BASE=<ref>` | Fails when the declaration diff against `BASE` — `mise.toml`, `mise.tool.toml`, and `python/*.in` — pins a tool version published inside its backend's window (14 days for a GitHub release, 7 for a package registry). Also fails when a `python/*.in` declaration and its `python/*.txt` lockfile name different versions. | Runs on the host; needs `mise` on PATH to resolve a short name's backend, and a `GITHUB_TOKEN` because the unauthenticated API cannot carry one run. Language runtimes are excluded as an accepted risk. |
 | `make tool-cooldown-audit` | Reports every declared tool published inside its window, and fails on a bypass entry that has expired, reaches beyond three months, or matches nothing. | Runs on the host. Same grandfathering and same lapsed-bypass failure as the Go counterpart. |
 | `make pnpm-cooldown-check` | Fails on a `minimumReleaseAgeExclude` entry with no deadline in `.github/pnpm-cooldown-bypass.toml`, a deadline that has expired or reaches beyond three months, a bypass entry matching no exclusion, or an exclusion naming a version the sibling `pnpm-lock.yaml` no longer resolves. | Runs on the host. There is no `gate` counterpart because pnpm's resolver already enforces the window on every install; what this checks is the exemption, whose deadline arrives without either file changing. |
-| `make actions-zizmor` | Audits the workflow / composite-action definitions with zizmor and fails on a `high` finding. | Runs on the host. `--offline`, so the pre-commit hook needs no network and no `GH_TOKEN`; the online audits are left to CI. Exceptions live in `.github/zizmor.yml`. |
+| `make actions-zizmor` | Audits the workflow / composite-action definitions with zizmor and fails on a `high` finding. | Runs on the host. `--offline`, so it needs no network and no `GH_TOKEN`; the online audits are left to CI. Exceptions live in `.github/zizmor.yml`. |
 | `make actions-zizmor-sarif-ci` | Writes every zizmor finding to stdout as SARIF. | CI target. Not filtered by severity, so code scanning keeps the full picture; call it with `make -s`. |
 | `make actions-zizmor-gate-ci` | Fails on a `high` zizmor finding. | CI target. Same gate as `actions-zizmor` but with the online audits, which need `GH_TOKEN`. |
 
@@ -355,7 +357,7 @@ overridden by `.gobp-db-slot` when a DB slot is held (see `internal/cli/dbslot/R
 | `make compose-lint` | Checks the compose service declarations against the rules in [`scripts/compose-lint`](../scripts/README.md) — currently that every `APP_SERVICES` member declares a `healthcheck`. | Runs on the host (`go run`), like `migration-lint`, because the decision is our own tool rather than an installed linter. Also runs in CI (`compose-lint.yaml`). |
 | `make pin-images-resolve` | Resolves every registry reference — `FROM`, `docker-compose*.yaml` `image:`, and a workflow's `uses: docker://` and `services.*.image` — to its current digest and updates the `docker/images-pin.toml` lockfile. | Quarantines digests younger than `PIN_IMAGES_MIN_AGE_DAYS` (default 14; 0 disables). `PIN_IMAGES_ONLY` limits resolution to comma-separated `image:tag` keys and retains other existing pins; apply uses the same selection. `PIN_IMAGES_EXPECT` requires exact digests for every selected key. `PIN_IMAGES_ALLOW_FRESH` accepts comma-separated exact `image:tag=sha256:<64-hex>` exceptions. Needs registry access (`docker`). |
 | `make pin-images-apply` | Pins those same four reference forms to `image:tag@sha256:...` from the lockfile (quarantined images stay tag-only). | None |
-| `make pin-images-check` | Verifies those same four reference forms are pinned per the lockfile (no write). An `image:` built from a `${{ }}` expression is not a fixable reference and is skipped. | CI / pre-commit gate. |
+| `make pin-images-check` | Verifies those same four reference forms are pinned per the lockfile (no write). An `image:` built from a `${{ }}` expression is not a fixable reference and is skipped. | CI gate. |
 
 ## `.makefiles/openapi` group
 
@@ -387,33 +389,24 @@ throttling happens without anyone remembering to ask for it. Three bands:
 | Band | Trigger (default) | Behaviour |
 | --- | --- | --- |
 | `full` | fewer than 3 worktrees | Unchanged from before — tools use their own defaults and the whole host |
-| `low` | 3 or more | Heavy gates get `CPU / windows` of parallelism, run at `nice -n 10`, and run one at a time |
-| `ci-first` | 5 or more | Heavy gates are not run locally at all; the push carries them to CI |
+| `low` | 3 or more | Heavy gates get `CPU / windows` of parallelism and run at `nice -n 10` |
+| `ci-first` | 5 or more | Throttled like `low`. `gate-fix` does nothing and leaves formatting to CI, and the heavy gates are meant to be left to CI as well |
 
-`ci-first` keeps every gate that is cheap **and** cannot be recovered after a push — `commitlint`,
-`secret-scan`, the pin lockfile checks, migration numbering. What it drops is only what CI re-runs
-identically, so nothing goes unverified; it moves where the verification happens.
+The git hooks are the same in every band: they hold only the checks that are too late to fix after a push
+([ADR-0089](../docs/adr/0089-local-hooks-irreversible-only.md)), and CI runs the rest.
 
 | Command | Description | Notes |
 | --- | --- | --- |
 | `make load-status` | Prints the resolved band, window count, CPU share and the flags each tool will receive. | Start here when a gate is behaving unexpectedly |
-| `make gate-go` | The `pre-commit` Go gate (`lint` + `go-test-cached`), bundled so the band decides parallel / serial / deferred. | Called by lefthook, not usually by hand |
-| `make gate-go-push` | The `pre-push` Go gate (`test` + `go-test-scripts`), same bundling. | Called by lefthook |
-| `make gate-heavy-skip` | Predicate for lefthook's `skip:` — exit 0 means "CI will do this". | Exit status is the whole interface |
 | `make gate-fix` | The delegation point for auto-formatting; paths that run on every commit call this rather than `fix` directly. | Runs `make go-fix` unless the band resolved to `ci-first`, where it prints what it skipped instead. Formatting drift is one of the few things CI's lint catches without ambiguity, which is why this one may be delegated. |
 
 Override the band explicitly with `GOBP_LOAD=full|low|ci-first` (e.g. `make go-lint GOBP_LOAD=low` to run
-one heavy gate by hand while the rest stays deferred). The thresholds are `GOBP_LOW_THRESHOLD` and
+one heavy gate by hand while the band stays `ci-first`). The thresholds are `GOBP_LOW_THRESHOLD` and
 `GOBP_CI_FIRST_THRESHOLD`. Their defaults, and the band resolution itself, live in
 `scripts/load-band` and are evaluated when a gate recipe runs rather than when make parses.
 
-Why the gates are bundled rather than listed individually in `.lefthook.yaml`: lefthook runs a hook's
-commands in parallel, so a per-gate entry multiplies load by the number of gates *on top of* the number
-of windows. Bundling puts the parallel-vs-serial decision in one place that already knows the band.
-
-Only the gates that run on **every** commit and push are throttled. One-shot heavy work (image builds,
-code generation, Trivy scans) is left alone — it is not what saturates a host, because nobody runs it
-in a loop.
+Only the Go lint, format and test targets are throttled. One-shot heavy work (image builds, code
+generation, Trivy scans) is left alone — it is not what saturates a host, because nobody runs it in a loop.
 
 ## `.makefiles/go` group
 
@@ -447,13 +440,12 @@ in a loop.
 | --- | --- | --- |
 | `make go-test-arch` | Runs only `internal/architest`. | No DB required, ~1s. Carries the checks depguard cannot express (cross-aggregate import isolation, DI parity, route parity). Paired with `go-lint-fast` while implementing. |
 | `make go-test` | Executes tests for CI. | Runs `go test` on packages excluding `gen` / `cmd` / `mock` / `apperror` / `scripts` (the `internal/cli` core is now included). |
-| `make go-test-cached` | Executes tests locally with the test cache enabled. | For pre-commit local runs. Same excluded packages as `test`, but omits `-count=1` so cached results are reused. |
+| `make go-test-cached` | Executes tests locally with the test cache enabled. | For repeated local runs. Same excluded packages as `test`, but omits `-count=1` so cached results are reused. |
 | `make gen-test-repo` | Executes tests and generates HTML coverage report. | Output is `docs/coverage/index.html`. |
 | `make go-test-cover-ci` | Executes tests with coverage. | CI target, outputs `coverage.out`. |
 | `make cover-gate` | Fails if total coverage is below the threshold. | CI gate. `COVERAGE_THRESHOLD` (default 90). Requires `coverage.out` (run `go-test-cover-ci` first). |
 | `make go-test-scripts` | Executes the `scripts/` tool tests for CI. | `scripts/` is excluded from the coverage targets above, so its tests need their own entry point. Not part of `cover-gate`. `actions-shellcheck`'s tests need `shellcheck` on the host (installed by `install-tools`) and skip themselves without it; CI sets `REQUIRE_SHELLCHECK` so those skips fail instead. |
 | `make go-test-fails` | Prints a `go test` log with everything that only reports success removed — `ok` lines, `[no test files]` lines, and every standalone `coverage:` line — with absolute paths shortened to repo-relative and the per-line `<job>/<step>/<timestamp>` prefix that `gh run view --log` adds stripped, which both shrinks each line and restores the line anchors the prefix would otherwise defeat. `LOG=` selects the log (default `tmp/ai-logs/go-test.txt`, the most recently published completed `ai-go-test` log); `LOG=-` reads stdin, so `gh run view --log-failed \| make go-test-fails LOG=-` narrows a CI log the same way. | The `coverage:` lines are the reason this exists: `go-test-cover-ci` and `gen-test-repo` pass every target package to `-coverpkg`, and `go test` repeats that whole list on each coverage report, so one failing run prints megabytes in which the failure is a handful of bytes. Dropping them costs nothing — `cover-gate` reads `coverage.out`, not stdout. A deny list, not an allow list: only lines that say nothing but "passed" go, so an unanticipated panic, build error, or race report still comes through, and the full log stays on disk. Reads a log; runs nothing. |
-| `make go-test-scripts-cached` | Executes the `scripts/` tool tests locally with the test cache enabled. | For pre-commit local runs. Same packages as `go-test-scripts`, without `-race -count=1`. |
 | `make cover-scripts` | Measures the total coverage of the `scripts/` tools and fails when it falls below `SCRIPTS_COVERAGE_THRESHOLD`. | Kept apart from `make cover-gate`: the tools have their own profile and threshold, so neither total can hide a drop in the other. Needs `shellcheck` on PATH: without it those tests skip and the total drops. The profile is deleted afterwards. |
 | `make build-scripts` | Builds the `scripts/` tools into `scripts/bin/`. | The `-o scripts/bin/` is fixed here because `go build ./scripts/<tool>` run at the repository root drops a package-named binary of tens of MB into it, untracked. The output directory is git-ignored. |
 
@@ -475,10 +467,8 @@ several of these scripts are gates, and a broken gate reports a clean run rather
 | Command | Description | Notes |
 | --- | --- | --- |
 | `make scripts-test` | Runs the unit tests for `scripts/**/*.ts` with coverage and no cache. | Invokes `make scripts-test-ci` inside the `node_tool_runner` container. Fails when coverage drops below the thresholds in `scripts/vitest.config.mts`. |
-| `make scripts-test-cached` | Runs the same tests with the cache enabled and no coverage. | Invokes `make scripts-test-cached-ci` inside the `node_tool_runner` container. The `pre-push` variant. |
 | `make scripts-typecheck` | Type-checks `scripts/**/*.ts`. | Invokes `make scripts-typecheck-ci` inside the `node_tool_runner` container. |
 | `make scripts-test-ci` | Runs `pnpm --dir scripts run test` (`vitest run --coverage --no-cache`). | CI target |
-| `make scripts-test-cached-ci` | Runs `pnpm --dir scripts run test:cached` (`vitest run`). | CI target |
 | `make scripts-typecheck-ci` | Runs `pnpm --dir scripts run typecheck` (`tsc --noEmit`). | CI target |
 
 ## `.makefiles/python` group
@@ -618,7 +608,7 @@ and a rewritten ADR are not the same amount of work to re-extract.
 | `make graphify-query Q="<question>"` | Asks the graph with the pinned Graphify, using a budget of 8000 tokens. | Runs on the host and calls no model. `GRAPH=<path>` selects another graph. |
 | `make graphify-update` | Re-extracts the code files whose content changed into `graph.json`. Deterministic and needs no model. | Invokes `make graphify-update-ci` inside the `python_tool_runner` container. The graph is updated on the release line by `graphify-sync.yaml`; locally this keeps your own working copy current. |
 | `make graphify-export` | Converts `graphify-out/graph.json` into the deterministic `nodes.json` / `edges.json` / `metadata.json` triple. | Invokes `make graphify-export-ci` inside the `go_tool_runner` container. |
-| `make graphify-check` | Verifies that Git tracks no Graphify output. | Runs on the host: the subject is the git index, not a toolchain. Called from the `pre-commit` hook and the `Graphify Check` workflow. |
+| `make graphify-check` | Verifies that Git tracks no Graphify output. | Runs on the host: the subject is the git index, not a toolchain. Called from the `Graphify Check` workflow. |
 | `make graphify-check SPEC=<path>` | Also fingerprints the given `extraction-spec.md` and fails when it differs from the pin. | Run before an extraction. The prompt lives in the assistant's skill directory, which `bootstrap-external-skills.sh` writes into the checkout, so the extraction workflow verifies it there as well. |
 | `make graphify-pending` | Reports how much semantic extraction is waiting: which documents changed since the last extraction, and by how many lines. | Reports only, never fails. The threshold is `GRAPHIFY_PENDING_THRESHOLD` (default 3000 changed lines, about 3% of the ~92,500-line document corpus) and exists to inform the decision to run `/graphify --update`, which needs a model. The count and the per-file breakdown are printed on every run regardless, so a small but consequential rewrite is still visible below the threshold. |
 | `make graphify-update-ci` | Runs `graphify update .` directly. | CI target. The scan root is passed explicitly because graphify would otherwise recover it from `graphify-out/.graphify_root`, which holds a host path and is not tracked. |
@@ -676,11 +666,11 @@ and a rewritten ADR are not the same amount of work to re-extract.
 | `make required-check-lint-ci` | Runs `tsx scripts/required-check-lint` directly. | CI target |
 | `make pin-actions-resolve` | Resolves each `uses:` tag to its commit SHA and updates the `.github/actions-pin.toml` lockfile. | Quarantines refs younger than `PIN_ACTIONS_MIN_AGE_DAYS` (default 14; 0 disables). `PIN_ACTIONS_ONLY` limits resolution to comma-separated `owner/repo@tag` keys and retains other existing pins; apply uses the same selection. `PIN_ACTIONS_EXPECT` requires exact SHAs for every selected key. `PIN_ACTIONS_ALLOW_FRESH` accepts comma-separated exact `owner/repo@tag=<40-hex-sha>` exceptions. |
 | `make pin-actions-apply` | Pins `uses:` to `@<sha> # <tag>` from the lockfile. | None |
-| `make pin-actions-check` | Verifies `uses:` are pinned per the lockfile (no write). | CI / pre-commit gate. |
+| `make pin-actions-check` | Verifies `uses:` are pinned per the lockfile (no write). | CI / pre-push gate. |
 | `make egress-apply` | Writes `.github/egress.toml` into the `with:` block of every job's bullfrog step. | The classes and how to add a host: [`.github/workflows/README.md`](../.github/workflows/README.md) § Runner Hardening. |
-| `make egress-check` | Verifies every bullfrog step's `with:` block matches the SSOT (no write). | CI / pre-commit gate. |
+| `make egress-check` | Verifies every bullfrog step's `with:` block matches the SSOT (no write). | CI / pre-push gate. |
 | `make pr-checks-apply` | Writes `.github/settings/checks.json` into the `on.pull_request` block of each workflow it names. | How to declare a check: [`.github/workflows/README.md`](../.github/workflows/README.md) § Pull Request Triggers. |
-| `make pr-checks-check` | Verifies every workflow's `on.pull_request` block matches the SSOT (no write). | CI / pre-commit gate. |
+| `make pr-checks-check` | Verifies every workflow's `on.pull_request` block matches the SSOT, every path it declares exists, and no declared check can be skipped on a pull request (no write). The SSOT can give a reason for a missing path or a skipped check. | CI gate. |
 | `make line-checks-start` | Starts, on the tip of the checked-out branch, every check that `.github/settings/checks.json` does not exclude from the unfiltered run. Skips the ones that succeeded or are still running on that commit. | Uses your `gh` login. When to run it: [`.github/workflows/README.md`](../.github/workflows/README.md) § Unfiltered Run Before a Promotion. |
 | `make line-checks` | Lists the result of each of those checks on the same commit, and fails unless every one succeeded. | Read-only. |
 

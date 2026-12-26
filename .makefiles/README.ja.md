@@ -306,6 +306,8 @@ CI のセキュリティ指摘をローカルで再現するためのスキャ�
 | `make trivy-image-gate-ci` | ビルド済みイメージの修正版のある `CRITICAL` / `HIGH` で失敗します。 | CI 用ターゲット。対象イメージは `TRIVY_IMAGE=` で渡します。 |
 | `make trivy-sbom-ci` | 生成済みの SBOM を脆弱性データベースと突き合わせます。 | CI 用ターゲット。対象ファイルは `TRIVY_SBOM_FILE=` で渡します。 |
 | `make secret-scan` | ワーキングツリーのシークレットを gitleaks でスキャンします。 | `go_tool_runner` コンテナ内で `make secret-scan-ci` を呼び出します。 |
+| `make secret-scan-push` | remote にまだ無い各コミットが足した行をスキャンします。あるコミットで入れて後のコミットで消したシークレットも見つかります。 | 差分はホストの git で作り（`scripts/push-additions`）、`go_tool_runner` コンテナ内の `make secret-scan-push-ci` へ流します。pre-push フックは push する参照を標準入力で渡し、手で実行したときは `HEAD` をスキャンします。push 先が違うときは `REMOTE`（既定は `origin`）を指定します。範囲を決められないときは失敗します。誤検知なら、表示されたフィンガープリントを `.gitleaksignore` に加えます。 |
+| `make secret-scan-push-ci` | 標準入力の tar を展開し、`gitleaks dir --redact` を実行します。 | `make secret-scan-push` が呼び出します。`.gitleaks.toml` と `.gitleaksignore` は同じものを使います。 |
 | `make secret-scan-ci` | `gitleaks dir . --redact` を直接実行します。 | CI 用ターゲット。生成ファイルは `.gitleaks.toml` で allowlist。 |
 | `make secret-scan-history-ci` | `gitleaks git . --redact` を直接実行します。 | CI 用ターゲット。週次実行が使用。`dir` は作業ツリーしか見ないためコミット後に消したシークレットを取りこぼすが、`git` は履歴全体を走査する。 |
 | `make go-cooldown-gate BASE=<ref>` | `BASE` との `go.mod` 差分が、cooldown 窓の内側で公開された **direct** モジュールを追加 / 更新している場合に失敗します。 | ホスト上で実行。`BASE` に既定を置かないのは意図的で、古い base は差分を黙って狭め、gate が何も見ていない状態へ縮退させるためです。Go には解決時の cooldown が無いため、この検査は検知器ではなく防御そのものです。 |
@@ -313,7 +315,7 @@ CI のセキュリティ指摘をローカルで再現するためのスキャ�
 | `make tool-cooldown-gate BASE=<ref>` | `BASE` との宣言差分（`mise.toml`、`mise.tool.toml`、`python/*.in`）が、backend の窓（GitHub リリース 14 日 / パッケージレジストリ 7 日）の内側で公開されたツール版を pin している場合に失敗します。`python/*.in` の宣言と `python/*.txt` の lockfile が別の版を指している場合にも失敗します。 | ホスト上で実行。短縮名の backend 解決に `mise` を、未認証では 1 回の実行を賄えない GitHub API のために `GITHUB_TOKEN` を使います。言語ランタイムは受容したリスクとして対象外です。 |
 | `make tool-cooldown-audit` | 宣言しているツールのうち窓の内側で公開されたものを報告し、期限切れ・3 ヶ月超・対象不在のバイパスエントリがあれば失敗します。 | ホスト上で実行。grandfather と失効バイパスでの失敗は Go 版と同じです。 |
 | `make pnpm-cooldown-check` | `minimumReleaseAgeExclude` のうち `.github/pnpm-cooldown-bypass.toml` に期限が無いもの、期限が切れているか 3 ヶ月より先を指すもの、どの例外にも対応しないバイパスエントリ、対になる `pnpm-lock.yaml` がもう解決していない版を名指ししている例外があれば失敗します。 | ホスト上で実行。`gate` の相方が無いのは、窓そのものは pnpm の解決器が install のたびに強制しているためです。ここが見るのは免除のほうで、その期限はどちらのファイルが変わらなくても訪れます。 |
-| `make actions-zizmor` | ワークフロー / composite action の定義を zizmor で監査し、`high` の指摘で失敗します。 | ホスト上で実行。`--offline` なので pre-commit フックはネットワークも `GH_TOKEN` も不要で、オンライン監査は CI に委ねます。例外設定は `.github/zizmor.yml`。 |
+| `make actions-zizmor` | ワークフロー / composite action の定義を zizmor で監査し、`high` の指摘で失敗します。 | ホスト上で実行。`--offline` なのでネットワークも `GH_TOKEN` も不要で、オンライン監査は CI に委ねます。例外設定は `.github/zizmor.yml`。 |
 | `make actions-zizmor-sarif-ci` | zizmor の全指摘を SARIF として標準出力へ書き出します。 | CI 用ターゲット。severity で絞らないため code scanning には全体像が残ります。`make -s` で呼ぶこと。 |
 | `make actions-zizmor-gate-ci` | zizmor の `high` の指摘で失敗します。 | CI 用ターゲット。ゲート条件は `actions-zizmor` と同じで、`GH_TOKEN` を要するオンライン監査が加わります。 |
 
@@ -352,7 +354,7 @@ hadolint により Dockerfile を lint し、`FROM` の base image を不変の 
 | `make compose-lint` | compose のサービス宣言を [`scripts/compose-lint`](../scripts/README.md) の規則に照らして検査します。現在の規則は「`APP_SERVICES` の各サービスが `healthcheck` を宣言していること」。 | 判定が導入した linter ではなく自前ツールなので、`migration-lint` と同じくホストで実行します（`go run`）。CI でも走ります（`compose-lint.yaml`）。 |
 | `make pin-images-resolve` | registry を指す参照すべて——`FROM`、`docker-compose*.yaml` の `image:`、workflow の `uses: docker://` と `services.*.image`——を現在の digest へ解決し `docker/images-pin.toml` lockfile を更新します。 | `PIN_IMAGES_MIN_AGE_DAYS`（既定 14、0 で無効）より新しい digest は quarantine します。`PIN_IMAGES_ONLY` はカンマ区切りの `image:tag` だけを解決してその他の既存 pin を維持し、apply にも同じ対象限定を適用します。`PIN_IMAGES_EXPECT` は選択対象すべての正確な digest を照合します。`PIN_IMAGES_ALLOW_FRESH` にはカンマ区切りで正確な `image:tag=sha256:<64-hex>` の例外を指定できます。registry への到達（`docker`）が要ります。 |
 | `make pin-images-apply` | 同じ 4 種の参照を lockfile を元に `image:tag@sha256:...` へ固定します（quarantine 中の image は tag のまま）。 | なし |
-| `make pin-images-check` | 同じ 4 種の参照が lockfile 通り固定済みか検証します（書き換えなし）。`${{ }}` で組み立てた `image:` は固定できる参照ではないので対象外です。 | CI / pre-commit gate。 |
+| `make pin-images-check` | 同じ 4 種の参照が lockfile 通り固定済みか検証します（書き換えなし）。`${{ }}` で組み立てた `image:` は固定できる参照ではないので対象外です。 | CI ゲート。 |
 
 ## `.makefiles/openapi` 系
 
@@ -383,30 +385,22 @@ hadolint により Dockerfile を lint し、`FROM` の base image を不変の 
 | 帯 | 発動条件（既定） | 挙動 |
 | --- | --- | --- |
 | `full` | worktree が 3 未満 | 従来どおり。ツール自身の既定値でホスト全体を使う |
-| `low` | 3 以上 | 重いゲートを `CPU / 窓数` の並列度に絞り、`nice -n 10` で、かつ同時に 1 つずつ走らせる |
-| `ci-first` | 5 以上 | 重いゲートはローカルで走らせない。push が CI へ運ぶ |
+| `low` | 3 以上 | 重いゲートを `CPU / 窓数` の並列度に絞り、`nice -n 10` で走らせる |
+| `ci-first` | 5 以上 | `low` と同じように絞る。`gate-fix` は何もせず、フォーマットは CI に任せる。重いゲートも CI に任せる想定 |
 
-`ci-first` が手元に残すのは、**軽く、かつ push 後では取り返しがつかない**ゲートだけです（`commitlint`・
-`secret-scan`・ピン lockfile 検査・マイグレーション番号）。落とすのは CI が同一に再実行するものだけなので、
-検証されないものは生じません。検証の場所が変わるだけです。
+git フックはどの帯でも同じです。持つのは push の後では直すのが手遅れになる検査だけで
+（[ADR-0089](../docs/adr/0089-local-hooks-irreversible-only.ja.md)）、残りは CI が走らせます。
 
 | コマンド | 説明 | 補足 |
 | --- | --- | --- |
 | `make load-status` | 解決された帯・窓数・CPU シェア・各ツールへ渡るフラグを表示します。 | ゲートの挙動が不審なときはまずここを見ます |
-| `make gate-go` | `pre-commit` の Go ゲート（`lint` + `go-test-cached`）。帯が並列/逐次/委譲を決められるよう束ねてあります。 | lefthook が呼びます |
-| `make gate-go-push` | `pre-push` の Go ゲート（`test` + `go-test-scripts`）。同じく束ねてあります。 | lefthook が呼びます |
-| `make gate-heavy-skip` | lefthook の `skip:` から呼ぶ述語。exit 0 が「CI がやる」を意味します。 | 終了コードだけが interface です |
 | `make gate-fix` | 自動フォーマットの委譲先です。毎回走る経路は `fix` を直接呼ばずこちらを呼びます。 | 負荷帯が `ci-first` でなければ `make go-fix` を実行し、`ci-first` のときは委譲した旨だけを表示します。フォーマットのずれは CI の lint が曖昧さなく捕まえられる数少ない対象であり、それがここを委譲してよい理由です。 |
 
-帯は `GOBP_LOAD=full|low|ci-first` で明示的に上書きできます（例: 残りは委譲したまま重いゲートを 1 つだけ
+帯は `GOBP_LOAD=full|low|ci-first` で明示的に上書きできます（例: 帯は `ci-first` のまま重いゲートを 1 つだけ
 手で回すなら `make go-lint GOBP_LOAD=low`）。閾値は `GOBP_LOW_THRESHOLD` と `GOBP_CI_FIRST_THRESHOLD` です。
 これらの既定値と帯の解決そのものは `scripts/load-band` にあり、make のパース時ではなくゲートのレシピ実行時に評価されます。
 
-**ゲートを `.lefthook.yaml` に個別に並べず束ねている理由**: lefthook はフック内の commands を並列に
-走らせるため、ゲートごとにエントリを置くと、窓の数に**加えて**ゲートの数だけ負荷が乗算されます。束ねる
-ことで、並列か逐次かの判断を「帯を既に知っている 1 箇所」に置けます。
-
-絞る対象は **毎コミット・毎 push で走るゲートだけ** です。単発の重い処理（イメージビルド・コード生成・
+絞る対象は Go の lint・フォーマット・テストのターゲットだけです。単発の重い処理（イメージビルド・コード生成・
 Trivy スキャン）は放置します。ループで回すものではない以上、ホストを飽和させる原因にならないためです。
 
 ## `.makefiles/go` 系
@@ -441,13 +435,12 @@ Trivy スキャン）は放置します。ループで回すものではない�
 | --- | --- | --- |
 | `make go-test-arch` | `internal/architest` だけを実行します。 | DB 不要・約 1 秒。depguard が表現できない検査（集約間 import の隔離、DI パリティ、route パリティ）を受け持ちます。実装中は `go-lint-fast` と対で使います。 |
 | `make go-test` | CI 用のテストを実行します。 | `gen` / `cmd` / `mock` / `apperror` / `scripts` を除外したパッケージ群に対して `go test` を実行します（`internal/cli` コアは計測対象に含まれます）。 |
-| `make go-test-cached` | ローカル用にテストキャッシュを有効にしてテストを実行します。 | pre-commit のローカル実行向け。除外パッケージは `test` と同じですが、`-count=1` を付けずキャッシュ結果を再利用します。 |
+| `make go-test-cached` | ローカル用にテストキャッシュを有効にしてテストを実行します。 | 手元で繰り返し走らせるとき向け。除外パッケージは `test` と同じですが、`-count=1` を付けずキャッシュ結果を再利用します。 |
 | `make gen-test-repo` | テストを実行し、HTML カバレッジレポートを生成します。 | 出力先は `docs/coverage/index.html` です。 |
 | `make go-test-cover-ci` | カバレッジ付きでテストを実行します。 | CI 用ターゲットで、`coverage.out` を出力します。 |
 | `make cover-gate` | 総カバレッジが閾値を下回ると fail します。 | CI ゲート。`COVERAGE_THRESHOLD`（既定 90）。`coverage.out` が必要（先に `go-test-cover-ci`）。 |
 | `make go-test-scripts` | CI 用に `scripts/` 配下ツールのテストを実行します。 | `scripts/` は上記のカバレッジ対象から除外されているため、専用の実行経路が必要です。`cover-gate` の対象には入りません。`actions-shellcheck` のテストは host の `shellcheck`（`install-tools` が導入）を必要とし、無ければ自分で skip します。CI は `REQUIRE_SHELLCHECK` を立てて、その skip を失敗に変えます。 |
 | `make go-test-fails` | `go test` のログから、成功しか報告していない行 — `ok` 行 / `[no test files]` 行 / 単独の `coverage:` 行 — をすべて落として表示します。絶対パスはリポジトリ相対へ縮め、`gh run view --log` が各行へ付ける `<job>/<step>/<timestamp>` 接頭辞も剥がします（1 行が短くなるうえ、接頭辞に潰されていた行頭アンカーが復活します）。`LOG=` でログを指定でき（既定は `make ai-go-test` が残す `tmp/ai-logs/go-test.txt`）、`LOG=-` は標準入力を読むため、`gh run view --log-failed \| make go-test-fails LOG=-` で CI のログにも同じ絞り込みを当てられます。 | `coverage:` 行こそがこのターゲットの存在理由です。`go-test-cover-ci` と `gen-test-repo` は対象パッケージ全部を `-coverpkg` に渡すため、`go test` はカバレッジを報告するたびにそのリスト全体を複製します。結果として 1 回の失敗 run が数 MB を出力し、そのなかで失敗は数十バイトしかありません。捨てても失うものはありません — `cover-gate` が読むのは標準出力ではなく `coverage.out` です。許可リストではなく拒否リストなので、落とすのは「通った」としか言っていない行だけであり、想定外の panic / ビルドエラー / race レポートはそのまま通ります。元のログもディスクに残ります。ログを読むだけで、何も実行しません。 |
-| `make go-test-scripts-cached` | ローカル用にテストキャッシュを有効にして `scripts/` 配下ツールのテストを実行します。 | pre-commit のローカル実行向け。対象パッケージは `go-test-scripts` と同じで、`-race -count=1` は付けません。 |
 | `make cover-scripts` | `scripts/` 配下ツールの総カバレッジを計測し、`SCRIPTS_COVERAGE_THRESHOLD` を下回ったら失敗します。 | `make cover-gate` とは分けています。ツールは専用のプロファイルとしきい値を持つので、片方の総計がもう片方の低下を隠しません。`shellcheck` が PATH に必要です。無いとそのテストが skip され、総計が下がります。プロファイルは実行後に削除されます。 |
 | `make build-scripts` | `scripts/` 配下のツールを `scripts/bin/` へビルドします。 | `-o scripts/bin/` を固定しているのは、リポジトリ直下で `go build ./scripts/<tool>` を叩くとパッケージ名の実行ファイルが数十 MB のまま追跡対象外でルートに落ちるためです。出力先は gitignore 済みです。 |
 
@@ -469,10 +462,8 @@ Trivy スキャン）は放置します。ループで回すものではない�
 | コマンド | 説明 | 補足 |
 | --- | --- | --- |
 | `make scripts-test` | `scripts/**/*.ts` の単体テストをカバレッジ付き・キャッシュ無効で実行します。 | `node_tool_runner` コンテナ内で `make scripts-test-ci` を実行します。`scripts/vitest.config.mts` の閾値を下回ると失敗します。 |
-| `make scripts-test-cached` | 同じテストをキャッシュ有効・カバレッジ無しで実行します。 | `node_tool_runner` コンテナ内で `make scripts-test-cached-ci` を実行します。`pre-push` 向けの系統です。 |
 | `make scripts-typecheck` | `scripts/**/*.ts` の型検査を実行します。 | `node_tool_runner` コンテナ内で `make scripts-typecheck-ci` を実行します。 |
 | `make scripts-test-ci` | `pnpm --dir scripts run test`（`vitest run --coverage --no-cache`）を実行します。 | CI 用ターゲットです。 |
-| `make scripts-test-cached-ci` | `pnpm --dir scripts run test:cached`（`vitest run`）を実行します。 | CI 用ターゲットです。 |
 | `make scripts-typecheck-ci` | `pnpm --dir scripts run typecheck`（`tsc --noEmit`）を実行します。 | CI 用ターゲットです。 |
 
 ## `.makefiles/python` 系
@@ -550,7 +541,7 @@ make graphify-query Q="transaction boundary" GRAPH=graphify-out/shared/graph.jso
 | `make graphify-query Q="<question>"` | 固定版の Graphify で、8000 トークンの budget を使ってグラフに問います。 | ホストで動き、モデルは呼びません。`GRAPH=<path>` で別のグラフを選びます。 |
 | `make graphify-update` | 内容が変わったコードファイルを `graph.json` へ再抽出します。決定的でモデルを必要としません。 | `python_tool_runner` コンテナ内で `make graphify-update-ci` を呼びます。リリースライン上のグラフは `graphify-sync.yaml` が更新するため、ローカル実行は自分の作業コピーを最新に保つためのものです。 |
 | `make graphify-export` | `graphify-out/graph.json` を決定的な `nodes.json` / `edges.json` / `metadata.json` の 3 点へ変換します。 | `go_tool_runner` コンテナ内で `make graphify-export-ci` を呼びます。 |
-| `make graphify-check` | Git が Graphify の出力を追跡していないことを検証します。 | ホストで実行します。対象がツールチェインではなく git インデックスだからです。`pre-commit` フックと `Graphify Check` ワークフローから呼ばれます。 |
+| `make graphify-check` | Git が Graphify の出力を追跡していないことを検証します。 | ホストで実行します。対象がツールチェインではなく git インデックスだからです。`Graphify Check` ワークフローから呼ばれます。 |
 | `make graphify-check SPEC=<path>` | 指定された `extraction-spec.md` のフィンガープリントも取り、ピンと異なれば失敗します。 | 抽出の前に実行します。プロンプトはアシスタントのスキルディレクトリにあり、`bootstrap-external-skills.sh` がチェックアウトへ書き込むため、抽出ワークフローもそこで検証します。 |
 | `make graphify-pending` | セマンティック抽出がどれだけ待っているかを報告します。前回の抽出以降に変更されたドキュメントと、その変更行数です。 | 報告のみで、失敗させることはありません。しきい値は `GRAPHIFY_PENDING_THRESHOLD`（既定 3000 変更行。約 92,500 行のドキュメント群に対しておよそ 3%）で、モデルを必要とする `/graphify --update` を走らせる判断のために存在します。件数とファイル別の内訳は毎回必ず表示されるため、小さくとも重要な書き換えはしきい値以下でも見えます。 |
 | `make graphify-update-ci` | `graphify update .` を直接実行します。 | CI 用ターゲット。スキャンのルートを明示的に渡しているのは、渡さないと graphify が `graphify-out/.graphify_root` から復元してしまうためです。これはホストのパスを保持しており、追跡対象ではありません。 |
@@ -608,11 +599,11 @@ make graphify-query Q="transaction boundary" GRAPH=graphify-out/shared/graph.jso
 | `make required-check-lint-ci` | `tsx scripts/required-check-lint` を直接実行します。 | CI 用ターゲット |
 | `make pin-actions-resolve` | 各 `uses:` のタグを commit SHA に解決し `.github/actions-pin.toml` lockfile を更新します。 | `PIN_ACTIONS_MIN_AGE_DAYS`（既定 14・0 で無効）より新しい解決先を quarantine。`PIN_ACTIONS_ONLY` はカンマ区切りの `owner/repo@tag` だけを解決してその他の既存 pin を維持し、apply にも同じ対象限定を適用します。`PIN_ACTIONS_EXPECT` は選択対象すべての正確な SHA を照合します。`PIN_ACTIONS_ALLOW_FRESH` にはカンマ区切りで正確な `owner/repo@tag=<40-hex-sha>` の例外を指定できます。 |
 | `make pin-actions-apply` | lockfile を元に `uses:` を `@<sha> # <tag>` へ固定します。 | なし |
-| `make pin-actions-check` | `uses:` が lockfile 通り固定済みか検証します（書き換えなし）。 | CI / pre-commit ゲート。 |
+| `make pin-actions-check` | `uses:` が lockfile 通り固定済みか検証します（書き換えなし）。 | CI / pre-push ゲート。 |
 | `make egress-apply` | `.github/egress.toml` を各ジョブの bullfrog ステップの `with:` ブロックへ反映します。 | クラスの意味と追加手順は [`.github/workflows/README.ja.md`](../.github/workflows/README.ja.md) の「ランナーのハードニング」節。 |
-| `make egress-check` | 各 bullfrog ステップの `with:` ブロックが SSOT 通りか検証します（書き換えなし）。 | CI / pre-commit ゲート。 |
+| `make egress-check` | 各 bullfrog ステップの `with:` ブロックが SSOT 通りか検証します（書き換えなし）。 | CI / pre-push ゲート。 |
 | `make pr-checks-apply` | `.github/settings/checks.json` を、名指しした各 workflow の `on.pull_request` ブロックへ反映します。 | 検査の宣言の書き方は [`.github/workflows/README.ja.md`](../.github/workflows/README.ja.md) の「pull request の起動条件」節。 |
-| `make pr-checks-check` | 各 workflow の `on.pull_request` ブロックが SSOT 通りか検証します（書き換えなし）。 | CI / pre-commit ゲート。 |
+| `make pr-checks-check` | 各 workflow の `on.pull_request` ブロックが SSOT 通りか、宣言した path が実在するか、宣言した検査が pull request で飛ばされないかを検証します。path と飛ばされる検査は、SSOT に理由があれば通します（書き換えなし）。 | CI ゲート。 |
 | `make line-checks-start` | checkout しているブランチの先端で、`.github/settings/checks.json` が絞らない実行から外していない検査をすべて起こします。そのコミットで成功した検査と実行中の検査は飛ばします。 | 自分の `gh` の認証を使います。いつ使うか: [`.github/workflows/README.ja.md`](../.github/workflows/README.ja.md) の「昇格の前の絞らない実行」。 |
 | `make line-checks` | 同じコミットでのそれらの検査の結果を並べ、すべてが成功していなければ失敗します。 | 読み取りだけです。 |
 

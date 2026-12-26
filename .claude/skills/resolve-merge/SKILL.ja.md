@@ -127,11 +127,9 @@ make pin-actions-check && make pin-images-check
 make check-migration-up-version && make check-migration-down-version
 make check-migration-up-gap && make check-migration-down-gap
 make md-doc-ref-lint && make md-skill-lint
-make go-lint && make go-test
 ```
 
-`make go-lint` / `make go-test` は、このリポジトリのローカルゲート負荷帯によっては CI へ委譲されうる。全部回った
-かのように書かず、実際に回したゲートを述べること。
+Go の lint とテストは、push の後に CI が走らせる。実際に回したゲートと、この 2 つを CI に任せたことを述べる。
 
 その後、このブランチが消した、または改名したものの使用を検索する。ベースと一緒に来たコードが、文面の衝突なしに古い名前を使って
 いることがある。
@@ -187,11 +185,10 @@ make go-lint && make go-test
   ```bash
   test -z "$(git diff --name-only --diff-filter=U)" \
     && ! git diff --cached --check | grep 'leftover conflict marker' \
-    && git commit --no-verify --no-edit
+    && git commit --no-edit
   ```
 
-  未解決のパスも、ステージ済みのマーカーも無いときだけコミットする。`--no-edit` は git がマージ用に書いた文面を保つ。`--no-verify` は `commit` と揃えたもので、ゲートは Step 5 で回したか、CI へ
-  委ねたものを名指ししてある。
+  未解決のパスも、ステージ済みのマーカーも無いときだけコミットする。`--no-edit` は git がマージ用に書いた文面を保つ。`commit-msg` フックはその文面をそのまま受け付ける。
 - **ない** —— マージは衝突せず、git が既にコミットしている。Step 4 が変えたものは通常の変更なので `commit` へ委譲する。変更が
   無ければ、コミットするものは無い。
 

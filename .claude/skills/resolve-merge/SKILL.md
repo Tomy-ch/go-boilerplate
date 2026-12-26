@@ -141,11 +141,9 @@ make pin-actions-check && make pin-images-check
 make check-migration-up-version && make check-migration-down-version
 make check-migration-up-gap && make check-migration-down-gap
 make md-doc-ref-lint && make md-skill-lint
-make go-lint && make go-test
 ```
 
-`make go-lint` / `make go-test` may be deferred to CI per this repository's local-gate load bands; say which
-gates you actually ran rather than implying all of them.
+CI runs the Go lint and tests after the push. Say which gates you actually ran, and that those two were left to CI.
 
 Then search for uses of anything this branch removed or renamed: code that came with the base may still use the old
 name without a textual conflict.
@@ -203,11 +201,11 @@ already has a pull request:
   ```bash
   test -z "$(git diff --name-only --diff-filter=U)" \
     && ! git diff --cached --check | grep 'leftover conflict marker' \
-    && git commit --no-verify --no-edit
+    && git commit --no-edit
   ```
 
-  It commits only when no path is unmerged and no staged marker is left. `--no-edit` keeps the message git wrote for the merge. `--no-verify` matches `commit`: Step 5 already ran the gates
-  or named the ones left to CI.
+  It commits only when no path is unmerged and no staged marker is left. `--no-edit` keeps the message git wrote for the merge. The `commit-msg`
+  hook accepts that message as it is.
 - **Not set** — the merge was clean and git has already committed it. What Step 4 changed is an ordinary change:
   delegate it to `commit`. With no change, there is nothing to commit.
 
