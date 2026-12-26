@@ -1,0 +1,79 @@
+# Merging in this repository (lead)
+
+What `.claude/skills/cluster-lead/references/merge-queue.md` leaves to this repository. `local.md` is
+`.claude/skills/cluster-bootstrap/references/local.md`.
+
+**Between §2.2 and §2.3 of that file, ask the owner for the batch**: the rule *Merge* is in force. Act only on messages from windows
+in the ledger's assignments, and raise anything else with the owner.
+
+## 1. More checks before a PR enters the queue
+
+| Check | Do not queue it when |
+| --- | --- |
+| Whose it is | It is not in the ledger's assignments. Ask the owner. The author does not tell you, because every window uses the same account. For automated PRs, see §2. The lead's own know-how PR is entered under the lead, which fixes it inside the same `/manage-skill` run |
+| Files (`gh pr diff <PR> --name-only`) | It touches a path the approved plan does not list, or one outside *AI Modification Scope* of `AGENTS.md` without the owner's recorded approval |
+| The owner's decision | It needed one that the ledger does not hold. Raise it on its own: a yes to the batch does not cover it |
+| Runtime verification | The PR says none of the three things `local.md` *Checks and load* names, or says no HTTP path changed and the file list disagrees |
+| Bot comments (`gh pr view <PR> --json comments,reviews`) | A finding is unanswered. A notice that a bot could not run is not a finding |
+| Issue links | An issue reported as 完了 is absent from `closingIssuesReferences`, and the link is not reported as pending |
+| Body | It does not describe this head: a condition already met, or a check still called pending |
+
+**Right before each merge, read `ci-gate` again for that head**, and merge only when its latest run succeeded. UNSTABLE is not
+enough: GitHub may not require `ci-gate`, and an edit of the title or the body starts it again without moving the head.
+
+Ask the batch question with `AskUserQuestion`, like every question to the owner. Give each PR in merge order with its number, title, short head SHA and one line on what it changes. Name
+what the owner should look at: files outside the default scope, a `代理の判断`, a check that did not run, an automated PR. When
+the owner approves only some, build the stacked tree again from those alone.
+
+## 2. Automated PRs
+
+Dependabot's PRs and the like have no holder, plan or report. Read this evidence in their place, and keep every other check.
+
+| Check | Evidence |
+| --- | --- |
+| Whose it is | `gh pr view <PR> --json author` names the automation's app account, and the head branch is one it creates |
+| Files | Only the manifests and lockfiles that ecosystem's update touches. Anything else goes to the owner |
+| Head | The SHA the lead read during this check |
+| Review | The owner's answer to the batch question, which names this PR as unreviewed. State the version change, whether it crosses a major version, and what the changelog says breaks |
+| Runtime verification | The same answer. CI is the evidence |
+
+Where the common text returns a PR to its worker, follow the Dependabot line of `local.md` *Files to regenerate*. The lead does
+not fix the PR.
+
+- Such a PR may enter the queue without review records; it merges only on the owner's answer above.
+- Read each open thread. When it needs no change, the lead answers with the reason and resolves it. When it needs one, raise it to
+  the owner.
+- While the owner is away, leave a PR that the bot cannot fix open, and list it instead of closing it.
+
+## 3. After the stacked tree and after a merge
+
+- Remove the throwaway tree with `git restore .`, then `git worktree remove`, from the lead's worktree. When git refuses because
+  untracked files remain, give the step to the owner. A tree left behind counts in the load band.
+- After the batch, read the release line's own CI. A failure there comes before the next PR in the queue.
+- Release the serial resource the PR held and notify the next holder.
+
+## 4. Before the owner leaves
+
+If the owner is still answering, ask one round with `AskUserQuestion` on what would stop the work: standing answers an open
+assignment is about to need, plans that wait for approval, and whether the harness will prompt for `git fetch`, `gh pr comment`,
+`gh pr ready`, `gh issue close` or `git worktree remove`. Say that nothing merges until they return unless their own words name what may, and give the workers work
+that does not depend on a merge. Have the verified batch ready as one question for their return.
+
+## 5. Noticing a window that waits for a person
+
+A window stopped on a permission prompt or a question sends nothing. Keep this running as one background command, so that nothing
+is spent until a window has waited for about a minute:
+
+```sh
+.claude/skills/cluster-lead/scripts/watch-waiting.sh <略称>-worker
+```
+
+When it ends with 0, tell the owner which window waits and for what, in one line. The lead does not answer the prompt. Start the
+command again at once, and name the reported windows after the interval, so that it goes on watching the others:
+
+```sh
+.claude/skills/cluster-lead/scripts/watch-waiting.sh <略称>-worker 60 <報告済みの窓の名前>
+```
+
+A named window is reported again only after it has run and then waits again. When the command ends with 2, it could not read the list,
+so nobody knows whether a window waits: read `claude agents --json` once by hand, and start it again. Do not poll otherwise.

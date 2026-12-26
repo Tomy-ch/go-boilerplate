@@ -111,7 +111,7 @@ describe("DECLARED_LINES", () => {
 });
 
 function listMarkdown(dir: string, files: string[] = []): string[] {
-  if (!fs.existsSync(dir)) {
+  if (!fs.statSync(dir, { throwIfNoEntry: false })?.isDirectory()) {
     return files;
   }
 
