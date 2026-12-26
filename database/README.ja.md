@@ -32,7 +32,7 @@ flowchart LR
 
 1. `migrations/` でスキーマを定義・適用
 2. `dml/` にクエリを記述
-3. `make gen-query` で `gen/` に SQL をマージし、sqlc で Go コードを生成
+3. `make gen-query` で `gen/` に SQL をマージし、sqlc で Go コードを生成し、`docs/db-schema/` のスキーマのページを更新
 4. 生成コードは `internal/infrastructure/rdb/sqlc/gen/` に配置
 
 ## 関連コマンド
@@ -42,7 +42,7 @@ flowchart LR
 |`make db-migrate-up DB=<name>`|マイグレーション適用|
 |`make db-migrate-down DB=<name>`|マイグレーションロールバック|
 |`make new-migrate-<name>`|新規マイグレーションファイル生成|
-|`make gen-query`|DML マージ + sqlc コード生成|
+|`make gen-query`|DML マージ + sqlc コード生成 + DB スキーマのページ|
 |`make db-seed`|シードデータ投入|
 
 ## 詳細
