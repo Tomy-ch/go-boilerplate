@@ -52,7 +52,7 @@ This skill **MUST call `AskUserQuestion` immediately after invocation**. Ask in 
 - Question: 「環境変数名（`{PREFIX}_{NAME}` 形式）を入力してください。例: `APP_FEATURE_X` / `DB_READ_REPLICA_HOST`」
 - Free-text input. The skill then:
   1. Lists every `envPrefix:"XXX_"` of `Loader` in the live `envspec.go`.
-  2. Picks the longest one the variable name starts with (`CONSUMER_QUEUE_URL` belongs to `CONSUMER_QUEUE_`). The rest of the name is the `env` tag. Follow the field type to its definition, which may be in another file of the package. Stop when it is `LOCAL_SIGN_IN_`: that group is read, checked and built in `local_signin.go` and is rejected outside local, so its variables are added by hand there.
+  2. Picks the longest one the variable name starts with (`CONSUMER_QUEUE_URL` belongs to `CONSUMER_QUEUE_`). The rest of the name is the `env` tag. Follow the field type to its definition, which may be in another file of the package. Stop when it is `LOCAL_SIGN_IN_`: that group is read, checked and built in `local_signin.go` and is rejected outside local, so its variables are added by hand there, and the whole group must stay at its zero value outside local.
   3. If matched: shows "推定サブシステム: `Application` (envPrefix `APP_`)" and asks for confirmation.
   4. If not matched: surfaces the candidates and asks the user to either pick a different prefix, or stop and add a new subsystem manually first.
 
@@ -153,7 +153,7 @@ Opting out of the mock default in Question 5 does not drop the tests. `internal/
 For each of `env/.env` (the local default), `.env.ci`, `.env.dev`, `.env.stg`, `.env.prd`, `.env.dast`:
 
 - Locate the section comment (e.g., `# Application`).
-- Append the new var line under the matching section, preserving alignment.
+- Append the new var line under the matching section, preserving alignment. A variable with a code default goes only into the env files that override it (`env/README.md`).
 - For prd, default to the commented placeholder convention (`# APP_FEATURE_X`) unless the user supplied an explicit prd value.
 
 ### `env/README.md` and `README.ja.md`
@@ -189,7 +189,7 @@ Display the full set of proposed changes as a Japanese summary:
   - internal/config/config_test.go (TestNew 期待値構造体に 1 行追加)
   - internal/config/model_test.go (Test<SubStruct>_<Field> を 1 つ追加)
   - internal/config/config_testing_fixtures_test.go (Test_setEnvVarsForTesting に 1 行追加。既定値を追加するなら TestMockConfigForTest・Test_mockLoader の期待値にも)
-  - env/.env, .env.ci, .env.dev, .env.stg, .env.prd, .env.dast (各 1 行追加)
+  - env/.env, .env.ci, .env.dev, .env.stg, .env.prd, .env.dast (各 1 行追加。default ありなら、上書きするファイルだけ)
   - env/README.md, env/README.ja.md (Application 表に行追加)
 
 説明の補完:
@@ -285,7 +285,7 @@ Before reporting completion, confirm:
 - [ ] `envspec.go`, `model.go`, `config.go` each updated in the matching subsystem (`model.go`: field and getter)
 - [ ] `config_testing_fixtures.go` updated (`mockLoader()` only when Question 5 was 「追加する」)
 - [ ] `config_test.go`, `model_test.go`, `config_testing_fixtures_test.go` each updated to cover the new field
-- [ ] All 6 env files updated with the new var under the matching subsystem comment
+- [ ] All 6 env files updated with the new var under the matching subsystem comment (with a code default, only the files that override it)
 - [ ] `env/README.md` and `env/README.ja.md` updated with a new table row
 - [ ] No `Set*` method was added to a config type
 - [ ] `go build` and `go vet` passed over the touched packages

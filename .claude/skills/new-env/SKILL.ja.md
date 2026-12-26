@@ -44,7 +44,7 @@
 - 質問: 「環境変数名（`{PREFIX}_{NAME}` 形式）を入力してください。例: `APP_FEATURE_X` / `DB_READ_REPLICA_HOST`」
 - フリーテキスト入力。スキルは:
   1. live `envspec.go` の `Loader` にある `envPrefix:"XXX_"` をすべて挙げる
-  2. 変数名の先頭に一致する最も長いものを選ぶ（`CONSUMER_QUEUE_URL` は `CONSUMER_QUEUE_`）。残りが `env` タグの名前。フィールドの型は定義先まで追う（package の別のファイルにあることがある）。`LOCAL_SIGN_IN_` なら止まる。この組は `local_signin.go` で読み込み・検証・組み立てを行い、local 以外では拒否されるため、変数はそこへ手で足す
+  2. 変数名の先頭に一致する最も長いものを選ぶ（`CONSUMER_QUEUE_URL` は `CONSUMER_QUEUE_`）。残りが `env` タグの名前。フィールドの型は定義先まで追う（package の別のファイルにあることがある）。`LOCAL_SIGN_IN_` なら止まる。この組は `local_signin.go` で読み込み・検証・組み立てを行い、local 以外では拒否されるため、変数はそこへ手で足す。local 以外では、この組の全体をゼロ値に保つ
   3. ヒット時: 「推定サブシステム: `Application` (envPrefix `APP_`)」を表示して確認
   4. ヒットなし: 候補を提示して prefix 変更を促す、または新規サブシステムは手動追加後に再実行を案内
 
@@ -145,7 +145,7 @@ Question 5 でモックの既定値を断っても、テストは省かない。
 `env/.env`（local 既定）, `.env.ci`, `.env.dev`, `.env.stg`, `.env.prd`, `.env.dast` それぞれで:
 
 - セクションコメント（例: `# Application`）を見つける
-- 該当セクション下に新変数行を追記（整列を維持）
+- 該当セクション下に新変数行を追記（整列を維持）。コードの default を持つ変数は、上書きする env ファイルにだけ書く（`env/README.md`）
 - prd はユーザーが prd 値を指定しない限り commented placeholder 慣例（`# APP_FEATURE_X`）をデフォルト
 
 ### `env/README.md` と `README.ja.md`
@@ -181,7 +181,7 @@ Question 5 でモックの既定値を断っても、テストは省かない。
   - internal/config/config_test.go (TestNew 期待値構造体に 1 行追加)
   - internal/config/model_test.go (Test<SubStruct>_<Field> を 1 つ追加)
   - internal/config/config_testing_fixtures_test.go (Test_setEnvVarsForTesting に 1 行追加。既定値を追加するなら TestMockConfigForTest・Test_mockLoader の期待値にも)
-  - env/.env, .env.ci, .env.dev, .env.stg, .env.prd, .env.dast (各 1 行追加)
+  - env/.env, .env.ci, .env.dev, .env.stg, .env.prd, .env.dast (各 1 行追加。default ありなら、上書きするファイルだけ)
   - env/README.md, env/README.ja.md (Application 表に行追加)
 
 説明の補完:
@@ -275,7 +275,7 @@ CLAUDE.md / AGENTS.md の "Exception: Skill Execution" により、本スキル�
 - [ ] `envspec.go`, `model.go`, `config.go` を該当サブシステムで更新（`model.go` はフィールドと getter）
 - [ ] `config_testing_fixtures.go` を更新（`mockLoader()` は、Question 5 が「追加する」のときだけ）
 - [ ] `config_test.go`, `model_test.go`, `config_testing_fixtures_test.go` を新フィールドカバー用に更新
-- [ ] 6 env ファイル全てを該当サブシステムコメント配下に追加
+- [ ] 6 env ファイル全てを該当サブシステムコメント配下に追加（コードの default があるなら、上書きするファイルだけ）
 - [ ] `env/README.md`, `env/README.ja.md` にテーブル行追加
 - [ ] config の型に `Set*` メソッドを追加していない
 - [ ] 触ったパッケージで `go build` と `go vet` が通った

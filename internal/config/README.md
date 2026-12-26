@@ -47,7 +47,7 @@ flowchart TB
 
 - **Config struct**
   - Converts `Loader` values into internal structures (`model.go`).
-  - Treated as an **immutable configuration object** that cannot be modified externally.
+  - Treated as an **immutable configuration object**: it has no exported fields and no setters, and nothing changes it after it is built.
 
 - **SubConfig Provider**
   - Through functions such as `NewServerConfig` and `NewDatabaseConfig`
@@ -135,9 +135,9 @@ The following describes importance and expected impact in real-world operations.
 
     ```go
     type AWS struct {
-        AccessKey string `env:"AWS_ACCESS_KEY,required"`
-        SecretKey string `env:"AWS_SECRET_KEY,required"`
-        Region    string `env:"AWS_REGION,required"`
+        AccessKey string `env:"ACCESS_KEY,required"`
+        SecretKey string `env:"SECRET_KEY,required"`
+        Region    string `env:"REGION,required"`
     }
     ```
 
@@ -146,8 +146,8 @@ The following describes importance and expected impact in real-world operations.
 
     ```go
     type Loader struct {
-        Server Server
-        AWS    AWS // add new category
+        Server Server `envPrefix:"SERVER_"`
+        AWS    AWS    `envPrefix:"AWS_"` // add new category
     }
     ```
 
@@ -296,4 +296,4 @@ Config is the one place that reads the process environment and the filesystem, s
 - **The embedded env file is checked against `envspec.go`, not transcribed** — an `.env` file is data that nothing compiles against, so a variable declared without an `envDefault` yet absent from the file and a key left stranded by a rename are both invisible to a behavior test. `TestEmbeddedEnvConsistency` derives the key set from `Loader`'s struct tags by reflection and asserts **key presence** against the parsed file in both directions. Derive that set — a hand-written key list is a copy of the file it is meant to check, and drifts along with it.
 - **Value drift is caught per key, not in bulk** — values cannot be compared wholesale, because the expectations in `config_testing_fixtures.go` are deliberately distinct sentinels (`APP_NAME` is the sentinel `TestApp`, never the value the embedded file carries) so that a test proves *which* key it read. Pin a value one key at a time, and only where the expectation is meant to mirror the file — `OBS_TARGET_STATUS_CODES` alone today; every other key can still drift undetected. The scope is the embedded file only, which is `env/.env` locally and `env/.env.ci` under `make materialize-env`; the deploy files (`dev` / `stg` / `prd`) hold different values by design and never become the embedded file under test. Whether such a difference is that design or a propagation miss is not this package's question — it is settled across the whole env file family by `TestEnvTargetStatusCodesPolicy` in `internal/architest`, against the per-environment policy documented in `env/README.md`.
 - **The embedded env's provenance is captured, not merely loaded** — `Load` records the embedded `APP_ENV` into `embeddedAppEnv` *before* the runtime-env merge, and the production-mode provenance guard reads that captured value rather than the effective one. Assert the capture with a conflicting runtime `APP_ENV` in place and derive the expectation from the embedded file; a test that reads back the loaded value cannot distinguish the baked-in provenance from the injected one, which is the only thing the guard exists to tell apart.
-- **Test doubles are the ones this package ships** — other layers consume `MockConfigForTest(t, edits...)` rather than constructing a `Config` by hand. A value is given before the `Config` is built, and nothing rewrites it afterwards; `TestConfigHasNoSetter` in `internal/architest` keeps setters from coming back, and `TestMockConfigIsConfinedToTestSupport` keeps the helper out of production code. See [Test Support](#test-support) for the inventory — do not duplicate it here.
+- **Test doubles are the ones this package ships** — other layers consume `MockConfigForTest(t, edits...)` rather than constructing a `Config` by hand. A value is given before the `Config` is built, and nothing rewrites it afterwards; `TestConfigHasNoSetter` in `internal/architest` keeps setters from coming back, and `TestMockConfigIsConfinedToTestSupport` keeps the helper to files that import `testing`. See [Test Support](#test-support) for the inventory — do not duplicate it here.

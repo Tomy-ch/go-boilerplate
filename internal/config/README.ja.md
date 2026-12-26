@@ -47,7 +47,7 @@ flowchart TB
 
 - **Config struct**
   - `Loader` の値を内部構造体 (`model.go`) に変換します。
-  - 外部から直接変更できない **immutable な設定オブジェクト**として扱います。
+  - **immutable な設定オブジェクト**として扱います。公開のフィールドと setter は無く、組み立てた後に変更しません。
 
 - **SubConfig Provider**
   - `NewServerConfig` や `NewDatabaseConfig` などの関数を通じて
@@ -135,9 +135,9 @@ flowchart TB
 
     ```go
     type AWS struct {
-        AccessKey string `env:"AWS_ACCESS_KEY,required"`
-        SecretKey string `env:"AWS_SECRET_KEY,required"`
-        Region    string `env:"AWS_REGION,required"`
+        AccessKey string `env:"ACCESS_KEY,required"`
+        SecretKey string `env:"SECRET_KEY,required"`
+        Region    string `env:"REGION,required"`
     }
     ```
 
@@ -146,8 +146,8 @@ flowchart TB
 
     ```go
     type Loader struct {
-        Server Server
-        AWS    AWS // 新しいカテゴリの追加
+        Server Server `envPrefix:"SERVER_"`
+        AWS    AWS    `envPrefix:"AWS_"` // 新しいカテゴリの追加
     }
     ```
 
@@ -296,4 +296,4 @@ config はプロセスの環境変数とファイルシステムを読む唯一�
 - **埋め込み env ファイルは `envspec.go` と突き合わせる。写経しない** — `.env` は何もコンパイルされないデータであり、`envDefault` 無しで宣言されたのにファイルに無い変数と、改名で取り残されたキーは、いずれも振る舞いのテストからは見えない。`TestEmbeddedEnvConsistency` は `Loader` の構造体タグから reflect でキー集合を導出し、パース結果と **キーの存在** を双方向に突き合わせる。集合は必ず導出すること — 手書きのキー一覧は検証対象のファイルの複製でしかなく、一緒に乖離する。
 - **値の乖離はキー単位で塞ぐ。一括では塞げない** — `config_testing_fixtures.go` の期待値は「どのキーを読んだか」をテストが証明できるよう意図的に別の番兵値になっている（`APP_NAME` は埋め込みファイルが持つ値ではなく番兵の `TestApp`）ため、値を一括比較することはできない。よって値はキー単位で、しかも期待値がファイルを写すことを意図しているものについてのみ固定する — 現状は `OBS_TARGET_STATUS_CODES` だけであり、他のキーの値は依然として無検出で乖離しうる。対象は埋め込みファイルだけ、すなわちローカルでは `env/.env`、`make materialize-env` 下の CI では `env/.env.ci` である。deploy 系（`dev` / `stg` / `prd`）は設計上異なる値を持ち、テスト時の埋め込みファイルになることはない。その差異が設計なのか伝播漏れなのかは本パッケージの問いではなく、`env/README.md` が文書化する環境別ポリシーに対して `internal/architest` の `TestEnvTargetStatusCodesPolicy` が env ファイル群を横断して決着させる。
 - **埋め込み env は読み込むだけでなく素性を捕捉する** — `Load` は実行時 env のマージ**前**に埋め込みの `APP_ENV` を `embeddedAppEnv` へ記録し、production モードの素性ガードは実効値ではなくこの捕捉値を読む。よって検証は、実行時 `APP_ENV` に別値を置いた状態で、期待値を埋め込みファイルから導出して行う。読み込み後の値を読み返すテストでは、焼き込まれた素性と注入された値を区別できず、ガードが唯一区別しようとしているものを検証できない。
-- **テストダブルは本パッケージが提供するもの** — 他層は `Config` を手で組まず `MockConfigForTest(t, edits...)` を使う。値は `Config` を組み立てる前に与え、組み立てた後に書き換えるものは無い。setter が戻らないことは `internal/architest` の `TestConfigHasNoSetter` が、補助が production code へ入らないことは `TestMockConfigIsConfinedToTestSupport` が保つ。一覧は [テストサポート](#テストサポート) を参照し、ここに再掲しないこと。
+- **テストダブルは本パッケージが提供するもの** — 他層は `Config` を手で組まず `MockConfigForTest(t, edits...)` を使う。値は `Config` を組み立てる前に与え、組み立てた後に書き換えるものは無い。setter が戻らないことは `internal/architest` の `TestConfigHasNoSetter` が、補助を使うのが `testing` を import するファイルに限られることは `TestMockConfigIsConfinedToTestSupport` が保つ。一覧は [テストサポート](#テストサポート) を参照し、ここに再掲しないこと。
