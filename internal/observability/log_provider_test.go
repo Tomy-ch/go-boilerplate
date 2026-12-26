@@ -39,7 +39,6 @@ type plainError string
 // Error は、エラーの文字列を返します。
 func (e plainError) Error() string { return string(e) }
 
-// verboseError は、詳細表記が Error と異なるエラーです。
 type verboseError struct{}
 
 // Error は、要約を返します。
@@ -48,12 +47,10 @@ func (verboseError) Error() string { return "要約" }
 // Format は、書式によらず詳細表記を書き出します。
 func (verboseError) Format(s fmt.State, _ rune) { _, _ = fmt.Fprint(s, "要約\n詳細") }
 
-// logTime は、レコードの時刻と時間帯を固定するための時刻です。
 func logTime() time.Time {
 	return time.Date(2026, time.January, 2, 3, 4, 5, 678_900_000, time.FixedZone("JST", 9*60*60))
 }
 
-// newRecordedLogger は、NewLogCore を Tee した Logger と、固定の span を持つ ctx と、レコードの記録器を返します。
 func newRecordedLogger(t *testing.T) (logging.Logger, context.Context, *testkit.LogRecorder) {
 	t.Helper()
 

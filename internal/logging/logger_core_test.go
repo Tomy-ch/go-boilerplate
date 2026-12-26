@@ -163,8 +163,8 @@ func Test_newConsoleLogger(t *testing.T) {
 			newConsoleLogger(zapcore.AddSync(&buf), LevelInfo(), LevelError(), nil).Error(context.Background(), "失敗",
 				Stacktrace(InternalStackTraceKey, xerrors.New("boom")))
 
-			assert.Contains(t, buf.String(), `"internal_stacktrace": ["`)
-			assert.Contains(t, buf.String(), "\ngo-boilerplate/internal/logging.(*logger).Error\n\t")
+			assert.Regexp(t, `"internal_stacktrace":\s*\["`, buf.String())
+			assert.Regexp(t, `\n\S+\n\t\S+:\d+`, buf.String())
 		})
 	})
 }

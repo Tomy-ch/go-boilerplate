@@ -57,13 +57,11 @@ func NewConsoleLogger(level, stacktraceLevel Level, extract TraceExtractor) Logg
 	return newConsoleLogger(stdoutSyncer, level, stacktraceLevel, extract)
 }
 
-// newJSONLogger は、書き先を ws とする JSON 構造化ロガーを生成します。
 func newJSONLogger(ws zapcore.WriteSyncer, level, stacktraceLevel Level, extract TraceExtractor) Logger {
 	enc := zapcore.NewJSONEncoder(encoderConfig(zapcore.LowercaseLevelEncoder))
 	return buildLogger(enc, ws, level.zl, stacktraceLevel.zl, true, extract)
 }
 
-// newConsoleLogger は、書き先を ws とする console ロガーを生成します。
 func newConsoleLogger(ws zapcore.WriteSyncer, level, stacktraceLevel Level, extract TraceExtractor) Logger {
 	enc := zapcore.NewConsoleEncoder(encoderConfig(zapcore.CapitalColorLevelEncoder))
 	return buildLogger(enc, ws, level.zl, stacktraceLevel.zl, false, extract)

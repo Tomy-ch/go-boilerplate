@@ -33,7 +33,6 @@ type plainError string
 // Error は、エラーの文字列を返します。
 func (e plainError) Error() string { return string(e) }
 
-// verboseError は、詳細表記が Error と異なるエラーです。
 type verboseError struct{}
 
 // Error は、要約を返します。
@@ -95,6 +94,7 @@ func TestLoggerOutputContract(t *testing.T) {
 				logging.Any("any_stringer", time.January),
 				logging.Any("any_error", verboseError{}),
 				logging.Any("any_bytes", []byte("ab")),
+				logging.Any("any_uint8", uint8(7)),
 				logging.Error("error_rich", verboseError{}),
 				logging.Stacktrace("stacktrace_explicit", verboseError{}),
 				&logging.Field{},

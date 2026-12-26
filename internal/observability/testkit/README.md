@@ -25,9 +25,10 @@ can use it without an import cycle.
 
 - `SpanStateOf(ctx) SpanState` - whether the span in `ctx` is valid and whether it is recording, for
   packages that cannot import OTel. `SpanIDsOf(ctx)` returns its trace ID and span ID.
-- `PreserveGlobalProviders(t)` - restores the global providers and propagator when the test ends. The
-  globals are shared by the whole process, so a test that uses it must not run in parallel with
-  another test that reads or replaces them.
+- `PreserveGlobalProviders(t)` - restores the global providers and propagator when the test ends. A
+  tracer or meter taken from the OTel defaults beforehand stays a no-op for the rest of the process:
+  it does not switch to a provider registered later. The globals are shared by the whole process, so
+  a test that uses it must not run in parallel with another test that reads or replaces them.
 
 ## Expected files
 

@@ -24,6 +24,7 @@ any_stringer="January"
 any_error="要約"
 any_errorVerbose="要約\n詳細"
 any_bytes="YWI="
+any_uint8=7
 error_rich="要約"
 error_richVerbose="要約\n詳細"
 stacktrace_explicit=["要約","詳細"]

@@ -9,7 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// post は、受信口の path へ body を送り、応答の状態コードを返します。
 func post(t *testing.T, r *OTLPReceiver, path, body string) int {
 	t.Helper()
 

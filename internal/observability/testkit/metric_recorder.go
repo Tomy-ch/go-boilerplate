@@ -16,10 +16,8 @@ import (
 )
 
 const (
-	// measuredMark は、実測値の代わりに描画する文字列です。
 	measuredMark = "<measured>"
-	// invalidMark は、最小値が無いか負である実測値の代わりに描画する文字列です。
-	invalidMark = "<invalid>"
+	invalidMark  = "<invalid>"
 )
 
 // MetricRecorder は、計上された OTel メトリクスを読み出せる記録器です。
@@ -43,8 +41,7 @@ func NewMetricRecorder(t *testing.T) *MetricRecorder {
 func (r *MetricRecorder) MeterProvider() *sdkmetric.MeterProvider { return r.provider }
 
 // Render は、計上済みの全メトリクスを、スコープ・名前・ラベルの順に並べて描画します。
-// measured に名前を挙げた histogram は、実測値（合計・最小・最大・bucket ごとの件数）を伏せます。
-// 伏せる値が負なら、伏せた印ではなく不正の印を描画します。
+// measured に名前を挙げた histogram は実測値を伏せ、最小値が未設定または負なら <invalid> を描画します。
 func (r *MetricRecorder) Render(t *testing.T, measured ...string) string {
 	t.Helper()
 
@@ -152,7 +149,6 @@ func renderHistogram[N int64 | float64](points []metricdata.HistogramDataPoint[N
 	return lines
 }
 
-// renderExtrema は、最小または最大の値を描画します。値が設定されていなければ none を返します。
 func renderExtrema[N int64 | float64](e metricdata.Extrema[N]) string {
 	v, ok := e.Value()
 	if !ok {
@@ -172,7 +168,6 @@ func renderAttributes(attrs []attribute.KeyValue) string {
 	return strings.Join(parts, " ")
 }
 
-// renderValue は、値を型付きで描画します。入れ子の要素にも、それぞれの型を付けます。
 func renderValue(v attribute.Value) string {
 	switch v.Type() {
 	case attribute.SLICE:

@@ -161,6 +161,15 @@ func Test_renderJSONLine(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, "a=1\nb=\"x\"\n", got)
 		})
+
+		t.Run("キーに含まれる改行を項目の区切りと区別する", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := renderJSONLine(`{"a=1\nb":2}`)
+
+			require.NoError(t, err)
+			assert.Equal(t, `a=1\nb=2`+"\n", got)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {

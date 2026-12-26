@@ -34,6 +34,7 @@ func SpanIDsOf(ctx context.Context) (string, string) {
 }
 
 // PreserveGlobalProviders は、OTel の global に据えた provider と propagator を、テスト終了時に呼び出し時点の値へ戻します。
+// 差し替え前の既定値から取得した tracer や meter は no-op に固定され、後で登録した provider へは切り替わりません。
 // global は process で 1 つなので、これを使うテストは並列に走らせられません。
 func PreserveGlobalProviders(t *testing.T) {
 	t.Helper()

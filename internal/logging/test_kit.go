@@ -74,7 +74,6 @@ func RenderJSONLog(t *testing.T, out string) string {
 	return b.String()
 }
 
-// renderJSONLine は、1 行の JSON を描画します。行の全体が 1 つのオブジェクトでなければエラーを返します。
 func renderJSONLine(line string) (string, error) {
 	dec := json.NewDecoder(strings.NewReader(line))
 	begin, err := dec.Token()
@@ -95,7 +94,8 @@ func renderJSONLine(line string) (string, error) {
 		if err := dec.Decode(&value); err != nil {
 			return "", err
 		}
-		fmt.Fprintf(&b, "%v=%s\n", key, value)
+		quoted := fmt.Sprintf("%q", key)
+		fmt.Fprintf(&b, "%s=%s\n", quoted[1:len(quoted)-1], value)
 	}
 	if _, err := dec.Token(); err != nil {
 		return "", err

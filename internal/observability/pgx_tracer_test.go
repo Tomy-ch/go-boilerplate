@@ -77,6 +77,7 @@ func TestNewPgxTracer(t *testing.T) {
 			for _, s := range exporter.spans {
 				attrs := fmt.Sprint(s.Attributes())
 				assert.NotContains(t, attrs, "conn-")
+				assert.NotContains(t, attrs, "server.")
 				assert.NotContains(t, attrs, "query-arg")
 			}
 		})

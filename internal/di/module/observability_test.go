@@ -49,10 +49,15 @@ type signalOutcome struct {
 // serviceNameAttribute は、OTLP の protobuf に現れる service.name=TestApp の Resource 属性です。
 const serviceNameAttribute = "service.name\x12\x09\x0a\x07TestApp"
 
-// startObservability は、本番のモジュールを sw の設定で起動し、停止する関数を返します。
-// 停止する関数を呼ばずにテストが終わった場合も、終了時に停止します。
 func startObservability(t *testing.T, sw signalSwitches, endpoint string, populate ...any) func(context.Context) error {
 	t.Helper()
+
+	// アプリ名が環境変数の名前より優先されることと、圧縮しない本文での照合を、実行環境によらず成り立たせる。
+	t.Setenv("OTEL_SERVICE_NAME", "from-env")
+	t.Setenv("OTEL_EXPORTER_OTLP_COMPRESSION", "none")
+	t.Setenv("OTEL_EXPORTER_OTLP_TRACES_COMPRESSION", "none")
+	t.Setenv("OTEL_EXPORTER_OTLP_METRICS_COMPRESSION", "none")
+	t.Setenv("OTEL_EXPORTER_OTLP_LOGS_COMPRESSION", "none")
 
 	testkit.PreserveGlobalProviders(t)
 	registerer := prometheus.DefaultRegisterer
@@ -82,8 +87,7 @@ func startObservability(t *testing.T, sw signalSwitches, endpoint string, popula
 	return app.Stop
 }
 
-// correlatedWith は、1 行の JSON ログが相関 ID を持つかを返します。
-// 持つ場合は 2 つの ID がどちらも span の ID と一致し、持たない場合はどちらのキーも無いことを確かめます。
+// correlatedWith は、相関 ID の組を検証し、trace_id キーの有無を返します。
 func correlatedWith(t *testing.T, line, traceID, spanID string) bool {
 	t.Helper()
 
@@ -100,7 +104,7 @@ func correlatedWith(t *testing.T, line, traceID, spanID string) bool {
 	return true
 }
 
-// observeSignals は、HTTP の要求を 1 件通し、その中で span とログを 1 件ずつ出してから停止し、その結果を返します。
+// observeSignals は、HTTP と usecase の span の状態、ログの相関、停止後の OTLP 受信結果を返します。
 func observeSignals(t *testing.T, sw signalSwitches) signalOutcome {
 	t.Helper()
 

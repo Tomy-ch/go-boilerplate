@@ -15,7 +15,7 @@ OTel SDK だけを import し、`internal/` のパッケージは import しま�
 ## 補助
 
 - `SpanStateOf(ctx) SpanState` - `ctx` の span が有効か、記録中かを返します。OTel を import できないパッケージのためのものです。`SpanIDsOf(ctx)` は、その trace ID と span ID を返します。
-- `PreserveGlobalProviders(t)` - テストの終了時に、global の provider と propagator を元へ戻します。global はプロセス全体で共有されるので、これを使うテストは、global を読む・差し替えるほかのテストと並列に走らせられません。
+- `PreserveGlobalProviders(t)` - テストの終了時に、global の provider と propagator を元へ戻します。先に OTel の既定値から取得した tracer や meter は、プロセスが終わるまで no-op のままで、後で登録した provider へは切り替わりません。global はプロセス全体で共有されるので、これを使うテストは、global を読む・差し替えるほかのテストと並列に走らせられません。
 
 ## 期待値のファイル
 
