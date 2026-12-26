@@ -62,7 +62,8 @@ func newOutboxReplayCommand(replay outboxcli.ReplayFunc) *cobra.Command {
 		Use:   "replay",
 		Short: "dead 状態の outbox 行を pending へ戻します。",
 		Long: "replay コマンドは、dead 状態の outbox 行を pending へ戻し再 publish 対象に復帰させます。\n" +
-			"--message-id 指定時は当該行のみ、未指定なら全 dead 行が対象です。空の値と位置引数は受け付けません。",
+			"--message-id 指定時は当該行のみ、未指定なら全 dead 行が対象です。空の値と位置引数は受け付けません。\n" +
+			"--message-id を複数回指定した場合は、最後の値を使います。",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			var rawMessageID *string

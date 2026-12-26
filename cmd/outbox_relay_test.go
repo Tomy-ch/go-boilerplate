@@ -13,6 +13,22 @@ import (
 	"go-boilerplate/pkg/xerrors"
 )
 
+func Test_newOutboxRelayCommand(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("replay をサブコマンドとして呼び出せる", func(t *testing.T) {
+			t.Parallel()
+			output, err := executeCLICommand(t, newOutboxRelayCommand(), "replay", "--help")
+			require.NoError(t, err)
+			assert.Contains(t, output, "outbox-relay replay")
+			assert.Contains(t, output, "--message-id")
+		})
+	})
+}
+
 func Test_newOutboxReplayCommand(t *testing.T) {
 	t.Parallel()
 
@@ -29,7 +45,14 @@ func Test_newOutboxReplayCommand(t *testing.T) {
 
 		t.Run("message-id を指定すると、その行だけを対象にする", func(t *testing.T) {
 			t.Parallel()
-			requireReplayTarget(t, &id, "--message-id="+id.String())
+			output := requireReplayTarget(t, &id, "--message-id="+id.String())
+			assert.Contains(t, output, "replayed 3 outbox row(s)")
+		})
+
+		t.Run("message-id を二つ指定すると、後の行だけを対象にする", func(t *testing.T) {
+			t.Parallel()
+			other := uuidtestkit.NewTestFromSalt(t, "replay-overridden")
+			requireReplayTarget(t, &id, "--message-id="+other.String(), "--message-id="+id.String())
 		})
 
 		t.Run("空の message-id の後に ID を指定すると、その行だけを対象にする", func(t *testing.T) {

@@ -86,6 +86,19 @@ func TestRunReplayWith(t *testing.T) {
 			assert.False(t, called)
 		})
 
+		t.Run("messageID を指定した replay が失敗するとそのエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			wantErr := xerrors.New("replay failed")
+			replay := func(context.Context, *uuid.UUID) (int64, error) {
+				return 0, wantErr
+			}
+
+			id := uuidtestkit.NewTestFromSalt(t, "dead")
+			_, err := outboxcli.RunReplayWith(context.Background(), ptr.To(id.String()), replay)
+			require.ErrorIs(t, err, wantErr)
+		})
+
 		t.Run("replayが失敗するとそのエラーを返す", func(t *testing.T) {
 			t.Parallel()
 
