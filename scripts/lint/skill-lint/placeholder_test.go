@@ -146,6 +146,14 @@ func Test_placeholderPattern(t *testing.T) {
 			assert.False(t, placeholderPattern("docs/adr/0001.md", withinSegment).MatchString("docs/adr/0001Xmd"))
 		})
 
+		t.Run("段をまたぐ印も、行の区切りの文字には当てない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, placeholderPattern("docs/**", withinSegment).MatchString("docs/a\u2028b.md"))
+			assert.False(t, placeholderPattern("gen-*", acrossSegments).MatchString("gen-a\rb"))
+			assert.False(t, placeholderPattern("gen-<name>", acrossSegments).MatchString("gen-\u2029"))
+		})
+
 		t.Run("閉じない印を字面として扱う", func(t *testing.T) {
 			t.Parallel()
 

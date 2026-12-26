@@ -53,8 +53,8 @@ convention). Requiring the skill name to sit in a code span is what keeps `RFC 7
 Across the two AI environments the script checks **existence only**: every `.claude/skills/<name>/`
 has a `.codex/skills/<name>/` and vice versa, every `.claude/agents/<name>.md` has a
 `.codex/agents/<name>.toml` and vice versa, and every Codex skill carries the `SKILL.md` +
-`agents/openai.yaml` pair its README documents. Codex-side `SKILL.ja.md` is optional, so it is
-checked as a translation pair only when present.
+`agents/openai.yaml` pair its README documents. A Codex skill also needs a
+`SKILL.ja.md`, which is checked as a translation pair.
 
 Body correspondence is deliberately **not** checked. `sync-ai` performs a semantic port, not a
 verbatim copy, so `CLAUDE.md` ↔ `AGENTS.md` rewording, adaptation of Claude-only mechanisms, and

@@ -37,7 +37,7 @@ make ターゲットやパスと違い、採番し直された節は参照を構
 いないスキル（別の見出し規約かもしれない）。スキル名が code span に入っていることを要求しているのが、
 `RFC 7235 section 3` を巻き込まない仕掛けである。
 
-2 つの AI 環境をまたぐ検査は**存在のみ**に限る: `.claude/skills/<name>/` には `.codex/skills/<name>/` があり（逆も同様）、`.claude/agents/<name>.md` には `.codex/agents/<name>.toml` があり（逆も同様）、Codex の各スキルは README が定める `SKILL.md` + `agents/openai.yaml` を持つこと。Codex 側の `SKILL.ja.md` は任意なので、存在するときだけ対訳ペアとして検査する。
+2 つの AI 環境をまたぐ検査は**存在のみ**に限る: `.claude/skills/<name>/` には `.codex/skills/<name>/` があり（逆も同様）、`.claude/agents/<name>.md` には `.codex/agents/<name>.toml` があり（逆も同様）、Codex の各スキルは README が定める `SKILL.md` + `agents/openai.yaml` を持つこと。Codex のスキルには `SKILL.ja.md` も必須で、対訳ペアとして検査する。
 
 本文の追随は意図的に検査しない。`sync-ai` は逐語コピーではなく意味ポートであり、`CLAUDE.md` ↔ `AGENTS.md` の言い換え・Claude 固有機構の適応・凝縮スタイルへの書き下ろしといった意図的な差分が恒久的に残る（共通スキルのうち少なからぬ数は、見出し集合がまったく重ならない）。存在の対応であれば例外は宣言可能な件数に収まり、それでいて肝心の事故 — 片側の環境にだけマージされた skill — は捕まえられる。
 

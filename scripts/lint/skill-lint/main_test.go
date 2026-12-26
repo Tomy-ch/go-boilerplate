@@ -96,7 +96,9 @@ func Test_run(t *testing.T) {
 				findings findingsError
 			)
 			require.ErrorAs(t, run(files, &stdout), &findings)
-			assert.Equal(t, checkAgentParity([]string{"reviewer"}, nil), findings.findings)
+			require.Len(t, findings.findings, 1)
+			assert.Equal(t, ".claude/agents/reviewer.md", findings.findings[0].file)
+			assert.Equal(t, "cross-env", findings.findings[0].rule)
 			assert.Empty(t, stdout.String())
 		})
 
@@ -385,7 +387,9 @@ func Test_inspectClaudeMarkdown(t *testing.T) {
 			files[".claude/a.md"] = &fstest.MapFile{Data: []byte("`make ghost`")}
 			findings, err := inspectClaudeMarkdown(openFiles(t, files), environment{markdown: []string{".claude/a.md"}})
 			require.NoError(t, err)
-			assert.Len(t, findings, 1)
+			assert.Equal(t, []finding{
+				{".claude/a.md", 1, "make-ref", "存在しない make ターゲットを参照しています: `make ghost`"},
+			}, findings)
 		})
 
 		t.Run("節の番号は、Claude のスキルから読む", func(t *testing.T) {
@@ -408,7 +412,9 @@ func Test_inspectClaudeMarkdown(t *testing.T) {
 			files[".claude/a.ja.md"] = &fstest.MapFile{Data: []byte("`make ghost`")}
 			findings, err := inspectClaudeMarkdown(openFiles(t, files), environment{markdown: []string{".claude/a.ja.md"}})
 			require.NoError(t, err)
-			assert.Len(t, findings, 1)
+			assert.Equal(t, []finding{
+				{".claude/a.ja.md", 1, "make-ref", "存在しない make ターゲットを参照しています: `make ghost`"},
+			}, findings)
 		})
 		// doc-pair:end
 	})
@@ -427,7 +433,9 @@ func Test_inspectCodexMarkdown(t *testing.T) {
 			files[".codex/a.md"] = &fstest.MapFile{Data: []byte("`make ghost`")}
 			findings, err := inspectCodexMarkdown(openFiles(t, files), environment{markdown: []string{".codex/a.md"}})
 			require.NoError(t, err)
-			assert.Len(t, findings, 1)
+			assert.Equal(t, []finding{
+				{".codex/a.md", 1, "make-ref", "存在しない make ターゲットを参照しています: `make ghost`"},
+			}, findings)
 		})
 	})
 

@@ -224,7 +224,7 @@ export const DOC_REPLACEMENTS: readonly DocReplacement[] = [
   ]),
   ...forFile("scripts/lint/README.md", [
     [", translation pairs (`SKILL.ja.md` exists, carries no frontmatter, opens with a sync note, and its heading-level sequence matches `SKILL.md`)"],
-    [" Codex-side `SKILL.ja.md` is optional, so it is\nchecked as a translation pair only when present."],
+    [" A Codex skill also needs a\n`SKILL.ja.md`, which is checked as a translation pair."],
   ]),
   ...forFile(".claude/skills/settle-comments/SKILL.md", [
     ["   Whichever is chosen, the English canonical file and its `.ja.md` translation — plus the log table in\n   `docs/adr/README.md` and `docs/adr/README.ja.md` — are updated in the same change.", "   Whichever is chosen, the file and the log table in `docs/adr/README.md` are updated in the same\n   change."],

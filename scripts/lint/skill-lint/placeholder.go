@@ -44,7 +44,7 @@ func literalParentDir(text string) (string, bool) {
 }
 
 func placeholderPattern(text string, scope wildcardScope) *regexp.Regexp {
-	named, anyChars := ".+", ".*"
+	named, anyChars := lineChar+"+", lineChar+"*"
 	if scope == withinSegment {
 		named, anyChars = "[^/]+", "[^/]*"
 	}
@@ -75,7 +75,7 @@ func placeholderPattern(text string, scope wildcardScope) *regexp.Regexp {
 
 			text = text[len("**/"):]
 		case scope == withinSegment && strings.HasPrefix(text, "**"):
-			out.WriteString(".*")
+			out.WriteString(lineChar + "*")
 
 			text = text[len("**"):]
 		default:
