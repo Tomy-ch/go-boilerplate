@@ -45,7 +45,6 @@ type realtimeFanout struct {
 	topicARN string
 }
 
-// realtimeConsumerIn は、consumer engine の依存を DI から集約します。
 type realtimeConsumerIn struct {
 	fx.In
 

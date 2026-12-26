@@ -52,7 +52,6 @@ import (
 const readinessProbeGroup = "readiness.probes"
 
 // sample-api:begin
-// couponUsecaseIn は、クーポンのユースケースの依存を DI から集約します。
 type couponUsecaseIn struct {
 	fx.In
 
@@ -68,7 +67,6 @@ type couponUsecaseIn struct {
 	Tracer       observability.TracerFactory
 }
 
-// inquiryUsecaseIn は、問い合わせのユースケースの依存を DI から集約します。
 type inquiryUsecaseIn struct {
 	fx.In
 

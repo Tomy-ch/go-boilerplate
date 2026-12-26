@@ -18,7 +18,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// purchaseRow は、insertPurchaseRow が挿入する行の値です。
 type purchaseRow struct {
 	ID       uuid.UUID
 	Code     string

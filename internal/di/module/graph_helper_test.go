@@ -1,7 +1,7 @@
 package module
 
 import (
-	"reflect" //nolint:depguard // テスト専用。依存を束ねた構造体へ後から足されたフィールドの写し忘れを検出するのに reflect が必須で、代替はフィールドの列挙になり足し忘れを検出できない（本番コードは reflect を使わない）。
+	"reflect" //nolint:depguard // テスト専用。構造体の全フィールドを列挙せずに調べるのに reflect が必須で、手で列挙すると後から足されたフィールドの写し忘れを見落とす（本番コードは reflect を使わない）。
 	"testing"
 
 	"go-boilerplate/internal/di/lifecycle"
@@ -29,8 +29,8 @@ func validateGraph(t *testing.T, opts ...fx.Option) {
 	require.NoError(t, fx.ValidateApp(append(opts, fx.NopLogger)...))
 }
 
-// requireNoZeroField は、構造体 target（ポインタならその先）にゼロ値のフィールドが無いことを検証する。
-// 写し忘れた依存は nil のままコンパイルもグラフ検証も通るため、ここで落とす。
+// requireNoZeroField は、写し忘れでゼロ値のまま残ったフィールドを検出する。
+// validateGraph はコンストラクタを実行しないため、この写し忘れを検出できない。
 func requireNoZeroField(t *testing.T, target any) {
 	t.Helper()
 	v := reflect.Indirect(reflect.ValueOf(target))
