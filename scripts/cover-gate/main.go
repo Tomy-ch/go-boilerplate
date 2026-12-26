@@ -26,7 +26,10 @@ import (
 // 実際の値は呼び出し側の make が -threshold で渡す。
 const defaultThreshold = 90
 
-const maxThreshold = 100
+const (
+	percentBase   = 100
+	decimalPlaces = 100
+)
 
 var (
 	modePattern  = regexp.MustCompile(`^mode: (?:set|count|atomic)$`)
@@ -77,11 +80,11 @@ func run(args []string) error {
 		return xerrors.Wrap(err, "failed to parse flags")
 	}
 
-	if *threshold < 0 || *threshold > maxThreshold {
+	if *threshold < 0 || *threshold > percentBase {
 		return xerrors.Wrap(errInvalidThreshold, strconv.Itoa(*threshold))
 	}
 
-	content, err := os.ReadFile(*profile)
+	content, err := os.ReadFile(*profile) //nolint:gosec // 呼び出し側の make が渡すプロファイル
 	if err != nil {
 		return xerrors.Wrap(err, "❌ "+*profile+" を読めません（先にカバレッジ付きのテストを実行してください）")
 	}
@@ -169,10 +172,10 @@ func parseBlock(line string) (block, error) {
 // judge は、総カバレッジがしきい値以上かを判定し、表示する報告文と合否を返します。
 // しきい値ちょうどは合格です。表示は切り捨てるので、不合格の値がしきい値と同じには見えません。
 func judge(measured statements, threshold int) (string, bool) {
-	hundredths := measured.covered * 10_000 / measured.total
-	percent := fmt.Sprintf("%d.%02d%%", hundredths/100, hundredths%100)
+	hundredths := measured.covered * percentBase * decimalPlaces / measured.total
+	percent := fmt.Sprintf("%d.%02d%%", hundredths/decimalPlaces, hundredths%decimalPlaces)
 
-	if measured.covered*100 < int64(threshold)*measured.total {
+	if measured.covered*percentBase < int64(threshold)*measured.total {
 		return fmt.Sprintf("❌ 総カバレッジ %s がしきい値 %d%% を下回っています", percent, threshold), false
 	}
 

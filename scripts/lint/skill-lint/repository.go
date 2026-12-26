@@ -121,8 +121,8 @@ func (r *repository) readIfPresent(file string) (*string, error) {
 	return &content, nil
 }
 
-func (r *repository) stat(file string) (info fs.FileInfo, present bool, err error) {
-	info, err = fs.Stat(r.files, file)
+func (r *repository) stat(file string) (fs.FileInfo, bool, error) {
+	info, err := fs.Stat(r.files, file)
 	if err == nil {
 		return info, true, nil
 	}
