@@ -524,6 +524,17 @@ func Test_ddbSmoke_cleanup(t *testing.T) {
 		assert.Equal(t, VerdictCompatible, rec.results[0].Verdict)
 		assert.Contains(t, f.called(), "DeleteTable")
 	})
+
+	t.Run("table を削除できなければ互換としない", func(t *testing.T) {
+		t.Parallel()
+
+		s, f := newDDB(t)
+		f.on("DeleteTable", refuseJSON)
+		rec := &recorder{}
+		s.cleanup(t.Context(), true, false, rec)
+
+		assert.Equal(t, VerdictIncompatible, rec.results[0].Verdict)
+	})
 }
 
 func Test_equalInts(t *testing.T) {

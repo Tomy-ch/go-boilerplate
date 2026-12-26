@@ -162,6 +162,21 @@ func Test_run(t *testing.T) {
 
 			require.NoError(t, run([]string{"-h"}, stubTotal(0)))
 		})
+		t.Run("指定したプロファイルの総カバレッジを取得する", func(t *testing.T) {
+			t.Parallel()
+
+			profile := writeProfile(t)
+			var got string
+
+			err := run([]string{"-profile", profile}, func(path string) (float64, error) {
+				got = path
+
+				return 100, nil
+			})
+
+			require.NoError(t, err)
+			assert.Equal(t, profile, got)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -200,6 +215,13 @@ func Test_run(t *testing.T) {
 			err := run([]string{"-bogus"}, stubTotal(100))
 
 			require.ErrorContains(t, err, "failed to parse flags")
+		})
+		t.Run("指定したしきい値が既定値より高ければそのしきい値で不合格にする", func(t *testing.T) {
+			t.Parallel()
+
+			err := run([]string{"-profile", writeProfile(t), "-threshold", "95"}, stubTotal(94.9))
+
+			require.ErrorIs(t, err, errBelowThreshold)
 		})
 	})
 }

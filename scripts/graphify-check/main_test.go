@@ -240,6 +240,17 @@ func Test_verifyArtifactJSON(t *testing.T) {
 
 			require.ErrorIs(t, verifyArtifactJSON([]byte(`{"broken":`)), errMalformedArtifact)
 		})
+		t.Run("macOS のホームパスを拒否する", func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, verifyArtifactJSON([]byte(`{"source":"/Users/x/workspace"}`)), errMachineLocalPath)
+		})
+
+		t.Run("root のホームパスを拒否する", func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, verifyArtifactJSON([]byte(`{"source":"/root/workspace"}`)), errMachineLocalPath)
+		})
 	})
 }
 

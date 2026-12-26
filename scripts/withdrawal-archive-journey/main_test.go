@@ -8,8 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -138,6 +138,7 @@ func Test_run(t *testing.T) {
 			default:
 				t.Fatal("子プロセスが残っています")
 			}
+			require.ErrorContains(t, started.err, "signal: killed")
 		})
 	})
 	t.Run("異常系", func(t *testing.T) {
@@ -293,7 +294,7 @@ func Test_journey_request(t *testing.T) {
 			server := httptest.NewServer(http.NotFoundHandler())
 			server.Close()
 			status, err := (&journey{baseURL: server.URL}).request(t.Context(), http.MethodGet, "/ready", "")
-			require.Error(t, err)
+			require.ErrorIs(t, err, syscall.ECONNREFUSED)
 			assert.Zero(t, status)
 		})
 		t.Run("要求を組み立てられなければ失敗する", func(t *testing.T) {
@@ -323,14 +324,14 @@ esac`
 	})
 	t.Run("異常系", func(t *testing.T) {
 		t.Run("API が準備できなければ最後の応答を添えて失敗する", func(t *testing.T) {
-			ctx, cancel := context.WithCancel(t.Context())
+			api := &process{name: "api", done: make(chan struct{})}
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 				w.WriteHeader(http.StatusServiceUnavailable)
-				time.AfterFunc(pollInterval/2, cancel)
+				close(api.done)
 			}))
 			t.Cleanup(server.Close)
-			_, _, err := (&journey{baseURL: server.URL}).withdraw(ctx)
-			require.ErrorIs(t, err, context.Canceled)
+			_, _, err := (&journey{baseURL: server.URL, processes: []*process{api}}).withdraw(t.Context())
+			require.ErrorIs(t, err, errProcessExited)
 			require.ErrorContains(t, err, "HTTP 503")
 		})
 		t.Run("初めから退会済みなら退会を要求しない", func(t *testing.T) {
@@ -479,6 +480,20 @@ printf '%s' '{"Messages":[{"MessageId":"delivery","Body":"other","ReceiptHandle"
 			require.ErrorIs(t, err, errDeliveryMismatch)
 			assert.Equal(t, []string{"receive-message"}, recordedLines(t, calls))
 		})
+		t.Run("event_type 属性が退会イベントでない配送を拒否する", func(t *testing.T) {
+			t.Setenv("PATH", commandStubPath(t, "aws", `
+printf '%s' '{"Messages":[{"MessageId":"delivery","Body":"payload","ReceiptHandle":"receipt",' \
+  '"MessageAttributes":{"event_type":{"StringValue":"user.created.v1"},"message_id":{"StringValue":"event"}}}]}'`))
+			_, err := (&journey{}).receive(t.Context(), "event", "payload")
+			require.ErrorIs(t, err, errDeliveryMismatch)
+		})
+		t.Run("message_id 属性が outbox と違う配送を拒否する", func(t *testing.T) {
+			t.Setenv("PATH", commandStubPath(t, "aws", `
+printf '%s' '{"Messages":[{"MessageId":"delivery","Body":"payload","ReceiptHandle":"receipt",' \
+  '"MessageAttributes":{"event_type":{"StringValue":"user.withdrawn.v1"},"message_id":{"StringValue":"other"}}}]}'`))
+			_, err := (&journey{}).receive(t.Context(), "event", "payload")
+			require.ErrorIs(t, err, errDeliveryMismatch)
+		})
 		t.Run("受信に失敗したら待ち続けない", func(t *testing.T) {
 			t.Setenv("PATH", commandStubPath(t, "aws", "exit 1"))
 			_, err := (&journey{}).receive(t.Context(), "event", "payload")
@@ -575,6 +590,17 @@ esac`))
 			j := &journey{dir: dir}
 			require.ErrorIs(t, j.verifyArchive(t.Context(), "first", "payload"), errArchiveMismatch)
 		})
+		t.Run("証跡の取得に失敗したら前回取得した本文で合格にしない", func(t *testing.T) {
+			dir := t.TempDir()
+			const success = "時刻\tDEBUG\tworker.process\trun.go:278\tmessage processed\t" + `{"worker_name":"withdrawal-archive","message_id":"second"}`
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "worker.log"), []byte(success), 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, "archive.json"), []byte("payload"), 0o600))
+			t.Setenv("JOURNEY_TEST_KEY", objectKey)
+			t.Setenv("PATH", commandStubPath(t, "aws", `
+test "$6" = list-objects-v2 || exit 1
+printf '["%s"]' "$JOURNEY_TEST_KEY"`))
+			require.ErrorContains(t, (&journey{dir: dir}).verifyArchive(t.Context(), "second", "payload"), "s3api get-object")
+		})
 		t.Run("worker のログを読めなければ完了を待ち続けない", func(t *testing.T) {
 			j := &journey{dir: t.TempDir()}
 			require.ErrorIs(t, j.verifyArchive(t.Context(), "first", "payload"), fs.ErrNotExist)
@@ -606,6 +632,16 @@ func Test_journey_check(t *testing.T) {
 			j, _ := stubJourney(t, "other")
 			require.ErrorIs(t, j.check(journeyContext(t, j)), errDeliveryMismatch)
 			assert.Equal(t, []string{"api", "relay"}, processNames(j))
+		})
+		t.Run("再投入した配送を worker が読み飛ばしたら初回の完了で合格にしない", func(t *testing.T) {
+			j, _ := stubJourney(t, "payload")
+			j.binary = stubCommand(t, "app", `
+if [ "$1" = worker ]; then
+  printf 'time\tDEBUG\tworker.process\trun.go\tmessage processed\t{"worker_name":"withdrawal-archive","message_id":"delivery"}\n'
+  printf 'time\tDEBUG\twithdrawal-archive\thandler.go\tskipped a message of another event type\t{"message_id":"replayed"}\n'
+fi
+exec sleep 60`)
+			require.ErrorIs(t, j.check(journeyContext(t, j)), errEventSkipped)
 		})
 		t.Run("保存先が空でなければ退会や配送を開始しない", func(t *testing.T) {
 			t.Setenv("PATH", commandStubPath(t, "aws", "printf '%s' '[\"unexpected.json\"]'"))
@@ -639,8 +675,10 @@ func withdrawalAPI(t *testing.T, anonymous, authenticated int) string {
 			w.WriteHeader(http.StatusNotFound)
 		case r.Header.Get("Authorization") == "":
 			w.WriteHeader(anonymous)
-		default:
+		case r.Header.Get("Authorization") == "Bearer debug:"+userID:
 			w.WriteHeader(authenticated)
+		default:
+			w.WriteHeader(http.StatusBadRequest)
 		}
 	}))
 	t.Cleanup(server.Close)

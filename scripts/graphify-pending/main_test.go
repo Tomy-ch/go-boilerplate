@@ -175,6 +175,35 @@ func Test_run(t *testing.T) {
 
 			require.NoError(t, run([]string{"-h"}, staticRead(nil), staticGit("", "")))
 		})
+		t.Run("未処理が無ければfiles=0をステップ出力へ書く", func(t *testing.T) {
+			captureLog(t)
+			output := filepath.Join(t.TempDir(), "output.txt")
+			t.Setenv("GITHUB_OUTPUT", output)
+			t.Setenv("GITHUB_STEP_SUMMARY", "")
+
+			require.NoError(t, run([]string{"-github"}, staticRead(map[string]string{
+				"graphify-out/manifest.json": fmt.Sprintf(`{"README.md":{"semantic_hash":"%s"}}`, digest(extracted)),
+				"README.md":                  extracted,
+				".graphifyignore":            "",
+			}), staticGit("", "")))
+
+			body, err := os.ReadFile(output) //nolint:gosec // テスト内で組み立てた一時パス
+			require.NoError(t, err)
+			assert.Equal(t, "files=0\nlines=0\n", string(body))
+		})
+
+		t.Run("行数を測れたらfilesとlinesをステップ出力へ書く", func(t *testing.T) {
+			captureLog(t)
+			output := filepath.Join(t.TempDir(), "output.txt")
+			t.Setenv("GITHUB_OUTPUT", output)
+			t.Setenv("GITHUB_STEP_SUMMARY", "")
+
+			require.NoError(t, run([]string{"-github"}, staticRead(corpus), staticGit(baseline+"\n", "12\t3\tREADME.md\n")))
+
+			body, err := os.ReadFile(output) //nolint:gosec // テスト内で組み立てた一時パス
+			require.NoError(t, err)
+			assert.Equal(t, "files=1\nlines=15\n", string(body))
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -213,6 +242,14 @@ func Test_run(t *testing.T) {
 			captureLog(t)
 
 			require.Error(t, run([]string{"-unknown"}, staticRead(corpus), staticGit("", "")))
+		})
+		t.Run("基点の履歴を辿れなければ行数不明で成功にせず失敗する", func(t *testing.T) {
+			captureLog(t)
+			sentinel := xerrors.New("git failed")
+
+			err := run(nil, staticRead(corpus), func(...string) (string, error) { return "", sentinel })
+
+			require.ErrorIs(t, err, sentinel)
 		})
 	})
 }
@@ -316,6 +353,16 @@ func Test_semanticBaseline(t *testing.T) {
 			_, err := semanticBaseline(file, cache, read, func(...string) (string, error) { return "", sentinel })
 
 			require.ErrorIs(t, err, sentinel)
+		})
+		t.Run("Git が異常終了したら基点不明と扱わない", func(t *testing.T) {
+			t.Parallel()
+
+			cmdErr := exec.CommandContext(t.Context(), "sh", "-c", "exit 128").Run()
+			read := staticRead(map[string]string{file: `{"semanticDiffBaseCommit":"` + id + `"}`})
+			_, err := semanticBaseline(file, cache, read, func(...string) (string, error) { return "", cmdErr })
+
+			require.ErrorIs(t, err, cmdErr)
+			require.NotErrorIs(t, err, errNoBaseline)
 		})
 	})
 }
@@ -812,6 +859,16 @@ func Test_report(t *testing.T) {
 			t.Setenv("GITHUB_STEP_SUMMARY", "")
 
 			require.NoError(t, report(true, 1, 1, 1, nil))
+		})
+		t.Run("閾値ちょうどでも警告を付ける", func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "summary.md")
+			t.Setenv("GITHUB_STEP_SUMMARY", path)
+
+			require.NoError(t, report(true, 1, 20, 20, []pending{{path: "a.md", changed: 20}}))
+
+			body, err := os.ReadFile(path) //nolint:gosec // テスト内で組み立てた一時パス
+			require.NoError(t, err)
+			assert.Contains(t, string(body), "⚠️")
 		})
 	})
 

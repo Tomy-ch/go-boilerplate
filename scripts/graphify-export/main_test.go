@@ -158,6 +158,7 @@ func Test_loadGraph(t *testing.T) {
 
 			_, err := loadGraph(path)
 
+			require.ErrorIs(t, err, errTrailingJSON)
 			require.ErrorContains(t, err, "trailing JSON value")
 		})
 
@@ -213,6 +214,7 @@ func Test_normalize(t *testing.T) {
 
 			_, err := normalize(source)
 
+			require.ErrorIs(t, err, errDanglingEdge)
 			require.ErrorContains(t, err, `edge target "missing"`)
 		})
 
@@ -223,6 +225,7 @@ func Test_normalize(t *testing.T) {
 
 			_, err := normalize(source)
 
+			require.ErrorIs(t, err, errDuplicateNodeID)
 			require.ErrorContains(t, err, `node ID "b" が重複`)
 		})
 
@@ -233,6 +236,7 @@ func Test_normalize(t *testing.T) {
 
 			_, err := normalize(source)
 
+			require.ErrorIs(t, err, errAmbiguousEdges)
 			require.ErrorContains(t, err, "links と edges が同時")
 		})
 
@@ -241,6 +245,7 @@ func Test_normalize(t *testing.T) {
 
 			_, err := normalize(sourceGraph{})
 
+			require.ErrorIs(t, err, errNoNodes)
 			require.ErrorContains(t, err, "node が1件もありません")
 		})
 		t.Run("参照元nodeが無いedgeを拒否する", func(t *testing.T) {
@@ -307,6 +312,17 @@ func Test_normalizeNode(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, "external", got.Name)
 			assert.Equal(t, "unknown", got.Kind)
+		})
+		t.Run("代わりのキーから名前と種別を補い、属性には重ねて残さない", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := normalizeNode(map[string]any{"id": "a", "name": "A", "kind": "code"})
+			require.NoError(t, err)
+			assert.Equal(t, node{ID: "a", Name: "A", Kind: "code"}, got)
+
+			got, err = normalizeNode(map[string]any{"id": "a", "type": "document"})
+			require.NoError(t, err)
+			assert.Equal(t, node{ID: "a", Name: "a", Kind: "document"}, got)
 		})
 	})
 
@@ -385,6 +401,19 @@ func Test_normalizeEdge(t *testing.T) {
 			assert.Equal(t, "calls", got.Relation)
 			assert.Equal(t, "INFERRED", got.Attributes["confidence"])
 			assert.NotEmpty(t, got.sortKey)
+		})
+		t.Run("代わりのキーから関係を補い、属性には重ねて残さない", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := normalizeEdge(map[string]any{"source": "a", "target": "b", "type": "calls"})
+			require.NoError(t, err)
+			assert.Equal(t, "calls", got.Relation)
+			assert.Nil(t, got.Attributes)
+
+			got, err = normalizeEdge(map[string]any{"source": "a", "target": "b", "kind": "uses"})
+			require.NoError(t, err)
+			assert.Equal(t, "uses", got.Relation)
+			assert.Nil(t, got.Attributes)
 		})
 	})
 
@@ -577,7 +606,10 @@ func Test_buildMetadata(t *testing.T) {
 			assert.Equal(t, schemaVersion, got.SchemaVersion)
 			assert.Equal(t, "full", got.AnalysisMode)
 			assert.Equal(t, counts{Nodes: 4, Edges: 3}, got.Counts)
-			assert.Equal(t, json.Number("10"), got.SourceAttributes["input_tokens"])
+			assert.True(t, got.Source.Directed)
+			assert.Equal(t, map[string]any{
+				"graph": source.Graph, "hyperedges": source.Hyperedges, "input_tokens": json.Number("10"),
+			}, got.SourceAttributes)
 		})
 
 		t.Run("0のtoken数も解析属性として保持する", func(t *testing.T) {
@@ -675,6 +707,9 @@ func Test_writeDocuments(t *testing.T) {
 			assert.Equal(t, "nodes", string(nodes))
 			assert.Equal(t, "edges", string(edges))
 			assert.Equal(t, "metadata", string(metadataBody))
+			info, err := os.Stat(filepath.Join(output, "nodes.json"))
+			require.NoError(t, err)
+			assert.Equal(t, os.FileMode(0o644), info.Mode().Perm())
 		})
 	})
 
@@ -686,6 +721,7 @@ func Test_writeDocuments(t *testing.T) {
 
 			err := writeDocuments("", documents{})
 
+			require.ErrorIs(t, err, errEmptyOutputDir)
 			require.ErrorContains(t, err, "output directory が空")
 		})
 

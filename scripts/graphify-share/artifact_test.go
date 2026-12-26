@@ -299,6 +299,23 @@ func Test_listArtifactRuns(t *testing.T) {
 			assert.Equal(t, []artifactRun{withTestArtifactWorkflow(second, artifactWorkflows[1]), first}, got)
 			assert.False(t, truncated)
 		})
+		t.Run("片方のWorkflowだけが上限に達しても照会上限として扱う", func(t *testing.T) {
+			t.Parallel()
+			runs := make([]artifactRun, artifactRunLimit)
+			for i := range runs {
+				runs[i] = sampleArtifactRun()
+			}
+			run := func(_ string, args ...string) (string, error) {
+				if args[5] == artifactWorkflows[0] {
+					return artifactJSON(t, runs), nil
+				}
+				return "[]", nil
+			}
+
+			_, truncated, err := listArtifactRuns(run, testArtifactRepo, testArtifactBranch)
+			require.NoError(t, err)
+			assert.True(t, truncated)
+		})
 	})
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
@@ -576,6 +593,7 @@ func Test_validateDownloadedArtifact(t *testing.T) {
 
 			_, err := validateDownloadedArtifact(dir, userGraphArtifact, testArtifactRepo, item)
 			require.ErrorIs(t, err, errArtifactInvalid)
+			require.ErrorContains(t, err, "共有対象外")
 		})
 	})
 }
@@ -876,6 +894,14 @@ func Test_validateArtifactJSON(t *testing.T) {
 			require.ErrorIs(t, validateArtifactJSON(testArtifactRoot(t, dir), seedGraphArtifact,
 				shareProvenance{GraphCommit: testArtifactGraph}), errArtifactInvalid)
 		})
+		t.Run("グラフに辺の一覧が無ければ拒否する", func(t *testing.T) {
+			t.Parallel()
+			item, dir := sampleArtifactRun(), t.TempDir()
+			writeArtifactFixture(t, dir, item, userGraphArtifact)
+			writeArtifactTestFile(t, dir, graphArtifactFile, `{"built_at_commit":"`+testArtifactGraph+`","nodes":[]}`)
+			require.ErrorIs(t, validateArtifactJSON(testArtifactRoot(t, dir), userGraphArtifact,
+				shareProvenance{GraphCommit: testArtifactGraph}), errArtifactInvalid)
+		})
 	})
 }
 
@@ -941,6 +967,18 @@ func Test_isSeedCacheEntry(t *testing.T) {
 
 			assert.False(t, isSeedCacheEntry(file, dir, fs.FileInfoToDirEntry(fileInfo)))
 			assert.False(t, isSeedCacheEntry(other, dir, fs.FileInfoToDirEntry(otherInfo)))
+		})
+		t.Run("キャッシュの名前を持つシンボリックリンクを拒否する", func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			dir := "cache/semantic/p" + testArtifactPin
+			file := dir + "/" + strings.Repeat("a", 64) + ".json"
+			require.NoError(t, os.MkdirAll(filepath.Join(root, dir), 0o750))
+			require.NoError(t, os.Symlink("elsewhere", filepath.Join(root, file)))
+			info, err := os.Lstat(filepath.Join(root, file))
+			require.NoError(t, err)
+
+			assert.False(t, isSeedCacheEntry(file, dir, fs.FileInfoToDirEntry(info)))
 		})
 	})
 }

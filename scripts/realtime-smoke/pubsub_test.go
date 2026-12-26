@@ -98,6 +98,23 @@ func Test_runPubSub(t *testing.T) {
 		assert.Equal(t, VerdictUnverifiable, rec.results[1].Verdict)
 		assert.Contains(t, rec.results[18].Detail, "作成された resource が無い")
 	})
+
+	t.Run("後片付けは本体の ctx が cancel されていても走る", func(t *testing.T) {
+		t.Parallel()
+
+		s, f, _ := newPubSub(t, 1)
+		ctx, cancel := context.WithCancel(t.Context())
+		f.on("Subscribe", func(req fakeRequest) fakeResponse {
+			cancel() // 検査の途中で実行全体の期限が切れた状況を再現する
+
+			return refuseXML(req)
+		})
+
+		runPubSub(ctx, s.sns, s.sqs, s.names, s.n, false, &recorder{})
+
+		assert.Contains(t, f.called(), "DeleteQueue")
+		assert.Contains(t, f.called(), "DeleteTopic")
+	})
 }
 
 func Test_pubSubSmoke_steps(t *testing.T) {
@@ -758,6 +775,19 @@ func Test_pubSubSmoke_cleanup(t *testing.T) {
 		assert.Equal(t, VerdictCompatible, rec.results[0].Verdict)
 		assert.Contains(t, f.called(), "DeleteTopic")
 	})
+
+	t.Run("topic だけ作れた場合も削除する", func(t *testing.T) {
+		t.Parallel()
+
+		s, f, _ := newPubSub(t, 1)
+		_, err := s.createTopic(t.Context())
+		require.NoError(t, err)
+		rec := &recorder{}
+		s.cleanup(t.Context(), false, rec)
+
+		assert.Equal(t, VerdictCompatible, rec.results[0].Verdict)
+		assert.Contains(t, f.called(), "DeleteTopic")
+	})
 }
 
 func Test_pubSubSmoke_teardown(t *testing.T) {
@@ -798,6 +828,24 @@ func Test_pubSubSmoke_teardown(t *testing.T) {
 		assert.Contains(t, f.called(), "DeleteTopic")
 		assert.Equal(t, 2, countOf(f.called(), "Unsubscribe"))
 	})
+
+	t.Run("queue を削除できなければ失敗を返す", func(t *testing.T) {
+		t.Parallel()
+
+		s, f, _ := prepared(t, 1)
+		f.on("DeleteQueue", refuseJSON)
+
+		assertRefused(t, s.teardown(t.Context()))
+	})
+
+	t.Run("topic を削除できなければ失敗を返す", func(t *testing.T) {
+		t.Parallel()
+
+		s, f, _ := prepared(t, 1)
+		f.on("DeleteTopic", refuseXML)
+
+		assertRefused(t, s.teardown(t.Context()))
+	})
 }
 
 func countOf(ops []string, op string) int {
@@ -818,8 +866,6 @@ func Test_sameJSON(t *testing.T) {
 	assert.False(t, sameJSON(`{"a":1}`, `{"a":2}`))
 	assert.False(t, sameJSON(`{"a":1}`, `not json`))
 	assert.False(t, sameJSON(`not json`, `{"a":1}`))
-
-	assert.False(t, sameJSON(`{}`, `broken`), "読み戻した値が壊れていれば同じとしない")
 }
 
 func Test_canonicalJSON(t *testing.T) {

@@ -307,7 +307,7 @@ func Test_run(t *testing.T) {
 
 		code, err := run(t.Context(), []string{
 			"-dynamodb-endpoint", f.server.URL, "-goaws-endpoint", f.server.URL, "-subscribers", "1",
-		}, &brokenWriter{}, rand.Reader, realDial)
+		}, &brokenWriter{failAt: 1}, rand.Reader, realDial)
 
 		require.ErrorIs(t, err, errBrokenWriter)
 		assert.Equal(t, 1, code)

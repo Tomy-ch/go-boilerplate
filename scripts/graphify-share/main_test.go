@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -278,8 +279,11 @@ func Test_restoreSeed(t *testing.T) {
 			assert.Contains(t, out.String(), "飛ばした run 12 ")
 			assert.NotContains(t, out.String(), "構造生成から開始")
 		})
-		t.Run("Actionsのリポジトリかブランチが無ければ照会せず失敗する", func(t *testing.T) {
-			require.ErrorIs(t, restoreSeed(func(string) string { return "" }, nil, &bytes.Buffer{}), errSeedContext)
+		t.Run("Actionsのリポジトリが無ければ照会せず失敗する", func(t *testing.T) {
+			require.ErrorIs(t, restoreSeed(seedEnvWithout("GITHUB_REPOSITORY"), nil, &bytes.Buffer{}), errSeedContext)
+		})
+		t.Run("Actionsのブランチが無ければ照会せず失敗する", func(t *testing.T) {
+			require.ErrorIs(t, restoreSeed(seedEnvWithout("GITHUB_REF_NAME"), nil, &bytes.Buffer{}), errSeedContext)
 		})
 	})
 }
@@ -292,6 +296,16 @@ func seedEnv(allowColdStart string) func(string) string {
 		"GRAPHIFY_ALLOW_COLD_START": allowColdStart,
 	}
 	return func(key string) string { return values[key] }
+}
+
+func seedEnvWithout(missing string) func(string) string {
+	env := seedEnv("false")
+	return func(key string) string {
+		if key == missing {
+			return ""
+		}
+		return env(key)
+	}
 }
 
 func singleSeedRunner(t *testing.T, item artifactRun) commandRunner {
@@ -482,6 +496,25 @@ func Test_buildProvenance(t *testing.T) {
 			assert.Contains(t, raw, `"promptPin":null`)
 			assert.Contains(t, raw, `"semanticCommit":null`)
 			assert.Contains(t, raw, `"semanticDiffBaseCommit":null`)
+		})
+		t.Run("Extractで意味情報を更新した場合は実行元のコミットを意味抽出元として記録する", func(t *testing.T) {
+			t.Parallel()
+			source, env := setup(t)
+			extract := func(key string) string {
+				switch key {
+				case "GITHUB_WORKFLOW_REF":
+					return "Tomy-ch/go-boilerplate/.github/workflows/graphify-extract.yaml@refs/heads/release/v2.3.0"
+				case "GRAPHIFY_SEMANTIC_UPDATED":
+					return "true"
+				default:
+					return env(key)
+				}
+			}
+
+			got, err := buildProvenance(extract, head(t, strings.Repeat("a", 40)), source)
+			require.NoError(t, err)
+			require.NotNil(t, got.SemanticCommit)
+			assert.Equal(t, strings.Repeat("a", 40), *got.SemanticCommit)
 		})
 	})
 	t.Run("異常系", func(t *testing.T) {
@@ -900,6 +933,29 @@ func Test_applySemanticProvenance(t *testing.T) {
 			require.NoError(t, applySemanticProvenance(&p, false, run, source, t.TempDir()))
 			assert.Nil(t, p.SemanticDiffBaseCommit)
 		})
+		t.Run("Extractでも意味情報が更新されていなければseedのコミットを引き継ぐ", func(t *testing.T) {
+			t.Parallel()
+			p := shareProvenance{Workflow: "graphify-extract.yaml", SourceCommit: sourceSHA, PromptPin: new("d5fd89c46bb5")}
+
+			require.NoError(t, applySemanticProvenance(&p, false, nil, t.TempDir(), seedWithSemantic(t)))
+			require.NotNil(t, p.SemanticCommit)
+			assert.Equal(t, legacy, *p.SemanticCommit)
+		})
+		t.Run("意味キャッシュを足したコミットが見つからなければ差分基準を記録しない", func(t *testing.T) {
+			t.Parallel()
+			source := t.TempDir()
+			testShareFile(t, source, "cache/semantic/entry.json", "semantic cache")
+			run := func(_ string, args ...string) (string, error) {
+				if args[0] == "ls-files" {
+					return "tracked", nil
+				}
+				return "\n", nil
+			}
+			p := shareProvenance{Workflow: "graphify-sync.yaml", SourceCommit: sourceSHA, PromptPin: new("d5fd89c46bb5")}
+
+			require.NoError(t, applySemanticProvenance(&p, false, run, source, t.TempDir()))
+			assert.Nil(t, p.SemanticDiffBaseCommit)
+		})
 	})
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
@@ -1004,6 +1060,21 @@ func Test_writeBundles(t *testing.T) {
 			assert.FileExists(t, filepath.Join(destination, seedGraphArtifact, "manifest.json"))
 			assert.FileExists(t, filepath.Join(destination, seedGraphArtifact, "cache/semantic/entry.json"))
 		})
+		t.Run("書き出した両方の成果物は取得側の検証を通る", func(t *testing.T) {
+			t.Parallel()
+			item, source, destination := sampleArtifactRun(), t.TempDir(), t.TempDir()
+			writeArtifactFixture(t, source, item, seedGraphArtifact)
+			writeArtifactTestFile(t, source, "cache/semantic/p"+testArtifactPin+"/"+strings.Repeat("a", 64)+".json", "{}")
+			p, err := validateDownloadedArtifact(source, seedGraphArtifact, testArtifactRepo, item)
+			require.NoError(t, err)
+
+			require.NoError(t, writeBundles(source, destination, p))
+
+			_, err = validateDownloadedArtifact(filepath.Join(destination, userGraphArtifact), userGraphArtifact, testArtifactRepo, item)
+			require.NoError(t, err)
+			_, err = validateDownloadedArtifact(filepath.Join(destination, seedGraphArtifact), seedGraphArtifact, testArtifactRepo, item)
+			require.NoError(t, err)
+		})
 	})
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
@@ -1058,7 +1129,7 @@ func Test_copyBundleFile(t *testing.T) {
 			testShareFile(t, dir, "source.json", "{}")
 			testShareFile(t, dir, "out", "not a directory")
 
-			require.Error(t, copyBundleFile(filepath.Join(dir, "source.json"), filepath.Join(dir, "out", "graph.json")))
+			require.ErrorIs(t, copyBundleFile(filepath.Join(dir, "source.json"), filepath.Join(dir, "out", "graph.json")), syscall.ENOTDIR)
 		})
 	})
 }

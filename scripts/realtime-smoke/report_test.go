@@ -34,15 +34,14 @@ func (fakeNetError) Error() string   { return "dial tcp: connection refused" }
 func (fakeNetError) Timeout() bool   { return false }
 func (fakeNetError) Temporary() bool { return false }
 
-// brokenWriter は、limit 回まで書き込め、その次から失敗する出力先です。
-type brokenWriter struct{ limit int }
+// brokenWriter は、failAt 回目の書き込みだけが失敗する出力先です。0 なら失敗しません。
+type brokenWriter struct{ failAt, calls int }
 
 func (w *brokenWriter) Write(p []byte) (int, error) {
-	if w.limit == 0 {
+	w.calls++
+	if w.calls == w.failAt {
 		return 0, errBrokenWriter
 	}
-
-	w.limit--
 
 	return len(p), nil
 }
@@ -51,11 +50,13 @@ func (w *brokenWriter) Write(p []byte) (int, error) {
 func assertEveryWriteChecked(t *testing.T, n int, write func(io.Writer) error) {
 	t.Helper()
 
-	for limit := range n {
-		require.ErrorIs(t, write(&brokenWriter{limit: limit}), errBrokenWriter, "%d 回目の書き込み", limit+1)
+	for i := range n {
+		require.ErrorIs(t, write(&brokenWriter{failAt: i + 1}), errBrokenWriter, "%d 回目の書き込み", i+1)
 	}
 
-	require.NoError(t, write(&brokenWriter{limit: n}))
+	w := &brokenWriter{}
+	require.NoError(t, write(w))
+	assert.Equal(t, n, w.calls)
 }
 
 func Test_classify(t *testing.T) {
