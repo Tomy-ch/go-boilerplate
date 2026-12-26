@@ -112,6 +112,41 @@ jobs:
           fi
           echo "dry run: no writes"
 
+      # Temporary: removed once both generations are seen to agree.
+      - name: Compare with the TypeScript tools
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          git fetch --quiet --depth 1 origin "$BASE_REF"
+          git archive HEAD | (mkdir /tmp/new && tar -x -C /tmp/new)
+          cp -R /tmp/new /tmp/old
+          git archive FETCH_HEAD scripts/setup scripts/marker-baseline | tar -x -C /tmp/old
+          sed -i 's#scripts/lint/marker-baseline/#scripts/marker-baseline/#' /tmp/old/scripts/setup/lib/marker-baseline.ts
+          for tree in old new; do
+            git -C "/tmp/$tree" init --quiet
+            git -C "/tmp/$tree" add --all --force
+          done
+          pnpm install --dir /tmp/old/scripts --frozen-lockfile
+          compare() {
+            diff -r --exclude=.git --exclude=node_modules --exclude='*.go' --exclude='*.ts' --exclude=baseline.json \
+              --exclude=marker-baseline /tmp/old /tmp/new
+            echo "$1: same result"
+          }
+          old() { (cd /tmp/old && pnpm --dir scripts run tsx "scripts/setup/$1" "${@:2}"); }
+          old replace-module go-boilerplate "$MODULE"
+          old replace-repository-reference "$REPOSITORY"
+          old replace-app-metadata --app-name "$APP_NAME" --openapi-title "$OPENAPI_TITLE" --copilot-title "$COPILOT_TITLE"
+          old replace-license-copyright --holder "$COPYRIGHT_HOLDER" --year "$COPYRIGHT_YEAR"
+          old replace-codeowners --owners "$CODE_OWNERS"
+          (cd /tmp/new && bash scripts/setup/verify-setup/localize-ci.sh)
+          compare "localize"
+          diff <(cd /tmp/old && grep -rl "$MODULE" --include='*.go' --exclude-dir=setup --exclude-dir=marker-baseline . | sort) \
+            <(cd /tmp/new && grep -rl "$MODULE" --include='*.go' --exclude-dir=setup --exclude-dir=marker-baseline . | sort)
+          (cd /tmp/new && make setup-remove-boilerplate-identity)
+          old remove-boilerplate-identity
+          compare "remove the identity"
+
       - name: Localize the repository
         run: bash scripts/setup/verify-setup/localize-ci.sh
 
