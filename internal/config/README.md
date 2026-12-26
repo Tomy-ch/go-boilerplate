@@ -90,7 +90,7 @@ The following describes importance and expected impact in real-world operations.
 
 - Level: High
   - Reason: Values essential for operation such as database connection information, authentication information for external services, listening ports, CORS settings, and security settings (HSTS, etc.) are provided via environment variables, so failure to read them correctly leads to startup failure or critical issues.
-  - Countermeasure: Mark required fields with `required` (and `notEmpty` where an empty value is wrong) in `envspec.go`, so that they are checked before startup and an explicit error should be returned when missing.
+  - Countermeasure: Mark required fields with `required` (and `notEmpty` where an empty value is wrong) in `envspec.go`, so that they are checked before startup and an explicit error is returned when missing.
 
 ### Development / Test Importance
 
