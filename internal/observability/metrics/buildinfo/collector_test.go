@@ -174,8 +174,7 @@ app_build_info{build_date="2026-06-28T17:00:00Z",environment="test",go_version="
 			bi.EXPECT().Revision().Return("")
 			bi.EXPECT().BuildDate().Return("")
 
-			appCfg := config.NewApplicationConfig(config.MockConfigForTest(t))
-			appCfg.SetApplicationEnv(t, "")
+			appCfg := config.NewApplicationConfig(config.MockConfigForTest(t, func(in *config.Loader) { in.App.Env = "" }))
 
 			labels, value := gatherLabels(t, NewCollector(appCfg, bi))
 

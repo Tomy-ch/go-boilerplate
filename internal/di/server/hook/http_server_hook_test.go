@@ -103,12 +103,11 @@ func Test_newStartServerFunc(t *testing.T) {
 
 			port := freePort(t)
 
-			cfg := config.MockConfigForTest(t)
+			cfg := config.MockConfigForTest(t, func(in *config.Loader) { in.Server.Port = port })
 			appCfg := config.NewApplicationConfig(cfg)
 			secCfg := config.NewSecurityConfig(cfg)
 			srvCfg := config.NewServerConfig(cfg)
 			osCfg := config.NewOperatingSystemConfig(cfg)
-			srvCfg.SetServerPort(t, port)
 
 			e, srv := newTestHTTPServer(t, srvCfg)
 			e.GET("/ping", func(c *echo.Context) error { return c.NoContent(http.StatusNoContent) })
@@ -151,12 +150,11 @@ func Test_newStartServerFunc(t *testing.T) {
 				_ = ln.Close()
 			})
 
-			cfg := config.MockConfigForTest(t)
+			cfg := config.MockConfigForTest(t, func(in *config.Loader) { in.Server.Port = port })
 			appCfg := config.NewApplicationConfig(cfg)
 			secCfg := config.NewSecurityConfig(cfg)
 			srvCfg := config.NewServerConfig(cfg)
 			osCfg := config.NewOperatingSystemConfig(cfg)
-			srvCfg.SetServerPort(t, port)
 
 			_, srv := newTestHTTPServer(t, srvCfg)
 			fn := newStartServerFunc(srv, mockLogger, appCfg, secCfg, srvCfg, osCfg)

@@ -29,15 +29,15 @@ func newTestResource(t *testing.T) *resource.Resource {
 }
 
 // newTestObsCfg は、mock 設定から ObservabilityConfig を返す（既定: trace/metric ともに otlp 有効）。
-func newTestObsCfg(t *testing.T) *config.ObservabilityConfig {
+func newTestObsCfg(t *testing.T, edits ...func(*config.Loader)) *config.ObservabilityConfig {
 	t.Helper()
-	return config.NewObservabilityConfig(config.MockConfigForTest(t))
+	return config.NewObservabilityConfig(config.MockConfigForTest(t, edits...))
 }
 
 // newTestEndpointCfg は、テスト用の接続先設定を返します。
-func newTestEndpointCfg(t *testing.T) *config.EndpointConfig {
+func newTestEndpointCfg(t *testing.T, edits ...func(*config.Loader)) *config.EndpointConfig {
 	t.Helper()
-	return config.NewEndpointConfig(config.MockConfigForTest(t))
+	return config.NewEndpointConfig(config.MockConfigForTest(t, edits...))
 }
 
 // shutdownMeterProvider は、PeriodicReader の最終 export を伴う Shutdown を
@@ -136,8 +136,7 @@ func TestNewTracerProvider(t *testing.T) {
 			prevTP := otel.GetTracerProvider()
 			t.Cleanup(func() { otel.SetTracerProvider(prevTP) })
 
-			obsCfg := newTestObsCfg(t)
-			obsCfg.SetObservabilityOTLPProtocol(t, protocolGRPC)
+			obsCfg := newTestObsCfg(t, func(in *config.Loader) { in.Observability.OTLPProtocol = protocolGRPC })
 
 			tp, err := NewTracerProvider(obsCfg, newTestEndpointCfg(t), newTestResource(t))
 
@@ -150,8 +149,7 @@ func TestNewTracerProvider(t *testing.T) {
 			prevTP := otel.GetTracerProvider()
 			t.Cleanup(func() { otel.SetTracerProvider(prevTP) })
 
-			obsCfg := newTestObsCfg(t)
-			obsCfg.SetObservabilityTracesExporter(t, "")
+			obsCfg := newTestObsCfg(t, func(in *config.Loader) { in.Observability.TracesExporter = "" })
 
 			tp, err := NewTracerProvider(obsCfg, newTestEndpointCfg(t), newTestResource(t))
 
@@ -163,8 +161,7 @@ func TestNewTracerProvider(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Run("不正なOTLPプロトコルが指定された場合はエラーを返す", func(t *testing.T) {
-			obsCfg := newTestObsCfg(t)
-			obsCfg.SetObservabilityOTLPProtocol(t, "invalid-protocol")
+			obsCfg := newTestObsCfg(t, func(in *config.Loader) { in.Observability.OTLPProtocol = "invalid-protocol" })
 
 			tp, err := NewTracerProvider(obsCfg, newTestEndpointCfg(t), newTestResource(t))
 
@@ -183,8 +180,7 @@ func Test_newSpanExporter(t *testing.T) {
 		t.Run("http/protobuf 指定で HTTP exporter を構築する", func(t *testing.T) {
 			t.Parallel()
 
-			obsCfg := newTestObsCfg(t)
-			obsCfg.SetObservabilityOTLPProtocol(t, protocolHTTP)
+			obsCfg := newTestObsCfg(t, func(in *config.Loader) { in.Observability.OTLPProtocol = protocolHTTP })
 
 			exp, err := newSpanExporter(context.Background(), obsCfg, newTestEndpointCfg(t))
 
@@ -196,8 +192,7 @@ func Test_newSpanExporter(t *testing.T) {
 		t.Run("grpc 指定で gRPC exporter を構築する", func(t *testing.T) {
 			t.Parallel()
 
-			obsCfg := newTestObsCfg(t)
-			obsCfg.SetObservabilityOTLPProtocol(t, protocolGRPC)
+			obsCfg := newTestObsCfg(t, func(in *config.Loader) { in.Observability.OTLPProtocol = protocolGRPC })
 
 			exp, err := newSpanExporter(context.Background(), obsCfg, newTestEndpointCfg(t))
 
@@ -213,8 +208,7 @@ func Test_newSpanExporter(t *testing.T) {
 		t.Run("未知のプロトコル指定はエラーを返す", func(t *testing.T) {
 			t.Parallel()
 
-			obsCfg := newTestObsCfg(t)
-			obsCfg.SetObservabilityOTLPProtocol(t, "invalid-protocol")
+			obsCfg := newTestObsCfg(t, func(in *config.Loader) { in.Observability.OTLPProtocol = "invalid-protocol" })
 
 			exp, err := newSpanExporter(context.Background(), obsCfg, newTestEndpointCfg(t))
 
@@ -233,8 +227,7 @@ func Test_newMetricExporter(t *testing.T) {
 		t.Run("http/protobuf 指定で HTTP exporter を構築する", func(t *testing.T) {
 			t.Parallel()
 
-			obsCfg := newTestObsCfg(t)
-			obsCfg.SetObservabilityOTLPProtocol(t, protocolHTTP)
+			obsCfg := newTestObsCfg(t, func(in *config.Loader) { in.Observability.OTLPProtocol = protocolHTTP })
 
 			exp, err := newMetricExporter(context.Background(), obsCfg, newTestEndpointCfg(t))
 
@@ -246,8 +239,7 @@ func Test_newMetricExporter(t *testing.T) {
 		t.Run("grpc 指定で gRPC exporter を構築する", func(t *testing.T) {
 			t.Parallel()
 
-			obsCfg := newTestObsCfg(t)
-			obsCfg.SetObservabilityOTLPProtocol(t, protocolGRPC)
+			obsCfg := newTestObsCfg(t, func(in *config.Loader) { in.Observability.OTLPProtocol = protocolGRPC })
 
 			exp, err := newMetricExporter(context.Background(), obsCfg, newTestEndpointCfg(t))
 
@@ -263,8 +255,7 @@ func Test_newMetricExporter(t *testing.T) {
 		t.Run("未知のプロトコル指定はエラーを返す", func(t *testing.T) {
 			t.Parallel()
 
-			obsCfg := newTestObsCfg(t)
-			obsCfg.SetObservabilityOTLPProtocol(t, "invalid-protocol")
+			obsCfg := newTestObsCfg(t, func(in *config.Loader) { in.Observability.OTLPProtocol = "invalid-protocol" })
 
 			exp, err := newMetricExporter(context.Background(), obsCfg, newTestEndpointCfg(t))
 
@@ -297,8 +288,7 @@ func Test_newMetricReader(t *testing.T) {
 		t.Run("exporter 構築失敗のエラーをそのまま返す", func(t *testing.T) {
 			t.Parallel()
 
-			obsCfg := newTestObsCfg(t)
-			obsCfg.SetObservabilityOTLPProtocol(t, "invalid-protocol")
+			obsCfg := newTestObsCfg(t, func(in *config.Loader) { in.Observability.OTLPProtocol = "invalid-protocol" })
 
 			reader, err := newMetricReader(context.Background(), obsCfg, newTestEndpointCfg(t))
 
@@ -364,8 +354,7 @@ func TestNewMeterProvider(t *testing.T) {
 			prevMP := otel.GetMeterProvider()
 			t.Cleanup(func() { otel.SetMeterProvider(prevMP) })
 
-			obsCfg := newTestObsCfg(t)
-			obsCfg.SetObservabilityOTLPProtocol(t, protocolGRPC)
+			obsCfg := newTestObsCfg(t, func(in *config.Loader) { in.Observability.OTLPProtocol = protocolGRPC })
 
 			mp, err := NewMeterProvider(obsCfg, newTestEndpointCfg(t), newTestResource(t))
 
@@ -378,8 +367,7 @@ func TestNewMeterProvider(t *testing.T) {
 			prevMP := otel.GetMeterProvider()
 			t.Cleanup(func() { otel.SetMeterProvider(prevMP) })
 
-			obsCfg := newTestObsCfg(t)
-			obsCfg.SetObservabilityMetricsExporter(t, "")
+			obsCfg := newTestObsCfg(t, func(in *config.Loader) { in.Observability.MetricsExporter = "" })
 
 			mp, err := NewMeterProvider(obsCfg, newTestEndpointCfg(t), newTestResource(t))
 
@@ -391,8 +379,7 @@ func TestNewMeterProvider(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Run("不正なOTLPプロトコルが指定された場合はエラーを返す", func(t *testing.T) {
-			obsCfg := newTestObsCfg(t)
-			obsCfg.SetObservabilityOTLPProtocol(t, "invalid-protocol")
+			obsCfg := newTestObsCfg(t, func(in *config.Loader) { in.Observability.OTLPProtocol = "invalid-protocol" })
 
 			mp, err := NewMeterProvider(obsCfg, newTestEndpointCfg(t), newTestResource(t))
 

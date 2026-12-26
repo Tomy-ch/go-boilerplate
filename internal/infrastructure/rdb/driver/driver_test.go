@@ -40,9 +40,8 @@ func sharedTestDriver(t *testing.T) DatabaseDriver {
 	t.Helper()
 
 	sharedDriverOnce.Do(func() {
-		cfg := config.MockConfigForTest(t)
+		cfg := config.MockConfigForTest(t, func(in *config.Loader) { in.Database.Host = "localhost" })
 		dbCfg := config.NewDatabaseConfig(cfg)
-		dbCfg.SetDatabaseHost(t, "localhost")
 		sharedDriver, errSharedDriverInit = NewDB(
 			dbCfg, config.NewOperatingSystemConfig(cfg), config.NewDBConnectionConfig(cfg),
 		)
@@ -57,9 +56,8 @@ func sharedTestDriver(t *testing.T) DatabaseDriver {
 func newTestDriver(t *testing.T) DatabaseDriver {
 	t.Helper()
 
-	cfg := config.MockConfigForTest(t)
+	cfg := config.MockConfigForTest(t, func(in *config.Loader) { in.Database.Host = "localhost" })
 	dbCfg := config.NewDatabaseConfig(cfg)
-	dbCfg.SetDatabaseHost(t, "localhost")
 	db, err := NewDB(dbCfg, config.NewOperatingSystemConfig(cfg), config.NewDBConnectionConfig(cfg))
 	require.NoError(t, err)
 	return db
@@ -74,9 +72,8 @@ func TestNewTracedDB(t *testing.T) {
 		t.Run("クエリトレーサーを結線したDB接続が生成される", func(t *testing.T) {
 			t.Parallel()
 
-			cfg := config.MockConfigForTest(t)
+			cfg := config.MockConfigForTest(t, func(in *config.Loader) { in.Database.Host = "localhost" })
 			dbCfg := config.NewDatabaseConfig(cfg)
-			dbCfg.SetDatabaseHost(t, "localhost")
 			osCfg := config.NewOperatingSystemConfig(cfg)
 			dbConnCfg := config.NewDBConnectionConfig(cfg)
 
@@ -100,9 +97,8 @@ func TestNewDB(t *testing.T) {
 		t.Run("DB接続が成功する", func(t *testing.T) {
 			t.Parallel()
 
-			cfg := config.MockConfigForTest(t)
+			cfg := config.MockConfigForTest(t, func(in *config.Loader) { in.Database.Host = "localhost" })
 			dbCfg := config.NewDatabaseConfig(cfg)
-			dbCfg.SetDatabaseHost(t, "localhost")
 			osCfg := config.NewOperatingSystemConfig(cfg)
 			dbConnCfg := config.NewDBConnectionConfig(cfg)
 
@@ -145,10 +141,9 @@ func TestNewDB(t *testing.T) {
 
 		t.Run("DSNが不正な場合、パースに失敗する", func(t *testing.T) {
 			t.Parallel()
-			cfg := config.MockConfigForTest(t)
-			dbCfg := config.NewDatabaseConfig(cfg)
 			// 無効なホストを設定して、DSNのパースに失敗させる
-			dbCfg.SetDatabaseHost(t, "://invalid-host")
+			cfg := config.MockConfigForTest(t, func(in *config.Loader) { in.Database.Host = "://invalid-host" })
+			dbCfg := config.NewDatabaseConfig(cfg)
 			osCfg := config.NewOperatingSystemConfig(cfg)
 			dbConnCfg := config.NewDBConnectionConfig(cfg)
 
@@ -160,12 +155,11 @@ func TestNewDB(t *testing.T) {
 
 		t.Run("コネクションプールの作成に失敗する", func(t *testing.T) {
 			t.Parallel()
-			cfg := config.MockConfigForTest(t)
+			// 無効な値を設定して、コネクションプールの作成に失敗させる
+			cfg := config.MockConfigForTest(t, func(in *config.Loader) { in.DBConnection.MaxConns = -1 })
 			dbCfg := config.NewDatabaseConfig(cfg)
 			osCfg := config.NewOperatingSystemConfig(cfg)
 			dbConnCfg := config.NewDBConnectionConfig(cfg)
-			// 無効な値を設定して、コネクションプールの作成に失敗させる
-			dbConnCfg.SetMaxConns(t, -1)
 
 			db, err := NewDB(dbCfg, osCfg, dbConnCfg)
 			require.Error(t, err)
@@ -175,9 +169,8 @@ func TestNewDB(t *testing.T) {
 
 		t.Run("Pingに失敗する", func(t *testing.T) {
 			t.Parallel()
-			cfg := config.MockConfigForTest(t)
+			cfg := config.MockConfigForTest(t, func(in *config.Loader) { in.Database.Name = "nonexistentdb" })
 			dbCfg := config.NewDatabaseConfig(cfg)
-			dbCfg.SetDatabaseName(t, "nonexistentdb")
 			osCfg := config.NewOperatingSystemConfig(cfg)
 			dbConnCfg := config.NewDBConnectionConfig(cfg)
 
@@ -196,9 +189,8 @@ func Test_newDB(t *testing.T) {
 		*config.DatabaseConfig, *config.OperatingSystemConfig, *config.DBConnectionConfig,
 	) {
 		t.Helper()
-		cfg := config.MockConfigForTest(t)
+		cfg := config.MockConfigForTest(t, func(in *config.Loader) { in.Database.Host = "localhost" })
 		dbCfg := config.NewDatabaseConfig(cfg)
-		dbCfg.SetDatabaseHost(t, "localhost")
 		return dbCfg, config.NewOperatingSystemConfig(cfg), config.NewDBConnectionConfig(cfg)
 	}
 

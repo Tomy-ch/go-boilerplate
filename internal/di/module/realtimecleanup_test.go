@@ -96,9 +96,10 @@ func Test_provideOrphanSweeperFactory(t *testing.T) {
 
 			// クライアント構築は接続しないので、emulator が居なくてもここまで通る。
 			// endpoint の振り分け（store 側と fan-out 側）や table 名の配線ミスを、job 実行前に捕まえる。
-			cfg := config.MockConfigForTest(t)
+			cfg := config.MockConfigForTest(t, func(in *config.Loader) {
+				in.Realtime.Topic = "arn:aws:sns:us-east-1:000000000000:realtime"
+			})
 			rtCfg := config.NewRealtimeConfig(cfg)
-			rtCfg.SetTopic(t, "arn:aws:sns:us-east-1:000000000000:realtime")
 
 			sweeper, err := provideOrphanSweeperFactory(
 				rtCfg,

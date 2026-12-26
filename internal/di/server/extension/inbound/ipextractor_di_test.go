@@ -1,7 +1,6 @@
 package inbound
 
 import (
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -16,16 +15,14 @@ import (
 func Test_provideIPExtractorServeConfig(t *testing.T) {
 	t.Parallel()
 
-	_, parsedCIDR, err := net.ParseCIDR("192.168.0.0/16")
-	require.NoError(t, err)
-
 	newExtractor := func(t *testing.T, mode string) echo.IPExtractor {
 		t.Helper()
-		cfg := config.MockConfigForTest(t)
+		cfg := config.MockConfigForTest(t, func(in *config.Loader) {
+			in.App.Mode = mode
+			in.Security.CIDR = "192.168.0.0/16"
+		})
 		appCfg := config.NewApplicationConfig(cfg)
-		appCfg.SetApplicationMode(t, mode)
 		secCfg := config.NewSecurityConfig(cfg)
-		secCfg.SetCIDR(t, parsedCIDR)
 
 		out := provideIPExtractorServeConfig(appCfg, secCfg)
 		require.NotNil(t, out.SrvCfg.Config)

@@ -64,14 +64,15 @@ func startObservability(t *testing.T, sw signalSwitches, endpoint string, popula
 	prometheus.DefaultRegisterer = prometheus.NewRegistry()
 	t.Cleanup(func() { prometheus.DefaultRegisterer = registerer })
 
-	cfg := config.MockConfigForTest(t)
+	cfg := config.MockConfigForTest(t, func(in *config.Loader) {
+		in.Observability.TracesExporter = sw.traces
+		in.Observability.MetricsExporter = sw.metrics
+		in.Observability.LogsExporter = sw.logs
+		in.Observability.OTLPProtocol = "http/protobuf"
+		in.Endpoint.OTLP = endpoint
+	})
 	obsCfg := config.NewObservabilityConfig(cfg)
-	obsCfg.SetObservabilityTracesExporter(t, sw.traces)
-	obsCfg.SetObservabilityMetricsExporter(t, sw.metrics)
-	obsCfg.SetObservabilityLogsExporter(t, sw.logs)
-	obsCfg.SetObservabilityOTLPProtocol(t, "http/protobuf")
 	epCfg := config.NewEndpointConfig(cfg)
-	epCfg.SetEndpointOTLP(t, endpoint)
 
 	app := fx.New(
 		lifecycle.Module(),
@@ -182,10 +183,11 @@ func TestObservabilityModule_ProvidesTracerFactory(t *testing.T) {
 					return config.NewApplicationConfig(config.MockConfigForTest(t))
 				}),
 				fx.Provide(func() *config.ObservabilityConfig {
-					oc := config.NewObservabilityConfig(config.MockConfigForTest(t))
-					oc.SetObservabilityTracesExporter(t, "")
-					oc.SetObservabilityMetricsExporter(t, "")
-					oc.SetObservabilityLogsExporter(t, "")
+					oc := config.NewObservabilityConfig(config.MockConfigForTest(t, func(in *config.Loader) {
+						in.Observability.TracesExporter = ""
+						in.Observability.MetricsExporter = ""
+						in.Observability.LogsExporter = ""
+					}))
 					return oc
 				}),
 				fx.Provide(func() *config.EndpointConfig {

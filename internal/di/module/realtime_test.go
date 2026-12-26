@@ -303,11 +303,12 @@ func Test_provideRealtimeFanout(t *testing.T) {
 		t.Run("topic の ARN と SNS / SQS の endpoint を設定から写し、SDK は outbound クライアントで呼ぶ", func(t *testing.T) {
 			t.Parallel()
 
-			mock := config.MockConfigForTest(t)
+			mock := config.MockConfigForTest(t, func(in *config.Loader) {
+				in.Realtime.Topic = "arn:aws:sns:us-east-1:000000000000:realtime"
+				in.Endpoint.RealtimePubSub = "http://localhost:4100"
+			})
 			cfg := config.NewRealtimeConfig(mock)
 			epCfg := config.NewEndpointConfig(mock)
-			cfg.SetTopic(t, "arn:aws:sns:us-east-1:000000000000:realtime")
-			epCfg.SetRealtimePubSub(t, "http://localhost:4100")
 			outbound := observability.NewDisabledOutboundHTTPClient(true)
 
 			f, err := provideRealtimeFanout(cfg, epCfg, outbound)

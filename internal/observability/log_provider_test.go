@@ -109,8 +109,7 @@ func TestNewLoggerProvider(t *testing.T) {
 		t.Run("log有効(grpc)でも構築できる", func(t *testing.T) {
 			t.Parallel()
 
-			obsCfg := newTestObsCfg(t)
-			obsCfg.SetObservabilityOTLPProtocol(t, protocolGRPC)
+			obsCfg := newTestObsCfg(t, func(in *config.Loader) { in.Observability.OTLPProtocol = protocolGRPC })
 
 			lp, err := NewLoggerProvider(obsCfg, newTestEndpointCfg(t), newTestResource(t))
 
@@ -122,8 +121,7 @@ func TestNewLoggerProvider(t *testing.T) {
 		t.Run("log無効ならProcessorを付けずに構築する", func(t *testing.T) {
 			t.Parallel()
 
-			obsCfg := newTestObsCfg(t)
-			obsCfg.SetObservabilityLogsExporter(t, "")
+			obsCfg := newTestObsCfg(t, func(in *config.Loader) { in.Observability.LogsExporter = "" })
 
 			lp, err := NewLoggerProvider(obsCfg, newTestEndpointCfg(t), newTestResource(t))
 
@@ -139,8 +137,7 @@ func TestNewLoggerProvider(t *testing.T) {
 		t.Run("不正なOTLPプロトコルが指定された場合はエラーを返す", func(t *testing.T) {
 			t.Parallel()
 
-			obsCfg := newTestObsCfg(t)
-			obsCfg.SetObservabilityOTLPProtocol(t, "invalid-protocol")
+			obsCfg := newTestObsCfg(t, func(in *config.Loader) { in.Observability.OTLPProtocol = "invalid-protocol" })
 
 			lp, err := NewLoggerProvider(obsCfg, newTestEndpointCfg(t), newTestResource(t))
 
@@ -159,10 +156,8 @@ func Test_newLogExporter(t *testing.T) {
 		t.Run("endpoint未設定(http)でも既定値で exporter を構築する", func(t *testing.T) {
 			t.Parallel()
 
-			obsCfg := newTestObsCfg(t)
-			obsCfg.SetObservabilityOTLPProtocol(t, protocolHTTP)
-			epCfg := newTestEndpointCfg(t)
-			epCfg.SetEndpointOTLP(t, "")
+			obsCfg := newTestObsCfg(t, func(in *config.Loader) { in.Observability.OTLPProtocol = protocolHTTP })
+			epCfg := newTestEndpointCfg(t, func(in *config.Loader) { in.Endpoint.OTLP = "" })
 
 			exp, err := newLogExporter(context.Background(), obsCfg, epCfg)
 
@@ -174,10 +169,8 @@ func Test_newLogExporter(t *testing.T) {
 		t.Run("endpoint未設定(grpc)でも既定値で exporter を構築する", func(t *testing.T) {
 			t.Parallel()
 
-			obsCfg := newTestObsCfg(t)
-			obsCfg.SetObservabilityOTLPProtocol(t, protocolGRPC)
-			epCfg := newTestEndpointCfg(t)
-			epCfg.SetEndpointOTLP(t, "")
+			obsCfg := newTestObsCfg(t, func(in *config.Loader) { in.Observability.OTLPProtocol = protocolGRPC })
+			epCfg := newTestEndpointCfg(t, func(in *config.Loader) { in.Endpoint.OTLP = "" })
 
 			exp, err := newLogExporter(context.Background(), obsCfg, epCfg)
 
@@ -301,8 +294,7 @@ func TestNewLogCore(t *testing.T) {
 		t.Run("log無効なら nil を返す", func(t *testing.T) {
 			t.Parallel()
 
-			obsCfg := newTestObsCfg(t)
-			obsCfg.SetObservabilityLogsExporter(t, "")
+			obsCfg := newTestObsCfg(t, func(in *config.Loader) { in.Observability.LogsExporter = "" })
 			lp := sdklog.NewLoggerProvider()
 
 			core := NewLogCore(obsCfg, newTestAppCfg(t), lp)

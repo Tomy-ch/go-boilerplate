@@ -2,7 +2,6 @@ package ipextractor
 
 import (
 	"context"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -36,9 +35,7 @@ func TestNew(t *testing.T) {
 func TestNewIPExtractor(t *testing.T) {
 	t.Parallel()
 
-	cidr := "192.168.0.0/16"
-	_, parsedCIDR, err := net.ParseCIDR(cidr)
-	require.NoError(t, err)
+	const cidr = "192.168.0.0/16"
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
@@ -46,12 +43,12 @@ func TestNewIPExtractor(t *testing.T) {
 		t.Run("本番モードでは信頼プロキシ経由のXFFヘッダからIPを抽出する", func(t *testing.T) {
 			t.Parallel()
 
-			cfg := config.MockConfigForTest(t)
+			cfg := config.MockConfigForTest(t, func(in *config.Loader) {
+				in.App.Mode = config.ProductionMode
+				in.Security.CIDR = cidr
+			})
 			appCfg := config.NewApplicationConfig(cfg)
-			appCfg.SetApplicationMode(t, config.ProductionMode)
-
 			secCfg := config.NewSecurityConfig(cfg)
-			secCfg.SetCIDR(t, parsedCIDR)
 
 			actual := NewIPExtractor(appCfg, secCfg)
 			require.NotNil(t, actual)
@@ -66,12 +63,12 @@ func TestNewIPExtractor(t *testing.T) {
 		t.Run("開発モードでは接続元IPを直接抽出しXFFを無視する", func(t *testing.T) {
 			t.Parallel()
 
-			cfg := config.MockConfigForTest(t)
+			cfg := config.MockConfigForTest(t, func(in *config.Loader) {
+				in.App.Mode = config.DevelopmentMode
+				in.Security.CIDR = cidr
+			})
 			appCfg := config.NewApplicationConfig(cfg)
-			appCfg.SetApplicationMode(t, config.DevelopmentMode)
-
 			secCfg := config.NewSecurityConfig(cfg)
-			secCfg.SetCIDR(t, parsedCIDR)
 
 			actual := NewIPExtractor(appCfg, secCfg)
 			require.NotNil(t, actual)

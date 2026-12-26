@@ -46,13 +46,14 @@ func TestNewApplicationCore(t *testing.T) {
 			mockDB.EXPECT().Stats().Return(&pgxpool.Stat{}).AnyTimes()
 			mockDB.EXPECT().Ping(gomock.Any()).Return(nil).AnyTimes()
 
+			serverCfg := config.NewServerConfig(config.MockConfigForTest(t, func(in *config.Loader) {
+				in.Server.Port = 0
+				in.Server.RequestTimeout = 60 * time.Second
+			}))
 			app := NewApplicationCore(
 				fx.Replace(fx.Annotate(mockDB, fx.As(new(driver.DatabaseDriver)))),
 				realtimeSubstrate(t, ctrl),
-				fx.Decorate(func(s *config.ServerConfig) *config.ServerConfig {
-					s.SetServerPort(t, 0)
-					return s
-				}),
+				fx.Replace(serverCfg),
 				fx.NopLogger,
 			)
 

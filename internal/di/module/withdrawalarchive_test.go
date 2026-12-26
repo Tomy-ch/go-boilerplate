@@ -25,8 +25,13 @@ const (
 func newConsumerQueueConfig(t *testing.T, url, region string) *config.ConsumerQueueConfig {
 	t.Helper()
 
-	cfg := config.NewConsumerQueueConfig(config.MockConfigForTest(t))
-	cfg.SetConsumerQueue(t, url, testConsumerQueueDLQURL, region, "dummy-key", "dummy-secret")
+	cfg := config.NewConsumerQueueConfig(config.MockConfigForTest(t, func(in *config.Loader) {
+		in.ConsumerQueue.URL = url
+		in.ConsumerQueue.DLQURL = testConsumerQueueDLQURL
+		in.ConsumerQueue.Region = region
+		in.ConsumerQueue.AccessKeyID = "dummy-key"
+		in.ConsumerQueue.SecretAccessKey = "dummy-secret"
+	}))
 	return cfg
 }
 
@@ -103,8 +108,13 @@ func Test_provideWithdrawalArchiveQueue(t *testing.T) {
 		t.Run("資格情報の解決に失敗したら伝播する", func(t *testing.T) {
 			t.Parallel()
 			// キューの設定が揃っていても、資格情報が解決できなければ受信は一度も成立しない。
-			cfg := config.NewConsumerQueueConfig(config.MockConfigForTest(t))
-			cfg.SetConsumerQueue(t, testConsumerQueueURL, testConsumerQueueDLQURL, "us-east-1", "dummy-key", "")
+			cfg := config.NewConsumerQueueConfig(config.MockConfigForTest(t, func(in *config.Loader) {
+				in.ConsumerQueue.URL = testConsumerQueueURL
+				in.ConsumerQueue.DLQURL = testConsumerQueueDLQURL
+				in.ConsumerQueue.Region = "us-east-1"
+				in.ConsumerQueue.AccessKeyID = "dummy-key"
+				in.ConsumerQueue.SecretAccessKey = ""
+			}))
 
 			got, err := provideWithdrawalArchiveQueue(
 				cfg,
@@ -142,8 +152,13 @@ func Test_provideWithdrawalArchiveWorker(t *testing.T) {
 		t.Run("DLQ URL が無ければ退避先を配線しない", func(t *testing.T) {
 			t.Parallel()
 			// 退避先が無いまま配線すると退避が必ず失敗し、engine が Ack しないため再配送で戻り続ける。
-			cfg := config.NewConsumerQueueConfig(config.MockConfigForTest(t))
-			cfg.SetConsumerQueue(t, testConsumerQueueURL, "", "us-east-1", "dummy-key", "dummy-secret")
+			cfg := config.NewConsumerQueueConfig(config.MockConfigForTest(t, func(in *config.Loader) {
+				in.ConsumerQueue.URL = testConsumerQueueURL
+				in.ConsumerQueue.DLQURL = ""
+				in.ConsumerQueue.Region = "us-east-1"
+				in.ConsumerQueue.AccessKeyID = "dummy-key"
+				in.ConsumerQueue.SecretAccessKey = "dummy-secret"
+			}))
 			queue, err := provideWithdrawalArchiveQueue(
 				cfg,
 				config.NewEndpointConfig(config.MockConfigForTest(t)),
