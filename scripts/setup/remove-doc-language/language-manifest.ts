@@ -24,6 +24,8 @@ export const REMOVED_PATHS: readonly string[] = [
   ".claude/skills/canonicalize-doc",
   ".codex/skills/canonicalize-doc",
   ".agents/cluster",
+  "scripts/lint/doc-ref-lint/translation.go",
+  "scripts/lint/doc-ref-lint/translation_test.go",
   "scripts/skill-lint/core.ts",
   "scripts/skill-lint/core.test.ts",
 ];
