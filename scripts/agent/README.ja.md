@@ -7,6 +7,7 @@ Go の道具ではなく、シェルスクリプトや設定ファイルを相�
 |スクリプト|説明|実行元|
 |---|---|---|
 |`load-band/`|`git worktree` の数からホストの負荷帯（`full` / `low` / `ci-first`）と 1 窓あたりの CPU share を解決し、レシピが `eval` できる `KEY=VALUE`（`env`）または人間向けの要約（`status`）として出力する。解決は make のパース時ではなくレシピ内で行うため、重い処理を伴わないターゲットはこのコストを払わない。置き換え前のシェルは窓数を `git worktree list \| grep -c . \|\| echo 1` で数えており、git が答えられないときに `0` と `1` の両方を出力していた。結果、比較が `integer expression expected` で失敗し、帯は黙って `full` へ縮退していた。|`make load-status` / `gate-fix` / Go の lint とテストのターゲット|
+|`plan-stage-usage/`|`impl-issue` の計画段階の記録を検査し、段階ごとに実行、起動の試行、モデル、effort を数える。`jq` のプログラムで、記録の形式は [`plan-stage-usage.md`](plan-stage-usage/plan-stage-usage.md) にある|手で実行|
 |`rtk-diagnose.sh`|手元の `rtk` の設定とフックを診断する|手で実行（[`.claude/README.ja.md`](../../.claude/README.ja.md)）|
 
 ## 知識グラフ（`graphify-*`）
