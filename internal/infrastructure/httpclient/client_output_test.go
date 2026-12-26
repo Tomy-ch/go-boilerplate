@@ -20,11 +20,11 @@ import (
 func TestClientOutput(t *testing.T) {
 	t.Parallel()
 
+	const ds Downstream = "acct"
 	const (
-		ds           Downstream = "acct"
-		querySecret             = "synthetic-query-secret"
-		headerSecret            = "synthetic-header-secret"
-		receivable              = 16
+		querySecret  = "synthetic-query-secret"
+		headerSecret = "synthetic-header-secret"
+		receivable   = 16
 	)
 
 	call := func(t *testing.T, url string, attempts int) (*testkit.SpanRecorder, error) {

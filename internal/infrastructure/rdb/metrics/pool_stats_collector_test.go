@@ -21,6 +21,45 @@ import (
 	"go.uber.org/mock/gomock"
 )
 
+type connectGate struct {
+	closed          atomic.Bool
+	entered, resume chan struct{}
+}
+
+func (g *connectGate) beforeConnect(ctx context.Context, _ *pgx.ConnConfig) error {
+	if !g.closed.CompareAndSwap(true, false) {
+		return nil
+	}
+	close(g.entered)
+	select {
+	case <-g.resume:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+// statWhileConnecting は、次の接続の構築を止めた間に採った統計を返します。
+func (g *connectGate) statWhileConnecting(t *testing.T, pool *pgxpool.Pool) *pgxpool.Stat {
+	t.Helper()
+
+	g.closed.Store(true)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	pinged := make(chan error, 1)
+	go func() { pinged <- pool.Ping(ctx) }()
+	select {
+	case <-g.entered:
+	case err := <-pinged:
+		require.FailNow(t, "接続を張る前に Ping が終わった", "err=%v", err)
+	}
+	stat := pool.Stat()
+	close(g.resume)
+	require.NoError(t, <-pinged)
+
+	return stat
+}
+
 func TestNew(t *testing.T) {
 	t.Parallel()
 
@@ -201,42 +240,18 @@ func TestPoolStatsCollector_Collect(t *testing.T) {
 		t.Run("待機切れの破棄と構築中の接続を取り違えずに出力する", func(t *testing.T) {
 			t.Parallel()
 
-			var blocking atomic.Bool
-			entered, resume := make(chan struct{}), make(chan struct{})
+			gate := &connectGate{entered: make(chan struct{}), resume: make(chan struct{})}
 			pool := newRecyclingPool(t, func(cfg *pgxpool.Config) {
 				cfg.MaxConnLifetime = 0
 				cfg.MaxConnIdleTime = time.Millisecond
-				cfg.BeforeConnect = func(ctx context.Context, _ *pgx.ConnConfig) error {
-					if !blocking.CompareAndSwap(true, false) {
-						return nil
-					}
-					close(entered)
-					select {
-					case <-resume:
-						return nil
-					case <-ctx.Done():
-						return ctx.Err()
-					}
-				}
+				cfg.BeforeConnect = gate.beforeConnect
 			})
 			holdConns(t, pool, 3, 0)
 			require.Eventually(t, func() bool {
 				return pool.Stat().MaxIdleDestroyCount() == 3 && pool.Stat().TotalConns() == 0
 			}, 30*time.Second, time.Millisecond)
 
-			blocking.Store(true)
-			ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
-			defer cancel()
-			pinged := make(chan error, 1)
-			go func() { pinged <- pool.Ping(ctx) }()
-			select {
-			case <-entered:
-			case err := <-pinged:
-				require.FailNow(t, "接続を張る前に Ping が終わった", "err=%v", err)
-			}
-			stat := pool.Stat()
-			close(resume)
-			require.NoError(t, <-pinged)
+			stat := gate.statWhileConnecting(t, pool)
 
 			require.EqualValues(t, 1, stat.ConstructingConns())
 			require.EqualValues(t, 3, stat.MaxIdleDestroyCount())

@@ -91,7 +91,9 @@ func (r *SpanRecorder) OnStart(_ context.Context, s sdktrace.ReadWriteSpan) {
 }
 
 // OnEnd は、保持した span を変更せずに戻ります。
-func (*SpanRecorder) OnEnd(sdktrace.ReadOnlySpan) {}
+func (*SpanRecorder) OnEnd(sdktrace.ReadOnlySpan) {
+	// OnStart で保持した span が終了後の値も返すため、ここで受け取るものはありません。
+}
 
 // Shutdown は、保持した span を変更せずに戻ります。
 func (*SpanRecorder) Shutdown(context.Context) error { return nil }
@@ -119,7 +121,7 @@ func (r *SpanRecorder) Render() string {
 func (r *SpanRecorder) Relabel(text string) string {
 	labels := labelSpans(r.snapshot())
 
-	pairs := make([]string, 0, 2*(len(labels.traces)+len(labels.spans)))
+	pairs := make([]string, 0, len(labels.traces)+len(labels.spans))
 	for id, label := range labels.traces {
 		pairs = append(pairs, id.String(), label)
 	}

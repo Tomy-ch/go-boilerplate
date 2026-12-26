@@ -219,8 +219,9 @@ func TestQueryTracerOutput(t *testing.T) {
 			end()
 
 			assert.Equal(t, transactionSpansGolden, out.spans.Render())
-			var logged []string
-			for _, m := range logQuery.FindAllStringSubmatch(out.spans.Relabel(out.logs()), -1) {
+			matches := logQuery.FindAllStringSubmatch(out.spans.Relabel(out.logs()), -1)
+			logged := make([]string, 0, len(matches))
+			for _, m := range matches {
 				logged = append(logged, m[1]+" "+m[2])
 			}
 			assert.Equal(t, []string{
