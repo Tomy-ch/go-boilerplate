@@ -7,16 +7,17 @@ failed=0
 leftovers=$(git grep -l 'go-boilerplate' -- . \
   ':!docs/' ':!scripts/setup/' \
   ':!*.gen.go' ':!*.sql.go' ':!*_mock.go' ':(exclude,glob)**/mock_*.go' ':!*/openapi.gen.yaml' \
-  ':!.codex/scripts/gh-pr-merge.sh' ':!.codex/rules/github.rules' || [ $? -eq 1 ])
-if [ -n "$leftovers" ]; then
+  ':!.codex/scripts/gh-pr-merge.sh' ':!.codex/rules/github.rules' || [[ $? -eq 1 ]])
+if [[ -n "$leftovers" ]]; then
   echo "FAIL: go-boilerplate is left in:"
   echo "$leftovers"
   failed=1
 fi
 
 expect() {
-  if [ "$2" != "$3" ]; then
-    echo "FAIL: $1: want '$3', got '$2'"
+  local name="$1" got="$2" want="$3"
+  if [[ "$got" != "$want" ]]; then
+    echo "FAIL: $name: want '$want', got '$got'"
     failed=1
   fi
 }
@@ -26,11 +27,12 @@ for file in env/.env env/.env.dast; do
 done
 
 claims() {
+  local claim="$1"
   node -p '
     const { tokenCallbacks } = JSON.parse(fs.readFileSync("docker/mock-auth-server/config.json", "utf8"));
     const values = tokenCallbacks.flatMap((c) => c.requestMappings.map((m) => JSON.stringify(m.claims[process.argv[1]] ?? null)));
     [...new Set(values)].join("\n")
-  ' "$1"
+  ' "$claim"
 }
 aud=$(claims aud)
 azp=$(claims azp)
@@ -46,12 +48,17 @@ while IFS= read -r file; do
   expect "$file APP_NAME" "$(sed -n 's/^APP_NAME=//p' "$file")" "$APP_NAME"
 done <<< "$env_files"
 
-if [ -e .github/workflows/sonarqube.yaml ]; then
-  sonar() { sed -n "s/^sonar\.$1=//p" sonar-project.properties; }
+if [[ -e .github/workflows/sonarqube.yaml ]]; then
+  sonar() {
+    local key="$1"
+    sed -n "s/^sonar\.${key}=//p" sonar-project.properties
+  }
   expect "sonar.projectKey" "$(sonar projectKey)" "${REPOSITORY/\//_}"
   expect "sonar.organization" "$(sonar organization)" "$(tr '[:upper:]' '[:lower:]' <<< "${REPOSITORY%/*}")"
   expect "sonar.projectName" "$(sonar projectName)" "${REPOSITORY#*/}"
 fi
 
-[ "$failed" -eq 0 ]
+if [[ "$failed" -ne 0 ]]; then
+  exit 1
+fi
 echo "localized values: OK"

@@ -62,7 +62,7 @@ export function ensureModuleArguments(oldModule: string, newModule: string): voi
 }
 
 function ensureSimpleModuleName(value: string, flagName: string): void {
-  if (!/^[A-Za-z0-9_][A-Za-z0-9._-]*$/.test(value)) {
+  if (!/^\w[\w.-]*$/.test(value)) {
     throw new Error(`${flagName} は go-boilerplate のような単純なプロジェクト名で指定してください。`);
   }
 }
