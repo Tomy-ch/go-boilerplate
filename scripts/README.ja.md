@@ -78,8 +78,8 @@ Node の設定とパッケージ横断のゲートは直下に置く。
 
 ## 注意点
 
-- Go ツールのユニットテストを実行するのは `make go-test-scripts` だけ。
-  `make go-test` は `scripts/` を除外する。配線の詳細は
+- Go ツールのユニットテストは `make go-test-scripts` で実行し、`make cover-scripts` でもカバレッジ付きで
+  実行する。`make go-test` は `scripts/` を除外する。配線の詳細は
   [`.makefiles/README.md`](../.makefiles/README.md) を参照
 - `actions-shellcheck` のテストは実物の `shellcheck` を呼び、無い環境では自分で skip する。
   `REQUIRE_SHELLCHECK` を立てるとその skip を失敗に変える。skip は既定の出力に現れないため、
@@ -91,7 +91,7 @@ Node の設定とパッケージ横断のゲートは直下に置く。
   `pnpm-workspace.yaml` の `verifyDepsBeforeRun` は pnpm を通った実行しか検査しないため。
   `tsx` の入口は先にリポジトリルートへ戻る。スクリプトはそこを基点に相対パスを解決する
 - 判定ロジックは CLI の入口から切り離して `scripts/lib/**` と `scripts/portal/*.ts` に置く。
-  これらのうち 5 本はゲートであり、検査をやめたときエラーではなく「違反なし」を報告する向きに
+  これらの一部はゲートであり、検査をやめたときエラーではなく「違反なし」を報告する向きに
   倒れる。`make scripts-test` / `make scripts-typecheck` が、その沈黙を合格と取り違えないための
   歯止めで、CI では `scripts-check.yaml` が回す
 - setup スクリプトはサンプル API（およびこのツール群の一部）を撤去した後に走るため、残りのツリーが

@@ -445,7 +445,7 @@ generation, Trivy scans) is left alone — it is not what saturates a host, beca
 | `make cover-gate` | Fails if total coverage is below the threshold. | CI gate. `COVERAGE_THRESHOLD` (default 90). Requires `coverage.out` (run `go-test-cover-ci` first). |
 | `make go-test-scripts` | Executes the `scripts/` tool tests for CI. | `scripts/` is excluded from the coverage targets above, so its tests need their own entry point. Not part of `cover-gate`. `actions-shellcheck`'s tests need `shellcheck` on the host (installed by `install-tools`) and skip themselves without it; CI sets `REQUIRE_SHELLCHECK` so those skips fail instead. |
 | `make go-test-fails` | Prints a `go test` log with everything that only reports success removed — `ok` lines, `[no test files]` lines, and every standalone `coverage:` line — with absolute paths shortened to repo-relative and the per-line `<job>/<step>/<timestamp>` prefix that `gh run view --log` adds stripped, which both shrinks each line and restores the line anchors the prefix would otherwise defeat. `LOG=` selects the log (default `tmp/ai-logs/go-test.txt`, the most recently published completed `ai-go-test` log); `LOG=-` reads stdin, so `gh run view --log-failed \| make go-test-fails LOG=-` narrows a CI log the same way. | The `coverage:` lines are the reason this exists: `go-test-cover-ci` and `gen-test-repo` pass every target package to `-coverpkg`, and `go test` repeats that whole list on each coverage report, so one failing run prints megabytes in which the failure is a handful of bytes. Dropping them costs nothing — `cover-gate` reads `coverage.out`, not stdout. A deny list, not an allow list: only lines that say nothing but "passed" go, so an unanticipated panic, build error, or race report still comes through, and the full log stays on disk. Reads a log; runs nothing. |
-| `make cover-scripts` | Measures the total coverage of the `scripts/` tools and warns when it falls below `SCRIPTS_COVERAGE_THRESHOLD`. | Warns rather than fails (`-warn`), so a development tool's coverage never blocks a merge of the shipped code; `-github` is added under Actions. The profile is deleted afterwards. |
+| `make cover-scripts` | Measures the total coverage of the `scripts/` tools and fails when it falls below `SCRIPTS_COVERAGE_THRESHOLD`. | Kept apart from `make cover-gate`: the tools have their own profile and threshold, so neither total can hide a drop in the other. Needs `shellcheck` on PATH: without it those tests skip and the total drops. The profile is deleted afterwards. |
 | `make build-scripts` | Builds the `scripts/` tools into `scripts/bin/`. | The `-o scripts/bin/` is fixed here because `go build ./scripts/<tool>` run at the repository root drops a package-named binary of tens of MB into it, untracked. The output directory is git-ignored. |
 
 ### Go tool installation related
@@ -645,24 +645,24 @@ and a rewritten ADR are not the same amount of work to re-extract.
 
 | Command | Description | Notes |
 | --- | --- | --- |
-| `make actions-lint` | Lints workflow definitions with actionlint, shellchecks the `run:` scripts of every composite action, compares the pull request triggers with their declaration, then runs the three node checks: no job posting a PR comment receives a secret, no comment body is wrapped in a fixed-length fence, and every job defines what happens when it is cut off. | The one lint group whose stages span two tool-runners: it invokes `make actions-actionlint-ci`, `make actions-shellcheck-ci`, `make shell-lint-ci` and `make pr-checks-check` in `go_tool_runner` and `make actions-node-lint-ci` in `node_tool_runner`, rather than one `-ci` target in one container, because actionlint / the shellcheck runner are Go tools and the rest node scripts. The three node checks are bundled behind one target so they cost one container start, the same shape `md-lint` uses. |
-| `make actions-comment-secret-lint` | Runs the PR-comment secret check alone. | Invokes `make actions-comment-secret-lint-ci` inside the `node_tool_runner` container. |
-| `make actions-comment-fence-lint` | Runs the PR-comment fence check alone. | Invokes `make actions-comment-fence-lint-ci` inside the `node_tool_runner` container. |
-| `make actions-cutoff-lint` | Runs the job cut-off check alone. | Invokes `make actions-cutoff-lint-ci` inside the `node_tool_runner` container. |
+| `make actions-lint` | Lints workflow definitions with actionlint, shellchecks the `run:` scripts of every composite action, compares the pull request triggers with their declaration, then runs the five workflow checks: no job posting a PR comment receives a secret, no comment body is wrapped in a fixed-length fence, every job defines what happens when it is cut off, `setup-mise`'s pins agree, and the ruleset's required checks always start. | Runs `make actions-actionlint-ci`, `make actions-shellcheck-ci`, `make shell-lint-ci` and `make pr-checks-check` in `go_tool_runner`, which carries the pinned actionlint and shellcheck, and `make actions-workflow-lint-ci` on the host. |
+| `make actions-comment-secret-lint` | Runs the PR-comment secret check alone. | Runs on the host, the same as `make actions-comment-secret-lint-ci`. |
+| `make actions-comment-fence-lint` | Runs the PR-comment fence check alone. | Runs on the host, the same as `make actions-comment-fence-lint-ci`. |
+| `make actions-cutoff-lint` | Runs the job cut-off check alone. | Runs on the host, the same as `make actions-cutoff-lint-ci`. |
 | `make actions-shellcheck` | Extracts `runs.steps[].run` from every composite action under `.github/actions/**` and checks each `bash` / `sh` script with `shellcheck`; a step on any other shell is reported as skipped (`scripts/actions-shellcheck`). | Invokes `make actions-shellcheck-ci` inside the `go_tool_runner` container. Covers what `actionlint` cannot see: it only walks `.github/workflows`, and an `action.yaml` handed to it directly is parsed as a workflow. A `run:` written as a folded scalar (`>`) is rejected — write it as a literal (`\|`) — because folding drops the line breaks a finding's position is mapped back through. |
 | `make shell-lint` | Checks every `*.sh` in the repository with shellcheck. | Invokes `make shell-lint-ci` inside the `go_tool_runner` container. |
-| `make actions-mise-pin-lint` | Checks that `setup-mise`'s version, digest and cache key agree with each other. | Invokes `make actions-mise-pin-lint-ci` inside the `node_tool_runner` container. |
-| `make required-check-lint` | Checks the jobs that report the ruleset's required contexts, and the `pull_request` conditions that start them. | Invokes `make required-check-lint-ci` inside the `node_tool_runner` container. |
-| `make actions-lint-ci` | Runs actionlint, the composite-action shellcheck, the shell lint, the pull request trigger check, then the bundled node checks directly. | CI target. actionlint runs first on purpose: the node checks read workflow structure by column and rely on the file parsing as YAML at all. |
-| `make actions-node-lint-ci` | Runs the three node checks (secret / fence / cut-off) directly. | CI target. |
+| `make actions-mise-pin-lint` | Checks that `setup-mise`'s version, digest and cache key agree with each other. | Runs on the host, the same as `make actions-mise-pin-lint-ci`. |
+| `make required-check-lint` | Checks the jobs that report the ruleset's required contexts, and the `pull_request` conditions that start them. | Runs on the host, the same as `make required-check-lint-ci`. |
+| `make actions-lint-ci` | Runs actionlint, the composite-action shellcheck, the shell lint, the pull request trigger check, then the bundled workflow checks directly. | CI target. actionlint runs first on purpose: the workflow checks take job IDs, keys and expression syntax as written, and `actionlint` is what verifies them. |
+| `make actions-workflow-lint-ci` | Runs the five workflow checks (secret / fence / cut-off / mise pin / required check) directly. | CI target. |
 | `make actions-actionlint-ci` | Runs `actionlint` directly. | CI target. |
 | `make actions-shellcheck-ci` | Runs `scripts/actions-shellcheck` directly. | CI target. |
-| `make actions-comment-secret-lint-ci` | Fails when a job using `upsert-pr-comment` is passed a secret other than `GITHUB_TOKEN` (`scripts/pr-comment-secret-lint/index.ts`). | CI target. Why the rule exists: [`.github/workflows/README.md`](../.github/workflows/README.md). |
-| `make actions-comment-fence-lint-ci` | Fails when a `run:` block emits a fixed-length Markdown fence around a PR comment body, or the duplicated `fence_for` helpers diverge (`scripts/pr-comment-fence-lint/index.ts`). | CI target. Why the rule exists: [`.github/workflows/README.md`](../.github/workflows/README.md). |
-| `make actions-cutoff-lint-ci` | Fails when a job carries no `timeout-minutes`, or a step calling `upsert-pr-comment` has an `if:` a cancelled job cannot reach (`scripts/actions-cutoff-lint/index.ts`). | CI target. Why the rule exists: [`.github/workflows/README.md`](../.github/workflows/README.md). |
+| `make actions-comment-secret-lint-ci` | Fails when a job using `upsert-pr-comment` is passed a secret other than `GITHUB_TOKEN` (`scripts/workflow/pr-comment-secret-lint`). | CI target. Why the rule exists: [`.github/workflows/README.md`](../.github/workflows/README.md). |
+| `make actions-comment-fence-lint-ci` | Fails when a `run:` block emits a fixed-length Markdown fence around a PR comment body, or the duplicated `fence_for` helpers diverge (`scripts/workflow/pr-comment-fence-lint`). | CI target. Why the rule exists: [`.github/workflows/README.md`](../.github/workflows/README.md). |
+| `make actions-cutoff-lint-ci` | Fails when a job carries no `timeout-minutes`, or a step calling `upsert-pr-comment` has an `if:` a cancelled job cannot reach (`scripts/workflow/actions-cutoff-lint`). | CI target. Why the rule exists: [`.github/workflows/README.md`](../.github/workflows/README.md). |
 | `make shell-lint-ci` | Runs `go run ./scripts/shell-lint` directly. | CI target |
-| `make actions-mise-pin-lint-ci` | Runs `tsx scripts/actions-mise-pin-lint` directly. | CI target |
-| `make required-check-lint-ci` | Runs `tsx scripts/required-check-lint` directly. | CI target |
+| `make actions-mise-pin-lint-ci` | Runs `go run ./scripts/workflow/actions-mise-pin-lint` directly. | CI target |
+| `make required-check-lint-ci` | Runs `go run ./scripts/workflow/required-check-lint` directly. | CI target |
 | `make pin-actions-resolve` | Resolves each `uses:` tag to its commit SHA and updates the `.github/actions-pin.toml` lockfile. | Quarantines refs younger than `PIN_ACTIONS_MIN_AGE_DAYS` (default 14; 0 disables). `PIN_ACTIONS_ONLY` limits resolution to comma-separated `owner/repo@tag` keys and retains other existing pins; apply uses the same selection. `PIN_ACTIONS_EXPECT` requires exact SHAs for every selected key. `PIN_ACTIONS_ALLOW_FRESH` accepts comma-separated exact `owner/repo@tag=<40-hex-sha>` exceptions. |
 | `make pin-actions-apply` | Pins `uses:` to `@<sha> # <tag>` from the lockfile. | None |
 | `make pin-actions-check` | Verifies `uses:` are pinned per the lockfile (no write). | CI / pre-push gate. |
@@ -705,7 +705,7 @@ Performs the following in order.
 - Apply branch rule set
 - Initialize labels
 
-The `git` / `gh` parts run through `scripts/repo-setup` (`preflight` / `bootstrap` /
+The `git` / `gh` parts run through `scripts/repo/repo-setup` (`preflight` / `bootstrap` /
 `prune-release-notes`); the label, rule set, and workflow steps stay as their own `make` targets, so
 this target is the chain of the two.
 
@@ -736,15 +736,15 @@ This is the initial setup command when launching a new repository.
 
 | Command | Description | Notes |
 | --- | --- | --- |
-| `make hotfix-patch` | Creates a hotfix branch from `production` and sets it as the default branch. | Advances patch by one based on the latest tag. Runs `scripts/release branch`, which aborts when the branch already exists on `origin` or the worktree is dirty. |
-| `make branch-patch` | Creates a patch release branch from `production` and sets it as the default branch. | Advances patch version based on the latest tag. Runs `scripts/release branch`. |
-| `make branch-minor` | Creates a minor release branch from `production` and sets it as the default branch. | Advances minor version based on the latest tag. Runs `scripts/release branch`. |
-| `make branch-major` | Creates a major release branch from `production` and sets it as the default branch. | Advances major version based on the latest tag. Runs `scripts/release branch`. |
+| `make hotfix-patch` | Creates a hotfix branch from `production` and sets it as the default branch. | Advances patch by one based on the latest tag. Runs `scripts/release/release branch`, which aborts when the branch already exists on `origin` or the worktree is dirty. |
+| `make branch-patch` | Creates a patch release branch from `production` and sets it as the default branch. | Advances patch version based on the latest tag. Runs `scripts/release/release branch`. |
+| `make branch-minor` | Creates a minor release branch from `production` and sets it as the default branch. | Advances minor version based on the latest tag. Runs `scripts/release/release branch`. |
+| `make branch-major` | Creates a major release branch from `production` and sets it as the default branch. | Advances major version based on the latest tag. Runs `scripts/release/release branch`. |
 
 ### Release tag related
 
 | Command | Description | Notes |
 | --- | --- | --- |
-| `make tag-patch` | Creates a tag with incremented patch version and creates a GitHub Release. | Uses `.github/release/<version>.md` for release notes. Runs `scripts/release tag`, which syncs `production` to `origin` **before** looking for that file — the tag is cut from `production` HEAD, so the note has to exist there. |
-| `make tag-minor` | Creates a tag with incremented minor version and creates a GitHub Release. | Based on the latest tag. Runs `scripts/release tag`. |
-| `make tag-major` | Creates a tag with incremented major version and creates a GitHub Release. | Based on the latest tag. Runs `scripts/release tag`. |
+| `make tag-patch` | Creates a tag with incremented patch version and creates a GitHub Release. | Uses `.github/release/<version>.md` for release notes. Runs `scripts/release/release tag`, which syncs `production` to `origin` **before** looking for that file — the tag is cut from `production` HEAD, so the note has to exist there. |
+| `make tag-minor` | Creates a tag with incremented minor version and creates a GitHub Release. | Based on the latest tag. Runs `scripts/release/release tag`. |
+| `make tag-major` | Creates a tag with incremented major version and creates a GitHub Release. | Based on the latest tag. Runs `scripts/release/release tag`. |

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -25,25 +26,8 @@ func Test_runShare(t *testing.T) {
 			expired := old
 			expired.ID++
 			expired.CreatedAt = expired.CreatedAt.Add(time.Hour)
-			run := func(name string, args ...string) (string, error) {
-				switch {
-				case name == "gh" && args[1] == "list" && args[5] == old.Workflow:
-					return artifactJSON(t, []artifactRun{expired, old}), nil
-				case name == "gh" && args[1] == "list":
-					return "[]", nil
-				case name == "gh" && args[2] == "13":
-					return "no valid artifacts found to download\n", xerrors.New("gh failed")
-				case name == "gh":
-					writeArtifactFixture(t, args[8], old, userGraphArtifact)
-					return "", nil
-				case args[0] == "remote":
-					return "https://github.com/" + testArtifactRepo + ".git\n", nil
-				case args[0] == "rev-parse":
-					return testArtifactGraph + "\n", nil
-				default:
-					return "", nil
-				}
-			}
+			run := expiredThenValidRunner(t, expired, old)
+
 			var out bytes.Buffer
 
 			require.NoError(t, runShare([]string{"fetch"}, func(string) string { return testArtifactBranch }, run, &out))
@@ -61,12 +45,7 @@ func Test_runShare(t *testing.T) {
 			require.NoError(t, os.WriteFile(filepath.Join(bin, "graphify"), script, 0o700))
 			t.Setenv("PATH", bin+":/usr/bin:/bin")
 			values := map[string]string{"Q": "問い", "GRAPH": "graph.json"}
-			run := func(name string, _ ...string) (string, error) {
-				if name == "graphify" {
-					return "graphify 0.9.130\n", nil
-				}
-				return testArtifactGraph + "\n", nil
-			}
+			run := versionRunner(testArtifactGraph)
 			var out bytes.Buffer
 
 			require.NoError(t, runShare([]string{"query"}, func(key string) string { return values[key] }, run, &out))
@@ -83,12 +62,7 @@ func Test_runShare(t *testing.T) {
 				"GITHUB_RUN_ID": "12", "GITHUB_RUN_ATTEMPT": "1",
 				"GITHUB_WORKFLOW_REF": testArtifactRepo + "/.github/workflows/graphify-sync.yaml@refs/heads/" + testArtifactBranch,
 			}
-			run := func(name string, _ ...string) (string, error) {
-				if name == "graphify" {
-					return "graphify 0.9.130\n", nil
-				}
-				return testArtifactCommit + "\n", nil
-			}
+			run := versionRunner(testArtifactCommit)
 			before := time.Now().Add(-time.Second)
 
 			require.NoError(t, runShare([]string{"bundle"}, func(key string) string { return values[key] }, run, &bytes.Buffer{}))
@@ -100,6 +74,30 @@ func Test_runShare(t *testing.T) {
 			generated, err := time.Parse(time.RFC3339, got.GeneratedAt)
 			require.NoError(t, err)
 			assert.WithinRange(t, generated, before, time.Now())
+		})
+		t.Run("semantic-stampは意味キャッシュの中身が変わったときだけ値を変える", func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			stamp := func() string {
+				var out bytes.Buffer
+				require.NoError(t, runShare([]string{"semantic-stamp"}, nil, nil, &out))
+				return out.String()
+			}
+			testShareFile(t, graphOutput, "cache/semantic/entry.json", "before")
+			before := stamp()
+			testShareFile(t, graphOutput, graphArtifactFile, "{}")
+			assert.Equal(t, before, stamp())
+			testShareFile(t, graphOutput, "cache/semantic/entry.json", "after")
+			assert.NotEqual(t, before, stamp())
+		})
+		t.Run("seedは取得したグラフを生成の置き場へ複製する", func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			testShareFile(t, ".", pinFilename, "spec_fingerprint = \""+testArtifactPin+"\"\n")
+			var out bytes.Buffer
+
+			require.NoError(t, runShare([]string{"seed"}, seedEnv(""), singleSeedRunner(t, sampleArtifactRun()), &out))
+			assert.Contains(t, out.String(), "run 12\n")
+			assert.FileExists(t, filepath.Join(graphOutput, graphArtifactFile))
+			assert.FileExists(t, filepath.Join(graphOutput, manifestArtifactFile))
 		})
 	})
 
@@ -125,6 +123,103 @@ func Test_runShare(t *testing.T) {
 		require.ErrorIs(t, runShare([]string{"unknown"}, func(string) string { return "" }, nil, &out), errShareUsage)
 		assert.Empty(t, out.String())
 	})
+	t.Run("異常系", func(t *testing.T) {
+		t.Run("操作の指定が1つでなければ使い方を返す", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, runShare(nil, nil, nil, &bytes.Buffer{}), errShareUsage)
+			require.ErrorIs(t, runShare([]string{"fetch", "seed"}, nil, nil, &bytes.Buffer{}), errShareUsage)
+		})
+		t.Run("取得元のブランチを特定できなければresolveもfetchも出力せず失敗する", func(t *testing.T) {
+			t.Parallel()
+			run := func(string, ...string) (string, error) { return "", nil }
+			env := func(string) string { return "feature/x" }
+			var out bytes.Buffer
+
+			require.ErrorIs(t, runShare([]string{"resolve"}, env, run, &out), errGraphifyOverride)
+			require.ErrorIs(t, runShare([]string{"fetch"}, env, run, &out), errGraphifyOverride)
+			assert.Empty(t, out.String())
+		})
+		t.Run("fetchはoriginがGitHubでなければ成果物を照会しない", func(t *testing.T) {
+			t.Parallel()
+			run := func(name string, args ...string) (string, error) {
+				require.Equal(t, "git", name)
+				if args[0] == "remote" {
+					return "https://example.com/repo.git\n", nil
+				}
+				return "", nil
+			}
+
+			err := runShare([]string{"fetch"}, func(string) string { return testArtifactBranch }, run, &bytes.Buffer{})
+			require.ErrorIs(t, err, errGraphifyOrigin)
+		})
+		t.Run("fetchは成果物が無ければ取得済みと案内しない", func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			run := func(name string, args ...string) (string, error) {
+				switch {
+				case name == "gh":
+					return "[]", nil
+				case args[0] == "remote":
+					return "https://github.com/" + testArtifactRepo + ".git\n", nil
+				default:
+					return "", nil
+				}
+			}
+			var out bytes.Buffer
+
+			err := runShare([]string{"fetch"}, func(string) string { return testArtifactBranch }, run, &out)
+			require.ErrorIs(t, err, errNoArtifact)
+			assert.Empty(t, out.String())
+		})
+		t.Run("semantic-stampは通常ファイル以外を含む意味キャッシュの値を出さない", func(t *testing.T) {
+			t.Chdir(t.TempDir())
+			testShareFile(t, graphOutput, "cache/semantic/entry.json", "entry")
+			require.NoError(t, os.Symlink("entry.json", filepath.Join(graphOutput, semanticCache, "link.json")))
+			var out bytes.Buffer
+
+			require.ErrorIs(t, runShare([]string{"semantic-stamp"}, nil, nil, &out), errUnsafeBundleFile)
+			assert.Empty(t, out.String())
+		})
+		t.Run("bundleは生成元を確かめられなければ配布物を作らない", func(t *testing.T) {
+			t.Chdir(t.TempDir())
+
+			err := runShare([]string{"bundle"}, func(string) string { return "" }, nil, &bytes.Buffer{})
+			require.ErrorIs(t, err, errBundleSource)
+			assert.NoDirExists(t, publishedOutput)
+		})
+	})
+}
+
+// expiredThenValidRunner は、新しい方の run の成果物が期限切れで、次の run から取得できる状況を再現します。
+func expiredThenValidRunner(t *testing.T, expired, valid artifactRun) commandRunner {
+	t.Helper()
+	return func(name string, args ...string) (string, error) {
+		switch {
+		case name == "gh" && args[1] == "list" && args[5] == valid.Workflow:
+			return artifactJSON(t, []artifactRun{expired, valid}), nil
+		case name == "gh" && args[1] == "list":
+			return "[]", nil
+		case name == "gh" && args[2] == "13":
+			return "no valid artifacts found to download\n", xerrors.New("gh failed")
+		case name == "gh":
+			writeArtifactFixture(t, args[8], valid, userGraphArtifact)
+			return "", nil
+		case args[0] == "remote":
+			return "https://github.com/" + testArtifactRepo + ".git\n", nil
+		case args[0] == "rev-parse":
+			return testArtifactGraph + "\n", nil
+		default:
+			return "", nil
+		}
+	}
+}
+
+func versionRunner(commit string) commandRunner {
+	return func(name string, _ ...string) (string, error) {
+		if name == "graphify" {
+			return "graphify 0.9.130\n", nil
+		}
+		return commit + "\n", nil
+	}
 }
 
 func Test_describeFetched(t *testing.T) {
@@ -193,6 +288,14 @@ func Test_restoreSeed(t *testing.T) {
 			assert.Contains(t, out.String(), "飛ばした run 12 ")
 			assert.NotContains(t, out.String(), "構造生成から開始")
 		})
+		t.Run("Actionsのリポジトリが無ければ照会せず失敗する", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, restoreSeed(seedEnvWithout("GITHUB_REPOSITORY"), nil, &bytes.Buffer{}), errSeedContext)
+		})
+		t.Run("Actionsのブランチが無ければ照会せず失敗する", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, restoreSeed(seedEnvWithout("GITHUB_REF_NAME"), nil, &bytes.Buffer{}), errSeedContext)
+		})
 	})
 }
 
@@ -204,6 +307,16 @@ func seedEnv(allowColdStart string) func(string) string {
 		"GRAPHIFY_ALLOW_COLD_START": allowColdStart,
 	}
 	return func(key string) string { return values[key] }
+}
+
+func seedEnvWithout(missing string) func(string) string {
+	env := seedEnv("false")
+	return func(key string) string {
+		if key == missing {
+			return ""
+		}
+		return env(key)
+	}
 }
 
 func singleSeedRunner(t *testing.T, item artifactRun) commandRunner {
@@ -258,6 +371,23 @@ func Test_copySeed(t *testing.T) {
 			assert.Equal(t, "new graph", string(data))
 			assert.FileExists(t, filepath.Join(destination, "cache/semantic/entry.json"))
 			assert.FileExists(t, filepath.Join(destination, "GRAPH_REPORT.md"))
+		})
+	})
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("seedにグラフが無ければ成功としない", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, copySeed(t.TempDir(), t.TempDir()), os.ErrNotExist)
+		})
+		t.Run("意味キャッシュに通常ファイル以外があれば何も複製しない", func(t *testing.T) {
+			t.Parallel()
+			source, destination := t.TempDir(), t.TempDir()
+			testShareFile(t, source, graphArtifactFile, "{}")
+			testShareFile(t, source, "cache/semantic/entry.json", "{}")
+			require.NoError(t, os.Symlink("entry.json", filepath.Join(source, semanticCache, "link.json")))
+
+			require.ErrorIs(t, copySeed(source, destination), errUnsafeBundleFile)
+			assert.NoFileExists(t, filepath.Join(destination, graphArtifactFile))
 		})
 	})
 }
@@ -378,6 +508,25 @@ func Test_buildProvenance(t *testing.T) {
 			assert.Contains(t, raw, `"semanticCommit":null`)
 			assert.Contains(t, raw, `"semanticDiffBaseCommit":null`)
 		})
+		t.Run("Extractで意味情報を更新した場合は実行元のコミットを意味抽出元として記録する", func(t *testing.T) {
+			t.Parallel()
+			source, env := setup(t)
+			extract := func(key string) string {
+				switch key {
+				case "GITHUB_WORKFLOW_REF":
+					return "Tomy-ch/go-boilerplate/.github/workflows/graphify-extract.yaml@refs/heads/release/v2.3.0"
+				case "GRAPHIFY_SEMANTIC_UPDATED":
+					return "true"
+				default:
+					return env(key)
+				}
+			}
+
+			got, err := buildProvenance(extract, head(t, strings.Repeat("a", 40)), source)
+			require.NoError(t, err)
+			require.NotNil(t, got.SemanticCommit)
+			assert.Equal(t, strings.Repeat("a", 40), *got.SemanticCommit)
+		})
 	})
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
@@ -403,6 +552,35 @@ func Test_buildProvenance(t *testing.T) {
 
 			_, err := buildProvenance(env, head(t, strings.Repeat("b", 40)), source)
 			require.ErrorIs(t, err, errBundleSource)
+		})
+		t.Run("公開を担わないworkflowからは記録を作らない", func(t *testing.T) {
+			t.Parallel()
+			source, env := setup(t)
+			other := func(key string) string {
+				if key == "GITHUB_WORKFLOW_REF" {
+					return "Tomy-ch/go-boilerplate/.github/workflows/other.yaml@refs/heads/release/v2.3.0"
+				}
+				return env(key)
+			}
+
+			_, err := buildProvenance(other, nil, source)
+			require.ErrorIs(t, err, errBundleSource)
+		})
+		t.Run("グラフが無ければ失敗する", func(t *testing.T) {
+			t.Parallel()
+			source, env := setup(t)
+			source.graphDir = t.TempDir()
+
+			_, err := buildProvenance(env, head(t, strings.Repeat("a", 40)), source)
+			require.ErrorIs(t, err, os.ErrNotExist)
+		})
+		t.Run("グラフが生成元のコミットを持たなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+			source, env := setup(t)
+			testShareFile(t, source.graphDir, graphArtifactFile, `{"nodes":[]}`)
+
+			_, err := buildProvenance(env, head(t, strings.Repeat("a", 40)), source)
+			require.ErrorIs(t, err, errGraphCommit)
 		})
 	})
 }
@@ -570,6 +748,14 @@ func Test_checkSeedCompatibility(t *testing.T) {
 			seed := shareProvenance{SourceCommit: previous, PromptPin: new("d5fd89c46bb5")}
 			err := checkSeedCompatibility(seed, source, pinPath, ancestry(exitError(t, 2)))
 			require.ErrorIs(t, err, errSeedAncestry)
+		})
+		t.Run("現在のpinが不正ならgitを呼ばずに停止する", func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			testShareFile(t, dir, "spec-pin.toml", "broken")
+
+			err := checkSeedCompatibility(shareProvenance{}, strings.Repeat("c", 40), filepath.Join(dir, "spec-pin.toml"), nil)
+			require.ErrorIs(t, err, errPromptPin)
 		})
 	})
 }
@@ -745,6 +931,42 @@ func Test_applySemanticProvenance(t *testing.T) {
 			require.NotNil(t, p.SemanticDiffBaseCommit)
 			assert.Equal(t, sourceSHA, *p.SemanticDiffBaseCommit)
 		})
+		t.Run("Gitが追跡していない意味キャッシュから差分基準を作らない", func(t *testing.T) {
+			t.Parallel()
+			source := t.TempDir()
+			testShareFile(t, source, "cache/semantic/entry.json", "semantic cache")
+			run := func(_ string, args ...string) (string, error) {
+				require.Equal(t, "ls-files", args[0])
+				return "", nil
+			}
+			p := shareProvenance{Workflow: "graphify-sync.yaml", SourceCommit: sourceSHA, PromptPin: new("d5fd89c46bb5")}
+
+			require.NoError(t, applySemanticProvenance(&p, false, run, source, t.TempDir()))
+			assert.Nil(t, p.SemanticDiffBaseCommit)
+		})
+		t.Run("Extractでも意味情報が更新されていなければseedのコミットを引き継ぐ", func(t *testing.T) {
+			t.Parallel()
+			p := shareProvenance{Workflow: "graphify-extract.yaml", SourceCommit: sourceSHA, PromptPin: new("d5fd89c46bb5")}
+
+			require.NoError(t, applySemanticProvenance(&p, false, nil, t.TempDir(), seedWithSemantic(t)))
+			require.NotNil(t, p.SemanticCommit)
+			assert.Equal(t, legacy, *p.SemanticCommit)
+		})
+		t.Run("意味キャッシュを足したコミットが見つからなければ差分基準を記録しない", func(t *testing.T) {
+			t.Parallel()
+			source := t.TempDir()
+			testShareFile(t, source, "cache/semantic/entry.json", "semantic cache")
+			run := func(_ string, args ...string) (string, error) {
+				if args[0] == "ls-files" {
+					return "tracked", nil
+				}
+				return "\n", nil
+			}
+			p := shareProvenance{Workflow: "graphify-sync.yaml", SourceCommit: sourceSHA, PromptPin: new("d5fd89c46bb5")}
+
+			require.NoError(t, applySemanticProvenance(&p, false, run, source, t.TempDir()))
+			assert.Nil(t, p.SemanticDiffBaseCommit)
+		})
 	})
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
@@ -789,6 +1011,24 @@ func Test_applySemanticProvenance(t *testing.T) {
 
 			require.ErrorIs(t, applySemanticProvenance(&p, false, nil, t.TempDir(), seed), errSeedPrompt)
 		})
+		t.Run("seedの生成元を読めなければseedが無いものとせず失敗する", func(t *testing.T) {
+			t.Parallel()
+			seed := t.TempDir()
+			require.NoError(t, os.Mkdir(filepath.Join(seed, provenanceArtifactFile), 0o750))
+			p := shareProvenance{Workflow: "graphify-sync.yaml", SourceCommit: sourceSHA, PromptPin: new("d5fd89c46bb5")}
+
+			require.ErrorContains(t, applySemanticProvenance(&p, false, nil, t.TempDir(), seed), "seed の生成元を読み込めません")
+		})
+		t.Run("追跡状況を取得できなければ追跡していないものとせず失敗する", func(t *testing.T) {
+			t.Parallel()
+			source := t.TempDir()
+			testShareFile(t, source, "cache/semantic/entry.json", "semantic cache")
+			failed := xerrors.New("git failed")
+			run := func(string, ...string) (string, error) { return "", failed }
+			p := shareProvenance{Workflow: "graphify-sync.yaml", SourceCommit: sourceSHA, PromptPin: new("d5fd89c46bb5")}
+
+			require.ErrorIs(t, applySemanticProvenance(&p, false, run, source, t.TempDir()), failed)
+		})
 	})
 }
 
@@ -831,6 +1071,42 @@ func Test_writeBundles(t *testing.T) {
 			assert.FileExists(t, filepath.Join(destination, seedGraphArtifact, "manifest.json"))
 			assert.FileExists(t, filepath.Join(destination, seedGraphArtifact, "cache/semantic/entry.json"))
 		})
+		t.Run("書き出した両方の成果物は取得側の検証を通る", func(t *testing.T) {
+			t.Parallel()
+			item, source, destination := sampleArtifactRun(), t.TempDir(), t.TempDir()
+			writeArtifactFixture(t, source, item, seedGraphArtifact)
+			writeArtifactTestFile(t, source, "cache/semantic/p"+testArtifactPin+"/"+strings.Repeat("a", 64)+".json", "{}")
+			p, err := validateDownloadedArtifact(source, seedGraphArtifact, testArtifactRepo, item)
+			require.NoError(t, err)
+			p.SemanticCommit, p.SemanticDiffBaseCommit = &item.Commit, &item.Commit
+
+			require.NoError(t, writeBundles(source, destination, p))
+
+			_, err = validateDownloadedArtifact(filepath.Join(destination, userGraphArtifact), userGraphArtifact, testArtifactRepo, item)
+			require.NoError(t, err)
+			_, err = validateDownloadedArtifact(filepath.Join(destination, seedGraphArtifact), seedGraphArtifact, testArtifactRepo, item)
+			require.NoError(t, err)
+		})
+	})
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+		t.Run("seedに要るmanifestが無ければ成功としない", func(t *testing.T) {
+			t.Parallel()
+			source := t.TempDir()
+			testShareFile(t, source, graphArtifactFile, "{}")
+			testShareFile(t, source, metadataArtifactFile, "{}")
+
+			require.ErrorIs(t, writeBundles(source, t.TempDir(), shareProvenance{}), os.ErrNotExist)
+		})
+		t.Run("意味キャッシュに通常ファイル以外があれば何も書き出さない", func(t *testing.T) {
+			t.Parallel()
+			source, destination := t.TempDir(), t.TempDir()
+			testShareFile(t, source, "cache/semantic/entry.json", "{}")
+			require.NoError(t, os.Symlink("entry.json", filepath.Join(source, semanticCache, "link.json")))
+
+			require.ErrorIs(t, writeBundles(source, destination, shareProvenance{}), errUnsafeBundleFile)
+			assert.NoDirExists(t, filepath.Join(destination, userGraphArtifact))
+		})
 	})
 }
 
@@ -858,6 +1134,14 @@ func Test_copyBundleFile(t *testing.T) {
 			require.NoError(t, os.Symlink(filepath.Join(dir, "source.json"), link))
 
 			require.ErrorIs(t, copyBundleFile(link, filepath.Join(dir, "out/graph.json")), errUnsafeBundleFile)
+		})
+		t.Run("保存先のディレクトリを作れなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			testShareFile(t, dir, "source.json", "{}")
+			testShareFile(t, dir, "out", "not a directory")
+
+			require.ErrorIs(t, copyBundleFile(filepath.Join(dir, "source.json"), filepath.Join(dir, "out", "graph.json")), syscall.ENOTDIR)
 		})
 	})
 }

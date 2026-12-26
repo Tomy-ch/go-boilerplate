@@ -82,8 +82,8 @@ alike: the runner differs (`make go-test-scripts` vs. `make scripts-test`), the 
 
 ## Notes
 
-- The Go tools' unit tests run through `make go-test-scripts` alone —
-  `make go-test` excludes `scripts/`. How they are wired is in
+- The Go tools' unit tests run through `make go-test-scripts`, and again with coverage through
+  `make cover-scripts` — `make go-test` excludes `scripts/`. How they are wired is in
   [`.makefiles/README.md`](../.makefiles/README.md)
 - `actions-shellcheck`'s tests shell out to the real `shellcheck` and skip themselves when it is
   absent. `REQUIRE_SHELLCHECK` turns those skips into failures, because a skip is invisible in the
@@ -98,7 +98,7 @@ alike: the runner differs (`make go-test-scripts` vs. `make scripts-test`), the 
   installed tree when a run goes through pnpm. The `tsx` entry returns to the repository root
   first: the scripts resolve their relative paths from there
 - Their decision logic lives beside each entry (`scripts/<tool>/*.ts`), in `scripts/lib/**` when it is
-  shared, and in `scripts/portal/*.ts`, separated from the CLI entry points on purpose: five of these scripts are gates, and a gate that stops inspecting reports
+  shared, and in `scripts/portal/*.ts`, separated from the CLI entry points on purpose: several of these scripts are gates, and a gate that stops inspecting reports
   a clean run rather than an error. `make scripts-test` / `make scripts-typecheck` are what keep a
   silent no-op from passing for a pass, and CI runs them in `scripts-check.yaml`
 - Setup scripts run after the sample API (and parts of this tooling) has been removed, so they must

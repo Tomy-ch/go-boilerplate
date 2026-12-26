@@ -14,11 +14,11 @@
 // 最新の定義はバージョン番号の数値比較であって、コミット日時ではない。リリースラインの
 // 新しさはバージョン番号そのものが表しており、日時は古いラインへの hotfix やベース merge で
 // 前後する（実際このリポジトリの release/v2.1.0 は、より新しい release/v2.2.0 を取り込んだ
-// merge を tip に持つ）。ブランチを切る scripts/release も同じ数値比較で次版を決めるので、
+// merge を tip に持つ）。ブランチを切る scripts/release/release も同じ数値比較で次版を決めるので、
 // 作る側と解決する側の基準が揃う。文字列順を採らないのは v1.10.0 が v1.9.0 より前に並ぶため。
 //
 // git はホストの認証情報を使うため、ツールランナーではなくホストで実行する
-// （scripts/release と同じ扱い）。
+// （scripts/release/release と同じ扱い）。
 package main
 
 import (
@@ -50,7 +50,7 @@ const (
 
 var (
 	// releasePattern は、リリースラインとして扱うブランチ名の形式。プレリリースや
-	// ビルドメタデータは対象外（scripts/release が作る形式に合わせる）。
+	// ビルドメタデータは対象外（scripts/release/release が作る形式に合わせる）。
 	releasePattern = regexp.MustCompile(`^release/v(\d+)\.(\d+)\.(\d+)$`)
 	// errNoReleaseBranch は、origin にリリースラインが 1 本も無いことを表す。
 	errNoReleaseBranch = xerrors.New("❌ origin に release/vX.Y.Z 形式のブランチがありません")

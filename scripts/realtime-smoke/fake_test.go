@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -28,6 +29,8 @@ const (
 	fakeErrPolicy = "AWS.SimpleQueueService.InvalidParameterValue"
 	// fakeErrCondition は、DynamoDB が条件式の不成立に返す __type です。
 	fakeErrCondition = "com.amazonaws.dynamodb.v20120810#ConditionalCheckFailedException"
+	// fakeErrRefused は、refuseJSON / refuseXML が返すエラーコードです。
+	fakeErrRefused = "AccessDenied"
 )
 
 type fakeRequest struct {
@@ -171,6 +174,19 @@ func jsonErr(code, msg string) fakeResponse {
 		contentType: "application/x-amz-json-1.0",
 		body:        `{"__type":"` + code + `","message":"` + msg + `"}`,
 	}
+}
+
+func refuseJSON(fakeRequest) fakeResponse { return jsonErr(fakeErrRefused, "refused") }
+
+func refuseXML(fakeRequest) fakeResponse { return xmlErr(fakeErrRefused, "refused") }
+
+// assertRefused は、emulator の拒否が incompatible に置き換わらず、API エラーのまま返ったことを確かめます。
+func assertRefused(t *testing.T, err error) {
+	t.Helper()
+
+	var api apiError
+	require.ErrorAs(t, err, &api)
+	assert.Equal(t, fakeErrRefused, api.ErrorCode())
 }
 
 func xmlOK(op, inner string) fakeResponse {

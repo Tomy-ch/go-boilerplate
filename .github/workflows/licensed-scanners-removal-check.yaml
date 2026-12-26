@@ -197,6 +197,19 @@ jobs:
           echo "removal: every declared path is gone"
         shell: bash
 
+      - name: No make definition points at a removed tool
+        run: |
+          set -euo pipefail
+          tools="$(grep -rhoE 'scripts/setup/[^[:space:]]+' .makefiles --include='*.mk' | sort -u)"
+          while read -r tool; do
+            if [ ! -e "$tool" ]; then
+              echo "::error::.makefiles still points at $tool"
+              exit 1
+            fi
+          done <<< "$tools"
+          echo "make definitions: every tool exists"
+        shell: bash
+
       # SARIF をアップロードする他のワークフローが使うので、CodeQL を消してもこの pin は残る。
       - name: The shared codeql-action pin survived
         run: |
@@ -262,7 +275,8 @@ jobs:
           set -euo pipefail
           git restore --source="${before}" --staged --worktree -- \
             scripts/setup/remove-licensed-scanners \
-            .makefiles/github/operation/setup-repository.mk
+            .makefiles/github/operation/setup-repository.mk \
+            .makefiles/setup/tools.mk
           git commit --quiet -m 'Chore: 再実行のため撤去スクリプトだけ戻す'
           HEAD_BEFORE=$(git rev-parse HEAD)
           make setup-remove-licensed-scanners

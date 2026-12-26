@@ -161,15 +161,24 @@ func TestFacts_invoke(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("名前の無い起動は、呼び出しとしてだけ数える", func(t *testing.T) {
+		t.Run("名前の有る起動は、呼び出しとスキルごとの回数の両方に数える", func(t *testing.T) {
 			t.Parallel()
 
 			var facts Facts
 
 			facts.invoke(new("commit"))
+
+			assert.Equal(t, Facts{ToolCalls: 1, SkillCalls: SkillCalls{{Name: "commit", Count: 1}}}, facts)
+		})
+
+		t.Run("名前の無い起動は、呼び出しとしてだけ数える", func(t *testing.T) {
+			t.Parallel()
+
+			var facts Facts
+
 			facts.invoke(nil)
 
-			assert.Equal(t, Facts{ToolCalls: 2, SkillCalls: SkillCalls{{Name: "commit", Count: 1}}}, facts)
+			assert.Equal(t, Facts{ToolCalls: 1}, facts)
 		})
 	})
 }
