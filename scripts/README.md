@@ -29,7 +29,7 @@ level.
 |[`repo/`](repo/README.md)|Settings of the hosted repository|
 |[`setup/`](setup/README.md)|One-time rewrites for the initial setup of the repository|
 |[`toolchain/`](toolchain/README.md)|Pinned versions and supply-chain cooldowns|
-|[`workflow/`](workflow/README.md)|Gates over CI definitions, and the declarations they are generated from|
+|[`workflow/`](workflow/README.md)|Gates over CI definitions, the declarations they are generated from, and operations on CI runs|
 
 ## Test Strategy
 

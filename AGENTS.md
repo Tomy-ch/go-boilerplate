@@ -342,8 +342,8 @@ exit code passes through, and a failure names the log in one line so you read on
 This is the default, not a judgment call about which targets look noisy — a command's output is
 otherwise read into your context in full, and a *failing* command is excerpted with no file to
 recover the rest, which cuts exactly the diagnosis you ran it for. **The exceptions are a closed
-list**: targets whose output is itself the answer (`help`, `load-status`, `base-branch`, `graphify-query`), and
-targets that never return, where buffering would hang the caller (`serve`, `worker`,
+list**: targets whose output is itself the answer (`help`, `load-status`, `base-branch`, `graphify-query`,
+`ci-queue`), and targets that never return, where buffering would hang the caller (`serve`, `worker`,
 `outbox-relay`). Convention and `make clean-ai-logs`: `.makefiles/README.md`.
 
 The names below are the registered target names, so reach each one as `ai-<name>`.

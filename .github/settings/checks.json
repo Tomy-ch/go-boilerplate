@@ -21,10 +21,12 @@
         "scripts/workflow/required-check-lint/**",
         "scripts/lib/workflow/**",
         "scripts/lib/lintreport/**",
-        "scripts/actions-shellcheck/**",
+        "scripts/workflow/actions-shellcheck/**",
+        "scripts/workflow/shell-lint/**",
+        "scripts/lib/shellcheck/**",
         "**/*.sh",
         ".github/settings/checks.json",
-        "scripts/pr-checks/**",
+        "scripts/workflow/pr-checks/**",
         ".makefiles/github/pr-checks.mk",
         "go.mod",
         "go.sum",
@@ -203,7 +205,7 @@
         "go.sum",
         "**/*.md",
         ".github/settings/checks.json",
-        "scripts/pr-checks/**"
+        "scripts/workflow/pr-checks/**"
       ]
     },
     {
@@ -230,7 +232,7 @@
       "paths": [
         ".github/workflows/*.yaml",
         ".github/egress.toml",
-        "scripts/egress/**",
+        "scripts/workflow/egress/**",
         "go.mod",
         "go.sum",
         "pkg/xerrors/**",
@@ -446,7 +448,7 @@
         "mise.toml",
         "mise.tool.toml",
         ".github/settings/checks.json",
-        "scripts/pr-checks/**"
+        "scripts/workflow/pr-checks/**"
       ]
     },
     {
