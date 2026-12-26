@@ -100,6 +100,13 @@ describe("sessionFactsFor", () => {
       expect(read({ codexTranscript: active, codexSessionId: "c1" })?.facts.prompts).toBe(1);
     });
 
+    it("圧縮済みの記録は文字列の上限を指定して展開する", () => {
+      compress(writeCodex(active, checkout));
+      const decompress = vi.spyOn(zlib, "zstdDecompressSync");
+      expect(read({ codexTranscript: active })?.facts.prompts).toBe(1);
+      expect(decompress).toHaveBeenCalledWith(expect.any(Buffer), { maxOutputLength: bufferConstants.MAX_STRING_LENGTH });
+    });
+
     it("Codex home の別名でも実パスと設定上のパスを読める", () => {
       const alias = path.join(fixture, "home-alias");
       fs.symlinkSync(home, alias);
@@ -207,7 +214,7 @@ describe("sessionFactsFor", () => {
       expect(read({ codexTranscript: compressed })).toBeUndefined();
     });
 
-    it("圧縮済みの記録が別名、ディレクトリ、先頭が不正、末尾欠けならアーカイブに切り替えず欠測にする", () => {
+    it("圧縮済みの記録が別名、ディレクトリ、圧縮されていない中身、末尾欠けならアーカイブに切り替えず欠測にする", () => {
       writeCodex(archive, checkout);
       const other = compress(writeCodex(active.replace("rollout-c1", "rollout-other"), checkout));
       fs.symlinkSync(other, active + ".zst");
@@ -216,7 +223,7 @@ describe("sessionFactsFor", () => {
       fs.mkdirSync(active + ".zst");
       expect(read({ codexTranscript: active })).toBeUndefined();
       fs.rmdirSync(active + ".zst");
-      fs.writeFileSync(active + ".zst", "{\"type\":\"session_meta\"}");
+      writeCodex(active + ".zst", checkout);
       expect(read({ codexTranscript: active })).toBeUndefined();
       const whole = fs.readFileSync(other);
       fs.writeFileSync(active + ".zst", whole.subarray(0, whole.length - 4));
@@ -232,13 +239,6 @@ describe("sessionFactsFor", () => {
       expect(read({ codexTranscript: active })).toBeUndefined();
     });
 
-    it("圧縮済みの記録は文字列の上限を指定して展開する", () => {
-      compress(writeCodex(active, checkout));
-      const decompress = vi.spyOn(zlib, "zstdDecompressSync");
-      expect(read({ codexTranscript: active })?.facts.prompts).toBe(1);
-      expect(decompress).toHaveBeenCalledWith(expect.any(Buffer), { maxOutputLength: bufferConstants.MAX_STRING_LENGTH });
-    });
-
     it("許可領域内の別名ディレクトリは辿らない", () => {
       writeCodex(active, checkout);
       const alias = path.join(home, "sessions", "alias");
@@ -250,7 +250,7 @@ describe("sessionFactsFor", () => {
       writeCodex(active, checkout);
       writeCodex(archive, checkout);
       const stat = vi.spyOn(fs, "fstatSync");
-      stat.mockImplementationOnce(() => fs.statSync(checkout));
+      stat.mockImplementationOnce(() => ({ ...fs.statSync(active), isFile: () => false }) as fs.Stats);
       expect(read({ codexTranscript: active })).toBeUndefined();
       stat.mockImplementationOnce(() => fs.statSync(archive));
       expect(read({ codexTranscript: active })).toBeUndefined();

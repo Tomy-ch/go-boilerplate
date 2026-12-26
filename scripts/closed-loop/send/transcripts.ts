@@ -97,7 +97,7 @@ function codexTranscript(file: string, home: string): string | undefined {
   const archived = path.join(resolvedHome, "archived_sessions");
   if (!inside(active, selected) && !inside(archived, selected)) return undefined;
   const named = inside(active, selected) ? [selected, path.join(archived, path.basename(selected))] : [selected];
-  return firstTranscript(named.flatMap((file) => [file, file + ".zst"]));
+  return firstTranscript(named.flatMap((candidate) => [candidate, candidate + ".zst"]));
 }
 
 function readCodex(window: Window, inClone: Membership, codexHome: string, period: Period): WindowEvents | undefined {
