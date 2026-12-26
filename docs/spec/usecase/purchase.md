@@ -89,10 +89,11 @@ output:
   tx_required: true          # nested（最外は idempotency.Run が所有）
   steps:
     - id / code / 各 detail id を UUIDv7 で採番する
+    - purchase.EnsureDistinctProducts で productID の重複を拒否する（行ロックより前。[ADR-0036 (ordered-pessimistic-row-locks)]）
     - "txm.Do(nested) 内で:"
     - "  ⓪ userLock.LockShareByID で購入者を共有ロック付きで読み出し、membership.EnsurePurchasable で在籍を判定する（退会と直列化。[ADR-0036 (ordered-pessimistic-row-locks)]）"
-    - "  ① productRepo.LockByIDs(productID 昇順) で在庫行をロックし price/quantity を得る"
-    - "  ② purchase.New で入力検証・売り越し検証・金額計算・snapshot・未処理ステータスを行う"
+    - "  ① productRepo.LockByIDs(productID 昇順) で在庫行をロックし price/quantity/廃番かどうか を得る"
+    - "  ② purchase.New で入力検証・廃番と売り越しの検証・金額計算・snapshot・未処理ステータスを行う"
     - "  ③ ロック済み商品へ product.AdjustStock で在庫を減算し productRepo.UpdateStock で永続化する"
     - "  ④ repo.Create で purchases + purchase_details を書き込む"
     - "  ⑤ repo.FindByID で再検証しレスポンスの取得元とする"
@@ -101,6 +102,8 @@ output:
     - PurchaseView へ写像して返す（ドメインエンティティを外へ出さない）
   errors:
     - ErrInsufficientStock → 409（売り越し）
+    - ErrProductDiscontinued → 409（明細の検証で廃番の商品が見つかった。1 件だけでも購入全体を拒否する）
+    - 明細の違反が重なった場合は 1 つだけを返す。重複を最初に調べ、以降は明細を入力順に見て最初の違反を返す（同じ明細の中では 数量 → 存在 → 廃番 → 在庫）
     - 在籍ガードの NotFound → 409（受付から成立までの間に退会が確定した競合時のみ。退会確定済みの主体は useridentity.Resolver が 401 で弾くためここへ到達しない。主体の状態と操作の衝突であり購入対象の不存在ではないため 404 へは畳まない）
     - 在籍ガードのその他のエラーはそのまま伝播（障害を退会済みと区別できなくしないため 409 へ化けさせない）
     - ErrEmptyDetails / ErrDuplicateProductID / ErrInvalidQuantity / ErrProductNotFound → 422
@@ -116,6 +119,10 @@ output:
 並行購入は互いに直列化されず、退会とだけ直列化される。退会済みユーザーによる購入は 409（`ErrConflict`）で、
 退会側の拒否と同じステータスに揃えてある。
 
+廃番の判定は、廃番（`POST /v1/products/{productId}/discontinue`）の「進行中の購入が残っていれば拒否」と
+対になる。もう一方は [`docs/spec/usecase/product.md`](./product.md) の `DiscontinueProduct` に記述してある。
+両者は同じ商品行を排他ロックしてから判定するため、購入が先なら廃番が 409、廃番が先なら購入が 409 になる。
+
 ### ガードを置かない集約横断条件（商品の非公開化）
 
 在籍ガードと同じ形をしていながら、**意図的にガードを置かない**条件が 1 つある。商品の非公開化
@@ -126,6 +133,7 @@ output:
 あり、購入詳細の取得も `products` へは商品名の解決のためだけに結合する。したがって商品が非公開になっても
 成立済みの購入が誤りになることはなく、この条件は判定後に陳腐化してよい。商品更新は購入行をロックせず、
 進行中の購入の有無も見ない（商品側は自集約の楽観ロックだけで並行編集から守る）。
+ここで扱うのは成立済みの購入であり、廃番の商品の新規購入は作成時に拒否する。
 
 これは在籍ガードの対照例であり、[ADR-0034 (commandservice-atomicity-criterion)] の判定手順でいえば在籍ガードが分岐 2（同期ロック）、
 こちらが分岐 1（既定の分解）に当たる。同じ「一方の集約の書き込みと他方の集約の状態」という形から

@@ -305,6 +305,9 @@ func (u *usecase) CreatePurchase(ctx context.Context, params CreatePurchaseParam
 	if err != nil {
 		return PurchaseView{}, err
 	}
+	if derr := purchase.EnsureDistinctProducts(draft.inputs); derr != nil {
+		return PurchaseView{}, derr
+	}
 
 	now := u.clock.Now()
 
@@ -845,7 +848,7 @@ func (u *usecase) createPurchaseInTx(
 	}
 	locked := make([]purchase.LockedProduct, len(products))
 	for i, p := range products {
-		locked[i] = purchase.NewLockedProduct(p.ID(), p.Price(), p.Quantity())
+		locked[i] = purchase.NewLockedProduct(p.ID(), p.Price(), p.Quantity(), p.IsDiscontinued())
 	}
 
 	entity, nerr := purchase.New(draft.purchaseID, draft.code, params.UserID, draft.inputs, locked)
