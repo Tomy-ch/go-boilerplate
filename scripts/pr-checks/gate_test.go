@@ -329,10 +329,10 @@ func Test_gate_decided(t *testing.T) {
 		t.Run("未着の検査は 5 分ちょうどで打ち切る", func(t *testing.T) {
 			t.Parallel()
 			missing := verdict{missing: []string{"a.yaml"}}
-			early, err := (&gate{}).decided(t.Context(), missing, nil, arrivalLimit-time.Second)
+			early, err := (&gate{}).decided(t.Context(), missing, nil, 299*time.Second)
 			require.NoError(t, err)
 			assert.False(t, early)
-			due, err := (&gate{}).decided(t.Context(), missing, nil, arrivalLimit)
+			due, err := (&gate{}).decided(t.Context(), missing, nil, 300*time.Second)
 			require.NoError(t, err)
 			assert.True(t, due)
 		})
@@ -343,10 +343,10 @@ func Test_gate_decided(t *testing.T) {
 				failed:  []workflowRun{testRun("a.yaml", statusCompleted, "failure")},
 				missing: []string{"b.yaml"},
 			}
-			early, err := (&gate{}).decided(t.Context(), failed, nil, earliestVerdict-time.Second)
+			early, err := (&gate{}).decided(t.Context(), failed, nil, 119*time.Second)
 			require.NoError(t, err)
 			assert.False(t, early)
-			due, err := (&gate{}).decided(t.Context(), failed, nil, earliestVerdict)
+			due, err := (&gate{}).decided(t.Context(), failed, nil, 120*time.Second)
 			require.NoError(t, err)
 			assert.True(t, due)
 		})
@@ -707,6 +707,36 @@ func Test_workflowRun_startedFor(t *testing.T) {
 		t.Run("base が違えば false", func(t *testing.T) {
 			t.Parallel()
 			assert.False(t, started(testTitle(testNumber, "develop")))
+		})
+
+		t.Run("action が _ を含む語でも true", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, started("pr=7 base="+mainLine+" action=ready_for_review"))
+		})
+
+		t.Run("番号の頭に 0 があれば false", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, started("pr=07 base="+mainLine+" action=opened"))
+		})
+
+		t.Run("base の前の部分だけが同じなら false", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, started(testTitle(testNumber, mainLine+"-next")))
+		})
+
+		t.Run("base の大文字と小文字が違えば false", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, started(testTitle(testNumber, strings.ToUpper(mainLine))))
+		})
+
+		t.Run("action の値が無ければ false", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, started("pr=7 base="+mainLine+" action="))
+		})
+
+		t.Run("action の項が無ければ false", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, started("pr=7 base="+mainLine))
 		})
 
 		t.Run("決めた形でない題は false", func(t *testing.T) {
