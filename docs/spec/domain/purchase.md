@@ -9,7 +9,7 @@
 
 ## Overview
 
-購入集約（Purchase）は、購入コード・購入者・初期ステータス・金額（小計 / 税 / 送料 / 合計）と明細（PurchaseDetail）を保持するドメイン集約。生成時に「明細が 1 件以上」「同一 productID の重複なし」「数量が 1 以上」「要求数量がロック済み在庫以下（売り越し禁止）」の不変条件を検証し、違反する `Purchase` は構築できない。
+購入集約（Purchase）は、購入コード・購入者・初期ステータス・金額（小計 / 税 / 送料 / 合計）と明細（PurchaseDetail）を保持するドメイン集約。生成時に「明細が 1 件以上」「同一 productID の重複なし」「数量が 1 以上」「要求数量がロック済み在庫以下（売り越し禁止）」「廃番の商品を含まない」の不変条件を検証し、違反する `Purchase` は構築できない。
 
 明細の `unitPrice` は在庫ロック取得直後の `products.price` スナップショットであり、購入成立後の価格改定に不変（価格の一貫性）。金額計算（`subtotal = Σ unitPrice × quantity` / `tax = subtotal × taxRate` / `shippingFee = 定数` / `total = subtotal + tax + shippingFee`）はドメイン内で完結し、税・送料の丸めは切り捨てで 1 箇所に集約する。
 
@@ -84,6 +84,8 @@ fields:
     type: int
   - name: quantity
     type: int             # ロック時点の在庫数
+  - name: discontinued
+    type: bool            # ロック時点で廃番かどうか
 ```
 
 ## Cross-field Invariants
@@ -106,6 +108,7 @@ fields:
 - 各明細の `quantity >= 1`（違反は `ErrInvalidQuantity` → 422）。
 - 各明細の `productID` に対応するロック済み商品が存在すること（欠落は `ErrProductNotFound` → 422）。
 - 各明細の `quantity <= ロック済み在庫`（超過は `ErrInsufficientStock` → 409）。
+- 明細に廃番の商品を含まない（最初に見つかった違反が廃番なら `ErrProductDiscontinued` → 409）。同じ明細で在庫も不足していれば廃番を返す。
 - `unitPrice` は対応するロック済み商品の `price` スナップショット。
 - `subtotal = Σ unitPrice × quantity` / `tax = subtotal × taxRatePercent / 100`（切り捨て）/ `total = subtotal + tax + shippingFee`。
 - `subtotal` は決済スケールの整数幅に収まり、かつ **税と送料を加えても収まる**こと（超過は `ErrInvalidAmount`）。
@@ -313,7 +316,7 @@ fields:
 - 定数（`taxRatePercent` / `shippingFeeCents` は sample の placeholder。実要件が立った時点で config / マスタへ移す。
   送料を 0 ではなく固定の非 0 値にしているのは、`shipping_fee` 列・`total` の計算経路・レスポンス項目を
   実際に通すため）: `statusCodeUnprocessed = 1` / `statusCodeAccepted = 2` / `statusCodeConfirming = 3` / `statusCodeProcessing = 4` / `statusCodeCompleted = 5` / `statusCodeCanceled = 6` / `statusCodePaid = 7` / `statusCodeShipped = 8` / `statusCodeDelivered = 9` / `taxRatePercent = 10` / `shippingFeeCents = 500`。ステータス UUID は焼き込まず、code から infra で解決する（支払い済み=7 / 発送済み=8 / 配達済み=9 を含め、購入ステータスマスタで定義）。code 値は状態の到達順序を意味しないため、遷移判定は等値比較のみで行う。
-- エラー写像: `ErrInsufficientStock` / `ErrAlreadyCanceled` / `ErrCancelNotAllowed` / `ErrAlreadyPaid` / `ErrPayNotAllowed` / `ErrAlreadyShipped` / `ErrShipNotAllowed` / `ErrAlreadyDelivered` / `ErrDeliverNotAllowed` → `apperror.ErrConflict`（409）、その他検証系 → `apperror.ErrValidation`（422）。
+- エラー写像: `ErrInsufficientStock` / `ErrProductDiscontinued` / `ErrAlreadyCanceled` / `ErrCancelNotAllowed` / `ErrAlreadyPaid` / `ErrPayNotAllowed` / `ErrAlreadyShipped` / `ErrShipNotAllowed` / `ErrAlreadyDelivered` / `ErrDeliverNotAllowed` → `apperror.ErrConflict`（409）、その他検証系 → `apperror.ErrValidation`（422）。
 
 [ADR-0032 (lightweight-cqrs)]: ../../adr/0032-lightweight-cqrs.md
 [ADR-0034 (commandservice-atomicity-criterion)]: ../../adr/0034-commandservice-atomicity-criterion.md

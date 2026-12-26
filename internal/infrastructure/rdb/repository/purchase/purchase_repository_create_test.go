@@ -90,7 +90,7 @@ func newPurchaseToCreate(t *testing.T, code string, productID uuid.UUID, stock i
 		code,
 		mustParse(t, seedUserID),
 		[]domainpurchase.DetailInput{{ID: detailID, ProductID: productID, Quantity: 2}},
-		[]domainpurchase.LockedProduct{domainpurchase.NewLockedProduct(productID, price, stock)},
+		[]domainpurchase.LockedProduct{domainpurchase.NewLockedProduct(productID, price, stock, false)},
 	)
 	require.NoError(t, err)
 

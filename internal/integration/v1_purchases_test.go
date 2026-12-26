@@ -196,6 +196,25 @@ func TestV1Purchases_Integration(t *testing.T) {
 			AssertErrorResponse(t, actual, http.StatusConflict)
 		})
 
+		t.Run("廃番の商品を含む購入は409を返す", func(t *testing.T) {
+			t.Parallel()
+
+			e := echo.New()
+			UseAppErrorHandler(t, e)
+			ctrl := gomock.NewController(t)
+			tf := observability.NewNoopTracerFactory(t)
+
+			checkout := mock_checkoutuc.NewMockUsecase(ctrl)
+			checkout.EXPECT().CreatePurchase(gomock.Any(), gomock.Any()).
+				Return(checkoutuc.PurchaseView{}, domainpurchase.ErrProductDiscontinued)
+
+			v1purchases.BindHandler(e, tf, nil, checkout, idempotency.Deps{})
+
+			headers := availablePurchaseUser(t, e)
+			actual := StartServer(t, e).DoJSON(http.MethodPost, "/v1/purchases", purchaseRequestBody(t), headers)
+			AssertErrorResponse(t, actual, http.StatusConflict)
+		})
+
 		t.Run("同じIdempotency-Keyを別の本文に使うと422でIDEMPOTENCY_KEY_REUSEDを返す", func(t *testing.T) {
 			t.Parallel()
 
