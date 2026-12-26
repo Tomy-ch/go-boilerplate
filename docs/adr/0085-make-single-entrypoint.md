@@ -45,7 +45,9 @@ Target-naming convention: dash-separated lower case (e.g. `make new-migrate-name
 Two execution flavours:
 
 - **Normal targets** — invoke tools inside Docker containers for reproducibility; this
-  is the standard path for developers and automation.
+  is the standard path for developers and automation. The repository's own Go tools are the
+  exception: they run on the host with `go run`
+  ([ADR-0086 (scripts-in-go)](0086-scripts-in-go.md)).
 - **`-ci` targets** — invoke tools on bare metal; intended for CI runners or inside
   containers themselves.
 
