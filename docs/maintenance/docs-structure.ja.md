@@ -8,7 +8,7 @@
 この JSON を生成するスクリプトは次のとおりです。
 
 ```txt
-scripts/portal/gen-docs-json.ts
+scripts/docs/portal
 ```
 
 この生成処理が正しく動作するよう、以下のルールを守る必要があります。

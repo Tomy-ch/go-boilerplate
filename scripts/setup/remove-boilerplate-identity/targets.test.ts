@@ -160,7 +160,7 @@ describe("BOILERPLATE_DELETE_PATHS", () => {
     });
 
     it("上流でのみ意味を持つ検査を挙げている", () => {
-      expect(BOILERPLATE_DELETE_PATHS).toContain("scripts/premise-lint");
+      expect(BOILERPLATE_DELETE_PATHS).toContain("scripts/lint/premise-lint");
       expect(BOILERPLATE_DELETE_PATHS).toContain("scripts/marker-baseline");
     });
 

@@ -14,29 +14,28 @@ GODOC_EXCLUDE = $(shell go list ./... | grep -E '/(gen|mock|node_modules)$$|^[^/
 
 gen-docs-json:
 	@echo "🔍 Portal用のドキュメントリンクのJSONを生成します..."
-	docker compose run --rm node_tool_runner make gen-docs-json-ci
+	@$(MAKE) gen-docs-json-ci
 	@echo "✅ Portal用のドキュメントリンクのJSONの生成が完了しました。"
 
 gen-portal-docs:
 	@echo "🔍 Portal用のドキュメントの生成を開始します..."
-	docker compose run --rm node_tool_runner make gen-portal-docs-ci
+	@$(MAKE) gen-portal-docs-ci
 	@echo "✅ Portal用のドキュメントの生成が完了しました。"
 
 gen-portal-build:
 	@echo "🔍 Portalの静的目次を生成します..."
-	GIT_ORIGIN_URL="$$(git remote get-url origin)" GITHUB_SHA="$$(git rev-parse HEAD)" docker compose run --rm -e GIT_ORIGIN_URL -e GITHUB_SHA -e GITHUB_REPOSITORY node_tool_runner make gen-portal-build-ci
+	@GITHUB_SHA="$$(git rev-parse HEAD)" $(MAKE) gen-portal-build-ci
 	@echo "✅ Portalの静的目次を生成しました。"
 
 gen-docs-json-ci:
-	$(TSX) scripts/portal/gen-docs-json.ts
+	go run ./scripts/docs/portal docs-json
 
 gen-portal-docs-ci:
-	$(TSX) scripts/portal/gen-portal-docs.ts
+	go run ./scripts/docs/portal guides
 
 gen-portal-build-ci:
-	pnpm --dir scripts install --frozen-lockfile
-	$(TSX) scripts/portal/gen-docs-json.ts
-	$(TSX) scripts/portal/gen-static-index.ts
+	go run ./scripts/docs/portal docs-json
+	go run ./scripts/docs/portal index
 
 gen-godoc:
 	@echo "🔍 godoc の静的HTMLの生成を開始します..."
