@@ -50,6 +50,8 @@ docs/portal/index.html
 # 直下へ落ちるため `git add -A` に巻き込まれる。実行は全て `go run ./scripts/…` で行うので、
 # 追跡してよい実行ファイルはここに 1 つも無い。一覧は `scripts/**/main.go` の親ディレクトリ名で、
 # ツールを足したらここにも足す（総当たりで無視すると、拡張子を持たない makefile まで巻き込む）。
+/actions-cutoff-lint
+/actions-mise-pin-lint
 /actions-shellcheck
 /base-branch
 /ci-queue
@@ -65,8 +67,11 @@ docs/portal/index.html
 /pin-actions
 /pin-images
 /pnpm-cooldown
+/pr-comment-fence-lint
+/pr-comment-secret-lint
 /release
 /repo-setup
+/required-check-lint
 /shell-lint
 /stamp-openapi-version
 /sync-versions
