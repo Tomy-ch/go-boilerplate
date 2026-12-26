@@ -798,13 +798,20 @@ func Test_nextFrame(t *testing.T) {
 
 		t.Run("切断の後も、受け取り済みのフレームは返す", func(t *testing.T) {
 			t.Parallel()
-			frames := make(chan clientFrame, 1)
-			frames <- clientFrame{typ: 'E'}
+			const buffered = 64 // select は用意のできた方を無作為に選ぶため、繰り返して両方を通す
+			frames := make(chan clientFrame, buffered)
+			for range buffered {
+				frames <- clientFrame{typ: 'E'}
+			}
 			gone := make(chan struct{})
 			close(gone)
-			got, ok := nextFrame(frames, gone)
-			assert.True(t, ok)
-			assert.Equal(t, byte('E'), got.typ)
+			received := 0
+			for range buffered {
+				if got, ok := nextFrame(frames, gone); ok && got.typ == 'E' {
+					received++
+				}
+			}
+			assert.Equal(t, buffered, received)
 		})
 	})
 

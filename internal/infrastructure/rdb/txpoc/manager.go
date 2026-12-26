@@ -58,7 +58,7 @@ type Manager struct {
 	running sync.WaitGroup
 }
 
-// NewManager は、Manager を作ります。
+// NewManager は、試行ごとに db から接続を 1 本借りる Manager を作ります。db は閉じません。
 func NewManager(db *sql.DB, opts Options) *Manager {
 	return &Manager{db: db, opts: opts, openGorm: OpenGorm}
 }
