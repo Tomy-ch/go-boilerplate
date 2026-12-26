@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -27,6 +28,8 @@ import (
 type sending struct {
 	// failed は、失敗させる呼び出しです。
 	failed string
+	// cause は、failed の呼び出しが返すエラーです。
+	cause error
 	// calls は、コマンドの名前と最初の引数です。locked は、そのうちロックを渡されたものです。
 	calls, locked []string
 	// body は、作られた Issue の本文で、prompt は claude への問いです。
@@ -156,6 +159,29 @@ func Test_runSend(t *testing.T) {
 
 			require.ErrorIs(t, err, errAnswer)
 			require.ErrorContains(t, err, stopped)
+		})
+
+		t.Run("どこで失敗しても、発話、要約の文、子プロセスの出力を、出力にもエラーにも載せない", func(t *testing.T) {
+			t.Parallel()
+
+			_, cause := feed(t.Context(), t.TempDir(), "合成の原文", "sh", "-c", "cat; echo 子の出力; echo 子の誤り >&2; exit 1")
+			require.Error(t, cause)
+
+			for _, failed := range []string{"", "git ls-tree", "git remote", "gh repo", "gh api", "gh label", "gh pr", "gh issue", "claude"} {
+				env, s := sendEnvironment(t)
+				s.failed, s.cause = failed, cause
+
+				var out bytes.Buffer
+
+				env.errOut = &out
+
+				err := runSend(t.Context(), sendOptions{transcripts: projectsOf(env)}, env, &out)
+				shown := fmt.Sprintf("%s%v", out.String(), err)
+
+				for _, hidden := range []string{"合成の原文", "要約できました", "子の出力", "子の誤り"} {
+					assert.NotContains(t, shown, hidden, failed)
+				}
+			}
 		})
 
 		t.Run("要約だけを見る指定で失敗しても、送出の失敗とは示さない", func(t *testing.T) {
@@ -539,7 +565,7 @@ func sendEnvironment(t *testing.T) (environment, *sending) {
 
 	const url = "https://github.com/team/app"
 
-	s := &sending{}
+	s := &sending{cause: errAnswer}
 	answers := map[string]string{
 		"git rev-parse": commonDir + "\n",
 		"git remote":    url + ".git\n",
@@ -557,7 +583,7 @@ func sendEnvironment(t *testing.T) (environment, *sending) {
 		s.calls = append(s.calls, call)
 
 		if call == s.failed {
-			return "", errAnswer
+			return "", s.cause
 		}
 
 		return answers[call], nil
