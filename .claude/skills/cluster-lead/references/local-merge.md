@@ -78,3 +78,27 @@ command again at once, and name the reported windows after the interval, so that
 
 A named window is reported again only after it has run and then waits again. When the command ends with 2, it could not read the list,
 so nobody knows whether a window waits: read `claude agents --json` once by hand, and start it again. Do not poll otherwise.
+
+## 6. Limiting how many PRs run CI
+
+`local.md` *Checks and load* sets the limit. `make ci-queue` shows every open PR on the live line, in the order its CI started, with how many of its
+checks run, wait, succeeded, failed or were stopped. It only reads. Run it at each event below, instead of keeping the state in memory or
+polling.
+
+| Event | What to do |
+| --- | --- |
+| A worker reports `CI 開始` (a new PR, or a push) | Run `make ci-queue`. If the PRs that run or wait are now more than the limit, stop the one that started last: `make ci-hold PR=<PR>` |
+| A PR's CI finishes, or the PR is merged or closed | Resume the next stopped PR: `make ci-resume PR=<PR>` |
+| A merge makes a running PR conflict, or its worker is about to push a fix | Stop it. Its results would be thrown away. It takes its place again with the new push |
+
+- **How many.** Allow 5. While the wait is long, meaning that a PR has had checks waiting for more than about 10 minutes, let the number
+  fall to 3 before you resume another.
+- **Which one resumes first.** The one that other work waits for, then the one that started first. Record the order under 直列の資源 as
+  `CI の枠`.
+- Do not stop a PR that has only a few checks left, even when it started last: stop the next one.
+- Stop and resume only PRs in the ledger's assignments. Leave the runs of the release line, automated PRs and other people's PRs alone,
+  and count them only as load.
+- **A stopped PR cannot be merged by mistake**: `ci-gate` is stopped with the other checks, so it never turns green. Resuming runs only the
+  stopped checks again, and `ci-gate` after them. The checks that had already succeeded keep their result.
+- A push to a stopped PR starts all its checks again. Stop it again unless a place is free.
+- Tell the worker in one line when you stop or resume its PR. Without it, the worker reads the cancelled checks as failures.

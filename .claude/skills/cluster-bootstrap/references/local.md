@@ -119,6 +119,9 @@ standing-answer row the owner did not answer, also waits. The proxy decides none
   because the load on this machine multiplies with every worker. What still runs locally is the list of `/cluster-worker` §6. Its forms
   here: the four hooks below, code generation (`make gen-*`), runtime verification, `gofmt` or the pinned `gofumpt` on the files you
   changed, and `go build` / `go vet` on the packages you changed.
+- **At most 3 to 5 PRs run CI at the same time.** The runners are shared, so more PRs only make every one of them wait longer. The PR
+  whose CI started first keeps its place, and the lead stops the later ones with a command until a place is free. Only the lead
+  stops and resumes. The procedure is in `.claude/skills/cluster-lead/references/local-merge.md` §6.
 - **Call make targets as `make ai-<target>`.** Nothing is printed on success, and the output is in `tmp/ai-logs/<target>.txt`. On
   failure, read the log the command names. The targets to call bare are the closed list in `AGENTS.md`, *Recommended Commands*.
 - Run a tool through its make target, not directly on the host (`docs/rules.md`, *Toolchain Execution Rules*).
@@ -133,7 +136,8 @@ standing-answer row the owner did not answer, also waits. The proxy decides none
 - The declared required check is `ci-gate`. It waits for the checks that `.github/settings/checks.json` declares for the changed files.
   Name the checks the diff should have started and confirm that each ran. After one workflow is rerun, rerun CI Gate as well.
 - The rule for a cancelled sibling run covers runs of the CI Gate workflow only (`.github/workflows/ci-gate.yaml`). Editing a PR
-  starts it too, and it cancels its older run. A cancelled row of any other workflow sends the PR back.
+  starts it too, and it cancels its older run. A cancelled row of any other workflow sends the PR back, except when the lead stopped
+  the PR: its checks are then cancelled on purpose, and they count only after the lead resumed them.
 - Workflows that use `.github/actions/upsert-pr-comment` write findings in PR comments: `trivy-fs`, `trivy-config`, `osv-scanner`,
   `grype`, `image-scan`, `checkov`, `opengrep`, `zizmor`, `devskim`, `openapi-security`, `vulnerability-check`, `trufflehog`,
   `secret-scan`, `sonarqube`, `capability-diff` and others. Read the comments even when the checks are green.
