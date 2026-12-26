@@ -124,7 +124,7 @@ Web API（`3902`、Garage の `[s3_web]`）はバケットのオブジェクト�
 
 ## schemacrawler
 
-データベースのスキーマを 1 枚の HTML にするイメージです。compose のサービスではなく、`make gen-db-schema`（ローカル。Git で追跡しない `docs/db-schema/` へ出力）と `make gen-db-schema-pages-ci`（GitHub Pages 用）が、読み取るデータベースのネットワークで組み立てて実行します。
+データベースのスキーマを 1 枚の HTML にするイメージです。compose のサービスではなく、`make gen-db-schema`（ローカル。Git で追跡しない `docs/db-schema/` へ出力）と `make gen-db-schema-pages-ci`（GitHub Pages 用）が組み立て、読み取るデータベースのネットワークで実行します。
 
 ## database
 

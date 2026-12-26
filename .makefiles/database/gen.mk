@@ -8,10 +8,10 @@
 .PHONY: dump-schema-ci ## スキーマのダンプを実行（CI用）
 
 gen-db-schema: require-db-owner
-	@echo "🔄 $(DB) のスキーマHTMLを生成します..."
-	@password="$$(docker compose exec -T database printenv POSTGRES_PASSWORD)" || exit 1; \
+	@echo "🔄 所有している local データベースのスキーマHTMLを生成します..."
+	@$(DB_SLOT_ENV); password="$$(docker compose exec -T database printenv POSTGRES_PASSWORD)" || exit 1; \
 		SCHEMA_DOCS_DIR="$(CURDIR)/docs/db-schema" SCHEMA_DOCS_NETWORK="$(COMPOSE_PROJECT_NAME)_default" \
-		DB="$(DB)" DB_USER=postgres DB_PASSWORD="$$password" $(MAKE) gen-db-schema-pages-ci
+		DB_USER=postgres DB_PASSWORD="$$password" $(MAKE) gen-db-schema-pages-ci DB="$$DB_LOCAL"
 	@echo "✅ docs/db-schema/index.html に生成しました。"
 
 gen-db-schema-pages-ci:
@@ -29,8 +29,9 @@ gen-db-schema-pages-ci:
 		sh -ec 'schemacrawler --server=postgresql --host=database --port=5432 \
 			--database="$$DB" --schemas=public --user="$$DB_USER" --password="$$DB_PASSWORD" \
 			--info-level=detailed --command=details --output-format=htmlx --output-file=/tmp/schema.html >&2; \
-			cat /tmp/schema.html' > "$$SCHEMA_DOCS_DIR/index.html"; \
-	test -s "$$SCHEMA_DOCS_DIR/index.html"
+			cat /tmp/schema.html' > "$$SCHEMA_DOCS_DIR/index.html.tmp"; \
+	test -s "$$SCHEMA_DOCS_DIR/index.html.tmp"; \
+	mv "$$SCHEMA_DOCS_DIR/index.html.tmp" "$$SCHEMA_DOCS_DIR/index.html"
 
 # dump-schema(ローカル) は作業用データベースを避け、当該ブランチの migration だけから再構築した
 # 使い捨て DB($(SCHEMA_GEN_DB)) をダンプする。所有者ごとに 1 つ持つ理由まで含め

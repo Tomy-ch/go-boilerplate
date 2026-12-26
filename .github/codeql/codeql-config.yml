@@ -16,10 +16,9 @@ paths-ignore:
   - vendor
   # npm / pnpm dependencies of the tooling workspaces.
   - '**/node_modules'
-  # SchemaCrawler output: generated DB documentation, not editable.
+  # Generated documentation output: the DB schema report, godoc HTML, the Redoc-bundled
+  # OpenAPI pages and the coverage report. None of it is editable, so a finding there is not actionable.
   - docs/db-schema
-  # Generated documentation output: godoc HTML, the Redoc-bundled OpenAPI pages and
-  # the coverage report. None of it is editable, so a finding there is not actionable.
   - docs/godoc
   - docs/openapi
   - docs/coverage

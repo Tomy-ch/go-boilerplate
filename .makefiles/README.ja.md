@@ -192,7 +192,7 @@ make db-migrate-up-10 DB=local
 
 | コマンド | 説明 | 補足 |
 | --- | --- | --- |
-| `make gen-db-schema` | 所有している local データベースから、SchemaCrawler の HTML を Git で追跡しない `docs/db-schema/` に生成します。 | 共有 PostgreSQL に対して `gen-db-schema-pages-ci` を実行します。起動している必要があります（`make infra-up`）。読み取るのは `DB=$(DB_LOCAL)`（`local`、スロット保持中は `wt<N>_local`）です。 |
+| `make gen-db-schema` | 所有している local データベースから、SchemaCrawler の HTML を Git で追跡しない `docs/db-schema/` に生成します。 | 共有 PostgreSQL に対して `gen-db-schema-pages-ci` を実行します。起動している必要があります（`make infra-up`）。読み取るのは常に `local`（スロット保持中は `wt<N>_local`）で、`DB=` は無視します。スロットの無い worktree では止まります。 |
 | `make gen-db-schema-pages-ci` | マイグレーション済みの PostgreSQL から SchemaCrawler の HTML を生成します。 | Pages CI 用。`SCHEMA_DOCS_DIR` に出力先の絶対パス、`SCHEMA_DOCS_NETWORK` に PostgreSQL のサービスネットワークを指定します。 |
 | `make dump-schema` | スキーマダンプを実行します。 | SQLC 生成や DML マージの前処理として利用します。所有者ごとの使い捨てデータベース（`gen_schema`、スロット保持中は `gen_schema_wt<N>`）を当該ブランチの migration から作り直してダンプします。 |
 | `make dump-schema-ci` | Docker を介さず、直接 `cmd/main.go dump-schema` を実行します。 | CI 用ターゲットです。 |
@@ -564,7 +564,7 @@ make graphify-query Q="transaction boundary" GRAPH=graphify-out/shared/graph.jso
 | `make gen` | 各種コード・ドキュメント生成をまとめて実行します。 | `gen-api` → `gen-query` → `gen-docs` を順に実行します。 |
 | `make gen-api` | API 関連の生成処理をまとめて実行します。 | `gen-bundle-oapi` →  `gen-api-docs` → `gen-go-code` を実行します。 |
 | `make gen-docs` | ドキュメント関連の生成処理をまとめて実行します。 | `gen-portal-docs`、`gen-docs-json`、`gen-portal-build` を実行します。 |
-| `make gen-all-docs` | ローカルの表示用ドキュメントを生成します。 | `gen-api-docs`、`gen-docs`、`gen-db-schema`、`gen-test-repo` を実行します。公開用 DB レポートは Pages CI が生成します。 |
+| `make gen-all-docs` | ローカルの表示用ドキュメントを生成します。 | `gen-api-docs`、`gen-db-schema`、`gen-docs`、`gen-test-repo` をこの順に実行します（ポータルの目次は、DB レポートが既に在るときだけリンクを作ります）。公開用 DB レポートは Pages CI が生成します。 |
 | `make gen-query` | SQLC コード生成をまとめて実行します。 | `dump-schema` → `merge-dml` → `gen-sqlc` → `fmt` を順に実行します。 |
 | `make gen-query-repo` | Repository 用 SQLC コード生成を実行します。 | `dump-schema` → `merge-dml-repo` → `gen-sqlc` を実行します。 |
 | `make gen-query-qs` | Query Service 用 SQLC コード生成を実行します。 | `dump-schema` → `merge-dml-qs` → `gen-sqlc` を実行します。 |

@@ -144,7 +144,7 @@ Development OIDC provider. Nothing is built here — the service runs the upstre
 
 ## schemacrawler
 
-Image that renders the database schema as one HTML page. It is not a compose service: `make gen-db-schema` (local, into the untracked `docs/db-schema/`) and `make gen-db-schema-pages-ci` (GitHub Pages) build and run it on the network of the database they read.
+Image that renders the database schema as one HTML page. It is not a compose service: `make gen-db-schema` (local, into the untracked `docs/db-schema/`) and `make gen-db-schema-pages-ci` (GitHub Pages) build it, then run it on the network of the database they read.
 
 ## database
 
