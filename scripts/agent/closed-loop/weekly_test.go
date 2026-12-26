@@ -493,7 +493,7 @@ func Test_askConcerns(t *testing.T) {
 				dir, input, command = d, in, append([]string{name}, args...)
 				deadline, ok := ctx.Deadline()
 				assert.True(t, ok)
-				assert.LessOrEqual(t, time.Until(deadline), concernTimeout)
+				assert.LessOrEqual(t, time.Until(deadline), summaryTimeout)
 
 				return "## 手順\nsources: 1\nkinds: skill\n本文\n", nil
 			}
@@ -506,8 +506,7 @@ func Test_askConcerns(t *testing.T) {
 			assert.Contains(t, input, "手順を直す")
 			assert.NotContains(t, strings.Join(command, " "), "手順を直す")
 			assert.Equal(t, []string{
-				"claude", "-p", "--model", "sonnet", "--disallowed-tools",
-				"Read Bash Glob Grep Edit Write NotebookEdit WebFetch WebSearch Task",
+				"claude", "-p", "--model", "sonnet", "--safe-mode", "--tools", "", "--strict-mcp-config", "--no-session-persistence",
 			}, command)
 		})
 
@@ -561,6 +560,25 @@ func Test_askConcerns(t *testing.T) {
 			_, err := askConcerns(t.Context(), env, connect(t, env), &bytes.Buffer{})
 
 			require.ErrorIs(t, err, errAnswer)
+		})
+
+		t.Run("答えに公開できない文があれば、統合の計画も書き込みも残さず、理由と次にすることを示して失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			env, answers := weeklyEnvironment(t)
+			env.feed = func(context.Context, string, string, string, ...string) (string, error) {
+				return "## 手順\nsources: 1\nkinds: skill\nDB_PASS=hunter2secret\n", nil
+			}
+
+			var out bytes.Buffer
+
+			err := run(t.Context(), []string{"weekly", "--consolidate"}, env, &out)
+
+			require.ErrorContains(t, err, "関心 1 (元 Issue #1) 説明: 秘密に見える")
+			require.ErrorContains(t, err, "元 Issue の節を直してください")
+			assert.NotContains(t, err.Error()+out.String(), "hunter2secret")
+			assert.NotContains(t, answers.calls, "create")
+			assert.NoFileExists(t, filepath.Join(env.root, ".git", "gbp-closed-loop", "consolidation-v1.json"))
 		})
 
 		t.Run("claudeの答えに関心が無ければ失敗する", func(t *testing.T) {
@@ -664,7 +682,7 @@ func weeklyEnvironment(t *testing.T) (environment, *answers) {
 		},
 	)
 
-	env.runner = runner
+	env.runner, env.launch = runner, launching(runner)
 
 	return env, a
 }
@@ -720,7 +738,7 @@ func callKind(name string, args []string) string {
 func connect(t *testing.T, env environment) weekly.GitHub {
 	t.Helper()
 
-	github, err := weekly.Connect(t.Context(), env.runner, env.root)
+	github, err := weekly.Connect(t.Context(), env.git(t.Context()), env.runner, env.root)
 	require.NoError(t, err)
 
 	return github

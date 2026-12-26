@@ -745,10 +745,45 @@ func TestConsolidator_createDestination(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, progress{Stage: stageCreated, Issue: 900}, saved.Destinations[0].Progress)
 		})
+
+		t.Run("保存した文を公開できる形に直し、作る前に計画へ残す", func(t *testing.T) {
+			t.Parallel()
+
+			c, h := newConsolidator(t)
+			p := testPlan(t, about("@someone", 1))
+			h.before = func(string) {
+				saved, err := loadPlan(c.directory, testURL)
+				require.NoError(t, err)
+				assert.Equal(t, "＠someone", saved.Destinations[0].Concern.Title)
+				assert.Equal(t, "＠someone の説明", saved.Destinations[0].Concern.Body)
+			}
+
+			require.NoError(t, c.createDestination(t.Context(), p, p.Destinations[0]))
+
+			require.Len(t, h.integrations, 1)
+			assert.Equal(t, "＠someone", h.integrations[0]["title"])
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("保存した文を公開できなければ、何も書き込まず、直す所と理由を示す", func(t *testing.T) {
+			t.Parallel()
+
+			c, h := newConsolidator(t)
+			concern := about("A", 1)
+			concern.Body = "DB_PASS=hunter2secret"
+			p := testPlan(t, concern)
+
+			err := c.createDestination(t.Context(), p, p.Destinations[0])
+
+			require.ErrorIs(t, err, errUnpublishable)
+			require.ErrorContains(t, err, "説明: 秘密に見える")
+			assert.NotContains(t, err.Error(), "hunter2secret")
+			assert.Empty(t, h.calls)
+			assert.Equal(t, stagePending, p.Destinations[0].Progress.Stage)
+		})
 
 		t.Run("分類の無い関心からは作らない", func(t *testing.T) {
 			t.Parallel()

@@ -451,20 +451,25 @@ func Test_environment_source(t *testing.T) {
 
 			var environ []string
 
-			env := environment{root: "/clone", codexHome: "/codex", launch: func(e []string, lock *os.File) exec.Runner {
-				environ = e
+			env := environment{
+				root:      "/clone",
+				codexHome: "/codex",
+				environ:   []string{"PATH=/bin", "GIT_DIR=/other"},
+				launch: func(e []string, lock *os.File) exec.Runner {
+					environ = e
 
-				assert.Nil(t, lock)
+					assert.Nil(t, lock)
 
-				return runnerAnswering(t, "ok", nil)
-			}}
+					return runnerAnswering(t, "ok", nil)
+				},
+			}
 
 			got := env.source(t.Context(), "/clone/.git", "/projects")
 
 			assert.Equal(t, "/projects", got.ClaudeProjects)
 			assert.Equal(t, "/codex", got.CodexHome)
 			assert.Equal(t, "/clone/.git", got.CommonDir)
-			assert.Equal(t, withoutGit(os.Environ()), environ)
+			assert.Equal(t, []string{"PATH=/bin"}, environ)
 
 			out, err := got.Git("status")
 

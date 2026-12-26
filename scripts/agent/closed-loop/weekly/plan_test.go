@@ -475,6 +475,28 @@ func Test_plan_sourceState(t *testing.T) {
 	})
 }
 
+func Test_planDestination_title(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("公開できる題は、保存したまま返す", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, "@someone の手順", (&planDestination{Concern: about("@someone の手順", 1)}).title())
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("公開できない題は、中身を出さない", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, "(題は公開できないので省略)", (&planDestination{Concern: about("pwd: hunter2secret", 1)}).title())
+		})
+	})
+}
+
 func Test_planDestination_valid(t *testing.T) {
 	t.Parallel()
 

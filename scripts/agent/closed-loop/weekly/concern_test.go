@@ -171,11 +171,22 @@ func TestParseConcerns(t *testing.T) {
 			assert.Equal(t, []int{1}, got[0].Sources)
 		})
 
+		t.Run("題と説明を、公開できる形に直す", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := ParseConcerns("## @someone の手順\nsources: 1\nkinds: skill\nteam/app#4 と /tmp/work/a.md を見る\n", []Source{material(1)})
+
+			require.NoError(t, err)
+			require.Len(t, got, 1)
+			assert.Equal(t, "＠someone の手順", got[0].Title)
+			assert.Equal(t, "https://redirect.github.com/team/app/issues/4 と （パス省略） を見る", got[0].Body)
+		})
+
 		t.Run("根拠の無い関心だけを落とす", func(t *testing.T) {
 			t.Parallel()
 
 			got, err := ParseConcerns(
-				"## A\n本文だけ\n## B\nsources: 999\nkinds: skill\n## C\nsources: 1\nkinds: skill\n",
+				"## A\n本文だけ\n## B\nsources: 999\nkinds: skill\n## C\nsources: 1\nkinds: skill\n本文\n",
 				[]Source{material(1), material(2)},
 			)
 
@@ -197,7 +208,7 @@ func TestParseConcerns(t *testing.T) {
 			)
 
 			require.ErrorIs(t, err, errUnsupported)
-			assert.Contains(t, err.Error(), "A")
+			require.ErrorContains(t, err, "関心 2 (元 Issue #1)")
 			assert.Nil(t, got)
 		})
 
@@ -210,6 +221,20 @@ func TestParseConcerns(t *testing.T) {
 			assert.Nil(t, got)
 		})
 
+		t.Run("公開できない文が1つでもあれば全体を失敗させ、文は出さずに、場所と理由をすべて示す", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := ParseConcerns("## 公開できる題\nsources: 1\nkinds: skill\n公開できる説明\n"+
+				"## pwd: hunter2secret\nsources: 1, 2\nkinds: skill\n"+
+				"## C\nsources: 2\nkinds: skill\n```\n```\n", []Source{material(1), material(2)})
+
+			require.ErrorIs(t, err, errRefused)
+			require.ErrorContains(t, err, "関心 2 (元 Issue #1 #2) 題: 秘密に見える、説明: 空 / 関心 3 (元 Issue #2) 説明: 公開できる形に直すと空になる")
+			assert.NotContains(t, err.Error(), "hunter2secret")
+			assert.NotContains(t, err.Error(), "公開できる説明")
+			assert.Nil(t, got)
+		})
+
 		t.Run("関心が1つも残らなければ失敗する", func(t *testing.T) {
 			t.Parallel()
 
@@ -217,6 +242,35 @@ func TestParseConcerns(t *testing.T) {
 
 			require.ErrorIs(t, err, errNoConcern)
 			assert.Nil(t, got)
+		})
+	})
+}
+
+func TestConcern_publishable(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("直した題と説明を返し、根拠と分類は変えない", func(t *testing.T) {
+			t.Parallel()
+
+			c := about("@someone", 1)
+			got, reasons := c.publishable()
+
+			assert.Empty(t, reasons)
+			assert.Equal(t, Concern{Title: "＠someone", Body: "＠someone の説明", Sources: c.Sources, Kinds: c.Kinds}, got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("題と説明のそれぞれの理由を返す", func(t *testing.T) {
+			t.Parallel()
+
+			_, reasons := Concern{Title: "pwd: hunter2secret"}.publishable()
+			assert.Equal(t, []string{"題: 秘密に見える", "説明: 空"}, reasons)
 		})
 	})
 }

@@ -12,6 +12,7 @@ import (
 	"go-boilerplate/pkg/uuid"
 	"go-boilerplate/pkg/xerrors"
 	"go-boilerplate/scripts/agent/closed-loop/issue"
+	"go-boilerplate/scripts/agent/closed-loop/reading"
 	"go-boilerplate/scripts/lib/atomicwrite"
 )
 
@@ -263,7 +264,7 @@ func (p *plan) status() []string {
 		default:
 		}
 
-		lines = append(lines, fmt.Sprintf("  統合先 %d: %s %s (元 Issue %s)", i+1, state, d.Concern.Title, References(d.Concern.Sources)))
+		lines = append(lines, fmt.Sprintf("  統合先 %d: %s %s (元 Issue %s)", i+1, state, d.title(), References(d.Concern.Sources)))
 	}
 
 	for _, s := range p.Sources {
@@ -291,6 +292,15 @@ func (p *plan) sourceState(s *planSource) string {
 	}
 
 	return "参照コメント待ち"
+}
+
+// title は、表示してよい題です。公開できない題は伏せます。
+func (d *planDestination) title() string {
+	if _, refusal := reading.Publishable(d.Concern.Title); refusal != reading.Accepted {
+		return "(題は公開できないので省略)"
+	}
+
+	return d.Concern.Title
 }
 
 func (d *planDestination) valid() bool {

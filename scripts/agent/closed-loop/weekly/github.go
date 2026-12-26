@@ -67,17 +67,13 @@ type remoteSource struct {
 	comments []string
 }
 
-// Connect は、root の origin のリポジトリにつなぎます。
-func Connect(ctx context.Context, runner exec.Runner, root string) (GitHub, error) {
-	command := func(name string) origin.Command {
-		return func(args ...string) (string, error) {
-			out, err := runner.Output(ctx, root, nil, name, args)
+// Connect は、git が読む origin のリポジトリにつなぎます。gh は root で動かします。
+func Connect(ctx context.Context, git origin.Command, runner exec.Runner, root string) (GitHub, error) {
+	repository, err := origin.View(git, func(args ...string) (string, error) {
+		out, err := runner.Output(ctx, root, nil, "gh", args)
 
-			return string(out), err
-		}
-	}
-
-	repository, err := origin.View(command("git"), command("gh"))
+		return string(out), err
+	})
 	if err != nil {
 		return GitHub{}, err
 	}

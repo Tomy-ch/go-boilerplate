@@ -96,6 +96,16 @@ func TestLooksSecret(t *testing.T) {
 			assert.True(t, LooksSecret("curl -u "+"alice:hunter2secret https://example.com/api"))
 		})
 
+		t.Run("引数で渡した利用者名とパスワードを、どの書き方でも見つける", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, LooksSecret("-u "+"alice:hunter2secret"))
+			assert.True(t, LooksSecret("`-u "+"alice:hunter2secret` を渡した"))
+			assert.True(t, LooksSecret("curl -u="+"alice:hunter2secret"))
+			assert.True(t, LooksSecret("curl --user "+"alice:hunter2secret"))
+			assert.True(t, LooksSecret("curl --user="+"alice@example.com:hunter2secret"))
+		})
+
 		t.Run("Bearerに続くトークンを、大文字と小文字を問わず見つける", func(t *testing.T) {
 			t.Parallel()
 
@@ -115,6 +125,14 @@ func TestLooksSecret(t *testing.T) {
 		t.Run("鍵らしい名前を挙げただけの発話には当たらない", func(t *testing.T) {
 			t.Parallel()
 			assert.False(t, LooksSecret("token の扱いをどうするか相談したい"))
+		})
+
+		t.Run("別の引数の名前の一部と、値の短い引数には当たらない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, LooksSecret("--no-user alice:hunter2secret"))
+			assert.False(t, LooksSecret("--user-agent alice:hunter2secret"))
+			assert.False(t, LooksSecret("docker run -u 1000:1000"))
 		})
 
 		t.Run("短い識別子と短い値には当たらない", func(t *testing.T) {

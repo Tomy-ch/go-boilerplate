@@ -23,6 +23,7 @@ const (
 var (
 	errLocked          = xerrors.New("統合ロックを取得できませんでした")
 	errNoKind          = xerrors.New("保存済みの計画に分類がありません。" + planFile + " の concern.kinds に足してください")
+	errUnpublishable   = xerrors.New("保存済みの計画の文を公開できません。" + planFile + " の concern を直してください")
 	errMatches         = xerrors.New("作成結果を一意に確認できません")
 	errMismatch        = xerrors.New("保存済みの件名・本文と一致しません")
 	errAmbiguous       = xerrors.New("参照コメントを一意に確認できません")
@@ -224,6 +225,14 @@ func (c Consolidator) createDestination(ctx context.Context, p *plan, d *planDes
 	if len(d.Concern.Kinds) == 0 {
 		return errNoKind
 	}
+
+	concern, reasons := d.Concern.publishable()
+	if len(reasons) > 0 {
+		return xerrors.Wrap(errUnpublishable, strings.Join(reasons, "、"))
+	}
+
+	// 結果を後から照合できるよう、送る文を、送る前に計画へ残す。
+	d.Concern = concern
 
 	if err := c.begin(ctx, p, &d.Progress.Stage, stageCreating); err != nil {
 		return err

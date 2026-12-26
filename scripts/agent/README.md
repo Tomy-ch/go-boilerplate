@@ -32,6 +32,11 @@ creates `feedback-integration` issues, posts destination links, and closes sourc
 Each integration issue gets at least one classification its sources carry. Observations without a
 classification stay open and are listed; add a `feedback/*` label and run the command again. If the
 model proposes a concern without a supported classification, the run stops before writing anything.
+It also stops when a proposed title or description cannot be published: the error names the concern by
+its position in the answer and its source issues, and says whether the text looks like a secret, is
+empty, or becomes empty once made publishable. The text itself is not shown. Run the command again to
+get a new answer; if it stops at the same place, edit the sections of those source issues. A saved plan whose destination cannot be published stays `pending`; edit its `concern` in
+`consolidation-v1.json`.
 Run the same command again to resume an incomplete plan. A plan saved before classifications were
 recorded stops at every destination still marked `pending`: add the classification, without the
 `feedback/` prefix, to that destination's `concern.kinds` in `consolidation-v1.json`, then run the

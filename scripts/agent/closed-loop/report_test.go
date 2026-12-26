@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"go-boilerplate/pkg/exec"
 	mock_exec "go-boilerplate/pkg/exec/mock"
 	"go-boilerplate/pkg/xerrors"
 	"go-boilerplate/scripts/agent/closed-loop/event"
@@ -43,7 +44,7 @@ func newEnvironment(t *testing.T) environment {
 	return environment{
 		root:   root,
 		now:    time.Date(2026, time.September, 5, 0, 0, 0, 0, time.UTC),
-		runner: runnerAnswering(t, filepath.Join(root, ".git")+"\n", nil),
+		launch: launching(runnerAnswering(t, filepath.Join(root, ".git")+"\n", nil)),
 	}
 }
 
@@ -55,6 +56,11 @@ func runnerAnswering(t *testing.T, out string, err error) *mock_exec.MockRunner 
 	runner.EXPECT().Output(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return([]byte(out), err).AnyTimes()
 
 	return runner
+}
+
+// launching は、どの環境変数とロックでも runner を返します。
+func launching(runner exec.Runner) launcher {
+	return func([]string, *os.File) exec.Runner { return runner }
 }
 
 func put(t *testing.T, root, name, content string) {

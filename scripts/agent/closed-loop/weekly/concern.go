@@ -9,6 +9,7 @@ import (
 
 	"go-boilerplate/pkg/xerrors"
 	"go-boilerplate/scripts/agent/closed-loop/issue"
+	"go-boilerplate/scripts/agent/closed-loop/reading"
 )
 
 const (
@@ -40,6 +41,7 @@ kinds: <その関心の分類をカンマ区切りで。根拠にした Issue �
 
 var (
 	errUnsupported = xerrors.New("統合: 根拠が裏付ける分類の無い関心があります")
+	errRefused     = xerrors.New("統合: 公開できない文があるので、何も書かずに止めました。もう一度動かすと答えを作り直します。同じ所で止まるなら、元 Issue の節を直してください")
 	errNoConcern   = xerrors.New("統合: 関心へ分解できませんでした")
 )
 
@@ -69,6 +71,24 @@ type concernBlock struct {
 	sources []int
 	kinds   []string
 	lines   []string
+}
+
+// publishable は、題と説明を公開できる形に直した関心を返します。公開できないものがあれば、それぞれの理由を返します。
+func (c Concern) publishable() (Concern, []string) {
+	var (
+		reasons []string
+		refusal reading.Refusal
+	)
+
+	if c.Title, refusal = reading.Publishable(c.Title); refusal != reading.Accepted {
+		reasons = append(reasons, "題: "+string(refusal))
+	}
+
+	if c.Body, refusal = reading.Publishable(c.Body); refusal != reading.Accepted {
+		reasons = append(reasons, "説明: "+string(refusal))
+	}
+
+	return c, reasons
 }
 
 // HasFinding は、節に所見が書かれているかどうかを返します。空か「該当なし」で始まる節は偽です。
@@ -132,11 +152,15 @@ func Prompt(targets []Source) string {
 
 // ParseConcerns は、モデルの答えを関心に分けます。targets に無い根拠の番号は除き、根拠の残らない関心は落とします。
 // 関心が 1 つも残らなければ失敗します。根拠が裏付ける分類の無い関心があっても、全体を失敗させます。落とすと、
-// 同じ根拠を持つ別の関心が元 Issue を閉じ、どこにも残りません。
+// 同じ根拠を持つ別の関心が元 Issue を閉じ、どこにも残りません。題か説明を公開できない関心も同じです。失敗には、答えの
+// 中の順番と根拠の番号を示し、題と説明は含めません。
 func ParseConcerns(output string, targets []Source) ([]Concern, error) {
-	var concerns []Concern
+	var (
+		concerns []Concern
+		refused  []string
+	)
 
-	for _, block := range splitConcerns(output) {
+	for i, block := range splitConcerns(output) {
 		sources := slices.DeleteFunc(block.sources, func(number int) bool {
 			return !slices.ContainsFunc(targets, func(t Source) bool { return t.Number == number })
 		})
@@ -144,14 +168,25 @@ func ParseConcerns(output string, targets []Source) ([]Concern, error) {
 			continue
 		}
 
+		place := "関心 " + strconv.Itoa(i+1) + " (元 Issue " + References(sources) + ")"
+
 		kinds := supportedKinds(block.kinds, sources, targets)
 		if len(kinds) == 0 {
-			return nil, xerrors.Wrap(errUnsupported, block.title)
+			return nil, xerrors.Wrap(errUnsupported, place)
 		}
 
-		concerns = append(concerns, Concern{
-			Title: block.title, Body: strings.TrimSpace(strings.Join(block.lines, "\n")), Sources: sources, Kinds: kinds,
-		})
+		concern, reasons := Concern{
+			Title: block.title, Body: strings.Join(block.lines, "\n"), Sources: sources, Kinds: kinds,
+		}.publishable()
+		if len(reasons) > 0 {
+			refused = append(refused, place+" "+strings.Join(reasons, "、"))
+		}
+
+		concerns = append(concerns, concern)
+	}
+
+	if len(refused) > 0 {
+		return nil, xerrors.Wrap(errRefused, strings.Join(refused, " / "))
 	}
 
 	if len(concerns) == 0 {

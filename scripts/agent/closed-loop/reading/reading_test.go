@@ -69,6 +69,20 @@ func TestSummarize(t *testing.T) {
 			assert.Equal(t, &Summary{Sections: map[string]string{"Outcome": "記録を直した"}, Kinds: []issue.Kind{}, Dropped: 1}, got)
 		})
 
+		t.Run("囲みの記号で始まる発話を引用した節も落とす", func(t *testing.T) {
+			t.Parallel()
+
+			const quoted = "合成の設定を先に確認してから、手順を進めてください"
+
+			for _, prompt := range []string{"```\n" + quoted, "~~~text\n" + quoted, "> ```" + quoted} {
+				got, state := Summarize(windowOf("claude"), []event.Event{said(150, prompt)}, clients,
+					answering("## Outcome\n記録を直した\n## Friction\n「"+quoted+"」\n\nkinds:"))
+
+				assert.Empty(t, state)
+				assert.Equal(t, &Summary{Sections: map[string]string{"Outcome": "記録を直した"}, Kinds: []issue.Kind{}, Dropped: 1}, got, prompt)
+			}
+		})
+
 		t.Run("UTF-8でないバイトは、置き換えの文字にする", func(t *testing.T) {
 			t.Parallel()
 

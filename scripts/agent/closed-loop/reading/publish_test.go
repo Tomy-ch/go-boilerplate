@@ -14,6 +14,69 @@ import (
 // quotedText は、引用とみなす長さの上限を超える発話です。
 const quotedText = "違う、この設定は本番の接続先を指しているので先に確認してほしいこの設定は本番の接続先を指しているので先に確認してほしい"
 
+func TestPublishable(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("手元の場所とメンションを直した文を返す", func(t *testing.T) {
+			t.Parallel()
+
+			got, refusal := Publishable("@someone が /tmp/work/a.md を直した")
+
+			assert.Equal(t, Accepted, refusal)
+			assert.Equal(t, "＠someone が （パス省略） を直した", got)
+		})
+
+		t.Run("直した文をもう一度直しても変わらない", func(t *testing.T) {
+			t.Parallel()
+
+			once, _ := Publishable("@someone と team/app#4 と https://example.com/a と ~/work/a.md\n<pre>")
+			twice, refusal := Publishable(once)
+
+			assert.Equal(t, Accepted, refusal)
+			assert.Equal(t, once, twice)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("空の文を拒む", func(t *testing.T) {
+			t.Parallel()
+
+			got, refusal := Publishable(" \u3000\n")
+
+			assert.Equal(t, RefusedEmpty, refusal)
+			assert.Empty(t, got)
+		})
+
+		t.Run("直すと何も残らない文を拒む", func(t *testing.T) {
+			t.Parallel()
+
+			got, refusal := Publishable("```\n```")
+
+			assert.Equal(t, RefusedMarkup, refusal)
+			assert.Empty(t, got)
+		})
+
+		t.Run("直す前か直した後に秘密の形を含む文を拒む", func(t *testing.T) {
+			t.Parallel()
+
+			got, refusal := Publishable("postgres://admin:hunter2secret@db.internal/app")
+
+			assert.Equal(t, RefusedSecret, refusal)
+			assert.Empty(t, got)
+
+			got, refusal = Publishable("pwd:\n```\nhunter2secret\n```")
+
+			assert.Equal(t, RefusedSecret, refusal)
+			assert.Empty(t, got)
+		})
+	})
+}
+
 func TestPublishableObservation(t *testing.T) {
 	t.Parallel()
 
@@ -168,6 +231,13 @@ func Test_publishableSections(t *testing.T) {
 			assert.Equal(t, map[string]string{"Outcome": "設定を直した"}, publishableSections(sections, []candidate{{text: quotedText}}))
 		})
 
+		t.Run("手元の場所に続く引用も落とす", func(t *testing.T) {
+			t.Parallel()
+
+			sections := map[string]string{"Evidence": "/tmp/work/a.md" + part(0, 45) + ".md"}
+			assert.Empty(t, publishableSections(sections, []candidate{{text: quotedText}}))
+		})
+
 		t.Run("URLの直後に続く引用も落とす", func(t *testing.T) {
 			t.Parallel()
 
@@ -183,6 +253,39 @@ func Test_publishableSections(t *testing.T) {
 		t.Run("囲みの行を除くと秘密の形になる節を落とす", func(t *testing.T) {
 			t.Parallel()
 			assert.Empty(t, publishableSections(map[string]string{"Evidence": "pwd:\n```\nhunter2secret\n```"}, nil))
+		})
+	})
+}
+
+func Test_quotable(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("ふつうの抜粋は1つの形だけを返す", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, []string{"＠someone に ``` で囲んで渡す"}, quotable("@someone に ``` で囲んで渡す"))
+		})
+
+		t.Run("囲みで始まる抜粋は、次の1語を残した形と外した形を返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, []string{"go 手順を 直す", "手順を 直す"}, quotable("```go 手順を 直す"))
+			assert.Equal(t, []string{"手順を 直す", "直す"}, quotable("> ~~~~ 手順を 直す"))
+		})
+	})
+}
+
+func Test_disarm(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("囲みの行は残し、ほかの記法を直す", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, "```\n＠someone &lt;!-- a", disarm("```\n@someone <!-- a "))
 		})
 	})
 }
@@ -245,6 +348,112 @@ func Test_rewrite(t *testing.T) {
 			})
 
 			assert.Equal(t, "あXab", got)
+		})
+	})
+}
+
+func Test_localPath(t *testing.T) {
+	t.Parallel()
+
+	masked := func(text string) string { return rewrite(text, localPath) }
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("手元の場所を指す、すべての根から伏せる", func(t *testing.T) {
+			t.Parallel()
+
+			for _, path := range []string{
+				"/Users/someone/a.md", "/home/someone/a.md", "/root/a.md", "/private/etc/a.md", "/tmp/a.md", "/var/folders/x/a.md",
+				"/Volumes/disk/a.md", "~/a.md", "$HOME/a.md", "${HOME}/a.md", "file:///srv/a.md", "C:/work/a.md",
+				`C:\Users\Some One\a.md`, `\\server\share\a.md`,
+			} {
+				assert.Equal(t, "前（パス省略）", masked("前"+path), path)
+			}
+		})
+
+		t.Run("続く日本語の文と行の番号は残す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, "（パス省略）を直した", masked("/tmp/work/a.mdを直した"))
+			assert.Equal(t, "（パス省略）で動かした", masked("/tmp/work/buildで動かした"))
+			assert.Equal(t, "（パス省略）:12 と（パス省略）", masked("/tmp/a.go:12 と~/b.go"))
+			assert.Equal(t, "（パス省略）、次", masked("/tmp/a.go、次"))
+		})
+
+		t.Run("日本語、括弧、逃がした空白を含む場所を最後まで伏せる", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, "（パス省略）", masked("/tmp/作業/手順(案)/メモ.md"))
+			assert.Equal(t, "（パス省略）", masked(`/tmp/some\ dir/some\ file`))
+		})
+
+		t.Run("引用符で囲まれていれば、空白を含めて伏せる", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, "`（パス省略）` と '（パス省略）'", masked("`/tmp/some dir/メモ` と '~/some dir/b'"))
+			assert.Equal(t, "`（パス省略）\n次`", masked("`/tmp/a.md\n次`"))
+		})
+
+		t.Run("囲む括弧は残す", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, "(（パス省略）)", masked("(/tmp/a.md)"))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("リポジトリの中の場所、APIの経路、URLには当たらない", func(t *testing.T) {
+			t.Parallel()
+
+			for _, text := range []string{
+				"docs/tmp/a.md", "./tmp/a.md", "tmp/a.md", "/v1/users/12", "/etc/hosts", "https://example.com/home/a", "a/~/b",
+			} {
+				assert.Equal(t, text, masked(text))
+			}
+		})
+	})
+}
+
+func Test_quotedLength(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("同じ引用符の手前までを数える", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, len("a' b"), quotedLength(`前"`, `a' b" 後`))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("引用符が前に無いか、同じ行で閉じていなければ0", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Zero(t, quotedLength("", "a`"))
+			assert.Zero(t, quotedLength("前", "a`"))
+			assert.Zero(t, quotedLength("`", "a"))
+			assert.Zero(t, quotedLength("`", "a\nb`"))
+		})
+	})
+}
+
+func Test_balanced(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("対になる括弧は含め、開いていない閉じ括弧の手前で止める", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, len("a(b)c"), balanced("a(b)c"))
+			assert.Equal(t, len("a(b)"), balanced("a(b))c"))
+			assert.Equal(t, len("a(b"), balanced("a(b"))
 		})
 	})
 }
