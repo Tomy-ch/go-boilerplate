@@ -283,6 +283,19 @@ func Test_reevaluate(t *testing.T) {
 			require.Len(t, got, 3)
 			assert.Equal(t, []issue.Kind{issue.KindTooling, issue.KindArchitecture, issue.KindSkill}, []issue.Kind{got[0].Kind, got[1].Kind, got[2].Kind})
 		})
+
+		t.Run("後から現れた完了の方が新しければ、着地を更新する", func(t *testing.T) {
+			t.Parallel()
+
+			got := reevaluate([]feedback{
+				observed(1, 10, closedAt(100, "completed"), issue.KindSkill), observed(2, 50, closedAt(300, "completed"), issue.KindSkill),
+				observed(3, 200, closure{}, issue.KindSkill), observed(4, 400, closure{}, issue.KindSkill),
+			}, nil, 1000)
+
+			assert.Equal(t, []Reevaluation{
+				{Kind: issue.KindSkill, LandedIssue: 2, LandedAt: 300, Recurred: []int{4}, RecurredLater: []int{}},
+			}, got)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {

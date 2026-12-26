@@ -154,6 +154,26 @@ func TestParseConcerns(t *testing.T) {
 			require.Len(t, got, 1)
 			assert.Equal(t, []issue.Kind{issue.KindCI, issue.KindTooling}, got[0].Kinds)
 		})
+
+		t.Run("材料に無い番号は根拠に数えない", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := ParseConcerns("## A\nsources: 1, 999\nkinds: skill\n本文\n", []Source{material(1), material(2)})
+
+			require.NoError(t, err)
+			require.Len(t, got, 1)
+			assert.Equal(t, []int{1}, got[0].Sources)
+		})
+
+		t.Run("根拠の無い関心だけを落とす", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := ParseConcerns("## A\n本文だけ\n## B\nsources: 999\nkinds: skill\n## C\nsources: 1\nkinds: skill\n", []Source{material(1), material(2)})
+
+			require.NoError(t, err)
+			require.Len(t, got, 1)
+			assert.Equal(t, "C", got[0].Title)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -176,26 +196,6 @@ func TestParseConcerns(t *testing.T) {
 
 			require.ErrorIs(t, err, errUnsupported)
 			assert.Nil(t, got)
-		})
-
-		t.Run("材料に無い番号は根拠に数えない", func(t *testing.T) {
-			t.Parallel()
-
-			got, err := ParseConcerns("## A\nsources: 1, 999\nkinds: skill\n本文\n", []Source{material(1), material(2)})
-
-			require.NoError(t, err)
-			require.Len(t, got, 1)
-			assert.Equal(t, []int{1}, got[0].Sources)
-		})
-
-		t.Run("根拠の無い関心だけを落とす", func(t *testing.T) {
-			t.Parallel()
-
-			got, err := ParseConcerns("## A\n本文だけ\n## B\nsources: 999\nkinds: skill\n## C\nsources: 1\nkinds: skill\n", []Source{material(1), material(2)})
-
-			require.NoError(t, err)
-			require.Len(t, got, 1)
-			assert.Equal(t, "C", got[0].Title)
 		})
 
 		t.Run("関心が1つも残らなければ失敗する", func(t *testing.T) {

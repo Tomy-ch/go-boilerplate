@@ -170,7 +170,7 @@ func (c Consolidator) previous(ctx context.Context, numbers []int) ([]int, error
 	return previous, nil
 }
 
-// advanceDestinations は、まだ無い統合 Issue を作り、進めなかった理由を返します。計画を保存できなければ、そこで止めます。
+// advanceDestinations は、まだ無い統合 Issue を作り、進めなかった理由を返します。計画を保存できないか ctx が終われば、そこで止めます。
 func (c Consolidator) advanceDestinations(ctx context.Context, p *plan) ([]string, error) {
 	var (
 		blocked  []string
@@ -195,7 +195,7 @@ func (c Consolidator) advanceDestinations(ctx context.Context, p *plan) ([]strin
 			err = c.createDestination(ctx, p, d)
 		}
 
-		if xerrors.Is(err, errPlanWrite) {
+		if err := stopped(ctx, err); err != nil {
 			return nil, err
 		}
 
@@ -250,7 +250,7 @@ func (c Consolidator) confirmDestination(p *plan, d *planDestination, existing [
 	return p.save(c.directory)
 }
 
-// advanceSources は、統合先が揃った元 Issue を閉じ、進めなかった理由を返します。計画を保存できなければ、そこで止めます。
+// advanceSources は、統合先が揃った元 Issue を閉じ、進めなかった理由を返します。計画を保存できないか ctx が終われば、そこで止めます。
 func (c Consolidator) advanceSources(ctx context.Context, p *plan) ([]string, error) {
 	var blocked []string
 
@@ -261,7 +261,7 @@ func (c Consolidator) advanceSources(ctx context.Context, p *plan) ([]string, er
 		}
 
 		err := c.closeSource(ctx, p, source, destinations)
-		if xerrors.Is(err, errPlanWrite) {
+		if err := stopped(ctx, err); err != nil {
 			return nil, err
 		}
 
@@ -311,6 +311,10 @@ func (c Consolidator) closeSource(ctx context.Context, p *plan, source *planSour
 		return err
 	}
 
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+
 	if err := c.move(p, source, stageClosing); err != nil {
 		return err
 	}
@@ -320,6 +324,16 @@ func (c Consolidator) closeSource(ctx context.Context, p *plan, source *planSour
 	}
 
 	return c.move(p, source, stageClosed)
+}
+
+// stopped は、続きを進めてはならない失敗を返します。中断の後に進めると、送っていない書き込みまで、届いたかどうか
+// 分からない状態で計画に残ります。
+func stopped(ctx context.Context, err error) error {
+	if xerrors.Is(err, errPlanWrite) {
+		return err
+	}
+
+	return ctx.Err()
 }
 
 func (c Consolidator) move(p *plan, source *planSource, to stage) error {

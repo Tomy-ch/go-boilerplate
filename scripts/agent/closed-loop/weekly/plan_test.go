@@ -100,13 +100,10 @@ func Test_loadPlan(t *testing.T) {
 		t.Run("分類を持たない版の計画は、分類を空として読む", func(t *testing.T) {
 			t.Parallel()
 
-			dir := t.TempDir()
-			require.NoError(t, testPlan(t, Concern{Title: "A", Sources: []int{1}}).save(dir))
-
-			got, err := loadPlan(dir, testURL)
+			got, err := loadPlan(writePlan(t, `{"title":"A","body":"","sources":[1]}`), testURL)
 
 			require.NoError(t, err)
-			assert.Equal(t, []issue.Kind{}, got.Destinations[0].Concern.Kinds)
+			assert.Equal(t, Concern{Title: "A", Sources: []int{1}, Kinds: []issue.Kind{}}, got.Destinations[0].Concern)
 		})
 	})
 
@@ -155,6 +152,50 @@ func Test_loadPlan(t *testing.T) {
 			_, err := loadPlan(dir, testURL)
 
 			require.ErrorContains(t, err, "統合計画を読めません")
+		})
+
+		t.Run("説明の欄が無い計画は、空の説明とみなさずに失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := loadPlan(writePlan(t, `{"title":"A","sources":[1],"kinds":["skill"]}`), testURL)
+
+			require.ErrorIs(t, err, errPlanShape)
+		})
+	})
+}
+
+// writePlan は、concern の JSON だけを持つ、まだ何も書き込んでいない計画を置いたディレクトリを返します。
+func writePlan(t *testing.T, concern string) string {
+	t.Helper()
+
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, planFile), []byte(`{"version":1,"repository":"`+testURL+`",
+"destinations":[{"concern":`+concern+`,"marker":"0b0f6a0e-2f3c-4d5e-8a9b-0c1d2e3f4a5b","progress":{"stage":"pending"}}],
+"sources":[{"issue":1,"marker":"1b0f6a0e-2f3c-4d5e-8a9b-0c1d2e3f4a5b","stage":"pending"}]}`), 0o600))
+
+	return dir
+}
+
+func Test_hasBodies(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("すべての関心に欄があれば、空でもあるとする", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, hasBodies([]byte(`{"destinations":[{"concern":{"body":""}},{"concern":{"body":"b"}}]}`)))
+		})
+
+		t.Run("1つでも欄が無いかnullなら、無いとする", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, hasBodies([]byte(`{"destinations":[{"concern":{"body":"b"}},{"concern":{}}]}`)))
+			assert.False(t, hasBodies([]byte(`{"destinations":[{"concern":{"body":null}}]}`)))
+		})
+
+		t.Run("読めないJSONなら、無いとする", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, hasBodies([]byte(`{`)))
 		})
 	})
 }

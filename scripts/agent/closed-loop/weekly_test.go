@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -54,6 +55,16 @@ func Test_parseWeeklyOptions(t *testing.T) {
 
 			_, err := parseWeeklyOptions([]string{"--unknown"})
 
+			require.ErrorIs(t, err, errUsage)
+		})
+
+		t.Run("日付を忘れて、書き込みを抑える引数が続けば、使い方の誤りとする", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := parseWeeklyOptions([]string{"--consolidate", "--from", "--json"})
+			require.ErrorIs(t, err, errUsage)
+
+			_, err = parseWeeklyOptions([]string{"--consolidate", "--to", "--consolidation-status"})
 			require.ErrorIs(t, err, errUsage)
 		})
 	})
@@ -237,10 +248,6 @@ func Test_summarize(t *testing.T) {
 			assert.Equal(t, []int{1}, got.Clusters[0].Issues)
 			assert.NotContains(t, out.String(), "手順を直す")
 		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
 
 		t.Run("PRの時刻を読めなければ、理由を標準エラーに出し、ほかの集計は出す", func(t *testing.T) {
 			t.Parallel()
@@ -257,6 +264,41 @@ func Test_summarize(t *testing.T) {
 			assert.Contains(t, out.String(), "PR の時刻を読めなかった")
 			assert.Contains(t, errOut.String(), "closed-loop: PR の時刻を読めません: ")
 		})
+
+		t.Run("PRの時刻を読めなければ、JSONでは待ちをnullにする", func(t *testing.T) {
+			t.Parallel()
+
+			env, answers := weeklyEnvironment(t)
+			answers.out["feedback"] = strings.Replace(answers.out["feedback"], "client: claude", `client: claude\npr: 11`, 1)
+			answers.failures["pulls"] = true
+
+			var out bytes.Buffer
+
+			require.NoError(t, summarize(t.Context(), weeklyOptions{json: true}, env, connect(t, env), &out))
+
+			var got map[string]any
+			require.NoError(t, json.Unmarshal(out.Bytes(), &got))
+			assert.EqualValues(t, 1, got["issues"])
+			assert.Equal(t, true, got["pullRequestsUnreadable"])
+			assert.Contains(t, got, "waitDominated")
+			assert.Nil(t, got["waitDominated"])
+		})
+
+		t.Run("3ページ目の201件目まで集計する", func(t *testing.T) {
+			t.Parallel()
+
+			env, answers := weeklyEnvironment(t)
+			answers.out["feedback"] = threePages(answers.out["feedback"])
+
+			var out bytes.Buffer
+
+			require.NoError(t, summarize(t.Context(), weeklyOptions{}, env, connect(t, env), &out))
+			assert.Contains(t, out.String(), "Feedback Issue 201 件\n")
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
 
 		t.Run("観測の一覧を読み切れなければ、集計を出さずに失敗する", func(t *testing.T) {
 			t.Parallel()
@@ -370,7 +412,9 @@ func Test_askConcerns(t *testing.T) {
 			assert.Equal(t, os.TempDir(), dir)
 			assert.Contains(t, input, "手順を直す")
 			assert.NotContains(t, strings.Join(command, " "), "手順を直す")
-			assert.Equal(t, []string{"claude", "-p", "--model", "sonnet", "--disallowed-tools", deniedTools}, command)
+			assert.Equal(t, []string{"claude", "-p", "--model", "sonnet", "--disallowed-tools",
+				"Read Bash Glob Grep Edit Write NotebookEdit WebFetch WebSearch Task",
+			}, command)
 		})
 
 		t.Run("分類の無い観測は材料にせず、開いたまま残すと示す", func(t *testing.T) {
@@ -386,6 +430,28 @@ func Test_askConcerns(t *testing.T) {
 			require.NoError(t, err)
 			assert.Empty(t, got)
 			assert.Equal(t, "統合: 分類が無いので開いたまま残す 1 件 #1\n", out.String())
+		})
+
+		t.Run("3ページ目の201件目だけが開いていれば、それだけを材料にする", func(t *testing.T) {
+			t.Parallel()
+
+			env, answers := weeklyEnvironment(t)
+			answers.out["feedback"] = threePages(answers.out["feedback"])
+
+			var input string
+
+			env.feed = func(_ context.Context, _, in, _ string, _ ...string) (string, error) {
+				input = in
+
+				return "## 手順\nsources: 201\nkinds: skill\n本文\n", nil
+			}
+
+			got, err := askConcerns(t.Context(), env, connect(t, env), &bytes.Buffer{})
+
+			require.NoError(t, err)
+			require.Len(t, got, 1)
+			assert.Equal(t, 1, strings.Count(input, "## Feedback #"))
+			assert.Contains(t, input, "## Feedback #201\n")
 		})
 	})
 
@@ -514,6 +580,21 @@ func weeklyEnvironment(t *testing.T) (environment, *answers) {
 	env.runner = runner
 
 	return env, a
+}
+
+// threePages は、1 件だけの一覧を、閉じた 200 件の後に開いた #201 が続く 3 ページにします。
+func threePages(single string) string {
+	open := strings.TrimSuffix(strings.TrimPrefix(single, "[["), "]]")
+	closed := strings.Replace(open, `"state":"open","state_reason":null,"closed_at":null`,
+		`"state":"closed","state_reason":"completed","closed_at":"2026-09-03T00:00:00Z"`, 1)
+
+	var rows []string
+	for number := range 200 {
+		rows = append(rows, strings.Replace(closed, `"number":1,`, `"number":`+strconv.Itoa(number+1)+`,`, 1))
+	}
+
+	return "[[" + strings.Join(rows[:100], ",") + "],[" + strings.Join(rows[100:], ",") + "],[" +
+		strings.Replace(open, `"number":1,`, `"number":201,`, 1) + "]]"
 }
 
 func callKind(name string, args []string) string {

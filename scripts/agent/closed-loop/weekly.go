@@ -7,7 +7,9 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
 	"strings"
+	"syscall"
 	"time"
 
 	"go-boilerplate/pkg/xerrors"
@@ -69,6 +71,10 @@ func runWeekly(ctx context.Context, opts weeklyOptions, env environment, out io.
 
 		return writeLines(out, status)
 	}
+
+	// claude には端末の中断が届かず、ロックも残るので、信号を受けて自分で片付ける。
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
+	defer stop()
 
 	outcome, err := consolidator.Run(ctx, func() ([]weekly.Concern, error) { return askConcerns(ctx, env, github, out) })
 	if err != nil {

@@ -77,10 +77,6 @@ func TestSummarize(t *testing.T) {
 			assert.Equal(t, []int{1}, got.WaitDominated)
 			assert.False(t, got.PullRequestsUnreadable)
 		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
 
 		t.Run("PRの時刻を読めなくても、理由を添えてほかの集計を返す", func(t *testing.T) {
 			t.Parallel()
@@ -114,6 +110,10 @@ func TestSummarize(t *testing.T) {
 			assert.Equal(t, 1, got.Closures.Unparsed)
 			assert.Zero(t, got.Closures.Completed)
 		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
 
 		t.Run("観測に理由の無い閉じたIssueがあれば失敗する", func(t *testing.T) {
 			t.Parallel()
@@ -266,6 +266,15 @@ func Test_clusterByKind(t *testing.T) {
 
 			require.Len(t, got, 2)
 			assert.Equal(t, []string{"ci", "skill"}, []string{got[0].Key, got[1].Key})
+		})
+
+		t.Run("点の高い分類を、名前の順に関わらず先に並べる", func(t *testing.T) {
+			t.Parallel()
+
+			got := clusterByKind([]feedback{struggled(1, 0, 0, issue.KindCI), struggled(2, 0, 9, issue.KindSkill)})
+
+			require.Len(t, got, 2)
+			assert.Equal(t, []string{"skill", "ci"}, []string{got[0].Key, got[1].Key})
 		})
 	})
 
