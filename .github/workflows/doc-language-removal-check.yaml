@@ -292,8 +292,9 @@ jobs:
           make pr-checks-check
           make md-markdownlint-ci
           pnpm --dir scripts run tsx scripts/skill-lint
-          pnpm --dir scripts run tsx scripts/doc-ref-lint
-          pnpm --dir scripts run tsx scripts/premise-lint
+          go run ./scripts/lint/doc-ref-lint
+          go run ./scripts/lint/premise-lint
+          go test ./scripts/lint/...
           pnpm --dir scripts run typecheck
           pnpm --dir scripts test
         shell: bash

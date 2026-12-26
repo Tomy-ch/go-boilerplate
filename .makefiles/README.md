@@ -274,20 +274,19 @@ This group handles linting and auto-fixing of Markdown files.
 
 | Command | Description | Notes |
 | --- | --- | --- |
-| `make md-lint` | Lints Markdown (markdownlint + mermaid syntax + skill-definition lint). | Invokes `make md-lint-ci` inside the `node_tool_runner` container. |
+| `make md-lint` | Lints Markdown (markdownlint + mermaid syntax + skill-definition lint + document references). | Runs the Node checks inside the `node_tool_runner` container and the Go ones on the host. |
 | `make md-fix` | Auto-fixes Markdown files. | Invokes `make md-fix-ci` inside the `node_tool_runner` container. |
 | `make md-mermaid-lint` | Validates only the ` ```mermaid ` fences. | Invokes `make md-mermaid-lint-ci` inside the `node_tool_runner` container. |
 | `make md-skill-lint` | Validates only the skill / agent definitions under `.claude/**` and their `.codex/**` counterparts. | Invokes `make md-skill-lint-ci` inside the `node_tool_runner` container. |
-| `make md-premise-lint` | Checks only that no document which outlives template instantiation rests on a premise that lapses with it. | Invokes `make md-premise-lint-ci` inside the `node_tool_runner` container.  <!-- boilerplate-only:line --> |
-| `make md-doc-ref-lint` | Checks that ADR references and translation pairs actually resolve. | Invokes `make md-doc-ref-lint-ci` inside the `node_tool_runner` container. |
-| `make md-doc-ref-fix` | Fills the canonical slug into ADR references. | Invokes `make md-doc-ref-fix-ci` inside the `node_tool_runner` container. |
+| `make md-premise-lint` | Mechanises the *No premise the document will outlive* rule from [docs/rules.md](../docs/rules.md) with `scripts/lint/premise-lint`. Fails when a document that survives template instantiation carries a self-reference that stops being true there; the phrases it looks for are declared in `scripts/lint/premise-lint/rules.go`. | Runs on the host with `go run`. A premise may be stated in `README*` / `docs/get-started/**`, which the setup rewrites or deletes, or inside a `boilerplate-only` / `sample-api` marker. Other senses of the same words are declared with a reason in `scripts/lint/premise-lint/allowances.go`.  <!-- boilerplate-only:line --> |
+| `make md-doc-ref-lint` | Checks that ADR references and translation pairs actually resolve. | Runs `scripts/lint/doc-ref-lint` on the host with `go run`. |
+| `make md-doc-ref-fix` | Fills the canonical slug into ADR references. | Runs `scripts/lint/doc-ref-lint -write` on the host with `go run`. |
 | `make md-lint-ci` | Runs formatting and reference checks together. | CI target. |
 | `make md-format-lint-ci` | Checks Markdown formatting and Mermaid syntax. | Selected by CI Gate for Markdown and lint-tool inputs. |
 | `make md-reference-lint-ci` | Checks skill and documentation references and documentation premises. | Selected separately from formatting, including when referenced paths are removed or renamed. |
 | `make md-markdownlint-ci` | Runs `markdownlint-cli2` over `MD_GLOBS` directly. | CI target |
-| `make md-mermaid-lint-ci` | Validates ` ```mermaid ` fences with `scripts/mermaid-lint/index.ts` (real `mermaid.parse`). | CI target. markdownlint never checks diagram grammar. |
+| `make md-mermaid-lint-ci` | Validates ` ```mermaid ` fences with `scripts/lint/mermaid-lint/index.ts` (real `mermaid.parse`). | CI target. markdownlint never checks diagram grammar. |
 | `make md-skill-lint-ci` | Checks `.claude/**` definitions with `scripts/skill-lint/index.ts` (frontmatter / translation-pair structure / reference existence) and their `.codex/**` correspondence (skill / agent existence parity, Codex skill structure). Scope: [Skill Lint](../scripts/lint/README.md#skill-lint). | CI target. markdownlint never checks whether the prose matches reality, and nothing else notices a skill that landed on only one of the two environments. |
-| `make md-premise-lint-ci` | Mechanises the *No premise the document will outlive* rule from [docs/rules.md](../docs/rules.md) with `scripts/premise-lint/index.ts`. Fails when a document that survives template instantiation carries a self-reference that stops being true there; the phrases it looks for are declared in `scripts/premise-lint/rules.ts`. | CI target. A premise may be stated in `README*` / `docs/get-started/**`, which the setup rewrites or deletes, or inside a `boilerplate-only` / `sample-api` marker. Other senses of the same words are declared with a reason in `scripts/premise-lint/allowances.ts`.  <!-- boilerplate-only:line --> |
 | `make md-fix-ci` | Fixes `**/*.md` directly with `markdownlint-cli2 --fix`. | CI target. Excludes `vendor/`, `node_modules/`, `.git/`. |
 
 ## `.makefiles/security` group
@@ -372,7 +371,7 @@ overridden by `.gobp-db-slot` when a DB slot is held (see `internal/cli/dbslot/R
 | `make stamp-openapi-version` | Rewrites `info.version` from a release branch name. | Runs `scripts/codegen/stamp-openapi-version` on the host. Takes `REF=release/vX.Y.Z`, falling back to `GITHUB_REF_NAME`; any other ref is a no-op. |
 | `make oapi-security-lint-ci` | Runs Spectral with the OWASP API Security ruleset. | CI target. Runs outside `node_tool_runner` so a spec-only check does not build the tool image; run `pnpm install --dir scripts --frozen-lockfile` first. |
 | `make openapi-client-check` | Confirms the frontend generator (orval) can generate the SSE contract types (`DeliveryEvent` / `ControlEvent` / `StreamCursor`) from the bundled spec. | Invokes `make openapi-client-check-ci` inside the `node_tool_runner` container. Output goes to `tmp/openapi-client/` and is never committed. |
-| `make openapi-client-check-ci` | Runs `tsx scripts/openapi-client-check` directly. | CI target. Same preparation as `oapi-security-lint-ci`. |
+| `make openapi-client-check-ci` | Runs `tsx scripts/codegen/openapi-client-check` directly. | CI target. Same preparation as `oapi-security-lint-ci`. |
 
 ## `.makefiles/load` group
 

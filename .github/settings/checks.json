@@ -478,7 +478,7 @@
         ".github/workflows/oapi-lint.yaml",
         "mise.toml",
         "mise.tool.toml",
-        "scripts/openapi-client-check/**",
+        "scripts/codegen/openapi-client-check/**",
         "scripts/package.json",
         "scripts/pnpm-lock.yaml",
         "scripts/pnpm-workspace.yaml"
@@ -681,7 +681,6 @@
         "scripts/package.json",
         "scripts/pnpm-lock.yaml",
         "scripts/pnpm-workspace.yaml",
-        "scripts/markdown-format-needed.sh",
         "scripts/entrypoint-boot-check.sh",
         ".makefiles/node/**",
         ".makefiles/**.mk",

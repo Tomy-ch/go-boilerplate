@@ -28,7 +28,7 @@ func soundTree() map[string]string {
 		"docs/adr/" + knownNumber + "-" + knownSlug + ".md": "# " + knownADR + ": 題\n",
 		"docs/spec/a.md":   "",
 		"docs/rules.md":    knownADR + " (" + knownSlug + ")\n",
-		"docs/rules.ja.md": "",
+		"docs/rules.ja.md": "", // doc-pair:line
 		docRoutesFile:      "x/* = docs/rules.md\n",
 	}
 }

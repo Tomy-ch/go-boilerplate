@@ -271,20 +271,19 @@ Markdown ファイルに対する Lint と自動修正を扱うターゲット�
 
 | コマンド | 説明 | 補足 |
 | --- | --- | --- |
-| `make md-lint` | Markdown の Lint を実行します（markdownlint + mermaid 構文 + スキル定義の意味検査）。 | `node_tool_runner` コンテナ内で `make md-lint-ci` を呼び出します。 |
+| `make md-lint` | Markdown の Lint を実行します（markdownlint + mermaid 構文 + スキル定義の意味検査 + 文書の参照の検査）。 | Node の検査は `node_tool_runner` コンテナ内で、Go の検査はホストで走らせます。 |
 | `make md-fix` | Markdown ファイルの Lint 自動修正を実行します。 | `node_tool_runner` コンテナ内で `make md-fix-ci` を呼び出します。 |
 | `make md-mermaid-lint` | ` ```mermaid ` フェンスのみを構文検証します。 | `node_tool_runner` コンテナ内で `make md-mermaid-lint-ci` を呼び出します。 |
 | `make md-skill-lint` | `.claude/**` のスキル / エージェント定義と、その `.codex/**` 対応のみを検証します。 | `node_tool_runner` コンテナ内で `make md-skill-lint-ci` を呼び出します。 |
-| `make md-premise-lint` | テンプレート作成後も残る文書が、作成とともに失効する前提に乗っていないことのみを検査します。 | `node_tool_runner` コンテナ内で `make md-premise-lint-ci` を呼び出します。  <!-- boilerplate-only:line --> |
-| `make md-doc-ref-lint` | ADR 参照と対訳ペアが実在するかを検査します。 | `node_tool_runner` コンテナ内で `make md-doc-ref-lint-ci` を呼びます。 |
-| `make md-doc-ref-fix` | ADR 参照に canonical slug を補います。 | `node_tool_runner` コンテナ内で `make md-doc-ref-fix-ci` を呼びます。 |
+| `make md-premise-lint` | [docs/rules.md](../docs/rules.md) の *No premise the document will outlive* を `scripts/lint/premise-lint` で機械化したものです。テンプレート作成後も残る文書に、そこでは真でなくなる自己参照があると落ちます。探す言い回しは `scripts/lint/premise-lint/rules.go` が宣言します。 | ホストで `go run` により実行します。前提を書いてよいのは、セットアップが書き換え・削除する `README*` / `docs/get-started/**` と、`boilerplate-only` / `sample-api` マーカーで囲った領域だけです。同じ語の別語義は `scripts/lint/premise-lint/allowances.go` へ理由付きで宣言します。  <!-- boilerplate-only:line --> |
+| `make md-doc-ref-lint` | ADR 参照と対訳ペアが実在するかを検査します。 | ホストで `go run` により `scripts/lint/doc-ref-lint` を実行します。 |
+| `make md-doc-ref-fix` | ADR 参照に canonical slug を補います。 | ホストで `go run` により `scripts/lint/doc-ref-lint -write` を実行します。 |
 | `make md-lint-ci` | 書式と参照の検査をまとめて実行します。 | CI 用ターゲットです。 |
 | `make md-format-lint-ci` | Markdown の書式と Mermaid 構文を検証します。 | Markdown と検査ツールへの変更で CI Gate が選択します。 |
 | `make md-reference-lint-ci` | スキルと文書の参照・文書の前提を検証します。 | 書式とは別に判定され、参照先のファイルを削除・移動した場合も対象にします。 |
 | `make md-markdownlint-ci` | `MD_GLOBS` に対して `markdownlint-cli2` を直接実行します。 | CI 用ターゲット |
-| `make md-mermaid-lint-ci` | `scripts/mermaid-lint/index.ts`（実 `mermaid.parse`）で ` ```mermaid ` フェンスを検証します。 | CI 用ターゲット。markdownlint は図の文法を見ません。 |
+| `make md-mermaid-lint-ci` | `scripts/lint/mermaid-lint/index.ts`（実 `mermaid.parse`）で ` ```mermaid ` フェンスを検証します。 | CI 用ターゲット。markdownlint は図の文法を見ません。 |
 | `make md-skill-lint-ci` | `scripts/skill-lint/index.ts` で `.claude/**` の定義（frontmatter / 対訳ペアの構造 / 参照の実在性）と、`.codex/**` との対応（skill / agent の存在対応、Codex skill の構造）を検証します。範囲: [Skill Lint](../scripts/lint/README.ja.md#skill-lint)。 | CI 用ターゲット。markdownlint は記述と実態の一致を見ず、片側の環境にだけ入った skill も他の誰も気づきません。 |
-| `make md-premise-lint-ci` | [docs/rules.md](../docs/rules.md) の *No premise the document will outlive* を `scripts/premise-lint/index.ts` で機械化したものです。テンプレート作成後も残る文書に、そこでは真でなくなる自己参照があると落ちます。探す言い回しは `scripts/premise-lint/rules.ts` が宣言します。 | CI 用ターゲット。前提を書いてよいのは、セットアップが書き換え・削除する `README*` / `docs/get-started/**` と、`boilerplate-only` / `sample-api` マーカーで囲った領域だけです。同じ語の別語義は `scripts/premise-lint/allowances.ts` へ理由付きで宣言します。  <!-- boilerplate-only:line --> |
 | `make md-fix-ci` | `markdownlint-cli2 --fix` で `**/*.md` を直接修正します。 | CI 用ターゲットです。`vendor/`、`node_modules/`、`.git/` を除外します。 |
 
 ## `.makefiles/security` 系
@@ -369,7 +368,7 @@ hadolint により Dockerfile を lint し、`FROM` の base image を不変の 
 | `make stamp-openapi-version` | リリースブランチ名から `info.version` を書き換えます。 | ホストで `scripts/codegen/stamp-openapi-version` を実行します。`REF=release/vX.Y.Z` を取り、未指定なら `GITHUB_REF_NAME` を使います。それ以外の ref は何もしません。 |
 | `make oapi-security-lint-ci` | Spectral + OWASP API Security ルールセットで検証します。 | CI 用ターゲット。spec だけを見る検査のためにツールランナーのイメージを起こさないので、コンテナを介さず実行します。事前に `pnpm install --dir scripts --frozen-lockfile` が必要です。 |
 | `make openapi-client-check` | frontend generator（orval）が bundle 済み spec から SSE の契約型（`DeliveryEvent` / `ControlEvent` / `StreamCursor`）を生成できることを確認します。 | `node_tool_runner` コンテナ内で `make openapi-client-check-ci` を呼び出します。生成物は `tmp/openapi-client/` に出し、コミットしません。 |
-| `make openapi-client-check-ci` | `tsx scripts/openapi-client-check` を直接実行します。 | CI 用ターゲット。事前準備は `oapi-security-lint-ci` と同じです。 |
+| `make openapi-client-check-ci` | `tsx scripts/codegen/openapi-client-check` を直接実行します。 | CI 用ターゲット。事前準備は `oapi-security-lint-ci` と同じです。 |
 
 ## `.makefiles/load` 系
 

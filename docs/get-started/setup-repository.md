@@ -58,7 +58,7 @@ make graphify-install                              # Graphify (per-machine tool,
 A project that does not want the layer should remove it deliberately rather than leave it half-configured:
 
 - skip both bootstraps; no other phase of this setup depends on them, and
-- drop what you do not want to carry: `.claude/`, `.codex/`, `python/graphify.in` and `python/graphify.txt`, the graphify layer in `docker/tools/Dockerfile`, `.graphifyignore`, and the `graphify-out/` entries in `.gitignore`, `.markdownlint-cli2.yaml`, and `scripts/mermaid-lint/index.ts`. That list is not exhaustive — `grep -ril graphify` over the checkout is, and it also reaches `.makefiles/graphify/`, `scripts/graphify-*`, `.github/workflows/graphify-*.yaml`, and `.agents/graphify/`.
+- drop what you do not want to carry: `.claude/`, `.codex/`, `python/graphify.in` and `python/graphify.txt`, the graphify layer in `docker/tools/Dockerfile`, `.graphifyignore`, and the `graphify-out/` entries in `.gitignore`, `.markdownlint-cli2.yaml`, and `scripts/lint/mermaid-lint/index.ts`. That list is not exhaustive — `grep -ril graphify` over the checkout is, and it also reaches `.makefiles/graphify/`, `scripts/graphify-*`, `.github/workflows/graphify-*.yaml`, and `.agents/graphify/`.
 
 Removing it later costs the same as removing it now, so adopting the standard configuration first and deciding afterwards is a safe order.
 
