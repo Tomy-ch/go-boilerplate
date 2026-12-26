@@ -49,7 +49,11 @@ bash .claude/scripts/bootstrap-plugins.sh          # 公式プラグイン（pro
 make graphify-install                              # Graphify（本体はマシンごと、スキルはこのチェックアウト: Claude Code + Codex）
 ```
 
-`graphify` はツールチェーンの他とは別に pin しています。版は [`python/graphify.in`](../../python/graphify.in) が宣言し `python/graphify.txt` が sha256 でロックします —— **`mise.toml` ではありません**。bootstrap はその lockfile から `${XDG_CACHE_HOME:-$HOME/.cache}/go-boilerplate/graphify` 配下のマシンローカル venv へ入れ、そのバイナリを使って各アシスタントの設定ディレクトリへ skill を書きます。同じ lockfile が `python_tool_runner` イメージにも入り、`make graphify-update` はそちらを走らせます。どのコマンドがローカル完結で、どれが LLM API へ出るかは [AGENTS.md](../../AGENTS.md) に、このリポジトリで実際に元が取れるもの・取れないものは [`.claude/README.md`](../../.claude/README.md) に記載しています。
+<!-- boilerplate-only:begin -->
+**このテンプレートから新しいプロジェクトを作るときは、`make graphify-install` を Phase 5 の後に実行してください。** 導入先のパスに、Phase 5 で置換するモジュール名が入っているためです。
+
+<!-- boilerplate-only:end -->
+`graphify` はツールチェーンの他とは別に pin しています。版は [`python/graphify.in`](../../python/graphify.in) が宣言し `python/graphify.txt` が sha256 でロックします —— **`mise.toml` ではありません**。bootstrap はその lockfile から `${XDG_CACHE_HOME:-$HOME/.cache}/<module>/graphify`（`<module>` は Go のモジュール名）配下のマシンローカル venv へ入れ、そのバイナリを使って各アシスタントの設定ディレクトリへ skill を書きます。同じ lockfile が `python_tool_runner` イメージにも入り、`make graphify-update` はそちらを走らせます。どのコマンドがローカル完結で、どれが LLM API へ出るかは [AGENTS.md](../../AGENTS.md) に、このリポジトリで実際に元が取れるもの・取れないものは [`.claude/README.md`](../../.claude/README.md) に記載しています。
 
 **この Phase は追加オプションではなく標準経路です。** 本テンプレートは AI 支援開発で変更が行われることを前提としており、`.claude/` / `.codex/` のスキルは [docs/development-flow.md](../development-flow.md) のフローの実行形態そのものです。根拠: [ADR-0007 (agents-md-operational-contract)](../adr/0007-agents-md-operational-contract.ja.md)。
 
@@ -130,6 +134,8 @@ make setup-remove-doc-language LANG_CHOICE=en
 
 ORG・REPO・CODE_OWNERS は適宜置き換えてください。派生設定は気になる箇所のみ変更してください。
 
+`MODULE` に `go-boilerplate` を含めることはできません。`my-go-boilerplate` のような名前は、二度目の実行で新しい名前の一部がもう一度置換されるため、スクリプトが拒否します。`example-api` のような名前を使ってください。
+
 ```sh
 export ORG=<your-org/git-user-name>
 export REPO=<your-repo>
@@ -165,6 +171,14 @@ make setup-verify
 `replace-codeowners` は**全ルール**の所有者を単一の値へ書き換えてしまうため。`scripts/setup/lib` は、
 一度きりのツール 2 つ（これとサンプル削除）のうち後に走った方が道連れにする。
 
+続けて Graphify を導入してください。Phase 3 で AI 支援レイヤを採らないと決めた場合は不要です。
+
+```sh
+make graphify-install
+```
+
+置換の前に導入していた場合は、もう一度実行してください。前に導入したものは古い名前の場所に残り、このプロジェクトでは使われません。
+
 ## Phase 6: ローカライゼーションの検証
 
 テストと静的解析、コード生成、ヘルスチェックなど、基本的な機能が問題なく動作することを確認してください。
@@ -199,6 +213,10 @@ curl http://localhost:8080/ready
 
 設定値の意味については、[env/README.ja.md](../../env/README.ja.md) を参照してください。
 
+<!-- boilerplate-only:begin -->
+`env/.env` と `env/.env.dast` の `AUTH_AUDIENCE` は、模擬プロバイダの設定に合う値が Phase 5 で入っています。デプロイ先の環境のファイルには、実際の IdP の audience を設定してください。
+
+<!-- boilerplate-only:end -->
 ### clamp される設定値を確認する
 
 いくつかのサブシステムは、範囲外の値を起動失敗にせず安全な既定値へ **clamp** します。設定を誤ったプロセスでも走り続けられるようにする回復性のための選択です。clamp が働くのは `0` / 負値 / 不正値を明示的に設定したときだけで（同梱の env 変数は妥当な `envDefault` を持ちます）、それでも補正は実行時に黙って適用されるため、対応する `WORKER_*` / `OUTBOX_*` / `SECURE_COOKIE_*` を調整する際は以下を確認してください。

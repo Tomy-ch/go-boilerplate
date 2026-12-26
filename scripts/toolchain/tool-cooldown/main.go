@@ -13,6 +13,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"flag"
@@ -69,26 +70,42 @@ var (
 	errUsage = xerrors.New("invalid usage")
 	// errBlocking は、gate を通せない違反が残っていることを表すエラー。
 	errBlocking = xerrors.New("blocking violations")
+	// errNoTools は、宣言ファイルからツールを 1 件も読み取れなかったことを表すエラー。
+	errNoTools = xerrors.New("no tools declared")
+	// errNothingVerified は、対象のすべてで公開時刻を取得できなかったことを表すエラー。
+	errNothingVerified = xerrors.New("no publish time could be verified")
+	// errNoUpstream は、問い合わせたツールのすべてで上流を確認できなかったことを表すエラー。
+	errNoUpstream = xerrors.New("no upstream could be checked")
 	// errUnsupportedBackend は、公開時刻の取得経路を持たない backend を指すエラー。
 	errUnsupportedBackend = xerrors.New("no publish-time source for this backend")
 	// errNotFound は、上流がそのバージョンを知らない場合のエラー。
 	errNotFound = xerrors.New("version not found upstream")
 	// errUpstreamStatus は、上流が想定外のステータスを返した場合のエラー。
 	errUpstreamStatus = xerrors.New("unexpected upstream status")
+	// errNoPublishTime は、上流の応答に公開時刻が無かった場合のエラー。
+	errNoPublishTime = xerrors.New("no publish time in the upstream response")
+	// errUnreadableLine は、mise の宣言ファイルに解釈できない行があった場合のエラー。
+	errUnreadableLine = xerrors.New("unreadable declaration line")
 	// errBypassInvalidLine は、バイパス lockfile に解釈できない行があった場合のエラー。
 	errBypassInvalidLine = xerrors.New("invalid bypass line")
 	// errBypassDuplicateKey は、バイパス lockfile にキーの重複があった場合のエラー。
 	errBypassDuplicateKey = xerrors.New("duplicate bypass key")
 
 	// toolLineRe は `[tools]` の 1 行を key と version へ割る。key は裸でも引用符付きでもよい。
-	toolLineRe = regexp.MustCompile(`^\s*(?:"([^"]+)"|([A-Za-z0-9_.\-]+))\s*=\s*"([^"]+)"\s*$`)
+	toolLineRe = regexp.MustCompile(`^\s*(?:"([^"]+)"|([A-Za-z0-9_.\-]+))\s*=\s*"([^"]+)"\s*(?:#.*)?$`)
 	// toolTableLineRe は tool option 付きの 1 行宣言（`key = { version = "...", ... }`）から key と version を読む。
 	// 宣言の形が変わっただけでゲートから外れると、窓の検査が黙って抜ける。
 	toolTableLineRe = regexp.MustCompile(
-		`^\s*(?:"([^"]+)"|([A-Za-z0-9_.\-]+))\s*=\s*\{.*\bversion\s*=\s*"([^"]+)".*\}\s*$`,
+		`^\s*(?:"([^"]+)"|([A-Za-z0-9_.\-]+))\s*=\s*\{.*?\bversion\s*=\s*"([^"]+)".*\}\s*(?:#.*)?$`,
 	)
+	// toolOptionsRe は 1 行のインラインテーブル宣言の外形に一致する。
+	toolOptionsRe = regexp.MustCompile(`^\s*(?:"[^"]+"|[A-Za-z0-9_.\-]+)\s*=\s*\{.*\}\s*(?:#.*)?$`)
+	// versionKeyRe は version に代入する形の文字列に一致する。
+	versionKeyRe = regexp.MustCompile(`\bversion["']?\s*=`)
+	// rootToolsRe は `[tools]` の見出しを使わない宣言（`tools.node = "..."` / `tools = { ... }`）。
+	rootToolsRe = regexp.MustCompile(`^["']?tools["']?\s*[.=]`)
 	// sectionRe は TOML のセクション見出し。
-	sectionRe = regexp.MustCompile(`^\s*\[([^\]]+)\]\s*$`)
+	sectionRe = regexp.MustCompile(`^\s*\[\s*([^\[\]]+?)\s*\]\s*(?:#.*)?$`)
 	// extrasRe は extras 表記（`graphifyy[sql]` の `[sql]`）。
 	extrasRe = regexp.MustCompile(`\[[^\]]*\]$`)
 	// pyRequirementRe は requirements の 1 行を名前（extras 込み）と版へ割る。`==` で固定された
@@ -158,8 +175,9 @@ func main() {
 	}
 }
 
-// run は mise.toml の宣言を cooldown に照らして報告します。gate で違反が残った場合はエラーを
-// 返し、終了コードへの変換は呼び出し側に委ねます。
+// run は mise.toml・mise.tool.toml・python/*.in の宣言を、サブコマンドに応じて cooldown か上流の最新版に
+// 照らして報告します。gate で違反が残った場合はエラーを返し、終了コードへの変換は呼び出し側に委ねます。
+// 宣言されたツールが 1 件も無ければ errNoTools を返します。
 // client は上流への問い合わせ手段、now は窓と期限の基準時刻で、差し替えられるよう引数で受けます。
 func run(args []string, client *http.Client, now time.Time) error {
 	sub, opt, err := parseArgs(args)
@@ -179,13 +197,9 @@ func run(args []string, client *http.Client, now time.Time) error {
 	if err != nil {
 		return xerrors.Wrap(err, "❌ 宣言ファイルの列挙")
 	}
-	decls, err := readDeclarations(paths)
+	declared, err := readTools(paths)
 	if err != nil {
-		return xerrors.Wrap(err, "❌ 宣言ファイルの読み取り")
-	}
-	declared, err := parseDeclarations(decls)
-	if err != nil {
-		return xerrors.Wrap(err, "❌ 宣言ファイルの解析")
+		return err
 	}
 
 	if sub == "outdated" {
@@ -199,12 +213,9 @@ func run(args []string, client *http.Client, now time.Time) error {
 	policyViolations, invalidBypasses := validateBypasses(bypasses, declared, today)
 	policyViolations = append(policyViolations, verifyLocks(declared)...)
 
-	targets := declared
-	if sub == "gate" {
-		targets, err = added(opt.base, paths, declared)
-		if err != nil {
-			return xerrors.Wrap(err, "❌ base との差分")
-		}
+	targets, note, err := selectTargets(sub, opt.base, paths, declared)
+	if err != nil {
+		return xerrors.Wrap(err, "❌ base との差分")
 	}
 
 	ctx := context.Background()
@@ -228,7 +239,7 @@ func run(args []string, client *http.Client, now time.Time) error {
 	)
 
 	if opt.summaryOut != "" {
-		body := summary(sub, findings, unresolved, skipped, policyViolations, bypasses, invalidBypasses, resolved)
+		body := note + summary(sub, findings, unresolved, skipped, policyViolations, bypasses, invalidBypasses, resolved)
 		if writeErr := os.WriteFile(opt.summaryOut, []byte(body), summaryPerm); writeErr != nil {
 			return xerrors.Wrap(writeErr, "❌ write summary")
 		}
@@ -239,6 +250,9 @@ func run(args []string, client *http.Client, now time.Time) error {
 		}
 	}
 
+	if err := requireVerified(sub, resolved, unresolved); err != nil {
+		return err
+	}
 	if blocking > 0 {
 		return xerrors.Wrap(errBlocking, fmt.Sprintf("❌ tool-cooldown %s: %d 件の違反が残っています", sub, blocking))
 	}
@@ -276,39 +290,71 @@ func parseArgs(args []string) (string, options, error) {
 	return sub, options{base: *base, summaryOut: *summaryOut, github: *github}, nil
 }
 
-// parseTools は `[tools]` セクションの宣言だけを読む。`[settings]` の `pipx.uvx` や `[env]` の
-// バージョン値をツールとして拾わないよう、セクションを見て範囲を限る。
+// parseTools は `[tools]` セクションの宣言だけを読む。解釈できない見出しや宣言があれば、読めたツールと
+// ともに errUnreadableLine を返す。
 func parseTools(content []byte) ([]tool, error) {
-	var tools []tool
+	var (
+		tools      []tool
+		unreadable error
+	)
 	section := ""
 	sc := bufio.NewScanner(strings.NewReader(string(content)))
-	for sc.Scan() {
-		line := sc.Text()
-		trimmed := strings.TrimSpace(line)
+	for lineNo := 1; sc.Scan(); lineNo++ {
+		trimmed := strings.TrimSpace(sc.Text())
 		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
 			continue
 		}
-		if m := sectionRe.FindStringSubmatch(trimmed); m != nil {
-			section = m[1]
+		var (
+			t  tool
+			ok bool
+		)
+		if strings.HasPrefix(trimmed, "[") {
+			section, ok = sectionName(trimmed)
+		} else {
+			t, ok = parseToolLine(section, trimmed)
+		}
+		if !ok {
+			unreadable = cmp.Or(unreadable, xerrors.Wrap(errUnreadableLine, fmt.Sprintf(
+				`%d 行目: %q（見出しは [tools]、宣言は 1 行の <key> = "<version>" か <key> = { version = "<version>" } で書いてください）`,
+				lineNo, trimmed,
+			)))
 			continue
 		}
-		if section != "tools" {
-			continue
+		if t.key != "" {
+			tools = append(tools, t)
 		}
-		m := toolLineRe.FindStringSubmatch(trimmed)
-		if m == nil {
-			m = toolTableLineRe.FindStringSubmatch(trimmed)
-		}
-		if m == nil {
-			continue
-		}
-		key := m[1]
-		if key == "" {
-			key = m[2]
-		}
-		tools = append(tools, tool{key: key, version: m[3]})
 	}
-	return tools, sc.Err()
+	if err := sc.Err(); err != nil {
+		return nil, err
+	}
+	return tools, unreadable
+}
+
+// sectionName は見出しの行からセクション名を取り出す。解釈できない見出しと、ツールを 1 件ずつ
+// 分けて書く `[tools.<key>]` では false を返す。
+func sectionName(line string) (string, bool) {
+	m := sectionRe.FindStringSubmatch(line)
+	if m == nil {
+		return "", false
+	}
+	name := strings.Trim(m[1], `"'`)
+	return name, !strings.HasPrefix(name, "tools.")
+}
+
+// parseToolLine は、対象外の行や版指定のない設定行ではゼロ値と true を返し、未対応のツール宣言では
+// false を返す。
+func parseToolLine(section, line string) (tool, bool) {
+	if section != "tools" {
+		return tool{}, section != "" || !rootToolsRe.MatchString(line)
+	}
+	m := toolLineRe.FindStringSubmatch(line)
+	if m == nil {
+		m = toolTableLineRe.FindStringSubmatch(line)
+	}
+	if m == nil {
+		return tool{}, toolOptionsRe.MatchString(line) && !versionKeyRe.MatchString(line)
+	}
+	return tool{key: cmp.Or(m[1], m[2]), version: m[3]}, true
 }
 
 // parsePyRequirements は requirements の直接宣言を読む。キーは backend を明示した `pypi:` 付きに
@@ -353,26 +399,75 @@ func readDeclarations(paths []string) ([]declaration, error) {
 	return decls, nil
 }
 
-// parseDeclarations は宣言ファイル群をツールの一覧へ畳む。形式はパスで決まる。
+// readTools は paths の宣言ファイルからツールを読む。1 件も無ければ errNoTools を返す。
+func readTools(paths []string) ([]tool, error) {
+	decls, err := readDeclarations(paths)
+	if err != nil {
+		return nil, xerrors.Wrap(err, "❌ 宣言ファイルの読み取り")
+	}
+	declared, err := parseDeclarations(decls)
+	if err != nil {
+		return nil, xerrors.Wrap(err, "❌ 宣言ファイルの解析")
+	}
+	if len(declared) == 0 {
+		return nil, xerrors.Wrap(errNoTools,
+			"❌ "+strings.Join(paths, ", ")+" からツールを 1 件も読めません。[tools] の宣言が在るかを確かめてください")
+	}
+
+	return declared, nil
+}
+
+// selectTargets は検査するツールを返す。gate では base との差分に絞り、差分が無ければ、その旨を述べた
+// サマリ用の段落も返す。
+func selectTargets(sub, base string, paths []string, declared []tool) ([]tool, string, error) {
+	if sub != "gate" {
+		return declared, "", nil
+	}
+	targets, err := added(base, paths, declared)
+	if err != nil {
+		return nil, "", err
+	}
+	if len(targets) > 0 {
+		return targets, "", nil
+	}
+	note := fmt.Sprintf("base との差分で追加・更新されたツールはありません（宣言 %d 件）", len(declared))
+	log.Printf("ℹ️ tool-cooldown gate: %s", note)
+
+	return nil, note + "\n\n", nil
+}
+
+// requireVerified は、audit で公開時刻を 1 件も取得できなかった場合に errNothingVerified を返す。
+func requireVerified(sub string, targets, unresolved []tool) error {
+	if sub != "audit" || !nothingVerified(targets, unresolved) {
+		return nil
+	}
+
+	return xerrors.Wrap(errNothingVerified, fmt.Sprintf(
+		"❌ tool-cooldown audit: 対象 %d 件の公開時刻を 1 件も確かめられませんでした。上流に届くかを確かめて再実行してください", len(targets),
+	))
+}
+
+// nothingVerified は、対象が在るのに、公開時刻を 1 件も取得できなかったかどうかを返す。
+func nothingVerified(targets, unresolved []tool) bool {
+	return len(targets) > 0 && len(unresolved) >= len(targets)
+}
+
+// parseDeclarations は宣言ファイル群をツールの一覧へ畳む。形式はパスで決まる。解釈できない行が
+// あれば、読めたツールとともに errUnreadableLine を返す。
 func parseDeclarations(decls []declaration) ([]tool, error) {
-	var tools []tool
+	var (
+		tools      []tool
+		unreadable error
+	)
 	seenMiseTools := make(map[string]struct{})
 	for _, d := range decls {
-		var (
-			parsed []tool
-			err    error
-		)
-		isMise := d.path == miseFile || d.path == miseToolFile
-		if isMise {
-			parsed, err = parseTools(d.content)
-		} else {
-			parsed, err = parsePyRequirements(d.content)
+		parsed, err := parseDeclaration(d)
+		if err != nil && !xerrors.Is(err, errUnreadableLine) {
+			return nil, err
 		}
-		if err != nil {
-			return nil, xerrors.Wrap(err, d.path)
-		}
+		unreadable = cmp.Or(unreadable, err)
 		for _, t := range parsed {
-			if isMise {
+			if d.isMise() {
 				id := t.id()
 				if _, exists := seenMiseTools[id]; exists {
 					continue
@@ -383,7 +478,23 @@ func parseDeclarations(decls []declaration) ([]tool, error) {
 			tools = append(tools, t)
 		}
 	}
-	return tools, nil
+	return tools, unreadable
+}
+
+// isMise は、mise の宣言ファイルかどうかを返す。
+func (d declaration) isMise() bool {
+	return d.path == miseFile || d.path == miseToolFile
+}
+
+// parseDeclaration は宣言ファイル 1 つを読む。エラーにはパスを添え、解釈できない行があれば、読めた
+// ツールとともに errUnreadableLine を返す。
+func parseDeclaration(d declaration) ([]tool, error) {
+	parse := parsePyRequirements
+	if d.isMise() {
+		parse = parseTools
+	}
+	tools, err := parse(d.content)
+	return tools, xerrors.Wrap(err, d.path)
 }
 
 // added は base 時点の宣言に無かった (key, version) の組を返す。
@@ -433,8 +544,9 @@ func verifyRef(ctx context.Context, base string) error {
 // addedFrom は base 時点の宣言と現在の宣言を突き合わせる。base を読めなかった場合に空の差分を
 // 返すと、gate は何も検査しないまま通る。解析の失敗はエラーとして表に出す。
 func addedFrom(baseDecls []declaration, current []tool) ([]tool, error) {
+	// base の読めない行は無かったものとして扱う。そのツールは差分に入り、検査される側へ倒れる。
 	before, err := parseDeclarations(baseDecls)
-	if err != nil {
+	if err != nil && !xerrors.Is(err, errUnreadableLine) {
 		return nil, xerrors.Wrap(err, "base の宣言")
 	}
 	return diffAdded(before, current), nil
@@ -603,6 +715,9 @@ func inspect(ctx context.Context, client *http.Client, targets []tool, now time.
 			defer func() { <-sem }()
 
 			at, err := publishedAt(ctx, client, t)
+			if err == nil && at.IsZero() {
+				err = xerrors.Wrap(errNoPublishTime, t.id())
+			}
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
@@ -913,10 +1028,7 @@ func report(
 
 	blockingCount := len(policyViolations)
 	for _, v := range policyViolations {
-		log.Printf("❌ %s", v.msg)
-		if github {
-			log.Printf("::error file=%s::%s", v.file, v.msg)
-		}
+		logViolation(v.file, v.msg, github)
 	}
 
 	bypassed, blocked, reported := classify(sub, findings, bypasses, invalid)
@@ -931,10 +1043,7 @@ func report(
 	for _, f := range blocked {
 		msg := fmt.Sprintf("%s（%s）は公開 %d 日で cooldown %d 日を満たしていません。窓明けを待つか、"+
 			"待てない根拠を %s へ期限付きで記録してください", f.tool.id(), f.tool.backend, f.ageDays, f.window, bypassFile)
-		log.Printf("❌ %s", msg)
-		if github {
-			log.Printf("::error file=%s::%s", f.tool.file, msg)
-		}
+		logViolation(f.tool.file, msg, github)
 	}
 
 	for _, f := range reported {
@@ -943,23 +1052,29 @@ func report(
 
 	for _, t := range unresolved {
 		// 取得できないものを黙って通すと、検査が「見た結果 OK」と「見ていない」を区別できなくなる。
-		msg := fmt.Sprintf("%s（%s）の公開時刻を取得できませんでした", t.id(), t.backend)
+		msg := fmt.Sprintf("%s（%s）の公開時刻を取得できませんでした（上流に届かないか、応答にこの版か時刻がありません）。"+
+			"%s の版と backend を確かめてください", t.id(), t.backend, t.file)
 		if sub == "gate" {
 			blockingCount++
-			log.Printf("❌ %s", msg)
-			if github {
-				log.Printf("::error file=%s::%s", t.file, msg)
-			}
+			logViolation(t.file, msg, github)
 			continue
 		}
 		log.Printf("⚠️ %s", msg)
 	}
 
-	if blockingCount == 0 {
+	if blockingCount == 0 && !nothingVerified(targets, unresolved) {
 		//nolint:gosec // sub は gate / audit のいずれかに限定済み
 		log.Printf("✅ tool-cooldown %s: 違反なし（バイパス %d 件）", sub, len(bypasses))
 	}
 	return blockingCount
+}
+
+// logViolation は違反 1 件を出力する。github なら、file に付く注釈も出す。
+func logViolation(file, msg string, github bool) {
+	log.Printf("❌ %s", msg)
+	if github {
+		log.Printf("::error file=%s::%s", file, msg)
+	}
 }
 
 // fenceFor は text を包むのに足りるフェンスを返す。長さは text 中の最長バッククォート連 + 1。

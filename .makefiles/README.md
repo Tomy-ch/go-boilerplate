@@ -488,12 +488,12 @@ write into.
 Marks are written by `.agents/closed-loop/marks.sh` from hooks, skills and git hooks; the targets
 here are the reading and the sending half. All of them run on the host, because a container does not
 reach what they read: the marks live in the Git common directory, which is outside a linked worktree,
-the transcripts are under the user's home directory, and `gh` needs the user's credentials. They need
-the `scripts/` dependencies installed in the checkout.
+the transcripts are under the user's home directory, and `gh` needs the user's credentials. The
+sending and weekly targets need the `scripts/` dependencies installed in the checkout.
 
 | Command | Description | Notes |
 | --- | --- | --- |
-| `make closed-loop-report` | Reports the phase spans and the anomalies of the marked development windows. | Runs `scripts/closed-loop` on the host. |
+| `make closed-loop-report` | Reports the phase spans and the anomalies of the marked development windows. | Runs `scripts/agent/closed-loop` on the host. |
 | `make closed-loop-send` | Sends the windows that have closed but have not been sent yet to the Feedback Issue. | Runs `.agents/closed-loop/send.sh` on the host. |
 | `make closed-loop-send-dry` | Prints what would be sent without sending it. | `send.sh --dry-run`. |
 | `make closed-loop-weekly` | Aggregates the Feedback Issues in a period and lists the questions they raise. Covers the latest completed Monday-to-Sunday week in JST by default; `FROM=` / `TO=` set the period. | Runs on the host: it calls `gh` with the user's credentials. |
@@ -643,24 +643,24 @@ and a rewritten ADR are not the same amount of work to re-extract.
 
 | Command | Description | Notes |
 | --- | --- | --- |
-| `make actions-lint` | Lints workflow definitions with actionlint, shellchecks the `run:` scripts of every composite action, compares the pull request triggers with their declaration, then runs the three node checks: no job posting a PR comment receives a secret, no comment body is wrapped in a fixed-length fence, and every job defines what happens when it is cut off. | The one lint group whose stages span two tool-runners: it invokes `make actions-actionlint-ci`, `make actions-shellcheck-ci`, `make shell-lint-ci` and `make pr-checks-check` in `go_tool_runner` and `make actions-node-lint-ci` in `node_tool_runner`, rather than one `-ci` target in one container, because actionlint / the shellcheck runner are Go tools and the rest node scripts. The three node checks are bundled behind one target so they cost one container start, the same shape `md-lint` uses. |
-| `make actions-comment-secret-lint` | Runs the PR-comment secret check alone. | Invokes `make actions-comment-secret-lint-ci` inside the `node_tool_runner` container. |
-| `make actions-comment-fence-lint` | Runs the PR-comment fence check alone. | Invokes `make actions-comment-fence-lint-ci` inside the `node_tool_runner` container. |
-| `make actions-cutoff-lint` | Runs the job cut-off check alone. | Invokes `make actions-cutoff-lint-ci` inside the `node_tool_runner` container. |
+| `make actions-lint` | Lints workflow definitions with actionlint, shellchecks the `run:` scripts of every composite action, compares the pull request triggers with their declaration, then runs the five workflow checks: no job posting a PR comment receives a secret, no comment body is wrapped in a fixed-length fence, every job defines what happens when it is cut off, `setup-mise`'s pins agree, and the ruleset's required checks always start. | Runs `make actions-actionlint-ci`, `make actions-shellcheck-ci`, `make shell-lint-ci` and `make pr-checks-check` in `go_tool_runner`, which carries the pinned actionlint and shellcheck, and `make actions-workflow-lint-ci` on the host. |
+| `make actions-comment-secret-lint` | Runs the PR-comment secret check alone. | Runs on the host, the same as `make actions-comment-secret-lint-ci`. |
+| `make actions-comment-fence-lint` | Runs the PR-comment fence check alone. | Runs on the host, the same as `make actions-comment-fence-lint-ci`. |
+| `make actions-cutoff-lint` | Runs the job cut-off check alone. | Runs on the host, the same as `make actions-cutoff-lint-ci`. |
 | `make actions-shellcheck` | Extracts `runs.steps[].run` from every composite action under `.github/actions/**` and checks each `bash` / `sh` script with `shellcheck`; a step on any other shell is reported as skipped (`scripts/actions-shellcheck`). | Invokes `make actions-shellcheck-ci` inside the `go_tool_runner` container. Covers what `actionlint` cannot see: it only walks `.github/workflows`, and an `action.yaml` handed to it directly is parsed as a workflow. A `run:` written as a folded scalar (`>`) is rejected — write it as a literal (`\|`) — because folding drops the line breaks a finding's position is mapped back through. |
 | `make shell-lint` | Checks every `*.sh` in the repository with shellcheck. | Invokes `make shell-lint-ci` inside the `go_tool_runner` container. |
-| `make actions-mise-pin-lint` | Checks that `setup-mise`'s version, digest and cache key agree with each other. | Invokes `make actions-mise-pin-lint-ci` inside the `node_tool_runner` container. |
-| `make required-check-lint` | Checks the jobs that report the ruleset's required contexts, and the `pull_request` conditions that start them. | Invokes `make required-check-lint-ci` inside the `node_tool_runner` container. |
-| `make actions-lint-ci` | Runs actionlint, the composite-action shellcheck, the shell lint, the pull request trigger check, then the bundled node checks directly. | CI target. actionlint runs first on purpose: the node checks read workflow structure by column and rely on the file parsing as YAML at all. |
-| `make actions-node-lint-ci` | Runs the three node checks (secret / fence / cut-off) directly. | CI target. |
+| `make actions-mise-pin-lint` | Checks that `setup-mise`'s version, digest and cache key agree with each other. | Runs on the host, the same as `make actions-mise-pin-lint-ci`. |
+| `make required-check-lint` | Checks the jobs that report the ruleset's required contexts, and the `pull_request` conditions that start them. | Runs on the host, the same as `make required-check-lint-ci`. |
+| `make actions-lint-ci` | Runs actionlint, the composite-action shellcheck, the shell lint, the pull request trigger check, then the bundled workflow checks directly. | CI target. actionlint runs first on purpose: the workflow checks take job IDs, keys and expression syntax as written, and `actionlint` is what verifies them. |
+| `make actions-workflow-lint-ci` | Runs the five workflow checks (secret / fence / cut-off / mise pin / required check) directly. | CI target. |
 | `make actions-actionlint-ci` | Runs `actionlint` directly. | CI target. |
 | `make actions-shellcheck-ci` | Runs `scripts/actions-shellcheck` directly. | CI target. |
-| `make actions-comment-secret-lint-ci` | Fails when a job using `upsert-pr-comment` is passed a secret other than `GITHUB_TOKEN` (`scripts/pr-comment-secret-lint/index.ts`). | CI target. Why the rule exists: [`.github/workflows/README.md`](../.github/workflows/README.md). |
-| `make actions-comment-fence-lint-ci` | Fails when a `run:` block emits a fixed-length Markdown fence around a PR comment body, or the duplicated `fence_for` helpers diverge (`scripts/pr-comment-fence-lint/index.ts`). | CI target. Why the rule exists: [`.github/workflows/README.md`](../.github/workflows/README.md). |
-| `make actions-cutoff-lint-ci` | Fails when a job carries no `timeout-minutes`, or a step calling `upsert-pr-comment` has an `if:` a cancelled job cannot reach (`scripts/actions-cutoff-lint/index.ts`). | CI target. Why the rule exists: [`.github/workflows/README.md`](../.github/workflows/README.md). |
+| `make actions-comment-secret-lint-ci` | Fails when a job using `upsert-pr-comment` is passed a secret other than `GITHUB_TOKEN` (`scripts/workflow/pr-comment-secret-lint`). | CI target. Why the rule exists: [`.github/workflows/README.md`](../.github/workflows/README.md). |
+| `make actions-comment-fence-lint-ci` | Fails when a `run:` block emits a fixed-length Markdown fence around a PR comment body, or the duplicated `fence_for` helpers diverge (`scripts/workflow/pr-comment-fence-lint`). | CI target. Why the rule exists: [`.github/workflows/README.md`](../.github/workflows/README.md). |
+| `make actions-cutoff-lint-ci` | Fails when a job carries no `timeout-minutes`, or a step calling `upsert-pr-comment` has an `if:` a cancelled job cannot reach (`scripts/workflow/actions-cutoff-lint`). | CI target. Why the rule exists: [`.github/workflows/README.md`](../.github/workflows/README.md). |
 | `make shell-lint-ci` | Runs `go run ./scripts/shell-lint` directly. | CI target |
-| `make actions-mise-pin-lint-ci` | Runs `tsx scripts/actions-mise-pin-lint` directly. | CI target |
-| `make required-check-lint-ci` | Runs `tsx scripts/required-check-lint` directly. | CI target |
+| `make actions-mise-pin-lint-ci` | Runs `go run ./scripts/workflow/actions-mise-pin-lint` directly. | CI target |
+| `make required-check-lint-ci` | Runs `go run ./scripts/workflow/required-check-lint` directly. | CI target |
 | `make pin-actions-resolve` | Resolves each `uses:` tag to its commit SHA and updates the `.github/actions-pin.toml` lockfile. | Quarantines refs younger than `PIN_ACTIONS_MIN_AGE_DAYS` (default 14; 0 disables). `PIN_ACTIONS_ONLY` limits resolution to comma-separated `owner/repo@tag` keys and retains other existing pins; apply uses the same selection. `PIN_ACTIONS_EXPECT` requires exact SHAs for every selected key. `PIN_ACTIONS_ALLOW_FRESH` accepts comma-separated exact `owner/repo@tag=<40-hex-sha>` exceptions. |
 | `make pin-actions-apply` | Pins `uses:` to `@<sha> # <tag>` from the lockfile. | None |
 | `make pin-actions-check` | Verifies `uses:` are pinned per the lockfile (no write). | CI / pre-push gate. |

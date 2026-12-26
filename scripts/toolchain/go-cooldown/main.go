@@ -14,6 +14,7 @@ package main
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"flag"
@@ -53,17 +54,27 @@ var (
 	errUsage = xerrors.New("invalid usage")
 	// errBlocking は、gate を通せない違反が残っていることを表すエラー。
 	errBlocking = xerrors.New("blocking violations")
+	// errNoRequirements は、go.mod から依存を 1 件も読み取れなかったことを表すエラー。
+	errNoRequirements = xerrors.New("no requirements found")
+	// errNothingVerified は、対象のすべてで公開時刻を取得できなかったことを表すエラー。
+	errNothingVerified = xerrors.New("no publish time could be verified")
 	// errProxyStatus は、module proxy が 200 / 404 以外のステータスを返した場合のエラー。
 	errProxyStatus = xerrors.New("unexpected module proxy status")
 	// errProxyNotFound は、proxy がそのバージョンを知らない場合のエラー。
 	errProxyNotFound = xerrors.New("module version not found on the proxy")
+	// errNoPublishTime は、proxy の応答に公開時刻が無かった場合のエラー。
+	errNoPublishTime = xerrors.New("no publish time in the proxy response")
+	// errUnreadableLine は、go.mod の require に解釈できない行があった場合のエラー。
+	errUnreadableLine = xerrors.New("unreadable require line")
 	// errBypassInvalidLine は、バイパス lockfile に解釈できない行があった場合のエラー。
 	errBypassInvalidLine = xerrors.New("invalid bypass line")
 	// errBypassDuplicateKey は、バイパス lockfile にキーの重複があった場合のエラー。
 	errBypassDuplicateKey = xerrors.New("duplicate bypass key")
 
+	// requireOpenRe は require ブロックの開始行。
+	requireOpenRe = regexp.MustCompile(`^require\s*\($`)
 	// requireLineRe は go.mod の require 1 行を module / version / indirect 注釈へ割る。
-	requireLineRe = regexp.MustCompile(`^\s*([^\s()]+)\s+(v[^\s]+)(\s+// indirect)?\s*$`)
+	requireLineRe = regexp.MustCompile(`^(?:require\s+)?([^\s()]+)\s+(v[^\s]+)(\s+// indirect(?:;\s*\S.*)?)?$`)
 	// bypassLineRe は `"module@version" = { expires = 2026-11-06, issue = 123, reason = "..." }` を読む。
 	// module / version に空白を許さないので、値が改行でログ行やエントリを偽造することはできない。
 	bypassLineRe = regexp.MustCompile(
@@ -114,7 +125,7 @@ func main() {
 }
 
 // run は go.mod の require を cooldown に照らして報告します。gate で違反が残った場合はエラーを
-// 返し、終了コードへの変換は呼び出し側に委ねます。
+// 返し、終了コードへの変換は呼び出し側に委ねます。require が 1 件も無ければ errNoRequirements を返します。
 // now は窓と期限の基準時刻で、差し替えられるよう引数で受けます。
 func run(args []string, now time.Time) error {
 	sub, opt, err := parseArgs(args)
@@ -130,12 +141,7 @@ func run(args []string, now time.Time) error {
 	// 期限の比較は暦日で行う。時刻を残すと 3 ヶ月の境界が実行時刻とタイムゾーンで動く。
 	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
 
-	goMod, err := readWorkTreeGoMod()
-	if err != nil {
-		return xerrors.Wrap(err, "❌ go.mod")
-	}
-
-	current, err := parseGoMod(goMod)
+	current, err := readRequirements()
 	if err != nil {
 		return xerrors.Wrap(err, "❌ go.mod")
 	}
@@ -147,12 +153,9 @@ func run(args []string, now time.Time) error {
 
 	policyViolations, invalidBypasses := validateBypasses(bypasses, current, today)
 
-	targets := current
-	if sub == "gate" {
-		targets, err = added(opt.base, current)
-		if err != nil {
-			return xerrors.Wrap(err, "❌ base との差分")
-		}
+	targets, note, err := selectTargets(sub, opt.base, current)
+	if err != nil {
+		return xerrors.Wrap(err, "❌ base との差分")
 	}
 
 	findings, unresolved, err := inspect(context.Background(), targets, opt.window, now)
@@ -163,7 +166,7 @@ func run(args []string, now time.Time) error {
 	blocking := report(sub, findings, unresolved, policyViolations, bypasses, invalidBypasses, targets, opt.window, opt.github)
 
 	if opt.summaryOut != "" {
-		body := summary(sub, findings, unresolved, policyViolations, bypasses, invalidBypasses, targets, opt.window)
+		body := note + summary(sub, findings, unresolved, policyViolations, bypasses, invalidBypasses, targets, opt.window)
 		if writeErr := os.WriteFile(opt.summaryOut, []byte(body), summaryPerm); writeErr != nil {
 			return xerrors.Wrap(writeErr, "❌ write summary")
 		}
@@ -174,6 +177,9 @@ func run(args []string, now time.Time) error {
 		}
 	}
 
+	if err := requireVerified(sub, targets, unresolved); err != nil {
+		return err
+	}
 	if blocking > 0 {
 		return xerrors.Wrap(errBlocking, fmt.Sprintf("❌ go-cooldown %s: %d 件の違反が残っています", sub, blocking))
 	}
@@ -222,34 +228,97 @@ func readWorkTreeGoMod() ([]byte, error) {
 	return b, nil
 }
 
+// readRequirements は作業ディレクトリの go.mod から依存を読む。1 件も無ければ errNoRequirements を返す。
+func readRequirements() ([]requirement, error) {
+	goMod, err := readWorkTreeGoMod()
+	if err != nil {
+		return nil, err
+	}
+	current, err := parseGoMod(goMod)
+	if err != nil {
+		return nil, err
+	}
+	if len(current) == 0 {
+		return nil, xerrors.Wrap(errNoRequirements, "require を 1 件も読めません。リポジトリのルートで実行しているかと、require の書き方を確かめてください")
+	}
+
+	return current, nil
+}
+
+// selectTargets は検査する依存を返す。gate では base との差分に絞り、差分が無ければ、その旨を述べた
+// サマリ用の段落も返す。
+func selectTargets(sub, base string, current []requirement) ([]requirement, string, error) {
+	if sub != "gate" {
+		return current, "", nil
+	}
+	targets, err := added(base, current)
+	if err != nil {
+		return nil, "", err
+	}
+	if len(targets) > 0 {
+		return targets, "", nil
+	}
+	note := fmt.Sprintf("base との差分で追加・更新された依存はありません（go.mod の依存 %d 件）", len(current))
+	log.Printf("ℹ️ go-cooldown gate: %s", note)
+
+	return nil, note + "\n\n", nil
+}
+
+// requireVerified は、audit で公開時刻を 1 件も取得できなかった場合に errNothingVerified を返す。
+func requireVerified(sub string, targets, unresolved []requirement) error {
+	if sub != "audit" || !nothingVerified(targets, unresolved) {
+		return nil
+	}
+
+	return xerrors.Wrap(errNothingVerified, fmt.Sprintf(
+		"❌ go-cooldown audit: 対象 %d 件の公開時刻を 1 件も確かめられませんでした。%s に届くかを確かめて再実行してください",
+		len(targets), proxyBase,
+	))
+}
+
+// nothingVerified は、対象が在るのに、公開時刻を 1 件も取得できなかったかどうかを返す。
+func nothingVerified(targets, unresolved []requirement) bool {
+	return len(targets) > 0 && len(unresolved) >= len(targets)
+}
+
 // parseGoMod は require ブロックと単一行 require の両方から依存を読む。go.mod は direct と
 // indirect で require ブロックが分かれるのが通例だが、`go mod tidy` はどちらの形も書き得る。
+// 解釈できない require があれば、読めた依存とともに errUnreadableLine を返す。
 func parseGoMod(content []byte) ([]requirement, error) {
-	var reqs []requirement
+	var (
+		reqs       []requirement
+		unreadable error
+	)
 	inBlock := false
 	sc := bufio.NewScanner(strings.NewReader(string(content)))
-	for sc.Scan() {
+	for lineNo := 1; sc.Scan(); lineNo++ {
 		line := sc.Text()
 		trimmed := strings.TrimSpace(line)
 		if i := strings.Index(trimmed, "//"); i >= 0 && !strings.HasPrefix(strings.TrimSpace(trimmed[i:]), "// indirect") {
 			trimmed = strings.TrimSpace(trimmed[:i])
 		}
 		switch {
-		case trimmed == "require (":
+		case trimmed == "":
+			continue
+		case requireOpenRe.MatchString(trimmed):
 			inBlock = true
 		case inBlock && trimmed == ")":
 			inBlock = false
-		case inBlock:
-			if m := requireLineRe.FindStringSubmatch(trimmed); m != nil {
-				reqs = append(reqs, requirement{module: m[1], version: m[2], indirect: m[3] != ""})
+		case inBlock, strings.Fields(trimmed)[0] == "require":
+			m := requireLineRe.FindStringSubmatch(trimmed)
+			if m == nil {
+				unreadable = cmp.Or(unreadable, xerrors.Wrap(errUnreadableLine, fmt.Sprintf(
+					"%d 行目: %q（require は <module> <version> の形で書いてください。`go mod tidy` で整います。行末の // indirect; には理由を書くか、; を消してください）", lineNo, trimmed,
+				)))
+				continue
 			}
-		case strings.HasPrefix(trimmed, "require "):
-			if m := requireLineRe.FindStringSubmatch(strings.TrimPrefix(trimmed, "require ")); m != nil {
-				reqs = append(reqs, requirement{module: m[1], version: m[2], indirect: m[3] != ""})
-			}
+			reqs = append(reqs, requirement{module: m[1], version: m[2], indirect: m[3] != ""})
 		}
 	}
-	return reqs, sc.Err()
+	if err := sc.Err(); err != nil {
+		return nil, err
+	}
+	return reqs, unreadable
 }
 
 // added は base 時点の go.mod に無かった (module, version) の組を返す。バージョンを上げた
@@ -262,8 +331,9 @@ func added(base string, current []requirement) ([]requirement, error) {
 	if err != nil {
 		return nil, xerrors.Wrap(err, fmt.Sprintf("git show %s:go.mod（fetch-depth: 0 で base を取得できていない可能性があります）", base))
 	}
+	// base の読めない行は無かったものとして扱う。その依存は差分に入り、検査される側へ倒れる。
 	before, err := parseGoMod(out)
-	if err != nil {
+	if err != nil && !xerrors.Is(err, errUnreadableLine) {
 		return nil, xerrors.Wrap(err, "base の go.mod")
 	}
 	return diffAdded(before, current), nil
@@ -326,6 +396,9 @@ func publishedAt(ctx context.Context, client *http.Client, r requirement) (time.
 	if err := json.NewDecoder(resp.Body).Decode(&info); err != nil {
 		return time.Time{}, xerrors.Wrap(err, "decode "+url)
 	}
+	if info.Time.IsZero() {
+		return time.Time{}, xerrors.Wrap(errNoPublishTime, r.key())
+	}
 	return info.Time, nil
 }
 
@@ -353,7 +426,7 @@ func inspect(ctx context.Context, targets []requirement, window int, now time.Ti
 			mu.Lock()
 			defer mu.Unlock()
 			switch {
-			case xerrors.Is(err, errProxyNotFound):
+			case xerrors.Is(err, errProxyNotFound), xerrors.Is(err, errNoPublishTime):
 				unresolved = append(unresolved, r)
 			case err != nil:
 				if fatal == nil {
@@ -550,8 +623,8 @@ func report(
 	for _, r := range unresolved {
 		// 取得できないものを黙って通すと、検査が「見た結果 OK」と「見ていない」を区別できなくなる。
 		// gate では direct のみ落とす。indirect を落としても打つ手が無いのは窓内の場合と同じ。
-		msg := fmt.Sprintf("%s の公開時刻を module proxy から取得できませんでした（private module か、"+
-			"proxy に載らない経路の可能性があります）", r.key())
+		msg := fmt.Sprintf("%s の公開時刻を module proxy から取得できませんでした（private module などで proxy に"+
+			"無いか、応答に時刻がありません）。go.mod の module と version を確かめてください", r.key())
 		if sub == "gate" && !r.indirect {
 			blockingCount++
 			log.Printf("❌ %s", msg)
@@ -564,10 +637,21 @@ func report(
 	}
 
 	if blockingCount == 0 {
-		//nolint:gosec // sub は gate / audit のいずれかに限定済み
-		log.Printf("✅ go-cooldown %s: 違反なし（バイパス %d 件）", sub, len(bypasses))
+		reportPass(sub, targets, unresolved, len(bypasses))
 	}
 	return blockingCount
+}
+
+// reportPass は、止める違反が無かったときの結びを書く。公開時刻を 1 件も確かめられなかったときは
+// 「違反なし」と書かない。
+func reportPass(sub string, targets, unresolved []requirement, bypasses int) {
+	switch {
+	case !nothingVerified(targets, unresolved):
+		//nolint:gosec // sub は gate / audit のいずれかに限定済み
+		log.Printf("✅ go-cooldown %s: 違反なし（バイパス %d 件）", sub, bypasses)
+	case sub == "gate":
+		log.Printf("⚠️ go-cooldown gate: 直接の依存の変更はありません。間接の依存 %d 件は公開時刻を確かめられませんでした", len(unresolved))
+	}
 }
 
 // fenceFor は text を包むのに足りるフェンスを返す。長さは text 中の最長バッククォート連 + 1 で、

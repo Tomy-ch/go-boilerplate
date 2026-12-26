@@ -476,11 +476,11 @@ Trivy スキャン）は放置します。ループで回すものではない�
 
 アプリケーションではなく AI 支援開発そのものに奉仕するターゲット群です。Closed Loop のフィードバックサイクルと、[命名規約](#命名規約)で述べた `ai-` ターゲットが書き込むログディレクトリを扱います。
 
-打刻は `.agents/closed-loop/marks.sh` が hook / スキル / git フックから行い、ここのターゲットは読む側と送る側です。どれもホストで実行します。読むものにコンテナから届かないためです。打刻は Git の共通ディレクトリにあり、linked worktree の外です。トランスクリプトは利用者のホーム配下にあり、`gh` は利用者の認証を要します。実行には、その checkout に `scripts/` の依存が入っている必要があります。
+打刻は `.agents/closed-loop/marks.sh` が hook / スキル / git フックから行い、ここのターゲットは読む側と送る側です。どれもホストで実行します。読むものにコンテナから届かないためです。打刻は Git の共通ディレクトリにあり、linked worktree の外です。トランスクリプトは利用者のホーム配下にあり、`gh` は利用者の認証を要します。送る側と週次のターゲットの実行には、その checkout に `scripts/` の依存が入っている必要があります。
 
 | コマンド | 説明 | 備考 |
 | --- | --- | --- |
-| `make closed-loop-report` | 打刻された開発の窓について、フェーズ区間と異常を報告します。 | ホスト上で `scripts/closed-loop` を実行します。 |
+| `make closed-loop-report` | 打刻された開発の窓について、フェーズ区間と異常を報告します。 | ホスト上で `scripts/agent/closed-loop` を実行します。 |
 | `make closed-loop-send` | 閉じたが未送出の窓を Feedback Issue へ送ります。 | ホスト上で `.agents/closed-loop/send.sh` を実行します。 |
 | `make closed-loop-send-dry` | 送出せず、送る内容だけを表示します。 | `send.sh --dry-run`。 |
 | `make closed-loop-weekly` | 期間内の Feedback Issue を集計し、そこから挙がる検討課題を並べます。既定の期間は JST で直近に完了した月曜から日曜で、`FROM=` / `TO=` で指定できます。 | ホスト実行。利用者の認証で `gh` を叩くためです。 |
@@ -576,24 +576,24 @@ make graphify-query Q="transaction boundary" GRAPH=graphify-out/shared/graph.jso
 
 | コマンド | 説明 | 補足 |
 | --- | --- | --- |
-| `make actions-lint` | ワークフロー定義を actionlint で lint し、全 composite action の `run:` スクリプトを shellcheck で検査し、pull request の起動条件を宣言と照合したうえで、node による 3 つの検査（PR コメントを投稿するジョブへの secret 混入、コメント本文の固定長フェンス、ジョブ打ち切り時の振る舞いが定義されているか）を実行します。 | 各段が 2 つの tool-runner に跨る唯一の lint グループ。actionlint と shellcheck ランナーは Go ツール、残りは node スクリプトのため、単一コンテナ内で 1 つの `-ci` を呼ぶのではなく `go_tool_runner` で `make actions-actionlint-ci` / `make actions-shellcheck-ci` / `make shell-lint-ci` / `make pr-checks-check`、`node_tool_runner` で `make actions-node-lint-ci` を呼び出します。node の 3 検査は 1 ターゲットに束ねてコンテナ起動 1 回に収めており、これは `md-lint` と同じ形です。 |
-| `make actions-comment-secret-lint` | PR コメント本文への secret 混入検査のみを実行します。 | `node_tool_runner` コンテナ内で `make actions-comment-secret-lint-ci` を呼び出します。 |
-| `make actions-comment-fence-lint` | PR コメント本文の固定長フェンス検査のみを実行します。 | `node_tool_runner` コンテナ内で `make actions-comment-fence-lint-ci` を呼び出します。 |
-| `make actions-cutoff-lint` | ジョブ打ち切り時の振る舞い検査のみを実行します。 | `node_tool_runner` コンテナ内で `make actions-cutoff-lint-ci` を呼び出します。 |
+| `make actions-lint` | ワークフロー定義を actionlint で lint し、全 composite action の `run:` スクリプトを shellcheck で検査し、pull request の起動条件を宣言と照合したうえで、workflow の 5 つの検査（PR コメントを投稿するジョブへの secret 混入、コメント本文の固定長フェンス、ジョブ打ち切り時の振る舞いが定義されているか、`setup-mise` の固定した値の整合、Ruleset の必須の検査が必ず起動するか）を実行します。 | 固定した版の actionlint と shellcheck を持つ `go_tool_runner` で `make actions-actionlint-ci` / `make actions-shellcheck-ci` / `make shell-lint-ci` / `make pr-checks-check` を呼び出し、`make actions-workflow-lint-ci` はホストで実行します。 |
+| `make actions-comment-secret-lint` | PR コメント本文への secret 混入検査のみを実行します。 | `make actions-comment-secret-lint-ci` と同じものをホストで実行します。 |
+| `make actions-comment-fence-lint` | PR コメント本文の固定長フェンス検査のみを実行します。 | `make actions-comment-fence-lint-ci` と同じものをホストで実行します。 |
+| `make actions-cutoff-lint` | ジョブ打ち切り時の振る舞い検査のみを実行します。 | `make actions-cutoff-lint-ci` と同じものをホストで実行します。 |
 | `make actions-shellcheck` | `.github/actions/**` の composite action から `runs.steps[].run` を抽出し、`bash` / `sh` のスクリプトを `shellcheck` で検査します。それ以外の shell のステップは skip として報告します（`scripts/actions-shellcheck`）。 | `go_tool_runner` コンテナ内で `make actions-shellcheck-ci` を呼び出します。`actionlint` は `.github/workflows` しか走査せず、`action.yaml` を直接渡すとワークフローとして解釈するため、その死角を埋めます。`run:` をブロック折り畳み（`>`）で書いた場合はエラーになります（リテラル `\|` で書いてください）。折り畳みは指摘の位置を写し戻す基準である改行を落とすためです。 |
 | `make shell-lint` | リポジトリ内のすべての `*.sh` を shellcheck で検査します。 | `go_tool_runner` コンテナ内で `make shell-lint-ci` を呼びます。 |
-| `make actions-mise-pin-lint` | `setup-mise` の版 / digest / キャッシュキーが互いに整合しているかを検査します。 | `node_tool_runner` コンテナ内で `make actions-mise-pin-lint-ci` を呼びます。 |
-| `make required-check-lint` | Ruleset の required context を報告する job と、それを起動する `pull_request` の条件を検査します。 | `node_tool_runner` コンテナ内で `make required-check-lint-ci` を呼びます。 |
-| `make actions-lint-ci` | actionlint、composite action の shellcheck、シェルの lint、pull request の起動条件の照合、束ねた node 検査をこの順で直接実行します。 | CI 用ターゲット。actionlint を先に置くのは意図的で、node 側の検査はワークフロー構造を桁で読むため、入力がそもそも YAML としてパースできることに依存します。 |
-| `make actions-node-lint-ci` | node の 3 検査（secret / フェンス / 打ち切り）を直接実行します。 | CI 用ターゲット。 |
+| `make actions-mise-pin-lint` | `setup-mise` の版 / digest / キャッシュキーが互いに整合しているかを検査します。 | `make actions-mise-pin-lint-ci` と同じものをホストで実行します。 |
+| `make required-check-lint` | Ruleset の required context を報告する job と、それを起動する `pull_request` の条件を検査します。 | `make required-check-lint-ci` と同じものをホストで実行します。 |
+| `make actions-lint-ci` | actionlint、composite action の shellcheck、シェルの lint、pull request の起動条件の照合、束ねた workflow の検査をこの順で直接実行します。 | CI 用ターゲット。actionlint を先に置くのは意図的で、workflow の検査はジョブ ID・キー・式の構文を書かれたまま受け取り、それが正しいかは `actionlint` が確かめるためです。 |
+| `make actions-workflow-lint-ci` | workflow の 5 つの検査（secret / フェンス / 打ち切り / mise の固定 / 必須の検査）を直接実行します。 | CI 用ターゲット。 |
 | `make actions-actionlint-ci` | `actionlint` を直接実行します。 | CI 用ターゲット。 |
 | `make actions-shellcheck-ci` | `scripts/actions-shellcheck` を直接実行します。 | CI 用ターゲット。 |
-| `make actions-comment-secret-lint-ci` | `upsert-pr-comment` を使うジョブに `GITHUB_TOKEN` 以外の secret が渡っていれば失敗します（`scripts/pr-comment-secret-lint/index.ts`）。 | CI 用ターゲット。規約の理由は [`.github/workflows/README.ja.md`](../.github/workflows/README.ja.md) を参照。 |
-| `make actions-comment-fence-lint-ci` | `run:` ブロックが PR コメント本文を固定長 Markdown フェンスで囲んでいる場合、または複製された `fence_for` の実装が食い違う場合に失敗します（`scripts/pr-comment-fence-lint/index.ts`）。 | CI 用ターゲット。規約の理由は [`.github/workflows/README.ja.md`](../.github/workflows/README.ja.md) を参照。 |
-| `make actions-cutoff-lint-ci` | ジョブに `timeout-minutes` が無い場合、または `upsert-pr-comment` を呼ぶステップの `if:` がキャンセルされたジョブから到達できない場合に失敗します（`scripts/actions-cutoff-lint/index.ts`）。 | CI 用ターゲット。規約の理由は [`.github/workflows/README.ja.md`](../.github/workflows/README.ja.md) を参照。 |
+| `make actions-comment-secret-lint-ci` | `upsert-pr-comment` を使うジョブに `GITHUB_TOKEN` 以外の secret が渡っていれば失敗します（`scripts/workflow/pr-comment-secret-lint`）。 | CI 用ターゲット。規約の理由は [`.github/workflows/README.ja.md`](../.github/workflows/README.ja.md) を参照。 |
+| `make actions-comment-fence-lint-ci` | `run:` ブロックが PR コメント本文を固定長 Markdown フェンスで囲んでいる場合、または複製された `fence_for` の実装が食い違う場合に失敗します（`scripts/workflow/pr-comment-fence-lint`）。 | CI 用ターゲット。規約の理由は [`.github/workflows/README.ja.md`](../.github/workflows/README.ja.md) を参照。 |
+| `make actions-cutoff-lint-ci` | ジョブに `timeout-minutes` が無い場合、または `upsert-pr-comment` を呼ぶステップの `if:` がキャンセルされたジョブから到達できない場合に失敗します（`scripts/workflow/actions-cutoff-lint`）。 | CI 用ターゲット。規約の理由は [`.github/workflows/README.ja.md`](../.github/workflows/README.ja.md) を参照。 |
 | `make shell-lint-ci` | `go run ./scripts/shell-lint` を直接実行します。 | CI 用ターゲット |
-| `make actions-mise-pin-lint-ci` | `tsx scripts/actions-mise-pin-lint` を直接実行します。 | CI 用ターゲット |
-| `make required-check-lint-ci` | `tsx scripts/required-check-lint` を直接実行します。 | CI 用ターゲット |
+| `make actions-mise-pin-lint-ci` | `go run ./scripts/workflow/actions-mise-pin-lint` を直接実行します。 | CI 用ターゲット |
+| `make required-check-lint-ci` | `go run ./scripts/workflow/required-check-lint` を直接実行します。 | CI 用ターゲット |
 | `make pin-actions-resolve` | 各 `uses:` のタグを commit SHA に解決し `.github/actions-pin.toml` lockfile を更新します。 | `PIN_ACTIONS_MIN_AGE_DAYS`（既定 14・0 で無効）より新しい解決先を quarantine。`PIN_ACTIONS_ONLY` はカンマ区切りの `owner/repo@tag` だけを解決してその他の既存 pin を維持し、apply にも同じ対象限定を適用します。`PIN_ACTIONS_EXPECT` は選択対象すべての正確な SHA を照合します。`PIN_ACTIONS_ALLOW_FRESH` にはカンマ区切りで正確な `owner/repo@tag=<40-hex-sha>` の例外を指定できます。 |
 | `make pin-actions-apply` | lockfile を元に `uses:` を `@<sha> # <tag>` へ固定します。 | なし |
 | `make pin-actions-check` | `uses:` が lockfile 通り固定済みか検証します（書き換えなし）。 | CI / pre-push ゲート。 |
