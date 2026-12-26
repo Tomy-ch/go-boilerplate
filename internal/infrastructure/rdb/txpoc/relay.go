@@ -311,19 +311,24 @@ func (p *pump) clientToServer() {
 		}
 	}()
 	for {
-		var f clientFrame
-		select {
-		case f = <-frames:
-		case <-gone:
-			select {
-			case f = <-frames:
-			default:
-				return
-			}
-		}
-		if !p.forward(f, gone) {
+		f, ok := nextFrame(frames, gone)
+		if !ok || !p.forward(f, gone) {
 			return
 		}
+	}
+}
+
+func nextFrame(frames <-chan clientFrame, gone <-chan struct{}) (clientFrame, bool) {
+	select {
+	case f := <-frames:
+		return f, true
+	case <-gone:
+	}
+	select {
+	case f := <-frames:
+		return f, true
+	default:
+		return clientFrame{}, false
 	}
 }
 
