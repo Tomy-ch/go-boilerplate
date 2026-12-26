@@ -477,15 +477,19 @@ docker compose up -d database
 # 削除内容のプレビュー（変更は行いません）
 DRY_RUN=1 make setup-remove-sample-api
 
-# サンプル削除（ファイル削除＋マーカー除去 → DB の再構築 → gen-api → gen-query
-# → tidy-lib → fix → lint → 撤去の検証）
+# サンプル削除（ファイル削除＋マーカー除去 → gen-api → gen-query → fix → lint）
 make setup-remove-sample-api
+
+# サンプル削除後のマイグレーション集合で DB を再構築しスキーマを再ダンプ
+# （削除済みの users テーブルが models.gen.go に残らないようにする）
+make db-init-local db-init-test
+make gen-query
 ```
 
 補足:
 
 - core の `idempotency_keys`（マイグレーション `000001`）と `outbox`（`000002`）は**残します**。それ以外のマイグレーションは、`prefecture` を含めて所属するサンプルと一緒に消えます。
-- `gen-query` は**ライブ** DB の `pg_dump` から Go モデルを再生成します。コマンドは先に、サンプル削除後のマイグレーション集合でローカルとテストの DB を作り直すので、削除済みの `users` テーブルは `models.gen.go` に残りません。**この 2 つの DB の中身はすべて消えます。**
+- `gen-query` は**ライブ** DB の `pg_dump` から Go モデルを再生成します。上記の DB 再構築を省くと、残存する `users` テーブルが再ダンプされ `models.gen.go` に古い `Users` 型が再生成されます。再構築＋再 `gen-query` が実際に型を消す手順です。
 - 共有生成物（`*.gen.go` / `openapi.gen.yaml` など）は再生成で更新されます。Pages は公開対象のチェックアウトから DB レポートとポータルを生成します。コードグラフ（`graphify-out/**`）はサンプル撤去では更新されません。
 - サンプルは複数のフルスタックドメインからなり、それぞれが `manifest.go` の 1 ブロックとして宣言されています。拡張したら該当ブロックへ新しいパスを追記し、共有ファイル内に混在するサンプル行を `// sample-api:begin` … `// sample-api:end`（行末なら `// sample-api:line`、mermaid フェンス内は `%%`、Markdown 散文は `<!-- -->`）で囲んでください。同じコマンドで自動的に削除対象に含まれます。
 
