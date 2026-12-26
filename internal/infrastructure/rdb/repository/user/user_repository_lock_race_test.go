@@ -318,12 +318,14 @@ func Test_purgeByIDsLocksCartsInIDOrder(t *testing.T) {
 	db := driver.New(ctx, testDB)
 
 	const (
-		smallerCartID = "eeeeeeee-4444-4000-8000-0000000000f1"
-		largerCartID  = "eeeeeeee-4444-4000-8000-0000000000f2"
+		smallestCartID = "eeeeeeee-4444-4000-8000-0000000000f1"
+		middleCartID   = "eeeeeeee-4444-4000-8000-0000000000f2"
+		largestCartID  = "eeeeeeee-4444-4000-8000-0000000000f3"
 	)
 	firstID := createRaceUser(ctx, t, testDB, repo, "race-purge-user-1", "race.purge1@example.com")
 	secondID := createRaceUser(ctx, t, testDB, repo, "race-purge-user-2", "race.purge2@example.com")
-	ids := []uuid.UUID{firstID, secondID}
+	thirdID := createRaceUser(ctx, t, testDB, repo, "race-purge-user-3", "race.purge3@example.com")
+	ids := []uuid.UUID{firstID, secondID, thirdID}
 	t.Cleanup(func() {
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.WithoutCancel(ctx), raceTestTimeout)
 		defer cleanupCancel()
@@ -332,10 +334,13 @@ func Test_purgeByIDsLocksCartsInIDOrder(t *testing.T) {
 	})
 	_, err := db.Exec(ctx, "UPDATE users SET deleted_at = NOW() WHERE id = ANY($1)", ids)
 	require.NoError(t, err)
+	// 最小の ID を真ん中に置く。SQL が並べ替えないと、どちらの端から読んでも、大きい ID が先にロックされる。
 	_, err = db.Exec(ctx,
 		"INSERT INTO carts (id, user_id, expires_at) VALUES "+
-			"($1, $2, NOW() + INTERVAL '30 days'), ($3, $4, NOW() + INTERVAL '30 days')",
-		largerCartID, firstID, smallerCartID, secondID,
+			"($1, $2, NOW() + INTERVAL '30 days'), "+
+			"($3, $4, NOW() + INTERVAL '30 days'), "+
+			"($5, $6, NOW() + INTERVAL '30 days')",
+		middleCartID, firstID, smallestCartID, secondID, largestCartID, thirdID,
 	)
 	require.NoError(t, err)
 
@@ -346,13 +351,17 @@ func Test_purgeByIDsLocksCartsInIDOrder(t *testing.T) {
 	var purged int64
 	holderErr, purgeErr := runWhileHolderHolds(ctx, t, testDB,
 		func(txCtx context.Context) error {
-			return lockCart(txCtx, "SELECT id FROM carts WHERE id = $1 FOR UPDATE", smallerCartID)
+			return lockCart(txCtx, "SELECT id FROM carts WHERE id = $1 FOR UPDATE", smallestCartID)
 		},
 		func(txCtx context.Context) error {
-			return lockCart(txCtx, "SELECT id FROM carts WHERE id = $1 FOR UPDATE NOWAIT", largerCartID)
+			const query = "SELECT id FROM carts WHERE id = $1 FOR UPDATE NOWAIT"
+			if err := lockCart(txCtx, query, middleCartID); err != nil {
+				return err
+			}
+			return lockCart(txCtx, query, largestCartID)
 		},
 		func(txCtx context.Context) error {
-			// 索引を使わない計画に固定すると、SQL が並べ替えないときは挿入順、つまり大きい ID から先にロックされる。
+			// 索引の順に読む計画だと、SQL が並べ替えなくても ID の順になり得るため、使わせない。
 			for _, name := range []string{
 				"enable_indexscan", "enable_indexonlyscan", "enable_bitmapscan", "enable_mergejoin",
 			} {
@@ -366,7 +375,7 @@ func Test_purgeByIDsLocksCartsInIDOrder(t *testing.T) {
 		},
 	)
 
-	require.NoError(t, holderErr, "小さい ID のカートを待つ間に、大きい ID のカートをロックしている")
+	require.NoError(t, holderErr, "最小の ID のカートを待つ間に、大きい ID のカートをロックしている")
 	require.NoError(t, purgeErr)
-	assert.Equal(t, int64(2), purged)
+	assert.Equal(t, int64(3), purged)
 }
