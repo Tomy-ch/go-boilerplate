@@ -38,8 +38,8 @@ func backendPID(ctx context.Context, t *testing.T, db driver.DBTX) int {
 }
 
 // contendAdvisoryLock は、holder に key のロックを取らせ、waiter に同じロックを待たせます。
-// 返すチャネルは waiter が待ち終えると閉じます。waiter の待ちは、テストの終わりに holder を
-// ロールバックして終わらせます。
+// 返すチャネルは waiter が待ち終えると閉じます。後始末では holder をロールバックし、
+// waiter が待ち終えるまで待ちます。
 func contendAdvisoryLock(ctx context.Context, t *testing.T, holder, waiter pgx.Tx, key int64) <-chan struct{} {
 	t.Helper()
 
@@ -141,9 +141,17 @@ func TestWaitUntilBlocked(t *testing.T) {
 			defer cancel()
 			holder, waiter := beginForLockWait(ctx, t, db), beginForLockWait(ctx, t, db)
 			idle := beginForLockWait(ctx, t, db)
-			waiterPID := make(chan int, 2)
-			waiterPID <- backendPID(ctx, t, idle)
-			waiterPID <- backendPID(ctx, t, waiter)
+			pids := []int{backendPID(ctx, t, idle), backendPID(ctx, t, waiter)}
+			waiterPID := make(chan int)
+			go func() {
+				for _, pid := range pids {
+					select {
+					case waiterPID <- pid:
+					case <-ctx.Done():
+						return
+					}
+				}
+			}()
 			waiterEnd := contendAdvisoryLock(ctx, t, holder, waiter, switchedKey)
 
 			require.NoError(t, WaitUntilBlocked(ctx, holder, waiterPID, waiterEnd))

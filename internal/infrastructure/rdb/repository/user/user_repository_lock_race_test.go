@@ -185,6 +185,23 @@ func Test_lockByIDSerializesConcurrentUserWrites(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("先行役が書き込む前でも、後続役のLockByIDは待たされる", func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithTimeout(context.Background(), raceTestTimeout)
+			defer cancel()
+			id := createRaceUser(ctx, t, testDB, repo, "race-exclusive", "race.exclusive@example.com")
+
+			firstErr, secondErr := runWhileHolderLocks(ctx, t, testDB, lockRepo, id,
+				func(context.Context, *user.User) error { return nil },
+				func(txCtx context.Context) error {
+					_, err := lockRepo.LockByID(txCtx, id)
+					return err
+				},
+			)
+			require.NoError(t, firstErr)
+			require.NoError(t, secondErr)
+		})
+
 		t.Run("別々の項目を同時に更新した場合、両方の変更が残る", func(t *testing.T) {
 			t.Parallel()
 			ctx, cancel := context.WithTimeout(context.Background(), raceTestTimeout)

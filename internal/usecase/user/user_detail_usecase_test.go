@@ -87,6 +87,20 @@ func newMarkedTxManager(ctrl *gomock.Controller) (*mock_tx.MockManager, gomock.M
 	return m, gomock.Cond(func(ctx context.Context) bool { return ctx.Value(txMarkKey{}) != nil })
 }
 
+func profileOf(u *user.User) user.Profile {
+	return user.Profile{
+		FirstName:    u.FirstName(),
+		LastName:     u.LastName(),
+		Email:        u.Email(),
+		Phone:        u.Phone(),
+		PrefectureID: u.PrefectureID(),
+		City:         u.City(),
+		Street:       u.Street(),
+		Building:     u.Building(),
+		PostalCode:   u.PostalCode(),
+	}
+}
+
 func newUpdateDTO(prefName string) *UpdateProfileParams {
 	return &UpdateProfileParams{
 		FirstName: "Jane", LastName: "Smith", Email: "jane@example.com", Phone: "0987654321",
@@ -233,7 +247,7 @@ func Test_usecase_UpdateUser(t *testing.T) {
 		t.Run("ユーザー行をロックした後の時刻で更新する", func(t *testing.T) {
 			t.Parallel()
 			ctrl := gomock.NewController(t)
-			u := newActiveUser(t, id, prefID, now)
+			u := newActiveUser(t, id, uuidtestkit.NewTestFromSalt(t, "previous-prefecture"), now)
 			lockedAt := now.Add(time.Minute)
 			dto := newUpdateDTO(prefName)
 			dto.Building = nil
@@ -261,10 +275,17 @@ func Test_usecase_UpdateUser(t *testing.T) {
 			_, err := uc.UpdateUser(ctx, authn, id, dto)
 			require.NoError(t, err)
 			assert.Equal(t, lockedAt, saved.UpdatedAt())
-			assert.Equal(t, "Jane", saved.FirstName())
-			assert.Equal(t, "Smith", saved.LastName())
-			assert.Equal(t, "Minato", saved.City())
-			assert.Nil(t, saved.Building())
+			assert.Equal(t, user.Profile{
+				FirstName:    dto.FirstName,
+				LastName:     dto.LastName,
+				Email:        dto.Email,
+				Phone:        dto.Phone,
+				PrefectureID: prefID,
+				City:         dto.City,
+				Street:       dto.Street,
+				Building:     nil,
+				PostalCode:   dto.PostalCode,
+			}, profileOf(&saved))
 		})
 	})
 
@@ -435,6 +456,8 @@ func Test_usecase_UpdateUserPartially(t *testing.T) {
 			ctrl := gomock.NewController(t)
 			u := newActiveUser(t, id, prefID, now)
 			lockedAt := now.Add(time.Minute)
+			expected := profileOf(u)
+			expected.LastName = "OnlyLast"
 
 			markedTx, inTx := newMarkedTxManager(ctrl)
 			clock := mock_clock.NewMockClock(ctrl)
@@ -459,10 +482,7 @@ func Test_usecase_UpdateUserPartially(t *testing.T) {
 			_, err := uc.UpdateUserPartially(ctx, authn, id, &PatchParamsDTO{LastName: new("OnlyLast")})
 			require.NoError(t, err)
 			assert.Equal(t, lockedAt, saved.UpdatedAt())
-			assert.Equal(t, "OnlyLast", saved.LastName())
-			assert.Equal(t, "John", saved.FirstName())
-			require.NotNil(t, saved.Building())
-			assert.Equal(t, "Building A", *saved.Building())
+			assert.Equal(t, expected, profileOf(&saved))
 		})
 	})
 
