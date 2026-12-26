@@ -140,9 +140,9 @@ If no layers detected (changed-files mode with no Go changes) → exit cleanly w
 
 ## Step 2. Take a lint result if one already exists
 
-Do not run lint as a step of this skill: `AGENTS.md`, *Recommended Commands*, says when a local run is worth it. The layer boundaries that lint enforces (`depguard`, `forbidigo`) are decided by CI.
+Do not run lint as a step of this skill: `AGENTS.md`, *Recommended Commands*, says when to run it locally. The layer boundaries that lint enforces (`depguard`, `forbidigo`) are decided by CI.
 
-If a lint result for this same code already exists (the caller hands one over, or it was run earlier in this session), pass its path to the auditors as `lintOutput`. If none exists, omit `lintOutput` and report lint as 未確認. Never report a missing result as OK. If the result shows that lint itself did not complete, treat it as missing and say so.
+If a lint result for this same code already exists (the caller hands one over, or it was run earlier in this session), pass its path to the auditors as `lintOutput`. If none exists, omit `lintOutput` and report lint as 未確認. Never report a missing result as OK. Treat a result as missing, and say so, when the code changed after it was taken, when it is empty or unreadable, when it comes from `make go-lint-fast`, or when lint itself did not complete.
 
 ## Step 3. Fan Out Auditor Subagents IN PARALLEL
 

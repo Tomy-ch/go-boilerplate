@@ -217,7 +217,7 @@ If the test file already exists, do not rewrite it — append the new `TestXxx` 
 
 ## Step 6. Verify
 
-Do not run tests or lint as a step of this skill: `AGENTS.md`, *Recommended Commands*, says when a local run is worth it, and `/commit` applies the formatting. CI decides whether the tests pass and what they cover.
+Do not run tests or lint as a step of this skill: `AGENTS.md`, *Recommended Commands*, says when to run them locally. Formatting is left to `/commit` and CI. CI decides whether the tests pass and measures what they cover.
 
 1. **Read the subject against the new tests.** Every branch needs a case that asserts its distinctive outcome, and the package's coverage must not drop below its prior level or the 90 % project threshold for new / modified packages (`docs/testing-conventions.md`).
 2. **Mutation-check the regression-critical cases by reading.** For any case written to lock in a specific behavior or guard a known / just-fixed bug (not generic coverage cases), name the change to the **subject** that would bring the regression back (flip the condition, drop the guard, swap the field / arg), and the assertion that would then **FAIL**. If no assertion would, the test protects nothing — strengthen it until one does. This is the difference between a real regression test and a tautology; do it on the regression-critical cases, not every case. Only when reading does not settle it, inject the change, run that one test, and revert the change.

@@ -220,7 +220,7 @@ After each file edit, verify the edit landed (the `Edit` tool reports success or
 
 ## Step 4. Verify
 
-Do not run tests or lint as a step of this skill: `AGENTS.md`, *Recommended Commands*, says when a local run is worth it, and `/commit` applies the formatting. CI decides whether the tests pass and what they cover.
+Do not run tests or lint as a step of this skill: `AGENTS.md`, *Recommended Commands*, says when to run them locally. Formatting is left to `/commit` and CI. CI decides whether the tests pass and measures what they cover.
 
 If a test you ran locally fails, surface the failure and stop. Do NOT roll back the edits; the user decides whether to fix forward.
 

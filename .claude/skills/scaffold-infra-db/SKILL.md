@@ -166,7 +166,7 @@ Test file conventions:
 
 ## Step 6. Verify
 
-Do not run tests or lint as a step of this skill: `AGENTS.md`, *Recommended Commands*, says when a local run is worth it, and `/commit` applies the formatting. CI decides whether the tests pass and what they cover.
+Do not run tests or lint as a step of this skill: `AGENTS.md`, *Recommended Commands*, says when to run them locally. Formatting is left to `/commit` and CI. CI decides whether the tests pass and measures what they cover.
 
 Infra layer targets ≥85%. Read the mapped methods against their tests, and add a test for any path they miss. If a test you ran locally fails: TODO + FB; no auto-rollback.
 

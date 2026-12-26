@@ -118,7 +118,7 @@ Agent ツール（`subagent_type: general-purpose`）で、書き込み前に HT
 
 ## Step 6. 検証
 
-テストと lint は、この skill の手順としては走らせない。手元で走らせてよい場合は `AGENTS.md` の「推奨コマンド」が決め、フォーマットは `/commit` が当てる。テストの合否とカバレッジは CI が決める。
+テストと lint は、この skill の手順としては走らせない。手元で走らせてよい場合は `AGENTS.md` の「推奨コマンド」が決める。フォーマットは `/commit` と CI に任せる。テストの合否は CI が決め、カバレッジも CI が測る。
 
 > **環境に関する注記:** 手元で `make go-test` を走らせる場合は、同一実行内の DB 依存スイートのために開発環境が起動している必要がある。**生 `docker compose` ではなく専用 make ターゲット**で起動する（`make serve` → **`make db-init`**。local/test 両 DB を migrate **かつ seed** する。スイートは seed 前提のため、`db-*-migrate-up` 単体では不十分）。手元で走らせたターゲットがツールのバージョン不整合（例: `golangci-lint` の v1/v2 config エラー）で失敗した場合は、`PATH` の手動書き換えではなく `make install-tools` で揃えてから再実行する（`mise.toml` 変更時は先に `make sync-versions`）。
 
@@ -128,7 +128,7 @@ Agent ツール（`subagent_type: general-purpose`）で、書き込み前に HT
 
 ```text
 <Feature> の HTTP 境界 integration テストを internal/integration/<feature>_test.go に生成しました。
-<N> 件の subtest。テストと lint は手元で走らせていません。合否 は CI で確かめます。
+<N> 件の subtest。テストと lint は手元で走らせていません。合否は CI で確かめます。
 ```
 
 手元で一部を走らせたときは、テストと lint の文を、走らせた範囲と結果に置き換える。

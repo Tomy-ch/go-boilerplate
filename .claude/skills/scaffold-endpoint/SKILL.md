@@ -182,7 +182,7 @@ Each layer is confirmed with the user, so the human stays in the loop on the jud
 
 ### Phase 7. Integration Verification (runtime curl + o11y)
 
-Do not run tests or lint as a step of this skill: `AGENTS.md`, *Recommended Commands*, says when a local run is worth it, and `/commit` applies the formatting. If you do need a local result, this is the one point to take it: after all 4 child skills have finished, once, over the packages this scaffold touched. If it fails, surface the failure with TODO + FB and stop. CI decides whether the tests pass and what they cover.
+Do not run tests or lint as a step of this skill: `AGENTS.md`, *Recommended Commands*, says when to run them locally. Formatting is left to `/commit` and CI. If you do need a local result, this is the one point to take it: after all 4 child skills have finished, once, over the packages this scaffold touched. If it fails, surface the failure with TODO + FB and stop. CI decides whether the tests pass and measures what they cover.
 
 After all 4 child skills succeed, run the **runtime verification (curl + o11y)**. `make go-test` uses **mocked usecases/repositories**, so it does NOT construct the real Fx graph, run the HTTP middleware (auth / OpenAPI validation), or touch the DB. A whole class of bugs only surfaces at runtime: a missing `security:` declaration (endpoint reachable without auth), an unregistered/mis-wired `BindHandler`, a DI provider mismatch, or a SQL filter that behaves differently against a real DB. **This is the correct place to curl** — all layers + DI now exist. Per-layer skills cannot do this (their lower layers / DI may be absent, so the app would not even boot).
 

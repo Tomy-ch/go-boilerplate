@@ -44,7 +44,7 @@ Empty scope → say so and return cleanly.
 
 ## Step 2. Lint Result
 
-Never run `make go-lint` yourself. If the orchestrator supplied `lintOutput`, filter it to `internal/domain/` paths and record depguard / forbidigo / gosec findings as `violation`. If it was not supplied, or it shows that lint itself did not complete, write `[lint] 未確認（CI が判定）` in the output. Do not count that as 0 件.
+Never run `make go-lint` yourself. If the orchestrator supplied `lintOutput`, filter it to `internal/domain/` paths and record depguard / forbidigo / gosec findings as `violation`. If it was not supplied, is empty or unreadable, or shows that lint itself did not complete, write `[lint] 未確認（CI が判定）` in the output. Do not count that as 0 件.
 
 ## Step 3. Semantic Checks
 

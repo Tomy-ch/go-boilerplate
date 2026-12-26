@@ -124,7 +124,7 @@ Write `internal/integration/<feature>_test.go`:
 
 ## Step 6. Verify
 
-Do not run tests or lint as a step of this skill: `AGENTS.md`, *Recommended Commands*, says when a local run is worth it, and `/commit` applies the formatting. CI decides whether the tests pass and what they cover.
+Do not run tests or lint as a step of this skill: `AGENTS.md`, *Recommended Commands*, says when to run them locally. Formatting is left to `/commit` and CI. CI decides whether the tests pass and measures what they cover.
 
 > **Environment note:** if you do run `make go-test` locally, it requires the dev environment to be running for the DB-backed suites in the same run; bring it up with the dedicated make targets (`make serve` → **`make db-init`**, which migrates **and seeds** both local & test DBs — seed data is assumed by the suite), **not raw `docker compose`** and not a bare `db-*-migrate-up`. If a local target fails on a tool version mismatch (e.g. `golangci-lint` v1/v2 config error), realign with `make install-tools` (`make sync-versions` first if `mise.toml` changed) rather than hand-editing `PATH`.
 
@@ -134,7 +134,7 @@ If a test you ran locally fails: surface the failing test output + leave a `// T
 
 ```text
 <Feature> の HTTP 境界 integration テストを internal/integration/<feature>_test.go に生成しました。
-<N> 件の subtest。テストと lint は手元で走らせていません。合否 は CI で確かめます。
+<N> 件の subtest。テストと lint は手元で走らせていません。合否は CI で確かめます。
 ```
 
 If you did run some of them locally, replace the sentence about tests and lint with the scope you ran and its result.

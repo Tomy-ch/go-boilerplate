@@ -539,8 +539,8 @@ nothing drifted, say so in one line and move on.
 
 ## Step 6 — Local gates
 
-Run tests and lint here only when `AGENTS.md`, *Recommended Commands*, says a local run is worth it. CI runs every
-check in any case. **Say in the PR which ones were not run locally**: silence reads as "verified".
+Whether to run tests and lint here is decided by `AGENTS.md`, *Recommended Commands*. CI runs every check in
+any case. **Say in the PR which ones were not run locally**: silence reads as "verified".
 
 Runtime verification is deliberately *not* here. It belongs after the PR exists (Step 8), so CI runs
 in parallel with it instead of after it.

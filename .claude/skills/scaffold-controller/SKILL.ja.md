@@ -157,7 +157,7 @@ Agent tool を起動して controller 層 test 観点を実装前に列挙:
 
 ## Step 6. 検証
 
-テストと lint は、この skill の手順としては走らせない。手元で走らせてよい場合は `AGENTS.md` の「推奨コマンド」が決め、フォーマットは `/commit` が当てる。テストの合否とカバレッジは CI が決める。
+テストと lint は、この skill の手順としては走らせない。手元で走らせてよい場合は `AGENTS.md` の「推奨コマンド」が決める。フォーマットは `/commit` と CI に任せる。テストの合否は CI が決め、カバレッジも CI が測る。
 
 handler test の目標は 100%（project 規約）。handler をテストと突き合わせて読み、漏れている経路にテストを足す。手元で走らせたテストが失敗したときは surface + TODO + FB。
 
