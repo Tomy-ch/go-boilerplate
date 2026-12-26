@@ -9,15 +9,18 @@ import (
 	"io"
 	"io/fs"
 	"log"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"go-boilerplate/pkg/xerrors"
 	"go-boilerplate/scripts/lib/reporoot"
 	"go-boilerplate/scripts/setup/lib/cliargs"
 	"go-boilerplate/scripts/setup/lib/files"
 	"go-boilerplate/scripts/setup/lib/gitcommit"
+	"go-boilerplate/scripts/setup/lib/markerbaseline"
 	"go-boilerplate/scripts/setup/lib/workflowdecl"
 )
 
@@ -116,6 +119,11 @@ func (r *remover) remove(ctx context.Context, target scanner) (bool, error) {
 		return false, nil
 	}
 
+	baseline, err := r.prunedBaseline(target.paths)
+	if err != nil {
+		return false, err
+	}
+
 	touched, err := files.Remove(r.root, target.paths, r.dryRun)
 	if err != nil {
 		return false, err
@@ -128,7 +136,52 @@ func (r *remover) remove(ctx context.Context, target scanner) (bool, error) {
 		return false, err
 	}
 
-	return true, r.commit(ctx, append(touched, changed...), target.commitSubject)
+	touched = append(touched, changed...)
+
+	if baseline != nil {
+		touched = append(touched, markerbaseline.File)
+
+		if err := r.writeBaseline(baseline); err != nil {
+			return false, err
+		}
+	}
+
+	return true, r.commit(ctx, touched, target.commitSubject)
+}
+
+// prunedBaseline は、印の行数の基準値から、paths とその下の項目だけを除いて返す。
+// ほかの食い違いは、照合が見つけられるように残す。基準値が無いか、除く項目が無ければ nil を返す。
+func (r *remover) prunedBaseline(paths []string) (markerbaseline.Baseline, error) {
+	name := filepath.Join(r.root, filepath.FromSlash(markerbaseline.File))
+
+	baseline, err := markerbaseline.Read(name)
+	if xerrors.Is(err, fs.ErrNotExist) {
+		return nil, nil //nolint:nilnil // 直すものが無いことを表す
+	}
+
+	if err != nil {
+		return nil, err
+	}
+
+	before := len(baseline)
+
+	maps.DeleteFunc(baseline, func(rel string, _ int) bool {
+		return slices.ContainsFunc(paths, func(gone string) bool { return rel == gone || strings.HasPrefix(rel, gone+"/") })
+	})
+
+	if len(baseline) == before {
+		return nil, nil //nolint:nilnil // 直すものが無いことを表す
+	}
+
+	return baseline, files.EnsureWritable(name)
+}
+
+func (r *remover) writeBaseline(baseline markerbaseline.Baseline) error {
+	if r.dryRun {
+		return nil
+	}
+
+	return markerbaseline.Write(filepath.Join(r.root, filepath.FromSlash(markerbaseline.File)), baseline)
 }
 
 // edit は、残るファイルから target の宣言を取り除き、変わったファイルを返す。

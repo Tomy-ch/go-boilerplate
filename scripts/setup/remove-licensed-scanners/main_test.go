@@ -15,6 +15,7 @@ import (
 	"go-boilerplate/scripts/setup/lib/cliargs"
 	"go-boilerplate/scripts/setup/lib/files"
 	"go-boilerplate/scripts/setup/lib/gitcommit"
+	"go-boilerplate/scripts/setup/lib/markerbaseline"
 )
 
 const (
@@ -312,6 +313,25 @@ func Test_remover_remove(t *testing.T) {
 				"  → コミット予定: CI: Alpha を撤去する\n", output.String())
 		})
 
+		t.Run("消したファイルの項目を基準値から除き、同じコミットに入れる", func(t *testing.T) {
+			t.Parallel()
+
+			root := newRepository(t)
+			write(t, root, markerbaseline.File, `{"alpha.properties": 1, "docs/guide.md": 2}`)
+			git(t, root, "add", "-A")
+			git(t, root, "commit", "--quiet", "-m", "Chore: 基準値")
+
+			target, _ := newRemover(root, false)
+
+			done, err := target.remove(t.Context(), products()[0])
+
+			require.NoError(t, err)
+			assert.True(t, done)
+			assert.JSONEq(t, `{"docs/guide.md": 2}`, read(t, root, markerbaseline.File))
+			assert.Contains(t, strings.Split(git(t, root, "show", "--name-only", "--format="), "\n"), markerbaseline.File)
+			assert.Empty(t, git(t, root, "status", "--porcelain"))
+		})
+
 		t.Run("目印のファイルが無ければ、残りのパスにも触れない", func(t *testing.T) {
 			t.Parallel()
 
@@ -341,6 +361,20 @@ func Test_remover_remove(t *testing.T) {
 			require.ErrorContains(t, err, "alpha.properties/child の有無を確かめられません")
 		})
 
+		t.Run("基準値が壊れていれば、何も消さずに失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			root := newRepository(t)
+			write(t, root, markerbaseline.File, "[]")
+
+			target, _ := newRemover(root, false)
+
+			_, err := target.remove(t.Context(), products()[0])
+
+			require.ErrorIs(t, err, markerbaseline.ErrShape)
+			assert.FileExists(t, filepath.Join(root, filepath.FromSlash(alphaWorkflow)))
+		})
+
 		t.Run("リポジトリの外を指すパスは、消さずに失敗する", func(t *testing.T) {
 			t.Parallel()
 
@@ -349,6 +383,110 @@ func Test_remover_remove(t *testing.T) {
 			_, err := target.remove(t.Context(), scanner{presenceMarker: alphaWorkflow, paths: []string{"../outside"}})
 
 			require.ErrorIs(t, err, files.ErrOutsideRoot)
+		})
+	})
+}
+
+func Test_remover_prunedBaseline(t *testing.T) {
+	t.Parallel()
+
+	paths := []string{"alpha.properties", "tools/alpha"}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("消すパスとその下の項目だけを除き、名前が途中まで同じものと、ほかの食い違いは残す", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			write(t, root, markerbaseline.File, `{"alpha.properties": 1, "tools/alpha/a.go": 2, "tools/alphabet.go": 3, "absent.md": 4}`)
+
+			target, _ := newRemover(root, false)
+
+			baseline, err := target.prunedBaseline(paths)
+
+			require.NoError(t, err)
+			assert.Equal(t, markerbaseline.Baseline{"tools/alphabet.go": 3, "absent.md": 4}, baseline)
+		})
+
+		t.Run("除いた後に項目が残らなくても、書き直すものとして返す", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			write(t, root, markerbaseline.File, `{"alpha.properties": 1}`)
+
+			target, _ := newRemover(root, false)
+
+			baseline, err := target.prunedBaseline(paths)
+
+			require.NoError(t, err)
+			assert.Equal(t, markerbaseline.Baseline{}, baseline)
+		})
+
+		t.Run("基準値が無いか、除く項目が無ければ、何も返さない", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			target, _ := newRemover(root, false)
+
+			baseline, err := target.prunedBaseline(paths)
+			require.NoError(t, err)
+			assert.Nil(t, baseline)
+
+			write(t, root, markerbaseline.File, `{"kept.md": 1}`)
+
+			baseline, err = target.prunedBaseline(paths)
+			require.NoError(t, err)
+			assert.Nil(t, baseline)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("壊れていれば失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			write(t, root, markerbaseline.File, "[]")
+
+			target, _ := newRemover(root, false)
+
+			_, err := target.prunedBaseline(paths)
+
+			require.ErrorIs(t, err, markerbaseline.ErrShape)
+		})
+	})
+}
+
+func Test_remover_writeBaseline(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("dry-run では書かない", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			write(t, root, markerbaseline.File, `{"a.md": 1}`)
+
+			target, _ := newRemover(root, true)
+
+			require.NoError(t, target.writeBaseline(markerbaseline.Baseline{"b.md": 2}))
+			assert.JSONEq(t, `{"a.md": 1}`, read(t, root, markerbaseline.File))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("書き込めなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			target, _ := newRemover(t.TempDir(), false)
+
+			require.ErrorContains(t, target.writeBaseline(markerbaseline.Baseline{}), "基準値を書き込めません")
 		})
 	})
 }
