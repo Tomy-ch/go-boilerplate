@@ -120,7 +120,7 @@ var (
 		`^([A-Za-z0-9][A-Za-z0-9._\-]*(?:\[[^\]]*\])?)\s*==\s*([A-Za-z0-9][A-Za-z0-9.\-+!]*)`,
 	)
 	// goVersionRe は、Go のモジュールの版（`v1.2.3`、`v1.2.3-rc.1`）の全体に一致する。
-	goVersionRe = regexp.MustCompile(`^v\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.\-+]+)?$`)
+	goVersionRe = regexp.MustCompile(`^v\d+\.\d+\.\d+(?:[-+][0-9A-Za-z\-]+(?:[.+][0-9A-Za-z\-]+)*)?$`)
 	// pyNameSepRe は PyPI の名前正規化（`-` `_` `.` の連続を `-` 1 つへ寄せる / PEP 503）。
 	pyNameSepRe = regexp.MustCompile(`[-_.]+`)
 	// bypassLineRe は `"key@version" = { expires = ..., issue = ..., reason = "..." }` を読む。
@@ -380,9 +380,11 @@ func parsePyRequirements(content []byte) ([]tool, error) {
 		}
 		m := pyDeclarationRe.FindStringSubmatch(trimmed)
 		if m == nil {
-			unreadable = cmp.Or(unreadable, xerrors.Wrap(errUnreadableLine, fmt.Sprintf(
-				"%d 行目: %q（宣言は <name>==<version> の形で、版を 1 つに決めて書いてください。環境マーカーは扱えません。; から後ろを消してください）", lineNo, trimmed,
-			)))
+			hint := "宣言は <name>==<version> の形で、版を 1 つに決めて書いてください"
+			if strings.Contains(trimmed, ";") {
+				hint = "環境マーカーは扱えません。; から後ろを消してください"
+			}
+			unreadable = cmp.Or(unreadable, xerrors.Wrap(errUnreadableLine, fmt.Sprintf("%d 行目: %q（%s）", lineNo, trimmed, hint)))
 			continue
 		}
 		tools = append(tools, tool{key: "pypi:" + m[1], version: m[2]})

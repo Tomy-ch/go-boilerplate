@@ -454,6 +454,7 @@ func Test_parsePyRequirements(t *testing.T) {
 			got, err := parsePyRequirements([]byte("# 直接宣言\nsqlfluff>=4.0\ngraphifyy==0.9.25\nnetworkx>=3\n"))
 			require.ErrorIs(t, err, errUnreadableLine)
 			assert.Contains(t, err.Error(), `2 行目: "sqlfluff>=4.0"`)
+			assert.NotContains(t, err.Error(), "環境マーカー")
 			require.Len(t, got, 1)
 			assert.Equal(t, "pypi:graphifyy@0.9.25", got[0].id())
 		})
@@ -2403,6 +2404,7 @@ func Test_run(t *testing.T) {
 
 			require.ErrorIs(t, err, errInconclusive)
 			assert.Contains(t, err.Error(), "aqua:owner/missing@1.0.0")
+			assert.NotContains(t, err.Error(), "aqua:owner/repo")
 			assert.NoFileExists(t, output)
 		})
 

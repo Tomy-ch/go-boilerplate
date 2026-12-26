@@ -307,7 +307,7 @@ func Test_goModuleVersions(t *testing.T) {
 
 		t.Run("版の一覧でない本文はエラーにする", func(t *testing.T) {
 			t.Parallel()
-			client := upstreamStub(t, map[string]string{"/example.com/mod/@v/list": "v1.2.3,\n"})
+			client := upstreamStub(t, map[string]string{"/example.com/mod/@v/list": "v1.2.3-.\n"})
 
 			_, _, err := goModuleVersions(t.Context(), client, "example.com/mod")
 
@@ -691,33 +691,21 @@ func Test_goModuleReleases(t *testing.T) {
 			require.Len(t, releases, 2)
 			assert.Equal(t, "1.2.0", releases[0].version, "新しい方から日付を引く")
 		})
+	})
 
-		t.Run("日付を引けない版は落として残りを返す", func(t *testing.T) {
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("一覧に在る版の日付を引けなければ、残りを引けてもエラーを返す", func(t *testing.T) {
 			t.Parallel()
 			client := upstreamStub(t, map[string]string{
 				"/example.com/mod/@v/list":        "v1.1.0\nv1.2.0\n",
 				"/example.com/mod/@v/v1.1.0.info": `{"Time":"` + daysAgo(40) + `"}`,
 			})
 
-			releases, err := goModuleReleases(t.Context(), client, "example.com/mod")
-
-			require.NoError(t, err)
-			require.Len(t, releases, 1)
-			assert.Equal(t, "1.1.0", releases[0].version)
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("版の一覧は引けても、日付を 1 件も引けなければエラーを返す", func(t *testing.T) {
-			t.Parallel()
-			client := upstreamStub(t, map[string]string{"/example.com/mod/@v/list": "v1.1.0\nv1.2.0\n"})
-
 			_, err := goModuleReleases(t.Context(), client, "example.com/mod")
 
 			require.ErrorIs(t, err, errNotFound)
-			assert.Contains(t, err.Error(), ".info")
 		})
 
 		t.Run("日付の有無を確かめられない版が在れば、残りを引けてもエラーを返す", func(t *testing.T) {

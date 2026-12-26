@@ -178,7 +178,7 @@ func githubReleases(ctx context.Context, client *http.Client, repo string) ([]re
 
 // goModuleReleases は module proxy の版一覧を新しい方から maxGoProxyProbes 件だけ日付付きにします。
 // proxy の一覧に日付が無く 1 版ごとに .info が要るため、全件を引くと往復が跳ね上がります。
-// 日付を引けない版は落としますが、1 件も引けなければ最後のエラーを返します。
+// 日付を引けない版が 1 つでも在れば、エラーを返します。
 func goModuleReleases(ctx context.Context, client *http.Client, pkg string) ([]release, error) {
 	versions, base, err := goModuleVersions(ctx, client, pkg)
 	if err != nil {
@@ -190,21 +190,12 @@ func goModuleReleases(ctx context.Context, client *http.Client, pkg string) ([]r
 	}
 
 	out := make([]release, 0, len(versions))
-	var lastErr error
 	for _, v := range versions {
 		at, atErr := goModuleInfo(ctx, client, base, v)
-		if xerrors.Is(atErr, errNotFound) {
-			lastErr = atErr
-
-			continue
-		}
 		if atErr != nil {
 			return nil, atErr
 		}
 		out = append(out, release{version: v, at: at})
-	}
-	if len(out) == 0 && lastErr != nil {
-		return nil, lastErr
 	}
 
 	return out, nil
@@ -449,7 +440,7 @@ func reportOutdated(client *http.Client, declared []tool, opt options, now time.
 	if failed > 0 && actionable == 0 {
 		return xerrors.Wrap(errInconclusive, fmt.Sprintf(
 			"❌ tool-cooldown outdated: 更新できるものは見つかりませんでしたが、対象 %d 件のうち %d 件（%s）の上流を確認できていません。"+
-				"一時的な通信の失敗なら、再実行すれば通ります", len(cands), failed, strings.Join(unchecked, ", "),
+				"理由は上の ⚠️ の行に在ります。一時的な通信の失敗なら、再実行すれば通ります", len(cands), failed, strings.Join(unchecked, ", "),
 		))
 	}
 	// 起票するかどうかは呼び出し側の判断なので、件数だけを渡す。
