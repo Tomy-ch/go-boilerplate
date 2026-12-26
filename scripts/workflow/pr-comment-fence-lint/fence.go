@@ -23,7 +23,7 @@ var (
 	interpolatedSpanRe = regexp.MustCompile("`[^`\n]*(?:\\$\\{|\\$[A-Za-z_]|%[-0-9.*]*[sb])[^`\n]*`")
 )
 
-var errFenceFor = xerrors.New("fence_for の宣言を読み取れません（`fence_for() {` で始め、`}` だけの行で閉じ、行をまたぐ `{ }` を中に書かないでください）")
+var errFenceFor = xerrors.New("fence_for の宣言を読み取れません（`fence_for() {` で始め、`}` だけの行で閉じてください。中の各行は、コメントと引用も含めて `{` と `}` の数をそろえてください）")
 
 // exclusion は span の検査から外す workflow。name はファイル名、reason は根拠の issue。
 type exclusion struct {
@@ -100,7 +100,7 @@ func extractFenceFors(script []workflow.TextLine) ([]string, error) {
 }
 
 // functionBody は、宣言の次の行から始まる lines のうち、`}` だけの行の手前までを、前後の空白を除いて返す。
-// 行をまたぐ `{ }` が中にあると本体の終わりを決められないので、読み取らずに false を返す。
+// `{` と `}` の数がそろわない行があると本体の終わりを決められないので、読み取らずに false を返す。
 func functionBody(lines []workflow.TextLine) ([]string, bool) {
 	var body []string
 	for _, line := range lines {

@@ -344,6 +344,25 @@ func Test_hasCutOffHeading(t *testing.T) {
 
 			assert.False(t, hasCutOffHeading("${{ x && '## ok' || 'CUT OFF (no result produced)' }}"))
 		})
+
+		t.Run("式の前に文字があれば、投稿される見出しが ## で始まらないので認めない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, hasCutOffHeading("CI ${{ steps.x.outputs.title || '## X: CUT OFF (no result produced)' }}"))
+		})
+
+		t.Run("引用符を含む見出しも通す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, hasCutOffHeading("## Owner's X: CUT OFF (no result produced)"))
+			assert.True(t, hasCutOffHeading("${{ x || '## Owner''s X: CUT OFF (no result produced)' }}"))
+		})
+
+		t.Run("式の中で、見出しの前にほかの文字列があっても通す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, hasCutOffHeading("${{ x == '' && '## X: CUT OFF (no result produced)' || y }}"))
+		})
 	})
 }
 

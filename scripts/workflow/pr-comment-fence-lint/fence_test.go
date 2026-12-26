@@ -264,6 +264,14 @@ func Test_functionBody(t *testing.T) {
 
 			assert.False(t, closed)
 		})
+
+		t.Run("コメントの中の { も数え、そろわなければ閉じたと見なさない", func(t *testing.T) {
+			t.Parallel()
+
+			_, closed := functionBody(lines("# { を探す", "}"))
+
+			assert.False(t, closed)
+		})
 	})
 }
 

@@ -245,7 +245,7 @@ func Test_checkRequiredChecks(t *testing.T) {
 		t.Run("id が必須の検査と同じでも、報告する名前が違う job は数えない", func(t *testing.T) {
 			t.Parallel()
 
-			other := file(t, "other.yaml", "on: push", "jobs:", "  scan:", "    name: Other ${{ matrix.os }}",
+			other := file(t, "other.yaml", "on:", "  pull_request:", allTypes, "jobs:", "  scan:", "    name: Other ${{ matrix.os }}",
 				"    strategy: {matrix: {os: [a]}}", "    steps: []")
 
 			assert.Empty(t, checkRequiredChecks([]string{"scan"}, []workflow.File{scanFile(t, "scan.yaml"), other}))
@@ -307,6 +307,7 @@ func Test_reportedName(t *testing.T) {
 
 			assert.False(t, fixed)
 			assert.True(t, name.MatchString("a 1-2 b"))
+			assert.False(t, name.MatchString("a 12 b"))
 			assert.False(t, name.MatchString("c 1-2 b"))
 		})
 
@@ -329,6 +330,15 @@ func Test_reportedName(t *testing.T) {
 			assert.False(t, fixed)
 			assert.True(t, name.MatchString("scan / build"))
 			assert.False(t, name.MatchString("scan"))
+		})
+
+		t.Run("式の文字列の中の }} で、式が終わったと見なさない", func(t *testing.T) {
+			t.Parallel()
+
+			name, fixed := reportedName(job(t, "    name: ${{ x || '}}' }}"))
+
+			assert.False(t, fixed)
+			assert.True(t, name.MatchString("scan"))
 		})
 	})
 }

@@ -12,8 +12,10 @@ import (
 // （.github/actions/upsert-pr-comment/action.yaml）で、違う文字列の見出しは、後で成功しても消されない。
 const cutOffHeading = "CUT OFF (no result produced)"
 
-// cutOffTitleRe は、`## ` で始まり cutOffHeading を含む、1 つの文字列に当たる。
-var cutOffTitleRe = regexp.MustCompile("(?:^|['\"])## [^'\"\n]*" + regexp.QuoteMeta(cutOffHeading))
+// cutOffTitleRe は、1 行目が `## ` で始まり cutOffHeading を含む文字列か、それを値に持つ式で始まる title に当たる。
+var cutOffTitleRe = regexp.MustCompile(
+	`^(?:## [^\n]*|\$\{\{(?:'[^']*'|[^'}])*'## (?:[^'\n]|'')*)` + regexp.QuoteMeta(cutOffHeading),
+)
 
 // GitHub Actions の関数名は大文字と小文字を区別しない。failure() は、打ち切られたとき false なので含めない。
 var reachesCutOffRe = regexp.MustCompile(

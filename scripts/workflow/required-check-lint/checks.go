@@ -79,14 +79,19 @@ func checkRequiredChecks(contexts []string, files []workflow.File) []lintreport.
 	return findings
 }
 
+// expressionRe は `${{ }}` の式 1 つに当たる。文字列の中の `}}` では終わらない。
+var expressionRe = regexp.MustCompile(`\$\{\{(?:'[^']*'|[^'])*?\}\}`)
+
 // reportedName は、job が検査の結果を報告する名前に当たる正規表現を返す。`name:` があればその値、無ければ id。
 // 実行するまで決まらない部分（式、matrix の値、再利用 workflow の中の job）は何にでも当たるものとし、false も返す。
 func reportedName(job workflow.Job) (*regexp.Regexp, bool) {
 	name := cmp.Or(job.Field("name").Text(), job.ID)
-	pattern, fixed := regexp.QuoteMeta(name), true
-	if start, end := strings.Index(name, "${{"), strings.LastIndex(name, "}}"); start != -1 && start < end {
-		pattern, fixed = regexp.QuoteMeta(name[:start])+".*"+regexp.QuoteMeta(name[end+len("}}"):]), false
+	literals := expressionRe.Split(name, -1)
+	for i, literal := range literals {
+		literals[i] = regexp.QuoteMeta(literal)
 	}
+
+	pattern, fixed := strings.Join(literals, ".*"), len(literals) == 1
 	if job.Field("strategy").Field("matrix").Exists() {
 		pattern, fixed = pattern+`(?: \(.*\))?`, false
 	}
