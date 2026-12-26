@@ -299,13 +299,19 @@ trigger, weigh how likely a swap is to survive undetected:
   code that fills arguments in column order rather than by meaning.
 - **Adjacent parameters** — neighbours are easier to transpose than distant ones.
 
+**A long constructor is bundled too.** A constructor or DI provider that takes more than seven parameters
+receives its dependencies as one struct, even when every parameter has a distinct type. A forgotten field
+still compiles and stays nil, so lock the wiring with a test that asserts every field is set.
+
 **When it does not apply.**
 
 - **Every parameter has a distinct type.** The compiler already rejects a swap, so keep the positional
-  form. This is the common case, and bundling by reflex is not the rule.
+  form. This is the common case, and bundling by reflex is not the rule. Long constructors, above, are the
+  exception.
 - **A swap cannot survive construction.** The invariants reject the transposed values, so the mistake
   fails fast instead of propagating.
-- **The signature is merely long.** Parameter count alone is not the criterion.
+- **The signature is merely long.** Outside constructors and DI providers, parameter count alone is not the
+  criterion.
 
 **Choosing the remedy.** Give the parameters distinct types (a VO each) when the value deserves an
 invariant of its own — that removes the swap risk as a side effect. Bundle into a struct when a VO would
