@@ -1,6 +1,7 @@
 package module
 
 import (
+	"reflect"
 	"testing"
 
 	"go-boilerplate/internal/di/lifecycle"
@@ -26,6 +27,16 @@ func commonDeps() []fx.Option {
 func validateGraph(t *testing.T, opts ...fx.Option) {
 	t.Helper()
 	require.NoError(t, fx.ValidateApp(append(opts, fx.NopLogger)...))
+}
+
+// requireNoZeroField は、依存を束ねた構造体 deps にゼロ値のフィールドが無いことを検証する。
+// provide<X> が写し忘れたフィールドは nil のままコンパイルもグラフ検証も通るため、フィールドの追加をここで落とす。
+func requireNoZeroField(t *testing.T, deps any) {
+	t.Helper()
+	v := reflect.ValueOf(deps)
+	for i := range v.NumField() {
+		require.Falsef(t, v.Field(i).IsZero(), "%s.%s がゼロ値", v.Type(), v.Type().Field(i).Name)
+	}
 }
 
 // collectGroup は、opt を組み込んだ fx アプリで value group tag に集まった値を返す。

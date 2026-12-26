@@ -81,8 +81,17 @@ func newEngine(t *testing.T, set Settings) (*Engine, engineMocks) {
 		return logs.FilterMessage(msg).Len()
 	}
 
-	return NewEngine(m.sub, m.reprovisioner, m.fanout, m.waker, m.revoker, m.sleeper, log,
-		observability.NewNoopTracerFactory(t), observability.NewNoopRealtimeMetrics(t), set), m
+	return NewEngine(EngineDeps{
+		Sub:         m.sub,
+		Reprovision: m.reprovisioner,
+		Fanout:      m.fanout,
+		Wakeups:     m.waker,
+		Revocations: m.revoker,
+		Sleeper:     m.sleeper,
+		Logging:     log,
+		Tracer:      observability.NewNoopTracerFactory(t),
+		Metrics:     observability.NewNoopRealtimeMetrics(t),
+	}, set), m
 }
 
 func wakeup(streamID rt.StreamID, seq rt.Sequence) rt.Notification {
@@ -106,6 +115,35 @@ func TestNewEngine(t *testing.T) {
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("依存を注入した engine を生成する", func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			deps := EngineDeps{
+				Sub:         mock_realtime.NewMockInstanceSubscription(ctrl),
+				Reprovision: mock_ctrlrealtime.NewMockReprovisioner(ctrl),
+				Fanout:      mock_ctrlrealtime.NewMockFanoutObserver(ctrl),
+				Wakeups:     mock_ctrlrealtime.NewMockWaker(ctrl),
+				Revocations: mock_ctrlrealtime.NewMockRevoker(ctrl),
+				Sleeper:     mock_clock.NewMockSleeper(ctrl),
+				Logging:     logging.NewTestLogger(t),
+				Tracer:      observability.NewNoopTracerFactory(t),
+				Metrics:     observability.NewNoopRealtimeMetrics(t),
+			}
+
+			e := NewEngine(deps, Settings{})
+
+			assert.Equal(t, deps.Sub, e.sub)
+			assert.Equal(t, deps.Reprovision, e.reprovision)
+			assert.Equal(t, deps.Fanout, e.fanout)
+			assert.Equal(t, deps.Wakeups, e.wakeups)
+			assert.Equal(t, deps.Revocations, e.revocations)
+			assert.Equal(t, deps.Sleeper, e.sleeper)
+			assert.Equal(t, deps.Logging, e.logging)
+			assert.NotNil(t, e.tracer)
+			assert.Same(t, deps.Metrics, e.metrics)
+		})
 
 		t.Run("ゼロ値の設定は既定値に寄せる", func(t *testing.T) {
 			t.Parallel()

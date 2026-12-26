@@ -530,16 +530,32 @@ func Test_provideRealtimeConsumer(t *testing.T) {
 	t.Parallel()
 
 	ctrl := gomock.NewController(t)
-	engine := provideRealtimeConsumer(
-		mock_rt.NewMockInstanceSubscription(ctrl),
-		mock_ctrlrealtime.NewMockReprovisioner(ctrl),
-		mock_ctrlrealtime.NewMockFanoutObserver(ctrl),
-		mock_ctrlrealtime.NewMockWaker(ctrl), mock_ctrlrealtime.NewMockRevoker(ctrl),
-		mock_clock.NewMockSleeper(ctrl),
-		logging.NewTestLogger(t), observability.NewNoopTracerFactory(t),
-		observability.NewNoopRealtimeMetrics(t),
-	)
-	assert.NotNil(t, engine)
+	deps := ctrlrealtime.EngineDeps{
+		Sub:         mock_rt.NewMockInstanceSubscription(ctrl),
+		Reprovision: mock_ctrlrealtime.NewMockReprovisioner(ctrl),
+		Fanout:      mock_ctrlrealtime.NewMockFanoutObserver(ctrl),
+		Wakeups:     mock_ctrlrealtime.NewMockWaker(ctrl),
+		Revocations: mock_ctrlrealtime.NewMockRevoker(ctrl),
+		Sleeper:     mock_clock.NewMockSleeper(ctrl),
+		Logging:     logging.NewTestLogger(t),
+		Tracer:      observability.NewNoopTracerFactory(t),
+		Metrics:     observability.NewNoopRealtimeMetrics(t),
+	}
+	requireNoZeroField(t, deps)
+
+	engine := provideRealtimeConsumer(realtimeConsumerIn{
+		Sub:         deps.Sub,
+		Reprovision: deps.Reprovision,
+		Fanout:      deps.Fanout,
+		Wakeups:     deps.Wakeups,
+		Revocations: deps.Revocations,
+		Sleeper:     deps.Sleeper,
+		Logging:     deps.Logging,
+		Tracer:      deps.Tracer,
+		Metrics:     deps.Metrics,
+	})
+
+	assert.Equal(t, ctrlrealtime.NewEngine(deps, ctrlrealtime.Settings{}), engine)
 }
 
 func Test_provideRealtimeHeartbeat(t *testing.T) {
@@ -714,17 +730,17 @@ func Test_provideRealtimeConsumerRunner(t *testing.T) {
 	// runner は engine を実際に回すので、受信のたびに観測が届きます（値の検証は engine 側のテスト）。
 	fanout.EXPECT().ObserveFanout(gomock.Any()).AnyTimes()
 
-	engine := provideRealtimeConsumer(
-		sub,
-		mock_ctrlrealtime.NewMockReprovisioner(ctrl),
-		fanout,
-		mock_ctrlrealtime.NewMockWaker(ctrl),
-		mock_ctrlrealtime.NewMockRevoker(ctrl),
-		mock_clock.NewMockSleeper(ctrl),
-		logging.NewTestLogger(t),
-		observability.NewNoopTracerFactory(t),
-		observability.NewNoopRealtimeMetrics(t),
-	)
+	engine := provideRealtimeConsumer(realtimeConsumerIn{
+		Sub:         sub,
+		Reprovision: mock_ctrlrealtime.NewMockReprovisioner(ctrl),
+		Fanout:      fanout,
+		Wakeups:     mock_ctrlrealtime.NewMockWaker(ctrl),
+		Revocations: mock_ctrlrealtime.NewMockRevoker(ctrl),
+		Sleeper:     mock_clock.NewMockSleeper(ctrl),
+		Logging:     logging.NewTestLogger(t),
+		Tracer:      observability.NewNoopTracerFactory(t),
+		Metrics:     observability.NewNoopRealtimeMetrics(t),
+	})
 
 	r := provideRealtimeConsumerRunner(engine)
 	assert.Equal(t, "realtime-consumer", r.Name)

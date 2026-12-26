@@ -63,26 +63,29 @@ type usecase struct {
 	tracer     observability.LayerTracer
 }
 
+// Deps は、Usecase が必要とする依存です。
+type Deps struct {
+	Txm        tx.Manager
+	Clock      clock.Clock
+	Repo       inquiry.Repository
+	Sequences  rt.SequenceAllocator
+	Emit       outbox.EmitUsecase
+	Tickets    ucrealtime.TicketIssuer
+	Authorizer authz.Authorizer
+	Tracer     observability.TracerFactory
+}
+
 // New は、問い合わせユースケースを生成します。
-func New(
-	txm tx.Manager,
-	clk clock.Clock,
-	repo inquiry.Repository,
-	sequences rt.SequenceAllocator,
-	emit outbox.EmitUsecase,
-	tickets ucrealtime.TicketIssuer,
-	authorizer authz.Authorizer,
-	tf observability.TracerFactory,
-) Usecase {
+func New(deps Deps) Usecase {
 	return &usecase{
-		txm:        txm,
-		clock:      clk,
-		repo:       repo,
-		sequences:  sequences,
-		emit:       emit,
-		tickets:    tickets,
-		authorizer: authorizer,
-		tracer:     tf.Usecase(),
+		txm:        deps.Txm,
+		clock:      deps.Clock,
+		repo:       deps.Repo,
+		sequences:  deps.Sequences,
+		emit:       deps.Emit,
+		tickets:    deps.Tickets,
+		authorizer: deps.Authorizer,
+		tracer:     deps.Tracer.Usecase(),
 	}
 }
 

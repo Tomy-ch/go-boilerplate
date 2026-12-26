@@ -18,7 +18,7 @@
 
 ## Public API
 
-- `Engine` — the resident consumer. `NewEngine(sub, reprovision, fanout, wakeups, revocations, sleeper, log, tf, metrics, set)`;
+- `Engine` — the resident consumer. `NewEngine(deps EngineDeps, set Settings)`;
   `Run(ctx) error` is the loop body.
 - `Settings` — `BatchSize` (default 10, the queue's own cap) and `ErrorBackoff` (default 5 s). Zero
   or negative values fall back to the defaults; there is no config for them because the receive is a long poll and
