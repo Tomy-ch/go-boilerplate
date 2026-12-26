@@ -383,11 +383,13 @@ URLs" 参照）。commit / compare / blob / release の URL はクロスリフ�
 
 フォーマット / Lint / テスト:
 
+テストと lint を手元で走らせるのは、結果が無いと先へ進めないときだけにする。その場合も、実装の大半を書き終えた後に 1 回だけ、問いに答えられる最小の範囲で走らせる。複数のセッションが 1 台のマシンを共有しているので、軽いターゲットでも重なれば大きな負荷になる。いずれにせよ CI がすべての検査を走らせる。
+
 - `make go-fix` —— 自動フォーマット + Lint の自動修正（コミット前に実行し、残ったものを直す）
 - `make go-lint` —— Go の静的解析（golangci-lint）
 - `make go-test` —— カバレッジ付きで全テストを実行
-- `make go-lint-fast` + `make go-test-arch` —— 実装中に回す対。他ファイルへ波及するものだけを見る。
-  DB 不要で、分ではなく秒。どちらもゲートではない —— 可否は `make go-lint` / `make go-test` と CI が
+- `make go-lint-fast` + `make go-test-arch` —— 手元の答えが要るときに使う軽い対。他ファイルへ波及する
+  ものだけを見る。DB 不要で、分ではなく秒。どちらもゲートではない —— 可否は `make go-lint` / `make go-test` と CI が
   決める（ADR-0088）
 - `make md-lint` / `make md-fix` —— Markdown の Lint / 自動修正
 - `make sql-lint` / `make sql-fix` —— SQL の Lint / 自動修正
