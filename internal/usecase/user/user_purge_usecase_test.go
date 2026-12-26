@@ -219,25 +219,37 @@ func Test_purgeUsecase_PurgeDeleted(t *testing.T) {
 			assert.Equal(t, PurgeResult{Purged: 1, Skipped: 2, SkippedWithPurchases: 1, SkippedWithInquiries: 1}, got)
 		})
 
-		t.Run("バッチが満ちる限り境界を進めて反復し合計件数を返す", func(t *testing.T) {
+		t.Run("バッチが満ちる限り境界を進めて反復し、バッチごとに別のトランザクションで処理した合計件数を返す", func(t *testing.T) {
 			t.Parallel()
 
 			ctrl := gomock.NewController(t)
 			uc, userRepo, purchaseRepo, inquiryRepo := newUsecase(t, ctrl, now)
 			uc.clock = clocktest.NewMockClockOnce(t, now)
+			txm := mock_tx.NewMockManager(ctrl)
+			uc.txm = txm
+			type txNumber struct{}
+			started := 0
+			txm.EXPECT().Do(gomock.Any(), gomock.Any()).
+				DoAndReturn(func(ctx context.Context, fn func(context.Context) error) error {
+					started++
+					return fn(context.WithValue(ctx, txNumber{}, started))
+				}).Times(2)
+			inTx := func(number int) gomock.Matcher {
+				return gomock.Cond(func(ctx context.Context) bool { return ctx.Value(txNumber{}) == number })
+			}
 
 			gomock.InOrder(
-				userRepo.EXPECT().FindDeletedBefore(gomock.Any(), cutoff, nil, int32(2)).
+				userRepo.EXPECT().FindDeletedBefore(inTx(1), cutoff, nil, int32(2)).
 					Return([]uuid.UUID{id1, id2}, nil),
-				userRepo.EXPECT().FindDeletedBefore(gomock.Any(), cutoff, &id2, int32(2)).
+				userRepo.EXPECT().PurgeByIDs(inTx(1), []uuid.UUID{id1, id2}).Return(int64(2), nil),
+				userRepo.EXPECT().FindDeletedBefore(inTx(2), cutoff, &id2, int32(2)).
 					Return([]uuid.UUID{id3}, nil),
+				userRepo.EXPECT().PurgeByIDs(inTx(2), []uuid.UUID{id3}).Return(int64(1), nil),
 			)
-			purchaseRepo.EXPECT().FindUserIDsWithPurchases(gomock.Any(), gomock.Any()).
-				Return(nil, nil).Times(2)
-			inquiryRepo.EXPECT().FindUserIDsWithInquiries(gomock.Any(), gomock.Any()).
-				Return(nil, nil).Times(2)
-			userRepo.EXPECT().PurgeByIDs(gomock.Any(), []uuid.UUID{id1, id2}).Return(int64(2), nil)
-			userRepo.EXPECT().PurgeByIDs(gomock.Any(), []uuid.UUID{id3}).Return(int64(1), nil)
+			purchaseRepo.EXPECT().FindUserIDsWithPurchases(inTx(1), []uuid.UUID{id1, id2}).Return(nil, nil)
+			purchaseRepo.EXPECT().FindUserIDsWithPurchases(inTx(2), []uuid.UUID{id3}).Return(nil, nil)
+			inquiryRepo.EXPECT().FindUserIDsWithInquiries(inTx(1), []uuid.UUID{id1, id2}).Return(nil, nil)
+			inquiryRepo.EXPECT().FindUserIDsWithInquiries(inTx(2), []uuid.UUID{id3}).Return(nil, nil)
 
 			got, err := uc.PurgeDeleted(context.Background(), retention, 2, false)
 

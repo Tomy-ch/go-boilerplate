@@ -437,7 +437,7 @@ func Test_repository_PurgeByIDs(t *testing.T) {
 				drv := driver.New(ctx, testDB)
 				targetID := insertPurgeUser(ctx, t, drv, target, &deletedAt)
 				cartID := insertPurgeUserDependents(ctx, t, drv, targetID, "eeeeeeee-2222-4000-8000-000000000010")
-				_, err := drv.Exec(ctx, "CREATE TABLE purge_test_cart_refs (cart_id UUID REFERENCES carts (id))")
+				_, err := drv.Exec(ctx, "CREATE TABLE purge_test_cart_refs (cart_id UUID CONSTRAINT purge_test_cart_fk REFERENCES carts (id))")
 				require.NoError(t, err)
 				_, err = drv.Exec(ctx, "INSERT INTO purge_test_cart_refs (cart_id) VALUES ($1)", cartID)
 				require.NoError(t, err)
@@ -446,6 +446,7 @@ func Test_repository_PurgeByIDs(t *testing.T) {
 
 				assert.Zero(t, got)
 				require.ErrorIs(t, err, apperror.ErrInvalidArgument)
+				require.ErrorContains(t, err, "purge_test_cart_fk")
 			})
 		})
 
