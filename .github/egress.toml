@@ -84,6 +84,8 @@ hosts = [
   "*.docker.io",
   "production.cloudflare.docker.com",
   "production.cloudfront.docker.com",
+  # Docker Hub がイメージの取得を転送する S3。無いと名前解決が止まり、イメージのビルドが落ちる
+  "docker-images-prod.s3.dualstack.us-east-1.amazonaws.com",
   "mirror.gcr.io",
   "ghcr.io",
   "pkg-containers.githubusercontent.com",
@@ -97,10 +99,6 @@ hosts = [
   "claude.ai",
   "downloads.claude.ai",
   "api.anthropic.com",
-  "*.anthropic.com",
-  "statsig.anthropic.com",
-  "sentry.io",
-  "*.ingest.sentry.io",
 ]
 
 [job."actions-lint.yaml:actions-lint"]
@@ -124,6 +122,12 @@ classes = ["mise"]
 
 [job."claude.yaml:claude"]
 classes = ["claude"]
+extra = [
+  "*.anthropic.com",
+  "statsig.anthropic.com",
+  "sentry.io",
+  "*.ingest.sentry.io",
+]
 
 [job."closed-loop-weekly.yaml:weekly"]
 classes = ["mise"]
@@ -186,7 +190,7 @@ extra = [
 classes = ["mise"]
 
 [job."ci-gate.yaml:ci-gate"]
-classes = []
+classes = ["mise"]
 
 [job."docker-lint.yaml:docker-lint"]
 classes = ["mise"]
@@ -201,7 +205,7 @@ classes = ["mise"]
 classes = ["mise"]
 
 [job."gen-db-artifacts-check.yaml:generate-db-check"]
-classes = ["mise"]
+classes = ["image"]
 
 [job."gen-go-artifacts-check.yaml:generate-go-check"]
 classes = ["mise"]

@@ -37,9 +37,9 @@ should simply read it back and record nothing locally.
 ## Decision
 
 **The unit of observation is the development window: one piece of work, from the moment it is
-picked up to the moment it is put down.** A window is identified by its session, checkout,
-branch, and the person working it, and several sessions may belong to one window as several
-windows may belong to one issue.
+picked up to the moment it is put down.** A window is identified by its session and the
+person working it. The checkouts and branches it touched are recorded as attributes, because one
+piece of work can move between worktrees. Several windows may belong to one issue.
 
 **A window is bounded by what a person does, not by what the runtime does.** `/clear`, a manual
 `/compact`, and the end of a session close a window. Automatic compaction does not: it is the
@@ -57,6 +57,12 @@ window or a push fails after the phase was reached. They are not equally reliabl
 a time back needs the branch-to-pull-request join, measured at 64 %, and it needs the network,
 which the loop is required to work without. A recorded disagreement between the two is a finding,
 not noise, so every value carries which source produced it.
+
+The wait between opening a pull request and merging it is the exception. Both moments are events on
+GitHub, and the merge usually happens after the window has closed, when no workflow is left to stamp
+it. When the window's pull request is known, that wait is computed from GitHub's creation and merge
+times, both ends from the same source. The local marks remain the record of when a workflow reached
+each phase.
 
 ## Consequences
 

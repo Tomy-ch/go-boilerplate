@@ -122,19 +122,18 @@ make sync-versions                  # mise.toml → go.mod / Dockerfile / README
 
 ## Step 5 — 検証する
 
+このブランチが消した、または改名したものの使用を検索する。ベースと一緒に来たコードが、文面の衝突なしに古い名前を使って
+いることがある。衝突が残っていなければ、1 回コンパイルする。`go build` は検索で漏れた Go の使用を見つけ、`go vet` は
+テストのファイルの型も見る。`go vet` は、取り込みで触ったパッケージだけを対象にする:
+
 ```bash
-make pin-actions-check && make pin-images-check
-make check-migration-up-version && make check-migration-down-version
-make check-migration-up-gap && make check-migration-down-gap
-make md-doc-ref-lint && make md-skill-lint
-make go-lint && make go-test
+go build ./...
+go vet ./path/to/pkg/...
 ```
 
-`make go-lint` / `make go-test` は、このリポジトリのローカルゲート負荷帯によっては CI へ委譲されうる。全部回った
-かのように書かず、実際に回したゲートを述べること。
-
-その後、このブランチが消した、または改名したものの使用を検索する。ベースと一緒に来たコードが、文面の衝突なしに古い名前を使って
-いることがある。
+テストや lint などの検査は、この skill の手順としては走らせない。手元で走らせてよい場合は `AGENTS.md` の「推奨コマンド」が
+決める。ピン留めとマイグレーション番号の検査も含めて、push の後に CI が走らせる。CI に任せたことを述べ、手元で走らせたものが
+あれば名指しする。
 
 ## Step 6 — 終わり方は 2 通り
 
@@ -161,7 +160,7 @@ make go-lint && make go-test
 
 ### 何も残らなかった → 聞いてから、コミットしてプッシュ
 
-すべての衝突が解決され、Step 5 のゲートが緑のときに限って:
+すべての衝突が解決され、Step 5 で直すものが残っていないときに限って:
 
 ```text
 質問: マージ元との統合が完了しました。コミットしてプッシュしますか？
@@ -187,11 +186,10 @@ make go-lint && make go-test
   ```bash
   test -z "$(git diff --name-only --diff-filter=U)" \
     && ! git diff --cached --check | grep 'leftover conflict marker' \
-    && git commit --no-verify --no-edit
+    && git commit --no-edit
   ```
 
-  未解決のパスも、ステージ済みのマーカーも無いときだけコミットする。`--no-edit` は git がマージ用に書いた文面を保つ。`--no-verify` は `commit` と揃えたもので、ゲートは Step 5 で回したか、CI へ
-  委ねたものを名指ししてある。
+  未解決のパスも、ステージ済みのマーカーも無いときだけコミットする。`--no-edit` は git がマージ用に書いた文面を保つ。`commit-msg` フックはその文面をそのまま受け付ける。
 - **ない** —— マージは衝突せず、git が既にコミットしている。Step 4 が変えたものは通常の変更なので `commit` へ委譲する。変更が
   無ければ、コミットするものは無い。
 
@@ -203,7 +201,7 @@ make go-lint && make go-test
 - ✅ pin lockfile は resolver を回す。バージョン派生は `sync-versions` で伝播させる。
 - ✅ 何も衝突しなくても派生生成物を再生成し、そうしたと述べる。
 - ✅ どの行にも当たらないパスは実装として扱う。
-- ✅ 実際に回したゲートを述べる。
+- ✅ 検査を CI に任せたことを述べ、手元で走らせたものがあれば名指しする。
 - ✅ ちょうど 2 つの状態のどちらかで終える。clean な側ならコミット前に聞く。
 - ✅ 日本語で報告する。
 - ❌ 生成物・lockfile・`.ja.md` を手で編集する、片側を選ぶ。
@@ -223,7 +221,7 @@ make go-lint && make go-test
 - [ ] レジストリを和集合にした。衝突した鍵は決めずに差し戻した。
 - [ ] `.ja.md` より先に英語 canonical を解決し、そのうえで再同期した。
 - [ ] Step 4 の再生成を衝突件数に関わらず回し、そう述べた。
-- [ ] ゲートを回して名指した。委譲したものは委譲したと述べた。
+- [ ] 消した名前と改名した名前の使用を検索した。衝突が残っていなければ、`go build` と `go vet` が通った。ほかの検査を CI に任せたと述べ、手元で走らせたものは名指した。
 - [ ] ちょうど 2 つの状態のどちらかで終えた。
 - [ ] 何か残った → マーカーそのまま、何もコミットせず、何も申し出ず、実行を止めた。
 - [ ] 何も残らなかった → コミット / プッシュを聞いた。前提にしなかった。開いているマージはここで締め、衝突しなかったマージの後の変更は `commit` に任せた。

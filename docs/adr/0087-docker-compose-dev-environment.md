@@ -17,7 +17,7 @@ Local development requires several independent services: a running API server wi
 reload and debugger access, a PostgreSQL database, an observability stack, documentation
 viewing, a SQL editor, and access to containerised code generation tools. These services
 have different lifecycles and are not all needed at the same time — a contributor
-working on a feature does not need the documentation viewer or the ER diagram generator
+working on a feature does not need the documentation viewer or the SQL editor
 running.
 
 Tool execution must also be reproducible across machines (see
@@ -59,7 +59,6 @@ per `make` target invocation, not kept running.
 | `go_tool_runner` | `go_tools` | oapi-codegen, mockgen, sqlc, migrate, trivy, hadolint, and others |
 | `node_tool_runner` | `node_tools` | redocly-cli, markdownlint-cli2, commitlint (+ script deps such as js-yaml) |
 | `python_tool_runner` | `python_tools` | sqlfluff |
-| `er_diagram_generator` | `schemaspy/schemaspy` image | ER diagram generation |
 
 Tool runners run as root because mise is installed under `/root`; bind-mounted outputs
 are consequently root-owned, which is accepted behaviour consistent with generated mock

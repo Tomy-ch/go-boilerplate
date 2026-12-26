@@ -36,8 +36,8 @@ The gate is implemented in `.makefiles/go/test.mk`:
   cannot meaningfully be unit-tested in isolation.
 - `make go-test-cover-ci` runs tests with `-coverpkg` set to the same filtered package list
   and writes `coverage.out`.
-- `make cover-gate` reads `coverage.out`, extracts the total line from
-  `go tool cover -func`, and exits non-zero if the total falls below the threshold
+- `make cover-gate` reads `coverage.out`, computes the total from its statement counts
+  without rounding, and exits non-zero if the total falls below the threshold
   (the `cover-gate` target).
 
 In the CI workflow (`go-test.yaml`, the `Coverage gate` step), the gate runs after the coverage report

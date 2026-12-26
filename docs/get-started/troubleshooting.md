@@ -106,10 +106,10 @@ is not evidence. Rationale:
 
 ### Local gates seem to have stopped running
 
-They were deferred, not lost. How much runs locally is sized from the number of open worktrees, and
-past a threshold the heavy gates are left to CI, which re-runs them identically. `make load-status`
-prints the resolved band and what each tool will receive; the bands themselves are documented in
-[.makefiles/README.md](../../.makefiles/README.md).
+By design. The git hooks hold only the checks that are too late to fix after a push, and CI runs the
+rest on the pull request
+([ADR-0089 (local-hooks-irreversible-only)](../adr/0089-local-hooks-irreversible-only.md)). To run a
+gate by hand, call its `make` target; `make load-status` prints how much of the CPU it will take.
 
 ### A `vendor/` inconsistency after switching branches
 

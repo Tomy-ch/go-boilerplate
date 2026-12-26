@@ -12,7 +12,7 @@
 
 ## このリポジトリでの pin の仕組み
 
-着手前に必ず読むこと。以降の全手順はこの仕組みに依存する。実物の `scripts/pin-images/main.go` と `.makefiles/docker/pin.mk` を実行時に読むこと。本節は要約であり、コードが正である。
+着手前に必ず読むこと。以降の全手順はこの仕組みに依存する。実物の `scripts/toolchain/pin-images/main.go` と `.makefiles/docker/pin.mk` を実行時に読むこと。本節は要約であり、コードが正である。
 
 - 管理対象は 2 種類の参照で、いずれも `image:tag@sha256:<hex>` へ固定される：Dockerfile の `FROM image:tag@sha256:<hex> [AS <stage>]` と、compose サービスの `image: image:tag@sha256:<hex>`（各行の `AS <stage>` / 末尾コメントは保持される）。**バージョンの正は tag**、`@sha256` digest は不変性のロック。
 - `docker/images-pin.toml` が lockfile: `"image:tag" = "sha256:<hex>"`（`apply` の SSOT・`resolve` が再生成）。**単一のフラットな map** であり、Dockerfile 由来と compose 由来の image が、どのファイル出身かに関わらず `image:tag` をキーに同居する。ヘッダは `Docker base image / docker compose image の pin 対象 digest（SSOT）`。
@@ -95,13 +95,13 @@ make ai-pin-images-apply PIN_IMAGES_ONLY='a:1,b:2'
 
 - `AGENTS.md` / `CLAUDE.md`
 - 生成ファイル（`**/*.gen.go`、`*.sql.go`、`*_mock.go`、`**/openapi.gen.yaml`、`docs/` 配下の生成物）
-- digest pin と無関係な全ファイル。`FROM` / compose `image:` の **tag**、`RUN`/`COPY` 手順やその他の compose キー、`scripts/pin-images`（ツール本体——既に両方のファイル種を走査する。拡張は pin 実行ではなく別個の開発タスク）を変更しないこと——tag bump が必要なら明示して止まる。
+- digest pin と無関係な全ファイル。`FROM` / compose `image:` の **tag**、`RUN`/`COPY` 手順やその他の compose キー、`scripts/toolchain/pin-images`（ツール本体——既に両方のファイル種を走査する。拡張は pin 実行ではなく別個の開発タスク）を変更しないこと——tag bump が必要なら明示して止まる。
 
 ## 実行手順
 
 ### 0. 事前確認: vendor 整合 + レジストリアクセス
 
-`make pin-images-*` は `go run ./scripts/pin-images` を実行し、`vendor/` に対してコンパイルする。`vendor/` は gitignore されるため、並行 checkout があると現ブランチの `go.mod` と不整合になり `vendor/modules.txt: ... inconsistent` で失敗しうる。その場合は一度 `go mod vendor` を実行してから進む。
+`make pin-images-*` は `go run ./scripts/toolchain/pin-images` を実行し、`vendor/` に対してコンパイルする。`vendor/` は gitignore されるため、並行 checkout があると現ブランチの `go.mod` と不整合になり `vendor/modules.txt: ... inconsistent` で失敗しうる。その場合は一度 `go mod vendor` を実行してから進む。
 
 `resolve` は `docker buildx imagetools inspect` を呼びレジストリへアクセスする。Docker Hub の**匿名 pull レート制限**は burst 後に `429 Too Many Requests` を返す。`resolve` が 429 で失敗したらユーザーに認証してもらう（上限が上がる）——プロンプトで `! docker login` の入力を提案——後に再実行する。`apply` / `check` は network 不要で影響なし。
 
@@ -156,7 +156,7 @@ make docker-lint          # docker/*/Dockerfile に hadolint
 - **速く動く tag は停滞しうる。** tag が `N` 日より短い周期で再ビルドされると現在 digest が常に新しく、pin が最後の古い digest から進まない。これは cooldown の受容コスト。セキュリティパッチを早く採る必要があるときだけ意図的に `N` を下げる（リスクを明示）——その際は緊急性だけで override せず、先に digest をトリアージする（手順 3）。
 - **証拠が薄いのはエコシステムの性質であってトリアージの不足ではない。** 再ビルドには読むべき source 差分が存在しないため、ここでの `/supply-chain-triage` は SBOM のパッケージ差分と image config に頼り、しばしば INSUFFICIENT-EVIDENCE を返す。ルール 2・3 が存在するのはまさにこのエコシステムが直接答えられないからであり、cooldown が 7 日ではなく 14 日である理由もそれである。
 - **マルチアーキ digest。** `resolve` は最上位の image-index digest を pin し（Docker がそこから各プラットフォームの manifest を解決）、経過日数判定には各プラットフォームで最も古い `created` を読む（最も保守的）。
-- **強制のレベル。** ローカルゲートは lefthook の `pin-images` pre-commit フック（glob は `docker/**/Dockerfile` + `docker-compose*.yaml` + `docker/images-pin.toml`）＋ `pin-images-check.yaml` の CI workflow（paths フィルタも同様に `docker-compose*.yaml` を含む）——いずれも `pin-actions` と対称。branch ruleset の *required* status check（マージのハードブロック）まで強めるかは**意図的に template 利用者（downstream）の判断に委ねる**：boilerplate は check を提供するが強制はしない。なお paths フィルタ付き workflow を required 化すると、当該 paths を触らない PR がブロックされるため always-run 化の調整も要る——これも利用者へ委ねる理由。
+- **強制のレベル。** ゲートは `pin-images-check.yaml` の CI workflow（paths フィルタは `docker-compose*.yaml` を含む）。ローカルのフックでは走らないので、早く知りたいときは push の前に `make pin-images-check` を手で走らせる。branch ruleset の *required* status check（マージのハードブロック）まで強めるかは**意図的に template 利用者（downstream）の判断に委ねる**：boilerplate は check を提供するが強制はしない。なお paths フィルタ付き workflow を required 化すると、当該 paths を触らない PR がブロックされるため always-run 化の調整も要る——これも利用者へ委ねる理由。
 - **冪等性**: 2 回目の `apply` は no-op で `pin-images-check` は通る。
 - スキルは自動 push しない。
 

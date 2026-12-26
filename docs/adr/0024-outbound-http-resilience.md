@@ -59,7 +59,7 @@ retries (default: 10%, `RetryBudgetRatio`). When the budget is exhausted the sub
 returns the last response without further retry, preventing retry amplification under load.
 
 **Circuit breaker.** A per-downstream state machine (closed / half-open / open) tracks the
-failure ratio over the last `MinRequests` (default: 20) samples. When the failure rate exceeds
+failure ratio over the last `MinRequests` (default: 20) samples. When the failure rate reaches
 `FailureThreshold` (default: 0.5) the breaker opens and subsequent requests fail fast with
 `ErrUnavailable` for `OpenDuration` (default: 5 s). After that it enters half-open and allows
 `HalfOpenProbes` (default: 3) probe requests to test recovery.

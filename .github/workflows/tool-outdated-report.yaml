@@ -100,7 +100,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          go run ./scripts/tool-cooldown outdated --summary-out=tool-outdated.md
+          go run ./scripts/toolchain/tool-cooldown outdated --summary-out=tool-outdated.md
           cat tool-outdated.md >> "${GITHUB_STEP_SUMMARY}"
 
       # The issue is the notification, so it is created only while something is actionable and is

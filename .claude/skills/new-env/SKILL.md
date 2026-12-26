@@ -30,7 +30,7 @@ Do NOT use this skill for:
 - `internal/config/envspec.go` — Loader subsystem inventory (envPrefix → struct mapping).
 - `internal/config/model.go` — Config subsystem inventory (private field naming).
 - `internal/config/config.go` — `New()` body for mapping pattern; existing getters for naming convention.
-- `internal/config/config_testing_mock.go` — the `expected*` variable block and the mock's field initialisation.
+- `internal/config/config_testing_fixtures.go` — the `expected*` variable block and the mock's field initialisation.
 - `env/.env` (the local default), `.env.ci`, `.env.dev`, `.env.stg`, `.env.prd`, `.env.dast` — per-environment value placement.
 - `env/README.md`, `env/README.ja.md` — table format and subsystem section names.
 
@@ -101,7 +101,7 @@ Based on choice, collect per-env values. For prd-specific, surface that the valu
 
 - Question: 「テストヘルパーをどこまで追加しますか？」
 - Options:
-  - 「mock のみ（config_testing_mock.go の expected 値）」（推奨）
+  - 「mock のみ（config_testing_fixtures.go の expected 値）」（推奨）
   - 「mock + setter（config_testing_setter.go にも追加）」 — only when the user has a clear testing need
   - 「テストヘルパーは追加しない」
 
@@ -129,7 +129,7 @@ Two changes:
 1. In `New()`, find the matching subsystem block and append the field mapping (`fieldName: cfg.Sub.FieldName,`).
 2. Append a getter method on the sub-struct: `func (a *ApplicationConfig) FeatureX() T { return a.featureX }`. Use the existing getters in the same sub-struct as the formatting template (single-line or multi-line, doc comment style).
 
-### `config_testing_mock.go`
+### `config_testing_fixtures.go`
 
 1. Append an expected value variable to the `expected*` block (`expectedApplicationFeatureX = ...`).
 2. Add the field to the sub-struct literal that `MockConfigForTest` builds, using that variable.
@@ -142,11 +142,11 @@ The `internal/config` package is currently 100% covered. Adding a field without 
 
 | Test file | What to update |
 | --- | --- |
-| `internal/config/config_test.go` | In `TestNew`, add the new field to the expected `&Config{...}` literal under the matching sub-struct, using the `expected*` variable defined in `config_testing_mock.go`. |
+| `internal/config/config_test.go` | In `TestNew`, add the new field to the expected `&Config{...}` literal under the matching sub-struct, using the `expected*` variable defined in `config_testing_fixtures.go`. |
 | `internal/config/model_test.go` | Add a new `Test<SubStruct>_<Field>` function — one per getter, strictly 1:1, following the sibling functions (`t.Parallel()` at every level, `正常系` group, `MockConfigForTest(t).<sub>`, `assert.Equal(t, expected<...>, sub.<Field>())`). Do NOT bundle it into an existing test. |
-| `internal/config/config_testing_mock_test.go` | In `TestMockConfigForTest`, add the new field to the expected `&Config{...}` literal under the matching sub-struct. |
+| `internal/config/config_testing_fixtures_test.go` | In `TestMockConfigForTest`, add the new field to the expected `&Config{...}` literal under the matching sub-struct. |
 
-The `expected*` variable comes from the `config_testing_mock.go` addition (Question-5 mock scope). If the user opted out of mock additions, the test updates also must be skipped — surface this trade-off explicitly in Step 2 plan: "テストヘルパー追加なし → カバレッジ維持テストもスキップ。100% から下がる可能性あり".
+The `expected*` variable comes from the `config_testing_fixtures.go` addition (Question-5 mock scope). If the user opted out of mock additions, the test updates also must be skipped — surface this trade-off explicitly in Step 2 plan: "テストヘルパー追加なし → カバレッジ維持テストもスキップ。100% から下がる可能性あり".
 
 ### env files
 
@@ -185,10 +185,10 @@ Display the full set of proposed changes as a Japanese summary:
   - internal/config/envspec.go (Application 構造体に 1 行追加)
   - internal/config/model.go (ApplicationConfig 構造体に 1 行追加)
   - internal/config/config.go (New() マッピング + Getter 追加)
-  - internal/config/config_testing_mock.go (expected 値 + setter 追加)
+  - internal/config/config_testing_fixtures.go (expected 値 + setter 追加)
   - internal/config/config_test.go (TestNew 期待値構造体に 1 行追加)
   - internal/config/model_test.go (Test<SubStruct>_<Field> を 1 つ追加)
-  - internal/config/config_testing_mock_test.go (TestMockConfigForTest 期待値構造体に 1 行追加)
+  - internal/config/config_testing_fixtures_test.go (TestMockConfigForTest 期待値構造体に 1 行追加)
   - env/.env, .env.ci, .env.dev, .env.stg, .env.prd, .env.dast (各 1 行追加)
   - env/README.md, env/README.ja.md (Application 表に行追加)
 
@@ -209,10 +209,10 @@ For each file, use the `Edit` tool with exact anchor strings derived from the re
 1. `envspec.go`
 2. `model.go`
 3. `config.go` (mapping + getter)
-4. `config_testing_mock.go` (expected value variable + mock literal)
+4. `config_testing_fixtures.go` (expected value variable + mock literal)
 5. `config_test.go` (TestNew literal — coverage maintenance)
 6. `model_test.go` (getter ごとの `Test<SubStruct>_<Field>` — coverage maintenance)
-7. `config_testing_mock_test.go` (TestMockConfigForTest literal — coverage maintenance)
+7. `config_testing_fixtures_test.go` (TestMockConfigForTest literal — coverage maintenance)
 8. env files (one Edit per file: `env/.env` (the local default), `.env.ci`, `.env.dev`, `.env.stg`, `.env.prd`, `.env.dast`)
 9. `env/README.md` then `env/README.ja.md`
 
@@ -220,30 +220,30 @@ After each file edit, verify the edit landed (the `Edit` tool reports success or
 
 ## Step 4. Verify
 
-Run:
+Do not run tests or lint as a step of this skill: `AGENTS.md`, *Recommended Commands*, says when to run them locally. Formatting is left to `/commit` and CI. CI decides whether the tests pass and measures what they cover.
 
-```sh
-make go-fix    # absorb formatting
-make go-test   # confirm config loading + getters compile, tests pass, coverage maintained
+Do confirm that what you wrote compiles, once, over the packages you touched. `go vet` also type-checks the test files. If either command fails, fix it before going on. If you cannot fix it within this skill's scope, report it and stop, without rolling back:
+
+```bash
+go build ./path/to/pkg/...
+go vet ./path/to/pkg/...
 ```
 
-If `make go-test` fails, surface the failure and stop. Do NOT roll back the edits; the user decides whether to fix forward.
-
-If `make go-fix` modifies anything beyond the just-edited files, surface the diff.
+If a test you ran locally fails, surface the failure and stop. Do NOT roll back the edits; the user decides whether to fix forward.
 
 ### Coverage check
 
-After `make go-test` succeeds, confirm the `internal/config` package's coverage line in the test output. Expected: `go-boilerplate/internal/config <time>  coverage: 100.0% of statements`. If coverage dropped below 100%:
+`internal/config` is expected to stay at 100.0% coverage. CI measures it; read the edits to make sure nothing new is left without a test:
 
-1. Identify which new code path lacks a test (typically the new getter or the new `New()` mapping line).
-2. Verify the Step-3 test updates (`config_test.go`, `model_test.go`, `config_testing_mock_test.go`) all included the new field.
-3. If any was missed, add it and re-run `make go-test`.
+1. Every new code path has a test (typically the new getter and the new `New()` mapping line).
+2. The Step-3 test updates (`config_test.go`, `model_test.go`, `config_testing_fixtures_test.go`) all include the new field.
+3. If any was missed, add it.
 
-Do NOT mark the skill complete with reduced coverage unless the user explicitly opted out of mock + test updates (Question 5).
+Do NOT mark the skill complete with an untested new path unless the user explicitly opted out of mock + test updates (Question 5).
 
 ## Step 5. Closing
 
-- Print a 1-line summary: `<VAR_NAME> を追加。<N> ファイル更新。make go-test OK。`
+- Print a 1-line summary: `<VAR_NAME> を追加。<N> ファイル更新。コンパイルは確かめました。テストと lint は手元で走らせていません。合否と coverage は CI で確かめます。` If you did run some of them locally, replace the second part with the scope you ran and its result.
 - The skill does NOT commit. Use `/commit` after reviewing.
 - If the user also wants the corresponding documentation in `internal/config/README.md` to be refreshed (rare — `internal/config/README.md` describes the package, not individual vars), recommend `/sync-readme`.
 
@@ -270,7 +270,7 @@ Remains protected:
 - ✅ Japanese user-facing output
 - ✅ Preserve formatting in env files (column alignment, comment style)
 - ✅ Preserve formatting in README tables (column count and order)
-- ✅ Run `make go-fix` + `make go-test` after the writes
+- ✅ Leave tests and lint to CI, and say so in the summary
 - ✅ Surface any verification failure; do not auto-rollback
 
 ## Checklist
@@ -284,12 +284,13 @@ Before reporting completion, confirm:
 - [ ] Mock-helper scope confirmed
 - [ ] Full plan was displayed and the user approved it
 - [ ] `envspec.go`, `model.go`, `config.go` each updated with one insertion in the matching subsystem
-- [ ] `config_testing_mock.go` updated (unless skipped)
-- [ ] `config_test.go`, `model_test.go`, `config_testing_mock_test.go` each updated to cover the new field (unless mock scope was skipped — in which case this is noted explicitly)
+- [ ] `config_testing_fixtures.go` updated (unless skipped)
+- [ ] `config_test.go`, `model_test.go`, `config_testing_fixtures_test.go` each updated to cover the new field (unless mock scope was skipped — in which case this is noted explicitly)
 - [ ] All 6 env files updated with the new var under the matching subsystem comment
 - [ ] `env/README.md` and `env/README.ja.md` updated with a new table row
 - [ ] `config_testing_setter.go` was NOT touched unless explicitly requested
-- [ ] `make go-fix` and `make go-test` were run and the results reported
-- [ ] `internal/config` coverage was checked against the test output; expected 100.0% (or explicitly noted lower if mock scope skipped)
+- [ ] `go build` and `go vet` passed over the touched packages
+- [ ] Tests and lint not run as a step; the final summary says what was not run locally
+- [ ] Every new code path in `internal/config` has a test (or the gap is explicitly noted if mock scope skipped)
 - [ ] No commits / pushes were performed
 - [ ] Final summary is in Japanese

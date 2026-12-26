@@ -31,9 +31,11 @@ scripts/bin/
 
 # vitest のカバレッジ出力。各 vitest.config は reporter に html を含めていないが、
 # --coverage.reporter=html を直に指定した実行が生む書き出しをコミット対象から外す。
-# 裸の coverage/ は追跡・公開している docs/coverage/（Go 側）にも一致してしまうため、
-# パッケージごとに列挙する。
+# 裸の coverage/ は Go 側の docs/coverage/ にも一致してしまうため、パッケージごとに列挙する。
 scripts/coverage/
+
+# make gen-db-schema が途中で失敗したときに残る書きかけ。
+docs/db-schema/index.html.tmp
 
 docs/portal/dist/**
 # 生成した静的目次。deploy-docs.yaml が公開前に再生成する。
@@ -47,23 +49,74 @@ docs/portal/index.html
 .gobp-db-slot
 
 # scripts/ 配下の Go ツールを `go build` した実行ファイル。`-o` を省くとツール名のままリポジトリ
-# 直下へ落ちるため `git add -A` に巻き込まれる。実行は全て `go run ./scripts/<name>` で行うので、
-# 追跡してよい実行ファイルはここに 1 つも無い。一覧は `scripts/*/main.go` の親ディレクトリ名で、
+# 直下へ落ちるため `git add -A` に巻き込まれる。実行は全て `go run ./scripts/…` で行うので、
+# 追跡してよい実行ファイルはここに 1 つも無い。一覧は `scripts/**/main.go` の親ディレクトリ名で、
 # ツールを足したらここにも足す（総当たりで無視すると、拡張子を持たない makefile まで巻き込む）。
+/actions-cutoff-lint
+/actions-mise-pin-lint
 /actions-shellcheck
+/app-boot-check
 /base-branch
+/ci-queue
+/closed-loop
+/compose-lint
 /cover-gate
+/doc-ref-lint
 /egress
+/entrypoint-boot-check
 /genctxkey
 /go-cooldown
 /graphify-check
+/graphify-coverage
 /graphify-export
+/graphify-pending
+/graphify-share
 /load-band
+/make-help
+/markdown-format-needed
+/marker-baseline
 /migration-lint
 /pin-actions
 /pin-images
+/pnpm-cooldown
+/portal
+/pr-checks
+/pr-comment-fence-lint
+/pr-comment-secret-lint
+/premise-lint
+/push-additions
+/realtime-reset
+/realtime-smoke
 /release
+# boilerplate-only:begin
+/remove-boilerplate-identity
+# boilerplate-only:end
+/remove-doc-language
+/remove-licensed-scanners
+# sample-api:begin
+/remove-sample-api
+# sample-api:end
+# setup-localize:begin
+/replace-app-metadata
+/replace-codeowners
+/replace-license-copyright
+/replace-module
+/replace-repository-reference
+# setup-localize:end
 /repo-setup
+/required-check-lint
+/semver
 /shell-lint
+/stamp-openapi-version
 /sync-versions
 /tool-cooldown
+# sample-api:begin
+/verify-sample-removal
+# sample-api:end
+# setup-localize:begin
+/check-localized
+/verify-setup
+# setup-localize:end
+# sample-api:begin
+/withdrawal-archive-journey
+# sample-api:end

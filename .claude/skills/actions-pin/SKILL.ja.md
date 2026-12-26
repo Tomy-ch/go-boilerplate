@@ -61,7 +61,7 @@
 
 - `AGENTS.md` / `CLAUDE.md`
 - 生成ファイル（`**/*.gen.go`, `*.sql.go`, `*_mock.go`, `**/openapi.gen.yaml`, `docs/` 配下の生成物）
-- pin 更新と無関係なファイル全般。`with:` 入力・ステップ処理・`scripts/pin-actions` は変更しない。更新に入力変更が必要なら、提示して停止する。
+- pin 更新と無関係なファイル全般。`with:` 入力・ステップ処理・`scripts/toolchain/pin-actions` は変更しない。更新に入力変更が必要なら、提示して停止する。
 
 ## ターゲット選択規則（このスキルの中核）
 
@@ -82,7 +82,7 @@
 
 ### 0. 事前確認: vendor 整合性 + トークン
 
-`make pin-actions-*` は `go run ./scripts/pin-actions` を実行し `vendor/` に対してビルドする。`vendor/` は gitignore 管理のため、並行 checkout（例: `go.mod` 更新ブランチ）の状態が残ると現ブランチの `go.mod` と不整合になり `go run` が `vendor/modules.txt: ... inconsistent` で落ちる。その場合は `go mod vendor` を一度実行して再同期してから進める。また `resolve`（リリース日取得で GitHub API を呼ぶ）のレート制限回避にトークンを export する。
+`make pin-actions-*` は `go run ./scripts/toolchain/pin-actions` を実行し `vendor/` に対してビルドする。`vendor/` は gitignore 管理のため、並行 checkout（例: `go.mod` 更新ブランチ）の状態が残ると現ブランチの `go.mod` と不整合になり `go run` が `vendor/modules.txt: ... inconsistent` で落ちる。その場合は `go mod vendor` を一度実行して再同期してから進める。また `resolve`（リリース日取得で GitHub API を呼ぶ）のレート制限回避にトークンを export する。
 
 ```sh
 export GITHUB_TOKEN="$(gh auth token)"

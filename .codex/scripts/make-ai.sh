@@ -69,6 +69,7 @@ case "$target" in
     [ -n "$major" ] && [ -n "$minor" ] && [ -n "$patch" ] || usage
     case "$patch" in
       *.*) usage ;;
+      *) ;;
     esac
     exec make "$target" "$1"
     ;;

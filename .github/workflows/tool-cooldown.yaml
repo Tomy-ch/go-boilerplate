@@ -1,4 +1,5 @@
 name: Tool Cooldown
+run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', github.event.pull_request.number, github.base_ref, github.event.action) || github.workflow }}
 
 # Every CLI tool version this repository pins is gated here, whichever file declares it. Two files
 # do: `mise.toml` for the tools mise resolves, and `python/*.in` for the PyPI tools, which install
@@ -24,7 +25,7 @@ on:
       - 'mise.tool.toml'
       - 'python/*.in'
       - 'python/*.txt'
-      - 'scripts/tool-cooldown/**'
+      - 'scripts/toolchain/tool-cooldown/**'
       - '.github/tool-cooldown-bypass.toml'
       - '.github/workflows/tool-cooldown.yaml'
   schedule:
@@ -141,11 +142,11 @@ jobs:
           set -euo pipefail
 
           if [ -n "${GATE_BASE}" ]; then
-            go run ./scripts/tool-cooldown gate --base="${GATE_BASE}" --github \
+            go run ./scripts/toolchain/tool-cooldown gate --base="${GATE_BASE}" --github \
               --summary-out=tool-cooldown-summary.md \
               && status=0 || status=$?
           else
-            go run ./scripts/tool-cooldown audit --github \
+            go run ./scripts/toolchain/tool-cooldown audit --github \
               --summary-out=tool-cooldown-summary.md \
               && status=0 || status=$?
           fi

@@ -33,11 +33,11 @@ The top-level `makefile` includes every registered `.mk` file. Adding a new targ
 means placing it in the appropriate `.mk` file; no top-level edit is required.
 
 **Self-documenting help contract:** `make help` is the default goal
-(`.DEFAULT_GOAL := help`). It is implemented by running `scripts/make-help/index.ts` through `tsx`,
+(`.DEFAULT_GOAL := help`). It is implemented by `go run ./scripts/docs/make-help`,
 which walks every `.mk` file recursively and prints each `.PHONY` target whose line
 carries a trailing `## description` comment, grouped under the `## Category` headings
 defined in the `.mk` file. Targets missing the `## description` comment do not appear
-in the help output; `make-help.ts` emits a warning to stderr for each such target.
+in the help output; `make-help` emits a warning to stderr for each such target.
 
 Target-naming convention: dash-separated lower case (e.g. `make new-migrate-name`,
 `make gen-api`).
@@ -45,7 +45,9 @@ Target-naming convention: dash-separated lower case (e.g. `make new-migrate-name
 Two execution flavours:
 
 - **Normal targets** — invoke tools inside Docker containers for reproducibility; this
-  is the standard path for developers and automation.
+  is the standard path for developers and automation. The repository's own Go tools need
+  no container and normally run on the host with `go run`; one that drives a pinned external tool
+  runs where that tool is provided ([ADR-0086 (scripts-in-go)](0086-scripts-in-go.md)).
 - **`-ci` targets** — invoke tools on bare metal; intended for CI runners or inside
   containers themselves.
 
@@ -55,7 +57,7 @@ Two execution flavours:
 
 - `make help` provides a self-updating, always-accurate reference for every registered
   target; documentation never drifts from the actual command surface.
-- `make-help.ts` discovers new `.mk` files automatically (recursive scan of `.makefiles/`),
+- `make-help` discovers new `.mk` files automatically (recursive scan of `.makefiles/`),
   so `make help` stays accurate; making `make` *execute* a new group still requires adding an
   explicit `include` line to the top-level `makefile`.
 - CI, git hooks, and skills share one stable entrypoint. Because CI, lefthook, and the
@@ -69,7 +71,7 @@ Two execution flavours:
 
 - Contributors must follow the `.PHONY` + `## comment` convention; omitting the comment
   causes the target to disappear from `make help` silently (only a stderr warning from
-  `make-help.ts` signals the problem).
+  `make-help` signals the problem).
 - GNU Make must be available on contributor machines.
 - The `.mk` file structure requires contributors to know which group file to edit when
   adding a target.
@@ -98,6 +100,6 @@ hard-code invocations that can diverge from the developer-facing commands.
 - `.makefiles/` conventions (normal vs `-ci`, naming, group layout):
   [`.makefiles/README.md`](../../.makefiles/README.md).
 - Help generator source:
-  [`scripts/make-help/index.ts`](../../scripts/make-help/index.ts).
+  [`scripts/docs/make-help/`](../../scripts/docs/make-help/main.go).
 - Toolchain execution rules (container vs bare-metal):
   [`docs/rules.md`](../rules.md) § "Toolchain Execution Rules".

@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -146,6 +147,8 @@ func TestSettings_normalize(t *testing.T) {
 			assert.Equal(t, defaultNackBackoffMax, s.NackBackoffMax)
 			assert.Equal(t, defaultCircuitOpenBackoffInitial, s.CircuitOpenBackoffInitial)
 			assert.Equal(t, defaultCircuitOpenBackoffMax, s.CircuitOpenBackoffMax)
+			assert.Equal(t, defaultReceiveBackoffInitial, s.ReceiveBackoffInitial)
+			assert.Equal(t, defaultReceiveBackoffMax, s.ReceiveBackoffMax)
 		})
 
 		t.Run("MaxInFlight が Concurrency 未満の場合は Concurrency まで引き上げる", func(t *testing.T) {
@@ -229,18 +232,38 @@ func TestSettings_normalize(t *testing.T) {
 			assert.Equal(t, defaultCircuitOpenBackoffMax, s.CircuitOpenBackoffMax)
 		})
 
+		t.Run("ReceiveBackoffInitial が 0 以下の場合は既定値に補完する", func(t *testing.T) {
+			t.Parallel()
+
+			s := Settings{ReceiveBackoffInitial: -1}
+			s.normalize()
+
+			assert.Equal(t, defaultReceiveBackoffInitial, s.ReceiveBackoffInitial)
+		})
+
+		t.Run("ReceiveBackoffMax が 0 以下の場合は既定値に補完する", func(t *testing.T) {
+			t.Parallel()
+
+			s := Settings{ReceiveBackoffMax: -1}
+			s.normalize()
+
+			assert.Equal(t, defaultReceiveBackoffMax, s.ReceiveBackoffMax)
+		})
+
 		t.Run("有効な値が指定されている場合はそのまま保持する", func(t *testing.T) {
 			t.Parallel()
 
 			s := Settings{
-				Concurrency:          3,
-				MaxInFlight:          10,
-				BatchSize:            5,
-				DrainTimeout:         10 * time.Second,
-				CircuitHalfOpenProbe: 3,
-				ProgressStaleAfter:   5 * time.Second,
-				NackBackoffInitial:   2 * time.Second,
-				NackBackoffMax:       10 * time.Second,
+				Concurrency:           3,
+				MaxInFlight:           10,
+				BatchSize:             5,
+				DrainTimeout:          10 * time.Second,
+				CircuitHalfOpenProbe:  3,
+				ProgressStaleAfter:    5 * time.Second,
+				NackBackoffInitial:    2 * time.Second,
+				NackBackoffMax:        10 * time.Second,
+				ReceiveBackoffInitial: 20 * time.Millisecond,
+				ReceiveBackoffMax:     40 * time.Millisecond,
 			}
 			s.normalize()
 
@@ -252,6 +275,8 @@ func TestSettings_normalize(t *testing.T) {
 			assert.Equal(t, 5*time.Second, s.ProgressStaleAfter)
 			assert.Equal(t, 2*time.Second, s.NackBackoffInitial)
 			assert.Equal(t, 10*time.Second, s.NackBackoffMax)
+			assert.Equal(t, 20*time.Millisecond, s.ReceiveBackoffInitial)
+			assert.Equal(t, 40*time.Millisecond, s.ReceiveBackoffMax)
 		})
 	})
 }
@@ -1149,12 +1174,54 @@ func Test_run_triggerFatal(t *testing.T) {
 func Test_run_loop(t *testing.T) {
 	t.Parallel()
 
-	// Fake は空スライスを返せないため、「Half-open の probe Receive が 0 件 → abortProbe → 次周で再 probe」の
-	// 配線を生成 mock で固定する（abortProbe を外すと probing が解除されず、成功メッセージが永久に届かない
-	// 半開デッドロックになる）。
+	const ms = time.Millisecond
+	type receiveStep struct {
+		msgs []bw.Message
+		err  error
+	}
+	fail := receiveStep{err: xerrors.New("broker unreachable")}
+	message := receiveStep{msgs: []bw.Message{{ID: "a"}}}
+	retryable := handlerFunc(func(context.Context, bw.Message) error { return apperror.ErrRetryable })
+
+	// newLoop の Consumer は、steps を順に返し、尽きたら最後の step を返し続けます。2 つ目の返り値は、newLoop を呼んでから各 Receive までの経過時間です。
+	newLoop := func(t *testing.T, set Settings, h bw.Handler, steps ...receiveStep) (*run, *[]time.Duration) {
+		t.Helper()
+		start := time.Now()
+		var calls []time.Duration
+		mc := mock_worker.NewMockConsumer(gomock.NewController(t))
+		mc.EXPECT().Receive(gomock.Any(), gomock.Any()).AnyTimes().DoAndReturn(
+			func(context.Context, int) ([]bw.Message, error) {
+				calls = append(calls, time.Since(start))
+				step := steps[min(len(calls), len(steps))-1]
+				return step.msgs, step.err
+			},
+		)
+		mc.EXPECT().NackWithBackoff(gomock.Any(), gomock.Any(), gomock.Any()).AnyTimes().Return(nil)
+		w := testWorker{name: "w", cons: mc, handler: h}
+		return newRun(newTestEngine(t, set, w), w), &calls
+	}
+
+	assertReceivedAt := func(t *testing.T, threshold int, runFor time.Duration, want []time.Duration, steps ...receiveStep) {
+		t.Helper()
+		synctest.Test(t, func(t *testing.T) {
+			set := baseSettings()
+			set.CircuitFailureThreshold = threshold
+			set.CircuitOpenBackoffInitial = 10 * time.Second
+			set.CircuitOpenBackoffMax = 10 * time.Second
+			r, calls := newLoop(t, set, retryable, steps...)
+			ctx, cancel := context.WithTimeout(context.Background(), runFor)
+			defer cancel()
+
+			require.NoError(t, r.loop(ctx))
+
+			assert.Equal(t, want, *calls)
+		})
+	}
+
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
+		// Fake は空スライスを返せないため、このケースは生成 mock で Receive の 0 件を作る。
 		t.Run("Half-openのprobeが0件でも再probeして成功メッセージをAckする", func(t *testing.T) {
 			t.Parallel()
 
@@ -1223,6 +1290,151 @@ func Test_run_loop(t *testing.T) {
 			case <-time.After(eventually):
 				t.Fatal("ctx キャンセルで loop が終了しなかった")
 			}
+		})
+
+		t.Run("遮断が無効なら待機を倍々に伸ばし1秒間隔で頭打ちになる", func(t *testing.T) {
+			t.Parallel()
+
+			want := []time.Duration{0, 100 * ms, 300 * ms, 700 * ms, 1500 * ms, 2500 * ms, 3500 * ms, 4500 * ms}
+
+			assertReceivedAt(t, 0, 5*time.Second, want, fail)
+		})
+
+		t.Run("受信エラーでOpenになった回はcooldownだけを待つ", func(t *testing.T) {
+			t.Parallel()
+
+			want := []time.Duration{0, 100 * ms, 300 * ms, 10300 * ms, 20300 * ms}
+
+			assertReceivedAt(t, 3, 25*time.Second, want, fail)
+		})
+
+		t.Run("空の受信で待機が初回の長さに戻る", func(t *testing.T) {
+			t.Parallel()
+
+			want := []time.Duration{0, 100 * ms, 300 * ms, 300 * ms, 400 * ms}
+
+			assertReceivedAt(t, 0, 550*ms, want, fail, fail, receiveStep{}, fail)
+		})
+
+		t.Run("処理に失敗するメッセージの受信でも待機が初回の長さに戻る", func(t *testing.T) {
+			t.Parallel()
+
+			want := []time.Duration{0, 100 * ms, 300 * ms, 300 * ms, 400 * ms}
+
+			assertReceivedAt(t, 0, 550*ms, want, fail, fail, message, fail)
+		})
+
+		t.Run("待機の途中で停止を要求されるとすぐに終わる", func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
+				r, _ := newLoop(t, baseSettings(), retryable, fail)
+				ctx, cancel := context.WithTimeout(context.Background(), 1600*ms)
+				defer cancel()
+
+				require.NoError(t, r.loop(ctx))
+
+				assert.Equal(t, 1600*ms, time.Since(start))
+			})
+		})
+
+		t.Run("受信エラーが続いても待機が進捗の期限より短ければHealthyを保つ", func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				set := baseSettings()
+				set.ProgressStaleAfter = 1100 * ms
+				r, _ := newLoop(t, set, retryable, fail)
+				ctx, cancel := context.WithCancel(context.Background())
+				r.e.active.Store(true)
+				done := make(chan error, 1)
+				go func() { done <- r.loop(ctx) }()
+
+				for range 100 {
+					time.Sleep(99 * ms)
+					synctest.Wait()
+					assert.True(t, r.e.Healthy())
+				}
+
+				cancel()
+				require.NoError(t, <-done)
+			})
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("待機の途中でFatalになるとすぐに終わりFatalを返す", func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				fatal := handlerFunc(func(context.Context, bw.Message) error {
+					time.Sleep(50 * ms)
+					return apperror.ErrFatal
+				})
+				start := time.Now()
+				r, calls := newLoop(t, baseSettings(), fatal, message, fail)
+
+				require.ErrorIs(t, r.loop(context.Background()), apperror.ErrFatal)
+
+				assert.Equal(t, 50*ms, time.Since(start))
+				assert.Len(t, *calls, 2)
+			})
+		})
+	})
+}
+
+func Test_run_waitReceiveBackoff(t *testing.T) {
+	t.Parallel()
+
+	newTestRun := func(t *testing.T) *run {
+		t.Helper()
+		w := testWorker{name: "w", cons: testkit.NewFake(), handler: handlerFunc(func(context.Context, bw.Message) error { return nil })}
+		set := baseSettings()
+		set.CircuitFailureThreshold = 1
+		return newRun(newTestEngine(t, set, w), w)
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("Closedなら連続回数に応じた時間を待ってtrueを返す", func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				r, start := newTestRun(t), time.Now()
+
+				assert.True(t, r.waitReceiveBackoff(context.Background(), 2))
+
+				assert.Equal(t, 400*time.Millisecond, time.Since(start))
+			})
+		})
+
+		t.Run("Openなら待たずにtrueを返す", func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				r, start := newTestRun(t), time.Now()
+				r.cb.onFailure()
+
+				assert.True(t, r.waitReceiveBackoff(context.Background(), 2))
+
+				assert.Zero(t, time.Since(start))
+			})
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("ctxがキャンセル済みなら待たずにfalseを返す", func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				r, start := newTestRun(t), time.Now()
+				ctx, cancel := context.WithCancel(context.Background())
+				cancel()
+
+				assert.False(t, r.waitReceiveBackoff(ctx, 2))
+
+				assert.Zero(t, time.Since(start))
+			})
 		})
 	})
 }

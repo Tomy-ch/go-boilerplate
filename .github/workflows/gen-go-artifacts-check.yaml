@@ -1,4 +1,5 @@
 name: Generated Go Artifacts Check
+run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', github.event.pull_request.number, github.base_ref, github.event.action) || github.workflow }}
 
 # `paths` must list the generated output as well as the inputs (see README.md for why). Here the
 # generated output (*.gen.go / mock/mock_*.gen.go) is Go source too, so `**/*.go` already covers it
@@ -143,10 +144,8 @@ jobs:
             changed=""
           fi
           # mockgen writes into a `mock/` directory and its output ends in `.gen.go`, so the two
-          # patterns below cover every generated file. A bare `_mock.go$` must NOT be added: the
-          # only file matching it is the hand-written helper internal/config/config_testing_mock.go.
+          # patterns below cover every generated file.
           generated='\.gen\.go$|\.sql\.go$|/mock/.+\.go$'
-          # Exclude the generated output itself from the source set
           if grep -E '\.go$' <<< "$changed" | grep -vE "$generated" > /dev/null; then
             echo "source_modified=true" >> "$GITHUB_OUTPUT"
           else
