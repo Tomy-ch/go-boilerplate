@@ -7,7 +7,10 @@ import (
 	"strings"
 )
 
-const translationFile = "SKILL.ja.md"
+const (
+	translationFile = "SKILL.ja.md"
+	translationRule = "translation"
+)
 
 var headingPattern = regexp.MustCompile(`^(#{1,6})` + space + `+(` + lineChar + `*?)` + space + `*$`)
 
@@ -29,7 +32,7 @@ func checkTranslationPair(canonicalFile, canonical string, translation *string) 
 	entry := path.Base(canonicalFile)
 
 	if translation == nil {
-		return []finding{{canonicalFile, 1, "translation", "対訳 `" + translationFile + "` がありません"}}
+		return []finding{{canonicalFile, 1, translationRule, "対訳 `" + translationFile + "` がありません"}}
 	}
 
 	var findings []finding
@@ -37,13 +40,13 @@ func checkTranslationPair(canonicalFile, canonical string, translation *string) 
 	file := path.Join(path.Dir(canonicalFile), translationFile)
 	if _, ok := splitFrontmatter(*translation); ok {
 		findings = append(findings, finding{
-			file, 1, "translation", "対訳に frontmatter があります（スキルとして読み込まれるのは canonical 側だけです）",
+			file, 1, translationRule, "対訳に frontmatter があります（スキルとして読み込まれるのは canonical 側だけです）",
 		})
 	}
 
 	if !hasTranslationNote(*translation, entry) {
 		findings = append(findings, finding{
-			file, 1, "translation", "冒頭に canonical (`" + entry + "`) を指す翻訳注記（引用行）がありません",
+			file, 1, translationRule, "冒頭に canonical (`" + entry + "`) を指す翻訳注記（引用行）がありません",
 		})
 	}
 
@@ -62,7 +65,7 @@ func checkHeadingStructure(file string, canonical, translation []heading) []find
 			line = ja.number
 		}
 
-		return []finding{{file, line, "translation", fmt.Sprintf(
+		return []finding{{file, line, translationRule, fmt.Sprintf(
 			"見出し構造が canonical とずれています（%d 番目 / canonical %d 見出し・対訳 %d 見出し）\n      canonical: %s\n      対訳:      %s",
 			i+1, len(canonical), len(translation), en, ja,
 		)}}

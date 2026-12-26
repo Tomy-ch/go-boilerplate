@@ -320,7 +320,7 @@ func inspectCodexAgents(repo *repository, codex environment) ([]finding, error) 
 		}
 
 		if !present {
-			findings = append(findings, finding{file, 1, "structure", "`" + path.Base(file) + "` がファイルではありません"})
+			findings = append(findings, finding{file, 1, structureRule, "`" + path.Base(file) + "` がファイルではありません"})
 		}
 	}
 

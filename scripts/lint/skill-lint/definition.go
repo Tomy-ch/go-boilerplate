@@ -18,12 +18,16 @@ const (
 
 	claudeAgentSuffix = ".md"
 	codexAgentSuffix  = ".toml"
+
+	crossEnvRule    = "cross-env"
+	frontmatterRule = "frontmatter"
+	structureRule   = "structure"
 )
 
 func checkFrontmatter(file, content, expectedName string) []finding {
 	lines, ok := splitFrontmatter(content)
 	if !ok {
-		return []finding{{file, 1, "frontmatter", "frontmatter (`---` で囲まれたブロック) がありません"}}
+		return []finding{{file, 1, frontmatterRule, "frontmatter (`---` で囲まれたブロック) がありません"}}
 	}
 
 	var findings []finding
@@ -32,14 +36,14 @@ func checkFrontmatter(file, content, expectedName string) []finding {
 	for _, required := range []string{"name", "description"} {
 		if keys[required] == "" {
 			findings = append(findings, finding{
-				file, 1, "frontmatter", "frontmatter に `" + required + "` がありません（または空です）",
+				file, 1, frontmatterRule, "frontmatter に `" + required + "` がありません（または空です）",
 			})
 		}
 	}
 
 	if name := keys["name"]; name != "" && name != expectedName {
 		findings = append(findings, finding{
-			file, 1, "frontmatter", fmt.Sprintf("frontmatter の `name: %s` が配置名 `%s` と一致しません", name, expectedName),
+			file, 1, frontmatterRule, fmt.Sprintf("frontmatter の `name: %s` が配置名 `%s` と一致しません", name, expectedName),
 		})
 	}
 
@@ -55,7 +59,7 @@ func checkCodexSkillFiles(skillDir string, hasEntry, hasMetadata bool) []finding
 
 	if !hasMetadata {
 		findings = append(findings, finding{
-			skillDir, 1, "structure", "`" + codexMetadataFile + "`（Codex UI メタデータ）がありません",
+			skillDir, 1, structureRule, "`" + codexMetadataFile + "`（Codex UI メタデータ）がありません",
 		})
 	}
 
@@ -63,7 +67,7 @@ func checkCodexSkillFiles(skillDir string, hasEntry, hasMetadata bool) []finding
 }
 
 func missingEntry(skillDir string) finding {
-	return finding{skillDir, 1, "structure", "`" + entryFile + "` がありません"}
+	return finding{skillDir, 1, structureRule, "`" + entryFile + "` がありません"}
 }
 
 func checkSkillParity(claude, codex []string, allowed []declaredSkill) []finding {
@@ -82,7 +86,7 @@ func missingSkills(names, others []string, allowed []declaredSkill, from, to str
 		}
 
 		findings = append(findings, finding{
-			path.Join(from, name), 1, "cross-env",
+			path.Join(from, name), 1, crossEnvRule,
 			fmt.Sprintf("対応する `%s/` がありません\n"+
 				"      移植するなら `sync-ai` を実行し、意図的に片側だけへ置くなら %s の `platformOnlySkills` へ理由付きで登録してください",
 				path.Join(to, name), allowlistFile),
@@ -112,7 +116,7 @@ func checkAgentParity(claude, codex []string) []finding {
 }
 
 func missingAgent(file, counterpart string) finding {
-	return finding{file, 1, "cross-env", "対応する `" + counterpart + "` がありません"}
+	return finding{file, 1, crossEnvRule, "対応する `" + counterpart + "` がありません"}
 }
 
 func checkAllowlist(claude, codex []string, allowed []declaredSkill) []finding {
@@ -120,7 +124,7 @@ func checkAllowlist(claude, codex []string, allowed []declaredSkill) []finding {
 
 	report := func(name, problem string) {
 		findings = append(findings, finding{
-			allowlistFile, 1, "cross-env", "`platformOnlySkills` の `" + name + "` " + problem,
+			allowlistFile, 1, crossEnvRule, "`platformOnlySkills` の `" + name + "` " + problem,
 		})
 	}
 
