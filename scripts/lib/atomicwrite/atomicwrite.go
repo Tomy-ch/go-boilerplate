@@ -9,8 +9,8 @@ import (
 	"go-boilerplate/pkg/xerrors"
 )
 
-// File は、file の内容を content に置き換え、権限を perm にします。途中で落ちても、file には前の内容か新しい内容の
-// どちらかが残りますが、同じディレクトリに一時ファイルが残ることがあります。file がシンボリックリンクなら、
+// File は、file の内容を content に置き換え、権限を perm にします。途中で落ちても、file に
+// 書きかけの内容は現れませんが、同じディレクトリに一時ファイルが残ることがあります。file がシンボリックリンクなら、
 // リンク先ではなくリンクそのものを置き換えます。
 func File(file string, content []byte, perm fs.FileMode) error {
 	temporary, err := os.CreateTemp(filepath.Dir(file), filepath.Base(file)+".*.tmp")

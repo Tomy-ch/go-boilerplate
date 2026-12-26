@@ -14,6 +14,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+const testURL = "https://github.com/example/feedback"
+
+var errNoID = xerrors.New("no entropy")
+
 func Test_newPlan(t *testing.T) {
 	t.Parallel()
 
@@ -610,10 +614,6 @@ func Test_unique(t *testing.T) {
 		})
 	})
 }
-
-const testURL = "https://github.com/example/feedback"
-
-var errNoID = xerrors.New("no entropy")
 
 func about(title string, sources ...int) Concern {
 	return Concern{Title: title, Body: strings.TrimSpace(title + " の説明"), Sources: sources, Kinds: []issue.Kind{issue.KindSkill}}

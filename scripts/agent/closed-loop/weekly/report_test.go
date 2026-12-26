@@ -13,6 +13,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+var testPeriod = report.Period{From: 1000, To: 2000}
+
 func TestSummarize(t *testing.T) {
 	t.Parallel()
 
@@ -499,8 +501,6 @@ func Test_orZero(t *testing.T) {
 		})
 	})
 }
-
-var testPeriod = report.Period{From: 1000, To: 2000}
 
 // observation は、createdAt に作られ、観測を読める Issue です。
 func observation(t *testing.T, number int, createdAt int64, labels ...string) Issue {

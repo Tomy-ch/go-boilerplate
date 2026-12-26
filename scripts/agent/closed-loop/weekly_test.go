@@ -16,11 +16,23 @@ import (
 	"go-boilerplate/pkg/xerrors"
 	"go-boilerplate/scripts/agent/closed-loop/issue"
 	"go-boilerplate/scripts/agent/closed-loop/weekly"
+	"go-boilerplate/scripts/agent/closed-loop/window"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 )
+
+var errAnswer = xerrors.New("exit status 1")
+
+// answers は、呼び出しの種類ごとの答えです。
+type answers struct {
+	out      map[string]string
+	failures map[string]bool
+	calls    []string
+}
+
+type writerFunc func(p []byte) (int, error)
 
 func Test_parseWeeklyOptions(t *testing.T) {
 	t.Parallel()
@@ -113,6 +125,29 @@ func Test_runWeekly(t *testing.T) {
 			require.NoError(t, runWeekly(t.Context(), weeklyOptions{consolidate: true}, env, &out))
 			assert.Equal(t, []string{"origin", "repo", "common-dir", "feedback", "integrations", "create", "view", "comment", "close"}, answers.calls)
 			assert.Equal(t, "\n  統合先 1: 作成済み #900 手順 (元 Issue #1)\n  元 Issue #1: クローズ済み\n", out.String())
+		})
+
+		t.Run("ロックを外してから、残す番号、進み具合の順に出す", func(t *testing.T) {
+			t.Parallel()
+
+			env, answers := weeklyEnvironment(t)
+			answers.out["feedback"] = withUnclassified(answers.out["feedback"])
+			env.feed = func(context.Context, string, string, string, ...string) (string, error) {
+				return "## 手順\nsources: 1\nkinds: skill\n本文\n", nil
+			}
+
+			var out bytes.Buffer
+
+			checked := writerFunc(func(p []byte) (int, error) {
+				records, err := os.ReadDir(window.RecordsIn(answers.out["common-dir"]).Dir)
+				require.NoError(t, err)
+				assert.Len(t, records, 1)
+
+				return out.Write(p)
+			})
+
+			require.NoError(t, runWeekly(t.Context(), weeklyOptions{consolidate: true}, env, checked))
+			assert.True(t, strings.HasPrefix(out.String(), "統合: 分類が無いので開いたまま残す 1 件 #2\n\n  統合先 1: 作成済み"))
 		})
 
 		t.Run("進み具合の表示は、統合の指定が併記されても何も書き込まない", func(t *testing.T) {
@@ -214,6 +249,19 @@ func Test_runWeekly(t *testing.T) {
 			env, _ := weeklyEnvironment(t)
 
 			require.ErrorIs(t, runWeekly(t.Context(), weeklyOptions{consolidationStatus: true}, env, brokenWriter{}), errBrokenWriter)
+		})
+
+		t.Run("統合に失敗しても、開いたまま残す番号は示す", func(t *testing.T) {
+			t.Parallel()
+
+			env, answers := weeklyEnvironment(t)
+			answers.out["feedback"] = withUnclassified(answers.out["feedback"])
+			env.feed = func(context.Context, string, string, string, ...string) (string, error) { return "", errAnswer }
+
+			var out bytes.Buffer
+
+			require.ErrorIs(t, runWeekly(t.Context(), weeklyOptions{consolidate: true}, env, &out), errAnswer)
+			assert.Contains(t, out.String(), "統合: 分類が無いので開いたまま残す 1 件 #2")
 		})
 
 		t.Run("統合の結果を出力できなければ失敗する", func(t *testing.T) {
@@ -530,15 +578,6 @@ func Test_writeLines(t *testing.T) {
 	})
 }
 
-var errAnswer = xerrors.New("exit status 1")
-
-// answers は、呼び出しの種類ごとの答えです。
-type answers struct {
-	out      map[string]string
-	failures map[string]bool
-	calls    []string
-}
-
 // weeklyEnvironment は、直近の週に作られた、分類と改善案のある Issue #1 だけを持つ合成の GitHub につながります。
 // claude を呼べばテストを失敗させます。
 func weeklyEnvironment(t *testing.T) (environment, *answers) {
@@ -576,10 +615,22 @@ func weeklyEnvironment(t *testing.T) (environment, *answers) {
 			}
 
 			return []byte(a.out[call]), nil
-		})
+		},
+	)
+
 	env.runner = runner
 
 	return env, a
+}
+
+func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
+
+// withUnclassified は、1 件だけの一覧 single に、分類の無い #2 を足します。
+func withUnclassified(single string) string {
+	item := strings.TrimSuffix(strings.TrimPrefix(single, "[["), "]]")
+	other := strings.Replace(strings.Replace(item, `"number":1,`, `"number":2,`, 1), "feedback/skill", "other", 1)
+
+	return "[[" + item + "," + other + "]]"
 }
 
 // threePages は、1 件だけの一覧を、閉じた 200 件の後に開いた #201 が続く 3 ページにします。

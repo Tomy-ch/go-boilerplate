@@ -27,6 +27,10 @@ const (
 	humanPrompt = `{"timestamp":"2026-09-04T01:00:00Z","type":"user","message":{"content":"公開しない合成記録"}}`
 )
 
+var errBrokenWriter = xerrors.New("書けない出力")
+
+type brokenWriter struct{}
+
 // newEnvironment は、スキルを 2 つ宣言し、打刻の置き場がまだ無い、一時のリポジトリです。
 func newEnvironment(t *testing.T) environment {
 	t.Helper()
@@ -176,10 +180,6 @@ func Test_runReport(t *testing.T) {
 		})
 	})
 }
-
-var errBrokenWriter = xerrors.New("書けない出力")
-
-type brokenWriter struct{}
 
 func (brokenWriter) Write([]byte) (int, error) { return 0, errBrokenWriter }
 
@@ -483,8 +483,15 @@ func Test_skillCallsText(t *testing.T) {
 			t.Parallel()
 
 			calls := event.SkillCalls{
-				{Name: "z", Count: 1}, {Name: "a", Count: 1}, {Name: "top", Count: 5}, {Name: "b", Count: 1}, {Name: "c", Count: 1},
-				{Name: "d", Count: 1}, {Name: "e", Count: 1}, {Name: "f", Count: 1}, {Name: "ninth", Count: 1},
+				{Name: "z", Count: 1},
+				{Name: "a", Count: 1},
+				{Name: "top", Count: 5},
+				{Name: "b", Count: 1},
+				{Name: "c", Count: 1},
+				{Name: "d", Count: 1},
+				{Name: "e", Count: 1},
+				{Name: "f", Count: 1},
+				{Name: "ninth", Count: 1},
 			}
 
 			assert.Equal(t, `  スキル呼出 13 件 / 9 種

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"flag"
@@ -74,10 +75,16 @@ func runWeekly(ctx context.Context, opts weeklyOptions, env environment, out io.
 
 	// claude には端末の中断が届かず、ロックも残るので、信号を受けて自分で片付ける。
 	ctx, stop := signal.NotifyContext(ctx, os.Interrupt, syscall.SIGTERM)
-	defer stop()
 
-	outcome, err := consolidator.Run(ctx, func() ([]weekly.Concern, error) { return askConcerns(ctx, env, github, out) })
-	if err != nil {
+	// 出力の読み手が止まると中断も効かなくなるので、ロックを外して信号の扱いを戻すまで out に書かない。
+	var notice bytes.Buffer
+
+	outcome, err := consolidator.Run(ctx, func() ([]weekly.Concern, error) { return askConcerns(ctx, env, github, &notice) })
+
+	stop()
+
+	_, writeErr := notice.WriteTo(out)
+	if err := xerrors.Join(err, writeErr); err != nil {
 		return err
 	}
 

@@ -33,7 +33,7 @@ func Heading(line string) (string, bool) {
 }
 
 // ParseSections は、本文を H2 節の名前から内容への対応にします。見出しの大文字と小文字は区別せず、キーは
-// SectionNames の表記です。知らない見出しと空の節は入りません。同じ節が重なれば、後の内容が残ります。
+// SectionNames の表記です。知らない見出しと空の節は入りません。同じ節が重なれば、最後の空でない内容が残ります。
 func ParseSections(body string) map[string]string {
 	sections, current, lines := map[string]string{}, "", []string{}
 	flush := func() {

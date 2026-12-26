@@ -241,7 +241,8 @@ func Test_observedBranch(t *testing.T) {
 			sha := strings.Repeat("a", 40)
 
 			branch, state, commits := observedBranch(
-				"refs/heads/feature/a\t-\nrefs/heads/feature/a\t" + sha + "\nrefs/heads/feature/a\t" + sha + "\n")
+				"refs/heads/feature/a\t-\nrefs/heads/feature/a\t" + sha + "\nrefs/heads/feature/a\t" + sha + "\n",
+			)
 
 			assert.Equal(t, "feature/a", branch)
 			assert.Empty(t, state)

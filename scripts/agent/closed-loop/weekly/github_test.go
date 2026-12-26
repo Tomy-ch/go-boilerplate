@@ -14,6 +14,11 @@ import (
 	"go.uber.org/mock/gomock"
 )
 
+var errGH = xerrors.New("exit status 1")
+
+// row は、GitHub の API が返す Issue です。
+type row map[string]any
+
 func TestConnect(t *testing.T) {
 	t.Parallel()
 
@@ -701,11 +706,6 @@ func Test_epoch(t *testing.T) {
 		})
 	})
 }
-
-var errGH = xerrors.New("exit status 1")
-
-// row は、GitHub の API が返す Issue です。
-type row map[string]any
 
 func newRow(number int, labels ...string) row {
 	names := make([]row, 0, len(labels))
