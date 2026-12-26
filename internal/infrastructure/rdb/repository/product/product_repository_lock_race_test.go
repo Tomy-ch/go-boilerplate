@@ -26,7 +26,7 @@ import (
 const (
 	readCompletionGracePeriod = 3 * time.Second
 
-	// raceTestTimeout は、並行させる 2 本の処理と、検証用商品の後始末に、それぞれ与える上限です。
+	// raceTestTimeout は、検証用商品の作成から 2 本の処理の完了までの上限です。後始末には別に同じ長さを与えます。
 	raceTestTimeout = time.Minute
 
 	// lockWaitDeadline は、先行役が、後続役のロック待ちを確かめるまでに待つ上限です。
@@ -82,6 +82,7 @@ func waitUntilBlocked(ctx context.Context, db driver.DBTX, waiterPID <-chan int,
 		}
 
 		select {
+		case pid = <-waiterPID:
 		case <-waiterEnd:
 			return errWaiterNotBlocked
 		case <-ctx.Done():
@@ -120,14 +121,14 @@ func Test_findByIDsDoesNotWaitForRowLocks(t *testing.T) {
 	targetUUID := mustParse(t, targetID)
 	published := time.Date(2099, time.January, 1, 0, 0, 0, 0, time.UTC)
 
-	insertProduct(ctx, t, driver.New(ctx, testDB), targetID,
-		probeKeyword+"-FINDS-RACE", nil, 1999, statusInStock, categoryElectronics, &published)
 	t.Cleanup(func() {
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), raceTestTimeout)
 		defer cleanupCancel()
 		_, cleanupErr := driver.New(cleanupCtx, testDB).Exec(cleanupCtx, "DELETE FROM products WHERE id = $1", targetID)
 		require.NoError(t, cleanupErr)
 	})
+	insertProduct(ctx, t, driver.New(ctx, testDB), targetID,
+		probeKeyword+"-FINDS-RACE", nil, 1999, statusInStock, categoryElectronics, &published)
 
 	var (
 		lockHeld  = make(chan struct{})
@@ -208,14 +209,14 @@ func Test_lockByIDsSerializesConcurrentUpdates(t *testing.T) {
 	targetUUID := mustParse(t, targetID)
 	published := time.Date(2099, time.January, 1, 0, 0, 0, 0, time.UTC)
 
-	insertProduct(ctx, t, driver.New(ctx, testDB), targetID,
-		probeKeyword+"-LOCKS-RACE", nil, 1999, statusInStock, categoryElectronics, &published)
 	t.Cleanup(func() {
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), raceTestTimeout)
 		defer cleanupCancel()
 		_, cleanupErr := driver.New(cleanupCtx, testDB).Exec(cleanupCtx, "DELETE FROM products WHERE id = $1", targetID)
 		require.NoError(t, cleanupErr)
 	})
+	insertProduct(ctx, t, driver.New(ctx, testDB), targetID,
+		probeKeyword+"-LOCKS-RACE", nil, 1999, statusInStock, categoryElectronics, &published)
 
 	var (
 		lockHeld   = make(chan struct{})
@@ -294,14 +295,14 @@ func Test_lockByIDsReturnsDiscontinuationCommittedWhileWaiting(t *testing.T) {
 	published := time.Date(2099, time.January, 1, 0, 0, 0, 0, time.UTC)
 	discontinuedAt := published.Add(time.Hour)
 
-	insertProduct(ctx, t, driver.New(ctx, testDB), targetID,
-		probeKeyword+"-DISCONTINUE-RACE", nil, 1999, statusInStock, categoryElectronics, &published)
 	t.Cleanup(func() {
 		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), raceTestTimeout)
 		defer cleanupCancel()
 		_, cleanupErr := driver.New(cleanupCtx, testDB).Exec(cleanupCtx, "DELETE FROM products WHERE id = $1", targetID)
 		require.NoError(t, cleanupErr)
 	})
+	insertProduct(ctx, t, driver.New(ctx, testDB), targetID,
+		probeKeyword+"-DISCONTINUE-RACE", nil, 1999, statusInStock, categoryElectronics, &published)
 
 	var (
 		lockHeld  = make(chan struct{})
