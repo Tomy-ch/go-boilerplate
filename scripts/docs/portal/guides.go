@@ -22,6 +22,7 @@ var (
 	errOutsideOutput        = xerrors.New("dst が出力ディレクトリ（" + guidesRoot + "）の外を指しています")
 	errNestedDestination    = xerrors.New("dst がほかの文書を置くフォルダになっています")
 	errOutsideRepository    = xerrors.New("src がリポジトリの外を指しています")
+	errSourceInsideOutput   = xerrors.New("src が、生成のたびに消す出力ディレクトリの中を指しています")
 	errMissingSources       = xerrors.New("manifest が参照する src のファイルが見つかりません（manifest の陳腐化を解消してください）")
 )
 
@@ -34,6 +35,9 @@ func (t tool) generateGuides() error {
 	}
 
 	published := filepath.Join(t.docsDir(), portalDir, guidesDir)
+	if err := t.checkSourcesSurvive(entries, published); err != nil {
+		return err
+	}
 
 	if err := printf(t.stdout, "🧹 Cleaning output directory...\n"); err != nil {
 		return err
@@ -100,7 +104,7 @@ func (t tool) copyDocument(entry copyEntry, published string) error {
 	}
 
 	destination := filepath.Join(published, strings.TrimPrefix(path.Clean(entry.dst), guidesRoot))
-	if err := os.MkdirAll(t.path(filepath.Dir(destination)), dirPerm); err != nil { //nolint:gosec // G301: 公開する文書なので誰でも読める権限で作る
+	if err := os.MkdirAll(t.path(filepath.Dir(destination)), dirPerm); err != nil {
 		return xerrors.Wrap(err, "create the directory of "+destination)
 	}
 	if err := t.write(destination, body); err != nil {
@@ -126,7 +130,52 @@ func (t tool) missingSources(entries []copyEntry) ([]copyEntry, error) {
 	return missing, nil
 }
 
-// readSource は name を読む。リポジトリの外を指すシンボリックリンクなら、辿らずにエラーを返す。
+// checkSourcesSurvive は、published を消すと一緒に消える複製元を拒む。シンボリックリンクは、指す先で判断する。
+func (t tool) checkSourcesSurvive(entries []copyEntry, published string) error {
+	output, err := os.Stat(t.path(published))
+	if xerrors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return xerrors.Wrap(err, "stat "+published)
+	}
+
+	for _, entry := range entries {
+		inside, err := isUnder(t.path(entry.src), output)
+		if err != nil {
+			return xerrors.Wrap(err, "resolve "+entry.src)
+		}
+		if inside {
+			return xerrors.Wrap(errSourceInsideOutput, "["+entry.section+"] "+entry.src)
+		}
+	}
+
+	return nil
+}
+
+// isUnder は、name の実体が directory の下にあるかを返す。
+func isUnder(name string, directory os.FileInfo) (bool, error) {
+	resolved, err := filepath.EvalSymlinks(name)
+	if err != nil {
+		return false, err
+	}
+
+	for parent := filepath.Dir(resolved); ; parent = filepath.Dir(parent) {
+		info, err := os.Stat(parent)
+		if err != nil {
+			return false, err
+		}
+		if os.SameFile(info, directory) {
+			return true, nil
+		}
+		if parent == filepath.Dir(parent) {
+			return false, nil
+		}
+	}
+}
+
+// readSource は name を読む。リポジトリの外を指すシンボリックリンクと、絶対パスで書かれたシンボリックリンクは、
+// 辿らずにエラーを返す。
 func (t tool) readSource(name string) ([]byte, error) {
 	root, err := t.openRoot()
 	if err != nil {
@@ -152,7 +201,7 @@ func (t tool) openRoot() (*os.Root, error) {
 }
 
 // isFile は name がファイルかを返す。無いときとフォルダのときは false を返す。
-// リポジトリの外を指すシンボリックリンクなら、辿らずにエラーを返す。
+// リポジトリの外を指すシンボリックリンクと、絶対パスで書かれたシンボリックリンクは、辿らずにエラーを返す。
 func (t tool) isFile(name string) (bool, error) {
 	root, err := t.openRoot()
 	if err != nil {

@@ -82,7 +82,7 @@ alike: the runner differs (`make go-test-scripts` vs. `make scripts-test`), the 
 
 ## Notes
 
-- The Go tools' unit tests run through `make go-test-scripts` alone —
+- The Go tools' unit tests run through `make go-test-scripts` —
   `make go-test` excludes `scripts/`. How they are wired is in
   [`.makefiles/README.md`](../.makefiles/README.md)
 - `actions-shellcheck`'s tests shell out to the real `shellcheck` and skip themselves when it is

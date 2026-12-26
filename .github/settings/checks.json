@@ -200,6 +200,10 @@
         "makefile",
         "docs/portal/manifest.yaml",
         "scripts/docs/portal/**",
+        "pkg/exec/**",
+        "pkg/xerrors/**",
+        "go.mod",
+        "go.sum",
         "**/*.md",
         ".github/settings/checks.json",
         "scripts/pr-checks/**"

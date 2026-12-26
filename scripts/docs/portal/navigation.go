@@ -124,8 +124,13 @@ func (t tool) generateNavigation() error {
 		return errNoDocuments
 	}
 
+	body, err := encodeNavigation(nav)
+	if err != nil {
+		return err
+	}
+
 	output := filepath.Join(portal, navigationFile)
-	if err := t.write(output, encodeNavigation(nav)); err != nil {
+	if err := t.write(output, body); err != nil {
 		return err
 	}
 
@@ -146,15 +151,17 @@ func (t tool) loadManifest(name string) (manifest, error) {
 	return parseManifest(body)
 }
 
-func encodeNavigation(nav navigation) []byte {
+func encodeNavigation(nav navigation) ([]byte, error) {
 	var body bytes.Buffer
 
 	encoder := json.NewEncoder(&body)
 	encoder.SetEscapeHTML(false)
 	encoder.SetIndent("", "  ")
-	_ = encoder.Encode(nav)
+	if err := encoder.Encode(nav); err != nil {
+		return nil, xerrors.Wrap(err, "encode "+navigationFile)
+	}
 
-	return body.Bytes()
+	return body.Bytes(), nil
 }
 
 // buildNavigation は、manifest と docs/ の走査結果から目次を組み立てる。

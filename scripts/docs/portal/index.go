@@ -66,12 +66,9 @@ func (t tool) generateIndex(ctx context.Context) error {
 		return err
 	}
 
-	var nav navigation
-	if err := json.Unmarshal(body, &nav); err != nil {
-		return xerrors.Wrap(err, "parse "+source)
-	}
-	if !slices.Contains([]string{"", languageEnglish, languageJapanese}, nav.Language) {
-		return xerrors.Wrap(errInvalidLanguage, source+": "+nav.Language)
+	nav, err := decodeNavigation(body)
+	if err != nil {
+		return xerrors.Wrap(err, source)
 	}
 	if !hasVisibleItems(nav) {
 		return errNoDocuments
@@ -88,6 +85,27 @@ func (t tool) generateIndex(ctx context.Context) error {
 	}
 
 	return t.write(filepath.Join(portal, indexFile), []byte(page))
+}
+
+// decodeNavigation は docs.json の中身を読む。language は、省くか en か ja でなければ errInvalidLanguage を返す。
+func decodeNavigation(body []byte) (navigation, error) {
+	var nav navigation
+	if err := json.Unmarshal(body, &nav); err != nil {
+		return navigation{}, xerrors.Wrap(err, "parse")
+	}
+
+	// string へ読むと、null と省略を区別できない。
+	var written struct {
+		Language json.RawMessage `json:"language"`
+	}
+	if err := json.Unmarshal(body, &written); err != nil {
+		return navigation{}, xerrors.Wrap(err, "parse")
+	}
+	if string(written.Language) == "null" || !slices.Contains([]string{"", languageEnglish, languageJapanese}, nav.Language) {
+		return navigation{}, xerrors.Wrap(errInvalidLanguage, string(written.Language))
+	}
+
+	return nav, nil
 }
 
 // newIndexRenderer は、リンク先のリポジトリとコミットを環境変数から決める。無ければ git に訊く。

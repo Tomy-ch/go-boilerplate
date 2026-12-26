@@ -75,7 +75,7 @@ func (t tool) path(name string) string {
 }
 
 func (t tool) read(name string) ([]byte, error) {
-	body, err := os.ReadFile(t.path(name)) //nolint:gosec // G304: manifest と docs/ の走査が決めたパスのみ
+	body, err := os.ReadFile(t.path(name))
 	if err != nil {
 		return nil, xerrors.Wrap(err, "read "+name)
 	}
@@ -84,7 +84,7 @@ func (t tool) read(name string) ([]byte, error) {
 }
 
 func (t tool) write(name string, body []byte) error {
-	if err := os.WriteFile(t.path(name), body, filePerm); err != nil { //nolint:gosec // G306: 公開する文書なので誰でも読める権限で書く
+	if err := os.WriteFile(t.path(name), body, filePerm); err != nil {
 		return xerrors.Wrap(err, "write "+name)
 	}
 

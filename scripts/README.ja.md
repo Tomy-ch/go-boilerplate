@@ -78,7 +78,7 @@ Node の設定とパッケージ横断のゲートは直下に置く。
 
 ## 注意点
 
-- Go ツールのユニットテストを実行するのは `make go-test-scripts` だけ。
+- Go ツールのユニットテストは `make go-test-scripts` で実行する。
   `make go-test` は `scripts/` を除外する。配線の詳細は
   [`.makefiles/README.md`](../.makefiles/README.md) を参照
 - `actions-shellcheck` のテストは実物の `shellcheck` を呼び、無い環境では自分で skip する。

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -214,9 +215,12 @@ func Test_encodeNavigation(t *testing.T) {
 		t.Run("2 文字の字下げで、記号を変換せずに書く", func(t *testing.T) {
 			t.Parallel()
 
-			body := string(encodeNavigation(navigation{Title: "A & <B>", Groups: []docGroup{}, ReferenceLinks: []referenceLink{}}))
+			body, err := encodeNavigation(navigation{Title: "A & <B>", Groups: []docGroup{}, ReferenceLinks: []referenceLink{}})
 
-			assert.Equal(t, "{\n  \"title\": \"A & <B>\",\n  \"subtitle\": \"\",\n  \"groups\": [],\n  \"referenceLinks\": []\n}\n", body)
+			require.NoError(t, err)
+			assert.Equal(t, []string{
+				"{", `  "title": "A & <B>",`, `  "subtitle": "",`, `  "groups": [],`, `  "referenceLinks": []`, "}", "",
+			}, strings.Split(string(body), "\n"))
 		})
 	})
 }
@@ -231,18 +235,18 @@ func Test_buildNavigation(t *testing.T) {
 			t.Parallel()
 
 			nav, _ := build(t, "meta: {groups: [{title: Architecture, sections: [adr]}]}\n"+
-				"adr: [{src: docs/adr/0001-x.md, dst: docs/portal/guides/adr-0001-x.md}]\n", discoveredDocs{})
+				"adr: [{src: docs/adr/x.md, dst: docs/portal/guides/adr-x.md}]\n", discoveredDocs{})
 
 			assert.Equal(t, []docGroup{{
 				Title: "Architecture", Slug: "architecture",
 				Sections: []docSection{{
 					ID: "adr", Slug: "adr", Title: "Adr",
 					Items: []docItem{{
-						Name:    "Adr 0001 X",
-						Path:    "./guides/adr-0001-x.md",
+						Name:    "Adr X",
+						Path:    "./guides/adr-x.md",
 						Lang:    "en", // doc-pair:line
-						Source:  "docs/adr/0001-x.md",
-						GuideID: "adr-0001-x",
+						Source:  "docs/adr/x.md",
+						GuideID: "adr-x",
 					}},
 				}},
 			}}, nav.Groups)
@@ -335,7 +339,7 @@ func Test_buildNavigation(t *testing.T) {
 
 			nav, warnings := build(t, "meta: {groups: [{title: Specs, sections: [spec/domain]}], include_unlisted: false}\n"+
 				"spec/domain: [{src: docs/spec/domain/purchase.md, dst: docs/portal/guides/purchase.md}]\n"+
-				"adr: [{src: docs/adr/0001-x.md, dst: docs/portal/guides/adr-0001-x.md}]\n"+
+				"adr: [{src: docs/adr/x.md, dst: docs/portal/guides/adr-x.md}]\n"+
 				"design: [{src: docs/design/rest.md, dst: docs/portal/guides/rest.md}]\n", discoveredDocs{})
 
 			require.Len(t, nav.Groups, 1)
@@ -412,7 +416,9 @@ func Test_buildNavigation(t *testing.T) {
 			nav, _ := build(t, "meta: {groups: [{title: G, sections: [adr]}], subgroups: {adr: [{title: T}]}}\nadr: []\n", discoveredDocs{})
 
 			require.Len(t, nav.Groups, 1)
-			assert.NotContains(t, string(encodeNavigation(nav)), "subgroups")
+			body, err := encodeNavigation(nav)
+			require.NoError(t, err)
+			assert.NotContains(t, string(body), "subgroups")
 		})
 	})
 

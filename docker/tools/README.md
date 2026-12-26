@@ -11,7 +11,7 @@ This Dockerfile provides **code generation and bundling tool containers** for th
 |Target|Base Image|Covers|
 |---|---|---|
 |`go_tools`|`golang:1.27.5-alpine3.24`|Go code generation, linting, security scanning, documentation ([tools](#go_tools))|
-|`node_tools`|`node:24.22.1-alpine`|OpenAPI bundling, Markdown / commit linting, portal build and script tests ([tools](#node_tools))|
+|`node_tools`|`node:24.22.1-alpine`|OpenAPI bundling, Markdown / commit linting and script tests ([tools](#node_tools))|
 |`python_tools`|`python:3.14.11-slim`|SQL linting, knowledge-graph build ([tools](#python_tools))|
 
 ## go_tools
@@ -34,14 +34,14 @@ Code generation, linting, security, and documentation tools for Go:
 
 ## node_tools
 
-Tools for OpenAPI document processing and portal generation:
+Tools for OpenAPI document processing, linting and the TypeScript scripts:
 
 |Tool|Purpose|
 |---|---|
 |`redocly-cli`|Bundle OpenAPI YAML (`$ref` resolution) and generate HTML docs|
 |`markdownlint-cli2`|Markdown linter for docs (`make md-lint`)|
 |`@commitlint/cli`|Commit-message linter (`make commitlint`, wired to the `commit-msg` hook)|
-|`js-yaml`|YAML processing for portal doc generation scripts|
+|`js-yaml`|YAML processing for the scripts' tests|
 |`pnpm`|Install the locked dependencies for `scripts/` into `/app/scripts/node_modules`.|
 |`tsx`|Run the repository's TypeScript helper scripts (`scripts/**/*.ts`) without a build step|
 |`typescript`|Type check those scripts (`make scripts-typecheck`)|

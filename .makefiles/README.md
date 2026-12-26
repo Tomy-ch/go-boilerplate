@@ -617,7 +617,7 @@ and a rewritten ADR are not the same amount of work to re-extract.
 
 | Command | Description | Notes |
 | --- | --- | --- |
-| `make gen-portal-docs` | Generates Portal documentation. | None |
+| `make gen-portal-docs` | Generates Portal documentation. | Runs on the host with the Go toolchain, without a container. The same holds for the two targets below. |
 | `make gen-docs-json` | Generates Portal documentation link JSON. | None |
 | `make gen-portal-build` | Generates the static Portal index under `docs/portal/`. | Set `GITHUB_REPOSITORY=owner/repo` if `origin` uses a GitHub SSH host alias. |
 | `make gen-portal-docs-ci` | Runs `go run ./scripts/docs/portal guides` directly. | CI target |

@@ -67,7 +67,7 @@ func Test_decodeDocument(t *testing.T) {
 
 			_, err := decodeDocument([]byte("a: 1\n---\nb: [\n"))
 
-			require.ErrorContains(t, err, "parse manifest")
+			require.ErrorContains(t, err, "parse manifest: yaml: line ")
 			require.NotErrorIs(t, err, errManifestShape)
 		})
 	})

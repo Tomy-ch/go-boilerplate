@@ -83,8 +83,9 @@ func visitedBy(t *testing.T, html string, hashes ...string) []string {
 	script, _, found := strings.Cut(rest, "</script>")
 	require.True(t, found)
 
-	ids := []string{}
-	for _, match := range idPattern.FindAllStringSubmatch(html, -1) {
+	matches := idPattern.FindAllStringSubmatch(html, -1)
+	ids := make([]string, 0, len(matches))
+	for _, match := range matches {
 		ids = append(ids, match[1])
 	}
 	encoded, err := json.Marshal(ids)
@@ -146,7 +147,7 @@ func Test_tool_generateIndex(t *testing.T) {
 
 			var syntax *json.SyntaxError
 			require.ErrorAs(t, err, &syntax)
-			require.ErrorContains(t, err, "parse docs/portal/docs.json")
+			require.ErrorContains(t, err, "docs/portal/docs.json: parse")
 		})
 
 		t.Run("載せる文書が 0 件なら、書かずに失敗する", func(t *testing.T) {
@@ -190,6 +191,16 @@ func Test_tool_generateIndex(t *testing.T) {
 			t.Parallel()
 
 			body := strings.Replace(navigationJSON, `"title"`, `"language": "en\"><script>", "title"`, 1)
+			tl := newTool(t, map[string]string{"docs/portal/docs.json": body, "docs/portal/index.html": "old"}, githubEnv)
+
+			require.ErrorIs(t, tl.generateIndex(context.Background()), errInvalidLanguage)
+			assert.Equal(t, "old", contentOf(t, tl, "docs/portal/index.html"))
+		})
+
+		t.Run("言語が null なら、省略と見なさず、前の目次を残して失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			body := strings.Replace(navigationJSON, `"title"`, `"language": null, "title"`, 1)
 			tl := newTool(t, map[string]string{"docs/portal/docs.json": body, "docs/portal/index.html": "old"}, githubEnv)
 
 			require.ErrorIs(t, tl.generateIndex(context.Background()), errInvalidLanguage)
@@ -474,6 +485,62 @@ func Test_indexRenderer_page(t *testing.T) {
 			_, err := testRenderer.page(navigationOf(unsafeItem))
 
 			require.ErrorIs(t, err, errInvalidSource)
+		})
+	})
+}
+
+func Test_decodeNavigation(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("言語を読む", func(t *testing.T) {
+			t.Parallel()
+
+			nav, err := decodeNavigation([]byte(`{"language": "ja", "title": "T"}`))
+
+			require.NoError(t, err)
+			assert.Equal(t, navigation{Language: "ja", Title: "T"}, nav)
+		})
+
+		t.Run("言語を省けば、空のまま返す", func(t *testing.T) {
+			t.Parallel()
+
+			nav, err := decodeNavigation([]byte(`{"title": "T"}`))
+
+			require.NoError(t, err)
+			assert.Equal(t, navigation{Title: "T"}, nav)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("JSON として読めなければ失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := decodeNavigation([]byte("{"))
+
+			var syntax *json.SyntaxError
+			require.ErrorAs(t, err, &syntax)
+		})
+
+		t.Run("en でも ja でもない言語を拒む", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := decodeNavigation([]byte(`{"language": "fr"}`))
+
+			require.ErrorIs(t, err, errInvalidLanguage)
+			require.ErrorContains(t, err, `"fr"`)
+		})
+
+		t.Run("null を、省略と見なさず拒む", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := decodeNavigation([]byte(`{"language": null}`))
+
+			require.ErrorIs(t, err, errInvalidLanguage)
 		})
 	})
 }
