@@ -156,17 +156,35 @@ func Test_checkBuild(t *testing.T) {
 		t.Run("決めた形なら空を返す", func(t *testing.T) {
 			t.Parallel()
 
-			declared := runnerServices()["go_runner"].Build
-			declared.Others = map[string]yaml.Node{"secrets": {}}
+			declared := runnerServices()["go_runner"]
+			declared.Build.Others = map[string]yaml.Node{"secrets": {}}
 
 			assert.Empty(t, checkBuild(declared))
+		})
+
+		t.Run("イメージの名前を決めていれば報告する", func(t *testing.T) {
+			t.Parallel()
+
+			declared := runnerServices()["go_runner"]
+			declared.Image = "x"
+
+			assert.Contains(t, checkBuild(declared), "image と extends")
+		})
+
+		t.Run("ほかの宣言を継げば報告する", func(t *testing.T) {
+			t.Parallel()
+
+			declared := runnerServices()["go_runner"]
+			declared.Extends = declare(t, "extends: {service: base}\n")["extends"]
+
+			assert.Contains(t, checkBuild(declared), "image と extends")
 		})
 
 		t.Run("別のディレクトリから組めば報告する", func(t *testing.T) {
 			t.Parallel()
 
-			declared := runnerServices()["go_runner"].Build
-			declared.Context = "./docker"
+			declared := runnerServices()["go_runner"]
+			declared.Build.Context = "./docker"
 
 			assert.Contains(t, checkBuild(declared), "context")
 		})
@@ -174,14 +192,14 @@ func Test_checkBuild(t *testing.T) {
 		t.Run("別の Dockerfile から組めば報告する", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Contains(t, checkBuild(runnerServices()["api"].Build), "dockerfile")
+			assert.Contains(t, checkBuild(runnerServices()["api"]), "dockerfile")
 		})
 
 		t.Run("段を変数で選べば報告する", func(t *testing.T) {
 			t.Parallel()
 
-			declared := runnerServices()["go_runner"].Build
-			declared.Target = "${TARGET:-go_tools}"
+			declared := runnerServices()["go_runner"]
+			declared.Build.Target = "${TARGET:-go_tools}"
 
 			assert.Contains(t, checkBuild(declared), "target")
 		})
@@ -189,8 +207,8 @@ func Test_checkBuild(t *testing.T) {
 		t.Run("ほかの入力を足せば報告する", func(t *testing.T) {
 			t.Parallel()
 
-			declared := runnerServices()["go_runner"].Build
-			declared.Others = map[string]yaml.Node{"additional_contexts": {}}
+			declared := runnerServices()["go_runner"]
+			declared.Build.Others = map[string]yaml.Node{"additional_contexts": {}}
 
 			assert.Contains(t, checkBuild(declared), "additional_contexts")
 		})
@@ -281,6 +299,14 @@ func Test_checkRunner(t *testing.T) {
 			)
 		})
 
+		t.Run("pull_policy の値を捨てる指定なら報告する", func(t *testing.T) {
+			t.Parallel()
+
+			declared := declare(t, "image: "+runnerImage+"\npull_policy: !reset never\nbuild: !reset null\n")
+
+			assert.Contains(t, checkRunner("go_tools", declared), "pull_policy は")
+		})
+
 		t.Run("build を外していなければ報告する", func(t *testing.T) {
 			t.Parallel()
 
@@ -301,6 +327,24 @@ func Test_checkRunner(t *testing.T) {
 				checkRunner("go_tools", declare(t, "image: "+runnerImage+"\npull_policy: never\nbuild: !reset null\n"+"user: root\n")),
 				"ほかは書けません",
 			)
+		})
+	})
+}
+
+func Test_plainText(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("文字列だけを返す", func(t *testing.T) {
+			t.Parallel()
+
+			declared := declare(t, "text: a\nreset: !reset a\n")
+
+			assert.Equal(t, "a", plainText(declared["text"]))
+			assert.Empty(t, plainText(declared["reset"]))
+			assert.Empty(t, plainText(declared["absent"]))
 		})
 	})
 }

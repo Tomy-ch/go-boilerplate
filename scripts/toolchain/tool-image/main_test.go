@@ -19,6 +19,8 @@ const (
 	goImage   = "localhost/gobp-tools/go_tools:"
 	nodeImage = "localhost/gobp-tools/node_tools:"
 	goBuilt   = "own-go_runner"
+
+	noCompatibility = "COMPOSE_COMPATIBILITY=false"
 )
 
 var (
@@ -500,6 +502,26 @@ func Test_builder_prepare(t *testing.T) {
 			assert.Equal(t, map[string]string{goImage + tag: "別の窓が組んだ"}, docker.images)
 		})
 
+		t.Run("組む間に入力が変われば、無かった名前を一度も付けない", func(t *testing.T) {
+			t.Parallel()
+
+			root := newTree(t)
+			tag := key(t, root, "")
+			docker := &fakeDocker{
+				onBuild: func() error {
+					write(t, root, "mise.toml", "go = 2\n")
+
+					return nil
+				},
+				onTag: func() error { return errTag },
+			}
+
+			err := newBuilder(root, docker).prepare(t.Context(), []runner{{service: "go_runner", image: goImage + tag}}, tag, options{})
+
+			require.ErrorIs(t, err, errInputsChanged)
+			assert.Empty(t, docker.images)
+		})
+
 		t.Run("組んだ後に入力を読めなければ、共有の名前に触らずに失敗する", func(t *testing.T) {
 			t.Parallel()
 
@@ -730,7 +752,7 @@ func Test_builder_buildEnv(t *testing.T) {
 
 			got := newBuilder(t.TempDir(), &fakeDocker{token: "borrowed"}).buildEnv(t.Context())
 
-			assert.Equal(t, []string{"GITHUB_TOKEN=borrowed"}, got)
+			assert.Equal(t, []string{noCompatibility, "GITHUB_TOKEN=borrowed"}, got)
 		})
 
 		t.Run("token が在れば gh を呼ばない", func(t *testing.T) {
@@ -740,20 +762,20 @@ func Test_builder_buildEnv(t *testing.T) {
 			b := newBuilder(t.TempDir(), docker)
 			b.getenv = func(string) string { return "own" }
 
-			assert.Empty(t, b.buildEnv(t.Context()))
+			assert.Equal(t, []string{noCompatibility}, b.buildEnv(t.Context()))
 			assert.Empty(t, docker.calls)
 		})
 
 		t.Run("借りられなければ、token なしで組む", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Empty(t, newBuilder(t.TempDir(), &fakeDocker{}).buildEnv(t.Context()))
+			assert.Equal(t, []string{noCompatibility}, newBuilder(t.TempDir(), &fakeDocker{}).buildEnv(t.Context()))
 		})
 
 		t.Run("gh が空を返せば、token なしで組む", func(t *testing.T) {
 			t.Parallel()
 
-			assert.Empty(t, newBuilder(t.TempDir(), &fakeDocker{token: "\n"}).buildEnv(t.Context()))
+			assert.Equal(t, []string{noCompatibility}, newBuilder(t.TempDir(), &fakeDocker{token: "\n"}).buildEnv(t.Context()))
 		})
 	})
 }

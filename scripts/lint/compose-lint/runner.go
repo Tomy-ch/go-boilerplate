@@ -66,7 +66,7 @@ func checkRunners(names []string, services map[string]service, override runnersO
 	}
 
 	for _, name := range names {
-		if problem := checkBuild(services[name].Build); problem != "" {
+		if problem := checkBuild(services[name]); problem != "" {
 			problems = append(problems, name+": "+problem)
 		}
 
@@ -84,7 +84,12 @@ func checkRunners(names []string, services map[string]service, override runnersO
 
 // checkBuild は、イメージの名前を決める道具が読む入力と、実際の組み立ての入力がずれる宣言の問題を返します
 // （問題が無ければ空文字）。
-func checkBuild(declared build) string {
+func checkBuild(svc service) string {
+	if svc.Image != "" || !svc.Extends.IsZero() {
+		return "image と extends は書けません（イメージの名前と build の宣言が、ここから読めなくなります）"
+	}
+
+	declared := svc.Build
 	if declared.Context != "." || declared.Dockerfile != runnerDockerfile || !fixedTarget.MatchString(declared.Target) {
 		return "build は context: . と dockerfile: " + runnerDockerfile + " と固定の target で書いてください"
 	}
@@ -98,16 +103,15 @@ func checkBuild(declared build) string {
 	return ""
 }
 
-// checkRunner は、override の 1 つのツールランナーの問題を返します（問題が無ければ空文字）。
 func checkRunner(target string, declared map[string]yaml.Node) string {
 	const keys = 3
 
-	tag, ok := strings.CutPrefix(declared["image"].Value, runnerRepository+target)
+	tag, ok := strings.CutPrefix(plainText(declared["image"]), runnerRepository+target)
 	if !ok || !runnerTag.MatchString(tag) {
 		return fmt.Sprintf("image は %s%s:${TOOL_IMAGE_TAG:?<案内>} の形で書いてください", runnerRepository, target)
 	}
 
-	if declared["pull_policy"].Value != "never" {
+	if plainText(declared["pull_policy"]) != "never" {
 		return "pull_policy は never にしてください"
 	}
 
@@ -120,4 +124,13 @@ func checkRunner(target string, declared map[string]yaml.Node) string {
 	}
 
 	return ""
+}
+
+// plainText は、文字列の値を返します。!reset のような指定が付けば compose は値を捨てるので、空にします。
+func plainText(node yaml.Node) string {
+	if node.ShortTag() != "!!str" {
+		return ""
+	}
+
+	return node.Value
 }

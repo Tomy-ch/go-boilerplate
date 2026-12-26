@@ -290,23 +290,24 @@ func (b builder) build(ctx context.Context, runners []runner, clean bool) error 
 }
 
 // buildEnv は、組むときに足す環境変数を返します。GitHub の token が無ければ、gh から借ります。
-// 借りられなくても、認証なしで組めます。
+// 借りられなくても、認証なしで組めます。互換モードを切るのは、compose が付ける名前を built に合わせるためです。
 func (b builder) buildEnv(ctx context.Context) []string {
+	env := []string{"COMPOSE_COMPATIBILITY=false"}
 	if b.getenv(tokenVariable) != "" {
-		return nil
+		return env
 	}
 
 	var token bytes.Buffer
 	if err := b.run(ctx, &token, io.Discard, nil, "gh", "auth", "token"); err != nil {
-		return nil
+		return env
 	}
 
 	borrowed := strings.TrimSpace(token.String())
 	if borrowed == "" {
-		return nil
+		return env
 	}
 
-	return []string{tokenVariable + "=" + borrowed}
+	return append(env, tokenVariable+"="+borrowed)
 }
 
 // cleanup は、組んだ直後の名前を外します。残っても誰も使わない名前なので、外せないことは知らせるだけにします。

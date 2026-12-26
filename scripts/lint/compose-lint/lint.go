@@ -34,6 +34,8 @@ var (
 
 // service は、この検査が見る範囲のサービス宣言です。compose の他のキーは読みません。
 type service struct {
+	Image       string       `yaml:"image"`
+	Extends     yaml.Node    `yaml:"extends"`
 	Build       build        `yaml:"build"`
 	Healthcheck *healthcheck `yaml:"healthcheck"`
 }

@@ -15,7 +15,7 @@ var (
 
 	parserDirective = regexp.MustCompile(`(?i)^#\s*(syntax|escape)\s*=`)
 	plainPath       = regexp.MustCompile(`^[\w@+][\w@+./-]*$`)
-	secretMount     = regexp.MustCompile(`^--mount=type=secret(,(id|target|env|required|mode|uid|gid)=[\w./-]+)*$`)
+	secretMount     = regexp.MustCompile(`^--mount=type=secret,id=github_token$`)
 
 	// 作業ツリーを読まない命令。ここに無い命令は、読み取れない書き方とする。
 	contextFree = []string{
@@ -23,7 +23,6 @@ var (
 	}
 )
 
-// instruction の continued は、命令が 2 行以上にわたることを表します。
 type instruction struct {
 	name      string
 	args      []string

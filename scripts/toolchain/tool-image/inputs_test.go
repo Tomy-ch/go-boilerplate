@@ -31,10 +31,10 @@ func Test_copiedFiles(t *testing.T) {
 			assert.Equal(t, []string{"a.txt"}, got)
 		})
 
-		t.Run("secret の mount は取り込みと数えない", func(t *testing.T) {
+		t.Run("認証の secret の mount は取り込みと数えない", func(t *testing.T) {
 			t.Parallel()
 
-			got, err := copiedFiles("FROM a\nCOPY a.txt ./\nRUN --mount=type=secret,id=token \\\n  build\n")
+			got, err := copiedFiles("FROM a\nCOPY a.txt ./\nRUN --mount=type=secret,id=github_token \\\n  build\n")
 
 			require.NoError(t, err)
 			assert.Equal(t, []string{"a.txt"}, got)
@@ -291,12 +291,11 @@ func Test_readsNoContext(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("mount の無い命令と secret の mount は、読まないとする", func(t *testing.T) {
+		t.Run("mount の無い命令と、認証の secret の mount は、読まないとする", func(t *testing.T) {
 			t.Parallel()
 
 			assert.True(t, readsNoContext([]string{"apk", "add"}))
-			assert.True(t, readsNoContext([]string{"--mount=type=secret", "b"}))
-			assert.True(t, readsNoContext([]string{"--mount=type=secret,id=a,required=true", "b"}))
+			assert.True(t, readsNoContext([]string{"--mount=type=secret,id=github_token", "b"}))
 		})
 
 		t.Run("ほかの mount は、読むとする", func(t *testing.T) {
@@ -304,7 +303,8 @@ func Test_readsNoContext(t *testing.T) {
 
 			assert.False(t, readsNoContext([]string{"--mount=type=cache,target=/a", "b"}))
 			assert.False(t, readsNoContext([]string{"--mount=target=/a", "b"}))
-			assert.False(t, readsNoContext([]string{"--mount=type=secret,type=bind,target=/a", "b"}))
+			assert.False(t, readsNoContext([]string{"--mount=type=secret,id=github_token,type=bind,target=/a", "b"}))
+			assert.False(t, readsNoContext([]string{"--mount=type=secret,id=tool_config", "b"}))
 			assert.False(t, readsNoContext([]string{"--mount", "type=bind,target=/a", "b"}))
 		})
 

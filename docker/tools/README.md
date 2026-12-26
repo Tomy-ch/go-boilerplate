@@ -113,7 +113,7 @@ make gen-query  # sqlc code generation
 ## When Adding a New Tool
 
 1. Install the tool in the appropriate Dockerfile stage
-2. For a new stage, add a service in `docker-compose.yaml` with `profiles: [generate]`, its image name in [`compose.yaml`](compose.yaml), and the service to `TOOL_RUNNERS` in `.makefiles/docker/compose.mk`
+2. For a new stage, add a service in `docker-compose.yaml` with `profiles: [generate]`, the same three keys as the other runners in [`compose.yaml`](compose.yaml), and the service to `TOOL_RUNNERS` in `.makefiles/docker/compose.mk`
 3. Add a Makefile target if needed
 
 ## Notes

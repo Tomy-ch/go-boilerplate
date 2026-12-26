@@ -108,7 +108,7 @@ make gen-query  # sqlc コード生成
 ## ツールを追加する場合
 
 1. 適切な Dockerfile ステージにツールをインストール
-2. ステージを増やす場合は、`docker-compose.yaml` に `profiles: [generate]` でサービスを、[`compose.yaml`](compose.yaml) にそのイメージの名前を、`.makefiles/docker/compose.mk` の `TOOL_RUNNERS` にそのサービスを追加
+2. ステージを増やす場合は、`docker-compose.yaml` に `profiles: [generate]` でサービスを、[`compose.yaml`](compose.yaml) にほかのランナーと同じ 3 つのキーを、`.makefiles/docker/compose.mk` の `TOOL_RUNNERS` にそのサービスを追加
 3. 必要に応じて Makefile ターゲットを追加
 
 ## 注意点

@@ -272,12 +272,13 @@ func Test_writeField(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("名前と中身の境が違えば、別の並びになる", func(t *testing.T) {
+		t.Run("値の境が違えば、別の並びになる", func(t *testing.T) {
 			t.Parallel()
 
 			var first, second strings.Builder
-			writeField(&first, "a", []byte("bc"))
-			writeField(&second, "ab", []byte("c"))
+			writeField(&first, "n", []byte("a"))
+			writeField(&first, "n", []byte("b"))
+			writeField(&second, "n", []byte("an b"))
 
 			assert.NotEqual(t, first.String(), second.String())
 		})
