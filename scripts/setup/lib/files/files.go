@@ -1,0 +1,82 @@
+// Package files は、初期設定の道具がリポジトリのファイルを列挙し、その場で書き換える処理を持つ。
+package files
+
+import (
+	"io/fs"
+	"os"
+	"path/filepath"
+
+	"go-boilerplate/pkg/xerrors"
+)
+
+const filePerm = 0o600
+
+// List は、root 配下の通常のファイルを、root からの相対パス（区切りは `/`）で返す。並びは
+// ディレクトリごとの名前のバイト順。skipDir が真を返すディレクトリには降りない。
+// シンボリックリンクは返さず、たどらない。
+func List(root string, skipDir, include func(rel string) bool) ([]string, error) {
+	var found []string
+
+	err := fs.WalkDir(os.DirFS(root), ".", func(rel string, entry fs.DirEntry, err error) error {
+		switch {
+		case err != nil:
+			return err
+		case entry.IsDir():
+			if rel != "." && skipDir(rel) {
+				return fs.SkipDir
+			}
+		case entry.Type().IsRegular() && include(rel):
+			found = append(found, rel)
+		}
+
+		return nil
+	})
+	if err != nil {
+		return nil, xerrors.Wrap(err, "ファイルを列挙できません")
+	}
+
+	return found, nil
+}
+
+// Update は、root からの相対パス rel の本文を transform の結果で上書きし、変わったかを返す。
+// ファイルが無ければ何もしない。dryRun では書き込みだけを飛ばす。
+func Update(root, rel string, transform func(content string) (string, error), dryRun bool) (bool, error) {
+	path := filepath.Join(root, filepath.FromSlash(rel))
+
+	original, err := os.ReadFile(path) //nolint:gosec // 道具が宣言したリポジトリ内のパス
+	if xerrors.Is(err, fs.ErrNotExist) {
+		return false, nil
+	}
+
+	if err != nil {
+		return false, xerrors.Wrap(err, rel+" を読めません")
+	}
+
+	updated, err := transform(string(original))
+	if err != nil {
+		return false, xerrors.Wrap(err, rel+" を書き換えられません")
+	}
+
+	if updated == string(original) {
+		return false, nil
+	}
+
+	if dryRun {
+		return true, nil
+	}
+
+	if err := Overwrite(path, updated); err != nil {
+		return false, err
+	}
+
+	return true, nil
+}
+
+// Overwrite は、既に在るファイルの中身をその場で入れ替える。権限と inode は変わらない。
+func Overwrite(path, content string) error {
+	if err := os.WriteFile(path, []byte(content), filePerm); err != nil {
+		return xerrors.Wrap(err, "ファイルを書き込めません")
+	}
+
+	return nil
+}

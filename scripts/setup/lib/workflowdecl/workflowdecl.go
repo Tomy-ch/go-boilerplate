@@ -1,0 +1,192 @@
+// Package workflowdecl は、消す workflow の宣言を、宣言の正本から落とす。
+package workflowdecl
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"path"
+	"regexp"
+	"slices"
+	"strings"
+
+	"go-boilerplate/pkg/xerrors"
+	"go-boilerplate/scripts/setup/lib/files"
+	"go-boilerplate/scripts/setup/lib/space"
+)
+
+const (
+	workflowDir = ".github/workflows"
+	egressFile  = ".github/egress.toml"
+	checksFile  = ".github/settings/checks.json"
+)
+
+var (
+	errNotObject = xerrors.New("検査の宣言が JSON のオブジェクトではありません")
+	errNoChecks  = xerrors.New("検査の宣言に checks がありません")
+	errTrailing  = xerrors.New("検査の宣言の後ろに余分な値があります")
+)
+
+var section = regexp.MustCompile(`^\[job\."([^":]+):[^"]+"\]$`)
+
+// Drop は、removed のうち workflow に当たるものの宣言を root の正本から落とし、変わったファイルを返す。
+// dryRun では書き込みだけを飛ばす。
+func Drop(root string, removed []string, dryRun bool) ([]string, error) {
+	workflows := workflowNames(removed)
+
+	var changed []string
+
+	egressChanged, err := files.Update(root, egressFile, func(content string) (string, error) {
+		return removeJobs(content, workflows), nil
+	}, dryRun)
+	if err != nil {
+		return nil, err
+	}
+
+	if egressChanged {
+		changed = append(changed, egressFile)
+	}
+
+	checksChanged, err := files.Update(root, checksFile, func(content string) (string, error) {
+		return removeChecks(content, workflows)
+	}, dryRun)
+	if err != nil {
+		return nil, err
+	}
+
+	if checksChanged {
+		changed = append(changed, checksFile)
+	}
+
+	return changed, nil
+}
+
+func workflowNames(removed []string) []string {
+	var names []string
+
+	for _, name := range removed {
+		if path.Dir(name) == workflowDir {
+			names = append(names, path.Base(name))
+		}
+	}
+
+	return names
+}
+
+// removeJobs は、workflows のジョブの節を本文ごと落とす。節の最後の値より後ろにある行頭のコメントは、
+// 次の節を囲む撤去の印のことがあるので残す。
+func removeJobs(content string, workflows []string) string {
+	var kept, trailing []string
+
+	dropping := false
+
+	for line := range strings.SplitSeq(content, "\n") {
+		if strings.HasPrefix(line, "[") {
+			kept = append(kept, trailing...)
+			trailing = nil
+			matched := section.FindStringSubmatch(space.Trim(line))
+			dropping = matched != nil && slices.Contains(workflows, matched[1])
+		}
+
+		switch {
+		case !dropping:
+			kept = append(kept, line)
+		case strings.HasPrefix(line, "#") || (line == "" && len(trailing) > 0):
+			trailing = append(trailing, line)
+		default:
+			trailing = nil
+		}
+	}
+
+	return strings.Join(append(kept, trailing...), "\n")
+}
+
+// removeChecks は、workflows の検査を落とす。該当が無ければ、整形も含めて content をそのまま返す。
+func removeChecks(content string, workflows []string) (string, error) {
+	start, end, err := checksRange(content)
+	if err != nil {
+		return "", err
+	}
+
+	var checks []json.RawMessage
+	if err := json.Unmarshal([]byte(content[start:end]), &checks); err != nil {
+		return "", xerrors.Wrap(err, "checks が配列ではありません")
+	}
+
+	kept := make([]string, 0, len(checks))
+
+	for _, check := range checks {
+		var declared struct {
+			Workflow string `json:"workflow"`
+		}
+		if err := json.Unmarshal(check, &declared); err != nil {
+			return "", xerrors.Wrap(err, "検査の宣言を読めません")
+		}
+
+		if !slices.Contains(workflows, declared.Workflow) {
+			kept = append(kept, string(check))
+		}
+	}
+
+	if len(kept) == len(checks) {
+		return content, nil
+	}
+
+	var formatted bytes.Buffer
+
+	rebuilt := content[:start] + "[" + strings.Join(kept, ",") + "]" + content[end:]
+	if err := json.Indent(&formatted, []byte(space.Trim(rebuilt)), "", "  "); err != nil {
+		return "", xerrors.Wrap(err, "検査の宣言を整形できません")
+	}
+
+	return formatted.String() + "\n", nil
+}
+
+// checksRange は、最上位の checks の値が content のどこに在るかを返す。値の範囲だけを差し替えれば、
+// ほかのキーと並びは元のまま残る。
+func checksRange(content string) (start, end int, err error) {
+	decoder := json.NewDecoder(strings.NewReader(content))
+
+	opening, err := decoder.Token()
+	if err != nil {
+		return 0, 0, xerrors.Wrap(err, "検査の宣言を読めません")
+	}
+
+	if opening != json.Delim('{') {
+		return 0, 0, errNotObject
+	}
+
+	found := false
+
+	for decoder.More() {
+		key, err := decoder.Token()
+		if err != nil {
+			return 0, 0, xerrors.Wrap(err, "検査の宣言を読めません")
+		}
+
+		var value json.RawMessage
+		if err := decoder.Decode(&value); err != nil {
+			return 0, 0, xerrors.Wrap(err, "検査の宣言を読めません")
+		}
+
+		if key == "checks" {
+			found = true
+			end = int(decoder.InputOffset())
+			start = end - len(value)
+		}
+	}
+
+	if _, err := decoder.Token(); err != nil {
+		return 0, 0, xerrors.Wrap(err, "検査の宣言を読めません")
+	}
+
+	if _, err := decoder.Token(); !xerrors.Is(err, io.EOF) {
+		return 0, 0, errTrailing
+	}
+
+	if !found {
+		return 0, 0, errNoChecks
+	}
+
+	return start, end, nil
+}
