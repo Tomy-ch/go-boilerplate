@@ -234,7 +234,7 @@ jobs:
       # moment the sample is gone. markdownlint cannot see that: the link is well-formed, it
       # just leads nowhere. Nothing else runs this against the post-removal tree.
       - name: Verify the skills still resolve their references
-        run: make md-skill-lint-ci
+        run: make md-skill-lint
 
       - name: Verify the remaining checks still match their declaration
         run: make pr-checks-check

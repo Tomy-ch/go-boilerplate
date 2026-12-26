@@ -58,11 +58,10 @@ func removedPaths() []string {
 	return []string{
 		".claude/skills/canonicalize-doc",
 		".codex/skills/canonicalize-doc",
-		".agents/cluster",
 		"scripts/lint/doc-ref-lint/translation.go",
 		"scripts/lint/doc-ref-lint/translation_test.go",
-		"scripts/skill-lint/core.ts",
-		"scripts/skill-lint/core.test.ts",
+		"scripts/lint/skill-lint/translation.go",
+		"scripts/lint/skill-lint/translation_test.go",
 	}
 }
 
@@ -401,8 +400,8 @@ func docReplacements() []replacement {
 		forFile("scripts/lint/README.md", anyLanguage,
 			drop(", translation pairs (`SKILL.ja.md` exists, carries no frontmatter, opens with a sync note, and its "+
 				"heading-level sequence matches `SKILL.md`)"),
-			drop(" Codex-side `SKILL.ja.md` is optional, so it is\n"+
-				"checked as a translation pair only when present."),
+			drop(" A Codex skill also needs a\n"+
+				"`SKILL.ja.md`, which is checked as a translation pair."),
 		),
 		forFile(".claude/skills/settle-comments/SKILL.md", anyLanguage,
 			swap(

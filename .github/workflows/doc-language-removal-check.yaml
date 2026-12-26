@@ -315,11 +315,9 @@ jobs:
           set -euo pipefail
           make pr-checks-check
           make md-markdownlint-ci
-          pnpm --dir scripts run tsx scripts/skill-lint
+          go run ./scripts/lint/skill-lint
           go run ./scripts/lint/doc-ref-lint
-          if git cat-file -e "${GITHUB_SHA}:scripts/lint/premise-lint" 2>/dev/null; then
-            go run ./scripts/lint/premise-lint
-          fi
+          go run ./scripts/lint/premise-lint # boilerplate-only:line
           go test ./scripts/lint/... ./scripts/setup/...
           if git cat-file -e "${GITHUB_SHA}:scripts/setup/remove-boilerplate-identity" 2>/dev/null; then
             make setup-remove-boilerplate-identity DRY_RUN=1
