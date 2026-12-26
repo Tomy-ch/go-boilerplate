@@ -9,12 +9,12 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type object = map[string]any
-
 const (
 	testTimestamp = "2026-08-19T00:00:00.900Z"
 	testAt        = int64(1787097600)
 )
+
+type object = map[string]any
 
 // decoded は、fields を記録と同じ経路（JSON の復号）で値にします。
 func decoded(t *testing.T, fields object) object {

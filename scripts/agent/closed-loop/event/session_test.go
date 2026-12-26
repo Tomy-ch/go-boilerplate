@@ -35,7 +35,7 @@ func TestSkillCalls_MarshalJSON(t *testing.T) {
 			got, err := SkillCalls{{Name: `z"`, Count: 2}, {Name: "a", Count: 1}}.MarshalJSON()
 
 			require.NoError(t, err)
-			assert.Equal(t, `{"z\"":2,"a":1}`, string(got)) //nolint:testifylint // 欄の順序も契約なので、字面で比べる
+			assert.Equal(t, `{"z\"":2,"a":1}`, string(got))
 		})
 
 		t.Run("1件も無ければ空のオブジェクトにする", func(t *testing.T) {

@@ -35,10 +35,12 @@ type SkillCalls []SkillCall
 
 // Add は、name の回数に count を足した結果を返します。c の要素を書き換えることがあります。
 func (c SkillCalls) Add(name string, count int) SkillCalls {
-	if i := slices.IndexFunc(c, func(call SkillCall) bool { return call.Name == name }); i >= 0 {
-		c[i].Count += count
+	for i := range c {
+		if c[i].Name == name {
+			c[i].Count += count
 
-		return c
+			return c
+		}
 	}
 
 	return append(c, SkillCall{Name: name, Count: count})
@@ -55,7 +57,7 @@ func (c SkillCalls) MarshalJSON() ([]byte, error) {
 			b.WriteByte(',')
 		}
 
-		name, _ := json.Marshal(call.Name) // 文字列の符号化は失敗しない
+		name, _ := json.Marshal(call.Name) //nolint:errchkjson // 文字列の符号化は失敗しない
 		b.Write(name)
 		b.WriteByte(':')
 		b.WriteString(strconv.Itoa(call.Count))

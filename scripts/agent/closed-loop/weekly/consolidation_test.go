@@ -1296,7 +1296,6 @@ func newConsolidator(t *testing.T, numbers ...int) (Consolidator, *hub) {
 		},
 	)
 
-
 	return NewConsolidator(t.TempDir(), github), h
 }
 

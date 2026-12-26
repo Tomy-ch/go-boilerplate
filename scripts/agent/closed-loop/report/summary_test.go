@@ -12,9 +12,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-type object = map[string]any
-
 var testPeriod = Period{From: 100, To: 200}
+
+type object = map[string]any
 
 // inside は、testPeriod に収まる Claude のセッションの事実を、edit で変えて返します。
 func inside(edit func(f *event.Facts)) event.Facts {
