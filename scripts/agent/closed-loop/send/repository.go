@@ -42,5 +42,5 @@ func (r repository) created(output string) (int, bool) {
 
 	number, err := strconv.Atoi(suffix)
 
-	return number, found && err == nil && number > 0 && strconv.Itoa(number) == suffix
+	return number, found && err == nil && validNumber(number) && strconv.Itoa(number) == suffix
 }

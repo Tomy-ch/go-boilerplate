@@ -1,6 +1,7 @@
 package reading
 
 import (
+	"strings"
 	"testing"
 
 	"go-boilerplate/pkg/xerrors"
@@ -37,6 +38,25 @@ func TestSummarize(t *testing.T) {
 			assert.Empty(t, state)
 			assert.Equal(t, &Summary{Sections: map[string]string{"Friction": "手戻りがあった"}, Kinds: []issue.Kind{issue.KindSkill}}, got)
 			assert.Contains(t, asked, "- `corrective`\n  > 違う、合成の作業記録です\n- `conversation`\n  > 進めてください\n")
+		})
+
+		t.Run("発話が多ければ、40件までをモデルに渡す", func(t *testing.T) {
+			t.Parallel()
+
+			many := make([]event.Event, 0, 41)
+			for i := range 41 {
+				many = append(many, said(int64(100+i), "合成の作業記録です"))
+			}
+
+			var asked string
+
+			_, _ = Summarize(windowOf("claude"), many, clients, func(prompt string) (string, error) {
+				asked = prompt
+
+				return "", errModel
+			})
+
+			assert.Equal(t, 40, strings.Count(asked, "合成の作業記録です"))
 		})
 
 		t.Run("材料を引用した節だけを落とし、数を返す", func(t *testing.T) {

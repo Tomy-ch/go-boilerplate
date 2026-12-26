@@ -288,6 +288,26 @@ func TestSender_run(t *testing.T) {
 			assert.Empty(t, o.out.String())
 		})
 
+		t.Run("一覧を読めなければ、ほかの窓の索引を変えず、試行も残さない", func(t *testing.T) {
+			t.Parallel()
+
+			s, o := newSender(t)
+			o.failed = "api"
+
+			seed(t, s, entry{WindowID: "other", FeedbackIssue: new(7), UpdatedAt: 1})
+
+			before, err := os.ReadFile(s.Records.Index)
+			require.NoError(t, err)
+
+			require.ErrorIs(t, s.run(t.Context(), ""), errCommand)
+
+			after, err := os.ReadFile(s.Records.Index)
+			require.NoError(t, err)
+			assert.Equal(t, string(before), string(after))
+			assert.Empty(t, o.created)
+			assert.NoDirExists(t, s.Records.Attempts)
+		})
+
 		t.Run("結果を出力できなければ失敗する", func(t *testing.T) {
 			t.Parallel()
 
@@ -706,7 +726,7 @@ func Test_delivery_create(t *testing.T) {
 			d, o := newDelivery(t)
 			d.Model = silentModel(t)
 
-			target := *measured()
+			target := spoken()
 			target.observation.Branch = "feature/" + secretName
 
 			got, err := d.create(t.Context(), "w1", target)
@@ -714,6 +734,8 @@ func Test_delivery_create(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, pending, got)
 			assert.Empty(t, o.calls)
+			assert.Empty(t, o.created)
+			assert.NoFileExists(t, d.state.attemptFile("w1"))
 			assert.NotContains(t, o.errOut.String(), secretName)
 		})
 

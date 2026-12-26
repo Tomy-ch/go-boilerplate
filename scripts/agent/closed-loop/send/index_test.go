@@ -136,6 +136,13 @@ func Test_parseEntry(t *testing.T) {
 			require.ErrorIs(t, entryError(`{"windowId":"w","updatedAt":-1}`), errIndex)
 		})
 
+		t.Run("JSONで正確に表せない大きさの番号と時刻を拒む", func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, entryError(`{"windowId":"w","feedbackIssue":9007199254740992}`), errIndex)
+			require.ErrorIs(t, entryError(`{"windowId":"w","updatedAt":9007199254740992}`), errIndex)
+		})
+
 		t.Run("旧い経路の印が、決めた語でなければ拒む", func(t *testing.T) {
 			t.Parallel()
 
@@ -145,7 +152,33 @@ func Test_parseEntry(t *testing.T) {
 	})
 }
 
-func Test_positive(t *testing.T) {
+func Test_validNumber(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("1から、JSONで正確に表せる最大の整数までを認める", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, validNumber(1))
+			assert.True(t, validNumber(9007199254740991))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("0以下と、上限を超える値を認めない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, validNumber(0))
+			assert.False(t, validNumber(9007199254740992))
+		})
+	})
+}
+
+func Test_absentOrValid(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
@@ -154,8 +187,8 @@ func Test_positive(t *testing.T) {
 		t.Run("無い番号と、1以上の番号を認める", func(t *testing.T) {
 			t.Parallel()
 
-			assert.True(t, positive(nil))
-			assert.True(t, positive(new(1)))
+			assert.True(t, absentOrValid(nil))
+			assert.True(t, absentOrValid(new(1)))
 		})
 	})
 
@@ -165,8 +198,8 @@ func Test_positive(t *testing.T) {
 		t.Run("0以下を認めない", func(t *testing.T) {
 			t.Parallel()
 
-			assert.False(t, positive(new(0)))
-			assert.False(t, positive(new(-1)))
+			assert.False(t, absentOrValid(new(0)))
+			assert.False(t, absentOrValid(new(-1)))
 		})
 	})
 }

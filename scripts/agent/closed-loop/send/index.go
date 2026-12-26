@@ -10,7 +10,12 @@ import (
 	"go-boilerplate/pkg/xerrors"
 )
 
-const retired = "retired"
+const (
+	retired = "retired"
+
+	// maxInteger は、JSON の番号と時刻に認める上限で、倍精度で正確に表せる最大の整数です。
+	maxInteger = 1<<53 - 1
+)
 
 var errIndex = xerrors.New("送出索引の形式が不正です")
 
@@ -82,16 +87,21 @@ func parseEntry(item map[string]json.RawMessage) (entry, error) {
 	}
 
 	_, hasComment := item["candidateComment"]
-	if strings.TrimSpace(e.WindowID) == "" || !positive(e.ParentIssue) || !positive(e.FeedbackIssue) ||
-		(hasComment && e.CandidateComment != retired) || e.UpdatedAt < 0 {
+	if strings.TrimSpace(e.WindowID) == "" || !absentOrValid(e.ParentIssue) || !absentOrValid(e.FeedbackIssue) ||
+		(hasComment && e.CandidateComment != retired) || e.UpdatedAt < 0 || e.UpdatedAt > maxInteger {
 		return entry{}, xerrors.Wrap(errIndex, "項目の値が不正です")
 	}
 
 	return e, nil
 }
 
-func positive(number *int) bool {
-	return number == nil || *number > 0
+func absentOrValid(number *int) bool {
+	return number == nil || validNumber(*number)
+}
+
+// validNumber は、Issue か PR の番号として認める値かどうかを返します。
+func validNumber(number int) bool {
+	return number > 0 && number <= maxInteger
 }
 
 func (s index) find(windowID string) *entry {

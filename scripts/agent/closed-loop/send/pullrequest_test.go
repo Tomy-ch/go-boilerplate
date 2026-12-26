@@ -208,6 +208,17 @@ func Test_includesAny(t *testing.T) {
 			assert.True(t, got)
 		})
 
+		t.Run("読めないコミットが混ざっていても、窓のコミットがあれば真を返す", func(t *testing.T) {
+			t.Parallel()
+
+			mixed := row{"commits": []any{nil, row{}, row{"oid": 7}, "x", row{"oid": "other"}, row{"oid": sha}}}
+
+			got, err := includesAny(7, []string{sha}, answering(t, mixed))
+
+			require.NoError(t, err)
+			assert.True(t, got)
+		})
+
 		t.Run("無ければ偽を返す", func(t *testing.T) {
 			t.Parallel()
 

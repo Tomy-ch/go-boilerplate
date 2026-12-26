@@ -116,7 +116,7 @@ func parseListed(row json.RawMessage) (listed, bool, error) {
 	}
 
 	var body string
-	if raw.Number <= 0 || raw.Title == nil || raw.Labels == nil || json.Unmarshal(raw.Body, &body) != nil {
+	if !validNumber(raw.Number) || raw.Title == nil || raw.Labels == nil || json.Unmarshal(raw.Body, &body) != nil {
 		return listed{}, false, errIssueList
 	}
 
@@ -167,7 +167,7 @@ func identify(item listed) ([]string, *issue.Observation) {
 	raw := strings.Join(blocks[0], "\n")
 
 	observation := issue.ParseObservation(raw)
-	if observation == nil || !IsWindowID(observation.WindowID) || observation.Block() != raw || !positive(observation.ParentIssue) {
+	if observation == nil || !IsWindowID(observation.WindowID) || observation.Block() != raw || !absentOrValid(observation.ParentIssue) {
 		return ids, nil
 	}
 

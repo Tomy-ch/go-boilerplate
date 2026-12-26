@@ -134,7 +134,7 @@ func pullRequests(branch string, gh origin.Command) ([]pullRequest, error) {
 			return nil, xerrors.Wrap(errPullRequests, err.Error())
 		}
 
-		if row.Number <= 0 || row.CreatedAt == nil || (closedAt != nil && closedAt.Before(*row.CreatedAt)) {
+		if !validNumber(row.Number) || row.CreatedAt == nil || (closedAt != nil && closedAt.Before(*row.CreatedAt)) {
 			return nil, errPullRequests
 		}
 
@@ -156,17 +156,19 @@ func includesAny(number int, commits []string, gh origin.Command) (bool, error) 
 	}
 
 	var view struct {
-		Commits []struct {
-			OID string `json:"oid"`
-		} `json:"commits"`
+		Commits []json.RawMessage `json:"commits"`
 	}
 
 	if err := json.Unmarshal([]byte(out), &view); err != nil {
 		return false, xerrors.Wrap(errPullRequests, err.Error())
 	}
 
-	for _, commit := range view.Commits {
-		if slices.Contains(commits, commit.OID) {
+	for _, raw := range view.Commits {
+		var commit struct {
+			OID string `json:"oid"`
+		}
+
+		if json.Unmarshal(raw, &commit) == nil && slices.Contains(commits, commit.OID) {
 			return true, nil
 		}
 	}

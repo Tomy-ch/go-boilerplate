@@ -29,13 +29,26 @@ func TestPreview(t *testing.T) {
 			codex := worked()
 			codex.ID, codex.CodexSessionID, codex.CodexTranscript = "w2", new("c1"), new("/rollout-c1.jsonl")
 
+			observer := Observer{Activity: func(w window.Window) *transcript.Activity {
+				return &transcript.Activity{Sessions: 1, Events: []event.Event{
+					{Kind: event.KindPrompt, At: 150, Text: new("違う、" + w.ID + " の合成の作業記録です")},
+				}}
+			}}
 			want := &reading.Summary{Sections: map[string]string{"Outcome": "要約できました"}, Kinds: []issue.Kind{issue.KindSkill}}
 
 			for windowID, sessionID := range map[string]string{"w1": "s1", "w2": "c1"} {
-				got, err := Preview([]window.Window{owned(), codex}, windowID, sessionID, speaking(), replying("## Outcome\n要約できました\n\nkinds: skill"))
+				var asked string
+
+				got, err := Preview([]window.Window{owned(), codex}, windowID, sessionID, observer, func(prompt string) (string, error) {
+					asked = prompt
+
+					return "## Outcome\n要約できました\n\nkinds: skill", nil
+				})
 
 				require.NoError(t, err)
 				assert.Equal(t, want, got)
+				assert.Contains(t, asked, "違う、"+windowID+" の合成の作業記録です")
+				assert.Equal(t, 1, strings.Count(asked, "の合成の作業記録です"))
 			}
 		})
 	})

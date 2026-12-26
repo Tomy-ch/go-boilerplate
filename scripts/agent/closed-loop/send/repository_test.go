@@ -79,7 +79,7 @@ func Test_repository_created(t *testing.T) {
 
 			for _, output := range []string{
 				"", testURL + "/issues/0", testURL + "/issues/-1", testURL + "/issues/+1", testURL + "/issues/01",
-				testURL + "/issues/99999999999999999999", testURL + "/issues/23/extra", testURL + "/issues/24?q=1",
+				testURL + "/issues/9007199254740992", testURL + "/issues/99999999999999999999", testURL + "/issues/23/extra", testURL + "/issues/24?q=1",
 				"https://example.com/team/app/issues/23", "https://github.com/team/other/issues/23",
 			} {
 				_, ok := repository{url: testURL}.created(output)

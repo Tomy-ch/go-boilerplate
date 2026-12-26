@@ -155,6 +155,13 @@ func Test_publishableSections(t *testing.T) {
 			assert.Equal(t, map[string]string{"Outcome": "設定を直した"}, publishableSections(sections, []candidate{{text: quotedText}}))
 		})
 
+		t.Run("URLの直後に続く引用も落とす", func(t *testing.T) {
+			t.Parallel()
+
+			sections := map[string]string{"Evidence": "https://example.com/a" + part(quotedText, 0, 45)}
+			assert.Empty(t, publishableSections(sections, []candidate{{text: quotedText}}))
+		})
+
 		t.Run("直して空になった節を落とす", func(t *testing.T) {
 			t.Parallel()
 			assert.Empty(t, publishableSections(map[string]string{"Outcome": "```\n```"}, nil))
@@ -470,6 +477,16 @@ func Test_quotes(t *testing.T) {
 			assert.True(t, quotes(comparable("前"+part(quotedText, 5, 50)+"後"), quotedText))
 		})
 
+		t.Run("長い抜粋は、40文字の一致で真を返す", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, quotes(comparable(part(quotedText, 5, 45)), quotedText))
+		})
+
+		t.Run("短い文章は、10文字から引用とみなす", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, quotes(comparable("違うのでやり直してね"), "違うのでやり直してね"))
+		})
+
 		t.Run("空白や引用の記号で区切っても真を返す", func(t *testing.T) {
 			t.Parallel()
 			assert.True(t, quotes(comparable(part(quotedText, 0, 25)+"\n> "+part(quotedText, 25, 50)), quotedText))
@@ -492,7 +509,7 @@ func Test_quotes(t *testing.T) {
 		t.Run("短い語と、文章でない短い抜粋では偽を返す", func(t *testing.T) {
 			t.Parallel()
 
-			assert.False(t, quotes(comparable("違う"), "違う"))
+			assert.False(t, quotes(comparable("違うのでやり直して"), "違うのでやり直して"))
 			assert.False(t, quotes(comparable("pnpm lint:ci を直した"), "pnpm lint:ci"))
 		})
 
