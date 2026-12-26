@@ -319,7 +319,9 @@ func Test_removeChecks(t *testing.T) {
 		t.Run("対象の検査だけを落とし、ほかの検査とキーの並びを保って整形する", func(t *testing.T) {
 			t.Parallel()
 
-			got, err := removeChecks(`{"z":1,"checks":[`+checkAlways+","+checkSonar+","+checkSQL+`],"a":"<&>"}`, []string{"sonarqube.yaml", "sql-lint.yaml"})
+			content := `{"z":1,"checks":[` + checkAlways + "," + checkSonar + "," + checkSQL + `],"a":"<&>"}`
+
+			got, err := removeChecks(content, []string{"sonarqube.yaml", "sql-lint.yaml"})
 			require.NoError(t, err)
 			assert.Equal(t, strings.Join([]string{
 				`{`,

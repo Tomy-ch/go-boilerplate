@@ -137,7 +137,13 @@ func Test_Strip(t *testing.T) {
 		t.Run("mermaid コメントの退避行を本文に戻す", func(t *testing.T) {
 			t.Parallel()
 
-			got, err := Strip(doc("  %% m:replace-begin", "  Node[\"sample/\"]", "  %% m:replace-with", "  %% = Node[\"yours/\"]", "  %% m:replace-end"), "m")
+			got, err := Strip(doc(
+				"  %% m:replace-begin",
+				"  Node[\"sample/\"]",
+				"  %% m:replace-with",
+				"  %% = Node[\"yours/\"]",
+				"  %% m:replace-end",
+			), "m")
 			require.NoError(t, err)
 			assert.Equal(t, doc("  Node[\"yours/\"]"), got.Content)
 		})

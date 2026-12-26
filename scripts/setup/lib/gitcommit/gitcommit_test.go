@@ -262,9 +262,9 @@ func Test_Commit(t *testing.T) {
 	})
 }
 
-func Test_git(t *testing.T) { //nolint:paralleltest // t.Setenv を使うケースがあるため並列化不可
-	t.Run("正常系", func(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
-		t.Run("別のリポジトリを指す環境変数があっても、dir のリポジトリを見る", func(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
+func Test_git(t *testing.T) {
+	t.Run("正常系", func(t *testing.T) {
+		t.Run("別のリポジトリを指す環境変数があっても、dir のリポジトリを見る", func(t *testing.T) {
 			dir, other := newRepository(t), newRepository(t)
 			run(t, other, "commit", "--quiet", "--allow-empty", "-m", "Chore: 2 つ目")
 			t.Setenv("GIT_DIR", filepath.Join(other, ".git"))
