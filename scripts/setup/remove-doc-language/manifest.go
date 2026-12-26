@@ -115,7 +115,11 @@ func toolReplacements() []replacement {
 //
 //nolint:misspell // 本文の綴りのまま宣言する
 func docReplacements() []replacement {
-	const gitleaksIgnore = ".gitleaksignore"
+	const (
+		gitleaksIgnore = ".gitleaksignore"
+		envReadmeKey   = "env/README.md:generic-api-key:"
+		envReadmeJaKey = "env/README.ja.md:generic-api-key:"
+	)
 
 	rootReadme := drop(" / `README.ja.md`")
 	dockerReadme := drop(" / `docker/README.ja.md`")
@@ -662,38 +666,38 @@ func docReplacements() []replacement {
 			),
 		),
 		forFile(gitleaksIgnore, anyLanguage,
-			drop("env/README.ja.md:generic-api-key:258\n"),
-			drop("env/README.ja.md:generic-api-key:259\n"),
-			drop("env/README.ja.md:generic-api-key:217\n"),
-			drop("env/README.ja.md:generic-api-key:219\n"),
-			drop("env/README.ja.md:generic-api-key:245\n"),
+			drop(envReadmeJaKey+"258\n"),
+			drop(envReadmeJaKey+"259\n"),
+			drop(envReadmeJaKey+"217\n"),
+			drop(envReadmeJaKey+"219\n"),
+			drop(envReadmeJaKey+"245\n"),
 		),
 		forFile(gitleaksIgnore, english,
 			swap(
-				"env/README.md:generic-api-key:260",
-				"env/README.md:generic-api-key:259",
+				envReadmeKey+"260",
+				envReadmeKey+"259",
 			),
 			swap(
-				"env/README.md:generic-api-key:261",
-				"env/README.md:generic-api-key:260",
+				envReadmeKey+"261",
+				envReadmeKey+"260",
 			),
 			swap(
-				"env/README.md:generic-api-key:219",
-				"env/README.md:generic-api-key:218",
+				envReadmeKey+"219",
+				envReadmeKey+"218",
 			),
 		),
 		forFile(gitleaksIgnore, japanese,
 			swap(
-				"env/README.md:generic-api-key:260",
-				"env/README.md:generic-api-key:257",
+				envReadmeKey+"260",
+				envReadmeKey+"257",
 			),
 			swap(
-				"env/README.md:generic-api-key:261",
-				"env/README.md:generic-api-key:258",
+				envReadmeKey+"261",
+				envReadmeKey+"258",
 			),
 			swap(
-				"env/README.md:generic-api-key:219",
-				"env/README.md:generic-api-key:216",
+				envReadmeKey+"219",
+				envReadmeKey+"216",
 			),
 		),
 		forFile(".graphifyignore", anyLanguage,
