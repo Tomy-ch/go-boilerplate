@@ -245,8 +245,7 @@ func clientIDs(content string) string {
 	var found []string
 
 	for line := range strings.SplitSeq(content, "\n") {
-		if at := strings.LastIndex(line, clientID); at >= 0 {
-			value := line[at+len(clientID):]
+		if _, value, ok := strings.CutLast(line, clientID); ok {
 			if end := strings.IndexAny(value, `'" `); end >= 0 {
 				value = value[:end]
 			}
