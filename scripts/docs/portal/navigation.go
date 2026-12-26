@@ -39,16 +39,13 @@ var (
 // pageLanguage は、目次を 1 つの言語だけで作るときの、その言語。空なら指定が無い。
 type pageLanguage string
 
-// UnmarshalJSON は、書かれた値が en でも ja でもなければ errInvalidLanguage を返す。空文字と null も拒む。
+// UnmarshalJSON は、書かれた値が en でも ja でもないときと、2 回目の値のときに errInvalidLanguage を返す。
 func (l *pageLanguage) UnmarshalJSON(body []byte) error {
-	switch string(body) {
-	case `"` + languageEnglish + `"`:
-		*l = languageEnglish
-	case `"` + languageJapanese + `"`:
-		*l = languageJapanese
-	default:
+	var name string
+	if json.Unmarshal(body, &name) != nil || *l != "" || !slices.Contains([]string{languageEnglish, languageJapanese}, name) {
 		return xerrors.Wrap(errInvalidLanguage, string(body))
 	}
+	*l = pageLanguage(name)
 
 	return nil
 }

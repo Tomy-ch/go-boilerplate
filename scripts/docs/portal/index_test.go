@@ -543,10 +543,10 @@ func Test_decodeNavigation(t *testing.T) {
 			require.ErrorIs(t, err, errInvalidLanguage)
 		})
 
-		t.Run("言語が 2 回書かれていても、拒む値を見逃さない", func(t *testing.T) {
+		t.Run("言語が 2 回書かれていれば、どちらも正しい値でも拒む", func(t *testing.T) {
 			t.Parallel()
 
-			_, err := decodeNavigation([]byte(`{"language": null, "language": "en"}`))
+			_, err := decodeNavigation([]byte(`{"language": "en", "language": "ja"}`))
 
 			require.ErrorIs(t, err, errInvalidLanguage)
 		})

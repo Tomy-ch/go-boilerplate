@@ -75,6 +75,23 @@ func Test_pageLanguage_UnmarshalJSON(t *testing.T) {
 			require.ErrorIs(t, language.UnmarshalJSON([]byte(`""`)), errInvalidLanguage)
 			assert.Empty(t, language)
 		})
+
+		t.Run("文字列でない値を拒む", func(t *testing.T) {
+			t.Parallel()
+
+			var language pageLanguage
+
+			require.ErrorIs(t, language.UnmarshalJSON([]byte("1")), errInvalidLanguage)
+		})
+
+		t.Run("2 回目の値を、上書きせずに拒む", func(t *testing.T) {
+			t.Parallel()
+
+			language := pageLanguage("en")
+
+			require.ErrorIs(t, language.UnmarshalJSON([]byte(`"ja"`)), errInvalidLanguage)
+			assert.Equal(t, pageLanguage("en"), language)
+		})
 	})
 }
 

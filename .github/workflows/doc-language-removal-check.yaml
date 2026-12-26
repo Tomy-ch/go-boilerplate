@@ -322,7 +322,7 @@ jobs:
           make gen-portal-docs-ci
           make gen-portal-build-ci
           grep -F "<html lang=\"${EXPECTED}\">" "${PORTAL_DOCS_DIR}/portal/index.html"
-          FOUND=$(grep -cF '<section id="ja" lang="ja">' "${PORTAL_DOCS_DIR}/portal/index.html" || true)
+          FOUND=$({ grep -oF '<section id="ja" lang="ja">' "${PORTAL_DOCS_DIR}/portal/index.html" || true; } | wc -l | tr -d ' ')
           if [ "${FOUND}" != "${JAPANESE_SECTIONS}" ]; then
             echo "::error::expected ${JAPANESE_SECTIONS} Japanese section(s) in the index, found ${FOUND}"
             exit 1
