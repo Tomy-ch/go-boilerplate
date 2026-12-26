@@ -270,4 +270,17 @@ jobs:
             fi
           done
           echo "shared modules retained: OK"
+
+      # The guide removes the sample after the identity, and no other job runs the two in that
+      # order: Sample Removal Check starts from a tree that still has the identity. A module the
+      # identity removal deletes but the sample remover still imports only fails here.
+      - name: Remove the sample after the identity removal
+        run: |
+          set -euo pipefail
+          pnpm --dir scripts run tsx scripts/setup/remove-sample-api
+          if [ -e scripts/setup/remove-sample-api ]; then
+            echo "FAIL: the sample remover did not remove itself"
+            exit 1
+          fi
+          echo "sample removal after the identity removal: OK"
       # sample-api:end
