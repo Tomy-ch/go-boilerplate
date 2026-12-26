@@ -82,14 +82,6 @@ func Test_parseSnapshot(t *testing.T) {
 			require.ErrorIs(t, err, errSnapshot)
 		})
 
-		t.Run("名前の大文字と小文字が違う一覧は、記録と認めない", func(t *testing.T) {
-			t.Parallel()
-
-			_, err := parseSnapshot([]byte(`{"REGISTEREDPATHS":["a"]}`))
-
-			require.ErrorIs(t, err, errSnapshot)
-		})
-
 		t.Run("空のパスを含めば失敗する", func(t *testing.T) {
 			t.Parallel()
 

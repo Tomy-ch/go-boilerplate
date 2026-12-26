@@ -103,14 +103,9 @@ func writeSnapshot(root string, paths []string) error {
 		return xerrors.Wrap(err, "撤去の記録を JSON にできません")
 	}
 
-	tree, err := os.OpenRoot(root)
-	if err != nil {
-		return xerrors.Wrap(err, "ルートを開けません")
-	}
+	err := os.WriteFile(filepath.Join(root, filepath.FromSlash(snapshotFile)), content.Bytes(), snapshotPerm)
 
-	defer func() { _ = tree.Close() }()
-
-	return xerrors.Wrap(tree.WriteFile(filepath.FromSlash(snapshotFile), content.Bytes(), snapshotPerm), "撤去の記録を書き込めません")
+	return xerrors.Wrap(err, "撤去の記録を書き込めません")
 }
 
 func removeEmptyDirectories(root string, deleted []string) []string {

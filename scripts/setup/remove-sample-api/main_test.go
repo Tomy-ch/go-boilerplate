@@ -243,6 +243,22 @@ func Test_remove(t *testing.T) {
 			assert.Equal(t, before, readTree(t, root))
 		})
 
+		t.Run("基準値を書き直せないなら、何も書かない", func(t *testing.T) {
+			t.Parallel()
+
+			if os.Geteuid() == 0 {
+				t.Skip("root は権限を無視するため、失敗を作れない")
+			}
+
+			root := sampleTree(t)
+			require.NoError(t, os.Chmod(filepath.Join(root, markerbaseline.File), 0o400))
+			before := readTree(t, root)
+
+			require.ErrorIs(t, remove(root, false, &strings.Builder{}), os.ErrPermission)
+
+			assert.Equal(t, before, readTree(t, root))
+		})
+
 		t.Run("消せないものがあれば失敗し、撤去の記録も基準値も書かない", func(t *testing.T) {
 			t.Parallel()
 
@@ -280,11 +296,7 @@ func Test_apply(t *testing.T) {
 			got, err := apply(root, false)
 
 			require.NoError(t, err)
-			assert.Equal(t, removal{
-				deleted:    []string{"internal/domain/user", "scripts/setup/remove-sample-api"},
-				stripped:   []strippedFile{{rel: "internal/app.go", removed: 3}},
-				undeclared: []string{".github/settings/checks.json"},
-			}, got)
+			assert.Equal(t, sampleRemoval, got)
 			assert.NoDirExists(t, filepath.Join(root, "internal/domain/user"))
 		})
 
@@ -297,9 +309,7 @@ func Test_apply(t *testing.T) {
 			got, err := apply(root, true)
 
 			require.NoError(t, err)
-			assert.Len(t, got.deleted, 2)
-			assert.Len(t, got.stripped, 1)
-			assert.Len(t, got.undeclared, 1)
+			assert.Equal(t, sampleRemoval, got)
 			assert.Equal(t, before, readTree(t, root))
 		})
 	})
@@ -359,14 +369,19 @@ func Test_finish(t *testing.T) {
 		t.Run("ほかの道具が残っていなければ、共有の部品も消して記録に載せる", func(t *testing.T) {
 			t.Parallel()
 
-			root := newTree(t, map[string]string{"scripts/setup/lib/a.go": "", "scripts/setup/verify-sample-removal/main.go": ""})
+			root := newTree(t, map[string]string{
+				"scripts/setup/lib/a.go":                      "// " + marker + ":begin\n// " + marker + ":end\n",
+				"scripts/setup/verify-sample-removal/main.go": "",
+				markerbaseline.File:                           `{"scripts/setup/lib/a.go": 2}`,
+			})
 			var report strings.Builder
 
-			require.NoError(t, finish(root, false, nil, &report))
+			require.NoError(t, finish(root, true, nil, &report))
 
 			assert.NoDirExists(t, filepath.Join(root, "scripts/setup/lib"))
 			assert.Contains(t, read(t, root, snapshotFile), `"scripts/setup/lib"`)
 			assert.Contains(t, report.String(), "setup/lib も撤去しました")
+			assert.JSONEq(t, `{}`, read(t, root, markerbaseline.File))
 		})
 	})
 

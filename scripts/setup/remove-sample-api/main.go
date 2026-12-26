@@ -126,12 +126,18 @@ func finish(root string, hasBaseline bool, deleted []string, report *strings.Bui
 }
 
 func baselineExists(root string) (bool, error) {
-	_, err := markerbaseline.Read(filepath.Join(root, filepath.FromSlash(markerbaseline.File)))
+	name := filepath.Join(root, filepath.FromSlash(markerbaseline.File))
+
+	_, err := markerbaseline.Read(name)
 	if xerrors.Is(err, fs.ErrNotExist) {
 		return false, nil
 	}
 
-	return err == nil, err
+	if err != nil {
+		return false, err
+	}
+
+	return true, files.EnsureWritable(name)
 }
 
 func rewriteBaseline(root string) error {

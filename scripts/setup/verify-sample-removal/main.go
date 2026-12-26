@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 
 	"go-boilerplate/pkg/xerrors"
 	"go-boilerplate/scripts/lib/reporoot"
@@ -29,7 +30,6 @@ const (
 
 var (
 	errArguments   = xerrors.New("引数は受け取りません")
-	errOutside     = xerrors.New("仕様の参照がリポジトリの外を指しています")
 	errNoSnapshot  = xerrors.New("撤去の記録が見つかりません（remove-sample-api 未実行の可能性）")
 	yamlFile       = regexp.MustCompile(`\.ya?ml$`)
 	danglingSearch = `grep -rniE '` + danglingPattern + `' internal/ cmd/ --include='*.go' | grep -vE '` + danglingExclude + `' || true`
@@ -90,9 +90,7 @@ func run(ctx context.Context, root string, start command, args []string, stdout 
 		return xerrors.Wrap(errArguments, strings.Join(args, " "))
 	}
 
-	if _, err := io.WriteString(stdout, "🔍 サンプル削除の検証を開始します（過不足・残留参照・定義の孤立・ツール自消滅）。\n"); err != nil {
-		return xerrors.Wrap(err, "結果を書き出せません")
-	}
+	_, _ = io.WriteString(stdout, "🔍 サンプル削除の検証を開始します（過不足・残留参照・定義の孤立・ツール自消滅）。\n")
 
 	found, err := collect(ctx, root, start)
 	if err != nil {
@@ -107,9 +105,9 @@ func run(ctx context.Context, root string, start command, args []string, stdout 
 		return err
 	}
 
-	_, err = io.WriteString(stdout, "✅ 過不足なく削除・残留なしを確認し、削除確認スクリプトも自消滅しました。\n")
+	_, _ = io.WriteString(stdout, "✅ 過不足なく削除・残留なしを確認し、削除確認スクリプトも自消滅しました。\n")
 
-	return xerrors.Wrap(err, "結果を書き出せません")
+	return nil
 }
 
 func collect(ctx context.Context, root string, start command) (evidence, error) {
@@ -143,7 +141,7 @@ func collect(ctx context.Context, root string, start command) (evidence, error) 
 		exists: func(rel string) bool {
 			_, err := os.Lstat(filepath.Join(root, filepath.FromSlash(rel)))
 
-			return !xerrors.Is(err, fs.ErrNotExist)
+			return !xerrors.Is(err, fs.ErrNotExist) && !xerrors.Is(err, syscall.ENOTDIR)
 		},
 		gitStatus:  status,
 		makeHelp:   readMakeHelp(ctx, root, start),
@@ -221,10 +219,6 @@ func listComponents(root string) ([]string, error) {
 }
 
 func readRefs(root, rel string) ([]string, error) {
-	if !filepath.IsLocal(filepath.FromSlash(rel)) {
-		return nil, xerrors.Wrap(errOutside, rel)
-	}
-
 	content, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(rel))) //nolint:gosec // 仕様の参照先
 	if xerrors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -237,9 +231,8 @@ func readRefs(root, rel string) ([]string, error) {
 	return extractFileRefs(string(content)), nil
 }
 
-// selfDestruct は、記録を最後に消す。道具を消せなかったときに、検証をやり直せるようにするため。
 func selfDestruct(root string) error {
-	for _, rel := range []string{selfDir, snapshotFile} {
+	for _, rel := range []string{snapshotFile, selfDir} {
 		if err := os.RemoveAll(filepath.Join(root, filepath.FromSlash(rel))); err != nil {
 			return xerrors.Wrap(err, rel+" を消せません")
 		}

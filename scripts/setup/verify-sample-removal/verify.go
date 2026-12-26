@@ -12,7 +12,6 @@ import (
 
 const (
 	sampleMakeTarget = "setup-remove-sample-api"
-	snapshotKey      = "registeredPaths"
 
 	// 生成物とテストは除く。CI は、撤去した後にすべてを作り直すわけではない。
 	danglingPattern = "usercount|userpurge|productimagegc|withdrawalarchive|user_roles|prefecture|inquiry"
@@ -67,17 +66,18 @@ func findFailures(found evidence) []string {
 
 // parseSnapshot は、撤去の記録から消したはずのパスを取り出す。空を通すと、何も照合せずに合格してしまう。
 func parseSnapshot(content []byte) ([]string, error) {
-	var snapshot map[string][]string
+	var snapshot struct {
+		RegisteredPaths []string `json:"registeredPaths"`
+	}
 	if err := json.Unmarshal(content, &snapshot); err != nil {
 		return nil, xerrors.Wrap(err, "撤去の記録を読めません")
 	}
 
-	registered := snapshot[snapshotKey]
-	if len(registered) == 0 || slices.Contains(registered, "") {
+	if len(snapshot.RegisteredPaths) == 0 || slices.Contains(snapshot.RegisteredPaths, "") {
 		return nil, errSnapshot
 	}
 
-	return registered, nil
+	return snapshot.RegisteredPaths, nil
 }
 
 func parseDeletedPaths(status string) []string {

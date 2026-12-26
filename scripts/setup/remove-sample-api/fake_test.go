@@ -16,6 +16,13 @@ const checksJSON = `{"checks":[{"workflow":"sample-removal-check.yaml"},{"workfl
 
 var errWrite = xerrors.New("書けません")
 
+// sampleRemoval は、sampleTree を撤去した結果。
+var sampleRemoval = removal{
+	deleted:    []string{"internal/domain/user", "scripts/setup/remove-sample-api"},
+	stripped:   []strippedFile{{rel: "internal/app.go", removed: 3}},
+	undeclared: []string{".github/settings/checks.json"},
+}
+
 type brokenWriter struct{}
 
 func (brokenWriter) Write([]byte) (int, error) {

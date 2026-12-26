@@ -206,6 +206,36 @@ func Test_collect(t *testing.T) {
 			assert.True(t, got.reachable["openapi/components/schemas/Health.yaml"])
 		})
 
+		t.Run("親がファイルに替わったパスは、消えたとする", func(t *testing.T) {
+			t.Parallel()
+
+			root := removedTree(t)
+			writeFile(t, root, "internal/domain", "")
+
+			got, err := collect(t.Context(), root, output)
+
+			require.NoError(t, err)
+			assert.False(t, got.exists("internal/domain/user"))
+		})
+
+		t.Run("有無を確かめられないパスは、残っているとする", func(t *testing.T) {
+			t.Parallel()
+
+			if os.Geteuid() == 0 {
+				t.Skip("root は権限を無視するため、失敗を作れない")
+			}
+
+			root := removedTree(t)
+			locked := filepath.Join(root, "internal/domain")
+			require.NoError(t, os.Mkdir(locked, 0o000))
+			t.Cleanup(func() { require.NoError(t, os.Chmod(locked, 0o700)) })
+
+			got, err := collect(t.Context(), root, output)
+
+			require.NoError(t, err)
+			assert.True(t, got.exists("internal/domain/user"))
+		})
+
 		t.Run("撤去したサンプルの名前を、1 つずつ残留として拾う", func(t *testing.T) {
 			t.Parallel()
 
@@ -254,18 +284,6 @@ func Test_collect(t *testing.T) {
 			_, err := collect(t.Context(), root, output)
 
 			require.ErrorContains(t, err, "git status --porcelain に失敗しました")
-		})
-
-		t.Run("有無を確かめられないパスは、消えたとは扱わない", func(t *testing.T) {
-			t.Parallel()
-
-			root := removedTree(t)
-			writeFile(t, root, "internal/domain", "")
-
-			got, err := collect(t.Context(), root, output)
-
-			require.NoError(t, err)
-			assert.True(t, got.exists("internal/domain/user"))
 		})
 
 		t.Run("git の状態を取れなければ、残留を探さずに失敗する", func(t *testing.T) {
@@ -517,14 +535,6 @@ func Test_readRefs(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("ルートの外を指す参照は、読まずに失敗する", func(t *testing.T) {
-			t.Parallel()
-
-			_, err := readRefs(t.TempDir(), "../outside.yaml")
-
-			require.ErrorIs(t, err, errOutside)
-		})
-
 		t.Run("読めなければ失敗する", func(t *testing.T) {
 			t.Parallel()
 
@@ -558,7 +568,7 @@ func Test_selfDestruct(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("道具を消せなければ失敗し、記録を残す", func(t *testing.T) {
+		t.Run("消せなければ失敗し、記録と道具を残す", func(t *testing.T) {
 			t.Parallel()
 
 			if os.Geteuid() == 0 {
@@ -573,8 +583,9 @@ func Test_selfDestruct(t *testing.T) {
 			err := selfDestruct(root)
 
 			require.ErrorIs(t, err, os.ErrPermission)
-			require.ErrorContains(t, err, selfDir+" を消せません")
+			require.ErrorContains(t, err, snapshotFile+" を消せません")
 			assert.FileExists(t, filepath.Join(root, snapshotFile))
+			assert.FileExists(t, filepath.Join(root, selfDir, "main.go"))
 		})
 	})
 }

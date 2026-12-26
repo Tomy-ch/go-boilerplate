@@ -72,6 +72,7 @@ func Test_sampleDomains(t *testing.T) {
 			for _, rel := range registeredPaths() {
 				assert.True(t, filepath.IsLocal(filepath.FromSlash(rel)), rel)
 				assert.Equal(t, path.Clean(rel), rel)
+				assert.NotEqual(t, ".", rel)
 			}
 		})
 
