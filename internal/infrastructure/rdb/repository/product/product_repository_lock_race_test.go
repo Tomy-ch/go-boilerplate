@@ -28,69 +28,10 @@ const (
 
 	// raceTestTimeout は、検証用商品の作成から 2 本の処理の完了までの上限です。後始末には別に同じ長さを与えます。
 	raceTestTimeout = time.Minute
-
-	// lockWaitDeadline は、先行役が、後続役のロック待ちを確かめるまでに待つ上限です。
-	lockWaitDeadline = 10 * time.Second
-
-	// lockWaitPollInterval は、ロック待ちを確かめる間隔です。
-	lockWaitPollInterval = 10 * time.Millisecond
 )
-
-// errWaiterNotBlocked は、後続役が先行役のロックを待たなかったことを表す番兵です。
-var errWaiterNotBlocked = xerrors.New("waiter was not blocked by holder tx")
 
 // errRollbackHolderTx は、ロック保持役の tx をロールバックさせるための番兵です。
 var errRollbackHolderTx = xerrors.New("rollback holder tx")
-
-// sendBackendPID は、db の接続の PID を pid へ送ります。
-func sendBackendPID(ctx context.Context, db driver.DBTX, pid chan<- int) error {
-	var v int
-	if err := db.QueryRow(ctx, "SELECT pg_backend_pid()").Scan(&v); err != nil {
-		return err
-	}
-
-	select {
-	case pid <- v:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-}
-
-// waitUntilBlocked は、waiterPID で受け取った接続が、db のトランザクションのロックを待つまで待機します。
-// 待たずに終わった場合と、期限までに待ち始めなかった場合はエラーを返します。
-func waitUntilBlocked(ctx context.Context, db driver.DBTX, waiterPID <-chan int, waiterEnd <-chan struct{}) error {
-	ctx, cancel := context.WithTimeout(ctx, lockWaitDeadline)
-	defer cancel()
-
-	var pid int
-	select {
-	case pid = <-waiterPID:
-	case <-waiterEnd:
-		return errWaiterNotBlocked
-	case <-ctx.Done():
-		return ctx.Err()
-	}
-
-	for {
-		var blocked bool
-		if err := db.QueryRow(ctx, "SELECT pg_backend_pid() = ANY(pg_blocking_pids($1))", pid).Scan(&blocked); err != nil {
-			return err
-		}
-		if blocked {
-			return nil
-		}
-
-		select {
-		case pid = <-waiterPID:
-		case <-waiterEnd:
-			return errWaiterNotBlocked
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(lockWaitPollInterval):
-		}
-	}
-}
 
 // Test_findByIDsDoesNotWaitForRowLocks は、FindByIDs が悲観ロックを取らないことを実 DB の 2 トランザクションで
 // 検証します。カートの再評価は表示のたびに走るため、ここでロックを取ると表示が購入と商品行を奪い合います。
@@ -233,7 +174,7 @@ func Test_lockByIDsSerializesConcurrentUpdates(t *testing.T) {
 		defer close(secondDone)
 		<-lockHeld
 		secondErr = newTxManager().Do(ctx, func(txCtx context.Context) error {
-			if pidErr := sendBackendPID(txCtx, driver.New(txCtx, testDB), secondPID); pidErr != nil {
+			if pidErr := testkit.SendBackendPID(txCtx, driver.New(txCtx, testDB), secondPID); pidErr != nil {
 				return pidErr
 			}
 			if _, lockErr := repo.LockByIDs(txCtx, []uuid.UUID{targetUUID}); lockErr != nil {
@@ -255,7 +196,7 @@ func Test_lockByIDsSerializesConcurrentUpdates(t *testing.T) {
 			}
 			signalLockHeld()
 
-			if waitErr := waitUntilBlocked(txCtx, driver.New(txCtx, testDB), secondPID, secondDone); waitErr != nil {
+			if waitErr := testkit.WaitUntilBlocked(txCtx, driver.New(txCtx, testDB), secondPID, secondDone); waitErr != nil {
 				return waitErr
 			}
 
@@ -320,7 +261,7 @@ func Test_lockByIDsReturnsDiscontinuationCommittedWhileWaiting(t *testing.T) {
 		defer close(waiterEnd)
 		<-lockHeld
 		waiterErr = newTxManager().Do(ctx, func(txCtx context.Context) error {
-			if pidErr := sendBackendPID(txCtx, driver.New(txCtx, testDB), waiterPID); pidErr != nil {
+			if pidErr := testkit.SendBackendPID(txCtx, driver.New(txCtx, testDB), waiterPID); pidErr != nil {
 				return pidErr
 			}
 
@@ -349,7 +290,7 @@ func Test_lockByIDsReturnsDiscontinuationCommittedWhileWaiting(t *testing.T) {
 			}
 			signalLockHeld()
 
-			return waitUntilBlocked(txCtx, driver.New(txCtx, testDB), waiterPID, waiterEnd)
+			return testkit.WaitUntilBlocked(txCtx, driver.New(txCtx, testDB), waiterPID, waiterEnd)
 		})
 	}()
 

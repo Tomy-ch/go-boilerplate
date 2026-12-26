@@ -23,15 +23,15 @@
 # -----Dockerコンテナ内で実行するコマンド群-----
 # actionlint と shellcheck は固定した版がコンテナにある。workflow の検査はコンテナが要らず、ホストで動く。
 actions-lint:
-	@docker compose run --rm go_tool_runner make actions-actionlint-ci
-	@docker compose run --rm go_tool_runner make actions-shellcheck-ci shell-lint-ci pr-checks-check
+	@$(call tool_run,go_tool_runner) make actions-actionlint-ci
+	@$(call tool_run,go_tool_runner) make actions-shellcheck-ci shell-lint-ci pr-checks-check
 	@$(MAKE) actions-workflow-lint-ci
 
 actions-shellcheck:
-	@docker compose run --rm go_tool_runner make actions-shellcheck-ci
+	@$(call tool_run,go_tool_runner) make actions-shellcheck-ci
 
 shell-lint:
-	@docker compose run --rm go_tool_runner make shell-lint-ci
+	@$(call tool_run,go_tool_runner) make shell-lint-ci
 
 actions-comment-secret-lint: actions-comment-secret-lint-ci
 

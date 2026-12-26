@@ -53,7 +53,7 @@ schema-gen-db: require-db-owner
 dump-schema: schema-gen-db
 	@$(DB_SLOT_ENV); : "$${SCHEMA_GEN_DB:?所有する生成用データベースがありません}"; \
 		echo "🔄 スキーマのダンプを実行します (database=$$SCHEMA_GEN_DB)..."; \
-		docker compose run --rm -e DB_NAME="$$SCHEMA_GEN_DB" go_tool_runner make dump-schema-ci work-dir="$(work-dir)"
+		$(call tool_run,go_tool_runner,-e DB_NAME="$$SCHEMA_GEN_DB") make dump-schema-ci work-dir="$(work-dir)"
 	@echo "✅ スキーマのダンプが完了しました。"
 
 # compose 初期化 SQL(docker/database/sql) と同じ拡張で使い捨てスキーマ DB をブートストラップする

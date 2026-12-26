@@ -236,6 +236,13 @@ logger, observed := logging.NewObservedTestLogger(t)
 loggerWithCaller, observed := logging.NewObservedTestLoggerWithCaller(t)
 ```
 
+エンコード後の出力そのもの（キーの順、重複、数値の表記）を比べる場合は、時刻を固定して JSON をバッファへ書き、1 項目 1 行に描画します。
+
+```go
+logger, output := logging.NewJSONTestLogger(t, logging.LevelInfo(), logging.LevelError(), nil, at)
+rendered := logging.RenderJSONLog(t, output())
+```
+
 LogFieldBuilder 用のテストインスタンス
 
 ```go

@@ -1,0 +1,4 @@
+github.com/exaring/otelpgx db.client.operation.duration Histogram[float64] CumulativeTemporality unit="s" desc="Duration of database client operations."
+  {db.system.name=STRING:"postgresql" pgx.operation.type=STRING:"query"} count=2 bounds=[0.001 0.005 0.01 0.05 0.1 0.5 1 5 10] <measured>
+github.com/exaring/otelpgx db.client.operation.errors Sum[int64] monotonic=true CumulativeTemporality unit="" desc="The count of database client operation errors"
+  {db.system.name=STRING:"postgresql" pgx.operation.type=STRING:"query"} value=1
