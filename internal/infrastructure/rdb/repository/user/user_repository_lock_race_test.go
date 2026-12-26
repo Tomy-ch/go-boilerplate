@@ -86,8 +86,6 @@ func runWhileHolderLocks(
 	)
 }
 
-// runWhileHolderHolds は、先行役が hold で取ったロックを waiter が待つのを確かめてから、
-// 先行役に write を実行させて確定し、それぞれの tx の結果を返します。
 func runWhileHolderHolds(
 	ctx context.Context,
 	t *testing.T,
@@ -314,9 +312,9 @@ func Test_purgeByIDsLocksCartsInIDOrder(t *testing.T) {
 	testDB := testkit.NewTestDB(t)
 	repo := &repository{tracer: observability.NewMockInfraLayerTracer(t), db: testDB}
 
+	testkit.HoldSuiteSerialization(t, testDB)
 	ctx, cancel := context.WithTimeout(context.Background(), raceTestTimeout)
 	defer cancel()
-	testkit.HoldSuiteSerialization(t, testDB)
 	db := driver.New(ctx, testDB)
 
 	const (
@@ -334,7 +332,6 @@ func Test_purgeByIDsLocksCartsInIDOrder(t *testing.T) {
 	})
 	_, err := db.Exec(ctx, "UPDATE users SET deleted_at = NOW() WHERE id = ANY($1)", ids)
 	require.NoError(t, err)
-	// 挿入順と ID の順を逆にし、並べ替えずに読むと大きい ID から先にロックされるようにする。
 	_, err = db.Exec(ctx,
 		"INSERT INTO carts (id, user_id, expires_at) VALUES "+
 			"($1, $2, NOW() + INTERVAL '30 days'), ($3, $4, NOW() + INTERVAL '30 days')",
@@ -355,6 +352,14 @@ func Test_purgeByIDsLocksCartsInIDOrder(t *testing.T) {
 			return lockCart(txCtx, "SELECT id FROM carts WHERE id = $1 FOR UPDATE NOWAIT", largerCartID)
 		},
 		func(txCtx context.Context) error {
+			// 索引を使わない計画に固定すると、SQL が並べ替えないときは挿入順、つまり大きい ID から先にロックされる。
+			for _, name := range []string{
+				"enable_indexscan", "enable_indexonlyscan", "enable_bitmapscan", "enable_mergejoin",
+			} {
+				if _, setErr := driver.New(txCtx, testDB).Exec(txCtx, "SET LOCAL "+name+" = off"); setErr != nil {
+					return setErr
+				}
+			}
 			var purgeByIDsErr error
 			purged, purgeByIDsErr = repo.PurgeByIDs(txCtx, ids)
 			return purgeByIDsErr

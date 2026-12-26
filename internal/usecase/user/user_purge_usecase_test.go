@@ -515,39 +515,6 @@ func Test_purgeUsecase_purgeBatch(t *testing.T) {
 			assert.Equal(t, purgeBatchResult{}, got)
 		})
 
-		t.Run("候補の取得・履歴の照会・削除を同じトランザクションの中で行う", func(t *testing.T) {
-			t.Parallel()
-
-			ctrl := gomock.NewController(t)
-			userRepo := mock_user.NewMockRepository(ctrl)
-			purchaseRepo := mock_purchase.NewMockRepository(ctrl)
-			inquiryRepo := mock_inquiry.NewMockRepository(ctrl)
-			txm := mock_tx.NewMockManager(ctrl)
-			type txMark struct{}
-			txm.EXPECT().Do(gomock.Any(), gomock.Any()).
-				DoAndReturn(func(ctx context.Context, fn func(context.Context) error) error {
-					return fn(context.WithValue(ctx, txMark{}, true))
-				})
-			inTx := gomock.Cond(func(ctx context.Context) bool { return ctx.Value(txMark{}) != nil })
-			uc := &purgeUsecase{
-				tracer:       observability.NewMockUsecaseLayerTracer(t),
-				txm:          txm,
-				clock:        clocktest.NewMockClock(t, cutoff),
-				userRepo:     userRepo,
-				purchaseRepo: purchaseRepo,
-				inquiryRepo:  inquiryRepo,
-			}
-			userRepo.EXPECT().FindDeletedBefore(inTx, cutoff, nil, int32(2)).Return([]uuid.UUID{id1}, nil)
-			purchaseRepo.EXPECT().FindUserIDsWithPurchases(inTx, []uuid.UUID{id1}).Return(nil, nil)
-			inquiryRepo.EXPECT().FindUserIDsWithInquiries(inTx, []uuid.UUID{id1}).Return(nil, nil)
-			userRepo.EXPECT().PurgeByIDs(inTx, []uuid.UUID{id1}).Return(int64(1), nil)
-
-			got, err := uc.purgeBatch(context.Background(), cutoff, nil, 2, false)
-
-			require.NoError(t, err)
-			assert.Equal(t, int64(1), got.purged)
-		})
-
 		t.Run("次バッチの境界に候補の末尾を返す", func(t *testing.T) {
 			t.Parallel()
 

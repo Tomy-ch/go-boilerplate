@@ -220,7 +220,8 @@ func Test_jobImpl_Execute(t *testing.T) {
 
 			entries := logs.All()
 			require.Len(t, entries, 1)
-			assert.Contains(t, entries[0].Message, "dry-run")
+			assert.Contains(t, entries[0].Message, "nothing deleted")
+			assert.NotContains(t, entries[0].Message, "aborted")
 		})
 
 		t.Run("削除件数とスキップ件数を結果ログのキーへ出力する", func(t *testing.T) {
@@ -281,7 +282,8 @@ func Test_jobImpl_Execute(t *testing.T) {
 
 			entries := logs.All()
 			require.Len(t, entries, 1)
-			assert.Contains(t, entries[0].Message, "dry-run")
+			assert.Contains(t, entries[0].Message, "nothing deleted")
+			assert.Contains(t, entries[0].Message, "aborted")
 		})
 
 		t.Run("削除が失敗しても中断までに確定した件数はログへ出力する", func(t *testing.T) {
