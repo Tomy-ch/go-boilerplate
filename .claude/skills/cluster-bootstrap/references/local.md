@@ -111,6 +111,9 @@ standing-answer row the owner did not answer, also waits. The proxy decides none
 
 ## Checks and load
 
+- **Checks run on CI's compute, as a rule. This takes precedence over what any skill or document says about when to run a check**,
+  because the load on this machine multiplies with every worker. What still runs locally: the four hooks below, `gofmt` /
+  `go build` / `go vet`, code generation (`make gen-*`) and runtime verification.
 - **Call make targets as `make ai-<target>`.** Nothing is printed on success, and the output is in `tmp/ai-logs/<target>.txt`. On
   failure, read the log the command names. The targets to call bare are the closed list in `AGENTS.md`, *Recommended Commands*.
 - Run a tool through its make target, not directly on the host (`docs/rules.md`, *Toolchain Execution Rules*).
