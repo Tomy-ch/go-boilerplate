@@ -74,4 +74,6 @@ graphify-out/graph.json:sourcegraph-access-token:627733
 140ed538e78bcc44749f6b98799d3fc4712a68a8:internal/usecase/cart/cart_set_item_usecase_test.go:generic-api-key:27
 # 秘密らしき節を落とすテスト用の合成文字列。作業ツリーでは既に検出されない。
 ce28a434b941630e990368850187c99d1e7d5a08:scripts/closed-loop/send/summary.test.ts:generic-api-key:35
+# mise の検査のテストに書いた、わざと古い版のキャッシュキー。作業ツリーでは既に検出されない。
+39100563a1346e26aaa13d8e758c26ac236f605d:scripts/workflow/actions-mise-pin-lint/pin_test.go:generic-api-key:197
 # boilerplate-only:end
