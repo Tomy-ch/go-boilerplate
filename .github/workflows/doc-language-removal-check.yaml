@@ -297,3 +297,29 @@ jobs:
           pnpm --dir scripts run typecheck
           pnpm --dir scripts test
         shell: bash
+
+      # `both` folds nothing, so it can still run after the identity removal, which takes the marker
+      # baseline away. Every step above starts from a tree that has it. Skipped where the identity
+      # removal has already run.
+      - name: Both languages also resolve after the identity removal
+        if: matrix.lang == 'both' && hashFiles('scripts/setup/remove-boilerplate-identity/index.ts') != ''
+        run: |
+          set -euo pipefail
+          git switch --quiet --detach "${GITHUB_SHA}"
+          pnpm --dir scripts run tsx scripts/setup/remove-boilerplate-identity
+          git add -A
+          git commit --quiet -m 'identity removed'
+          make setup-remove-doc-language LANG_CHOICE=both
+          for gone in scripts/setup/remove-doc-language scripts/marker-baseline; do
+            if [ -e "${gone}" ]; then
+              echo "::error::${gone} exists after both removals"
+              exit 1
+            fi
+          done
+          if [ -n "$(git status --porcelain)" ]; then
+            echo "::error::the removal left uncommitted changes"
+            git status --porcelain
+            exit 1
+          fi
+          echo "both after the identity removal: OK"
+        shell: bash
