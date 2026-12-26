@@ -243,6 +243,15 @@ func Test_parseGoMod(t *testing.T) {
 			assert.Equal(t, []string{"github.com/x/z@v1.0.0"}, keysOf(got))
 		})
 
+		// Go は、語の続かない `// indirect;` を間接の依存とみなさない。
+		t.Run("理由を書き忘れた indirect 注釈は、間接の依存とせずエラーにする", func(t *testing.T) {
+			t.Parallel()
+			got, err := parseGoMod([]byte("module m\n\nrequire github.com/x/y v1.2.3 // indirect;\n"))
+			require.ErrorIs(t, err, errUnreadableLine)
+			assert.Contains(t, err.Error(), "理由を書くか、; を消してください")
+			assert.Empty(t, got)
+		})
+
 		t.Run("単一行の require を解釈できなければエラーにする", func(t *testing.T) {
 			t.Parallel()
 			_, err := parseGoMod([]byte("module m\n\nrequire github.com/x/y\n"))
@@ -800,7 +809,7 @@ func Test_publishedAt(t *testing.T) {
 			assert.Contains(t, err.Error(), "500")
 		})
 
-		// ゼロ値の時刻を返すと「公開から数十年」と読まれ、窓を無条件で通る。
+		// ゼロ値を公開時刻として扱うと、時刻が欠けた依存がクールダウン検査を通る。
 		t.Run("応答に公開時刻が無ければエラーにする", func(t *testing.T) {
 			t.Parallel()
 			_, err := publishedAt(t.Context(), client(func(*http.Request) (*http.Response, error) {
@@ -1594,9 +1603,9 @@ func Test_nothingVerified(t *testing.T) {
 func Test_reportPass(t *testing.T) {
 	indirect := []requirement{{module: "example.com/a", version: "v1.0.0", indirect: true}}
 
-	//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+	//nolint:paralleltest // 子テストが共有のログ出力先を差し替えるため並列化不可
 	t.Run("正常系", func(t *testing.T) {
-		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		//nolint:paralleltest // captureLog が共有のログ出力先を差し替えるため並列化不可
 		t.Run("確かめられたものがあれば違反なしと書く", func(t *testing.T) {
 			out := captureLog(t)
 
@@ -1605,7 +1614,7 @@ func Test_reportPass(t *testing.T) {
 			assert.Contains(t, out.String(), "go-cooldown gate: 違反なし（バイパス 2 件）")
 		})
 
-		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		//nolint:paralleltest // captureLog が共有のログ出力先を差し替えるため並列化不可
 		t.Run("gate で間接の依存を 1 件も確かめられなければ、その件数を書く", func(t *testing.T) {
 			out := captureLog(t)
 
@@ -1615,7 +1624,7 @@ func Test_reportPass(t *testing.T) {
 			assert.NotContains(t, out.String(), "違反なし")
 		})
 
-		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		//nolint:paralleltest // captureLog が共有のログ出力先を差し替えるため並列化不可
 		t.Run("audit で 1 件も確かめられなければ何も書かない", func(t *testing.T) {
 			out := captureLog(t)
 

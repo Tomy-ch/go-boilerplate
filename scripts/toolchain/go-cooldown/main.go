@@ -74,7 +74,7 @@ var (
 	// requireOpenRe は require ブロックの開始行。
 	requireOpenRe = regexp.MustCompile(`^require\s*\($`)
 	// requireLineRe は go.mod の require 1 行を module / version / indirect 注釈へ割る。
-	requireLineRe = regexp.MustCompile(`^(?:require\s+)?([^\s()]+)\s+(v[^\s]+)(\s+// indirect(?:;.*)?)?$`)
+	requireLineRe = regexp.MustCompile(`^(?:require\s+)?([^\s()]+)\s+(v[^\s]+)(\s+// indirect(?:;\s*\S.*)?)?$`)
 	// bypassLineRe は `"module@version" = { expires = 2026-11-06, issue = 123, reason = "..." }` を読む。
 	// module / version に空白を許さないので、値が改行でログ行やエントリを偽造することはできない。
 	bypassLineRe = regexp.MustCompile(
@@ -307,7 +307,7 @@ func parseGoMod(content []byte) ([]requirement, error) {
 			m := requireLineRe.FindStringSubmatch(trimmed)
 			if m == nil {
 				unreadable = cmp.Or(unreadable, xerrors.Wrap(errUnreadableLine, fmt.Sprintf(
-					"%d 行目: %q（require は <module> <version> の形で書いてください。`go mod tidy` で整います）", lineNo, trimmed)))
+					"%d 行目: %q（require は <module> <version> の形で書いてください。`go mod tidy` で整います。行末の // indirect; には理由を書くか、; を消してください）", lineNo, trimmed)))
 				continue
 			}
 			reqs = append(reqs, requirement{module: m[1], version: m[2], indirect: m[3] != ""})
@@ -641,7 +641,7 @@ func report(
 }
 
 // reportPass は、止める違反が無かったときの結びを書く。公開時刻を 1 件も確かめられなかったときは
-// 「違反なし」と書かない。gate でここに来る未確認の依存は、すべて間接のものである。
+// 「違反なし」と書かない。
 func reportPass(sub string, targets, unresolved []requirement, bypasses int) {
 	switch {
 	case !nothingVerified(targets, unresolved):

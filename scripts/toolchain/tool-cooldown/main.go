@@ -98,9 +98,9 @@ var (
 	toolTableLineRe = regexp.MustCompile(
 		`^\s*(?:"([^"]+)"|([A-Za-z0-9_.\-]+))\s*=\s*\{.*?\bversion\s*=\s*"([^"]+)".*\}\s*(?:#.*)?$`,
 	)
-	// toolOptionsRe は 1 行の table 宣言。versionKeyRe に当たらなければ、版を持たない設定だけの行である。
+	// toolOptionsRe は 1 行のインラインテーブル宣言の外形に一致する。
 	toolOptionsRe = regexp.MustCompile(`^\s*(?:"[^"]+"|[A-Za-z0-9_.\-]+)\s*=\s*\{.*\}\s*(?:#.*)?$`)
-	// versionKeyRe は table の中の version キー。
+	// versionKeyRe は version に代入する形の文字列に一致する。
 	versionKeyRe = regexp.MustCompile(`\bversion["']?\s*=`)
 	// rootToolsRe は `[tools]` の見出しを使わない宣言（`tools.node = "..."` / `tools = { ... }`）。
 	rootToolsRe = regexp.MustCompile(`^["']?tools["']?\s*[.=]`)
@@ -290,9 +290,8 @@ func parseArgs(args []string) (string, options, error) {
 	return sub, options{base: *base, summaryOut: *summaryOut, github: *github}, nil
 }
 
-// parseTools は `[tools]` セクションの宣言だけを読む。`[settings]` の `pipx.uvx` や `[env]` の
-// バージョン値をツールとして拾わないよう、セクションを見て範囲を限る。解釈できない見出しか宣言が
-// あれば、読めたツールとともに errUnreadableLine を返す。
+// parseTools は `[tools]` セクションの宣言だけを読む。解釈できない見出しや宣言があれば、読めたツールと
+// ともに errUnreadableLine を返す。
 func parseTools(content []byte) ([]tool, error) {
 	var (
 		tools      []tool
@@ -341,8 +340,8 @@ func sectionName(line string) (string, bool) {
 	return name, !strings.HasPrefix(name, "tools.")
 }
 
-// parseToolLine は section の中の 1 行を読む。読むべき宣言が無い行ではゼロ値と true を、宣言なのに
-// 版を読み取れない行では false を返す。
+// parseToolLine は、対象外の行や版指定のない設定行ではゼロ値と true を返し、未対応のツール宣言では
+// false を返す。
 func parseToolLine(section, line string) (tool, bool) {
 	if section != "tools" {
 		return tool{}, section != "" || !rootToolsRe.MatchString(line)

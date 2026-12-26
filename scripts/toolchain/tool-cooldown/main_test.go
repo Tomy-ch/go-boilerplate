@@ -1290,8 +1290,8 @@ func Test_addedFrom(t *testing.T) {
 
 		t.Run("base で解釈できなかったツールは、追加として返す", func(t *testing.T) {
 			t.Parallel()
-			got, err := addedFrom([]declaration{{path: miseFile, content: []byte("[tools]\nsqlc = '1.31.1'\n")}},
-				[]tool{{key: "sqlc", version: "1.31.1"}})
+			got, err := addedFrom([]declaration{{path: miseFile, content: []byte("[tools]\nsqlc = '1.31.1'\nair = \"1.67.5\"\n")}},
+				[]tool{{key: "sqlc", version: "1.31.1"}, {key: "air", version: "1.67.5"}})
 			require.NoError(t, err)
 			require.Len(t, got, 1)
 			assert.Equal(t, "sqlc@1.31.1", got[0].id())
@@ -2278,7 +2278,7 @@ func Test_run(t *testing.T) {
 			assert.Contains(t, string(body), "aqua:owner/repo@1.2.3")
 		})
 
-		// ゼロ値の時刻は「公開から数十年」と読まれ、窓を無条件で通る。
+		// ゼロ値を公開時刻として扱うと、時刻が欠けたツールがクールダウン検査を通る。
 		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
 		t.Run("gate は応答に公開時刻が無いツールを失敗にする", func(t *testing.T) {
 			useMiseGateRepo(t, "[tools]\n", miseOneAquaTool)
