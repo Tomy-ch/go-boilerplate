@@ -63,6 +63,9 @@ Before applying the rulesets, verify that a pull request reports `ci-gate` on it
 with the intended base branch. GitHub otherwise waits for a check it has never seen, and blocks
 every pull request from merging.
 
+After applying, compare the rulesets on GitHub with this file, using the commands above. The apply
+target sends one ruleset at a time and stops at the first failure, which leaves the rest unapplied.
+
 The [workflow reference](../workflows/README.md#required-checks-report-on-every-pull-request)
 describes which checks the gate accepts and how it handles skips.
 
