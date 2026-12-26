@@ -310,9 +310,6 @@ when the file changed. Adding a `minimumReleaseAgeExclude` or `overrides` entry 
 it. Green on the host is therefore **not** evidence that the containerized gate passes: rebuild
 first, then re-run whichever gate you intend to report.
 
-The 1:1 test gate (`scripts/one-to-one.gate.test.ts`) checks only `scripts/`. If it reports a
-missing dependency, check whether the image predates the current `scripts/` manifests.
-
 **The tell is that `make` fails while the same command through a bare `docker compose run` passes.**
 `.makefiles/docker/compose.mk` exports `COMPOSE_PROJECT_NAME` as the shared infra project (§1), so
 `make` always reaches the `gobp-shared` image; a bare invocation takes the project from the directory

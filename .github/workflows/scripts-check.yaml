@@ -2,7 +2,7 @@ name: Scripts Check
 run-name: ${{ github.event.pull_request && format('pr={0} base={1} action={2}', github.event.pull_request.number, github.base_ref, github.event.action) || github.workflow }}
 
 # Type check and unit tests for the repository's TypeScript helper scripts (`scripts/**/*.ts`),
-# plus the 1:1 test gate, and the unit tests of its Go tools (`scripts/**/*.go`).
+# and the unit tests of its Go tools (`scripts/**/*.go`).
 #
 # Many of those scripts are gates, and they all fail in the same direction when broken: they stop
 # finding things and report a clean run. Nothing downstream notices, because a gate that inspects

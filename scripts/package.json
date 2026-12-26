@@ -3,7 +3,7 @@
   "type": "module",
   "private": true,
   "scripts": {
-    "test": "vitest run one-to-one.gate.test.ts --no-cache && vitest run --coverage --no-cache --exclude one-to-one.gate.test.ts",
+    "test": "vitest run --coverage --no-cache",
     "typecheck": "node node_modules/typescript-compiler/bin/tsc --noEmit",
     "tsx": "cd .. && tsx",
     "lint:security": "eslint .",

@@ -44,7 +44,7 @@ alike: the runner differs (`make go-test-scripts` vs. `make scripts-test`), the 
   `main` plus a `run` that takes its impure dependencies as arguments — the working directory, an
   HTTP client, the current time, a coverage total, a command runner — so the dispatch itself is
   reachable from a test. In TypeScript it is `index.ts`, which holds no branch at all: what it may
-  not contain, and why, is declared in [`lib/untested-modules.ts`](lib/untested-modules.ts). A
+  not contain, and why, is declared in [`vitest.config.mts`](vitest.config.mts). A
   module named there is claimed to hold no decision, so the claim has to stay true — when one of
   them turns out to own a rule (an ordering, a dry-run equivalence, a safety guard), it leaves the
   declaration rather than keeping the exemption.
@@ -92,7 +92,7 @@ alike: the runner differs (`make go-test-scripts` vs. `make scripts-test`), the 
 - The TypeScript scripts run through `tsx` and are type-checked with `tsc`; their dependencies are
   declared here (`package.json` + `pnpm-lock.yaml` + `pnpm-workspace.yaml`) and installed into
   `scripts/node_modules` by the `node_tool_runner` image build and by the CI jobs that need them
-  The ESLint parser and the 1:1 gate still depend on the classic TypeScript Compiler API.
+  The ESLint parser still depends on the classic TypeScript Compiler API.
   The `typescript-compiler` alias runs the native compiler for the standalone typecheck.
 - Every entry point is invoked as `pnpm --dir scripts <script>` rather than through
   `node_modules/.bin`, because `pnpm-workspace.yaml`'s `verifyDepsBeforeRun` only inspects the
