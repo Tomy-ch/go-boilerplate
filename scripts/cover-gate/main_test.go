@@ -191,12 +191,14 @@ func Test_run(t *testing.T) {
 			assert.ErrorContains(t, err, "下回っています")
 		})
 
-		t.Run("プロファイルが無ければ生成手順を添えて失敗する", func(t *testing.T) {
+		t.Run("プロファイルが無ければそのパスと生成の案内を添えて失敗する", func(t *testing.T) {
 			t.Parallel()
 
-			err := run([]string{"-profile", filepath.Join(t.TempDir(), "absent.out")}, stubTotal(100))
+			profile := filepath.Join(t.TempDir(), "absent.out")
+			err := run([]string{"-profile", profile}, stubTotal(100))
 
-			require.ErrorContains(t, err, "make go-test-cover-ci")
+			require.ErrorIs(t, err, os.ErrNotExist)
+			require.ErrorContains(t, err, profile+" がありません（先にカバレッジ付きのテストを実行してください）")
 		})
 
 		t.Run("総カバレッジを取得できなければ失敗する", func(t *testing.T) {
