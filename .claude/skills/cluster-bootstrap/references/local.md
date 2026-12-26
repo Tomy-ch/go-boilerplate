@@ -253,9 +253,10 @@ If `tmp/closed-loop/` still holds staged marks after the send, copy it beside th
 say so in the report. It is a record, not a tool workspace, so `保存対象なし` may not be
 reported while it is there.
 
-2. The docker resources are those of the app's compose project: `gobp-wt-<slot>`, or `gobp-app-<worktree>` without a slot. Run `make ai-serve-stop` when the runtime verification
-   is over, while the slot is still leased and at the latest before `merge 可`: it removes the containers and the network. `make ai-slot-release`, which the lead runs,
-   removes the images built for that project. Do not delete a volume, and leave everything of `gobp-shared`.
+The docker resources are those of the app's compose project: `gobp-wt-<slot>`, or `gobp-app-<worktree>` without a slot. Run `make
+ai-serve-stop` when the runtime verification is over, while the slot is still leased and at the latest before `merge 可`: it
+removes the containers and the network. `make ai-slot-release`, which the lead runs, removes the images built for that project. Do
+not delete a volume, and leave everything of `gobp-shared`.
 
 The lead follows *Workspace* to remove the worktree. Before the owner removes the lead's own worktree, the lead copies the ledger
 to `tmp/worktree-records/` in the main checkout and confirms the copy with `diff`.
