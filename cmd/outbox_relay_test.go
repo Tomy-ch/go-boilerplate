@@ -39,25 +39,25 @@ func Test_newOutboxReplayCommand(t *testing.T) {
 
 		t.Run("引数がなければ全 dead 行を対象に一度だけ実行し、件数を表示する", func(t *testing.T) {
 			t.Parallel()
-			output := requireReplayTarget(t, nil)
+			output := requireReplayTarget(t, nil, 3)
 			assert.Contains(t, output, "replayed 3 outbox row(s)")
 		})
 
 		t.Run("message-id を指定すると、その行だけを対象にする", func(t *testing.T) {
 			t.Parallel()
-			output := requireReplayTarget(t, &id, "--message-id="+id.String())
-			assert.Contains(t, output, "replayed 3 outbox row(s)")
+			output := requireReplayTarget(t, &id, 1, "--message-id="+id.String())
+			assert.Contains(t, output, "replayed 1 outbox row(s)")
 		})
 
 		t.Run("message-id を二つ指定すると、後の行だけを対象にする", func(t *testing.T) {
 			t.Parallel()
 			other := uuidtestkit.NewTestFromSalt(t, "replay-overridden")
-			requireReplayTarget(t, &id, "--message-id="+other.String(), "--message-id="+id.String())
+			requireReplayTarget(t, &id, 1, "--message-id="+other.String(), "--message-id="+id.String())
 		})
 
 		t.Run("空の message-id の後に ID を指定すると、その行だけを対象にする", func(t *testing.T) {
 			t.Parallel()
-			requireReplayTarget(t, &id, "--message-id=", "--message-id", id.String())
+			requireReplayTarget(t, &id, 1, "--message-id=", "--message-id", id.String())
 		})
 	})
 
@@ -105,14 +105,14 @@ func Test_newOutboxReplayCommand(t *testing.T) {
 	})
 }
 
-func requireReplayTarget(t *testing.T, want *uuid.UUID, args ...string) string {
+func requireReplayTarget(t *testing.T, want *uuid.UUID, count int64, args ...string) string {
 	t.Helper()
 
 	calls := 0
 	cmd := newOutboxReplayCommand(func(_ context.Context, messageID *uuid.UUID) (int64, error) {
 		calls++
 		assert.Equal(t, want, messageID)
-		return 3, nil
+		return count, nil
 	})
 	output, err := executeCLICommand(t, cmd, args...)
 	require.NoError(t, err)
