@@ -1,0 +1,6 @@
+<module>/outbox outbox.blocked_streams Gauge[int64] unit="" desc="先頭行が dead で進行が止まっているストリーム数"
+  {channel=STRING:"broker"} value=3
+<module>/outbox outbox.dead Sum[int64] monotonic=true CumulativeTemporality unit="" desc="恒久エラーと判定して dead 化したメッセージ数"
+  {channel=STRING:"broker"} value=1
+<module>/outbox outbox.lag_seconds Gauge[int64] unit="" desc="最古 pending 行の経過秒数（SLI=outbox lag）"
+  {channel=STRING:"broker"} value=42

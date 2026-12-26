@@ -85,6 +85,7 @@ Roles of each component:
 |`helper.go`|Span / trace helper, ShouldLogWithSpan, BuildSpanName|
 |`caller.go`|Retrieve caller function name|
 |`test_kit.go`|Tracer for testing|
+|`testkit/`|Recorders for comparing emitted metrics and log records as a whole ([README](testkit/README.md))|
 
 ## Provided Features
 

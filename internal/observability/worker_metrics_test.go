@@ -2,6 +2,7 @@ package observability_test
 
 import (
 	"context"
+	_ "embed"
 	"sort"
 	"testing"
 
@@ -14,8 +15,12 @@ import (
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
 	"go-boilerplate/internal/observability"
+	"go-boilerplate/internal/observability/testkit"
 	"go-boilerplate/pkg/xerrors"
 )
+
+//go:embed testdata/worker_metrics.golden
+var workerMetricsGolden string
 
 // errMeter は、failingMeter が Int64Counter 生成で返す注入エラーです。
 var errMeter = xerrors.New("int64 counter creation failed")
@@ -79,6 +84,30 @@ func TestNewWorkerMetrics(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("定義と計上した値が期待値のファイルと一致する", func(t *testing.T) {
+			t.Parallel()
+
+			ctx := context.Background()
+			rec := testkit.NewMetricRecorder(t)
+			wm, err := observability.NewWorkerMetrics(rec.MeterProvider())
+			require.NoError(t, err)
+
+			wm.Received(ctx, 3)
+			wm.Processed(ctx)
+			wm.Processed(ctx)
+			wm.Failed(ctx)
+			wm.Retried(ctx)
+			wm.DLQ(ctx)
+			wm.PollError(ctx)
+			wm.ExtendError(ctx)
+			wm.RecordLatencyMs(ctx, 12.5)
+			wm.RecordLatencyMs(ctx, 700)
+			wm.InFlightAdd(ctx, 2)
+			wm.InFlightAdd(ctx, -1)
+
+			assert.Equal(t, testkit.ExpandModule(workerMetricsGolden), rec.Render(t))
+		})
+
 		t.Run("engine 所有の全 metric が登録され記録できる", func(t *testing.T) {
 			t.Parallel()
 
@@ -89,7 +118,7 @@ func TestNewWorkerMetrics(t *testing.T) {
 			wm, err := observability.NewWorkerMetrics(provider)
 			require.NoError(t, err)
 
-			// メソッドごとに区別できる測定値を与える（manual reader は測定のある計装のみ出力）。
+			// manual reader は測定のある計装のみ出力するため、各計装へ測定を入れる。
 			wm.Received(ctx, 5)
 			wm.Processed(ctx)
 			wm.Failed(ctx)
@@ -118,7 +147,6 @@ func TestNewWorkerMetrics(t *testing.T) {
 				assert.Contains(t, names, want)
 			}
 
-			// 記録値そのものを検証する（名前存在のみの疑似陽性を防ぐ）。
 			assert.Equal(t, int64(5), counterValueOf(t, rm, "worker.received"))
 			assert.Equal(t, int64(1), counterValueOf(t, rm, "worker.processed"))
 			assert.Equal(t, int64(3), counterValueOf(t, rm, "worker.in_flight"))
@@ -218,7 +246,6 @@ func TestWorkerMetrics_Received(t *testing.T) {
 
 			wm, reader := newWorkerMetricsForTest(t)
 
-			// 固定値 1 ではなく引数 n を加算することを、1 以外の値で固定する。
 			wm.Received(context.Background(), 5)
 
 			rm := collectWorkerMetrics(t, reader)

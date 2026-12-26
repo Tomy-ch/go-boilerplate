@@ -2,6 +2,7 @@ package observability_test
 
 import (
 	"context"
+	_ "embed"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -11,13 +12,37 @@ import (
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
 	"go-boilerplate/internal/observability"
+	"go-boilerplate/internal/observability/testkit"
 )
+
+//go:embed testdata/idempotency_metrics.golden
+var idempotencyMetricsGolden string
 
 func TestNewIdempotencyMetrics(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("定義と計上した値が期待値のファイルと一致する", func(t *testing.T) {
+			t.Parallel()
+
+			ctx := context.Background()
+			rec := testkit.NewMetricRecorder(t)
+			im, err := observability.NewIdempotencyMetrics(rec.MeterProvider())
+			require.NoError(t, err)
+
+			im.IncHit(ctx, "PostResources")
+			im.IncMiss(ctx, "PostResources")
+			im.IncConflict(ctx, "PostResources")
+			im.IncFingerprintMismatch(ctx, "")
+			im.IncClaimFailure(ctx, "PostResources")
+			im.IncCompleteFailure(ctx, "PostResources")
+			im.IncExpiredCleanup(ctx, 7)
+			im.IncExpiredCleanupFailure(ctx)
+
+			assert.Equal(t, testkit.ExpandModule(idempotencyMetricsGolden), rec.Render(t))
+		})
 
 		t.Run("全 metric が登録され全メソッドが記録できる", func(t *testing.T) {
 			t.Parallel()
@@ -262,7 +287,6 @@ func TestIdempotencyMetrics_IncClaimFailure(t *testing.T) {
 			im.IncClaimFailure(context.Background(), "PostResources")
 
 			rm := collectIdempotencyMetrics(t, reader)
-			// 判定結果の requests ではなく内部失敗の failures へ計上される。
 			assert.Equal(t, []string{"idempotency.failures"}, metricNamesOf(t, rm))
 			assert.Equal(t, "claim", attributeOf(t, rm, "idempotency.failures", "phase"))
 			assert.Equal(t, "PostResources", operationIDOf(t, rm, "idempotency.failures"))
@@ -302,7 +326,6 @@ func TestIdempotencyMetrics_IncExpiredCleanup(t *testing.T) {
 
 			im, reader := newIdempotencyMetricsForTest(t)
 
-			// 固定値 1 ではなく削除件数 count を加算する。
 			im.IncExpiredCleanup(context.Background(), 42)
 
 			rm := collectIdempotencyMetrics(t, reader)
@@ -331,8 +354,6 @@ func TestIdempotencyMetrics_IncExpiredCleanupFailure(t *testing.T) {
 			// operation_id="unknown" を帯びず job ラベルで成功と対称になる。
 			assert.Equal(t, "idempotency_gc", attributeOf(t, rm, "idempotency.expired_cleanup_failure", "job"))
 			assert.Equal(t, int64(1), counterValueOf(t, rm, "idempotency.expired_cleanup_failure"))
-			// 併せて per-request の idempotency.failures には一切 emit されないことを固定する
-			// （GC 失敗を専用カウンタと failures の両方へ計上する二重計上の回帰を検出する）。
 			assert.False(t, metricPresent(rm, "idempotency.failures"),
 				"GC 失敗が per-request failures へ二重計上されないこと")
 		})

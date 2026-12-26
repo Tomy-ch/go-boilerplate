@@ -2,11 +2,13 @@ package observability_test
 
 import (
 	"context"
+	_ "embed"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	"go-boilerplate/internal/observability"
+	"go-boilerplate/internal/observability/testkit"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -17,11 +19,35 @@ import (
 	tracenoop "go.opentelemetry.io/otel/trace/noop"
 )
 
+//go:embed testdata/http_client_metrics.golden
+var httpClientMetricsGolden string
+
 func TestNewHTTPClientMetrics(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("定義と計上した値が期待値のファイルと一致する", func(t *testing.T) {
+			t.Parallel()
+
+			ctx := context.Background()
+			rec := testkit.NewMetricRecorder(t)
+			hm, err := observability.NewHTTPClientMetrics(rec.MeterProvider())
+			require.NoError(t, err)
+
+			hm.RecordRequest(ctx, "pay", "2xx")
+			hm.RecordRequest(ctx, "pay", "2xx")
+			hm.RecordRequest(ctx, "pay", "5xx")
+			hm.RecordRequest(ctx, "mail", "2xx")
+			hm.RecordError(ctx, "pay", "timeout")
+			hm.RecordRetry(ctx, "pay")
+			hm.RecordLatencyMs(ctx, "pay", 7.25)
+			hm.InFlightAdd(ctx, "pay", 1)
+			hm.SetBreakerState(ctx, "pay", 2)
+
+			assert.Equal(t, testkit.ExpandModule(httpClientMetricsGolden), rec.Render(t))
+		})
 
 		t.Run("MeterProviderから計装一式を生成できる", func(t *testing.T) {
 			t.Parallel()
@@ -300,7 +326,6 @@ func TestHTTPClientMetrics_SetBreakerState(t *testing.T) {
 			hm, reader := newHTTPClientMetricsForTest(t)
 			ctx := context.Background()
 
-			// gauge のため open(2) → closed(0) の復帰が直近値として反映される。
 			hm.SetBreakerState(ctx, "outbox", 2)
 			hm.SetBreakerState(ctx, "outbox", 0)
 

@@ -253,6 +253,14 @@ logger, observed := logging.NewObservedTestLogger(t)
 loggerWithCaller, observed := logging.NewObservedTestLoggerWithCaller(t)
 ```
 
+To compare the encoded output itself (key order, duplicates, number notation), write JSON to a buffer
+with a fixed clock and render it one field per line:
+
+```go
+logger, output := logging.NewJSONTestLogger(t, logging.LevelInfo(), logging.LevelError(), nil, at)
+rendered := logging.RenderJSONLog(t, output())
+```
+
 Test instance for LogFieldBuilder
 
 ```go

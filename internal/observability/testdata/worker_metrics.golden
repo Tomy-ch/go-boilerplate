@@ -1,0 +1,18 @@
+<module>/worker worker.dlq Sum[int64] monotonic=true CumulativeTemporality unit="" desc="FailureHandler へ退避したメッセージ数"
+  {} value=1
+<module>/worker worker.extend_errors Sum[int64] monotonic=true CumulativeTemporality unit="" desc="Extend(ハートビート)のエラー回数"
+  {} value=1
+<module>/worker worker.failed Sum[int64] monotonic=true CumulativeTemporality unit="" desc="処理に失敗したメッセージ数"
+  {} value=1
+<module>/worker worker.in_flight Sum[int64] monotonic=false CumulativeTemporality unit="" desc="処理中(受信済み・未確定)のメッセージ数"
+  {} value=1
+<module>/worker worker.poll_errors Sum[int64] monotonic=true CumulativeTemporality unit="" desc="Receive のエラー回数"
+  {} value=1
+<module>/worker worker.processed Sum[int64] monotonic=true CumulativeTemporality unit="" desc="正常処理したメッセージ数"
+  {} value=2
+<module>/worker worker.processing_latency_ms Histogram[float64] CumulativeTemporality unit="ms" desc="Handle の処理時間(ミリ秒)"
+  {} count=2 bounds=[0 5 10 25 50 75 100 250 500 750 1000 2500 5000 7500 10000] sum=712.5 min=12.5 max=700 buckets=[0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 0]
+<module>/worker worker.received Sum[int64] monotonic=true CumulativeTemporality unit="" desc="受信したメッセージ数"
+  {} value=3
+<module>/worker worker.retried Sum[int64] monotonic=true CumulativeTemporality unit="" desc="Nack して再配送へ戻したメッセージ数"
+  {} value=1
