@@ -93,12 +93,19 @@ func scriptedStore(t *testing.T, steps ...scanStep) (*store, *scriptedScan) {
 	t.Helper()
 
 	script := &scriptedScan{t: t, steps: steps}
-	c := dynamodb.New(dynamodb.Options{
-		APIOptions: []func(*smithymiddleware.Stack) error{func(stack *smithymiddleware.Stack) error {
+	base, err := dynamodbclient.New(t.Context(), dynamodbclient.Config{
+		Endpoint: "http://dynamodb.invalid", Region: "us-east-1",
+		AccessKeyID: "dummy", SecretAccessKey: "dummy",
+	})
+	require.NoError(t, err)
+
+	c := dynamodb.New(base.Options(), func(o *dynamodb.Options) {
+		o.APIOptions = append(o.APIOptions, func(stack *smithymiddleware.Stack) error {
+			// 入力の検証と呼び出しの期限の後ろに置く。前に置くと、どちらも通らない。
 			return stack.Initialize.Add(
-				smithymiddleware.InitializeMiddlewareFunc("scripted", script.handle), smithymiddleware.Before,
+				smithymiddleware.InitializeMiddlewareFunc("scripted", script.handle), smithymiddleware.After,
 			)
-		}},
+		})
 	})
 
 	return &store{c: c, table: "scripted", tracer: observability.NewNoopTracerFactory(t).Infra()}, script
