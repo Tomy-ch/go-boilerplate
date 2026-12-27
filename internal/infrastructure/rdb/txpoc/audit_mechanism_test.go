@@ -54,40 +54,6 @@ type mechRecorder struct {
 	events []mechEvent
 }
 
-func (r *mechRecorder) add(ctx context.Context, kind, sql string, err error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.events = append(r.events, mechEvent{kind: kind, sql: sql, tagged: ctx.Value(mechKey{}) != nil, failed: err != nil})
-}
-
-func (r *mechRecorder) onNotice(_ *pgconn.PgConn, n *pgconn.Notice) {
-	if m := statementNotice.FindStringSubmatch(n.Message); m != nil {
-		r.add(context.Background(), mechStatement, m[1], nil)
-	}
-}
-
-func (r *mechRecorder) reset() {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.events = nil
-}
-
-func (r *mechRecorder) snapshot() []mechEvent {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return append([]mechEvent(nil), r.events...)
-}
-
-func (r *mechRecorder) count(kind string) int {
-	n := 0
-	for _, e := range r.snapshot() {
-		if e.kind == kind {
-			n++
-		}
-	}
-	return n
-}
-
 func (r *mechRecorder) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d pgx.TraceQueryStartData) context.Context {
 	r.add(ctx, mechQueryStart, d.SQL, nil)
 	return ctx
@@ -134,6 +100,40 @@ func (*mechRecorder) TraceAcquireStart(ctx context.Context, _ *pgxpool.Pool, _ p
 
 func (r *mechRecorder) TraceAcquireEnd(ctx context.Context, _ *pgxpool.Pool, d pgxpool.TraceAcquireEndData) {
 	r.add(ctx, mechAcquired, "", d.Err)
+}
+
+func (r *mechRecorder) add(ctx context.Context, kind, sql string, err error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.events = append(r.events, mechEvent{kind: kind, sql: sql, tagged: ctx.Value(mechKey{}) != nil, failed: err != nil})
+}
+
+func (r *mechRecorder) onNotice(_ *pgconn.PgConn, n *pgconn.Notice) {
+	if m := statementNotice.FindStringSubmatch(n.Message); m != nil {
+		r.add(context.Background(), mechStatement, m[1], nil)
+	}
+}
+
+func (r *mechRecorder) reset() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.events = nil
+}
+
+func (r *mechRecorder) snapshot() []mechEvent {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]mechEvent(nil), r.events...)
+}
+
+func (r *mechRecorder) count(kind string) int {
+	n := 0
+	for _, e := range r.snapshot() {
+		if e.kind == kind {
+			n++
+		}
+	}
+	return n
 }
 
 func statementsPerQuery(events []mechEvent) map[string][]int {

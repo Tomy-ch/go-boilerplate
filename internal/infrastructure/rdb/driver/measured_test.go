@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"maps"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -379,9 +380,7 @@ func newStatementLogPoolConfig(t *testing.T, schema string) *pgxpool.Config {
 func connectStatementLog(t *testing.T, params map[string]string) *pgx.Conn {
 	t.Helper()
 	connCfg := newStatementLogPoolConfig(t, "txpoc_unused").ConnConfig
-	for name, value := range params {
-		connCfg.RuntimeParams[name] = value
-	}
+	maps.Copy(connCfg.RuntimeParams, params)
 	conn, err := pgx.ConnectConfig(context.Background(), connCfg)
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, conn.Close(context.Background())) })
