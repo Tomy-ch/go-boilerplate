@@ -134,7 +134,7 @@ go-test-pgpoc-ci:
 	go test -race -count=1 -parallel 2 -json -run '^TestPgPoC' ./internal/infrastructure/rdb/txpoc/ \
 		-args -txpoc.pg-evidence-dir=$(abspath $(PGPOC_RAW_DIR)) \
 			-txpoc.pg-build-dir=$(abspath $(PGPOC_BUILD_DIR)) > $(PGPOC_TEST_LOG); code=$$?; \
-	jq -r 'select(.Output // "" | test("search-(plan|index) ")) | .Output' $(PGPOC_TEST_LOG) || exit 1; exit $$code
+	jq -j 'select(.Test // "" | startswith("TestPgPoCSearch")) | .Output // ""' $(PGPOC_TEST_LOG) || exit 1; exit $$code
 
 pgpoc-verify-ci:
 	@rm -f $(PGPOC_VERIFIED) && mkdir -p $(dir $(PGPOC_VERIFIED))

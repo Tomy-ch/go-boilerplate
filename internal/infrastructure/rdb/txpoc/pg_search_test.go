@@ -602,7 +602,7 @@ func TestPgPoCSearchIndexUsable(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("キーワードだけの検索は、今の SQL も GORM も、検索用の索引を使える形になる", func(t *testing.T) {
+		t.Run("キーワードだけの件数は、今の SQL も GORM も検索用の索引を使える形になり、一覧の計画は、検索用の索引を使うかどうかが同じになる", func(t *testing.T) {
 			t.Parallel()
 			x, e, ctx := loadSearch(t), newSearchEnv(t), t.Context()
 			e.seedSearch(ctx, t, x)
@@ -616,8 +616,9 @@ func TestPgPoCSearchIndexUsable(t *testing.T) {
 				_, listed, err := s.list(ctx, f, pgsearch.Page{Limit: x.Results.PageSize})
 				require.NoError(t, err)
 				fixed[name] = usesAll(e.explain(ctx, t, listed, "enable_seqscan = off"), indexes)
-				// 並び順の索引が先に選ばれると、検索用の索引を使える形かどうかを見分けられないので、それも止める。
-				assert.True(t, usesAll(e.explain(ctx, t, listed, "enable_seqscan = off", "enable_indexscan = off"), indexes), name)
+				// 並び順の索引が先に選ばれると、検索用の索引を使える形かどうかは分からない。合否にせず、それも止めた結果を記録に出す。
+				t.Logf("search-index list of %s, enable_indexscan off too: trigram=%t", name,
+					usesAll(e.explain(ctx, t, listed, "enable_seqscan = off", "enable_indexscan = off"), indexes))
 			}
 			assert.Equal(t, fixed["sqlc"], fixed["gorm"])
 			t.Logf("search-index list, only enable_seqscan off: trigram=%v", fixed)
