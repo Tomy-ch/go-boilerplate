@@ -15,6 +15,7 @@ Nothing here is wired into the application, and no binary built from `cmd/` impo
 
 The Manager, the binding (`OpenGorm`, `GormFromContext`) and the measurements live in the sibling `txpoc` package.
 The PostgreSQL feature PoC (#1832) lives there too, in the `pg_*` files, `pgverify/` and `cmd/pgpocverify/`.
+So does the trial of the product search (#2167): `pgsearch/` and the `pg_search*_test.go` files.
 
 ## Generation
 
@@ -47,7 +48,7 @@ including added and missing files.
 - `Query.Transaction` and `Query.Begin` are never called. The Manager is the only owner of a transaction;
   the measurements that let GORM open one are negative cases and say so in their names.
 - A `*gorm.DB` taken from the Manager is valid only inside the `Do` attempt that provided it.
-- `pg_dao_test.go` and `pg_clause_test.go` are the only measurements that use `gen/pg/query`, and only in the forms
+- `pg_dao_test.go`, `pg_clause_test.go` and `pgsearch/search.go` are the only measurements that use `gen/pg/query`, and only in the forms
   `scripts/lint/gormpoc-typecheck` allows. The samples in `txpoc/testdata/pgneg/` use it to show what the build and the check stop. What it cannot see is listed by the `PG-N06` cases.
 - Each measurement, and each generation of `gen/pg/`, creates its own schema, `txpoc_<random>`, and drops exactly that schema. A process
   killed midway leaves its schema behind. The name is random, so later runs do not collide with it. List
@@ -85,6 +86,25 @@ An adoption has to keep these in mind:
 - `Create` does not return the number of affected rows.
 - When pgx cannot encode a value for COPY (`PG-C03`, an out-of-range integer), it aborts the copy and returns the server's
   answer, SQLSTATE `57014`. `pgerror` treats that as service unavailable, and the message carries the value.
+
+## Trial of the product search
+
+`txpoc/pgsearch/` writes today's product search, whose conditions are all optional, with GORM Gen. The list and the
+count share one function that builds the conditions. The product repository is unchanged and serves as the baseline.
+`txpoc/testdata/pg_search_expectations.json` was fixed before the implementation. It holds the rows each search must
+return, the SQL it must send and what the check must find.
+
+To let conditions be built outside the chain, the check has a separate mode, `-search`, which is narrower elsewhere:
+
+- A condition or an order is built only by a function whose first parameter is the DAO, whose body declares one slice,
+  appends to it under `if`, and returns it. Its result goes straight into `Where` or `Order`
+- The DAO's chain is written in one expression. It cannot be kept in a variable and extended later
+- Table aliases, `gen.Exists` and `Not` are refused
+- `field.Or` and `field.And` take two or more conditions, because GORM joins an `Or` of one condition to the previous
+  one with `OR`
+- `ILIKE`, which Gen does not have, is written as one fixed expression
+
+The check does not notice a condition that a branch forgets to add. Comparing the results does.
 
 ## Exception to the repository rules
 

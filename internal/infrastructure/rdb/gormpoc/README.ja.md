@@ -17,6 +17,7 @@ tx 所有権の PoC（#1830）のために生成した、GORM Gen の model と 
 
 Manager、束縛（`OpenGorm`、`GormFromContext`）、実測は、隣の `txpoc` パッケージにあります。PostgreSQL 固有機能の
 PoC（#1832）も同じ場所にあり、`pg_*` のファイル、`pgverify/`、`cmd/pgpocverify/` です。
+商品検索の試作（#2167）も `txpoc` にあり、`pgsearch/` と `pg_search*_test.go` です。
 
 ## 生成
 
@@ -50,7 +51,7 @@ CI は `gen/` を空にし、マイグレーションを適用した後に生成
 - `Query.Transaction` と `Query.Begin` は呼ばない。tx の所有者は Manager だけ。GORM に tx を開かせる実測は負の
   ケースで、名前にそう書いてある。
 - Manager から受け取った `*gorm.DB` は、それを渡した `Do` の試行の中でだけ有効。
-- 実測で `gen/pg/query` を使うのは `pg_dao_test.go` と `pg_clause_test.go` だけで、`scripts/lint/gormpoc-typecheck` が許す形に
+- 実測で `gen/pg/query` を使うのは `pg_dao_test.go` と `pg_clause_test.go`、`pgsearch/search.go` だけで、`scripts/lint/gormpoc-typecheck` が許す形に
   限る。`txpoc/testdata/pgneg/` の見本は、ビルドと検査が何を止めるかを示すために使う。この検査が見つけられないものは、`PG-N06` のケースに挙げてある。
 - 実測と `gen/pg/` の生成は、それぞれ専用のスキーマ `txpoc_<乱数>` を作り、そのスキーマだけを削除する。途中で強制終了したプロセスはスキーマを
   残す。名前は乱数なので、後の実行とは衝突しない。残ったものは
@@ -87,6 +88,24 @@ CI は `gen/` を空にし、マイグレーションを適用した後に生成
 - `Create` は、影響した行の数を返さない。
 - pgx は、COPY で変換できない値（`PG-C03` の範囲外の整数）に当たると COPY を中止し、サーバーの返事の SQLSTATE `57014` を返す。
   `pgerror` はこれを service unavailable と扱い、文言にはその値が入る。
+
+## 商品検索の試作
+
+`txpoc/pgsearch/` は、条件がどれも省略できる今の商品検索を、GORM Gen で書いたものです。一覧と件数は、条件を組み立てる
+1 つの関数を共有します。商品のリポジトリは変えず、比べる相手として使います。
+`txpoc/testdata/pg_search_expectations.json` は、実装の前に固定したものです。検索ごとに返すべき行と送るべき SQL、
+検査が見つけるべきものが書いてあります。
+
+条件を連鎖の外で組み立てられるように、検査には別の指定 `-search` があります。その代わり、ほかの書き方は狭くなります。
+
+- 条件と並び順は、決まった形の関数だけが組み立てる。最初の引数で DAO を受け取り、スライスを 1 つ宣言し、`if` の下で
+  足して返す。戻り値は、そのまま `Where` か `Order` に渡す
+- DAO の連鎖は 1 つの式で書く。変数に入れて、後から続きを足すことはできない
+- 表の別名、`gen.Exists`、`Not` は使えない
+- `field.Or` と `field.And` には、2 つ以上の条件を渡す。条件が 1 つの `Or` を、GORM は前の条件と `OR` でつなぐため
+- Gen に無い `ILIKE` は、決まった 1 つの式で書く
+
+分岐の中で条件を足し忘れても、この検査は気づきません。それは、結果を比べる試験が見つけます。
 
 ## リポジトリの規則の例外
 

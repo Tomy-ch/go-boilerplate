@@ -344,14 +344,13 @@ func Test_checker_searchStep(t *testing.T) {
 func Test_checker_expand(t *testing.T) {
 	t.Parallel()
 
-	const parts = "func parts(q *query.Query, n int) []gen.Condition {\nvar out []gen.Condition\nout = append(out, q.Outbox.ID.IsNull())\nreturn out\n}\n"
+	const parts = "func parts(q *query.Query, n int) []gen.Condition {\n" +
+		"var out []gen.Condition\nout = append(out, q.Outbox.ID.IsNull())\nreturn out\n}\n" +
+		"func f(ctx context.Context, q *query.Query, other func(*query.Query, int) []gen.Condition) {\n"
 	expanded := func(arg, want string) func(*testing.T) {
 		return func(t *testing.T) {
 			t.Parallel()
-			c, fn := newPart(
-				t,
-				parts+"func f(ctx context.Context, q *query.Query, other func(*query.Query, int) []gen.Condition) {\n_, _ = q.Outbox.WithContext(ctx).Where("+arg+"...).Find()\n}",
-			)
+			c, fn := newPart(t, parts+"_, _ = q.Outbox.WithContext(ctx).Where("+arg+"...).Find()\n}")
 			c.readParts(c.files[0])
 			c.queries[c.info.Defs[fn.Type.Params.List[1].Names[0]]] = true
 			c.walk(fn.Body)
