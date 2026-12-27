@@ -48,7 +48,7 @@ var (
 	// errInitialTagExists は、初期タグが既に在り初期化してはいけないことを表す。
 	errInitialTagExists = xerrors.New("があります。初期化を停止します")
 	// errGateReadsNothing は、ci-gate が検査の結果を読まずに成功する設定のままであることを表す。
-	errGateReadsNothing = xerrors.New("が検査の結果を読まない設定のままです。先に make setup-verify を実行してください")
+	errGateReadsNothing = xerrors.New("が検査の結果を読まない設定のままです。make setup-verify を実行し、変更を commit してください")
 	// errUsage は、サブコマンドが指定されていないことを表す。
 	errUsage = xerrors.New("❌ usage: repo-setup <preflight|bootstrap|prune-release-notes>")
 	// errUnknownSubcommand は、未知のサブコマンドが指定されたことを表す。
@@ -218,13 +218,21 @@ func runPreflight() error {
 		return xerrors.Wrap(errInitialTagExists, "❌ タグ 【"+initialTag+"】")
 	}
 
-	gate, err := os.ReadFile(gateFile)
-	if err != nil && !xerrors.Is(err, os.ErrNotExist) {
-		return xerrors.Wrap(err, "❌ "+gateFile)
+	// push するのは commit なので、作業ツリーでなく HEAD を見る。
+	committed, err := output("git", "ls-tree", "--name-only", "HEAD", "--", gateFile)
+	if err != nil {
+		return err
 	}
 
-	if strings.Contains(string(gate), gateSwitch) {
-		return xerrors.Wrap(errGateReadsNothing, "❌ "+gateFile)
+	if committed != "" {
+		gate, err := output("git", "show", "HEAD:"+gateFile)
+		if err != nil {
+			return err
+		}
+
+		if strings.Contains(gate, gateSwitch) {
+			return xerrors.Wrap(errGateReadsNothing, "❌ "+gateFile)
+		}
 	}
 
 	log.Printf("✅ 初期化を開始します")

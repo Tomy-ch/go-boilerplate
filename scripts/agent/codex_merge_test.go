@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -12,10 +13,8 @@ import (
 )
 
 const (
-	mergeOrigin   = "https://github.com/Tomy-ch/go-boilerplate.git"
-	approvedHead  = "1111111111111111111111111111111111111111"
-	unknownHead   = "2222222222222222222222222222222222222222"
-	mergedCommand = "pr merge 7 --repo github.com/Tomy-ch/go-boilerplate --merge --match-head-commit " + approvedHead
+	approvedHead = "1111111111111111111111111111111111111111"
+	unknownHead  = "2222222222222222222222222222222222222222"
 
 	// fakeGh は、呼ばれた引数を gh.log に残し、base の名前を聞かれたときだけ答える。
 	fakeGh = `#!/bin/sh
@@ -30,7 +29,12 @@ exit "$VERDICT_CODE"
 	// fakeGit は、origin への通信だけを置き換え、base の先端を TIP とする。
 	fakeGit = `#!/bin/sh
 case "$1" in
-  ls-remote) printf '%s\t%s\n' "$TIP" "$3" ;;
+  ls-remote)
+    printf '%s\trefs/copy/%s\n' 3333333333333333333333333333333333333333 "$3"
+    if [ -n "$NEXT_TIP" ] && [ -f asked ]; then TIP=$NEXT_TIP; fi
+    touch asked
+    printf '%s\t%s\n' "$TIP" "$3"
+    ;;
   fetch) ;;
   *) exec "$REAL_GIT" "$@" ;;
 esac
@@ -39,9 +43,13 @@ esac
 
 // mergeFixture は、GBP を origin に持ち、base の先端を checkout したリポジトリ。
 type mergeFixture struct {
-	dir string
-	env []string
+	dir  string
+	repo string
+	env  []string
 }
+
+// mergeRepoRe は、包みが merge する先。初期化の後の試験でも合うように、包みから読む。
+var mergeRepoRe = regexp.MustCompile(`(?m)^repo=(\S+)$`)
 
 func newMergeFixture(t *testing.T) mergeFixture {
 	t.Helper()
@@ -49,7 +57,11 @@ func newMergeFixture(t *testing.T) mergeFixture {
 	realGit, err := exec.LookPath("git")
 	require.NoError(t, err)
 
-	f := mergeFixture{dir: physicalTempDir(t)}
+	script := readText(t, repositoryFile(t, ".codex/scripts/gh-pr-merge.sh"))
+	repo := mergeRepoRe.FindStringSubmatch(script)
+	require.NotNil(t, repo)
+
+	f := mergeFixture{dir: physicalTempDir(t), repo: repo[1]}
 	bin := physicalTempDir(t)
 	writeExecutable(t, filepath.Join(bin, "gh"), fakeGh)
 	writeExecutable(t, filepath.Join(bin, "make"), fakeMake)
@@ -60,10 +72,10 @@ func newMergeFixture(t *testing.T) mergeFixture {
 	}
 
 	require.NoError(t, os.MkdirAll(filepath.Join(f.dir, ".codex", "scripts"), 0o750))
-	writeText(t, filepath.Join(f.dir, ".codex", "scripts", "gh-pr-merge.sh"), readText(t, repositoryFile(t, ".codex/scripts/gh-pr-merge.sh")))
+	writeText(t, filepath.Join(f.dir, ".codex", "scripts", "gh-pr-merge.sh"), script)
 	writeText(t, filepath.Join(f.dir, "makefile"), "ci-verdict:\n")
 	f.git(t, "init", "--quiet")
-	f.git(t, "remote", "add", "origin", mergeOrigin)
+	f.git(t, "remote", "add", "origin", "https://"+f.repo+".git")
 	f.git(t, "add", ".")
 	f.git(t, "-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "--quiet", "-m", "base")
 	f.env = append(f.env, "TIP="+f.git(t, "rev-parse", "HEAD"))
@@ -108,9 +120,10 @@ func TestCodexMerge(t *testing.T) {
 		t.Run("判定が通り、承認された head を出したときだけ、その head で merge する", func(t *testing.T) {
 			t.Parallel()
 
-			got, calls := newMergeFixture(t).merge(t, approvedHead, "0", "7", approvedHead)
+			f := newMergeFixture(t)
+			got, calls := f.merge(t, approvedHead, "0", "7", approvedHead)
 			assert.Zero(t, got.code, got.stderr)
-			assert.Contains(t, calls, mergedCommand+"\n")
+			assert.Contains(t, calls, "pr merge 7 --repo "+f.repo+" --merge --match-head-commit "+approvedHead+"\n")
 		})
 	})
 
@@ -159,6 +172,25 @@ func TestCodexMerge(t *testing.T) {
 			writeText(t, filepath.Join(f.dir, "GNUmakefile"), "ci-verdict:\n")
 			got := refuses(t, f, approvedHead, "0", "7", approvedHead)
 			assert.Contains(t, got.stderr, "判定のコードが release/v1.0.0 と違います")
+		})
+
+		t.Run("make が読む手元の設定が commit されていれば merge しない", func(t *testing.T) {
+			t.Parallel()
+
+			f := newMergeFixture(t)
+			writeText(t, filepath.Join(f.dir, ".gobp-db-slot"), "ci-verdict:\n")
+			f.git(t, "add", "--force", ".gobp-db-slot")
+			got := refuses(t, f, approvedHead, "0", "7", approvedHead)
+			assert.Contains(t, got.stderr, "判定のコードが release/v1.0.0 と違います")
+		})
+
+		t.Run("判定の間に base が進めば merge しない", func(t *testing.T) {
+			t.Parallel()
+
+			f := newMergeFixture(t)
+			f.env = append(f.env, "NEXT_TIP="+unknownHead)
+			got := refuses(t, f, approvedHead, "0", "7", approvedHead)
+			assert.Contains(t, got.stderr, "判定の間に PR の base が変わりました")
 		})
 
 		t.Run("承認された head を渡さなければ何も呼ばない", func(t *testing.T) {

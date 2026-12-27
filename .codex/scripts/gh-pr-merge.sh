@@ -26,14 +26,18 @@ case "${origin%.git}" in
 esac
 
 repo=github.com/Tomy-ch/go-boilerplate
-base=$(gh pr view "$pr" --repo "$repo" --json baseRefName --jq .baseRefName)
-tip=$(git ls-remote origin "refs/heads/$base")
-tip=${tip%%[!0-9a-f]*}
-[ -n "$base" ] && [ -n "$tip" ] || { printf '%s\n' 'PR の base を読めません。' >&2; exit 1; }
+read_base() {
+  base=$(gh pr view "$pr" --repo "$repo" --json baseRefName --jq .baseRefName)
+  # ls-remote は、名前の末尾が一致する別の ref も返す。
+  tip=$(git ls-remote origin "refs/heads/$base" | awk -v ref="refs/heads/$base" '$2 == ref { print $1 }')
+  [ -n "$base" ] && [ -n "$tip" ] || { printf '%s\n' 'PR の base を読めません。' >&2; exit 1; }
+}
+read_base
+judge=$base:$tip
 git fetch --quiet --no-tags --no-write-fetch-head origin "$tip"
 
 # 判定は checkout のコードで動くので、PR が自分の判定を変えられないようにする。
-set -- makefile GNUmakefile .makefiles scripts/workflow/pr-checks
+set -- makefile GNUmakefile .makefiles .gobp-db-slot scripts/workflow/pr-checks
 if ! git diff --quiet "$tip" -- "$@" || [ -n "$(git status --porcelain -- "$@")" ]; then
   printf '%s\n' "判定のコードが $base と違います。$base の先端の checkout で実行してください。" >&2
   exit 1
@@ -42,6 +46,11 @@ fi
 head=$(make --no-print-directory ci-verdict PR="$pr")
 if [ "$head" != "$approved" ]; then
   printf '%s\n' "head が承認されたものと違います: $head" >&2
+  exit 1
+fi
+read_base
+if [ "$base:$tip" != "$judge" ]; then
+  printf '%s\n' '判定の間に PR の base が変わりました。もう一度実行してください。' >&2
   exit 1
 fi
 gh pr merge "$pr" --repo "$repo" --merge --match-head-commit "$approved"

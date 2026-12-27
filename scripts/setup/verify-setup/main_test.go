@@ -470,7 +470,7 @@ func Test_checkGate(t *testing.T) {
 			require.NoError(t, err)
 			assert.Contains(t, gate.Content, "        run: go run ./scripts/workflow/pr-checks check\n")
 			assert.Contains(t, gate.Content, "        run: go run ./scripts/workflow/pr-checks gate\n")
-			assert.NotContains(t, gate.Content, "        if: env.")
+			assert.NotContains(t, gate.Content, "        if:")
 		})
 
 		t.Run("ci-gate が無ければ通す", func(t *testing.T) {
