@@ -182,7 +182,7 @@ PR 会話のコメントとインラインレビューのスレッドは別々�
 |Entrypoint Boot Check|`entrypoint-boot-check.yaml`|サーバー、job、worker、各チャネルの outbox relay を 1 つの job で起動し、`cmd` のユニットテストと `make worker` の引数の検査も実行。1 つ失敗しても次の検査は止まらず、それぞれの結果を job の要約に並べる|
 |Dockerfile Lint|`docker-lint.yaml`|hadolint による Dockerfile の検証（go_tool_runner 経由）|
 |Markdown and Document References|`doc-references.yaml`, `md-lint.yaml`|参照とスキルの検査を PR のたびに走らせる。Markdown や体裁の道具を変えたときは、同じ job で markdownlint と Mermaid の検証も行う。|
-|Removal Marker Baseline|`doc-references.yaml`, `md-lint.yaml`|`scripts/setup/lib/markerbaseline` が除くディレクトリの外にある撤去の印を、`scripts/lint/marker-baseline/baseline.json` と PR のたびに照合する。上の job の最後の手順で走る。違いは PR のコメントではなく、その手順のログに出る<!-- boilerplate-only:line -->|
+|Removal Marker Baseline|`doc-references.yaml`, `md-lint.yaml`|`scripts/setup/lib/markerbaseline` が除くディレクトリの外にある撤去の印を、`scripts/lint/marker-baseline/baseline.json` と PR のたびに照合する。上の job の 1 つの手順として走る。違いは PR のコメントではなく、その手順のログに出る<!-- boilerplate-only:line -->|
 |Commitlint|`commitlint.yaml`|PR が base ブランチへ加えるコミットのメッセージを検証（`commit-msg` フックを飛ばした経路を担う）|
 |Pin Actions Check|`pin-actions-check.yaml`|GitHub Actions が SHA でピン留めされているか検証（サプライチェーン対策）|
 |Pin Images Check|`pin-images-check.yaml`|Docker base image が lockfile 通り digest でピン留めされているか検証（サプライチェーン対策）|
@@ -480,6 +480,18 @@ OSV ゲートの深刻度は advisory 自身の評価を使い、無ければ os
 - **PR の変更が 3,000 ファイルを超える。** GitHub が起動しなかった検査があるかもしれません。
   [手順](../../docs/get-started/setup-repository.ja.md#pull-request-の変更が-3000-ファイルを超えるとき)を参照してください。
 
+`make ci-verdict PR=<番号>` は、同じ規則で検査を選んで実行の合否を決めます。手元から、待たずに 1 回だけ行い、
+通れば head の SHA を出します。gate より厳しい点が 3 つあります。base の今の先端へ merge した木で検査を選び、
+宣言が両方の側に在ることを求め、最後に開き直した後、かつ head を最後に強制 push した後に作られた実行だけを数えます。同じ秒に作られた実行は
+数えないので、起動していないと出たら PR を閉じて開き直すか、push します。
+
+<!-- boilerplate-only:begin -->
+上流のボイラープレートでは、このジョブは何も読まずにすぐ成功します。`ci-gate` が緑でも、ほかの検査が
+通ったことにはなりません。gate が赤いときの上の手順は当てはまらず、再実行しても変わりません。宣言と workflow の照合は、代わりに `doc-references` の
+ジョブで走ります。merge と昇格の前に、毎回 `make ci-verdict` を実行します。理由は
+[ボイラープレート限定の規約](../../docs/get-started/boilerplate-only-conventions.ja.md#ci-gate-が結果を読まずに成功する)にあります。
+
+<!-- boilerplate-only:end -->
 gate が捕まえないものと、この仕組みにした理由は
 [ADR-0116 (declared-ci-gate)](../../docs/adr/0116-declared-ci-gate.ja.md) にあります。
 

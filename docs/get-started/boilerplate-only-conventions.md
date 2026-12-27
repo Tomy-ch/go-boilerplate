@@ -234,6 +234,24 @@ side of each edge, and the organisational fact is one somebody there can go and 
 left `未確定` in that repository is not a correct terminal state; it is a question nobody has asked
 yet.
 
+## Settings that differ while this is the upstream
+
+Each of these is a value the setup replaces, not an argument a document makes.
+
+### CI Gate passes without reading the results
+
+A project built from the template gets a required `ci-gate` that waits for the declared checks, as
+[ADR-0116 (declared-ci-gate)](../adr/0116-declared-ci-gate.md) decided. **Here the job passes at once.** Many pull requests are open at the
+same time in this repository, and each waiting gate holds a runner that another check could use.
+
+The decision moves to whoever merges: `make ci-verdict PR=<number>` applies the rules of the gate
+once and prints the head it judged, to pass to `gh pr merge --match-head-commit`. The price is that
+**GitHub no longer blocks a pull request whose checks failed.** Nothing but that command stands in
+the way.
+
+The lines that make the difference carry `setup-localize` markers, so `make setup-verify` removes
+them before the setup makes the check required.
+
 ## What applies after setup
 
 Once this file is gone, [`docs/adr/README.md`](../adr/README.md) is the whole convention, with no

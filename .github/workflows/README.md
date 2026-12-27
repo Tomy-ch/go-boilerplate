@@ -206,7 +206,7 @@ All three rules live in one check rather than three, because they are not three 
 |Entrypoint Boot Check|`entrypoint-boot-check.yaml`|Boot the server, the job, the worker, and the outbox relay on each channel in one job, and run the `cmd` unit tests and the `make worker` argument check. A failed check does not stop the next one; the job summary lists the result of each|
 |Dockerfile Lint|`docker-lint.yaml`|Run hadolint on Dockerfiles (via go_tool_runner)|
 |Markdown and Document References|`doc-references.yaml`, `md-lint.yaml`|Run reference and skill checks on every PR. On Markdown or formatting-tool changes, use the same job for markdownlint and Mermaid validation.|
-|Removal Marker Baseline|`doc-references.yaml`, `md-lint.yaml`|Compare the removal markers in the repository, outside the directories that `scripts/setup/lib/markerbaseline` excludes, with `scripts/lint/marker-baseline/baseline.json` on every PR, in the last step of the job above. A difference is reported in the log of that step, not in a PR comment<!-- boilerplate-only:line -->|
+|Removal Marker Baseline|`doc-references.yaml`, `md-lint.yaml`|Compare the removal markers in the repository, outside the directories that `scripts/setup/lib/markerbaseline` excludes, with `scripts/lint/marker-baseline/baseline.json` on every PR, in a step of the job above. A difference is reported in the log of that step, not in a PR comment<!-- boilerplate-only:line -->|
 |Commitlint|`commitlint.yaml`|Lint every commit message the PR adds to the base branch — the route that skips the `commit-msg` hook|
 |Pin Actions Check|`pin-actions-check.yaml`|Verify GitHub Actions are pinned to a SHA (supply-chain hardening)|
 |Pin Images Check|`pin-images-check.yaml`|Verify Docker base images are pinned to a digest per the lockfile (supply-chain hardening)|
@@ -511,6 +511,19 @@ When the gate is red for a reason other than a failed check:
 - **The PR changes more than 3,000 files.** GitHub may not have started some checks. See
   [the procedure](../../docs/get-started/setup-repository.md#when-a-pull-request-changes-more-than-3000-files).
 
+`make ci-verdict PR=<number>` selects the checks and judges their runs by the same rules, once and without
+waiting, from a local checkout, and prints the head SHA when it passes. It is stricter in three ways: it
+selects on a merge with the current tip of the base, requires the declaration on both sides, and
+counts only runs created after the PR was last reopened and its head was last force-pushed. A run created in
+the same second does not count: close and reopen the PR, or push to it, if a check is reported as not started.
+
+<!-- boilerplate-only:begin -->
+In the upstream boilerplate the job passes at once and reads nothing, so a green `ci-gate` says
+nothing about the other checks. The steps above for a red gate do not apply, and rerunning it changes nothing. The comparison of the declarations with
+the workflows runs in the `doc-references` job instead. Run `make ci-verdict` before every merge and promotion. The reason is in
+[boilerplate-only conventions](../../docs/get-started/boilerplate-only-conventions.md#ci-gate-passes-without-reading-the-results).
+
+<!-- boilerplate-only:end -->
 What the gate does not catch, and why it works this way:
 [ADR-0116 (declared-ci-gate)](../../docs/adr/0116-declared-ci-gate.md).
 

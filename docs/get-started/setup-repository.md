@@ -237,6 +237,11 @@ After completing the above steps, initialize the repository after the first push
 checks to an existing repository, confirm that each declared context has reported successfully on
 a pull request; otherwise GitHub can block merges while waiting for a context it has never seen.
 
+Confirm also that `ci-gate` waits for the other checks: on that pull request, its summary must list
+them. The template ships a gate that passes without reading any result, and `make setup-verify`
+turns it into one that waits. If `.github/workflows/ci-gate.yaml` still contains `READ_RESULTS`,
+that step has not run, and the required check would protect nothing.
+
 ### Register the auto-PR app before you require any status check
 
 [`auto-generate-docs.yaml`](../../.github/workflows/auto-generate-docs.yaml) opens a pull request of its

@@ -713,6 +713,7 @@
         "scripts/**/*.sh",
         ".makefiles/node/**",
         ".makefiles/**.mk",
+        ".codex/scripts/gh-pr-merge.sh",
         ".codex/scripts/make-ai.sh",
         ".agents/closed-loop/marks.sh",
         ".agents/closed-loop/send.sh",
