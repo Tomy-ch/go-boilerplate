@@ -121,8 +121,8 @@ func main() {
 
 func run(args []string, wd func() (string, error)) error {
 	ctx, wall := context.Background(), clock{now: time.Now, sleep: time.Sleep}
-	if len(args) == verdictArgs && args[0] == verdictCommand {
-		return runVerdict(ctx, args[1], os.Stdout, runGit, ghToken, wall, defaultAPIURL)
+	if command, number, ok := strings.Cut(strings.Join(args, " "), " "); ok && command == verdictCommand {
+		return runVerdict(ctx, number, os.Stdout, runGit, ghToken, wall, defaultAPIURL)
 	}
 	if len(args) != 1 {
 		return errUsage

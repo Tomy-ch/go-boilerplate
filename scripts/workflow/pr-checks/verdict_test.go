@@ -98,15 +98,17 @@ func (s *pullServer) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	at := s.reads[kind]
 	s.reads[kind]++
-	switch {
-	case kind == s.refuse:
+	if kind == s.refuse {
 		w.WriteHeader(http.StatusUnauthorized)
-	case kind == "graphql":
+		return
+	}
+	switch kind {
+	case "graphql":
 		history := s.histories[min(at, len(s.histories)-1)]
 		writeJSON(w, map[string]any{"data": map[string]any{"repository": map[string]any{"pullRequest": history}}})
-	case kind == "pulls":
+	case "pulls":
 		writeJSON(w, s.pulls[min(at, len(s.pulls)-1)])
-	case kind == "runs":
+	case "runs":
 		runs := s.runs[min(at, len(s.runs)-1)]
 		writeJSON(w, map[string]any{"total_count": len(runs), "workflow_runs": runs})
 	default:
@@ -313,9 +315,9 @@ func Test_inspection_verdict(t *testing.T) {
 			rejects(t, errPullRequestMoved, git, greenServer(passed("go.yaml")))
 		})
 
-		t.Run("head を別のコミットから強制 push で戻したら、前の成功を数えない", func(t *testing.T) {
+		t.Run("head を別のコミットから強制 push で戻したら、同じ秒の成功も数えない", func(t *testing.T) {
 			server := greenServer(passed("go.yaml"))
-			server.histories = []any{openHistory(historyEvent{Type: eventForcePushed, CreatedAt: testStart.Add(time.Minute)})}
+			server.histories = []any{openHistory(historyEvent{Type: eventForcePushed, CreatedAt: testStart})}
 			logged := rejects(t, errNotSucceeded, greenOrigin(), server)
 			assert.Contains(t, logged, "❌ Go: 起動していません")
 		})

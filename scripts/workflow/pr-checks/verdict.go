@@ -16,7 +16,6 @@ import (
 
 const (
 	verdictCommand = "verdict"
-	verdictArgs    = 2
 	verdictReads   = 2
 	stateOpen      = "open"
 	unseen         = "見ていないもの: 未解決の会話、レビュー、GitHub Actions 以外の検査（SonarCloud など）、静的解析の新しい指摘"
