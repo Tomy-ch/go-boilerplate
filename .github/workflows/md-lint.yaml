@@ -20,6 +20,17 @@ jobs:
     name: ${{ inputs.check == 'pull-request' && 'Markdown and Document References' || 'Markdown Format' }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        case:
+          - commitlint-violation
+          - commitlint-timeout
+          - commitlint-install-fails
+          - commitlint-skipped
+          - format-violation
+          - reference-violation
+          - document-timeout
     permissions:
       contents: read
       pull-requests: write
@@ -81,12 +92,37 @@ jobs:
           persist-credentials: false
           fetch-depth: ${{ github.event_name != 'pull_request' && 2 || 0 }}
 
+      # Verification only: break one check for real and leave the others alone.
+      - name: Break one check
+        env:
+          CASE: ${{ matrix.case }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/broken"
+          cat > "$RUNNER_TEMP/broken/make" <<'STUB'
+          #!/usr/bin/env bash
+          set -eu
+          case "$CASE:$1" in
+            commitlint-violation:commitlint-range-ci)
+              bad=$(GIT_AUTHOR_NAME=ci GIT_AUTHOR_EMAIL=ci@example.invalid GIT_COMMITTER_NAME=ci \
+                git commit-tree 'HEAD^{tree}' -p "${HEAD_SHA}" -m 'no type in this message')
+              exec /usr/bin/make "$1" "$2" "COMMITLINT_TO=${bad}" ;;
+            commitlint-timeout:commitlint-range-ci) sleep 300 ;;
+            format-violation:md-format-lint-ci) printf '#broken heading\n' >> README.md ;;
+            reference-violation:md-reference-lint-ci) printf '\n[broken](does-not-exist.md)\n' >> README.md ;;
+            document-timeout:md-*) sleep 300 ;;
+          esac
+          exec /usr/bin/make "$@"
+          STUB
+          chmod +x "$RUNNER_TEMP/broken/make"
+          echo "$RUNNER_TEMP/broken" >> "$GITHUB_PATH"
+          echo "CASE=$CASE" >> "$GITHUB_ENV"
+
       - name: Setup mise and commitlint
         if: github.event_name == 'pull_request'
         timeout-minutes: 3
         uses: ./.github/actions/setup-mise
         with:
-          tools: node npm:@commitlint/cli
+          tools: node npm:@commitlint/${{ matrix.case == 'commitlint-install-fails' && 'does-not-exist@0.0.1' || 'cli' }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       # A message can skip the `commit-msg` hook through `--no-verify` or the GitHub web UI, so the
@@ -97,8 +133,8 @@ jobs:
       # exclusion: commitlint ignores the messages Git and GitHub generate for them.
       - name: Run commitlint on the PR commit range
         id: commitlint
-        if: github.event_name == 'pull_request'
-        timeout-minutes: 2
+        if: github.event_name == 'pull_request' && matrix.case != 'commitlint-skipped'
+        timeout-minutes: 1
         shell: bash
         env:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
@@ -147,7 +183,7 @@ jobs:
       - name: Run Markdown lint
         id: md-lint
         if: ${{ !cancelled() && steps.script-tree.outcome == 'success' }}
-        timeout-minutes: 4
+        timeout-minutes: ${{ matrix.case == 'document-timeout' && 1 || 4 }}
         shell: bash
         env:
           CHECK: ${{ inputs.check || 'format' }}
