@@ -121,7 +121,7 @@ func newPocEnv(t *testing.T, opts envOptions) *pocEnv {
 	require.NoError(t, err)
 
 	if opts.tracer == nil && !opts.untraced && *tracedByProduction {
-		opts.tracer, _ = newProductionTracer(t, &queryNames{})
+		opts.tracer = newProductionTracer(t, &queryNames{})
 	}
 
 	measured, err := driver.NewMeasuredDB(dbCfg, osCfg, connCfg, driver.MeasurementOptions{

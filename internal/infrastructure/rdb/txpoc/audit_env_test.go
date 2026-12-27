@@ -45,6 +45,14 @@ type queryNames struct {
 	names []string
 }
 
+type productionTracer struct {
+	audit.DriverTracer
+
+	spans   *testkit.SpanRecorder
+	metrics *testkit.MetricRecorder
+	logs    func() string
+}
+
 type auditEnv struct {
 	*pocEnv
 
@@ -53,6 +61,7 @@ type auditEnv struct {
 	collector *audit.Collector
 	spans     *testkit.SpanRecorder
 	names     *queryNames
+	tracer    productionTracer
 }
 
 func (q *queryNames) Observe(_ context.Context, attrs driver.QueryAttrs) {
@@ -85,17 +94,17 @@ func batchQueriesOf(spans *testkit.SpanRecorder) func(context.Context) []bool {
 	}
 }
 
-func newProductionTracer(t *testing.T, names *queryNames) (audit.DriverTracer, *testkit.SpanRecorder) {
+func newProductionTracer(t *testing.T, names *queryNames) productionTracer {
 	t.Helper()
 	spans, metrics := testkit.NewSpanRecorder(t), testkit.NewMetricRecorder(t)
-	logger, _ := logging.NewObservedTestLogger(t)
+	logger, logs := logging.NewJSONTestLogger(t, logging.LevelDebug(), logging.LevelError(), nil, time.Now())
 	cfg := config.MockConfigForTest(t)
 	tracer, ok := driver.NewQueryTracer(
 		config.NewDatabaseConfig(cfg), config.NewObservabilityConfig(cfg),
 		observability.NewPgxTracer(spans.TracerProvider(), metrics.MeterProvider()), names, logger, logging.NewTestLogFieldBuilder(t),
 	).(audit.DriverTracer)
 	require.True(t, ok)
-	return tracer, spans
+	return productionTracer{DriverTracer: tracer, spans: spans, metrics: metrics, logs: logs}
 }
 
 func newAuditEnv(t *testing.T, caseID string, opts envOptions) *auditEnv {
@@ -111,7 +120,8 @@ func newObservedEnv(t *testing.T, caseID string, opts envOptions, observation au
 	require.NoError(t, err)
 
 	names := &queryNames{}
-	inner, spans := newProductionTracer(t, names)
+	inner := newProductionTracer(t, names)
+	spans := inner.spans
 	collector := audit.NewCollector(inner, audit.Options{
 		Probe: audit.SpanProbe{
 			ID:           observability.SpanIDFromContext,
@@ -139,7 +149,8 @@ func newObservedEnv(t *testing.T, caseID string, opts envOptions, observation au
 	}
 	opts.sleeper = audit.AttemptSleeper{Inner: sleeper{}}
 	return &auditEnv{
-		pocEnv: newPocEnv(t, opts), caseID: caseID, spec: caseSpec(t, spec, caseID), collector: collector, spans: spans, names: names,
+		pocEnv: newPocEnv(t, opts), caseID: caseID, spec: caseSpec(t, spec, caseID), collector: collector,
+		spans: spans, names: names, tracer: inner,
 	}
 }
 
