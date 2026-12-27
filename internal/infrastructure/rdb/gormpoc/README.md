@@ -104,7 +104,7 @@ To let conditions be built outside the chain, the check has a separate mode, `-s
   inside `field.Or`. GORM joins an `Or` of one condition to the previous one with `OR`
 - `ILIKE`, which Gen does not have, is written as one fixed expression
 
-The trial's verdict is that this check does not fit in the size set for it. It does not notice:
+The trial's verdict is that this check, as it stands, is not enough. It does not notice:
 
 - a condition that a branch forgets to add. Comparing the results does
 - a database operation that runs while a condition is being built
