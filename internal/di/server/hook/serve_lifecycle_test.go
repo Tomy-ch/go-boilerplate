@@ -2,12 +2,17 @@ package hook
 
 import (
 	"context"
+	"io"
+	"net"
+	"net/http"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/di/lifecycle"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/pkg/xerrors"
@@ -47,6 +52,22 @@ type fixture struct {
 	grace    *fakeGrace
 }
 
+// lateRequest は、停止の途中に届き、放すまで終わらないリクエストです。
+type lateRequest struct {
+	url      string
+	entered  chan struct{}
+	release  func()
+	unlisten <-chan struct{}
+}
+
+// closeSignalListener は、閉じられたことを知らせる [net.Listener] です。
+type closeSignalListener struct {
+	net.Listener
+
+	once   sync.Once
+	closed chan struct{}
+}
+
 func (c *callLog) add(name string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -83,6 +104,86 @@ func (g *fakeGrace) StopRequested() error {
 }
 
 func (g *fakeGrace) Expired() error { return g.expired }
+
+func (l *closeSignalListener) Close() error {
+	defer l.once.Do(func() { close(l.closed) })
+
+	return l.Listener.Close()
+}
+
+// serveLateRequest は、本物の HTTP サーバーを f の停止につなぎ、まだ送っていないリクエストを返します。
+func (f *fixture) serveLateRequest(t *testing.T) *lateRequest {
+	t.Helper()
+
+	inner, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+
+	ln := &closeSignalListener{Listener: inner, closed: make(chan struct{})}
+	entered, released := make(chan struct{}), make(chan struct{})
+	release := sync.OnceFunc(func() { close(released) })
+	srv := &http.Server{
+		ReadHeaderTimeout: time.Second,
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			close(entered)
+			<-released
+			_, _ = io.WriteString(w, "done")
+		}),
+	}
+	served := make(chan struct{})
+
+	go func() {
+		defer close(served)
+		_ = srv.Serve(ln)
+	}()
+
+	t.Cleanup(func() {
+		release()
+		_ = srv.Close()
+		<-served
+	})
+
+	f.lc.httpStop = newStopServerFunc(srv, f.lc.log, config.NewOperatingSystemConfig(config.MockConfigForTest(t)))
+
+	return &lateRequest{url: "http://" + ln.Addr().String(), entered: entered, release: release, unlisten: ln.closed}
+}
+
+// send は、リクエストを送り、handler に入るまで待ちます。返すチャンネルには応答の本文が届き、応答を得られなければ空文字が届きます。
+func (r *lateRequest) send(t *testing.T) <-chan string {
+	t.Helper()
+
+	body := make(chan string, 1)
+	ctx := t.Context()
+
+	go func() {
+		defer close(body)
+
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, r.url, nil)
+		if err != nil {
+			return
+		}
+
+		client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+
+		resp, err := client.Do(req)
+		if err != nil {
+			return
+		}
+
+		defer func() { _ = resp.Body.Close() }()
+
+		if got, err := io.ReadAll(resp.Body); err == nil {
+			body <- string(got)
+		}
+	}()
+
+	select {
+	case <-r.entered:
+	case <-body:
+		require.Fail(t, "handler に入る前にリクエストが終わった")
+	}
+
+	return body
+}
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
@@ -565,6 +666,28 @@ func Test_serveLifecycle_stop(t *testing.T) {
 			}, f.log.get())
 		})
 
+		t.Run("参加者の停止の途中に届いたリクエストも受け付け、停止の context が続くうちに終われば応答を返す", func(t *testing.T) {
+			t.Parallel()
+
+			f := newFixture(t)
+			late := f.serveLateRequest(t)
+
+			var body <-chan string
+			f.lc.drainers = []Drainer{{Name: "sse", Drain: func(context.Context) error {
+				body = late.send(t)
+
+				return nil
+			}}}
+
+			go func() {
+				<-late.unlisten
+				late.release()
+			}()
+
+			require.NoError(t, f.lc.stop(t.Context()))
+			assert.Equal(t, "done", <-body)
+		})
+
 		t.Run("参加者がゼロなら HTTP shutdown だけ", func(t *testing.T) {
 			t.Parallel()
 
@@ -596,6 +719,28 @@ func Test_serveLifecycle_stop(t *testing.T) {
 			assert.Equal(t, []string{"drain.sse", "runner.stop.bad", "teardown.inbox", "http.stop"}, f.log.get())
 			assert.Equal(t, 1, f.logCount("serve drainer failed"))
 			assert.Equal(t, 1, f.logCount("serve provisioner failed to tear down"))
+		})
+
+		t.Run("参加者の停止の途中に停止の context が終わると、処理中のリクエストを待たずにその理由を返す", func(t *testing.T) {
+			t.Parallel()
+
+			f := newFixture(t)
+			late := f.serveLateRequest(t)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+
+			var body <-chan string
+			f.lc.drainers = []Drainer{{Name: "sse", Drain: func(context.Context) error {
+				body = late.send(t)
+				cancel()
+
+				return nil
+			}}}
+
+			require.ErrorIs(t, f.lc.stop(ctx), context.Canceled)
+
+			late.release()
+			assert.Equal(t, "done", <-body, "停止が戻った後も、リクエストは処理中のまま残る")
 		})
 
 		t.Run("HTTP shutdown の失敗は返す", func(t *testing.T) {

@@ -56,6 +56,9 @@ a drain-before-shutdown requirement can rest on).
   (reverse) → `Provisioner.Teardown` (reverse) → graceful Shutdown via `srv.Shutdown(ctx)`. A participant's
   failure is logged and the sequence continues — stopping half-way would leave resources behind — and
   the failures are joined into the returned error.
+- **Requests that arrive during the stop**: the listener stays open until `srv.Shutdown`, so ordinary requests are
+  still accepted while the participants stop; only the drainers refuse new long-lived ones. `Shutdown` waits for the
+  accepted requests with what is left of the stop context, so one that outlasts it is cut off when the process exits.
 - Receives `extension.AppliedServerExtends` to ensure registration occurs after server extensions are applied
 
 ### Participants (`participant.go`)

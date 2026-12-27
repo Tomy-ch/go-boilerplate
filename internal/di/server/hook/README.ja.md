@@ -51,6 +51,9 @@ participant がいくつ結線されようと、fx がそれらをどの順で�
 - **Stop**: すべての `Drainer.Drain`（長命なレスポンスを閉じ、新規を拒否する）→ runner の停止（逆順）→
   `Provisioner.Teardown`（逆順）→ `srv.Shutdown(ctx)` で Graceful Shutdown。participant の失敗はログに出して
   シーケンスを続行し（途中で止めるとリソースが残る）、失敗は返り値のエラーに束ねる。
+- **停止の途中に届いたリクエスト**: リスナは `srv.Shutdown` まで開いているので、participant が止まるまでの間も、
+  通常のリクエストは受け付ける。新規を拒否するのは drainer だけで、対象は長命な接続に限る。`Shutdown` は、受け付けた
+  リクエストを停止用の context の残りの間だけ待つので、それより長いものはプロセスの終了で途中で切れる。
 - `extension.AppliedServerExtends` を受け取ることで、サーバー拡張が適用された後に登録されることを保証
 
 ### participant（`participant.go`）
