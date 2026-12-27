@@ -53,7 +53,7 @@ type MetricsConfig struct {
 	env metricsEnv
 }
 
-// ObservabilityConfig は、OTLP exporter 設定（trace/metric/log の送出先種別・エンドポイント・プロトコル）と、
+// ObservabilityConfig は、OTLP exporter 設定（trace/metric/log の送出先種別・プロトコル）と、
 // DB クエリ引数マスク・監視対象ステータスコードの設定を保持します。
 type ObservabilityConfig struct {
 	env                 observabilityEnv

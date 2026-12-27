@@ -151,7 +151,8 @@ The following describes importance and expected impact in real-world operations.
 
 5. In the `New` function of `config.go`, call `env.ParseAs[Loader]()` to automatically bind values from environment variables into `Loader`.
     - Implement validation for the added category inside the `validateConfig()` function if necessary.
-    - Finally, add the category to `buildConfig()`, which builds `Config` from `Loader`. Assigning the input struct shares its slices, maps and pointers, so copy each of them first (`slices.Clone`). Hold a value that needs conversion in a separate field, and clear its source field. `TestEnvTypeReferenceFields` fails when a field that can be shared is added, until it is copied and listed there.
+    - Finally, add the category to `buildConfig()`, which builds `Config` from `Loader`. Assigning the input struct shares its slices, maps and pointers, so copy each of them first (`slices.Clone`). Hold a value that needs conversion in a separate field, and clear its source field. `TestEnvTypeReferenceFields` fails when a field that can be shared is added, as a reminder: list it there after you copy it, and check in `TestConfigIndependence` that changing the input or a returned value does not reach the `Config`.
+    - The excerpt below leaves out the existing categories. Add the `aws` line to the existing literal; do not replace the function.
 
     ```go
     func New() (*Config, error) {
@@ -184,7 +185,8 @@ The following describes importance and expected impact in real-world operations.
         return &Config{
             server:   ServerConfig{env: cfg.Server},
             security: SecurityConfig{env: security, cidr: cloneIPNet(cidr)},
-            aws:      AWSConfig{env: cfg.AWS},
+            aws:      AWSConfig{env: cfg.AWS}, // add new category
+            // ... the other categories stay as they are
         }
     }
     ```
@@ -204,6 +206,8 @@ The following describes importance and expected impact in real-world operations.
 7. Add tests for the added category.
     - Put the expected values in `config_testing_fixtures.go`, and add them to both `setEnvVarsForTesting()` and `mockLoader()`.
     - Add the category to the expected values of `TestNew`, `TestMockConfigForTest` and `Test_mockLoader`, and the environment variables to `Test_setEnvVarsForTesting`.
+    - Add `"AWS": NewAWSConfig(cfg)` to `subConfigs` in `unreadFields` (`loader_test.go`), so that `TestGetterReadsItsOwnField` covers the category.
+    - Add the variables without a default to the files under `env/` as `env/README.md` describes; `TestEmbeddedEnvConsistency` fails when `env/.env` lacks one.
     - Give `NewAWSConfig` and each getter a test of its own. Example:
 
     ```go

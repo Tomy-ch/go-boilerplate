@@ -186,7 +186,7 @@ type metricsEnv struct {
 	Password string `env:"PASSWORD,required,notEmpty"`
 }
 
-// observabilityEnv は OTLP exporter 設定（trace/metric/log の送出先種別・エンドポイント・プロトコル）、
+// observabilityEnv は OTLP exporter 設定（trace/metric/log の送出先種別・プロトコル）、
 // DBクエリ引数マスク設定、およびトレース対象とする HTTP ステータスコード一覧を保持する。
 type observabilityEnv struct {
 	TracesExporter    string `env:"TRACES_EXPORTER"`

@@ -151,7 +151,8 @@ flowchart TB
 
 5. `config.go` の `New` 関数で `env.ParseAs[Loader]()` を呼び出すことで、環境変数から`Loader`に自動的に値がバインドされます。
     - 必要に応じて、追加カテゴリのバリデーション処理を `validateConfig()` 関数内で実装してください。
-    - 最後に、`Loader` から `Config` を組み立てる `buildConfig()` にカテゴリを追加してください。入力の構造体を代入するとスライス・map・ポインタが共有されるため、先に 1 つずつ複製します（`slices.Clone`）。変換が要る値は別のフィールドに持ち、元の項目は空にします。共有され得る項目を足すと、複製して一覧に加えるまで `TestEnvTypeReferenceFields` が失敗します。
+    - 最後に、`Loader` から `Config` を組み立てる `buildConfig()` にカテゴリを追加してください。入力の構造体を代入するとスライス・map・ポインタが共有されるため、先に 1 つずつ複製します（`slices.Clone`）。変換が要る値は別のフィールドに持ち、元の項目は空にします。共有され得る項目を足すと、気付けるように `TestEnvTypeReferenceFields` が失敗します。複製してから一覧に加え、入力や返り値を書き換えても `Config` に届かないことを `TestConfigIndependence` で確かめてください。
+    - 下の抜粋は既存のカテゴリを省いています。関数を置き換えず、既存のリテラルに `aws` の行を足してください。
 
     ```go
     func New() (*Config, error) {
@@ -184,7 +185,8 @@ flowchart TB
         return &Config{
             server:   ServerConfig{env: cfg.Server},
             security: SecurityConfig{env: security, cidr: cloneIPNet(cidr)},
-            aws:      AWSConfig{env: cfg.AWS},
+            aws:      AWSConfig{env: cfg.AWS}, // 新しいカテゴリの追加
+            // ... ほかのカテゴリはそのまま
         }
     }
     ```
@@ -204,6 +206,8 @@ flowchart TB
 7. 追加したカテゴリのテストを追加してください。
     - `config_testing_fixtures.go` に expected 値を置き、`setEnvVarsForTesting()` と `mockLoader()` の両方に加えます。
     - `TestNew`、`TestMockConfigForTest`、`Test_mockLoader` の期待値にカテゴリを加え、`Test_setEnvVarsForTesting` に環境変数の確認を加えます。
+    - `loader_test.go` の `unreadFields` にある `subConfigs` に `"AWS": NewAWSConfig(cfg)` を加え、`TestGetterReadsItsOwnField` の対象にします。
+    - default の無い変数は、`env/README.md` のとおりに `env/` のファイルへ加えます。`env/.env` に無いと `TestEmbeddedEnvConsistency` が失敗します。
     - `NewAWSConfig` と各 getter に、それぞれ専用のテストを書きます。例:
 
     ```go
