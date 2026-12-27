@@ -87,6 +87,7 @@ jobs:
             api.npmjs.org
             api.osv.dev
             npm.jsr.io
+            endevco.github.io
 
       # fetch-depth: 0 so the base commit is available for git worktree. The base
       # tree is materialized outside the workspace so the head analysis cannot walk

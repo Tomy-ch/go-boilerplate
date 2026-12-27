@@ -65,6 +65,7 @@ jobs:
             api.npmjs.org
             api.osv.dev
             npm.jsr.io
+            endevco.github.io
 
       # setup-localize:begin
       # This repository frees the runner at once instead of waiting; `make ci-verdict` reads the results before a merge.

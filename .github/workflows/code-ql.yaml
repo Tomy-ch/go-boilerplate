@@ -127,6 +127,7 @@ jobs:
             api.npmjs.org
             api.osv.dev
             npm.jsr.io
+            endevco.github.io
             uploads.github.com
 
       - name: Checkout
