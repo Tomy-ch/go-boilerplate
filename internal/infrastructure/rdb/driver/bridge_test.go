@@ -394,6 +394,55 @@ func TestBridge_use(t *testing.T) {
 	})
 }
 
+func TestBridgeEmptyOpenRows(t *testing.T) {
+	t.Parallel()
+
+	const (
+		emptySQL = "SELECT 1 AS original WHERE false"
+		laterSQL = "SELECT 2 AS later"
+	)
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("0 行の結果を閉じずに次の文を実行すると、橋渡しを使わなくても、元の結果の列名が次の文のものになる", func(t *testing.T) {
+			t.Parallel()
+
+			f := openBridge(t, sharedTestDriver(t))
+			open, err := f.tx.QueryContext(context.Background(), emptySQL)
+			require.NoError(t, err)
+			defer func() { _ = open.Close() }()
+
+			var n int
+			require.NoError(t, f.tx.QueryRowContext(context.Background(), laterSQL).Scan(&n))
+
+			columns, err := open.Columns()
+			require.NoError(t, err)
+			assert.Equal(t, []string{"later"}, columns)
+			assert.False(t, open.Next())
+			require.NoError(t, open.Err())
+		})
+
+		t.Run("次の文を橋渡しで実行しても、同じになる", func(t *testing.T) {
+			t.Parallel()
+
+			f := openBridge(t, sharedTestDriver(t))
+			open, err := f.tx.QueryContext(context.Background(), emptySQL)
+			require.NoError(t, err)
+			defer func() { _ = open.Close() }()
+
+			var n int
+			require.NoError(t, f.bridge.QueryRow(context.Background(), laterSQL).Scan(&n))
+
+			columns, err := open.Columns()
+			require.NoError(t, err)
+			assert.Equal(t, []string{"later"}, columns)
+			assert.False(t, open.Next())
+			require.NoError(t, open.Err())
+		})
+	})
+}
+
 func Test_usablePgxConn(t *testing.T) {
 	t.Parallel()
 

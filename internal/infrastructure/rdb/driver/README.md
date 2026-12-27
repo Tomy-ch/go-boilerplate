@@ -151,6 +151,9 @@ err := func() error {
 - It returns an error without sending SQL when the transaction has ended, when the connection has been returned, and when the
   same connection has open rows. It never falls back to the pool.
 - `Query` and `QueryRow` read every row before they return, so the whole result is held in memory.
+- An open `*sql.Rows` whose result was empty is not counted as open rows. If another statement runs before its `Columns()` is read,
+  `Columns()` returns the columns of that later statement. This comes from pgx, which reuses the storage of the column
+  descriptions, and it happens on a plain `*sql.Tx` without the bridge too. Close the rows, or read the columns, first.
 - `Rows.Conn()` returns nil.
 - A row is converted after the statement has finished, so a conversion error is not recorded in the SQL trace or the query
   metrics.
