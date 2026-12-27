@@ -2,6 +2,7 @@ package httpclient
 
 import (
 	"context"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -30,6 +31,23 @@ var errRead = xerrors.New("read failed")
 type errReader struct{}
 
 func (errReader) Read([]byte) (int, error) { return 0, errRead }
+
+// stallingBodyTransport は、本文の読み取りが ctx の終わりまで戻らない 200 の応答を返します。
+type stallingBodyTransport struct{ onRead func() }
+
+func (rt stallingBodyTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	ctx := req.Context()
+	body := readerFunc(func([]byte) (int, error) {
+		rt.onRead()
+		<-ctx.Done()
+		return 0, context.Cause(ctx)
+	})
+	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(body), Request: req}, nil
+}
+
+type readerFunc func([]byte) (int, error)
+
+func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
 
 func Test_Request_validate(t *testing.T) {
 	t.Parallel()
@@ -278,19 +296,6 @@ func Test_client_attempt(t *testing.T) {
 		return newClientWith(t, otelhttpclient.NewGuardedHTTPClientTransport(t))
 	}
 
-	// newStallingBodyServer は、本文の一部を送って onFlushed を呼び、残りを送らずに切断を待つ server を返します。
-	newStallingBodyServer := func(t *testing.T, onFlushed func()) *httptest.Server {
-		t.Helper()
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			_, _ = w.Write([]byte("partial"))
-			_ = http.NewResponseController(w).Flush()
-			onFlushed()
-			<-r.Context().Done()
-		}))
-		t.Cleanup(srv.Close)
-		return srv
-	}
-
 	// newHeaderCapturingServer は、受信したリクエストヘッダを保持する httptest サーバーを返します。
 	newHeaderCapturingServer := func(t *testing.T) (*httptest.Server, *atomic.Pointer[http.Header]) {
 		t.Helper()
@@ -475,29 +480,33 @@ func Test_client_attempt(t *testing.T) {
 			assert.Nil(t, resp)
 		})
 
-		t.Run("ボディの途中で呼び出し元がキャンセルした場合は判定なしにする", func(t *testing.T) {
+		t.Run("ボディの読み取り中に呼び出し元がキャンセルした場合は判定なしにする", func(t *testing.T) {
 			t.Parallel()
 
 			ctx, cancel := context.WithCancel(context.Background())
 			t.Cleanup(cancel)
-			srv := newStallingBodyServer(t, cancel)
+			c := newTestClient(t)
+			c.httpClient.Transport = stallingBodyTransport{onRead: cancel}
 
-			_, outcome, err := newTestClient(t).attempt(ctx, NewRequest(MethodGet(), ds, srv.URL), DefaultProfile())
+			_, outcome, err := c.attempt(ctx, NewRequest(MethodGet(), ds, "http://downstream.test"), DefaultProfile())
 
-			require.Error(t, err)
+			require.ErrorIs(t, err, apperror.ErrCanceled)
 			assert.Equal(t, attemptIgnored, outcome)
 		})
 
-		t.Run("ボディの途中で PerAttemptTimeout を超えた場合は失敗にする", func(t *testing.T) {
+		t.Run("ボディの読み取り中に PerAttemptTimeout を超えた場合は失敗にする", func(t *testing.T) {
 			t.Parallel()
 
-			srv := newStallingBodyServer(t, func() {})
 			profile := DefaultProfile()
-			profile.PerAttemptTimeout = 200 * time.Millisecond
+			profile.PerAttemptTimeout = 10 * time.Millisecond
+			var reads atomic.Int32
+			c := newTestClient(t)
+			c.httpClient.Transport = stallingBodyTransport{onRead: func() { reads.Add(1) }}
 
-			_, outcome, err := newTestClient(t).attempt(context.Background(), NewRequest(MethodGet(), ds, srv.URL), profile)
+			_, outcome, err := c.attempt(context.Background(), NewRequest(MethodGet(), ds, "http://downstream.test"), profile)
 
 			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			assert.Equal(t, int32(1), reads.Load())
 			assert.Equal(t, attemptFailed, outcome)
 		})
 
@@ -1142,13 +1151,19 @@ func Test_client_sleepBeforeRetry(t *testing.T) {
 			require.ErrorIs(t, err, context.DeadlineExceeded)
 		})
 
-		t.Run("待機が成功しても ctx が終わっていればそのエラーを返す", func(t *testing.T) {
+		t.Run("待機中に ctx が終わっていれば、待機が成功してもそのエラーを返す", func(t *testing.T) {
 			t.Parallel()
 
 			ctx, cancel := context.WithCancel(context.Background())
-			cancel()
+			t.Cleanup(cancel)
+			sleeper := mock_clock.NewMockSleeper(gomock.NewController(t))
+			sleeper.EXPECT().Sleep(gomock.Any(), time.Second).
+				DoAndReturn(func(context.Context, time.Duration) error {
+					cancel()
+					return nil
+				})
 
-			err := newSleepingClient(t, nil).sleepBeforeRetry(ctx, time.Second)
+			err := (&client{sleeper: sleeper}).sleepBeforeRetry(ctx, time.Second)
 
 			require.ErrorIs(t, err, context.Canceled)
 		})
