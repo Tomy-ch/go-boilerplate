@@ -13,6 +13,16 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
+// newTestTraceState は、項目を 1 つ持つ tracestate を返します。
+func newTestTraceState(t *testing.T) trace.TraceState {
+	t.Helper()
+
+	state, err := trace.ParseTraceState("vendor=value")
+	require.NoError(t, err)
+
+	return state
+}
+
 func Test_extractFromCarrier(t *testing.T) {
 	t.Parallel()
 
@@ -24,17 +34,14 @@ func Test_extractFromCarrier(t *testing.T) {
 		t.Run("attrs の traceparent から trace context を継続する", func(t *testing.T) {
 			t.Parallel()
 
-			sc := testSampledSpanContext(true)
-			traceID := sc.TraceID()
+			sc := testSampledSpanContext(true).WithTraceState(newTestTraceState(t))
 			// producer 側が attrs に traceparent を載せた状態を作る
 			carrier := propagation.MapCarrier{}
 			prop.Inject(trace.ContextWithSpanContext(context.Background(), sc), carrier)
 
 			got := extractFromCarrier(context.Background(), map[string]string(carrier), prop)
 
-			gsc := trace.SpanContextFromContext(got)
-			assert.True(t, gsc.HasTraceID())
-			assert.Equal(t, traceID, gsc.TraceID())
+			assert.Equal(t, sc, trace.SpanContextFromContext(got))
 		})
 	})
 
@@ -51,28 +58,6 @@ func Test_extractFromCarrier(t *testing.T) {
 	})
 }
 
-func Test_mapCarrier_Keys(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("キャリアが保持する全キーを返す", func(t *testing.T) {
-			t.Parallel()
-
-			c := mapCarrier{"traceparent": "v1", "tracestate": "v2"}
-
-			assert.ElementsMatch(t, []string{"traceparent", "tracestate"}, c.Keys())
-		})
-
-		t.Run("空のキャリアは空のキー集合を返す", func(t *testing.T) {
-			t.Parallel()
-
-			assert.Empty(t, mapCarrier{}.Keys())
-		})
-	})
-}
-
 func Test_injectToCarrier(t *testing.T) {
 	t.Parallel()
 
@@ -84,17 +69,16 @@ func Test_injectToCarrier(t *testing.T) {
 		t.Run("ctx の trace context を attrs へ traceparent として書き込む", func(t *testing.T) {
 			t.Parallel()
 
-			sc := testSampledSpanContext(false)
-			traceID := sc.TraceID()
+			sc := testSampledSpanContext(false).WithTraceState(newTestTraceState(t))
 			ctx := trace.ContextWithSpanContext(context.Background(), sc)
 
 			attrs := map[string]string{}
 			injectToCarrier(ctx, attrs, prop)
 
 			require.Contains(t, attrs, "traceparent")
-			// inject した attrs から復元すると同一 traceID に繋がる（往復確認）。
+			// inject した attrs から復元すると同一の span に繋がる（往復確認）。
 			got := extractFromCarrier(context.Background(), attrs, prop)
-			assert.Equal(t, traceID, trace.SpanContextFromContext(got).TraceID())
+			assert.Equal(t, sc.WithRemote(true), trace.SpanContextFromContext(got))
 		})
 	})
 
@@ -194,58 +178,6 @@ func testSampledSpanContext(remote bool) trace.SpanContext {
 		SpanID:     trace.SpanID{1, 35, 69, 103, 137, 171, 205, 239},
 		TraceFlags: trace.FlagsSampled,
 		Remote:     remote,
-	})
-}
-
-func Test_mapCarrier_Get(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("保持しているキーの値を返す", func(t *testing.T) {
-			t.Parallel()
-
-			c := mapCarrier{"traceparent": "v1", "tracestate": "v2"}
-
-			assert.Equal(t, "v1", c.Get("traceparent"))
-			assert.Equal(t, "v2", c.Get("tracestate"))
-		})
-
-		t.Run("未登録のキーは空文字を返す", func(t *testing.T) {
-			t.Parallel()
-
-			assert.Empty(t, mapCarrier{}.Get("traceparent"))
-		})
-	})
-}
-
-func Test_mapCarrier_Set(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("キーと値を書き込む", func(t *testing.T) {
-			t.Parallel()
-
-			c := mapCarrier{}
-
-			c.Set("traceparent", "v1")
-
-			assert.Equal(t, "v1", c.Get("traceparent"))
-		})
-
-		t.Run("同じキーへの再設定は値を上書きする", func(t *testing.T) {
-			t.Parallel()
-
-			c := mapCarrier{"traceparent": "v1"}
-
-			c.Set("traceparent", "v2")
-
-			assert.Equal(t, "v2", c.Get("traceparent"))
-			assert.Len(t, c.Keys(), 1)
-		})
 	})
 }
 

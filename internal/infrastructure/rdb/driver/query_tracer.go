@@ -63,7 +63,7 @@ func NewQueryTracer(
 func (t *queryTracer) TraceQueryStart(
 	ctx context.Context, conn *pgx.Conn, data pgx.TraceQueryStartData,
 ) context.Context {
-	parentSpanID := observability.ExtractTraceContext(ctx).SpanID()
+	parentSpanID := observability.SpanIDFromContext(ctx)
 	ctx = t.Tracer.TraceQueryStart(ctx, conn, data)
 	return context.WithValue(ctx, queryLogKey{}, queryLogData{
 		sql:          data.SQL,

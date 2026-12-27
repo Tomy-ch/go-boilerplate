@@ -80,7 +80,7 @@ LayerTracer --> ApplicationCode
 |`propagation.go`|サービス跨ぎ / キャリア跨ぎのトレース伝播（`ExtractFromCarrier` / `InjectTraceContextToCarrier`）|
 |`TracerFactory`|レイヤー別トレーサ生成|
 |`LayerTracer`|レイヤー別 span 生成（span のみ。ログ行自体は出力しない）|
-|`helper.go`|span / trace helper, ShouldLogWithSpan, BuildSpanName|
+|`helper.go`|Context の span から ID を読む（`SpanIDFromContext` / `NewTraceExtractor`）|
 |`caller.go`|呼び出し元関数名取得|
 |`test_kit.go`|テスト用 tracer|
 |`testkit/`|出力したメトリクスとログレコードを全体で比べるための記録器（[README](testkit/README.md)）|
@@ -179,7 +179,7 @@ infra 実装を直接組み立てる CLI 経路のために存在し、`otel` �
 主な機能
 
 - span生成
-- traceID / spanID を span context 経由で公開（`TraceContext` 参照）
+- 開始した span は、返す Context が持つ（`SpanIDFromContext` 参照）
 - span名の自動生成
 
 #### Start
@@ -196,19 +196,6 @@ span名は `layer.package.function` のルールで自動生成されます。
 - `usecase.user.CreateUser`
 - `controller.user.GetUsers`
 - `infrastructure.user.FindByID`
-
-#### StartWithSuffix
-
-span名に追加の接尾辞を付与して span を開始します。
-
-```go
-ctx, end := tracer.StartWithSuffix(ctx, "detail")
-defer end()
-```
-
-生成される span名: `usecase.user.CreateUser.detail`
-
-同一関数内で複数の span を区別したい場合に使用します。
 
 ### 4. Span Helper (RunWithSpan)
 
@@ -234,35 +221,22 @@ ctx, result, err := observability.RunWithSpan(
 - span開始
 - span終了（`defer` による）
 
-### 5. ShouldLogWithSpan
+### 5. SpanIDFromContext
 
-o11yモードが有効かつ、現在の Context に有効な Span が存在するかを判定します。
-
-```go
-if observability.ShouldLogWithSpan(ctx, obsCfg) {
-    // span 前提のログ出力
-}
-```
-
-`config.ObservabilityConfig` の `Enabled()` と、Context 内の Span の有効性を組み合わせて判定します。
-
-### 6. BuildSpanName
-
-レイヤー名・パッケージ名・関数名からスパン名を構築するヘルパーです。
+Context が持つ span の ID を 16 進表記で返します。有効な span が無ければ空文字を返します。記録されない span でも、有効なら ID を返します。
 
 ```go
-name := observability.BuildSpanName("usecase", "user", "CreateUser")
-// => "usecase.user.CreateUser"
+parentSpanID := observability.SpanIDFromContext(ctx)
 ```
 
-### 7. ErrorType
+### 6. ErrorType
 
 エラーについて計装が `error.type` 属性に記録する値を返します。OTel を import できないパッケージのためのものです。
 
 ## Span / ログ相関
 
 `LayerTracer` は **span のみを生成**し、ログ行自体は出力しません。各 span は
-`trace_id` / `span_id` / `parent_span_id`（`TraceContext` から取得可能）を保持し、span 名は
+`trace_id` / `span_id` / `parent_span_id` を保持し、span 名は
 `layer.package.function` を表します。
 
 ログ ↔ トレース相関は `otelzap` の `LogCore`（§1.2）が担います。`LogsEnabled()` のとき、
@@ -272,55 +246,6 @@ name := observability.BuildSpanName("usecase", "user", "CreateUser")
 各ログ行の `trace_id` / `span_id` は `NewTraceExtractor(obsCfg)` が返す `logging.TraceExtractor`
 クロージャ由来で、これを DI が `Logger` へ注入します。有効・無効の判定はこのクロージャ 1 箇所に
 閉じており、呼び出し側が trace フィールドの付与を決めることはありません。
-
-## TraceContext
-
-TraceContext は span の識別情報を保持します。
-
-```go
-type TraceContext struct {
-    traceID
-    spanID
-    parentSpanID
-}
-```
-
-取得
-
-```go
-tc := observability.ExtractTraceContext(ctx)
-```
-
-利用例
-
-```go
-tc.TraceID()
-tc.SpanID()
-tc.ParentSpanID()
-```
-
-## Span Helper
-
-### StartSpanWithParent
-
-親 span を引き継いだ子 span を生成します。
-
-```go
-tc, ctx, end := observability.StartSpanWithParent(
-    ctx,
-    tracer,
-    "usecase.user.CreateUser",
-)
-defer end()
-```
-
-返却値
-
-|値|説明|
-|---|---|
-|TraceContext|trace/span 情報|
-|context|child context|
-|func()|span終了|
 
 ## Caller Helper
 
@@ -369,7 +294,7 @@ ctx, cleanup := observability.NewStubSpanContext(t)
 defer cleanup()
 ```
 
-実際の `sdktrace.TracerProvider` を使用して有効な span を生成するため、`ShouldLogWithSpan` のテスト等で利用できます。
+実際の `sdktrace.TracerProvider` を使用して有効な span を生成するため、`SpanIDFromContext` のように Context から span を読むコードのテストで利用できます。
 
 ### メトリクス / トランスポートのテストヘルパ
 
