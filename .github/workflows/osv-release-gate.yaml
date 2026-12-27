@@ -84,6 +84,7 @@ jobs:
             api.npmjs.org
             api.osv.dev
             npm.jsr.io
+            endevco.github.io
             api.deps.dev
             osv-vulnerabilities.storage.googleapis.com
 
