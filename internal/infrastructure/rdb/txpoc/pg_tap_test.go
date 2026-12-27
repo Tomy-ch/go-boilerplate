@@ -60,31 +60,33 @@ type PGTap struct {
 	txSeq      int
 	opSeq      int
 	forwarding int
+	copyEnds   int
 	gate       *PGCopyGate
 	closed     bool
 	stopped    chan struct{}
 }
 
 // PGCopyGate は、最初の COPY データを DB へ送った所で通信を止め、Forwarded を閉じます。Release を閉じると続きます。
-// Resumed は、続きのデータを DB へ送り始めるときに閉じます。止めている間に接続が切れれば、閉じません。
 // DB が COPY を断ったときは止めず、Forwarded も閉じません。
 type PGCopyGate struct {
 	Forwarded chan struct{}
 	Release   chan struct{}
-	Resumed   chan struct{}
 }
 
 // PGTapMark は、Since で数え始める位置です。
 type PGTapMark struct {
 	events     int
 	roundTrips int
+	copyEnds   int
 }
 
 // PGWindow は、ある位置からの出来事と、往復の数です。Unsettled は、COPY のデータを送れたかが決まらないうちに数えたことを表します。
+// CopyEnds は、クライアントの「COPY のデータはこれで終わり」の知らせを、DB へ送ろうとした数です。
 type PGWindow struct {
 	Unsettled  bool
 	Events     []pgverify.Event
 	RoundTrips int
+	CopyEnds   int
 }
 
 type tapOp struct {
@@ -183,7 +185,7 @@ func (p *PGTap) HoldCopy() (*PGCopyGate, error) {
 	if p.gate != nil {
 		return nil, errCopyHeld
 	}
-	p.gate = &PGCopyGate{Forwarded: make(chan struct{}), Release: make(chan struct{}), Resumed: make(chan struct{})}
+	p.gate = &PGCopyGate{Forwarded: make(chan struct{}), Release: make(chan struct{})}
 	return p.gate, nil
 }
 
@@ -191,7 +193,7 @@ func (p *PGTap) HoldCopy() (*PGCopyGate, error) {
 func (p *PGTap) Mark() PGTapMark {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return PGTapMark{events: len(p.events), roundTrips: p.roundTrips}
+	return PGTapMark{events: len(p.events), roundTrips: p.roundTrips, copyEnds: p.copyEnds}
 }
 
 // Since は、m より後の出来事を、すべての番号を現れた順に 1 から振り直して返します。
@@ -211,7 +213,10 @@ func (p *PGTap) Since(m PGTapMark) PGWindow {
 		e.TxSeq = renumber(txs, e.TxSeq, len(txs))
 		e.ConnSeq = renumber(conns, e.ConnSeq, len(conns)+1)
 	}
-	return PGWindow{Unsettled: p.forwarding > 0, Events: events, RoundTrips: p.roundTrips - m.roundTrips}
+	return PGWindow{
+		Unsettled: p.forwarding > 0, Events: events,
+		RoundTrips: p.roundTrips - m.roundTrips, CopyEnds: p.copyEnds - m.copyEnds,
+	}
 }
 
 func (p *PGTap) isForwarding() bool {
@@ -346,11 +351,8 @@ func (c *tapConn) readClient(messages chan<- tapMessage) {
 func (c *tapConn) clientToServer(messages <-chan tapMessage) {
 	var held *PGCopyGate
 	for m := range messages {
-		if held != nil {
-			if !c.wait(held.Release) {
-				return
-			}
-			close(held.Resumed)
+		if held != nil && !c.wait(held.Release) {
+			return
 		}
 		if m.typ == 'Q' {
 			c.discardCopyReply()
@@ -373,6 +375,9 @@ func (c *tapConn) clientToServer(messages <-chan tapMessage) {
 // forward は、m を DB へ送ります。COPY のデータを送っている間に届いた応答の終わりは、転送を残してから処理します。
 // 先に処理すると、どの文の転送だったかが失われます。
 func (c *tapConn) forward(m tapMessage) error {
+	if m.typ == 'c' {
+		c.tap.countCopyEnd()
+	}
 	if m.typ != 'd' {
 		_, err := c.server.Write(m.raw)
 		return err
@@ -381,6 +386,12 @@ func (c *tapConn) forward(m tapMessage) error {
 	_, err := c.server.Write(m.raw)
 	c.settleForwarding(err == nil)
 	return err
+}
+
+func (p *PGTap) countCopyEnd() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.copyEnds++
 }
 
 func (c *tapConn) setForwarding() {

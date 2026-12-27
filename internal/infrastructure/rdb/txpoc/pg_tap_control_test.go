@@ -75,15 +75,6 @@ func awaitDone(t *testing.T, done <-chan error) error {
 	}
 }
 
-func isClosed(ch <-chan struct{}) bool {
-	select {
-	case <-ch:
-		return true
-	default:
-		return false
-	}
-}
-
 func TestPgPoCTap(t *testing.T) {
 	t.Parallel()
 
@@ -137,12 +128,14 @@ func TestPgPoCTap(t *testing.T) {
 			done := make(chan error, 1)
 			go func() { done <- copyProbe(ctx, conn, [][]any{{3, 30}, {4, 40}}) }()
 			awaitCopy(t, gate, done)
-			assert.NotContains(t, eventKinds(env.tap.Since(mark)), "copyDone")
+			w := env.tap.Since(mark)
+			assert.NotContains(t, eventKinds(w), "copyDone")
+			assert.Zero(t, w.CopyEnds)
 			close(gate.Release)
 			require.NoError(t, awaitDone(t, done))
-			assert.True(t, isClosed(gate.Resumed))
 
-			w := env.tap.Since(mark)
+			w = env.tap.Since(mark)
+			assert.Equal(t, 1, w.CopyEnds)
 			kinds := eventKinds(w)
 			require.GreaterOrEqual(t, len(kinds), 3)
 			assert.Equal(t, []string{"copyAccepted", "copyData", "copyDone"}, kinds[len(kinds)-3:])
@@ -264,7 +257,11 @@ func TestPgPoCTap(t *testing.T) {
 			assert.NotContains(t, eventKinds(env.tap.Since(mark)), "copyData")
 			var n int
 			require.NoError(t, conn.QueryRowContext(ctx, "SELECT 1").Scan(&n))
-			assert.False(t, isClosed(gate.Forwarded), "断られた COPY のデータを、受け入れたものとして止めた")
+			select {
+			case <-gate.Forwarded:
+				assert.Fail(t, "断られた COPY のデータを、受け入れたものとして止めた")
+			default:
+			}
 		})
 
 		t.Run("止めている間にクライアントが切れると、DB との接続も切り、COPY は完了しない", func(t *testing.T) {
@@ -287,9 +284,9 @@ func TestPgPoCTap(t *testing.T) {
 			cancel()
 			require.Error(t, awaitDone(t, done))
 			require.Eventually(t, func() bool { return env.tap.Conns() == 0 }, copyWait, copyPoll)
-			close(gate.Release)
-			assert.False(t, isClosed(gate.Resumed))
-			assert.NotContains(t, eventKinds(env.tap.Since(mark)), "copyDone")
+			w := env.tap.Since(mark)
+			assert.Zero(t, w.CopyEnds)
+			assert.NotContains(t, eventKinds(w), "copyDone")
 		})
 
 		t.Run("止めたまま観測器を閉じても、待ち続けない", func(t *testing.T) {
