@@ -73,13 +73,13 @@ recorded in
 
 ## Errors carry fixed items only
 
-The text of an SDK error holds what the service or the SDK wrote. `SafeError(err)` replaces it with these
-items, and leaves `errors.Is` and `errors.As` to the original:
+`SafeError(err)` replaces the text of an SDK error with these items, and leaves
+`errors.Is` and `errors.As` to the original:
 
 - service and operation, HTTP status, error code, request ID
-- the stage that failed, the number of attempts, and the kind of the transport failure
+- the stage that failed, the number of attempts when all of them were used, and the kind of the transport failure
 
-The error code and the request ID are shown only when they have the shape of one (`SafeToken`). The
+The error code and the request ID are shown only when they have the shape of one (`SafeToken`), and as `invalid` otherwise. The
 description that the service returned is not shown; look it up on the AWS side with the request ID.
 
 Every adapter passes the errors of the SDK through `SafeError` where it normalizes them.

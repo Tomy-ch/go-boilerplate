@@ -133,7 +133,6 @@ func IsConditionalCheckFailed(err error) bool {
 
 // Normalize は、SDK の失敗を apperror sentinel へ正規化します。context の取り消しは ErrCanceled、
 // それ以外は ErrUnavailable です。条件式の不成立は呼び出し側が IsConditionalCheckFailed で先に判定します。
-// 文は awsclient.SafeError を通します。
 func Normalize(err error, op string) error {
 	if xerrors.Is(err, context.Canceled) || xerrors.Is(err, context.DeadlineExceeded) {
 		return xerrors.Wrap(apperror.ErrCanceled, op+": "+awsclient.SafeError(err).Error())

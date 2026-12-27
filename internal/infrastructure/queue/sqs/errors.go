@@ -9,7 +9,7 @@ import (
 )
 
 // normalizeError は、SQS/AWS のエラーを apperror センチネルへ正規化します。
-// broker 由来のエラーは一時的（リトライ可能）とみなし ErrUnavailable に寄せます。文は awsclient.SafeError を通します。
+// broker 由来のエラーは一時的（リトライ可能）とみなし ErrUnavailable に寄せます。
 func normalizeError(err error) error {
 	if err == nil {
 		return nil

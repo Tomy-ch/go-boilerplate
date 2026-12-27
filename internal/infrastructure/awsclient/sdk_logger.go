@@ -20,7 +20,7 @@ func newSDKLogger(w io.Writer) sdkLogger {
 	return sdkLogger{inner: logging.NewStandardLogger(w)}
 }
 
-// Logf は、警告の書式だけを書きます。値には相手が送った文字が入るため書きません。debug は、要求と応答の中身を含むため書きません。
+// Logf は、警告の書式だけを書きます。埋め込む値と debug は書きません。
 func (l sdkLogger) Logf(classification logging.Classification, format string, _ ...any) {
 	if classification != logging.Warn {
 		return

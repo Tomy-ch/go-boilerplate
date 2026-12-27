@@ -3,7 +3,6 @@ package awsclient
 import (
 	"context"
 	"fmt"
-	"net"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +10,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/aws/retry"
 	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
+	awshttp "github.com/aws/aws-sdk-go-v2/aws/transport/http"
 	"github.com/aws/aws-sdk-go-v2/service/sqs"
 	"github.com/aws/smithy-go"
 	smithyhttp "github.com/aws/smithy-go/transport/http"
@@ -23,6 +23,11 @@ import (
 )
 
 const peerText = "responsemark"
+
+// statusOnlyError は、応答を持たず、状態だけを返すエラーです。
+type statusOnlyError struct{ error }
+
+func (e *statusOnlyError) HTTPStatusCode() int { return 403 }
 
 // receiveOnce は、endpoint から 1 回受信し、SDK のエラーをそのまま返します。outbound が nil なら SDK 既定の client を使います。
 func receiveOnce(t *testing.T, endpoint string, outbound aws.HTTPClient) error {
@@ -66,15 +71,44 @@ func TestSafeError(t *testing.T) {
 			assert.Equal(t, peerText, api.ErrorMessage())
 		})
 
+		t.Run("種類の分からないエラーは、型の名前だけにする", func(t *testing.T) {
+			t.Parallel()
+
+			got := SafeError(xerrors.New(peerText)).Error()
+
+			assert.True(t, strings.HasPrefix(got, "unrecognized error ("), got)
+			assert.NotContains(t, got, peerText)
+		})
+
+		t.Run("資格情報を得られなかった呼び出しは、段階を credentials にする", func(t *testing.T) {
+			t.Parallel()
+
+			client := sqs.New(sqs.Options{
+				Region:       "us-east-1",
+				BaseEndpoint: aws.String("http://127.0.0.1:1"),
+				HTTPClient:   otelhttpclient.NewDisabledOutboundHTTPClient(true),
+				Credentials: aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) {
+					return aws.Credentials{}, xerrors.New(peerText)
+				}),
+			})
+			_, err := client.ReceiveMessage(t.Context(), &sqs.ReceiveMessageInput{QueueUrl: aws.String("http://127.0.0.1:1/queue")})
+			require.ErrorContains(t, err, peerText)
+
+			got := SafeError(err).Error()
+
+			assert.True(t, strings.HasPrefix(got, "SQS ReceiveMessage: credentials, "), got)
+			assert.NotContains(t, got, peerText)
+		})
+
 		t.Run("nil は nil のまま返す", func(t *testing.T) {
 			t.Parallel()
 
-			assert.NoError(t, SafeError(nil))
+			require.NoError(t, SafeError(nil))
 		})
 	})
 }
 
-func TestSafeErrorKeepsRetryAttempts(t *testing.T) {
+func TestOutboundClientKeepsRetryAttempts(t *testing.T) {
 	t.Parallel()
 
 	attempts := func(t *testing.T, response string, outbound aws.HTTPClient) int {
@@ -121,14 +155,9 @@ func TestSafeErrorKeepsRetryAttempts(t *testing.T) {
 		t.Run("接続を断られた送信は、どちらの client も上限まで試す", func(t *testing.T) {
 			t.Parallel()
 
-			listener, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
-			require.NoError(t, err)
-			endpoint := "http://" + listener.Addr().String()
-			require.NoError(t, listener.Close())
-
 			for _, outbound := range []aws.HTTPClient{nil, otelhttpclient.NewDisabledOutboundHTTPClient(true)} {
 				var exhausted *retry.MaxAttemptsError
-				require.True(t, xerrors.As(receiveOnce(t, endpoint, outbound), &exhausted))
+				require.True(t, xerrors.As(receiveOnce(t, "http://127.0.0.1:1", outbound), &exhausted))
 				assert.Equal(t, retry.DefaultMaxAttempts, exhausted.Attempt)
 			}
 		})
@@ -182,6 +211,16 @@ func Test_operationText(t *testing.T) {
 			assert.Equal(t, "S3 PutObject: credentials: STS AssumeRole: code AccessDenied", operationText(err))
 		})
 
+		t.Run("上限まで試した呼び出しは、内側の操作の前に回数を残す", func(t *testing.T) {
+			t.Parallel()
+
+			err := &smithy.OperationError{ServiceID: "S3", OperationName: "PutObject", Err: &retry.MaxAttemptsError{
+				Attempt: 3, Err: &smithy.OperationError{ServiceID: "STS", OperationName: "AssumeRole", Err: apiError()},
+			}}
+
+			assert.Equal(t, "S3 PutObject: attempts 3, credentials: STS AssumeRole: code AccessDenied", operationText(err))
+		})
+
 		t.Run("操作の名前が無いエラーは、失敗の項目だけにする", func(t *testing.T) {
 			t.Parallel()
 
@@ -212,6 +251,19 @@ func Test_failureText(t *testing.T) {
 	})
 }
 
+func Test_attemptsText(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("試した回数を文にする", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, "attempts 3", attemptsText(&retry.MaxAttemptsError{Attempt: 3}))
+		})
+	})
+}
+
 func Test_responseDetails(t *testing.T) {
 	t.Parallel()
 
@@ -224,6 +276,17 @@ func Test_responseDetails(t *testing.T) {
 			assert.Equal(t, []string{"code invalid"}, responseDetails(&smithy.GenericAPIError{Code: peerText + " text"}))
 		})
 
+		t.Run("形の合わない request ID は invalid にし、無ければ項目を省く", func(t *testing.T) {
+			t.Parallel()
+
+			identified := func(id string) error {
+				return &awshttp.ResponseError{ResponseError: &smithyhttp.ResponseError{Err: context.Canceled}, RequestID: id}
+			}
+
+			assert.Equal(t, []string{"request id invalid"}, responseDetails(identified(peerText+" text")))
+			assert.Empty(t, responseDetails(identified("")))
+		})
+
 		t.Run("応答から分かる項目が無ければ空", func(t *testing.T) {
 			t.Parallel()
 
@@ -232,31 +295,34 @@ func Test_responseDetails(t *testing.T) {
 	})
 }
 
-func Test_hasStatus(t *testing.T) {
+func Test_statusCode(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("応答の無いエラーは false", func(t *testing.T) {
+		t.Run("応答の無いエラーは 0", func(t *testing.T) {
 			t.Parallel()
 
-			assert.False(t, hasStatus(&smithyhttp.ResponseError{}))
-			assert.False(t, hasStatus(&smithyhttp.ResponseError{Response: &smithyhttp.Response{}}))
+			assert.Zero(t, statusCode(&smithyhttp.ResponseError{Err: context.Canceled}))
+			assert.Zero(t, statusCode(&smithyhttp.ResponseError{Response: &smithyhttp.Response{}, Err: context.Canceled}))
+			assert.Zero(t, statusCode(context.Canceled))
 		})
 
-		t.Run("SDK が送信の失敗に付ける空の応答は false、受け取った応答は true", func(t *testing.T) {
+		t.Run("SDK が送信の失敗に付ける空の応答は 0、受け取った応答はその状態", func(t *testing.T) {
 			t.Parallel()
 
 			outbound := otelhttpclient.NewDisabledOutboundHTTPClient(true)
-			var unsent, answered *smithyhttp.ResponseError
-			require.True(t, xerrors.As(receiveOnce(t, awskit.NewServer(t, "").URL, outbound), &unsent))
-			require.True(t, xerrors.As(
-				receiveOnce(t, awskit.NewServer(t, awskit.ErrorResponse(awskit.JSONErrorBody)).URL, outbound), &answered,
-			))
+			answered := awskit.NewServer(t, awskit.ErrorResponse(awskit.JSONErrorBody))
 
-			assert.False(t, hasStatus(unsent))
-			assert.True(t, hasStatus(answered))
+			assert.Zero(t, statusCode(receiveOnce(t, awskit.NewServer(t, "").URL, outbound)))
+			assert.Equal(t, 403, statusCode(receiveOnce(t, answered.URL, outbound)))
+		})
+
+		t.Run("状態だけを持つエラーからも取り出す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, 403, statusCode(xerrors.Wrap(&statusOnlyError{error: context.Canceled}, "retrieve")))
 		})
 	})
 }
@@ -284,12 +350,21 @@ func Test_failureStage(t *testing.T) {
 			check("", cause)
 		})
 
-		t.Run("資格情報を得られなかったエラーは credentials にする", func(t *testing.T) {
+		t.Run("SDK が付ける文の先頭から、上限まで試した後でも段階を選ぶ", func(t *testing.T) {
 			t.Parallel()
 
-			stage, _ := failureStage(xerrors.New(identityPrefix + peerText))
+			check := func(want, text string) {
+				cause := xerrors.New(text + peerText)
+				stage, _ := failureStage(cause)
+				assert.Equal(t, want, stage)
+				stage, got := failureStage(&retry.MaxAttemptsError{Attempt: 3, Err: cause})
+				assert.Equal(t, want, stage)
+				assert.Equal(t, cause, got)
+			}
 
-			assert.Equal(t, "credentials", stage)
+			check("credentials", "get identity: ")
+			check("request signing", "sign request: ")
+			check("", "")
 		})
 	})
 }
