@@ -19,13 +19,17 @@ const (
 // circuitPhase は、サーキットブレーカの状態です。
 type circuitPhase int
 
+// probeBatch は、Half-open で試す 1 回分の受信です。
+type probeBatch struct {
+	remaining int // 結果をまだ記録していない件数（circuit.mu で保護する）
+}
+
 // circuit は、下流失敗継続時に intake を止める 3 状態サーキットブレーカです。
-// 信号は handler の Retryable 連続失敗と poll エラー（onFailure）。成功と Permanent は onSuccess。
 type circuit struct {
 	mu sync.Mutex
 
 	phase       circuitPhase
-	probing     bool // Half-open で probe バッチを投入済み（結果待ち）なら true
+	probe       *probeBatch // 結果待ちの試行。無ければ nil
 	failures    int
 	threshold   int // 0 以下でサーキット無効
 	openCount   int
@@ -52,77 +56,104 @@ func (c *circuit) cooldown() time.Duration {
 	return c.curCooldown
 }
 
-// toHalfOpen は、Open から Half-open へ遷移します（cooldown 経過後に poll loop が呼ぶ）。
-// 新しい Half-open エピソードなので probing は未投入（false）へ戻します。
+// toHalfOpen は、Open から Half-open へ遷移します（cooldown の経過は確かめません）。
 func (c *circuit) toHalfOpen() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.phase == phaseOpen {
 		c.phase = phaseHalfOpen
-		c.probing = false
 	}
 }
 
-// abortProbe は、Half-open の probe バッチが空振り（0 件受信）だったとき probing を解除します。
-// probe が in-flight にならないと結果（onSuccess/onFailure）が出ず slotFreed も鳴らないため、
-// これを解除しないと poll loop が次周の acquire で永久停止する。解除後は次周で再 probe できる。
-func (c *circuit) abortProbe() {
+// beginProbe は、Half-open で結果待ちの試行が無ければ、新しい試行を始めて返します。それ以外は nil を返します。
+func (c *circuit) beginProbe() *probeBatch {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.phase == phaseHalfOpen {
-		c.probing = false
+	if c.phase != phaseHalfOpen || c.probe != nil {
+		return nil
 	}
+	c.probe = &probeBatch{}
+	return c.probe
 }
 
-// tryBeginProbe は、Half-open で probe バッチをまだ投入していなければ probing を確定して true を返します。
-// 既に probing 中（結果待ち）または Half-open でない場合は false を返し、呼び出し側は新規 Receive を止めます。
-// これにより 1 Half-open エピソードで投入する probe は 1 バッチ（総試行数 ≤ CircuitHalfOpenProbe）に限定されます。
-func (c *circuit) tryBeginProbe() bool {
+// probeReceived は、試行 p で届いた件数 n を記録します。n が 0 なら試行を取り消し、次の試行を始められるようにします。
+func (c *circuit) probeReceived(p *probeBatch, n int) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.phase == phaseHalfOpen && !c.probing {
-		c.probing = true
-		return true
+	if p == nil || c.probe != p {
+		return
 	}
-	return false
+	if n == 0 {
+		c.probe = nil
+		return
+	}
+	p.remaining = n
 }
 
-// onSuccess は、処理成功、または Permanent の退避成功・ブローカーへの委任を記録します。Half-open なら Closed へ復帰します。
-func (c *circuit) onSuccess() {
+// onSuccess は、処理成功、または Permanent の退避成功・ブローカーへの委任を記録します。p はメッセージが属する試行で、通常の受信なら nil です。
+// 結果待ちの試行の全件が成功すると Closed へ復帰します。
+func (c *circuit) onSuccess(p *probeBatch) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if p == nil {
+		if c.phase == phaseClosed {
+			c.failures = 0
+		}
+		return
+	}
+	if c.probe != p {
+		return
+	}
+	p.remaining--
+	if p.remaining > 0 {
+		return
+	}
+	c.phase = phaseClosed
+	c.probe = nil
 	c.failures = 0
-	if c.phase == phaseHalfOpen {
-		c.phase = phaseClosed
-		c.probing = false
-		c.openCount = 0
+	c.openCount = 0
+}
+
+// onFailure は、Retryable 失敗または退避の失敗を記録します。p はメッセージが属する試行で、通常の受信なら nil です。
+// Closed で連続失敗が閾値に達するか、結果待ちの試行が 1 件でも失敗すると Open へ遷移します。
+func (c *circuit) onFailure(p *probeBatch) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if p == nil {
+		c.countFailure()
+		return
+	}
+	if c.probe == p {
+		c.trip()
 	}
 }
 
-// onFailure は、Retryable 失敗または poll エラーを記録します。閾値超過 or Half-open 失敗で Open へ遷移します。
-func (c *circuit) onFailure() {
+// onPollFailure は、Receive の失敗を記録します。Half-open なら Open へ遷移し、Closed なら連続失敗に数えます。
+func (c *circuit) onPollFailure() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.threshold <= 0 {
+	if c.phase == phaseHalfOpen {
+		c.trip()
+		return
+	}
+	c.countFailure()
+}
+
+// countFailure は、Closed での連続失敗を数え、閾値に達したら Open へ遷移します（mu ロック下で呼ぶこと）。
+func (c *circuit) countFailure() {
+	if c.threshold <= 0 || c.phase != phaseClosed {
 		return
 	}
 	c.failures++
-	switch c.phase {
-	case phaseHalfOpen:
+	if c.failures >= c.threshold {
 		c.trip()
-	case phaseClosed:
-		if c.failures >= c.threshold {
-			c.trip()
-		}
-	case phaseOpen:
-		// Open 中は Receive しないため通常は到達しない。
 	}
 }
 
 // trip は、Open へ遷移し cooldown を確定します（mu ロック下で呼ぶこと）。
 func (c *circuit) trip() {
 	c.phase = phaseOpen
-	c.probing = false
+	c.probe = nil
 	c.curCooldown = c.backoff.Duration(c.openCount)
 	c.openCount++
 }

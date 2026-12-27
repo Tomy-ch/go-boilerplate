@@ -649,15 +649,16 @@ func engineRunAcquireInterruptedByCancel(t *testing.T) {
 	set.CircuitOpenBackoffMax = time.Hour
 	r := newRun(newTestEngine(t, set, w), w)
 
-	r.cb.onFailure()
+	r.cb.onFailure(nil)
 	require.Equal(t, phaseOpen, r.cb.phaseNow())
 
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 
-	n, ok := r.acquire(ctx)
+	n, probe, ok := r.acquire(ctx)
 
 	assert.Equal(t, 0, n)
+	assert.Nil(t, probe)
 	assert.False(t, ok)
 }
 
