@@ -312,40 +312,49 @@ func (c *tapConn) readClient(messages chan<- tapMessage) {
 func (c *tapConn) clientToServer(messages <-chan tapMessage) {
 	var held *PGCopyGate
 	for m := range messages {
-		typ, msg := m.typ, m.raw
-		if held != nil {
-			if !c.wait(held.Release) {
-				return
-			}
-			held = nil
+		if held != nil && !c.wait(held.Release) {
+			return
 		}
-		if typ == 'Q' {
-			select {
-			case <-c.copyReply:
-			default:
-			}
+		if m.typ == 'Q' {
+			c.discardCopyReply()
 		}
-		var gate *PGCopyGate
-		if typ == 'd' {
-			if gate = c.takeGate(); gate != nil {
-				accepted, alive := c.waitCopyReply()
-				if !alive {
-					return
-				}
-				if !accepted {
-					gate = nil
-				}
-			}
+		gate, alive := c.gateFor(m.typ)
+		if !alive {
+			return
 		}
-		c.observeClient(typ, msg[messageHeaderLen:])
-		if _, err := c.server.Write(msg); err != nil {
+		c.observeClient(m.typ, m.raw[messageHeaderLen:])
+		if _, err := c.server.Write(m.raw); err != nil {
 			return
 		}
 		if gate != nil {
 			close(gate.Forwarded)
-			held = gate
 		}
+		held = gate
 	}
+}
+
+func (c *tapConn) discardCopyReply() {
+	select {
+	case <-c.copyReply:
+	default:
+	}
+}
+
+// gateFor は、typ が COPY のデータで、止める頼みがあり、DB が COPY を受け入れたときだけ、その頼みを返します。
+// 2 つ目の戻り値は、待つ間に接続が終わると false です。
+func (c *tapConn) gateFor(typ byte) (*PGCopyGate, bool) {
+	if typ != 'd' {
+		return nil, true
+	}
+	gate := c.takeGate()
+	if gate == nil {
+		return nil, true
+	}
+	accepted, alive := c.waitCopyReply()
+	if !accepted {
+		return nil, alive
+	}
+	return gate, alive
 }
 
 func (c *tapConn) wait(ch <-chan struct{}) bool {

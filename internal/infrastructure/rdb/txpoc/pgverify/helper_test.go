@@ -40,9 +40,9 @@ type memFiles struct {
 
 type missingFS struct{}
 
-func (missingFS) Open(string) (fs.File, error) { return nil, fs.ErrNotExist }
-
 type unreadableFS struct{ fstest.MapFS }
+
+func (missingFS) Open(string) (fs.File, error) { return nil, fs.ErrNotExist }
 
 func (unreadableFS) ReadFile(string) ([]byte, error) { return nil, errFiles }
 

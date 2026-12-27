@@ -27,16 +27,17 @@ type TestLog struct {
 func ParseTestLog(b []byte) TestLog {
 	log := TestLog{tests: map[string]string{}, owners: map[string]string{}, packages: map[string]string{}}
 	for raw := range bytes.Lines(b) {
+		// 出力の項目名は大文字で始まりますが、encoding/json は大文字と小文字を区別せずに読みます。
 		var line struct {
-			Action  string `json:"Action"`
-			Package string `json:"Package"`
-			Test    string `json:"Test"`
+			Action  string `json:"action"`
+			Package string `json:"package"`
+			Test    string `json:"test"`
 		}
 		if err := json.Unmarshal(raw, &line); err != nil {
 			log.broken = true
 			continue
 		}
-		log.add(line.Package, line.Test, line.Action)
+		addTestEvent(&log, line.Package, line.Test, line.Action)
 	}
 	return log
 }
@@ -62,7 +63,7 @@ func (l TestLog) failed() []string {
 	return names
 }
 
-func (l *TestLog) add(pkg, test, action string) {
+func addTestEvent(l *TestLog, pkg, test, action string) {
 	if pkg == "" {
 		return
 	}

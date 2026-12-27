@@ -95,7 +95,7 @@ func TestTestLog_Healthy(t *testing.T) {
 	})
 }
 
-func TestTestLog_add(t *testing.T) {
+func Test_addTestEvent(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
@@ -104,18 +104,18 @@ func TestTestLog_add(t *testing.T) {
 		t.Run("失敗の後に成功が来ても、失敗のままにする", func(t *testing.T) {
 			t.Parallel()
 			log := ParseTestLog(nil)
-			log.add("p", "T", actionFail)
-			log.add("p", "T", actionPass)
+			addTestEvent(&log, "p", "T", actionFail)
+			addTestEvent(&log, "p", "T", actionPass)
 			assert.Equal(t, actionFail, log.tests["T"])
 		})
 
 		t.Run("成功の後にもう一度始まれば、終わるまで成功としない", func(t *testing.T) {
 			t.Parallel()
 			log := ParseTestLog(nil)
-			log.add("p", "T", actionPass)
-			log.add("p", "T", actionRun)
-			log.add("p", "", actionPass)
-			log.add("p", "", actionStart)
+			addTestEvent(&log, "p", "T", actionPass)
+			addTestEvent(&log, "p", "T", actionRun)
+			addTestEvent(&log, "p", "", actionPass)
+			addTestEvent(&log, "p", "", actionStart)
 			assert.Empty(t, log.tests["T"])
 			assert.False(t, log.Healthy())
 		})
@@ -123,15 +123,15 @@ func TestTestLog_add(t *testing.T) {
 		t.Run("成功と失敗のほかの行は、結果を変えない", func(t *testing.T) {
 			t.Parallel()
 			log := ParseTestLog(nil)
-			log.add("p", "T", actionPass)
-			log.add("p", "T", "output")
+			addTestEvent(&log, "p", "T", actionPass)
+			addTestEvent(&log, "p", "T", "output")
 			assert.Equal(t, actionPass, log.tests["T"])
 		})
 
 		t.Run("パッケージの無い行は無視する", func(t *testing.T) {
 			t.Parallel()
 			log := ParseTestLog(nil)
-			log.add("", "T", actionPass)
+			addTestEvent(&log, "", "T", actionPass)
 			assert.Empty(t, log.tests)
 			assert.Empty(t, log.packages)
 		})
