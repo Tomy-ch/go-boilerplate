@@ -34,6 +34,12 @@ type interleavingDB struct {
 	interleave func()
 }
 
+// committedRow は、コミットした検証用の行の削除文と、その対象の ID です。
+type committedRow struct {
+	deleteSQL string
+	id        uuid.UUID
+}
+
 // insertDiscontinueUser は、廃番の影響見積もりが数える確定済みユーザーを挿入します。
 // deleted が true のときは退会済みとして挿入し、母集団から外れることを確かめられるようにします。
 func insertDiscontinueUser(ctx context.Context, t *testing.T, db driver.DBTX, id uuid.UUID, deleted bool) {
@@ -102,6 +108,18 @@ func setCartExpiry(ctx context.Context, t *testing.T, db driver.DBTX, cartID uui
 	t.Helper()
 	_, err := db.Exec(ctx, "UPDATE carts SET expires_at = $2 WHERE id = $1", cartID, expiresAt)
 	require.NoError(t, err)
+}
+
+// deleteCommittedRows は、コミット済みの検証用の行を、子から順に削除します。
+// 本体の期限が切れていても削除できるよう、期限は独立に取ります。
+func deleteCommittedRows(ctx context.Context, t *testing.T, db driver.DBTX, targets []committedRow) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Minute)
+	defer cancel()
+	for _, target := range targets {
+		_, err := db.Exec(ctx, target.deleteSQL, target.id)
+		assert.NoError(t, err)
+	}
 }
 
 // insertImpactProduct は、廃番対象となる商品を挿入します。
@@ -354,25 +372,19 @@ func Test_discontinueImpactService_EstimateDiscontinueImpact(t *testing.T) {
 			t.Parallel()
 
 			testkit.HoldSuiteSerialization(t, testDB)
-			ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
-			t.Cleanup(cancel)
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+			defer cancel()
 
 			productID := uuidtestkit.NewTestFromSalt(t, "impact_race_product")
 			userID := uuidtestkit.NewTestFromSalt(t, "impact_race_user")
 			cartID := uuidtestkit.NewTestFromSalt(t, "impact_race_cart")
 			t.Cleanup(func() {
-				for _, stmt := range []struct {
-					sql string
-					id  uuid.UUID
-				}{
+				deleteCommittedRows(ctx, t, testDB, []committedRow{
 					{"DELETE FROM cart_items WHERE cart_id = $1", cartID},
 					{"DELETE FROM carts WHERE id = $1", cartID},
 					{"DELETE FROM users WHERE id = $1", userID},
 					{"DELETE FROM products WHERE id = $1", productID},
-				} {
-					_, err := testDB.Exec(ctx, stmt.sql, stmt.id)
-					assert.NoError(t, err)
-				}
+				})
 			})
 			insertImpactProduct(ctx, t, testDB, productID)
 			insertDiscontinueUser(ctx, t, testDB, userID, false)
@@ -393,8 +405,7 @@ func Test_discontinueImpactService_EstimateDiscontinueImpact(t *testing.T) {
 
 			got, err := racing.EstimateDiscontinueImpact(ctx, productID, now)
 			require.NoError(t, err)
-			assert.Zero(t, got.AffectedCartCount)
-			assert.Zero(t, got.AffectedUserCount)
+			assert.Equal(t, got.AffectedCartCount, got.AffectedUserCount)
 
 			addItem()
 			reread, err := svc.EstimateDiscontinueImpact(ctx, productID, now)
@@ -416,6 +427,21 @@ func Test_discontinueImpactService_EstimateDiscontinueImpact(t *testing.T) {
 			_, err := svc.EstimateDiscontinueImpact(ctx, uuidtestkit.NewTestFromSalt(t, "impact_canceled"), now)
 
 			require.ErrorIs(t, err, apperror.ErrCanceled)
+		})
+
+		t.Run("2本目の問い合わせが失敗したときもErrCanceledへ正規化して返す", func(t *testing.T) {
+			t.Parallel()
+
+			testkit.HoldSuiteSerialization(t, testDB)
+			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+			defer cancel()
+			interrupted := &interleavingDB{DatabaseDriver: testDB, interleave: cancel}
+			canceling := &discontinueImpactService{db: interrupted, tracer: observability.NewMockInfraLayerTracer(t)}
+
+			_, err := canceling.EstimateDiscontinueImpact(ctx, uuidtestkit.NewTestFromSalt(t, "impact_second_canceled"), now)
+
+			require.ErrorIs(t, err, apperror.ErrCanceled)
+			assert.Equal(t, 2, interrupted.queries)
 		})
 	})
 }

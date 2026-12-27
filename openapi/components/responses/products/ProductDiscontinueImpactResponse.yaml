@@ -4,7 +4,7 @@ description: |
   **行をロックしないため、返した瞬間から古くなります。** 実行時の件数がこれと一致する保証はなく、
   実際に何が起きたかは実行の応答が返します。
   affectedCartCount と affectedUserCount が一致しないのは実行時と同じ理由で、ゲストのカートは
-  影響を受けますがクーポンの受給者にはならないためです。
+  影響を受けますがクーポンの受給者にはならないためです。期限切れのカートは、どちらにも数えません。
 required:
   - affectedCartCount
   - affectedUserCount
