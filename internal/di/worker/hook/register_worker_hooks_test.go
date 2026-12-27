@@ -104,6 +104,26 @@ func newTestEngineWith(
 	return eng
 }
 
+// releasedAddr は、いま空いている loopback のアドレスを返す。
+func releasedAddr(t *testing.T) string {
+	t.Helper()
+
+	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	require.NoError(t, ln.Close())
+
+	return ln.Addr().String()
+}
+
+// requireReleased は、addr の待ち受けが閉じられたことを確かめる。
+func requireReleased(t *testing.T, addr string) {
+	t.Helper()
+
+	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", addr)
+	require.NoError(t, err)
+	require.NoError(t, ln.Close())
+}
+
 // captureWorkerHooks は、RegisterWorkerHooks が登録する start / stop 関数を mock 経由で捕捉する。
 func captureWorkerHooks(
 	t *testing.T,
@@ -181,6 +201,21 @@ func TestRegisterWorkerHooks(t *testing.T) {
 
 			assert.Positive(t, observed.FilterMessage("No worker to run").Len())
 		})
+
+		t.Run("停止すると、待ち受けを閉じる", func(t *testing.T) {
+			t.Parallel()
+
+			log, addr := logging.NewTestLogger(t), releasedAddr(t)
+			wc := config.NewWorkerConfig(config.MockConfigForTest(t, func(in *config.Loader) {
+				in.Worker.HealthListenAddr = addr
+			}))
+			start, stop := captureWorkerHooks(t, newTestEngine(t, log), workerengine.NewState(), wc, log, &fakeGrace{})
+
+			require.NoError(t, start(t.Context()))
+			require.NoError(t, stop(t.Context()))
+
+			requireReleased(t, addr)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -221,10 +256,7 @@ func TestRegisterWorkerHooks(t *testing.T) {
 		t.Run("待ち受けた後に停止を求められていれば、受信を始めずに待ち受けを閉じ、その理由を返す", func(t *testing.T) {
 			t.Parallel()
 
-			reserved, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
-			require.NoError(t, err)
-			addr := reserved.Addr().String()
-			require.NoError(t, reserved.Close())
+			addr := releasedAddr(t)
 
 			log := logging.NewTestLogger(t)
 			w := &drainFatalWorker{Fake: testkit.NewFake(), drained: make(chan struct{})}
@@ -235,22 +267,14 @@ func TestRegisterWorkerHooks(t *testing.T) {
 				in.Worker.HealthListenAddr = addr
 			}))
 			grace := &fakeGrace{requested: xerrors.New("stop requested")}
-			start, stop := captureWorkerHooks(t, engine, state, wc, log, grace)
+			start, _ := captureWorkerHooks(t, engine, state, wc, log, grace)
 
 			require.ErrorIs(t, start(t.Context()), grace.requested)
-			require.NoError(t, stop(t.Context()))
+			requireReleased(t, addr)
 
 			assert.Zero(t, w.receives.Load())
 			assert.Equal(t, 1, grace.asked)
 			assert.Empty(t, grace.failures)
-			require.Eventually(t, func() bool {
-				ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", addr)
-				if err != nil {
-					return false
-				}
-
-				return ln.Close() == nil
-			}, 10*time.Second, 10*time.Millisecond)
 		})
 
 		t.Run("drain中のFatalが、CLIの戻り値まで届く", func(t *testing.T) {

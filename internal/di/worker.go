@@ -51,6 +51,12 @@ func RunWorker(cfg *config.Config, grace *stopgrace.Grace) (cliworker.StartFunc,
 		fx.WithLogger(NewFxEventLogger),
 	)
 
+	// fx.Populate は、構築に失敗すると state と logger を nil のまま残す。
+	if err := app.Err(); err != nil {
+		return func(context.Context, string) <-chan error { return failClosedChan(err) },
+			func(context.Context) error { return err }
+	}
+
 	return newWorkerFuncs(app, grace, state, logger)
 }
 
@@ -61,11 +67,6 @@ func newWorkerFuncs(
 	started := false
 
 	start := func(ctx context.Context, name string) <-chan error {
-		// RunJob と同じく、fx.Populate が nil を残す構築失敗を logger 参照より先に返す。
-		if err := app.Err(); err != nil {
-			return failClosedChan(err)
-		}
-
 		l := logger.Named("worker.RunWorker").CallerSkip(callSkip)
 		done := make(chan error, 1)
 		state.Set(name, done)
@@ -90,10 +91,6 @@ func newWorkerFuncs(
 	}
 
 	stop := func(ctx context.Context) error {
-		// start と同じく、構築失敗時は nil の logger を参照せずに構築エラーを返す。
-		if err := app.Err(); err != nil {
-			return err
-		}
 		// 期限切れで戻った後は、Fx の起動の goroutine がまだ動いていることがあり、Stop と競合する。
 		if !started {
 			return nil

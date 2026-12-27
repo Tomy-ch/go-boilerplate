@@ -326,7 +326,11 @@ func TestRunWorkerWith(t *testing.T) {
 			done := make(chan error, 1)
 			var stopped atomic.Bool
 			start := func(context.Context, string) <-chan error { return done }
-			stop := func(context.Context) error { //nolint:unparam // StopFunc シグネチャ準拠のため error を返す
+			grace := stopgrace.New(testGrace)
+			want := grace.Begin()
+			stop := func(ctx context.Context) error { //nolint:unparam // StopFunc シグネチャ準拠のため error を返す
+				deadline, _ := ctx.Deadline()
+				assert.Equal(t, want, deadline)
 				stopped.Store(true)
 				done <- nil // drain 完了で engine が結果を書く
 				return nil
@@ -336,7 +340,7 @@ func TestRunWorkerWith(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel() // SIGTERM 相当
 
-			err := RunWorkerWith(ctx, "w", stopgrace.New(testGrace), provide)
+			err := RunWorkerWith(ctx, "w", grace, provide)
 
 			require.NoError(t, err)
 			assert.True(t, stopped.Load(), "provide 由来の停止処理が呼ばれること")

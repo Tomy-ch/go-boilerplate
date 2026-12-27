@@ -3,6 +3,7 @@ package di
 import (
 	"context"
 	"strconv"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"testing/synctest"
@@ -127,6 +128,17 @@ func TestRunWorker(t *testing.T) {
 			require.ErrorIs(t, <-done, workerengine.ErrUnknownWorker)
 
 			require.NoError(t, stop(context.Background()))
+		})
+
+		//nolint:paralleltest // t.Setenv を使用するため並列化不可
+		t.Run("start: 渡した猶予がすでに始まっていれば、engine を起動せずに nil を返す", func(t *testing.T) {
+			t.Setenv("WORKER_HEALTH_LISTEN_ADDR", "127.0.0.1:0")
+
+			grace := stopgrace.New(time.Minute)
+			start, _ := RunWorker(loadConfig(t), grace)
+			grace.Begin()
+
+			require.NoError(t, <-start(context.Background(), "no-worker"))
 		})
 	})
 
@@ -324,6 +336,32 @@ func Test_newWorkerFuncs(t *testing.T) {
 				require.ErrorIs(t, err, context.DeadlineExceeded)
 				assert.Equal(t, 10*time.Second+grace, elapsed)
 				assert.Len(t, closes, 1)
+			})
+		})
+
+		t.Run("期限が来ても起動が戻らなければ期限切れを返し、続く stop は停止フックを呼ばない", func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				release := make(chan struct{})
+				var stops atomic.Int32
+				app := fx.New(
+					fx.NopLogger,
+					fx.Invoke(func(lc fx.Lifecycle) {
+						lc.Append(fx.StartStopHook(func() {}, func() { stops.Add(1) }))
+						lc.Append(fx.StartHook(func() { <-release }))
+					}),
+				)
+				stopGrace := stopgrace.New(grace)
+				start, stop := newWorkerFuncs(app, stopGrace, workerengine.NewState(), logging.NewTestLogger(t))
+				stopGrace.Begin()
+
+				require.ErrorIs(t, <-start(t.Context(), "w"), context.DeadlineExceeded)
+				require.NoError(t, stop(t.Context()))
+				assert.Zero(t, stops.Load())
+
+				close(release)
+				synctest.Wait()
 			})
 		})
 

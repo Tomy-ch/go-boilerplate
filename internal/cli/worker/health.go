@@ -30,9 +30,11 @@ func NewHealthServer(addr string, ready func() bool, logger logging.Logger) (fun
 		IdleTimeout:       healthIdleTimeout,
 	}
 
+	var ln net.Listener
+
 	start := func(ctx context.Context) error {
-		ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", addr)
-		if err != nil {
+		var err error
+		if ln, err = (&net.ListenConfig{}).Listen(ctx, "tcp", addr); err != nil {
 			return xerrors.Wrap(err, "failed to listen on worker health address "+addr)
 		}
 		go func() {
@@ -45,6 +47,10 @@ func NewHealthServer(addr string, ready func() bool, logger logging.Logger) (fun
 	stop := func(ctx context.Context) {
 		if err := srv.Shutdown(ctx); err != nil {
 			logger.Named("worker.health").Error(ctx, "health server shutdown error", logging.Error(logging.ErrorKey, err))
+		}
+		// Shutdown は、Serve がまだ登録していない listener を閉じない。
+		if ln != nil {
+			_ = ln.Close()
 		}
 	}
 	return start, stop
