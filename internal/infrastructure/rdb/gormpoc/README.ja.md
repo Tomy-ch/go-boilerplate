@@ -50,11 +50,28 @@ CI は `gen/` を空にし、マイグレーションを適用した後に生成
   `SELECT nspname FROM pg_namespace WHERE nspname LIKE 'txpoc\_%'` で一覧し、試験が動いていないことを確かめてから
   手で削除する。
 
+## SQL の監査
+
+SQL の監査（#1831）は、すべての文・失敗・再試行を追えるかを実測します。`txpoc/audit/` に、本番のクエリの tracer を包む
+収集器と、照合器があります。ケースは `TestAuditPoC*` のテストで、それぞれが何を記録すべきかは、実測の前に
+`txpoc/testdata/audit_expectations.json` に固定しています。
+
+- 記録では、呼び出し、文がサーバーに届いた証拠、結果、tx の終わりを別々のイベントにします。クライアントから分からない
+  結果は、失敗ではなく不明と記録します。
+- 届いた証拠は、サーバー自身の文の記録を、試験の接続の通知として受け取ったものです。文と同じ接続を通るため、独立した
+  経路ではありません。書込みは、別の接続で読み直して確かめます。
+- 期待値の一覧に無い文、引数の値、エラー文は、包んだ tracer に渡しません。
+- GORM のロガーは無効のままです。`Scan` は値の入った文をメモリの中で組み立てますが、どこにも出力しません。
+- `libraryFacts` は、pgx v5.13.0 と otelpgx v0.14.0 のいまの動きで、あるべき動きではありません。どちらかの版を変えたら
+  測り直します。
+
+CI は `make go-test-auditpoc-ci`、`make auditpoc-records-verify-ci` の順に実行します。
+
 ## リポジトリの規則の例外
 
 `internal/infrastructure/README.md` と `internal/infrastructure/rdb/README.md` は、データアクセスに sqlc を求めています。
 GORM Gen、Raw SQL、PoC 独自の tx の Manager を許すのは、`gormpoc/`、`txpoc/`、`internal/di/module` の
-`txpoc_*_test.go`、`driver` の測定用の経路（`NewMeasuredDB`）だけです。所有者がこの PoC に限って承認した例外で（#1830）、
+`txpoc_*_test.go`、`driver` の測定用の経路（`NewMeasuredDB`）だけです。所有者がこの PoC に限って承認した例外で（#1830、SQL の監査は #1831）、
 規則そのものは変えていません。Repository や ORM が tx の境界を選ぶこと、GORM の型が Domain 層や Usecase 層に
 届くことは、この例外に含みません。
 

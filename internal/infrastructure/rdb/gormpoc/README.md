@@ -48,12 +48,29 @@ including added and missing files.
   leftovers with `SELECT nspname FROM pg_namespace WHERE nspname LIKE 'txpoc\_%'` and drop them by hand
   after confirming that no test is running.
 
+## SQL audit
+
+The SQL audit (#1831) measures whether every statement, failure and retry can be traced. `txpoc/audit/` holds the
+collector, which wraps the production query tracer, and the verifier. The cases are the `TestAuditPoC*` tests, and
+what each must record is fixed in `txpoc/testdata/audit_expectations.json` before it is measured.
+
+- A record keeps the call, the evidence that the statement reached the server, the result and the end of the
+  transaction as separate events. A result the client cannot know is recorded as unknown, not as a failure.
+- Evidence of arrival is the server's own statement log, received as a notice on the test connection. It shares that
+  connection with the statement, so it is not an independent path; writes are also read back over another connection.
+- Statements outside the expected list, bound values and error text never reach the wrapped tracer.
+- GORM's logger stays silent. `Scan` still builds the statement with its values in memory; nothing emits it.
+- `libraryFacts` states what pgx v5.13.0 and otelpgx v0.14.0 do today, not what they should do. Measure them again when
+  either version changes.
+
+CI runs `make go-test-auditpoc-ci`, then `make auditpoc-records-verify-ci`.
+
 ## Exception to the repository rules
 
 `internal/infrastructure/README.md` and `internal/infrastructure/rdb/README.md` require sqlc for data access.
 GORM Gen, Raw SQL and the PoC's own transaction manager are allowed only in `gormpoc/`, `txpoc/`, the
 `txpoc_*_test.go` files of `internal/di/module` and the measurement path of `driver` (`NewMeasuredDB`).
-The owner approved this exception for the PoC only (#1830); the rules themselves are unchanged. It does not
+The owner approved this exception for the PoC only (#1830, and #1831 for the SQL audit); the rules themselves are unchanged. It does not
 extend to a repository or an ORM choosing a transaction boundary, or to GORM types reaching the Domain or
 Usecase layer.
 
