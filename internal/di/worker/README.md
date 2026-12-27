@@ -59,6 +59,6 @@ fx.Invoke(queuemetrics.RegisterStatsCollector)
 
 - `state.Set` must be called before application startup
 - Hook lifecycle details (skip on `done == nil`, detached run, drain and redelivery) are in [`hook/README.md`](hook/README.md)
-- `ValidateShutdownGrace` fails app startup when `WORKER_DRAIN_TIMEOUT >= APP_SHUTDOWN_TIMEOUT` (drain must finish before the stop grace expires)
+- `ValidateShutdownGrace` fails app startup when `WORKER_DRAIN_TIMEOUT` is zero or negative, or `>= APP_SHUTDOWN_TIMEOUT` (drain must finish before the stop grace expires)
 - The queue-stats collector reports queue depth / DLQ metrics; with no target registered it emits nothing
 - To add workers, add their constructors to `provideWorkers(...)` in `internal/di/module/worker.go` (each must implement `usecase/boundary/worker.Worker`)

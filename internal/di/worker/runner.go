@@ -31,6 +31,9 @@ type EngineIn struct {
 
 // ValidateShutdownGrace は、drain 完了前に停止猶予が尽きないことを起動時に検証します。
 //
+// WORKER_DRAIN_TIMEOUT が 0 以下の場合も失敗します。engine が既定値に読み替えるため、設定した値と
+// 実際の drain が食い違うからです。
+//
 // WORKER_DRAIN_TIMEOUT >= APP_SHUTDOWN_TIMEOUT だと OnStop の drain が停止猶予で打ち切られ、
 // 未完了の in-flight handler と後続の停止処理（DB pool close 等）が競合します。
 // 設定不整合は起動時に失敗させ、運用時の競合を未然に防ぎます。
@@ -38,8 +41,11 @@ func ValidateShutdownGrace(appCfg *config.ApplicationConfig, workerCfg *config.W
 	return validateShutdownGrace(workerCfg.DrainTimeout(), appCfg.ShutdownTimeout())
 }
 
-// validateShutdownGrace は、drain < grace を検証します。
+// validateShutdownGrace は、0 < drain < grace を検証します。
 func validateShutdownGrace(drain, grace time.Duration) error {
+	if drain <= 0 {
+		return xerrors.Wrap(ErrInvalidShutdownGrace, fmt.Sprintf("WORKER_DRAIN_TIMEOUT (%s) must be positive", drain))
+	}
 	if drain >= grace {
 		return xerrors.Wrap(ErrInvalidShutdownGrace, fmt.Sprintf(
 			"WORKER_DRAIN_TIMEOUT (%s) must be shorter than APP_SHUTDOWN_TIMEOUT (%s)", drain, grace,

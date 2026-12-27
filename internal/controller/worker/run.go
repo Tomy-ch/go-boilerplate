@@ -13,9 +13,9 @@ import (
 	"go-boilerplate/pkg/xerrors"
 )
 
-// extendVisibilityFactor は、Extend で延長する可視性を ExtendInterval の何倍にするかの係数です。
+// ExtendVisibilityFactor は、Extend で延長する可視性を ExtendInterval の何倍にするかの係数です。
 // ハートビート周期より長く延長して、tick 間に lease 切れ（早期再配送）が起きないようにします。
-const extendVisibilityFactor = 2
+const ExtendVisibilityFactor = 2
 
 // run は、Engine.Run 1 回ぶんの実行状態です。
 type run struct {
@@ -265,7 +265,7 @@ func (r *run) startHeartbeat(ctx context.Context, m worker.Message) func() {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				if err := r.consumer.Extend(ctx, m, interval*extendVisibilityFactor); err != nil {
+				if err := r.consumer.Extend(ctx, m, interval*ExtendVisibilityFactor); err != nil {
 					if ctx.Err() != nil {
 						return // 停止中の Extend 失敗は握り潰してよい（未 Ack なので再配送される）
 					}

@@ -109,3 +109,11 @@ message id を metric label に入れません。
 poison message は broker の redrive policy に委ねます。避けるべき組み合わせは 1 つだけで、
 URL が空のまま `NewDeadLetter` を配線することです。送出が必ず失敗し、engine は退避に失敗した
 メッセージを Ack しないため、再配送のたびに戻ってきます。
+
+`Config.Validate` は SQS が扱えない値を弾く。配線がクライアントを作る前に呼ぶので、誤った値では起動が
+失敗する。`WaitTimeSeconds` は 0〜20、`VisibilityTimeout` は 0〜43200。`0` は要求から省かれ、キュー側の
+設定に委ねる。正の延長の周期は `VisibilityTimeout` より短く、周期とそれが要求する延長の合計が 12 時間
+未満でなければならない。SQS はこの上限を受信から数えるためである。
+
+検査するのは最初の延長に必要な条件だけで、処理の開始待ちと通信の遅れは含まない。`VisibilityTimeout` が
+`0` のときはキュー側の値がここでは分からないので、デプロイのときに延長の周期と見比べる。

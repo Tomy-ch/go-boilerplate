@@ -61,6 +61,6 @@ fx.Invoke(queuemetrics.RegisterStatsCollector)
 
 - `state.Set` はアプリケーション起動前に行う必要がある
 - フックのライフサイクル詳細（`done == nil` でのスキップ・detached 実行・drain と再配送）は [`hook/README.ja.md`](hook/README.ja.md) を参照
-- `ValidateShutdownGrace` は `WORKER_DRAIN_TIMEOUT >= APP_SHUTDOWN_TIMEOUT` のときアプリ起動を失敗させる（drain は停止猶予が尽きる前に完了する必要がある）
+- `ValidateShutdownGrace` は `WORKER_DRAIN_TIMEOUT` が 0 以下、または `APP_SHUTDOWN_TIMEOUT` 以上のときアプリ起動を失敗させる（drain は停止猶予が尽きる前に完了する必要がある）
 - queue stats 収集器は queue depth / DLQ メトリクスを出力する。対象が 1 つも登録されていなければ何も出力しない
 - worker の追加は `internal/di/module/worker.go` の `provideWorkers(...)` にコンストラクタを追加する（各 worker は `usecase/boundary/worker.Worker` を実装する必要がある）
