@@ -39,7 +39,8 @@ This auto-generates a numbered up / down pair:
 |Command|Description|
 |---|---|
 |`make db-migrate-up DB=<name>`|Apply all pending migrations|
-|`make db-migrate-down DB=<name>`|Rollback the last migration|
+|`make db-migrate-down DB=<name>`|Roll back every migration, also when the database is dirty|
+|`make db-migrate-down-<n> DB=<name>`|Roll back the last `<n>` migrations|
 
 Also available via CLI:
 
@@ -56,8 +57,29 @@ Also available via CLI:
 - **Always create new files** — schema changes must be done via new migrations
 - **Create up and down as pairs** — rollback is impossible without down
 - **down must be the exact inverse of up** — table creation → DROP, column addition → DROP COLUMN
-- **Be idempotent where possible** — use `IF NOT EXISTS` / `IF EXISTS`
+- **Be idempotent where possible** — use `IF NOT EXISTS` / `IF EXISTS`, except for a concurrent index build (below)
 - **No gaps in sequence numbers** — CI detects gaps (`migration-check.yaml`)
+
+## Building an index without blocking writes
+
+Use `CREATE INDEX CONCURRENTLY` for an index on a table that running code writes to, and `DROP INDEX CONCURRENTLY` in its down file. A plain `CREATE INDEX` blocks writes to the table until it finishes. In the migration that creates the table, use the plain form.
+
+- Put exactly one statement in the file. Two statements are sent as one transaction, in which `CONCURRENTLY` is not allowed.
+- Leave out `IF NOT EXISTS` in the up file. A failed build leaves an invalid index of that name, and the clause would report it as success.
+- Never run two migrators against one database at once, retries and manual runs included. They can deadlock.
+- The build waits for transactions that write to the table, and later for older snapshots. A long transaction delays it but does not break it.
+- Apply the migration and check that the index is valid before you deploy code that relies on it.
+
+### Recovering from a failed run
+
+Do not start with `migrate-down`: without `--steps` it rolls back every migration, even from a dirty database.
+
+1. Stop automatic retries. Check in `pg_stat_activity` that no migration session is still running; it can outlive a killed migrator.
+2. From the log of the failed run, find the file and the direction. `version` alone does not tell: a failed up of N leaves N, and a failed down of N leaves the version before N. If you cannot tell which file failed, do not clear the flag.
+3. Compare the index with the file: its table and definition (`pg_get_indexdef`), and `indisvalid` in `pg_index`. If an index of that name has another definition, stop and find out why.
+4. Failed up: if the index is missing, run the up file's statement. If it is invalid, drop it with `DROP INDEX CONCURRENTLY`, then run the statement. Failed down: run the down file's statement; the index must be gone.
+5. If `dirty` is true, run `UPDATE schema_migrations SET dirty = false WHERE version = <version> AND dirty;` and check that it changed one row. If it is false, change nothing.
+6. Failed up: run `migrate-up` to apply what is left. Failed down: stop here, because `migrate-up` would apply the migration again.
 
 ## Reference-master table shape
 
