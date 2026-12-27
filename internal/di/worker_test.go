@@ -235,11 +235,11 @@ func Test_newWorkerFuncs(t *testing.T) {
 
 	occupied := ":" + strconv.Itoa(occupiedPort(t))
 
-	// run は、本物の Fx と worker の起動フックをつなぎ、worker コマンドと同じ流れで動かします。
+	// newRun は、本物の Fx と worker の起動フックをつなぎ、worker コマンドと同じ流れで動かす関数を返します。
 	// begin は起動フックの前に、closeDependency と closeLast はこの順に停止で呼ばれます。
-	run := func(
-		ctx context.Context, t *testing.T, addr string, begin func(), closeDependency func(context.Context) error, closeLast func(),
-	) error {
+	newRun := func(
+		t *testing.T, addr string, begin func(), closeDependency func(context.Context) error, closeLast func(),
+	) func(context.Context) error {
 		t.Helper()
 
 		log := logging.NewTestLogger(t)
@@ -262,11 +262,13 @@ func Test_newWorkerFuncs(t *testing.T) {
 			}),
 		)
 
-		return cliworker.RunWorkerWith(ctx, "w", stopGrace, func() (cliworker.StartFunc, cliworker.StopFunc) {
-			start, stop := newWorkerFuncs(app, stopGrace, state, log)
+		return func(ctx context.Context) error {
+			return cliworker.RunWorkerWith(ctx, "w", stopGrace, func() (cliworker.StartFunc, cliworker.StopFunc) {
+				start, stop := newWorkerFuncs(app, stopGrace, state, log)
 
-			return start, cliworker.StopFunc(stop)
-		})
+				return start, cliworker.StopFunc(stop)
+			})
+		}
 	}
 
 	t.Run("正常系", func(t *testing.T) {
@@ -279,11 +281,11 @@ func Test_newWorkerFuncs(t *testing.T) {
 				ctx, signal := context.WithCancel(t.Context())
 				var calls []string
 
-				require.NoError(t, run(ctx, t, "127.0.0.1:0",
+				require.NoError(t, newRun(t, "127.0.0.1:0",
 					func() { signal(); synctest.Wait() },
 					func(ctx context.Context) error { calls = append(calls, "dependency"); return ctx.Err() },
 					func() { calls = append(calls, "last") },
-				))
+				)(ctx))
 				assert.Equal(t, []string{"dependency", "last"}, calls)
 			})
 		})
@@ -299,7 +301,7 @@ func Test_newWorkerFuncs(t *testing.T) {
 				ctx, signal := context.WithCancel(t.Context())
 				var calls []string
 
-				err := run(ctx, t, occupied, func() {},
+				err := newRun(t, occupied, func() {},
 					func(ctx context.Context) error {
 						calls = append(calls, "dependency")
 						signal()
@@ -308,7 +310,7 @@ func Test_newWorkerFuncs(t *testing.T) {
 						return ctx.Err()
 					},
 					func() { calls = append(calls, "last") },
-				)
+				)(ctx)
 
 				require.ErrorIs(t, err, syscall.EADDRINUSE)
 				require.NotErrorIs(t, err, context.Canceled)
@@ -324,10 +326,10 @@ func Test_newWorkerFuncs(t *testing.T) {
 				closes := make(chan struct{}, 2)
 				began := time.Now()
 
-				err := run(t.Context(), t, occupied, func() { time.Sleep(10 * time.Second) },
+				err := newRun(t, occupied, func() { time.Sleep(10 * time.Second) },
 					func(context.Context) error { closes <- struct{}{}; <-release; return nil },
 					func() {},
-				)
+				)(t.Context())
 				elapsed := time.Since(began)
 				close(release)
 				synctest.Wait()
@@ -370,11 +372,11 @@ func Test_newWorkerFuncs(t *testing.T) {
 				ctx, signal := context.WithCancel(t.Context())
 				began := time.Now()
 
-				err := run(ctx, t, occupied,
+				err := newRun(t, occupied,
 					func() { signal(); time.Sleep(10 * time.Second) },
 					func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() },
 					func() {},
-				)
+				)(ctx)
 
 				require.ErrorIs(t, err, syscall.EADDRINUSE)
 				require.ErrorIs(t, err, context.DeadlineExceeded)
@@ -388,7 +390,7 @@ func Test_newWorkerFuncs(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				closeErr := xerrors.New("close failed")
 
-				err := run(t.Context(), t, occupied, func() {}, func(context.Context) error { return closeErr }, func() {})
+				err := newRun(t, occupied, func() {}, func(context.Context) error { return closeErr }, func() {})(t.Context())
 
 				require.ErrorIs(t, err, syscall.EADDRINUSE)
 				require.ErrorIs(t, err, closeErr)

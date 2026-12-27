@@ -37,6 +37,13 @@ type drainFatalWorker struct {
 	abort     chan struct{} // テストが失敗したときに Handle を戻す
 }
 
+// fakeGrace は、停止を求められたかを直接決め、受け取った失敗を残す [StopGrace] です。
+type fakeGrace struct {
+	requested error
+	asked     int
+	failures  []error
+}
+
 func (*drainFatalWorker) Name() string { return "w" }
 
 func (w *drainFatalWorker) Consumer() workerboundary.Consumer { return w }
@@ -68,13 +75,6 @@ func (w *drainFatalWorker) Handle(context.Context, workerboundary.Message) error
 	case <-w.abort:
 		return nil
 	}
-}
-
-// fakeGrace は、停止を求められたかを直接決め、受け取った失敗を残す [StopGrace] です。
-type fakeGrace struct {
-	requested error
-	asked     int
-	failures  []error
 }
 
 func (g *fakeGrace) Fail(err error) { g.failures = append(g.failures, err) }
@@ -246,11 +246,7 @@ func TestRegisterWorkerHooks(t *testing.T) {
 			require.NoError(t, stop(t.Context()))
 
 			assert.Zero(t, w.receives.Load())
-			select {
-			case <-done:
-				assert.Fail(t, "engine が実行された")
-			default:
-			}
+			assert.Empty(t, done, "engine が実行された")
 		})
 
 		t.Run("待ち受けた後に停止を求められていれば、受信を始めずに待ち受けを閉じ、その理由を返す", func(t *testing.T) {
