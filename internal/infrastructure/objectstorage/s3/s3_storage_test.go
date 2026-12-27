@@ -23,7 +23,11 @@ import (
 	"go-boilerplate/pkg/xerrors"
 )
 
-const testBucket = "test-bucket"
+const (
+	testBucket   = "test-bucket"
+	tokenElement = "<NextContinuationToken>tokenmark</NextContinuationToken>"
+	datedObject  = "<Contents><Key>products/keymark.png</Key><LastModified>2026-01-02T03:04:05Z</LastModified></Contents>"
+)
 
 // requestHeaders は、fake S3 が受け取った最後のリクエストヘッダを保持します。
 // gofakes3 は Cache-Control をオブジェクトの metadata へ保存しない（保存対象は X-Amz-* /
@@ -374,6 +378,22 @@ func Test_storage_List(t *testing.T) {
 			assertListRejected(t, got, err)
 		})
 
+		t.Run("続きの有無が無いのに空の位置があれば失敗にする", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := listFrom(t, "<NextContinuationToken></NextContinuationToken>"+datedObject)
+
+			assertListRejected(t, got, err)
+		})
+
+		t.Run("続きの有無が空なら失敗にする", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := listFrom(t, "<IsTruncated></IsTruncated>"+datedObject)
+
+			assertListRejected(t, got, err)
+		})
+
 		t.Run("接続に失敗しても、接頭辞とカーソルをエラーの文に残さない", func(t *testing.T) {
 			t.Parallel()
 
@@ -572,11 +592,6 @@ func listedKeys(r boundary.ListResult) []string {
 	}
 	return keys
 }
-
-const (
-	tokenElement = "<NextContinuationToken>tokenmark</NextContinuationToken>"
-	datedObject  = "<Contents><Key>products/keymark.png</Key><LastModified>2026-01-02T03:04:05Z</LastModified></Contents>"
-)
 
 // listFrom は、ListObjectsV2 の結果の中身が elements である応答を返すサーバーに対して列挙します。
 func listFrom(t *testing.T, elements string) (boundary.ListResult, error) {

@@ -139,7 +139,7 @@ func (s *storage) List(ctx context.Context, query boundary.ListQuery) (boundary.
 	if truncated && next == "" {
 		return boundary.ListResult{}, xerrors.Wrap(apperror.ErrUnavailable, "objectstorage list failed: truncated without continuation token")
 	}
-	if out.IsTruncated == nil && next != "" {
+	if out.IsTruncated == nil && out.NextContinuationToken != nil {
 		return boundary.ListResult{}, xerrors.Wrap(apperror.ErrUnavailable, "objectstorage list failed: continuation token without truncation flag")
 	}
 
