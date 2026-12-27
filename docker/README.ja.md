@@ -14,7 +14,7 @@ compose のサービスは 2 層に分かれており、主 checkout と任意�
 |層|compose プロジェクト|サービス|
 |---|---|---|
 |**infra**|`gobp-shared`（固定名）— **全 checkout で 1 インスタンス**|`database` / `observability` / `garage`（+ `garage_init`）/ `elasticmq` / `dynamodb_local`（+ `dynamodb_init`）/ `goaws`。補助サービスとツールランナーも `COMPOSE_PROJECT_NAME` の既定により同じプロジェクトで動く|
-|**app**|`APP_PROJECT` — checkout 毎（`gobp-app-<ディレクトリ名>`、DB スロット保持時は `gobp-wt-N`）|`api_server` / `mock_auth_server`|
+|**app**|`APP_PROJECT` — checkout 毎（DB スロット保持時は `gobp-wt-N`、スロットの無い主 checkout では `gobp-app-<ディレクトリ名>`）|`api_server` / `mock_auth_server`|
 
 infra 層には固定ポートでしか動けないサービスだけが属し、そのためホスト上に 1 つだけ存在します。
 

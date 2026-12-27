@@ -26,12 +26,17 @@ SCRIPTS_COVERAGE_THRESHOLD := 95
 
 # DB を使うテストはテスト用 DB の seed を fixture として読む。その seed の issuer はスロットのポートに
 # 追従する（.makefiles/database/seed.mk）ため、host 実行の go test にも同じ値を渡す。
-GO_TEST_ENV = $(LOAD_BAND); $(LOAD_SLOT); $(DB_SLOT_ENV); export AUTH_ISSUER; \
+#
+# DB 名は、make の起動時の値ではなく解決し直した値を渡す。空のまま、または local 系でない APP_ENV で
+# 走らせると、internal/config は共有の test へ落とす。許す APP_ENV は config.IsLocalClassEnv と揃える。
+override GO_TEST_ENV = $(LOAD_BAND); $(LOAD_SLOT); $(DB_SLOT_ENV); export AUTH_ISSUER; \
+	export DB_NAME_LOCAL="$${DB_LOCAL:?この worktree は local 系のデータベースを持ちません。make slot-acquire を実行してください}"; \
+	export DB_NAME_TEST="$${DB_TEST:?この worktree はテスト用のデータベースを持ちません。make slot-acquire を実行してください}"; \
+	case "$${APP_ENV-}" in ""|local|ci|test) ;; \
+		*) echo "❌ APP_ENV=$$APP_ENV では、所有するテスト用データベースを使えません（unset APP_ENV）" >&2; exit 1;; esac; \
 	if [ -n "$$GO_TEST_LOAD_ENV" ]; then export $$GO_TEST_LOAD_ENV; fi;
 
-# ホスト実行の go test は DB_NAME_TEST を見て接続先を決める（internal/config/config_testing_fixtures.go）。
-# 未設定なら共有 test へ落ちるため、スロット未取得の worktree では require-db-owner で止める
-# （不変条件は .makefiles/database/pool.mk）。CI 用の go-test-cover-ci は CI 側で DB を用意するため対象外。
+# go-test-cover-ci は require-db-owner を前提に持たず、GO_TEST_ENV の確認だけを通る。
 go-test: require-db-owner
 	@$(GO_TEST_ENV) TGT_PKGS="$$(go list ./... | grep -Ev '$(GO_TEST_EXCLUDE)')"; \
 	$$GOBP_NICE go test $$TGT_PKGS -race -cover -count=1 $$GO_TEST_P_FLAG
@@ -61,7 +66,7 @@ gen-test-repo: require-db-owner
 	@echo "✅ テストレポートの生成が完了しました。"
 
 go-test-cover-ci:
-	@$(GO_TEST_ENV) TGT_PKGS="$$(go list ./... | grep -Ev '$(GO_TEST_EXCLUDE)')"; \
+	@$(refuse_ignored_errors)$(GO_TEST_ENV) TGT_PKGS="$$(go list ./... | grep -Ev '$(GO_TEST_EXCLUDE)')"; \
 	COVER_PKGS="$$(go list ./... \
 		| grep -Ev '$(GO_TEST_EXCLUDE)' \
 		| tr '\n' ',' \

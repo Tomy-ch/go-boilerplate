@@ -31,6 +31,10 @@ func (u *usecase) ListInquiries(
 		return nil, err
 	}
 
+	if params.Cursor == nil {
+		return nil, xerrors.Wrap(apperror.ErrInvalidArgument, "cursor must not be nil")
+	}
+
 	boundary, err := decodeInquiryCursor(params.Cursor)
 	if err != nil {
 		return nil, err
@@ -50,9 +54,13 @@ func (u *usecase) ListInquiries(
 		return nil, err
 	}
 
-	var next *string
-	if len(inquiries) > limit {
+	hasNext := len(inquiries) > limit
+	if hasNext {
 		inquiries = inquiries[:limit]
+	}
+
+	var next *string
+	if hasNext && len(inquiries) > 0 {
 		encoded := encodeInquiryCursor(inquiries[len(inquiries)-1])
 		next = &encoded
 	}
@@ -131,7 +139,7 @@ func (u *usecase) authorize(ctx context.Context, authn *authbd.Authn, action aut
 }
 
 // decodeInquiryCursor は、不透明キー列を keyset 境界へ解釈します。
-// 先頭ページ（カーソル無し）では境界なし（nil）を正常値として返します。
+// 境界キーが空のカーソルは先頭ページを表し、境界なし（nil）を正常値として返します。
 func decodeInquiryCursor(cursor *paging.Cursor) (*inquiry.Cursor, error) {
 	if !cursor.HasCursor() {
 		return nil, nil //nolint:nilnil // 先頭ページは境界なし（nil）を正常値として返す

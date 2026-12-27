@@ -22,7 +22,8 @@ type Compose interface {
 	// UpSharedDB は、共有 DB コンテナを固定プロジェクトで起動し healthcheck 完了まで待ちます。
 	UpSharedDB(ctx context.Context, project string) error
 	// DownServe は、per-worktree の serve プロジェクト（app コンテナ）を停止・削除します。
-	DownServe(ctx context.Context, project string) error
+	// removeImages なら、そのプロジェクトがビルドしたイメージも消します。
+	DownServe(ctx context.Context, project string, removeImages bool) error
 	// RunningContainers は、指定プロジェクトで稼働中のコンテナ数を返します。
 	RunningContainers(ctx context.Context, project string) (int, error)
 }
@@ -41,8 +42,13 @@ func (c ExecCompose) UpSharedDB(ctx context.Context, project string) error {
 // DownServe は、app 層の compose プロジェクトを down します。
 // docker compose down はコンテナ不在でも exit 0 のため、返るエラーは docker 未起動・権限不足などの実失敗のみです。
 // app 層の override（docker-compose.attach.yaml）は重ねません（理由は README.md「Compose」）。
-func (c ExecCompose) DownServe(ctx context.Context, project string) error {
-	return c.run(ctx, project, "--profile", appProfile, "-f", "docker-compose.yaml", "down")
+func (c ExecCompose) DownServe(ctx context.Context, project string, removeImages bool) error {
+	args := []string{"--profile", appProfile, "-f", "docker-compose.yaml", "down"}
+	if removeImages {
+		args = append(args, "--rmi", "local")
+	}
+
+	return c.run(ctx, project, args...)
 }
 
 // RunningContainers は `docker compose ps -q --status running` の出力行数を返します。

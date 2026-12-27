@@ -206,7 +206,7 @@ fields:
 - **placeholder 定数。** `maxBodyLength = 4000`（rune 数）。上限の根拠は「Realtime Delivery の payload 上限 64 KiB を十分下回る」
   こと（UTF-8 最大 12 KiB）。文字数の業務要件が立てばこの spec で改める。
 - **エラー写像。** `ErrEmptyBody` / `ErrBodyTooLong` / `ErrInvalidAuthorKind` → 422、`apperror.ErrNotFound` → 404、
-  `apperror.ErrConflict`（active な問い合わせの二重作成）→ 409、他者の問い合わせへのアクセス → 403（usecase 側の認可）。
+  `apperror.ErrConflict`（同じ問い合わせの中での sequence の重複。採番と同一 tx で呼ぶ限り到達しない防御）→ 409、他者の問い合わせへのアクセス → 403（usecase 側の認可）。
 - **撤去範囲。** `docs/spec/{domain,usecase}/inquiry.md`、`internal/domain/inquiry`、対応する migration / DML /
   usecase / handler は `sample-api` の撤去対象。`scripts/setup/remove-sample-api/manifest.go` への登録は Phase 9（feature adapter と最小 API）で
   実施済み。Realtime Delivery 本体は
