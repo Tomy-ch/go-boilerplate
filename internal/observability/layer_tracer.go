@@ -45,6 +45,15 @@ func (lt LayerTracer) Start(
 	return lt.startSpan(ctx, spanName(lt.layer, lt.pkgName, lt.funcName), opts...)
 }
 
+// StartNamed は、funcName を関数の名前として span を開始します。それ以外は Start と同じです。
+func (lt LayerTracer) StartNamed(
+	ctx context.Context,
+	funcName string,
+	opts ...trace.SpanStartOption,
+) (context.Context, func()) {
+	return lt.startSpan(ctx, spanName(lt.layer, lt.pkgName, funcName), opts...)
+}
+
 // StartWithLink は、carrier が指す trace への link を張って span を開始します。
 // carrier は親にはならず、親の選び方は Start と同じです。carrier が空か読めなければ、その link は張りません。
 func (lt LayerTracer) StartWithLink(
