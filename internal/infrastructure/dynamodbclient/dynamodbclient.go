@@ -92,13 +92,13 @@ func New(ctx context.Context, cfg Config) (*dynamodb.Client, error) {
 		if cfg.Endpoint != "" {
 			o.BaseEndpoint = aws.String(cfg.Endpoint)
 		}
-		o.APIOptions = append(o.APIOptions, withCallTimeout(CallTimeout))
+		o.APIOptions = append(o.APIOptions, withCallTimeout())
 	}), nil
 }
 
 // withCallTimeout は、API 呼び出し 1 回の全体に上限を与える middleware を stack の先頭へ差します。
 // retry の外側に置くので、上限は試行ごとではなく呼び出し全体に掛かります。
-func withCallTimeout(d time.Duration) func(*smithymiddleware.Stack) error {
+func withCallTimeout() func(*smithymiddleware.Stack) error {
 	return func(stack *smithymiddleware.Stack) error {
 		return stack.Initialize.Add(
 			smithymiddleware.InitializeMiddlewareFunc(
@@ -106,7 +106,7 @@ func withCallTimeout(d time.Duration) func(*smithymiddleware.Stack) error {
 				func(
 					ctx context.Context, in smithymiddleware.InitializeInput, next smithymiddleware.InitializeHandler,
 				) (smithymiddleware.InitializeOutput, smithymiddleware.Metadata, error) {
-					callCtx, cancel := context.WithTimeout(ctx, d)
+					callCtx, cancel := context.WithTimeout(ctx, CallTimeout)
 					defer cancel()
 
 					out, metadata, err := next.HandleInitialize(callCtx, in)

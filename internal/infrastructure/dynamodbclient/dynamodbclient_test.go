@@ -335,7 +335,7 @@ func Test_withCallTimeout(t *testing.T) {
 		t.Run("呼び出しの context に上限を与える", func(t *testing.T) {
 			t.Parallel()
 
-			got := callDeadline(t, withCallTimeout(CallTimeout))
+			got := callDeadline(t, withCallTimeout())
 
 			assert.Positive(t, got, "deadline が設定されていること")
 			assert.LessOrEqual(t, got, CallTimeout)
@@ -357,7 +357,7 @@ func Test_withCallTimeout(t *testing.T) {
 
 			synctest.Test(t, func(t *testing.T) {
 				stack := smithymiddleware.NewStack("test", func() any { return nil })
-				require.NoError(t, withCallTimeout(CallTimeout)(stack))
+				require.NoError(t, withCallTimeout()(stack))
 
 				ctx, cancel := context.WithTimeout(context.Background(), 2*CallTimeout)
 				defer cancel()
@@ -373,7 +373,7 @@ func Test_withCallTimeout(t *testing.T) {
 
 			synctest.Test(t, func(t *testing.T) {
 				stack := smithymiddleware.NewStack("test", func() any { return nil })
-				require.NoError(t, withCallTimeout(CallTimeout)(stack))
+				require.NoError(t, withCallTimeout()(stack))
 				ctx, cancel := context.WithTimeout(context.Background(), 2*CallTimeout)
 				defer cancel()
 
@@ -392,7 +392,7 @@ func Test_withCallTimeout(t *testing.T) {
 			t.Parallel()
 
 			stack := smithymiddleware.NewStack("test", func() any { return nil })
-			require.NoError(t, withCallTimeout(CallTimeout)(stack))
+			require.NoError(t, withCallTimeout()(stack))
 			ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
 			defer cancel()
 
@@ -405,7 +405,7 @@ func Test_withCallTimeout(t *testing.T) {
 			t.Parallel()
 
 			stack := smithymiddleware.NewStack("test", func() any { return nil })
-			require.NoError(t, withCallTimeout(CallTimeout)(stack))
+			require.NoError(t, withCallTimeout()(stack))
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel()
 

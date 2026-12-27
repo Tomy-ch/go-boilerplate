@@ -119,9 +119,10 @@ func isValid(t *testing.T, s *testkit.StreamTicketStore, hash rt.TicketHash, des
 	return ok
 }
 
-func revocation(subject string, destination rt.StreamID, until time.Time) rt.TicketRevocation {
+// revocation は、subject-1 × stream-1 の失効を返します。
+func revocation(until time.Time) rt.TicketRevocation {
 	return rt.TicketRevocation{
-		Subject: subject, Destination: destination, RevokedUntil: until, ExpiresAt: until.Add(time.Hour),
+		Subject: "subject-1", Destination: "stream-1", RevokedUntil: until, ExpiresAt: until.Add(time.Hour),
 	}
 }
 
@@ -139,7 +140,7 @@ func TestStreamTicketStore_Invalidate(t *testing.T) {
 			require.NoError(t, s.Save(context.Background(), ticket("h2", "subject-1", "stream-2")))
 			require.NoError(t, s.Save(context.Background(), ticket("h3", "subject-2", "stream-1")))
 
-			require.NoError(t, s.Invalidate(context.Background(), revocation("subject-1", "stream-1", ticketNow)))
+			require.NoError(t, s.Invalidate(context.Background(), revocation(ticketNow)))
 			require.NoError(t, s.Save(context.Background(), ticket("h4", "subject-1", "stream-1")))
 
 			assert.False(t, isValid(t, s, "h1", "stream-1"))
@@ -154,7 +155,7 @@ func TestStreamTicketStore_Invalidate(t *testing.T) {
 			s := testkit.NewStreamTicketStore()
 			require.NoError(t, s.Save(context.Background(), ticket("h1", "subject-1", "stream-1")))
 			require.NoError(t, s.Invalidate(
-				context.Background(), revocation("subject-1", "stream-1", ticketNow.Add(-time.Nanosecond)),
+				context.Background(), revocation(ticketNow.Add(-time.Nanosecond)),
 			))
 
 			_, ok, err := s.Find(context.Background(), "h1", "stream-1", ticketNow)
@@ -168,11 +169,11 @@ func TestStreamTicketStore_Invalidate(t *testing.T) {
 			s := testkit.NewStreamTicketStore()
 			require.NoError(t, s.Save(context.Background(), ticket("h1", "subject-1", "stream-1")))
 			require.NoError(t, s.Invalidate(
-				context.Background(), revocation("subject-1", "stream-1", ticketNow.Add(-time.Nanosecond)),
+				context.Background(), revocation(ticketNow.Add(-time.Nanosecond)),
 			))
 			require.True(t, isValid(t, s, "h1", "stream-1"))
 
-			require.NoError(t, s.Invalidate(context.Background(), revocation("subject-1", "stream-1", ticketNow)))
+			require.NoError(t, s.Invalidate(context.Background(), revocation(ticketNow)))
 
 			assert.False(t, isValid(t, s, "h1", "stream-1"))
 		})
@@ -182,9 +183,9 @@ func TestStreamTicketStore_Invalidate(t *testing.T) {
 
 			s := testkit.NewStreamTicketStore()
 			require.NoError(t, s.Save(context.Background(), ticket("h1", "subject-1", "stream-1")))
-			require.NoError(t, s.Invalidate(context.Background(), revocation("subject-1", "stream-1", ticketNow)))
+			require.NoError(t, s.Invalidate(context.Background(), revocation(ticketNow)))
 			require.NoError(t, s.Invalidate(
-				context.Background(), revocation("subject-1", "stream-1", ticketNow.Add(-time.Minute)),
+				context.Background(), revocation(ticketNow.Add(-time.Minute)),
 			))
 
 			_, ok, err := s.Find(context.Background(), "h1", "stream-1", ticketNow)

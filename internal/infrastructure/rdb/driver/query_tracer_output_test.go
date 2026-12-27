@@ -31,7 +31,7 @@ var (
 
 	logLatency    = regexp.MustCompile(`(?m)^latency_ms=(.+)$`)
 	logEventAt    = regexp.MustCompile(`(?m)^event_at="(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(Z|[+-]\d{2}:\d{2}))"$`)
-	logCallerLine = regexp.MustCompile(`logging/logger\.go:\d+`)
+	logCallerLine = regexp.MustCompile(`(?m)^(caller="driver/query_tracer\.go:)\d+"$`)
 	logQuery      = regexp.MustCompile(`(?s)\nspan_id="([^"]+)".*?\nraw_query="([^"]*)"`)
 	logStack      = regexp.MustCompile(`(?m)^stacktrace=\[".+"\]$`)
 )
@@ -97,7 +97,7 @@ func hideMeasured(t *testing.T, logs string, began time.Time) string {
 	logs = logEventAt.ReplaceAllString(logs, `event_at="<measured>"`)
 	logs = logStack.ReplaceAllString(logs, "stacktrace=<stack>")
 
-	return logCallerLine.ReplaceAllString(logs, "logging/logger.go:<line>")
+	return logCallerLine.ReplaceAllString(logs, `${1}<line>"`)
 }
 
 func TestQueryTracerOutput(t *testing.T) {

@@ -16,7 +16,7 @@ import (
 
 // callSkip は Named().CallerSkip() で飛ばすフレーム数。RunJob / RunWorker のクロージャと
 // [NewFxEventLogger] が同じ値を共有するため、いずれかの呼び出し段数を変えると見直しが必要。
-const callSkip = 2
+const callSkip = 1
 
 type (
 	// StartFunc は、実行対象を起動して完了通知チャネルを返す関数の型です。返却チャネルは実行終了時に error（成功時 nil）を送信した後クローズされます。DI グラフの構築失敗および起動失敗のときは専用の閉じ済みチャネルで直接エラーを返します。

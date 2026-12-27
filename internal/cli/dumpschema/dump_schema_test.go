@@ -21,15 +21,14 @@ const testWorkDir = "/work"
 func newTestGenerator(t *testing.T, fs *mock_fs.MockFS, runner *mock_exec.MockRunner) *Generator {
 	t.Helper()
 	return &Generator{
-		logger:          logging.NewTestLogger(t),
-		callerSkipCount: 1,
-		permission:      schemaFilePerm,
-		workDir:         testWorkDir,
-		schemaRelPath:   "database/gen/schema.gen.sql",
-		dumpCommand:     dumpCommand,
-		dumpArgs:        dumpSubArgs,
-		fs:              fs,
-		runner:          runner,
+		logger:        logging.NewTestLogger(t),
+		permission:    schemaFilePerm,
+		workDir:       testWorkDir,
+		schemaRelPath: "database/gen/schema.gen.sql",
+		dumpCommand:   dumpCommand,
+		dumpArgs:      dumpSubArgs,
+		fs:            fs,
+		runner:        runner,
 	}
 }
 
