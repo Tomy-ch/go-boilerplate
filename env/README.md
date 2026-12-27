@@ -98,7 +98,7 @@ All three are needed: dropping the first would leave the application at the clus
 
 ### Database
 
-The application connects to PostgreSQL with pgx, and migrations with lib/pq. The connection driver cannot be selected through an environment variable.
+The application and migrations both connect to PostgreSQL with pgx. The connection driver cannot be selected through an environment variable.
 
 |Variable Name|Description|Type|Example|Notes|
 |---|---|---|---|---|
