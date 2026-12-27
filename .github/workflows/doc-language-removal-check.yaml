@@ -161,6 +161,10 @@ jobs:
             exit 1
           fi
           git log --oneline "${BEFORE}..HEAD"
+          if [ "$(git log --format=%ce "${BEFORE}..HEAD" | sort -u)" != "$(git config user.email)" ]; then
+            echo "::error::a commit does not carry the committer email this job configured"
+            exit 1
+          fi
         shell: bash
 
       - name: No translation pair survives

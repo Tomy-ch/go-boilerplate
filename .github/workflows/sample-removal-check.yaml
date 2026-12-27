@@ -189,6 +189,7 @@ jobs:
           git add -A
           git -c user.name='Sample Removal Check' -c user.email='sample-removal@users.noreply.github.com' \
             -c core.hooksPath=/dev/null commit --allow-empty --no-gpg-sign -m 'CI: Record the pre-removal tree'
+          test "$(git log -1 --format=%ce)" = 'sample-removal@users.noreply.github.com'
           status=$(git status --porcelain)
           test -z "$status"
 
