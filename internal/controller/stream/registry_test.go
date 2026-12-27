@@ -78,7 +78,6 @@ func callStream(t *testing.T, reg *Registry) (*httptest.ResponseRecorder, error)
 	return rec, reg.Stream(testEchoContext(context.Background(), rec), testRequest)
 }
 
-// testEchoContext は、stream への要求 1 件の echo.Context を作ります。
 func testEchoContext(ctx context.Context, rec *httptest.ResponseRecorder) *echo.Context {
 	return echo.New().NewContext(httptest.NewRequestWithContext(ctx, http.MethodGet, "/v1/streams/stream-1", nil), rec)
 }
@@ -867,6 +866,20 @@ func TestRegistry_admit(t *testing.T) {
 			assertOneFreeSlot(t, reg)
 		})
 
+		t.Run("失効が先なら、枠を待てずに要求も終わっていても失効として断る", func(t *testing.T) {
+			t.Parallel()
+
+			reg, _, _ := testRegistry(t, Settings{ReplayConcurrency: 1})
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			conn := testConn()
+			conn.close(closeReasonRevoked)
+
+			require.ErrorIs(t, reg.admit(ctx, conn), ucrealtime.ErrTicketInvalid)
+			assert.Equal(t, closeReasonRevoked, requireClosed(t, conn))
+			assertOneFreeSlot(t, reg)
+		})
+
 		t.Run("接続が既に閉じていれば、枠が空いていても確保したままにしない", func(t *testing.T) {
 			t.Parallel()
 
@@ -892,7 +905,7 @@ func TestRegistry_confirmSlot(t *testing.T) {
 			reg, _, _ := testRegistry(t, Settings{ReplayConcurrency: 1})
 			require.True(t, reg.sem.TryAcquire(1))
 
-			require.NoError(t, reg.confirmSlot(testConn()))
+			require.NoError(t, reg.confirmSlot(context.Background(), testConn()))
 			assert.False(t, reg.sem.TryAcquire(1))
 		})
 	})
@@ -908,7 +921,35 @@ func TestRegistry_confirmSlot(t *testing.T) {
 			conn := testConn()
 			conn.close(closeReasonRevoked)
 
-			require.ErrorIs(t, reg.confirmSlot(conn), ucrealtime.ErrTicketInvalid)
+			require.ErrorIs(t, reg.confirmSlot(context.Background(), conn), ucrealtime.ErrTicketInvalid)
+			assertOneFreeSlot(t, reg)
+		})
+
+		t.Run("要求が終わっていれば、接続を閉じて枠を返す", func(t *testing.T) {
+			t.Parallel()
+
+			reg, _, _ := testRegistry(t, Settings{ReplayConcurrency: 1})
+			require.True(t, reg.sem.TryAcquire(1))
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			conn := testConn()
+
+			require.ErrorIs(t, reg.confirmSlot(ctx, conn), apperror.ErrCanceled)
+			assert.Equal(t, closeReasonCanceled, requireClosed(t, conn))
+			assertOneFreeSlot(t, reg)
+		})
+
+		t.Run("失効が先なら、要求も終わっていても失効として断る", func(t *testing.T) {
+			t.Parallel()
+
+			reg, _, _ := testRegistry(t, Settings{ReplayConcurrency: 1})
+			require.True(t, reg.sem.TryAcquire(1))
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			conn := testConn()
+			conn.close(closeReasonRevoked)
+
+			require.ErrorIs(t, reg.confirmSlot(ctx, conn), ucrealtime.ErrTicketInvalid)
 			assertOneFreeSlot(t, reg)
 		})
 	})

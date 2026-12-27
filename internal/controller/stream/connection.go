@@ -56,7 +56,7 @@ const (
 
 // 読み進めを起こした契機。realtime.replay.* の trigger label に載る安定値です。
 const (
-	// triggerInitial は、接続を確定する前の初回 replay です。
+	// triggerInitial は、接続を確定した直後の初回 replay です。
 	triggerInitial = "initial"
 	// triggerWakeup は、fan-out で届いた通知です。
 	triggerWakeup = "wakeup"
@@ -64,8 +64,8 @@ const (
 	triggerCatchUp = "catchup"
 )
 
-// connection は、確定済みの 1 本の SSE 接続です。読む側（fetcher）と書く側（pump）の 2 つの goroutine が
-// channel だけで繋がります（README「Runtime」）。
+// connection は、索引に載ってから終わるまでの 1 本の SSE 接続です。
+// 確定した後は、読む側（fetcher）と書く側（pump）の 2 つの goroutine が channel だけで繋がります（README「Runtime」）。
 type connection struct {
 	// id は、registry の索引に使う instance 内で一意な番号です。
 	id uint64
@@ -87,11 +87,11 @@ type connection struct {
 
 	// quit は、接続を閉じると決まったときに閉じられます。
 	quit chan struct{}
-	// done は、pump が戻って接続が実際に終わったときに閉じられます。drain はこれを待ちます。
+	// done は、接続が索引から外れたときに閉じられます。drain はこれを待ちます。
 	done chan struct{}
 
 	quitOnce sync.Once
-	// reason は、最初に close を呼んだ側が記録した理由です。close が戻るか quit が閉じた後にだけ読みます。
+	// reason は、最初に接続を閉じた側が記録した理由です。close が戻るか quit が閉じた後にだけ読みます。
 	reason string
 }
 
@@ -285,7 +285,7 @@ func (f *fetcher) drainPages(ctx context.Context, trigger string) {
 				return
 			}
 
-			// 依存の不調でこの接続は閉じず、次の catch-up に委ねます（docs/design/realtime-delivery.md §2.6）。
+			// 依存の不調でこの接続は閉じず、次の読み直しに委ねます（docs/design/realtime-delivery.md §2.6）。
 			f.log.Warn(ctx, "failed to read the event log for a stream connection",
 				logging.String(logging.StreamIDKey, string(f.conn.stream)),
 				logging.Error(logging.ErrorKey, err))

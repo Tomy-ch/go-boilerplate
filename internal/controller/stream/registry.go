@@ -331,7 +331,7 @@ func (r *Registry) unregister(ctx context.Context, conn *connection) {
 // admit は、初回 replay の枠を有界時間だけ待って確保します。
 // 確保できなければ接続を閉じ、最初に閉じた理由に対応するエラーを返します。
 func (r *Registry) admit(ctx context.Context, conn *connection) error {
-	waitCtx, cancel := context.WithTimeout(ctx, admissionWait)
+	waitCtx, cancel := context.WithTimeoutCause(ctx, admissionWait, ErrReplayAdmission)
 	defer cancel()
 
 	go func() {
@@ -343,20 +343,24 @@ func (r *Registry) admit(ctx context.Context, conn *connection) error {
 	}()
 
 	if err := r.sem.Acquire(waitCtx, 1); err != nil {
-		reason := rejectReasonAdmission
-		if ctx.Err() != nil {
-			reason = closeReasonCanceled
+		reason := closeReasonCanceled
+		if xerrors.Is(context.Cause(waitCtx), ErrReplayAdmission) {
+			reason = rejectReasonAdmission
 		}
 		conn.close(reason)
 
 		return closedBeforeCommit(conn)
 	}
 
-	return r.confirmSlot(conn)
+	return r.confirmSlot(ctx, conn)
 }
 
-// confirmSlot は、枠を確保した後に接続が閉じていないかを確かめます。閉じていれば枠を返して断ります。
-func (r *Registry) confirmSlot(conn *connection) error {
+// confirmSlot は、枠を確保する間に接続か要求が終わっていないかを確かめます。終わっていれば枠を返して断ります。
+func (r *Registry) confirmSlot(ctx context.Context, conn *connection) error {
+	if ctx.Err() != nil {
+		conn.close(closeReasonCanceled)
+	}
+
 	select {
 	case <-conn.quit:
 		r.sem.Release(1)

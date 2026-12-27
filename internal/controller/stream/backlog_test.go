@@ -39,7 +39,7 @@ func Test_wakeupBatch_merge(t *testing.T) {
 		t.Run("古いほうの時刻と先のほうの位置を、どちら向きでも残す", func(t *testing.T) {
 			t.Parallel()
 
-			older := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+			older := time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)
 			first := wakeupBatch{upTo: 3, since: older}
 			second := wakeupBatch{upTo: 5, since: older.Add(time.Second)}
 			want := wakeupBatch{upTo: 5, since: older}
@@ -51,7 +51,7 @@ func Test_wakeupBatch_merge(t *testing.T) {
 		t.Run("片方が空なら、もう片方をそのまま返す", func(t *testing.T) {
 			t.Parallel()
 
-			batch := wakeupBatch{upTo: 3, since: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
+			batch := wakeupBatch{upTo: 3, since: time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)}
 
 			assert.Equal(t, batch, batch.merge(wakeupBatch{}))
 			assert.Equal(t, batch, wakeupBatch{}.merge(batch))

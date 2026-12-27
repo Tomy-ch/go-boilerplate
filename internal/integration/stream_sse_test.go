@@ -304,7 +304,7 @@ func TestStreamSSE_Integration(t *testing.T) {
 			for range 2 {
 				c, res := connectSSE(t, f.srv, streamPath(0))
 				require.Equal(t, http.StatusOK, res.StatusCode)
-				require.Equal(t, "1", c.next().id)
+				assert.Equal(t, "1", c.next().id)
 			}
 		})
 	})

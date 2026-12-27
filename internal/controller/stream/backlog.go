@@ -79,7 +79,6 @@ func (b *backlog) take() wakeupBatch {
 	return taken
 }
 
-// waiting は、まだ読み始めていない通知があるかどうかを返します。
 func (b *backlog) waiting() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()

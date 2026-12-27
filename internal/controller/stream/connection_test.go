@@ -17,6 +17,7 @@ import (
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/controller/stream/gen"
 	"go-boilerplate/internal/logging"
+	mock_logging "go-boilerplate/internal/logging/mock"
 	otelmetrics "go-boilerplate/internal/observability/metrics"
 	"go-boilerplate/internal/observability/testkit"
 	rt "go-boilerplate/internal/usecase/boundary/realtime"
@@ -216,7 +217,7 @@ func failPage(took time.Duration) func(context.Context, rt.StreamID, rt.Sequence
 	}
 }
 
-// startFetcher は、fetcher を synctest の中で走らせ、遅れの計測を読み出す記録器と周期の起こし手を返します。
+// startFetcher は、fetcher を走らせ、遅れの計測を読み出す記録器と周期の起こし手を返します。
 func startFetcher(t *testing.T, f *fetcher) (*testkit.MetricRecorder, *fakeSleeper) {
 	t.Helper()
 
@@ -420,7 +421,7 @@ func Test_connection_wake(t *testing.T) {
 
 			conn := testConn()
 			conn.wake(1)
-			conn.wake(2)
+			conn.wake(3)
 			conn.wake(3)
 
 			assert.Equal(t, rt.Sequence(3), conn.backlog.take().upTo, "batch を跨いだ通知が最大値へ畳まれること")
@@ -762,7 +763,7 @@ func Test_fetcher_run(t *testing.T) {
 			})
 		})
 
-		t.Run("失敗した読み取りの間に届いた通知は、前の一群とまとめて測る", func(t *testing.T) {
+		t.Run("失敗した読み取りの間に届いた通知は前の一群とまとめ、途中まで読めても最初の通知から測る", func(t *testing.T) {
 			t.Parallel()
 
 			synctest.Test(t, func(t *testing.T) {
@@ -771,16 +772,66 @@ func Test_fetcher_run(t *testing.T) {
 				gomock.InOrder(
 					replayer.EXPECT().ReadPage(gomock.Any(), gomock.Any(), rt.Sequence(0)).DoAndReturn(readPage(0, false)),
 					replayer.EXPECT().ReadPage(gomock.Any(), gomock.Any(), rt.Sequence(0)).DoAndReturn(failPage(2*time.Second)),
-					replayer.EXPECT().ReadPage(gomock.Any(), gomock.Any(), rt.Sequence(0)).DoAndReturn(readPage(0, false, 1, 2)),
+					replayer.EXPECT().ReadPage(gomock.Any(), gomock.Any(), rt.Sequence(0)).DoAndReturn(readPage(0, false, 1)),
+					replayer.EXPECT().ReadPage(gomock.Any(), gomock.Any(), rt.Sequence(1)).DoAndReturn(readPage(0, false, 2)),
 				)
-				rec, _ := startFetcher(t, f)
+				rec, sleeper := startFetcher(t, f)
 				synctest.Wait()
 				conn.wake(1)
 				time.Sleep(time.Second)
 				conn.wake(2)
 				time.Sleep(time.Second)
 				synctest.Wait()
-				assert.Equal(t, "count=1 sum=2000", catchUpLag(t, rec))
+				assert.Empty(t, catchUpLag(t, rec))
+				time.Sleep(time.Second)
+				sleeper.tick(t, tickCatchUp)
+				synctest.Wait()
+				assert.Equal(t, "count=1 sum=3000", catchUpLag(t, rec))
+			})
+		})
+
+		t.Run("周期の読み直しが枠を待つ間に届いた通知も、受けた時から測り、読み直しは増やさない", func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				conn := testConn()
+				f, replayer := testFetcher(t, conn, 0)
+				gomock.InOrder(
+					replayer.EXPECT().ReadPage(gomock.Any(), gomock.Any(), rt.Sequence(0)).DoAndReturn(readPage(0, false)),
+					replayer.EXPECT().ReadPage(gomock.Any(), gomock.Any(), rt.Sequence(0)).DoAndReturn(readPage(0, false, 1)),
+				)
+				rec, sleeper := startFetcher(t, f)
+				synctest.Wait()
+				require.True(t, f.sem.TryAcquire(1))
+				sleeper.tick(t, tickCatchUp)
+				synctest.Wait()
+				conn.wake(1)
+				time.Sleep(time.Second)
+				f.sem.Release(1)
+				synctest.Wait()
+				assert.Equal(t, "count=1 sum=1000", catchUpLag(t, rec))
+			})
+		})
+
+		t.Run("buffer が溢れて届かなかった一群は記録しない", func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				conn := testConn()
+				f, replayer := testFetcher(t, conn, 0)
+				gomock.InOrder(
+					replayer.EXPECT().ReadPage(gomock.Any(), gomock.Any(), rt.Sequence(0)).DoAndReturn(readPage(0, false)),
+					replayer.EXPECT().ReadPage(gomock.Any(), gomock.Any(), rt.Sequence(0)).DoAndReturn(readPage(0, false, 1, 2)),
+				)
+				rec, _ := startFetcher(t, f)
+				synctest.Wait()
+				for range connectionBuffer - 1 {
+					conn.events <- testEvent(1)
+				}
+				conn.wake(2)
+				synctest.Wait()
+				assert.Equal(t, closeReasonSlowClient, requireClosed(t, conn))
+				assert.Empty(t, catchUpLag(t, rec))
 			})
 		})
 
@@ -1075,13 +1126,14 @@ func Test_fetcher_drainPages(t *testing.T) {
 			assert.Equal(t, rt.Sequence(11), f.fetched)
 		})
 
-		t.Run("接続が終わって取り消された読み取りは、失敗に数えない", func(t *testing.T) {
+		t.Run("接続が終わって取り消された読み取りは、失敗に数えず Warn も出さない", func(t *testing.T) {
 			t.Parallel()
 
 			conn := testConn()
 			f, replayer := testFetcher(t, conn, 0)
 			rec := testkit.NewMetricRecorder(t)
 			f.metrics = recordedMetrics(t, rec)
+			f.log = mock_logging.NewMockLogger(gomock.NewController(t))
 			replayer.EXPECT().ReadPage(gomock.Any(), gomock.Any(), gomock.Any()).
 				DoAndReturn(func(context.Context, rt.StreamID, rt.Sequence) ([]rt.DeliveryEvent, bool, error) {
 					conn.close(closeReasonRevoked)
