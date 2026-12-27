@@ -37,152 +37,184 @@ func TestMockConfigForTest(t *testing.T) {
 			//nolint:dupl // Config の全フィールドを網羅比較するための構造体リテラルであり、production 側期待値との重複は不可避
 			expected := &Config{
 				os: OperatingSystemConfig{
-					timezone: expectedOSTimeZone,
+					env: operatingSystemEnv{
+						Timezone: expectedOSTimeZone,
+					},
 				},
 				app: ApplicationConfig{
-					env:             expectedApplicationEnv,
-					name:            expectedApplicationName,
-					mode:            expectedApplicationMode,
-					logLevel:        expectedApplicationLogLevel,
-					shutdownTimeout: expectedAppShutdownTimeout,
+					env: applicationEnv{
+						Env:             expectedApplicationEnv,
+						Name:            expectedApplicationName,
+						Mode:            expectedApplicationMode,
+						LogLevel:        expectedApplicationLogLevel,
+						ShutdownTimeout: expectedAppShutdownTimeout,
+					},
 				},
 				server: ServerConfig{
-					host:              expectedServerHost,
-					port:              expectedServerPort,
-					readHeaderTimeout: expectedServerReadHeaderTimeout,
-					readTimeout:       expectedServerReadTimeout,
-					writeTimeout:      expectedServerWriteTimeout,
-					idleTimeout:       expectedServerIdleTimeout,
-					bodyLimitMB:       expectedServerBodyLimitMB,
-					requestTimeout:    expectedServerRequestTimeout,
+					env: serverEnv{
+						Host:              expectedServerHost,
+						Port:              expectedServerPort,
+						ReadHeaderTimeout: expectedServerReadHeaderTimeout,
+						ReadTimeout:       expectedServerReadTimeout,
+						WriteTimeout:      expectedServerWriteTimeout,
+						IdleTimeout:       expectedServerIdleTimeout,
+						BodyLimitMB:       expectedServerBodyLimitMB,
+						RequestTimeout:    expectedServerRequestTimeout,
+					},
 				},
 				metrics: MetricsConfig{
-					host:     expectedMetricsHost,
-					port:     expectedMetricsPort,
-					userName: expectedMetricsUserName,
-					password: expectedMetricsPassword,
+					env: metricsEnv{
+						Host:     expectedMetricsHost,
+						Port:     expectedMetricsPort,
+						UserName: expectedMetricsUserName,
+						Password: expectedMetricsPassword,
+					},
 				},
 				observability: ObservabilityConfig{
-					tracesExporter:      expectedObservabilityTracesExporter,
-					metricsExporter:     expectedObservabilityMetricsExporter,
-					logsExporter:        expectedObservabilityLogsExporter,
-					otlpProtocol:        expectedObservabilityOTLPProtocol,
-					maskedDBQueryArgs:   expectedObservabilityMaskedDBQueryArgs,
+					env: observabilityEnv{
+						TracesExporter:    expectedObservabilityTracesExporter,
+						MetricsExporter:   expectedObservabilityMetricsExporter,
+						LogsExporter:      expectedObservabilityLogsExporter,
+						OTLPProtocol:      expectedObservabilityOTLPProtocol,
+						MaskedDBQueryArgs: expectedObservabilityMaskedDBQueryArgs,
+					},
 					targetStatusCodeSet: expectedObservabilityTargetStatusCodeSet,
 				},
 				database: DatabaseConfig{
-					host:                   expectedDBHost,
-					port:                   expectedDBPort,
-					user:                   expectedDBUser,
-					password:               expectedDBPassword,
-					name:                   expectedDBName,
-					sslMode:                expectedDBSSLMode,
-					pingTimeout:            expectedDBPingTimeout,
-					slowQueryWarnThreshold: expectedDBSlowQueryWarnThreshold,
-					statementTimeout:       expectedDBStatementTimeout,
-					lockTimeout:            expectedDBLockTimeout,
-					txMaxRetries:           expectedDBTxMaxRetries,
-					txRetryBaseBackoff:     expectedDBTxRetryBaseBackoff,
-					txRetryMaxBackoff:      expectedDBTxRetryMaxBackoff,
+					env: databaseEnv{
+						Host:                   expectedDBHost,
+						Port:                   expectedDBPort,
+						User:                   expectedDBUser,
+						Password:               expectedDBPassword,
+						Name:                   expectedDBName,
+						SSLMode:                expectedDBSSLMode,
+						PingTimeout:            expectedDBPingTimeout,
+						SlowQueryWarnThreshold: expectedDBSlowQueryWarnThreshold,
+						StatementTimeout:       expectedDBStatementTimeout,
+						LockTimeout:            expectedDBLockTimeout,
+						TxMaxRetries:           expectedDBTxMaxRetries,
+						TxRetryBaseBackoff:     expectedDBTxRetryBaseBackoff,
+						TxRetryMaxBackoff:      expectedDBTxRetryMaxBackoff,
+					},
 				},
 				dbconnection: DBConnectionConfig{
-					maxConns:    expectedDBMaxConnsInt32,
-					minConns:    expectedDBMinConnsInt32,
-					maxLifetime: expectedDBMaxLifetime,
-					maxIdleTime: expectedDBMaxIdleTime,
+					env: dbConnectionEnv{
+						MaxConns:    expectedDBMaxConnsInt32,
+						MinConns:    expectedDBMinConnsInt32,
+						MaxLifetime: expectedDBMaxLifetime,
+						MaxIdleTime: expectedDBMaxIdleTime,
+					},
 				},
 				security: SecurityConfig{
-					allowedOrigins:            strings.Split(expectedAllowedOrigins, ","),
-					cidr:                      expectedCIDR,
-					contentTypeNosniff:        expectedContentTypeNosniff,
-					xFrameOptions:             expectedXFrameOptions,
-					hstsMaxAge:                expectedHSTSMaxAge,
-					hstsExcludeSubdomains:     expectedHSTSExcludeSubdomains,
-					hstsPreloadEnabled:        expectedHSTSPreloadEnabled,
-					referrerPolicy:            expectedReferrerPolicy,
-					crossOriginResourcePolicy: expectedCrossOriginResourcePolicy,
+					env: securityEnv{
+						AllowedOrigins:            strings.Split(expectedAllowedOrigins, ","),
+						ContentTypeNosniff:        expectedContentTypeNosniff,
+						XFrameOptions:             expectedXFrameOptions,
+						HSTSMaxAge:                expectedHSTSMaxAge,
+						HSTSExcludeSubdomains:     expectedHSTSExcludeSubdomains,
+						HSTSPreloadEnabled:        expectedHSTSPreloadEnabled,
+						ReferrerPolicy:            expectedReferrerPolicy,
+						CrossOriginResourcePolicy: expectedCrossOriginResourcePolicy,
+					},
+					cidr: expectedCIDR,
 				},
 				secureCookie: SecureCookieConfig{
-					secure:   expectedSecureCookieSecure,
-					sameSite: expectedSecureCookieSameSite,
-					domain:   expectedSecureCookieDomain,
+					env: secureCookieEnv{
+						Secure:   expectedSecureCookieSecure,
+						SameSite: expectedSecureCookieSameSite,
+						Domain:   expectedSecureCookieDomain,
+					},
 				},
 				worker: WorkerConfig{
-					concurrency:               expectedWorkerConcurrency,
-					maxInFlight:               expectedWorkerMaxInFlight,
-					batchSize:                 expectedWorkerBatchSize,
-					extendInterval:            expectedWorkerExtendInterval,
-					drainTimeout:              expectedWorkerDrainTimeout,
-					receiveCountWarnThreshold: expectedWorkerReceiveCountWarnThreshold,
-					circuitFailureThreshold:   expectedWorkerCircuitFailureThreshold,
-					circuitOpenBackoffInitial: expectedWorkerCircuitOpenBackoffInitial,
-					circuitOpenBackoffMax:     expectedWorkerCircuitOpenBackoffMax,
-					circuitHalfOpenProbe:      expectedWorkerCircuitHalfOpenProbe,
-					healthListenAddr:          expectedWorkerHealthListenAddr,
-					progressStaleAfter:        expectedWorkerProgressStaleAfter,
-					nackBackoffInitial:        expectedWorkerNackBackoffInitial,
-					nackBackoffMax:            expectedWorkerNackBackoffMax,
+					env: workerEnv{
+						Concurrency:               expectedWorkerConcurrency,
+						MaxInFlight:               expectedWorkerMaxInFlight,
+						BatchSize:                 expectedWorkerBatchSize,
+						ExtendInterval:            expectedWorkerExtendInterval,
+						DrainTimeout:              expectedWorkerDrainTimeout,
+						ReceiveCountWarnThreshold: expectedWorkerReceiveCountWarnThreshold,
+						CircuitFailureThreshold:   expectedWorkerCircuitFailureThreshold,
+						CircuitOpenBackoffInitial: expectedWorkerCircuitOpenBackoffInitial,
+						CircuitOpenBackoffMax:     expectedWorkerCircuitOpenBackoffMax,
+						CircuitHalfOpenProbe:      expectedWorkerCircuitHalfOpenProbe,
+						HealthListenAddr:          expectedWorkerHealthListenAddr,
+						ProgressStaleAfter:        expectedWorkerProgressStaleAfter,
+						NackBackoffInitial:        expectedWorkerNackBackoffInitial,
+						NackBackoffMax:            expectedWorkerNackBackoffMax,
+					},
 				},
 				consumerQueue: ConsumerQueueConfig{
-					region:            expectedConsumerQueueRegion,
-					url:               expectedConsumerQueueURL,
-					dlqURL:            expectedConsumerQueueDLQURL,
-					accessKeyID:       expectedConsumerQueueAccessKeyID,
-					secretAccessKey:   expectedConsumerQueueSecretAccessKey,
-					maxMessages:       expectedConsumerQueueMaxMessagesInt32,
-					waitTimeSeconds:   expectedConsumerQueueWaitTimeSecondsInt32,
-					visibilityTimeout: expectedConsumerQueueVisibilityTimeoutInt32,
+					env: consumerQueueEnv{
+						Region:            expectedConsumerQueueRegion,
+						URL:               expectedConsumerQueueURL,
+						DLQURL:            expectedConsumerQueueDLQURL,
+						AccessKeyID:       expectedConsumerQueueAccessKeyID,
+						SecretAccessKey:   expectedConsumerQueueSecretAccessKey,
+						MaxMessages:       expectedConsumerQueueMaxMessagesInt32,
+						WaitTimeSeconds:   expectedConsumerQueueWaitTimeSecondsInt32,
+						VisibilityTimeout: expectedConsumerQueueVisibilityTimeoutInt32,
+					},
 				},
 				outbox: OutboxConfig{
-					publisher:            expectedOutboxPublisher,
-					pollInterval:         expectedOutboxPollInterval,
-					errorBackoff:         expectedOutboxErrorBackoff,
-					batchSize:            expectedOutboxBatchSize,
-					queueRegion:          expectedOutboxQueueRegion,
-					queueURL:             expectedOutboxQueueURL,
-					queueAccessKeyID:     expectedOutboxQueueAccessKeyID,
-					queueSecretAccessKey: expectedOutboxQueueSecretAccessKey,
+					env: outboxEnv{
+						Publisher:            expectedOutboxPublisher,
+						PollInterval:         expectedOutboxPollInterval,
+						ErrorBackoff:         expectedOutboxErrorBackoff,
+						BatchSize:            expectedOutboxBatchSize,
+						QueueRegion:          expectedOutboxQueueRegion,
+						QueueURL:             expectedOutboxQueueURL,
+						QueueAccessKeyID:     expectedOutboxQueueAccessKeyID,
+						QueueSecretAccessKey: expectedOutboxQueueSecretAccessKey,
+					},
 				},
 				auth: AuthConfig{
-					issuer:             expectedAuthIssuer,
-					audience:           expectedAuthAudience,
-					allowedAlgorithms:  expectedAuthAllowedAlgorithms,
-					clockSkew:          expectedAuthClockSkew,
-					jwksCacheTTL:       expectedAuthJWKSCacheTTL,
-					discoveryTTL:       expectedAuthDiscoveryTTL,
-					unknownKidCooldown: expectedAuthUnknownKidCooldown,
+					env: authEnv{
+						Issuer:                 expectedAuthIssuer,
+						Audience:               expectedAuthAudience,
+						AllowedAlgorithms:      expectedAuthAllowedAlgorithms,
+						ClockSkew:              expectedAuthClockSkew,
+						JWKSCacheTTL:           expectedAuthJWKSCacheTTL,
+						JWKSDiscoveryTTL:       expectedAuthDiscoveryTTL,
+						JWKSUnknownKIDCooldown: expectedAuthUnknownKidCooldown,
+					},
 				},
 				objectStorage: ObjectStorageConfig{
-					region:          expectedObjectStorageRegion,
-					bucket:          expectedObjectStorageBucket,
-					accessKeyID:     expectedObjectStorageAccessKeyID,
-					secretAccessKey: expectedObjectStorageSecretAccessKey,
-					usePathStyle:    expectedObjectStorageUsePathStyle,
-					maxUploadBytes:  expectedObjectStorageMaxUploadBytes,
+					env: objectStorageEnv{
+						Region:          expectedObjectStorageRegion,
+						Bucket:          expectedObjectStorageBucket,
+						AccessKeyID:     expectedObjectStorageAccessKeyID,
+						SecretAccessKey: expectedObjectStorageSecretAccessKey,
+						UsePathStyle:    expectedObjectStorageUsePathStyle,
+						MaxUploadBytes:  expectedObjectStorageMaxUploadBytes,
+					},
 				},
 				realtime: RealtimeConfig{
-					region:            expectedRealtimeRegion,
-					tableSuffix:       expectedRealtimeTableSuffix,
-					topic:             expectedRealtimeTopic,
-					queuePrefix:       expectedRealtimeQueuePrefix,
-					dlq:               expectedRealtimeDLQ,
-					accessKeyID:       expectedRealtimeAccessKeyID,
-					secretAccessKey:   expectedRealtimeSecretAccessKey,
-					maxConnections:    expectedRealtimeMaxConnections,
-					replayConcurrency: expectedRealtimeReplayConcurrency,
+					env: realtimeEnv{
+						Region:            expectedRealtimeRegion,
+						TableSuffix:       expectedRealtimeTableSuffix,
+						Topic:             expectedRealtimeTopic,
+						QueuePrefix:       expectedRealtimeQueuePrefix,
+						DLQ:               expectedRealtimeDLQ,
+						AccessKeyID:       expectedRealtimeAccessKeyID,
+						SecretAccessKey:   expectedRealtimeSecretAccessKey,
+						MaxConnections:    expectedRealtimeMaxConnections,
+						ReplayConcurrency: expectedRealtimeReplayConcurrency,
+					},
 				},
 				endpoint: EndpointConfig{
-					otlp:           expectedEndpointOTLP,
-					jwks:           expectedEndpointJWKS,
-					objectStorage:  expectedEndpointObjectStorage,
-					realtime:       expectedEndpointRealtime,
-					realtimePubSub: expectedEndpointRealtimePubSub,
-					outbox:         expectedEndpointOutbox,
-					outboxQueue:    expectedEndpointOutboxQueue,
-					consumerQueue:  expectedEndpointConsumerQueue,
-					// sample-api:begin
-					exchangeRate: expectedEndpointExchangeRate,
-					// sample-api:end
+					env: endpointEnv{
+						OTLP:           expectedEndpointOTLP,
+						JWKS:           expectedEndpointJWKS,
+						ObjectStorage:  expectedEndpointObjectStorage,
+						Realtime:       expectedEndpointRealtime,
+						RealtimePubSub: expectedEndpointRealtimePubSub,
+						Outbox:         expectedEndpointOutbox,
+						OutboxQueue:    expectedEndpointOutboxQueue,
+						ConsumerQueue:  expectedEndpointConsumerQueue,
+						// sample-api:begin
+						ExchangeRate: expectedEndpointExchangeRate,
+						// sample-api:end
+					},
 				},
 			}
 
@@ -257,17 +289,17 @@ func Test_mockLoader(t *testing.T) {
 		t.Run("mockLoader は、テスト用の Loader を返す", func(t *testing.T) {
 			t.Parallel()
 			expected := Loader{
-				OS: OperatingSystem{
+				OS: operatingSystemEnv{
 					Timezone: expectedOSTimeZone,
 				},
-				App: Application{
+				App: applicationEnv{
 					Env:             expectedApplicationEnv,
 					Name:            expectedApplicationName,
 					Mode:            expectedApplicationMode,
 					LogLevel:        expectedApplicationLogLevel,
 					ShutdownTimeout: expectedAppShutdownTimeout,
 				},
-				Server: Server{
+				Server: serverEnv{
 					Host:              expectedServerHost,
 					Port:              expectedServerPort,
 					ReadHeaderTimeout: expectedServerReadHeaderTimeout,
@@ -277,7 +309,7 @@ func Test_mockLoader(t *testing.T) {
 					BodyLimitMB:       expectedServerBodyLimitMB,
 					RequestTimeout:    expectedServerRequestTimeout,
 				},
-				Worker: Worker{
+				Worker: workerEnv{
 					Concurrency:               expectedWorkerConcurrency,
 					MaxInFlight:               expectedWorkerMaxInFlight,
 					BatchSize:                 expectedWorkerBatchSize,
@@ -293,25 +325,25 @@ func Test_mockLoader(t *testing.T) {
 					NackBackoffInitial:        expectedWorkerNackBackoffInitial,
 					NackBackoffMax:            expectedWorkerNackBackoffMax,
 				},
-				ConsumerQueue: ConsumerQueue{
+				ConsumerQueue: consumerQueueEnv{
 					MaxMessages:       expectedConsumerQueueMaxMessagesInt32,
 					WaitTimeSeconds:   expectedConsumerQueueWaitTimeSecondsInt32,
 					VisibilityTimeout: expectedConsumerQueueVisibilityTimeoutInt32,
 				},
-				Outbox: Outbox{
+				Outbox: outboxEnv{
 					Publisher:    expectedOutboxPublisher,
 					PollInterval: expectedOutboxPollInterval,
 					ErrorBackoff: expectedOutboxErrorBackoff,
 					BatchSize:    expectedOutboxBatchSize,
 				},
-				Auth: Auth{
+				Auth: authEnv{
 					AllowedAlgorithms:      expectedAuthAllowedAlgorithms,
 					ClockSkew:              expectedAuthClockSkew,
 					JWKSCacheTTL:           expectedAuthJWKSCacheTTL,
 					JWKSDiscoveryTTL:       expectedAuthDiscoveryTTL,
 					JWKSUnknownKIDCooldown: expectedAuthUnknownKidCooldown,
 				},
-				ObjectStorage: ObjectStorage{
+				ObjectStorage: objectStorageEnv{
 					Region:          expectedObjectStorageRegion,
 					Bucket:          expectedObjectStorageBucket,
 					AccessKeyID:     expectedObjectStorageAccessKeyID,
@@ -319,13 +351,13 @@ func Test_mockLoader(t *testing.T) {
 					UsePathStyle:    expectedObjectStorageUsePathStyle,
 					MaxUploadBytes:  expectedObjectStorageMaxUploadBytes,
 				},
-				Metrics: Metrics{
+				Metrics: metricsEnv{
 					Host:     expectedMetricsHost,
 					Port:     expectedMetricsPort,
 					UserName: expectedMetricsUserName,
 					Password: expectedMetricsPassword,
 				},
-				Observability: Observability{
+				Observability: observabilityEnv{
 					TracesExporter:    expectedObservabilityTracesExporter,
 					MetricsExporter:   expectedObservabilityMetricsExporter,
 					LogsExporter:      expectedObservabilityLogsExporter,
@@ -333,7 +365,7 @@ func Test_mockLoader(t *testing.T) {
 					MaskedDBQueryArgs: expectedObservabilityMaskedDBQueryArgs,
 					TargetStatusCodes: expectedObservabilityTargetStatusCodes,
 				},
-				Realtime: Realtime{
+				Realtime: realtimeEnv{
 					Region:            expectedRealtimeRegion,
 					TableSuffix:       expectedRealtimeTableSuffix,
 					Topic:             expectedRealtimeTopic,
@@ -344,7 +376,7 @@ func Test_mockLoader(t *testing.T) {
 					MaxConnections:    expectedRealtimeMaxConnections,
 					ReplayConcurrency: expectedRealtimeReplayConcurrency,
 				},
-				Endpoint: Endpoint{
+				Endpoint: endpointEnv{
 					OTLP:           expectedEndpointOTLP,
 					JWKS:           expectedEndpointJWKS,
 					ObjectStorage:  expectedEndpointObjectStorage,
@@ -357,7 +389,7 @@ func Test_mockLoader(t *testing.T) {
 					ExchangeRate: expectedEndpointExchangeRate,
 					// sample-api:end
 				},
-				Database: Database{
+				Database: databaseEnv{
 					Host:                   expectedDBHost,
 					Port:                   expectedDBPort,
 					User:                   expectedDBUser,
@@ -372,13 +404,13 @@ func Test_mockLoader(t *testing.T) {
 					TxRetryBaseBackoff:     expectedDBTxRetryBaseBackoff,
 					TxRetryMaxBackoff:      expectedDBTxRetryMaxBackoff,
 				},
-				DBConnection: DBConnection{
+				DBConnection: dbConnectionEnv{
 					MaxConns:    expectedDBMaxConnsInt32,
 					MinConns:    expectedDBMinConnsInt32,
 					MaxLifetime: expectedDBMaxLifetime,
 					MaxIdleTime: expectedDBMaxIdleTime,
 				},
-				Security: Security{
+				Security: securityEnv{
 					AllowedOrigins:            strings.Split(expectedAllowedOrigins, ","),
 					CIDR:                      expectedCIDRStr,
 					ContentTypeNosniff:        expectedContentTypeNosniff,
@@ -389,7 +421,7 @@ func Test_mockLoader(t *testing.T) {
 					ReferrerPolicy:            expectedReferrerPolicy,
 					CrossOriginResourcePolicy: expectedCrossOriginResourcePolicy,
 				},
-				SecureCookie: SecureCookie{
+				SecureCookie: secureCookieEnv{
 					Secure:   expectedSecureCookieSecure,
 					SameSite: expectedSecureCookieSameSite,
 					Domain:   expectedSecureCookieDomain,

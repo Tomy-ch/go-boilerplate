@@ -5,6 +5,7 @@ import (
 	"os"
 	"reflect" //nolint:depguard // テスト専用。envspec.go のタグから env キー集合を導出するのに reflect が必須で、代替は env ファイルの写経になり検証にならない（本番コードは reflect を使わない）。
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -14,6 +15,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+var renamedGetters = map[string]string{
+	"TimeZone":           "Timezone",
+	"DBName":             "Name",
+	"DiscoveryTTL":       "JWKSDiscoveryTTL",
+	"UnknownKidCooldown": "JWKSUnknownKIDCooldown",
+}
 
 //nolint:paralleltest // Load は os.Setenv でグローバル環境を変更するため並列化不可
 func TestLoad(t *testing.T) {
@@ -174,4 +182,167 @@ func restoreEnvAfterTest(t *testing.T) {
 			_ = os.Setenv(k, v)
 		}
 	})
+}
+
+// SubConfig は入力の構造体をそのまま持つため、参照を持つ項目は、複製しないと確定後の設定を外から書き換えられる。
+func TestEnvTypeReferenceFields(t *testing.T) {
+	t.Parallel()
+
+	assert.ElementsMatch(t, []string{
+		"Auth.AllowedAlgorithms",
+		"Observability.TargetStatusCodes",
+		"SecureCookie.Secure",
+		"Security.AllowedOrigins",
+	}, referenceFields(reflect.TypeFor[Loader](), ""),
+		"参照を持つ入力の項目が変わった。buildConfig と getter で複製し、TestConfigIndependence に確認を足すこと")
+}
+
+func Test_referenceFields(t *testing.T) {
+	t.Parallel()
+
+	type nested struct {
+		Table map[string]int
+		Count int
+	}
+	type sample struct {
+		Name   string
+		List   []string
+		Ptr    *bool
+		Any    any
+		Fixed  [2]int
+		Slices [1][]int
+		Nested nested
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("入れ子と配列の中も含めて、参照を持つ項目だけを返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t,
+				[]string{"List", "Ptr", "Any", "Slices", "Nested.Table"},
+				referenceFields(reflect.TypeFor[sample](), ""))
+		})
+	})
+}
+
+// 既定値が同じ項目どうしを取り違えても、getter ごとのテストは通る。項目ごとに違う値を入れて確かめる。
+func TestGetterReadsItsOwnField(t *testing.T) {
+	t.Parallel()
+
+	var in Loader
+	seq := 0
+	fillDistinct(t, reflect.ValueOf(&in).Elem(), &seq)
+	cfg := buildConfig(in, nil)
+
+	subConfigs := map[string]any{
+		"OS":            NewOperatingSystemConfig(cfg),
+		"App":           NewApplicationConfig(cfg),
+		"Server":        NewServerConfig(cfg),
+		"Observability": NewObservabilityConfig(cfg),
+		"Metrics":       NewMetricsConfig(cfg),
+		"Database":      NewDatabaseConfig(cfg),
+		"DBConnection":  NewDBConnectionConfig(cfg),
+		"Security":      NewSecurityConfig(cfg),
+		"SecureCookie":  NewSecureCookieConfig(cfg),
+		"Worker":        NewWorkerConfig(cfg),
+		"ConsumerQueue": NewConsumerQueueConfig(cfg),
+		"Outbox":        NewOutboxConfig(cfg),
+		"Auth":          NewAuthConfig(cfg),
+		"ObjectStorage": NewObjectStorageConfig(cfg),
+		"Realtime":      NewRealtimeConfig(cfg),
+		"Endpoint":      NewEndpointConfig(cfg),
+		"LocalSignIn":   NewLocalSignInConfig(cfg),
+	}
+
+	var unread []string
+	loader := reflect.ValueOf(in)
+	for i := range loader.NumField() {
+		category := loader.Type().Field(i).Name
+		require.Contains(t, subConfigs, category, "SubConfig を対応づけていない入力がある")
+		unread = append(unread, compareGetters(t, category, loader.Field(i), reflect.ValueOf(subConfigs[category]))...)
+	}
+
+	assert.ElementsMatch(t, []string{
+		"Observability.TargetStatusCodes",
+		"Security.CIDR",
+		"LocalSignIn.ContainerListen",
+		"LocalSignIn.MockIssuerPort",
+	}, unread, "そのまま返す getter の無い項目が変わった")
+}
+
+func compareGetters(t *testing.T, category string, env, sub reflect.Value) []string {
+	t.Helper()
+
+	read := map[string]bool{}
+	for i := range sub.NumMethod() {
+		name := sub.Type().Method(i).Name
+		getter := sub.Method(i)
+		field := name
+		if renamed, ok := renamedGetters[name]; ok {
+			field = renamed
+		}
+		want := env.FieldByName(field)
+		if !want.IsValid() || getter.Type().NumIn() != 0 || getter.Type().Out(0) != want.Type() {
+			continue
+		}
+		read[field] = true
+		assert.Equal(t, want.Interface(), getter.Call(nil)[0].Interface(), category+"."+name)
+	}
+
+	var unread []string
+	for i := range env.NumField() {
+		if name := env.Type().Field(i).Name; !read[name] {
+			unread = append(unread, category+"."+name)
+		}
+	}
+	return unread
+}
+
+func fillDistinct(t *testing.T, v reflect.Value, seq *int) {
+	t.Helper()
+
+	*seq++
+	switch {
+	case v.Kind() == reflect.Struct:
+		for i := range v.NumField() {
+			fillDistinct(t, v.Field(i), seq)
+		}
+	case v.Kind() == reflect.String:
+		v.SetString("value-" + strconv.Itoa(*seq))
+	case v.Kind() == reflect.Bool:
+		v.SetBool(*seq%2 == 0)
+	case v.CanInt():
+		v.SetInt(int64(*seq))
+	case v.CanUint():
+		v.SetUint(uint64(*seq))
+	case v.Kind() == reflect.Slice:
+		v.Set(reflect.MakeSlice(v.Type(), 1, 1))
+		fillDistinct(t, v.Index(0), seq)
+	case v.Kind() == reflect.Pointer:
+		v.Set(reflect.New(v.Type().Elem()))
+		fillDistinct(t, v.Elem(), seq)
+	default:
+		require.Fail(t, "値の入れ方を決めていない型がある: "+v.Type().String())
+	}
+}
+
+func referenceFields(typ reflect.Type, prefix string) []string {
+	var out []string
+	for i := range typ.NumField() {
+		field := typ.Field(i)
+		elem := field.Type
+		for elem.Kind() == reflect.Array {
+			elem = elem.Elem()
+		}
+		switch elem.Kind() {
+		case reflect.Slice, reflect.Map, reflect.Pointer, reflect.Interface, reflect.Func, reflect.Chan:
+			out = append(out, prefix+field.Name)
+		case reflect.Struct:
+			out = append(out, referenceFields(elem, prefix+field.Name+".")...)
+		default:
+		}
+	}
+	return out
 }

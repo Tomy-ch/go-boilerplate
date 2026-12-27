@@ -31,7 +31,7 @@ func TestNewTimeLocation(t *testing.T) {
 			t.Parallel()
 
 			invalidCfg := MockConfigForTest(t)
-			invalidCfg.os.timezone = "Invalid/Timezone"
+			invalidCfg.os.env.Timezone = "Invalid/Timezone"
 			osCfg := NewOperatingSystemConfig(invalidCfg)
 
 			loc, err := NewTimeLocation(osCfg)

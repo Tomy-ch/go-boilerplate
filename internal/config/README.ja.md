@@ -7,7 +7,7 @@
 このパッケージは、環境変数からアプリケーション設定を読み取り、型付きの構造体としてアプリケーション全体に提供する責務を持ちます。主要な実装の流れは次のとおりです。
 
 - `Loader`（テスト用の `Loader` を含む）に環境変数をパースし、`env.ParseAs[Loader]()` によって値を読み込みます（実装ファイル: `loader.go` / `envspec.go`）。
-- 読み込んだ `Loader` の値を検証（`validateConfig()`）し、`buildConfig()` で `Config` 型に変換します。スライスとポインタは複製するため、入力から確定後の `Config` へは届きません（実装ファイル: `config.go`, `model.go`）。
+- 読み込んだ `Loader` の値を検証（`validateConfig()`）し、`buildConfig()` で `Config` 型に組み立てます。スライスとポインタは複製するため、入力から確定後の `Config` へは届きません（実装ファイル: `config.go`, `model.go`）。
 - 生成された `*Config` は不変（setter を公開しない）として扱い、セットアップ関数（`SetUpConfig`）から受け取ります。`cmd/` のコマンドがこれを 1 回だけ呼び、結果を DI コンテナに渡します（DI 関連: `internal/di/module/config.go`）。
 
 設計上のポイント:
@@ -46,7 +46,7 @@ flowchart TB
   - 不正な設定がある場合は起動時にエラーを返します。
 
 - **Config struct**
-  - `Loader` の値を内部構造体 (`model.go`) に変換します。
+  - 各 SubConfig（`model.go`）は、自分のカテゴリの入力の構造体を非公開のフィールドに持ち、getter はそこから読みます。解析した CIDR のように変換が要る値だけを別に持ちます。
   - **immutable な設定オブジェクト**として扱います。公開のフィールドと setter は無く、組み立てた後に変更しません。
 
 - **SubConfig Provider**
@@ -107,14 +107,12 @@ flowchart TB
 
 ### 新たなカテゴリ(例: AWSやGCPなど)を追加する方法
 
-1. `model.go`に新しいカテゴリ用の公開構造体（例: `AWSConfig`や`GCPConfig`など）を、非公開のフィールドで追加してください。  
+1. `model.go`に新しいカテゴリ用の公開構造体（例: `AWSConfig`や`GCPConfig`など）を追加し、手順 3 の入力の構造体を非公開のフィールドに持たせてください。  
     - 例:
 
     ```go
     type AWSConfig struct {
-        accessKey string
-        secretKey string
-        region    string
+        env awsEnv
     }
     ```
 
@@ -128,32 +126,32 @@ flowchart TB
     }
     ```
 
-3. `envspec.go` に新しいカテゴリの構造体を定義してください。
+3. `envspec.go` に新しいカテゴリの入力の構造体を、非公開の `<カテゴリ>Env` という名前で定義してください。
     - 各フィールドには `env` タグを付与し、必要に応じて `required` や `envSeparator` なども指定してください。
-    - これは読み込み用の構造体で、`model.go` の構造体とは別です。フィールドは、環境変数を読む側が書き込めるように公開します。
+    - フィールドは、環境変数を読む側が書き込めるように公開します。型は、このパッケージの外で名指しする所が無いので非公開のままにします。
     - 例:
 
     ```go
-    type AWS struct {
+    type awsEnv struct {
         AccessKey string `env:"ACCESS_KEY,required"`
         SecretKey string `env:"SECRET_KEY,required"`
         Region    string `env:"REGION,required"`
     }
     ```
 
-4. 追加したカテゴリの構造体を `Loader` 構造体にフィールドとして追加してください。
+4. 入力の構造体を `Loader` 構造体にフィールドとして追加してください。
     - 例:
 
     ```go
     type Loader struct {
-        Server Server `envPrefix:"SERVER_"`
-        AWS    AWS    `envPrefix:"AWS_"` // 新しいカテゴリの追加
+        Server serverEnv `envPrefix:"SERVER_"`
+        AWS    awsEnv    `envPrefix:"AWS_"` // 新しいカテゴリの追加
     }
     ```
 
 5. `config.go` の `New` 関数で `env.ParseAs[Loader]()` を呼び出すことで、環境変数から`Loader`に自動的に値がバインドされます。
     - 必要に応じて、追加カテゴリのバリデーション処理を `validateConfig()` 関数内で実装してください。
-    - 最後に、`Loader` から `Config` へ変換する `buildConfig()` にカテゴリを追加してください。スライス・map・ポインタは代入せずに複製し（`slices.Clone`）、入力と `Config` が何も共有しないようにします。
+    - 最後に、`Loader` から `Config` を組み立てる `buildConfig()` にカテゴリを追加してください。入力の構造体を代入するとスライス・map・ポインタが共有されるため、先に 1 つずつ複製します（`slices.Clone`）。変換が要る値は別のフィールドに持ち、元の項目は空にします。共有され得る項目を足すと、複製して一覧に加えるまで `TestEnvTypeReferenceFields` が失敗します。
 
     ```go
     func New() (*Config, error) {
@@ -179,19 +177,14 @@ flowchart TB
     }
 
     func buildConfig(cfg Loader, cidr *net.IPNet) *Config {
+        security := cfg.Security
+        security.AllowedOrigins = slices.Clone(security.AllowedOrigins)
+        security.CIDR = ""
+
         return &Config{
-            server: ServerConfig{
-                host: cfg.Server.Host,
-                port: cfg.Server.Port,
-            },
-            security: SecurityConfig{
-                cidr: cloneIPNet(cidr),
-            },
-            aws: AWSConfig{
-                accessKey: cfg.AWS.AccessKey,
-                secretKey: cfg.AWS.SecretKey,
-                region:    cfg.AWS.Region,
-            },
+            server:   ServerConfig{env: cfg.Server},
+            security: SecurityConfig{env: security, cidr: cloneIPNet(cidr)},
+            aws:      AWSConfig{env: cfg.AWS},
         }
     }
     ```
@@ -201,11 +194,11 @@ flowchart TB
     - 例:
 
     ```go
-    func (a *AWSConfig) AccessKey() string { return a.accessKey }
+    func (a *AWSConfig) AccessKey() string { return a.env.AccessKey }
 
-    func (a *AWSConfig) SecretKey() string { return a.secretKey }
+    func (a *AWSConfig) SecretKey() string { return a.env.SecretKey }
 
-    func (a *AWSConfig) Region() string { return a.region }
+    func (a *AWSConfig) Region() string { return a.env.Region }
     ```
 
 7. 追加したカテゴリのテストを追加してください。
