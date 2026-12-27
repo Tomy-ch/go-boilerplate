@@ -87,6 +87,14 @@ func Test_Is(t *testing.T) {
 			assert.True(t, Is("scripts/setup-notes.md"))
 			assert.True(t, Is("openapi/my-openapi.gen.yaml"))
 		})
+
+		t.Run("生成物のうち GORM の DAO だけは対象にする", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, Is("internal/infrastructure/rdb/gormpoc/gen/query/outbox.gen.go"))
+			assert.False(t, Is("internal/infrastructure/rdb/sqlc/gen/models.gen.go"))
+			assert.False(t, Is("internal/infrastructure/rdb/gormpoc/genx/outbox.gen.go"))
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -149,6 +157,12 @@ func Test_isGenerated(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("GORM の DAO は、作り直す生成物として扱わない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, isGenerated("internal/infrastructure/rdb/gormpoc/gen/model/outbox.gen.go"))
+		})
 
 		t.Run("名前の似た手書きのファイルを、生成物とみなさない", func(t *testing.T) {
 			t.Parallel()

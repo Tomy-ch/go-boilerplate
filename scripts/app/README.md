@@ -31,3 +31,4 @@ and leave `validateEndpoint` as the only thing between a mistyped flag and a pro
 |`withdrawal-archive-journey/`|Check that a withdrawal event is delivered and that its archive record stays correct after redelivery|`make withdrawal-archive-journey-ci` <!-- sample-api:line -->|
 |`app-boot-check/`|Build the server, start it, and check that `GET /ready` returns 200|`app-di-startup-check.yaml` / `sample-removal-check.yaml`|
 |`entrypoint-boot-check/`|Start the `job` or `worker` entrypoint with a name that does not exist, and check that it gets as far as rejecting the name|`job-boot-check.yaml` / `worker-boot-check.yaml`|
+|`gormgen/`|Load the database configuration and regenerate the GORM Gen PoC's models and DAOs ([`gormpoc`](../../internal/infrastructure/rdb/gormpoc/README.md)) from the test database named by `GORMPOC_DB_TEST` and `GORMPOC_DB_NAME_TEST`|`make gen-gormpoc` / `make gen-gormpoc-ci`|
