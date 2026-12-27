@@ -45,14 +45,20 @@ func (s *commandService) IssueDiscontinuationCoupons(
 
 	db := gen.New(driver.New(ctx, s.db))
 
-	affectedCarts, err := db.CountDiscontinueAffectedCarts(ctx, params.ProductID)
+	carts, err := db.SelectDiscontinueAffectedCarts(ctx, &gen.SelectDiscontinueAffectedCartsParams{
+		ProductID: params.ProductID,
+		Now:       params.IssuedAt,
+	})
 	if err != nil {
 		return command.IssueDiscontinuationCouponsResult{}, pgerror.NormalizeError(err)
 	}
 
-	recipients, err := db.SelectDiscontinueCouponRecipients(ctx, params.ProductID)
-	if err != nil {
-		return command.IssueDiscontinuationCouponsResult{}, pgerror.NormalizeError(err)
+	affectedCarts := int64(len(carts))
+	recipients := make([]uuid.UUID, 0, len(carts))
+	for _, recipient := range carts {
+		if recipient != nil {
+			recipients = append(recipients, *recipient)
+		}
 	}
 	if len(recipients) == 0 {
 		return command.IssueDiscontinuationCouponsResult{AffectedCartCount: affectedCarts}, nil

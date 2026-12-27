@@ -18,15 +18,15 @@ properties:
     type: integer
     format: int64
     description: >-
-      この実行で影響を受けたカートの件数。所有者が確定していないゲストのカートも含みます。
+      この実行で影響を受けたカートの件数。ゲストのカートも含み、期限切れのカートは含みません。
       明細は取り除かれず、以降の取得で discontinued の issue が立ちます。
     example: 12
   affectedUserCount:
     type: integer
     format: int64
     description: >-
-      この実行でクーポンの受給対象になった確定済みユーザーの数。ゲストのカートと退会済みユーザーは
-      含みません。そのため affectedCartCount 以下になります。
+      この実行でクーポンの受給対象になった確定済みユーザーの数。ゲストのカート、退会済みユーザー、
+      期限切れのカートの所有者は含みません。そのため affectedCartCount 以下になります。
     example: 9
   issuedCouponCount:
     type: integer

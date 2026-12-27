@@ -148,7 +148,7 @@ func (u *usecase) GetDiscontinueImpact(
 		return DiscontinueImpactView{}, err
 	}
 
-	impact, err := u.discontinueImpactQuery.EstimateDiscontinueImpact(ctx, id)
+	impact, err := u.discontinueImpactQuery.EstimateDiscontinueImpact(ctx, id, u.clock.Now())
 	if err != nil {
 		return DiscontinueImpactView{}, err
 	}

@@ -7,63 +7,51 @@ package gen
 
 import (
 	"context"
+	"time"
 
 	uuid "go-boilerplate/pkg/uuid"
 )
 
-const countDiscontinueAffectedCarts = `-- name: CountDiscontinueAffectedCarts :one
-SELECT COUNT(*)
-FROM cart_items AS ci
-WHERE ci.product_id = $1
-`
-
-// === source: database/dml/command_service/product/count_discontinue_affected_carts.sql ===
-// 廃番対象の商品を明細に持つカートの件数を返す。所有者が確定していないゲストのカートも数える
-// （受給者との母集団差は docs/spec/usecase/product.md の Workflow — DiscontinueProduct を参照）。
-//
-//	SELECT COUNT(*)
-//	FROM cart_items AS ci
-//	WHERE ci.product_id = $1
-func (q *Queries) CountDiscontinueAffectedCarts(ctx context.Context, productID uuid.UUID) (int64, error) {
-	row := q.db.QueryRow(ctx, countDiscontinueAffectedCarts, productID)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
-const selectDiscontinueCouponRecipients = `-- name: SelectDiscontinueCouponRecipients :many
-SELECT DISTINCT c.user_id::UUID AS user_id
+const selectDiscontinueAffectedCarts = `-- name: SelectDiscontinueAffectedCarts :many
+SELECT u.id AS recipient_user_id
 FROM cart_items AS ci
 INNER JOIN carts AS c ON ci.cart_id = c.id
-INNER JOIN users AS u ON c.user_id = u.id
+LEFT JOIN users AS u ON c.user_id = u.id AND u.deleted_at IS NULL
 WHERE ci.product_id = $1
-    AND u.deleted_at IS NULL
+    AND c.expires_at >= $2
 `
 
-// === source: database/dml/command_service/product/select_discontinue_coupon_recipients.sql ===
-// 廃番対象の商品を明細に持つカートのうち、所有者が確定していて退会もしていないユーザーを重複なく返す。
-// 絞り込みの理由と母集団が確定する時点は docs/spec/usecase/product.md の
-// Workflow — DiscontinueProduct の invariants を参照。
+type SelectDiscontinueAffectedCartsParams struct {
+	ProductID uuid.UUID
+	Now       time.Time
+}
+
+// === source: database/dml/command_service/product/select_discontinue_affected_carts.sql ===
+// 廃番の影響を受けるカートを 1 行ずつ、クーポンの受給者のユーザー ID とともに返す。ゲストのカートと
+// 退会済みユーザーのカートは受給者がいないため NULL になる。行数がカートの件数を表す。
+// 1 文で返すのは、カートの件数と受給者を同じ時点の明細から求めるため。
+// 1 ユーザーが持つカートは 1 つ（carts_user_id_unique）なので、受給者は重複しない。
+// 期限切れを決めるのは Cart.IsExpired で、expires_at の条件はその否定の実行形である。
 //
-//	SELECT DISTINCT c.user_id::UUID AS user_id
+//	SELECT u.id AS recipient_user_id
 //	FROM cart_items AS ci
 //	INNER JOIN carts AS c ON ci.cart_id = c.id
-//	INNER JOIN users AS u ON c.user_id = u.id
+//	LEFT JOIN users AS u ON c.user_id = u.id AND u.deleted_at IS NULL
 //	WHERE ci.product_id = $1
-//	    AND u.deleted_at IS NULL
-func (q *Queries) SelectDiscontinueCouponRecipients(ctx context.Context, productID uuid.UUID) ([]uuid.UUID, error) {
-	rows, err := q.db.Query(ctx, selectDiscontinueCouponRecipients, productID)
+//	    AND c.expires_at >= $2
+func (q *Queries) SelectDiscontinueAffectedCarts(ctx context.Context, arg *SelectDiscontinueAffectedCartsParams) ([]*uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, selectDiscontinueAffectedCarts, arg.ProductID, arg.Now)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []uuid.UUID
+	var items []*uuid.UUID
 	for rows.Next() {
-		var user_id uuid.UUID
-		if err := rows.Scan(&user_id); err != nil {
+		var recipient_user_id *uuid.UUID
+		if err := rows.Scan(&recipient_user_id); err != nil {
 			return nil, err
 		}
-		items = append(items, user_id)
+		items = append(items, recipient_user_id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
