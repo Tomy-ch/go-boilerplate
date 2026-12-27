@@ -77,18 +77,28 @@ func failureText(err error) string {
 	if stage != "" {
 		details = append(details, stage)
 	}
-	var exhausted *retry.MaxAttemptsError
-	if xerrors.As(err, &exhausted) {
-		attempts := attemptsText(exhausted)
-		if strings.HasPrefix(err.Error(), identityPrefix) {
-			attempts = "credentials " + attempts
-		}
-		details = append(details, attempts)
-	}
+	details = append(details, attemptDetails(err)...)
 	if text, ok := causeText(cause); ok || !isAPIError(err) {
 		details = append(details, text)
 	}
 	return strings.Join(details, ", ")
+}
+
+// attemptDetails は、上限まで試した回数を、操作と資格情報の取得に分けて返します。どちらも上限に達していなければ空です。
+func attemptDetails(err error) []string {
+	var details []string
+	var exhausted *retry.MaxAttemptsError
+	if !strings.HasPrefix(err.Error(), identityPrefix) {
+		if !xerrors.As(err, &exhausted) || exhausted.Err == nil {
+			return nil
+		}
+		details = append(details, attemptsText(exhausted))
+		err = exhausted.Err
+	}
+	if strings.HasPrefix(err.Error(), identityPrefix) && xerrors.As(err, &exhausted) {
+		details = append(details, "credentials "+attemptsText(exhausted))
+	}
+	return details
 }
 
 func attemptsText(exhausted *retry.MaxAttemptsError) string {

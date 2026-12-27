@@ -259,6 +259,37 @@ func Test_failureText(t *testing.T) {
 	})
 }
 
+func Test_attemptDetails(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("操作と資格情報の取得の両方が上限に達したら、それぞれの回数と、状態と段階を残す", func(t *testing.T) {
+			t.Parallel()
+
+			retrieval := &retry.MaxAttemptsError{Attempt: 2, Err: &statusOnlyError{error: xerrors.New(peerText)}}
+			err := &retry.MaxAttemptsError{Attempt: 3, Err: xerrors.Wrap(retrieval, "get identity")}
+
+			assert.Equal(t, []string{"attempts 3", "credentials attempts 2"}, attemptDetails(err))
+			got := failureText(err)
+			assert.True(t, strings.HasPrefix(got, "http status 403, credentials, attempts 3, credentials attempts 2, "), got)
+			assert.NotContains(t, got, peerText)
+		})
+
+		t.Run("上限に達した側の回数だけを返す", func(t *testing.T) {
+			t.Parallel()
+
+			cause := xerrors.New(peerText)
+
+			assert.Equal(t, []string{"attempts 3"}, attemptDetails(&retry.MaxAttemptsError{Attempt: 3, Err: cause}))
+			assert.Equal(t, []string{"credentials attempts 2"},
+				attemptDetails(xerrors.Wrap(&retry.MaxAttemptsError{Attempt: 2, Err: cause}, "get identity")))
+			assert.Empty(t, attemptDetails(cause))
+		})
+	})
+}
+
 func Test_attemptsText(t *testing.T) {
 	t.Parallel()
 
