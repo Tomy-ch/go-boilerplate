@@ -4,7 +4,7 @@
 
 `internal/usecase/boundary/clock` の 2 つのインターフェースを実装します。
 
-- `clock.Clock`（`NewClock`）— `Now()` は現在時刻を返す
+- `clock.Clock`（`NewClock`）— `Now()` は現在時刻を返す。マイクロ秒未満を切り捨てるが、単調時計の値は残す（`time.Time.Truncate` では落ちる）ので、経過時間の計測は時計の補正でずれない（切り捨てによる 1 マイクロ秒未満の差は生じる）
 - `clock.Sleeper`（`NewSleeper`）— `Sleep(ctx, d)` は `d` 経過まで待機し、先に context がキャンセルされた場合は `ctx.Err()` を返す（`d` が非正の場合は即座に `ctx.Err()` を返す）
 
 いずれも同一の非公開型 `systemClock` が実体です。

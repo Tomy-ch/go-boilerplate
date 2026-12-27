@@ -14,7 +14,7 @@ func post(t *testing.T, r *OTLPReceiver, path, body string) int {
 
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, r.URL()+path, strings.NewReader(body))
 	require.NoError(t, err)
-	res, err := http.DefaultClient.Do(req)
+	res, err := r.server.Client().Do(req)
 	require.NoError(t, err)
 	require.NoError(t, res.Body.Close())
 
