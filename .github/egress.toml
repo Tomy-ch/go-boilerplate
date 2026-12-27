@@ -470,6 +470,9 @@ extra = [
 [job."worker-boot-check.yaml:worker-boot-check"]
 classes = ["mise"]
 
+[job."workflow-ssot-check.yaml:workflow-ssot-check"]
+classes = ["mise"]
+
 [job."zap-api-scan.yaml:dast"]
 classes = ["image"]
 sudo = "ZAP の action が docker run でワークスペースをマウントし --network host を使う。mock-auth の docker run も設定ファイルをホストのパスからマウントする"
