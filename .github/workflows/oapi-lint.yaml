@@ -80,7 +80,9 @@ jobs:
         with:
           persist-credentials: false
 
+      # The two limits keep a stuck lint from using up the time of the contract check.
       - name: Setup the lint tools
+        timeout-minutes: 4
         uses: ./.github/actions/setup-mise
         with:
           tools: node npm:@redocly/cli
@@ -88,6 +90,7 @@ jobs:
 
       - name: Run redocly lint
         id: lint
+        timeout-minutes: 2
         run: make oapi-lint-ci
 
       # Conditioned on the checkout, not on the lint, so that a lint failure hides nothing.
