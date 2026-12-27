@@ -57,7 +57,7 @@ func TestMockConfigIsConfinedToTestSupport(t *testing.T) {
 		files := 0
 		err := walkProductionGoFiles(root, func(path string, content []byte) {
 			files++
-			found, outside := collectMockConfigOutsideTestSupport(content, path)
+			found, outside := collectOutsideTestSupport(content, path, "MockConfigForTest")
 			users += found
 			violations = append(violations, outside...)
 		})
@@ -174,110 +174,6 @@ func Test_collectConfigSetters(t *testing.T) {
 			assert.Equal(t, []string{
 				"config.go:2: 設定の Setter: func (s *ServerConfig) SetPort(port int) {}",
 			}, got)
-		})
-	})
-}
-
-func Test_collectMockConfigOutsideTestSupport(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("testing を import しないファイルは、関数の値としての参照も挙げる", func(t *testing.T) {
-			t.Parallel()
-
-			users, got := collectMockConfigOutsideTestSupport(goSource(
-				`import "go-boilerplate/internal/config"`,
-				"var build = config.MockConfigForTest",
-			), "module.go")
-
-			assert.Equal(t, 1, users)
-			assert.Equal(t, []string{
-				"module.go:2: テストの支援ではないファイルの MockConfigForTest: var build = config.MockConfigForTest",
-			}, got)
-		})
-
-		t.Run("testing に似た名前の import と、import ではない文字列は、支援とみなさない", func(t *testing.T) {
-			t.Parallel()
-
-			users, got := collectMockConfigOutsideTestSupport(goSource(
-				"import (",
-				"\t\"net/http/httptest\"",
-				"\t\"testing/fstest\"",
-				")",
-				"var names = []string{",
-				"\t\"testing\",",
-				"}",
-				"var build = config.MockConfigForTest",
-			), "module.go")
-
-			assert.Equal(t, 1, users)
-			assert.Len(t, got, 1)
-		})
-
-		t.Run("単独の import で testing を読むファイルは挙げない", func(t *testing.T) {
-			t.Parallel()
-
-			users, got := collectMockConfigOutsideTestSupport(goSource(
-				`import "testing"`,
-				"var build = config.MockConfigForTest",
-			), "test_kit.go")
-
-			assert.Equal(t, 1, users)
-			assert.Empty(t, got)
-		})
-
-		t.Run("別名の import で testing を読むファイルは挙げない", func(t *testing.T) {
-			t.Parallel()
-
-			users, got := collectMockConfigOutsideTestSupport(goSource(
-				`import stdtesting "testing"`,
-				"var build = config.MockConfigForTest",
-			), "test_kit.go")
-
-			assert.Equal(t, 1, users)
-			assert.Empty(t, got)
-		})
-
-		t.Run("raw string の import で testing を読むファイルは挙げない", func(t *testing.T) {
-			t.Parallel()
-
-			users, got := collectMockConfigOutsideTestSupport(goSource(
-				"import `testing`",
-				"var build = config.MockConfigForTest",
-			), "test_kit.go")
-
-			assert.Equal(t, 1, users)
-			assert.Empty(t, got)
-		})
-
-		t.Run("まとめた import で testing を読むファイルは、行末のコメントがあっても挙げない", func(t *testing.T) {
-			t.Parallel()
-
-			users, got := collectMockConfigOutsideTestSupport(goSource(
-				"import (",
-				"\t\"context\"",
-				"\t\"testing\" // 支援",
-				")",
-				"var build = config.MockConfigForTest",
-			), "test_kit.go")
-
-			assert.Equal(t, 1, users)
-			assert.Empty(t, got)
-		})
-
-		t.Run("宣言、コメント、文字列の中の名前は参照に数えない", func(t *testing.T) {
-			t.Parallel()
-
-			users, got := collectMockConfigOutsideTestSupport(goSource(
-				"// MockConfigForTest を使わない。",
-				"func MockConfigForTest() {}",
-				`const name = "MockConfigForTest"`,
-			), "module.go")
-
-			assert.Zero(t, users)
-			assert.Empty(t, got)
 		})
 	})
 }
@@ -415,21 +311,6 @@ func collectConfigSetters(content []byte, file string) (int, []string) {
 		}
 	}
 	return methods, setters
-}
-
-func collectMockConfigOutsideTestSupport(content []byte, file string) (int, []string) {
-	lines := strings.Split(string(content), "\n")
-	tokens := scanGoTokens(content)
-	var refs []string
-	for i, tok := range tokens {
-		if tok.text == "MockConfigForTest" && tokenText(tokens, i-1) != "func" {
-			refs = append(refs, describe(file, tok.line-1, lines[tok.line-1], "テストの支援ではないファイルの MockConfigForTest"))
-		}
-	}
-	if importsTesting(tokens) {
-		return len(refs), nil
-	}
-	return len(refs), refs
 }
 
 func collectConfigLoads(content []byte, file string) []string {
