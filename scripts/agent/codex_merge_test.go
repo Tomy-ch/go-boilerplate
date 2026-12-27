@@ -16,17 +16,14 @@ const (
 	approvedHead = "1111111111111111111111111111111111111111"
 	unknownHead  = "2222222222222222222222222222222222222222"
 
-	// fakeGh は、呼ばれた引数を gh.log に残し、base の名前を聞かれたときだけ答える。
 	fakeGh = `#!/bin/sh
 printf '%s\n' "$*" >> gh.log
 case "$*" in *baseRefName*) echo release/v1.0.0 ;; esac
 `
-	// fakeMake は、VERDICT を判定の出力に、VERDICT_CODE を終了コードにする。
 	fakeMake = `#!/bin/sh
 [ -z "$VERDICT" ] || printf '%s\n' "$VERDICT"
 exit "$VERDICT_CODE"
 `
-	// fakeGit は、origin への通信だけを置き換え、base の先端を TIP とする。
 	fakeGit = `#!/bin/sh
 case "$1" in
   ls-remote)
@@ -41,10 +38,9 @@ esac
 `
 )
 
-// mergeRepoRe は、包みが merge する先。初期化の後の試験でも合うように、包みから読む。
+// 初期化の道具は試験の中の名前を置き換え、包みの中の名前は残すので、包みから読む。
 var mergeRepoRe = regexp.MustCompile(`(?m)^repo=(\S+)$`)
 
-// mergeFixture は、GBP を origin に持ち、base の先端を checkout したリポジトリ。
 type mergeFixture struct {
 	dir  string
 	repo string

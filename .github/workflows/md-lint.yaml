@@ -180,7 +180,7 @@ jobs:
       # boilerplate-only:end
 
       # setup-localize:begin
-      # CI Gate does not run this comparison in this repository, and a workflow of any name can drift.
+      # A workflow of any name can drift, so the comparison runs in a job that every pull request starts.
       - name: Verify the declared checks against the repository
         if: always() && inputs.check == 'pull-request'
         run: go run ./scripts/workflow/pr-checks check

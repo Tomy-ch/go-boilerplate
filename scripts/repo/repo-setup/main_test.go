@@ -129,7 +129,6 @@ func initRepo(t *testing.T) string {
 	return dir
 }
 
-// commitGate は、content の ci-gate を commit します。
 func commitGate(t *testing.T, dir, content string) {
 	t.Helper()
 

@@ -224,7 +224,7 @@ func (i inspection) history(ctx context.Context) (pullHistory, error) {
 	return h, nil
 }
 
-// selectChecks は、base の先端へいま merge した木を手元で作り、その木で検査を選びます。
+// selectChecks は、base の先端へ merge した後の木で検査を選びます。
 // GitHub の merge commit は base が進んでも作り直されないことがあるため使いません。
 func (i inspection) selectChecks(ctx context.Context, s snapshot) (selection, error) {
 	revs := revisions{base: s.tip, head: s.event.PullRequest.Head.SHA}
@@ -263,7 +263,6 @@ func (h pullHistory) settledOn(head, base string) bool {
 	return strings.EqualFold(h.State, stateOpen) && h.HeadSHA == head && h.BaseRef == base && last == base
 }
 
-// state は、base の変更だけを、gate の判定が読む形で返します。
 func (h pullHistory) state() pullRequestState {
 	state := pullRequestState{HeadSHA: h.HeadSHA, CreatedAt: h.CreatedAt}
 	for _, e := range h.Timeline.Events {
@@ -275,7 +274,7 @@ func (h pullHistory) state() pullRequestState {
 }
 
 // outdates は、最後の開き直しか強制 push より後に起きたと言えない run かを返します。
-// 時刻は秒までしか無いので、gate が base の変更を見るときと同じく、同じ秒の run も数えません。
+// 時刻は秒までしか無く、同じ秒の前後は分からないので、同じ秒の run も当たります。
 func (h pullHistory) outdates(run workflowRun) bool {
 	return slices.ContainsFunc(h.Timeline.Events, func(e historyEvent) bool {
 		return !e.changesBase() && !run.CreatedAt.After(e.CreatedAt)

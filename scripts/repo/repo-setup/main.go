@@ -218,7 +218,7 @@ func runPreflight() error {
 		return xerrors.Wrap(errInitialTagExists, "❌ タグ 【"+initialTag+"】")
 	}
 
-	// push するのは commit なので、作業ツリーでなく HEAD を見る。
+	// タグと新しいブランチは HEAD から作る。
 	committed, err := output("git", "ls-tree", "--name-only", "HEAD", "--", gateFile)
 	if err != nil {
 		return err

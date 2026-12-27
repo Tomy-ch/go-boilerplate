@@ -239,7 +239,7 @@ func checkRetirable(root string) (bool, error) {
 	return err == nil, err
 }
 
-// checkGate は、印を外した後の ci-gate が検査を待つ形になることを確かめる。
+// checkGate は、印を外した後の ci-gate に切り替えの行が残っていないことを確かめる。
 // 印だけが消えて切り替えの行が残ると、何も読まずに成功する検査を必須にしてしまう。
 func checkGate(root string) error {
 	content, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(gateFile))) //nolint:gosec // 走査ルート配下の固定パス
