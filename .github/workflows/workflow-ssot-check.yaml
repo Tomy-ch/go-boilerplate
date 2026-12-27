@@ -30,9 +30,10 @@ concurrency:
 jobs:
   workflow-ssot-check:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     permissions:
       contents: read
+      pull-requests: write
 
     steps:
       - name: Harden the runner
@@ -115,6 +116,19 @@ jobs:
 
           exit 0
 
+      - name: Comment egress result on PR
+        if: always() && github.event_name == 'pull_request'
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: ./.github/actions/upsert-pr-comment
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          marker: '<!-- egress-result -->'
+          status: ${{ steps.egress.outputs.status }}
+          title: "${{ steps.egress.outputs.title || '## ⚠️ Egress Check: CUT OFF (no result produced)' }}"
+          body-file: /tmp/egress.log
+          details-summary: 'egress log'
+
       # Keep this check runnable after the egress check fails or times out.
       - name: Check actions are pinned
         id: pin
@@ -137,6 +151,19 @@ jobs:
           fi
 
           exit 0
+
+      - name: Comment pin-actions result on PR
+        if: always() && github.event_name == 'pull_request'
+        continue-on-error: true
+        timeout-minutes: 1
+        uses: ./.github/actions/upsert-pr-comment
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          marker: '<!-- pin-actions-result -->'
+          status: ${{ steps.pin.outputs.status }}
+          title: "${{ steps.pin.outputs.title || '## ⚠️ Pin Actions Check: CUT OFF (no result produced)' }}"
+          body-file: /tmp/pin-actions.log
+          details-summary: 'pin-actions log'
 
       - name: Fail unless both checks passed
         if: always()

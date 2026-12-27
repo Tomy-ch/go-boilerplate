@@ -212,20 +212,6 @@
       ]
     },
     {
-      "name": "egress-check",
-      "workflow": "egress-check.yaml",
-      "paths": [
-        ".github/workflows/*.yaml",
-        ".github/egress.toml",
-        "scripts/workflow/egress/**",
-        "go.mod",
-        "go.sum",
-        "pkg/xerrors/**",
-        ".makefiles/github/egress.mk"
-      ],
-      "removable": "workflow-ssot-check が同じ確認をまとめて行うので、次の pull request で消す"
-    },
-    {
       "name": "entrypoint-boot-check",
       "workflow": "entrypoint-boot-check.yaml",
       "paths": [
@@ -559,24 +545,6 @@
       "absentPaths": {
         "vendor/**": "go mod vendor の出力で、追跡していない。commit されたときに検査する"
       }
-    },
-    {
-      "name": "pin-actions-check",
-      "workflow": "pin-actions-check.yaml",
-      "paths": [
-        ".github/workflows/*.yaml",
-        ".github/workflows/*.yml",
-        ".github/actions/**",
-        ".github/actions-pin.toml",
-        "scripts/toolchain/pin-actions/**",
-        "scripts/lib/ghfiles/**",
-        "scripts/lib/yamlblock/**",
-        "go.mod",
-        "go.sum",
-        "pkg/xerrors/**",
-        ".makefiles/github/pin.mk"
-      ],
-      "removable": "workflow-ssot-check が同じ確認をまとめて行うので、次の pull request で消す"
     },
     {
       "name": "pin-images-check",
