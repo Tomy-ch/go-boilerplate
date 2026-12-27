@@ -11,8 +11,17 @@ import (
 	"go-boilerplate/internal/usecase/boundary/worker"
 )
 
-// attrDataTypeString は、SQS メッセージ属性の DataType に指定する文字列型の値です。
-const attrDataTypeString = "String"
+const (
+	// attrDataTypeString は、SQS メッセージ属性の DataType に指定する文字列型の値です。
+	attrDataTypeString = "String"
+
+	attrFailureReason      = "failure_reason"
+	attrTraceparent        = "traceparent"
+	failureReasonPermanent = "permanent"
+)
+
+// forwardedAttributes は、DLQ へ元の値のまま引き継ぐ受信属性です。
+var forwardedAttributes = []string{AttrMessageID, AttrEventType, attrTraceparent}
 
 var _ worker.FailureHandler = (*deadLetter)(nil)
 
@@ -30,6 +39,7 @@ func NewDeadLetter(api API, dlqURL string, tf observability.TracerFactory) worke
 }
 
 // Fail は、永久失敗メッセージを DLQ へ SendMessage します。
+// 引き継ぐ属性と、元のキューへ戻すときの注意は README.md の Dead-letter / redrive を参照してください。
 // 失敗理由は分類カテゴリのみ属性に付与し、cause の詳細は載せません
 // （cause が PII/内部詳細を含みうるため。詳細は engine 側のログに残ります）。
 func (d *deadLetter) Fail(ctx context.Context, m worker.Message, _ error) error {
@@ -37,14 +47,28 @@ func (d *deadLetter) Fail(ctx context.Context, m worker.Message, _ error) error 
 	defer endSpan()
 
 	_, err := d.api.SendMessage(ctx, &sqs.SendMessageInput{
-		QueueUrl:    aws.String(d.dlqURL),
-		MessageBody: aws.String(string(m.Body)),
-		MessageAttributes: map[string]types.MessageAttributeValue{
-			"failure_reason": {
-				DataType:    aws.String(attrDataTypeString),
-				StringValue: aws.String("permanent"),
-			},
-		},
+		QueueUrl:          aws.String(d.dlqURL),
+		MessageBody:       aws.String(string(m.Body)),
+		MessageAttributes: deadLetterAttributes(m),
 	})
 	return normalizeError(err)
+}
+
+func deadLetterAttributes(m worker.Message) map[string]types.MessageAttributeValue {
+	attrs := make(map[string]types.MessageAttributeValue, len(forwardedAttributes)+1)
+	for _, k := range forwardedAttributes {
+		v := m.Attributes[k]
+		if v == "" {
+			continue
+		}
+		attrs[k] = types.MessageAttributeValue{
+			DataType:    aws.String(attrDataTypeString),
+			StringValue: aws.String(v),
+		}
+	}
+	attrs[attrFailureReason] = types.MessageAttributeValue{
+		DataType:    aws.String(attrDataTypeString),
+		StringValue: aws.String(failureReasonPermanent),
+	}
+	return attrs
 }

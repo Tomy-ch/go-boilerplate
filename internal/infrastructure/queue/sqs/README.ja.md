@@ -75,7 +75,7 @@ SSRF ガード付き transport を渡すため、link-local（クラウドメタ
 | `Nack` | `ChangeMessageVisibility(0)`（即時再配信、遅延なし） |
 | `NackWithBackoff(ctx, m, d)` | `ChangeMessageVisibility(d)`（最低 `d` だけ遅延させてから再配信。サブ秒の `d` は `visibilitySeconds` で切り上げ + 1 秒下限のため、正の `d` が即時再配信へ潰れない。`d<=0` は `Nack` と等価） |
 | `Extend` | `ChangeMessageVisibility(d)`（同じ `visibilitySeconds` 丸め） |
-| `FailureHandler.Fail` | `failure_reason="permanent"` 属性を付けて DLQ へ `SendMessage`。`cause` の詳細は意図的に**含めない**（PII / 内部詳細の漏洩ガード）。代わりに engine 側でログ出力する。 |
+| `FailureHandler.Fail` | `failure_reason="permanent"` 属性と引き継ぐ属性（*Dead-letter / redrive* を参照）を付けて DLQ へ `SendMessage`。`cause` の詳細は意図的に**含めない**（PII / 内部詳細の漏洩ガード）。代わりに engine 側でログ出力する。 |
 | `QueueStatsProvider.QueueStats` | source キュー（および `DLQURL` 設定時は DLQ）に対する `GetQueueAttributes`。`ApproximateNumberOfMessages` → `Visible`、`ApproximateNumberOfMessagesNotVisible` → `InFlight`、`ApproximateNumberOfMessagesDelayed` → `Delayed`。属性の欠落 / parse 不能は `0` 扱い。 |
 
 ## Queue depth / DLQ（任意 capability）
@@ -99,6 +99,15 @@ message id を metric label に入れません。
 アプリケーションコードではなくインフラ設定です。
 
 受信元キューに redrive policy がなければ、永久失敗のメッセージは繰り返し再配送され得ます。
+
+`NewDeadLetter` は `event_type`・`message_id`・`traceparent` を、受信した値のまま引き継ぎます。受信した
+メッセージに無い属性や空の属性は、付けないままにします。broker 自身のメッセージ ID を `message_id` の
+代わりに使うことはありません。それ以外の受信属性は引き継ぎません。
+
+メッセージを元のキューへ戻すときは、これらの属性も一緒に送ってください。consumer は `event_type` で
+自分の扱うメッセージを選ぶため、これを付けずに戻したメッセージは、処理されないまま ack されることが
+あります。DLQ のメッセージに `event_type` が無い場合は、元のイベント種別を確かめてから付けてください。
+DLQ には複数の種別のイベントが入り得ます。
 
 ## Config
 
