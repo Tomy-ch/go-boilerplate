@@ -134,7 +134,7 @@ A plain value needs no change here: `buildConfig()` assigns the whole input stru
 ### `config_testing_fixtures.go`
 
 1. Append an expected value variable to the `expected*` block (`expectedApplicationFeatureX = ...`).
-2. Add the field to the sub-struct literal in `mockLoader()`, using that variable. Clone it when it is a slice or a pointer, because the variable is shared by every test.
+2. Add the field to the sub-struct literal in `mockLoader()`, using that variable. Clone it when it is a slice, map or pointer, because the variable is shared by every test.
 3. Set the variable in `setEnvVarsForTesting()` with `t.Setenv`, using the same expected value. `TestNew` reads its input from there.
 
 When Question 5 was 「追加しない」, skip only 2. `TestNew` compares the whole `Config`, so it still needs 1 and 3.
@@ -145,11 +145,11 @@ The `internal/config` package is currently 100% covered. Adding a field without 
 
 | Test file | What to update |
 | --- | --- |
-| `internal/config/config_test.go` | In `TestNew`, add the new field to the expected `&Config{...}` literal, in the `env` of the matching sub-struct, using the `expected*` variable defined in `config_testing_fixtures.go`. |
+| `internal/config/config_test.go` | In `TestNew`, add the new field to the expected `&Config{...}` literal, in the `env` of the matching sub-struct, using the `expected*` variable defined in `config_testing_fixtures.go`. For a value that needs conversion, expect the converted field instead and leave the source field empty. |
 | `internal/config/model_test.go` | Add a new `Test<SubStruct>_<Field>` function — one per getter, strictly 1:1, following the sibling functions (`t.Parallel()` at every level, `正常系` group, `MockConfigForTest(t).<sub>`, `assert.Equal(t, expected<...>, sub.<Field>())`). Do NOT bundle it into an existing test. |
 | `internal/config/config_testing_fixtures_test.go` | Add the new field to the expected literals of `TestMockConfigForTest` (`&Config{...}`) and `Test_mockLoader` (`Loader{...}`), and one assertion to `Test_setEnvVarsForTesting`. |
 
-- `internal/config/loader_test.go`: `TestEnvTypeReferenceFields` lists every input field that is a slice, map or pointer, so add a new one there once it is copied. `TestGetterReadsItsOwnField` pairs a getter with the input field of the same name. When the names differ, add the pair to `renamedGetters`; when no getter returns the field as is, add the field to the list of unread fields.
+- `internal/config/loader_test.go`: `TestEnvTypeReferenceFields` lists every input field that is a slice, map or pointer, so add a new one there once it is copied. `TestGetterReadsItsOwnField` pairs a getter with the input field of the same name. When the names differ, add the pair to `renamedGetters`; when no getter returns the field as is, add the field to the list of unread fields. A field of a kind that `fillDistinct` does not handle yet, such as a map, also needs a branch there.
 - `internal/config/config_independence_test.go`: for a slice, map or pointer, check that changing the input or a returned value does not reach the finished `Config`.
 
 Opting out of the mock default in Question 5 does not drop the tests. `internal/architest` fails when a getter has no test of its own, so give the value through the edit function (`MockConfigForTest(t, func(in *Loader) { in.App.FeatureX = ... })`) in the getter test, and leave out only the expected literals of `TestMockConfigForTest` and `Test_mockLoader`. For a getter that returns a copy, also test that changing the returned value does not change what the next call returns.

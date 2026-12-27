@@ -126,7 +126,7 @@ Config 子構造体（例: `ApplicationConfig`）は入力の構造体を `env` 
 ### `config_testing_fixtures.go`
 
 1. `expected*` ブロックに expected 値変数を追加（`expectedApplicationFeatureX = ...`）
-2. `mockLoader()` の子構造体リテラルに、その変数を使ってフィールドを追加。変数は全テストで共有するため、スライスとポインタは複製する
+2. `mockLoader()` の子構造体リテラルに、その変数を使ってフィールドを追加。変数は全テストで共有するため、スライス・map・ポインタは複製する
 3. `setEnvVarsForTesting()` で、同じ expected 値を `t.Setenv` で設定。`TestNew` の入力はここから来る
 
 Question 5 が「追加しない」なら、2 だけを省く。`TestNew` が `Config` 全体を比べるため、1 と 3 は要る。
@@ -137,11 +137,11 @@ Question 5 が「追加しない」なら、2 だけを省く。`TestNew` が `C
 
 | テストファイル | 更新内容 |
 | --- | --- |
-| `internal/config/config_test.go` | `TestNew` の期待値 `&Config{...}` リテラルで、該当 sub-struct の `env` に 1 行追加。値は `config_testing_fixtures.go` で定義した `expected*` 変数を使用 |
+| `internal/config/config_test.go` | `TestNew` の期待値 `&Config{...}` リテラルで、該当 sub-struct の `env` に 1 行追加。値は `config_testing_fixtures.go` で定義した `expected*` 変数を使用。変換が要る値では、変換後のフィールドを期待値に入れ、元のフィールドは空にする |
 | `internal/config/model_test.go` | getter 1 つにつき `Test<SubStruct>_<Field>` 関数を 1 つ追加（厳格に 1:1）。sibling 関数に倣う（各段で `t.Parallel()`、`正常系` グループ、`MockConfigForTest(t).<sub>`、`assert.Equal(t, expected<...>, sub.<Field>())`）。既存テストに束ねない |
 | `internal/config/config_testing_fixtures_test.go` | `TestMockConfigForTest`（`&Config{...}`）と `Test_mockLoader`（`Loader{...}`）の期待値リテラルに 1 行ずつ追加し、`Test_setEnvVarsForTesting` に確認を 1 つ追加 |
 
-- `internal/config/loader_test.go`: `TestEnvTypeReferenceFields` は、スライス・map・ポインタの入力フィールドをすべて挙げている。新しいものは、複製してからここに足す。`TestGetterReadsItsOwnField` は、getter を同じ名前の入力フィールドと組にする。名前が違うときは `renamedGetters` に組を足し、そのまま返す getter が無いときは、読まれないフィールドの一覧に足す
+- `internal/config/loader_test.go`: `TestEnvTypeReferenceFields` は、スライス・map・ポインタの入力フィールドをすべて挙げている。新しいものは、複製してからここに足す。`TestGetterReadsItsOwnField` は、getter を同じ名前の入力フィールドと組にする。名前が違うときは `renamedGetters` に組を足し、そのまま返す getter が無いときは、読まれないフィールドの一覧に足す。map のように `fillDistinct` がまだ扱わない種類のフィールドでは、そこに分岐も足す
 - `internal/config/config_independence_test.go`: スライス・map・ポインタでは、入力や返り値を書き換えても確定後の `Config` に届かないことを確かめる
 
 Question 5 でモックの既定値を断っても、テストは省かない。getter に対応するテストが無いと `internal/architest` が落とすため、getter のテストでは編集の関数（`MockConfigForTest(t, func(in *Loader) { in.App.FeatureX = ... })`）で値を与える。省くのは `TestMockConfigForTest` と `Test_mockLoader` の期待値だけ。複製を返す getter では、返り値を書き換えても次の呼び出しの値が変わらないことも確かめる。
