@@ -303,8 +303,8 @@ steps:
   - 2 件を LockByIDs でまとめてロックする（★所有権を評価する前にロックする）
   - ロック後にどちらかが消えていれば、何もせず空の MergeCartResult を返して終了
   - 引き継ぎ先が期限切れなら Clear で空にする（行は残す。期限ちょうどは期限切れではない）
-  - owner.Merge(guest) → Touch → guest を Delete → owner を Update（明細は ID を保ったまま移るため、
-    guest の行が残ったまま保存すると主キーが衝突する。Update に失敗すれば Delete ごと巻き戻る）
+  - owner.Merge(guest) → Touch → guest を Delete → owner を Update（owner に無かった商品の明細は guest の
+    明細の ID で挿入されるため、guest の行が残ったまま保存すると主キーが衝突する。Update に失敗すれば Delete ごと巻き戻る）
   - Merge が報告した clamped / dropped を MergeCartResult として返す
 calls:
   - cart_repository.FindBySessionToken / CreateOwnerIfAbsent / LockByIDs / Update / Delete

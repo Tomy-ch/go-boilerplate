@@ -673,11 +673,16 @@ func Test_repository_Update(t *testing.T) {
 				shared := insertProduct(ctx, t, drv, "ca000000-0000-4000-8000-000000000003")
 				staleOnly := insertProduct(ctx, t, drv, "ca000000-0000-4000-8000-000000000004")
 				ownerID := mustParse(t, seedUserID)
+				stalePrice, err := money.NewPrice(decimal.FromInt(100))
+				require.NoError(t, err)
+				currentPrice, err := money.NewPrice(decimal.FromInt(200))
+				require.NoError(t, err)
 
 				guest := newGuestCart(t, "mvclr")
 				require.NoError(t, guest.SetItem(domaincart.SetItemAttributes{
 					ItemID: mustNewUUID(t), ProductID: shared, Quantity: 2,
 				}, baseTime))
+				guest.MarkSeen(map[uuid.UUID]money.Price{shared: currentPrice})
 				require.NoError(t, repo.Create(ctx, guest))
 
 				owner := newOwnerCart(t, ownerID)
@@ -686,6 +691,7 @@ func Test_repository_Update(t *testing.T) {
 						ItemID: mustNewUUID(t), ProductID: productID, Quantity: 99,
 					}, baseTime))
 				}
+				owner.MarkSeen(map[uuid.UUID]money.Price{shared: stalePrice})
 				require.NoError(t, repo.Create(ctx, owner))
 
 				owner.Clear()
@@ -699,6 +705,8 @@ func Test_repository_Update(t *testing.T) {
 				require.Len(t, got.Items(), 1)
 				assert.Equal(t, shared, got.Items()[0].ProductID())
 				assert.Equal(t, 2, got.Items()[0].Quantity())
+				require.NotNil(t, got.Items()[0].LastSeenPrice())
+				assert.True(t, currentPrice.Decimal().Equal(got.Items()[0].LastSeenPrice().Decimal()))
 			})
 		})
 

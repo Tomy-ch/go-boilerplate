@@ -3,6 +3,7 @@ package cart
 import (
 	"context"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -50,23 +51,29 @@ func newFilledItems(t *testing.T, salt string, n int) []cart.CartItem {
 	return items
 }
 
-// mergeIntoSaved は、mergeInto を成功させ、報告と保存されたカートを返します。
-func mergeIntoSaved(t *testing.T, owner, guest *cart.Cart, now time.Time) (MergeCartResult, *cart.Cart) {
+// savedCart は、Update を呼んだ時点のカートの値です。
+type savedCart struct {
+	id        uuid.UUID
+	items     []cart.CartItem
+	expiresAt time.Time
+}
+
+// mergeIntoSaved は、mergeInto を成功させ、報告と保存された値を返します。
+func mergeIntoSaved(t *testing.T, owner, guest *cart.Cart, now time.Time) (MergeCartResult, savedCart) {
 	t.Helper()
 
-	var saved *cart.Cart
+	var saved savedCart
 	cartRepo := mock_cart.NewMockRepository(gomock.NewController(t))
 	gomock.InOrder(
 		cartRepo.EXPECT().Delete(gomock.Any(), guest.ID()).Return(nil),
 		cartRepo.EXPECT().Update(gomock.Any(), gomock.Any()).DoAndReturn(func(_ context.Context, c *cart.Cart) error {
-			saved = c
+			saved = savedCart{id: c.ID(), items: slices.Clone(c.Items()), expiresAt: c.ExpiresAt()}
 			return nil
 		}),
 	)
 
 	actual, err := newMergeUsecase(t, newPassthroughTx(t), cartRepo, now).mergeInto(context.Background(), owner, guest, now)
 	require.NoError(t, err)
-	require.NotNil(t, saved)
 
 	return actual, saved
 }
@@ -151,6 +158,39 @@ func Test_usecase_MergeOnLogin(t *testing.T) {
 			require.NotNil(t, saved)
 			require.Len(t, saved.Items(), 1)
 			assert.Equal(t, 5, saved.Items()[0].Quantity())
+		})
+
+		t.Run("引き継ぎ先が期限切れでもゲストの明細だけが引き継がれる", func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			guest := newGuestCart(t, expiresSoon, newTestCartItem(t, "merge_exp_g", productID, 2, nil))
+			owner := newOwnerCart(t, userID, now.Add(-time.Nanosecond),
+				newTestCartItem(t, "merge_exp_o", uuidtestkit.NewTestFromSalt(t, "merge_exp_stale"), 3, nil))
+
+			cartRepo := mock_cart.NewMockRepository(ctrl)
+			cartRepo.EXPECT().FindBySessionToken(gomock.Any(), gomock.Any()).Return(guest, nil)
+			expectEnsureOwner(cartRepo, owner)
+			cartRepo.EXPECT().LockByIDs(gomock.Any(), gomock.Any()).Return(cart.Carts{guest, owner}, nil)
+			cartRepo.EXPECT().Delete(gomock.Any(), guest.ID()).Return(nil)
+
+			var saved []cart.CartItem
+			cartRepo.EXPECT().Update(gomock.Any(), gomock.Any()).
+				DoAndReturn(func(_ context.Context, c *cart.Cart) error {
+					saved = slices.Clone(c.Items())
+					return nil
+				})
+
+			u := newMergeUsecase(t, newPassthroughTx(t), cartRepo, now)
+
+			_, err := u.MergeOnLogin(context.Background(), MergeOnLoginParams{
+				UserID:       userID,
+				SessionToken: testSessionToken,
+			})
+			require.NoError(t, err)
+
+			require.Len(t, saved, 1)
+			assert.Equal(t, productID, saved[0].ProductID())
 		})
 
 		t.Run("上限を超える合算はクランプされ報告に載る", func(t *testing.T) {
@@ -419,15 +459,12 @@ func Test_usecase_MergeOnLogin(t *testing.T) {
 			guest := newGuestCart(t, expiresSoon)
 			owner := newOwnerCart(t, userID, expiresSoon)
 
-			inTx := false
+			type txKey struct{}
 			var txErr error
 			txm := mock_tx.NewMockManager(ctrl)
 			txm.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(
 				func(ctx context.Context, fn func(context.Context) error) error {
-					inTx = true
-					txErr = fn(ctx)
-					inTx = false
-
+					txErr = fn(context.WithValue(ctx, txKey{}, true))
 					return txErr
 				},
 			)
@@ -436,11 +473,14 @@ func Test_usecase_MergeOnLogin(t *testing.T) {
 			cartRepo.EXPECT().FindBySessionToken(gomock.Any(), gomock.Any()).Return(guest, nil)
 			expectEnsureOwner(cartRepo, owner)
 			cartRepo.EXPECT().LockByIDs(gomock.Any(), gomock.Any()).Return(cart.Carts{guest, owner}, nil)
-			cartRepo.EXPECT().Delete(gomock.Any(), guest.ID()).DoAndReturn(func(context.Context, uuid.UUID) error {
-				assert.True(t, inTx)
+			cartRepo.EXPECT().Delete(gomock.Any(), guest.ID()).DoAndReturn(func(ctx context.Context, _ uuid.UUID) error {
+				assert.Equal(t, true, ctx.Value(txKey{}))
 				return nil
 			})
-			cartRepo.EXPECT().Update(gomock.Any(), gomock.Any()).Return(expected)
+			cartRepo.EXPECT().Update(gomock.Any(), gomock.Any()).DoAndReturn(func(ctx context.Context, _ *cart.Cart) error {
+				assert.Equal(t, true, ctx.Value(txKey{}))
+				return expected
+			})
 
 			u := newMergeUsecase(t, txm, cartRepo, now)
 
@@ -686,10 +726,10 @@ func Test_usecase_mergeInto(t *testing.T) {
 
 			assert.Empty(t, actual.Dropped)
 			assert.Empty(t, actual.Clamped)
-			assert.Equal(t, owner.ID(), saved.ID())
-			require.Len(t, saved.Items(), 1)
-			assert.Equal(t, productID, saved.Items()[0].ProductID())
-			assert.Equal(t, now.Add(cartTTL), saved.ExpiresAt())
+			assert.Equal(t, owner.ID(), saved.id)
+			require.Len(t, saved.items, 1)
+			assert.Equal(t, productID, saved.items[0].ProductID())
+			assert.Equal(t, now.Add(cartTTL), saved.expiresAt)
 		})
 
 		t.Run("引き継ぎ先が期限切れなら同じ商品でも古い数量と提示価格を混ぜない", func(t *testing.T) {
@@ -703,9 +743,9 @@ func Test_usecase_mergeInto(t *testing.T) {
 			actual, saved := mergeIntoSaved(t, owner, guest, now)
 
 			assert.Empty(t, actual.Clamped)
-			require.Len(t, saved.Items(), 1)
-			assert.Equal(t, 2, saved.Items()[0].Quantity())
-			assert.Equal(t, &current, saved.Items()[0].LastSeenPrice())
+			require.Len(t, saved.items, 1)
+			assert.Equal(t, 2, saved.items[0].Quantity())
+			assert.Equal(t, &current, saved.items[0].LastSeenPrice())
 		})
 
 		t.Run("引き継ぎ先が期限ちょうどなら明細を残して合算する", func(t *testing.T) {
@@ -716,8 +756,8 @@ func Test_usecase_mergeInto(t *testing.T) {
 
 			_, saved := mergeIntoSaved(t, owner, guest, now)
 
-			require.Len(t, saved.Items(), 1)
-			assert.Equal(t, 5, saved.Items()[0].Quantity())
+			require.Len(t, saved.items, 1)
+			assert.Equal(t, 5, saved.items[0].Quantity())
 		})
 	})
 
