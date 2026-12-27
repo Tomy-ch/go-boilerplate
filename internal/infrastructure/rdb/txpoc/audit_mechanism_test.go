@@ -3,12 +3,15 @@ package txpoc_test
 import (
 	"context"
 	"regexp"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
 
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	"go-boilerplate/internal/infrastructure/rdb/gormpoc/gen/query"
+	"go-boilerplate/internal/observability"
+	"go-boilerplate/internal/observability/testkit"
 	"go-boilerplate/pkg/xerrors"
 
 	"github.com/jackc/pgx/v5"
@@ -38,6 +41,12 @@ const (
 var (
 	errNotPgxConn   = xerrors.New("not a pgx connection")
 	statementNotice = regexp.MustCompile(`(?s)^(?:statement|execute [^:]*): (.*)$`)
+
+	batchErrorCount    = regexp.MustCompile(`\{[^}\n]*"batch"[^}\n]*\} value=(\d+)`)
+	batchDurationCount = regexp.MustCompile(`\{[^}\n]*"batch"[^}\n]*\} count=(\d+)`)
+	copyDurationCount  = regexp.MustCompile(`\{[^}\n]*"copy"[^}\n]*\} count=(\d+)`)
+	copySpan           = regexp.MustCompile(`(?m)^\S+ "copy_from [^\n]*$`)
+	unfinishedCopySpan = regexp.MustCompile(`(?m)^\S+ "copy_from [^\n]* unfinished$`)
 )
 
 type mechKey struct{}
@@ -221,6 +230,8 @@ func TestAuditPoCMechanism(t *testing.T) {
 		t.Run("M-09 実行中に取り消した文の記録を数える", mechCanceled)
 		t.Run("M-10 範囲外の整数は文の記録が無いまま失敗する", mechEncodeFailed)
 		t.Run("M-11 目印を文と引数とエラーに載せてサーバーへ送る", mechMarker)
+		t.Run("M-12 準備で失敗した Batch を閉じたときの otelpgx のエラー数と時間の記録を数える", mechBatchPrepareFailedMetrics)
+		t.Run("M-13 準備で失敗した COPY の otelpgx の span が終了したかを記録する", mechCopyPrepareFailedSpan)
 	})
 }
 
@@ -508,4 +519,67 @@ func mechMarker(t *testing.T) {
 	assert.Equal(t, 1, statements["SELECT '"+auditMarker+"'"])
 	assert.Equal(t, 1, statements["SELECT $1::text"])
 	recordEvidence(t, "M-11", map[string]any{"statements": len(statements)})
+}
+
+func newOtelEnv(t *testing.T) (*pocEnv, *testkit.SpanRecorder, *testkit.MetricRecorder) {
+	t.Helper()
+	spans, metrics := testkit.NewSpanRecorder(t), testkit.NewMetricRecorder(t)
+	tracer := observability.NewPgxTracer(spans.TracerProvider(), metrics.MeterProvider())
+	return newPocEnv(t, envOptions{maxConns: 1, tracer: tracer}), spans, metrics
+}
+
+func sumOf(t *testing.T, pattern *regexp.Regexp, text string) int {
+	t.Helper()
+	total := 0
+	for _, m := range pattern.FindAllStringSubmatch(text, -1) {
+		n, err := strconv.Atoi(m[1])
+		require.NoError(t, err)
+		total += n
+	}
+	return total
+}
+
+func mechBatchPrepareFailedMetrics(t *testing.T) {
+	t.Parallel()
+	env, spans, metrics := newOtelEnv(t)
+	ctx, end := spans.StartSpan(context.Background(), "request")
+	defer end()
+	var closeErr error
+
+	require.NoError(t, env.withPgxConn(ctx, func(c *pgx.Conn) error {
+		b := &pgx.Batch{}
+		b.Queue("SELEC $1::int", 1)
+		closeErr = c.SendBatch(ctx, b).Close()
+		return nil
+	}))
+
+	require.Error(t, closeErr)
+	rendered := metrics.Render(t)
+	errorCount := sumOf(t, batchErrorCount, rendered)
+	assert.Positive(t, errorCount)
+	recordEvidence(t, "M-12", map[string]any{
+		"batchErrors": errorCount, "batchDurations": sumOf(t, batchDurationCount, rendered),
+	})
+}
+
+func mechCopyPrepareFailedSpan(t *testing.T) {
+	t.Parallel()
+	env, spans, metrics := newOtelEnv(t)
+	ctx, end := spans.StartSpan(context.Background(), "request")
+	defer end()
+	var copyErr error
+
+	require.NoError(t, env.withPgxConn(ctx, func(c *pgx.Conn) error {
+		_, copyErr = c.CopyFrom(ctx, pgx.Identifier{"outbox"}, []string{"no_such_column"}, pgx.CopyFromRows([][]any{{"x"}}))
+		return nil
+	}))
+
+	require.Error(t, copyErr)
+	rendered := spans.Render()
+	started := len(copySpan.FindAllString(rendered, -1))
+	assert.Equal(t, 1, started)
+	recordEvidence(t, "M-13", map[string]any{
+		"copySpans": started, "unfinishedCopySpans": len(unfinishedCopySpan.FindAllString(rendered, -1)),
+		"copyDurations": sumOf(t, copyDurationCount, metrics.Render(t)),
+	})
 }
