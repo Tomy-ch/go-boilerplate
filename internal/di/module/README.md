@@ -8,7 +8,7 @@ Each file exposes a function returning `fx.Option` to register the necessary com
 
 |Function|File|Provided Components|
 |---|---|---|
-|`ConfigModule()`|`config.go`|Config (`*Config` + all SubConfig providers + `*time.Location`)|
+|`ConfigModule(cfg)`|`config.go`|Config (the given `*Config` + all SubConfig providers + `*time.Location`)|
 |`ControllerModule()`|`controller.go`|HTTP handler registration (`fx.Invoke` to run `BindHandler`)|
 |`DatabaseModule()`|`db.go`|DB connection (`*pgxpool.Pool`) + driver / transaction manager / metrics|
 |`InfrastructureModule()`|`infrastructure.go`|Aggregation of per-concern submodules: persistence (repository / query service / command service / system query) + clock + httpclient + webapi gateway + object storage + auth (JWKS profile) + authz|

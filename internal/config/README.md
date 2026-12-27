@@ -8,7 +8,7 @@ This package is responsible for reading application settings from environment va
 
 - Environment variables are parsed into a `Loader` (including a test `Loader`) and values are loaded using `env.ParseAs[Loader]()` (implementation files: `loader.go` / `envspec.go`).
 - The loaded values in `Loader` are validated (`validateConfig()`) and then converted into a `Config` type by `buildConfig()`, which copies the slices and pointers so that the input can no longer reach the finished `Config` (implementation files: `config.go`, `model.go`).
-- The generated `*Config` is treated as immutable (no setters exposed) and is injected into the application via a setup function (`SetUpConfig`) for registering into the DI container (DI related: `internal/di/module/config.go`).
+- The generated `*Config` is treated as immutable (no setters exposed) and is obtained through a setup function (`SetUpConfig`). The command in `cmd/` calls it once and passes the result to the DI container (DI related: `internal/di/module/config.go`).
 
 Design points:
 
@@ -54,7 +54,7 @@ flowchart TB
   - Injects only the necessary configuration into each component.
 
 - **DI (Uber Fx)**
-  - Registered via `fx.Provide` in `internal/di/module/config.go`
+  - `internal/di/module/config.go` supplies the `*Config` it is given and registers the SubConfig providers via `fx.Provide`. It does not load configuration.
   - Used across the entire application.
 
 ## Design Principles
@@ -62,7 +62,7 @@ flowchart TB
 This Config package is implemented based on the following design principles.
 
 - **Configuration is immutable**
-  - Configuration is loaded only once at startup and is not changed during runtime.
+  - Configuration is loaded only once per application start, by the command that starts it, and is not changed during runtime.
 
 - **Configuration is loaded only at startup**
   - Initialized in the order `.env → Loader → validateConfig() → Config`.
@@ -79,7 +79,7 @@ This minimizes configuration dependency in the application and improves testabil
 ## Main Libraries Used
 
 - `github.com/caarlos0/env/v11` — Used to map environment variables to structs (tag-based, e.g., `env:"KEY,required"`).
-- Since the Uber Fx pattern is adopted for DI registration, configuration values are injected via `fx.Provide` (DI implementation: `internal/di/module/config.go`).
+- Since the Uber Fx pattern is adopted for DI registration, the loaded `*Config` is injected via `fx.Supply` and the SubConfigs via `fx.Provide` (DI implementation: `internal/di/module/config.go`).
 - In tests, assertion libraries such as `testify/require` are used together with project-internal `config_testing_*` helpers to reliably verify environment-variable-based behavior.
 
 ## Importance

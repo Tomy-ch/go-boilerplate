@@ -1,6 +1,6 @@
 ---
 status: accepted
-date: 2026-07-04
+date: 2026-12-27
 deciders: [maintainers]
 tags: [config]
 ---
@@ -19,16 +19,18 @@ accepted
 
 ## 決定
 
-設定はアプリケーション起動時に `config.SetUpConfig()` を通じて**ちょうど 1 回**ロードされる。これは `config.Load()`（embedded な `env/.env` をプロセス環境変数へ読み込む）→ `config.New()`（parse + validate）を連結する。ロードシーケンスは以下の通り:
+設定は、**アプリケーションの起動ごとにちょうど 1 回**、それを起動する `cmd/` のコマンドがロードする。コマンドは `config.SetUpConfig()` を呼ぶ。これは `config.Load()`（embedded な `env/.env` をプロセス環境変数へ読み込む）→ `config.New()`（parse + validate）を連結する。コマンドは、得られた `*Config` を引数で DI コンテナに渡す。コンテナはそこから SubConfig の値を作り、自分では設定をロードしない。ロードシーケンスは以下の通り:
 
 ```text
 config.Load(): env/.env (embedded) → プロセス環境変数
-config.New():  env.ParseAs[Loader]() → validateConfig() → *Config
+config.New():  env.ParseAs[Loader]() → validateConfig() → validateLocalSignIn() → parseCIDR() → buildConfig() → *Config
 ```
+
+マイグレーションやシードのように、アプリケーションを起動しない 1 回きりの道具は、設定を自分でロードし、この決まりの対象にしない。
 
 返される `*Config` 型は**不変**である。ゲッターメソッドのみを公開し、セッターメソッドは存在しない。コンポーネントは `*Config` オブジェクト全体ではなく、DI プロバイダー経由でスコープを絞った SubConfig 値（例: `*config.ServerConfig`、`*config.DatabaseConfig`）を受け取る。
 
-`validateConfig()` は制約（ポート範囲、CIDR フォーマット、タイムアウトの順序、allowed-origins が非空であることなど）を適用し、制約に違反した場合は即座にエラーを返す。アプリケーションは検証エラーや必須フィールドの欠落があれば、劣化または誤設定の状態で動作するのではなく、**起動に失敗する**。
+`validateConfig()` は制約（ポート範囲、タイムアウトの順序、allowed-origins が非空であることなど）を適用し、`validateLocalSignIn()` は開発専用のサインインを確かめ、`parseCIDR()` は形の壊れた CIDR を拒む。いずれも、制約に違反した場合は即座にエラーを返す。アプリケーションは検証エラーや必須フィールドの欠落があれば、劣化または誤設定の状態で動作するのではなく、**起動に失敗する**。
 
 ドメインとユースケースのレイヤーは環境変数に直接依存してはならない。設定の解釈は `config` パッケージに限定される。
 
@@ -43,7 +45,8 @@ config.New():  env.ParseAs[Loader]() → validateConfig() → *Config
 ### ネガティブな影響
 
 - 設定の変更にはプロセスの再起動が必要であり、ホットリロードの仕組みはない。
-- テストコードは異なる値を注入するために提供されたテストヘルパー（`MockConfigForTest`、`t.Setenv`）を使用する必要があり、フィールドの直接変更は意図的に無効化されている。
+- テストコードは、`Config` が作られる前に異なる値を注入する。`MockConfigForTest` は入力を編集する関数を受け取り、ロードの経路は `t.Setenv` で変える。フィールドの直接変更は意図的に無効化されているため、別の値が要るテストは別の `Config` を作る。
+- DI コンテナを組み立てる関数は、どれも設定を引数に取る。
 
 ## 検討した代替案
 
@@ -55,9 +58,13 @@ config.New():  env.ParseAs[Loader]() → validateConfig() → *Config
 
 コンポーネントが初めて値を読み取る際にロードを先送りする。却下: 欠落または無効な値の検出がそのコンポーネントが初めて実行されるまで遅延し、起動時の検証で実行されない可能性がある。
 
+### DI コンテナの中で設定をロードする
+
+`SetUpConfig` をプロバイダーに登録し、コンテナより前に要る値（停止の猶予、ログレベル）はコマンドが別にロードする。却下: 起動のたびに解析と検証が 2 回走り、その間に環境変数が変わると、コマンドとコンテナが異なる値を持ちうる。コンテナの中だけでロードする形も、コマンドがコンテナを作る前にそれらの値を必要とするため成り立たない。
+
 ## 補足
 
-- 出典: `internal/config/README.md`（Design Principles セクション）、`internal/config/setup.go`（`SetUpConfig()`）、`internal/config/loader.go`（`Load()`）、`internal/config/config.go`（`New()` と `validateConfig()`）。
+- 出典: `internal/config/README.md`（Design Principles セクション）、`internal/config/setup.go`（`SetUpConfig()`）、`internal/config/loader.go`（`Load()`）、`internal/config/config.go`（`New()` と `validateConfig()`）、`internal/di/module/config.go`（`ConfigModule(cfg)`）。
 - サブシステム構造体のレイアウト: [ADR-0043](0043-subsystem-typed-config-loaders.ja.md)。
 - デフォルト対必須のガバナンス: [ADR-0044](0044-config-default-vs-required-governance.ja.md)。
 - 埋め込み env ファイルの仕組み: [ADR-0046](0046-embedded-self-contained-binary.ja.md)。

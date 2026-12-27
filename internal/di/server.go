@@ -4,6 +4,7 @@ package di
 import (
 	"context"
 
+	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/di/lifecycle"
 	"go-boilerplate/internal/di/module"
 	"go-boilerplate/internal/di/module/core"
@@ -26,8 +27,8 @@ func NewApplicationServer(app *fx.App) (func(context.Context) error, func(contex
 }
 
 // applicationCoreOptions は、アプリケーションコアを構成する fx.Option 群を返します。
-func applicationCoreOptions() []fx.Option {
-	return append(serveBaseOptions(), serveRealtimeOptions()...)
+func applicationCoreOptions(cfg *config.Config) []fx.Option {
+	return append(serveBaseOptions(cfg), serveRealtimeOptions()...)
 }
 
 // serveRealtimeOptions は、Realtime Delivery の受信側 runtime を結線します。結線は sample-api:line の
@@ -41,12 +42,12 @@ func serveRealtimeOptions() []fx.Option {
 }
 
 // serveBaseOptions は、Realtime Delivery を含まないアプリケーションコアです。
-func serveBaseOptions() []fx.Option {
+func serveBaseOptions(cfg *config.Config) []fx.Option {
 	return []fx.Option{
 		// Lifecycle Module
 		lifecycle.Module(),
 		// Config Module
-		module.ConfigModule(),
+		module.ConfigModule(cfg),
 		// Core Module
 		core.ValidatorModule(),
 		core.RedactionModule(),
@@ -73,7 +74,7 @@ func serveBaseOptions() []fx.Option {
 
 // NewApplicationCore は、アプリケーションの fx.App インスタンスを作成します。
 // extra はテスト時に依存を差し替える（fx.Replace / fx.Decorate）ための seam で、本番呼び出しでは渡しません。
-func NewApplicationCore(extra ...fx.Option) *fx.App {
-	opts := append(applicationCoreOptions(), fx.WithLogger(NewFxEventLogger))
+func NewApplicationCore(cfg *config.Config, extra ...fx.Option) *fx.App {
+	opts := append(applicationCoreOptions(cfg), fx.WithLogger(NewFxEventLogger))
 	return fx.New(append(opts, extra...)...)
 }

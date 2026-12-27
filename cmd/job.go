@@ -49,7 +49,7 @@ func runJobCommand(ctx context.Context, name string, args []string, timeout time
 	grace := config.NewApplicationConfig(cfg).ShutdownTimeout()
 
 	return job.RunJobWith(ctx, name, args, timeout, grace, func() (job.StartFunc, job.StopFunc) {
-		start, stop := di.RunJob(grace)
+		start, stop := di.RunJob(cfg)
 		return job.StartFunc(start), job.StopFunc(stop)
 	})
 }

@@ -36,7 +36,7 @@ func runWorkerCommand(ctx context.Context, name string) error {
 	defer stop()
 
 	return cliworker.RunWorkerWith(ctx, name, grace, func() (cliworker.StartFunc, cliworker.StopFunc) {
-		start, stopFn := di.RunWorker(grace)
+		start, stopFn := di.RunWorker(cfg)
 		return start, cliworker.StopFunc(stopFn)
 	})
 }

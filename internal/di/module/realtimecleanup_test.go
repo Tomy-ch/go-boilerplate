@@ -16,8 +16,7 @@ import (
 )
 
 // realtimeCleanupRunDeps は、constructor を実際に走らせて jobs グループを集めるための依存です。
-// ConfigModule / ObservabilityModule / DatabaseModule は global（設定の読み込みと prometheus の既定
-// registry）へ触るため並列テストと競合します。cleanup module が要るのは設定 2 つと
+// ObservabilityModule / DatabaseModule は global（prometheus の既定 registry）へ触るため並列テストと競合します。cleanup module が要るのは設定 2 つと
 // Logger / TracerFactory / outbound クライアントだけなので、いずれも test 用の実装を直接差し込みます。
 //
 // fan-out を差し替えていないことが要点です。REALTIME_TOPIC が空の設定のままジョブを登録できることを
