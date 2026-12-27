@@ -397,6 +397,30 @@ func TestResolver_RequireOwner(t *testing.T) {
 			require.ErrorIs(t, r.RequireOwner(t.Context(), OwnerCheck{Database: new("wt3_local"), AllowNoGit: true}), errForeignDatabase)
 		})
 
+		t.Run("スロットを保持していても、所有しない名前と役割の違う名前は通さない", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			writeSlot(t, root, slotFileContent)
+			linked, _ := newResolver(t, root, probeStub{dirs: "/repo/.git/worktrees/wt3\n/repo/.git\n"})
+
+			require.NoError(t, linked.RequireOwner(t.Context(), OwnerCheck{Database: new("wt3_local"), Role: "local"}))
+			require.ErrorIs(t, linked.RequireOwner(t.Context(), OwnerCheck{Database: new("wt7_local")}), errForeignDatabase)
+			require.ErrorIs(t, linked.RequireOwner(t.Context(), OwnerCheck{Database: new("local")}), errForeignDatabase)
+			require.ErrorIs(t, linked.RequireOwner(t.Context(), OwnerCheck{Database: new("wt3_test"), Role: "local"}), errForeignDatabase)
+			require.ErrorIs(t, linked.RequireOwner(t.Context(), OwnerCheck{Database: new("gen_schema_wt3"), Role: "test"}), errForeignDatabase)
+		})
+
+		t.Run("スロットを保持する主 checkout は、共有の local を通さない", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			writeSlot(t, root, slotFileContent)
+			r, _ := newResolver(t, root, probeStub{dirs: ".git\n.git\n"})
+
+			require.ErrorIs(t, r.RequireOwner(t.Context(), OwnerCheck{Database: new("local"), Role: "local"}), errForeignDatabase)
+		})
+
 		t.Run("空の DB 名は、git の無いコンテナの中でも通さない", func(t *testing.T) {
 			t.Parallel()
 
@@ -1295,7 +1319,7 @@ func Test_realGitProbe(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
 			out, err := realGitProbe().GitDirs(t.Context(), linked)
 			require.NoError(t, err)
 
-			fields := strings.Fields(out)
+			fields := strings.Split(strings.TrimSpace(out), "\n")
 			require.Len(t, fields, gitDirsFields)
 			assert.NotEqual(t, fields[0], fields[1])
 		})
@@ -1321,7 +1345,7 @@ func newLinkedWorktree(t *testing.T) (string, string) {
 	main, linked := filepath.Join(base, "main"), filepath.Join(base, "linked")
 
 	for _, args := range [][]string{
-		{"init", "--quiet", main},
+		{"init", "--quiet", "--initial-branch=main", main},
 		{
 			"-C", main, "-c", "user.name=test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false",
 			"commit", "--quiet", "--allow-empty", "-m", "init",

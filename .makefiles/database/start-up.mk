@@ -36,8 +36,9 @@ db-init-test:
 # テーブルを CASCADE で削除してから migrate-up し、down に依存せずクリーンな状態へ戻す。
 # 本リポジトリのマイグレーションは table のみを作るため、テーブル削除で十分（拡張は温存される）。
 db-drop-tables: require-db-owner
-	@echo "💥 public の全テーブルを削除します（拡張は残す）... (database=$(DB))"
-	@$(call require_owned_db,$(DB)); docker compose exec -T database psql -U postgres -d $(DB) -v ON_ERROR_STOP=1 < database/maintenance/drop-all-tables.sql
+	@$(call require_owned_db,$(DB)); \
+		echo "💥 public の全テーブルを削除します（拡張は残す）... (database=$(DB))"; \
+		docker compose exec -T database psql -U postgres -d $(DB) -v ON_ERROR_STOP=1 < database/maintenance/drop-all-tables.sql
 	@echo "✅ 全テーブル削除が完了しました。 (database=$(DB))"
 
 db-reinit:

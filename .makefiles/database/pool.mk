@@ -38,17 +38,16 @@ override require_owned_db = go run ./cmd/ db-slot require-owner --db $(call sh_q
 # 別名（db-local-* / db-test-*）は自分で DB を決めるので、渡された名前を黙って読み替えない。
 override user_gave_db = $(filter command environment,$(firstword $(origin DB)))
 override refuse_other_db = $(if $(user_gave_db),[ $(call sh_quote,$(DB)) = $(call sh_quote,$(1)) ] \
-	|| { echo "❌ $@ が使うのは $(1) です。渡された DB="$(call sh_quote,$(DB))" は使いません（環境に残っていれば unset DB）" >&2; exit 1; },:)
+	|| { echo "❌ $@ が使うのは "$(call sh_quote,$(1))" です。渡された DB="$(call sh_quote,$(DB))" は使いません（環境に残っていれば unset DB）" >&2; exit 1; },:)
 
 # 別名の先頭に置く確認。$(1) が別名の DB、$(2) がその役割（local / test）。
 override require_role_db = $(call refuse_other_db,$(1)); $(call require_owned_db,$(1),--role $(2))
 
 # make -i は確認の失敗も無視して次の行へ進むため、データベースとスロットを扱うターゲットでは断る。
 # レシピの展開時の $(error) は -i でも無視されない。
-# 1 文字のフラグは、1 語目に `-` 無しでまとまるか（ki）、長いフラグの後ろに `-` 付きで並ぶ（-i）。
-# `=` を含む語は変数の指定か値付きの長いフラグ、-I はインクルード先、-O は出力のまとめ方なので外す。
-override short_flags = $(filter-out --% -I% -O%,$(filter -%,$(firstword -$(MAKEFLAGS)) $(wordlist 2,$(words $(MAKEFLAGS)),$(MAKEFLAGS))))
-override ignores_errors = $(strip $(foreach f,$(short_flags),$(if $(findstring =,$(f)),,$(findstring i,$(f)))))
+# MAKEFLAGS は見ない。変数の指定が混ざり、make -e では環境の値のままで実際のフラグと食い違う。
+# -I はインクルード先、-O は出力のまとめ方なので外す。
+override ignores_errors = $(findstring i,$(filter-out --% -I% -O%,$(filter -%,$(MFLAGS))))
 override refuse_ignored_errors = $(if $(ignores_errors),$(error make -i では実行しません。-i を外してください))
 
 # 所有データベースの無い checkout を止める。判定は internal/cli/dbslot の RequireOwner に任せる。
@@ -78,7 +77,7 @@ slot-release:
 	@$(refuse_ignored_errors)$(DB_SLOT_ENV); [ "$$GOBP_GIT_CONTEXT" = linked-worktree ] \
 		|| { echo "❌ リンク worktree でだけ実行できます（撤収対象の worktree で実行してください）"; exit 1; }; \
 	go run ./cmd/ db-slot release --remove-images || exit 1; \
-	echo "🧹 worktree を削除します: $(CURDIR)"; \
+	echo "🧹 worktree を削除します: "$(call sh_quote,$(CURDIR)); \
 	unset $$(git rev-parse --local-env-vars); \
 	git worktree remove $(call sh_quote,$(CURDIR))
 

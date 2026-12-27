@@ -377,7 +377,13 @@ func (p *Pool) stopLeased(ctx context.Context, slot int, removeImages bool) erro
 		return err
 	}
 
-	return p.stopApp(ctx, serveProject(slot), removeImages)
+	err := p.stopApp(ctx, serveProject(slot), removeImages)
+	if err == nil {
+		return nil
+	}
+
+	// 停止を待った分だけ期限が減っているので、Lock を放す前に延ばし直す。
+	return xerrors.Join(err, p.reg.WriteMeta(slot))
 }
 
 func (p *Pool) stopApp(ctx context.Context, project string, removeImages bool) error {

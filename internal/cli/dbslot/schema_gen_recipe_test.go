@@ -29,29 +29,37 @@ func TestSchemaGenRecipes(t *testing.T) {
 		t.Run("スロットの生成用データベースだけを作り直す", func(t *testing.T) {
 			t.Parallel()
 
-			got := runSchemaGenRecipe(t, "gen_schema_wt12", "schema-gen-db")
+			got := runRecipe(t, slotWorld(GitLinkedWorktree), "schema-gen-db")
 			require.NoError(t, got.err, got.output)
-			assert.Equal(t, recreateCalls("gen_schema_wt12"), got.writes())
+			assert.Equal(t, recreateCalls("gen_schema_wt3"), got.writes())
 		})
 
 		t.Run("所有する生成用データベースをダンプする", func(t *testing.T) {
 			t.Parallel()
 
-			got := runSchemaGenRecipe(t, "gen_schema_wt12", "-o", "schema-gen-db", "dump-schema")
+			got := runRecipe(t, slotWorld(GitLinkedWorktree), "-o", "schema-gen-db", "dump-schema")
 			require.NoError(t, got.err, got.output)
 			require.Len(t, got.writes(), 1)
-			assert.Contains(t, got.writes()[0], "[-e][DB_NAME=gen_schema_wt12][go_tool_runner][make][dump-schema-ci][work-dir=")
+			assert.Contains(t, got.writes()[0], "[-e][DB_NAME=gen_schema_wt3][go_tool_runner][make][dump-schema-ci][work-dir=")
 		})
 
 		t.Run("所有する生成用データベースの図を描く", func(t *testing.T) {
 			t.Parallel()
 
-			got := runSchemaGenRecipe(t, "gen_schema_wt12", "-o", "schema-gen-db", "gen-db-schema")
+			got := runRecipe(t, slotWorld(GitLinkedWorktree), "-o", "schema-gen-db", "gen-db-schema")
 			require.NoError(t, got.err, got.output)
 			require.Len(t, got.writes(), 3)
-			assert.Contains(t, got.writes()[2], "docker DB=gen_schema_wt12[run]")
+			assert.Contains(t, got.writes()[2], "docker DB=gen_schema_wt3[run]")
 			assert.Contains(t, got.writes()[2], "[--env][DB]")
 			assert.Contains(t, got.writes()[2], `--database="$DB"`)
+		})
+
+		t.Run("make -n では、作り直しを実行しない", func(t *testing.T) {
+			t.Parallel()
+
+			got := runSchemaGenRecipe(t, "gen_schema", "-n", "schema-gen-db")
+			require.NoError(t, got.err, got.output)
+			assert.Empty(t, got.writes())
 		})
 	})
 
@@ -61,18 +69,7 @@ func TestSchemaGenRecipes(t *testing.T) {
 		t.Run("形式が正しくても、所有しない生成用データベースは作り直さない", func(t *testing.T) {
 			t.Parallel()
 
-			world := schemaGenWorld("gen_schema")
-			world.denyNamed = true
-
-			requireStopped(t, runRecipe(t, world, "schema-gen-db"), "not owned: gen_schema")
-		})
-
-		t.Run("make -n では、作り直しを実行しない", func(t *testing.T) {
-			t.Parallel()
-
-			got := runSchemaGenRecipe(t, "gen_schema", "-n", "schema-gen-db")
-			require.NoError(t, got.err, got.output)
-			assert.Empty(t, got.writes())
+			requireStopped(t, runRecipe(t, denied(), "schema-gen-db"), "not owned: gen_schema")
 		})
 
 		t.Run("名前が空なら作り直さない", func(t *testing.T) {
@@ -119,18 +116,14 @@ func TestSchemaGenRecipes(t *testing.T) {
 	})
 }
 
-// schemaGenWorld は、生成用データベースの名前だけを差し替えた、スロットの無い主 checkout です。
-func schemaGenWorld(name string) recipeWorld {
-	world := mainCheckoutWorld()
-	world.env.SchemaGenDB = name
-
-	return world
-}
-
+// runSchemaGenRecipe は、解決された生成用データベースの名前だけを差し替えた、主 checkout で動かします。
 func runSchemaGenRecipe(t *testing.T, name string, args ...string) recipeResult {
 	t.Helper()
 
-	return runRecipe(t, schemaGenWorld(name), args...)
+	world := mainCheckoutWorld()
+	world.env.SchemaGenDB = name
+
+	return runRecipe(t, world, args...)
 }
 
 func recreateCalls(name string) []string {

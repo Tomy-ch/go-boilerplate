@@ -13,8 +13,9 @@
 # docs/maintenance/db-worktree-pool.md「persisted data that follows the shifted ports」参照。
 # ツールランナーは env/.env（2010 固定）を読むため、db-slot が導いた値を明示的に渡す。
 db-seed: require-db-owner
-	@echo "🌱 データベースにシードデータを投入します... (database=$(DB))"
-	@$(call require_owned_db,$(DB)); $(DB_SLOT_ENV); $(call tool_run,go_tool_runner,-e AUTH_ISSUER="$$AUTH_ISSUER") make db-seed-ci DB=$(DB)
+	@$(call require_owned_db,$(DB)); \
+		echo "🌱 データベースにシードデータを投入します... (database=$(DB))"; \
+		$(DB_SLOT_ENV); $(call tool_run,go_tool_runner,-e AUTH_ISSUER="$$AUTH_ISSUER") make db-seed-ci DB=$(DB)
 	@echo "✅ シードデータの投入が完了しました。 (database=$(DB))"
 
 # -----CI用ターゲット-----

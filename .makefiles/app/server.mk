@@ -23,7 +23,7 @@
 # ここで作り直してしまう（garage_init の depends_on は garage のみ）。稼働は直前行の --wait が
 # 保証済み。
 infra-up:
-	@echo "🔄 共有インフラを起動します... (project=$(INFRA_PROJECT))"
+	@$(refuse_ignored_errors)echo "🔄 共有インフラを起動します... (project=$(INFRA_PROJECT))"
 	@$(DB_SLOT_ENV); $(COMPOSE_INFRA) --profile development up -d --wait $(INFRA_NO_RECREATE_SH) $(INFRA_SERVICES)
 	@$(COMPOSE_INFRA) --profile development run --rm --build --no-deps -T garage_init > /dev/null
 	@echo "✅ 共有インフラが起動しています。Grafana: http://localhost:3000"

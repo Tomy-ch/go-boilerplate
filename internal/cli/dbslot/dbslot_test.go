@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -109,6 +110,49 @@ func requireScanLocked(t *testing.T, r *Registry) {
 	require.NoError(t, err)
 	defer func() { _ = f.Close() }()
 	require.ErrorIs(t, syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB), syscall.EWOULDBLOCK)
+}
+
+// beforeLock は、番号を読んだ後、ロックを取る前のログ出力に合わせて change を呼びます。
+func beforeLock(pool *Pool, change func()) {
+	pool.logw = writerFunc(func(p []byte) (int, error) {
+		change()
+
+		return len(p), nil
+	})
+}
+
+// requireScanUnlocked は、Lock が残っていないことを確かめます。
+func requireScanUnlocked(t *testing.T, r *Registry) {
+	t.Helper()
+	f, err := os.OpenFile(filepath.Join(r.dir, ".scan.lock"), os.O_RDWR, filePerm)
+	require.NoError(t, err)
+	defer func() { _ = f.Close() }()
+	require.NoError(t, syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB))
+}
+
+// waitForStopTimeout は、停止の上限に達するまで待ちます。上限が無くなっていても、試験は止まりません。
+func waitForStopTimeout(ctx context.Context) {
+	select {
+	case <-ctx.Done():
+	case <-time.After(10 * time.Second):
+	}
+}
+
+// assertStopBounded は、停止を待つ上限が約 2 分であることを確かめます。
+func assertStopBounded(ctx context.Context, t *testing.T) {
+	t.Helper()
+	deadline, ok := ctx.Deadline()
+	assert.True(t, ok)
+	assert.InDelta(t, (2 * time.Minute).Seconds(), time.Until(deadline).Seconds(), 30)
+}
+
+// requireNotReclaimed は、番号が 1 つの台帳で、ほかの worktree が回収も DB の作成もできないことを確かめます。
+func requireNotReclaimed(t *testing.T, dir string) {
+	t.Helper()
+	other, _, comp := newMockPool(t, "/w/other", "")
+	comp.EXPECT().UpSharedDB(gomock.Any(), gomock.Any()).Return(nil)
+	other.reg = NewRegistry(dir, "/w/other", "b", 30*time.Minute, 1, func() time.Time { return time.Unix(1_000_001, 0) })
+	require.ErrorIs(t, other.Acquire(context.Background()), errNoFreeSlot)
 }
 
 func readSlotContent(t *testing.T, root string) string {
@@ -905,6 +949,27 @@ func TestPool_Release(t *testing.T) {
 			assert.FileExists(t, pool.slotFilePath())
 		})
 
+		t.Run("停止を打ち切っても、ロックを放し、期限切れだったスロットを他の worktree に回収させない", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			pool, _, comp := newMockPool(t, root, "")
+			leaseAt(t, pool.reg.dir, root, 1, time.Unix(1, 0))
+			writeSlot(t, root, "SLOT=1\n")
+			pool.stopTimeout = time.Millisecond
+			comp.EXPECT().DownServe(gomock.Any(), "gobp-wt-1", true).DoAndReturn(func(ctx context.Context, _ string, _ bool) error {
+				waitForStopTimeout(ctx)
+
+				return errBoom
+			})
+
+			require.ErrorIs(t, pool.Release(context.Background(), true), errStopTimeout)
+
+			requireScanUnlocked(t, pool.reg)
+			requireNotReclaimed(t, pool.reg.dir)
+			assert.FileExists(t, pool.slotFilePath())
+		})
+
 		t.Run("ロックを待つ間に別の番号へ取り直されたら、新しいリースを解放せずエラーを返す", func(t *testing.T) {
 			t.Parallel()
 
@@ -913,12 +978,7 @@ func TestPool_Release(t *testing.T) {
 			leaseAt(t, pool.reg.dir, root, 1, time.Unix(1, 0))
 			leaseAt(t, pool.reg.dir, root, 2, time.Unix(1, 0))
 			writeSlot(t, root, "SLOT=1\n")
-			// 番号を読んだ後、ロックを取る前のログ出力に合わせて、記録を差し替える。
-			pool.logw = writerFunc(func(p []byte) (int, error) {
-				writeSlot(t, root, "SLOT=2\n")
-
-				return len(p), nil
-			})
+			beforeLock(pool, func() { writeSlot(t, root, "SLOT=2\n") })
 
 			require.ErrorIs(t, pool.Release(context.Background(), false), errSlotChanged)
 
@@ -943,14 +1003,19 @@ func TestPool_Stop(t *testing.T) {
 			pool, _, comp := newMockPool(t, root, "")
 			leaseAt(t, pool.reg.dir, root, 1, time.Unix(1, 0))
 			writeSlot(t, root, "SLOT=1\n")
-			comp.EXPECT().DownServe(gomock.Any(), "gobp-wt-1", false).DoAndReturn(func(context.Context, string, bool) error {
+			comp.EXPECT().DownServe(gomock.Any(), "gobp-wt-1", false).DoAndReturn(func(ctx context.Context, _ string, _ bool) error {
 				requireScanLocked(t, pool.reg)
+				assertStopBounded(ctx, t)
+				m, ok := pool.reg.ReadMeta(1)
+				assert.True(t, ok)
+				assert.Equal(t, time.Unix(1_000_000, 0).UTC(), m.Heartbeat.UTC())
 
 				return nil
 			})
 
 			require.NoError(t, pool.Stop(context.Background(), leased))
 
+			requireScanUnlocked(t, pool.reg)
 			assert.True(t, pool.leasedToSelf(1))
 			assert.FileExists(t, pool.slotFilePath())
 		})
@@ -959,7 +1024,11 @@ func TestPool_Stop(t *testing.T) {
 			t.Parallel()
 
 			pool, _, comp := newMockPool(t, t.TempDir(), "")
-			comp.EXPECT().DownServe(gomock.Any(), "gobp-app-x", false).Return(nil)
+			comp.EXPECT().DownServe(gomock.Any(), "gobp-app-x", false).DoAndReturn(func(ctx context.Context, _ string, _ bool) error {
+				assertStopBounded(ctx, t)
+
+				return nil
+			})
 
 			require.NoError(t, pool.Stop(context.Background(), Values{AppProject: "gobp-app-x"}))
 		})
@@ -983,8 +1052,13 @@ func TestPool_Stop(t *testing.T) {
 
 			root := t.TempDir()
 			pool, _, _ := newMockPool(t, root, "")
-			leaseAt(t, pool.reg.dir, "/w/other", 1, time.Unix(1_000_000, 0))
+			leaseAt(t, pool.reg.dir, root, 1, time.Unix(1, 0))
 			writeSlot(t, root, "SLOT=1\n")
+			beforeLock(pool, func() {
+				_, err := pool.reg.Release(1)
+				require.NoError(t, err)
+				leaseAt(t, pool.reg.dir, "/w/other", 1, time.Unix(1_000_000, 0))
+			})
 
 			require.ErrorIs(t, pool.Stop(context.Background(), leased), errSlotChanged)
 		})
@@ -992,7 +1066,15 @@ func TestPool_Stop(t *testing.T) {
 		t.Run("ロックを待つ間に解放されていれば、停止せずエラーを返す", func(t *testing.T) {
 			t.Parallel()
 
-			pool, _, _ := newMockPool(t, t.TempDir(), "")
+			root := t.TempDir()
+			pool, _, _ := newMockPool(t, root, "")
+			leaseAt(t, pool.reg.dir, root, 1, time.Unix(1, 0))
+			writeSlot(t, root, "SLOT=1\n")
+			beforeLock(pool, func() {
+				_, err := pool.reg.Release(1)
+				require.NoError(t, err)
+				require.NoError(t, os.Remove(pool.slotFilePath()))
+			})
 
 			require.ErrorIs(t, pool.Stop(context.Background(), leased), errSlotChanged)
 		})
@@ -1002,10 +1084,34 @@ func TestPool_Stop(t *testing.T) {
 
 			root := t.TempDir()
 			pool, _, _ := newMockPool(t, root, "")
-			leaseAt(t, pool.reg.dir, root, 2, time.Unix(1, 0))
-			writeSlot(t, root, "SLOT=2\n")
+			leaseAt(t, pool.reg.dir, root, 1, time.Unix(1, 0))
+			writeSlot(t, root, "SLOT=1\n")
+			beforeLock(pool, func() {
+				leaseAt(t, pool.reg.dir, root, 2, time.Unix(1, 0))
+				writeSlot(t, root, "SLOT=2\n")
+			})
 
 			require.ErrorIs(t, pool.Stop(context.Background(), leased), errSlotChanged)
+		})
+
+		t.Run("停止を打ち切っても、ロックを放し、期限切れだったスロットを他の worktree に回収させない", func(t *testing.T) {
+			t.Parallel()
+
+			root := t.TempDir()
+			pool, _, comp := newMockPool(t, root, "")
+			leaseAt(t, pool.reg.dir, root, 1, time.Unix(1, 0))
+			writeSlot(t, root, "SLOT=1\n")
+			pool.stopTimeout = time.Millisecond
+			comp.EXPECT().DownServe(gomock.Any(), "gobp-wt-1", false).DoAndReturn(func(ctx context.Context, _ string, _ bool) error {
+				waitForStopTimeout(ctx)
+
+				return errBoom
+			})
+
+			require.ErrorIs(t, pool.Stop(context.Background(), leased), errStopTimeout)
+
+			requireScanUnlocked(t, pool.reg)
+			requireNotReclaimed(t, pool.reg.dir)
 		})
 
 		t.Run("保持者を読み取れなければ、停止せずエラーを返す", func(t *testing.T) {
@@ -1082,28 +1188,26 @@ func TestPool_stopLeased(t *testing.T) {
 
 			pool, _, _ := newMockPool(t, t.TempDir(), "")
 
-			require.Error(t, pool.stopLeased(context.Background(), 1, false))
+			require.ErrorIs(t, pool.stopLeased(context.Background(), 1, false), fs.ErrNotExist)
 		})
 
-		t.Run("期限切れのスロットで停止を打ち切っても、ほかの worktree は回収できない", func(t *testing.T) {
+		t.Run("停止に失敗したら、停止に掛かった分だけ減った期限を延ばし直す", func(t *testing.T) {
 			t.Parallel()
 
 			root := t.TempDir()
 			pool, _, comp := newMockPool(t, root, "")
 			leaseAt(t, pool.reg.dir, root, 1, time.Unix(1, 0))
-			pool.stopTimeout = time.Millisecond
-			other := NewRegistry(pool.reg.dir, "/w/other", "b", 30*time.Minute, 8, func() time.Time { return time.Unix(1_000_001, 0) })
-			require.True(t, other.IsStale(1))
-			comp.EXPECT().DownServe(gomock.Any(), "gobp-wt-1", false).DoAndReturn(func(ctx context.Context, _ string, _ bool) error {
-				<-ctx.Done()
+			comp.EXPECT().DownServe(gomock.Any(), "gobp-wt-1", false).DoAndReturn(func(context.Context, string, bool) error {
+				pool.reg.now = func() time.Time { return time.Unix(1_000_120, 0) }
 
 				return errBoom
 			})
 
-			require.ErrorIs(t, pool.stopLeased(context.Background(), 1, false), errStopTimeout)
+			require.ErrorIs(t, pool.stopLeased(context.Background(), 1, false), errBoom)
 
-			assert.False(t, other.IsStale(1))
-			assert.True(t, pool.leasedToSelf(1))
+			m, ok := pool.reg.ReadMeta(1)
+			require.True(t, ok)
+			assert.Equal(t, time.Unix(1_000_120, 0).UTC(), m.Heartbeat.UTC())
 		})
 	})
 }
@@ -1119,9 +1223,7 @@ func TestPool_stopApp(t *testing.T) {
 
 			pool, _, comp := newMockPool(t, t.TempDir(), "")
 			comp.EXPECT().DownServe(gomock.Any(), "gobp-app-x", true).DoAndReturn(func(ctx context.Context, _ string, _ bool) error {
-				deadline, ok := ctx.Deadline()
-				assert.True(t, ok)
-				assert.LessOrEqual(t, time.Until(deadline), 2*time.Minute)
+				assertStopBounded(ctx, t)
 
 				return nil
 			})
@@ -1139,7 +1241,7 @@ func TestPool_stopApp(t *testing.T) {
 			pool, _, comp := newMockPool(t, t.TempDir(), "")
 			pool.stopTimeout = time.Millisecond
 			comp.EXPECT().DownServe(gomock.Any(), "gobp-app-x", false).DoAndReturn(func(ctx context.Context, _ string, _ bool) error {
-				<-ctx.Done()
+				waitForStopTimeout(ctx)
 
 				return errBoom
 			})
@@ -1310,7 +1412,7 @@ func TestPool_releaseOwned(t *testing.T) {
 			pool, _, _ := newMockPool(t, root, "")
 			writeSlot(t, root, "SLOT=1\n")
 
-			require.Error(t, pool.releaseOwned(context.Background(), 1, false))
+			require.ErrorIs(t, pool.releaseOwned(context.Background(), 1, false), fs.ErrNotExist)
 
 			assert.FileExists(t, pool.slotFilePath())
 		})
@@ -1339,7 +1441,7 @@ func TestPool_releaseOwned(t *testing.T) {
 			writeSlot(t, root, "SLOT=1\n")
 			pool.stopTimeout = time.Millisecond
 			comp.EXPECT().DownServe(gomock.Any(), "gobp-wt-1", false).DoAndReturn(func(ctx context.Context, _ string, _ bool) error {
-				<-ctx.Done()
+				waitForStopTimeout(ctx)
 
 				return errBoom
 			})
@@ -1504,7 +1606,7 @@ func TestNewPool(t *testing.T) {
 
 			pool := NewPool(reg, admin, comp, cfg, &out, &logw)
 
-			assert.Equal(t, &Pool{reg: reg, admin: admin, comp: comp, cfg: cfg, out: &out, logw: &logw}, pool)
+			assert.Equal(t, &Pool{reg: reg, admin: admin, comp: comp, cfg: cfg, out: &out, logw: &logw, stopTimeout: 2 * time.Minute}, pool)
 		})
 	})
 }

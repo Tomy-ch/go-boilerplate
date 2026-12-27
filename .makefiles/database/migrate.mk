@@ -63,8 +63,9 @@ check-migration-down-gap:
 # DB に渡せるのは、この checkout が所有する名前だけ。スロットの無い主 checkout なら local / test。
 # -------------------------------
 db-migrate-up: require-db-owner
-	@echo "🧱 マイグレーション: 最新版までアップグレードします... (database=$(DB))"
-	@$(call require_owned_db,$(DB)); $(call tool_run,go_tool_runner) make db-migrate-ci-up DB=$(DB)
+	@$(call require_owned_db,$(DB)); \
+	echo "🧱 マイグレーション: 最新版までアップグレードします... (database=$(DB))"; \
+	$(call tool_run,go_tool_runner) make db-migrate-ci-up DB=$(DB)
 	@echo "✅ 完了：全マイグレーション適用されました。 (database=$(DB))"
 
 db-migrate-up-%: require-db-owner
@@ -74,8 +75,9 @@ db-migrate-up-%: require-db-owner
 	echo "✅ 完了：$$steps 段適用されました。 (database=$(DB))"
 
 db-migrate-down: require-db-owner
-	@echo "💥 マイグレーション: 初期状態までダウングレードします... (database=$(DB))"
-	@$(call require_owned_db,$(DB)); $(call tool_run,go_tool_runner) make db-migrate-ci-down DB=$(DB)
+	@$(call require_owned_db,$(DB)); \
+	echo "💥 マイグレーション: 初期状態までダウングレードします... (database=$(DB))"; \
+	$(call tool_run,go_tool_runner) make db-migrate-ci-down DB=$(DB)
 	@echo "✅ 完了：全マイグレーションダウングレードされました。 (database=$(DB))"
 
 db-migrate-down-%: require-db-owner
