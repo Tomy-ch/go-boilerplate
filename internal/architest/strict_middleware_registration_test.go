@@ -54,7 +54,7 @@ var (
 	strictSliceRe        = regexp.MustCompile(`(?s)^\[\]\w+\.StrictMiddlewareFunc\{(.*\})$`)
 	strictMiddlewareRe   = regexp.MustCompile(`(?s)^(\w+)\.StrictMiddleware\[[^\]]*\]\(\s*(.*?),?\s*\)$`)
 	strictInterfaceRe    = regexp.MustCompile(`(?ms)^type StrictServerInterface interface \{\n.*?^\}`)
-	strictDeclarationRe  = regexp.MustCompile(`(?m)^\t(\w+)\(ctx context\.Context`)
+	strictDeclarationRe  = regexp.MustCompile(`(?m)^\t(\w+)\(`)
 	strictOperationRe    = regexp.MustCompile(`(?ms)^func \(sh \*strictHandler\) (\w+)\(.*?^\}`)
 )
 
@@ -376,6 +376,8 @@ func Test_strictViolations(t *testing.T) {
 				"(e, gen.New", "(\n\t\te,\n\t\tgen.New", "(tf.Controller())", "(\n\t\t\ttf.Controller(),\n\t\t)",
 			).Replace(strictHandlerSource(strictObservability))
 
+			require.Contains(t, src, "RegisterHandlers(\n\t\te,\n")
+			require.Contains(t, src, "(\n\t\t\ttf.Controller(),\n")
 			assert.Empty(t, violationsOf(strictGeneratedSource, src))
 		})
 
@@ -415,6 +417,7 @@ func Test_strictViolations(t *testing.T) {
 			sliced := strings.Replace(literal, ",\n\t}))", ",\n\t}[:1]))", 1)
 			variable := strings.Replace(strictHandlerSource(), "nil))", "middlewares))", 1)
 			require.NotEqual(t, literal, sliced)
+			require.Contains(t, variable, ", middlewares))")
 
 			assert.Equal(t, []string{wrongObservability, wrongIdempotency}, violationsOf(idempotent, sliced))
 			assert.Equal(t, []string{wrongObservability, wrongIdempotency}, violationsOf(idempotent, variable))
@@ -480,9 +483,12 @@ func Test_strictViolations(t *testing.T) {
 
 			handler := strictHandlerSource(strictObservability)
 			receiver := strings.Replace(strictGeneratedSource, "(sh *strictHandler)", "(h *strictHandler)", 1)
+			parameter := strings.Replace(receiver, "CreateOrder(ctx context.Context", "CreateOrder(requestCtx context.Context", 1)
+			require.NotEqual(t, receiver, parameter)
 			undeclared := strings.Replace(strictGeneratedSource, "type StrictServerInterface", "type Renamed", 1)
 
 			assert.Equal(t, []string{wrongOperation}, violationsOf(receiver, handler))
+			assert.Equal(t, []string{wrongOperation}, violationsOf(parameter, handler))
 			assert.Equal(t, []string{"生成コードの StrictServerInterface から操作を 1 件も検出できない（走査の誤りを疑う）"},
 				violationsOf(undeclared, handler))
 		})
