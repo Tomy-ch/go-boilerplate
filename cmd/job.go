@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"os/signal"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -48,8 +50,11 @@ func runJobCommand(ctx context.Context, name string, args []string, timeout time
 	}
 	grace := config.NewApplicationConfig(cfg).ShutdownTimeout()
 
+	ctx, stop := signal.NotifyContext(ctx, syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+
 	return job.RunJobWith(ctx, name, args, timeout, grace, func() (job.StartFunc, job.StopFunc) {
-		start, stop := di.RunJob(cfg)
-		return job.StartFunc(start), job.StopFunc(stop)
+		start, stopFn := di.RunJob(cfg)
+		return job.StartFunc(start), job.StopFunc(stopFn)
 	})
 }

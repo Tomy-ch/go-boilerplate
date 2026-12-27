@@ -17,7 +17,7 @@ const loggerName = "job.Hooks"
 
 // RegisterJobHooks は、ジョブのライフサイクルフックを登録します。
 //
-// OnStop で実行 context がキャンセルされるため、`--timeout` 超過で cli が
+// OnStop で実行 context がキャンセルされるため、`--timeout` 超過やシグナルで cli が
 // app.Stop を呼ぶと実行中のジョブ（DB クエリ等）が中断されます。
 func RegisterJobHooks(
 	reg lifecycle.Registrar,

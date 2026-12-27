@@ -40,26 +40,25 @@ func runJob(
 ) error {
 	done := start(ctx, name, args)
 
-	if timeout <= 0 {
-		err := <-done
-		return xerrors.Join(err, gracefulStop(ctx, grace, stop))
+	waitCtx := ctx
+	if timeout > 0 {
+		var cancel context.CancelFunc
+		waitCtx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
 	}
-
-	waitCtx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
 
 	select {
 	case err := <-done:
 		return xerrors.Join(err, gracefulStop(ctx, grace, stop))
 	case <-waitCtx.Done():
-		// waitCtx は ctx の子。タイムアウト(DeadlineExceeded)・親キャンセル(Canceled)の両方で発火する。
-		// 停止は期限切れの waitCtx ではなく専用 context を作り直して猶予を与える。
+		// タイムアウト(DeadlineExceeded)と親キャンセル(Canceled)の両方で発火する。
+		// 停止は終了済みの waitCtx ではなく専用 context を作り直して猶予を与える。
 		return xerrors.Join(waitCtx.Err(), gracefulStop(ctx, grace, stop))
 	}
 }
 
 // gracefulStop は、親キャンセルから切り離した grace の猶予を停止処理に与え、その結果を返します。
-// 親 ctx が --timeout で期限切れになった後でも grace の全猶予が停止処理に保証されます。停止失敗を
+// 親 ctx がシグナルでキャンセルされた後でも grace の全猶予が停止処理に保証されます。停止失敗を
 // 呼び出し元のエラーチェーン（＝exit code）に反映できるよう、エラーは破棄せず返します。
 func gracefulStop(ctx context.Context, grace time.Duration, stop StopFunc) error {
 	stopCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), grace)

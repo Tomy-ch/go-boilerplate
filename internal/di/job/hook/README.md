@@ -24,7 +24,7 @@ flowchart TB
 2. If `done == nil`: logs and triggers `sd.Shutdown()`
 3. Otherwise: executes `runner.Run(jobCtx, name, args)` in a goroutine, sends result to `done`, then calls `sd.Shutdown()`
 
-`jobCtx` is the run context supplied by `SupervisedRunner`: derived from `context.Background()` (so it is not affected by the start context being cancelled after `OnStart`) and **cancelled on `OnStop`**. This is what makes `--timeout` work: when the CLI exceeds the timeout and calls `app.Stop`, `OnStop` cancels `jobCtx`, interrupting the in-flight job (e.g. a long DB query). See `lifecycle/README.md` (SupervisedRunner).
+`jobCtx` is the run context supplied by `SupervisedRunner`: derived from `context.Background()` (so it is not affected by the start context being cancelled after `OnStart`) and **cancelled on `OnStop`**. This is what makes `--timeout` and signals work: when the CLI exceeds the timeout or receives SIGINT / SIGTERM and calls `app.Stop`, `OnStop` cancels `jobCtx`, interrupting the in-flight job (e.g. a long DB query). See `lifecycle/README.md` (SupervisedRunner).
 
 ## Usage Flow
 

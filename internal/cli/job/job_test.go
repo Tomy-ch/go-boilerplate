@@ -3,6 +3,7 @@ package job
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"go-boilerplate/pkg/xerrors"
@@ -131,6 +132,54 @@ func Test_runJob(t *testing.T) {
 
 			require.ErrorIs(t, err, context.Canceled)
 			assert.True(t, stop.called)
+		})
+
+		t.Run("タイムアウト未指定でも待機中の親contextキャンセルでそのエラーを返し停止に新しい猶予を与える", func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(context.Background())
+				time.AfterFunc(time.Minute, cancel)
+				done := make(chan error) // 送信されない
+				stop := &recordingStop{}
+
+				err := runJob(ctx, "j", nil, 0, testGrace, makeStart(done), stop.fn())
+
+				require.ErrorIs(t, err, context.Canceled)
+				require.True(t, stop.called)
+				require.NoError(t, stop.ctxErr)
+				assert.Equal(t, testGrace, time.Until(stop.deadline))
+			})
+		})
+
+		t.Run("タイムアウト未指定で親contextキャンセルかつ停止失敗時は両方のエラーが取れる", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			stopErr := xerrors.New("stop failed")
+			stop := &recordingStop{err: stopErr}
+
+			err := runJob(ctx, "j", nil, 0, testGrace, makeStart(make(chan error)), stop.fn())
+
+			require.ErrorIs(t, err, context.Canceled)
+			require.ErrorIs(t, err, stopErr)
+		})
+
+		t.Run("親contextキャンセル後の停止中にジョブが成功しても中断のエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			done := make(chan error, 1)
+			stop := func(context.Context) error {
+				done <- nil
+				return nil
+			}
+
+			err := runJob(ctx, "j", nil, 0, testGrace, makeStart(done), stop)
+
+			require.ErrorIs(t, err, context.Canceled)
 		})
 
 		t.Run("本体成功でも停止が失敗すれば停止エラーを返す", func(t *testing.T) {
