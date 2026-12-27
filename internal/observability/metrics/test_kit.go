@@ -196,10 +196,10 @@ func NewObservedHTTPClientMetrics(t *testing.T) *ObservedHTTPClientMetrics {
 	return &ObservedHTTPClientMetrics{HTTPClientMetrics: hm, reader: reader}
 }
 
-// LabelValues は、metricName の counter に付いた labelKey の値を返します（未計上なら空）。
-// 返るのは counter のデータポイント単位、すなわち計上された label 組であり、記録回数ではありません
-// （同一 label 組へ何回記録しても cumulative counter の 1 データポイントに集約されます）。
-// metricName が int64 counter でない場合は、テストキットの誤用としてテストを失敗させます。
+// LabelValues は、metricName の int64 の合計（counter か up-down counter）に付いた labelKey の値を返します（未計上なら空）。
+// 返るのはデータポイント単位、すなわち計上された label 組であり、記録回数ではありません
+// （同一 label 組へ何回記録しても 1 データポイントに集約されます）。
+// metricName が int64 の合計でない場合は、テストキットの誤用としてテストを失敗させます。
 func (o *ObservedHTTPClientMetrics) LabelValues(t *testing.T, metricName, labelKey string) []string {
 	t.Helper()
 
@@ -215,8 +215,8 @@ func (o *ObservedHTTPClientMetrics) LabelValues(t *testing.T, metricName, labelK
 	return values
 }
 
-// counterLabelValues は、rm から metricName の int64 counter を探し、各データポイントの labelKey の値を返します。
-// metricName の指標が int64 counter でない場合は ok=false を返します（未計上の場合は空・ok=true）。
+// counterLabelValues は、rm から metricName の int64 の合計を探し、各データポイントの labelKey の値を返します。
+// metricName の指標が int64 の合計でない場合は ok=false を返します（未計上の場合は空・ok=true）。
 func counterLabelValues(rm metricdata.ResourceMetrics, metricName, labelKey string) ([]string, bool) {
 	var values []string
 	for _, sm := range rm.ScopeMetrics {

@@ -26,9 +26,9 @@
 
 - `meterBuilder` を通して宣言します。生成の最初のエラーを保持します。
 - コンストラクタは、記録するプロセスの DI module に登録します。
-- realtime の instrument は `realtime_metrics.go` だけで宣言します。`internal/architest` が、そのファイルの名前とラベルを検査し、`internal/observability` の配下で、テスト以外のほかのファイルが realtime の meter の名前を使うことを禁じます。
+- realtime の instrument は `realtime_metrics.go` だけで宣言します。`internal/architest` が、そのファイルの名前とラベルを検査し、`internal/observability` の配下で、テスト以外のほかのファイルが realtime の meter の名前を使うことと、`RealtimeMetrics` にメソッドを足すことを禁じます。
 
-このパッケージを使うコードは、`otelmetrics` という別名で import します。`metrics` は、変数やほかのパッケージの名前として既に使われているためです。
+このディレクトリの外のコードは、`otelmetrics` という別名で import します。`metrics` は、変数やほかのパッケージの名前として既に使われているためです。
 
 ## テストサポート
 

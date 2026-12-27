@@ -86,7 +86,7 @@ func TestNewNoopOutboxMetrics(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("no-op MeterProvider から OutboxMetrics を生成する", func(t *testing.T) {
+		t.Run("返した OutboxMetrics で記録メソッドを呼べる", func(t *testing.T) {
 			t.Parallel()
 
 			om := NewNoopOutboxMetrics(t)
@@ -229,7 +229,7 @@ func TestNewNoopRealtimeMetrics(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("no-op MeterProvider から RealtimeMetrics を生成する", func(t *testing.T) {
+		t.Run("返した RealtimeMetrics で記録メソッドを呼べる", func(t *testing.T) {
 			t.Parallel()
 
 			rm := NewNoopRealtimeMetrics(t)

@@ -15,8 +15,8 @@ package architest
 // 何も拾わなくなったときに気づくためにある。規約 3 は、その走査対象そのものが逃げるのを止める。
 //
 // 残る限界: 走査はテキストなので（depguard が `go/ast` を禁じている）、値を組み立てる形には到達できない。
-// 別の場所で組んだ属性の集合（`metric.WithAttributeSet(externallyBuiltSet)`）や、連結で作った meter 名が
-// これに当たり、人手のレビューが受け持つ。
+// 別の場所で組んだ属性の集合（`metric.WithAttributeSet(externallyBuiltSet)`）や、連結・エスケープ・
+// 定数の別名で作った meter 名がこれに当たり、人手のレビューが受け持つ。
 
 import (
 	"io/fs"
@@ -48,12 +48,17 @@ const realtimeMetricPrefix = "realtime."
 // ここを増やす変更は設計正本 §3.4 の書き換えを伴うべきなので、人手の確認を通すために宣言で持つ。
 var realtimeAllowedLabelKeys = []string{"outcome", "reason", "result", "trigger"}
 
-// realtimeMeterRefRe は、meter 名を文字列か定数で参照する形を捕捉する。
-// 同じ package の別ファイルは定数だけで meter を取れるので、文字列だけを探すと見逃す。
-var realtimeMeterRefRe = regexp.MustCompile("[\"`]" + realtimeMeter + "[\"`]|\\b" + realtimeMeterConst + "\\b")
+// realtimeMeterRefRe は、meter 名を文字列か定数で参照する形と、RealtimeMetrics へメソッドを足す形を捕捉する。
+// 同じ package の別ファイルは、どちらの形でも、meter 名の文字列を書かずに計装を増やせる。
+var realtimeMeterRefRe = regexp.MustCompile(
+	"[\"`]" + realtimeMeter + "[\"`]|\\b" + realtimeMeterConst + `\b|(?m)^func \((?:\w+ )?\*?RealtimeMetrics\)`,
+)
 
-// goCommentRe は、Go のコメントを捕捉する。
-var goCommentRe = regexp.MustCompile(`(?s://[^\n]*|/\*.*?\*/)`)
+// goStringOrCommentRe は、Go の文字列・rune・コメントを捕捉する。
+// 文字列も捕捉するのは、その中の `//` をコメントの始まりと取り違えないため。
+var goStringOrCommentRe = regexp.MustCompile(
+	`(?s)"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\x60[^\x60]*\x60|//[^\n]*|/\*.*?\*/`,
+)
 
 // instrumentCallRe は、meterBuilder の生成呼び出しから第 1 引数をそのまま捕捉する。
 // レシーバ名を固定しないのは、`b` 以外の名前に変えるだけで検査を外せてしまうため。
@@ -73,6 +78,10 @@ var attributeCallRe = regexp.MustCompile(
 
 // attributeStructKeyRe は、`attribute.KeyValue{Key: …}` の形でキーを与える書き方を捕捉する。
 var attributeStructKeyRe = regexp.MustCompile(`attribute\.KeyValue\{\s*Key:\s*([^,}]+)`)
+
+// constDeclRe は、package 直下の定数の宣言を、単独とグループのどちらも捕捉する。
+// 関数の中の代入を定数とみなすと、変数で渡した label のキーを見逃す。
+var constDeclRe = regexp.MustCompile(`(?ms)^const (?:\(.*?^\)|[^\n(][^\n]*)`)
 
 // labelConstRe は、`attrXxx = "key"` 形式の定数宣言を捕捉する。
 var labelConstRe = regexp.MustCompile(`(?m)^\s*(?:const\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*"([^"]+)"`)
@@ -201,6 +210,27 @@ func f() {
 			assert.Empty(t, keys)
 			assert.Len(t, violations, 1)
 		})
+
+		t.Run("関数の中で代入した変数は、許可済みの値でも定数とみなさない", func(t *testing.T) {
+			t.Parallel()
+
+			keys, violations := realtimeLabelKeys(`
+const (
+	attrReason = "reason"
+)
+
+func f() {
+	key := "user_id"
+	if b {
+		key = "reason"
+	}
+	attribute.String(key, v)
+	attribute.String(attrReason, v)
+}`)
+
+			assert.Equal(t, []string{"reason"}, keys)
+			assert.Len(t, violations, 1)
+		})
 	})
 }
 
@@ -220,20 +250,21 @@ func TestRealtimeMeterIsDeclaredInOnePlace(t *testing.T) {
 				"realtime meter の宣言が増えると、そのファイルの label は検査されない")
 		})
 
-		t.Run("meter 名の定数は走査器が探す名前で宣言されている", func(t *testing.T) {
+		t.Run("meter は走査器が探す名前の定数で取っている", func(t *testing.T) {
 			t.Parallel()
 
-			consts := stringConsts(goCommentRe.ReplaceAllString(readRealtimeMetricsSource(t), ""))
+			src := withoutComments(readRealtimeMetricsSource(t))
 
-			assert.Equal(t, realtimeMeter, consts[realtimeMeterConst],
+			assert.Equal(t, realtimeMeter, stringConsts(src)[realtimeMeterConst],
 				"定数の名前が変わると、定数で meter を取る別ファイルを拾えなくなる")
+			assert.Contains(t, src, ".Meter("+realtimeMeterConst+")", "meter はこの定数で取ること")
 		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("文字列・定数・生成ファイルのどれで取っても拾い、コメントとテストは拾わない", func(t *testing.T) {
+		t.Run("文字列・定数・メソッドの追加・生成ファイルのどれも拾い、コメントとテストは拾わない", func(t *testing.T) {
 			t.Parallel()
 
 			root := t.TempDir()
@@ -243,7 +274,10 @@ func TestRealtimeMeterIsDeclaredInOnePlace(t *testing.T) {
 				"nested/generated.gen.go": `var m = mp.Meter("go-boilerplate/realtime")`,
 				"nested/literal.go":       `var m = mp.Meter("go-boilerplate/realtime")`,
 				"nested/raw.go":           "var m = mp.Meter(`go-boilerplate/realtime`)",
+				"method.go":               "func (m *RealtimeMetrics) X() {}",
+				"wrapper.go":              "func (o *ObservedRealtimeMetrics) X() {}",
 				"nested/comment.go":       "// realtimeMeterName を使わない\n/* \"go-boilerplate/realtime\" */\n",
+				"nested/slashes.go":       `var u, m = "//", mp.Meter("go-boilerplate/realtime")`,
 				"nested/other.go":         `var m = mp.Meter("go-boilerplate/worker")`,
 				"declared_test.go":        `var m = mp.Meter(realtimeMeterName)`,
 			} {
@@ -257,9 +291,11 @@ func TestRealtimeMeterIsDeclaredInOnePlace(t *testing.T) {
 
 			assert.Equal(t, []string{
 				"internal/observability/declared.go",
+				"internal/observability/method.go",
 				"internal/observability/nested/generated.gen.go",
 				"internal/observability/nested/literal.go",
 				"internal/observability/nested/raw.go",
+				"internal/observability/nested/slashes.go",
 				"internal/observability/same_package.go",
 			}, holders)
 		})
@@ -281,7 +317,7 @@ func realtimeMeterHolders(root string) ([]string, error) {
 			return err
 		}
 
-		if realtimeMeterRefRe.Match(goCommentRe.ReplaceAll(content, nil)) {
+		if realtimeMeterRefRe.MatchString(withoutComments(string(content))) {
 			rel, _ := filepath.Rel(root, path)
 			holders = append(holders, filepath.ToSlash(rel))
 		}
@@ -290,6 +326,17 @@ func realtimeMeterHolders(root string) ([]string, error) {
 	})
 
 	return holders, err
+}
+
+// withoutComments は、ソースからコメントを除きます。文字列の中身は残します。
+func withoutComments(src string) string {
+	return goStringOrCommentRe.ReplaceAllStringFunc(src, func(token string) string {
+		if strings.HasPrefix(token, "//") || strings.HasPrefix(token, "/*") {
+			return ""
+		}
+
+		return token
+	})
 }
 
 // readRealtimeMetricsSource は、検査対象のソースを読み出します。
@@ -354,11 +401,13 @@ func realtimeLabelKeys(src string) ([]string, []string) {
 	return keys, violations
 }
 
-// stringConsts は、ソースの文字列の定数を、名前から値への対応にして返します。
+// stringConsts は、package 直下の文字列の定数を、名前から値への対応にして返します。
 func stringConsts(src string) map[string]string {
 	values := map[string]string{}
-	for _, m := range labelConstRe.FindAllStringSubmatch(src, -1) {
-		values[m[1]] = m[2]
+	for _, decl := range constDeclRe.FindAllString(src, -1) {
+		for _, m := range labelConstRe.FindAllStringSubmatch(decl, -1) {
+			values[m[1]] = m[2]
+		}
 	}
 
 	return values

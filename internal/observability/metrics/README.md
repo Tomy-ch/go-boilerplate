@@ -31,10 +31,11 @@ label of the realtime meter.
 - Register the constructor in the DI module of the process that records it.
 - The realtime instruments are declared only in `realtime_metrics.go`. `internal/architest` checks
   the names and labels in that file, and rejects any other non-test file under
-  `internal/observability` that uses the name of the realtime meter.
+  `internal/observability` that uses the name of the realtime meter or adds a method to
+  `RealtimeMetrics`.
 
-The code that uses this package imports it as `otelmetrics`, because `metrics` is already the name of variables
-and of other packages.
+Code outside this directory imports it as `otelmetrics`, because `metrics` is already the name of
+variables and of other packages.
 
 ## Test support
 
