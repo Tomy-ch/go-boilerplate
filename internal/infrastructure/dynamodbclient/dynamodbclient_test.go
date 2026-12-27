@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -19,6 +20,29 @@ import (
 	"go-boilerplate/internal/infrastructure/awsclient"
 	"go-boilerplate/pkg/xerrors"
 )
+
+// callDeadline は、options を適用した stack の中で、呼び出しの context に残っている時間を返します。上限が無ければ 0 です。
+func callDeadline(t *testing.T, options ...func(*smithymiddleware.Stack) error) time.Duration {
+	t.Helper()
+
+	stack := smithymiddleware.NewStack("test", func() any { return nil })
+	for _, option := range options {
+		require.NoError(t, option(stack))
+	}
+
+	var got time.Duration
+	_, _, err := stack.HandleMiddleware(context.Background(), nil,
+		smithymiddleware.HandlerFunc(func(ctx context.Context, _ any) (any, smithymiddleware.Metadata, error) {
+			if deadline, ok := ctx.Deadline(); ok {
+				got = time.Until(deadline)
+			}
+
+			return nil, smithymiddleware.Metadata{}, nil
+		}))
+	require.NoError(t, err)
+
+	return got
+}
 
 func TestNew(t *testing.T) {
 	t.Parallel()
@@ -37,6 +61,18 @@ func TestNew(t *testing.T) {
 			assert.Equal(t, MaxAttempts, c.Options().RetryMaxAttempts)
 			assert.Equal(t, aws.RetryModeStandard, c.Options().RetryMode)
 			assert.Equal(t, MaxAttempts, c.Options().Retryer.MaxAttempts())
+		})
+
+		t.Run("生成したクライアントの呼び出しに CallTimeout の上限が掛かる", func(t *testing.T) {
+			t.Parallel()
+
+			c, err := New(t.Context(), Config{Region: "us-east-1", AccessKeyID: "k", SecretAccessKey: "s"})
+			require.NoError(t, err)
+
+			got := callDeadline(t, c.Options().APIOptions...)
+
+			assert.Positive(t, got)
+			assert.LessOrEqual(t, got, CallTimeout)
 		})
 
 		t.Run("endpoint が空なら SDK 既定の解決に委ねる", func(t *testing.T) {
@@ -299,32 +335,83 @@ func Test_withCallTimeout(t *testing.T) {
 		t.Run("呼び出しの context に上限を与える", func(t *testing.T) {
 			t.Parallel()
 
-			stack := smithymiddleware.NewStack("test", func() any { return nil })
-			require.NoError(t, withCallTimeout(CallTimeout)(stack))
+			got := callDeadline(t, withCallTimeout())
 
-			var got time.Duration
-			require.NoError(t, stack.Initialize.Add(
-				smithymiddleware.InitializeMiddlewareFunc("probe", func(
-					ctx context.Context, _ smithymiddleware.InitializeInput, _ smithymiddleware.InitializeHandler,
-				) (smithymiddleware.InitializeOutput, smithymiddleware.Metadata, error) {
-					deadline, ok := ctx.Deadline()
-					if ok {
-						got = time.Until(deadline)
-					}
-
-					return smithymiddleware.InitializeOutput{}, smithymiddleware.Metadata{}, nil
-				}),
-				smithymiddleware.After,
-			))
-
-			_, _, err := stack.HandleMiddleware(context.Background(), nil,
-				smithymiddleware.HandlerFunc(func(context.Context, any) (any, smithymiddleware.Metadata, error) {
-					return nil, smithymiddleware.Metadata{}, nil
-				}))
-
-			require.NoError(t, err)
 			assert.Positive(t, got, "deadline が設定されていること")
 			assert.LessOrEqual(t, got, CallTimeout)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		waitForDone := smithymiddleware.HandlerFunc(
+			func(ctx context.Context, _ any) (any, smithymiddleware.Metadata, error) {
+				<-ctx.Done()
+				return nil, smithymiddleware.Metadata{}, ctx.Err()
+			},
+		)
+
+		t.Run("応答しない store への呼び出しは上限で打ち切られ ErrUnavailable に分類される", func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				stack := smithymiddleware.NewStack("test", func() any { return nil })
+				require.NoError(t, withCallTimeout()(stack))
+
+				ctx, cancel := context.WithTimeout(context.Background(), 2*CallTimeout)
+				defer cancel()
+
+				_, _, err := stack.HandleMiddleware(ctx, nil, waitForDone)
+
+				require.ErrorIs(t, Normalize(err, "find"), apperror.ErrUnavailable)
+			})
+		})
+
+		t.Run("上限を過ぎても、store が返した条件の不成立は判定できる", func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				stack := smithymiddleware.NewStack("test", func() any { return nil })
+				require.NoError(t, withCallTimeout()(stack))
+				ctx, cancel := context.WithTimeout(context.Background(), 2*CallTimeout)
+				defer cancel()
+
+				_, _, err := stack.HandleMiddleware(ctx, nil, smithymiddleware.HandlerFunc(
+					func(ctx context.Context, _ any) (any, smithymiddleware.Metadata, error) {
+						<-ctx.Done()
+						return nil, smithymiddleware.Metadata{}, &types.ConditionalCheckFailedException{}
+					},
+				))
+
+				assert.True(t, IsConditionalCheckFailed(err))
+			})
+		})
+
+		t.Run("呼び出し元の期限切れは ErrCanceled に分類される", func(t *testing.T) {
+			t.Parallel()
+
+			stack := smithymiddleware.NewStack("test", func() any { return nil })
+			require.NoError(t, withCallTimeout()(stack))
+			ctx, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+			defer cancel()
+
+			_, _, err := stack.HandleMiddleware(ctx, nil, waitForDone)
+
+			require.ErrorIs(t, Normalize(err, "find"), apperror.ErrCanceled)
+		})
+
+		t.Run("呼び出し元の取り消しは ErrCanceled に分類される", func(t *testing.T) {
+			t.Parallel()
+
+			stack := smithymiddleware.NewStack("test", func() any { return nil })
+			require.NoError(t, withCallTimeout()(stack))
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+
+			_, _, err := stack.HandleMiddleware(ctx, nil, waitForDone)
+
+			require.ErrorIs(t, Normalize(err, "find"), apperror.ErrCanceled)
 		})
 	})
 }

@@ -13,11 +13,10 @@ import (
 func TestNew(t *testing.T) {
 	t.Parallel()
 
-	cfg := config.MockConfigForTest(t)
+	cfg := config.MockConfigForTest(t, func(in *config.Loader) { in.Database.Host = "localhost" })
 	dbCfg := config.NewDatabaseConfig(cfg)
 	dbConnCfg := config.NewDBConnectionConfig(cfg)
 	osCfg := config.NewOperatingSystemConfig(cfg)
-	dbCfg.SetDatabaseHost(t, "localhost")
 
 	db, err := NewDB(dbCfg, osCfg, dbConnCfg)
 	require.NoError(t, err)

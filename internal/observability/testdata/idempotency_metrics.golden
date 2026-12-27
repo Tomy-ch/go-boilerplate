@@ -1,0 +1,12 @@
+<module>/idempotency idempotency.expired_cleanup Sum[int64] monotonic=true CumulativeTemporality unit="" desc="GC が削除した失効キー件数(job=idempotency_gc)"
+  {job=STRING:"idempotency_gc"} value=7
+<module>/idempotency idempotency.expired_cleanup_failure Sum[int64] monotonic=true CumulativeTemporality unit="" desc="GC 削除バッチの失敗回数(job=idempotency_gc)"
+  {job=STRING:"idempotency_gc"} value=1
+<module>/idempotency idempotency.failures Sum[int64] monotonic=true CumulativeTemporality unit="" desc="冪等性のリクエスト内部失敗数(phase=claim/complete 別)"
+  {operation_id=STRING:"PostResources" phase=STRING:"claim"} value=1
+  {operation_id=STRING:"PostResources" phase=STRING:"complete"} value=1
+<module>/idempotency idempotency.requests Sum[int64] monotonic=true CumulativeTemporality unit="" desc="冪等性判定結果数(result=hit/miss/conflict/fingerprint_mismatch 別)"
+  {operation_id=STRING:"PostResources" result=STRING:"conflict"} value=1
+  {operation_id=STRING:"PostResources" result=STRING:"hit"} value=1
+  {operation_id=STRING:"PostResources" result=STRING:"miss"} value=1
+  {operation_id=STRING:"unknown" result=STRING:"fingerprint_mismatch"} value=1

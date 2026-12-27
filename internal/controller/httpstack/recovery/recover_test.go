@@ -249,8 +249,9 @@ func Test_newRecoverConfig(t *testing.T) {
 		t.Run("開発モードの場合、developmentConfigを返す", func(t *testing.T) {
 			t.Parallel()
 
-			appCfg := config.NewApplicationConfig(config.MockConfigForTest(t))
-			appCfg.SetApplicationMode(t, config.DevelopmentMode)
+			appCfg := config.NewApplicationConfig(config.MockConfigForTest(t, func(in *config.Loader) {
+				in.App.Mode = config.DevelopmentMode
+			}))
 
 			expected := developmentConfig()
 			actual := newRecoverConfig(logger, appCfg)
@@ -260,8 +261,9 @@ func Test_newRecoverConfig(t *testing.T) {
 		t.Run("本番モードの場合、productionConfigを返す", func(t *testing.T) {
 			t.Parallel()
 
-			appCfg := config.NewApplicationConfig(config.MockConfigForTest(t))
-			appCfg.SetApplicationMode(t, config.ProductionMode)
+			appCfg := config.NewApplicationConfig(config.MockConfigForTest(t, func(in *config.Loader) {
+				in.App.Mode = config.ProductionMode
+			}))
 
 			expected := productionConfig()
 			actual := newRecoverConfig(logger, appCfg)
@@ -271,8 +273,9 @@ func Test_newRecoverConfig(t *testing.T) {
 		t.Run("不明なモードの場合、warningを出してproductionConfigを返す", func(t *testing.T) {
 			t.Parallel()
 
-			appCfg := config.NewApplicationConfig(config.MockConfigForTest(t))
-			appCfg.SetApplicationMode(t, "unknown-mode")
+			appCfg := config.NewApplicationConfig(config.MockConfigForTest(t, func(in *config.Loader) {
+				in.App.Mode = "unknown-mode"
+			}))
 
 			expected := productionConfig()
 			actual := newRecoverConfig(logger, appCfg)

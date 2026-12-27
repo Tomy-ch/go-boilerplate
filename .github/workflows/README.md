@@ -197,7 +197,7 @@ All three rules live in one check rather than three, because they are not three 
 |Scripts Check|`scripts-check.yaml`|Type-check the repository's TypeScript helper scripts (`scripts/**/*.ts`), run their unit tests, generate the static documentation index, then run the Go tools' unit tests and their coverage gate|
 |OpenAPI Lint|`oapi-lint.yaml`|Two jobs with separate verdicts: `redocly lint` over the OpenAPI definition, and the frontend generator contract check — a consumer's generator (orval) must be able to turn the SSE contract components into types, which neither redocly nor Spectral can answer because both judge the spec as a document (see the `openapi-client-check/` row in [`scripts/codegen/README.md`](../../scripts/codegen/README.md)).|
 |App Boot Check|`app-di-startup-check.yaml`|Verify the application server starts successfully with DB|
-|Job Boot Check|`job-boot-check.yaml`|Verify the job entrypoint boots and rejects an unknown job|
+|Job Boot Check|`job-boot-check.yaml`|Run the `cmd` unit tests, then verify the job entrypoint boots and rejects an unknown job|
 |Worker Boot Check|`worker-boot-check.yaml`|Verify the worker entrypoint boots (DI / DB) and rejects an unknown worker|
 |Outbox Relay Boot Check|`outbox-relay-boot-check.yaml`|Verify the outbox relay boots (DI / DB) on each channel (`realtime` / `http`) and shuts down cleanly|
 |Dockerfile Lint|`docker-lint.yaml`|Run hadolint on Dockerfiles (via go_tool_runner)|
@@ -259,7 +259,7 @@ takes the corresponding decision.
 |Capability Diff|`capability-diff.yaml`|capslock report of capability changes in the Go dependency graph (report-only)|
 |Agent Config Scan|`trustabl.yaml`|trustabl scan of the AI-agent configuration — subagent and skill declarations under `.claude/`, and MCP server declarations (report-only; see [Agent Config Scan](#agent-config-scan))|
 |Notify|`notify.yaml`|Reusable `workflow_call` target that pushes a scheduled failure, or a finding from a non-blocking scanner, to a human|
-|Scan Issue Report|`scan-issue-report.yaml`|Collect a completed scanner's report into one `Code Scan Report: <tool>` issue per tool, and close that issue when the count reaches zero — the standing record a scheduled run has, where a pull request has its comment (see [Notification triggers](#notification-triggers))|
+|Scan Issue Report|`scan-issue-report.yaml`|Collect a completed scanner's report into one `Code Scan Report: <tool>` issue per tool, and close that issue when the count reaches zero — the standing record a scheduled run has, where a pull request has its comment (see [Notification triggers](#notification-triggers) and [Scan reports](#scan-reports))|
 
 Every scanner writes SARIF to GitHub code scanning where it can, and reports a finding on the PR through the shared `upsert-pr-comment` action (see [Result Comments](#result-comments) for when a comment is written at all).
 
@@ -329,6 +329,15 @@ Which trigger a detection notification fires on follows from who the right recip
 The other scheduled scanners need no detection notification: gitleaks, Trivy secret, TruffleHog, Opengrep, zizmor (at high), the image-scan gate and fuzzing all fail their job on a finding, so failure mode already delivers it. Four are deliberately left unconnected: the Trivy licence inventory reports licences nobody has yet agreed are problems (the same reason it writes no SARIF), while CodeQL and Scorecard publish to the code-scanning dashboard and expose no finding count to the workflow — a Scorecard "score dropped" notification would additionally need the previous score kept somewhere, which nothing here does. Checkov joins them on the same terms: its baseline over this repository is twenty findings, most of them one rule reported once per workflow file. Dockle and `trivy sbom` need no wiring of their own: they run inside `image-scan.yaml`, whose scheduled failure already reaches a human.
 
 ESLint, Bearer and trustabl are left unconnected for a different reason: their baselines are non-zero — over a hundred warnings for ESLint, fourteen findings for Bearer, and for trustabl one high finding per read-only subagent under `.claude/agents/` — so a detection notification keyed on "any finding" would fire every week regardless of what changed, which is the shape of a notification people learn to ignore. SonarQube Cloud is unconnected for a plainer one: it has no scheduled run to notify from.
+
+#### Scan reports
+
+`scan-issue-report.yaml` reads a count from the artifact of the completed run: a SARIF log, or a `scan-result.json` that holds only `{"count": N}`. It never reads the Markdown summary, whose wording is for people. The targets that have neither file are listed apart, in `codeScanningTargets`: they are counted from open code-scanning alerts, and Fuzz from the conclusion of its run. A new scanner uploads one of the two files and is registered in both the `workflow_run` list and `targets`.
+
+- **An issue is closed only on a confirmed zero.** The run succeeded, and every file could be read. A missing or unreadable result, or a zero from a run that did not succeed, opens an issue that says so, or leaves a comment on the open one.
+- **A report is recognized by its title, its marker at the head of the body, and its author `github-actions[bot]`.** The same holds for `tool-outdated-report.yaml`. When two open issues match, the job fails and changes neither; close one by hand. A repository that files issues under another account has to change the author in both.
+- **Only runs on the default branch are reported,** and each report reads the latest completed run, even when an earlier one triggered it.
+- **`scan-result.json` carries no finding.** A finding of a secret scanner must not reach an issue, not even its location.
 
 #### Overlapping surfaces
 

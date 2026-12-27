@@ -1486,6 +1486,10 @@ CREATE INDEX idempotency_keys_expires_at_idx ON public.idempotency_keys USING bt
 --
 CREATE INDEX inquiries_updated_at_id_index ON public.inquiries USING btree (updated_at DESC, id DESC);
 --
+-- Name: inquiry_messages_author_subject_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+CREATE INDEX inquiry_messages_author_subject_id_idx ON public.inquiry_messages USING btree (author_subject_id);
+--
 -- Name: outbox_dead_idx; Type: INDEX; Schema: public; Owner: -
 --
 CREATE INDEX outbox_dead_idx ON public.outbox USING btree (id) WHERE (status = 'dead'::text);

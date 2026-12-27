@@ -35,7 +35,7 @@ func WorkerModule() fx.Option {
 			provideQueueStatsCollector,
 			provideWithdrawalArchiveQueue, // sample-api:line
 		),
-		// 起動時に DrainTimeout < grace を検証する。違反時は app.Start が失敗する。
+		// 0 < DrainTimeout < grace を検証する。違反時は fx.New の構築が失敗する。
 		fx.Invoke(diworker.ValidateShutdownGrace),
 		fx.Invoke(hook.RegisterWorkerHooks),
 		// queue depth / DLQ 収集器を Prometheus レジストリへ登録する（対象が無ければ何も出さない）。

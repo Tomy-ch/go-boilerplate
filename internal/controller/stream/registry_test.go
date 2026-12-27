@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 
+	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
 	rt "go-boilerplate/internal/usecase/boundary/realtime"
@@ -229,11 +230,38 @@ func TestRegistry_Stream(t *testing.T) {
 			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/streams/stream-1", nil)
 			rec := httptest.NewRecorder()
 			in := testRequest
-			in.Revalidate = func(context.Context) error { return ucrealtime.ErrTicketInvalid }
+			indexed := 0
+			in.Revalidate = func(context.Context) error {
+				reg.mu.Lock()
+				defer reg.mu.Unlock()
+				indexed = len(reg.bySubject[in.Subject])
+
+				return ucrealtime.ErrTicketInvalid
+			}
 
 			err := reg.Stream(e.NewContext(req, rec), in)
 
 			require.ErrorIs(t, err, ucrealtime.ErrTicketInvalid)
+			assert.Equal(t, 1, indexed, "確かめ直す時点で、失効の通知が接続を見つけられること")
+			assert.Empty(t, rec.Header().Get("Retry-After"), "無効な ticket に再試行を促さないこと")
+			assert.Empty(t, rec.Body.String(), "レスポンスを確定していないこと")
+			assert.Empty(t, reg.conns, "断った接続は索引に残さないこと")
+		})
+
+		t.Run("登録の直後に ticket を確かめられなければ確定前に断り Retry-After を添える", func(t *testing.T) {
+			t.Parallel()
+
+			reg, _, _ := testRegistry(t, Settings{})
+			e := echo.New()
+			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/streams/stream-1", nil)
+			rec := httptest.NewRecorder()
+			in := testRequest
+			in.Revalidate = func(context.Context) error { return apperror.ErrUnavailable }
+
+			err := reg.Stream(e.NewContext(req, rec), in)
+
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			assert.Equal(t, "5", rec.Header().Get("Retry-After"))
 			assert.Empty(t, rec.Body.String(), "レスポンスを確定していないこと")
 			assert.Empty(t, reg.conns, "断った接続は索引に残さないこと")
 		})

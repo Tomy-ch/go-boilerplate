@@ -63,7 +63,19 @@ func TestNew(t *testing.T) {
 			identities:   identities,
 			emit:         emit,
 		}
-		actual := New(tf, mockTxManager, clock, authorizer, userRepo, userLock, pftRepo, purchaseRepo, couponRepo, identities, emit)
+		actual := New(Deps{
+			Txm:            mockTxManager,
+			Clock:          clock,
+			Authorizer:     authorizer,
+			UserRepo:       userRepo,
+			UserLock:       userLock,
+			PrefectureRepo: pftRepo,
+			PurchaseRepo:   purchaseRepo,
+			CouponRepo:     couponRepo,
+			Identities:     identities,
+			Emit:           emit,
+			Tracer:         tf,
+		})
 
 		assert.Equal(t, expected, actual)
 	})

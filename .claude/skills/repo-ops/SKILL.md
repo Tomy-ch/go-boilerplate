@@ -51,7 +51,7 @@ Three facts explain almost everything below:
 | Local golangci-lint disagrees with CI, or `golangci-lint: not found` | §8 |
 | `commitlint: not found`, `orval: not found`, stale tool version | §9 → `tools-upgrade` (version bumps) |
 | `ERR_PNPM_VERIFY_DEPS_BEFORE_RUN` in a containerized gate, or one gate fails only inside Docker | §9 |
-| A containerized gate reports missing dependencies for a package you never touched, or `make` fails where a bare `docker compose run` passes | §9 |
+| A containerized gate reports missing dependencies for a package you never touched, or `make` passes where a bare `docker compose run` fails | §9 |
 | A hook fails for something outside your change | §10 |
 | A gate fails / crawls for reasons unrelated to the change while several worktrees are open | §19 |
 | Want to know why `make go-lint` skipped, throttled, or deferred itself to CI | §19 |
@@ -293,54 +293,47 @@ Always reproduce CI failures with the full config.
 
 ## 9. `commitlint: not found` / `orval: not found` / `ERR_PNPM_VERIFY_DEPS_BEFORE_RUN` / a stale tool version
 
-The tool-runner images are **build artifacts of `docker/tools/Dockerfile`, `mise.toml`, and the
-`package.json` + `pnpm-lock.yaml` + `pnpm-workspace.yaml` files under `scripts/`**.
-`node_tool_runner` installs only `scripts/` in-tree. Tools are resolved inside the runners, never on
-the host (the same reproducibility rule as codegen — see `docs/rules.md`). After changing any of those
-files — or on a fresh clone whose images predate them — the runner is missing the tool, ships an old
-version, or refuses to run anything at all.
+The tool-runner images are **build artifacts of `docker/tools/Dockerfile` and the files it copies**:
+`mise.toml`, `mise.tool.toml`, the lockfiles under `python/`, and the `package.json` +
+`pnpm-lock.yaml` + `pnpm-workspace.yaml` files under `scripts/`. `node_tool_runner` installs only
+`scripts/` in-tree. Tools are resolved inside the runners, never on the host (the same
+reproducibility rule as codegen — see `docs/rules.md`).
 
-That last symptom is the one that reads as unrelated to the edit. `scripts/pnpm-workspace.yaml` sets
-`verifyDepsBeforeRun: error`, so once its settings no longer match what the image's
-`scripts/node_modules` was installed under, every `pnpm run` inside the runner fails with
-`[ERR_PNPM_VERIFY_DEPS_BEFORE_RUN] The value of the <setting> setting has changed`. It takes down
-gates with no visible connection to the change — `make md-lint`, `make actions-lint`, `make
-oapi-lint` — while the host-side `-ci` targets stay green, because the host tree was re-installed
-when the file changed. Adding a `minimumReleaseAgeExclude` or `overrides` entry is enough to trigger
-it. Green on the host is therefore **not** evidence that the containerized gate passes: rebuild
-first, then re-run whichever gate you intend to report.
+**Through `make`, the image matches your checkout.** `make` names each image after a hash of those
+files and builds it when it is missing, so editing one of them needs no manual rebuild, and a
+worktree with other settings does not replace your image. `docker/tools/README.md` (*Image names*)
+owns the details. Three causes remain:
 
-**The tell is that `make` fails while the same command through a bare `docker compose run` passes.**
-`.makefiles/docker/compose.mk` exports `COMPOSE_PROJECT_NAME` as the shared infra project (§1), so
-`make` always reaches the `gobp-shared` image; a bare invocation takes the project from the directory
-name and therefore hits a different — usually newer — one. Read that asymmetry as an image-age
-difference, never as evidence about the code.
+| Cause | How to tell | Fix |
+| --- | --- | --- |
+| A bare `docker compose run` | `make` passes and the bare command fails | Run it through `make`. A bare command uses the image of the Compose project, which is not rebuilt when the inputs change |
+| The host tree is stale | Only a `-ci` target run on the host fails | Reinstall the host dependencies (`pnpm --dir scripts install --frozen-lockfile`) |
+| Something outside the hashed files changed, or a cached layer is bad | The same image fails for every checkout with the same inputs | `make tool-runners-build-clean` |
 
-**Across worktrees this is a shared resource, and it holds one branch's settings at a time.** The
-runner images belong to the single `gobp-shared` compose project (§1), so a rebuild in one worktree
-re-points every other worktree's containerized gates at *that* branch's `scripts/pnpm-workspace.yaml`.
-Two windows whose branches disagree — one adding a `minimumReleaseAgeExclude` entry, one not — will
-take turns failing, and the direction flips with whoever rebuilt last. The failure is the same
-`ERR_PNPM_VERIFY_DEPS_BEFORE_RUN` in both directions, so read it as "the image matches someone
-else's branch", not as a defect in yours. Rebuild before the gates you are about to report, and
-expect the other window to need the same.
+`ERR_PNPM_VERIFY_DEPS_BEFORE_RUN` is the symptom that reads as unrelated to the edit.
+`scripts/pnpm-workspace.yaml` sets `verifyDepsBeforeRun: error`, so once its settings no longer match
+what `scripts/node_modules` was installed under, every `pnpm run` against that tree fails with
+`[ERR_PNPM_VERIFY_DEPS_BEFORE_RUN] The value of the <setting> setting has changed`. Adding a
+`minimumReleaseAgeExclude` or `overrides` entry is enough to trigger it, in whichever of the first
+two rows applies.
 
 ```bash
-make tool-runners-build           # rebuild go / node / python runners (cached)
-make tool-runners-build-clean     # --no-cache --pull, when the cached layer is the problem
+make tool-runners-build           # build go / node / python runners ahead of time (cached)
+make tool-runners-build-clean     # --no-cache --pull, for a change the image name does not cover
 ```
 
 **While the cause of a containerized failure is still unidentified, rebuild clean before concluding
 anything about it.** "Unrelated to my change" and "a pre-existing failure on the base branch" are
-conclusions, and a stale image produces evidence for both. So spend the rebuild first: run
+conclusions, and a bad image produces evidence for both. So spend the rebuild first: run
 `make tool-runners-build-clean`, restart whatever is already up (`make serve` and the tool stack, not
-only the runner that failed), then re-run the gate. It costs minutes and it is the cheapest way to
-eliminate the one explanation that mimics every other one. Calling the failure unrelated while the
-cause is unknown skips that check rather than passing it.
+only the runner that failed), then re-run the gate. The rebuild replaces the image for every checkout
+with the same inputs. It costs minutes and it is the cheapest way to eliminate the one explanation
+that mimics every other one. Calling the failure unrelated while the cause is unknown skips that
+check rather than passing it.
 
 The node runner also carries `/app/scripts/node_modules` as an anonymous volume (so the bind mount
 does not shadow it); helper scripts resolve their binaries from there, which
-is why a stale image breaks them.
+is why a bad image breaks them.
 
 The commit-msg hook runs `make commitlint COMMIT_MSG_FILE={1}` through `node_tool_runner`, so this is
 the usual cause of a failing commit. `commitlint.config.js` deliberately disables `type-case` (the

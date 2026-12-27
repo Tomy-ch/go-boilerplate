@@ -51,7 +51,7 @@ stateDiagram-v2
     [*] --> Pending: Emit INSERT (in business tx)<br/>status=pending, attempts=0, next_attempt_at=NOW
     Pending --> Published: publish OK → MarkPublished<br/>published_at=NOW (idempotent on status=pending)
     Pending --> Pending: transient failure → MarkFailed<br/>attempts++, last_error set, next_attempt_at pushed out<br/>(stays pending, not claimable until that time)
-    Pending --> Dead: permanent failure → MarkFailed then MarkDead<br/>(IncDead metric + warn log)
+    Pending --> Dead: permanent failure → MarkFailed then MarkDead<br/>(IncDead metric + warn log after commit)
     Dead --> Pending: ReplayDead (operator) → attempts=0, last_error=NULL, next_attempt_at=NOW
     Published --> [*]: GC deletes rows older than now-Retention(7d)
 
@@ -85,8 +85,8 @@ stateDiagram-v2
 
     note right of WaitPoll
       A full batch that published nothing is forced to wait,
-      otherwise a downstream outage hot-loops and dead-letters
-      the whole batch instantly.
+      otherwise a downstream outage hot-loops: the relay keeps
+      claiming and failing batch after batch without a pause.
     end note
     note right of Batch
       A publish failure does NOT roll back the tx (row kept for
@@ -109,7 +109,7 @@ flowchart TD
     end
     subgraph cliL["internal/cli/outbox"]
         CLIR["relay.go: RunRelay (start → wait ctx → stop w/ grace)"]
-        CLIP["replay.go: RunReplayWith (parse UUID → di.RunOutboxReplay)"]
+        CLIP["replay.go: RunReplayWith (parse UUID → load config in cmd → di.RunOutboxReplay)"]
     end
     subgraph diL["internal/di"]
         DIM["module/outboxrelay.go: OutboxRelayModule (relay-only process)"]
@@ -203,11 +203,12 @@ sequenceDiagram
             R-->>P: error (classified apperror)
             U->>S: MarkFailed(id, err, nextAttemptAt)
             opt failure is permanent
-                U->>S: MarkDead(id) + IncDead + warn
+                U->>S: MarkDead(id)
             end
         end
     end
-    T-->>U: RelayResult{Claimed, Published}
+    T-->>U: committed (Claimed, Published, dead rows)
+    U->>U: IncDead + warn for each dead row
     U-->>E: result
     E->>U: RecordLag() + RecordBlockedStreams()  // best-effort SLI
     E->>E: sleep decision (continue / PollInterval / ErrorBackoff)

@@ -136,6 +136,7 @@ jobs:
           ' trivy-config.json)
 
           echo "count=${COUNT}" >> "$GITHUB_OUTPUT"
+          jq -n --argjson count "${COUNT}" '{count: $count}' > scan-result.json
 
           if [ "$COUNT" -eq 0 ]; then
             echo "title=## ✅ Config Scan: PASS (no HIGH+ misconfiguration)" >> "$GITHUB_OUTPUT"
@@ -160,6 +161,7 @@ jobs:
           path: |
             trivy-config.json
             trivy-config-summary.md
+            scan-result.json
 
       - name: Comment Trivy config result on PR
         if: always() && github.event_name == 'pull_request'

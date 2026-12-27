@@ -289,11 +289,12 @@ func Test_logFieldBuilder_BuildSQLEndFields(t *testing.T) {
 		t.Run("obsが無効な場合、parent_span_idが有効でも追加されない", func(t *testing.T) {
 			t.Parallel()
 
-			disabledCfg := config.MockConfigForTest(t)
+			disabledCfg := config.MockConfigForTest(t, func(in *config.Loader) {
+				in.Observability.TracesExporter = ""
+				in.Observability.MetricsExporter = ""
+				in.Observability.LogsExporter = ""
+			})
 			disabledObsCfg := config.NewObservabilityConfig(disabledCfg)
-			disabledObsCfg.SetObservabilityTracesExporter(t, "")
-			disabledObsCfg.SetObservabilityMetricsExporter(t, "")
-			disabledObsCfg.SetObservabilityLogsExporter(t, "")
 			require.False(t, disabledObsCfg.Enabled())
 
 			s := SQLFieldsEndInput{

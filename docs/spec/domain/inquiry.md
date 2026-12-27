@@ -174,6 +174,12 @@ fields:
     問い合わせのメッセージを sequence 昇順で keyset ページネーションして読み出す（cursor = sequence。afterSequence より大きく
     **upToSequence 以下** の行を limit 件）。History API の本体。upToSequence は usecase が先に読んだ streamCursor で、
     これを上限にすることで「streamCursor と同じ snapshot で読んだ」のと等価な結果になる（usecase spec の GetHistory を参照）。
+- name: FindUserIDsWithInquiries
+  signature: FindUserIDsWithInquiries(ctx context.Context, userIDs []uuid.UUID) ([]uuid.UUID, error)
+  behavior: |
+    与えたユーザー ID のうち、問い合わせを開始したか、メッセージを送ったものを重複なく返す（退会後の物理削除で
+    ユーザーを残すかの判定の取得元）。運営の返信も送り手としてユーザーを参照するため、送り手の種別は問わない。
+    順序は保証しない。userIDs が空なら空を返す。
 ```
 
 ## Notes

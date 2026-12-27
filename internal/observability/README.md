@@ -85,6 +85,7 @@ Roles of each component:
 |`helper.go`|Span / trace helper, ShouldLogWithSpan, BuildSpanName|
 |`caller.go`|Retrieve caller function name|
 |`test_kit.go`|Tracer for testing|
+|`testkit/`|Recorders for comparing emitted metrics and log records as a whole ([README](testkit/README.md))|
 
 ## Provided Features
 
@@ -257,6 +258,10 @@ A helper that constructs a span name from layer name, package name, and function
 name := observability.BuildSpanName("usecase", "user", "CreateUser")
 // => "usecase.user.CreateUser"
 ```
+
+### 7. ErrorType
+
+Returns the value instrumentation records in the `error.type` attribute for an error, for packages that cannot import OTel.
 
 ## Span / Log Correlation
 

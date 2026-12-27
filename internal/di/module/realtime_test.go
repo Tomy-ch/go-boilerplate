@@ -45,10 +45,9 @@ func realtimeDeps() []fx.Option {
 	return append(commonDeps(), clockModule(), realtimeModule(), fx.Provide(echo.New))
 }
 
-// realtimeRunDeps は、constructor を実際に走らせて value group を集めるための依存です。ConfigModule /
-// ObservabilityModule / DatabaseModule は global（設定の読み込みと prometheus の既定 registry）へ触るため、
-// 並列テストと競合する。realtime が要るのは設定 3 つと Logger / TracerFactory / outbound クライアントだけ
-// なので、いずれも test 用の実装を直接差し込む。
+// realtimeRunDeps は、constructor を実際に走らせて value group を集めるための依存です。
+// ObservabilityModule / DatabaseModule は global（prometheus の既定 registry）へ触るため、並列テストと
+// 競合する。ここで構築する値が要る依存だけを、test 用の実装で直接差し込む。
 func realtimeRunDeps(t *testing.T) fx.Option {
 	t.Helper()
 
@@ -238,13 +237,49 @@ func Test_provideCursorValidator(t *testing.T) {
 func Test_provideTicketIssuer(t *testing.T) {
 	t.Parallel()
 
-	cfg := config.NewRealtimeConfig(config.MockConfigForTest(t))
-	store := provideStreamTicketStore(testkit.NewTestClient(t), cfg, observability.NewNoopTracerFactory(t))
-	clk := mock_clock.NewMockClock(gomock.NewController(t))
-	assert.NotNil(
-		t,
-		provideTicketIssuer(store, provideRealtimeSecretGenerator(), clk, observability.NewNoopTracerFactory(t)),
-	)
+	provide := func(t *testing.T, root *config.Config) (ucrealtime.TicketIssuer, error) {
+		t.Helper()
+
+		store := provideStreamTicketStore(
+			testkit.NewTestClient(t), config.NewRealtimeConfig(root), observability.NewNoopTracerFactory(t),
+		)
+
+		return provideTicketIssuer(
+			config.NewServerConfig(root), store, provideRealtimeSecretGenerator(),
+			mock_clock.NewMockClock(gomock.NewController(t)), observability.NewNoopTracerFactory(t),
+		)
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("制限時間が上限ちょうどの設定で組み立てる", func(t *testing.T) {
+			t.Parallel()
+
+			root := config.MockConfigForTest(t)
+			require.Equal(t, ucrealtime.MaxIssueRequestTimeout, config.NewServerConfig(root).RequestTimeout())
+
+			issuer, err := provide(t, root)
+
+			require.NoError(t, err)
+			assert.NotNil(t, issuer)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("制限時間が上限を超える設定では組み立てに失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			issuer, err := provide(t, config.MockConfigForTest(t, func(in *config.Loader) {
+				in.Server.RequestTimeout = ucrealtime.MaxIssueRequestTimeout + time.Second
+			}))
+
+			require.ErrorIs(t, err, ErrIssueRequestTimeoutOutOfRange)
+			assert.Nil(t, issuer)
+		})
+	})
 }
 
 func Test_provideTicketVerifier(t *testing.T) {
@@ -303,11 +338,12 @@ func Test_provideRealtimeFanout(t *testing.T) {
 		t.Run("topic の ARN と SNS / SQS の endpoint を設定から写し、SDK は outbound クライアントで呼ぶ", func(t *testing.T) {
 			t.Parallel()
 
-			mock := config.MockConfigForTest(t)
+			mock := config.MockConfigForTest(t, func(in *config.Loader) {
+				in.Realtime.Topic = "arn:aws:sns:us-east-1:000000000000:realtime"
+				in.Endpoint.RealtimePubSub = "http://localhost:4100"
+			})
 			cfg := config.NewRealtimeConfig(mock)
 			epCfg := config.NewEndpointConfig(mock)
-			cfg.SetTopic(t, "arn:aws:sns:us-east-1:000000000000:realtime")
-			epCfg.SetRealtimePubSub(t, "http://localhost:4100")
 			outbound := observability.NewDisabledOutboundHTTPClient(true)
 
 			f, err := provideRealtimeFanout(cfg, epCfg, outbound)
@@ -390,6 +426,7 @@ func Test_provideAccessRevoker(t *testing.T) {
 		provideAccessRevoker(
 			mock_rt.NewMockStreamTicketStore(ctrl),
 			mock_rt.NewMockRevocationNotifier(ctrl),
+			mock_clock.NewMockClock(ctrl),
 			observability.NewNoopTracerFactory(t),
 		),
 	)

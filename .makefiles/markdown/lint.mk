@@ -17,16 +17,16 @@
 
 # -----Dockerコンテナ内で実行するコマンド群-----
 md-lint:
-	@docker compose run --rm node_tool_runner make md-format-lint-ci
+	@$(call tool_run,node_tool_runner) make md-format-lint-ci
 	@$(MAKE) md-skill-lint
 	@$(MAKE) md-doc-ref-lint
 	@$(MAKE) md-premise-lint # boilerplate-only:line
 
 md-fix:
-	@docker compose run --rm node_tool_runner make md-fix-ci
+	@$(call tool_run,node_tool_runner) make md-fix-ci
 
 md-mermaid-lint:
-	@docker compose run --rm node_tool_runner make md-mermaid-lint-ci
+	@$(call tool_run,node_tool_runner) make md-mermaid-lint-ci
 
 # -----ホストで実行するコマンド群-----
 # スキル / エージェント定義の構造、参照する make ターゲット・パスの実在性、

@@ -53,9 +53,10 @@ func Test_provideLogger(t *testing.T) {
 
 	newAppCfg := func(t *testing.T, mode, level string) *config.ApplicationConfig {
 		t.Helper()
-		appCfg := config.NewApplicationConfig(&config.Config{})
-		appCfg.SetApplicationMode(t, mode)
-		appCfg.SetApplicationLogLevel(t, level)
+		appCfg := config.NewApplicationConfig(config.MockConfigForTest(t, func(in *config.Loader) {
+			in.App.Mode = mode
+			in.App.LogLevel = level
+		}))
 		return appCfg
 	}
 
@@ -128,8 +129,7 @@ func TestLoggingModule(t *testing.T) {
 	newApp := func(t *testing.T, logLevel string, targets ...any) *fx.App {
 		t.Helper()
 
-		appCfg := config.NewApplicationConfig(config.MockConfigForTest(t))
-		appCfg.SetApplicationLogLevel(t, logLevel)
+		appCfg := config.NewApplicationConfig(config.MockConfigForTest(t, func(in *config.Loader) { in.App.LogLevel = logLevel }))
 
 		return fx.New(
 			LoggingModule(),

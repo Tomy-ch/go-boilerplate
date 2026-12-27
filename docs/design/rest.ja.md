@@ -34,7 +34,7 @@ REST は **「request-in driving adapter」、Usecase 層への同期 HTTP 入�
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Building: NewApplicationCore() → fx.New (config→logging→o11y→db→infra→usecase→controller→server)
+    [*] --> Building: NewApplicationCore(cfg) → fx.New (config→logging→o11y→db→infra→usecase→controller→server)
     Building --> Wired: BindHandler×N (RegisterHandlers) ＋ ApplyExtends (middleware ソート＆適用) ＋ RegisterHTTPServerHooks
     Wired --> Listening: fx OnStart → net listen port → go srv.Serve(ln)
     Listening --> Serving: request → middleware チェーン → handler → 応答（常駐）

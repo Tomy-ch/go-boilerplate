@@ -26,7 +26,7 @@ You are **read-only**. Never edit, write, or mutate anything — not source, not
 | `CLAUDE.md` (Layer Rules / Forbidden Shortcuts) | Top-level constraints |
 | `internal/domain/README.md` | Domain purity, allowed imports, value vs interface conventions |
 | `internal/domain/<aggregate>/*.go` | Reference patterns from sibling code |
-| `docs/rules.md` (Function Signature Rules) | Criteria for the same-typed-argument check — layer-independent single source |
+| `docs/rules.md` (Function Signature Rules) | Criteria for the same-typed-argument and long-constructor checks — layer-independent single source |
 | `database/migrations/*.sql` | `CREATE TABLE` for entity ↔ column soft check (lean A) |
 | `.golangci.yaml` `depguard:` | Already enforced — do not duplicate |
 
@@ -63,6 +63,7 @@ For each in-scope domain Go file:
 3. **Same-typed positional arguments** — a constructor (`New` / `Reconstruct` / unexported shared builder) or behavior method taking **two or more parameters of the same type** can have them swapped at a call site with no compile or lint error. The criteria are `docs/rules.md` "Function Signature Rules" (*When it applies* / *When it does not apply* / *Choosing the remedy*) — read it and apply it as written; hardcode no threshold of your own. `internal/domain/README.md` covers only this layer's application (attribute struct shared by every entry point, mapping test on the row-to-entity conversion).
    - Report as `suggestion`, never `violation` — the positional form is not a rule violation. Cite which of the rule's risk factors hold and which remedy its criteria select.
    - `type-design-reviewer` covers the same risk from the degree / type-design angle. When the orchestrator runs both, report the mechanical detection only and leave the scoring to that agent — do not restate its rubric.
+4. **Long constructor** — a constructor (`New` / `Reconstruct` / unexported shared builder) taking more parameters than `docs/rules.md` "Function Signature Rules" allows, instead of one struct → `violation`, even when every parameter type is distinct. Read the limit from that document; hardcode no number.
 
 ## Output (Japanese — this IS the return value)
 

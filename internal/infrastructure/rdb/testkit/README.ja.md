@@ -84,6 +84,22 @@ func HoldSuiteSerialization(t *testing.T, db driver.DatabaseDriver)
 「1 本 + ロールバック」では表現できないテストに限られます。占有はシードする行の作成を含めて
 テスト全体を覆ってください。一部しか守らないと、シードした行が競合の手前で truncate される窓が残ります。
 
+### SendBackendPID / WaitUntilBlocked
+
+```go
+func SendBackendPID(ctx context.Context, db driver.DBTX, pid chan<- int) error
+func WaitUntilBlocked(ctx context.Context, db driver.DBTX, waiterPID <-chan int, waiterEnd <-chan struct{}) error
+```
+
+`HoldSuiteSerialization` の下でトランザクションを 2 本同時に生かすテストで、一方がもう一方のロックを
+実際に待っていることを確かめます。待つ側は、待つはずの文の前に自分の接続の PID を送ります。ロックを持つ側は
+`WaitUntilBlocked` を呼び、戻ってからコミットします。PostgreSQL（`pg_blocking_pids`）に問い合わせるため、
+結果はテストが待った時間の長さに左右されません。
+
+待つ側がロックを待たずに終わった場合と、期限までに待ち始めなかった場合は、エラーを返します。
+`waiterEnd` は、失敗したときも含めて、待つ側が終わるときに閉じてください。閉じないと、ロックを持つ側が
+期限いっぱいまで待ちます。
+
 ## トランザクション実行
 
 ### TransactionRunner

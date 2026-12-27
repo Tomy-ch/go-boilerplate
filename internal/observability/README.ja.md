@@ -83,6 +83,7 @@ LayerTracer --> ApplicationCode
 |`helper.go`|span / trace helper, ShouldLogWithSpan, BuildSpanName|
 |`caller.go`|呼び出し元関数名取得|
 |`test_kit.go`|テスト用 tracer|
+|`testkit/`|出力したメトリクスとログレコードを全体で比べるための記録器（[README](testkit/README.md)）|
 
 ## 提供機能
 
@@ -253,6 +254,10 @@ if observability.ShouldLogWithSpan(ctx, obsCfg) {
 name := observability.BuildSpanName("usecase", "user", "CreateUser")
 // => "usecase.user.CreateUser"
 ```
+
+### 7. ErrorType
+
+エラーについて計装が `error.type` 属性に記録する値を返します。OTel を import できないパッケージのためのものです。
 
 ## Span / ログ相関
 

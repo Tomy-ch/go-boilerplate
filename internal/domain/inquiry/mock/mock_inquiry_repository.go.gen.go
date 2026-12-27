@@ -101,6 +101,21 @@ func (mr *MockRepositoryMockRecorder) FindByID(ctx, id any) *gomock.Call {
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FindByID", reflect.TypeOf((*MockRepository)(nil).FindByID), ctx, id)
 }
 
+// FindUserIDsWithInquiries mocks base method.
+func (m *MockRepository) FindUserIDsWithInquiries(ctx context.Context, userIDs []uuid.UUID) ([]uuid.UUID, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "FindUserIDsWithInquiries", ctx, userIDs)
+	ret0, _ := ret[0].([]uuid.UUID)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// FindUserIDsWithInquiries indicates an expected call of FindUserIDsWithInquiries.
+func (mr *MockRepositoryMockRecorder) FindUserIDsWithInquiries(ctx, userIDs any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "FindUserIDsWithInquiries", reflect.TypeOf((*MockRepository)(nil).FindUserIDsWithInquiries), ctx, userIDs)
+}
+
 // ListForOperator mocks base method.
 func (m *MockRepository) ListForOperator(ctx context.Context, params inquiry.ListParams) ([]*inquiry.Inquiry, error) {
 	m.ctrl.T.Helper()

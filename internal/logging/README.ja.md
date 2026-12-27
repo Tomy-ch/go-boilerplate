@@ -32,7 +32,7 @@ type Logger interface {
 
 各出力メソッドは `context.Context` を受け取り、そこから抽出した `trace_id` / `span_id` を自動注入します。リクエストスコープの span が存在しない箇所（DI 起動時、fx イベント、CLI ブートストラップ）では `context.Background()` を渡します。その場合、注入は単にスキップされます。呼び出し側が `trace_id` / `span_id` を明示的なフィールドとして渡すことはありません。
 
-`Named` は指定した名前を付与した子ロガーを返し、`CallerSkip` は caller 情報の出力時に指定した段数のスタックフレームをスキップするロガーを返します（ラッパー経由でログを出す場合に有用）。`CallerSkip` は既存のスキップ数へ**加算**するもので絶対値の設定ではないため、スキップ済みのロガーへ重ねて呼ぶと積み上がります。`*Field` から `zap.Field` への変換は、非公開の `convertFields` が内部で行い、公開インターフェースには含まれません。
+`Named` は指定した名前を付与した子ロガーを返し、`CallerSkip` は caller 情報の出力時に指定した段数のスタックフレームをスキップするロガーを返します（ラッパー経由でログを出す場合に有用）。既定の caller は出力メソッドを呼んだ行です。渡すのは利用側のラッパーの段数だけで、`Logger` 自身のフレームは数えません。自動の stacktrace も同じフレームから始まります。`CallerSkip` は既存のスキップ数へ**加算**するもので絶対値の設定ではないため、スキップ済みのロガーへ重ねて呼ぶと積み上がります。`*Field` から `zap.Field` への変換は、非公開の `convertFields` が内部で行い、公開インターフェースには含まれません。
 
 この設計により、以下を実現します。
 
@@ -79,6 +79,8 @@ logger = logging.WithCore(logger, extraCore)
 ```
 
 `core` が `nil` の場合は元の `Logger` をそのまま返します。渡された `Logger` が本パッケージの具象 `*logger` でない場合（例: テスト用の fake）も、そのまま返します。
+
+追加の core を付けた `Logger` は、各ログの呼び出しの `ctx` も、そのログを書き込む core へ項目として渡します。JSON と console のエンコーダはこの項目を無視するため、出力は変わりません。ただし、項目を直接読む core からは `ctx` の値が見えます。`otelzap` の core は、この `ctx` を使って OTLP レコードの標準のトレースの欄（trace ID、span ID、trace flags）を埋めます。`Any` で渡した context があっても、この `ctx` が `nil` でない限り、こちらを使います。この `ctx` に span が無ければ、これらの欄は空のままです。
 
 これは OpenTelemetry ログエクスポートの接続点です。`internal/observability` が `NewLogCore` を提供し、ログエクスポートが有効なとき zap ログを OTLP へ橋渡しする `otelzap` core を返します（無効時は `nil`）。`internal/di/module/logging.go` の `provideLogger` が、両者を `WithCore` で結線します。
 
@@ -234,6 +236,13 @@ logger := logging.NewTestLogger(t)
 ```go
 logger, observed := logging.NewObservedTestLogger(t)
 loggerWithCaller, observed := logging.NewObservedTestLoggerWithCaller(t)
+```
+
+エンコード後の出力そのもの（キーの順、重複、数値の表記）を比べる場合は、時刻を固定して JSON をバッファへ書き、1 項目 1 行に描画します。
+
+```go
+logger, output := logging.NewJSONTestLogger(t, logging.LevelInfo(), logging.LevelError(), nil, at)
+rendered := logging.RenderJSONLog(t, output())
 ```
 
 LogFieldBuilder 用のテストインスタンス

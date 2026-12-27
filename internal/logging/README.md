@@ -30,7 +30,7 @@ type Logger interface {
 
 Each output method takes a `context.Context` and auto-injects `trace_id` / `span_id` extracted from it. Where no request-scoped span exists (DI startup, fx events, CLI bootstrap), pass `context.Background()`; injection is simply skipped. Callers never pass `trace_id` / `span_id` as explicit fields.
 
-`Named` returns a child logger with the given name appended, and `CallerSkip` returns a logger whose caller reporting skips the given number of stack frames (useful when logging through a wrapper). `CallerSkip` **adds to** the existing skip count rather than setting it, so calling it again on an already-skipped logger stacks. Conversion of `*Field` to `zap.Field` is done internally by the unexported `convertFields` and is not part of the public interface.
+`Named` returns a child logger with the given name appended, and `CallerSkip` returns a logger whose caller reporting skips the given number of stack frames (useful when logging through a wrapper). By default the caller is the line that called the output method; pass only the number of your own wrapper frames, not the `Logger`'s own frame. An automatic stack trace starts from the same frame. `CallerSkip` **adds to** the existing skip count rather than setting it, so calling it again on an already-skipped logger stacks. Conversion of `*Field` to `zap.Field` is done internally by the unexported `convertFields` and is not part of the public interface.
 
 This design provides:
 
@@ -80,6 +80,13 @@ logger = logging.WithCore(logger, extraCore)
 
 If `core` is `nil`, the original `Logger` is returned unchanged; if the passed `Logger`
 is not this package's concrete `*logger` (e.g. a test fake), it is returned as-is.
+
+A `Logger` with an additional core also passes the `ctx` of each log call, as a field, to the
+cores that write the entry. The JSON and console encoders ignore that field, so their output does
+not change, but a core that reads the fields directly can see the values in the `ctx`. The
+`otelzap` core uses it to fill the standard trace fields of the OTLP record (trace ID, span ID,
+trace flags). It takes precedence over a context passed through `Any`, unless it is `nil`; if it
+has no span, those fields stay empty.
 
 This is the connection point for OpenTelemetry log export: `internal/observability`
 provides `NewLogCore`, which returns an `otelzap` core bridging zap logs to OTLP when
@@ -251,6 +258,14 @@ return an `*observer.ObservedLogs` alongside the `Logger`:
 ```go
 logger, observed := logging.NewObservedTestLogger(t)
 loggerWithCaller, observed := logging.NewObservedTestLoggerWithCaller(t)
+```
+
+To compare the encoded output itself (key order, duplicates, number notation), write JSON to a buffer
+with a fixed clock and render it one field per line:
+
+```go
+logger, output := logging.NewJSONTestLogger(t, logging.LevelInfo(), logging.LevelError(), nil, at)
+rendered := logging.RenderJSONLog(t, output())
 ```
 
 Test instance for LogFieldBuilder

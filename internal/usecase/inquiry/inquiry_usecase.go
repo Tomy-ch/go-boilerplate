@@ -11,6 +11,7 @@ import (
 	"context"
 
 	"go-boilerplate/internal/domain/inquiry"
+	"go-boilerplate/internal/domain/user"
 	"go-boilerplate/internal/observability"
 	authbd "go-boilerplate/internal/usecase/boundary/auth"
 	"go-boilerplate/internal/usecase/boundary/authz"
@@ -56,6 +57,7 @@ type usecase struct {
 	txm        tx.Manager
 	clock      clock.Clock
 	repo       inquiry.Repository
+	userRepo   user.Repository
 	sequences  rt.SequenceAllocator
 	emit       outbox.EmitUsecase
 	tickets    ucrealtime.TicketIssuer
@@ -68,6 +70,7 @@ type Deps struct {
 	Txm        tx.Manager
 	Clock      clock.Clock
 	Repo       inquiry.Repository
+	UserRepo   user.Repository
 	Sequences  rt.SequenceAllocator
 	Emit       outbox.EmitUsecase
 	Tickets    ucrealtime.TicketIssuer
@@ -81,6 +84,7 @@ func New(deps Deps) Usecase {
 		txm:        deps.Txm,
 		clock:      deps.Clock,
 		repo:       deps.Repo,
+		userRepo:   deps.UserRepo,
 		sequences:  deps.Sequences,
 		emit:       deps.Emit,
 		tickets:    deps.Tickets,

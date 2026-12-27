@@ -30,21 +30,22 @@ port above speaks of an instance subscription, notifications carrying an opaque 
 | --- | --- |
 | wakeup | `Publish` to the topic with body `{"eventId","streamId","sequence"}` (sequence as a decimal string) and message attribute `type=wakeup`. The body carries no payload: a client is only ever served from the EventLog, so a duplicate wakeup is the same catch-up read |
 | revocation | `Publish` to the same topic with body `{"subject","destination"}` and `type=revocation` |
-| `Provision(id)` | `CreateQueue(<prefix>-<id>)` → `GetQueueAttributes(QueueArn)` → `SetQueueAttributes` (the `AttributesBuilder` set) → `Subscribe(protocol=sqs, endpoint=queue ARN)` → `SetSubscriptionAttributes(RawMessageDelivery=true)`. Idempotent for the same `id`; a second `id` is `ErrConflict`. A failure part-way tears down what was created so a failed start leaves nothing behind. The queue name is deterministic so the orphan-cleanup job can reach the queue from the lease alone; the subscription is found through `ListSubscriptionsByTopic` by queue ARN |
+| `Provision(id)` | `CreateQueue(<prefix>-<id>)` → `GetQueueAttributes(QueueArn)` → `SetQueueAttributes` (the `AttributesBuilder` set) → `Subscribe(protocol=sqs, endpoint=queue ARN)` → `SetSubscriptionAttributes(RawMessageDelivery=true)`. Idempotent for the same `id`; a second `id` is `ErrConflict` while the first one's receiving end is ready, left over, or of unknown outcome. A failure part-way tears down what was created; whatever could not be removed stays recorded, and the next `Provision` unsubscribes the leftover subscription first — failing if it cannot — and reuses the leftover queue. The queue name is deterministic so the orphan-cleanup job can reach the queue from the lease alone; the subscription is found through `ListSubscriptionsByTopic` by queue ARN |
 | `Receive(limit)` | `ReceiveMessage` with `WaitTimeSeconds=20`, `MaxNumberOfMessages=min(limit,10)`, `MessageAttributeNames=[All]`. A message without a readable `type` comes back with an empty `Kind` and its receipt, so the consumer can delete it instead of letting it redeliver forever |
 | `Delete(n)` | `DeleteMessage` by receipt handle |
-| `Teardown()` | `Unsubscribe` → `DeleteQueue`; each step is attempted even when the previous one failed, and failures are joined — whatever survives is the orphan-cleanup job's to reclaim |
+| `Teardown()` | `Unsubscribe` → `DeleteQueue`; each step is attempted even when the previous one failed, and failures are joined — whatever survives is the orphan-cleanup job's to reclaim. It also fails when a `CreateQueue` or `Subscribe` yielded no identifier (an error, or an empty one) and no later `Provision` succeeded: the resource may exist without an identifier to delete it by, and the error is what makes the caller keep the lease |
 | `Reclaim(id)` | `ListSubscriptionsByTopic` (paged) → `Unsubscribe` → `GetQueueUrl` → `DeleteQueue`. Same order as `Teardown` for the same reason, but reached from an identifier rather than from the instance's own state. The queue names come from the endpoints the listing returned, plus the one the current `QueuePrefix` derives: the lease records no reference to the queue, so deriving the name from configuration alone would miss an earlier generation's leftovers after the prefix changed — and since an absent resource counts as success, the reclaim would report success and the lease, the only index into those leftovers, would be deleted. A resource that is already gone is success, so a repeated reclaim converges. Subscriptions still awaiting confirmation carry `PendingConfirmation` instead of an ARN and are left alone |
 
 `Receive` and `Delete` distinguish "the receiving end is gone" from an ordinary failure: they drop the
-cached identifiers and return `ErrReceivingEndGone`, which `currentQueueURL` also returns when nothing
-is provisioned yet. They do **not** re-provision. Re-provisioning has to write the lease before the
-queue — a queue no lease names can never be reclaimed (design §2.5) — and the order belongs to
-whoever composes the two, not to this package: `internal/controller/realtime`'s consumer loop asks its
-`Reprovisioner` on that error, and the DI module builds that from `LeaseKeeper.Beat` followed by
-`Provision`. Collapsing "not yet provisioned" into the same sentinel is what keeps the loop repairable:
-a re-provision that fails (AWS requires 60 s between deleting a queue and creating one with the same
-name) leaves the local state empty, and the next round has to reach the same repair rather than a
+cached queue identifiers — the subscription's is kept, since it may outlive the queue — and return
+`ErrReceivingEndGone`, which `currentQueueURL` also returns until a `Provision` has completed. They do
+**not** re-provision. Re-provisioning has to write the lease before the queue — a queue no lease names
+can never be reclaimed (design §2.5) — and the order belongs to whoever composes the two, not to this
+package: `internal/controller/realtime`'s consumer loop asks its `Reprovisioner` on that error, and the
+DI module builds that from `LeaseKeeper.Beat` followed by `Provision`. Collapsing "not yet provisioned"
+into the same sentinel is what keeps the loop repairable: a re-provision that fails (AWS requires 60 s
+between deleting a queue and creating one with the same name) leaves the receiving end not ready,
+whatever the rollback could not remove, and the next round has to reach the same repair rather than a
 different error nobody acts on.
 
 Fixed values live in `aws/attributes.go`: visibility timeout 30 s, long polling 20 s, `maxReceiveCount` 5.

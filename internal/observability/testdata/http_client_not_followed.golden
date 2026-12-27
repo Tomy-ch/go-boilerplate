@@ -1,0 +1,8 @@
+1 "request" kind=internal status=Unset:"" scope="testkit" trace=T1 parent=none
+1.1 "GET" kind=client status=Unset:"" scope="go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp" trace=T1 parent=1
+  http.request.method=STRING:"GET"
+  http.response.status_code=INT64:"302"
+  network.protocol.version=STRING:"1.1"
+  server.address=STRING:"127.0.0.1"
+  server.port=INT64:"<port>"
+  url.full=STRING:"http://127.0.0.1:<port>/start"

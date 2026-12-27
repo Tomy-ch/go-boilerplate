@@ -37,7 +37,9 @@ at-least-once 配信である以上、この Handler は 1 回の退会に対し
 1 つのキューには outbox が publish する全種別が流れるため、Handler はまず `event_type` 属性を確認し、
 それ以外には成功を返します — engine がそれを ack し、メッセージはキューから消えます。他人のイベントを
 永久失敗として扱うと、購入イベントが軒並み DLQ へ送られます。`event_type` 属性を持たないメッセージも
-同じ扱いにするため、属性が存在する前に publish されたメッセージが DLQ を埋めることもありません。
+同じ扱いにするため、属性が存在する前に publish されたメッセージが DLQ を埋めることもありません。その代わり、`event_type` を
+付けずに DLQ から戻した退会イベントは、証跡が書かれないまま ack されます。
+[Dead-letter / redrive](../../../infrastructure/queue/sqs/README.ja.md#dead-letter--redrive) を参照してください。
 
 これが成立するのは、サンプルが `gobp-events` の唯一の consumer だからです。1 つのキューに複数の
 consumer がいるデプロイでは、代わりにサブスクリプションフィルタ（またはイベント種別ごとのキュー）を

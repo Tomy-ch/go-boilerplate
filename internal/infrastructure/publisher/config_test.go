@@ -115,8 +115,7 @@ func TestNewEndpoint(t *testing.T) {
 			t.Parallel()
 
 			const raw = "http://localhost:8080/events"
-			epCfg := config.NewEndpointConfig(config.MockConfigForTest(t))
-			epCfg.SetEndpointOutbox(t, raw)
+			epCfg := config.NewEndpointConfig(config.MockConfigForTest(t, func(in *config.Loader) { in.Endpoint.Outbox = raw }))
 
 			got, err := NewEndpoint(epCfg)
 

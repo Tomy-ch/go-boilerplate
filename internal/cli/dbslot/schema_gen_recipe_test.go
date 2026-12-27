@@ -13,6 +13,7 @@ import (
 
 const (
 	recipeMakefile = `DB_SLOT_ENV = SCHEMA_GEN_DB='$(NAME)'
+tool_run = docker compose run --rm $(2) $(1)
 include $(GEN_MK)
 .PHONY: require-db-owner db-migrate-up
 require-db-owner: ;

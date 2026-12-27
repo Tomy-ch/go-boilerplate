@@ -1,6 +1,7 @@
 package product
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -154,7 +155,6 @@ func Test_usecase_DiscontinueProduct(t *testing.T) {
 			deps.clock.EXPECT().Now().Return(now)
 			deps.txm.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(runInTx)
 			deps.repo.EXPECT().LockByID(gomock.Any(), entity.ID()).Return(entity, nil)
-			// 発行も更新も行わないことを、EXPECT を置かないことで表す。
 
 			actual, err := u.DiscontinueProduct(t.Context(), &auth.Authn{}, entity.ID(), params)
 
@@ -169,7 +169,7 @@ func Test_usecase_DiscontinueProduct(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("進行中の購入がある場合、発行を行わずErrInProgressPurchaseExistsを返す", func(t *testing.T) {
+		t.Run("同じトランザクションで商品行をロックした後に進行中の購入が見つかった場合、発行を行わずErrInProgressPurchaseExistsを返す", func(t *testing.T) {
 			t.Parallel()
 
 			entity := newUpdateTarget(t, 1)
@@ -179,11 +179,18 @@ func Test_usecase_DiscontinueProduct(t *testing.T) {
 				Authorize(gomock.Any(), gomock.Any(), authz.ActionProductDiscontinue, gomock.Any()).
 				Return(nil)
 			deps.clock.EXPECT().Now().Return(now)
-			deps.txm.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(runInTx)
-			deps.repo.EXPECT().LockByID(gomock.Any(), entity.ID()).Return(entity, nil)
-			deps.purchaseRepo.EXPECT().
-				FindStatusesByProductID(gomock.Any(), entity.ID()).
-				Return([]domainpurchase.Status{newInProgressStatus(t)}, nil)
+			type txMark struct{}
+			deps.txm.EXPECT().Do(gomock.Any(), gomock.Any()).
+				DoAndReturn(func(ctx context.Context, fn func(context.Context) error) error {
+					return fn(context.WithValue(ctx, txMark{}, true))
+				})
+			inTx := gomock.Cond(func(ctx context.Context) bool { return ctx.Value(txMark{}) != nil })
+			gomock.InOrder(
+				deps.repo.EXPECT().LockByID(inTx, entity.ID()).Return(entity, nil),
+				deps.purchaseRepo.EXPECT().
+					FindStatusesByProductID(inTx, entity.ID()).
+					Return([]domainpurchase.Status{newInProgressStatus(t)}, nil),
+			)
 
 			_, err := u.DiscontinueProduct(t.Context(), &auth.Authn{}, entity.ID(), params)
 
@@ -231,7 +238,6 @@ func Test_usecase_DiscontinueProduct(t *testing.T) {
 			deps.clock.EXPECT().Now().Return(now)
 			deps.txm.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(runInTx)
 			deps.repo.EXPECT().LockByID(gomock.Any(), entity.ID()).Return(nil, domainproduct.ErrVersionConflict)
-			// 購入の照会も更新も発行も行わないことを、EXPECT を置かないことで表す。
 
 			_, err := u.DiscontinueProduct(t.Context(), &auth.Authn{}, entity.ID(), params)
 
@@ -276,7 +282,6 @@ func Test_usecase_DiscontinueProduct(t *testing.T) {
 				FindStatusesByProductID(gomock.Any(), entity.ID()).
 				Return([]domainpurchase.Status{newTerminalStatus(t)}, nil)
 			deps.repo.EXPECT().Update(gomock.Any(), entity).Return(0, domainproduct.ErrVersionConflict)
-			// 発行を行わないことを、EXPECT を置かないことで表す。
 
 			_, err := u.DiscontinueProduct(t.Context(), &auth.Authn{}, entity.ID(), params)
 

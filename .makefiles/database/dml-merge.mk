@@ -16,7 +16,7 @@
 
 # -----Dockerコンテナ内で実行するコマンド群-----
 merge-dml:
-	@docker compose run --rm go_tool_runner make merge-dml-ci work-dir="."
+	@$(call tool_run,go_tool_runner) make merge-dml-ci work-dir="."
 merge-dml-repo:
 	$(MAKE) merge-dml-core type="repository" work-dir="."
 merge-dml-qs:
@@ -27,7 +27,7 @@ merge-dml-cs:
 	$(MAKE) merge-dml-core type="command_service" work-dir="."
 merge-dml-core:
 	@echo "🔄 DMLのマージを実行します... (type=$(type) work-dir=$(work-dir))"
-	@docker compose run --rm go_tool_runner make merge-dml-ci-core type="$(type)" work-dir="$(work-dir)"
+	@$(call tool_run,go_tool_runner) make merge-dml-ci-core type="$(type)" work-dir="$(work-dir)"
 	@echo "✅ DMLのマージが完了しました。 (type=$(type) work-dir=$(work-dir))"
 
 # -----CI用ターゲット-----

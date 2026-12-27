@@ -102,10 +102,10 @@ all:
 
 tool-runners-build:
 	@echo "🧰 ツールランナーをビルドします。"
-	@$(LOAD_GH_TOKEN); docker compose build go_tool_runner node_tool_runner python_tool_runner
+	@go run ./scripts/toolchain/tool-image -build $(TOOL_RUNNERS) > /dev/null
 	@echo "✅ ツールランナーのビルドが完了しました。"
 
 tool-runners-build-clean:
 	@echo "🧹 ツールランナーをクリーンビルドします（--no-cache --pull）。"
-	@$(LOAD_GH_TOKEN); docker compose build --no-cache --pull go_tool_runner node_tool_runner python_tool_runner
+	@go run ./scripts/toolchain/tool-image -build -clean $(TOOL_RUNNERS) > /dev/null
 	@echo "✅ ツールランナーのクリーンビルドが完了しました。"

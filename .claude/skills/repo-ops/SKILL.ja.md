@@ -35,7 +35,7 @@
 | ローカル golangci-lint が CI と食い違う / `golangci-lint: not found` | §8 |
 | `commitlint: not found` / `orval: not found` / ツールが古い | §9 → `tools-upgrade`（版の更新） |
 | コンテナ経由のゲートが `ERR_PNPM_VERIFY_DEPS_BEFORE_RUN` で落ちる / Docker 内でだけ落ちる | §9 |
-| 触っていないパッケージの依存が無いとコンテナ側のゲートが言う / `make` では落ちるのに素の `docker compose run` では通る | §9 |
+| 触っていないパッケージの依存が無いとコンテナ側のゲートが言う / `make` では通るのに素の `docker compose run` では落ちる | §9 |
 | 自分の変更と無関係な理由でフックが落ちる | §10 |
 | 複数の worktree を開いている状態で、変更と無関係にゲートが落ちる／異常に遅い | §19 |
 | `make go-lint` がスキップ・低速化・CI 委譲された理由を知りたい | §19 |
@@ -212,22 +212,26 @@ CI の失敗を再現するときは必ず full 設定を使う。
 
 ## 9. `commitlint: not found` / `orval: not found` / `ERR_PNPM_VERIFY_DEPS_BEFORE_RUN` / ツールが古い
 
-ツールランナーのイメージは **`docker/tools/Dockerfile` と `mise.toml`、および `scripts/` 配下の `package.json` + `pnpm-lock.yaml` + `pnpm-workspace.yaml` のビルド成果物**。`node_tool_runner` が in-tree で install するのは `scripts/` だけである。ツールはホストではなくランナー内で解決される（コード生成と同じ再現性ルール。`docs/rules.md` 参照）。いずれかを変更した後、あるいはイメージがそれらより古いクローンでは、ランナーにツールが無い / 版が古い / そもそも何も実行できない状態になる。
+ツールランナーのイメージは **`docker/tools/Dockerfile` と、それが COPY するファイルのビルド成果物**である。COPY するのは `mise.toml`、`mise.tool.toml`、`python/` の lockfile、`scripts/` 配下の `package.json` + `pnpm-lock.yaml` + `pnpm-workspace.yaml`。`node_tool_runner` が in-tree で install するのは `scripts/` だけである。ツールはホストではなくランナー内で解決される（コード生成と同じ再現性ルール。`docs/rules.md` 参照）。
 
-最後の症状は、変更との関係が見えにくい。`scripts/pnpm-workspace.yaml` は `verifyDepsBeforeRun: error` を設定しているため、その設定がイメージ内の `scripts/node_modules` を入れたときの設定と食い違うと、ランナー内の `pnpm run` はすべて `[ERR_PNPM_VERIFY_DEPS_BEFORE_RUN] The value of the <setting> setting has changed` で落ちる。倒れるのは変更と無関係に見えるゲート（`make md-lint` / `make actions-lint` / `make oapi-lint`）で、一方ホスト側の `-ci` ターゲットは緑のままである（ファイル変更時にホストのツリーは入れ直されているため）。`minimumReleaseAgeExclude` や `overrides` のエントリを 1 行足すだけで発火する。したがって**ホストで緑であることは、コンテナ側のゲートが通る証拠にならない**。先に再ビルドし、そのうえで報告するつもりのゲートを回し直すこと。
+**`make` から使うイメージは、自分の checkout に合っている。** `make` は、これらのファイルの hash をイメージの名前にし、無ければ組む。だから、どれかを変えても手で組み直す必要は無く、設定の違う worktree が自分のイメージを置き換えることも無い。詳細は `docker/tools/README.md`（*Image names*）が持つ。残る原因は 3 つ。
 
-**見分けの決め手は、`make` では落ちるのに同じコマンドを素の `docker compose run` で叩くと通ること。** `.makefiles/docker/compose.mk` は `COMPOSE_PROJECT_NAME` を共有インフラのプロジェクトとして export する（§1）ので、`make` は必ず `gobp-shared` のイメージに当たる。一方、素の呼び出しはディレクトリ名からプロジェクトを決めるため、別の——多くは新しい——イメージに当たる。この非対称は、コードについての証拠ではなくイメージの新旧差として読むこと。
+| 原因 | 見分け方 | 対処 |
+| --- | --- | --- |
+| 素の `docker compose run` | `make` では通り、素のコマンドでは落ちる | `make` から実行する。素のコマンドは Compose のプロジェクトのイメージを使い、それは入力が変わっても組み直されない |
+| ホスト側のツリーが古い | ホストで走らせた `-ci` ターゲットだけが落ちる | ホストの依存を入れ直す（`pnpm --dir scripts install --frozen-lockfile`） |
+| hash に入らないものが変わった、またはキャッシュ層が壊れている | 入力が同じどの checkout でも、同じイメージで落ちる | `make tool-runners-build-clean` |
 
-**worktree をまたぐと、これは共有資源であり、一度に 1 ブランチ分の設定しか保持できない。** ランナーのイメージは単一の `gobp-shared` compose プロジェクトに属する（§1）ため、ある worktree での再ビルドは、他の全 worktree のコンテナ側ゲートを *そのブランチの* `scripts/pnpm-workspace.yaml` に向け直す。ブランチが食い違う 2 つの窓（片方は `minimumReleaseAgeExclude` を足し、片方は足していない）は交互に落ちることになり、どちらが落ちるかは最後に再ビルドした側で反転する。どちらの向きでも症状は同じ `ERR_PNPM_VERIFY_DEPS_BEFORE_RUN` なので、自分のブランチの不具合ではなく「イメージが他人のブランチに一致している」と読むこと。報告するゲートの直前に再ビルドし、もう一方の窓でも同じことが必要になると見込んでおく。
+`ERR_PNPM_VERIFY_DEPS_BEFORE_RUN` は、変更との関係が見えにくい症状である。`scripts/pnpm-workspace.yaml` は `verifyDepsBeforeRun: error` を設定しているため、その設定が `scripts/node_modules` を入れたときの設定と食い違うと、そのツリーでの `pnpm run` はすべて `[ERR_PNPM_VERIFY_DEPS_BEFORE_RUN] The value of the <setting> setting has changed` で落ちる。`minimumReleaseAgeExclude` や `overrides` のエントリを 1 行足すだけで、上の表の 1 行目か 2 行目の形で発火する。
 
 ```bash
-make tool-runners-build           # go / node / python ランナーを再ビルド（キャッシュ利用）
-make tool-runners-build-clean     # --no-cache --pull。キャッシュ層が原因のとき
+make tool-runners-build           # go / node / python ランナーを先に組んでおく（キャッシュ利用）
+make tool-runners-build-clean     # --no-cache --pull。イメージの名前に含まれない変化のとき
 ```
 
-**コンテナ側の失敗の原因が特定できていないうちは、何かを結論づける前にクリーンビルドすること。** 「自分の変更と無関係」も「base ブランチに元からある失敗」も結論であり、古いイメージはそのどちらの証拠も作り出す。だから先に再ビルドを払う——`make tool-runners-build-clean` を回し、既に起動しているものは（落ちたランナーだけでなく `make serve` とツールスタックも）再起動し、そのうえでゲートを回し直す。数分で済み、他のあらゆる説明を模倣してしまう唯一の説明を消すには最も安い。原因不明のまま「無関係な失敗」と呼ぶのは、この確認を通過することではなく飛ばすこと。
+**コンテナ側の失敗の原因が特定できていないうちは、何かを結論づける前にクリーンビルドすること。** 「自分の変更と無関係」も「base ブランチに元からある失敗」も結論であり、壊れたイメージはそのどちらの証拠も作り出す。だから先に再ビルドを払う——`make tool-runners-build-clean` を回し、既に起動しているものは（落ちたランナーだけでなく `make serve` とツールスタックも）再起動し、そのうえでゲートを回し直す。この再ビルドは、入力が同じすべての checkout のイメージを置き換える。数分で済み、他のあらゆる説明を模倣してしまう唯一の説明を消すには最も安い。原因不明のまま「無関係な失敗」と呼ぶのは、この確認を通過することではなく飛ばすこと。
 
-node ランナーは `/app/scripts/node_modules` を匿名ボリュームとして持つ（バインドマウントによる shadow を防ぐため）。補助スクリプトはここからバイナリを解決するので、イメージが古いとこれらが壊れる。
+node ランナーは `/app/scripts/node_modules` を匿名ボリュームとして持つ（バインドマウントによる shadow を防ぐため）。補助スクリプトはここからバイナリを解決するので、イメージが壊れているとこれらも壊れる。
 
 commit-msg フックは `node_tool_runner` 経由で `make commitlint COMMIT_MSG_FILE={1}` を実行するため、コミット失敗の典型原因はこれ。`commitlint.config.js` は意図的に `type-case` を無効化し（prefix は Cap-first の `Feat`/`Fix`/… だが CI のメッセージは全大文字＝単一 case を強制できない）、`type-enum` をプロジェクトの prefix に固定している。`Merge` / `Revert` は既定で無視される。
 

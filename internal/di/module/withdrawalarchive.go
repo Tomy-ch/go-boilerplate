@@ -5,6 +5,7 @@ import (
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/config"
+	workerengine "go-boilerplate/internal/controller/worker"
 	"go-boilerplate/internal/controller/worker/withdrawalarchive"
 	"go-boilerplate/internal/infrastructure/queue/sqs"
 	"go-boilerplate/internal/logging"
@@ -29,18 +30,31 @@ type withdrawalArchiveQueue struct {
 }
 
 // provideWithdrawalArchiveQueue は、config から consume 側の SQS クライアントと adapter 設定を解決します。
-// 未設定のまま起動すると受信が一度も成立せず、キューが溜まり続けていることに気付けないため、
-// publish 側の newQueueConfig と同じく起動時点で弾きます。
+// 機能しない設定のまま起動すると、受信できない・再配送が続くといった形でしか現れないため、
+// クライアントを作る前に弾き、[ErrInvalidConsumerQueue] を返します。
 func provideWithdrawalArchiveQueue(
-	cfg *config.ConsumerQueueConfig, epCfg *config.EndpointConfig,
+	cfg *config.ConsumerQueueConfig, workerCfg *config.WorkerConfig, epCfg *config.EndpointConfig,
 	outbound *observability.OutboundHTTPClient,
 ) (withdrawalArchiveQueue, error) {
 	if cfg.URL() == "" {
 		return withdrawalArchiveQueue{}, xerrors.Wrap(ErrInvalidConsumerQueue, "CONSUMER_QUEUE_URL must not be empty")
 	}
-	// region は SigV4 署名に必須で、空のまま送ると署名不一致として受信時に落ちる。
 	if cfg.Region() == "" {
 		return withdrawalArchiveQueue{}, xerrors.Wrap(ErrInvalidConsumerQueue, "CONSUMER_QUEUE_REGION must not be empty")
+	}
+
+	queueCfg := sqs.Config{
+		QueueURL:          cfg.URL(),
+		DLQURL:            cfg.DLQURL(),
+		MaxMessages:       cfg.MaxMessages(),
+		WaitTimeSeconds:   cfg.WaitTimeSeconds(),
+		VisibilityTimeout: cfg.VisibilityTimeout(),
+	}
+	if err := queueCfg.Validate(workerCfg.ExtendInterval(), workerengine.ExtendVisibilityFactor); err != nil {
+		return withdrawalArchiveQueue{}, xerrors.Join(xerrors.Wrap(
+			ErrInvalidConsumerQueue,
+			"check CONSUMER_QUEUE_WAIT_TIME_SECONDS, CONSUMER_QUEUE_VISIBILITY_TIMEOUT and WORKER_EXTEND_INTERVAL",
+		), err)
 	}
 
 	api, err := sqs.NewClient(context.Background(), sqs.ClientConfig{
@@ -56,13 +70,7 @@ func provideWithdrawalArchiveQueue(
 
 	return withdrawalArchiveQueue{
 		api: api,
-		cfg: sqs.Config{
-			QueueURL:          cfg.URL(),
-			DLQURL:            cfg.DLQURL(),
-			MaxMessages:       cfg.MaxMessages(),
-			WaitTimeSeconds:   cfg.WaitTimeSeconds(),
-			VisibilityTimeout: cfg.VisibilityTimeout(),
-		},
+		cfg: queueCfg,
 	}, nil
 }
 

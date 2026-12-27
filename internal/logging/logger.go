@@ -16,6 +16,9 @@ import (
 // 注入後スライスの容量見積もりに使う。
 const traceFieldCount = 2
 
+// ownCallerSkip は、出力メソッド自身のフレーム数。出力メソッドと zap の Check の間に関数を挟むと、この数もずれる。
+const ownCallerSkip = 1
+
 // LogCore は、Logger に追加で Tee できるログ core の型です。
 type LogCore = zapcore.Core
 
@@ -38,6 +41,8 @@ type Logger interface {
 	// Named は、新しい名前付きの Logger を返す。
 	Named(name string) Logger
 	// CallerSkip は、既存のスキップ数へ skip を加算した新しい Logger を返す。
+	// 既定の caller は出力メソッドを呼んだ行であり、skip には利用側の包みの段数だけを渡す。
+	// 自動の stacktrace も同じ段数だけ先頭を飛ばす。
 	// 絶対値の設定ではないため、CallerSkip 済みの Logger へ重ねて呼ぶと積み上がる。
 	CallerSkip(skip int) Logger
 }
@@ -45,6 +50,7 @@ type Logger interface {
 type logger struct {
 	log     *zap.Logger
 	extract TraceExtractor
+	passCtx bool
 }
 
 // levelGatedCore は、埋め込み core を最小レベル min で絞り込む zapcore.Core ラッパーです。
@@ -57,6 +63,9 @@ type levelGatedCore struct {
 // WithCore は、既存 Logger に追加のログ core を、元 Logger と同じ最小レベルでゲートして
 // Tee した新しい Logger を返します。core が nil の場合、および l が本パッケージの具象型でない
 // 場合（テスト用 fake 等）は Tee できないため、元の Logger をそのまま返します。
+//
+// 返す Logger は、各出力メソッドに渡された ctx を、そのログを書き込む core へ項目として渡します。
+// JSON と console の出力には現れませんが、項目を直接読む core からは ctx の値が見えます。
 func WithCore(l Logger, core LogCore) Logger {
 	if core == nil {
 		return l
@@ -72,6 +81,7 @@ func WithCore(l Logger, core LogCore) Logger {
 			return zapcore.NewTee(c, gated)
 		})),
 		extract: base.extract,
+		passCtx: true,
 	}
 }
 
@@ -93,10 +103,15 @@ func (c levelGatedCore) With(fields []zapcore.Field) zapcore.Core {
 	return levelGatedCore{Core: c.Core.With(fields), min: c.min}
 }
 
+func newLogger(log *zap.Logger, extract TraceExtractor) *logger {
+	return &logger{log: log.WithOptions(zap.AddCallerSkip(ownCallerSkip)), extract: extract}
+}
+
 func (l *logger) Named(name string) Logger {
 	return &logger{
 		log:     l.log.Named(name),
 		extract: l.extract,
+		passCtx: l.passCtx,
 	}
 }
 
@@ -104,31 +119,43 @@ func (l *logger) CallerSkip(skip int) Logger {
 	return &logger{
 		log:     l.log.WithOptions(zap.AddCallerSkip(skip)),
 		extract: l.extract,
+		passCtx: l.passCtx,
 	}
 }
 
 func (l *logger) Debug(ctx context.Context, msg string, fields ...*Field) {
 	if ce := l.log.Check(zapcore.DebugLevel, msg); ce != nil {
-		ce.Write(l.convertFields(l.injectTrace(ctx, fields))...)
+		ce.Write(l.fieldsForWrite(ctx, fields)...)
 	}
 }
 
 func (l *logger) Info(ctx context.Context, msg string, fields ...*Field) {
 	if ce := l.log.Check(zapcore.InfoLevel, msg); ce != nil {
-		ce.Write(l.convertFields(l.injectTrace(ctx, fields))...)
+		ce.Write(l.fieldsForWrite(ctx, fields)...)
 	}
 }
 
 func (l *logger) Warn(ctx context.Context, msg string, fields ...*Field) {
 	if ce := l.log.Check(zapcore.WarnLevel, msg); ce != nil {
-		ce.Write(l.convertFields(l.injectTrace(ctx, fields))...)
+		ce.Write(l.fieldsForWrite(ctx, fields)...)
 	}
 }
 
 func (l *logger) Error(ctx context.Context, msg string, fields ...*Field) {
 	if ce := l.log.Check(zapcore.ErrorLevel, msg); ce != nil {
-		ce.Write(l.convertFields(l.injectTrace(ctx, fields))...)
+		ce.Write(l.fieldsForWrite(ctx, fields)...)
 	}
+}
+
+// fieldsForWrite は、core へ渡す項目を組み立てる。
+// otelzap は項目の値のうち最後の context.Context を使うため、呼び出しの ctx は fields より後ろに置く。
+func (l *logger) fieldsForWrite(ctx context.Context, fields []*Field) []zap.Field {
+	zfs := l.convertFields(l.injectTrace(ctx, fields))
+	if !l.passCtx {
+		return zfs
+	}
+
+	return append(zfs, zap.Field{Type: zapcore.SkipType, Interface: ctx})
 }
 
 // injectTrace は、TraceExtractor が trace を返す場合に trace_id / span_id を
