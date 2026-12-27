@@ -57,12 +57,7 @@ func TestAWSErrorsAreSanitized(t *testing.T) {
 
 	for dir, adapter := range adapters {
 		inspectAWSAdapter(t, dir, adapter)
-		if !adapter.safeError {
-			violations = append(violations, dir+": SDK のエラーを awsclient.SafeError に通していない。")
-		}
-		if !adapter.contract {
-			violations = append(violations, dir+": エラーの文の契約の試験（"+awsContractName+"）が無い。")
-		}
+		violations = append(violations, adapter.violations(dir)...)
 	}
 	sort.Strings(violations)
 	assert.Empty(t, violations)
@@ -133,6 +128,17 @@ func Test_refersImported(t *testing.T) {
 			assert.False(t, refers("var f = other.SafeError"))
 		})
 	})
+}
+
+func (a awsAdapter) violations(dir string) []string {
+	var found []string
+	if !a.safeError {
+		found = append(found, dir+": SDK のエラーを awsclient.SafeError に通していない。")
+	}
+	if !a.contract {
+		found = append(found, dir+": エラーの文の契約の試験（"+awsContractName+"）が無い。")
+	}
+	return found
 }
 
 func inspectAWSAdapter(t *testing.T, dir string, adapter *awsAdapter) {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -29,12 +30,13 @@ const (
 	RESTErrorBody = `<Error><Code>AccessDenied</Code><Message>` + Mark + `</Message><RequestId>request-1</RequestId></Error>`
 
 	// MalformedResponse は、HTTP として読めない応答です。送信のエラーの文に Mark が入ります。
-	MalformedResponse = Mark + "\r\n\r\n"
+	MalformedResponse = Mark + headerEnd
 	// TruncatedResponse は、本文が途中で切れる応答です。
-	TruncatedResponse = "HTTP/1.1 200 OK\r\nContent-Length: 4096\r\nConnection: close\r\n\r\n<" + Mark
+	TruncatedResponse = "HTTP/1.1 200 OK\r\nContent-Length: 4096\r\nConnection: close" + headerEnd + "<" + Mark
 	// MalformedTrailer は、本文の終わりが読めない応答です。読み取りのエラーの文に Mark が入ります。
-	MalformedTrailer = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n0\r\n" + Mark + "\r\n\r\n"
+	MalformedTrailer = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close" + headerEnd + "0\r\n" + Mark + headerEnd
 
+	headerEnd       = "\r\n\r\n"
 	connectionLimit = 10 * time.Second
 )
 
@@ -53,7 +55,7 @@ func NewServer(t *testing.T, response string) *Server {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = listener.Close() })
 
-	server := &Server{URL: "http://" + listener.Addr().String()}
+	server := &Server{URL: (&url.URL{Scheme: "http", Host: listener.Addr().String()}).String()}
 	go func() {
 		for {
 			conn, err := listener.Accept()
@@ -100,7 +102,7 @@ func (s *Server) answer(conn net.Conn, response string) {
 // ErrorResponse は、body を持つ 403 の応答を返します。
 func ErrorResponse(body string) string {
 	return "HTTP/1.1 403 Forbidden\r\nX-Amzn-Requestid: request-1\r\nX-Amz-Request-Id: request-1\r\n" +
-		"Connection: close\r\nContent-Length: " + strconv.Itoa(len(body)) + "\r\n\r\n" + body
+		"Connection: close\r\nContent-Length: " + strconv.Itoa(len(body)) + headerEnd + body
 }
 
 // CheckErrorText は、call が返すエラーの文と詳細に Mark が無く、調べるための項目が残ることを確かめます。
@@ -138,7 +140,7 @@ func errorText(t *testing.T, err error) string {
 	require.Error(t, err)
 	for _, text := range []string{err.Error(), fmt.Sprintf("%+v", err)} {
 		assert.NotContains(t, text, Mark)
-		assert.NotContains(t, text, "http://")
+		assert.NotContains(t, text, "://")
 	}
 	return err.Error()
 }
