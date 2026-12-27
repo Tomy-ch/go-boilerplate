@@ -43,14 +43,17 @@ func Test_usecase_ListInquiries(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("先頭ページを更新日時の新しい順で返す", func(t *testing.T) {
+		t.Run("feedの現在位置を先に読んでから、先頭ページを更新日時の新しい順で返す", func(t *testing.T) {
 			t.Parallel()
 			u, d := newTestUsecase(t)
 			i := newTestInquiry(t, uuidtestkit.NewTestFromSalt(t, "user"))
 
 			d.authz.EXPECT().Authorize(gomock.Any(), gomock.Any(), authz.ActionInquiryList, gomock.Any()).Return(nil)
-			d.repo.EXPECT().ListForOperator(gomock.Any(), gomock.Any()).
-				Return([]*domaininquiry.Inquiry{i}, nil)
+			gomock.InOrder(
+				d.sequences.EXPECT().Current(gomock.Any(), feedStreamID).Return(rt.Sequence(10), true, nil),
+				d.repo.EXPECT().ListForOperator(gomock.Any(), gomock.Any()).
+					Return([]*domaininquiry.Inquiry{i}, nil),
+			)
 
 			view, err := u.ListInquiries(context.Background(), newTestAuthn(t), ListInquiriesParams{
 				Cursor: newFirstPageCursor(t, 10),
@@ -60,6 +63,24 @@ func Test_usecase_ListInquiries(t *testing.T) {
 			require.Len(t, view.Items, 1)
 			assert.Equal(t, i.ID(), view.Items[0].ID)
 			assert.Nil(t, view.NextCursor)
+			assert.Equal(t, int64(10), view.StreamCursor)
+		})
+
+		t.Run("feedがまだ採番されていなければ、空の一覧でも位置0を返す", func(t *testing.T) {
+			t.Parallel()
+			u, d := newTestUsecase(t)
+
+			d.authz.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
+			d.sequences.EXPECT().Current(gomock.Any(), gomock.Any()).Return(rt.Sequence(7), false, nil)
+			d.repo.EXPECT().ListForOperator(gomock.Any(), gomock.Any()).Return(nil, nil)
+
+			view, err := u.ListInquiries(context.Background(), newTestAuthn(t), ListInquiriesParams{
+				Cursor: newFirstPageCursor(t, 10),
+			})
+
+			require.NoError(t, err)
+			assert.Empty(t, view.Items)
+			assert.Equal(t, int64(0), view.StreamCursor)
 		})
 
 		t.Run("上限を超えたら切り詰めて次ページのカーソルを返す", func(t *testing.T) {
@@ -69,6 +90,7 @@ func Test_usecase_ListInquiries(t *testing.T) {
 			second := newTestInquiry(t, uuidtestkit.NewTestFromSalt(t, "user2"))
 
 			d.authz.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
+			d.sequences.EXPECT().Current(gomock.Any(), gomock.Any()).Return(rt.Sequence(10), true, nil)
 			d.repo.EXPECT().ListForOperator(gomock.Any(), gomock.Any()).
 				Return([]*domaininquiry.Inquiry{first, second}, nil)
 
@@ -89,6 +111,7 @@ func Test_usecase_ListInquiries(t *testing.T) {
 
 			var captured domaininquiry.ListParams
 			d.authz.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
+			d.sequences.EXPECT().Current(gomock.Any(), gomock.Any()).Return(rt.Sequence(10), true, nil)
 			d.repo.EXPECT().ListForOperator(gomock.Any(), gomock.Any()).DoAndReturn(
 				func(_ context.Context, params domaininquiry.ListParams) ([]*domaininquiry.Inquiry, error) {
 					captured = params
@@ -124,12 +147,42 @@ func Test_usecase_ListInquiries(t *testing.T) {
 			require.ErrorIs(t, err, apperror.ErrPermissionDenied)
 		})
 
+		t.Run("ページングのカーソルが壊れていれば、位置も一覧も読まない", func(t *testing.T) {
+			t.Parallel()
+			u, d := newTestUsecase(t)
+			encoded := paging.EncodeCursor("not-a-time", "not-a-uuid")
+			cursor, err := paging.NewCursor(&encoded, ptr.To(10))
+			require.NoError(t, err)
+
+			d.authz.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
+
+			_, err = u.ListInquiries(context.Background(), newTestAuthn(t), ListInquiriesParams{Cursor: cursor})
+
+			require.Error(t, err)
+		})
+
+		t.Run("feedの位置を読めなければ、一覧を読まずに失敗を返す", func(t *testing.T) {
+			t.Parallel()
+			u, d := newTestUsecase(t)
+			wantErr := xerrors.New("current failed")
+
+			d.authz.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
+			d.sequences.EXPECT().Current(gomock.Any(), gomock.Any()).Return(rt.Sequence(0), false, wantErr)
+
+			_, err := u.ListInquiries(context.Background(), newTestAuthn(t), ListInquiriesParams{
+				Cursor: newFirstPageCursor(t, 10),
+			})
+
+			require.ErrorIs(t, err, wantErr)
+		})
+
 		t.Run("読み出しの失敗をそのまま返す", func(t *testing.T) {
 			t.Parallel()
 			u, d := newTestUsecase(t)
 			wantErr := xerrors.New("list failed")
 
 			d.authz.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
+			d.sequences.EXPECT().Current(gomock.Any(), gomock.Any()).Return(rt.Sequence(10), true, nil)
 			d.repo.EXPECT().ListForOperator(gomock.Any(), gomock.Any()).Return(nil, wantErr)
 
 			_, err := u.ListInquiries(context.Background(), newTestAuthn(t), ListInquiriesParams{

@@ -36,6 +36,14 @@ func (u *usecase) ListInquiries(
 		return nil, err
 	}
 
+	streamCursor, ok, err := u.sequences.Current(ctx, feedStreamID)
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		streamCursor = 0
+	}
+
 	limit := params.Cursor.Limit()
 	inquiries, err := u.repo.ListForOperator(ctx, inquiry.ListParams{Cursor: boundary, Limit: limit + 1})
 	if err != nil {
@@ -59,7 +67,7 @@ func (u *usecase) ListInquiries(
 		})
 	}
 
-	return &InquiryListView{Items: items, NextCursor: next}, nil
+	return &InquiryListView{Items: items, NextCursor: next, StreamCursor: int64(streamCursor)}, nil
 }
 
 // GetInquiryHistory は、運営向けに任意の問い合わせの履歴を 1 ページ返します。

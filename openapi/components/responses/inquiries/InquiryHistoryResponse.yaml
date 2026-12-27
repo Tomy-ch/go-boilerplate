@@ -25,8 +25,4 @@ properties:
     description: 次ページの開始位置。次ページが無ければ null。
     example: 20
   streamCursor:
-    type: integer
-    format: int64
-    minimum: 0
-    description: このページを読んだ時点の stream の現在位置。まだ 1 通も無ければ 0。
-    example: 12
+    $ref: '../../schemas/StreamCursor.yaml'

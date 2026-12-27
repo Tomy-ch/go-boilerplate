@@ -1,7 +1,11 @@
 type: object
-description: 運営向け一覧 1 ページ。更新日時の新しい順。
+description: |
+  運営向け一覧 1 ページ。更新日時の新しい順。
+  streamCursor は、このページを読む直前の更新フィードの現在位置。最初のページの値を開始位置として購読すれば、
+  一覧の取得と購読の間の更新を取りこぼさない。
 required:
   - items
+  - streamCursor
 properties:
   items:
     type: array
@@ -12,3 +16,5 @@ properties:
     nullable: true
     description: 次ページ取得用の不透明カーソル。次ページが無ければ null。
     example: "MjAyNi0wOS0wMVQxMjozNDo1Ni43ODlaCjAxOThhMWIy"
+  streamCursor:
+    $ref: '../../schemas/StreamCursor.yaml'

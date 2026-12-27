@@ -108,4 +108,6 @@ type InquiryListView struct {
 	Items []InquirySummaryView
 	// NextCursor は、次ページ取得用の不透明カーソルです。次ページが無ければ nil です。
 	NextCursor *string
+	// StreamCursor は、Items を読む前の feed stream の現在位置です。Items はこれより後の更新を含み得ます。
+	StreamCursor int64
 }

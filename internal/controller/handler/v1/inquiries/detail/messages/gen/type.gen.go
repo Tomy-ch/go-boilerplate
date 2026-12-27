@@ -85,10 +85,12 @@ type InquiryHistoryResponse struct {
 	// Example: 20
 	NextAfterSequence *int64 `json:"nextAfterSequence"`
 
-	// StreamCursor このページを読んだ時点の stream の現在位置。まだ 1 通も無ければ 0。
+	// StreamCursor stream 内の位置（stream-local な単調増加 sequence）。JavaScript の数値精度に依存しないよう 10 進文字列で表します。
+	// business event の SSE `id` と同じ値で、`0` は stream の先頭を意味します。
 	//
-	// Example: 12
-	StreamCursor int64 `json:"streamCursor"`
+	//
+	// Example: 1001
+	StreamCursor StreamCursor `json:"streamCursor"`
 }
 
 // InquiryMessage 問い合わせメッセージ 1 通。作成後に編集も取り消しもされない。
@@ -147,6 +149,12 @@ type InquiryMessageResponse struct {
 	// sequence はこの問い合わせの中での位置であり、購読の再開位置としてそのまま使える。
 	Message InquiryMessage `json:"message"`
 }
+
+// StreamCursor stream 内の位置（stream-local な単調増加 sequence）。JavaScript の数値精度に依存しないよう 10 進文字列で表します。
+// business event の SSE `id` と同じ値で、`0` は stream の先頭を意味します。
+//
+// Example: 1001
+type StreamCursor = string
 
 // AfterSequenceParam Example: 12
 type AfterSequenceParam = int64
