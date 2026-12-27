@@ -92,6 +92,7 @@ func (s *ticketService) Issue(ctx context.Context, in IssueTicketInput) (TicketV
 	}
 
 	now := s.clock.Now()
+	// 期限を秒精度で保存する store でも、返す期限と検証で使う期限を一致させる。
 	ticket := rt.StreamTicket{
 		Hash:          hashTicket(value),
 		Subject:       in.Subject,
@@ -99,7 +100,7 @@ func (s *ticketService) Issue(ctx context.Context, in IssueTicketInput) (TicketV
 		Scope:         in.Scope,
 		InitialCursor: in.InitialCursor,
 		IssuedAt:      now,
-		ExpiresAt:     now.Add(TicketTTL),
+		ExpiresAt:     now.Add(TicketTTL).Truncate(time.Second),
 	}
 	if err := s.store.Save(ctx, ticket); err != nil {
 		return TicketView{}, err
