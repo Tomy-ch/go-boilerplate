@@ -7,6 +7,7 @@ import (
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/infrastructure/rdb/gormpoc/gen/pg/model"
 	"go-boilerplate/internal/infrastructure/rdb/pgerror"
+	"go-boilerplate/internal/infrastructure/rdb/testkit"
 	"go-boilerplate/internal/infrastructure/rdb/txpoc"
 	idempotencybndry "go-boilerplate/internal/usecase/boundary/idempotency"
 	"go-boilerplate/pkg/uuid"
@@ -24,12 +25,6 @@ const (
 	updateKey     = `UPDATE "idempotency_keys"`
 	selectKey     = `FROM "idempotency_keys"`
 )
-
-type claimRun struct {
-	claimed bool
-	err     error
-	window  txpoc.PGWindow
-}
 
 // normalizeGorm は、GORM の 0 行のエラーを NotFound に直し、ほかは pgerror で正規化します。
 func normalizeGorm(err error) error {
@@ -58,16 +53,16 @@ func changeProduct(ctx context.Context, db *gorm.DB, id uuid.UUID) (int32, error
 	return res.version, nil
 }
 
-func claim(ctx context.Context, db *gorm.DB, key string) (bool, error) {
-	claimed, err := claimKey(ctx, db, key)
+func claim(ctx context.Context, db *gorm.DB, scope, key string) (bool, error) {
+	claimed, err := claimKey(ctx, db, scope, key)
 	if pgerror.IsLockNotAvailable(err) {
 		return false, idempotencybndry.ErrLockTimeout
 	}
 	return claimed, normalizeGorm(err)
 }
 
-func findKey(ctx context.Context, db *gorm.DB, key string) (*model.IdempotencyKey, error) {
-	row, err := takeKey(ctx, db, key)
+func findKey(ctx context.Context, db *gorm.DB, scope, key string) (*model.IdempotencyKey, error) {
+	row, err := takeKey(ctx, db, scope, key)
 	if xerrors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, nil //nolint:nilnil // 「存在しない」を nil, nil で表す契約を確かめる
 	}
@@ -77,15 +72,19 @@ func findKey(ctx context.Context, db *gorm.DB, key string) (*model.IdempotencyKe
 	return row, nil
 }
 
-func finishKey(ctx context.Context, db *gorm.DB, key string) error {
-	affected, err := completeKey(ctx, db, key, 201, []byte("{}"))
+func finishKey(ctx context.Context, db *gorm.DB, scope, key string) (int64, error) {
+	affected, err := completeKey(ctx, db, scope, key, 201, []byte("{}"))
 	if err != nil {
-		return normalizeGorm(err)
+		return affected, normalizeGorm(err)
 	}
 	if affected == 0 {
-		return apperror.ErrInternal
+		return 0, apperror.ErrInternal
 	}
-	return nil
+	return affected, nil
+}
+
+func keyRef(scope, key string) rowRef {
+	return rowRef{table: "idempotency_keys", cond: "p.scope = $1 AND p.idempotency_key = $2", args: []any{scope, key}}
 }
 
 func currentSequence(ctx context.Context, db *gorm.DB, stream string) (int64, bool, error) {
@@ -142,6 +141,7 @@ func recordBroken(t *testing.T, id, table string, use func(context.Context, *gor
 	w := env.measure(t, func(ctx context.Context, db *gorm.DB) { err = use(ctx, db) })
 	recordPg(t, id, pgRecord(formGen, w, map[string]any{"result": outcome(err), "sqlState": tapSQLState(w)}))
 	requireSQLState(t, err, "42P01")
+	require.ErrorIs(t, err, apperror.ErrInternal)
 }
 
 func TestPgPoCZeroTake(t *testing.T) {
@@ -189,7 +189,8 @@ func TestPgPoCZeroTake(t *testing.T) {
 			t.Parallel()
 			id := newProduct(t, 1, "p1").ID
 			recordBroken(t, "PG-Z01/db-error", "products", func(ctx context.Context, db *gorm.DB) error {
-				_, err := findProduct(ctx, db, id)
+				row, err := findProduct(ctx, db, id)
+				assert.Nil(t, row)
 				return err
 			})
 		})
@@ -202,17 +203,23 @@ func TestPgPoCZeroUpdate(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("行があれば、新しい version を返す", func(t *testing.T) {
+		t.Run("行があれば、新しい version を返し、ほかの行を変えない", func(t *testing.T) {
 			t.Parallel()
+			ctx := context.Background()
 			env := newPgEnv(t, pgEnvOptions{ddl: pgFiles()})
-			row := newProduct(t, 1, "p1")
-			env.seedProducts(context.Background(), t, row)
+			row, other := newProduct(t, 1, "p1"), newProduct(t, 2, "p2")
+			env.seedProducts(ctx, t, row, other)
+			before, otherBefore := env.existingRow(ctx, t, row.ID), env.existingRow(ctx, t, other.ID)
 			var version int32
-			var err error
-			w := env.measure(t, func(ctx context.Context, db *gorm.DB) { version, err = changeProduct(ctx, db, row.ID) })
-			require.NoError(t, err)
-			recordPg(t, "PG-Z02/found", pgRecord(formGen, w, map[string]any{
-				"result": "version", "returnedVersion": version, "rowsAffected": tapRows(t, w, updateProduct),
+			res := env.observeWrite(t, row.ID, func(ctx context.Context, db *gorm.DB) error {
+				var err error
+				version, err = changeProduct(ctx, db, row.ID)
+				return err
+			}, nil)
+			assertCommitted(t, before, res)
+			assert.Equal(t, otherBefore, env.existingRow(ctx, t, other.ID))
+			recordPg(t, "PG-Z02/found", pgRecord(formGen, res.window, map[string]any{
+				"result": "version", "returnedVersion": version, "rowsAffected": tapRows(t, res.window, updateProduct),
 			}))
 		})
 	})
@@ -239,68 +246,77 @@ func TestPgPoCZeroUpdate(t *testing.T) {
 			t.Parallel()
 			id := newProduct(t, 1, "p1").ID
 			recordBroken(t, "PG-Z02/db-error", "products", func(ctx context.Context, db *gorm.DB) error {
-				_, err := changeProduct(ctx, db, id)
+				version, err := changeProduct(ctx, db, id)
+				assert.Zero(t, version)
 				return err
 			})
 		})
 	})
 }
 
-// runClaim は、1 つの tx で setup を送ってから、キーを登録します。登録に失敗したら tx を取り消します。
-func (e *pgEnv) runClaim(t *testing.T, setup string) claimRun {
+// observeClaim は、キーの登録を 1 つの tx で行い、戻り値と影響した行の数を記録します。別の scope の同じキーは変わりません。
+func (e *pgEnv) observeClaim(t *testing.T, id string) writeResult {
 	t.Helper()
-	var run claimRun
+	other := e.keyRow(t, otherScope, "k1")
+	var claimed bool
+	res := e.observeRow(t, keyRef(keyScope, "k1"), func(ctx context.Context, db *gorm.DB) error {
+		var err error
+		claimed, err = claim(ctx, db, keyScope, "k1")
+		return err
+	}, nil)
+	assert.Equal(t, other, e.keyRow(t, otherScope, "k1"))
+	recordPg(t, id, pgRecord(formGenClause, res.window, map[string]any{
+		"result": claimed, "rowsAffected": tapRows(t, res.window, insertKey),
+	}))
+	return res
+}
+
+// failClaim は、1 つの tx で setup を送ってからキーを登録し、want を含むエラーで終わって tx が取り消されることを記録します。
+func (e *pgEnv) failClaim(t *testing.T, id, setup string, want error) {
+	t.Helper()
+	var (
+		claimed  bool
+		claimErr error
+	)
 	mark := e.tap.Mark()
 	err := e.inTx(context.Background(), func(ctx context.Context, db *gorm.DB) error {
 		if setup != "" {
-			tx, err := ctxTx(ctx)
-			if err != nil {
-				return err
-			}
-			if _, err := tx.ExecContext(ctx, setup); err != nil {
+			if err := execInTx(ctx, setup); err != nil {
 				return err
 			}
 		}
-		run.claimed, run.err = claim(ctx, db, "k1")
-		return run.err
+		claimed, claimErr = claim(ctx, db, keyScope, "k1")
+		return claimErr
 	})
-	run.window = e.tap.Since(mark)
-	if run.err == nil {
-		require.NoError(t, err)
-	} else {
-		require.ErrorIs(t, err, run.err)
-	}
-	return run
+	w := e.tap.Since(mark)
+	require.ErrorIs(t, claimErr, want)
+	require.ErrorIs(t, err, want)
+	assert.False(t, claimed)
+	recordPg(t, id, pgRecord(formGenClause, w, map[string]any{"result": outcome(claimErr), "sqlState": tapSQLState(w)}))
 }
 
-// recordClaim は、エラーなく終わった登録の戻り値と、影響した行の数を記録します。
-func (e *pgEnv) recordClaim(t *testing.T, id string) {
-	t.Helper()
-	run := e.runClaim(t, "")
-	require.NoError(t, run.err)
-	recordPg(t, id, pgRecord(formGenClause, run.window, map[string]any{
-		"result": run.claimed, "rowsAffected": tapRows(t, run.window, insertKey),
-	}))
-	var stored int
-	require.NoError(t, e.admin.QueryRow(context.Background(), "SELECT count(*) FROM "+e.table("idempotency_keys")).Scan(&stored))
-	assert.Equal(t, 1, stored)
-}
-
-func (e *pgEnv) recordClaimError(t *testing.T, id, setup string) {
-	t.Helper()
-	run := e.runClaim(t, setup)
-	assert.False(t, run.claimed)
-	recordPg(t, id, pgRecord(formGenClause, run.window, map[string]any{
-		"result": outcome(run.err), "sqlState": tapSQLState(run.window),
-	}))
-}
-
-func (e *pgEnv) seedKey(t *testing.T, key string) {
+func (e *pgEnv) seedKey(t *testing.T, scope, key string) {
 	t.Helper()
 	ctx := context.Background()
-	claimed, err := claimKey(ctx, e.gorm(ctx, t), key)
+	claimed, err := claimKey(ctx, e.gorm(ctx, t), scope, key)
 	require.NoError(t, err)
 	require.True(t, claimed)
+}
+
+// seedFinishedKey は、別の scope に、完了した同じキーを入れます。scope を見ない書き方なら、この行を読むか変えます。
+func (e *pgEnv) seedFinishedKey(t *testing.T) {
+	t.Helper()
+	ctx := context.Background()
+	e.seedKey(t, otherScope, "k1")
+	_, err := finishKey(ctx, e.gorm(ctx, t), otherScope, "k1")
+	require.NoError(t, err)
+}
+
+func (e *pgEnv) keyRow(t *testing.T, scope, key string) string {
+	t.Helper()
+	row, err := e.storedRow(context.Background(), keyRef(scope, key))
+	require.NoError(t, err)
+	return row
 }
 
 func TestPgPoCZeroClaim(t *testing.T) {
@@ -312,14 +328,19 @@ func TestPgPoCZeroClaim(t *testing.T) {
 		t.Run("キーが無ければ、1 行を入れて true を返す", func(t *testing.T) {
 			t.Parallel()
 			env := newPgEnv(t, pgEnvOptions{ddl: pgFiles()})
-			env.recordClaim(t, "PG-Z03/claimed")
+			env.seedKey(t, otherScope, "k1")
+			assertCommitted(t, "", env.observeClaim(t, "PG-Z03/claimed"))
 		})
 
 		t.Run("同じキーがあれば、何も入れずに false を返す", func(t *testing.T) {
 			t.Parallel()
 			env := newPgEnv(t, pgEnvOptions{ddl: pgFiles()})
-			env.seedKey(t, "k1")
-			env.recordClaim(t, "PG-Z03/already-exists")
+			env.seedKey(t, keyScope, "k1")
+			before := env.keyRow(t, keyScope, "k1")
+			require.NotEmpty(t, before)
+			res := env.observeClaim(t, "PG-Z03/already-exists")
+			assert.Equal(t, before, res.inTx)
+			assert.Equal(t, before, res.afterward)
 		})
 	})
 
@@ -330,6 +351,7 @@ func TestPgPoCZeroClaim(t *testing.T) {
 			t.Parallel()
 			ctx := context.Background()
 			env := newPgEnv(t, pgEnvOptions{ddl: pgFiles()})
+			testkit.HoldSuiteSerialization(t, env.admin)
 			holder, err := env.admin.Begin(ctx)
 			require.NoError(t, err)
 			defer func() { _ = holder.Rollback(ctx) }()
@@ -337,22 +359,34 @@ func TestPgPoCZeroClaim(t *testing.T) {
 				" (scope, idempotency_key, request_method, request_path, request_fingerprint, status, expires_at)"+
 				" VALUES ($1, 'k1', 'POST', '/samples', 'x', 'claimed', now())", keyScope)
 			require.NoError(t, err)
-			env.recordClaimError(t, "PG-Z03/lock-timeout", "SET LOCAL lock_timeout = '200ms'")
+			setup := "SET LOCAL lock_timeout = '200ms'"
+			env.failClaim(t, "PG-Z03/lock-timeout", setup, idempotencybndry.ErrLockTimeout)
+
+			// 相手が手放すと同じ登録が通ることで、待った相手がこの tx だったと分かる。
+			require.NoError(t, holder.Rollback(ctx))
+			require.NoError(t, env.inTx(ctx, func(ctx context.Context, db *gorm.DB) error {
+				if err := execInTx(ctx, setup); err != nil {
+					return err
+				}
+				claimed, err := claim(ctx, db, keyScope, "k1")
+				assert.True(t, claimed)
+				return err
+			}))
 		})
 
 		t.Run("主キーの重複は、「既にある」ではなく正規化したエラーで返す", func(t *testing.T) {
 			t.Parallel()
 			env := newPgEnv(t, pgEnvOptions{ddl: pgFiles()})
 			env.exec(t, "ALTER TABLE "+env.table("idempotency_keys")+" ALTER COLUMN id SET DEFAULT '"+sampleID+"'")
-			env.seedKey(t, "k2")
-			env.recordClaimError(t, "PG-Z03/other-constraint", "")
+			env.seedKey(t, keyScope, "k2")
+			env.failClaim(t, "PG-Z03/other-constraint", "", apperror.ErrConflict)
 		})
 
 		t.Run("表が無ければ、正規化したエラーを返す", func(t *testing.T) {
 			t.Parallel()
 			env := newPgEnv(t, pgEnvOptions{ddl: pgFiles()})
 			env.exec(t, "DROP TABLE "+env.table("idempotency_keys"))
-			env.recordClaimError(t, "PG-Z03/db-error", "")
+			env.failClaim(t, "PG-Z03/db-error", "", apperror.ErrInternal)
 		})
 	})
 }
@@ -366,10 +400,11 @@ func TestPgPoCZeroGet(t *testing.T) {
 		t.Run("キーがあれば、その記録を返す", func(t *testing.T) {
 			t.Parallel()
 			env := newPgEnv(t, pgEnvOptions{ddl: pgFiles()})
-			env.seedKey(t, "k1")
+			env.seedFinishedKey(t)
+			env.seedKey(t, keyScope, "k1")
 			var got *model.IdempotencyKey
 			var err error
-			w := env.measure(t, func(ctx context.Context, db *gorm.DB) { got, err = findKey(ctx, db, "k1") })
+			w := env.measure(t, func(ctx context.Context, db *gorm.DB) { got, err = findKey(ctx, db, keyScope, "k1") })
 			require.NoError(t, err)
 			require.NotNil(t, got)
 			assert.Equal(t, &model.IdempotencyKey{Status: "claimed", RequestFingerprint: []byte{1}}, got)
@@ -381,10 +416,11 @@ func TestPgPoCZeroGet(t *testing.T) {
 		t.Run("キーが無ければ、nil と、エラーなしを返す", func(t *testing.T) {
 			t.Parallel()
 			env := newPgEnv(t, pgEnvOptions{ddl: pgFiles()})
-			env.seedKey(t, "k2")
+			env.seedFinishedKey(t)
+			env.seedKey(t, keyScope, "k2")
 			var got *model.IdempotencyKey
 			var err error
-			w := env.measure(t, func(ctx context.Context, db *gorm.DB) { got, err = findKey(ctx, db, "k1") })
+			w := env.measure(t, func(ctx context.Context, db *gorm.DB) { got, err = findKey(ctx, db, keyScope, "k1") })
 			require.NoError(t, err)
 			require.Nil(t, got)
 			recordPg(t, "PG-Z04/zero-rows", pgRecord(formGen, w, map[string]any{
@@ -399,7 +435,8 @@ func TestPgPoCZeroGet(t *testing.T) {
 		t.Run("表が無ければ、nil と nil ではなく正規化したエラーを返す", func(t *testing.T) {
 			t.Parallel()
 			recordBroken(t, "PG-Z04/db-error", "idempotency_keys", func(ctx context.Context, db *gorm.DB) error {
-				_, err := findKey(ctx, db, "k1")
+				row, err := findKey(ctx, db, keyScope, "k1")
+				assert.Nil(t, row)
 				return err
 			})
 		})
@@ -412,18 +449,35 @@ func TestPgPoCZeroComplete(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("登録済みのキーがあれば、結果を保存して終わる", func(t *testing.T) {
+		t.Run("登録済みのキーがあれば、結果と DB の時刻を保存し、別の scope の同じキーを変えない", func(t *testing.T) {
 			t.Parallel()
 			ctx := context.Background()
 			env := newPgEnv(t, pgEnvOptions{ddl: pgFiles()})
-			env.seedKey(t, "k1")
-			var err error
-			w := env.measure(t, func(ctx context.Context, db *gorm.DB) { err = finishKey(ctx, db, "k1") })
-			require.NoError(t, err)
-			recordPg(t, "PG-Z05/found", pgRecord(formGen, w, map[string]any{
-				"result": "ok", "rowsAffected": tapRows(t, w, updateKey),
+			env.seedKey(t, keyScope, "k1")
+			env.seedKey(t, otherScope, "k1")
+			ref := keyRef(keyScope, "k1")
+			before, other := env.keyRow(t, keyScope, "k1"), env.keyRow(t, otherScope, "k1")
+			var (
+				affected int64
+				atNow    bool
+			)
+			res := env.observeRow(t, ref, func(ctx context.Context, db *gorm.DB) error {
+				var err error
+				if affected, err = finishKey(ctx, db, keyScope, "k1"); err != nil {
+					return err
+				}
+				atNow, err = env.atTxNow(ctx, ref, "completed_at = now()")
+				return err
+			}, nil)
+			assertCommitted(t, before, res)
+			assert.Equal(t, int64(1), affected)
+			assert.True(t, atNow)
+			assert.Contains(t, sentShape(t, res.window, updateKey), `"completed_at"=NOW()`)
+			assert.Equal(t, other, env.keyRow(t, otherScope, "k1"))
+			recordPg(t, "PG-Z05/found", pgRecord(formGen, res.window, map[string]any{
+				"result": "ok", "rowsAffected": tapRows(t, res.window, updateKey),
 			}))
-			got, err := findKey(ctx, env.gorm(ctx, t), "k1")
+			got, err := findKey(ctx, env.gorm(ctx, t), keyScope, "k1")
 			require.NoError(t, err)
 			assert.Equal(t, &model.IdempotencyKey{
 				Status: "completed", ResponseStatus: new(int32(201)), ResponsePayload: new([]byte("{}")), RequestFingerprint: []byte{1},
@@ -434,26 +488,29 @@ func TestPgPoCZeroComplete(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("キーが無ければ、内部エラーを返し、ほかのキーを変えない", func(t *testing.T) {
+		t.Run("キーが無ければ、内部エラーを返し、ほかのキーと別の scope の同じキーを変えない", func(t *testing.T) {
 			t.Parallel()
-			ctx := context.Background()
 			env := newPgEnv(t, pgEnvOptions{ddl: pgFiles()})
-			env.seedKey(t, "k2")
+			env.seedKey(t, keyScope, "k2")
+			env.seedKey(t, otherScope, "k1")
+			otherKey, other := env.keyRow(t, keyScope, "k2"), env.keyRow(t, otherScope, "k1")
+			var affected int64
 			var err error
-			w := env.measure(t, func(ctx context.Context, db *gorm.DB) { err = finishKey(ctx, db, "k1") })
+			w := env.measure(t, func(ctx context.Context, db *gorm.DB) { affected, err = finishKey(ctx, db, keyScope, "k1") })
+			assert.Zero(t, affected)
 			recordPg(t, "PG-Z05/zero-rows", pgRecord(formGen, w, map[string]any{
 				"result": outcome(err), "rowsAffected": tapRows(t, w, updateKey),
 			}))
-			other, err := findKey(ctx, env.gorm(ctx, t), "k2")
-			require.NoError(t, err)
-			require.NotNil(t, other)
-			assert.Equal(t, "claimed", other.Status)
+			assert.Equal(t, otherKey, env.keyRow(t, keyScope, "k2"))
+			assert.Equal(t, other, env.keyRow(t, otherScope, "k1"))
 		})
 
 		t.Run("表が無ければ、正規化したエラーを返す", func(t *testing.T) {
 			t.Parallel()
 			recordBroken(t, "PG-Z05/db-error", "idempotency_keys", func(ctx context.Context, db *gorm.DB) error {
-				return finishKey(ctx, db, "k1")
+				affected, err := finishKey(ctx, db, keyScope, "k1")
+				assert.Zero(t, affected)
+				return err
 			})
 		})
 	})
@@ -498,7 +555,9 @@ func TestPgPoCZeroCurrent(t *testing.T) {
 		t.Run("表が無ければ、0 と false ではなく正規化したエラーを返す", func(t *testing.T) {
 			t.Parallel()
 			recordBroken(t, "PG-Z06/db-error", "realtime_stream_sequences", func(ctx context.Context, db *gorm.DB) error {
-				_, _, err := currentSequence(ctx, db, "s1")
+				position, found, err := currentSequence(ctx, db, "s1")
+				assert.Zero(t, position)
+				assert.False(t, found)
 				return err
 			})
 		})

@@ -4,12 +4,15 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"go-boilerplate/internal/infrastructure/rdb/gormpoc/gen/pg/model"
 	"go-boilerplate/internal/infrastructure/rdb/txpoc"
+	"go-boilerplate/internal/infrastructure/rdb/txpoc/pgverify"
 	"go-boilerplate/pkg/decimal"
 	"go-boilerplate/pkg/uuid"
 
@@ -20,6 +23,7 @@ import (
 
 const (
 	sampleID     = "00000000-0000-4000-8000-000000000001"
+	otherSample  = "00000000-0000-4000-8000-000000000002"
 	arrayU1      = "00000000-0000-4000-8000-0000000000a1"
 	arrayU2      = "00000000-0000-4000-8000-0000000000a2"
 	insertSample = `INSERT INTO "type_samples"`
@@ -31,7 +35,16 @@ type writeSampleFunc func(ctx context.Context, db *gorm.DB, row *model.TypeSampl
 
 func newSample(t *testing.T) *model.TypeSample {
 	t.Helper()
-	id, err := uuid.Parse(sampleID)
+	return newSampleWithID(t, sampleID)
+}
+
+func sampleRef(id uuid.UUID) rowRef {
+	return rowRef{table: "type_samples", cond: "p.id = $1", args: []any{id.String()}}
+}
+
+func newSampleWithID(t *testing.T, text string) *model.TypeSample {
+	t.Helper()
+	id, err := uuid.Parse(text)
 	require.NoError(t, err)
 	return &model.TypeSample{ID: id}
 }
@@ -60,20 +73,19 @@ func plain[T any](v T) any { return v }
 func (e *pgEnv) writeSample(t *testing.T, row *model.TypeSample, write writeSampleFunc) (txpoc.PGWindow, *model.TypeSample) {
 	t.Helper()
 	ctx := context.Background()
-	res := e.observeRow(t, "type_samples", row.ID, func(ctx context.Context, db *gorm.DB) error { return write(ctx, db, row) }, nil)
-	assert.NotEmpty(t, res.inTx)
-	assert.Empty(t, res.outside)
-	assert.Equal(t, res.inTx, res.afterward)
+	res := e.observeRow(t, sampleRef(row.ID), func(ctx context.Context, db *gorm.DB) error { return write(ctx, db, row) }, nil)
+	assertCommitted(t, "", res)
 	got, err := takeSample(ctx, e.gorm(ctx, t), row.ID)
 	require.NoError(t, err)
 	return res.window, got
 }
 
-// sampleText は、測定の外の接続で expr を読んだ値です。NULL なら nil を返します。
+// sampleText は、測定の外の接続で、newSample の行の expr を読んだ値です。expr の引数は $2 から数えます。NULL なら nil を返します。
 func (e *pgEnv) sampleText(t *testing.T, expr string, args ...any) any {
 	t.Helper()
 	var got *string
-	require.NoError(t, e.admin.QueryRow(context.Background(), "SELECT "+expr+" FROM "+e.table("type_samples"), args...).Scan(&got))
+	require.NoError(t, e.admin.QueryRow(context.Background(),
+		"SELECT "+expr+" FROM "+e.table("type_samples")+" WHERE id = $1", append([]any{sampleID}, args...)...).Scan(&got))
 	return valueOf(got, plain[string])
 }
 
@@ -94,38 +106,52 @@ func decodeJSON(t *testing.T, text string) any {
 	return got
 }
 
-// insertColumns は、w の中で table へ入れた文が挙げた列の並びです。
-func insertColumns(t *testing.T, w txpoc.PGWindow, insert string) string {
+// insertParts は、w の中で insert で始まる文が挙げた列と、その列に入れる値の式を、同じ順に返します。
+func insertParts(t *testing.T, w txpoc.PGWindow, insert string) ([]string, []string) {
 	t.Helper()
 	_, rest, found := strings.Cut(sentShape(t, w, insert), "(")
 	require.True(t, found)
-	columns, _, found := strings.Cut(rest, ")")
+	columns, rest, found := strings.Cut(rest, ") VALUES (")
 	require.True(t, found)
-	return columns
+	values, _, _ := strings.Cut(rest, " RETURNING ")
+	return strings.Split(columns, ","), strings.Split(strings.TrimSuffix(values, ")"), ",")
+}
+
+func sendsColumn(t *testing.T, w txpoc.PGWindow, insert, column string) bool {
+	t.Helper()
+	columns, _ := insertParts(t, w, insert)
+	return slices.Contains(columns, `"`+column+`"`)
 }
 
 func sentShape(t *testing.T, w txpoc.PGWindow, part string) string {
 	t.Helper()
-	var shapes []string
-	for _, e := range w.Events {
-		if e.Kind == "sent" && strings.Contains(e.SQLShape, part) {
-			shapes = append(shapes, e.SQLShape)
-		}
-	}
-	require.Len(t, shapes, 1)
-	return shapes[0]
+	return sentEvent(t, w, part).SQLShape
 }
 
-func insertBinds(t *testing.T, w txpoc.PGWindow, insert string) int {
+func sentEvent(t *testing.T, w txpoc.PGWindow, part string) pgverify.Event {
 	t.Helper()
-	var binds []int
+	var sent []pgverify.Event
 	for _, e := range w.Events {
-		if e.Kind == "sent" && strings.Contains(e.SQLShape, insert) && e.BindCount != nil {
-			binds = append(binds, *e.BindCount)
+		if e.Kind == "sent" && strings.Contains(e.SQLShape, part) {
+			sent = append(sent, e)
 		}
 	}
-	require.Len(t, binds, 1)
-	return binds[0]
+	require.Len(t, sent, 1)
+	return sent[0]
+}
+
+// columnBinds は、入れた文が column のために使った bind の数です。どの列の値も単独の bind でなければ、数えられないので試験を止めます。
+func columnBinds(t *testing.T, w txpoc.PGWindow, insert, column string) int {
+	t.Helper()
+	columns, values := insertParts(t, w, insert)
+	require.Len(t, values, len(columns))
+	for i, value := range values {
+		require.Equal(t, "$"+strconv.Itoa(i+1), value)
+	}
+	require.Equal(t, new(len(values)), sentEvent(t, w, insert).BindCount)
+	at := slices.Index(columns, `"`+column+`"`)
+	require.NotEqual(t, -1, at)
+	return strings.Count(values[at], "$")
 }
 
 func recordType(t *testing.T, id string, row *model.TypeSample, expr string, read func(*model.TypeSample) any) {
@@ -193,7 +219,7 @@ func TestPgPoCTypes(t *testing.T) {
 			require.NotNil(t, got.Doc)
 			recordPg(t, "PG-T01/jsonb", pgRecord(formGen, w, map[string]any{
 				"genReadEqual":         assert.ObjectsAreEqual(decodeJSON(t, sampleDoc), decodeJSON(t, *got.Doc)),
-				"independentReadEqual": env.sampleText(t, "(doc = $1::jsonb)::text", sampleDoc) == "true",
+				"independentReadEqual": env.sampleText(t, "(doc = $2::jsonb)::text", sampleDoc) == "true",
 			}))
 		})
 
@@ -240,11 +266,8 @@ func recordArray(t *testing.T, id string, row *model.TypeSample, column string, 
 	t.Helper()
 	env := newPgEnv(t, pgEnvOptions{ddl: pgFiles()})
 	w, got := env.writeSample(t, row, createSample)
-	columns := insertColumns(t, w, insertSample)
-	require.Contains(t, columns, `"`+column+`"`)
-	others := strings.Count(columns, ",")
 	recordPg(t, id, pgRecord(formGen, w, map[string]any{
-		"genRead": read(got), "independentRead": arrayNames(env.sampleJSON(t, column)), "binds": insertBinds(t, w, insertSample) - others,
+		"genRead": read(got), "independentRead": arrayNames(env.sampleJSON(t, column)), "binds": columnBinds(t, w, insertSample, column),
 	}))
 }
 
@@ -363,7 +386,7 @@ func recordDefault(t *testing.T, id string, row *model.TypeSample, column string
 	env := newPgEnv(t, pgEnvOptions{ddl: pgFiles()})
 	w, _ := env.writeSample(t, row, write)
 	recordPg(t, id, pgRecord(formGen, w, map[string]any{
-		"columnSent": strings.Contains(insertColumns(t, w, insertSample), `"`+column+`"`), "stored": env.sampleJSON(t, column),
+		"columnSent": sendsColumn(t, w, insertSample, column), "stored": env.sampleJSON(t, column),
 	}))
 }
 
@@ -441,14 +464,14 @@ func TestPgPoCDefaults(t *testing.T) {
 	})
 }
 
-// atTxNow は、同じ tx の中で、商品の時刻の列が now() と等しいかを expr で調べます。
-func atTxNow(ctx context.Context, id uuid.UUID, expr string) (bool, error) {
+// atTxNow は、同じ tx の中で、ref の行の時刻の列が now() と等しいかを expr で調べます。
+func (e *pgEnv) atTxNow(ctx context.Context, ref rowRef, expr string) (bool, error) {
 	tx, err := ctxTx(ctx)
 	if err != nil {
 		return false, err
 	}
 	var equal bool
-	err = tx.QueryRowContext(ctx, "SELECT "+expr+" FROM products WHERE id = $1", id.String()).Scan(&equal)
+	err = tx.QueryRowContext(ctx, "SELECT "+expr+" FROM "+e.table(ref.table)+" p WHERE "+ref.cond, ref.args...).Scan(&equal)
 	return equal, err
 }
 
@@ -468,12 +491,13 @@ func TestPgPoCDBTime(t *testing.T) {
 					return err
 				}
 				var err error
-				equal, err = atTxNow(ctx, row.ID, "created_at = now() AND updated_at = now()")
+				equal, err = env.atTxNow(ctx, productRef(row.ID), "created_at = now() AND updated_at = now()")
 				return err
 			}, nil)
-			columns := insertColumns(t, res.window, insertProduct)
+			assertCommitted(t, "", res)
 			recordPg(t, "PG-T04/insert", pgRecord(formGen, res.window, map[string]any{
-				"equalsTxNow": equal, "appTimeSent": strings.Contains(columns, `"created_at"`) || strings.Contains(columns, `"updated_at"`),
+				"equalsTxNow": equal,
+				"appTimeSent": sendsColumn(t, res.window, insertProduct, "created_at") || sendsColumn(t, res.window, insertProduct, "updated_at"),
 			}))
 		})
 
@@ -482,15 +506,17 @@ func TestPgPoCDBTime(t *testing.T) {
 			env := newPgEnv(t, pgEnvOptions{ddl: pgFiles()})
 			row := newProduct(t, 1, "p1")
 			env.seedProducts(context.Background(), t, row)
+			before := env.existingRow(context.Background(), t, row.ID)
 			var equal bool
 			res := env.observeWrite(t, row.ID, func(ctx context.Context, db *gorm.DB) error {
 				if _, err := renameProduct(ctx, db, row.ID, 1, "renamed"); err != nil {
 					return err
 				}
 				var err error
-				equal, err = atTxNow(ctx, row.ID, "updated_at = now()")
+				equal, err = env.atTxNow(ctx, productRef(row.ID), "updated_at = now()")
 				return err
 			}, nil)
+			assertCommitted(t, before, res)
 			recordPg(t, "PG-T04/update", pgRecord(formGen, res.window, map[string]any{
 				"equalsTxNow": equal, "appTimeSent": !strings.Contains(sentShape(t, res.window, updateProduct), `"updated_at"=NOW()`),
 			}))
@@ -511,21 +537,34 @@ func TestPgPoCGenerated(t *testing.T) {
 			row.Source, row.SourceUpper = new("abc"), new("ignored")
 			w, got := env.writeSample(t, row, createSample)
 			recordPg(t, "PG-T05/insert", pgRecord(formGen, w, map[string]any{
-				"generatedColumnSent": strings.Contains(insertColumns(t, w, insertSample), `"source_upper"`),
+				"generatedColumnSent": sendsColumn(t, w, insertSample, "source_upper"),
 				"followsSource":       env.sampleJSON(t, "source_upper") == "ABC",
 			}))
 			assert.Equal(t, new("ABC"), got.SourceUpper)
 		})
 
-		t.Run("元の列を更新すると、生成列が追随する", func(t *testing.T) {
+		t.Run("元の列を更新すると、生成列が追随し、ほかの行は変わらない", func(t *testing.T) {
 			t.Parallel()
+			ctx := context.Background()
 			env := newPgEnv(t, pgEnvOptions{ddl: pgFiles()})
 			row := newSample(t)
 			row.Source = new("abc")
 			env.writeSample(t, row, createSample)
-			res := env.observeRow(t, "type_samples", row.ID, func(ctx context.Context, db *gorm.DB) error {
+			other := newSampleWithID(t, otherSample)
+			other.Source = new("abc")
+			env.writeSample(t, other, createSample)
+			before, err := env.storedRow(ctx, sampleRef(row.ID))
+			require.NoError(t, err)
+			otherBefore, err := env.storedRow(ctx, sampleRef(other.ID))
+			require.NoError(t, err)
+			res := env.observeRow(t, sampleRef(row.ID), func(ctx context.Context, db *gorm.DB) error {
 				return changeSource(ctx, db, row.ID, "xyz")
 			}, nil)
+			assertCommitted(t, before, res)
+			assert.Equal(t, int64(1), tapRows(t, res.window, updateSample))
+			otherAfter, err := env.storedRow(ctx, sampleRef(other.ID))
+			require.NoError(t, err)
+			assert.Equal(t, otherBefore, otherAfter)
 			recordPg(t, "PG-T05/update-source", pgRecord(formGen, res.window, map[string]any{
 				"generatedColumnSent": strings.Contains(sentShape(t, res.window, updateSample), `"source_upper"`),
 				"followsSource":       env.sampleJSON(t, "source_upper") == "XYZ",
@@ -543,13 +582,13 @@ func TestPgPoCGenerated(t *testing.T) {
 			row := newSample(t)
 			row.Source = new("abc")
 			env.writeSample(t, row, createSample)
-			before, err := env.storedRow(ctx, "type_samples", row.ID)
+			before, err := env.storedRow(ctx, sampleRef(row.ID))
 			require.NoError(t, err)
 			db := env.gorm(ctx, t)
 			mark := env.tap.Mark()
 			writeErr := changeGenerated(ctx, db, row.ID, "XYZ")
 			w := env.tap.Since(mark)
-			after, err := env.storedRow(ctx, "type_samples", row.ID)
+			after, err := env.storedRow(ctx, sampleRef(row.ID))
 			require.NoError(t, err)
 			recordPg(t, "PG-T05/explicit-update", pgRecord(formGen, w, map[string]any{
 				"sqlState": tapSQLState(w), "rowsUnchanged": after == before,

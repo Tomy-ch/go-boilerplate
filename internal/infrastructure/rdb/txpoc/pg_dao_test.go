@@ -34,6 +34,12 @@ const (
 
 var errPgRollback = xerrors.New("roll back on purpose")
 
+// rowRef は、1 行を選ぶ表と条件です。条件の中では、表を p と呼びます。
+type rowRef struct {
+	table, cond string
+	args        []any
+}
+
 type productUpdate struct {
 	affected int64
 	version  int32
@@ -158,17 +164,17 @@ func changeGenerated(ctx context.Context, db *gorm.DB, id uuid.UUID, value strin
 	return err
 }
 
-func takeKey(ctx context.Context, db *gorm.DB, key string) (*model.IdempotencyKey, error) {
+func takeKey(ctx context.Context, db *gorm.DB, scope, key string) (*model.IdempotencyKey, error) {
 	q := query.Use(db)
 	return q.IdempotencyKey.WithContext(ctx).
 		Select(q.IdempotencyKey.Status, q.IdempotencyKey.ResponseStatus, q.IdempotencyKey.ResponsePayload, q.IdempotencyKey.RequestFingerprint).
-		Where(q.IdempotencyKey.Scope.Eq(keyScope), q.IdempotencyKey.IdempotencyKey.Eq(key)).Take()
+		Where(q.IdempotencyKey.Scope.Eq(scope), q.IdempotencyKey.IdempotencyKey.Eq(key)).Take()
 }
 
-func completeKey(ctx context.Context, db *gorm.DB, key string, status int32, payload []byte) (int64, error) {
+func completeKey(ctx context.Context, db *gorm.DB, scope, key string, status int32, payload []byte) (int64, error) {
 	q := query.Use(db)
 	res, err := q.IdempotencyKey.WithContext(ctx).
-		Where(q.IdempotencyKey.Scope.Eq(keyScope), q.IdempotencyKey.IdempotencyKey.Eq(key), q.IdempotencyKey.Status.Eq("claimed")).
+		Where(q.IdempotencyKey.Scope.Eq(scope), q.IdempotencyKey.IdempotencyKey.Eq(key), q.IdempotencyKey.Status.Eq("claimed")).
 		UpdateSimple(
 			q.IdempotencyKey.Status.Value("completed"), q.IdempotencyKey.ResponseStatus.Value(status),
 			q.IdempotencyKey.ResponsePayload.Value(payload), q.IdempotencyKey.CompletedAt.SetCol(field.NewTime("", "").Now()),
@@ -200,14 +206,20 @@ func (e *pgEnv) table(name string) string { return pgx.Identifier{e.schema, name
 
 // productRow は、測定の外の接続から見た 1 行の中身です。行が無ければ空の文字列を返します。
 func (e *pgEnv) productRow(ctx context.Context, id uuid.UUID) (string, error) {
-	return e.storedRow(ctx, "products", id)
+	return e.storedRow(ctx, productRef(id))
 }
 
-func (e *pgEnv) storedRow(ctx context.Context, table string, id uuid.UUID) (string, error) {
+func productRef(id uuid.UUID) rowRef {
+	return rowRef{table: "products", cond: "p.id = $1", args: []any{id.String()}}
+}
+
+func (r rowRef) query(e *pgEnv) string {
+	return "SELECT COALESCE((SELECT to_jsonb(p)::text FROM " + e.table(r.table) + " p WHERE " + r.cond + "), '')"
+}
+
+func (e *pgEnv) storedRow(ctx context.Context, ref rowRef) (string, error) {
 	var row string
-	err := e.admin.QueryRow(ctx,
-		"SELECT COALESCE((SELECT to_jsonb(p)::text FROM "+e.table(table)+" p WHERE p.id = $1), '')", id.String(),
-	).Scan(&row)
+	err := e.admin.QueryRow(ctx, ref.query(e), ref.args...).Scan(&row)
 	return row, err
 }
 
@@ -229,13 +241,13 @@ func (e *pgEnv) seedProducts(ctx context.Context, t *testing.T, rows ...*model.P
 
 func (e *pgEnv) observeWrite(t *testing.T, id uuid.UUID, write func(context.Context, *gorm.DB) error, fail error) writeResult {
 	t.Helper()
-	return e.observeRow(t, "products", id, write, fail)
+	return e.observeRow(t, productRef(id), write, fail)
 }
 
-// observeRow は、write を 1 つの tx で実行し、table の対象の行を 3 つの場所から読みます。
+// observeRow は、write を 1 つの tx で実行し、ref の行を 3 つの場所から読みます。
 // write の後に fail を返し、fail が nil なら確定します。
 func (e *pgEnv) observeRow(
-	t *testing.T, table string, id uuid.UUID, write func(context.Context, *gorm.DB) error, fail error,
+	t *testing.T, ref rowRef, write func(context.Context, *gorm.DB) error, fail error,
 ) writeResult {
 	t.Helper()
 	ctx := context.Background()
@@ -249,12 +261,10 @@ func (e *pgEnv) observeRow(
 		if err != nil {
 			return err
 		}
-		if err := tx.QueryRowContext(ctx,
-			"SELECT COALESCE((SELECT to_jsonb(p)::text FROM "+e.table(table)+" p WHERE p.id = $1), '')", id.String(),
-		).Scan(&res.inTx); err != nil {
+		if err := tx.QueryRowContext(ctx, ref.query(e), ref.args...).Scan(&res.inTx); err != nil {
 			return err
 		}
-		if res.outside, err = e.storedRow(ctx, table, id); err != nil {
+		if res.outside, err = e.storedRow(ctx, ref); err != nil {
 			return err
 		}
 		return fail
@@ -265,9 +275,17 @@ func (e *pgEnv) observeRow(
 		require.ErrorIs(t, err, fail)
 	}
 	res.window = e.tap.Since(mark)
-	res.afterward, err = e.storedRow(ctx, table, id)
+	res.afterward, err = e.storedRow(ctx, ref)
 	require.NoError(t, err)
 	return res
+}
+
+// assertCommitted は、tx の中では before から変わって見え、確定の前の外からは before のままで、確定の後は外からも変わって見えることを確かめます。
+func assertCommitted(t *testing.T, before string, res writeResult) {
+	t.Helper()
+	assert.NotEqual(t, before, res.inTx)
+	assert.Equal(t, before, res.outside)
+	assert.Equal(t, res.inTx, res.afterward)
 }
 
 // tapRows は、w の中で part を含む文が変えた行の数です。その文が 1 つでなければ試験を止めます。

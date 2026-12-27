@@ -21,6 +21,7 @@ import (
 const (
 	formGenClause = "gen+clause"
 	keyScope      = "s1"
+	otherScope    = "s2"
 )
 
 func nextSequence(ctx context.Context, db *gorm.DB, stream string) (int64, error) {
@@ -39,10 +40,10 @@ func nextSequence(ctx context.Context, db *gorm.DB, stream string) (int64, error
 }
 
 // claimKey は、冪等キーを登録し、登録できたかを返します。同じ scope とキーの行があれば、何も入れずに false を返します。
-func claimKey(ctx context.Context, db *gorm.DB, key string) (bool, error) {
+func claimKey(ctx context.Context, db *gorm.DB, scope, key string) (bool, error) {
 	q := query.Use(db)
 	row := &model.IdempotencyKey{
-		Scope: keyScope, IdempotencyKey: key, RequestMethod: "POST", RequestPath: "/samples", RequestFingerprint: []byte{1},
+		Scope: scope, IdempotencyKey: key, RequestMethod: "POST", RequestPath: "/samples", RequestFingerprint: []byte{1},
 		Status: "claimed", ExpiresAt: time.Date(2100, time.January, 1, 0, 0, 0, 0, time.UTC),
 	}
 	err := q.IdempotencyKey.WithContext(ctx).Omit(q.IdempotencyKey.ID, q.IdempotencyKey.CreatedAt).Clauses(
