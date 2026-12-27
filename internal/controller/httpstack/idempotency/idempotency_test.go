@@ -229,6 +229,43 @@ func Test_handle(t *testing.T) {
 			assert.Equal(t, testPath, got.Path)
 			assert.Len(t, got.Fingerprint, fingerprintLen)
 		})
+
+		t.Run("型付きの要求に無いクエリとヘッダーが違っても指紋は同じになる", func(t *testing.T) {
+			t.Parallel()
+			next := NextFunc(func(*echo.Context, any) (any, error) { return sentinel, nil })
+			fingerprintOf := func(query, header string) []byte {
+				ec := newEcho(t, "key-abc", true, testSubject)
+				ec.Request().URL.RawQuery = query
+				ec.Request().Header.Set("X-Undeclared", header)
+				_, err := Middleware()(next, testOperationID)(ec, spyRequest{Name: "alice"})
+				require.NoError(t, err)
+
+				ctrl := gomock.NewController(t)
+				txm := mock_tx.NewMockManager(ctrl)
+				txm.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(
+					func(ctx context.Context, fn func(context.Context) error) error { return fn(ctx) },
+				)
+				store := mock_idempotency.NewMockStore(ctrl)
+				var got []byte
+				store.EXPECT().Claim(gomock.Any(), gomock.Any()).DoAndReturn(
+					func(_ context.Context, p idempotencybndry.ClaimParams) (bool, error) {
+						got = p.Fingerprint
+						return true, nil
+					},
+				)
+				store.EXPECT().Complete(gomock.Any(), gomock.Any()).Return(nil)
+				clk := clocktest.NewMockClock(t, time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC))
+				_, _, err = idempotencyuc.Run(ec.Request().Context(), idempotencyuc.Deps{Txm: txm, Store: store, Clock: clk}, 201,
+					func(context.Context) (string, error) { return "ok", nil })
+				require.NoError(t, err)
+				return got
+			}
+
+			first := fingerprintOf("trace=1", "a")
+
+			require.Len(t, first, fingerprintLen)
+			assert.Equal(t, first, fingerprintOf("trace=2", "b"))
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
