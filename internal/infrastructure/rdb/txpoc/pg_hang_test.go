@@ -7,6 +7,7 @@ import (
 	"flag"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -63,12 +64,16 @@ func (hangTx) Commit() error { return nil }
 
 func (hangTx) Rollback() error { return nil }
 
-// blockedIn は、関数 name の中で、sync の待ちに入っている goroutine があるかを返します。
-func blockedIn(name string) bool {
+// blockedIn は、関数 names をすべて呼び出しの途中に持ち、sync の待ちに入っている goroutine があるかを返します。
+func blockedIn(names ...string) bool {
 	buf := make([]byte, 1<<20)
-	for g := range strings.SplitSeq(string(buf[:runtime.Stack(buf, true)]), "\n\n") {
+	n := runtime.Stack(buf, true)
+	for ; n == len(buf); n = runtime.Stack(buf, true) {
+		buf = make([]byte, 2*len(buf))
+	}
+	for g := range strings.SplitSeq(string(buf[:n]), "\n\n") {
 		head, _, _ := strings.Cut(g, "\n")
-		if strings.Contains(head, "[sync.") && strings.Contains(g, name+"(") {
+		if strings.Contains(head, "[sync.") && !slices.ContainsFunc(names, func(name string) bool { return !strings.Contains(g, name+"(") }) {
 			return true
 		}
 	}

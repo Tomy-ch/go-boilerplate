@@ -22,8 +22,8 @@ type PGCopyRow struct {
 }
 
 // CopyPGRows は、Do が fn に渡した ctx の tx で、rows を copy_samples へ COPY し、書いた行数を返します。
-// after を渡すと、COPY が成功した後、接続を返す前に呼び、そのエラーを返します。
-func CopyPGRows(ctx context.Context, rows []PGCopyRow, after func() error) (int64, error) {
+// after を渡すと、COPY が成功した後、接続を返す前に、書いた行数で呼び、そのエラーを返します。
+func CopyPGRows(ctx context.Context, rows []PGCopyRow, after func(copied int64) error) (int64, error) {
 	var copied int64
 	err := withBorrowedConn(ctx, func(c *pgx.Conn) error {
 		var err error
@@ -32,7 +32,7 @@ func CopyPGRows(ctx context.Context, rows []PGCopyRow, after func() error) (int6
 		if err != nil || after == nil {
 			return err
 		}
-		return after()
+		return after(copied)
 	})
 	return copied, err
 }

@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
@@ -21,6 +22,7 @@ import (
 	pkgfs "go-boilerplate/pkg/fs"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 )
@@ -83,7 +85,7 @@ func newPgEnv(t *testing.T, opts pgEnvOptions) *pgEnv {
 	t.Cleanup(func() {
 		// 貸し出し中の接続が残っていても pool を閉じられるよう、先に通信を切る。
 		_ = tap.Close()
-		_ = measured.Close()
+		requireClosed(t, measured)
 	})
 	sqlDB, err := driver.OpenSharedSQLDB(measured)
 	require.NoError(t, err)
@@ -93,6 +95,21 @@ func newPgEnv(t *testing.T, opts pgEnvOptions) *pgEnv {
 		MaxAttempts: 1, Sleeper: sleeper{}, CommitTimeout: testCommitTimeout, CleanupTimeout: testCleanupTimeout,
 	})
 	return &pgEnv{admin: admin(t), schema: schema, tap: tap, measured: measured, sqlDB: sqlDB, mgr: mgr}
+}
+
+// requireClosed は、pool を閉じます。貸した接続が返らないと閉じる処理は終わらないので、期限を過ぎたら待たずに失敗させます。
+func requireClosed(t *testing.T, db driver.DatabaseDriver) {
+	t.Helper()
+	closed := make(chan struct{})
+	go func() {
+		defer close(closed)
+		_ = db.Close()
+	}()
+	select {
+	case <-closed:
+	case <-time.After(copyWait):
+		assert.Fail(t, "貸した接続が返らず、pool を閉じられない")
+	}
 }
 
 func (e *pgEnv) gorm(ctx context.Context, t *testing.T) *gorm.DB {

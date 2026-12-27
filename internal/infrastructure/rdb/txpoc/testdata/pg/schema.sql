@@ -182,7 +182,7 @@ CREATE TABLE type_samples (
 CREATE TABLE copy_samples (
     id integer NOT NULL,
     stage text NOT NULL,
-    backend_pid integer DEFAULT pg_backend_pid(),
-    xact_id text DEFAULT (pg_current_xact_id())::text,
+    backend_pid integer DEFAULT pg_backend_pid() NOT NULL,
+    xact_id text DEFAULT (pg_current_xact_id())::text NOT NULL,
     CONSTRAINT copy_samples_id_primary PRIMARY KEY (id)
 );
