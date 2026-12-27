@@ -117,7 +117,7 @@ func TestRun(t *testing.T) {
 
 		t.Run("設定の DB の既定のスキーマから、DAO を作る", func(t *testing.T) {
 			t.Parallel()
-			dir := newOutputModule(t)
+			dir := filepath.Join(newOutputModule(t), "gen")
 
 			require.NoError(t, Run(newDatabase(t, systemDDL), dir))
 
@@ -136,7 +136,7 @@ func TestRun(t *testing.T) {
 		t.Run("DB に接続できなければ ErrOpen を返す", func(t *testing.T) {
 			t.Parallel()
 			dbCfg := testDBConfig(t, func(in *config.Loader) { in.Database.Name = "no_such_db" })
-			require.ErrorIs(t, Run(dbCfg, newOutputModule(t)), ErrOpen)
+			require.ErrorIs(t, Run(dbCfg, filepath.Join(newOutputModule(t), "gen")), ErrOpen)
 		})
 	})
 }
@@ -195,7 +195,7 @@ func Test_generate(t *testing.T) {
 
 		t.Run("基盤の表とそれ以外を分ける", func(t *testing.T) {
 			t.Parallel()
-			dir := newOutputModule(t)
+			dir := filepath.Join(newOutputModule(t), "gen")
 
 			require.NoError(t, generate(newSchema(t, systemDDL+"CREATE TABLE added (id uuid PRIMARY KEY)"), dir))
 
@@ -208,7 +208,7 @@ func Test_generate(t *testing.T) {
 
 		t.Run("基盤の表しか無ければ、それ以外の出力を作らない", func(t *testing.T) {
 			t.Parallel()
-			dir := newOutputModule(t)
+			dir := filepath.Join(newOutputModule(t), "gen")
 
 			require.NoError(t, generate(newSchema(t, systemDDL), dir))
 
@@ -232,7 +232,7 @@ func Test_generate(t *testing.T) {
 func generateFails(ddl string, want error) func(*testing.T) {
 	return func(t *testing.T) {
 		t.Parallel()
-		require.ErrorIs(t, generate(newSchema(t, ddl), newOutputModule(t)), want)
+		require.ErrorIs(t, generate(newSchema(t, ddl), filepath.Join(newOutputModule(t), "gen")), want)
 	}
 }
 

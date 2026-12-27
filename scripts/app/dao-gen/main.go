@@ -64,6 +64,7 @@ func rebuild(outDir string, generate func(dir string) error) error {
 }
 
 // moveImports は、dir の生成物の import から、work のディレクトリを除きます。
+// work の名前は乱数を含み、生成物の import のほかには現れません。
 func moveImports(dir, work string) error {
 	return filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
@@ -83,7 +84,7 @@ func moveImports(dir, work string) error {
 	})
 }
 
-// swap は、next を outDir に置きます。置けなければ、old へ退避した前の outDir を戻します。
+// swap は、next を outDir に置きます。置けなければ、old へ退避した前の outDir を戻そうとします。
 func swap(outDir, next, old string) error {
 	err := os.Rename(outDir, old)
 	existed := err == nil
@@ -98,7 +99,7 @@ func swap(outDir, next, old string) error {
 		return err
 	}
 	if err := os.RemoveAll(old); err != nil {
-		return xerrors.Wrap(err, "failed to remove the previous output")
+		return xerrors.Wrap(err, "the new output is in place, but the previous one remains in "+old)
 	}
 	return nil
 }

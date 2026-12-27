@@ -25,7 +25,6 @@ func put(t *testing.T, dir, name, content string) {
 	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
 }
 
-// newOutDir は、前の生成物が 1 つある出力先を返します。
 func newOutDir(t *testing.T) string {
 	t.Helper()
 	outDir := filepath.Join(t.TempDir(), "gen")
@@ -33,16 +32,19 @@ func newOutDir(t *testing.T) string {
 	return outDir
 }
 
-// files は、出力先の親の下にあるファイルを返します。片付け残しがあれば、それも含みます。
+// files は、出力先の親の下にあるファイルを返します。出力先のほかに何かが残っていれば、空のディレクトリでも失敗にします。
 func files(t *testing.T, outDir string) map[string]string {
 	t.Helper()
 	got := map[string]string{}
 	root := filepath.Dir(outDir)
+	entries, err := os.ReadDir(root)
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
 	require.NoError(t, filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
 		if err != nil || entry.IsDir() {
 			return err
 		}
-		content, err := os.ReadFile(path)
+		content, err := os.ReadFile(path) //nolint:gosec // path は t.TempDir 配下
 		if err != nil {
 			return err
 		}
@@ -235,7 +237,7 @@ func Test_swap(t *testing.T) {
 			next := outDir + "-next"
 			put(t, next, newFile, "new")
 			require.ErrorContains(t, swap(outDir, next, filepath.Join(outDir, "inside")), "failed to move the previous output")
-			assert.Contains(t, files(t, outDir), "gen/"+oldFile)
+			assert.FileExists(t, filepath.Join(outDir, oldFile))
 		})
 	})
 }

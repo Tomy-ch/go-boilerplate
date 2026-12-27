@@ -122,10 +122,13 @@ is migrated, it goes through `sqlc`.
 The two are separate so that removing every application table leaves `dao/gen/system/` building as it is.
 
 `make gen-dao` rebuilds both from the migrations: every table of the default schema (`public`) except
-`schema_migrations`. It replaces `dao/gen/` as a whole, and only after everything has been generated; a failure leaves the
-previous output as it was. Keep hand-written files out of that directory. The command fails on a column whose type
-`daogen/` does not map yet: add the type to `checkTypes`, and to `pgDataTypes` when the generator's own choice would
-lose the value. It also fails on two tables that would get the same Go name, such as `item` and `items`.
+`schema_migrations`. It replaces `dao/gen/` as a whole, and only after everything has been generated; a failure during
+generation leaves the previous output as it was. If the command is killed while it swaps the directories, restore
+`dao/gen/` with `git restore` and delete any `dao/tmp-*` that is left. Keep hand-written files out of `dao/gen/`.
+
+The command fails on a column whose type `daogen/` does not map yet: add the type to `checkTypes`, and to `pgDataTypes`
+when the generator's own choice would lose the value. It also fails on two tables that would get the same Go name, such
+as `item` and `items`.
 
 Two properties of the generated models matter to a write:
 
