@@ -226,6 +226,7 @@ UUIDv7 を生成し、データベース連携（`sql.Scanner` / `driver.Valuer`
 |`NewTestFromSalt`|テスト用の決定的 UUID を生成|
 |`String`|文字列表現を返す|
 |`IsNil`|ゼロ値か判定|
+|`Time`|UUIDv7 が持つ生成時刻を返却（UUIDv7 でなければ `false`）|
 |`Equal`|UUID の比較|
 |`EqualPtr`|`*UUID` との比較（nil 安全）|
 |`Bytes`|生の `[16]byte` を返す|

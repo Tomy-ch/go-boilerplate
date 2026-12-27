@@ -3,6 +3,7 @@ package uuid
 import (
 	"encoding/json"
 	"testing"
+	"time"
 
 	googleuuid "github.com/google/uuid"
 	"github.com/stretchr/testify/assert"
@@ -57,6 +58,109 @@ func TestUUID_IsNil(t *testing.T) {
 	uuid, err := New()
 	require.NoError(t, err)
 	assert.False(t, uuid.IsNil())
+}
+
+func TestUUID_Time(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("Newが生成したUUIDは生成した時の時刻を持つ", func(t *testing.T) {
+			t.Parallel()
+
+			u, err := New()
+			require.NoError(t, err)
+
+			actual, ok := u.Time()
+
+			require.True(t, ok)
+			assert.WithinDuration(t, time.Now(), actual, time.Minute)
+		})
+
+		t.Run("ミリ秒の端数を落とさない", func(t *testing.T) {
+			t.Parallel()
+
+			u, err := Parse("017f22e2-7a2b-7cc3-98c4-dc0c0c07398f")
+			require.NoError(t, err)
+
+			actual, ok := u.Time()
+
+			require.True(t, ok)
+			assert.Equal(t, time.Date(2022, time.February, 22, 19, 22, 22, 123*int(time.Millisecond), time.UTC), actual)
+		})
+
+		t.Run("48ビットで表せる最大の時刻も桁あふれせずに返す", func(t *testing.T) {
+			t.Parallel()
+
+			u, err := Parse("ffffffff-ffff-7cc3-98c4-dc0c0c07398f")
+			require.NoError(t, err)
+
+			actual, ok := u.Time()
+
+			require.True(t, ok)
+			assert.Equal(t, int64(281474976710655), actual.UnixMilli())
+		})
+
+		t.Run("UUIDv7が持つ時刻をUTCで返す", func(t *testing.T) {
+			t.Parallel()
+
+			// RFC 9562 の UUIDv7 の例。
+			u, err := Parse("017f22e2-79b0-7cc3-98c4-dc0c0c07398f")
+			require.NoError(t, err)
+
+			actual, ok := u.Time()
+
+			require.True(t, ok)
+			assert.Equal(t, time.Date(2022, time.February, 22, 19, 22, 22, 0, time.UTC), actual)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("version 7より大きいUUIDは時刻を返さない", func(t *testing.T) {
+			t.Parallel()
+
+			u, err := Parse("017f22e2-79b0-8cc3-98c4-dc0c0c07398f")
+			require.NoError(t, err)
+
+			_, ok := u.Time()
+
+			assert.False(t, ok)
+		})
+
+		t.Run("version 7でもvariantがRFC 9562と異なるUUIDは時刻を返さない", func(t *testing.T) {
+			t.Parallel()
+
+			u, err := Parse("017f22e2-79b0-7cc3-08c4-dc0c0c07398f")
+			require.NoError(t, err)
+
+			_, ok := u.Time()
+
+			assert.False(t, ok)
+		})
+
+		t.Run("UUIDv7でなければ時刻を返さない", func(t *testing.T) {
+			t.Parallel()
+
+			u, err := Parse("b1d4e0f2-3c5a-4b6d-8e7f-1a2b3c4d5e6f")
+			require.NoError(t, err)
+
+			actual, ok := u.Time()
+
+			assert.False(t, ok)
+			assert.True(t, actual.IsZero())
+		})
+
+		t.Run("ゼロ値は時刻を返さない", func(t *testing.T) {
+			t.Parallel()
+
+			_, ok := UUID{}.Time()
+
+			assert.False(t, ok)
+		})
+	})
 }
 
 func TestUUID_ToPrimitive(t *testing.T) {
