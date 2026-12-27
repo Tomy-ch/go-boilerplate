@@ -109,6 +109,9 @@ func (u *usecase) ensureOwnerCartID(
 func (u *usecase) mergeInto(
 	ctx context.Context, owner, guest *cart.Cart, now time.Time,
 ) (MergeCartResult, error) {
+	if owner.IsExpired(now) {
+		owner.Clear()
+	}
 	result := owner.Merge(guest, now)
 	owner.Touch(now, cartTTL)
 
