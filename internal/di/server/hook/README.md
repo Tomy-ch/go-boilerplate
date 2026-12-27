@@ -8,7 +8,7 @@
 |---|---|---|---|
 |`RegisterHTTPServerHooks`|Startup probes → provisioners → runners → Echo server listen|Drainers → runners stop → provisioners teardown → graceful Shutdown|The serve instance's lifecycle: HTTP plus every registered participant, in one fixed order|
 |`RegisterDBCloseHooks`|—|Close DB connection|Safely close DB connection on shutdown|
-|`RegisterObservabilityShutdownHooks`|—|Shut down TracerProvider / MeterProvider|Flush and release OpenTelemetry providers on shutdown|
+|`RegisterObservabilityShutdownHooks`|—|Shut down TracerProvider / MeterProvider / LoggerProvider|Flush and release OpenTelemetry providers on shutdown|
 
 ## Flow
 
@@ -81,11 +81,11 @@ Registers a hook to close the database connection on shutdown.
 
 ## RegisterObservabilityShutdownHooks
 
-Registers shutdown hooks for the OpenTelemetry `TracerProvider` / `MeterProvider`.
+Registers shutdown hooks for the OpenTelemetry `TracerProvider` / `MeterProvider` / `LoggerProvider`.
 
-- **Stop**: Calls `observability.ProviderShutdowner.Shutdown()`, which flushes buffered spans / metrics and releases the `TracerProvider` / `MeterProvider`
-- Construction (`observability.NewTracerProvider` / `NewMeterProvider`) is lifecycle-agnostic; this hook owns the shutdown registration, keeping the `observability` package free of any `di/lifecycle` dependency
-- Receives `observability.ProviderShutdowner` — an otel-agnostic handle that bundles both providers' `Shutdown` — so that otel SDK types do not leak into the DI layer
+- **Stop**: Calls `provider.ProviderShutdowner.Shutdown()`, which flushes buffered spans / metrics / logs and releases the providers
+- Construction (`provider.NewTracerProvider` / `NewMeterProvider` / `NewLoggerProvider`) is lifecycle-agnostic; this hook owns the shutdown registration, keeping the `observability/provider` package free of any `di/lifecycle` dependency
+- Receives `provider.ProviderShutdowner` — an otel-agnostic handle that bundles the `Shutdown` of the three providers — so that otel SDK types do not leak into the DI layer
 
 ## DI Registration Example
 

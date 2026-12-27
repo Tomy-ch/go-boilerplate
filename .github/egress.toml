@@ -208,9 +208,6 @@ classes = ["mise"]
 [job."docker-lint.yaml:docker-lint"]
 classes = ["mise"]
 
-[job."egress-check.yaml:egress-check"]
-classes = ["mise"]
-
 [job."entrypoint-boot-check.yaml:entrypoint-boot-check"]
 classes = ["mise"]
 
@@ -325,9 +322,6 @@ extra = [
   "api.deps.dev",
   "osv-vulnerabilities.storage.googleapis.com",
 ]
-
-[job."pin-actions-check.yaml:pin-actions-check"]
-classes = ["mise"]
 
 [job."pin-images-check.yaml:pin-images-check"]
 classes = ["mise"]
@@ -453,6 +447,9 @@ classes = ["mise"]
 extra = [
   "vuln.go.dev",
 ]
+
+[job."workflow-ssot-check.yaml:workflow-ssot-check"]
+classes = ["mise"]
 
 [job."zap-api-scan.yaml:dast"]
 classes = ["image"]

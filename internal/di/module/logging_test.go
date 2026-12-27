@@ -11,7 +11,7 @@ import (
 
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/logging"
-	"go-boilerplate/internal/observability"
+	"go-boilerplate/internal/observability/provider"
 	"go-boilerplate/internal/observability/testkit"
 )
 
@@ -72,7 +72,7 @@ func Test_provideLogger(t *testing.T) {
 		appCfg := newAppCfg(t, mode, level)
 		rec := testkit.NewLogRecorder(t)
 		obsCfg := config.NewObservabilityConfig(config.MockConfigForTest(t))
-		lg, err := provideLogger(appCfg, observability.NewLogCore(obsCfg, appCfg, rec.LoggerProvider()), nil)
+		lg, err := provideLogger(appCfg, provider.NewLogCore(obsCfg, appCfg, rec.LoggerProvider()), nil)
 		require.NoError(t, err)
 		lg.Debug(t.Context(), "debugの本文")
 		lg.Info(t.Context(), "infoの本文")

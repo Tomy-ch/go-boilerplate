@@ -79,12 +79,6 @@ LayerTracer --> ApplicationCode
 
 |コンポーネント|役割|
 |---|---|
-|`NewResource`|アプリ設定 + ビルド情報から OTel リソース（サービス識別情報）を構築|
-|`NewTracerProvider`|OpenTelemetry のトレーサープロバイダ + コンテキスト伝播器|
-|`NewMeterProvider`|OpenTelemetry のメータープロバイダ + Go ランタイムメトリクス|
-|`NewLoggerProvider` / `NewLogCore`|OTLP ログプロバイダ + `zap` ログを橋渡しする otelzap core（`log_provider.go` 内）|
-|`shutdown.go`|`ProviderShutdowner`（otel 非依存の後始末ハンドル）+ `NewProviderShutdowner`。di の shutdown hook が利用|
-|`ProvideTracerProvider` / `ProvideMeterProvider`|具象プロバイダを `trace.TracerProvider` / `metric.MeterProvider` IF として公開するアダプタ（`provider.go` 内）|
 |`NewPgxTracer`|接続情報を抑止した `otelpgx` トレーサ（DB span + metric、`pgx_tracer.go` 内）|
 |`LayerTracer.StartWithLink`|親は呼び出し側のまま、**link** だけを `map[string]string` の trace context へ張る span。起因となった trace より後・別の場所で起きる処理向け（SSE の配送・replay）|
 |`propagation.go`|サービス跨ぎ / キャリア跨ぎのトレース伝播（`ExtractFromCarrier` / `InjectTraceContextToCarrier`）|
@@ -93,63 +87,16 @@ LayerTracer --> ApplicationCode
 |`helper.go`|Context の span から ID を読む（`SpanIDFromContext` / `NewTraceExtractor`）|
 |`caller.go`|呼び出し元関数名取得|
 |`test_kit.go`|テスト用 tracer|
+|`provider/`|OTel のリソース、OTLP で送出する tracer / meter / logger の Provider と、その後始末ハンドル（[README](provider/README.ja.md)）|
 |`httpclient/`|SSRF ガード付き・計装済み外向き HTTP トランスポートと、外部 SDK 向けのクライアント（[README](httpclient/README.ja.md)）|
 |`metrics/`|サブシステムごとの OTel meter instruments と、Prometheus collector（[README](metrics/README.ja.md)）|
 |`testkit/`|出力したメトリクスとログレコードを全体で比べるための記録器（[README](testkit/README.md)）|
 
 ## 提供機能
 
-### 1. NewTracerProvider
+### 1. Provider
 
-OpenTelemetry のトレーサープロバイダを初期化します。
-
-```go
-func NewTracerProvider(obsCfg *config.ObservabilityConfig, res *resource.Resource) (*sdktrace.TracerProvider, error)
-```
-
-特徴
-
-- 与えられたリソースで OpenTelemetry TracerProvider を生成
-- `otel.SetTracerProvider` に登録
-- W3C `TraceContext` + `Baggage` 伝播器を `otel.SetTextMapPropagator` で登録
-  （サービス跨ぎのトレース継続に必須）
-- OTLP `SpanExporter`（batch processor）は `TracesEnabled()` のときのみ構築（無効時は no-op となり BatchSpanProcessor を配線しない＝goroutine 無し）
-- サンプラは SDK 既定（`ParentBased(AlwaysSample)`）。サンプリングは現状 env で設定不可
-- ライフサイクル非依存：`Shutdown` を公開する具象 `*sdktrace.TracerProvider` を返し、
-  シャットダウン登録は di 層（`hook.RegisterObservabilityShutdownHooks`）が担う。これにより
-  `observability` パッケージは `di/lifecycle` への依存を持たない。
-
-アプリケーションの DI 初期化で利用されます。
-
-### 1.1 NewResource / NewMeterProvider
-
-```go
-func NewResource(appCfg *config.ApplicationConfig, bi system.BuildInfo) (*resource.Resource, error)
-func NewMeterProvider(obsCfg *config.ObservabilityConfig, res *resource.Resource) (*sdkmetric.MeterProvider, error)
-```
-
-- `NewResource` は `service.name` / `deployment.environment` / `service.version` /
-  `service.revision` / `service.build_date` をアプリ設定 + ビルド情報から付与した共有 OTel
-  リソースを構築します。
-- `NewMeterProvider` は `NewTracerProvider` と対称で、`otel.SetMeterProvider` への登録・
-  periodic な `MetricReader` 構築を `MetricsEnabled()` のときのみ行います。Go **ランタイム
-  メトリクス**計装もそのときのみ開始します（no-op フォールバック時はスキップ）。これも
-  ライフサイクル非依存で、具象 `*sdkmetric.MeterProvider` を返し `Shutdown` 登録は di の hook が担う。
-  シャットダウン hook が具象プロバイダに依存するため、hook を構築することでプロバイダが構築される。
-
-### 1.2 NewLoggerProvider / NewLogCore（OTLP ログ）
-
-```go
-func NewLoggerProvider(obsCfg *config.ObservabilityConfig, res *resource.Resource) (*sdklog.LoggerProvider, error)
-func NewLogCore(obsCfg *config.ObservabilityConfig, appCfg *config.ApplicationConfig, lp *sdklog.LoggerProvider) logging.LogCore
-```
-
-- `NewLoggerProvider` は OTLP ログエクスポータ（batch processor）を `LogsEnabled()` のとき
-  のみ構築します（無効時は processor 無しのリソースのみプロバイダ＝goroutine 無し）。
-- `NewLogCore` は、アプリの `zap` ログを LoggerProvider へ橋渡しして OTLP 送出する `otelzap`
-  core を返します。`LogsEnabled()` が偽なら `nil` を返し、`zap` は stdout 出力のみを続けます。
-  これは trace / metric に並ぶ第 3 のシグナルで、アプリケーションコードは変わらず exporter の
-  トグルだけが変わります。
+リソース、3 つの Provider、その OTLP の送信先、シャットダウンは [`provider/`](provider/README.ja.md) にあります。
 
 ### 2. TracerFactory
 
@@ -251,7 +198,7 @@ parentSpanID := observability.SpanIDFromContext(ctx)
 自身の ID と trace ID、親があれば親の span ID を保持し、span 名は
 `layer.package.function` を表します。
 
-ログ ↔ トレース相関は `otelzap` の `LogCore`（§1.2）が担います。`LogsEnabled()` のとき、
+ログ ↔ トレース相関は `otelzap` の `LogCore`（[`provider/`](provider/README.ja.md)）が担います。`LogsEnabled()` のとき、
 アプリの `zap` ログはアクティブな trace context を付与して OTLP 送出されるため、バックエンド
 では同一 `trace_id` でログと span が揃います。
 
@@ -414,8 +361,8 @@ DB span / metric は `NewPgxTracer`（`otelpgx`）が追加で送出し、Go **�
 |ファイル|関数|未被覆分岐|除外理由|
 |---|---|---|---|
 |`caller.go`|`getCallerFullName`|`runtime.Caller` `!ok` / `runtime.FuncForPC` `nil` ガード|runtime スタックを操作しない限り決定的に発火させられない|
-|`provider.go`|`NewResource`|`resource.Merge` エラー|入力が固定（default + schemaless）でスキーマ衝突が起こり得ない|
-|`provider.go`|`NewMeterProvider`|`runtime.Start` エラー|instrument 登録失敗時のみ。壊れた provider 無しには到達不能|
+|`provider/provider.go`|`NewResource`|`resource.Merge` エラー|入力が固定（default + schemaless）でスキーマ衝突が起こり得ない|
+|`provider/provider.go`|`NewMeterProvider`|`runtime.Start` エラー|instrument 登録失敗時のみ。壊れた provider 無しには到達不能|
 
 > **ガバナンス:** カバレッジ例外は**任意に追加しない**。新規エントリはアーキテクト等の
 > **適切な承認者の承認を得た場合に限り**本節へ記録する。「行を塗るためだけの contrived

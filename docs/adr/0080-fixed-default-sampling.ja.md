@@ -70,7 +70,7 @@ Collector でのテールベースサンプリングが推奨される代替案�
 
 - 出典: `docs/design/observability.md` §2.2、80 行目: 「サンプリングは SDK デフォルトの
   `ParentBased(AlwaysSample)`; 現時点では環境変数で設定可能**ではない**」。
-- 実装確認: `internal/observability/README.md` §1 `NewTracerProvider`
+- 実装確認: `internal/observability/provider/README.md` `NewTracerProvider`
   （「SDK デフォルトサンプラー（`ParentBased(AlwaysSample)`）を使用。サンプリングは
   現時点では環境変数で設定可能ではない」）。
 - 親: [ADR-0075](0075-config-driven-observability-gating.ja.md)。

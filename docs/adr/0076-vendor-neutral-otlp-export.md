@@ -80,5 +80,5 @@ negligible benefit.
 - Config-driven gating: [ADR-0075](0075-config-driven-observability-gating.md).
 - Source: `docs/design/observability.md` §1 "Role theory", `internal/observability/README.md`
   "Configuration boundary".
-- Implementation: `internal/observability/provider.go` (OTLP-only exporter construction
-  in `newSpanExporter` / `newMetricExporter`).
+- Implementation: `internal/observability/provider/provider.go` (OTLP-only exporter
+  construction in `newSpanExporter` / `newMetricExporter`).
