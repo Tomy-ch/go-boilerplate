@@ -33,7 +33,7 @@ func TestLoadSpec(t *testing.T) {
 		for name, in := range map[string]string{
 			"JSON でない":    `{`,
 			"ケースが無い":      `{"cases": []}`,
-			"知らない項目がある":   `{"cases": [{"id": "A", "subCases": [{"id": "m", "decison": "none"}]}]}`,
+			"知らない項目がある":   `{"cases": [{"id": "A", "subCases": [{"id": "m", "decisionTypo": "none"}]}]}`,
 			"同じ区間が 2 つある": `{"cases": [{"id": "A", "subCases": [{"id": "m"}, {"id": "m"}]}]}`,
 			"文の名前が一覧に無い":  `{"cases": [{"id": "A", "subCases": [{"id": "m", "ops": [{"opSeq": 1, "op": "query", "shape": "none"}]}]}]}`,
 		} {
