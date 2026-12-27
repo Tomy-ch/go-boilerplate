@@ -32,7 +32,7 @@ type Metrics interface {
 	IncMiss(ctx context.Context, operationID string)
 	// IncConflict は、処理中キーへの並行再送（409）を計上します。
 	IncConflict(ctx context.Context, operationID string)
-	// IncFingerprintMismatch は、同一キー別ボディの再利用（422）を計上します。
+	// IncFingerprintMismatch は、同じキーを別の要求に使ったこと（422）を計上します。
 	IncFingerprintMismatch(ctx context.Context, operationID string)
 	// IncClaimFailure は、ErrLockTimeout 以外の Claim 失敗を計上します。
 	IncClaimFailure(ctx context.Context, operationID string)

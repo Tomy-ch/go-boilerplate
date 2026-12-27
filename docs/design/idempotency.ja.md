@@ -92,7 +92,7 @@ stateDiagram-v2
     end note
 ```
 
-> 分岐 → ステータス対応：**409 `ErrConflict`** ＝ 並行／in-flight claim（ロックタイムアウト・`status='claimed'`・claim 衝突直後に消えた行）、**422 `ErrValidation`** ＝ 同一キーを別ボディで再利用、**replay** ＝ 完了済み操作への同一キー＋同一 fingerprint（応答復元、`businessFn` 未実行）。`Run` は `(T, replayed bool, error)` を返し、replay 時は保存済みボディ `T` のみ復元し保存済みステータスコードは伝播しない（操作は単一成功ステータス前提、例: 201）。
+> 分岐 → ステータス対応：**409 `ErrConflict`** ＝ 並行／in-flight claim（ロックタイムアウト・`status='claimed'`・claim 衝突直後に消えた行）、**422 `ErrValidation`** ＝ 同一キーを別の要求で再利用、**replay** ＝ 完了済み操作への同一キー＋同一 fingerprint（応答復元、`businessFn` 未実行）。`Run` は `(T, replayed bool, error)` を返し、replay 時は保存済みボディ `T` のみ復元し保存済みステータスコードは伝播しない（操作は単一成功ステータス前提、例: 201）。
 
 ### 2.3 TTL ＆ GC
 
@@ -244,13 +244,13 @@ flowchart LR
 | --- | --- |
 | **Idempotency-Key** | クライアント供給のリクエストヘッダ（≤255 印字可能 ASCII）。scope 内で 1 つの論理操作を識別。 |
 | **scope** | キー一意性の名前空間 ＝ 認証プリンシパル（`authn.Subject()`）。`UNIQUE(scope, key)` で越境（IDOR）を防ぐ。`Store` の全呼び出しで必須。 |
-| **fingerprint** | `SHA-256(method + "\n" + path + "\n" + json(request))`。同一キーの別ボディ再利用を検出（→ 422）。middleware が fail-closed で計算。 |
+| **fingerprint** | `SHA-256(method + "\n" + path + "\n" + json(request))`。同一キーを別の要求で再利用したことを検出（→ 422）。middleware が fail-closed で計算。 |
 | **Claim** | `SET LOCAL lock_timeout='3s'` 下の `INSERT ... ON CONFLICT DO NOTHING`。`claimed=true`（新規）/ `false`（既存）/ `ErrLockTimeout` を返す。業務 tx 内で実行。 |
 | **claimed / completed** | 2 つの `status` 値。`claimed` ＝ 予約済み・結果未保存、`completed` ＝ `businessFn` 成功・応答保存済み。 |
 | **Complete** | `UPDATE claimed→completed` し `response_status` ＋ `response_payload`（`T` の JSON）を同一 tx で保存。 |
 | **replay** | 同一 `(scope,key,fingerprint)` の完了済み操作へ保存済み応答を返す。`businessFn` は走らない。`Run` は `replayed=true`。カウンタ `IncHit`。 |
 | **409 `ErrConflict`** | 並行／in-flight claim——ロックタイムアウト・`status='claimed'`・claim 衝突後に消えた行。後で再試行。カウンタ `IncConflict`。 |
-| **422 `ErrValidation`** | 同一キーを別ボディで再利用（fingerprint 不一致）。クライアントのバグ。カウンタ `IncFingerprintMismatch`。 |
+| **422 `ErrValidation`** | 同一キーを別の要求で再利用（fingerprint 不一致）。クライアントのバグ。カウンタ `IncFingerprintMismatch`。 |
 | **ErrLockTimeout** | 3s 以内に行ロックを取れなかったときの `Claim` の境界 sentinel。usecase が 409 へマップ。 |
 | **Run[T]** | オーケストレータ。`Run(ctx, deps, successStatus, businessFn) (T, bool, error)`。ctx にキー無し（または scope 空）→ `businessFn` を直実行。 |
 | **Deps** | `Run` の注入束：`Txm`（`tx.Manager`）/ `Store` / `Clock` / 任意 `Metrics`（nil ＝ no-op）。 |
