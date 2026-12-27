@@ -177,6 +177,10 @@ func TestPgxAdmin_ConnectedDatabases(t *testing.T) {
 	const name = "dbslot_it_connected"
 	dropTestDB(t, a, name)
 	t.Cleanup(func() { dropTestDB(t, a, name) })
+	// name を使い回すと、閉じた接続がサーバー側にしばらく残り得る。
+	const own = "dbslot_it_connected_self"
+	dropTestDB(t, a, own)
+	t.Cleanup(func() { dropTestDB(t, a, own) })
 
 	t.Run("正常系", func(t *testing.T) { //nolint:paralleltest // 実 DB 依存
 		t.Run("クライアントが接続している間だけ、その名前を 1 つ返す", func(t *testing.T) { //nolint:paralleltest // 実 DB 依存
@@ -199,10 +203,6 @@ func TestPgxAdmin_ConnectedDatabases(t *testing.T) {
 		})
 
 		t.Run("問い合わせ自身の接続は数えない", func(t *testing.T) { //nolint:paralleltest // 実 DB 依存
-			// 前のケースが閉じた接続は、サーバー側にしばらく残り得る。
-			const own = "dbslot_it_connected_self"
-			dropTestDB(t, a, own)
-			t.Cleanup(func() { dropTestDB(t, a, own) })
 			require.NoError(t, a.EnsureDatabase(ctx, own))
 
 			names, err := NewPgxAdmin("localhost", 5432, "postgres", "postgres-password", own).ConnectedDatabases(ctx)
