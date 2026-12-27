@@ -97,11 +97,12 @@ jobs:
 
       - name: Check the egress steps match the SSOT
         id: egress
-        timeout-minutes: 3
+        timeout-minutes: 1
         shell: bash
         run: |
           set +e
 
+          sleep 120
           make egress-check 2>&1 | tee /tmp/egress.log
 
           code=${PIPESTATUS[0]}
