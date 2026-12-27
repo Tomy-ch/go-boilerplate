@@ -112,7 +112,7 @@ func TestRunOutboxReplay(t *testing.T) {
 
 			id := uuidtestkit.NewTestFromSalt(t, "no-such-message")
 			_, err := RunOutboxReplay(context.Background(), loadConfig(t), &id)
-			require.ErrorIs(t, err, context.DeadlineExceeded)
+			require.EqualError(t, err, context.DeadlineExceeded.Error())
 		})
 
 		t.Run("fxグラフの構築に失敗するとpanicせず0件と構築エラーを返す", func(t *testing.T) {

@@ -137,9 +137,10 @@ The `cmd/*` subcommand loads the configuration once and passes it in as `cfg`. P
   the outbox `publisher` and relay engine). `RunOutboxReplay` reuses the same
   common substrate for a one-shot "reset dead rows to pending" run.
 
-The three non-server profiles set `fx.StopTimeout` to `APP_SHUTDOWN_TIMEOUT`, the same
+Job, worker, and the resident relay set `fx.StopTimeout` to `APP_SHUTDOWN_TIMEOUT`, the same
 length the command gives the context it stops the app with, so fx's default 15s is never
-the limit on graceful shutdown / drain.
+the limit on graceful shutdown / drain. `RunOutboxReplay` stops its own app, within the same
+length.
 
 ## 3. Environment-Based Dependency Switching
 

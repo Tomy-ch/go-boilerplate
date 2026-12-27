@@ -141,9 +141,9 @@ infrastructure）を共有し、異なるのは DI グラフがどの外側モ�
   outbox `publisher` と relay engine を結線します）。`RunOutboxReplay` は
   同じ共通基盤を再利用し、「dead 行を pending へ戻す」ワンショット実行を行います。
 
-server 以外の3プロファイルは `fx.StopTimeout` を `APP_SHUTDOWN_TIMEOUT` に設定します。コマンドが
+job・worker・常駐の relay は `fx.StopTimeout` を `APP_SHUTDOWN_TIMEOUT` に設定します。コマンドが
 アプリを止めるときに渡す context と同じ長さなので、fx 既定の 15s が graceful shutdown / drain の
-上限になることはありません。
+上限になることはありません。`RunOutboxReplay` は自分でアプリを止め、その長さも同じです。
 
 ## 3. 環境ごとの依存関係切り替え
 
