@@ -214,7 +214,7 @@ func TestPool_Acquire(t *testing.T) {
 			pool, admin, comp := newMockPool(t, t.TempDir(), "")
 			comp.EXPECT().UpSharedDB(gomock.Any(), gomock.Any()).Return(nil)
 			expectIdle(admin, comp, "1")
-			admin.EXPECT().EnsureDatabase(gomock.Any(), "wt1_local").DoAndReturn(func(context.Context, string, bool) error {
+			admin.EXPECT().EnsureDatabase(gomock.Any(), "wt1_local").DoAndReturn(func(context.Context, string) error {
 				requireScanLocked(t, pool.reg)
 
 				return errBoom
