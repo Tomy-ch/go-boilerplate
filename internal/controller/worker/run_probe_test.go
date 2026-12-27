@@ -206,7 +206,8 @@ func runPollReopensOnProbeFailure(t *testing.T) {
 	})
 }
 
-func assertPollReopens(t *testing.T, first, second error) {
+// assertPollReopens は、試行の 2 件を first、second の順に終わらせ、1 件目の後が afterFirst、2 件目の後が Open になることを確かめます。
+func assertPollReopens(t *testing.T, first, second error, afterFirst circuitPhase) {
 	t.Helper()
 	synctest.Test(t, func(t *testing.T) {
 		h := newProbeTest(t, "p1", "p2")
@@ -215,6 +216,7 @@ func assertPollReopens(t *testing.T, first, second error) {
 		h.receive(bw.Message{ID: "p1"}, bw.Message{ID: "p2"})
 
 		h.finish("p1", first)
+		assert.Equal(t, afterFirst, h.r.cb.phaseNow())
 		h.finish("p2", second)
 
 		assert.Equal(t, phaseOpen, h.r.cb.phaseNow())
@@ -225,12 +227,12 @@ func assertPollReopens(t *testing.T, first, second error) {
 
 func runPollReopensAfterProbeSuccess(t *testing.T) {
 	t.Parallel()
-	assertPollReopens(t, nil, apperror.ErrRetryable)
+	assertPollReopens(t, nil, apperror.ErrRetryable, phaseHalfOpen)
 }
 
 func runPollStaysOpenAfterProbeFailure(t *testing.T) {
 	t.Parallel()
-	assertPollReopens(t, apperror.ErrRetryable, nil)
+	assertPollReopens(t, apperror.ErrRetryable, nil, phaseOpen)
 }
 
 // recoverAfterFailedProbe は、失敗した試行の p2 を処理中のまま残し、次の試行の成功で復旧させます。
@@ -247,13 +249,16 @@ func (h *probeTest) recoverAfterFailedProbe(t *testing.T) {
 }
 
 // failAround は、閾値を 2 に上げてから、通常の受信の失敗 2 件の間に id を成功させます。
-func (h *probeTest) failAround(id string) {
+func (h *probeTest) failAround(t *testing.T, id string) {
+	t.Helper()
 	h.r.cb.mu.Lock()
 	h.r.cb.threshold = 2
 	h.r.cb.mu.Unlock()
 	h.receive(bw.Message{ID: "f1"}, bw.Message{ID: "f2"})
 	h.finish("f1", apperror.ErrRetryable)
+	assert.Equal(t, phaseClosed, h.r.cb.phaseNow())
 	h.finish(id, nil)
+	assert.Equal(t, phaseClosed, h.r.cb.phaseNow())
 	h.finish("f2", apperror.ErrRetryable)
 }
 
@@ -277,7 +282,7 @@ func runPollIgnoresFinishedBatchSuccess(t *testing.T) {
 		defer h.stop()
 		h.recoverAfterFailedProbe(t)
 
-		h.failAround("p2")
+		h.failAround(t, "p2")
 
 		assert.Equal(t, phaseOpen, h.r.cb.phaseNow())
 	})
@@ -294,7 +299,7 @@ func runPollCountsOlderSuccessAfterRecovery(t *testing.T) {
 		h.finish("p1", nil)
 		h.assertRecovered(t, received)
 
-		h.failAround("older")
+		h.failAround(t, "older")
 
 		assert.Equal(t, phaseClosed, h.r.cb.phaseNow())
 	})
@@ -438,11 +443,11 @@ func engineRunProbeDecidesRecovery(t *testing.T) {
 		assert.ElementsMatch(t, []string{"older", "trip"}, []string{<-h.started, <-h.started})
 		h.finish("trip", apperror.ErrRetryable)
 		h.receive()
-		assert.Equal(t, []int{probeTestBatch, probeTestBatch}, h.limits)
+		require.Equal(t, []int{probeTestBatch, probeTestBatch}, h.limits)
 
 		time.Sleep(set.CircuitOpenBackoffInitial)
 		synctest.Wait()
-		assert.Equal(t, []int{probeTestBatch, probeTestBatch, probeTestProbe}, h.limits)
+		require.Equal(t, []int{probeTestBatch, probeTestBatch, probeTestProbe}, h.limits)
 		h.receive(bw.Message{ID: "probe", PartitionKey: "k"})
 		assert.Empty(t, h.started)
 

@@ -1759,13 +1759,17 @@ func Test_run_handleResult(t *testing.T) {
 			set := baseSettings()
 			set.CircuitFailureThreshold = 1
 			w := testWorker{name: "w", cons: f, failure: fh, handler: handlerFunc(func(context.Context, bw.Message) error { return nil })}
-			r := newRun(newTestEngine(t, set, w), w)
+			metrics := otelmetrics.NewObservedWorkerMetrics(t)
+			engine, err := New([]bw.Worker{w}, set, observability.NewNoopTracerFactory(t), metrics.WorkerMetrics, logging.NewTestLogger(t))
+			require.NoError(t, err)
+			r := newRun(engine, w)
 
 			r.handleResult(context.Background(), delivery{msg: bw.Message{ID: "a"}}, permErr)
 
 			assert.Empty(t, f.AckedIDs())
 			assert.Empty(t, f.NackedIDs())
 			assert.Equal(t, phaseOpen, r.cb.phaseNow())
+			assert.Equal(t, int64(-1), metrics.CounterValue(t, "worker.dlq"))
 		})
 	})
 }
