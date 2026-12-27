@@ -12,6 +12,7 @@ import (
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/observability"
+	otelmetrics "go-boilerplate/internal/observability/metrics"
 	obstestkit "go-boilerplate/internal/observability/testkit"
 	bw "go-boilerplate/internal/usecase/boundary/worker"
 	"go-boilerplate/pkg/xerrors"
@@ -37,6 +38,7 @@ func runLoopExtendsWhileWaitingForSlot(t *testing.T) {
 			extendEvery10s(set)
 			singleSlot(set)
 		}, "a", "b")
+		h.lease = 15 * time.Second
 		h.start(context.Background())
 		defer h.close()
 		h.receive(bw.Message{ID: "a"})
@@ -51,6 +53,7 @@ func runLoopExtendsWhileWaitingForSlot(t *testing.T) {
 
 		assert.Equal(t, []string{"a"}, startedWhileWaiting)
 		assert.Equal(t, []string{"ack:a", "ack:b"}, h.settled())
+		assert.Empty(t, h.lapsed)
 		assert.Equal(t, []time.Duration{10 * time.Second, 20 * time.Second}, h.extendedAt("a"))
 		assert.Equal(t, []time.Duration{10 * time.Second, 20 * time.Second, 30 * time.Second}, h.extendedAt("b"))
 	})
@@ -60,6 +63,7 @@ func runLoopExtendsWhileWaitingForSameKey(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		h := newDrainTest(t, extendEvery10s, "a", "b")
+		h.lease = 15 * time.Second
 		h.start(context.Background())
 		defer h.close()
 		h.receive(bw.Message{ID: "a", PartitionKey: "k"}, bw.Message{ID: "b", PartitionKey: "k"})
@@ -72,6 +76,7 @@ func runLoopExtendsWhileWaitingForSameKey(t *testing.T) {
 
 		assert.Equal(t, []string{"a"}, startedWhileWaiting)
 		assert.Equal(t, []string{"ack:a", "ack:b"}, h.settled())
+		assert.Empty(t, h.lapsed)
 		assert.Equal(t, []time.Duration{10 * time.Second, 20 * time.Second}, h.extendedAt("b"))
 	})
 }
@@ -84,6 +89,7 @@ func runLoopExtendsWhileDeadLettering(t *testing.T) {
 			time.Sleep(20 * time.Second)
 			return nil
 		}
+		h.lease = 15 * time.Second
 		h.start(context.Background())
 		defer h.close()
 		h.receive(bw.Message{ID: "a"})
@@ -93,6 +99,7 @@ func runLoopExtendsWhileDeadLettering(t *testing.T) {
 		after(50 * time.Second)
 
 		assert.Equal(t, []string{"fail:a", "ack:a"}, h.settled())
+		assert.Empty(t, h.lapsed)
 		assert.Equal(t, []time.Duration{10 * time.Second, 20 * time.Second}, h.extendedAt("a"))
 	})
 }
@@ -105,6 +112,7 @@ func runLoopExtendsWhileDraining(t *testing.T) {
 			singleSlot(set)
 		}, "a", "b")
 		h.gate = make(chan struct{})
+		h.lease = 15 * time.Second
 		h.start(context.Background())
 		defer h.close()
 		h.receive(bw.Message{ID: "a"})
@@ -120,8 +128,51 @@ func runLoopExtendsWhileDraining(t *testing.T) {
 		after(30 * time.Second)
 
 		assert.Equal(t, []string{"nack:b", "ack:a"}, h.settled())
+		assert.Empty(t, h.lapsed)
 		assert.Equal(t, []time.Duration{10 * time.Second, 20 * time.Second, 30 * time.Second}, h.extendedAt("a"))
 		assert.Equal(t, []time.Duration{10 * time.Second, 20 * time.Second}, h.extendedAt("b"))
+	})
+}
+
+func runLoopDoesNotExtendWhileSettling(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		h := newDrainTest(t, extendEvery10s, "ok", "retry")
+		h.onSettle = func(context.Context, string) { time.Sleep(20 * time.Second) }
+		h.start(context.Background())
+		defer h.close()
+		h.receive(bw.Message{ID: "ok"}, bw.Message{ID: "retry"})
+
+		after(15 * time.Second)
+		h.finish("ok", nil)
+		h.finish("retry", apperror.ErrRetryable)
+		after(30 * time.Second)
+
+		assert.ElementsMatch(t, []string{"ack:ok", "backoff:retry"}, h.settled())
+		assert.Equal(t, []time.Duration{10 * time.Second}, h.extendedAt("ok"))
+		assert.Equal(t, []time.Duration{10 * time.Second}, h.extendedAt("retry"))
+	})
+}
+
+func runLoopRecordsDeadLetterBeforeExtendReturns(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		h := newDrainTest(t, extendEvery10s, "a")
+		metrics := otelmetrics.NewObservedWorkerMetrics(t)
+		h.r.e.met = metrics.WorkerMetrics
+		h.onExtend = func(ctx context.Context, _ bw.Message) error {
+			<-ctx.Done()
+			return ctx.Err()
+		}
+		h.start(context.Background())
+		defer h.close()
+		h.receive(bw.Message{ID: "a"})
+		after(10 * time.Second)
+
+		h.finish("a", apperror.ErrPermanent)
+
+		assert.Equal(t, []string{"fail:a"}, h.settled())
+		assert.Equal(t, int64(1), metrics.CounterValue(t, "worker.dlq"))
 	})
 }
 
@@ -190,6 +241,8 @@ func runLoopStopsExtendingWithoutFailureHandler(t *testing.T) {
 		after(15 * time.Second)
 		h.finish("a", apperror.ErrPermanent)
 		after(30 * time.Second)
+		h.stop()
+		require.NoError(t, h.wait())
 
 		assert.Empty(t, h.settled())
 		assert.Equal(t, []time.Duration{10 * time.Second}, h.extendedAt("a"))
@@ -208,9 +261,38 @@ func runLoopStopsExtendingWhenDeadLetterFails(t *testing.T) {
 		after(15 * time.Second)
 		h.finish("a", apperror.ErrPermanent)
 		after(30 * time.Second)
+		h.stop()
+		require.NoError(t, h.wait())
 
 		assert.Equal(t, []string{"fail:a"}, h.settled())
 		assert.Equal(t, []time.Duration{10 * time.Second}, h.extendedAt("a"))
+	})
+}
+
+func runLoopHoldsInFlightUntilExtendReturns(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		h := newDrainTest(t, extendEvery10s, "a")
+		h.r.failure = nil
+		respond := make(chan struct{})
+		h.onExtend = func(context.Context, bw.Message) error {
+			<-respond
+			return nil
+		}
+		h.start(context.Background())
+		defer h.close()
+		h.receive(bw.Message{ID: "a"})
+		after(10 * time.Second)
+
+		h.finish("a", apperror.ErrPermanent)
+		heldWhileExtending := len(h.r.inflight)
+		close(respond)
+		synctest.Wait()
+		h.stop()
+		require.NoError(t, h.wait())
+
+		assert.Equal(t, 1, heldWhileExtending)
+		assert.Empty(t, h.r.inflight)
 	})
 }
 

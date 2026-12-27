@@ -6,6 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -204,17 +205,18 @@ func engineRunExtendCalledPeriodically(t *testing.T) {
 
 func engineRunNoExtendWhenIntervalNonPositive(t *testing.T) {
 	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		h := newDrainTest(t, func(set *Settings) { set.ExtendInterval = 0 }, "a")
+		h.start(context.Background())
+		defer h.close()
+		h.receive(bw.Message{ID: "a"})
 
-	f := testkit.NewFake()
-	w := testWorker{name: "w", cons: f, handler: handlerFunc(func(context.Context, bw.Message) error { return nil })}
-	set := baseSettings()
-	set.ExtendInterval = 0
+		after(time.Hour)
+		h.finish("a", nil)
 
-	r := newRun(newTestEngine(t, set, w), w)
-	stop := r.startHeartbeat(context.Background(), bw.Message{ID: "a"})
-	stop()
-
-	assert.Equal(t, 0, f.ExtendCount("a"))
+		assert.Equal(t, []string{"ack:a"}, h.settled())
+		assert.Empty(t, h.extendedAt("a"))
+	})
 }
 
 func engineRunDuplicateDeliveryReachesHandler(t *testing.T) {

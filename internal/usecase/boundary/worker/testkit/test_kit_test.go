@@ -152,6 +152,27 @@ func TestFake_Receive(t *testing.T) {
 			require.ErrorIs(t, err, injected)
 		})
 
+		t.Run("空のキューで待っている間のキャンセルで、何も返さずに終わる", func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				f := NewFake()
+				ctx, cancel := context.WithCancel(context.Background())
+				var got []worker.Message
+				done := make(chan error, 1)
+				go func() {
+					var err error
+					got, err = f.Receive(ctx, 1)
+					done <- err
+				}()
+				synctest.Wait()
+
+				cancel()
+
+				require.ErrorIs(t, <-done, context.Canceled)
+				assert.Nil(t, got)
+			})
+		})
+
 		t.Run("待っている間に投入とキャンセルが重なっても、メッセージを消費しない", func(t *testing.T) {
 			t.Parallel()
 

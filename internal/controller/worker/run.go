@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"go-boilerplate/internal/apperror"
@@ -33,9 +32,10 @@ type run struct {
 	keyed     *keyedDispatcher
 	wg        sync.WaitGroup
 
-	stopping      <-chan struct{}           // 停止の合図か Fatal で閉じる（以後、新しい Handle を始めない）
-	intakeClosed  chan struct{}             // poll loop が戻ると閉じる
-	drainDeadline atomic.Pointer[time.Time] // 確定の通信を始めてよい期限（poll loop が戻るまで nil）
+	stopping      <-chan struct{} // 停止の合図か Fatal で閉じる（以後、新しい Handle を始めない）
+	intakeClosed  chan struct{}   // poll loop が戻ると閉じる
+	drainMu       sync.Mutex
+	drainDeadline time.Time // 確定の通信を始めてよい期限（poll loop が戻るまでゼロ値）
 
 	cancel  context.CancelFunc
 	fatalMu sync.Mutex
@@ -73,8 +73,7 @@ func (r *run) loop(parent context.Context) error {
 
 	r.poll(intake, work)
 	cancel()
-	deadline := time.Now().Add(r.e.set.DrainTimeout)
-	r.drainDeadline.Store(&deadline)
+	deadline := r.startDrain()
 	close(r.intakeClosed)
 	r.drain(deadline)
 	stopWork()
@@ -261,14 +260,24 @@ func (r *run) returnUnstarted(ctx context.Context, d delivery) {
 	}
 }
 
+// startDrain は、drain の期限を現在時刻から決めて返します。
+func (r *run) startDrain() time.Time {
+	// 期限を決めてから見えるようになるまでの間に、canSettle が期限なしと判定しないよう、まとめて行う。
+	r.drainMu.Lock()
+	defer r.drainMu.Unlock()
+	r.drainDeadline = time.Now().Add(r.e.set.DrainTimeout)
+	return r.drainDeadline
+}
+
 // canSettle は、Ack / Nack / Fail / Extend を新しく始めてよいかを返します。drain の期限ちょうどからは false です。
 func (r *run) canSettle(ctx context.Context) bool {
 	if ctx.Err() != nil {
 		return false
 	}
 	// ctx のキャンセルは期限より遅れて届き得るため、時刻も見る。
-	deadline := r.drainDeadline.Load()
-	return deadline == nil || time.Now().Before(*deadline)
+	r.drainMu.Lock()
+	defer r.drainMu.Unlock()
+	return r.drainDeadline.IsZero() || time.Now().Before(r.drainDeadline)
 }
 
 // warnUnsettled は、drain の期限を過ぎたために確定の通信を始めなかったことを記録します。
@@ -321,9 +330,9 @@ func (r *run) startHeartbeat(ctx context.Context, m worker.Message) func() {
 	ctx = r.withTrace(ctx, m)
 	done := make(chan struct{})
 	stopped := make(chan struct{})
+	ticker := time.NewTicker(interval) // goroutine が動き出すまでの遅れで、最初の延長を遅らせない
 	go func() {
 		defer close(stopped)
-		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		for {
 			select {
@@ -361,7 +370,7 @@ func (r *run) extend(ctx context.Context, m worker.Message, done <-chan struct{}
 		return true
 	}
 	if ctx.Err() != nil {
-		return false // 打ち切られた Extend の失敗は握り潰してよい（未 Ack なので再配送される）
+		return false // 打ち切られた Extend の失敗は握り潰してよい（確定していないので再配送され得る）
 	}
 	// 握り潰さず可視化する。lease 延長失敗は早期再配送→重複処理の予兆。
 	r.e.met.ExtendError(ctx)
@@ -418,21 +427,26 @@ func (r *run) handleResult(ctx context.Context, d delivery, err error) {
 			return
 		}
 		r.cb.onSuccess(d.probe)
-		r.e.met.DLQ(ctx)
-		r.e.log.Named("worker.process").Warn(ctx, "permanent failure, routed to dead-letter", fields...)
 	case catFatal:
 		// A5（Fatal）: 何も伝えない。engine の停止は process が始めている。
 		r.e.log.Named("worker.process").Error(ctx, "fatal failure, stopping engine", fields...)
 	}
 }
 
-// routePermanent は、Permanent を FailureHandler へ退避してから Ack します。
+// routePermanent は、Permanent を FailureHandler へ退避して計上し、Ack します。
 // 退避に失敗した場合は Ack せず、その error を返します（呼び出し元が circuit / ログを分岐する）。
 func (r *run) routePermanent(ctx context.Context, d delivery, cause error) error {
 	if err := r.failure.Fail(ctx, d.msg, cause); err != nil {
 		r.logErr(ctx, "worker.failure", "failure handler error", err)
 		return err
 	}
+	// Ack の前の延長の停止は drain の期限を越えて待ち得るため、退避できたことを先に残す。
+	r.e.met.DLQ(ctx)
+	r.e.log.Named("worker.process").Warn(
+		ctx,
+		"permanent failure, routed to dead-letter",
+		append(msgFields(r.name, d.msg), logging.Error(logging.ErrorKey, cause))...,
+	)
 	r.ack(ctx, d)
 	return nil
 }
@@ -454,11 +468,11 @@ func (r *run) ack(ctx context.Context, d delivery) bool {
 // drain の期限を過ぎていれば試みません。
 func (r *run) nack(ctx context.Context, d delivery) bool {
 	d.stopExtend()
+	delay := r.nackBackoff(d.msg.ReceiveCount)
 	if !r.canSettle(ctx) {
 		r.warnUnsettled(ctx, d.msg, "drain deadline passed, nack skipped")
 		return false
 	}
-	delay := r.nackBackoff(d.msg.ReceiveCount)
 	if err := r.consumer.NackWithBackoff(ctx, d.msg, delay); err != nil {
 		r.logErr(ctx, "worker.nack", "nack error", err)
 	}
@@ -509,7 +523,7 @@ func (r *run) logErr(ctx context.Context, name, msg string, err error) {
 	r.e.log.Named(name).Error(ctx, msg, logging.Error(logging.ErrorKey, err))
 }
 
-// drain は、in-flight の完了を deadline まで待ちます（C1。未完は Ack されず再配送へ）。
+// drain は、in-flight の完了を deadline まで待ちます（C1。確定していないものは再配送され得る）。
 func (r *run) drain(deadline time.Time) {
 	done := make(chan struct{})
 	go func() {

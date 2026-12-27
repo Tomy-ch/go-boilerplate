@@ -13,6 +13,7 @@ import (
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/logging"
+	mock_logging "go-boilerplate/internal/logging/mock"
 	"go-boilerplate/internal/observability"
 	otelmetrics "go-boilerplate/internal/observability/metrics"
 	bw "go-boilerplate/internal/usecase/boundary/worker"
@@ -988,9 +989,13 @@ func Test_run_loop(t *testing.T) {
 		})
 
 		t.Run("処理のcontextは停止の合図の後も有効で、drainの期限でキャンセルされる", runLoopHandleContextLivesUntilDeadline)
+		t.Run("drainの期限は、停止の合図ではなく、受信のループが戻った時から数える", runLoopCountsDeadlineFromIntakeEnd)
 		t.Run("停止中に終わった処理の結果を、待たずに伝える", runLoopSettlesWhileDraining)
 		t.Run("枠を待っていたメッセージは、停止すると始めずに差し戻す", runLoopReturnsMessageWaitingForSlot)
 		t.Run("同じキーの先行を待っていたメッセージは、先行の確定の後に差し戻す", runLoopReturnsSameKeyAfterEarlierSettles)
+		t.Run("同じキーの差し戻しは、先行の確定の応答が戻るまで送らない", runLoopReturnsSameKeyAfterEarlierResponds)
+		t.Run("同じIDの再配送も、配送ごとに1回だけ確定する", runLoopSettlesEachDeliveryOnce)
+		t.Run("期限の時点で通信中の確定は、キャンセルする", runLoopCancelsSettlingAtDeadline)
 		t.Run("同じキーの先行が期限まで終わらなければ、後ろにも何も伝えない", runLoopLeavesSameKeyAfterDeadline)
 		t.Run("未着手の差し戻しはReceiveが戻るのを待ち、停止と同時に届いた分も差し戻す", runLoopReturnsUnstartedAfterReceiveEnds)
 		t.Run("枠を待つ間も延長し、確定した後は延長しない", runLoopExtendsWhileWaitingForSlot)
@@ -999,6 +1004,13 @@ func Test_run_loop(t *testing.T) {
 		t.Run("停止を待つ間も、確定か差し戻しの直前まで延長する", runLoopExtendsWhileDraining)
 		t.Run("通信中のExtendが戻ってから、AckやNackを送る", runLoopSettlesAfterExtendReturns)
 		t.Run("未着手の差し戻しも、通信中のExtendが戻ってから送る", runLoopReturnsUnstartedAfterExtendReturns)
+		t.Run("AckやNackの通信中は延長しない", runLoopDoesNotExtendWhileSettling)
+		t.Run("退避できたことは、通信中のExtendを待つ前に計上する", runLoopRecordsDeadLetterBeforeExtendReturns)
+		t.Run("drainの期限の後に起きたFatalは、記録だけして何も伝えない", runLoopRecordsFatalAfterDeadline)
+		t.Run("退避先の無いPermanentは、処理が終わったら延長を止める", runLoopStopsExtendingWithoutFailureHandler)
+		t.Run("退避に失敗したメッセージは、延長を止める", runLoopStopsExtendingWhenDeadLetterFails)
+		t.Run("AckもNackもしない経路でも、通信中のExtendが戻るまでin-flightを空けない", runLoopHoldsInFlightUntilExtendReturns)
+		t.Run("処理中も待機中も、drainの期限で延長を止める", runLoopStopsExtendingAtDeadline)
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -1059,10 +1071,6 @@ func Test_run_loop(t *testing.T) {
 
 		t.Run("Fatalで止まるときも、ほかの処理は続けて結果を伝え、未着手は差し戻す", runLoopFatalLetsOthersFinish)
 		t.Run("通信中のExtendが戻らなくても、Fatalで停止を始める", runLoopFatalStopsDespiteHungExtend)
-		t.Run("drainの期限の後に起きたFatalは、記録だけして何も伝えない", runLoopRecordsFatalAfterDeadline)
-		t.Run("退避先の無いPermanentは、処理が終わったら延長を止める", runLoopStopsExtendingWithoutFailureHandler)
-		t.Run("退避に失敗したメッセージは、延長を止める", runLoopStopsExtendingWhenDeadLetterFails)
-		t.Run("処理中も待機中も、drainの期限で延長を止める", runLoopStopsExtendingAtDeadline)
 	})
 }
 
@@ -1478,7 +1486,7 @@ func Test_run_process(t *testing.T) {
 				r.inflight <- struct{}{}
 				r.wg.Add(1)
 				deadline := time.Now().Add(3 * time.Second)
-				r.drainDeadline.Store(&deadline)
+				r.drainDeadline = deadline
 
 				m := bw.Message{ID: "a"}
 				r.process(context.Background(), delivery{msg: m, stopExtend: r.startHeartbeat(context.Background(), m)})
@@ -1531,6 +1539,24 @@ func Test_run_beginHandle(t *testing.T) {
 				require.Empty(t, r.conc)
 			}
 		})
+
+		t.Run("枠を取った後の警告を出す間に停止が来ても、枠を返して false を返す", func(t *testing.T) {
+			t.Parallel()
+
+			r := newTestRun(t)
+			r.e.set.ReceiveCountWarnThreshold = 1
+			stopping := make(chan struct{})
+			r.stopping = stopping
+			logger := mock_logging.NewMockLogger(gomock.NewController(t))
+			logger.EXPECT().Named("worker.poison").Return(logger)
+			logger.EXPECT().Warn(gomock.Any(), gomock.Any(), gomock.Any()).Do(
+				func(context.Context, string, ...*logging.Field) { close(stopping) },
+			)
+			r.e.log = logger
+
+			assert.False(t, r.beginHandle(context.Background(), bw.Message{ID: "a", ReceiveCount: 1}))
+			assert.Empty(t, r.conc)
+		})
 	})
 }
 
@@ -1547,6 +1573,22 @@ func Test_run_returnUnstarted(t *testing.T) {
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("処理の件数には数えない", func(t *testing.T) {
+			t.Parallel()
+
+			metrics := otelmetrics.NewObservedWorkerMetrics(t)
+			r := newTestRun(t, testkit.NewFake(), logging.NewTestLogger(t))
+			r.e.met = metrics.WorkerMetrics
+			close(r.intakeClosed)
+
+			r.returnUnstarted(context.Background(), delivery{msg: bw.Message{ID: "a"}, stopExtend: noExtend})
+
+			assert.Equal(t, int64(-1), metrics.CounterValue(t, "worker.processed"))
+			assert.Equal(t, int64(-1), metrics.CounterValue(t, "worker.failed"))
+			assert.Equal(t, int64(-1), metrics.CounterValue(t, "worker.retried"))
+			assert.Equal(t, int64(-1), metrics.CounterValue(t, "worker.dlq"))
+		})
 
 		t.Run("poll loop が戻るのを待ってから、遅延なしで差し戻す", func(t *testing.T) {
 			t.Parallel()
@@ -1598,6 +1640,18 @@ func Test_run_returnUnstarted(t *testing.T) {
 
 			assert.Equal(t, 1, observed.FilterMessage("nack error").Len())
 		})
+
+		t.Run("延長が止まるのを待つ間に drain の期限が来たら、差し戻さずに警告を残す", func(t *testing.T) {
+			t.Parallel()
+
+			logger, observed := logging.NewObservedTestLogger(t)
+			r := newTestRun(t, mock_worker.NewMockConsumer(gomock.NewController(t)), logger)
+			close(r.intakeClosed)
+
+			r.returnUnstarted(context.Background(), delivery{msg: bw.Message{ID: "a"}, stopExtend: func() { expireDrain(r) }})
+
+			assert.Equal(t, 1, observed.FilterMessage("drain deadline passed, nack skipped").Len())
+		})
 	})
 }
 
@@ -1606,8 +1660,33 @@ func noExtend() {}
 
 // expireDrain は、context が有効なまま、drain の期限だけを過ぎた状態にします。
 func expireDrain(r *run) {
-	deadline := time.Now()
-	r.drainDeadline.Store(&deadline)
+	r.drainMu.Lock()
+	defer r.drainMu.Unlock()
+	r.drainDeadline = time.Now()
+}
+
+func Test_run_startDrain(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("現在時刻から DrainTimeout 後を期限として返し、確定の判定に使う", func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				w := testWorker{name: "w", cons: testkit.NewFake(), handler: handlerFunc(func(context.Context, bw.Message) error { return nil })}
+				r := newRun(newTestEngine(t, baseSettings(), w), w)
+				began := time.Now()
+
+				deadline := r.startDrain()
+
+				assert.Equal(t, began.Add(r.e.set.DrainTimeout), deadline)
+				assert.True(t, r.canSettle(context.Background()))
+				time.Sleep(r.e.set.DrainTimeout)
+				assert.False(t, r.canSettle(context.Background()))
+			})
+		})
+	})
 }
 
 func Test_run_canSettle(t *testing.T) {
@@ -1633,7 +1712,7 @@ func Test_run_canSettle(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				r := newTestRun(t)
 				deadline := time.Now().Add(time.Second)
-				r.drainDeadline.Store(&deadline)
+				r.drainDeadline = deadline
 
 				time.Sleep(time.Second - time.Nanosecond)
 				assert.True(t, r.canSettle(context.Background()))
@@ -1784,21 +1863,21 @@ func Test_run_startHeartbeat(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("ctxキャンセルでハートビートgoroutineが停止する", func(t *testing.T) {
+		t.Run("停止関数を呼ばなくても、ctxのキャンセルでハートビートのgoroutineが終わる", func(t *testing.T) {
 			t.Parallel()
+			synctest.Test(t, func(t *testing.T) { // goroutine が残っていれば、ここで失敗する
+				set := baseSettings()
+				set.ExtendInterval = time.Hour
+				w := testWorker{
+					name: "w", cons: mock_worker.NewMockConsumer(gomock.NewController(t)),
+					handler: handlerFunc(func(context.Context, bw.Message) error { return nil }),
+				}
+				r := newRun(newTestEngine(t, set, w), w)
+				ctx, cancel := context.WithCancel(context.Background())
 
-			f := testkit.NewFake()
-			set := baseSettings()
-			set.ExtendInterval = time.Hour // engine 経由だと done と競合して決まらないので、ticker を発火させず、停止の契機を ctx.Done() だけにする
-			w := testWorker{name: "w", cons: f, handler: handlerFunc(func(context.Context, bw.Message) error { return nil })}
-			r := newRun(newTestEngine(t, set, w), w)
-
-			ctx, cancel := context.WithCancel(context.Background())
-			stop := r.startHeartbeat(ctx, bw.Message{ID: "a"})
-			cancel()
-			stop()
-
-			assert.Equal(t, 0, f.ExtendCount("a"))
+				_ = r.startHeartbeat(ctx, bw.Message{ID: "a"})
+				cancel()
+			})
 		})
 
 		t.Run("ExtendIntervalが0以下の場合はハートビートを起動しない", func(t *testing.T) {
@@ -1826,7 +1905,7 @@ func Test_run_startHeartbeat(t *testing.T) {
 				w := testWorker{name: "w", cons: mc, handler: handlerFunc(func(context.Context, bw.Message) error { return nil })}
 				r := newRun(newTestEngine(t, set, w), w)
 				deadline := time.Now().Add(15 * time.Second)
-				r.drainDeadline.Store(&deadline)
+				r.drainDeadline = deadline
 
 				stop := r.startHeartbeat(context.Background(), bw.Message{ID: "a"})
 				time.Sleep(35 * time.Second)
@@ -2300,9 +2379,21 @@ func Test_run_nack(t *testing.T) {
 			require.NoError(t, err)
 			r := newRun(eng, w)
 
-			r.nack(context.Background(), delivery{msg: bw.Message{ID: "a", ReceiveCount: 1}, stopExtend: noExtend})
+			assert.True(t, r.nack(context.Background(), delivery{msg: bw.Message{ID: "a", ReceiveCount: 1}, stopExtend: noExtend}))
 
 			assert.Equal(t, 1, observed.FilterMessage("nack error").Len())
+		})
+
+		t.Run("延長が止まるのを待つ間に drain の期限が来たら、差し戻さない", func(t *testing.T) {
+			t.Parallel()
+
+			w := testWorker{
+				name: "w", cons: mock_worker.NewMockConsumer(gomock.NewController(t)),
+				handler: handlerFunc(func(context.Context, bw.Message) error { return nil }),
+			}
+			r := newRun(newTestEngine(t, baseSettings(), w), w)
+
+			assert.False(t, r.nack(context.Background(), delivery{msg: bw.Message{ID: "a"}, stopExtend: func() { expireDrain(r) }}))
 		})
 	})
 }
@@ -2343,21 +2434,18 @@ func Test_run_drain(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("in-flight が完了しない場合は期限で打ち切る", func(t *testing.T) {
+		t.Run("in-flight が完了しない場合は、渡した期限で打ち切る", func(t *testing.T) {
 			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				r := newTestRun(t, time.Hour)
+				r.wg.Add(1) // 完了しない in-flight を模す
+				defer r.wg.Done()
+				began := time.Now()
 
-			r := newTestRun(t, 20*time.Millisecond)
-			r.wg.Add(1) // 完了しない in-flight を模す
+				r.drain(began.Add(time.Second))
 
-			done := make(chan struct{})
-			go func() { r.drain(time.Now().Add(r.e.set.DrainTimeout)); close(done) }()
-
-			select {
-			case <-done:
-			case <-time.After(eventually):
-				t.Fatal("期限を過ぎても drain が返らなかった")
-			}
-			r.wg.Done() // drain 内の待機 goroutine を残さない
+				assert.Equal(t, time.Second, time.Since(began))
+			})
 		})
 	})
 }
