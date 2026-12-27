@@ -22,9 +22,12 @@ type tracedError struct{}
 // Error は、要約を返します。
 func (tracedError) Error() string { return "要約" }
 
-// Format は、書式によらず要約とスタックトレースを書き出します。
-func (tracedError) Format(s fmt.State, _ rune) {
-	_, _ = fmt.Fprint(s, "要約\nframe\n\t/path/to/file.go:10")
+// Format は、%+v のときだけスタックトレースを足して書き出します。
+func (e tracedError) Format(s fmt.State, verb rune) {
+	_, _ = fmt.Fprint(s, e.Error())
+	if verb == 'v' && s.Flag('+') {
+		_, _ = fmt.Fprint(s, "\nframe\n\t/path/to/file.go:10")
+	}
 }
 
 // writtenField は、core へ渡す直前の形に直した 1 項目を返します。

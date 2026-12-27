@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"slices"
 	"testing"
 	"time"
 
@@ -13,6 +14,30 @@ import (
 	"go.uber.org/zap/zapcore"
 	"go.uber.org/zap/zaptest/observer"
 )
+
+// appendingCore は、受け取った項目に added を足して保持する core です。
+type appendingCore struct {
+	zapcore.Core
+
+	added zap.Field
+	got   []zap.Field
+}
+
+// Enabled は、すべてのレベルを有効にします。
+func (*appendingCore) Enabled(zapcore.Level) bool { return true }
+
+// Check は、自身を CheckedEntry に追加します。
+func (c *appendingCore) Check(ent zapcore.Entry, ce *zapcore.CheckedEntry) *zapcore.CheckedEntry {
+	return ce.AddCore(ent, c)
+}
+
+// Write は、受け取ったスライスへ直接 added を足します。
+func (c *appendingCore) Write(_ zapcore.Entry, fs []zap.Field) error {
+	fs = append(fs, c.added)
+	c.got = fs
+
+	return nil
+}
 
 // renderWithCore は、build が作る Logger に core を付けて同じログを出し、書かれた全文を core ごとに返します。
 func renderWithCore(
@@ -143,6 +168,18 @@ func TestWithCore(t *testing.T) {
 			assert.Equal(t, []zap.Field{zap.Int("n", 1)}, baseLogs.All()[0].Context)
 		})
 
+		t.Run("coreごとに足した項目はほかのcoreへ混ざらない", func(t *testing.T) {
+			t.Parallel()
+
+			base := &appendingCore{Core: zapcore.NewNopCore(), added: zap.Int("base", 1)}
+			extra := &appendingCore{Core: zapcore.NewNopCore(), added: zap.Int("extra", 2)}
+			WithCore(newLogger(zap.New(base), nil), extra).Info(t.Context(), "msg", Int("a", 1), Int("b", 2))
+
+			written := []zap.Field{zap.Int("a", 1), zap.Int("b", 2), {Type: zapcore.SkipType, Interface: t.Context()}}
+			assert.Equal(t, append(slices.Clone(written), base.added), base.got)
+			assert.Equal(t, append(slices.Clone(written), extra.added), extra.got)
+		})
+
 		t.Run("coreを足してもJSONの出力は変わらない", func(t *testing.T) {
 			t.Parallel()
 
@@ -173,11 +210,11 @@ func TestWithCore(t *testing.T) {
 		t.Run("logger以外のLogger実装はゲートできず受け取った値をそのまま返す", func(t *testing.T) {
 			t.Parallel()
 
-			other := struct{ Logger }{NewConsoleLogger(LevelDebug(), LevelError(), nil)}
+			other := &struct{ Logger }{NewConsoleLogger(LevelDebug(), LevelError(), nil)}
 			enc := zapcore.NewJSONEncoder(zapcore.EncoderConfig{MessageKey: "msg"})
 			extra := zapcore.NewCore(enc, zapcore.AddSync(&bytes.Buffer{}), zapcore.DebugLevel)
 
-			assert.Equal(t, Logger(other), WithCore(other, extra))
+			assert.Same(t, other, WithCore(other, extra))
 		})
 	})
 }

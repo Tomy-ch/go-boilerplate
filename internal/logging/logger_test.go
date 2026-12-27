@@ -257,17 +257,6 @@ func Test_logger_fieldsForWrite(t *testing.T) {
 			assert.Equal(t, []zap.Field{{Type: zapcore.SkipType}}, l.fieldsForWrite(nilCtx, nil))
 		})
 
-		t.Run("coreが項目を足してもほかのcoreと配列を共有しない", func(t *testing.T) {
-			t.Parallel()
-
-			l, ok := WithCore(newLogger(zap.NewNop(), nil), zapcore.NewNopCore()).(*logger)
-			require.True(t, ok)
-
-			got := l.fieldsForWrite(t.Context(), []*Field{Int("n", 1)})
-
-			assert.Zero(t, cap(got)-len(got))
-		})
-
 		t.Run("Anyに渡したポインタはtraceの抽出より後に読む", func(t *testing.T) {
 			t.Parallel()
 
