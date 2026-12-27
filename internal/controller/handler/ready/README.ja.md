@@ -25,8 +25,8 @@ DB クエリが失敗した場合、`CheckHealth` はエラーを返し、ハン
 
 これは[親ハンドラガイド](../README.md)に記載された標準パターンに従う恒久ハンドラ
 です。`server` 構造体を `BindHandler` が `gen.NewStrictHandler` /
-`gen.RegisterHandlers` を通じて組み立て、ハンドラ本体を tracer span で包み、単一の
-usecase 呼び出しを行います。
+`gen.RegisterHandlers` を通じて組み立て、観測のミドルウェアが操作を span の中で実行し、
+単一の usecase 呼び出しを行います。
 
 ```go
 func BindHandler(
@@ -37,10 +37,9 @@ func BindHandler(
 ```
 
 - `healthUsecase healthcheckuc.Usecase` が実際の readiness チェックを実行します。
-- `tf observability.TracerFactory` は、controller 層の `LayerTracer` を生成します。
+- `tf observability.TracerFactory` は、観測のミドルウェアに渡す controller 層の `LayerTracer` を生成します。
 
-ハンドラはリクエストコンテキストを usecase へ伝搬するため、
-`ctx, endSpan := s.tracer.Start(ctx)` で `ctx` を再束縛します。
+ハンドラが usecase へ渡す `ctx` は、すでにその span を持っています。
 
 `BindHandler` は controller DI モジュール
 （[`internal/di/module/controller.go`](../../../di/module/controller.go)）で

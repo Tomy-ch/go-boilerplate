@@ -15,7 +15,7 @@ liveness / readiness プローブとは異なり、これはヘルスチェッ�
 
 これは[親ハンドラガイド](../README.md)に記載された標準パターンに従う恒久ハンドラ
 です。`server` 構造体を `BindHandler` が `gen.NewStrictHandler` /
-`gen.RegisterHandlers` を通じて組み立て、ハンドラ本体を tracer span で包みます。
+`gen.RegisterHandlers` を通じて組み立て、観測のミドルウェアが操作を span の中で実行します。
 
 ```go
 func BindHandler(
@@ -54,9 +54,3 @@ func BindHandler(
 RFC 3339 UTC 値でない場合、ハンドラは `apperror.ErrInternal` をラップした
 エラー（`invalid build date`）を返します。これはクライアント起因ではなく、
 壊れたビルドを表します。
-
-## 補足
-
-このハンドラは下流の usecase 呼び出しを持ちません。再束縛した `ctx` を伝搬しない
-ため、親ガイドのプローブ系ハンドラ向け例外に従い、
-`_, endSpan := s.tracer.Start(ctx)` で span を開始します。

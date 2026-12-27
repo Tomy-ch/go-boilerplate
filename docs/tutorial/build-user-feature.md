@@ -388,9 +388,10 @@ the usecase interface.
 
 - **`BindHandler(echo, tracerFactory, usecase)`** builds the `server`, then registers via
   `gen.NewStrictHandler` + `gen.RegisterHandlers`. This is the canonical reference snippet in
-  the handler README.
+  the handler README. The observability `StrictMiddleware` passed there opens the controller
+  span, so the handler body does not.
 - **One method per `operationId`, name-matched 1:1** with the generated `ServerInterface`.
-- **The handler body is a pure template:** start span → parse request → call **one** usecase
+- **The handler body is a pure template:** parse request → call **one** usecase
   method → convert the DTO to the OpenAPI response type → return. No business logic, no infra
   access, no manual status codes (apperror → HTTP status is automatic).
 - **HTTP vocabulary stays in the controller.** Convert OpenAPI types to domain types via
@@ -400,7 +401,6 @@ the usecase interface.
 ```go
 // shape only — see v1_users_handler.go for the real body
 func (s *server) GetUsers(ctx context.Context, req gen.GetUsersRequestObject) (gen.GetUsersResponseObject, error) {
- ctx, endSpan := s.tracer.Start(ctx); defer endSpan()
  page, err := paging.NewPageFrom1Based(req.Params.Page, req.Params.PerPage)
  // … list, err := s.uc.<ListMethod>(ctx, …) …
  return gen.GetUsers200JSONResponse(/* mapped DTOs */), nil

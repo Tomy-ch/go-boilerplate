@@ -31,7 +31,7 @@ Each sub-package is split into small responsibilities and combined during applic
 |`uri`|`Middleware`|Remove trailing slashes|
 |`bodylimit`|`Middleware`|Per-request body size limit (MB), 413 on exceed|
 |`timeout`|`Middleware`|Per-request deadline budget (entry point of deadline propagation)|
-|`observability`|`Middleware`|OpenTelemetry tracing integration|
+|`observability`|`Middleware` / `StrictMiddleware`|OpenTelemetry tracing integration: the server span (`Middleware`), and the Controller span of each generated operation (`StrictMiddleware`, in the oapi-codegen StrictMiddleware slot)|
 |`redmetrics`|`Middleware`|HTTP RED metrics (request count / duration / status); labels limited to method / route / status_code / status_class|
 |`idempotency`|`Middleware` / `StrictMiddleware`|`Idempotency-Key`-based request dedup entry point (oapi-codegen StrictMiddleware slot, not `e.Use`)|
 
@@ -97,7 +97,7 @@ Each sub-package is tested **in isolation as a single unit** — as a single mid
 |`config.*Config`|`config.MockConfigForTest`, with its edit functions for the values the case needs|
 |A collaborator interface the package declares (e.g. `redmetrics.Recorder`)|generated mock under `*/mock/`|
 
-Drive the middleware directly (`Middleware(...)(next)(c)`) when the assertion is about the returned error, and through `e.ServeHTTP` when it is about the response actually written (status / header / body) — the response is only committed on the real Echo path. A middleware that occupies the oapi-codegen `StrictMiddleware` slot (`idempotency`) is driven through that signature instead of `e.Use`.
+Drive the middleware directly (`Middleware(...)(next)(c)`) when the assertion is about the returned error, and through `e.ServeHTTP` when it is about the response actually written (status / header / body) — the response is only committed on the real Echo path. A middleware that occupies the oapi-codegen `StrictMiddleware` slot (`idempotency`, `observability`) is driven through that signature instead of `e.Use`.
 
 ### Sub-packages that are not middleware
 

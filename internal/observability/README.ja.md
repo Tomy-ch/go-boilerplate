@@ -148,7 +148,8 @@ ctx, end := tracer.Start(ctx)
 defer end()
 ```
 
-span名は `layer.package.function` のルールで自動生成されます。
+span名は `layer.package.function` のルールで自動生成されます。`Start` は、関数の名前を呼び出し元から取ります。
+`StartNamed(ctx, funcName)` は引数で受け取ります。ミドルウェアのように、別の関数に代わって span を開始するコードで使います。
 
 例
 
@@ -294,7 +295,8 @@ observability 機能が失敗しても
 
 ### 5 レイヤーごとの span の価値（なぜ controller 層の span が最も冗長か）
 
-layer span は controller / usecase / infra の全層で `LayerTracer.Start` により生成されますが、
+layer span は controller / usecase / infra の全層で `LayerTracer` により生成されます。生成された HTTP の操作では Strict Handler のミドルウェアが、
+それ以外では関数自身が開始します。ただし、
 その **診断上の価値は異なります**。これは計装をどこから削るかを判断する際に重要になります。
 
 - **controller 層の span — 最も冗長。** `echootel` ミドルウェアが **リクエスト単位のルート span を既に生成**
@@ -307,8 +309,8 @@ layer span は controller / usecase / infra の全層で `LayerTracer.Start` に
 設計判断: 計装を削るなら **controller 層の span が第一候補**であり、**usecase / infra の span は残す価値がある**、
 という整理です。
 
-> **注意:** 現状のコードは層の一貫性のため **controller 層の span も意図的に残しています**
-> （各層で `LayerTracer.Start` を呼ぶ）。ここでの記述は **相対的な価値・設計判断の根拠**についてであり、
+> **注意:** 現状のコードは層の一貫性のため **controller 層の span も意図的に残しています**。
+> ここでの記述は **相対的な価値・設計判断の根拠**についてであり、
 > 「controller の span を削除した」という意味ではありません。
 
 ## トレースコンテキスト伝播

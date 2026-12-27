@@ -40,11 +40,13 @@ claim と業務書き込みは**同一 tx**（厳密整合）です。業務失�
 
 opt-in の2ステップ（未採用のエンドポイントは挙動不変）：
 
-1. **入り口 middleware** を handler の `NewStrictHandler` 第二引数へ差す：
+1. **入り口 middleware** を handler の `NewStrictHandler` 第二引数へ、観測のミドルウェアの後ろに差す：
 
    ```go
-   gen.RegisterHandlers(e, gen.NewStrictHandler(server,
-       []gen.StrictMiddlewareFunc{idempotencymw.StrictMiddleware[gen.StrictHandlerFunc]()}))
+   gen.RegisterHandlers(e, gen.NewStrictHandler(server, []gen.StrictMiddlewareFunc{
+       observabilitymw.StrictMiddleware[gen.StrictHandlerFunc](tf.Controller()),
+       idempotencymw.StrictMiddleware[gen.StrictHandlerFunc](),
+   }))
    ```
 
 2. **ユースケース呼び出しを `Run[T]` で包む**（成功ステータスを渡す）：
