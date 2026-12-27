@@ -122,5 +122,20 @@ func Test_accessRevoker_Revoke(t *testing.T) {
 			require.NotErrorIs(t, err, errStoreOff)
 			require.NotErrorIs(t, err, ErrTicketInvalid)
 		})
+
+		t.Run("通知に失敗した後にやり直すと、無効化と通知をもう一度行う", func(t *testing.T) {
+			t.Parallel()
+
+			r, tickets, notifier := newRevoker(t)
+			gomock.InOrder(
+				tickets.EXPECT().Invalidate(gomock.Any(), revocation).Return(nil),
+				notifier.EXPECT().NotifyRevoked(gomock.Any(), "subject-1", rt.StreamID("stream-1")).Return(errNotifyOff),
+				tickets.EXPECT().Invalidate(gomock.Any(), revocation).Return(nil),
+				notifier.EXPECT().NotifyRevoked(gomock.Any(), "subject-1", rt.StreamID("stream-1")).Return(nil),
+			)
+			require.ErrorIs(t, r.Revoke(t.Context(), "subject-1", "stream-1"), errNotifyOff)
+
+			require.NoError(t, r.Revoke(t.Context(), "subject-1", "stream-1"))
+		})
 	})
 }

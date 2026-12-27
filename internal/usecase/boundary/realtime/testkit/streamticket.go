@@ -40,14 +40,16 @@ func (s *StreamTicketStore) Save(_ context.Context, ticket rt.StreamTicket) erro
 	return nil
 }
 
-// Find は、hash に対応する ticket を返します。無い、asOf 時点で ExpiresAt に達している、または
-// 失効しているものは ok=false を返します。
-func (s *StreamTicketStore) Find(_ context.Context, hash rt.TicketHash, asOf time.Time) (rt.StreamTicket, bool, error) {
+// Find は、hash に対応する ticket を返します。無い、destination が違う、asOf 時点で ExpiresAt に達している、
+// または失効しているものは ok=false を返します。
+func (s *StreamTicketStore) Find(
+	_ context.Context, hash rt.TicketHash, destination rt.StreamID, asOf time.Time,
+) (rt.StreamTicket, bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	ticket, ok := s.tickets[hash]
-	if !ok || !asOf.Before(ticket.ExpiresAt) {
+	if !ok || ticket.Destination != destination || !asOf.Before(ticket.ExpiresAt) {
 		return rt.StreamTicket{}, false, nil
 	}
 

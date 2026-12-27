@@ -68,8 +68,8 @@ that a revoked ticket cannot reconnect needs the issuer, the verifier and `Acces
 store, not a call-expectation script.
 
 - `Save(ctx, ticket)` — re-saving the same `Hash` overwrites, as the port specifies.
-- `Find(ctx, hash, asOf)` — returns `ok=false` for an unknown hash, for one that has reached
-  `ExpiresAt`, and for one issued up to its pair's `RevokedUntil`. Expiry is decided here rather than by a sweep, which is the same split the real store
+- `Find(ctx, hash, destination, asOf)` — returns `ok=false` for an unknown hash, for one bound to
+  another destination, for one that has reached `ExpiresAt`, and for one issued up to its pair's `RevokedUntil`. Expiry is decided here rather than by a sweep, which is the same split the real store
   makes.
 - `Invalidate(ctx, revocation)` — records the revocation, so a ticket saved afterwards is refused too.
   An older revocation leaves the record as it is.

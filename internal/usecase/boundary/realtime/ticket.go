@@ -58,10 +58,10 @@ type StreamGrant struct {
 type StreamTicketStore interface {
 	// Save は、ticket を保存します。同じ Hash への再保存は上書きです。
 	Save(ctx context.Context, ticket StreamTicket) error
-	// Find は、hash に対応する ticket を返します。無い、asOf 時点で ExpiresAt に達している、または
-	// 失効しているものは ok=false を返します（期限切れの掃除は保存側の都合であり、判定の正本ではありません）。
-	// 失効を確かめられなければエラーを返します。
-	Find(ctx context.Context, hash TicketHash, asOf time.Time) (StreamTicket, bool, error)
+	// Find は、hash に対応する ticket を返します。無い、destination が違う、asOf 時点で ExpiresAt に達している、
+	// または失効しているものは ok=false を返します（期限切れの掃除は保存側の都合であり、判定の正本ではありません）。
+	// 失効を確かめられなければエラーを返しますが、それより前に ok=false と決まるものはエラーにしません。
+	Find(ctx context.Context, hash TicketHash, destination StreamID, asOf time.Time) (StreamTicket, bool, error)
 	// Invalidate は、revocation の subject × destination に RevokedUntil までに発行された ticket を無効にします。
 	// 呼び出しの後に保存されたものも含みます。RevokedUntil が同じか新しい記録が既にあれば、それを残して成功します。
 	Invalidate(ctx context.Context, revocation TicketRevocation) error

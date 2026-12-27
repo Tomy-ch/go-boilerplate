@@ -116,17 +116,13 @@ func (s *ticketService) Verify(ctx context.Context, value string, destination rt
 		return rt.StreamGrant{}, xerrors.Wrap(ErrTicketInvalid, "ticket is empty")
 	}
 
-	ticket, ok, err := s.store.Find(ctx, hashTicket(value), s.clock.Now())
+	ticket, ok, err := s.store.Find(ctx, hashTicket(value), destination, s.clock.Now())
 	if err != nil {
 		return rt.StreamGrant{}, err
 	}
 
 	if !ok {
-		return rt.StreamGrant{}, xerrors.Wrap(ErrTicketInvalid, "ticket is unknown or expired")
-	}
-
-	if ticket.Destination != destination {
-		return rt.StreamGrant{}, xerrors.Wrap(ErrTicketInvalid, "ticket is bound to another destination")
+		return rt.StreamGrant{}, xerrors.Wrap(ErrTicketInvalid, "ticket is not valid for the destination")
 	}
 
 	return rt.StreamGrant{

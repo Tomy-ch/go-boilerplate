@@ -166,23 +166,45 @@ func Test_streamTicket_Authenticate(t *testing.T) {
 			assert.False(t, ok)
 		})
 
-		t.Run("ticketを確かめられないときだけRetry-Afterを添える", func(t *testing.T) {
-			t.Parallel()
-			for cause, want := range map[error]string{
-				apperror.ErrUnavailable:     "5",
-				ucrealtime.ErrTicketInvalid: "",
-			} {
-				v := mock_realtime.NewMockTicketVerifier(gomock.NewController(t))
-				v.EXPECT().Verify(gomock.Any(), "raw", rt.StreamID("stream-1")).Return(rt.StreamGrant{}, cause)
-				in := newInput(t, "/v1/streams/stream-1?ticket=raw", apiKeyScheme, true)
-				rec := httptest.NewRecorder()
-				c := echo.New().NewContext(in.RequestValidationInput.Request, rec)
-				//nolint:staticcheck // validator が echo.Context を渡すときの key をそのまま使う。
-				ctx := context.WithValue(context.Background(), oapimw.EchoContextKey, c)
+		authenticateWithEcho := func(t *testing.T, cause error) *httptest.ResponseRecorder {
+			t.Helper()
 
-				require.ErrorIs(t, New(v).Authenticate(ctx, in), cause)
-				assert.Equal(t, want, rec.Header().Get("Retry-After"))
-			}
+			v := mock_realtime.NewMockTicketVerifier(gomock.NewController(t))
+			v.EXPECT().Verify(gomock.Any(), "raw", rt.StreamID("stream-1")).Return(rt.StreamGrant{}, cause)
+			in := newInput(t, "/v1/streams/stream-1?ticket=raw", apiKeyScheme, true)
+			rec := httptest.NewRecorder()
+			c := echo.New().NewContext(in.RequestValidationInput.Request, rec)
+			//nolint:staticcheck // validator が echo.Context を渡すときの key をそのまま使う。
+			ctx := context.WithValue(context.Background(), oapimw.EchoContextKey, c)
+
+			require.ErrorIs(t, New(v).Authenticate(ctx, in), cause)
+
+			return rec
+		}
+
+		t.Run("ticketを確かめられなければRetry-Afterを添える", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, "5", authenticateWithEcho(t, apperror.ErrUnavailable).Header().Get("Retry-After"))
+		})
+
+		t.Run("無効なticketにはRetry-Afterを添えない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Empty(t, authenticateWithEcho(t, ucrealtime.ErrTicketInvalid).Header().Get("Retry-After"))
+		})
+
+		t.Run("echo.Contextが無くても、ticketを確かめられないエラーをそのまま返す", func(t *testing.T) {
+			t.Parallel()
+			v := mock_realtime.NewMockTicketVerifier(gomock.NewController(t))
+			v.EXPECT().Verify(gomock.Any(), "raw", rt.StreamID("stream-1")).
+				Return(rt.StreamGrant{}, apperror.ErrUnavailable)
+
+			err := New(v).Authenticate(
+				context.Background(), newInput(t, "/v1/streams/stream-1?ticket=raw", apiKeyScheme, true),
+			)
+
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
 		})
 
 		t.Run("schemeにパラメータ名が無ければ検証せずErrSchemeDeclarationMissing", func(t *testing.T) {

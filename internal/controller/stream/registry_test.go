@@ -230,11 +230,19 @@ func TestRegistry_Stream(t *testing.T) {
 			req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/v1/streams/stream-1", nil)
 			rec := httptest.NewRecorder()
 			in := testRequest
-			in.Revalidate = func(context.Context) error { return ucrealtime.ErrTicketInvalid }
+			indexed := 0
+			in.Revalidate = func(context.Context) error {
+				reg.mu.Lock()
+				defer reg.mu.Unlock()
+				indexed = len(reg.bySubject[in.Subject])
+
+				return ucrealtime.ErrTicketInvalid
+			}
 
 			err := reg.Stream(e.NewContext(req, rec), in)
 
 			require.ErrorIs(t, err, ucrealtime.ErrTicketInvalid)
+			assert.Equal(t, 1, indexed, "確かめ直す時点で、失効の通知が接続を見つけられること")
 			assert.Empty(t, rec.Header().Get("Retry-After"), "無効な ticket に再試行を促さないこと")
 			assert.Empty(t, rec.Body.String(), "レスポンスを確定していないこと")
 			assert.Empty(t, reg.conns, "断った接続は索引に残さないこと")

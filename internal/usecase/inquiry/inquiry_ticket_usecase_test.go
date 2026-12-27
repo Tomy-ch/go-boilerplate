@@ -90,6 +90,20 @@ func Test_usecase_IssueStreamTicket(t *testing.T) {
 
 			require.ErrorIs(t, err, apperror.ErrNotFound)
 		})
+
+		t.Run("退会していないことを確かめられなければticketを発行せずそのエラーを返す", func(t *testing.T) {
+			t.Parallel()
+			u, d := newTestUsecase(t)
+			userID := uuidtestkit.NewTestFromSalt(t, "user")
+
+			d.repo.EXPECT().FindActiveByUserID(gomock.Any(), userID).Return(newTestInquiry(t, userID), nil)
+			d.userRepo.EXPECT().FindByID(gomock.Any(), userID).Return(nil, apperror.ErrUnavailable)
+
+			_, err := u.IssueStreamTicket(context.Background(), IssueStreamTicketParams{UserID: userID})
+
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			require.NotErrorIs(t, err, apperror.ErrNotFound)
+		})
 	})
 }
 

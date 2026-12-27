@@ -40,6 +40,7 @@ type revocationFixture struct {
 	issuer   ucrealtime.TicketIssuer
 	revoker  ucrealtime.AccessRevoker
 	registry *stream.Registry
+	clk      *clocktestkit.StepClock
 }
 
 // failingTicketStore は、readable 回の照合の後、ticket を読めなくなる store です。
@@ -50,21 +51,21 @@ type failingTicketStore struct {
 	reads    atomic.Int32
 }
 
-func (s *failingTicketStore) Find(
-	ctx context.Context, hash rt.TicketHash, asOf time.Time,
-) (rt.StreamTicket, bool, error) {
-	if s.reads.Add(1) > s.readable {
-		return rt.StreamTicket{}, false, xerrors.Wrap(apperror.ErrUnavailable, "ticket store unreachable")
-	}
-
-	return s.StreamTicketStore.Find(ctx, hash, asOf)
-}
-
 // fanoutToRegistry は、SNS / SQS の往復の代わりに失効通知をこの instance の registry へ直接渡します。
 // 往復そのものは infrastructure/realtime/aws の contract test が固定しており、ここで見たいのは
 // AccessRevoker が無効化と通知の両方を起こすことです。
 type fanoutToRegistry struct {
 	registry *stream.Registry
+}
+
+func (s *failingTicketStore) Find(
+	ctx context.Context, hash rt.TicketHash, destination rt.StreamID, asOf time.Time,
+) (rt.StreamTicket, bool, error) {
+	if s.reads.Add(1) > s.readable {
+		return rt.StreamTicket{}, false, xerrors.Wrap(apperror.ErrUnavailable, "ticket store unreachable")
+	}
+
+	return s.StreamTicketStore.Find(ctx, hash, destination, asOf)
 }
 
 func (f fanoutToRegistry) NotifyRevoked(ctx context.Context, subject string, destination rt.StreamID) error {
@@ -85,7 +86,7 @@ func newRevocationServerWithStore(t *testing.T, tickets rt.StreamTicketStore) *r
 	spec, err := validator.GetValidator()
 	require.NoError(t, err)
 
-	clk := clocktestkit.NewMockClock(t, sseNow)
+	clk := clocktestkit.NewStepClock(sseNow, time.Minute)
 	tf := observability.NewNoopTracerFactory(t)
 	logger := logging.NewTestLogger(t)
 
@@ -116,6 +117,16 @@ func newRevocationServerWithStore(t *testing.T, tickets rt.StreamTicketStore) *r
 		issuer:   ucrealtime.NewTicketIssuer(tickets, realtimesecret.New(), clk, tf),
 		revoker:  ucrealtime.NewAccessRevoker(tickets, fanoutToRegistry{registry: registry}, clk, tf),
 		registry: registry,
+		clk:      clk,
+	}
+}
+
+// passMinutes は、発行・失効・照合が共有する時計を n 分進めます。
+func (f *revocationFixture) passMinutes(t *testing.T, n int) {
+	t.Helper()
+
+	for range n {
+		require.NoError(t, f.clk.Sleep(context.Background(), 0))
 	}
 }
 
@@ -161,15 +172,29 @@ func TestStreamRevocation_Integration(t *testing.T) {
 			assert.Equal(t, http.StatusUnauthorized, again.StatusCode)
 		})
 
-		t.Run("失効の前に認可を通り、失効の後に発行された ticket でも繋げない", func(t *testing.T) {
+		t.Run("失効の直後に発行された ticket は、余白を過ぎた後も繋げない", func(t *testing.T) {
 			t.Parallel()
 
 			f := newRevocationServer(t)
 			require.NoError(t, f.revoker.Revoke(context.Background(), "subject-1", streamTestDestination))
+			f.passMinutes(t, 1)
 			late := f.issue(t, "subject-1")
+			f.passMinutes(t, 2)
 
 			_, res := connectSSE(t, f.srv, "/v1/streams/"+string(streamTestDestination)+"?ticket="+late)
 			assert.Equal(t, http.StatusUnauthorized, res.StatusCode)
+		})
+
+		t.Run("余白を過ぎてから発行された ticket では繋げる", func(t *testing.T) {
+			t.Parallel()
+
+			f := newRevocationServer(t)
+			require.NoError(t, f.revoker.Revoke(context.Background(), "subject-1", streamTestDestination))
+			f.passMinutes(t, 3)
+			fresh := f.issue(t, "subject-1")
+
+			_, res := connectSSE(t, f.srv, "/v1/streams/"+string(streamTestDestination)+"?ticket="+fresh)
+			assert.Equal(t, http.StatusOK, res.StatusCode)
 		})
 
 		t.Run("失効は subject と destination の組にだけ効く", func(t *testing.T) {

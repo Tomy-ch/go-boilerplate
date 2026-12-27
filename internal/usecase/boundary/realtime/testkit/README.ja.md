@@ -55,7 +55,7 @@ fake は、それに依存するテストにとっての production code です�
 台本では足りません。
 
 - `Save(ctx, ticket)` — 同じ `Hash` への再保存は境界の定義どおり上書きです。
-- `Find(ctx, hash, asOf)` — 知らない hash、`ExpiresAt` に達したもの、その組の `RevokedUntil` までに発行されたものは `ok=false` を返します。期限切れの
+- `Find(ctx, hash, destination, asOf)` — 知らない hash、別の destination に結び付いたもの、`ExpiresAt` に達したもの、その組の `RevokedUntil` までに発行されたものは `ok=false` を返します。期限切れの
   判定は掃除ではなくここで行い、本物の store と同じ切り分けにしています。
 - `Invalidate(ctx, revocation)` — 失効を記録するので、後から保存された ticket も拒否します。古い失効は、いまの記録を
   そのまま残します。

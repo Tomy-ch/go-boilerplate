@@ -1,5 +1,5 @@
 // Package dynamodb は、StreamTicket 境界（realtime.StreamTicketStore）の DynamoDB 実装を提供します。
-// partition key は ticket の hash で、接続時の照合は key 1 発の強い一貫性の読み取りです。
+// partition key は ticket の hash です。
 // subject × destination の失効は、同じ table に置く 1 件の記録で表し、照合のたびに強い一貫性で読みます。
 package dynamodb
 

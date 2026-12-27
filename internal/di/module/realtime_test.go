@@ -237,18 +237,49 @@ func Test_provideCursorValidator(t *testing.T) {
 func Test_provideTicketIssuer(t *testing.T) {
 	t.Parallel()
 
-	root := config.MockConfigForTest(t)
-	store := provideStreamTicketStore(
-		testkit.NewTestClient(t), config.NewRealtimeConfig(root), observability.NewNoopTracerFactory(t),
-	)
-	clk := mock_clock.NewMockClock(gomock.NewController(t))
+	provide := func(t *testing.T, root *config.Config) (ucrealtime.TicketIssuer, error) {
+		t.Helper()
 
-	issuer, err := provideTicketIssuer(
-		config.NewServerConfig(root), store, provideRealtimeSecretGenerator(), clk, observability.NewNoopTracerFactory(t),
-	)
+		store := provideStreamTicketStore(
+			testkit.NewTestClient(t), config.NewRealtimeConfig(root), observability.NewNoopTracerFactory(t),
+		)
 
-	require.NoError(t, err)
-	assert.NotNil(t, issuer)
+		return provideTicketIssuer(
+			config.NewServerConfig(root), store, provideRealtimeSecretGenerator(),
+			mock_clock.NewMockClock(gomock.NewController(t)), observability.NewNoopTracerFactory(t),
+		)
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("制限時間が上限ちょうどの設定で組み立てる", func(t *testing.T) {
+			t.Parallel()
+
+			root := config.MockConfigForTest(t)
+			require.Equal(t, ucrealtime.MaxIssueRequestTimeout, config.NewServerConfig(root).RequestTimeout())
+
+			issuer, err := provide(t, root)
+
+			require.NoError(t, err)
+			assert.NotNil(t, issuer)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("制限時間が上限を超える設定では組み立てに失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			issuer, err := provide(t, config.MockConfigForTest(t, func(in *config.Loader) {
+				in.Server.RequestTimeout = ucrealtime.MaxIssueRequestTimeout + time.Second
+			}))
+
+			require.ErrorIs(t, err, ErrIssueRequestTimeoutOutOfRange)
+			assert.Nil(t, issuer)
+		})
+	})
 }
 
 func Test_provideTicketVerifier(t *testing.T) {

@@ -55,8 +55,10 @@ func (s *store) Save(ctx context.Context, ticket realtime.StreamTicket) error {
 }
 
 // Find は、hash の ticket と、その失効の記録を強い一貫性で読みます。
-// 無い、asOf 時点で期限切れ、または失効していれば ok=false です。
-func (s *store) Find(ctx context.Context, hash realtime.TicketHash, asOf time.Time) (realtime.StreamTicket, bool, error) {
+// 無い、destination が違う、asOf 時点で期限切れ、または失効していれば ok=false です。
+func (s *store) Find(
+	ctx context.Context, hash realtime.TicketHash, destination realtime.StreamID, asOf time.Time,
+) (realtime.StreamTicket, bool, error) {
 	ctx, endSpan := s.tracer.Start(ctx)
 	defer endSpan()
 
@@ -78,7 +80,7 @@ func (s *store) Find(ctx context.Context, hash realtime.TicketHash, asOf time.Ti
 		return realtime.StreamTicket{}, false, err
 	}
 
-	if !asOf.Before(ticket.ExpiresAt) {
+	if ticket.Destination != destination || !asOf.Before(ticket.ExpiresAt) {
 		return realtime.StreamTicket{}, false, nil
 	}
 
@@ -111,6 +113,7 @@ func (s *store) Invalidate(ctx context.Context, revocation realtime.TicketRevoca
 }
 
 // revoked は、ticket が失効の記録の範囲に入るかを、強い一貫性で読んで返します。
+// 記録の形が崩れていて判定できない場合も、読めない場合と同じ ErrUnavailable です。
 func (s *store) revoked(ctx context.Context, ticket realtime.StreamTicket) (bool, error) {
 	out, err := s.c.GetItem(ctx, &dynamodb.GetItemInput{
 		TableName:      aws.String(s.table),
@@ -127,7 +130,7 @@ func (s *store) revoked(ctx context.Context, ticket realtime.StreamTicket) (bool
 
 	until, err := dynamodbclient.NumberAttr(out.Item, attrRevokedUntil, revocationItemKind)
 	if err != nil {
-		return false, err
+		return false, xerrors.Wrap(apperror.ErrUnavailable, "find ticket revocation: "+err.Error())
 	}
 
 	return ticket.IssuedAt.UnixNano() <= until, nil

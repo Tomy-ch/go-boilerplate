@@ -40,7 +40,7 @@ const (
 	tableWaitTimeout = 60 * time.Second
 )
 
-// errCallTimedOut は、呼び出し元の context が生きているのに CallTimeout へ達したことを示します。
+// errCallTimedOut は、呼び出し元の context が生きているのに呼び出しが時間切れになったことを示します。
 // 呼び出し元の取り消しと分け、Normalize が ErrUnavailable に分類できるようにします。
 var errCallTimedOut = xerrors.New("dynamodb call timed out")
 
@@ -110,7 +110,7 @@ func withCallTimeout(d time.Duration) func(*smithymiddleware.Stack) error {
 					defer cancel()
 
 					out, metadata, err := next.HandleInitialize(callCtx, in)
-					if err != nil && ctx.Err() == nil && xerrors.Is(callCtx.Err(), context.DeadlineExceeded) {
+					if ctx.Err() == nil && xerrors.Is(err, context.DeadlineExceeded) {
 						err = xerrors.Wrap(errCallTimedOut, err.Error())
 					}
 

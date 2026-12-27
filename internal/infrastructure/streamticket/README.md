@@ -17,7 +17,7 @@ Adapters that implement the stream-ticket seam (`internal/usecase/boundary/realt
 | ticket item | `ticket_hash` (S, partition key), `subject`, `destination`, `scope`, `initial_cursor` (N), `issued_at` (RFC 3339 nano), `expires_at` (N, epoch **seconds** — it is also the TTL attribute, so expiry is second-precise) |
 | revocation item | `ticket_hash` = `revocation#` + SHA-256 (hex) of the length-prefixed `subject` and `destination`, `revoked_until` (N, epoch **nanoseconds**), `expires_at` (N, epoch seconds — the TTL attribute). It carries no `subject` / `destination` attribute: a table created by an earlier version still has an index on that pair, and that version deletes whatever the index returns |
 | `Save` | `PutItem` — a second save of the same hash overwrites; an empty hash is `ErrInvalidArgument` |
-| `Find(hash, asOf)` | `GetItem` with `ConsistentRead` for the ticket, then a second one for the revocation item of its `subject` × `destination`. Absent, `asOf >= expires_at`, or `issued_at <= revoked_until` is `ok=false` — the caller's clock decides expiry, the TTL sweep merely tidies up. A revocation item that cannot be read is an error, never a valid ticket |
+| `Find(hash, destination, asOf)` | `GetItem` with `ConsistentRead` for the ticket, then a second one for the revocation item of its `subject` × `destination`. Absent, bound to another destination, `asOf >= expires_at`, or `issued_at <= revoked_until` is `ok=false`; the first three are settled before the second read, so a failure of that read never makes them an error — the caller's clock decides expiry, the TTL sweep merely tidies up. A revocation item that cannot be read is an error, never a valid ticket |
 | `Invalidate(revocation)` | `PutItem` of the revocation item, conditional on there being none or an older `revoked_until`. A refused condition is success: the record already there covers at least as much |
 
 Why a record rather than deleting the tickets: a delete reaches only the tickets already saved, and
@@ -27,8 +27,9 @@ path with strong consistency and covers both.
 
 ## Error normalization
 
-`dynamodbclient.Normalize` — `ErrUnavailable`, `ErrCanceled` when the caller's context ended; an item of the wrong
-shape is `ErrInternal`.
+`dynamodbclient.Normalize` — `ErrUnavailable`, `ErrCanceled` when the caller's context ended. A ticket item of the
+wrong shape is `ErrInternal`; a revocation item of the wrong shape is `ErrUnavailable`, the same as one that cannot be
+read, because either way the revocation is unknown.
 
 ## Test strategy
 

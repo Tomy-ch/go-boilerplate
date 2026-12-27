@@ -141,7 +141,7 @@ func Test_ticketService_Verify(t *testing.T) {
 			t.Parallel()
 
 			s, store, _ := newTicketServiceForTest(t)
-			store.EXPECT().Find(gomock.Any(), hashTicket(ticketValue), now).Return(savedTicket(), true, nil)
+			store.EXPECT().Find(gomock.Any(), hashTicket(ticketValue), rt.StreamID("stream-a"), now).Return(savedTicket(), true, nil)
 
 			got, err := s.Verify(t.Context(), ticketValue, "stream-a")
 			require.NoError(t, err)
@@ -167,24 +167,13 @@ func Test_ticketService_Verify(t *testing.T) {
 			require.ErrorIs(t, err, apperror.ErrUnauthenticated)
 		})
 
-		t.Run("無い（または期限切れの）ticket は ErrTicketInvalid", func(t *testing.T) {
+		t.Run("store が有効と答えない ticket は ErrTicketInvalid", func(t *testing.T) {
 			t.Parallel()
 
 			s, store, _ := newTicketServiceForTest(t)
-			store.EXPECT().Find(gomock.Any(), hashTicket(ticketValue), now).Return(rt.StreamTicket{}, false, nil)
+			store.EXPECT().Find(gomock.Any(), hashTicket(ticketValue), rt.StreamID("stream-a"), now).Return(rt.StreamTicket{}, false, nil)
 
 			got, err := s.Verify(t.Context(), ticketValue, "stream-a")
-			require.ErrorIs(t, err, ErrTicketInvalid)
-			assert.Equal(t, rt.StreamGrant{}, got)
-		})
-
-		t.Run("destination が違えば ErrTicketInvalid", func(t *testing.T) {
-			t.Parallel()
-
-			s, store, _ := newTicketServiceForTest(t)
-			store.EXPECT().Find(gomock.Any(), hashTicket(ticketValue), now).Return(savedTicket(), true, nil)
-
-			got, err := s.Verify(t.Context(), ticketValue, "stream-b")
 			require.ErrorIs(t, err, ErrTicketInvalid)
 			assert.Equal(t, rt.StreamGrant{}, got)
 		})
@@ -194,7 +183,7 @@ func Test_ticketService_Verify(t *testing.T) {
 
 			s, store, _ := newTicketServiceForTest(t)
 			store.EXPECT().
-				Find(gomock.Any(), hashTicket(ticketValue), now).
+				Find(gomock.Any(), hashTicket(ticketValue), rt.StreamID("stream-a"), now).
 				Return(rt.StreamTicket{}, false, errStoreOff)
 
 			_, err := s.Verify(t.Context(), ticketValue, "stream-a")

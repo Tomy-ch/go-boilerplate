@@ -17,7 +17,7 @@ hash で保存される短命の credential（[ADR-0074](../../../docs/adr/0074-
 | ticket の item | `ticket_hash`（S、partition key）、`subject`、`destination`、`scope`、`initial_cursor`（N）、`issued_at`（RFC 3339 nano）、`expires_at`（N、epoch **秒** — TTL 属性でもあるので期限は秒精度） |
 | 失効の item | `ticket_hash` = `revocation#` + 長さを付けた `subject` と `destination` の SHA-256（16 進）、`revoked_until`（N、epoch **ナノ秒**）、`expires_at`（N、epoch 秒。TTL 属性）。`subject` / `destination` 属性は持たない。以前の版が作った table にはその組の index が残っており、その版は index が返したものを消すため |
 | `Save` | `PutItem` — 同じ hash の再保存は上書き。hash が空なら `ErrInvalidArgument` |
-| `Find(hash, asOf)` | ticket を `ConsistentRead` の `GetItem` で読み、続けてその `subject` × `destination` の失効の item も同じく読む。無い、`asOf >= expires_at`、または `issued_at <= revoked_until` は `ok=false` — 期限は呼び出し側の時計が決め、TTL は掃除にすぎない。失効の item を読めないときはエラーであり、有効とは答えない |
+| `Find(hash, destination, asOf)` | ticket を `ConsistentRead` の `GetItem` で読み、続けてその `subject` × `destination` の失効の item も同じく読む。無い、別の destination に結び付いている、`asOf >= expires_at`、または `issued_at <= revoked_until` は `ok=false`。最初の 3 つは 2 回目の読み取りより前に決まるので、その読み取りが失敗してもエラーにはならない — 期限は呼び出し側の時計が決め、TTL は掃除にすぎない。失効の item を読めないときはエラーであり、有効とは答えない |
 | `Invalidate(revocation)` | 失効の item の `PutItem`。まだ無いか、`revoked_until` がより古いときだけ書く。条件で拒否されたら成功扱い。既にある記録が同じかそれより広い範囲を覆っている |
 
 ticket を消さずに記録を置く理由: 削除が届くのは保存済みの ticket だけで、探すには index が要り、DynamoDB はそれを結果整合でしか
@@ -25,7 +25,8 @@ ticket を消さずに記録を置く理由: 削除が届くのは保存済み�
 
 ## エラー正規化
 
-`dynamodbclient.Normalize` — `ErrUnavailable`、呼び出し元の context の終了は `ErrCanceled`。形の違う item は `ErrInternal`。
+`dynamodbclient.Normalize` — `ErrUnavailable`、呼び出し元の context の終了は `ErrCanceled`。形の違う ticket の item は
+`ErrInternal`。形の違う失効の item は、読めないときと同じ `ErrUnavailable`。どちらの場合も、失効しているかが分からないため。
 
 ## テスト戦略
 

@@ -31,7 +31,7 @@ type EventLogStore interface {
 
 type StreamTicketStore interface {
     Save(ctx context.Context, ticket StreamTicket) error
-    Find(ctx context.Context, hash TicketHash, asOf time.Time) (StreamTicket, bool, error)  // 期限切れと失効は ok=false
+    Find(ctx context.Context, hash TicketHash, destination StreamID, asOf time.Time) (StreamTicket, bool, error)  // 別の destination、期限切れ、失効は ok=false
     Invalidate(ctx context.Context, revocation TicketRevocation) error            // RevokedUntil までに発行された ticket すべて。保存の前後を問わない
 }
 

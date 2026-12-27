@@ -96,6 +96,7 @@ func Test_validateIssueRequestTimeout(t *testing.T) {
 
 			require.ErrorIs(t, validateIssueRequestTimeout(90*time.Second+time.Nanosecond), ErrIssueRequestTimeoutOutOfRange)
 			require.ErrorIs(t, validateIssueRequestTimeout(0), ErrIssueRequestTimeoutOutOfRange)
+			require.ErrorIs(t, validateIssueRequestTimeout(-time.Nanosecond), ErrIssueRequestTimeoutOutOfRange)
 		})
 	})
 }
