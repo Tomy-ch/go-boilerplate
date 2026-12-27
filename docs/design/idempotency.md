@@ -111,6 +111,12 @@ stateDiagram-v2
     end note
 ```
 
+### 2.4 External calls and `Replay[T]`
+
+With an `Idempotency-Key`, `businessFn` runs inside the transaction of `Run`. An external call made there holds that transaction and its row locks for as long as the response takes. Fetching the value before `Run` and passing it in avoids this.
+
+`Replay` reads the stored response of a completed key outside any transaction. An operation that waits on an external service before `Run` uses it so that a retry does not wait as well. A completed key with a different fingerprint returns 422. When the record is missing or not completed, `Replay` decides nothing, and the claim in `Run` makes the final decision.
+
 ---
 
 ## 3. Implementation locations (where in the architecture it lives and acts)

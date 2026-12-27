@@ -142,13 +142,14 @@ func (s *server) PostPurchases(ctx context.Context, request gen.PostPurchasesReq
 		displayCurrency = &s
 	}
 
-	view, _, err := idempotency.Run(ctx, s.idem, http.StatusCreated, func(ctx context.Context) (checkoutuc.PurchaseView, error) {
-		return s.checkout.CreatePurchase(ctx, checkoutuc.CreatePurchaseParams{
-			UserID:          userID,
-			Details:         details,
-			DisplayCurrency: displayCurrency,
-			CouponID:        conv.UUIDPtr(request.Body.CouponId),
-		})
+	view, err := s.checkout.CreatePurchase(ctx, checkoutuc.CreatePurchaseParams{
+		UserID:          userID,
+		Details:         details,
+		DisplayCurrency: displayCurrency,
+		CouponID:        conv.UUIDPtr(request.Body.CouponId),
+	}, func(ctx context.Context, fn func(context.Context) (checkoutuc.PurchaseView, error)) (checkoutuc.PurchaseView, error) {
+		res, _, rerr := idempotency.Run(ctx, s.idem, http.StatusCreated, fn)
+		return res, rerr
 	})
 	if err != nil {
 		return nil, err

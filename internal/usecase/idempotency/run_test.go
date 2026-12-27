@@ -537,3 +537,129 @@ func TestRun(t *testing.T) {
 		})
 	})
 }
+
+func TestReplay(t *testing.T) {
+	t.Parallel()
+
+	fp := []byte("fingerprint")
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("completed なら、トランザクションを開かずに保存結果を返し IncHit を計上する", func(t *testing.T) {
+			t.Parallel()
+			ctrl := gomock.NewController(t)
+			store := mock_idempotency.NewMockStore(ctrl)
+			store.EXPECT().Get(gomock.Any(), "user-1", "key-1").Return(&idempotencybndry.Record{
+				Status: idempotencybndry.StatusCompleted, ResponsePayload: []byte(`{"v":"stored"}`), Fingerprint: fp,
+			}, nil)
+			metrics := mock_idempotencyuc.NewMockMetrics(ctrl)
+			metrics.EXPECT().IncHit(gomock.Any(), "PostResources").Times(1)
+			deps := newDepsNoTx(t, store)
+			deps.Metrics = metrics
+
+			res, replayed, err := idempotency.Replay[payload](reqCtx(fp), deps)
+
+			require.NoError(t, err)
+			assert.True(t, replayed)
+			assert.Equal(t, "stored", res.V)
+		})
+
+		t.Run("Idempotency-Key が無ければ Store を呼ばず、再生しない", func(t *testing.T) {
+			t.Parallel()
+			store := mock_idempotency.NewMockStore(gomock.NewController(t))
+
+			_, replayed, err := idempotency.Replay[payload](context.Background(), newDepsNoTx(t, store))
+
+			require.NoError(t, err)
+			assert.False(t, replayed)
+		})
+
+		t.Run("Scope が空なら Store を呼ばず、再生しない", func(t *testing.T) {
+			t.Parallel()
+			store := mock_idempotency.NewMockStore(gomock.NewController(t))
+			ctx := idempotency.WithRequest(context.Background(), idempotency.Request{Key: "key-1"})
+
+			_, replayed, err := idempotency.Replay[payload](ctx, newDepsNoTx(t, store))
+
+			require.NoError(t, err)
+			assert.False(t, replayed)
+		})
+
+		t.Run("エントリが無ければ、計上せずに再生しない", func(t *testing.T) {
+			t.Parallel()
+			ctrl := gomock.NewController(t)
+			store := mock_idempotency.NewMockStore(ctrl)
+			store.EXPECT().Get(gomock.Any(), "user-1", "key-1").Return(nil, nil)
+			deps := newDepsNoTx(t, store)
+			deps.Metrics = mock_idempotencyuc.NewMockMetrics(ctrl)
+
+			_, replayed, err := idempotency.Replay[payload](reqCtx(fp), deps)
+
+			require.NoError(t, err)
+			assert.False(t, replayed)
+		})
+
+		t.Run("completed でなければ、指紋が違っても計上せずに再生しない", func(t *testing.T) {
+			t.Parallel()
+			ctrl := gomock.NewController(t)
+			store := mock_idempotency.NewMockStore(ctrl)
+			store.EXPECT().Get(gomock.Any(), "user-1", "key-1").Return(&idempotencybndry.Record{
+				Status: idempotencybndry.StatusClaimed, Fingerprint: []byte("another"),
+			}, nil)
+			deps := newDepsNoTx(t, store)
+			deps.Metrics = mock_idempotencyuc.NewMockMetrics(ctrl)
+
+			_, replayed, err := idempotency.Replay[payload](reqCtx(fp), deps)
+
+			require.NoError(t, err)
+			assert.False(t, replayed)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("completed で指紋が違えば ErrKeyReused を返し IncFingerprintMismatch を計上する", func(t *testing.T) {
+			t.Parallel()
+			ctrl := gomock.NewController(t)
+			store := mock_idempotency.NewMockStore(ctrl)
+			store.EXPECT().Get(gomock.Any(), "user-1", "key-1").Return(&idempotencybndry.Record{
+				Status: idempotencybndry.StatusCompleted, ResponsePayload: []byte(`{"v":"stored"}`), Fingerprint: []byte("another"),
+			}, nil)
+			metrics := mock_idempotencyuc.NewMockMetrics(ctrl)
+			metrics.EXPECT().IncFingerprintMismatch(gomock.Any(), "PostResources").Times(1)
+			deps := newDepsNoTx(t, store)
+			deps.Metrics = metrics
+
+			_, replayed, err := idempotency.Replay[payload](reqCtx(fp), deps)
+
+			require.ErrorIs(t, err, idempotency.ErrKeyReused)
+			assert.False(t, replayed)
+		})
+
+		t.Run("保存済みペイロードが壊れていれば ErrInternal を返す", func(t *testing.T) {
+			t.Parallel()
+			store := mock_idempotency.NewMockStore(gomock.NewController(t))
+			store.EXPECT().Get(gomock.Any(), "user-1", "key-1").Return(&idempotencybndry.Record{
+				Status: idempotencybndry.StatusCompleted, ResponsePayload: []byte("{"), Fingerprint: fp,
+			}, nil)
+
+			_, replayed, err := idempotency.Replay[payload](reqCtx(fp), newDepsNoTx(t, store))
+
+			require.ErrorIs(t, err, apperror.ErrInternal)
+			assert.False(t, replayed)
+		})
+
+		t.Run("Get の失敗はそのまま伝播する", func(t *testing.T) {
+			t.Parallel()
+			store := mock_idempotency.NewMockStore(gomock.NewController(t))
+			store.EXPECT().Get(gomock.Any(), "user-1", "key-1").Return(nil, apperror.ErrUnavailable)
+
+			_, replayed, err := idempotency.Replay[payload](reqCtx(fp), newDepsNoTx(t, store))
+
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			assert.False(t, replayed)
+		})
+	})
+}
