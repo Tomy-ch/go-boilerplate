@@ -20,7 +20,7 @@ func TestParseTestLog(t *testing.T) {
 			{"Action":"run","Package":"p","Test":"TestB"}
 			{"Action":"build-output","ImportPath":"p"}
 			{"Action":"pass","Package":"p"}
-			`))
+`))
 			assert.Equal(t, map[string]string{"TestA": actionPass, "TestB": ""}, log.tests)
 			assert.Equal(t, map[string]string{"p": actionPass}, log.packages)
 			assert.True(t, log.Healthy())
