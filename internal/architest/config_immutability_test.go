@@ -343,6 +343,22 @@ func Test_collectConfigLoads(t *testing.T) {
 			}, got)
 		})
 
+		t.Run("import の区切りを、行の分け方によらず見分ける", func(t *testing.T) {
+			t.Parallel()
+
+			got := collectConfigLoads(goSource(
+				`import ("fmt"; "go-boilerplate/internal/config")`,
+				"import . /*",
+				`*/ "go-boilerplate/internal/config"`,
+				"var provide = config.New",
+			), "module.go")
+
+			assert.Equal(t, []string{
+				`module.go:3: 別名の import: */ "go-boilerplate/internal/config"`,
+				"module.go:4: 設定の読み込み: var provide = config.New",
+			}, got)
+		})
+
 		t.Run("SubConfig の取り出し、別の package、コメントと文字列の中は挙げない", func(t *testing.T) {
 			t.Parallel()
 
@@ -452,7 +468,7 @@ func configImports(tokens []goToken) (bool, []int) {
 			if path, err := strconv.Unquote(spec.text); err != nil || path != "go-boilerplate/internal/config" {
 				continue
 			}
-			if j > 0 && specs[j-1].line == spec.line {
+			if j > 0 && specs[j-1].text != ";" && !isStringLiteral(specs[j-1]) {
 				renamed = append(renamed, spec.line)
 				continue
 			}
@@ -468,11 +484,18 @@ func importSpecs(rest []goToken) []goToken {
 		rest = rest[1:]
 	}
 	for i, tok := range rest {
-		if (grouped && tok.text == ")") || (!grouped && tok.line != rest[0].line) {
+		if grouped && tok.text == ")" {
 			return rest[:i]
+		}
+		if !grouped && isStringLiteral(tok) {
+			return rest[:i+1]
 		}
 	}
 	return rest
+}
+
+func isStringLiteral(tok goToken) bool {
+	return strings.HasPrefix(tok.text, "\"") || strings.HasPrefix(tok.text, "`")
 }
 
 func scanGoTokens(content []byte) []goToken {

@@ -45,7 +45,7 @@ func NewOutboxRelayApp(cfg *config.Config, channel outboxbndry.Channel) *fx.App 
 
 // RunOutboxReplay は、dead 状態の outbox 行を pending へ戻すワンショット実行を行い、
 // 書き換えた行数と発生したエラーを返します。messageID が nil の場合は全 dead 行を対象とします。
-// ctx がキャンセルされていても停止処理を行い、そのエラーも合わせて返します。
+// 起動した後は、ctx がキャンセルされても停止処理を行い、そのエラーも合わせて返します。
 // DI グラフの構築に失敗した場合、replay を実行せずその構築エラーを返します。
 func RunOutboxReplay(ctx context.Context, cfg *config.Config, messageID *uuid.UUID) (int64, error) {
 	var replay outboxuc.ReplayUsecase

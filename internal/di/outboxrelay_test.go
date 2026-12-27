@@ -15,6 +15,7 @@ import (
 	"go-boilerplate/internal/infrastructure/publisher"
 	outboxbndry "go-boilerplate/internal/usecase/boundary/outbox"
 	outboxuc "go-boilerplate/internal/usecase/outbox"
+	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 )
 
 func TestNewOutboxRelayCore(t *testing.T) {
@@ -85,13 +86,14 @@ func TestRunOutboxReplay(t *testing.T) {
 	config.EnsureRepoRootAndEnv(t, config.TestingEnvValue)
 
 	t.Run("正常系", func(t *testing.T) {
-		t.Run("dead行が無くても0件・エラーなしで起動から停止まで完了する", func(t *testing.T) {
+		t.Run("対象のdead行が無ければ0件・エラーなしで起動から停止まで完了する", func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 			defer cancel()
 
-			count, err := RunOutboxReplay(ctx, loadConfig(t), nil)
+			id := uuidtestkit.NewTestFromSalt(t, "no-such-message")
+			count, err := RunOutboxReplay(ctx, loadConfig(t), &id)
 			require.NoError(t, err)
-			assert.GreaterOrEqual(t, count, int64(0))
+			assert.Zero(t, count)
 		})
 	})
 
@@ -103,6 +105,14 @@ func TestRunOutboxReplay(t *testing.T) {
 			count, err := RunOutboxReplay(ctx, loadConfig(t), nil)
 			require.ErrorIs(t, err, context.Canceled)
 			assert.Zero(t, count)
+		})
+
+		t.Run("渡した設定の停止猶予が0なら、停止の期限切れを返す", func(t *testing.T) {
+			t.Setenv("APP_SHUTDOWN_TIMEOUT", "0s")
+
+			id := uuidtestkit.NewTestFromSalt(t, "no-such-message")
+			_, err := RunOutboxReplay(context.Background(), loadConfig(t), &id)
+			require.ErrorIs(t, err, context.DeadlineExceeded)
 		})
 
 		t.Run("fxグラフの構築に失敗するとpanicせず0件と構築エラーを返す", func(t *testing.T) {
