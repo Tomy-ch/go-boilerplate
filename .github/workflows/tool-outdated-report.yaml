@@ -22,6 +22,8 @@ concurrency:
 
 jobs:
   report:
+    # A manual run on another branch must not replace or close the default branch's report.
+    if: github.ref_name == github.event.repository.default_branch
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -104,8 +106,8 @@ jobs:
           cat tool-outdated.md >> "${GITHUB_STEP_SUMMARY}"
 
       # The issue is the notification, so it is created only while something is actionable and is
-      # closed again once nothing is. Reusing one title as the identity key keeps a weekly schedule
-      # from filing a new issue every Monday.
+      # closed again once nothing is. Reusing the open report keeps a weekly schedule from filing a
+      # new issue every Monday.
       - name: Create or update the report issue
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
         env:
@@ -118,13 +120,24 @@ jobs:
             const owner = context.repo.owner;
             const repo = context.repo.repo;
             const title = 'Tool Version Report: 窓を満たす更新があります';
+            const marker = '<!-- tool-outdated-report -->';
             const runUrl = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
 
             const issues = await github.paginate(github.rest.issues.listForRepo, {
               owner, repo, state: 'open', per_page: 100,
             });
-            const existing = issues.find(issue => issue.title === title);
+            const reports = issues.filter(issue => issue.title === title && !issue.pull_request
+              && issue.user?.login === 'github-actions[bot]' && (issue.body || '').startsWith(marker));
+            if (reports.length > 1) {
+              core.setFailed(`more than one open report: ${reports.map(issue => `#${issue.number}`).join(', ')}`);
+              return;
+            }
+            const existing = reports[0];
 
+            if (!/^\d+$/.test(process.env.ACTIONABLE)) {
+              core.setFailed('the survey reported no count');
+              return;
+            }
             if (Number(process.env.ACTIONABLE) === 0) {
               if (existing) {
                 await github.rest.issues.createComment({
@@ -139,7 +152,7 @@ jobs:
             }
 
             const body = [
-              '<!-- tool-outdated-report -->',
+              marker,
               fs.readFileSync('tool-outdated.md', 'utf8'),
               `実行: [${context.workflow}](${runUrl})`,
             ].join('\n');

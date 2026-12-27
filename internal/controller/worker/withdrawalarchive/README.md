@@ -38,7 +38,9 @@ One queue carries every event the outbox emits, so the handler first checks the 
 attribute and returns success for anything else — the engine then acks it and the message leaves the
 queue. Treating a foreign event as a permanent failure would route every purchase event to the DLQ.
 A message with no `event_type` attribute at all is treated the same way, so messages published
-before the attribute existed do not fill the DLQ either.
+before the attribute existed do not fill the DLQ either. The cost is that a withdrawal event moved back
+from the DLQ without its `event_type` is acked with no archive written; see
+[Dead-letter / redrive](../../../infrastructure/queue/sqs/README.md#dead-letter--redrive).
 
 This works because the sample is the only consumer of `gobp-events`. A deployment with several
 consumers on one queue wants a subscription filter (or a queue per event type) instead, so that each

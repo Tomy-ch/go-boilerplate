@@ -112,15 +112,15 @@ func Test_publisher_Publish(t *testing.T) {
 			assert.Equal(t, messageID.String(), aws.ToString((*got).MessageAttributes[AttrMessageID].StringValue))
 		})
 
-		t.Run("MessageAttributes が上限ちょうどなら送信する", func(t *testing.T) {
+		t.Run("送らないヘッダを除いて 10 属性ちょうどなら送信する", func(t *testing.T) {
 			t.Parallel()
 
 			ctrl := gomock.NewController(t)
 			api := mock_sqs.NewMockAPI(ctrl)
 			got := captureSendMessage(t, api)
 
-			headers := make(map[string]string, maxMessageAttributes-reservedAttributes)
-			for i := range maxMessageAttributes - reservedAttributes {
+			headers := map[string]string{"Authorization": "Bearer secret", "x-empty": ""}
+			for i := range 8 {
 				headers[fmt.Sprintf("x-h%d", i)] = "v"
 			}
 
@@ -131,7 +131,7 @@ func Test_publisher_Publish(t *testing.T) {
 			})
 
 			require.NoError(t, err)
-			assert.Len(t, (*got).MessageAttributes, maxMessageAttributes)
+			assert.Len(t, (*got).MessageAttributes, 10)
 		})
 	})
 
@@ -152,11 +152,11 @@ func Test_publisher_Publish(t *testing.T) {
 			})
 
 			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			require.NotErrorIs(t, err, apperror.ErrPermanent)
 		})
 
 		t.Run("イベント種別が空なら送信前にエラーにする", func(t *testing.T) {
 			t.Parallel()
-			// SQS は空値の属性を拒むため、送っても必ず失敗する。relay が同じ行を延々と再送しないよう手前で弾く。
 			ctrl := gomock.NewController(t)
 			api := mock_sqs.NewMockAPI(ctrl)
 
@@ -164,16 +164,17 @@ func Test_publisher_Publish(t *testing.T) {
 
 			require.ErrorIs(t, err, ErrMissingEventType)
 			require.ErrorIs(t, err, apperror.ErrInvalidArgument)
+			require.ErrorIs(t, err, apperror.ErrPermanent)
 		})
 
-		t.Run("MessageAttributes が上限を超えたら送信前にエラーにする", func(t *testing.T) {
+		t.Run("11 属性になるなら送信前にエラーにする", func(t *testing.T) {
 			t.Parallel()
 
 			ctrl := gomock.NewController(t)
 			api := mock_sqs.NewMockAPI(ctrl)
 
-			headers := make(map[string]string, maxMessageAttributes-reservedAttributes+1)
-			for i := range maxMessageAttributes - reservedAttributes + 1 {
+			headers := make(map[string]string, 9)
+			for i := range 9 {
 				headers[fmt.Sprintf("x-h%d", i)] = "v"
 			}
 
@@ -185,6 +186,7 @@ func Test_publisher_Publish(t *testing.T) {
 
 			require.ErrorIs(t, err, ErrTooManyAttributes)
 			require.ErrorIs(t, err, apperror.ErrInvalidArgument)
+			require.ErrorIs(t, err, apperror.ErrPermanent)
 		})
 
 		t.Run("ctx キャンセルを ErrCanceled へ正規化する", func(t *testing.T) {
@@ -201,6 +203,7 @@ func Test_publisher_Publish(t *testing.T) {
 			})
 
 			require.ErrorIs(t, err, apperror.ErrCanceled)
+			require.NotErrorIs(t, err, apperror.ErrPermanent)
 		})
 	})
 }
