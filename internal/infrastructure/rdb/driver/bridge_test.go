@@ -21,7 +21,8 @@ import (
 )
 
 const (
-	bridgeWait = 20 * time.Second
+	bridgeWait  = 20 * time.Second
+	bridgeStuck = 6 * bridgeWait
 
 	pgErrDivisionByZero = "22012"
 	pgErrInFailedTx     = "25P02"
@@ -63,6 +64,7 @@ func openBridge(t *testing.T, db DatabaseDriver) *bridgeFixture {
 func openTracedBridge(t *testing.T) *bridgeFixture {
 	t.Helper()
 
+	stopIfStuck(t)
 	cfg := config.MockConfigForTest(t, func(in *config.Loader) {
 		in.Database.Host = "localhost"
 		in.DBConnection.MaxConns = 1
@@ -125,9 +127,17 @@ func requireRefusedUnsent(ctx context.Context, t *testing.T, f *bridgeFixture, w
 	assert.Equal(t, before, f.sent.started.Load())
 }
 
-// finishes は、run が期限の中で終わったかを返します。終わらなければ tx を取り消して終わらせ、
-// それでも終わらなければ、後始末も止まるので、別の goroutine の panic で
-// 後始末を待たずに試験のプロセスを終わらせます。
+// stopIfStuck は、後始末まで含めて試験が止まったら、試験のプロセスを終わらせます。
+// 接続のロックを待つ処理は ctx でも後始末でも止められず、試験の goroutine の panic は後始末を先に実行するためです。
+func stopIfStuck(t *testing.T) {
+	t.Helper()
+
+	name := t.Name()
+	timer := time.AfterFunc(bridgeStuck, func() { panic("止まったまま終わらない: " + name) })
+	t.Cleanup(func() { timer.Stop() })
+}
+
+// finishes は、run が期限の中で終わったかを返します。終わらなければ、tx を取り消して終わらせます。
 func (f *bridgeFixture) finishes(run func()) bool {
 	done := make(chan struct{})
 	go func() {
@@ -140,40 +150,40 @@ func (f *bridgeFixture) finishes(run func()) bool {
 	case <-time.After(bridgeWait):
 	}
 	f.bridge.cancelTx()
-	select {
-	case <-done:
-		return false
-	case <-time.After(bridgeWait):
-		go panic("取り消しても終わらない")
-		<-done
-		return false
-	}
+	<-done
+	return false
 }
 
-// waitsForTurn は、b の別の呼び出しが終わるのを待つ goroutine が現れれば true、その前に done が閉じれば false を返します。
+// waitsForTurn は、b の別の呼び出しが終わるのを待つ goroutine が現れれば true、その前に done が閉じるか期限が過ぎれば
+// false を返します。
 func waitsForTurn(b *Bridge, done <-chan struct{}) bool {
 	lock := fmt.Sprintf("%p", &b.mu)
-	buf := make([]byte, 1<<22)
-	for {
+	buf := make([]byte, 1<<20)
+	for limit := time.Now().Add(bridgeWait / 2); time.Now().Before(limit); {
 		select {
 		case <-done:
 			return false
 		case <-time.After(5 * time.Millisecond):
 		}
-		for g := range strings.SplitSeq(string(buf[:runtime.Stack(buf, true)]), "\n\n") {
+		n := runtime.Stack(buf, true)
+		if n == len(buf) {
+			buf = make([]byte, 2*len(buf))
+			continue
+		}
+		for g := range strings.SplitSeq(string(buf[:n]), "\n\n") {
 			if strings.Contains(g, "[sync.Mutex.Lock") && strings.Contains(g, lock) {
 				return true
 			}
 		}
 	}
+	return false
 }
 
 // queuedCall は、1 つ目の呼び出しを引数の変換で止め、2 つ目が順番を待ち始めてから whileQueued を呼び、
-// 1 つ目を leave で抜けさせて、2 つ目のエラーを返します。2 つ目が pgx に届いていないことも確かめます。
+// 1 つ目を leave で抜けさせて、2 つ目のエラーを返します。
 func queuedCall(ctx context.Context, t *testing.T, f *bridgeFixture, whileQueued func(), leave func() error) error {
 	t.Helper()
 
-	before := f.sent.started.Load()
 	var secondErr error
 	queued := false
 	require.True(t, f.finishes(func() {
@@ -204,7 +214,6 @@ func queuedCall(ctx context.Context, t *testing.T, f *bridgeFixture, whileQueued
 		<-second
 	}))
 	require.True(t, queued)
-	assert.Equal(t, before+1, f.sent.started.Load())
 	return secondErr
 }
 
@@ -277,6 +286,27 @@ func TestBridge_End(t *testing.T) {
 			require.NoError(t, execErr)
 			assert.True(t, waited)
 			requireRefusedUnsent(context.Background(), t, f, ErrBridgeEnded)
+			require.NoError(t, f.tx.Commit())
+		})
+
+		t.Run("先に並んでいた呼び出しも、終わりを告げた後は SQL を送らない", func(t *testing.T) {
+			t.Parallel()
+
+			f := openTracedBridge(t)
+			ended := make(chan struct{})
+			before := f.sent.started.Load()
+			err := queuedCall(context.Background(), t, f, func() {
+				go func() {
+					defer close(ended)
+					f.bridge.End()
+				}()
+				for !f.bridge.ended.Load() {
+					time.Sleep(time.Millisecond)
+				}
+			}, func() error { return nil })
+			require.True(t, f.finishes(func() { <-ended }))
+			require.ErrorIs(t, err, ErrBridgeEnded)
+			assert.Equal(t, before+1, f.sent.started.Load())
 			require.NoError(t, f.tx.Commit())
 		})
 
@@ -473,8 +503,10 @@ func TestBridge_use(t *testing.T) {
 			f := openTracedBridge(t)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
+			before := f.sent.started.Load()
 			err := queuedCall(ctx, t, f, cancel, func() error { return nil })
 			require.ErrorIs(t, err, context.Canceled)
+			assert.Equal(t, before+1, f.sent.started.Load())
 			require.NoError(t, f.tx.Commit())
 		})
 

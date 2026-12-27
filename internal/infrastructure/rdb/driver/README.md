@@ -150,7 +150,8 @@ err := func() error {
 
 - It returns an error without sending SQL when the transaction has ended, when the connection has been returned, and when the
   same connection has open rows. It never falls back to the pool.
-- Calls on one bridge run one at a time, and `End` waits for the running call. `COMMIT` and `ROLLBACK` wait for the same statement
+- Create one bridge per transaction, and share it between goroutines. Calls on it run one at a time, and `End` waits for the
+  running call; calls that have not sent SQL yet are refused. `COMMIT` and `ROLLBACK` wait for the same statement
   anyway, so this does not make the transaction longer. Without the wait, a write that finishes after `fn` has returned could
   be committed.
 - `Query` and `QueryRow` read every row before they return, so the whole result is held in memory.

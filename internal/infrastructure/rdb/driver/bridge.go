@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	sqldriver "database/sql/driver"
 	"sync"
+	"sync/atomic"
 
 	"go-boilerplate/pkg/xerrors"
 
@@ -35,7 +36,7 @@ type Bridge struct {
 	cancelTx context.CancelFunc
 
 	mu    sync.Mutex
-	ended bool
+	ended atomic.Bool
 }
 
 // closedConnError は、pgx が閉じた接続で返すエラーと同じく、pgconn.SafeToRetry に「SQL を送っていない」と答えます。
@@ -48,7 +49,7 @@ func (closedConnError) Unwrap() error { return pgconn.ErrConnClosed }
 // SafeToRetry は、常に true を返します。
 func (closedConnError) SafeToRetry() bool { return true }
 
-// NewBridge は、conn で開いている tx の橋渡しを返します。
+// NewBridge は、conn で開いている tx の橋渡しを返します。1 つの tx には 1 つだけ作り、並行する処理でも同じものを使います。
 // cancelTx には、その tx の BeginTx に渡した ctx を取り消す関数を渡します。
 func NewBridge(conn *sql.Conn, cancelTx context.CancelFunc) *Bridge {
 	return &Bridge{conn: conn, cancelTx: cancelTx}
@@ -59,12 +60,12 @@ func WithBridge(ctx context.Context, b *Bridge) context.Context {
 	return context.WithValue(ctx, bridgeKey{}, b)
 }
 
-// End は、橋渡しを終わらせます。実行中の呼び出しが終わるのを待ち、その後の呼び出しは、
+// End は、橋渡しを終わらせ、実行中の呼び出しが終わるのを待ちます。まだ SQL を送っていない呼び出しは、
 // ctx が有効なら ErrBridgeEnded を返します。COMMIT か ROLLBACK の前に呼びます。引数の変換やトレーサーから呼ぶと、戻りません。
 func (b *Bridge) End() {
+	b.ended.Store(true)
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.ended = true
 }
 
 // Exec は、query を実行し、コマンドタグを返します。
@@ -112,14 +113,14 @@ func (b *Bridge) use(ctx context.Context, run func(*pgx.Conn) error) error {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.ended {
+	if b.ended.Load() {
 		return ErrBridgeEnded
 	}
 	return b.conn.Raw(func(dc any) (err error) {
 		finished := false
 		defer func() {
 			if !finished || xerrors.Is(err, sqldriver.ErrBadConn) {
-				b.ended = true
+				b.ended.Store(true)
 				b.cancelTx()
 			}
 		}()

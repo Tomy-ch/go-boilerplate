@@ -22,6 +22,7 @@ import (
 const (
 	bridgeReentryMode = "bridge-reentry"
 	bridgeFaultLimit  = 20 * time.Second
+	bridgeFaultStuck  = 6 * bridgeFaultLimit
 	bridgeArgSQL      = "SELECT $1::text"
 )
 
@@ -38,9 +39,19 @@ type bridgeFault struct {
 
 func (a bridgeArg) Value() (sqldriver.Value, error) { return "", a() }
 
+// stopIfStuck は、後始末まで含めて試験が止まったら、試験のプロセスを終わらせます。
+// 接続のロックを待つ処理は ctx でも後始末でも止められず、試験の goroutine の panic は後始末を先に実行するためです。
+func stopIfStuck(t *testing.T) {
+	t.Helper()
+	name := t.Name()
+	timer := time.AfterFunc(bridgeFaultStuck, func() { panic("止まったまま終わらない: " + name) })
+	t.Cleanup(func() { timer.Stop() })
+}
+
 // runBridgeFault は、次の tx が別の空いた接続で成功しないように、pool の上限を 1 本にします。
 func runBridgeFault(t *testing.T, fault func(ctx context.Context, q driver.DBTX) error) bridgeFault {
 	t.Helper()
+	stopIfStuck(t)
 	e := newBridgeEnv(t, envOptions{maxConns: 1, maxAttempts: 1})
 	key := uniqueKey(t)
 
@@ -74,13 +85,7 @@ func runBridgeFault(t *testing.T, fault func(ctx context.Context, q driver.DBTX)
 			cancel()
 		default:
 		}
-		select {
-		case <-done:
-		case <-time.After(bridgeFaultLimit):
-			// 試験の goroutine の panic は、止まる後始末を先に実行する。
-			go panic("取り消しても終わらない")
-			<-done
-		}
+		<-done
 		require.Fail(t, "Do が期限の中で終わらない")
 	}
 	require.NotZero(t, got.pid, "fault に届いていない")
