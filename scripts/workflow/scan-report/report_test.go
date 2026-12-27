@@ -113,6 +113,10 @@ type (
 		Warnings []string `json:"warnings"`
 	}
 
+	target struct {
+		scan, artifact, file string
+	}
+
 	upload struct {
 		name  string
 		paths []string
@@ -763,6 +767,23 @@ func uploadsOf(file workflow.File) []upload {
 	return uploads
 }
 
+func targetsOf(script string) []target {
+	var (
+		targets []target
+		scan    string
+	)
+	for line := range strings.Lines(script) {
+		if match := entryRe.FindStringSubmatch(line); match != nil {
+			scan = match[1]
+		}
+		if match := targetRe.FindStringSubmatch(line); match != nil {
+			targets = append(targets, target{scan: scan, artifact: match[1], file: match[2]})
+		}
+	}
+
+	return targets
+}
+
 // carries は、拡張子の無い path を、wanted を置くディレクトリとみなす。
 func carries(uploads []upload, name, wanted string) bool {
 	for _, u := range uploads {
@@ -797,8 +818,9 @@ func Test_scanIssueReport_registration(t *testing.T) {
 
 			report := readWorkflow(t, scanReport)
 			watched := report.Root.Field("on").Field("workflow_run").Field("workflows").Names()
-			var registered []string
-			for _, match := range entryRe.FindAllStringSubmatch(scriptOf(t, report), -1) {
+			entries := entryRe.FindAllStringSubmatch(scriptOf(t, report), -1)
+			registered := make([]string, 0, len(entries))
+			for _, match := range entries {
 				registered = append(registered, match[1])
 			}
 
@@ -818,18 +840,11 @@ func Test_scanIssueReport_registration(t *testing.T) {
 			}
 
 			script := scriptOf(t, readWorkflow(t, scanReport))
-			var scan string
-			var checked int
-			for line := range strings.Lines(script) {
-				if match := entryRe.FindStringSubmatch(line); match != nil {
-					scan = match[1]
-				}
-				if match := targetRe.FindStringSubmatch(line); match != nil {
-					checked++
-					assert.True(t, carries(uploads[scan], match[1], match[2]), "%s の %s に %s が無い", scan, match[1], match[2])
-				}
+			targets := targetsOf(script)
+			for _, got := range targets {
+				assert.True(t, carries(uploads[got.scan], got.artifact, got.file), "%s の %s に %s が無い", got.scan, got.artifact, got.file)
 			}
-			assert.Equal(t, strings.Count(script, "{ name: '")-strings.Count(script, "category: "), checked)
+			assert.Len(t, targets, strings.Count(script, "{ name: '")-strings.Count(script, "category: "))
 		})
 	})
 }
