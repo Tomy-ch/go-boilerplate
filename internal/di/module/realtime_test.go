@@ -22,6 +22,7 @@ import (
 	realtimeinfra "go-boilerplate/internal/infrastructure/realtime"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
+	otelhttpclient "go-boilerplate/internal/observability/httpclient"
 	otelmetrics "go-boilerplate/internal/observability/metrics"
 	mock_clock "go-boilerplate/internal/usecase/boundary/clock/mock"
 	rt "go-boilerplate/internal/usecase/boundary/realtime"
@@ -61,7 +62,7 @@ func realtimeRunDeps(t *testing.T) fx.Option {
 		fx.Provide(func() *config.RealtimeConfig { return config.NewRealtimeConfig(cfg) }),
 		fx.Provide(func() logging.Logger { return logging.NewTestLogger(t) }),
 		fx.Provide(func() observability.TracerFactory { return observability.NewNoopTracerFactory(t) }),
-		fx.Provide(func() *observability.OutboundHTTPClient { return observability.NewDisabledOutboundHTTPClient(true) }),
+		fx.Provide(func() *otelhttpclient.OutboundHTTPClient { return otelhttpclient.NewDisabledOutboundHTTPClient(true) }),
 		fx.Provide(echo.New),
 		fx.Replace(testFanout(t)),
 		// 計装は MeterProvider を要るが、ObservabilityModule は global の registry を触るため
@@ -184,7 +185,7 @@ func Test_provideRealtimeClient(t *testing.T) {
 					mock,
 				),
 				config.NewEndpointConfig(mock),
-				observability.NewDisabledOutboundHTTPClient(true),
+				otelhttpclient.NewDisabledOutboundHTTPClient(true),
 			)
 			require.NoError(t, err)
 			assert.Nil(t, c.Options().BaseEndpoint, "テスト設定の endpoint は空＝SDK 既定の解決")
@@ -345,7 +346,7 @@ func Test_provideRealtimeFanout(t *testing.T) {
 			})
 			cfg := config.NewRealtimeConfig(mock)
 			epCfg := config.NewEndpointConfig(mock)
-			outbound := observability.NewDisabledOutboundHTTPClient(true)
+			outbound := otelhttpclient.NewDisabledOutboundHTTPClient(true)
 
 			f, err := provideRealtimeFanout(cfg, epCfg, outbound)
 			require.NoError(t, err)
@@ -367,7 +368,7 @@ func Test_provideRealtimeFanout(t *testing.T) {
 			_, err := provideRealtimeFanout(
 				config.NewRealtimeConfig(mock),
 				config.NewEndpointConfig(mock),
-				observability.NewDisabledOutboundHTTPClient(true),
+				otelhttpclient.NewDisabledOutboundHTTPClient(true),
 			)
 			require.ErrorIs(t, err, ErrRealtimeTopicNotConfigured)
 		})

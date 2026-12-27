@@ -3,6 +3,7 @@ package module
 import (
 	"go-boilerplate/internal/di/server/hook"
 	"go-boilerplate/internal/observability"
+	otelhttpclient "go-boilerplate/internal/observability/httpclient"
 	otelmetrics "go-boilerplate/internal/observability/metrics"
 	"go-boilerplate/internal/observability/metrics/buildinfo"
 
@@ -25,7 +26,7 @@ func ObservabilityModule() fx.Option {
 			observability.NewTraceExtractor,
 			observability.NewPgxTracer,
 			observability.NewTextMapPropagator,
-			observability.NewHTTPClientTransport,
+			otelhttpclient.NewHTTPClientTransport,
 			otelmetrics.NewHTTPClientMetrics,
 			provideOutboundHTTPClient,
 			buildinfo.NewCollector,

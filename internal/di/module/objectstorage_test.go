@@ -10,6 +10,7 @@ import (
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/infrastructure/objectstorage"
 	"go-boilerplate/internal/observability"
+	otelhttpclient "go-boilerplate/internal/observability/httpclient"
 	objectstoragebd "go-boilerplate/internal/usecase/boundary/objectstorage"
 )
 
@@ -63,7 +64,7 @@ func Test_provideObjectStorage(t *testing.T) {
 			epCfg := config.NewEndpointConfig(mock)
 			tf := observability.NewNoopTracerFactory(t)
 
-			outbound := observability.NewDisabledOutboundHTTPClient(true)
+			outbound := otelhttpclient.NewDisabledOutboundHTTPClient(true)
 			got, err := provideObjectStorage(cfg, epCfg, outbound, tf)
 			require.NoError(t, err)
 

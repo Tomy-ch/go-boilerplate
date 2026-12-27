@@ -1,4 +1,4 @@
-package observability
+package httpclient
 
 import (
 	"context"
@@ -11,6 +11,7 @@ import (
 	"sync"
 	"testing"
 
+	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/observability/testkit"
 
 	"github.com/stretchr/testify/assert"
@@ -102,7 +103,7 @@ func callOutbound(
 		req.Header.Set("Authorization", authorization)
 	}
 
-	client := NewOutboundHTTPClient(NewHTTPClientTransport(rec.TracerProvider(), NewTextMapPropagator()), true)
+	client := NewOutboundHTTPClient(NewHTTPClientTransport(rec.TracerProvider(), observability.NewTextMapPropagator()), true)
 	res, err := client.Do(req)
 	if err != nil {
 		return nil, err

@@ -10,6 +10,7 @@ import (
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/observability"
+	otelhttpclient "go-boilerplate/internal/observability/httpclient"
 	otelmetrics "go-boilerplate/internal/observability/metrics"
 	"go-boilerplate/internal/observability/testkit"
 	clocktestkit "go-boilerplate/internal/usecase/boundary/clock/testkit"
@@ -38,7 +39,7 @@ func TestClientOutput(t *testing.T) {
 		profile.PropagateTrace = true
 		profile.MaxAttempts = attempts
 		c := New(
-			observability.NewHTTPClientTransport(rec.TracerProvider(), observability.NewTextMapPropagator()),
+			otelhttpclient.NewHTTPClientTransport(rec.TracerProvider(), observability.NewTextMapPropagator()),
 			clk, clk, NewRegistry(map[Downstream]Profile{ds: profile}), otelmetrics.NewNoopHTTPClientMetrics(t),
 		)
 		ctx, end := rec.StartSpan(context.Background(), "request")

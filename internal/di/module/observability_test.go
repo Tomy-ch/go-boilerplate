@@ -23,6 +23,7 @@ import (
 	"go-boilerplate/internal/logging"
 	mock_logging "go-boilerplate/internal/logging/mock"
 	"go-boilerplate/internal/observability"
+	otelhttpclient "go-boilerplate/internal/observability/httpclient"
 	"go-boilerplate/internal/observability/testkit"
 	"go-boilerplate/internal/system"
 )
@@ -278,7 +279,7 @@ func TestObservabilityModule(t *testing.T) {
 
 			var (
 				pgxTracer *otelpgx.Tracer
-				transport *observability.HTTPClientTransport
+				transport *otelhttpclient.HTTPClientTransport
 			)
 
 			opts := append(obsDeps(t), ObservabilityModule(), fx.Populate(&pgxTracer, &transport))

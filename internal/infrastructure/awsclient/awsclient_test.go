@@ -9,7 +9,7 @@ import (
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/infrastructure/awsclient"
-	"go-boilerplate/internal/observability"
+	otelhttpclient "go-boilerplate/internal/observability/httpclient"
 )
 
 // isolateCredentialChain は、SDK 既定の credential chain が実行マシンの設定を拾わないようにします。
@@ -67,7 +67,7 @@ func TestResolve(t *testing.T) {
 		//nolint:paralleltest // 親が t.Setenv を使用するため並列化不可
 		t.Run("API 呼び出し用の HTTPClient を割り当てる", func(t *testing.T) {
 			isolateCredentialChain(t)
-			outbound := observability.NewDisabledOutboundHTTPClient(true)
+			outbound := otelhttpclient.NewDisabledOutboundHTTPClient(true)
 
 			got, err := awsclient.Resolve(t.Context(), awsclient.Config{
 				Region:          "us-east-1",

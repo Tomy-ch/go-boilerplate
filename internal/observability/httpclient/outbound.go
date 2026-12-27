@@ -1,7 +1,9 @@
-package observability
+package httpclient
 
 import (
 	"net/http"
+
+	"go-boilerplate/internal/observability"
 
 	"go.opentelemetry.io/otel/trace/noop"
 )
@@ -76,7 +78,7 @@ func limitedRedirectForOutbound(req *http.Request, via []*http.Request) error {
 // 依らず効くため、この経路でも link-local は拒否されます。
 func NewDisabledOutboundHTTPClient(allowPrivateNetwork bool) *OutboundHTTPClient {
 	return NewOutboundHTTPClient(
-		NewHTTPClientTransport(noop.NewTracerProvider(), NewTextMapPropagator()),
+		NewHTTPClientTransport(noop.NewTracerProvider(), observability.NewTextMapPropagator()),
 		allowPrivateNetwork,
 	)
 }

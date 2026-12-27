@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go-boilerplate/internal/config"
-	"go-boilerplate/internal/observability"
+	otelhttpclient "go-boilerplate/internal/observability/httpclient"
 )
 
 func newAppCfgForEnv(t *testing.T, env string) *config.ApplicationConfig {
@@ -64,12 +64,12 @@ func Test_provideOutboundHTTPClient(t *testing.T) {
 			// dial 時のガードが発火しない。方針ごとに transport を分けて判定する。
 			localErr := getWith(
 				t,
-				provideOutboundHTTPClient(observability.NewGuardedHTTPClientTransport(t), newAppCfgForEnv(t, config.EnvLocal)),
+				provideOutboundHTTPClient(otelhttpclient.NewGuardedHTTPClientTransport(t), newAppCfgForEnv(t, config.EnvLocal)),
 				srv.URL,
 			)
 			prdErr := getWith(
 				t,
-				provideOutboundHTTPClient(observability.NewGuardedHTTPClientTransport(t), newAppCfgForEnv(t, config.EnvProduction)),
+				provideOutboundHTTPClient(otelhttpclient.NewGuardedHTTPClientTransport(t), newAppCfgForEnv(t, config.EnvProduction)),
 				srv.URL,
 			)
 
@@ -80,7 +80,7 @@ func Test_provideOutboundHTTPClient(t *testing.T) {
 }
 
 // getWith は、指定クライアントで url へ GET し、その結果のエラーだけを返します。
-func getWith(t *testing.T, client *observability.OutboundHTTPClient, url string) error {
+func getWith(t *testing.T, client *otelhttpclient.OutboundHTTPClient, url string) error {
 	t.Helper()
 
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, url, nil)

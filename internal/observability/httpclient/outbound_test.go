@@ -1,10 +1,12 @@
-package observability
+package httpclient
 
 import (
 	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"go-boilerplate/internal/observability"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -30,7 +32,7 @@ func TestNewOutboundHTTPClient(t *testing.T) {
 		t.Run("ガード付き transport を持つクライアントを返す", func(t *testing.T) {
 			t.Parallel()
 
-			got := NewOutboundHTTPClient(NewHTTPClientTransport(noop.NewTracerProvider(), NewTextMapPropagator()), true)
+			got := NewOutboundHTTPClient(NewHTTPClientTransport(noop.NewTracerProvider(), observability.NewTextMapPropagator()), true)
 
 			require.NotNil(t, got)
 			require.NotNil(t, got.Client)
@@ -40,7 +42,7 @@ func TestNewOutboundHTTPClient(t *testing.T) {
 		t.Run("リダイレクト方針を持つ", func(t *testing.T) {
 			t.Parallel()
 
-			got := NewOutboundHTTPClient(NewHTTPClientTransport(noop.NewTracerProvider(), NewTextMapPropagator()), false)
+			got := NewOutboundHTTPClient(NewHTTPClientTransport(noop.NewTracerProvider(), observability.NewTextMapPropagator()), false)
 
 			require.NotNil(t, got.CheckRedirect)
 			// 追従範囲そのものは Test_limitedRedirectForOutbound が持つ。ここは方針の結線だけを見る。

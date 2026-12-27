@@ -13,7 +13,7 @@ import (
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/infrastructure/httpclient"
 	"go-boilerplate/internal/infrastructure/system"
-	"go-boilerplate/internal/observability"
+	otelhttpclient "go-boilerplate/internal/observability/httpclient"
 	otelmetrics "go-boilerplate/internal/observability/metrics"
 	mock_clock "go-boilerplate/internal/usecase/boundary/clock/mock"
 	clocktestkit "go-boilerplate/internal/usecase/boundary/clock/testkit"
@@ -48,7 +48,7 @@ func retryProfile() httpclient.Registry {
 func newClient(t *testing.T, registry httpclient.Registry) httpclient.Client {
 	t.Helper()
 	return httpclient.New(
-		observability.NewNoopHTTPClientTransport(t),
+		otelhttpclient.NewNoopHTTPClientTransport(t),
 		clocktestkit.NewNoopSleeper(t),
 		system.NewClock(),
 		registry,
@@ -66,7 +66,7 @@ func TestNew(t *testing.T) {
 			t.Parallel()
 
 			client := httpclient.New(
-				observability.NewNoopHTTPClientTransport(t),
+				otelhttpclient.NewNoopHTTPClientTransport(t),
 				clocktestkit.NewNoopSleeper(t),
 				system.NewClock(),
 				httpclient.NewRegistry(nil),
@@ -585,7 +585,7 @@ func Test_client_Do_Retry(t *testing.T) {
 				}).AnyTimes()
 
 			client := httpclient.New(
-				observability.NewNoopHTTPClientTransport(t),
+				otelhttpclient.NewNoopHTTPClientTransport(t),
 				sleeper,
 				system.NewClock(),
 				retryProfile(),
@@ -630,7 +630,7 @@ func Test_client_Do_Backoff(t *testing.T) {
 				}).AnyTimes()
 
 			client := httpclient.New(
-				observability.NewNoopHTTPClientTransport(t),
+				otelhttpclient.NewNoopHTTPClientTransport(t),
 				sleeper,
 				system.NewClock(),
 				registry,
@@ -681,7 +681,7 @@ func Test_client_Do_Deadline(t *testing.T) {
 			// 開始時刻は実時刻と混同しないよう遠未来に置く。
 			fakeClock := clocktestkit.NewStepClock(time.Now().Add(time.Hour), 20*time.Second)
 			client := httpclient.New(
-				observability.NewNoopHTTPClientTransport(t),
+				otelhttpclient.NewNoopHTTPClientTransport(t),
 				fakeClock,
 				fakeClock,
 				registry,
@@ -1001,7 +1001,7 @@ func Test_client_Do_RetryAfter(t *testing.T) {
 				}).AnyTimes()
 
 			client := httpclient.New(
-				observability.NewNoopHTTPClientTransport(t),
+				otelhttpclient.NewNoopHTTPClientTransport(t),
 				sleeper,
 				system.NewClock(),
 				registry,
