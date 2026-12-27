@@ -84,6 +84,7 @@ func TestPgPoCTap(t *testing.T) {
 		t.Run("COMMIT した tx は、同じ番号の開始・文・結果・COMMIT として見える", func(t *testing.T) {
 			t.Parallel()
 			env := newPgEnv(t, pgEnvOptions{maxConns: 1, ddl: []string{"observer.sql"}})
+			require.NoError(t, env.mgr.Do(context.Background(), func(context.Context) error { return nil }))
 			mark := env.tap.Mark()
 			require.NoError(t, env.mgr.Do(context.Background(), func(ctx context.Context) error {
 				tx, _ := txpoc.TxFromContext(ctx)
@@ -93,9 +94,10 @@ func TestPgPoCTap(t *testing.T) {
 
 			w := env.tap.Since(mark)
 			require.Equal(t, []string{"txBegin", "sent", "result", "txCommit"}, eventKinds(w))
-			for _, e := range w.Events {
-				assert.Equal(t, w.Events[0].TxSeq, e.TxSeq)
-				assert.NotZero(t, e.TxSeq)
+			for i, op := range []int{1, 2, 2, 3} {
+				assert.Equal(t, op, w.Events[i].OpSeq)
+				assert.Equal(t, 1, w.Events[i].TxSeq)
+				assert.Equal(t, 1, w.Events[i].ConnSeq)
 			}
 			require.NotNil(t, w.Events[2].RowsAffected)
 			assert.Equal(t, int64(1), *w.Events[2].RowsAffected)

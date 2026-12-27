@@ -183,15 +183,28 @@ func (p *PGTap) Mark() PGTapMark {
 	return PGTapMark{events: len(p.events), roundTrips: p.roundTrips}
 }
 
-// Since は、m より後の出来事を、番号を 1 から振り直して返します。
+// Since は、m より後の出来事を、すべての番号を現れた順に 1 から振り直して返します。
 func (p *PGTap) Since(m PGTapMark) PGWindow {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	events := append([]pgverify.Event(nil), p.events[m.events:]...)
+	ops, txs, conns := map[int]int{}, map[int]int{0: 0}, map[int]int{}
 	for i := range events {
-		events[i].EventSeq = i + 1
+		e := &events[i]
+		e.EventSeq = i + 1
+		e.OpSeq = renumber(ops, e.OpSeq, len(ops)+1)
+		e.TxSeq = renumber(txs, e.TxSeq, len(txs))
+		e.ConnSeq = renumber(conns, e.ConnSeq, len(conns)+1)
 	}
 	return PGWindow{Events: events, RoundTrips: p.roundTrips - m.roundTrips}
+}
+
+func renumber(seen map[int]int, seq, next int) int {
+	if n, ok := seen[seq]; ok {
+		return n
+	}
+	seen[seq] = next
+	return next
 }
 
 // Binds は、送った文ごとの bind の数です。
