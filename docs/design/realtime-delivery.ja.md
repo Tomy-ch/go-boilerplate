@@ -138,7 +138,7 @@ stateDiagram-v2
     Unsubscribing --> [*]: HTTP shutdown
     Ready --> Crashed: process dies without Stop
     Crashed --> Orphaned: lease expires (2 min) + safety margin (5 min)
-    Orphaned --> Reclaimed: orphan-cleanup job takes ownership by conditional update<br/>unsubscribe → delete queue → delete lease
+    Orphaned --> Reclaimed: orphan-cleanup job takes ownership by conditional update<br/>delete queue → unsubscribe → delete lease
 ```
 
 起動順は provisioning → subscription → consumer → HTTP listen / ready であり、instance lease は queue が存在するより**先**に書く。lease に名指される前に死んだプロセスが queue を残した場合、orphan-cleanup job は期限切れの lease 経由でしか resource に辿り着けないため、その queue は二度と回収できないからである。停止はその逆順で、SSE の drain を consumer 停止と `http.Server.Shutdown` の**前**に行うため、長寿命接続が shutdown を塞ぐことはない。そして lease は queue と subscription が消えた後に**最後**に削除する（teardown に失敗しているのに lease を先に消すと、残骸が cleanup job から見えなくなる）。
