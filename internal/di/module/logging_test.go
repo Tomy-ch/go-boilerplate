@@ -2,7 +2,7 @@ package module
 
 import (
 	"context"
-	"strings"
+	"regexp"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -14,6 +14,9 @@ import (
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/observability/testkit"
 )
+
+// severityOrStack は、記録ごとの重大度と stacktrace の属性を、出た順に拾います。
+var severityOrStack = regexp.MustCompile(`\btext="\w+"|\bcode\.stacktrace=`)
 
 func TestLoggingModule_ProvidesLoggerAndFields(t *testing.T) {
 	t.Parallel()
@@ -63,40 +66,37 @@ func Test_provideLogger(t *testing.T) {
 		return appCfg
 	}
 
-	stacktraces := func(t *testing.T, mode string) map[string]bool {
+	record := func(t *testing.T, mode string) []string {
 		t.Helper()
 
-		got := map[string]bool{}
-		for _, level := range []string{"info", "warn", "error"} {
-			appCfg := newAppCfg(t, mode, level)
-			rec := testkit.NewLogRecorder(t)
-			obsCfg := config.NewObservabilityConfig(config.MockConfigForTest(t))
-			lg, err := provideLogger(appCfg, observability.NewLogCore(obsCfg, appCfg, rec.LoggerProvider()), nil)
-			require.NoError(t, err)
+		appCfg := newAppCfg(t, mode, "info")
+		rec := testkit.NewLogRecorder(t)
+		obsCfg := config.NewObservabilityConfig(config.MockConfigForTest(t))
+		lg, err := provideLogger(appCfg, observability.NewLogCore(obsCfg, appCfg, rec.LoggerProvider()), nil)
+		require.NoError(t, err)
+		lg.Debug(t.Context(), "probe")
+		lg.Info(t.Context(), "probe")
+		lg.Warn(t.Context(), "probe")
+		lg.Error(t.Context(), "probe")
 
-			output := map[string]func(context.Context, string, ...*logging.Field){
-				"info": lg.Info, "warn": lg.Warn, "error": lg.Error,
-			}
-			output[level](t.Context(), "probe")
-			rendered := rec.Render()
-			require.Contains(t, rendered, `body=STRING:"probe"`)
-			got[level] = strings.Contains(rendered, "stacktrace=")
-		}
-
-		return got
+		return severityOrStack.FindAllString(rec.Render(), -1)
 	}
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("本番モードはErrorからstacktraceを付ける", func(t *testing.T) {
+		t.Run("本番モードは設定したレベルから出しErrorからstacktraceを付ける", func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, map[string]bool{"info": false, "warn": false, "error": true}, stacktraces(t, config.ProductionMode))
+			assert.Equal(t, []string{
+				`text="info"`, `text="warn"`, `text="error"`, "code.stacktrace=",
+			}, record(t, config.ProductionMode))
 		})
 
-		t.Run("開発モードはWarnからstacktraceを付ける", func(t *testing.T) {
+		t.Run("開発モードは設定したレベルから出しWarnからstacktraceを付ける", func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, map[string]bool{"info": false, "warn": true, "error": true}, stacktraces(t, config.DevelopmentMode))
+			assert.Equal(t, []string{
+				`text="info"`, `text="warn"`, "code.stacktrace=", `text="error"`, "code.stacktrace=",
+			}, record(t, config.DevelopmentMode))
 		})
 
 		t.Run("本番モードでもdebug指定でLoggerを返す", func(t *testing.T) {

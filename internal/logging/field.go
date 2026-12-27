@@ -14,7 +14,7 @@ type fieldKey string
 
 // Field は、ログフィールドを表します。
 type Field struct {
-	// zf の Type が zapcore.UnknownType のとき、書くときに zap.Any で型を決める。
+	// zf の Type が zapcore.UnknownType なのは Any とゼロ値で、そのまま zap へ渡すと panic する。
 	zf zap.Field
 }
 
@@ -70,7 +70,7 @@ func SplitStackLines(s string) []string {
 }
 
 // Any は、任意の型のログフィールドを作成します。
-// v がポインタのとき、出力されるのはログを書く時点で指している値です。
+// v が基本型へのポインタのとき、出力されるのはログを書く時点で指している値です。
 func Any(key fieldKey, v any) *Field {
 	return &Field{zf: zap.Field{Key: string(key), Type: zapcore.UnknownType, Interface: v}}
 }

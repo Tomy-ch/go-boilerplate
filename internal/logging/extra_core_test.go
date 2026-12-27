@@ -173,12 +173,11 @@ func TestWithCore(t *testing.T) {
 		t.Run("logger以外のLogger実装はゲートできず受け取った値をそのまま返す", func(t *testing.T) {
 			t.Parallel()
 
-			var other Logger
+			other := struct{ Logger }{NewConsoleLogger(LevelDebug(), LevelError(), nil)}
 			enc := zapcore.NewJSONEncoder(zapcore.EncoderConfig{MessageKey: "msg"})
 			extra := zapcore.NewCore(enc, zapcore.AddSync(&bytes.Buffer{}), zapcore.DebugLevel)
 
-			got := WithCore(other, extra)
-			assert.Nil(t, got)
+			assert.Equal(t, Logger(other), WithCore(other, extra))
 		})
 	})
 }
@@ -211,10 +210,15 @@ func Test_levelGatedCore_Check(t *testing.T) {
 		t.Run("min未満のレベルは追加せず受け取ったCheckedEntryをそのまま返す", func(t *testing.T) {
 			t.Parallel()
 
-			gated, _ := newGatedCore(t)
-			ce := gated.Check(zapcore.Entry{Level: zapcore.InfoLevel, Message: "hi"}, nil)
+			gated, buf := newGatedCore(t)
+			entry := zapcore.Entry{Level: zapcore.InfoLevel, Message: "hi"}
+			received := (*zapcore.CheckedEntry)(nil).AddCore(entry, zapcore.NewNopCore())
 
-			assert.Nil(t, ce)
+			got := gated.Check(entry, received)
+
+			require.Same(t, received, got)
+			got.Write()
+			assert.Empty(t, buf.String())
 		})
 	})
 }

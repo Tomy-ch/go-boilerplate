@@ -1,6 +1,7 @@
 package logging
 
 import (
+	"fmt"
 	"math"
 	"testing"
 	"time"
@@ -13,8 +14,18 @@ import (
 	"go.uber.org/zap/zapcore"
 )
 
-// testKey は、項目の試験で使う鍵です。
 const testKey = "key"
+
+// tracedError は、詳細の書式で決まった複数行を返すエラーです。
+type tracedError struct{}
+
+// Error は、要約を返します。
+func (tracedError) Error() string { return "要約" }
+
+// Format は、書式によらず要約とスタックトレースを書き出します。
+func (tracedError) Format(s fmt.State, _ rune) {
+	_, _ = fmt.Fprint(s, "要約\nframe\n\t/path/to/file.go:10")
+}
 
 // writtenField は、core へ渡す直前の形に直した 1 項目を返します。
 func writtenField(t *testing.T, f *Field) zap.Field {
@@ -177,11 +188,9 @@ func TestStacktrace(t *testing.T) {
 		t.Run("スタックトレースを行の配列で書く", func(t *testing.T) {
 			t.Parallel()
 
-			err := xerrors.New("something went wrong")
-			want := SplitStackLines(xerrors.StackTrace(err))
+			want := zap.Strings(testKey, []string{"要約", "frame", "/path/to/file.go:10"})
 
-			require.Greater(t, len(want), 1)
-			assert.Equal(t, zap.Strings(testKey, want), writtenField(t, Stacktrace(testKey, err)))
+			assert.Equal(t, want, writtenField(t, Stacktrace(testKey, tracedError{})))
 		})
 
 		t.Run("nilのエラーは空の配列の項目として書く", func(t *testing.T) {
@@ -266,16 +275,6 @@ func TestAny(t *testing.T) {
 			t.Parallel()
 
 			assert.Equal(t, zap.Any(testKey, nil), writtenField(t, Any(testKey, nil)))
-		})
-
-		t.Run("ポインタは書く時点で指している値を書く", func(t *testing.T) {
-			t.Parallel()
-
-			n := 1
-			field := Any(testKey, &n)
-			n = 2
-
-			assert.Equal(t, zap.Int(testKey, 2), writtenField(t, field))
 		})
 	})
 }
