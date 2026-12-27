@@ -52,7 +52,11 @@ func RedactURLError(err *url.Error) *url.Error {
 	if cause != nil && strings.HasPrefix(cause.Error(), unparsableLocationPrefix) {
 		cause = errUnparsableLocation
 	}
-	return &url.Error{Op: err.Op, URL: RedactURL(err.URL), Err: SafeTransportError(cause)}
+	target := unredactableURL
+	if hasClearUserinfo(err.URL) {
+		target = RedactURL(err.URL)
+	}
+	return &url.Error{Op: err.Op, URL: target, Err: SafeTransportError(cause)}
 }
 
 // RedactURL は、rawURL からクエリ・userinfo・フラグメントを除き、scheme・host・path を残します。
@@ -62,16 +66,13 @@ func RedactURL(rawURL string) string {
 	if err != nil || parsed.Host == "" {
 		return unredactableURL
 	}
-	if !hasClearUserinfo(rawURL) {
-		return unredactableURL
-	}
 	parsed.RawQuery = ""
 	parsed.User = nil
 	parsed.Fragment = ""
 	return parsed.String()
 }
 
-// hasClearUserinfo は、rawURL の userinfo の終わりが 1 か所に決まるかを返します。
+// hasClearUserinfo は、パスワードを伏せた rawURL の userinfo の終わりが 1 か所に決まるかを返します。
 func hasClearUserinfo(rawURL string) bool {
 	masks := strings.Count(rawURL, maskedPassword)
 	if masks == 0 {

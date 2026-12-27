@@ -15,12 +15,10 @@ type safeError struct {
 	errorType string
 }
 
-// timeouter は、期限切れかを答えるエラーです。
 type timeouter interface {
 	Timeout() bool
 }
 
-// temporaryReporter は、一時的なものかを答えるエラーです。
 type temporaryReporter interface {
 	Temporary() bool
 }

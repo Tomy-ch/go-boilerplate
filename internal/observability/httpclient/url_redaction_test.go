@@ -95,6 +95,49 @@ func TestRedactURLError(t *testing.T) {
 			require.NoError(t, RedactURLError(&url.Error{Op: "Get", URL: "https://api.example.com"}).Err)
 		})
 	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		redacted := func(rawURL string) string {
+			return RedactURLError(&url.Error{Op: "Get", URL: rawURL}).URL
+		}
+
+		t.Run("名前に区切りの文字を含み、userinfo として読めないURLはupstreamを返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, "upstream", redacted("https://user/mark:***@api.example.com/rates"))
+			assert.Equal(t, "upstream", redacted("https://user?mark:***@api.example.com/rates"))
+		})
+
+		t.Run("userinfo の終わりが決まらない URL はupstreamを返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, "upstream", redacted("https://a@b/mark:***@api.example.com/rates"))
+			assert.Equal(t, "upstream", redacted("https://a@b?mark:***@api.example.com/rates"))
+			assert.Equal(t, "upstream", redacted("https://a@b#mark:***@api.example.com/rates"))
+			assert.Equal(t, "upstream", redacted("https://a:***@b/mark:***@api.example.com/rates"))
+		})
+
+		t.Run("http.Client が返すエラーの URL も、同じ規則で直す", func(t *testing.T) {
+			t.Parallel()
+
+			for _, name := range []string{"a@b/usermark", "a@b?usermark", "a@b#usermark", "a:***@b/usermark"} {
+				target := url.URL{Scheme: "http", User: url.UserPassword(name, "x"), Host: "api.example.com", Path: "/rates"}
+				req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, target.String(), nil)
+				require.NoError(t, err)
+
+				resp, err := (&http.Client{Transport: &captureRoundTripper{err: errTestRoundTrip}}).Do(req)
+
+				if resp != nil {
+					_ = resp.Body.Close()
+				}
+				var urlErr *url.Error
+				require.True(t, xerrors.As(err, &urlErr))
+				assert.Equal(t, "upstream", RedactURLError(urlErr).URL)
+			}
+		})
+	})
 }
 
 func TestRedactURL(t *testing.T) {
@@ -112,6 +155,12 @@ func TestRedactURL(t *testing.T) {
 			}
 
 			assert.Equal(t, "https://api.example.com/rates", RedactURL(u.String()))
+		})
+
+		t.Run("クエリの中の文字は、残す host と path に影響しない", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, "https://api.example.com/rates", RedactURL("https://api.example.com/rates?mark=:***@"))
 		})
 
 		t.Run("パスワードを伏せた userinfo も除去する", func(t *testing.T) {
@@ -136,41 +185,6 @@ func TestRedactURL(t *testing.T) {
 			assert.Equal(t, "upstream", RedactURL("mailto:mark"))
 			assert.Equal(t, "upstream", RedactURL("mark text"))
 			assert.Equal(t, "upstream", RedactURL(""))
-		})
-
-		t.Run("名前に区切りの文字を含み、userinfo として読めないURLはupstreamを返す", func(t *testing.T) {
-			t.Parallel()
-
-			assert.Equal(t, "upstream", RedactURL("https://user/mark:***@api.example.com/rates"))
-			assert.Equal(t, "upstream", RedactURL("https://user?mark:***@api.example.com/rates"))
-		})
-
-		t.Run("userinfo の終わりが決まらない URL はupstreamを返す", func(t *testing.T) {
-			t.Parallel()
-
-			assert.Equal(t, "upstream", RedactURL("https://a@b/mark:***@api.example.com/rates"))
-			assert.Equal(t, "upstream", RedactURL("https://a@b?mark:***@api.example.com/rates"))
-			assert.Equal(t, "upstream", RedactURL("https://a@b#mark:***@api.example.com/rates"))
-			assert.Equal(t, "upstream", RedactURL("https://a:***@b/mark:***@api.example.com/rates"))
-		})
-
-		t.Run("http.Client が返すエラーの URL も、同じ規則で直す", func(t *testing.T) {
-			t.Parallel()
-
-			for _, name := range []string{"a@b/usermark", "a@b?usermark", "a@b#usermark", "a:***@b/usermark"} {
-				target := url.URL{Scheme: "http", User: url.UserPassword(name, "x"), Host: "api.example.com", Path: "/rates"}
-				req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, target.String(), nil)
-				require.NoError(t, err)
-
-				resp, err := (&http.Client{Transport: &captureRoundTripper{err: errTestRoundTrip}}).Do(req)
-
-				if resp != nil {
-					_ = resp.Body.Close()
-				}
-				var urlErr *url.Error
-				require.True(t, xerrors.As(err, &urlErr))
-				assert.Equal(t, "upstream", RedactURLError(urlErr).URL)
-			}
 		})
 	})
 }

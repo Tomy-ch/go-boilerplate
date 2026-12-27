@@ -68,7 +68,7 @@ type errorSanitizingBody struct {
 // SafeTransportError は、err の文を、相手が送った値やホスト名を含まない文に替えたエラーを返します。
 // 判定は NewSafeError のとおりです。unchangedErrors のエラーは、同じ値のまま返します。
 func SafeTransportError(err error) error {
-	if err == nil || slices.Contains(unchangedErrors, err) || isPlaintextResponse(err) {
+	if err == nil || slices.Contains(unchangedErrors, err) {
 		return err
 	}
 	text, _ := SafeTransportText(err)
@@ -104,6 +104,9 @@ func classifiedText(err error) (string, bool) {
 // 101 の本文は書き込みにも使われるため、そのまま返します。
 func (rt errorSanitizingRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
 	resp, err := rt.inner.RoundTrip(req)
+	if err != nil && isPlaintextResponse(err) {
+		return resp, err
+	}
 	if err != nil {
 		return resp, SafeTransportError(err)
 	}

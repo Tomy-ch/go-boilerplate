@@ -13,18 +13,18 @@ import (
 	"strings"
 	"syscall"
 	"testing"
-	"time"
 
 	"go-boilerplate/pkg/xerrors"
 
+	"github.com/aws/aws-sdk-go-v2/aws/retry"
+	"github.com/aws/smithy-go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 const (
-	connectionLimit = 10 * time.Second
 	// malformedResponse は、HTTP として読めない応答です。
-	malformedResponse = peerText + " is not http\r\n\r\n"
+	malformedResponse = peerText + "\r\n\r\n"
 	// malformedTrailer は、本文の終わりが読めない応答です。
 	malformedTrailer = "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n" + peerText + "\r\n\r\n"
 )
@@ -54,13 +54,12 @@ func (rt respondRoundTripper) RoundTrip(*http.Request) (*http.Response, error) {
 	return rt.resp, rt.err
 }
 
-// dialClosedPort は、だれも待ち受けない loopback のポートへつなぎ、OS が返したエラーを返します。
-func dialClosedPort(t *testing.T) error {
-	t.Helper()
-
-	_, err := (&net.Dialer{Timeout: connectionLimit}).DialContext(t.Context(), "tcp", "127.0.0.1:1")
-	require.Error(t, err)
-	return err
+// refusedDial は、OS が接続を断ったときに net が返すものと同じ文のエラーを返します。
+func refusedDial() *net.OpError {
+	return &net.OpError{
+		Op: "dial", Net: "tcp", Addr: &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 1000},
+		Err: xerrors.Wrap(syscall.ECONNREFUSED, "connect"),
+	}
 }
 
 // newRawServer は、どの要求にも response をそのまま書いて接続を切るサーバーを起動し、その URL を返します。
@@ -170,6 +169,27 @@ func TestSafeTransportText(t *testing.T) {
 
 			assert.True(t, ok)
 			assert.Equal(t, "unexpected EOF: connection reset", got)
+		})
+	})
+}
+
+func TestSafeTransportErrorKeepsSDKRetry(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("本文の読み取りと接続の失敗を、SDK は元のエラーと同じく再試行する", func(t *testing.T) {
+			t.Parallel()
+
+			standard := retry.NewStandard()
+			for _, cause := range []error{
+				xerrors.Wrap(io.ErrUnexpectedEOF, peerText+" connection reset"),
+				refusedDial(),
+			} {
+				require.True(t, standard.IsErrorRetryable(&smithy.DeserializationError{Err: cause}))
+				assert.True(t, standard.IsErrorRetryable(&smithy.DeserializationError{Err: SafeTransportError(cause)}))
+			}
 		})
 	})
 }
@@ -311,6 +331,7 @@ func Test_isPlaintextResponse(t *testing.T) {
 			assert.False(t, isPlaintextResponse(xerrors.Wrap(plaintext, "dial")))
 			assert.False(t, isPlaintextResponse(tls.RecordHeaderError{Msg: peerText}))
 			assert.False(t, isPlaintextResponse(errTestRoundTrip))
+			assert.NotEqual(t, error(plaintext), SafeTransportError(plaintext))
 		})
 	})
 }
@@ -349,7 +370,7 @@ func Test_opErrorText(t *testing.T) {
 		t.Run("OS が接続を断ったときの文は変わらない", func(t *testing.T) {
 			t.Parallel()
 
-			err := dialClosedPort(t)
+			err := refusedDial()
 
 			got, ok := opErrorText(err)
 
@@ -609,10 +630,7 @@ func Test_errnoText(t *testing.T) {
 		t.Run("OS の呼び出しの名前と、OS の文を残す", func(t *testing.T) {
 			t.Parallel()
 
-			var op *net.OpError
-			require.True(t, xerrors.As(dialClosedPort(t), &op))
-
-			got, ok := errnoText(op.Err)
+			got, ok := errnoText(refusedDial().Err)
 
 			assert.True(t, ok)
 			assert.Equal(t, "connect: "+syscall.ECONNREFUSED.Error(), got)

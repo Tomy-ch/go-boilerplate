@@ -83,6 +83,7 @@ func TestNewSafeError(t *testing.T) {
 				found := xerrors.As(cause, &want)
 				require.Equal(t, found, xerrors.As(NewSafeError("safe", cause), &got), "%T", cause)
 				if found {
+					require.ErrorAs(t, NewSafeError("safe", cause), &got)
 					assert.Equal(t, want.Timeout(), got.Timeout(), "%T", cause)
 				}
 			}
