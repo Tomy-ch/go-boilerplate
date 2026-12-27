@@ -31,6 +31,11 @@ func isolateCredentialChain(t *testing.T) {
 	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
 	t.Setenv("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "")
 	t.Setenv("AWS_CONTAINER_CREDENTIALS_FULL_URI", "")
+	t.Setenv("AWS_CONTAINER_AUTHORIZATION_TOKEN", "")
+	t.Setenv("AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE", "")
+	t.Setenv("AWS_WEB_IDENTITY_TOKEN_FILE", "")
+	t.Setenv("AWS_ROLE_ARN", "")
+	t.Setenv("AWS_DEFAULT_PROFILE", "")
 }
 
 //nolint:paralleltest // isolateCredentialChain が t.Setenv を使用するため並列化不可
@@ -38,6 +43,7 @@ func TestResolve(t *testing.T) {
 	//nolint:paralleltest // 親が t.Setenv を使用するため並列化不可
 	t.Run("正常系", func(t *testing.T) {
 		t.Run("SDK の警告は、値を除いて標準のログへ書く", func(t *testing.T) {
+			isolateCredentialChain(t)
 			t.Setenv("AWS_PROFILE", "")
 			var written bytes.Buffer
 			previous := log.Default().Writer()
@@ -124,13 +130,15 @@ func TestResolve(t *testing.T) {
 		t.Run("資格情報の取得先が断れば、説明の文を残さず、状態を残して失敗する", func(t *testing.T) {
 			isolateCredentialChain(t)
 			body := `{"code":"AccessDenied","message":"` + awskit.Mark + `"}`
-			t.Setenv("AWS_CONTAINER_CREDENTIALS_FULL_URI", awskit.NewServer(t, awskit.ErrorResponse(body)).URL)
+			server := awskit.NewServer(t, awskit.ErrorResponse(body))
+			t.Setenv("AWS_CONTAINER_CREDENTIALS_FULL_URI", server.URL)
 
 			_, err := awsclient.Resolve(t.Context(), awsclient.Config{Region: "us-east-1"})
 
 			require.ErrorIs(t, err, awsclient.ErrInvalidCredentials)
 			require.ErrorContains(t, err, "retrieve credentials: ")
 			require.ErrorContains(t, err, "http status 403")
+			assert.Equal(t, 1, server.Requests())
 			assert.NotContains(t, err.Error(), awskit.Mark)
 		})
 

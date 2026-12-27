@@ -351,20 +351,24 @@ func TestErrorTextContract(t *testing.T) {
 		return err
 	})
 
-	t.Run("保存と削除も、サービスが返した説明の文を残さない", func(t *testing.T) {
+	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		s := newStorage(t, awskit.NewServer(t, awskit.ErrorResponse(awskit.RESTErrorBody)).URL, testBucket)
+		t.Run("保存と削除も、サービスが返した説明の文を残さない", func(t *testing.T) {
+			t.Parallel()
 
-		_, putErr := s.Put(t.Context(), boundary.PutObject{Key: "a.txt", Body: []byte("x"), ContentType: "text/plain"})
-		deleteErr := s.Delete(t.Context(), []string{"a.txt"})
+			s := newStorage(t, awskit.NewServer(t, awskit.ErrorResponse(awskit.RESTErrorBody)).URL, testBucket)
 
-		require.ErrorIs(t, putErr, apperror.ErrUnavailable)
-		assert.Contains(t, putErr.Error(), "S3 PutObject: http status 403, code AccessDenied, request id request-1")
-		assert.NotContains(t, putErr.Error(), awskit.Mark)
-		require.ErrorIs(t, deleteErr, apperror.ErrUnavailable)
-		assert.Contains(t, deleteErr.Error(), "S3 DeleteObjects: http status 403, code AccessDenied, request id request-1")
-		assert.NotContains(t, deleteErr.Error(), awskit.Mark)
+			_, putErr := s.Put(t.Context(), boundary.PutObject{Key: "a.txt", Body: []byte("x"), ContentType: "text/plain"})
+			deleteErr := s.Delete(t.Context(), []string{"a.txt"})
+
+			require.ErrorIs(t, putErr, apperror.ErrUnavailable)
+			assert.Contains(t, putErr.Error(), "S3 PutObject: http status 403, code AccessDenied, request id request-1")
+			assert.NotContains(t, putErr.Error(), awskit.Mark)
+			require.ErrorIs(t, deleteErr, apperror.ErrUnavailable)
+			assert.Contains(t, deleteErr.Error(), "S3 DeleteObjects: http status 403, code AccessDenied, request id request-1")
+			assert.NotContains(t, deleteErr.Error(), awskit.Mark)
+		})
 	})
 }
 

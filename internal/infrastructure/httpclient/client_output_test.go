@@ -127,7 +127,7 @@ func TestClientOutput(t *testing.T) {
 					return
 				}
 				defer func() { _ = conn.Close() }()
-				_, _ = conn.Write([]byte("responsemark is not http\r\n\r\n"))
+				_, _ = conn.Write([]byte("responsemark\r\n\r\n"))
 			}))
 			t.Cleanup(srv.Close)
 

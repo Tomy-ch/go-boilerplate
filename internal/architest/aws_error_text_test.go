@@ -3,6 +3,7 @@ package architest
 import (
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -40,7 +41,7 @@ func TestAWSErrorsAreSanitized(t *testing.T) {
 		require.NoError(t, walkProductionGoFiles(root, func(file string, content []byte) {
 			tokens := scanGoTokens(content)
 			dir := filepath.Dir(file)
-			if callsImported(tokens, awsConfigImport, "LoadDefaultConfig") {
+			if refersImported(tokens, awsConfigImport, "LoadDefaultConfig") {
 				loaders++
 				if !strings.HasSuffix(filepath.ToSlash(dir), awsClientDir) {
 					violations = append(violations, file+": AWS SDK の設定を直接作っている。awsclient.Resolve を使うこと。")
@@ -114,6 +115,26 @@ func Test_callsImported(t *testing.T) {
 	})
 }
 
+func Test_refersImported(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("呼び出しも、値としての参照も true を返す", func(t *testing.T) {
+			t.Parallel()
+
+			refers := func(line string) bool {
+				return refersImported(scanGoTokens(goSource(`import "`+awsClientImport+`"`, line)), awsClientImport, "SafeError")
+			}
+
+			assert.True(t, refers("var e = awsclient.SafeError(err)"))
+			assert.True(t, refers("var f = awsclient.SafeError"))
+			assert.False(t, refers("var f = other.SafeError"))
+		})
+	})
+}
+
 func inspectAWSAdapter(t *testing.T, dir string, adapter *awsAdapter) {
 	t.Helper()
 
@@ -147,15 +168,27 @@ func importedName(tokens []goToken, importPath string) string {
 
 // callsImported は、importPath のパッケージの関数 name を、別名も含めて呼んでいるかを返す。
 func callsImported(tokens []goToken, importPath, name string) bool {
+	return slices.ContainsFunc(importedReferences(tokens, importPath, name), func(i int) bool {
+		return tokenText(tokens, i+1) == "("
+	})
+}
+
+// refersImported は、importPath のパッケージの name を、値としての参照も含めて使っているかを返す。
+func refersImported(tokens []goToken, importPath, name string) bool {
+	return len(importedReferences(tokens, importPath, name)) > 0
+}
+
+// importedReferences は、importPath のパッケージの name が現れる位置を返す。
+func importedReferences(tokens []goToken, importPath, name string) []int {
 	pkg := importedName(tokens, importPath)
 	if pkg == "" {
-		return false
+		return nil
 	}
+	var found []int
 	for i, tok := range tokens {
-		if tok.text == name && tokenText(tokens, i+1) == "(" &&
-			tokenText(tokens, i-1) == "." && tokenText(tokens, i-2) == pkg {
-			return true
+		if tok.text == name && tokenText(tokens, i-1) == "." && tokenText(tokens, i-2) == pkg {
+			found = append(found, i)
 		}
 	}
-	return false
+	return found
 }

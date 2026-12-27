@@ -378,7 +378,7 @@ func Test_withCallTimeout(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				stack := smithymiddleware.NewStack("test", func() any { return nil })
 				require.NoError(t, withCallTimeout()(stack))
-				ctx, cancel := context.WithTimeout(context.Background(), 2*CallTimeout)
+				ctx, cancel := context.WithTimeout(t.Context(), 2*CallTimeout)
 				defer cancel()
 
 				_, _, err := stack.HandleMiddleware(ctx, nil, smithymiddleware.HandlerFunc(

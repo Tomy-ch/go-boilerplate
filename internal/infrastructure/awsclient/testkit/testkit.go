@@ -28,8 +28,8 @@ const (
 	// RESTErrorBody は、S3 のエラーの本文です。
 	RESTErrorBody = `<Error><Code>AccessDenied</Code><Message>` + Mark + `</Message><RequestId>request-1</RequestId></Error>`
 
-	// MalformedResponse は、HTTP として読めない応答です。
-	MalformedResponse = Mark + " is not http\r\n\r\n"
+	// MalformedResponse は、HTTP として読めない応答です。送信のエラーの文に Mark が入ります。
+	MalformedResponse = Mark + "\r\n\r\n"
 	// TruncatedResponse は、本文が途中で切れる応答です。
 	TruncatedResponse = "HTTP/1.1 200 OK\r\nContent-Length: 4096\r\nConnection: close\r\n\r\n<" + Mark
 	// MalformedTrailer は、本文の終わりが読めない応答です。読み取りのエラーの文に Mark が入ります。
