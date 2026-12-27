@@ -280,6 +280,33 @@ func TestWithHeader(t *testing.T) {
 
 			assert.Equal(t, []string{"new"}, req.Header()["X-Api-Key"])
 		})
+
+		t.Run("生成後に元のヘッダへ追加や書き換えをしてもRequestは変わらない", func(t *testing.T) {
+			t.Parallel()
+
+			header := httpclient.Header{"X-Api-Key": {"original"}}
+			req := httpclient.NewRequest(
+				httpclient.MethodGet(), "rates", "https://example.com/rates", httpclient.WithHeader(header),
+			)
+			header["X-Api-Key"][0] = "changed"
+			header["X-Injected"] = []string{"yes"}
+
+			assert.Equal(t, httpclient.Header{"X-Api-Key": {"original"}}, req.Header())
+		})
+
+		t.Run("nilのヘッダはnilのまま空のヘッダは空のまま保つ", func(t *testing.T) {
+			t.Parallel()
+
+			withNil := httpclient.NewRequest(
+				httpclient.MethodGet(), "rates", "https://example.com/rates", httpclient.WithHeader(nil),
+			)
+			withEmpty := httpclient.NewRequest(
+				httpclient.MethodGet(), "rates", "https://example.com/rates", httpclient.WithHeader(httpclient.Header{}),
+			)
+
+			assert.Nil(t, withNil.Header())
+			assert.Equal(t, httpclient.Header{}, withEmpty.Header())
+		})
 	})
 }
 
@@ -309,6 +336,32 @@ func TestWithBody(t *testing.T) {
 
 			assert.Empty(t, req.IdempotencyKey())
 			assert.False(t, req.AllowRetry())
+		})
+
+		t.Run("生成後に元のボディを書き換えてもRequestは変わらない", func(t *testing.T) {
+			t.Parallel()
+
+			body := []byte("original")
+			req := httpclient.NewRequest(
+				httpclient.MethodPost(), "pay", "https://example.com/charge", httpclient.WithBody(body),
+			)
+			copy(body, "CHANGED!")
+
+			assert.Equal(t, []byte("original"), req.Body())
+		})
+
+		t.Run("nilのボディはnilのまま空のボディは空のまま保つ", func(t *testing.T) {
+			t.Parallel()
+
+			withNil := httpclient.NewRequest(
+				httpclient.MethodPost(), "pay", "https://example.com/charge", httpclient.WithBody(nil),
+			)
+			withEmpty := httpclient.NewRequest(
+				httpclient.MethodPost(), "pay", "https://example.com/charge", httpclient.WithBody([]byte{}),
+			)
+
+			assert.Nil(t, withNil.Body())
+			assert.Equal(t, []byte{}, withEmpty.Body())
 		})
 	})
 }
