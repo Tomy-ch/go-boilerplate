@@ -18,6 +18,8 @@ of that package.
 |`transport.go`|`HTTPClientTransport` and the order of the transport chain|
 |`propagation.go`|Per-call switch for injecting the trace context|
 |`url_redaction.go`|Keeps the query and the fragment out of the span, and those and the userinfo out of the error, not out of the request|
+|`safe_error.go`|An error that shows only a text that may leave the process, and leaves `errors.Is` and `errors.As` to the original|
+|`transport_error.go`|Turns the errors of the transport and of the response body into that form|
 |`egress_guard.go`|The destination check made at dial time, and the connection pools split by it|
 |`outbound.go`|`OutboundHTTPClient`, the client for external SDKs|
 |`test_kit.go`|Transports for tests|
@@ -37,6 +39,12 @@ of that package.
   private destinations and requests that do not never share a connection.
 - `IsDestinationBlocked(err)` — whether an error is a refusal by the guard. The error also tells the AWS
   SDK not to retry within the call.
+- **Error text** — an error from sending, or from reading the response body, carries only fixed words, a
+  numeric IP and port, and the text of the OS (`SafeTransportError`). An error of an unknown kind shows
+  its type name. The name that DNS could not resolve and the names in a certificate are not shown.
+  `errors.Is`, `errors.As` and the `error.type` of the span are the same as for the original.
+  The original is not reachable through `Unwrap`, because the log prints every error that it can reach.
+  The body of a `101` response is returned as it is.
 - `ContextWithTracePropagation(ctx, enabled)` — per-call toggle for whether
   `traceparent` / `baggage` are injected into the outgoing request (suppress propagation to
   untrusted downstreams with `false`).
@@ -56,7 +64,7 @@ that cannot go through `internal/infrastructure/httpclient`. The SDK keeps its o
 - A redirect to another host removes the same headers as the client that the AWS SDK uses by default.
   `Test_sensitiveRedirectHeaders` fails when the SDK changes its list.
 - `Do` is the only way to send. The URL in the `*url.Error` it returns has no query, userinfo or
-  fragment (`RedactURLError`). The cause in the error stays the same value, so the SDK decides on
+  fragment (`RedactURLError`). The cause goes through `SafeTransportError`, so the SDK decides on
   retries as before.
 - `NewDisabledOutboundHTTPClient(allowPrivateNetwork)` emits no span, for a CLI that does not build
   the DI graph. The guard stays on.
@@ -74,6 +82,7 @@ The general rules are in the [parent README](../README.md#test-strategy). These 
 package.
 
 - **Redaction vs propagation** — the outbound HTTP transport redacts secrets from the span while leaving the actual request untouched. Assert **both** halves in the same test; asserting only the redaction cannot distinguish it from having mangled the request.
+- **Error text vs judgment** — assert that the text has no mark of the peer **and** that the judgment is unchanged. Compare with the text of a real error where the text must stay the same.
 - **Conditional propagator** — the two directions are not symmetric, and the asymmetry is the contract: `Inject` branches on the flag (suppressed only when it is explicitly false) and needs both sides asserted, because the suppressed branch is the one that silently drops trace continuity; `Extract` delegates unconditionally, so assert the delegation rather than inventing a second branch for it.
 - **Pool separation** — open a connection with a request that allows private destinations, then assert that a request that does not is refused **and** that the server saw no second request. Cover HTTP/1.1 reuse and HTTP/2 multiplexing separately, because HTTP/2 shares a connection that is still in use.
 - **Never weaken the guard and run the whole package** — some tests name external and link-local addresses and rely on the guard to stop the connection. To see a test fail, run only the one that calls `checkDestination` directly.

@@ -87,15 +87,15 @@ func normalizeTransportError(err error) error {
 	return xerrors.Wrap(apperror.ErrUnavailable, redactErrMessage(err))
 }
 
-// redactErrMessage は、エラーメッセージから URL のクエリ等の機密になり得る情報を除去します。
-// 除去の規則は otelhttpclient.RedactURLError が持ちます。
+// redactErrMessage は、外へ出してよい文を返します。規則は otelhttpclient の RedactURLError と SafeTransportText が持ちます。
 func redactErrMessage(err error) string {
 	var urlErr *url.Error
 	if xerrors.As(err, &urlErr) {
 		redacted := otelhttpclient.RedactURLError(urlErr)
 		return fmt.Sprintf("%s %s: %v", redacted.Op, redacted.URL, redacted.Err)
 	}
-	return err.Error()
+	text, _ := otelhttpclient.SafeTransportText(err)
+	return text
 }
 
 // statusClass は、ステータスコードを metrics ラベル用のクラス文字列に変換します。

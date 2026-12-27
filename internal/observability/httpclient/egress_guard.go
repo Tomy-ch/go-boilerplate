@@ -54,6 +54,8 @@ var (
 // blockedDestinationError は、接続先の検査が接続を拒否したことを表します。
 type blockedDestinationError struct {
 	cause error
+	// addr は、拒否した接続先です。数字の IP として読めなかったときはゼロ値です。
+	addr netip.Addr
 }
 
 // dialControl は、接続直前に呼ばれる net.Dialer の ControlContext 関数の型です。
@@ -148,28 +150,28 @@ func checkDestination(address string, allowPrivateNetwork bool) error {
 	if err != nil {
 		return &blockedDestinationError{cause: xerrors.Wrap(err, "ssrf guard: blocked malformed address "+address)}
 	}
-	addr, err := netip.ParseAddr(host)
+	dialed, err := netip.ParseAddr(host)
 	if err != nil {
 		return &blockedDestinationError{cause: xerrors.Wrap(errSSRFUnparsableAddress, host)}
 	}
 	// zone を落として family を正規化し、Prefix 判定を IPv4-mapped/zone 付きでも取りこぼさないようにする。
-	addr = addr.Unmap().WithZone("")
+	addr := dialed.Unmap().WithZone("")
 	// 埋め込み IPv4 を取り出し、以降の loopback/private/予約帯判定を実宛先に効かせる。
 	if nat64WellKnownPrefix.Contains(addr) {
 		b := addr.As16()
 		addr = netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]})
 	}
 	if addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() || addr.IsUnspecified() {
-		return &blockedDestinationError{cause: xerrors.Wrap(errSSRFBlockedAddress, host)}
+		return &blockedDestinationError{cause: xerrors.Wrap(errSSRFBlockedAddress, host), addr: dialed}
 	}
 	// bogon/予約帯は正当な宛先にならないため allowPrivateNetwork フラグに関わらず常時拒否する。
 	for _, p := range reservedPrefixes {
 		if p.Contains(addr) {
-			return &blockedDestinationError{cause: xerrors.Wrap(errSSRFReservedAddress, host)}
+			return &blockedDestinationError{cause: xerrors.Wrap(errSSRFReservedAddress, host), addr: dialed}
 		}
 	}
 	if !allowPrivateNetwork && (addr.IsLoopback() || addr.IsPrivate() || cgnatPrefix.Contains(addr)) {
-		return &blockedDestinationError{cause: xerrors.Wrap(errSSRFPrivateAddress, host)}
+		return &blockedDestinationError{cause: xerrors.Wrap(errSSRFPrivateAddress, host), addr: dialed}
 	}
 	return nil
 }

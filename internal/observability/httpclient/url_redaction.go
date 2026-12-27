@@ -46,13 +46,13 @@ type urlSecretRestoringRoundTripper struct {
 }
 
 // RedactURLError は、err の URL からクエリ・userinfo・フラグメントを除いた新しい *url.Error を返します。
-// Op と原因は同じ値を保ちます。解釈できない Location の値は、原因を固定のエラーに替えて除きます。
+// 原因は SafeTransportError を通します。解釈できない Location の値は、原因を固定のエラーに替えて除きます。
 func RedactURLError(err *url.Error) *url.Error {
 	cause := err.Err
 	if cause != nil && strings.HasPrefix(cause.Error(), unparsableLocationPrefix) {
 		cause = errUnparsableLocation
 	}
-	return &url.Error{Op: err.Op, URL: redactURL(err.URL), Err: cause}
+	return &url.Error{Op: err.Op, URL: redactURL(err.URL), Err: SafeTransportError(cause)}
 }
 
 // redactURL は、rawURL からクエリ・userinfo・フラグメントを除き、scheme・host・path を残します。

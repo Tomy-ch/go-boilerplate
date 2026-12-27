@@ -58,8 +58,10 @@ func TestRedactURLError(t *testing.T) {
 
 			got := RedactURLError(original)
 
-			assert.Equal(t, &url.Error{Op: "Get", URL: "https://api.example.com/rates", Err: errTestRoundTrip}, got)
-			assert.Same(t, errTestRoundTrip, got.Err)
+			assert.Equal(t, "Get", got.Op)
+			assert.Equal(t, "https://api.example.com/rates", got.URL)
+			require.ErrorIs(t, got, errTestRoundTrip)
+			assert.NotContains(t, got.Error(), errTestRoundTrip.Error())
 			assert.Equal(t, "https://api.example.com/rates?mark=querymark", original.URL)
 		})
 
@@ -75,12 +77,15 @@ func TestRedactURLError(t *testing.T) {
 			assert.Equal(t, errUnparsableLocation, got.Err)
 		})
 
-		t.Run("同じ語を途中に含むだけの原因は替えない", func(t *testing.T) {
+		t.Run("同じ語を途中に含むだけの原因は、Location のエラーにしない", func(t *testing.T) {
 			t.Parallel()
 
 			cause := xerrors.New(`malformed: failed to parse Location header "x"`)
 
-			assert.Equal(t, cause, RedactURLError(&url.Error{Op: "Get", URL: "https://api.example.com", Err: cause}).Err)
+			got := RedactURLError(&url.Error{Op: "Get", URL: "https://api.example.com", Err: cause})
+
+			require.NotErrorIs(t, got, errUnparsableLocation)
+			require.ErrorIs(t, got, cause)
 		})
 
 		t.Run("原因の無い値も、そのまま直す", func(t *testing.T) {
