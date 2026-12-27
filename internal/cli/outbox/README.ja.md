@@ -4,7 +4,7 @@ outbox relay プロセスを起動し、dead 行を復帰させる `replay` サ�
 
 ## 役割
 
-このコマンドはトランザクショナル outbox パターンの「配信側」を実装します。パターン自体は [`docs/design/outbox.md`](../../../docs/design/outbox.md) を参照してください。常駐する relay は outbox を周期的に poll して pending 行を publish し、`replay` はリトライを使い切った行（`dead`）を `pending` に戻す運用上の復旧経路です。publish ループが独自のプロセスライフサイクルを持てるよう常駐型の独立したエントリポイントとし、その判定ロジックは薄いコマンド配線から切り離して単体テスト可能なコアに保っています。
+このコマンドはトランザクショナル outbox パターンの「配信側」を実装します。パターン自体は [`docs/design/outbox.md`](../../../docs/design/outbox.md) を参照してください。常駐する relay は outbox を周期的に poll して pending 行を publish し、`replay` は配送が恒久的に失敗した行（`dead`）を `pending` に戻す運用上の復旧経路です。publish ループが独自のプロセスライフサイクルを持てるよう常駐型の独立したエントリポイントとし、その判定ロジックは薄いコマンド配線から切り離して単体テスト可能なコアに保っています。
 
 ## コマンド
 
@@ -48,4 +48,4 @@ outbox-relay replay [flags]
 - `--message-id` は有効な UUID である必要があります。フラグを複数回指定した場合は、最後の値だけを使い、検査します。不正な値の場合は replay を実行する前にパースエラーを返します。
 - `replay` は、空の `--message-id` と位置引数を、replay を実行する前に拒みます。全 `dead` 行が対象になるのはフラグを省いたときだけなので、シェル変数が未設定（`--message-id=$ID`）でも対象は広がりません。
 - `replay` は `pending` へ戻した行数を出力します。
-- CI はアプリケーションコードに触れるすべてのプルリクエストでこのエントリポイントを起動します（`.github/workflows/outbox-relay-boot-check.yaml`、[ADR-0091](../../../docs/adr/0091-ci-real-graph-boot-check.ja.md)）。`realtime` と `http` のチャネルごとに relay を起動し、それぞれに fx event logger からの `Application started` と `Application stopped` の両方を要求するため、グラフは組み立つが drain できない relay はこのチェックに失敗します。
+- CI はアプリケーションコードに触れるすべてのプルリクエストでこのエントリポイントを起動します（`.github/workflows/entrypoint-boot-check.yaml`、[ADR-0091](../../../docs/adr/0091-ci-real-graph-boot-check.ja.md)）。`realtime` と `http` のチャネルごとに relay を起動し、それぞれに fx event logger からの `Application started` と `Application stopped` の両方を要求するため、グラフは組み立つが drain できない relay はこのチェックに失敗します。

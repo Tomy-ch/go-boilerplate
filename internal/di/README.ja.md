@@ -110,7 +110,7 @@ fx.New(
 |---|---|---|---|---|
 |Server|`serve`|`internal/di/server.go`|`NewApplicationCore(cfg, grace)` + `NewApplicationServer(app)`|HTTP / Web API（常駐）|
 |Job|`job`|`internal/di/job.go`|`NewJobCore(cfg)` / `RunJob(cfg)`|CLI / バッチ（ワンショット）|
-|Worker|`worker`|`internal/di/worker.go`|`NewWorkerCore(cfg)` / `RunWorker(cfg)`|キュー consumer engine（常駐）|
+|Worker|`worker`|`internal/di/worker.go`|`NewWorkerCore(cfg, grace)` / `RunWorker(cfg, grace)`|キュー consumer engine（常駐）|
 |Outbox Relay|`outbox-relay`|`internal/di/outboxrelay.go`|`NewOutboxRelayApp(cfg, channel)` + `NewApplicationServer(app)`／ワンショット replay は `RunOutboxReplay(ctx, cfg, messageID)`|transactional outbox の relay（常駐）＋ dead 行の replay|
 
 4つはすべて **同じアーキテクチャ**・同じ内側レイヤ（domain / usecase /
@@ -135,7 +135,8 @@ infrastructure）を共有し、異なるのは DI グラフがどの外側モ�
   アプリを起動して（hook 経由で選択されたジョブを実行し）停止します。
 - **Worker**（`NewWorkerCore`）— 同じ共通基盤 + `infrastructure` +
   `usecase` + `WorkerModule`。`RunWorker` は `worker.State` を populate し、
-  worker engine を detached background runner として実行します。
+  worker engine を detached background runner として実行します。`grace` は、コマンドと共有する停止の猶予です
+  （[`internal/cli/stopgrace`](../cli/stopgrace/README.ja.md)）。
 - **Outbox Relay**（`NewOutboxRelayCore`）— 共通基盤 +
   `infrastructure` + `usecase` + `OutboxRelayModule`（これが追加で
   outbox `publisher` と relay engine を結線します）。`RunOutboxReplay` は
@@ -203,7 +204,7 @@ case config.EnvLocal:
 |モジュール|結線先|補足|
 |---|---|---|
 |`module.JobModule()`|Job|`group:"jobs"` 登録 + Runner + State + hook|
-|`module.WorkerModule()`|Worker|Engine + State + queue-stats collector。**既定では worker を1つも登録しない**（`provideWorkers` / `provideQueueStatsTargets` が seam）。`ValidateShutdownGrace` は `0 < WORKER_DRAIN_TIMEOUT < APP_SHUTDOWN_TIMEOUT` でなければ起動を失敗させる|
+|`module.WorkerModule(grace)`|Worker|Engine + State + queue-stats collector。**既定では worker を1つも登録しない**（`provideWorkers` / `provideQueueStatsTargets` が seam）。`ValidateShutdownGrace` は `0 < WORKER_DRAIN_TIMEOUT < APP_SHUTDOWN_TIMEOUT` でなければ起動を失敗させる|
 |`module.OutboxRelayModule(channel)`|Outbox Relay|1 つの配送チャネル向けの Relay usecase + engine + hook。そのチャネルが必要とする publisher モジュール（`http` なら `outboxPublisherModule()`、`realtime` なら `realtimePublisherModule()`）を取り込み、配送できる publisher モジュールが無いチャネルでは構築を拒否する（`fx.Error`）|
 |`shutdowner.Module()`|Job, Worker|ワンショット / シグナル駆動の自己停止用（Server / Relay では不要）|
 

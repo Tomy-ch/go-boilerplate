@@ -374,8 +374,21 @@ func Test_client_attempt(t *testing.T) {
 
 			resp, err := newGuardedClient(t).attempt(context.Background(), NewRequest(MethodGet(), ds, srv.URL), profile)
 
+			require.ErrorIs(t, err, ErrDestinationBlocked)
 			require.ErrorIs(t, err, apperror.ErrUnavailable)
 			assert.Nil(t, resp)
+		})
+
+		t.Run("private 網の可否を書かない Profile は loopback 宛ての接続を拒否する", func(t *testing.T) {
+			t.Parallel()
+
+			srv, received := newHeaderCapturingServer(t)
+
+			resp, err := newGuardedClient(t).attempt(context.Background(), NewRequest(MethodGet(), ds, srv.URL), DefaultProfile())
+
+			require.ErrorIs(t, err, ErrDestinationBlocked)
+			assert.Nil(t, resp)
+			assert.Nil(t, received.Load())
 		})
 
 		t.Run("URL が不正な場合は送信せず ErrInvalidArgument を返す", func(t *testing.T) {
@@ -517,6 +530,32 @@ func Test_client_doWithRetry(t *testing.T) {
 			retriesPerformed := hits.Load() - 1
 			// 残量 = 初期在庫 - 実施 retry 数。旧実装は打ち切り分も消費して残量が 1 少なくなる。
 			assert.InDelta(t, initial-float64(retriesPerformed)*retryBudgetRetryCost, c.budget.tokens[ds], 1e-9)
+		})
+
+		t.Run("接続先の検査が拒否した要求は budget を消費しない", func(t *testing.T) {
+			t.Parallel()
+
+			const ds Downstream = "guarded"
+			var hits atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
+			t.Cleanup(srv.Close)
+			profile := DefaultProfile()
+			profile.AllowPrivateNetwork = false
+			c, ok := New(
+				otelhttpclient.NewGuardedHTTPClientTransport(t),
+				clocktestkit.NewNoopSleeper(t),
+				clocktestkit.NewStepClock(time.Now(), 0),
+				NewRegistry(map[Downstream]Profile{ds: profile}),
+				otelmetrics.NewNoopHTTPClientMetrics(t),
+			).(*client)
+			require.True(t, ok)
+
+			_, err := c.Do(context.Background(), NewRequest(MethodGet(), ds, srv.URL))
+
+			require.ErrorIs(t, err, ErrDestinationBlocked)
+			assert.Zero(t, hits.Load())
+			initial := min(retryBudgetMaxTokens, retryBudgetInitialTokens+profile.RetryBudgetRatio)
+			assert.InDelta(t, initial, c.budget.tokens[ds], 1e-9)
 		})
 	})
 }

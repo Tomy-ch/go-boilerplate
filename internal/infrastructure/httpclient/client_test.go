@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -13,8 +14,11 @@ import (
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/infrastructure/httpclient"
 	"go-boilerplate/internal/infrastructure/system"
+	"go-boilerplate/internal/observability"
 	otelhttpclient "go-boilerplate/internal/observability/httpclient"
 	otelmetrics "go-boilerplate/internal/observability/metrics"
+	"go-boilerplate/internal/observability/testkit"
+	"go-boilerplate/internal/usecase/boundary/clock"
 	mock_clock "go-boilerplate/internal/usecase/boundary/clock/mock"
 	clocktestkit "go-boilerplate/internal/usecase/boundary/clock/testkit"
 
@@ -449,6 +453,27 @@ func Test_client_Do_Redirect(t *testing.T) {
 			assert.Equal(t, int32(0), redirectTargetHit.Load()) // 追従していない
 		})
 	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("解釈できないLocationの中身をエラーの文に残さない", func(t *testing.T) {
+			t.Parallel()
+
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Location", "http://example.com/%zz?token=dummy-value")
+				w.WriteHeader(http.StatusFound)
+			}))
+			t.Cleanup(srv.Close)
+
+			client := newClient(t, httpclient.NewRegistry(nil))
+			_, err := client.Do(context.Background(), httpclient.NewRequest(httpclient.MethodGet(), "sample", srv.URL))
+
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			require.ErrorContains(t, err, "failed to parse Location header")
+			assert.NotContains(t, err.Error(), "dummy-value")
+		})
+	})
 }
 
 func TestNewRegistry(t *testing.T) {
@@ -598,6 +623,95 @@ func Test_client_Do_Retry(t *testing.T) {
 			require.ErrorIs(t, err, apperror.ErrCanceled)
 			assert.Nil(t, resp)
 			assert.Equal(t, "caller", sleptCallerValue)
+		})
+	})
+}
+
+func Test_client_Do_DestinationBlocked(t *testing.T) {
+	t.Parallel()
+
+	const ds httpclient.Downstream = "guarded"
+
+	newGuardedClient := func(
+		t *testing.T, sleeper clock.Sleeper, edit func(*httpclient.Profile),
+	) (httpclient.Client, *testkit.SpanRecorder) {
+		t.Helper()
+
+		rec := testkit.NewSpanRecorder(t)
+		profile := httpclient.DefaultProfile()
+		profile.MaxAttempts = 3
+		edit(&profile)
+
+		return httpclient.New(
+			otelhttpclient.NewHTTPClientTransport(rec.TracerProvider(), observability.NewTextMapPropagator()),
+			sleeper,
+			system.NewClock(),
+			httpclient.NewRegistry(map[httpclient.Downstream]httpclient.Profile{ds: profile}),
+			otelmetrics.NewNoopHTTPClientMetrics(t),
+		), rec
+	}
+
+	attempts := func(rec *testkit.SpanRecorder) int {
+		return strings.Count(rec.Render(), "kind=client")
+	}
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("接続先の拒否ではない接続の失敗は、MaxAttemptsまでリトライする", func(t *testing.T) {
+			t.Parallel()
+
+			srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+				panic(http.ErrAbortHandler) // 応答を返さずに接続を切る
+			}))
+			t.Cleanup(srv.Close)
+			client, rec := newGuardedClient(t, clocktestkit.NewNoopSleeper(t), func(p *httpclient.Profile) {
+				p.AllowPrivateNetwork = true
+			})
+
+			_, err := client.Do(context.Background(), httpclient.NewRequest(httpclient.MethodGet(), ds, srv.URL))
+
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			require.NotErrorIs(t, err, httpclient.ErrDestinationBlocked)
+			assert.Equal(t, 3, attempts(rec))
+		})
+
+		t.Run("拒否された宛先へは待たずに1回で終わり、サーバーへ届かない", func(t *testing.T) {
+			t.Parallel()
+
+			srv, hits := countingServer(t, http.StatusOK)
+			client, rec := newGuardedClient(t, mock_clock.NewMockSleeper(gomock.NewController(t)), func(p *httpclient.Profile) {
+				p.AllowPrivateNetwork = false
+			})
+
+			resp, err := client.Do(context.Background(), httpclient.NewRequest(httpclient.MethodGet(), ds, srv.URL))
+
+			require.ErrorIs(t, err, httpclient.ErrDestinationBlocked)
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			assert.Nil(t, resp)
+			assert.Equal(t, 1, attempts(rec))
+			assert.Zero(t, hits.Load())
+		})
+
+		t.Run("拒否が続いてもbreakerはopenにならない", func(t *testing.T) {
+			t.Parallel()
+
+			srv, _ := countingServer(t, http.StatusOK)
+			client, rec := newGuardedClient(t, mock_clock.NewMockSleeper(gomock.NewController(t)), func(p *httpclient.Profile) {
+				p.AllowPrivateNetwork = false
+				p.Breaker.MinRequests = 2
+				p.Breaker.OpenDuration = time.Hour
+			})
+			req := httpclient.NewRequest(httpclient.MethodGet(), ds, srv.URL)
+
+			_, err1 := client.Do(context.Background(), req)
+			_, err2 := client.Do(context.Background(), req)
+			_, err3 := client.Do(context.Background(), req)
+
+			require.ErrorIs(t, err1, httpclient.ErrDestinationBlocked)
+			require.ErrorIs(t, err2, httpclient.ErrDestinationBlocked)
+			require.ErrorIs(t, err3, httpclient.ErrDestinationBlocked)
+			assert.Equal(t, 3, attempts(rec))
 		})
 	})
 }

@@ -16,16 +16,12 @@ reason = "一部の hosted runner（westus2）では egress proxy の試験が r
 [ip."172.18.0.0/16"]
 reason = "hosted runner のサービスコンテナ用 Docker bridge。公開ポートへの localhost 接続が bullfrog に遮断されたため、その bridge を使うジョブだけに許す。外す条件はサービスへの接続がこの許可なしで通ること"
 jobs = [
-  "app-di-startup-check.yaml:app-boot-check",
   "deploy-docs.yaml:build",
   "entrypoint-boot-check.yaml:entrypoint-boot-check",
   "gen-db-artifacts-check.yaml:generate-db-check",
   "go-test.yaml:go-test",
-  "job-boot-check.yaml:job-boot-check",
-  "outbox-relay-boot-check.yaml:outbox-relay-boot-check",
   "sample-removal-check.yaml:sample-removal-check", # sample-api:line
   "withdrawal-archive-journey.yaml:journey", # sample-api:line
-  "worker-boot-check.yaml:worker-boot-check",
   "zap-api-scan.yaml:dast",
 ]
 
@@ -118,9 +114,6 @@ hosts = [
 ]
 
 [job."actions-lint.yaml:actions-lint"]
-classes = ["mise"]
-
-[job."app-di-startup-check.yaml:app-boot-check"]
 classes = ["mise"]
 
 [job."auto-generate-docs.yaml:generate-docs"]
@@ -270,9 +263,6 @@ extra = [
 classes = ["image"]
 sudo = "docker/setup-buildx-action の docker-container driver が buildkit を特権コンテナで起動する"
 
-[job."job-boot-check.yaml:job-boot-check"]
-classes = ["mise"]
-
 [job."doc-language-removal-check.yaml:doc-language-removal-check"]
 classes = ["mise"]
 
@@ -335,9 +325,6 @@ extra = [
   "api.deps.dev",
   "osv-vulnerabilities.storage.googleapis.com",
 ]
-
-[job."outbox-relay-boot-check.yaml:outbox-relay-boot-check"]
-classes = ["mise"]
 
 [job."pin-actions-check.yaml:pin-actions-check"]
 classes = ["mise"]
@@ -466,9 +453,6 @@ classes = ["mise"]
 extra = [
   "vuln.go.dev",
 ]
-
-[job."worker-boot-check.yaml:worker-boot-check"]
-classes = ["mise"]
 
 [job."workflow-ssot-check.yaml:workflow-ssot-check"]
 classes = ["mise"]

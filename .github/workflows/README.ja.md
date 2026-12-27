@@ -147,7 +147,7 @@ PR 会話のコメントとインラインレビューのスレッドは別々�
 | `trufflehog.yaml` | 15 | 実測は差分を見る PR 実行のみ。週次は全履歴を走査するが、その完了実行が一度も無く実測できない |
 | `bearer.yaml` `bearer` | 20 | 完了実行が無く実測できないうえ、報告の前に自前ツリー全体のデータフローモデルを構築する |
 | `sonarqube.yaml` `sonarqube` | 15 | ベンダー側の解析キューが最大 10 分待つため。テストとカバレッジのゲートはそれぞれの所有ワークフローで実行する |
-| `app-di-startup-check.yaml`、`gen-go-artifacts-check.yaml` | 15 | 式より前から存在する値。動いている上限を下げてもリスクしか増えないためそのまま |
+| `gen-go-artifacts-check.yaml` | 15 | 式より前から存在する値。動いている上限を下げてもリスクしか増えないためそのまま |
 | `entrypoint-boot-check.yaml` `entrypoint-boot-check` | 25 | 中の検査それぞれの上限の合計（20 分）と準備より長くする必要がある。短いと、1 つのハングで後の検査まで打ち切られる |
 | `claude.yaml`、`go-lint.yaml`、`sample-removal-check.yaml` | 30 | 同上。`go-lint` は golangci-lint 自身の timeout を無効化して走らせているため、これがそのジョブ唯一の打ち切り点でもある |
 | `graphify-extract.yaml` `graphify-extract` | 60 | 変更されたドキュメントの数だけアシスタントを走らせるうえ、後述の理由で `--max-turns` を持たないため、これがこのジョブ唯一の上限になる |
@@ -177,10 +177,6 @@ PR 会話のコメントとインラインレビューのスレッドは別々�
 |Generated OpenAPI Artifacts Check|`gen-oapi-artifacts-check.yaml`|OpenAPI バンドルとドキュメントの一致検証|
 |Scripts Check|`scripts-check.yaml`|リポジトリの TypeScript 補助スクリプト（`scripts/**/*.ts`）の型検査と単体テストを実行し、文書の静的目次を生成した後、Go ツールの単体テストとそのカバレッジゲートを実行します|
 |OpenAPI Lint|`oapi-lint.yaml`|1 つのジョブの中の 2 つの検査で、判定は別々。OpenAPI 定義を `redocly lint` で検証（命名 / casing / description / 未使用コンポーネント）し、フロントエンドのジェネレータの契約も検査する。後者は、利用側のジェネレータ（orval）が SSE の契約のコンポーネントを型にできることを確かめる。redocly と Spectral は仕様を文書として見るため、どちらもこれには答えられない（[`scripts/codegen/README.md`](../../scripts/codegen/README.md) の `openapi-client-check/` の行を参照）|
-|App Boot Check|`app-di-startup-check.yaml`|DB 付きでアプリケーションサーバが正常に起動するか検証|
-|Job Boot Check|`job-boot-check.yaml`|`cmd` の単体テストを実行し、ジョブのエントリポイントが起動して未知のジョブを拒否するか検証|
-|Worker Boot Check|`worker-boot-check.yaml`|worker のエントリポイントが起動（DI / DB）し、未知の worker を拒否するか検証|
-|Outbox Relay Boot Check|`outbox-relay-boot-check.yaml`|outbox relay が各チャネル（`realtime` / `http`）で起動（DI / DB）し、正常にシャットダウンするか検証|
 |Entrypoint Boot Check|`entrypoint-boot-check.yaml`|サーバー、job、worker、各チャネルの outbox relay を 1 つの job で起動し、`cmd` のユニットテストと `make worker` の引数の検査も実行。1 つ失敗しても次の検査は止まらず、それぞれの結果を job の要約に並べる|
 |Dockerfile Lint|`docker-lint.yaml`|hadolint による Dockerfile の検証（go_tool_runner 経由）|
 |Markdown and Document References|`doc-references.yaml`, `md-lint.yaml`|参照とスキルの検査を PR のたびに走らせる。Markdown や体裁の道具を変えたときは、同じ job で markdownlint と Mermaid の検証も行う。|
@@ -581,7 +577,7 @@ SARIF アップロードと sticky な PR コメントはどちらも切って�
 
 **sudo は既定で外します（`enable-sudo: false`）。** sudo があればステップはフィルタを外せます。sudo が無ければ、bullfrog は Docker API 経由の特権コンテナ、ホストパスのマウント、ホストの名前空間も拒否します。これらが無いと動かないジョブだけが、自分のセクションの `sudo = "<reason>"` 行で sudo を残します。ジョブを消せば例外も一緒に消えます。そうしたジョブには長期のシークレットを渡しません。`auto-generate-docs.yaml` が別の `open-pr` ジョブから pull request を開くのはそのためです。`open-pr` ジョブは、渡されたパッチのうち生成物のパスだけを取り込みます。
 
-**bullfrog の 2 つの挙動がジョブの形を決めています。** 拒否された IPv6 接続は reset を返さずに捨てられます。そのため `127.0.0.1` より先に `::1` を試すクライアントは、自分の接続タイムアウトまで止まります。ZAP のドライバは呼び出しのたびに `localhost` へ繋ぐので、`zap-api-scan.yaml` はフィルタの直後に loopback の IPv6 を無効にします。また、生成側はすべてのステップに `collect-process-info: false` を書き込みます。判定ごとのプロセス検索は、ビルドコンテナからのパケットごとに Docker API を問い合わせます。これはジョブを止めるほど遅いので、ジョブサマリは接続を並べるだけで、接続元のプロセスは示しません。
+**bullfrog の 3 つの挙動がジョブの形を決めています。** 拒否された IPv6 接続は reset を返さずに捨てられます。そのため `127.0.0.1` より先に `::1` を試すクライアントは、自分の接続タイムアウトまで止まります。ZAP のドライバは呼び出しのたびに `localhost` へ繋ぐので、`zap-api-scan.yaml` はフィルタの直後に loopback の IPv6 を無効にします。同じワークフローは、ランナー自身の名前も `/etc/hosts` に書きます。AWS のランナーでは、この名前がフィルタの拒む DNS 名で、1 回引くたびに約 20 秒待つためです。また、生成側はすべてのステップに `collect-process-info: false` を書き込みます。判定ごとのプロセス検索は、ビルドコンテナからのパケットごとに Docker API を問い合わせます。これはジョブを止めるほど遅いので、ジョブサマリは接続を並べるだけで、接続元のプロセスは示しません。
 
 **1 つだけ失敗の出方が逆転しているジョブがあり、その旨は当該ファイルに書いてあります。** `trufflehog.yaml` は候補の資格情報を発行元サービスへ問い合わせて検証しますが、その発行元の集合には上限がありません。ここでのエンドポイント漏れはジョブを赤くせず、本物の漏洩を「未検証」に変えます。このワークフローは検証済みのみを報告するため、結果として黙って緑になります。TruffleHog の検出が消えたときは allowlist の漏れをまず疑ってください。`egress-policy: audit` を持つ唯一のジョブで、SSOT 上もそう宣言してあるため、そのステップは許可ドメインを一切持ちません。両者が食い違えば `make egress-check` が落ちます。
 

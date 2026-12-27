@@ -118,7 +118,7 @@ func (f *fixture) provisioner(name string, provisionErr, teardownErr error) Prov
 
 func (f *fixture) runner(name string) boundRunner {
 	start, stop := lifecycle.SupervisedRunner{
-		OnStartAux: func() { f.log.add("runner.start." + name) },
+		OnStartAux: func(context.Context) error { f.log.add("runner.start." + name); return nil },
 		Body:       func(ctx context.Context) { <-ctx.Done() },
 		OnStopAux:  func(context.Context) { f.log.add("runner.stop." + name) },
 	}.Bind()
@@ -144,8 +144,14 @@ func Test_newServeLifecycle(t *testing.T) {
 			in := HTTPServerHooksIn{
 				Log: log,
 				Runners: []Runner{
-					{Name: "a", Runner: lifecycle.SupervisedRunner{OnStartAux: func() { started = append(started, "a") }}},
-					{Name: "b", Runner: lifecycle.SupervisedRunner{OnStartAux: func() { started = append(started, "b") }}},
+					{Name: "a", Runner: lifecycle.SupervisedRunner{OnStartAux: func(context.Context) error {
+						started = append(started, "a")
+						return nil
+					}}},
+					{Name: "b", Runner: lifecycle.SupervisedRunner{OnStartAux: func(context.Context) error {
+						started = append(started, "b")
+						return nil
+					}}},
 				},
 				Startup:      []StartupProbe{{Name: "p", Probe: func(context.Context) error { return nil }}},
 				Provisioners: []Provisioner{{Name: "lease"}, {Name: "inbox"}},

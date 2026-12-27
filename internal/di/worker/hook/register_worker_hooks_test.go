@@ -2,7 +2,9 @@ package hook
 
 import (
 	"context"
+	"net"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -11,6 +13,7 @@ import (
 	"go.uber.org/mock/gomock"
 
 	"go-boilerplate/internal/apperror"
+	"go-boilerplate/internal/cli/stopgrace"
 	cliworker "go-boilerplate/internal/cli/worker"
 	"go-boilerplate/internal/config"
 	workerengine "go-boilerplate/internal/controller/worker"
@@ -20,6 +23,7 @@ import (
 	otelmetrics "go-boilerplate/internal/observability/metrics"
 	workerboundary "go-boilerplate/internal/usecase/boundary/worker"
 	"go-boilerplate/internal/usecase/boundary/worker/testkit"
+	"go-boilerplate/pkg/xerrors"
 )
 
 // drainFatalWorker は、1 件のメッセージを処理し、停止で受信が終わった後に Fatal を返す worker です。
@@ -31,6 +35,13 @@ type drainFatalWorker struct {
 	receiving chan struct{} // 処理中のまま、次の Receive に入った
 	drained   chan struct{} // 停止で Receive が終わった
 	abort     chan struct{} // テストが失敗したときに Handle を戻す
+}
+
+// fakeGrace は、停止を求められたかを直接決め、受け取った失敗を残す [StopGrace] です。
+type fakeGrace struct {
+	requested error
+	asked     int
+	failures  []error
 }
 
 func (*drainFatalWorker) Name() string { return "w" }
@@ -66,19 +77,51 @@ func (w *drainFatalWorker) Handle(context.Context, workerboundary.Message) error
 	}
 }
 
+func (g *fakeGrace) Fail(err error) { g.failures = append(g.failures, err) }
+
+func (g *fakeGrace) StopRequested() error {
+	g.asked++
+
+	return g.requested
+}
+
 // newTestEngine は、worker 未登録の Engine を生成する。engine.Run は未知 worker で
 // 即時に ErrUnknownWorker を返すため、hook の Body 分岐検証に用いる。
 func newTestEngine(t *testing.T, log logging.Logger) *workerengine.Engine {
 	t.Helper()
+
+	return newTestEngineWith(t, log, workerengine.Settings{})
+}
+
+func newTestEngineWith(
+	t *testing.T, log logging.Logger, settings workerengine.Settings, workers ...workerboundary.Worker,
+) *workerengine.Engine {
+	t.Helper()
 	eng, err := workerengine.New(
-		nil,
-		workerengine.Settings{},
-		observability.NewNoopTracerFactory(t),
-		otelmetrics.NewNoopWorkerMetrics(t),
-		log,
+		workers, settings, observability.NewNoopTracerFactory(t), otelmetrics.NewNoopWorkerMetrics(t), log,
 	)
 	require.NoError(t, err)
 	return eng
+}
+
+// releasedAddr は、いま空いている loopback のアドレスを返す。
+func releasedAddr(t *testing.T) string {
+	t.Helper()
+
+	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	require.NoError(t, ln.Close())
+
+	return ln.Addr().String()
+}
+
+// requireReleased は、addr の待ち受けが閉じられたことを確かめる。
+func requireReleased(t *testing.T, addr string) {
+	t.Helper()
+
+	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", addr)
+	require.NoError(t, err)
+	require.NoError(t, ln.Close())
 }
 
 // captureWorkerHooks は、RegisterWorkerHooks が登録する start / stop 関数を mock 経由で捕捉する。
@@ -88,6 +131,7 @@ func captureWorkerHooks(
 	state workerboundary.State,
 	wc *config.WorkerConfig,
 	log logging.Logger,
+	grace StopGrace,
 ) (func(context.Context) error, func(context.Context) error) {
 	t.Helper()
 
@@ -99,7 +143,7 @@ func captureWorkerHooks(
 	reg.EXPECT().RegisterStop(gomock.AssignableToTypeOf(stop)).
 		Do(func(fn func(context.Context) error) { stop = fn }).Times(1)
 
-	RegisterWorkerHooks(reg, engine, state, wc, log)
+	RegisterWorkerHooks(reg, engine, state, wc, log, grace)
 	require.NotNil(t, start)
 	require.NotNil(t, stop)
 	return start, stop
@@ -124,9 +168,12 @@ func TestRegisterWorkerHooks(t *testing.T) {
 			wc := config.NewWorkerConfig(config.MockConfigForTest(t, func(in *config.Loader) {
 				in.Worker.HealthListenAddr = "127.0.0.1:0"
 			}))
-			start, stop := captureWorkerHooks(t, engine, state, wc, log)
+			grace := &fakeGrace{}
+			start, stop := captureWorkerHooks(t, engine, state, wc, log, grace)
 
 			require.NoError(t, start(context.Background()))
+			assert.Equal(t, 1, grace.asked)
+			assert.Empty(t, grace.failures)
 
 			err := <-done
 			require.ErrorIs(t, err, workerengine.ErrUnknownWorker)
@@ -147,17 +194,84 @@ func TestRegisterWorkerHooks(t *testing.T) {
 			wc := config.NewWorkerConfig(config.MockConfigForTest(t, func(in *config.Loader) {
 				in.Worker.HealthListenAddr = "127.0.0.1:0"
 			}))
-			start, stop := captureWorkerHooks(t, engine, state, wc, log)
+			start, stop := captureWorkerHooks(t, engine, state, wc, log, &fakeGrace{})
 
 			require.NoError(t, start(context.Background()))
 			require.NoError(t, stop(context.Background()))
 
 			assert.Positive(t, observed.FilterMessage("No worker to run").Len())
 		})
+
+		t.Run("停止すると、待ち受けを閉じる", func(t *testing.T) {
+			t.Parallel()
+
+			log, addr := logging.NewTestLogger(t), releasedAddr(t)
+			wc := config.NewWorkerConfig(config.MockConfigForTest(t, func(in *config.Loader) {
+				in.Worker.HealthListenAddr = addr
+			}))
+			start, stop := captureWorkerHooks(t, newTestEngine(t, log), workerengine.NewState(), wc, log, &fakeGrace{})
+
+			require.NoError(t, start(t.Context()))
+			require.NoError(t, stop(t.Context()))
+
+			requireReleased(t, addr)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("ヘルス用のアドレスが使用中なら、受信を始めずに起動の失敗を返す", func(t *testing.T) {
+			t.Parallel()
+
+			occupied, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = occupied.Close() })
+
+			log := logging.NewTestLogger(t)
+			w := &drainFatalWorker{Fake: testkit.NewFake(), drained: make(chan struct{})}
+			engine := newTestEngineWith(t, log, workerengine.Settings{MaxInFlight: 1}, w)
+			state := workerengine.NewState()
+			done := make(chan error, 1)
+			state.Set(w.Name(), done)
+			wc := config.NewWorkerConfig(config.MockConfigForTest(t, func(in *config.Loader) {
+				in.Worker.HealthListenAddr = occupied.Addr().String()
+			}))
+			grace := &fakeGrace{}
+			start, stop := captureWorkerHooks(t, engine, state, wc, log, grace)
+
+			startErr := start(t.Context())
+			require.ErrorIs(t, startErr, syscall.EADDRINUSE)
+			assert.Equal(t, []error{startErr}, grace.failures)
+			require.NoError(t, stop(t.Context()))
+
+			assert.Zero(t, w.receives.Load())
+			assert.Empty(t, done, "engine が実行された")
+		})
+
+		t.Run("待ち受けた後に停止を求められていれば、受信を始めずに待ち受けを閉じ、その理由を返す", func(t *testing.T) {
+			t.Parallel()
+
+			addr := releasedAddr(t)
+
+			log := logging.NewTestLogger(t)
+			w := &drainFatalWorker{Fake: testkit.NewFake(), drained: make(chan struct{})}
+			engine := newTestEngineWith(t, log, workerengine.Settings{MaxInFlight: 1}, w)
+			state := workerengine.NewState()
+			state.Set(w.Name(), make(chan error, 1))
+			wc := config.NewWorkerConfig(config.MockConfigForTest(t, func(in *config.Loader) {
+				in.Worker.HealthListenAddr = addr
+			}))
+			grace := &fakeGrace{requested: xerrors.New("stop requested")}
+			start, _ := captureWorkerHooks(t, engine, state, wc, log, grace)
+
+			require.ErrorIs(t, start(t.Context()), grace.requested)
+			requireReleased(t, addr)
+
+			assert.Zero(t, w.receives.Load())
+			assert.Equal(t, 1, grace.asked)
+			assert.Empty(t, grace.failures)
+		})
 
 		t.Run("drain中のFatalが、CLIの戻り値まで届く", func(t *testing.T) {
 			t.Parallel()
@@ -171,20 +285,13 @@ func TestRegisterWorkerHooks(t *testing.T) {
 				abort:     make(chan struct{}),
 			}
 			w.Enqueue(workerboundary.Message{ID: "a"})
-			engine, err := workerengine.New(
-				[]workerboundary.Worker{w},
-				workerengine.Settings{MaxInFlight: 2},
-				observability.NewNoopTracerFactory(t),
-				otelmetrics.NewNoopWorkerMetrics(t),
-				log,
-			)
-			require.NoError(t, err)
+			engine := newTestEngineWith(t, log, workerengine.Settings{MaxInFlight: 2}, w)
 			state := workerengine.NewState()
 			// 並列サブテスト間で health listener の既定ポート(:8081)が衝突するため空きポートを使う。
 			wc := config.NewWorkerConfig(config.MockConfigForTest(t, func(in *config.Loader) {
 				in.Worker.HealthListenAddr = "127.0.0.1:0"
 			}))
-			startHook, stopHook := captureWorkerHooks(t, engine, state, wc, log)
+			startHook, stopHook := captureWorkerHooks(t, engine, state, wc, log, &fakeGrace{})
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			provide := func() (cliworker.StartFunc, cliworker.StopFunc) {
@@ -204,7 +311,7 @@ func TestRegisterWorkerHooks(t *testing.T) {
 				return start, stopHook
 			}
 
-			require.ErrorIs(t, cliworker.RunWorkerWith(ctx, w.Name(), time.Minute, provide), apperror.ErrFatal)
+			require.ErrorIs(t, cliworker.RunWorkerWith(ctx, w.Name(), stopgrace.New(time.Minute), provide), apperror.ErrFatal)
 		})
 	})
 }

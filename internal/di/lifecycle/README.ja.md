@@ -85,7 +85,7 @@ lifecycle.SupervisedRunner{
 }.Register(reg)
 ```
 
-- **OnStart**: `OnStartAux`（あれば）を実行後、`Body` を goroutine で起動（ブロックしない）。
+- **OnStart**: `OnStartAux`（あれば）を実行後、`Body` を goroutine で起動（完了は待たない）。`OnStartAux` が失敗したら `Body` を起動せず、そのエラーを返す。開始に失敗した runner の停止は呼ばれないため、`OnStartAux` は、確保したものを解放してからエラーを返す。
 - **OnStop**: 実行 context をキャンセルし、停止 `ctx`（grace）の範囲で `Body` の完了を待ち、`OnStopAux` を実行。
 
 実行 context は `context.Background()` を `WithCancel` で派生させるため、`OnStart` 完了後に fx が起動 context をキャンセルしても goroutine は巻き込まれず、`OnStop` でのみキャンセルされます。この「Background 由来 + 停止時キャンセル」の型を 3 hook で揃えることで、停止シグナルが実行中の処理へ確実に伝播します。

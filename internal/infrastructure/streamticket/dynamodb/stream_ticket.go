@@ -187,7 +187,7 @@ func fromItem(item map[string]types.AttributeValue) (realtime.StreamTicket, erro
 
 	issuedAt, err := time.Parse(time.RFC3339Nano, dynamodbclient.StringAttr(item, attrIssuedAt))
 	if err != nil {
-		return realtime.StreamTicket{}, xerrors.Wrap(apperror.ErrInternal, "stream ticket item: issued_at: "+err.Error())
+		return realtime.StreamTicket{}, xerrors.Wrap(apperror.ErrInternal, "stream ticket item: issued_at is not a timestamp")
 	}
 
 	return realtime.StreamTicket{

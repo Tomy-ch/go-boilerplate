@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"go-boilerplate/internal/apperror"
+	"go-boilerplate/internal/infrastructure/awsclient"
 	"go-boilerplate/pkg/xerrors"
 )
 
@@ -14,7 +15,7 @@ func normalizeError(err error) error {
 		return nil
 	}
 	if xerrors.Is(err, context.Canceled) {
-		return xerrors.Join(apperror.ErrCanceled, err)
+		return xerrors.Join(apperror.ErrCanceled, awsclient.SafeError(err))
 	}
-	return xerrors.Join(apperror.ErrUnavailable, err)
+	return xerrors.Join(apperror.ErrUnavailable, awsclient.SafeError(err))
 }

@@ -2,13 +2,19 @@ package publisher_test
 
 import (
 	"context"
+	"net"
 	"testing"
+	"time"
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/infrastructure/httpclient"
 	mock_httpclient "go-boilerplate/internal/infrastructure/httpclient/mock"
 	"go-boilerplate/internal/infrastructure/publisher"
+	"go-boilerplate/internal/infrastructure/system"
 	"go-boilerplate/internal/observability"
+	otelhttpclient "go-boilerplate/internal/observability/httpclient"
+	otelmetrics "go-boilerplate/internal/observability/metrics"
+	clocktestkit "go-boilerplate/internal/usecase/boundary/clock/testkit"
 	pubbndry "go-boilerplate/internal/usecase/boundary/publisher"
 	uuidtestkit "go-boilerplate/pkg/uuid/testkit"
 	"go-boilerplate/pkg/xerrors"
@@ -174,6 +180,72 @@ func Test_httpPublisher_Publish(t *testing.T) {
 				})
 
 			require.ErrorIs(t, err, apperror.ErrRetryable)
+		})
+
+		t.Run("接続先の検査が拒否した配送は一時失敗として分類して返す", func(t *testing.T) {
+			t.Parallel()
+
+			profile := publisher.NewDownstreamProfile()
+			client := httpclient.New(
+				otelhttpclient.NewGuardedHTTPClientTransport(t),
+				clocktestkit.NewNoopSleeper(t),
+				system.NewClock(),
+				httpclient.NewRegistry(map[httpclient.Downstream]httpclient.Profile{profile.Name: profile.Profile}),
+				otelmetrics.NewNoopHTTPClientMetrics(t),
+			)
+
+			err := publisher.NewHTTP(publisher.Endpoint("http://127.0.0.1:1/events"), client, observability.NewNoopTracerFactory(t)).
+				Publish(context.Background(), pubbndry.Message{
+					MessageID: uuidtestkit.NewTestFromSalt(t, "msg"),
+					EventType: "e.v1",
+					Payload:   []byte(`{}`),
+				})
+
+			require.ErrorIs(t, err, apperror.ErrRetryable)
+			require.ErrorIs(t, err, httpclient.ErrDestinationBlocked)
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			require.NotErrorIs(t, err, apperror.ErrPermanent)
+		})
+
+		t.Run("応答が上限を超えた配送は、ErrUnavailable のまま恒久失敗として分類して返す", func(t *testing.T) {
+			t.Parallel()
+
+			ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = ln.Close() })
+			go func() {
+				conn, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				defer func() { _ = conn.Close() }()
+				if conn.SetDeadline(time.Now().Add(10*time.Second)) != nil {
+					return
+				}
+				_, _ = conn.Read(make([]byte, 4096))
+				_, _ = conn.Write([]byte("HTTP/1.1 200 OK\r\nContent-Length: 13\r\n\r\ntoo long body"))
+				_, _ = conn.Read(make([]byte, 1))
+			}()
+			profile := publisher.NewDownstreamProfile()
+			profile.Profile.MaxResponseBytes = 1
+			client := httpclient.New(
+				otelhttpclient.NewNoopHTTPClientTransport(t),
+				clocktestkit.NewNoopSleeper(t),
+				system.NewClock(),
+				httpclient.NewRegistry(map[httpclient.Downstream]httpclient.Profile{profile.Name: profile.Profile}),
+				otelmetrics.NewNoopHTTPClientMetrics(t),
+			)
+
+			err = publisher.NewHTTP(publisher.Endpoint("http://"+ln.Addr().String()), client, observability.NewNoopTracerFactory(t)).
+				Publish(context.Background(), pubbndry.Message{
+					MessageID: uuidtestkit.NewTestFromSalt(t, "msg"),
+					EventType: "e.v1",
+					Payload:   []byte(`{}`),
+				})
+
+			require.ErrorIs(t, err, apperror.ErrPermanent)
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			require.NotErrorIs(t, err, apperror.ErrRetryable)
 		})
 	})
 }

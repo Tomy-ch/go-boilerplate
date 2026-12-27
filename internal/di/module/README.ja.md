@@ -22,7 +22,7 @@
 |`RealtimeCleanupModule()`|`realtimecleanup.go`|orphan cleanup ジョブ。`group:"jobs"` への登録を `JobModule()` ではなくこの module が行う。Realtime の依存は graph に載せず、実行時に組み立てるファクトリをジョブへ渡す。job プロファイル専用（`cmd job`）|
 |`SystemModule()`|`system.go`|BuildInfo（バージョン / リビジョン / ビルド日時）|
 |`UsecaseModule()`|`usecase.go`|ユースケース実装の登録|
-|`WorkerModule()`|`worker.go`|worker 登録（`group:"workers"`）+ Engine（`ProvideEngine`）+ State + `WorkerMetrics` + queue stats 収集器（`provideQueueStatsCollector`）+ 停止猶予検証（`ValidateShutdownGrace`）+ Hook（`RegisterWorkerHooks`）。既定では worker を 1 つも登録しない|
+|`WorkerModule(grace)`|`worker.go`|worker 登録（`group:"workers"`）+ Engine（`ProvideEngine`）+ State + `WorkerMetrics` + queue stats 収集器（`provideQueueStatsCollector`）+ 停止猶予検証（`ValidateShutdownGrace`）+ Hook（`RegisterWorkerHooks`）。既定では worker を 1 つも登録しない|
 
 ### サブディレクトリ
 

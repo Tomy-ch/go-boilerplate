@@ -59,6 +59,9 @@ reads to know what that payload promised.
 
 ## Notes
 
+- `TestMockConfigIsConfinedToTestSupport` and `TestEgressGuardBypassIsConfinedToTestSupport` tell test
+  support from production code by one structural sign: the file imports `testing`. A helper that tests of
+  other packages need therefore goes in a file that imports it, not in an exception to the check.
 - `depguard` forbids `go/ast` here, so detection is text scanning over gofmt-normalised sources.
   Assuming gofmt's output (indentation depth, `var (` blocks at column 0) is what makes that tractable.
 - A check may legitimately match zero subjects — the code it scans may hold none. The scan-logic tests

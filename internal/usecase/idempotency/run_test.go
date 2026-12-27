@@ -283,7 +283,7 @@ func TestRun(t *testing.T) {
 			require.ErrorIs(t, err, idempotency.ErrKeyInProgress)
 		})
 
-		t.Run("指紋不一致(同キー別ボディ)は 422(Validation)でキーの使い回しを表す ErrKeyReused を返す", func(t *testing.T) {
+		t.Run("指紋不一致(同じキーで別の要求)は 422(Validation)でキーの使い回しを表す ErrKeyReused を返す", func(t *testing.T) {
 			t.Parallel()
 			ctrl := gomock.NewController(t)
 			store := mock_idempotency.NewMockStore(ctrl)

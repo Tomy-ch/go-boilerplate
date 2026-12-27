@@ -179,14 +179,22 @@ func purchaseWithKey(t *testing.T, store *mock_idempotency.MockStore, userID uui
 	e := echo.New()
 	UseAppErrorHandler(t, e)
 	ctrl := gomock.NewController(t)
-	view := purchaseViewFixture(t)
-	view.Code = code
+	view := checkoutuc.PurchaseView{Purchase: purchaseViewFixture(t)}
+	view.Purchase.Code = code
 	checkout := mock_checkoutuc.NewMockUsecase(ctrl)
 	checkout.EXPECT().CreatePurchase(gomock.Any(), gomock.Any(), gomock.Any()).DoAndReturn(
-		func(ctx context.Context, _ checkoutuc.CreatePurchaseParams, runOnce checkoutuc.RunOnce) (checkoutuc.PurchaseView, error) {
+		func(ctx context.Context, params checkoutuc.CreatePurchaseParams, runOnce checkoutuc.RunOnce) (checkoutuc.PurchaseView, error) {
+			if params.DisplayCurrency != nil {
+				view.ReferenceAmount = &checkoutuc.ReferenceAmountView{
+					Currency: *params.DisplayCurrency,
+					Amount:   26475,
+					Rate:     decimaltestkit.MustParse(t, "150.5"),
+					RateDate: "2026-07-21",
+				}
+			}
 			return runOnce(ctx, func(context.Context) (checkoutuc.PurchaseView, error) {
 				assert.NotEmpty(t, code, "再送で購入を実行してはならない")
-				return checkoutuc.PurchaseView{Purchase: view}, nil
+				return view, nil
 			})
 		},
 	)
@@ -288,6 +296,31 @@ func TestV1Purchases_Integration(t *testing.T) {
 			requirePurchaseCode(t, purchaseWithKey(t, store, owner, "first", "/v1/purchases"), "first")
 			requirePurchaseCode(t, purchaseWithKey(t, store, owner, "", "/v1/purchases"), "first")
 			requirePurchaseCode(t, purchaseWithKey(t, store, other, "other", "/v1/purchases"), "other")
+		})
+
+		t.Run("同じIdempotency-Keyと同じdisplayCurrencyの再送には、参考換算額を含む初回の応答を返す", func(t *testing.T) {
+			t.Parallel()
+
+			store := rememberingStore(t)
+			owner := uuidtestkit.NewTestFromSalt(t, "purchase_owner")
+			const path = "/v1/purchases?displayCurrency=JPY"
+
+			first := purchaseWithKey(t, store, owner, "first", path)
+			require.Equal(t, http.StatusCreated, first.StatusCode)
+			var firstBody gen.PurchaseResponse
+			require.NoError(t, json.NewDecoder(first.Body).Decode(&firstBody))
+			require.Equal(t, "first", firstBody.Code)
+			require.NotNil(t, firstBody.ReferenceAmount)
+			require.Equal(t, "JPY", firstBody.ReferenceAmount.Currency)
+			require.Equal(t, int64(26475), firstBody.ReferenceAmount.Amount)
+			require.Equal(t, "150.5", firstBody.ReferenceAmount.Rate)
+			require.Equal(t, "2026-07-21", firstBody.ReferenceAmount.RateDate)
+
+			replayed := purchaseWithKey(t, store, owner, "", path)
+			require.Equal(t, http.StatusCreated, replayed.StatusCode)
+			var replayedBody gen.PurchaseResponse
+			require.NoError(t, json.NewDecoder(replayed.Body).Decode(&replayedBody))
+			assert.Equal(t, firstBody, replayedBody)
 		})
 
 		t.Run("displayCurrency指定時はreferenceAmountを含める", func(t *testing.T) {
@@ -425,7 +458,7 @@ func TestV1Purchases_Integration(t *testing.T) {
 			assert.Equal(t, "IDEMPOTENCY_KEY_REUSED", errResp.Code)
 		})
 
-		t.Run("同じIdempotency-KeyでdisplayCurrencyだけを変えると422でIDEMPOTENCY_KEY_REUSEDを返す", func(t *testing.T) {
+		t.Run("同じIdempotency-KeyでdisplayCurrencyを足すと422でIDEMPOTENCY_KEY_REUSEDを返す", func(t *testing.T) {
 			t.Parallel()
 
 			store := rememberingStore(t)
@@ -433,6 +466,18 @@ func TestV1Purchases_Integration(t *testing.T) {
 
 			requirePurchaseCode(t, purchaseWithKey(t, store, owner, "first", "/v1/purchases"), "first")
 			actual := purchaseWithKey(t, store, owner, "", "/v1/purchases?displayCurrency=JPY")
+			errResp := AssertErrorResponseBody(t, actual, http.StatusUnprocessableEntity)
+			assert.Equal(t, "IDEMPOTENCY_KEY_REUSED", errResp.Code)
+		})
+
+		t.Run("同じIdempotency-KeyでdisplayCurrencyを外すと422でIDEMPOTENCY_KEY_REUSEDを返す", func(t *testing.T) {
+			t.Parallel()
+
+			store := rememberingStore(t)
+			owner := uuidtestkit.NewTestFromSalt(t, "purchase_owner")
+
+			requirePurchaseCode(t, purchaseWithKey(t, store, owner, "first", "/v1/purchases?displayCurrency=JPY"), "first")
+			actual := purchaseWithKey(t, store, owner, "", "/v1/purchases")
 			errResp := AssertErrorResponseBody(t, actual, http.StatusUnprocessableEntity)
 			assert.Equal(t, "IDEMPOTENCY_KEY_REUSED", errResp.Code)
 		})

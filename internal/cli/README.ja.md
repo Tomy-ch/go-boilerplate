@@ -29,6 +29,8 @@ OS シグナル / golang-migrate）を結線する composition root は `cmd/`�
 この対応こそが要点である。`cmd/` は Cobra の殻と合成ルートに留めてカバレッジ対象から外し、テスト可能な
 中身はこちらに置いて他のパッケージと同様に計測する。
 
+例外は [`stopgrace/`](stopgrace/README.ja.md) である。コマンドではなく、`serve` と `worker` が共有する停止の猶予を置く。
+
 `cmd/commands.go` の `registerCommands` で全サブコマンドを Cobra のルートコマンドに登録します。
 
 ## 設計方針
@@ -70,9 +72,8 @@ OS シグナル / golang-migrate）を結線する composition root は `cmd/`�
   よって実物に対してテストしてよい。これを行うパッケージは自身の README でその切り分けを宣言する
   —— [`dbslot/`](dbslot/README.ja.md) を参照。
 - **薄い `cmd/` 殻はカバレッジゲートから除外**（`gen|cmd|mock|apperror|scripts`）。その実行時の正しさは
-  CI boot チェックで担保: `app-di-startup-check`（serve → `/ready`）、`job-boot-check`（job dispatch）、
-  `worker-boot-check`（worker dispatch）、`outbox-relay-boot-check`（relay の起動と drain）、
-  `migration-check`（up/down 往復）、`gen-*-artifacts-check`
+  CI boot チェックで担保: `entrypoint-boot-check`（serve → `/ready`、job dispatch、worker dispatch、
+  relay の起動と drain）、`migration-check`（up/down 往復）、`gen-*-artifacts-check`
   （codegen の dogfooding）——いずれも実 Postgres。
   DB アクセス挙動は実 Postgres に当てた repository テスト（`internal/infrastructure/rdb/testkit`）で担保。
 
