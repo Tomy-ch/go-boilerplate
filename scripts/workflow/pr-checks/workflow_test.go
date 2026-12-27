@@ -128,6 +128,14 @@ func Test_declarations_plan(t *testing.T) {
 			assert.ErrorIs(t, problems[0], errTriggerForm)
 		})
 
+		t.Run("宣言の無い検査が pull_request を ? で書いていれば報告する", func(t *testing.T) {
+			t.Parallel()
+			_, problems := mustParse(t, declared).plan([]workflow{inSync, newWorkflow("b.yaml", "on:\n  ? pull_request\n")})
+			require.Len(t, problems, 1)
+			require.ErrorIs(t, problems[0], errTriggerForm)
+			assert.Contains(t, problems[0].Error(), "b.yaml")
+		})
+
 		t.Run("複数の workflow の違反をまとめて報告する", func(t *testing.T) {
 			t.Parallel()
 			decls := mustParse(t, declared, alwaysB)
@@ -203,6 +211,13 @@ func Test_workflow_trigger(t *testing.T) {
 			assert.False(t, found)
 		})
 
+		t.Run("別のイベントの中に書いた、同じ名前のキーは対象にしない", func(t *testing.T) {
+			t.Parallel()
+			_, found, err := newWorkflow("a.yaml", "on:\n  workflow_dispatch:\n    inputs:\n      pull_request:\n").trigger()
+			require.NoError(t, err)
+			assert.False(t, found)
+		})
+
 		t.Run("コメントにした pull_request は対象にしない", func(t *testing.T) {
 			t.Parallel()
 			_, found, err := newWorkflow("a.yaml", "on:\n  # pull_request:\n  push:\n").trigger()
@@ -253,6 +268,24 @@ func Test_workflow_trigger(t *testing.T) {
 		t.Run("行をまたぐ一覧を弾く", func(t *testing.T) {
 			t.Parallel()
 			_, _, err := newWorkflow("a.yaml", "on: [push,\n  pull_request]\n").trigger()
+			require.ErrorIs(t, err, errTriggerForm)
+		})
+
+		t.Run("? で書いた pull_request を弾く", func(t *testing.T) {
+			t.Parallel()
+			_, _, err := newWorkflow("a.yaml", "on:\n  push:\n  ? pull_request\n").trigger()
+			require.ErrorIs(t, err, errTriggerForm)
+		})
+
+		t.Run("エスケープを含むイベントの名前を弾く", func(t *testing.T) {
+			t.Parallel()
+			_, _, err := newWorkflow("a.yaml", "on:\n  \"pull\\u005frequest\":\n").trigger()
+			require.ErrorIs(t, err, errTriggerForm)
+		})
+
+		t.Run("pull_request より後にある、読めないイベントも弾く", func(t *testing.T) {
+			t.Parallel()
+			_, _, err := newWorkflow("a.yaml", "on:\n  pull_request:\n    paths:\n  <<: *events\n").trigger()
 			require.ErrorIs(t, err, errTriggerForm)
 		})
 
@@ -401,6 +434,13 @@ func Test_workflow_inspect(t *testing.T) {
 			assert.Contains(t, problems[0].Error(), "a.yaml")
 		})
 
+		t.Run("キーを引用符で囲んだ setup-mise でも、mise の設定に当たらない paths を報告する", func(t *testing.T) {
+			t.Parallel()
+			problems := inspect(t, newCheck(t, self), "on:\n  pull_request:\n"+testConcurrency+"      -  \"uses\": ./.github/actions/setup-mise\n")
+			require.Len(t, problems, 1)
+			assert.ErrorIs(t, problems[0], errMiseUnwatched)
+		})
+
 		t.Run("古い run を取り消さない検査を報告する", func(t *testing.T) {
 			t.Parallel()
 			problems := inspect(t, newCheck(t, self), "on:\n  pull_request:\n")
@@ -426,6 +466,22 @@ func Test_workflow_usesMise(t *testing.T) {
 			t.Parallel()
 			assert.True(t, newWorkflow("a.yaml", "      - uses: './.github/actions/setup-mise'").usesMise())
 			assert.True(t, newWorkflow("a.yaml", "      - uses: \"./.github/actions/setup-mise/\"").usesMise())
+		})
+
+		t.Run("キーを引用符で囲んだ書き方と、- の後ろに空白を重ねた書き方も見つける", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, newWorkflow("a.yaml", "      - \"uses\": ./.github/actions/setup-mise").usesMise())
+			assert.True(t, newWorkflow("a.yaml", "      -   uses: ./.github/actions/setup-mise").usesMise())
+		})
+
+		t.Run("次の行に折り返した値も見つける", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, newWorkflow("a.yaml", "      - uses: >-\n          ./.github/actions/setup-mise").usesMise())
+		})
+
+		t.Run("エスケープを含む値は、読めないので使っているとみなす", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, newWorkflow("a.yaml", "      - uses: \"./.github/actions/setup\\u002dmise\"").usesMise())
 		})
 	})
 
@@ -455,6 +511,12 @@ func Test_workflow_cancelsStaleRuns(t *testing.T) {
 			assert.True(t, cancels("x-${{ github.ref }}", "true"))
 			assert.True(t, cancels("x-${{ github.ref }}", "${{ github.event_name == 'pull_request' }}"))
 		})
+
+		t.Run("format で ref を埋め込む group を認める", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, cancels("${{ github.event_name == 'push' && 'x' || format('x-{0}', github.ref) }}", "true"))
+			assert.True(t, cancels("${{ format('{0}-{1}', github.ref, github.job) }}", "true"))
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -464,6 +526,20 @@ func Test_workflow_cancelsStaleRuns(t *testing.T) {
 			t.Parallel()
 			assert.False(t, cancels("${{ github.workflow }}", "true"))
 			assert.False(t, cancels("x-${{ github.ref_name }}", "true"))
+		})
+
+		t.Run("式の外や文字列の中の github.ref は、ただの文字列なので認めない", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, cancels("x-github.ref", "true"))
+			assert.False(t, cancels("${{ github.workflow }}-github.ref", "true"))
+			assert.False(t, cancels("${{ 'github.ref' }}", "true"))
+			assert.False(t, cancels("'${{ ''github.ref'' }}'", "true"))
+			assert.False(t, cancels("${{ format('{0}, github.ref)', github.job) }}", "true"))
+		})
+
+		t.Run("ref を比べるだけの group は、pull request どうしで同じ値になるので認めない", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, cancels("${{ github.ref == 'refs/heads/main' }}", "true"))
 		})
 
 		t.Run("pull request で取り消さない書き方を認めない", func(t *testing.T) {

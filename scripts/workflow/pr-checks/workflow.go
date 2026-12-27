@@ -16,15 +16,16 @@ const (
 
 var (
 	commentRe        = regexp.MustCompile(`(^|\s)#.*$`)
-	triggerRe        = regexp.MustCompile(`^\s*(- *)?['"]?pull_request['"]?\s*(:|$)`)
+	eventRe          = regexp.MustCompile(`^  ([a-z_]+):(\s|$)`)
 	inlineTriggerRe  = regexp.MustCompile(`\bpull_request\b`)
 	inlineEventsRe   = regexp.MustCompile(`^on:\s+(\w+|\[[\w, '"-]*\])$`)
 	triggerKeyRe     = regexp.MustCompile(`^\s+['"]?([A-Za-z_-]+)['"]?\s*:`)
 	plainRe          = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9._/-]*$`)
 	yamlWordRe       = regexp.MustCompile(`(?i)^(true|false|null|yes|no|on|off|y|n)$`)
-	setupMiseRe      = regexp.MustCompile(`^\s*(- )?uses:\s*['"]?\./\.github/actions/setup-mise/?['"]?\s*$`)
+	setupMiseRe      = regexp.MustCompile(`\./\.github/actions/setup-mise([^\w-]|$)|\buses['"]?\s*:.*\\`)
 	concurrencyKeyRe = regexp.MustCompile(`^  (group|cancel-in-progress):\s*(.+)$`)
-	refRe            = regexp.MustCompile(`\bgithub\.ref\b`)
+	refRe            = regexp.MustCompile(`\$\{\{\s*github\.ref\s*\}\}|` +
+		`\$\{\{(?:[^'}]|'[^']*')*\bformat\((?:[^')}]|'[^']*')*,\s*github\.ref\s*[,)]`)
 
 	cancelsOnPullRequest = []string{"true", "${{ github.event_name == 'pull_request' }}"}
 	miseFiles            = []string{"mise.toml", ".github/actions/setup-mise/action.yaml"}
@@ -94,17 +95,23 @@ func (w workflow) trigger() (span, bool, error) {
 		}
 		return span{}, false, nil
 	}
+	var trigger span
+	started, found := false, false
 	for i := on.start + 1; i < on.end; i++ {
 		line := stripComment(w.lines[i])
-		if !triggerRe.MatchString(line) {
+		if line == "" || started && strings.HasPrefix(line, strings.Repeat(" ", triggerIndent+1)) {
 			continue
 		}
-		if line != strings.Repeat(" ", triggerIndent)+"pull_request:" {
+		started = true
+		event := eventRe.FindStringSubmatch(line)
+		if event == nil || event[1] == "pull_request" && !strings.HasSuffix(line, "pull_request:") {
 			return span{}, false, &detailError{errTriggerForm, w.name + ": " + strings.TrimSpace(line)}
 		}
-		return w.triggerBody(i+1, on.end), true, nil
+		if event[1] == "pull_request" {
+			trigger, found = w.triggerBody(i+1, on.end), true
+		}
 	}
-	return span{}, false, nil
+	return trigger, found, nil
 }
 
 func (w workflow) block(key string) (span, bool) {
