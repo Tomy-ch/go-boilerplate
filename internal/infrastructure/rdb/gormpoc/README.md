@@ -59,6 +59,11 @@ what each must record is fixed in `txpoc/testdata/audit_expectations.json` befor
 - Evidence of arrival is the server's own statement log, received as a notice on the test connection. It shares that
   connection with the statement, so it is not an independent path; writes are also read back over another connection.
 - Statements outside the expected list, bound values and error text never reach the wrapped tracer.
+- Every query also has exactly one log line and one metric observation, tied to it by span and operation. Batch and
+  COPY have neither in the production tracer.
+- Redacting what the application emits does not cover the server: PostgreSQL writes the error text, with the value in
+  it, to its own log. This is not specific to GORM. Tests that send planted values use only connections that keep
+  statements and errors out of that log, and CI searches the log for the values.
 - GORM's logger stays silent. `Scan` still builds the statement with its values in memory; nothing emits it.
 - `libraryFacts` states what pgx v5.13.0 and otelpgx v0.14.0 do today, not what they should do. Measure them again when
   either version changes.

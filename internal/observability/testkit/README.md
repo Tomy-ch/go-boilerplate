@@ -35,7 +35,8 @@ can use it without an import cycle.
 ## Helpers
 
 - `SpanStateOf(ctx) SpanState` - whether the span in `ctx` is valid and whether it is recording, for
-  packages that cannot import OTel. `SpanIDsOf(ctx)` returns its trace ID and span ID.
+  packages that cannot import OTel. `SpanIDsOf(ctx)` returns its trace ID and span ID, and
+  `ParentSpanIDOf(ctx)` the span ID of the parent recorded on it.
 - `BaggageOf(ctx) string` - the baggage in `ctx`, in the form of the W3C header.
 - `WithUnsampledSpan(ctx)` - a context with a valid remote span that is not sampled, to check what is
   emitted when the parent decided not to record.
