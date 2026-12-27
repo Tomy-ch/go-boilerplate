@@ -28,8 +28,6 @@ const (
 // bridgeArg は、橋渡しが接続を持っている間に、引数の変換として呼ばれます。
 type bridgeArg func() error
 
-func (a bridgeArg) Value() (sqldriver.Value, error) { return "", a() }
-
 // bridgeFault は、行を書いた後に fault を起こした Do の結果です。
 type bridgeFault struct {
 	err       error
@@ -37,11 +35,13 @@ type bridgeFault struct {
 	returned  bool
 }
 
+func (a bridgeArg) Value() (sqldriver.Value, error) { return "", a() }
+
 // runBridgeFault は、新旧の行を書いた後に fault を呼び、Do が期限の中で終わり、行と貸し出しが残らず、
 // 次の tx が通ることを確かめます。pool の上限は 1 本です。
 func runBridgeFault(t *testing.T, fault func(ctx context.Context, q driver.DBTX) error) bridgeFault {
 	t.Helper()
-	e := newPocEnv(t, envOptions{maxConns: 1, maxAttempts: 1})
+	e := newBridgeEnv(t, envOptions{maxConns: 1, maxAttempts: 1})
 	key := uniqueKey(t)
 
 	var got bridgeFault

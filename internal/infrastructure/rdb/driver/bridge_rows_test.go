@@ -507,7 +507,7 @@ func Test_bufferedRow_Scan(t *testing.T) {
 		t.Run("準備に失敗したら、そのエラー", func(t *testing.T) {
 			t.Parallel()
 
-			direct, bridged := onBoth(t, func(q DBTX) rowSeen { return see(q, "SELECT * FROM bridge_missing") })
+			direct, bridged := onBoth(t, func(q DBTX) rowSeen { return see(q, "SELECT n FROM bridge_missing") })
 			assert.Contains(t, direct.err, pgErrUndefinedTable)
 			assert.Equal(t, direct, bridged)
 		})

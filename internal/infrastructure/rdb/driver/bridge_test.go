@@ -79,14 +79,14 @@ func openTracedBridge(t *testing.T) *bridgeFixture {
 	return f
 }
 
-// onBoth は、pgx の tx と橋渡しのそれぞれで run を呼び、結果を返します。接続は同時に 1 本しか借りません。
-func onBoth[T any](t *testing.T, run func(q DBTX) T) (direct, bridged T) {
+// onBoth は、pgx の tx と橋渡しのそれぞれで run を呼び、結果をこの順で返します。接続は同時に 1 本しか借りません。
+func onBoth[T any](t *testing.T, run func(q DBTX) T) (T, T) {
 	t.Helper()
 
 	db := sharedTestDriver(t)
 	tx, err := db.Begin(context.Background())
 	require.NoError(t, err)
-	direct = run(tx)
+	direct := run(tx)
 	require.NoError(t, tx.Rollback(context.Background()))
 
 	return direct, run(openBridge(t, db).bridge)
@@ -260,7 +260,7 @@ func TestBridge_Query(t *testing.T) {
 			t.Parallel()
 
 			direct, bridged := onBoth(t, func(q DBTX) []string {
-				rows, err := q.Query(context.Background(), "SELECT * FROM bridge_missing")
+				rows, err := q.Query(context.Background(), "SELECT n FROM bridge_missing")
 				requirePgCode(t, err, pgErrUndefinedTable)
 				assert.False(t, rows.Next())
 				return []string{errText(err), errText(rows.Err())}

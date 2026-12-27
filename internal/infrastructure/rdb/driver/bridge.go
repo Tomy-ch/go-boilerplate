@@ -13,6 +13,8 @@ import (
 	"github.com/jackc/pgx/v5/stdlib"
 )
 
+const txStatusIdle = 'I'
+
 var (
 	// ErrBridgeEnded は、橋渡しの tx が終わっているために、SQL を送らなかったことを示します。
 	ErrBridgeEnded = xerrors.New("bridged transaction has ended")
@@ -23,8 +25,6 @@ var (
 )
 
 var _ DBTX = (*Bridge)(nil)
-
-const txStatusIdle = 'I'
 
 type bridgeKey struct{}
 

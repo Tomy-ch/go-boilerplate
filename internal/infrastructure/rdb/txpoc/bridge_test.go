@@ -13,13 +13,33 @@ import (
 	"go-boilerplate/internal/infrastructure/rdb/txpoc"
 	"go-boilerplate/pkg/xerrors"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-const bridgeScope = "txpoc"
+const (
+	bridgeScope = "txpoc"
+
+	claimConstraint = "idempotency_keys_scope_key_unique"
+)
 
 var errBridgeInjected = xerrors.New("injected after both writes")
+
+// newBridgeEnv は、古い DAO の文が名前で指す制約を、写した表でも元と同じ名前にします。
+// 表の写しでは、制約の名前が PostgreSQL の既定の形に変わります。
+func newBridgeEnv(t *testing.T, opts envOptions) *pocEnv {
+	t.Helper()
+	ctx := context.Background()
+	e := newPocEnv(t, opts)
+	table := e.table("idempotency_keys")
+	var copied string
+	require.NoError(t, e.admin.QueryRow(ctx,
+		"SELECT conname FROM pg_constraint WHERE contype = 'u' AND conrelid = $1::text::regclass", table).Scan(&copied))
+	_, err := e.admin.Exec(ctx, "ALTER TABLE "+table+" RENAME CONSTRAINT "+pgx.Identifier{copied}.Sanitize()+" TO "+claimConstraint)
+	require.NoError(t, err)
+	return e
+}
 
 // oldDAO は、製品と同じ選び方で、古い DAO（sqlc）を返します。
 func (e *pocEnv) oldDAO(ctx context.Context) *gen.Queries {
@@ -27,7 +47,11 @@ func (e *pocEnv) oldDAO(ctx context.Context) *gen.Queries {
 }
 
 func (e *pocEnv) oldInsertOutbox(ctx context.Context, key string) error {
-	_, err := e.oldDAO(ctx).InsertOutbox(ctx, &gen.InsertOutboxParams{
+	return insertOutboxBy(ctx, e.oldDAO(ctx), key)
+}
+
+func insertOutboxBy(ctx context.Context, dao *gen.Queries, key string) error {
+	_, err := dao.InsertOutbox(ctx, &gen.InsertOutboxParams{
 		AggregateType: "txpoc", AggregateID: key, EventType: "txpoc.v1",
 		Payload: []byte("{}"), Headers: []byte("{}"), DeliveryChannel: "http",
 	})
@@ -67,11 +91,21 @@ func (e *pocEnv) requireBoth(t *testing.T, key string, want int) {
 	assert.Equal(t, want, e.idempotencyRows(t, key))
 }
 
-// requireUnusable は、終わった ctx では古い DAO が want を返し、文を 1 つも送らないことを確かめます。
-func (e *pocEnv) requireUnusable(t *testing.T, ended context.Context, key string, want error) {
+// requireUnseen は、tx の外の接続からは、key の行が見えないことを確かめます。
+func (e *pocEnv) requireUnseen(ctx context.Context, t *testing.T, key string) {
+	t.Helper()
+	var n int
+	require.NoError(t, e.admin.QueryRow(ctx,
+		"SELECT (SELECT count(*) FROM "+e.table("outbox")+" WHERE aggregate_id = $1)"+
+			" + (SELECT count(*) FROM "+e.table("idempotency_keys")+" WHERE idempotency_key = $1)", key).Scan(&n))
+	assert.Zero(t, n)
+}
+
+// requireUnusable は、終わった tx の古い DAO が、有効な ctx で呼んでも want を返し、文を 1 つも送らないことを確かめます。
+func (e *pocEnv) requireUnusable(ctx context.Context, t *testing.T, ended *gen.Queries, key string, want error) {
 	t.Helper()
 	before := len(e.relay.Events())
-	require.ErrorIs(t, e.oldInsertOutbox(ended, key), want)
+	require.ErrorIs(t, insertOutboxBy(ctx, ended, key), want)
 	assert.Len(t, e.relay.Events(), before)
 }
 
@@ -84,7 +118,7 @@ func TestBridgeSharedTx(t *testing.T) {
 		t.Run("新旧の DAO は同じ接続・同じ tx で動き、互いの未確定の行を読める", func(t *testing.T) {
 			t.Parallel()
 
-			e := newPocEnv(t, envOptions{})
+			e := newBridgeEnv(t, envOptions{})
 			key := uniqueKey(t)
 			require.NoError(t, e.mgr.Do(context.Background(), txpoc.Bridged(func(ctx context.Context) error {
 				require.NoError(t, e.oldInsertOutbox(ctx, key))
@@ -103,7 +137,7 @@ func TestBridgeSharedTx(t *testing.T) {
 				require.NoError(t, err)
 				assert.Equal(t, "claimed", seenByOld.Status)
 
-				e.requireBoth(t, key, 0)
+				e.requireUnseen(ctx, t, key)
 
 				const identity = "SELECT pg_backend_pid(), pg_current_xact_id()::text"
 				var oldPID, newPID int
@@ -120,7 +154,7 @@ func TestBridgeSharedTx(t *testing.T) {
 		t.Run("新しい DAO の後に古い DAO が書いても、一緒に確定する", func(t *testing.T) {
 			t.Parallel()
 
-			e := newPocEnv(t, envOptions{})
+			e := newBridgeEnv(t, envOptions{})
 			key := uniqueKey(t)
 			require.NoError(t, e.mgr.Do(context.Background(), txpoc.Bridged(func(ctx context.Context) error {
 				return xerrors.Join(newInsertOutbox(ctx, key), e.oldClaimKey(ctx, key))
@@ -135,7 +169,7 @@ func TestBridgeSharedTx(t *testing.T) {
 		t.Run("古い DAO の後に新しい DAO が失敗すると、両方消える", func(t *testing.T) {
 			t.Parallel()
 
-			e := newPocEnv(t, envOptions{})
+			e := newBridgeEnv(t, envOptions{})
 			key := uniqueKey(t)
 			err := e.mgr.Do(context.Background(), txpoc.Bridged(func(ctx context.Context) error {
 				require.NoError(t, e.oldClaimKey(ctx, key))
@@ -151,7 +185,7 @@ func TestBridgeSharedTx(t *testing.T) {
 		t.Run("新しい DAO の後に古い DAO が失敗すると、両方消える", func(t *testing.T) {
 			t.Parallel()
 
-			e := newPocEnv(t, envOptions{})
+			e := newBridgeEnv(t, envOptions{})
 			key := uniqueKey(t)
 			err := e.mgr.Do(context.Background(), txpoc.Bridged(func(ctx context.Context) error {
 				require.NoError(t, newInsertOutbox(ctx, key))
@@ -167,7 +201,7 @@ func TestBridgeSharedTx(t *testing.T) {
 		t.Run("両方書けた後に親が取り消されたら、fn が nil を返しても COMMIT を送らず、両方消える", func(t *testing.T) {
 			t.Parallel()
 
-			e := newPocEnv(t, envOptions{})
+			e := newBridgeEnv(t, envOptions{})
 			key := uniqueKey(t)
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
@@ -190,64 +224,64 @@ func TestBridgeAfterTx(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("確定した後の ctx では、SQL を送らない", func(t *testing.T) {
+		t.Run("確定した後の古い DAO は、SQL を送らない", func(t *testing.T) {
 			t.Parallel()
 
-			e := newPocEnv(t, envOptions{})
+			e := newBridgeEnv(t, envOptions{})
 			key := uniqueKey(t)
-			var ended context.Context
+			var ended *gen.Queries
 			require.NoError(t, e.mgr.Do(context.Background(), txpoc.Bridged(func(ctx context.Context) error {
-				ended = ctx
+				ended = e.oldDAO(ctx)
 				return e.oldInsertOutbox(ctx, key)
 			})))
-			e.requireUnusable(t, ended, key, sql.ErrConnDone)
+			e.requireUnusable(context.Background(), t, ended, key, sql.ErrConnDone)
 			assert.Equal(t, 1, e.outboxRows(t, key))
 		})
 
-		t.Run("取り消した後の ctx では、SQL を送らない", func(t *testing.T) {
+		t.Run("取り消した後の古い DAO は、SQL を送らない", func(t *testing.T) {
 			t.Parallel()
 
-			e := newPocEnv(t, envOptions{})
+			e := newBridgeEnv(t, envOptions{})
 			key := uniqueKey(t)
-			var ended context.Context
+			var ended *gen.Queries
 			require.ErrorIs(t, e.mgr.Do(context.Background(), txpoc.Bridged(func(ctx context.Context) error {
-				ended = ctx
+				ended = e.oldDAO(ctx)
 				require.NoError(t, e.oldInsertOutbox(ctx, key))
 				return errBridgeInjected
 			})), errBridgeInjected)
-			e.requireUnusable(t, ended, key, sql.ErrConnDone)
+			e.requireUnusable(context.Background(), t, ended, key, sql.ErrConnDone)
 			assert.Zero(t, e.outboxRows(t, key))
 		})
 
-		t.Run("接続を返す前でも、fn が戻った後の ctx では SQL を送らない", func(t *testing.T) {
+		t.Run("接続を返す前でも、fn が戻った後の古い DAO は SQL を送らない", func(t *testing.T) {
 			t.Parallel()
 
-			e := newPocEnv(t, envOptions{})
+			e := newBridgeEnv(t, envOptions{})
 			key := uniqueKey(t)
 			require.NoError(t, e.mgr.Do(context.Background(), func(ctx context.Context) error {
-				var ended context.Context
+				var ended *gen.Queries
 				require.NoError(t, txpoc.Bridged(func(ctx context.Context) error {
-					ended = ctx
+					ended = e.oldDAO(ctx)
 					return e.oldInsertOutbox(ctx, key)
 				})(ctx))
-				e.requireUnusable(t, ended, key, driver.ErrBridgeEnded)
+				e.requireUnusable(ctx, t, ended, key, driver.ErrBridgeEnded)
 				return nil
 			}))
 			assert.Equal(t, 1, e.outboxRows(t, key))
 		})
 
-		t.Run("再試行の後は、前の試行の ctx では送らず、2 回目の行だけが残る", func(t *testing.T) {
+		t.Run("再試行の後は、前の試行の古い DAO は送らず、2 回目の行だけが残る", func(t *testing.T) {
 			t.Parallel()
 
-			e := newPocEnv(t, envOptions{})
+			e := newBridgeEnv(t, envOptions{})
 			key := uniqueKey(t)
-			attempts := []context.Context{}
+			attempts := []*gen.Queries{}
 			require.NoError(t, e.mgr.Do(context.Background(), txpoc.Bridged(func(ctx context.Context) error {
-				attempts = append(attempts, ctx)
+				attempts = append(attempts, e.oldDAO(ctx))
 				require.NoError(t, newClaimKey(ctx, key))
 				require.NoError(t, e.oldInsertOutbox(ctx, key))
 				if len(attempts) == 2 {
-					e.requireUnusable(t, attempts[0], key, sql.ErrConnDone)
+					e.requireUnusable(ctx, t, attempts[0], key, sql.ErrConnDone)
 					return nil
 				}
 				_, err := driver.New(ctx, e.measured).Exec(ctx, "DO $$ BEGIN RAISE EXCEPTION 'injected' USING ERRCODE = '40001'; END $$")
@@ -268,7 +302,7 @@ func TestBridgeOpenRows(t *testing.T) {
 		t.Run("GORM の行が開いていれば古い DAO を断り、その行は最後まで読め、同じ tx で続けて確定できる", func(t *testing.T) {
 			t.Parallel()
 
-			e := newPocEnv(t, envOptions{})
+			e := newBridgeEnv(t, envOptions{})
 			key := uniqueKey(t)
 			require.NoError(t, e.mgr.Do(context.Background(), txpoc.Bridged(func(ctx context.Context) error {
 				require.NoError(t, newInsertOutbox(ctx, key))
@@ -295,6 +329,108 @@ func TestBridgeOpenRows(t *testing.T) {
 				return e.oldInsertOutbox(ctx, key)
 			})))
 			assert.Equal(t, 4, e.outboxRows(t, key))
+		})
+	})
+}
+
+func TestBridgeFailedTx(t *testing.T) {
+	t.Parallel()
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("新しい DAO の制約違反の後は古い DAO も 25P02 になり、握りつぶして確定しようとするとエラーで、行は残らない", func(t *testing.T) {
+			t.Parallel()
+
+			e := newBridgeEnv(t, envOptions{})
+			key := uniqueKey(t)
+			err := e.mgr.Do(context.Background(), txpoc.Bridged(func(ctx context.Context) error {
+				require.NoError(t, e.oldInsertOutbox(ctx, key))
+				require.NoError(t, newClaimKey(ctx, key))
+				requireSQLState(t, newClaimKey(ctx, key), "23505")
+				requireSQLState(t, e.oldInsertOutbox(ctx, key), "25P02")
+				return nil
+			}))
+			require.Error(t, err)
+			e.requireBoth(t, key, 0)
+		})
+	})
+}
+
+func TestBridgeLock(t *testing.T) {
+	t.Parallel()
+
+	const (
+		lockNoWait     = "SELECT id FROM outbox WHERE aggregate_id = $1 FOR UPDATE NOWAIT"
+		lockSkipLocked = "SELECT id FROM outbox WHERE aggregate_id = $1 FOR UPDATE SKIP LOCKED"
+	)
+
+	// requireHeld は、hold が取った行のロックが、tx の間だけ別の接続から見えることを確かめます。
+	requireHeld := func(t *testing.T, hold func(ctx context.Context, e *pocEnv, key string) error) {
+		t.Helper()
+		e := newBridgeEnv(t, envOptions{})
+		key := uniqueKey(t)
+		require.NoError(t, e.oldInsertOutbox(context.Background(), key))
+
+		var id int64
+		require.NoError(t, e.mgr.Do(context.Background(), txpoc.Bridged(func(ctx context.Context) error {
+			require.NoError(t, hold(ctx, e, key))
+			requireSQLState(t, e.measured.QueryRow(ctx, lockNoWait, key).Scan(&id), "55P03")
+			require.ErrorIs(t, e.measured.QueryRow(ctx, lockSkipLocked, key).Scan(&id), pgx.ErrNoRows)
+			return nil
+		})))
+		require.NoError(t, e.measured.QueryRow(context.Background(), lockNoWait, key).Scan(&id))
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("古い DAO が SKIP LOCKED で取った行のロックは、tx の終わりまで続く", func(t *testing.T) {
+			t.Parallel()
+
+			requireHeld(t, func(ctx context.Context, e *pocEnv, _ string) error {
+				claimed, err := e.oldDAO(ctx).ClaimPendingOutbox(ctx, &gen.ClaimPendingOutboxParams{DeliveryChannel: "http", Limit: 10})
+				assert.Len(t, claimed, 1)
+				return err
+			})
+		})
+
+		t.Run("橋渡しの FOR UPDATE で取った行のロックは、tx の終わりまで続く", func(t *testing.T) {
+			t.Parallel()
+
+			requireHeld(t, func(ctx context.Context, e *pocEnv, key string) error {
+				var id int64
+				return driver.New(ctx, e.measured).
+					QueryRow(ctx, "SELECT id FROM outbox WHERE aggregate_id = $1 FOR UPDATE", key).Scan(&id)
+			})
+		})
+	})
+}
+
+func TestBridgeSingleConn(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("pool の上限が 1 本でも、入れ子の Do を含む混ざった tx が、1 本の接続だけで終わる", func(t *testing.T) {
+			t.Parallel()
+
+			e := newBridgeEnv(t, envOptions{maxConns: 1})
+			outer, inner := uniqueKey(t), uniqueKey(t)
+			ctx, cancel := context.WithTimeout(context.Background(), bridgeFaultLimit)
+			defer cancel()
+			require.NoError(t, e.mgr.Do(ctx, txpoc.Bridged(func(ctx context.Context) error {
+				require.NoError(t, e.oldInsertOutbox(ctx, outer))
+				require.NoError(t, e.mgr.Do(ctx, txpoc.Bridged(func(ctx context.Context) error {
+					return xerrors.Join(newInsertOutbox(ctx, inner), e.oldClaimKey(ctx, inner))
+				})))
+				return e.oldClaimKey(ctx, outer)
+			})))
+			assert.Equal(t, int64(1), e.mgr.Counters().ConnCalls)
+			assert.Zero(t, e.acquiredConns())
+			e.requireBoth(t, outer, 1)
+			e.requireBoth(t, inner, 1)
 		})
 	})
 }
