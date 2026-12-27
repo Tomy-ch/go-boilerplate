@@ -49,7 +49,9 @@ var (
 )
 
 type pgEnvOptions struct {
-	ddl      []string
+	ddl []string
+	// tables は、実物の public から、索引ごと写す表の名前です。
+	tables   []string
 	maxConns int32
 }
 
@@ -68,7 +70,7 @@ func newPgEnv(t *testing.T, opts pgEnvOptions) *pgEnv {
 
 	schema, err := txpoc.NewSchemaName(rand.Reader)
 	require.NoError(t, err)
-	require.NoError(t, txpoc.CreateIsolatedSchema(ctx, admin(t), schema, nil))
+	require.NoError(t, txpoc.CreateIsolatedSchema(ctx, admin(t), schema, opts.tables))
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), copyWait)
 		defer cancel()

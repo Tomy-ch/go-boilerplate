@@ -29,14 +29,16 @@ var (
 
 type (
 	checkResult struct {
-		Passed     bool   `json:"passed"`
-		Files      int    `json:"files"`
-		ScopeError string `json:"scopeError"`
-		Violations []struct {
-			File string `json:"file"`
-			Line int    `json:"line"`
-			Rule string `json:"rule"`
-		} `json:"violations"`
+		Passed     bool             `json:"passed"`
+		Files      int              `json:"files"`
+		ScopeError string           `json:"scopeError"`
+		Violations []checkViolation `json:"violations"`
+	}
+
+	checkViolation struct {
+		File string `json:"file"`
+		Line int    `json:"line"`
+		Rule string `json:"rule"`
 	}
 
 	buildEvent struct {

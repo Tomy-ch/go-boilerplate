@@ -51,7 +51,11 @@ TYPECHECK_CHECKS := $(addsuffix .go, \
 	n04_on_conflict_other_table n04_on_conflict_value n04_set_column n04_untyped_nil n04_update_any \
 	n04_update_other_table n04_zero_columns n06_always_true n06_empty_slice_not_in n06_partial_update \
 	n06_same_type_column)
-TYPECHECK_SAMPLES := $(addprefix $(TYPECHECK_NEG)/check/,$(TYPECHECK_CHECKS)) $(addprefix $(TYPECHECK_NEG)/, \
+TYPECHECK_SEARCH := $(TYPECHECK_DAO)/pgsearch
+TYPECHECK_SEARCHES := $(addsuffix .go, \
+	good bad_part bad_operation bad_unjoined bad_condition miss_condition)
+TYPECHECK_SAMPLES := $(addprefix $(TYPECHECK_NEG)/check/,$(TYPECHECK_CHECKS)) \
+	$(addprefix $(TYPECHECK_NEG)/search/,$(TYPECHECK_SEARCHES)) $(addprefix $(TYPECHECK_NEG)/, \
 	n01/control/f.go n01/eq/f.go n01/uuiddecimal/f.go n01/value/f.go n02/f.go \
 	scope/missingfile/dao.go scope/missingfile/excluded.go scope/nooperation/dao.go scope/nooperation/idle.go \
 	scope/otherfile/dao.go scope/otherfile/other.go scope/untagged/dao.go) \
@@ -60,6 +64,8 @@ TYPECHECK_SAMPLES := $(addprefix $(TYPECHECK_NEG)/check/,$(TYPECHECK_CHECKS)) $(
 TYPECHECK_CMD = go run ./$(TYPECHECK_SELF)
 TYPECHECK_PG_CMD = $(TYPECHECK_CMD) -query $(TYPECHECK_MODULE)/$(TYPECHECK_GEN)/pg/query
 TYPECHECK_NEG_CMD = $(TYPECHECK_PG_CMD) -list $(PGPOC_BUILD_DIR)/neg.json
+TYPECHECK_DAO_CMD = $(TYPECHECK_PG_CMD) -imports $(PGPOC_BUILD_DIR)/imports.json -list $(PGPOC_BUILD_DIR)/dao.json \
+	-target $(TYPECHECK_MODULE)/$(TYPECHECK_DAO) -files pg_dao_test.go,pg_clause_test.go
 
 # 前の実行の結果を読まないよう、置き場所が既にあれば止まる。
 # ./... は testdata を含まないため、DAO を使うと決めた見本のほかは、名前を渡して import を調べる。
@@ -76,11 +82,16 @@ gormpoc-typecheck-ci:
 	sort -u -o $(PGPOC_BUILD_DIR)/other-dirs.txt $(PGPOC_BUILD_DIR)/other-dirs.txt
 	dirs=$$(cat $(PGPOC_BUILD_DIR)/other-dirs.txt) && go list -race -test -json ./... $$dirs \
 		> $(PGPOC_BUILD_DIR)/imports.json
-	go list -race -export -deps -test -json ./$(TYPECHECK_NEG)/check ./$(TYPECHECK_NEG)/scope/... > $(PGPOC_BUILD_DIR)/neg.json
+	go list -race -export -deps -test -json ./$(TYPECHECK_NEG)/check ./$(TYPECHECK_NEG)/search \
+		./$(TYPECHECK_NEG)/scope/... > $(PGPOC_BUILD_DIR)/neg.json
 	jq 'if .ImportPath == "$(TYPECHECK_MODULE)/$(TYPECHECK_GEN)/pg/query" then del(.Export) else . end' \
 		$(PGPOC_BUILD_DIR)/neg.json > $(PGPOC_BUILD_DIR)/neg-noexport.json
 	-@$(TYPECHECK_NEG_CMD) -target $(TYPECHECK_MODULE)/$(TYPECHECK_NEG)/check -out $(PGPOC_BUILD_DIR)/check.json \
 		-files $$(printf '%s\n' $(TYPECHECK_CHECKS) | paste -s -d , -)
+	-@$(TYPECHECK_NEG_CMD) -search -target $(TYPECHECK_MODULE)/$(TYPECHECK_NEG)/check -out $(PGPOC_BUILD_DIR)/check-search.json \
+		-files $$(printf '%s\n' $(TYPECHECK_CHECKS) | paste -s -d , -)
+	-@$(TYPECHECK_NEG_CMD) -search -target $(TYPECHECK_MODULE)/$(TYPECHECK_NEG)/search -out $(PGPOC_BUILD_DIR)/search-samples.json \
+		-files $$(printf '%s\n' $(TYPECHECK_SEARCHES) | paste -s -d , -)
 	-@$(TYPECHECK_NEG_CMD) -target $(TYPECHECK_MODULE)/$(TYPECHECK_NEG)/scope/nooperation \
 		-out $(PGPOC_BUILD_DIR)/no-operation.json -files dao.go,idle.go
 	-@$(TYPECHECK_NEG_CMD) -target $(TYPECHECK_MODULE)/$(TYPECHECK_NEG)/scope/missingfile \
@@ -103,9 +114,14 @@ gormpoc-typecheck-ci:
 		'{Replace: ([$$ARGS.positional[] | {key: ($$gen + .), value: ($$out + .)}] | from_entries)}' \
 		--args $$(cd $(PGPOC_BUILD_DIR)/dropped && ls model/*.go query/*.go) > $(PGPOC_BUILD_DIR)/overlay.json
 	-@go build -json -overlay $(PGPOC_BUILD_DIR)/overlay.json ./$(TYPECHECK_NEG)/n02 > $(PGPOC_BUILD_DIR)/build-dropped.json
-	$(TYPECHECK_PG_CMD) -imports $(PGPOC_BUILD_DIR)/imports.json \
-		-list $(PGPOC_BUILD_DIR)/dao.json -target $(TYPECHECK_MODULE)/$(TYPECHECK_DAO) \
-		-out $(PGPOC_BUILD_DIR)/dao-files.json -files pg_dao_test.go,pg_clause_test.go
+	go list -race -export -deps -test -json ./$(TYPECHECK_SEARCH) > $(PGPOC_BUILD_DIR)/pgsearch-list.json
+	$(TYPECHECK_PG_CMD) -search -list $(PGPOC_BUILD_DIR)/pgsearch-list.json -target $(TYPECHECK_MODULE)/$(TYPECHECK_SEARCH) \
+		-out $(PGPOC_BUILD_DIR)/pgsearch.json -files search.go
+	-@$(TYPECHECK_DAO_CMD) -out $(PGPOC_BUILD_DIR)/also-missing.json
+	-@$(TYPECHECK_DAO_CMD) -out $(PGPOC_BUILD_DIR)/also-not-passed.json \
+		-also $(TYPECHECK_MODULE)/$(TYPECHECK_NEG)/search=$(PGPOC_BUILD_DIR)/search-samples.json
+	$(TYPECHECK_DAO_CMD) -out $(PGPOC_BUILD_DIR)/dao-files.json \
+		-also $(TYPECHECK_MODULE)/$(TYPECHECK_SEARCH)=$(PGPOC_BUILD_DIR)/pgsearch.json
 
 # scripts 全体の合計では、この検査だけの低下が隠れる。
 gormpoc-typecheck-cover-ci:
@@ -118,6 +134,7 @@ go-test-pgpoc-ci:
 	go test -race -count=1 -parallel 2 -json -run '^TestPgPoC' ./internal/infrastructure/rdb/txpoc/ \
 		-args -txpoc.pg-evidence-dir=$(abspath $(PGPOC_RAW_DIR)) \
 			-txpoc.pg-build-dir=$(abspath $(PGPOC_BUILD_DIR)) > $(PGPOC_TEST_LOG)
+	@jq -r 'select(.Output // "" | test("search-(plan|index) ")) | .Output' $(PGPOC_TEST_LOG)
 
 pgpoc-verify-ci:
 	@rm -f $(PGPOC_VERIFIED) && mkdir -p $(dir $(PGPOC_VERIFIED))
