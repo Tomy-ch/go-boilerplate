@@ -45,7 +45,13 @@ TYPECHECK_DAO := internal/infrastructure/rdb/txpoc
 TYPECHECK_NEG := $(TYPECHECK_DAO)/testdata/pgneg
 TYPECHECK_GEN := internal/infrastructure/rdb/gormpoc/gen
 TYPECHECK_SELF := scripts/lint/gormpoc-typecheck
-TYPECHECK_SAMPLES := $(wildcard $(TYPECHECK_NEG)/check/*.go) $(addprefix $(TYPECHECK_NEG)/, \
+TYPECHECK_CHECKS := $(addsuffix .go, \
+	n04_column_reassigned n04_column_variable n04_compare_columns n04_dao_replaced n04_empty_not_in \
+	n04_expression_type n04_helper_function n04_interface_call n04_method_variable n04_on_conflict_form \
+	n04_on_conflict_other_table n04_on_conflict_value n04_set_column n04_untyped_nil n04_update_any \
+	n04_update_other_table n04_zero_columns n06_always_true n06_empty_slice_not_in n06_partial_update \
+	n06_same_type_column)
+TYPECHECK_SAMPLES := $(addprefix $(TYPECHECK_NEG)/check/,$(TYPECHECK_CHECKS)) $(addprefix $(TYPECHECK_NEG)/, \
 	n01/control/f.go n01/eq/f.go n01/uuiddecimal/f.go n01/value/f.go n02/f.go \
 	scope/missingfile/dao.go scope/missingfile/excluded.go scope/nooperation/dao.go scope/nooperation/idle.go \
 	scope/otherfile/dao.go scope/otherfile/other.go scope/untagged/dao.go) \
@@ -57,19 +63,22 @@ TYPECHECK_NEG_CMD = $(TYPECHECK_PG_CMD) -list $(PGPOC_BUILD_DIR)/neg.json
 
 # 前の実行の結果を読まないよう、置き場所が既にあれば止まる。
 # ./... は testdata を含まないため、DAO を使うと決めた見本のほかは、名前を渡して import を調べる。
+# 見本は名前で並べる。並べていないファイルが DAO を使えば、範囲の外として止まる。
 # 先頭が - の行は、失敗して終わるのが正しい負例。合否は、書いた JSON を読む実測テストが決める。
 # 列を落とした DAO は、別の場所へ生成し、-overlay で commit 済みのものと差し替えてビルドする。
 gormpoc-typecheck-ci:
 	@mkdir -p $(dir $(PGPOC_BUILD_DIR)) && mkdir $(PGPOC_BUILD_DIR) $(PGPOC_BUILD_DIR)/dropped
 	go list -race -export -deps -test -json ./$(TYPECHECK_DAO) > $(PGPOC_BUILD_DIR)/dao.json
 	git ls-files 'testdata/*.go' '*/testdata/*.go' > $(PGPOC_BUILD_DIR)/testdata.txt
-	go list -race -test -json ./... $$(grep -vxF $(addprefix -e ,$(TYPECHECK_SAMPLES)) $(PGPOC_BUILD_DIR)/testdata.txt \
-		| sed -e 's|^|./|' -e 's|/[^/]*$$||' | sort -u) > $(PGPOC_BUILD_DIR)/imports.json
+	grep -vxF $(addprefix -e ,$(TYPECHECK_SAMPLES)) $(PGPOC_BUILD_DIR)/testdata.txt \
+		> $(PGPOC_BUILD_DIR)/other-testdata.txt || test $$? -eq 1
+	go list -race -test -json ./... $$(sed -e 's|^|./|' -e 's|/[^/]*$$||' $(PGPOC_BUILD_DIR)/other-testdata.txt | sort -u) \
+		> $(PGPOC_BUILD_DIR)/imports.json
 	go list -race -export -deps -test -json ./$(TYPECHECK_NEG)/check ./$(TYPECHECK_NEG)/scope/... > $(PGPOC_BUILD_DIR)/neg.json
 	jq 'if .ImportPath == "$(TYPECHECK_MODULE)/$(TYPECHECK_GEN)/pg/query" then del(.Export) else . end' \
 		$(PGPOC_BUILD_DIR)/neg.json > $(PGPOC_BUILD_DIR)/neg-noexport.json
 	-@$(TYPECHECK_NEG_CMD) -target $(TYPECHECK_MODULE)/$(TYPECHECK_NEG)/check -out $(PGPOC_BUILD_DIR)/check.json \
-		-files $$(cd $(TYPECHECK_NEG)/check && ls *.go | paste -s -d , -)
+		-files $$(printf '%s\n' $(TYPECHECK_CHECKS) | paste -s -d , -)
 	-@$(TYPECHECK_NEG_CMD) -target $(TYPECHECK_MODULE)/$(TYPECHECK_NEG)/scope/nooperation \
 		-out $(PGPOC_BUILD_DIR)/no-operation.json -files dao.go,idle.go
 	-@$(TYPECHECK_NEG_CMD) -target $(TYPECHECK_MODULE)/$(TYPECHECK_NEG)/scope/missingfile \
