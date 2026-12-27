@@ -508,7 +508,7 @@ When the gate is red for a reason other than a failed check:
 waiting, from a local checkout, and prints the head SHA when it passes. It is stricter in three ways: it
 selects on a merge with the current tip of the base, requires the declaration on both sides, and
 counts only runs created after the PR was last reopened and its head was last force-pushed. A run created in
-the same second does not count: close and reopen the PR if a check is reported as not started.
+the same second does not count: close and reopen the PR, or push to it, if a check is reported as not started.
 
 <!-- boilerplate-only:begin -->
 In the upstream boilerplate the job passes at once and reads nothing, so a green `ci-gate` says
