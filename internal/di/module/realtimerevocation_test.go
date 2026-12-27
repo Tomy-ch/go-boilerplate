@@ -37,6 +37,7 @@ func TestRealtimeRevocationModule(t *testing.T) {
 
 			err := fx.ValidateApp(append(realtimeDeps(), RealtimeRevocationModule(), fx.NopLogger)...)
 
+			require.ErrorContains(t, err, "*dynamodb.Client")
 			require.ErrorContains(t, err, "already provided")
 		})
 
@@ -48,6 +49,7 @@ func TestRealtimeRevocationModule(t *testing.T) {
 
 			err := fx.ValidateApp(append(deps, RealtimeRevocationModule(), fx.NopLogger)...)
 
+			require.ErrorContains(t, err, "*dynamodb.Client")
 			require.ErrorContains(t, err, "already provided")
 		})
 	})

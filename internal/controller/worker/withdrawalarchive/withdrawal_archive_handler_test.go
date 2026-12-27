@@ -135,6 +135,7 @@ func Test_handler_Handle(t *testing.T) {
 
 			require.ErrorIs(t, err, apperror.ErrUnavailable)
 			require.NotErrorIs(t, err, apperror.ErrPermanent)
+			require.NotErrorIs(t, err, apperror.ErrFatal)
 		})
 
 		t.Run("保存側の入力不正と失効の一時失敗が混ざったら再配送を優先する", func(t *testing.T) {

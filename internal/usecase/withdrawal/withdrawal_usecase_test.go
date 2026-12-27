@@ -2,8 +2,7 @@ package withdrawal
 
 import (
 	"context"
-	"maps"
-	"slices"
+	"fmt"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -69,7 +68,7 @@ func Test_usecase_Withdraw(t *testing.T) {
 	t.Parallel()
 
 	id := uuidtestkit.NewTestFromSalt(t, "withdrawn")
-	authn, err := authbd.New("operator", authbd.IssuerMock, nil, nil)
+	authn, err := authbd.New("subject-of-operator", authbd.IssuerMock, nil, nil)
 	require.NoError(t, err)
 
 	t.Run("正常系", func(t *testing.T) {
@@ -99,11 +98,11 @@ func Test_usecase_Withdraw(t *testing.T) {
 			require.Len(t, entries, 1)
 			assert.Equal(t, "error", entries[0].Level.String())
 			assert.Equal(t, "failed to revoke stream access right after withdrawal", entries[0].Message)
+			require.Len(t, entries[0].Context, 2)
 			fields := entries[0].ContextMap()
-			assert.ElementsMatch(t, []string{"user_id", "error"}, slices.Collect(maps.Keys(fields)))
 			assert.Equal(t, id.String(), fields["user_id"])
 			assert.Contains(t, fields["error"], apperror.ErrUnavailable.Error())
-			assert.NotContains(t, fields["error"], authn.Subject())
+			assert.NotContains(t, fmt.Sprint(fields), authn.Subject())
 		})
 
 		t.Run("退会の成立後に要求が取り消されても失効は続ける", func(t *testing.T) {
@@ -141,6 +140,29 @@ func Test_usecase_Withdraw(t *testing.T) {
 
 				require.NoError(t, newTestUsecase(t, d, logging.NewTestLogger(t)).Withdraw(context.Background(), authn, id))
 				require.ErrorIs(t, cause, context.DeadlineExceeded)
+			})
+		})
+
+		t.Run("失効は要求の期限までで打ち切り、退会は成功する", func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				d := newDeps(t)
+				ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+				defer cancel()
+				want, ok := ctx.Deadline()
+				require.True(t, ok)
+				d.users.EXPECT().DeleteUser(gomock.Any(), authn, id).Return(nil)
+				var got time.Time
+				d.revocation.EXPECT().RevokeStreamAccess(gomock.Any(), id).DoAndReturn(
+					func(ctx context.Context, _ uuid.UUID) error {
+						got, _ = ctx.Deadline()
+						<-ctx.Done()
+						return ctx.Err()
+					},
+				)
+
+				require.NoError(t, newTestUsecase(t, d, logging.NewTestLogger(t)).Withdraw(ctx, authn, id))
+				assert.Equal(t, want, got)
 			})
 		})
 	})

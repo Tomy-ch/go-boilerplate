@@ -585,32 +585,33 @@ func TestV1UsersDetail_WithdrawalClosesStreams_Integration(t *testing.T) {
 
 			f := newWithdrawalFixture(t, 0, 0)
 			f.expectWithdrawal()
-			saving, resume := make(chan struct{}), make(chan struct{})
+			saving, resume, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+			release := sync.OnceFunc(func() { close(resume) })
+			defer release()
 			f.tickets.beforeSave = func() {
 				close(saving)
 				<-resume
 			}
-			issued := make(chan inquiry.TicketView, 1)
-			failed := make(chan error, 1)
+			var (
+				view     inquiry.TicketView
+				issueErr error
+			)
 			go func() {
-				view, err := f.inquiries.IssueStreamTicket(context.Background(), inquiry.IssueStreamTicketParams{
+				defer close(done)
+				view, issueErr = f.inquiries.IssueStreamTicket(context.Background(), inquiry.IssueStreamTicketParams{
 					UserID: f.target, Subject: withdrawnSubject,
 				})
-				issued <- view
-				failed <- err
 			}()
 
 			select {
 			case <-saving:
-			case <-issued:
-				require.NoError(t, <-failed)
-				require.Fail(t, "発券が保存を待たずに終わった")
+			case <-done:
+				require.Fail(t, "発券が保存まで進まずに終わった")
 			}
-			status := f.withdraw(t, f.target)
-			close(resume)
-			view := <-issued
-			require.NoError(t, <-failed)
-			require.Equal(t, http.StatusNoContent, status)
+			require.Equal(t, http.StatusNoContent, f.withdraw(t, f.target))
+			release()
+			<-done
+			require.NoError(t, issueErr)
 
 			f.assertRefused(t, f.path(f.conversation, view.Ticket))
 		})
@@ -675,7 +676,7 @@ func TestV1UsersDetail_WithdrawalClosesStreams_Integration(t *testing.T) {
 
 			require.ErrorIs(t, f.deliverWithdrawn(t), apperror.ErrUnavailable)
 			f.assertStopped(t, c, path)
-			f.tickets.takeRevoked()
+			assert.ElementsMatch(t, []rt.StreamID{f.conversation, inquiryFeed}, f.tickets.takeRevoked())
 
 			require.NoError(t, f.deliverWithdrawn(t))
 			assert.ElementsMatch(t, []rt.StreamID{f.conversation, inquiryFeed}, f.tickets.takeRevoked())
