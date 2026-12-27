@@ -674,8 +674,20 @@ func Test_usecase_CancelPurchase(t *testing.T) {
 			productRepo.EXPECT().LockByIDs(gomock.Any(), gomock.Any()).
 				Return(lockedProducts(t, uuidtestkit.NewTestFromSalt(t, "cancel_uc_p1"), 10), nil)
 			productRepo.EXPECT().UpdateStock(gomock.Any(), gomock.Any()).Return(2, nil)
-			repo.EXPECT().UpdateCancelled(gomock.Any(), gomock.Any()).Return(nil)
-			emit.EXPECT().Emit(gomock.Any(), gomock.Any()).Return(uuid.UUID{}, nil)
+			var written *time.Time
+			repo.EXPECT().UpdateCancelled(gomock.Any(), gomock.Any()).DoAndReturn(
+				func(_ context.Context, p *domainpurchase.Purchase) error {
+					written = p.CanceledAt()
+					return nil
+				},
+			)
+			var emitted outbox.EmitInput
+			emit.EXPECT().Emit(gomock.Any(), gomock.Any()).DoAndReturn(
+				func(_ context.Context, in outbox.EmitInput) (uuid.UUID, error) {
+					emitted = in
+					return uuid.UUID{}, nil
+				},
+			)
 
 			canceledAt := time.Date(2026, time.July, 25, 12, 0, 0, 0, time.UTC)
 			detail := &domainpurchase.Detail{
@@ -710,6 +722,13 @@ func Test_usecase_CancelPurchase(t *testing.T) {
 			require.NotNil(t, view.CanceledAt)
 			assert.Equal(t, canceledAt, *view.CanceledAt)
 			require.Len(t, view.Details, 1)
+			assert.Equal(t, &canceledAt, written)
+
+			var payload struct {
+				CanceledAt string `json:"canceledAt"`
+			}
+			require.NoError(t, json.Unmarshal(emitted.Payload, &payload))
+			assert.Equal(t, canceledAt.Format(time.RFC3339Nano), payload.CanceledAt)
 		})
 	})
 
@@ -831,7 +850,9 @@ func Test_usecase_cancelPurchaseInTx(t *testing.T) {
 	userID := uuidtestkit.NewTestFromSalt(t, "cancel_uc_user")
 	purchaseID := uuidtestkit.NewTestFromSalt(t, "cancel_uc_id")
 	purchaseCode := "cancel-uc-code"
-	cancelAt := time.Date(2026, time.July, 25, 12, 0, 0, 0, time.UTC)
+	// expiresAt は、newRedemptionCoupon が作るクーポンの有効期限です。
+	expiresAt := time.Date(2026, time.October, 1, 0, 0, 0, 0, time.UTC)
+	cancelAt := expiresAt.Add(-time.Microsecond)
 	// couponID は、クーポンを適用した購入が指すクーポンの ID です。
 	couponID := uuidtestkit.NewTestFromSalt(t, "cancel_uc_coupon")
 
@@ -864,7 +885,6 @@ func Test_usecase_cancelPurchaseInTx(t *testing.T) {
 		return p
 	}
 
-	// newUCWithCoupon は、クーポンリポジトリも注入した usecase を生成するローカルヘルパーです。
 	newUCWithCoupon := func(
 		t *testing.T,
 		repo *mock_purchase.MockRepository,
@@ -885,7 +905,7 @@ func Test_usecase_cancelPurchaseInTx(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("クーポン適用済みの購入は、クーポン行を商品行より先にロックして未使用へ戻す", func(t *testing.T) {
+		t.Run("有効期限の直前なら、クーポン行を商品行より先にロックして未使用へ戻す", func(t *testing.T) {
 			t.Parallel()
 
 			ctrl := gomock.NewController(t)
@@ -920,7 +940,7 @@ func Test_usecase_cancelPurchaseInTx(t *testing.T) {
 			assert.False(t, c.IsUsed())
 		})
 
-		t.Run("失効したクーポンは戻さず、キャンセル自体は成立する", func(t *testing.T) {
+		t.Run("有効期限ちょうどなら失効したクーポンを戻さず、キャンセル自体は成立する", func(t *testing.T) {
 			t.Parallel()
 
 			ctrl := gomock.NewController(t)
@@ -929,8 +949,6 @@ func Test_usecase_cancelPurchaseInTx(t *testing.T) {
 			emit := mock_outbox.NewMockEmitUsecase(ctrl)
 			couponRepo := mock_coupon.NewMockRepository(ctrl)
 
-			// 有効期限（2026-10-01）より後の時刻でキャンセルする。
-			expiredAt := time.Date(2026, time.October, 2, 0, 0, 0, 0, time.UTC)
 			expired := newRedemptionCoupon(t, "cancel_uc_coupon", userID, domaincoupon.NewAllScope())
 			require.NoError(t, expired.Redeem(time.Date(2026, time.July, 24, 0, 0, 0, 0, time.UTC)))
 
@@ -947,7 +965,7 @@ func Test_usecase_cancelPurchaseInTx(t *testing.T) {
 				OrderedAt: time.Date(2026, time.July, 23, 0, 0, 0, 0, time.UTC),
 			}, nil)
 
-			u := newUCWithCoupon(t, repo, productRepo, emit, couponRepo, expiredAt)
+			u := newUCWithCoupon(t, repo, productRepo, emit, couponRepo, expiresAt)
 			_, err := u.cancelPurchaseInTx(context.Background(), CancelPurchaseParams{PurchaseCode: purchaseCode, UserID: userID})
 
 			require.NoError(t, err)
@@ -1446,8 +1464,20 @@ func Test_usecase_ShipPurchase(t *testing.T) {
 				repo.EXPECT().LockByCode(gomock.Any(), purchaseCode).Return(paidLockable(t), nil),
 				clk.EXPECT().Now().Return(shippedAt),
 			)
-			repo.EXPECT().UpdateShipped(gomock.Any(), gomock.Any()).Return(nil)
-			emit.EXPECT().Emit(gomock.Any(), gomock.Any()).Return(uuid.UUID{}, nil)
+			var written *time.Time
+			repo.EXPECT().UpdateShipped(gomock.Any(), gomock.Any()).DoAndReturn(
+				func(_ context.Context, p *domainpurchase.Purchase) error {
+					written = p.ShippedAt()
+					return nil
+				},
+			)
+			var emitted outbox.EmitInput
+			emit.EXPECT().Emit(gomock.Any(), gomock.Any()).DoAndReturn(
+				func(_ context.Context, in outbox.EmitInput) (uuid.UUID, error) {
+					emitted = in
+					return uuid.UUID{}, nil
+				},
+			)
 			detail := shippedDetail(t)
 			repo.EXPECT().FindDetailByID(gomock.Any(), purchaseID).Return(detail, nil)
 
@@ -1460,6 +1490,13 @@ func Test_usecase_ShipPurchase(t *testing.T) {
 			require.NotNil(t, view.ShippedAt)
 			assert.Equal(t, shippedAt, *view.ShippedAt)
 			require.Len(t, view.Details, 1)
+			assert.Equal(t, &shippedAt, written)
+
+			var payload struct {
+				ShippedAt string `json:"shippedAt"`
+			}
+			require.NoError(t, json.Unmarshal(emitted.Payload, &payload))
+			assert.Equal(t, shippedAt.Format(time.RFC3339Nano), payload.ShippedAt)
 		})
 
 		t.Run("購入の所有者と異なる認証主体でも発送でき所有権を問わない", func(t *testing.T) {
@@ -1807,7 +1844,13 @@ func Test_usecase_DeliverPurchase(t *testing.T) {
 				repo.EXPECT().LockByCode(gomock.Any(), purchaseCode).Return(shippedLockable(t), nil),
 				clk.EXPECT().Now().Return(deliveredAt),
 			)
-			repo.EXPECT().UpdateDelivered(gomock.Any(), gomock.Any()).Return(nil)
+			var written *time.Time
+			repo.EXPECT().UpdateDelivered(gomock.Any(), gomock.Any()).DoAndReturn(
+				func(_ context.Context, p *domainpurchase.Purchase) error {
+					written = p.DeliveredAt()
+					return nil
+				},
+			)
 			emit.EXPECT().Emit(gomock.Any(), gomock.Any()).Return(uuid.UUID{}, nil)
 			detail := deliveredDetail(t)
 			repo.EXPECT().FindDetailByID(gomock.Any(), purchaseID).Return(detail, nil)
@@ -1821,6 +1864,7 @@ func Test_usecase_DeliverPurchase(t *testing.T) {
 			require.NotNil(t, view.DeliveredAt)
 			assert.Equal(t, deliveredAt, *view.DeliveredAt)
 			require.Len(t, view.Details, 1)
+			assert.Equal(t, &deliveredAt, written)
 		})
 
 		t.Run("配達完了イベントをpurchase.delivered.v1として同一tx内で発行する", func(t *testing.T) {
