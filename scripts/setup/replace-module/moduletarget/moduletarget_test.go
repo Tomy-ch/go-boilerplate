@@ -92,8 +92,10 @@ func Test_Is(t *testing.T) {
 			t.Parallel()
 
 			assert.True(t, Is("internal/infrastructure/rdb/gormpoc/gen/query/outbox.gen.go"))
+			assert.True(t, Is("internal/infrastructure/rdb/dao/gen/system/query/outbox.gen.go"))
 			assert.False(t, Is("internal/infrastructure/rdb/sqlc/gen/models.gen.go"))
 			assert.False(t, Is("internal/infrastructure/rdb/gormpoc/genx/outbox.gen.go"))
+			assert.False(t, Is("internal/infrastructure/rdb/dao/genx/outbox.gen.go"))
 		})
 	})
 
@@ -162,6 +164,7 @@ func Test_isGenerated(t *testing.T) {
 			t.Parallel()
 
 			assert.False(t, isGenerated("internal/infrastructure/rdb/gormpoc/gen/model/outbox.gen.go"))
+			assert.False(t, isGenerated("internal/infrastructure/rdb/dao/gen/system/model/outbox.gen.go"))
 		})
 
 		t.Run("名前の似た手書きのファイルを、生成物とみなさない", func(t *testing.T) {

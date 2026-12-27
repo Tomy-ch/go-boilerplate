@@ -301,6 +301,9 @@
         "docker/schemacrawler/**",
         "docs/db-schema/**",
         "internal/infrastructure/rdb/sqlc/gen/**",
+        "internal/infrastructure/rdb/dao/**",
+        "internal/infrastructure/rdb/daogen/**",
+        "scripts/app/dao-gen/**",
         "env/.env",
         "env/.env.ci"
       ]

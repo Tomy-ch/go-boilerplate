@@ -26,6 +26,9 @@ on:
       - 'docker/schemacrawler/**'
       - 'docs/db-schema/**'
       - 'internal/infrastructure/rdb/sqlc/gen/**'
+      - 'internal/infrastructure/rdb/dao/**'
+      - 'internal/infrastructure/rdb/daogen/**'
+      - 'scripts/app/dao-gen/**'
       - 'env/.env'
       - 'env/.env.ci'
   workflow_dispatch:
@@ -169,6 +172,10 @@ jobs:
         run: |
           export PATH="${PG_BIN_DIR}:${PATH}"
           make dump-schema-ci work-dir="."
+      - name: Remove generated DAO
+        run: find internal/infrastructure/rdb/dao/gen -name '*.gen.go' -delete
+      - name: Generate DAO
+        run: make gen-dao-ci
       - name: Generate the schema page
         env:
           SCHEMA_DOCS_NETWORK: ${{ job.services.database.network }}
@@ -227,12 +234,12 @@ jobs:
           else
             echo "source_modified=false" >> "$GITHUB_OUTPUT"
           fi
-          if grep -qE '^(docker/schemacrawler/|\.github/actions/setup-(mise|postgres)/|\.github/workflows/gen-db-artifacts-check\.yaml$|env/\.env(\.ci)?$|\.makefiles/.*\.mk$|makefile$|go\.(mod|sum)$|sqlc\.yaml$|mise(\.tool)?\.toml$|embed\.go$|cmd/(dump_schema|merge_dml|migrate)\.go$|internal/cli/(dumpschema|mergedml|migrate)/)' <<< "$changed"; then
+          if grep -qE '^(docker/schemacrawler/|\.github/actions/setup-(mise|postgres)/|\.github/workflows/gen-db-artifacts-check\.yaml$|env/\.env(\.ci)?$|\.makefiles/.*\.mk$|makefile$|go\.(mod|sum)$|sqlc\.yaml$|mise(\.tool)?\.toml$|embed\.go$|cmd/(dump_schema|merge_dml|migrate)\.go$|internal/cli/(dumpschema|mergedml|migrate)/|internal/infrastructure/rdb/daogen/|scripts/app/dao-gen/)' <<< "$changed"; then
             echo "generator_modified=true" >> "$GITHUB_OUTPUT"
           else
             echo "generator_modified=false" >> "$GITHUB_OUTPUT"
           fi
-          if grep -qE '^(database/gen/|docs/db-schema/|internal/infrastructure/rdb/sqlc/gen/)' <<< "$changed"; then
+          if grep -qE '^(database/gen/|docs/db-schema/|internal/infrastructure/rdb/(sqlc/gen|dao)/)' <<< "$changed"; then
             echo "artifact_modified=true" >> "$GITHUB_OUTPUT"
           else
             echo "artifact_modified=false" >> "$GITHUB_OUTPUT"

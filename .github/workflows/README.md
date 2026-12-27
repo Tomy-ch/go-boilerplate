@@ -193,7 +193,7 @@ All three rules live in one check rather than three, because they are not three 
 |Migration Check|`migration-check.yaml`|Validate migration files (duplicates, gaps, up/down pairing)|
 |Sync Versions Check|`sync-versions-check.yaml`|Verify mise.toml versions are propagated to go.mod / Dockerfiles / READMEs|
 |Generated Go Artifacts Check|`gen-go-artifacts-check.yaml`|Verify generated Go code matches committed artifacts|
-|Generated Database Artifacts Check|`gen-db-artifacts-check.yaml`|Verify that the generated sqlc code and the DB schema page match the committed artifacts|
+|Generated Database Artifacts Check|`gen-db-artifacts-check.yaml`|Verify that the generated sqlc code, the DAOs and the DB schema page match the committed artifacts|
 |Generated OpenAPI Artifacts Check|`gen-oapi-artifacts-check.yaml`|Verify OpenAPI bundle and docs match committed artifacts|
 |Scripts Check|`scripts-check.yaml`|Type-check the repository's TypeScript helper scripts (`scripts/**/*.ts`), run their unit tests, generate the static documentation index, then run the Go tools' unit tests and their coverage gate|
 |OpenAPI Lint|`oapi-lint.yaml`|Two jobs with separate verdicts: `redocly lint` over the OpenAPI definition, and the frontend generator contract check — a consumer's generator (orval) must be able to turn the SSE contract components into types, which neither redocly nor Spectral can answer because both judge the spec as a document (see the `openapi-client-check/` row in [`scripts/codegen/README.md`](../../scripts/codegen/README.md)).|

@@ -194,9 +194,11 @@ make db-migrate-up-10 DB=local
 | --- | --- | --- |
 | `make gen-db-schema` | 当該ブランチの migration から、SchemaCrawler の HTML を `docs/db-schema/` に生成します。出力はコミットします。 | `schema-gen-db` を実行し、そのデータベースに対して `gen-db-schema-pages-ci` を実行します。共有 PostgreSQL が起動している必要があります（`make infra-up`）。`DB=` は無視します。スロットの無い worktree では止まります。 |
 | `make gen-db-schema-pages-ci` | マイグレーション済みの PostgreSQL から SchemaCrawler の HTML を生成します。 | CI 用（GitHub Pages と差分の検査）。`SCHEMA_DOCS_DIR` に出力先の絶対パス、`SCHEMA_DOCS_NETWORK` に PostgreSQL のサービスネットワークを指定します。 |
-| `make schema-gen-db` | 所有者ごとの使い捨てデータベース（`gen_schema`、スロット保持中は `gen_schema_wt<N>`）を当該ブランチの migration から作り直します。 | `dump-schema` と `gen-db-schema` の前提です。データベースごと削除します。名前は保持中のスロットから決まり（`db-slot env`）、`make` の変数では変わりません。別の生成が読んでいる間は止まります。 |
+| `make schema-gen-db` | 所有者ごとの使い捨てデータベース（`gen_schema`、スロット保持中は `gen_schema_wt<N>`）を当該ブランチの migration から作り直します。 | `dump-schema`・`gen-db-schema`・`gen-dao` の前提です。データベースごと削除します。名前は保持中のスロットから決まり（`db-slot env`）、`make` の変数では変わりません。別の生成が読んでいる間は止まります。 |
 | `make dump-schema` | スキーマダンプを実行します。 | SQLC 生成や DML マージの前処理として利用します。`schema-gen-db` を実行し、そのデータベースをダンプします。 |
 | `make dump-schema-ci` | Docker を介さず、直接 `cmd/main.go dump-schema` を実行します。 | CI 用ターゲットです。 |
+| `make gen-dao` | `internal/infrastructure/rdb/dao/gen/` の GORM Gen の model と DAO を作り直します。 | `schema-gen-db` を実行し、そのデータベースの、`schema_migrations` を除くすべての表を読みます。migration を足しても、直す一覧はありません。`gen-query` からも実行します。 |
+| `make gen-dao-ci` | Docker を介さず、`DB_NAME` が指すデータベースから作り直します。 | CI 用ターゲットです。 |
 | `make sql-fix-collation` | データベースのコラテーションを修正します。 | なし |
 | `make sql-fix-collation-ci` | Docker を介さず、直接コラテーション修正処理を実行します。 | CI 用ターゲットです。 |
 | `make db-ensure` | `DB` が指すデータベースを、無ければ作成し、`pg_trgm` 拡張を初期化します。 | 冪等です。データベースの所有を必要とします。 |
@@ -577,7 +579,7 @@ make graphify-query Q="transaction boundary" GRAPH=graphify-out/shared/graph.jso
 | `make gen-api` | API 関連の生成処理をまとめて実行します。 | `gen-bundle-oapi` →  `gen-api-docs` → `gen-go-code` を実行します。 |
 | `make gen-docs` | ドキュメント関連の生成処理をまとめて実行します。 | `gen-portal-docs`、`gen-docs-json`、`gen-portal-build` を実行します。 |
 | `make gen-all-docs` | ローカルの表示用ドキュメントを生成します。 | `gen-api-docs`、`gen-db-schema`、`gen-docs`、`gen-test-repo` をこの順に実行します（ポータルの目次は、DB レポートが既に在るときだけリンクを作ります）。公開用 DB レポートは、Pages CI が別に生成します。 |
-| `make gen-query` | SQLC コードと DB スキーマのページの生成をまとめて実行します。 | `dump-schema` と `gen-db-schema` → `merge-dml` → `gen-sqlc` → `fmt` を順に実行します。範囲を絞った `gen-query-*` は、スキーマのページを更新しません。 |
+| `make gen-query` | SQLC コード、DAO、DB スキーマのページの生成をまとめて実行します。 | `dump-schema`・`gen-db-schema`・`gen-dao` → `merge-dml` → `gen-sqlc` → `fmt` を順に実行します。範囲を絞った `gen-query-*` は、スキーマのページを更新しません。 |
 | `make gen-query-repo` | Repository 用 SQLC コード生成を実行します。 | `dump-schema` → `merge-dml-repo` → `gen-sqlc` を実行します。 |
 | `make gen-query-qs` | Query Service 用 SQLC コード生成を実行します。 | `dump-schema` → `merge-dml-qs` → `gen-sqlc` を実行します。 |
 | `make gen-query-sysq` | System Query 用 SQLC コード生成を実行します。 | `dump-schema` → `merge-dml-sysq` → `gen-sqlc` を実行します。 |
