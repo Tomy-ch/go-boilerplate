@@ -161,6 +161,16 @@ jobs:
           init_sql: docker/database/sql/004-init-extensions-test-db.sql
       - name: Materialize ci env for embedding
         run: make materialize-env
+      # Keeps the schema that rolling the newest migration back must restore.
+      - name: Dump the schema before the newest migration
+        env:
+          PG_BIN_DIR: ${{ steps.setup_db.outputs.bin_dir }}
+        run: |
+          export PATH="${PG_BIN_DIR}:${PATH}"
+          files=(database/migrations/*.up.sql)
+          make "db-migrate-ci-up-$(( ${#files[@]} - 1 ))" DB="$DB"
+          make dump-schema-ci work-dir="."
+          cp database/gen/schema.gen.sql "$RUNNER_TEMP/previous-schema.sql"
       - name: Initialize Database Table
         run: make db-migrate-ci-up DB="$DB"
       - name: Dump schema
@@ -315,8 +325,7 @@ jobs:
       - name: Fail if diff exists
         if: steps.gen_diff.outputs.has_diff == 'true'
         run: exit 1
-      # migration-check only pairs the files by name, so nothing else in CI executes a down migration.
-      # The step above guarantees that the index holds the dump taken before the round trip.
+      # The index holds the schema staged by "Detect generated changes", before the rollback.
       - name: Roll back the newest migration and apply it again
         env:
           PG_BIN_DIR: ${{ steps.setup_db.outputs.bin_dir }}
@@ -324,6 +333,8 @@ jobs:
           export PATH="${PG_BIN_DIR}:${PATH}"
           make materialize-env
           make db-migrate-ci-down-1 DB="$DB"
+          make dump-schema-ci work-dir="."
+          diff -u "$RUNNER_TEMP/previous-schema.sql" database/gen/schema.gen.sql
           make db-migrate-ci-up DB="$DB"
           make dump-schema-ci work-dir="."
           git diff --exit-code -- database/gen/schema.gen.sql
