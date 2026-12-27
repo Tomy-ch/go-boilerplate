@@ -230,8 +230,8 @@ close は閉じ方ごとに metric を分けず、`reason` を持つ 1 本で表
 
 | 群 | metric（`internal/observability/metrics/realtime_metrics.go`） |
 | --- | --- |
-| connection | `connections.active`、`connections.accepted`、`connections.rejected`（`reason`: capacity / degraded / draining）、`connections.closed`（`reason`。遅い client はここに計上される）、`connections.reconnects`（`Last-Event-ID` または `after` を伴う接続）、`connections.duration_ms` |
-| replay / catch-up | `replay.executions`（`trigger`）、`replay.events`、`replay.depth`、`replay.failures`、`replay.in_flight`（並行数の枠の占有）、`replay.admission_timeouts`（上限内に枠を取れなかった回数）、`catchup.lag_ms` |
+| connection | `connections.active`、`connections.accepted`、`connections.rejected`（`reason`: capacity / admission / degraded / draining）、`connections.closed`（`reason`。遅い client はここに計上される）、`connections.reconnects`（`Last-Event-ID` または `after` を伴う接続）、`connections.duration_ms` |
+| replay / catch-up | `replay.executions`（`trigger`）、`replay.events`、`replay.depth`、`replay.failures`、`replay.in_flight`（並行数の枠の占有）、`replay.admission_timeouts`（上限内に枠を取れなかった回数）、`catchup.lag_ms`（読み取りを始める時に未読だった通知の一群ごとに、最初の通知を受けた時 → 最後の通知の位置までを送出バッファに読み込んだ時。読み取りが届かなかった一群は、届いた読み取りが記録する。初回 replay は記録しない） |
 | delivery | `eventlog.appends`（`result`）、**`delivery.latency_ms`** = `occurredAt` → SSE write 成功（2 つの instance を跨ぐため clock skew を含む。構造上の近似値）、**`eventlog.lag_ms`** = outbox `created_at` → append、`wakeup.publish_failures`、`recovery.executions`（`result`） |
 | cleanup | `lease.heartbeat_failures`、`cleanup.executions`（`result`）、`cleanup.instances`（`outcome`） |
 | outbox | delivery channel ごとの lag、channel ごとの最古 pending 行の age（attempt 回数に代わる alert。[ADR-0058]）。これらは realtime ではなく outbox の meter に載る——**blocked stream**（先頭が dead）もそこから読む |
