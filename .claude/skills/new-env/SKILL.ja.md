@@ -114,7 +114,7 @@ setter は選択肢に出さない。別の値が要るテストは `MockConfigF
 
 Config 子構造体（例: `ApplicationConfig`）は入力の構造体を `env` フィールドに丸ごと持つため、新しいフィールドは要らない。例外は、解析した CIDR のように変換が要る値で、変換後の値を持つ private フィールドを別に足す。
 
-同じ子構造体の既存 getter の並びに getter を追加: `func (a *ApplicationConfig) FeatureX() T { return a.env.FeatureX }`。名前は入力のフィールドに合わせる。既存 getter をフォーマット template にする（単行 / 複数行、doc コメントスタイル）。スライス・map・ポインタは複製して返す。複製しないと、呼び出し側が確定後の `Config` を書き換えられる。
+同じ子構造体の既存 getter の並びに getter を追加: `func (a ApplicationConfig) FeatureX() T { return a.env.FeatureX }`。名前は入力のフィールドに合わせる。既存 getter をフォーマット template にする（単行 / 複数行、doc コメントスタイル）。スライス・map・ポインタは複製して返す。複製しないと、呼び出し側が確定後の `Config` を書き換えられる。
 
 ### `config.go`
 
@@ -137,9 +137,9 @@ Question 5 が「追加しない」なら、2 だけを省く。`TestNew` が `C
 
 | テストファイル | 更新内容 |
 | --- | --- |
-| `internal/config/config_test.go` | `TestNew` の期待値 `&Config{...}` リテラルで、該当 sub-struct の `env` に 1 行追加。値は `config_testing_fixtures.go` で定義した `expected*` 変数を使用。変換が要る値では、変換後のフィールドを期待値に入れ、元のフィールドは空にする |
+| `internal/config/config_test.go` | `TestNew` の期待値 `Config{...}` リテラルで、該当 sub-struct の `env` に 1 行追加。値は `config_testing_fixtures.go` で定義した `expected*` 変数を使用。変換が要る値では、変換後のフィールドを期待値に入れ、元のフィールドは空にする |
 | `internal/config/model_test.go` | getter 1 つにつき `Test<SubStruct>_<Field>` 関数を 1 つ追加（厳格に 1:1）。sibling 関数に倣う（各段で `t.Parallel()`、`正常系` グループ、`MockConfigForTest(t).<sub>`、`assert.Equal(t, expected<...>, sub.<Field>())`）。既存テストに束ねない |
-| `internal/config/config_testing_fixtures_test.go` | `TestMockConfigForTest`（`&Config{...}`）と `Test_mockLoader`（`Loader{...}`）の期待値リテラルに 1 行ずつ追加し、`Test_setEnvVarsForTesting` に確認を 1 つ追加。変換が要る値では、`TestMockConfigForTest` は変換後のフィールドを期待して元のフィールドを空にし、`Test_mockLoader` は入力の値を期待する |
+| `internal/config/config_testing_fixtures_test.go` | `TestMockConfigForTest`（`Config{...}`）と `Test_mockLoader`（`Loader{...}`）の期待値リテラルに 1 行ずつ追加し、`Test_setEnvVarsForTesting` に確認を 1 つ追加。変換が要る値では、`TestMockConfigForTest` は変換後のフィールドを期待して元のフィールドを空にし、`Test_mockLoader` は入力の値を期待する |
 
 - `internal/config/loader_test.go`: `TestEnvTypeReferenceFields` は、スライス・map・ポインタの入力フィールドをすべて挙げている。新しいものは、複製してからここに足す。`TestGetterReadsItsOwnField` は、getter を同じ名前の入力フィールドと組にする。名前が違うときは `renamedGetters` に組を足し、そのまま返す getter が無いときは、読まれないフィールドの一覧に足す。map のように `fillDistinct` がまだ扱わない種類のフィールドでは、そこに分岐も足す
 - `internal/config/config_independence_test.go`: スライス・map・ポインタでは、入力や返り値を書き換えても確定後の `Config` に届かないことを確かめる

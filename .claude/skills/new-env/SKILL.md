@@ -122,7 +122,7 @@ Field type matches the Go type (`string` / `int` / `bool` / `time.Duration` / `[
 
 The Config sub-struct (e.g., `ApplicationConfig`) holds the whole input struct in its `env` field, so it needs no new field. The exception is a value that needs conversion, like the parsed CIDR: add a separate private field for the converted value.
 
-Add the getter next to the existing getters of the same sub-struct: `func (a *ApplicationConfig) FeatureX() T { return a.env.FeatureX }`. Name it after the input field. Use them as the formatting template (single-line or multi-line, doc comment style). A slice, map or pointer is returned as a copy; otherwise the caller can change the finished `Config` through it.
+Add the getter next to the existing getters of the same sub-struct: `func (a ApplicationConfig) FeatureX() T { return a.env.FeatureX }`. Name it after the input field. Use them as the formatting template (single-line or multi-line, doc comment style). A slice, map or pointer is returned as a copy; otherwise the caller can change the finished `Config` through it.
 
 ### `config.go`
 
@@ -145,9 +145,9 @@ The `internal/config` package is currently 100% covered. Adding a field without 
 
 | Test file | What to update |
 | --- | --- |
-| `internal/config/config_test.go` | In `TestNew`, add the new field to the expected `&Config{...}` literal, in the `env` of the matching sub-struct, using the `expected*` variable defined in `config_testing_fixtures.go`. For a value that needs conversion, expect the converted field instead and leave the source field empty. |
+| `internal/config/config_test.go` | In `TestNew`, add the new field to the expected `Config{...}` literal, in the `env` of the matching sub-struct, using the `expected*` variable defined in `config_testing_fixtures.go`. For a value that needs conversion, expect the converted field instead and leave the source field empty. |
 | `internal/config/model_test.go` | Add a new `Test<SubStruct>_<Field>` function — one per getter, strictly 1:1, following the sibling functions (`t.Parallel()` at every level, `正常系` group, `MockConfigForTest(t).<sub>`, `assert.Equal(t, expected<...>, sub.<Field>())`). Do NOT bundle it into an existing test. |
-| `internal/config/config_testing_fixtures_test.go` | Add the new field to the expected literals of `TestMockConfigForTest` (`&Config{...}`) and `Test_mockLoader` (`Loader{...}`), and one assertion to `Test_setEnvVarsForTesting`. For a value that needs conversion, `TestMockConfigForTest` expects the converted field with the source field empty, and `Test_mockLoader` expects the input value. |
+| `internal/config/config_testing_fixtures_test.go` | Add the new field to the expected literals of `TestMockConfigForTest` (`Config{...}`) and `Test_mockLoader` (`Loader{...}`), and one assertion to `Test_setEnvVarsForTesting`. For a value that needs conversion, `TestMockConfigForTest` expects the converted field with the source field empty, and `Test_mockLoader` expects the input value. |
 
 - `internal/config/loader_test.go`: `TestEnvTypeReferenceFields` lists every input field that is a slice, map or pointer, so add a new one there once it is copied. `TestGetterReadsItsOwnField` pairs a getter with the input field of the same name. When the names differ, add the pair to `renamedGetters`; when no getter returns the field as is, add the field to the list of unread fields. A field of a kind that `fillDistinct` does not handle yet, such as a map, also needs a branch there.
 - `internal/config/config_independence_test.go`: for a slice, map or pointer, check that changing the input or a returned value does not reach the finished `Config`.
