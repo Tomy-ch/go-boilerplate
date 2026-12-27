@@ -3,12 +3,14 @@ package driver
 import (
 	"context"
 	"database/sql"
+	"maps"
 	"regexp"
 
 	"go-boilerplate/internal/config"
 	"go-boilerplate/pkg/xerrors"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
 )
@@ -20,6 +22,7 @@ var (
 	ErrUnsupportedDriver        = xerrors.New("unsupported database driver")
 	ErrInvalidMeasurementSchema = xerrors.New("invalid measurement schema")
 	ErrUnexpectedSearchPath     = xerrors.New("unexpected effective search path")
+	ErrStatementLogDisabled     = xerrors.New("statement log settings are not effective")
 )
 
 var measurementSchemaPattern = regexp.MustCompile(`^txpoc_[a-z0-9_]+$`)
@@ -31,6 +34,7 @@ type MeasurementOptions struct {
 	ApplicationName string
 	RelayAddr       string
 	Tracer          pgx.QueryTracer
+	StatementLog    pgconn.NoticeHandler
 }
 
 // OpenSharedSQLDB は、d の pool を共有する *sql.DB を返します。返した *sql.DB を閉じても pool は閉じません。
@@ -80,6 +84,9 @@ func measuredPoolConfig(
 		poolCfg.ConnConfig.RuntimeParams["application_name"] = opts.ApplicationName
 	}
 	poolCfg.AfterConnect = verifySearchPath(opts.Schema)
+	if opts.StatementLog != nil {
+		enableStatementLog(poolCfg, opts.StatementLog)
+	}
 
 	return poolCfg, nil
 }
@@ -102,4 +109,51 @@ func verifySearchPath(schema string) func(context.Context, *pgx.Conn) error {
 		}
 		return nil
 	}
+}
+
+func statementLogParams() map[string]string {
+	return map[string]string{
+		"log_statement":                     "all",
+		"client_min_messages":               "log",
+		"log_parameter_max_length":          "0",
+		"log_parameter_max_length_on_error": "0",
+		"log_min_messages":                  "fatal",
+		"log_min_error_statement":           "panic",
+	}
+}
+
+func enableStatementLog(poolCfg *pgxpool.Config, handler pgconn.NoticeHandler) {
+	maps.Copy(poolCfg.ConnConfig.RuntimeParams, statementLogParams())
+	poolCfg.ConnConfig.OnNotice = handler
+
+	previous := poolCfg.AfterConnect
+	poolCfg.AfterConnect = func(ctx context.Context, conn *pgx.Conn) error {
+		if err := previous(ctx, conn); err != nil {
+			return err
+		}
+		return verifyStatementLog(ctx, conn)
+	}
+}
+
+func verifyStatementLog(ctx context.Context, conn *pgx.Conn) error {
+	want := statementLogParams()
+	rows, err := conn.Query(ctx, "SELECT name, setting FROM pg_settings WHERE name LIKE 'log%' OR name = 'client_min_messages'")
+	if err != nil {
+		return xerrors.Wrap(err, "failed to read statement log settings")
+	}
+
+	var name, setting string
+	_, err = pgx.ForEachRow(rows, []any{&name, &setting}, func() error {
+		if want[name] == setting {
+			delete(want, name)
+		}
+		return nil
+	})
+	if err != nil {
+		return xerrors.Wrap(err, "failed to read statement log settings")
+	}
+	if len(want) != 0 {
+		return ErrStatementLogDisabled
+	}
+	return nil
 }

@@ -5,12 +5,15 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"go-boilerplate/internal/config"
 	"go-boilerplate/pkg/xerrors"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -112,6 +115,30 @@ func TestNewMeasuredDB(t *testing.T) {
 			require.NoError(t, db.QueryRow(ctx, "SHOW application_name").Scan(&appName))
 			assert.Equal(t, schema+"_app", appName)
 		})
+
+		t.Run("StatementLog を渡すと実行した文の記録が接続に届く", func(t *testing.T) {
+			t.Parallel()
+
+			schema := randomSchemaName(t)
+			createSchema(t, schema)
+			dbCfg, osCfg, dbConnCfg := newMeasurementConfigs(t)
+			var received atomic.Int32
+
+			db, err := NewMeasuredDB(dbCfg, osCfg, dbConnCfg, MeasurementOptions{
+				Schema: schema,
+				StatementLog: func(_ *pgconn.PgConn, n *pgconn.Notice) {
+					if n.Message == "statement: SELECT 1831" {
+						received.Add(1)
+					}
+				},
+			})
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, db.Close()) })
+
+			_, err = db.Exec(context.Background(), "SELECT 1831")
+			require.NoError(t, err)
+			assert.Equal(t, int32(1), received.Load())
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -174,6 +201,22 @@ func Test_measuredPoolConfig(t *testing.T) {
 			assert.Equal(t, dbCfg.Host(), poolCfg.ConnConfig.Host)
 			assert.Equal(t, dbCfg.Port(), int(poolCfg.ConnConfig.Port))
 			assert.NotContains(t, poolCfg.ConnConfig.RuntimeParams, "application_name")
+			assert.NotContains(t, poolCfg.ConnConfig.RuntimeParams, "log_statement")
+			assert.Nil(t, poolCfg.ConnConfig.OnNotice)
+		})
+
+		t.Run("StatementLog を渡すと文の記録の設定を実行時パラメータに入れる", func(t *testing.T) {
+			t.Parallel()
+
+			dbCfg, osCfg, _ := newMeasurementConfigs(t)
+
+			poolCfg, err := measuredPoolConfig(dbCfg, osCfg, MeasurementOptions{
+				Schema: "txpoc_cfg", StatementLog: func(*pgconn.PgConn, *pgconn.Notice) {},
+			})
+			require.NoError(t, err)
+			assert.Equal(t, "txpoc_cfg", poolCfg.ConnConfig.RuntimeParams["search_path"])
+			assert.Equal(t, "all", poolCfg.ConnConfig.RuntimeParams["log_statement"])
+			assert.NotNil(t, poolCfg.ConnConfig.OnNotice)
 		})
 	})
 
@@ -319,6 +362,123 @@ func Test_openPool(t *testing.T) {
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), "failed to ping DB")
 			assert.Nil(t, db)
+		})
+	})
+}
+
+func newStatementLogPoolConfig(t *testing.T, schema string) *pgxpool.Config {
+	t.Helper()
+	dbCfg, osCfg, _ := newMeasurementConfigs(t)
+	poolCfg, err := measuredPoolConfig(dbCfg, osCfg, MeasurementOptions{
+		Schema: schema, StatementLog: func(*pgconn.PgConn, *pgconn.Notice) {},
+	})
+	require.NoError(t, err)
+	return poolCfg
+}
+
+func connectStatementLog(t *testing.T, params map[string]string) *pgx.Conn {
+	t.Helper()
+	connCfg := newStatementLogPoolConfig(t, "txpoc_unused").ConnConfig
+	for name, value := range params {
+		connCfg.RuntimeParams[name] = value
+	}
+	conn, err := pgx.ConnectConfig(context.Background(), connCfg)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, conn.Close(context.Background())) })
+	return conn
+}
+
+func Test_statementLogParams(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("文の記録を接続へ送り、引数とサーバーのログへの出力を抑える 6 つの設定を返す", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, map[string]string{
+				"log_statement":                     "all",
+				"client_min_messages":               "log",
+				"log_parameter_max_length":          "0",
+				"log_parameter_max_length_on_error": "0",
+				"log_min_messages":                  "fatal",
+				"log_min_error_statement":           "panic",
+			}, statementLogParams())
+		})
+	})
+}
+
+func Test_enableStatementLog(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("元の接続後の検査も文の記録の検査も通れば受け入れる", func(t *testing.T) {
+			t.Parallel()
+			poolCfg := newStatementLogPoolConfig(t, "txpoc_unused")
+			called := false
+			poolCfg.AfterConnect = func(context.Context, *pgx.Conn) error {
+				called = true
+				return nil
+			}
+			enableStatementLog(poolCfg, func(*pgconn.PgConn, *pgconn.Notice) {})
+
+			require.NoError(t, poolCfg.AfterConnect(context.Background(), connectStatementLog(t, nil)))
+			assert.True(t, called)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("元の接続後の検査が拒んだ接続は受け入れない", func(t *testing.T) {
+			t.Parallel()
+			poolCfg := newStatementLogPoolConfig(t, "txpoc_unused")
+
+			err := poolCfg.AfterConnect(context.Background(), connectStatementLog(t, nil))
+			assert.True(t, xerrors.Is(err, ErrUnexpectedSearchPath))
+		})
+	})
+}
+
+func Test_verifyStatementLog(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("6 つの設定がすべて効いていれば受け入れる", func(t *testing.T) {
+			t.Parallel()
+			require.NoError(t, verifyStatementLog(context.Background(), connectStatementLog(t, nil)))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		for name, value := range map[string]string{
+			"log_statement":                     "none",
+			"client_min_messages":               "notice",
+			"log_parameter_max_length":          "-1",
+			"log_parameter_max_length_on_error": "-1",
+			"log_min_messages":                  "panic",
+			"log_min_error_statement":           "fatal",
+		} {
+			t.Run(name+" だけが効いていなければ拒む", func(t *testing.T) {
+				t.Parallel()
+				err := verifyStatementLog(context.Background(), connectStatementLog(t, map[string]string{name: value}))
+				assert.True(t, xerrors.Is(err, ErrStatementLogDisabled))
+			})
+		}
+
+		t.Run("設定を読めなければ拒む", func(t *testing.T) {
+			t.Parallel()
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			err := verifyStatementLog(ctx, connectStatementLog(t, nil))
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "failed to read statement log settings")
 		})
 	})
 }
