@@ -342,7 +342,13 @@ func TestOrphanCleanupContract(t *testing.T) {
 			unremovable := mock_aws.NewMockSNSAPI(gomock.NewController(t))
 			unremovable.EXPECT().ListSubscriptionsByTopic(gomock.Any(), gomock.Any()).
 				DoAndReturn(f.clients.SNS.ListSubscriptionsByTopic).AnyTimes()
-			unremovable.EXPECT().Unsubscribe(gomock.Any(), gomock.Any()).Return(nil, errUnsubRefused)
+			unremovable.EXPECT().Unsubscribe(gomock.Any(), gomock.Any()).DoAndReturn(
+				func(context.Context, *sns.UnsubscribeInput, ...func(*sns.Options)) (*sns.UnsubscribeOutput, error) {
+					assert.False(t, f.queueExists(t, "i-unsub-failed"))
+
+					return nil, errUnsubRefused
+				},
+			)
 
 			_, err := f.sweeperOn(t, "job-a", unremovable, f.clients.SQS).Sweep(t.Context())
 			require.ErrorIs(t, err, errUnsubRefused)

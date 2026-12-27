@@ -159,15 +159,22 @@ func Test_reclaimer_Reclaim(t *testing.T) {
 			t.Parallel()
 
 			r, m := newReclaimer(t)
+			oldARN := "arn:aws:sqs:us-east-1:000000000000:realtime-old-inst-1"
 			gomock.InOrder(
 				m.sns.EXPECT().ListSubscriptionsByTopic(gomock.Any(), gomock.Any()).
-					Return(subscriptionPage("page-2", testQueueARN), nil),
+					Return(subscriptionPage("page-2", oldARN), nil),
 				m.sns.EXPECT().ListSubscriptionsByTopic(gomock.Any(), gomock.Any()).
 					Return(subscriptionPage("page-2"), nil),
 			)
-			m.sqs.EXPECT().GetQueueUrl(gomock.Any(), gomock.Any()).
-				Return(&sqs.GetQueueUrlOutput{QueueUrl: awssdk.String(testQueueURL)}, nil)
-			m.sqs.EXPECT().DeleteQueue(gomock.Any(), gomock.Any()).Return(&sqs.DeleteQueueOutput{}, nil)
+			m.sqs.EXPECT().GetQueueUrl(gomock.Any(), &sqs.GetQueueUrlInput{
+				QueueName: awssdk.String("realtime-old-inst-1"),
+			}).Return(&sqs.GetQueueUrlOutput{QueueUrl: awssdk.String(testQueueURL)}, nil)
+			m.sqs.EXPECT().DeleteQueue(gomock.Any(), &sqs.DeleteQueueInput{
+				QueueUrl: awssdk.String(testQueueURL),
+			}).Return(&sqs.DeleteQueueOutput{}, nil)
+			m.sqs.EXPECT().GetQueueUrl(gomock.Any(), &sqs.GetQueueUrlInput{
+				QueueName: awssdk.String(orphanQueueName),
+			}).Return(nil, &sqstypes.QueueDoesNotExist{})
 			m.sns.EXPECT().Unsubscribe(gomock.Any(), gomock.Any()).Return(nil, errSubstrate)
 
 			err := r.Reclaim(t.Context(), "inst-1")
@@ -238,7 +245,7 @@ func Test_reclaimer_listSubscriptions(t *testing.T) {
 
 			found, err := r.listSubscriptions(t.Context(), "inst-1")
 			require.NoError(t, err)
-			assert.Equal(t, []orphanSubscription{
+			assert.ElementsMatch(t, []orphanSubscription{
 				{arn: testTopicARN + ":sub-a", queue: orphanQueueName},
 				{arn: testSubARN, queue: orphanQueueName},
 			}, found)
