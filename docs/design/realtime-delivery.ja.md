@@ -173,7 +173,7 @@ subscription が出会う場所——DI module——で合成する。subscripti
 
 | package | 内容 |
 | --- | --- |
-| `internal/usecase/boundary/realtime/` | `DeliveryEvent`（eventId / streamId / 10 進文字列の sequence / type / occurredAt / schemaVersion / payload ≤ 64 KiB）、`SequenceAllocator`（`Allocate(streamID)` — 次の sequence、行ロックは commit まで / `Current(streamID)` — stream の現在位置。History の cursor に使う）、`EventLogStore`（conditional append、cursor 以降の `ConsistentRead` 読み出し、降順 1 件の latest）、`StreamTicketStore`（hash 化 ticket、bind、無効化）、`InstanceLeaseStore`（heartbeat、expiry、conditional な cleanup 所有権）、`RevocationNotifier`（subject が destination を失ったことを全 instance へ伝える） |
+| `internal/usecase/boundary/realtime/` | `DeliveryEvent`（eventId / streamId / 10 進文字列の sequence / type / occurredAt / schemaVersion / payload ≤ 64 KiB）、`SequenceAllocator`（`Allocate(streamID)` — 次の sequence、行ロックは commit まで / `Current(streamID)` — stream の現在位置。読み出し endpoint（History、一覧）の cursor に使う）、`EventLogStore`（conditional append、cursor 以降の `ConsistentRead` 読み出し、降順 1 件の latest）、`StreamTicketStore`（hash 化 ticket、bind、無効化）、`InstanceLeaseStore`（heartbeat、expiry、conditional な cleanup 所有権）、`RevocationNotifier`（subject が destination を失ったことを全 instance へ伝える） |
 | `internal/usecase/realtime/` | ticket の発行 / 検証、失効 seam `AccessRevoker`（ticket を無効化してから通知）、cursor の検証と replay floor の導出、replay の読み取り、lease の heartbeat と orphan cleanup の引き受け |
 | `internal/controller/stream/` | subject で索引する connection registry、capacity gate、初回 replay の admission、replay / catch-up の semaphore と jitter 付き scheduler、heartbeat、write deadline、buffer と満杯時 close、drain、control-event writer、非 strict の SSE handler |
 | `internal/infrastructure/rdb/system_cqrs/realtime/` | PostgreSQL の `system_cqrs` table（`stream_id`、`last_sequence`）上の `SequenceAllocator`——outbox / idempotency の table と同じ区分（[ADR-0033 (system-cqrs-dml-category)](../adr/0033-system-cqrs-dml-category.ja.md)） |
@@ -230,8 +230,8 @@ close は閉じ方ごとに metric を分けず、`reason` を持つ 1 本で表
 
 | 群 | metric（`internal/observability/metrics/realtime_metrics.go`） |
 | --- | --- |
-| connection | `connections.active`、`connections.accepted`、`connections.rejected`（`reason`: capacity / degraded / draining）、`connections.closed`（`reason`。遅い client はここに計上される）、`connections.reconnects`（`Last-Event-ID` または `after` を伴う接続）、`connections.duration_ms` |
-| replay / catch-up | `replay.executions`（`trigger`）、`replay.events`、`replay.depth`、`replay.failures`、`replay.in_flight`（並行数の枠の占有）、`replay.admission_timeouts`（上限内に枠を取れなかった回数）、`catchup.lag_ms` |
+| connection | `connections.active`、`connections.accepted`、`connections.rejected`（`reason`: capacity / admission / degraded / draining）、`connections.closed`（`reason`。遅い client はここに計上される）、`connections.reconnects`（`Last-Event-ID` または `after` を伴う接続）、`connections.duration_ms` |
+| replay / catch-up | `replay.executions`（`trigger`）、`replay.events`、`replay.depth`、`replay.failures`、`replay.in_flight`（並行数の枠の占有）、`replay.admission_timeouts`（上限内に枠を取れなかった回数）、`catchup.lag_ms`（読み取りを始める時に未読だった通知の一群ごとに、最初の通知を受けた時 → その中で最大の位置までを送出バッファに読み込んだ時。読み取りが届かなかった一群は、届いた読み取りが記録する。初回 replay は記録しない） |
 | delivery | `eventlog.appends`（`result`）、**`delivery.latency_ms`** = `occurredAt` → SSE write 成功（2 つの instance を跨ぐため clock skew を含む。構造上の近似値）、**`eventlog.lag_ms`** = outbox `created_at` → append、`wakeup.publish_failures`、`recovery.executions`（`result`） |
 | cleanup | `lease.heartbeat_failures`、`cleanup.executions`（`result`）、`cleanup.instances`（`outcome`） |
 | outbox | delivery channel ごとの lag、channel ごとの最古 pending 行の age（attempt 回数に代わる alert。[ADR-0058]）。これらは realtime ではなく outbox の meter に載る——**blocked stream**（先頭が dead）もそこから読む |
@@ -251,7 +251,7 @@ trace: command → outbox → relay → EventLog は outbox header を通じて 
 | **sequence の採番** | 業務 transaction の中で `SequenceAllocator.Allocate(streamID)` を呼ぶ——機構自身の stream 行を `UPDATE … RETURNING` し、commit まで lock を保持する。aggregate に sequence の field を持たせず、Repository で採番しない。 |
 | **emit** | destination ごとに 1 行の outbox 行。`delivery_channel = realtime`、`ordering_key` = stream、`ordering_sequence` = 採番した sequence。 |
 | **ticket 発行 endpoint** | subject × destination を認可してから ticket を得る。destination の種類ごとに 1 endpoint。scope は feature が定義する。 |
-| **正規の recovery 経路** | 返す行と整合する `streamCursor` を response に持つ読み出し endpoint（History、一覧）。cursor を**先に**読み（`SequenceAllocator.Current`）、次に `sequence <= cursor` の行を読む: 採番が行ロックを commit まで保持するため、読めた cursor 以下の行はすべて commit 済みで、それより上は除外される——既定の `READ COMMITTED` のままで単一 snapshot と等価になり、分離レベルの変更も単一 SQL の join も要らない。`RESYNC` と `410` はどちらもクライアントをここへ送る。 |
+| **正規の recovery 経路** | 返す行と整合する `streamCursor` を response に持つ読み出し endpoint（History、一覧）。cursor を**先に**読み（`SequenceAllocator.Current`）、次に `sequence <= cursor` の行を読む: 採番が行ロックを commit まで保持するため、読めた cursor 以下の行はすべて commit 済みで、それより上は除外される——既定の `READ COMMITTED` のままで単一 snapshot と等価になり、分離レベルの変更も単一 SQL の join も要らない。この上限の付け方は、追記だけの行でしか使えない。その場で更新される行の一覧は、cursor を先に読み、次に行を上限なしで読む。cursor より後の更新は落ちないが、行がその先の event を既に反映していることがあり、event が行より古い状態を表すことがある。クライアントはその event を、上書きする値ではなく読み直しの合図として扱い、最初のページの cursor から購読する。`RESYNC` と `410` はどちらもクライアントをここへ送る。 |
 | **失効の呼び出し** | feature が subject の destination アクセスを取り消すとき、および membership の soft-delete 経路から、失効 seam を呼ぶ。 |
 | **command の idempotency** | timeout 後のクライアント再送で効果が重複する変更 endpoint を idempotency middleware に opt-in する。 |
 

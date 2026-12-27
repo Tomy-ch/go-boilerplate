@@ -150,6 +150,35 @@ func Test_repository_Create(t *testing.T) {
 				assert.Equal(t, targetID, *got.Scope().TargetID())
 			})
 		})
+
+		t.Run("有効期限までが1マイクロ秒のクーポンも日時を変えずに読み戻す", func(t *testing.T) {
+			t.Parallel()
+
+			discount, err := domaincoupon.NewDiscount(domaincoupon.DiscountKindFlat, decimal.FromInt(500))
+			require.NoError(t, err)
+
+			txm.WithinTx(func(ctx context.Context) {
+				issuedAt := time.Now().UTC().Truncate(time.Microsecond)
+				expiresAt := issuedAt.Add(time.Microsecond)
+				want, cerr := domaincoupon.New(newID(t), domaincoupon.Attributes{
+					UserID:     mustParse(t, seedAliceUserID),
+					Discount:   discount,
+					Scope:      domaincoupon.NewAllScope(),
+					UsableFrom: &issuedAt,
+					ExpiresAt:  expiresAt,
+					IssuedAt:   issuedAt,
+				})
+				require.NoError(t, cerr)
+
+				require.NoError(t, repo.Create(ctx, want))
+
+				got := findIssued(ctx, t, want.ID())
+				assert.WithinDuration(t, issuedAt, got.IssuedAt(), 0)
+				assert.WithinDuration(t, expiresAt, got.ExpiresAt(), 0)
+				require.NotNil(t, got.UsableFrom())
+				assert.WithinDuration(t, issuedAt, *got.UsableFrom(), 0)
+			})
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {

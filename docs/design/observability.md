@@ -11,7 +11,7 @@ Observability is **not a layer** — it is a **cross-cutting substrate** that ev
 Two design invariants shape everything below:
 
 - **Vendor-neutral OTLP only.** The package wires the plumbing to speak OTLP to a Collector / Agent sidecar. Vendor specifics (Grafana / Datadog / New Relic) live in that Collector, never here.
-- **Config-driven, independently gated, fail-safe.** Each signal is turned on by its own `OBS_*_EXPORTER` value; when off, a no-op fallback runs (no exporter, no goroutine). A failure in observability must never affect business processing.
+- **Config-driven, independently gated, fail-safe.** Each signal is turned on by its own `OBS_*_EXPORTER` value; when off, a no-op fallback runs (no exporter, no goroutine). A failure in observability must never affect business processing; a signal that is enabled with settings that cannot export is a configuration error instead, and stops startup.
 
 Responsibility split (who owns what):
 
@@ -23,7 +23,8 @@ Responsibility split (who owns what):
 | **Prometheus collectors** (`buildinfo` / `queue`) | observability | expose process/broker state on the scrape endpoint | push over OTLP |
 | **application code** (handlers / usecases / repositories) | controller / usecase / infra | `Start` a span, `record` a metric at the right moment | provider construction, exporter selection |
 | **DI wiring** (`ObservabilityModule` + shutdown hook) | di | provide the providers, register `Shutdown` | business logic |
-| **`ObservabilityConfig`** | config | the `OBS_*` typed settings (exporter toggles, endpoint, protocol, masking, target status codes) | vendor-specific OTLP keys |
+| **`ObservabilityConfig`** | config | the `OBS_*` typed settings (exporter toggles, protocol, masking, target status codes) | vendor-specific OTLP keys |
+| **`EndpointConfig`** | config | `ENDPOINT_OTLP`, the shared export destination | credentials (they belong in the Collector) |
 
 Design principle (invariant): **the providers are lifecycle-agnostic** — they return the concrete SDK providers (which expose `Shutdown`) and let the DI hook own shutdown registration, so `observability` never imports `di/lifecycle`.
 
@@ -37,7 +38,10 @@ Each provider follows the same shape: enabled → build an OTLP exporter and att
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Deciding: New{Tracer,Meter,Logger}Provider(obsCfg, res)
+    [*] --> Checking: New{Tracer,Meter,Logger}Provider(obsCfg, epCfg, res)
+    Checking --> Invalid: invalid settings for any enabled signal
+    Checking --> Deciding: settings of all enabled signals valid
+    Invalid --> [*]: startup error
     Deciding --> Exporting: <Signal>Enabled()  (OBS_*_EXPORTER active)
     Deciding --> NoOp: disabled (empty / none)
     Exporting --> Registered: attach exporter (BatchProcessor / PeriodicReader) + otel.Set*
@@ -50,7 +54,7 @@ stateDiagram-v2
       Logs path returns an otelzap core; disabled = nil core (zap → stdout only).
     end note
     note right of Registered
-      isActiveExporter(v) = v != "" && v != "none"
+      isActiveExporter(v) = v != "" && !EqualFold(v, "none")
       Each signal is gated independently.
     end note
 ```
@@ -61,17 +65,19 @@ All three signals share `ENDPOINT_OTLP` and `OBS_OTLP_PROTOCOL`. The transport i
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Protocol: new<Signal>Exporter(obsCfg)
+    [*] --> Settings: new<Signal>Exporter(obsCfg, epCfg)
+    Settings --> Invalid: exporter not otlp / unknown protocol / endpoint not usable
+    Settings --> Protocol: valid
     Protocol --> GRPC: OBS_OTLP_PROTOCOL = grpc
     Protocol --> HTTP: http/protobuf (default) or ""
-    Protocol --> Invalid: anything else → errInvalidOTLPProtocol
-    GRPC --> [*]: otlp<signal>grpc.New(endpoint?)
-    HTTP --> [*]: otlp<signal>http.New(ensureOTLPPath(endpoint, /v1/<signal>))
+    Invalid --> [*]: startup error
+    GRPC --> [*]: otlp<signal>grpc.New(endpoint)
+    HTTP --> [*]: otlp<signal>http.New(endpoint + /v1/<signal>)
 
     note right of HTTP
-      ensureOTLPPath appends the per-signal path
-      (/v1/traces, /v1/metrics, /v1/logs) when the URL has none,
-      so a root/empty endpoint does not 404.
+      The endpoint is a base URL. The per-signal path
+      (/v1/traces, /v1/metrics, /v1/logs) is appended to
+      whatever path it carries.
     end note
 ```
 
@@ -87,7 +93,7 @@ stateDiagram-v2
 ```mermaid
 flowchart TD
     subgraph cfgL["internal/config"]
-        OBSCFG["ObservabilityConfig<br/>OBS_* (exporter toggles / endpoint / protocol / masking)"]
+        OBSCFG["ObservabilityConfig<br/>OBS_* (exporter toggles / protocol / masking)<br/>EndpointConfig<br/>ENDPOINT_OTLP"]
     end
     subgraph obsL["internal/observability = substrate"]
         PROV["provider.go: NewResource / NewTracerProvider / NewMeterProvider"]
@@ -95,8 +101,8 @@ flowchart TD
         TF["tracer_factory.go / layer_tracer.go: TracerFactory → LayerTracer"]
         HELP["helper.go: SpanIDFromContext / NewTraceExtractor"]
         PGX["pgx_tracer.go: NewPgxTracer (otelpgx)"]
-        HC["http_client_*.go: transport + RED metrics"]
-        MET["outbox / worker / idempotency / httpclient meter instruments"]
+        HC["httpclient/: outbound transport + SSRF guard"]
+        MET["metrics/: outbox / worker / idempotency / httpclient meter instruments"]
         PROM["metrics/buildinfo + metrics/queue (Prometheus collectors)"]
         SD["shutdown.go: ProviderShutdowner"]
     end
@@ -169,7 +175,7 @@ The substrate ships the following ready-to-use instrumentation. An integrator mo
 | **Span link to an origin trace** | `LayerTracer.StartWithLink` | parent stays the caller's span, the carrier becomes a link; for work that happens long after — and elsewhere than — the trace that caused it |
 | **HTTP root spans** | `echootel` middleware | per-request root span (the controller-layer span largely duplicates it — see README §Design Policy 5) |
 | **DB tracing + metrics** | `NewPgxTracer` (`otelpgx`) | connection details suppressed from attributes |
-| **Outbound HTTP RED metrics** | `NewHTTPClientTransport` + `HTTPClientMetrics` | requests / errors / latency + retries / in-flight / breaker-state gauge |
+| **Outbound HTTP RED metrics** | `httpclient.NewHTTPClientTransport` + `metrics.HTTPClientMetrics` | requests / errors / latency + retries / in-flight / breaker-state gauge |
 | **Subsystem metrics** | `OutboxMetrics` / `WorkerMetrics` / `IdempotencyMetrics` / `RealtimeMetrics` | lag & dead / engine RED + DLQ / idempotency result & GC / SSE connection, replay and delivery lifecycle; low-cardinality labels only |
 | **Runtime metrics** | `runtime.Start` | Go GC / mem / goroutine metrics, only when `MetricsEnabled()` |
 | **Build-info gauge** | `metrics/buildinfo` → `app_build_info` | same source of truth as `/version` |
@@ -203,7 +209,7 @@ flowchart LR
 | ④ | turn export on for the environment | `OBS_TRACES/METRICS/LOGS_EXPORTER=otlp` + `ENDPOINT_OTLP` (+ `OBS_OTLP_PROTOCOL`) | `env/.env.*`, `env/README.md` |
 | ⑤ | keep secrets/PII out of spans & labels | everywhere instrumentation touches user input | `OBS_MASKED_DB_QUERY_ARGS`, the `IdempotencyMetrics` label allowlist, `otelpgx` connection-detail suppression |
 
-> Enabling export is a **config/IaC** action, not a code change: the same binary runs no-op locally (`OBS_*_EXPORTER` empty) and pushes OTLP in staging/prod.
+> Enabling export is a **config/IaC** action, not a code change: the same binary runs no-op where `OBS_*_EXPORTER` is empty and pushes OTLP where it is `otlp`.
 
 ---
 
@@ -213,7 +219,7 @@ flowchart LR
 | --- | --- |
 | **signal** | One of the three telemetry kinds: traces, metrics, logs. Each has its own provider and `OBS_*_EXPORTER` toggle. |
 | **OTLP** | OpenTelemetry Protocol. The only export transport here (`http/protobuf` default, or `grpc`). |
-| **exporter / `isActiveExporter`** | The per-signal toggle. Active when the `OBS_*_EXPORTER` value is non-empty and not `none`. |
+| **exporter / `isActiveExporter`** | The per-signal toggle. Active when the `OBS_*_EXPORTER` value is non-empty and not `none` (case-insensitive); an active value other than `otlp` stops startup. |
 | **no-op fallback** | A resource-only provider used when a signal is disabled: no exporter, no batch processor / periodic reader, no goroutine. |
 | **resource** | The shared OTel identity (`service.name` / `deployment.environment` / `service.version` / `service.revision` / `service.build_date`) built by `NewResource` from app config + `system.BuildInfo`. |
 | **`TracerFactory` / `LayerTracer`** | Factory yielding a per-layer tracer; the layer tracer produces spans named `layer.package.function` and emits start/end structured logs. |

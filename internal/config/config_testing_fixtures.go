@@ -233,23 +233,23 @@ func mockLoader(tb testing.TB) Loader {
 	tb.Helper()
 
 	return Loader{
-		OS: OperatingSystem{
+		OS: operatingSystemEnv{
 			Timezone: expectedOSTimeZone,
 		},
-		App: Application{
+		App: applicationEnv{
 			Env:             expectedApplicationEnv,
 			Name:            expectedApplicationName,
 			Mode:            expectedApplicationMode,
 			LogLevel:        expectedApplicationLogLevel,
 			ShutdownTimeout: expectedAppShutdownTimeout,
 		},
-		Metrics: Metrics{
+		Metrics: metricsEnv{
 			Host:     expectedMetricsHost,
 			Port:     expectedMetricsPort,
 			UserName: expectedMetricsUserName,
 			Password: expectedMetricsPassword,
 		},
-		Observability: Observability{
+		Observability: observabilityEnv{
 			TracesExporter:    expectedObservabilityTracesExporter,
 			MetricsExporter:   expectedObservabilityMetricsExporter,
 			LogsExporter:      expectedObservabilityLogsExporter,
@@ -257,7 +257,7 @@ func mockLoader(tb testing.TB) Loader {
 			MaskedDBQueryArgs: expectedObservabilityMaskedDBQueryArgs,
 			TargetStatusCodes: slices.Clone(expectedObservabilityTargetStatusCodes),
 		},
-		Realtime: Realtime{
+		Realtime: realtimeEnv{
 			Region:            expectedRealtimeRegion,
 			TableSuffix:       expectedRealtimeTableSuffix,
 			Topic:             expectedRealtimeTopic,
@@ -268,7 +268,7 @@ func mockLoader(tb testing.TB) Loader {
 			MaxConnections:    expectedRealtimeMaxConnections,
 			ReplayConcurrency: expectedRealtimeReplayConcurrency,
 		},
-		Endpoint: Endpoint{
+		Endpoint: endpointEnv{
 			OTLP:           expectedEndpointOTLP,
 			JWKS:           expectedEndpointJWKS,
 			ObjectStorage:  expectedEndpointObjectStorage,
@@ -281,7 +281,7 @@ func mockLoader(tb testing.TB) Loader {
 			ExchangeRate: expectedEndpointExchangeRate,
 			// sample-api:end
 		},
-		Server: Server{
+		Server: serverEnv{
 			Host:              expectedServerHost,
 			Port:              expectedServerPort,
 			ReadHeaderTimeout: expectedServerReadHeaderTimeout,
@@ -291,7 +291,7 @@ func mockLoader(tb testing.TB) Loader {
 			BodyLimitMB:       expectedServerBodyLimitMB,
 			RequestTimeout:    expectedServerRequestTimeout,
 		},
-		Database: Database{
+		Database: databaseEnv{
 			Host:                   expectedDBHost,
 			Port:                   expectedDBPort,
 			User:                   expectedDBUser,
@@ -306,13 +306,13 @@ func mockLoader(tb testing.TB) Loader {
 			TxRetryBaseBackoff:     expectedDBTxRetryBaseBackoff,
 			TxRetryMaxBackoff:      expectedDBTxRetryMaxBackoff,
 		},
-		DBConnection: DBConnection{
+		DBConnection: dbConnectionEnv{
 			MaxConns:    expectedDBMaxConnsInt32,
 			MinConns:    expectedDBMinConnsInt32,
 			MaxLifetime: expectedDBMaxLifetime,
 			MaxIdleTime: expectedDBMaxIdleTime,
 		},
-		Security: Security{
+		Security: securityEnv{
 			AllowedOrigins:            strings.Split(expectedAllowedOrigins, ","),
 			CIDR:                      expectedCIDRStr,
 			ContentTypeNosniff:        expectedContentTypeNosniff,
@@ -323,12 +323,12 @@ func mockLoader(tb testing.TB) Loader {
 			ReferrerPolicy:            expectedReferrerPolicy,
 			CrossOriginResourcePolicy: expectedCrossOriginResourcePolicy,
 		},
-		SecureCookie: SecureCookie{
+		SecureCookie: secureCookieEnv{
 			Secure:   new(*expectedSecureCookieSecure),
 			SameSite: expectedSecureCookieSameSite,
 			Domain:   expectedSecureCookieDomain,
 		},
-		Worker: Worker{
+		Worker: workerEnv{
 			Concurrency:               expectedWorkerConcurrency,
 			MaxInFlight:               expectedWorkerMaxInFlight,
 			BatchSize:                 expectedWorkerBatchSize,
@@ -344,7 +344,7 @@ func mockLoader(tb testing.TB) Loader {
 			NackBackoffInitial:        expectedWorkerNackBackoffInitial,
 			NackBackoffMax:            expectedWorkerNackBackoffMax,
 		},
-		ConsumerQueue: ConsumerQueue{
+		ConsumerQueue: consumerQueueEnv{
 			Region:            expectedConsumerQueueRegion,
 			URL:               expectedConsumerQueueURL,
 			AccessKeyID:       expectedConsumerQueueAccessKeyID,
@@ -354,7 +354,7 @@ func mockLoader(tb testing.TB) Loader {
 			WaitTimeSeconds:   expectedConsumerQueueWaitTimeSecondsInt32,
 			VisibilityTimeout: expectedConsumerQueueVisibilityTimeoutInt32,
 		},
-		Outbox: Outbox{
+		Outbox: outboxEnv{
 			Publisher:            expectedOutboxPublisher,
 			PollInterval:         expectedOutboxPollInterval,
 			ErrorBackoff:         expectedOutboxErrorBackoff,
@@ -364,7 +364,7 @@ func mockLoader(tb testing.TB) Loader {
 			QueueAccessKeyID:     expectedOutboxQueueAccessKeyID,
 			QueueSecretAccessKey: expectedOutboxQueueSecretAccessKey,
 		},
-		Auth: Auth{
+		Auth: authEnv{
 			Issuer:                 expectedAuthIssuer,
 			Audience:               expectedAuthAudience,
 			AllowedAlgorithms:      slices.Clone(expectedAuthAllowedAlgorithms),
@@ -373,7 +373,7 @@ func mockLoader(tb testing.TB) Loader {
 			JWKSDiscoveryTTL:       expectedAuthDiscoveryTTL,
 			JWKSUnknownKIDCooldown: expectedAuthUnknownKidCooldown,
 		},
-		ObjectStorage: ObjectStorage{
+		ObjectStorage: objectStorageEnv{
 			Region:          expectedObjectStorageRegion,
 			Bucket:          expectedObjectStorageBucket,
 			AccessKeyID:     expectedObjectStorageAccessKeyID,

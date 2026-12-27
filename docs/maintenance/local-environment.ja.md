@@ -50,7 +50,7 @@ compose のサービスは 2 層に分かれており、主 checkout と任意�
 | 層 | compose プロジェクト | サービス | ライフサイクル |
 | --- | --- | --- | --- |
 | **infra** | `INFRA_PROJECT` = `gobp-shared`（固定名） | `database` / `observability` / `garage`（+ `garage_init`）/ `elasticmq` / `dynamodb_local`（+ `dynamodb_init`）/ `goaws` — 固定ポートでしか動けないもの全て | `make infra-up` で起動。`make serve` / `job` / `worker` / `outbox-relay` が冒頭で冪等に呼ぶ。`make infra-down` は**全 checkout に影響する**停止 |
-| **app** | `APP_PROJECT` = DB スロット保持時は `gobp-wt-N`、未取得なら `gobp-app-<ディレクトリ名>` | `api_server` / `mock_auth_server` | `make serve` で起動。`make serve-stop` は**この checkout の app だけ**を停止 |
+| **app** | `APP_PROJECT` = DB スロット保持時は `gobp-wt-N`、スロットの無い主 checkout では `gobp-app-<ディレクトリ名>` | `api_server` / `mock_auth_server` | `make serve` で起動。`make serve-stop` は**この checkout の app だけ**を停止 |
 
 - app 層は `docker compose -p $(APP_PROJECT) -f docker-compose.yaml -f docker-compose.attach.yaml --profile development` で起動する。
   [`docker-compose.attach.yaml`](../../docker-compose.attach.yaml) はスロット保持時だけでなく**常に**重ねられ、

@@ -146,6 +146,8 @@ type InternalServerError500JSONResponse ErrorResponse
 
 type MethodNotAllowed405JSONResponse ErrorResponse
 
+type NotFound404JSONResponse ErrorResponse
+
 type ServiceUnavailable503JSONResponse ErrorResponse
 
 type Unauthorized401JSONResponse ErrorResponse
@@ -341,6 +343,20 @@ func (response PostCampaigns403JSONResponse) VisitPostCampaignsResponse(w http.R
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(403)
+	_, err := buf.WriteTo(w)
+	return err
+}
+
+type PostCampaigns404JSONResponse struct{ NotFound404JSONResponse }
+
+func (response PostCampaigns404JSONResponse) VisitPostCampaignsResponse(w http.ResponseWriter) error {
+
+	var buf bytes.Buffer
+	if err := runtime.JSONMarshalWrite(&buf, response.NotFound404JSONResponse); err != nil {
+		return err
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(404)
 	_, err := buf.WriteTo(w)
 	return err
 }

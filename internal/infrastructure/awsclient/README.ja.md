@@ -41,7 +41,7 @@ dead にしてしまいます。
 `Config` の `HTTPClient` は**サービス API の呼び出しにだけ**適用します。資格情報の解決は SDK 自身の
 transport で動きます。
 
-アプリの外向きクライアント（`observability.OutboundHTTPClient`）は link-local 宛てを無条件に拒否し、
+アプリの外向きクライアント（`otelhttpclient.OutboundHTTPClient`）は link-local 宛てを無条件に拒否し、
 クラウドメタデータへ向けた endpoint を dial の時点で止めます。しかし EC2 の IMDS
 （`169.254.169.254`）と ECS の task metadata（`169.254.170.2`）は定義からして link-local です。
 2 つの用途で 1 つのクライアントを共有すると、最も一般的なロール運用のデプロイだけが資格情報を

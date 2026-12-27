@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"go-boilerplate/internal/infrastructure/awsclient"
-	"go-boilerplate/internal/observability"
+	otelhttpclient "go-boilerplate/internal/observability/httpclient"
 )
 
 // staticClientConfig は、資格情報だけをダミーの静的値で埋めた設定を返します。
@@ -72,7 +72,7 @@ func TestNewClient(t *testing.T) {
 			t.Parallel()
 			// 非 BuildableClient は SDK が差し替えないため、注入したインスタンスが同一のまま残る。
 			// ここが nil に戻ると SDK 既定のトランスポートになり SSRF ガードを失う。
-			outbound := observability.NewDisabledOutboundHTTPClient(true)
+			outbound := otelhttpclient.NewDisabledOutboundHTTPClient(true)
 
 			got, err := NewClient(t.Context(), staticClientConfig(ClientConfig{
 				Region:     "us-east-1",

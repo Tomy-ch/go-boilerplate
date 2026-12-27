@@ -41,17 +41,17 @@ func (m *MockCompose) EXPECT() *MockComposeMockRecorder {
 }
 
 // DownServe mocks base method.
-func (m *MockCompose) DownServe(ctx context.Context, project string) error {
+func (m *MockCompose) DownServe(ctx context.Context, project string, removeImages bool) error {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "DownServe", ctx, project)
+	ret := m.ctrl.Call(m, "DownServe", ctx, project, removeImages)
 	ret0, _ := ret[0].(error)
 	return ret0
 }
 
 // DownServe indicates an expected call of DownServe.
-func (mr *MockComposeMockRecorder) DownServe(ctx, project any) *gomock.Call {
+func (mr *MockComposeMockRecorder) DownServe(ctx, project, removeImages any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DownServe", reflect.TypeOf((*MockCompose)(nil).DownServe), ctx, project)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "DownServe", reflect.TypeOf((*MockCompose)(nil).DownServe), ctx, project, removeImages)
 }
 
 // RunningContainers mocks base method.

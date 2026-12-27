@@ -10,7 +10,7 @@
 |`search/`|Search keyword tokenization (split, dedup, limit)|[README](search/README.md)|
 |`money/`|Money arithmetic (integer minor-unit, half-up rate application)|[README](money/README.md)|
 |`timewindow/`|Half-open ordered-time interval `[After, Before)` and its emptiness rule|[README](timewindow/README.md)|
-|`datetime/`|Wire representation of an outbound time (UTC, RFC 3339 nanosecond)|[README](datetime/README.md)|
+|`datetime/`|Wire representation of an outbound time (UTC, RFC 3339 nanosecond) and the precision of an inbound one (microsecond)|[README](datetime/README.md)|
 
 ## Design Policy
 

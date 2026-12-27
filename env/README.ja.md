@@ -89,10 +89,10 @@
 
 |変数名|説明|型|例|備考|
 |---|---|---|---|---|
-|OBS_TRACES_EXPORTER|trace の OTLP exporter（`otlp` で有効化／空・`none` で無効）|string|otlp|空でトレース無効（軽量構成）。Per-environment value — compose の可観測性スタックを持つのは `local` だけで、他の環境は collector を結線するまで空にする|
-|OBS_METRICS_EXPORTER|metric の OTLP exporter（`otlp` で有効化／空・`none` で無効）|string|otlp|空でメトリクス無効（軽量構成）。Per-environment value — compose の可観測性スタックを持つのは `local` だけで、他の環境は collector を結線するまで空にする|
-|OBS_LOGS_EXPORTER|log の OTLP exporter（`otlp` で有効化／空・`none` で無効）|string|otlp|空でログ送出無効（zap は stdout のみ）。Per-environment value — compose の可観測性スタックを持つのは `local` だけで、他の環境は collector を結線するまで空にする|
-|OBS_OTLP_PROTOCOL|OTLP プロトコル（`http/protobuf` / `grpc`）|string|http/protobuf|Code default `http/protobuf`|
+|OBS_TRACES_EXPORTER|trace の OTLP exporter（`otlp` で有効化／空・`none` で無効／大文字小文字は区別しない／前後の空白を含め、ほかの値は起動エラー）|string|otlp|空でトレース無効（軽量構成）。Per-environment value — compose の可観測性スタックを持つのは `local` だけで、他の環境は collector を結線するまで空にする|
+|OBS_METRICS_EXPORTER|metric の OTLP exporter（`otlp` で有効化／空・`none` で無効／大文字小文字は区別しない／前後の空白を含め、ほかの値は起動エラー）|string|otlp|空でメトリクス無効（軽量構成）。Per-environment value — compose の可観測性スタックを持つのは `local` だけで、他の環境は collector を結線するまで空にする|
+|OBS_LOGS_EXPORTER|log の OTLP exporter（`otlp` で有効化／空・`none` で無効／大文字小文字は区別しない／前後の空白を含め、ほかの値は起動エラー）|string|otlp|空でログ送出無効（zap は stdout のみ）。Per-environment value — compose の可観測性スタックを持つのは `local` だけで、他の環境は collector を結線するまで空にする|
+|OBS_OTLP_PROTOCOL|OTLP プロトコル（`http/protobuf` / `grpc`。空は `http/protobuf`。シグナルが有効なら、ほかの値は起動エラー）|string|http/protobuf|Code default `http/protobuf`|
 |OBS_MASKED_DB_QUERY_ARGS|DBパラメータマスク|bool|false|セキュリティ重要。Per-environment value — local / ci / dast だけ `false`。クエリやテスト失敗、スキャン結果の調査では生の SQL 引数が見えること自体が目的のため。`dev` 以降は `true` とし、実データがトレースバックエンドへ届かないようにする。上位環境をローカル側の値に揃えてはならない|
 |OBS_TARGET_STATUS_CODES|トレース対象ステータス|csv|400,401,403,404,405,409,410,422,429,500,501,503|エラー監視用。Per-environment value — 本番に近い環境ほど単調に絞り込むため、ファイル間の不一致は伝播漏れではなく意図である。`local` / `ci` / `dast` は開発・テストでの可視性のため全件を監視し、`dev` / `stg` は `429` を落とし、`prd` はさらに `403` / `404` / `405` / `410` を落として、本番の監視をサーバー側の失敗と契約違反に寄せる（本番規模ではクライアント起因のノイズが支配的になるため）。下位の環境が上位の環境の無視するコードを監視することはない。ポリシーは `TestEnvTargetStatusCodesPolicy`（`internal/architest`）が機械検証しており、一部の env ファイルにだけコードを足せばビルドが落ちる。特定環境から意図的に外す場合は、同テストのポリシー宣言も更新する必要がある|
 
@@ -155,14 +155,14 @@ worker engine の engine-core 設定（broker 非依存）。
 |---|---|---|---|---|
 |WORKER_CONCURRENCY|同時に Handle を実行する最大数|int|4|Code default `4`|
 |WORKER_MAX_IN_FLIGHT|受信済み・未確定の最大メッセージ数|int|8|Code default `8`|
-|WORKER_BATCH_SIZE|1 回の Receive で取得する最大件数|int|4|Code default `4`|
-|WORKER_EXTEND_INTERVAL|Extend を呼ぶ周期（`0` 以下で無効）|duration|0s|Code default `0s`。SQS の adapter では、正の値は `CONSUMER_QUEUE_VISIBILITY_TIMEOUT` より短く（それが `0` のときを除く）、かつ 4 時間未満でなければ、worker の起動が失敗する|
-|WORKER_DRAIN_TIMEOUT|停止時に in-flight の完了を待つ上限|duration|30s|Code default `30s`。正の値で、`APP_SHUTDOWN_TIMEOUT` より短くなければ、worker の起動が失敗する|
+|WORKER_BATCH_SIZE|サーキットが Closed のときに 1 回の Receive で取得する最大件数。Half-open では代わりに `WORKER_CIRCUIT_HALF_OPEN_PROBE` を使う|int|4|Code default `4`|
+|WORKER_EXTEND_INTERVAL|受信したすべてのメッセージに、Ack / Nack の直前まで Extend を呼ぶ周期（`0` 以下で無効）|duration|0s|Code default `0s`。SQS の adapter では、正の値は `CONSUMER_QUEUE_VISIBILITY_TIMEOUT` より短く（それが `0` のときを除く）、かつ 4 時間未満でなければ、worker の起動が失敗する|
+|WORKER_DRAIN_TIMEOUT|停止時に、処理中の Handle が終わって確定するのを待つ上限。poll loop が終わった時から数え、過ぎると Handle の context をキャンセルする|duration|30s|Code default `30s`。正の値で、`APP_SHUTDOWN_TIMEOUT` より短くなければ、worker の起動が失敗する。実行環境が強制終了するまでの猶予は、`APP_SHUTDOWN_TIMEOUT` より長くする|
 |WORKER_RECEIVE_COUNT_WARN_THRESHOLD|再配送回数の警告閾値（`0` 以下で無効）|int|5|Code default `5`|
 |WORKER_CIRCUIT_FAILURE_THRESHOLD|サーキットを Open にする連続失敗数（`0` 以下で無効）|int|10|Code default `10`|
 |WORKER_CIRCUIT_OPEN_BACKOFF_INITIAL|Open の初回 cooldown|duration|1s|Code default `1s`|
 |WORKER_CIRCUIT_OPEN_BACKOFF_MAX|Open の cooldown 上限|duration|30s|Code default `30s`|
-|WORKER_CIRCUIT_HALF_OPEN_PROBE|Half-open 時に試行する最大件数|int|1|Code default `1`|
+|WORKER_CIRCUIT_HALF_OPEN_PROBE|Half-open 時に試行する最大件数|int|1|Code default `1`。届いた試行の全件が成功したときだけ Closed に戻り、1 件でも失敗すると Open に戻る。[worker.ja.md](../docs/design/worker.ja.md) を参照|
 |WORKER_HEALTH_LISTEN_ADDR|liveness/readiness を公開する health listener の待ち受けアドレス|string|:8081|Code default `:8081`|
 |WORKER_PROGRESS_STALE_AFTER|readiness 判定で「進捗なし」とみなすまでの時間|duration|60s|Code default `60s`|
 |WORKER_NACK_BACKOFF_INITIAL|retryable 失敗時の per-message 再配送 backoff の初回待機|duration|1s|Code default `1s`|
@@ -187,7 +187,7 @@ worker が consume する broker の adapter 設定。`WORKER_*` は engine-core
 |CONSUMER_QUEUE_SECRET_ACCESS_KEY|静的資格情報のシークレットアクセスキー|string|local-dummy-secret-key|Code default は空。アクセスキー ID とセットで設定すること — 片方だけの指定は起動時に落ちる。明示注入とも chain への委譲とも読めないため|
 |CONSUMER_QUEUE_MAX_MESSAGES|1 回の受信で取得する最大件数|int|10|Code default `10`。SQS 自身の上限|
 |CONSUMER_QUEUE_WAIT_TIME_SECONDS|long-poll の待機秒数（0〜20）|int|20|Code default `20`。上限にすると空ポーリングの往復が最も減る。`0` はキュー側の設定に委ねる。範囲の外の値は起動が失敗する|
-|CONSUMER_QUEUE_VISIBILITY_TIMEOUT|受信メッセージの可視性タイムアウト秒数|int|30|Code default `30`。ローカルの `elasticmq.conf` と対。`WORKER_EXTEND_INTERVAL` のハートビート無しでこれを超える Handler は、メッセージを再配送される。`0` はキュー側の設定に委ね、それ以外は 1〜43200。範囲の外の値は起動が失敗する|
+|CONSUMER_QUEUE_VISIBILITY_TIMEOUT|受信メッセージの可視性タイムアウト秒数|int|30|Code default `30`。ローカルの `elasticmq.conf` と対。`WORKER_EXTEND_INTERVAL` のハートビートが無いと、待ち（枠か、同じ key の先行）と処理と確定の合計がこれを超えたメッセージは、再配送の対象になる。`0` はキュー側の設定を使い、それ以外は 1〜43200。範囲の外の値は起動が失敗する|
 
 ### Outbox
 
@@ -255,7 +255,7 @@ Realtime Delivery（[`docs/design/realtime-delivery.ja.md`](../docs/design/realt
 
 |変数名|説明|型|例|備考|
 |---|---|---|---|---|
-|ENDPOINT_OTLP|OTLP 送出先エンドポイント URL|string|`http://observability:4318`|exporter 有効時に使用。Per-environment value — 各環境の collector。exporter が無効な環境では空|
+|ENDPOINT_OTLP|OTLP 送出先の土台の URL（`http(s)://host[:port][/path]`）|string|`http://observability:4318`|exporter が有効なら必須で、空やほかの形は起動エラー。`http/protobuf` では `/v1/traces`・`/v1/metrics`・`/v1/logs` を後ろに足すので、そこまで書いた URL は起動エラー。`grpc` ではパスを使わない。ユーザー名・パスワード・クエリ・フラグメントも、送られないので起動エラー。認証は collector 側で行う。Per-environment value — 各環境の collector。exporter が無効な環境では空|
 |ENDPOINT_JWKS|JWKS エンドポイント URL の override。空の場合は `AUTH_ISSUER` から OIDC discovery で `jwks_uri` を導出|string|`http://mock_auth_server:4000/default/jwks`|Code default は空。Per-environment value — compose 内部のサービス URL で上書きするのは `local` だけで、他は既定の空のまま `AUTH_ISSUER` から OIDC discovery で `jwks_uri` を導出する|
 |ENDPOINT_OBJECT_STORAGE|S3 互換エンドポイント URL。空は SDK 既定解決（AWS S3）|string|`http://garage:3900`|`required`（空を許容）。Per-environment value — `local` は Garage の compose サービスを指し、他の環境は SDK が AWS S3 を解決するよう空にする|
 |ENDPOINT_REALTIME|Realtime Delivery の store の DynamoDB 互換エンドポイント URL。空なら SDK 既定の解決（AWS DynamoDB）|string|`http://dynamodb_local:8000`|`required`（空を許容）。環境ごとの値 — `local` は compose の DynamoDB Local、`ci` と `dast` は service container の `localhost:8000`。他の環境は空にして SDK に AWS DynamoDB を解決させる|

@@ -43,7 +43,9 @@ stateDiagram-v2
       an unknown name returns ErrUnknownWorker immediately → Stopped
     end note
     note right of Draining
-      unfinished messages are not Acked = left for redelivery
+      intake has stopped; running handlers keep their context until DrainTimeout
+      messages not started yet are Nacked with zero delay, after the poll loop and any earlier message with the same key
+      at DrainTimeout handlers are cancelled and no new Ack / Nack / Fail is started; unsettled messages may be redelivered
     end note
 ```
 
@@ -52,11 +54,11 @@ stateDiagram-v2
 ```mermaid
 stateDiagram-v2
     [*] --> Closed
-    Closed --> Closed: onSuccess (failures=0) / onFailure (failures++ and < threshold)
-    Closed --> Open: onFailure with failures ≥ FailureThreshold (trip)
+    Closed --> Closed: onSuccess (failures=0) / onFailure or onPollFailure (failures++ and < threshold)
+    Closed --> Open: onFailure or onPollFailure with failures ≥ FailureThreshold (trip)
     Open --> HalfOpen: after cooldown the poll loop calls toHalfOpen<br/>cooldown = backoff(openCount)
-    HalfOpen --> Closed: onSuccess (failures=0, openCount=0)
-    HalfOpen --> Open: onFailure (trip, cooldown grows exponentially)
+    HalfOpen --> Closed: onSuccess from every probe received (failures=0, openCount=0)
+    HalfOpen --> Open: onFailure from a probe, or onPollFailure (trip, cooldown grows exponentially)
 
     note right of Open
       Receive is not called during this time (intake stopped).
@@ -68,7 +70,8 @@ stateDiagram-v2
     end note
 ```
 
-- **Signals**: `onFailure` = handler Retryable failure + poll error + FailureHandler failure / `onSuccess` = handler success + Permanent routed or deferred to broker redrive.
+- **Signals**: `onFailure` = handler Retryable failure + FailureHandler failure / `onPollFailure` = `Receive` error / `onSuccess` = handler success + Permanent routed or deferred to broker redrive. A failed Ack does not change the signal.
+- **Half-open is decided by its own probes only.** The probe batch is fixed before `Receive`, and only the messages that call returned belong to it. The circuit closes when every one of them has signalled `onSuccess`, and reopens on the first `onFailure`, or on `onPollFailure`, without waiting for the rest. There is no deadline for a probe that does not finish. An empty batch is retried. While Half-open or Open, the result of any other message is ignored. After the circuit closes, a message received outside a probe batch counts when it finishes, even if it was received before the circuit opened; a late result from a finished batch never counts.
 - AIMD is not used. cooldown is the exponential backoff from `pkg/backoff` (default 1s → 30s cap).
 - **Wait after a `Receive` error** (`run.waitReceiveBackoff`): the poll loop waits before the next `Receive`, whether or not the circuit is enabled — 100ms, doubling to a 1s cap, without jitter.
   - It resets when `Receive` returns without an error, including an empty result. The count is independent of the circuit's `failures`.
@@ -80,21 +83,31 @@ stateDiagram-v2
 ```mermaid
 stateDiagram-v2
     [*] --> Received: obtained via Receive (in-flight token acquired)
-    Received --> Skipped: ctx done before concurrency acquire (no Ack/Nack = redelivered)
-    Received --> Handling: acquire concurrency semaphore → Handle (Extend heartbeat alongside)
+    Received --> Returned: engine stopping before Handle starts → Nack (eligible for redelivery at once)
+    Received --> AwaitRedelivery: DrainTimeout elapsed first, or the Nack failed
+    Received --> Handling: acquire concurrency semaphore → Handle
     Handling --> Acked: success(nil) → Ack (A1) / circuit.onSuccess
-    Handling --> Nacked: Retryable / recovered panic → Nack = redeliver (A2/A6) / circuit.onFailure
+    Handling --> Nacked: Retryable / recovered panic → NackWithBackoff (A2/A6) / circuit.onFailure
     Handling --> DeadLettered: Permanent with successful FailureHandler → Ack / circuit.onSuccess
     Handling --> AwaitRedelivery: Permanent without FailureHandler / circuit.onSuccess
     Handling --> AwaitRedelivery: FailureHandler failure / circuit.onFailure
+    Handling --> AwaitRedelivery: DrainTimeout elapsed before settling (also between a successful Fail and its Ack)
     Handling --> EngineStop: Fatal → triggerFatal (engine stops, this message not Acked)
     Acked --> [*]
     Nacked --> [*]
     DeadLettered --> [*]
     AwaitRedelivery --> [*]
-    Skipped --> [*]
+    Returned --> [*]
     EngineStop --> [*]
 
+    note right of Received
+      The Extend heartbeat runs from receipt until just before Ack / Nack, including the wait
+      for concurrency or for an earlier message with the same key, the FailureHandler call, and draining.
+      A message that is neither acked nor nacked stops extending when its processing ends.
+      The Ack / Nack call itself is not covered. Each Extend asks for twice the interval from that moment,
+      which can be shorter than what was left; the adapter may round it.
+      SQS caps the total at 12 hours from receipt; requests that would exceed it can fail before then.
+    end note
     note right of Handling
       classify(err): Fatal > Permanent > Retryable;
       unclassified defaults to Retryable (the "do not drop" side).
@@ -183,12 +196,12 @@ sequenceDiagram
     C->>Q: ReceiveMessage(long-poll)
     Q-->>C: messages
     C-->>E: []Message (ReceiveCount/PartitionKey/traceparent/handle normalized)
-    E->>E: dispatch (empty key = parallel / non-empty = per-key serialized) + count in-flight
-    E->>H: Handle(ctx, m)  // span continued, Extend heartbeat alongside
+    E->>E: count in-flight → start Extend heartbeat → dispatch (empty key = parallel / non-empty = per-key serialized)
+    E->>H: Handle(ctx, m)  // span continued
     alt success(nil)
         E->>C: Ack (= DeleteMessage)
     else Retryable / panic
-        E->>C: Nack (= visibility 0, redeliver)
+        E->>C: NackWithBackoff (= visibility d, redeliver)
     else Permanent with FailureHandler
         E->>F: Fail (= DLQ SendMessage)
         opt FailureHandler succeeded
@@ -200,6 +213,8 @@ sequenceDiagram
         E->>E: triggerFatal → engine stops
     end
 ```
+
+While stopping, a message whose Handle has not started takes Nack (= visibility 0) instead. After DrainTimeout no Ack / Nack / Fail / Extend is started, so a message can be both dead-lettered and redelivered.
 
 ---
 
@@ -262,7 +277,7 @@ flowchart LR
 | **Retryable / Permanent / Fatal** | Error classification sentinels (`apperror`). Nack-redeliver / route to an app or broker dead-letter path / stop the engine. |
 | **FailureHandler / DeadLetter / DLQ** | The dead-letter seam for permanent failures / its SQS implementation / the dead-letter queue. |
 | **redrive** | The SQS IaC setting that auto-sends to the DLQ past `maxReceiveCount`. The app's general path is the FailureHandler. |
-| **drain (`DrainTimeout`)** | On stop, wait for in-flight up to a deadline. Unfinished messages are not Acked = redelivered. |
+| **drain (`DrainTimeout`)** | On stop, intake ends first. For each message not started yet, a Nack with zero delay is attempted once the poll loop and any earlier message with the same key have ended; running handlers continue up to the deadline and settle normally. At the deadline their context is cancelled and no new settle call is started, so unsettled messages may be redelivered. A call started before the deadline may or may not have reached the broker. A broker that keeps serving the cancelled long-poll for a moment can hand a returned message to it; that message waits for its visibility timeout. |
 | **readiness / liveness / health listener** | A plain net/http that serves `/readyz` (`Healthy()` = progress within `ProgressStaleAfter`) and `/healthz`. |
 | **Settings** | The engine-core behavior settings (an engine-local struct). Mapped from `config.WorkerConfig` via DI. |
 | **WorkerConfig** | The engine-core settings (broker-agnostic, `WORKER_*` with `default` tags). Broker-specific settings live in the adapter `Config`. |

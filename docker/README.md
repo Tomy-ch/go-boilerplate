@@ -14,7 +14,7 @@ Compose services are split into two layers, so the main checkout and any number 
 |Layer|compose project|Services|
 |---|---|---|
 |**infra**|`gobp-shared` (fixed name) — **one instance for every checkout**|`database` / `observability` / `garage` (+ `garage_init`) / `elasticmq` / `dynamodb_local` (+ `dynamodb_init`) / `goaws`. The auxiliary services and tool runners default to the same project via `COMPOSE_PROJECT_NAME`|
-|**app**|`APP_PROJECT` — one per checkout (`gobp-app-<directory name>`, or `gobp-wt-N` while a DB slot is held)|`api_server` / `mock_auth_server`|
+|**app**|`APP_PROJECT` — one per checkout (`gobp-wt-N` while a DB slot is held, `gobp-app-<directory name>` in a main checkout without one)|`api_server` / `mock_auth_server`|
 
 The infra layer holds every service that can only run on a fixed host port, which is why it exists exactly once on the host.
 

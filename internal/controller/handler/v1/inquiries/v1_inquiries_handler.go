@@ -6,6 +6,7 @@ package inquiries
 
 import (
 	"context"
+	"strconv"
 
 	"github.com/labstack/echo/v5"
 
@@ -62,5 +63,9 @@ func toInquiryListResponse(view *inquiryuc.InquiryListView) gen.InquiryListRespo
 			UpdatedAt: item.UpdatedAt,
 		})
 	}
-	return gen.InquiryListResponse{Items: items, NextCursor: view.NextCursor}
+	return gen.InquiryListResponse{
+		Items:        items,
+		NextCursor:   view.NextCursor,
+		StreamCursor: strconv.FormatInt(view.StreamCursor, 10),
+	}
 }

@@ -29,7 +29,7 @@ GoのデフォルトHTTPライブラリはこれらのベクターを何もブ�
 
 ## 決定
 
-すべてのアウトバウンドHTTPトランスポートは`internal/observability.HTTPClientTransport`を経由する。これはベースの`*http.Transport`を`net.Dialer`でラップし、その`ControlContext`に`guardedDialControl`を設定する。ガードは**DNS後・ダイヤル時**に実行される。URLのオリジナルホスト名ではなく、名前解決後にカーネルが渡す`address`引数内の解決済みIPアドレスを検査するため、DNSリバインディング攻撃も防ぐ。
+すべてのアウトバウンドHTTPトランスポートは`internal/observability/httpclient.HTTPClientTransport`を経由する。これはベースの`*http.Transport`を`net.Dialer`でラップし、その`ControlContext`に`guardedDialControl`を設定する。ガードは**DNS後・ダイヤル時**に実行される。URLのオリジナルホスト名ではなく、名前解決後にカーネルが渡す`address`引数内の解決済みIPアドレスを検査するため、DNSリバインディング攻撃も防ぐ。
 
 **適用範囲: egress であって資格情報の解決ではない。** ここでいう「アウトバウンドHTTP」とは、このアプリケーションが**どこか他所へ**行う呼び出し — 背景の節が列挙した、いずれも operator / user の影響下にある宛先 — を指す。AWS SDK の credential chain は対象外である。あれはプロセスが既に載っているプラットフォームに対して「自分は誰か」を問い合わせるものであり、SDK 自身のトランスポートをそのまま使う。ガードをそこへ広げることがなぜ誤りかは[AWS の credential chain をガードする](#aws-の-credential-chain-をガードする)に、その結果ガードの外に何が残るかは[`internal/infrastructure/awsclient/README.ja.md`](../../internal/infrastructure/awsclient/README.ja.md)に記す。
 
@@ -102,9 +102,9 @@ GoのデフォルトHTTPライブラリはこれらのベクターを何もブ�
 
 ## 補足
 
-- ガード実装: `internal/observability/http_client_transport.go`（`guardedDialControl`・`reservedPrefixes`・`cgnatPrefix`・`allowPrivateNetworkFromContext`）。
+- ガード実装: `internal/observability/httpclient/egress_guard.go`（`guardedDialControl`・`reservedPrefixes`・`cgnatPrefix`・`allowPrivateNetworkFromContext`）。
 - トランスポート構築: `NewHTTPClientTransport`が`guardedDialControl`をベーストランスポートに組み込み`otelhttp`でラップする。
 - 外向きダウンストリームで`AllowPrivateNetwork = false`を設定するコンシューマー: `internal/infrastructure/publisher/http_publisher.go`（`NewDownstreamProfile`）。
 - 試行ごとに`AllowPrivateNetwork`コンテキストフラグを伝播するレジリエンス基盤: `internal/infrastructure/httpclient/client.go`（`attempt`）。
 - 関連: [ADR-0024](0024-outbound-http-resilience.ja.md)（このトランスポートをホストするレジリエンス基盤）。
-- source: `internal/observability/http_client_transport.go`；`internal/infrastructure/httpclient/README.md`（§ "Design Policy"・セキュリティデフォルト）。
+- source: `internal/observability/httpclient/egress_guard.go`；`internal/infrastructure/httpclient/README.md`（§ "Design Policy"・セキュリティデフォルト）。

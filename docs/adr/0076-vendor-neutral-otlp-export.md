@@ -28,10 +28,10 @@ optional). Vendor-specific routing, pipeline transformation, and backend authent
 live entirely in a Collector or Agent sidecar, never in the application code or typed
 config.
 
-The single `ENDPOINT_OTLP` is shared across all three signals; for HTTP the
-per-signal path (`/v1/traces`, `/v1/metrics`, `/v1/logs`) is appended automatically when
-the URL carries no path. No vendor SDK is imported; the only exporter dependency is the
-OpenTelemetry OTLP exporter packages.
+The single `ENDPOINT_OTLP` is shared across all three signals; for HTTP it
+is the base URL, and the per-signal path (`/v1/traces`, `/v1/metrics`, `/v1/logs`) is
+appended to whatever path it carries. No vendor SDK is imported; the only exporter
+dependency is the OpenTelemetry OTLP exporter packages.
 
 This decision is gated by [ADR-0075](0075-config-driven-observability-gating.md): a
 signal that is disabled (empty or `none` exporter value) builds no OTLP exporter at all.

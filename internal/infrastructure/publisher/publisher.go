@@ -8,6 +8,7 @@ import (
 	"go-boilerplate/internal/infrastructure/httpclient"
 	"go-boilerplate/internal/infrastructure/queue/sqs" // sample-api:line
 	"go-boilerplate/internal/observability"
+	otelhttpclient "go-boilerplate/internal/observability/httpclient" // sample-api:line
 	boundary "go-boilerplate/internal/usecase/boundary/publisher"
 	"go-boilerplate/pkg/xerrors"
 )
@@ -34,7 +35,7 @@ func New(
 	cfg *config.OutboxConfig,
 	epCfg *config.EndpointConfig,
 	client httpclient.Client,
-	outbound *observability.OutboundHTTPClient,
+	outbound *otelhttpclient.OutboundHTTPClient,
 	tf observability.TracerFactory,
 ) (boundary.Publisher, error) {
 	// sample-api:replace-with

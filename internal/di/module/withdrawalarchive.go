@@ -10,6 +10,7 @@ import (
 	"go-boilerplate/internal/infrastructure/queue/sqs"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
+	otelhttpclient "go-boilerplate/internal/observability/httpclient"
 	queuemetrics "go-boilerplate/internal/observability/metrics/queue"
 	workerbd "go-boilerplate/internal/usecase/boundary/worker"
 	"go-boilerplate/internal/usecase/withdrawal"
@@ -34,7 +35,7 @@ type withdrawalArchiveQueue struct {
 // クライアントを作る前に弾き、[ErrInvalidConsumerQueue] を返します。
 func provideWithdrawalArchiveQueue(
 	cfg *config.ConsumerQueueConfig, workerCfg *config.WorkerConfig, epCfg *config.EndpointConfig,
-	outbound *observability.OutboundHTTPClient,
+	outbound *otelhttpclient.OutboundHTTPClient,
 ) (withdrawalArchiveQueue, error) {
 	if cfg.URL() == "" {
 		return withdrawalArchiveQueue{}, xerrors.Wrap(ErrInvalidConsumerQueue, "CONSUMER_QUEUE_URL must not be empty")

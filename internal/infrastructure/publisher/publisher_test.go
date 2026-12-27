@@ -9,6 +9,7 @@ import (
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/infrastructure/queue/sqs" // sample-api:line
 	"go-boilerplate/internal/observability"
+	otelhttpclient "go-boilerplate/internal/observability/httpclient" // sample-api:line
 	boundary "go-boilerplate/internal/usecase/boundary/publisher"
 )
 
@@ -19,7 +20,7 @@ func newTestPublisher(
 ) (boundary.Publisher, error) {
 	t.Helper()
 	// sample-api:replace-begin
-	return New(cfg, epCfg, nil, observability.NewDisabledOutboundHTTPClient(true), observability.NewNoopTracerFactory(t))
+	return New(cfg, epCfg, nil, otelhttpclient.NewDisabledOutboundHTTPClient(true), observability.NewNoopTracerFactory(t))
 	// sample-api:replace-with
 	// = return New(cfg, epCfg, nil, observability.NewNoopTracerFactory(t))
 	// sample-api:replace-end

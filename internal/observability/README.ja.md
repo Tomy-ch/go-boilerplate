@@ -17,15 +17,15 @@
 ## 設定境界（typed config・ベンダー非依存 OTLP）
 
 このパッケージが配線するのは **ベンダー非依存な OTLP の土台のみ**です。シグナルの有効化と
-送出先は typed な `config.ObservabilityConfig` にモデル化され、`OBS_` 接頭辞の環境変数から
-読み込まれます。
+プロトコルは typed な `config.ObservabilityConfig`（`OBS_` 接頭辞の環境変数）に、送出先は
+`config.EndpointConfig`（`ENDPOINT_OTLP`）にモデル化されます。
 
 | Env | 用途 |
 | --- | --- |
-| `OBS_TRACES_EXPORTER` | trace 送出の有効化（`otlp` で有効／空・`none` で無効） |
+| `OBS_TRACES_EXPORTER` | trace 送出の有効化（`otlp` で有効／空・`none` で無効／ほかの値は起動エラー） |
 | `OBS_METRICS_EXPORTER` | metric 送出の有効化（同上） |
 | `OBS_LOGS_EXPORTER` | otelzap 経由の log 送出の有効化（同上） |
-| `ENDPOINT_OTLP` | OTLP エンドポイント URL（Collector / Agent サイドカー）。シグナル有効時のみ使用 |
+| `ENDPOINT_OTLP` | Collector / Agent サイドカーの土台の URL（`http(s)://host[:port][/path]`）。シグナルが有効なら必須で、無効なら使わない |
 | `OBS_OTLP_PROTOCOL` | `http/protobuf`（既定）または `grpc` |
 
 各シグナルは **独立にゲート**されます。`TracesEnabled()` / `MetricsEnabled()` /
@@ -35,10 +35,21 @@
 そのためローカル開発では設定も DI 差し替えも不要です。
 
 > **重要:** 送出トランスポートは **OTLP のみ**です（console exporter はありません）。単一の
-> `ENDPOINT_OTLP` を 3 シグナルで共用し、HTTP ではシグナル別パス（`/v1/traces` /
-> `/v1/metrics` / `/v1/logs`）を URL に path が無いとき自動補完します。エンドポイント
+> `ENDPOINT_OTLP` を 3 シグナルで共用し、HTTP ではこれを土台の URL とし、付いているパスの
+> 後ろへシグナル別パス（`/v1/traces` / `/v1/metrics` / `/v1/logs`）を足します。エンドポイント
 > **だけでは送出は有効になりません** — staging / prod では対応する `OBS_*_EXPORTER=otlp`
 > の設定も必須です。
+
+有効なシグナルの設定で送出できないときは、起動を止めます。`otlp`・`none`・空のどれでもない exporter 値、未知の
+プロトコル、空または `http(s)://` の URL でないエンドポイント（`grpc` でも同じで、`host:4317` と
+`unix://` は受け付けません）、1〜65535 の外のポート、URL に付いたユーザー名・パスワード・クエリ・
+フラグメント（SDK が捨てるため。認証は Collector 側で行います）、シグナル別パスまで書いた HTTP の
+エンドポイントが当たります。止めないと、テレメトリを失ったまま動き続けるか、エンドポイントが空または
+解析できないときは `OTEL_EXPORTER_OTLP_*` や `localhost` へ送ってしまうためです。有効なシグナルの
+検査は、最初の Provider を作る前にまとめて行います。Provider を含むプロセスすべてに効き、`migrate` には
+影響しません。
+URL は資格情報を含み得るため、エラーには変数名と認める値だけを出し、設定された値は出しません。Collector に
+届かないだけのときは、起動を止めません。
 
 ベンダー固有（Grafana / Datadog / New Relic）はその Collector 側に置き、ここには持ち込みません。
 
@@ -76,13 +87,13 @@ LayerTracer --> ApplicationCode
 |`ProvideTracerProvider` / `ProvideMeterProvider`|具象プロバイダを `trace.TracerProvider` / `metric.MeterProvider` IF として公開するアダプタ（`provider.go` 内）|
 |`NewPgxTracer`|接続情報を抑止した `otelpgx` トレーサ（DB span + metric、`pgx_tracer.go` 内）|
 |`LayerTracer.StartWithLink`|親は呼び出し側のまま、**link** だけを `map[string]string` の trace context へ張る span。起因となった trace より後・別の場所で起きる処理向け（SSE の配送・replay）|
-|`NewHTTPClientTransport`|SSRF ガード付き・計装済み外向き HTTP トランスポート（`http_client_transport.go` 内）|
 |`propagation.go`|サービス跨ぎ / キャリア跨ぎのトレース伝播（`ExtractFromCarrier` / `InjectTraceContextToCarrier`）|
 |`TracerFactory`|レイヤー別トレーサ生成|
 |`LayerTracer`|レイヤー別 span 生成（span のみ。ログ行自体は出力しない）|
 |`helper.go`|Context の span から ID を読む（`SpanIDFromContext` / `NewTraceExtractor`）|
 |`caller.go`|呼び出し元関数名取得|
 |`test_kit.go`|テスト用 tracer|
+|`httpclient/`|SSRF ガード付き・計装済み外向き HTTP トランスポートと、外部 SDK 向けのクライアント（[README](httpclient/README.ja.md)）|
 |`metrics/`|サブシステムごとの OTel meter instruments と、Prometheus collector（[README](metrics/README.ja.md)）|
 |`testkit/`|出力したメトリクスとログレコードを全体で比べるための記録器（[README](testkit/README.md)）|
 
@@ -297,14 +308,9 @@ defer cleanup()
 
 実際の `sdktrace.TracerProvider` を使用して有効な span を生成するため、`SpanIDFromContext` のように Context から span を読むコードのテストで利用できます。
 
-### トランスポートのテストヘルパ
+### サブパッケージのヘルパ
 
-メトリクスセットのヘルパは [`metrics/`](metrics/README.ja.md#テストサポート) にあります。
-
-|関数|説明|
-|---|---|
-|`NewNoopHTTPClientTransport`|SSRF ガードを無効化した `HTTPClientTransport`（loopback / httptest 宛てを許可）|
-|`NewGuardedHTTPClientTransport`|SSRF ガードを**有効のまま**残した `HTTPClientTransport`（ガード自体を検証するテスト用）|
+メトリクスセットのヘルパは [`metrics/`](metrics/README.ja.md#テストサポート) に、外向き HTTP トランスポートのヘルパは [`httpclient/`](httpclient/README.ja.md#テストサポート) にあります。
 
 ## 設計ポリシー
 
@@ -363,7 +369,7 @@ layer span は controller / usecase / infra の全層で `LayerTracer.Start` に
 `propagation.go` は W3C トレースコンテキストをサービス跨ぎ・キャリア跨ぎで運び、
 producer → relay → consumer の連鎖を 1 つの trace にまとめます。
 
-- `NewTextMapPropagator`（`provider.go`）— `NewTracerProvider` が `otel.SetTextMapPropagator` でグローバル
+- `NewTextMapPropagator`（`propagation.go`）— `NewTracerProvider` が `otel.SetTextMapPropagator` でグローバル
   登録する、W3C `TraceContext` + `Baggage` の複合 propagator。
 - `ExtractFromCarrier(ctx, attrs)` — `map[string]string` キャリア（メッセージ属性 / ヘッダ等）
   から **グローバル** propagator で trace を継続します。キャリアが空なら `ctx` をそのまま返します。
@@ -374,20 +380,7 @@ producer → relay → consumer の連鎖を 1 つの trace にまとめます�
 
 ## 外向き HTTP client トランスポート
 
-`http_client_transport.go` は、外向き HTTP client substrate が使う計装済み・SSRF ガード付き
-トランスポートを提供します。
-
-- `NewHTTPClientTransport(tp, propagator)` — base `http.Transport` を `otelhttp`（自動 client
-  span）と dial 時の SSRF ガードで包みます。`RoundTripper()` が内側の `http.RoundTripper` を
-  公開します。
-- **SSRF ガード** — dial 時に *名前解決後の* 宛先 IP を検査します（DNS rebinding も捕捉）。
-  link-local / メタデータ、unspecified、reserved / bogon 帯は **常時ブロック**。loopback /
-  private / CGNAT（`100.64.0.0/10`）は明示的に許可されない限りブロックします。
-- `ContextWithTracePropagation(ctx, enabled)` — この呼び出しで `traceparent` / `baggage` を
-  outgoing リクエストへ注入するかの呼び出し単位トグル（`false` で信頼できない downstream への
-  伝搬を抑止）。
-- `ContextWithAllowPrivateNetwork(ctx, allowed)` — private / loopback 宛てを許可する呼び出し
-  単位トグル（既定は拒否）。
+外向き HTTP client substrate が使う計装済み・SSRF ガード付きトランスポートは、[`httpclient/`](httpclient/README.ja.md) にあります。
 
 ## メトリクス
 
@@ -442,12 +435,11 @@ DB span / metric は `NewPgxTracer`（`otelpgx`）が追加で送出し、Go **�
 
 ## テスト戦略
 
-テレメトリにはユーザから見える振る舞いが無いため、「クラッシュしなかった」は結果ではない。テストは exporter や collector ではなく OTel SDK のインメモリ機構を使い、送出されるシグナルそのものを検証する。
+テレメトリにはユーザから見える振る舞いが無いため、「クラッシュしなかった」は結果ではない。テストは exporter や collector ではなく OTel SDK のインメモリ機構を使い、送出されるシグナルそのものを検証する。例外は exporter に渡した宛先で、これは実際の送信でしか分からないため、ローカルの受信口 `testkit.NewOTLPReceiver` へ送って確かめる。
 
 - **メトリクスは manual reader 経由** — `sdkmetric.NewManualReader` を持つ `sdkmetric.NewMeterProvider` を組み、対象を駆動してから collect し、`metricdata` に対して instrument 名・データポイントの値・属性集合を検証する。記録がエラーにならなかったことしか見ないと、instrument 名やラベルの誤りが検知されない。それこそがダッシュボードを壊す失敗である。
 - **スパンは syncer 付き tracer provider 経由** — インメモリのレコーダに対し `sdktrace.WithSyncer` を付けた `sdktrace.NewTracerProvider` を組み、得られた `sdktrace.ReadOnlySpan` のスパン名・属性・親子関係を検証する。
 - **属性のカーディナリティは契約の一部** — 設計上ラベル集合を有界にしている箇所では、非有界な入力（生のパス、ID）が属性へ到達しないことを検証する。カーディナリティの退行はローカルでは不可視で、本番では高くつく。
-- **秘匿化と伝播** — 外向き HTTP トランスポートはスパンから秘匿情報を落としつつ、実リクエストは変更しない。同一テストで **両方** を検証すること。秘匿化だけを見てもリクエストを壊した場合と区別できない。
-- **条件付き propagator** — 2 方向は対称ではなく、その非対称性こそが契約である。`Inject` はフラグで分岐し（明示的に false のときだけ抑止）両側の検証が要る。抑止される分岐がトレースの連続性を黙って落とす経路だからである。`Extract` は無条件に委譲するため、存在しない 2 つ目の分岐を作らず委譲そのものを検証する。
+- **計装を*呼ぶ*場所の検証は、`metrics/` ではなく呼び出し側のテスト** — `metrics/` が持つのは、instrument が存在し、正しい名前で、正しい属性集合を持つこと。ある呼び出し箇所が、正しい時点で、正しいラベルで記録し、黙っているべき経路では記録しないことは、その呼び出しを持つ層の契約である。integration テストへ回さず、`metrics/` の `NewObservedRealtimeMetrics` / `NewObservedHTTPClientMetrics` を使ってその層で検証する。integration テストは合計しか観測しないため、呼び忘れと、誤ったラベルでの呼び出しを区別できない。
 
 残りは隣接する 2 節が管轄しており、ここへ再掲しないこと。他層へ提供する補助は [テストサポート](#テストサポート)、承認済みの未カバー分岐と追加時の承認ルールは [テストカバレッジ例外（超法規的措置）](#テストカバレッジ例外超法規的措置) にある。

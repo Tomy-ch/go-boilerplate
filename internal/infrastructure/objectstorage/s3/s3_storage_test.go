@@ -17,6 +17,7 @@ import (
 	"go-boilerplate/internal/apperror"
 	s3adapter "go-boilerplate/internal/infrastructure/objectstorage/s3"
 	"go-boilerplate/internal/observability"
+	otelhttpclient "go-boilerplate/internal/observability/httpclient"
 	boundary "go-boilerplate/internal/usecase/boundary/objectstorage"
 	"go-boilerplate/pkg/xerrors"
 )
@@ -78,12 +79,12 @@ func newFakeS3(t *testing.T) (*httptest.Server, gofakes3.Backend, *requestHeader
 func newStorage(t *testing.T, endpoint, bucket string) boundary.Storage {
 	t.Helper()
 
-	return newStorageWithOutbound(t, endpoint, bucket, observability.NewDisabledOutboundHTTPClient(true))
+	return newStorageWithOutbound(t, endpoint, bucket, otelhttpclient.NewDisabledOutboundHTTPClient(true))
 }
 
 // newStorageWithOutbound は、SSRF ガードの方針を指定して S3 実装を組み立てます。
 func newStorageWithOutbound(
-	t *testing.T, endpoint, bucket string, outbound *observability.OutboundHTTPClient,
+	t *testing.T, endpoint, bucket string, outbound *otelhttpclient.OutboundHTTPClient,
 ) boundary.Storage {
 	t.Helper()
 
@@ -121,14 +122,14 @@ func TestNew(t *testing.T) {
 			ts, _, _ := newFakeS3(t)
 
 			allowed := newStorageWithOutbound(
-				t, ts.URL, testBucket, observability.NewDisabledOutboundHTTPClient(true),
+				t, ts.URL, testBucket, otelhttpclient.NewDisabledOutboundHTTPClient(true),
 			)
 			_, allowedErr := allowed.Put(context.Background(), boundary.PutObject{
 				Key: "guard-allowed.txt", Body: []byte("x"), ContentType: "text/plain",
 			})
 
 			denied := newStorageWithOutbound(
-				t, ts.URL, testBucket, observability.NewDisabledOutboundHTTPClient(false),
+				t, ts.URL, testBucket, otelhttpclient.NewDisabledOutboundHTTPClient(false),
 			)
 			_, deniedErr := denied.Put(context.Background(), boundary.PutObject{
 				Key: "guard-denied.txt", Body: []byte("x"), ContentType: "text/plain",

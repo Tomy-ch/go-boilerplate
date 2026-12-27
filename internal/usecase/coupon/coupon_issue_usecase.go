@@ -7,7 +7,9 @@ import (
 	"go-boilerplate/internal/domain/coupon"
 	"go-boilerplate/internal/usecase/boundary/auth"
 	"go-boilerplate/internal/usecase/boundary/authz"
+	"go-boilerplate/internal/usecase/tools/datetime"
 	"go-boilerplate/pkg/decimal"
+	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
 	"go-boilerplate/pkg/xerrors"
 )
@@ -93,8 +95,8 @@ func (u *usecase) IssueCoupon(
 			Discount:          discount,
 			Scope:             scope,
 			MinPurchaseAmount: params.MinPurchaseAmount,
-			UsableFrom:        params.UsableFrom,
-			ExpiresAt:         params.ExpiresAt,
+			UsableFrom:        ptr.Map(params.UsableFrom, datetime.TruncateToMicrosecond),
+			ExpiresAt:         datetime.TruncateToMicrosecond(params.ExpiresAt),
 			IssuedAt:          now,
 		})
 		if cerr != nil {

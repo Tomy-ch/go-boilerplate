@@ -262,6 +262,38 @@ func (q *Queries) ListUserIDsWithInquiries(ctx context.Context, userIds []uuid.U
 	return items, nil
 }
 
+const lockInquiryByID = `-- name: LockInquiryByID :one
+SELECT i.id, i.user_id, i.created_at, i.updated_at
+FROM inquiries AS i
+WHERE i.id = $1
+FOR UPDATE
+`
+
+type LockInquiryByIDRow struct {
+	Inquiries Inquiries
+}
+
+// === source: database/dml/repository/inquiry/lock_inquiry_by_id.sql ===
+// ID から問い合わせを 1 件、悲観ロック（FOR UPDATE）して取得する。存在しない場合は 0 行（NotFound）。
+// 取得位置の不変条件は docs/spec/usecase/inquiry.md の「追加のロックの順」を参照
+// （ADR-0036 (ordered-pessimistic-row-locks)）。
+//
+//	SELECT i.id, i.user_id, i.created_at, i.updated_at
+//	FROM inquiries AS i
+//	WHERE i.id = $1
+//	FOR UPDATE
+func (q *Queries) LockInquiryByID(ctx context.Context, id uuid.UUID) (*LockInquiryByIDRow, error) {
+	row := q.db.QueryRow(ctx, lockInquiryByID, id)
+	var i LockInquiryByIDRow
+	err := row.Scan(
+		&i.Inquiries.ID,
+		&i.Inquiries.UserID,
+		&i.Inquiries.CreatedAt,
+		&i.Inquiries.UpdatedAt,
+	)
+	return &i, err
+}
+
 const touchInquiry = `-- name: TouchInquiry :exec
 UPDATE inquiries
 SET updated_at = $1
@@ -274,7 +306,7 @@ type TouchInquiryParams struct {
 }
 
 // === source: database/dml/repository/inquiry/update_inquiry.sql ===
-// 最後にメッセージが追加された日時を進める。単調性の検証はドメインが行う。
+// 追加後の集約の更新日時を書き込む。後退させない判断はドメインが行う。
 //
 //	UPDATE inquiries
 //	SET updated_at = $1

@@ -146,6 +146,21 @@ func (mr *MockRepositoryMockRecorder) ListMessages(ctx, inquiryID, params any) *
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "ListMessages", reflect.TypeOf((*MockRepository)(nil).ListMessages), ctx, inquiryID, params)
 }
 
+// LockByID mocks base method.
+func (m *MockRepository) LockByID(ctx context.Context, id uuid.UUID) (*inquiry.Inquiry, error) {
+	m.ctrl.T.Helper()
+	ret := m.ctrl.Call(m, "LockByID", ctx, id)
+	ret0, _ := ret[0].(*inquiry.Inquiry)
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
+}
+
+// LockByID indicates an expected call of LockByID.
+func (mr *MockRepositoryMockRecorder) LockByID(ctx, id any) *gomock.Call {
+	mr.mock.ctrl.T.Helper()
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "LockByID", reflect.TypeOf((*MockRepository)(nil).LockByID), ctx, id)
+}
+
 // Update mocks base method.
 func (m *MockRepository) Update(ctx context.Context, arg1 *inquiry.Inquiry) error {
 	m.ctrl.T.Helper()

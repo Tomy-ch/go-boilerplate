@@ -44,7 +44,7 @@ answers both at once.
 The `HTTPClient` on `Config` is applied to **service API calls only**. Credential resolution runs on
 the SDK's own transport.
 
-The application's outbound client (`observability.OutboundHTTPClient`) refuses link-local
+The application's outbound client (`otelhttpclient.OutboundHTTPClient`) refuses link-local
 destinations unconditionally, so that an endpoint pointed at cloud metadata is denied at dial time.
 But EC2's IMDS (`169.254.169.254`) and ECS's task metadata (`169.254.170.2`) are link-local by
 definition. Sharing one client between the two purposes would leave exactly the most common

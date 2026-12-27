@@ -1,4 +1,4 @@
-package observability
+package httpclient
 
 import (
 	"context"
@@ -11,10 +11,12 @@ import (
 	"sync"
 	"testing"
 
+	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/observability/testkit"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/baggage"
 )
 
@@ -101,7 +103,7 @@ func callOutbound(
 		req.Header.Set("Authorization", authorization)
 	}
 
-	client := NewOutboundHTTPClient(NewHTTPClientTransport(rec.TracerProvider(), NewTextMapPropagator()), true)
+	client := NewOutboundHTTPClient(NewHTTPClientTransport(rec.TracerProvider(), observability.NewTextMapPropagator()), true)
 	res, err := client.Do(req)
 	if err != nil {
 		return nil, err
@@ -230,6 +232,30 @@ func TestOutboundHTTPClientOutput(t *testing.T) {
 			require.ErrorIs(t, err, errSSRFBlockedAddress)
 			assert.Len(t, u.requests(), 1)
 			assert.Equal(t, httpClientBlockedGolden, u.render(t, rec))
+		})
+	})
+}
+
+func TestOutboundHTTPClientMetrics(t *testing.T) {
+	t.Run("正常系", func(t *testing.T) {
+		t.Run("計装のライブラリ自身のメトリクスを global の MeterProvider へ出さない", func(t *testing.T) {
+			// global の MeterProvider を差し替えるため、並列にしない。
+			t.Setenv("OTEL_TRACES_SAMPLER", "always_on")
+			testkit.PreserveGlobalProviders(t)
+			metrics := testkit.NewMetricRecorder(t)
+			metrics.InstallGlobal(t)
+			control, err := otel.Meter("control").Int64Counter("installed")
+			require.NoError(t, err)
+			control.Add(context.Background(), 1)
+
+			u := newUpstream(t, http.StatusTemporaryRedirect, "/next")
+			res, err := callOutbound(context.Background(), t, testkit.NewSpanRecorder(t), u, "")
+
+			require.NoError(t, err)
+			assert.Equal(t, http.StatusOK, res.StatusCode)
+			assert.Equal(t,
+				"control installed Sum[int64] monotonic=true CumulativeTemporality unit=\"\" desc=\"\"\n  {} value=1\n",
+				metrics.Render(t))
 		})
 	})
 }
