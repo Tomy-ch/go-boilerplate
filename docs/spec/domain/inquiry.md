@@ -76,8 +76,9 @@ fields:
 - `Message.sequence >= 1`。問い合わせ内での一意性と単調増加は機構側（sequence allocator の行ロック、
   [ADR-0072 (postgres-state-dynamodb-eventlog)] の不変条件 1）が保証し、Message 単体では「正の整数である」ことだけを
   検証する（一意性は集約 1 件では判定できない）。永続化側は `(inquiryID, sequence)` の UNIQUE で防御する。
-- `Message.body` は空でなく、`maxBodyLength` 文字（rune 数）以下。UTF-8 で最大 3 バイト × 4000 = 12 KiB であり、Realtime Delivery の
-  payload 上限 64 KiB を event の封筒と author を足しても超えない。
+- `Message.body` は空でなく、`maxBodyLength` 文字（rune 数）以下。UTF-8 で最大 4 バイト × 4000 = 16,000 バイト、
+  JSON のエスケープを含めても最大 6 バイト × 4000 = 24,000 バイトであり、Realtime Delivery の上限 64 KiB（JSON に直した event 全体の
+  大きさ）を、event の封筒と author を足しても超えない。
 - `Message.author` は利用者と回答者のどちらかであり、利用者のとき `subjectID` は問い合わせの `userID` と一致する
   （この照合は問い合わせを読める usecase の責務。Message 単体では判定できない）。
 - `Inquiry.updatedAt >= Inquiry.createdAt`。
@@ -101,8 +102,7 @@ fields:
 - name: IsFrom
   signature: IsFrom(kind AuthorKind, subjectID uuid.UUID) bool
   behavior: |
-    メッセージの送り手が指定の種別・主体であるかを返す（Message 側）。History の表示や event payload の author 導出に使う
-    純粋な述語。状態を変えない。
+    メッセージの送り手が、指定の種別と主体の両方に一致するかを返す（Message 側）。純粋な述語で、状態を変えない。
 ```
 
 ## Domain Service
@@ -203,10 +203,10 @@ fields:
   なっていた。採番は Realtime Delivery の `SequenceAllocator`（usecase boundary。`boundary/outbox` と同型、table は `system_cqrs`
   区分）が stream ごとの行で行い、会話 stream（`streamId` = 問い合わせ ID）も運営 feed（`streamId` = feed ID）も同じ table の
   行である。History の `streamCursor` もこの行から読む。
-- **placeholder 定数。** `maxBodyLength = 4000`（rune 数）。上限の根拠は「Realtime Delivery の payload 上限 64 KiB を十分下回る」
-  こと（UTF-8 最大 12 KiB）。文字数の業務要件が立てばこの spec で改める。
+- **placeholder 定数。** `maxBodyLength = 4000`（rune 数）。上限の根拠は「Realtime Delivery の上限 64 KiB を十分下回る」
+  こと（計算は Cross-field Invariants）。文字数の業務要件が立てばこの spec で改める。
 - **エラー写像。** `ErrEmptyBody` / `ErrBodyTooLong` / `ErrInvalidAuthorKind` → 422、`apperror.ErrNotFound` → 404、
-  `apperror.ErrConflict`（同じ問い合わせの中での sequence の重複。採番と同一 tx で呼ぶ限り到達しない防御）→ 409、他者の問い合わせへのアクセス → 403（usecase 側の認可）。
+  `apperror.ErrConflict`（同じ問い合わせの中での sequence の重複。採番と同一 tx で呼ぶ限り到達しない防御）→ 409、運営の操作を admin 以外が行う → 403（usecase 側の認可）。利用者の操作は自分の問い合わせだけを引くので、他者の問い合わせには届かない。
 - **撤去範囲。** `docs/spec/{domain,usecase}/inquiry.md`、`internal/domain/inquiry`、対応する migration / DML /
   usecase / handler は `sample-api` の撤去対象。`scripts/setup/remove-sample-api/manifest.go` への登録は Phase 9（feature adapter と最小 API）で
   実施済み。Realtime Delivery 本体は
