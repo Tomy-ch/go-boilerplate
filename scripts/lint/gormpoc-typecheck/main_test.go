@@ -210,18 +210,18 @@ func Test_splitList(t *testing.T) {
 	})
 }
 
+func refusesResult(body, want string) func(*testing.T) {
+	return func(t *testing.T) {
+		t.Parallel()
+		path := filepath.Join(t.TempDir(), "res.json")
+		writeFile(t, path, body)
+		_, err := passedPackages([]string{"p=" + path})
+		require.ErrorContains(t, err, want)
+	}
+}
+
 func Test_passedPackages(t *testing.T) {
 	t.Parallel()
-
-	refused := func(body, want string) func(*testing.T) {
-		return func(t *testing.T) {
-			t.Parallel()
-			path := filepath.Join(t.TempDir(), "res.json")
-			writeFile(t, path, body)
-			_, err := passedPackages([]string{"p=" + path})
-			require.ErrorContains(t, err, want)
-		}
-	}
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
@@ -240,10 +240,10 @@ func Test_passedPackages(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("不合格の結果", refused(`{"target":"p","files":1}`, errNotPassed.Error()))
-		t.Run("別のパッケージの結果", refused(`{"target":"q","passed":true,"files":1}`, errNotPassed.Error()))
-		t.Run("調べたファイルが無い結果", refused(`{"target":"p","passed":true}`, errNotPassed.Error()))
-		t.Run("読めない形の結果", refused("{", "failed to parse result"))
+		t.Run("不合格の結果", refusesResult(`{"target":"p","files":1}`, errNotPassed.Error()))
+		t.Run("別のパッケージの結果", refusesResult(`{"target":"q","passed":true,"files":1}`, errNotPassed.Error()))
+		t.Run("調べたファイルが無い結果", refusesResult(`{"target":"p","passed":true}`, errNotPassed.Error()))
+		t.Run("読めない形の結果", refusesResult("{", "failed to parse result"))
 
 		t.Run("結果が無ければ、合格にしない", func(t *testing.T) {
 			t.Parallel()

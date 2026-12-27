@@ -238,10 +238,7 @@ func (c *checker) walk(n ast.Node) {
 			}
 		}
 		e, ok := n.(ast.Expr)
-		if !ok {
-			return true
-		}
-		return c.plain(e)
+		return !ok || c.plain(e)
 	})
 }
 
