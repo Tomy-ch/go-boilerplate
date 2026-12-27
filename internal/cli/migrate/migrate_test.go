@@ -88,13 +88,15 @@ func TestMigrateUpRun(t *testing.T) {
 			require.NoError(t, err)
 		})
 
-		t.Run("Upが成功しCloseが失敗したらErrorログを1件出して成功を返す", func(t *testing.T) {
+		t.Run("Upが成功しCloseが失敗したらその失敗をErrorログに1件出して成功を返す", func(t *testing.T) {
 			t.Parallel()
 
 			ctrl := gomock.NewController(t)
 			m := mock_migrate.NewMockMigrator(ctrl)
-			m.EXPECT().Up().Return(nil)
-			m.EXPECT().Close().Return(nil, errClose)
+			gomock.InOrder(
+				m.EXPECT().Up().Return(nil),
+				m.EXPECT().Close().Return(nil, errClose),
+			)
 			logger, logs := logging.NewObservedTestLogger(t)
 
 			err := MigrateUpRun(0, "", logger, factoryReturning(m))
@@ -161,12 +163,14 @@ func TestMigrateUpRun(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			m := mock_migrate.NewMockMigrator(ctrl)
-			m.EXPECT().Up().Return(errBoom)
-			m.EXPECT().Close().Return(errClose, errClose)
+			gomock.InOrder(
+				m.EXPECT().Up().Return(errBoom),
+				m.EXPECT().Close().Return(errClose, errClose),
+			)
 
 			err := MigrateUpRun(0, "", logging.NewTestLogger(t), factoryReturning(m))
 			require.ErrorIs(t, err, errBoom)
-			assert.NotErrorIs(t, err, errClose)
+			require.NotErrorIs(t, err, errClose)
 		})
 
 		t.Run("UpがErrLockTimeoutならCloseを呼ばずにそのエラーを返す", func(t *testing.T) {
@@ -245,13 +249,15 @@ func TestMigrateDownRun(t *testing.T) {
 			require.NoError(t, err)
 		})
 
-		t.Run("段数指定Downが成功しCloseが失敗したらErrorログを1件出して成功を返す", func(t *testing.T) {
+		t.Run("段数指定Downが成功しCloseが失敗したらその失敗をErrorログに1件出して成功を返す", func(t *testing.T) {
 			t.Parallel()
 
 			ctrl := gomock.NewController(t)
 			m := mock_migrate.NewMockMigrator(ctrl)
-			m.EXPECT().Steps(-1).Return(nil)
-			m.EXPECT().Close().Return(nil, errClose)
+			gomock.InOrder(
+				m.EXPECT().Steps(-1).Return(nil),
+				m.EXPECT().Close().Return(nil, errClose),
+			)
 			logger, logs := logging.NewObservedTestLogger(t)
 
 			err := MigrateDownRun(1, "", logger, factoryReturning(m))
@@ -319,13 +325,15 @@ func TestMigrateDownRun(t *testing.T) {
 
 			ctrl := gomock.NewController(t)
 			m := mock_migrate.NewMockMigrator(ctrl)
-			m.EXPECT().Version().Return(uint(3), false, nil)
-			m.EXPECT().Down().Return(errBoom)
-			m.EXPECT().Close().Return(errClose, errClose)
+			gomock.InOrder(
+				m.EXPECT().Version().Return(uint(3), false, nil),
+				m.EXPECT().Down().Return(errBoom),
+				m.EXPECT().Close().Return(errClose, errClose),
+			)
 
 			err := MigrateDownRun(0, "", logging.NewTestLogger(t), factoryReturning(m))
 			require.ErrorIs(t, err, errBoom)
-			assert.NotErrorIs(t, err, errClose)
+			require.NotErrorIs(t, err, errClose)
 		})
 
 		t.Run("全件DownのForceがErrLockTimeoutならDownもCloseも呼ばずにそのエラーを返す", func(t *testing.T) {

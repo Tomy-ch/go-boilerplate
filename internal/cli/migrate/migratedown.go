@@ -13,7 +13,7 @@ import (
 
 // MigrateDownRun は、データベースマイグレーションを Down 方向に適用します。
 // steps=0 なら全マイグレーションをロールバックし、正数なら段数分だけ戻します。steps が負の場合はエラーを返します。
-// 全件ロールバックでは、dirty 状態を現在のバージョンで解消してから巻き戻します。
+// 全件ロールバックでは、dirty 状態を現在のバージョンで解消してから巻き戻します。バージョンの記録が無い dirty 状態は解消できず、エラーを返します。
 // 取得した Migrator は ErrLockTimeout の場合を除き閉じます。Close の失敗はログに記録し、マイグレーションの結果を返します。
 func MigrateDownRun(steps int, database string, logger logging.Logger, newMigrator MigratorFactory) error {
 	ctx := context.Background()
