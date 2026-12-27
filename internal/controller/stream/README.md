@@ -73,7 +73,8 @@ Five consequences worth knowing before changing any of it:
 - **Waiting for that slot ends for one of four reasons, and only running out of time is a slot
   shortage.** `realtime.replay.admission_timeouts` and `rejected{reason=admission}` count that case
   alone. A drain refuses at once with 503 as `draining`, a revocation with 401, and a request that
-  ended is reported as `apperror.ErrCanceled` and counted only as `closed{reason=canceled}`.
+  ended is reported as `apperror.ErrCanceled` without counting as a refusal. When two coincide, the
+  one that closed the connection first decides both the answer and the `closed` reason.
 - **A full send buffer closes the connection instead of dropping an event.** The buffer is one replay
   page (`ucrealtime.ReplayPageLimit`), and the events are still in the EventLog, so a reconnect replays
   from the client's own `Last-Event-ID`. Dropping instead would break the contiguous-prefix invariant
@@ -82,7 +83,8 @@ Five consequences worth knowing before changing any of it:
   and waits for the next catch-up (design §2.6). Closing every connection on a dependency blip turns
   the recovery into a reconnect storm.
 - **A re-read never skips a position.** The fetcher buffers the events that continue from the last
-  one and, when the next is missing, repeated or out of order, closes with `RESYNC` instead. A read
+  one and, when the next is missing, repeated or out of order, closes with `RESYNC` instead — unless
+  the buffer filled up first, which closes as above. A read
   that returns nothing says nothing about a gap, so this holds for the events that were returned.
 
 The `pump` takes a queued control event ahead of any buffered event, so a `STOP` never waits behind a
@@ -177,7 +179,8 @@ returns ([design §2.6](../../../docs/design/realtime-delivery.md)). The judgeme
 - **The instrumentation call sites are pinned here, not left to an integration test.** This package
   decides *when* a Realtime metric is recorded and *with which* label — the refusal reason, the
   replay trigger, the connection counted at registration versus at commit — and those are contracts
-  of this layer. `otelmetrics.NewObservedRealtimeMetrics` reads the recorded values back, so a
+  of this layer. `otelmetrics.NewObservedRealtimeMetrics` and
+  `testkit.MetricRecorder` read the recorded values back, so a
   subtest asserts the label and the count directly; `CounterValue` returns `-1` for an absent series
   so "never recorded" stays distinguishable from "recorded zero". An integration test sees only the
   aggregate and cannot tell a missing call from one made with the wrong reason.

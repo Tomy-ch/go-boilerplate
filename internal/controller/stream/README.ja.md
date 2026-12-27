@@ -66,7 +66,7 @@ commit された接続はそれぞれ、channel 以外は何も共有しない 2
 - **その枠を待つのが終わる理由は 4 つあり、枠不足に当たるのは時間切れだけ。**
   `realtime.replay.admission_timeouts` と `rejected{reason=admission}` が数えるのはこの場合だけになる。drain ならその場で
   `draining` として 503 で断り、失効なら 401 で断る。要求が終わった場合は `apperror.ErrCanceled` とし、
-  `closed{reason=canceled}` にだけ数える。
+  拒否には数えない。2 つが重なったときは、先に接続を閉じたほうが、応答と `closed` の理由の両方を決める。
 - **送信バッファが埋まったら event を捨てずに接続を閉じる。** バッファは replay 1 ページ分
   （`ucrealtime.ReplayPageLimit`）で、event は EventLog に残っているので、再接続すれば client 自身の
   `Last-Event-ID` から replay できる。捨てる側にすると、順序の連鎖全体が乗っている「連続した prefix」の不変条件が
@@ -74,7 +74,7 @@ commit された接続はそれぞれ、channel 以外は何も共有しない 2
 - **読み取りの失敗では接続を閉じない。** EventLog に届かないとき fetcher はログを出して次の catch-up を待つ
   （設計 §2.6）。依存先の一時的な不調で全接続を閉じると、復旧が再接続の嵐に化ける。
 - **再読み込みは位置を飛ばさない。** fetcher は最後の event から続く分だけをバッファに入れ、次が欠けている・重なっている・
-  順が違うときは、代わりに `RESYNC` で閉じる。何も返らなかった読み取りからは欠番の有無が分からないので、これが
+  順が違うときは、代わりに `RESYNC` で閉じる（先にバッファが埋まれば、上のとおりに閉じる）。何も返らなかった読み取りからは欠番の有無が分からないので、これが
   成り立つのは返ってきた event についてである。
 
 `pump` はバッファ済みの event より先に queue された control event を取るので、`STOP` が満杯のバッファの後ろで待つ

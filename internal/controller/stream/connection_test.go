@@ -147,7 +147,8 @@ func metricPoints(t *testing.T, rec *testkit.MetricRecorder, name string) []stri
 	)
 	for line := range strings.Lines(rec.Render(t, "realtime.connections.duration_ms")) {
 		if !strings.HasPrefix(line, "  ") {
-			found = strings.Contains(line, " "+name+" ")
+			fields := strings.Fields(line)
+			found = len(fields) > 1 && fields[1] == name
 
 			continue
 		}
@@ -159,19 +160,28 @@ func metricPoints(t *testing.T, rec *testkit.MetricRecorder, name string) []stri
 	return points
 }
 
-// requireResync は、接続が RESYNC の指示を積んで閉じていることを確かめます。
-func requireResync(t *testing.T, conn *connection) {
+// requireClosed は、接続が既に閉じていることを確かめ、閉じた理由を返します。
+func requireClosed(t *testing.T, conn *connection) string {
 	t.Helper()
 
 	select {
 	case <-conn.quit:
+		return conn.reason
 	default:
 		t.Fatal("接続が閉じていない")
+
+		return ""
 	}
-	require.Equal(t, closeReasonResync, conn.reason)
+}
+
+// assertResync は、接続が RESYNC の指示を積んで閉じていることを確かめます。
+func assertResync(t *testing.T, conn *connection) {
+	t.Helper()
+
+	assert.Equal(t, closeReasonResync, requireClosed(t, conn))
 	got, ok := conn.takeControl()
 	require.True(t, ok)
-	require.Equal(t, gen.RESYNC, got.Action)
+	assert.Equal(t, gen.RESYNC, got.Action)
 }
 
 // bufferedSequences は、送出を待つ event の位置を、積まれた順に取り出します。
@@ -705,7 +715,7 @@ func Test_fetcher_drainPages(t *testing.T) {
 
 			f.drainPages(context.Background(), triggerCatchUp)
 
-			requireResync(t, conn)
+			assertResync(t, conn)
 			assert.Equal(t, []rt.Sequence{11}, bufferedSequences(conn))
 			assert.Equal(t, rt.Sequence(11), f.fetched)
 			assert.Equal(t, []string{`{trigger=STRING:"catchup"} value=1`}, metricPoints(t, rec, "realtime.replay.events"))
@@ -725,7 +735,7 @@ func Test_fetcher_drainPages(t *testing.T) {
 
 			f.drainPages(context.Background(), triggerCatchUp)
 
-			requireResync(t, conn)
+			assertResync(t, conn)
 			assert.Equal(t, []rt.Sequence{11, 12}, bufferedSequences(conn))
 			assert.Equal(t, rt.Sequence(12), f.fetched)
 			assert.Equal(t, []string{`{trigger=STRING:"catchup"} value=2`}, metricPoints(t, rec, "realtime.replay.events"))
@@ -743,7 +753,7 @@ func Test_fetcher_drainPages(t *testing.T) {
 
 			f.drainPages(context.Background(), triggerCatchUp)
 
-			requireResync(t, conn)
+			assertResync(t, conn)
 			assert.Equal(t, []rt.Sequence{11}, bufferedSequences(conn))
 			assert.Equal(t, rt.Sequence(11), f.fetched)
 			assert.Equal(t, []string{`{trigger=STRING:"catchup"} value=1`}, metricPoints(t, rec, "realtime.replay.events"))
@@ -761,7 +771,7 @@ func Test_fetcher_drainPages(t *testing.T) {
 
 			f.drainPages(context.Background(), triggerCatchUp)
 
-			requireResync(t, conn)
+			assertResync(t, conn)
 			assert.Equal(t, []rt.Sequence{11, 12}, bufferedSequences(conn))
 			assert.Equal(t, rt.Sequence(12), f.fetched)
 			assert.Equal(t, []string{`{trigger=STRING:"catchup"} value=2`}, metricPoints(t, rec, "realtime.replay.events"))
@@ -780,11 +790,31 @@ func Test_fetcher_drainPages(t *testing.T) {
 
 			f.drainPages(context.Background(), triggerCatchUp)
 
-			requireResync(t, conn)
+			assertResync(t, conn)
 			assert.Equal(t, rt.Sequence(11), f.fetched)
 		})
 
-		t.Run("欠番の手前で buffer が溢れたら、理由は slow_client になる", func(t *testing.T) {
+		t.Run("欠番の手前で buffer が溢れたら、入れた分だけを数えて slow_client で閉じ、続きを読まない", func(t *testing.T) {
+			t.Parallel()
+
+			conn := testConn()
+			f, replayer := testFetcher(t, conn, 10)
+			rec := testkit.NewMetricRecorder(t)
+			f.metrics = recordedMetrics(t, rec)
+			for range connectionBuffer - 1 {
+				conn.events <- testEvent(1)
+			}
+			replayer.EXPECT().ReadPage(gomock.Any(), gomock.Any(), rt.Sequence(10)).
+				Return([]rt.DeliveryEvent{testEvent(11), testEvent(12), testEvent(14)}, true, nil)
+
+			f.drainPages(context.Background(), triggerCatchUp)
+
+			assert.Equal(t, closeReasonSlowClient, requireClosed(t, conn))
+			assert.Equal(t, rt.Sequence(11), f.fetched)
+			assert.Equal(t, []string{`{trigger=STRING:"catchup"} value=1`}, metricPoints(t, rec, "realtime.replay.events"))
+		})
+
+		t.Run("続きがあるページで buffer が溢れたら、次のページを読まない", func(t *testing.T) {
 			t.Parallel()
 
 			conn := testConn()
@@ -793,12 +823,11 @@ func Test_fetcher_drainPages(t *testing.T) {
 				conn.events <- testEvent(1)
 			}
 			replayer.EXPECT().ReadPage(gomock.Any(), gomock.Any(), rt.Sequence(10)).
-				Return([]rt.DeliveryEvent{testEvent(11), testEvent(12), testEvent(14)}, false, nil)
+				Return([]rt.DeliveryEvent{testEvent(11), testEvent(12)}, true, nil)
 
 			f.drainPages(context.Background(), triggerCatchUp)
 
-			<-conn.quit
-			assert.Equal(t, closeReasonSlowClient, conn.reason)
+			assert.Equal(t, closeReasonSlowClient, requireClosed(t, conn))
 			assert.Equal(t, rt.Sequence(11), f.fetched)
 		})
 	})

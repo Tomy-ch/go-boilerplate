@@ -73,14 +73,9 @@ func recordedRegistry(t *testing.T) (*Registry, *testkit.MetricRecorder) {
 func callStream(t *testing.T, reg *Registry) (*httptest.ResponseRecorder, error) {
 	t.Helper()
 
-	return callStreamWith(context.Background(), reg, testRequest)
-}
-
-// callStreamWith は、要求の context と内容を指定して Stream を直接呼びます。
-func callStreamWith(ctx context.Context, reg *Registry, in StreamRequest) (*httptest.ResponseRecorder, error) {
 	rec := httptest.NewRecorder()
 
-	return rec, reg.Stream(testEchoContext(ctx, rec), in)
+	return rec, reg.Stream(testEchoContext(context.Background(), rec), testRequest)
 }
 
 // testEchoContext は、stream への要求 1 件の echo.Context を作ります。
@@ -88,12 +83,24 @@ func testEchoContext(ctx context.Context, rec *httptest.ResponseRecorder) *echo.
 	return echo.New().NewContext(httptest.NewRequestWithContext(ctx, http.MethodGet, "/v1/streams/stream-1", nil), rec)
 }
 
-// requireOneFreeSlot は、replay の枠がちょうど 1 本空いていることを確かめます。
-func requireOneFreeSlot(t *testing.T, reg *Registry) {
+// assertRefusedBeforeCommit は、レスポンスを確定せず、接続を索引に残していないことを確かめます。
+func assertRefusedBeforeCommit(t *testing.T, reg *Registry, rec *testkit.MetricRecorder, res *httptest.ResponseRecorder) {
+	t.Helper()
+
+	assert.False(t, res.Flushed, "レスポンスを確定していないこと")
+	assert.Empty(t, metricPoints(t, rec, "realtime.connections.accepted"))
+	assert.Equal(t, []string{"{} value=0"}, metricPoints(t, rec, "realtime.connections.active"))
+	assert.Empty(t, reg.conns)
+	assert.Empty(t, reg.byStream)
+	assert.Empty(t, reg.bySubject)
+}
+
+// assertOneFreeSlot は、replay の枠がちょうど 1 本空いていることを確かめます。
+func assertOneFreeSlot(t *testing.T, reg *Registry) {
 	t.Helper()
 
 	require.True(t, reg.sem.TryAcquire(1), "枠が返っていること")
-	require.False(t, reg.sem.TryAcquire(1), "枠を二重に返していないこと")
+	assert.False(t, reg.sem.TryAcquire(1), "枠を二重に返していないこと")
 }
 
 // serveStream は、Stream を実 network 上で駆動し、client 側の読み手を返します。
@@ -237,6 +244,7 @@ func TestRegistry_Stream(t *testing.T) {
 				assert.Equal(t, []string{"{} value=1"}, metricPoints(t, rec, "realtime.replay.admission_timeouts"))
 				assert.Equal(t, []string{`{reason=STRING:"admission"} value=1`}, metricPoints(t, rec, "realtime.connections.rejected"))
 				assert.Equal(t, []string{`{reason=STRING:"admission"} value=1`}, metricPoints(t, rec, "realtime.connections.closed"))
+				assertRefusedBeforeCommit(t, reg, rec, res)
 			})
 		})
 
@@ -254,18 +262,18 @@ func TestRegistry_Stream(t *testing.T) {
 					cancel()
 				}()
 
-				res, err := callStreamWith(ctx, reg, testRequest)
+				res := httptest.NewRecorder()
+				err := reg.Stream(testEchoContext(ctx, res), testRequest)
 
 				require.ErrorIs(t, err, apperror.ErrCanceled)
 				assert.Zero(t, time.Since(startedAt), "枠を待ち続けないこと")
-				assert.Equal(t, "", res.Header().Get("Retry-After"))
+				assert.Empty(t, res.Header().Get("Retry-After"))
 				assert.Empty(t, metricPoints(t, rec, "realtime.replay.admission_timeouts"))
 				assert.Empty(t, metricPoints(t, rec, "realtime.connections.rejected"))
 				assert.Equal(t, []string{`{reason=STRING:"canceled"} value=1`}, metricPoints(t, rec, "realtime.connections.closed"))
-				assert.Empty(t, metricPoints(t, rec, "realtime.connections.accepted"))
-				assert.Empty(t, reg.conns)
+				assertRefusedBeforeCommit(t, reg, rec, res)
 				reg.sem.Release(1)
-				requireOneFreeSlot(t, reg)
+				assertOneFreeSlot(t, reg)
 			})
 		})
 
@@ -283,7 +291,8 @@ func TestRegistry_Stream(t *testing.T) {
 					_ = reg.Drain(ctx)
 				}()
 
-				res, err := callStreamWith(ctx, reg, testRequest)
+				res := httptest.NewRecorder()
+				err := reg.Stream(testEchoContext(ctx, res), testRequest)
 
 				require.ErrorIs(t, err, ErrDraining)
 				assert.Zero(t, time.Since(startedAt), "枠を待ち続けないこと")
@@ -291,10 +300,9 @@ func TestRegistry_Stream(t *testing.T) {
 				assert.Empty(t, metricPoints(t, rec, "realtime.replay.admission_timeouts"))
 				assert.Equal(t, []string{`{reason=STRING:"draining"} value=1`}, metricPoints(t, rec, "realtime.connections.rejected"))
 				assert.Equal(t, []string{`{reason=STRING:"draining"} value=1`}, metricPoints(t, rec, "realtime.connections.closed"))
-				assert.Empty(t, metricPoints(t, rec, "realtime.connections.accepted"))
-				assert.Empty(t, reg.conns)
+				assertRefusedBeforeCommit(t, reg, rec, res)
 				reg.sem.Release(1)
-				requireOneFreeSlot(t, reg)
+				assertOneFreeSlot(t, reg)
 			})
 		})
 
@@ -312,18 +320,18 @@ func TestRegistry_Stream(t *testing.T) {
 					reg.Revoke(ctx, "subject-1", "stream-1")
 				}()
 
-				res, err := callStreamWith(ctx, reg, testRequest)
+				res := httptest.NewRecorder()
+				err := reg.Stream(testEchoContext(ctx, res), testRequest)
 
 				require.ErrorIs(t, err, ucrealtime.ErrTicketInvalid)
 				assert.Zero(t, time.Since(startedAt), "枠を待ち続けないこと")
-				assert.Equal(t, "", res.Header().Get("Retry-After"))
+				assert.Empty(t, res.Header().Get("Retry-After"))
 				assert.Empty(t, metricPoints(t, rec, "realtime.replay.admission_timeouts"))
 				assert.Empty(t, metricPoints(t, rec, "realtime.connections.rejected"))
 				assert.Equal(t, []string{`{reason=STRING:"revoked"} value=1`}, metricPoints(t, rec, "realtime.connections.closed"))
-				assert.Empty(t, metricPoints(t, rec, "realtime.connections.accepted"))
-				assert.Empty(t, reg.conns)
+				assertRefusedBeforeCommit(t, reg, rec, res)
 				reg.sem.Release(1)
-				requireOneFreeSlot(t, reg)
+				assertOneFreeSlot(t, reg)
 			})
 		})
 
@@ -337,12 +345,36 @@ func TestRegistry_Stream(t *testing.T) {
 
 				return nil
 			}
+			res := httptest.NewRecorder()
 
-			_, err := callStreamWith(context.Background(), reg, in)
+			err := reg.Stream(testEchoContext(context.Background(), res), in)
 
 			require.ErrorIs(t, err, ucrealtime.ErrTicketInvalid)
-			assert.Empty(t, metricPoints(t, rec, "realtime.connections.accepted"))
-			requireOneFreeSlot(t, reg)
+			assertRefusedBeforeCommit(t, reg, rec, res)
+			assertOneFreeSlot(t, reg)
+		})
+
+		t.Run("再検証の間に停止に入ったら、枠が空いていても確定しない", func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				reg, rec := recordedRegistry(t)
+				in := testRequest
+				in.Revalidate = func(ctx context.Context) error {
+					go func() { _ = reg.Drain(ctx) }()
+					synctest.Wait()
+
+					return nil
+				}
+				res := httptest.NewRecorder()
+
+				err := reg.Stream(testEchoContext(context.Background(), res), in)
+
+				require.ErrorIs(t, err, ErrDraining)
+				assert.Equal(t, "5", res.Header().Get("Retry-After"))
+				assertRefusedBeforeCommit(t, reg, rec, res)
+				assertOneFreeSlot(t, reg)
+			})
 		})
 
 		t.Run("登録の直後に ticket が無効なら確定前に断る", func(t *testing.T) {
@@ -801,10 +833,10 @@ func TestRegistry_admit(t *testing.T) {
 				reg, _, _ := testRegistry(t, Settings{ReplayConcurrency: 1})
 				require.True(t, reg.sem.TryAcquire(1))
 
-				err := reg.admit(context.Background(), testConn())
+				conn := testConn()
 
-				require.ErrorIs(t, err, ErrReplayAdmission)
-				require.NotErrorIs(t, err, apperror.ErrCanceled)
+				require.ErrorIs(t, reg.admit(context.Background(), conn), ErrReplayAdmission)
+				assert.Equal(t, rejectReasonAdmission, requireClosed(t, conn))
 			})
 		})
 
@@ -817,10 +849,10 @@ func TestRegistry_admit(t *testing.T) {
 				ctx, cancel := context.WithTimeout(context.Background(), admissionWait/2)
 				defer cancel()
 
-				err := reg.admit(ctx, testConn())
+				conn := testConn()
 
-				require.ErrorIs(t, err, apperror.ErrCanceled)
-				require.NotErrorIs(t, err, ErrReplayAdmission)
+				require.ErrorIs(t, reg.admit(ctx, conn), apperror.ErrCanceled)
+				assert.Equal(t, closeReasonCanceled, requireClosed(t, conn))
 			})
 		})
 
@@ -828,14 +860,11 @@ func TestRegistry_admit(t *testing.T) {
 			t.Parallel()
 
 			reg, _, _ := testRegistry(t, Settings{ReplayConcurrency: 1})
-			ctx, cancel := context.WithCancel(context.Background())
-			cancel()
+			ctx, cancel := context.WithCancelCause(context.Background())
+			cancel(xerrors.New("独自の理由"))
 
-			err := reg.admit(ctx, testConn())
-
-			require.ErrorIs(t, err, apperror.ErrCanceled)
-			require.NotErrorIs(t, err, ErrReplayAdmission)
-			requireOneFreeSlot(t, reg)
+			require.ErrorIs(t, reg.admit(ctx, testConn()), apperror.ErrCanceled)
+			assertOneFreeSlot(t, reg)
 		})
 
 		t.Run("接続が既に閉じていれば、枠が空いていても確保したままにしない", func(t *testing.T) {
@@ -846,7 +875,41 @@ func TestRegistry_admit(t *testing.T) {
 			conn.close(closeReasonDraining)
 
 			require.ErrorIs(t, reg.admit(context.Background(), conn), ErrDraining)
-			requireOneFreeSlot(t, reg)
+			assertOneFreeSlot(t, reg)
+		})
+	})
+}
+
+func TestRegistry_confirmSlot(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("接続が開いていれば枠を持ったままにする", func(t *testing.T) {
+			t.Parallel()
+
+			reg, _, _ := testRegistry(t, Settings{ReplayConcurrency: 1})
+			require.True(t, reg.sem.TryAcquire(1))
+
+			require.NoError(t, reg.confirmSlot(testConn()))
+			assert.False(t, reg.sem.TryAcquire(1))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("接続が閉じていれば枠を返して断る", func(t *testing.T) {
+			t.Parallel()
+
+			reg, _, _ := testRegistry(t, Settings{ReplayConcurrency: 1})
+			require.True(t, reg.sem.TryAcquire(1))
+			conn := testConn()
+			conn.close(closeReasonRevoked)
+
+			require.ErrorIs(t, reg.confirmSlot(conn), ucrealtime.ErrTicketInvalid)
+			assertOneFreeSlot(t, reg)
 		})
 	})
 }
@@ -857,30 +920,27 @@ func TestRegistry_refuseAdmission(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("時間切れなら、枠を待ち切れなかった拒否として閉じて数える", func(t *testing.T) {
+		t.Run("時間切れなら、枠を待ち切れなかった拒否として数える", func(t *testing.T) {
 			t.Parallel()
 
 			reg, rec := recordedRegistry(t)
-			conn, c := testConn(), testEchoContext(context.Background(), httptest.NewRecorder())
+			c := testEchoContext(context.Background(), httptest.NewRecorder())
 
-			reg.refuseAdmission(context.Background(), c, conn, ErrReplayAdmission)
+			reg.refuseAdmission(context.Background(), c, ErrReplayAdmission)
 
-			<-conn.quit
-			assert.Equal(t, rejectReasonAdmission, conn.reason)
 			assert.Equal(t, []string{"{} value=1"}, metricPoints(t, rec, "realtime.replay.admission_timeouts"))
 			assert.Equal(t, []string{`{reason=STRING:"admission"} value=1`}, metricPoints(t, rec, "realtime.connections.rejected"))
 			assert.Equal(t, "5", c.Response().Header().Get("Retry-After"))
 		})
 
-		t.Run("要求の終わりなら、閉じる理由も計測も Retry-After も付けない", func(t *testing.T) {
+		t.Run("要求の終わりなら、計測も Retry-After も付けない", func(t *testing.T) {
 			t.Parallel()
 
 			reg, rec := recordedRegistry(t)
-			conn, c := testConn(), testEchoContext(context.Background(), httptest.NewRecorder())
+			c := testEchoContext(context.Background(), httptest.NewRecorder())
 
-			reg.refuseAdmission(context.Background(), c, conn, apperror.ErrCanceled)
+			reg.refuseAdmission(context.Background(), c, apperror.ErrCanceled)
 
-			assert.Empty(t, conn.reason)
 			assert.Empty(t, metricPoints(t, rec, "realtime.replay.admission_timeouts"))
 			assert.Empty(t, metricPoints(t, rec, "realtime.connections.rejected"))
 			assert.Empty(t, c.Response().Header().Get("Retry-After"))
@@ -893,6 +953,15 @@ func Test_closedBeforeCommit(t *testing.T) {
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("枠待ちの時間切れで閉じた接続は ErrReplayAdmission になる", func(t *testing.T) {
+			t.Parallel()
+
+			conn := testConn()
+			conn.close(rejectReasonAdmission)
+
+			require.ErrorIs(t, closedBeforeCommit(conn), ErrReplayAdmission)
+		})
 
 		t.Run("停止で閉じた接続は ErrDraining になる", func(t *testing.T) {
 			t.Parallel()
@@ -919,35 +988,6 @@ func Test_closedBeforeCommit(t *testing.T) {
 			conn.close(closeReasonCanceled)
 
 			require.ErrorIs(t, closedBeforeCommit(conn), apperror.ErrCanceled)
-		})
-	})
-}
-
-func Test_admissionFailure(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("取り消しは ErrCanceled になる", func(t *testing.T) {
-			t.Parallel()
-
-			require.ErrorIs(t, admissionFailure(context.Canceled), apperror.ErrCanceled)
-		})
-
-		t.Run("要求の期限切れは ErrCanceled になる", func(t *testing.T) {
-			t.Parallel()
-
-			require.ErrorIs(t, admissionFailure(context.DeadlineExceeded), apperror.ErrCanceled)
-		})
-
-		t.Run("枠待ちの時間切れはそのまま返す", func(t *testing.T) {
-			t.Parallel()
-
-			err := admissionFailure(ErrReplayAdmission)
-
-			require.ErrorIs(t, err, ErrReplayAdmission)
-			require.NotErrorIs(t, err, apperror.ErrCanceled)
 		})
 	})
 }

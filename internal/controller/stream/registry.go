@@ -112,7 +112,7 @@ func (r *Registry) Stream(c *echo.Context, req StreamRequest) error {
 
 	// 初回 replay の枠は確定より前に取ります（README「Runtime」）。
 	if err := r.admit(ctx, conn); err != nil {
-		r.refuseAdmission(ctx, c, conn, err)
+		r.refuseAdmission(ctx, c, err)
 
 		return err
 	}
@@ -329,45 +329,47 @@ func (r *Registry) unregister(ctx context.Context, conn *connection) {
 }
 
 // admit は、初回 replay の枠を有界時間だけ待って確保します。
-// 確保できなければ、待ちが終わった原因を返します。時間切れだけが ErrReplayAdmission です。
+// 確保できなければ接続を閉じ、最初に閉じた理由に対応するエラーを返します。
 func (r *Registry) admit(ctx context.Context, conn *connection) error {
-	openCtx, cancel := context.WithCancelCause(ctx)
-	defer cancel(nil)
-
-	waitCtx, stop := context.WithTimeoutCause(openCtx, admissionWait, ErrReplayAdmission)
-	defer stop()
+	waitCtx, cancel := context.WithTimeout(ctx, admissionWait)
+	defer cancel()
 
 	go func() {
 		select {
 		case <-conn.quit:
-			cancel(closedBeforeCommit(conn))
-		case <-openCtx.Done():
+			cancel()
+		case <-waitCtx.Done():
 		}
 	}()
 
 	if err := r.sem.Acquire(waitCtx, 1); err != nil {
-		return admissionFailure(context.Cause(waitCtx))
+		reason := rejectReasonAdmission
+		if ctx.Err() != nil {
+			reason = closeReasonCanceled
+		}
+		conn.close(reason)
+
+		return closedBeforeCommit(conn)
 	}
 
-	// Acquire は、終わりが waitCtx へ伝わる前に枠を渡すことがあります。
+	return r.confirmSlot(conn)
+}
+
+// confirmSlot は、枠を確保した後に接続が閉じていないかを確かめます。閉じていれば枠を返して断ります。
+func (r *Registry) confirmSlot(conn *connection) error {
 	select {
 	case <-conn.quit:
 		r.sem.Release(1)
 
 		return closedBeforeCommit(conn)
-	case <-ctx.Done():
-		r.sem.Release(1)
-
-		return admissionFailure(ctx.Err())
 	default:
 		return nil
 	}
 }
 
-func (r *Registry) refuseAdmission(ctx context.Context, c *echo.Context, conn *connection, err error) {
+func (r *Registry) refuseAdmission(ctx context.Context, c *echo.Context, err error) {
 	timedOut := xerrors.Is(err, ErrReplayAdmission)
 	if timedOut {
-		conn.close(rejectReasonAdmission)
 		r.metrics.ReplayAdmissionTimedOut(ctx)
 	}
 
@@ -391,24 +393,18 @@ func (r *Registry) startDraining() []*connection {
 	return conns
 }
 
-// closedBeforeCommit は、確定前に閉じられた接続を断るエラーを返します。conn.quit が閉じた後に呼びます。
+// closedBeforeCommit は、確定前に閉じた接続を断るエラーを返します。conn が閉じた後に呼びます。
 func closedBeforeCommit(conn *connection) error {
 	switch conn.reason {
+	case rejectReasonAdmission:
+		return ErrReplayAdmission
 	case closeReasonDraining:
 		return ErrDraining
 	case closeReasonRevoked:
 		return ucrealtime.ErrTicketInvalid
 	default:
-		return xerrors.Wrap(apperror.ErrCanceled, "stream connection closed before commit")
+		return xerrors.Wrap(apperror.ErrCanceled, "stream connection ended before commit")
 	}
-}
-
-func admissionFailure(cause error) error {
-	if xerrors.Is(cause, context.Canceled) || xerrors.Is(cause, context.DeadlineExceeded) {
-		return xerrors.Wrap(apperror.ErrCanceled, "request ended while waiting for initial replay admission: "+cause.Error())
-	}
-
-	return cause
 }
 
 // values は、索引の 1 区画を slice にします。

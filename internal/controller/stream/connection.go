@@ -91,7 +91,7 @@ type connection struct {
 	done chan struct{}
 
 	quitOnce sync.Once
-	// reason は、最初に close を呼んだ側が記録した理由です。quitOnce の完了後にだけ読みます。
+	// reason は、最初に close を呼んだ側が記録した理由です。close が戻るか quit が閉じた後にだけ読みます。
 	reason string
 }
 
@@ -328,10 +328,10 @@ func (f *fetcher) drainPages(ctx context.Context, trigger string) {
 }
 
 // push は、読んだ event を送出 buffer へ入れ、入れられた件数を返します。
-// 満杯なら event を捨てずに RETRY_LATER を試みて接続を閉じます（README「Runtime」）。閉じた接続へは入れません。
+// 満杯なら event を捨てずに RETRY_LATER を試みて接続を閉じます（README「Runtime」）。既に閉じていれば入れません。
 func (f *fetcher) push(events []rt.DeliveryEvent) int {
 	for i, e := range events {
-		// 次の select に混ぜると、閉じた接続の空いた buffer へ入れることがあります。
+		// 次の select に混ぜると、既に閉じた接続でも、空いた buffer へ入れることがあります。
 		select {
 		case <-f.conn.quit:
 			return i
