@@ -440,5 +440,6 @@ DB span / metric は `NewPgxTracer`（`otelpgx`）が追加で送出し、Go **�
 - **メトリクスは manual reader 経由** — `sdkmetric.NewManualReader` を持つ `sdkmetric.NewMeterProvider` を組み、対象を駆動してから collect し、`metricdata` に対して instrument 名・データポイントの値・属性集合を検証する。記録がエラーにならなかったことしか見ないと、instrument 名やラベルの誤りが検知されない。それこそがダッシュボードを壊す失敗である。
 - **スパンは syncer 付き tracer provider 経由** — インメモリのレコーダに対し `sdktrace.WithSyncer` を付けた `sdktrace.NewTracerProvider` を組み、得られた `sdktrace.ReadOnlySpan` のスパン名・属性・親子関係を検証する。
 - **属性のカーディナリティは契約の一部** — 設計上ラベル集合を有界にしている箇所では、非有界な入力（生のパス、ID）が属性へ到達しないことを検証する。カーディナリティの退行はローカルでは不可視で、本番では高くつく。
+- **計装を*呼ぶ*場所の検証は、`metrics/` ではなく呼び出し側のテスト** — `metrics/` が持つのは、instrument が存在し、正しい名前で、正しい属性集合を持つこと。ある呼び出し箇所が、正しい時点で、正しいラベルで記録し、黙っているべき経路では記録しないことは、その呼び出しを持つ層の契約である。integration テストへ回さず、`metrics/` の `NewObservedRealtimeMetrics` / `NewObservedHTTPClientMetrics` を使ってその層で検証する。integration テストは合計しか観測しないため、呼び忘れと、誤ったラベルでの呼び出しを区別できない。
 
 残りは隣接する 2 節が管轄しており、ここへ再掲しないこと。他層へ提供する補助は [テストサポート](#テストサポート)、承認済みの未カバー分岐と追加時の承認ルールは [テストカバレッジ例外（超法規的措置）](#テストカバレッジ例外超法規的措置) にある。

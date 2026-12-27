@@ -150,6 +150,12 @@ func Test_guardedDialControl(t *testing.T) {
 			require.ErrorIs(t, guardedDialControl(deny, "tcp", "169.254.169.254:80", nil), errSSRFBlockedAddress)
 		})
 
+		t.Run("リンクローカルのマルチキャストはフラグに関わらず拒否する", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, guardedDialControl(allow, "tcp", "224.0.0.251:80", nil), errSSRFBlockedAddress)
+			require.ErrorIs(t, guardedDialControl(deny, "tcp", "[ff02::1]:80", nil), errSSRFBlockedAddress)
+		})
+
 		t.Run("NAT64 Well-Known Prefixに埋め込んだ内部宛てIPは埋め込みIPv4で判定して拒否する", func(t *testing.T) {
 			t.Parallel()
 			// 埋め込み IPv4 を剥がす正規化が退行すると IPv4 ガードを迂回できる。
@@ -214,7 +220,6 @@ func Test_newGuardedBaseTransport(t *testing.T) {
 			assert.Nil(t, tr.Proxy)
 		})
 
-		//nolint:paralleltest // t.Setenv 使用のため並列化不可
 		t.Run("proxy 設定下でも dial 先が宛先IPでガードが効く", func(t *testing.T) {
 			t.Setenv("HTTP_PROXY", "http://10.0.0.1:3128")
 			t.Setenv("HTTPS_PROXY", "http://10.0.0.1:3128")
@@ -235,7 +240,7 @@ func Test_newGuardedBaseTransport(t *testing.T) {
 			require.NoError(t, err)
 
 			_, err = client.Do(req)
-			require.Error(t, err) // dial control が止めるためエラーになる
+			require.ErrorIs(t, err, errTestRoundTrip)
 
 			// e2e アサート: dial 先が proxy(10.0.0.1) ではなく宛先(93.184.216.34) であること。ただし net/http の
 			// proxy 判定は httpproxy 環境変数を一度だけキャッシュするため、他テストの環境変数読取り順序に依存しうる。

@@ -72,7 +72,7 @@ func newGuardedBaseTransport(control dialControl) *http.Transport {
 }
 
 // guardedDialControl は、名前解決後の実接続先 IP を検査する SSRF ガードです（DNS rebinding も防ぎます）。
-// パース不能なアドレスは fail-close で拒否し（zone 付き IPv6 リテラルによる link-local 判定回避を塞ぐ）、
+// パース不能なアドレスは fail-close で拒否し、zone 付き IPv6 リテラルは zone を落として判定し、
 // link-local / unspecified / bogon予約帯は常に拒否、loopback / private / CGNAT は ctx フラグで許可されない限り拒否します。
 func guardedDialControl(ctx context.Context, _, address string, _ syscall.RawConn) error {
 	host, _, err := net.SplitHostPort(address)

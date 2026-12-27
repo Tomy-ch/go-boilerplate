@@ -86,10 +86,6 @@ func Test_conditionalPropagator_Inject(t *testing.T) {
 			prop.Inject(ctx, carrier)
 			assert.NotEmpty(t, carrier.Get("traceparent"))
 		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
 
 		t.Run("伝搬無効フラグでは外部へ注入しない", func(t *testing.T) {
 			t.Parallel()

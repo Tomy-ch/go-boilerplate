@@ -239,6 +239,7 @@ func TestOutboundHTTPClientOutput(t *testing.T) {
 func TestOutboundHTTPClientMetrics(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Run("計装のライブラリ自身のメトリクスを global の MeterProvider へ出さない", func(t *testing.T) {
+			// global の MeterProvider を差し替えるため、並列にしない。
 			t.Setenv("OTEL_TRACES_SAMPLER", "always_on")
 			testkit.PreserveGlobalProviders(t)
 			metrics := testkit.NewMetricRecorder(t)

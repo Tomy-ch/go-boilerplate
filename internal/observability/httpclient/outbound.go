@@ -8,7 +8,7 @@ import (
 	"go.opentelemetry.io/otel/trace/noop"
 )
 
-// maxOutboundRedirects は、追従を許す最大リダイレクト回数です。
+// maxOutboundRedirects は、追従を止める送信済みリクエストの数（最初の 1 回を含む）です。
 const maxOutboundRedirects = 10
 
 // OutboundHTTPClient は、SSRF ガード付き transport を持つ外部 SDK 向けの HTTP クライアントです。

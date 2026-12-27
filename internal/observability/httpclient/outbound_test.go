@@ -29,7 +29,7 @@ func TestNewOutboundHTTPClient(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("ガード付き transport を持つクライアントを返す", func(t *testing.T) {
+		t.Run("接続先の方針を積む transport を持つクライアントを返す", func(t *testing.T) {
 			t.Parallel()
 
 			got := NewOutboundHTTPClient(NewHTTPClientTransport(noop.NewTracerProvider(), observability.NewTextMapPropagator()), true)
@@ -57,7 +57,7 @@ func TestNewDisabledOutboundHTTPClient(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("計装なしでもガード付き transport を持つ", func(t *testing.T) {
+		t.Run("計装なしでも接続先の方針を積む transport を持つ", func(t *testing.T) {
 			t.Parallel()
 
 			got := NewDisabledOutboundHTTPClient(true)
@@ -95,7 +95,7 @@ func TestNewDisabledOutboundHTTPClient(t *testing.T) {
 			require.NoError(t, err)
 			_, err = NewDisabledOutboundHTTPClient(false).Do(req)
 
-			require.Error(t, err)
+			require.ErrorIs(t, err, errSSRFPrivateAddress)
 		})
 	})
 }
@@ -177,7 +177,7 @@ func Test_limitedRedirectForOutbound(t *testing.T) {
 			}
 		})
 
-		t.Run("9 回たどった後の 307 は追従し、10 回たどった後は止める", func(t *testing.T) {
+		t.Run("9 回目の 307 は追従し、10 回目は止める", func(t *testing.T) {
 			t.Parallel()
 
 			req, via := redirectTo(t, http.StatusTemporaryRedirect, 9)

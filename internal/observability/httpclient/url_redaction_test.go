@@ -307,6 +307,10 @@ func TestHTTPClientQueryRedactionKeepsRequest(t *testing.T) {
 			assert.NotContains(t, urlFull, "sess")
 			assert.Equal(t, srv.URL+"/search", urlFull)
 		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
 
 		t.Run("接続失敗時もエラーspanにクエリが乗らない", func(t *testing.T) {
 			t.Parallel()

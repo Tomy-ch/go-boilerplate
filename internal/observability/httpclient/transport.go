@@ -30,9 +30,9 @@ func NewHTTPClientTransport(tp trace.TracerProvider, propagator propagation.Text
 // otelhttp は span の url.full を req.URL.String() から算出しクエリ・フラグメント込みで記録するため、otelhttp へ
 // 渡す前にこれらを退避・除去し、実送信直前に復元することで span からのみ落とします（実リクエストは無改変）。
 //
-// 不変条件: otelhttp の base には URL をエラーメッセージへ整形しない素の RoundTripper（*http.Transport）を渡します。
-// エラー時 otelhttp は span へ err.Error() を記録するため、base が *url.Error（URL 込み）を返す層（例: http.Client
-// でのラップ）だと復元後のクエリがエラー span へ漏れます。この境界を跨ぐ RoundTripper を挟む改修は避けてください。
+// 不変条件: otelhttp より内側の層は、URL をエラーメッセージへ整形しないものに限ります。
+// エラー時 otelhttp は span へ err.Error() を記録するため、内側に *url.Error（URL 込み）を返す層（例: http.Client
+// でのラップ）があると、復元後のクエリがエラー span へ漏れます。その層を挟む改修は避けてください。
 func newHTTPClientTransport(
 	tp trace.TracerProvider, propagator propagation.TextMapPropagator, control dialControl,
 ) *HTTPClientTransport {

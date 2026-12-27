@@ -61,7 +61,7 @@ func TestNewGuardedHTTPClientTransport(t *testing.T) {
 			require.NoError(t, err)
 			_, err = (&http.Client{Transport: transport.RoundTripper()}).Do(req)
 
-			require.Error(t, err)
+			require.ErrorIs(t, err, errSSRFPrivateAddress)
 		})
 	})
 }
