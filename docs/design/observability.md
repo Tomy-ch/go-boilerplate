@@ -19,7 +19,7 @@ Responsibility split (who owns what):
 | --- | --- | --- | --- |
 | **providers** (`TracerProvider` / `MeterProvider` / `LoggerProvider`) | observability | build the SDK pipeline per signal, gated on config | export destination policy, vendor knobs |
 | **`TracerFactory` / `LayerTracer`** | observability | per-layer span namespaces + span-event structured logging | business logic |
-| **meter instruments** (`OutboxMetrics` / `WorkerMetrics` / `IdempotencyMetrics` / `HTTPClientMetrics`) | observability | own a meter, expose typed record methods | when/what to record (the owning subsystem decides) |
+| **meter instruments** (`OutboxMetrics` / `WorkerMetrics` / `IdempotencyMetrics` / `HTTPClientMetrics`) | observability/metrics | own a meter, expose typed record methods | when/what to record (the owning subsystem decides) |
 | **Prometheus collectors** (`buildinfo` / `queue`) | observability | expose process/broker state on the scrape endpoint | push over OTLP |
 | **application code** (handlers / usecases / repositories) | controller / usecase / infra | `Start` a span, `record` a metric at the right moment | provider construction, exporter selection |
 | **DI wiring** (`ObservabilityModule` + shutdown hook) | di | provide the providers, register `Shutdown` | business logic |
@@ -198,7 +198,7 @@ flowchart LR
 | # | Required implementation | Location (recommended) | Reference |
 | --- | --- | --- | --- |
 | ① | wrap new work in a span | handler / usecase / repository | existing `LayerTracer.Start` call sites; `RunWithSpan` for arbitrary code |
-| ② | a new metric | a meter-owning struct like `WorkerMetrics`, `fx.Provide`d in `ObservabilityModule`, recorded from the owning subsystem | `outbox_metrics.go` / `worker_metrics.go` |
+| ② | a new metric | a meter-owning struct like `WorkerMetrics`, `fx.Provide`d in the DI module of the process that records it, recorded from the owning subsystem | `metrics/outbox_metrics.go` / `metrics/worker_metrics.go` |
 | ③ | a new pull metric | `prometheus.Collector` + a `Register` invoke | `metrics/buildinfo` / `metrics/queue` |
 | ④ | turn export on for the environment | `OBS_TRACES/METRICS/LOGS_EXPORTER=otlp` + `ENDPOINT_OTLP` (+ `OBS_OTLP_PROTOCOL`) | `env/.env.*`, `env/README.md` |
 | ⑤ | keep secrets/PII out of spans & labels | everywhere instrumentation touches user input | `OBS_MASKED_DB_QUERY_ARGS`, the `IdempotencyMetrics` label allowlist, `otelpgx` connection-detail suppression |

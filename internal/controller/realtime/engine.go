@@ -6,6 +6,7 @@ import (
 
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
+	otelmetrics "go-boilerplate/internal/observability/metrics"
 	"go-boilerplate/internal/usecase/boundary/clock"
 	rt "go-boilerplate/internal/usecase/boundary/realtime"
 	"go-boilerplate/pkg/xerrors"
@@ -38,7 +39,7 @@ type Engine struct {
 	sleeper     clock.Sleeper
 	logging     logging.Logger
 	tracer      observability.LayerTracer
-	metrics     *observability.RealtimeMetrics
+	metrics     *otelmetrics.RealtimeMetrics
 	set         Settings
 }
 
@@ -52,7 +53,7 @@ type EngineDeps struct {
 	Sleeper     clock.Sleeper
 	Logging     logging.Logger
 	Tracer      observability.TracerFactory
-	Metrics     *observability.RealtimeMetrics
+	Metrics     *otelmetrics.RealtimeMetrics
 }
 
 // NewEngine は、consumer engine を生成します。
@@ -125,13 +126,13 @@ func (e *Engine) repairIfGone(ctx context.Context, log logging.Logger, cause err
 		}
 
 		log.Error(ctx, "failed to reprovision the realtime receiving end", logging.Error(logging.ErrorKey, err))
-		e.metrics.RecoveryExecuted(ctx, observability.RealtimeResultError)
+		e.metrics.RecoveryExecuted(ctx, otelmetrics.RealtimeResultError)
 
 		return
 	}
 
 	log.Info(ctx, "reprovisioned the realtime receiving end")
-	e.metrics.RecoveryExecuted(ctx, observability.RealtimeResultOK)
+	e.metrics.RecoveryExecuted(ctx, otelmetrics.RealtimeResultOK)
 }
 
 // dispatch は、1 回の受信分を種別ごとに sink へ渡し、渡し終えた通知を削除します。

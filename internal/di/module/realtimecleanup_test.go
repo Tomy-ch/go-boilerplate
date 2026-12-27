@@ -12,6 +12,7 @@ import (
 	"go-boilerplate/internal/di/shutdowner"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
+	otelmetrics "go-boilerplate/internal/observability/metrics"
 	"go-boilerplate/internal/usecase/boundary/job"
 )
 
@@ -33,7 +34,7 @@ func realtimeCleanupRunDeps(t *testing.T) fx.Option {
 		fx.Provide(func() logging.Logger { return logging.NewTestLogger(t) }),
 		fx.Provide(func() observability.TracerFactory { return observability.NewNoopTracerFactory(t) }),
 		fx.Provide(func() *observability.OutboundHTTPClient { return observability.NewDisabledOutboundHTTPClient(true) }),
-		fx.Replace(observability.NewNoopRealtimeMetrics(t)),
+		fx.Replace(otelmetrics.NewNoopRealtimeMetrics(t)),
 	)
 }
 

@@ -1,4 +1,4 @@
-package observability
+package metrics
 
 import (
 	"go.opentelemetry.io/otel/metric"

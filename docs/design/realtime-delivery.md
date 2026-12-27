@@ -230,7 +230,7 @@ Metrics are feature-neutral (named `realtime.*`, which the Prometheus exporter r
 
 A close is one metric carrying `reason`, not one metric per way of closing — a slow client and an ordinary EOF are the same series read through that label. The same holds for `result` and `outcome`: an execution and its success are not separate counters.
 
-| Group | Metrics (`internal/observability/realtime_metrics.go`) |
+| Group | Metrics (`internal/observability/metrics/realtime_metrics.go`) |
 | --- | --- |
 | connection | `connections.active`; `connections.accepted`; `connections.rejected` (`reason`: capacity, degraded, draining); `connections.closed` (`reason`, which is where a slow client is counted); `connections.reconnects` (a connect carrying `Last-Event-ID` or `after`); `connections.duration_ms` |
 | replay / catch-up | `replay.executions` (`trigger`); `replay.events`; `replay.depth`; `replay.failures`; `replay.in_flight` (the concurrency gate's occupancy); `replay.admission_timeouts` (a slot not won within the bounded wait); `catchup.lag_ms` |

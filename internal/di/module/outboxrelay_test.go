@@ -13,6 +13,7 @@ import (
 	"go-boilerplate/internal/infrastructure/publisher"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
+	otelmetrics "go-boilerplate/internal/observability/metrics"
 	clocktestkit "go-boilerplate/internal/usecase/boundary/clock/testkit"
 	outboxbndry "go-boilerplate/internal/usecase/boundary/outbox"
 	mock_outbox "go-boilerplate/internal/usecase/boundary/outbox/mock"
@@ -122,7 +123,7 @@ func Test_provideRelayUsecase(t *testing.T) {
 				Txm:       mock_tx.NewMockManager(ctrl),
 				Store:     store,
 				Publisher: mock_publisher.NewMockPublisher(ctrl),
-				Metrics:   observability.NewNoopOutboxMetrics(t),
+				Metrics:   otelmetrics.NewNoopOutboxMetrics(t),
 				Clock:     clocktestkit.NewStepClock(time.Time{}, 0),
 				Logging:   logging.NewTestLogger(t),
 				Tracer:    observability.NewNoopTracerFactory(t),

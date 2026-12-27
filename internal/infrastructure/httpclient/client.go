@@ -11,6 +11,7 @@ import (
 
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/observability"
+	otelmetrics "go-boilerplate/internal/observability/metrics"
 	"go-boilerplate/internal/usecase/boundary/clock"
 	"go-boilerplate/pkg/xerrors"
 )
@@ -26,7 +27,7 @@ type client struct {
 	sleeper    clock.Sleeper
 	clk        clock.Clock
 	registry   Registry
-	metrics    *observability.HTTPClientMetrics
+	metrics    *otelmetrics.HTTPClientMetrics
 	budget     *retryBudget
 	breakers   *breakerManager
 }
@@ -38,7 +39,7 @@ func New(
 	sleeper clock.Sleeper,
 	clk clock.Clock,
 	registry Registry,
-	metrics *observability.HTTPClientMetrics,
+	metrics *otelmetrics.HTTPClientMetrics,
 ) Client {
 	return &client{
 		httpClient: &http.Client{

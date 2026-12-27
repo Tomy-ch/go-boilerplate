@@ -1,4 +1,4 @@
-package observability_test
+package metrics_test
 
 import (
 	"context"
@@ -11,7 +11,7 @@ import (
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
-	"go-boilerplate/internal/observability"
+	"go-boilerplate/internal/observability/metrics"
 	"go-boilerplate/internal/observability/testkit"
 )
 
@@ -29,7 +29,7 @@ func TestNewIdempotencyMetrics(t *testing.T) {
 
 			ctx := context.Background()
 			rec := testkit.NewMetricRecorder(t)
-			im, err := observability.NewIdempotencyMetrics(rec.MeterProvider())
+			im, err := metrics.NewIdempotencyMetrics(rec.MeterProvider())
 			require.NoError(t, err)
 
 			im.IncHit(ctx, "PostResources")
@@ -51,7 +51,7 @@ func TestNewIdempotencyMetrics(t *testing.T) {
 			reader := sdkmetric.NewManualReader()
 			provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
 
-			im, err := observability.NewIdempotencyMetrics(provider)
+			im, err := metrics.NewIdempotencyMetrics(provider)
 			require.NoError(t, err)
 
 			im.IncHit(ctx, "PostResources")
@@ -90,7 +90,7 @@ func TestNewIdempotencyMetrics(t *testing.T) {
 		t.Run("計装生成に失敗した場合はエラーを返す", func(t *testing.T) {
 			t.Parallel()
 
-			im, err := observability.NewIdempotencyMetrics(failingMeterProvider{})
+			im, err := metrics.NewIdempotencyMetrics(failingMeterProvider{})
 
 			require.ErrorIs(t, err, errMeter)
 			assert.Nil(t, im)
@@ -172,10 +172,10 @@ func counterValueOf(t *testing.T, rm metricdata.ResourceMetrics, name string) in
 }
 
 // newIdempotencyMetricsForTest は、収集器付きの IdempotencyMetrics を生成します。
-func newIdempotencyMetricsForTest(t *testing.T) (*observability.IdempotencyMetrics, *sdkmetric.ManualReader) {
+func newIdempotencyMetricsForTest(t *testing.T) (*metrics.IdempotencyMetrics, *sdkmetric.ManualReader) {
 	t.Helper()
 	reader := sdkmetric.NewManualReader()
-	im, err := observability.NewIdempotencyMetrics(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)))
+	im, err := metrics.NewIdempotencyMetrics(sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader)))
 	require.NoError(t, err)
 	return im, reader
 }

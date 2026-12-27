@@ -9,6 +9,7 @@ import (
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
+	otelmetrics "go-boilerplate/internal/observability/metrics"
 	"go-boilerplate/internal/usecase/boundary/clock/testkit"
 	outboxbndry "go-boilerplate/internal/usecase/boundary/outbox"
 	mock_outbox "go-boilerplate/internal/usecase/boundary/outbox/mock"
@@ -164,7 +165,7 @@ func relayDeps(
 
 func newRelay(t *testing.T, txm tx.Manager, store outboxbndry.Store, pub publisher.Publisher) outbox.RelayUsecase {
 	t.Helper()
-	return newRelayWithMetrics(t, txm, store, pub, observability.NewNoopOutboxMetrics(t))
+	return newRelayWithMetrics(t, txm, store, pub, otelmetrics.NewNoopOutboxMetrics(t))
 }
 
 func pendingMessage(t *testing.T) outboxbndry.PendingMessage {

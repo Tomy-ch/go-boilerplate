@@ -14,6 +14,7 @@ import (
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
+	otelmetrics "go-boilerplate/internal/observability/metrics"
 	bw "go-boilerplate/internal/usecase/boundary/worker"
 	mock_worker "go-boilerplate/internal/usecase/boundary/worker/mock"
 	"go-boilerplate/internal/usecase/boundary/worker/testkit"
@@ -28,7 +29,7 @@ func newTestEngine(t *testing.T, set Settings, w bw.Worker) *Engine {
 		[]bw.Worker{w},
 		set,
 		observability.NewNoopTracerFactory(t),
-		observability.NewNoopWorkerMetrics(t),
+		otelmetrics.NewNoopWorkerMetrics(t),
 		logging.NewTestLogger(t),
 	)
 	require.NoError(t, err)
@@ -53,7 +54,7 @@ func TestEngine_Names(t *testing.T) {
 				[]bw.Worker{w1, w2, w3},
 				baseSettings(),
 				observability.NewNoopTracerFactory(t),
-				observability.NewNoopWorkerMetrics(t),
+				otelmetrics.NewNoopWorkerMetrics(t),
 				logging.NewTestLogger(t),
 			)
 			require.NoError(t, err)
@@ -68,7 +69,7 @@ func TestEngine_Names(t *testing.T) {
 				nil,
 				baseSettings(),
 				observability.NewNoopTracerFactory(t),
-				observability.NewNoopWorkerMetrics(t),
+				otelmetrics.NewNoopWorkerMetrics(t),
 				logging.NewTestLogger(t),
 			)
 			require.NoError(t, err)
@@ -500,7 +501,7 @@ func Test_run_onPollError(t *testing.T) {
 			w := testWorker{name: "w", cons: f, handler: handlerFunc(func(context.Context, bw.Message) error { return nil })}
 			set := baseSettings()
 			set.CircuitFailureThreshold = 1 // 1 度の poll 失敗で Open へ遷移させる
-			eng, err := New([]bw.Worker{w}, set, observability.NewNoopTracerFactory(t), observability.NewNoopWorkerMetrics(t), logger)
+			eng, err := New([]bw.Worker{w}, set, observability.NewNoopTracerFactory(t), otelmetrics.NewNoopWorkerMetrics(t), logger)
 			require.NoError(t, err)
 			r := newRun(eng, w)
 
@@ -1090,7 +1091,7 @@ func Test_run_warnIfPoison(t *testing.T) {
 		w := testWorker{name: "w", cons: f, handler: handlerFunc(func(context.Context, bw.Message) error { return nil })}
 		set := baseSettings()
 		set.ReceiveCountWarnThreshold = threshold
-		eng, err := New([]bw.Worker{w}, set, observability.NewNoopTracerFactory(t), observability.NewNoopWorkerMetrics(t), logger)
+		eng, err := New([]bw.Worker{w}, set, observability.NewNoopTracerFactory(t), otelmetrics.NewNoopWorkerMetrics(t), logger)
 		require.NoError(t, err)
 		return newRun(eng, w), func() int { return observed.FilterMessage("receive count threshold reached").Len() }
 	}
@@ -1621,7 +1622,7 @@ func Test_run_safeHandle(t *testing.T) {
 			w := testWorker{name: "w", cons: f, handler: handlerFunc(func(context.Context, bw.Message) error {
 				panic("secret boom")
 			})}
-			eng, err := New([]bw.Worker{w}, baseSettings(), observability.NewNoopTracerFactory(t), observability.NewNoopWorkerMetrics(t), logger)
+			eng, err := New([]bw.Worker{w}, baseSettings(), observability.NewNoopTracerFactory(t), otelmetrics.NewNoopWorkerMetrics(t), logger)
 			require.NoError(t, err)
 			r := newRun(eng, w)
 
@@ -1713,7 +1714,7 @@ func Test_run_handleResult(t *testing.T) {
 			t.Parallel()
 
 			ctx := context.Background()
-			metrics := observability.NewObservedWorkerMetrics(t)
+			metrics := otelmetrics.NewObservedWorkerMetrics(t)
 			logger, observed := logging.NewObservedTestLogger(t)
 			f := testkit.NewFake()
 			w := testWorker{name: "w", cons: f, handler: handlerFunc(func(context.Context, bw.Message) error { return nil })}
@@ -1744,7 +1745,7 @@ func Test_run_handleResult(t *testing.T) {
 			set := baseSettings()
 			set.CircuitFailureThreshold = 1
 			w := testWorker{name: "w", cons: f, failure: f, handler: handlerFunc(func(context.Context, bw.Message) error { return nil })}
-			metrics := observability.NewObservedWorkerMetrics(t)
+			metrics := otelmetrics.NewObservedWorkerMetrics(t)
 			engine, err := New([]bw.Worker{w}, set, observability.NewNoopTracerFactory(t), metrics.WorkerMetrics, logging.NewTestLogger(t))
 			require.NoError(t, err)
 			r := newRun(engine, w)
@@ -1772,7 +1773,7 @@ func Test_run_handleResult(t *testing.T) {
 			set := baseSettings()
 			set.CircuitFailureThreshold = 1 // 1 度の退避失敗で Open へ遷移させる
 			w := testWorker{name: "w", cons: f, failure: fh, handler: handlerFunc(func(context.Context, bw.Message) error { return nil })}
-			metrics := observability.NewObservedWorkerMetrics(t)
+			metrics := otelmetrics.NewObservedWorkerMetrics(t)
 			engine, err := New([]bw.Worker{w}, set, observability.NewNoopTracerFactory(t), metrics.WorkerMetrics, logging.NewTestLogger(t))
 			require.NoError(t, err)
 			r := newRun(engine, w)
@@ -1799,7 +1800,7 @@ func Test_run_ack(t *testing.T) {
 			logger, observed := logging.NewObservedTestLogger(t)
 			f := testkit.NewFake()
 			w := testWorker{name: "w", cons: f, handler: handlerFunc(func(context.Context, bw.Message) error { return nil })}
-			eng, err := New([]bw.Worker{w}, baseSettings(), observability.NewNoopTracerFactory(t), observability.NewNoopWorkerMetrics(t), logger)
+			eng, err := New([]bw.Worker{w}, baseSettings(), observability.NewNoopTracerFactory(t), otelmetrics.NewNoopWorkerMetrics(t), logger)
 			require.NoError(t, err)
 			r := newRun(eng, w)
 
@@ -1822,7 +1823,7 @@ func Test_run_ack(t *testing.T) {
 
 			logger, observed := logging.NewObservedTestLogger(t)
 			w := testWorker{name: "w", cons: mc, handler: handlerFunc(func(context.Context, bw.Message) error { return nil })}
-			eng, err := New([]bw.Worker{w}, baseSettings(), observability.NewNoopTracerFactory(t), observability.NewNoopWorkerMetrics(t), logger)
+			eng, err := New([]bw.Worker{w}, baseSettings(), observability.NewNoopTracerFactory(t), otelmetrics.NewNoopWorkerMetrics(t), logger)
 			require.NoError(t, err)
 			r := newRun(eng, w)
 
@@ -1887,7 +1888,7 @@ func Test_run_nack(t *testing.T) {
 
 			logger, observed := logging.NewObservedTestLogger(t)
 			w := testWorker{name: "w", cons: mc, handler: handlerFunc(func(context.Context, bw.Message) error { return nil })}
-			eng, err := New([]bw.Worker{w}, backoffSettings(), observability.NewNoopTracerFactory(t), observability.NewNoopWorkerMetrics(t), logger)
+			eng, err := New([]bw.Worker{w}, backoffSettings(), observability.NewNoopTracerFactory(t), otelmetrics.NewNoopWorkerMetrics(t), logger)
 			require.NoError(t, err)
 			r := newRun(eng, w)
 

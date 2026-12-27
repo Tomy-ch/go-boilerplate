@@ -32,7 +32,7 @@ import (
 )
 
 // realtimeMetricsFile は、Realtime Delivery の計装が宣言されている唯一のファイル。
-const realtimeMetricsFile = "internal/observability/realtime_metrics.go"
+const realtimeMetricsFile = "internal/observability/metrics/realtime_metrics.go"
 
 // realtimeMeterNameLiteral は、Realtime Delivery の meter 名。これを取れるのは上のファイルだけ。
 const realtimeMeterNameLiteral = `"go-boilerplate/realtime"`

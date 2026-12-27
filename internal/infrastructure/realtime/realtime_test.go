@@ -11,6 +11,7 @@ import (
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/infrastructure/awsclient"
 	"go-boilerplate/internal/observability"
+	otelmetrics "go-boilerplate/internal/observability/metrics"
 	mock_realtime "go-boilerplate/internal/usecase/boundary/realtime/mock"
 )
 
@@ -58,7 +59,7 @@ func TestNewPublisher(t *testing.T) {
 			testClients(t),
 			testTopicARN,
 			observability.NewNoopTracerFactory(t),
-			observability.NewNoopRealtimeMetrics(t),
+			otelmetrics.NewNoopRealtimeMetrics(t),
 		),
 	)
 }

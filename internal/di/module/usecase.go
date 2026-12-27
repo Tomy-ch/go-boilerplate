@@ -12,6 +12,7 @@ import (
 	domainpurchase "go-boilerplate/internal/domain/purchase"         // sample-api:line
 	domainuser "go-boilerplate/internal/domain/user"                 // sample-api:line
 	"go-boilerplate/internal/observability"
+	otelmetrics "go-boilerplate/internal/observability/metrics"
 	addressuc "go-boilerplate/internal/usecase/address"                      // sample-api:line
 	authbd "go-boilerplate/internal/usecase/boundary/auth"                   // sample-api:line
 	authzbd "go-boilerplate/internal/usecase/boundary/authz"                 // sample-api:line
@@ -145,7 +146,7 @@ func UsecaseModule() fx.Option {
 				fx.ParamTags(``, ``, ``, `group:"`+readinessProbeGroup+`"`),
 			),
 			fx.Annotate(
-				observability.NewIdempotencyMetrics,
+				otelmetrics.NewIdempotencyMetrics,
 				fx.As(new(idempotency.Metrics)),
 				fx.As(new(idempotency.GCMetrics)),
 			),

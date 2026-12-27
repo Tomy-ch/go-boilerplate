@@ -9,7 +9,7 @@
 
 ## Public API
 
-- `New(logging logging.Logger, tf observability.TracerFactory, metrics *observability.RealtimeMetrics, newSweeper SweeperFactory) job.Job` — the DI constructor. Obtains the Controller-layer tracer via `tf.Controller()`. Registered under `group:"jobs"` by `internal/di/module/realtimecleanup.go` rather than by `JobModule()`, so the shared job module carries no Realtime dependency (see [`internal/di/module/README.md`](../../../di/module/README.md)).
+- `New(logging logging.Logger, tf observability.TracerFactory, metrics *otelmetrics.RealtimeMetrics, newSweeper SweeperFactory) job.Job` — the DI constructor. Obtains the Controller-layer tracer via `tf.Controller()`. Registered under `group:"jobs"` by `internal/di/module/realtimecleanup.go` rather than by `JobModule()`, so the shared job module carries no Realtime dependency (see [`internal/di/module/README.md`](../../../di/module/README.md)).
 - `SweeperFactory` — `func(ctx) (realtime.OrphanSweeper, error)`. The job takes a factory rather than the sweeper itself because fx executes every registered job's constructor to assemble the `Runner`: a sweeper built on the graph would make every unrelated job (`outbox-gc` and the rest) fail to start wherever Realtime is not configured. Building it here means a missing `REALTIME_TOPIC` fails this job, when it runs, and nothing else.
 - Implements the `job.Job` interface (`internal/usecase/boundary/job`):
   - `Name() string` — returns the job key `"orphan-cleanup"`.

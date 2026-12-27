@@ -1,4 +1,4 @@
-package observability_test
+package metrics_test
 
 import (
 	"context"
@@ -13,7 +13,7 @@ import (
 	sdkmetric "go.opentelemetry.io/otel/sdk/metric"
 	"go.opentelemetry.io/otel/sdk/metric/metricdata"
 
-	"go-boilerplate/internal/observability"
+	"go-boilerplate/internal/observability/metrics"
 	"go-boilerplate/internal/observability/testkit"
 )
 
@@ -46,7 +46,7 @@ func TestNewOutboxMetrics(t *testing.T) {
 
 			ctx := context.Background()
 			rec := testkit.NewMetricRecorder(t)
-			om, err := observability.NewOutboxMetrics(rec.MeterProvider())
+			om, err := metrics.NewOutboxMetrics(rec.MeterProvider())
 			require.NoError(t, err)
 
 			om.SetLagSeconds(ctx, "broker", 42)
@@ -63,7 +63,7 @@ func TestNewOutboxMetrics(t *testing.T) {
 			reader := sdkmetric.NewManualReader()
 			provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
 
-			om, err := observability.NewOutboxMetrics(provider)
+			om, err := metrics.NewOutboxMetrics(provider)
 			require.NoError(t, err)
 
 			om.SetLagSeconds(ctx, "http", 42)
@@ -92,7 +92,7 @@ func TestNewOutboxMetrics(t *testing.T) {
 		t.Run("計装生成に失敗した場合はエラーを返す", func(t *testing.T) {
 			t.Parallel()
 
-			om, err := observability.NewOutboxMetrics(failingGaugeMeterProvider{})
+			om, err := metrics.NewOutboxMetrics(failingGaugeMeterProvider{})
 
 			require.ErrorIs(t, err, errMeter)
 			assert.Nil(t, om)
@@ -127,7 +127,7 @@ func TestOutboxMetrics_IncDead(t *testing.T) {
 			reader := sdkmetric.NewManualReader()
 			provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
 
-			om, err := observability.NewOutboxMetrics(provider)
+			om, err := metrics.NewOutboxMetrics(provider)
 			require.NoError(t, err)
 
 			om.IncDead(ctx, "http")
@@ -151,7 +151,7 @@ func TestOutboxMetrics_IncDead(t *testing.T) {
 			reader := sdkmetric.NewManualReader()
 			provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
 
-			om, err := observability.NewOutboxMetrics(provider)
+			om, err := metrics.NewOutboxMetrics(provider)
 			require.NoError(t, err)
 
 			om.IncDead(ctx, "http")
@@ -179,7 +179,7 @@ func TestOutboxMetrics_SetLagSeconds(t *testing.T) {
 			reader := sdkmetric.NewManualReader()
 			provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
 
-			om, err := observability.NewOutboxMetrics(provider)
+			om, err := metrics.NewOutboxMetrics(provider)
 			require.NoError(t, err)
 
 			om.SetLagSeconds(ctx, "http", 42)
@@ -203,7 +203,7 @@ func TestOutboxMetrics_SetLagSeconds(t *testing.T) {
 			reader := sdkmetric.NewManualReader()
 			provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
 
-			om, err := observability.NewOutboxMetrics(provider)
+			om, err := metrics.NewOutboxMetrics(provider)
 			require.NoError(t, err)
 
 			om.SetLagSeconds(ctx, "http", 42)
@@ -234,7 +234,7 @@ func TestOutboxMetrics_SetBlockedStreams(t *testing.T) {
 			reader := sdkmetric.NewManualReader()
 			provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
 
-			om, err := observability.NewOutboxMetrics(provider)
+			om, err := metrics.NewOutboxMetrics(provider)
 			require.NoError(t, err)
 
 			om.SetBlockedStreams(ctx, "realtime", 2)
@@ -257,7 +257,7 @@ func TestOutboxMetrics_SetBlockedStreams(t *testing.T) {
 			reader := sdkmetric.NewManualReader()
 			provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
 
-			om, err := observability.NewOutboxMetrics(provider)
+			om, err := metrics.NewOutboxMetrics(provider)
 			require.NoError(t, err)
 
 			om.SetBlockedStreams(ctx, "realtime", 2)
@@ -305,7 +305,7 @@ func TestOutboxMetrics_SetLagSeconds_channelSeries(t *testing.T) {
 			reader := sdkmetric.NewManualReader()
 			provider := sdkmetric.NewMeterProvider(sdkmetric.WithReader(reader))
 
-			om, err := observability.NewOutboxMetrics(provider)
+			om, err := metrics.NewOutboxMetrics(provider)
 			require.NoError(t, err)
 
 			om.SetLagSeconds(ctx, "http", 42)

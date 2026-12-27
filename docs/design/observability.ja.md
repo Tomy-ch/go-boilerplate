@@ -19,7 +19,7 @@ observability は **レイヤーではなく**、各層が OpenTelemetry の 3 �
 | --- | --- | --- | --- |
 | **providers**（`TracerProvider` / `MeterProvider` / `LoggerProvider`） | observability | config でゲートしつつシグナル別に SDK パイプラインを構築 | 送出先ポリシー・ベンダー knob |
 | **`TracerFactory` / `LayerTracer`** | observability | レイヤー別 span 名前空間 + span イベントの構造化ログ | 業務ロジック |
-| **meter instruments**（`OutboxMetrics` / `WorkerMetrics` / `IdempotencyMetrics` / `HTTPClientMetrics`） | observability | meter を所有し型付き記録メソッドを公開 | いつ何を記録するか（所有サブシステムが決める） |
+| **meter instruments**（`OutboxMetrics` / `WorkerMetrics` / `IdempotencyMetrics` / `HTTPClientMetrics`） | observability/metrics | meter を所有し型付き記録メソッドを公開 | いつ何を記録するか（所有サブシステムが決める） |
 | **Prometheus collectors**（`buildinfo` / `queue`） | observability | scrape エンドポイントにプロセス/broker 状態を公開 | OTLP push |
 | **アプリケーションコード**（handler / usecase / repository） | controller / usecase / infra | 適切な瞬間に span を `Start` / metric を記録 | provider 構築・exporter 選択 |
 | **DI 配線**（`ObservabilityModule` + shutdown hook） | di | providers の提供・`Shutdown` 登録 | 業務ロジック |
@@ -198,7 +198,7 @@ flowchart LR
 | # | 必要な実装 | 推奨箇所 | 参考 |
 | --- | --- | --- | --- |
 | ① | 新規処理を span で包む | handler / usecase / repository | 既存 `LayerTracer.Start` 呼び出し / 任意コードは `RunWithSpan` |
-| ② | 新規 metric | `WorkerMetrics` 等の meter 所有 struct を `ObservabilityModule` で `fx.Provide` し、所有サブシステムから記録 | `outbox_metrics.go` / `worker_metrics.go` |
+| ② | 新規 metric | `WorkerMetrics` 等の meter 所有 struct を、記録するプロセスの DI module で `fx.Provide` し、所有サブシステムから記録 | `metrics/outbox_metrics.go` / `metrics/worker_metrics.go` |
 | ③ | 新規 pull metric | `prometheus.Collector` + `Register` invoke | `metrics/buildinfo` / `metrics/queue` |
 | ④ | 環境で送出を有効化 | `OBS_TRACES/METRICS/LOGS_EXPORTER=otlp` + `ENDPOINT_OTLP`（+ `OBS_OTLP_PROTOCOL`） | `env/.env.*` / `env/README.md` |
 | ⑤ | span & label に秘匿値/PII を載せない | ユーザー入力に触れる計装全箇所 | `OBS_MASKED_DB_QUERY_ARGS` / `IdempotencyMetrics` の label allowlist / `otelpgx` の接続情報抑止 |

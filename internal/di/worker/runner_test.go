@@ -12,6 +12,7 @@ import (
 	workerengine "go-boilerplate/internal/controller/worker"
 	"go-boilerplate/internal/logging"
 	"go-boilerplate/internal/observability"
+	otelmetrics "go-boilerplate/internal/observability/metrics"
 	workerboundary "go-boilerplate/internal/usecase/boundary/worker"
 	mock_worker "go-boilerplate/internal/usecase/boundary/worker/mock"
 )
@@ -25,7 +26,7 @@ func newEngineIn(t *testing.T, workers []workerboundary.Worker) EngineIn {
 		Workers: workers,
 		Config:  config.NewWorkerConfig(cfg),
 		TF:      observability.NewNoopTracerFactory(t),
-		Metrics: observability.NewNoopWorkerMetrics(t),
+		Metrics: otelmetrics.NewNoopWorkerMetrics(t),
 		Logger:  logging.NewTestLogger(t),
 	}
 }
