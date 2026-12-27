@@ -138,6 +138,7 @@ jobs:
         run: |
           set +e
 
+          sed -i -E 's|(uses: actions/checkout@)[0-9a-f]{40} # .*|\1v7|' .github/workflows/eslint.yaml
           make pin-actions-check 2>&1 | tee /tmp/pin-actions.log
 
           code=${PIPESTATUS[0]}
