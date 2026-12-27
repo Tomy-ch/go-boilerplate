@@ -54,10 +54,10 @@ func newMockPool(t *testing.T, root, appEnv string) (*Pool, *mock_dbslot.MockDBA
 	return NewPool(reg, admin, comp, cfg, io.Discard, io.Discard), admin, comp
 }
 
-// newMockPoolWithRegistry は、レジストリとログ出力を呼び出し側へ渡す Pool を返す
-// （リースの状態やログ文言を検証するケース用）。
-func newMockPoolWithRegistry(t *testing.T, root, poolDir string,
-) (*Pool, *Registry, *mock_dbslot.MockDBAdmin, *mock_dbslot.MockCompose, *bytes.Buffer) {
+// newMockPoolWithLog は、レジストリの置き場所を指定でき、ログ出力を呼び出し側へ渡す Pool を返す
+// （ログ文言を検証するケース用）。
+func newMockPoolWithLog(t *testing.T, root, poolDir string,
+) (*Pool, *mock_dbslot.MockCompose, *bytes.Buffer) {
 	t.Helper()
 	ctrl := gomock.NewController(t)
 	admin := mock_dbslot.NewMockDBAdmin(ctrl)
@@ -69,7 +69,7 @@ func newMockPoolWithRegistry(t *testing.T, root, poolDir string,
 	}
 	logbuf := &bytes.Buffer{}
 
-	return NewPool(reg, admin, comp, cfg, io.Discard, logbuf), reg, admin, comp, logbuf
+	return NewPool(reg, admin, comp, cfg, io.Discard, logbuf), comp, logbuf
 }
 
 // expectSlotDBs は、指定スロットの DB 作成/設定呼び出しを期待に登録する。
@@ -842,7 +842,7 @@ func TestPool_Release(t *testing.T) {
 		t.Run("スロット未保持なら何もしない", func(t *testing.T) {
 			t.Parallel()
 
-			pool, _, _, _, logbuf := newMockPoolWithRegistry(t, t.TempDir(), t.TempDir())
+			pool, _, logbuf := newMockPoolWithLog(t, t.TempDir(), t.TempDir())
 
 			require.NoError(t, pool.Release(context.Background(), false))
 
@@ -853,7 +853,7 @@ func TestPool_Release(t *testing.T) {
 			t.Parallel()
 
 			root := t.TempDir()
-			pool, _, _, comp, _ := newMockPoolWithRegistry(t, root, filepath.Join(t.TempDir(), "missing"))
+			pool, comp, _ := newMockPoolWithLog(t, root, filepath.Join(t.TempDir(), "missing"))
 			writeSlot(t, root, "SLOT=1\n")
 			comp.EXPECT().RunningContainers(gomock.Any(), "gobp-wt-1").Return(0, nil)
 
@@ -1038,7 +1038,7 @@ func TestPool_Stop(t *testing.T) {
 		t.Run("プロジェクトを所有しない worktree は、何も停止しない", func(t *testing.T) {
 			t.Parallel()
 
-			pool, _, _, _, logbuf := newMockPoolWithRegistry(t, t.TempDir(), t.TempDir())
+			pool, _, logbuf := newMockPoolWithLog(t, t.TempDir(), t.TempDir())
 
 			require.NoError(t, pool.Stop(context.Background(), Values{}))
 
@@ -1153,7 +1153,7 @@ func TestPool_Stop(t *testing.T) {
 
 			link := filepath.Join(t.TempDir(), "pool")
 			require.NoError(t, os.Symlink(t.TempDir(), link))
-			pool, _, _, _, _ := newMockPoolWithRegistry(t, t.TempDir(), link)
+			pool, _, _ := newMockPoolWithLog(t, t.TempDir(), link)
 
 			require.ErrorIs(t, pool.Stop(context.Background(), leased), errPoolDirSymlink)
 		})
@@ -1278,7 +1278,7 @@ func TestPool_releaseRecorded(t *testing.T) {
 			t.Parallel()
 
 			root := t.TempDir()
-			pool, _, _, _, logbuf := newMockPoolWithRegistry(t, root, t.TempDir())
+			pool, _, logbuf := newMockPoolWithLog(t, root, t.TempDir())
 			other := leaseAt(t, pool.reg.dir, "/w/other", 1, time.Unix(1_000_000, 0))
 			writeSlot(t, root, "SLOT=1\n")
 
@@ -1360,7 +1360,7 @@ func TestPool_releaseOwned(t *testing.T) {
 			t.Parallel()
 
 			root := t.TempDir()
-			pool, _, _, comp, logbuf := newMockPoolWithRegistry(t, root, t.TempDir())
+			pool, comp, logbuf := newMockPoolWithLog(t, root, t.TempDir())
 			leaseAt(t, pool.reg.dir, root, 1, time.Unix(1, 0))
 			writeSlot(t, root, "SLOT=1\n")
 			comp.EXPECT().DownServe(gomock.Any(), "gobp-wt-1", false).Return(nil)
@@ -1377,7 +1377,7 @@ func TestPool_releaseOwned(t *testing.T) {
 
 			skipIfRoot(t)
 			root := t.TempDir()
-			pool, _, _, comp, logbuf := newMockPoolWithRegistry(t, root, t.TempDir())
+			pool, comp, logbuf := newMockPoolWithLog(t, root, t.TempDir())
 			leaseAt(t, pool.reg.dir, root, 1, time.Unix(1, 0))
 			lockUndeletable(t, pool.reg, 1)
 			writeSlot(t, root, "SLOT=1\n")
@@ -1397,7 +1397,7 @@ func TestPool_releaseOwned(t *testing.T) {
 			t.Parallel()
 
 			root := t.TempDir()
-			pool, _, _, comp, logbuf := newMockPoolWithRegistry(t, root, t.TempDir())
+			pool, comp, logbuf := newMockPoolWithLog(t, root, t.TempDir())
 			leaseAt(t, pool.reg.dir, root, 1, time.Unix(1, 0))
 			writeSlot(t, root, "SLOT=1\n")
 			comp.EXPECT().DownServe(gomock.Any(), "gobp-wt-1", false).Return(errBoom)
@@ -1425,7 +1425,7 @@ func TestPool_releaseOwned(t *testing.T) {
 			t.Parallel()
 
 			root := t.TempDir()
-			pool, _, _, comp, logbuf := newMockPoolWithRegistry(t, root, t.TempDir())
+			pool, comp, logbuf := newMockPoolWithLog(t, root, t.TempDir())
 			leaseAt(t, pool.reg.dir, root, 1, time.Unix(1, 0))
 			require.NoError(t, os.MkdirAll(filepath.Join(pool.slotFilePath(), "child"), dirPerm))
 			comp.EXPECT().DownServe(gomock.Any(), "gobp-wt-1", false).Return(nil)
@@ -1461,7 +1461,7 @@ func TestPool_releaseOwned(t *testing.T) {
 
 			skipIfRoot(t)
 			root := t.TempDir()
-			pool, _, _, comp, logbuf := newMockPoolWithRegistry(t, root, t.TempDir())
+			pool, comp, logbuf := newMockPoolWithLog(t, root, t.TempDir())
 			leaseAt(t, pool.reg.dir, root, 1, time.Unix(1, 0))
 			writeSlot(t, root, "SLOT=1\n")
 			freezeDir(t, pool.reg.dir)

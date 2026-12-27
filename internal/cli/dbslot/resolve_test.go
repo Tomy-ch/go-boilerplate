@@ -1304,12 +1304,9 @@ func TestResolver_inspectGit(t *testing.T) {
 	})
 }
 
-func Test_realGitProbe(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
-	t.Run("正常系", func(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
-
-		t.Run("3 つの依存をすべて結線して返す", func(t *testing.T) {
-			t.Parallel()
-
+func Test_realGitProbe(t *testing.T) {
+	t.Run("正常系", func(t *testing.T) {
+		t.Run("3 つの依存をすべて結線して返す", func(t *testing.T) { //nolint:paralleltest // 同じテストの中で t.Setenv を使うため並列化不可
 			p := realGitProbe()
 
 			assert.NotNil(t, p.LookGit)
@@ -1317,9 +1314,7 @@ func Test_realGitProbe(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
 			assert.NotNil(t, p.HasGitEntry)
 		})
 
-		t.Run("HasGitEntry は .git の実在を見る実装を指す", func(t *testing.T) {
-			t.Parallel()
-
+		t.Run("HasGitEntry は .git の実在を見る実装を指す", func(t *testing.T) { //nolint:paralleltest // 同じテストの中で t.Setenv を使うため並列化不可
 			root := t.TempDir()
 			p := realGitProbe()
 
@@ -1328,7 +1323,7 @@ func Test_realGitProbe(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
 			assert.True(t, p.HasGitEntry(root))
 		})
 
-		t.Run("主 checkout を指す GIT_DIR があっても、リンク worktree の構成を返す", func(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
+		t.Run("主 checkout を指す GIT_DIR があっても、リンク worktree の構成を返す", func(t *testing.T) {
 			main, linked := newLinkedWorktree(t)
 			t.Setenv("GIT_DIR", filepath.Join(main, ".git"))
 
@@ -1341,12 +1336,8 @@ func Test_realGitProbe(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
 		})
 	})
 
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("GitDirs は非リポジトリでエラーを返す", func(t *testing.T) {
-			t.Parallel()
-
+	t.Run("異常系", func(t *testing.T) { //nolint:paralleltest // 同じテストの中で t.Setenv を使うため並列化不可
+		t.Run("GitDirs は非リポジトリでエラーを返す", func(t *testing.T) { //nolint:paralleltest // 同じテストの中で t.Setenv を使うため並列化不可
 			_, err := realGitProbe().GitDirs(t.Context(), t.TempDir())
 			require.Error(t, err)
 		})

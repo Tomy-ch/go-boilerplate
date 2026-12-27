@@ -2,7 +2,6 @@ package dbslot
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -246,11 +245,11 @@ func (r *Resolver) RequireOwner(ctx context.Context, check OwnerCheck) error {
 	if err := check.validate(); err != nil {
 		return err
 	}
-	if check.AllowNoGit && r.probe.LookGit() != nil {
-		return nil
-	}
 
 	gitCtx, err := r.inspectGit(ctx)
+	if check.AllowNoGit && xerrors.Is(err, errGitMissing) {
+		return nil
+	}
 	if err != nil {
 		return err
 	}
@@ -303,6 +302,31 @@ func (c OwnerCheck) validate() error {
 	return nil
 }
 
+// PrintEnv は、make のレシピが eval して読む KEY=VALUE を出力します。
+func (r *Resolver) PrintEnv(ctx context.Context) error {
+	values, err := r.Resolve(ctx)
+	if err != nil {
+		return err
+	}
+
+	_, _ = fmt.Fprint(r.out, RenderEnv(values))
+
+	return nil
+}
+
+// PrintValues は、解決済みの値を人間向けに表示します。どの compose プロジェクトとどの
+// データベースを叩くのかは、この経路が唯一の確認窓口になります。
+func (r *Resolver) PrintValues(ctx context.Context) error {
+	values, err := r.Resolve(ctx)
+	if err != nil {
+		return err
+	}
+
+	_, _ = fmt.Fprint(r.out, RenderValues(values))
+
+	return nil
+}
+
 // requireOwned は、check の DB 名が、values の所有する DB（役割の指定があればその DB）と一致するかを確かめます。
 func (r *Resolver) requireOwned(check OwnerCheck, values Values) error {
 	if check.Database == nil {
@@ -341,31 +365,6 @@ func (r *Resolver) makeDatabases() (string, string, error) {
 	}
 
 	return slot["DB_NAME_LOCAL"], slot["DB_NAME_TEST"], nil
-}
-
-// PrintEnv は、make のレシピが eval して読む KEY=VALUE を出力します。
-func (r *Resolver) PrintEnv(ctx context.Context) error {
-	values, err := r.Resolve(ctx)
-	if err != nil {
-		return err
-	}
-
-	_, _ = fmt.Fprint(r.out, RenderEnv(values))
-
-	return nil
-}
-
-// PrintValues は、解決済みの値を人間向けに表示します。どの compose プロジェクトとどの
-// データベースを叩くのかは、この経路が唯一の確認窓口になります。
-func (r *Resolver) PrintValues(ctx context.Context) error {
-	values, err := r.Resolve(ctx)
-	if err != nil {
-		return err
-	}
-
-	_, _ = fmt.Fprint(r.out, RenderValues(values))
-
-	return nil
 }
 
 // heldSlot は、.gobp-db-slot のスロット番号と、自 worktree がそのリースを保持しているかを返します。
@@ -525,7 +524,7 @@ func readSlotFile(path string) (map[string]string, error) {
 	values := make(map[string]string)
 
 	b, err := os.ReadFile(path) //nolint:gosec // 読むのは自 worktree の .gobp-db-slot のみ
-	if errors.Is(err, fs.ErrNotExist) {
+	if xerrors.Is(err, fs.ErrNotExist) {
 		return values, nil
 	}
 	if err != nil {

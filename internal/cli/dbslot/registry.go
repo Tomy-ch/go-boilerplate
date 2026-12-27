@@ -6,7 +6,6 @@ package dbslot
 
 import (
 	"bufio"
-	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -104,7 +103,7 @@ func (r *Registry) MaxSlots() int { return r.maxSlots }
 // 取得済みなら false と nil を返し、それ以外の理由で作れなければエラーを返します。
 func (r *Registry) TryAcquireFresh(slot int) (bool, error) {
 	err := os.Mkdir(r.lockDir(slot), dirPerm)
-	if errors.Is(err, fs.ErrExist) {
+	if xerrors.Is(err, fs.ErrExist) {
 		return false, nil
 	}
 	if err != nil {
@@ -121,7 +120,7 @@ func (r *Registry) TryReclaim(slot int) (bool, error) {
 	d := r.lockDir(slot)
 	tmp := r.asideDir(slot)
 	err := os.Rename(d, tmp)
-	if errors.Is(err, fs.ErrNotExist) {
+	if xerrors.Is(err, fs.ErrNotExist) {
 		return false, nil
 	}
 	if err != nil {
@@ -158,6 +157,72 @@ func (r *Registry) ReadMeta(slot int) (Meta, bool) {
 	return m, err == nil
 }
 
+// OwnedBySelf は、スロットが自 worktree の保持かを返します。
+// 記録を読み取れなければ、保持していないとはみなさずエラーを返します。
+func (r *Registry) OwnedBySelf(slot int) (bool, error) {
+	holder, err := r.LeaseHolder(slot)
+
+	return holder == HolderSelf, err
+}
+
+// LeaseHolder は、スロットのリースを誰が保持しているかを返します。
+// 記録を読み取れなければ判定できないため、エラーを返します。
+func (r *Registry) LeaseHolder(slot int) (LeaseHolder, error) {
+	m, err := r.readMeta(slot)
+	switch {
+	case xerrors.Is(err, fs.ErrNotExist):
+		return HolderNone, nil
+	case err != nil:
+		return HolderNone, xerrors.Wrap(err, fmt.Sprintf("cannot tell who holds slot %d", slot))
+	case m.Owner == "":
+		return HolderNone, xerrors.Wrap(errNoOwner, fmt.Sprintf("cannot tell who holds slot %d", slot))
+	case m.Owner == r.owner:
+		return HolderSelf, nil
+	default:
+		return HolderOther, nil
+	}
+}
+
+// IsStale は、他 worktree のリースに heartbeat が無いか、TTL を超過しているかを返します（自分の保持は常に非 stale）。
+// 記録が無ければ stale、存在するのに読み取れなければ期限内かもしれないため非 stale とします。
+func (r *Registry) IsStale(slot int) bool {
+	m, err := r.readMeta(slot)
+	if err != nil {
+		return xerrors.Is(err, fs.ErrNotExist)
+	}
+	if m.Owner == r.owner {
+		return false
+	}
+	if m.Heartbeat.IsZero() {
+		return true
+	}
+	return r.now().Sub(m.Heartbeat) > r.ttl
+}
+
+// Release は、スロットのロックを解放します。保持者の確認は呼び出し側が Lock の中で済ませます。
+// エラーのときリースは元のまま残ります。戻り値の文字列は、解放後に消し残した退避先です（無ければ空）。
+func (r *Registry) Release(slot int) (string, error) {
+	aside := r.asideDir(slot)
+	if err := os.Rename(r.lockDir(slot), aside); err != nil {
+		return "", xerrors.Wrap(err, "failed to remove slot lock")
+	}
+	_ = os.RemoveAll(aside)
+	if _, err := os.Lstat(aside); xerrors.Is(err, fs.ErrNotExist) {
+		return "", nil
+	}
+
+	return aside, nil
+}
+
+// AgeSeconds は、スロットの heartbeat からの経過秒数を返します（meta 無しは -1）。
+func (r *Registry) AgeSeconds(slot int) int64 {
+	m, ok := r.ReadMeta(slot)
+	if !ok || m.Heartbeat.IsZero() {
+		return -1
+	}
+	return int64(r.now().Sub(m.Heartbeat).Seconds())
+}
+
 // readMeta は、スロットの meta を読み取ります。存在しなければ fs.ErrNotExist を、
 // 存在するのに読み取れなければそれ以外のエラーを返します。
 func (r *Registry) readMeta(slot int) (Meta, error) {
@@ -189,71 +254,6 @@ func (r *Registry) readMeta(slot int) (Meta, error) {
 		return Meta{}, xerrors.Wrap(err, "failed to read slot meta")
 	}
 	return m, nil
-}
-
-// OwnedBySelf は、スロットが自 worktree の保持かを返します。
-// 記録を読み取れなければ、保持していないとはみなさずエラーを返します。
-func (r *Registry) OwnedBySelf(slot int) (bool, error) {
-	holder, err := r.LeaseHolder(slot)
-
-	return holder == HolderSelf, err
-}
-
-// LeaseHolder は、スロットのリースを誰が保持しているかを返します。
-// 記録を読み取れなければ判定できないため、エラーを返します。
-func (r *Registry) LeaseHolder(slot int) (LeaseHolder, error) {
-	m, err := r.readMeta(slot)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		return HolderNone, nil
-	case err != nil:
-		return HolderNone, xerrors.Wrap(err, fmt.Sprintf("cannot tell who holds slot %d", slot))
-	case m.Owner == "":
-		return HolderNone, xerrors.Wrap(errNoOwner, fmt.Sprintf("cannot tell who holds slot %d", slot))
-	case m.Owner == r.owner:
-		return HolderSelf, nil
-	default:
-		return HolderOther, nil
-	}
-}
-
-// IsStale は、他 worktree のリースに heartbeat が無いか、TTL を超過しているかを返します（自分の保持は常に非 stale）。
-// 記録が無ければ stale、存在するのに読み取れなければ期限内かもしれないため非 stale とします。
-func (r *Registry) IsStale(slot int) bool {
-	m, err := r.readMeta(slot)
-	if err != nil {
-		return errors.Is(err, fs.ErrNotExist)
-	}
-	if m.Owner == r.owner {
-		return false
-	}
-	if m.Heartbeat.IsZero() {
-		return true
-	}
-	return r.now().Sub(m.Heartbeat) > r.ttl
-}
-
-// Release は、スロットのロックを解放します。保持者の確認は呼び出し側が Lock の中で済ませます。
-// エラーのときリースは元のまま残ります。戻り値の文字列は、解放後に消し残した退避先です（無ければ空）。
-func (r *Registry) Release(slot int) (string, error) {
-	aside := r.asideDir(slot)
-	if err := os.Rename(r.lockDir(slot), aside); err != nil {
-		return "", xerrors.Wrap(err, "failed to remove slot lock")
-	}
-	if os.RemoveAll(aside) != nil {
-		return aside, nil
-	}
-
-	return "", nil
-}
-
-// AgeSeconds は、スロットの heartbeat からの経過秒数を返します（meta 無しは -1）。
-func (r *Registry) AgeSeconds(slot int) int64 {
-	m, ok := r.ReadMeta(slot)
-	if !ok || m.Heartbeat.IsZero() {
-		return -1
-	}
-	return int64(r.now().Sub(m.Heartbeat).Seconds())
 }
 
 func (r *Registry) lockDir(slot int) string {

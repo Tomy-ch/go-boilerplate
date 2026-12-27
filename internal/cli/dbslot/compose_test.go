@@ -49,7 +49,7 @@ func TestExecCompose_UpSharedDB(t *testing.T) { //nolint:paralleltest // stubDoc
 	})
 }
 
-func TestExecCompose_DownServe(t *testing.T) { //nolint:paralleltest // stubDocker が t.Setenv を使うため並列化不可
+func TestExecCompose_DownServe(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
 		t.Run("app 層の profile を付け attach override は重ねずに down する", func(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
 			out := stubDocker(t, 0)
@@ -77,14 +77,14 @@ func TestExecCompose_DownServe(t *testing.T) { //nolint:paralleltest // stubDock
 		})
 	})
 
-	t.Run("異常系", func(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
+	t.Run("異常系", func(t *testing.T) {
 		t.Run("down が実失敗（docker 非 0 終了）ならエラーを伝播する", func(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
 			stubDocker(t, 1)
 
 			require.Error(t, ExecCompose{}.DownServe(context.Background(), "gobp-wt-1", false))
 		})
 
-		t.Run("待つ上限に達したら、docker の終わりを待たずに戻る", func(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
+		t.Run("待つ上限に達したら、docker の終わりを待たずに戻る", func(t *testing.T) {
 			dir := t.TempDir()
 			started := filepath.Join(dir, "started")
 			script := "#!/bin/sh\n: > '" + started + "'\nexec sleep 30\n"

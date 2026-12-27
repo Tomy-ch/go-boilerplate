@@ -2,13 +2,13 @@ package dbslot
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
 	"go-boilerplate/internal/config"
@@ -168,6 +168,57 @@ func (p *Pool) Stop(ctx context.Context, v Values) error {
 	return p.stopLeased(ctx, slot, false)
 }
 
+// Heartbeat は、自 worktree の保持スロットの heartbeat を更新します。
+func (p *Pool) Heartbeat() error {
+	slot, ok, err := p.recordedSlot()
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return nil
+	}
+	if owned, err := p.reg.OwnedBySelf(slot); err != nil || !owned {
+		return err
+	}
+
+	p.logf("refreshing the heartbeat of slot %d (waits while another checkout uses the pool)", slot)
+	unlock, err := p.reg.Lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
+	return p.beat(slot)
+}
+
+// Status は、スロットの占有状況を表示します。
+func (p *Pool) Status() error {
+	if err := p.ensureLocalEnv(); err != nil {
+		return err
+	}
+	if err := p.reg.EnsureDir(); err != nil {
+		return err
+	}
+	_, _ = fmt.Fprintf(p.out, "%-5s %-14s %-14s %-6s %-9s %-9s %s\n",
+		"SLOT", "DB_LOCAL", "DB_TEST", "API", "STATE", "AGE", "OWNER")
+	for slot := 1; slot <= p.reg.MaxSlots(); slot++ {
+		state, age, owner := "free", "-", "-"
+		if p.reg.Exists(slot) {
+			m, _ := p.reg.ReadMeta(slot)
+			owner = m.Owner
+			age = strconv.FormatInt(p.reg.AgeSeconds(slot), 10)
+			if p.reg.IsStale(slot) {
+				state = "stale"
+			} else {
+				state = "in-use"
+			}
+		}
+		_, _ = fmt.Fprintf(p.out, "%-5d %-14s %-14s %-6d %-9s %-9s %s\n",
+			slot, dbLocal(slot), dbTest(slot), p.cfg.APIBasePort+slot, state, age, owner)
+	}
+	return nil
+}
+
 // releaseRecorded は、.gobp-db-slot が requested を指したままかを確かめ、保持者に応じて解放か後片付けをします。
 // Lock を保持して呼びます。
 func (p *Pool) releaseRecorded(ctx context.Context, requested int, removeImages bool) error {
@@ -199,29 +250,6 @@ func (p *Pool) releaseRecorded(ctx context.Context, requested int, removeImages 
 	}
 }
 
-// Heartbeat は、自 worktree の保持スロットの heartbeat を更新します。
-func (p *Pool) Heartbeat() error {
-	slot, ok, err := p.recordedSlot()
-	if err != nil {
-		return err
-	}
-	if !ok {
-		return nil
-	}
-	if owned, err := p.reg.OwnedBySelf(slot); err != nil || !owned {
-		return err
-	}
-
-	p.logf("refreshing the heartbeat of slot %d (waits while another checkout uses the pool)", slot)
-	unlock, err := p.reg.Lock()
-	if err != nil {
-		return err
-	}
-	defer unlock()
-
-	return p.beat(slot)
-}
-
 // beat は、slot が自 worktree の保持のままなら heartbeat を更新します。Lock を保持して呼びます。
 func (p *Pool) beat(slot int) error {
 	// ロックを待つ間に回収されていれば、書くと新しい保持者を上書きする。
@@ -230,34 +258,6 @@ func (p *Pool) beat(slot int) error {
 	}
 
 	return p.reg.WriteMeta(slot)
-}
-
-// Status は、スロットの占有状況を表示します。
-func (p *Pool) Status() error {
-	if err := p.ensureLocalEnv(); err != nil {
-		return err
-	}
-	if err := p.reg.EnsureDir(); err != nil {
-		return err
-	}
-	_, _ = fmt.Fprintf(p.out, "%-5s %-14s %-14s %-6s %-9s %-9s %s\n",
-		"SLOT", "DB_LOCAL", "DB_TEST", "API", "STATE", "AGE", "OWNER")
-	for slot := 1; slot <= p.reg.MaxSlots(); slot++ {
-		state, age, owner := "free", "-", "-"
-		if p.reg.Exists(slot) {
-			m, _ := p.reg.ReadMeta(slot)
-			owner = m.Owner
-			age = strconv.FormatInt(p.reg.AgeSeconds(slot), 10)
-			if p.reg.IsStale(slot) {
-				state = "stale"
-			} else {
-				state = "in-use"
-			}
-		}
-		_, _ = fmt.Fprintf(p.out, "%-5d %-14s %-14s %-6d %-9s %-9s %s\n",
-			slot, dbLocal(slot), dbTest(slot), p.cfg.APIBasePort+slot, state, age, owner)
-	}
-	return nil
 }
 
 func (p *Pool) logf(format string, a ...any) {
@@ -339,14 +339,15 @@ func (p *Pool) unrecordedLease(ctx context.Context) (int, bool, error) {
 // noFreeSlot は、取れる番号が無かったことを表すエラーを返します。
 // 保持者を読み取れなかった番号があれば、使用中と区別できるよう、番号と原因を添えます。
 func (p *Pool) noFreeSlot() error {
-	msg := fmt.Sprintf("none of the %d slots can be leased", p.reg.MaxSlots())
+	var msg strings.Builder
+	_, _ = fmt.Fprintf(&msg, "none of the %d slots can be leased", p.reg.MaxSlots())
 	for slot := 1; slot <= p.reg.MaxSlots(); slot++ {
 		if _, err := p.reg.LeaseHolder(slot); err != nil {
-			msg += fmt.Sprintf("; %v", err)
+			_, _ = fmt.Fprintf(&msg, "; %v", err)
 		}
 	}
 
-	return xerrors.Wrap(errNoFreeSlot, msg)
+	return xerrors.Wrap(errNoFreeSlot, msg.String())
 }
 
 // takeIdle は、step の対象で、かつ誰も使っていないスロットをリースします（取れたら true）。
@@ -441,7 +442,7 @@ func (p *Pool) releaseUnrecorded(ctx context.Context, slot int) error {
 }
 
 func (p *Pool) removeSlotFile() error {
-	if err := os.Remove(p.slotFilePath()); err != nil && !errors.Is(err, fs.ErrNotExist) {
+	if err := os.Remove(p.slotFilePath()); err != nil && !xerrors.Is(err, fs.ErrNotExist) {
 		return xerrors.Wrap(err, "failed to delete "+slotFileName)
 	}
 
@@ -533,7 +534,7 @@ func (p *Pool) recordedSlot() (int, bool, error) {
 		return 0, false, err
 	}
 	if len(values) == 0 {
-		if _, err := os.Lstat(p.slotFilePath()); errors.Is(err, fs.ErrNotExist) {
+		if _, err := os.Lstat(p.slotFilePath()); xerrors.Is(err, fs.ErrNotExist) {
 			return 0, false, nil
 		}
 	}

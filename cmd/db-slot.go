@@ -60,7 +60,7 @@ func newDBSlotReleaseCommand() *cobra.Command {
 func newDBSlotStopCommand() *cobra.Command {
 	return newDBSlotSubCommand("stop", "この checkout の app コンテナを停止します（スロットは保持したまま）。",
 		func(ctx context.Context, p *dbslot.Pool) error {
-			resolver, err := newSlotResolver(os.Stderr)
+			resolver, err := newSlotResolver(ctx, os.Stderr)
 			if err != nil {
 				return err
 			}
@@ -102,14 +102,14 @@ func newDBSlotStatusCommand() *cobra.Command {
 		Short: "スロットの占有状況と、自 checkout の解決済みの値を表示します。",
 		Args:  cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
-			pool, err := newSlotPool()
+			pool, err := newSlotPool(cmd.Context())
 			if err != nil {
 				return err
 			}
 			if err := pool.Status(); err != nil {
 				return err
 			}
-			resolver, err := newSlotResolver(os.Stdout)
+			resolver, err := newSlotResolver(cmd.Context(), os.Stdout)
 			if err != nil {
 				return err
 			}
@@ -124,7 +124,7 @@ func newDBSlotResolverCommand(use, short string, out io.Writer, run func(context
 		Short: short,
 		Args:  cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
-			resolver, err := newSlotResolver(out)
+			resolver, err := newSlotResolver(cmd.Context(), out)
 			if err != nil {
 				return err
 			}
@@ -139,7 +139,7 @@ func newDBSlotSubCommand(use, short string, run func(context.Context, *dbslot.Po
 		Short: short,
 		Args:  cobra.NoArgs,
 		RunE: func(c *cobra.Command, _ []string) error {
-			pool, err := newSlotPool()
+			pool, err := newSlotPool(cmd.Context())
 			if err != nil {
 				return err
 			}
@@ -149,7 +149,7 @@ func newDBSlotSubCommand(use, short string, run func(context.Context, *dbslot.Po
 }
 
 // newSlotPool は、実依存（ホスト実行の registry / pgx admin / docker compose）を配線して Pool を生成します。
-func newSlotPool() (*dbslot.Pool, error) {
+func newSlotPool(ctx context.Context) (*dbslot.Pool, error) {
 	root, err := os.Getwd()
 	if err != nil {
 		return nil, err
@@ -167,15 +167,15 @@ func newSlotPool() (*dbslot.Pool, error) {
 		return nil, err
 	}
 
-	return dbslot.NewPool(newSlotRegistry(root), admin, dbslot.ExecCompose{}, cfg, os.Stdout, os.Stderr), nil
+	return dbslot.NewPool(newSlotRegistry(ctx, root), admin, dbslot.ExecCompose{}, cfg, os.Stdout, os.Stderr), nil
 }
 
 // newSlotRegistry は、ホスト上のリースレジストリを配線して生成します。
-func newSlotRegistry(root string) *dbslot.Registry {
+func newSlotRegistry(ctx context.Context, root string) *dbslot.Registry {
 	return dbslot.NewRegistry(
 		poolDir(),
 		root,
-		gitBranch(),
+		gitBranch(ctx),
 		time.Duration(envInt("GOBP_DB_POOL_TTL", defaultPoolTTLSeconds))*time.Second,
 		envInt("GOBP_DB_POOL_MAX", defaultPoolMaxSlots),
 		nil,
@@ -183,7 +183,7 @@ func newSlotRegistry(root string) *dbslot.Registry {
 }
 
 // newSlotResolver は、スロットから導かれる値の解決器を実依存（ホストの git / リースレジストリ）で配線して生成します。
-func newSlotResolver(out io.Writer) (*dbslot.Resolver, error) {
+func newSlotResolver(ctx context.Context, out io.Writer) (*dbslot.Resolver, error) {
 	root, err := os.Getwd()
 	if err != nil {
 		return nil, err
@@ -194,7 +194,7 @@ func newSlotResolver(out io.Writer) (*dbslot.Resolver, error) {
 	}
 
 	// 判定基準は dbslot.LeaseProbe のドキュメントを参照。
-	lease := &dbslot.LeaseProbe{OwnedBySelf: newSlotRegistry(root).OwnedBySelf}
+	lease := &dbslot.LeaseProbe{OwnedBySelf: newSlotRegistry(ctx, root).OwnedBySelf}
 
 	return dbslot.NewResolver(cfg, nil, lease, out), nil
 }
@@ -232,8 +232,8 @@ func poolDir() string {
 	return cache + "/gobp-db-pool"
 }
 
-func gitBranch() string {
-	out, err := exec.CommandContext(context.Background(), "git", "rev-parse", "--abbrev-ref", "HEAD").Output()
+func gitBranch(ctx context.Context) string {
+	out, err := exec.CommandContext(ctx, "git", "rev-parse", "--abbrev-ref", "HEAD").Output()
 	if err != nil {
 		return "-"
 	}

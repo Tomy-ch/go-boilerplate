@@ -94,7 +94,7 @@ func TestRegistry_WriteMeta(t *testing.T) {
 			r := newTestRegistry(t, "/w/a", time.Unix(1000, 0))
 			acquireFresh(t, r, 1)
 			require.NoError(t, r.WriteMeta(1))
-			reader, err := os.Open(r.metaPath(1)) //nolint:gosec // テスト内の固定パス
+			reader, err := os.Open(r.metaPath(1))
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = reader.Close() })
 			before, err := os.Stat(r.metaPath(1))
@@ -682,7 +682,7 @@ func TestPool_writeSlotFile(t *testing.T) {
 
 			pool, _, _ := newCapturingPool(t, t.TempDir())
 			require.NoError(t, pool.writeSlotFile(5))
-			reader, err := os.Open(pool.slotFilePath()) //nolint:gosec // テスト内の固定パス
+			reader, err := os.Open(pool.slotFilePath())
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = reader.Close() })
 			before, err := os.Stat(pool.slotFilePath())
