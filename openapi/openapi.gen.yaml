@@ -1858,6 +1858,8 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/PurchaseGetDetailResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest400'
         '401':
           $ref: '#/components/responses/Unauthorized401'
         '404':
@@ -1983,6 +1985,8 @@ paths:
           $ref: '#/components/responses/Conflict409'
         '500':
           $ref: '#/components/responses/InternalServerError500'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable503'
   /v1/purchases/{purchaseCode}/deliver:
     patch:
       operationId: PatchPurchasesDeliver
@@ -2020,6 +2024,8 @@ paths:
           $ref: '#/components/responses/Conflict409'
         '500':
           $ref: '#/components/responses/InternalServerError500'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable503'
   /v1/dashboard/summary:
     get:
       operationId: GetDashboardSummary
@@ -2927,6 +2933,8 @@ paths:
           $ref: '#/components/responses/NotFound404'
         '405':
           $ref: '#/components/responses/MethodNotAllowed405'
+        '409':
+          $ref: '#/components/responses/Conflict409'
         '422':
           $ref: '#/components/responses/UnprocessableEntity422'
         '500':
