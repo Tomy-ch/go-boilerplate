@@ -26,7 +26,6 @@ func (sc *systemClock) Now() time.Time {
 }
 
 // truncateToMicrosecond は、マイクロ秒未満の端数を切り捨てた時刻を返します。
-// [time.Time.Truncate] は単調時計の値を落とし、経過時間の計測が時計の補正に左右されるため使いません。
 func truncateToMicrosecond(t time.Time) time.Time {
 	return t.Add(-time.Duration(t.Nanosecond() % int(time.Microsecond)))
 }

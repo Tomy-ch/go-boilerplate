@@ -3,6 +3,7 @@ package system
 import (
 	"context"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -34,6 +35,23 @@ func Test_systemClock_Now(t *testing.T) {
 
 			now := NewClock().Now()
 			require.WithinDuration(t, time.Now(), now, time.Second)
+		})
+
+		t.Run("マイクロ秒未満を切り捨てる", func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				boundary := time.Now()
+				time.Sleep(789 * time.Nanosecond)
+
+				assert.WithinDuration(t, boundary, NewClock().Now(), 0)
+			})
+		})
+
+		t.Run("単調時計の値を残す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Contains(t, NewClock().Now().String(), " m=")
 		})
 	})
 }
@@ -70,12 +88,6 @@ func Test_truncateToMicrosecond(t *testing.T) {
 			at := time.Date(2026, time.July, 25, 12, 0, 0, 123_456_000, time.UTC)
 
 			assert.Equal(t, at, truncateToMicrosecond(at))
-		})
-
-		t.Run("単調時計の値を残す", func(t *testing.T) {
-			t.Parallel()
-
-			assert.Contains(t, truncateToMicrosecond(time.Now()).String(), " m=")
 		})
 	})
 }
