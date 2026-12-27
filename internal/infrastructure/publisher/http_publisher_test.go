@@ -2,8 +2,7 @@ package publisher_test
 
 import (
 	"context"
-	"net/http"
-	"net/http/httptest"
+	"net"
 	"testing"
 
 	"go-boilerplate/internal/apperror"
@@ -210,10 +209,19 @@ func Test_httpPublisher_Publish(t *testing.T) {
 		t.Run("応答が上限を超えた配送は、ErrUnavailable のまま恒久失敗として分類して返す", func(t *testing.T) {
 			t.Parallel()
 
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				_, _ = w.Write([]byte("too long body"))
-			}))
-			t.Cleanup(srv.Close)
+			ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = ln.Close() })
+			go func() {
+				conn, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				defer func() { _ = conn.Close() }()
+				_, _ = conn.Read(make([]byte, 4096))
+				_, _ = conn.Write([]byte("HTTP/1.1 200 OK\r\nContent-Length: 13\r\n\r\ntoo long body"))
+				_, _ = conn.Read(make([]byte, 1))
+			}()
 			profile := publisher.NewDownstreamProfile()
 			profile.Profile.MaxResponseBytes = 1
 			client := httpclient.New(
@@ -224,7 +232,7 @@ func Test_httpPublisher_Publish(t *testing.T) {
 				otelmetrics.NewNoopHTTPClientMetrics(t),
 			)
 
-			err := publisher.NewHTTP(publisher.Endpoint(srv.URL), client, observability.NewNoopTracerFactory(t)).
+			err = publisher.NewHTTP(publisher.Endpoint("http://"+ln.Addr().String()), client, observability.NewNoopTracerFactory(t)).
 				Publish(context.Background(), pubbndry.Message{
 					MessageID: uuidtestkit.NewTestFromSalt(t, "msg"),
 					EventType: "e.v1",

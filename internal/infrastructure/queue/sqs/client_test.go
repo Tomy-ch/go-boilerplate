@@ -2,8 +2,7 @@ package sqs
 
 import (
 	"context"
-	"net/http"
-	"net/http/httptest"
+	"net"
 	"strings"
 	"testing"
 	"time"
@@ -33,13 +32,22 @@ func staticClientConfig(cfg ClientConfig) ClientConfig {
 func receiveFromLoopback(t *testing.T, allowPrivateNetwork bool) (int, error) {
 	t.Helper()
 
-	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
-		panic(http.ErrAbortHandler)
-	}))
-	t.Cleanup(srv.Close)
+	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			_ = conn.Close()
+		}
+	}()
+	endpoint := "http://" + ln.Addr().String()
 	rec := testkit.NewSpanRecorder(t)
 	client, err := NewClient(t.Context(), staticClientConfig(ClientConfig{
-		Endpoint: srv.URL,
+		Endpoint: endpoint,
 		Region:   "us-east-1",
 		HTTPClient: otelhttpclient.NewOutboundHTTPClient(
 			otelhttpclient.NewHTTPClientTransport(rec.TracerProvider(), observability.NewTextMapPropagator()),
@@ -50,7 +58,7 @@ func receiveFromLoopback(t *testing.T, allowPrivateNetwork bool) (int, error) {
 
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	_, err = client.ReceiveMessage(ctx, &sqs.ReceiveMessageInput{QueueUrl: aws.String(srv.URL + "/queue")},
+	_, err = client.ReceiveMessage(ctx, &sqs.ReceiveMessageInput{QueueUrl: aws.String(endpoint + "/queue")},
 		func(o *sqs.Options) {
 			o.Retryer = retry.NewStandard(func(so *retry.StandardOptions) {
 				so.Backoff = retry.BackoffDelayerFunc(func(int, error) (time.Duration, error) { return 0, nil })

@@ -125,10 +125,12 @@ func TestOutboundHTTPClientRedirectHeaders(t *testing.T) {
 	t.Parallel()
 
 	only := ":" + renderHeader(controlHeader, controlHeader)
-	all := only
+	rendered := make([]string, 0, len(sensitiveRedirectHeaders)+1)
+	rendered = append(rendered, only)
 	for _, name := range sensitiveRedirectHeaders {
-		all += "," + renderHeader(name, name)
+		rendered = append(rendered, renderHeader(name, name))
 	}
+	all := strings.Join(rendered, ",")
 
 	// deliver は、こちらの client と SDK 既定の client に同じ転送を通し、届いたヘッダが同じことを確かめて返します。
 	deliver := func(t *testing.T, status int, route ...string) []string {
