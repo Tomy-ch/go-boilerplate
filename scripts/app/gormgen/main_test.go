@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"io"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"go-boilerplate/internal/config"
@@ -92,10 +93,11 @@ func Test_selectGenerator(t *testing.T) {
 				gotDDL = ddl
 				return recordCalls(&calls, nil)(name, dbCfg, outDir)
 			}
-			getenv := env(map[string]string{droppedOutEnv: "elsewhere"})
-			require.NoError(t, selectGenerator(getenv, recordCalls(&core, nil), pg, echo)("target_db", dbCfg, "out"))
+			out := t.TempDir()
+			getenv := env(map[string]string{droppedOutEnv: out})
+			require.NoError(t, selectGenerator(getenv, recordCalls(&core, nil), pg, echo)("target_db", dbCfg, t.TempDir()))
 			assert.Empty(t, core)
-			assert.Equal(t, []generateCall{{name: "target_db", dbName: "target_db", outDir: "elsewhere"}}, calls)
+			assert.Equal(t, []generateCall{{name: "target_db", dbName: "target_db", outDir: out}}, calls)
 			assert.Equal(t, pgSchema+";"+pgDropColumn+";", gotDDL)
 		})
 	})
@@ -105,43 +107,106 @@ func Test_selectGenerator(t *testing.T) {
 
 		t.Run("行き先が commit する場所の中なら、生成しない", func(t *testing.T) {
 			t.Parallel()
-			getenv := env(map[string]string{droppedOutEnv: outDir + "/pg"})
-			require.ErrorIs(t, selectGenerator(getenv, nil, nil, echo)("target_db", dbCfg, "out"), errDroppedOut)
+			committed := t.TempDir()
+			getenv := env(map[string]string{droppedOutEnv: committed})
+			require.ErrorIs(t, selectGenerator(getenv, nil, nil, echo)("target_db", dbCfg, committed), errDroppedOut)
 		})
 
 		t.Run("表の DDL を読めなければ、生成しない", func(t *testing.T) {
 			t.Parallel()
-			getenv := env(map[string]string{droppedOutEnv: "elsewhere"})
+			getenv := env(map[string]string{droppedOutEnv: t.TempDir()})
 			read := func(string) ([]byte, error) { return nil, errRead }
-			require.ErrorIs(t, selectGenerator(getenv, nil, nil, read)("target_db", dbCfg, "out"), errRead)
+			require.ErrorIs(t, selectGenerator(getenv, nil, nil, read)("target_db", dbCfg, t.TempDir()), errRead)
 		})
 
 		t.Run("列を落とす DDL を読めなければ、生成しない", func(t *testing.T) {
 			t.Parallel()
-			getenv := env(map[string]string{droppedOutEnv: "elsewhere"})
+			getenv := env(map[string]string{droppedOutEnv: t.TempDir()})
 			read := func(name string) ([]byte, error) {
 				if name == pgDropColumn {
 					return nil, errRead
 				}
 				return nil, nil
 			}
-			require.ErrorIs(t, selectGenerator(getenv, nil, nil, read)("target_db", dbCfg, "out"), errRead)
+			require.ErrorIs(t, selectGenerator(getenv, nil, nil, read)("target_db", dbCfg, t.TempDir()), errRead)
 		})
 	})
 }
 
-func Test_inside(t *testing.T) {
+func Test_isSeparate(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("同じ場所とその下だけを、中とみなす", func(t *testing.T) {
+		t.Run("外にある空のディレクトリを認める", func(t *testing.T) {
 			t.Parallel()
-			assert.True(t, inside("a/b", "a/b"))
-			assert.True(t, inside("a/b", "a/x/../b/c"))
-			assert.False(t, inside("a/b", "a/bc"))
-			assert.False(t, inside("a/b", "a"))
+			assert.True(t, isSeparate(t.TempDir(), t.TempDir()))
+		})
+
+		t.Run("名前の先頭が同じだけの、隣のディレクトリを認める", func(t *testing.T) {
+			t.Parallel()
+			root := t.TempDir()
+			require.NoError(t, os.MkdirAll(filepath.Join(root, "gen"), 0o750))
+			require.NoError(t, os.MkdirAll(filepath.Join(root, "gen-out"), 0o750))
+			assert.True(t, isSeparate(filepath.Join(root, "gen"), filepath.Join(root, "gen-out")))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("同じ場所と、その下は認めない", func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			sub := filepath.Join(dir, "pg")
+			require.NoError(t, os.Mkdir(sub, 0o750))
+			assert.False(t, isSeparate(sub, sub))
+			assert.False(t, isSeparate(dir, sub))
+		})
+
+		t.Run("中を指す記号リンクは認めない", func(t *testing.T) {
+			t.Parallel()
+			dir, link := t.TempDir(), filepath.Join(t.TempDir(), "link")
+			require.NoError(t, os.Symlink(dir, link))
+			assert.False(t, isSeparate(dir, link))
+		})
+
+		t.Run("空でないか、無いディレクトリは認めない", func(t *testing.T) {
+			t.Parallel()
+			out := t.TempDir()
+			assert.False(t, isSeparate(t.TempDir(), filepath.Join(out, "none")))
+			require.NoError(t, os.Mkdir(filepath.Join(out, "model"), 0o750))
+			assert.False(t, isSeparate(t.TempDir(), out))
+		})
+	})
+}
+
+func Test_realPath(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("記号リンクをたどった先を返す", func(t *testing.T) {
+			t.Parallel()
+			dir, link := t.TempDir(), filepath.Join(t.TempDir(), "link")
+			require.NoError(t, os.Symlink(dir, link))
+			want, err := realPath(dir)
+			require.NoError(t, err)
+			got, err := realPath(link)
+			require.NoError(t, err)
+			assert.Equal(t, want, got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("無い場所なら失敗する", func(t *testing.T) {
+			t.Parallel()
+			_, err := realPath(filepath.Join(t.TempDir(), "none"))
+			require.ErrorIs(t, err, os.ErrNotExist)
 		})
 	})
 }

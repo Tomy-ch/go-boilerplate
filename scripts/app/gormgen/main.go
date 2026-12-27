@@ -26,7 +26,7 @@ const (
 // 原因には設定の値が入り得るため、含めません。
 var errConfig = xerrors.New("failed to load database config")
 
-var errDroppedOut = xerrors.New("the output for the dropped column must be outside the committed DAO")
+var errDroppedOut = xerrors.New("the output for the dropped column must be an empty directory outside the committed DAO")
 
 type (
 	generator   func(name string, dbCfg *config.DatabaseConfig, outDir string) error
@@ -54,8 +54,8 @@ func selectGenerator(
 	if out == "" {
 		return withPG(core, pg, readFile)
 	}
-	return func(name string, dbCfg *config.DatabaseConfig, _ string) error {
-		if inside(outDir, out) {
+	return func(name string, dbCfg *config.DatabaseConfig, committed string) error {
+		if !isSeparate(committed, out) {
 			return errDroppedOut
 		}
 		ddl, err := readFile(pgSchema)
@@ -70,12 +70,26 @@ func selectGenerator(
 	}
 }
 
-// inside は、path が dir かその下を指すか、比べられないときに true を返します。
-func inside(dir, path string) bool {
-	absDir, errDir := filepath.Abs(dir)
-	absPath, errPath := filepath.Abs(path)
-	rel, errRel := filepath.Rel(absDir, absPath)
-	return errDir != nil || errPath != nil || errRel != nil || filepath.IsLocal(rel)
+// isSeparate は、path が、dir の外にある空のディレクトリかを返します。記号リンクは、たどった先で比べます。
+// 空であることも求めるのは、中にあるリンクを通して dir へ書くのを防ぐためです。
+func isSeparate(dir, path string) bool {
+	realDir, errDir := realPath(dir)
+	realOut, errOut := realPath(path)
+	rel, errRel := filepath.Rel(realDir, realOut)
+	entries, errRead := os.ReadDir(realOut)
+	return errDir == nil && errOut == nil && errRel == nil && errRead == nil && !filepath.IsLocal(rel) && len(entries) == 0
+}
+
+func realPath(path string) (string, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		return "", xerrors.Wrap(err, "failed to resolve path")
+	}
+	resolved, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		return "", xerrors.Wrap(err, "failed to resolve path")
+	}
+	return resolved, nil
 }
 
 // withPG は、core の後に、PostgreSQL 固有機能の PoC の表を outDir の下の pg へ生成します。
