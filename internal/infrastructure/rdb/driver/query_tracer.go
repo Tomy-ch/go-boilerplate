@@ -42,8 +42,8 @@ type queryTracer struct {
 
 // NewQueryTracer は、span(otelpgx)・クエリログ(終了/スロー/エラー)・クエリメトリクス記録を行う pgx.QueryTracer を生成します。
 func NewQueryTracer(
-	dbCfg *config.DatabaseConfig,
-	obsCfg *config.ObservabilityConfig,
+	dbCfg config.DatabaseConfig,
+	obsCfg config.ObservabilityConfig,
 	tracer *otelpgx.Tracer,
 	recorder QueryRecorder,
 	logger logging.Logger,

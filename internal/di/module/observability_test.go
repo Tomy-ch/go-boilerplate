@@ -114,7 +114,7 @@ func observeSignals(t *testing.T, sw signalSwitches) signalOutcome {
 		tf      observability.TracerFactory
 		core    logging.LogCore
 		extract logging.TraceExtractor
-		obsCfg  *config.ObservabilityConfig
+		obsCfg  config.ObservabilityConfig
 	)
 	receiver := testkit.NewOTLPReceiver(t)
 	stop := startObservability(t, sw, receiver.URL(), &tf, &core, &extract, &obsCfg)
@@ -202,10 +202,10 @@ func TestObservabilityModule_ProvidesTracerFactory(t *testing.T) {
 				fx.Provide(func() lifecycle.Registrar { return mockReg }),
 				fx.Provide(func() logging.Logger { return mockLog }),
 				fx.Provide(func() logging.LogFieldBuilder { return mockLF }),
-				fx.Provide(func() *config.ApplicationConfig {
+				fx.Provide(func() config.ApplicationConfig {
 					return config.NewApplicationConfig(config.MockConfigForTest(t))
 				}),
-				fx.Provide(func() *config.ObservabilityConfig {
+				fx.Provide(func() config.ObservabilityConfig {
 					oc := config.NewObservabilityConfig(config.MockConfigForTest(t, func(in *config.Loader) {
 						in.Observability.TracesExporter = ""
 						in.Observability.MetricsExporter = ""
@@ -213,7 +213,7 @@ func TestObservabilityModule_ProvidesTracerFactory(t *testing.T) {
 					}))
 					return oc
 				}),
-				fx.Provide(func() *config.EndpointConfig {
+				fx.Provide(func() config.EndpointConfig {
 					return config.NewEndpointConfig(config.MockConfigForTest(t))
 				}),
 				fx.Provide(system.NewBuildInfo),
@@ -245,13 +245,13 @@ func TestObservabilityModule(t *testing.T) {
 			fx.Provide(func() lifecycle.Registrar { return mockReg }),
 			fx.Provide(func() logging.Logger { return mockLog }),
 			fx.Provide(func() logging.LogFieldBuilder { return mockLF }),
-			fx.Provide(func() *config.ApplicationConfig {
+			fx.Provide(func() config.ApplicationConfig {
 				return config.NewApplicationConfig(config.MockConfigForTest(t))
 			}),
-			fx.Provide(func() *config.ObservabilityConfig {
+			fx.Provide(func() config.ObservabilityConfig {
 				return config.NewObservabilityConfig(config.MockConfigForTest(t))
 			}),
-			fx.Provide(func() *config.EndpointConfig {
+			fx.Provide(func() config.EndpointConfig {
 				return config.NewEndpointConfig(config.MockConfigForTest(t))
 			}),
 			fx.Provide(system.NewBuildInfo),

@@ -24,7 +24,7 @@ type authorizer struct{}
 // 事実上無効になる危険があります。この安全保証を呼び出し側（DI 配線）の正しさに委ねると、
 // 配線ミス一つで破れてしまうため、危険な実装である allowall 自身が前提条件として担保します。
 // 非本番環境（local / ci / test / dast）以外では生成を拒否してエラーを返します（fail-closed）。
-func New(appCfg *config.ApplicationConfig) (authzbd.Authorizer, error) {
+func New(appCfg config.ApplicationConfig) (authzbd.Authorizer, error) {
 	switch appCfg.Env() {
 	case config.EnvLocal, config.EnvCI, config.EnvTest, config.EnvDast:
 		return &authorizer{}, nil

@@ -34,12 +34,12 @@ func newTestResource(t *testing.T) *resource.Resource {
 	return res
 }
 
-func newTestObsCfg(t *testing.T, edits ...func(*config.Loader)) *config.ObservabilityConfig {
+func newTestObsCfg(t *testing.T, edits ...func(*config.Loader)) config.ObservabilityConfig {
 	t.Helper()
 	return config.NewObservabilityConfig(config.MockConfigForTest(t, edits...))
 }
 
-func newTestEndpointCfg(t *testing.T, edits ...func(*config.Loader)) *config.EndpointConfig {
+func newTestEndpointCfg(t *testing.T, edits ...func(*config.Loader)) config.EndpointConfig {
 	t.Helper()
 	return config.NewEndpointConfig(config.MockConfigForTest(t, edits...))
 }

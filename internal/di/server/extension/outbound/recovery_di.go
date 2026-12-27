@@ -23,7 +23,7 @@ func RecoveryModule() fx.Option {
 
 // RecoveryMiddleware は、リカバリ制御ミドルウェアを提供します。
 func RecoveryMiddleware(
-	logger logging.Logger, lf logging.LogFieldBuilder, appCfg *config.ApplicationConfig, red redaction.Redactor,
+	logger logging.Logger, lf logging.LogFieldBuilder, appCfg config.ApplicationConfig, red redaction.Redactor,
 ) extension.UseMiddlewareOut {
 	return extension.UseMiddlewareOut{
 		Middleware: extension.UseMiddleware{

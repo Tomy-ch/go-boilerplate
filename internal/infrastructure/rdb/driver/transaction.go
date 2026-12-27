@@ -40,7 +40,7 @@ type txManager struct {
 // NewTransactionManager は、リトライ上限と backoff を config から読んで組み立てます。
 // 0 以下の値は既定値へ倒します（リトライ方針そのものは ADR-0035）。
 func NewTransactionManager(
-	db DatabaseDriver, dbCfg *config.DatabaseConfig, logger logging.Logger, sleeper clock.Sleeper,
+	db DatabaseDriver, dbCfg config.DatabaseConfig, logger logging.Logger, sleeper clock.Sleeper,
 ) tx.Manager {
 	maxAttempts := dbCfg.TxMaxRetries()
 	if maxAttempts <= 0 {

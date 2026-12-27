@@ -38,7 +38,7 @@ var (
 
 type queryOutput struct {
 	db    DatabaseDriver
-	dbCfg *config.DatabaseConfig
+	dbCfg config.DatabaseConfig
 	spans *testkit.SpanRecorder
 	logs  func() string
 }

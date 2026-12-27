@@ -20,7 +20,7 @@ const (
 )
 
 // metricsServer は、メトリクス/pprof（DefaultServeMux）を公開する補助 HTTP サーバーを生成します。
-func metricsServer(mtcCfg *config.MetricsConfig) *http.Server {
+func metricsServer(mtcCfg config.MetricsConfig) *http.Server {
 	return &http.Server{
 		Addr:              mtcCfg.Host() + ":" + strconv.Itoa(mtcCfg.Port()),
 		Handler:           http.DefaultServeMux,
@@ -33,7 +33,7 @@ func metricsServer(mtcCfg *config.MetricsConfig) *http.Server {
 
 // NewMetricsServer は、メトリクスサーバーの開始および終了関数を生成します。
 // 終了関数は処理中のリクエストを待たずに接続を閉じます。待つと、その分だけ本体の停止の猶予が減ります。
-func NewMetricsServer(mtcCfg *config.MetricsConfig, logger logging.Logger) (func(), func(ctx context.Context)) {
+func NewMetricsServer(mtcCfg config.MetricsConfig, logger logging.Logger) (func(), func(ctx context.Context)) {
 	metricsSrv := metricsServer(mtcCfg)
 
 	start := func() {

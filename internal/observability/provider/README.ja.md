@@ -22,7 +22,7 @@
 OpenTelemetry のトレーサープロバイダを初期化します。
 
 ```go
-func NewTracerProvider(obsCfg *config.ObservabilityConfig, epCfg *config.EndpointConfig, res *resource.Resource) (*sdktrace.TracerProvider, error)
+func NewTracerProvider(obsCfg config.ObservabilityConfig, epCfg config.EndpointConfig, res *resource.Resource) (*sdktrace.TracerProvider, error)
 ```
 
 特徴
@@ -42,8 +42,8 @@ func NewTracerProvider(obsCfg *config.ObservabilityConfig, epCfg *config.Endpoin
 ## NewResource / NewMeterProvider
 
 ```go
-func NewResource(appCfg *config.ApplicationConfig, bi system.BuildInfo) (*resource.Resource, error)
-func NewMeterProvider(obsCfg *config.ObservabilityConfig, epCfg *config.EndpointConfig, res *resource.Resource) (*sdkmetric.MeterProvider, error)
+func NewResource(appCfg config.ApplicationConfig, bi system.BuildInfo) (*resource.Resource, error)
+func NewMeterProvider(obsCfg config.ObservabilityConfig, epCfg config.EndpointConfig, res *resource.Resource) (*sdkmetric.MeterProvider, error)
 ```
 
 - `NewResource` は `service.name` / `deployment.environment` / `service.version` /
@@ -59,8 +59,8 @@ func NewMeterProvider(obsCfg *config.ObservabilityConfig, epCfg *config.Endpoint
 ## NewLoggerProvider / NewLogCore（OTLP ログ）
 
 ```go
-func NewLoggerProvider(obsCfg *config.ObservabilityConfig, epCfg *config.EndpointConfig, res *resource.Resource) (*sdklog.LoggerProvider, error)
-func NewLogCore(obsCfg *config.ObservabilityConfig, appCfg *config.ApplicationConfig, lp *sdklog.LoggerProvider) logging.LogCore
+func NewLoggerProvider(obsCfg config.ObservabilityConfig, epCfg config.EndpointConfig, res *resource.Resource) (*sdklog.LoggerProvider, error)
+func NewLogCore(obsCfg config.ObservabilityConfig, appCfg config.ApplicationConfig, lp *sdklog.LoggerProvider) logging.LogCore
 ```
 
 - `NewLoggerProvider` は OTLP ログエクスポータ（batch processor）を `LogsEnabled()` のとき

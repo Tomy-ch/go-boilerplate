@@ -233,7 +233,7 @@ Utilities for building DB connection DSNs.
 ## NewTransactionManager
 
 ```go
-func NewTransactionManager(db DatabaseDriver, dbCfg *config.DatabaseConfig, logger logging.Logger, sleeper clock.Sleeper) tx.Manager
+func NewTransactionManager(db DatabaseDriver, dbCfg config.DatabaseConfig, logger logging.Logger, sleeper clock.Sleeper) tx.Manager
 ```
 
 Constructor that implements `tx.Manager` (`internal/usecase/boundary/tx`) for the Usecase layer.

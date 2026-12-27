@@ -30,8 +30,8 @@ func realtimeCleanupRunDeps(t *testing.T) fx.Option {
 
 	return fx.Options(
 		lifecycle.Module(), clockModule(), RealtimeCleanupModule(),
-		fx.Provide(func() *config.EndpointConfig { return config.NewEndpointConfig(cfg) }),
-		fx.Provide(func() *config.RealtimeConfig { return config.NewRealtimeConfig(cfg) }),
+		fx.Provide(func() config.EndpointConfig { return config.NewEndpointConfig(cfg) }),
+		fx.Provide(func() config.RealtimeConfig { return config.NewRealtimeConfig(cfg) }),
 		fx.Provide(func() logging.Logger { return logging.NewTestLogger(t) }),
 		fx.Provide(func() observability.TracerFactory { return observability.NewNoopTracerFactory(t) }),
 		fx.Provide(func() *otelhttpclient.OutboundHTTPClient { return otelhttpclient.NewDisabledOutboundHTTPClient(true) }),

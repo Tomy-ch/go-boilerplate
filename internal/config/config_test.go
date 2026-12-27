@@ -40,7 +40,7 @@ func TestNew(t *testing.T) {
 		t.Run("configに必要な環境変数が全て設定されている場合", func(t *testing.T) { //nolint:paralleltest // t.Setenv/t.Chdir使用のため並列化不可
 			setEnvVarsForTesting(t)
 			//nolint:dupl // Config の全フィールドを網羅比較するための構造体リテラルであり、mock 側期待値との重複は不可避
-			expected := &Config{
+			expected := Config{
 				os: OperatingSystemConfig{
 					env: operatingSystemEnv{
 						Timezone: expectedOSTimeZone,
@@ -295,7 +295,7 @@ func TestNew(t *testing.T) {
 
 			embeddedAppEnv = EnvDevelopment
 			rejected, err := New()
-			assert.Nil(t, rejected)
+			assert.Zero(t, rejected)
 			require.ErrorIs(t, err, ErrFailedToParseConfig)
 		})
 
@@ -318,7 +318,7 @@ func TestNew(t *testing.T) {
 			t.Setenv("SERVER_ENV", expectedApplicationEnv)
 
 			actual, err := New()
-			assert.Nil(t, actual)
+			assert.Zero(t, actual)
 			require.ErrorContains(t, err, "APP_MODE")
 		})
 
@@ -327,7 +327,7 @@ func TestNew(t *testing.T) {
 			t.Setenv("APP_MODE", "invalid_env")
 
 			actual, err := New()
-			assert.Nil(t, actual)
+			assert.Zero(t, actual)
 			require.ErrorIs(t, err, ErrInvalidAppMode)
 		})
 
@@ -336,7 +336,7 @@ func TestNew(t *testing.T) {
 			t.Setenv("SECURITY_CIDR", "invalid_cidr") // 無効なCIDR
 
 			actual, err := New()
-			assert.Nil(t, actual)
+			assert.Zero(t, actual)
 			require.ErrorIs(t, err, ErrFailedToParseCIDR)
 		})
 
@@ -347,7 +347,7 @@ func TestNew(t *testing.T) {
 			t.Setenv("OS_TZ", "")
 
 			actual, err := New()
-			assert.Nil(t, actual)
+			assert.Zero(t, actual)
 			require.ErrorContains(t, err, "OS_TZ")
 		})
 
@@ -356,7 +356,7 @@ func TestNew(t *testing.T) {
 			t.Setenv("METRICS_USERNAME", "") // 空文字は required を通過するが notEmpty で弾く
 
 			actual, err := New()
-			assert.Nil(t, actual)
+			assert.Zero(t, actual)
 			require.ErrorContains(t, err, "METRICS_USERNAME")
 		})
 
@@ -365,7 +365,7 @@ func TestNew(t *testing.T) {
 			t.Setenv("METRICS_PASSWORD", "") // 空文字は required を通過するが notEmpty で弾く
 
 			actual, err := New()
-			assert.Nil(t, actual)
+			assert.Zero(t, actual)
 			require.ErrorContains(t, err, "METRICS_PASSWORD")
 		})
 	})
@@ -1111,8 +1111,8 @@ func TestValidateServerShutdown(t *testing.T) {
 		t.Run("シャットダウン猶予がリクエスト予算を上回る場合、nilを返す", func(t *testing.T) {
 			t.Parallel()
 
-			appCfg := &ApplicationConfig{env: applicationEnv{ShutdownTimeout: 90 * time.Second}}
-			srvCfg := &ServerConfig{env: serverEnv{RequestTimeout: 60 * time.Second}}
+			appCfg := ApplicationConfig{env: applicationEnv{ShutdownTimeout: 90 * time.Second}}
+			srvCfg := ServerConfig{env: serverEnv{RequestTimeout: 60 * time.Second}}
 
 			require.NoError(t, ValidateServerShutdown(appCfg, srvCfg))
 		})
@@ -1124,8 +1124,8 @@ func TestValidateServerShutdown(t *testing.T) {
 		t.Run("シャットダウン猶予がリクエスト予算を下回る場合、ErrShutdownTimeoutBelowRequestTimeoutを返す", func(t *testing.T) {
 			t.Parallel()
 
-			appCfg := &ApplicationConfig{env: applicationEnv{ShutdownTimeout: 60*time.Second - time.Second}}
-			srvCfg := &ServerConfig{env: serverEnv{RequestTimeout: 60 * time.Second}}
+			appCfg := ApplicationConfig{env: applicationEnv{ShutdownTimeout: 60*time.Second - time.Second}}
+			srvCfg := ServerConfig{env: serverEnv{RequestTimeout: 60 * time.Second}}
 
 			err := ValidateServerShutdown(appCfg, srvCfg)
 			require.ErrorIs(t, err, ErrShutdownTimeoutBelowRequestTimeout)
@@ -1142,8 +1142,8 @@ func TestValidateUploadBodyLimit(t *testing.T) {
 		t.Run("ボディ上限がアップロード上限を上回る場合、nilを返す", func(t *testing.T) {
 			t.Parallel()
 
-			srvCfg := &ServerConfig{env: serverEnv{BodyLimitMB: 6}}
-			objCfg := &ObjectStorageConfig{env: objectStorageEnv{MaxUploadBytes: 5 * BytesPerMB}}
+			srvCfg := ServerConfig{env: serverEnv{BodyLimitMB: 6}}
+			objCfg := ObjectStorageConfig{env: objectStorageEnv{MaxUploadBytes: 5 * BytesPerMB}}
 
 			require.NoError(t, ValidateUploadBodyLimit(srvCfg, objCfg))
 		})
@@ -1155,8 +1155,8 @@ func TestValidateUploadBodyLimit(t *testing.T) {
 		t.Run("ボディ上限がアップロード上限と同値の場合、ErrBodyLimitBelowMaxUploadBytesを返す", func(t *testing.T) {
 			t.Parallel()
 
-			srvCfg := &ServerConfig{env: serverEnv{BodyLimitMB: 5}}
-			objCfg := &ObjectStorageConfig{env: objectStorageEnv{MaxUploadBytes: 5 * BytesPerMB}}
+			srvCfg := ServerConfig{env: serverEnv{BodyLimitMB: 5}}
+			objCfg := ObjectStorageConfig{env: objectStorageEnv{MaxUploadBytes: 5 * BytesPerMB}}
 
 			err := ValidateUploadBodyLimit(srvCfg, objCfg)
 			require.ErrorIs(t, err, ErrBodyLimitBelowMaxUploadBytes)

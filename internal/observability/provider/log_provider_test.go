@@ -108,7 +108,7 @@ func shutdownLoggerProvider(t *testing.T, lp *sdklog.LoggerProvider) {
 	_ = lp.Shutdown(ctx)
 }
 
-func newTestAppCfg(t *testing.T) *config.ApplicationConfig {
+func newTestAppCfg(t *testing.T) config.ApplicationConfig {
 	t.Helper()
 	return config.NewApplicationConfig(config.MockConfigForTest(t))
 }

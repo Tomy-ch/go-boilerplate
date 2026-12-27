@@ -16,7 +16,7 @@ import (
 // newTestPublisher は、判別子に対応する publish 実装を構築します。
 // New の引数はサンプル削除で変わるため、呼び出しをここへ集約してマーカーを 1 箇所に留めます。
 func newTestPublisher(
-	t *testing.T, cfg *config.OutboxConfig, epCfg *config.EndpointConfig,
+	t *testing.T, cfg config.OutboxConfig, epCfg config.EndpointConfig,
 ) (boundary.Publisher, error) {
 	t.Helper()
 	// sample-api:replace-begin

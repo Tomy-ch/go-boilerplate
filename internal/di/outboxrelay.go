@@ -15,7 +15,7 @@ import (
 )
 
 // outboxRelayCommonOptions は、relay / replay が共有する共通モジュール群を返します。
-func outboxRelayCommonOptions(cfg *config.Config) []fx.Option {
+func outboxRelayCommonOptions(cfg config.Config) []fx.Option {
 	return []fx.Option{
 		lifecycle.Module(),
 		module.ConfigModule(cfg),
@@ -29,13 +29,13 @@ func outboxRelayCommonOptions(cfg *config.Config) []fx.Option {
 }
 
 // NewOutboxRelayCore は、channel を担う relay 常駐プロセス用の fx.App を構成する fx.Option を返します。
-func NewOutboxRelayCore(cfg *config.Config, channel outboxbndry.Channel) fx.Option {
+func NewOutboxRelayCore(cfg config.Config, channel outboxbndry.Channel) fx.Option {
 	return fx.Options(append(outboxRelayCommonOptions(cfg), module.OutboxRelayModule(channel))...)
 }
 
 // NewOutboxRelayApp は、channel を担う relay 常駐プロセス用の fx.App を生成します。
 // 停止軸を停止猶予へ一本化する理由は internal/di/README.md の Execution Profile Switching を参照。
-func NewOutboxRelayApp(cfg *config.Config, channel outboxbndry.Channel) *fx.App {
+func NewOutboxRelayApp(cfg config.Config, channel outboxbndry.Channel) *fx.App {
 	return fx.New(
 		NewOutboxRelayCore(cfg, channel),
 		fx.StopTimeout(config.NewApplicationConfig(cfg).ShutdownTimeout()),
@@ -47,7 +47,7 @@ func NewOutboxRelayApp(cfg *config.Config, channel outboxbndry.Channel) *fx.App 
 // 書き換えた行数と発生したエラーを返します。messageID が nil の場合は全 dead 行を対象とします。
 // 起動した後は、ctx がキャンセルされても停止処理を行い、そのエラーも合わせて返します。
 // DI グラフの構築に失敗した場合、replay を実行せずその構築エラーを返します。
-func RunOutboxReplay(ctx context.Context, cfg *config.Config, messageID *uuid.UUID) (int64, error) {
+func RunOutboxReplay(ctx context.Context, cfg config.Config, messageID *uuid.UUID) (int64, error) {
 	var replay outboxuc.ReplayUsecase
 
 	opts := append(outboxRelayCommonOptions(cfg),

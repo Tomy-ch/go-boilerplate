@@ -18,7 +18,7 @@ import (
 
 // NewWorkerCore は、worker 実行用の fx.App を構成する fx.Option を返します。
 // grace は、プロセスの停止の猶予です（[hook.StopGrace]）。
-func NewWorkerCore(cfg *config.Config, grace hook.StopGrace) fx.Option {
+func NewWorkerCore(cfg config.Config, grace hook.StopGrace) fx.Option {
 	return fx.Options(
 		shutdowner.Module(),
 		lifecycle.Module(),
@@ -38,7 +38,7 @@ func NewWorkerCore(cfg *config.Config, grace hook.StopGrace) fx.Option {
 // 起動の途中で停止を求められ、engine を起動せずに片付いたときは、start の返すチャンネルに nil が届きます。
 // 起動を終えていなければ、stop は何もしません。start と stop は同じ goroutine から順に呼びます。
 // DI グラフの構築に失敗した場合、返す start／stop はいずれもその構築エラーを返します。
-func RunWorker(cfg *config.Config, grace *stopgrace.Grace) (cliworker.StartFunc, StopFunc) {
+func RunWorker(cfg config.Config, grace *stopgrace.Grace) (cliworker.StartFunc, StopFunc) {
 	var (
 		state  workerboundary.State
 		logger logging.Logger

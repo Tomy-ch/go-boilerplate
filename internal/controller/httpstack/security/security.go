@@ -17,7 +17,7 @@ const headerCrossOriginResourcePolicy = "Cross-Origin-Resource-Policy"
 // Middleware は、Content-Type-Options / Referrer-Policy / X-Frame-Options / HSTS /
 // Cross-Origin-Resource-Policy を設定する Echo セキュリティミドルウェアを返します。
 // 各値は SecurityConfig から取得します。
-func Middleware(secCfg *config.SecurityConfig) echo.MiddlewareFunc {
+func Middleware(secCfg config.SecurityConfig) echo.MiddlewareFunc {
 	secure := middleware.SecureWithConfig(buildSecureConfig(secCfg))
 	corp := secCfg.CrossOriginResourcePolicy()
 
@@ -39,7 +39,7 @@ func applyCORP(h http.Header, policy string) {
 	h.Set(headerCrossOriginResourcePolicy, policy)
 }
 
-func buildSecureConfig(secCfg *config.SecurityConfig) middleware.SecureConfig {
+func buildSecureConfig(secCfg config.SecurityConfig) middleware.SecureConfig {
 	return middleware.SecureConfig{
 		ContentTypeNosniff:    secCfg.ContentTypeNosniff(),
 		ReferrerPolicy:        secCfg.ReferrerPolicy(),

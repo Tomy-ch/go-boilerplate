@@ -23,13 +23,13 @@ func BindHandler(
     tf observability.TracerFactory,
     loc *time.Location,
     bi system.BuildInfo,
-    ac *config.ApplicationConfig,
+    ac config.ApplicationConfig,
 )
 ```
 
 - `bi system.BuildInfo` は、`ldflags` で注入された `Version()`・`Revision()`・
   `BuildDate()` の値を提供します。
-- `ac *config.ApplicationConfig` は、稼働中の `Env()` と `Name()` を提供します。
+- `ac config.ApplicationConfig` は、稼働中の `Env()` と `Name()` を提供します。
 - `loc *time.Location` は、ビルド日時の描画に用いる location です。
 - `tf observability.TracerFactory` は、controller 層の `LayerTracer` を生成します。
 

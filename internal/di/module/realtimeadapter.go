@@ -45,8 +45,8 @@ func RealtimeAdapterModule() fx.Option {
 // provideRealtimeClient は、Realtime Delivery の store が共有する DynamoDB クライアントを組み立てます。
 // 資格情報を解決できない場合はエラーを返し、app.Start を失敗させます。
 func provideRealtimeClient(
-	cfg *config.RealtimeConfig,
-	epCfg *config.EndpointConfig,
+	cfg config.RealtimeConfig,
+	epCfg config.EndpointConfig,
 	outbound *otelhttpclient.OutboundHTTPClient,
 ) (*awsdynamodb.Client, error) {
 	return dynamodbclient.New(context.Background(), dynamodbclient.Config{
@@ -60,7 +60,7 @@ func provideRealtimeClient(
 
 func provideStreamTicketStore(
 	c *awsdynamodb.Client,
-	cfg *config.RealtimeConfig,
+	cfg config.RealtimeConfig,
 	tf observability.TracerFactory,
 ) rt.StreamTicketStore {
 	return streamticket.New(c, cfg.StreamTicketTable(), tf)
@@ -73,7 +73,7 @@ func provideRealtimeSecretGenerator() rt.SecretGenerator {
 // provideTicketIssuer は、ticket の発行を組み立てます。要求の制限時間が正でないか
 // ucrealtime.MaxIssueRequestTimeout を超える設定では失敗します。
 func provideTicketIssuer(
-	srvCfg *config.ServerConfig,
+	srvCfg config.ServerConfig,
 	store rt.StreamTicketStore,
 	secrets rt.SecretGenerator,
 	clk clock.Clock,

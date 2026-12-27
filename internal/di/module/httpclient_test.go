@@ -207,13 +207,13 @@ func newHTTPClientTestApp(t *testing.T, extra ...fx.Option) *fx.App {
 		fx.Provide(func() lifecycle.Registrar { return mockReg }),
 		fx.Provide(func() logging.Logger { return mockLog }),
 		fx.Provide(func() logging.LogFieldBuilder { return mockLF }),
-		fx.Provide(func() *config.ApplicationConfig {
+		fx.Provide(func() config.ApplicationConfig {
 			return config.NewApplicationConfig(config.MockConfigForTest(t))
 		}),
-		fx.Provide(func() *config.ObservabilityConfig {
+		fx.Provide(func() config.ObservabilityConfig {
 			return config.NewObservabilityConfig(config.MockConfigForTest(t))
 		}),
-		fx.Provide(func() *config.EndpointConfig {
+		fx.Provide(func() config.EndpointConfig {
 			return config.NewEndpointConfig(config.MockConfigForTest(t))
 		}),
 		fx.Provide(infrasystem.NewBuildInfo),
