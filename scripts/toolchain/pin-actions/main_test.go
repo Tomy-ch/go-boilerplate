@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1293,9 +1294,9 @@ func Test_githubGet(t *testing.T) {
 
 		//nolint:paralleltest // 親が t.Setenv を使用するため並列化できない
 		t.Run("応答を得られなければステータスを返さずエラーにする", func(t *testing.T) {
-			reached := make(chan struct{}, 1)
+			var reached atomic.Int32
 			base := githubAPIStub(t, func(http.ResponseWriter, *http.Request) {
-				reached <- struct{}{}
+				reached.Add(1)
 				panic(http.ErrAbortHandler)
 			})
 
@@ -1304,7 +1305,7 @@ func Test_githubGet(t *testing.T) {
 
 			var failure *url.Error
 			require.ErrorAs(t, err, &failure)
-			assert.Len(t, reached, 1)
+			assert.Equal(t, int32(1), reached.Load())
 			assert.Zero(t, st)
 		})
 
@@ -1422,17 +1423,18 @@ func Test_refAgeDays(t *testing.T) {
 
 		t.Run("Release の取得で通信に失敗したらエラーを返す", func(t *testing.T) {
 			t.Parallel()
-			reached := make(chan string, 2)
-			base := githubAPIStub(t, func(_ http.ResponseWriter, r *http.Request) {
-				reached <- r.URL.Path
+			var reached atomic.Int32
+			base := githubAPIStub(t, func(http.ResponseWriter, *http.Request) {
+				reached.Add(1)
 				panic(http.ErrAbortHandler)
 			})
 
 			_, err := refAgeDays(t.Context(), base, repo, tag, shaCheckout)
 
-			require.ErrorContains(t, err, "/releases/tags/"+tag)
-			require.Len(t, reached, 1)
-			assert.Contains(t, <-reached, "/releases/tags/"+tag)
+			var failure *url.Error
+			require.ErrorAs(t, err, &failure)
+			assert.Equal(t, base+"/repos/"+repo+"/releases/tags/"+tag, failure.URL)
+			assert.Equal(t, int32(1), reached.Load())
 		})
 
 		t.Run("commit の取得で通信に失敗したらエラーを返す", func(t *testing.T) {
@@ -2076,8 +2078,7 @@ func useGitStub(t *testing.T) {
 
 // githubAPIStub は GitHub API の代わりに要求を h に渡すテストサーバを立て、その base URL を返す。
 // keep-alive は無効にする。githubGet が使う http.DefaultClient の接続プールはプロセス共有で、
-// httptest.Server.Close() はそのプールの idle 接続をまとめて閉じるため、接続が残っていると
-// 別の並列サブテストのサーバ終了が進行中のリクエストを切る。
+// 並列のサブテストが httptest.Server.Close() を呼ぶと、そのプールの idle 接続もまとめて閉じられるため。
 func githubAPIStub(t *testing.T, h http.HandlerFunc) string {
 	t.Helper()
 	srv := httptest.NewUnstartedServer(h)
