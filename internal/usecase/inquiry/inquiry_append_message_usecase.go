@@ -39,7 +39,6 @@ func (u *usecase) appendForUser(ctx context.Context, params AppendMessageParams)
 }
 
 // lockOrCreateInquiry は、利用者の問い合わせをロックした状態で返します。無ければ作ります。
-// CreateIfAbsent が返す行はロック済みなので、ここで LockByID を足してはなりません。
 func (u *usecase) lockOrCreateInquiry(
 	ctx context.Context,
 	userID uuid.UUID,

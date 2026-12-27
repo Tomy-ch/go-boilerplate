@@ -94,7 +94,7 @@ func (u *usecase) GetInquiryHistory(
 }
 
 // Reply は、運営の回答を追加します。
-// 追加の手順は利用者の投稿と同じで、送り手の種別と問い合わせの決め方だけが異なります。
+// 追加の手順は利用者の投稿と同じです。問い合わせが存在しない場合は NotFound を返します。
 func (u *usecase) Reply(
 	ctx context.Context,
 	authn *authbd.Authn,
