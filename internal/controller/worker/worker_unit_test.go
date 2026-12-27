@@ -18,7 +18,6 @@ import (
 	bw "go-boilerplate/internal/usecase/boundary/worker"
 	mock_worker "go-boilerplate/internal/usecase/boundary/worker/mock"
 	"go-boilerplate/internal/usecase/boundary/worker/testkit"
-	"go-boilerplate/pkg/backoff"
 	"go-boilerplate/pkg/xerrors"
 )
 
@@ -377,67 +376,6 @@ func Test_classify(t *testing.T) {
 	})
 }
 
-func Test_circuit_onFailure(t *testing.T) {
-	t.Parallel()
-
-	bo := backoff.Exponential{Initial: 100 * time.Millisecond, Max: time.Second, Multiplier: 2}
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("Closed で連続失敗が閾値に達すると Open へ遷移する", func(t *testing.T) {
-			t.Parallel()
-
-			c := newCircuit(2, bo)
-			c.onFailure()
-			assert.Equal(t, phaseClosed, c.phaseNow())
-
-			c.onFailure()
-			assert.Equal(t, phaseOpen, c.phaseNow())
-		})
-
-		t.Run("Half-open での失敗は即 Open へ戻す", func(t *testing.T) {
-			t.Parallel()
-
-			c := newCircuit(1, bo)
-			c.onFailure()
-			c.toHalfOpen()
-			require.Equal(t, phaseHalfOpen, c.phaseNow())
-
-			c.onFailure()
-			assert.Equal(t, phaseOpen, c.phaseNow())
-		})
-
-		t.Run("Open 中の失敗では状態と cooldown が変化しない", func(t *testing.T) {
-			t.Parallel()
-
-			c := newCircuit(1, bo)
-			c.onFailure()
-			require.Equal(t, phaseOpen, c.phaseNow())
-			cdBefore := c.cooldown()
-
-			c.onFailure()
-			assert.Equal(t, phaseOpen, c.phaseNow())
-			assert.Equal(t, cdBefore, c.cooldown())
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("threshold が 0 以下の場合は連続失敗しても Open しない", func(t *testing.T) {
-			t.Parallel()
-
-			c := newCircuit(0, bo)
-			for range 5 {
-				c.onFailure()
-			}
-
-			assert.Equal(t, phaseClosed, c.phaseNow())
-		})
-	})
-}
-
 func Test_run_routePermanent(t *testing.T) {
 	t.Parallel()
 
@@ -526,9 +464,30 @@ func Test_run_dispatchAll(t *testing.T) {
 			w := testWorker{name: "w", cons: f, handler: handlerFunc(func(context.Context, bw.Message) error { return nil })}
 			r := newRun(newTestEngine(t, baseSettings(), w), w)
 
-			r.dispatchAll(context.Background(), nil)
+			r.dispatchAll(context.Background(), nil, nil)
 
-			assert.Empty(t, r.inflight) // in-flight トークンが 1 つも計上されないこと
+			assert.Empty(t, r.inflight)
+		})
+
+		t.Run("受信した全件に、その受信の試行を付けて渡す", func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				w := testWorker{name: "w", cons: testkit.NewFake(), handler: handlerFunc(func(context.Context, bw.Message) error { return nil })}
+				r := newRun(newTestEngine(t, baseSettings(), w), w)
+				got := make(chan delivery, 2)
+				r.keyed = newKeyedDispatcher(2, func(_ context.Context, d delivery) { got <- d })
+				probe := &probeBatch{}
+
+				r.dispatchAll(context.Background(), []bw.Message{{ID: "a"}, {ID: "b"}}, probe)
+				synctest.Wait()
+
+				require.Len(t, got, 2)
+				first, second := <-got, <-got
+				assert.ElementsMatch(t, []string{"a", "b"}, []string{first.msg.ID, second.msg.ID})
+				assert.Same(t, probe, first.probe)
+				assert.Same(t, probe, second.probe)
+			})
 		})
 	})
 }
@@ -598,186 +557,6 @@ func Test_msgFields(t *testing.T) {
 	})
 }
 
-func Test_circuit_onSuccess(t *testing.T) {
-	t.Parallel()
-
-	bo := backoff.Exponential{Initial: 100 * time.Millisecond, Max: time.Second, Multiplier: 2}
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("Half-open での成功は Closed へ復帰し openCount を 0 に戻す", func(t *testing.T) {
-			t.Parallel()
-
-			c := newCircuit(1, bo)
-			c.onFailure() // Closed -> Open (threshold=1)
-			c.toHalfOpen()
-			require.Equal(t, phaseHalfOpen, c.phaseNow())
-
-			c.onSuccess()
-
-			assert.Equal(t, phaseClosed, c.phaseNow())
-			assert.Zero(t, c.openCount)
-		})
-
-		t.Run("Closed での成功では状態を変えず失敗カウントのみリセットする", func(t *testing.T) {
-			t.Parallel()
-
-			c := newCircuit(3, bo)
-			c.onFailure() // failures=1, まだ Closed
-			require.Equal(t, phaseClosed, c.phaseNow())
-
-			c.onSuccess()
-
-			assert.Equal(t, phaseClosed, c.phaseNow())
-			assert.Zero(t, c.failures)
-		})
-	})
-}
-
-func Test_circuit_toHalfOpen(t *testing.T) {
-	t.Parallel()
-
-	bo := backoff.Exponential{Initial: 100 * time.Millisecond, Max: time.Second, Multiplier: 2}
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("Open からは Half-open へ遷移する", func(t *testing.T) {
-			t.Parallel()
-
-			c := newCircuit(1, bo)
-			c.onFailure() // Closed -> Open
-			require.Equal(t, phaseOpen, c.phaseNow())
-
-			c.toHalfOpen()
-
-			assert.Equal(t, phaseHalfOpen, c.phaseNow())
-		})
-
-		t.Run("Open 以外の状態では遷移しない", func(t *testing.T) {
-			t.Parallel()
-
-			c := newCircuit(1, bo)
-			require.Equal(t, phaseClosed, c.phaseNow())
-
-			c.toHalfOpen()
-
-			assert.Equal(t, phaseClosed, c.phaseNow())
-		})
-	})
-}
-
-func Test_circuit_tryBeginProbe(t *testing.T) {
-	t.Parallel()
-
-	bo := backoff.Exponential{Initial: 100 * time.Millisecond, Max: time.Second, Multiplier: 2}
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("Half-open では最初の 1 回だけ true を返し、以降は probing 中として false を返す", func(t *testing.T) {
-			t.Parallel()
-
-			c := newCircuit(1, bo)
-			c.onFailure()  // Closed -> Open
-			c.toHalfOpen() // Open -> Half-open
-			require.Equal(t, phaseHalfOpen, c.phaseNow())
-
-			assert.True(t, c.tryBeginProbe())  // 1 バッチ目のみ投入許可
-			assert.False(t, c.tryBeginProbe()) // 以降は probing 中で拒否
-			assert.False(t, c.tryBeginProbe())
-		})
-
-		t.Run("次の Half-open エピソード（toHalfOpen）で probing がリセットされ再び投入できる", func(t *testing.T) {
-			t.Parallel()
-
-			c := newCircuit(1, bo)
-			c.onFailure()
-			c.toHalfOpen()
-			require.True(t, c.tryBeginProbe())
-			require.False(t, c.tryBeginProbe())
-
-			c.onFailure()  // Half-open 失敗 -> Open（trip）
-			c.toHalfOpen() // 次のエピソード
-
-			assert.True(t, c.tryBeginProbe()) // リセットされ再投入可
-		})
-
-		t.Run("Half-open 成功で Closed 復帰後は probing がリセットされる", func(t *testing.T) {
-			t.Parallel()
-
-			c := newCircuit(1, bo)
-			c.onFailure()
-			c.toHalfOpen()
-			require.True(t, c.tryBeginProbe())
-
-			c.onSuccess() // Half-open -> Closed
-			require.Equal(t, phaseClosed, c.phaseNow())
-
-			c.onFailure()  // 再び Open
-			c.toHalfOpen() // 次の Half-open
-			assert.True(t, c.tryBeginProbe())
-		})
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("Half-open 以外（Closed / Open）では false を返す", func(t *testing.T) {
-			t.Parallel()
-
-			c := newCircuit(2, bo)
-			require.Equal(t, phaseClosed, c.phaseNow())
-			assert.False(t, c.tryBeginProbe()) // Closed
-
-			c.onFailure()
-			c.onFailure() // threshold=2 -> Open
-			require.Equal(t, phaseOpen, c.phaseNow())
-			assert.False(t, c.tryBeginProbe()) // Open
-		})
-	})
-}
-
-func Test_circuit_abortProbe(t *testing.T) {
-	t.Parallel()
-
-	bo := backoff.Exponential{Initial: 100 * time.Millisecond, Max: time.Second, Multiplier: 2}
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("Half-open の probing 中に呼ぶと probing を解除し再 probe できる", func(t *testing.T) {
-			t.Parallel()
-
-			c := newCircuit(1, bo)
-			c.onFailure()                       // Closed -> Open
-			c.toHalfOpen()                      // Open -> Half-open
-			require.True(t, c.tryBeginProbe())  // probing=true
-			require.False(t, c.tryBeginProbe()) // 既に probing 中
-
-			c.abortProbe()
-
-			assert.Equal(t, phaseHalfOpen, c.phaseNow()) // phase は Half-open のまま
-			assert.True(t, c.tryBeginProbe())            // probing 解除済みなので再 probe 可
-		})
-
-		t.Run("Half-open 以外（Closed / Open）では no-op", func(t *testing.T) {
-			t.Parallel()
-
-			c := newCircuit(1, bo)
-			require.Equal(t, phaseClosed, c.phaseNow())
-			c.abortProbe()
-			assert.Equal(t, phaseClosed, c.phaseNow())
-
-			c.onFailure() // Open
-			require.Equal(t, phaseOpen, c.phaseNow())
-			c.abortProbe()
-			assert.Equal(t, phaseOpen, c.phaseNow())
-		})
-	})
-}
-
 func Test_keyedDispatcher_dispatch(t *testing.T) {
 	t.Parallel()
 
@@ -788,11 +567,11 @@ func Test_keyedDispatcher_dispatch(t *testing.T) {
 			t.Parallel()
 
 			got := make(chan string, 1)
-			kd := newKeyedDispatcher(1, func(_ context.Context, m bw.Message) {
-				got <- m.ID
+			kd := newKeyedDispatcher(1, func(_ context.Context, d delivery) {
+				got <- d.msg.ID
 			})
 
-			kd.dispatch(context.Background(), bw.Message{ID: "a"})
+			kd.dispatch(context.Background(), delivery{msg: bw.Message{ID: "a"}})
 
 			select {
 			case id := <-got:
@@ -806,11 +585,11 @@ func Test_keyedDispatcher_dispatch(t *testing.T) {
 			t.Parallel()
 
 			got := make(chan string, 1)
-			kd := newKeyedDispatcher(1, func(_ context.Context, m bw.Message) {
-				got <- m.ID
+			kd := newKeyedDispatcher(1, func(_ context.Context, d delivery) {
+				got <- d.msg.ID
 			})
 
-			kd.dispatch(context.Background(), bw.Message{ID: "a", PartitionKey: "k"})
+			kd.dispatch(context.Background(), delivery{msg: bw.Message{ID: "a", PartitionKey: "k"}})
 
 			select {
 			case id := <-got:
@@ -837,11 +616,11 @@ func Test_keyedDispatcher_runKey(t *testing.T) {
 			running := 0
 
 			done := make(chan struct{}, 3)
-			kd := newKeyedDispatcher(3, func(_ context.Context, m bw.Message) {
+			kd := newKeyedDispatcher(3, func(_ context.Context, d delivery) {
 				mu.Lock()
 				running++
 				overlapped = overlapped || running > 1
-				order = append(order, m.ID)
+				order = append(order, d.msg.ID)
 				mu.Unlock()
 
 				time.Sleep(tick) // 直列でなければ処理が重なるだけの幅を作る
@@ -852,9 +631,9 @@ func Test_keyedDispatcher_runKey(t *testing.T) {
 				done <- struct{}{}
 			})
 
-			kd.dispatch(context.Background(), bw.Message{ID: "a", PartitionKey: "k"})
-			kd.dispatch(context.Background(), bw.Message{ID: "b", PartitionKey: "k"})
-			kd.dispatch(context.Background(), bw.Message{ID: "c", PartitionKey: "k"})
+			kd.dispatch(context.Background(), delivery{msg: bw.Message{ID: "a", PartitionKey: "k"}})
+			kd.dispatch(context.Background(), delivery{msg: bw.Message{ID: "b", PartitionKey: "k"}})
+			kd.dispatch(context.Background(), delivery{msg: bw.Message{ID: "c", PartitionKey: "k"}})
 
 			for range 3 {
 				select {
@@ -874,9 +653,9 @@ func Test_keyedDispatcher_runKey(t *testing.T) {
 			t.Parallel()
 
 			processed := make(chan struct{}, 1)
-			kd := newKeyedDispatcher(1, func(context.Context, bw.Message) { processed <- struct{}{} })
+			kd := newKeyedDispatcher(1, func(context.Context, delivery) { processed <- struct{}{} })
 
-			kd.dispatch(context.Background(), bw.Message{ID: "a", PartitionKey: "k"})
+			kd.dispatch(context.Background(), delivery{msg: bw.Message{ID: "a", PartitionKey: "k"}})
 
 			select {
 			case <-processed:
@@ -912,7 +691,7 @@ func Test_run_waitCooldown(t *testing.T) {
 			t.Parallel()
 
 			r := newTestRun(t)
-			r.cb.onFailure() // Open へ遷移させ cooldown を確定
+			r.cb.onFailure(nil) // Open へ遷移させ cooldown を確定
 			require.Equal(t, phaseOpen, r.cb.phaseNow())
 
 			ok := r.waitCooldown(context.Background())
@@ -929,7 +708,7 @@ func Test_run_waitCooldown(t *testing.T) {
 			t.Parallel()
 
 			r := newTestRun(t)
-			r.cb.onFailure()
+			r.cb.onFailure(nil)
 			require.Equal(t, phaseOpen, r.cb.phaseNow())
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel()
@@ -945,6 +724,12 @@ func Test_run_waitCooldown(t *testing.T) {
 func Test_run_acquire(t *testing.T) {
 	t.Parallel()
 
+	type acquired struct {
+		n     int
+		probe *probeBatch
+		ok    bool
+	}
+
 	newTestRun := func(t *testing.T) *run {
 		t.Helper()
 		f := testkit.NewFake()
@@ -957,65 +742,91 @@ func Test_run_acquire(t *testing.T) {
 		return newRun(newTestEngine(t, set, w), w)
 	}
 
+	// probing は、2 件が届いて処理中の試行と、その結果を待つ acquire を用意します。
+	probing := func(ctx context.Context, t *testing.T, r *run) (*probeBatch, <-chan acquired) {
+		t.Helper()
+		r.cb.onFailure(nil)
+		r.cb.toHalfOpen()
+		n, probe, ok := r.acquire(ctx)
+		require.True(t, ok)
+		require.NotNil(t, probe)
+		require.Equal(t, 2, n)
+		r.cb.probeReceived(probe, 2)
+		for range 2 {
+			r.inflight <- struct{}{}
+			r.wg.Add(1)
+		}
+
+		got := make(chan acquired, 1)
+		go func() {
+			n, probe, ok := r.acquire(ctx)
+			got <- acquired{n, probe, ok}
+		}()
+		synctest.Wait()
+		require.Empty(t, got)
+		return probe, got
+	}
+
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		// MaxInFlight(10) > CircuitHalfOpenProbe(2) でも、Half-open では probe バッチを 1 度だけ投入し、
-		// 結果が確定するまで新規 Receive を止める（総 probe ≤ CircuitHalfOpenProbe の回帰）。
-		t.Run("Half-open では probe を 1 バッチだけ投入し、結果確定まで再投入せず、確定後は通常 Receive を返す", func(t *testing.T) {
+		t.Run("Closed では BatchSize までを、試行ではない受信として許可する", func(t *testing.T) {
+			t.Parallel()
+
+			n, probe, ok := newTestRun(t).acquire(context.Background())
+
+			assert.True(t, ok)
+			assert.Nil(t, probe)
+			assert.Equal(t, 10, n)
+		})
+
+		t.Run("Closed では、in-flight の空きが BatchSize より少なければ空き数までにする", func(t *testing.T) {
 			t.Parallel()
 
 			r := newTestRun(t)
-			r.cb.onFailure()  // Open へ
-			r.cb.toHalfOpen() // Half-open へ
-			require.Equal(t, phaseHalfOpen, r.cb.phaseNow())
-
-			// 1 回目: MaxInFlight=10 でも probe=2 に制限される。
-			n, ok := r.acquire(context.Background())
-			require.True(t, ok)
-			require.Equal(t, 2, n)
-
-			// probe が in-flight にある状態を再現する。
-			r.inflight <- struct{}{}
 			r.inflight <- struct{}{}
 
-			// 2 回目: probing 中は再投入せずブロックするため goroutine で回す。
-			type acqResult struct {
-				n  int
-				ok bool
-			}
-			ch := make(chan acqResult, 1)
-			go func() {
-				gotN, gotOK := r.acquire(context.Background())
-				ch <- acqResult{gotN, gotOK}
-			}()
+			n, probe, ok := r.acquire(context.Background())
 
-			// probe を再投入していない（＝ブロックしている）ことを確認する。
-			select {
-			case <-ch:
-				t.Fatal("probing 中に acquire が新規 Receive を返した（probe が再投入された）")
-			case <-time.After(50 * time.Millisecond):
-			}
+			assert.True(t, ok)
+			assert.Nil(t, probe)
+			assert.Equal(t, 9, n)
+		})
 
-			// probe 結果の到来を再現: 成功で Closed へ遷移し in-flight を 1 つ解放する。
-			r.cb.onSuccess()
-			<-r.inflight
-			select {
-			case r.slotFreed <- struct{}{}:
-			default:
-			}
+		t.Run("Half-open でも、in-flight の空きが試行の上限より少なければ空き数までにする", func(t *testing.T) {
+			t.Parallel()
 
-			// 起床して Closed の通常 Receive（probe バッチではない）を返す。
-			select {
-			case got := <-ch:
-				assert.True(t, got.ok)
-				// Closed の通常 Receive は min(BatchSize=10, free) を返す。probe で 2 つ充填し 1 つ解放したため
-				// free = cap(10) - 1 = 9 となり、min(10, 9) = 9 に決まる。
-				assert.Equal(t, 9, got.n)
-			case <-time.After(time.Second):
-				t.Fatal("結果確定後に acquire が復帰しなかった")
+			r := newTestRun(t)
+			for range 9 {
+				r.inflight <- struct{}{}
 			}
-			assert.Equal(t, phaseClosed, r.cb.phaseNow())
+			r.cb.onFailure(nil)
+			r.cb.toHalfOpen()
+
+			n, probe, ok := r.acquire(context.Background())
+
+			assert.True(t, ok)
+			assert.NotNil(t, probe)
+			assert.Equal(t, 1, n)
+		})
+
+		t.Run("Half-open では試行の全件が成功するまで次の受信を許可しない", func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				r := newTestRun(t)
+				probe, got := probing(ctx, t, r)
+
+				r.cb.onSuccess(probe)
+				r.finishMessage(ctx)
+				synctest.Wait()
+				require.Empty(t, got)
+
+				r.cb.onSuccess(probe)
+				r.finishMessage(ctx)
+				assert.Equal(t, acquired{n: 10, ok: true}, <-got)
+			})
 		})
 	})
 
@@ -1025,58 +836,27 @@ func Test_run_acquire(t *testing.T) {
 		t.Run("ctx が完了している場合は Receive せず false を返す", func(t *testing.T) {
 			t.Parallel()
 
-			r := newTestRun(t)
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel()
 
-			n, ok := r.acquire(ctx)
+			n, probe, ok := newTestRun(t).acquire(ctx)
 
 			assert.False(t, ok)
+			assert.Nil(t, probe)
 			assert.Zero(t, n)
 		})
 
-		t.Run("probing 待機中に ctx がキャンセルされると Receive せず false を返す", func(t *testing.T) {
+		t.Run("試行の結果を待つ間に ctx がキャンセルされると false を返す", func(t *testing.T) {
 			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				_, got := probing(ctx, t, newTestRun(t))
 
-			r := newTestRun(t)
-			r.cb.onFailure()  // Open へ
-			r.cb.toHalfOpen() // Half-open へ
-			require.Equal(t, phaseHalfOpen, r.cb.phaseNow())
+				cancel()
 
-			// probe バッチを投入して probing 中にする（in-flight を充填して slotFreed が鳴らない状態）。
-			n, ok := r.acquire(context.Background())
-			require.True(t, ok)
-			require.Equal(t, 2, n)
-			r.inflight <- struct{}{}
-			r.inflight <- struct{}{}
-
-			ctx, cancel := context.WithCancel(context.Background())
-			type acqResult struct {
-				n  int
-				ok bool
-			}
-			ch := make(chan acqResult, 1)
-			go func() {
-				gotN, gotOK := r.acquire(ctx)
-				ch <- acqResult{gotN, gotOK}
-			}()
-
-			// probing 中は結果待ちでブロックする。
-			select {
-			case <-ch:
-				t.Fatal("probing 待機中に acquire が復帰した")
-			case <-time.After(50 * time.Millisecond):
-			}
-
-			cancel() // slotFreed には触れず ctx キャンセルで抜ける
-
-			select {
-			case got := <-ch:
-				assert.False(t, got.ok)
-				assert.Zero(t, got.n)
-			case <-time.After(time.Second):
-				t.Fatal("ctx キャンセル後も acquire が復帰しなかった")
-			}
+				assert.Equal(t, acquired{}, <-got)
+			})
 		})
 	})
 }
@@ -1333,7 +1113,7 @@ func Test_run_poll(t *testing.T) {
 						case 1:
 							return nil, xerrors.New("broker unreachable") // poll 失敗で circuit を Open へ trip
 						case 2:
-							return []bw.Message{}, nil // Half-open の probe が空振り → abortProbe 経路
+							return []bw.Message{}, nil // Half-open の probe が空振り
 						case 3:
 							return []bw.Message{{ID: "a"}}, nil // 再 probe で成功メッセージが届く
 						default:
@@ -1381,6 +1161,22 @@ func Test_run_poll(t *testing.T) {
 				r.wg.Wait()
 			})
 		})
+
+		t.Run("Openの前に受信したものの成功では復旧せず、試行の全件の成功で通常の受信に戻る", runPollIgnoresOlderSuccess)
+		t.Run("Openの前に受信したものの失敗では再遮断せず、試行の全件の成功で通常の受信に戻る", runPollIgnoresOlderFailure)
+		t.Run("試行の1件が失敗すると残りを待たずにOpenへ戻り、cooldownの後に次の試行を受信する", runPollReopensOnProbeFailure)
+		t.Run("試行の成功の後にもう1件が失敗してもOpenへ戻り、cooldownは1回分だけ伸びる", runPollReopensAfterProbeSuccess)
+		t.Run("試行の失敗の後にもう1件が成功してもOpenのままで、cooldownは1回分だけ伸びる", runPollStaysOpenAfterProbeFailure)
+		t.Run("終わった試行の遅れた失敗は、復旧の後も数えない", runPollIgnoresFinishedBatch)
+		t.Run("終わった試行の遅れた成功は、復旧の後の連続失敗を戻さない", runPollIgnoresFinishedBatchSuccess)
+		t.Run("通常の受信の遅れた失敗は、復旧の後なら数える", runPollCountsOlderFailureAfterRecovery)
+		t.Run("通常の受信の遅れた成功は、復旧の後なら連続失敗を戻す", runPollCountsOlderSuccessAfterRecovery)
+		t.Run("試行を処理へ渡している途中で1件が成功しても、残りを待つ", runPollCountsProbeBeforeDispatch)
+		t.Run("上限より少なく届いた試行は、届いた分の成功で復旧する", runPollRecoversFromPartialBatch)
+		t.Run("試行のReceiveが失敗するとOpenへ戻り、cooldownの後に次の試行を受信する", runPollReopensOnProbeReceiveError)
+		t.Run("同じキーの処理が先に終わっても復旧せず、試行の完了で復旧する", runPollSameKeyProbe)
+		t.Run("試行の結果を待つ間に停止を要求されると、待たずに戻る", runPollStopsWhileProbing)
+		t.Run("試行の1件がFatalになると、残りを待たずに戻る", runPollStopsOnProbeFatal)
 
 		t.Run("遮断が無効なら待機を倍々に伸ばし1秒間隔で頭打ちになる", func(t *testing.T) {
 			t.Parallel()
@@ -1539,7 +1335,7 @@ func Test_run_waitReceiveBackoff(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				r, start := newTestRun(t), time.Now()
-				r.cb.onFailure()
+				r.cb.onFailure(nil)
 
 				assert.True(t, r.waitReceiveBackoff(context.Background(), 2))
 
@@ -1588,7 +1384,7 @@ func Test_run_process(t *testing.T) {
 			f := testkit.NewFake()
 			r := newDispatchedRun(t, baseSettings(), f, handlerFunc(func(context.Context, bw.Message) error { return nil }))
 
-			r.process(context.Background(), bw.Message{ID: "a"})
+			r.process(context.Background(), delivery{msg: bw.Message{ID: "a"}})
 
 			assert.Equal(t, []string{"a"}, f.AckedIDs())
 			assert.Empty(t, r.inflight)
@@ -1603,7 +1399,7 @@ func Test_run_process(t *testing.T) {
 				return xerrors.Wrap(apperror.ErrRetryable, "temporary")
 			}))
 
-			r.process(context.Background(), bw.Message{ID: "a"})
+			r.process(context.Background(), delivery{msg: bw.Message{ID: "a"}})
 
 			assert.Equal(t, []string{"a"}, f.NackedIDs())
 			assert.Empty(t, f.AckedIDs())
@@ -1629,11 +1425,11 @@ func Test_run_process(t *testing.T) {
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel()
 
-			r.process(ctx, bw.Message{ID: "a"})
+			r.process(ctx, delivery{msg: bw.Message{ID: "a"}})
 
 			assert.False(t, handled)
-			assert.Empty(t, f.AckedIDs())  // 未処理なので Ack しない（再配送へ委ねる）
-			assert.Empty(t, f.NackedIDs()) // Nack もしない
+			assert.Empty(t, f.AckedIDs()) // 未処理なので Ack しない（再配送へ委ねる）
+			assert.Empty(t, f.NackedIDs())
 			assert.Empty(t, r.inflight)
 		})
 	})
@@ -1833,6 +1629,17 @@ func Test_run_handleResult(t *testing.T) {
 
 	permErr := xerrors.Wrap(apperror.ErrPermanent, "bad message")
 
+	// beginProbe は、1 件が届いた試行の結果待ちにします。
+	beginProbe := func(t *testing.T, r *run) *probeBatch {
+		t.Helper()
+		r.cb.onFailure(nil)
+		r.cb.toHalfOpen()
+		probe := r.cb.beginProbe()
+		require.NotNil(t, probe)
+		r.cb.probeReceived(probe, 1)
+		return probe
+	}
+
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
@@ -1849,11 +1656,9 @@ func Test_run_handleResult(t *testing.T) {
 			engine, err := New([]bw.Worker{w}, set, observability.NewNoopTracerFactory(t), metrics.WorkerMetrics, logger)
 			require.NoError(t, err)
 			r := newRun(engine, w)
-			r.cb.onFailure()
-			r.cb.toHalfOpen()
-			require.True(t, r.cb.tryBeginProbe())
+			probe := beginProbe(t, r)
 
-			r.handleResult(ctx, bw.Message{ID: "a"}, permErr)
+			r.handleResult(ctx, delivery{msg: bw.Message{ID: "a"}, probe: probe}, permErr)
 
 			assert.Empty(t, f.AckedIDs())
 			assert.Empty(t, f.NackedIDs())
@@ -1864,7 +1669,7 @@ func Test_run_handleResult(t *testing.T) {
 			assert.Equal(t, int64(-1), metrics.CounterValue(t, "worker.dlq"))
 		})
 
-		t.Run("Permanentは退避成功でAckしcircuitをOpenしない", func(t *testing.T) {
+		t.Run("試行のPermanentは、退避に成功すればAckし、成功に数えてClosedへ戻る", func(t *testing.T) {
 			t.Parallel()
 
 			f := testkit.NewFake()
@@ -1876,19 +1681,52 @@ func Test_run_handleResult(t *testing.T) {
 			require.NoError(t, err)
 			r := newRun(engine, w)
 
-			r.handleResult(context.Background(), bw.Message{ID: "a"}, permErr)
+			r.handleResult(context.Background(), delivery{msg: bw.Message{ID: "a"}, probe: beginProbe(t, r)}, permErr)
 
 			assert.Equal(t, []string{"a"}, f.AckedIDs())
 			assert.Empty(t, f.NackedIDs())
 			assert.Equal(t, phaseClosed, r.cb.phaseNow())
 			assert.Equal(t, int64(1), metrics.CounterValue(t, "worker.dlq"))
 		})
+
+		t.Run("試行のPermanentは、退避の後のAckに失敗しても成功に数えてClosedへ戻る", func(t *testing.T) {
+			t.Parallel()
+
+			ctrl := gomock.NewController(t)
+			mc := mock_worker.NewMockConsumer(ctrl)
+			mc.EXPECT().Ack(gomock.Any(), gomock.Any()).Return(xerrors.New("broker unreachable"))
+			fh := mock_worker.NewMockFailureHandler(ctrl)
+			fh.EXPECT().Fail(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
+			set := baseSettings()
+			set.CircuitFailureThreshold = 1
+			w := testWorker{name: "w", cons: mc, failure: fh, handler: handlerFunc(func(context.Context, bw.Message) error { return nil })}
+			r := newRun(newTestEngine(t, set, w), w)
+
+			r.handleResult(context.Background(), delivery{msg: bw.Message{ID: "a"}, probe: beginProbe(t, r)}, permErr)
+
+			assert.Equal(t, phaseClosed, r.cb.phaseNow())
+		})
+
+		t.Run("試行の処理が成功すれば、Ackに失敗しても成功に数えてClosedへ戻る", func(t *testing.T) {
+			t.Parallel()
+
+			mc := mock_worker.NewMockConsumer(gomock.NewController(t))
+			mc.EXPECT().Ack(gomock.Any(), gomock.Any()).Return(xerrors.New("broker unreachable"))
+			set := baseSettings()
+			set.CircuitFailureThreshold = 1
+			w := testWorker{name: "w", cons: mc, handler: handlerFunc(func(context.Context, bw.Message) error { return nil })}
+			r := newRun(newTestEngine(t, set, w), w)
+
+			r.handleResult(context.Background(), delivery{msg: bw.Message{ID: "a"}, probe: beginProbe(t, r)}, nil)
+
+			assert.Equal(t, phaseClosed, r.cb.phaseNow())
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("Permanentは退避失敗でAckせずcircuitへ失敗計上する", func(t *testing.T) {
+		t.Run("試行のPermanentは、退避に失敗すればAckせず、失敗に数えてOpenへ戻る", func(t *testing.T) {
 			t.Parallel()
 
 			ctrl := gomock.NewController(t)
@@ -1897,17 +1735,39 @@ func Test_run_handleResult(t *testing.T) {
 
 			f := testkit.NewFake()
 			set := baseSettings()
-			set.CircuitFailureThreshold = 1 // 1 度の退避失敗で Open へ遷移させる
+			set.CircuitFailureThreshold = 1 // 1 度の失敗で Open へ遷移させる
 			w := testWorker{name: "w", cons: f, failure: fh, handler: handlerFunc(func(context.Context, bw.Message) error { return nil })}
 			metrics := otelmetrics.NewObservedWorkerMetrics(t)
 			engine, err := New([]bw.Worker{w}, set, observability.NewNoopTracerFactory(t), metrics.WorkerMetrics, logging.NewTestLogger(t))
 			require.NoError(t, err)
 			r := newRun(engine, w)
 
-			r.handleResult(context.Background(), bw.Message{ID: "a"}, permErr)
+			r.handleResult(context.Background(), delivery{msg: bw.Message{ID: "a"}, probe: beginProbe(t, r)}, permErr)
 
-			assert.Empty(t, f.AckedIDs())  // 退避できていないので Ack しない
+			assert.Empty(t, f.AckedIDs())
 			assert.Empty(t, f.NackedIDs()) // Nack もしない（暗黙の再配送へ委ねる）
+			assert.Equal(t, phaseOpen, r.cb.phaseNow())
+			assert.Equal(t, int64(-1), metrics.CounterValue(t, "worker.dlq"))
+		})
+
+		t.Run("通常の受信のPermanentも、退避に失敗すればAckせず、失敗に数える", func(t *testing.T) {
+			t.Parallel()
+
+			fh := mock_worker.NewMockFailureHandler(gomock.NewController(t))
+			fh.EXPECT().Fail(gomock.Any(), gomock.Any(), gomock.Any()).Return(xerrors.New("dead-letter store down"))
+			f := testkit.NewFake()
+			set := baseSettings()
+			set.CircuitFailureThreshold = 1
+			w := testWorker{name: "w", cons: f, failure: fh, handler: handlerFunc(func(context.Context, bw.Message) error { return nil })}
+			metrics := otelmetrics.NewObservedWorkerMetrics(t)
+			engine, err := New([]bw.Worker{w}, set, observability.NewNoopTracerFactory(t), metrics.WorkerMetrics, logging.NewTestLogger(t))
+			require.NoError(t, err)
+			r := newRun(engine, w)
+
+			r.handleResult(context.Background(), delivery{msg: bw.Message{ID: "a"}}, permErr)
+
+			assert.Empty(t, f.AckedIDs())
+			assert.Empty(t, f.NackedIDs())
 			assert.Equal(t, phaseOpen, r.cb.phaseNow())
 			assert.Equal(t, int64(-1), metrics.CounterValue(t, "worker.dlq"))
 		})

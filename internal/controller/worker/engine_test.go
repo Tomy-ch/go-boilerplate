@@ -132,6 +132,7 @@ func TestEngine_Run(t *testing.T) {
 		t.Run("in-flight が MaxInFlight を超えない", engineRunMaxInFlightBounded)
 		t.Run("同一 PartitionKey のメッセージは投入順に直列処理される", engineRunPartitionKeySerialized)
 		t.Run("連続失敗で Open し intake が止まり、回復後 Half-open で再開する", engineRunCircuitOpenAndRecover)
+		t.Run("Open の前に受信したものが終わっても受信は増えず、試行の完了で通常の受信に戻る", engineRunProbeDecidesRecovery)
 		t.Run("失敗ログに message id と receive count が構造化フィールドで残る", engineRunFailureLogStructuredFields)
 	})
 
@@ -649,15 +650,16 @@ func engineRunAcquireInterruptedByCancel(t *testing.T) {
 	set.CircuitOpenBackoffMax = time.Hour
 	r := newRun(newTestEngine(t, set, w), w)
 
-	r.cb.onFailure()
+	r.cb.onFailure(nil)
 	require.Equal(t, phaseOpen, r.cb.phaseNow())
 
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 
-	n, ok := r.acquire(ctx)
+	n, probe, ok := r.acquire(ctx)
 
 	assert.Equal(t, 0, n)
+	assert.Nil(t, probe)
 	assert.False(t, ok)
 }
 

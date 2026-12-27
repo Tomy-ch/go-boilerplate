@@ -52,11 +52,11 @@ stateDiagram-v2
 ```mermaid
 stateDiagram-v2
     [*] --> Closed
-    Closed --> Closed: onSuccess（failures=0） / onFailure（failures++ かつ < threshold）
-    Closed --> Open: onFailure で failures ≥ FailureThreshold（trip）
+    Closed --> Closed: onSuccess（failures=0） / onFailure または onPollFailure（failures++ かつ < threshold）
+    Closed --> Open: onFailure または onPollFailure で failures ≥ FailureThreshold（trip）
     Open --> HalfOpen: cooldown 経過後に poll loop が toHalfOpen<br/>cooldown = backoff(openCount)
-    HalfOpen --> Closed: onSuccess（failures=0, openCount=0）
-    HalfOpen --> Open: onFailure（trip、cooldown 指数増分）
+    HalfOpen --> Closed: 届いた試行の全件が onSuccess（failures=0, openCount=0）
+    HalfOpen --> Open: 試行の onFailure、または onPollFailure（trip、cooldown 指数増分）
 
     note right of Open
       この間 Receive を呼ばない（intake 停止）。
@@ -68,7 +68,8 @@ stateDiagram-v2
     end note
 ```
 
-- **信号**: `onFailure` = handler の Retryable 失敗 ＋ poll エラー ＋ FailureHandler の失敗 / `onSuccess` = handler 成功 ＋ Permanent の退避成功またはブローカーへの委任。
+- **信号**: `onFailure` = handler の Retryable 失敗 ＋ FailureHandler の失敗 / `onPollFailure` = `Receive` のエラー / `onSuccess` = handler 成功 ＋ Permanent の退避成功またはブローカーへの委任。Ack に失敗しても信号は変わらない。
+- **Half-open の判定は、その試行の結果だけで決まる。** 試行のまとまりは `Receive` の前に決まり、その呼び出しで届いたメッセージだけが属する。全件が `onSuccess` になると Closed に戻り、最初の `onFailure` か `onPollFailure` で、残りを待たずに Open へ戻る。終わらない試行を打ち切る期限は無い。1 件も届かなければ試し直す。Half-open と Open の間は、それ以外のメッセージの結果を使わない。Closed に戻った後は、試行の外で受信したメッセージは、Open になる前に受信したものでも、終わった時に数える。終わった試行の遅れた結果は、いつ届いても数えない。
 - AIMD は不採用。cooldown は `pkg/backoff` の指数バックオフ（既定 1s→30s 上限）。
 - **`Receive` のエラー後の待機**（`run.waitReceiveBackoff`）: poll loop は、サーキットの有効・無効に関わらず次の `Receive` の前に待つ。100ms から倍々で 1s を上限とし、jitter は付けない。
   - `Receive` がエラー無しで返ると、空の結果でも初回の長さに戻る。回数はサーキットの `failures` とは独立に数える。

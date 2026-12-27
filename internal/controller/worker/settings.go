@@ -39,7 +39,7 @@ type Settings struct {
 	Concurrency int
 	// MaxInFlight は、受信済み・未確定（Ack/Nack 前）の最大メッセージ数です（B2）。
 	MaxInFlight int
-	// BatchSize は、1 回の Receive で取得する最大件数です。
+	// BatchSize は、サーキットが Closed のときに 1 回の Receive で取得する最大件数です。
 	BatchSize int
 	// ExtendInterval は、長時間処理中に Extend を呼ぶ周期です（0 以下で無効）（A3）。
 	ExtendInterval time.Duration

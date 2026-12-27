@@ -70,7 +70,7 @@ func (r *run) poll(ctx context.Context) {
 	receiveFailures := 0
 	for {
 		r.e.markProgress()
-		n, ok := r.acquire(ctx)
+		n, probe, ok := r.acquire(ctx)
 		if !ok {
 			return
 		}
@@ -87,31 +87,28 @@ func (r *run) poll(ctx context.Context) {
 			continue
 		}
 		receiveFailures = 0
-		if len(msgs) == 0 {
-			r.cb.abortProbe()
-			continue
-		}
-		r.dispatchAll(ctx, msgs)
+		r.cb.probeReceived(probe, len(msgs))
+		r.dispatchAll(ctx, msgs, probe)
 	}
 }
 
-// acquire は、Receive を許可できる状態になるまで待ち、取得件数を返します。
+// acquire は、Receive を許可できる状態になるまで待ち、取得件数と、その受信が属する試行（通常の受信なら nil）を返します。
 // サーキットが Open なら cooldown を待ち、in-flight に空きが出るまで待つ二段ゲートです。
 // スロット待ちの間に Open へ遷移しうるため、待機後に状態を再確認します。
-func (r *run) acquire(ctx context.Context) (int, bool) {
+func (r *run) acquire(ctx context.Context) (int, *probeBatch, bool) {
 	for {
 		if ctx.Err() != nil {
-			return 0, false
+			return 0, nil, false
 		}
 		if r.cb.phaseNow() == phaseOpen {
 			if !r.waitCooldown(ctx) {
-				return 0, false
+				return 0, nil, false
 			}
 			continue
 		}
 		free, ok := r.waitForSlot(ctx)
 		if !ok {
-			return 0, false
+			return 0, nil, false
 		}
 		// phase は 1 度だけ snapshot して判定する（複数回 phaseNow() すると
 		// その間の trip() 割り込みで Open なのに BatchSize 件 Receive しうる TOCTOU を防ぐ）。
@@ -119,20 +116,20 @@ func (r *run) acquire(ctx context.Context) (int, bool) {
 		case phaseOpen:
 			continue // スロット待ちの間に Open へ遷移したので Receive せず再評価
 		case phaseHalfOpen:
-			if r.cb.tryBeginProbe() {
-				return min(r.e.set.CircuitHalfOpenProbe, free), true
+			if probe := r.cb.beginProbe(); probe != nil {
+				return min(r.e.set.CircuitHalfOpenProbe, free), probe, true
 			}
-			// 既に probe 投入済み（probing 中）。結果が確定して Closed/Open へ遷移するまで新規 Receive を
-			// 止め、in-flight 解放（probe 結果の到来で slotFreed が鳴る）で起床して再評価する。
+			// 試行の結果待ち。結果が確定して Closed/Open へ遷移するまで新規 Receive を
+			// 止め、in-flight 解放（試行の結果の到来で slotFreed が鳴る）で起床して再評価する。
 			select {
 			case <-ctx.Done():
-				return 0, false
+				return 0, nil, false
 			case <-r.slotFreed:
-				r.e.markProgress() // probing 待機からの起床は進捗とみなし、probe 待ちの間の readiness stale を避ける
+				r.e.markProgress() // 試行の結果待ちからの起床は進捗とみなし、待つ間の readiness stale を避ける
 			}
 			continue
 		default:
-			return min(r.e.set.BatchSize, free), true
+			return min(r.e.set.BatchSize, free), nil, true
 		}
 	}
 }
@@ -178,7 +175,7 @@ func (r *run) waitReceiveBackoff(ctx context.Context, attempt int) bool {
 }
 
 // dispatchAll は、受信メッセージを in-flight 計上のうえ dispatch へ回します。
-func (r *run) dispatchAll(ctx context.Context, msgs []worker.Message) {
+func (r *run) dispatchAll(ctx context.Context, msgs []worker.Message, probe *probeBatch) {
 	if len(msgs) == 0 {
 		return
 	}
@@ -187,14 +184,15 @@ func (r *run) dispatchAll(ctx context.Context, msgs []worker.Message) {
 		r.inflight <- struct{}{}
 		r.e.met.InFlightAdd(ctx, 1)
 		r.wg.Add(1)
-		r.keyed.dispatch(ctx, m)
+		r.keyed.dispatch(ctx, delivery{msg: m, probe: probe})
 	}
 }
 
 // process は、1 メッセージの処理単位です（B1 の同時数制御・span・分類処理）。
-func (r *run) process(ctx context.Context, m worker.Message) {
+func (r *run) process(ctx context.Context, d delivery) {
 	defer r.finishMessage(ctx)
 
+	m := d.msg
 	ctx = r.withTrace(ctx, m) // D1: traceparent から trace 継続
 	ctx, endSpan := r.e.tracer.Start(ctx)
 	defer endSpan()
@@ -202,7 +200,7 @@ func (r *run) process(ctx context.Context, m worker.Message) {
 	select {
 	case r.conc <- struct{}{}:
 	case <-ctx.Done():
-		return // 停止中は未処理のまま離脱（Ack/Nack せず再配送へ）。in-flight は finishMessage が解放
+		return // 停止中は未処理のまま離脱（Ack/Nack せず再配送へ）
 	}
 	defer func() { <-r.conc }()
 
@@ -210,7 +208,7 @@ func (r *run) process(ctx context.Context, m worker.Message) {
 	start := time.Now()
 	err := r.safeHandle(ctx, m)
 	r.e.met.RecordLatencyMs(ctx, msSince(start))
-	r.handleResult(ctx, m, err)
+	r.handleResult(ctx, d, err)
 }
 
 // finishMessage は、in-flight トークンを解放し poll loop を起床させます。
@@ -289,16 +287,17 @@ func (r *run) startHeartbeat(ctx context.Context, m worker.Message) func() {
 	return func() {
 		ticker.Stop()
 		close(done)
-		<-stopped // goroutine の完全終了を待つ（停止後に heartbeat が残らないことを保証）
+		<-stopped // 待つ理由は stopped の宣言を参照
 	}
 }
 
 // handleResult は、Handle の結果を分類して Ack / Nack / FailureHandler / engine 停止に振り分けます。
 // 併せて engine 所有 metric の更新（D2）と構造化ログ（D3）を行います。
-func (r *run) handleResult(ctx context.Context, m worker.Message, err error) {
+func (r *run) handleResult(ctx context.Context, d delivery, err error) {
+	m := d.msg
 	if err == nil {
 		r.ack(ctx, m) // A1: 成功時のみ Ack
-		r.cb.onSuccess()
+		r.cb.onSuccess(d.probe)
 		r.e.met.Processed(ctx)
 		r.e.log.Named("worker.process").Debug(ctx, "message processed", msgFields(r.name, m)...)
 		return
@@ -310,23 +309,23 @@ func (r *run) handleResult(ctx context.Context, m worker.Message, err error) {
 	switch classify(err) {
 	case catRetryable:
 		r.nack(ctx, m) // A2
-		r.cb.onFailure()
+		r.cb.onFailure(d.probe)
 		r.e.met.Retried(ctx)
 		r.e.log.Named("worker.process").Warn(ctx, "retryable failure, nacked", fields...)
 	case catPermanent:
 		if r.failure == nil {
-			r.cb.onSuccess()
+			r.cb.onSuccess(d.probe)
 			r.e.log.Named("worker.process").Warn(ctx, "permanent failure, deferred to broker redrive", fields...)
 			return
 		}
 		if ferr := r.routePermanent(ctx, m, err); ferr != nil { // A5
 			// dead-letter 退避に失敗した。実際には退避できていないため DLQ 計上・成功ログは出さず、
 			// Ack もしない（暗黙の再配送へ委ねる）。退避先障害は下流失敗として circuit へ計上する。
-			r.cb.onFailure()
+			r.cb.onFailure(d.probe)
 			r.e.log.Named("worker.process").Error(ctx, "permanent failure, dead-letter routing failed", fields...)
 			return
 		}
-		r.cb.onSuccess()
+		r.cb.onSuccess(d.probe)
 		r.e.met.DLQ(ctx)
 		r.e.log.Named("worker.process").Warn(ctx, "permanent failure, routed to dead-letter", fields...)
 	case catFatal:
@@ -373,10 +372,10 @@ func (r *run) nackBackoff(receiveCount int) time.Duration {
 func (r *run) onPollError(ctx context.Context, err error) {
 	r.e.met.PollError(ctx)
 	r.logErr(ctx, "worker.poll", "receive error", err)
-	r.cb.onFailure()
+	r.cb.onPollFailure()
 }
 
-// warnIfPoison は、再配送回数が閾値以上のとき warn します（A7。無限ループは IaC の DLQ で打ち切る）。
+// warnIfPoison は、再配送回数が閾値以上のとき warn します（A7。打ち切りは docs/design/worker.md §4 の DLQ）。
 func (r *run) warnIfPoison(ctx context.Context, m worker.Message) {
 	th := r.e.set.ReceiveCountWarnThreshold
 	if th <= 0 || m.ReceiveCount < th {

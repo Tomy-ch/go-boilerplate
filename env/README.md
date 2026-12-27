@@ -155,14 +155,14 @@ Engine-core settings for the worker engine (broker-agnostic).
 |---|---|---|---|---|
 |WORKER_CONCURRENCY|Max number of Handle executions running concurrently|int|4|Code default `4`|
 |WORKER_MAX_IN_FLIGHT|Max received-but-unsettled messages|int|8|Code default `8`|
-|WORKER_BATCH_SIZE|Max messages fetched per Receive|int|4|Code default `4`|
+|WORKER_BATCH_SIZE|Max messages fetched per Receive while the circuit is Closed; in Half-open `WORKER_CIRCUIT_HALF_OPEN_PROBE` applies instead|int|4|Code default `4`|
 |WORKER_EXTEND_INTERVAL|Interval for calling Extend (`<= 0` disables)|duration|0s|Code default `0s`. With the SQS adapter, a positive value must be shorter than `CONSUMER_QUEUE_VISIBILITY_TIMEOUT` (unless that is `0`) and under 4 hours, or the worker fails at startup|
 |WORKER_DRAIN_TIMEOUT|Upper bound for waiting on in-flight completion at shutdown|duration|30s|Code default `30s`. Must be positive and shorter than `APP_SHUTDOWN_TIMEOUT`, or the worker fails at startup|
 |WORKER_RECEIVE_COUNT_WARN_THRESHOLD|Redelivery-count warning threshold (`<= 0` disables)|int|5|Code default `5`|
 |WORKER_CIRCUIT_FAILURE_THRESHOLD|Consecutive failures that open the circuit (`<= 0` disables)|int|10|Code default `10`|
 |WORKER_CIRCUIT_OPEN_BACKOFF_INITIAL|Initial cooldown while the circuit is Open|duration|1s|Code default `1s`|
 |WORKER_CIRCUIT_OPEN_BACKOFF_MAX|Max cooldown while the circuit is Open|duration|30s|Code default `30s`|
-|WORKER_CIRCUIT_HALF_OPEN_PROBE|Max probes attempted in Half-open|int|1|Code default `1`|
+|WORKER_CIRCUIT_HALF_OPEN_PROBE|Max probes attempted in Half-open|int|1|Code default `1`. The circuit closes only when every probe received succeeds; one failure reopens it. See [worker.md](../docs/design/worker.md)|
 |WORKER_HEALTH_LISTEN_ADDR|Listen address for the liveness/readiness health listener|string|:8081|Code default `:8081`|
 |WORKER_PROGRESS_STALE_AFTER|Time after which readiness treats progress as stale|duration|60s|Code default `60s`|
 |WORKER_NACK_BACKOFF_INITIAL|Initial per-message redelivery backoff on retryable failure|duration|1s|Code default `1s`|

@@ -52,11 +52,11 @@ stateDiagram-v2
 ```mermaid
 stateDiagram-v2
     [*] --> Closed
-    Closed --> Closed: onSuccess (failures=0) / onFailure (failures++ and < threshold)
-    Closed --> Open: onFailure with failures ≥ FailureThreshold (trip)
+    Closed --> Closed: onSuccess (failures=0) / onFailure or onPollFailure (failures++ and < threshold)
+    Closed --> Open: onFailure or onPollFailure with failures ≥ FailureThreshold (trip)
     Open --> HalfOpen: after cooldown the poll loop calls toHalfOpen<br/>cooldown = backoff(openCount)
-    HalfOpen --> Closed: onSuccess (failures=0, openCount=0)
-    HalfOpen --> Open: onFailure (trip, cooldown grows exponentially)
+    HalfOpen --> Closed: onSuccess from every probe received (failures=0, openCount=0)
+    HalfOpen --> Open: onFailure from a probe, or onPollFailure (trip, cooldown grows exponentially)
 
     note right of Open
       Receive is not called during this time (intake stopped).
@@ -68,7 +68,8 @@ stateDiagram-v2
     end note
 ```
 
-- **Signals**: `onFailure` = handler Retryable failure + poll error + FailureHandler failure / `onSuccess` = handler success + Permanent routed or deferred to broker redrive.
+- **Signals**: `onFailure` = handler Retryable failure + FailureHandler failure / `onPollFailure` = `Receive` error / `onSuccess` = handler success + Permanent routed or deferred to broker redrive. A failed Ack does not change the signal.
+- **Half-open is decided by its own probes only.** The probe batch is fixed before `Receive`, and only the messages that call returned belong to it. The circuit closes when every one of them has signalled `onSuccess`, and reopens on the first `onFailure`, or on `onPollFailure`, without waiting for the rest. There is no deadline for a probe that does not finish. An empty batch is retried. While Half-open or Open, the result of any other message is ignored. After the circuit closes, a message received outside a probe batch counts when it finishes, even if it was received before the circuit opened; a late result from a finished batch never counts.
 - AIMD is not used. cooldown is the exponential backoff from `pkg/backoff` (default 1s → 30s cap).
 - **Wait after a `Receive` error** (`run.waitReceiveBackoff`): the poll loop waits before the next `Receive`, whether or not the circuit is enabled — 100ms, doubling to a 1s cap, without jitter.
   - It resets when `Receive` returns without an error, including an empty result. The count is independent of the circuit's `failures`.
