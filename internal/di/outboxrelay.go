@@ -105,14 +105,15 @@ func runReplayApp(
 }
 
 // replayUnlessCanceled は、ctx がキャンセルされていなければ replay を実行します。
-// キャンセルによる失敗には、書き換えが行われていないのか、反映を確かめられないのかを加えます。
+// キャンセルされた後の失敗には、書き換えを始めていないのか、反映を確かめられないのかを加えます。
 func replayUnlessCanceled(ctx context.Context, replay outboxuc.ReplayUsecase, messageID *uuid.UUID) (int64, error) {
 	if err := ctx.Err(); err != nil {
 		return 0, xerrors.Join(errReplayNotRun, err)
 	}
 
 	count, err := replay.ReplayDead(ctx, messageID)
-	if ctxErr := ctx.Err(); ctxErr != nil && xerrors.Is(err, ctxErr) {
+	// 通信の失敗と重なると、キャンセルが err の連鎖に現れないことがある。
+	if err != nil && ctx.Err() != nil {
 		return count, xerrors.Join(errReplayOutcomeUnknown, err)
 	}
 

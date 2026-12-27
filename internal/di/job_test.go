@@ -101,16 +101,12 @@ func TestRunJob(t *testing.T) {
 		})
 
 		//nolint:paralleltest // 親が EnsureRepoRootAndEnv(t.Setenv/t.Chdir) を使用するため並列化不可
-		t.Run("stop: 起動後にキャンセル済み context で停止すると context.Canceled を返す", func(t *testing.T) {
-			start, stop := RunJob(loadConfig(t), stopgrace.New(time.Minute))
-			require.Error(t, <-start(context.Background(), "no-such-job", nil))
+		t.Run("start: 渡した猶予が始まっていれば、ジョブを開始せずに context.Canceled を返す", func(t *testing.T) {
+			grace := stopgrace.New(time.Minute)
+			start, _ := RunJob(loadConfig(t), grace)
+			grace.Begin()
 
-			ctx, cancel := context.WithCancel(context.Background())
-			cancel()
-
-			err := stop(ctx)
-			require.Error(t, err)
-			require.ErrorIs(t, err, context.Canceled)
+			require.ErrorIs(t, <-start(context.Background(), "no-such-job", nil), context.Canceled)
 		})
 
 		//nolint:paralleltest // 親が EnsureRepoRootAndEnv(t.Setenv/t.Chdir) を使用するため並列化不可
@@ -327,6 +323,21 @@ func Test_newJobFuncs(t *testing.T) {
 				require.ErrorIs(t, run(ctx), context.DeadlineExceeded)
 				assert.Equal(t, grace, time.Since(began))
 			})
+		})
+
+		t.Run("起動後に終わった context で停止すると、その理由を返す", func(t *testing.T) {
+			t.Parallel()
+
+			app := fx.New(fx.NopLogger, fx.Invoke(func(lc fx.Lifecycle) { lc.Append(fx.StopHook(func() {})) }))
+			start, stop := newJobFuncs(
+				app, stopgrace.New(grace), controllerjob.NewState(), logging.NewTestLogger(t),
+				config.NewOperatingSystemConfig(config.MockConfigForTest(t)),
+			)
+			start(t.Context(), "j", nil)
+
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			require.ErrorIs(t, stop(ctx), context.Canceled)
 		})
 
 		t.Run("期限が来ても起動が戻らなければ期限切れを返し、続く stop は停止フックを呼ばない", func(t *testing.T) {

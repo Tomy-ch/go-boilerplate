@@ -153,6 +153,7 @@ func Test_newOutboxReplayRun(t *testing.T) {
 			assert.Equal(t, int64(3), count)
 		})
 
+		//nolint:paralleltest // 環境変数とプロセス全体のシグナルを使うため並列化不可
 		t.Run("実行中の SIGTERM を、渡した context のキャンセルに変える", func(t *testing.T) {
 			restoreEnvAfterTest(t)
 
@@ -165,12 +166,17 @@ func Test_newOutboxReplayRun(t *testing.T) {
 				if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
 					return 0, err
 				}
-				<-received
+				timeout := time.After(10 * time.Second)
+				select {
+				case <-received:
+				case <-timeout:
+					return 0, xerrors.New("SIGTERM was not delivered")
+				}
 
 				select {
 				case <-ctx.Done():
 					return 0, ctx.Err()
-				case <-time.After(10 * time.Second):
+				case <-timeout:
 					return 0, nil
 				}
 			})

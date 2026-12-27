@@ -203,6 +203,27 @@ func Test_runJob(t *testing.T) {
 			})
 		})
 
+		t.Run("待機を始めた後に届いた本体の失敗を、停止の失敗と合わせて返す", func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				jobErr, stopErr := xerrors.New("job failed"), xerrors.New("stop failed")
+				start := func(context.Context, string, []string) <-chan error {
+					done := make(chan error, 1)
+					time.AfterFunc(time.Hour, func() { done <- jobErr })
+
+					return done
+				}
+				stops := 0
+				stop := func(context.Context) error { stops++; return stopErr }
+
+				err := runJob(t.Context(), "j", nil, 0, stopgrace.New(testGrace), start, stop)
+				require.ErrorIs(t, err, jobErr)
+				require.ErrorIs(t, err, stopErr)
+				assert.Equal(t, 1, stops)
+			})
+		})
+
 		t.Run("起動の失敗は、同時に届いた親contextのキャンセルに負けずに返る", func(t *testing.T) {
 			t.Parallel()
 

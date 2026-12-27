@@ -66,6 +66,17 @@ func TestRunRelay(t *testing.T) {
 				assert.Equal(t, grace-10*time.Second, remaining)
 			})
 		})
+
+		t.Run("停止の求めで起動をやめて片付いていれば、stopApp を呼ばずに nil を返す", func(t *testing.T) {
+			t.Parallel()
+
+			stopGrace, stopped := stopgrace.New(grace), false
+			start := func(context.Context) error { stopGrace.Begin(); return stopGrace.StopRequested() }
+			stop := func(context.Context) error { stopped = true; return nil }
+
+			require.NoError(t, outboxcli.RunRelay(t.Context(), stopGrace, start, stop))
+			assert.False(t, stopped)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {

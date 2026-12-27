@@ -31,10 +31,16 @@ import (
 	"go-boilerplate/pkg/xerrors"
 )
 
-// replayFunc は、結果をテストが決める [outboxuc.ReplayUsecase] です。
-type replayFunc func(ctx context.Context) (int64, error)
+// newReplay は、messageID を対象に 1 回だけ呼ばれ、fn の結果を返す ReplayUsecase を返します。
+func newReplay(t *testing.T, messageID *uuid.UUID, fn func(context.Context) (int64, error)) outboxuc.ReplayUsecase {
+	t.Helper()
 
-func (f replayFunc) ReplayDead(ctx context.Context, _ *uuid.UUID) (int64, error) { return f(ctx) }
+	replay := mock_relay.NewMockReplayUsecase(gomock.NewController(t))
+	replay.EXPECT().ReplayDead(gomock.Any(), messageID).
+		DoAndReturn(func(ctx context.Context, _ *uuid.UUID) (int64, error) { return fn(ctx) })
+
+	return replay
+}
 
 func TestNewOutboxRelayCore(t *testing.T) {
 	t.Parallel()
@@ -71,6 +77,18 @@ func TestNewOutboxRelayApp(t *testing.T) {
 	})
 
 	t.Run("異常系", func(t *testing.T) {
+		t.Run("渡した猶予が始まっていれば、配送を始めずにその理由で起動をやめる", func(t *testing.T) {
+			t.Setenv("OUTBOX_PUBLISHER", "http")
+			t.Setenv("ENDPOINT_OUTBOX", "http://localhost:9999")
+
+			grace := stopgrace.New(time.Minute)
+			app := NewOutboxRelayApp(loadConfig(t), outboxbndry.ChannelHTTP, grace)
+			grace.Begin()
+
+			err := app.Start(context.Background())
+			require.ErrorIs(t, err, grace.StopRequested())
+		})
+
 		t.Run("担当する publisher module が無いチャネルは起動時に弾かれる", func(t *testing.T) {
 			t.Setenv("OUTBOX_PUBLISHER", "http")
 			t.Setenv("ENDPOINT_OUTBOX", "http://localhost:9999")
@@ -285,6 +303,7 @@ func Test_runReplayApp(t *testing.T) {
 		}))
 	}
 	idle := func() {}
+	messageID := uuidtestkit.NewTestFromSalt(t, "replay")
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
@@ -297,11 +316,11 @@ func Test_runReplayApp(t *testing.T) {
 				closes := 0
 				app := newApp(idle, func(ctx context.Context) error { closes++; return ctx.Err() })
 
-				count, err := runReplayApp(ctx, app, stopgrace.New(grace), replayFunc(func(context.Context) (int64, error) {
+				count, err := runReplayApp(ctx, app, stopgrace.New(grace), newReplay(t, &messageID, func(context.Context) (int64, error) {
 					signal()
 
 					return 3, nil
-				}), nil)
+				}), &messageID)
 
 				require.NoError(t, err)
 				assert.Equal(t, int64(3), count)
@@ -318,18 +337,13 @@ func Test_runReplayApp(t *testing.T) {
 
 			synctest.Test(t, func(t *testing.T) {
 				ctx, signal := context.WithCancel(t.Context())
-				called, closes := false, 0
+				closes := 0
 				app := newApp(signal, func(ctx context.Context) error { closes++; return ctx.Err() })
 
-				count, err := runReplayApp(ctx, app, stopgrace.New(grace), replayFunc(func(context.Context) (int64, error) {
-					called = true
-
-					return 1, nil
-				}), nil)
+				count, err := runReplayApp(ctx, app, stopgrace.New(grace), mock_relay.NewMockReplayUsecase(gomock.NewController(t)), &messageID)
 
 				require.ErrorIs(t, err, errReplayNotRun)
 				assert.Zero(t, count)
-				assert.False(t, called)
 				assert.Equal(t, 1, closes)
 			})
 		})
@@ -350,12 +364,12 @@ func Test_runReplayApp(t *testing.T) {
 					return closeErr
 				})
 
-				_, err := runReplayApp(ctx, app, stopgrace.New(grace), replayFunc(func(ctx context.Context) (int64, error) {
+				_, err := runReplayApp(ctx, app, stopgrace.New(grace), newReplay(t, &messageID, func(ctx context.Context) (int64, error) {
 					<-ctx.Done()
 					time.Sleep(canceled)
 
 					return 0, ctx.Err()
-				}), nil)
+				}), &messageID)
 
 				require.ErrorIs(t, err, errReplayOutcomeUnknown)
 				require.ErrorIs(t, err, closeErr)
@@ -370,7 +384,7 @@ func Test_runReplayApp(t *testing.T) {
 			app := newApp(idle, func(context.Context) error { return closeErr })
 
 			count, err := runReplayApp(t.Context(), app, stopgrace.New(grace),
-				replayFunc(func(context.Context) (int64, error) { return 3, nil }), nil)
+				newReplay(t, &messageID, func(context.Context) (int64, error) { return 3, nil }), &messageID)
 
 			require.ErrorIs(t, err, closeErr)
 			require.ErrorContains(t, err, "replayed 3 outbox row(s), but cleanup failed")
@@ -389,7 +403,7 @@ func Test_replayUnlessCanceled(t *testing.T) {
 			t.Parallel()
 
 			ctx, cancel := context.WithCancel(t.Context())
-			count, err := replayUnlessCanceled(ctx, replayFunc(func(context.Context) (int64, error) { cancel(); return 2, nil }), nil)
+			count, err := replayUnlessCanceled(ctx, newReplay(t, nil, func(context.Context) (int64, error) { cancel(); return 2, nil }), nil)
 
 			require.NoError(t, err)
 			assert.Equal(t, int64(2), count)
@@ -405,29 +419,37 @@ func Test_replayUnlessCanceled(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			cancel()
 
-			called := false
-			_, err := replayUnlessCanceled(ctx, replayFunc(func(context.Context) (int64, error) { called = true; return 1, nil }), nil)
+			_, err := replayUnlessCanceled(ctx, mock_relay.NewMockReplayUsecase(gomock.NewController(t)), nil)
 
 			require.ErrorIs(t, err, errReplayNotRun)
-			assert.False(t, called)
 		})
 
 		t.Run("途中のキャンセルによる失敗には、反映を確かめられないことを加える", func(t *testing.T) {
 			t.Parallel()
 
 			ctx, cancel := context.WithCancel(t.Context())
-			_, err := replayUnlessCanceled(ctx, replayFunc(func(ctx context.Context) (int64, error) { cancel(); return 0, ctx.Err() }), nil)
+			_, err := replayUnlessCanceled(ctx, newReplay(t, nil, func(ctx context.Context) (int64, error) { cancel(); return 0, ctx.Err() }), nil)
 
 			require.ErrorIs(t, err, errReplayOutcomeUnknown)
 			require.ErrorIs(t, err, context.Canceled)
 		})
 
-		t.Run("キャンセルと関係の無い失敗は、そのまま返す", func(t *testing.T) {
+		t.Run("キャンセルと重なった通信の失敗にも、反映を確かめられないことを加える", func(t *testing.T) {
+			t.Parallel()
+
+			wantErr := xerrors.New("connection lost")
+			ctx, cancel := context.WithCancel(t.Context())
+			_, err := replayUnlessCanceled(ctx, newReplay(t, nil, func(context.Context) (int64, error) { cancel(); return 0, wantErr }), nil)
+
+			require.ErrorIs(t, err, wantErr)
+			require.ErrorIs(t, err, errReplayOutcomeUnknown)
+		})
+
+		t.Run("キャンセルされていない失敗は、そのまま返す", func(t *testing.T) {
 			t.Parallel()
 
 			wantErr := xerrors.New("update failed")
-			ctx, cancel := context.WithCancel(t.Context())
-			_, err := replayUnlessCanceled(ctx, replayFunc(func(context.Context) (int64, error) { cancel(); return 0, wantErr }), nil)
+			_, err := replayUnlessCanceled(t.Context(), newReplay(t, nil, func(context.Context) (int64, error) { return 0, wantErr }), nil)
 
 			require.ErrorIs(t, err, wantErr)
 			require.NotErrorIs(t, err, errReplayOutcomeUnknown)
