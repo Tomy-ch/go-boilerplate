@@ -202,6 +202,22 @@ jobs:
       - name: Materialize ci env for embedding
         run: make materialize-env
 
+      # A separate database: the migrations that build these tables are gone once the sample is removed.
+      - name: Verify the DAO regenerates after the localization
+        shell: bash
+        env:
+          CONTAINER_ID: ${{ job.services.database.id }}
+        run: |
+          set -euo pipefail
+          docker exec "$CONTAINER_ID" createdb -U "$DB_USER" -T "$DB" localized
+          go run ./cmd/ migrate-up --database localized
+          dao=internal/infrastructure/rdb/dao
+          cp -r "$dao" "$RUNNER_TEMP/dao-localized"
+          for _ in 1 2; do
+            DB_NAME=localized make gen-dao-ci
+            diff -r "$RUNNER_TEMP/dao-localized" "$dao"
+          done
+
       - name: Record the pre-removal Git baseline
         run: |
           git add -A
@@ -245,6 +261,19 @@ jobs:
         run: |
           go run ./cmd/ migrate-up --database "${DB}"
           go run ./cmd/ db-seed --database "${DB}"
+
+      # Only the DAO of the tables the boilerplate itself uses may be left, unchanged.
+      - name: Verify the DAO regenerates without the sample
+        shell: bash
+        run: |
+          set -euo pipefail
+          test ! -e internal/infrastructure/rdb/dao/app
+          dao=internal/infrastructure/rdb/dao
+          cp -r "$dao" "$RUNNER_TEMP/dao-removed"
+          for _ in 1 2; do
+            make gen-dao-ci
+            diff -r "$RUNNER_TEMP/dao-removed" "$dao"
+          done
 
       - name: Verify build
         run: go build ./...

@@ -13,14 +13,15 @@ import (
 
 const (
 	setupDir = "scripts/setup/"
-	// 作り直しに DB が要り、置換の直後には作り直せないもの。
-	gormDAODir = "internal/infrastructure/rdb/gormpoc/gen/"
 )
 
 var (
 	extensions = []string{
 		".go", ".yaml", ".yml", ".mod", ".md", ".js", ".json", ".cjs", ".mjs", ".html", ".mk", ".sh", ".ts",
 	}
+	// 作り直しに DB が要り、置換の直後には作り直せないもの。
+	gormDAODirs = []string{"internal/infrastructure/rdb/gormpoc/gen/", "internal/infrastructure/rdb/dao/"}
+
 	excludedDirectories = []string{"vendor", "tmp", "node_modules", ".git"}
 	generatedSuffixes   = []string{".gen.go", ".sql.go", "_mock.go", "/openapi.gen.yaml"}
 
@@ -57,7 +58,7 @@ func Is(rel string) bool {
 }
 
 func isGenerated(rel string) bool {
-	if strings.HasPrefix(rel, gormDAODir) {
+	if slices.ContainsFunc(gormDAODirs, func(dir string) bool { return strings.HasPrefix(rel, dir) }) {
 		return false
 	}
 	base := path.Base(rel)
