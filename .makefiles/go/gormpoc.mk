@@ -53,8 +53,11 @@ auditpoc-records-verify-ci:
 	@grep -rqF -e '$(AUDITPOC_CANARY)' $(AUDITPOC_RAW_DIR)/.. ; code=$$?; \
 		if [ "$$code" -eq 0 ]; then echo "❌ 検査用の文字列が出力に残っています"; exit 3; fi; \
 		if [ "$$code" -ne 1 ]; then echo "❌ 監査の出力を読めません"; exit 1; fi
-	@mkdir -p $(dir $(AUDITPOC_VERIFIED))
-	go run ./internal/infrastructure/rdb/txpoc/cmd/auditpocverify $(AUDITPOC_EXPECTATIONS) $(AUDITPOC_RECORDS_DIR) $(AUDITPOC_VERIFIED)
+	@rm -rf $(AUDITPOC_RAW_DIR)/../empty $(AUDITPOC_VERIFIED) && mkdir -p $(AUDITPOC_RAW_DIR)/../empty $(dir $(AUDITPOC_VERIFIED))
+	@go build -o $(AUDITPOC_RAW_DIR)/../auditpocverify ./internal/infrastructure/rdb/txpoc/cmd/auditpocverify
+	@$(AUDITPOC_RAW_DIR)/../auditpocverify $(AUDITPOC_EXPECTATIONS) $(AUDITPOC_RAW_DIR)/../empty $(AUDITPOC_VERIFIED) 2>/dev/null; code=$$?; \
+		if [ "$$code" -ne 2 ] || [ -e $(AUDITPOC_VERIFIED) ]; then echo "❌ 照合器が空の記録を落としませんでした（exit $$code）"; exit 1; fi
+	$(AUDITPOC_RAW_DIR)/../auditpocverify $(AUDITPOC_EXPECTATIONS) $(AUDITPOC_RECORDS_DIR) $(AUDITPOC_VERIFIED)
 
 # tracer のフラグは txpoc だけが持つため、di/module は分けて走らせる。
 go-test-txpoc-traced-ci:
