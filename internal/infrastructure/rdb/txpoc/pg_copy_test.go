@@ -274,9 +274,15 @@ func (e *pgEnv) afterCopy(ctx context.Context, oldPID int, opened int64) (map[st
 	if copiedErr == nil {
 		observed["copyRowsAfter"] = copied
 	}
-	gone, goneErr := e.backendGone(ctx, oldPID)
+	var (
+		gone    bool
+		goneErr error
+	)
+	if !samePID {
+		gone, goneErr = e.backendGone(ctx, oldPID)
+	}
 	if goneErr == nil {
-		observed["oldBackendGone"] = !samePID && gone
+		observed["oldBackendGone"] = gone
 	}
 	return observed, xerrors.Join(seedErr, copiedErr, goneErr)
 }
@@ -469,7 +475,7 @@ func (e *pgEnv) recordCopyInterrupt(ctx context.Context, t *testing.T, id string
 	recordCopy(t, id, run, added)
 	require.True(t, run.returned)
 	assert.Equal(t, run.outcome, copyOutcome(copyErr), "COPY のエラーと Do のエラーの区分が違う")
-	assert.ErrorIs(t, run.err, interruptedError(copyErr), "Do が、COPY のエラーに合う分類を付けていない")
+	require.ErrorIs(t, run.err, interruptedError(copyErr), "Do が、COPY のエラーに合う分類を付けていない")
 }
 
 // interruptedError は、途中で切れた COPY のエラー raw に対して、Do が返すエラーに含まれるべきものです。
