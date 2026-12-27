@@ -29,6 +29,8 @@ var (
 	// 区別して計上するために使います。
 	errCircuitOpen = xerrors.Wrap(apperror.ErrUnavailable, "circuit open")
 
+	errClientTimeout = xerrors.Wrap(context.DeadlineExceeded, "httpclient timeout")
+
 	// 型で防げない Request の precondition 違反（いずれも ErrInvalidArgument）。
 	errDownstreamRequired     = xerrors.Wrap(apperror.ErrInvalidArgument, "Downstream is required")
 	errMethodRequired         = xerrors.Wrap(apperror.ErrInvalidArgument, "Method is required")

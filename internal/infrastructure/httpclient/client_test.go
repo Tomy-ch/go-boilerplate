@@ -585,6 +585,54 @@ func Test_client_Do_Retry(t *testing.T) {
 			require.ErrorIs(t, err, apperror.ErrUnavailable)
 			assert.Equal(t, int32(3), hits.Load())
 		})
+
+		t.Run("1回目の応答の後に元の値を書き換えても再試行は同じ内容を送る", func(t *testing.T) {
+			t.Parallel()
+
+			var (
+				mu       sync.Mutex
+				received []string
+				readErrs []error
+			)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, err := io.ReadAll(r.Body)
+				mu.Lock()
+				defer mu.Unlock()
+				readErrs = append(readErrs, err)
+				received = append(received, strings.Join(r.Header.Values("X-Tag"), ",")+"|"+string(body))
+				w.WriteHeader(http.StatusServiceUnavailable)
+			}))
+			t.Cleanup(srv.Close)
+
+			header := httpclient.Header{"X-Tag": {"v1"}}
+			body := []byte("original")
+			sleeper := mock_clock.NewMockSleeper(gomock.NewController(t))
+			sleeper.EXPECT().Sleep(gomock.Any(), gomock.Any()).
+				DoAndReturn(func(context.Context, time.Duration) error {
+					header["X-Tag"][0] = "v2"
+					copy(body, "CHANGED!")
+					return nil
+				}).Times(2)
+			client := httpclient.New(
+				otelhttpclient.NewNoopHTTPClientTransport(t),
+				sleeper,
+				system.NewClock(),
+				retryProfile(),
+				otelmetrics.NewNoopHTTPClientMetrics(t),
+			)
+
+			_, err := client.Do(context.Background(), httpclient.NewRequest(
+				httpclient.MethodPut(), "retry", srv.URL, httpclient.WithHeader(header), httpclient.WithBody(body),
+			))
+
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			mu.Lock()
+			defer mu.Unlock()
+			for _, readErr := range readErrs {
+				require.NoError(t, readErr)
+			}
+			assert.Equal(t, []string{"v1|original", "v1|original", "v1|original"}, received)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {

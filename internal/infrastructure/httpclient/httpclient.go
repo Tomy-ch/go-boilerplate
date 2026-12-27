@@ -117,10 +117,10 @@ func NewRequest(method Method, downstream Downstream, url string, opts ...Reques
 
 // WithHeader は、リクエストヘッダを設定します。
 // WithIdempotencyKey / WithRetry のキーがあるときは、ここで指定した Idempotency-Key は送られません。
-func WithHeader(h Header) RequestOption { return func(r *Request) { r.header = h } }
+func WithHeader(h Header) RequestOption { return func(r *Request) { r.header = h.clone() } }
 
 // WithBody は、リクエストボディを設定します。
-func WithBody(b []byte) RequestOption { return func(r *Request) { r.body = b } }
+func WithBody(b []byte) RequestOption { return func(r *Request) { r.body = slices.Clone(b) } }
 
 // WithIdempotencyKey は、冪等性キーを設定します。retry の許可は変更しません。
 // WithRetry と併用したときは、後に指定したキーが有効です。
