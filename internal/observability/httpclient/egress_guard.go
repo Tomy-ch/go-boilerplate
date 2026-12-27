@@ -43,6 +43,11 @@ var (
 	errSSRFPrivateAddress = xerrors.New("ssrf guard: blocked private/loopback address")
 )
 
+// blockedDestinationError は、接続先の検査が接続を拒否したことを表します。
+type blockedDestinationError struct {
+	cause error
+}
+
 // dialControl は、接続直前に呼ばれる net.Dialer の ControlContext 関数の型です。
 type dialControl = func(ctx context.Context, network, address string, c syscall.RawConn) error
 
@@ -52,6 +57,27 @@ type allowPrivateNetworkKey struct{}
 // ContextWithAllowPrivateNetwork は、この outbound 呼び出しで private/loopback 宛て接続を許可するかを ctx に設定します。
 func ContextWithAllowPrivateNetwork(ctx context.Context, allowed bool) context.Context {
 	return context.WithValue(ctx, allowPrivateNetworkKey{}, allowed)
+}
+
+// IsDestinationBlocked は、err が接続先の検査による拒否かを返します。
+func IsDestinationBlocked(err error) bool {
+	var blocked *blockedDestinationError
+	return xerrors.As(err, &blocked)
+}
+
+// Error は、拒否の理由を返します。
+func (e *blockedDestinationError) Error() string {
+	return e.cause.Error()
+}
+
+// Unwrap は、拒否の理由のエラーを返します。
+func (e *blockedDestinationError) Unwrap() error {
+	return e.cause
+}
+
+// RetryableError は、AWS SDK が再試行の判定に使う印で、常に false を返します。
+func (*blockedDestinationError) RetryableError() bool {
+	return false
 }
 
 // newGuardedBaseTransport は、指定の dial control を備えた base transport を返します。
@@ -77,11 +103,11 @@ func newGuardedBaseTransport(control dialControl) *http.Transport {
 func guardedDialControl(ctx context.Context, _, address string, _ syscall.RawConn) error {
 	host, _, err := net.SplitHostPort(address)
 	if err != nil {
-		return xerrors.Wrap(err, "ssrf guard: blocked malformed address "+address)
+		return &blockedDestinationError{cause: xerrors.Wrap(err, "ssrf guard: blocked malformed address "+address)}
 	}
 	addr, err := netip.ParseAddr(host)
 	if err != nil {
-		return xerrors.Wrap(errSSRFUnparsableAddress, host)
+		return &blockedDestinationError{cause: xerrors.Wrap(errSSRFUnparsableAddress, host)}
 	}
 	// zone を落として family を正規化し、Prefix 判定を IPv4-mapped/zone 付きでも取りこぼさないようにする。
 	addr = addr.Unmap().WithZone("")
@@ -91,22 +117,17 @@ func guardedDialControl(ctx context.Context, _, address string, _ syscall.RawCon
 		addr = netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]})
 	}
 	if addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() || addr.IsUnspecified() {
-		return xerrors.Wrap(errSSRFBlockedAddress, host)
+		return &blockedDestinationError{cause: xerrors.Wrap(errSSRFBlockedAddress, host)}
 	}
 	// bogon/予約帯は正当な宛先にならないため allowPrivateNetwork フラグに関わらず常時拒否する。
 	for _, p := range reservedPrefixes {
 		if p.Contains(addr) {
-			return xerrors.Wrap(errSSRFReservedAddress, host)
+			return &blockedDestinationError{cause: xerrors.Wrap(errSSRFReservedAddress, host)}
 		}
 	}
 	if !allowPrivateNetworkFromContext(ctx) && (addr.IsLoopback() || addr.IsPrivate() || cgnatPrefix.Contains(addr)) {
-		return xerrors.Wrap(errSSRFPrivateAddress, host)
+		return &blockedDestinationError{cause: xerrors.Wrap(errSSRFPrivateAddress, host)}
 	}
-	return nil
-}
-
-// permissiveDialControl は、すべての接続を許可する dial control です（テスト用）。
-func permissiveDialControl(context.Context, string, string, syscall.RawConn) error {
 	return nil
 }
 

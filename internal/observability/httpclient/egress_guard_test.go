@@ -6,9 +6,95 @@ import (
 	"syscall"
 	"testing"
 
+	"go-boilerplate/pkg/xerrors"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestIsDestinationBlocked(t *testing.T) {
+	t.Parallel()
+
+	allow := ContextWithAllowPrivateNetwork(context.Background(), true)
+	deny := ContextWithAllowPrivateNetwork(context.Background(), false)
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("接続先の検査が拒否したエラーは、理由によらず true を返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.True(t, IsDestinationBlocked(guardedDialControl(allow, "tcp", "noport", nil)))
+			assert.True(t, IsDestinationBlocked(guardedDialControl(allow, "tcp", "example.com:80", nil)))
+			assert.True(t, IsDestinationBlocked(guardedDialControl(allow, "tcp", "169.254.169.254:80", nil)))
+			assert.True(t, IsDestinationBlocked(guardedDialControl(allow, "tcp", "240.0.0.1:80", nil)))
+			assert.True(t, IsDestinationBlocked(guardedDialControl(deny, "tcp", "127.0.0.1:80", nil)))
+		})
+
+		t.Run("http.Client が包んで返したエラーでも true を返す", func(t *testing.T) {
+			t.Parallel()
+
+			req, err := http.NewRequestWithContext(deny, http.MethodGet, "http://127.0.0.1:1", nil)
+			require.NoError(t, err)
+
+			_, err = (&http.Client{Transport: NewGuardedHTTPClientTransport(t).RoundTripper()}).Do(req)
+
+			require.Error(t, err)
+			assert.True(t, IsDestinationBlocked(err))
+		})
+
+		t.Run("検査を通った接続とほかのエラーは false を返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, IsDestinationBlocked(guardedDialControl(allow, "tcp", "127.0.0.1:80", nil)))
+			assert.False(t, IsDestinationBlocked(xerrors.New("connection refused")))
+		})
+	})
+}
+
+func Test_blockedDestinationError_Error(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("拒否の理由の文をそのまま返す", func(t *testing.T) {
+			t.Parallel()
+
+			cause := xerrors.Wrap(errSSRFPrivateAddress, "127.0.0.1")
+
+			assert.Equal(t, cause.Error(), (&blockedDestinationError{cause: cause}).Error())
+		})
+	})
+}
+
+func Test_blockedDestinationError_Unwrap(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("拒否の理由のエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, (&blockedDestinationError{cause: errSSRFPrivateAddress}).Unwrap(), errSSRFPrivateAddress)
+		})
+	})
+}
+
+func Test_blockedDestinationError_RetryableError(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("再試行しない印として false を返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, (&blockedDestinationError{cause: errSSRFPrivateAddress}).RetryableError())
+		})
+	})
+}
 
 func TestContextWithAllowPrivateNetwork(t *testing.T) {
 	t.Parallel()
@@ -156,6 +242,7 @@ func Test_guardedDialControl(t *testing.T) {
 			require.ErrorIs(t, guardedDialControl(deny, "tcp", "224.0.0.251:80", nil), errSSRFBlockedAddress)
 			require.ErrorIs(t, guardedDialControl(allow, "tcp", "[ff02::1]:80", nil), errSSRFBlockedAddress)
 			require.ErrorIs(t, guardedDialControl(deny, "tcp", "[ff02::1]:80", nil), errSSRFBlockedAddress)
+			require.ErrorIs(t, guardedDialControl(allow, "tcp", "[ff12::1]:80", nil), errSSRFBlockedAddress)
 		})
 
 		t.Run("NAT64 Well-Known Prefixに埋め込んだ内部宛てIPは埋め込みIPv4で判定して拒否する", func(t *testing.T) {
@@ -194,6 +281,7 @@ func Test_guardedDialControl(t *testing.T) {
 			require.ErrorIs(t, guardedDialControl(allow, "tcp", "198.18.0.1:80", nil), errSSRFReservedAddress)
 			// RFC 1122/6890「このネットワーク」（0.0.0.0/8）— 0.0.0.0 ちょうど以外も拒否する。
 			require.ErrorIs(t, guardedDialControl(allow, "tcp", "0.0.0.1:80", nil), errSSRFReservedAddress)
+			require.ErrorIs(t, guardedDialControl(allow, "tcp", "0.1.2.3:80", nil), errSSRFReservedAddress)
 			require.ErrorIs(t, guardedDialControl(allow, "tcp", "0.0.0.0:80", nil), errSSRFBlockedAddress)
 			// RFC 6890 IETF プロトコル割当（192.0.0.0/24）
 			require.ErrorIs(t, guardedDialControl(allow, "tcp", "192.0.0.1:80", nil), errSSRFReservedAddress)
@@ -248,27 +336,6 @@ func Test_newGuardedBaseTransport(t *testing.T) {
 			// proxy 判定は httpproxy 環境変数を一度だけキャッシュするため、他テストの環境変数読取り順序に依存しうる。
 			// 実効ロックは上の require.Nil(base.Proxy) 側にあり、本アサートは補助的な end-to-end 確認にとどめる。
 			assert.Equal(t, "93.184.216.34:80", gotAddr)
-		})
-	})
-}
-
-func Test_permissiveDialControl(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("SSRFガードが拒否する宛先も含めて全て許可する", func(t *testing.T) {
-			t.Parallel()
-
-			ctx := context.Background()
-
-			// guardedDialControl が拒否する宛先（loopback / link-local / 予約帯）でも nil を返す。
-			require.NoError(t, permissiveDialControl(ctx, "tcp", "127.0.0.1:8080", nil))
-			require.NoError(t, permissiveDialControl(ctx, "tcp", "169.254.169.254:80", nil))
-			require.NoError(t, permissiveDialControl(ctx, "tcp", "192.0.2.1:80", nil))
-			// パース不能なアドレスでも fail-close しない（テスト用の素通し）。
-			require.NoError(t, permissiveDialControl(ctx, "tcp", "noport", nil))
 		})
 	})
 }

@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -13,8 +14,11 @@ import (
 	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/infrastructure/httpclient"
 	"go-boilerplate/internal/infrastructure/system"
+	"go-boilerplate/internal/observability"
 	otelhttpclient "go-boilerplate/internal/observability/httpclient"
 	otelmetrics "go-boilerplate/internal/observability/metrics"
+	"go-boilerplate/internal/observability/testkit"
+	"go-boilerplate/internal/usecase/boundary/clock"
 	mock_clock "go-boilerplate/internal/usecase/boundary/clock/mock"
 	clocktestkit "go-boilerplate/internal/usecase/boundary/clock/testkit"
 
@@ -598,6 +602,91 @@ func Test_client_Do_Retry(t *testing.T) {
 			require.ErrorIs(t, err, apperror.ErrCanceled)
 			assert.Nil(t, resp)
 			assert.Equal(t, "caller", sleptCallerValue)
+		})
+	})
+}
+
+func Test_client_Do_DestinationBlocked(t *testing.T) {
+	t.Parallel()
+
+	const ds httpclient.Downstream = "guarded"
+
+	newGuardedClient := func(
+		t *testing.T, allowPrivateNetwork bool, sleeper clock.Sleeper,
+	) (httpclient.Client, *testkit.SpanRecorder) {
+		t.Helper()
+
+		rec := testkit.NewSpanRecorder(t)
+		profile := httpclient.DefaultProfile()
+		profile.AllowPrivateNetwork = allowPrivateNetwork
+		profile.MaxAttempts = 3
+		profile.Breaker.MinRequests = 2
+		profile.Breaker.OpenDuration = time.Hour
+
+		return httpclient.New(
+			otelhttpclient.NewHTTPClientTransport(rec.TracerProvider(), observability.NewTextMapPropagator()),
+			sleeper,
+			system.NewClock(),
+			httpclient.NewRegistry(map[httpclient.Downstream]httpclient.Profile{ds: profile}),
+			otelmetrics.NewNoopHTTPClientMetrics(t),
+		), rec
+	}
+
+	attempts := func(rec *testkit.SpanRecorder) int {
+		return strings.Count(rec.Render(), "kind=client")
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("接続先の拒否ではない接続の失敗は、MaxAttemptsまでリトライする", func(t *testing.T) {
+			t.Parallel()
+
+			srv := httptest.NewServer(http.NotFoundHandler())
+			srv.Close()
+			client, rec := newGuardedClient(t, true, clocktestkit.NewNoopSleeper(t))
+
+			_, err := client.Do(context.Background(), httpclient.NewRequest(httpclient.MethodGet(), ds, srv.URL))
+
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			require.NotErrorIs(t, err, httpclient.ErrDestinationBlocked)
+			assert.Equal(t, 3, attempts(rec))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("拒否された宛先へは待たずに1回で終わり、サーバーへ届かない", func(t *testing.T) {
+			t.Parallel()
+
+			srv, hits := countingServer(t, http.StatusOK)
+			client, rec := newGuardedClient(t, false, mock_clock.NewMockSleeper(gomock.NewController(t)))
+
+			resp, err := client.Do(context.Background(), httpclient.NewRequest(httpclient.MethodGet(), ds, srv.URL))
+
+			require.ErrorIs(t, err, httpclient.ErrDestinationBlocked)
+			require.ErrorIs(t, err, apperror.ErrUnavailable)
+			assert.Nil(t, resp)
+			assert.Equal(t, 1, attempts(rec))
+			assert.Zero(t, hits.Load())
+		})
+
+		t.Run("拒否が続いてもbreakerはopenにならない", func(t *testing.T) {
+			t.Parallel()
+
+			srv, _ := countingServer(t, http.StatusOK)
+			client, rec := newGuardedClient(t, false, mock_clock.NewMockSleeper(gomock.NewController(t)))
+			req := httpclient.NewRequest(httpclient.MethodGet(), ds, srv.URL)
+
+			_, err1 := client.Do(context.Background(), req)
+			_, err2 := client.Do(context.Background(), req)
+			_, err3 := client.Do(context.Background(), req)
+
+			require.ErrorIs(t, err1, httpclient.ErrDestinationBlocked)
+			require.ErrorIs(t, err2, httpclient.ErrDestinationBlocked)
+			require.ErrorIs(t, err3, httpclient.ErrDestinationBlocked)
+			assert.Equal(t, 3, attempts(rec))
 		})
 	})
 }

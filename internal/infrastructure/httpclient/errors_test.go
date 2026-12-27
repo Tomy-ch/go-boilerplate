@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"go-boilerplate/internal/apperror"
+	otelhttpclient "go-boilerplate/internal/observability/httpclient"
 	"go-boilerplate/pkg/xerrors"
 
 	"github.com/stretchr/testify/assert"
@@ -99,6 +100,16 @@ func Test_statusToAppError(t *testing.T) {
 func Test_normalizeTransportError(t *testing.T) {
 	t.Parallel()
 
+	blockedBy := func(t *testing.T, rawURL string) error {
+		t.Helper()
+
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, rawURL, nil)
+		require.NoError(t, err)
+		_, err = (&http.Client{Transport: otelhttpclient.NewGuardedHTTPClientTransport(t).RoundTripper()}).Do(req)
+		require.Error(t, err)
+		return err
+	}
+
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
@@ -123,16 +134,39 @@ func Test_normalizeTransportError(t *testing.T) {
 			assert.NotContains(t, got.Error(), "secret123")
 		})
 
+		t.Run("接続先の検査による拒否はErrDestinationBlockedに写像しURLをredactする", func(t *testing.T) {
+			t.Parallel()
+
+			got := normalizeTransportError(blockedBy(t, "http://127.0.0.1:1/rates?token=secret123#frag"))
+
+			require.ErrorIs(t, got, ErrDestinationBlocked)
+			require.ErrorIs(t, got, apperror.ErrUnavailable)
+			assert.Contains(t, got.Error(), "http://127.0.0.1:1/rates")
+			assert.NotContains(t, got.Error(), "secret123")
+			assert.NotContains(t, got.Error(), "frag")
+		})
+
+		t.Run("ctxキャンセルは接続先の拒否より優先してErrCanceledに写像する", func(t *testing.T) {
+			t.Parallel()
+
+			got := normalizeTransportError(xerrors.Join(context.Canceled, blockedBy(t, "http://127.0.0.1:1")))
+
+			require.ErrorIs(t, got, apperror.ErrCanceled)
+			require.NotErrorIs(t, got, ErrDestinationBlocked)
+		})
+
 		t.Run("deadline超過はErrUnavailableに写像する", func(t *testing.T) {
 			t.Parallel()
 			got := normalizeTransportError(context.DeadlineExceeded)
 			require.ErrorIs(t, got, apperror.ErrUnavailable)
+			require.NotErrorIs(t, got, ErrDestinationBlocked)
 		})
 
 		t.Run("その他のtransport失敗はErrUnavailableに写像する", func(t *testing.T) {
 			t.Parallel()
 			got := normalizeTransportError(xerrors.New("dial tcp: connection refused"))
 			require.ErrorIs(t, got, apperror.ErrUnavailable)
+			require.NotErrorIs(t, got, ErrDestinationBlocked)
 		})
 	})
 }

@@ -1,6 +1,8 @@
 package httpclient
 
 import (
+	"context"
+	"syscall"
 	"testing"
 
 	"go-boilerplate/internal/observability"
@@ -21,4 +23,9 @@ func NewNoopHTTPClientTransport(t *testing.T) *HTTPClientTransport {
 func NewGuardedHTTPClientTransport(t *testing.T) *HTTPClientTransport {
 	t.Helper()
 	return NewHTTPClientTransport(noop.NewTracerProvider(), observability.NewTextMapPropagator())
+}
+
+// permissiveDialControl は、すべての接続を許可する dial control です（テスト用）。
+func permissiveDialControl(context.Context, string, string, syscall.RawConn) error {
+	return nil
 }

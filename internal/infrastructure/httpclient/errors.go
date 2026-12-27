@@ -7,6 +7,7 @@ import (
 	"net/url"
 
 	"go-boilerplate/internal/apperror"
+	otelhttpclient "go-boilerplate/internal/observability/httpclient"
 	"go-boilerplate/pkg/xerrors"
 )
 
@@ -17,6 +18,9 @@ const (
 	statusClientErrorMin = 400
 	statusServerErrorMin = 500
 )
+
+// ErrDestinationBlocked は、接続先の検査が接続を拒否したことを示すエラーです（ErrUnavailable を内包します）。
+var ErrDestinationBlocked = xerrors.Wrap(apperror.ErrUnavailable, "destination blocked by egress guard")
 
 // 静的な apperror ラップ（sentinel）を集約します。動的ラップ・分類(Is)は呼び出し側で行います。
 var (
@@ -72,10 +76,13 @@ func statusToAppError(statusCode int) error {
 }
 
 // normalizeTransportError は、応答取得前の transport 事象を apperror sentinel に写像します。
-// ctx cancel は ErrCanceled、それ以外（network / DNS / TLS / deadline 超過）は ErrUnavailable です。
+// ctx cancel は ErrCanceled、接続先の検査による拒否は ErrDestinationBlocked、それ以外（network / DNS / TLS / deadline 超過）は ErrUnavailable です。
 func normalizeTransportError(err error) error {
 	if xerrors.Is(err, context.Canceled) {
 		return xerrors.Wrap(apperror.ErrCanceled, redactErrMessage(err))
+	}
+	if otelhttpclient.IsDestinationBlocked(err) {
+		return xerrors.Wrap(ErrDestinationBlocked, redactErrMessage(err))
 	}
 	return xerrors.Wrap(apperror.ErrUnavailable, redactErrMessage(err))
 }

@@ -1,14 +1,20 @@
 package sqs
 
 import (
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/aws/retry"
+	"github.com/aws/aws-sdk-go-v2/service/sqs"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"go-boilerplate/internal/infrastructure/awsclient"
+	"go-boilerplate/internal/observability"
 	otelhttpclient "go-boilerplate/internal/observability/httpclient"
+	"go-boilerplate/internal/observability/testkit"
 )
 
 // staticClientConfig は、資格情報だけをダミーの静的値で埋めた設定を返します。
@@ -18,6 +24,32 @@ func staticClientConfig(cfg ClientConfig) ClientConfig {
 	cfg.AccessKeyID = "dummy-key"
 	cfg.SecretAccessKey = "dummy-secret"
 	return cfg
+}
+
+// receiveFromLoopback は、待ち受けの無い loopback の宛先へ受信を 1 回呼び、SDK が HTTP の送信を試した回数を返します。
+func receiveFromLoopback(t *testing.T, allowPrivateNetwork bool) (int, error) {
+	t.Helper()
+
+	const endpoint = "http://127.0.0.1:1"
+	rec := testkit.NewSpanRecorder(t)
+	client, err := NewClient(t.Context(), staticClientConfig(ClientConfig{
+		Endpoint: endpoint,
+		Region:   "us-east-1",
+		HTTPClient: otelhttpclient.NewOutboundHTTPClient(
+			otelhttpclient.NewHTTPClientTransport(rec.TracerProvider(), observability.NewTextMapPropagator()),
+			allowPrivateNetwork,
+		),
+	}))
+	require.NoError(t, err)
+
+	_, err = client.ReceiveMessage(t.Context(), &sqs.ReceiveMessageInput{QueueUrl: aws.String(endpoint + "/queue")},
+		func(o *sqs.Options) {
+			o.Retryer = retry.NewStandard(func(so *retry.StandardOptions) {
+				so.Backoff = retry.BackoffDelayerFunc(func(int, error) (time.Duration, error) { return 0, nil })
+			})
+		})
+
+	return strings.Count(rec.Render(), "kind=client"), err
 }
 
 func TestNewClient(t *testing.T) {
@@ -82,10 +114,30 @@ func TestNewClient(t *testing.T) {
 			require.NoError(t, err)
 			assert.Same(t, outbound, got.Options().HTTPClient)
 		})
+
+		t.Run("接続先の拒否ではない接続の失敗は、SDK が上限まで試す", func(t *testing.T) {
+			t.Parallel()
+
+			attempts, err := receiveFromLoopback(t, true)
+
+			require.Error(t, err)
+			assert.False(t, otelhttpclient.IsDestinationBlocked(err))
+			assert.Equal(t, retry.DefaultMaxAttempts, attempts)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("接続先の検査が拒否した呼び出しは、SDK が試し直さない", func(t *testing.T) {
+			t.Parallel()
+
+			attempts, err := receiveFromLoopback(t, false)
+
+			require.Error(t, err)
+			assert.True(t, otelhttpclient.IsDestinationBlocked(err))
+			assert.Equal(t, 1, attempts)
+		})
 
 		t.Run("資格情報の解決に失敗したらクライアントを返さない", func(t *testing.T) {
 			t.Parallel()
