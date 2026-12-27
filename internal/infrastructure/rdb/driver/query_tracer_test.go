@@ -47,9 +47,6 @@ func newTestQueryTracer(t *testing.T) (*queryTracer, *mock_logging.MockLogger) {
 	return qt, mockLogger
 }
 
-// newObservedQueryTracer は、与えられた logger を使う queryTracer を返します。
-// 観測ログ自体は呼び出し側で logging.NewObservedTestLogger から受け取り、
-// 終了ログに乗る Field のキー検証に用います（observer 型を本パッケージで直接参照しないため）。
 func newObservedQueryTracer(t *testing.T, logger logging.Logger, opts ...otelpgx.Option) *queryTracer {
 	t.Helper()
 
@@ -239,15 +236,19 @@ func Test_queryTracer_TraceQueryStart(t *testing.T) {
 			require.NotEmpty(t, parentSpanID)
 
 			logger, observed := logging.NewObservedTestLogger(t)
-			tp, _ := observability.NewRecordingTracerProvider(t)
+			tp, recorded := observability.NewRecordingTracerProvider(t)
 			qt := newObservedQueryTracer(t, logger, otelpgx.WithTracerProvider(tp))
-			qt.slowThreshold = time.Second
+			qt.slowThreshold = 0
 
 			startedCtx := qt.TraceQueryStart(ctx, nil, pgx.TraceQueryStartData{SQL: "SELECT 1"})
 			qt.TraceQueryEnd(startedCtx, nil, pgx.TraceQueryEndData{})
 
 			_, querySpanID := testkit.SpanIDsOf(startedCtx)
 			require.NotEqual(t, parentSpanID, querySpanID)
+			spans := recorded()
+			require.Len(t, spans, 1)
+			assert.Equal(t, querySpanID, spans[0].SpanContext().SpanID().String())
+			assert.Equal(t, parentSpanID, spans[0].Parent().SpanID().String())
 
 			entries := observed.FilterMessage("DB query completed").All()
 			require.Len(t, entries, 1)

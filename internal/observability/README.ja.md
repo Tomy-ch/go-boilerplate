@@ -236,7 +236,7 @@ parentSpanID := observability.SpanIDFromContext(ctx)
 ## Span / ログ相関
 
 `LayerTracer` は **span のみを生成**し、ログ行自体は出力しません。各 span は
-`trace_id` / `span_id` / `parent_span_id` を保持し、span 名は
+自身の ID と trace ID、親があれば親の span ID を保持し、span 名は
 `layer.package.function` を表します。
 
 ログ ↔ トレース相関は `otelzap` の `LogCore`（§1.2）が担います。`LogsEnabled()` のとき、

@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"go-boilerplate/internal/observability/testkit"
+
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel"
@@ -66,19 +68,31 @@ func Test_injectToCarrier(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("ctx の trace context を attrs へ traceparent として書き込む", func(t *testing.T) {
+		t.Run("採取する span の trace context を attrs へ書き込む", func(t *testing.T) {
 			t.Parallel()
 
 			sc := testSampledSpanContext(false).WithTraceState(newTestTraceState(t))
-			ctx := trace.ContextWithSpanContext(context.Background(), sc)
 
 			attrs := map[string]string{}
-			injectToCarrier(ctx, attrs, prop)
+			injectToCarrier(trace.ContextWithSpanContext(context.Background(), sc), attrs, prop)
 
-			require.Contains(t, attrs, "traceparent")
-			// inject した attrs から復元すると同一の span に繋がる（往復確認）。
-			got := extractFromCarrier(context.Background(), attrs, prop)
-			assert.Equal(t, sc.WithRemote(true), trace.SpanContextFromContext(got))
+			assert.Equal(t, map[string]string{
+				"traceparent": "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01",
+				"tracestate":  "vendor=value",
+			}, attrs)
+		})
+
+		t.Run("採取しない span なら、採取しない印を書き込む", func(t *testing.T) {
+			t.Parallel()
+
+			sc := testSampledSpanContext(false).WithTraceFlags(0)
+
+			attrs := map[string]string{}
+			injectToCarrier(trace.ContextWithSpanContext(context.Background(), sc), attrs, prop)
+
+			assert.Equal(t, map[string]string{
+				"traceparent": "00-0123456789abcdef0123456789abcdef-0123456789abcdef-00",
+			}, attrs)
 		})
 	})
 
@@ -98,9 +112,8 @@ func TestExtractFromCarrier(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Run("グローバル伝播器で attrs の traceparent から trace を復元する", func(t *testing.T) {
 			// 公開関数は otel.GetTextMapPropagator() を参照するため、TraceContext を一時登録する。
-			prev := otel.GetTextMapPropagator()
+			testkit.PreserveGlobalProviders(t)
 			otel.SetTextMapPropagator(propagation.TraceContext{})
-			t.Cleanup(func() { otel.SetTextMapPropagator(prev) })
 
 			sc := testSampledSpanContext(true)
 			traceID := sc.TraceID()
@@ -152,9 +165,8 @@ func TestInjectTraceContextToCarrier(t *testing.T) {
 		t.Run("グローバル伝播器に依らず TraceContext 限定で inject する", func(t *testing.T) {
 			// グローバル伝播器を Baggage 単独に差し替えても traceparent が書かれる。
 			// すなわち traceContextPropagator 固定で otel.GetTextMapPropagator を見ない。
-			prev := otel.GetTextMapPropagator()
+			testkit.PreserveGlobalProviders(t)
 			otel.SetTextMapPropagator(propagation.Baggage{})
-			t.Cleanup(func() { otel.SetTextMapPropagator(prev) })
 
 			sc := testSampledSpanContext(false)
 

@@ -60,13 +60,11 @@ func TestLayerTracer_Start(t *testing.T) {
 	})
 }
 
-// startFromNamedCaller は、名前の決まった関数から span を開始して終了します。
 func startFromNamedCaller(lt LayerTracer) {
 	_, end := lt.Start(context.Background())
 	end()
 }
 
-// startLinkFromNamedCaller は、名前の決まった関数から link 付きの span を開始して終了します。
 func startLinkFromNamedCaller(ctx context.Context, lt LayerTracer, carrier map[string]string) {
 	_, end := lt.StartWithLink(ctx, carrier, trace.WithSpanKind(trace.SpanKindConsumer))
 	end()
@@ -78,15 +76,17 @@ func TestRunWithSpan(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("引数の名前のspanの中で関数を実行し、値と同じspanのContextを返す", func(t *testing.T) {
+		t.Run("親の下の、引数の名前のspanの中で関数を実行し、値と同じspanのContextを返す", func(t *testing.T) {
 			t.Parallel()
 
 			tp, recorded := NewRecordingTracerProvider(t)
 			lt := NewTracerFactory(tp).Controller()
+			parentCtx, parent := tp.Tracer("test").Start(context.Background(), "parent")
+			defer parent.End()
 
 			var inner trace.SpanContext
 			ctx, v, err := RunWithSpan(
-				context.Background(), lt, Usecase, "pkg", "Func",
+				parentCtx, lt, Usecase, "pkg", "Func",
 				func(ctx context.Context) (string, error) {
 					assert.Empty(t, recorded())
 					inner = trace.SpanContextFromContext(ctx)
@@ -100,6 +100,7 @@ func TestRunWithSpan(t *testing.T) {
 			spans := recorded()
 			require.Len(t, spans, 1)
 			assert.Equal(t, "usecase.pkg.Func", spans[0].Name())
+			assert.Equal(t, parent.SpanContext(), spans[0].Parent())
 			assert.Equal(t, spans[0].SpanContext(), inner)
 			assert.Equal(t, spans[0].SpanContext(), trace.SpanContextFromContext(ctx))
 		})
@@ -120,6 +121,7 @@ func TestRunWithSpan(t *testing.T) {
 			)
 
 			require.ErrorIs(t, err, errFailure)
+			assert.Same(t, errFailure, err)
 			assert.Empty(t, v)
 			spans := recorded()
 			require.Len(t, spans, 1)
@@ -242,7 +244,6 @@ func TestLayerTracer_StartWithLink(t *testing.T) {
 
 			spans := recorded()
 			require.Len(t, spans, 2)
-			// 起点 trace の子にしてしまうと、接続が続く限り起点の trace が閉じない。
 			assert.NotEqual(t, originTraceID, spans[0].SpanContext().TraceID().String())
 			assert.Equal(t, spans[1].SpanContext(), spans[0].Parent())
 		})
@@ -284,18 +285,25 @@ func Test_linkFromCarrier(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("読めない carrier では link を作らない", func(t *testing.T) {
+		t.Run("carrier が無ければ link を作らない", func(t *testing.T) {
 			t.Parallel()
 
-			// 空だけでなく「形が崩れている」も link 無しに落ちること。doc が両方を約束している。
-			for _, carrier := range []map[string]string{
-				nil,
-				{"traceparent": ""},
-				{"traceparent": "garbage"},
-			} {
-				_, ok := linkFromCarrier(carrier)
-				assert.False(t, ok)
-			}
+			_, ok := linkFromCarrier(nil)
+			assert.False(t, ok)
+		})
+
+		t.Run("traceparent が空なら link を作らない", func(t *testing.T) {
+			t.Parallel()
+
+			_, ok := linkFromCarrier(map[string]string{"traceparent": ""})
+			assert.False(t, ok)
+		})
+
+		t.Run("traceparent の形が崩れていれば link を作らない", func(t *testing.T) {
+			t.Parallel()
+
+			_, ok := linkFromCarrier(map[string]string{"traceparent": "garbage"})
+			assert.False(t, ok)
 		})
 	})
 }

@@ -46,9 +46,8 @@ func (lt LayerTracer) Start(
 	return lt.startSpan(ctx, spanName(lt.layer, lt.pkgName, lt.funcName), opts...)
 }
 
-// StartWithLink は、新しい span を開始し、carrier が指す trace への link を張ります。
-// 親は ctx の span のままで、carrier は link にしかなりません — 起点の trace とは時も場所も
-// 異なる作業を、その子にせず繋ぐためのものです。carrier が空か読めなければ link 無しの span になります。
+// StartWithLink は、carrier が指す trace への link を張って span を開始します。
+// carrier は親にはならず、親の選び方は Start と同じです。carrier が空か読めなければ link 無しの span になります。
 func (lt LayerTracer) StartWithLink(
 	ctx context.Context,
 	carrier map[string]string,
@@ -104,7 +103,6 @@ func RunWithSpan[T any](
 	return childCtx, v, nil
 }
 
-// startSpan は、name の span を開始し、span を含む Context と終了関数を返します。
 func (lt LayerTracer) startSpan(
 	ctx context.Context,
 	name string,
@@ -112,11 +110,10 @@ func (lt LayerTracer) startSpan(
 ) (context.Context, func()) {
 	childCtx, span := lt.tracer.Start(ctx, name, opts...)
 
-	// span.End を直接返さない。defer から直接呼ばれると、panic のときに exception の event が足される。
+	// End は中で recover() を呼ぶ。defer から直接呼ぶと、panic のときに exception の event が足される。
 	return childCtx, func() { span.End() }
 }
 
-// spanName は、レイヤー名、パッケージ名、関数名から span 名を組み立てます。
 func spanName(layer layerName, pkgName, funcName string) string {
 	return string(layer) + delimiter + pkgName + delimiter + funcName
 }

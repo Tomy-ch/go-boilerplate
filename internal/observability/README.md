@@ -240,7 +240,7 @@ Returns the value instrumentation records in the `error.type` attribute for an e
 ## Span / Log Correlation
 
 `LayerTracer` emits **spans only** — it does not write log lines itself. Each span carries
-its `trace_id` / `span_id` / `parent_span_id`, and the span
+its own ID, its trace ID and, when it has a parent, the parent's span ID, and the span
 name encodes `layer.package.function`.
 
 Log ↔ trace correlation is provided by the `otelzap` `LogCore` (§1.2): when `LogsEnabled()`,

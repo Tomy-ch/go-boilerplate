@@ -140,11 +140,11 @@ func Test_emitUsecase_Emit(t *testing.T) {
 			assert.Equal(t, want, got)
 		})
 
-		t.Run("有効スパン環境では Headers が無くても traceparent を注入して INSERT する", func(t *testing.T) {
+		t.Run("有効スパン環境では Headers が無くても Emit の span の traceparent を注入して INSERT する", func(t *testing.T) {
 			t.Parallel()
 			ctx, end := observability.NewStubSpanContext(t)
 			defer end()
-			traceID, spanID := testkit.SpanIDsOf(ctx)
+			_, parentSpanID := testkit.SpanIDsOf(ctx)
 
 			ctrl := gomock.NewController(t)
 			store := mock_outbox.NewMockStore(ctrl)
@@ -152,15 +152,18 @@ func Test_emitUsecase_Emit(t *testing.T) {
 
 			store.EXPECT().
 				Insert(gomock.Any(), gomock.Any()).
-				DoAndReturn(func(_ context.Context, p outboxbndry.EmitParams) (uuid.UUID, error) {
+				DoAndReturn(func(ctx context.Context, p outboxbndry.EmitParams) (uuid.UUID, error) {
 					var h map[string]string
 					require.NoError(t, json.Unmarshal(p.Headers, &h))
 					require.Contains(t, h, "traceparent")
+					traceID, spanID := testkit.SpanIDsOf(ctx)
+					require.NotEqual(t, parentSpanID, spanID)
 					assert.Equal(t, "00-"+traceID+"-"+spanID+"-01", h["traceparent"])
 					return want, nil
 				})
 
-			got, err := outbox.NewEmit(store, observability.NewNoopTracerFactory(t)).
+			tp, _ := observability.NewRecordingTracerProvider(t)
+			got, err := outbox.NewEmit(store, observability.NewTracerFactory(tp)).
 				Emit(ctx, outbox.EmitInput{
 					EventType: "e.v1",
 					Payload:   []byte(`{}`),
