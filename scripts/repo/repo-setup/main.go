@@ -20,6 +20,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -51,7 +52,7 @@ var (
 	// errGateReadsNothing は、ci-gate が検査の結果を読まずに成功する設定のままであることを表す。
 	errGateReadsNothing = xerrors.New("が検査の結果を読まない設定のままです。make setup-verify を実行し、変更を commit してください")
 	// errBranchNotAtHead は、手元の managedBranches に HEAD と違うコミットを指すものがあることを表す。
-	errBranchNotAtHead = xerrors.New("が HEAD と違うコミットを指しています。" +
+	errBranchNotAtHead = xerrors.New("HEAD と違うコミットを指しています。" +
 		"中身を確かめ、要らなければ手元のブランチを削除してから、もう一度実行してください")
 	// errUsage は、サブコマンドが指定されていないことを表す。
 	errUsage = xerrors.New("❌ usage: repo-setup <preflight|bootstrap|prune-release-notes>")
@@ -254,6 +255,11 @@ func runPreflight() error {
 }
 
 func branchesNotAtHead() ([]string, error) {
+	refs, err := output("git", "for-each-ref", "--format=%(refname:lstrip=2) %(objectname)", "refs/heads")
+	if err != nil {
+		return nil, err
+	}
+
 	head, err := output("git", "rev-parse", "--verify", "HEAD^{commit}")
 	if err != nil {
 		return nil, err
@@ -261,18 +267,10 @@ func branchesNotAtHead() ([]string, error) {
 
 	stale := make([]string, 0)
 
-	for _, b := range managedBranches {
-		if !branchExists(b) {
-			continue
-		}
-
-		tip, err := output("git", "rev-parse", "--verify", "refs/heads/"+b+"^{commit}")
-		if err != nil {
-			return nil, err
-		}
-
-		if tip != head {
-			stale = append(stale, b)
+	for _, line := range parseLines(refs) {
+		branch, tip, _ := strings.Cut(line, " ")
+		if slices.Contains(managedBranches, branch) && tip != strings.TrimSpace(head) {
+			stale = append(stale, branch)
 		}
 	}
 

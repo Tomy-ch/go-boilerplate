@@ -636,13 +636,24 @@ func Test_runPreflight(t *testing.T) {
 			require.ErrorContains(t, runPreflight(), "git ls-tree")
 		})
 
-		t.Run("手元の環境ブランチが HEAD と違えば、その名前を全部出して初期化を止める", func(t *testing.T) {
+		t.Run("手元の環境ブランチが 1 本でも HEAD と違えば、その名前を出して初期化を止める", func(t *testing.T) {
+			dir := initRepo(t)
+			t.Chdir(dir)
+			git(t, dir, "branch", "develop")
+			commitGate(t, dir, "run: go run ./scripts/workflow/pr-checks gate\n")
+			git(t, dir, "branch", "staging")
+
+			err := runPreflight()
+			require.ErrorIs(t, err, errBranchNotAtHead)
+			assert.Contains(t, err.Error(), "【develop】")
+		})
+
+		t.Run("HEAD と違う環境ブランチが複数あれば、名前を全部出す", func(t *testing.T) {
 			dir := initRepo(t)
 			t.Chdir(dir)
 			git(t, dir, "branch", "develop")
 			git(t, dir, "branch", defaultBranch)
 			git(t, dir, "commit", "--allow-empty", "-m", "initialized")
-			git(t, dir, "branch", "staging")
 
 			err := runPreflight()
 			require.ErrorIs(t, err, errBranchNotAtHead)
@@ -673,6 +684,17 @@ func Test_branchesNotAtHead(t *testing.T) {
 			assert.Equal(t, []string{"staging"}, got)
 		})
 
+		t.Run("名前の途中までが同じブランチは見ない", func(t *testing.T) {
+			dir := initRepo(t)
+			t.Chdir(dir)
+			git(t, dir, "branch", "develop/topic")
+			git(t, dir, "commit", "--allow-empty", "-m", "initialized")
+
+			got, err := branchesNotAtHead()
+			require.NoError(t, err)
+			assert.Empty(t, got)
+		})
+
 		t.Run("同名のタグとリモート追跡ブランチは見ない", func(t *testing.T) {
 			dir := initRepo(t)
 			t.Chdir(dir)
@@ -699,8 +721,17 @@ func Test_branchesNotAtHead(t *testing.T) {
 	})
 
 	t.Run("異常系", func(t *testing.T) {
-		t.Run("HEAD を読めなければエラーを返す", func(t *testing.T) {
+		t.Run("ブランチを読めなければエラーを返す", func(t *testing.T) {
 			t.Chdir(t.TempDir())
+
+			_, err := branchesNotAtHead()
+			require.ErrorContains(t, err, "git for-each-ref")
+		})
+
+		t.Run("HEAD がまだ無ければエラーを返す", func(t *testing.T) {
+			dir := t.TempDir()
+			git(t, dir, "init", "--quiet")
+			t.Chdir(dir)
 
 			_, err := branchesNotAtHead()
 			require.ErrorContains(t, err, "HEAD^{commit}")
