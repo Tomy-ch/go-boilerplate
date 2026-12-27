@@ -481,8 +481,8 @@ func TestRegistry_Wake(t *testing.T) {
 
 			reg.Wake(context.Background(), "stream-1", 12)
 
-			assert.Equal(t, int64(12), target.pending.Load())
-			assert.Equal(t, int64(0), other.pending.Load(), "別 stream の接続は起こさないこと")
+			assert.Equal(t, rt.Sequence(12), target.backlog.take().upTo)
+			assert.False(t, other.backlog.waiting(), "別 stream の接続は起こさないこと")
 		})
 
 		t.Run("繋がっていない stream への通知は何も起こさない", func(t *testing.T) {

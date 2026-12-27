@@ -1,4 +1,4 @@
-<module>/realtime realtime.catchup.lag_ms Histogram[float64] CumulativeTemporality unit="ms" desc="wakeup 受信から読み終わりまでの時間(ミリ秒)"
+<module>/realtime realtime.catchup.lag_ms Histogram[float64] CumulativeTemporality unit="ms" desc="未読の wakeup の一群の、最初の受信から読み終わりまでの時間(ミリ秒)"
   {} count=1 bounds=[0 5 10 25 50 75 100 250 500 750 1000 2500 5000 7500 10000] sum=30.5 min=30.5 max=30.5 buckets=[0 0 0 0 1 0 0 0 0 0 0 0 0 0 0 0]
 <module>/realtime realtime.cleanup.executions Sum[int64] monotonic=true CumulativeTemporality unit="" desc="orphan cleanup ジョブの実行回数"
   {result=STRING:"ok"} value=1
@@ -28,13 +28,13 @@
   {result=STRING:"error"} value=1
 <module>/realtime realtime.replay.admission_timeouts Sum[int64] monotonic=true CumulativeTemporality unit="" desc="初回 replay の枠を待ち切れず諦めた回数"
   {} value=1
-<module>/realtime realtime.replay.depth Histogram[int64] CumulativeTemporality unit="1" desc="1 回の読み進めで追いついた event 数"
+<module>/realtime realtime.replay.depth Histogram[int64] CumulativeTemporality unit="1" desc="1 回の読み進めで送出バッファに入れた event 数"
   {trigger=STRING:"initial"} count=1 bounds=[0 5 10 25 50 75 100 250 500 750 1000 2500 5000 7500 10000] sum=4 min=4 max=4 buckets=[0 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0]
-<module>/realtime realtime.replay.events Sum[int64] monotonic=true CumulativeTemporality unit="" desc="読み進めて送出した event 数"
+<module>/realtime realtime.replay.events Sum[int64] monotonic=true CumulativeTemporality unit="" desc="読み進めて送出バッファに入れた event 数"
   {trigger=STRING:"initial"} value=4
 <module>/realtime realtime.replay.executions Sum[int64] monotonic=true CumulativeTemporality unit="" desc="EventLog を読み進めた回数"
   {trigger=STRING:"initial"} value=1
-<module>/realtime realtime.replay.failures Sum[int64] monotonic=true CumulativeTemporality unit="" desc="EventLog の読み取りに失敗した回数"
+<module>/realtime realtime.replay.failures Sum[int64] monotonic=true CumulativeTemporality unit="" desc="EventLog の読み取りに失敗した回数(接続の終了による取り消しを除く)"
   {} value=1
 <module>/realtime realtime.replay.in_flight Sum[int64] monotonic=false CumulativeTemporality unit="" desc="同時に走っている読み進めの本数"
   {} value=1

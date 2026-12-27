@@ -4,11 +4,11 @@ import (
 	"context"
 	"net"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"golang.org/x/sync/semaphore"
 
+	"go-boilerplate/internal/apperror"
 	"go-boilerplate/internal/controller/stream/gen"
 	"go-boilerplate/internal/logging"
 	otelmetrics "go-boilerplate/internal/observability/metrics"
@@ -82,8 +82,8 @@ type connection struct {
 	control chan gen.ControlEvent
 	// signal は、wakeup が届いたことを fetcher へ伝えます。
 	signal chan struct{}
-	// pending は、wakeup が伝えてきた最大の位置です。fetcher が追いついていれば読み直しません。
-	pending atomic.Int64
+	// backlog は、wakeup が伝えてきた位置のうち、fetcher がまだ読み始めていない分です。
+	backlog backlog
 
 	// quit は、接続を閉じると決まったときに閉じられます。
 	quit chan struct{}
@@ -106,12 +106,14 @@ type fetcher struct {
 	metrics  *otelmetrics.RealtimeMetrics
 	// fetched は、buffer へ入れ終えた位置です。次の読み取りはこの後ろから始めます。
 	fetched rt.Sequence
+	// catchingUp は、読み始めたがまだ追いついていない通知の一群です。
+	catchingUp wakeupBatch
 	// holdsSlot は、初回 replay のために Stream が確保した枠をまだ持っているかどうかです。
 	holdsSlot bool
 }
 
-// newConnection は、subject × stream の接続を生成します。
-func newConnection(id uint64, subject string, stream rt.StreamID) *connection {
+// newConnection は、subject × stream の接続を生成します。cursor は、client が既に持っている位置です。
+func newConnection(id uint64, subject string, stream rt.StreamID, cursor rt.Sequence) *connection {
 	return &connection{
 		id:       id,
 		subject:  subject,
@@ -120,6 +122,7 @@ func newConnection(id uint64, subject string, stream rt.StreamID) *connection {
 		events:   make(chan rt.DeliveryEvent, connectionBuffer),
 		control:  make(chan gen.ControlEvent, 1),
 		signal:   make(chan struct{}, 1),
+		backlog:  backlog{read: cursor},
 		quit:     make(chan struct{}),
 		done:     make(chan struct{}),
 	}
@@ -162,18 +165,9 @@ func (c *connection) takeControl() (gen.ControlEvent, bool) {
 }
 
 // wake は、stream の位置が upTo まで進んだことを伝えます。重複と後戻りは冪等に吸収し、
-// batch をまたぐ通知は pending の最大値へ畳まれます（ADR-0073）。
+// batch をまたぐ通知は最大の位置へ畳まれます（ADR-0073）。
 func (c *connection) wake(upTo rt.Sequence) {
-	for {
-		cur := c.pending.Load()
-		if int64(upTo) <= cur {
-			break
-		}
-
-		if c.pending.CompareAndSwap(cur, int64(upTo)) {
-			break
-		}
-	}
+	c.backlog.note(upTo)
 
 	select {
 	case c.signal <- struct{}{}:
@@ -244,20 +238,13 @@ func (f *fetcher) run(ctx context.Context) {
 			return
 		}
 
-		// CatchUpLag は通知を受けてから追いつき終わるまで — client から見た遅れ — なので、計測は枠を取る前から
-		// 始めます。枠待ちも設計 §2.6 が縮退の一形態として挙げる遅れです。
-		startedAt := time.Now()
-
 		if err := f.sem.Acquire(ctx, 1); err != nil {
 			return
 		}
 
+		f.catchingUp = f.catchingUp.merge(f.conn.backlog.take())
 		f.drainPages(ctx, trigger)
 		f.sem.Release(1)
-
-		if trigger == triggerWakeup {
-			f.metrics.CatchUpLag(ctx, float64(time.Since(startedAt).Milliseconds()))
-		}
 	}
 }
 
@@ -273,7 +260,7 @@ func (f *fetcher) awaitTrigger(ctx context.Context, catchUp <-chan struct{}) (st
 		case <-catchUp:
 			return triggerCatchUp, true
 		case <-f.conn.signal:
-			if f.conn.pending.Load() > int64(f.fetched) {
+			if f.conn.backlog.waiting() {
 				return triggerWakeup, true
 			}
 		}
@@ -294,6 +281,10 @@ func (f *fetcher) drainPages(ctx context.Context, trigger string) {
 	for {
 		events, hasMore, err := f.replayer.ReadPage(ctx, f.conn.stream, f.fetched)
 		if err != nil {
+			if f.interrupted(ctx, err) {
+				return
+			}
+
 			// 依存の不調でこの接続は閉じず、次の catch-up に委ねます（docs/design/realtime-delivery.md §2.6）。
 			f.log.Warn(ctx, "failed to read the event log for a stream connection",
 				logging.String(logging.StreamIDKey, string(f.conn.stream)),
@@ -310,6 +301,7 @@ func (f *fetcher) drainPages(ctx context.Context, trigger string) {
 		n := contiguousPrefix(f.fetched, events)
 		pushed := f.push(events[:n])
 		replayed += int64(pushed)
+		f.settle(ctx)
 
 		if pushed < n {
 			return
@@ -324,6 +316,34 @@ func (f *fetcher) drainPages(ctx context.Context, trigger string) {
 		if !hasMore {
 			return
 		}
+	}
+}
+
+// settle は、読み終えた位置を backlog へ伝え、追いついた一群があれば遅れを記録します。
+func (f *fetcher) settle(ctx context.Context) {
+	f.conn.backlog.advance(f.fetched)
+
+	if f.catchingUp.empty() || f.fetched < f.catchingUp.upTo {
+		return
+	}
+
+	f.metrics.CatchUpLag(ctx, float64(time.Since(f.catchingUp.since).Milliseconds()))
+	f.catchingUp = wakeupBatch{}
+}
+
+// interrupted は、読み取りの失敗が、接続が終わって取り消されたことによるものかどうかを返します。
+func (f *fetcher) interrupted(ctx context.Context, err error) bool {
+	if !xerrors.Is(err, apperror.ErrCanceled) {
+		return false
+	}
+
+	select {
+	case <-f.conn.quit:
+		return true
+	case <-ctx.Done():
+		return true
+	default:
+		return false
 	}
 }
 

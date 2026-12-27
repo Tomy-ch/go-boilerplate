@@ -75,12 +75,12 @@ func NewRealtimeMetrics(mp metric.MeterProvider) (*RealtimeMetrics, error) {
 		connectionDurationMs:  b.histogram("realtime.connections.duration_ms", "接続が索引に居た時間(ミリ秒)"),
 
 		replayExecutions:        b.counter("realtime.replay.executions", "EventLog を読み進めた回数"),
-		replayEvents:            b.counter("realtime.replay.events", "読み進めて送出した event 数"),
-		replayDepth:             b.countHistogram("realtime.replay.depth", "1 回の読み進めで追いついた event 数"),
-		replayFailures:          b.counter("realtime.replay.failures", "EventLog の読み取りに失敗した回数"),
+		replayEvents:            b.counter("realtime.replay.events", "読み進めて送出バッファに入れた event 数"),
+		replayDepth:             b.countHistogram("realtime.replay.depth", "1 回の読み進めで送出バッファに入れた event 数"),
+		replayFailures:          b.counter("realtime.replay.failures", "EventLog の読み取りに失敗した回数(接続の終了による取り消しを除く)"),
 		replayInFlight:          b.upDownCounter("realtime.replay.in_flight", "同時に走っている読み進めの本数"),
 		replayAdmissionTimeouts: b.counter("realtime.replay.admission_timeouts", "初回 replay の枠を待ち切れず諦めた回数"),
-		catchUpLagMs:            b.histogram("realtime.catchup.lag_ms", "wakeup 受信から読み終わりまでの時間(ミリ秒)"),
+		catchUpLagMs:            b.histogram("realtime.catchup.lag_ms", "未読の wakeup の一群の、最初の受信から読み終わりまでの時間(ミリ秒)"),
 
 		deliveryLatencyMs:     b.histogram("realtime.delivery.latency_ms", "event の発生から SSE へ書き終わるまでの時間(ミリ秒)"),
 		eventLogAppends:       b.counter("realtime.eventlog.appends", "EventLog への追記回数"),
@@ -125,7 +125,7 @@ func (m *RealtimeMetrics) ConnectionClosed(ctx context.Context, reason string, d
 	m.connectionDurationMs.Record(ctx, durationMs)
 }
 
-// ReplayExecuted は、1 回の読み進めを契機別に計上し、送出できた event 数を記録します。
+// ReplayExecuted は、1 回の読み進めを契機別に計上し、送出バッファに入れた event 数を記録します。
 func (m *RealtimeMetrics) ReplayExecuted(ctx context.Context, trigger string, events int64) {
 	attrs := metric.WithAttributes(attribute.String(attrTrigger, trigger))
 	m.replayExecutions.Add(ctx, 1, attrs)
@@ -133,7 +133,7 @@ func (m *RealtimeMetrics) ReplayExecuted(ctx context.Context, trigger string, ev
 	m.replayDepth.Record(ctx, events, attrs)
 }
 
-// ReplayFailed は、EventLog の読み取り失敗を計上します。
+// ReplayFailed は、EventLog の読み取り失敗を計上します。接続の終了による取り消しは含めません。
 func (m *RealtimeMetrics) ReplayFailed(ctx context.Context) { m.replayFailures.Add(ctx, 1) }
 
 // ReplayStarted は、読み進めが 1 本始まったことを記録します。
@@ -147,7 +147,8 @@ func (m *RealtimeMetrics) ReplayAdmissionTimedOut(ctx context.Context) {
 	m.replayAdmissionTimeouts.Add(ctx, 1)
 }
 
-// CatchUpLag は、wakeup を受け取ってから読み終わるまでの時間を記録します。
+// CatchUpLag は、未読の wakeup の一群について、最初の 1 件を受け取ってから、最後の位置までを
+// 送出バッファに入れ終えるまでの時間を記録します。
 func (m *RealtimeMetrics) CatchUpLag(ctx context.Context, lagMs float64) {
 	m.catchUpLagMs.Record(ctx, lagMs)
 }

@@ -301,7 +301,7 @@ func (r *Registry) register(req StreamRequest) (*connection, error) {
 	}
 
 	r.nextID++
-	conn := newConnection(r.nextID, req.Subject, req.Destination)
+	conn := newConnection(r.nextID, req.Subject, req.Destination, req.Cursor)
 	r.conns[conn.id] = conn
 	addIndex(r.byStream, conn.stream, conn)
 	addIndex(r.bySubject, conn.subject, conn)
