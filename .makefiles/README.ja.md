@@ -27,7 +27,7 @@ Make ターゲットは主に以下の単位で整理されています。
 - ターゲットは 2 種類:
   - **通常ターゲット**: 開発者がローカルで呼ぶ。再現性のため Docker コンテナ経由で実行。ただし一部はホスト上のツールを解決する（`lint` / `fix` の `golangci-lint`、`actions-zizmor` の `zizmor`、`go-cooldown-gate` / `go-cooldown-audit`、`tool-cooldown-gate` / `tool-cooldown-audit`、`pnpm-cooldown-check`）。tool-runner が Alpine であり、上流が musl ビルドを配布していないためである。これは規約の例外ではなく [ツールチェイン実行ルール](../docs/rules.ja.md#ツールチェイン実行ルール) が定める最終手段であり、供給は `make install-tools` が担い、イメージが担うはずだった再現性は `mise.toml` のピンが引き受ける
   - **`-ci` ターゲット**: CI ランナー、またはツールをローカルインストール済みの開発者向け低レベルコマンド
-  - **`ai-` ターゲット**: 上記のいずれをも包む `ai-%` パターンルール。`make ai-<target>` は `<target>` を実行し、出力をすべて `tmp/ai-logs/<target>.txt` へ退避する。成功時は何も表示せず、終了コードはそのまま返し、失敗したときだけログの場所を 1 行で示す。AI エージェントがコマンドの出力を全文コンテキストへ読み込むうえ、ハーネスは*失敗した*コマンドを保存せず抜粋するため、ノイズは毎回支払われ、切り落とされるのは診断そのものになる。`ai-` が前に付くのには理由がある。接尾辞 `%-ai` は基底が既にパターンルールのターゲットだと一致先が割れ（`new-migrate-add-ai` は `new-migrate-%` にも `%-ai` にも当たる）、どちらが勝つかは競合ルールの前提条件が満たせるかで変わり、外れたほうはエラーにならず黙って別のことをする。出力そのものが成果物のターゲット（`help` / `load-status` / `base-branch` / `graphify-query` / `ci-queue`）や、完了しないターゲット（`worker` / `outbox-relay`）には使わない。また新規ターゲット名に `ai-` 接頭辞を付けないこと。`ai-` を重ねた名前（`ai-ai-<target>`）は断る。エージェントに `ai-` の形を許可していないターゲットへ届いてしまうためである
+  - **`ai-` ターゲット**: 上記のいずれをも包む `ai-%` パターンルール。`make ai-<target>` は `<target>` を実行し、出力をすべて `tmp/ai-logs/<target>.txt` へ退避する。成功時は何も表示せず、終了コードはそのまま返し、失敗したときだけログの場所を 1 行で示す。AI エージェントがコマンドの出力を全文コンテキストへ読み込むうえ、ハーネスは*失敗した*コマンドを保存せず抜粋するため、ノイズは毎回支払われ、切り落とされるのは診断そのものになる。`ai-` が前に付くのには理由がある。接尾辞 `%-ai` は基底が既にパターンルールのターゲットだと一致先が割れ（`new-migrate-add-ai` は `new-migrate-%` にも `%-ai` にも当たる）、どちらが勝つかは競合ルールの前提条件が満たせるかで変わり、外れたほうはエラーにならず黙って別のことをする。出力そのものが成果物のターゲット（`help` / `load-status` / `base-branch` / `graphify-query` / `ci-queue` / `ci-verdict`）や、完了しないターゲット（`worker` / `outbox-relay`）には使わない。また新規ターゲット名に `ai-` 接頭辞を付けないこと。`ai-` を重ねた名前（`ai-ai-<target>`）は断る。エージェントに `ai-` の形を許可していないターゲットへ届いてしまうためである
 - すべて `.PHONY` 指定し、末尾 `##` コメントで `make help` 出力に載せること
 
 ## 補足
@@ -608,8 +608,9 @@ make graphify-query Q="transaction boundary" GRAPH=graphify-out/shared/graph.jso
 | `make pr-checks-check` | 各 workflow の `on.pull_request` ブロックが SSOT 通りか、宣言した path が実在するか、宣言した検査が pull request で飛ばされないかを検証します。path と飛ばされる検査は、SSOT に理由があれば通します（書き換えなし）。 | CI ゲート。 |
 | `make line-checks-start` | checkout しているブランチの先端で、`.github/settings/checks.json` が絞らない実行から外していない検査をすべて起こします。そのコミットで成功した検査と実行中の検査は飛ばします。 | 自分の `gh` の認証を使います。いつ使うか: [`.github/workflows/README.ja.md`](../.github/workflows/README.ja.md) の「昇格の前の絞らない実行」。 |
 | `make line-checks` | 同じコミットでのそれらの検査の結果を並べ、すべてが成功していなければ失敗します。 | 読み取りだけです。 |
+| `make ci-verdict PR=<n>` | その pull request に必要な検査がすべて成功しているかを、待たずに 1 回だけ判定し、成功していれば head の SHA を出します。 | GitHub にも作業ツリーにも書き込みません。手元の `gh` のログインを使います。失敗・取り消し・未完了の検査、起動しなかった検査、競合、読む間に動いた head や base があれば失敗します。CI Gate の成功は数えません。未解決の会話、レビュー、GitHub Actions 以外の検査、静的解析の新しい指摘は見ません。 |
 | `make ci-queue [WORKERS=<n>]` | 開いている pull request を CI が始まった順に並べ、今の先頭での状態と実行の本数、最後にリポジトリ全体の順番待ちの件数を出します。`WORKERS` を渡すと、同時に CI を走らせてよい pull request の数（`WORKERS` を 3〜5 に収めた数）と空きも出します。空きが負の数なら、その分だけ超えています。 | 読むだけです。手元の `gh` のログインを使います。状態の意味: `scripts/workflow/README.md`。 |
-| `make ci-hold PR=<n>` | その pull request の今の先頭の、終わっていない実行を取り消し、止まりきるまで待ちます。CI Gate を最初に止めます。 | 手元の `gh` のログインを使います。`make ci-resume` までは merge できません。 |
+| `make ci-hold PR=<n>` | その pull request の今の先頭の、終わっていない実行を取り消し、止まりきるまで待ちます。CI Gate を最初に止めます。 | 手元の `gh` のログインを使います。`make ci-resume` で再実行するまで、`make ci-verdict` は通りません。 |
 | `make ci-resume PR=<n>` | その pull request の今の先頭の、取り消された実行を再実行します。CI Gate は最後です。成功した実行は残します。 | 手元の `gh` のログインを使います。再実行は元の実行の merge commit を検査するので、その間に base が進んだ分は検査しません。 |
 
 ### コミットメッセージ Lint 関連

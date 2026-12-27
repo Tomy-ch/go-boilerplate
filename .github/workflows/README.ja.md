@@ -473,6 +473,15 @@ OSV ゲートの深刻度は advisory 自身の評価を使い、無ければ os
 - **PR の変更が 3,000 ファイルを超える。** GitHub が起動しなかった検査があるかもしれません。
   [手順](../../docs/get-started/setup-repository.ja.md#pull-request-の変更が-3000-ファイルを超えるとき)を参照してください。
 
+`make ci-verdict PR=<番号>` は、同じ判定を手元から、待たずに 1 回だけ行い、通れば head の SHA を出します。
+head を base の今の先端へ merge した木で判定し、PR を最後に開き直すより前の実行は数えません。
+
+<!-- boilerplate-only:begin -->
+上流のボイラープレートでは、このジョブは何も読まずにすぐ成功します。`ci-gate` が緑でも、ほかの検査が
+通ったことにはなりません。merge と昇格の前に、毎回 `make ci-verdict` を実行します。理由は
+[ボイラープレート限定の規約](../../docs/get-started/boilerplate-only-conventions.ja.md#ci-gate-が結果を読まずに成功する)にあります。
+
+<!-- boilerplate-only:end -->
 gate が捕まえないものと、この仕組みにした理由は
 [ADR-0116 (declared-ci-gate)](../../docs/adr/0116-declared-ci-gate.ja.md) にあります。
 

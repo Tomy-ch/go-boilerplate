@@ -504,6 +504,16 @@ When the gate is red for a reason other than a failed check:
 - **The PR changes more than 3,000 files.** GitHub may not have started some checks. See
   [the procedure](../../docs/get-started/setup-repository.md#when-a-pull-request-changes-more-than-3000-files).
 
+`make ci-verdict PR=<number>` makes the same decision once from a local checkout, without waiting,
+and prints the head SHA when it passes. It merges the head with the current tip of the base, and
+does not count runs from before the PR was last reopened.
+
+<!-- boilerplate-only:begin -->
+In the upstream boilerplate the job passes at once and reads nothing, so a green `ci-gate` says
+nothing about the other checks. Run `make ci-verdict` before every merge and promotion. The reason is in
+[boilerplate-only conventions](../../docs/get-started/boilerplate-only-conventions.md#ci-gate-passes-without-reading-the-results).
+
+<!-- boilerplate-only:end -->
 What the gate does not catch, and why it works this way:
 [ADR-0116 (declared-ci-gate)](../../docs/adr/0116-declared-ci-gate.md).
 
