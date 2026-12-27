@@ -231,14 +231,15 @@ func runLoopHandleContextLivesUntilDeadline(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		type ctxKey struct{}
 		h := newDrainTest(t, defaultDrainSettings, "a")
-		var handling context.Context
-		h.onHandle = func(ctx context.Context, _ bw.Message) { handling = ctx }
+		handled := make(chan context.Context, 1)
+		h.onHandle = func(ctx context.Context, _ bw.Message) { handled <- ctx }
 		parent, cancelParent := context.WithTimeout(context.WithValue(context.Background(), ctxKey{}, "value"), time.Minute)
 		defer cancelParent()
 		h.start(parent)
 		defer h.close()
 		h.receive(bw.Message{ID: "a"})
-		require.NotNil(t, handling)
+		require.Len(t, handled, 1)
+		handling := <-handled
 		assert.Equal(t, "value", handling.Value(ctxKey{}))
 		_, hasDeadline := handling.Deadline()
 		assert.False(t, hasDeadline)
@@ -261,12 +262,13 @@ func runLoopCountsDeadlineFromIntakeEnd(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newDrainTest(t, defaultDrainSettings, "a")
 		h.gate = make(chan struct{})
-		var handling context.Context
-		h.onHandle = func(ctx context.Context, _ bw.Message) { handling = ctx }
+		handled := make(chan context.Context, 1)
+		h.onHandle = func(ctx context.Context, _ bw.Message) { handled <- ctx }
 		h.start(context.Background())
 		defer h.close()
 		h.receive(bw.Message{ID: "a"})
-		require.NotNil(t, handling)
+		require.Len(t, handled, 1)
+		handling := <-handled
 
 		h.stop()
 		time.Sleep(h.r.e.set.DrainTimeout / 2)
