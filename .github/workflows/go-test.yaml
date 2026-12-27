@@ -327,9 +327,11 @@ jobs:
           make auditpoc-records-verify-ci
           code=$?
           echo "exit_code=$code" >> "$GITHUB_OUTPUT"
-          # Printed only after the target has found no planted value in these files.
+          # Printed only after the target has found no planted value in these files, and only as counts
+          # and booleans, so no text a test observed can reach this log.
           if [ "$code" -eq 0 ]; then
-            jq -c '{caseId, observed}' tmp/auditpoc/raw/*.json || true
+            jq -c '{caseId, observed: (.observed | with_entries(select(.value | type == "number" or type == "boolean")))}' \
+              tmp/auditpoc/raw/*.json || true
           fi
           exit 0
 

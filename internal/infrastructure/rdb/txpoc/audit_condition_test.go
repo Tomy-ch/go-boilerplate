@@ -229,6 +229,9 @@ func auditConditions(t *testing.T) {
 		env, results, observed, atStop := runCondition(t, condition)
 		spans[condition.name], spansAtStop[condition.name] = env.databaseSpans(), atStop
 		verdicts[condition.name] = auditVerdict(t, env, condition.observation, condition.stopAt == 0, observed)
+		if condition.name == "collectorStopped" {
+			assert.Empty(t, slices.Concat(observed[1].Events, observed[2].Events))
+		}
 		if complete == nil {
 			complete, baseline, records = env, results, observed
 			continue
