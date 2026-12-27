@@ -1,0 +1,442 @@
+package txpoc
+
+import (
+	"context"
+	"encoding/binary"
+	"io"
+	"net"
+	"strconv"
+	"strings"
+	"sync"
+
+	"go-boilerplate/internal/infrastructure/rdb/txpoc/pgverify"
+)
+
+const (
+	tapKindSent         = "sent"
+	tapKindResult       = "result"
+	tapKindBegin        = "txBegin"
+	tapKindCommit       = "txCommit"
+	tapKindRollback     = "txRollback"
+	tapKindCopyAccepted = "copyAccepted"
+	tapKindCopyData     = "copyData"
+	tapKindCopyDone     = "copyDone"
+
+	tapInt16Size = 2
+)
+
+// PGTap は、測定用の接続と DB の間に入り、双方向の通信から文・結果・tx の出来事を数えます。
+type PGTap struct {
+	upstream string
+	ln       net.Listener
+	wg       sync.WaitGroup
+
+	mu         sync.Mutex
+	conns      map[net.Conn]struct{}
+	events     []pgverify.Event
+	roundTrips int
+	connSeq    int
+	txSeq      int
+	opSeq      int
+	gate       *PGCopyGate
+}
+
+// PGCopyGate は、最初の COPY データを DB へ送った所で通信を止めます。Release を閉じると続きます。
+type PGCopyGate struct {
+	Forwarded chan struct{}
+	Release   chan struct{}
+}
+
+// PGTapMark は、Since で数え始める位置です。
+type PGTapMark struct {
+	events     int
+	roundTrips int
+}
+
+// PGWindow は、ある位置からの出来事と、往復の数です。
+type PGWindow struct {
+	Events     []pgverify.Event
+	RoundTrips int
+}
+
+type tapOp struct {
+	seq    int
+	sql    string
+	binds  int
+	simple bool
+}
+
+type tapConn struct {
+	tap      *PGTap
+	seq      int
+	tx       int
+	client   net.Conn
+	server   net.Conn
+	accepted chan struct{}
+	gone     chan struct{}
+
+	statements map[string]string
+	portals    map[string]tapOp
+	parsing    []string
+	pending    []tapOp
+	rows       int64
+	copyData   bool
+}
+
+// StartPGTap は、upstream へつなぐ PGTap を始めます。
+func StartPGTap(ctx context.Context, upstream string) (*PGTap, error) {
+	var lc net.ListenConfig
+	ln, err := lc.Listen(ctx, "tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, err
+	}
+	p := &PGTap{upstream: upstream, ln: ln, conns: map[net.Conn]struct{}{}}
+	p.wg.Go(func() {
+		for {
+			client, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			p.track(client)
+			p.wg.Go(func() { p.serve(client) })
+		}
+	})
+	return p, nil
+}
+
+// Addr は、測定用の接続がつなぐ先です。
+func (p *PGTap) Addr() string { return p.ln.Addr().String() }
+
+// Close は、すべての接続を切り、終わるまで待ちます。
+func (p *PGTap) Close() error {
+	err := p.ln.Close()
+	p.mu.Lock()
+	for c := range p.conns {
+		_ = c.Close()
+	}
+	p.mu.Unlock()
+	p.wg.Wait()
+	return err
+}
+
+// HoldCopy は、次の COPY を 1 回だけ止めます。
+func (p *PGTap) HoldCopy() *PGCopyGate {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.gate = &PGCopyGate{Forwarded: make(chan struct{}), Release: make(chan struct{})}
+	return p.gate
+}
+
+// Mark は、いまの位置を返します。
+func (p *PGTap) Mark() PGTapMark {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return PGTapMark{events: len(p.events), roundTrips: p.roundTrips}
+}
+
+// Since は、m より後の出来事を、番号を 1 から振り直して返します。
+func (p *PGTap) Since(m PGTapMark) PGWindow {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	events := append([]pgverify.Event(nil), p.events[m.events:]...)
+	for i := range events {
+		events[i].EventSeq = i + 1
+	}
+	return PGWindow{Events: events, RoundTrips: p.roundTrips - m.roundTrips}
+}
+
+// Binds は、送った文ごとの bind の数です。
+func (w PGWindow) Binds() []int {
+	binds := []int{}
+	for _, e := range w.Events {
+		if e.Kind == tapKindSent && e.BindCount != nil {
+			binds = append(binds, *e.BindCount)
+		}
+	}
+	return binds
+}
+
+// Statements は、送った文の数です。tx の開始と終了は含みません。
+func (w PGWindow) Statements() int {
+	n := 0
+	for _, e := range w.Events {
+		if e.Kind == tapKindSent {
+			n++
+		}
+	}
+	return n
+}
+
+func (p *PGTap) track(c net.Conn) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.conns[c] = struct{}{}
+}
+
+func (p *PGTap) dial() (net.Conn, error) {
+	var d net.Dialer
+	c, err := d.Dial("tcp", p.upstream)
+	if err != nil {
+		return nil, err
+	}
+	p.track(c)
+	return c, nil
+}
+
+func (p *PGTap) serve(client net.Conn) {
+	defer func() { _ = client.Close() }()
+	startup, code, err := readStartup(client)
+	for err == nil && (code == sslRequestCode || code == gssEncRequestCode) {
+		if _, err = client.Write([]byte{'N'}); err != nil {
+			return
+		}
+		startup, code, err = readStartup(client)
+	}
+	if err != nil {
+		return
+	}
+	server, err := p.dial()
+	if err != nil {
+		return
+	}
+	defer func() { _ = server.Close() }()
+	if _, err := server.Write(startup); err != nil {
+		return
+	}
+	if code == cancelRequestCode {
+		_, _ = io.Copy(io.Discard, server)
+		return
+	}
+
+	p.mu.Lock()
+	p.connSeq++
+	c := &tapConn{
+		tap: p, seq: p.connSeq, client: client, server: server,
+		accepted: make(chan struct{}, 1), gone: make(chan struct{}),
+		statements: map[string]string{}, portals: map[string]tapOp{},
+	}
+	p.mu.Unlock()
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		c.serverToClient()
+	}()
+	c.clientToServer()
+	_ = server.Close()
+	<-done
+}
+
+func (c *tapConn) clientToServer() {
+	var held *PGCopyGate
+	for {
+		typ, msg, err := readMessage(c.client)
+		if err != nil {
+			return
+		}
+		if held != nil {
+			if !c.wait(held.Release) {
+				return
+			}
+			held = nil
+		}
+		if typ == 'Q' {
+			select {
+			case <-c.accepted:
+			default:
+			}
+		}
+		var gate *PGCopyGate
+		if typ == 'd' {
+			if gate = c.takeGate(); gate != nil && !c.wait(c.accepted) {
+				return
+			}
+		}
+		c.observeClient(typ, msg[messageHeaderLen:])
+		if _, err := c.server.Write(msg); err != nil {
+			return
+		}
+		if gate != nil {
+			close(gate.Forwarded)
+			held = gate
+		}
+	}
+}
+
+func (c *tapConn) wait(ch <-chan struct{}) bool {
+	select {
+	case <-ch:
+		return true
+	case <-c.gone:
+		return false
+	}
+}
+
+func (c *tapConn) takeGate() *PGCopyGate {
+	c.tap.mu.Lock()
+	defer c.tap.mu.Unlock()
+	gate := c.tap.gate
+	c.tap.gate = nil
+	return gate
+}
+
+func (c *tapConn) serverToClient() {
+	defer close(c.gone)
+	defer func() { _ = c.client.Close() }()
+	for {
+		typ, msg, err := readMessage(c.server)
+		if err != nil {
+			return
+		}
+		c.observeServer(typ, msg[messageHeaderLen:])
+		if _, err := c.client.Write(msg); err != nil {
+			return
+		}
+		if typ == 'G' {
+			select {
+			case c.accepted <- struct{}{}:
+			default:
+			}
+		}
+	}
+}
+
+func (c *tapConn) observeClient(typ byte, body []byte) {
+	c.tap.mu.Lock()
+	defer c.tap.mu.Unlock()
+	switch typ {
+	case 'P':
+		name := cString(body)
+		sql := cString(body[len(name)+1:])
+		c.statements[name] = sql
+		c.parsing = append(c.parsing, sql)
+	case 'B':
+		portal := cString(body)
+		body = body[len(portal)+1:]
+		name := cString(body)
+		c.portals[portal] = tapOp{sql: c.statements[name], binds: bindCount(body[len(name)+1:])}
+	case 'E':
+		c.start(c.portals[cString(body)])
+	case 'Q':
+		c.start(tapOp{sql: cString(body), simple: true})
+	case 'd':
+		if !c.copyData {
+			c.copyData = true
+			c.emit(tapKindCopyData, c.head(), nil)
+		}
+	}
+}
+
+func (c *tapConn) observeServer(typ byte, body []byte) {
+	c.tap.mu.Lock()
+	defer c.tap.mu.Unlock()
+	switch typ {
+	case '1':
+		if len(c.parsing) > 0 {
+			c.parsing = c.parsing[1:]
+		}
+	case 'D':
+		c.rows++
+	case 'G':
+		c.emit(tapKindCopyAccepted, c.head(), nil)
+	case 'C':
+		c.finish(cString(body))
+	case 'E':
+		if len(c.pending) == 0 && len(c.parsing) > 0 {
+			c.start(tapOp{sql: c.parsing[0]})
+		}
+		if len(c.pending) > 0 {
+			c.emit(tapKindResult, c.head(), func(e *pgverify.Event) { e.SQLState = errorCode(body) })
+		}
+	case 'Z':
+		c.tap.roundTrips++
+		c.pending, c.parsing, c.rows, c.copyData = nil, nil, 0, false
+	}
+}
+
+func (c *tapConn) start(op tapOp) {
+	c.tap.opSeq++
+	op.seq = c.tap.opSeq
+	c.pending = append(c.pending, op)
+	switch classifySQL(op.sql) {
+	case CommandBegin, CommandCommit, CommandRollback:
+	case CommandOther, CommandSavepoint, CommandExecute:
+		c.emit(tapKindSent, op, func(e *pgverify.Event) { e.BindCount = &op.binds })
+	}
+}
+
+func (c *tapConn) finish(tag string) {
+	op := c.head()
+	fields := strings.Fields(tag)
+	verb := ""
+	if len(fields) > 0 {
+		verb = fields[0]
+	}
+	switch {
+	case classifySQL(op.sql) == CommandSavepoint:
+		c.emit(tapKindResult, op, nil)
+	case verb == "BEGIN":
+		c.tap.txSeq++
+		c.tx = c.tap.txSeq
+		c.emit(tapKindBegin, op, nil)
+	case verb == "COMMIT":
+		c.emit(tapKindCommit, op, nil)
+		c.tx = 0
+	case verb == "ROLLBACK":
+		c.emit(tapKindRollback, op, nil)
+		c.tx = 0
+	case verb == "COPY":
+		c.emit(tapKindCopyDone, op, func(e *pgverify.Event) { e.RowsAffected = affectedRows(fields) })
+	default:
+		rows := c.rows
+		c.emit(tapKindResult, op, func(e *pgverify.Event) {
+			e.RowsReturned = &rows
+			if verb != "SELECT" {
+				e.RowsAffected = affectedRows(fields)
+			}
+		})
+	}
+	c.rows = 0
+	if !op.simple && len(c.pending) > 0 {
+		c.pending = c.pending[1:]
+	}
+}
+
+func (c *tapConn) head() tapOp {
+	if len(c.pending) == 0 {
+		return tapOp{}
+	}
+	return c.pending[0]
+}
+
+func (c *tapConn) emit(kind string, op tapOp, edit func(*pgverify.Event)) {
+	e := pgverify.Event{Attempt: 1, TxSeq: c.tx, ConnSeq: c.seq, OpSeq: op.seq, Kind: kind, SQLShape: op.sql}
+	if edit != nil {
+		edit(&e)
+	}
+	c.tap.events = append(c.tap.events, e)
+}
+
+func bindCount(body []byte) int {
+	formats := int(binary.BigEndian.Uint16(body))
+	return int(binary.BigEndian.Uint16(body[tapInt16Size+formats*tapInt16Size:]))
+}
+
+func affectedRows(tag []string) *int64 {
+	n, err := strconv.ParseInt(tag[len(tag)-1], 10, 64)
+	if err != nil {
+		return nil
+	}
+	return &n
+}
+
+func errorCode(body []byte) string {
+	for len(body) > 1 {
+		value := cString(body[1:])
+		if body[0] == 'C' {
+			return value
+		}
+		body = body[len(value)+2:]
+	}
+	return ""
+}

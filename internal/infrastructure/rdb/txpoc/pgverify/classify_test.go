@@ -1,0 +1,262 @@
+package pgverify
+
+import (
+	"encoding/json"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+)
+
+func TestClassify(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("すべて合い、書き方に条件が無ければ成立", func(t *testing.T) {
+			t.Parallel()
+			rec := copyRecord("panic")
+			got := Classify(miniSpec(t).Cases[1].SubCases[0], &rec, passedLog())
+			assert.Equal(t, ClassSatisfied, got.Class)
+			assert.Empty(t, got.Reasons)
+			assert.Empty(t, got.Condition)
+		})
+
+		t.Run("すべて合い、書き方に条件があれば条件付き", func(t *testing.T) {
+			t.Parallel()
+			rec := getRecord()
+			rec.Observed["extraText"] = "写さない"
+			got := Classify(miniSpec(t).Cases[0].SubCases[0], &rec, passedLog())
+			assert.Equal(t, Result{
+				SubCaseID: "get", Class: ClassConditional, Reasons: got.Reasons, PredictedForm: "gen", Form: "gen",
+				Condition: "typecheck", Observed: getRecord().Observed, Events: getRecord().Events,
+			}, got)
+			assert.Empty(t, got.Reasons)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("記録が無ければ未検証", func(t *testing.T) {
+			t.Parallel()
+			got := Classify(miniSpec(t).Cases[0].SubCases[0], nil, passedLog())
+			assert.Equal(t, ClassUnverified, got.Class)
+			assert.Equal(t, []string{"no record"}, got.Reasons)
+		})
+
+		t.Run("注入点に届いていなければ、値が合わなくても未検証", func(t *testing.T) {
+			t.Parallel()
+			rec := getRecord()
+			rec.Reached = false
+			rec.Observed["rows"] = json.Number("2")
+			got := Classify(miniSpec(t).Cases[0].SubCases[0], &rec, passedLog())
+			assert.Equal(t, ClassUnverified, got.Class)
+			assert.Equal(t, []string{"injection point not reached"}, got.Reasons)
+		})
+
+		t.Run("値が違えば不成立", func(t *testing.T) {
+			t.Parallel()
+			rec := getRecord()
+			rec.Observed["rows"] = json.Number("2")
+			got := Classify(miniSpec(t).Cases[0].SubCases[0], &rec, passedLog())
+			assert.Equal(t, ClassFailed, got.Class)
+			assert.Equal(t, []string{"mismatch: rows"}, got.Reasons)
+		})
+
+		t.Run("型が違えば不成立", func(t *testing.T) {
+			t.Parallel()
+			rec := getRecord()
+			rec.Observed["rows"] = "1"
+			got := Classify(miniSpec(t).Cases[0].SubCases[0], &rec, passedLog())
+			assert.Equal(t, ClassFailed, got.Class)
+			assert.Equal(t, []string{"mismatch: rows"}, got.Reasons)
+		})
+
+		t.Run("項目が欠けていれば不成立", func(t *testing.T) {
+			t.Parallel()
+			rec := getRecord()
+			delete(rec.Observed, "rows")
+			got := Classify(miniSpec(t).Cases[0].SubCases[0], &rec, passedLog())
+			assert.Equal(t, ClassFailed, got.Class)
+			assert.Equal(t, []string{"missing: rows"}, got.Reasons)
+		})
+
+		t.Run("NUMERIC の精度が落ちていれば不成立", func(t *testing.T) {
+			t.Parallel()
+			rec := getRecord()
+			rec.Observed["amount"] = "0.1"
+			got := Classify(miniSpec(t).Cases[0].SubCases[0], &rec, passedLog())
+			assert.Equal(t, ClassFailed, got.Class)
+			assert.Equal(t, []string{"mismatch: amount"}, got.Reasons)
+		})
+
+		t.Run("必須のイベントが無ければ不成立", func(t *testing.T) {
+			t.Parallel()
+			rec := getRecord()
+			rec.Events = nil
+			got := Classify(miniSpec(t).Cases[0].SubCases[0], &rec, passedLog())
+			assert.Equal(t, ClassFailed, got.Class)
+			assert.Equal(t, []string{"missing event: sent"}, got.Reasons)
+		})
+
+		t.Run("値が合っても、禁じた Raw で書いていれば不成立", func(t *testing.T) {
+			t.Parallel()
+			rec := getRecord()
+			rec.Form = "raw"
+			got := Classify(miniSpec(t).Cases[0].SubCases[0], &rec, passedLog())
+			assert.Equal(t, ClassFailed, got.Class)
+			assert.Equal(t, []string{"form not allowed: raw"}, got.Reasons)
+		})
+
+		t.Run("一覧に無い書き方は不成立", func(t *testing.T) {
+			t.Parallel()
+			rec := getRecord()
+			rec.Form = "other"
+			got := Classify(miniSpec(t).Cases[0].SubCases[0], &rec, passedLog())
+			assert.Equal(t, ClassFailed, got.Class)
+			assert.Equal(t, []string{"form not allowed: other"}, got.Reasons)
+		})
+
+		t.Run("許す一覧と禁じる一覧の両方にある書き方は不成立", func(t *testing.T) {
+			t.Parallel()
+			sub := miniSpec(t).Cases[0].SubCases[0]
+			sub.Forms.Forbidden = []string{"gen"}
+			rec := getRecord()
+			assert.Equal(t, ClassFailed, Classify(sub, &rec, passedLog()).Class)
+		})
+
+		t.Run("値が合っても、試験が失敗していれば不成立", func(t *testing.T) {
+			t.Parallel()
+			rec := getRecord()
+			got := Classify(miniSpec(t).Cases[0].SubCases[0], &rec, TestLog{tests: map[string]string{"TestGet": actionFail}})
+			assert.Equal(t, ClassFailed, got.Class)
+			assert.Equal(t, []string{"test failed"}, got.Reasons)
+		})
+
+		t.Run("値が合っても、試験の終了の記録が無ければ未検証", func(t *testing.T) {
+			t.Parallel()
+			rec := getRecord()
+			got := Classify(miniSpec(t).Cases[0].SubCases[0], &rec, TestLog{tests: map[string]string{"TestGet": ""}})
+			assert.Equal(t, ClassUnverified, got.Class)
+			assert.Equal(t, []string{"no pass record of the test"}, got.Reasons)
+		})
+	})
+}
+
+func Test_worse(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("成立・条件付き・未検証・不成立の順に悪いものを、並びによらず選ぶ", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, ClassConditional, worse(ClassSatisfied, ClassConditional))
+			assert.Equal(t, ClassUnverified, worse(ClassUnverified, ClassConditional))
+			assert.Equal(t, ClassFailed, worse(ClassUnverified, ClassFailed))
+			assert.Equal(t, ClassFailed, worse(ClassFailed, ClassSatisfied))
+		})
+	})
+}
+
+func Test_contractMismatches(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("期待に無い項目が多くても、合わない所は無い", func(t *testing.T) {
+			t.Parallel()
+			assert.Empty(t, contractMismatches(map[string]any{"a": nil}, map[string]any{"a": nil, "b": true}))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("欠けと違いを、名前の順に並べて返す", func(t *testing.T) {
+			t.Parallel()
+			got := contractMismatches(map[string]any{"c": true, "b": nil, "a": "x"}, map[string]any{"a": "y", "c": true})
+			assert.Equal(t, []string{"mismatch: a", "missing: b"}, got)
+		})
+	})
+}
+
+func Test_sameJSON(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("中身の同じ入れ子の値は等しい", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, sameJSON(map[string]any{"a": []any{json.Number("1"), nil}}, map[string]any{"a": []any{json.Number("1"), nil}}))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("並びが違えば等しくない", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, sameJSON([]any{"a", "b"}, []any{"b", "a"}))
+		})
+
+		t.Run("空の並びと null は等しくない", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, sameJSON([]any{}, nil))
+		})
+
+		t.Run("JSON にできない値は等しくない", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, sameJSON(make(chan int), make(chan int)))
+			assert.False(t, sameJSON(nil, make(chan int)))
+		})
+	})
+}
+
+func Test_eventMismatches(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("必須があり、あってはならないものが無ければ、合わない所は無い", func(t *testing.T) {
+			t.Parallel()
+			assert.Empty(
+				t,
+				eventMismatches(
+					SubCase{RequiredEvents: []string{"sent"}, AbsentEvents: []string{"txCommit"}},
+					[]Event{{Kind: "sent"}, {Kind: "result"}},
+				),
+			)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("足りないものと、あってはならないものを返す", func(t *testing.T) {
+			t.Parallel()
+			got := eventMismatches(SubCase{RequiredEvents: []string{"sent"}, AbsentEvents: []string{"txCommit"}}, []Event{{Kind: "txCommit"}})
+			assert.Equal(t, []string{"missing event: sent", "unexpected event: txCommit"}, got)
+		})
+	})
+}
+
+func Test_keepObserved(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("期待にある項目と、真偽値と数値だけを写す", func(t *testing.T) {
+			t.Parallel()
+			got := keepObserved(map[string]any{"want": "x"}, map[string]any{
+				"want": "y", "flag": false, "count": json.Number("3"), "text": "z", "list": []any{"z"},
+			})
+			assert.Equal(t, map[string]any{"want": "y", "flag": false, "count": json.Number("3")}, got)
+		})
+	})
+}

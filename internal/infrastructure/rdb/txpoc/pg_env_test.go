@@ -1,0 +1,146 @@
+package txpoc_test
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"database/sql"
+	"encoding/json"
+	"flag"
+	"net"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+
+	"go-boilerplate/internal/config"
+	"go-boilerplate/internal/infrastructure/rdb/driver"
+	"go-boilerplate/internal/infrastructure/rdb/txpoc"
+	"go-boilerplate/internal/infrastructure/rdb/txpoc/pgverify"
+	pkgfs "go-boilerplate/pkg/fs"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/stretchr/testify/require"
+)
+
+const pgObserverTap = "pgTap"
+
+var (
+	pgEvidenceDir = flag.String("txpoc.pg-evidence-dir", "", "directory to write raw PostgreSQL feature evidence into")
+	pgRecorder    = sync.OnceValue(func() *pgverify.Recorder {
+		return pgverify.NewRecorder(pkgfs.OS{}, *pgEvidenceDir)
+	})
+	pgExpectations = sync.OnceValues(func() (pgverify.Expectations, error) {
+		b, err := pkgfs.OS{}.ReadFile("testdata/pg_expectations.json")
+		if err != nil {
+			return pgverify.Expectations{}, err
+		}
+		return pgverify.LoadExpectations(b)
+	})
+)
+
+type pgEnvOptions struct {
+	ddl      []string
+	maxConns int32
+}
+
+type pgEnv struct {
+	admin    driver.DatabaseDriver
+	schema   string
+	tap      *txpoc.PGTap
+	measured driver.DatabaseDriver
+	sqlDB    *sql.DB
+	mgr      *txpoc.Manager
+}
+
+func newPgEnv(t *testing.T, opts pgEnvOptions) *pgEnv {
+	t.Helper()
+	ctx := context.Background()
+
+	schema, err := txpoc.NewSchemaName(rand.Reader)
+	require.NoError(t, err)
+	require.NoError(t, txpoc.CreateIsolatedSchema(ctx, admin(t), schema, nil))
+	t.Cleanup(func() {
+		require.NoError(t, txpoc.DropIsolatedSchema(context.Background(), admin(t), schema))
+	})
+	applyPgDDL(t, schema, opts.ddl)
+
+	dbCfg, osCfg, connCfg := testConfigs(t, func(in *config.Loader) {
+		if opts.maxConns > 0 {
+			in.DBConnection.MaxConns = opts.maxConns
+			in.DBConnection.MinConns = 0
+		}
+	})
+	tap, err := txpoc.StartPGTap(ctx, net.JoinHostPort(dbCfg.Host(), strconv.Itoa(dbCfg.Port())))
+	require.NoError(t, err)
+	measured, err := driver.NewMeasuredDB(dbCfg, osCfg, connCfg, driver.MeasurementOptions{
+		Schema: schema, ApplicationName: schema, RelayAddr: tap.Addr(),
+	})
+	require.NoError(t, err)
+	sqlDB, err := driver.OpenSharedSQLDB(measured)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_ = sqlDB.Close()
+		_ = measured.Close()
+		_ = tap.Close()
+	})
+
+	mgr := txpoc.NewManager(sqlDB, txpoc.Options{
+		MaxAttempts: 1, Sleeper: sleeper{}, CommitTimeout: testCommitTimeout, CleanupTimeout: testCleanupTimeout,
+	})
+	return &pgEnv{admin: admin(t), schema: schema, tap: tap, measured: measured, sqlDB: sqlDB, mgr: mgr}
+}
+
+func applyPgDDL(t *testing.T, schema string, files []string) {
+	t.Helper()
+	ctx := context.Background()
+	tx, err := admin(t).Begin(ctx)
+	require.NoError(t, err)
+	defer func() { _ = tx.Rollback(ctx) }()
+	_, err = tx.Exec(ctx, "SET LOCAL search_path TO "+pgx.Identifier{schema}.Sanitize())
+	require.NoError(t, err)
+	for _, name := range files {
+		b, err := pkgfs.OS{}.ReadFile(filepath.Join("testdata", "pg", name))
+		require.NoError(t, err)
+		_, err = tx.Exec(ctx, string(b), pgx.QueryExecModeSimpleProtocol)
+		require.NoError(t, err, name)
+	}
+	require.NoError(t, tx.Commit(ctx))
+}
+
+func recordPg(t *testing.T, id string, rec pgverify.Record) {
+	t.Helper()
+	rec.CaseID, rec.SubCaseID, _ = strings.Cut(id, "/")
+	rec.TestName = t.Name()
+	if *pgEvidenceDir != "" {
+		require.NoError(t, pgRecorder().Write(rec))
+	}
+
+	exp, err := pgExpectations()
+	require.NoError(t, err)
+	b, err := json.Marshal(rec)
+	require.NoError(t, err)
+	var stored pgverify.Record
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.UseNumber()
+	require.NoError(t, dec.Decode(&stored))
+	passed, err := json.Marshal(map[string]string{"Action": "pass", "Package": "txpoc", "Test": t.Name()})
+	require.NoError(t, err)
+
+	res := pgverify.Classify(findPgSubCase(t, exp, rec), &stored, pgverify.ParseTestLog(passed))
+	require.Contains(t, []pgverify.Class{pgverify.ClassSatisfied, pgverify.ClassConditional}, res.Class, "%v", res.Reasons)
+}
+
+func findPgSubCase(t *testing.T, exp pgverify.Expectations, rec pgverify.Record) pgverify.SubCase {
+	t.Helper()
+	for _, c := range exp.Cases {
+		for _, s := range c.SubCases {
+			if c.ID == rec.CaseID && s.ID == rec.SubCaseID {
+				return s
+			}
+		}
+	}
+	require.Fail(t, "no expectation: "+rec.ID())
+	return pgverify.SubCase{}
+}

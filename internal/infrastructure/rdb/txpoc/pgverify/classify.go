@@ -1,0 +1,133 @@
+package pgverify
+
+import (
+	"bytes"
+	"encoding/json"
+	"slices"
+	"sort"
+)
+
+// 子ケースと親ケースの区分です。
+const (
+	ClassSatisfied   Class = "satisfied"
+	ClassConditional Class = "conditional"
+	ClassUnverified  Class = "unverified"
+	ClassFailed      Class = "failed"
+)
+
+// Class は、照合の結果の区分です。
+type Class string
+
+// Result は、1 つの子ケースの区分と、その理由です。
+type Result struct {
+	SubCaseID     string         `json:"subCaseId"`
+	Class         Class          `json:"class"`
+	Reasons       []string       `json:"reasons,omitempty"`
+	PredictedForm string         `json:"predictedForm"`
+	Form          string         `json:"form,omitempty"`
+	Condition     string         `json:"condition,omitempty"`
+	Observed      map[string]any `json:"observed,omitempty"`
+	Events        []Event        `json:"events,omitempty"`
+	Observers     []string       `json:"observers,omitempty"`
+}
+
+// Classify は、記録 rec を sub と照合します。記録が無い、確かめる場所に届いていない、試験の成功の記録が無い場合は、
+// 成立にせず ClassUnverified を返します。
+func Classify(sub SubCase, rec *Record, log TestLog) Result {
+	res := Result{SubCaseID: sub.ID, Class: ClassUnverified, PredictedForm: sub.Forms.Predicted}
+	if rec == nil {
+		res.Reasons = []string{"no record"}
+		return res
+	}
+	res.Form, res.Events, res.Observers = rec.Form, rec.Events, rec.Observers
+	res.Observed = keepObserved(sub.Contract, rec.Observed)
+	if !rec.Reached {
+		res.Reasons = []string{"injection point not reached"}
+		return res
+	}
+
+	condition, allowed := sub.Forms.Allowed[rec.Form]
+	res.Reasons = append(contractMismatches(sub.Contract, rec.Observed), eventMismatches(sub, rec.Events)...)
+	if !allowed || slices.Contains(sub.Forms.Forbidden, rec.Form) {
+		res.Reasons = append(res.Reasons, "form not allowed: "+rec.Form)
+	}
+	status := log.tests[rec.TestName]
+	if status == actionFail {
+		res.Reasons = append(res.Reasons, "test failed")
+	}
+	switch {
+	case len(res.Reasons) > 0:
+		res.Class = ClassFailed
+	case status != actionPass:
+		res.Reasons = []string{"no pass record of the test"}
+	case condition == nil:
+		res.Class = ClassSatisfied
+	default:
+		res.Class = ClassConditional
+		res.Condition = *condition
+	}
+	return res
+}
+
+func worse(a, b Class) Class {
+	order := []Class{ClassSatisfied, ClassConditional, ClassUnverified, ClassFailed}
+	if slices.Index(order, a) > slices.Index(order, b) {
+		return a
+	}
+	return b
+}
+
+func contractMismatches(contract, observed map[string]any) []string {
+	var out []string
+	for key, want := range contract {
+		got, ok := observed[key]
+		switch {
+		case !ok:
+			out = append(out, "missing: "+key)
+		case !sameJSON(want, got):
+			out = append(out, "mismatch: "+key)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func sameJSON(a, b any) bool {
+	left, errLeft := json.Marshal(a)
+	right, errRight := json.Marshal(b)
+	return errLeft == nil && errRight == nil && bytes.Equal(left, right)
+}
+
+func eventMismatches(sub SubCase, events []Event) []string {
+	kinds := map[string]bool{}
+	for _, e := range events {
+		kinds[e.Kind] = true
+	}
+	var out []string
+	for _, kind := range sub.RequiredEvents {
+		if !kinds[kind] {
+			out = append(out, "missing event: "+kind)
+		}
+	}
+	for _, kind := range sub.AbsentEvents {
+		if kinds[kind] {
+			out = append(out, "unexpected event: "+kind)
+		}
+	}
+	return out
+}
+
+func keepObserved(contract, observed map[string]any) map[string]any {
+	out := map[string]any{}
+	for key, value := range observed {
+		_, listed := contract[key]
+		switch value.(type) {
+		case bool, json.Number:
+			listed = true
+		}
+		if listed {
+			out[key] = value
+		}
+	}
+	return out
+}
