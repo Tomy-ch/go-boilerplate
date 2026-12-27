@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -24,6 +25,45 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 )
+
+// TestV1ProductsImagesSpans は、OTel の global を差し替えるため直列に実行します。
+func TestV1ProductsImagesSpans(t *testing.T) {
+	post := func(t *testing.T, contentType string) (int, []string) {
+		t.Helper()
+
+		e, rec := tracedEcho(t)
+		uc := mock_product.NewMockUsecase(gomock.NewController(t))
+		productshandler.BindHandler(e, observability.NewTracerFactory(rec.TracerProvider()), uc)
+		headers := MakeAvailableUserID(t, e, uuidtestkit.NewTestFromSalt(t, "integration_admin"))
+		const truncated = "--example\r\nContent-Disposition: form-data"
+		res := StartServer(t, e).Do(
+			http.MethodPost, "/v1/products/images", strings.NewReader(truncated), contentType, headers,
+		)
+
+		return res.StatusCode, controllerSpans(rec)
+	}
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Run("multipartとして開けなければControllerのspanを作らない", func(t *testing.T) {
+			t.Setenv(tracesSamplerEnv, "always_on")
+			status, spans := post(t, echo.MIMEApplicationJSON)
+
+			assert.Equal(t, http.StatusInternalServerError, status)
+			assert.Empty(t, spans)
+		})
+
+		t.Run("multipartの本文を読み出せなければControllerのspanを1つ終える", func(t *testing.T) {
+			t.Setenv(tracesSamplerEnv, "always_on")
+			status, spans := post(t, "multipart/form-data; boundary=example")
+
+			assert.Equal(t, http.StatusBadRequest, status)
+			assert.Equal(t, []string{
+				`1.1 "controller.products.PostProductsImages" kind=internal status=Unset:"" ` +
+					`scope="controller.products" trace=T1 parent=1` + "\n",
+			}, spans)
+		})
+	})
+}
 
 func TestV1Products_Integration(t *testing.T) {
 	t.Parallel()
