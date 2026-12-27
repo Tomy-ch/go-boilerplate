@@ -226,7 +226,7 @@ func TestDatabaseRecipes_ownership(t *testing.T) {
 			got := runRecipe(t, mainCheckoutWorld(), "db-migrate-ci-down", "DB=test")
 			require.NoError(t, got.err, got.output)
 			assert.Equal(t, []string{
-				"go[run][./cmd/][db-slot][require-owner][--db][test][--allow-no-git]",
+				"go[run][./cmd/][db-slot][require-owner][--db][test]",
 				"go[run][./cmd/][migrate-down][--database][test]",
 			}, got.calls)
 		})
@@ -237,9 +237,41 @@ func TestDatabaseRecipes_ownership(t *testing.T) {
 			got := runRecipe(t, mainCheckoutWorld(), "db-migrate-ci-down-2", "DB=test")
 			require.NoError(t, got.err, got.output)
 			assert.Equal(t, []string{
-				"go[run][./cmd/][db-slot][require-owner][--db][test][--allow-no-git]",
+				"go[run][./cmd/][db-slot][require-owner][--db][test]",
 				"go[run][./cmd/][migrate-down][--database][test][--steps][2]",
 			}, got.calls)
+		})
+
+		t.Run("ホストで確かめた down だけが、git の無いコンテナでの確認の省略を渡す", func(t *testing.T) {
+			t.Parallel()
+
+			got := runRecipe(t, mainCheckoutWorld(), "db-migrate-down")
+			require.NoError(t, got.err, got.output)
+			assert.True(t, got.written("[make][db-migrate-ci-down][DB=local][OWNER_FLAGS=--allow-no-git]"))
+		})
+
+		t.Run("ホストで確かめた段数付きの down も、確認の省略を渡す", func(t *testing.T) {
+			t.Parallel()
+
+			got := runRecipe(t, mainCheckoutWorld(), "db-migrate-down-2")
+			require.NoError(t, got.err, got.output)
+			assert.True(t, got.written("[make][db-migrate-ci-down-2][DB=local][OWNER_FLAGS=--allow-no-git]"))
+		})
+
+		t.Run("渡された省略を、CI の down が確認へ伝える", func(t *testing.T) {
+			t.Parallel()
+
+			got := runRecipe(t, mainCheckoutWorld(), "db-migrate-ci-down", "DB=test", "OWNER_FLAGS=--allow-no-git")
+			require.NoError(t, got.err, got.output)
+			assert.Contains(t, got.calls, "go[run][./cmd/][db-slot][require-owner][--db][test][--allow-no-git]")
+		})
+
+		t.Run("渡された省略を、CI の段数付きの down も確認へ伝える", func(t *testing.T) {
+			t.Parallel()
+
+			got := runRecipe(t, mainCheckoutWorld(), "db-migrate-ci-down-2", "DB=test", "OWNER_FLAGS=--allow-no-git")
+			require.NoError(t, got.err, got.output)
+			assert.Contains(t, got.calls, "go[run][./cmd/][db-slot][require-owner][--db][test][--allow-no-git]")
 		})
 
 		t.Run("無い DB は、渡した名前で作ってから拡張を入れる", func(t *testing.T) {

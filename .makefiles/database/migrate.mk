@@ -62,6 +62,8 @@ check-migration-down-gap:
 #   make db-seed DB=test
 # DB に渡せるのは、この checkout が所有する名前だけ。スロットの無い主 checkout なら local / test。
 # -------------------------------
+override OWNER_CHECKED = OWNER_FLAGS=--allow-no-git
+
 db-migrate-up: require-db-owner
 	@$(call require_owned_db,$(DB)); \
 	echo "🧱 マイグレーション: 最新版までアップグレードします... (database=$(DB))"; \
@@ -77,13 +79,13 @@ db-migrate-up-%: require-db-owner
 db-migrate-down: require-db-owner
 	@$(call require_owned_db,$(DB)); \
 	echo "💥 マイグレーション: 初期状態までダウングレードします... (database=$(DB))"; \
-	$(call tool_run,go_tool_runner) make db-migrate-ci-down DB=$(DB)
+	$(call tool_run,go_tool_runner) make db-migrate-ci-down DB=$(DB) $(OWNER_CHECKED)
 	@echo "✅ 完了：全マイグレーションダウングレードされました。 (database=$(DB))"
 
 db-migrate-down-%: require-db-owner
 	@$(call require_owned_db,$(DB)); steps=$* && \
 	echo "💥 マイグレーション: 現在位置から $$steps 段ダウングレードします... (database=$(DB))" && \
-	$(call tool_run,go_tool_runner) make db-migrate-ci-down-$$steps DB=$(DB) && \
+	$(call tool_run,go_tool_runner) make db-migrate-ci-down-$$steps DB=$(DB) $(OWNER_CHECKED) && \
 	echo "✅ 完了：$$steps 段ダウングレードされました。 (database=$(DB))"
 
 # -----LocalDBに対してのMigrateエイリアス-----
@@ -119,7 +121,8 @@ db-test-migrate-down-%: require-db-owner
 	@$(call require_role_db,$(DB_TEST),test); $(MAKE) db-migrate-down-$* DB=$(DB_TEST)
 
 # -----CI用ターゲット-----
-# down は DB の所有を確かめる。git の無いツールランナーへ渡す経路では、ホスト側の down が先に確かめている。
+# down は DB の所有を確かめる。git の無いツールランナーの中では確かめられないので、ホスト側で確かめた down だけが
+# OWNER_CHECKED を渡して省く。ホストで直接呼ぶときは付かない。
 db-migrate-ci-up:
 	go run ./cmd/ migrate-up --database $(DB)
 
@@ -127,7 +130,7 @@ db-migrate-ci-up-%:
 	go run ./cmd/ migrate-up --database $(DB) --steps $*
 
 db-migrate-ci-down-%:
-	@$(call require_owned_db,$(DB),--allow-no-git); go run ./cmd/ migrate-down --database $(DB) --steps $*
+	@$(call require_owned_db,$(DB),$(filter --allow-no-git,$(OWNER_FLAGS))); go run ./cmd/ migrate-down --database $(DB) --steps $*
 
 db-migrate-ci-down:
-	@$(call require_owned_db,$(DB),--allow-no-git); go run ./cmd/ migrate-down --database $(DB)
+	@$(call require_owned_db,$(DB),$(filter --allow-no-git,$(OWNER_FLAGS))); go run ./cmd/ migrate-down --database $(DB)
