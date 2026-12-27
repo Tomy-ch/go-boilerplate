@@ -346,7 +346,8 @@ jobs:
         run: exit 1
       # The index holds the schema staged by "Detect generated changes", before the rollback.
       # A down file that adds a dropped column back puts it last, so the comparison after each
-      # rollback ignores the order of lines and the commas that depend on it.
+      # rollback ignores the order of lines and the commas that depend on it. Each line carries the
+      # first line of its statement, so a column restored to the wrong table still shows.
       - name: Roll back the new migrations and apply them again
         env:
           PG_BIN_DIR: ${{ steps.setup_db.outputs.bin_dir }}
@@ -354,13 +355,17 @@ jobs:
           TOTAL: ${{ steps.before_new.outputs.total }}
         run: |
           export PATH="${PG_BIN_DIR}:${PATH}"
+          set -o pipefail
+          normalize() {
+            awk '/^--/ { next } head == "" { head = $0 } { end = /;$/; sub(/,$/, ""); print head "\t" $0; if (end) head = "" }' "$1" | LC_ALL=C sort
+          }
           make materialize-env
           for (( applied = TOTAL - 1; applied >= FIRST; applied-- )); do
             make db-migrate-ci-down-1 DB="$DB"
             if [ "$applied" -gt 0 ]; then
               make dump-schema-ci work-dir="."
-              sed 's/,$//' "$RUNNER_TEMP/schema-$applied.sql" | LC_ALL=C sort > "$RUNNER_TEMP/want.txt"
-              sed 's/,$//' database/gen/schema.gen.sql | LC_ALL=C sort > "$RUNNER_TEMP/got.txt"
+              normalize "$RUNNER_TEMP/schema-$applied.sql" > "$RUNNER_TEMP/want.txt"
+              normalize database/gen/schema.gen.sql > "$RUNNER_TEMP/got.txt"
               diff -u "$RUNNER_TEMP/want.txt" "$RUNNER_TEMP/got.txt"
             fi
           done
