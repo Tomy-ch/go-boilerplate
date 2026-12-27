@@ -57,7 +57,7 @@ func TestNewDisabledOutboundHTTPClient(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("計装なしでも接続先の方針を積む transport を持つ", func(t *testing.T) {
+		t.Run("接続先の方針を積む transport を持つ", func(t *testing.T) {
 			t.Parallel()
 
 			got := NewDisabledOutboundHTTPClient(true)
@@ -82,6 +82,10 @@ func TestNewDisabledOutboundHTTPClient(t *testing.T) {
 			defer func() { _ = resp.Body.Close() }()
 			assert.Equal(t, http.StatusNoContent, resp.StatusCode)
 		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
 
 		t.Run("private 網宛てを許可しない設定ではローカルの HTTP サーバーへ到達できない", func(t *testing.T) {
 			t.Parallel()

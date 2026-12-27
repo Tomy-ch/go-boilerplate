@@ -49,7 +49,8 @@ that cannot go through `internal/infrastructure/httpclient`. The SDK keeps its o
   connection is dialed, so a client that must refuse a destination could reuse a connection that the
   other client opened.
 - Only `307` and `308` are followed, because they keep the method and the body. Any other `3xx` is
-  returned as it is. A redirect target passes the same destination check.
+  returned as it is, and so is the redirect that would be the tenth in a row. A redirect target passes
+  the same destination check.
 - `NewDisabledOutboundHTTPClient(allowPrivateNetwork)` emits no span, for a CLI that does not build
   the DI graph. The guard stays on.
 

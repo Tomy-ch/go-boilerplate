@@ -3,11 +3,11 @@ package httpclient
 import (
 	"context"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 
 	"go-boilerplate/internal/observability"
@@ -315,27 +315,24 @@ func TestHTTPClientQueryRedactionKeepsRequest(t *testing.T) {
 		t.Run("接続失敗時もエラーspanにクエリが乗らない", func(t *testing.T) {
 			t.Parallel()
 
-			// 即座に閉じるリスナーへ接続させ、transport 層のエラー（*net.OpError）を発生させる。
+			// dial control で接続を断り、transport 層のエラー（*net.OpError）を発生させる。
 			// otelhttp は err.Error() を span status へ記録するため、そこにクエリが漏れないことを検証する。
-			ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
-			require.NoError(t, err)
-			addr := ln.Addr().String()
-			require.NoError(t, ln.Close())
+			refuse := func(context.Context, string, string, syscall.RawConn) error { return errTestRoundTrip }
 
 			exporter := &capturingSpanExporter{}
 			tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exporter))
 			defer func() { _ = tp.Shutdown(context.Background()) }()
 
-			transport := newHTTPClientTransport(tp, observability.NewTextMapPropagator(), permissiveDialControl)
+			transport := newHTTPClientTransport(tp, observability.NewTextMapPropagator(), refuse)
 			httpClient := &http.Client{Transport: transport.RoundTripper()}
 
 			req, err := http.NewRequestWithContext(
-				context.Background(), http.MethodGet, "http://"+addr+"/search?token=secret&postalCode=1000001", nil,
+				context.Background(), http.MethodGet, "http://127.0.0.1/search?token=secret&postalCode=1000001", nil,
 			)
 			require.NoError(t, err)
 
 			resp, err := httpClient.Do(req)
-			require.Error(t, err)
+			require.ErrorIs(t, err, errTestRoundTrip)
 			assert.Nil(t, resp)
 			require.NoError(t, tp.ForceFlush(context.Background()))
 

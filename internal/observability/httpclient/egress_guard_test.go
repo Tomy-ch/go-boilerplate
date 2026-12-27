@@ -153,6 +153,8 @@ func Test_guardedDialControl(t *testing.T) {
 		t.Run("リンクローカルのマルチキャストはフラグに関わらず拒否する", func(t *testing.T) {
 			t.Parallel()
 			require.ErrorIs(t, guardedDialControl(allow, "tcp", "224.0.0.251:80", nil), errSSRFBlockedAddress)
+			require.ErrorIs(t, guardedDialControl(deny, "tcp", "224.0.0.251:80", nil), errSSRFBlockedAddress)
+			require.ErrorIs(t, guardedDialControl(allow, "tcp", "[ff02::1]:80", nil), errSSRFBlockedAddress)
 			require.ErrorIs(t, guardedDialControl(deny, "tcp", "[ff02::1]:80", nil), errSSRFBlockedAddress)
 		})
 

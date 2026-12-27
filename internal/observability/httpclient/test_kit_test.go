@@ -42,7 +42,7 @@ func TestNewNoopHTTPClientTransport(t *testing.T) {
 func TestNewGuardedHTTPClientTransport(t *testing.T) {
 	t.Parallel()
 
-	t.Run("正常系", func(t *testing.T) {
+	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
 		t.Run("SSRFガードを残し方針未指定の loopback 宛てを拒否する", func(t *testing.T) {
