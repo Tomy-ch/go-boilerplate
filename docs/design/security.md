@@ -356,7 +356,7 @@ than rediscovering.
 
 **Deny by default, at every boundary.** The outbound dial guard
 (`internal/observability/httpclient/egress_guard.go`, [ADR-0025 (egress-ssrf-guard)](../adr/0025-egress-ssrf-guard.md))
-refuses link-local, multicast, unspecified, and bogon destinations unconditionally, and refuses
+refuses link-local (unicast and multicast), unspecified, and bogon destinations unconditionally, and refuses
 loopback / private / CGNAT unless the caller opted in through the context — with the unset case
 resolving to the safe `false`. Error-detail exposure
 (`internal/controller/httpstack/errorhandler/detail_exposure.go`) is the same shape: route
