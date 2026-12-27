@@ -339,9 +339,11 @@ func (r *issueRun) measure(t *testing.T) {
 		r.route.seed(ctx, t, env, r.n)
 		mark := env.tap.Mark()
 		require.ErrorIs(t, env.inTx(ctx, func(ctx context.Context, db *gorm.DB) error {
-			if _, err := r.route.run(ctx, db); err != nil {
+			out, err := r.route.run(ctx, db)
+			if err != nil {
 				return err
 			}
+			assert.EqualValues(t, r.n, out.rows, "温めの回も、全員に発行する")
 			assert.Zero(t, env.countRows(ctx, t, "coupons"))
 			return errPgRollback
 		}), errPgRollback)

@@ -57,9 +57,12 @@ including added and missing files.
 ## What the PostgreSQL feature PoC records
 
 `txpoc/testdata/pg_expectations.json` fixes what each case must observe, and CI fails when a case has no record or
-differs from it. "Conditional" means the case holds only with the condition named by its form: `typecheck` (Gen in the
-forms the check allows), `raw-fixed` (Raw SQL in a fixed file), `db-now-form` (the current time written as a database expression) and
-`copy-entry` (the measurement-only entry to COPY).
+differs from it. "Conditional" means the case holds only with the condition named by its form:
+
+- `typecheck`: the type check always runs on the DAO files, and they use only the forms it allows
+- `raw-fixed`: the SQL lives in a fixed file, and database tests guard it in place of the type check
+- `db-now-form`: the database time is written as an expression that names no column, and the type check always runs
+- `copy-entry`: COPY goes through a dedicated entry that takes built-in types only
 
 `gen/pg/` depends on three generator settings. Without the first two, a value is lost or untyped:
 
@@ -71,15 +74,17 @@ forms the check allows), `raw-fixed` (Raw SQL in a fixed file), `db-now-form` (t
 |`uuid[]`, `text[]`, `smallint[]`|`*string` / `field.String`|`*[]*uuid.UUID`, `*[]*string`, `*[]*int16` / `field.Field`|same|
 |`timestamptz`, enum, `jsonb`|`*time.Time` / `field.Time`, `*string` / `field.String`|same|same|
 
-The third removes the `default` tag. With the tag, GORM omits a zero value and the database fills in its default.
+The third removes the `default` tag. With the tag, an insert cannot write a zero value: GORM sends
+the literal default in its place, or omits the column when the default is an expression.
 
 An adoption has to keep these in mind:
 
-- `NotIn` with an empty or `nil` slice becomes `IS NOT NULL` and matches every row. Reject `nil` before the call.
+- `NotIn` with an empty or `nil` slice becomes `IS NOT NULL`, which matches every row of a `NOT NULL` column. Reject
+  `nil` before the call.
 - `pgerror` does not know `gorm.ErrRecordNotFound`. Convert it before normalizing, or a missing row becomes an internal error.
 - `Create` does not return the number of affected rows.
-- A value that COPY cannot encode returns SQLSTATE `57014`, which `pgerror` treats as service unavailable, and the
-  message carries the value.
+- When pgx cannot encode a value for COPY (`PG-C03`, an out-of-range integer), it aborts the copy and returns the server's
+  answer, SQLSTATE `57014`. `pgerror` treats that as service unavailable, and the message carries the value.
 
 ## Exception to the repository rules
 

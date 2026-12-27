@@ -60,9 +60,12 @@ CI は `gen/` を空にし、マイグレーションを適用した後に生成
 ## PostgreSQL 固有機能の PoC が記録するもの
 
 `txpoc/testdata/pg_expectations.json` が、各ケースで観測されるべき値を固定しています。記録の無いケースや、値が違うケースが
-あれば、CI は失敗します。「条件付き」は、書き方ごとに決めた条件の下でだけ成り立つという意味です。条件は、`typecheck`（検査が許す形の
-Gen）、`raw-fixed`（固定のファイルに置いた Raw SQL）、`db-now-form`（現在時刻を DB の式で書く形）、
-`copy-entry`（COPY の測定専用の入口）です。
+あれば、CI は失敗します。「条件付き」は、書き方ごとに決めた条件の下でだけ成り立つという意味です。条件は次の 4 つです。
+
+- `typecheck`: DAO のファイルに型の検査を必ず掛け、検査が許す書き方だけを使う
+- `raw-fixed`: SQL は固定のファイルに置き、型の検査の代わりに DB の試験で守る
+- `db-now-form`: DB の時刻は、列を持たない式で書く。型の検査を必ず掛ける
+- `copy-entry`: COPY は、組込み型だけを受け取る専用の入口から行う
 
 `gen/pg/` は、生成器の 3 つの設定に依存します。初めの 2 つが無いと、値が欠けるか、型が付きません。
 
@@ -74,15 +77,16 @@ Gen）、`raw-fixed`（固定のファイルに置いた Raw SQL）、`db-now-fo
 |`uuid[]`、`text[]`、`smallint[]`|`*string` / `field.String`|`*[]*uuid.UUID`、`*[]*string`、`*[]*int16` / `field.Field`|同左|
 |`timestamptz`、enum、`jsonb`|`*time.Time` / `field.Time`、`*string` / `field.String`|同左|同左|
 
-3 つめの設定は、`default` タグを外します。タグがあると、GORM はゼロ値の列を省き、DB が既定値を入れます。
+3 つめの設定は、`default` タグを外します。タグがあると、ゼロ値を挿入できません。GORM が、代わりに
+リテラルの既定値を送るか、既定値が式なら列を省くためです。
 
 採用するときは、次の点に注意してください。
 
-- `NotIn` に空のスライスか `nil` を渡すと、`IS NOT NULL` になり、すべての行に一致する。`nil` は呼ぶ前に弾く。
+- `NotIn` に空のスライスか `nil` を渡すと、`IS NOT NULL` になり、`NOT NULL` の列ではすべての行に一致する。`nil` は呼ぶ前に弾く。
 - `pgerror` は `gorm.ErrRecordNotFound` を知らない。正規化の前に変換しないと、行が無いことが内部エラーになる。
 - `Create` は、影響した行の数を返さない。
-- COPY が変換できない値は、SQLSTATE `57014` のエラーになる。`pgerror` はこれを service unavailable と扱い、文言には
-  その値が入る。
+- pgx は、COPY で変換できない値（`PG-C03` の範囲外の整数）に当たると COPY を中止し、サーバーの返事の SQLSTATE `57014` を返す。
+  `pgerror` はこれを service unavailable と扱い、文言にはその値が入る。
 
 ## リポジトリの規則の例外
 
