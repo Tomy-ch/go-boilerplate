@@ -3,7 +3,6 @@ package dbslot
 import (
 	"bytes"
 	"context"
-	"errors"
 	"io"
 	"io/fs"
 	"os"
@@ -904,7 +903,7 @@ func TestPool_Release(t *testing.T) {
 			writeSlot(t, root, "SLOT=1\n")
 			comp.EXPECT().DownServe(gomock.Any(), "gobp-wt-1", false).DoAndReturn(func(context.Context, string, bool) error {
 				// 停止の間にファイルをディレクトリへ替え、リースの解放の後の削除だけを失敗させる。
-				return errors.Join(os.Remove(pool.slotFilePath()), os.MkdirAll(filepath.Join(pool.slotFilePath(), "child"), dirPerm))
+				return xerrors.Join(os.Remove(pool.slotFilePath()), os.MkdirAll(filepath.Join(pool.slotFilePath(), "child"), dirPerm))
 			})
 			require.ErrorContains(t, pool.Release(context.Background(), false), "failed to delete .gobp-db-slot")
 			require.NoError(t, os.RemoveAll(pool.slotFilePath()))
