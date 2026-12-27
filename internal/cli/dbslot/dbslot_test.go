@@ -147,11 +147,11 @@ func assertStopBounded(ctx context.Context, t *testing.T) {
 }
 
 // requireNotReclaimed は、番号が 1 つの台帳で、ほかの worktree が回収も DB の作成もできないことを確かめます。
-func requireNotReclaimed(t *testing.T, dir string) {
+func requireNotReclaimed(t *testing.T, reg *Registry) {
 	t.Helper()
 	other, _, comp := newMockPool(t, "/w/other", "")
 	comp.EXPECT().UpSharedDB(gomock.Any(), gomock.Any()).Return(nil)
-	other.reg = NewRegistry(dir, "/w/other", "b", 30*time.Minute, 1, func() time.Time { return time.Unix(1_000_001, 0) })
+	other.reg = NewRegistry(reg.dir, "/w/other", "b", reg.ttl, 1, reg.now)
 	require.ErrorIs(t, other.Acquire(context.Background()), errNoFreeSlot)
 }
 
@@ -959,6 +959,8 @@ func TestPool_Release(t *testing.T) {
 			pool.stopTimeout = time.Millisecond
 			comp.EXPECT().DownServe(gomock.Any(), "gobp-wt-1", true).DoAndReturn(func(ctx context.Context, _ string, _ bool) error {
 				waitForStopTimeout(ctx)
+				// 停止の前に延ばした期限は、待つ間に切れる。
+				pool.reg.now = func() time.Time { return time.Unix(1_000_000, 0).Add(2 * pool.reg.ttl) }
 
 				return errBoom
 			})
@@ -966,7 +968,7 @@ func TestPool_Release(t *testing.T) {
 			require.ErrorIs(t, pool.Release(context.Background(), true), errStopTimeout)
 
 			requireScanUnlocked(t, pool.reg)
-			requireNotReclaimed(t, pool.reg.dir)
+			requireNotReclaimed(t, pool.reg)
 			assert.FileExists(t, pool.slotFilePath())
 		})
 
@@ -1104,6 +1106,8 @@ func TestPool_Stop(t *testing.T) {
 			pool.stopTimeout = time.Millisecond
 			comp.EXPECT().DownServe(gomock.Any(), "gobp-wt-1", false).DoAndReturn(func(ctx context.Context, _ string, _ bool) error {
 				waitForStopTimeout(ctx)
+				// 停止の前に延ばした期限は、待つ間に切れる。
+				pool.reg.now = func() time.Time { return time.Unix(1_000_000, 0).Add(2 * pool.reg.ttl) }
 
 				return errBoom
 			})
@@ -1111,7 +1115,7 @@ func TestPool_Stop(t *testing.T) {
 			require.ErrorIs(t, pool.Stop(context.Background(), leased), errStopTimeout)
 
 			requireScanUnlocked(t, pool.reg)
-			requireNotReclaimed(t, pool.reg.dir)
+			requireNotReclaimed(t, pool.reg)
 		})
 
 		t.Run("保持者を読み取れなければ、停止せずエラーを返す", func(t *testing.T) {

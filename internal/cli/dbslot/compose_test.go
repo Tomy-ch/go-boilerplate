@@ -86,15 +86,21 @@ func TestExecCompose_DownServe(t *testing.T) { //nolint:paralleltest // stubDock
 
 		t.Run("待つ上限に達したら、docker の終わりを待たずに戻る", func(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
 			dir := t.TempDir()
-			require.NoError(t, os.WriteFile(filepath.Join(dir, "docker"), []byte("#!/bin/sh\nexec sleep 30\n"), 0o755)) //nolint:gosec // 実行可能スタブ
+			started := filepath.Join(dir, "started")
+			require.NoError(
+				t,
+				os.WriteFile(filepath.Join(dir, "docker"), []byte("#!/bin/sh\n: > '"+started+"'\nexec sleep 30\n"), 0o755),
+			) //nolint:gosec // 実行可能スタブ
 			t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-			ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 			defer cancel()
-			started := time.Now()
+			begin := time.Now()
 
 			require.Error(t, ExecCompose{}.DownServe(ctx, "gobp-wt-1", false))
 
-			assert.Less(t, time.Since(started), 20*time.Second)
+			require.ErrorIs(t, ctx.Err(), context.DeadlineExceeded)
+			assert.FileExists(t, started)
+			assert.Less(t, time.Since(begin), 20*time.Second)
 		})
 	})
 }

@@ -43,7 +43,6 @@ type recipeResult struct {
 }
 
 // writes は、呼び出しのうち、DB・コンテナ・worktree・スロットに触れるものとテストの実行だけを、順に返します。
-// 解放は、前に並べるゴールとして使うので含みません。
 func (r recipeResult) writes() []string {
 	var got []string
 
@@ -52,6 +51,7 @@ func (r recipeResult) writes() []string {
 		case strings.HasPrefix(call, "docker "), strings.HasPrefix(call, "go LOCAL="),
 			strings.Contains(call, "realtime-reset"), strings.Contains(call, "[worktree][remove]"),
 			strings.Contains(call, "[db-slot][acquire]"), strings.Contains(call, "[db-slot][stop]"),
+			strings.Contains(call, "[db-slot][release]"), strings.Contains(call, "[db-slot][heartbeat]"),
 			strings.Contains(call, "[migrate-down]"), strings.Contains(call, "[migrate-up]"), strings.Contains(call, "[db-seed]"):
 			got = append(got, call)
 		}
@@ -178,6 +178,15 @@ func requireStopped(t *testing.T, got recipeResult, message string) {
 	assert.Empty(t, got.writes())
 }
 
+// requireStoppedAfterRelease は、先に並べた解放だけが済み、続くゴールが何も書き込まずに失敗したことを確かめます。
+func requireStoppedAfterRelease(t *testing.T, got recipeResult, message string) {
+	t.Helper()
+
+	require.Error(t, got.err)
+	assert.Contains(t, got.output, message)
+	assert.Equal(t, []string{"go[run][./cmd/][db-slot][release]"}, got.writes())
+}
+
 // denied は、名前の確認だけが失敗する主 checkout です。
 func denied() recipeWorld {
 	return withMarkers(mainCheckoutWorld(), "deny-named")
@@ -272,6 +281,14 @@ func TestDatabaseRecipes_ownership(t *testing.T) {
 			got := runRecipe(t, mainCheckoutWorld(), "db-migrate-ci-down-2", "DB=test", "OWNER_FLAGS=--allow-no-git")
 			require.NoError(t, got.err, got.output)
 			assert.Contains(t, got.calls, "go[run][./cmd/][db-slot][require-owner][--db][test][--allow-no-git]")
+		})
+
+		t.Run("環境に残った省略は、CI の down が確認へ伝えない", func(t *testing.T) {
+			t.Parallel()
+
+			got := runRecipe(t, withEnviron(mainCheckoutWorld(), "OWNER_FLAGS=--allow-no-git"), "db-migrate-ci-down", "DB=test")
+			require.NoError(t, got.err, got.output)
+			assert.Contains(t, got.calls, "go[run][./cmd/][db-slot][require-owner][--db][test]")
 		})
 
 		t.Run("無い DB は、渡した名前で作ってから拡張を入れる", func(t *testing.T) {
@@ -426,12 +443,12 @@ func TestDatabaseRecipes_goalsInOneMake(t *testing.T) {
 
 			got := runRecipe(t, noSlotWorld(), "slot-acquire")
 			require.NoError(t, got.err, got.output)
-			require.Len(t, got.writes(), 9)
+			require.Len(t, got.writes(), 10)
 			assert.Contains(t, got.writes()[0], "[db-slot][acquire]")
 			assert.Contains(t, got.writes()[1], "[-d][wt5_local]")
 			assert.Contains(t, got.writes()[4], "[-d][wt5_test]")
 			assert.Contains(t, got.writes()[8], "go SUFFIX=local_wt5[run][./scripts/app/realtime-reset]")
-			assert.Equal(t, "go[run][./cmd/][db-slot][heartbeat]", got.calls[len(got.calls)-1])
+			assert.Equal(t, "go[run][./cmd/][db-slot][heartbeat]", got.writes()[9])
 		})
 	})
 
@@ -441,20 +458,20 @@ func TestDatabaseRecipes_goalsInOneMake(t *testing.T) {
 		t.Run("解放の後の作り直しは、手放した DB に触れない", func(t *testing.T) {
 			t.Parallel()
 
-			requireStopped(t, runRecipe(t, slotWorld(GitMainCheckout), "slot-free", "db-local-reinit"), foreignLocalMessage)
+			requireStoppedAfterRelease(t, runRecipe(t, slotWorld(GitMainCheckout), "slot-free", "db-local-reinit"), foreignLocalMessage)
 		})
 
 		t.Run("解放の後の汎用のターゲットは、手放した DB に触れない", func(t *testing.T) {
 			t.Parallel()
 
-			requireStopped(t, runRecipe(t, slotWorld(GitMainCheckout), "slot-free", "db-migrate-down"), foreignLocalMessage)
+			requireStoppedAfterRelease(t, runRecipe(t, slotWorld(GitMainCheckout), "slot-free", "db-migrate-down"), foreignLocalMessage)
 		})
 
 		t.Run("所有を確かめた後に解放しても、続く作り直しは手放した DB に触れない", func(t *testing.T) {
 			t.Parallel()
 
 			got := runRecipe(t, slotWorld(GitMainCheckout), "require-db-owner", "slot-free", "db-test-reinit")
-			requireStopped(t, got, "not owned: wt3_test")
+			requireStoppedAfterRelease(t, got, "not owned: wt3_test")
 		})
 
 		t.Run("取得の後に並べた作り直しは、make の起動時の名前を使わない", func(t *testing.T) {
@@ -785,6 +802,7 @@ func TestSlotRecipes_appProject(t *testing.T) {
 	removal := func(got recipeResult) string { return "git GIT_DIR=[worktree][remove][" + got.dir + "]" }
 
 	const (
+		resolve = "go[run][./cmd/][db-slot][env]"
 		stop    = "go[run][./cmd/][db-slot][stop]"
 		release = "go[run][./cmd/][db-slot][release][--remove-images]"
 	)
@@ -805,8 +823,7 @@ func TestSlotRecipes_appProject(t *testing.T) {
 
 			got := runRecipe(t, withEnviron(slotWorld(GitLinkedWorktree), "GIT_DIR=/elsewhere"), "slot-release")
 			require.NoError(t, got.err, got.output)
-			require.GreaterOrEqual(t, len(got.calls), 3)
-			assert.Equal(t, []string{release, "git GIT_DIR=/elsewhere[rev-parse][--local-env-vars]", removal(got)}, got.calls[len(got.calls)-3:],
+			assert.Equal(t, []string{resolve, release, "git GIT_DIR=/elsewhere[rev-parse][--local-env-vars]", removal(got)}, got.calls,
 				"別のリポジトリを指す GIT_DIR を、削除へ残さない")
 		})
 
@@ -815,7 +832,7 @@ func TestSlotRecipes_appProject(t *testing.T) {
 
 			got := runRecipe(t, noSlotWorld(), "slot-release")
 			require.NoError(t, got.err, got.output)
-			assert.Equal(t, []string{removal(got)}, got.writes())
+			assert.Equal(t, []string{release, removal(got)}, got.writes())
 		})
 
 		t.Run("app を起こす compose は、この worktree のプロジェクトだけを使う", func(t *testing.T) {
@@ -844,8 +861,8 @@ func TestSlotRecipes_appProject(t *testing.T) {
 			t.Parallel()
 
 			got := runRecipe(t, withMarkers(slotWorld(GitLinkedWorktree), "release-fails"), "slot-release")
-			requireStopped(t, got, "slot-release")
-			assert.Contains(t, got.calls, release)
+			require.Error(t, got.err)
+			assert.Equal(t, []string{release}, got.writes())
 		})
 
 		t.Run("主 checkout は、解放もせずに断る", func(t *testing.T) {

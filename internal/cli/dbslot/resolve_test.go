@@ -411,6 +411,14 @@ func TestResolver_RequireOwner(t *testing.T) {
 			require.ErrorIs(t, linked.RequireOwner(t.Context(), OwnerCheck{Database: new("gen_schema_wt3"), Role: "test"}), errForeignDatabase)
 		})
 
+		t.Run("空白を含む場所のリンク worktree も、スロットが無ければ共有の local を通さない", func(t *testing.T) {
+			t.Parallel()
+
+			r, _ := newResolverWithLease(t, t.TempDir(), probeStub{dirs: "/my repo/.git/worktrees/wt3\n/my repo/.git\n"}, nil)
+
+			require.ErrorIs(t, r.RequireOwner(t.Context(), OwnerCheck{Database: new("local")}), errNoDatabaseOwner)
+		})
+
 		t.Run("スロットを保持する主 checkout は、共有の local を通さない", func(t *testing.T) {
 			t.Parallel()
 
@@ -1319,7 +1327,7 @@ func Test_realGitProbe(t *testing.T) { //nolint:paralleltest // t.Setenv 使用
 			out, err := realGitProbe().GitDirs(t.Context(), linked)
 			require.NoError(t, err)
 
-			fields := strings.Split(strings.TrimSpace(out), "\n")
+			fields := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
 			require.Len(t, fields, gitDirsFields)
 			assert.NotEqual(t, fields[0], fields[1])
 		})

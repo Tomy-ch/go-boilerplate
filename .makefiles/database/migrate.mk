@@ -63,6 +63,8 @@ check-migration-down-gap:
 # DB に渡せるのは、この checkout が所有する名前だけ。スロットの無い主 checkout なら local / test。
 # -------------------------------
 override OWNER_CHECKED = OWNER_FLAGS=--allow-no-git
+# 環境に残った値では省かない。
+override owner_exemption = $(if $(filter command,$(firstword $(origin OWNER_FLAGS))),$(filter --allow-no-git,$(OWNER_FLAGS)))
 
 db-migrate-up: require-db-owner
 	@$(call require_owned_db,$(DB)); \
@@ -130,7 +132,7 @@ db-migrate-ci-up-%:
 	go run ./cmd/ migrate-up --database $(DB) --steps $*
 
 db-migrate-ci-down-%:
-	@$(call require_owned_db,$(DB),$(filter --allow-no-git,$(OWNER_FLAGS))); go run ./cmd/ migrate-down --database $(DB) --steps $*
+	@$(call require_owned_db,$(DB),$(owner_exemption)); go run ./cmd/ migrate-down --database $(DB) --steps $*
 
 db-migrate-ci-down:
-	@$(call require_owned_db,$(DB),$(filter --allow-no-git,$(OWNER_FLAGS))); go run ./cmd/ migrate-down --database $(DB)
+	@$(call require_owned_db,$(DB),$(owner_exemption)); go run ./cmd/ migrate-down --database $(DB)

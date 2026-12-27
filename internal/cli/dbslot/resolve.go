@@ -410,7 +410,7 @@ func (r *Resolver) inspectGit(ctx context.Context) (GitContext, error) {
 		return GitNoRepository, nil
 	}
 
-	fields := strings.Split(strings.TrimSpace(out), "\n")
+	fields := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
 	if len(fields) != gitDirsFields {
 		return 0, xerrors.Wrap(errGitLayoutUnreadable, "unexpected `git rev-parse` output: "+strconv.Quote(out))
 	}
