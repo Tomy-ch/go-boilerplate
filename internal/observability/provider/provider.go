@@ -1,9 +1,11 @@
-package observability
+// Package provider は、OpenTelemetry のリソースと、OTLP で送出する Provider、その後始末ハンドルを構築します。
+package provider
 
 import (
 	"context"
 
 	"go-boilerplate/internal/config"
+	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/system"
 	"go-boilerplate/pkg/xerrors"
 
@@ -63,7 +65,7 @@ func NewTracerProvider(
 	tp := sdktrace.NewTracerProvider(opts...)
 
 	otel.SetTracerProvider(tp)
-	otel.SetTextMapPropagator(NewTextMapPropagator())
+	otel.SetTextMapPropagator(observability.NewTextMapPropagator())
 
 	return tp, nil
 }
@@ -103,7 +105,6 @@ func NewMeterProvider(
 	return mp, nil
 }
 
-// newSpanExporter は OBS_OTLP_PROTOCOL / ENDPOINT_OTLP から OTLP SpanExporter を構築する。
 func newSpanExporter(
 	ctx context.Context, obsCfg *config.ObservabilityConfig, epCfg *config.EndpointConfig,
 ) (sdktrace.SpanExporter, error) {
@@ -119,7 +120,6 @@ func newSpanExporter(
 	return otlptracehttp.New(ctx, otlptracehttp.WithEndpointURL(endpoint))
 }
 
-// newMetricReader は定期収集型の Reader を返す。
 func newMetricReader(
 	ctx context.Context, obsCfg *config.ObservabilityConfig, epCfg *config.EndpointConfig,
 ) (sdkmetric.Reader, error) {
@@ -130,7 +130,6 @@ func newMetricReader(
 	return sdkmetric.NewPeriodicReader(exporter), nil
 }
 
-// newMetricExporter は OBS_OTLP_PROTOCOL / ENDPOINT_OTLP から OTLP MetricExporter を構築する。
 func newMetricExporter(
 	ctx context.Context, obsCfg *config.ObservabilityConfig, epCfg *config.EndpointConfig,
 ) (sdkmetric.Exporter, error) {

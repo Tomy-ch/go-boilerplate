@@ -17,7 +17,7 @@ Responsibility split (who owns what):
 
 | Component | Layer | Responsibility | Does NOT hold |
 | --- | --- | --- | --- |
-| **providers** (`TracerProvider` / `MeterProvider` / `LoggerProvider`) | observability | build the SDK pipeline per signal, gated on config | export destination policy, vendor knobs |
+| **providers** (`TracerProvider` / `MeterProvider` / `LoggerProvider`) | observability/provider | build the SDK pipeline per signal, gated on config | export destination policy, vendor knobs |
 | **`TracerFactory` / `LayerTracer`** | observability | per-layer span namespaces + span-event structured logging | business logic |
 | **meter instruments** (`OutboxMetrics` / `WorkerMetrics` / `IdempotencyMetrics` / `HTTPClientMetrics`) | observability/metrics | own a meter, expose typed record methods | when/what to record (the owning subsystem decides) |
 | **Prometheus collectors** (`buildinfo` / `queue`) | observability | expose process/broker state on the scrape endpoint | push over OTLP |
@@ -96,15 +96,15 @@ flowchart TD
         OBSCFG["ObservabilityConfig<br/>OBS_* (exporter toggles / protocol / masking)<br/>EndpointConfig<br/>ENDPOINT_OTLP"]
     end
     subgraph obsL["internal/observability = substrate"]
-        PROV["provider.go: NewResource / NewTracerProvider / NewMeterProvider"]
-        LOGP["log_provider.go: NewLoggerProvider / NewLogCore (otelzap)"]
+        PROV["provider/provider.go: NewResource / NewTracerProvider / NewMeterProvider"]
+        LOGP["provider/log_provider.go: NewLoggerProvider / NewLogCore (otelzap)"]
         TF["tracer_factory.go / layer_tracer.go: TracerFactory → LayerTracer"]
         HELP["helper.go: SpanIDFromContext / NewTraceExtractor"]
         PGX["pgx_tracer.go: NewPgxTracer (otelpgx)"]
         HC["httpclient/: outbound transport + SSRF guard"]
         MET["metrics/: outbox / worker / idempotency / httpclient meter instruments"]
         PROM["metrics/buildinfo + metrics/queue (Prometheus collectors)"]
-        SD["shutdown.go: ProviderShutdowner"]
+        SD["provider/shutdown.go: ProviderShutdowner"]
     end
     subgraph diL["internal/di"]
         DIM["module/observability.go: ObservabilityModule"]
@@ -151,7 +151,7 @@ flowchart TD
     class OBSCFG,PROV,LOGP,TF,HELP,PGX,HC,MET,PROM,SD,DIM,HOOK,CTRL,UC,INFRA,LOGGING,OTLP,SCRAPE done;
 ```
 
-> Dependencies from the application layers always point **into** `observability`; `observability` itself depends on `config` / `system` / `pkg`, `internal/logging` (the `TraceExtractor` interface it implements + the `LogCore` type it returns), and the OTel SDK. The reverse never holds — `logging` does not import `observability`, so the trace gate is injected as a `TraceExtractor` rather than pulled. `observability` never imports `di/lifecycle` (shutdown is inverted via `ProviderShutdowner`).
+> Dependencies from the application layers always point **into** `observability`; `observability` itself depends on `config` / `system` / `pkg`, `internal/logging` (the `TraceExtractor` interface it implements + the `LogCore` type that `observability/provider` returns), and the OTel SDK. The reverse never holds — `logging` does not import `observability`, so the trace gate is injected as a `TraceExtractor` rather than pulled. `observability` never imports `di/lifecycle` (shutdown is inverted via `ProviderShutdowner`).
 
 ### 3.2 Two metric exit paths (this is deliberate)
 

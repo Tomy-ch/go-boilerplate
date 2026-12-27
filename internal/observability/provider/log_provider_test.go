@@ -1,4 +1,4 @@
-package observability
+package provider
 
 import (
 	"context"
@@ -14,6 +14,7 @@ import (
 
 	"go-boilerplate/internal/config"
 	"go-boilerplate/internal/logging"
+	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/observability/testkit"
 
 	"github.com/stretchr/testify/assert"
@@ -32,10 +33,10 @@ var (
 	//go:embed testdata/log_core_builder.golden
 	logCoreBuilderGolden string
 
-	logSource = regexp.MustCompile(`(code\.file\.path=STRING:")[^"]*(/internal/observability/log_provider_test\.go"\n` +
+	logSource = regexp.MustCompile(`(code\.file\.path=STRING:")[^"]*(/internal/observability/provider/log_provider_test\.go"\n` +
 		`  code\.line\.number=INT64:")\d+("\n  code\.function\.name=STRING:"[^"]*\.TestNewLogCore)\.func[\d.]+"`)
 	logStack = regexp.MustCompile(
-		`(exception\.stacktrace=STRING:")go-boilerplate/internal/observability\.TestNewLogCore\.func[\d.]+\\n.*"`,
+		`(exception\.stacktrace=STRING:")go-boilerplate/internal/observability/provider\.TestNewLogCore\.func[\d.]+\\n.*"`,
 	)
 	logPosition     = regexp.MustCompile(`(?m)^  code\.(file\.path|line\.number|function\.name)=\w+:"([^"]*)"$`)
 	logSeverityBody = regexp.MustCompile(`severity=(\d+) .* body=STRING:"(.+)"\n`)
@@ -85,7 +86,7 @@ func newRecordedLogger(t *testing.T, level logging.Level) (logging.Logger, conte
 	obsCfg := newTestObsCfg(t)
 	rec := testkit.NewLogRecorder(t)
 	base, _ := logging.NewJSONTestLogger(
-		t, level, logging.LevelError(), NewTraceExtractor(obsCfg), logTime(),
+		t, level, logging.LevelError(), observability.NewTraceExtractor(obsCfg), logTime(),
 	)
 
 	return logging.WithCore(base, NewLogCore(obsCfg, newTestAppCfg(t), rec.LoggerProvider())), ctx, rec

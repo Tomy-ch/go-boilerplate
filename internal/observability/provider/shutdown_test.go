@@ -1,4 +1,4 @@
-package observability
+package provider
 
 import (
 	"context"
