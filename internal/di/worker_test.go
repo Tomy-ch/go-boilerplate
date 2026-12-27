@@ -51,6 +51,21 @@ func TestNewWorkerCore_BootsWithMockedDB(t *testing.T) {
 	require.NoError(t, app.Stop(stopCtx))
 }
 
+func TestNewWorkerCore_RejectsNonPositiveDrainTimeout(t *testing.T) {
+	config.EnsureRepoRootAndEnv(t, config.TestingEnvValue)
+	t.Setenv("WORKER_DRAIN_TIMEOUT", "0s")
+
+	mockDB := mock_driver.NewMockDatabaseDriver(gomock.NewController(t))
+
+	app := fx.New(
+		NewWorkerCore(loadConfig(t)),
+		fx.Replace(fx.Annotate(mockDB, fx.As(new(driver.DatabaseDriver)))),
+		fx.NopLogger,
+	)
+
+	require.ErrorIs(t, app.Err(), diworker.ErrInvalidShutdownGrace)
+}
+
 //nolint:paralleltest // EnsureRepoRootAndEnv が t.Setenv/t.Chdir を使用するため並列化不可
 func TestRunWorker(t *testing.T) {
 	config.EnsureRepoRootAndEnv(t, config.TestingEnvValue)
@@ -102,15 +117,6 @@ func TestRunWorker(t *testing.T) {
 			require.False(t, ok)
 
 			require.NoError(t, stop(context.Background()))
-		})
-
-		t.Run("start: drain が 0 の設定だと ErrInvalidShutdownGrace を返す", func(t *testing.T) {
-			t.Setenv("WORKER_DRAIN_TIMEOUT", "0s")
-
-			start, _ := RunWorker(loadConfig(t))
-			require.NotNil(t, start)
-
-			require.ErrorIs(t, <-start(context.Background(), "no-worker"), diworker.ErrInvalidShutdownGrace)
 		})
 
 		//nolint:paralleltest // t.Setenv を使用するため並列化不可

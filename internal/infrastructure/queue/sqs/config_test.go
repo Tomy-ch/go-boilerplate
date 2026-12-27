@@ -192,5 +192,11 @@ func Test_extendable(t *testing.T) {
 
 			assert.False(t, extendable(1<<34, 1<<30))
 		})
+
+		t.Run("倍率が 1 に満たなければ false を返す", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, extendable(time.Second, 0))
+		})
 	})
 }

@@ -54,7 +54,6 @@ func resolveWithdrawalArchiveQueue(t *testing.T, edit func(in *config.Loader)) (
 	)
 }
 
-// newWithdrawalArchiveQueueForTest は、正常な設定から解決した broker クライアントを返します。
 func newWithdrawalArchiveQueueForTest(t *testing.T) withdrawalArchiveQueue {
 	t.Helper()
 

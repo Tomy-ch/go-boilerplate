@@ -76,7 +76,7 @@ func (c Config) Validate(extendInterval time.Duration, extendFactor int) error {
 
 func extendable(interval time.Duration, factor int) bool {
 	// 乗算が桁あふれすると上限を通り抜けるため、先に除算で確かめる。
-	if factor > int((maxVisibilityTimeout-1)/interval) {
+	if factor < 1 || time.Duration(factor) > (maxVisibilityTimeout-1)/interval {
 		return false
 	}
 	extension := time.Duration(visibilitySeconds(interval*time.Duration(factor))) * time.Second

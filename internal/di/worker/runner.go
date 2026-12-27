@@ -33,7 +33,7 @@ type EngineIn struct {
 // [ErrInvalidShutdownGrace] を返します。
 //
 // drain が停止猶予以上だと OnStop の drain が途中で打ち切られ、未完了の in-flight handler と後続の
-// 停止処理（DB pool close 等）が競合します。
+// 停止処理（DB pool close 等）が競合し得ます。
 func ValidateShutdownGrace(appCfg *config.ApplicationConfig, workerCfg *config.WorkerConfig) error {
 	return validateShutdownGrace(workerCfg.DrainTimeout(), appCfg.ShutdownTimeout())
 }
