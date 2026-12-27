@@ -54,6 +54,33 @@ including added and missing files.
   leftovers with `SELECT nspname FROM pg_namespace WHERE nspname LIKE 'txpoc\_%'` and drop them by hand
   after confirming that no test is running.
 
+## What the PostgreSQL feature PoC records
+
+`txpoc/testdata/pg_expectations.json` fixes what each case must observe, and CI fails when a case has no record or
+differs from it. "Conditional" means the case holds only with the condition named by its form: `typecheck` (Gen in the
+forms the check allows), `raw-fixed` (Raw SQL in a fixed file), `db-now-form` (the current time written as a database expression) and
+`copy-entry` (the measurement-only entry to COPY).
+
+`gen/pg/` depends on three generator settings. Without the first two, a value is lost or untyped:
+
+|Column type|Introspection alone|With the Go type mapped|With the column type set too (used here)|
+|---|---|---|---|
+|`uuid`|`string` / `field.String`|`uuid.UUID` / `field.Field`|`uuid.UUID` / `field.ValuerNumber[uuid.UUID]`|
+|`numeric`|`*float64` / `field.Float64` (loses digits)|`*decimal.Decimal` / `field.Field`|`*decimal.Decimal` / `field.ValuerNumber[decimal.Decimal]`|
+|`bytea`|`*[]uint8` / `field.Field`|`*[]byte` / `field.Bytes`|same|
+|`uuid[]`, `text[]`, `smallint[]`|`*string` / `field.String`|`*[]*uuid.UUID`, `*[]*string`, `*[]*int16` / `field.Field`|same|
+|`timestamptz`, enum, `jsonb`|`*time.Time` / `field.Time`, `*string` / `field.String`|same|same|
+
+The third removes the `default` tag. With the tag, GORM omits a zero value and the database fills in its default.
+
+An adoption has to keep these in mind:
+
+- `NotIn` with an empty or `nil` slice becomes `IS NOT NULL` and matches every row. Reject `nil` before the call.
+- `pgerror` does not know `gorm.ErrRecordNotFound`. Convert it before normalizing, or a missing row becomes an internal error.
+- `Create` does not return the number of affected rows.
+- A value that COPY cannot encode returns SQLSTATE `57014`, which `pgerror` treats as service unavailable, and the
+  message carries the value.
+
 ## Exception to the repository rules
 
 `internal/infrastructure/README.md` and `internal/infrastructure/rdb/README.md` require sqlc for data access.

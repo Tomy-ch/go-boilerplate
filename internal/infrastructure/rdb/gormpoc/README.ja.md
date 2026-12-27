@@ -57,6 +57,33 @@ CI は `gen/` を空にし、マイグレーションを適用した後に生成
   `SELECT nspname FROM pg_namespace WHERE nspname LIKE 'txpoc\_%'` で一覧し、試験が動いていないことを確かめてから
   手で削除する。
 
+## PostgreSQL 固有機能の PoC が記録するもの
+
+`txpoc/testdata/pg_expectations.json` が、各ケースで観測されるべき値を固定しています。記録の無いケースや、値が違うケースが
+あれば、CI は失敗します。「条件付き」は、書き方ごとに決めた条件の下でだけ成り立つという意味です。条件は、`typecheck`（検査が許す形の
+Gen）、`raw-fixed`（固定のファイルに置いた Raw SQL）、`db-now-form`（現在時刻を DB の式で書く形）、
+`copy-entry`（COPY の測定専用の入口）です。
+
+`gen/pg/` は、生成器の 3 つの設定に依存します。初めの 2 つが無いと、値が欠けるか、型が付きません。
+
+|列の型|逆生成のまま|Go の型を対応付けた後|列の型も指定した後（ここで使う形）|
+|---|---|---|---|
+|`uuid`|`string` / `field.String`|`uuid.UUID` / `field.Field`|`uuid.UUID` / `field.ValuerNumber[uuid.UUID]`|
+|`numeric`|`*float64` / `field.Float64`（桁が落ちる）|`*decimal.Decimal` / `field.Field`|`*decimal.Decimal` / `field.ValuerNumber[decimal.Decimal]`|
+|`bytea`|`*[]uint8` / `field.Field`|`*[]byte` / `field.Bytes`|同左|
+|`uuid[]`、`text[]`、`smallint[]`|`*string` / `field.String`|`*[]*uuid.UUID`、`*[]*string`、`*[]*int16` / `field.Field`|同左|
+|`timestamptz`、enum、`jsonb`|`*time.Time` / `field.Time`、`*string` / `field.String`|同左|同左|
+
+3 つめの設定は、`default` タグを外します。タグがあると、GORM はゼロ値の列を省き、DB が既定値を入れます。
+
+採用するときは、次の点に注意してください。
+
+- `NotIn` に空のスライスか `nil` を渡すと、`IS NOT NULL` になり、すべての行に一致する。`nil` は呼ぶ前に弾く。
+- `pgerror` は `gorm.ErrRecordNotFound` を知らない。正規化の前に変換しないと、行が無いことが内部エラーになる。
+- `Create` は、影響した行の数を返さない。
+- COPY が変換できない値は、SQLSTATE `57014` のエラーになる。`pgerror` はこれを service unavailable と扱い、文言には
+  その値が入る。
+
 ## リポジトリの規則の例外
 
 `internal/infrastructure/README.md` と `internal/infrastructure/rdb/README.md` は、データアクセスに sqlc を求めています。
