@@ -77,7 +77,7 @@ func wantedRules(t *testing.T, path string) []string {
 	var out []string
 	for i, line := range strings.Split(string(b), "\n") {
 		if m := wantRule.FindStringSubmatch(line); m != nil {
-			for _, rule := range strings.Fields(m[1]) {
+			for rule := range strings.FieldsSeq(m[1]) {
 				out = append(out, strconv.Itoa(i+1)+":"+rule)
 			}
 		}
@@ -260,7 +260,8 @@ func TestPgPoCTypecheck(t *testing.T) {
 			files, err := pkgfs.OS{}.Glob(filepath.Join(pgNegatives, "check", "*.go"))
 			require.NoError(t, err)
 			require.Len(t, files, res.Files)
-			var want, got []string
+			var want []string
+			got := make([]string, 0, len(res.Violations))
 			for _, file := range files {
 				for _, rule := range wantedRules(t, file) {
 					want = append(want, filepath.Base(file)+":"+rule)

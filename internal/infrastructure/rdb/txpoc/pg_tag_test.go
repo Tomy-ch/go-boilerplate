@@ -64,7 +64,7 @@ func builtStatements(t *testing.T, row, rows any) []any {
 	t.Helper()
 	db := dryRunGorm(t)
 	byID := clause.Eq{Column: clause.Column{Name: "id"}, Value: uuid.UUID{}}
-	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	at := time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)
 	price := decimal.FromInt(1)
 	var out []any
 	for _, tx := range []*gorm.DB{
@@ -109,7 +109,7 @@ func TestPgPoCTypeTag(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+		at := time.Date(2026, time.January, 2, 3, 4, 5, 0, time.UTC)
 		doc := "{}"
 		tagged := func(data []byte) *taggedRow { return &taggedRow{Name: "n", Doc: &doc, Data: &data, Version: 1, At: at} }
 

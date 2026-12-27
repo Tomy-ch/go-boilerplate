@@ -41,15 +41,6 @@ var (
 	errRowsNotReady = xerrors.New("no row to leave unread")
 )
 
-func newCopyEnv(t *testing.T) *pgEnv {
-	t.Helper()
-	return newPgEnv(t, pgEnvOptions{ddl: []string{"schema.sql"}, maxConns: 1})
-}
-
-func copyRows() []txpoc.PGCopyRow {
-	return []txpoc.PGCopyRow{{ID: 11, Stage: stageCopy}, {ID: 12, Stage: stageCopy}}
-}
-
 // pipelineResult は、Gen・Raw・COPY・Gen の順に書いた 4 段を、同じ tx の中から見た結果です。
 type pipelineResult struct {
 	copied            int64
@@ -57,6 +48,44 @@ type pipelineResult struct {
 	copyReadByGen     bool
 	rows, stages      int
 	samePID, sameXact bool
+}
+
+// copyRun は、COPY を含む 1 つの tx の終わり方です。
+type copyRun struct {
+	reached  bool
+	returned bool
+	err      error
+	outcome  any
+	window   txpoc.PGWindow
+	observed map[string]any
+	checkErr error
+}
+
+type copyEnd struct {
+	at          time.Time
+	err         error
+	outcome     any
+	seedVisible bool
+}
+
+// copyNotice は、注入か終わりの知らせです。end があれば終わりです。注入は終わりより先に届きます。
+type copyNotice struct {
+	injected time.Time
+	end      *copyEnd
+}
+
+type besideCopy struct {
+	rows int
+	err  error
+}
+
+func newCopyEnv(t *testing.T) *pgEnv {
+	t.Helper()
+	return newPgEnv(t, pgEnvOptions{ddl: []string{"schema.sql"}, maxConns: 1})
+}
+
+func copyRows() []txpoc.PGCopyRow {
+	return []txpoc.PGCopyRow{{ID: 11, Stage: stageCopy}, {ID: 12, Stage: stageCopy}}
 }
 
 func writePipeline(ctx context.Context, db *gorm.DB) (pipelineResult, error) {
@@ -128,36 +157,14 @@ func settled(cond func() bool) bool {
 	}
 }
 
-// copyRun は、COPY を含む 1 つの tx の終わり方です。
-type copyRun struct {
-	reached  bool
-	returned bool
-	err      error
-	outcome  any
-	window   txpoc.PGWindow
-	observed map[string]any
-	checkErr error
-}
-
-type copyEnd struct {
-	at          time.Time
-	err         error
-	outcome     any
-	seedVisible bool
-}
-
-// copyNotice は、注入か終わりの知らせです。end があれば終わりです。注入は終わりより先に届きます。
-type copyNotice struct {
-	injected time.Time
-	end      *copyEnd
-}
-
 // runCopy は、種の 1 行を書いた tx の中で body を実行し、終わり方と、その後の接続・行・次の tx を調べます。
 // body は、確かめる場所に届いたら injected を 1 回だけ呼びます。戻る期限の hangLimit は、呼んだ時刻から終わった時刻までで見ます。
 // copyWait を過ぎても戻らなければ、後の項目は調べません。
 func (e *pgEnv) runCopy(ctx context.Context, t *testing.T, body func(ctx context.Context, injected func()) error) copyRun {
 	t.Helper()
-	pid, err := e.backendPID(context.Background())
+	// 測る tx を取り消しても、前後の確認は続ける。
+	checkCtx := context.WithoutCancel(ctx)
+	pid, err := e.backendPID(checkCtx)
 	require.NoError(t, err)
 	opened := e.measured.Stats().NewConnsCount()
 	mark := e.tap.Mark()
@@ -173,7 +180,7 @@ func (e *pgEnv) runCopy(ctx context.Context, t *testing.T, body func(ctx context
 		return run
 	}
 	run.err, run.outcome = end.err, end.outcome
-	run.observed, run.checkErr = e.afterCopy(pid, opened)
+	run.observed, run.checkErr = e.afterCopy(checkCtx, pid, opened)
 	run.observed["returnedWithinLimit"] = within
 	run.observed["outcome"] = end.outcome
 	run.observed["seedVisibleBeforeInjection"] = end.seedVisible
@@ -245,13 +252,13 @@ func (e *pgEnv) runSeeded(ctx context.Context, body func(context.Context) error,
 // afterCopy は、接続が返るのを hangLimit まで待ってから、残った行と次の tx を調べます。
 // 捨てる接続は、Do が戻った後に別の goroutine が閉じるので、戻った直後の数では決められません。返らなければ、次の tx は始めません。
 // 調べられなかった項目は結果に入れず、その理由をエラーで返します。
-func (e *pgEnv) afterCopy(oldPID int, opened int64) (map[string]any, error) {
+func (e *pgEnv) afterCopy(ctx context.Context, oldPID int, opened int64) (map[string]any, error) {
 	idle := settled(func() bool { return e.measured.Stats().AcquiredConns() == 0 && e.sqlDB.Stats().InUse == 0 })
 	acquired, inUse := e.measured.Stats().AcquiredConns(), e.sqlDB.Stats().InUse
 	if !idle {
 		return map[string]any{"acquiredConns": acquired, "sqlInUse": inUse, "nextTxSucceeded": false}, nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), copyWait)
+	ctx, cancel := context.WithTimeout(ctx, copyWait)
 	defer cancel()
 	pid, err := e.backendPID(ctx)
 	samePID := err == nil && pid == oldPID
@@ -407,7 +414,7 @@ func (e *pgEnv) recordCopyFault(t *testing.T, id string, fault func() error) {
 }
 
 // copyHeld は、COPY の最初のデータが DB へ送られた所で止め、during を呼んでから続けます。
-func (e *pgEnv) copyHeld(ctx context.Context, during func()) (copied int64, err error) {
+func (e *pgEnv) copyHeld(ctx context.Context, during func()) (int64, error) {
 	gate, err := e.tap.HoldCopy()
 	if err != nil {
 		return 0, err
@@ -509,11 +516,6 @@ func waitsForCopy(stack string) bool {
 		return strings.HasPrefix(line, "database/sql.withLock(")
 	}
 	return false
-}
-
-type besideCopy struct {
-	rows int
-	err  error
 }
 
 func (e *pgEnv) recordCopyConcurrent(t *testing.T, id string) {

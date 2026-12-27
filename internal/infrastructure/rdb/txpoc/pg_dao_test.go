@@ -3,7 +3,6 @@ package txpoc_test
 import (
 	"cmp"
 	"context"
-	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -28,7 +27,23 @@ const (
 	pgOwnerID = "00000000-0000-4000-8000-0000000000ff"
 )
 
+const (
+	insertProduct = `INSERT INTO "products"`
+	selectProduct = `FROM "products"`
+)
+
 var errPgRollback = xerrors.New("roll back on purpose")
+
+type productUpdate struct {
+	affected int64
+	version  int32
+}
+
+// writeResult は、1 つの tx での書込みを、tx の中・確定の前の外・終わった後の外から見た結果です。
+type writeResult struct {
+	window                   txpoc.PGWindow
+	inTx, outside, afterward string
+}
 
 func pgFiles() []string { return []string{"schema.sql", "indexes.sql"} }
 
@@ -40,11 +55,6 @@ func createProduct(ctx context.Context, db *gorm.DB, row *model.Product) error {
 func takeProduct(ctx context.Context, db *gorm.DB, id uuid.UUID) (*model.Product, error) {
 	q := query.Use(db)
 	return q.Product.WithContext(ctx).Where(q.Product.ID.Eq(id)).Take()
-}
-
-type productUpdate struct {
-	affected int64
-	version  int32
 }
 
 func renameProduct(ctx context.Context, db *gorm.DB, id uuid.UUID, version int32, name string) (productUpdate, error) {
@@ -113,7 +123,7 @@ func newProduct(t *testing.T, n int32, name string) *model.Product {
 	require.NoError(t, err)
 	id, err := uuid.New()
 	require.NoError(t, err)
-	at := time.Date(2026, 1, 2, 3, 4, 5, 123456000, time.UTC)
+	at := time.Date(2026, time.January, 2, 3, 4, 5, 123456000, time.UTC)
 	return &model.Product{
 		ID: id, Name: name, Price: price, Quantity: n, StatusID: owner, CategoryID: owner,
 		LockVersion: 1, CreatedAt: at, UpdatedAt: at,
@@ -145,12 +155,6 @@ func (e *pgEnv) seedProducts(ctx context.Context, t *testing.T, rows ...*model.P
 	for _, row := range rows {
 		require.NoError(t, createProduct(ctx, db, row))
 	}
-}
-
-// writeResult は、1 つの tx での書込みを、tx の中・確定の前の外・終わった後の外から見た結果です。
-type writeResult struct {
-	window                   txpoc.PGWindow
-	inTx, outside, afterward string
 }
 
 // observeWrite は、write を 1 つの tx で実行し、対象の行を 3 つの場所から読みます。
@@ -188,11 +192,6 @@ func (e *pgEnv) observeWrite(t *testing.T, id uuid.UUID, write func(context.Cont
 	require.NoError(t, err)
 	return res
 }
-
-const (
-	insertProduct = `INSERT INTO "products"`
-	selectProduct = `FROM "products"`
-)
 
 // tapRows は、w の中で part を含む文が変えたか返した行の数です。その文が 1 つでなければ試験を止めます。
 func tapRows(t *testing.T, w txpoc.PGWindow, part string) int64 {
@@ -420,7 +419,7 @@ func (e *pgEnv) observeRejected(
 	after, err := e.productRow(ctx, row.ID)
 	require.NoError(t, err)
 	name := "other"
-	if errors.Is(writeErr, gorm.ErrMissingWhereClause) {
+	if xerrors.Is(writeErr, gorm.ErrMissingWhereClause) {
 		name = "ErrMissingWhereClause"
 	}
 	return w, map[string]any{

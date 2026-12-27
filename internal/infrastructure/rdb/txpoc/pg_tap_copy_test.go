@@ -12,6 +12,9 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// copyDataEvent は、acceptedCopy の接続と文で残るはずの、転送の記録です。
+var copyDataEvent = pgverify.Event{Attempt: 1, ConnSeq: 2, OpSeq: 7, Kind: tapKindCopyData}
+
 // acceptedCopy は、DB が COPY を受け入れた後の接続です。
 func acceptedCopy(server net.Conn) *tapConn {
 	return &tapConn{
@@ -26,9 +29,6 @@ func sendCopyData(c *tapConn) {
 	close(messages)
 	c.clientToServer(messages)
 }
-
-// copyDataEvent は、acceptedCopy の接続と文で残るはずの、転送の記録です。
-var copyDataEvent = pgverify.Event{Attempt: 1, ConnSeq: 2, OpSeq: 7, Kind: tapKindCopyData}
 
 func TestPgPoCTapCopyForwarded(t *testing.T) {
 	t.Parallel()
