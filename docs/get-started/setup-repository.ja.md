@@ -71,9 +71,10 @@ make graphify-install                              # Graphify（本体はマシ�
 ローカルで起動してみて、問題なく動作することを確認してください。
 
 ```sh
+make infra-up
+make db-init
 make serve
 make tools
-make db-init
 ```
 
 <!-- boilerplate-only:begin -->

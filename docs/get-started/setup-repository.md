@@ -71,9 +71,10 @@ Removing it later costs the same as removing it now, so adopting the standard co
 Start the application locally and confirm it works without issues.
 
 ```sh
+make infra-up
+make db-init
 make serve
 make tools
-make db-init
 ```
 
 <!-- boilerplate-only:begin -->

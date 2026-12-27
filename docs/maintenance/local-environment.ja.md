@@ -162,7 +162,7 @@ refresh を正当化するのが reindex である。テキストインデック
 毎回空ボリュームから `database` service container を起動するため影響を受けない。
 
 これが二度刺さるのは共有インスタンスだからである。ある checkout が新しい `database` イメージを、別の
-checkout がまだ古いイメージを使っている間は、最後に `make infra-up` した側がコンテナを握り、ボリューム
+checkout がまだ古いイメージを使っている間は、コンテナは最後に作り直した checkout のものになり、ボリューム
 に記録された collation version もそれに追従する。つまり食い違いが逆向きに再発し、もう一度 refresh が
 要る。全 checkout が同じ `database` イメージに揃うまでは、他の checkout が共有インフラを起動するたびに
 上のコマンドを再実行することになる。

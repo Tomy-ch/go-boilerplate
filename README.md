@@ -94,9 +94,10 @@ make install-tools
 make activate-tools
 
 # 3. Start locally (API + PostgreSQL + otel-lgtm) and initialize the DBs.
+make infra-up
+make db-init
 make serve
 make tools
-make db-init
 ```
 
 `make serve` starts the API on <http://localhost:8080> and Grafana on <http://localhost:3000>.
