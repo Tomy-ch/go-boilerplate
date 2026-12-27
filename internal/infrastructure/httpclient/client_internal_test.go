@@ -536,6 +536,9 @@ func Test_client_doWithRetry(t *testing.T) {
 			t.Parallel()
 
 			const ds Downstream = "guarded"
+			var hits atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { hits.Add(1) }))
+			t.Cleanup(srv.Close)
 			profile := DefaultProfile()
 			profile.AllowPrivateNetwork = false
 			c, ok := New(
@@ -547,9 +550,10 @@ func Test_client_doWithRetry(t *testing.T) {
 			).(*client)
 			require.True(t, ok)
 
-			_, err := c.Do(context.Background(), NewRequest(MethodGet(), ds, "http://127.0.0.1/"))
+			_, err := c.Do(context.Background(), NewRequest(MethodGet(), ds, srv.URL))
 
 			require.ErrorIs(t, err, ErrDestinationBlocked)
+			assert.Zero(t, hits.Load())
 			initial := min(retryBudgetMaxTokens, retryBudgetInitialTokens+profile.RetryBudgetRatio)
 			assert.InDelta(t, initial, c.budget.tokens[ds], 1e-9)
 		})

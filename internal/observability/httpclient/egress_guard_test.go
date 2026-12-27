@@ -2,6 +2,7 @@ package httpclient
 
 import (
 	"context"
+	"crypto/tls"
 	"net"
 	"net/http"
 	"syscall"
@@ -336,9 +337,13 @@ func Test_newGuardedBaseTransport(t *testing.T) {
 			t.Cleanup(func() { http.DefaultTransport = original })
 			http.DefaultTransport = &http.Transport{
 				DialTLSContext: func(context.Context, string, string) (net.Conn, error) { return nil, errTestRoundTrip },
+				TLSNextProto:   map[string]func(string, *tls.Conn) http.RoundTripper{},
 			}
 
-			assert.Nil(t, newGuardedBaseTransport(permissiveDialControl(true)).DialTLSContext)
+			tr := newGuardedBaseTransport(permissiveDialControl(true))
+
+			assert.Nil(t, tr.DialTLSContext)
+			assert.Nil(t, tr.TLSNextProto)
 		})
 
 		//nolint:paralleltest // 兄弟テストが t.Setenv を使うため並列化不可
