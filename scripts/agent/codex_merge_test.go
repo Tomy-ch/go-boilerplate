@@ -20,7 +20,9 @@ const (
 printf '%s\n' "$*" >> gh.log
 case "$*" in *baseRefName*) echo release/v1.0.0 ;; esac
 `
-	fakeMake = `#!/bin/sh
+	fakeGo = `#!/bin/sh
+[ "$*" = "run ./scripts/workflow/pr-checks verdict 7" ] || exit 9
+[ "$GOENV,$GOFLAGS,$GOWORK" = "off,,off" ] || exit 9
 [ -z "$VERDICT" ] || printf '%s\n' "$VERDICT"
 exit "$VERDICT_CODE"
 `
@@ -31,6 +33,11 @@ case "$1" in
     if [ -n "$NEXT_TIP" ] && [ -f asked ]; then TIP=$NEXT_TIP; fi
     touch asked
     printf '%s\t%s\n' "$TIP" "$3"
+    [ "$FAIL" != ls-remote ]
+    ;;
+  status)
+    [ "$FAIL" != status ] || exit 1
+    exec "$REAL_GIT" "$@"
     ;;
   fetch) ;;
   *) exec "$REAL_GIT" "$@" ;;
@@ -60,7 +67,7 @@ func newMergeFixture(t *testing.T) mergeFixture {
 	f := mergeFixture{dir: physicalTempDir(t), repo: repo[1]}
 	bin := physicalTempDir(t)
 	writeExecutable(t, filepath.Join(bin, "gh"), fakeGh)
-	writeExecutable(t, filepath.Join(bin, "make"), fakeMake)
+	writeExecutable(t, filepath.Join(bin, "go"), fakeGo)
 	writeExecutable(t, filepath.Join(bin, "git"), fakeGit)
 	f.env = []string{
 		"PATH=" + bin + string(os.PathListSeparator) + os.Getenv("PATH"), "HOME=" + bin, "REAL_GIT=" + realGit,
@@ -69,7 +76,9 @@ func newMergeFixture(t *testing.T) mergeFixture {
 
 	require.NoError(t, os.MkdirAll(filepath.Join(f.dir, ".codex", "scripts"), 0o750))
 	writeText(t, filepath.Join(f.dir, ".codex", "scripts", "gh-pr-merge.sh"), script)
-	writeText(t, filepath.Join(f.dir, "makefile"), "ci-verdict:\n")
+	require.NoError(t, os.MkdirAll(filepath.Join(f.dir, "scripts", "workflow", "pr-checks"), 0o750))
+	writeText(t, f.path("scripts/workflow/pr-checks/main.go"), "package main\n")
+	writeText(t, f.path(".gitignore"), "*.local.go\n")
 	f.git(t, "init", "--quiet")
 	f.git(t, "remote", "add", "origin", "https://"+f.repo+".git")
 	f.git(t, "add", ".")
@@ -77,6 +86,10 @@ func newMergeFixture(t *testing.T) mergeFixture {
 	f.env = append(f.env, "TIP="+f.git(t, "rev-parse", "HEAD"))
 
 	return f
+}
+
+func (f mergeFixture) path(name string) string {
+	return filepath.Join(f.dir, filepath.FromSlash(name))
 }
 
 func (f mergeFixture) git(t *testing.T, args ...string) string {
@@ -121,6 +134,26 @@ func TestCodexMerge(t *testing.T) {
 			assert.Zero(t, got.code, got.stderr)
 			assert.Contains(t, calls, "pr merge 7 --repo "+f.repo+" --merge --match-head-commit "+approvedHead+"\n")
 		})
+
+		t.Run("Go の手元の設定を、判定に渡さない", func(t *testing.T) {
+			t.Parallel()
+
+			f := newMergeFixture(t)
+			f.env = append(f.env, "GOENV=local.env", "GOFLAGS=-overlay=local.json", "GOWORK=local.work")
+			got, calls := f.merge(t, approvedHead, "0", "7", approvedHead)
+			assert.Zero(t, got.code, got.stderr)
+			assert.Contains(t, calls, "pr merge 7 ")
+		})
+
+		t.Run(".DS_Store があっても merge する", func(t *testing.T) {
+			t.Parallel()
+
+			f := newMergeFixture(t)
+			writeText(t, f.path("scripts/workflow/pr-checks/.DS_Store"), "")
+			got, calls := f.merge(t, approvedHead, "0", "7", approvedHead)
+			assert.Zero(t, got.code, got.stderr)
+			assert.Contains(t, calls, "pr merge 7 ")
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -156,7 +189,7 @@ func TestCodexMerge(t *testing.T) {
 			t.Parallel()
 
 			f := newMergeFixture(t)
-			writeText(t, filepath.Join(f.dir, "makefile"), "ci-verdict: changed\n")
+			writeText(t, f.path("scripts/workflow/pr-checks/main.go"), "package main // changed\n")
 			got := refuses(t, f, approvedHead, "0", "7", approvedHead)
 			assert.Contains(t, got.stderr, "判定のコードが release/v1.0.0 と違います")
 		})
@@ -165,17 +198,51 @@ func TestCodexMerge(t *testing.T) {
 			t.Parallel()
 
 			f := newMergeFixture(t)
-			writeText(t, filepath.Join(f.dir, "GNUmakefile"), "ci-verdict:\n")
+			writeText(t, f.path("scripts/workflow/pr-checks/extra.go"), "package main\n")
 			got := refuses(t, f, approvedHead, "0", "7", approvedHead)
 			assert.Contains(t, got.stderr, "判定のコードが release/v1.0.0 と違います")
 		})
 
-		t.Run("make が読む手元の設定が commit されていれば merge しない", func(t *testing.T) {
+		t.Run("判定のコードに git が無視するファイルが足されていれば merge しない", func(t *testing.T) {
 			t.Parallel()
 
 			f := newMergeFixture(t)
-			writeText(t, filepath.Join(f.dir, ".gobp-db-slot"), "ci-verdict:\n")
-			f.git(t, "add", "--force", ".gobp-db-slot")
+			writeText(t, f.path("scripts/workflow/pr-checks/extra.local.go"), "package main\n")
+			got := refuses(t, f, approvedHead, "0", "7", approvedHead)
+			assert.Contains(t, got.stderr, "判定のコードが release/v1.0.0 と違います")
+		})
+
+		t.Run("判定のコードの変更が git から隠されていれば merge しない", func(t *testing.T) {
+			t.Parallel()
+
+			f := newMergeFixture(t)
+			f.git(t, "update-index", "--assume-unchanged", "scripts/workflow/pr-checks/main.go")
+			writeText(t, f.path("scripts/workflow/pr-checks/main.go"), "package main // changed\n")
+			got := refuses(t, f, approvedHead, "0", "7", approvedHead)
+			assert.Contains(t, got.stderr, "判定のコードが release/v1.0.0 と違います")
+		})
+
+		t.Run("base の先端の読み取りが失敗すれば、答えが出ていても merge しない", func(t *testing.T) {
+			t.Parallel()
+
+			f := newMergeFixture(t)
+			f.env = append(f.env, "FAIL=ls-remote")
+			refuses(t, f, approvedHead, "0", "7", approvedHead)
+		})
+
+		t.Run("判定のコードの状態を読めなければ merge しない", func(t *testing.T) {
+			t.Parallel()
+
+			f := newMergeFixture(t)
+			f.env = append(f.env, "FAIL=status")
+			refuses(t, f, approvedHead, "0", "7", approvedHead)
+		})
+
+		t.Run("包みの置き場が base と違えば merge しない", func(t *testing.T) {
+			t.Parallel()
+
+			f := newMergeFixture(t)
+			writeText(t, f.path(".codex/scripts/approval-review.sh"), "exit 0\n")
 			got := refuses(t, f, approvedHead, "0", "7", approvedHead)
 			assert.Contains(t, got.stderr, "判定のコードが release/v1.0.0 と違います")
 		})
@@ -193,6 +260,14 @@ func TestCodexMerge(t *testing.T) {
 			t.Parallel()
 
 			got, calls := newMergeFixture(t).merge(t, approvedHead, "0", "7")
+			assert.Equal(t, 2, got.code)
+			assert.Empty(t, calls)
+		})
+
+		t.Run("head に改行で別の値が続けば何も呼ばない", func(t *testing.T) {
+			t.Parallel()
+
+			got, calls := newMergeFixture(t).merge(t, approvedHead, "0", "7", approvedHead+"\n"+unknownHead)
 			assert.Equal(t, 2, got.code)
 			assert.Empty(t, calls)
 		})

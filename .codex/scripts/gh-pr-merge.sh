@@ -11,7 +11,10 @@ case "$1" in
   ''|0*|*[!0123456789]*) usage ;;
   *) ;;
 esac
-printf '%s\n' "$2" | grep -Eqx '[0-9a-f]{40}' || usage
+case "$2" in
+  *[!0123456789abcdef]*) usage ;;
+  *) [ "${#2}" -eq 40 ] || usage ;;
+esac
 pr=$1
 approved=$2
 
@@ -29,21 +32,27 @@ repo=github.com/Tomy-ch/go-boilerplate
 read_base() {
   base=$(gh pr view "$pr" --repo "$repo" --json baseRefName --jq .baseRefName)
   # ls-remote は、名前の末尾が一致する別の ref も返す。
-  tip=$(git ls-remote origin "refs/heads/$base" | awk -v ref="refs/heads/$base" '$2 == ref { print $1 }')
+  refs=$(git ls-remote origin "refs/heads/$base")
+  tip=$(printf '%s\n' "$refs" | awk -v ref="refs/heads/$base" '$2 == ref { print $1 }')
   [ -n "$base" ] && [ -n "$tip" ] || { printf '%s\n' 'PR の base を読めません。' >&2; exit 1; }
 }
 read_base
 judge=$base:$tip
 git fetch --quiet --no-tags --no-write-fetch-head origin "$tip"
 
-# 判定は checkout のコードで動くので、PR が自分の判定を変えられないようにする。
-set -- makefile GNUmakefile .makefiles .gobp-db-slot scripts/workflow/pr-checks
-if ! git diff --quiet "$tip" -- "$@" || [ -n "$(git status --porcelain -- "$@")" ]; then
+# 判定は checkout のコードで動く。包みは、信頼できる checkout から起動する前提。
+set -- .codex/scripts scripts/workflow/pr-checks ':(exclude,glob)**/.DS_Store'
+changed=$(git status --porcelain --ignored -- "$@")
+# assume-unchanged と skip-worktree の付いたファイルの変更は、status にも diff にも出ない。
+flags=$(git ls-files -v -- "$@")
+hidden=$(printf '%s\n' "$flags" | awk '!/^H /')
+if [ -n "$changed$hidden" ] || ! git diff --quiet "$tip" -- "$@"; then
   printf '%s\n' "判定のコードが $base と違います。$base の先端の checkout で実行してください。" >&2
   exit 1
 fi
 
-head=$(make --no-print-directory ci-verdict PR="$pr")
+# make と Go の手元の設定は、照合していないコードを読み込めるので使わない。
+head=$(GOENV=off GOFLAGS='' GOWORK=off go run ./scripts/workflow/pr-checks verdict "$pr")
 if [ "$head" != "$approved" ]; then
   printf '%s\n' "head が承認されたものと違います: $head" >&2
   exit 1
