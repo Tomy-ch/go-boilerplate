@@ -59,16 +59,23 @@ commit された接続はそれぞれ、channel 以外は何も共有しない 2
 | **fetcher** | どこまで読んだかの位置 | 初回 replay、その後は wakeup か jitter 付き 30 秒の catch-up での再読み込み。そのたびに共有の replay semaphore から枠を取る |
 | **pump**（handler 自身の goroutine） | wire | event・control event・15 秒の heartbeat を書く。書き込みの前に毎回 write deadline を張り直す |
 
-手を入れる前に知っておく価値のある帰結が 3 つあります:
+手を入れる前に知っておく価値のある帰結が 5 つあります:
 
 - **初回 replay の枠はレスポンスを確定する前に取り**、fetcher は最初の読み取りが終わるまでそれを持ち続ける。
   確定した後に待つと、開いたのに黙ったままの接続ができ、client には backpressure ではなくハングに見える。
+- **その枠を待つのが終わる理由は 4 つあり、枠不足に当たるのは時間切れだけ。**
+  `realtime.replay.admission_timeouts` と `rejected{reason=admission}` が数えるのはこの場合だけになる。drain ならその場で
+  `draining` として 503 で断り、失効なら 401 で断る。要求が終わった場合は `apperror.ErrCanceled` とし、
+  `closed{reason=canceled}` にだけ数える。
 - **送信バッファが埋まったら event を捨てずに接続を閉じる。** バッファは replay 1 ページ分
   （`ucrealtime.ReplayPageLimit`）で、event は EventLog に残っているので、再接続すれば client 自身の
   `Last-Event-ID` から replay できる。捨てる側にすると、順序の連鎖全体が乗っている「連続した prefix」の不変条件が
   壊れる。
 - **読み取りの失敗では接続を閉じない。** EventLog に届かないとき fetcher はログを出して次の catch-up を待つ
   （設計 §2.6）。依存先の一時的な不調で全接続を閉じると、復旧が再接続の嵐に化ける。
+- **再読み込みは位置を飛ばさない。** fetcher は最後の event から続く分だけをバッファに入れ、次が欠けている・重なっている・
+  順が違うときは、代わりに `RESYNC` で閉じる。何も返らなかった読み取りからは欠番の有無が分からないので、これが
+  成り立つのは返ってきた event についてである。
 
 `pump` はバッファ済みの event より先に queue された control event を取るので、`STOP` が満杯のバッファの後ろで待つ
 ことはありません。control event は SSE の `id` を持ちません。これが `Last-Event-ID` を業務 event の stream だけの
@@ -145,7 +152,7 @@ client へ書き出す 1 件ごとに short span を開き、親はこの接続�
 - `sse_test.go`・`registry_test.go`・`connection_test.go` は確定後の半分を覆う。これらを形づくる規則が 2 つある。
   **どのテストも実時間を待たない**: heartbeat も寿命も catch-up もすべて `clock.Sleeper` を通し、テストは「どの tick を
   解放するか」をテスト側が指名するまでブロックする Sleeper を渡す。時間を測るのではなくスケジュールの判断を検証する
-  ため。**flush と write deadline に触れるものは `httptest.Server` の上で走らせる**: `httptest.ResponseRecorder` は
+  ため。`context` で区切る待ち（初回 replay の枠）は、時計が仮想の `testing/synctest` の中で走らせる。**flush と write deadline に触れるものは `httptest.Server` の上で走らせる**: `httptest.ResponseRecorder` は
   どちらも実装していないので、recorder ベースで writer をテストしても、本番経路が使わない writer を検証することになる。
 - `internal/integration` は本物の validator → scheme → handler → registry の連鎖を HTTP 越しに通す: 確定前の拒否は
   401 / 400 / 410 / 200、接続そのものについては接続上限、初回 replay の飽和、`after` と `Last-Event-ID` 双方での再開、

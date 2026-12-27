@@ -65,11 +65,15 @@ Each committed connection runs two goroutines that share nothing but channels:
 | **fetcher** | the position read so far | initial replay, then re-reads on a wakeup or the jittered 30 s catch-up, taking a slot from the shared replay semaphore each time |
 | **pump** (the handler's own goroutine) | the wire | writes events, control events and the 15 s heartbeat, resetting the write deadline before each write |
 
-Three consequences worth knowing before changing any of it:
+Five consequences worth knowing before changing any of it:
 
 - **The initial-replay slot is taken before the response is committed**, and the fetcher keeps holding
   it through the first read. Waiting after commit would produce a connection that opened and then sat
   silent, which reads to a client as a hang rather than as backpressure.
+- **Waiting for that slot ends for one of four reasons, and only running out of time is a slot
+  shortage.** `realtime.replay.admission_timeouts` and `rejected{reason=admission}` count that case
+  alone. A drain refuses at once with 503 as `draining`, a revocation with 401, and a request that
+  ended is reported as `apperror.ErrCanceled` and counted only as `closed{reason=canceled}`.
 - **A full send buffer closes the connection instead of dropping an event.** The buffer is one replay
   page (`ucrealtime.ReplayPageLimit`), and the events are still in the EventLog, so a reconnect replays
   from the client's own `Last-Event-ID`. Dropping instead would break the contiguous-prefix invariant
@@ -77,6 +81,9 @@ Three consequences worth knowing before changing any of it:
 - **A read failure does not close the connection.** When the EventLog is unreachable the fetcher logs
   and waits for the next catch-up (design §2.6). Closing every connection on a dependency blip turns
   the recovery into a reconnect storm.
+- **A re-read never skips a position.** The fetcher buffers the events that continue from the last
+  one and, when the next is missing, repeated or out of order, closes with `RESYNC` instead. A read
+  that returns nothing says nothing about a gap, so this holds for the events that were returned.
 
 The `pump` takes a queued control event ahead of any buffered event, so a `STOP` never waits behind a
 full buffer. Control events carry no SSE `id`, which is what keeps `Last-Event-ID` a pure function of
@@ -163,7 +170,8 @@ returns ([design §2.6](../../../docs/design/realtime-delivery.md)). The judgeme
 - `sse_test.go`, `registry_test.go` and `connection_test.go` cover the post-commit half. Two rules
   shape them. **No test waits on real time**: the heartbeat, the lifetime and the catch-up all go
   through `clock.Sleeper`, and the tests supply one that blocks until the test names which tick to
-  release, so a scheduling decision is asserted rather than timed. **Anything that flushes or sets a
+  release, so a scheduling decision is asserted rather than timed. A wait bounded by `context` instead
+  — the initial-replay slot — runs under `testing/synctest`, whose clock is virtual. **Anything that flushes or sets a
   write deadline runs over `httptest.Server`**: `httptest.ResponseRecorder` implements neither, so a
   recorder-based test of the writer would assert against a writer the production path never uses.
 - **The instrumentation call sites are pinned here, not left to an integration test.** This package
