@@ -72,7 +72,9 @@ gormpoc-typecheck-ci:
 	git ls-files 'testdata/*.go' '*/testdata/*.go' > $(PGPOC_BUILD_DIR)/testdata.txt
 	grep -vxF $(addprefix -e ,$(TYPECHECK_SAMPLES)) $(PGPOC_BUILD_DIR)/testdata.txt \
 		> $(PGPOC_BUILD_DIR)/other-testdata.txt || test $$? -eq 1
-	go list -race -test -json ./... $$(sed -e 's|^|./|' -e 's|/[^/]*$$||' $(PGPOC_BUILD_DIR)/other-testdata.txt | sort -u) \
+	sed -e 's|^|./|' -e 's|/[^/]*$$||' $(PGPOC_BUILD_DIR)/other-testdata.txt > $(PGPOC_BUILD_DIR)/other-dirs.txt
+	sort -u -o $(PGPOC_BUILD_DIR)/other-dirs.txt $(PGPOC_BUILD_DIR)/other-dirs.txt
+	dirs=$$(cat $(PGPOC_BUILD_DIR)/other-dirs.txt) && go list -race -test -json ./... $$dirs \
 		> $(PGPOC_BUILD_DIR)/imports.json
 	go list -race -export -deps -test -json ./$(TYPECHECK_NEG)/check ./$(TYPECHECK_NEG)/scope/... > $(PGPOC_BUILD_DIR)/neg.json
 	jq 'if .ImportPath == "$(TYPECHECK_MODULE)/$(TYPECHECK_GEN)/pg/query" then del(.Export) else . end' \
