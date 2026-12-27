@@ -325,6 +325,7 @@ func Test_parseJWKSKeys(t *testing.T) {
 			t.Parallel()
 			_, err := parseJWKSKeys([]byte("{"), testAllowedAlgs)
 			require.ErrorIs(t, err, errJWKSMalformed)
+			assert.Equal(t, errJWKSMalformed.Error(), err.Error())
 			require.ErrorIs(t, err, apperror.ErrUnavailable)
 		})
 
@@ -349,6 +350,7 @@ func Test_parseJWKSKeys(t *testing.T) {
 
 			_, err = parseJWKSKeys(raw, testAllowedAlgs)
 			require.ErrorIs(t, err, errJWKSDuplicateKID)
+			assert.NotContains(t, err.Error(), testKID)
 			require.ErrorIs(t, err, apperror.ErrUnavailable)
 		})
 	})

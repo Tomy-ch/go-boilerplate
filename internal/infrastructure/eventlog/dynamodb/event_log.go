@@ -299,7 +299,7 @@ func fromItem(item map[string]types.AttributeValue) (realtime.DeliveryEvent, err
 
 	occurredAt, err := time.Parse(time.RFC3339Nano, dynamodbclient.StringAttr(item, attrOccurredAt))
 	if err != nil {
-		return realtime.DeliveryEvent{}, xerrors.Wrap(apperror.ErrInternal, "event log item: occurred_at: "+err.Error())
+		return realtime.DeliveryEvent{}, xerrors.Wrap(apperror.ErrInternal, "event log item: occurred_at is not a timestamp")
 	}
 
 	var payload json.RawMessage
