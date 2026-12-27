@@ -38,8 +38,8 @@ func RealtimeCleanupModule() fx.Option {
 // provideOrphanSweeperFactory は、掃除役を実行時に組み立てる関数を返します。設定の検証と資格情報の解決も
 // この関数の中で起きるため、ジョブが実行されない限り Realtime の設定は要求されません。
 func provideOrphanSweeperFactory(
-	cfg *config.RealtimeConfig,
-	epCfg *config.EndpointConfig,
+	cfg config.RealtimeConfig,
+	epCfg config.EndpointConfig,
 	outbound *otelhttpclient.OutboundHTTPClient,
 	clk clock.Clock,
 	tf observability.TracerFactory,

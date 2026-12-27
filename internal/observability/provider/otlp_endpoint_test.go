@@ -10,7 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func otlpSettings(t *testing.T, exporter, protocol, endpoint string) (*config.ObservabilityConfig, *config.EndpointConfig) {
+func otlpSettings(t *testing.T, exporter, protocol, endpoint string) (config.ObservabilityConfig, config.EndpointConfig) {
 	t.Helper()
 
 	cfg := config.MockConfigForTest(t, func(in *config.Loader) {
@@ -228,7 +228,7 @@ func Test_otlpSignal_endpoint(t *testing.T) {
 	})
 }
 
-func signalSettings(t *testing.T, traces, metrics, logs string) (*config.ObservabilityConfig, *config.EndpointConfig) {
+func signalSettings(t *testing.T, traces, metrics, logs string) (config.ObservabilityConfig, config.EndpointConfig) {
 	t.Helper()
 
 	cfg := config.MockConfigForTest(t, func(in *config.Loader) {

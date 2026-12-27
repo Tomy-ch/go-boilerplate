@@ -22,7 +22,7 @@ func TestNewJobCore(t *testing.T) {
 	t.Parallel()
 
 	// 本番と同じ fx.WithLogger(NewFxEventLogger) を渡し、ロガー構成子の依存解決も併せて検証する。
-	require.NoError(t, fx.ValidateApp(NewJobCore(&config.Config{}), fx.WithLogger(NewFxEventLogger)))
+	require.NoError(t, fx.ValidateApp(NewJobCore(config.Config{}), fx.WithLogger(NewFxEventLogger)))
 }
 
 //nolint:paralleltest // EnsureRepoRootAndEnv が t.Setenv/t.Chdir を使用するため並列化不可

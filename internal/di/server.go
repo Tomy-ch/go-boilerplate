@@ -28,7 +28,7 @@ func NewApplicationServer(app *fx.App) (func(context.Context) error, func(contex
 }
 
 // applicationCoreOptions は、アプリケーションコアを構成する fx.Option 群を返します。
-func applicationCoreOptions(cfg *config.Config, grace hook.StopGrace) []fx.Option {
+func applicationCoreOptions(cfg config.Config, grace hook.StopGrace) []fx.Option {
 	return append(serveBaseOptions(cfg, grace), serveRealtimeOptions()...)
 }
 
@@ -43,7 +43,7 @@ func serveRealtimeOptions() []fx.Option {
 }
 
 // serveBaseOptions は、Realtime Delivery を含まないアプリケーションコアです。
-func serveBaseOptions(cfg *config.Config, grace hook.StopGrace) []fx.Option {
+func serveBaseOptions(cfg config.Config, grace hook.StopGrace) []fx.Option {
 	return []fx.Option{
 		lifecycle.Module(),
 		module.ConfigModule(cfg),
@@ -70,7 +70,7 @@ func serveBaseOptions(cfg *config.Config, grace hook.StopGrace) []fx.Option {
 // NewApplicationCore は、アプリケーションの fx.App インスタンスを作成します。
 // grace は、プロセスの停止の猶予です（[hook.StopGrace]）。
 // extra はテスト時に依存を差し替える（fx.Replace / fx.Decorate）ための seam で、本番呼び出しでは渡しません。
-func NewApplicationCore(cfg *config.Config, grace hook.StopGrace, extra ...fx.Option) *fx.App {
+func NewApplicationCore(cfg config.Config, grace hook.StopGrace, extra ...fx.Option) *fx.App {
 	opts := append(applicationCoreOptions(cfg, grace), fx.WithLogger(NewFxEventLogger))
 	return fx.New(append(opts, extra...)...)
 }

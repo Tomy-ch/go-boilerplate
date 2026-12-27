@@ -147,15 +147,15 @@ func Test_mockAuthServerURL(t *testing.T) {
 
 func TestNewLocalSignInConfig(t *testing.T) {
 	t.Parallel()
-	cfg := Config{}
-	assert.Same(t, &cfg.localSignIn, NewLocalSignInConfig(&cfg))
+	cfg := Config{localSignIn: LocalSignInConfig{issuerHost: "localhost:2014"}}
+	assert.Equal(t, cfg.localSignIn, NewLocalSignInConfig(cfg))
 }
 
 func TestLocalSignInConfig_Enabled(t *testing.T) {
 	t.Parallel()
 	cfg := LocalSignInConfig{env: localSignInEnv{Enabled: true}}
 	assert.True(t, cfg.Enabled())
-	assert.False(t, (&LocalSignInConfig{}).Enabled())
+	assert.False(t, (LocalSignInConfig{}).Enabled())
 }
 
 func TestLocalSignInConfig_TLSCertificate(t *testing.T) {
@@ -180,12 +180,12 @@ func TestLocalSignInConfig_IssuerHost(t *testing.T) {
 	t.Parallel()
 	cfg := LocalSignInConfig{issuerHost: "localhost:2014"}
 	assert.Equal(t, "localhost:2014", cfg.IssuerHost())
-	assert.Empty(t, (&LocalSignInConfig{}).IssuerHost())
+	assert.Empty(t, (LocalSignInConfig{}).IssuerHost())
 }
 
 func TestLocalSignInConfig_ListenAddress(t *testing.T) {
 	t.Parallel()
-	assert.Equal(t, "127.0.0.1:8443", (&LocalSignInConfig{}).ListenAddress())
+	assert.Equal(t, "127.0.0.1:8443", (LocalSignInConfig{}).ListenAddress())
 	container := LocalSignInConfig{env: localSignInEnv{ContainerListen: true}}
 	assert.Equal(t, ":8443", container.ListenAddress())
 }
@@ -195,7 +195,7 @@ func TestLocalSignInConfig_TokenURL(t *testing.T) {
 	endpoint := url.URL{Scheme: "http", Host: "mock.example.test", Path: "/default/token"}
 	cfg := LocalSignInConfig{tokenURL: endpoint.String()}
 	assert.Equal(t, endpoint.String(), cfg.TokenURL())
-	assert.Empty(t, (&LocalSignInConfig{}).TokenURL())
+	assert.Empty(t, (LocalSignInConfig{}).TokenURL())
 }
 
 func TestLocalSignInConfig_FixtureInput(t *testing.T) {

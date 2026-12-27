@@ -28,7 +28,7 @@ func RegisterWorkerHooks(
 	reg lifecycle.Registrar,
 	engine *workerengine.Engine,
 	state workerboundary.State,
-	wc *config.WorkerConfig,
+	wc config.WorkerConfig,
 	logger logging.Logger,
 	grace StopGrace,
 ) {

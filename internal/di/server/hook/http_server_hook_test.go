@@ -383,7 +383,7 @@ func Test_lifecycleEventFields(t *testing.T) {
 }
 
 // newTestHTTPServer は、テスト用の HTTP サーバーを Echo とともに構築します。
-func newTestHTTPServer(t *testing.T, srvCfg *config.ServerConfig) (*echo.Echo, *http.Server) {
+func newTestHTTPServer(t *testing.T, srvCfg config.ServerConfig) (*echo.Echo, *http.Server) {
 	t.Helper()
 	e := server.NewAppServer()
 	return e, server.NewHTTPServer(e, srvCfg)

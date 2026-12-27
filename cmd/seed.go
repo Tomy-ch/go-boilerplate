@@ -120,12 +120,12 @@ func openSeedDB(logger logging.Logger, database string) (driver.DatabaseDriver, 
 }
 
 // newConfigForSeed は seed 用の設定を読み込み、CLI オプションの DB 名上書きを反映します。
-func newConfigForSeed(logger logging.Logger, database string) (*config.Config, error) {
+func newConfigForSeed(logger logging.Logger, database string) (config.Config, error) {
 	cfg, err := newCLIConfig(database)
 	if err != nil {
 		// CLI 設定ロード時点では trace span は無いため context.Background() を用いる。
 		logger.Named("dbSeedRun.config").Error(context.Background(), "failed to load config", logging.Error(logging.ErrorKey, err))
-		return nil, err
+		return config.Config{}, err
 	}
 	return cfg, nil
 }

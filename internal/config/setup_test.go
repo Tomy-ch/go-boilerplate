@@ -7,15 +7,16 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-//nolint:paralleltest // SetUpConfig は os.Setenv でグローバル環境を変更するため並列化不可
 func TestSetUpConfig(t *testing.T) {
 	restoreEnvAfterTest(t)
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Run("正常に設定が読み込まれることを確認する", func(t *testing.T) {
+			t.Setenv("APP_NAME", "given-app")
+
 			cfg, err := SetUpConfig()
 			require.NoError(t, err)
-			require.NotNil(t, cfg)
+			assert.Equal(t, "given-app", NewApplicationConfig(cfg).Name())
 		})
 	})
 
@@ -25,7 +26,7 @@ func TestSetUpConfig(t *testing.T) {
 
 			cfg, err := SetUpConfig()
 			require.Error(t, err)
-			assert.Nil(t, cfg)
+			assert.Zero(t, cfg)
 		})
 	})
 }

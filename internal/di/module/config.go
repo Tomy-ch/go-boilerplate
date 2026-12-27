@@ -8,7 +8,7 @@ import (
 )
 
 // ConfigModule は、アプリケーションの設定をDI用に提供するfx.Moduleです。
-func ConfigModule(cfg *config.Config) fx.Option {
+func ConfigModule(cfg config.Config) fx.Option {
 	return fx.Module("config",
 		fx.Supply(cfg),
 		fx.Provide(

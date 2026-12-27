@@ -37,7 +37,7 @@ func failClosedChan(err error) <-chan error {
 }
 
 // NewJobCore は、ジョブ実行用の fx.App を構成する fx.Option を返します。
-func NewJobCore(cfg *config.Config) fx.Option {
+func NewJobCore(cfg config.Config) fx.Option {
 	return fx.Options(
 		// Shutdowner Module
 		shutdowner.Module(),
@@ -61,11 +61,11 @@ func NewJobCore(cfg *config.Config) fx.Option {
 
 // RunJob は、ジョブ実行用の開始関数・停止関数を生成して返します。context／タイムアウトの制御は返した関数の呼出側が担います。
 // DI グラフの構築に失敗した場合、返す start／stop はいずれもその構築エラーを返します。
-func RunJob(cfg *config.Config) (StartFunc, StopFunc) {
+func RunJob(cfg config.Config) (StartFunc, StopFunc) {
 	var (
 		state  job.State
 		logger logging.Logger
-		osCfg  *config.OperatingSystemConfig
+		osCfg  config.OperatingSystemConfig
 	)
 
 	app := fx.New(
@@ -76,8 +76,8 @@ func RunJob(cfg *config.Config) (StartFunc, StopFunc) {
 	)
 
 	start := func(ctx context.Context, name string, args []string) <-chan error {
-		// fx.Populate は fx.New 時点の invoke なので、グラフ構築が失敗すると対象は nil のまま残る。
-		// logger / osCfg を触る前に構築エラーを返し、nil 参照ではなく DI エラーをオペレータへ届ける。
+		// fx.Populate は fx.New 時点の invoke なので、グラフ構築が失敗すると対象はゼロ値のまま残る。
+		// logger / osCfg を触る前に構築エラーを返し、nil の logger の参照ではなく DI エラーをオペレータへ届ける。
 		if err := app.Err(); err != nil {
 			return failClosedChan(err)
 		}
@@ -107,7 +107,7 @@ func RunJob(cfg *config.Config) (StartFunc, StopFunc) {
 	}
 
 	stop := func(ctx context.Context) error {
-		// start と同じく、構築失敗時は nil の logger / osCfg を参照せずに構築エラーを返す。
+		// start と同じく、構築失敗時はゼロ値の logger / osCfg を参照せずに構築エラーを返す。
 		if err := app.Err(); err != nil {
 			return err
 		}

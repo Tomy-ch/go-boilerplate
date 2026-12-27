@@ -23,7 +23,7 @@ func BodyLimitModule() fx.Option {
 
 // BodyLimitPreMiddleware は、SERVER_BODY_LIMIT_MB を上限とする body limit ミドルウェアを
 // Pre ミドルウェアとして提供します。
-func BodyLimitPreMiddleware(srvCfg *config.ServerConfig) extension.PreMiddlewareOut {
+func BodyLimitPreMiddleware(srvCfg config.ServerConfig) extension.PreMiddlewareOut {
 	return extension.PreMiddlewareOut{
 		Middleware: extension.PreMiddleware{
 			Name:       "bodyLimit",

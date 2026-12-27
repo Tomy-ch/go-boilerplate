@@ -57,7 +57,7 @@ func TestLoggingModule_ProvidesLoggerAndFields(t *testing.T) {
 func Test_provideLogger(t *testing.T) {
 	t.Parallel()
 
-	newAppCfg := func(t *testing.T, mode, level string) *config.ApplicationConfig {
+	newAppCfg := func(t *testing.T, mode, level string) config.ApplicationConfig {
 		t.Helper()
 		appCfg := config.NewApplicationConfig(config.MockConfigForTest(t, func(in *config.Loader) {
 			in.App.Mode = mode
@@ -163,7 +163,7 @@ func TestLoggingModule(t *testing.T) {
 			fx.Provide(func() testing.TB { return t }),
 			fx.Provide(config.MockConfigForTest),
 			fx.Provide(config.NewObservabilityConfig, config.NewOperatingSystemConfig),
-			fx.Provide(func() *config.ApplicationConfig { return appCfg }),
+			fx.Provide(func() config.ApplicationConfig { return appCfg }),
 			fx.Provide(func() logging.LogCore { return nil }),
 			fx.Provide(func() logging.TraceExtractor { return nil }),
 			fx.Populate(targets...),

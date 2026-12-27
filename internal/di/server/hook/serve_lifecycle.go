@@ -34,10 +34,10 @@ type HTTPServerHooksIn struct {
 	Srv    *http.Server
 	Reg    lifecycle.Registrar
 	Log    logging.Logger
-	AppCfg *config.ApplicationConfig
-	SecCfg *config.SecurityConfig
-	SrvCfg *config.ServerConfig
-	OSCfg  *config.OperatingSystemConfig
+	AppCfg config.ApplicationConfig
+	SecCfg config.SecurityConfig
+	SrvCfg config.ServerConfig
+	OSCfg  config.OperatingSystemConfig
 	// Applied は、サーバー機能の拡張が適用されたことを示すトークンです。
 	Applied *extension.AppliedServerExtends
 	Grace   StopGrace

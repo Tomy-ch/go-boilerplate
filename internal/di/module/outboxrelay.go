@@ -97,7 +97,7 @@ func provideRelayUsecase(in relayUsecaseIn) outboxuc.RelayUsecase {
 // provideRelaySettings は、OutboxConfig から relay engine の設定を生成します
 // （clamp の理由は internal/controller/outbox/README.md の Public API を参照）。
 // BatchSize が engine の int32 に収まらないときは、既定値へ丸めて誤設定を隠すのではなく起動を失敗させます。
-func provideRelaySettings(cfg *config.OutboxConfig) (outboxengine.Settings, error) {
+func provideRelaySettings(cfg config.OutboxConfig) (outboxengine.Settings, error) {
 	batchSize := outboxuc.DefaultBatchSize
 	if cfg.BatchSize() > 0 {
 		v, err := safecast.IntToInt32(cfg.BatchSize())

@@ -68,7 +68,7 @@ type productUsecaseIn struct {
 	Storage                objectstoragebd.Storage
 	Authorizer             authzbd.Authorizer
 	Clock                  clockbd.Clock
-	ObjectStorage          *config.ObjectStorageConfig
+	ObjectStorage          config.ObjectStorageConfig
 	PurchaseRepo           domainpurchase.Repository
 	DiscontinueCmd         productcommand.CommandService
 	DiscontinueImpactQuery productquery.DiscontinueImpactQueryService

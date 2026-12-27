@@ -8,7 +8,7 @@ This package is responsible for reading application settings from environment va
 
 - Environment variables are parsed into a `Loader` (including a test `Loader`) and values are loaded using `env.ParseAs[Loader]()` (implementation files: `loader.go` / `envspec.go`).
 - The loaded values in `Loader` are validated (`validateConfig()`) and then built into a `Config` type by `buildConfig()`, which copies the slices and pointers so that the input can no longer reach the finished `Config` (implementation files: `config.go`, `model.go`).
-- The generated `*Config` is treated as immutable (no setters exposed) and is obtained through a setup function (`SetUpConfig`). The command in `cmd/` calls it once and passes the result to the DI container (DI related: `internal/di/module/config.go`).
+- The generated `Config` is immutable (no setters exposed), is passed by value, and is obtained through a setup function (`SetUpConfig`). The command in `cmd/` calls it once and passes the result to the DI container (DI related: `internal/di/module/config.go`).
 
 Design points:
 
@@ -48,13 +48,14 @@ flowchart TB
 - **Config struct**
   - Each SubConfig (`model.go`) keeps its category's input struct in an unexported field, and its getters read from it. Only a value that needs conversion, such as the parsed CIDR, is held separately.
   - Treated as an **immutable configuration object**: it has no exported fields and no setters, and nothing changes it after it is built.
+  - Passed by value, together with each SubConfig: assigning to a received value changes only the receiver's own copy. `internal/architest` fails the build when production code writes `*` in front of the name of a config type.
 
 - **SubConfig Provider**
   - Through functions such as `NewServerConfig` and `NewDatabaseConfig`
   - Injects only the necessary configuration into each component.
 
 - **DI (Uber Fx)**
-  - `internal/di/module/config.go` supplies the `*Config` it is given and registers the SubConfig providers via `fx.Provide`. It does not load configuration.
+  - `internal/di/module/config.go` supplies the `Config` it is given and registers the SubConfig providers via `fx.Provide`. It does not load configuration.
   - Used across the entire application.
 
 ## Design Principles
@@ -79,7 +80,7 @@ This minimizes configuration dependency in the application and improves testabil
 ## Main Libraries Used
 
 - `github.com/caarlos0/env/v11` — Used to map environment variables to structs (tag-based, e.g., `env:"KEY,required"`).
-- Since the Uber Fx pattern is adopted for DI registration, the loaded `*Config` is injected via `fx.Supply` and the SubConfigs via `fx.Provide` (DI implementation: `internal/di/module/config.go`).
+- Since the Uber Fx pattern is adopted for DI registration, the loaded `Config` is injected via `fx.Supply` and the SubConfigs via `fx.Provide` (DI implementation: `internal/di/module/config.go`).
 - In tests, assertion libraries such as `testify/require` are used together with project-internal `config_testing_*` helpers to reliably verify environment-variable-based behavior.
 
 ## Importance
@@ -155,34 +156,34 @@ The following describes importance and expected impact in real-world operations.
     - The excerpt below leaves out the existing categories. Add the `aws` line to the existing literal; do not replace the function.
 
     ```go
-    func New() (*Config, error) {
+    func New() (Config, error) {
         cfg, err := env.ParseAs[Loader]()
         if err != nil {
-            return nil, xerrors.Join(ErrFailedToParseConfig, err)
+            return Config{}, xerrors.Join(ErrFailedToParseConfig, err)
         }
 
         if err := validateConfig(cfg); err != nil { // perform validation here
-            return nil, err
+            return Config{}, err
         }
 
         if err := validateLocalSignIn(cfg, embeddedAppEnv); err != nil {
-            return nil, err
+            return Config{}, err
         }
 
         cidr, err := parseCIDR(cfg.Security.CIDR)
         if err != nil {
-            return nil, err
+            return Config{}, err
         }
 
         return buildConfig(cfg, cidr), nil
     }
 
-    func buildConfig(cfg Loader, cidr *net.IPNet) *Config {
+    func buildConfig(cfg Loader, cidr *net.IPNet) Config {
         security := cfg.Security
         security.AllowedOrigins = slices.Clone(security.AllowedOrigins)
         security.CIDR = ""
 
-        return &Config{
+        return Config{
             server:   ServerConfig{env: cfg.Server},
             security: SecurityConfig{env: security, cidr: cloneIPNet(cidr)},
             aws:      AWSConfig{env: cfg.AWS}, // add new category
@@ -191,16 +192,16 @@ The following describes importance and expected impact in real-world operations.
     }
     ```
 
-6. Implement getter methods for each category as needed to allow external access to values. Return a copy of a slice, map or pointer.
+6. Implement getter methods for each category as needed to allow external access to values. Return a copy of a slice or pointer. Do not return a map, not even a copy; return the result of a lookup, as `IsTargetStatusCode` does.
     - Creating setter methods is prohibited. The purpose of config.go is limited to retrieving and binding values from environment variables, and modifying configuration values is not intended.
     - Example:
 
     ```go
-    func (a *AWSConfig) AccessKey() string { return a.env.AccessKey }
+    func (a AWSConfig) AccessKey() string { return a.env.AccessKey }
 
-    func (a *AWSConfig) SecretKey() string { return a.env.SecretKey }
+    func (a AWSConfig) SecretKey() string { return a.env.SecretKey }
 
-    func (a *AWSConfig) Region() string { return a.env.Region }
+    func (a AWSConfig) Region() string { return a.env.Region }
     ```
 
 7. Add tests for the added category.
@@ -226,11 +227,11 @@ The following describes importance and expected impact in real-world operations.
 
     - Also add tests for validation inside the `validateConfig` function.
 
-8. Similar to existing `NewHogehogeConfig`, ensure the signature where DI receives `*config.Config` and returns a public type (`*config.AWSConfig`).
+8. Similar to existing `NewHogehogeConfig`, ensure the signature where DI receives `config.Config` and returns a public type (`config.AWSConfig`), both by value.
 
 ```go
-// NewAWSConfig receives *config.Config from DI and returns the *config.AWSConfig used by services.
-func NewAWSConfig(cfg *Config) *AWSConfig { return &cfg.aws }
+// NewAWSConfig receives config.Config from DI and returns the config.AWSConfig used by services.
+func NewAWSConfig(cfg Config) AWSConfig { return cfg.aws }
 ```
 
 Points:
@@ -245,12 +246,12 @@ Points:
 
 |Function|File|Description|
 |---|---|---|
-|`MockConfigForTest(t, edits...)`|`config_testing_fixtures.go`|Create a test `*Config` with default values for all fields. Each `edits` function changes the input before the `Config` is built|
+|`MockConfigForTest(t, edits...)`|`config_testing_fixtures.go`|Create a test `Config` with default values for all fields. Each `edits` function changes the input before the `Config` is built|
 |`NewTestLocation(t)`|`test_kit.go`|Create a test timezone `*time.Location`|
 |`ResolvedAuthIssuer(t)`|`test_kit.go`|Resolve `AUTH_ISSUER` for this run (runtime env first, embedded `env/.env` as fallback)|
 |`EnsureRepoRootAndEnv(t, env)`|`test_kit.go`|Move to repo root and set ENV environment variable|
 
-Give a test its own values through `edits`. Every call builds an independent `*Config`, and the startup validation is not applied, so an out-of-range value can be given as well. Only a CIDR that cannot be parsed fails the test on the spot:
+Give a test its own values through `edits`. Every call builds an independent `Config`, and the startup validation is not applied, so an out-of-range value can be given as well. Only a CIDR that cannot be parsed fails the test on the spot:
 
 ```go
 cfg := config.MockConfigForTest(t, func(in *config.Loader) {

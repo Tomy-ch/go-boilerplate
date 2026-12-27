@@ -44,7 +44,7 @@ func New(
 	policies Policies,
 	log logging.Logger,
 	lf logging.LogFieldBuilder,
-	obsCfg *config.ObservabilityConfig,
+	obsCfg config.ObservabilityConfig,
 ) {
 	e.HTTPErrorHandler = NewHTTPErrorHandler(policies, log, lf, obsCfg)
 }
@@ -54,7 +54,7 @@ func NewHTTPErrorHandler(
 	policies Policies,
 	logger logging.Logger,
 	lf logging.LogFieldBuilder,
-	obsCfg *config.ObservabilityConfig,
+	obsCfg config.ObservabilityConfig,
 ) echo.HTTPErrorHandler {
 	return func(c *echo.Context, err error) {
 		handleHTTPError(c, policies, logger, lf, obsCfg, err)
@@ -72,7 +72,7 @@ func handleHTTPError(
 	policies Policies,
 	logger logging.Logger,
 	lf logging.LogFieldBuilder,
-	obsCfg *config.ObservabilityConfig,
+	obsCfg config.ObservabilityConfig,
 	err error,
 ) {
 	if handled, _ := ctxhelper.GetErrorHandledFromEcho(c); handled {
@@ -195,7 +195,7 @@ func logHTTPError(
 	red redaction.Redactor,
 	logger logging.Logger,
 	lf logging.LogFieldBuilder,
-	obsCfg *config.ObservabilityConfig,
+	obsCfg config.ObservabilityConfig,
 	he *response.HTTPErrorResponse,
 ) {
 	if !obsCfg.IsTargetStatusCode(he.HTTPStatus) {
