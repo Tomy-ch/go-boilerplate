@@ -65,11 +65,11 @@ func (r *run) loop(parent context.Context) error {
 	return r.fatalErr()
 }
 
-// poll は、poll loop 本体です。ctx 完了まで受信と dispatch を繰り返します。
+// poll は、ctx 完了まで受信と dispatch を繰り返します。
 func (r *run) poll(ctx context.Context) {
 	receiveFailures := 0
 	for {
-		r.e.markProgress() // stuck 検出用に進捗時刻を更新
+		r.e.markProgress()
 		n, ok := r.acquire(ctx)
 		if !ok {
 			return
@@ -88,7 +88,6 @@ func (r *run) poll(ctx context.Context) {
 		}
 		receiveFailures = 0
 		if len(msgs) == 0 {
-			// Half-open の probe が空振りしたので probing を解除し、次周で再 probe させる。
 			r.cb.abortProbe()
 			continue
 		}

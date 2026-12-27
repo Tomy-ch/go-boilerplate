@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -43,6 +44,39 @@ func Test_runWorker(t *testing.T) {
 
 			require.NoError(t, err)
 			assert.True(t, stopped.Load())
+		})
+
+		t.Run("停止処理には、親の値を引き継ぎ、親がキャンセル済みでも有効で、graceを期限とするcontextを渡す", func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				type ctxKey struct{}
+				var (
+					value       any
+					stopErr     error
+					remaining   time.Duration
+					hasDeadline bool
+				)
+				done := make(chan error, 1)
+				start := func(context.Context, string) <-chan error { return done }
+				stop := func(ctx context.Context) error {
+					value = ctx.Value(ctxKey{})
+					stopErr = ctx.Err()
+					var deadline time.Time
+					deadline, hasDeadline = ctx.Deadline()
+					remaining = time.Until(deadline)
+					done <- nil
+					return nil
+				}
+				ctx, cancel := context.WithCancel(context.WithValue(context.Background(), ctxKey{}, "trace"))
+				cancel()
+
+				require.NoError(t, runWorker(ctx, "w", testGrace, start, stop))
+
+				require.NoError(t, stopErr)
+				require.True(t, hasDeadline)
+				assert.Equal(t, testGrace, remaining)
+				assert.Equal(t, "trace", value)
+			})
 		})
 	})
 
@@ -86,63 +120,85 @@ func Test_runWorker(t *testing.T) {
 
 			require.ErrorIs(t, err, wantErr)
 		})
+
+		t.Run("結果が届かなければ、停止処理に使った時間も含めてgraceで打ち切りerrResultTimeoutを返す", func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				start := func(context.Context, string) <-chan error { return make(chan error) }
+				stop := func(context.Context) error {
+					time.Sleep(testGrace / 2)
+					return nil
+				}
+				ctx, cancel := context.WithCancel(context.Background())
+				cancel()
+				began := time.Now()
+
+				require.ErrorIs(t, runWorker(ctx, "w", testGrace, start, stop), errResultTimeout)
+
+				assert.Equal(t, testGrace, time.Since(began))
+			})
+		})
+
+		t.Run("停止処理が失敗しても、実行結果を返す", func(t *testing.T) {
+			t.Parallel()
+
+			wantErr := xerrors.New("fatal")
+			done := make(chan error, 1)
+			start := func(context.Context, string) <-chan error { return done }
+			stop := func(context.Context) error {
+				done <- wantErr
+				return xerrors.New("stop failed")
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+
+			require.ErrorIs(t, runWorker(ctx, "w", testGrace, start, stop), wantErr)
+		})
 	})
 }
 
-func Test_gracefulStop(t *testing.T) {
+func Test_awaitResult(t *testing.T) {
 	t.Parallel()
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("stop に grace 由来の有効期限付き context を渡して呼び出す", func(t *testing.T) {
+		t.Run("期限の前に届いたnilを返す", func(t *testing.T) {
 			t.Parallel()
 
-			var (
-				gotDeadline atomic.Bool
-				remaining   atomic.Int64
-			)
-			stop := func(ctx context.Context) error {
-				dl, ok := ctx.Deadline()
-				gotDeadline.Store(ok)
-				if ok {
-					remaining.Store(int64(time.Until(dl)))
-				}
-				return nil
+			done := make(chan error, 1)
+			done <- nil
+
+			require.NoError(t, awaitResult(context.Background(), done))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("期限が過ぎていても、届いている結果を期限切れより優先する", func(t *testing.T) {
+			t.Parallel()
+
+			wantErr := xerrors.New("fatal")
+			ctx, cancel := context.WithDeadline(context.Background(), time.Unix(0, 0))
+			defer cancel()
+
+			// select はどちらの case も選び得るため、期限の側を通る回が入るまで繰り返す。
+			for range 100 {
+				done := make(chan error, 1)
+				done <- wantErr
+
+				require.ErrorIs(t, awaitResult(ctx, done), wantErr)
 			}
-
-			gracefulStop(context.Background(), testGrace, stop)
-
-			require.True(t, gotDeadline.Load())
-			// 停止猶予は grace 由来。ライブ時刻に依存しないよう grace/2 超を下限として固定する。
-			assert.Greater(t, remaining.Load(), int64(testGrace/2))
 		})
 
-		t.Run("親ctxがキャンセル済みでも停止用ctxは期限切れでない", func(t *testing.T) {
+		t.Run("期限までに結果が届かなければerrResultTimeoutを返す", func(t *testing.T) {
 			t.Parallel()
 
-			// gracefulStop は stop を同期呼び出しするため平易な変数で記録できる。
-			var (
-				called      bool
-				hasDeadline bool
-				ctxErr      error
-			)
-			stop := func(ctx context.Context) error {
-				called = true
-				_, hasDeadline = ctx.Deadline()
-				ctxErr = ctx.Err()
-				return nil
-			}
+			ctx, cancel := context.WithDeadline(context.Background(), time.Unix(0, 0))
+			defer cancel()
 
-			ctx, cancel := context.WithCancel(context.Background())
-			cancel() // SIGTERM 相当に親をキャンセル済みにする
-
-			gracefulStop(ctx, testGrace, stop)
-
-			require.True(t, called, "停止処理が呼ばれること")
-			require.True(t, hasDeadline, "停止用 context に deadline があること")
-			// context.WithoutCancel により親のキャンセルは引き継がれず、grace 由来の猶予が確保される。
-			require.NoError(t, ctxErr, "停止用 context が期限切れでないこと")
+			require.ErrorIs(t, awaitResult(ctx, make(chan error)), errResultTimeout)
 		})
 	})
 }
