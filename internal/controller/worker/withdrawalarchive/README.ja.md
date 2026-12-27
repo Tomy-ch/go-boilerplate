@@ -5,8 +5,8 @@ outbox 経路の**消費側**を一通り動かして見せる実例です。ユ
 問い合わせの stream を購読する権利を失効させ、退会証跡をオブジェクトストレージへ書き出します。この 2 つは
 `withdrawal.Usecase.CompleteWithdrawal` の 1 回の呼び出しで行います。
 
-削除可能なサンプル一式の一部です。`make setup-remove-sample-api` はこのパッケージと、ここへ到達する
-2 行の登録を削除し、`provideWorkers()` を再び空へ戻します。
+削除可能なサンプル一式の一部です。`make setup-remove-sample-api` はこのパッケージと、
+この worker のためだけの結線を削除し、`provideWorkers()` を再び空へ戻します。
 
 ## なぜ配送のたびに失効させるのか
 
@@ -36,8 +36,8 @@ purge の対象になるような個人情報を含みません。
 
 at-least-once 配信である以上、この Handler は 1 回の退会に対して 2 回走ることがあります。再実行を
 検出するのではなく、**操作自体を冪等に**しています。キーはユーザー ID だけから決まり、本文は payload を
-加工しないため、2 回目の実行は同一のバイト列で上書きします。失効も同じく冪等で、繰り返しても失効の記録が
-延びるだけです。
+加工しないため、2 回目の実行は同一のバイト列で上書きします。失効も繰り返せます。失効の記録が
+延びることがあり、接続を閉じる通知をもう一度送ります。
 
 だからここでは冪等性ストアを参照しません。HTTP の idempotency サブシステムは HTTP レスポンスの
 再生のために作られており、そのレコードは method / path / レスポンスステータスを持ちます。ここで
@@ -114,7 +114,9 @@ curl -X DELETE "http://localhost:${API_HOST_PORT:-8080}/v1/users/<userId>" \
 
 > キューは全 checkout で共有され、worktree 単位では分離できません
 > （[`docs/maintenance/db-worktree-pool.ja.md`](../../../../docs/maintenance/db-worktree-pool.ja.md) を参照）。
-> 2 つの worktree で同時にこの worker を動かすと、どちらがメッセージを取るかは決まりません。
+> 2 つの worktree で同時にこの worker を動かすと、どちらがメッセージを取るかは決まりません。取った側は
+> 自分の DB でユーザーを引くため、退会した側の worktree では失効のやり直しが行われません。確かめている
+> worktree だけで worker を動かしてください。
 
 ## 構成
 

@@ -88,11 +88,11 @@ provider = mock
 
 IdP 固有の方言（Cognito `token_use`、Azure AD `scp`、opaque token、EC 鍵）は対象外で、拡張ポイントとして文書化されています。詳細は `jwt/README.md` を参照してください。
 
-## IdentityResolver / IdentityRegistrar 実装
+## IdentityResolver / IdentityRegistrar / SubjectFinder 実装
 
-`Authenticator` に加えて、このディレクトリは 2 つのアイデンティティ Boundary の実装も格納します。`IdentityResolver` は認証済みの外部アイデンティティ（issuer + subject）から内部ユーザーへの対応を読み、`IdentityRegistrar` はその対応を作ります。後者は、登録の usecase が自分のトランザクションの中で呼びます。
+`Authenticator` に加えて、このディレクトリは 3 つのアイデンティティ Boundary の実装も格納します。`IdentityResolver` は認証済みの外部アイデンティティ（issuer + subject）から内部ユーザーへの対応を読み、`IdentityRegistrar` はその対応を作ります。`IdentityRegistrar` は、登録の usecase が自分のトランザクションの中で呼びます。`SubjectFinder` は同じ対応を逆向きに、内部ユーザーから結び付いた subject へ引きます。
 
-- `identity` — substrate 既定（`passthrough`）。内部 UserID を未解決のまま通す。ユーザーストアが無い場合に配線される。実装するのは resolver だけで、ユーザーストアが無ければ登録する先も無い。
+- `identity` — substrate 既定（`passthrough`）。内部 UserID を未解決のまま通す。ユーザーストアが無い場合に配線される。実装するのは resolver だけで、ユーザーストアが無ければ登録する先も引く先も無い。
 - `useridentity` — `user_identities` テーブルを読み（`resolver.go`、逆引きの `SubjectFinder` は `subject_finder.go`）、書く（`registrar.go`）（サンプル。user サンプルと同梱削除され、削除後は DI が `identity` にフォールバックする）。 <!-- sample-api:line -->
 
 呼び出し側が違うので、配線する場所も違います。resolver を使うのは認証 middleware だけなので、サーバー専用の `core.AuthnModule` が提供します。registrar と subject finder は usecase が使うので、`InfrastructureModule` の下の `identityModule()` が提供し、その usecase を組み立てるすべてのアプリケーションから届きます。 <!-- sample-api:line -->

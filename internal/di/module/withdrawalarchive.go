@@ -67,7 +67,6 @@ func provideWithdrawalArchiveQueue(
 }
 
 // provideWithdrawalArchiveWorker は、退会証跡 worker を組み立てます。
-// broker adapter の生成をここに置くのは、controller 層が infrastructure を import できないためです。
 func provideWithdrawalArchiveWorker(
 	queue withdrawalArchiveQueue,
 	wd withdrawal.Usecase,

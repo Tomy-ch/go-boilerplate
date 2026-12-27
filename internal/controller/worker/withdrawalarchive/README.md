@@ -6,7 +6,7 @@ consumes it, revokes the user's access to the inquiry streams, and writes a with
 storage. Both steps are one call to `withdrawal.Usecase.CompleteWithdrawal`.
 
 It is part of the removable sample set — `make setup-remove-sample-api` deletes this package and the
-two registration lines that reach it, leaving `provideWorkers()` empty again.
+wiring that exists only for it, leaving `provideWorkers()` empty again.
 
 ## Why it revokes on every delivery
 
@@ -37,7 +37,7 @@ physically deletes the user, and carries no personal data that would need purgin
 At-least-once delivery means this handler will sometimes run twice for one withdrawal. Rather than
 detect the repeat, **the operation is made idempotent**: the key is derived from the user ID alone and
 the body is the payload unmodified, so a second run overwrites the object with identical bytes.
-Revocation is idempotent in the same way: repeating it only extends the revocation record.
+Revocation can be repeated too: it may extend the revocation record, and it sends the close notice again.
 
 That is why nothing here consults an idempotency store. The HTTP idempotency subsystem is built for
 replaying HTTP responses — its records carry method, path, and response status — and borrowing it
@@ -115,7 +115,9 @@ same bytes. To see the DLQ path, send a body that is not valid JSON with an `eve
 
 > The queue is shared across every checkout and cannot be isolated per worktree
 > (see [`docs/maintenance/db-worktree-pool.md`](../../../../docs/maintenance/db-worktree-pool.md)).
-> Running this worker in two worktrees at once means either one may take the message.
+> Running this worker in two worktrees at once means either one may take the message. The one that takes
+> it looks up the user in its own database, so the withdrawing worktree gets no second revocation. Run the
+> worker only in the worktree you are checking.
 
 ## Structure
 

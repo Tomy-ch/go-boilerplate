@@ -87,11 +87,11 @@ Here, the following are performed.
 
 IdP-specific dialects (Cognito `token_use`, Azure AD `scp`, opaque tokens, EC keys) are out of scope and documented as extension points. See `jwt/README.md` for details.
 
-## IdentityResolver / IdentityRegistrar Implementations
+## IdentityResolver / IdentityRegistrar / SubjectFinder Implementations
 
-Besides `Authenticator`, this directory also holds implementations of the two identity boundaries. `IdentityResolver` reads the mapping from an authenticated external identity (issuer + subject) to an internal user; `IdentityRegistrar` creates that mapping, and is what a registration usecase calls inside its own transaction.
+Besides `Authenticator`, this directory also holds implementations of the three identity boundaries. `IdentityResolver` reads the mapping from an authenticated external identity (issuer + subject) to an internal user; `IdentityRegistrar` creates that mapping, and is what a registration usecase calls inside its own transaction; `SubjectFinder` reads it in reverse, from an internal user to the linked subjects.
 
-- `identity` — the substrate default (`passthrough`) that leaves the internal UserID unresolved; wired when no user store is present. It implements the resolver only: with no user store there is nothing to register into.
+- `identity` — the substrate default (`passthrough`) that leaves the internal UserID unresolved; wired when no user store is present. It implements the resolver only: with no user store there is nothing to register into or look up.
 - `useridentity` — reads (`resolver.go`, and `subject_finder.go` for the reverse lookup `SubjectFinder`) and writes (`registrar.go`) the `user_identities` table (sample; removed together with the user sample, after which DI falls back to `identity`). <!-- sample-api:line -->
 
 They are wired from different places because their callers differ. The resolver is used only by the auth middleware, so it is provided by the server-only `core.AuthnModule`; the registrar and the subject finder are used by usecases, so they are provided by `identityModule()` under `InfrastructureModule` and are therefore reachable from every application that builds those usecases. <!-- sample-api:line -->

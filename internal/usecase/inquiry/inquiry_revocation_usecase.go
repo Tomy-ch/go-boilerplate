@@ -19,7 +19,8 @@ import (
 type RevocationUsecase interface {
 	// RevokeStreamAccess は、利用者の会話 stream と運営 feed について、発行済みの ticket を無効にし、
 	// 開いている接続を閉じるよう伝えます。権利や接続を持たない利用者でもエラーになりません。
-	// 途中で失敗しても残りを試し、失敗をまとめて返します。同じ利用者で何度呼んでもかまいません。
+	// subject を引けなければ何も失効させずに返します。それ以降の失敗では残りを試し、失敗をまとめて返します。
+	// 同じ利用者で何度呼んでもかまいません。
 	RevokeStreamAccess(ctx context.Context, userID uuid.UUID) error
 }
 
