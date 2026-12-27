@@ -375,4 +375,33 @@ func TestObservabilityModule_SignalSwitches(t *testing.T) {
 			}, observeSignals(t, signalSwitches{traces: "otlp", metrics: "otlp", logs: "otlp"}))
 		})
 	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Run("有効な信号の送信先が空なら、どの信号でも変数名を示すエラーで構築を止める", func(t *testing.T) {
+			testkit.PreserveGlobalProviders(t)
+
+			withoutEndpoint := func(traces, metrics, logs string) error {
+				cfg := config.MockConfigForTest(t, func(in *config.Loader) {
+					in.Observability.TracesExporter = traces
+					in.Observability.MetricsExporter = metrics
+					in.Observability.LogsExporter = logs
+					in.Endpoint.OTLP = ""
+				})
+
+				return fx.New(
+					lifecycle.Module(),
+					ObservabilityModule(),
+					fx.Supply(
+						config.NewObservabilityConfig(cfg), config.NewEndpointConfig(cfg), config.NewApplicationConfig(cfg),
+					),
+					fx.Provide(system.NewBuildInfo),
+					fx.NopLogger,
+				).Err()
+			}
+
+			require.ErrorContains(t, withoutEndpoint("otlp", "none", "none"), "ENDPOINT_OTLP")
+			require.ErrorContains(t, withoutEndpoint("none", "otlp", "none"), "ENDPOINT_OTLP")
+			require.ErrorContains(t, withoutEndpoint("none", "none", "otlp"), "ENDPOINT_OTLP")
+		})
+	})
 }

@@ -11,7 +11,7 @@ Observability is **not a layer** — it is a **cross-cutting substrate** that ev
 Two design invariants shape everything below:
 
 - **Vendor-neutral OTLP only.** The package wires the plumbing to speak OTLP to a Collector / Agent sidecar. Vendor specifics (Grafana / Datadog / New Relic) live in that Collector, never here.
-- **Config-driven, independently gated, fail-safe.** Each signal is turned on by its own `OBS_*_EXPORTER` value; when off, a no-op fallback runs (no exporter, no goroutine). A failure in observability must never affect business processing.
+- **Config-driven, independently gated, fail-safe.** Each signal is turned on by its own `OBS_*_EXPORTER` value; when off, a no-op fallback runs (no exporter, no goroutine). A failure in observability must never affect business processing; a signal that is enabled with settings that cannot export is a configuration error instead, and stops startup.
 
 Responsibility split (who owns what):
 
@@ -61,17 +61,19 @@ All three signals share `ENDPOINT_OTLP` and `OBS_OTLP_PROTOCOL`. The transport i
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Protocol: new<Signal>Exporter(obsCfg)
+    [*] --> Settings: new<Signal>Exporter(obsCfg, epCfg)
+    Settings --> Invalid: exporter not otlp / unknown protocol / endpoint not usable
+    Settings --> Protocol: valid
     Protocol --> GRPC: OBS_OTLP_PROTOCOL = grpc
     Protocol --> HTTP: http/protobuf (default) or ""
-    Protocol --> Invalid: anything else → errInvalidOTLPProtocol
-    GRPC --> [*]: otlp<signal>grpc.New(endpoint?)
-    HTTP --> [*]: otlp<signal>http.New(ensureOTLPPath(endpoint, /v1/<signal>))
+    Invalid --> [*]: startup error
+    GRPC --> [*]: otlp<signal>grpc.New(endpoint)
+    HTTP --> [*]: otlp<signal>http.New(endpoint + /v1/<signal>)
 
     note right of HTTP
-      ensureOTLPPath appends the per-signal path
-      (/v1/traces, /v1/metrics, /v1/logs) when the URL has none,
-      so a root/empty endpoint does not 404.
+      The endpoint is a base URL. The per-signal path
+      (/v1/traces, /v1/metrics, /v1/logs) is appended to
+      whatever path it carries.
     end note
 ```
 

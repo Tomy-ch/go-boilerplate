@@ -46,20 +46,14 @@ func NewLogCore(
 func newLogExporter(
 	ctx context.Context, obsCfg *config.ObservabilityConfig, epCfg *config.EndpointConfig,
 ) (sdklog.Exporter, error) {
-	switch obsCfg.OTLPProtocol() {
-	case protocolGRPC:
-		var opts []otlploggrpc.Option
-		if ep := epCfg.OTLP(); ep != "" {
-			opts = append(opts, otlploggrpc.WithEndpointURL(ep))
-		}
-		return otlploggrpc.New(ctx, opts...)
-	case protocolHTTP, "":
-		var opts []otlploghttp.Option
-		if ep := epCfg.OTLP(); ep != "" {
-			opts = append(opts, otlploghttp.WithEndpointURL(ensureOTLPPath(ep, otlpLogsPath)))
-		}
-		return otlploghttp.New(ctx, opts...)
-	default:
-		return nil, errInvalidOTLPProtocol
+	endpoint, err := logsSignal.endpoint(obsCfg, epCfg)
+	if err != nil {
+		return nil, err
 	}
+
+	if obsCfg.OTLPProtocol() == protocolGRPC {
+		return otlploggrpc.New(ctx, otlploggrpc.WithEndpointURL(endpoint))
+	}
+
+	return otlploghttp.New(ctx, otlploghttp.WithEndpointURL(endpoint))
 }

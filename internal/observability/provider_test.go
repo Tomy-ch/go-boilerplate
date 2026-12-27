@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"go-boilerplate/internal/config"
+	"go-boilerplate/internal/observability/testkit"
 	"go-boilerplate/internal/system"
 
 	"github.com/stretchr/testify/assert"
@@ -207,6 +208,23 @@ func Test_newSpanExporter(t *testing.T) {
 			require.NotNil(t, exp)
 			require.NoError(t, exp.Shutdown(context.Background()))
 		})
+
+		t.Run("途中のパスを残して信号のパスへ送る", func(t *testing.T) {
+			t.Parallel()
+
+			receiver := testkit.NewOTLPReceiver(t)
+			epCfg := newTestEndpointCfg(t, func(in *config.Loader) { in.Endpoint.OTLP = receiver.URL() + "/otlp" })
+
+			exp, err := newSpanExporter(context.Background(), newTestObsCfg(t), epCfg)
+			require.NoError(t, err)
+
+			tp := sdktrace.NewTracerProvider(sdktrace.WithSyncer(exp))
+			_, span := tp.Tracer("test").Start(context.Background(), "op")
+			span.End()
+			require.NoError(t, tp.Shutdown(context.Background()))
+
+			assert.Equal(t, []string{"/otlp/v1/traces"}, receiver.Paths())
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -220,6 +238,18 @@ func Test_newSpanExporter(t *testing.T) {
 			exp, err := newSpanExporter(context.Background(), obsCfg, newTestEndpointCfg(t))
 
 			require.ErrorIs(t, err, errInvalidOTLPProtocol)
+			assert.Nil(t, exp)
+		})
+
+		t.Run("exporterがotlp以外の語なら信号の変数名を示すエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			obsCfg := newTestObsCfg(t, func(in *config.Loader) { in.Observability.TracesExporter = "console" })
+
+			exp, err := newSpanExporter(context.Background(), obsCfg, newTestEndpointCfg(t))
+
+			require.ErrorIs(t, err, errInvalidExporter)
+			require.ErrorContains(t, err, "OBS_TRACES_EXPORTER")
 			assert.Nil(t, exp)
 		})
 	})
@@ -254,6 +284,24 @@ func Test_newMetricExporter(t *testing.T) {
 			require.NotNil(t, exp)
 			require.NoError(t, exp.Shutdown(context.Background()))
 		})
+
+		t.Run("途中のパスを残して信号のパスへ送る", func(t *testing.T) {
+			t.Parallel()
+
+			receiver := testkit.NewOTLPReceiver(t)
+			epCfg := newTestEndpointCfg(t, func(in *config.Loader) { in.Endpoint.OTLP = receiver.URL() + "/otlp" })
+
+			exp, err := newMetricExporter(context.Background(), newTestObsCfg(t), epCfg)
+			require.NoError(t, err)
+
+			mp := sdkmetric.NewMeterProvider(sdkmetric.WithReader(sdkmetric.NewPeriodicReader(exp)))
+			counter, err := mp.Meter("test").Int64Counter("count")
+			require.NoError(t, err)
+			counter.Add(context.Background(), 1)
+			require.NoError(t, mp.Shutdown(context.Background()))
+
+			assert.Equal(t, []string{"/otlp/v1/metrics"}, receiver.Paths())
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -267,6 +315,18 @@ func Test_newMetricExporter(t *testing.T) {
 			exp, err := newMetricExporter(context.Background(), obsCfg, newTestEndpointCfg(t))
 
 			require.ErrorIs(t, err, errInvalidOTLPProtocol)
+			assert.Nil(t, exp)
+		})
+
+		t.Run("exporterがotlp以外の語なら信号の変数名を示すエラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			obsCfg := newTestObsCfg(t, func(in *config.Loader) { in.Observability.MetricsExporter = "console" })
+
+			exp, err := newMetricExporter(context.Background(), obsCfg, newTestEndpointCfg(t))
+
+			require.ErrorIs(t, err, errInvalidExporter)
+			require.ErrorContains(t, err, "OBS_METRICS_EXPORTER")
 			assert.Nil(t, exp)
 		})
 	})

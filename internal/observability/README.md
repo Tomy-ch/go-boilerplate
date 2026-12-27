@@ -22,10 +22,10 @@ export destination are modeled in the typed `config.ObservabilityConfig`, popula
 
 | Env | Purpose |
 | --- | --- |
-| `OBS_TRACES_EXPORTER` | Enable trace export (`otlp` to enable; empty / `none` to disable) |
+| `OBS_TRACES_EXPORTER` | Enable trace export (`otlp` to enable; empty / `none` to disable; anything else is a startup error) |
 | `OBS_METRICS_EXPORTER` | Enable metric export (same convention) |
 | `OBS_LOGS_EXPORTER` | Enable log export via the otelzap bridge (same convention) |
-| `ENDPOINT_OTLP` | OTLP endpoint URL (Collector / Agent sidecar); used only when a signal is enabled |
+| `ENDPOINT_OTLP` | Base URL of the Collector / Agent sidecar (`http(s)://host[:port][/path]`); required when a signal is enabled, ignored otherwise |
 | `OBS_OTLP_PROTOCOL` | `http/protobuf` (default) or `grpc` |
 
 Each signal is gated **independently**: `TracesEnabled()` / `MetricsEnabled()` /
@@ -36,10 +36,19 @@ periodic reader / runtime-metrics collector) runs — so local development needs
 configuration and no DI swapping.
 
 > **Important:** the export transport is **OTLP only** (there is no console exporter). The
-> single `ENDPOINT_OTLP` is reused for all three signals; for HTTP the per-signal path
-> (`/v1/traces` / `/v1/metrics` / `/v1/logs`) is appended automatically when the URL has no
-> path. Setting the endpoint **alone does not enable export** — staging / prod must also set
+> single `ENDPOINT_OTLP` is reused for all three signals; for HTTP it is the
+> base URL, and the per-signal path (`/v1/traces` / `/v1/metrics` / `/v1/logs`) is appended to
+> whatever path it carries. Setting the endpoint **alone does not enable export** — staging / prod must also set
 > the matching `OBS_*_EXPORTER=otlp`.
+
+An enabled signal whose settings cannot export stops startup: an exporter value other than
+`otlp`, an unknown protocol, an endpoint that is empty or not an `http(s)://` URL (for `grpc` too,
+so `host:4317` and `unix://` are rejected), or an HTTP endpoint that already ends in a per-signal
+path. Without this the SDK would fall back to `OTEL_EXPORTER_OTLP_*` or `localhost` and send
+telemetry somewhere nobody configured. The check runs where the providers are built, so it covers
+every process that includes them and leaves `migrate` alone. The error names the variable and the
+accepted values, never the configured value, because the URL can carry credentials. A Collector
+that is merely unreachable does not stop startup.
 
 Vendor specifics (Grafana / Datadog / New Relic) live in that Collector, not here.
 

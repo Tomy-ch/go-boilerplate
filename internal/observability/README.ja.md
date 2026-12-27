@@ -22,10 +22,10 @@
 
 | Env | 用途 |
 | --- | --- |
-| `OBS_TRACES_EXPORTER` | trace 送出の有効化（`otlp` で有効／空・`none` で無効） |
+| `OBS_TRACES_EXPORTER` | trace 送出の有効化（`otlp` で有効／空・`none` で無効／ほかの値は起動エラー） |
 | `OBS_METRICS_EXPORTER` | metric 送出の有効化（同上） |
 | `OBS_LOGS_EXPORTER` | otelzap 経由の log 送出の有効化（同上） |
-| `ENDPOINT_OTLP` | OTLP エンドポイント URL（Collector / Agent サイドカー）。シグナル有効時のみ使用 |
+| `ENDPOINT_OTLP` | Collector / Agent サイドカーの土台の URL（`http(s)://host[:port][/path]`）。シグナルが有効なら必須で、無効なら使わない |
 | `OBS_OTLP_PROTOCOL` | `http/protobuf`（既定）または `grpc` |
 
 各シグナルは **独立にゲート**されます。`TracesEnabled()` / `MetricsEnabled()` /
@@ -35,10 +35,18 @@
 そのためローカル開発では設定も DI 差し替えも不要です。
 
 > **重要:** 送出トランスポートは **OTLP のみ**です（console exporter はありません）。単一の
-> `ENDPOINT_OTLP` を 3 シグナルで共用し、HTTP ではシグナル別パス（`/v1/traces` /
-> `/v1/metrics` / `/v1/logs`）を URL に path が無いとき自動補完します。エンドポイント
+> `ENDPOINT_OTLP` を 3 シグナルで共用し、HTTP ではこれを土台の URL とし、付いているパスの
+> 後ろへシグナル別パス（`/v1/traces` / `/v1/metrics` / `/v1/logs`）を足します。エンドポイント
 > **だけでは送出は有効になりません** — staging / prod では対応する `OBS_*_EXPORTER=otlp`
 > の設定も必須です。
+
+有効なシグナルの設定で送出できないときは、起動を止めます。`otlp` 以外の exporter 値、未知の
+プロトコル、空または `http(s)://` の URL でないエンドポイント（`grpc` でも同じで、`host:4317` と
+`unix://` は受け付けません）、シグナル別パスまで書いた HTTP のエンドポイントが当たります。止めないと、
+SDK が `OTEL_EXPORTER_OTLP_*` や `localhost` を使い、誰も設定していない宛先へ送ってしまうためです。
+検査は Provider を作る所で行うので、Provider を含むプロセスすべてに効き、`migrate` には影響しません。
+URL は資格情報を含み得るため、エラーには変数名と認める値だけを出し、設定された値は出しません。Collector に
+届かないだけのときは、起動を止めません。
 
 ベンダー固有（Grafana / Datadog / New Relic）はその Collector 側に置き、ここには持ち込みません。
 

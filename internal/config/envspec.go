@@ -27,7 +27,7 @@ type Loader struct {
 // この軸を分けている理由は env/README.md の "Endpoint" 節にある。
 // 全項目 required だが空文字を許容する。空の意味は接続先ごとに異なるため各フィールドに記す。
 type Endpoint struct {
-	// OTLP は OpenTelemetry Collector の送出先です。空なら送出しません。
+	// OTLP は OpenTelemetry Collector の送出先の土台になる URL です。exporter がすべて無効なら空でかまいません。
 	OTLP string `env:"OTLP,required"`
 	// JWKS は公開鍵の取得先です。空なら OIDC discovery で issuer から解決します。
 	JWKS string `env:"JWKS,required"`

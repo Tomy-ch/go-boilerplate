@@ -11,7 +11,7 @@ observability は **レイヤーではなく**、各層が OpenTelemetry の 3 �
 以下すべてを規定する 2 つの不変条件：
 
 - **ベンダー非依存な OTLP のみ。** 本パッケージは Collector / Agent サイドカーへ OTLP を話す土台を配線するだけです。ベンダー固有（Grafana / Datadog / New Relic）はその Collector 側にあり、ここには持ち込みません。
-- **config 駆動・独立ゲート・フェールセーフ。** 各シグナルは自分の `OBS_*_EXPORTER` 値で有効化され、無効時は no-op フォールバック（exporter 無し・goroutine 無し）になります。observability の失敗が業務処理に影響してはなりません。
+- **config 駆動・独立ゲート・フェールセーフ。** 各シグナルは自分の `OBS_*_EXPORTER` 値で有効化され、無効時は no-op フォールバック（exporter 無し・goroutine 無し）になります。observability の失敗が業務処理に影響してはなりません。ただし、有効にしたシグナルの設定で送出できないのは設定の誤りなので、起動を止めます。
 
 責務分担（誰が何を持つか）：
 
@@ -61,17 +61,18 @@ stateDiagram-v2
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Protocol: new<Signal>Exporter(obsCfg)
+    [*] --> Settings: new<Signal>Exporter(obsCfg, epCfg)
+    Settings --> Invalid: exporter が otlp でない / 未知のプロトコル / 使えない endpoint
+    Settings --> Protocol: 正しい
     Protocol --> GRPC: OBS_OTLP_PROTOCOL = grpc
     Protocol --> HTTP: http/protobuf (default) or ""
-    Protocol --> Invalid: それ以外 → errInvalidOTLPProtocol
-    GRPC --> [*]: otlp<signal>grpc.New(endpoint?)
-    HTTP --> [*]: otlp<signal>http.New(ensureOTLPPath(endpoint, /v1/<signal>))
+    Invalid --> [*]: 起動エラー
+    GRPC --> [*]: otlp<signal>grpc.New(endpoint)
+    HTTP --> [*]: otlp<signal>http.New(endpoint + /v1/<signal>)
 
     note right of HTTP
-      ensureOTLPPath は URL に path が無いとき
-      シグナル別パス (/v1/traces, /v1/metrics, /v1/logs) を補い、
-      root/空 endpoint での 404 を防ぐ。
+      endpoint は土台の URL。付いているパスの後ろへ
+      シグナル別パス (/v1/traces, /v1/metrics, /v1/logs) を足す。
     end note
 ```
 

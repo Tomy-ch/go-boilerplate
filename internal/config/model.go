@@ -300,6 +300,15 @@ func (o *ObservabilityConfig) Enabled() bool {
 	return o.TracesEnabled() || o.MetricsEnabled() || o.LogsEnabled()
 }
 
+// TracesExporter は、trace exporter の設定値をそのまま返します。
+func (o *ObservabilityConfig) TracesExporter() string { return o.tracesExporter }
+
+// MetricsExporter は、metric exporter の設定値をそのまま返します。
+func (o *ObservabilityConfig) MetricsExporter() string { return o.metricsExporter }
+
+// LogsExporter は、log exporter の設定値をそのまま返します。
+func (o *ObservabilityConfig) LogsExporter() string { return o.logsExporter }
+
 // TracesEnabled は、trace exporter が有効値かどうかを返します。
 func (o *ObservabilityConfig) TracesEnabled() bool { return isActiveExporter(o.tracesExporter) }
 
@@ -628,7 +637,7 @@ func (r *RealtimeConfig) ReplayConcurrency() int { return r.replayConcurrency }
 // NewEndpointConfig は、接続先の設定を返します。
 func NewEndpointConfig(cfg *Config) *EndpointConfig { return &cfg.endpoint }
 
-// OTLP は、OTLP exporter の送出先を返します。空なら送出しません。
+// OTLP は、OTLP exporter の送出先の土台になる URL を返します。exporter がすべて無効なら空でかまいません。
 func (e *EndpointConfig) OTLP() string { return e.otlp }
 
 // JWKS は、公開鍵の取得先を返します。空なら OIDC discovery で issuer から解決します。
