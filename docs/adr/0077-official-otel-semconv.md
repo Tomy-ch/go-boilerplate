@@ -73,9 +73,9 @@ requires backend-specific remapping.
 
 - Complements: [ADR-0076](0076-vendor-neutral-otlp-export.md) (vendor-neutral export).
 - Parent gating: [ADR-0075](0075-config-driven-observability-gating.md).
-- Implementation evidence: `internal/observability/provider.go` line 23 (semconv import),
-  lines 58–60 (`semconv.ServiceName` / `semconv.DeploymentEnvironmentName` /
-  `semconv.ServiceVersion` in `NewResource`); `internal/observability/README.md` lines
-  46–51 ("no OTLP-specific keys leak into the typed config").
+- Implementation evidence: `internal/observability/provider/provider.go` (the semconv import,
+  and `semconv.ServiceName` / `semconv.DeploymentEnvironmentName` /
+  `semconv.ServiceVersion` in `NewResource`); `internal/observability/README.md`
+  ("no OTLP-specific keys leak into the typed config").
 - Setup reviewer action: when customizing the project scaffold, confirm that no new
   `ObservabilityConfig` field carries a vendor-specific OTLP key name.

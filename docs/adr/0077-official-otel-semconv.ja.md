@@ -72,9 +72,9 @@ OpenTelemetry はバージョン管理されたセマンティック規約パッ
 
 - 補完する決定: [ADR-0076](0076-vendor-neutral-otlp-export.ja.md)（ベンダー中立エクスポート）。
 - 親ゲーティング: [ADR-0075](0075-config-driven-observability-gating.ja.md)。
-- 実装根拠: `internal/observability/provider.go` 23 行目（semconv インポート）、
-  58–60 行目（`NewResource` 内の `semconv.ServiceName` / `semconv.DeploymentEnvironmentName` /
-  `semconv.ServiceVersion`）; `internal/observability/README.md` 46–51 行目
+- 実装根拠: `internal/observability/provider/provider.go`（semconv インポートと、
+  `NewResource` 内の `semconv.ServiceName` / `semconv.DeploymentEnvironmentName` /
+  `semconv.ServiceVersion`）; `internal/observability/README.md`
   （「OTLP 固有のキーを型付き設定に漏らさない」）。
 - セットアップレビュアーの対応: プロジェクトスキャフォールドのカスタマイズ時に、
   `ObservabilityConfig` の新規フィールドがベンダー固有の OTLP キー名を持たないことを確認する。
