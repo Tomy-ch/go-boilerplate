@@ -383,8 +383,9 @@ flowchart TB
 ### module/job.go の役割
 
 ```go
-func JobModule() fx.Option {
+func JobModule(grace hook.StopGrace) fx.Option {
     return fx.Module("job",
+        fx.Supply(fx.Annotate(grace, fx.As(new(hook.StopGrace)))),
         provideJobs(
             // ここにジョブのコンストラクタを追加します。
             idempotencygc.New,

@@ -1,6 +1,6 @@
 # stopgrace
 
-One stop grace per process, shared by the rest of startup, the rollback after a failed start, and the shutdown. `serve` and `worker` use it; it is not a command.
+One stop grace per process, shared by the rest of startup, the rollback after a failed start, and the shutdown. `serve`, `worker`, `outbox-relay` (including `replay`) and `job` use it; it is not a command.
 
 ## Role
 
