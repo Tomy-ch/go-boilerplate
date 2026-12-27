@@ -98,7 +98,7 @@ values before it builds the container.
 - Source: `internal/config/README.md` (Design Principles section),
   `internal/config/setup.go` (`SetUpConfig()`), `internal/config/loader.go` (`Load()`),
   `internal/config/config.go` (`New()` and `validateConfig()`),
-  `internal/di/module/config.go` (`ConfigModule()`).
+  `internal/di/module/config.go` (`ConfigModule(cfg)`).
 - Subsystem struct layout: [ADR-0043](0043-subsystem-typed-config-loaders.md).
 - Default-vs-required governance: [ADR-0044](0044-config-default-vs-required-governance.md).
 - Embedded env file mechanism: [ADR-0046](0046-embedded-self-contained-binary.md).

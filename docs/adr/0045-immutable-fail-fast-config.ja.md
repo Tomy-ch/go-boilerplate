@@ -64,7 +64,7 @@ config.New():  env.ParseAs[Loader]() → validateConfig() → validateLocalSignI
 
 ## 補足
 
-- 出典: `internal/config/README.md`（Design Principles セクション）、`internal/config/setup.go`（`SetUpConfig()`）、`internal/config/loader.go`（`Load()`）、`internal/config/config.go`（`New()` と `validateConfig()`）、`internal/di/module/config.go`（`ConfigModule()`）。
+- 出典: `internal/config/README.md`（Design Principles セクション）、`internal/config/setup.go`（`SetUpConfig()`）、`internal/config/loader.go`（`Load()`）、`internal/config/config.go`（`New()` と `validateConfig()`）、`internal/di/module/config.go`（`ConfigModule(cfg)`）。
 - サブシステム構造体のレイアウト: [ADR-0043](0043-subsystem-typed-config-loaders.ja.md)。
 - デフォルト対必須のガバナンス: [ADR-0044](0044-config-default-vs-required-governance.ja.md)。
 - 埋め込み env ファイルの仕組み: [ADR-0046](0046-embedded-self-contained-binary.ja.md)。
