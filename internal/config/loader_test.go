@@ -294,7 +294,8 @@ func compareGetters(t *testing.T, category string, env, sub reflect.Value) []str
 			field = renamed
 		}
 		want := env.FieldByName(field)
-		if !want.IsValid() || getter.Type().NumIn() != 0 || getter.Type().Out(0) != want.Type() {
+		if !want.IsValid() || getter.Type().NumIn() != 0 || getter.Type().NumOut() != 1 ||
+			getter.Type().Out(0) != want.Type() {
 			continue
 		}
 		read[field] = true
@@ -328,8 +329,10 @@ func fillDistinct(t *testing.T, v reflect.Value, seq *int, bit int) {
 	case v.CanUint():
 		v.SetUint(uint64(*seq))
 	case v.Kind() == reflect.Slice:
-		v.Set(reflect.MakeSlice(v.Type(), 1, 1))
-		fillDistinct(t, v.Index(0), seq, bit)
+		v.Set(reflect.MakeSlice(v.Type(), 2, 2))
+		for i := range v.Len() {
+			fillDistinct(t, v.Index(i), seq, bit)
+		}
 	case v.Kind() == reflect.Pointer:
 		v.Set(reflect.New(v.Type().Elem()))
 		fillDistinct(t, v.Elem(), seq, bit)
