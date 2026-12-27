@@ -41,6 +41,7 @@ var (
 	// 道具を呼ぶ make ターゲットと CI の段、その説明、道具の実行ファイルの無視を持つファイル。
 	declarationFiles = []string{
 		".github/workflows/sample-removal-check.yaml",
+		".github/workflows/ci-gate.yaml",
 		".makefiles/github/operation/setup-repository.mk",
 		".makefiles/setup/tools.mk",
 		".makefiles/README.md",
