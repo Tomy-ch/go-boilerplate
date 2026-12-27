@@ -74,7 +74,8 @@ hosts = [
   "npm.jsr.io",
   # aube が、悪意あるパッケージの一覧（OSV）を絞り込むフィルタを取る先（osv-bloom の GitHub Pages）。
   # 外す条件は、aube が別の宛先から取るようになること。aube の本体は別の組織へ移っており、この宛先も変わり得る。
-  # 変わると npm の道具の導入が約 20 秒止まるので、job の要約の止めた通信で気付ける
+  # 変わると npm の道具の導入が数十秒止まるので、job の要約の止めた通信で気付ける。
+  # 許可はホスト単位で、npm の道具を入れない job や、secret と write 権限を持つ job にも届く
   "endevco.github.io",
 ]
 
@@ -411,7 +412,7 @@ extra = [
 [job."sql-lint.yaml:sql-lint"]
 classes = ["mise"]
 extra = [
-  # mise が uv の配布物の GitHub の証明を確かめるときに読む、信頼の元。読めないと、その証明は確かめられずに進む。
+  # mise が uv の配布物の GitHub の証明を確かめるときに読む、信頼の元。読めないと、ほかの証明が通った場合にこの証明を確かめないまま進む。
   # 外す条件は、この job が uv を入れなくなること
   "tuf-repo.github.com",
   # uv が Python の本体を取る既定の配布元。引けないと、待った後で GitHub から取る。
