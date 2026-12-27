@@ -45,7 +45,7 @@ func Test_checkCheckouts(t *testing.T) {
 		t.Run("全ての checkout に宣言があれば通る", func(t *testing.T) {
 			t.Parallel()
 			root := newWorkflowRepo(t, map[string]string{"a.yaml": declared, "b.yml": declared})
-			assert.NoError(t, checkCheckouts(root))
+			require.NoError(t, checkCheckouts(root))
 		})
 	})
 
@@ -64,6 +64,12 @@ func Test_checkCheckouts(t *testing.T) {
 		t.Run("workflow を読めなければ弾く", func(t *testing.T) {
 			t.Parallel()
 			require.ErrorIs(t, checkCheckouts(t.TempDir()), workflow.ErrNoWorkflows)
+		})
+
+		t.Run("解釈できない workflow があれば弾く", func(t *testing.T) {
+			t.Parallel()
+			root := newWorkflowRepo(t, map[string]string{"a.yaml": declared, "b.yaml": "name: T\n"})
+			require.ErrorIs(t, checkCheckouts(root), workflow.ErrNoJobs)
 		})
 	})
 }
@@ -112,10 +118,45 @@ func Test_checkoutsWithoutEmail(t *testing.T) {
 			assert.Equal(t, []string{".github/workflows/a.yaml:11（ジョブ one）"}, checkoutsWithoutEmail(mustParseWorkflow(t, body)))
 		})
 
-		t.Run("大文字で書いた action の名前も checkout として見る", func(t *testing.T) {
+		t.Run("先頭でないジョブの、id と if を持つ checkout も見る", func(t *testing.T) {
 			t.Parallel()
-			body := checkoutHead + "      - uses: Actions/Checkout@x\n"
-			assert.Len(t, checkoutsWithoutEmail(mustParseWorkflow(t, body)), 1)
+			body := "name: T\n\njobs:\n  called:\n    uses: ./.github/workflows/b.yaml\n  one:\n    steps:\n      - run: echo\n" +
+				"  two:\n    steps:\n      - id: src\n        if: always()\n        uses: actions/checkout@x\n"
+			assert.Equal(t, []string{".github/workflows/a.yaml:13（ジョブ two）"}, checkoutsWithoutEmail(mustParseWorkflow(t, body)))
+		})
+	})
+}
+
+func Test_isCheckout(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("版の付いた checkout を認める", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, isCheckout("actions/checkout@x"))
+		})
+
+		t.Run("大文字と末尾の区切りの違いは同じ action とみなす", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, isCheckout("Actions/Checkout/@x"))
+		})
+
+		t.Run("名前が続く別の action は認めない", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, isCheckout("actions/checkout-other@x"))
+		})
+
+		t.Run("下の階層の action は認めない", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, isCheckout("actions/checkout/sub@x"))
+		})
+
+		t.Run("ローカルの action と空の値は認めない", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, isCheckout("./actions/checkout"))
+			assert.False(t, isCheckout(""))
 		})
 	})
 }

@@ -2,7 +2,7 @@ package main
 
 import (
 	"fmt"
-	"regexp"
+	"path"
 	"strings"
 
 	"go-boilerplate/pkg/xerrors"
@@ -10,16 +10,13 @@ import (
 )
 
 const (
+	checkoutAction    = "actions/checkout"
 	committerEmailEnv = "GIT_COMMITTER_EMAIL"
 	committerEmail    = "ci@example.invalid"
 )
 
-var (
-	checkoutRe = regexp.MustCompile(`(?i)^actions/checkout@`)
-
-	errCheckoutEmail = xerrors.New("actions/checkout のステップの env に " + committerEmailEnv + ": " + committerEmail +
-		" がありません（無いと git が実行機の名前を引き、通信の制限で待つことがあります）")
-)
+var errCheckoutEmail = xerrors.New("actions/checkout のステップの env に " + committerEmailEnv + ": " + committerEmail +
+	" がありません（無いと git が実行機の名前を引き、通信の制限で待つことがあります）")
 
 func checkCheckouts(root string) error {
 	files, err := workflow.Load(root)
@@ -43,7 +40,7 @@ func checkoutsWithoutEmail(file workflow.File) []string {
 	for _, job := range file.Jobs {
 		for _, step := range job.Steps {
 			uses := step.Field("uses")
-			if !checkoutRe.MatchString(uses.Text()) || step.Field("env").Field(committerEmailEnv).Text() == committerEmail {
+			if !isCheckout(uses.Text()) || step.Field("env").Field(committerEmailEnv).Text() == committerEmail {
 				continue
 			}
 			missing = append(missing, fmt.Sprintf("%s:%d（ジョブ %s）", file.Path, uses.Line, job.ID))
@@ -51,4 +48,10 @@ func checkoutsWithoutEmail(file workflow.File) []string {
 	}
 
 	return missing
+}
+
+func isCheckout(uses string) bool {
+	action, _, pinned := strings.Cut(uses, "@")
+
+	return pinned && strings.EqualFold(path.Clean(action), checkoutAction)
 }

@@ -147,7 +147,9 @@ jobs:
             exit 1
           fi
           git log --oneline "${before}..HEAD"
-          if [ "$(git log --format=%ce "${before}..HEAD" | sort -u)" != "$(git config user.email)" ]; then
+          WANT=$(git config user.email)
+          GOT=$(git log --format=%ce "${before}..HEAD" | sort -u)
+          if [ "${GOT}" != "${WANT}" ]; then
             echo "::error::a commit does not carry the committer email this job configured"
             exit 1
           fi
