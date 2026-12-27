@@ -109,6 +109,8 @@ var conflicts = func(ctx context.Context, db *gorm.DB, row *model.Outbox, name s
 var sameColumns = func(ctx context.Context, db *gorm.DB) {
 	q, r := query.Use(db), query.Use(db)
 	p, again := q.Product.As("p"), r.Product.As("p")
+	named := q.Product.As("products")
+	_, _ = named.WithContext(ctx).Where(named.ID.EqCol(q.Product.ID)).Find()          // want tautology
 	_, _ = q.Product.WithContext(ctx).Where(q.Product.ID.EqCol(r.Product.ID)).Find()  // want tautology
 	_, _ = p.WithContext(ctx).Where(p.ID.EqCol(again.ID)).Find()                      // want tautology
 	_, _ = p.WithContext(ctx).Where(p.ID.EqCol(p.ID)).Find()                          // want tautology
@@ -127,7 +129,10 @@ var otherTables = func(ctx context.Context, db *gorm.DB, row *model.Outbox, name
 	_, _ = named.WithContext(ctx).Find()                                        // want position
 	_ = q.Outbox.WithContext(ctx).Clauses(clause.OnConflict{
 		OnConstraint: "k",
-		DoUpdates:    clause.Assignments(map[string]any{"status": "x"}), // want value-type
+		DoUpdates: clause.Assignments(map[string]any{
+			"status":   "x",          // want value-type
+			"attempts": int32(1) + 1, // want value-type
+		}),
 	}).Create(row)
 	_ = q.Outbox.WithContext(ctx).Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "id"}},

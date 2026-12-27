@@ -59,18 +59,6 @@ func Test_isClause(t *testing.T) {
 	})
 }
 
-func Test_checker_badClause(t *testing.T) {
-	t.Parallel()
-
-	check := func(_ *testing.T, c *checker, e ast.Expr) { c.badClause(e) }
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("句の違反を残す", ruled(check, `clause.Set{}`, "clause"))
-	})
-}
-
 func Test_checker_clause(t *testing.T) {
 	t.Parallel()
 
@@ -315,29 +303,17 @@ func Test_checker_update(t *testing.T) {
 	})
 }
 
-func Test_checker_isUntyped(t *testing.T) {
+func Test_checker_isBare(t *testing.T) {
 	t.Parallel()
-
-	check := func(_ *testing.T, c *checker, e ast.Expr) {
-		if c.isUntyped(e) {
-			c.report(e.Pos(), "untyped", "")
-		}
-	}
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("変数", ruled(check, `name`, ""))
-		t.Run("型へ変換した定数", ruled(check, `int32(1)`, ""))
-		t.Run("型の付いた定数", ruled(check, `time.Second`, ""))
-	})
-
-	t.Run("異常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("数", ruled(check, `1`, "untyped"))
-		t.Run("定数の式", ruled(check, `"a" + "b"`, "untyped"))
-		t.Run("型の無い定数の名前", ruled(check, `math.MaxInt8`, "untyped"))
+		t.Run("型への変換の形で書いていない定数だけを真にする", func(t *testing.T) {
+			t.Parallel()
+			c, es := newChecker(t, "name", "int32(1)", "1", `"a" + "b"`, "math.MaxInt8", "time.Second", "int32(1) < int32(2)")
+			assert.Equal(t, []bool{false, false, true, true, true, true, true}, verdicts(es, c.isBare))
+		})
 	})
 }
 

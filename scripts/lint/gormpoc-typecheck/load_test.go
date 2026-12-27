@@ -11,22 +11,27 @@ import (
 )
 
 // importedBy は、path からの import を断るかを確かめる試験を返します。
-func importedBy(path string) func(*testing.T) {
+func importedBy(path string, from listed) func(*testing.T) {
 	return func(t *testing.T) {
 		t.Parallel()
-		err := checkImports(map[string]listed{"a": {}, path: {Imports: []string{"q"}}}, "a", "q")
+		err := checkImports(map[string]listed{"a": {}, path: from}, "a", "q")
 		require.ErrorIs(t, err, errImported)
 		require.ErrorContains(t, err, path)
 	}
 }
 
-// missing は、一覧に path が無ければ、target を読まないことを確かめる試験を返します。
-func missing(target, path string) func(*testing.T) {
+// missing は、一覧の path のファイルが files 個だけか、0 で path そのものが無ければ、target を読まないことを確かめる試験を返します。
+func missing(target, path string, files int) func(*testing.T) {
 	return func(t *testing.T) {
 		t.Parallel()
 		pkgs := maps.Clone(fixtureList(t))
-		require.Contains(t, pkgs, path)
-		delete(pkgs, path)
+		short := pkgs[path]
+		require.Greater(t, len(short.GoFiles), files)
+		short.GoFiles = short.GoFiles[:files]
+		pkgs[path] = short
+		if files == 0 {
+			delete(pkgs, path)
+		}
 		_, err := loadUnits(pkgs, target)
 		require.ErrorIs(t, err, errNotListed)
 		require.ErrorContains(t, err, path)
@@ -86,9 +91,10 @@ func Test_loadUnits(t *testing.T) {
 
 		internal, _ := testPaths(fixtureRoot + "outside")
 		_, external := testPaths(fixtureRoot + "idle")
-		t.Run("対象が無い", missing(fixtureRoot+"good", fixtureRoot+"good"))
-		t.Run("あるはずの内部のテストが無い", missing(fixtureRoot+"outside", internal))
-		t.Run("あるはずの外部のテストが無い", missing(fixtureRoot+"idle", external))
+		t.Run("対象が無い", missing(fixtureRoot+"good", fixtureRoot+"good", 0))
+		t.Run("あるはずの内部のテストが無い", missing(fixtureRoot+"outside", internal, 0))
+		t.Run("内部のテストのファイルが 1 つ欠けている", missing(fixtureRoot+"outside", internal, 1))
+		t.Run("あるはずの外部のテストが無い", missing(fixtureRoot+"idle", external, 0))
 
 		t.Run("読めないファイルがあれば失敗する", func(t *testing.T) {
 			t.Parallel()
@@ -179,9 +185,12 @@ func Test_checkImports(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("ほかのパッケージからの import", importedBy("b"))
-		t.Run("名前が _test で終わる、普通のパッケージからの import", importedBy("a_test"))
-		t.Run("対象のテストのために作り直した、ほかのパッケージからの import", importedBy("b [a.test]"))
+		q := []string{"q"}
+		t.Run("ほかのパッケージからの import", importedBy("b", listed{Imports: q}))
+		t.Run("一覧にテストの形が無い、内部のテストからの import", importedBy("b", listed{TestImports: q}))
+		t.Run("一覧にテストの形が無い、外部のテストからの import", importedBy("b", listed{XTestImports: q}))
+		t.Run("名前が _test で終わる、普通のパッケージからの import", importedBy("a_test", listed{Imports: q}))
+		t.Run("対象のテストのために作り直した、ほかのパッケージからの import", importedBy("b [a.test]", listed{Imports: q}))
 
 		t.Run("調べる対象が一覧に無ければ失敗する", func(t *testing.T) {
 			t.Parallel()

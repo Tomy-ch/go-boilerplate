@@ -39,7 +39,7 @@ func (c *checker) chain(call *ast.CallExpr) (*table, bool) {
 	if inner, ok := ast.Unparen(s.X).(*ast.CallExpr); !first && ok && c.isChain(inner) {
 		t, _ = c.chain(inner)
 	} else if t == nil {
-		c.misplaced(s.X)
+		c.refuse(s.X, rulePosition)
 	}
 	if first {
 		c.walkAll(call.Args)
@@ -102,14 +102,14 @@ func (c *checker) notEmpty(call *ast.CallExpr, name *ast.Ident) {
 	}
 }
 
-func (c *checker) misplaced(e ast.Expr) {
-	c.report(e.Pos(), rulePosition, "許した形でない: "+types.ExprString(e))
+func (c *checker) refuse(e ast.Expr, rule string) {
+	c.report(e.Pos(), rule, "許した形でない: "+types.ExprString(e))
 }
 
 func (c *checker) wantColumn(e ast.Expr) *column {
 	col := c.columnRef(e)
 	if col == nil {
-		c.misplaced(e)
+		c.refuse(e, rulePosition)
 	}
 	return col
 }
@@ -123,7 +123,7 @@ func (c *checker) order(e ast.Expr) {
 
 func (c *checker) join(args []ast.Expr) {
 	if c.tableRef(args[0]) == nil {
-		c.misplaced(args[0])
+		c.refuse(args[0], rulePosition)
 	}
 	for _, on := range args[1:] {
 		c.condition(on)
@@ -149,7 +149,7 @@ func (c *checker) condition(e ast.Expr) {
 	}
 	call, s := c.columnCall(e)
 	if call == nil {
-		c.misplaced(e)
+		c.refuse(e, rulePosition)
 		return
 	}
 	col := c.wantColumn(s.X)
@@ -181,7 +181,7 @@ func (c *checker) exists(e ast.Expr) bool {
 	}
 	sub, ok := ast.Unparen(call.Args[0]).(*ast.CallExpr)
 	if !ok || !c.isChain(sub) {
-		c.misplaced(call.Args[0])
+		c.refuse(call.Args[0], rulePosition)
 		return true
 	}
 	c.chain(sub)
@@ -199,7 +199,9 @@ func (c *checker) compare(arg ast.Expr, s *ast.SelectorExpr, col *column) {
 	}
 }
 
-// sameColumn は、a と、b か b の元になる列が、SQL で同じ表の同じ列になるかを返します。
+// sameColumn は、a と、b か b の元になる列が、SQL で同じ表の同じ列になり得るかを返します。
+// 別名は表の名前と同じにもできるので、別々の表とみなすのは、両方に違う別名があるときだけです。
+// 足し算を挟んでも、同じ行の同じ列との比較は、行の中身によらず結果が決まります。
 func (c *checker) sameColumn(a, b ast.Expr) bool {
 	if _, s := c.columnCall(b); s != nil {
 		b = s.X
@@ -207,7 +209,11 @@ func (c *checker) sameColumn(a, b ast.Expr) bool {
 	col := c.columnRef(a)
 	x, _ := ast.Unparen(a).(*ast.SelectorExpr)
 	y, _ := ast.Unparen(b).(*ast.SelectorExpr)
-	return col != nil && col == c.columnRef(b) && c.aliases[c.object(x.X)].name == c.aliases[c.object(y.X)].name
+	if col == nil || col != c.columnRef(b) {
+		return false
+	}
+	left, right := c.aliases[c.object(x.X)].name, c.aliases[c.object(y.X)].name
+	return left == "" || right == "" || left == right
 }
 
 // expression は、e の PostgreSQL の型を返します。元になる列があれば、その列も返します。
@@ -218,7 +224,7 @@ func (c *checker) expression(e ast.Expr) (string, *column, bool) {
 	}
 	call, s := c.columnCall(e)
 	if call == nil {
-		c.misplaced(e)
+		c.refuse(e, rulePosition)
 		return "", nil, false
 	}
 	if s.Sel.Name == "Now" && c.isBlankTime(s.X) {
@@ -260,7 +266,7 @@ func (c *checker) isBlankTime(e ast.Expr) bool {
 func (c *checker) assignment(e ast.Expr, t *table) {
 	call, s := c.columnCall(e)
 	if call == nil {
-		c.misplaced(e)
+		c.refuse(e, rulePosition)
 		return
 	}
 	col := c.wantColumn(s.X)

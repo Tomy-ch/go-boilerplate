@@ -36,10 +36,6 @@ func isClause(t types.Type, name string) bool {
 	return ok && n.Obj().Pkg() != nil && n.Obj().Pkg().Path() == clausePath && n.Obj().Name() == name
 }
 
-func (c *checker) badClause(e ast.Expr) {
-	c.report(e.Pos(), ruleClause, "許した形の句でない: "+types.ExprString(e))
-}
-
 // clause は、表 t の操作へ渡す句を調べます。
 func (c *checker) clause(e ast.Expr, t *table) {
 	if f, ok := c.literal(e, "Locking"); ok {
@@ -56,7 +52,7 @@ func (c *checker) clause(e ast.Expr, t *table) {
 		c.onConflict(e, f, t)
 		return
 	}
-	c.badClause(e)
+	c.refuse(e, ruleClause)
 }
 
 func (c *checker) locking(e ast.Expr, fields map[string]ast.Expr) {
@@ -64,13 +60,13 @@ func (c *checker) locking(e ast.Expr, fields map[string]ast.Expr) {
 		if key == "Table" {
 			f, ok := c.literal(v, "Table")
 			if !ok || len(f) != 1 || f["Name"] == nil {
-				c.badClause(e)
+				c.refuse(e, ruleClause)
 				return
 			}
 			v = f["Name"]
 		}
 		if _, ok := c.text(v); !ok {
-			c.badClause(e)
+			c.refuse(e, ruleClause)
 			return
 		}
 	}
@@ -87,23 +83,23 @@ func (c *checker) onConflict(e ast.Expr, fields map[string]ast.Expr, t *table) {
 		case "OnConstraint":
 			target++
 			if name, ok := c.text(v); !ok || name == "" {
-				c.badClause(v)
+				c.refuse(v, ruleClause)
 			}
 		case "DoNothing":
 			if b := c.info.Types[v].Value; b == nil || !constant.BoolVal(b) {
-				c.badClause(v)
+				c.refuse(v, ruleClause)
 			}
 		case "DoUpdates":
 			c.doUpdates(v, t)
 		default:
-			c.badClause(v)
+			c.refuse(v, ruleClause)
 			return
 		}
 	}
 	_, nothing := fields["DoNothing"]
 	_, updates := fields["DoUpdates"]
 	if target != 1 || nothing == updates {
-		c.badClause(e)
+		c.refuse(e, ruleClause)
 	}
 }
 
@@ -111,7 +107,7 @@ func (c *checker) onConflict(e ast.Expr, fields map[string]ast.Expr, t *table) {
 func (c *checker) columnNames(e ast.Expr, t *table, atLeast int) {
 	l, ok := ast.Unparen(e).(*ast.CompositeLit)
 	if !ok {
-		c.badClause(e)
+		c.refuse(e, ruleClause)
 		return
 	}
 	if len(l.Elts) < atLeast {
@@ -120,7 +116,7 @@ func (c *checker) columnNames(e ast.Expr, t *table, atLeast int) {
 	for _, el := range l.Elts {
 		f, ok := c.literal(el, "Column")
 		if !ok || len(f) != 1 || f["Name"] == nil {
-			c.badClause(el)
+			c.refuse(el, ruleClause)
 			continue
 		}
 		c.named(f["Name"], t)
@@ -158,7 +154,7 @@ func (c *checker) named(e ast.Expr, t *table) *column {
 func (c *checker) doUpdates(e ast.Expr, t *table) {
 	l := c.assignments(e)
 	if l == nil {
-		c.badClause(e)
+		c.refuse(e, ruleClause)
 		return
 	}
 	if len(l.Elts) == 0 {
@@ -192,8 +188,8 @@ func (c *checker) update(name, v ast.Expr, t *table) {
 	source := c.excludedColumn(v, t)
 	if source == nil {
 		if !c.touches(v, fieldPath) {
-			if c.isUntyped(v) {
-				c.report(v.Pos(), ruleValueType, "any へ渡す定数に、型を書いていない")
+			if c.isBare(v) {
+				c.report(v.Pos(), ruleValueType, "any へ渡す定数を、型への変換の形で書いていない")
 				return
 			}
 			c.value(v, col)
@@ -216,22 +212,10 @@ func (c *checker) update(name, v ast.Expr, t *table) {
 	}
 }
 
-// isUntyped は、e が、型への変換も型の付いた定数も含まない定数の式かを返します。
-func (c *checker) isUntyped(e ast.Expr) bool {
-	typed := false
-	ast.Inspect(e, func(n ast.Node) bool {
-		if id, ok := n.(*ast.Ident); ok {
-			switch obj := c.info.Uses[id].(type) {
-			case *types.TypeName:
-				typed = true
-			case *types.Const:
-				b, ok := obj.Type().(*types.Basic)
-				typed = typed || !ok || b.Info()&types.IsUntyped == 0
-			}
-		}
-		return !typed
-	})
-	return c.info.Types[e].Value != nil && !typed
+// isBare は、e が、型への変換の形で書いていない定数かを返します。
+func (c *checker) isBare(e ast.Expr) bool {
+	call, ok := ast.Unparen(e).(*ast.CallExpr)
+	return c.info.Types[e].Value != nil && !(ok && c.info.Types[call.Fun].IsType())
 }
 
 // excludedColumn は、v が、入れようとした行の列を指す形なら、その列を返します。

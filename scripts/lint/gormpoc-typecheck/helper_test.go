@@ -57,8 +57,8 @@ func snippet(ctx context.Context, db *gorm.DB, n any, v driver.Valuer, name stri
 	old := legacy.Use(db)
 	q, r := query.Use(db), query.Use(db)
 	o, p, t := q.Outbox.As("o"), q.Product.As("p"), q.TypeSample.As("t")
-	earlier, again := q.Outbox.As("earlier"), r.Product.As("p")
-	_, _, _, _, _, _, _, _ = old, q, r, o, p, t, earlier, again
+	earlier, again, products := q.Outbox.As("earlier"), r.Product.As("p"), q.Product.As("products")
+	_, _, _, _, _, _, _, _, _ = old, q, r, o, p, t, earlier, again, products
 `
 
 var (

@@ -1,3 +1,5 @@
 package idle_test
 
-const external = 1
+import "go-boilerplate/internal/infrastructure/rdb/gormpoc/gen/pg/query"
+
+var external = query.Use

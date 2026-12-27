@@ -101,6 +101,13 @@ func Test_checkUnits(t *testing.T) {
 			require.ErrorIs(t, err, errNoOperation)
 		})
 
+		t.Run("対象の外の、外部のテストのファイルが DAO を使っていれば失敗する", func(t *testing.T) {
+			t.Parallel()
+			_, err := checkUnits(fixtureUnits(t, "idle")[1:], queryPath, []string{"idle.go"})
+			require.ErrorIs(t, err, errOutside)
+			require.ErrorContains(t, err, "external_test.go")
+		})
+
 		t.Run("対象の外の、内部のテストだけのファイルが DAO を使っていれば失敗する", func(t *testing.T) {
 			t.Parallel()
 			_, err := checkUnits(fixtureUnits(t, "outside"), queryPath, []string{"dao.go"})
@@ -389,7 +396,7 @@ func Test_checker_entry(t *testing.T) {
 			t.Parallel()
 			c, _ := newChecker(t)
 			assert.Len(t, c.queries, 2)
-			assert.Len(t, c.aliases, 5)
+			assert.Len(t, c.aliases, 6)
 		})
 	})
 

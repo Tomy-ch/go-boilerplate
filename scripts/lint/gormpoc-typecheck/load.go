@@ -36,6 +36,8 @@ type listed struct {
 	TestGoFiles  []string          `json:"testGoFiles"`
 	XTestGoFiles []string          `json:"xTestGoFiles"`
 	Imports      []string          `json:"imports"`
+	TestImports  []string          `json:"testImports"`
+	XTestImports []string          `json:"xTestImports"`
 	ImportMap    map[string]string `json:"importMap"`
 }
 
@@ -73,13 +75,15 @@ func loadUnits(pkgs map[string]listed, target string) ([]*unit, error) {
 	sources := []listed{plain}
 	if p, ok := pkgs[internal]; ok {
 		sources[0] = p
-	} else if len(plain.TestGoFiles) > 0 {
+	}
+	if len(sources[0].GoFiles) != len(plain.GoFiles)+len(plain.TestGoFiles) {
 		return nil, xerrors.Wrap(errNotListed, internal)
 	}
-	if p, ok := pkgs[external]; ok {
-		sources = append(sources, p)
-	} else if len(plain.XTestGoFiles) > 0 {
+	if len(pkgs[external].GoFiles) != len(plain.XTestGoFiles) {
 		return nil, xerrors.Wrap(errNotListed, external)
+	}
+	if len(plain.XTestGoFiles) > 0 {
+		sources = append(sources, pkgs[external])
 	}
 	units := make([]*unit, 0, len(sources))
 	for _, s := range sources {
@@ -140,7 +144,8 @@ func checkImports(pkgs map[string]listed, target, query string) error {
 	internal, external := testPaths(target)
 	allowed := []string{target, internal, external}
 	for _, path := range slices.Sorted(maps.Keys(pkgs)) {
-		if !slices.Contains(allowed, path) && slices.Contains(pkgs[path].Imports, query) {
+		p := pkgs[path]
+		if !slices.Contains(allowed, path) && slices.Contains(slices.Concat(p.Imports, p.TestImports, p.XTestImports), query) {
 			return xerrors.Wrap(errImported, path)
 		}
 	}
