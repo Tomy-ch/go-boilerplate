@@ -42,8 +42,8 @@ func findProduct(ctx context.Context, db *gorm.DB, id uuid.UUID) (*model.Product
 	return row, nil
 }
 
-func changeProduct(ctx context.Context, db *gorm.DB, id uuid.UUID) (int32, error) {
-	res, err := renameProduct(ctx, db, id, 1, "renamed")
+func changeProduct(ctx context.Context, db *gorm.DB, id uuid.UUID, version int32) (int32, error) {
+	res, err := renameProduct(ctx, db, id, version, "renamed")
 	if err != nil {
 		return 0, normalizeGorm(err)
 	}
@@ -213,7 +213,7 @@ func TestPgPoCZeroUpdate(t *testing.T) {
 			var version int32
 			res := env.observeWrite(t, row.ID, func(ctx context.Context, db *gorm.DB) error {
 				var err error
-				version, err = changeProduct(ctx, db, row.ID)
+				version, err = changeProduct(ctx, db, row.ID, 1)
 				return err
 			}, nil)
 			assertCommitted(t, before, res)
@@ -235,7 +235,7 @@ func TestPgPoCZeroUpdate(t *testing.T) {
 			env.seedProducts(ctx, t, other)
 			before := env.existingRow(ctx, t, other.ID)
 			var err error
-			w := env.measure(t, func(ctx context.Context, db *gorm.DB) { _, err = changeProduct(ctx, db, absent.ID) })
+			w := env.measure(t, func(ctx context.Context, db *gorm.DB) { _, err = changeProduct(ctx, db, absent.ID, 1) })
 			recordPg(t, "PG-Z02/zero-rows", pgRecord(formGen, w, map[string]any{
 				"result": outcome(err), "rowsAffected": tapRows(t, w, updateProduct),
 			}))
@@ -247,11 +247,11 @@ func TestPgPoCZeroUpdate(t *testing.T) {
 			ctx := context.Background()
 			env := newPgEnv(t, pgEnvOptions{ddl: pgFiles()})
 			row := newProduct(t, 1, "p1")
-			row.LockVersion = 2
+			row.LockVersion = 3
 			env.seedProducts(ctx, t, row)
 			before := env.existingRow(ctx, t, row.ID)
 			var err error
-			w := env.measure(t, func(ctx context.Context, db *gorm.DB) { _, err = changeProduct(ctx, db, row.ID) })
+			w := env.measure(t, func(ctx context.Context, db *gorm.DB) { _, err = changeProduct(ctx, db, row.ID, 2) })
 			require.ErrorIs(t, err, apperror.ErrConflict)
 			assert.Zero(t, tapRows(t, w, updateProduct))
 			assert.Equal(t, before, env.existingRow(ctx, t, row.ID))
@@ -261,7 +261,7 @@ func TestPgPoCZeroUpdate(t *testing.T) {
 			t.Parallel()
 			id := newProduct(t, 1, "p1").ID
 			recordBroken(t, "PG-Z02/db-error", "products", func(ctx context.Context, db *gorm.DB) error {
-				version, err := changeProduct(ctx, db, id)
+				version, err := changeProduct(ctx, db, id, 1)
 				assert.Zero(t, version)
 				return err
 			})
@@ -334,7 +334,7 @@ func (e *pgEnv) seedFinishedKey(t *testing.T) {
 	t.Helper()
 	ctx := context.Background()
 	e.seedKey(t, otherScope, "k1")
-	_, err := finishKey(ctx, e.gorm(ctx, t), otherScope, "k1")
+	_, err := completeKey(ctx, e.gorm(ctx, t), otherScope, "k1", 200, []byte("[]"))
 	require.NoError(t, err)
 }
 
@@ -510,7 +510,7 @@ func TestPgPoCZeroComplete(t *testing.T) {
 			recordPg(t, "PG-Z05/found", pgRecord(formGen, res.window, map[string]any{
 				"result": "ok", "rowsAffected": tapRows(t, res.window, updateKey),
 			}))
-			got, err := findKey(ctx, env.gorm(ctx, t), keyScope, "k1")
+			got, err := takeKey(ctx, env.gorm(ctx, t), keyScope, "k1")
 			require.NoError(t, err)
 			assert.Equal(t, &model.IdempotencyKey{
 				Status: "completed", ResponseStatus: new(int32(201)), ResponsePayload: new([]byte("{}")), RequestFingerprint: []byte{1},
