@@ -35,6 +35,11 @@ func newStartServerFunc(
 		if err != nil {
 			return xerrors.Wrap(err, fmt.Sprintf("failed to listen on port %d", port))
 		}
+		if err := ctx.Err(); err != nil {
+			_ = ln.Close()
+
+			return xerrors.Wrap(err, "stopped before serving http")
+		}
 		go serveHTTP(ctx, srv, ln, log)
 
 		fields := append(lifecycleEventFields(logging.EventTypeStart, osCfg.TimeZone()),

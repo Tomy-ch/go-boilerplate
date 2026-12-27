@@ -32,6 +32,7 @@ func metricsServer(mtcCfg *config.MetricsConfig) *http.Server {
 }
 
 // NewMetricsServer は、メトリクスサーバーの開始および終了関数を生成します。
+// 終了関数は処理中のリクエストを待たずに接続を閉じます。待つと、その分だけ本体の停止の猶予が減ります。
 func NewMetricsServer(mtcCfg *config.MetricsConfig, logger logging.Logger) (func(), func(ctx context.Context)) {
 	metricsSrv := metricsServer(mtcCfg)
 
@@ -41,12 +42,16 @@ func NewMetricsServer(mtcCfg *config.MetricsConfig, logger logging.Logger) (func
 		}()
 	}
 	end := func(ctx context.Context) {
-		// 停止失敗でアプリ本体を巻き込まないよう、panic せずログに留める（start 側の goroutine と同方針）。
-		if err := metricsSrv.Shutdown(ctx); err != nil {
-			logger.Named("metrics.Shutdown").Error(ctx, "metrics server shutdown error", logging.Error(logging.ErrorKey, err))
-		}
+		logCloseError(ctx, logger, metricsSrv.Close())
 	}
 	return start, end
+}
+
+// logCloseError は、補助サーバーの Close の失敗をログに記録します。
+func logCloseError(ctx context.Context, logger logging.Logger, err error) {
+	if err != nil {
+		logger.Named("metrics.Close").Error(ctx, "metrics server close error", logging.Error(logging.ErrorKey, err))
+	}
 }
 
 // logListenError は、補助サーバーの ListenAndServe 戻り値を判定し、正常停止(ErrServerClosed)以外の
