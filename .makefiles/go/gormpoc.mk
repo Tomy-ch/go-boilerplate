@@ -45,6 +45,9 @@ TYPECHECK_DAO := internal/infrastructure/rdb/txpoc
 TYPECHECK_NEG := $(TYPECHECK_DAO)/testdata/pgneg
 TYPECHECK_GEN := internal/infrastructure/rdb/gormpoc/gen
 TYPECHECK_SELF := scripts/lint/gormpoc-typecheck
+TYPECHECK_SAMPLES := $(addprefix $(TYPECHECK_NEG)/,check n01/control n01/eq n01/uuiddecimal n01/value n02 \
+	scope/missingfile scope/nooperation scope/otherfile scope/untagged) \
+	$(addprefix $(TYPECHECK_SELF)/testdata/,bad good idle outside)
 TYPECHECK_CMD = go run ./$(TYPECHECK_SELF)
 TYPECHECK_PG_CMD = $(TYPECHECK_CMD) -query $(TYPECHECK_MODULE)/$(TYPECHECK_GEN)/pg/query
 TYPECHECK_NEG_CMD = $(TYPECHECK_PG_CMD) -list $(PGPOC_BUILD_DIR)/neg.json
@@ -56,8 +59,9 @@ TYPECHECK_NEG_CMD = $(TYPECHECK_PG_CMD) -list $(PGPOC_BUILD_DIR)/neg.json
 gormpoc-typecheck-ci:
 	@mkdir -p $(dir $(PGPOC_BUILD_DIR)) && mkdir $(PGPOC_BUILD_DIR) $(PGPOC_BUILD_DIR)/dropped
 	go list -race -export -deps -test -json ./$(TYPECHECK_DAO) > $(PGPOC_BUILD_DIR)/dao.json
-	go list -race -test -json ./... $$(git ls-files '*/testdata/*.go' | grep -v -e '^$(TYPECHECK_NEG)/' -e '^$(TYPECHECK_SELF)/testdata/' \
-		| sed -e 's|/[^/]*$$||' -e 's|^|./|' | sort -u) > $(PGPOC_BUILD_DIR)/imports.json
+	git ls-files 'testdata/*.go' '*/testdata/*.go' > $(PGPOC_BUILD_DIR)/testdata.txt
+	go list -race -test -json ./... $$(sed -e 's|/[^/]*$$||' $(PGPOC_BUILD_DIR)/testdata.txt | sort -u \
+		| grep -vxF $(addprefix -e ,$(TYPECHECK_SAMPLES)) | sed -e 's|^|./|') > $(PGPOC_BUILD_DIR)/imports.json
 	go list -race -export -deps -test -json ./$(TYPECHECK_NEG)/check ./$(TYPECHECK_NEG)/scope/... > $(PGPOC_BUILD_DIR)/neg.json
 	jq 'if .ImportPath == "$(TYPECHECK_MODULE)/$(TYPECHECK_GEN)/pg/query" then del(.Export) else . end' \
 		$(PGPOC_BUILD_DIR)/neg.json > $(PGPOC_BUILD_DIR)/neg-noexport.json

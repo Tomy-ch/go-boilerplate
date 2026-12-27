@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"go-boilerplate/pkg/xerrors"
 )
@@ -76,10 +77,10 @@ func loadUnits(pkgs map[string]listed, target string) ([]*unit, error) {
 	if p, ok := pkgs[internal]; ok {
 		sources[0] = p
 	}
-	if len(sources[0].GoFiles) != len(plain.GoFiles)+len(plain.TestGoFiles) {
+	if !slices.Equal(sources[0].GoFiles, slices.Concat(plain.GoFiles, plain.TestGoFiles)) {
 		return nil, xerrors.Wrap(errNotListed, internal)
 	}
-	if len(pkgs[external].GoFiles) != len(plain.XTestGoFiles) {
+	if !slices.Equal(pkgs[external].GoFiles, plain.XTestGoFiles) {
 		return nil, xerrors.Wrap(errNotListed, external)
 	}
 	if len(plain.XTestGoFiles) > 0 {
@@ -131,6 +132,12 @@ func loadUnit(pkgs map[string]listed, source listed) (*unit, error) {
 	pkg, err := conf.Check(source.ImportPath, u.fset, u.files, u.info)
 	if err != nil {
 		return nil, xerrors.Wrap(err, "failed to type-check")
+	}
+	// 表の名前の定数は、model を直接 import しないファイルからは読めないので、ここで読む。読めなければ、カタログがモデル無しとして止める。
+	for _, p := range pkg.Imports() {
+		if dir, ok := strings.CutSuffix(p.Path(), "/query"); ok {
+			_, _ = conf.Importer.Import(dir + "/model")
+		}
 	}
 	u.pkg = pkg
 	return u, nil

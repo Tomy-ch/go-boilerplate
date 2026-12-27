@@ -11,6 +11,7 @@ import (
 
 const miniQuery = `package query
 type M struct { ID int "gorm:\"column:id;type:numeric(3,1)\"" }
+const TableNameM = "ms"
 type product struct { ALL, ID int }
 type productDo struct{}
 func (productDo) Create(...*M) error { return nil }
@@ -43,7 +44,8 @@ func noModel(old, replacement string) func(*testing.T) {
 	return func(t *testing.T) {
 		t.Parallel()
 		pkg := miniPackage(t, old, replacement)
-		assert.Nil(t, modelOf(pkg, lookupField(t, pkg, "Product")))
+		model, _ := modelOf(pkg, lookupField(t, pkg, "Product"))
+		assert.Nil(t, model)
 	}
 }
 
@@ -175,7 +177,9 @@ func Test_modelOf(t *testing.T) {
 		t.Run("Create の引数のモデルを返す", func(t *testing.T) {
 			t.Parallel()
 			pkg := miniPackage(t, "", "")
-			assert.Same(t, structOf(pkg.Scope().Lookup("M")), modelOf(pkg, lookupField(t, pkg, "Product")))
+			model, table := modelOf(pkg, lookupField(t, pkg, "Product"))
+			assert.Same(t, structOf(pkg.Scope().Lookup("M")), model)
+			assert.Equal(t, "ms", table)
 		})
 	})
 
@@ -185,6 +189,7 @@ func Test_modelOf(t *testing.T) {
 		t.Run("DAO の型に名前が無い", noModel("Product product", "Product struct{}"))
 		t.Run("Do の型が無い", noModel("Product product", "Product M"))
 		t.Run("Create が無い", noModel("productDo) Create", "productDo) Save"))
+		t.Run("表の名前の定数が無い", noModel("TableNameM", "OtherName"))
 		t.Run("Create に引数が無い", noModel("...*M", ""))
 		t.Run("Create の引数が並びでない", noModel("...*M", "M"))
 		t.Run("Create の引数が構造体の並びでない", noModel("...*M", "...int"))

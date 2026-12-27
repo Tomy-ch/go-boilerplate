@@ -75,6 +75,12 @@ var once = func(ctx context.Context, db *gorm.DB, key *model.IdempotencyKey) err
 	}).Create(key)
 }
 
+var self = func(ctx context.Context, db *gorm.DB) ([]*model.Product, error) {
+	q := query.Use(db)
+	p := q.Product.As("p")
+	return q.Product.WithContext(ctx).Join(p, p.ID.EqCol(q.Product.ID)).Where(q.Product.LockVersion.EqCol(p.LockVersion.Add(1))).Find()
+}
+
 var joined = func(ctx context.Context, db *gorm.DB) ([]*model.Product, error) {
 	q := query.Use(db)
 	return q.Product.WithContext(ctx).Omit(q.Product.Description).

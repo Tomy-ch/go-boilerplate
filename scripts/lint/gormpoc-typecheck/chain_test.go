@@ -311,7 +311,8 @@ func Test_checker_compare(t *testing.T) {
 		t.Parallel()
 
 		t.Run("DB の型が同じ列", ruled(check, `p.CreatedAt.LtCol(p.UpdatedAt)`, ""))
-		t.Run("DB の時刻", ruled(check, `p.CreatedAt.LtCol(field.NewTime("", "").Now())`, ""))
+		t.Run("足した値との一致", ruled(check, `p.LockVersion.EqCol(p.LockVersion.Add(1))`, ""))
+		t.Run("負の数を足した値より小さい", ruled(check, `p.LockVersion.LtCol(p.LockVersion.Add(-1))`, ""))
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -319,6 +320,7 @@ func Test_checker_compare(t *testing.T) {
 
 		t.Run("DB の型が違う列", ruled(check, `p.ID.EqCol(p.Price)`, "col-type"))
 		t.Run("同じ列", ruled(check, `p.ID.EqCol(p.ID)`, "tautology"))
+		t.Run("正の数を足した値より小さい", ruled(check, `p.LockVersion.LtCol(p.LockVersion.Add(1))`, "tautology"))
 		t.Run("型を決められない式", ruled(check, `p.ID.EqCol(field.NewField("", "id"))`, "position"))
 	})
 }
@@ -338,6 +340,7 @@ func Test_checker_sameColumn(t *testing.T) {
 
 		t.Run("別の列", ruled(check, `p.ID.EqCol(p.CategoryID)`, ""))
 		t.Run("別の別名", ruled(check, `o.ID.EqCol(earlier.ID)`, ""))
+		t.Run("別名と、別名の無い表", ruled(check, `p.ID.EqCol(q.Product.ID)`, ""))
 		t.Run("列でない式", ruled(check, `p.CreatedAt.LtCol(field.NewTime("", "").Now())`, ""))
 	})
 
@@ -346,10 +349,8 @@ func Test_checker_sameColumn(t *testing.T) {
 
 		t.Run("別の入口の変数", ruled(check, `q.Product.ID.EqCol(r.Product.ID)`, "same"))
 		t.Run("同じ名前の別名", ruled(check, `p.ID.EqCol(again.ID)`, "same"))
-		t.Run("別名と、別名の無い表", ruled(check, `p.ID.EqCol(q.Product.ID)`, "same"))
 		t.Run("表の名前と同じ別名", ruled(check, `q.Product.ID.EqCol(products.ID)`, "same"))
 		t.Run("括弧", ruled(check, `(p).ID.EqCol(p.ID)`, "same"))
-		t.Run("その列への足し算", ruled(check, `p.LockVersion.LtCol(p.LockVersion.Add(1))`, "same"))
 	})
 }
 

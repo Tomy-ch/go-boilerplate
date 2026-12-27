@@ -3,6 +3,7 @@ package main
 import (
 	"maps"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -10,24 +11,26 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// importedBy は、path からの import を断るかを確かめる試験を返します。
-func importedBy(path string, from listed) func(*testing.T) {
+// importedBy は、go list の key の項目にある、path からの import を断るかを確かめる試験を返します。
+func importedBy(path, key string) func(*testing.T) {
 	return func(t *testing.T) {
 		t.Parallel()
-		err := checkImports(map[string]listed{"a": {}, path: from}, "a", "q")
+		pkgs, err := decodeList(strings.NewReader(`{"ImportPath":"a"}{"ImportPath":"` + path + `","` + key + `":["q"]}`))
+		require.NoError(t, err)
+		err = checkImports(pkgs, "a", "q")
 		require.ErrorIs(t, err, errImported)
 		require.ErrorContains(t, err, path)
 	}
 }
 
-// missing は、一覧の path のファイルが files 個だけか、0 で path そのものが無ければ、target を読まないことを確かめる試験を返します。
+// missing は、一覧の path の files 個目より後のファイルが別の 1 つに替わるか、0 で path そのものが無ければ、target を読まないことを確かめる試験を返します。
 func missing(target, path string, files int) func(*testing.T) {
 	return func(t *testing.T) {
 		t.Parallel()
 		pkgs := maps.Clone(fixtureList(t))
 		short := pkgs[path]
 		require.Greater(t, len(short.GoFiles), files)
-		short.GoFiles = short.GoFiles[:files]
+		short.GoFiles = append(slices.Clone(short.GoFiles[:files]), "spare.go")
 		pkgs[path] = short
 		if files == 0 {
 			delete(pkgs, path)
@@ -93,7 +96,7 @@ func Test_loadUnits(t *testing.T) {
 		_, external := testPaths(fixtureRoot + "idle")
 		t.Run("対象が無い", missing(fixtureRoot+"good", fixtureRoot+"good", 0))
 		t.Run("あるはずの内部のテストが無い", missing(fixtureRoot+"outside", internal, 0))
-		t.Run("内部のテストのファイルが 1 つ欠けている", missing(fixtureRoot+"outside", internal, 1))
+		t.Run("内部のテストのファイルが、同じ数の別のものに替わっている", missing(fixtureRoot+"outside", internal, 1))
 		t.Run("あるはずの外部のテストが無い", missing(fixtureRoot+"idle", external, 0))
 
 		t.Run("読めないファイルがあれば失敗する", func(t *testing.T) {
@@ -185,12 +188,11 @@ func Test_checkImports(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
-		q := []string{"q"}
-		t.Run("ほかのパッケージからの import", importedBy("b", listed{Imports: q}))
-		t.Run("一覧にテストの形が無い、内部のテストからの import", importedBy("b", listed{TestImports: q}))
-		t.Run("一覧にテストの形が無い、外部のテストからの import", importedBy("b", listed{XTestImports: q}))
-		t.Run("名前が _test で終わる、普通のパッケージからの import", importedBy("a_test", listed{Imports: q}))
-		t.Run("対象のテストのために作り直した、ほかのパッケージからの import", importedBy("b [a.test]", listed{Imports: q}))
+		t.Run("ほかのパッケージからの import", importedBy("b", "Imports"))
+		t.Run("一覧にテストの形が無い、内部のテストからの import", importedBy("b", "TestImports"))
+		t.Run("一覧にテストの形が無い、外部のテストからの import", importedBy("b", "XTestImports"))
+		t.Run("名前が _test で終わる、普通のパッケージからの import", importedBy("a_test", "Imports"))
+		t.Run("対象のテストのために作り直した、ほかのパッケージからの import", importedBy("b [a.test]", "Imports"))
 
 		t.Run("調べる対象が一覧に無ければ失敗する", func(t *testing.T) {
 			t.Parallel()

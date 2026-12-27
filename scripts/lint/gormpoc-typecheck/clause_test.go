@@ -289,6 +289,8 @@ func Test_checker_update(t *testing.T) {
 
 		t.Run("型を書いていない数", ruled(check, `map[string]any{"attempts": 1}`, "value-type"))
 		t.Run("型を書いていない文字列", ruled(check, `map[string]any{"status": "x"}`, "value-type"))
+		t.Run("型の付いた定数の名前", ruled(check, `map[string]any{"attempts": count}`, "value-type"))
+		t.Run("変換を含む式", ruled(check, `map[string]any{"attempts": int32(1) + 1}`, "value-type"))
 		t.Run("型の違う列", ruled(check, `map[string]any{"attempts": o.Status}`, "col-type"))
 		t.Run("別の表の列", ruled(check, `map[string]any{"attempts": p.Quantity}`, "table"))
 		t.Run("許していない式", ruled(check, `map[string]any{"attempts": o.Status.Lower()}`, "method"))
@@ -300,20 +302,6 @@ func Test_checker_update(t *testing.T) {
 		t.Run("表の無い列", ruled(check, `map[string]any{"attempts": clause.Column{Name: "x"}}`, "value-type"))
 		t.Run("ほかの表の名前の列", ruled(check, `map[string]any{"attempts": clause.Column{Table: "o", Name: "attempts"}}`, "value-type"))
 		t.Run("変数の列の名前", ruled(check, `map[string]any{name: int32(1)}`, "column"))
-	})
-}
-
-func Test_checker_isBare(t *testing.T) {
-	t.Parallel()
-
-	t.Run("正常系", func(t *testing.T) {
-		t.Parallel()
-
-		t.Run("型への変換の形で書いていない定数だけを真にする", func(t *testing.T) {
-			t.Parallel()
-			c, es := newChecker(t, "name", "int32(1)", "1", `"a" + "b"`, "math.MaxInt8", "time.Second", "int32(1) < int32(2)")
-			assert.Equal(t, []bool{false, false, true, true, true, true, true}, verdicts(es, c.isBare))
-		})
 	})
 }
 

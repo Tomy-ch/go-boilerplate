@@ -188,11 +188,11 @@ func (c *checker) update(name, v ast.Expr, t *table) {
 	source := c.excludedColumn(v, t)
 	if source == nil {
 		if !c.touches(v, fieldPath) {
-			if c.isBare(v) {
+			if call, ok := ast.Unparen(v).(*ast.CallExpr); c.info.Types[v].Value != nil && (!ok || !c.info.Types[call.Fun].IsType()) {
 				c.report(v.Pos(), ruleValueType, "any へ渡す定数を、型への変換の形で書いていない")
-				return
+			} else {
+				c.value(v, col)
 			}
-			c.value(v, col)
 			return
 		}
 		db, from, ok := c.expression(v)
@@ -210,12 +210,6 @@ func (c *checker) update(name, v ast.Expr, t *table) {
 	case source.db != col.db:
 		c.report(v.Pos(), ruleColType, col.db+" の列に "+source.db)
 	}
-}
-
-// isBare は、e が、型への変換の形で書いていない定数かを返します。
-func (c *checker) isBare(e ast.Expr) bool {
-	call, ok := ast.Unparen(e).(*ast.CallExpr)
-	return c.info.Types[e].Value != nil && !(ok && c.info.Types[call.Fun].IsType())
 }
 
 // excludedColumn は、v が、入れようとした行の列を指す形なら、その列を返します。

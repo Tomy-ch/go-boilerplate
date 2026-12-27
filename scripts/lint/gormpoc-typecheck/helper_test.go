@@ -53,6 +53,7 @@ var (
 	_ = field.NewString
 	_ clause.Column
 )
+const count int32 = 1
 func snippet(ctx context.Context, db *gorm.DB, n any, v driver.Valuer, name string, id uuid.UUID, row *model.Outbox) {
 	old := legacy.Use(db)
 	q, r := query.Use(db), query.Use(db)

@@ -1,7 +1,9 @@
 package main
 
 import (
+	"cmp"
 	"go/ast"
+	"go/constant"
 	"go/types"
 	"slices"
 )
@@ -190,30 +192,31 @@ func (c *checker) exists(e ast.Expr) bool {
 
 func (c *checker) compare(arg ast.Expr, s *ast.SelectorExpr, col *column) {
 	db, _, ok := c.expression(arg)
+	base := arg
+	if call, add := c.columnCall(arg); add != nil && add.Sel.Name == "Add" && s.Sel.Name != "EqCol" {
+		// 正の定数を足した値より小さいかは、足す前の列との一致と同じで、常に真になる。
+		if n := c.info.Types[call.Args[0]].Value; n != nil && constant.Sign(n) > 0 {
+			base = add.X
+		}
+	}
 	switch {
 	case !ok:
 	case db != col.db:
 		c.report(arg.Pos(), ruleColType, s.Sel.Name+": "+col.db+" と "+db)
-	case c.sameColumn(s.X, arg):
+	case c.sameColumn(s.X, base):
 		c.report(arg.Pos(), ruleTautology, s.Sel.Name+": 同じ列どうし")
 	}
 }
 
-// sameColumn は、a と、b か b の元になる列が、SQL で同じ表の同じ列になり得るかを返します。
-// 別名は表の名前と同じにもできるので、別々の表とみなすのは、両方に違う別名があるときだけです。
-// 足し算を挟んでも、同じ行の同じ列との比較は、行の中身によらず結果が決まります。
+// sameColumn は、a と b が、SQL で同じ表の同じ列になるかを返します。別名が無ければ、DB の表の名前で比べます。
 func (c *checker) sameColumn(a, b ast.Expr) bool {
-	if _, s := c.columnCall(b); s != nil {
-		b = s.X
-	}
 	col := c.columnRef(a)
-	x, _ := ast.Unparen(a).(*ast.SelectorExpr)
-	y, _ := ast.Unparen(b).(*ast.SelectorExpr)
 	if col == nil || col != c.columnRef(b) {
 		return false
 	}
-	left, right := c.aliases[c.object(x.X)].name, c.aliases[c.object(y.X)].name
-	return left == "" || right == "" || left == right
+	x, _ := ast.Unparen(a).(*ast.SelectorExpr)
+	y, _ := ast.Unparen(b).(*ast.SelectorExpr)
+	return cmp.Or(c.aliases[c.object(x.X)].name, col.table.db) == cmp.Or(c.aliases[c.object(y.X)].name, col.table.db)
 }
 
 // expression は、e の PostgreSQL の型を返します。元になる列があれば、その列も返します。

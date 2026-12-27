@@ -1,6 +1,7 @@
 package main
 
 import (
+	"go/constant"
 	"go/types"
 	"strconv"
 	"strings"
@@ -22,9 +23,10 @@ var (
 )
 
 type (
-	// table は、生成された 1 つの DAO です。columns の鍵は DB の列名です。
+	// table は、生成された 1 つの DAO です。db は DB の表の名前で、columns の鍵は DB の列名です。
 	table struct {
 		name    string
+		db      string
 		model   *types.Struct
 		columns map[string]*column
 	}
@@ -82,7 +84,8 @@ func structOf(obj types.Object) *types.Struct {
 
 func (c *catalog) add(query *types.Package, dao *types.Var) error {
 	t := &table{name: dao.Name(), columns: map[string]*column{}}
-	model, fields := modelOf(query, dao), structOf(dao)
+	model, db := modelOf(query, dao)
+	fields := structOf(dao)
 	if model == nil || model.NumFields() == 0 || fields == nil {
 		return xerrors.Wrap(errNoModel, t.name)
 	}
@@ -92,7 +95,7 @@ func (c *catalog) add(query *types.Package, dao *types.Var) error {
 			vars[f.Name()] = f
 		}
 	}
-	t.model = model
+	t.model, t.db = model, db
 	for i := range model.NumFields() {
 		f := model.Field(i)
 		name, db := gormTag(model.Tag(i))
@@ -116,27 +119,31 @@ func (c *catalog) add(query *types.Package, dao *types.Var) error {
 	return nil
 }
 
-// modelOf は、生成された Create の引数から、dao のモデルを求めます。
-func modelOf(query *types.Package, dao *types.Var) *types.Struct {
+// modelOf は、生成された Create の引数から、dao のモデルと、DB の表の名前を求めます。
+func modelOf(query *types.Package, dao *types.Var) (*types.Struct, string) {
 	named, ok := dao.Type().(*types.Named)
 	if !ok {
-		return nil
+		return nil, ""
 	}
 	do := query.Scope().Lookup(named.Obj().Name() + doSuffix)
 	if do == nil {
-		return nil
+		return nil, ""
 	}
 	obj, _, _ := types.LookupFieldOrMethod(do.Type(), true, query, "Create")
 	fn, ok := obj.(*types.Func)
-	if !ok || fn.Signature().Params().Len() != 1 {
-		return nil
+	if !ok || fn.Signature().Params().Len() != 1 || !fn.Signature().Variadic() {
+		return nil, ""
 	}
-	rows, ok := fn.Signature().Params().At(0).Type().(*types.Slice)
+	rows, _ := fn.Signature().Params().At(0).Type().(*types.Slice)
+	row, ok := deref(rows.Elem()).(*types.Named)
 	if !ok {
-		return nil
+		return nil, ""
 	}
-	s, _ := deref(rows.Elem()).Underlying().(*types.Struct)
-	return s
+	name, ok := row.Obj().Pkg().Scope().Lookup("TableName" + row.Obj().Name()).(*types.Const)
+	if !ok {
+		return nil, ""
+	}
+	return structOf(row.Obj()), constant.StringVal(name.Val())
 }
 
 func gormTag(tag string) (string, string) {
