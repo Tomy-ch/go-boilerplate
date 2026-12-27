@@ -34,9 +34,12 @@ REST は **「request-in driving adapter」、Usecase 層への同期 HTTP 入�
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Building: NewApplicationCore(cfg) → fx.New (config→logging→o11y→db→infra→usecase→controller→server)
+    [*] --> Building: NewApplicationCore → fx.New (config→logging→o11y→db→infra→usecase→controller→server)
     Building --> Wired: BindHandler×N (RegisterHandlers) ＋ ApplyExtends (middleware ソート＆適用) ＋ RegisterHTTPServerHooks
     Wired --> Listening: fx OnStart → net listen port → go srv.Serve(ln)
+    Wired --> RollingBack: serve の起動フックが失敗
+    RollingBack --> [*]: 起動済みの participant、続いて fx の OnStop フック → プロセス終了（エラーがあれば返す）
+    Wired --> RollingBack: HTTP を開く前に SIGINT/SIGTERM を観測 → participant の起動を終え、HTTP は開かない
     Listening --> Serving: request → middleware チェーン → handler → 応答（常駐）
     Serving --> Listening: 応答送出
     Listening --> Draining: SIGINT/SIGTERM → RunServer の ctx.Done()
@@ -44,10 +47,10 @@ stateDiagram-v2
     Stopped --> [*]: fx OnStop 完了 → プロセス終了
 
     note right of Draining
-      stopCtx は停止開始時点から計る新規 context（稼働時間に消費されない）。
+      停止の猶予は 1 つで、RunServer がシグナルを観測した時か serve の起動フックが失敗した時の、早い方から始まり（稼働時間に消費されない）、始め直さない。HTTP を開く前にシグナルを観測したら、participant の起動を終えてから、HTTP を開かずに巻き戻す。起動の残り・巻き戻し・停止がこの猶予を分け合い、尽きると、片付けが終わる前にプロセスが終わることがある。
     end note
     note right of Building
-      メトリクスサーバは非本番モードでのみ起動（ResolveMetricsStop）。
+      メトリクスサーバは非本番モードでのみ起動（StartMetricsAndResolveStop）。
     end note
 ```
 
@@ -127,7 +130,7 @@ flowchart TD
         CMD["cmd/serve.go<br/>newServeCommand / config ＋ signals ＋ RunServer"]
     end
     subgraph cliL["internal/cli/server"]
-        CLI["server.go: RunServer / ResolveMetricsStop<br/>start → signal 待ち → graceful stop"]
+        CLI["server.go: RunServer / StartMetricsAndResolveStop<br/>start → signal 待ち → graceful stop"]
     end
     subgraph diL["internal/di"]
         DIA["server.go: NewApplicationCore / NewApplicationServer (fx.App)"]
@@ -256,7 +259,7 @@ flowchart LR
 | **extension エンジン**（`ApplyExtends`） | `Pre`/`Use`/`SrvCfg` provider を集約し priority でソートして Echo に適用。非 middleware の構成器（IP extractor, error handler）も適用。 |
 | **error handler** | Echo に設定する `HTTPErrorHandler`。`apperror` と、ステータスを持つエラー（`echo.HTTPError` / OpenAPI 検証エラー）を統一 `HTTPErrorResponse`（status ＋ code 写像付き）へ正規化。 |
 | **apperror** | フレームワーク非依存のエラー分類。error handler が HTTP ステータスへ写像（例 `ErrConflict`→409, `ErrValidation`→422, `ErrInvalidArgument`→400）。 |
-| **graceful shutdown** | SIGINT/SIGTERM で `RunServer` が受付停止し `srv.Shutdown(stopCtx)` で in-flight を `shutdownTimeout` 内に drain（停止開始時点から計る）。 |
+| **graceful shutdown** | SIGINT/SIGTERM で `RunServer` が受付停止し `srv.Shutdown(stopCtx)` で in-flight を `shutdownTimeout` 内に drain（シグナルから計る）。 |
 | **lifecycle / Registrar** | fx フックの seam：`RegisterHTTPServerHooks` が OnStart（listen ＋ serve）と OnStop（shutdown）を登録。 |
 | **ServerConfig** | host / port / read-header / read / write / idle タイムアウト（`SERVER_*`）。`NewHTTPServer` に注入。 |
 | **冪等性 middleware** | 採用 handler が非冪等書き込みを安全にするために差す `StrictMiddleware` スロット。[idempotency.ja.md](idempotency.ja.md) 参照。 |

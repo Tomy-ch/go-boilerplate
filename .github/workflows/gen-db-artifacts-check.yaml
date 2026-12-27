@@ -162,6 +162,35 @@ jobs:
           init_sql: docker/database/sql/004-init-extensions-test-db.sql
       - name: Materialize ci env for embedding
         run: make materialize-env
+      # Keeps the schema before each migration this pull request adds (at least the newest one),
+      # which its down file must restore.
+      - name: Dump the schema before each new migration
+        id: before_new
+        env:
+          PG_BIN_DIR: ${{ steps.setup_db.outputs.bin_dir }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          export PATH="${PG_BIN_DIR}:${PATH}"
+          files=(database/migrations/*.up.sql)
+          total=${#files[@]}
+          new=1
+          if [ -n "$BASE_SHA" ]; then
+            added="$(git diff --no-renames --diff-filter=A --name-only "${BASE_SHA}...${HEAD_SHA}" -- 'database/migrations/*.up.sql')"
+            count="$(grep -c . <<< "$added" || true)"
+            if [ "$count" -gt 1 ]; then new="$count"; fi
+          fi
+          first=$(( total - new ))
+          echo "first=$first" >> "$GITHUB_OUTPUT"
+          echo "total=$total" >> "$GITHUB_OUTPUT"
+          if [ "$first" -gt 0 ]; then make "db-migrate-ci-up-$first" DB="$DB"; fi
+          for (( applied = first; applied < total; applied++ )); do
+            if [ "$applied" -gt 0 ]; then
+              make dump-schema-ci work-dir="."
+              cp database/gen/schema.gen.sql "$RUNNER_TEMP/schema-$applied.sql"
+            fi
+            make db-migrate-ci-up-1 DB="$DB"
+          done
       - name: Initialize Database Table
         run: make db-migrate-ci-up DB="$DB"
       - name: Dump schema
@@ -316,3 +345,32 @@ jobs:
       - name: Fail if diff exists
         if: steps.gen_diff.outputs.has_diff == 'true'
         run: exit 1
+      # The index holds the schema staged by "Detect generated changes", before the rollback.
+      # A down file that adds a dropped column back puts it last, so the comparison after each
+      # rollback ignores the order of lines and the commas that depend on it. Each line carries the
+      # first line of its statement, so a column restored to the wrong table still shows.
+      - name: Roll back the new migrations and apply them again
+        env:
+          PG_BIN_DIR: ${{ steps.setup_db.outputs.bin_dir }}
+          FIRST: ${{ steps.before_new.outputs.first }}
+          TOTAL: ${{ steps.before_new.outputs.total }}
+        run: |
+          export PATH="${PG_BIN_DIR}:${PATH}"
+          set -o pipefail
+          normalize() {
+            local dump="$1"
+            awk '/^--/ { next } head == "" { head = $0 } { end = /;$/; sub(/,$/, ""); print head "\t" $0; if (end) head = "" }' "$dump" | LC_ALL=C sort
+          }
+          make materialize-env
+          for (( applied = TOTAL - 1; applied >= FIRST; applied-- )); do
+            make db-migrate-ci-down-1 DB="$DB"
+            if [ "$applied" -gt 0 ]; then
+              make dump-schema-ci work-dir="."
+              normalize "$RUNNER_TEMP/schema-$applied.sql" > "$RUNNER_TEMP/want.txt"
+              normalize database/gen/schema.gen.sql > "$RUNNER_TEMP/got.txt"
+              diff -u "$RUNNER_TEMP/want.txt" "$RUNNER_TEMP/got.txt"
+            fi
+          done
+          make db-migrate-ci-up DB="$DB"
+          make dump-schema-ci work-dir="."
+          git diff --exit-code -- database/gen/schema.gen.sql
