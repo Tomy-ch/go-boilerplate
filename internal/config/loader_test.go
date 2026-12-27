@@ -184,7 +184,6 @@ func restoreEnvAfterTest(t *testing.T) {
 	})
 }
 
-// SubConfig は入力の構造体をそのまま持つため、参照を持つ項目は、複製しないと確定後の設定を外から書き換えられる。
 func TestEnvTypeReferenceFields(t *testing.T) {
 	t.Parallel()
 
@@ -209,6 +208,8 @@ func Test_referenceFields(t *testing.T) {
 		List   []string
 		Ptr    *bool
 		Any    any
+		Func   func()
+		Chan   chan int
 		Fixed  [2]int
 		Slices [1][]int
 		Nested nested
@@ -221,21 +222,36 @@ func Test_referenceFields(t *testing.T) {
 			t.Parallel()
 
 			assert.Equal(t,
-				[]string{"List", "Ptr", "Any", "Slices", "Nested.Table"},
+				[]string{"List", "Ptr", "Any", "Func", "Chan", "Slices", "Nested.Table"},
 				referenceFields(reflect.TypeFor[sample](), ""))
 		})
 	})
 }
 
-// 既定値が同じ項目どうしを取り違えても、getter ごとのテストは通る。項目ごとに違う値を入れて確かめる。
 func TestGetterReadsItsOwnField(t *testing.T) {
 	t.Parallel()
 
-	var in Loader
-	seq := 0
-	fillDistinct(t, reflect.ValueOf(&in).Elem(), &seq)
-	cfg := buildConfig(in, nil)
+	// 真偽値は 1 回では区別できないため、通し番号の各ビットを順に値にする。
+	const passes = 8
+	for bit := range passes {
+		var in Loader
+		seq := 0
+		fillDistinct(t, reflect.ValueOf(&in).Elem(), &seq, bit)
+		require.Less(t, seq, 1<<passes-1, "項目が増え、真偽値を区別できない。passes を増やすこと")
 
+		assert.ElementsMatch(t, []string{
+			"Observability.TargetStatusCodes",
+			"Security.CIDR",
+			"LocalSignIn.ContainerListen",
+			"LocalSignIn.MockIssuerPort",
+		}, unreadFields(t, in), "そのまま返す getter の無い項目が変わった")
+	}
+}
+
+func unreadFields(t *testing.T, in Loader) []string {
+	t.Helper()
+
+	cfg := buildConfig(in, nil)
 	subConfigs := map[string]any{
 		"OS":            NewOperatingSystemConfig(cfg),
 		"App":           NewApplicationConfig(cfg),
@@ -263,13 +279,7 @@ func TestGetterReadsItsOwnField(t *testing.T) {
 		require.Contains(t, subConfigs, category, "SubConfig を対応づけていない入力がある")
 		unread = append(unread, compareGetters(t, category, loader.Field(i), reflect.ValueOf(subConfigs[category]))...)
 	}
-
-	assert.ElementsMatch(t, []string{
-		"Observability.TargetStatusCodes",
-		"Security.CIDR",
-		"LocalSignIn.ContainerListen",
-		"LocalSignIn.MockIssuerPort",
-	}, unread, "そのまま返す getter の無い項目が変わった")
+	return unread
 }
 
 func compareGetters(t *testing.T, category string, env, sub reflect.Value) []string {
@@ -300,29 +310,29 @@ func compareGetters(t *testing.T, category string, env, sub reflect.Value) []str
 	return unread
 }
 
-func fillDistinct(t *testing.T, v reflect.Value, seq *int) {
+func fillDistinct(t *testing.T, v reflect.Value, seq *int, bit int) {
 	t.Helper()
 
 	*seq++
 	switch {
 	case v.Kind() == reflect.Struct:
 		for i := range v.NumField() {
-			fillDistinct(t, v.Field(i), seq)
+			fillDistinct(t, v.Field(i), seq, bit)
 		}
 	case v.Kind() == reflect.String:
 		v.SetString("value-" + strconv.Itoa(*seq))
 	case v.Kind() == reflect.Bool:
-		v.SetBool(*seq%2 == 0)
+		v.SetBool(*seq>>bit&1 == 1)
 	case v.CanInt():
 		v.SetInt(int64(*seq))
 	case v.CanUint():
 		v.SetUint(uint64(*seq))
 	case v.Kind() == reflect.Slice:
 		v.Set(reflect.MakeSlice(v.Type(), 1, 1))
-		fillDistinct(t, v.Index(0), seq)
+		fillDistinct(t, v.Index(0), seq, bit)
 	case v.Kind() == reflect.Pointer:
 		v.Set(reflect.New(v.Type().Elem()))
-		fillDistinct(t, v.Elem(), seq)
+		fillDistinct(t, v.Elem(), seq, bit)
 	default:
 		require.Fail(t, "値の入れ方を決めていない型がある: "+v.Type().String())
 	}
