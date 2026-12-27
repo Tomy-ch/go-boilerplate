@@ -331,7 +331,7 @@ func (r *jwksResolver) fetch(ctx context.Context) (map[string]crypto.PublicKey, 
 func parseJWKSKeys(data []byte, allowedAlgs []string) (map[string]crypto.PublicKey, error) {
 	var set jose.JSONWebKeySet
 	if err := json.Unmarshal(data, &set); err != nil {
-		return nil, xerrors.Join(errJWKSMalformed, err)
+		return nil, errJWKSMalformed
 	}
 
 	keys := make(map[string]crypto.PublicKey, len(set.Keys))
@@ -350,7 +350,7 @@ func parseJWKSKeys(data []byte, allowedAlgs []string) (map[string]crypto.PublicK
 		}
 		// 重複 kid は silent な last-wins を避け、文書ごと不採用にする（攻撃・設定事故の兆候として loud に失敗する）。
 		if _, dup := keys[k.KeyID]; dup {
-			return nil, xerrors.Wrap(errJWKSDuplicateKID, k.KeyID)
+			return nil, errJWKSDuplicateKID
 		}
 		keys[k.KeyID] = pub
 	}

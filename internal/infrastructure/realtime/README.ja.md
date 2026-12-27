@@ -58,7 +58,7 @@ publisher は outbox publisher なので、そのエラーは relay の dead-let
 
 | 失敗 | 分類 | 効果 |
 | --- | --- | --- |
-| payload が `DeliveryEvent` でない、封筒が不正、`eventId` ≠ outbox の `message_id`（`ErrEventIDMismatch`） | `apperror.ErrPermanent` | 行は dead になり、その stream は先頭で止まる（ordering chain、[ADR-0072](../../../docs/adr/0072-postgres-state-dynamodb-eventlog.ja.md)） |
+| payload が `DeliveryEvent` でない、封筒が不正または大きすぎる、wakeup を組み立てられない、`eventId` ≠ outbox の `message_id`（`ErrEventIDMismatch`） | `apperror.ErrPermanent` | 行は dead になり、その stream は先頭で止まる（ordering chain、[ADR-0072](../../../docs/adr/0072-postgres-state-dynamodb-eventlog.ja.md)） |
 | `realtime.ErrSequenceConflict`（その位置に別の event が既にある） | `ErrPermanent` | 同上 — retry してもその位置は空かない |
 | EventLog に到達できない / SNS の `Publish` が失敗 | `ErrRetryable`（+ `ErrUnavailable`） | `next_attempt_at` が先へ進む。retry は冪等に再 append し（同じ `eventId` なら成功）改めて publish する — wakeup が 2 度出るが無害 |
 

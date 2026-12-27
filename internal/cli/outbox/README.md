@@ -4,7 +4,7 @@ Starts the outbox relay process and provides a `replay` subcommand for recoverin
 
 ## Role
 
-This command implements the delivery side of the transactional outbox pattern — see [`docs/design/outbox.md`](../../../docs/design/outbox.md) for the pattern itself. The long-running relay polls the outbox and publishes pending rows, while `replay` is the operational recovery path that returns rows which exhausted their retries (`dead`) back to `pending`. It is a separate, resident entry point so the publishing loop has its own process lifecycle, and its decision logic stays a unit-testable core apart from the thin command wiring.
+This command implements the delivery side of the transactional outbox pattern — see [`docs/design/outbox.md`](../../../docs/design/outbox.md) for the pattern itself. The long-running relay polls the outbox and publishes pending rows, while `replay` is the operational recovery path that returns rows whose delivery failed permanently (`dead`) back to `pending`. It is a separate, resident entry point so the publishing loop has its own process lifecycle, and its decision logic stays a unit-testable core apart from the thin command wiring.
 
 ## Command
 

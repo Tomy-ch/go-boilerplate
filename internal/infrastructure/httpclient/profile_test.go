@@ -155,7 +155,7 @@ func TestDefaultProfile(t *testing.T) {
 				RetryBudgetRatio:    0.1,
 				MaxResponseBytes:    4 << 20,
 				PropagateTrace:      true,
-				AllowPrivateNetwork: true,
+				AllowPrivateNetwork: false,
 				Breaker: httpclient.BreakerConfig{
 					FailureThreshold: 0.5,
 					MinRequests:      20,

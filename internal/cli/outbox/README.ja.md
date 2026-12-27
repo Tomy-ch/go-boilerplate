@@ -4,7 +4,7 @@ outbox relay プロセスを起動し、dead 行を復帰させる `replay` サ�
 
 ## 役割
 
-このコマンドはトランザクショナル outbox パターンの「配信側」を実装します。パターン自体は [`docs/design/outbox.md`](../../../docs/design/outbox.md) を参照してください。常駐する relay は outbox を周期的に poll して pending 行を publish し、`replay` はリトライを使い切った行（`dead`）を `pending` に戻す運用上の復旧経路です。publish ループが独自のプロセスライフサイクルを持てるよう常駐型の独立したエントリポイントとし、その判定ロジックは薄いコマンド配線から切り離して単体テスト可能なコアに保っています。
+このコマンドはトランザクショナル outbox パターンの「配信側」を実装します。パターン自体は [`docs/design/outbox.md`](../../../docs/design/outbox.md) を参照してください。常駐する relay は outbox を周期的に poll して pending 行を publish し、`replay` は配送が恒久的に失敗した行（`dead`）を `pending` に戻す運用上の復旧経路です。publish ループが独自のプロセスライフサイクルを持てるよう常駐型の独立したエントリポイントとし、その判定ロジックは薄いコマンド配線から切り離して単体テスト可能なコアに保っています。
 
 ## コマンド
 

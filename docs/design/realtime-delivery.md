@@ -75,15 +75,15 @@ stateDiagram-v2
     Pending --> Pending: predecessor on same ordering_key unpublished<br/>→ not claimable (head-of-line)
     Pending --> Claimed: claim — FOR UPDATE SKIP LOCKED<br/>AND next_attempt_at <= now()<br/>AND no earlier unpublished sequence on this key
     Claimed --> Published: append OK → publish wakeup → MarkPublished
-    Claimed --> Pending: retryable error → next_attempt_at += backoff (full jitter, cap 60 s)
+    Claimed --> Pending: retryable error → next_attempt_at = now() + backoff (full jitter, cap 60 s)
     Claimed --> Dead: permanent error → MarkDead
     Dead --> Pending: ReplayDead (operator)
     note right of Dead
       A dead head halts its stream: successors stay Pending
-      (never claimed). Surfaced as realtime_blocked_streams.
-      The realtime channel produces no permanent error of
-      its own — payload validity is checked before emit —
-      so this state is reached only through a systemic fault.
+      (never claimed). Surfaced as outbox.blocked_streams.
+      On the realtime channel this state means a defect:
+      an invalid or oversized event, an eventId mismatch,
+      or a sequence conflict.
     end note
 ```
 
@@ -334,7 +334,7 @@ stateDiagram-v2
 | **replay floor** | The oldest sequence still replayable. Derived from the log and its append watermark: `cursor + 1` absent while a later item exists, or present but older than retention → `410`; nothing after the cursor and `cursor < watermark` → `410` (what followed was appended and has aged out); nothing after and `cursor >= watermark` → replayable, whether the client is caught up or the relay has not reached the cursor yet. Whether the item *at* the cursor survives plays no part, and the initial position is the cursor `0` against a watermark of `0`. |
 | **append watermark** | The highest sequence the relay has written to a stream's EventLog. Kept per stream and never rolled back, so it outlives the events themselves — which is what separates "gone with the retention" from "not written yet" once an item is missing. |
 | **wakeup** | The SNS → SQS notification "re-read stream S after your cursor". Stateless; duplicates coalesce; loss is covered by catch-up. |
-| **blocked stream** | A stream whose head row is dead; halted until replayed; counted by `realtime_blocked_streams`. |
+| **blocked stream** | A stream whose head row is dead; halted until replayed; counted by `outbox.blocked_streams`. |
 | **ticket** | The opaque 256-bit credential presented on connect, stored hashed, bound to subject / destination / scope / expiry, reusable for its 5-minute TTL. |
 | **connection maximum lifetime** | The 1-hour bound on an established connection, after which `REAUTHENTICATE` is sent. Independent of the ticket TTL. |
 | **grant** | The bindings a verified ticket confers on a connection (`boundary/realtime.StreamGrant`): subject, destination, scope, initial cursor. The ticket is the credential; the grant is what verifying it yields, carried in the request context to the stream handler. |

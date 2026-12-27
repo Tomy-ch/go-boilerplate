@@ -65,3 +65,25 @@ func TestNewGuardedHTTPClientTransport(t *testing.T) {
 		})
 	})
 }
+
+func Test_permissiveDialControl(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("SSRFガードが拒否する宛先も含めて全て許可する", func(t *testing.T) {
+			t.Parallel()
+
+			ctx := context.Background()
+			control := permissiveDialControl(false)
+
+			// guardedDialControl が拒否する宛先（loopback / link-local / 予約帯）でも nil を返す。
+			require.NoError(t, control(ctx, "tcp", "127.0.0.1:8080", nil))
+			require.NoError(t, control(ctx, "tcp", "169.254.169.254:80", nil))
+			require.NoError(t, control(ctx, "tcp", "192.0.2.1:80", nil))
+			// パース不能なアドレスでも fail-close しない（テスト用の素通し）。
+			require.NoError(t, control(ctx, "tcp", "noport", nil))
+		})
+	})
+}
