@@ -38,8 +38,8 @@ stateDiagram-v2
     Building --> Wired: BindHandler×N (RegisterHandlers) ＋ ApplyExtends (middleware ソート＆適用) ＋ RegisterHTTPServerHooks
     Wired --> Listening: fx OnStart → net listen port → go srv.Serve(ln)
     Wired --> RollingBack: serve の起動フックが失敗
-    RollingBack --> [*]: 起動済みの participant、続いて fx の OnStop フック → エラーを返してプロセス終了
-    Wired --> Draining: 起動中の SIGINT/SIGTERM → 先に起動を終える
+    RollingBack --> [*]: 起動済みの participant、続いて fx の OnStop フック → プロセス終了（エラーがあれば返す）
+    Wired --> RollingBack: HTTP を開く前に SIGINT/SIGTERM を観測 → participant の起動を終え、HTTP は開かない
     Listening --> Serving: request → middleware チェーン → handler → 応答（常駐）
     Serving --> Listening: 応答送出
     Listening --> Draining: SIGINT/SIGTERM → RunServer の ctx.Done()
@@ -47,7 +47,7 @@ stateDiagram-v2
     Stopped --> [*]: fx OnStop 完了 → プロセス終了
 
     note right of Draining
-      停止の猶予は 1 つで、RunServer がシグナルを観測した時か serve の起動フックが失敗した時の、早い方から始まり（稼働時間に消費されない）、始め直さない。起動中のシグナルでは、先に起動を終える。起動の残り・巻き戻し・停止がこの猶予を分け合い、尽きると、片付けが終わる前にプロセスが終わることがある。
+      停止の猶予は 1 つで、RunServer がシグナルを観測した時か serve の起動フックが失敗した時の、早い方から始まり（稼働時間に消費されない）、始め直さない。HTTP を開く前にシグナルを観測したら、participant の起動を終えてから、HTTP を開かずに巻き戻す。起動の残り・巻き戻し・停止がこの猶予を分け合い、尽きると、片付けが終わる前にプロセスが終わることがある。
     end note
     note right of Building
       メトリクスサーバは非本番モードでのみ起動（StartMetricsAndResolveStop）。

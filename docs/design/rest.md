@@ -38,8 +38,8 @@ stateDiagram-v2
     Building --> Wired: BindHandler×N (RegisterHandlers) + ApplyExtends (sort & apply middleware) + RegisterHTTPServerHooks
     Wired --> Listening: fx OnStart → net listen port → go srv.Serve(ln)
     Wired --> RollingBack: the serve start hook fails
-    RollingBack --> [*]: started participants, then fx OnStop hooks → process exits with the errors
-    Wired --> Draining: SIGINT/SIGTERM during startup → startup finishes first
+    RollingBack --> [*]: started participants, then fx OnStop hooks → process exits, with the errors if any
+    Wired --> RollingBack: SIGINT/SIGTERM observed before HTTP opens → participants finish starting, HTTP is not opened
     Listening --> Serving: request → middleware chain → handler → response (resident)
     Serving --> Listening: response sent
     Listening --> Draining: SIGINT/SIGTERM → ctx.Done() in RunServer
@@ -47,7 +47,7 @@ stateDiagram-v2
     Stopped --> [*]: fx OnStop done → process exits
 
     note right of Draining
-      One shutdown grace starts when RunServer observes the signal or the serve start hook fails, whichever comes first (not consumed by uptime), and never restarts. A signal during startup lets startup finish first. The rest of startup, the rollback and the shutdown share the grace; if it runs out, the process may exit before cleanup completes.
+      One shutdown grace starts when RunServer observes the signal or the serve start hook fails, whichever comes first (not consumed by uptime), and never restarts. A signal observed before HTTP opens lets the participants finish starting, then rolls them back without opening HTTP. The rest of startup, the rollback and the shutdown share the grace; if it runs out, the process may exit before cleanup completes.
     end note
     note right of Building
       a metrics server is started in non-production mode only (StartMetricsAndResolveStop).
