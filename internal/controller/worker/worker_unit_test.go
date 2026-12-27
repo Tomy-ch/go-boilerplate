@@ -401,34 +401,6 @@ func Test_run_routePermanent(t *testing.T) {
 
 			require.NoError(t, r.routePermanent(context.Background(), delivery{msg: message, stopExtend: noExtend}, cause))
 		})
-
-		t.Run("退避のログの出力が詰まっても、Ack を遅らせない", func(t *testing.T) {
-			t.Parallel()
-			synctest.Test(t, func(t *testing.T) {
-				ctrl := gomock.NewController(t)
-				consumer, failure := mock_worker.NewMockConsumer(ctrl), mock_worker.NewMockFailureHandler(ctrl)
-				failure.EXPECT().Fail(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
-				began := time.Now()
-				var ackedAfter time.Duration
-				consumer.EXPECT().Ack(gomock.Any(), gomock.Any()).DoAndReturn(func(context.Context, bw.Message) error {
-					ackedAfter = time.Since(began)
-					return nil
-				})
-				logger := mock_logging.NewMockLogger(ctrl)
-				logger.EXPECT().Named("worker.process").Return(logger)
-				logger.EXPECT().Warn(gomock.Any(), gomock.Any(), gomock.Any()).Do(
-					func(context.Context, string, ...*logging.Field) { time.Sleep(time.Minute) },
-				)
-				w := testWorker{name: "w", cons: consumer, failure: failure}
-				r := newRun(newTestEngine(t, baseSettings(), w), w)
-				r.e.log = logger
-
-				require.NoError(t, r.routePermanent(context.Background(), delivery{msg: bw.Message{ID: "a"}, stopExtend: noExtend}, cause))
-
-				assert.Zero(t, ackedAfter)
-				assert.Equal(t, time.Minute, time.Since(began)) // ログを書き終えるまで戻らない
-			})
-		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {

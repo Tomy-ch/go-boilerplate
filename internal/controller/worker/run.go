@@ -440,18 +440,14 @@ func (r *run) routePermanent(ctx context.Context, d delivery, cause error) error
 		r.logErr(ctx, "worker.failure", "failure handler error", err)
 		return err
 	}
+	// Ack の前の延長の停止は drain の期限を越えて待ち得るため、退避できたことを先に残す。
 	r.e.met.DLQ(ctx)
-	// 延長の停止を待つ Ack と、出力先を待つログは、どちらも長引き得る。互いを遅らせないよう並行させる。
-	var logged sync.WaitGroup
-	logged.Go(func() {
-		r.e.log.Named("worker.process").Warn(
-			ctx,
-			"permanent failure, routed to dead-letter",
-			append(msgFields(r.name, d.msg), logging.Error(logging.ErrorKey, cause))...,
-		)
-	})
+	r.e.log.Named("worker.process").Warn(
+		ctx,
+		"permanent failure, routed to dead-letter",
+		append(msgFields(r.name, d.msg), logging.Error(logging.ErrorKey, cause))...,
+	)
 	r.ack(ctx, d)
-	logged.Wait()
 	return nil
 }
 
