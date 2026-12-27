@@ -69,6 +69,7 @@ jobs:
       # setup-localize:begin
       # This repository frees the runner at once instead of waiting; `make ci-verdict` reads the results before a merge.
       - name: Pass without reading the results
+        if: env.READ_RESULTS == 'false'
         shell: bash
         run: echo "This job read no check result. Run \`make ci-verdict PR=<number>\` before merging." >> "$GITHUB_STEP_SUMMARY"
 

@@ -176,9 +176,11 @@ jobs:
       - name: Compare the removal markers with the baseline
         if: always() && inputs.check == 'pull-request'
         run: go run ./scripts/lint/marker-baseline
+      # boilerplate-only:end
 
+      # setup-localize:begin
       # CI Gate does not run this comparison in this repository, and a workflow of any name can drift.
       - name: Verify the declared checks against the repository
         if: always() && inputs.check == 'pull-request'
         run: go run ./scripts/workflow/pr-checks check
-      # boilerplate-only:end
+      # setup-localize:end

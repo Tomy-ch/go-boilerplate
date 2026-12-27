@@ -142,7 +142,6 @@ jobs:
       - name: Verify localization and self-destruct
         run: make setup-verify
 
-      # An initialized repository requires CI Gate, so the gate must wait for the checks there.
       - name: Verify CI Gate reads the results
         run: |
           set -euo pipefail
