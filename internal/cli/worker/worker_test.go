@@ -68,7 +68,7 @@ func Test_runWorker(t *testing.T) {
 					return nil
 				}
 				ctx, cancel := context.WithCancel(context.WithValue(context.Background(), ctxKey{}, "trace"))
-				cancel()
+				time.AfterFunc(2*testGrace, cancel) // grace より長く動いた後の停止
 
 				require.NoError(t, runWorker(ctx, "w", testGrace, start, stop))
 
@@ -137,6 +137,41 @@ func Test_runWorker(t *testing.T) {
 
 				assert.Equal(t, testGrace, time.Since(began))
 			})
+		})
+
+		t.Run("停止処理の後に遅れて届いた結果を、期限を待たずに返す", func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				wantErr := xerrors.New("fatal")
+				done := make(chan error, 1)
+				start := func(context.Context, string) <-chan error { return done }
+				stop := func(context.Context) error {
+					time.AfterFunc(testGrace/4, func() { done <- wantErr })
+					return nil
+				}
+				ctx, cancel := context.WithCancel(context.Background())
+				cancel()
+				began := time.Now()
+
+				require.ErrorIs(t, runWorker(ctx, "w", testGrace, start, stop), wantErr)
+
+				assert.Equal(t, testGrace/4, time.Since(began))
+			})
+		})
+
+		t.Run("停止処理が失敗しても、実行結果がnilならnilを返す", func(t *testing.T) {
+			t.Parallel()
+
+			done := make(chan error, 1)
+			start := func(context.Context, string) <-chan error { return done }
+			stop := func(context.Context) error {
+				done <- nil
+				return xerrors.New("stop failed")
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+
+			require.NoError(t, runWorker(ctx, "w", testGrace, start, stop))
 		})
 
 		t.Run("停止処理が失敗しても、実行結果を返す", func(t *testing.T) {

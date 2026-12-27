@@ -1390,6 +1390,29 @@ func Test_run_loop(t *testing.T) {
 			})
 		})
 
+		t.Run("Fatalの後にdrainが打ち切られても、そのFatalを返す", func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				release := make(chan struct{})
+				f := testkit.NewFake()
+				f.Enqueue(bw.Message{ID: "fatal"}, bw.Message{ID: "stuck"})
+				w := testWorker{name: "w", cons: f, handler: handlerFunc(func(_ context.Context, m bw.Message) error {
+					if m.ID == "fatal" {
+						return apperror.ErrFatal
+					}
+					<-release
+					return nil
+				})}
+				set := baseSettings()
+				began := time.Now()
+
+				require.ErrorIs(t, newRun(newTestEngine(t, set, w), w).loop(context.Background()), apperror.ErrFatal)
+
+				assert.Equal(t, set.DrainTimeout, time.Since(began))
+				close(release)
+			})
+		})
+
 		t.Run("drainが打ち切られるまでにFatalが無ければnilを返し、未完了のメッセージはAckしていない", func(t *testing.T) {
 			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
