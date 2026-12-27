@@ -22,10 +22,10 @@ var (
 	triggerKeyRe     = regexp.MustCompile(`^\s+['"]?([A-Za-z_-]+)['"]?\s*:`)
 	plainRe          = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9._/-]*$`)
 	yamlWordRe       = regexp.MustCompile(`(?i)^(true|false|null|yes|no|on|off|y|n)$`)
-	setupMiseRe      = regexp.MustCompile(`\./\.github/actions/setup-mise([^\w-]|$)|\buses['"]?\s*:.*\\`)
+	setupMiseRe      = regexp.MustCompile(`\./\.github/actions/setup-mise([^\w.-]|$)|\buses['"]?\s*:(\s*$|.*\\)`)
 	concurrencyKeyRe = regexp.MustCompile(`^  (group|cancel-in-progress):\s*(.+)$`)
-	refRe            = regexp.MustCompile(`\$\{\{\s*github\.ref\s*\}\}|` +
-		`\$\{\{(?:[^'}]|'[^']*')*\bformat\((?:[^')}]|'[^']*')*,\s*github\.ref\s*[,)]`)
+	refRe            = regexp.MustCompile(`\$\{\{\s*(github\.ref|(github\.event_name == 'push' && '[^']*' \|\| )?` +
+		`format\('[^']*\{0\}[^']*',\s*github\.ref\))\s*\}\}`)
 
 	cancelsOnPullRequest = []string{"true", "${{ github.event_name == 'pull_request' }}"}
 	miseFiles            = []string{"mise.toml", ".github/actions/setup-mise/action.yaml"}
@@ -170,7 +170,9 @@ func (w workflow) inspect(check *prCheck, trigger span) []error {
 }
 
 func (w workflow) usesMise() bool {
-	return slices.ContainsFunc(w.lines, func(line string) bool { return setupMiseRe.MatchString(stripComment(line)) })
+	on, _ := w.block("on")
+	outside := slices.Concat(w.lines[:on.start], w.lines[on.end:])
+	return slices.ContainsFunc(outside, func(line string) bool { return setupMiseRe.MatchString(stripComment(line)) })
 }
 
 func (w workflow) cancelsStaleRuns() bool {

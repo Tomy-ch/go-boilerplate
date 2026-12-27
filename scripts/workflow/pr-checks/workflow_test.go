@@ -438,7 +438,15 @@ func Test_workflow_inspect(t *testing.T) {
 			t.Parallel()
 			problems := inspect(t, newCheck(t, self), "on:\n  pull_request:\n"+testConcurrency+"      -  \"uses\": ./.github/actions/setup-mise\n")
 			require.Len(t, problems, 1)
-			assert.ErrorIs(t, problems[0], errMiseUnwatched)
+			require.ErrorIs(t, problems[0], errMiseUnwatched)
+		})
+
+		t.Run("ref を比べるだけの group を報告する", func(t *testing.T) {
+			t.Parallel()
+			concurrency := "concurrency:\n  group: ${{ github.ref == 'x' }}\n  cancel-in-progress: true\n"
+			problems := inspect(t, newCheck(t, self), "on:\n  pull_request:\n"+concurrency)
+			require.Len(t, problems, 1)
+			require.ErrorIs(t, problems[0], errConcurrency)
 		})
 
 		t.Run("古い run を取り消さない検査を報告する", func(t *testing.T) {
@@ -482,6 +490,7 @@ func Test_workflow_usesMise(t *testing.T) {
 		t.Run("エスケープを含む値は、読めないので使っているとみなす", func(t *testing.T) {
 			t.Parallel()
 			assert.True(t, newWorkflow("a.yaml", "      - uses: \"./.github/actions/setup\\u002dmise\"").usesMise())
+			assert.True(t, newWorkflow("a.yaml", "      - uses:\n          \"./.github/actions/setup\\u002dmise\"").usesMise())
 		})
 	})
 
@@ -492,6 +501,13 @@ func Test_workflow_usesMise(t *testing.T) {
 			t.Parallel()
 			assert.False(t, newWorkflow("a.yaml", "      # uses: ./.github/actions/setup-mise").usesMise())
 			assert.False(t, newWorkflow("a.yaml", "      - uses: ./.github/actions/setup-mise-extra").usesMise())
+			assert.False(t, newWorkflow("a.yaml", "      - uses: ./.github/actions/setup-mise.extra").usesMise())
+		})
+
+		t.Run("on の中に書いたパスは数えない", func(t *testing.T) {
+			t.Parallel()
+			body := "on:\n  workflow_dispatch:\n    inputs:\n      action:\n        default: ./.github/actions/setup-mise\njobs:\n"
+			assert.False(t, newWorkflow("a.yaml", body).usesMise())
 		})
 	})
 }
@@ -515,7 +531,7 @@ func Test_workflow_cancelsStaleRuns(t *testing.T) {
 		t.Run("format で ref を埋め込む group を認める", func(t *testing.T) {
 			t.Parallel()
 			assert.True(t, cancels("${{ github.event_name == 'push' && 'x' || format('x-{0}', github.ref) }}", "true"))
-			assert.True(t, cancels("${{ format('{0}-{1}', github.ref, github.job) }}", "true"))
+			assert.True(t, cancels("${{ format('x-{0}', github.ref) }}", "true"))
 		})
 	})
 
@@ -540,6 +556,12 @@ func Test_workflow_cancelsStaleRuns(t *testing.T) {
 		t.Run("ref を比べるだけの group は、pull request どうしで同じ値になるので認めない", func(t *testing.T) {
 			t.Parallel()
 			assert.False(t, cancels("${{ github.ref == 'refs/heads/main' }}", "true"))
+		})
+
+		t.Run("ref が値に入ると言い切れない式を認めない", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, cancels("${{ github.event_name == 'pull_request' && 'x' || format('x-{0}', github.ref) }}", "true"))
+			assert.False(t, cancels("${{ format('x', github.ref) }}", "true"))
 		})
 
 		t.Run("pull request で取り消さない書き方を認めない", func(t *testing.T) {
