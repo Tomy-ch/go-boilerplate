@@ -41,6 +41,7 @@ type revocationFixture struct {
 	revoker  ucrealtime.AccessRevoker
 	registry *stream.Registry
 	clk      *clocktestkit.StepClock
+	log      *rttestkit.EventLog
 }
 
 // failingTicketStore は、readable 回の照合の後、ticket を読めなくなる store です。
@@ -97,20 +98,18 @@ func newRevocationServerWithStore(t *testing.T, tickets rt.StreamTicketStore) *r
 	)
 	require.NoError(t, err)
 
-	replayLog := rttestkit.NewEventLog()
-	seedEvents(replayLog, 1)
-	cursorLog := rttestkit.NewEventLog()
-	seedEvents(cursorLog, 1)
+	log := rttestkit.NewEventLog()
+	seedEvents(log, 1)
 
-	registry := stream.NewRegistry(ucrealtime.NewReplayer(replayLog, tf), newSSESleeper(), logger, tf,
-		observability.NewNoopRealtimeMetrics(t), ucrealtime.NewHealth(replayLog), stream.Settings{})
+	registry := stream.NewRegistry(ucrealtime.NewReplayer(log, tf), newSSESleeper(), logger, tf,
+		observability.NewNoopRealtimeMetrics(t), ucrealtime.NewHealth(log), stream.Settings{})
 
 	e := echo.New()
 	UseAppErrorHandlerWithLogger(t, e, logger,
 		instrumentation.LoggingMiddleware(logger, logging.NewTestLogFieldBuilder(t), redaction.FromSpec(spec)).Middleware,
 		inbound.OpenAPIMiddleware(spec, skipper.New(), authFunc).Middleware,
 	)
-	stream.BindHandler(e, tf, ucrealtime.NewCursorValidator(cursorLog, clk, tf), registry)
+	stream.BindHandler(e, tf, ucrealtime.NewCursorValidator(log, clk, tf), registry)
 
 	return &revocationFixture{
 		srv:      StartServer(t, e),
@@ -118,6 +117,7 @@ func newRevocationServerWithStore(t *testing.T, tickets rt.StreamTicketStore) *r
 		revoker:  ucrealtime.NewAccessRevoker(tickets, fanoutToRegistry{registry: registry}, clk, tf),
 		registry: registry,
 		clk:      clk,
+		log:      log,
 	}
 }
 
@@ -130,12 +130,19 @@ func (f *revocationFixture) passMinutes(t *testing.T, n int) {
 	}
 }
 
-// issue は、subject へ destination の ticket を発行し、生値を返します。
+// issue は、subject へ streamTestDestination の ticket を発行し、生値を返します。
 func (f *revocationFixture) issue(t *testing.T, subject string) string {
 	t.Helper()
 
+	return f.issueFor(t, subject, streamTestDestination)
+}
+
+// issueFor は、subject へ destination の ticket を発行し、生値を返します。
+func (f *revocationFixture) issueFor(t *testing.T, subject string, destination rt.StreamID) string {
+	t.Helper()
+
 	view, err := f.issuer.Issue(context.Background(), ucrealtime.IssueTicketInput{
-		Subject: subject, Destination: streamTestDestination, InitialCursor: 0,
+		Subject: subject, Destination: destination, InitialCursor: 0,
 	})
 	require.NoError(t, err)
 

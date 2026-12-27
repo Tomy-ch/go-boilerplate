@@ -12,6 +12,7 @@ import (
 	"go-boilerplate/internal/controller/handler/v1/users/detail/gen"
 	"go-boilerplate/internal/observability"
 	"go-boilerplate/internal/usecase/user"
+	"go-boilerplate/internal/usecase/withdrawal"
 	"go-boilerplate/pkg/xerrors"
 
 	"github.com/labstack/echo/v5"
@@ -19,15 +20,17 @@ import (
 )
 
 type server struct {
-	tracer observability.LayerTracer
-	uc     user.Usecase
+	tracer     observability.LayerTracer
+	uc         user.Usecase
+	withdrawal withdrawal.Usecase
 }
 
 // BindHandler は、ユーザー詳細のハンドラを Echo に登録します。
-func BindHandler(e *echo.Echo, tf observability.TracerFactory, uc user.Usecase) {
+func BindHandler(e *echo.Echo, tf observability.TracerFactory, uc user.Usecase, wd withdrawal.Usecase) {
 	gen.RegisterHandlers(e, gen.NewStrictHandler(&server{
-		tracer: tf.Controller(),
-		uc:     uc,
+		tracer:     tf.Controller(),
+		uc:         uc,
+		withdrawal: wd,
 	}, nil))
 }
 
@@ -137,7 +140,7 @@ func (s *server) PatchUsersDetail(ctx context.Context, request gen.PatchUsersDet
 	return gen.PatchUsersDetail200JSONResponse(toUserResponse(res)), nil
 }
 
-// DeleteUsersDetail は、指定されたUUIDに該当するユーザーを論理削除します。
+// DeleteUsersDetail は、指定されたUUIDに該当するユーザーを退会させます。
 func (s *server) DeleteUsersDetail(ctx context.Context, request gen.DeleteUsersDetailRequestObject) (gen.DeleteUsersDetailResponseObject, error) {
 	ctx, endSpan := s.tracer.Start(ctx)
 	defer endSpan()
@@ -149,7 +152,7 @@ func (s *server) DeleteUsersDetail(ctx context.Context, request gen.DeleteUsersD
 
 	id := conv.UUID(request.UserId)
 
-	if err := s.uc.DeleteUser(ctx, &authn, id); err != nil {
+	if err := s.withdrawal.Withdraw(ctx, &authn, id); err != nil {
 		return nil, err
 	}
 

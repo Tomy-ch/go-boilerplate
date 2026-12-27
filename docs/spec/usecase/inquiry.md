@@ -41,6 +41,17 @@ methods:
     signature: IssueFeedTicket(ctx context.Context, authn *auth.Authn) (TicketView, error)
 ```
 
+購読の権利の失効は、退会の API と worker だけが使う。worker に ticket の発行の依存を持ち込まないよう、独立した
+インターフェースに分ける（`outbox.GCUsecase` と同じ形）。
+
+```yaml
+package: internal/usecase/inquiry
+interface: RevocationUsecase
+methods:
+  - name: RevokeStreamAccess  # 利用者の会話 stream と feed の、発行済み ticket の無効化と接続の切断
+    signature: RevokeStreamAccess(ctx context.Context, userID uuid.UUID) error
+```
+
 ## DTOs
 
 ```yaml
@@ -141,6 +152,8 @@ output:
 - name: realtime.SequenceAllocator        # boundary/realtime。Allocate(streamID)（行ロックを commit まで保持）/ Current(streamID)（現在位置の読み出し）
 - name: outbox.EmitUsecase                # 2 行 emit（realtime channel、ordering_key / ordering_sequence 付き）
 - name: realtime.TicketIssuer             # internal/usecase/realtime（機構の usecase）。subject × destination × scope × expiry に bind した ticket を発行し boundary/realtime.StreamTicketStore へ保存する
+- name: realtime.AccessRevoker            # internal/usecase/realtime。ticket を無効にし、開いている接続を閉じるよう伝える（RevocationUsecase）
+- name: auth.SubjectFinder                # boundary/auth。内部ユーザーから subject を引く（RevocationUsecase）
 - name: authz.Authorizer                  # 運営操作の admin ロール判定
 - name: observability.TracerFactory
 - name: pkg/uuid                          # id の UUIDv7 採番
@@ -272,6 +285,23 @@ output:
     - ErrPermissionDenied → 403
 ```
 
+### RevokeStreamAccess
+
+```yaml
+- method: RevokeStreamAccess
+  tx_required: false
+  steps:
+    - "subjects.FindSubjectsByUserID(userID)。失敗したら、失効を試みずに返す"
+    - "repo.FindActiveByUserID(userID)。ErrNotFound なら feed だけを対象にする。それ以外の失敗でも feed は失効させる"
+    - "subject × stream の組ごとに realtime.AccessRevoker.Revoke。1 件の失敗で止めず、失敗をまとめて返す"
+  calls:
+    - auth.SubjectFinder.FindSubjectsByUserID
+    - inquiry.Repository.FindActiveByUserID
+    - realtime.AccessRevoker.Revoke
+  errors:
+    - 各呼び出しの失敗を伝播
+```
+
 ## Notes
 
 - **realtime adapter の置き場所。** feature event → `DeliveryEvent` の変換（destination の決定、event type、payload の組み立て、
@@ -301,9 +331,9 @@ output:
 - **認可の場所。** 利用者は `UserID` で自分の問い合わせに閉じ（構造的に他者の問い合わせへ到達しない）、運営は `authz` で
   admin ロールを判定する。ticket 発行時に認可した subject × destination を Realtime Delivery が保持し、Streamer は認可を
   行わない（[ADR-0074 (query-ticket-stream-authentication)]）。
-- **失効の呼び出し。** 利用者の退会（`docs/spec/usecase/user.md` の `DeleteUser`）は、soft-delete と同じ tx の後に
-  `realtime` の失効 seam を subject × 問い合わせ stream で呼ぶ義務を負う。これは当該 feature の spec 側に書く義務であり、
-  本 spec は責務の所在だけを記す。`user/usecase.md` への追記と実装は Phase 9（inquiry feature）で行う。運営の admin ロールを
+- **失効の呼び出し。** 利用者が退会したら、その利用者の全 subject について、会話 stream と feed の購読の権利を
+  `RevokeStreamAccess` で失効させる。いつ呼ぶかは `docs/spec/usecase/user.md` の `DeleteUser` に書く。feed を含めるのは、
+  運営の利用者も退会するため。購読していない利用者の失効は何も起こさない。運営の admin ロールを
   剥奪する書き込み経路は現時点で存在しない（`internal/usecase/user/role` は読み取りのみ）ため呼び出し元も存在しない。
   剥奪経路を追加する変更は、同時に feed stream について失効 seam を呼ぶ義務を負う。
 - **idempotency。** `AppendMessage` と `Reply` の handler は idempotency middleware に opt-in する。Idempotency-Key の scope は

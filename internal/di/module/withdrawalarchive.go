@@ -12,7 +12,7 @@ import (
 	"go-boilerplate/internal/observability"
 	queuemetrics "go-boilerplate/internal/observability/metrics/queue"
 	workerbd "go-boilerplate/internal/usecase/boundary/worker"
-	"go-boilerplate/internal/usecase/user"
+	"go-boilerplate/internal/usecase/withdrawal"
 	"go-boilerplate/pkg/xerrors"
 )
 
@@ -75,10 +75,9 @@ func provideWithdrawalArchiveQueue(
 }
 
 // provideWithdrawalArchiveWorker は、退会証跡 worker を組み立てます。
-// broker adapter の生成をここに置くのは、controller 層が infrastructure を import できないためです。
 func provideWithdrawalArchiveWorker(
 	queue withdrawalArchiveQueue,
-	archive user.ArchiveUsecase,
+	wd withdrawal.Usecase,
 	tf observability.TracerFactory,
 	logger logging.Logger,
 ) workerbd.Worker {
@@ -93,7 +92,7 @@ func provideWithdrawalArchiveWorker(
 	return withdrawalarchive.New(
 		sqs.NewConsumer(queue.api, queue.cfg, tf),
 		failure,
-		archive,
+		wd,
 		tf,
 		logger,
 	)

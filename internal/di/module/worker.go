@@ -28,6 +28,7 @@ func WorkerModule() fx.Option {
 			// SQS など QueueStatsProvider を実装する adapter を使う worker のときだけ任意登録します。
 			provideWithdrawalArchiveQueueStats, // sample-api:line
 		),
+		RealtimeRevocationModule(), // sample-api:line
 		fx.Provide(
 			observability.NewWorkerMetrics,
 			diworker.ProvideEngine,
@@ -38,7 +39,7 @@ func WorkerModule() fx.Option {
 		// 0 < DrainTimeout < grace を検証する。違反時は fx.New の構築が失敗する。
 		fx.Invoke(diworker.ValidateShutdownGrace),
 		fx.Invoke(hook.RegisterWorkerHooks),
-		// queue depth / DLQ 収集器を Prometheus レジストリへ登録する（対象が無ければ何も出さない）。
+		// queue depth / DLQ 収集器を Prometheus レジストリへ登録する。
 		fx.Invoke(queuemetrics.RegisterStatsCollector),
 	)
 }

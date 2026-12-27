@@ -20,6 +20,7 @@ func TestControllerModule_GraphIsValid(t *testing.T) {
 		core.ValidatorModule(), core.RedactionModule(), core.SecurityCookieModule(),
 		core.AuthnModule(), core.BasicAuthModule(), core.SkipperModule(),
 		InfrastructureModule(), RealtimeAdapterModule(), UsecaseModule(),
+		fx.Provide(provideRealtimeFanout, provideRevocationNotifier, provideAccessRevoker),
 		server.MiddlewareModule(), server.Module(), server.HookModule(),
 		ServeSignInModule(), ControllerModule(),
 	)
