@@ -295,6 +295,26 @@ func Test_storage_List(t *testing.T) {
 			assert.Empty(t, got.NextCursor)
 		})
 
+		t.Run("続きなしの応答に付いた続きの位置は無視し、最終ページとして返す", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := listFrom(t, "<IsTruncated>false</IsTruncated>"+tokenElement+datedObject)
+
+			require.NoError(t, err)
+			assert.Equal(t, []string{"products/keymark.png"}, listedKeys(got))
+			assert.Empty(t, got.NextCursor)
+		})
+
+		t.Run("続きの有無も位置も無い応答は、最終ページとして返す", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := listFrom(t, datedObject)
+
+			require.NoError(t, err)
+			assert.Equal(t, []string{"products/keymark.png"}, listedKeys(got))
+			assert.Empty(t, got.NextCursor)
+		})
+
 		t.Run("対象が無ければ空を返す", func(t *testing.T) {
 			t.Parallel()
 
@@ -311,6 +331,48 @@ func Test_storage_List(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("更新時刻の無いオブジェクトが混じれば、ページごと失敗にする", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := listFrom(t, "<IsTruncated>true</IsTruncated>"+tokenElement+datedObject+
+				"<Contents><Key>products/keymark-2.png</Key></Contents>")
+
+			assertListRejected(t, got, err)
+		})
+
+		t.Run("更新時刻がゼロ値のオブジェクトが混じれば、ページごと失敗にする", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := listFrom(t, "<IsTruncated>false</IsTruncated>"+datedObject+
+				"<Contents><Key>products/keymark-2.png</Key><LastModified>0001-01-01T00:00:00Z</LastModified></Contents>")
+
+			assertListRejected(t, got, err)
+		})
+
+		t.Run("続きがあるのに位置が無ければ失敗にする", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := listFrom(t, "<IsTruncated>true</IsTruncated>"+datedObject)
+
+			assertListRejected(t, got, err)
+		})
+
+		t.Run("続きがあるのに位置が空なら失敗にする", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := listFrom(t, "<IsTruncated>true</IsTruncated><NextContinuationToken></NextContinuationToken>"+datedObject)
+
+			assertListRejected(t, got, err)
+		})
+
+		t.Run("続きの有無が無いのに位置があれば失敗にする", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := listFrom(t, tokenElement+datedObject)
+
+			assertListRejected(t, got, err)
+		})
 
 		t.Run("接続に失敗しても、接頭辞とカーソルをエラーの文に残さない", func(t *testing.T) {
 			t.Parallel()
@@ -509,6 +571,33 @@ func listedKeys(r boundary.ListResult) []string {
 		keys = append(keys, o.Key)
 	}
 	return keys
+}
+
+const (
+	tokenElement = "<NextContinuationToken>tokenmark</NextContinuationToken>"
+	datedObject  = "<Contents><Key>products/keymark.png</Key><LastModified>2026-01-02T03:04:05Z</LastModified></Contents>"
+)
+
+// listFrom は、ListObjectsV2 の結果の中身が elements である応答を返すサーバーに対して列挙します。
+func listFrom(t *testing.T, elements string) (boundary.ListResult, error) {
+	t.Helper()
+
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "<ListBucketResult>"+elements+"</ListBucketResult>")
+	}))
+	t.Cleanup(ts.Close)
+
+	return newStorage(t, ts.URL, testBucket).List(t.Context(), boundary.ListQuery{Prefix: "products/"})
+}
+
+// assertListRejected は、列挙が結果を返さずに失敗し、エラーの文に応答のキーと位置が残らないことを確かめます。
+func assertListRejected(t *testing.T, got boundary.ListResult, err error) {
+	t.Helper()
+
+	require.ErrorIs(t, err, apperror.ErrUnavailable)
+	assert.Equal(t, boundary.ListResult{}, got)
+	assert.NotContains(t, err.Error(), "keymark")
+	assert.NotContains(t, err.Error(), "tokenmark")
 }
 
 // readAll は、io.Reader を最後まで読み切って返すテストヘルパーです。
