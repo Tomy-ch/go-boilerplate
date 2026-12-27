@@ -27,7 +27,8 @@ surfaces as `503` via `apperror.ErrUnavailable`). On success the usecase reports
 This is a permanent handler that follows the standard pattern documented in the
 [parent handler guide](../README.md): a `server` struct built by `BindHandler`
 through `gen.NewStrictHandler` / `gen.RegisterHandlers`, with the
-observability middleware running the operation in a span and a single usecase call.
+observability middleware running the operation in a span. The handler makes a single
+usecase call.
 
 ```go
 func BindHandler(
