@@ -9,6 +9,7 @@ import (
 	"go-boilerplate/internal/usecase/boundary/auth"
 	"go-boilerplate/internal/usecase/boundary/authz"
 	"go-boilerplate/internal/usecase/coupon/command"
+	"go-boilerplate/internal/usecase/tools/datetime"
 	"go-boilerplate/pkg/decimal"
 	"go-boilerplate/pkg/ptr"
 	"go-boilerplate/pkg/uuid"
@@ -95,6 +96,7 @@ func (u *usecase) IssuePromotionalCoupons(
 		return IssuePromotionalCouponsView{}, err
 	}
 
+	expiresAt := datetime.TruncateToMicrosecond(params.ExpiresAt)
 	now := u.clock.Now()
 
 	var view IssuePromotionalCouponsView
@@ -118,7 +120,7 @@ func (u *usecase) IssuePromotionalCoupons(
 		result, ierr := u.bulkIssueCmd.IssuePromotionalCoupons(ctx, command.IssuePromotionalCouponsParams{
 			Scope:     scope,
 			Discount:  discount,
-			ExpiresAt: params.ExpiresAt,
+			ExpiresAt: expiresAt,
 			IssuedAt:  now,
 		})
 		if ierr != nil {
@@ -133,7 +135,7 @@ func (u *usecase) IssuePromotionalCoupons(
 
 		view = IssuePromotionalCouponsView{
 			IssuedAt:          now,
-			ExpiresAt:         params.ExpiresAt,
+			ExpiresAt:         expiresAt,
 			RecipientCount:    result.RecipientCount,
 			IssuedCouponCount: result.IssuedCouponCount,
 		}

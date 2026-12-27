@@ -3,6 +3,7 @@ package coupon
 import (
 	"context"
 	"testing"
+	"time"
 
 	"go-boilerplate/internal/apperror"
 	domaincoupon "go-boilerplate/internal/domain/coupon"
@@ -131,6 +132,37 @@ func Test_usecase_IssueCoupon(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, domaincoupon.ScopeKindProduct.Name(), view.ScopeKind)
 		})
+
+		t.Run("受け取った日時はマイクロ秒未満を切り捨てて保存し、同じ値を返す", func(t *testing.T) {
+			t.Parallel()
+
+			u, deps := newTestUsecase(t)
+			usableFrom := testNow.Add(1999 * time.Nanosecond)
+			params := newIssueParams(t, recipientID)
+			params.UsableFrom = &usableFrom
+			params.ExpiresAt = testNow.Add(2001 * time.Nanosecond)
+
+			var saved *domaincoupon.Coupon
+			deps.authorizer.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
+			deps.clock.EXPECT().Now().Return(testNow)
+			deps.txm.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(runIssueInTx)
+			deps.userRepo.EXPECT().FindByID(gomock.Any(), recipientID).Return(newTestRecipient(t, recipientID), nil)
+			deps.couponRepo.EXPECT().Create(gomock.Any(), gomock.Any()).
+				DoAndReturn(func(_ context.Context, c *domaincoupon.Coupon) error {
+					saved = c
+
+					return nil
+				})
+
+			view, err := u.IssueCoupon(t.Context(), &auth.Authn{}, params)
+
+			require.NoError(t, err)
+			require.NotNil(t, saved)
+			assert.Equal(t, toCouponView(saved), view)
+			require.NotNil(t, view.UsableFrom)
+			assert.Equal(t, testNow.Add(time.Microsecond), *view.UsableFrom)
+			assert.Equal(t, testNow.Add(2*time.Microsecond), view.ExpiresAt)
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -232,6 +264,44 @@ func Test_usecase_IssueCoupon(t *testing.T) {
 			_, err := u.IssueCoupon(t.Context(), &auth.Authn{}, params)
 
 			require.ErrorIs(t, err, domaincoupon.ErrInvalidExpiresAt)
+		})
+
+		t.Run("有効期限が発行日時と同じマイクロ秒に収まる場合は検証エラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			u, deps := newTestUsecase(t)
+
+			deps.authorizer.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
+			deps.clock.EXPECT().Now().Return(testNow)
+			deps.txm.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(runIssueInTx)
+			deps.userRepo.EXPECT().FindByID(gomock.Any(), recipientID).Return(newTestRecipient(t, recipientID), nil)
+
+			params := newIssueParams(t, recipientID)
+			params.ExpiresAt = testNow.Add(999 * time.Nanosecond)
+
+			_, err := u.IssueCoupon(t.Context(), &auth.Authn{}, params)
+
+			require.ErrorIs(t, err, domaincoupon.ErrInvalidExpiresAt)
+		})
+
+		t.Run("利用開始日時と有効期限が同じマイクロ秒に収まる場合は検証エラーを返す", func(t *testing.T) {
+			t.Parallel()
+
+			u, deps := newTestUsecase(t)
+
+			deps.authorizer.EXPECT().Authorize(gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(nil)
+			deps.clock.EXPECT().Now().Return(testNow)
+			deps.txm.EXPECT().Do(gomock.Any(), gomock.Any()).DoAndReturn(runIssueInTx)
+			deps.userRepo.EXPECT().FindByID(gomock.Any(), recipientID).Return(newTestRecipient(t, recipientID), nil)
+
+			params := newIssueParams(t, recipientID)
+			usableFrom := testExpiresAt
+			params.UsableFrom = &usableFrom
+			params.ExpiresAt = usableFrom.Add(999 * time.Nanosecond)
+
+			_, err := u.IssueCoupon(t.Context(), &auth.Authn{}, params)
+
+			require.ErrorIs(t, err, domaincoupon.ErrInvalidUsableFrom)
 		})
 
 		t.Run("永続化に失敗した場合はそのエラーを返す", func(t *testing.T) {
