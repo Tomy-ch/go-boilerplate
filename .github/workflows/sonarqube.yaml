@@ -130,6 +130,8 @@ jobs:
       # for that, not a convenience.
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_COMMITTER_EMAIL: ci@example.invalid
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -433,6 +435,8 @@ jobs:
       # present even though nothing here scans it.
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_COMMITTER_EMAIL: ci@example.invalid
         with:
           persist-credentials: false
 
@@ -499,6 +503,8 @@ jobs:
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_COMMITTER_EMAIL: ci@example.invalid
         with:
           persist-credentials: false
 

@@ -94,6 +94,8 @@ jobs:
       # into it.
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_COMMITTER_EMAIL: ci@example.invalid
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -127,7 +129,7 @@ jobs:
           # resolve its own would contaminate the comparison with version drift.
           CAPSLOCK="$(mise which capslock)"
 
-          git worktree add --detach "${RUNNER_TEMP}/caps-base" "${BASE_SHA}"
+          GIT_COMMITTER_EMAIL=ci@example.invalid git worktree add --detach "${RUNNER_TEMP}/caps-base" "${BASE_SHA}"
           (
             cd "${RUNNER_TEMP}/caps-base"
             "${CAPSLOCK}" -packages ./... -output json -granularity package

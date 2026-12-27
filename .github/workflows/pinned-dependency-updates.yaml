@@ -52,6 +52,8 @@ jobs:
             *.blob.core.windows.net
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_COMMITTER_EMAIL: ci@example.invalid
         with:
           persist-credentials: false
       - name: Test planning and pin preparation
@@ -140,6 +142,8 @@ jobs:
             security.debian.org
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_COMMITTER_EMAIL: ci@example.invalid
         with:
           persist-credentials: false
       - name: Set up Go
@@ -220,6 +224,8 @@ jobs:
             *.blob.core.windows.net
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_COMMITTER_EMAIL: ci@example.invalid
         with:
           persist-credentials: false
       - name: Download the verified diff

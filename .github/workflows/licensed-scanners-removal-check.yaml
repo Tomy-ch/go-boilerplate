@@ -88,6 +88,8 @@ jobs:
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_COMMITTER_EMAIL: ci@example.invalid
         with:
           persist-credentials: false
 
@@ -132,8 +134,10 @@ jobs:
         run: |
           set -euo pipefail
           BEFORE=$(git rev-parse HEAD)
+          COMMITTER=$(git config user.email)
           make setup-remove-licensed-scanners
           echo "before=${BEFORE}" >> "${GITHUB_ENV}"
+          echo "committer=${COMMITTER}" >> "${GITHUB_ENV}"
         shell: bash
 
       # 製品ごとに 1 つ + README で 1 つ。数が変わったら撤去の分割が壊れている。
@@ -147,6 +151,11 @@ jobs:
             exit 1
           fi
           git log --oneline "${before}..HEAD"
+          GOT=$(git log --format=%ce "${before}..HEAD" | sort -u)
+          if [ "${GOT}" != "${committer}" ]; then
+            echo "::error::a commit does not carry the committer email this job configured"
+            exit 1
+          fi
         shell: bash
 
       - name: The scanners are gone

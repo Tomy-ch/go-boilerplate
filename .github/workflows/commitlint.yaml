@@ -81,6 +81,8 @@ jobs:
       # nor the PR's own commits, and both ends of the range resolve to a bad object.
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        env:
+          GIT_COMMITTER_EMAIL: ci@example.invalid
         with:
           fetch-depth: 0
           persist-credentials: false

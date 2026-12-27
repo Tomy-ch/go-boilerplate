@@ -832,6 +832,7 @@
         "scripts/workflow/egress/**",
         "scripts/toolchain/pin-actions/**",
         "scripts/lib/ghfiles/**",
+        "scripts/lib/workflow/**",
         "scripts/lib/yamlblock/**",
         "go.mod",
         "go.sum",
