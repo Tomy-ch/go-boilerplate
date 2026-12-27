@@ -32,6 +32,14 @@ type client struct {
 	breakers   *breakerManager
 }
 
+// retryDeadline は、次の試行を始めてよい期限です。
+type retryDeadline struct {
+	// overall は、注入 clock 基準の overall デッドラインです。
+	overall time.Time
+	// caller は、呼び出し元の ctx の期限（実時刻）です。期限が無ければゼロ値です。
+	caller time.Time
+}
+
 // New は、resilient な外部 HTTP 通信の substrate を生成します。
 // transport は observability が計装した不透明な outbound transport で、公開 API に net/http 型を露出しません。
 func New(
@@ -101,19 +109,21 @@ func (c *client) Do(ctx context.Context, req *Request) (*Response, error) {
 	}
 	ds := string(req.downstream)
 
+	callerDeadline, _ := ctx.Deadline()
+
 	// overall I/O デッドラインは実時間で設定する。context のタイマーは実時刻基準のため、
 	// 注入 clock を絶対期限に使うと実時刻とのズレで期限が意図せずずれる。
-	ctx, cancel := context.WithTimeout(ctx, profile.OverallTimeout)
+	ctx, cancel := context.WithTimeoutCause(ctx, profile.OverallTimeout, errClientTimeout)
 	defer cancel()
 	// retry 可否は注入 clock のタイムライン上で決定的に判定するため、期限を注入 clock 基準でも保持する。
-	overallDeadline := c.clk.Now().Add(profile.OverallTimeout)
+	deadline := retryDeadline{overall: c.clk.Now().Add(profile.OverallTimeout), caller: callerDeadline}
 
 	c.metrics.InFlightAdd(ctx, ds, 1)
 	defer c.metrics.InFlightAdd(ctx, ds, -1)
 	c.budget.refill(req.downstream, profile.RetryBudgetRatio)
 
 	start := c.clk.Now()
-	resp, err := c.doWithRetry(ctx, req, profile, ds, overallDeadline)
+	resp, err := c.doWithRetry(ctx, req, profile, ds, deadline)
 	c.metrics.RecordLatencyMs(ctx, ds, float64(c.clk.Now().Sub(start).Milliseconds()))
 
 	c.recordOutcome(ctx, ds, resp, err)
@@ -121,8 +131,7 @@ func (c *client) Do(ctx context.Context, req *Request) (*Response, error) {
 }
 
 // doWithRetry は、breaker / budget / backoff を伴う retry ループを回します。
-// overallDeadline は注入 clock 基準の overall デッドラインで、retry 可否判定に用います。
-func (c *client) doWithRetry(ctx context.Context, req *Request, profile Profile, ds string, overallDeadline time.Time) (*Response, error) {
+func (c *client) doWithRetry(ctx context.Context, req *Request, profile Profile, ds string, deadline retryDeadline) (*Response, error) {
 	retrySafe := isRetrySafe(req)
 	br := c.breakers.get(req.downstream, profile.Breaker)
 
@@ -137,58 +146,70 @@ func (c *client) doWithRetry(ctx context.Context, req *Request, profile Profile,
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		allowed, generation := br.allow(c.clk.Now())
 		if !allowed {
-			if resp == nil {
-				return nil, xerrors.Wrap(errCircuitOpen, ds)
-			}
+			return c.stopByBreaker(req.downstream, attempt, resp, err)
+		}
+
+		if attempt > 1 {
+			c.metrics.RecordRetry(ctx, ds)
+		}
+
+		var outcome attemptOutcome
+		resp, outcome, err = c.attempt(ctx, req, profile)
+		br.record(outcome, c.clk.Now(), generation)
+
+		if !retrySafe || !RetryableOutcome(resp, err) || attempt == maxAttempts {
 			return resp, err
 		}
 
-		resp, err = c.attempt(ctx, req, profile)
-		// retryable は retry 継続判定に加え breaker への計上も兼ねる（!retryable は breaker 上の成功になる）。
-		retryable := RetryableOutcome(resp, err)
-		br.record(!retryable, c.clk.Now(), generation)
-
-		if !retrySafe || !retryable {
-			return resp, err
-		}
-		if attempt == maxAttempts {
-			return resp, err
-		}
-
-		// budget は「retry を実際に行うとき」だけ消費する。副作用のない overall デッドライン判定を
-		// 先に済ませ、待機で期限超過して retry しない場合にトークンを無駄消費しないようにする。
 		wait := retryWait(attempt, profile, resp, c.clk.Now())
-		if !c.canRetryWithin(overallDeadline, wait) {
+		if !c.canRetryWithin(deadline, wait) || !c.budget.tryConsume(req.downstream) {
 			return resp, err
 		}
-		if !c.budget.tryConsume(req.downstream) {
-			return resp, err
-		}
-
-		c.metrics.RecordRetry(ctx, ds)
-		if serr := c.sleeper.Sleep(ctx, wait); serr != nil {
+		if serr := c.sleepBeforeRetry(ctx, wait); serr != nil {
+			c.budget.refund(req.downstream)
 			return nil, normalizeTransportError(serr)
 		}
 	}
 	return resp, err
 }
 
-// canRetryWithin は、backoff 待機後も overall デッドライン内に次の試行を開始できるかを、
-// 注入 clock のタイムライン上で判定します（実時間・jitter に依存しない決定的判定）。
-func (c *client) canRetryWithin(overallDeadline time.Time, backoff time.Duration) bool {
-	return c.clk.Now().Add(backoff).Before(overallDeadline)
+// stopByBreaker は、attempt 回目が breaker に拒否されたときの結果を返します。
+// 直前の試行で応答を得ていれば、その応答とエラーを返します。
+func (c *client) stopByBreaker(d Downstream, attempt int, resp *Response, err error) (*Response, error) {
+	if attempt > 1 {
+		c.budget.refund(d)
+	}
+	if resp == nil {
+		return nil, xerrors.Wrap(errCircuitOpen, string(d))
+	}
+	return resp, err
+}
+
+// canRetryWithin は、backoff 待機後に期限より前に次の試行を開始できるかを判定します。
+func (c *client) canRetryWithin(deadline retryDeadline, backoff time.Duration) bool {
+	if !c.clk.Now().Add(backoff).Before(deadline.overall) {
+		return false
+	}
+	return deadline.caller.IsZero() || backoff < time.Until(deadline.caller)
+}
+
+func (c *client) sleepBeforeRetry(ctx context.Context, wait time.Duration) error {
+	if err := c.sleeper.Sleep(ctx, wait); err != nil {
+		return err
+	}
+	return ctx.Err()
 }
 
 // attempt は、1 回の HTTP 試行を行います。
-func (c *client) attempt(ctx context.Context, req *Request, profile Profile) (*Response, error) {
-	attemptCtx, cancel := context.WithTimeout(ctx, profile.PerAttemptTimeout)
+func (c *client) attempt(ctx context.Context, req *Request, profile Profile) (*Response, attemptOutcome, error) {
+	attemptCtx, cancel := context.WithTimeoutCause(ctx, profile.PerAttemptTimeout, errClientTimeout)
 	defer cancel()
 	attemptCtx = otelhttpclient.ContextWithTracePropagation(attemptCtx, profile.PropagateTrace)
 	attemptCtx = otelhttpclient.ContextWithAllowPrivateNetwork(attemptCtx, profile.AllowPrivateNetwork)
 
 	httpReq, err := buildRequest(attemptCtx, req)
 	if err != nil {
-		return nil, xerrors.Wrap(apperror.ErrInvalidArgument, redactErrMessage(err))
+		return nil, attemptIgnored, xerrors.Wrap(apperror.ErrInvalidArgument, redactErrMessage(err))
 	}
 	if profile.authority != "" {
 		httpReq.Host = profile.authority
@@ -196,7 +217,7 @@ func (c *client) attempt(ctx context.Context, req *Request, profile Profile) (*R
 
 	httpResp, err := c.httpClient.Do(httpReq)
 	if err != nil {
-		return nil, normalizeTransportError(err)
+		return nil, unansweredOutcome(attemptCtx, err), normalizeTransportError(err)
 	}
 	defer func() { _ = httpResp.Body.Close() }()
 
@@ -205,9 +226,9 @@ func (c *client) attempt(ctx context.Context, req *Request, profile Profile) (*R
 		// 上限超過は決定的失敗なのでそのまま返す（非 retry 化は RetryableOutcome が担う）。
 		// それ以外は応答未完了の transport 失敗として正規化する（Do 失敗経路と一貫）。
 		if xerrors.Is(err, errResponseTooLarge) {
-			return nil, err
+			return nil, attemptSucceeded, err
 		}
-		return nil, normalizeTransportError(err)
+		return nil, unansweredOutcome(attemptCtx, err), normalizeTransportError(err)
 	}
 
 	resp := &Response{
@@ -218,9 +239,27 @@ func (c *client) attempt(ctx context.Context, req *Request, profile Profile) (*R
 
 	if appErr := statusToAppError(httpResp.StatusCode); appErr != nil {
 		msg := fmt.Sprintf("downstream %s returned status %d", req.downstream, httpResp.StatusCode)
-		return resp, xerrors.Wrap(appErr, msg)
+		appErr = xerrors.Wrap(appErr, msg)
+		if RetryableOutcome(resp, appErr) {
+			return resp, attemptFailed, appErr
+		}
+		return resp, attemptSucceeded, appErr
 	}
-	return resp, nil
+	return resp, attemptSucceeded, nil
+}
+
+func unansweredOutcome(ctx context.Context, err error) attemptOutcome {
+	if otelhttpclient.IsDestinationBlocked(err) {
+		return attemptIgnored
+	}
+	cause := context.Cause(ctx)
+	if cause == nil || xerrors.Is(cause, errClientTimeout) {
+		return attemptFailed
+	}
+	if xerrors.Is(err, ctx.Err()) || xerrors.Is(err, cause) {
+		return attemptIgnored
+	}
+	return attemptFailed
 }
 
 // recordOutcome は、呼び出し結果を metrics に計上します。
