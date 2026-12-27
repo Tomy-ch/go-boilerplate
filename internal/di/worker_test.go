@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"syscall"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -13,17 +14,25 @@ import (
 	"go.uber.org/fx"
 	gomock "go.uber.org/mock/gomock"
 
+	"go-boilerplate/internal/cli/stopgrace"
+	cliworker "go-boilerplate/internal/cli/worker"
 	config "go-boilerplate/internal/config"
 	workerengine "go-boilerplate/internal/controller/worker"
+	"go-boilerplate/internal/di/lifecycle"
 	diworker "go-boilerplate/internal/di/worker"
+	"go-boilerplate/internal/di/worker/hook"
 	"go-boilerplate/internal/infrastructure/rdb/driver"
 	mock_driver "go-boilerplate/internal/infrastructure/rdb/driver/mock"
+	"go-boilerplate/internal/logging"
+	"go-boilerplate/internal/observability"
+	otelmetrics "go-boilerplate/internal/observability/metrics"
+	"go-boilerplate/pkg/xerrors"
 )
 
 func TestNewWorkerCore(t *testing.T) {
 	t.Parallel()
 
-	require.NoError(t, fx.ValidateApp(NewWorkerCore(&config.Config{}), fx.WithLogger(NewFxEventLogger)))
+	require.NoError(t, fx.ValidateApp(NewWorkerCore(&config.Config{}, stopgrace.New(time.Minute)), fx.WithLogger(NewFxEventLogger)))
 }
 
 func TestNewWorkerCore_BootsWithMockedDB(t *testing.T) {
@@ -39,7 +48,7 @@ func TestNewWorkerCore_BootsWithMockedDB(t *testing.T) {
 	mockDB.EXPECT().Ping(gomock.Any()).Return(nil).AnyTimes()
 
 	app := fx.New(
-		NewWorkerCore(loadConfig(t)),
+		NewWorkerCore(loadConfig(t), stopgrace.New(time.Minute)),
 		fx.Replace(fx.Annotate(mockDB, fx.As(new(driver.DatabaseDriver)))),
 		fx.NopLogger,
 	)
@@ -63,7 +72,7 @@ func TestNewWorkerCore_ClosesDBOnceWhenHealthPortIsOccupied(t *testing.T) {
 	mockDB.EXPECT().Ping(gomock.Any()).Return(nil).AnyTimes()
 
 	app := fx.New(
-		NewWorkerCore(loadConfig(t)),
+		NewWorkerCore(loadConfig(t), stopgrace.New(time.Minute)),
 		fx.Replace(fx.Annotate(mockDB, fx.As(new(driver.DatabaseDriver)))),
 		fx.NopLogger,
 	)
@@ -81,7 +90,7 @@ func TestNewWorkerCore_RejectsNonPositiveDrainTimeout(t *testing.T) {
 	mockDB := mock_driver.NewMockDatabaseDriver(gomock.NewController(t))
 
 	app := fx.New(
-		NewWorkerCore(loadConfig(t)),
+		NewWorkerCore(loadConfig(t), stopgrace.New(time.Minute)),
 		fx.Replace(fx.Annotate(mockDB, fx.As(new(driver.DatabaseDriver)))),
 		fx.NopLogger,
 	)
@@ -97,7 +106,7 @@ func TestRunWorker(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		//nolint:paralleltest // 親が EnsureRepoRootAndEnv(t.Setenv/t.Chdir) を使用するため並列化不可
 		t.Run("stop: start していない状態で stop を呼ぶとエラーなしで成功する", func(t *testing.T) {
-			_, stop := RunWorker(loadConfig(t))
+			_, stop := RunWorker(loadConfig(t), stopgrace.New(time.Minute))
 			require.NotNil(t, stop)
 
 			require.NoError(t, stop(context.Background()))
@@ -108,7 +117,7 @@ func TestRunWorker(t *testing.T) {
 			// health listener のポート衝突を避けるため OS 割り当ての空きポートを使う。
 			t.Setenv("WORKER_HEALTH_LISTEN_ADDR", "127.0.0.1:0")
 
-			start, stop := RunWorker(loadConfig(t))
+			start, stop := RunWorker(loadConfig(t), stopgrace.New(time.Minute))
 			require.NotNil(t, start)
 			require.NotNil(t, stop)
 
@@ -125,7 +134,7 @@ func TestRunWorker(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		//nolint:paralleltest // 親が EnsureRepoRootAndEnv(t.Setenv/t.Chdir) を使用するため並列化不可
 		t.Run("start: キャンセル済みコンテキストで開始すると context.Canceled を返してチャンネルを閉じる", func(t *testing.T) {
-			start, stop := RunWorker(loadConfig(t))
+			start, stop := RunWorker(loadConfig(t), stopgrace.New(time.Minute))
 			require.NotNil(t, start)
 			require.NotNil(t, stop)
 
@@ -146,7 +155,7 @@ func TestRunWorker(t *testing.T) {
 		t.Run("start: ヘルス用のポートが使用中だと起動の失敗を返してチャンネルを閉じ、続く stop は成功する", func(t *testing.T) {
 			t.Setenv("WORKER_HEALTH_LISTEN_ADDR", ":"+strconv.Itoa(occupiedPort(t)))
 
-			start, stop := RunWorker(loadConfig(t))
+			start, stop := RunWorker(loadConfig(t), stopgrace.New(time.Minute))
 
 			done := start(context.Background(), "no-worker")
 			require.ErrorIs(t, <-done, syscall.EADDRINUSE)
@@ -161,7 +170,7 @@ func TestRunWorker(t *testing.T) {
 		t.Run("stop: 起動後にキャンセル済み context で停止すると context.Canceled を返す", func(t *testing.T) {
 			t.Setenv("WORKER_HEALTH_LISTEN_ADDR", "127.0.0.1:0")
 
-			start, stop := RunWorker(loadConfig(t))
+			start, stop := RunWorker(loadConfig(t), stopgrace.New(time.Minute))
 			require.NotNil(t, start)
 			require.NotNil(t, stop)
 
@@ -175,7 +184,7 @@ func TestRunWorker(t *testing.T) {
 
 		//nolint:paralleltest // 親が EnsureRepoRootAndEnv(t.Setenv/t.Chdir) を使用するため並列化不可
 		t.Run("start: fx グラフの構築に失敗すると panic せず構築エラーを閉じ済みチャンネルで返す", func(t *testing.T) {
-			start, stop := RunWorker(brokenLoggerConfig(t))
+			start, stop := RunWorker(brokenLoggerConfig(t), stopgrace.New(time.Minute))
 			require.NotNil(t, start)
 			require.NotNil(t, stop)
 
@@ -193,7 +202,7 @@ func TestRunWorker(t *testing.T) {
 
 		//nolint:paralleltest // 親が EnsureRepoRootAndEnv(t.Setenv/t.Chdir) を使用するため並列化不可
 		t.Run("stop: fx グラフの構築に失敗すると panic せず構築エラーを返す", func(t *testing.T) {
-			_, stop := RunWorker(brokenLoggerConfig(t))
+			_, stop := RunWorker(brokenLoggerConfig(t), stopgrace.New(time.Minute))
 			require.NotNil(t, stop)
 
 			// nil 参照の退行が起きても panic をこのテスト内で捕捉し、同一パッケージの後続テストを巻き込まない。
@@ -203,6 +212,151 @@ func TestRunWorker(t *testing.T) {
 			})
 
 			require.ErrorContains(t, err, "invalid APP_LOG_LEVEL")
+		})
+	})
+}
+
+func Test_newWorkerFuncs(t *testing.T) {
+	t.Parallel()
+
+	const grace = 65 * time.Second
+
+	occupied := ":" + strconv.Itoa(occupiedPort(t))
+
+	// run は、本物の Fx と worker の起動フックをつなぎ、worker コマンドと同じ流れで動かします。
+	// begin は起動フックの前に、closeDependency と closeLast はこの順に停止で呼ばれます。
+	run := func(
+		ctx context.Context, t *testing.T, addr string, begin func(), closeDependency func(context.Context) error, closeLast func(),
+	) error {
+		t.Helper()
+
+		log := logging.NewTestLogger(t)
+		cfg := config.MockConfigForTest(t, func(in *config.Loader) { in.Worker.HealthListenAddr = addr })
+		engine, err := workerengine.New(
+			nil, workerengine.Settings{}, observability.NewNoopTracerFactory(t), otelmetrics.NewNoopWorkerMetrics(t), log,
+		)
+		require.NoError(t, err)
+
+		state, stopGrace := workerengine.NewState(), stopgrace.New(grace)
+		app := fx.New(
+			fx.NopLogger,
+			fx.Invoke(func(lc fx.Lifecycle) {
+				lc.Append(fx.StopHook(closeLast))
+				lc.Append(fx.StopHook(closeDependency))
+				lc.Append(fx.StartHook(begin))
+				hook.RegisterWorkerHooks(
+					lifecycle.NewLifecycleRegistrar(lc), engine, state, config.NewWorkerConfig(cfg), log, stopGrace,
+				)
+			}),
+		)
+
+		return cliworker.RunWorkerWith(ctx, "w", stopGrace, func() (cliworker.StartFunc, cliworker.StopFunc) {
+			start, stop := newWorkerFuncs(app, stopGrace, state, log)
+
+			return start, cliworker.StopFunc(stop)
+		})
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("起動の途中のシグナルでは、engine を起動せずに停止フックをすべて終えて nil を返す", func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				ctx, signal := context.WithCancel(t.Context())
+				var calls []string
+
+				require.NoError(t, run(ctx, t, "127.0.0.1:0",
+					func() { signal(); synctest.Wait() },
+					func(ctx context.Context) error { calls = append(calls, "dependency"); return ctx.Err() },
+					func() { calls = append(calls, "last") },
+				))
+				assert.Equal(t, []string{"dependency", "last"}, calls)
+			})
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("起動に失敗した後の片付けの途中でシグナルが来ても、残りの停止フックを 1 回ずつ呼び、起動の失敗だけを返す", func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				ctx, signal := context.WithCancel(t.Context())
+				var calls []string
+
+				err := run(ctx, t, occupied, func() {},
+					func(ctx context.Context) error {
+						calls = append(calls, "dependency")
+						signal()
+						synctest.Wait()
+
+						return ctx.Err()
+					},
+					func() { calls = append(calls, "last") },
+				)
+
+				require.ErrorIs(t, err, syscall.EADDRINUSE)
+				require.NotErrorIs(t, err, context.Canceled)
+				assert.Equal(t, []string{"dependency", "last"}, calls)
+			})
+		})
+
+		t.Run("片付けが詰まれば、失敗から猶予 1 回分で打ち切り、起動の失敗と期限切れを返す", func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				release := make(chan struct{})
+				closes := make(chan struct{}, 2)
+				began := time.Now()
+
+				err := run(t.Context(), t, occupied, func() { time.Sleep(10 * time.Second) },
+					func(context.Context) error { closes <- struct{}{}; <-release; return nil },
+					func() {},
+				)
+				elapsed := time.Since(began)
+				close(release)
+				synctest.Wait()
+
+				require.ErrorIs(t, err, syscall.EADDRINUSE)
+				require.ErrorIs(t, err, context.DeadlineExceeded)
+				assert.Equal(t, 10*time.Second+grace, elapsed)
+				assert.Len(t, closes, 1)
+			})
+		})
+
+		t.Run("シグナルの後に起動が失敗しても、シグナルから数えた期限で打ち切る", func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				ctx, signal := context.WithCancel(t.Context())
+				began := time.Now()
+
+				err := run(ctx, t, occupied,
+					func() { signal(); time.Sleep(10 * time.Second) },
+					func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() },
+					func() {},
+				)
+
+				require.ErrorIs(t, err, syscall.EADDRINUSE)
+				require.ErrorIs(t, err, context.DeadlineExceeded)
+				assert.Equal(t, grace, time.Since(began))
+			})
+		})
+
+		t.Run("片付けの失敗は、起動の失敗とまとめて返す", func(t *testing.T) {
+			t.Parallel()
+
+			synctest.Test(t, func(t *testing.T) {
+				closeErr := xerrors.New("close failed")
+
+				err := run(t.Context(), t, occupied, func() {}, func(context.Context) error { return closeErr }, func() {})
+
+				require.ErrorIs(t, err, syscall.EADDRINUSE)
+				require.ErrorIs(t, err, closeErr)
+			})
 		})
 	})
 }
