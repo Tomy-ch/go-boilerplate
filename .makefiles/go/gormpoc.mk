@@ -14,17 +14,17 @@ PGPOC_TEST_LOG ?= tmp/pgpoc/go-test.json
 PGPOC_VERIFIED ?= tmp/pgpoc/verified.json
 PGPOC_EXPECTATIONS := internal/infrastructure/rdb/txpoc/testdata/pg_expectations.json
 
-# コンテナの中の make は DB_TEST を導き直すため、ホストで照合した値は専用の名前で渡す。
+# 子の make を挟むと、呼び出し側がコマンドラインで渡した同名の変数が照合済みの値に勝つため、生成器を直接起動する。
 gen-gormpoc: require-db-owner
 	@$(LOAD_SLOT); $(DB_SLOT_ENV); \
 		if [ -z "$$DB_TEST" ] || [ "$$DB_TEST" != "$$DB_NAME_TEST" ]; then \
 			echo "❌ 接続先を確定できません（DB_TEST='$$DB_TEST' DB_NAME_TEST='$$DB_NAME_TEST'）"; exit 1; \
 		fi; \
-		docker compose run --rm -e GORMPOC_DB_TEST="$$DB_TEST" -e GORMPOC_DB_NAME_TEST="$$DB_NAME_TEST" \
-			go_tool_runner make gen-gormpoc-ci
+		DB_HOST=localhost DB_PORT=5432 GORMPOC_DB_TEST="$$DB_TEST" GORMPOC_DB_NAME_TEST="$$DB_NAME_TEST" \
+			go run ./scripts/app/gormgen
 
 gen-gormpoc-ci:
-	go run ./internal/infrastructure/rdb/gormpoc/cmd/gormgen
+	go run ./scripts/app/gormgen
 
 go-test-txpoc-ci:
 	@rm -rf $(TXPOC_RAW_DIR) && mkdir -p $(TXPOC_RAW_DIR)

@@ -29,3 +29,4 @@ Realtime Delivery の table を `cmd/` のサブコマンドとして作り（[`
 |`withdrawal-archive-journey/`|退会イベントが配送され、再配信の後も証跡が正しいことを照合する|`make withdrawal-archive-journey-ci` <!-- sample-api:line -->|
 |`app-boot-check/`|サーバーをビルドして起動し、`GET /ready` が 200 を返すことを確かめる|`app-di-startup-check.yaml` / `sample-removal-check.yaml`|
 |`entrypoint-boot-check/`|`job` か `worker` の入口を存在しない名前で起動し、その名前を拒否する所まで進むことを確かめる|`job-boot-check.yaml` / `worker-boot-check.yaml`|
+|`gormgen/`|DB の設定を読み込み、`GORMPOC_DB_TEST` と `GORMPOC_DB_NAME_TEST` が指す test データベースから、GORM Gen の PoC（[`gormpoc`](../../internal/infrastructure/rdb/gormpoc/README.md)）の model と DAO を生成し直す|`make gen-gormpoc` / `make gen-gormpoc-ci`|
